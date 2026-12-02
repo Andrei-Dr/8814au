@@ -9937,6 +9937,75 @@ void rtw_cfg80211_external_auth_status(struct wiphy *wiphy, struct net_device *d
 	}
 }
 
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 8, 0))
+/*
+ * get_channel - report the operating channel to cfg80211.
+ *
+ * Exposing the channel through get_channel lets nl80211 readers
+ * (`iw dev <if> info`) see it; without this op the channel reads blank, most
+ * visibly in monitor mode.
+ *
+ * A monitor interface (the adapter in monitor mode, or a monitor vif added
+ * with `iw phy ... interface add`, which shares its parent's adapter) follows
+ * the radio, so report what set_channel_bwmode last tuned. A linked
+ * interface (associated STA, started AP, joined IBSS) reports its own link
+ * channel, not a scan or off-channel tune in progress. Anything else has no
+ * channel to report.
+ */
+static int cfg80211_rtw_get_channel(struct wiphy *wiphy
+	, struct wireless_dev *wdev
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 19, 2))
+	, unsigned int link_id
+#endif
+	, struct cfg80211_chan_def *chandef)
+{
+	struct net_device *ndev = wdev_to_ndev(wdev);
+	_adapter *padapter;
+	u8 ch, bw, offset, ht = 0;
+
+	if (!ndev)
+		return -ENODATA;
+
+	padapter = (_adapter *)rtw_netdev_priv(ndev);
+
+	if (MLME_IS_MONITOR(padapter) || wdev->iftype == NL80211_IFTYPE_MONITOR) {
+		struct dvobj_priv *dvobj = adapter_to_dvobj(padapter);
+
+		/* set_channel_bwmode stores the three under this mutex */
+		if (_enter_critical_mutex(&dvobj->setch_mutex, NULL))
+			return -ENODATA;
+		ch = rtw_get_oper_ch(padapter);
+		bw = rtw_get_oper_bw(padapter);
+		offset = rtw_get_oper_choffset(padapter);
+		_exit_critical_mutex(&dvobj->setch_mutex, NULL);
+		/* monitor mode keeps no HT state: report the channel as no-HT */
+	} else if (MLME_IS_ASOC(padapter)) {
+		struct mlme_ext_priv *pmlmeext = &padapter->mlmeextpriv;
+
+		ch = pmlmeext->cur_channel;
+		bw = pmlmeext->cur_bwmode;
+		offset = pmlmeext->cur_ch_offset;
+#ifdef CONFIG_80211N_HT
+		ht = padapter->mlmepriv.htpriv.ht_option;
+#endif
+	} else
+		return -ENODATA;
+
+	/* rtw_get_center_ch() only knows 20/40/80 MHz */
+	if (bw != CHANNEL_WIDTH_20 && bw != CHANNEL_WIDTH_40 && bw != CHANNEL_WIDTH_80)
+		return -ENODATA;
+
+	if (rtw_chbw_to_cfg80211_chan_def(wiphy, chandef, ch, bw, offset, ht) != _SUCCESS)
+		return -ENODATA;
+
+	/* nl80211_send_chandef() WARNs on an invalid chandef */
+	if (!cfg80211_chandef_valid(chandef))
+		return -ENODATA;
+
+	return 0;
+}
+#endif /* (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 8, 0)) */
+
 static struct cfg80211_ops rtw_cfg80211_ops = {
 	.change_virtual_intf = cfg80211_rtw_change_iface,
 	.add_key = cfg80211_rtw_add_key,
@@ -10014,6 +10083,9 @@ static struct cfg80211_ops rtw_cfg80211_ops = {
 
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 6, 0))
 	.set_monitor_channel = cfg80211_rtw_set_monitor_channel,
+#endif
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 8, 0))
+	.get_channel = cfg80211_rtw_get_channel,
 #endif
 
 #ifdef CONFIG_P2P
