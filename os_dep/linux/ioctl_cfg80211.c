@@ -6114,10 +6114,24 @@ static int cfg80211_rtw_set_monitor_channel(struct wiphy *wiphy
 		else
 			target_offset = HAL_PRIME_CHNL_OFFSET_UPPER;
 		break;
-	case NL80211_CHAN_WIDTH_80:
+	case NL80211_CHAN_WIDTH_80: {
+		u8 offset80 = HAL_PRIME_CHNL_OFFSET_DONT_CARE;
+
+		/*
+		 * The HAL locates the primary 20 MHz inside the 80 MHz block
+		 * through the 40 MHz offset; DONT_CARE trips a warn_on in
+		 * rtw_get_scch_by_cch_offset() and leaves it unresolved. The
+		 * HAL picks the block from its own channel table, so refuse a
+		 * center frequency that is not that block's.
+		 */
+		if (!rtw_get_offset_by_chbw(target_channal, CHANNEL_WIDTH_80, &offset80)
+			|| rtw_ch2freq(rtw_get_center_ch(target_channal, CHANNEL_WIDTH_80, offset80))
+				!= chandef->center_freq1)
+			return -EINVAL;
 		target_width = CHANNEL_WIDTH_80;
-		target_offset = HAL_PRIME_CHNL_OFFSET_DONT_CARE;
+		target_offset = offset80;
 		break;
+	}
 	case NL80211_CHAN_WIDTH_80P80:
 		target_width = CHANNEL_WIDTH_80_80;
 		target_offset = HAL_PRIME_CHNL_OFFSET_DONT_CARE;
