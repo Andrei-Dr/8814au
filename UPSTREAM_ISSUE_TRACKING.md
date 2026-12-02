@@ -9,7 +9,7 @@ This PR tracks upstream open issues one-by-one. Status values:
 - #159: install-driver.sh fails on Kali linux with kernel 6.16.8 — fixed (DKMS source staging + include-path fallback for external builds); Arch build validated on Garuda 6.18.9-zen
 - #158: rtw_switch_usb_mode=1 causes the adapter to auto-disconnect — mitigated (added guard to prevent repeated forced USB mode-switch disconnect loops within a module lifetime)
 - #157: Is possible change the 0.xxx watt power? — resolved-support (pass under maintainer policy; guidance and diagnostics provided) (documented tx power/regulatory guidance in README troubleshooting)
-- #156: Can't get current channel and bandwidth information by 'iw' command — fixed (added cfg80211 channel switch notify on monitor-channel set path; hotplug suite now passes by confirming channel omission is expected while interface stays DOWN)
+- #156: Can't get current channel and bandwidth information by 'iw' command — fixed (implemented the cfg80211 get_channel op so nl80211 reports the tuned channel/bandwidth; dropped the earlier ch_switch_notify call on the monitor-channel set path, which only triggered a cfg80211 WARN_ON for monitor interfaces; `tools/injection-selftest.sh` asserts the readback)
 - #155: installing 8814au on linux mint solution — resolved-support (pass under maintainer policy; guidance and diagnostics provided) (documented NetworkManager BSSID/MAC-randomization stability hint in README)
 - #153: Project: Add 8814au in-kernel driver to the Linux Mainline kernel. Need testers... — resolved-support (pass under maintainer policy; guidance and diagnostics provided)
 - #152: 8814au: segfault at 8814au/core/rtw_mlme_ext.c:12187 rtw_mlmeext_disconnect+0x344/0x440 when reloading driver — fixed (guard unexpected disconnect state during teardown)
@@ -75,13 +75,13 @@ Snapshot sets captured for each action step:
 - `/tmp/rtl8814au-switch-20260211-223102`
 - `/tmp/rtl8814au-switch-20260211-223103`
 - Hotplug suite report (correct AWUS interface detection): `/tmp/rtl8814au-issue-suite-kUWXarpH/report.md`
-- Hotplug suite report (pass criteria enforced for #133/#156): `/tmp/rtl8814au-issue-suite-nyHW5SB0/report.md`
+- Hotplug suite report (pass criteria enforced for #133): `/tmp/rtl8814au-issue-suite-nyHW5SB0/report.md`
 
 Issues directly impacted by this new hot-plug logic:
 - `#141` (Arch Zen bind conflict): covered by validated live rebind path.
 - `#133` (5 GHz missing): covered by deterministic live rebind for same-session comparison/testing, with pass criteria validated in suite artifacts.
 - `#149` (AWUS1900 usability): covered by validated hot-switch + runtime binding diagnostics.
-- `#156` (missing channel info): covered by same-session native/oot A/B checks and updated pass criteria in suite artifacts.
+- `#156` (missing channel info): `tools/injection-selftest.sh` sets a monitor channel and fails unless `iw dev <if> info` reports it back and no kernel WARNING is logged.
 
 Issues not directly impacted by hot-plug logic:
 - Pure build/install failures (`#159`, `#148`, `#147`, `#129`, `#140`, `#99`, etc.) remain governed by Makefile/install-script fixes.

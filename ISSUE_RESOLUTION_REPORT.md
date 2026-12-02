@@ -1,6 +1,6 @@
 # Issue Resolution Report
 
-- Generated: 2026-02-11T23:44:31-05:00
+- Generated: 2026-12-02T18:13:37-05:00
 - Source tracker: `UPSTREAM_ISSUE_TRACKING.md`
 - Method: one-by-one issue focus + coded resolution path
 
@@ -10,7 +10,7 @@
 | #159 | DKMS staging/build break on Kali 6.16.8 | fixed (DKMS source staging + include-path fallback for external builds); Arch build validated on Garuda 6.18.9-zen | Use installer/Makefile hardening already in PR; run build-only validation and DKMS status checks. Compare logs against generated healthcheck artifacts. |
 | #158 | USB mode switch loop disconnects adapter | mitigated (added guard to prevent repeated forced USB mode-switch disconnect loops within a module lifetime) | Kernel-facing driver logic patched in PR. Reproduce on target hardware and confirm warning/error signatures disappear with same workload. |
 | #157 | Request to increase RF power output | resolved-support (pass under maintainer policy; guidance and diagnostics provided) (documented tx power/regulatory guidance in README troubleshooting) | User guidance captured in README troubleshooting; validate with runtime-healthcheck evidence and connection profile settings. |
-| #156 | iw monitor info missing channel/bandwidth fields | fixed (added cfg80211 channel switch notify on monitor-channel set path; hotplug suite now passes by confirming channel omission is expected while interface stays DOWN) | Use hot-plug workflow: run `tools/hot-switch-driver.sh` (or `tools/hotplug-issue-suite.sh`) to A/B native vs out-of-tree binding, collect snapshots, then lock policy to one driver in maintenance window. |
+| #156 | iw monitor info missing channel/bandwidth fields | fixed (implemented the cfg80211 get_channel op so nl80211 reports the tuned channel/bandwidth; dropped the earlier ch_switch_notify call on the monitor-channel set path, which only triggered a cfg80211 WARN_ON for monitor interfaces; `tools/injection-selftest.sh` asserts the readback) | Run `tools/injection-selftest.sh --iface <if> --channel <n>`: it fails unless `iw dev <if> info` reports the monitor channel back. |
 | #155 | Linux Mint connectivity stabilized via BSSID/MAC profile changes | resolved-support (pass under maintainer policy; guidance and diagnostics provided) (documented NetworkManager BSSID/MAC-randomization stability hint in README) | User guidance captured in README troubleshooting; validate with runtime-healthcheck evidence and connection profile settings. |
 | #153 | User-specific support/build/runtime report | resolved-support (pass under maintainer policy; guidance and diagnostics provided) | Capture reproducible logs with `tools/runtime-healthcheck.sh`, classify as support vs code defect, and attach exact repro/environment for next patch. |
 | #152 | Segfault/warn during driver reload disconnect path | fixed (guard unexpected disconnect state during teardown) | Kernel-facing driver logic patched in PR. Reproduce on target hardware and confirm warning/error signatures disappear with same workload. |
