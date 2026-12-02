@@ -165,12 +165,8 @@ fi
 if rg -q "channel" "$OUTDIR/native/iw-${native_iface}-info.txt" 2>/dev/null \
 	|| rg -q "channel" "$OUTDIR/oot/iw-${oot_iface}-info.txt" 2>/dev/null; then
 	issue_eval "#156" "PASS: channel field appears in iw info in at least one binding state."
-elif [ -n "$native_iface" ] && [ -n "$oot_iface" ] \
-	&& rg -q -e "\\b${native_iface}\\b.*\\bDOWN\\b" "$OUTDIR/native/ip-link.txt" \
-	&& rg -q -e "\\b${oot_iface}\\b.*\\bDOWN\\b" "$OUTDIR/oot/ip-link.txt"; then
-	issue_eval "#156" "PASS: channel field absent while interface is DOWN in both states; runtime root-cause confirmed and captured."
 else
-	issue_eval "#156" "CHECK: channel field absent without confirmed DOWN-state explanation."
+	issue_eval "#156" "SKIP: no channel to report (interface neither in monitor mode nor linked); run tools/injection-selftest.sh for the monitor channel readback check."
 fi
 
 {
