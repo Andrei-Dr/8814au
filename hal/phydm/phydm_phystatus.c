@@ -1239,15 +1239,14 @@ void phydm_rx_physts_1st_type(struct dm_struct *dm,
 			    pktinfo->data_rate <= ODM_RATE54M) {
 				val_s8 = phy_sts->sigevm;
 			} else if (i < RF_PATH_C) {
-				if (phy_sts->rxevm[i] == -128)
-					phy_sts->rxevm[i] = -25;
-
+				/* -128: no measurement; the status itself is left as received */
 				val_s8 = phy_sts->rxevm[i];
+				if (val_s8 == -128)
+					val_s8 = -25;
 			} else {
-				if (phy_sts->rxevm_cd[i - 2] == -128)
-					phy_sts->rxevm_cd[i - 2] = -25;
-
 				val_s8 = phy_sts->rxevm_cd[i - 2];
+				if (val_s8 == -128)
+					val_s8 = -25;
 			}
 			/*@[EVM to 0~100%]*/
 			val = phydm_evm_2_percent(val_s8);
