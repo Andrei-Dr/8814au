@@ -4880,14 +4880,20 @@ netdev_tx_t rtw_monitor_xmit_entry(struct sk_buff *skb, struct net_device *ndev)
 		pattrib->seqnum = 0;
 	pattrib->last_txcmdsz = pattrib->pktlen;
 
-	dump_mgntframe(padapter, pmgntframe);
-
 	/*
-	 * injected frames bypass rtw_count_tx_stats(); count them for the
-	 * netdev unless dump_mgntframe() dropped them (RTW_CANNOT_RUN)
+	 * dump_mgntframe() with its result: the frame is counted as sent only
+	 * when the HAL took it, and RTW_CANNOT_RUN is read once, so a frame
+	 * already handed to USB is never counted as dropped.
 	 */
-	if (RTW_CANNOT_RUN(padapter))
+	if (RTW_CANNOT_RUN(padapter)) {
+		rtw_free_xmitbuf(pxmitpriv, pmgntframe->pxmitbuf);
+		rtw_free_xmitframe(pxmitpriv, pmgntframe);
 		goto fail;
+	}
+	if (rtw_hal_mgnt_xmit(padapter, pmgntframe) != _SUCCESS)
+		goto fail;
+
+	/* injected frames bypass rtw_count_tx_stats(): count them for the netdev */
 	if (vif) {
 		/* the vif has no stats hook: its own counters are the netdev's */
 		ndev->stats.tx_packets++;
