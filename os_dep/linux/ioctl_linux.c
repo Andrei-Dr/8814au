@@ -5776,8 +5776,17 @@ static int rtw_rereg_nd_name(struct net_device *dev,
 	if (wrqu->data.length > IFNAMSIZ)
 		return -EFAULT;
 
-	if (copy_from_user(new_ifname, wrqu->data.pointer, IFNAMSIZ))
+	/*
+	 * Copy only what user space passed, into a zeroed buffer, and refuse a
+	 * name that fills IFNAMSIZ without a terminator, or that the core would
+	 * reject (empty, ".", "..", '/', ':' or whitespace), before anything is
+	 * torn down: rtw_change_ifname() unregisters the current netdev first.
+	 */
+	_rtw_memset(new_ifname, 0, sizeof(new_ifname));
+	if (copy_from_user(new_ifname, wrqu->data.pointer, wrqu->data.length))
 		return -EFAULT;
+	if (strnlen(new_ifname, IFNAMSIZ) == IFNAMSIZ || !dev_valid_name(new_ifname))
+		return -EINVAL;
 
 	if (0 == strcmp(rereg_priv->old_ifname, new_ifname))
 		return ret;
