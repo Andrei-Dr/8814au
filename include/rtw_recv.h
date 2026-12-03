@@ -315,6 +315,11 @@ using enter_critical section to protect
 #endif
 
 #if defined(CONFIG_USB_HCI) && defined(PLATFORM_LINUX) && !defined(CONFIG_USE_USB_BUFFER_ALLOC_RX)
+/*
+ * The skb-based USB RX path keeps every bulk-in slot alive (park, retry,
+ * halt recovery, rx_skb_queue bound; os_dep/linux/usb_ops_linux.c) and
+ * counts each way a slot leaves the submit/complete cycle.
+ */
 #define CONFIG_RTW_RX_URB_RECOVERY
 
 /*

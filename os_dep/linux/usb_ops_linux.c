@@ -927,6 +927,8 @@ enum {
 #define RTW_RX_URB_ERR_BUDGET	NR_RECVBUFF
 /* rx_urb_flags bit: the bulk-in endpoint stalled, the retry work clears it */
 #define RTW_RX_URB_HALT		0
+/* filled buffers waiting for the RX tasklet; each pins a ~64 KB allocation */
+#define RTW_RX_SKBQ_MAX		(4 * NR_RECVBUFF)
 
 void usb_read_port_complete(struct urb *purb, struct pt_regs *regs);
 
@@ -1312,6 +1314,8 @@ void usb_read_port_complete(struct urb *purb, struct pt_regs *regs)
 			ATOMIC_INC(&precvpriv->rx_urb_stats.bad_len);
 			usb_rx_urb_submit(padapter, precvbuf, GFP_ATOMIC);
 		} else {
+			u32 qlen = skb_queue_len(&precvpriv->rx_skb_queue);
+
 			if (ATOMIC_READ(&precvpriv->rx_urb_err_burst)) {
 				/* the error streak is over: so is its backoff */
 				ATOMIC_SET(&precvpriv->rx_urb_err_burst, 0);
@@ -1324,16 +1328,29 @@ void usb_read_port_complete(struct urb *purb, struct pt_regs *regs)
 			 */
 			rtw_reset_continual_io_error(adapter_to_dvobj(padapter));
 
-			precvbuf->transfer_len = purb->actual_length;
-			skb_put(precvbuf->pskb, purb->actual_length);
-			skb_queue_tail(&precvpriv->rx_skb_queue, precvbuf->pskb);
+			if (qlen >= RTW_RX_SKBQ_MAX) {
+				/*
+				 * The tasklet lags this far behind: drop the aggregate and
+				 * resubmit with the same buffer, so the queue cannot pin an
+				 * unbounded number of 40 KB buffers.
+				 */
+				ATOMIC_INC(&precvpriv->rx_urb_stats.skbq_drop);
+				usb_rx_urb_log(padapter, "rx_skb_queue full, aggregate dropped", qlen);
+			} else {
+				if (qlen >= precvpriv->rx_urb_stats.skbq_hwm)
+					precvpriv->rx_urb_stats.skbq_hwm = qlen + 1;
 
-			#ifndef CONFIG_FIX_NR_BULKIN_BUFFER
-			if (skb_queue_len(&precvpriv->rx_skb_queue) <= 1)
-			#endif
-				tasklet_schedule(&precvpriv->recv_tasklet);
+				precvbuf->transfer_len = purb->actual_length;
+				skb_put(precvbuf->pskb, purb->actual_length);
+				skb_queue_tail(&precvpriv->rx_skb_queue, precvbuf->pskb);
 
-			precvbuf->pskb = NULL;
+				#ifndef CONFIG_FIX_NR_BULKIN_BUFFER
+				if (skb_queue_len(&precvpriv->rx_skb_queue) <= 1)
+				#endif
+					tasklet_schedule(&precvpriv->recv_tasklet);
+
+				precvbuf->pskb = NULL;
+			}
 			usb_rx_urb_submit(padapter, precvbuf, GFP_ATOMIC);
 		}
 	} else
