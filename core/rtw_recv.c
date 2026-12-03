@@ -4432,6 +4432,8 @@ int recv_func_posthandle(_adapter *padapter, union recv_frame *prframe)
 			, FUNC_ADPT_ARG(padapter));
 		#endif
 		DBG_COUNTER(padapter->rx_logs.core_rx_post_defrag_err);
+		/* queued or dropped (and counted) by the defrag code: not a received packet */
+		ret = _FAIL;
 		goto _recv_data_drop;
 	}
 
