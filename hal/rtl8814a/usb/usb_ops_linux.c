@@ -133,6 +133,11 @@ int recvbuf2recvframe(PADAPTER padapter, void *ptr)
 	do {
 		precvframe = rtw_alloc_recvframe(pfree_recv_queue);
 		if (precvframe == NULL) {
+			/*
+			 * No recv_frame left for the rest of this USB aggregate:
+			 * count what is lost so it shows up in rx_dropped.
+			 */
+			precvpriv->rx_drop += pkt_cnt ? pkt_cnt : 1;
 			RTW_INFO("%s()-%d: rtw_alloc_recvframe() failed! RX Drop!\n", __FUNCTION__, __LINE__);
 			goto _exit_recvbuf2recvframe;
 		}
@@ -150,6 +155,8 @@ int recvbuf2recvframe(PADAPTER padapter, void *ptr)
 		if ((pattrib->pkt_len <= 0) || (pkt_offset > transfer_len)) {
 			RTW_INFO("%s()-%d: RX Warning!,pkt_len<=0 or pkt_offset> transfer_len\n", __FUNCTION__, __LINE__);
 			rtw_free_recvframe(precvframe, pfree_recv_queue);
+			/* lengths no longer trusted: the rest of the aggregate is lost */
+			precvpriv->rx_drop += pkt_cnt ? pkt_cnt : 1;
 			goto _exit_recvbuf2recvframe;
 		}
 
@@ -174,9 +181,10 @@ int recvbuf2recvframe(PADAPTER padapter, void *ptr)
 #endif
 		if (rtw_os_alloc_recvframe(padapter, precvframe,
 			(pbuf + pattrib->shift_sz + pattrib->drvinfo_sz + RXDESC_SIZE), pskb) == _FAIL) {
+			/* no skb for this frame: drop it alone, its length is valid */
 			rtw_free_recvframe(precvframe, pfree_recv_queue);
-
-			goto _exit_recvbuf2recvframe;
+			precvpriv->rx_drop++;
+			goto _next_frame;
 		}
 
 		recvframe_put(precvframe, pattrib->pkt_len);
@@ -196,7 +204,8 @@ _next_frame:
 #ifdef CONFIG_USB_RX_AGGREGATION
 		/* jaguar 8-byte alignment */
 		pkt_offset = (u16)_RND8(pkt_offset);
-		pkt_cnt--;
+		if (pkt_cnt)
+			pkt_cnt--;
 		pbuf += pkt_offset;
 #endif
 		transfer_len -= pkt_offset;
