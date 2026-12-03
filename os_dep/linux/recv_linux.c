@@ -56,6 +56,18 @@ int rtw_os_recvframe_duplicate_skb(_adapter *padapter, union recv_frame *pclonef
 	return res;
 }
 
+#ifdef CONFIG_RTW_NAPI
+/*
+ * Inside the NAPI poll's walk of the USB aggregates: running as the task
+ * that walks, and not in a hard interrupt on top of it. A reader on another
+ * CPU compares the marker with its own task, so it needs no lock.
+ */
+static inline bool rtw_recv_in_napi_poll(struct recv_priv *precvpriv)
+{
+	return READ_ONCE(precvpriv->rx_poll_task) == current && !hardirq_count();
+}
+#endif
+
 int rtw_os_alloc_recvframe(_adapter *padapter, union recv_frame *precvframe, u8 *pdata)
 {
 	int res = _SUCCESS;
@@ -138,6 +150,8 @@ int rtw_os_recv_resource_init(struct recv_priv *precvpriv, _adapter *padapter)
 
 #ifdef CONFIG_RTW_NAPI
 	skb_queue_head_init(&precvpriv->rx_napi_skb_queue);
+	precvpriv->rx_poll_task = NULL;
+	__skb_queue_head_init(&precvpriv->rx_poll_skbs);
 #endif /* CONFIG_RTW_NAPI */
 
 	return res;
@@ -302,14 +316,57 @@ _pkt *rtw_os_alloc_msdu_pkt(union recv_frame *prframe, const u8 *da, const u8 *s
 }
 
 #ifdef CONFIG_RTW_NAPI
+/* Hands one frame to the stack. Only from the NAPI poll of @padapter. */
+static u8 napi_deliver(_adapter *padapter, _pkt *pskb)
+{
+	u8 rx_ok = _FALSE;
+
+#ifdef CONFIG_RTW_GRO
+	if (padapter->registrypriv.en_gro) {
+#if (LINUX_VERSION_CODE < KERNEL_VERSION(5, 12, 0))
+		if (rtw_napi_gro_receive(&padapter->napi, pskb) != GRO_DROP)
+			rx_ok = _TRUE;
+#else
+		rtw_napi_gro_receive(&padapter->napi, pskb);
+		rx_ok = _TRUE;
+#endif
+		goto out;
+	}
+#endif /* CONFIG_RTW_GRO */
+
+	if (rtw_netif_receive_skb(padapter->pnetdev, pskb) == NET_RX_SUCCESS)
+		rx_ok = _TRUE;
+
+#ifdef CONFIG_RTW_GRO
+out:
+#endif
+	if (rx_ok == _TRUE)
+		DBG_COUNTER(padapter->rx_logs.os_netif_ok);
+	else
+		DBG_COUNTER(padapter->rx_logs.os_netif_err);
+
+	return rx_ok;
+}
+
+/*
+ * The frames the poll's walk indicated out of one USB aggregate go up
+ * together: the parser and the stack each run over a batch, which a small
+ * instruction cache handles better than one frame of each in turn.
+ */
+void rtw_recv_poll_deliver(_adapter *padapter)
+{
+	_pkt *pskb;
+
+	while ((pskb = __skb_dequeue(&padapter->recvpriv.rx_poll_skbs)) != NULL)
+		napi_deliver(padapter, pskb);
+}
+
+/* the frames other contexts queued for the poll */
 static int napi_recv(_adapter *padapter, int budget)
 {
 	_pkt *pskb;
 	struct recv_priv *precvpriv = &padapter->recvpriv;
 	int work_done = 0;
-	struct registry_priv *pregistrypriv = &padapter->registrypriv;
-	u8 rx_ok;
-
 
 	while ((work_done < budget) &&
 	       (!skb_queue_empty(&precvpriv->rx_napi_skb_queue))) {
@@ -317,31 +374,8 @@ static int napi_recv(_adapter *padapter, int budget)
 		if (!pskb)
 			break;
 
-		rx_ok = _FALSE;
-
-#ifdef CONFIG_RTW_GRO
-		if (pregistrypriv->en_gro) {
-#if (LINUX_VERSION_CODE < KERNEL_VERSION(5, 12, 0))
-			if (rtw_napi_gro_receive(&padapter->napi, pskb) != GRO_DROP)
-				rx_ok = _TRUE;
-#else
-			rtw_napi_gro_receive(&padapter->napi, pskb);
-			rx_ok = _TRUE;
-#endif
-			goto next;
-		}
-#endif /* CONFIG_RTW_GRO */
-
-		if (rtw_netif_receive_skb(padapter->pnetdev, pskb) == NET_RX_SUCCESS)
-			rx_ok = _TRUE;
-
-next:
-		if (rx_ok == _TRUE) {
+		if (napi_deliver(padapter, pskb) == _TRUE)
 			work_done++;
-			DBG_COUNTER(padapter->rx_logs.os_netif_ok);
-		} else {
-			DBG_COUNTER(padapter->rx_logs.os_netif_err);
-		}
 	}
 
 	return work_done;
@@ -355,17 +389,29 @@ int rtw_recv_napi_poll(struct napi_struct *napi, int budget)
 
 
 	work_done = napi_recv(padapter, budget);
+#ifdef CONFIG_RTW_USB_RX_NAPI_WALK
+	/* then the filled USB buffers, which belong to the primary adapter */
+	if (work_done < budget && is_primary_adapter(padapter))
+		work_done += usb_recv_poll(padapter, budget - work_done);
+#endif
 	if (work_done < budget) {
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 19, 0)) && defined(CONFIG_PCI_HCI)
 		napi_complete_done(napi, work_done);
 #else
 		napi_complete(napi);
 #endif
-		if (!skb_queue_empty(&precvpriv->rx_napi_skb_queue))
+		if (!skb_queue_empty(&precvpriv->rx_napi_skb_queue)
+#ifdef CONFIG_RTW_USB_RX_NAPI_WALK
+		    || (is_primary_adapter(padapter) && usb_recv_poll_pending(padapter))
+#endif
+		   )
 			napi_schedule(napi);
+
+		return work_done;
 	}
 
-	return work_done;
+	/* the walk stops at an aggregate boundary: more than the budget may have gone up */
+	return budget;
 }
 
 #ifdef CONFIG_RTW_NAPI_DYNAMIC
@@ -539,6 +585,24 @@ void rtw_os_recv_indicate_pkt(_adapter *padapter, _pkt *pkt, union recv_frame *r
 			&& adapter_to_dvobj(padapter)->en_napi_dynamic
 			#endif
 		) {
+			/*
+			 * Indicated by the poll's own walk of a USB aggregate: no
+			 * locked queue, no napi_schedule(); the walk delivers it.
+			 * Only while no other context has frames waiting for the
+			 * poll: a reorder timer on another CPU, or the tasklet's
+			 * last walk before NAPI took over, queued older frames
+			 * there, and what the walk indicates after them goes
+			 * behind them. The timer and the walk indicate under the
+			 * reorder lock of the frame's TID, which orders this test
+			 * against the timer's queueing; it takes no queue lock.
+			 * One load per frame.
+			 */
+			if (rtw_recv_in_napi_poll(precvpriv)
+			    && READ_ONCE(precvpriv->rx_napi_skb_queue.next)
+			       == (struct sk_buff *)&precvpriv->rx_napi_skb_queue) {
+				__skb_queue_tail(&precvpriv->rx_poll_skbs, pkt);
+				return;
+			}
 			skb_queue_tail(&precvpriv->rx_napi_skb_queue, pkt);
 			#ifndef CONFIG_RTW_NAPI_V2
 			napi_schedule(&padapter->napi);

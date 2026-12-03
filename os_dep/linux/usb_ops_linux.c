@@ -897,22 +897,61 @@ u32 usb_read_port(struct intf_hdl *pintfhdl, u32 addr, u32 cnt, u8 *rmem)
 }
 #else	/* CONFIG_USE_USB_BUFFER_ALLOC_RX */
 
+/* rx_urb_flags bit: the tasklet, the NAPI poll or a holder (usb_rx_walk_hold()) is walking the RX path */
+#define RTW_RX_URB_WALKING	1
+/* rx_urb_flags bit: a holder wants the walk or has it; the tasklet and the poll start no walk */
+#define RTW_RX_URB_HOLD		2
+
+static void usb_rx_kick(_adapter *padapter);
+
 #ifdef CONFIG_RTW_RX_SELFTEST
 /*
  * Keep the RX walk (recvbuf2recvframe) to the caller: whoever walks receive
  * buffers stays out between hold and release. Process context; the caller
  * runs with bottom halves off until the release. Only the RX self-test of
  * debug builds uses it, to walk a buffer of its own.
+ *
+ * The tasklet and the NAPI poll share the walker bit, so the caller takes
+ * it too: with bottom halves off first, so that no walker on this CPU can
+ * find the bit held and spin on it.
+ *
+ * How long the caller waits: it sets RTW_RX_URB_HOLD first, and a tasklet or
+ * a poll that sees it starts no walk and does not come back by itself (the
+ * release kicks it). So the bit is free after at most the walk that was
+ * already on, one aggregate of the tasklet or one budget of the poll, on
+ * another CPU; a saturated receive path cannot keep taking it. On one CPU
+ * the first try succeeds: a walk runs with bottom halves off to its end.
+ * Holders exclude each other through the walker bit. The release of one
+ * clears the hold bit for all, so a holder that waits sets it again on every
+ * try and once more when it has the walk: it waits for the other holder and
+ * then for at most one walk that slipped in between.
  */
 void usb_rx_walk_hold(_adapter *padapter)
 {
-	tasklet_disable(&padapter->recvpriv.recv_tasklet);
-	local_bh_disable();
+	struct recv_priv *precvpriv = &padapter->recvpriv;
+
+	for (;;) {
+		set_bit(RTW_RX_URB_HOLD, &precvpriv->rx_urb_flags);
+		local_bh_disable();
+		if (!test_and_set_bit(RTW_RX_URB_WALKING, &precvpriv->rx_urb_flags)) {
+			set_bit(RTW_RX_URB_HOLD, &precvpriv->rx_urb_flags);
+			return;
+		}
+		/* a walk is on, on another CPU: the last one before us, or another holder */
+		local_bh_enable();
+		rtw_msleep_os(1);
+	}
 }
 
 void usb_rx_walk_release(_adapter *padapter)
 {
-	tasklet_enable(&padapter->recvpriv.recv_tasklet);
+	struct recv_priv *precvpriv = &padapter->recvpriv;
+
+	clear_bit(RTW_RX_URB_WALKING, &precvpriv->rx_urb_flags);
+	clear_bit(RTW_RX_URB_HOLD, &precvpriv->rx_urb_flags);
+	/* walkers that stepped aside left their buffers on the queue */
+	if (!RTW_CANNOT_RX(padapter) && !skb_queue_empty(&precvpriv->rx_skb_queue))
+		usb_rx_kick(padapter);
 	local_bh_enable();
 }
 #endif /* CONFIG_RTW_RX_SELFTEST */
@@ -952,7 +991,7 @@ enum {
 #define RTW_RX_URB_ERR_BUDGET	NR_RECVBUFF
 /* rx_urb_flags bit: the bulk-in endpoint stalled, the retry work clears it */
 #define RTW_RX_URB_HALT		0
-/* filled buffers waiting for the RX tasklet; each pins a ~64 KB allocation */
+/* filled buffers waiting for the RX walk (tasklet or NAPI poll); each pins a ~64 KB allocation */
 #define RTW_RX_SKBQ_MAX		(4 * NR_RECVBUFF)
 
 void usb_read_port_complete(struct urb *purb, struct pt_regs *regs);
@@ -1048,7 +1087,7 @@ static int usb_rx_urb_submit(_adapter *adapter, struct recv_buf *precvbuf, gfp_t
 		#endif
 
 		if (precvbuf->pskb == NULL) {
-			/* the tasklet or the retry work submits it when a buffer frees up */
+			/* the RX walk or the retry work submits it when a buffer frees up */
 			ATOMIC_INC(&precvpriv->rx_urb_stats.alloc_err);
 			usb_rx_urb_log(adapter, "buffer allocation failed, slot parked", -ENOMEM);
 			usb_rx_urb_park(adapter, precvbuf);
@@ -1283,6 +1322,18 @@ void usb_rx_urb_quiesce(_adapter *padapter)
 	 * completion and every submit sees DF_RX_BIT.
 	 */
 	tasklet_kill(&precvpriv->recv_tasklet);
+#ifdef CONFIG_RTW_USB_RX_NAPI_WALK
+	/*
+	 * A poll that began its walk before DF_RX_BIT: one that begins now sees
+	 * the bit and leaves. The poll sets the walker bit (a full barrier) and
+	 * then reads DF_RX_BIT; this side stored DF_RX_BIT (a plain store, in
+	 * the caller) and now reads the walker bit: without a barrier between
+	 * its two steps each side could miss the other's store.
+	 */
+	smp_mb();
+	while (test_bit(RTW_RX_URB_WALKING, &precvpriv->rx_urb_flags))
+		rtw_msleep_os(1);
+#endif
 	cancel_delayed_work_sync(&precvpriv->rx_urb_retry_work);
 	for (i = 0; i < NR_RECVBUFF; i++, precvbuf++) {
 		if (precvbuf->purb)
@@ -1291,7 +1342,7 @@ void usb_rx_urb_quiesce(_adapter *padapter)
 
 	while (rtw_dequeue_recvbuf(&precvpriv->recv_buf_pending_queue) != NULL)
 		;
-	/* filled buffers the tasklet did not get to are stale after a stop */
+	/* filled buffers the RX walk did not get to are stale after a stop */
 	while ((pskb = skb_dequeue(&precvpriv->rx_skb_queue)) != NULL) {
 		skb_reset_tail_pointer(pskb);
 		pskb->len = 0;
@@ -1303,38 +1354,146 @@ void usb_rx_urb_quiesce(_adapter *padapter)
 	clear_bit(RTW_RX_URB_HALT, &precvpriv->rx_urb_flags);
 }
 
+/*
+ * One filled buffer off rx_skb_queue: parse the aggregate, put the buffer
+ * back and feed a parked slot with it. _FALSE when RX cannot run: the buffer
+ * is freed and the caller stops walking.
+ */
+static bool usb_recv_aggregate(_adapter *padapter, _pkt *pskb)
+{
+	struct recv_priv	*precvpriv = &padapter->recvpriv;
+	struct recv_buf	*precvbuf;
+
+	if (RTW_CANNOT_RUN(padapter)) {
+		RTW_INFO("%s => bDriverStopped(%s) OR bSurpriseRemoved(%s)\n"
+			, __func__
+			, rtw_is_drv_stopped(padapter) ? "True" : "False"
+			, rtw_is_surprise_removed(padapter) ? "True" : "False");
+		#ifdef CONFIG_PREALLOC_RX_SKB_BUFFER
+		if (rtw_free_skb_premem(pskb) != 0)
+		#endif /* CONFIG_PREALLOC_RX_SKB_BUFFER */
+			rtw_skb_free(pskb);
+		return _FALSE;
+	}
+
+	recvbuf2recvframe(padapter, pskb);
+
+	skb_reset_tail_pointer(pskb);
+	pskb->len = 0;
+
+	skb_queue_tail(&precvpriv->free_recv_skb_queue, pskb);
+
+	/* a buffer just freed up: give it to a parked slot without waiting for the work */
+	precvbuf = rtw_dequeue_recvbuf(&precvpriv->recv_buf_pending_queue);
+	if (NULL != precvbuf)
+		usb_rx_urb_submit(padapter, precvbuf, GFP_ATOMIC);
+
+	return _TRUE;
+}
+
+#ifdef CONFIG_RTW_USB_RX_NAPI_WALK
+/* the NAPI poll takes the filled buffers while NAPI is up; the tasklet otherwise */
+static bool usb_rx_napi_up(_adapter *padapter)
+{
+	return padapter->registrypriv.en_napi && READ_ONCE(padapter->napi_state) == NAPI_ENABLE;
+}
+
+/*
+ * Filled buffers the poll should come back for. A stopped RX leaves them to
+ * usb_rx_urb_quiesce(), a holder (usb_rx_walk_hold()) kicks when it is done.
+ */
+bool usb_recv_poll_pending(_adapter *padapter)
+{
+	struct recv_priv *precvpriv = &padapter->recvpriv;
+
+	return !RTW_CANNOT_RX(padapter) && !test_bit(RTW_RX_URB_HOLD, &precvpriv->rx_urb_flags)
+	       && !skb_queue_empty(&precvpriv->rx_skb_queue);
+}
+
+/*
+ * Called from rtw_recv_napi_poll(): walks filled buffers until about @budget
+ * frames went up. The frames the walk indicates out of an aggregate are
+ * collected without a lock (rtw_os_recv_indicate_pkt() sees rx_poll_task)
+ * and handed to the stack when that aggregate is parsed. Returns the frames
+ * received; an aggregate without one still counts as work, so the walk is
+ * bounded.
+ */
+int usb_recv_poll(_adapter *padapter, int budget)
+{
+	struct recv_priv	*precvpriv = &padapter->recvpriv;
+	_pkt			*pskb;
+	int			done = 0;
+	u64			before;
+
+	/* a holder has the walk or waits for it: it kicks when it is done */
+	if (test_bit(RTW_RX_URB_HOLD, &precvpriv->rx_urb_flags))
+		return 0;
+	/*
+	 * The tasklet is still in a walk it began before NAPI came up (once per
+	 * NAPI start, it ends within one aggregate): poll again. With bottom
+	 * halves preemptible (PREEMPT_RT) the tasklet can be preempted in that
+	 * walk and this poll then comes back for as long; nothing is lost.
+	 */
+	if (test_and_set_bit(RTW_RX_URB_WALKING, &precvpriv->rx_urb_flags))
+		return budget;
+
+	WRITE_ONCE(precvpriv->rx_poll_task, current);
+	/* RX being stopped: usb_rx_urb_quiesce() waits for this walk and takes the buffers */
+	while (done < budget && !RTW_CANNOT_RX(padapter)
+	       && (pskb = skb_dequeue(&precvpriv->rx_skb_queue)) != NULL) {
+		before = precvpriv->rx_pkts;
+		if (!usb_recv_aggregate(padapter, pskb))
+			break;
+		rtw_recv_poll_deliver(padapter);
+		done += max_t(int, 1, precvpriv->rx_pkts - before);
+	}
+	rtw_recv_poll_deliver(padapter);
+	WRITE_ONCE(precvpriv->rx_poll_task, NULL);
+	clear_bit(RTW_RX_URB_WALKING, &precvpriv->rx_urb_flags);
+
+	return done;
+}
+#endif /* CONFIG_RTW_USB_RX_NAPI_WALK */
+
+/* a filled buffer is on rx_skb_queue: wake whoever walks it */
+static void usb_rx_kick(_adapter *padapter)
+{
+#ifdef CONFIG_RTW_USB_RX_NAPI_WALK
+	if (usb_rx_napi_up(padapter)) {
+		napi_schedule(&padapter->napi);
+		return;
+	}
+#endif
+	tasklet_schedule(&padapter->recvpriv.recv_tasklet);
+}
+
 void usb_recv_tasklet(void *priv)
 {
 	_pkt			*pskb;
 	_adapter		*padapter = (_adapter *)priv;
 	struct recv_priv	*precvpriv = &padapter->recvpriv;
-	struct recv_buf	*precvbuf = NULL;
+
+	/* a holder has the walk or waits for it: it kicks when it is done */
+	if (test_bit(RTW_RX_URB_HOLD, &precvpriv->rx_urb_flags))
+		return;
+	/* one walker at a time: the NAPI poll has the queue, come back after it (it ends within its budget) */
+	if (test_and_set_bit(RTW_RX_URB_WALKING, &precvpriv->rx_urb_flags)) {
+		tasklet_schedule(&precvpriv->recv_tasklet);
+		return;
+	}
 
 	while (NULL != (pskb = skb_dequeue(&precvpriv->rx_skb_queue))) {
-
-		if (RTW_CANNOT_RUN(padapter)) {
-			RTW_INFO("recv_tasklet => bDriverStopped(%s) OR bSurpriseRemoved(%s)\n"
-				, rtw_is_drv_stopped(padapter) ? "True" : "False"
-				, rtw_is_surprise_removed(padapter) ? "True" : "False");
-			#ifdef CONFIG_PREALLOC_RX_SKB_BUFFER
-			if (rtw_free_skb_premem(pskb) != 0)
-			#endif /* CONFIG_PREALLOC_RX_SKB_BUFFER */
-				rtw_skb_free(pskb);
+		if (!usb_recv_aggregate(padapter, pskb))
+			break;
+#ifdef CONFIG_RTW_USB_RX_NAPI_WALK
+		/* NAPI came up meanwhile: the poll takes the rest */
+		if (usb_rx_napi_up(padapter)) {
+			napi_schedule(&padapter->napi);
 			break;
 		}
-
-		recvbuf2recvframe(padapter, pskb);
-
-		skb_reset_tail_pointer(pskb);
-		pskb->len = 0;
-
-		skb_queue_tail(&precvpriv->free_recv_skb_queue, pskb);
-
-		/* a buffer just freed up: give it to a parked slot without waiting for the work */
-		precvbuf = rtw_dequeue_recvbuf(&precvpriv->recv_buf_pending_queue);
-		if (NULL != precvbuf)
-			usb_rx_urb_submit(padapter, precvbuf, GFP_ATOMIC);
+#endif
 	}
+	clear_bit(RTW_RX_URB_WALKING, &precvpriv->rx_urb_flags);
 }
 
 void usb_read_port_complete(struct urb *purb, struct pt_regs *regs)
@@ -1379,7 +1538,7 @@ void usb_read_port_complete(struct urb *purb, struct pt_regs *regs)
 
 			if (qlen >= RTW_RX_SKBQ_MAX) {
 				/*
-				 * The tasklet lags this far behind: drop the aggregate and
+				 * The RX walk lags this far behind: drop the aggregate and
 				 * resubmit with the same buffer, so the queue cannot pin an
 				 * unbounded number of 40 KB buffers.
 				 */
@@ -1395,11 +1554,11 @@ void usb_read_port_complete(struct urb *purb, struct pt_regs *regs)
 				precvbuf->pskb = NULL;
 			}
 			/*
-			 * The queue is not empty: make sure the tasklet runs. Scheduling
-			 * only on the first buffer left leftovers from a tasklet that
+			 * The queue is not empty: make sure it gets walked. Kicking
+			 * only on the first buffer left leftovers from a walk that
 			 * quit under RTW_CANNOT_RUN unprocessed for good.
 			 */
-			tasklet_schedule(&precvpriv->recv_tasklet);
+			usb_rx_kick(padapter);
 
 			usb_rx_urb_submit(padapter, precvbuf, GFP_ATOMIC);
 		}

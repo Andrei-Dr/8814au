@@ -58,6 +58,7 @@ void rtw_os_read_port(_adapter *padapter, struct recv_buf *precvbuf);
 #include <linux/netdevice.h>	/* struct napi_struct */
 
 int rtw_recv_napi_poll(struct napi_struct *, int budget);
+void rtw_recv_poll_deliver(_adapter *padapter);
 #ifdef CONFIG_RTW_NAPI_DYNAMIC
 void dynamic_napi_th_chk (_adapter *adapter);
 #endif /* CONFIG_RTW_NAPI_DYNAMIC */

@@ -324,6 +324,10 @@ using enter_critical section to protect
  * counts each way a slot leaves the submit/complete cycle.
  */
 #define CONFIG_RTW_RX_URB_RECOVERY
+#ifdef CONFIG_RTW_NAPI
+/* the NAPI poll walks the filled USB buffers itself (usb_recv_poll()) */
+#define CONFIG_RTW_USB_RX_NAPI_WALK
+#endif
 
 /*
  * One counter per way a bulk-in URB slot leaves the normal submit/complete
@@ -508,6 +512,19 @@ struct recv_priv {
 	struct sk_buff_head rx_skb_queue;
 #ifdef CONFIG_RTW_NAPI
 		struct sk_buff_head rx_napi_skb_queue;
+		/*
+		 * The task rtw_recv_napi_poll() is walking USB aggregates as right
+		 * now; NULL when no walk is on. The poll runs with bottom halves
+		 * off and the walk never sleeps, whether it is in softirq context
+		 * on top of that task, in a NAPI thread or in a busy-polling
+		 * reader: until the walk ends, only the walk and hard interrupts
+		 * run as that task. A frame the walk indicates goes on
+		 * rx_poll_skbs, which only the walk touches (no lock), and up the
+		 * stack when its aggregate is parsed. Any other context queues
+		 * its frames on rx_napi_skb_queue for the poll.
+		 */
+		struct task_struct *rx_poll_task;
+		struct sk_buff_head rx_poll_skbs;
 #endif 
 #ifdef CONFIG_RX_INDICATE_QUEUE
 	_tasklet rx_indicate_tasklet;

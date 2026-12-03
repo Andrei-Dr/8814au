@@ -1787,7 +1787,7 @@ static const char rtw_ethtool_stat_names[][ETH_GSTRING_LEN] = {
 #undef RTW_RX_URB_STAT_NAME
 	"rx_urb_in_flight",	/* bulk-in URBs submitted and not yet completed */
 	"rx_urb_parked",	/* slots waiting to be resubmitted */
-	"rx_skbq_len",		/* filled buffers waiting for the RX tasklet */
+	"rx_skbq_len",		/* filled buffers waiting for the RX walk */
 	"rx_skbq_hwm",
 #endif
 	"sta_tim_wake",		/* TIM answers due: the AP held frames for us while awake */
@@ -2119,8 +2119,9 @@ void rtw_os_ndev_unregister(_adapter *adapter)
 
 #ifdef CONFIG_RTW_NAPI
 	if (adapter->napi_state == NAPI_ENABLE) {
+		/* the flag first: a kick that still chose NAPI after napi_disable() would be lost */
+		WRITE_ONCE(adapter->napi_state, NAPI_DISABLE);
 		napi_disable(&adapter->napi);
-		adapter->napi_state = NAPI_DISABLE;
 	}
 	netif_napi_del(&adapter->napi);
 #endif /* CONFIG_RTW_NAPI */
@@ -3129,8 +3130,9 @@ _netdev_virtual_iface_open_error:
 
 #ifdef CONFIG_RTW_NAPI
 	if(padapter->napi_state == NAPI_ENABLE) {
+		/* the flag first: a kick that still chose NAPI after napi_disable() would be lost */
+		WRITE_ONCE(padapter->napi_state, NAPI_DISABLE);
 		napi_disable(&padapter->napi);
-		padapter->napi_state = NAPI_DISABLE;
 	}
 #endif
 
@@ -3777,8 +3779,9 @@ netdev_open_error:
 
 	#ifdef CONFIG_RTW_NAPI
 	if(padapter->napi_state == NAPI_ENABLE) {
+		/* the flag first: a kick that still chose NAPI after napi_disable() would be lost */
+		WRITE_ONCE(padapter->napi_state, NAPI_DISABLE);
 		napi_disable(&padapter->napi);
-		padapter->napi_state = NAPI_DISABLE;
 	}
 	#endif
 
@@ -3933,8 +3936,9 @@ netdev_open_error:
 
 #ifdef CONFIG_RTW_NAPI
 	if(padapter->napi_state == NAPI_ENABLE) {
+		/* the flag first: a kick that still chose NAPI after napi_disable() would be lost */
+		WRITE_ONCE(padapter->napi_state, NAPI_DISABLE);
 		napi_disable(&padapter->napi);
-		padapter->napi_state = NAPI_DISABLE;
 	}
 #endif
 
