@@ -2023,6 +2023,18 @@ sint validate_recv_data_frame(_adapter *adapter, union recv_frame *precv_frame)
 	bretry = GetRetry(ptr);
 	a4_shift = (pattrib->to_fr_ds == 3) ? ETH_ALEN : 0;
 
+	/*
+	 * The header as parsed below (QoS control, HT control), plus the
+	 * smallest IV + ICV of any cipher for a protected frame: the PN checks
+	 * read 8 bytes past the header.
+	 */
+	if (unlikely(precv_frame->u.hdr.len < WLAN_HDR_A3_LEN + a4_shift
+		+ (pattrib->qos ? 2 + (pattrib->order ? 4 : 0) : 0)
+		+ (pattrib->privacy ? 8 : 0))) {
+		adapter->recvpriv.rx_drop++;
+		return _FAIL;
+	}
+
 	/* some address fields are different when using AMSDU */
 	if (pattrib->qos)
 		pattrib->amsdu = GetAMsdu(ptr + WLAN_HDR_A3_LEN + a4_shift);
@@ -2154,6 +2166,14 @@ pre_validate_status_chk:
 
 
 		SET_ICE_IV_LEN(pattrib->iv_len, pattrib->icv_len, pattrib->encrypt);
+
+		/* decryption and the ICV trim assume both are present */
+		if (unlikely(precv_frame->u.hdr.len
+			< pattrib->hdrlen + pattrib->iv_len + pattrib->icv_len)) {
+			adapter->recvpriv.rx_drop++;
+			ret = _FAIL;
+			goto exit;
+		}
 	} else {
 		pattrib->encrypt = 0;
 		pattrib->iv_len = pattrib->icv_len = 0;
@@ -2250,6 +2270,27 @@ sint validate_recv_frame(_adapter *adapter, union recv_frame *precv_frame)
 
 	type =  GetFrameType(ptr);
 	subtype = get_frame_sub_type(ptr); /* bit(7)~bit(2) */
+
+	/*
+	 * Management and data headers take 24 bytes before the fields below.
+	 * Control frames here are read up to the transmitter address (16) and a
+	 * BAR up to its starting sequence (20); ACK and CTS carry no
+	 * transmitter and nothing on this path uses them.
+	 */
+	if (unlikely(precv_frame->u.hdr.len < WLAN_HDR_A3_LEN)) {
+		/* a valid ACK or CTS is not a drop, just of no use here */
+		if (type == WIFI_CTRL_TYPE && (subtype == WIFI_ACK || subtype == WIFI_CTS)
+			&& precv_frame->u.hdr.len >= 10) {
+			retval = _FAIL;
+			goto exit;
+		}
+		if (type != WIFI_CTRL_TYPE || precv_frame->u.hdr.len < 16
+			|| (subtype == WIFI_BAR && precv_frame->u.hdr.len < 20)) {
+			precvpriv->rx_drop++;
+			retval = _FAIL;
+			goto exit;
+		}
+	}
 
 	pattrib->to_fr_ds = get_tofr_ds(ptr);
 
