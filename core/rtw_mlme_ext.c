@@ -12182,6 +12182,12 @@ static void rtw_mlmeext_disconnect(_adapter *padapter)
 		self_action = MLME_STA_DISCONNECTED;
 	else if (MLME_IS_ADHOC(padapter) || MLME_IS_ADHOC_MASTER(padapter))
 		self_action = MLME_ADHOC_STOPPED;
+	else if (MLME_IS_MONITOR(padapter) && is_client_associated_to_ap(padapter))
+		/* station link torn down by a switch to monitor: fw_state already says monitor */
+		self_action = MLME_STA_DISCONNECTED;
+	else if (MLME_IS_MONITOR(padapter))
+		/* no link to tear down; netdev close still sends a disconnect */
+		self_action = MLME_ACTION_NONE;
 	else {
 		RTW_INFO("state:0x%x\n", MLME_STATE(padapter));
 		/*
@@ -12201,8 +12207,8 @@ static void rtw_mlmeext_disconnect(_adapter *padapter)
 	if (self_action == MLME_STA_DISCONNECTED)
 		rtw_hal_rcr_set_chk_bssid(padapter, self_action);
 
-	/* set MSR to no link state->infra. mode */
-	Set_MSR(padapter, _HW_STATE_STATION_);
+	/* set MSR to no link state->infra. mode; monitor mode keeps its no-link MSR */
+	Set_MSR(padapter, MLME_IS_MONITOR(padapter) ? _HW_STATE_NOLINK_ : _HW_STATE_STATION_);
 
 	/* check if sta is ASIX peer and fix IOT issue if it is. */
 	if (_rtw_memcmp(get_my_bssid(&pmlmeinfo->network) , ASIX_ID , 3)) {
