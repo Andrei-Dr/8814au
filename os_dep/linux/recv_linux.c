@@ -686,9 +686,14 @@ void rtw_hostapd_mlme_rx(_adapter *padapter, union recv_frame *precv_frame)
 }
 #endif /* CONFIG_HOSTAPD_MLME */
 
+/*
+ * Delivers a monitor frame to the stack. Always consumes precv_frame, and
+ * counts a frame it could not deliver in rx_drop.
+ */
 int rtw_recv_monitor(_adapter *padapter, union recv_frame *precv_frame)
 {
 	int ret = _FAIL;
+	unsigned int len;
 	struct recv_priv *precvpriv;
 	_queue	*pfree_recv_queue;
 	_pkt *skb;
@@ -704,6 +709,7 @@ int rtw_recv_monitor(_adapter *padapter, union recv_frame *precv_frame)
 	skb = precv_frame->u.hdr.pkt;
 	if (skb == NULL) {
 		RTW_INFO("%s :skb==NULL something wrong!!!!\n", __func__);
+		precvpriv->rx_drop++;
 		goto _recv_drop;
 	}
 
@@ -713,16 +719,21 @@ int rtw_recv_monitor(_adapter *padapter, union recv_frame *precv_frame)
 	skb->ip_summed = CHECKSUM_NONE;
 	skb->pkt_type = PACKET_OTHERHOST;
 	skb->protocol = htons(0x0019); /* ETH_P_80211_RAW */
+	len = skb->len;
 
-	/* monitor frames bypass count_rx_stats(); rx_pkts is counted by the caller */
-	precvpriv->rx_bytes += skb->len;
-
-	rtw_netif_rx(padapter->pnetdev, skb);
-
-	/* pointers to NULL before rtw_free_recvframe() */
+	/* pointers to NULL before rtw_free_recvframe(): the stack owns the skb now */
 	precv_frame->u.hdr.pkt = NULL;
 
-	ret = _SUCCESS;
+	/*
+	 * Monitor frames bypass count_rx_stats(): rx_pkts is counted by the
+	 * caller on _SUCCESS. A full backlog drops (and frees) the skb, which
+	 * must show up as dropped, not received.
+	 */
+	if (rtw_netif_rx(padapter->pnetdev, skb) == NET_RX_SUCCESS) {
+		precvpriv->rx_bytes += len;
+		ret = _SUCCESS;
+	} else
+		precvpriv->rx_drop++;
 
 _recv_drop:
 

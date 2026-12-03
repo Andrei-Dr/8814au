@@ -4201,6 +4201,7 @@ int recv_frame_monitor(_adapter *padapter, union recv_frame *rframe)
 	/* fill radiotap header */
 	if (fill_radiotap_hdr(padapter, rframe, (u8 *)pskb) == _FAIL) {
 		ret = _FAIL;
+		padapter->recvpriv.rx_drop++;
 		rtw_free_recvframe(rframe, pfree_recv_queue); /* free this recv_frame */
 		goto exit;
 	}
@@ -4214,15 +4215,11 @@ int recv_frame_monitor(_adapter *padapter, union recv_frame *rframe)
 	rframe->u.hdr.rx_end = skb_end_pointer(pskb);
 
 	if (!RTW_CANNOT_RUN(padapter)) {
-		/* indicate this recv_frame */
+		/* consumes rframe and counts its own drops; freeing it again here was a double free */
 		ret = rtw_recv_monitor(padapter, rframe);
-		if (ret != _SUCCESS) {
-			ret = _FAIL;
-			rtw_free_recvframe(rframe, pfree_recv_queue); /* free this recv_frame */
-			goto exit;
-		}
 	} else {
 		ret = _FAIL;
+		padapter->recvpriv.rx_drop++;
 		rtw_free_recvframe(rframe, pfree_recv_queue); /* free this recv_frame */
 		goto exit;
 	}
@@ -4388,11 +4385,12 @@ int recv_func(_adapter *padapter, union recv_frame *rframe)
 	u8 *ptr = rframe->u.hdr.rx_data;
 #endif
 	if (check_fwstate(mlmepriv, WIFI_MONITOR_STATE)) {
-		/* monitor mode */
+		/* monitor mode: a frame that did not reach the stack is not received */
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 24))
-		recv_frame_monitor(padapter, rframe);
-#endif
+		ret = recv_frame_monitor(padapter, rframe);
+#else
 		ret = _SUCCESS;
+#endif
 		goto exit;
 	} else
 		{}
