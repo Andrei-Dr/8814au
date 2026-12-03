@@ -230,7 +230,7 @@ int recvbuf2recvframe(PADAPTER padapter, void *ptr)
 		}
 #endif
 		if (rtw_os_alloc_recvframe(padapter, precvframe,
-			(pbuf + pattrib->shift_sz + pattrib->drvinfo_sz + RXDESC_SIZE), pskb) == _FAIL) {
+			(pbuf + pattrib->shift_sz + pattrib->drvinfo_sz + RXDESC_SIZE)) == _FAIL) {
 			/* no skb for this frame: drop it alone, its length is valid */
 			rtw_free_recvframe(precvframe, pfree_recv_queue);
 			precvpriv->rx_drop++;

@@ -56,7 +56,7 @@ int rtw_os_recvframe_duplicate_skb(_adapter *padapter, union recv_frame *pclonef
 	return res;
 }
 
-int rtw_os_alloc_recvframe(_adapter *padapter, union recv_frame *precvframe, u8 *pdata, _pkt *pskb)
+int rtw_os_alloc_recvframe(_adapter *padapter, union recv_frame *precvframe, u8 *pdata)
 {
 	int res = _SUCCESS;
 	u8	shift_sz = 0;
@@ -107,64 +107,16 @@ int rtw_os_alloc_recvframe(_adapter *padapter, union recv_frame *precvframe, u8 
 		_rtw_memcpy(pkt_copy->data, pdata, skb_len);
 		precvframe->u.hdr.rx_data = precvframe->u.hdr.rx_tail = pkt_copy->data;
 	} else {
-#if 0
-		{
-			rtw_free_recvframe(precvframe_if2, &precvpriv->free_recv_queue);
-			rtw_enqueue_recvbuf_to_head(precvbuf, &precvpriv->recv_buf_pending_queue);
-
-			/* The case of can't allocate skb is serious and may never be recovered,
-			 once bDriverStopped is enable, this task should be stopped.*/
-			if (!rtw_is_drv_stopped(secondary_padapter))
-#ifdef PLATFORM_LINUX
-				tasklet_schedule(&precvpriv->recv_tasklet);
-#endif
-			return ret;
-		}
-
-#endif
-
-#ifdef CONFIG_USE_USB_BUFFER_ALLOC_RX
-		RTW_INFO("%s:can not allocate memory for skb copy\n", __func__);
-
+		/*
+		 * No skb: the caller drops this frame alone. A clone of the
+		 * USB aggregate is no fallback: the aggregate goes back to its
+		 * slot after parsing and the next transfer overwrites the
+		 * bytes the clone still hands to the stack (whose TCP/UDP
+		 * checksum the hardware already vouched for).
+		 */
 		precvframe->u.hdr.pkt = NULL;
-
-		/* rtw_free_recvframe(precvframe, pfree_recv_queue); */
-		/*exit_rtw_os_recv_resource_alloc;*/
-
 		res = _FAIL;
-#else
-		if ((pattrib->mfrag == 1) && (pattrib->frag_num == 0)) {
-			RTW_INFO("%s: alloc_skb fail , drop frag frame\n", __FUNCTION__);
-			/* rtw_free_recvframe(precvframe, pfree_recv_queue); */
-			res = _FAIL;
-			goto exit_rtw_os_recv_resource_alloc;
-		}
-
-		if (pskb == NULL) {
-			res = _FAIL;
-			goto exit_rtw_os_recv_resource_alloc;
-		}
-
-		precvframe->u.hdr.pkt = rtw_skb_clone(pskb);
-		if (precvframe->u.hdr.pkt) {
-			precvframe->u.hdr.pkt->dev = padapter->pnetdev;
-			precvframe->u.hdr.rx_head = precvframe->u.hdr.rx_data = precvframe->u.hdr.rx_tail = pdata;
-			/*
-			 * The clone shares the USB buffer with the frames after this
-			 * one: the frame may not grow into them (reassembly appends
-			 * up to rx_end).
-			 */
-			precvframe->u.hdr.rx_end = pdata + skb_len;
-		} else {
-			RTW_INFO("%s: rtw_skb_clone fail\n", __FUNCTION__);
-			/* rtw_free_recvframe(precvframe, pfree_recv_queue); */
-			/*exit_rtw_os_recv_resource_alloc;*/
-			res = _FAIL;
-		}
-#endif
 	}
-
-exit_rtw_os_recv_resource_alloc:
 
 	return res;
 
