@@ -4003,7 +4003,7 @@ static sint fill_radiotap_hdr(_adapter *padapter, union recv_frame *precvframe, 
 	u8 cur_ch = rtw_get_oper_ch(padapter);
 	struct rtw_rx_rtap rtap;
 	u8 hdr_buf[RTW_RX_RTAP_MAX_LEN];
-	unsigned int rt_len;
+	unsigned int rt_len, i;
 	u8 *ptr;
 
 	_rtw_memset(&rtap, 0, sizeof(rtap));
@@ -4020,8 +4020,27 @@ static sint fill_radiotap_hdr(_adapter *padapter, union recv_frame *precvframe, 
 		rtap.have_bw = 1;
 		rtap.bw = pattrib->bw;
 		rtap.signal = pattrib->phy_info.recv_signal_power;
+		/*
+		 * Per chain: the OFDM part of the PHY status reports each RX
+		 * path's power; for a CCK frame there is one value only, the
+		 * combined one. A path that is off, or reports the bottom of
+		 * the scale or no attenuation at all, has measured nothing.
+		 */
+		if (pattrib->data_rate > DESC_RATE11M) {
+			for (i = 0; i < RTW_RX_RTAP_CHAINS; i++) {
+				s8 pwr = pattrib->phy_info.rx_pwr[i];
+
+				if (!(pHalData->odmpriv.rx_ant_status & BIT(i))
+					|| pwr <= -110 || pwr >= 0)
+					continue;
+				rtap.chain_mask |= BIT(i);
+				rtap.chain_signal[i] = pwr;
+			}
+		}
 		precvpriv->mon_ppdu_bw = rtap.bw;
 		precvpriv->mon_ppdu_signal = rtap.signal;
+		precvpriv->mon_ppdu_chain_mask = rtap.chain_mask;
+		_rtw_memcpy(precvpriv->mon_ppdu_chain_signal, rtap.chain_signal, RTW_RX_RTAP_CHAINS);
 		precvpriv->mon_ppdu_ch = cur_ch;
 		precvpriv->mon_ppdu_rate = pattrib->data_rate;
 		precvpriv->mon_ppdu_scrambler = pattrib->scrambler;
@@ -4042,6 +4061,8 @@ static sint fill_radiotap_hdr(_adapter *padapter, union recv_frame *precvframe, 
 		rtap.in_ampdu = 1;
 		rtap.bw = precvpriv->mon_ppdu_bw;
 		rtap.signal = precvpriv->mon_ppdu_signal;
+		rtap.chain_mask = precvpriv->mon_ppdu_chain_mask;
+		_rtw_memcpy(rtap.chain_signal, precvpriv->mon_ppdu_chain_signal, RTW_RX_RTAP_CHAINS);
 	} else {
 		precvpriv->mon_ppdu_valid = 0;
 	}

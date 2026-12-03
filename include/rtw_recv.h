@@ -456,6 +456,8 @@ struct recv_priv {
 	u8	mon_ppdu_valid;
 	u8	mon_ppdu_bw;
 	s8	mon_ppdu_signal;
+	u8	mon_ppdu_chain_mask;	/* RX chains with a signal value */
+	s8	mon_ppdu_chain_signal[RTW_RX_RTAP_CHAINS];
 	u8	mon_ppdu_ch;
 	u8	mon_ppdu_ta[ETH_ALEN];
 	u8	mon_ppdu_rate;
