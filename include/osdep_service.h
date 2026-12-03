@@ -310,8 +310,53 @@ _pkt *rtw_os_pkt_copy(_pkt *pkt);
 void *rtw_os_pkt_data(_pkt *pkt);
 u32 rtw_os_pkt_len(_pkt *pkt);
 
+#ifdef PLATFORM_LINUX
+/*
+ * Inline on Linux: these run several times for every received frame, and
+ * with a constant size the compiler expands the copy or compare in place.
+ */
+static inline void _rtw_memcpy(void *dst, const void *src, u32 sz)
+{
+	memcpy(dst, src, sz);
+}
+
+/* _TRUE when the two areas are equal */
+static inline int _rtw_memcmp(const void *dst, const void *src, u32 sz)
+{
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 14, 0))
+	if (__builtin_constant_p(sz) && sz == ETH_ALEN)
+		return ether_addr_equal_unaligned(dst, src) ? _TRUE : _FALSE;
+#endif
+	return memcmp(dst, src, sz) ? _FALSE : _TRUE;
+}
+
+static inline void _rtw_memset(void *pbuf, int c, u32 sz)
+{
+	memset(pbuf, c, sz);
+}
+
+static inline void _rtw_init_listhead(_list *list)
+{
+	INIT_LIST_HEAD(list);
+}
+
+/* the list operations leave locking to the caller */
+static inline u32 rtw_is_list_empty(_list *phead)
+{
+	return list_empty(phead) ? _TRUE : _FALSE;
+}
+
+static inline void rtw_list_insert_head(_list *plist, _list *phead)
+{
+	list_add(plist, phead);
+}
+
+static inline void rtw_list_insert_tail(_list *plist, _list *phead)
+{
+	list_add_tail(plist, phead);
+}
+#else /* !PLATFORM_LINUX */
 extern void	_rtw_memcpy(void *dec, const void *sour, u32 sz);
-extern void _rtw_memmove(void *dst, const void *src, u32 sz);
 extern int	_rtw_memcmp(const void *dst, const void *src, u32 sz);
 extern void	_rtw_memset(void *pbuf, int c, u32 sz);
 
@@ -319,6 +364,9 @@ extern void	_rtw_init_listhead(_list *list);
 extern u32	rtw_is_list_empty(_list *phead);
 extern void	rtw_list_insert_head(_list *plist, _list *phead);
 extern void	rtw_list_insert_tail(_list *plist, _list *phead);
+#endif /* PLATFORM_LINUX */
+extern void _rtw_memmove(void *dst, const void *src, u32 sz);
+
 void rtw_list_splice(_list *list, _list *head);
 void rtw_list_splice_init(_list *list, _list *head);
 void rtw_list_splice_tail(_list *list, _list *head);
@@ -350,8 +398,20 @@ extern void	_rtw_spinunlock_ex(_lock	*plock);
 
 extern void	_rtw_init_queue(_queue *pqueue);
 extern void _rtw_deinit_queue(_queue *pqueue);
+#ifdef PLATFORM_LINUX
+static inline u32 _rtw_queue_empty(_queue *pqueue)
+{
+	return rtw_is_list_empty(&pqueue->queue);
+}
+
+static inline u32 rtw_end_of_queue_search(_list *head, _list *plist)
+{
+	return head == plist ? _TRUE : _FALSE;
+}
+#else /* !PLATFORM_LINUX */
 extern u32	_rtw_queue_empty(_queue	*pqueue);
 extern u32	rtw_end_of_queue_search(_list *queue, _list *pelement);
+#endif /* PLATFORM_LINUX */
 
 extern systime _rtw_get_current_time(void);
 extern u32	_rtw_systime_to_ms(systime stime);

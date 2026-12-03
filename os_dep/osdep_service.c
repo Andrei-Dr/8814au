@@ -919,6 +919,7 @@ inline u32 rtw_os_pkt_len(_pkt *pkt)
 #endif
 }
 
+#ifndef PLATFORM_LINUX /* static inline in osdep_service.h on Linux */
 void _rtw_memcpy(void *dst, const void *src, u32 sz)
 {
 
@@ -935,6 +936,7 @@ void _rtw_memcpy(void *dst, const void *src, u32 sz)
 #endif
 
 }
+#endif /* !PLATFORM_LINUX */
 
 inline void _rtw_memmove(void *dst, const void *src, u32 sz)
 {
@@ -945,6 +947,7 @@ inline void _rtw_memmove(void *dst, const void *src, u32 sz)
 #endif
 }
 
+#ifndef PLATFORM_LINUX /* static inlines in osdep_service.h on Linux */
 int	_rtw_memcmp(const void *dst, const void *src, u32 sz)
 {
 
@@ -992,6 +995,7 @@ void _rtw_memset(void *pbuf, int c, u32 sz)
 #endif
 
 }
+#endif /* !PLATFORM_LINUX */
 
 #ifdef PLATFORM_FREEBSD
 static inline void __list_add(_list *pnew, _list *pprev, _list *pnext)
@@ -1004,6 +1008,7 @@ static inline void __list_add(_list *pnew, _list *pprev, _list *pnext)
 #endif /* PLATFORM_FREEBSD */
 
 
+#ifndef PLATFORM_LINUX /* static inlines in osdep_service.h on Linux */
 void _rtw_init_listhead(_list *list)
 {
 
@@ -1100,6 +1105,7 @@ void rtw_list_insert_tail(_list *plist, _list *phead)
 #endif
 
 }
+#endif /* !PLATFORM_LINUX */
 
 inline void rtw_list_splice(_list *list, _list *head)
 {
@@ -1521,6 +1527,7 @@ void _rtw_deinit_queue(_queue *pqueue)
 	_rtw_spinlock_free(&(pqueue->lock));
 }
 
+#ifndef PLATFORM_LINUX /* static inlines in osdep_service.h on Linux */
 u32	  _rtw_queue_empty(_queue	*pqueue)
 {
 	return rtw_is_list_empty(&(pqueue->queue));
@@ -1534,6 +1541,7 @@ u32 rtw_end_of_queue_search(_list *head, _list *plist)
 	else
 		return _FALSE;
 }
+#endif /* !PLATFORM_LINUX */
 
 
 systime _rtw_get_current_time(void)
