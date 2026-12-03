@@ -1745,7 +1745,6 @@ static sint validate_mgmt_protect(_adapter *adapter, union recv_frame *precv_fra
 	u64* ipn;
 #endif
 
-	u8 *mgmt_DATA;
 	u32 data_len = 0;
 
 	sint ret;
@@ -1899,13 +1898,19 @@ bip_verify:
 	_rtw_memcpy(pattrib->ra, GetAddr1Ptr(ptr), ETH_ALEN);
 	_rtw_memcpy(pattrib->ta, get_addr2_ptr(ptr), ETH_ALEN);
 
-	/* actual management data frame body */
-	data_len = pattrib->pkt_len - pattrib->hdrlen - pattrib->iv_len - pattrib->icv_len;
-	mgmt_DATA = rtw_zmalloc(data_len);
-	if (mgmt_DATA == NULL) {
-		RTW_INFO(FUNC_ADPT_FMT" mgmt allocate fail  !!!!!!!!!\n", FUNC_ADPT_ARG(adapter));
+	/*
+	 * The frame must hold the CCMP header and MIC, and behind them the
+	 * fixed fields of its subtype: validate_recv_frame() checked those on
+	 * the encrypted length, the handlers read them from the decrypted one.
+	 */
+	if (precv_frame->u.hdr.len < pattrib->hdrlen + pattrib->iv_len + pattrib->icv_len
+		+ rtw_rx_mgmt_fixed_len(subtype)) {
+		rtw_rx_drop(&adapter->recvpriv, RTW_RX_DROP_MGMT_SHORT);
 		goto fail;
 	}
+
+	/* actual management data frame body */
+	data_len = precv_frame->u.hdr.len - pattrib->hdrlen - pattrib->iv_len - pattrib->icv_len;
 
 #if DBG_VALIDATE_MGMT_DEC
 	/* dump the packet content before decrypt */
@@ -1919,14 +1924,23 @@ bip_verify:
 	}
 #endif
 
-	precv_frame = decryptor(adapter, precv_frame);
-	/* save actual management data frame body */
-	_rtw_memcpy(mgmt_DATA, ptr + pattrib->hdrlen + pattrib->iv_len, data_len);
-	/* overwrite the iv field */
-	_rtw_memcpy(ptr + pattrib->hdrlen, mgmt_DATA, data_len);
-	/* remove the iv and icv length */
-	pattrib->pkt_len = pattrib->pkt_len - pattrib->iv_len - pattrib->icv_len;
-	rtw_mfree(mgmt_DATA, data_len);
+	/*
+	 * Not decryptor(): it frees the frame when decryption fails, and the
+	 * caller of this function frees every management frame itself.
+	 */
+	pattrib->key_index = (ptr[pattrib->hdrlen + 3] >> 6) & 0x3;
+	if (rtw_aes_decrypt(adapter, (u8 *)precv_frame) == _FAIL) {
+		#if DBG_VALIDATE_MGMT_PROTECT
+		RTW_INFO(FUNC_ADPT_FMT" mgmt descrypt fail  !!!!!!!!!\n", FUNC_ADPT_ARG(adapter));
+		#endif
+		goto fail;
+	}
+	pattrib->bdecrypted = _TRUE;
+
+	/* move the body over the CCMP header and drop that and the MIC from the frame */
+	_rtw_memmove(ptr + pattrib->hdrlen, ptr + pattrib->hdrlen + pattrib->iv_len, data_len);
+	recvframe_pull_tail(precv_frame, pattrib->iv_len + pattrib->icv_len);
+	pattrib->pkt_len = precv_frame->u.hdr.len;
 
 #if DBG_VALIDATE_MGMT_DEC
 	/* print packet content after decryption */
@@ -1939,13 +1953,6 @@ bip_verify:
 		printk("\n");
 	}
 #endif
-
-	if (!precv_frame) {
-		#if DBG_VALIDATE_MGMT_PROTECT
-		RTW_INFO(FUNC_ADPT_FMT" mgmt descrypt fail  !!!!!!!!!\n", FUNC_ADPT_ARG(adapter));
-		#endif
-		goto fail;
-	}
 
 exit:
 	return _SUCCESS;
