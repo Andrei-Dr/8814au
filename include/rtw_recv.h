@@ -489,6 +489,7 @@ struct sta_recv_priv {
 
 	/* _queue	blk_strms[MAX_RX_NUMBLKS]; */
 	_queue defrag_q;	 /* keeping the fragment frame until defrag */
+	systime defrag_start;	/* when defrag_q's first fragment arrived */
 
 	struct	stainfo_rxcache rxcache;
 	u16	bmc_tid_rxseq[16];
