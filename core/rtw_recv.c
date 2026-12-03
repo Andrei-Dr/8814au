@@ -485,9 +485,9 @@ sint recvframe_chkmic(_adapter *adapter,  union recv_frame *precvframe)
 	struct mlme_ext_priv	*pmlmeext = &adapter->mlmeextpriv;
 	struct mlme_ext_info	*pmlmeinfo = &(pmlmeext->mlmext_info);
 
-	stainfo = rtw_get_stainfo(&adapter->stapriv , &prxattrib->ta[0]);
-
 	if (prxattrib->encrypt == _TKIP_) {
+		/* Only TKIP needs the sta: skip the hash lookup for every CCMP frame */
+		stainfo = rtw_get_stainfo(&adapter->stapriv , &prxattrib->ta[0]);
 
 		/* calculate mic code */
 		if (stainfo != NULL) {
