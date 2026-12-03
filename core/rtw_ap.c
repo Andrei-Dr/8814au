@@ -2386,9 +2386,12 @@ int rtw_check_beacon_data(_adapter *padapter, u8 *pbuf,  int len)
 
 		/* Parsing VHT OPERATION IE */
 
-		if (vht_cap == _TRUE
-			&& MLME_IS_MESH(padapter) /* allow only mesh temporarily before VHT IE checking is ready */
-		) {
+		/*
+		 * Honor the VHT IEs userspace (hostapd, mesh) built from the
+		 * capabilities this driver advertises; rtw_check_for_vht20()
+		 * drops VHT80 when the HT IE does not carry 40 MHz.
+		 */
+		if (vht_cap == _TRUE) {
 			rtw_check_for_vht20(padapter, ie + _BEACON_IE_OFFSET_, pbss_network->IELength - _BEACON_IE_OFFSET_);
 			pmlmepriv->ori_vht_en = 1;
 			pmlmepriv->vhtpriv.vht_option = _TRUE;
