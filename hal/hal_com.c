@@ -13004,7 +13004,7 @@ ParseQualifiedString(
 		return _FALSE;
 
 	j = (*Start) - 2;
-	strncpy((char *)Out, (const char *)(In + i), j - i + 1);
+	memcpy(Out, In + i, j - i + 1);
 
 	return _TRUE;
 }
