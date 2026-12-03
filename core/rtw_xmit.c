@@ -4742,14 +4742,11 @@ static void rtw_inject_set_rate(_adapter *padapter, const struct rtw_inject_rate
 }
 
 /*
- * The main transmit(tx) entry
- *
- * Return
- *	1	enqueue
- *	0	success, hardware will handle this xmit frame(packet)
- *	<0	fail
+ * Transmit entry of a monitor interface (ndo_start_xmit semantics): the skb
+ * is consumed and NETDEV_TX_OK returned, whether the frame was sent or
+ * dropped; NETDEV_TX_BUSY leaves the skb to the stack with the queue stopped.
  */
-s32 rtw_monitor_xmit_entry(struct sk_buff *skb, struct net_device *ndev)
+netdev_tx_t rtw_monitor_xmit_entry(struct sk_buff *skb, struct net_device *ndev)
 {
 	u16 frame_ctl;
 	_adapter *padapter = (_adapter *)rtw_netdev_priv(ndev);
@@ -4902,7 +4899,7 @@ s32 rtw_monitor_xmit_entry(struct sk_buff *skb, struct net_device *ndev)
 
 	/* the frame was copied into the management buffer */
 	rtw_skb_free(skb);
-	return 0;
+	return NETDEV_TX_OK;
 
 fail:
 	/* rejected frames show up in the netdev tx_dropped counter */
@@ -4911,7 +4908,7 @@ fail:
 	else
 		pxmitpriv->tx_drop++;
 	rtw_skb_free(skb);
-	return 0;
+	return NETDEV_TX_OK;
 }
 #endif
 

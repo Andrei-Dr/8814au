@@ -4575,8 +4575,10 @@ static int rtw_cfg80211_monitor_if_close(struct net_device *ndev)
 /*
  * Raw injection through a monitor vif (iw ... interface add ... type
  * monitor) takes the same bounded entry as a monitor-mode interface.
+ * ndo_start_xmit: the exact netdev_tx_t prototype keeps kCFI kernels from
+ * trapping on the call.
  */
-static int rtw_cfg80211_monitor_if_xmit_entry(struct sk_buff *skb, struct net_device *ndev)
+static netdev_tx_t rtw_cfg80211_monitor_if_xmit_entry(struct sk_buff *skb, struct net_device *ndev)
 {
 #ifdef CONFIG_DFS_MASTER
 	_adapter *padapter = (_adapter *)rtw_netdev_priv(ndev);
