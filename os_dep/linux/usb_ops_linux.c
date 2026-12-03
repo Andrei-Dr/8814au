@@ -1231,6 +1231,7 @@ void usb_rx_urb_quiesce(_adapter *padapter)
 {
 	struct recv_priv *precvpriv = &padapter->recvpriv;
 	struct recv_buf *precvbuf = (struct recv_buf *)precvpriv->precv_buf;
+	_pkt *pskb;
 	int i;
 
 	/*
@@ -1249,6 +1250,12 @@ void usb_rx_urb_quiesce(_adapter *padapter)
 
 	while (rtw_dequeue_recvbuf(&precvpriv->recv_buf_pending_queue) != NULL)
 		;
+	/* filled buffers the tasklet did not get to are stale after a stop */
+	while ((pskb = skb_dequeue(&precvpriv->rx_skb_queue)) != NULL) {
+		skb_reset_tail_pointer(pskb);
+		pskb->len = 0;
+		skb_queue_tail(&precvpriv->free_recv_skb_queue, pskb);
+	}
 	precvpriv->rx_urb_retry_ms = 0;
 	ATOMIC_SET(&precvpriv->rx_urb_err_burst, 0);
 	/* the next start resubmits every slot; a halt that is still set re-stalls */
@@ -1343,14 +1350,15 @@ void usb_read_port_complete(struct urb *purb, struct pt_regs *regs)
 				precvbuf->transfer_len = purb->actual_length;
 				skb_put(precvbuf->pskb, purb->actual_length);
 				skb_queue_tail(&precvpriv->rx_skb_queue, precvbuf->pskb);
-
-				#ifndef CONFIG_FIX_NR_BULKIN_BUFFER
-				if (skb_queue_len(&precvpriv->rx_skb_queue) <= 1)
-				#endif
-					tasklet_schedule(&precvpriv->recv_tasklet);
-
 				precvbuf->pskb = NULL;
 			}
+			/*
+			 * The queue is not empty: make sure the tasklet runs. Scheduling
+			 * only on the first buffer left leftovers from a tasklet that
+			 * quit under RTW_CANNOT_RUN unprocessed for good.
+			 */
+			tasklet_schedule(&precvpriv->recv_tasklet);
+
 			usb_rx_urb_submit(padapter, precvbuf, GFP_ATOMIC);
 		}
 	} else
