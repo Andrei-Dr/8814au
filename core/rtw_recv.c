@@ -2504,6 +2504,16 @@ static void recvframe_expand_pkt(
 #endif /*#ifndef CONFIG_SDIO_RX_COPY*/
 #endif
 
+/*
+ * Fragments are reassembled in place in the first fragment's buffer,
+ * which bounds every copy: 1664 bytes for a first fragment of up to 1650
+ * (os_dep/linux/recv_linux.c), so a fragmented MSDU larger than that is
+ * dropped, not reassembled. This cap on the body (an 802.11 MSDU of 2304
+ * bytes plus a TKIP MIC) only bites when the first fragment itself is
+ * larger. No PN continuity or TID check is made across fragments.
+ */
+#define RTW_DEFRAG_MAX_BODY	(2304 + 8)
+
 /* perform defrag */
 union recv_frame *recvframe_defrag(_adapter *adapter, _queue *defrag_q);
 union recv_frame *recvframe_defrag(_adapter *adapter, _queue *defrag_q)
@@ -2514,6 +2524,7 @@ union recv_frame *recvframe_defrag(_adapter *adapter, _queue *defrag_q)
 	struct recv_frame_hdr *pfhdr, *pnfhdr;
 	union recv_frame *prframe, *pnextrframe;
 	_queue	*pfree_recv_queue;
+	uint	max_len;
 
 
 	curfragnum = 0;
@@ -2525,14 +2536,11 @@ union recv_frame *recvframe_defrag(_adapter *adapter, _queue *defrag_q)
 	pfhdr = &prframe->u.hdr;
 	rtw_list_delete(&(prframe->u.list));
 
-	if (curfragnum != pfhdr->attrib.frag_num) {
-		/* the first fragment number must be 0 */
-		/* free the whole queue */
-		rtw_free_recvframe(prframe, pfree_recv_queue);
-		rtw_free_recvframe_queue(defrag_q, pfree_recv_queue);
+	/* the first fragment number must be 0 */
+	if (curfragnum != pfhdr->attrib.frag_num)
+		goto drop;
 
-		return NULL;
-	}
+	max_len = pfhdr->attrib.hdrlen + pfhdr->attrib.iv_len + RTW_DEFRAG_MAX_BODY;
 
 #if defined(CONFIG_SDIO_HCI) || defined(CONFIG_GSPI_HCI)
 #ifndef CONFIG_SDIO_RX_COPY
@@ -2553,15 +2561,10 @@ union recv_frame *recvframe_defrag(_adapter *adapter, _queue *defrag_q)
 		pnfhdr = &pnextrframe->u.hdr;
 
 
-		/* check the fragment sequence  (2nd ~n fragment frame) */
-
-		if (curfragnum != pnfhdr->attrib.frag_num) {
-			/* the fragment number must be increasing  (after decache) */
-			/* release the defrag_q & prframe */
-			rtw_free_recvframe(prframe, pfree_recv_queue);
-			rtw_free_recvframe_queue(defrag_q, pfree_recv_queue);
-			return NULL;
-		}
+		/* fragments of one MSDU: one sequence number, increasing fragment numbers */
+		if (curfragnum != pnfhdr->attrib.frag_num
+			|| pnfhdr->attrib.seq_num != pfhdr->attrib.seq_num)
+			goto drop;
 
 		curfragnum++;
 
@@ -2570,12 +2573,18 @@ union recv_frame *recvframe_defrag(_adapter *adapter, _queue *defrag_q)
 
 		wlanhdr_offset = pnfhdr->attrib.hdrlen + pnfhdr->attrib.iv_len;
 
-		recvframe_pull(pnextrframe, wlanhdr_offset);
+		if (recvframe_pull(pnextrframe, wlanhdr_offset) == NULL)
+			goto drop;
 
 		/* append  to first fragment frame's tail (if privacy frame, pull the ICV) */
-		recvframe_pull_tail(prframe, pfhdr->attrib.icv_len);
+		if (recvframe_pull_tail(prframe, pfhdr->attrib.icv_len) == NULL)
+			goto drop;
 
-		/* memcpy */
+		/* the payload must fit the first fragment's buffer before it is copied */
+		if (pnfhdr->len > (uint)(pfhdr->rx_end - pfhdr->rx_tail)
+			|| pfhdr->len + pnfhdr->len > max_len)
+			goto drop;
+
 		_rtw_memcpy(pfhdr->rx_tail, pnfhdr->rx_data, pnfhdr->len);
 
 		recvframe_put(prframe, pnfhdr->len);
@@ -2588,9 +2597,14 @@ union recv_frame *recvframe_defrag(_adapter *adapter, _queue *defrag_q)
 	/* free the defrag_q queue and return the prframe */
 	rtw_free_recvframe_queue(defrag_q, pfree_recv_queue);
 
-
-
 	return prframe;
+
+drop:
+	/* the MSDU is lost: free every fragment and count it once */
+	rtw_free_recvframe(prframe, pfree_recv_queue);
+	rtw_free_recvframe_queue(defrag_q, pfree_recv_queue);
+	adapter->recvpriv.rx_drop++;
+	return NULL;
 }
 
 /* check if need to defrag, if needed queue the frame to defrag_q */
