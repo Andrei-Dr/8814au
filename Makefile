@@ -2315,6 +2315,22 @@ endif
 
 ifneq ($(KERNELRELEASE),)
 
+########### cfg80211 API probes ###########################
+# Distro and stable kernels backport cfg80211 prototype changes without the
+# version number moving, so read the prototypes from the target kernel's
+# cfg80211.h. Without the header the code falls back to version checks.
+RTW_CFG80211_H := $(firstword $(wildcard $(srctree)/include/net/cfg80211.h))
+ifneq ($(RTW_CFG80211_H),)
+# 1 if the cfg80211_ops member $(1) has a parameter matching $(2), else 0
+rtw_cfg80211_op_has = $(shell sh $(src)/tools/cfg80211-op-has.sh $(RTW_CFG80211_H) $(1) '$(2)')
+ccflags-y += -DRTW_CFG80211_PROBED
+ccflags-y += -DRTW_SET_MONITOR_CHANNEL_HAS_NDEV=$(call rtw_cfg80211_op_has,set_monitor_channel,struct net_device)
+ccflags-y += -DRTW_SET_WIPHY_PARAMS_HAS_RADIO_IDX=$(call rtw_cfg80211_op_has,set_wiphy_params,radio_idx)
+ccflags-y += -DRTW_SET_TX_POWER_HAS_RADIO_IDX=$(call rtw_cfg80211_op_has,set_tx_power,radio_idx)
+ccflags-y += -DRTW_GET_TX_POWER_HAS_RADIO_IDX=$(call rtw_cfg80211_op_has,get_tx_power,radio_idx)
+ccflags-y += -DRTW_GET_TX_POWER_HAS_LINK_ID=$(call rtw_cfg80211_op_has,get_tx_power,link_id)
+endif
+
 ########### this part for *.mk ############################
 include $(src)/hal/phydm/phydm.mk
 

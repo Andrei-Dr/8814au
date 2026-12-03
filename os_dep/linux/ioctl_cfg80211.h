@@ -15,6 +15,19 @@
 #ifndef __IOCTL_CFG80211_H__
 #define __IOCTL_CFG80211_H__
 
+/*
+ * cfg80211_ops prototype variants. The Makefile probes them from the target
+ * kernel's cfg80211.h (RTW_CFG80211_PROBED) because distro and stable kernels
+ * backport them; these version checks are the fallback without the header.
+ */
+#ifndef RTW_CFG80211_PROBED
+#define RTW_SET_MONITOR_CHANNEL_HAS_NDEV (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 12, 101))
+#define RTW_SET_WIPHY_PARAMS_HAS_RADIO_IDX (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 17, 0))
+#define RTW_SET_TX_POWER_HAS_RADIO_IDX (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 17, 0))
+#define RTW_GET_TX_POWER_HAS_RADIO_IDX (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 17, 0))
+#define RTW_GET_TX_POWER_HAS_LINK_ID (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 14, 0))
+#endif
+
 #define RTW_CFG80211_BLOCK_DISCON_WHEN_CONNECT		BIT0
 #define RTW_CFG80211_BLOCK_DISCON_WHEN_DISCONNECT	BIT1
 
