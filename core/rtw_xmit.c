@@ -4505,6 +4505,8 @@ static void do_queue_select(_adapter	*padapter, struct pkt_attrib *pattrib)
 #define RTW_INJECT_MIN_FRAME_LEN	10
 /* frame control through sequence control */
 #define RTW_INJECT_SEQ_END		24
+/* the FCS a sender may leave on the frame (radiotap FLAGS F_FCS) */
+#define RTW_INJECT_FCS_LEN		4
 
 /* the descriptor's DATA_RETRY_LIMIT field is 6 bits wide */
 #define RTW_INJECT_RETRY_LIMIT_MAX	63
@@ -4520,6 +4522,7 @@ enum rtw_inject_rate_kind {
 
 /* what the radiotap header of an injected frame asks for */
 struct rtw_inject_req {
+	u8 has_fcs;
 	u8 has_tx_flags;
 	u8 has_retries;
 	u16 tx_flags;
@@ -4566,6 +4569,9 @@ static int rtw_inject_parse_radiotap(u8 *rtap, unsigned int rtap_len, struct rtw
 		if (!it.is_radiotap_ns)
 			continue;
 		switch (it.this_arg_index) {
+		case IEEE80211_RADIOTAP_FLAGS:
+			req->has_fcs = !!(*it.this_arg & IEEE80211_RADIOTAP_F_FCS);
+			break;
 		case IEEE80211_RADIOTAP_TX_FLAGS:
 			req->has_tx_flags = 1;
 			req->tx_flags = get_unaligned_le16(it.this_arg);
@@ -4793,6 +4799,13 @@ netdev_tx_t rtw_monitor_xmit_entry(struct sk_buff *skb, struct net_device *ndev)
 		goto fail;
 #endif /* CONFIG_CUSTOMER_ALIBABA_GENERAL */
 	len = skb->len - rtap_len;
+
+	/* the hardware appends its own FCS: leave the sender's off, as mac80211 does */
+	if (req.has_fcs) {
+		if (unlikely(len < RTW_INJECT_FCS_LEN))
+			goto fail;
+		len -= RTW_INJECT_FCS_LEN;
+	}
 
 	/*
 	 * The frame is copied after the TX descriptor into a management xmit
