@@ -102,6 +102,31 @@ void interrupt_handler_8814au(_adapter *padapter, u16 pkt_len, u8 *pbuf)
 #endif /* CONFIG_SUPPORT_USB_INT */
 
 
+/* the largest MPDU 802.11 carries (VHT, 11454 bytes) */
+#define RX_DESC_MAX_PKT_LEN	11454
+
+/*
+ * Whether an RX descriptor's fields are in range (the checks rtw88 makes):
+ * a driver-info size of zero or the PHY status size the MAC is set up for,
+ * and a length no MPDU exceeds. Both locate a C2H payload too. For a
+ * received frame also a known rate and PHY status only with driver info
+ * to hold it; nothing reads either for a C2H packet, so they are not
+ * required of one. A failure condemns this frame only: the caller has
+ * already checked that the length chain reaches the next descriptor.
+ */
+static inline u8 rx_desc_fields_valid(struct rx_pkt_attrib *pattrib)
+{
+	if ((pattrib->drvinfo_sz != 0 && pattrib->drvinfo_sz != DRVINFO_SZ * 8)
+		|| pattrib->pkt_len > RX_DESC_MAX_PKT_LEN)
+		return _FALSE;
+
+	if (pattrib->pkt_rpt_type != NORMAL_RX)
+		return _TRUE;
+
+	return pattrib->data_rate <= DESC_RATEVHTSS4MCS9
+		&& (pattrib->physt == 0 || pattrib->drvinfo_sz != 0);
+}
+
 int recvbuf2recvframe(PADAPTER padapter, void *ptr)
 {
 	u8	*pbuf;
@@ -161,6 +186,14 @@ int recvbuf2recvframe(PADAPTER padapter, void *ptr)
 			/* lengths no longer trusted: the rest of the aggregate is lost */
 			precvpriv->rx_drop += pkt_cnt ? pkt_cnt : 1;
 			goto _exit_recvbuf2recvframe;
+		}
+
+		/* a field out of range condemns this frame alone; a C2H report is not a dropped frame */
+		if (!rx_desc_fields_valid(pattrib)) {
+			rtw_free_recvframe(precvframe, pfree_recv_queue);
+			if (pattrib->pkt_rpt_type == NORMAL_RX)
+				precvpriv->rx_drop++;
+			goto _next_frame;
 		}
 
 		/*
