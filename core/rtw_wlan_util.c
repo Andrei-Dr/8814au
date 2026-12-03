@@ -2746,13 +2746,17 @@ void process_csa_ie(_adapter *padapter, u8 *ies, uint ies_len)
 }
 #endif /* CONFIG_DFS */
 
-void parsing_eapol_packet(_adapter *padapter, u8 *key_payload, struct sta_info *psta, u8 trx_type)
+/* key_payload: len bytes of an EAPOL packet, of which nothing is trusted to be there */
+void parsing_eapol_packet(_adapter *padapter, u8 *key_payload, u32 len, struct sta_info *psta, u8 trx_type)
 {
 	struct security_priv *psecuritypriv = &(padapter->securitypriv);
 	struct ieee802_1x_hdr *hdr;
 	struct wpa_eapol_key *key;
 	u16 key_info, key_data_length;
 	char *trx_msg = trx_type ? "send" : "recv";
+
+	if (len < sizeof(*hdr))
+		return;
 
 	hdr = (struct ieee802_1x_hdr *) key_payload;
 
@@ -2767,6 +2771,10 @@ void parsing_eapol_packet(_adapter *padapter, u8 *key_payload, struct sta_info *
 		return;
 	}
 
+	/* an EAPOL-Key packet: the key descriptor is read up to its data length */
+	if (len < sizeof(*hdr) + sizeof(*key))
+		return;
+
 	key = (struct wpa_eapol_key *) (hdr + 1);
 	key_info = be16_to_cpu(*((u16 *)(key->key_info)));
 	key_data_length = be16_to_cpu(*((u16 *)(key->key_data_length)));
@@ -2778,7 +2786,7 @@ void parsing_eapol_packet(_adapter *padapter, u8 *key_payload, struct sta_info *
 			RTW_PRINT("%s eapol packet - WPA Group Key 2/2\n", trx_msg);
 
 			/* WPA key-handshake has completed */
-			if (psecuritypriv->ndisauthtype == Ndis802_11AuthModeWPAPSK)
+			if (psta && psecuritypriv->ndisauthtype == Ndis802_11AuthModeWPAPSK)
 				psta->state &= (~WIFI_UNDER_KEY_HANDSHAKE);
 		}
 	} else if (key_info & WPA_KEY_INFO_MIC) {
