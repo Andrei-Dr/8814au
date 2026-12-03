@@ -2259,9 +2259,9 @@ sint validate_recv_frame(_adapter *adapter, union recv_frame *precv_frame)
 
 #if 1 /* Dump rx packets */
 	{
-		u8 bDumpRxPkt = 0;
+		/* Read the flag directly: this runs once per received frame */
+		u8 bDumpRxPkt = GET_HAL_DATA(adapter)->bDumpRxPkt;
 
-		rtw_hal_get_def_var(adapter, HAL_DEF_DBG_DUMP_RXPKT, &(bDumpRxPkt));
 		if (bDumpRxPkt == 1) /* dump all rx packets */
 			dump_rx_packet(ptr);
 		else if ((bDumpRxPkt == 2) && (type == WIFI_MGT_TYPE))
