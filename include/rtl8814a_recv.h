@@ -15,6 +15,8 @@
 #ifndef __RTL8814A_RECV_H__
 #define __RTL8814A_RECV_H__
 
+#include <rtl8814a_rxparse.h>
+
 #if defined(CONFIG_USB_HCI)
 
 	#ifndef MAX_RECVBUF_SZ
@@ -181,6 +183,6 @@
 	#endif /*  CONFIG_SDIO_HCI */
 #endif
 
-void rtl8814_query_rx_desc_status(union recv_frame *precvframe, u8 *pdesc);
+void rtl8814a_rx_fill_attrib(struct rx_pkt_attrib *pattrib, const struct rtl8814a_rx_pkt *pkt);
 
 #endif /* __RTL8814A_RECV_H__ */

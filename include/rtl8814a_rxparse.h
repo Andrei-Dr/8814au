@@ -1,0 +1,194 @@
+/* SPDX-License-Identifier: GPL-2.0 */
+/*
+ * RTL8814A USB RX aggregate parser.
+ *
+ * A bulk-in transfer carries one or more packets, each a 24-byte RX
+ * descriptor, an optional driver-info block (the PHY status), an optional
+ * shift and the payload: a received 802.11 frame or a firmware report (C2H).
+ * Packets are padded to 8 bytes. Every length in there comes from the device,
+ * so this file is the one place that turns the buffer into spans: whatever it
+ * hands out lies inside the buffer, and nothing after it does arithmetic on a
+ * descriptor length again.
+ *
+ * It uses no driver or kernel API on purpose: tools/rx-parser-test compiles
+ * this same file in user space and feeds it crafted and random aggregates
+ * under the address and undefined-behavior sanitizers.
+ */
+#ifndef __RTL8814A_RXPARSE_H__
+#define __RTL8814A_RXPARSE_H__
+
+#ifdef __KERNEL__
+#include <linux/types.h>
+#else
+#include "rxparse_host.h"
+#endif
+
+#define RTL8814A_RXD_SIZE		24	/* RX descriptor */
+#define RTL8814A_RX_PHYST_SIZE		32	/* driver info when present: the PHY status */
+#define RTL8814A_RX_MAX_PKT_LEN		11454	/* the largest MPDU 802.11 carries (VHT) */
+#define RTL8814A_RX_RATE_MAX		0x53	/* VHT 4SS MCS9, the last rate code */
+#define RTL8814A_RX_FCS_LEN		4
+/* the shortest 802.11 frame: ACK or CTS, frame control + duration + RA */
+#define RTL8814A_RX_MIN_FRAME_LEN	10
+
+enum rtl8814a_rx_res {
+	RTL8814A_RX_END = 0,	/* nothing (more) to parse */
+
+	/* a packet to hand on: every span of it is valid */
+	RTL8814A_RX_FRAME,	/* received 802.11 frame */
+	RTL8814A_RX_C2H,	/* firmware report */
+
+	/* this packet is skipped; the walk goes on behind it */
+	RTL8814A_RX_BAD_DRVINFO,	/* driver info neither absent nor a PHY status */
+	RTL8814A_RX_BAD_LEN,	/* longer than any MPDU */
+	RTL8814A_RX_BAD_RATE,	/* rate code past the last one */
+	RTL8814A_RX_BAD_PHYST,	/* PHY status flagged, no driver info to hold it */
+	RTL8814A_RX_CRC_ERR,	/* FCS error, not asked for */
+	RTL8814A_RX_ICV_ERR,	/* ICV error, not asked for */
+	RTL8814A_RX_RUNT,	/* shorter than an ACK with its FCS */
+
+	/* the lengths do not add up: the walk ends here, the rest is lost */
+	RTL8814A_RX_BAD_CHAIN,
+};
+
+/* one packet of the aggregate; spans are only set for FRAME and C2H */
+struct rtl8814a_rx_pkt {
+	const u8 *desc;		/* RTL8814A_RXD_SIZE bytes, set for every result but END */
+	const u8 *phy_status;	/* RTL8814A_RX_PHYST_SIZE bytes, or NULL */
+	const u8 *data;		/* len bytes: the frame or the report */
+	u16 len;		/* a frame's FCS is included only if kept */
+	u8 is_c2h;		/* the descriptor announces a firmware report */
+	u8 rate;		/* at most RTL8814A_RX_RATE_MAX for a frame */
+	u8 crc_err;
+	u8 icv_err;
+	u8 drvinfo_sz;		/* bytes */
+	u8 shift_sz;		/* bytes */
+};
+
+struct rtl8814a_rx_agg {
+	const u8 *pos;
+	u32 remain;
+	u8 fcs_len;	/* FCS bytes the MAC appends to a frame: 4 or 0 */
+	u8 keep_fcs;	/* hand the FCS on with the frame (monitor mode) */
+	u8 pass_errors;	/* hand on CRC/ICV-error frames (monitor mode) */
+};
+
+static inline u32 rtl8814a_rxd_dword(const u8 *desc, unsigned int n)
+{
+	const u8 *p = desc + 4 * n;
+
+	return (u32)p[0] | ((u32)p[1] << 8) | ((u32)p[2] << 16) | ((u32)p[3] << 24);
+}
+
+static inline void rtl8814a_rx_agg_init(struct rtl8814a_rx_agg *agg,
+	const u8 *buf, u32 len, u8 fcs_len, u8 keep_fcs, u8 pass_errors)
+{
+	agg->pos = buf;
+	agg->remain = len;
+	agg->fcs_len = fcs_len;
+	agg->keep_fcs = keep_fcs;
+	agg->pass_errors = pass_errors;
+}
+
+/*
+ * The next packet of the aggregate. Returns END once the remainder cannot
+ * hold a descriptor and a payload byte (the padding behind the last packet
+ * is not a packet), and after BAD_CHAIN.
+ */
+static inline enum rtl8814a_rx_res
+rtl8814a_rx_agg_next(struct rtl8814a_rx_agg *agg, struct rtl8814a_rx_pkt *pkt)
+{
+	const u8 *desc = agg->pos;
+	u32 dw0, pkt_len, drvinfo_sz, shift_sz, pkt_offset, step, min_len;
+	enum rtl8814a_rx_res res;
+
+	if (agg->remain <= RTL8814A_RXD_SIZE) {
+		agg->remain = 0;
+		return RTL8814A_RX_END;
+	}
+
+	dw0 = rtl8814a_rxd_dword(desc, 0);
+	pkt_len = dw0 & 0x3fff;
+	drvinfo_sz = ((dw0 >> 16) & 0xf) * 8;
+	shift_sz = (dw0 >> 24) & 0x3;
+
+	pkt->desc = desc;
+	pkt->phy_status = NULL;
+	pkt->data = NULL;
+	pkt->len = 0;
+	pkt->is_c2h = (rtl8814a_rxd_dword(desc, 2) >> 28) & 0x1;
+	pkt->rate = rtl8814a_rxd_dword(desc, 3) & 0x7f;
+	pkt->crc_err = (dw0 >> 14) & 0x1;
+	pkt->icv_err = (dw0 >> 15) & 0x1;
+	pkt->drvinfo_sz = drvinfo_sz;
+	pkt->shift_sz = shift_sz;
+
+	/* at most 24 + 120 + 3 + 16383: no overflow */
+	pkt_offset = RTL8814A_RXD_SIZE + drvinfo_sz + shift_sz + pkt_len;
+
+	if (pkt_len == 0 || pkt_offset > agg->remain) {
+		agg->remain = 0;
+		return RTL8814A_RX_BAD_CHAIN;
+	}
+
+	/*
+	 * From here the packet is inside the buffer and its length locates
+	 * the next one, whatever else is wrong with it. Packets are padded
+	 * to 8 bytes; the last one may end the transfer unpadded.
+	 */
+	step = (pkt_offset + 7) & ~7u;
+	if (step >= agg->remain) {
+		agg->remain = 0;
+	} else {
+		agg->pos += step;
+		agg->remain -= step;
+	}
+
+	if (drvinfo_sz != 0 && drvinfo_sz != RTL8814A_RX_PHYST_SIZE)
+		return RTL8814A_RX_BAD_DRVINFO;
+	if (pkt_len > RTL8814A_RX_MAX_PKT_LEN)
+		return RTL8814A_RX_BAD_LEN;
+
+	/* nothing reads the rate or the PHY status of a report */
+	if (!pkt->is_c2h) {
+		if (pkt->rate > RTL8814A_RX_RATE_MAX)
+			return RTL8814A_RX_BAD_RATE;
+		if ((dw0 & (1u << 26)) && drvinfo_sz == 0)
+			return RTL8814A_RX_BAD_PHYST;
+	}
+
+	min_len = RTL8814A_RX_MIN_FRAME_LEN + RTL8814A_RX_FCS_LEN;
+
+	/*
+	 * An error packet is handed on only when asked for, flagged, and
+	 * never when it is too short to be a frame at all.
+	 */
+	if (pkt->crc_err || pkt->icv_err) {
+		if (!agg->pass_errors || pkt_len < min_len)
+			return pkt->crc_err ? RTL8814A_RX_CRC_ERR : RTL8814A_RX_ICV_ERR;
+	}
+
+	if (pkt->is_c2h) {
+		res = RTL8814A_RX_C2H;
+	} else {
+		if (agg->fcs_len) {
+			/*
+			 * Stripping the FCS from less than an ACK with its
+			 * FCS would wrap the length.
+			 */
+			if (pkt_len < min_len)
+				return RTL8814A_RX_RUNT;
+			if (!agg->keep_fcs)
+				pkt_len -= agg->fcs_len;
+		}
+		if (dw0 & (1u << 26))
+			pkt->phy_status = desc + RTL8814A_RXD_SIZE;
+		res = RTL8814A_RX_FRAME;
+	}
+
+	pkt->data = desc + RTL8814A_RXD_SIZE + drvinfo_sz + shift_sz;
+	pkt->len = (u16)pkt_len;
+	return res;
+}
+
+#endif /* __RTL8814A_RXPARSE_H__ */
