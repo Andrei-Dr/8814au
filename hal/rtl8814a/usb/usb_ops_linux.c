@@ -193,7 +193,7 @@ int recvbuf2recvframe(PADAPTER padapter, void *ptr)
 			continue;
 		}
 
-		precvframe = rtw_alloc_recvframe(pfree_recv_queue);
+		precvframe = rtw_alloc_recvframe_rx(precvpriv);
 		if (precvframe == NULL) {
 			rtw_rx_drop(precvpriv, RTW_RX_DROP_NO_RECVFRAME);
 			continue;

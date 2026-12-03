@@ -56,18 +56,6 @@ int rtw_os_recvframe_duplicate_skb(_adapter *padapter, union recv_frame *pclonef
 	return res;
 }
 
-#ifdef CONFIG_RTW_NAPI
-/*
- * Inside the NAPI poll's walk of the USB aggregates: running as the task
- * that walks, and not in a hard interrupt on top of it. A reader on another
- * CPU compares the marker with its own task, so it needs no lock.
- */
-static inline bool rtw_recv_in_napi_poll(struct recv_priv *precvpriv)
-{
-	return READ_ONCE(precvpriv->rx_poll_task) == current && !hardirq_count();
-}
-#endif
-
 int rtw_os_alloc_recvframe(_adapter *padapter, union recv_frame *precvframe, u8 *pdata)
 {
 	int res = _SUCCESS;
@@ -162,6 +150,7 @@ int rtw_os_recv_resource_init(struct recv_priv *precvpriv, _adapter *padapter)
 	skb_queue_head_init(&precvpriv->rx_napi_skb_queue);
 	precvpriv->rx_poll_task = NULL;
 	__skb_queue_head_init(&precvpriv->rx_poll_skbs);
+	precvpriv->rx_poll_frame = NULL;
 #endif /* CONFIG_RTW_NAPI */
 
 	return res;

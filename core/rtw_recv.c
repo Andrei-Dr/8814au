@@ -251,6 +251,38 @@ union recv_frame *rtw_alloc_recvframe(_queue *pfree_recv_queue)
 	return precvframe;
 }
 
+/*
+ * A recv_frame for the RX walk. Inside the NAPI poll the walk reuses the
+ * frame rtw_free_recvframe() left for it: one frame is parsed and released
+ * before the next, so the same recv_frame serves a whole poll without a
+ * round trip through the free queue and its lock.
+ */
+union recv_frame *rtw_alloc_recvframe_rx(struct recv_priv *precvpriv)
+{
+#ifdef CONFIG_RTW_NAPI
+	union recv_frame *precvframe = precvpriv->rx_poll_frame;
+
+	if (precvframe != NULL && rtw_recv_in_napi_poll(precvpriv)) {
+		precvpriv->rx_poll_frame = NULL;
+		return precvframe;
+	}
+#endif
+	return rtw_alloc_recvframe(&precvpriv->free_recv_queue);
+}
+
+#ifdef CONFIG_RTW_NAPI
+/* the end of a walk: the kept recv_frame goes back to the free queue */
+void rtw_recv_poll_frame_flush(struct recv_priv *precvpriv)
+{
+	union recv_frame *precvframe = precvpriv->rx_poll_frame;
+
+	if (precvframe != NULL) {
+		precvpriv->rx_poll_frame = NULL;
+		rtw_free_recvframe(precvframe, &precvpriv->free_recv_queue);
+	}
+}
+#endif
+
 void rtw_init_recvframe(union recv_frame *precvframe, struct recv_priv *precvpriv)
 {
 	/* Perry: This can be removed */
@@ -276,6 +308,19 @@ int rtw_free_recvframe(union recv_frame *precvframe, _queue *pfree_recv_queue)
 
 	rtw_os_free_recvframe(precvframe);
 
+#ifdef CONFIG_RTW_NAPI
+	/*
+	 * Released inside the NAPI poll's walk: kept for the walk's next frame
+	 * (rtw_alloc_recvframe_rx()). It counts as in use until the walk ends.
+	 */
+	if (pfree_recv_queue == &precvpriv->free_recv_queue
+	    && rtw_recv_in_napi_poll(precvpriv) && precvpriv->rx_poll_frame == NULL) {
+		rtw_list_delete(&(precvframe->u.hdr.list));
+		precvframe->u.hdr.len = 0;
+		precvpriv->rx_poll_frame = precvframe;
+		return _SUCCESS;
+	}
+#endif
 
 	_enter_critical_bh(&pfree_recv_queue->lock, &irqL);
 

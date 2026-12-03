@@ -525,6 +525,8 @@ struct recv_priv {
 		 */
 		struct task_struct *rx_poll_task;
 		struct sk_buff_head rx_poll_skbs;
+		/* a free recv_frame the walk keeps between two frames, so it stays off the free queue */
+		union recv_frame *rx_poll_frame;
 #endif 
 #ifdef CONFIG_RX_INDICATE_QUEUE
 	_tasklet rx_indicate_tasklet;
@@ -766,6 +768,20 @@ typedef enum _RX_PACKET_TYPE {
 
 extern union recv_frame *_rtw_alloc_recvframe(_queue *pfree_recv_queue);   /* get a free recv_frame from pfree_recv_queue */
 extern union recv_frame *rtw_alloc_recvframe(_queue *pfree_recv_queue);   /* get a free recv_frame from pfree_recv_queue */
+union recv_frame *rtw_alloc_recvframe_rx(struct recv_priv *precvpriv);
+#ifdef CONFIG_RTW_NAPI
+void rtw_recv_poll_frame_flush(struct recv_priv *precvpriv);
+
+/*
+ * Inside the NAPI poll's walk of the USB aggregates: running as the task
+ * that walks, and not in a hard interrupt on top of it. A reader on another
+ * CPU compares the marker with its own task, so it needs no lock.
+ */
+static inline bool rtw_recv_in_napi_poll(struct recv_priv *precvpriv)
+{
+	return READ_ONCE(precvpriv->rx_poll_task) == current && !hardirq_count();
+}
+#endif
 extern void rtw_init_recvframe(union recv_frame *precvframe , struct recv_priv *precvpriv);
 extern int	 rtw_free_recvframe(union recv_frame *precvframe, _queue *pfree_recv_queue);
 

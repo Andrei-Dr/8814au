@@ -1449,6 +1449,7 @@ int usb_recv_poll(_adapter *padapter, int budget)
 	}
 	rtw_recv_poll_deliver(padapter);
 	WRITE_ONCE(precvpriv->rx_poll_task, NULL);
+	rtw_recv_poll_frame_flush(precvpriv);
 	clear_bit(RTW_RX_URB_WALKING, &precvpriv->rx_urb_flags);
 
 	return done;
