@@ -916,12 +916,17 @@ u32 usb_rx_urb_parked(_adapter *padapter)
  * context with a backoff, so a slot is never dropped while RX may run.
  */
 enum {
-	RTW_RX_URB_SUBMITTED,	/* in flight (or found in flight) */
+	RTW_RX_URB_SUBMITTED,	/* in flight */
+	RTW_RX_URB_BUSY,	/* found already in flight: left alone */
 	RTW_RX_URB_PARKED,	/* on recv_buf_pending_queue, retry work queued */
-	RTW_RX_URB_STOPPED,	/* RX cannot run or the device is gone: slot idle */
+	RTW_RX_URB_STOPPED,	/* RX cannot run: slot idle until the next start */
 };
 
 #define RTW_RX_URB_RETRY_MAX_MS	1000
+/* error completions in a row resubmitted at once; past it, slots back off */
+#define RTW_RX_URB_ERR_BUDGET	NR_RECVBUFF
+/* rx_urb_flags bit: the bulk-in endpoint stalled, the retry work clears it */
+#define RTW_RX_URB_HALT		0
 
 void usb_read_port_complete(struct urb *purb, struct pt_regs *regs);
 
@@ -944,6 +949,40 @@ static void usb_rx_urb_park(_adapter *padapter, struct recv_buf *precvbuf)
 				      msecs_to_jiffies(precvpriv->rx_urb_retry_ms));
 }
 
+/*
+ * Any context: park a slot that an unlink or a vanishing device took away,
+ * retried at the slowest rate. While RX may run, no slot is dropped; a real
+ * removal stops RX and the stop path purges the queue.
+ */
+static void usb_rx_urb_park_slow(_adapter *padapter, struct recv_buf *precvbuf,
+				 const char *what, int err)
+{
+	struct recv_priv *precvpriv = &padapter->recvpriv;
+
+	ATOMIC_INC(&precvpriv->rx_urb_stats.unlinked);
+	usb_rx_urb_log(padapter, what, err);
+	rtw_enqueue_recvbuf(precvbuf, &precvpriv->recv_buf_pending_queue);
+	if (!RTW_CANNOT_RX(padapter))
+		schedule_delayed_work(&precvpriv->rx_urb_retry_work,
+				      msecs_to_jiffies(RTW_RX_URB_RETRY_MAX_MS));
+}
+
+/*
+ * Any context: park the slot until the retry work has cleared the halt. A
+ * stall counts toward the error streak like any failed completion, so an
+ * endpoint that stalls every transfer is recovered at the backoff rate.
+ */
+static void usb_rx_urb_halt(_adapter *padapter, struct recv_buf *precvbuf, int err)
+{
+	struct recv_priv *precvpriv = &padapter->recvpriv;
+
+	ATOMIC_INC(&precvpriv->rx_urb_stats.halt);
+	ATOMIC_INC(&precvpriv->rx_urb_err_burst);
+	usb_rx_urb_log(padapter, "endpoint stalled, clearing the halt", err);
+	set_bit(RTW_RX_URB_HALT, &precvpriv->rx_urb_flags);
+	usb_rx_urb_park(padapter, precvbuf);
+}
+
 static int usb_rx_urb_submit(_adapter *adapter, struct recv_buf *precvbuf, gfp_t gfp)
 {
 	int err;
@@ -955,6 +994,12 @@ static int usb_rx_urb_submit(_adapter *adapter, struct recv_buf *precvbuf, gfp_t
 
 	if (RTW_CANNOT_RX(adapter))
 		return RTW_RX_URB_STOPPED;
+
+	if (test_bit(RTW_RX_URB_HALT, &precvpriv->rx_urb_flags)) {
+		/* nothing goes to a halted endpoint before the work clears it */
+		usb_rx_urb_park(adapter, precvbuf);
+		return RTW_RX_URB_PARKED;
+	}
 
 	usb_init_recvbuf(adapter, precvbuf);
 
@@ -1011,14 +1056,16 @@ recv_buf_hook:
 		/* already in flight: the slot is alive, a second submit would corrupt it */
 		ATOMIC_INC(&precvpriv->rx_urb_stats.busy);
 		usb_rx_urb_log(adapter, "submit found the URB in flight", err);
-		return RTW_RX_URB_SUBMITTED;
+		return RTW_RX_URB_BUSY;
 	case -ENODEV:
 	case -ESHUTDOWN:
 	case -ENOENT:
-		/* device gone or endpoint disabled: usbcore unbinds the driver next */
-		ATOMIC_INC(&precvpriv->rx_urb_stats.stopped);
-		usb_rx_urb_log(adapter, "submit refused, device gone, slot stopped", err);
-		return RTW_RX_URB_STOPPED;
+		/* device gone or endpoint disabled, possibly only for a reset */
+		usb_rx_urb_park_slow(adapter, precvbuf, "submit refused, endpoint unavailable, slot parked", err);
+		return RTW_RX_URB_PARKED;
+	case -EPIPE:
+		usb_rx_urb_halt(adapter, precvbuf, err);
+		return RTW_RX_URB_PARKED;
 	default:
 		/* -ENOMEM, -EPERM (URB being killed), -EHOSTUNREACH, ... */
 		ATOMIC_INC(&precvpriv->rx_urb_stats.submit_err);
@@ -1026,6 +1073,115 @@ recv_buf_hook:
 		usb_rx_urb_park(adapter, precvbuf);
 		return RTW_RX_URB_PARKED;
 	}
+}
+
+/*
+ * Softirq. A transient error resubmits the slot at once while the errors in a
+ * row stay within the budget; past it the slot parks and the retry work backs
+ * off, so a failing bus does not spin in completion context. A good
+ * completion resets the count.
+ */
+static void usb_rx_urb_retry(_adapter *padapter, struct recv_buf *precvbuf, int status)
+{
+	struct recv_priv *precvpriv = &padapter->recvpriv;
+
+	if (ATOMIC_INC_RETURN(&precvpriv->rx_urb_err_burst) <= RTW_RX_URB_ERR_BUDGET) {
+		usb_rx_urb_submit(padapter, precvbuf, GFP_ATOMIC);
+		return;
+	}
+
+	ATOMIC_INC(&precvpriv->rx_urb_stats.err_backoff);
+	usb_rx_urb_log(padapter, "errors past the budget, slot parked with backoff", status);
+	usb_rx_urb_park(padapter, precvbuf);
+}
+
+/* Softirq: what a failed completion does to its slot. */
+static void usb_rx_urb_error(_adapter *padapter, struct recv_buf *precvbuf, int status)
+{
+	struct recv_priv *precvpriv = &padapter->recvpriv;
+
+	RTW_INFO("%s: urb.status(%d)\n", __func__, status);
+
+	switch (status) {
+	case -ENOENT:
+	case -ECONNRESET:
+		if (test_bit(RTW_RX_URB_HALT, &precvpriv->rx_urb_flags)) {
+			/* unlinked by the halt recovery: resubmitted once the halt is clear */
+			usb_rx_urb_park(padapter, precvbuf);
+			return;
+		}
+		/* not our unlink (ours set DF_RX_BIT first): keep the slot, retry slowly */
+		usb_rx_urb_park_slow(padapter, precvbuf, "unlinked, slot parked", status);
+		return;
+	case -ESHUTDOWN:
+	case -ENODEV:
+		/* the device or the host controller is going away: stop as before */
+		rtw_set_drv_stopped(padapter);
+		usb_rx_urb_park_slow(padapter, precvbuf, "device gone, RX stopped", status);
+		return;
+	case -EPIPE:
+		usb_rx_urb_halt(padapter, precvbuf, status);
+		return;
+	case -EOVERFLOW:
+		/* the device sent more than the buffer holds (over-aggregation) */
+		ATOMIC_INC(&precvpriv->rx_urb_stats.err_overflow);
+		break;
+	default:
+		/* -EPROTO, -EILSEQ, -ETIME, -ECOMM, -EINVAL, ... */
+		ATOMIC_INC(&precvpriv->rx_urb_stats.err_transient);
+		break;
+	}
+
+#ifdef DBG_CONFIG_ERROR_DETECT
+	{
+		HAL_DATA_TYPE	*pHalData = GET_HAL_DATA(padapter);
+		pHalData->srestpriv.Wifi_Error_Status = USB_READ_PORT_FAIL;
+	}
+#endif
+	usb_rx_urb_retry(padapter, precvbuf, status);
+}
+
+/*
+ * Retry work: unlink what is queued on the stalled endpoint, then clear the
+ * halt. The flag stays set when the clear fails, so slots keep parking and
+ * the work retries the clear with backoff.
+ */
+static int usb_rx_urb_clear_halt(_adapter *padapter)
+{
+	struct recv_priv *precvpriv = &padapter->recvpriv;
+	struct dvobj_priv *pdvobj = adapter_to_dvobj(padapter);
+	struct recv_buf *precvbuf;
+	int i, err;
+
+	/*
+	 * USB 2.0 5.8.5: URBs still queued on a halted endpoint are unlinked
+	 * before the halt is cleared. With RTW_RX_URB_HALT set, their -ENOENT
+	 * completions park the slots. Poisoning (not just killing) also makes a
+	 * submitter that tested the flag before it was set fail with -EPERM and
+	 * park, so nothing is queued on the endpoint during the clear.
+	 */
+	precvbuf = (struct recv_buf *)precvpriv->precv_buf;
+	for (i = 0; i < NR_RECVBUFF; i++, precvbuf++) {
+		if (precvbuf->purb)
+			usb_poison_urb(precvbuf->purb);
+	}
+
+	err = usb_clear_halt(pdvobj->pusbdev, ffaddr2pipehdl(pdvobj, precvpriv->ff_hwaddr));
+
+	precvbuf = (struct recv_buf *)precvpriv->precv_buf;
+	for (i = 0; i < NR_RECVBUFF; i++, precvbuf++) {
+		if (precvbuf->purb)
+			usb_unpoison_urb(precvbuf->purb);
+	}
+
+	if (err) {
+		ATOMIC_INC(&precvpriv->rx_urb_stats.halt_clear_err);
+		usb_rx_urb_log(padapter, "clearing the halt failed", err);
+		return err;
+	}
+
+	clear_bit(RTW_RX_URB_HALT, &precvpriv->rx_urb_flags);
+	return 0;
 }
 
 void usb_rx_urb_retry_work(struct work_struct *work)
@@ -1036,23 +1192,33 @@ void usb_rx_urb_retry_work(struct work_struct *work)
 	struct recv_buf *precvbuf;
 	int ret = RTW_RX_URB_SUBMITTED;
 
-	while (!RTW_CANNOT_RX(padapter)
+	if (!RTW_CANNOT_RX(padapter) && test_bit(RTW_RX_URB_HALT, &precvpriv->rx_urb_flags)
+	    && usb_rx_urb_clear_halt(padapter) != 0)
+		ret = RTW_RX_URB_PARKED;	/* still halted: retry the clear with backoff */
+
+	while (ret != RTW_RX_URB_PARKED && !RTW_CANNOT_RX(padapter)
 	       && (precvbuf = rtw_dequeue_recvbuf(&precvpriv->recv_buf_pending_queue)) != NULL) {
 		ret = usb_rx_urb_submit(padapter, precvbuf, GFP_KERNEL);
 		if (ret == RTW_RX_URB_SUBMITTED)
 			ATOMIC_INC(&precvpriv->rx_urb_stats.retried);
-		else
-			break;	/* re-parked: back off instead of spinning on it */
+		else if (ret != RTW_RX_URB_BUSY)
+			break;	/* re-parked or stopped: back off instead of spinning on it */
 	}
 
-	if (ret == RTW_RX_URB_PARKED) {
+	/*
+	 * Grow the backoff while slots re-park or completions keep failing (the
+	 * next park waits for it); reset it once a good completion came in.
+	 */
+	if (ret == RTW_RX_URB_PARKED
+	    || ATOMIC_READ(&precvpriv->rx_urb_err_burst) > RTW_RX_URB_ERR_BUDGET)
 		precvpriv->rx_urb_retry_ms = precvpriv->rx_urb_retry_ms ?
 			rtw_min(precvpriv->rx_urb_retry_ms * 2, (u32)RTW_RX_URB_RETRY_MAX_MS) : 1;
-		if (!RTW_CANNOT_RX(padapter))
-			mod_delayed_work(system_wq, &precvpriv->rx_urb_retry_work,
-					 msecs_to_jiffies(precvpriv->rx_urb_retry_ms));
-	} else
+	else
 		precvpriv->rx_urb_retry_ms = 0;
+
+	if (ret == RTW_RX_URB_PARKED && !RTW_CANNOT_RX(padapter))
+		mod_delayed_work(system_wq, &precvpriv->rx_urb_retry_work,
+				 msecs_to_jiffies(precvpriv->rx_urb_retry_ms));
 }
 
 /*
@@ -1082,6 +1248,9 @@ void usb_rx_urb_quiesce(_adapter *padapter)
 	while (rtw_dequeue_recvbuf(&precvpriv->recv_buf_pending_queue) != NULL)
 		;
 	precvpriv->rx_urb_retry_ms = 0;
+	ATOMIC_SET(&precvpriv->rx_urb_err_burst, 0);
+	/* the next start resubmits every slot; a halt that is still set re-stalls */
+	clear_bit(RTW_RX_URB_HALT, &precvpriv->rx_urb_flags);
 }
 
 void usb_recv_tasklet(void *priv)
@@ -1139,8 +1308,20 @@ void usb_read_port_complete(struct urb *purb, struct pt_regs *regs)
 		if ((purb->actual_length > MAX_RECVBUF_SZ) || (purb->actual_length < RXDESC_SIZE)) {
 			RTW_INFO("%s()-%d: urb->actual_length:%u, MAX_RECVBUF_SZ:%u, RXDESC_SIZE:%u\n"
 				, __FUNCTION__, __LINE__, purb->actual_length, MAX_RECVBUF_SZ, RXDESC_SIZE);
+			/* the bus works: resubmit at once, outside the error budget */
+			ATOMIC_INC(&precvpriv->rx_urb_stats.bad_len);
 			usb_rx_urb_submit(padapter, precvbuf, GFP_ATOMIC);
 		} else {
+			if (ATOMIC_READ(&precvpriv->rx_urb_err_burst)) {
+				/* the error streak is over: so is its backoff */
+				ATOMIC_SET(&precvpriv->rx_urb_err_burst, 0);
+				precvpriv->rx_urb_retry_ms = 0;
+			}
+			/*
+			 * A working bulk-in pipe also vouches for the device to the
+			 * register I/O retry loop, which marks it removed after
+			 * MAX_CONTINUAL_IO_ERR failed attempts in a row.
+			 */
 			rtw_reset_continual_io_error(adapter_to_dvobj(padapter));
 
 			precvbuf->transfer_len = purb->actual_length;
@@ -1155,41 +1336,8 @@ void usb_read_port_complete(struct urb *purb, struct pt_regs *regs)
 			precvbuf->pskb = NULL;
 			usb_rx_urb_submit(padapter, precvbuf, GFP_ATOMIC);
 		}
-	} else {
-
-		RTW_INFO("###=> usb_read_port_complete => urb.status(%d)\n", purb->status);
-
-		if (rtw_inc_and_chk_continual_io_error(adapter_to_dvobj(padapter)) == _TRUE)
-			rtw_set_surprise_removed(padapter);
-
-		switch (purb->status) {
-		case -EINVAL:
-		case -EPIPE:
-		case -ENODEV:
-		case -ESHUTDOWN:
-		case -ENOENT:
-			rtw_set_drv_stopped(padapter);
-			break;
-		case -EPROTO:
-		case -EILSEQ:
-		case -ETIME:
-		case -ECOMM:
-		case -EOVERFLOW:
-			#ifdef DBG_CONFIG_ERROR_DETECT
-			{
-				HAL_DATA_TYPE	*pHalData = GET_HAL_DATA(padapter);
-				pHalData->srestpriv.Wifi_Error_Status = USB_READ_PORT_FAIL;
-			}
-			#endif
-			usb_rx_urb_submit(padapter, precvbuf, GFP_ATOMIC);
-			break;
-		case -EINPROGRESS:
-			RTW_INFO("ERROR: URB IS IN PROGRESS!/n");
-			break;
-		default:
-			break;
-		}
-	}
+	} else
+		usb_rx_urb_error(padapter, precvbuf, purb->status);
 
 exit:
 	return;

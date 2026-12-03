@@ -331,7 +331,7 @@ using enter_critical section to protect
 	X(bad_len)		/* completed with an impossible length */ \
 	X(halt)			/* -EPIPE: endpoint stalled, halt cleared */ \
 	X(halt_clear_err)	/* usb_clear_halt failed */ \
-	X(stopped)		/* unlink or device gone: slot not resubmitted */ \
+	X(unlinked)		/* unlink or device gone: parked at the slowest retry */ \
 	X(busy)			/* submit found the URB still in flight */ \
 	X(skbq_drop)		/* aggregate dropped: rx_skb_queue at its bound */
 
@@ -416,7 +416,9 @@ struct recv_priv {
 	struct rtw_rx_urb_stats rx_urb_stats;
 	/* resubmits slots parked on recv_buf_pending_queue (usb_ops_linux.c) */
 	struct delayed_work rx_urb_retry_work;
-	u32 rx_urb_retry_ms;	/* backoff; written only by the retry work */
+	u32 rx_urb_retry_ms;	/* backoff: grown by the retry work, reset when an error streak ends */
+	ATOMIC_T rx_urb_err_burst;	/* error completions since the last good one */
+	unsigned long rx_urb_flags;	/* RTW_RX_URB_HALT */
 #endif
 
 #ifdef CONFIG_USB_INTERRUPT_IN_PIPE
