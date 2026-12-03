@@ -4067,7 +4067,11 @@ static sint fill_radiotap_hdr(_adapter *padapter, union recv_frame *precvframe, 
 		precvpriv->mon_ppdu_valid = 0;
 	}
 
-	rtap.have_signal = rtap.have_bw;
+	/*
+	 * 0 dBm and up is not a received power: the CCK decode yields 0 for a
+	 * gain code it does not know. No value is better than that one.
+	 */
+	rtap.have_signal = rtap.have_bw && rtap.signal < 0;
 	rtap.ampdu_ref = precvpriv->mon_ampdu_ref;
 	rtap.rate = pattrib->data_rate;
 
