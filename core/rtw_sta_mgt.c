@@ -731,6 +731,25 @@ u32	rtw_free_stainfo(_adapter *padapter , struct sta_info *psta)
 	/* re-init sta_info; 20061114 */ /* will be init in alloc_stainfo */
 	/* _rtw_init_sta_xmit_priv(&psta->sta_xmitpriv); */
 	/* _rtw_init_sta_recv_priv(&psta->sta_recvpriv); */
+
+	/* return a partly reassembled MSDU to the pool, or its fragments leak with the station */
+	{
+		_queue *pdefrag_q = &psta->sta_recvpriv.defrag_q;
+		_queue *pfree_recv_queue = &padapter->recvpriv.free_recv_queue;
+		_list *phead, *plist;
+		union recv_frame *prframe;
+
+		_enter_critical_bh(&pdefrag_q->lock, &irqL0);
+		phead = get_list_head(pdefrag_q);
+		plist = get_next(phead);
+		while (!rtw_is_list_empty(phead)) {
+			prframe = LIST_CONTAINOR(plist, union recv_frame, u);
+			plist = get_next(plist);
+			rtw_list_delete(&prframe->u.hdr.list);
+			rtw_free_recvframe(prframe, pfree_recv_queue);
+		}
+		_exit_critical_bh(&pdefrag_q->lock, &irqL0);
+	}
 #ifdef CONFIG_IEEE80211W
 	_cancel_timer_ex(&psta->dot11w_expire_timer);
 #endif /* CONFIG_IEEE80211W */
