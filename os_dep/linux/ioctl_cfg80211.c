@@ -2729,7 +2729,11 @@ static void rtw_cfg80211_deferred_scan_done(struct work_struct *work)
 	}
 	_exit_critical_bh(&pwdev_priv->scan_req_lock, &irqL);
 
-	_rtw_cfg80211_surveydone_event_callback(padapter, req);
+	/*
+	 * Not req: once the lock is dropped, close or unregister may complete
+	 * and free it. NULL makes the callback read scan_request under the lock.
+	 */
+	_rtw_cfg80211_surveydone_event_callback(padapter, NULL);
 
 	_enter_critical_bh(&pwdev_priv->scan_req_lock, &irqL);
 	if (pwdev_priv->scan_request == req) {
