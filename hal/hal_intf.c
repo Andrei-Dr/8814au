@@ -488,6 +488,9 @@ void rtw_hal_init_opmode(_adapter *padapter)
 	else if (fw_state & WIFI_MESH_STATE)
 		networkType = Ndis802_11_mesh;
 #endif
+	else if (fw_state & WIFI_MONITOR_STATE)
+		/* hal init restores station RX filters; monitor mode needs its own back */
+		networkType = Ndis802_11Monitor;
 	else
 		return;
 
