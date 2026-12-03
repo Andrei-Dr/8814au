@@ -125,6 +125,9 @@ int recvbuf2recvframe(PADAPTER padapter, void *ptr)
 	pbuf = pskb->data;
 #endif/* CONFIG_USE_USB_BUFFER_ALLOC_RX */
 
+	/* no room for a descriptor and a frame: nothing to parse, nothing lost */
+	if (transfer_len <= RXDESC_SIZE)
+		goto _exit_recvbuf2recvframe;
 
 #ifdef CONFIG_USB_RX_AGGREGATION
 	pkt_cnt = GET_RX_STATUS_DESC_DMA_AGG_NUM_8814A(pbuf);
@@ -222,7 +225,12 @@ _next_frame:
 		transfer_len -= pkt_offset;
 		precvframe = NULL;
 
-	} while (transfer_len > 0);
+		/*
+		 * A remainder that cannot hold a descriptor and a frame is not a
+		 * frame: parsing it as a descriptor read stale buffer bytes and
+		 * counted a false drop.
+		 */
+	} while (transfer_len > RXDESC_SIZE);
 
 _exit_recvbuf2recvframe:
 
