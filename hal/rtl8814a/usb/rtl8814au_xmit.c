@@ -39,6 +39,16 @@ void	rtl8814au_free_xmit_priv(_adapter *padapter)
 {
 }
 
+/*
+ * Descriptor settings an injected frame takes from its radiotap header
+ * instead of the management defaults (rtw_monitor_xmit_entry).
+ */
+static void rtl8814au_fill_txdesc_inject(struct pkt_attrib *pattrib, u8 *ptxdesc)
+{
+	SET_TX_DESC_RETRY_LIMIT_ENABLE_8814A(ptxdesc, 1);
+	SET_TX_DESC_DATA_RETRY_LIMIT_8814A(ptxdesc, pattrib->inject.retry_limit);
+}
+
 static s32 update_txdesc(struct xmit_frame *pxmitframe, u8 *pmem, s32 sz , u8 bagg_pkt)
 {
 	int	pull = 0;
@@ -232,9 +242,11 @@ static s32 update_txdesc(struct xmit_frame *pxmitframe, u8 *pmem, s32 sz , u8 ba
 
 		SET_TX_DESC_TX_RATE_8814A(ptxdesc, MRateToHwRate(pattrib->rate));
 
-		/* VHT NDPA or HT NDPA Packet for Beamformer. */
-
+		if (pattrib->inject.injected)
+			rtl8814au_fill_txdesc_inject(pattrib, ptxdesc);
+		else
 #ifdef CONFIG_BEAMFORMING
+		/* VHT NDPA or HT NDPA Packet for Beamformer. */
 		if ((pattrib->subtype == WIFI_NDPA) ||
 		    ((pattrib->subtype == WIFI_ACTION_NOACK) && (pattrib->order == 1))) {
 			SET_TX_DESC_NAV_USE_HDR_8814A(ptxdesc, 1);

@@ -424,6 +424,7 @@ struct pkt_attrib {
 struct rtw_inject_ctl {
 	u8	injected;
 	u8	keep_seq;	/* send the frame's sequence number, not a hardware one */
+	u8	retry_limit;	/* hardware retries after the first transmission */
 };
 
 /* reduce size */

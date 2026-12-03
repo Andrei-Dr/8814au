@@ -4516,9 +4516,17 @@ static void do_queue_select(_adapter	*padapter, struct pkt_attrib *pattrib)
 /* frame control through sequence control */
 #define RTW_INJECT_SEQ_END		24
 
+/* the descriptor's DATA_RETRY_LIMIT field is 6 bits wide */
+#define RTW_INJECT_RETRY_LIMIT_MAX	63
+/* retries when the sender expects an ACK but names no count: the management default */
+#define RTW_INJECT_RETRY_LIMIT_ACK	12
+
 /* what the radiotap header of an injected frame asks for */
 struct rtw_inject_req {
-	u8 unused;
+	u8 has_tx_flags;
+	u8 has_retries;
+	u16 tx_flags;
+	u8 retries;
 };
 
 /*
@@ -4540,6 +4548,14 @@ static int rtw_inject_parse_radiotap(u8 *rtap, unsigned int rtap_len, struct rtw
 		if (!it.is_radiotap_ns)
 			continue;
 		switch (it.this_arg_index) {
+		case IEEE80211_RADIOTAP_TX_FLAGS:
+			req->has_tx_flags = 1;
+			req->tx_flags = get_unaligned_le16(it.this_arg);
+			break;
+		case IEEE80211_RADIOTAP_DATA_RETRIES:
+			req->has_retries = 1;
+			req->retries = *it.this_arg;
+			break;
 		default:
 			break;
 		}
@@ -4656,6 +4672,20 @@ s32 rtw_monitor_xmit_entry(struct sk_buff *skb, struct net_device *ndev)
 	pattrib->retry_ctrl = _FALSE;
 	pattrib->pktlen = len;
 	pattrib->inject.injected = 1;
+
+	/*
+	 * One transmission unless the radiotap header asks for more: NOACK
+	 * means none, DATA_RETRIES gives the count, and TX_FLAGS without NOACK
+	 * means the sender waits for an ACK, so the management default applies.
+	 */
+	if (req.has_tx_flags && (req.tx_flags & IEEE80211_RADIOTAP_F_TX_NOACK))
+		pattrib->inject.retry_limit = 0;
+	else if (req.has_retries)
+		pattrib->inject.retry_limit = rtw_min(req.retries, RTW_INJECT_RETRY_LIMIT_MAX);
+	else if (req.has_tx_flags)
+		pattrib->inject.retry_limit = RTW_INJECT_RETRY_LIMIT_ACK;
+	else
+		pattrib->inject.retry_limit = 0;
 
 	/*
 	 * Injected frames go out with the sequence number they carry, not one
