@@ -144,6 +144,8 @@
 #ifdef CONFIG_RTL8814A
 	#undef RTL8814A_SUPPORT
 	#define RTL8814A_SUPPORT				1
+	/* MAC verifies TCP/UDP checksums (RCR_TCPOFLD_EN, RX desc CHK_VLD/CHKERR) */
+	#define CONFIG_TCP_CSUM_OFFLOAD_RX
 	#ifndef CONFIG_FW_C2H_PKT
 		#define CONFIG_FW_C2H_PKT
 	#endif

@@ -468,6 +468,9 @@ _InitDriverInfoSize_8814A(
 #endif /* CONFIG_RX_PACKET_APPEND_FCS */
 
 	rcr |= FORCEACK;
+#ifdef CONFIG_TCP_CSUM_OFFLOAD_RX
+	rcr |= RCR_TCPOFLD_EN;
+#endif
 
 	rtw_hal_set_hwreg(Adapter, HW_VAR_RCR, (u8 *)&rcr);
 
@@ -544,6 +547,9 @@ _InitMacConfigure_8814A(
 
 	rcr = RCR_APM | RCR_AM | RCR_AB | RCR_CBSSID_DATA | RCR_CBSSID_BCN | RCR_APP_ICV | RCR_AMF | RCR_HTC_LOC_CTRL | RCR_APP_MIC | RCR_APP_PHYST_RXFF;
 	rcr |= FORCEACK;
+#ifdef CONFIG_TCP_CSUM_OFFLOAD_RX
+	rcr |= RCR_TCPOFLD_EN;
+#endif
 #if (1 == RTL8812A_RX_PACKET_INCLUDE_CRC)
 	rcr |= ACRC32;
 #endif /* (1 == RTL8812A_RX_PACKET_INCLUDE_CRC) */

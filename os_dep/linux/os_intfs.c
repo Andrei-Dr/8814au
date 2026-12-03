@@ -1818,6 +1818,14 @@ struct net_device *rtw_init_netdev(_adapter *old_padapter)
 #endif
 #endif
 
+#ifdef CONFIG_TCP_CSUM_OFFLOAD_RX
+	/* MAC-verified RX checksums; ethtool -K <dev> rx off turns it off */
+	pnetdev->features |= NETIF_F_RXCSUM;
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 39)
+	pnetdev->hw_features |= NETIF_F_RXCSUM;
+#endif
+#endif
+
 #ifdef CONFIG_RTW_NETIF_SG
         pnetdev->features |= NETIF_F_SG;
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 39)

@@ -15,6 +15,10 @@
 #define _RECV_OSDEP_C_
 
 #include <drv_types.h>
+#ifdef CONFIG_TCP_CSUM_OFFLOAD_RX
+#include <net/ip.h>
+#include <linux/ipv6.h>
+#endif
 
 int rtw_os_recvframe_duplicate_skb(_adapter *padapter, union recv_frame *pcloneframe, _pkt *pskb)
 {
@@ -426,6 +430,45 @@ void dynamic_napi_th_chk (_adapter *adapter)
 #endif /* CONFIG_RTW_NAPI_DYNAMIC */
 #endif /* CONFIG_RTW_NAPI */
 
+#ifdef CONFIG_TCP_CSUM_OFFLOAD_RX
+/*
+ * Trust the MAC's TCP/UDP checksum verdict only where it can have seen the
+ * whole datagram in the clear: one unfragmented MSDU (no A-MSDU subframes,
+ * no 802.11 fragments), decrypted by hardware or sent unencrypted, carrying
+ * an unfragmented IPv4 packet or an IPv6 packet whose next header is TCP or
+ * UDP. Everything else is left to the stack. @pkt->data is the IP header.
+ */
+static bool rtw_rx_csum_verified(_pkt *pkt, struct rx_pkt_attrib *attrib)
+{
+	if (!(pkt->dev->features & NETIF_F_RXCSUM))
+		return _FALSE;
+	if (attrib->csum_valid != 1 || attrib->csum_err)
+		return _FALSE;
+	if (attrib->amsdu || attrib->mfrag || attrib->frag_num)
+		return _FALSE;
+	if (attrib->encrypt && !attrib->bdecrypted)
+		return _FALSE;
+
+	if (pkt->protocol == htons(ETH_P_IP)) {
+		const struct iphdr *iph = (const struct iphdr *)pkt->data;
+
+		if (pkt->len < sizeof(*iph))
+			return _FALSE;
+		if (iph->frag_off & htons(IP_MF | IP_OFFSET))
+			return _FALSE;
+		return iph->protocol == IPPROTO_TCP || iph->protocol == IPPROTO_UDP;
+	}
+	if (pkt->protocol == htons(ETH_P_IPV6)) {
+		const struct ipv6hdr *ip6h = (const struct ipv6hdr *)pkt->data;
+
+		if (pkt->len < sizeof(*ip6h))
+			return _FALSE;
+		return ip6h->nexthdr == IPPROTO_TCP || ip6h->nexthdr == IPPROTO_UDP;
+	}
+	return _FALSE;
+}
+#endif /* CONFIG_TCP_CSUM_OFFLOAD_RX */
+
 void rtw_os_recv_indicate_pkt(_adapter *padapter, _pkt *pkt, union recv_frame *rframe)
 {
 	struct mlme_priv *pmlmepriv = &padapter->mlmepriv;
@@ -521,8 +564,7 @@ void rtw_os_recv_indicate_pkt(_adapter *padapter, _pkt *pkt, union recv_frame *r
 		pkt->dev = padapter->pnetdev;
 		pkt->ip_summed = CHECKSUM_NONE; /* CONFIG_TCP_CSUM_OFFLOAD_RX */
 #ifdef CONFIG_TCP_CSUM_OFFLOAD_RX
-		if ((rframe->u.hdr.attrib.csum_valid == 1)
-		    && (rframe->u.hdr.attrib.csum_err == 0))
+		if (rtw_rx_csum_verified(pkt, &rframe->u.hdr.attrib))
 			pkt->ip_summed = CHECKSUM_UNNECESSARY;
 #endif /* CONFIG_TCP_CSUM_OFFLOAD_RX */
 

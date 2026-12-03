@@ -41,6 +41,10 @@ void rtl8814_query_rx_desc_status(union recv_frame *precvframe, u8 *pdesc)
 	pattrib->paggr = (u8)GET_RX_STATUS_DESC_PAGGR_8814A(pdesc);
 	pattrib->scrambler = (u8)GET_RX_STATUS_DESC_RX_SCRAMBLER_8814A(pdesc);
 	pattrib->mfrag = (u8)GET_RX_STATUS_DESC_MORE_FRAG_8814A(pdesc);/* ((le32_to_cpu(pdesc->rxdw1) >> 27) & 0x1); */ /* more fragment bit */
+#ifdef CONFIG_TCP_CSUM_OFFLOAD_RX
+	pattrib->csum_valid = (u8)GET_RX_STATUS_DESC_TCPOFFLOAD_CHK_VLD_8814A(pdesc);
+	pattrib->csum_err = (u8)GET_RX_STATUS_DESC_TCPOFFLOAD_CHKERR_8814A(pdesc);
+#endif
 
 	/* Offset 8 */
 	pattrib->seq_num = (u16)GET_RX_STATUS_DESC_SEQ_8814A(pdesc);/* (le32_to_cpu(pdesc->rxdw2) & 0x00000fff); */
