@@ -338,6 +338,7 @@ using enter_critical section to protect
 	X(halt_clear_err)	/* usb_clear_halt failed */ \
 	X(unlinked)		/* unlink or device gone: parked at the slowest retry */ \
 	X(busy)			/* submit found the URB still in flight */ \
+	X(cannot_rx)		/* completion or submit while RX is stopped: slot idle */ \
 	X(skbq_drop)		/* aggregate dropped: rx_skb_queue at its bound */
 
 struct rtw_rx_urb_stats {

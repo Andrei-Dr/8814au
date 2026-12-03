@@ -994,8 +994,11 @@ static int usb_rx_urb_submit(_adapter *adapter, struct recv_buf *precvbuf, gfp_t
 	struct recv_priv	*precvpriv = &adapter->recvpriv;
 	struct usb_device	*pusbd = pdvobj->pusbdev;
 
-	if (RTW_CANNOT_RX(adapter))
+	if (RTW_CANNOT_RX(adapter)) {
+		/* stopped, suspended or removed: inirp_init() resubmits it on the next start */
+		ATOMIC_INC(&precvpriv->rx_urb_stats.cannot_rx);
 		return RTW_RX_URB_STOPPED;
+	}
 
 	if (test_bit(RTW_RX_URB_HALT, &precvpriv->rx_urb_flags)) {
 		/* nothing goes to a halted endpoint before the work clears it */
@@ -1309,6 +1312,7 @@ void usb_read_port_complete(struct urb *purb, struct pt_regs *regs)
 			, __func__
 			, rtw_is_drv_stopped(padapter) ? "True" : "False"
 			, rtw_is_surprise_removed(padapter) ? "True" : "False");
+		ATOMIC_INC(&precvpriv->rx_urb_stats.cannot_rx);
 		goto exit;
 	}
 
