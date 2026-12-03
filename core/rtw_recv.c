@@ -2111,7 +2111,8 @@ pre_validate_status_chk:
 		pattrib->hdrlen = WLAN_HDR_A3_LEN + a4_shift;
 	}
 
-	if (pattrib->order) /* HT-CTRL 11n */
+	/* HT Control (11n): QoS data only; in other data frames the Order bit adds nothing */
+	if (pattrib->qos && pattrib->order)
 		pattrib->hdrlen += 4;
 
 	/* decache, drop duplicate recv packets */
