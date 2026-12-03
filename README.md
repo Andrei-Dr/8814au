@@ -26,7 +26,10 @@ unless marked otherwise; see Known limitations for which kernels the build is ve
 | Injection applies backpressure (`ENOBUFS`) instead of silently dropping frames | 81cf501 |
 | Monitor RX byte and injected TX frame counters | 4ac1b41 |
 | Injected frames with a malformed radiotap header (length below 8 or past the frame) or that are too large are dropped and counted in `tx_dropped`; a radiotap length below 8 used to hang the CPU | f33a1aa |
-| Monitor frames that never reach the network stack (radiotap fill failure, full backlog) count as `rx_dropped`, not as received | 0ce4099 |
+| Monitor frames that never reach the network stack (radiotap fill failure, full backlog) count as `rx_dropped`, not as received | 0ce4099, b0b483f |
+| Injection through a monitor interface added with `iw ... type monitor` is memory safe and shares the bounded entry of the primary interface (code review only) | eb9b986, 40d6ada, 7ff2994 |
+| Injected frames honor radiotap: the frame's own sequence number, no hardware retries unless `DATA_RETRIES` asks, and the requested `RATE`/`MCS`/`VHT` with width and coding (no rate fallback); verified on air with a second radio | 48a23d7, 4c5ef48, 384d2a3, aaf7b4a |
+| Injected management frames are sent as given, never encrypted or PMF-protected with the driver's keys | bf94985, fae5672 |
 
 </details>
 
@@ -42,6 +45,11 @@ unless marked otherwise; see Known limitations for which kernels the build is ve
 | AP mode honors the VHT IEs from hostapd | cdb883a |
 | `iw dev <if> scan` right after association returns: a scan answered from cache now completes after the scan request returns | f32465b |
 | RX frames shorter than their FCS are dropped instead of wrapping the length (out-of-bounds read; code review only) | 1914162 |
+| RX fragment reassembly is bounded by the first fragment's buffer and accepts only fragments that continue the same MSDU (heap overflow; code review only) | dbf022b, 43f8e94, d0adf5d, 0a0a992 |
+| Received frames shorter than the header or fixed fields they are parsed by, and RX descriptors with out-of-range fields, are dropped and counted | 7494cfe, fb4e090, 155c656, 1ffe8d6, f21de81 |
+| An RX URB that fails to submit, to allocate or to complete is retried instead of lost; RX URB counters in `ethtool -S` | fc2f9fe, 04aabc9, 0883b86, 021b125, e8cf510 |
+| Closing or unplugging the adapter during a scan completes the scan instead of leaving cfg80211 a freed request (use after free; code review only) | 0e7e8d3, 7076857 |
+| A station freed in the middle of a fragmented frame returns its fragments to the pool (leak; code review only) | 42376e7 |
 
 </details>
 
@@ -66,6 +74,7 @@ unless marked otherwise; see Known limitations for which kernels the build is ve
 | `CONFIG_PROC_DEBUG=y` builds again (register dumps under `/proc/net/rtl8814au/`) | 683b4dd, c74c0f7 |
 | The selftest also sends malformed frames and checks exact TX counts (`--malformed no` skips that phase) | 7f82b6f, 2a2bcf0 |
 | The build reads kernel API shapes (cfg80211 ops, notify helpers, kthread, NAPI, USB driver fields) from the target kernel headers instead of version and RHEL checks, so kernels with backported changes build | 4559a40, eb280a4, 01a4179 |
+| Builds on RHEL 8.10 and 9.9 and on mainline 7.2/7.3 (`wireless_dev` key/station ops, new remain-on-channel and mgmt-tx prototypes, `strncpy` removal); transmit callbacks have kCFI-correct prototypes | a45579d, 688e156, 57cc9d6, 87f8de9, b498e1d |
 | Reproducible builds: no build-directory paths embedded in the module | 4ecd0bc |
 
 </details>
@@ -74,13 +83,13 @@ unless marked otherwise; see Known limitations for which kernels the build is ve
 
 - An AP that falls back to 20 MHz for a legacy client does not switch back to 40/80 MHz.
 - Monitor captures carry no radiotap TSFT: the TSF the RX descriptor reports does not advance in monitor mode.
-- The build is verified with gcc, 0 errors and 0 warnings, on mainline 5.4, 5.10, 5.15, 6.1, 6.6, 6.8 and 6.12 to
-  6.19, Ubuntu 24.04's 6.8, RHEL 8.10 (4.18) and RHEL 9.9 (5.14), and on 6.1 for the Raspberry Pi. Hardware testing
-  covers only the Raspberry Pi's 6.1. Mainline 7.2 and 7.3 fail on a single `strncpy()` call (removed in 7.1) in the
-  monitor-interface code; every other file compiles on them.
-- clang builds (6.18) carry warnings in the vendor core and HAL code and fail on kernels built with `CONFIG_WERROR`.
-  On a kCFI kernel (`CONFIG_CFI`), transmitting on the monitor interface created with `iw ... add ... type monitor`
-  traps, because its transmit callback returns `int` instead of `netdev_tx_t`.
+- The build is verified with gcc, 0 errors and 0 warnings, on RHEL 8.10 (4.18, gcc 8.5), RHEL 9.9 (5.14, gcc 11.5),
+  Ubuntu 24.04's 6.8 and the Raspberry Pi's 6.1, and compile-only (no `Module.symvers`) on mainline 5.4, 5.10, 5.15,
+  6.1, 6.6, 6.12, 6.14, 6.16, 6.18, 6.19, 7.2 and 7.3. Other RHEL 8/9 minor releases and mainline versions in between
+  are not tested. Hardware testing covers only the Raspberry Pi's 6.1.
+- clang (18, on 6.18) builds with `CONFIG_CFI` and has no kCFI prototype mismatches, but warns in vendor core and HAL
+  code, so it fails on kernels built with `CONFIG_WERROR`.
+- Builds with the non-default `CONFIG_TDLS=y` or `CONFIG_RTW_WIFI_HAL=y` are not verified on new kernels.
 
 ---
 
@@ -412,7 +421,7 @@ If roaming instability appears after driver upgrades, test pinning BSSID for the
 | Ubuntu 22.04 / 22.10 | 5.15, 5.19, 6.2, 6.5 |
 | Void Linux | 5.18 |
 
-Kernels 5.4–6.19.x and RHEL 8.10 / 9.x supported (see Known limitations for the verified build matrix). Compilers: gcc 12, 13, 14, 15.
+Kernels 5.4 and later; see Known limitations for the exact verified build matrix (RHEL 8.10 and 9.9, Ubuntu 24.04, mainline 5.4 to 7.3).
 
 </details>
 
