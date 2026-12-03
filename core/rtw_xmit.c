@@ -4472,74 +4472,52 @@ static void do_queue_select(_adapter	*padapter, struct pkt_attrib *pattrib)
  *	<0	fail
  */
  #if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 24))
+/*
+ * Shortest frame worth sending: frame control, duration and the receiver
+ * address (an ACK or a CTS without its FCS).
+ */
+#define RTW_INJECT_MIN_FRAME_LEN	10
+/* frame control through addr3 */
+#define RTW_INJECT_ADDR3_END		22
+/* frame control through sequence control */
+#define RTW_INJECT_SEQ_END		24
+
 s32 rtw_monitor_xmit_entry(struct sk_buff *skb, struct net_device *ndev)
 {
 	u16 frame_ctl;
-	struct ieee80211_radiotap_header rtap_hdr;
 	_adapter *padapter = (_adapter *)rtw_netdev_priv(ndev);
-	struct pkt_file pktfile;
 	struct rtw_ieee80211_hdr *pwlanhdr;
 	struct pkt_attrib	*pattrib;
 	struct xmit_frame		*pmgntframe;
 	struct mlme_ext_priv	*pmlmeext = &(padapter->mlmeextpriv);
 	struct xmit_priv	*pxmitpriv = &(padapter->xmitpriv);
 	unsigned char	*pframe;
-#ifndef CONFIG_MONITOR_MODE_XMIT
-	u8 dummybuf[32];
-#endif
-	int len = skb->len, rtap_len;
+	unsigned int len, rtap_len = 0;
 
-
-//	rtw_mstat_update(MSTAT_TYPE_SKB, MSTAT_ALLOC_SUCCESS, skb->truesize);
-
-	if (likely(skb))
-		rtw_mstat_update(MSTAT_TYPE_SKB, MSTAT_ALLOC_SUCCESS, skb->truesize);
+	rtw_mstat_update(MSTAT_TYPE_SKB, MSTAT_ALLOC_SUCCESS, skb->truesize);
 
 #ifndef CONFIG_CUSTOMER_ALIBABA_GENERAL
-	if (unlikely(skb->len < sizeof(struct ieee80211_radiotap_header)))
+	if (unlikely(!pskb_may_pull(skb, sizeof(struct ieee80211_radiotap_header))))
 		goto fail;
-
-	_rtw_open_pktfile((_pkt *)skb, &pktfile);
-	_rtw_pktfile_read(&pktfile, (u8 *)(&rtap_hdr), sizeof(struct ieee80211_radiotap_header));
-	rtap_len = ieee80211_get_radiotap_len((u8 *)(&rtap_hdr));
-	if (unlikely(rtap_hdr.it_version))
+	if (unlikely(((struct ieee80211_radiotap_header *)skb->data)->it_version))
 		goto fail;
 
 	/*
 	 * it_len counts the 8-byte fixed header: a smaller value made the skip
-	 * below run through the whole int range
+	 * over the header run through the whole int range
 	 */
+	rtap_len = ieee80211_get_radiotap_len(skb->data);
 	if (unlikely(rtap_len < sizeof(struct ieee80211_radiotap_header) || skb->len < rtap_len))
 		goto fail;
-
-#ifdef CONFIG_MONITOR_MODE_XMIT
-	/* skip the radiotap fields after the fixed header */
-	_rtw_pktfile_read(&pktfile, NULL, rtap_len - sizeof(struct ieee80211_radiotap_header));
-	len -= rtap_len;
-#else /* CONFIG_MONITOR_MODE_XMIT */
-	if (rtap_len < sizeof(struct ieee80211_radiotap_header)) {
-		RTW_INFO("radiotap len too short: %d\n", rtap_len);
-		goto fail;
-	}
-	if (rtap_len > sizeof(dummybuf) + sizeof(struct ieee80211_radiotap_header)) {
-		int remain = rtap_len - sizeof(struct ieee80211_radiotap_header);
-		while (remain) {
-			int consume = remain > sizeof(dummybuf) ? sizeof(dummybuf) : remain;
-			_rtw_pktfile_read(&pktfile, dummybuf, consume);
-			remain -= consume;
-		}
-	} else {
-		_rtw_pktfile_read(&pktfile, dummybuf, rtap_len - sizeof(struct ieee80211_radiotap_header));
-	}
-	len = len - rtap_len;
-#endif /* CONFIG_MONITOR_MODE_XMIT */
 #endif /* CONFIG_CUSTOMER_ALIBABA_GENERAL */
+	len = skb->len - rtap_len;
+
 	/*
 	 * The frame is copied after the TX descriptor into a management xmit
-	 * buffer: anything longer would overrun it. An empty frame has nothing
-	 * to send.
+	 * buffer: anything longer would overrun it. Anything shorter than an
+	 * ACK is not a valid 802.11 frame.
 	 */
-	if (unlikely(len <= 0 || len > XMIT_EXTBUF_ALLOC_SZ - TXDESC_OFFSET))
+	if (unlikely(len < RTW_INJECT_MIN_FRAME_LEN || len > XMIT_EXTBUF_ALLOC_SZ - TXDESC_OFFSET))
 		goto fail;
 
 	pmgntframe = alloc_mgtxmitframe(pxmitpriv);
@@ -4576,32 +4554,33 @@ s32 rtw_monitor_xmit_entry(struct sk_buff *skb, struct net_device *ndev)
 
 	_rtw_memset(pmgntframe->buf_addr, 0, WLANHDR_OFFSET + TXDESC_OFFSET);
 	pframe = (u8 *)(pmgntframe->buf_addr) + TXDESC_OFFSET;
-//	_rtw_memcpy(pframe, (void *)checking, len);
-	_rtw_pktfile_read(&pktfile, pframe, len);
+	skb_copy_bits(skb, rtap_len, pframe, len);
 
-
-	/* Check DATA/MGNT frames */
+	/*
+	 * Check DATA/MGNT frames. Each header field below is read only when
+	 * the frame is long enough to carry it.
+	 */
 	pwlanhdr = (struct rtw_ieee80211_hdr *)pframe;
 	frame_ctl = le16_to_cpu(pwlanhdr->frame_ctl);
+	pattrib = &pmgntframe->attrib;
 	if ((frame_ctl & RTW_IEEE80211_FCTL_FTYPE) == RTW_IEEE80211_FTYPE_DATA) {
-
-		pattrib = &pmgntframe->attrib;
 		update_monitor_frame_attrib(padapter, pattrib);
 
-		if (is_broadcast_mac_addr(pwlanhdr->addr3) || is_broadcast_mac_addr(pwlanhdr->addr1))
+		if (is_broadcast_mac_addr(pwlanhdr->addr1) ||
+		    (len >= RTW_INJECT_ADDR3_END && is_broadcast_mac_addr(pwlanhdr->addr3)))
 			pattrib->rate = MGN_24M;
-
-	} else {
-
-		pattrib = &pmgntframe->attrib;
+	} else
 		update_mgntframe_attrib(padapter, pattrib);
 
-	}
 	pattrib->retry_ctrl = _FALSE;
 	pattrib->pktlen = len;
-	pmlmeext->mgnt_seq = GetSequence(pwlanhdr);
-	pattrib->seqnum = pmlmeext->mgnt_seq;
-	pmlmeext->mgnt_seq++;
+	/* control frames carry no sequence control field */
+	if (len >= RTW_INJECT_SEQ_END &&
+	    (frame_ctl & RTW_IEEE80211_FCTL_FTYPE) != RTW_IEEE80211_FTYPE_CTL) {
+		pmlmeext->mgnt_seq = GetSequence(pwlanhdr);
+		pattrib->seqnum = pmlmeext->mgnt_seq;
+		pmlmeext->mgnt_seq++;
+	}
 	pattrib->last_txcmdsz = pattrib->pktlen;
 
 	dump_mgntframe(padapter, pmgntframe);
