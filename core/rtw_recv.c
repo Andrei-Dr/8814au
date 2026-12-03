@@ -4846,6 +4846,10 @@ s32 pre_recv_entry(union recv_frame *precvframe, u8 *pphy_status)
 		goto bypass_concurrent_hdl;
 	#endif
 
+	/* a CRC/ICV-error frame (monitor only) has an untrustworthy RA */
+	if (precvframe->u.hdr.attrib.crc_err || precvframe->u.hdr.attrib.icv_err)
+		goto bypass_concurrent_hdl;
+
 	if (ra_is_bmc == _FALSE) { /*unicast packets*/
 		iface = rtw_get_iface_by_macddr(primary_padapter , pda);
 		if (NULL == iface) {

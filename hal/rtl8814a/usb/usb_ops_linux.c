@@ -145,19 +145,26 @@ int recvbuf2recvframe(PADAPTER padapter, void *ptr)
 
 		pattrib = &precvframe->u.hdr.attrib;
 
-		if ((padapter->registrypriv.mp_mode == 0) && ((pattrib->crc_err) || (pattrib->icv_err))) {
-			RTW_INFO("%s: RX Warning! crc_err=%d icv_err=%d, skip!\n", __FUNCTION__, pattrib->crc_err, pattrib->icv_err);
-
-			rtw_free_recvframe(precvframe, pfree_recv_queue);
-			goto _exit_recvbuf2recvframe;
-		}
-
 		pkt_offset = RXDESC_SIZE + pattrib->drvinfo_sz + pattrib->shift_sz + pattrib->pkt_len;
 
 		if ((pattrib->pkt_len <= 0) || (pkt_offset > transfer_len)) {
 			RTW_INFO("%s()-%d: RX Warning!,pkt_len<=0 or pkt_offset> transfer_len\n", __FUNCTION__, __LINE__);
 			rtw_free_recvframe(precvframe, pfree_recv_queue);
 			goto _exit_recvbuf2recvframe;
+		}
+
+		/*
+		 * A CRC/ICV error only invalidates this frame; its length is still
+		 * valid, so skip it and keep parsing the rest of the USB aggregate.
+		 * Monitor mode asks the MAC for these frames (RCR_ACRC32/AICV) and
+		 * gets them flagged through radiotap instead, unless they are
+		 * shorter than the smallest 802.11 frame (ACK, 14 bytes with FCS).
+		 */
+		if ((padapter->registrypriv.mp_mode == 0) && ((pattrib->crc_err) || (pattrib->icv_err))
+			&& (!MLME_IS_MONITOR(padapter) || pattrib->pkt_len < 14)) {
+			RTW_INFO("%s: RX Warning! crc_err=%d icv_err=%d, skip!\n", __FUNCTION__, pattrib->crc_err, pattrib->icv_err);
+			rtw_free_recvframe(precvframe, pfree_recv_queue);
+			goto _next_frame;
 		}
 
 #ifdef CONFIG_RX_PACKET_APPEND_FCS
@@ -185,6 +192,7 @@ int recvbuf2recvframe(PADAPTER padapter, void *ptr)
 			rtw_free_recvframe(precvframe, pfree_recv_queue);
 		}
 
+_next_frame:
 #ifdef CONFIG_USB_RX_AGGREGATION
 		/* jaguar 8-byte alignment */
 		pkt_offset = (u16)_RND8(pkt_offset);
