@@ -383,6 +383,7 @@ typedef struct hal_com_data {
 	u16				rxfltmap0_backup; /* monitor mode restore */
 	u16				rxfltmap1_backup; /* monitor mode restore */
 	u16				rxfltmap2_backup; /* monitor mode restore */
+	struct _ADAPTER	*monitor_iface; /* iface whose monitor mode took the RX filter backups */
 	u8				rx_tsf_addr_filter_config; /* for 8822B/8821C USE */
 	BOOLEAN			bSwChnl;
 	BOOLEAN			bSetChnlBW;

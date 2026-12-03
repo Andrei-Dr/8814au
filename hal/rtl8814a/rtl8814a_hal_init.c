@@ -3177,10 +3177,14 @@ static void hw_var_set_monitor(PADAPTER Adapter, u8 variable, u8 *val)
 		 */
 		rcr_bits |= (RCR_ACRC32 | RCR_AICV);
 
-		rtw_hal_get_hwreg(Adapter, HW_VAR_RCR, (u8 *)&pHalData->rcr_backup);
-		pHalData->rxfltmap0_backup = rtw_read16(Adapter, REG_RXFLTMAP0);
-		pHalData->rxfltmap1_backup = rtw_read16(Adapter, REG_RXFLTMAP1);
-		pHalData->rxfltmap2_backup = rtw_read16(Adapter, REG_RXFLTMAP2);
+		/* back up the pre-monitor filters once, for the iface that enters monitor first */
+		if (!pHalData->monitor_iface) {
+			rtw_hal_get_hwreg(Adapter, HW_VAR_RCR, (u8 *)&pHalData->rcr_backup);
+			pHalData->rxfltmap0_backup = rtw_read16(Adapter, REG_RXFLTMAP0);
+			pHalData->rxfltmap1_backup = rtw_read16(Adapter, REG_RXFLTMAP1);
+			pHalData->rxfltmap2_backup = rtw_read16(Adapter, REG_RXFLTMAP2);
+			pHalData->monitor_iface = Adapter;
+		}
 		rtw_hal_set_hwreg(Adapter, HW_VAR_RCR, (u8 *)&rcr_bits);
 
 		/* Receive all mgnt/control/data frames in monitor mode. */
@@ -3205,22 +3209,45 @@ static void hw_var_set_opmode(PADAPTER Adapter, u8 variable, u8 *val)
 {
 	u8	val8;
 	u8	mode = *((u8 *)val);
-	static u8 isMonitor = _FALSE;
 
 	HAL_DATA_TYPE			*pHalData = GET_HAL_DATA(Adapter);
 
-	if (isMonitor == _TRUE) {
+	/*
+	 * Only the iface that took the monitor backups restores them: another iface
+	 * changing its opmode must not tear down a monitor capture it does not own.
+	 * Re-applying monitor on the owner keeps the backups and skips the restore,
+	 * and an owner leaving monitor hands the backups to an iface still in it.
+	 */
+	if (pHalData->monitor_iface == Adapter && mode != _HW_STATE_MONITOR_) {
+		struct dvobj_priv *dvobj = adapter_to_dvobj(Adapter);
+		int i;
+
+		for (i = 0; i < dvobj->iface_nums; i++) {
+			_adapter *iface = dvobj->padapters[i];
+
+			if (iface && iface != Adapter && MLME_IS_MONITOR(iface)) {
+				pHalData->monitor_iface = iface;
+				break;
+			}
+		}
+	}
+
+	if (pHalData->monitor_iface == Adapter && mode != _HW_STATE_MONITOR_) {
 		/* reset RCR from backup */
 		rtw_hal_set_hwreg(Adapter, HW_VAR_RCR, (u8 *)&pHalData->rcr_backup);
 		rtw_write16(Adapter, REG_RXFLTMAP0, pHalData->rxfltmap0_backup);
 		rtw_write16(Adapter, REG_RXFLTMAP1, pHalData->rxfltmap1_backup);
-		rtw_write16(Adapter, REG_RXFLTMAP2, pHalData->rxfltmap2_backup);
+		/*
+		 * The data filter follows the link state, not the backup: a disconnect
+		 * that races a switch to monitor leaves 0xFFFF in the backup.
+		 */
+		rtw_write16(Adapter, REG_RXFLTMAP2, rtw_mi_check_status(Adapter, MI_LINKED) ?
+			    0xFFFF : rtw_hal_rxfltmap2_reject_data(Adapter));
+		pHalData->monitor_iface = NULL;
 		rtw_hal_rcr_set_chk_bssid(Adapter, MLME_ACTION_NONE);
-		isMonitor = _FALSE;
 	}
 
 	if (mode == _HW_STATE_MONITOR_) {
-		isMonitor = _TRUE;
 		/* set net_type */
 		Set_MSR(Adapter, _HW_STATE_NOLINK_);
 
