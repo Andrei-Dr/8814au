@@ -354,6 +354,8 @@ struct led_priv {
 	u8 iface_en_mask;
 	u32 ctl_en_mask[CONFIG_IFACE_NUMBER];
 	void (*LedControlHandler)(_adapter *padapter, LED_CTL_MODE LedAction);
+	/* last traffic update passed to the handler, per interface and LED_CTL_TX..LED_CTL_BMC_RX */
+	systime trx_ctl_time[CONFIG_IFACE_NUMBER][LED_CTL_BMC_RX - LED_CTL_TX + 1];
 	void (*SwLedOn)(_adapter *padapter, PLED_DATA pLed);
 	void (*SwLedOff)(_adapter *padapter, PLED_DATA pLed);
 #endif

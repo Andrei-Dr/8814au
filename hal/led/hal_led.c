@@ -175,9 +175,25 @@ void rtw_led_control(_adapter *adapter, LED_CTL_MODE ctl)
 		}
 		#endif
 
-		if ((ledpriv->iface_en_mask & BIT(adapter->iface_id))
-			&& (ledpriv->ctl_en_mask[adapter->iface_id] & BIT(ctl)))
-			ledpriv->LedControlHandler(adapter, ctl);
+		if (!(ledpriv->iface_en_mask & BIT(adapter->iface_id))
+			|| !(ledpriv->ctl_en_mask[adapter->iface_id] & BIT(ctl)))
+			return;
+
+		/*
+		 * Traffic updates come once per frame, but a blink lasts tens of
+		 * milliseconds and the handlers ignore updates while one runs:
+		 * pass at most one per tick, interface and traffic kind.
+		 */
+		if (ctl >= LED_CTL_TX && ctl <= LED_CTL_BMC_RX) {
+			systime *last = &ledpriv->trx_ctl_time[adapter->iface_id][ctl - LED_CTL_TX];
+			systime now = rtw_get_current_time();
+
+			if (*last == now)
+				return;
+			*last = now;
+		}
+
+		ledpriv->LedControlHandler(adapter, ctl);
 	}
 }
 
