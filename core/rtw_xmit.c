@@ -3383,26 +3383,50 @@ struct xmit_buf *rtw_alloc_xmitbuf_ext(struct xmit_priv *pxmitpriv)
 /*
  * Monitor injection stops the queue when the ext xmitbuf or ext xmitframe
  * pool runs dry (rtw_monitor_xmit_entry); wake it once both have room again.
- * Outside monitor mode the data path owns the queue state
- * (rtw_check_xmit_resource), so only drop the flag there.
+ * Outside monitor mode the data path owns the primary queue state
+ * (rtw_check_xmit_resource), so only drop the flag there. A monitor vif
+ * injects whatever mode the primary interface is in, so its queue is woken
+ * on its own flag.
  */
 static void rtw_mon_txq_wake(struct xmit_priv *pxmitpriv)
 {
 #ifdef PLATFORM_LINUX
 	_adapter *adapter = pxmitpriv->adapter;
+	bool room;
 
 	smp_mb();
-	if (!pxmitpriv->mon_txq_stopped || !adapter || !adapter->pnetdev)
+	if ((!pxmitpriv->mon_txq_stopped && !pxmitpriv->mon_vif_txq_stopped) || !adapter)
 		return;
-	if (!MLME_IS_MONITOR(adapter)) {
-		pxmitpriv->mon_txq_stopped = 0;
-		return;
+	room = pxmitpriv->free_xmit_extbuf_cnt && pxmitpriv->free_xframe_ext_cnt;
+
+	if (pxmitpriv->mon_txq_stopped && adapter->pnetdev) {
+		if (!MLME_IS_MONITOR(adapter))
+			pxmitpriv->mon_txq_stopped = 0;
+		else if (room) {
+			pxmitpriv->mon_txq_stopped = 0;
+			rtw_netif_wake_queue(adapter->pnetdev);
+		}
 	}
-	if (pxmitpriv->free_xmit_extbuf_cnt && pxmitpriv->free_xframe_ext_cnt) {
-		pxmitpriv->mon_txq_stopped = 0;
-		rtw_netif_wake_queue(adapter->pnetdev);
+
+#ifdef CONFIG_IOCTL_CFG80211
+	if (pxmitpriv->mon_vif_txq_stopped && room) {
+		struct net_device *mon_ndev;
+
+		/*
+		 * The vif's ndo_stop clears the flag, and unregister_netdevice()
+		 * waits for an RCU grace period after ndo_stop: a flag still set
+		 * inside this read-side section means the vif is not freed yet.
+		 */
+		rcu_read_lock();
+		mon_ndev = READ_ONCE(adapter_wdev_data(adapter)->pmon_ndev);
+		if (READ_ONCE(pxmitpriv->mon_vif_txq_stopped) && mon_ndev) {
+			pxmitpriv->mon_vif_txq_stopped = 0;
+			rtw_netif_wake_queue(mon_ndev);
+		}
+		rcu_read_unlock();
 	}
-#endif
+#endif /* CONFIG_IOCTL_CFG80211 */
+#endif /* PLATFORM_LINUX */
 }
 
 s32 rtw_free_xmitbuf_ext(struct xmit_priv *pxmitpriv, struct xmit_buf *pxmitbuf)
@@ -4493,8 +4517,18 @@ s32 rtw_monitor_xmit_entry(struct sk_buff *skb, struct net_device *ndev)
 	struct xmit_priv	*pxmitpriv = &(padapter->xmitpriv);
 	unsigned char	*pframe;
 	unsigned int len, rtap_len = 0;
+	/* a monitor vif (iw interface add) injects through its own netdev */
+	bool vif = ndev != padapter->pnetdev;
+	u8 *txq_stopped = vif ? &pxmitpriv->mon_vif_txq_stopped : &pxmitpriv->mon_txq_stopped;
 
 	rtw_mstat_update(MSTAT_TYPE_SKB, MSTAT_ALLOC_SUCCESS, skb->truesize);
+
+	/*
+	 * A monitor vif can transmit while the primary interface is down, or
+	 * idle with the hardware powered off by inactive power save.
+	 */
+	if (unlikely(!padapter->bup || !rtw_is_hw_init_completed(padapter)))
+		goto fail;
 
 #ifndef CONFIG_CUSTOMER_ALIBABA_GENERAL
 	if (unlikely(!pskb_may_pull(skb, sizeof(struct ieee80211_radiotap_header))))
@@ -4528,12 +4562,12 @@ s32 rtw_monitor_xmit_entry(struct sk_buff *skb, struct net_device *ndev)
 		 * queue. Busy-waiting here and dropping the frame burned the CPU
 		 * while reporting success to the sender.
 		 */
-		pxmitpriv->mon_txq_stopped = 1;
+		*txq_stopped = 1;
 		rtw_netif_stop_queue(ndev);
 		smp_mb();
 		if (pxmitpriv->free_xmit_extbuf_cnt && pxmitpriv->free_xframe_ext_cnt) {
 			/* both pools refilled before the queue stopped */
-			pxmitpriv->mon_txq_stopped = 0;
+			*txq_stopped = 0;
 			rtw_netif_wake_queue(ndev);
 		}
 		/* the stack keeps the skb and calls us again: undo the count */
@@ -4543,11 +4577,11 @@ s32 rtw_monitor_xmit_entry(struct sk_buff *skb, struct net_device *ndev)
 
 	/* stop before the next frame finds a pool empty */
 	if (pxmitpriv->free_xmit_extbuf_cnt == 0 || pxmitpriv->free_xframe_ext_cnt == 0) {
-		pxmitpriv->mon_txq_stopped = 1;
+		*txq_stopped = 1;
 		rtw_netif_stop_queue(ndev);
 		smp_mb();
 		if (pxmitpriv->free_xmit_extbuf_cnt && pxmitpriv->free_xframe_ext_cnt) {
-			pxmitpriv->mon_txq_stopped = 0;
+			*txq_stopped = 0;
 			rtw_netif_wake_queue(ndev);
 		}
 	}
@@ -4589,9 +4623,15 @@ s32 rtw_monitor_xmit_entry(struct sk_buff *skb, struct net_device *ndev)
 	 * injected frames bypass rtw_count_tx_stats(); count them for the
 	 * netdev unless dump_mgntframe() dropped them (RTW_CANNOT_RUN)
 	 */
-	if (!RTW_CANNOT_RUN(padapter)) {
-		padapter->xmitpriv.tx_pkts++;
-		padapter->xmitpriv.tx_bytes += len;
+	if (RTW_CANNOT_RUN(padapter))
+		goto fail;
+	if (vif) {
+		/* the vif has no stats hook: its own counters are the netdev's */
+		ndev->stats.tx_packets++;
+		ndev->stats.tx_bytes += len;
+	} else {
+		pxmitpriv->tx_pkts++;
+		pxmitpriv->tx_bytes += len;
 	}
 
 	/* the frame was copied into the management buffer */
@@ -4600,7 +4640,10 @@ s32 rtw_monitor_xmit_entry(struct sk_buff *skb, struct net_device *ndev)
 
 fail:
 	/* rejected frames show up in the netdev tx_dropped counter */
-	pxmitpriv->tx_drop++;
+	if (vif)
+		ndev->stats.tx_dropped++;
+	else
+		pxmitpriv->tx_drop++;
 	rtw_skb_free(skb);
 	return 0;
 }

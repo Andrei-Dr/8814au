@@ -747,6 +747,7 @@ struct	xmit_priv	{
 	_lock	lock;
 
 	u8	mon_txq_stopped;	/* monitor injection waits for an ext xmitbuf */
+	u8	mon_vif_txq_stopped;	/* the same, on the monitor vif's queue */
 
 	_sema	xmit_sema;
 

@@ -4549,176 +4549,48 @@ static int rtw_cfg80211_monitor_if_open(struct net_device *ndev)
 
 	RTW_INFO("%s\n", __func__);
 
+	/* the queue may have been stopped by injection when it was closed */
+	rtw_netif_start_queue(ndev);
+
 	return ret;
 }
 
 static int rtw_cfg80211_monitor_if_close(struct net_device *ndev)
 {
 	int ret = 0;
+	_adapter *padapter = (_adapter *)rtw_netdev_priv(ndev);
 
 	RTW_INFO("%s\n", __func__);
+
+	/*
+	 * No transmit runs past this point. Dropping the flag here keeps
+	 * rtw_mon_txq_wake() off this netdev once it is unregistered.
+	 */
+	padapter->xmitpriv.mon_vif_txq_stopped = 0;
+	smp_mb();
 
 	return ret;
 }
 
+/*
+ * Raw injection through a monitor vif (iw ... interface add ... type
+ * monitor) takes the same bounded entry as a monitor-mode interface.
+ */
 static int rtw_cfg80211_monitor_if_xmit_entry(struct sk_buff *skb, struct net_device *ndev)
 {
-	int ret = 0;
-	int rtap_len;
-	int qos_len = 0;
-	int dot11_hdr_len = 24;
-	int snap_len = 6;
-	unsigned char *pdata;
-	u16 frame_ctl;
-	unsigned char src_mac_addr[ETH_ALEN];
-	unsigned char dst_mac_addr[ETH_ALEN];
-	struct rtw_ieee80211_hdr *dot11_hdr;
-	struct ieee80211_radiotap_header *rtap_hdr;
-	_adapter *padapter = (_adapter *)rtw_netdev_priv(ndev);
 #ifdef CONFIG_DFS_MASTER
+	_adapter *padapter = (_adapter *)rtw_netdev_priv(ndev);
 	struct rf_ctl_t *rfctl = adapter_to_rfctl(padapter);
+
+	/* nothing goes out on a channel still in its radar availability check */
+	if (IS_CH_WAITING(rfctl) && rtw_rfctl_overlap_radar_detect_ch(rfctl)) {
+		ndev->stats.tx_dropped++;
+		dev_kfree_skb_any(skb);
+		return NETDEV_TX_OK;
+	}
 #endif
 
-	RTW_INFO(FUNC_NDEV_FMT"\n", FUNC_NDEV_ARG(ndev));
-
-	rtw_mstat_update(MSTAT_TYPE_SKB, MSTAT_ALLOC_SUCCESS, skb->truesize);
-
-	if (IS_CH_WAITING(rfctl)) {
-		#ifdef CONFIG_DFS_MASTER
-		if (rtw_rfctl_overlap_radar_detect_ch(rfctl))
-			goto fail;
-		#endif
-	}
-
-	if (unlikely(skb->len < sizeof(struct ieee80211_radiotap_header)))
-		goto fail;
-
-	rtap_hdr = (struct ieee80211_radiotap_header *)skb->data;
-	if (unlikely(rtap_hdr->it_version))
-		goto fail;
-
-	rtap_len = ieee80211_get_radiotap_len(skb->data);
-	if (unlikely(skb->len < rtap_len))
-		goto fail;
-
-	if (rtap_len != 14) {
-		RTW_INFO("radiotap len (should be 14): %d\n", rtap_len);
-		goto fail;
-	}
-
-	/* Skip the ratio tap header */
-	skb_pull(skb, rtap_len);
-
-	dot11_hdr = (struct rtw_ieee80211_hdr *)skb->data;
-	frame_ctl = le16_to_cpu(dot11_hdr->frame_ctl);
-	/* Check if the QoS bit is set */
-	if ((frame_ctl & RTW_IEEE80211_FCTL_FTYPE) == RTW_IEEE80211_FTYPE_DATA) {
-		/* Check if this ia a Wireless Distribution System (WDS) frame
-		 * which has 4 MAC addresses
-		 */
-		if (dot11_hdr->frame_ctl & 0x0080)
-			qos_len = 2;
-		if ((dot11_hdr->frame_ctl & 0x0300) == 0x0300)
-			dot11_hdr_len += 6;
-
-		memcpy(dst_mac_addr, dot11_hdr->addr1, sizeof(dst_mac_addr));
-		memcpy(src_mac_addr, dot11_hdr->addr2, sizeof(src_mac_addr));
-
-		/* Skip the 802.11 header, QoS (if any) and SNAP, but leave spaces for
-		 * for two MAC addresses
-		 */
-		skb_pull(skb, dot11_hdr_len + qos_len + snap_len - sizeof(src_mac_addr) * 2);
-		pdata = (unsigned char *)skb->data;
-		memcpy(pdata, dst_mac_addr, sizeof(dst_mac_addr));
-		memcpy(pdata + sizeof(dst_mac_addr), src_mac_addr, sizeof(src_mac_addr));
-
-		RTW_INFO("should be eapol packet\n");
-
-		/* Use the real net device to transmit the packet */
-		ret = _rtw_xmit_entry(skb, padapter->pnetdev);
-
-		return ret;
-
-	} else if ((frame_ctl & (RTW_IEEE80211_FCTL_FTYPE | RTW_IEEE80211_FCTL_STYPE))
-		== (RTW_IEEE80211_FTYPE_MGMT | RTW_IEEE80211_STYPE_ACTION)
-	) {
-		/* only for action frames */
-		struct xmit_frame		*pmgntframe;
-		struct pkt_attrib	*pattrib;
-		unsigned char	*pframe;
-		/* u8 category, action, OUI_Subtype, dialogToken=0; */
-		/* unsigned char	*frame_body; */
-		struct rtw_ieee80211_hdr *pwlanhdr;
-		struct xmit_priv	*pxmitpriv = &(padapter->xmitpriv);
-		struct mlme_ext_priv	*pmlmeext = &(padapter->mlmeextpriv);
-		u8 *buf = skb->data;
-		u32 len = skb->len;
-		u8 category, action;
-		int type = -1;
-
-		if (rtw_action_frame_parse(buf, len, &category, &action) == _FALSE) {
-			RTW_INFO(FUNC_NDEV_FMT" frame_control:0x%x\n", FUNC_NDEV_ARG(ndev),
-				le16_to_cpu(((struct rtw_ieee80211_hdr_3addr *)buf)->frame_ctl));
-			goto fail;
-		}
-
-		RTW_INFO("RTW_Tx:da="MAC_FMT" via "FUNC_NDEV_FMT"\n",
-			MAC_ARG(GetAddr1Ptr(buf)), FUNC_NDEV_ARG(ndev));
-		#ifdef CONFIG_P2P
-		type = rtw_p2p_check_frames(padapter, buf, len, _TRUE);
-		if (type >= 0)
-			goto dump;
-		#endif
-		if (category == RTW_WLAN_CATEGORY_PUBLIC)
-			RTW_INFO("RTW_Tx:%s\n", action_public_str(action));
-		else
-			RTW_INFO("RTW_Tx:category(%u), action(%u)\n", category, action);
-#ifdef CONFIG_P2P
-dump:
-#endif
-		/* starting alloc mgmt frame to dump it */
-		pmgntframe = alloc_mgtxmitframe(pxmitpriv);
-		if (pmgntframe == NULL)
-			goto fail;
-
-		/* update attribute */
-		pattrib = &pmgntframe->attrib;
-		update_mgntframe_attrib(padapter, pattrib);
-		pattrib->retry_ctrl = _FALSE;
-
-		_rtw_memset(pmgntframe->buf_addr, 0, WLANHDR_OFFSET + TXDESC_OFFSET);
-
-		pframe = (u8 *)(pmgntframe->buf_addr) + TXDESC_OFFSET;
-
-		_rtw_memcpy(pframe, (void *)buf, len);
-		pattrib->pktlen = len;
-
-#ifdef CONFIG_P2P
-		if (type >= 0)
-			rtw_xframe_chk_wfd_ie(pmgntframe);
-#endif /* CONFIG_P2P */
-
-		pwlanhdr = (struct rtw_ieee80211_hdr *)pframe;
-		/* update seq number */
-		pmlmeext->mgnt_seq = GetSequence(pwlanhdr);
-		pattrib->seqnum = pmlmeext->mgnt_seq;
-		pmlmeext->mgnt_seq++;
-
-
-		pattrib->last_txcmdsz = pattrib->pktlen;
-
-		dump_mgntframe(padapter, pmgntframe);
-
-	} else
-		RTW_INFO("frame_ctl=0x%x\n", frame_ctl & (RTW_IEEE80211_FCTL_FTYPE | RTW_IEEE80211_FCTL_STYPE));
-
-
-fail:
-
-	rtw_skb_free(skb);
-
-	return 0;
-
+	return rtw_monitor_xmit_entry(skb, ndev);
 }
 
 #if (LINUX_VERSION_CODE < KERNEL_VERSION(3, 2, 0))
