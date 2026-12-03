@@ -1816,7 +1816,9 @@ int On_TDLS_Dis_Rsp(_adapter *padapter, union recv_frame *precv_frame)
 	}
 #endif /* CONFIG_TDLS_AUTOSETUP */
 
+#ifdef CONFIG_TDLS_AUTOSETUP
 exit:
+#endif
 	return ret;
 
 }
