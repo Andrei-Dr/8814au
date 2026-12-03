@@ -283,7 +283,11 @@ int rtw_free_recvframe(union recv_frame *precvframe, _queue *pfree_recv_queue)
 
 	precvframe->u.hdr.len = 0;
 
-	rtw_list_insert_tail(&(precvframe->u.hdr.list), get_list_head(pfree_recv_queue));
+	/*
+	 * To the head: the next frame reuses this recv_frame while it is still
+	 * in the data cache, instead of cycling through all NR_RECVFRAME.
+	 */
+	rtw_list_insert_head(&(precvframe->u.hdr.list), get_list_head(pfree_recv_queue));
 
 	if (padapter != NULL) {
 		if (pfree_recv_queue == &precvpriv->free_recv_queue)
