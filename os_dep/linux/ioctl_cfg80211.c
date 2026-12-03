@@ -1782,7 +1782,7 @@ static int cfg80211_rtw_add_key(struct wiphy *wiphy, struct net_device *ndev
 		goto addkey_end;
 	}
 
-	strncpy((char *)param->u.crypt.alg, alg_name, IEEE_CRYPT_ALG_NAME_LEN);
+	strscpy((char *)param->u.crypt.alg, alg_name, sizeof(param->u.crypt.alg));
 
 
 	if (!mac_addr || is_broadcast_ether_addr(mac_addr)
