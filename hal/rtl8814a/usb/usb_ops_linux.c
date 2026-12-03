@@ -176,8 +176,19 @@ int recvbuf2recvframe(PADAPTER padapter, void *ptr)
 
 #ifdef CONFIG_RX_PACKET_APPEND_FCS
 		if (check_fwstate(&padapter->mlmepriv, WIFI_MONITOR_STATE) == _FALSE)
-			if ((pattrib->pkt_rpt_type == NORMAL_RX) && rtw_hal_rcr_check(padapter, RCR_APPFCS))
+			if ((pattrib->pkt_rpt_type == NORMAL_RX) && rtw_hal_rcr_check(padapter, RCR_APPFCS)) {
+				/*
+				 * Shorter than an ACK with its FCS: the u16 length would
+				 * wrap below and the copy would read ~64 KB past the frame.
+				 * The length still locates the next frame of the aggregate.
+				 */
+				if (pattrib->pkt_len < 14) {
+					rtw_free_recvframe(precvframe, pfree_recv_queue);
+					precvpriv->rx_drop++;
+					goto _next_frame;
+				}
 				pattrib->pkt_len -= IEEE80211_FCS_LEN;
+			}
 #endif
 		if (rtw_os_alloc_recvframe(padapter, precvframe,
 			(pbuf + pattrib->shift_sz + pattrib->drvinfo_sz + RXDESC_SIZE), pskb) == _FAIL) {
