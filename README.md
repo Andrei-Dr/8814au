@@ -69,7 +69,7 @@ unless marked otherwise; see Known limitations for kernel versions that do not b
   reports the scan done synchronously with cached results and `iw` misses the event. `wpa_supplicant` and
   NetworkManager are not affected.
 - An AP that falls back to 20 MHz for a legacy client does not switch back to 40/80 MHz.
-- Radiotap TSFT comes from a TSF that does not advance in monitor mode, so it is not a usable timestamp.
+- Monitor captures carry no radiotap TSFT: the TSF the RX descriptor reports does not advance in monitor mode.
 - The build fails on kernels whose cfg80211 prototypes differ from what the version checks expect: distro
   kernels with backported changes (for example Ubuntu 24.04's 6.8) and mainline 6.14 to 6.16.
 
