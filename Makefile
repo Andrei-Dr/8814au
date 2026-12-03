@@ -2338,6 +2338,7 @@ ccflags-y += -DRTW_KEY_OPS_HAVE_LINK_ID=$(shell $(RTW_KAPI) op-has $(RTW_CFG8021
 ccflags-y += -DRTW_STOP_AP_HAS_LINK_ID=$(shell $(RTW_KAPI) op-has $(RTW_CFG80211_H) stop_ap link_id)
 ccflags-y += -DRTW_GET_CHANNEL_HAS_LINK_ID=$(shell $(RTW_KAPI) op-has $(RTW_CFG80211_H) get_channel link_id)
 ccflags-y += -DRTW_WDEV_HAS_LINKS=$(shell $(RTW_KAPI) struct-has $(RTW_CFG80211_H) wireless_dev 'links\[')
+ccflags-y += -DRTW_CHANGE_BEACON_TAKES_AP_UPDATE=$(shell $(RTW_KAPI) op-has $(RTW_CFG80211_H) change_beacon cfg80211_ap_update)
 ccflags-y += -DRTW_ROAM_INFO_HAS_LINKS=$(shell $(RTW_KAPI) struct-has $(RTW_CFG80211_H) cfg80211_roam_info 'links\[')
 ccflags-y += -DRTW_NEW_STA_TAKES_WDEV=$(shell $(RTW_KAPI) fn-has $(RTW_CFG80211_H) cfg80211_new_sta 'struct wireless_dev')
 ccflags-y += -DRTW_DEL_STA_TAKES_WDEV=$(shell $(RTW_KAPI) fn-has $(RTW_CFG80211_H) cfg80211_del_sta 'struct wireless_dev')
