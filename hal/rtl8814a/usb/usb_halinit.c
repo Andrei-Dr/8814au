@@ -151,7 +151,17 @@ _InitBurstPktLen(PADAPTER Adapter)
 			rtw_write8(Adapter, REG_RXDMA_MODE_8814A, 0x2e);
 		}
 
+		/*
+		 * dmc agg th 28K: fewer, larger bulk-in transfers cut the USB
+		 * completion rate under load, when MAX_RECVBUF_SZ leaves room for
+		 * one more maximum-size MPDU (plus RX descriptor and driver info)
+		 * past the threshold; smaller buffers keep the 20K threshold.
+		 */
+#if MAX_RECVBUF_SZ >= (28 * 1024 + 11454 + 160)
+		rtw_write16(Adapter, REG_RXDMA_AGG_PG_TH_8814A, 0x2007);
+#else
 		rtw_write16(Adapter, REG_RXDMA_AGG_PG_TH_8814A, 0x2005); /* dmc agg th 20K */
+#endif
 	} else { /* USB3 Mode */
 		/* set burst pkt len=1k */
 		rtw_write8(Adapter, REG_RXDMA_MODE_8814A, 0x0e);

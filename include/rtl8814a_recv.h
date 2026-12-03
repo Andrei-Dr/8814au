@@ -22,7 +22,11 @@
 			#ifdef CONFIG_PLATFORM_MSTAR
 				#define MAX_RECVBUF_SZ (8192) /* 8K */
 			#else
-				#define MAX_RECVBUF_SZ (32768) /* 32k */
+				/*
+				 * 40K: the USB2 RX DMA aggregation threshold (28K, see
+				 * _InitBurstPktLen) plus one maximum-size VHT MPDU must fit.
+				 */
+				#define MAX_RECVBUF_SZ (40960) /* 40k */
 			#endif
 			/* #define MAX_RECVBUF_SZ (24576) */ /* 24k */
 			/* #define MAX_RECVBUF_SZ (20480) */ /* 20K */

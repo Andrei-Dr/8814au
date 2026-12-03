@@ -27,7 +27,8 @@
 	#elif defined(CONFIG_SDIO_HCI)
 		#define NR_RECVBUFF (8)
 	#else
-		#define NR_RECVBUFF (8)
+		/* USB: keep more bulk-in URBs queued so a slow host does not stall RX */
+		#define NR_RECVBUFF (16)
 	#endif
 #endif /* CONFIG_SINGLE_RECV_BUF */
 #ifdef CONFIG_PREALLOC_RX_SKB_BUFFER
