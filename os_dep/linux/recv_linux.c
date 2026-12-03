@@ -645,7 +645,7 @@ void rtw_hostapd_mlme_rx(_adapter *padapter, union recv_frame *precv_frame)
 
 /*
  * Delivers a monitor frame to the stack. Always consumes precv_frame. A frame
- * it cannot hand to the stack counts in rx_drop; one the stack refuses is
+ * it cannot hand to the stack counts as a drop; one the stack refuses is
  * counted by the core.
  */
 int rtw_recv_monitor(_adapter *padapter, union recv_frame *precv_frame)
@@ -667,7 +667,7 @@ int rtw_recv_monitor(_adapter *padapter, union recv_frame *precv_frame)
 	skb = precv_frame->u.hdr.pkt;
 	if (skb == NULL) {
 		RTW_INFO("%s :skb==NULL something wrong!!!!\n", __func__);
-		precvpriv->rx_drop++;
+		rtw_rx_drop(precvpriv, RTW_RX_DROP_NO_SKB);
 		goto _recv_drop;
 	}
 

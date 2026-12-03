@@ -1529,7 +1529,7 @@ static struct net_device_stats *rtw_net_get_stats(struct net_device *pnetdev)
 	padapter->stats.tx_packets = pxmitpriv->tx_pkts;/* pxmitpriv->tx_pkts++; */
 	padapter->stats.rx_packets = precvpriv->rx_pkts;/* precvpriv->rx_pkts++; */
 	padapter->stats.tx_dropped = pxmitpriv->tx_drop;
-	padapter->stats.rx_dropped = precvpriv->rx_drop;
+	padapter->stats.rx_dropped = rtw_rx_dropped(precvpriv);
 	padapter->stats.tx_bytes = pxmitpriv->tx_bytes;
 	padapter->stats.rx_bytes = precvpriv->rx_bytes;
 
@@ -1763,12 +1763,24 @@ int rtw_init_netdev_name(struct net_device *pnetdev, const char *ifname)
 	return 0;
 }
 
-#ifdef CONFIG_RTW_RX_URB_RECOVERY
 /*
- * ethtool -S: the RX URB slot counters (struct rtw_rx_urb_stats), then four
- * gauges. The URBs belong to the primary adapter; every interface reports them.
+ * ethtool -S: one counter per reason a received packet did not reach the
+ * stack (RTW_RX_DROP_REASONS; the rx_drop_* ones add up to the driver's
+ * share of this interface's rx_dropped), then the RX URB slot counters (struct rtw_rx_urb_stats) and
+ * four gauges. The URBs belong to the primary adapter; every interface
+ * reports them.
  */
 static const char rtw_ethtool_stat_names[][ETH_GSTRING_LEN] = {
+	/* in the order of enum rtw_rx_drop_reason: every drop reason, then every skip reason */
+#define RTW_RX_DROP_NAME(id, name) "rx_drop_" #name,
+#define RTW_RX_SKIP_NAME(id, name) "rx_skip_" #name,
+#define RTW_RX_NO_NAME(id, name)
+	RTW_RX_DROP_REASONS(RTW_RX_DROP_NAME, RTW_RX_NO_NAME)
+	RTW_RX_DROP_REASONS(RTW_RX_NO_NAME, RTW_RX_SKIP_NAME)
+#undef RTW_RX_DROP_NAME
+#undef RTW_RX_SKIP_NAME
+#undef RTW_RX_NO_NAME
+#ifdef CONFIG_RTW_RX_URB_RECOVERY
 #define RTW_RX_URB_STAT_NAME(name) "rx_urb_" #name,
 	RTW_RX_URB_STATS(RTW_RX_URB_STAT_NAME)
 #undef RTW_RX_URB_STAT_NAME
@@ -1776,6 +1788,7 @@ static const char rtw_ethtool_stat_names[][ETH_GSTRING_LEN] = {
 	"rx_urb_parked",	/* slots waiting to be resubmitted */
 	"rx_skbq_len",		/* filled buffers waiting for the RX tasklet */
 	"rx_skbq_hwm",
+#endif
 };
 
 static void rtw_ethtool_get_drvinfo(struct net_device *ndev, struct ethtool_drvinfo *info)
@@ -1802,11 +1815,21 @@ static void rtw_ethtool_get_strings(struct net_device *ndev, u32 sset, u8 *data)
 
 static void rtw_ethtool_get_stats(struct net_device *ndev, struct ethtool_stats *stats, u64 *data)
 {
-	_adapter *padapter = GET_PRIMARY_ADAPTER((_adapter *)rtw_netdev_priv(ndev));
+	_adapter *padapter = (_adapter *)rtw_netdev_priv(ndev);
 	struct recv_priv *precvpriv = &padapter->recvpriv;
-	struct rtw_rx_urb_stats *s = &precvpriv->rx_urb_stats;
-	int i = 0;
+#ifdef CONFIG_RTW_RX_URB_RECOVERY
+	struct rtw_rx_urb_stats *s;
+#endif
+	int i = 0, n;
 
+	/* in the order of the names: the drop reasons, then the skip reasons */
+	for (n = 0; n < RTW_RX_REASON_NUM; n++)
+		data[i++] = rtw_rx_drop_read(precvpriv, n);
+
+#ifdef CONFIG_RTW_RX_URB_RECOVERY
+	padapter = GET_PRIMARY_ADAPTER(padapter);
+	precvpriv = &padapter->recvpriv;
+	s = &precvpriv->rx_urb_stats;
 #define RTW_RX_URB_STAT_READ(name) data[i++] = ATOMIC_READ(&s->name);
 	RTW_RX_URB_STATS(RTW_RX_URB_STAT_READ)
 #undef RTW_RX_URB_STAT_READ
@@ -1815,6 +1838,7 @@ static void rtw_ethtool_get_stats(struct net_device *ndev, struct ethtool_stats 
 	data[i++] = usb_rx_urb_parked(padapter);
 	data[i++] = skb_queue_len(&precvpriv->rx_skb_queue);
 	data[i++] = s->skbq_hwm;
+#endif
 }
 
 static const struct ethtool_ops rtw_ethtool_ops = {
@@ -1824,13 +1848,10 @@ static const struct ethtool_ops rtw_ethtool_ops = {
 	.get_strings = rtw_ethtool_get_strings,
 	.get_ethtool_stats = rtw_ethtool_get_stats,
 };
-#endif /* CONFIG_RTW_RX_URB_RECOVERY */
 
 static void rtw_hook_ethtool_ops(struct net_device *ndev)
 {
-#ifdef CONFIG_RTW_RX_URB_RECOVERY
 	ndev->ethtool_ops = &rtw_ethtool_ops;
-#endif
 }
 
 void rtw_hook_if_ops(struct net_device *ndev)

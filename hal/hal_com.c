@@ -14375,14 +14375,14 @@ void rtw_dump_drv_rx_counters(_adapter *padapter, struct dbg_rx_counter *rx_coun
 	}
 	rx_counter->rx_pkt_ok = padapter->drv_rx_cnt_ok;
 	rx_counter->rx_pkt_crc_error = padapter->drv_rx_cnt_crcerror;
-	rx_counter->rx_pkt_drop = precvpriv->rx_drop - padapter->drv_rx_cnt_drop;
+	rx_counter->rx_pkt_drop = rtw_rx_dropped(precvpriv) - padapter->drv_rx_cnt_drop;
 }
 void rtw_reset_drv_rx_counters(_adapter *padapter)
 {
 	struct recv_priv *precvpriv = &padapter->recvpriv;
 	padapter->drv_rx_cnt_ok = 0;
 	padapter->drv_rx_cnt_crcerror = 0;
-	padapter->drv_rx_cnt_drop = precvpriv->rx_drop;
+	padapter->drv_rx_cnt_drop = rtw_rx_dropped(precvpriv);
 }
 void rtw_dump_phy_rxcnts_preprocess(_adapter *padapter, u8 rx_cnt_mode)
 {

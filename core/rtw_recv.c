@@ -1992,14 +1992,14 @@ sint validate_recv_mgnt_frame(PADAPTER padapter, union recv_frame *precv_frame)
 	 * a fragment is dropped.
 	 */
 	if (precv_frame->u.hdr.attrib.mfrag || precv_frame->u.hdr.attrib.frag_num) {
-		padapter->recvpriv.rx_drop++;
+		rtw_rx_drop(&padapter->recvpriv, RTW_RX_DROP_MGMT_FRAG);
 		return _FAIL;
 	}
 
 	/* the handlers read their subtype's fixed fields without a length check */
 	if (unlikely(precv_frame->u.hdr.len < WLAN_HDR_A3_LEN
 		+ mgmt_fixed_len[get_frame_sub_type(precv_frame->u.hdr.rx_data) >> 4])) {
-		padapter->recvpriv.rx_drop++;
+		rtw_rx_drop(&padapter->recvpriv, RTW_RX_DROP_MGMT_SHORT);
 		return _FAIL;
 	}
 
@@ -2058,7 +2058,7 @@ sint validate_recv_data_frame(_adapter *adapter, union recv_frame *precv_frame)
 	if (unlikely(precv_frame->u.hdr.len < WLAN_HDR_A3_LEN + a4_shift
 		+ (pattrib->qos ? 2 + (pattrib->order ? 4 : 0) : 0)
 		+ (pattrib->privacy ? 8 : 0))) {
-		adapter->recvpriv.rx_drop++;
+		rtw_rx_drop(&adapter->recvpriv, RTW_RX_DROP_DATA_SHORT);
 		return _FAIL;
 	}
 
@@ -2197,7 +2197,7 @@ pre_validate_status_chk:
 		/* decryption and the ICV trim assume both are present */
 		if (unlikely(precv_frame->u.hdr.len
 			< pattrib->hdrlen + pattrib->iv_len + pattrib->icv_len)) {
-			adapter->recvpriv.rx_drop++;
+			rtw_rx_drop(&adapter->recvpriv, RTW_RX_DROP_DATA_SHORT);
 			ret = _FAIL;
 			goto exit;
 		}
@@ -2313,7 +2313,7 @@ sint validate_recv_frame(_adapter *adapter, union recv_frame *precv_frame)
 		}
 		if (type != WIFI_CTRL_TYPE || precv_frame->u.hdr.len < 16
 			|| (subtype == WIFI_BAR && precv_frame->u.hdr.len < 20)) {
-			precvpriv->rx_drop++;
+			rtw_rx_drop(precvpriv, RTW_RX_DROP_HDR_SHORT);
 			retval = _FAIL;
 			goto exit;
 		}
@@ -2679,21 +2679,21 @@ drop:
 	/* the MSDU is lost: free every fragment and count it once */
 	rtw_free_recvframe(prframe, pfree_recv_queue);
 	rtw_free_recvframe_queue(defrag_q, pfree_recv_queue);
-	adapter->recvpriv.rx_drop++;
+	rtw_rx_drop(&adapter->recvpriv, RTW_RX_DROP_DEFRAG);
 	return NULL;
 }
 
 /* every fragment of an MSDU must arrive within this time of the first (as mac80211) */
 #define RTW_DEFRAG_TIMEOUT_MS	2000
 
-/* free an unfinished MSDU's fragments; its loss counts once in rx_drop */
+/* free an unfinished MSDU's fragments; its loss counts once */
 static void recvframe_defrag_q_drop(_adapter *adapter, _queue *defrag_q)
 {
 	if (_rtw_queue_empty(defrag_q) == _TRUE)
 		return;
 
 	rtw_free_recvframe_queue(defrag_q, &adapter->recvpriv.free_recv_queue);
-	adapter->recvpriv.rx_drop++;
+	rtw_rx_drop(&adapter->recvpriv, RTW_RX_DROP_DEFRAG);
 }
 
 /*
@@ -3328,10 +3328,10 @@ static void recv_indicatepkts_pkt_loss_cnt(_adapter *padapter, u64 prev_seq, u64
 
 	if (current_seq < prev_seq) {
 		precvpriv->dbg_rx_ampdu_loss_count += (4096 + current_seq - prev_seq);
-		precvpriv->rx_drop += (4096 + current_seq - prev_seq);
+		rtw_rx_drop_n(precvpriv, RTW_RX_DROP_SEQ_GAP, 4096 + current_seq - prev_seq);
 	} else {
 		precvpriv->dbg_rx_ampdu_loss_count += (current_seq - prev_seq);
-		precvpriv->rx_drop += (current_seq - prev_seq);
+		rtw_rx_drop_n(precvpriv, RTW_RX_DROP_SEQ_GAP, current_seq - prev_seq);
 	}
 }
 
@@ -4303,7 +4303,7 @@ int recv_frame_monitor(_adapter *padapter, union recv_frame *rframe)
 	/* fill radiotap header */
 	if (fill_radiotap_hdr(padapter, rframe, (u8 *)pskb) == _FAIL) {
 		ret = _FAIL;
-		padapter->recvpriv.rx_drop++;
+		rtw_rx_drop(&padapter->recvpriv, RTW_RX_DROP_MON_RADIOTAP);
 		rtw_free_recvframe(rframe, pfree_recv_queue); /* free this recv_frame */
 		goto exit;
 	}
@@ -4321,7 +4321,7 @@ int recv_frame_monitor(_adapter *padapter, union recv_frame *rframe)
 		ret = rtw_recv_monitor(padapter, rframe);
 	} else {
 		ret = _FAIL;
-		padapter->recvpriv.rx_drop++;
+		rtw_rx_drop(&padapter->recvpriv, RTW_RX_DROP_MON_STOPPED);
 		rtw_free_recvframe(rframe, pfree_recv_queue); /* free this recv_frame */
 		goto exit;
 	}
@@ -4586,7 +4586,7 @@ _recv_entry_drop:
 
 #ifdef CONFIG_MP_INCLUDED
 	if (padapter->registrypriv.mp_mode == 1)
-		padapter->mppriv.rx_pktloss = precvpriv->rx_drop;
+		padapter->mppriv.rx_pktloss = rtw_rx_dropped(precvpriv);
 #endif
 
 

@@ -1010,7 +1010,7 @@ static u8 _rtw_mi_traffic_statistics(_adapter *padapter , void *data)
 	/* Rx */
 	pdvobjpriv->traffic_stat.rx_bytes += padapter->recvpriv.rx_bytes;
 	pdvobjpriv->traffic_stat.rx_pkts += padapter->recvpriv.rx_pkts;
-	pdvobjpriv->traffic_stat.rx_drop += padapter->recvpriv.rx_drop;
+	pdvobjpriv->traffic_stat.rx_drop += rtw_rx_dropped(&padapter->recvpriv);
 	return _TRUE;
 }
 u8 rtw_mi_traffic_statistics(_adapter *padapter)

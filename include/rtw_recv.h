@@ -349,6 +349,64 @@ struct rtw_rx_urb_stats {
 };
 #endif
 
+/*
+ * Why a received packet did not reach the stack: one counter per reason,
+ * exported through ethtool -S. Every count goes through rtw_rx_drop(), so
+ * there is no drop count without a reason. Frames the RX path discards
+ * because they are not for this station (address filters, duplicates,
+ * replays, failed decryption) are not counted here.
+ *
+ * DROP reasons are lost frames: ethtool rx_drop_<name>, and their sum is
+ * the driver's share of the interface's rx_dropped (the network core adds
+ * the frames its own backlog refuses). SKIP reasons are packets that never were a
+ * frame for the stack (frames the MAC flagged as corrupt, firmware reports
+ * with a bad descriptor): ethtool rx_skip_<name>, not in rx_dropped.
+ * SEQ_GAP is the one DROP reason that counts frames this driver never saw:
+ * sequence numbers the reorder window gave up waiting for.
+ *
+ * The counters are atomic64_t: they are written from the RX tasklet and
+ * from the reorder timer, which may run on another CPU, and read from
+ * process context, on 32-bit hosts too. Each counter is exact; a sum taken
+ * while frames are being dropped is a value between the sums before and
+ * after. A frame that is delivered touches none of them, with one
+ * exception: the frame that shows the reorder window has skipped sequence
+ * numbers adds those to SEQ_GAP on its way.
+ */
+#define RTW_RX_DROP_REASONS(DROP, SKIP) \
+	DROP(AGG_CHAIN, agg_chain)	/* USB aggregate: lengths do not add up, rest of the transfer lost */ \
+	DROP(DESC_DRVINFO, desc_drvinfo)	/* RX descriptor: driver info neither absent nor a PHY status */ \
+	DROP(DESC_LEN, desc_len)	/* RX descriptor: longer than any MPDU */ \
+	DROP(DESC_RATE, desc_rate)	/* RX descriptor: unknown rate code */ \
+	DROP(DESC_PHYST, desc_physt)	/* RX descriptor: PHY status flagged without driver info */ \
+	DROP(RUNT, runt)		/* shorter than an ACK */ \
+	DROP(NO_RECVFRAME, no_recvframe)	/* recv_frame pool empty */ \
+	DROP(NO_SKB, no_skb)		/* no skb for the frame */ \
+	DROP(HDR_SHORT, hdr_short)	/* shorter than the 802.11 header of its type */ \
+	DROP(MGMT_FRAG, mgmt_frag)	/* fragmented management frame */ \
+	DROP(MGMT_SHORT, mgmt_short)	/* management frame shorter than its fixed fields */ \
+	DROP(DATA_SHORT, data_short)	/* data frame shorter than its header, IV and ICV */ \
+	DROP(DEFRAG, defrag)		/* MSDU lost in reassembly */ \
+	DROP(SEQ_GAP, seq_gap)		/* sequence numbers skipped by the reorder window */ \
+	DROP(MON_RADIOTAP, mon_radiotap)	/* monitor: no room for the radiotap header */ \
+	DROP(MON_STOPPED, mon_stopped)	/* monitor: driver stopping */ \
+	SKIP(CRC_ERR, crc_err)		/* FCS error, not asked for */ \
+	SKIP(ICV_ERR, icv_err)		/* ICV error, not asked for */ \
+	SKIP(C2H_DESC, c2h_desc)	/* firmware report with a bad descriptor */
+
+enum rtw_rx_drop_reason {
+#define RTW_RX_DROP_ENUM(id, name) RTW_RX_DROP_##id,
+#define RTW_RX_DROP_NONE(id, name)
+	RTW_RX_DROP_REASONS(RTW_RX_DROP_ENUM, RTW_RX_DROP_NONE)
+	RTW_RX_DROP_NUM,	/* the reasons before this one add up to rx_dropped */
+	RTW_RX_SKIP_BASE = RTW_RX_DROP_NUM - 1,	/* the next one continues at RTW_RX_DROP_NUM */
+#define RTW_RX_SKIP_ENUM(id, name) RTW_RX_SKIP_##id,
+	RTW_RX_DROP_REASONS(RTW_RX_DROP_NONE, RTW_RX_SKIP_ENUM)
+	RTW_RX_REASON_NUM
+#undef RTW_RX_DROP_ENUM
+#undef RTW_RX_SKIP_ENUM
+#undef RTW_RX_DROP_NONE
+};
+
 struct recv_priv {
 	_lock	lock;
 
@@ -385,7 +443,7 @@ struct recv_priv {
 
 	u64	rx_bytes;
 	u64	rx_pkts;
-	u64	rx_drop;
+	atomic64_t	rx_drop_cnt[RTW_RX_REASON_NUM];	/* rtw_rx_drop(), rtw_rx_dropped() */
 
 	/*
 	 * Monitor radiotap: the MAC appends PHY status to the first MPDU of a
@@ -496,6 +554,33 @@ struct recv_priv {
 
 	BOOLEAN store_law_data_flag;
 };
+
+/* count a packet that is given up, n of them for a run of lost frames */
+static inline void rtw_rx_drop_n(struct recv_priv *recvpriv, enum rtw_rx_drop_reason why, u32 n)
+{
+	atomic64_add(n, &recvpriv->rx_drop_cnt[why]);
+}
+
+static inline void rtw_rx_drop(struct recv_priv *recvpriv, enum rtw_rx_drop_reason why)
+{
+	rtw_rx_drop_n(recvpriv, why, 1);
+}
+
+static inline u64 rtw_rx_drop_read(const struct recv_priv *recvpriv, enum rtw_rx_drop_reason why)
+{
+	return (u64)atomic64_read(&recvpriv->rx_drop_cnt[why]);
+}
+
+/* frames lost: the sum of the DROP reasons */
+static inline u64 rtw_rx_dropped(const struct recv_priv *recvpriv)
+{
+	u64 sum = 0;
+	int i;
+
+	for (i = 0; i < RTW_RX_DROP_NUM; i++)
+		sum += rtw_rx_drop_read(recvpriv, i);
+	return sum;
+}
 
 #define RX_BH_STG_UNKNOWN		0
 #define RX_BH_STG_HDL_ENTER		1
