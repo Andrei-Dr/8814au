@@ -419,19 +419,28 @@ void phydm_c2h_ra_report_handler(void *dm_void, u8 *cmd_buf, u8 cmd_len)
 	struct dm_struct *dm = (struct dm_struct *)dm_void;
 	struct ra_table *ra_tab = &dm->dm_ra_table;
 	struct cmn_sta_info *sta = NULL;
-	u8 macid = cmd_buf[1];
-	u8 rate = cmd_buf[0];
+	u8 macid, rate;
 	u8 ra_ratio = 0xff;
 	u8 curr_bw = 0xff;
-	u8 rate_idx = rate & 0x7f; /*remove bit7 SGI*/
+	u8 rate_idx;
 	u8 rate_order;
 	u8 gid_index = 0;
 	char dbg_buf[PHYDM_SNPRINT_SIZE] = {0};
 
+	/* cmd_buf[0..3] are read (also the C2H parser's minimum for this ID) */
+	if (cmd_len < 4)
+		return;
+
+	rate = cmd_buf[0];
+	macid = cmd_buf[1];
+	rate_idx = rate & 0x7f; /*remove bit7 SGI*/
+
 	#if (DM_ODM_SUPPORT_TYPE == ODM_WIN)
 	sta = dm->phydm_sta_info[dm->phydm_macid_table[macid]];
 	#else
-	sta = dm->phydm_sta_info[macid];
+	/* the MAC ID comes from the report: it is not an index until checked */
+	if (macid < ODM_ASSOCIATE_ENTRY_NUM)
+		sta = dm->phydm_sta_info[macid];
 	#endif
 
 	if (cmd_len >= 7) {
