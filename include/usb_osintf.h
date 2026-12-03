@@ -22,5 +22,12 @@
 
 u8 usbvendorrequest(struct dvobj_priv *pdvobjpriv, RT_USB_BREQUEST brequest, RT_USB_WVALUE wvalue, u8 windex, void *data, u8 datalen, u8 isdirectionin);
 
+/*
+ * True once module exit has started (and before the USB driver is registered):
+ * RX URBs that fail because usb_deregister() disabled the endpoints are our
+ * own teardown, not a device that went away.
+ */
+int rtw_usb_drv_unloading(void);
+
 
 #endif

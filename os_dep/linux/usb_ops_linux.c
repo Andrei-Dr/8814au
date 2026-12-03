@@ -962,7 +962,8 @@ static void usb_rx_urb_park_slow(_adapter *padapter, struct recv_buf *precvbuf,
 	struct recv_priv *precvpriv = &padapter->recvpriv;
 
 	ATOMIC_INC(&precvpriv->rx_urb_stats.unlinked);
-	usb_rx_urb_log(padapter, what, err);
+	if (what)
+		usb_rx_urb_log(padapter, what, err);
 	rtw_enqueue_recvbuf(precvbuf, &precvpriv->recv_buf_pending_queue);
 	if (!RTW_CANNOT_RX(padapter))
 		schedule_delayed_work(&precvpriv->rx_urb_retry_work,
@@ -1065,8 +1066,14 @@ recv_buf_hook:
 	case -ENODEV:
 	case -ESHUTDOWN:
 	case -ENOENT:
-		/* device gone or endpoint disabled, possibly only for a reset */
-		usb_rx_urb_park_slow(adapter, precvbuf, "submit refused, endpoint unavailable, slot parked", err);
+		/*
+		 * Device gone or endpoint disabled, possibly only for a reset.
+		 * On module unload usb_deregister() disables the endpoints while
+		 * completed URBs still resubmit: expected, not logged.
+		 */
+		usb_rx_urb_park_slow(adapter, precvbuf,
+				     rtw_usb_drv_unloading() ? NULL :
+				     "submit refused, endpoint unavailable, slot parked", err);
 		return RTW_RX_URB_PARKED;
 	case -EPIPE:
 		usb_rx_urb_halt(adapter, precvbuf, err);
@@ -1120,9 +1127,15 @@ static void usb_rx_urb_error(_adapter *padapter, struct recv_buf *precvbuf, int 
 		return;
 	case -ESHUTDOWN:
 	case -ENODEV:
-		/* the device or the host controller is going away: stop as before */
+		/*
+		 * The device or the host controller is going away: stop as before.
+		 * On module unload usb_deregister() disables the endpoints, which
+		 * completes these URBs with -ESHUTDOWN before dev_remove runs: our
+		 * own teardown, not logged. Anything else keeps its warning.
+		 */
 		rtw_set_drv_stopped(padapter);
-		usb_rx_urb_park_slow(padapter, precvbuf, "device gone, RX stopped", status);
+		usb_rx_urb_park_slow(padapter, precvbuf,
+				     rtw_usb_drv_unloading() ? NULL : "device gone, RX stopped", status);
 		return;
 	case -EPIPE:
 		usb_rx_urb_halt(padapter, precvbuf, status);

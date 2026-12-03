@@ -1697,11 +1697,16 @@ exit:
 	return ret;
 }
 
+int rtw_usb_drv_unloading(void)
+{
+	return READ_ONCE(usb_drv.drv_registered) == _FALSE;
+}
+
 static void __exit rtw_drv_halt(void)
 {
 	RTW_PRINT("module exit start\n");
 
-	usb_drv.drv_registered = _FALSE;
+	WRITE_ONCE(usb_drv.drv_registered, _FALSE);
 
 	usb_deregister(&usb_drv.usbdrv);
 
