@@ -105,7 +105,17 @@ int rtw_os_alloc_recvframe(_adapter *padapter, union recv_frame *precvframe, u8 
 	/* monitor frames get a radiotap header pushed in front: room for the longest one */
 	rtap_room = MLME_IS_MONITOR(padapter) ? RTW_RX_RTAP_MAX_LEN : 0;
 
-	pkt_copy = rtw_skb_alloc(alloc_sz + rtap_room);
+#if defined(CONFIG_RTW_NAPI) && (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 19, 0))
+	/*
+	 * Inside the poll the skb comes from the NAPI caches: GRO frees the
+	 * head of a merged frame right back into them, so the next frame gets
+	 * an sk_buff that is still in the data cache.
+	 */
+	if (rtw_recv_in_napi_poll(&padapter->recvpriv))
+		pkt_copy = napi_alloc_skb(&padapter->napi, alloc_sz + rtap_room);
+	else
+#endif
+		pkt_copy = rtw_skb_alloc(alloc_sz + rtap_room);
 
 	if (pkt_copy) {
 		skb_reserve(pkt_copy, rtap_room);
