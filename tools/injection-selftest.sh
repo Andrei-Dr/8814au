@@ -8,7 +8,9 @@
 # logged during the run fails the test.
 #
 # Usage:
-#   sudo ./tools/injection-selftest.sh --iface wlanX [--channel N] [--width 20|40|80]
+#   sudo ./tools/injection-selftest.sh --iface wlanX [--channel N] [--width 20|40|80] [--malformed yes|no]
+#   --malformed no skips the malformed-frame phase: drivers without the radiotap length checks spin in the
+#   transmit path on it (long enough to trip a hardware watchdog).
 #   (40 sets HT40+; 80 needs a 5 GHz channel inside a standard 80 MHz block)
 #
 
@@ -17,6 +19,7 @@ set -eu
 IFACE=""
 CHANNEL="6"
 WIDTH="20"
+MALFORMED="yes"
 OUTDIR="$(mktemp -d /tmp/rtl8814au-inject-XXXXXXXX)"
 
 while [ $# -gt 0 ]; do
@@ -33,8 +36,12 @@ while [ $# -gt 0 ]; do
 			WIDTH="${2:-}"
 			shift 2
 			;;
+		--malformed)
+			MALFORMED="${2:-}"
+			shift 2
+			;;
 		-h|--help)
-			echo "Usage: $0 --iface IFACE [--channel N] [--width 20|40|80]"
+			echo "Usage: $0 --iface IFACE [--channel N] [--width 20|40|80] [--malformed yes|no]"
 			exit 0
 			;;
 		*)
@@ -67,6 +74,11 @@ if [ "$CHANNEL" -le 14 ]; then
 else
 	ch_freq=$((5000 + 5 * CHANNEL))
 fi
+
+case "$MALFORMED" in
+	yes|no) ;;
+	*) echo "Invalid --malformed: $MALFORMED (yes or no)" >&2; exit 1 ;;
+esac
 
 # iw argument and the center frequency the readback must show
 case "$WIDTH" in
@@ -202,7 +214,7 @@ delta_bytes=$((after_bytes - before_bytes))
 
 mal_before_tx="$(ifstat tx_packets)"
 mal_before_drop="$(ifstat tx_dropped)"
-inject malformed >>"$OUTDIR/python.log"
+[ "$MALFORMED" = yes ] && inject malformed >>"$OUTDIR/python.log"
 sleep 1
 mal_delta_tx=$(($(ifstat tx_packets) - mal_before_tx))
 mal_delta_drop=$(($(ifstat tx_dropped) - mal_before_drop))
@@ -267,6 +279,10 @@ echo "PASS: all 3 valid injected frames were accepted by the driver, none counte
 if [ "$slow_sends" -gt 0 ]; then
 	echo "FAIL: $slow_sends injected frame(s) took over 500 ms to send (see $OUTDIR/python.log)"
 	exit 1
+fi
+if [ "$MALFORMED" != yes ]; then
+	echo "SKIP: malformed-frame phase (--malformed no)"
+	exit 0
 fi
 if [ "$mal_delta_tx" -ne 0 ] || [ "$mal_delta_drop" -ne "$mal_sent" ]; then
 	echo "FAIL: $mal_sent malformed frames reached the driver: tx_packets moved by $mal_delta_tx, tx_dropped by $mal_delta_drop (want 0 and $mal_sent)"
