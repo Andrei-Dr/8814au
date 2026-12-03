@@ -2860,6 +2860,13 @@ s32 rtw_mgmt_xmitframe_coalesce(_adapter *padapter, _pkt *pkt, struct xmit_frame
 		return _FAIL;
 	}
 
+	/* the body arithmetic below (pktlen - hdrlen, a u32) wraps on a frame shorter than its header */
+	if (pattrib->pktlen < pattrib->hdrlen) {
+		RTW_WARN(FUNC_ADPT_FMT" frame of %u bytes shorter than its %u-byte header\n"
+			, FUNC_ADPT_ARG(padapter), pattrib->pktlen, pattrib->hdrlen);
+		return _FAIL;
+	}
+
 	mem_start = pframe = (u8 *)(pxmitframe->buf_addr) + TXDESC_OFFSET;
 	pwlanhdr = (struct rtw_ieee80211_hdr *)pframe;
 	subtype = get_frame_sub_type(pframe); /* bit(7)~bit(2) */
@@ -2868,6 +2875,9 @@ s32 rtw_mgmt_xmitframe_coalesce(_adapter *padapter, _pkt *pkt, struct xmit_frame
 	if (subtype != WIFI_DEAUTH && subtype != WIFI_DISASSOC && subtype != WIFI_ACTION)
 		return _SUCCESS;
 	if (subtype == WIFI_ACTION) {
+		/* an Action frame without its category byte */
+		if (pattrib->pktlen <= sizeof(struct rtw_ieee80211_hdr_3addr))
+			return _FAIL;
 		category = *(pframe + sizeof(struct rtw_ieee80211_hdr_3addr));
 		if (CATEGORY_IS_NON_ROBUST(category))
 			return _SUCCESS;
