@@ -4703,7 +4703,9 @@ static int rtw_cfg80211_add_monitor_if(_adapter *padapter, char *name, struct ne
 	mon_ndev->destructor = rtw_ndev_destructor;
 #endif
 
-	*ndev = pwdev_priv->pmon_ndev = mon_ndev;
+	/* rtw_mon_txq_wake() reads it from the transmit completion path */
+	WRITE_ONCE(pwdev_priv->pmon_ndev, mon_ndev);
+	*ndev = mon_ndev;
 	strscpy(pwdev_priv->ifname_mon, name, sizeof(pwdev_priv->ifname_mon));
 
 out:
@@ -4858,7 +4860,7 @@ static int cfg80211_rtw_del_virtual_intf(struct wiphy *wiphy,
 #else
 			unregister_netdevice(ndev);
 #endif
-			pwdev_priv->pmon_ndev = NULL;
+			WRITE_ONCE(pwdev_priv->pmon_ndev, NULL);
 			pwdev_priv->ifname_mon[0] = '\0';
 			RTW_INFO(FUNC_NDEV_FMT" remove monitor ndev\n", FUNC_NDEV_ARG(ndev));
 		} else {
@@ -10470,7 +10472,7 @@ void rtw_wdev_unregister(struct wireless_dev *wdev)
 		else
 			unregister_netdev(pwdev_priv->pmon_ndev);
 		/* its destructor freed the ndev and wdev */
-		pwdev_priv->pmon_ndev = NULL;
+		WRITE_ONCE(pwdev_priv->pmon_ndev, NULL);
 		pwdev_priv->ifname_mon[0] = '\0';
 	}
 }
