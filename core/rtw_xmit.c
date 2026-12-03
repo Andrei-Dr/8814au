@@ -4894,11 +4894,15 @@ netdev_tx_t rtw_monitor_xmit_entry(struct sk_buff *skb, struct net_device *ndev)
 	pattrib->last_txcmdsz = pattrib->pktlen;
 
 	/*
-	 * dump_mgntframe() with its result: the frame is counted as sent only
-	 * when the HAL took it, and RTW_CANNOT_RUN is read once, so a frame
-	 * already handed to USB is never counted as dropped.
+	 * dump_mgntframe() with its result. TX state is read once, here: a
+	 * frame refused now is counted as dropped, a frame already handed to
+	 * USB is never counted as dropped. Testing RTW_CANNOT_TX (not only
+	 * RTW_CANNOT_RUN) matters because usb_write_port() frees the buffer
+	 * on DF_TX_BIT and rtw_dump_xframe() does not report the result of a
+	 * single-fragment write. A usb_submit_urb() failure after this point
+	 * is still counted as sent.
 	 */
-	if (RTW_CANNOT_RUN(padapter)) {
+	if (RTW_CANNOT_TX(padapter)) {
 		rtw_free_xmitbuf(pxmitpriv, pmgntframe->pxmitbuf);
 		rtw_free_xmitframe(pxmitpriv, pmgntframe);
 		goto fail;
