@@ -1509,6 +1509,15 @@ void c2h_iqk_offload(_adapter *adapter, u8 *data, u8 len)
 	HAL_DATA_TYPE *hal_data = GET_HAL_DATA(adapter);
 	struct submit_ctx *iqk_sctx = &hal_data->iqk_sctx;
 
+	/*
+	 * The context is only initialized when IQK is offloaded to the
+	 * firmware (rtw_hal_update_iqk_fw_offload_cap); without that it is
+	 * all zeros and must not be completed. Once completed it stays so
+	 * until c2h_iqk_offload_wait() arms it again.
+	 */
+	if (!hal_data->RegIQKFWOffload || iqk_sctx->status != RTW_SCTX_SUBMITTED)
+		return;
+
 	RTW_INFO("IQK offload finish in %dms\n", rtw_get_passing_time_ms(iqk_sctx->submit_time));
 	if (0)
 		RTW_INFO_DUMP("C2H_IQK_FINISH: ", data, len);
