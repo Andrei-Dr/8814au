@@ -1965,16 +1965,23 @@ sint validate_recv_mgnt_frame(PADAPTER padapter, union recv_frame *precv_frame)
 	struct sta_info *psta = precv_frame->u.hdr.psta
 		= rtw_get_stainfo(&padapter->stapriv, get_addr2_ptr(precv_frame->u.hdr.rx_data));
 
+	/*
+	 * The caller (recv_func_prehandle) frees every management frame after
+	 * this returns, so nothing here may queue or free it. Management frames
+	 * are therefore not reassembled (neither does mac80211 outside mesh):
+	 * a fragment is dropped.
+	 */
+	if (precv_frame->u.hdr.attrib.mfrag || precv_frame->u.hdr.attrib.frag_num) {
+		padapter->recvpriv.rx_drop++;
+		return _FAIL;
+	}
+
 #if defined(CONFIG_IEEE80211W) || defined(CONFIG_RTW_MESH)
 	if (validate_mgmt_protect(padapter, precv_frame) == _FAIL) {
 		DBG_COUNTER(padapter->rx_logs.core_rx_pre_mgmt_err_80211w);
 		goto exit;
 	}
 #endif
-
-	precv_frame = recvframe_chk_defrag(padapter, precv_frame);
-	if (precv_frame == NULL)
-		return _SUCCESS;
 
 	/* for rx pkt statistics */
 	if (psta) {
@@ -2644,7 +2651,11 @@ static u8 recvframe_defrag_continues(_queue *defrag_q, struct recv_frame_hdr *pf
 		&& rtw_get_passing_time_ms(start) <= RTW_DEFRAG_TIMEOUT_MS;
 }
 
-/* check if need to defrag, if needed queue the frame to defrag_q */
+/*
+ * Data path only. Consumes precv_frame: returns it, or the reassembled
+ * MSDU, for the caller to deliver; or NULL once the frame is queued on the
+ * station's defrag queue or freed. The caller must not free it after NULL.
+ */
 union recv_frame *recvframe_chk_defrag(PADAPTER padapter, union recv_frame *precv_frame)
 {
 	u8	ismfrag;
@@ -2677,21 +2688,11 @@ union recv_frame *recvframe_chk_defrag(PADAPTER padapter, union recv_frame *prec
 	psta_addr = pfhdr->attrib.ta;
 	psta = rtw_get_stainfo(pstapriv, psta_addr);
 	if (psta == NULL) {
-		u8 type = GetFrameType(pfhdr->rx_data);
-		if (type != WIFI_DATA_TYPE) {
-			psta = rtw_get_bcmc_stainfo(padapter);
-			if (psta)
-				pdefrag_q = &psta->sta_recvpriv.defrag_q;
-		} else
-			pdefrag_q = NULL;
-	} else
-		pdefrag_q = &psta->sta_recvpriv.defrag_q;
-
-	if (pdefrag_q == NULL) {
-		/* can't find this ta's defrag_queue, so free this recv_frame */
+		/* no station, no defrag queue: free this recv_frame */
 		rtw_free_recvframe(precv_frame, pfree_recv_queue);
 		return NULL;
 	}
+	pdefrag_q = &psta->sta_recvpriv.defrag_q;
 
 	if (fragnum == 0) {
 		/* a first fragment abandons any unfinished MSDU */
