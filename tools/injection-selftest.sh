@@ -190,8 +190,12 @@ def send(name: str, frame: bytes) -> None:
 rt12 = bytes([0x00,0x00,0x0c,0x00,0x04,0x80,0x00,0x00,rate,0x00,0x18,0x00])
 # rt14: RATE, TX_FLAGS, DATA_RETRIES, one byte of trailing padding
 rt14 = bytes([0x00,0x00,0x0e,0x00,0x04,0x80,0x02,0x00,rate,0x00,0x18,0x00,0x00,0x00])
-# rt18: RATE, CHANNEL, TX_FLAGS, two bytes of trailing padding
-rt18 = bytes([0x00,0x00,0x12,0x00,0x0c,0x80,0x00,0x00,rate,0x00,0x18,0x00,0x00,0x00,0x00,0x00,0x00,0x00])
+# rt18: RATE, one pad byte, CHANNEL (frequency, flags), TX_FLAGS (no ACK, no seqno),
+# two bytes of trailing padding
+freq = 2484 if channel == 14 else (2407 + 5 * channel if channel <= 14 else 5000 + 5 * channel)
+# 2 GHz + CCK or 5 GHz + OFDM, matching the RATE above
+chan_flags = 0x00a0 if channel <= 14 else 0x0140
+rt18 = bytes([0x00,0x00,0x12,0x00,0x0c,0x80,0x00,0x00,rate,0x00]) + struct.pack("<HHH", freq, chan_flags, 0x0018) + bytes(2)
 
 # 802.11 deauth management frame (broadcast destination)
 fc = b"\xc0\x00"      # deauth
@@ -204,11 +208,18 @@ reason = b"\x07\x00"
 mgmt = fc + dur + da + sa + bssid + seq + reason
 # ACK: frame control, duration, receiver address; the shortest frame sent
 ack = b"\xd4\x00" + dur + sa
+# robust management frames shorter than or equal to a 24-byte header: a Deauth cut
+# after addr2 and an Action frame without its category byte. They reach the
+# driver's management frame protection only with a PMF key installed, which
+# this test does not set up; injected frames must bypass it either way.
+deauth16 = mgmt[:16]
+action24 = b"\xd0\x00" + mgmt[2:24]
 
 def rtap(present: int, fields: bytes) -> bytes:
     return struct.pack("<BBHI", 0, 0, 8 + len(fields), present) + fields
 
-RATE, MCS, VHT = 1 << 2, 1 << 19, 1 << 21
+FLAGS, RATE, MCS, VHT = 1 << 1, 1 << 2, 1 << 19, 1 << 21
+F_FCS = 0x10
 MCS_HAVE_BW, MCS_HAVE_MCS = 0x01, 0x02
 VHT_KNOWN_BW = 0x0040
 
@@ -223,6 +234,12 @@ if phase == "valid":
     for name, rt in (("rt12", rt12), ("rt14", rt14), ("rt18", rt18), ("mcs0", mcs(0))):
         send(name, rt + mgmt)
     send("ack10", rt12 + ack)
+    send("deauth16", rt12 + deauth16)
+    send("action24", rt12 + action24)
+    # an MCS field without HAVE_MCS names no rate: sent at the default rate, as mac80211 does
+    send("mcs_no_index", rtap(MCS, bytes([MCS_HAVE_BW, 0x00, 0x00])) + mgmt)
+    # the frame ends in its FCS (radiotap FLAGS F_FCS): the driver strips it
+    send("fcs", rtap(FLAGS, bytes([F_FCS])) + mgmt + bytes(4))
     if channel > 14:
         send("vht1ss_mcs0", vht(0, 1) + mgmt)
 else:
@@ -253,6 +270,8 @@ else:
     send("it_len_past_end", bytes([0x00, 0x00, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00]) + mgmt)
     # it_len 14 with RATE, CHANNEL and TX_FLAGS present: TX_FLAGS ends at byte 16
     send("it_len_short_of_fields", bytes([0x00,0x00,0x0e,0x00,0x0c,0x80,0x00,0x00,0x02,0x00,0x18,0x00,0x00,0x00]) + mgmt)
+    # an ACK that claims to end in an FCS: 6 bytes are left once it is stripped
+    send("fcs_short", rtap(FLAGS, bytes([F_FCS])) + ack)
     # radiotap header with no 802.11 frame behind it
     send("empty_frame", rt12)
     # 802.11 frame one byte longer than a management xmit buffer holds (2048 minus the
