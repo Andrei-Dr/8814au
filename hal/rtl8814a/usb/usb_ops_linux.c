@@ -181,7 +181,12 @@ int recvbuf2recvframe(PADAPTER padapter, void *ptr)
 		monitor || padapter->registrypriv.mp_mode != 0);
 
 	while ((res = rtl8814a_rx_agg_next(&agg, &pkt)) != RTL8814A_RX_END) {
-		if (res != RTL8814A_RX_FRAME && res != RTL8814A_RX_C2H) {
+		if (res == RTL8814A_RX_C2H) {
+			/* a firmware report is handled where it lies, or copied by its handler */
+			rtw_hal_c2h_pkt_pre_hdl(padapter, (u8 *)pkt.data, pkt.len);
+			continue;
+		}
+		if (res != RTL8814A_RX_FRAME) {
 			rtw_rx_drop(precvpriv, rx_drop_reason(res, pkt.is_c2h));
 			continue;
 		}
@@ -206,13 +211,8 @@ int recvbuf2recvframe(PADAPTER padapter, void *ptr)
 
 		recvframe_put(precvframe, pkt.len);
 
-		if (res == RTL8814A_RX_FRAME) {
-			/* phydm takes the PHY status through a non-const pointer */
-			pre_recv_entry(precvframe, (u8 *)pkt.phy_status);
-		} else {
-			rtw_hal_c2h_pkt_pre_hdl(padapter, precvframe->u.hdr.rx_data, pkt.len);
-			rtw_free_recvframe(precvframe, pfree_recv_queue);
-		}
+		/* phydm takes the PHY status through a non-const pointer */
+		pre_recv_entry(precvframe, (u8 *)pkt.phy_status);
 	}
 
 	return _SUCCESS;

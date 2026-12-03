@@ -146,9 +146,9 @@ static int model_next(const u8 *buf, size_t len, size_t *off, int *dead,
 		o->res = RTL8814A_RX_BAD_RATE;
 	else if (!c2h && physt && drvinfo == 0)
 		o->res = RTL8814A_RX_BAD_PHYST;
-	else if (crc && (!c->pass_errors || pkt_len < 10u + c->fcs_len))
+	else if (crc && (!c->pass_errors || c2h || pkt_len < 10u + c->fcs_len))
 		o->res = RTL8814A_RX_CRC_ERR;
-	else if (icv && (!c->pass_errors || pkt_len < 10u + c->fcs_len))
+	else if (icv && (!c->pass_errors || c2h || pkt_len < 10u + c->fcs_len))
 		o->res = RTL8814A_RX_ICV_ERR;
 	else if (!c2h && pkt_len < 10u + c->fcs_len)
 		o->res = RTL8814A_RX_RUNT;
@@ -227,6 +227,8 @@ static void walk(const u8 *src, size_t len, const struct cfg *c, struct walk_sta
 				t_exact_free(copy, pkt.len);
 			}
 			CHECK(!!pkt.is_c2h == (res == RTL8814A_RX_C2H), "kind flag");
+			if (res == RTL8814A_RX_C2H)
+				CHECK(!pkt.crc_err && !pkt.icv_err, "corrupt firmware report handed on");
 			if (res == RTL8814A_RX_FRAME) {
 				CHECK(pkt.rate <= RTL8814A_RX_RATE_MAX, "rate 0x%x handed on", pkt.rate);
 				CHECK(pkt.len >= 10u + (c->keep_fcs ? c->fcs_len : 0), "frame of %u bytes handed on", pkt.len);
@@ -383,6 +385,16 @@ static void test_boundaries(void)
 	s.icv = 1;
 	expect1(&s, &sta, RTL8814A_RX_ICV_ERR, 0, "ICV error, station");
 	expect1(&s, &mon, RTL8814A_RX_FRAME, 60, "ICV error, monitor");
+
+	/* a firmware report flagged as corrupt is handed to nobody */
+	s = good;
+	s.c2h = 1;
+	s.crc = 1;
+	expect1(&s, &sta, RTL8814A_RX_CRC_ERR, 0, "C2H with CRC error, station");
+	expect1(&s, &mon, RTL8814A_RX_CRC_ERR, 0, "C2H with CRC error, monitor");
+	s.crc = 0;
+	s.icv = 1;
+	expect1(&s, &mon, RTL8814A_RX_ICV_ERR, 0, "C2H with ICV error, monitor");
 
 	/* firmware reports: short ones are fine, no FCS to strip */
 	s = good;

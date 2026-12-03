@@ -59,9 +59,11 @@ mutant "rate not checked" $P \
 mutant "PHY status without driver info accepted" $P \
 	's/if \(\(dw0 & \(1u << 26\)\) && drvinfo_sz == 0\)\n\t\t\treturn RTL8814A_RX_BAD_PHYST;\n//'
 mutant "error frames handed on unasked" $P \
-	's/if \(!agg->pass_errors \|\| pkt_len < min_len\)/if (pkt_len < min_len)/'
+	's/if \(!agg->pass_errors \|\| pkt->is_c2h \|\| pkt_len < min_len\)/if (pkt->is_c2h || pkt_len < min_len)/'
 mutant "short error frames handed on" $P \
-	's/if \(!agg->pass_errors \|\| pkt_len < min_len\)/if (!agg->pass_errors)/'
+	's/if \(!agg->pass_errors \|\| pkt->is_c2h \|\| pkt_len < min_len\)/if (!agg->pass_errors || pkt->is_c2h)/'
+mutant "corrupt firmware reports handed on" $P \
+	's/if \(!agg->pass_errors \|\| pkt->is_c2h \|\| pkt_len < min_len\)/if (!agg->pass_errors || pkt_len < min_len)/'
 mutant "runt not dropped" $P \
 	's/if \(pkt_len < min_len\)\n\t\t\treturn RTL8814A_RX_RUNT;\n//'
 mutant "runt minimum ignores the FCS" $P \

@@ -160,11 +160,12 @@ rtl8814a_rx_agg_next(struct rtl8814a_rx_agg *agg, struct rtl8814a_rx_pkt *pkt)
 	min_len = RTL8814A_RX_MIN_FRAME_LEN + agg->fcs_len;
 
 	/*
-	 * An error packet is handed on only when asked for, flagged, and
-	 * never when it is too short to be a frame at all.
+	 * An error frame is handed on only when asked for, flagged, and
+	 * never when it is too short to be a frame at all. Nobody asks for a
+	 * firmware report the MAC flagged as corrupt.
 	 */
 	if (pkt->crc_err || pkt->icv_err) {
-		if (!agg->pass_errors || pkt_len < min_len)
+		if (!agg->pass_errors || pkt->is_c2h || pkt_len < min_len)
 			return pkt->crc_err ? RTL8814A_RX_CRC_ERR : RTL8814A_RX_ICV_ERR;
 	}
 
