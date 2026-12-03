@@ -149,7 +149,12 @@ int rtw_os_alloc_recvframe(_adapter *padapter, union recv_frame *precvframe, u8 
 		if (precvframe->u.hdr.pkt) {
 			precvframe->u.hdr.pkt->dev = padapter->pnetdev;
 			precvframe->u.hdr.rx_head = precvframe->u.hdr.rx_data = precvframe->u.hdr.rx_tail = pdata;
-			precvframe->u.hdr.rx_end =  pdata + alloc_sz;
+			/*
+			 * The clone shares the USB buffer with the frames after this
+			 * one: the frame may not grow into them (reassembly appends
+			 * up to rx_end).
+			 */
+			precvframe->u.hdr.rx_end = pdata + skb_len;
 		} else {
 			RTW_INFO("%s: rtw_skb_clone fail\n", __FUNCTION__);
 			/* rtw_free_recvframe(precvframe, pfree_recv_queue); */
