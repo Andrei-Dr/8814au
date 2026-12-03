@@ -314,6 +314,35 @@ using enter_critical section to protect
 #define DBG_RX_BH_TRACKING 0
 #endif
 
+#if defined(CONFIG_USB_HCI) && defined(PLATFORM_LINUX) && !defined(CONFIG_USE_USB_BUFFER_ALLOC_RX)
+#define CONFIG_RTW_RX_URB_RECOVERY
+
+/*
+ * One counter per way a bulk-in URB slot leaves the normal submit/complete
+ * cycle, exported through ethtool -S as rx_urb_<name>.
+ */
+#define RTW_RX_URB_STATS(X) \
+	X(submit_err)		/* usb_submit_urb failed: slot parked for retry */ \
+	X(alloc_err)		/* no RX buffer: slot parked for retry */ \
+	X(retried)		/* parked slot resubmitted by the retry work */ \
+	X(err_transient)	/* completion error, slot resubmitted */ \
+	X(err_overflow)		/* -EOVERFLOW completion, slot resubmitted */ \
+	X(err_backoff)		/* error past the budget: slot parked with backoff */ \
+	X(bad_len)		/* completed with an impossible length */ \
+	X(halt)			/* -EPIPE: endpoint stalled, halt cleared */ \
+	X(halt_clear_err)	/* usb_clear_halt failed */ \
+	X(stopped)		/* unlink or device gone: slot not resubmitted */ \
+	X(busy)			/* submit found the URB still in flight */ \
+	X(skbq_drop)		/* aggregate dropped: rx_skb_queue at its bound */
+
+struct rtw_rx_urb_stats {
+#define RTW_RX_URB_STAT_FIELD(name) ATOMIC_T name;
+	RTW_RX_URB_STATS(RTW_RX_URB_STAT_FIELD)
+#undef RTW_RX_URB_STAT_FIELD
+	u32 skbq_hwm;		/* rx_skb_queue high-water mark */
+};
+#endif
+
 struct recv_priv {
 	_lock	lock;
 
@@ -383,6 +412,9 @@ struct recv_priv {
 	_sema allrxreturnevt;
 	uint	ff_hwaddr;
 	ATOMIC_T	rx_pending_cnt;
+#ifdef CONFIG_RTW_RX_URB_RECOVERY
+	struct rtw_rx_urb_stats rx_urb_stats;
+#endif
 
 #ifdef CONFIG_USB_INTERRUPT_IN_PIPE
 #ifdef PLATFORM_LINUX

@@ -883,6 +883,23 @@ u32 usb_read_port(struct intf_hdl *pintfhdl, u32 addr, u32 cnt, u8 *rmem)
 }
 #else	/* CONFIG_USE_USB_BUFFER_ALLOC_RX */
 
+/* Slots waiting on recv_buf_pending_queue to be resubmitted (ethtool gauge). */
+u32 usb_rx_urb_parked(_adapter *padapter)
+{
+	_queue *queue = &padapter->recvpriv.recv_buf_pending_queue;
+	_list *plist, *phead;
+	_irqL irqL;
+	u32 n = 0;
+
+	_enter_critical_ex(&queue->lock, &irqL);
+	phead = get_list_head(queue);
+	for (plist = get_next(phead); plist != phead; plist = get_next(plist))
+		n++;
+	_exit_critical_ex(&queue->lock, &irqL);
+
+	return n;
+}
+
 void usb_recv_tasklet(void *priv)
 {
 	_pkt			*pskb;

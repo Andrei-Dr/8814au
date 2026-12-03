@@ -1764,8 +1764,79 @@ int rtw_init_netdev_name(struct net_device *pnetdev, const char *ifname)
 	return 0;
 }
 
+#ifdef CONFIG_RTW_RX_URB_RECOVERY
+/*
+ * ethtool -S: the RX URB slot counters (struct rtw_rx_urb_stats), then four
+ * gauges. The URBs belong to the primary adapter; every interface reports them.
+ */
+static const char rtw_ethtool_stat_names[][ETH_GSTRING_LEN] = {
+#define RTW_RX_URB_STAT_NAME(name) "rx_urb_" #name,
+	RTW_RX_URB_STATS(RTW_RX_URB_STAT_NAME)
+#undef RTW_RX_URB_STAT_NAME
+	"rx_urb_in_flight",	/* bulk-in URBs submitted and not yet completed */
+	"rx_urb_parked",	/* slots waiting to be resubmitted */
+	"rx_skbq_len",		/* filled buffers waiting for the RX tasklet */
+	"rx_skbq_hwm",
+};
+
+static void rtw_ethtool_get_drvinfo(struct net_device *ndev, struct ethtool_drvinfo *info)
+{
+	struct device *parent = ndev->dev.parent;
+
+	strscpy(info->driver, (parent && parent->driver) ? parent->driver->name : "N/A",
+		sizeof(info->driver));
+	strscpy(info->version, DRIVERVERSION, sizeof(info->version));
+	if (parent)
+		strscpy(info->bus_info, dev_name(parent), sizeof(info->bus_info));
+}
+
+static int rtw_ethtool_get_sset_count(struct net_device *ndev, int sset)
+{
+	return sset == ETH_SS_STATS ? ARRAY_SIZE(rtw_ethtool_stat_names) : -EOPNOTSUPP;
+}
+
+static void rtw_ethtool_get_strings(struct net_device *ndev, u32 sset, u8 *data)
+{
+	if (sset == ETH_SS_STATS)
+		memcpy(data, rtw_ethtool_stat_names, sizeof(rtw_ethtool_stat_names));
+}
+
+static void rtw_ethtool_get_stats(struct net_device *ndev, struct ethtool_stats *stats, u64 *data)
+{
+	_adapter *padapter = GET_PRIMARY_ADAPTER((_adapter *)rtw_netdev_priv(ndev));
+	struct recv_priv *precvpriv = &padapter->recvpriv;
+	struct rtw_rx_urb_stats *s = &precvpriv->rx_urb_stats;
+	int i = 0;
+
+#define RTW_RX_URB_STAT_READ(name) data[i++] = ATOMIC_READ(&s->name);
+	RTW_RX_URB_STATS(RTW_RX_URB_STAT_READ)
+#undef RTW_RX_URB_STAT_READ
+	/* rx_pending_cnt starts at 1 (core/rtw_recv.c) */
+	data[i++] = max(ATOMIC_READ(&precvpriv->rx_pending_cnt) - 1, 0);
+	data[i++] = usb_rx_urb_parked(padapter);
+	data[i++] = skb_queue_len(&precvpriv->rx_skb_queue);
+	data[i++] = s->skbq_hwm;
+}
+
+static const struct ethtool_ops rtw_ethtool_ops = {
+	.get_drvinfo = rtw_ethtool_get_drvinfo,
+	.get_link = ethtool_op_get_link,
+	.get_sset_count = rtw_ethtool_get_sset_count,
+	.get_strings = rtw_ethtool_get_strings,
+	.get_ethtool_stats = rtw_ethtool_get_stats,
+};
+#endif /* CONFIG_RTW_RX_URB_RECOVERY */
+
+static void rtw_hook_ethtool_ops(struct net_device *ndev)
+{
+#ifdef CONFIG_RTW_RX_URB_RECOVERY
+	ndev->ethtool_ops = &rtw_ethtool_ops;
+#endif
+}
+
 void rtw_hook_if_ops(struct net_device *ndev)
 {
+	rtw_hook_ethtool_ops(ndev);
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 29))
 	ndev->netdev_ops = &rtw_netdev_ops;
 #else
@@ -3109,6 +3180,7 @@ static const struct net_device_ops rtw_netdev_vir_if_ops = {
 
 static void rtw_hook_vir_if_ops(struct net_device *ndev)
 {
+	rtw_hook_ethtool_ops(ndev);
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 29))
 	ndev->netdev_ops = &rtw_netdev_vir_if_ops;
 #else
