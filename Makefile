@@ -2315,20 +2315,28 @@ endif
 
 ifneq ($(KERNELRELEASE),)
 
-########### cfg80211 API probes ###########################
-# Distro and stable kernels backport cfg80211 prototype changes without the
-# version number moving, so read the prototypes from the target kernel's
-# cfg80211.h. Without the header the code falls back to version checks.
-RTW_CFG80211_H := $(firstword $(wildcard $(srctree)/include/net/cfg80211.h))
-ifneq ($(RTW_CFG80211_H),)
-# 1 if the cfg80211_ops member $(1) has a parameter matching $(2), else 0
-rtw_cfg80211_op_has = $(shell sh $(src)/tools/cfg80211-op-has.sh $(RTW_CFG80211_H) $(1) '$(2)')
-ccflags-y += -DRTW_CFG80211_PROBED
-ccflags-y += -DRTW_SET_MONITOR_CHANNEL_HAS_NDEV=$(call rtw_cfg80211_op_has,set_monitor_channel,struct net_device)
-ccflags-y += -DRTW_SET_WIPHY_PARAMS_HAS_RADIO_IDX=$(call rtw_cfg80211_op_has,set_wiphy_params,radio_idx)
-ccflags-y += -DRTW_SET_TX_POWER_HAS_RADIO_IDX=$(call rtw_cfg80211_op_has,set_tx_power,radio_idx)
-ccflags-y += -DRTW_GET_TX_POWER_HAS_RADIO_IDX=$(call rtw_cfg80211_op_has,get_tx_power,radio_idx)
-ccflags-y += -DRTW_GET_TX_POWER_HAS_LINK_ID=$(call rtw_cfg80211_op_has,get_tx_power,link_id)
+########### kernel API probes #############################
+# Distro and stable kernels backport API changes without the version number
+# moving, so read the shapes from the target kernel's headers
+# (tools/kernel-api-probe.sh). A missing header leaves the macro undefined and
+# include/osdep_service_linux.h falls back to a version check.
+RTW_KAPI := sh $(src)/tools/kernel-api-probe.sh
+RTW_CFG80211_H := $(srctree)/include/net/cfg80211.h
+ifneq ($(wildcard $(RTW_CFG80211_H)),)
+ccflags-y += -DRTW_SET_MONITOR_CHANNEL_HAS_NDEV=$(shell $(RTW_KAPI) op-has $(RTW_CFG80211_H) set_monitor_channel 'struct net_device')
+ccflags-y += -DRTW_SET_WIPHY_PARAMS_HAS_RADIO_IDX=$(shell $(RTW_KAPI) op-has $(RTW_CFG80211_H) set_wiphy_params radio_idx)
+ccflags-y += -DRTW_SET_TX_POWER_HAS_RADIO_IDX=$(shell $(RTW_KAPI) op-has $(RTW_CFG80211_H) set_tx_power radio_idx)
+ccflags-y += -DRTW_GET_TX_POWER_HAS_RADIO_IDX=$(shell $(RTW_KAPI) op-has $(RTW_CFG80211_H) get_tx_power radio_idx)
+ccflags-y += -DRTW_GET_TX_POWER_HAS_LINK_ID=$(shell $(RTW_KAPI) op-has $(RTW_CFG80211_H) get_tx_power link_id)
+ccflags-y += -DRTW_HAS_UPDATE_MGMT_FRAME_REGISTRATIONS=$(shell $(RTW_KAPI) has $(RTW_CFG80211_H) '[*]update_mgmt_frame_registrations')
+ccflags-y += -DRTW_CH_SWITCH_STARTED_NOTIFY_ARGS=$(shell $(RTW_KAPI) fn-args $(RTW_CFG80211_H) cfg80211_ch_switch_started_notify)
+ccflags-y += -DRTW_CH_SWITCH_NOTIFY_ARGS=$(shell $(RTW_KAPI) fn-args $(RTW_CFG80211_H) cfg80211_ch_switch_notify)
+endif
+ifneq ($(wildcard $(srctree)/include/linux/kthread.h),)
+ccflags-y += -DRTW_HAS_KTHREAD_COMPLETE_AND_EXIT=$(shell $(RTW_KAPI) has $(srctree)/include/linux/kthread.h kthread_complete_and_exit)
+endif
+ifneq ($(wildcard $(srctree)/include/linux/netdevice.h),)
+ccflags-y += -DRTW_HAS_NETIF_NAPI_ADD_WEIGHT=$(shell $(RTW_KAPI) has $(srctree)/include/linux/netdevice.h netif_napi_add_weight)
 endif
 
 ########### this part for *.mk ############################

@@ -1291,7 +1291,7 @@ u32 _rtw_down_sema(_sema *sema)
 inline void thread_exit(_completion *comp)
 {
 #ifdef PLATFORM_LINUX
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 17, 0)) || defined(RHEL_RELEASE_CODE)
+#if RTW_HAS_KTHREAD_COMPLETE_AND_EXIT
 	kthread_complete_and_exit(comp, 0);
 #else
 	complete_and_exit(comp, 0);

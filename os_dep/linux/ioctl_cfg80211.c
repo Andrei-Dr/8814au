@@ -422,25 +422,17 @@ u8 rtw_cfg80211_ch_switch_notify(_adapter *adapter, u8 ch, u8 bw, u8 offset,
 
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 19, 0))
 	if (started) {
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 11, 0)) || defined(RHEL_RELEASE_CODE)
-
-		/* --- cfg80211_ch_switch_started_notfiy() ---
-		 *  A new parameter, bool quiet, is added from Linux kernel v5.11,
-		 *  to see if block-tx was requested by the AP. since currently,
-		 *  the API is used for station before connected in rtw_chk_start_clnt_join()
-		 *  the quiet is set to false here first. May need to refine it if
-		 *  called by others with block-tx.
+		/*
+		 * The arguments after chandef: (6.1+) link_id, count, (5.11+) quiet
+		 * (block-tx requested by the AP; this path runs for a station before
+		 * it connects, so false), (6.3 to 6.8) punct_bitmap.
 		 */
-
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 1, 0))
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 3, 0) && (LINUX_VERSION_CODE < KERNEL_VERSION(6, 9, 0)))
+#if RTW_CH_SWITCH_STARTED_NOTIFY_ARGS == 6
 		cfg80211_ch_switch_started_notify(adapter->pnetdev, &chdef, 0, 0, false, 0);
-#else
+#elif RTW_CH_SWITCH_STARTED_NOTIFY_ARGS == 5
 		cfg80211_ch_switch_started_notify(adapter->pnetdev, &chdef, 0, 0, false);
-#endif
-#else
+#elif RTW_CH_SWITCH_STARTED_NOTIFY_ARGS == 4
 		cfg80211_ch_switch_started_notify(adapter->pnetdev, &chdef, 0, false);
-#endif
 #else
 		cfg80211_ch_switch_started_notify(adapter->pnetdev, &chdef, 0);
 #endif
@@ -451,12 +443,11 @@ u8 rtw_cfg80211_ch_switch_notify(_adapter *adapter, u8 ch, u8 bw, u8 offset,
 //	if (!rtw_cfg80211_allow_ch_switch_notify(adapter))
 //		goto exit;
 
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 19, 2))
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 3, 0) && (LINUX_VERSION_CODE < KERNEL_VERSION(6, 9, 0)))
+	/* (5.19.2+) link_id, (6.3 to 6.8) punct_bitmap */
+#if RTW_CH_SWITCH_NOTIFY_ARGS == 4
 	cfg80211_ch_switch_notify(adapter->pnetdev, &chdef, 0, 0);
-#else
+#elif RTW_CH_SWITCH_NOTIFY_ARGS == 3
 	cfg80211_ch_switch_notify(adapter->pnetdev, &chdef, 0);
-#endif
 #else
 	cfg80211_ch_switch_notify(adapter->pnetdev, &chdef);
 #endif
@@ -7707,7 +7698,7 @@ exit:
 	return ret;
 }
 
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 8, 0))
+#if RTW_HAS_UPDATE_MGMT_FRAME_REGISTRATIONS
 static void cfg80211_rtw_update_mgmt_frame_register(struct wiphy *wiphy,
 					struct wireless_dev *wdev,
 					struct mgmt_frame_regs *upd)
@@ -10193,7 +10184,7 @@ static struct cfg80211_ops rtw_cfg80211_ops = {
 
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 37)) || defined(COMPAT_KERNEL_RELEASE)
 	.mgmt_tx = cfg80211_rtw_mgmt_tx,
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 8, 0)) || defined(RHEL_RELEASE_CODE)
+#if RTW_HAS_UPDATE_MGMT_FRAME_REGISTRATIONS
 		.update_mgmt_frame_registrations = cfg80211_rtw_update_mgmt_frame_register,
 #else
 		.mgmt_frame_register = cfg80211_rtw_mgmt_frame_register,
