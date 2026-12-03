@@ -1299,7 +1299,7 @@ void phydm_get_tssi_trim_offset_8822c(void *dm_void)
 			power_trim_info->flag | TSSI_TRIM_FLAG_ON;
 
 		if (power_trim_info->flag & TSSI_TRIM_FLAG_ON) {
-			for (i = 0; i < KFREE_BAND_NUM; i++) {
+			for (i = 0; i < TSSI_TRIM_GROUP_NUM; i++) {
 				for (j = 0; j < 2; j++) {
 					RF_DBG(dm, DBG_RF_MP,
 					       "[kfree] 8822c tssi_trim[%d][%d]=0x%X\n",
@@ -1665,7 +1665,7 @@ void phydm_get_tssi_trim_offset_8812f(void *dm_void)
 			power_trim_info->flag | TSSI_TRIM_FLAG_ON;
 
 		if (power_trim_info->flag & TSSI_TRIM_FLAG_ON) {
-			for (i = 0; i < KFREE_BAND_NUM; i++) {
+			for (i = 0; i < TSSI_TRIM_GROUP_NUM; i++) {
 				for (j = 0; j < 2; j++) {
 					RF_DBG(dm, DBG_RF_MP,
 					       "[kfree] 8812f tssi_trim[%d][%d]=0x%X\n",

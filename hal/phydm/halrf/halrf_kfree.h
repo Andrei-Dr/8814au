@@ -29,6 +29,8 @@
 #define KFREE_VERSION "1.0"
 
 #define KFREE_BAND_NUM 8
+/* TSSI trim groups: 2G ch1-3, 4-9, 10-14; 5G ch36-50, 52-64, 100-118, 120-144, 149-165, 167-177 */
+#define TSSI_TRIM_GROUP_NUM 9
 #define KFREE_CH_NUM 3
 
 #if (DM_ODM_SUPPORT_TYPE & (ODM_WIN | ODM_AP))
@@ -177,7 +179,7 @@ struct odm_power_trim_data {
 	u8 pa_bias_flag;
 	u8 lna_flag;
 	s8 bb_gain[KFREE_BAND_NUM][MAX_RF_PATH];
-	s8 tssi_trim[KFREE_BAND_NUM][MAX_RF_PATH];
+	s8 tssi_trim[TSSI_TRIM_GROUP_NUM][MAX_RF_PATH];
 	s8 thermal;
 };
 
