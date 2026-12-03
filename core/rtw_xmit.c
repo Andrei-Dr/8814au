@@ -245,7 +245,7 @@ s32	_rtw_init_xmit_priv(struct xmit_priv *pxmitpriv, _adapter *padapter)
 		pxmitbuf->padapter = padapter;
 		pxmitbuf->buf_tag = XMITBUF_MGNT;
 
-		res = rtw_os_xmit_resource_alloc(padapter, pxmitbuf, MAX_XMIT_EXTBUF_SZ + XMITBUF_ALIGN_SZ, _TRUE);
+		res = rtw_os_xmit_resource_alloc(padapter, pxmitbuf, XMIT_EXTBUF_ALLOC_SZ + XMITBUF_ALIGN_SZ, _TRUE);
 		if (res == _FAIL) {
 			res = _FAIL;
 			goto exit;
@@ -423,7 +423,7 @@ void _rtw_free_xmit_priv(struct xmit_priv *pxmitpriv)
 
 	pxmitbuf = (struct xmit_buf *)pxmitpriv->pxmit_extbuf;
 	for (i = 0; i < NR_XMIT_EXTBUFF; i++) {
-		rtw_os_xmit_resource_free(padapter, pxmitbuf, (MAX_XMIT_EXTBUF_SZ + XMITBUF_ALIGN_SZ), _TRUE);
+		rtw_os_xmit_resource_free(padapter, pxmitbuf, (XMIT_EXTBUF_ALLOC_SZ + XMITBUF_ALIGN_SZ), _TRUE);
 
 		pxmitbuf++;
 	}
@@ -4484,15 +4484,14 @@ s32 rtw_monitor_xmit_entry(struct sk_buff *skb, struct net_device *ndev)
 	struct mlme_ext_priv	*pmlmeext = &(padapter->mlmeextpriv);
 	struct xmit_priv	*pxmitpriv = &(padapter->xmitpriv);
 	unsigned char	*pframe;
+#ifndef CONFIG_MONITOR_MODE_XMIT
 	u8 dummybuf[32];
+#endif
 	int len = skb->len, rtap_len;
 
 
 //	rtw_mstat_update(MSTAT_TYPE_SKB, MSTAT_ALLOC_SUCCESS, skb->truesize);
 
-#ifdef CONFIG_MONITOR_MODE_XMIT
-	int consume;
-#endif  /* CONFIG_MONITOR_MODE_XMIT */
 	if (likely(skb))
 		rtw_mstat_update(MSTAT_TYPE_SKB, MSTAT_ALLOC_SUCCESS, skb->truesize);
 
@@ -4506,19 +4505,17 @@ s32 rtw_monitor_xmit_entry(struct sk_buff *skb, struct net_device *ndev)
 	if (unlikely(rtap_hdr.it_version))
 		goto fail;
 
-	if (unlikely(skb->len < rtap_len))
+	/*
+	 * it_len counts the 8-byte fixed header: a smaller value made the skip
+	 * below run through the whole int range
+	 */
+	if (unlikely(rtap_len < sizeof(struct ieee80211_radiotap_header) || skb->len < rtap_len))
 		goto fail;
 
 #ifdef CONFIG_MONITOR_MODE_XMIT
-	len -= sizeof(struct ieee80211_radiotap_header);
-	rtap_len -= sizeof(struct ieee80211_radiotap_header);
-
-	while(rtap_len) {
-		consume = rtap_len > sizeof(dummybuf) ? sizeof(dummybuf) : rtap_len;
-		_rtw_pktfile_read(&pktfile, dummybuf, consume);
-		rtap_len -= consume;
-		len -= consume;
-	}
+	/* skip the radiotap fields after the fixed header */
+	_rtw_pktfile_read(&pktfile, NULL, rtap_len - sizeof(struct ieee80211_radiotap_header));
+	len -= rtap_len;
 #else /* CONFIG_MONITOR_MODE_XMIT */
 	if (rtap_len < sizeof(struct ieee80211_radiotap_header)) {
 		RTW_INFO("radiotap len too short: %d\n", rtap_len);
@@ -4537,6 +4534,14 @@ s32 rtw_monitor_xmit_entry(struct sk_buff *skb, struct net_device *ndev)
 	len = len - rtap_len;
 #endif /* CONFIG_MONITOR_MODE_XMIT */
 #endif /* CONFIG_CUSTOMER_ALIBABA_GENERAL */
+	/*
+	 * The frame is copied after the TX descriptor into a management xmit
+	 * buffer: anything longer would overrun it. An empty frame has nothing
+	 * to send.
+	 */
+	if (unlikely(len <= 0 || len > XMIT_EXTBUF_ALLOC_SZ - TXDESC_OFFSET))
+		goto fail;
+
 	pmgntframe = alloc_mgtxmitframe(pxmitpriv);
 	if (pmgntframe == NULL) {
 		/*
@@ -4610,10 +4615,13 @@ s32 rtw_monitor_xmit_entry(struct sk_buff *skb, struct net_device *ndev)
 		padapter->xmitpriv.tx_bytes += len;
 	}
 
+	/* the frame was copied into the management buffer */
+	rtw_skb_free(skb);
+	return 0;
+
 fail:
-#ifdef CONFIG_MONITOR_MODE_XMIT
-	rtw_endofpktfile(&pktfile);
-#endif /* CONFIG_MONITOR_MODE_XMIT */
+	/* rejected frames show up in the netdev tx_dropped counter */
+	pxmitpriv->tx_drop++;
 	rtw_skb_free(skb);
 	return 0;
 }

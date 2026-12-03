@@ -87,6 +87,13 @@
 
 /* xmit extension buff defination */
 #define MAX_XMIT_EXTBUF_SZ	(1536)
+/*
+ * Allocated size of a management (extension) xmit buffer. MAX_XMIT_EXTBUF_SZ
+ * also sizes the firmware download blocks, so it stays; the buffers are larger
+ * so a monitor-injected 802.11 frame of the netdev's MTU fits after the TX
+ * descriptor.
+ */
+#define XMIT_EXTBUF_ALLOC_SZ	(2048)
 
 #ifdef CONFIG_SINGLE_XMIT_BUF
 	#define NR_XMIT_EXTBUFF	(1)
