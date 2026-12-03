@@ -105,8 +105,11 @@ void interrupt_handler_8814au(_adapter *padapter, u16 pkt_len, u8 *pbuf)
 /* the counter for a packet the aggregate parser skipped */
 static enum rtw_rx_drop_reason rx_drop_reason(enum rtl8814a_rx_res res, u8 is_c2h)
 {
-	/* a firmware report is not a dropped frame */
-	if (is_c2h)
+	/*
+	 * A firmware report is not a dropped frame. With the length chain
+	 * broken the packet kind is as doubtful as the lengths: frames lost.
+	 */
+	if (is_c2h && res != RTL8814A_RX_BAD_CHAIN)
 		return RTW_RX_SKIP_C2H_DESC;
 
 	switch (res) {
@@ -122,6 +125,8 @@ static enum rtw_rx_drop_reason rx_drop_reason(enum rtl8814a_rx_res res, u8 is_c2
 		return RTW_RX_SKIP_CRC_ERR;
 	case RTL8814A_RX_ICV_ERR:
 		return RTW_RX_SKIP_ICV_ERR;
+	case RTL8814A_RX_BAD_CHAIN:
+		return RTW_RX_DROP_AGG_CHAIN;
 	case RTL8814A_RX_RUNT:
 	default:
 		return RTW_RX_DROP_RUNT;
@@ -131,11 +136,13 @@ static enum rtw_rx_drop_reason rx_drop_reason(enum rtl8814a_rx_res res, u8 is_c2
 /*
  * Hand the packets of one bulk-in transfer to the stack. Every length and
  * pointer used here comes from the aggregate parser (rtl8814a_rxparse.h).
+ * A packet that is given up is counted once, by its reason, and costs only
+ * itself; what lies behind a broken length chain cannot be counted, so that
+ * is one count per transfer.
  */
 int recvbuf2recvframe(PADAPTER padapter, void *ptr)
 {
 	u8	*pbuf;
-	u8	pkt_cnt = 0;
 	u8	monitor, fcs_len = 0;
 	u32	transfer_len;
 	union recv_frame	*precvframe = NULL;
@@ -161,11 +168,6 @@ int recvbuf2recvframe(PADAPTER padapter, void *ptr)
 	pbuf = pskb->data;
 #endif/* CONFIG_USE_USB_BUFFER_ALLOC_RX */
 
-#ifdef CONFIG_USB_RX_AGGREGATION
-	if (transfer_len > RXDESC_SIZE)
-		pkt_cnt = GET_RX_STATUS_DESC_DMA_AGG_NUM_8814A(pbuf);
-#endif
-
 #ifdef CONFIG_RX_PACKET_APPEND_FCS
 	if (rtw_hal_rcr_check(padapter, RCR_APPFCS))
 		fcs_len = IEEE80211_FCS_LEN;
@@ -179,30 +181,15 @@ int recvbuf2recvframe(PADAPTER padapter, void *ptr)
 		monitor || padapter->registrypriv.mp_mode != 0);
 
 	while ((res = rtl8814a_rx_agg_next(&agg, &pkt)) != RTL8814A_RX_END) {
-		switch (res) {
-		case RTL8814A_RX_FRAME:
-		case RTL8814A_RX_C2H:
-			break;
-		case RTL8814A_RX_BAD_CHAIN:
-			RTW_INFO("%s()-%d: RX Warning!,pkt_len<=0 or pkt_offset> transfer_len\n", __FUNCTION__, __LINE__);
-			/* lengths no longer trusted: the rest of the aggregate is lost */
-			rtw_rx_drop_n(precvpriv, RTW_RX_DROP_AGG_CHAIN, pkt_cnt ? pkt_cnt : 1);
-			continue;
-		default:
-			/* a field out of range condemns this packet alone */
+		if (res != RTL8814A_RX_FRAME && res != RTL8814A_RX_C2H) {
 			rtw_rx_drop(precvpriv, rx_drop_reason(res, pkt.is_c2h));
-			goto _next_frame;
+			continue;
 		}
 
 		precvframe = rtw_alloc_recvframe(pfree_recv_queue);
 		if (precvframe == NULL) {
-			/*
-			 * No recv_frame left for the rest of this USB aggregate:
-			 * count what is lost so it shows up in rx_dropped.
-			 */
-			rtw_rx_drop_n(precvpriv, RTW_RX_DROP_NO_RECVFRAME, pkt_cnt ? pkt_cnt : 1);
-			RTW_INFO("%s()-%d: rtw_alloc_recvframe() failed! RX Drop!\n", __FUNCTION__, __LINE__);
-			break;
+			rtw_rx_drop(precvpriv, RTW_RX_DROP_NO_RECVFRAME);
+			continue;
 		}
 
 		_rtw_init_listhead(&precvframe->u.hdr.list);
@@ -212,10 +199,9 @@ int recvbuf2recvframe(PADAPTER padapter, void *ptr)
 		rtl8814a_rx_fill_attrib(&precvframe->u.hdr.attrib, &pkt);
 
 		if (rtw_os_alloc_recvframe(padapter, precvframe, (u8 *)pkt.data) == _FAIL) {
-			/* no skb for this packet: drop it alone */
 			rtw_free_recvframe(precvframe, pfree_recv_queue);
 			rtw_rx_drop(precvpriv, RTW_RX_DROP_NO_SKB);
-			goto _next_frame;
+			continue;
 		}
 
 		recvframe_put(precvframe, pkt.len);
@@ -227,10 +213,6 @@ int recvbuf2recvframe(PADAPTER padapter, void *ptr)
 			rtw_hal_c2h_pkt_pre_hdl(padapter, precvframe->u.hdr.rx_data, pkt.len);
 			rtw_free_recvframe(precvframe, pfree_recv_queue);
 		}
-
-_next_frame:
-		if (pkt_cnt)
-			pkt_cnt--;
 	}
 
 	return _SUCCESS;
