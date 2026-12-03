@@ -1,0 +1,6 @@
+rxparse_test
+rxparse_fuzz
+*.dSYM/
+mutant.tmp/
+corpus/
+crash-*
