@@ -1189,9 +1189,6 @@ sint sta2sta_data_frame(
 	struct tdls_ch_switch *pchsw_info = &ptdlsinfo->chsw_info;
 #endif
 	struct sta_info *ptdls_sta = NULL;
-	u8 *psnap_type = ptr + pattrib->hdrlen + pattrib->iv_len + SNAP_SIZE;
-	/* frame body located after [+2]: ether-type, [+1]: payload type */
-	u8 *pframe_body = psnap_type + 2 + 1;
 #endif
 
 
@@ -1277,11 +1274,12 @@ sint sta2sta_data_frame(
 					goto exit;
 				}
 
-				/* receive some of all TDLS management frames, process it at ON_TDLS */
-				if (_rtw_memcmp(psnap_type, SNAP_ETH_TYPE_TDLS, 2)) {
-					ret = OnTDLS(adapter, precv_frame);
-					goto exit;
-				}
+				/*
+				 * TDLS management frames are handed to OnTDLS() by
+				 * recv_func_posthandle(), after decryption, and only
+				 * there: a test for them here would hand an
+				 * unprotected one over twice.
+				 */
 
 				if ((get_frame_sub_type(ptr) & WIFI_QOS_DATA_TYPE) == WIFI_QOS_DATA_TYPE)
 					process_wmmps_data(adapter, precv_frame, ptdls_sta);
@@ -1960,26 +1958,6 @@ fail:
 
 union recv_frame *recvframe_chk_defrag(PADAPTER padapter, union recv_frame *precv_frame);
 
-/* bytes of fixed fields after the header, per management subtype */
-static const u8 mgmt_fixed_len[16] = {
-	4,	/* association request: capability, listen interval */
-	6,	/* association response: capability, status, AID */
-	10,	/* reassociation request: capability, listen interval, current AP */
-	6,	/* reassociation response */
-	0,	/* probe request */
-	12,	/* probe response: timestamp, beacon interval, capability */
-	10,	/* timing advertisement: timestamp, capability */
-	0,	/* reserved */
-	12,	/* beacon */
-	0,	/* ATIM */
-	2,	/* disassociation: reason */
-	6,	/* authentication: algorithm, transaction, status */
-	2,	/* deauthentication: reason */
-	1,	/* action: category */
-	1,	/* action no ack: category */
-	0,	/* reserved */
-};
-
 sint validate_recv_mgnt_frame(PADAPTER padapter, union recv_frame *precv_frame)
 {
 	struct sta_info *psta = precv_frame->u.hdr.psta
@@ -1996,12 +1974,13 @@ sint validate_recv_mgnt_frame(PADAPTER padapter, union recv_frame *precv_frame)
 		return _FAIL;
 	}
 
-	/* the handlers read their subtype's fixed fields without a length check */
-	if (unlikely(precv_frame->u.hdr.len < WLAN_HDR_A3_LEN
-		+ mgmt_fixed_len[get_frame_sub_type(precv_frame->u.hdr.rx_data) >> 4])) {
-		rtw_rx_drop(&padapter->recvpriv, RTW_RX_DROP_MGMT_SHORT);
-		return _FAIL;
-	}
+	/*
+	 * validate_recv_frame() made sure the fixed fields of the subtype are
+	 * there (rtw_rx_mgmt_fixed_len()). That is all it knows: of an action
+	 * frame only the category byte, and nothing about the elements behind
+	 * the fixed fields. The handlers check, or have to, what they read
+	 * beyond that.
+	 */
 
 #if defined(CONFIG_IEEE80211W) || defined(CONFIG_RTW_MESH)
 	if (validate_mgmt_protect(padapter, precv_frame) == _FAIL) {
@@ -2051,16 +2030,10 @@ sint validate_recv_data_frame(_adapter *adapter, union recv_frame *precv_frame)
 	a4_shift = (pattrib->to_fr_ds == 3) ? ETH_ALEN : 0;
 
 	/*
-	 * The header as parsed below (QoS control, HT control), plus the
-	 * smallest IV + ICV of any cipher for a protected frame: the PN checks
-	 * read 8 bytes past the header.
+	 * validate_recv_frame() set pattrib->hdrlen and made sure the frame
+	 * holds that header, plus the smallest IV + ICV of any cipher if it is
+	 * protected: the PN checks read 8 bytes past the header.
 	 */
-	if (unlikely(precv_frame->u.hdr.len < WLAN_HDR_A3_LEN + a4_shift
-		+ (pattrib->qos ? 2 + (pattrib->order ? 4 : 0) : 0)
-		+ (pattrib->privacy ? 8 : 0))) {
-		rtw_rx_drop(&adapter->recvpriv, RTW_RX_DROP_DATA_SHORT);
-		return _FAIL;
-	}
 
 	/* some address fields are different when using AMSDU */
 	if (pattrib->qos)
@@ -2140,19 +2113,13 @@ pre_validate_status_chk:
 	if (pattrib->qos == 1) {
 		pattrib->priority = GetPriority((ptr + WLAN_HDR_A3_LEN + a4_shift)); /* point to Qos field*/
 		pattrib->ack_policy = GetAckpolicy((ptr + WLAN_HDR_A3_LEN + a4_shift));
-		pattrib->hdrlen = WLAN_HDR_A3_QOS_LEN + a4_shift;
 		if (pattrib->priority != 0 && pattrib->priority != 3)
 			adapter->recvpriv.is_any_non_be_pkts = _TRUE;
 		else
 			adapter->recvpriv.is_any_non_be_pkts = _FALSE;
 	} else {
 		pattrib->priority = 0;
-		pattrib->hdrlen = WLAN_HDR_A3_LEN + a4_shift;
 	}
-
-	/* HT Control (11n): QoS data only; in other data frames the Order bit adds nothing */
-	if (pattrib->qos && pattrib->order)
-		pattrib->hdrlen += 4;
 
 	/* decache, drop duplicate recv packets */
 	ret = recv_decache(precv_frame);
@@ -2238,12 +2205,12 @@ sint validate_recv_frame(_adapter *adapter, union recv_frame *precv_frame)
 	u8 type;
 	u8 subtype;
 	sint retval = _SUCCESS;
+	struct rtw_rx_hdr hdr;
 
 	struct rx_pkt_attrib *pattrib = &precv_frame->u.hdr.attrib;
 	struct recv_priv  *precvpriv = &adapter->recvpriv;
 
 	u8 *ptr = precv_frame->u.hdr.rx_data;
-	u8  ver = (unsigned char)(*ptr) & 0x3 ;
 #ifdef CONFIG_FIND_BEST_CHANNEL
 	struct rf_ctl_t *rfctl = adapter_to_rfctl(adapter);
 	struct mlme_ext_priv *pmlmeext = &adapter->mlmeextpriv;
@@ -2288,41 +2255,61 @@ sint validate_recv_frame(_adapter *adapter, union recv_frame *precv_frame)
 	}
 #endif /* RTK_DMP_PLATFORM */
 
-	/* add version chk */
-	if (ver != 0) {
+	/*
+	 * The one place this path decides how much of the frame is there:
+	 * the header its frame control announces, a management subtype's
+	 * fixed fields (of an action frame only its category), a BAR's
+	 * starting sequence. Everything below reads those without a length
+	 * check of its own; what lies behind them is the reader's to check.
+	 */
+	switch (rtw_rx_hdr_parse(ptr, precv_frame->u.hdr.len, &hdr)) {
+	case RTW_RX_HDR_OK:
+		break;
+	case RTW_RX_HDR_SHORT:
+		rtw_rx_drop(precvpriv, RTW_RX_DROP_HDR_SHORT);
+		retval = _FAIL;
+		goto exit;
+	case RTW_RX_HDR_MGMT_SHORT:
+		rtw_rx_drop(precvpriv, RTW_RX_DROP_MGMT_SHORT);
+		retval = _FAIL;
+		goto exit;
+	case RTW_RX_HDR_DATA_SHORT:
+		rtw_rx_drop(precvpriv, RTW_RX_DROP_DATA_SHORT);
+		retval = _FAIL;
+		goto exit;
+	case RTW_RX_HDR_VERSION:
 		retval = _FAIL;
 		DBG_COUNTER(adapter->rx_logs.core_rx_pre_ver_err);
+		goto exit;
+	case RTW_RX_HDR_TYPE:
+	default:
+		DBG_COUNTER(adapter->rx_logs.core_rx_pre_unknown);
+		retval = _FAIL;
+		goto exit;
+	}
+
+	/*
+	 * ACK, CTS and control wrapper carry no transmitter address and
+	 * nothing on this path uses them: not a drop, just of no use here.
+	 */
+	if (hdr.hdrlen < RTW_RX_HDR_A2) {
+		retval = _FAIL;
 		goto exit;
 	}
 
 	type =  GetFrameType(ptr);
 	subtype = get_frame_sub_type(ptr); /* bit(7)~bit(2) */
 
-	/*
-	 * Management and data headers take 24 bytes before the fields below.
-	 * Control frames here are read up to the transmitter address (16) and a
-	 * BAR up to its starting sequence (20); ACK and CTS carry no
-	 * transmitter and nothing on this path uses them.
-	 */
-	if (unlikely(precv_frame->u.hdr.len < WLAN_HDR_A3_LEN)) {
-		/* a valid ACK or CTS is not a drop, just of no use here */
-		if (type == WIFI_CTRL_TYPE && (subtype == WIFI_ACK || subtype == WIFI_CTS)
-			&& precv_frame->u.hdr.len >= 10) {
-			retval = _FAIL;
-			goto exit;
-		}
-		if (type != WIFI_CTRL_TYPE || precv_frame->u.hdr.len < 16
-			|| (subtype == WIFI_BAR && precv_frame->u.hdr.len < 20)) {
-			rtw_rx_drop(precvpriv, RTW_RX_DROP_HDR_SHORT);
-			retval = _FAIL;
-			goto exit;
-		}
-	}
-
 	pattrib->to_fr_ds = get_tofr_ds(ptr);
 
-	pattrib->frag_num = GetFragNum(ptr);
-	pattrib->seq_num = GetSequence(ptr);
+	/* a control frame has no sequence control field */
+	if (type != WIFI_CTRL_TYPE) {
+		pattrib->frag_num = GetFragNum(ptr);
+		pattrib->seq_num = GetSequence(ptr);
+	} else {
+		pattrib->frag_num = 0;
+		pattrib->seq_num = 0;
+	}
 
 	pattrib->pw_save = GetPwrMgt(ptr);
 	pattrib->mfrag = GetMFrag(ptr);
@@ -2396,6 +2383,7 @@ sint validate_recv_frame(_adapter *adapter, union recv_frame *precv_frame)
 #endif
 
 		pattrib->qos = (subtype & BIT(7)) ? 1 : 0;
+		pattrib->hdrlen = hdr.hdrlen;
 		retval = validate_recv_data_frame(adapter, precv_frame);
 		if (retval == _FAIL) {
 			precvpriv->dbg_rx_drop_count++;
@@ -3980,7 +3968,7 @@ static sint fill_radiotap_hdr(_adapter *padapter, union recv_frame *precvframe, 
 	s8 signal = 0;
 	_pkt *skb = (_pkt *)buf;
 	/* transmitter address: frames of one PPDU share it (absent in ACK/CTS) */
-	const u8 *ta = (skb->len >= 16) ? skb->data + 10 : NULL;
+	const u8 *ta = rtw_rx_frame_ta(skb->data, skb->len);
 	u8 cur_ch = rtw_get_oper_ch(padapter);
 
 	HAL_DATA_TYPE *pHalData = GET_HAL_DATA(padapter);
@@ -4824,7 +4812,7 @@ void rx_query_phy_status(
 	struct phydm_phyinfo_struct *p_phy_info = &pattrib->phy_info;
 	u8					*wlanhdr;
 	struct phydm_perpkt_info_struct pkt_info;
-	u8 *ta, *ra;
+	const u8 *ta, *ra, *bssid;
 	u8 is_ra_bmc;
 	struct sta_priv *pstapriv;
 	struct sta_info *psta = NULL;
@@ -4839,11 +4827,20 @@ void rx_query_phy_status(
 
 	wlanhdr = get_recvframe_data(precvframe);
 
-	ta = get_ta(wlanhdr);
+	/*
+	 * This runs before any validation of the frame, in monitor mode on
+	 * frames with FCS errors too: the receiver address is always there
+	 * (the aggregate parser hands on nothing shorter), the transmitter
+	 * and the BSSID only if the frame is long enough to hold them.
+	 */
+	ta = rtw_rx_frame_ta(wlanhdr, precvframe->u.hdr.len);
+	bssid = rtw_rx_frame_bssid(wlanhdr, precvframe->u.hdr.len);
 	ra = get_ra(wlanhdr);
 	is_ra_bmc = IS_MCAST(ra);
 
-	if (_rtw_memcmp(adapter_mac_addr(padapter), ta, ETH_ALEN) == _TRUE) {
+	if (!ta) {
+		/* no transmitter: no station to account the frame to */
+	} else if (_rtw_memcmp(adapter_mac_addr(padapter), ta, ETH_ALEN) == _TRUE) {
 		static systime start_time = 0;
 
 #if 0 /*For debug */
@@ -4874,9 +4871,9 @@ void rx_query_phy_status(
 			pkt_info.station_id = psta->cmn.mac_id;
 	}
 
-	pkt_info.is_packet_match_bssid = (!IsFrameTypeCtrl(wlanhdr))
+	pkt_info.is_packet_match_bssid = bssid
 		&& (!pattrib->icv_err) && (!pattrib->crc_err)
-		&& ((!MLME_IS_MESH(padapter) && _rtw_memcmp(get_hdr_bssid(wlanhdr), get_bssid(&padapter->mlmepriv), ETH_ALEN))
+		&& ((!MLME_IS_MESH(padapter) && _rtw_memcmp(bssid, get_bssid(&padapter->mlmepriv), ETH_ALEN))
 			|| (MLME_IS_MESH(padapter) && psta));
 
 	pkt_info.is_to_self = (!pattrib->icv_err) && (!pattrib->crc_err)

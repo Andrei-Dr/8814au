@@ -1,0 +1,153 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * The 802.11 header classifier and address accessors (include/rtw_rx_frame.h)
+ * for every frame control value at every length around the header sizes.
+ *
+ * Each frame lives in a heap buffer of its exact length. What the classifier
+ * accepts is then read the way the driver's RX path reads it (header, fixed
+ * fields, the 8 bytes behind a protected data header), so accepting a frame
+ * that is too short for its own type is a sanitizer report. The expected
+ * result comes from a second reading of the 802.11 header rules (want_*).
+ */
+#include "t.h"
+#include "rtw_rx_frame.h"
+
+/* fixed fields the management handlers read behind the 24-byte header */
+static unsigned int want_mgmt_fixed(unsigned int stype4)
+{
+	switch (stype4) {
+	case 0: return 4;	/* association request */
+	case 1: case 3: return 6;	/* (re)association response */
+	case 2: return 10;	/* reassociation request */
+	case 5: case 8: return 12;	/* probe response, beacon */
+	case 6: return 10;	/* timing advertisement */
+	case 10: case 12: return 2;	/* disassociation, deauthentication */
+	case 11: return 6;	/* authentication */
+	case 13: case 14: return 1;	/* action */
+	default: return 0;
+	}
+}
+
+struct want {
+	enum rtw_rx_hdr_res res;
+	unsigned int hdrlen;	/* when OK */
+	unsigned int need;	/* bytes the RX path reads when OK */
+};
+
+static void want_hdr(unsigned int fc0, unsigned int fc1, unsigned int len, struct want *w)
+{
+	unsigned int type = (fc0 >> 2) & 3, st = fc0 >> 4;
+
+	memset(w, 0, sizeof(*w));
+	if (len < 10) {
+		w->res = RTW_RX_HDR_SHORT;
+		return;
+	}
+	if (fc0 & 3) {
+		w->res = RTW_RX_HDR_VERSION;
+		return;
+	}
+	switch (type) {
+	case 1:	/* control */
+		if (st == 12 || st == 13 || st == 7)
+			w->hdrlen = 10;	/* CTS, ACK, control wrapper: RA only */
+		else if (st == 8)
+			w->hdrlen = 20;	/* BAR: + control and starting sequence */
+		else
+			w->hdrlen = 16;
+		w->need = w->hdrlen;
+		w->res = len < w->hdrlen ? RTW_RX_HDR_SHORT : RTW_RX_HDR_OK;
+		break;
+	case 0:	/* management */
+		w->hdrlen = 24;
+		w->need = 24 + want_mgmt_fixed(st);
+		w->res = len < 24 ? RTW_RX_HDR_SHORT : len < w->need ? RTW_RX_HDR_MGMT_SHORT : RTW_RX_HDR_OK;
+		break;
+	case 2:	/* data */
+		w->hdrlen = 24;
+		if ((fc1 & 3) == 3)
+			w->hdrlen += 6;
+		if (st & 8) {
+			w->hdrlen += 2;
+			if (fc1 & 0x80)
+				w->hdrlen += 4;
+		}
+		w->need = w->hdrlen + ((fc1 & 0x40) ? 8 : 0);
+		w->res = len < 24 ? RTW_RX_HDR_SHORT : len < w->need ? RTW_RX_HDR_DATA_SHORT : RTW_RX_HDR_OK;
+		break;
+	default:
+		w->res = RTW_RX_HDR_TYPE;
+	}
+}
+
+static void one(unsigned int fc0, unsigned int fc1, unsigned int len, struct t_rng *r)
+{
+	u8 raw[80];
+	u8 *f;
+	struct rtw_rx_hdr h;
+	struct want w;
+	enum rtw_rx_hdr_res res;
+	const u8 *p;
+	unsigned int i;
+
+	for (i = 0; i < len; i++)
+		raw[i] = (u8)t_rand(r);
+	raw[0] = (u8)fc0;
+	raw[1] = (u8)fc1;
+	f = t_exact(raw, len);
+
+	memset(&h, 0xa5, sizeof(h));
+	/* the driver never calls it on fewer than 2 bytes; the buffer still holds what len says */
+	res = len >= 2 ? rtw_rx_hdr_parse(f, len, &h) : RTW_RX_HDR_SHORT;
+	want_hdr(fc0, fc1, len, &w);
+	CHECK(res == w.res, "fc %02x %02x len %u: result %d, want %d", fc0, fc1, len, res, w.res);
+	if (res == RTW_RX_HDR_OK) {
+		CHECK(h.hdrlen == w.hdrlen, "fc %02x %02x len %u: hdrlen %u, want %u", fc0, fc1, len, h.hdrlen, w.hdrlen);
+		CHECK(h.hdrlen <= len && w.need <= len, "fc %02x %02x: accepted at %u bytes, needs %u", fc0, fc1, len, w.need);
+		CHECK(h.type == (fc0 & 0x0c) && h.stype == (fc0 & 0xf0), "type/subtype");
+		CHECK(h.to_ds == (fc1 & 1) && h.from_ds == ((fc1 >> 1) & 1)
+			&& h.prot == ((fc1 >> 6) & 1) && h.order == ((fc1 >> 7) & 1), "frame control flags");
+		CHECK(h.qos == ((fc0 & 0x0c) == 0x08 && (fc0 & 0x80)), "qos flag");
+		/* what the RX path reads once the classifier said yes */
+		t_touch(f, w.need);
+		if (h.type == RTW_RX_FTYPE_DATA && h.qos)
+			t_touch(f + h.hdrlen - (h.order ? 6 : 2), 2);	/* QoS control */
+	}
+
+	/* the accessors stand alone: any frame, any length of at least the frame control */
+	if (len >= 2) {
+		p = rtw_rx_frame_ta(f, len);
+		if (p) {
+			CHECK(p == f + 10 && len >= 16, "transmitter address of a %u-byte frame", len);
+			CHECK(!((fc0 & 0x0c) == 0x04 && ((fc0 >> 4) == 12 || (fc0 >> 4) == 13 || (fc0 >> 4) == 7)),
+				"transmitter address of fc %02x", fc0);
+			t_touch(p, 6);
+		} else {
+			CHECK(len < 16 || ((fc0 & 0x0c) == 0x04 && ((fc0 >> 4) == 12 || (fc0 >> 4) == 13 || (fc0 >> 4) == 7)),
+				"no transmitter address: fc %02x len %u", fc0, len);
+		}
+		p = rtw_rx_frame_bssid(f, len);
+		if (p) {
+			unsigned int ds = fc1 & 3;
+
+			CHECK(len >= 24 && ((fc0 & 0x0c) == 0x00 || (fc0 & 0x0c) == 0x08), "BSSID of fc %02x len %u", fc0, len);
+			CHECK(p == f + (ds == 0 ? 16 : ds == 2 ? 10 : 4), "BSSID position, ds %u", ds);
+			t_touch(p, 6);
+		} else {
+			CHECK(len < 24 || ((fc0 & 0x0c) != 0x00 && (fc0 & 0x0c) != 0x08), "no BSSID: fc %02x len %u", fc0, len);
+		}
+	}
+	t_exact_free(f, len);
+}
+
+void test_hdr(u64 seed)
+{
+	struct t_rng r = { seed ? seed : 0x243f6a8885a308d3ULL };
+	unsigned int fc0, fc1, len;
+
+	/* every frame control, every length up to past the longest header + fixed fields */
+	for (fc0 = 0; fc0 < 256; fc0++)
+		for (fc1 = 0; fc1 < 256; fc1++)
+			for (len = 0; len <= 48; len++)
+				one(fc0, fc1, len, &r);
+}

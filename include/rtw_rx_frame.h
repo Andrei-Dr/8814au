@@ -1,0 +1,202 @@
+/* SPDX-License-Identifier: GPL-2.0 */
+/*
+ * What a received 802.11 frame of a given length can be asked for.
+ *
+ * The frame control field decides which header fields exist; the length
+ * decides which of them are really there. Both come from the air. This file
+ * turns the two into answers the RX path can rely on: the header length, the
+ * minimum length of the frame's type and subtype, and address accessors that
+ * return NULL instead of a pointer past the frame.
+ *
+ * Like rtl8814a_rxparse.h it uses no driver or kernel API, so that
+ * tools/rx-parser-test can compile and exercise it in user space.
+ */
+#ifndef __RTW_RX_FRAME_H__
+#define __RTW_RX_FRAME_H__
+
+#ifdef __KERNEL__
+#include <linux/types.h>
+#else
+#include "rxparse_host.h"
+#endif
+
+/* frame control, first byte: version, type, subtype (in place) */
+#define RTW_RX_FC_VERSION(f)	((f)[0] & 0x03)
+#define RTW_RX_FC_TYPE(f)	((f)[0] & 0x0c)
+#define RTW_RX_FC_STYPE(f)	((f)[0] & 0xf0)
+#define RTW_RX_FTYPE_MGMT	0x00
+#define RTW_RX_FTYPE_CTRL	0x04
+#define RTW_RX_FTYPE_DATA	0x08
+#define RTW_RX_STYPE_CTRL_WRAPPER	0x70
+#define RTW_RX_STYPE_BAR	0x80
+#define RTW_RX_STYPE_CTS	0xc0
+#define RTW_RX_STYPE_ACK	0xd0
+#define RTW_RX_STYPE_QOS	0x80	/* data: QoS subtypes */
+/* frame control, second byte */
+#define RTW_RX_FC1_TODS		0x01
+#define RTW_RX_FC1_FROMDS	0x02
+#define RTW_RX_FC1_PROTECTED	0x40
+#define RTW_RX_FC1_ORDER	0x80
+
+#define RTW_RX_HDR_MIN		10	/* frame control, duration, RA: ACK and CTS */
+#define RTW_RX_HDR_A2		16	/* ... and a transmitter address */
+#define RTW_RX_HDR_A3		24	/* management and data header */
+
+enum rtw_rx_hdr_res {
+	RTW_RX_HDR_OK = 0,
+	RTW_RX_HDR_VERSION,	/* protocol version not 0 */
+	RTW_RX_HDR_TYPE,	/* extension frame: not handled */
+	RTW_RX_HDR_SHORT,	/* shorter than the header of its type */
+	RTW_RX_HDR_MGMT_SHORT,	/* management frame shorter than its subtype's fixed fields */
+	RTW_RX_HDR_DATA_SHORT,	/* data frame shorter than its own header says */
+};
+
+struct rtw_rx_hdr {
+	u8 type;	/* RTW_RX_FTYPE_* */
+	u8 stype;	/* subtype bits in place */
+	/*
+	 * Management and data: the MAC header, with address 4, QoS control
+	 * and HT control where the frame has them. Control: the fields every
+	 * frame of the subtype has (10 for one without a transmitter address).
+	 */
+	u8 hdrlen;
+	u8 to_ds;
+	u8 from_ds;
+	u8 qos;		/* data frame with a QoS control field */
+	u8 order;
+	u8 prot;		/* Protected Frame bit */
+};
+
+/* bytes of fixed fields after the header, per management subtype */
+static inline u8 rtw_rx_mgmt_fixed_len(u8 stype)
+{
+	static const u8 fixed[16] = {
+		4,	/* association request: capability, listen interval */
+		6,	/* association response: capability, status, AID */
+		10,	/* reassociation request: capability, listen interval, current AP */
+		6,	/* reassociation response */
+		0,	/* probe request */
+		12,	/* probe response: timestamp, beacon interval, capability */
+		10,	/* timing advertisement: timestamp, capability */
+		0,	/* reserved */
+		12,	/* beacon */
+		0,	/* ATIM */
+		2,	/* disassociation: reason */
+		6,	/* authentication: algorithm, transaction, status */
+		2,	/* deauthentication: reason */
+		1,	/* action: category */
+		1,	/* action no ack: category */
+		0,	/* reserved */
+	};
+
+	return fixed[stype >> 4];
+}
+
+/*
+ * Classify a frame of len bytes (FCS not included). On RTW_RX_HDR_OK every
+ * field of *h is set and the frame holds at least h->hdrlen bytes, a
+ * management frame also the fixed fields of its subtype, and a protected
+ * data frame 8 more bytes (the shortest IV + ICV, which the replay checks
+ * read before the cipher is known).
+ */
+static inline enum rtw_rx_hdr_res rtw_rx_hdr_parse(const u8 *f, u32 len, struct rtw_rx_hdr *h)
+{
+	if (len < RTW_RX_HDR_MIN)
+		return RTW_RX_HDR_SHORT;
+	if (RTW_RX_FC_VERSION(f) != 0)
+		return RTW_RX_HDR_VERSION;
+
+	h->type = RTW_RX_FC_TYPE(f);
+	h->stype = RTW_RX_FC_STYPE(f);
+	h->to_ds = !!(f[1] & RTW_RX_FC1_TODS);
+	h->from_ds = !!(f[1] & RTW_RX_FC1_FROMDS);
+	h->order = !!(f[1] & RTW_RX_FC1_ORDER);
+	h->prot = !!(f[1] & RTW_RX_FC1_PROTECTED);
+	h->qos = 0;
+
+	switch (h->type) {
+	case RTW_RX_FTYPE_CTRL:
+		if (h->stype == RTW_RX_STYPE_ACK || h->stype == RTW_RX_STYPE_CTS
+			|| h->stype == RTW_RX_STYPE_CTRL_WRAPPER)
+			h->hdrlen = RTW_RX_HDR_MIN;
+		else if (h->stype == RTW_RX_STYPE_BAR)
+			h->hdrlen = RTW_RX_HDR_A2 + 4;	/* BAR control, starting sequence */
+		else
+			h->hdrlen = RTW_RX_HDR_A2;
+		if (len < h->hdrlen)
+			return RTW_RX_HDR_SHORT;
+		return RTW_RX_HDR_OK;
+
+	case RTW_RX_FTYPE_MGMT:
+		h->hdrlen = RTW_RX_HDR_A3;
+		if (len < RTW_RX_HDR_A3)
+			return RTW_RX_HDR_SHORT;
+		if (len < (u32)RTW_RX_HDR_A3 + rtw_rx_mgmt_fixed_len(h->stype))
+			return RTW_RX_HDR_MGMT_SHORT;
+		return RTW_RX_HDR_OK;
+
+	case RTW_RX_FTYPE_DATA:
+		h->qos = !!(h->stype & RTW_RX_STYPE_QOS);
+		h->hdrlen = RTW_RX_HDR_A3;
+		if (h->to_ds && h->from_ds)
+			h->hdrlen += 6;		/* address 4 */
+		if (h->qos) {
+			h->hdrlen += 2;		/* QoS control */
+			/* HT Control: QoS data only; in other data frames the Order bit adds nothing */
+			if (h->order)
+				h->hdrlen += 4;
+		}
+		if (len < RTW_RX_HDR_A3)
+			return RTW_RX_HDR_SHORT;
+		if (len < (u32)h->hdrlen + (h->prot ? 8 : 0))
+			return RTW_RX_HDR_DATA_SHORT;
+		return RTW_RX_HDR_OK;
+
+	default:
+		return RTW_RX_HDR_TYPE;
+	}
+}
+
+/*
+ * The transmitter address of a frame of len bytes, or NULL when a frame of
+ * this type and length has none. Needs no prior rtw_rx_hdr_parse(): monitor
+ * mode and the PHY statistics look at frames nothing has validated, FCS
+ * errors included.
+ */
+static inline const u8 *rtw_rx_frame_ta(const u8 *f, u32 len)
+{
+	u8 stype;
+
+	if (len < RTW_RX_HDR_A2)
+		return NULL;
+	if (RTW_RX_FC_TYPE(f) == RTW_RX_FTYPE_CTRL) {
+		stype = RTW_RX_FC_STYPE(f);
+		if (stype == RTW_RX_STYPE_ACK || stype == RTW_RX_STYPE_CTS
+			|| stype == RTW_RX_STYPE_CTRL_WRAPPER)
+			return NULL;
+	}
+	return f + 10;
+}
+
+/* the BSSID of a management or data frame of len bytes, or NULL */
+static inline const u8 *rtw_rx_frame_bssid(const u8 *f, u32 len)
+{
+	u8 type;
+
+	if (len < RTW_RX_HDR_A3)
+		return NULL;
+	type = RTW_RX_FC_TYPE(f);
+	if (type != RTW_RX_FTYPE_MGMT && type != RTW_RX_FTYPE_DATA)
+		return NULL;
+
+	switch (f[1] & (RTW_RX_FC1_TODS | RTW_RX_FC1_FROMDS)) {
+	case 0:
+		return f + 16;	/* address 3 */
+	case RTW_RX_FC1_FROMDS:
+		return f + 10;	/* address 2 */
+	default:
+		return f + 4;	/* address 1 */
+	}
+}
+
+#endif /* __RTW_RX_FRAME_H__ */

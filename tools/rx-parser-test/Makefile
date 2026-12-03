@@ -18,8 +18,8 @@ SAN := -fsanitize=address,undefined -fno-sanitize-recover=all
 WARN := -Wall -Wextra -Werror -Wshadow -Wno-missing-field-initializers
 CFLAGS := -std=gnu11 -O1 -g -fno-omit-frame-pointer $(WARN) $(SAN) -iquote . -iquote $(PARSER_INC)
 
-SRCS := test_agg.c
-HDRS := t.h rxparse_host.h $(wildcard $(PARSER_INC)/rtl8814a_rxparse.h)
+SRCS := test_agg.c test_hdr.c
+HDRS := t.h rxparse_host.h $(PARSER_INC)/rtl8814a_rxparse.h $(PARSER_INC)/rtw_rx_frame.h
 OUT ?= rxparse_test
 
 .PHONY: check mutants fuzz clean

@@ -49,6 +49,8 @@
 	#endif
 #endif
 
+#include <rtw_rx_frame.h>
+
 #define NR_RECVFRAME 256
 
 #define RXFRAME_ALIGN	8

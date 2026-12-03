@@ -18,19 +18,20 @@ fail=0 total=0
 mutant() {
 	name=$1 file=$2 subst=$3
 	total=$((total + 1))
-	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtl8814a_rxparse.h "$tmp"/ || exit 2
+	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtl8814a_rxparse.h "$inc"/rtw_rx_frame.h "$tmp"/ || exit 2
 	perl -0pi -e "$subst" "$tmp/$file"
 	if cmp -s "$inc/$file" "$tmp/$file"; then
 		echo "STALE    $name: the pattern does not match $file"
 		fail=$((fail + 1))
 		return
 	fi
-	if ! make -s OUT="$tmp/t" PARSER_INC="$tmp" "$tmp/t" >"$tmp/build.log" 2>&1; then
+	# a removed guard may leave a variable unused: warnings are not the point here
+	if ! make -s OUT="$tmp/t" PARSER_INC="$tmp" WARN=-w "$tmp/t" >"$tmp/build.log" 2>&1; then
 		echo "NOBUILD  $name (see $tmp/build.log)"
 		fail=$((fail + 1))
 		return
 	fi
-	if ("$tmp/t" "$iters" >"$tmp/run.log" 2>&1) 2>/dev/null; then
+	if sh -c '"$0" "$1" >"$2" 2>&1' "$tmp/t" "$iters" "$tmp/run.log" 2>/dev/null; then
 		echo "SURVIVED $name"
 		fail=$((fail + 1))
 	else
@@ -69,6 +70,42 @@ mutant "payload offset ignores the shift" $P \
 	's/pkt->data = desc \+ RTL8814A_RXD_SIZE \+ drvinfo_sz \+ shift_sz;/pkt->data = desc + RTL8814A_RXD_SIZE + drvinfo_sz;/'
 mutant "payload offset ignores the driver info" $P \
 	's/pkt->data = desc \+ RTL8814A_RXD_SIZE \+ drvinfo_sz \+ shift_sz;/pkt->data = desc + RTL8814A_RXD_SIZE + shift_sz;/'
+
+H=rtw_rx_frame.h
+mutant "header: frames shorter than an ACK classified" $H \
+	's/if \(len < RTW_RX_HDR_MIN\)\n\t\treturn RTW_RX_HDR_SHORT;\n//'
+mutant "header: version not checked" $H \
+	's/if \(RTW_RX_FC_VERSION\(f\) != 0\)\n\t\treturn RTW_RX_HDR_VERSION;\n//'
+mutant "header: control frame length not checked" $H \
+	's/if \(len < h->hdrlen\)\n\t\t\treturn RTW_RX_HDR_SHORT;\n//'
+mutant "header: BAR as short as other control frames" $H \
+	's/h->hdrlen = RTW_RX_HDR_A2 \+ 4;/h->hdrlen = RTW_RX_HDR_A2;/'
+mutant "header: control wrapper given a transmitter" $H \
+	's/h->stype == RTW_RX_STYPE_ACK \|\| h->stype == RTW_RX_STYPE_CTS\n\t\t\t\|\| h->stype == RTW_RX_STYPE_CTRL_WRAPPER\)/h->stype == RTW_RX_STYPE_ACK || h->stype == RTW_RX_STYPE_CTS)/'
+mutant "header: management fixed fields not required" $H \
+	's/if \(len < \(u32\)RTW_RX_HDR_A3 \+ rtw_rx_mgmt_fixed_len\(h->stype\)\)\n\t\t\treturn RTW_RX_HDR_MGMT_SHORT;\n//'
+mutant "header: management header not required" $H \
+	's/h->hdrlen = RTW_RX_HDR_A3;\n\t\tif \(len < RTW_RX_HDR_A3\)\n\t\t\treturn RTW_RX_HDR_SHORT;\n\t\tif \(len < \(u32\)RTW_RX_HDR_A3 \+/h->hdrlen = RTW_RX_HDR_A3;\n\t\tif (len < (u32)RTW_RX_HDR_A3 +/'
+mutant "header: address 4 not counted" $H \
+	's/h->hdrlen \+= 6;\t\t\/\* address 4 \*\///'
+mutant "header: QoS control not counted" $H \
+	's/h->hdrlen \+= 2;\t\t\/\* QoS control \*\///'
+mutant "header: HT control not counted" $H \
+	's/if \(h->order\)\n\t\t\t\th->hdrlen \+= 4;\n//'
+mutant "header: HT control counted without QoS" $H \
+	's/(\t\tif \(h->qos\) \{\n\t\t\th->hdrlen \+= 2;[^\n]*\n(?:[^\n]*\n)\t\t\tif \(h->order\)\n\t\t\t\th->hdrlen \+= 4;\n\t\t\})/$1\n\t\tif (!h->qos \&\& h->order)\n\t\t\th->hdrlen += 4;/'
+mutant "header: IV and ICV of a protected frame not required" $H \
+	's/\(u32\)h->hdrlen \+ \(h->prot \? 8 : 0\)/(u32)h->hdrlen/'
+mutant "header: data header not required" $H \
+	's/if \(len < \(u32\)h->hdrlen \+ \(h->prot \? 8 : 0\)\)\n\t\t\treturn RTW_RX_HDR_DATA_SHORT;\n//'
+mutant "accessor: transmitter address of a short frame" $H \
+	's/if \(len < RTW_RX_HDR_A2\)\n\t\treturn NULL;\n//'
+mutant "accessor: transmitter address of an ACK" $H \
+	's/if \(stype == RTW_RX_STYPE_ACK \|\| stype == RTW_RX_STYPE_CTS\n\t\t\t\|\| stype == RTW_RX_STYPE_CTRL_WRAPPER\)\n\t\t\treturn NULL;\n//'
+mutant "accessor: BSSID of a short frame" $H \
+	's/if \(len < RTW_RX_HDR_A3\)\n\t\treturn NULL;\n\ttype = /type = /'
+mutant "accessor: BSSID of a control frame" $H \
+	's/if \(type != RTW_RX_FTYPE_MGMT && type != RTW_RX_FTYPE_DATA\)\n\t\treturn NULL;\n//'
 
 rm -rf "$tmp"
 echo "$((total - fail)) of $total mutants killed"
