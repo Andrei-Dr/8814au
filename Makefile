@@ -56,6 +56,9 @@ endif
 
 ccflags-y += -I$(src)/include
 ccflags-y += -I$(src)/hal/phydm
+# Reproducible builds: __FILE__ (WARN_ON, debug prints) must not embed the
+# directory the module was built in.
+ccflags-y += $(call cc-option,-ffile-prefix-map=$(src)/=)
 ifneq ($(M),)
 ccflags-y += -I$(M)/include
 ccflags-y += -I$(M)/hal/phydm
