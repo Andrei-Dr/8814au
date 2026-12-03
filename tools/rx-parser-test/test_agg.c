@@ -146,11 +146,11 @@ static int model_next(const u8 *buf, size_t len, size_t *off, int *dead,
 		o->res = RTL8814A_RX_BAD_RATE;
 	else if (!c2h && physt && drvinfo == 0)
 		o->res = RTL8814A_RX_BAD_PHYST;
-	else if (crc && (!c->pass_errors || pkt_len < 14))
+	else if (crc && (!c->pass_errors || pkt_len < 10u + c->fcs_len))
 		o->res = RTL8814A_RX_CRC_ERR;
-	else if (icv && (!c->pass_errors || pkt_len < 14))
+	else if (icv && (!c->pass_errors || pkt_len < 10u + c->fcs_len))
 		o->res = RTL8814A_RX_ICV_ERR;
-	else if (!c2h && c->fcs_len && pkt_len < 14)
+	else if (!c2h && pkt_len < 10u + c->fcs_len)
 		o->res = RTL8814A_RX_RUNT;
 	else {
 		o->res = c2h ? RTL8814A_RX_C2H : RTL8814A_RX_FRAME;
@@ -229,8 +229,9 @@ static void walk(const u8 *src, size_t len, const struct cfg *c, struct walk_sta
 			CHECK(!!pkt.is_c2h == (res == RTL8814A_RX_C2H), "kind flag");
 			if (res == RTL8814A_RX_FRAME) {
 				CHECK(pkt.rate <= RTL8814A_RX_RATE_MAX, "rate 0x%x handed on", pkt.rate);
-				if (c->fcs_len)
-					CHECK(pkt.len >= (c->keep_fcs ? 14u : 10u), "frame of %u bytes handed on", pkt.len);
+				CHECK(pkt.len >= 10u + (c->keep_fcs ? c->fcs_len : 0), "frame of %u bytes handed on", pkt.len);
+				/* the receiver address, which is read from every frame */
+				t_touch(pkt.data + 4, 6);
 				if (!c->pass_errors)
 					CHECK(!pkt.crc_err && !pkt.icv_err, "error frame handed on unasked");
 				if (pkt.phy_status) {
@@ -309,7 +310,7 @@ static void expect1(const struct pktspec *s, const struct cfg *c, enum rtl8814a_
 
 static void test_boundaries(void)
 {
-	static const struct cfg sta = { 4, 0, 0 }, mon = { 4, 1, 1 };
+	static const struct cfg sta = { 4, 0, 0 }, mon = { 4, 1, 1 }, nofcs = { 0, 0, 0 };
 	struct pktspec s;
 	struct aggbuf a = { 0 };
 	unsigned int i;
@@ -330,6 +331,9 @@ static void test_boundaries(void)
 		expect1(&s, &sta, i == 0 ? RTL8814A_RX_BAD_CHAIN : i < 14 ? RTL8814A_RX_RUNT : RTL8814A_RX_FRAME, i - 4, what);
 		snprintf(what, sizeof(what), "pkt_len %u monitor", i);
 		expect1(&s, &mon, i == 0 ? RTL8814A_RX_BAD_CHAIN : i < 14 ? RTL8814A_RX_RUNT : RTL8814A_RX_FRAME, i, what);
+		/* no FCS appended: an ACK is 10 bytes, and less is still a runt */
+		snprintf(what, sizeof(what), "pkt_len %u, no FCS", i);
+		expect1(&s, &nofcs, i == 0 ? RTL8814A_RX_BAD_CHAIN : i < 10 ? RTL8814A_RX_RUNT : RTL8814A_RX_FRAME, i, what);
 	}
 	s = good;
 	s.pkt_len = 11454;

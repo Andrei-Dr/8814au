@@ -62,10 +62,14 @@ mutant "error frames handed on unasked" $P \
 	's/if \(!agg->pass_errors \|\| pkt_len < min_len\)/if (pkt_len < min_len)/'
 mutant "short error frames handed on" $P \
 	's/if \(!agg->pass_errors \|\| pkt_len < min_len\)/if (!agg->pass_errors)/'
-mutant "runt not dropped before the FCS strip" $P \
-	's/if \(pkt_len < min_len\)\n\t\t\t\treturn RTL8814A_RX_RUNT;\n//'
+mutant "runt not dropped" $P \
+	's/if \(pkt_len < min_len\)\n\t\t\treturn RTL8814A_RX_RUNT;\n//'
+mutant "runt minimum ignores the FCS" $P \
+	's/min_len = RTL8814A_RX_MIN_FRAME_LEN \+ agg->fcs_len;/min_len = RTL8814A_RX_MIN_FRAME_LEN;/'
+mutant "runt minimum assumes an FCS" $P \
+	's/min_len = RTL8814A_RX_MIN_FRAME_LEN \+ agg->fcs_len;/min_len = RTL8814A_RX_MIN_FRAME_LEN + RTL8814A_RX_FCS_LEN;/'
 mutant "FCS not stripped" $P \
-	's/if \(!agg->keep_fcs\)\n\t\t\t\tpkt_len -= agg->fcs_len;\n//'
+	's/if \(!agg->keep_fcs\)\n\t\t\tpkt_len -= agg->fcs_len;\n//'
 mutant "payload offset ignores the shift" $P \
 	's/pkt->data = desc \+ RTL8814A_RXD_SIZE \+ drvinfo_sz \+ shift_sz;/pkt->data = desc + RTL8814A_RXD_SIZE + drvinfo_sz;/'
 mutant "payload offset ignores the driver info" $P \

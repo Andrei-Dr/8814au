@@ -157,7 +157,7 @@ rtl8814a_rx_agg_next(struct rtl8814a_rx_agg *agg, struct rtl8814a_rx_pkt *pkt)
 			return RTL8814A_RX_BAD_PHYST;
 	}
 
-	min_len = RTL8814A_RX_MIN_FRAME_LEN + RTL8814A_RX_FCS_LEN;
+	min_len = RTL8814A_RX_MIN_FRAME_LEN + agg->fcs_len;
 
 	/*
 	 * An error packet is handed on only when asked for, flagged, and
@@ -171,16 +171,15 @@ rtl8814a_rx_agg_next(struct rtl8814a_rx_agg *agg, struct rtl8814a_rx_pkt *pkt)
 	if (pkt->is_c2h) {
 		res = RTL8814A_RX_C2H;
 	} else {
-		if (agg->fcs_len) {
-			/*
-			 * Stripping the FCS from less than an ACK with its
-			 * FCS would wrap the length.
-			 */
-			if (pkt_len < min_len)
-				return RTL8814A_RX_RUNT;
-			if (!agg->keep_fcs)
-				pkt_len -= agg->fcs_len;
-		}
+		/*
+		 * Less than an ACK (with its FCS, if the MAC appends one) is
+		 * not a frame: the receiver address is read from every frame,
+		 * and stripping the FCS from less would wrap the length.
+		 */
+		if (pkt_len < min_len)
+			return RTL8814A_RX_RUNT;
+		if (!agg->keep_fcs)
+			pkt_len -= agg->fcs_len;
 		if (dw0 & (1u << 26))
 			pkt->phy_status = desc + RTL8814A_RXD_SIZE;
 		res = RTL8814A_RX_FRAME;
