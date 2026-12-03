@@ -73,6 +73,8 @@ void usb_write_mem(struct intf_hdl *pintfhdl, u32 addr, u32 cnt, u8 *wmem);
 void usb_read_port_cancel(struct intf_hdl *pintfhdl);
 #ifdef CONFIG_RTW_RX_URB_RECOVERY
 u32 usb_rx_urb_parked(_adapter *padapter);
+void usb_rx_urb_retry_work(struct work_struct *work);
+void usb_rx_urb_quiesce(_adapter *padapter);
 #endif
 
 u32 usb_write_port(struct intf_hdl *pintfhdl, u32 addr, u32 cnt, u8 *wmem);

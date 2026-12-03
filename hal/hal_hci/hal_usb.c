@@ -28,6 +28,9 @@ int	usb_init_recv_priv(_adapter *padapter, u16 ini_in_buf_sz)
 		     (void(*))usb_recv_tasklet,
 		     (unsigned long)padapter);
 #endif /* PLATFORM_LINUX */
+#ifdef CONFIG_RTW_RX_URB_RECOVERY
+	INIT_DELAYED_WORK(&precvpriv->rx_urb_retry_work, usb_rx_urb_retry_work);
+#endif
 
 #ifdef PLATFORM_FREEBSD
 #ifdef CONFIG_RX_INDICATE_QUEUE
@@ -151,6 +154,12 @@ void usb_free_recv_priv(_adapter *padapter, u16 ini_in_buf_sz)
 	int i;
 	struct recv_buf *precvbuf;
 	struct recv_priv	*precvpriv = &padapter->recvpriv;
+
+#ifdef CONFIG_RTW_RX_URB_RECOVERY
+	/* the retry work touches the recv_bufs freed below; func is NULL if init never ran */
+	if (precvpriv->rx_urb_retry_work.work.func)
+		cancel_delayed_work_sync(&precvpriv->rx_urb_retry_work);
+#endif
 
 	precvbuf = (struct recv_buf *)precvpriv->precv_buf;
 

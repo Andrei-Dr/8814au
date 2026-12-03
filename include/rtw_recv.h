@@ -414,6 +414,9 @@ struct recv_priv {
 	ATOMIC_T	rx_pending_cnt;
 #ifdef CONFIG_RTW_RX_URB_RECOVERY
 	struct rtw_rx_urb_stats rx_urb_stats;
+	/* resubmits slots parked on recv_buf_pending_queue (usb_ops_linux.c) */
+	struct delayed_work rx_urb_retry_work;
+	u32 rx_urb_retry_ms;	/* backoff; written only by the retry work */
 #endif
 
 #ifdef CONFIG_USB_INTERRUPT_IN_PIPE

@@ -414,6 +414,11 @@ void usb_read_port_cancel(struct intf_hdl *pintfhdl)
 
 	RTW_INFO("%s\n", __func__);
 
+#ifdef CONFIG_RTW_RX_URB_RECOVERY
+	/* the caller set DF_RX_BIT: no new retry is queued, wait out a running one */
+	cancel_delayed_work_sync(&padapter->recvpriv.rx_urb_retry_work);
+#endif
+
 	for (i = 0; i < NR_RECVBUFF ; i++) {
 
 		if (precvbuf->purb)	 {
@@ -425,6 +430,10 @@ void usb_read_port_cancel(struct intf_hdl *pintfhdl)
 
 #ifdef CONFIG_USB_INTERRUPT_IN_PIPE
 	usb_kill_urb(padapter->recvpriv.int_in_urb);
+#endif
+
+#ifdef CONFIG_RTW_RX_URB_RECOVERY
+	usb_rx_urb_quiesce(padapter);
 #endif
 }
 
@@ -900,6 +909,181 @@ u32 usb_rx_urb_parked(_adapter *padapter)
 	return n;
 }
 
+/*
+ * A bulk-in slot is either in flight, on rx_skb_queue's way back through the
+ * tasklet, or parked on recv_buf_pending_queue. Every path that cannot submit
+ * a slot parks it, and the retry work resubmits parked slots from process
+ * context with a backoff, so a slot is never dropped while RX may run.
+ */
+enum {
+	RTW_RX_URB_SUBMITTED,	/* in flight (or found in flight) */
+	RTW_RX_URB_PARKED,	/* on recv_buf_pending_queue, retry work queued */
+	RTW_RX_URB_STOPPED,	/* RX cannot run or the device is gone: slot idle */
+};
+
+#define RTW_RX_URB_RETRY_MAX_MS	1000
+
+void usb_read_port_complete(struct urb *purb, struct pt_regs *regs);
+
+static void usb_rx_urb_log(_adapter *padapter, const char *what, int err)
+{
+	if (net_ratelimit())
+		dev_warn(dvobj_to_dev(adapter_to_dvobj(padapter)), "RX URB %s (%d)\n", what, err);
+}
+
+/* Any context. The slot keeps its skb, if it has one, for the next submit. */
+static void usb_rx_urb_park(_adapter *padapter, struct recv_buf *precvbuf)
+{
+	struct recv_priv *precvpriv = &padapter->recvpriv;
+
+	rtw_enqueue_recvbuf(precvbuf, &precvpriv->recv_buf_pending_queue);
+
+	/* usb_read_port_cancel() purges the queue after DF_RX_BIT is set */
+	if (!RTW_CANNOT_RX(padapter))
+		schedule_delayed_work(&precvpriv->rx_urb_retry_work,
+				      msecs_to_jiffies(precvpriv->rx_urb_retry_ms));
+}
+
+static int usb_rx_urb_submit(_adapter *adapter, struct recv_buf *precvbuf, gfp_t gfp)
+{
+	int err;
+	unsigned int pipe;
+	PURB purb = NULL;
+	struct dvobj_priv	*pdvobj = adapter_to_dvobj(adapter);
+	struct recv_priv	*precvpriv = &adapter->recvpriv;
+	struct usb_device	*pusbd = pdvobj->pusbdev;
+
+	if (RTW_CANNOT_RX(adapter))
+		return RTW_RX_URB_STOPPED;
+
+	usb_init_recvbuf(adapter, precvbuf);
+
+	if (precvbuf->pskb == NULL) {
+		SIZE_PTR tmpaddr = 0;
+		SIZE_PTR alignment = 0;
+
+		precvbuf->pskb = skb_dequeue(&precvpriv->free_recv_skb_queue);
+		if (NULL != precvbuf->pskb)
+			goto recv_buf_hook;
+
+		#ifndef CONFIG_FIX_NR_BULKIN_BUFFER
+		/* GFP_KERNEL from the retry work, GFP_ATOMIC from softirq */
+		precvbuf->pskb = rtw_skb_alloc(MAX_RECVBUF_SZ + RECVBUFF_ALIGN_SZ);
+		#endif
+
+		if (precvbuf->pskb == NULL) {
+			/* the tasklet or the retry work submits it when a buffer frees up */
+			ATOMIC_INC(&precvpriv->rx_urb_stats.alloc_err);
+			usb_rx_urb_log(adapter, "buffer allocation failed, slot parked", -ENOMEM);
+			usb_rx_urb_park(adapter, precvbuf);
+			return RTW_RX_URB_PARKED;
+		}
+
+		tmpaddr = (SIZE_PTR)precvbuf->pskb->data;
+		alignment = tmpaddr & (RECVBUFF_ALIGN_SZ - 1);
+		skb_reserve(precvbuf->pskb, (RECVBUFF_ALIGN_SZ - alignment));
+	}
+
+recv_buf_hook:
+	precvbuf->phead = precvbuf->pskb->head;
+	precvbuf->pdata = precvbuf->pskb->data;
+	precvbuf->ptail = skb_tail_pointer(precvbuf->pskb);
+	precvbuf->pend = skb_end_pointer(precvbuf->pskb);
+	precvbuf->pbuf = precvbuf->pskb->data;
+
+	purb = precvbuf->purb;
+
+	/* translate DMA FIFO addr to pipehandle */
+	pipe = ffaddr2pipehdl(pdvobj, precvpriv->ff_hwaddr);
+
+	usb_fill_bulk_urb(purb, pusbd, pipe,
+		precvbuf->pbuf,
+		MAX_RECVBUF_SZ,
+		usb_read_port_complete,
+		precvbuf);
+
+	err = usb_submit_urb(purb, gfp);
+	switch (err) {
+	case 0:
+		ATOMIC_INC(&(precvpriv->rx_pending_cnt));
+		return RTW_RX_URB_SUBMITTED;
+	case -EBUSY:
+		/* already in flight: the slot is alive, a second submit would corrupt it */
+		ATOMIC_INC(&precvpriv->rx_urb_stats.busy);
+		usb_rx_urb_log(adapter, "submit found the URB in flight", err);
+		return RTW_RX_URB_SUBMITTED;
+	case -ENODEV:
+	case -ESHUTDOWN:
+	case -ENOENT:
+		/* device gone or endpoint disabled: usbcore unbinds the driver next */
+		ATOMIC_INC(&precvpriv->rx_urb_stats.stopped);
+		usb_rx_urb_log(adapter, "submit refused, device gone, slot stopped", err);
+		return RTW_RX_URB_STOPPED;
+	default:
+		/* -ENOMEM, -EPERM (URB being killed), -EHOSTUNREACH, ... */
+		ATOMIC_INC(&precvpriv->rx_urb_stats.submit_err);
+		usb_rx_urb_log(adapter, "submit failed, slot parked", err);
+		usb_rx_urb_park(adapter, precvbuf);
+		return RTW_RX_URB_PARKED;
+	}
+}
+
+void usb_rx_urb_retry_work(struct work_struct *work)
+{
+	struct recv_priv *precvpriv = container_of(to_delayed_work(work),
+						   struct recv_priv, rx_urb_retry_work);
+	_adapter *padapter = precvpriv->adapter;
+	struct recv_buf *precvbuf;
+	int ret = RTW_RX_URB_SUBMITTED;
+
+	while (!RTW_CANNOT_RX(padapter)
+	       && (precvbuf = rtw_dequeue_recvbuf(&precvpriv->recv_buf_pending_queue)) != NULL) {
+		ret = usb_rx_urb_submit(padapter, precvbuf, GFP_KERNEL);
+		if (ret == RTW_RX_URB_SUBMITTED)
+			ATOMIC_INC(&precvpriv->rx_urb_stats.retried);
+		else
+			break;	/* re-parked: back off instead of spinning on it */
+	}
+
+	if (ret == RTW_RX_URB_PARKED) {
+		precvpriv->rx_urb_retry_ms = precvpriv->rx_urb_retry_ms ?
+			rtw_min(precvpriv->rx_urb_retry_ms * 2, (u32)RTW_RX_URB_RETRY_MAX_MS) : 1;
+		if (!RTW_CANNOT_RX(padapter))
+			mod_delayed_work(system_wq, &precvpriv->rx_urb_retry_work,
+					 msecs_to_jiffies(precvpriv->rx_urb_retry_ms));
+	} else
+		precvpriv->rx_urb_retry_ms = 0;
+}
+
+/*
+ * Called from usb_read_port_cancel() after every URB is killed. inirp_init()
+ * resubmits every slot on the next start, so none may stay parked or in flight.
+ */
+void usb_rx_urb_quiesce(_adapter *padapter)
+{
+	struct recv_priv *precvpriv = &padapter->recvpriv;
+	struct recv_buf *precvbuf = (struct recv_buf *)precvpriv->precv_buf;
+	int i;
+
+	/*
+	 * A completion that passed its RTW_CANNOT_RX check before DF_RX_BIT may
+	 * have scheduled the tasklet or queued the work after the first cancel,
+	 * and either may have submitted a parked slot after the kill above
+	 * passed it. Wait both out, then kill again: from here on every
+	 * completion and every submit sees DF_RX_BIT.
+	 */
+	tasklet_kill(&precvpriv->recv_tasklet);
+	cancel_delayed_work_sync(&precvpriv->rx_urb_retry_work);
+	for (i = 0; i < NR_RECVBUFF; i++, precvbuf++) {
+		if (precvbuf->purb)
+			usb_kill_urb(precvbuf->purb);
+	}
+
+	while (rtw_dequeue_recvbuf(&precvpriv->recv_buf_pending_queue) != NULL)
+		;
+	precvpriv->rx_urb_retry_ms = 0;
+}
+
 void usb_recv_tasklet(void *priv)
 {
 	_pkt			*pskb;
@@ -927,11 +1111,10 @@ void usb_recv_tasklet(void *priv)
 
 		skb_queue_tail(&precvpriv->free_recv_skb_queue, pskb);
 
+		/* a buffer just freed up: give it to a parked slot without waiting for the work */
 		precvbuf = rtw_dequeue_recvbuf(&precvpriv->recv_buf_pending_queue);
-		if (NULL != precvbuf) {
-			precvbuf->pskb = NULL;
-			rtw_read_port(padapter, precvpriv->ff_hwaddr, 0, (unsigned char *)precvbuf);
-		}
+		if (NULL != precvbuf)
+			usb_rx_urb_submit(padapter, precvbuf, GFP_ATOMIC);
 	}
 }
 
@@ -956,7 +1139,7 @@ void usb_read_port_complete(struct urb *purb, struct pt_regs *regs)
 		if ((purb->actual_length > MAX_RECVBUF_SZ) || (purb->actual_length < RXDESC_SIZE)) {
 			RTW_INFO("%s()-%d: urb->actual_length:%u, MAX_RECVBUF_SZ:%u, RXDESC_SIZE:%u\n"
 				, __FUNCTION__, __LINE__, purb->actual_length, MAX_RECVBUF_SZ, RXDESC_SIZE);
-			rtw_read_port(padapter, precvpriv->ff_hwaddr, 0, (unsigned char *)precvbuf);
+			usb_rx_urb_submit(padapter, precvbuf, GFP_ATOMIC);
 		} else {
 			rtw_reset_continual_io_error(adapter_to_dvobj(padapter));
 
@@ -970,7 +1153,7 @@ void usb_read_port_complete(struct urb *purb, struct pt_regs *regs)
 				tasklet_schedule(&precvpriv->recv_tasklet);
 
 			precvbuf->pskb = NULL;
-			rtw_read_port(padapter, precvpriv->ff_hwaddr, 0, (unsigned char *)precvbuf);
+			usb_rx_urb_submit(padapter, precvbuf, GFP_ATOMIC);
 		}
 	} else {
 
@@ -998,7 +1181,7 @@ void usb_read_port_complete(struct urb *purb, struct pt_regs *regs)
 				pHalData->srestpriv.Wifi_Error_Status = USB_READ_PORT_FAIL;
 			}
 			#endif
-			rtw_read_port(padapter, precvpriv->ff_hwaddr, 0, (unsigned char *)precvbuf);
+			usb_rx_urb_submit(padapter, precvbuf, GFP_ATOMIC);
 			break;
 		case -EINPROGRESS:
 			RTW_INFO("ERROR: URB IS IN PROGRESS!/n");
@@ -1012,82 +1195,18 @@ exit:
 	return;
 }
 
+/* _FAIL only when RX cannot run: a parked slot is retried, not lost */
 u32 usb_read_port(struct intf_hdl *pintfhdl, u32 addr, u32 cnt, u8 *rmem)
 {
-	int err;
-	unsigned int pipe;
-	u32 ret = _FAIL;
-	PURB purb = NULL;
 	struct recv_buf	*precvbuf = (struct recv_buf *)rmem;
-	_adapter		*adapter = pintfhdl->padapter;
-	struct dvobj_priv	*pdvobj = adapter_to_dvobj(adapter);
-	struct recv_priv	*precvpriv = &adapter->recvpriv;
-	struct usb_device	*pusbd = pdvobj->pusbdev;
 
+	if (precvbuf == NULL)
+		return _FAIL;
 
-	if (RTW_CANNOT_RX(adapter) || (precvbuf == NULL)) {
-		goto exit;
-	}
+	if (usb_rx_urb_submit(pintfhdl->padapter, precvbuf, GFP_ATOMIC) == RTW_RX_URB_STOPPED)
+		return _FAIL;
 
-	usb_init_recvbuf(adapter, precvbuf);
-
-	if (precvbuf->pskb == NULL) {
-		SIZE_PTR tmpaddr = 0;
-		SIZE_PTR alignment = 0;
-
-		precvbuf->pskb = skb_dequeue(&precvpriv->free_recv_skb_queue);
-		if (NULL != precvbuf->pskb)
-			goto recv_buf_hook;
-
-		#ifndef CONFIG_FIX_NR_BULKIN_BUFFER
-		precvbuf->pskb = rtw_skb_alloc(MAX_RECVBUF_SZ + RECVBUFF_ALIGN_SZ);
-		#endif
-
-		if (precvbuf->pskb == NULL) {
-			if (0)
-				RTW_INFO("usb_read_port() enqueue precvbuf=%p\n", precvbuf);
-			/* enqueue precvbuf and wait for free skb */
-			rtw_enqueue_recvbuf(precvbuf, &precvpriv->recv_buf_pending_queue);
-			goto exit;
-		}
-
-		tmpaddr = (SIZE_PTR)precvbuf->pskb->data;
-		alignment = tmpaddr & (RECVBUFF_ALIGN_SZ - 1);
-		skb_reserve(precvbuf->pskb, (RECVBUFF_ALIGN_SZ - alignment));
-	}
-
-recv_buf_hook:
-	precvbuf->phead = precvbuf->pskb->head;
-	precvbuf->pdata = precvbuf->pskb->data;
-	precvbuf->ptail = skb_tail_pointer(precvbuf->pskb);
-	precvbuf->pend = skb_end_pointer(precvbuf->pskb);
-	precvbuf->pbuf = precvbuf->pskb->data;
-
-	purb = precvbuf->purb;
-
-	/* translate DMA FIFO addr to pipehandle */
-	pipe = ffaddr2pipehdl(pdvobj, addr);
-
-	usb_fill_bulk_urb(purb, pusbd, pipe,
-		precvbuf->pbuf,
-		MAX_RECVBUF_SZ,
-		usb_read_port_complete,
-		precvbuf);
-
-	err = usb_submit_urb(purb, GFP_ATOMIC);
-	if (err && err != (-EPERM)) {
-		RTW_INFO("cannot submit rx in-token(err = 0x%08x),urb_status = %d\n"
-			, err, purb->status);
-		goto exit;
-	}
-
-	ATOMIC_INC(&(precvpriv->rx_pending_cnt));
-	ret = _SUCCESS;
-
-exit:
-
-
-	return ret;
+	return _SUCCESS;
 }
 #endif /* CONFIG_USE_USB_BUFFER_ALLOC_RX */
 
