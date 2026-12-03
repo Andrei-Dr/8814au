@@ -74,7 +74,13 @@ unless marked otherwise; see Known limitations for which kernels the build is ve
 
 - An AP that falls back to 20 MHz for a legacy client does not switch back to 40/80 MHz.
 - Monitor captures carry no radiotap TSFT: the TSF the RX descriptor reports does not advance in monitor mode.
-- Builds are verified on kernel 6.1 (Raspberry Pi OS) and Ubuntu 24.04's 6.8; RHEL kernels are not verified yet.
+- The build is verified with gcc, 0 errors and 0 warnings, on mainline 5.4, 5.10, 5.15, 6.1, 6.6, 6.8 and 6.12 to
+  6.19, Ubuntu 24.04's 6.8, RHEL 8.10 (4.18) and RHEL 9.9 (5.14), and on 6.1 for the Raspberry Pi. Hardware testing
+  covers only the Raspberry Pi's 6.1. Mainline 7.2 and 7.3 fail on a single `strncpy()` call (removed in 7.1) in the
+  monitor-interface code; every other file compiles on them.
+- clang builds (6.18) carry warnings in the vendor core and HAL code and fail on kernels built with `CONFIG_WERROR`.
+  On a kCFI kernel (`CONFIG_CFI`), transmitting on the monitor interface created with `iw ... add ... type monitor`
+  traps, because its transmit callback returns `int` instead of `netdev_tx_t`.
 
 ---
 
@@ -406,7 +412,7 @@ If roaming instability appears after driver upgrades, test pinning BSSID for the
 | Ubuntu 22.04 / 22.10 | 5.15, 5.19, 6.2, 6.5 |
 | Void Linux | 5.18 |
 
-Kernels 5.4–6.18.x supported. Compilers: gcc 12, 13, 14, 15.
+Kernels 5.4–6.19.x and RHEL 8.10 / 9.x supported (see Known limitations for the verified build matrix). Compilers: gcc 12, 13, 14, 15.
 
 </details>
 
