@@ -6,7 +6,7 @@
 
 Fork of [morrownr/8814au](https://github.com/morrownr/8814au) focused on monitor mode, packet injection and the
 receive path. The changes below are tested on real hardware (kernel 6.1 on a Raspberry Pi 1 with an ALFA AWUS1900)
-unless marked otherwise; see Known limitations for kernel versions that do not build yet.
+unless marked otherwise; see Known limitations for which kernels the build is verified on.
 
 ## What this fork changes
 
@@ -25,6 +25,8 @@ unless marked otherwise; see Known limitations for kernel versions that do not b
 | Monitor frames are no longer dropped when the radiotap header did not fit (headroom reserved) | a2284f6 |
 | Injection applies backpressure (`ENOBUFS`) instead of silently dropping frames | 81cf501 |
 | Monitor RX byte and injected TX frame counters | 4ac1b41 |
+| Injected frames with a malformed radiotap header (length below 8 or past the frame) or that are too large are dropped and counted in `tx_dropped`; a radiotap length below 8 used to hang the CPU | f33a1aa |
+| Monitor frames that never reach the network stack (radiotap fill failure, full backlog) count as `rx_dropped`, not as received | 0ce4099 |
 
 </details>
 
@@ -38,6 +40,8 @@ unless marked otherwise; see Known limitations for kernel versions that do not b
 | Deleting the primary interface returns `-EOPNOTSUPP` instead of hanging; builds with `RTW_SINGLE_WIPHY` also add and delete station/AP netdevs without deadlocking (not tested on hardware) | 23e19fc |
 | RX aggregate drops are counted and parsing continues after an skb allocation failure | cada676 |
 | AP mode honors the VHT IEs from hostapd | cdb883a |
+| `iw dev <if> scan` right after association returns: a scan answered from cache now completes after the scan request returns | f32465b |
+| RX frames shorter than their FCS are dropped instead of wrapping the length (out-of-bounds read; code review only) | 1914162 |
 
 </details>
 
@@ -60,18 +64,17 @@ unless marked otherwise; see Known limitations for kernel versions that do not b
 |:---|:---|
 | `tools/injection-selftest.sh --width 20\|40\|80` asserts channel, width and center frequency readback and fails on any kernel WARNING | 6955ff7 |
 | `CONFIG_PROC_DEBUG=y` builds again (register dumps under `/proc/net/rtl8814au/`) | 683b4dd, c74c0f7 |
+| The selftest also sends malformed frames and checks exact TX counts (`--malformed no` skips that phase) | 7f82b6f, 2a2bcf0 |
+| The build reads kernel API shapes (cfg80211 ops, notify helpers, kthread, NAPI, USB driver fields) from the target kernel headers instead of version and RHEL checks, so kernels with backported changes build | 4559a40, eb280a4, 01a4179 |
+| Reproducible builds: no build-directory paths embedded in the module | 4ecd0bc |
 
 </details>
 
 ## Known limitations
 
-- `iw dev <if> scan` issued within about 3 s of association (or right after EAPOL/DHCP traffic) never returns: the driver
-  reports the scan done synchronously with cached results and `iw` misses the event. `wpa_supplicant` and
-  NetworkManager are not affected.
 - An AP that falls back to 20 MHz for a legacy client does not switch back to 40/80 MHz.
 - Monitor captures carry no radiotap TSFT: the TSF the RX descriptor reports does not advance in monitor mode.
-- The build fails on kernels whose cfg80211 prototypes differ from what the version checks expect: distro
-  kernels with backported changes (for example Ubuntu 24.04's 6.8) and mainline 6.14 to 6.16.
+- Builds are verified on kernel 6.1 (Raspberry Pi OS) and Ubuntu 24.04's 6.8; RHEL kernels are not verified yet.
 
 ---
 
