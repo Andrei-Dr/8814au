@@ -2981,9 +2981,19 @@ static int cfg80211_rtw_scan(struct wiphy *wiphy
 		padapter = wiphy_to_adapter(wiphy);
 	else
 	#endif
-	if (wdev_to_ndev(wdev))
+	if (wdev_to_ndev(wdev)) {
 		padapter = (_adapter *)rtw_netdev_priv(wdev_to_ndev(wdev));
-	else {
+		/*
+		 * A monitor vif shares the primary adapter, so its request would be
+		 * kept in the primary's scan state, and nothing on the vif's close
+		 * or delete completes it before cfg80211 frees it. It has no reason
+		 * to scan: refuse.
+		 */
+		if (wdev != padapter->rtw_wdev) {
+			ret = -EOPNOTSUPP;
+			goto exit;
+		}
+	} else {
 		ret = -EINVAL;
 		goto exit;
 	}
