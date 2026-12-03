@@ -739,6 +739,8 @@ struct	xmit_priv	{
 
 	_lock	lock;
 
+	u8	mon_txq_stopped;	/* monitor injection waits for an ext xmitbuf */
+
 	_sema	xmit_sema;
 
 	/* _queue	blk_strms[MAX_NUMBLKS]; */

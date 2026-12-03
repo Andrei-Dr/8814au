@@ -3380,6 +3380,31 @@ struct xmit_buf *rtw_alloc_xmitbuf_ext(struct xmit_priv *pxmitpriv)
 	return pxmitbuf;
 }
 
+/*
+ * Monitor injection stops the queue when the ext xmitbuf or ext xmitframe
+ * pool runs dry (rtw_monitor_xmit_entry); wake it once both have room again.
+ * Outside monitor mode the data path owns the queue state
+ * (rtw_check_xmit_resource), so only drop the flag there.
+ */
+static void rtw_mon_txq_wake(struct xmit_priv *pxmitpriv)
+{
+#ifdef PLATFORM_LINUX
+	_adapter *adapter = pxmitpriv->adapter;
+
+	smp_mb();
+	if (!pxmitpriv->mon_txq_stopped || !adapter || !adapter->pnetdev)
+		return;
+	if (!MLME_IS_MONITOR(adapter)) {
+		pxmitpriv->mon_txq_stopped = 0;
+		return;
+	}
+	if (pxmitpriv->free_xmit_extbuf_cnt && pxmitpriv->free_xframe_ext_cnt) {
+		pxmitpriv->mon_txq_stopped = 0;
+		rtw_netif_wake_queue(adapter->pnetdev);
+	}
+#endif
+}
+
 s32 rtw_free_xmitbuf_ext(struct xmit_priv *pxmitpriv, struct xmit_buf *pxmitbuf)
 {
 	_irqL irqL;
@@ -3400,6 +3425,8 @@ s32 rtw_free_xmitbuf_ext(struct xmit_priv *pxmitpriv, struct xmit_buf *pxmitbuf)
 #endif
 
 	_exit_critical(&pfree_queue->lock, &irqL);
+
+	rtw_mon_txq_wake(pxmitpriv);
 
 
 	return _SUCCESS;
@@ -3693,6 +3720,9 @@ s32 rtw_free_xmitframe(struct xmit_priv *pxmitpriv, struct xmit_frame *pxmitfram
 	}
 
 	_exit_critical_bh(&queue->lock, &irqL);
+
+	if (pxmitframe->ext_tag == 1)
+		rtw_mon_txq_wake(pxmitpriv);
 
 check_pkt_complete:
 
@@ -4509,8 +4539,34 @@ s32 rtw_monitor_xmit_entry(struct sk_buff *skb, struct net_device *ndev)
 #endif /* CONFIG_CUSTOMER_ALIBABA_GENERAL */
 	pmgntframe = alloc_mgtxmitframe(pxmitpriv);
 	if (pmgntframe == NULL) {
-		rtw_udelay_os(500);
-		goto fail;
+		/*
+		 * Out of management xmit buffers: stop the queue and have the
+		 * stack requeue this frame; rtw_free_xmitbuf_ext() wakes the
+		 * queue. Busy-waiting here and dropping the frame burned the CPU
+		 * while reporting success to the sender.
+		 */
+		pxmitpriv->mon_txq_stopped = 1;
+		rtw_netif_stop_queue(ndev);
+		smp_mb();
+		if (pxmitpriv->free_xmit_extbuf_cnt && pxmitpriv->free_xframe_ext_cnt) {
+			/* both pools refilled before the queue stopped */
+			pxmitpriv->mon_txq_stopped = 0;
+			rtw_netif_wake_queue(ndev);
+		}
+		/* the stack keeps the skb and calls us again: undo the count */
+		rtw_mstat_update(MSTAT_TYPE_SKB, MSTAT_FREE, skb->truesize);
+		return NETDEV_TX_BUSY;
+	}
+
+	/* stop before the next frame finds a pool empty */
+	if (pxmitpriv->free_xmit_extbuf_cnt == 0 || pxmitpriv->free_xframe_ext_cnt == 0) {
+		pxmitpriv->mon_txq_stopped = 1;
+		rtw_netif_stop_queue(ndev);
+		smp_mb();
+		if (pxmitpriv->free_xmit_extbuf_cnt && pxmitpriv->free_xframe_ext_cnt) {
+			pxmitpriv->mon_txq_stopped = 0;
+			rtw_netif_wake_queue(ndev);
+		}
 	}
 
 	_rtw_memset(pmgntframe->buf_addr, 0, WLANHDR_OFFSET + TXDESC_OFFSET);
