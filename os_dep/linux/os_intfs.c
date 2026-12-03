@@ -4215,11 +4215,11 @@ void rtw_ndev_destructor(struct net_device *ndev)
 {
 	RTW_INFO(FUNC_NDEV_FMT"\n", FUNC_NDEV_ARG(ndev));
 
-	/*
-	 * The cfg80211 wdev is released through cfg80211 resource unregister/free
-	 * paths. Avoid direct struct-member access here for vendor kernels that
-	 * remove or hide ieee80211_ptr in net_device layout.
-	 */
+#ifdef CONFIG_IOCTL_CFG80211
+	/* the monitor wdev is driver-allocated; cfg80211 never frees it */
+	if (ndev->ieee80211_ptr)
+		rtw_mfree((u8 *)ndev->ieee80211_ptr, sizeof(struct wireless_dev));
+#endif
 	free_netdev(ndev);
 }
 

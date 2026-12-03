@@ -4732,11 +4732,6 @@ static int rtw_cfg80211_add_monitor_if(_adapter *padapter, char *name, struct ne
 	mon_ndev->type = ARPHRD_IEEE80211_RADIOTAP;
 	strncpy(mon_ndev->name, name, IFNAMSIZ);
 	mon_ndev->name[IFNAMSIZ - 1] = 0;
-#if (LINUX_VERSION_CODE > KERNEL_VERSION(4, 11, 8))
-	mon_ndev->priv_destructor = rtw_ndev_destructor;
-#else
-	mon_ndev->destructor = rtw_ndev_destructor;
-#endif
 
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 29))
 	mon_ndev->netdev_ops = &rtw_cfg80211_monitor_if_ops;
@@ -4776,6 +4771,17 @@ static int rtw_cfg80211_add_monitor_if(_adapter *padapter, char *name, struct ne
 #endif
 	if (ret)
 		goto out;
+
+	/*
+	 * Install the destructor only once registered: register_netdevice()
+	 * runs it on its own error paths, and the out: path below frees the
+	 * ndev and wdev itself.
+	 */
+#if (LINUX_VERSION_CODE > KERNEL_VERSION(4, 11, 8))
+	mon_ndev->priv_destructor = rtw_ndev_destructor;
+#else
+	mon_ndev->destructor = rtw_ndev_destructor;
+#endif
 
 	*ndev = pwdev_priv->pmon_ndev = mon_ndev;
 	_rtw_memcpy(pwdev_priv->ifname_mon, name, IFNAMSIZ + 1);
@@ -10351,6 +10357,9 @@ void rtw_wdev_unregister(struct wireless_dev *wdev)
 	if (pwdev_priv->pmon_ndev) {
 		RTW_INFO("%s, unregister monitor interface\n", __func__);
 		unregister_netdev(pwdev_priv->pmon_ndev);
+		/* its destructor freed the ndev and wdev */
+		pwdev_priv->pmon_ndev = NULL;
+		pwdev_priv->ifname_mon[0] = '\0';
 	}
 }
 
