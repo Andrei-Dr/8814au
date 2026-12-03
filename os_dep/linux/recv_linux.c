@@ -151,6 +151,7 @@ int rtw_os_recv_resource_init(struct recv_priv *precvpriv, _adapter *padapter)
 	precvpriv->rx_poll_task = NULL;
 	__skb_queue_head_init(&precvpriv->rx_poll_skbs);
 	precvpriv->rx_poll_frame = NULL;
+	precvpriv->rx_poll_sta = NULL;
 #endif /* CONFIG_RTW_NAPI */
 
 	return res;

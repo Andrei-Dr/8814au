@@ -1417,6 +1417,65 @@ exit:
 
 }
 
+#if defined(CONFIG_RTW_NAPI) && defined(CONFIG_PROC_DEBUG)
+/*
+ * Debug builds test the rule of sta_hash_gen on every remembered lookup that
+ * is used: under the hash lock, a station trusted under the generation that
+ * still stands must be in the hash.
+ */
+static void recv_sta_cache_check(struct sta_priv *pstapriv, struct sta_info *psta, u32 gen)
+{
+	static bool warned;
+	bool stale;
+	_irqL irqL;
+
+	_enter_critical_bh(&pstapriv->sta_hash_lock, &irqL);
+	stale = gen == pstapriv->sta_hash_gen && rtw_is_list_empty(&psta->hash_list);
+	_exit_critical_bh(&pstapriv->sta_hash_lock, &irqL);
+	if (stale && !warned) {
+		warned = true;
+		RTW_ERR("RX walk trusts an unhashed station "MAC_FMT" under generation %u\n",
+			MAC_ARG(psta->cmn.mac_addr), gen);
+		rtw_warn_on(1);
+	}
+}
+#else
+#define recv_sta_cache_check(pstapriv, psta, gen) do {} while (0)
+#endif
+
+/*
+ * The station a data frame came from. Nearly every frame of a NAPI poll's
+ * walk has the same transmitter, so inside the walk the last lookup is
+ * reused while it names that address and no station has left the hash since
+ * (sta_hash_gen); the hash and its lock are left alone. Anywhere else this
+ * is rtw_get_stainfo().
+ */
+static struct sta_info *recv_get_stainfo(_adapter *adapter, const u8 *ta)
+{
+	struct sta_priv *pstapriv = &adapter->stapriv;
+#ifdef CONFIG_RTW_NAPI
+	struct recv_priv *precvpriv = &adapter->recvpriv;
+
+	if (rtw_recv_in_napi_poll(precvpriv)) {
+		struct sta_info *psta = precvpriv->rx_poll_sta;
+		/* before the lookup: the order sta_hash_gen's comment relies on */
+		u32 gen = READ_ONCE(pstapriv->sta_hash_gen);
+
+		if (psta != NULL && precvpriv->rx_poll_sta_gen == gen
+		    && _rtw_memcmp(psta->cmn.mac_addr, ta, ETH_ALEN)) {
+			recv_sta_cache_check(pstapriv, psta, gen);
+			return psta;
+		}
+
+		psta = rtw_get_stainfo(pstapriv, ta);
+		precvpriv->rx_poll_sta = psta;
+		precvpriv->rx_poll_sta_gen = gen;
+		return psta;
+	}
+#endif
+	return rtw_get_stainfo(pstapriv, ta);
+}
+
 sint ap2sta_data_frame(
 	_adapter *adapter,
 	union recv_frame *precv_frame,
@@ -1478,7 +1537,7 @@ sint ap2sta_data_frame(
 			goto exit;
 		}
 
-		*psta = rtw_get_stainfo(pstapriv, pattrib->ta);
+		*psta = recv_get_stainfo(adapter, pattrib->ta);
 		if (*psta == NULL) {
 			#ifdef DBG_RX_DROP_FRAME
 			RTW_INFO("DBG_RX_DROP_FRAME "FUNC_ADPT_FMT" can't get psta under STATION_MODE ; drop pkt\n"

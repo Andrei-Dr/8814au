@@ -650,6 +650,20 @@ struct	sta_priv {
 
 	_lock sta_hash_lock;
 	_list   sta_hash[NUM_STA];
+	/*
+	 * Moves, under sta_hash_lock, in every critical section that takes a
+	 * station out of sta_hash. Whoever keeps the result of a lookup (the RX
+	 * walk) reads it BEFORE the lookup and trusts the result only while it
+	 * still reads the same. A lookup that finds a station ran before the
+	 * section that unhashes it, so its result carries the generation that
+	 * section ends; a lookup stamped with the current generation ran after
+	 * every such section and cannot have found a station they removed. So
+	 * a station that is free, or on its way there, is never trusted under
+	 * the current generation. A pre-link station stays hashed across
+	 * rtw_free_stainfo() and is not freed there: no move. A station
+	 * handed out again was unhashed before, so its reuse needs none either.
+	 */
+	u32 sta_hash_gen;
 	int asoc_sta_count;
 	_queue sleep_q;
 	_queue wakeup_q;

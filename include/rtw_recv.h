@@ -527,6 +527,9 @@ struct recv_priv {
 		struct sk_buff_head rx_poll_skbs;
 		/* a free recv_frame the walk keeps between two frames, so it stays off the free queue */
 		union recv_frame *rx_poll_frame;
+		/* the walk's last station lookup, good while sta_hash_gen stands */
+		struct sta_info *rx_poll_sta;
+		u32 rx_poll_sta_gen;
 #endif 
 #ifdef CONFIG_RX_INDICATE_QUEUE
 	_tasklet rx_indicate_tasklet;

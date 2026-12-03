@@ -654,6 +654,8 @@ u32	rtw_free_stainfo(_adapter *padapter , struct sta_info *psta)
 
 	if (is_pre_link_sta == _FALSE) {
 		_enter_critical_bh(&(pstapriv->sta_hash_lock), &irqL0);
+		/* in the section that unhashes: see sta_hash_gen in struct sta_priv */
+		pstapriv->sta_hash_gen++;
 		rtw_list_delete(&psta->hash_list);
 		pstapriv->asoc_sta_count--;
 		_exit_critical_bh(&(pstapriv->sta_hash_lock), &irqL0);
@@ -889,6 +891,8 @@ void rtw_free_all_stainfo(_adapter *padapter)
 		goto exit;
 
 	_enter_critical_bh(&pstapriv->sta_hash_lock, &irqL);
+	/* in the section that unhashes: see sta_hash_gen in struct sta_priv */
+	pstapriv->sta_hash_gen++;
 
 	for (index = 0; index < NUM_STA; index++) {
 		phead = &(pstapriv->sta_hash[index]);
