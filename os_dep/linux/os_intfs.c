@@ -1943,6 +1943,11 @@ int rtw_os_ndev_register(_adapter *adapter, const char *name)
 
 	if (rtnl_lock_needed)
 		ret = (register_netdev(ndev) == 0) ? _SUCCESS : _FAIL;
+#if defined(CONFIG_IOCTL_CFG80211) && (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 12, 0))
+	else if (dvobj->rtnl_holder_has_wiphy)
+		/* the cfg80211 netdev notifier would take the held wiphy mutex */
+		ret = (cfg80211_register_netdevice(ndev) == 0) ? _SUCCESS : _FAIL;
+#endif
 	else
 		ret = (register_netdevice(ndev) == 0) ? _SUCCESS : _FAIL;
 
@@ -1986,6 +1991,10 @@ void rtw_os_ndev_unregister(_adapter *adapter)
 
 		if (rtnl_lock_needed)
 			unregister_netdev(netdev);
+#if defined(CONFIG_IOCTL_CFG80211) && (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 12, 0))
+		else if (dvobj->rtnl_holder_has_wiphy)
+			cfg80211_unregister_netdevice(netdev);
+#endif
 		else
 			unregister_netdevice(netdev);
 	}

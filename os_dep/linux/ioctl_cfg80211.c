@@ -4830,6 +4830,10 @@ static int
 	struct dvobj_priv *dvobj = wiphy_to_dvobj(wiphy);
 
 	rtw_set_rtnl_lock_holder(dvobj, current);
+#if defined(RTW_SINGLE_WIPHY) && (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 12, 0))
+	/* nl80211 holds this wiphy's mutex; every netdev here belongs to it */
+	dvobj->rtnl_holder_has_wiphy = 1;
+#endif
 
 	RTW_INFO(FUNC_WIPHY_FMT" name:%s, type:%d\n", FUNC_WIPHY_ARG(wiphy), name, type);
 
@@ -4889,6 +4893,7 @@ static int
 	else
 		RTW_INFO(FUNC_WIPHY_FMT" wdev:%p, ret:%d\n", FUNC_WIPHY_ARG(wiphy), wdev, ret);
 
+	dvobj->rtnl_holder_has_wiphy = 0;
 	rtw_set_rtnl_lock_holder(dvobj, NULL);
 
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 6, 0))
@@ -4917,6 +4922,10 @@ static int cfg80211_rtw_del_virtual_intf(struct wiphy *wiphy,
 	struct rtw_wdev_priv *pwdev_priv;
 
 	rtw_set_rtnl_lock_holder(dvobj, current);
+#if defined(RTW_SINGLE_WIPHY) && (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 12, 0))
+	/* nl80211 holds this wiphy's mutex; every netdev here belongs to it */
+	dvobj->rtnl_holder_has_wiphy = 1;
+#endif
 
 	if (ndev) {
 		adapter = (_adapter *)rtw_netdev_priv(ndev);
@@ -4933,8 +4942,22 @@ static int cfg80211_rtw_del_virtual_intf(struct wiphy *wiphy,
 			pwdev_priv->ifname_mon[0] = '\0';
 			RTW_INFO(FUNC_NDEV_FMT" remove monitor ndev\n", FUNC_NDEV_ARG(ndev));
 		} else {
+#if !defined(RTW_SINGLE_WIPHY)
+			/*
+			 * Each adapter owns its wiphy here, and unregistering the
+			 * netdev also unregisters that wiphy: from inside an nl80211
+			 * op on it (RTNL and wiphy mutex held) that deadlocks and
+			 * frees the rdev under nl80211. Only the monitor vif can go.
+			 * nl80211 has already closed the netdev at this point, so it
+			 * stays down after the refusal.
+			 */
+			RTW_INFO(FUNC_NDEV_FMT" refuse to delete a wiphy's own netdev\n", FUNC_NDEV_ARG(ndev));
+			ret = -EOPNOTSUPP;
+			goto exit;
+#else
 			RTW_INFO(FUNC_NDEV_FMT" unregister ndev\n", FUNC_NDEV_ARG(ndev));
 			rtw_os_ndev_unregister(adapter);
+#endif
 		}
 	} else
 #if defined(CONFIG_P2P) && defined(RTW_DEDICATED_P2P_DEVICE)
@@ -4953,6 +4976,7 @@ static int cfg80211_rtw_del_virtual_intf(struct wiphy *wiphy,
 	}
 
 exit:
+	dvobj->rtnl_holder_has_wiphy = 0;
 	rtw_set_rtnl_lock_holder(dvobj, NULL);
 	return ret;
 }
@@ -10355,8 +10379,18 @@ void rtw_wdev_unregister(struct wireless_dev *wdev)
 	#endif
 
 	if (pwdev_priv->pmon_ndev) {
+		struct dvobj_priv *dvobj = adapter_to_dvobj(adapter);
+
 		RTW_INFO("%s, unregister monitor interface\n", __func__);
-		unregister_netdev(pwdev_priv->pmon_ndev);
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 12, 0))
+		if (dvobj->rtnl_holder_has_wiphy)
+			cfg80211_unregister_netdevice(pwdev_priv->pmon_ndev);
+		else
+#endif
+		if (!rtw_rtnl_lock_needed(dvobj))
+			unregister_netdevice(pwdev_priv->pmon_ndev);
+		else
+			unregister_netdev(pwdev_priv->pmon_ndev);
 		/* its destructor freed the ndev and wdev */
 		pwdev_priv->pmon_ndev = NULL;
 		pwdev_priv->ifname_mon[0] = '\0';

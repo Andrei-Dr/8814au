@@ -1173,6 +1173,8 @@ struct dvobj_priv {
 
 #ifdef PLATFORM_LINUX
 	_thread_hdl_ rtnl_lock_holder;
+	/* rtnl_lock_holder is inside a cfg80211 op that also holds the wiphy mutex */
+	u8 rtnl_holder_has_wiphy;
 
 	#if defined(CONFIG_IOCTL_CFG80211) && defined(RTW_SINGLE_WIPHY)
 	struct wiphy *wiphy;
