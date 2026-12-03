@@ -3242,7 +3242,7 @@ static void hw_var_set_opmode(PADAPTER Adapter, u8 variable, u8 *val)
 		 * that races a switch to monitor leaves 0xFFFF in the backup.
 		 */
 		rtw_write16(Adapter, REG_RXFLTMAP2, rtw_mi_check_status(Adapter, MI_LINKED) ?
-			    0xFFFF : rtw_hal_rxfltmap2_reject_data(Adapter));
+			    0xFFFF : rtw_hal_rxfltmap2_unlinked(Adapter));
 		pHalData->monitor_iface = NULL;
 		rtw_hal_rcr_set_chk_bssid(Adapter, MLME_ACTION_NONE);
 	}

@@ -3765,8 +3765,11 @@ u8 rtw_hal_monitor_rx_open(_adapter *adapter)
 	return _FALSE;
 }
 
-/* REG_RXFLTMAP2 value for a transition that wants to stop receiving data frames */
-u16 rtw_hal_rxfltmap2_reject_data(_adapter *adapter)
+/*
+ * REG_RXFLTMAP2 value for a transition that leaves no data link: reject data
+ * frames, unless an interface is in monitor mode and must keep capturing them
+ */
+u16 rtw_hal_rxfltmap2_unlinked(_adapter *adapter)
 {
 	return rtw_hal_monitor_rx_open(adapter) ? 0xFFFF : 0x0000;
 }
@@ -11344,7 +11347,7 @@ static void hw_var_set_mlme_disconnect(_adapter *adapter)
 #ifdef CONFIG_CONCURRENT_MODE
 	if (rtw_mi_check_status(adapter, MI_LINKED) == _FALSE)
 #endif
-		rtw_write16(adapter, REG_RXFLTMAP2, rtw_hal_rxfltmap2_reject_data(adapter));
+		rtw_write16(adapter, REG_RXFLTMAP2, rtw_hal_rxfltmap2_unlinked(adapter));
 
 #ifdef CONFIG_CONCURRENT_MODE
 	if (adapter->hw_port == HW_PORT1) {
@@ -11389,7 +11392,7 @@ static void hw_var_set_mlme_sitesurvey(_adapter *adapter, u8 enable)
 	value_rxfltmap2 = 0xFFFF;
 #else
 	/* not to receive data frame (monitor mode keeps receiving them) */
-	value_rxfltmap2 = rtw_hal_rxfltmap2_reject_data(adapter);
+	value_rxfltmap2 = rtw_hal_rxfltmap2_unlinked(adapter);
 #endif
 
 	if (enable) { /* under sitesurvey */
@@ -11480,7 +11483,7 @@ static void hw_var_set_mlme_join(_adapter *adapter, u8 type)
 	} else if (type == 1) {
 		/* joinbss_event call back when join res < 0 */
 		if (rtw_mi_check_status(adapter, MI_LINKED) == _FALSE)
-			rtw_write16(adapter, REG_RXFLTMAP2, rtw_hal_rxfltmap2_reject_data(adapter));
+			rtw_write16(adapter, REG_RXFLTMAP2, rtw_hal_rxfltmap2_unlinked(adapter));
 
 		rtw_iface_disable_tsf_update(adapter);
 
@@ -11522,7 +11525,7 @@ static void hw_var_set_mlme_join(_adapter *adapter, u8 type)
 		rtw_iface_enable_tsf_update(adapter);
 
 	} else if (type == 1) { /* joinbss_event call back when join res < 0 */
-		rtw_write16(adapter, REG_RXFLTMAP2, rtw_hal_rxfltmap2_reject_data(adapter));
+		rtw_write16(adapter, REG_RXFLTMAP2, rtw_hal_rxfltmap2_unlinked(adapter));
 
 		rtw_iface_disable_tsf_update(adapter);
 
