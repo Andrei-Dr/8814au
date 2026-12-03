@@ -687,8 +687,9 @@ void rtw_hostapd_mlme_rx(_adapter *padapter, union recv_frame *precv_frame)
 #endif /* CONFIG_HOSTAPD_MLME */
 
 /*
- * Delivers a monitor frame to the stack. Always consumes precv_frame, and
- * counts a frame it could not deliver in rx_drop.
+ * Delivers a monitor frame to the stack. Always consumes precv_frame. A frame
+ * it cannot hand to the stack counts in rx_drop; one the stack refuses is
+ * counted by the core.
  */
 int rtw_recv_monitor(_adapter *padapter, union recv_frame *precv_frame)
 {
@@ -726,14 +727,14 @@ int rtw_recv_monitor(_adapter *padapter, union recv_frame *precv_frame)
 
 	/*
 	 * Monitor frames bypass count_rx_stats(): rx_pkts is counted by the
-	 * caller on _SUCCESS. A full backlog drops (and frees) the skb, which
-	 * must show up as dropped, not received.
+	 * caller on _SUCCESS. A full backlog drops (and frees) the skb and the
+	 * core already counts it in the netdev rx_dropped, so it is neither
+	 * received nor counted again here.
 	 */
 	if (rtw_netif_rx(padapter->pnetdev, skb) == NET_RX_SUCCESS) {
 		precvpriv->rx_bytes += len;
 		ret = _SUCCESS;
-	} else
-		precvpriv->rx_drop++;
+	}
 
 _recv_drop:
 
