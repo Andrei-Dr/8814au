@@ -2331,12 +2331,21 @@ ccflags-y += -DRTW_GET_TX_POWER_HAS_LINK_ID=$(shell $(RTW_KAPI) op-has $(RTW_CFG
 ccflags-y += -DRTW_HAS_UPDATE_MGMT_FRAME_REGISTRATIONS=$(shell $(RTW_KAPI) has $(RTW_CFG80211_H) '[*]update_mgmt_frame_registrations')
 ccflags-y += -DRTW_CH_SWITCH_STARTED_NOTIFY_ARGS=$(shell $(RTW_KAPI) fn-args $(RTW_CFG80211_H) cfg80211_ch_switch_started_notify)
 ccflags-y += -DRTW_CH_SWITCH_NOTIFY_ARGS=$(shell $(RTW_KAPI) fn-args $(RTW_CFG80211_H) cfg80211_ch_switch_notify)
+ccflags-y += -DRTW_KEY_OPS_HAVE_LINK_ID=$(shell $(RTW_KAPI) op-has $(RTW_CFG80211_H) add_key link_id)
+ccflags-y += -DRTW_ROAM_INFO_HAS_LINKS=$(shell $(RTW_KAPI) struct-has $(RTW_CFG80211_H) cfg80211_roam_info 'links\[')
+ccflags-y += -DRTW_NEW_STA_TAKES_WDEV=$(shell $(RTW_KAPI) fn-has $(RTW_CFG80211_H) cfg80211_new_sta 'struct wireless_dev')
+ccflags-y += -DRTW_DEL_STA_TAKES_WDEV=$(shell $(RTW_KAPI) fn-has $(RTW_CFG80211_H) cfg80211_del_sta 'struct wireless_dev')
 endif
 ifneq ($(wildcard $(srctree)/include/linux/kthread.h),)
 ccflags-y += -DRTW_HAS_KTHREAD_COMPLETE_AND_EXIT=$(shell $(RTW_KAPI) has $(srctree)/include/linux/kthread.h kthread_complete_and_exit)
 endif
 ifneq ($(wildcard $(srctree)/include/linux/netdevice.h),)
 ccflags-y += -DRTW_HAS_NETIF_NAPI_ADD_WEIGHT=$(shell $(RTW_KAPI) has $(srctree)/include/linux/netdevice.h netif_napi_add_weight)
+ccflags-y += -DRTW_SELECT_QUEUE_HAS_SB_DEV=$(shell $(RTW_KAPI) op-has $(srctree)/include/linux/netdevice.h ndo_select_queue sb_dev)
+ccflags-y += -DRTW_SELECT_QUEUE_HAS_FALLBACK=$(shell $(RTW_KAPI) op-has $(srctree)/include/linux/netdevice.h ndo_select_queue fallback)
+endif
+ifneq ($(wildcard $(srctree)/include/linux/usb.h),)
+ccflags-y += -DRTW_USB_DRIVER_HAS_DRVWRAP=$(shell $(RTW_KAPI) struct-has $(srctree)/include/linux/usb.h usb_driver drvwrap)
 endif
 
 ########### this part for *.mk ############################

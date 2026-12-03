@@ -6,6 +6,8 @@
 #   kernel-api-probe.sh op-has <header> <ops member> <pattern>  1 if the member's prototype matches, else 0
 #   kernel-api-probe.sh fn-args <header> <function>             parameter count of the declaration, 0 if absent
 #   kernel-api-probe.sh has <header> <pattern>                  1 if the header matches, else 0
+#   kernel-api-probe.sh struct-has <header> <struct> <pattern>  1 if the struct definition matches, else 0
+#   kernel-api-probe.sh fn-has <header> <function> <pattern>    1 if the function declaration matches, else 0
 #
 # Prints 0 for a header that does not exist, so callers keep their version-based fallback by not probing.
 mode=$1 hdr=$2
@@ -27,6 +29,12 @@ fn-args)
 		}' "$hdr" ;;
 has)
 	grep -q -- "$3" "$hdr" && echo 1 || echo 0 ;;
+struct-has)
+	awk -v st="$3" '!f && $0 ~ "^struct " st " \\{" { f = 1 } f { print; if ($0 ~ /^\};/) exit }' "$hdr" |
+		grep -q -- "$4" && echo 1 || echo 0 ;;
+fn-has)
+	awk -v fn="$3" '!f && match($0, "[ *]" fn "\\(") { f = 1 } f { print; if ($0 ~ /[;{]/) exit }' "$hdr" |
+		grep -q -- "$4" && echo 1 || echo 0 ;;
 *)
 	echo "usage: $0 op-has|fn-args|has <header> ..." >&2; exit 2 ;;
 esac

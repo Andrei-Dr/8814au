@@ -70,6 +70,34 @@
 #ifndef RTW_HAS_NETIF_NAPI_ADD_WEIGHT
 #define RTW_HAS_NETIF_NAPI_ADD_WEIGHT (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 1, 0))
 #endif
+#ifndef RTW_KEY_OPS_HAVE_LINK_ID
+#define RTW_KEY_OPS_HAVE_LINK_ID (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 1, 0))
+#endif
+#ifndef RTW_ROAM_INFO_HAS_LINKS
+#define RTW_ROAM_INFO_HAS_LINKS (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 0, 0))
+#endif
+#ifndef RTW_NEW_STA_TAKES_WDEV
+#define RTW_NEW_STA_TAKES_WDEV 0
+#endif
+#ifndef RTW_DEL_STA_TAKES_WDEV
+#define RTW_DEL_STA_TAKES_WDEV 0
+#endif
+#ifndef RTW_SELECT_QUEUE_HAS_SB_DEV
+#define RTW_SELECT_QUEUE_HAS_SB_DEV (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 19, 0))
+#endif
+#ifndef RTW_SELECT_QUEUE_HAS_FALLBACK
+#define RTW_SELECT_QUEUE_HAS_FALLBACK (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 14, 0) && LINUX_VERSION_CODE < KERNEL_VERSION(5, 2, 0))
+#endif
+/* cfg80211_new_sta() / cfg80211_del_sta() take the wireless_dev on some kernels */
+#define RTW_STA_EVENT_DEV(ndev) RTW_STA_EVENT_DEV_(ndev, RTW_NEW_STA_TAKES_WDEV)
+#define RTW_DEL_STA_EVENT_DEV(ndev) RTW_STA_EVENT_DEV_(ndev, RTW_DEL_STA_TAKES_WDEV)
+#define RTW_STA_EVENT_DEV_(ndev, wdev) RTW_STA_EVENT_DEV__(ndev, wdev)
+#define RTW_STA_EVENT_DEV__(ndev, wdev) RTW_STA_EVENT_DEV_##wdev(ndev)
+#define RTW_STA_EVENT_DEV_0(ndev) (ndev)
+#define RTW_STA_EVENT_DEV_1(ndev) ((ndev)->ieee80211_ptr)
+#ifndef RTW_USB_DRIVER_HAS_DRVWRAP
+#define RTW_USB_DRIVER_HAS_DRVWRAP (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 19) && LINUX_VERSION_CODE < KERNEL_VERSION(6, 8, 0))
+#endif
 #include <linux/spinlock.h>
 #include <linux/compiler.h>
 #include <linux/kernel.h>
