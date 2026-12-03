@@ -8,9 +8,11 @@
 # logged during the run fails the test.
 #
 # Usage:
-#   sudo ./tools/injection-selftest.sh --iface wlanX [--channel N] [--width 20|40|80] [--malformed yes|no]
+#   sudo ./tools/injection-selftest.sh --iface wlanX [--channel N] [--width 20|40|80] [--malformed yes|no] [--vif yes|no]
 #   --malformed no skips the malformed-frame phase: drivers without the radiotap length checks spin in the
 #   transmit path on it (long enough to trip a hardware watchdog).
+#   --vif yes repeats both phases through a monitor vif (iw ... interface add ... type monitor) and checks
+#   that interface's own counters.
 #   (40 sets HT40+; 80 needs a 5 GHz channel inside a standard 80 MHz block)
 #
 
@@ -20,6 +22,7 @@ IFACE=""
 CHANNEL="6"
 WIDTH="20"
 MALFORMED="yes"
+VIF="no"
 OUTDIR="$(mktemp -d /tmp/rtl8814au-inject-XXXXXXXX)"
 
 while [ $# -gt 0 ]; do
@@ -40,8 +43,12 @@ while [ $# -gt 0 ]; do
 			MALFORMED="${2:-}"
 			shift 2
 			;;
+		--vif)
+			VIF="${2:-}"
+			shift 2
+			;;
 		-h|--help)
-			echo "Usage: $0 --iface IFACE [--channel N] [--width 20|40|80] [--malformed yes|no]"
+			echo "Usage: $0 --iface IFACE [--channel N] [--width 20|40|80] [--malformed yes|no] [--vif yes|no]"
 			exit 0
 			;;
 		*)
@@ -79,6 +86,11 @@ case "$MALFORMED" in
 	yes|no) ;;
 	*) echo "Invalid --malformed: $MALFORMED (yes or no)" >&2; exit 1 ;;
 esac
+case "$VIF" in
+	yes|no) ;;
+	*) echo "Invalid --vif: $VIF (yes or no)" >&2; exit 1 ;;
+esac
+VIF_IFACE="rtwmon$$"
 
 # iw argument and the center frequency the readback must show
 case "$WIDTH" in
@@ -118,6 +130,7 @@ orig_type="$(iw dev "$IFACE" info | awk '$1=="type"{print $2; exit}')"
 [ -n "$orig_type" ] || orig_type="managed"
 
 cleanup() {
+	[ "$VIF" = yes ] && [ -d "/sys/class/net/$VIF_IFACE" ] && iw dev "$VIF_IFACE" del || true
 	ip link set "$IFACE" down || true
 	iw dev "$IFACE" set type "$orig_type" || true
 	ip link set "$IFACE" up || true
@@ -144,17 +157,19 @@ readback_channel="$(awk '$1=="channel"{print $2; exit}' "$OUTDIR/iw-info.txt")"
 readback_width="$(sed -n 's/.*width: \([0-9]*\) MHz.*/\1/p' "$OUTDIR/iw-info.txt" | head -n 1)"
 readback_center="$(sed -n 's/.*center1: \([0-9]*\) MHz.*/\1/p' "$OUTDIR/iw-info.txt" | head -n 1)"
 
-ifstat() { cat "/sys/class/net/$IFACE/statistics/$1" 2>/dev/null || echo 0; }
+ifstat() { cat "/sys/class/net/${2:-$IFACE}/statistics/$1" 2>/dev/null || echo 0; }
 
-# One phase per call: "valid" sends three well-formed frames, "malformed" sends
-# frames the driver must drop without stalling the transmit path.
+# One phase per call: "valid" sends well-formed frames the driver must accept,
+# "malformed" sends frames it must drop without stalling the transmit path.
+# Each frame logs one line; the counts below are taken from those lines.
 inject() {
-	python3 - "$IFACE" "$1" "$CHANNEL" <<'PY'
+	python3 - "${2:-$IFACE}" "$1" "$CHANNEL" "$WIDTH" <<'PY'
 import socket
+import struct
 import sys
 import time
 
-iface, phase, channel = sys.argv[1], sys.argv[2], int(sys.argv[3])
+iface, phase, channel, width = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
 # radiotap RATE in 500 kb/s units: 1 Mb/s (CCK) on 2.4 GHz, 6 Mb/s on 5 GHz where CCK is refused
 rate = 0x02 if channel <= 14 else 0x0c
 
@@ -187,11 +202,50 @@ bssid = b"\x12\x34\x56\x78\x9a\xbc"
 seq = b"\x10\x00"
 reason = b"\x07\x00"
 mgmt = fc + dur + da + sa + bssid + seq + reason
+# ACK: frame control, duration, receiver address; the shortest frame sent
+ack = b"\xd4\x00" + dur + sa
+
+def rtap(present: int, fields: bytes) -> bytes:
+    return struct.pack("<BBHI", 0, 0, 8 + len(fields), present) + fields
+
+RATE, MCS, VHT = 1 << 2, 1 << 19, 1 << 21
+MCS_HAVE_BW, MCS_HAVE_MCS = 0x01, 0x02
+VHT_KNOWN_BW = 0x0040
+
+def mcs(index: int, bw40: bool = False) -> bytes:
+    return rtap(MCS, bytes([MCS_HAVE_MCS | MCS_HAVE_BW, 0x01 if bw40 else 0x00, index]))
+
+def vht(mcs_idx: int, nss: int, bw: int = 0) -> bytes:
+    # bandwidth code: 0 = 20, 1 = 40, 4 = 80 MHz; user 0 only
+    return rtap(VHT, struct.pack("<HBB4BBBH", VHT_KNOWN_BW, 0, bw, (mcs_idx << 4) | nss, 0, 0, 0, 0, 0, 0))
 
 if phase == "valid":
-    for name, rt in (("rt12", rt12), ("rt14", rt14), ("rt18", rt18)):
+    for name, rt in (("rt12", rt12), ("rt14", rt14), ("rt18", rt18), ("mcs0", mcs(0))):
         send(name, rt + mgmt)
+    send("ack10", rt12 + ack)
+    if channel > 14:
+        send("vht1ss_mcs0", vht(0, 1) + mgmt)
 else:
+    # 802.11 frames shorter than an ACK, behind the 18-byte header: the stack
+    # refuses raw sends shorter than the netdev's 14-byte link header
+    for n in (1, 9):
+        send("short_%d" % n, rt18 + ack[:n])
+    # rates the driver must refuse rather than send at another rate
+    send("rate_not_legacy", rtap(RATE, bytes([0x0d])) + mgmt)
+    send("rate_mcs32", mcs(32) + mgmt)
+    send("rate_ht_4ss", mcs(24) + mgmt)
+    if channel > 14:
+        # on 2.4 GHz each of these would be refused as VHT on 2.4 GHz instead
+        send("rate_vht_nss0", vht(0, 0) + mgmt)
+        send("rate_vht_mcs10", vht(10, 1) + mgmt)
+        send("rate_vht_mcs9_20mhz", vht(9, 1) + mgmt)
+        send("rate_cck_5ghz", rtap(RATE, bytes([0x02])) + mgmt)
+    else:
+        send("rate_vht_2ghz", vht(0, 1) + mgmt)
+    if width == 20:
+        send("rate_ht40_on_20mhz", mcs(0, bw40=True) + mgmt)
+    elif width == 40 and channel > 14:
+        send("rate_vht80_on_40mhz", vht(0, 1, bw=4) + mgmt)
     # it_len below the 8-byte fixed header (0, 4, 7)
     for n in (0, 4, 7):
         send("it_len%d" % n, bytes([0x00, 0x00, n, 0x00, 0x00, 0x00, 0x00, 0x00]) + mgmt)
@@ -208,24 +262,56 @@ else:
 PY
 }
 
+# drop-expected frames the stack handed to the driver (a refused send never reaches it)
+count_sent() { grep -cE "^frame=[a-z_0-9]+ len=[0-9]+ sent " "$1" || true; }
+
 before_tx="$(ifstat tx_packets)"
 before_bytes="$(ifstat tx_bytes)"
 before_drop="$(ifstat tx_dropped)"
-inject valid >"$OUTDIR/python.log"
+inject valid >"$OUTDIR/valid.log"
 sleep 1
 after_tx="$(ifstat tx_packets)"
 after_bytes="$(ifstat tx_bytes)"
 valid_delta_drop=$(($(ifstat tx_dropped) - before_drop))
 delta_pkts=$((after_tx - before_tx))
 delta_bytes=$((after_bytes - before_bytes))
+valid_total="$(grep -c '^frame=' "$OUTDIR/valid.log" || true)"
+valid_sent="$(count_sent "$OUTDIR/valid.log")"
 
 mal_before_tx="$(ifstat tx_packets)"
 mal_before_drop="$(ifstat tx_dropped)"
-[ "$MALFORMED" = yes ] && inject malformed >>"$OUTDIR/python.log"
+: >"$OUTDIR/malformed.log"
+[ "$MALFORMED" = yes ] && inject malformed >"$OUTDIR/malformed.log"
 sleep 1
 mal_delta_tx=$(($(ifstat tx_packets) - mal_before_tx))
 mal_delta_drop=$(($(ifstat tx_dropped) - mal_before_drop))
-mal_sent="$(grep -cE '^frame=(it_len|empty|oversize)[a-z_0-9]* len=[0-9]+ sent ' "$OUTDIR/python.log" || true)"
+mal_sent="$(count_sent "$OUTDIR/malformed.log")"
+
+# the same two phases through a monitor vif, on the vif's own counters
+: >"$OUTDIR/vif-valid.log"
+: >"$OUTDIR/vif-malformed.log"
+vif_added=no
+if [ "$VIF" = yes ] && iw dev "$IFACE" interface add "$VIF_IFACE" type monitor && ip link set "$VIF_IFACE" up; then
+	vif_added=yes
+	vif_before_tx="$(ifstat tx_packets "$VIF_IFACE")"
+	vif_before_drop="$(ifstat tx_dropped "$VIF_IFACE")"
+	inject valid "$VIF_IFACE" >"$OUTDIR/vif-valid.log"
+	sleep 1
+	vif_valid_delta_tx=$(($(ifstat tx_packets "$VIF_IFACE") - vif_before_tx))
+	vif_valid_delta_drop=$(($(ifstat tx_dropped "$VIF_IFACE") - vif_before_drop))
+	vif_before_tx="$(ifstat tx_packets "$VIF_IFACE")"
+	vif_before_drop="$(ifstat tx_dropped "$VIF_IFACE")"
+	[ "$MALFORMED" = yes ] && inject malformed "$VIF_IFACE" >"$OUTDIR/vif-malformed.log"
+	sleep 1
+	vif_mal_delta_tx=$(($(ifstat tx_packets "$VIF_IFACE") - vif_before_tx))
+	vif_mal_delta_drop=$(($(ifstat tx_dropped "$VIF_IFACE") - vif_before_drop))
+	ip link set "$VIF_IFACE" down || true
+	iw dev "$VIF_IFACE" del || true
+fi
+vif_valid_sent="$(count_sent "$OUTDIR/vif-valid.log")"
+vif_mal_sent="$(count_sent "$OUTDIR/vif-malformed.log")"
+
+cat "$OUTDIR/valid.log" "$OUTDIR/malformed.log" "$OUTDIR/vif-valid.log" "$OUTDIR/vif-malformed.log" >"$OUTDIR/python.log"
 slow_sends="$(awk '{split($NF, a, "="); if (a[2] + 0 > 500) c++} END {print c + 0}' "$OUTDIR/python.log")"
 dmesg_tail="$OUTDIR/dmesg-tail.txt"
 dmesg | awk -v m="$dmesg_marker" 'seen; index($0, m) {seen = 1}' >"$dmesg_tail" 2>/dev/null || true
@@ -240,7 +326,12 @@ warn_hits="$(awk '/WARNING:/{c++} END{print c+0}' "$dmesg_tail" 2>/dev/null || e
 	echo "before_bytes=$before_bytes"
 	echo "after_bytes=$after_bytes"
 	echo "delta_bytes=$delta_bytes"
+	echo "valid_total=$valid_total valid_sent=$valid_sent valid_delta_dropped=$valid_delta_drop"
 	echo "malformed_sent=$mal_sent malformed_delta_tx=$mal_delta_tx malformed_delta_dropped=$mal_delta_drop slow_sends=$slow_sends"
+	if [ "$vif_added" = yes ]; then
+		echo "vif_valid_sent=$vif_valid_sent vif_valid_delta_tx=$vif_valid_delta_tx vif_valid_delta_dropped=$vif_valid_delta_drop"
+		echo "vif_malformed_sent=$vif_mal_sent vif_malformed_delta_tx=$vif_mal_delta_tx vif_malformed_delta_dropped=$vif_mal_delta_drop"
+	fi
 	echo "dmesg_error_hits=$error_hits"
 	echo "dmesg_warning_hits=$warn_hits"
 	echo "channel_set=$CHANNEL"
@@ -273,15 +364,19 @@ echo "PASS: monitor channel $CHANNEL, $WIDTH MHz, center $expect_center MHz repo
 
 # Counted on hand-off to the driver, not on air: this proves the driver
 # accepted every frame, a second radio has to prove transmission.
-if [ "$delta_pkts" -ne 3 ] || [ "$delta_bytes" -le 0 ]; then
-	echo "FAIL: 3 valid frames injected, tx_packets moved by $delta_pkts and tx_bytes by $delta_bytes"
+if [ "$valid_sent" -ne "$valid_total" ]; then
+	echo "FAIL: the stack refused $((valid_total - valid_sent)) of $valid_total valid frames (see $OUTDIR/valid.log)"
+	exit 1
+fi
+if [ "$delta_pkts" -ne "$valid_sent" ] || [ "$delta_bytes" -le 0 ]; then
+	echo "FAIL: $valid_sent valid frames injected, tx_packets moved by $delta_pkts and tx_bytes by $delta_bytes"
 	exit 1
 fi
 if [ "$valid_delta_drop" -ne 0 ]; then
-	echo "FAIL: tx_dropped moved by $valid_delta_drop while 3 valid frames were injected"
+	echo "FAIL: tx_dropped moved by $valid_delta_drop while $valid_sent valid frames were injected"
 	exit 1
 fi
-echo "PASS: all 3 valid injected frames were accepted by the driver, none counted as dropped"
+echo "PASS: all $valid_sent valid injected frames were accepted by the driver, none counted as dropped"
 
 if [ "$slow_sends" -gt 0 ]; then
 	echo "FAIL: $slow_sends injected frame(s) took over 500 ms to send (see $OUTDIR/python.log)"
@@ -289,11 +384,30 @@ if [ "$slow_sends" -gt 0 ]; then
 fi
 if [ "$MALFORMED" != yes ]; then
 	echo "SKIP: malformed-frame phase (--malformed no)"
-	exit 0
-fi
-if [ "$mal_delta_tx" -ne 0 ] || [ "$mal_delta_drop" -ne "$mal_sent" ]; then
+elif [ "$mal_delta_tx" -ne 0 ] || [ "$mal_delta_drop" -ne "$mal_sent" ]; then
 	echo "FAIL: $mal_sent malformed frames reached the driver: tx_packets moved by $mal_delta_tx, tx_dropped by $mal_delta_drop (want 0 and $mal_sent)"
 	exit 1
+else
+	echo "PASS: $mal_sent malformed frames dropped and counted in tx_dropped, no transmit stall"
 fi
-echo "PASS: $mal_sent malformed frames dropped and counted in tx_dropped, no transmit stall"
+
+if [ "$VIF" != yes ]; then
+	exit 0
+fi
+if [ "$vif_added" != yes ]; then
+	echo "FAIL: could not add and bring up monitor vif $VIF_IFACE on $IFACE"
+	exit 1
+fi
+if [ "$vif_valid_sent" -ne "$valid_total" ] || [ "$vif_valid_delta_tx" -ne "$vif_valid_sent" ] || [ "$vif_valid_delta_drop" -ne 0 ]; then
+	echo "FAIL: monitor vif: $vif_valid_sent of $valid_total valid frames sent, tx_packets moved by $vif_valid_delta_tx, tx_dropped by $vif_valid_delta_drop (want $valid_total and 0)"
+	exit 1
+fi
+echo "PASS: monitor vif accepted all $vif_valid_sent valid injected frames on its own counters"
+if [ "$MALFORMED" = yes ]; then
+	if [ "$vif_mal_delta_tx" -ne 0 ] || [ "$vif_mal_delta_drop" -ne "$vif_mal_sent" ]; then
+		echo "FAIL: monitor vif: $vif_mal_sent malformed frames, tx_packets moved by $vif_mal_delta_tx, tx_dropped by $vif_mal_delta_drop (want 0 and $vif_mal_sent)"
+		exit 1
+	fi
+	echo "PASS: monitor vif dropped and counted all $vif_mal_sent malformed frames"
+fi
 exit 0
