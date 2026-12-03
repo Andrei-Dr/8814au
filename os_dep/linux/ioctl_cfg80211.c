@@ -2707,6 +2707,51 @@ inline void rtw_cfg80211_surveydone_event_callback(_adapter *padapter)
 	_rtw_cfg80211_surveydone_event_callback(padapter, NULL);
 }
 
+/*
+ * Completes a scan request that cfg80211_rtw_scan() answered without
+ * scanning. Calling cfg80211_scan_done() inside the scan op let the results
+ * event reach userspace before the netlink ACK of the trigger: iw consumes
+ * events while it waits for that ACK, dropped the results event and then
+ * waited forever.
+ */
+#define RTW_DEFERRED_SCAN_DONE_MS 50
+
+static void rtw_cfg80211_deferred_scan_done(struct work_struct *work)
+{
+	struct rtw_wdev_priv *pwdev_priv = container_of(to_delayed_work(work), struct rtw_wdev_priv, scan_done_work);
+	_adapter *padapter = pwdev_priv->padapter;
+	struct cfg80211_scan_request *req;
+	_irqL irqL;
+#if (KERNEL_VERSION(4, 7, 0) <= LINUX_VERSION_CODE)
+	struct cfg80211_scan_info info;
+
+	memset(&info, 0, sizeof(info));
+#endif
+
+	_enter_critical_bh(&pwdev_priv->scan_req_lock, &irqL);
+	req = pwdev_priv->deferred_scan_req;
+	pwdev_priv->deferred_scan_req = NULL;
+	/* netdev close or unregister may already have completed it as aborted */
+	if (!req || pwdev_priv->scan_request != req) {
+		_exit_critical_bh(&pwdev_priv->scan_req_lock, &irqL);
+		return;
+	}
+	_exit_critical_bh(&pwdev_priv->scan_req_lock, &irqL);
+
+	_rtw_cfg80211_surveydone_event_callback(padapter, req);
+
+	_enter_critical_bh(&pwdev_priv->scan_req_lock, &irqL);
+	if (pwdev_priv->scan_request == req) {
+#if (KERNEL_VERSION(4, 7, 0) <= LINUX_VERSION_CODE)
+		cfg80211_scan_done(req, &info);
+#else
+		cfg80211_scan_done(req, 0);
+#endif
+		pwdev_priv->scan_request = NULL;
+	}
+	_exit_critical_bh(&pwdev_priv->scan_req_lock, &irqL);
+}
+
 static int rtw_cfg80211_set_probe_req_wpsp2pie(_adapter *padapter, char *buf, int len)
 {
 	int ret = 0;
@@ -3242,19 +3287,12 @@ bypass_p2p_chk:
 
 check_need_indicate_scan_done:
 	if (_TRUE == need_indicate_scan_done) {
-#if (KERNEL_VERSION(4, 7, 0) <= LINUX_VERSION_CODE)
-		struct cfg80211_scan_info info;
-
-		memset(&info, 0, sizeof(info));
-		info.aborted = 0;
-#endif
-
-		_rtw_cfg80211_surveydone_event_callback(padapter, request);
-#if (KERNEL_VERSION(4, 7, 0) <= LINUX_VERSION_CODE)
-		cfg80211_scan_done(request, &info);
-#else
-		cfg80211_scan_done(request, 0);
-#endif
+		/* report the cached results after this op has returned */
+		_enter_critical_bh(&pwdev_priv->scan_req_lock, &irqL);
+		pwdev_priv->scan_request = request;
+		pwdev_priv->deferred_scan_req = request;
+		_exit_critical_bh(&pwdev_priv->scan_req_lock, &irqL);
+		schedule_delayed_work(&pwdev_priv->scan_done_work, msecs_to_jiffies(RTW_DEFERRED_SCAN_DONE_MS));
 	}
 
 	if (ps_denied == _TRUE)
@@ -10291,6 +10329,8 @@ int rtw_wdev_alloc(_adapter *padapter, struct wiphy *wiphy)
 	pwdev_priv->padapter = padapter;
 	pwdev_priv->scan_request = NULL;
 	_rtw_spinlock_init(&pwdev_priv->scan_req_lock);
+	pwdev_priv->deferred_scan_req = NULL;
+	INIT_DELAYED_WORK(&pwdev_priv->scan_done_work, rtw_cfg80211_deferred_scan_done);
 	pwdev_priv->connect_req = NULL;
 	_rtw_spinlock_init(&pwdev_priv->connect_req_lock);
 
@@ -10367,6 +10407,7 @@ void rtw_wdev_unregister(struct wireless_dev *wdev)
 	adapter = (_adapter *)rtw_netdev_priv(ndev);
 	pwdev_priv = adapter_wdev_data(adapter);
 
+	cancel_delayed_work_sync(&pwdev_priv->scan_done_work);
 	rtw_cfg80211_indicate_scan_done(adapter, _TRUE);
 
 	#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 11, 0)) || defined(COMPAT_KERNEL_RELEASE)

@@ -161,6 +161,9 @@ struct rtw_wdev_priv {
 
 	struct cfg80211_scan_request *scan_request;
 	_lock scan_req_lock;
+	/* scan answered without running (denied, busy, cached): completed from a work item */
+	struct cfg80211_scan_request *deferred_scan_req;
+	struct delayed_work scan_done_work;
 
 	struct cfg80211_connect_params *connect_req;
 	_lock connect_req_lock;
