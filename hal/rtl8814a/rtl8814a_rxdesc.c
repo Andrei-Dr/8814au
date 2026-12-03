@@ -39,6 +39,7 @@ void rtl8814_query_rx_desc_status(union recv_frame *precvframe, u8 *pdesc)
 	pattrib->priority = (u8)GET_RX_STATUS_DESC_TID_8814A(pdesc);/* ((le32_to_cpu(pdesc->rxdw1) >> 8) & 0xf); */
 	pattrib->mdata = (u8)GET_RX_STATUS_DESC_MORE_DATA_8814A(pdesc);/* ((le32_to_cpu(pdesc->rxdw1) >> 26) & 0x1); */
 	pattrib->paggr = (u8)GET_RX_STATUS_DESC_PAGGR_8814A(pdesc);
+	pattrib->scrambler = (u8)GET_RX_STATUS_DESC_RX_SCRAMBLER_8814A(pdesc);
 	pattrib->mfrag = (u8)GET_RX_STATUS_DESC_MORE_FRAG_8814A(pdesc);/* ((le32_to_cpu(pdesc->rxdw1) >> 27) & 0x1); */ /* more fragment bit */
 
 	/* Offset 8 */

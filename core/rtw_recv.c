@@ -3859,6 +3859,9 @@ static sint fill_radiotap_hdr(_adapter *padapter, union recv_frame *precvframe, 
 #ifndef IEEE80211_RADIOTAP_MCS
 #define IEEE80211_RADIOTAP_MCS 19
 #endif
+#ifndef IEEE80211_RADIOTAP_AMPDU_STATUS
+#define IEEE80211_RADIOTAP_AMPDU_STATUS 20
+#endif
 #ifndef IEEE80211_RADIOTAP_VHT
 #define IEEE80211_RADIOTAP_VHT 21
 #endif
@@ -3870,7 +3873,7 @@ static sint fill_radiotap_hdr(_adapter *padapter, union recv_frame *precvframe, 
 	sint ret = _SUCCESS;
 	struct rx_pkt_attrib *pattrib = &precvframe->u.hdr.attrib;
 	struct recv_priv *precvpriv = &padapter->recvpriv;
-	u8 have_phy = 0, bw = 0, nss;
+	u8 have_phy = 0, in_ampdu = 0, bw = 0, nss;
 	s8 signal = 0;
 	_pkt *skb = (_pkt *)buf;
 	/* transmitter address: frames of one PPDU share it (absent in ACK/CTS) */
@@ -3903,7 +3906,10 @@ static sint fill_radiotap_hdr(_adapter *padapter, union recv_frame *precvframe, 
 	/*
 	 * Bandwidth and signal come from the PHY status, which only the first
 	 * MPDU of a PPDU carries; reuse it for the rest of the same A-MPDU and
-	 * leave the fields out when nothing reported them.
+	 * leave the fields out when nothing reported them. An MPDU belongs to the
+	 * cached PPDU only if transmitter, channel, rate and the PPDU's scrambler
+	 * seed all match, so the rest of an A-MPDU whose first MPDU was lost does
+	 * not inherit the previous A-MPDU's fields.
 	 */
 	if (pattrib->physt && pattrib->bw < CHANNEL_WIDTH_MAX) {
 		have_phy = 1;
@@ -3912,13 +3918,23 @@ static sint fill_radiotap_hdr(_adapter *padapter, union recv_frame *precvframe, 
 		precvpriv->mon_ppdu_bw = bw;
 		precvpriv->mon_ppdu_signal = signal;
 		precvpriv->mon_ppdu_ch = cur_ch;
+		precvpriv->mon_ppdu_rate = pattrib->data_rate;
+		precvpriv->mon_ppdu_scrambler = pattrib->scrambler;
 		precvpriv->mon_ppdu_valid = pattrib->paggr && ta;
 		if (ta)
 			_rtw_memcpy(precvpriv->mon_ppdu_ta, ta, ETH_ALEN);
+		if (precvpriv->mon_ppdu_valid) {
+			/* first MPDU of a new A-MPDU */
+			precvpriv->mon_ampdu_ref++;
+			in_ampdu = 1;
+		}
 	} else if (!pattrib->physt && pattrib->paggr && precvpriv->mon_ppdu_valid
 		&& ta && precvpriv->mon_ppdu_ch == cur_ch
+		&& precvpriv->mon_ppdu_rate == pattrib->data_rate
+		&& precvpriv->mon_ppdu_scrambler == pattrib->scrambler
 		&& _rtw_memcmp(precvpriv->mon_ppdu_ta, ta, ETH_ALEN)) {
 		have_phy = 1;
+		in_ampdu = 1;
 		bw = precvpriv->mon_ppdu_bw;
 		signal = precvpriv->mon_ppdu_signal;
 	} else {
@@ -4076,6 +4092,22 @@ static sint fill_radiotap_hdr(_adapter *padapter, union recv_frame *precvframe, 
 		/* MCS rate index */
 		hdr_buf[rt_len] = data_rate[pattrib->data_rate];
 		rt_len += 1;
+	}
+
+	/*
+	 * A-MPDU status: MPDUs of one A-MPDU share a reference number. Only
+	 * emitted when the A-MPDU's first MPDU was seen; the chip reports no
+	 * last-subframe or delimiter CRC information.
+	 */
+	if (in_ampdu) {
+		u32 ref = cpu_to_le32(precvpriv->mon_ampdu_ref);
+
+		rt_len = (rt_len + 3) & ~3; /* u32, 4-byte aligned */
+		rtap_hdr->it_present |= (1 << IEEE80211_RADIOTAP_AMPDU_STATUS);
+		memcpy(&hdr_buf[rt_len], &ref, 4);
+		rt_len += 4;
+		rt_len += 2;	/* flags: nothing known */
+		rt_len += 2;	/* delimiter CRC, reserved */
 	}
 
 	/* VHT */

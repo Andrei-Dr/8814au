@@ -153,6 +153,7 @@ struct rx_pkt_attrib	{
 	u16	pkt_len;
 	u8	physt;
 	u8	paggr;	/* MPDU belongs to an A-MPDU */
+	u8	scrambler;	/* RX descriptor scrambler seed of the PPDU */
 	u8	drvinfo_sz;
 	u8	shift_sz;
 	u8	hdrlen; /* the WLAN Header Len */
@@ -360,6 +361,9 @@ struct recv_priv {
 	s8	mon_ppdu_signal;
 	u8	mon_ppdu_ch;
 	u8	mon_ppdu_ta[ETH_ALEN];
+	u8	mon_ppdu_rate;
+	u8	mon_ppdu_scrambler;	/* scrambler seed: one per PPDU */
+	u32	mon_ampdu_ref;	/* radiotap A-MPDU reference of that PPDU */
 
 	u64 dbg_rx_drop_count;
 	u64 dbg_rx_ampdu_drop_count;
