@@ -509,6 +509,12 @@ sint recvframe_chkmic(_adapter *adapter,  union recv_frame *precvframe)
 				mickey = &stainfo->dot11tkiprxmickey.skey[0];
 			}
 
+			/* the MIC is 8 bytes of the body: without them datalen wraps */
+			if (precvframe->u.hdr.len < prxattrib->hdrlen + prxattrib->iv_len + prxattrib->icv_len + 8) {
+				rtw_rx_drop(&adapter->recvpriv, RTW_RX_DROP_DATA_SHORT);
+				res = _FAIL;
+				goto exit;
+			}
 			datalen = precvframe->u.hdr.len - prxattrib->hdrlen - prxattrib->iv_len - prxattrib->icv_len - 8; /* icv_len included the mic code */
 			pframe = precvframe->u.hdr.rx_data;
 			payload = pframe + prxattrib->hdrlen + prxattrib->iv_len;
