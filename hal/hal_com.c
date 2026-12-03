@@ -3745,6 +3745,32 @@ inline u8 rtw_hal_rcr_clear(_adapter *adapter, u32 clear)
 	return ret;
 }
 
+/*
+ * Monitor mode must see every frame. RCR_CBSSID_DATA/BCN make the MAC drop data and
+ * beacons from other BSSs, and a zero REG_RXFLTMAP2 drops every data frame; either one
+ * alone hides all third-party data. Link transitions (disconnect on netdev close, scan,
+ * join failure) close them for STA reasons, so while any interface is in monitor mode
+ * the BSSID check stays off and the data filter stays open.
+ */
+u8 rtw_hal_monitor_rx_open(_adapter *adapter)
+{
+	struct dvobj_priv *dvobj = adapter_to_dvobj(adapter);
+	int i;
+
+	/* fw_state of every iface, up or not: during hal init bup is still false */
+	for (i = 0; i < dvobj->iface_nums; i++) {
+		if (dvobj->padapters[i] && MLME_IS_MONITOR(dvobj->padapters[i]))
+			return _TRUE;
+	}
+	return _FALSE;
+}
+
+/* REG_RXFLTMAP2 value for a transition that wants to stop receiving data frames */
+u16 rtw_hal_rxfltmap2_reject_data(_adapter *adapter)
+{
+	return rtw_hal_monitor_rx_open(adapter) ? 0xFFFF : 0x0000;
+}
+
 void rtw_hal_rcr_set_chk_bssid(_adapter *adapter, u8 self_action)
 {
 	HAL_DATA_TYPE *hal_data = GET_HAL_DATA(adapter);
@@ -3846,6 +3872,9 @@ void rtw_hal_rcr_set_chk_bssid(_adapter *adapter, u8 self_action)
 		rcr_new &= ~RCR_CBSSID_BCN;
 	#endif
 #endif /* CONFIG_MI_WITH_MBSSID_CAM */
+
+	if (rtw_hal_monitor_rx_open(adapter))
+		rcr_new &= ~(RCR_CBSSID_BCN | RCR_CBSSID_DATA);
 
 	if (rcr == rcr_new)
 		return;
@@ -11315,7 +11344,7 @@ static void hw_var_set_mlme_disconnect(_adapter *adapter)
 #ifdef CONFIG_CONCURRENT_MODE
 	if (rtw_mi_check_status(adapter, MI_LINKED) == _FALSE)
 #endif
-		rtw_write16(adapter, REG_RXFLTMAP2, 0x0000);
+		rtw_write16(adapter, REG_RXFLTMAP2, rtw_hal_rxfltmap2_reject_data(adapter));
 
 #ifdef CONFIG_CONCURRENT_MODE
 	if (adapter->hw_port == HW_PORT1) {
@@ -11359,8 +11388,8 @@ static void hw_var_set_mlme_sitesurvey(_adapter *adapter, u8 enable)
 	/* Receive all data frames */
 	value_rxfltmap2 = 0xFFFF;
 #else
-	/* not to receive data frame */
-	value_rxfltmap2 = 0;
+	/* not to receive data frame (monitor mode keeps receiving them) */
+	value_rxfltmap2 = rtw_hal_rxfltmap2_reject_data(adapter);
 #endif
 
 	if (enable) { /* under sitesurvey */
@@ -11451,7 +11480,7 @@ static void hw_var_set_mlme_join(_adapter *adapter, u8 type)
 	} else if (type == 1) {
 		/* joinbss_event call back when join res < 0 */
 		if (rtw_mi_check_status(adapter, MI_LINKED) == _FALSE)
-			rtw_write16(adapter, REG_RXFLTMAP2, 0x00);
+			rtw_write16(adapter, REG_RXFLTMAP2, rtw_hal_rxfltmap2_reject_data(adapter));
 
 		rtw_iface_disable_tsf_update(adapter);
 
@@ -11493,7 +11522,7 @@ static void hw_var_set_mlme_join(_adapter *adapter, u8 type)
 		rtw_iface_enable_tsf_update(adapter);
 
 	} else if (type == 1) { /* joinbss_event call back when join res < 0 */
-		rtw_write16(adapter, REG_RXFLTMAP2, 0x00);
+		rtw_write16(adapter, REG_RXFLTMAP2, rtw_hal_rxfltmap2_reject_data(adapter));
 
 		rtw_iface_disable_tsf_update(adapter);
 
