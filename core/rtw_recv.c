@@ -2614,6 +2614,27 @@ static void recvframe_expand_pkt(
 
 /* perform defrag */
 union recv_frame *recvframe_defrag(_adapter *adapter, _queue *defrag_q);
+/*
+ * A station's defrag queue is used by the RX path and emptied when the
+ * station is freed (rtw_free_stainfo), which can run on another CPU: every
+ * access is under the queue's lock. recvframe_chk_defrag() takes it; the
+ * helpers below are called with it held.
+ */
+static void defrag_q_free(_queue *defrag_q, _queue *pfree_recv_queue)
+{
+	_list *phead = get_list_head(defrag_q);
+	_list *plist = get_next(phead);
+	union recv_frame *precvframe;
+
+	while (rtw_end_of_queue_search(phead, plist) == _FALSE) {
+		precvframe = LIST_CONTAINOR(plist, union recv_frame, u);
+		plist = get_next(plist);
+		/* unlinks the frame */
+		rtw_free_recvframe(precvframe, pfree_recv_queue);
+	}
+}
+
+/* the caller holds defrag_q->lock */
 union recv_frame *recvframe_defrag(_adapter *adapter, _queue *defrag_q)
 {
 	_list	*plist, *phead;
@@ -2693,14 +2714,14 @@ union recv_frame *recvframe_defrag(_adapter *adapter, _queue *defrag_q)
 	};
 
 	/* free the defrag_q queue and return the prframe */
-	rtw_free_recvframe_queue(defrag_q, pfree_recv_queue);
+	defrag_q_free(defrag_q, pfree_recv_queue);
 
 	return prframe;
 
 drop:
 	/* the MSDU is lost: free every fragment and count it once */
 	rtw_free_recvframe(prframe, pfree_recv_queue);
-	rtw_free_recvframe_queue(defrag_q, pfree_recv_queue);
+	defrag_q_free(defrag_q, pfree_recv_queue);
 	rtw_rx_drop(&adapter->recvpriv, RTW_RX_DROP_DEFRAG);
 	return NULL;
 }
@@ -2708,13 +2729,13 @@ drop:
 /* every fragment of an MSDU must arrive within this time of the first (as mac80211) */
 #define RTW_DEFRAG_TIMEOUT_MS	2000
 
-/* free an unfinished MSDU's fragments; its loss counts once */
+/* free an unfinished MSDU's fragments; its loss counts once (defrag_q->lock held) */
 static void recvframe_defrag_q_drop(_adapter *adapter, _queue *defrag_q)
 {
 	if (_rtw_queue_empty(defrag_q) == _TRUE)
 		return;
 
-	rtw_free_recvframe_queue(defrag_q, &adapter->recvpriv.free_recv_queue);
+	defrag_q_free(defrag_q, &adapter->recvpriv.free_recv_queue);
 	rtw_rx_drop(&adapter->recvpriv, RTW_RX_DROP_DEFRAG);
 }
 
@@ -2722,7 +2743,8 @@ static void recvframe_defrag_q_drop(_adapter *adapter, _queue *defrag_q)
  * Whether a non-first fragment is the next one of the MSDU queued in
  * defrag_q: same transmitter, frame type, sequence number and protection,
  * the next fragment number, and within the timeout. Checking this before
- * queueing bounds a queue to one MSDU's 16 fragments.
+ * queueing bounds a queue to one MSDU's 16 fragments. The caller holds
+ * defrag_q->lock.
  */
 static u8 recvframe_defrag_continues(_queue *defrag_q, struct recv_frame_hdr *pfhdr, systime start)
 {
@@ -2756,6 +2778,7 @@ union recv_frame *recvframe_chk_defrag(PADAPTER padapter, union recv_frame *prec
 	struct sta_info *psta;
 	struct sta_priv *pstapriv;
 	_list *phead;
+	_irqL irqL;
 	union recv_frame *prtnframe = NULL;
 	_queue *pfree_recv_queue, *pdefrag_q = NULL;
 
@@ -2785,6 +2808,19 @@ union recv_frame *recvframe_chk_defrag(PADAPTER padapter, union recv_frame *prec
 	}
 	pdefrag_q = &psta->sta_recvpriv.defrag_q;
 
+	_enter_critical_bh(&pdefrag_q->lock, &irqL);
+
+	/*
+	 * rtw_free_stainfo() takes the station off the hash list and then
+	 * empties this queue under its lock: a fragment queued behind that
+	 * would stay on a freed station.
+	 */
+	if (rtw_is_list_empty(&psta->hash_list)) {
+		_exit_critical_bh(&pdefrag_q->lock, &irqL);
+		rtw_free_recvframe(precv_frame, pfree_recv_queue);
+		return NULL;
+	}
+
 	if (fragnum == 0) {
 		/* a first fragment abandons any unfinished MSDU */
 		recvframe_defrag_q_drop(padapter, pdefrag_q);
@@ -2796,20 +2832,23 @@ union recv_frame *recvframe_chk_defrag(PADAPTER padapter, union recv_frame *prec
 		 * started here or already counted when its queue was dropped.
 		 */
 		recvframe_defrag_q_drop(padapter, pdefrag_q);
+		_exit_critical_bh(&pdefrag_q->lock, &irqL);
 		rtw_free_recvframe(precv_frame, pfree_recv_queue);
 		return NULL;
 	}
 
-	/* _rtw_spinlock(&pdefrag_q->lock); */
 	phead = get_list_head(pdefrag_q);
 	rtw_list_insert_tail(&pfhdr->list, phead);
-	/* _rtw_spinunlock(&pdefrag_q->lock); */
 
-	if (ismfrag == 1)
+	/* not the last fragment: it stays queued */
+	if (ismfrag == 1) {
+		_exit_critical_bh(&pdefrag_q->lock, &irqL);
 		return NULL;
+	}
 
 	/* the last fragment: reassemble the MSDU */
 	prtnframe = recvframe_defrag(padapter, pdefrag_q);
+	_exit_critical_bh(&pdefrag_q->lock, &irqL);
 
 chk_mic:
 	if ((prtnframe != NULL) && (prtnframe->u.hdr.attrib.privacy)) {
