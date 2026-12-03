@@ -26,10 +26,10 @@ unless marked otherwise; see Known limitations for which kernels the build is ve
 | Injection applies backpressure (`ENOBUFS`) instead of silently dropping frames | 81cf501 |
 | Monitor RX byte and injected TX frame counters | 4ac1b41 |
 | Injected frames with a malformed radiotap header (length below 8 or past the frame) or that are too large are dropped and counted in `tx_dropped`; a radiotap length below 8 used to hang the CPU | f33a1aa |
-| Monitor frames that never reach the network stack (radiotap fill failure, full backlog) count as `rx_dropped`, not as received | 0ce4099, b0b483f |
+| Monitor frames that never reach the network stack (radiotap fill failure, full backlog) count as `rx_dropped`, not as received (backlog drop: code review only) | 0ce4099, b0b483f |
 | Injection through a monitor interface added with `iw ... type monitor` is memory safe and shares the bounded entry of the primary interface (code review only) | eb9b986, 40d6ada, 7ff2994 |
 | Injected frames honor radiotap: the frame's own sequence number, no hardware retries unless `DATA_RETRIES` asks, and the requested `RATE`/`MCS`/`VHT` with width and coding (no rate fallback); verified on air with a second radio | 48a23d7, 4c5ef48, 384d2a3, aaf7b4a |
-| Injected management frames are sent as given, never encrypted or PMF-protected with the driver's keys | bf94985, fae5672 |
+| Injected management frames are sent as given, never encrypted or PMF-protected with the driver's keys (code review only) | bf94985, fae5672 |
 
 </details>
 
@@ -46,8 +46,8 @@ unless marked otherwise; see Known limitations for which kernels the build is ve
 | `iw dev <if> scan` right after association returns: a scan answered from cache now completes after the scan request returns | f32465b |
 | RX frames shorter than their FCS are dropped instead of wrapping the length (out-of-bounds read; code review only) | 1914162 |
 | RX fragment reassembly is bounded by the first fragment's buffer and accepts only fragments that continue the same MSDU (heap overflow; code review only) | dbf022b, 43f8e94, d0adf5d, 0a0a992 |
-| Received frames shorter than the header or fixed fields they are parsed by, and RX descriptors with out-of-range fields, are dropped and counted | 7494cfe, fb4e090, 155c656, 1ffe8d6, f21de81 |
-| An RX URB that fails to submit, to allocate or to complete is retried instead of lost; RX URB counters in `ethtool -S` | fc2f9fe, 04aabc9, 0883b86, 021b125, e8cf510 |
+| Received frames shorter than the header or fixed fields they are parsed by, and RX descriptors with out-of-range fields, are dropped and counted (code review only) | 7494cfe, fb4e090, 155c656, 1ffe8d6, f21de81 |
+| An RX URB that fails to submit, to allocate or to complete is retried instead of lost; RX URB counters in `ethtool -S` (counters verified on hardware; retry paths code review only) | fc2f9fe, 04aabc9, 0883b86, 021b125, e8cf510 |
 | Closing or unplugging the adapter during a scan completes the scan instead of leaving cfg80211 a freed request (use after free; code review only) | 0e7e8d3, 7076857 |
 | A station freed in the middle of a fragmented frame returns its fragments to the pool (leak; code review only) | 42376e7 |
 
