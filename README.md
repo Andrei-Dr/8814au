@@ -308,28 +308,17 @@ sudo ./tools/hot-switch-driver.sh --to oot
 
 The script captures pre/post snapshots for each action step under `/tmp/rtl8814au-switch-*`.
 
-To reassess issue-sensitive behavior one-by-one across native vs out-of-tree binding:
-
-```bash
-sudo ./tools/hotplug-issue-suite.sh
-```
-
-This produces a Markdown report plus per-step artifacts under `/tmp/rtl8814au-issue-suite-*`.
-
 </details>
 
 <details>
 <summary><b>Zero-reboot runtime validation (multi-host)</b></summary>
 
-This repository now includes a zero-reboot validation path for issue-focused diagnostics in certified environments where kernel/OS state must remain unchanged.
-
-Available tools:
+Tools that check a running system without a reboot:
 
 - `tools/runtime-healthcheck.sh`: baseline interface/driver/USB/rfkill/NetworkManager checks
 - `tools/hot-switch-driver.sh`: live bind switch between native `rtw88_8814au` and out-of-tree `8814au` with pre/post snapshots
-- `tools/hotplug-issue-suite.sh`: issue-oriented hot-switch regression run
-- `tools/runtime-issue-suite.sh`: runtime reassessment for upstream reports focused on runtime failures (#120, #117, #115, #106)
-- `tools/injection-selftest.sh`: non-destructive monitor/injection smoke test with time-windowed kernel log checks
+- `tools/injection-selftest.sh`: monitor channel readback and injection checks, including malformed radiotap frames the
+  driver must drop (`--malformed no` skips those on drivers without the length checks)
 
 All scripts preserve current kernel version and avoid reboot as part of normal operation.
 
@@ -424,16 +413,3 @@ Kernels 5.4–6.18.x supported. Compilers: gcc 12, 13, 14, 15.
   Original project by <a href="https://github.com/morrownr">@morrownr</a><br>
   Includes earlier fork work by <a href="https://github.com/joseguzman1337">@joseguzman1337</a>
 </p>
-
-## Maintenance Workflow
-
-### Import upstream issues into this fork and auto-close via one PR
-
-Because PR auto-close keywords only close issues in the same repository, this fork includes a workflow that imports upstream issues first, then generates close-keyword lines for your single fix PR.
-
-1. Open **Actions → Backlog reset (fork-safe) → Run workflow**.
-2. Run with `dry_run=true` to preview.
-3. Optionally set `max_issues` (for phased imports), then run again with `dry_run=false` to create imported issues in this fork.
-4. Download `auto-close-keywords.md` from workflow artifacts and paste its `Closes #...` lines into your PR description.
-
-The workflow uses `tools/import_upstream_issues.py` (note the `.py` extension) and `GITHUB_TOKEN` (`issues: write`).
