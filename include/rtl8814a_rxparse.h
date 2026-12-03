@@ -250,4 +250,41 @@ rtl8814a_c2h_parse(const u8 *data, u32 len, struct rtl8814a_c2h *c2h)
 	return RTL8814A_C2H_OK;
 }
 
+/*
+ * The next message of a firmware trace report (C2H ID 0xff, sub-ID 0). Each
+ * message is a sub-ID, a length and a sequence byte followed by text that
+ * ends at a NUL, after a newline or with the report; behind a newline, two
+ * bytes further on, the next message starts. Copies the text into out (room
+ * bytes, always NUL-terminated, cut if it does not fit) and advances *off,
+ * which starts at 0. Returns 0 when there is no further message.
+ */
+static inline int rtl8814a_c2h_trace_next(const u8 *buf, unsigned int len,
+	unsigned int *off, u8 *out, unsigned int room)
+{
+	const u8 *text;
+	unsigned int left, n = 0;
+
+	if (room == 0 || *off >= len || len - *off <= 3)
+		return 0;
+
+	text = buf + *off + 3;
+	left = len - *off - 3;
+	while (n < left && n < room - 1) {
+		if (text[n] == '\0')
+			break;
+		out[n] = text[n];
+		n++;
+		if (out[n - 1] == '\n')
+			break;
+	}
+	out[n] = '\0';
+
+	/* another message only behind a newline that text follows */
+	if (n != 0 && out[n - 1] == '\n' && left - n >= 2 && text[n] != '\0')
+		*off += 3 + n + 2;
+	else
+		*off = len;
+	return 1;
+}
+
 #endif /* __RTL8814A_RXPARSE_H__ */

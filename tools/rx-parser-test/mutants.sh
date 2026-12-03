@@ -91,6 +91,14 @@ mutant "C2H: TX statistics minimum too small" $P \
 	's/return 5;\t\/\* index, packets, retries \*\//return 4;/'
 mutant "C2H: debug code minimum too small" $P \
 	's/return 12;\t\/\* function, number, five 16-bit values \*\//return 11;/'
+mutant "trace: text not bounded by the report" $P \
+	's/while \(n < left && n < room - 1\) \{/while (n < room - 1) {/'
+mutant "trace: text not bounded by the buffer" $P \
+	's/while \(n < left && n < room - 1\) \{/while (n < left) {/'
+mutant "trace: report without text walked" $P \
+	's/if \(room == 0 \|\| \*off >= len \|\| len - \*off <= 3\)/if (room == 0 || *off >= len)/'
+mutant "trace: next message past the report" $P \
+	's/ && left - n >= 2 && text\[n\] != /  \&\& text[n] != /'
 
 H=rtw_rx_frame.h
 mutant "header: frames shorter than an ACK classified" $H \

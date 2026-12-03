@@ -5828,50 +5828,13 @@ void phydm_fw_trace_handler_8051(void *dm_void, u8 *buffer, u8 cmd_len)
 	PHYDM_DBG(dm, DBG_FW_TRACE, "[FW DBG Msg] %s\n", &cmd_buf[3]);
 #else
 
-	int i = 0;
-	u8 extend_c2h_sub_id = 0, extend_c2h_dbg_len = 0;
-	u8 extend_c2h_dbg_seq = 0;
+	/* the walk is bounded by cmd_len and by the buffer: rtl8814a_rxparse.h */
 	u8 fw_debug_trace[128];
-	u8 *extend_c2h_dbg_content = 0;
+	unsigned int off = 0;
 
-	if (cmd_len > 127)
-		return;
-
-	extend_c2h_sub_id = buffer[0];
-	extend_c2h_dbg_len = buffer[1];
-	extend_c2h_dbg_content = buffer + 2; /*@DbgSeq+DbgContent for show HEX*/
-
-#if (DM_ODM_SUPPORT_TYPE == ODM_WIN)
-	RT_DISP(FC2H, C2H_Summary, ("[Extend C2H packet], Extend_c2hSubId=0x%x, extend_c2h_dbg_len=%d\n",
-				    extend_c2h_sub_id, extend_c2h_dbg_len));
-
-	RT_DISP_DATA(FC2H, C2H_Summary, "[Extend C2H packet], Content Hex:", extend_c2h_dbg_content, cmd_len - 2);
-#endif
-
-go_backfor_aggre_dbg_pkt:
-	i = 0;
-	extend_c2h_dbg_seq = buffer[2];
-	extend_c2h_dbg_content = buffer + 3;
-
-#if (DM_ODM_SUPPORT_TYPE == ODM_WIN)
-	RT_DISP(FC2H, C2H_Summary, ("[RTKFW, SEQ= %d] :", extend_c2h_dbg_seq));
-#endif
-
-	for (;; i++) {
-		fw_debug_trace[i] = extend_c2h_dbg_content[i];
-		if (extend_c2h_dbg_content[i + 1] == '\0') {
-			fw_debug_trace[i + 1] = '\0';
-			PHYDM_DBG(dm, DBG_FW_TRACE, "[FW DBG Msg] %s",
-				  &fw_debug_trace[0]);
-			break;
-		} else if (extend_c2h_dbg_content[i] == '\n') {
-			fw_debug_trace[i + 1] = '\0';
-			PHYDM_DBG(dm, DBG_FW_TRACE, "[FW DBG Msg] %s",
-				  &fw_debug_trace[0]);
-			buffer = extend_c2h_dbg_content + i + 3;
-			goto go_backfor_aggre_dbg_pkt;
-		}
-	}
+	while (rtl8814a_c2h_trace_next(buffer, cmd_len, &off, fw_debug_trace,
+				       sizeof(fw_debug_trace)))
+		PHYDM_DBG(dm, DBG_FW_TRACE, "[FW DBG Msg] %s", &fw_debug_trace[0]);
 
 #endif
 #endif /*@#ifdef CONFIG_PHYDM_DEBUG_FUNCTION*/
