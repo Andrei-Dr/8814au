@@ -43,8 +43,24 @@ void	rtl8814au_free_xmit_priv(_adapter *padapter)
  * Descriptor settings an injected frame takes from its radiotap header
  * instead of the management defaults (rtw_monitor_xmit_entry).
  */
-static void rtl8814au_fill_txdesc_inject(struct pkt_attrib *pattrib, u8 *ptxdesc)
+static void rtl8814au_fill_txdesc_inject(PADAPTER padapter, struct pkt_attrib *pattrib, u8 *ptxdesc)
 {
+	/* the requested rate on every attempt: no fallback below it */
+	SET_TX_DESC_DISABLE_FB_8814A(ptxdesc, 1);
+
+	/* 20 MHz frames keep the descriptor's primary-channel default */
+	if (pattrib->bwmode != CHANNEL_WIDTH_20) {
+		SET_TX_DESC_DATA_BW_8814A(ptxdesc, BWMapping_8814(padapter, pattrib));
+		SET_TX_DESC_DATA_SC_8814A(ptxdesc, SCMapping_8814(padapter, pattrib));
+	}
+	/* DATA_SHORT is the short guard interval for HT and VHT rates */
+	if (pattrib->sgi)
+		SET_TX_DESC_DATA_SHORT_8814A(ptxdesc, 1);
+	if (pattrib->ldpc)
+		SET_TX_DESC_DATA_LDPC_8814A(ptxdesc, 1);
+	if (pattrib->stbc)
+		SET_TX_DESC_DATA_STBC_8814A(ptxdesc, 1);
+
 	SET_TX_DESC_RETRY_LIMIT_ENABLE_8814A(ptxdesc, 1);
 	SET_TX_DESC_DATA_RETRY_LIMIT_8814A(ptxdesc, pattrib->inject.retry_limit);
 }
@@ -243,7 +259,7 @@ static s32 update_txdesc(struct xmit_frame *pxmitframe, u8 *pmem, s32 sz , u8 ba
 		SET_TX_DESC_TX_RATE_8814A(ptxdesc, MRateToHwRate(pattrib->rate));
 
 		if (pattrib->inject.injected)
-			rtl8814au_fill_txdesc_inject(pattrib, ptxdesc);
+			rtl8814au_fill_txdesc_inject(padapter, pattrib, ptxdesc);
 		else
 #ifdef CONFIG_BEAMFORMING
 		/* VHT NDPA or HT NDPA Packet for Beamformer. */

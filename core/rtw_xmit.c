@@ -4497,22 +4497,12 @@ static void do_queue_select(_adapter	*padapter, struct pkt_attrib *pattrib)
 	}
 }
 
-/*
- * The main transmit(tx) entry
- *
- * Return
- *	1	enqueue
- *	0	success, hardware will handle this xmit frame(packet)
- *	<0	fail
- */
  #if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 24))
 /*
  * Shortest frame worth sending: frame control, duration and the receiver
  * address (an ACK or a CTS without its FCS).
  */
 #define RTW_INJECT_MIN_FRAME_LEN	10
-/* frame control through addr3 */
-#define RTW_INJECT_ADDR3_END		22
 /* frame control through sequence control */
 #define RTW_INJECT_SEQ_END		24
 
@@ -4521,12 +4511,40 @@ static void do_queue_select(_adapter	*padapter, struct pkt_attrib *pattrib)
 /* retries when the sender expects an ACK but names no count: the management default */
 #define RTW_INJECT_RETRY_LIMIT_ACK	12
 
+enum rtw_inject_rate_kind {
+	RTW_INJECT_RATE_DEFAULT = 0,	/* no rate field: the band's management rate */
+	RTW_INJECT_RATE_LEGACY,		/* RATE */
+	RTW_INJECT_RATE_HT,		/* MCS */
+	RTW_INJECT_RATE_VHT,		/* VHT */
+};
+
 /* what the radiotap header of an injected frame asks for */
 struct rtw_inject_req {
 	u8 has_tx_flags;
 	u8 has_retries;
 	u16 tx_flags;
 	u8 retries;
+	/* the last rate field in the header decides, as in mac80211 */
+	u8 rate_kind;
+	u8 legacy;		/* 500 kb/s units, the same values as MGN_* */
+	u8 mcs_known;
+	u8 mcs_flags;
+	u8 mcs;
+	u8 vht_flags;
+	u16 vht_known;
+	u8 vht_bw;
+	u8 vht_mcs_nss;		/* user 0 */
+	u8 vht_coding;
+};
+
+/* a requested rate the 8814 can send on the current channel */
+struct rtw_inject_rate {
+	u8 rate;	/* MGN_* */
+	u8 bw;		/* CHANNEL_WIDTH_* */
+	u8 nss;
+	u8 sgi;
+	u8 ldpc;
+	u8 stbc;
 };
 
 /*
@@ -4556,6 +4574,27 @@ static int rtw_inject_parse_radiotap(u8 *rtap, unsigned int rtap_len, struct rtw
 			req->has_retries = 1;
 			req->retries = *it.this_arg;
 			break;
+		case IEEE80211_RADIOTAP_RATE:
+			req->rate_kind = RTW_INJECT_RATE_LEGACY;
+			req->legacy = *it.this_arg;
+			break;
+		case IEEE80211_RADIOTAP_MCS:
+			/* no known MCS index: not a rate request, skipped as mac80211 does */
+			if (!(it.this_arg[0] & IEEE80211_RADIOTAP_MCS_HAVE_MCS))
+				break;
+			req->rate_kind = RTW_INJECT_RATE_HT;
+			req->mcs_known = it.this_arg[0];
+			req->mcs_flags = it.this_arg[1];
+			req->mcs = it.this_arg[2];
+			break;
+		case IEEE80211_RADIOTAP_VHT:
+			req->rate_kind = RTW_INJECT_RATE_VHT;
+			req->vht_known = get_unaligned_le16(it.this_arg);
+			req->vht_flags = it.this_arg[2];
+			req->vht_bw = it.this_arg[3];
+			req->vht_mcs_nss = it.this_arg[4];
+			req->vht_coding = it.this_arg[8];
+			break;
 		default:
 			break;
 		}
@@ -4564,6 +4603,152 @@ static int rtw_inject_parse_radiotap(u8 *rtap, unsigned int rtap_len, struct rtw
 	return ret == -ENOENT ? 0 : ret;
 }
 
+static bool rtw_inject_legacy_rate(u8 rate)
+{
+	switch (rate) {
+	case MGN_1M:
+	case MGN_2M:
+	case MGN_5_5M:
+	case MGN_11M:
+	case MGN_6M:
+	case MGN_9M:
+	case MGN_12M:
+	case MGN_18M:
+	case MGN_24M:
+	case MGN_36M:
+	case MGN_48M:
+	case MGN_54M:
+		return _TRUE;
+	default:
+		return _FALSE;
+	}
+}
+
+/*
+ * Check the requested rate against the band, the tuned width and the TX
+ * chains. A request the 8814 cannot send exactly is refused: sending it at
+ * another rate would misreport what went on air.
+ */
+static int rtw_inject_resolve_rate(_adapter *padapter, const struct rtw_inject_req *req,
+				   struct rtw_inject_rate *r)
+{
+	HAL_DATA_TYPE *hal = GET_HAL_DATA(padapter);
+	bool band_5g = hal->current_band_type == BAND_ON_5G;
+	u8 mcs, stbc, nsts;
+
+	r->bw = CHANNEL_WIDTH_20;
+	r->nss = 1;
+
+	switch (req->rate_kind) {
+	case RTW_INJECT_RATE_LEGACY:
+		/* no CCK on 5 GHz */
+		if (!rtw_inject_legacy_rate(req->legacy) || (band_5g && IS_CCK_RATE(req->legacy)))
+			return -EINVAL;
+		r->rate = req->legacy;
+		return 0;
+
+	case RTW_INJECT_RATE_HT:
+		/* MCS 32 (duplicate 40 MHz) is not supported */
+		if (req->mcs > 31)
+			return -EINVAL;
+		r->rate = MGN_MCS0 + req->mcs;
+		r->nss = req->mcs / 8 + 1;
+		/* 20L and 20U are 20 MHz frames: sent on the primary channel */
+		if ((req->mcs_known & IEEE80211_RADIOTAP_MCS_HAVE_BW) &&
+		    (req->mcs_flags & IEEE80211_RADIOTAP_MCS_BW_MASK) == IEEE80211_RADIOTAP_MCS_BW_40)
+			r->bw = CHANNEL_WIDTH_40;
+		r->sgi = (req->mcs_known & IEEE80211_RADIOTAP_MCS_HAVE_GI) &&
+			 (req->mcs_flags & IEEE80211_RADIOTAP_MCS_SGI);
+		r->ldpc = (req->mcs_known & IEEE80211_RADIOTAP_MCS_HAVE_FEC) &&
+			  (req->mcs_flags & IEEE80211_RADIOTAP_MCS_FEC_LDPC);
+		if (req->mcs_known & IEEE80211_RADIOTAP_MCS_HAVE_STBC) {
+			stbc = (req->mcs_flags & IEEE80211_RADIOTAP_MCS_STBC_MASK) >>
+			       IEEE80211_RADIOTAP_MCS_STBC_SHIFT;
+			/* the descriptor's STBC doubles the streams, nothing else */
+			if (stbc && stbc != r->nss)
+				return -EINVAL;
+			r->stbc = !!stbc;
+		}
+		break;
+
+	case RTW_INJECT_RATE_VHT:
+		mcs = req->vht_mcs_nss >> 4;
+		r->nss = req->vht_mcs_nss & 0x0f;
+		if (!band_5g || !r->nss || r->nss > 4 || mcs > 9)
+			return -EINVAL;
+		r->rate = MGN_VHT1SS_MCS0 + (r->nss - 1) * 10 + mcs;
+		if (req->vht_known & IEEE80211_RADIOTAP_VHT_KNOWN_BANDWIDTH) {
+			switch (req->vht_bw) {
+			case 0:
+				break;
+			case 1:
+				r->bw = CHANNEL_WIDTH_40;
+				break;
+			case 4:
+				r->bw = CHANNEL_WIDTH_80;
+				break;
+			default:
+				/* sideband encodings and 160 MHz */
+				return -EINVAL;
+			}
+		}
+		/* VHT leaves MCS 9 undefined at 20 MHz for 1, 2 and 4 streams, MCS 6 at 80 MHz for 3 */
+		if ((mcs == 9 && r->bw == CHANNEL_WIDTH_20 && r->nss != 3) ||
+		    (mcs == 6 && r->bw == CHANNEL_WIDTH_80 && r->nss == 3))
+			return -EINVAL;
+		r->sgi = (req->vht_known & IEEE80211_RADIOTAP_VHT_KNOWN_GI) &&
+			 (req->vht_flags & IEEE80211_RADIOTAP_VHT_FLAG_SGI);
+		r->stbc = (req->vht_known & IEEE80211_RADIOTAP_VHT_KNOWN_STBC) &&
+			  (req->vht_flags & IEEE80211_RADIOTAP_VHT_FLAG_STBC);
+		r->ldpc = !!(req->vht_coding & IEEE80211_RADIOTAP_CODING_LDPC_USER0);
+		break;
+
+	default:
+		return 0;
+	}
+
+	nsts = r->stbc ? 2 * r->nss : r->nss;
+	if (nsts > GET_HAL_TX_NSS(padapter))
+		return -EINVAL;
+	/* no wider than the channel the radio is tuned to */
+	if (r->bw != CHANNEL_WIDTH_20 &&
+	    (r->bw > hal->current_channel_bw || hal->current_channel_bw > CHANNEL_WIDTH_80))
+		return -EINVAL;
+
+	return 0;
+}
+
+static void rtw_inject_set_rate(_adapter *padapter, const struct rtw_inject_rate *r,
+				struct pkt_attrib *pattrib)
+{
+	static const u8 ht_raid[] = {
+		RATEID_IDX_GN_N1SS, RATEID_IDX_GN_N2SS, RATEID_IDX_BGN_3SS, RATEID_IDX_BGN_4SS
+	};
+	static const u8 vht_raid[] = {
+		RATEID_IDX_VHT_1SS, RATEID_IDX_VHT_2SS, RATEID_IDX_VHT_3SS, RATEID_IDX_VHT_4SS
+	};
+
+	pattrib->rate = r->rate;
+	if (IS_HT_RATE(r->rate) || IS_VHT_RATE(r->rate)) {
+		pattrib->raid = IS_HT_RATE(r->rate) ? ht_raid[r->nss - 1] : vht_raid[r->nss - 1];
+		pattrib->ht_en = _TRUE;
+		pattrib->bwmode = r->bw;
+		pattrib->sgi = r->sgi;
+		pattrib->ldpc = r->ldpc;
+		pattrib->stbc = r->stbc;
+	} else
+		pattrib->raid = rtw_get_mgntframe_raid(padapter,
+				IS_CCK_RATE(r->rate) ? WIRELESS_11B : WIRELESS_11G);
+}
+
+/*
+ * The main transmit(tx) entry
+ *
+ * Return
+ *	1	enqueue
+ *	0	success, hardware will handle this xmit frame(packet)
+ *	<0	fail
+ */
 s32 rtw_monitor_xmit_entry(struct sk_buff *skb, struct net_device *ndev)
 {
 	u16 frame_ctl;
@@ -4575,6 +4760,7 @@ s32 rtw_monitor_xmit_entry(struct sk_buff *skb, struct net_device *ndev)
 	unsigned char	*pframe;
 	unsigned int len, rtap_len = 0;
 	struct rtw_inject_req req = { 0 };
+	struct rtw_inject_rate rate = { 0 };
 	/* a monitor vif (iw interface add) injects through its own netdev */
 	bool vif = ndev != padapter->pnetdev;
 	u8 *txq_stopped = vif ? &pxmitpriv->mon_vif_txq_stopped : &pxmitpriv->mon_txq_stopped;
@@ -4605,6 +4791,8 @@ s32 rtw_monitor_xmit_entry(struct sk_buff *skb, struct net_device *ndev)
 	if (unlikely(!pskb_may_pull(skb, rtap_len)))
 		goto fail;
 	if (unlikely(rtw_inject_parse_radiotap(skb->data, rtap_len, &req)))
+		goto fail;
+	if (unlikely(rtw_inject_resolve_rate(padapter, &req, &rate)))
 		goto fail;
 #endif /* CONFIG_CUSTOMER_ALIBABA_GENERAL */
 	len = skb->len - rtap_len;
@@ -4660,14 +4848,9 @@ s32 rtw_monitor_xmit_entry(struct sk_buff *skb, struct net_device *ndev)
 	pwlanhdr = (struct rtw_ieee80211_hdr *)pframe;
 	frame_ctl = le16_to_cpu(pwlanhdr->frame_ctl);
 	pattrib = &pmgntframe->attrib;
-	if ((frame_ctl & RTW_IEEE80211_FCTL_FTYPE) == RTW_IEEE80211_FTYPE_DATA) {
-		update_monitor_frame_attrib(padapter, pattrib);
-
-		if (is_broadcast_mac_addr(pwlanhdr->addr1) ||
-		    (len >= RTW_INJECT_ADDR3_END && is_broadcast_mac_addr(pwlanhdr->addr3)))
-			pattrib->rate = MGN_24M;
-	} else
-		update_mgntframe_attrib(padapter, pattrib);
+	update_monitor_frame_attrib(padapter, pattrib);
+	if (req.rate_kind != RTW_INJECT_RATE_DEFAULT)
+		rtw_inject_set_rate(padapter, &rate, pattrib);
 
 	pattrib->retry_ctrl = _FALSE;
 	pattrib->pktlen = len;
