@@ -1439,6 +1439,7 @@ void rtw_hal_c2h_pkt_pre_hdl(_adapter *adapter, u8 *buf, u16 len)
 
 	if (rtw_hal_c2h_pkt_hdr_parse(adapter, buf, len, &id, &seq, &plen, &payload) != _SUCCESS) {
 		parse_fail = 1;
+		rtw_rx_drop(&adapter->recvpriv, RTW_RX_SKIP_C2H_LEN);
 		goto exit;
 	}
 
@@ -1450,7 +1451,7 @@ void rtw_hal_c2h_pkt_pre_hdl(_adapter *adapter, u8 *buf, u16 len)
 
 exit:
 	if (parse_fail)
-		RTW_ERR("%s parse fail, buf=%p, len=:%u\n", __func__, buf, len);
+		RTW_DBG("%s parse fail, buf=%p, len=:%u\n", __func__, buf, len);
 	else if (ret != _SUCCESS || DBG_C2H_PKT_PRE_HDL > 0) {
 		RTW_PRINT("%s: id=0x%02x, seq=%u, plen=%u, %s %s\n", __func__, id, seq, plen
 			, hdl_here ? "handle" : "enqueue"

@@ -77,6 +77,21 @@ mutant "payload offset ignores the shift" $P \
 mutant "payload offset ignores the driver info" $P \
 	's/pkt->data = desc \+ RTL8814A_RXD_SIZE \+ drvinfo_sz \+ shift_sz;/pkt->data = desc + RTL8814A_RXD_SIZE + shift_sz;/'
 
+mutant "C2H: empty report accepted" $P \
+	's/if \(len <= RTL8814A_C2H_HDR_SIZE \|\| len > RTL8814A_C2H_MAX_LEN\)/if (len > RTL8814A_C2H_MAX_LEN)/'
+mutant "C2H: oversize report accepted" $P \
+	's/if \(len <= RTL8814A_C2H_HDR_SIZE \|\| len > RTL8814A_C2H_MAX_LEN\)/if (len <= RTL8814A_C2H_HDR_SIZE)/'
+mutant "C2H: per-ID minimum not applied" $P \
+	's/if \(c2h->plen < rtl8814a_c2h_min_plen\(c2h->id\)\)\n\t\treturn RTL8814A_C2H_SHORT;\n//'
+mutant "C2H: RA report minimum too small" $P \
+	's/return 4;\t\/\* rate, MAC ID, -, state \*\//return 3;/'
+mutant "C2H: TX report minimum too small" $P \
+	's/return 6;\t\/\* MAC ID, TX ok, TX fail, initial rate \*\//return 5;/'
+mutant "C2H: TX statistics minimum too small" $P \
+	's/return 5;\t\/\* index, packets, retries \*\//return 4;/'
+mutant "C2H: debug code minimum too small" $P \
+	's/return 12;\t\/\* function, number, five 16-bit values \*\//return 11;/'
+
 H=rtw_rx_frame.h
 mutant "header: frames shorter than an ACK classified" $H \
 	's/if \(len < RTW_RX_HDR_MIN\)\n\t\treturn RTW_RX_HDR_SHORT;\n//'

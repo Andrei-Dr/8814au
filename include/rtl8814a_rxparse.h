@@ -191,4 +191,63 @@ rtl8814a_rx_agg_next(struct rtl8814a_rx_agg *agg, struct rtl8814a_rx_pkt *pkt)
 	return res;
 }
 
+/*
+ * Firmware reports (C2H): a byte of ID, a byte of sequence number, then the
+ * payload. The handlers read fixed offsets of the payload, so each ID has a
+ * least payload length; a report shorter than that is not handed to them.
+ * Handlers that walk a variable part bound it themselves.
+ */
+#define RTL8814A_C2H_HDR_SIZE	2
+#define RTL8814A_C2H_MAX_LEN	256
+
+#define RTL8814A_C2H_ID_AP_REQ_TXRPT	0x04
+#define RTL8814A_C2H_ID_RA_RPT		0x0c
+#define RTL8814A_C2H_ID_SPC_STAT	0x0d
+#define RTL8814A_C2H_ID_DBG_CODE	0xfe
+
+enum rtl8814a_c2h_res {
+	RTL8814A_C2H_OK = 0,
+	RTL8814A_C2H_BAD_LEN,	/* no payload, or longer than any report */
+	RTL8814A_C2H_SHORT,	/* shorter than the fields its ID carries */
+};
+
+struct rtl8814a_c2h {
+	const u8 *payload;	/* plen bytes */
+	u8 id;
+	u8 seq;
+	u8 plen;
+};
+
+static inline u8 rtl8814a_c2h_min_plen(u8 id)
+{
+	switch (id) {
+	case RTL8814A_C2H_ID_AP_REQ_TXRPT:
+		return 6;	/* MAC ID, TX ok, TX fail, initial rate */
+	case RTL8814A_C2H_ID_RA_RPT:
+		return 4;	/* rate, MAC ID, -, state */
+	case RTL8814A_C2H_ID_SPC_STAT:
+		return 5;	/* index, packets, retries */
+	case RTL8814A_C2H_ID_DBG_CODE:
+		return 12;	/* function, number, five 16-bit values */
+	default:
+		return 1;
+	}
+}
+
+static inline enum rtl8814a_c2h_res
+rtl8814a_c2h_parse(const u8 *data, u32 len, struct rtl8814a_c2h *c2h)
+{
+	if (len <= RTL8814A_C2H_HDR_SIZE || len > RTL8814A_C2H_MAX_LEN)
+		return RTL8814A_C2H_BAD_LEN;
+
+	c2h->id = data[0];
+	c2h->seq = data[1];
+	c2h->payload = data + RTL8814A_C2H_HDR_SIZE;
+	c2h->plen = (u8)(len - RTL8814A_C2H_HDR_SIZE);
+
+	if (c2h->plen < rtl8814a_c2h_min_plen(c2h->id))
+		return RTL8814A_C2H_SHORT;
+	return RTL8814A_C2H_OK;
+}
+
 #endif /* __RTL8814A_RXPARSE_H__ */

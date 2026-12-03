@@ -255,6 +255,11 @@ void odm_c2h_ra_para_report_handler(void *dm_void, u8 *cmd_buf, u8 cmd_len)
 	u8 mode = cmd_buf[0]; /*Retry Penalty, NH, NL*/
 	u8 i;
 
+	/* modes 1, 2 and 5 print cmd_buf[1..11], mode 4 cmd_buf[1..2], mode 3 what is there */
+	if (cmd_len < (mode == RADBG_DEBUG_MONITOR3 ? 1 :
+		       mode == RADBG_DEBUG_MONITOR4 ? 3 : 12))
+		return;
+
 	PHYDM_DBG(dm, DBG_FW_TRACE, "[%s] [mode: %d]----------------------->\n",
 		  __func__, mode);
 

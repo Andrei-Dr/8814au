@@ -1200,20 +1200,22 @@ bool rtw_hal_c2h_reg_hdr_parse(_adapter *adapter, u8 *buf, u8 *id, u8 *seq, u8 *
 #ifdef CONFIG_FW_C2H_PKT
 bool rtw_hal_c2h_pkt_hdr_parse(_adapter *adapter, u8 *buf, u16 len, u8 *id, u8 *seq, u8 *plen, u8 **payload)
 {
-	HAL_DATA_TYPE *HalData = GET_HAL_DATA(adapter);
-	bool ret = _FAIL;
+	struct rtl8814a_c2h c2h;
 
-	if (!buf || len > 256 || len < 3)
-		goto exit;
+	BUILD_BUG_ON(RTL8814A_C2H_ID_AP_REQ_TXRPT != C2H_AP_REQ_TXRPT);
+	BUILD_BUG_ON(RTL8814A_C2H_ID_RA_RPT != C2H_RA_RPT);
+	BUILD_BUG_ON(RTL8814A_C2H_ID_SPC_STAT != C2H_SPC_STAT);
+	BUILD_BUG_ON(RTL8814A_C2H_ID_DBG_CODE != PHYDM_C2H_DBG_CODE);
 
-	*id = C2H_ID_88XX(buf);
-	*seq = C2H_SEQ_88XX(buf);
-	*plen = len - 2;
-	*payload = C2H_PAYLOAD_88XX(buf);
-	ret = _SUCCESS;
+	/* also checks that the report carries the fields its handler reads */
+	if (!buf || rtl8814a_c2h_parse(buf, len, &c2h) != RTL8814A_C2H_OK)
+		return _FAIL;
 
-exit:
-	return ret;
+	*id = c2h.id;
+	*seq = c2h.seq;
+	*plen = c2h.plen;
+	*payload = (u8 *)c2h.payload;
+	return _SUCCESS;
 }
 #endif /* CONFIG_FW_C2H_PKT */
 

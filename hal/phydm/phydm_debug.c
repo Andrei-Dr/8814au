@@ -5585,13 +5585,20 @@ void phydm_fw_trace_handler_code(void *dm_void, u8 *buffer, u8 cmd_len)
 {
 #ifdef CONFIG_PHYDM_DEBUG_FUNCTION
 	struct dm_struct *dm = (struct dm_struct *)dm_void;
-	u8 function = buffer[0];
-	u8 dbg_num = buffer[1];
-	u16 content_0 = (((u16)buffer[3]) << 8) | ((u16)buffer[2]);
-	u16 content_1 = (((u16)buffer[5]) << 8) | ((u16)buffer[4]);
-	u16 content_2 = (((u16)buffer[7]) << 8) | ((u16)buffer[6]);
-	u16 content_3 = (((u16)buffer[9]) << 8) | ((u16)buffer[8]);
-	u16 content_4 = (((u16)buffer[11]) << 8) | ((u16)buffer[10]);
+	u8 function, dbg_num;
+	u16 content_0, content_1, content_2, content_3, content_4;
+
+	/* twelve bytes are read: the caller's per-ID minimum, checked here too */
+	if (cmd_len < 12)
+		return;
+
+	function = buffer[0];
+	dbg_num = buffer[1];
+	content_0 = (((u16)buffer[3]) << 8) | ((u16)buffer[2]);
+	content_1 = (((u16)buffer[5]) << 8) | ((u16)buffer[4]);
+	content_2 = (((u16)buffer[7]) << 8) | ((u16)buffer[6]);
+	content_3 = (((u16)buffer[9]) << 8) | ((u16)buffer[8]);
+	content_4 = (((u16)buffer[11]) << 8) | ((u16)buffer[10]);
 
 	if (cmd_len > 12)
 		PHYDM_DBG(dm, DBG_FW_TRACE,

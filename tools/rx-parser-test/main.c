@@ -14,6 +14,7 @@ int main(int argc, char **argv)
 
 	test_agg(iters, seed);
 	test_hdr(seed);
+	test_c2h(iters, seed);
 
 	printf("%lu checks, %lu failures (%lu random rounds, seed %llu)\n",
 		t_checks, t_failures, iters, (unsigned long long)seed);

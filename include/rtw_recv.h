@@ -393,7 +393,8 @@ struct rtw_rx_urb_stats {
 	DROP(MON_STOPPED, mon_stopped)	/* monitor: driver stopping */ \
 	SKIP(CRC_ERR, crc_err)		/* FCS error, not asked for */ \
 	SKIP(ICV_ERR, icv_err)		/* ICV error, not asked for */ \
-	SKIP(C2H_DESC, c2h_desc)	/* firmware report with a bad descriptor */
+	SKIP(C2H_DESC, c2h_desc)	/* firmware report with a bad descriptor */ \
+	SKIP(C2H_LEN, c2h_len)		/* firmware report shorter than the fields of its ID */
 
 enum rtw_rx_drop_reason {
 #define RTW_RX_DROP_ENUM(id, name) RTW_RX_DROP_##id,
