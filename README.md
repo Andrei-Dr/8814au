@@ -2,11 +2,11 @@
 
 **Linux Driver for USB WiFi Adapters based on the RTL8814AU Chipset**
 
-[![license](https://img.shields.io/badge/license-GPL-brightgreen.svg)](LICENSE) ![kernel](https://img.shields.io/badge/kernel-5.4--6.18.x-blue.svg) ![arch](https://img.shields.io/badge/arch-x86__64%20%7C%20arm%20%7C%20arm64-orange.svg) ![dkms](https://img.shields.io/badge/DKMS-supported-purple.svg)
+[![license](https://img.shields.io/badge/license-GPL-brightgreen.svg)](LICENSE) ![kernel](https://img.shields.io/badge/kernel-5.4%2B-blue.svg) ![arch](https://img.shields.io/badge/arch-x86__64%20%7C%20arm%20%7C%20arm64-orange.svg) ![dkms](https://img.shields.io/badge/DKMS-supported-purple.svg)
 
 Fork of [morrownr/8814au](https://github.com/morrownr/8814au) focused on monitor mode, packet injection and the
-receive path, with every change validated on real hardware. The changes below are tested on kernel 6.1 on a
-Raspberry Pi 1 (ARMv6) with an ALFA AWUS1900; the inherited code base builds for kernels 5.4 to 6.18.
+receive path. The changes below are tested on real hardware (kernel 6.1 on a Raspberry Pi 1 with an ALFA AWUS1900)
+unless marked otherwise; see Known limitations for kernel versions that do not build yet.
 
 ## What this fork changes
 
@@ -18,7 +18,7 @@ Raspberry Pi 1 (ARMv6) with an ALFA AWUS1900; the inherited code base builds for
 | `get_channel` op: `iw dev <if> info` and `iwconfig` report the channel, width and center frequency (upstream #156) | b5f27b2 |
 | No kernel WARNING on every monitor channel set (dropped a `cfg80211_ch_switch_notify` call) | 79e8fda |
 | 80 MHz monitor channels tune the correct primary channel; invalid 80 MHz requests are refused | b82fafe |
-| Monitor capture keeps third-party data frames after any `ip link set down/up`, injection selftest, scan attempt or module reload (the RX filters used to close) | 52bfd4d, 4f16fee, 2f96b33, 0a9ef67 |
+| Monitor capture keeps third-party data frames after any `ip link set down/up`, injection selftest, scan attempt or module reload (the RX filters used to close) | 52bfd4d, 4f16fee, 0a9ef67; 2f96b33 (resume and first open in monitor, code review only) |
 | A CRC/ICV error frame no longer aborts the rest of a USB RX aggregate | f66f5f3 |
 | Radiotap signal and bandwidth are correct for every MPDU of an A-MPDU, not only the first; VHT MCS/NSS reported in the right user slot | a6a70e4 |
 | Radiotap A-MPDU status field | 75ed533 |
@@ -35,7 +35,7 @@ Raspberry Pi 1 (ARMv6) with an ALFA AWUS1900; the inherited code base builds for
 |:---|:---|
 | Adding or deleting a monitor interface no longer deadlocks (cfg80211 netdev registration) | 5ab57f7 |
 | Monitor interface wdev freed in its destructor | 312a57f |
-| Adding or deleting a station/AP netdev no longer deadlocks; deleting the primary interface returns `-EOPNOTSUPP` instead of hanging | 23e19fc |
+| Deleting the primary interface returns `-EOPNOTSUPP` instead of hanging; builds with `RTW_SINGLE_WIPHY` also add and delete station/AP netdevs without deadlocking (not tested on hardware) | 23e19fc |
 | RX aggregate drops are counted and parsing continues after an skb allocation failure | cada676 |
 | AP mode honors the VHT IEs from hostapd | cdb883a |
 
@@ -70,6 +70,8 @@ Raspberry Pi 1 (ARMv6) with an ALFA AWUS1900; the inherited code base builds for
   NetworkManager are not affected.
 - An AP that falls back to 20 MHz for a legacy client does not switch back to 40/80 MHz.
 - Radiotap TSFT comes from a TSF that does not advance in monitor mode, so it is not a usable timestamp.
+- The build fails on kernels whose cfg80211 prototypes differ from what the version checks expect: distro
+  kernels with backported changes (for example Ubuntu 24.04's 6.8) and mainline 6.14 to 6.16.
 
 ---
 
