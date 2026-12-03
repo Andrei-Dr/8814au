@@ -4130,7 +4130,12 @@ static sint fill_radiotap_hdr(_adapter *padapter, union recv_frame *precvframe, 
 
 	/* push to skb */
 	pskb = (_pkt *)buf;
+	/* also un-shares a clone of the USB aggregate before the push */
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 26))
+	if (skb_cow_head(pskb, rt_len)) {
+#else
 	if (skb_headroom(pskb) < rt_len) {
+#endif
 		RTW_INFO("%s:%d %s headroom is too small.\n", __FILE__, __LINE__, __func__);
 		ret = _FAIL;
 		return ret;

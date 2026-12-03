@@ -56,7 +56,7 @@ int rtw_os_alloc_recvframe(_adapter *padapter, union recv_frame *precvframe, u8 
 {
 	int res = _SUCCESS;
 	u8	shift_sz = 0;
-	u32	skb_len, alloc_sz;
+	u32	skb_len, alloc_sz, rtap_room;
 	_pkt	*pkt_copy = NULL;
 	struct rx_pkt_attrib *pattrib = &precvframe->u.hdr.attrib;
 
@@ -86,9 +86,13 @@ int rtw_os_alloc_recvframe(_adapter *padapter, union recv_frame *precvframe, u8 
 		alloc_sz += 14;
 	}
 
-	pkt_copy = rtw_skb_alloc(alloc_sz);
+	/* monitor frames get a radiotap header (up to 48 bytes) pushed in front */
+	rtap_room = MLME_IS_MONITOR(padapter) ? 64 : 0;
+
+	pkt_copy = rtw_skb_alloc(alloc_sz + rtap_room);
 
 	if (pkt_copy) {
+		skb_reserve(pkt_copy, rtap_room);
 		pkt_copy->dev = padapter->pnetdev;
 		pkt_copy->len = skb_len;
 		precvframe->u.hdr.pkt = pkt_copy;
