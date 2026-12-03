@@ -26,6 +26,7 @@ unless marked otherwise; see Known limitations for which kernels the build is ve
 | Injection applies backpressure (`ENOBUFS`) instead of silently dropping frames | 81cf501 |
 | Monitor RX byte and injected TX frame counters | 4ac1b41 |
 | Injected frames with a malformed radiotap header (length below 8 or past the frame) or that are too large are dropped and counted in `tx_dropped`; a radiotap length below 8 used to hang the CPU | f33a1aa |
+| An injected frame refused because TX is disabled counts in `tx_dropped`, not as sent (code review only) | 3bb3676 |
 | Monitor frames that never reach the network stack (radiotap fill failure, full backlog) count as `rx_dropped`, not as received (backlog drop: code review only) | 0ce4099, b0b483f |
 | Injection through a monitor interface added with `iw ... type monitor` is memory safe and shares the bounded entry of the primary interface (code review only) | eb9b986, 40d6ada, 7ff2994 |
 | Injected frames honor radiotap: the frame's own sequence number, no hardware retries unless `DATA_RETRIES` asks, and the requested `RATE`/`MCS`/`VHT` with width and coding (no rate fallback); verified on air with a second radio | 48a23d7, 4c5ef48, 384d2a3, aaf7b4a |
@@ -44,12 +45,16 @@ unless marked otherwise; see Known limitations for which kernels the build is ve
 | RX aggregate drops are counted and parsing continues after an skb allocation failure | cada676 |
 | AP mode honors the VHT IEs from hostapd | cdb883a |
 | `iw dev <if> scan` right after association returns: a scan answered from cache now completes after the scan request returns | f32465b |
+| Module unload no longer logs RX URB warnings for the endpoints it disabled itself | acda77f |
 | RX frames shorter than their FCS are dropped instead of wrapping the length (out-of-bounds read; code review only) | 1914162 |
 | RX fragment reassembly is bounded by the first fragment's buffer and accepts only fragments that continue the same MSDU (heap overflow; code review only) | dbf022b, 43f8e94, d0adf5d, 0a0a992 |
 | Received frames shorter than the header or fixed fields they are parsed by, and RX descriptors with out-of-range fields, are dropped and counted (code review only) | 7494cfe, fb4e090, 155c656, 1ffe8d6, f21de81 |
 | An RX URB that fails to submit, to allocate or to complete is retried instead of lost; RX URB counters in `ethtool -S` (counters verified on hardware; retry paths code review only) | fc2f9fe, 04aabc9, 0883b86, 021b125, e8cf510 |
-| Closing or unplugging the adapter during a scan completes the scan instead of leaving cfg80211 a freed request (use after free; code review only) | 0e7e8d3, 7076857 |
+| Closing or unplugging the adapter during a scan completes the scan instead of leaving cfg80211 a freed request (use after free; code review only); a scan on a monitor interface added with `iw` is refused with `-EOPNOTSUPP` | 0e7e8d3, 7076857, 03fdaec |
 | A station freed in the middle of a fragmented frame returns its fragments to the pool (leak; code review only) | 42376e7 |
+| An RX frame without an skb is dropped and counted; it used to be cloned from the USB aggregate, whose bytes the next transfer overwrote while the hardware checksum verdict still vouched for them (data corruption; code review only) | bce2915 |
+| The interface rename ioctl copies only the bytes passed and refuses an unterminated or invalid name before the interface is torn down (out-of-bounds read; code review only) | 5acbac7 |
+| TSSI trim values for 5 GHz channels 167-177 are no longer stored past their array (8822C/8812F calibration code built into this driver, not run on the 8814A; code review only) | 397d90f |
 
 </details>
 
@@ -75,6 +80,7 @@ unless marked otherwise; see Known limitations for which kernels the build is ve
 | The selftest also sends malformed frames and checks exact TX counts (`--malformed no` skips that phase) | 7f82b6f, 2a2bcf0 |
 | The build reads kernel API shapes (cfg80211 ops, notify helpers, kthread, NAPI, USB driver fields) from the target kernel headers instead of version and RHEL checks, so kernels with backported changes build | 4559a40, eb280a4, 01a4179 |
 | Builds on RHEL 8.10 and 9.9 and on mainline 7.2/7.3 (`wireless_dev` key/station ops, new remain-on-channel and mgmt-tx prototypes, `strncpy` removal); transmit callbacks have kCFI-correct prototypes | a45579d, 688e156, 57cc9d6, 87f8de9, b498e1d |
+| Non-default builds: `CONFIG_TDLS=y` probes the `tdls_mgmt` link_id argument from the headers and builds without `CONFIG_TDLS_AUTOSETUP`; `CONFIG_RTW_WIFI_HAL=y` no longer uses `strncpy` | 9308a4f, 1fcb911, c4c3751 |
 | Reproducible builds: no build-directory paths embedded in the module | 4ecd0bc |
 
 </details>
