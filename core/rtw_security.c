@@ -1652,7 +1652,6 @@ u32	rtw_aes_encrypt(_adapter *padapter, u8 *pxmitframe)
 static sint aes_decipher(u8 *key, uint	hdrlen,
 			 u8 *pframe, uint plen)
 {
-	static u8	message[MAX_MSG_SIZE];
 	uint	qc_exists, a4_exists, i, j, payload_remainder,
 		num_blocks, payload_index;
 	sint res = _SUCCESS;
@@ -1683,6 +1682,10 @@ static sint aes_decipher(u8 *key, uint	hdrlen,
 	_rtw_memset((void *)aes_out, 0, 16);
 	_rtw_memset((void *)padded_buffer, 0, 16);
 
+	/* plen: payload and the 8-byte MIC; without a MIC the lengths below wrap */
+	if (plen < 8)
+		return _FAIL;
+
 	/* start to decrypt the payload */
 
 	num_blocks = (plen - 8) / 16; /* (plen including LLC, payload_length and mic ) */
@@ -1706,16 +1709,12 @@ static sint aes_decipher(u8 *key, uint	hdrlen,
 		((frtype | frsubtype) == WIFI_DATA_CFPOLL) ||
 		((frtype | frsubtype) == WIFI_DATA_CFACKPOLL)) {
 		qc_exists = 1;
-		if (hdrlen != WLAN_HDR_A3_QOS_LEN && hdrlen != WLAN_HDR_A4_QOS_LEN)
-			hdrlen += 2;
 	} /* only for data packet . add for CONFIG_IEEE80211W, none 11w also can use */
 	else if ((frtype == WIFI_DATA) &&
 		 ((frsubtype == 0x08) ||
 		  (frsubtype == 0x09) ||
 		  (frsubtype == 0x0a) ||
 		  (frsubtype == 0x0b))) {
-		if (hdrlen != WLAN_HDR_A3_QOS_LEN && hdrlen != WLAN_HDR_A4_QOS_LEN)
-			hdrlen += 2;
 		qc_exists = 1;
 	} else
 		qc_exists = 0;
@@ -1765,9 +1764,12 @@ static sint aes_decipher(u8 *key, uint	hdrlen,
 			pframe[payload_index++] = chain_buffer[j];
 	}
 
-	/* start to calculate the mic	 */
-	if ((hdrlen + plen + 8) <= MAX_MSG_SIZE)
-		_rtw_memcpy((void *)message, pframe, (hdrlen + plen + 8)); /* 8 is for ext iv len */
+	/*
+	 * start to calculate the mic: over the frame itself, whose payload is
+	 * now plain text and whose MIC is still as received. (This used to
+	 * work on a copy of the frame in a static 2048-byte array, which every
+	 * longer frame overran, and to encrypt that copy again for nothing.)
+	 */
 
 
 	pn_vector[0] = pframe[hdrlen];
@@ -1783,7 +1785,7 @@ static sint aes_decipher(u8 *key, uint	hdrlen,
 		mic_iv,
 		qc_exists,
 		a4_exists,
-		message,
+		pframe,
 		plen - 8,
 		pn_vector,
 		frtype /* add for CONFIG_IEEE80211W, none 11w also can use */
@@ -1792,12 +1794,12 @@ static sint aes_decipher(u8 *key, uint	hdrlen,
 	construct_mic_header1(
 		mic_header1,
 		hdrlen,
-		message,
+		pframe,
 		frtype /* add for CONFIG_IEEE80211W, none 11w also can use */
 	);
 	construct_mic_header2(
 		mic_header2,
-		message,
+		pframe,
 		a4_exists,
 		qc_exists
 	);
@@ -1817,7 +1819,7 @@ static sint aes_decipher(u8 *key, uint	hdrlen,
 	aes128k128d(key, chain_buffer, aes_out);
 
 	for (i = 0; i < num_blocks; i++) {
-		bitwise_xor(aes_out, &message[payload_index], chain_buffer);
+		bitwise_xor(aes_out, &pframe[payload_index], chain_buffer);
 
 		payload_index += 16;
 		aes128k128d(key, chain_buffer, aes_out);
@@ -1828,7 +1830,7 @@ static sint aes_decipher(u8 *key, uint	hdrlen,
 		for (j = 0; j < 16; j++)
 			padded_buffer[j] = 0x00;
 		for (j = 0; j < payload_remainder; j++)
-			padded_buffer[j] = message[payload_index++];
+			padded_buffer[j] = pframe[payload_index++];
 		bitwise_xor(aes_out, padded_buffer, chain_buffer);
 		aes128k128d(key, chain_buffer, aes_out);
 
@@ -1837,53 +1839,12 @@ static sint aes_decipher(u8 *key, uint	hdrlen,
 	for (j = 0 ; j < 8; j++)
 		mic[j] = aes_out[j];
 
-	/* Insert MIC into payload */
-	for (j = 0; j < 8; j++)
-		message[payload_index + j] = mic[j];
-
-	payload_index = hdrlen + 8;
-	for (i = 0; i < num_blocks; i++) {
-		construct_ctr_preload(
-			ctr_preload,
-			a4_exists,
-			qc_exists,
-			message,
-			pn_vector,
-			i + 1,
-			frtype); /* add for CONFIG_IEEE80211W, none 11w also can use */
-		aes128k128d(key, ctr_preload, aes_out);
-		bitwise_xor(aes_out, &message[payload_index], chain_buffer);
-		for (j = 0; j < 16; j++)
-			message[payload_index++] = chain_buffer[j];
-	}
-
-	if (payload_remainder > 0) {        /* If there is a short final block, then pad it,*/
-		/* encrypt it and copy the unpadded part back  */
-		construct_ctr_preload(
-			ctr_preload,
-			a4_exists,
-			qc_exists,
-			message,
-			pn_vector,
-			num_blocks + 1,
-			frtype); /* add for CONFIG_IEEE80211W, none 11w also can use */
-
-		for (j = 0; j < 16; j++)
-			padded_buffer[j] = 0x00;
-		for (j = 0; j < payload_remainder; j++)
-			padded_buffer[j] = message[payload_index + j];
-		aes128k128d(key, ctr_preload, aes_out);
-		bitwise_xor(aes_out, padded_buffer, chain_buffer);
-		for (j = 0; j < payload_remainder; j++)
-			message[payload_index++] = chain_buffer[j];
-	}
-
-	/* Encrypt the MIC */
+	/* encrypt the computed MIC with counter block 0, as the sender did */
 	construct_ctr_preload(
 		ctr_preload,
 		a4_exists,
 		qc_exists,
-		message,
+		pframe,
 		pn_vector,
 		0,
 		frtype); /* add for CONFIG_IEEE80211W, none 11w also can use */
@@ -1891,18 +1852,16 @@ static sint aes_decipher(u8 *key, uint	hdrlen,
 	for (j = 0; j < 16; j++)
 		padded_buffer[j] = 0x00;
 	for (j = 0; j < 8; j++)
-		padded_buffer[j] = message[j + hdrlen + 8 + plen - 8];
+		padded_buffer[j] = mic[j];
 
 	aes128k128d(key, ctr_preload, aes_out);
 	bitwise_xor(aes_out, padded_buffer, chain_buffer);
-	for (j = 0; j < 8; j++)
-		message[payload_index++] = chain_buffer[j];
 
-	/* compare the mic */
+	/* compare it with the MIC behind the payload */
 	for (i = 0; i < 8; i++) {
-		if (pframe[hdrlen + 8 + plen - 8 + i] != message[hdrlen + 8 + plen - 8 + i]) {
-			RTW_INFO("aes_decipher:mic check error mic[%d]: pframe(%x) != message(%x)\n",
-				i, pframe[hdrlen + 8 + plen - 8 + i], message[hdrlen + 8 + plen - 8 + i]);
+		if (pframe[hdrlen + 8 + plen - 8 + i] != chain_buffer[i]) {
+			RTW_INFO("aes_decipher:mic check error mic[%d]: pframe(%x) != computed(%x)\n",
+				i, pframe[hdrlen + 8 + plen - 8 + i], chain_buffer[i]);
 			res = _FAIL;
 		}
 	}
@@ -2019,6 +1978,12 @@ u32	rtw_aes_decrypt(_adapter *padapter, u8 *precvframe)
 				printk("\n");
 			}
 #endif
+
+			/* signed: a frame shorter than its header and CCMP header must not wrap */
+			if (length < 8) {
+				res = _FAIL;
+				goto exit;
+			}
 
 			res = aes_decipher(prwskey, prxattrib->hdrlen, pframe, length);
 
