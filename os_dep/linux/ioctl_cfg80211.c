@@ -10103,19 +10103,150 @@ static int cfg80211_rtw_get_channel(struct wiphy *wiphy
 }
 #endif /* (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 8, 0)) */
 
+/*
+ * Kernels where an op takes the wireless_dev instead of the net_device (mainline
+ * 7.1, RHEL 9.x) get a wrapper with the kernel's exact prototype around the
+ * net_device implementation. A wireless_dev without a net_device (a P2P device)
+ * has no keys or stations here.
+ */
+#if (RTW_ADD_KEY_TAKES_WDEV || RTW_GET_KEY_TAKES_WDEV || RTW_DEL_KEY_TAKES_WDEV \
+	|| RTW_SET_DEFAULT_MGMT_KEY_TAKES_WDEV) && !RTW_KEY_OPS_HAVE_LINK_ID
+#error "key ops that take a wireless_dev are expected to take a link_id"
+#endif
+
+#if RTW_ADD_KEY_TAKES_WDEV
+static int cfg80211_rtw_add_key_wdev(struct wiphy *wiphy, struct wireless_dev *wdev,
+	int link_id, u8 key_index, bool pairwise, const u8 *mac_addr, struct key_params *params)
+{
+	if (!wdev->netdev)
+		return -EOPNOTSUPP;
+	return cfg80211_rtw_add_key(wiphy, wdev->netdev, link_id, key_index, pairwise, mac_addr, params);
+}
+#define RTW_OP_ADD_KEY cfg80211_rtw_add_key_wdev
+#else
+#define RTW_OP_ADD_KEY cfg80211_rtw_add_key
+#endif
+
+#if RTW_GET_KEY_TAKES_WDEV
+static int cfg80211_rtw_get_key_wdev(struct wiphy *wiphy, struct wireless_dev *wdev,
+	int link_id, u8 key_index, bool pairwise, const u8 *mac_addr, void *cookie,
+	void (*callback)(void *cookie, struct key_params *))
+{
+	if (!wdev->netdev)
+		return -EOPNOTSUPP;
+	return cfg80211_rtw_get_key(wiphy, wdev->netdev, link_id, key_index, pairwise, mac_addr, cookie, callback);
+}
+#define RTW_OP_GET_KEY cfg80211_rtw_get_key_wdev
+#else
+#define RTW_OP_GET_KEY cfg80211_rtw_get_key
+#endif
+
+#if RTW_DEL_KEY_TAKES_WDEV
+static int cfg80211_rtw_del_key_wdev(struct wiphy *wiphy, struct wireless_dev *wdev,
+	int link_id, u8 key_index, bool pairwise, const u8 *mac_addr)
+{
+	if (!wdev->netdev)
+		return -EOPNOTSUPP;
+	return cfg80211_rtw_del_key(wiphy, wdev->netdev, link_id, key_index, pairwise, mac_addr);
+}
+#define RTW_OP_DEL_KEY cfg80211_rtw_del_key_wdev
+#else
+#define RTW_OP_DEL_KEY cfg80211_rtw_del_key
+#endif
+
+#if RTW_SET_DEFAULT_MGMT_KEY_TAKES_WDEV
+static int cfg80211_rtw_set_default_mgmt_key_wdev(struct wiphy *wiphy, struct wireless_dev *wdev,
+	int link_id, u8 key_index)
+{
+	if (!wdev->netdev)
+		return -EOPNOTSUPP;
+	return cfg80211_rtw_set_default_mgmt_key(wiphy, wdev->netdev, link_id, key_index);
+}
+#define RTW_OP_SET_DEFAULT_MGMT_KEY cfg80211_rtw_set_default_mgmt_key_wdev
+#else
+#define RTW_OP_SET_DEFAULT_MGMT_KEY cfg80211_rtw_set_default_mgmt_key
+#endif
+
+#if RTW_GET_STATION_TAKES_WDEV
+static int cfg80211_rtw_get_station_wdev(struct wiphy *wiphy, struct wireless_dev *wdev,
+	const u8 *mac, struct station_info *sinfo)
+{
+	if (!wdev->netdev)
+		return -EOPNOTSUPP;
+	return cfg80211_rtw_get_station(wiphy, wdev->netdev, mac, sinfo);
+}
+#define RTW_OP_GET_STATION cfg80211_rtw_get_station_wdev
+#else
+#define RTW_OP_GET_STATION cfg80211_rtw_get_station
+#endif
+
+#ifdef CONFIG_AP_MODE
+#if RTW_ADD_STATION_TAKES_WDEV
+static int cfg80211_rtw_add_station_wdev(struct wiphy *wiphy, struct wireless_dev *wdev,
+	const u8 *mac, struct station_parameters *params)
+{
+	if (!wdev->netdev)
+		return -EOPNOTSUPP;
+	return cfg80211_rtw_add_station(wiphy, wdev->netdev, mac, params);
+}
+#define RTW_OP_ADD_STATION cfg80211_rtw_add_station_wdev
+#else
+#define RTW_OP_ADD_STATION cfg80211_rtw_add_station
+#endif
+
+#if RTW_DEL_STATION_TAKES_WDEV
+static int cfg80211_rtw_del_station_wdev(struct wiphy *wiphy, struct wireless_dev *wdev,
+	struct station_del_parameters *params)
+{
+	if (!wdev->netdev)
+		return -EOPNOTSUPP;
+	return cfg80211_rtw_del_station(wiphy, wdev->netdev, params);
+}
+#define RTW_OP_DEL_STATION cfg80211_rtw_del_station_wdev
+#else
+#define RTW_OP_DEL_STATION cfg80211_rtw_del_station
+#endif
+
+#if RTW_CHANGE_STATION_TAKES_WDEV
+static int cfg80211_rtw_change_station_wdev(struct wiphy *wiphy, struct wireless_dev *wdev,
+	const u8 *mac, struct station_parameters *params)
+{
+	if (!wdev->netdev)
+		return -EOPNOTSUPP;
+	return cfg80211_rtw_change_station(wiphy, wdev->netdev, mac, params);
+}
+#define RTW_OP_CHANGE_STATION cfg80211_rtw_change_station_wdev
+#else
+#define RTW_OP_CHANGE_STATION cfg80211_rtw_change_station
+#endif
+
+#if RTW_DUMP_STATION_TAKES_WDEV
+static int cfg80211_rtw_dump_station_wdev(struct wiphy *wiphy, struct wireless_dev *wdev,
+	int idx, u8 *mac, struct station_info *sinfo)
+{
+	if (!wdev->netdev)
+		return -EOPNOTSUPP;
+	return cfg80211_rtw_dump_station(wiphy, wdev->netdev, idx, mac, sinfo);
+}
+#define RTW_OP_DUMP_STATION cfg80211_rtw_dump_station_wdev
+#else
+#define RTW_OP_DUMP_STATION cfg80211_rtw_dump_station
+#endif
+#endif /* CONFIG_AP_MODE */
+
 static struct cfg80211_ops rtw_cfg80211_ops = {
 	.change_virtual_intf = cfg80211_rtw_change_iface,
-	.add_key = cfg80211_rtw_add_key,
-	.get_key = cfg80211_rtw_get_key,
-	.del_key = cfg80211_rtw_del_key,
+	.add_key = RTW_OP_ADD_KEY,
+	.get_key = RTW_OP_GET_KEY,
+	.del_key = RTW_OP_DEL_KEY,
 	.set_default_key = cfg80211_rtw_set_default_key,
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 30))
-	.set_default_mgmt_key = cfg80211_rtw_set_default_mgmt_key,
+	.set_default_mgmt_key = RTW_OP_SET_DEFAULT_MGMT_KEY,
 #endif
 #if defined(CONFIG_GTK_OL) && (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 1, 0))
 	.set_rekey_data = cfg80211_rtw_set_rekey_data,
 #endif /*CONFIG_GTK_OL*/
-	.get_station = cfg80211_rtw_get_station,
+	.get_station = RTW_OP_GET_STATION,
 	.scan = cfg80211_rtw_scan,
 	.set_wiphy_params = cfg80211_rtw_set_wiphy_params,
 	.connect = cfg80211_rtw_connect,
@@ -10147,10 +10278,10 @@ static struct cfg80211_ops rtw_cfg80211_ops = {
 	.set_mac_acl = cfg80211_rtw_set_mac_acl,
 #endif
 
-	.add_station = cfg80211_rtw_add_station,
-	.del_station = cfg80211_rtw_del_station,
-	.change_station = cfg80211_rtw_change_station,
-	.dump_station = cfg80211_rtw_dump_station,
+	.add_station = RTW_OP_ADD_STATION,
+	.del_station = RTW_OP_DEL_STATION,
+	.change_station = RTW_OP_CHANGE_STATION,
+	.dump_station = RTW_OP_DUMP_STATION,
 	.change_bss = cfg80211_rtw_change_bss,
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 29))
 	.set_txq_params = cfg80211_rtw_set_txq_params,
