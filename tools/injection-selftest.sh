@@ -132,20 +132,28 @@ readback_channel="$(awk '$1=="channel"{print $2; exit}' "$OUTDIR/iw-info.txt")"
 readback_width="$(sed -n 's/.*width: \([0-9]*\) MHz.*/\1/p' "$OUTDIR/iw-info.txt" | head -n 1)"
 readback_center="$(sed -n 's/.*center1: \([0-9]*\) MHz.*/\1/p' "$OUTDIR/iw-info.txt" | head -n 1)"
 
-before_tx="$(cat "/sys/class/net/$IFACE/statistics/tx_packets" 2>/dev/null || echo 0)"
-before_bytes="$(cat "/sys/class/net/$IFACE/statistics/tx_bytes" 2>/dev/null || echo 0)"
+ifstat() { cat "/sys/class/net/$IFACE/statistics/$1" 2>/dev/null || echo 0; }
 
-python3 - "$IFACE" >"$OUTDIR/python.log" <<'PY'
+# One phase per call: "valid" sends three well-formed frames, "malformed" sends
+# frames the driver must drop without stalling the transmit path.
+inject() {
+	python3 - "$IFACE" "$1" <<'PY'
 import socket
-import struct
 import sys
+import time
 
-iface = sys.argv[1]
+iface, phase = sys.argv[1], sys.argv[2]
 
-def send(frame: bytes) -> None:
+def send(name: str, frame: bytes) -> None:
     s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW)
     s.bind((iface, 0))
-    s.send(frame)
+    t0 = time.monotonic()
+    try:
+        s.send(frame)
+        res = "sent"
+    except OSError as e:
+        res = "refused:" + e.strerror.replace(" ", "_")
+    print("frame=%s len=%d %s send_ms=%d" % (name, len(frame), res, (time.monotonic() - t0) * 1000))
     s.close()
 
 # radiotap headers with len 12/14/18 to exercise parser paths
@@ -163,17 +171,43 @@ seq = b"\x10\x00"
 reason = b"\x07\x00"
 mgmt = fc + dur + da + sa + bssid + seq + reason
 
-for rt in (rt12, rt14, rt18):
-    send(rt + mgmt)
-
-print("sent_frames=3")
+if phase == "valid":
+    for name, rt in (("rt12", rt12), ("rt14", rt14), ("rt18", rt18)):
+        send(name, rt + mgmt)
+else:
+    # it_len below the 8-byte fixed header (0, 4, 7)
+    for n in (0, 4, 7):
+        send("it_len%d" % n, bytes([0x00, 0x00, n, 0x00, 0x00, 0x00, 0x00, 0x00]) + mgmt)
+    # it_len past the end of the frame
+    send("it_len_past_end", bytes([0x00, 0x00, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00]) + mgmt)
+    # radiotap header with no 802.11 frame behind it
+    send("empty_frame", rt12)
+    # 802.11 frame one byte longer than a management xmit buffer holds (2048 minus the
+    # 48-byte TX descriptor). The netdev MTU keeps the stack from passing it today
+    # (refused, not counted); the case guards the bound if the MTU ever grows.
+    send("oversize", rt12 + mgmt + bytes(2001 - len(mgmt)))
 PY
+}
 
+before_tx="$(ifstat tx_packets)"
+before_bytes="$(ifstat tx_bytes)"
+before_drop="$(ifstat tx_dropped)"
+inject valid >"$OUTDIR/python.log"
 sleep 1
-after_tx="$(cat "/sys/class/net/$IFACE/statistics/tx_packets" 2>/dev/null || echo 0)"
-after_bytes="$(cat "/sys/class/net/$IFACE/statistics/tx_bytes" 2>/dev/null || echo 0)"
+after_tx="$(ifstat tx_packets)"
+after_bytes="$(ifstat tx_bytes)"
+valid_delta_drop=$(($(ifstat tx_dropped) - before_drop))
 delta_pkts=$((after_tx - before_tx))
 delta_bytes=$((after_bytes - before_bytes))
+
+mal_before_tx="$(ifstat tx_packets)"
+mal_before_drop="$(ifstat tx_dropped)"
+inject malformed >>"$OUTDIR/python.log"
+sleep 1
+mal_delta_tx=$(($(ifstat tx_packets) - mal_before_tx))
+mal_delta_drop=$(($(ifstat tx_dropped) - mal_before_drop))
+mal_sent="$(grep -cE '^frame=(it_len|empty|oversize)[a-z_0-9]* len=[0-9]+ sent ' "$OUTDIR/python.log" || true)"
+slow_sends="$(awk '{split($NF, a, "="); if (a[2] + 0 > 500) c++} END {print c + 0}' "$OUTDIR/python.log")"
 dmesg_tail="$OUTDIR/dmesg-tail.txt"
 dmesg | awk -v m="$dmesg_marker" 'seen; index($0, m) {seen = 1}' >"$dmesg_tail" 2>/dev/null || true
 marker_seen="$(dmesg | grep -c "$dmesg_marker" || true)"
@@ -187,6 +221,7 @@ warn_hits="$(awk '/WARNING:/{c++} END{print c+0}' "$dmesg_tail" 2>/dev/null || e
 	echo "before_bytes=$before_bytes"
 	echo "after_bytes=$after_bytes"
 	echo "delta_bytes=$delta_bytes"
+	echo "malformed_sent=$mal_sent malformed_delta_tx=$mal_delta_tx malformed_delta_dropped=$mal_delta_drop slow_sends=$slow_sends"
 	echo "dmesg_error_hits=$error_hits"
 	echo "dmesg_warning_hits=$warn_hits"
 	echo "channel_set=$CHANNEL"
@@ -217,15 +252,25 @@ if [ "$readback_width" != "$WIDTH" ] || [ "$readback_center" != "$expect_center"
 fi
 echo "PASS: monitor channel $CHANNEL, $WIDTH MHz, center $expect_center MHz reported back by iw dev info"
 
-if [ "$delta_pkts" -gt 0 ] || [ "$delta_bytes" -gt 0 ]; then
-	echo "PASS: monitor injection TX counters increased after test frames"
-	exit 0
+# Counted on hand-off to the driver, not on air: this proves the driver
+# accepted every frame, a second radio has to prove transmission.
+if [ "$delta_pkts" -ne 3 ] || [ "$delta_bytes" -le 0 ]; then
+	echo "FAIL: 3 valid frames injected, tx_packets moved by $delta_pkts and tx_bytes by $delta_bytes"
+	exit 1
 fi
-
-if [ "$error_hits" -eq 0 ]; then
-	echo "PASS: monitor injection frames sent from userspace with no driver-side error signatures"
-	exit 0
+if [ "$valid_delta_drop" -ne 0 ]; then
+	echo "FAIL: tx_dropped moved by $valid_delta_drop while 3 valid frames were injected"
+	exit 1
 fi
+echo "PASS: all 3 valid injected frames were accepted by the driver, none counted as dropped"
 
-echo "CHECK: monitor injection needs deeper repro (driver-side error signatures seen)"
-exit 2
+if [ "$slow_sends" -gt 0 ]; then
+	echo "FAIL: $slow_sends injected frame(s) took over 500 ms to send (see $OUTDIR/python.log)"
+	exit 1
+fi
+if [ "$mal_delta_tx" -ne 0 ] || [ "$mal_delta_drop" -ne "$mal_sent" ]; then
+	echo "FAIL: $mal_sent malformed frames reached the driver: tx_packets moved by $mal_delta_tx, tx_dropped by $mal_delta_drop (want 0 and $mal_sent)"
+	exit 1
+fi
+echo "PASS: $mal_sent malformed frames dropped and counted in tx_dropped, no transmit stall"
+exit 0
