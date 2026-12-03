@@ -668,6 +668,9 @@ int rtw_recv_monitor(_adapter *padapter, union recv_frame *precv_frame)
 	skb->pkt_type = PACKET_OTHERHOST;
 	skb->protocol = htons(0x0019); /* ETH_P_80211_RAW */
 
+	/* monitor frames bypass count_rx_stats(); rx_pkts is counted by the caller */
+	precvpriv->rx_bytes += skb->len;
+
 	rtw_netif_rx(padapter->pnetdev, skb);
 
 	/* pointers to NULL before rtw_free_recvframe() */

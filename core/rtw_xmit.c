@@ -4545,6 +4545,15 @@ s32 rtw_monitor_xmit_entry(struct sk_buff *skb, struct net_device *ndev)
 
 	dump_mgntframe(padapter, pmgntframe);
 
+	/*
+	 * injected frames bypass rtw_count_tx_stats(); count them for the
+	 * netdev unless dump_mgntframe() dropped them (RTW_CANNOT_RUN)
+	 */
+	if (!RTW_CANNOT_RUN(padapter)) {
+		padapter->xmitpriv.tx_pkts++;
+		padapter->xmitpriv.tx_bytes += len;
+	}
+
 fail:
 #ifdef CONFIG_MONITOR_MODE_XMIT
 	rtw_endofpktfile(&pktfile);
