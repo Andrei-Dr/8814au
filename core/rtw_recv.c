@@ -3984,88 +3984,29 @@ exit:
 }
 #endif
 
+/*
+ * Push the radiotap header in front of a monitor frame. The header itself is
+ * built by rtw_rx_rtap_build() from the values gathered here.
+ */
 static sint fill_radiotap_hdr(_adapter *padapter, union recv_frame *precvframe, u8 *buf)
 {
-#if 0
-#define RTW_RX_RADIOTAP_PRESENT (\
-				 (1 << IEEE80211_RADIOTAP_TSFT)              | \
-				 (1 << IEEE80211_RADIOTAP_FLAGS)             | \
-				 (1 << IEEE80211_RADIOTAP_RATE)              | \
-				 (1 << IEEE80211_RADIOTAP_CHANNEL)           | \
-				 (0 << IEEE80211_RADIOTAP_FHSS)              | \
-				 (1 << IEEE80211_RADIOTAP_DBM_ANTSIGNAL)     | \
-				 (1 << IEEE80211_RADIOTAP_DBM_ANTNOISE)      | \
-				 (0 << IEEE80211_RADIOTAP_LOCK_QUALITY)      | \
-				 (0 << IEEE80211_RADIOTAP_TX_ATTENUATION)    | \
-				 (0 << IEEE80211_RADIOTAP_DB_TX_ATTENUATION) | \
-				 (0 << IEEE80211_RADIOTAP_DBM_TX_POWER)      | \
-				 (1 << IEEE80211_RADIOTAP_ANTENNA)           | \
-				 (1 << IEEE80211_RADIOTAP_DB_ANTSIGNAL)      | \
-				 (0 << IEEE80211_RADIOTAP_DB_ANTNOISE)       | \
-				 (0 << IEEE80211_RADIOTAP_RX_FLAGS)          | \
-				 (0 << IEEE80211_RADIOTAP_TX_FLAGS)          | \
-				 (0 << IEEE80211_RADIOTAP_RTS_RETRIES)       | \
-				 (0 << IEEE80211_RADIOTAP_DATA_RETRIES)      | \
-				 (0 << IEEE80211_RADIOTAP_MCS)               | \
-				 (0 << IEEE80211_RADIOTAP_RADIOTAP_NAMESPACE)| \
-				 (0 << IEEE80211_RADIOTAP_VENDOR_NAMESPACE)  | \
-				 (0 << IEEE80211_RADIOTAP_EXT)               | \
-				 0)
-
-	/* (0 << IEEE80211_RADIOTAP_AMPDU_STATUS)      | \ */
-	/* (0 << IEEE80211_RADIOTAP_VHT)               | \ */
-#endif
-
-#ifndef IEEE80211_RADIOTAP_RX_FLAGS
-#define IEEE80211_RADIOTAP_RX_FLAGS 14
-#endif
-
-#ifndef IEEE80211_RADIOTAP_MCS
-#define IEEE80211_RADIOTAP_MCS 19
-#endif
-#ifndef IEEE80211_RADIOTAP_AMPDU_STATUS
-#define IEEE80211_RADIOTAP_AMPDU_STATUS 20
-#endif
-#ifndef IEEE80211_RADIOTAP_VHT
-#define IEEE80211_RADIOTAP_VHT 21
-#endif
-
 #ifndef IEEE80211_RADIOTAP_F_BADFCS
 #define IEEE80211_RADIOTAP_F_BADFCS 0x40 /* bad FCS */
 #endif
 
-	sint ret = _SUCCESS;
 	struct rx_pkt_attrib *pattrib = &precvframe->u.hdr.attrib;
 	struct recv_priv *precvpriv = &padapter->recvpriv;
-	u8 have_phy = 0, in_ampdu = 0, bw = 0, nss;
-	s8 signal = 0;
+	HAL_DATA_TYPE *pHalData = GET_HAL_DATA(padapter);
 	_pkt *skb = (_pkt *)buf;
 	/* transmitter address: frames of one PPDU share it (absent in ACK/CTS) */
 	const u8 *ta = rtw_rx_frame_ta(skb->data, skb->len);
 	u8 cur_ch = rtw_get_oper_ch(padapter);
+	struct rtw_rx_rtap rtap;
+	u8 hdr_buf[RTW_RX_RTAP_MAX_LEN];
+	unsigned int rt_len;
+	u8 *ptr;
 
-	HAL_DATA_TYPE *pHalData = GET_HAL_DATA(padapter);
-
-	u16 tmp_16bit = 0;
-
-	u8 data_rate[] = {
-		2, 4, 11, 22, /* CCK */
-		12, 18, 24, 36, 48, 72, 96, 108, /* OFDM */
-		0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, /* HT MCS index */
-		16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31,
-		0, 1, 2, 3, 4, 5, 6, 7, 8, 9, /* VHT Nss 1 */
-		0, 1, 2, 3, 4, 5, 6, 7, 8, 9, /* VHT Nss 2 */
-		0, 1, 2, 3, 4, 5, 6, 7, 8, 9, /* VHT Nss 3 */
-		0, 1, 2, 3, 4, 5, 6, 7, 8, 9, /* VHT Nss 4 */
-	};
-
-	_pkt *pskb = NULL;
-
-	struct ieee80211_radiotap_header *rtap_hdr = NULL;
-	u8 *ptr = NULL;
-
-	u8 hdr_buf[64] = {0};
-	u16 rt_len = 8;
+	_rtw_memset(&rtap, 0, sizeof(rtap));
 
 	/*
 	 * Bandwidth and signal come from the PHY status, which only the first
@@ -4076,11 +4017,11 @@ static sint fill_radiotap_hdr(_adapter *padapter, union recv_frame *precvframe, 
 	 * not inherit the previous A-MPDU's fields.
 	 */
 	if (pattrib->physt && pattrib->bw < CHANNEL_WIDTH_MAX) {
-		have_phy = 1;
-		bw = pattrib->bw;
-		signal = pattrib->phy_info.recv_signal_power;
-		precvpriv->mon_ppdu_bw = bw;
-		precvpriv->mon_ppdu_signal = signal;
+		rtap.have_bw = 1;
+		rtap.bw = pattrib->bw;
+		rtap.signal = pattrib->phy_info.recv_signal_power;
+		precvpriv->mon_ppdu_bw = rtap.bw;
+		precvpriv->mon_ppdu_signal = rtap.signal;
 		precvpriv->mon_ppdu_ch = cur_ch;
 		precvpriv->mon_ppdu_rate = pattrib->data_rate;
 		precvpriv->mon_ppdu_scrambler = pattrib->scrambler;
@@ -4090,262 +4031,62 @@ static sint fill_radiotap_hdr(_adapter *padapter, union recv_frame *precvframe, 
 		if (precvpriv->mon_ppdu_valid) {
 			/* first MPDU of a new A-MPDU */
 			precvpriv->mon_ampdu_ref++;
-			in_ampdu = 1;
+			rtap.in_ampdu = 1;
 		}
 	} else if (!pattrib->physt && pattrib->paggr && precvpriv->mon_ppdu_valid
 		&& ta && precvpriv->mon_ppdu_ch == cur_ch
 		&& precvpriv->mon_ppdu_rate == pattrib->data_rate
 		&& precvpriv->mon_ppdu_scrambler == pattrib->scrambler
 		&& _rtw_memcmp(precvpriv->mon_ppdu_ta, ta, ETH_ALEN)) {
-		have_phy = 1;
-		in_ampdu = 1;
-		bw = precvpriv->mon_ppdu_bw;
-		signal = precvpriv->mon_ppdu_signal;
+		rtap.have_bw = 1;
+		rtap.in_ampdu = 1;
+		rtap.bw = precvpriv->mon_ppdu_bw;
+		rtap.signal = precvpriv->mon_ppdu_signal;
 	} else {
 		precvpriv->mon_ppdu_valid = 0;
 	}
 
-	/* create header */
-	rtap_hdr = (struct ieee80211_radiotap_header *)&hdr_buf[0];
-	rtap_hdr->it_version = PKTHDR_RADIOTAP_VERSION;
-
-	/* tsft */
-	if (pattrib->tsfl) {
-		u64 tmp_64bit;
-
-		rtap_hdr->it_present |= (1 << IEEE80211_RADIOTAP_TSFT);
-		tmp_64bit = cpu_to_le64(pattrib->tsfl);
-		memcpy(&hdr_buf[rt_len], &tmp_64bit, 8);
-		rt_len += 8;
-	}
+	rtap.have_signal = rtap.have_bw;
+	rtap.ampdu_ref = precvpriv->mon_ampdu_ref;
+	rtap.rate = pattrib->data_rate;
 
 	/* flags */
-	rtap_hdr->it_present |= (1 << IEEE80211_RADIOTAP_FLAGS);
-	if (0)
-		hdr_buf[rt_len] |= IEEE80211_RADIOTAP_F_CFP;
-
-	if (0)
-		hdr_buf[rt_len] |= IEEE80211_RADIOTAP_F_SHORTPRE;
-
 	if ((pattrib->encrypt == 1) || (pattrib->encrypt == 5))
-		hdr_buf[rt_len] |= IEEE80211_RADIOTAP_F_WEP;
-
+		rtap.flags |= IEEE80211_RADIOTAP_F_WEP;
 	if (pattrib->mfrag)
-		hdr_buf[rt_len] |= IEEE80211_RADIOTAP_F_FRAG;
-
-		/* monitor mode keeps the FCS the MAC appends (RCR_APPFCS) */
+		rtap.flags |= IEEE80211_RADIOTAP_F_FRAG;
+	/* monitor mode keeps the FCS the MAC appends (RCR_APPFCS) */
 	if (MLME_IS_MONITOR(padapter) && rtw_hal_rcr_check(padapter, RCR_APPFCS))
-		hdr_buf[rt_len] |= IEEE80211_RADIOTAP_F_FCS;
-
-	if (0)
-		hdr_buf[rt_len] |= IEEE80211_RADIOTAP_F_DATAPAD;
-
+		rtap.flags |= IEEE80211_RADIOTAP_F_FCS;
 	if (pattrib->crc_err)
-		hdr_buf[rt_len] |= IEEE80211_RADIOTAP_F_BADFCS;
-
-	if (pattrib->sgi) {
-		/* Currently unspecified but used */
-		hdr_buf[rt_len] |= 0x80;
-	}
-	rt_len += 1;
-
-	/* rate */
-	if (pattrib->data_rate <= DESC_RATE54M) {
-		rtap_hdr->it_present |= (1 << IEEE80211_RADIOTAP_RATE);
-		if (pattrib->data_rate <= DESC_RATE11M) {
-			/* CCK */
-			hdr_buf[rt_len] = data_rate[pattrib->data_rate];
-		} else {
-			/* OFDM */
-			hdr_buf[rt_len] = data_rate[pattrib->data_rate];
-		}
-	}
-	rt_len += 1; /* force padding 1 byte for aligned */
+		rtap.flags |= IEEE80211_RADIOTAP_F_BADFCS;
 
 	/* channel */
-	tmp_16bit = 0;
-	rtap_hdr->it_present |= (1 << IEEE80211_RADIOTAP_CHANNEL);
-	tmp_16bit = rtw_ch2freq(rtw_get_oper_ch(padapter));
-	memcpy(&hdr_buf[rt_len], &tmp_16bit, 2);
-	rt_len += 2;
-
-	/* channel flags */
-//	tmp_16bit = 0;
-//	if (pHalData->current_band_type == BAND_ON_2_4G)
-//		tmp_16bit |= cpu_to_le16(IEEE80211_CHAN_2GHZ);
-//	else /*BAND_ON_5G*/
-//		tmp_16bit |= cpu_to_le16(IEEE80211_CHAN_5GHZ);
-	// NOTE: tmp_16bit currently contains channel freq; we overwrite the value
-	// to reflect channel flags.
-	if (pHalData->current_band_type == BAND_ON_2_4G){
-		tmp_16bit = cpu_to_le16(IEEE80211_CHAN_2GHZ);
-	}
+	rtap.chan_freq = rtw_ch2freq(cur_ch);
+	if (pHalData->current_band_type == BAND_ON_2_4G)
+		rtap.chan_band = RTW_RTAP_CHAN_2GHZ;
 	else if (pHalData->current_band_type == BAND_ON_5G)
-		tmp_16bit = cpu_to_le16(IEEE80211_CHAN_5GHZ);
-	else { // BAND_ON_BOTH; decide based on frequency
-		if (tmp_16bit >= 5000) {
-			tmp_16bit = cpu_to_le16(IEEE80211_CHAN_5GHZ);
-		} else {
-			tmp_16bit = cpu_to_le16(IEEE80211_CHAN_2GHZ);
-		}
-	}
+		rtap.chan_band = RTW_RTAP_CHAN_5GHZ;
+	else /* BAND_ON_BOTH: decide based on frequency */
+		rtap.chan_band = rtap.chan_freq >= 5000 ? RTW_RTAP_CHAN_5GHZ : RTW_RTAP_CHAN_2GHZ;
 
-	if (pattrib->data_rate <= DESC_RATE54M) {
-		if (pattrib->data_rate <= DESC_RATE11M) {
-			/* CCK */
-			tmp_16bit |= cpu_to_le16(IEEE80211_CHAN_CCK);
-		} else {
-			/* OFDM */
-			tmp_16bit |= cpu_to_le16(IEEE80211_CHAN_OFDM);
-		}
-	} else
-		tmp_16bit |= cpu_to_le16(IEEE80211_CHAN_DYN);
-	memcpy(&hdr_buf[rt_len], &tmp_16bit, 2);
-	rt_len += 2;
+	rt_len = rtw_rx_rtap_build(&rtap, hdr_buf);
 
-	/* dBm Antenna Signal */
-	if (have_phy) {
-		rtap_hdr->it_present |= (1 << IEEE80211_RADIOTAP_DBM_ANTSIGNAL);
-		hdr_buf[rt_len] = (u8)signal;
-		rt_len += 1;
-	}
-
-#if 0
-	/* dBm Antenna Noise */
-	rtap_hdr->it_present |= (1 << IEEE80211_RADIOTAP_DBM_ANTNOISE);
-	hdr_buf[rt_len] = 0;
-	rt_len += 1;
-
-	/* Signal Quality */
-	rtap_hdr->it_present |= (1 << IEEE80211_RADIOTAP_LOCK_QUALITY);
-	hdr_buf[rt_len] = pattrib->phy_info.signal_quality;
-	rt_len += 1;
-#endif
-
-	/* Antenna */
-	rtap_hdr->it_present |= (1 << IEEE80211_RADIOTAP_ANTENNA);
-	hdr_buf[rt_len] = 0; /* pHalData->rf_type; */
-	rt_len += 1;
-
-	/* RX flags: u16, 2-byte aligned (the signal byte is optional) */
-	if (rt_len & 1)
-		rt_len++;
-	rtap_hdr->it_present |= (1 << IEEE80211_RADIOTAP_RX_FLAGS);
-#if 0
-	tmp_16bit = cpu_to_le16(0);
-	memcpy(ptr, &tmp_16bit, 1);
-#endif
-	rt_len += 2;
-
-	/* MCS information */
-	if (pattrib->data_rate >= DESC_RATEMCS0 && pattrib->data_rate <= DESC_RATEMCS31) {
-		rtap_hdr->it_present |= (1 << IEEE80211_RADIOTAP_MCS);
-		/*
-		 * known, flags: the RX descriptor and PHY status carry no GI, FEC
-		 * or STBC for this chip, so only the index and the bandwidth (when
-		 * a PHY status covers this PPDU) are claimed known.
-		 */
-		hdr_buf[rt_len] |= BIT1; /* MCS index known */
-		if (have_phy && bw <= CHANNEL_WIDTH_40) {
-			hdr_buf[rt_len] |= BIT0;
-			hdr_buf[rt_len + 1] |= (bw & 0x03);
-		}
-
-		rt_len += 2;
-
-		/* MCS rate index */
-		hdr_buf[rt_len] = data_rate[pattrib->data_rate];
-		rt_len += 1;
-	}
-
-	/*
-	 * A-MPDU status: MPDUs of one A-MPDU share a reference number. Only
-	 * emitted when the A-MPDU's first MPDU was seen; the chip reports no
-	 * last-subframe or delimiter CRC information.
-	 */
-	if (in_ampdu) {
-		u32 ref = cpu_to_le32(precvpriv->mon_ampdu_ref);
-
-		rt_len = (rt_len + 3) & ~3; /* u32, 4-byte aligned */
-		rtap_hdr->it_present |= (1 << IEEE80211_RADIOTAP_AMPDU_STATUS);
-		memcpy(&hdr_buf[rt_len], &ref, 4);
-		rt_len += 4;
-		rt_len += 2;	/* flags: nothing known */
-		rt_len += 2;	/* delimiter CRC, reserved */
-	}
-
-	/* VHT */
-	if (pattrib->data_rate >= DESC_RATEVHTSS1MCS0 && pattrib->data_rate <= DESC_RATEVHTSS4MCS9) {
-		rtap_hdr->it_present |= (1 << IEEE80211_RADIOTAP_VHT);
-
-		/* the VHT field is 2-byte aligned */
-		if (rt_len & 1)
-			rt_len++;
-
-		/*
-		 * known 16 bit, flags 8 bit: only the bandwidth can be known (from
-		 * the PPDU's PHY status); GI, STBC, LDPC, group ID and partial AID
-		 * are not reported by this chip.
-		 */
-		tmp_16bit = 0;
-		if (have_phy)
-			tmp_16bit |= BIT6;
-		tmp_16bit = cpu_to_le16(tmp_16bit);
-		memcpy(&hdr_buf[rt_len], &tmp_16bit, 2);
-		rt_len += 3;
-
-		/* bandwidth */
-		if (have_phy) {
-			if (bw == CHANNEL_WIDTH_40)
-				hdr_buf[rt_len] = 1;
-			else if (bw == CHANNEL_WIDTH_80)
-				hdr_buf[rt_len] = 4;
-			else if (bw == CHANNEL_WIDTH_160)
-				hdr_buf[rt_len] = 11;
-		}
-		rt_len += 1;
-
-		/* mcs_nss: a single-user PPDU is described in user 0 */
-		nss = (pattrib->data_rate - DESC_RATEVHTSS1MCS0) / 10 + 1;
-		hdr_buf[rt_len] = (data_rate[pattrib->data_rate] << 4) | nss;
-		rt_len += 4;
-
-		/* coding */
-		hdr_buf[rt_len] = 0;
-		rt_len += 1;
-
-		/* group_id */
-		hdr_buf[rt_len] = 0;
-		rt_len += 1;
-
-		/* partial_aid */
-		tmp_16bit = 0;
-		memcpy(&hdr_buf[rt_len], &tmp_16bit, 2);
-		rt_len += 2;
-	}
-
-	/* push to skb */
-	pskb = (_pkt *)buf;
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 26))
-	if (skb_cow_head(pskb, rt_len)) {
+	if (skb_cow_head(skb, rt_len)) {
 #else
-	if (skb_headroom(pskb) < rt_len) {
+	if (skb_headroom(skb) < rt_len) {
 #endif
 		RTW_INFO("%s:%d %s headroom is too small.\n", __FILE__, __LINE__, __func__);
-		ret = _FAIL;
-		return ret;
+		return _FAIL;
 	}
 
-	ptr = skb_push(pskb, rt_len);
-	if (ptr) {
-		rtap_hdr->it_len = cpu_to_le16(rt_len);
-		rtap_hdr->it_present = cpu_to_le32(rtap_hdr->it_present);
-		memcpy(ptr, rtap_hdr, rt_len);
-	} else
-		ret = _FAIL;
+	ptr = skb_push(skb, rt_len);
+	if (!ptr)
+		return _FAIL;
+	memcpy(ptr, hdr_buf, rt_len);
 
-	return ret;
-
+	return _SUCCESS;
 }
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 24))
 int recv_frame_monitor(_adapter *padapter, union recv_frame *rframe)

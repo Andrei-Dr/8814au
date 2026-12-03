@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * RX parser tests: usage rxparse_test [iterations [seed]]
- * Runs the fixed cases, then that many random rounds per suite.
+ * RX parser tests: usage rxparse_test [iterations [seed [radiotap.pcap]]]
+ * Runs the fixed cases, then that many random rounds per suite. With a third
+ * argument every radiotap header built is also written to that pcap file, for
+ * a dissector to judge (make pcap).
  */
 #include "t.h"
 
@@ -15,6 +17,7 @@ int main(int argc, char **argv)
 	test_agg(iters, seed);
 	test_hdr(seed);
 	test_c2h(iters, seed);
+	test_rtap(argc > 3 ? argv[3] : NULL);
 
 	printf("%lu checks, %lu failures (%lu random rounds, seed %llu)\n",
 		t_checks, t_failures, iters, (unsigned long long)seed);

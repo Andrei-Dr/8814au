@@ -90,8 +90,8 @@ int rtw_os_alloc_recvframe(_adapter *padapter, union recv_frame *precvframe, u8 
 		alloc_sz += 14;
 	}
 
-	/* monitor frames get a radiotap header (up to 48 bytes) pushed in front */
-	rtap_room = MLME_IS_MONITOR(padapter) ? 64 : 0;
+	/* monitor frames get a radiotap header pushed in front: room for the longest one */
+	rtap_room = MLME_IS_MONITOR(padapter) ? RTW_RX_RTAP_MAX_LEN : 0;
 
 	pkt_copy = rtw_skb_alloc(alloc_sz + rtap_room);
 

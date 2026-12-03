@@ -18,7 +18,7 @@ fail=0 total=0
 mutant() {
 	name=$1 file=$2 subst=$3
 	total=$((total + 1))
-	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtl8814a_rxparse.h "$inc"/rtw_rx_frame.h "$tmp"/ || exit 2
+	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtl8814a_rxparse.h "$inc"/rtw_rx_frame.h "$inc"/rtw_rx_radiotap.h "$tmp"/ || exit 2
 	perl -0pi -e "$subst" "$tmp/$file"
 	if cmp -s "$inc/$file" "$tmp/$file"; then
 		echo "STALE    $name: the pattern does not match $file"
@@ -135,6 +135,30 @@ mutant "accessor: BSSID of a short frame" $H \
 	's/if \(len < RTW_RX_HDR_A3\)\n\t\treturn NULL;\n\ttype = /type = /'
 mutant "accessor: BSSID of a control frame" $H \
 	's/if \(type != RTW_RX_FTYPE_MGMT && type != RTW_RX_FTYPE_DATA\)\n\t\treturn NULL;\n//'
+
+R=rtw_rx_radiotap.h
+mutant "radiotap: RX flags not aligned" $R \
+	's/\t\/\* RX flags: u16 \*\/\n\tlen = \(len \+ 1\) & ~1u;\n/\t\/* RX flags: u16 *\/\n/'
+mutant "radiotap: A-MPDU status not aligned" $R \
+	's/len = \(len \+ 3\) & ~3u;\n//'
+# The VHT field's alignment is not mutated: with the fields in front of it today it
+# always starts at an even offset, so removing the alignment changes no output.
+mutant "radiotap: no extension bit before the chain words" $R \
+	's/\tif \(left\)\n\t\tpresent \|= \(1u << RTW_RTAP_EXT\) \| \(1u << RTW_RTAP_NAMESPACE\);\n//'
+mutant "radiotap: last chain word announces another" $R \
+	's/if \(--left\)\n/--left;\n/'
+mutant "radiotap: common antenna field kept with chains" $R \
+	's/if \(!chains\) \{\n\t\tpresent \|= 1u << RTW_RTAP_ANTENNA;/{\n\t\tpresent |= 1u << RTW_RTAP_ANTENNA;/'
+mutant "radiotap: chain bits past the fourth counted" $R \
+	's/u8 chains = in->chain_mask & \(\(1u << RTW_RX_RTAP_CHAINS\) - 1\);/u8 chains = in->chain_mask;/'
+mutant "radiotap: chain antenna index wrong" $R \
+	's/buf\[len\+\+\] = \(u8\)i;/buf[len++] = 0;/'
+mutant "radiotap: signal emitted when unknown" $R \
+	's/if \(in->have_signal\) \{/if (in->have_bw) {/'
+mutant "radiotap: presence words not counted in the length" $R \
+	's/len = 4 \+ 4 \* words;/len = 8;/'
+mutant "radiotap: HT bandwidth claimed for 80 MHz" $R \
+	's/if \(in->have_bw && in->bw <= RTW_RTAP_BW_40\) \{/if (in->have_bw) {/'
 
 rm -rf "$tmp"
 echo "$((total - fail)) of $total mutants killed"

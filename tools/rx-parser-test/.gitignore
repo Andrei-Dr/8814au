@@ -4,3 +4,4 @@ rxparse_fuzz
 mutant.tmp/
 corpus/
 crash-*
+radiotap.pcap

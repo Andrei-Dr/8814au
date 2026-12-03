@@ -50,6 +50,7 @@
 #endif
 
 #include <rtw_rx_frame.h>
+#include <rtw_rx_radiotap.h>
 
 #define NR_RECVFRAME 256
 
