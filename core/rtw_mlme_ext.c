@@ -7584,6 +7584,13 @@ void update_mgntframe_attrib_addr(_adapter *padapter, struct xmit_frame *pmgntfr
 	_rtw_memcpy(pattrib->ta, get_addr2_ptr(pframe), ETH_ALEN);
 
 #if defined(CONFIG_BEAMFORMING) || defined(CONFIG_ANTENNA_DIVERSITY)
+	/*
+	 * Injected frames go out on the management mac_id with their own rate
+	 * and nothing steered to a peer: skip the locked station lookup.
+	 */
+	if (pattrib->inject.injected)
+		return;
+
 	sta = pattrib->psta;
 	if (!sta) {
 		sta = rtw_get_stainfo(&padapter->stapriv, pattrib->ra);
