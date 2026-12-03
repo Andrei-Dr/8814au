@@ -1960,6 +1960,26 @@ fail:
 
 union recv_frame *recvframe_chk_defrag(PADAPTER padapter, union recv_frame *precv_frame);
 
+/* bytes of fixed fields after the header, per management subtype */
+static const u8 mgmt_fixed_len[16] = {
+	4,	/* association request: capability, listen interval */
+	6,	/* association response: capability, status, AID */
+	10,	/* reassociation request: capability, listen interval, current AP */
+	6,	/* reassociation response */
+	0,	/* probe request */
+	12,	/* probe response: timestamp, beacon interval, capability */
+	10,	/* timing advertisement: timestamp, capability */
+	0,	/* reserved */
+	12,	/* beacon */
+	0,	/* ATIM */
+	2,	/* disassociation: reason */
+	6,	/* authentication: algorithm, transaction, status */
+	2,	/* deauthentication: reason */
+	1,	/* action: category */
+	1,	/* action no ack: category */
+	0,	/* reserved */
+};
+
 sint validate_recv_mgnt_frame(PADAPTER padapter, union recv_frame *precv_frame)
 {
 	struct sta_info *psta = precv_frame->u.hdr.psta
@@ -1972,6 +1992,13 @@ sint validate_recv_mgnt_frame(PADAPTER padapter, union recv_frame *precv_frame)
 	 * a fragment is dropped.
 	 */
 	if (precv_frame->u.hdr.attrib.mfrag || precv_frame->u.hdr.attrib.frag_num) {
+		padapter->recvpriv.rx_drop++;
+		return _FAIL;
+	}
+
+	/* the handlers read their subtype's fixed fields without a length check */
+	if (unlikely(precv_frame->u.hdr.len < WLAN_HDR_A3_LEN
+		+ mgmt_fixed_len[get_frame_sub_type(precv_frame->u.hdr.rx_data) >> 4])) {
 		padapter->recvpriv.rx_drop++;
 		return _FAIL;
 	}
