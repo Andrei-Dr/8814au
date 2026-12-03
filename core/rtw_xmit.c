@@ -4555,7 +4555,6 @@ s32 rtw_monitor_xmit_entry(struct sk_buff *skb, struct net_device *ndev)
 	struct rtw_ieee80211_hdr *pwlanhdr;
 	struct pkt_attrib	*pattrib;
 	struct xmit_frame		*pmgntframe;
-	struct mlme_ext_priv	*pmlmeext = &(padapter->mlmeextpriv);
 	struct xmit_priv	*pxmitpriv = &(padapter->xmitpriv);
 	unsigned char	*pframe;
 	unsigned int len, rtap_len = 0;
@@ -4656,13 +4655,19 @@ s32 rtw_monitor_xmit_entry(struct sk_buff *skb, struct net_device *ndev)
 
 	pattrib->retry_ctrl = _FALSE;
 	pattrib->pktlen = len;
-	/* control frames carry no sequence control field */
+	pattrib->inject.injected = 1;
+
+	/*
+	 * Injected frames go out with the sequence number they carry, not one
+	 * the MAC assigns, and leave the driver's own management counter
+	 * alone. Control frames carry no sequence control field.
+	 */
+	pattrib->inject.keep_seq = 1;
 	if (len >= RTW_INJECT_SEQ_END &&
-	    (frame_ctl & RTW_IEEE80211_FCTL_FTYPE) != RTW_IEEE80211_FTYPE_CTL) {
-		pmlmeext->mgnt_seq = GetSequence(pwlanhdr);
-		pattrib->seqnum = pmlmeext->mgnt_seq;
-		pmlmeext->mgnt_seq++;
-	}
+	    (frame_ctl & RTW_IEEE80211_FCTL_FTYPE) != RTW_IEEE80211_FTYPE_CTL)
+		pattrib->seqnum = GetSequence(pwlanhdr);
+	else
+		pattrib->seqnum = 0;
 	pattrib->last_txcmdsz = pattrib->pktlen;
 
 	dump_mgntframe(padapter, pmgntframe);

@@ -109,7 +109,8 @@ static s32 update_txdesc(struct xmit_frame *pxmitframe, u8 *pmem, s32 sz , u8 ba
 
 	/* offset 12 */
 
-	if (!pattrib->qos_en) {
+	/* injected frames keep the sequence number they carry */
+	if (!pattrib->qos_en && !pattrib->inject.keep_seq) {
 		/* HW sequence, to fix to use 0 queue. todo: 4AC packets to use auto queue select */
 		SET_TX_DESC_HWSEQ_EN_8814A(ptxdesc, 1); /* Hw set sequence number */
 		SET_TX_DESC_EN_HWEXSEQ_8814A(ptxdesc, 0);

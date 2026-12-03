@@ -416,6 +416,16 @@ struct pkt_attrib {
 	struct sta_info *psta;
 };
 #else
+/*
+ * TX descriptor settings a monitor injection entry takes from the injected
+ * frame instead of the driver defaults (rtw_monitor_xmit_entry). All zero
+ * for the driver's own frames: rtw_init_xmitframe() clears pkt_attrib.
+ */
+struct rtw_inject_ctl {
+	u8	injected;
+	u8	keep_seq;	/* send the frame's sequence number, not a hardware one */
+};
+
 /* reduce size */
 struct pkt_attrib {
 	u8	type;
@@ -483,6 +493,7 @@ struct pkt_attrib {
 	u8   mbssid;
 	u8	ldpc;
 	u8	stbc;
+	struct rtw_inject_ctl inject;
 #ifdef CONFIG_WMMPS_STA
 	u8	trigger_frame;
 #endif /* CONFIG_WMMPS_STA */
