@@ -1,14 +1,75 @@
-<img align="left" src="https://raw.githubusercontent.com/joseguzman1337/8814au/main/Gemini_Generated_Image_v0p2mpv0p2mpv0p2.png" width="140">
-
 # 8814au
 
 **Linux Driver for USB WiFi Adapters based on the RTL8814AU Chipset**
 
-[![license](https://img.shields.io/badge/license-GPL-brightgreen.svg)](https://github.com/joseguzman1337/8814au/blob/main/LICENSE) ![kernel](https://img.shields.io/badge/kernel-5.4--6.18.x-blue.svg) ![arch](https://img.shields.io/badge/arch-x86__64%20%7C%20arm%20%7C%20arm64-orange.svg) ![dkms](https://img.shields.io/badge/DKMS-supported-purple.svg)
+[![license](https://img.shields.io/badge/license-GPL-brightgreen.svg)](LICENSE) ![kernel](https://img.shields.io/badge/kernel-5.4--6.18.x-blue.svg) ![arch](https://img.shields.io/badge/arch-x86__64%20%7C%20arm%20%7C%20arm64-orange.svg) ![dkms](https://img.shields.io/badge/DKMS-supported-purple.svg)
 
-Actively maintained fork of [morrownr/8814au](https://github.com/morrownr/8814au). USB WiFi driver for RTL8814AU-based adapters supporting kernels 5.4–6.18.x, Feb 2026.
+Fork of [morrownr/8814au](https://github.com/morrownr/8814au) focused on monitor mode, packet injection and the
+receive path, with every change validated on real hardware. The changes below are tested on kernel 6.1 on a
+Raspberry Pi 1 (ARMv6) with an ALFA AWUS1900; the inherited code base builds for kernels 5.4 to 6.18.
 
-<br clear="left">
+## What this fork changes
+
+<details open>
+<summary><b>Monitor mode and injection</b></summary>
+
+| Change | Commit |
+|:---|:---|
+| `get_channel` op: `iw dev <if> info` and `iwconfig` report the channel, width and center frequency (upstream #156) | b5f27b2 |
+| No kernel WARNING on every monitor channel set (dropped a `cfg80211_ch_switch_notify` call) | 79e8fda |
+| 80 MHz monitor channels tune the correct primary channel; invalid 80 MHz requests are refused | b82fafe |
+| Monitor capture keeps third-party data frames after any `ip link set down/up`, injection selftest, scan attempt or module reload (the RX filters used to close) | 52bfd4d, 4f16fee, 2f96b33, 0a9ef67 |
+| A CRC/ICV error frame no longer aborts the rest of a USB RX aggregate | f66f5f3 |
+| Radiotap signal and bandwidth are correct for every MPDU of an A-MPDU, not only the first; VHT MCS/NSS reported in the right user slot | a6a70e4 |
+| Radiotap A-MPDU status field | 75ed533 |
+| Monitor frames are no longer dropped when the radiotap header did not fit (headroom reserved) | a2284f6 |
+| Injection applies backpressure (`ENOBUFS`) instead of silently dropping frames | 81cf501 |
+| Monitor RX byte and injected TX frame counters | 4ac1b41 |
+
+</details>
+
+<details open>
+<summary><b>Stability</b></summary>
+
+| Change | Commit |
+|:---|:---|
+| Adding or deleting a monitor interface no longer deadlocks (cfg80211 netdev registration) | 5ab57f7 |
+| Monitor interface wdev freed in its destructor | 312a57f |
+| Adding or deleting a station/AP netdev no longer deadlocks; deleting the primary interface returns `-EOPNOTSUPP` instead of hanging | 23e19fc |
+| RX aggregate drops are counted and parsing continues after an skb allocation failure | cada676 |
+| AP mode honors the VHT IEs from hostapd | cdb883a |
+
+</details>
+
+<details open>
+<summary><b>Performance</b></summary>
+
+| Change | Commit |
+|:---|:---|
+| The MAC verifies RX TCP/UDP checksums (`ethtool -K <if> rx off` turns it off); STA download about +20% on a CPU-bound Raspberry Pi 1 | 5a494fa |
+| Larger USB RX aggregates and 16 bulk-in URBs: about half the USB completions under heavy capture | c5da13c |
+| Traffic LED updated at most once per tick | f72c977 |
+| Fewer per-frame lookups and dispatches on the RX path | a00a139, b152581 |
+
+</details>
+
+<details open>
+<summary><b>Tooling</b></summary>
+
+| Change | Commit |
+|:---|:---|
+| `tools/injection-selftest.sh --width 20\|40\|80` asserts channel, width and center frequency readback and fails on any kernel WARNING | 6955ff7 |
+| `CONFIG_PROC_DEBUG=y` builds again (register dumps under `/proc/net/rtl8814au/`) | 683b4dd, c74c0f7 |
+
+</details>
+
+## Known limitations
+
+- `iw dev <if> scan` issued within about 3 s of association (or right after EAPOL/DHCP traffic) never returns: the driver
+  reports the scan done synchronously with cached results and `iw` misses the event. `wpa_supplicant` and
+  NetworkManager are not affected.
+- An AP that falls back to 20 MHz for a legacy client does not switch back to 40/80 MHz.
+- Radiotap TSFT comes from a TSF that does not advance in monitor mode, so it is not a usable timestamp.
 
 ---
 
@@ -63,7 +124,7 @@ See `supported-device-IDs` for full list.
 
 ```bash
 sudo pacman -S --noconfirm linux-headers dkms git iw
-git clone https://github.com/joseguzman1337/8814au.git
+git clone https://github.com/Andrei-Dr/8814au.git
 cd 8814au
 sudo ./install-driver.sh
 ```
@@ -77,7 +138,7 @@ Note: If using Manjaro on RasPi4B/5B, use `linux-rpi4-headers` instead.
 
 ```bash
 sudo apt install -y linux-headers-$(uname -r) build-essential dkms git libelf-dev rfkill iw
-git clone https://github.com/joseguzman1337/8814au.git
+git clone https://github.com/Andrei-Dr/8814au.git
 cd 8814au
 sudo ./install-driver.sh
 ```
@@ -91,7 +152,7 @@ For Kali on RasPi4B/5B, use `kalipi-kernel-headers` instead of `linux-headers-$(
 
 ```bash
 sudo dnf -y install git dkms kernel-devel
-git clone https://github.com/joseguzman1337/8814au.git
+git clone https://github.com/Andrei-Dr/8814au.git
 cd 8814au
 sudo ./install-driver.sh
 ```
@@ -103,7 +164,7 @@ sudo ./install-driver.sh
 
 ```bash
 sudo zypper install -t pattern devel_kernel dkms
-git clone https://github.com/joseguzman1337/8814au.git
+git clone https://github.com/Andrei-Dr/8814au.git
 cd 8814au
 sudo ./install-driver.sh
 ```
@@ -115,7 +176,7 @@ sudo ./install-driver.sh
 
 ```bash
 sudo apt install -y raspberrypi-kernel-headers build-essential dkms git
-git clone https://github.com/joseguzman1337/8814au.git
+git clone https://github.com/Andrei-Dr/8814au.git
 cd 8814au
 sudo ./install-driver.sh
 ```
@@ -127,7 +188,7 @@ sudo ./install-driver.sh
 
 ```bash
 sudo xbps-install linux-headers dkms git make
-git clone https://github.com/joseguzman1337/8814au.git
+git clone https://github.com/Andrei-Dr/8814au.git
 cd 8814au
 sudo ./install-driver.sh
 ```
@@ -359,8 +420,7 @@ Kernels 5.4–6.18.x supported. Compilers: gcc 12, 13, 14, 15.
 
 <p align="center">
   Original project by <a href="https://github.com/morrownr">@morrownr</a><br>
-  Fork maintained by <a href="https://github.com/joseguzman1337">@joseguzman1337</a> & <a href="https://claude.ai">Claude</a><br>
-  Runtime issue-resolution engineering and validation automation by <a href="https://openai.com">Codex (GPT-5)</a>
+  Includes earlier fork work by <a href="https://github.com/joseguzman1337">@joseguzman1337</a>
 </p>
 
 ## Maintenance Workflow
