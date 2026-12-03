@@ -4516,6 +4516,38 @@ static void do_queue_select(_adapter	*padapter, struct pkt_attrib *pattrib)
 /* frame control through sequence control */
 #define RTW_INJECT_SEQ_END		24
 
+/* what the radiotap header of an injected frame asks for */
+struct rtw_inject_req {
+	u8 unused;
+};
+
+/*
+ * Walk the radiotap header with the kernel's bounds-checked iterator. The
+ * header must be linear and rtap_len already checked against the frame.
+ * Any malformed header (a field or presence word past it_len) is rejected,
+ * as mac80211 does.
+ */
+static int rtw_inject_parse_radiotap(u8 *rtap, unsigned int rtap_len, struct rtw_inject_req *req)
+{
+	struct ieee80211_radiotap_iterator it;
+	int ret;
+
+	ret = ieee80211_radiotap_iterator_init(&it, (struct ieee80211_radiotap_header *)rtap, rtap_len, NULL);
+	if (ret)
+		return ret;
+
+	while (!(ret = ieee80211_radiotap_iterator_next(&it))) {
+		if (!it.is_radiotap_ns)
+			continue;
+		switch (it.this_arg_index) {
+		default:
+			break;
+		}
+	}
+
+	return ret == -ENOENT ? 0 : ret;
+}
+
 s32 rtw_monitor_xmit_entry(struct sk_buff *skb, struct net_device *ndev)
 {
 	u16 frame_ctl;
@@ -4527,6 +4559,7 @@ s32 rtw_monitor_xmit_entry(struct sk_buff *skb, struct net_device *ndev)
 	struct xmit_priv	*pxmitpriv = &(padapter->xmitpriv);
 	unsigned char	*pframe;
 	unsigned int len, rtap_len = 0;
+	struct rtw_inject_req req = { 0 };
 	/* a monitor vif (iw interface add) injects through its own netdev */
 	bool vif = ndev != padapter->pnetdev;
 	u8 *txq_stopped = vif ? &pxmitpriv->mon_vif_txq_stopped : &pxmitpriv->mon_txq_stopped;
@@ -4552,6 +4585,11 @@ s32 rtw_monitor_xmit_entry(struct sk_buff *skb, struct net_device *ndev)
 	 */
 	rtap_len = ieee80211_get_radiotap_len(skb->data);
 	if (unlikely(rtap_len < sizeof(struct ieee80211_radiotap_header) || skb->len < rtap_len))
+		goto fail;
+
+	if (unlikely(!pskb_may_pull(skb, rtap_len)))
+		goto fail;
+	if (unlikely(rtw_inject_parse_radiotap(skb->data, rtap_len, &req)))
 		goto fail;
 #endif /* CONFIG_CUSTOMER_ALIBABA_GENERAL */
 	len = skb->len - rtap_len;
