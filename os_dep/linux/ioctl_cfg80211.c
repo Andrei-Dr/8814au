@@ -2541,9 +2541,18 @@ void rtw_cfg80211_indicate_scan_done(_adapter *adapter, bool aborted)
 		RTW_INFO("%s without scan req\n", __FUNCTION__);
 		#endif
 	}
+	/* a deferred completion pending for that request is void now */
+	pwdev_priv->deferred_scan_req = NULL;
 	_exit_critical_bh(&pwdev_priv->scan_req_lock, &irqL);
 }
 
+/*
+ * Called on every netdev close path before the interface goes down. Returns
+ * with no scan request pending: cfg80211 frees one the driver has not reported
+ * once the interface is down, so whatever the wait left behind (a deferred
+ * cached-result completion, a survey past the timeout, or RTW_CANNOT_RUN
+ * cutting the wait short) is completed as aborted here.
+ */
 u32 rtw_cfg80211_wait_scan_req_empty(_adapter *adapter, u32 timeout_ms)
 {
 	struct rtw_wdev_priv *wdev_priv = adapter_wdev_data(adapter);
@@ -2571,6 +2580,9 @@ u32 rtw_cfg80211_wait_scan_req_empty(_adapter *adapter, u32 timeout_ms)
 	if (empty == _FALSE && pass_ms > timeout_ms)
 		RTW_PRINT(FUNC_ADPT_FMT" pass_ms:%u, timeout\n"
 			, FUNC_ADPT_ARG(adapter), pass_ms);
+
+	cancel_delayed_work_sync(&wdev_priv->scan_done_work);
+	rtw_cfg80211_indicate_scan_done(adapter, _TRUE);
 
 	return pass_ms;
 }
