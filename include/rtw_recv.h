@@ -151,6 +151,7 @@ struct rx_raw_rssi {
 struct rx_pkt_attrib	{
 	u16	pkt_len;
 	u8	physt;
+	u8	paggr;	/* MPDU belongs to an A-MPDU */
 	u8	drvinfo_sz;
 	u8	shift_sz;
 	u8	hdrlen; /* the WLAN Header Len */
@@ -348,6 +349,16 @@ struct recv_priv {
 	u64	rx_bytes;
 	u64	rx_pkts;
 	u64	rx_drop;
+
+	/*
+	 * Monitor radiotap: the MAC appends PHY status to the first MPDU of a
+	 * PPDU only, so keep it for the remaining MPDUs of the same A-MPDU.
+	 */
+	u8	mon_ppdu_valid;
+	u8	mon_ppdu_bw;
+	s8	mon_ppdu_signal;
+	u8	mon_ppdu_ch;
+	u8	mon_ppdu_ta[ETH_ALEN];
 
 	u64 dbg_rx_drop_count;
 	u64 dbg_rx_ampdu_drop_count;
