@@ -714,15 +714,18 @@ union recv_frame *decryptor(_adapter *padapter, union recv_frame *precv_frame)
 	return return_packet;
 
 }
-/* ###set the security information in the recv_frame */
-union recv_frame *portctrl(_adapter *adapter, union recv_frame *precv_frame);
-union recv_frame *portctrl(_adapter *adapter, union recv_frame *precv_frame)
+/*
+ * ###set the security information in the recv_frame
+ * @psta: the station validate_recv_data_frame() found for this frame in the
+ * same pass, or NULL for a frame that waited in a queue (its station may be
+ * gone by now). It stands in for the lookup when it is the transmitter.
+ */
+static union recv_frame *portctrl(_adapter *adapter, union recv_frame *precv_frame, struct sta_info *psta)
 {
 	u8 *psta_addr = NULL;
 	u8 *ptr;
 	uint  auth_alg;
 	struct recv_frame_hdr *pfhdr;
-	struct sta_info *psta;
 	struct sta_priv *pstapriv ;
 	union recv_frame *prtnframe;
 	u16	ether_type = 0;
@@ -741,7 +744,8 @@ union recv_frame *portctrl(_adapter *adapter, union recv_frame *precv_frame)
 
 	prtnframe = NULL;
 
-	psta = rtw_get_stainfo(pstapriv, psta_addr);
+	if (psta == NULL || !_rtw_memcmp(psta->cmn.mac_addr, psta_addr, ETH_ALEN))
+		psta = rtw_get_stainfo(pstapriv, psta_addr);
 
 
 	if (auth_alg == dot11AuthAlgrthm_8021X) {
@@ -4204,7 +4208,8 @@ exit:
 }
 
 /*#define DBG_RX_BMC_FRAME*/
-int recv_func_posthandle(_adapter *padapter, union recv_frame *prframe)
+/* @fresh: @prframe comes straight from recv_func_prehandle(), not from a queue */
+static int recv_func_posthandle(_adapter *padapter, union recv_frame *prframe, bool fresh)
 {
 	int ret = _SUCCESS;
 #ifdef CONFIG_TDLS
@@ -4280,7 +4285,7 @@ int recv_func_posthandle(_adapter *padapter, union recv_frame *prframe)
 	/* a reassembled MSDU is another recv_frame: the first fragment's */
 	pattrib = &prframe->u.hdr.attrib;
 
-	prframe = portctrl(padapter, prframe);
+	prframe = portctrl(padapter, prframe, fresh ? prframe->u.hdr.psta : NULL);
 	if (prframe == NULL) {
 		#ifdef DBG_RX_DROP_FRAME
 		RTW_INFO("DBG_RX_DROP_FRAME "FUNC_ADPT_FMT" portctrl: drop pkt\n"
@@ -4333,6 +4338,7 @@ int recv_func(_adapter *padapter, union recv_frame *rframe)
 	struct recv_priv *recvpriv = &padapter->recvpriv;
 	struct security_priv *psecuritypriv = &padapter->securitypriv;
 	struct mlme_priv *mlmepriv = &padapter->mlmepriv;
+	bool fresh = true;
 #ifdef CONFIG_CUSTOMER_ALIBABA_GENERAL
 	u8 type;
 	u8 *ptr = rframe->u.hdr.rx_data;
@@ -4366,7 +4372,7 @@ int recv_func(_adapter *padapter, union recv_frame *rframe)
 			while ((pending_frame = rtw_alloc_recvframe(&padapter->recvpriv.uc_swdec_pending_queue))) {
 				cnt++;
 				DBG_COUNTER(padapter->rx_logs.core_rx_dequeue);
-				recv_func_posthandle(padapter, pending_frame);
+				recv_func_posthandle(padapter, pending_frame, false);
 			}
 
 			if (cnt)
@@ -4392,14 +4398,16 @@ int recv_func(_adapter *padapter, union recv_frame *rframe)
 			if (recvpriv->free_recvframe_cnt < NR_RECVFRAME / 4) {
 				/* to prevent from recvframe starvation, get recvframe from uc_swdec_pending_queue to free_recvframe_cnt */
 				rframe = rtw_alloc_recvframe(&padapter->recvpriv.uc_swdec_pending_queue);
-				if (rframe)
+				if (rframe) {
+					fresh = false;
 					goto do_posthandle;
+				}
 			}
 			goto exit;
 		}
 
 do_posthandle:
-		ret = recv_func_posthandle(padapter, rframe);
+		ret = recv_func_posthandle(padapter, rframe, fresh);
 	}
 
 exit:
