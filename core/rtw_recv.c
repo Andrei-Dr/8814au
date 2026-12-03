@@ -1345,6 +1345,16 @@ sint sta2sta_data_frame(
 		goto exit;
 	}
 
+	/*
+	 * A frame without a body (null, QoS null): nothing to hand up, as in
+	 * the AP and station paths below. An IBSS peer sends them for power
+	 * save; they are not drops.
+	 */
+	if (ret == _SUCCESS && (get_frame_sub_type(ptr) & BIT(6))) {
+		count_rx_stats(adapter, precv_frame, *psta);
+		ret = RTW_RX_HANDLED;
+	}
+
 exit:
 	return ret;
 
@@ -2455,6 +2465,17 @@ sint wlanhdr_to_ethhdr(union recv_frame *precvframe)
 
 	if (pattrib->encrypt)
 		recvframe_pull_tail(precvframe, pattrib->icv_len);
+
+	/*
+	 * The body must hold an LLC/SNAP header and an EtherType (8 bytes,
+	 * the minimum mac80211 asks for too): they are read below, and less
+	 * would become an Ethernet frame without a payload.
+	 */
+	if (precvframe->u.hdr.len < pattrib->hdrlen + pattrib->iv_len
+		+ RATTRIB_GET_MCTRL_LEN(pattrib) + SNAP_SIZE + 2) {
+		rtw_rx_drop(&adapter->recvpriv, RTW_RX_DROP_DATA_SHORT);
+		return _FAIL;
+	}
 
 	psnap = (struct ieee80211_snap_hdr *)(ptr + pattrib->hdrlen + pattrib->iv_len + RATTRIB_GET_MCTRL_LEN(pattrib));
 	psnap_type = ptr + pattrib->hdrlen + pattrib->iv_len + RATTRIB_GET_MCTRL_LEN(pattrib) + SNAP_SIZE;
