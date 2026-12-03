@@ -4371,7 +4371,9 @@ exit:
 int recv_func_posthandle(_adapter *padapter, union recv_frame *prframe)
 {
 	int ret = _SUCCESS;
+#ifdef CONFIG_TDLS
 	union recv_frame *orig_prframe = prframe;
+#endif
 	struct rx_pkt_attrib *pattrib = &prframe->u.hdr.attrib;
 	struct recv_priv *precvpriv = &padapter->recvpriv;
 	_queue *pfree_recv_queue = &padapter->recvpriv.free_recv_queue;
@@ -4436,6 +4438,8 @@ int recv_func_posthandle(_adapter *padapter, union recv_frame *prframe)
 		ret = _FAIL;
 		goto _recv_data_drop;
 	}
+	/* a reassembled MSDU is another recv_frame: the first fragment's */
+	pattrib = &prframe->u.hdr.attrib;
 
 	prframe = portctrl(padapter, prframe);
 	if (prframe == NULL) {
@@ -4458,7 +4462,12 @@ int recv_func_posthandle(_adapter *padapter, union recv_frame *prframe)
 	/* including perform A-MPDU Rx Ordering Buffer Control */
 	ret = recv_indicatepkt_reorder(padapter, prframe);
 	if (ret == _FAIL) {
-		rtw_free_recvframe(orig_prframe, pfree_recv_queue);
+		/*
+		 * prframe, not the frame this function was called with: after
+		 * reassembly that one is the last fragment, already freed, and
+		 * prframe the MSDU.
+		 */
+		rtw_free_recvframe(prframe, pfree_recv_queue);
 		goto _recv_data_drop;
 	} else if (ret == RTW_RX_HANDLED) /* queued OR indicated in order */
 		goto _exit_recv_func;
