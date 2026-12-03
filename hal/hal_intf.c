@@ -823,11 +823,18 @@ s32	rtw_hal_mgnt_xmit(_adapter *padapter, struct xmit_frame *pmgntframe)
 	update_mgntframe_attrib_addr(padapter, pmgntframe);
 
 #if defined(CONFIG_IEEE80211W) || defined(CONFIG_RTW_MESH)
-	if ((!MLME_IS_MESH(padapter) && SEC_IS_BIP_KEY_INSTALLED(&padapter->securitypriv) == _TRUE)
+	/*
+	 * Frames injected through a monitor interface go out exactly as given,
+	 * as mac80211 sends them: the driver's management frame protection
+	 * would encrypt them with the live keys, consume the peer's packet
+	 * number and do header arithmetic on frames shorter than a header.
+	 */
+	if (!pmgntframe->attrib.inject.injected &&
+	    ((!MLME_IS_MESH(padapter) && SEC_IS_BIP_KEY_INSTALLED(&padapter->securitypriv) == _TRUE)
 		#ifdef CONFIG_RTW_MESH
 		|| (MLME_IS_MESH(padapter) && padapter->mesh_info.mesh_auth_id)
 		#endif
-	)
+	))
 		rtw_mgmt_xmitframe_coalesce(padapter, pmgntframe->pkt, pmgntframe);
 #endif
 
