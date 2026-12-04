@@ -921,7 +921,7 @@ static void update_current_network(_adapter *adapter, WLAN_BSSID_EX *pnetwork)
 		{
 			update_network(&(pmlmepriv->cur_network.network), pnetwork, adapter, _TRUE);
 			rtw_update_protection(adapter, (pmlmepriv->cur_network.network.IEs) + sizeof(NDIS_802_11_FIXED_IEs),
-				      pmlmepriv->cur_network.network.IELength);
+				      pmlmepriv->cur_network.network.IELength - sizeof(NDIS_802_11_FIXED_IEs));
 		}
 	}
 
@@ -2139,7 +2139,7 @@ static void rtw_joinbss_update_network(_adapter *padapter, struct wlan_network *
 	}
 
 	rtw_update_protection(padapter, (cur_network->network.IEs) + sizeof(NDIS_802_11_FIXED_IEs),
-			      (cur_network->network.IELength));
+			      cur_network->network.IELength - sizeof(NDIS_802_11_FIXED_IEs));
 
 #ifdef CONFIG_80211N_HT
 	rtw_update_ht_cap(padapter, cur_network->network.IEs, cur_network->network.IELength, (u8) cur_network->network.Configuration.DSConfig);
