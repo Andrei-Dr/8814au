@@ -3435,9 +3435,17 @@ struct xmit_buf *rtw_alloc_xmitbuf_ext(struct xmit_priv *pxmitpriv)
 	return pxmitbuf;
 }
 
+/* enough free management buffers and frames to wake a stopped monitor queue */
+static bool rtw_mon_txq_room(struct xmit_priv *pxmitpriv)
+{
+	return pxmitpriv->free_xmit_extbuf_cnt >= RTW_MON_TXQ_WAKE_FREE &&
+	       pxmitpriv->free_xframe_ext_cnt >= RTW_MON_TXQ_WAKE_FREE;
+}
+
 /*
  * Monitor injection stops the queue when the ext xmitbuf or ext xmitframe
- * pool runs dry (rtw_monitor_xmit_entry); wake it once both have room again.
+ * pool runs dry (rtw_monitor_xmit_entry); wake it once both have room again
+ * (RTW_MON_TXQ_WAKE_FREE of each).
  * Outside monitor mode the data path owns the primary queue state
  * (rtw_check_xmit_resource), so only drop the flag there. A monitor vif
  * injects whatever mode the primary interface is in, so its queue is woken
@@ -3452,7 +3460,7 @@ static void rtw_mon_txq_wake(struct xmit_priv *pxmitpriv)
 	smp_mb();
 	if ((!pxmitpriv->mon_txq_stopped && !pxmitpriv->mon_vif_txq_stopped) || !adapter)
 		return;
-	room = pxmitpriv->free_xmit_extbuf_cnt && pxmitpriv->free_xframe_ext_cnt;
+	room = rtw_mon_txq_room(pxmitpriv);
 
 	if (pxmitpriv->mon_txq_stopped && adapter->pnetdev) {
 		if (!MLME_IS_MONITOR(adapter))
@@ -4871,7 +4879,7 @@ netdev_tx_t rtw_monitor_xmit_entry(struct sk_buff *skb, struct net_device *ndev)
 		*txq_stopped = 1;
 		rtw_netif_stop_queue(ndev);
 		smp_mb();
-		if (pxmitpriv->free_xmit_extbuf_cnt && pxmitpriv->free_xframe_ext_cnt) {
+		if (rtw_mon_txq_room(pxmitpriv)) {
 			/* both pools refilled before the queue stopped */
 			*txq_stopped = 0;
 			rtw_netif_wake_queue(ndev);
@@ -4886,7 +4894,7 @@ netdev_tx_t rtw_monitor_xmit_entry(struct sk_buff *skb, struct net_device *ndev)
 		*txq_stopped = 1;
 		rtw_netif_stop_queue(ndev);
 		smp_mb();
-		if (pxmitpriv->free_xmit_extbuf_cnt && pxmitpriv->free_xframe_ext_cnt) {
+		if (rtw_mon_txq_room(pxmitpriv)) {
 			*txq_stopped = 0;
 			rtw_netif_wake_queue(ndev);
 		}

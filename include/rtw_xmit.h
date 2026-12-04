@@ -101,6 +101,14 @@
 	#define NR_XMIT_EXTBUFF	(32)
 #endif
 
+/*
+ * A monitor queue that stopped for want of management xmit buffers or frames
+ * is woken once this many of each are free again. Waking it for every
+ * buffer a transfer returns runs the stack's transmit softirq, and the stop
+ * that follows, once per injected frame.
+ */
+#define RTW_MON_TXQ_WAKE_FREE	(NR_XMIT_EXTBUFF >= 4 ? NR_XMIT_EXTBUFF / 4 : 1)
+
 #ifdef CONFIG_RTL8812A
 	#define MAX_CMDBUF_SZ	(512 * 18)
 #elif defined(CONFIG_RTL8723D) && defined(CONFIG_LPS_POFF)
