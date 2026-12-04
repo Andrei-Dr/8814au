@@ -15608,8 +15608,11 @@ u8 setkey_hdl(_adapter *padapter, u8 *pbuf)
 #endif
 		cam_id = rtw_camid_alloc(padapter, NULL, pparm->keyid, 1, &used);
 
-	if (cam_id < 0)
+	if (cam_id < 0) {
+		/* the key the interface is given does not reach the hardware */
+		padapter->securitypriv.group_key_in_hw = _FALSE;
 		goto enable_mc;
+	}
 
 #ifndef CONFIG_CONCURRENT_MODE
 	if (cam_id >= 0 && cam_id <= 3) {
@@ -15639,6 +15642,9 @@ u8 setkey_hdl(_adapter *padapter, u8 *pbuf)
 
 		RTW_PRINT(FUNC_ADPT_FMT" group key with "MAC_FMT" id:%u the same key id as pairwise key\n"
 			, FUNC_ADPT_ARG(padapter), MAC_ARG(addr), pparm->keyid);
+
+		/* no group key of the interface stays in the hardware */
+		padapter->securitypriv.group_key_in_hw = _FALSE;
 
 		/* HW has problem to distinguish this group key with existing pairwise key, stop HW enc and dec for BMC */
 		rtw_camctl_set_flags(padapter, SEC_STATUS_STA_PK_GK_CONFLICT_DIS_BMC_SEARCH);
@@ -15705,6 +15711,9 @@ u8 setkey_hdl(_adapter *padapter, u8 *pbuf)
 		set_stakey_hdl(padapter, (u8 *)&sta_pparm);
 	}
 
+	/* written, and the default-key search that finds it is on */
+	padapter->securitypriv.group_key_in_hw = _TRUE;
+
 enable_mc:
 	/* allow multicast packets to driver */
 	rtw_hal_set_hwreg(padapter, HW_VAR_ON_RCR_AM, null_addr);
@@ -15769,8 +15778,12 @@ u8 set_stakey_hdl(_adapter *padapter, u8 *pbuf)
 	pmlmeinfo->enc_algo = pparm->algorithm;
 
 	cam_id = rtw_camid_alloc(padapter, psta, pparm->keyid, pparm->gk, &used);
-	if (cam_id < 0)
+	if (cam_id < 0) {
+		/* the key the station is given does not reach the hardware */
+		if (!pparm->gk)
+			psta->pairwise_key_in_hw = _FALSE;
 		goto exit;
+	}
 
 #ifdef CONFIG_LPS_PG
 	if (adapter_to_pwrctl(padapter)->lps_level == LPS_PG)
@@ -15789,6 +15802,7 @@ u8 set_stakey_hdl(_adapter *padapter, u8 *pbuf)
 		rtw_hal_set_hwreg(padapter, HW_VAR_SEC_CFG, NULL);
 
 		/* clear group key */
+		padapter->securitypriv.group_key_in_hw = _FALSE;
 		while ((camid_clr = rtw_camid_search(padapter, pparm->addr, -1, 1)) >= 0) {
 			RTW_PRINT("clear group key for addr:"MAC_FMT", camid:%d\n", MAC_ARG(pparm->addr), camid_clr);
 			clear_cam_entry(padapter, camid_clr);
@@ -15798,6 +15812,12 @@ u8 set_stakey_hdl(_adapter *padapter, u8 *pbuf)
 
 write_to_cam:
 	if (pparm->algorithm == _NO_PRIVACY_) {
+		/* the station may be gone already; if not, its key leaves the hardware */
+		struct sta_info *key_sta = rtw_get_stainfo(pstapriv, pparm->addr);
+
+		if (key_sta)
+			key_sta->pairwise_key_in_hw = _FALSE;
+
 		while ((cam_id = rtw_camid_search(padapter, pparm->addr, -1, -1)) >= 0) {
 			RTW_PRINT("clear key for addr:"MAC_FMT", camid:%d\n", MAC_ARG(pparm->addr), cam_id);
 			clear_cam_entry(padapter, cam_id);
@@ -15811,6 +15831,8 @@ write_to_cam:
 		if (pparm->gk)
 			ctrl |= BIT(6);
 		write_cam(padapter, cam_id, ctrl, pparm->addr, pparm->key);
+		if (!pparm->gk)
+			psta->pairwise_key_in_hw = _TRUE;
 	}
 	ret = H2C_SUCCESS_RSP;
 

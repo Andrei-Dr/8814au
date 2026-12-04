@@ -4173,6 +4173,7 @@ void rtw_ap_bcmc_sta_flush(_adapter *padapter)
 	if (cam_id != INVALID_SEC_MAC_CAM_ID) {
 		RTW_PRINT("clear group key for "ADPT_FMT" addr:"MAC_FMT", camid:%d\n",
 			ADPT_ARG(padapter), MAC_ARG(addr), cam_id);
+		padapter->securitypriv.group_key_in_hw = _FALSE;
 		clear_cam_entry(padapter, cam_id);
 		rtw_camid_free(padapter, cam_id);
 		rtw_iface_bcmc_id_set(padapter, INVALID_SEC_MAC_CAM_ID);	/*init default value*/

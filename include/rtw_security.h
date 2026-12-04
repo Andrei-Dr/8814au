@@ -187,7 +187,13 @@ struct security_priv {
 	s32	sw_encrypt;/* from registry_priv */
 	s32	sw_decrypt;/* from registry_priv */
 
-	s32 	hw_decrypted;/* if the rx packets is hw_decrypted==_FALSE, it means the hw has not been ready. */
+	/*
+	 * The interface's group / default key is in the security CAM: set after
+	 * the key handler writes it, cleared before an entry holding it is cleared
+	 * or the table is wiped. TX encrypts group-addressed frames and WEP in
+	 * software while it is clear.
+	 */
+	u8 group_key_in_hw;
 
 
 	/* keeps the auth_type & enc_status from upper layer ioctl(wpa_supplicant or wzc) */

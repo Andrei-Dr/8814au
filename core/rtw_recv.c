@@ -700,25 +700,17 @@ union recv_frame *decryptor(_adapter *padapter, union recv_frame *precv_frame)
 	}
 
 	if (prxattrib->encrypt && !prxattrib->bdecrypted) {
-		if (GetFrameType(get_recvframe_data(precv_frame)) == WIFI_DATA
-			#ifdef CONFIG_CONCURRENT_MODE
-			&& !IS_MCAST(prxattrib->ra) /* bc/mc packets may use sw decryption for concurrent mode */
-			#endif
-		)
-			psecuritypriv->hw_decrypted = _FALSE;
-
 #ifdef DBG_RX_SW_DECRYPTOR
 		RTW_INFO(ADPT_FMT" - sec_type:%s DO SW decryption\n",
 			ADPT_ARG(padapter), security_type_str(prxattrib->encrypt));
 #endif
 
 #ifdef DBG_RX_DECRYPTOR
-		RTW_INFO("[%s] %d:prxstat->bdecrypted:%d,  prxattrib->encrypt:%d,  Setting psecuritypriv->hw_decrypted = %d\n",
+		RTW_INFO("[%s] %d:prxstat->bdecrypted:%d,  prxattrib->encrypt:%d\n",
 			 __FUNCTION__,
 			 __LINE__,
 			 prxattrib->bdecrypted,
-			 prxattrib->encrypt,
-			 psecuritypriv->hw_decrypted);
+			 prxattrib->encrypt);
 #endif
 
 		switch (prxattrib->encrypt) {
@@ -748,40 +740,22 @@ union recv_frame *decryptor(_adapter *padapter, union recv_frame *precv_frame)
 		   && prxattrib->encrypt > 0
 		&& (psecuritypriv->busetkipkey == 1 || prxattrib->encrypt != _TKIP_)
 		  ) {
-#if 0
-		if ((prxstat->icv == 1) && (prxattrib->encrypt != _AES_)) {
-			psecuritypriv->hw_decrypted = _FALSE;
-
-
-			rtw_free_recvframe(precv_frame, &padapter->recvpriv.free_recv_queue);
-
-			return_packet = NULL;
-
-		} else
-#endif
-		{
-			DBG_COUNTER(padapter->rx_logs.core_rx_post_decrypt_hw);
-
-			psecuritypriv->hw_decrypted = _TRUE;
+		DBG_COUNTER(padapter->rx_logs.core_rx_post_decrypt_hw);
 #ifdef DBG_RX_DECRYPTOR
-			RTW_INFO("[%s] %d:prxstat->bdecrypted:%d,  prxattrib->encrypt:%d,  Setting psecuritypriv->hw_decrypted = %d\n",
-				 __FUNCTION__,
-				 __LINE__,
-				 prxattrib->bdecrypted,
-				 prxattrib->encrypt,
-				 psecuritypriv->hw_decrypted);
-
-#endif
-		}
-	} else {
-		DBG_COUNTER(padapter->rx_logs.core_rx_post_decrypt_unknown);
-#ifdef DBG_RX_DECRYPTOR
-		RTW_INFO("[%s] %d:prxstat->bdecrypted:%d,  prxattrib->encrypt:%d,  Setting psecuritypriv->hw_decrypted = %d\n",
+		RTW_INFO("[%s] %d:prxstat->bdecrypted:%d,  prxattrib->encrypt:%d\n",
 			 __FUNCTION__,
 			 __LINE__,
 			 prxattrib->bdecrypted,
-			 prxattrib->encrypt,
-			 psecuritypriv->hw_decrypted);
+			 prxattrib->encrypt);
+#endif
+	} else {
+		DBG_COUNTER(padapter->rx_logs.core_rx_post_decrypt_unknown);
+#ifdef DBG_RX_DECRYPTOR
+		RTW_INFO("[%s] %d:prxstat->bdecrypted:%d,  prxattrib->encrypt:%d\n",
+			 __FUNCTION__,
+			 __LINE__,
+			 prxattrib->bdecrypted,
+			 prxattrib->encrypt);
 #endif
 	}
 

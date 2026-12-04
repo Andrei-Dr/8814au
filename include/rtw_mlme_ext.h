@@ -723,6 +723,7 @@ unsigned int decide_wait_for_beacon_timeout(unsigned int bcn_interval);
 
 void _clear_cam_entry(_adapter *padapter, u8 entry);
 void write_cam_from_cache(_adapter *adapter, u8 id);
+void rtw_sec_cam_ent_hw_key_set(_adapter *adapter, u8 id, u8 in_hw);
 void rtw_sec_cam_swap(_adapter *adapter, u8 cam_id_a, u8 cam_id_b);
 void rtw_clean_dk_section(_adapter *adapter);
 void rtw_clean_hw_dk_cam(_adapter *adapter);

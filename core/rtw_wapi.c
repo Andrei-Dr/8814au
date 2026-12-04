@@ -362,7 +362,6 @@ u8 rtw_wapi_is_wai_packet(_adapter *padapter, u8 *pkt_data)
 {
 	PRT_WAPI_T pWapiInfo = &(padapter->wapiInfo);
 	struct mlme_priv	*pmlmepriv = &padapter->mlmepriv;
-	struct security_priv   *psecuritypriv = &padapter->securitypriv;
 	PRT_WAPI_STA_INFO pWapiSta = NULL;
 	u8 WaiPkt = 0, *pTaddr, bFind = false;
 	u8 Offset_TypeWAI = 0 ;	/* (mac header len + llc length) */
@@ -402,8 +401,6 @@ u8 rtw_wapi_is_wai_packet(_adapter *padapter, u8 *pkt_data)
 	/* 88b4? */
 	if ((pkt_data[Offset_TypeWAI] == 0x88) && (pkt_data[Offset_TypeWAI + 1] == 0xb4)) {
 		WaiPkt = pkt_data[Offset_TypeWAI + 5];
-
-		psecuritypriv->hw_decrypted = _TRUE;
 	} else
 		WAPI_TRACE(WAPI_TX | WAPI_RX, "%s(): non wai packet\n", __FUNCTION__);
 

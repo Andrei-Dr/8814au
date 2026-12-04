@@ -746,12 +746,51 @@ unsigned int decide_wait_for_beacon_timeout(unsigned int bcn_interval)
 		return bcn_interval << 2;
 }
 
+/*
+ * No key of the device is in the security CAM any more: no interface's
+ * group key and no station's pairwise key. Called before the table is
+ * wiped, so that TX turns to software encryption first.
+ */
+static void rtw_sec_hw_keys_all_gone(struct dvobj_priv *dvobj)
+{
+	_irqL irqL;
+	_list *plist, *phead;
+	int i, j;
+
+	for (i = 0; i < dvobj->iface_nums; i++) {
+		_adapter *iface = dvobj->padapters[i];
+		struct sta_priv *stapriv;
+
+		if (!iface)
+			continue;
+
+		iface->securitypriv.group_key_in_hw = _FALSE;
+
+		stapriv = &iface->stapriv;
+		_enter_critical_bh(&stapriv->sta_hash_lock, &irqL);
+		for (j = 0; j < NUM_STA; j++) {
+			phead = &stapriv->sta_hash[j];
+			plist = get_next(phead);
+
+			while (rtw_end_of_queue_search(phead, plist) == _FALSE) {
+				struct sta_info *sta = LIST_CONTAINOR(plist, struct sta_info, hash_list);
+
+				plist = get_next(plist);
+				sta->pairwise_key_in_hw = _FALSE;
+			}
+		}
+		_exit_critical_bh(&stapriv->sta_hash_lock, &irqL);
+	}
+}
+
 void invalidate_cam_all(_adapter *padapter)
 {
 	struct dvobj_priv *dvobj = adapter_to_dvobj(padapter);
 	struct cam_ctl_t *cam_ctl = &dvobj->cam_ctl;
 	_irqL irqL;
 	u8 val8 = 0;
+
+	rtw_sec_hw_keys_all_gone(dvobj);
 
 	rtw_hal_set_hwreg(padapter, HW_VAR_CAM_INVALID_ALL, &val8);
 
@@ -798,6 +837,54 @@ inline void write_cam_from_cache(_adapter *adapter, u8 id)
 
 	rtw_sec_write_cam_ent(adapter, id, cache.ctrl, cache.mac, cache.key);
 }
+/*
+ * Record on its owner whether the key cached for security CAM entry @id is
+ * in the hardware, for code that clears or rewrites an entry by id outside
+ * the key handlers. A group entry belongs to the interface it was written
+ * for (default key, own address or BSSID), a pairwise entry to the station
+ * with the entry's address. The cache keeps the entry while only the
+ * hardware copy is cleared, so the owner is found from it.
+ */
+void rtw_sec_cam_ent_hw_key_set(_adapter *adapter, u8 id, u8 in_hw)
+{
+	struct dvobj_priv *dvobj = adapter_to_dvobj(adapter);
+	struct cam_ctl_t *cam_ctl = &dvobj->cam_ctl;
+	struct sec_cam_ent ent;
+	_irqL irqL;
+	int i;
+
+	if (id >= cam_ctl->num)
+		return;
+
+	_enter_critical_bh(&cam_ctl->lock, &irqL);
+	_rtw_memcpy(&ent, &dvobj->cam_cache[id], sizeof(struct sec_cam_ent));
+	_exit_critical_bh(&cam_ctl->lock, &irqL);
+
+	/* no valid key cached: nobody owns the entry */
+	if (!(ent.ctrl & BIT(15)))
+		return;
+
+	for (i = 0; i < dvobj->iface_nums; i++) {
+		_adapter *iface = dvobj->padapters[i];
+		struct sta_info *sta;
+
+		if (!iface)
+			continue;
+
+		if (ent.ctrl & BIT(6)) {
+			if (is_zero_mac_addr(ent.mac)
+			    || _rtw_memcmp(ent.mac, adapter_mac_addr(iface), ETH_ALEN) == _TRUE
+			    || _rtw_memcmp(ent.mac, get_bssid(&iface->mlmepriv), ETH_ALEN) == _TRUE)
+				iface->securitypriv.group_key_in_hw = in_hw;
+			continue;
+		}
+
+		sta = rtw_get_stainfo(&iface->stapriv, ent.mac);
+		if (sta)
+			sta->pairwise_key_in_hw = in_hw;
+	}
+}
+
 void write_cam_cache(_adapter *adapter, u8 id, u16 ctrl, u8 *mac, u8 *key)
 {
 	struct dvobj_priv *dvobj = adapter_to_dvobj(adapter);
@@ -1409,6 +1496,9 @@ void flush_all_cam_entry(_adapter *padapter)
 	struct mlme_ext_priv *pmlmeext = &padapter->mlmeextpriv;
 	struct mlme_ext_info *pmlmeinfo = &(pmlmeext->mlmext_info);
 	struct mlme_priv *pmlmepriv = &(padapter->mlmepriv);
+
+	/* both branches below clear the interface's group / WEP entries */
+	padapter->securitypriv.group_key_in_hw = _FALSE;
 
 	if (check_fwstate(pmlmepriv, WIFI_STATION_STATE)) {
 		struct sta_priv	*pstapriv = &padapter->stapriv;

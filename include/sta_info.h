@@ -405,6 +405,13 @@ struct sta_info {
 	u32 akm_suite_type;
 
 	u8 bpairwise_key_installed;
+	/*
+	 * This station's pairwise key is in the security CAM: set after the key
+	 * handler writes it, cleared before its entry is cleared or the table is
+	 * wiped. TX encrypts unicast frames to the station in software while it is
+	 * clear.
+	 */
+	u8 pairwise_key_in_hw;
 #ifdef CONFIG_RTW_80211R
 	u8 ft_pairwise_key_installed;
 #endif

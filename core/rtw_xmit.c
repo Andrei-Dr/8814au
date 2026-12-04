@@ -962,6 +962,31 @@ static void update_attrib_phy_info(_adapter *padapter, struct pkt_attrib *pattri
 	pattrib->retry_ctrl = _FALSE;
 }
 
+/*
+ * A protected frame is encrypted in software when the registry asks for
+ * it, or when the key the MAC would use for it is not in the security CAM:
+ * group-addressed frames and WEP use the interface's group / default key,
+ * unicast frames the receiver's pairwise key. The two flags are owned by
+ * the code that writes and clears the CAM.
+ */
+static inline u8 tx_sec_sw_encrypt(u8 encrypt, bool sw_encrypt, bool bmcast,
+				   u8 group_key_in_hw, u8 pairwise_key_in_hw)
+{
+	u8 key_in_hw;
+
+	if (!encrypt)
+		return _FALSE;
+	if (sw_encrypt)
+		return _TRUE;
+
+	if (bmcast || encrypt == _WEP40_ || encrypt == _WEP104_)
+		key_in_hw = group_key_in_hw;
+	else
+		key_in_hw = pairwise_key_in_hw;
+
+	return key_in_hw ? _FALSE : _TRUE;
+}
+
 static s32 update_attrib_sec_info(_adapter *padapter, struct pkt_attrib *pattrib, struct sta_info *psta)
 {
 	sint res = _SUCCESS;
@@ -1081,12 +1106,11 @@ static s32 update_attrib_sec_info(_adapter *padapter, struct pkt_attrib *pattrib
 		_rtw_memcpy(pattrib->dot118021x_UncstKey.skey, psta->dot118021x_UncstKey.skey, 16);
 
 
-	if (pattrib->encrypt &&
-	    ((padapter->securitypriv.sw_encrypt == _TRUE) || (psecuritypriv->hw_decrypted == _FALSE))) {
-		pattrib->bswenc = _TRUE;
-	} else {
-		pattrib->bswenc = _FALSE;
-	}
+	pattrib->bswenc = tx_sec_sw_encrypt(pattrib->encrypt,
+					    psecuritypriv->sw_encrypt == _TRUE,
+					    bmcast ? _TRUE : _FALSE,
+					    psecuritypriv->group_key_in_hw,
+					    psta->pairwise_key_in_hw);
 
 #if defined(CONFIG_CONCURRENT_MODE)
 	pattrib->bmc_camid = padapter->securitypriv.dot118021x_bmc_cam_id;

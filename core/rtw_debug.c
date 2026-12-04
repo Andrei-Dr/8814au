@@ -1134,7 +1134,13 @@ int proc_get_sec_info(struct seq_file *m, void *v)
 		sec->dot11AuthAlgrthm, sec->dot11PrivacyAlgrthm,
 		sec->ndisauthtype, sec->ndisencryptstatus);
 
-	RTW_PRINT_SEL(m, "hw_decrypted=%d\n", sec->hw_decrypted);
+	RTW_PRINT_SEL(m, "group_key_in_hw=%u\n", sec->group_key_in_hw);
+	if (MLME_IS_STA(padapter)) {
+		struct sta_info *ap_sta = rtw_get_stainfo(&padapter->stapriv, get_bssid(&padapter->mlmepriv));
+
+		/* -1: no station entry for the AP */
+		RTW_PRINT_SEL(m, "ap_pairwise_key_in_hw=%d\n", ap_sta ? ap_sta->pairwise_key_in_hw : -1);
+	}
 
 #ifdef DBG_SW_SEC_CNT
 	RTW_PRINT_SEL(m, "wep_sw_enc_cnt=%llu, %llu, %llu\n"

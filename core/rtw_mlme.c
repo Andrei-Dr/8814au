@@ -2010,6 +2010,7 @@ static struct sta_info *rtw_joinbss_update_stainfo(_adapter *padapter, struct wl
 			padapter->securitypriv.busetkipkey = _FALSE;
 			padapter->securitypriv.bgrpkey_handshake = _FALSE;
 			/* a new association: no key of the last one is in place, nor its replay state */
+			psta->pairwise_key_in_hw = _FALSE;
 			rtw_rx_defrag_flush(padapter, psta);
 			rtw_free_uc_swdec_pending_queue(padapter);
 			_rtw_memset(&psta->rx_key, 0, sizeof(psta->rx_key));

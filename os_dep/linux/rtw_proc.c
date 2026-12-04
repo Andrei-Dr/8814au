@@ -2117,11 +2117,13 @@ static ssize_t proc_set_sec_cam(struct file *file, const char __user *buffer, si
 		}
 
 		if (strcmp("c", cmd) == 0) {
+			/* the owner of the entry encrypts in software until "wfc" */
+			rtw_sec_cam_ent_hw_key_set(adapter, id_1, _FALSE);
 			_clear_cam_entry(adapter, id_1);
-			adapter->securitypriv.hw_decrypted = _FALSE; /* temporarily set this for TX path to use SW enc */
-		} else if (strcmp("wfc", cmd) == 0)
+		} else if (strcmp("wfc", cmd) == 0) {
 			write_cam_from_cache(adapter, id_1);
-		else if (strcmp("sw", cmd) == 0)
+			rtw_sec_cam_ent_hw_key_set(adapter, id_1, _TRUE);
+		} else if (strcmp("sw", cmd) == 0)
 			rtw_sec_cam_swap(adapter, id_1, id_2);
 		else if (strcmp("cdk", cmd) == 0)
 			rtw_clean_dk_section(adapter);
