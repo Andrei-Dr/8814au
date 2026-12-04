@@ -834,8 +834,22 @@ s32	rtw_hal_mgnt_xmit(_adapter *padapter, struct xmit_frame *pmgntframe)
 		#ifdef CONFIG_RTW_MESH
 		|| (MLME_IS_MESH(padapter) && padapter->mesh_info.mesh_auth_id)
 		#endif
-	))
-		rtw_mgmt_xmitframe_coalesce(padapter, pmgntframe->pkt, pmgntframe);
+	)) {
+		/*
+		 * A frame that needed protection and could not get it is
+		 * dropped, never sent in the clear. rtw_dump_xframe() would
+		 * have freed the frame and its buffer, so the drop frees both.
+		 */
+		if (rtw_mgmt_xmitframe_coalesce(padapter, pmgntframe->pkt, pmgntframe)
+		    == RTW_MGMT_REFUSED) {
+			RTW_WARN(FUNC_ADPT_FMT" drop a %u-byte management frame that could not be protected\n"
+				, FUNC_ADPT_ARG(padapter), pmgntframe->attrib.pktlen);
+			padapter->xmitpriv.tx_drop++;
+			rtw_free_xmitbuf(&padapter->xmitpriv, pmgntframe->pxmitbuf);
+			rtw_free_xmitframe(&padapter->xmitpriv, pmgntframe);
+			return _FAIL;
+		}
+	}
 #endif
 
 	ret = padapter->hal_func.mgnt_xmit(padapter, pmgntframe);

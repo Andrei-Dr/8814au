@@ -979,7 +979,13 @@ extern u32 rtw_calculate_wlan_pkt_size_by_attribue(struct pkt_attrib *pattrib);
 #define rtw_wlan_pkt_size(f) rtw_calculate_wlan_pkt_size_by_attribue(&f->attrib)
 extern s32 rtw_xmitframe_coalesce(_adapter *padapter, _pkt *pkt, struct xmit_frame *pxmitframe);
 #if defined(CONFIG_IEEE80211W) || defined(CONFIG_RTW_MESH)
-extern s32 rtw_mgmt_xmitframe_coalesce(_adapter *padapter, _pkt *pkt, struct xmit_frame *pxmitframe);
+/* what management frame protection did with a frame: see rtw_mgmt_xmitframe_coalesce() */
+enum rtw_mgmt_protect {
+	RTW_MGMT_PROTECTED,	/* protected: send it */
+	RTW_MGMT_UNPROTECTED,	/* 802.11w sends it as given: send it */
+	RTW_MGMT_REFUSED,	/* needed protection and could not get it: drop it */
+};
+enum rtw_mgmt_protect rtw_mgmt_xmitframe_coalesce(_adapter *padapter, _pkt *pkt, struct xmit_frame *pxmitframe);
 #endif
 #ifdef CONFIG_TDLS
 extern struct tdls_txmgmt *ptxmgmt;

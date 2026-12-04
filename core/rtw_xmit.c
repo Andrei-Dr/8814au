@@ -2822,8 +2822,14 @@ exit:
 /*
  * CCMP encryption for unicast robust mgmt frame and broadcast group privicy action
  * BIP for broadcast robust mgmt frame
+ *
+ * Returns RTW_MGMT_PROTECTED when the frame was protected, RTW_MGMT_UNPROTECTED
+ * when 802.11w sends it as given (not a robust frame, a peer without MFP or
+ * without a station entry or pairwise key yet, no IGTK on a mesh vif, a test
+ * frame sent unprotected on purpose), and RTW_MGMT_REFUSED when it needed
+ * protection and could not get it: the caller must drop it.
  */
-s32 rtw_mgmt_xmitframe_coalesce(_adapter *padapter, _pkt *pkt, struct xmit_frame *pxmitframe)
+enum rtw_mgmt_protect rtw_mgmt_xmitframe_coalesce(_adapter *padapter, _pkt *pkt, struct xmit_frame *pxmitframe)
 {
 #define DBG_MGMT_XMIT_COALESEC_DUMP 0
 #define DBG_MGMT_XMIT_BIP_DUMP 0
@@ -2840,7 +2846,8 @@ s32 rtw_mgmt_xmitframe_coalesce(_adapter *padapter, _pkt *pkt, struct xmit_frame
 	struct pkt_attrib	*pattrib = &pxmitframe->attrib;
 	u8 *pbuf_start;
 	s32 bmcst = IS_MCAST(pattrib->ra);
-	s32 res = _FAIL;
+	enum rtw_mgmt_protect res = RTW_MGMT_REFUSED;
+	bool truncated;
 	u8 *BIP_AAD = NULL;
 	u8 *MGMT_body = NULL;
 
@@ -2857,30 +2864,47 @@ s32 rtw_mgmt_xmitframe_coalesce(_adapter *padapter, _pkt *pkt, struct xmit_frame
 	if (pxmitframe->buf_addr == NULL) {
 		RTW_WARN(FUNC_ADPT_FMT" pxmitframe->buf_addr\n"
 			, FUNC_ADPT_ARG(padapter));
-		return _FAIL;
-	}
-
-	/* the body arithmetic below (pktlen - hdrlen, a u32) wraps on a frame shorter than its header */
-	if (pattrib->pktlen < pattrib->hdrlen) {
-		RTW_WARN(FUNC_ADPT_FMT" frame of %u bytes shorter than its %u-byte header\n"
-			, FUNC_ADPT_ARG(padapter), pattrib->pktlen, pattrib->hdrlen);
-		return _FAIL;
+		return RTW_MGMT_REFUSED;
 	}
 
 	mem_start = pframe = (u8 *)(pxmitframe->buf_addr) + TXDESC_OFFSET;
 	pwlanhdr = (struct rtw_ieee80211_hdr *)pframe;
+
+	/* without a frame control field it is not a robust management frame */
+	if (pattrib->pktlen < 2)
+		return RTW_MGMT_UNPROTECTED;
+
 	subtype = get_frame_sub_type(pframe); /* bit(7)~bit(2) */
 
 	/* check if robust mgmt frame */
 	if (subtype != WIFI_DEAUTH && subtype != WIFI_DISASSOC && subtype != WIFI_ACTION)
-		return _SUCCESS;
-	if (subtype == WIFI_ACTION) {
-		/* an Action frame without its category byte */
-		if (pattrib->pktlen <= sizeof(struct rtw_ieee80211_hdr_3addr))
-			return _FAIL;
+		return RTW_MGMT_UNPROTECTED;
+
+	/*
+	 * attrib.ra (the peer, and bmcst) was copied from addr1: a robust frame
+	 * that ends inside addr1 has no peer to decide protection for
+	 */
+	if (pattrib->pktlen < offsetof(struct rtw_ieee80211_hdr_3addr, addr2)) {
+		RTW_INFO(FUNC_ADPT_FMT" robust frame of %u bytes without a receiver address\n"
+			, FUNC_ADPT_ARG(padapter), pattrib->pktlen);
+		return RTW_MGMT_REFUSED;
+	}
+
+	/*
+	 * the body arithmetic below (pktlen - hdrlen, a u32) needs the whole
+	 * header, and an Action frame's category byte follows it. A truncated
+	 * frame goes out as given where 802.11w sends it unprotected anyway, and
+	 * is refused where it needs protection. A truncated Action frame's
+	 * category is unknown: it counts as robust.
+	 */
+	truncated = pattrib->pktlen < pattrib->hdrlen ||
+		    (subtype == WIFI_ACTION &&
+		     pattrib->pktlen <= sizeof(struct rtw_ieee80211_hdr_3addr));
+
+	if (subtype == WIFI_ACTION && !truncated) {
 		category = *(pframe + sizeof(struct rtw_ieee80211_hdr_3addr));
 		if (CATEGORY_IS_NON_ROBUST(category))
-			return _SUCCESS;
+			return RTW_MGMT_UNPROTECTED;
 	}
 	if (!bmcst) {
 		if (pattrib->psta)
@@ -2889,23 +2913,31 @@ s32 rtw_mgmt_xmitframe_coalesce(_adapter *padapter, _pkt *pkt, struct xmit_frame
 			pattrib->psta = psta = rtw_get_stainfo(&padapter->stapriv, pattrib->ra);
 		if (psta == NULL) {
 			RTW_INFO(FUNC_ADPT_FMT" unicast sta == NULL\n", FUNC_ADPT_ARG(padapter));
-			return _FAIL;
+			return RTW_MGMT_UNPROTECTED;
 		}
 		if (!(psta->flags & WLAN_STA_MFP)) {
 			/* peer is not MFP capable, no need to encrypt */
-			return _SUCCESS;
+			return RTW_MGMT_UNPROTECTED;
 		}
+		/* a test frame (issue_deauth_11w) sent unprotected on purpose */
+		if (pattrib->key_type == IEEE80211W_NO_KEY)
+			return RTW_MGMT_UNPROTECTED;
 		if (psta->bpairwise_key_installed != _TRUE) {
 			RTW_INFO(FUNC_ADPT_FMT" PTK is not installed\n"
 				, FUNC_ADPT_ARG(padapter));
-			return _FAIL;
+			return RTW_MGMT_UNPROTECTED;
+		}
+		if (truncated) {
+			RTW_INFO(FUNC_ADPT_FMT" frame of %u bytes too short to protect\n"
+				, FUNC_ADPT_ARG(padapter), pattrib->pktlen);
+			return RTW_MGMT_REFUSED;
 		}
 	}
 
 	ori_len = BIP_AAD_SIZE + pattrib->pktlen;
 	tmp_buf = BIP_AAD = rtw_zmalloc(ori_len);
 	if (BIP_AAD == NULL)
-		return _FAIL;
+		return RTW_MGMT_REFUSED;
 
 	_enter_critical_bh(&padapter->security_key_mutex, &irqL);
 
@@ -2941,8 +2973,16 @@ s32 rtw_mgmt_xmitframe_coalesce(_adapter *padapter, _pkt *pkt, struct xmit_frame
 			u8 mic[16];
 
 			/* IGTK key is not install ex: mesh MFP without IGTK */
-			if (SEC_IS_BIP_KEY_INSTALLED(&padapter->securitypriv) != _TRUE)
-				goto xmitframe_coalesce_success;
+			if (SEC_IS_BIP_KEY_INSTALLED(&padapter->securitypriv) != _TRUE) {
+				res = RTW_MGMT_UNPROTECTED;
+				goto xmitframe_coalesce_exit;
+			}
+
+			if (truncated) {
+				RTW_INFO(FUNC_ADPT_FMT" frame of %u bytes too short to protect\n"
+					, FUNC_ADPT_ARG(padapter), pattrib->pktlen);
+				goto xmitframe_coalesce_fail;
+			}
 
 			#if DBG_MGMT_XMIT_COALESEC_DUMP
 			if (subtype == WIFI_DEAUTH)
@@ -3023,9 +3063,12 @@ s32 rtw_mgmt_xmitframe_coalesce(_adapter *padapter, _pkt *pkt, struct xmit_frame
 			}
 			#endif
 
-			#endif /* CONFIG_IEEE80211W */
-
 			goto xmitframe_coalesce_success;
+			#else
+			/* no BIP without CONFIG_IEEE80211W: sent as given */
+			res = RTW_MGMT_UNPROTECTED;
+			goto xmitframe_coalesce_exit;
+			#endif /* CONFIG_IEEE80211W */
 		}
 	}
 	else {
@@ -3138,15 +3181,17 @@ s32 rtw_mgmt_xmitframe_coalesce(_adapter *padapter, _pkt *pkt, struct xmit_frame
 	xmitframe_swencrypt(padapter, pxmitframe);
 
 xmitframe_coalesce_success:
-	_exit_critical_bh(&padapter->security_key_mutex, &irqL);
-	rtw_mfree(BIP_AAD, ori_len);
-	return _SUCCESS;
+	res = RTW_MGMT_PROTECTED;
+	goto xmitframe_coalesce_exit;
 
 xmitframe_coalesce_fail:
+	res = RTW_MGMT_REFUSED;
+
+xmitframe_coalesce_exit:
 	_exit_critical_bh(&padapter->security_key_mutex, &irqL);
 	rtw_mfree(BIP_AAD, ori_len);
 
-	return _FAIL;
+	return res;
 }
 #endif /* defined(CONFIG_IEEE80211W) || defined(CONFIG_RTW_MESH) */
 
