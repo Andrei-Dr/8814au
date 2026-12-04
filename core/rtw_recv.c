@@ -2271,6 +2271,16 @@ pre_validate_status_chk:
 		precv_frame->u.hdr.preorder_ctrl = &psta->recvreorder_ctrl[pattrib->priority];
 
 	if (pattrib->privacy) {
+		/*
+		 * pattrib->encrypt is still the RX descriptor's: the cipher the
+		 * MAC decrypted with. "Decrypted" without a cipher means the MAC
+		 * left the frame alone and it is still ciphertext; taking the
+		 * flag alone would deliver it as it is, unverified. (rtw88 reads
+		 * the two fields the same way.)
+		 */
+		if (pattrib->bdecrypted && pattrib->encrypt == _NO_PRIVACY_)
+			pattrib->bdecrypted = 0;
+
 #ifdef CONFIG_TDLS
 		if ((psta->tdls_sta_state & TDLS_LINKED_STATE) && (psta->dot118021XPrivacy == _AES_))
 			pattrib->encrypt = psta->dot118021XPrivacy;
