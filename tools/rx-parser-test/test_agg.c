@@ -11,6 +11,7 @@
  */
 #include "t.h"
 #include "rtl8814a_rxparse.h"
+#include "rtw_rx_frame.h"
 
 /* ---- building aggregates ---- */
 
@@ -52,6 +53,9 @@ static u8 pay_byte(size_t off, size_t i)
 	return (u8)(0xa5 ^ (off * 131) ^ (i * 7));
 }
 
+/* when set, writes a packet's payload in place of the test pattern (the corpus) */
+static void (*agg_payload_hook)(u8 *payload, size_t len, const struct pktspec *s);
+
 static void agg_add(struct aggbuf *a, const struct pktspec *s)
 {
 	size_t off = a->len, body, total, i;
@@ -74,6 +78,8 @@ static void agg_add(struct aggbuf *a, const struct pktspec *s)
 	put_le32(d + 20, 0xffffffffu);
 	for (i = 0; i < body; i++)
 		d[RTL8814A_RXD_SIZE + i] = pay_byte(off, i);
+	if (agg_payload_hook)
+		agg_payload_hook(d + RTL8814A_RXD_SIZE + (size_t)s->drvinfo * 8 + s->shift, s->pkt_len, s);
 	a->len += total;
 }
 
@@ -542,4 +548,243 @@ void test_agg(unsigned long fuzz_iters, u64 seed)
 	test_boundaries();
 	for (i = 0; i < fuzz_iters; i++)
 		fuzz_round(&r);
+}
+
+/* ---- a corpus for the driver's rx_selftest proc node (debug builds) ---- */
+
+/*
+ * The same aggregates, written to files with what each must lead to, for a
+ * replay through the real RX path on hardware. The payloads are 802.11
+ * frames nothing reacts to: a transmitter and a BSSID no network has, no
+ * authentication, association, deauthentication or action frames, and no
+ * firmware report of a known ID with a length its handler would accept.
+ */
+static struct t_rng corpus_rng;
+
+static void corpus_payload(u8 *p, size_t len, const struct pktspec *s)
+{
+	static const u8 fc[][2] = {
+		{ 0x08, 0x02 },	/* data from the DS */
+		{ 0x88, 0x02 },	/* QoS data */
+		{ 0x88, 0x82 },	/* QoS data with HT Control */
+		{ 0x08, 0x03 },	/* data, four addresses */
+		{ 0x48, 0x02 },	/* null */
+		{ 0x08, 0x42 },	/* protected data */
+		{ 0x40, 0x00 },	/* probe request */
+		{ 0x60, 0x00 },	/* timing advertisement: fixed fields, and no handler */
+		{ 0x40, 0x04 },	/* probe request, more fragments */
+		{ 0xb4, 0x00 },	/* RTS */
+		{ 0x84, 0x00 },	/* block ack request */
+		{ 0xd4, 0x00 },	/* ACK */
+		{ 0xc4, 0x00 },	/* CTS */
+		{ 0x09, 0x02 },	/* protocol version 1 */
+		{ 0x3c, 0x00 },	/* extension frame (and no firmware report ID, should a bit flip make it one) */
+	};
+	static const u8 c2h_id[] = { 0x7e, 0x7e, 0x0c, 0xfe, 0x04, 0x0d };
+	static const u8 c2h_max[] = { 60, 255, 3, 11, 5, 4 };	/* longest payload still harmless */
+	u8 hdr[30];
+	size_t i;
+	u32 k;
+
+	for (i = 0; i < len; i++)
+		p[i] = (u8)(0x30 + (i % 61));
+
+	if (s->c2h) {
+		k = t_below(&corpus_rng, ARRAY_SIZE(c2h_id));
+		if (len >= 1)
+			p[0] = c2h_id[k];
+		/* a known ID with enough payload for its handler: make it an unknown one */
+		if (len >= 1 && len > 2u + c2h_max[k])
+			p[0] = 0x7e;
+		return;
+	}
+
+	k = t_below(&corpus_rng, ARRAY_SIZE(fc));
+	memset(hdr, 0, sizeof(hdr));
+	hdr[0] = fc[k][0];
+	hdr[1] = fc[k][1];
+	/* RA: broadcast for the management frames, else a station that does not exist */
+	memset(hdr + 4, (hdr[0] & 0x0c) == 0 ? 0xff : 0x00, 6);
+	if ((hdr[0] & 0x0c) != 0) {
+		hdr[4] = 0x02;
+		hdr[9] = 0x01;
+	}
+	hdr[10] = 0x02; hdr[15] = 0x02;	/* TA 02:00:00:00:00:02 */
+	hdr[16] = 0x02; hdr[21] = 0x03;	/* address 3 02:00:00:00:00:03 */
+	memcpy(p, hdr, len < sizeof(hdr) ? len : sizeof(hdr));
+}
+
+static u32 crc32_ieee(const u8 *p, size_t len)
+{
+	u32 crc = 0xffffffffu;
+	size_t i;
+	int b;
+
+	for (i = 0; i < len; i++) {
+		crc ^= p[i];
+		for (b = 0; b < 8; b++)
+			crc = (crc >> 1) ^ (0xedb88320u & (0u - (crc & 1)));
+	}
+	return ~crc;
+}
+
+enum { C_AGG_CHAIN, C_DRVINFO, C_LEN, C_RATE, C_PHYST, C_RUNT, C_CRC, C_ICV, C_C2H_DESC, C_C2H_LEN,
+	C_HDR_SHORT, C_MGMT_FRAG, C_MGMT_SHORT, C_DATA_SHORT, C_NUM };
+static const char *const counter_name[C_NUM] = {
+	"rx_drop_agg_chain", "rx_drop_desc_drvinfo", "rx_drop_desc_len", "rx_drop_desc_rate",
+	"rx_drop_desc_physt", "rx_drop_runt", "rx_skip_crc_err", "rx_skip_icv_err", "rx_skip_c2h_desc",
+	"rx_skip_c2h_len", "rx_drop_hdr_short", "rx_drop_mgmt_frag", "rx_drop_mgmt_short", "rx_drop_data_short",
+};
+
+/* what the driver counts for this transfer, and in monitor mode hands to the stack */
+static void corpus_expect(FILE *mf, const u8 *buf, size_t len, const struct cfg *c, const char *mode)
+{
+	unsigned long n[C_NUM] = { 0 };
+	struct model_out m;
+	size_t off = 0;
+	int dead = 0, i, monitor = c->keep_fcs;
+	const u8 *d;
+	u8 is_c2h;
+
+	while (model_next(buf, len, &off, &dead, c, &m)) {
+		d = buf + m.desc_off;
+		is_c2h = (d[11] >> 4) & 1;
+		switch (m.res) {
+		case RTL8814A_RX_BAD_CHAIN: n[C_AGG_CHAIN]++; break;
+		case RTL8814A_RX_BAD_DRVINFO: n[is_c2h ? C_C2H_DESC : C_DRVINFO]++; break;
+		case RTL8814A_RX_BAD_LEN: n[is_c2h ? C_C2H_DESC : C_LEN]++; break;
+		case RTL8814A_RX_BAD_RATE: n[C_RATE]++; break;
+		case RTL8814A_RX_BAD_PHYST: n[C_PHYST]++; break;
+		case RTL8814A_RX_RUNT: n[C_RUNT]++; break;
+		case RTL8814A_RX_CRC_ERR: n[is_c2h ? C_C2H_DESC : C_CRC]++; break;
+		case RTL8814A_RX_ICV_ERR: n[is_c2h ? C_C2H_DESC : C_ICV]++; break;
+		case RTL8814A_RX_C2H: {
+			struct rtl8814a_c2h c2h;
+
+			if (rtl8814a_c2h_parse(buf + m.data_off, m.len, &c2h) != RTL8814A_C2H_OK)
+				n[C_C2H_LEN]++;
+			break;
+		}
+		case RTL8814A_RX_FRAME:
+			if (monitor) {
+				fprintf(mf, "F %u %08x\n", m.len, crc32_ieee(buf + m.data_off, m.len));
+			} else {
+				const u8 *f = buf + m.data_off;
+				struct rtw_rx_hdr h;
+
+				switch (rtw_rx_hdr_parse(f, m.len, &h)) {
+				case RTW_RX_HDR_SHORT: n[C_HDR_SHORT]++; break;
+				case RTW_RX_HDR_MGMT_SHORT: n[C_MGMT_SHORT]++; break;
+				case RTW_RX_HDR_DATA_SHORT: n[C_DATA_SHORT]++; break;
+				case RTW_RX_HDR_OK:
+					/* a management fragment: More Fragments or a fragment number */
+					if (h.type == RTW_RX_FTYPE_MGMT && ((f[1] & 0x04) || (f[22] & 0x0f)))
+						n[C_MGMT_FRAG]++;
+					break;
+				default:
+					break;
+				}
+			}
+			break;
+		default:
+			break;
+		}
+	}
+	fprintf(mf, "E %s", mode);
+	for (i = 0; i < C_NUM; i++)
+		fprintf(mf, " %s=%lu", counter_name[i], n[i]);
+	fputc('\n', mf);
+}
+
+static void corpus_write(const char *dir, FILE *mf, unsigned int idx, const char *class, const struct aggbuf *a)
+{
+	static const struct cfg sta = { 4, 0, 0 }, mon = { 4, 1, 1 };
+	char path[512];
+	FILE *f;
+
+	snprintf(path, sizeof(path), "%s/b%03u.bin", dir, idx);
+	f = fopen(path, "wb");
+	if (!f || fwrite(a->b, 1, a->len, f) != a->len) {
+		perror(path);
+		exit(2);
+	}
+	fclose(f);
+	fprintf(mf, "B b%03u.bin %s %zu\n", idx, class, a->len);
+	corpus_expect(mf, a->b, a->len, &mon, "monitor");
+	corpus_expect(mf, a->b, a->len, &sta, "sta");
+	/* and the parser itself must agree with all of it */
+	walk_all(a, NULL);
+}
+
+void corpus_agg(const char *dir, u64 seed)
+{
+	struct t_rng r = { seed ? seed : 0x452821e638d01377ULL };
+	struct aggbuf a = { 0 };
+	struct pktspec s;
+	char path[512];
+	unsigned int idx = 0, i, n, k;
+	FILE *mf;
+
+	snprintf(path, sizeof(path), "%s/manifest.txt", dir);
+	mf = fopen(path, "w");
+	if (!mf) {
+		perror(path);
+		exit(2);
+	}
+	corpus_rng.s = r.s ^ 0x5851f42d4c957f2dULL;
+	agg_payload_hook = corpus_payload;
+
+	/* every length around the frame and header minimums, alone and well-formed otherwise */
+	for (i = 1; i <= 40; i++) {
+		a.len = 0;
+		for (k = 0; k < 12; k++) {
+			memset(&s, 0, sizeof(s));
+			s.pkt_len = (u16)i;
+			s.rate = (u8)(4 + k);
+			s.drvinfo = (k & 1) ? 4 : 0;
+			s.physt = s.drvinfo == 4;
+			agg_add(&a, &s);
+		}
+		corpus_write(dir, mf, idx++, "all", &a);
+	}
+	/* mixed aggregates: every kind of bad descriptor between good frames */
+	for (i = 0; i < 120; i++) {
+		a.len = 0;
+		n = 2 + t_below(&r, 14);
+		for (k = 0; k < n; k++) {
+			rand_spec(&r, &s);
+			if (s.pkt_len > 2000 && t_below(&r, 8))
+				s.pkt_len = (u16)(14 + t_below(&r, 400));
+			if (a.len + 24 + 120 + 3 + s.pkt_len + 8 > 38000)
+				break;
+			s.nopad = (k == n - 1) && t_below(&r, 2);
+			agg_add(&a, &s);
+		}
+		if (!t_below(&r, 6) && a.len > 40)
+			a.len -= 1 + t_below(&r, 30);	/* a transfer cut short */
+		corpus_write(dir, mf, idx++, "all", &a);
+	}
+	/* the same with bits flipped in the descriptors: monitor mode only */
+	for (i = 0; i < 160; i++) {
+		a.len = 0;
+		n = 2 + t_below(&r, 10);
+		for (k = 0; k < n; k++) {
+			rand_spec(&r, &s);
+			if (s.pkt_len > 600)
+				s.pkt_len = (u16)(14 + t_below(&r, 400));
+			agg_add(&a, &s);
+		}
+		n = 1 + t_below(&r, 5);
+		for (k = 0; k < n; k++) {
+			size_t at = (t_below(&r, (u32)a.len) & ~(size_t)7) + t_below(&r, 16);
+
+			if (at < a.len)
+				a.b[at] ^= (u8)(1u << t_below(&r, 8));
+		}
+		corpus_write(dir, mf, idx++, "monitor", &a);
+	}
+	agg_payload_hook = NULL;
+	fclose(mf);
+	free(a.b);
+	printf("%u transfers written to %s\n", idx, dir);
 }

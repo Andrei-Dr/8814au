@@ -4,6 +4,9 @@
  * Runs the fixed cases, then that many random rounds per suite. With a third
  * argument every radiotap header built is also written to that pcap file, for
  * a dissector to judge (make pcap).
+ *
+ * rxparse_test corpus <dir> [seed] writes transfers and their expected
+ * outcome for the driver's rx_selftest proc node instead (make corpus).
  */
 #include "t.h"
 
@@ -13,6 +16,13 @@ int main(int argc, char **argv)
 {
 	unsigned long iters = argc > 1 ? strtoul(argv[1], NULL, 0) : 20000;
 	u64 seed = argc > 2 ? strtoull(argv[2], NULL, 0) : 0;
+
+	if (argc > 2 && !strcmp(argv[1], "corpus")) {
+		corpus_agg(argv[2], argc > 3 ? strtoull(argv[3], NULL, 0) : 0);
+		if (t_failures)
+			fprintf(stderr, "%lu failures while writing the corpus\n", t_failures);
+		return t_failures ? 1 : 0;
+	}
 
 	test_agg(iters, seed);
 	test_hdr(seed);
