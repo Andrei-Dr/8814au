@@ -9994,7 +9994,7 @@ static int issue_action_ba(_adapter *padapter, unsigned char *raddr, unsigned ch
 	struct xmit_priv		*pxmitpriv = &(padapter->xmitpriv);
 	struct mlme_ext_priv	*pmlmeext = &(padapter->mlmeextpriv);
 	struct mlme_ext_info	*pmlmeinfo = &(pmlmeext->mlmext_info);
-	struct sta_info		*psta;
+	struct sta_info		*psta = NULL;
 	struct sta_priv		*pstapriv = &padapter->stapriv;
 	struct registry_priv		*pregpriv = &padapter->registrypriv;
 
@@ -10002,6 +10002,14 @@ static int issue_action_ba(_adapter *padapter, unsigned char *raddr, unsigned ch
 
 	if (rtw_rfctl_is_tx_blocked_by_ch_waiting(adapter_to_rfctl(padapter)))
 		goto exit;
+
+	/* an ADDBA request starts the peer's reorder window at our next sequence number for the TID,
+	 * which only the station entry knows: without the entry there is no request to send */
+	if (action == RTW_WLAN_ACTION_ADDBA_REQ) {
+		psta = rtw_get_stainfo(pstapriv, raddr);
+		if (psta == NULL)
+			goto exit;
+	}
 
 	pmgntframe = alloc_mgtxmitframe(pxmitpriv);
 	if (pmgntframe == NULL)
@@ -10062,18 +10070,13 @@ static int issue_action_ba(_adapter *padapter, unsigned char *raddr, unsigned ch
 			BA_timeout_value = cpu_to_le16(BA_timeout_value);
 			pframe = rtw_set_fixed_ie(pframe, 2, (unsigned char *)(&(BA_timeout_value)), &(pattrib->pktlen));
 
-			/* if ((psta = rtw_get_stainfo(pstapriv, pmlmeinfo->network.MacAddress)) != NULL) */
-			psta = rtw_get_stainfo(pstapriv, raddr);
-			if (psta != NULL) {
-				start_seq = (psta->sta_xmitpriv.txseq_tid[tid & 0x07] & 0xfff) + 1;
+			start_seq = (psta->sta_xmitpriv.txseq_tid[tid & 0x07] & 0xfff) + 1;
 
-				RTW_INFO("BA_starting_seqctrl = %d for TID=%d\n", start_seq, tid & 0x07);
+			RTW_INFO("BA_starting_seqctrl = %d for TID=%d\n", start_seq, tid & 0x07);
 
-				psta->BA_starting_seqctrl[tid & 0x07] = start_seq;
+			psta->BA_starting_seqctrl[tid & 0x07] = start_seq;
 
-				BA_starting_seqctrl = start_seq << 4;
-			}
-
+			BA_starting_seqctrl = start_seq << 4;
 			BA_starting_seqctrl = cpu_to_le16(BA_starting_seqctrl);
 			pframe = rtw_set_fixed_ie(pframe, 2, (unsigned char *)(&(BA_starting_seqctrl)), &(pattrib->pktlen));
 			break;
