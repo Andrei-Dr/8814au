@@ -3328,7 +3328,11 @@ check_need_indicate_scan_done:
 		rtw_cfg80211_set_scan_req(pwdev_priv, request);
 		pwdev_priv->deferred_scan_req = request;
 		_exit_critical_bh(&pwdev_priv->scan_req_lock, &irqL);
-		schedule_delayed_work(&pwdev_priv->scan_done_work, msecs_to_jiffies(RTW_DEFERRED_SCAN_DONE_MS));
+		/*
+		 * mod_: a work still pending for an earlier request that another
+		 * path completed would otherwise fire early for this one
+		 */
+		mod_delayed_work(system_wq, &pwdev_priv->scan_done_work, msecs_to_jiffies(RTW_DEFERRED_SCAN_DONE_MS));
 	}
 
 	if (ps_denied == _TRUE)
