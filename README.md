@@ -109,6 +109,9 @@ for which kernels the build is verified on.
 - clang (18, on 6.18) builds of this tree are verified with `CONFIG_CFI`, 0 errors and 0 warnings, also with warnings
   as errors (a kernel built with `CONFIG_WERROR`), and have no kCFI prototype mismatches. clang covers the default
   configuration only.
+- The Makefile no longer turns off the kernel's `-Werror=return-type`: a function that ends without its return value
+  stops the build. The default configuration has none; should a non-default one stop there, `make
+  KCFLAGS=-Wno-return-type` builds it as before.
 - Builds with the non-default `CONFIG_TDLS=y` or `CONFIG_RTW_WIFI_HAL=y` are not verified on new kernels.
 
 ---

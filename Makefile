@@ -13,11 +13,9 @@ ccflags-y += -Wno-unused-variable
 #ccflags-y += -Wno-unused-parameter
 ccflags-y += -Wno-unused-function
 #ccflags-y += -Wno-unused
-ccflags-y += -Wno-uninitialized
 ccflags-y += -Wno-vla
 ccflags-y += -Wno-misleading-indentation
 ccflags-y += -Wno-implicit-fallthrough
-ccflags-y += -Wno-return-type
 
 ccflags-y += -Wno-empty-body
 
@@ -51,6 +49,10 @@ ccflags-y += $(call cc-disable-warning,enum-conversion)
 ccflags-y += $(call cc-disable-warning,int-in-bool-context)
 ccflags-y += $(call cc-disable-warning,missing-prototypes)
 ccflags-y += $(call cc-disable-warning,missing-declarations)
+# -Wuninitialized stays on; its maybe- half stays off, as the kernel's own Makefile has it for
+# gcc ("disabled by default as noisy"). Without this, -Wall turns it on wherever the kernel
+# does not pass -Wno-maybe-uninitialized, and its false positives vary with gcc and -O level.
+ccflags-y += $(call cc-disable-warning,maybe-uninitialized)
 
 # Avoid external 'bc' dependency in minimal build roots (Yocto, Alpine, etc.).
 GCC_GE_49 := $(shell $(CC) -dumpversion | awk -F. '{if (($$1+0)>4 || (($$1+0)==4 && ($$2+0)>=9)) print 1; else print 0}')
