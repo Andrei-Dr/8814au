@@ -3587,13 +3587,20 @@ static void recv_indicatepkts_pkt_loss_cnt(_adapter *padapter, u64 prev_seq, u64
 {
 	struct recv_priv *precvpriv = &padapter->recvpriv;
 
-	if (current_seq < prev_seq) {
-		precvpriv->dbg_rx_ampdu_loss_count += (4096 + current_seq - prev_seq);
-		rtw_rx_drop_n(precvpriv, RTW_RX_DROP_SEQ_GAP, 4096 + current_seq - prev_seq);
-	} else {
-		precvpriv->dbg_rx_ampdu_loss_count += (current_seq - prev_seq);
-		rtw_rx_drop_n(precvpriv, RTW_RX_DROP_SEQ_GAP, current_seq - prev_seq);
-	}
+	/*
+	 * The sequence numbers between the start of the window and the frame
+	 * the window is moved to: frames that never arrived, or that were
+	 * dropped on arrival and counted by their own reason. A frame behind
+	 * the window (its start was moved past it, by a block ack request)
+	 * skips nothing; without that test it would count as almost 4096.
+	 */
+	u32 gap = (u32)(current_seq - prev_seq) & 0xfff;
+
+	if (gap >= 2048)
+		gap = 0;
+
+	precvpriv->dbg_rx_ampdu_loss_count += gap;
+	rtw_rx_drop_n(precvpriv, RTW_RX_SKIP_SEQ_GAP, gap);
 }
 
 static int recv_indicatepkts_in_order(_adapter *padapter, struct recv_reorder_ctrl *preorder_ctrl, int bforced)

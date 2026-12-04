@@ -374,9 +374,10 @@ struct rtw_rx_urb_stats {
  * the driver's share of the interface's rx_dropped (the network core adds
  * the frames its own backlog refuses). SKIP reasons are packets that never were a
  * frame for the stack (frames the MAC flagged as corrupt, firmware reports
- * with a bad descriptor): ethtool rx_skip_<name>, not in rx_dropped.
- * SEQ_GAP is the one DROP reason that counts frames this driver never saw:
- * sequence numbers the reorder window gave up waiting for.
+ * with a bad descriptor, frames that fail software decryption): ethtool
+ * rx_skip_<name>, not in rx_dropped. SEQ_GAP is among them: it counts
+ * sequence numbers the reorder window gave up waiting for, frames this
+ * driver never saw or dropped under a reason of their own.
  *
  * The counters are atomic64_t: they are written from the RX tasklet and
  * from the reorder timer, which may run on another CPU, and read from
@@ -407,9 +408,9 @@ struct rtw_rx_urb_stats {
 	DROP(EAPOL_DA, eapol_da)	/* EAPOL addressed to someone else */ \
 	DROP(REPLAY, replay)		/* packet number not above the last one its key accepted */ \
 	DROP(REKEY, rekey)		/* arrived while its key was being replaced */ \
-	DROP(SEQ_GAP, seq_gap)		/* sequence numbers skipped by the reorder window */ \
 	DROP(MON_RADIOTAP, mon_radiotap)	/* monitor: no room for the radiotap header */ \
 	DROP(MON_STOPPED, mon_stopped)	/* monitor: driver stopping */ \
+	SKIP(SEQ_GAP, seq_gap)		/* sequence numbers skipped by the reorder window */ \
 	SKIP(CRC_ERR, crc_err)		/* FCS error, not asked for */ \
 	SKIP(ICV_ERR, icv_err)		/* ICV error, not asked for */ \
 	SKIP(DECRYPT, decrypt)		/* software decryption failed: integrity check, or no key for the frame */ \
