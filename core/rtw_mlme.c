@@ -1978,6 +1978,10 @@ static struct sta_info *rtw_joinbss_update_stainfo(_adapter *padapter, struct wl
 
 		psta->cmn.aid  = pnetwork->join_res;
 
+		/* a new association: no key of the last one is in place */
+		psta->bpairwise_key_installed = _FALSE;
+		padapter->securitypriv.grp_key_in_place = 0;
+
 		update_sta_info(padapter, psta);
 
 		/* update station supportRate */

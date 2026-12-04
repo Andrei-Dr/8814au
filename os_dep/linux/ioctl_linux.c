@@ -957,6 +957,10 @@ static int wpa_set_encryption(struct net_device *dev, struct ieee_param *param, 
 				if (param->u.crypt.set_tx == 1) { /* pairwise key */
 					RTW_INFO(FUNC_ADPT_FMT" set %s PTK idx:%u, len:%u\n"
 						, FUNC_ADPT_ARG(padapter), param->u.crypt.alg, param->u.crypt.idx, param->u.crypt.key_len);
+					/* the key the station already has, handed over again: nothing starts over */
+					if (rtw_pairwise_key_reinstall(psta, rtw_key_alg_cipher(param->u.crypt.alg, param->u.crypt.key_len)
+									, param->u.crypt.key, param->u.crypt.key_len))
+						goto exit;
 					_rtw_memcpy(psta->dot118021x_UncstKey.skey,  param->u.crypt.key, (param->u.crypt.key_len > 16 ? 16 : param->u.crypt.key_len));
 					if (strcmp(param->u.crypt.alg, "TKIP") == 0) { /* set mic key */
 						_rtw_memcpy(psta->dot11tkiptxmickey.skey, &(param->u.crypt.key[16]), 8);
@@ -972,6 +976,11 @@ static int wpa_set_encryption(struct net_device *dev, struct ieee_param *param, 
 					if (strcmp(param->u.crypt.alg, "TKIP") == 0 || strcmp(param->u.crypt.alg, "CCMP") == 0) {
 						RTW_INFO(FUNC_ADPT_FMT" set %s GTK idx:%u, len:%u\n"
 							, FUNC_ADPT_ARG(padapter), param->u.crypt.alg, param->u.crypt.idx, param->u.crypt.key_len);
+						/* the group key this key ID already has, handed over again: nothing starts over */
+						if (rtw_group_key_reinstall(&padapter->securitypriv, param->u.crypt.idx
+									     , rtw_key_alg_cipher(param->u.crypt.alg, param->u.crypt.key_len)
+									     , param->u.crypt.key, param->u.crypt.key_len))
+							goto exit;
 						_rtw_memcpy(padapter->securitypriv.dot118021XGrpKey[param->u.crypt.idx].skey,  param->u.crypt.key,
 							(param->u.crypt.key_len > 16 ? 16 : param->u.crypt.key_len));
 						/* only TKIP group key need to install this */
@@ -6996,6 +7005,11 @@ static int rtw_set_encryption(struct net_device *dev, struct ieee_param *param, 
 
 
 	if (!psta && check_fwstate(pmlmepriv, WIFI_AP_STATE)) /*  */ { /* group key */
+		/* the group key this key ID already has, handed over again: nothing starts over */
+		if (rtw_group_key_reinstall(&padapter->securitypriv, param->u.crypt.idx
+					     , rtw_key_alg_cipher(param->u.crypt.alg, param->u.crypt.key_len)
+					     , param->u.crypt.key, param->u.crypt.key_len))
+			goto exit;
 		if (param->u.crypt.set_tx == 1) {
 			if (strcmp(param->u.crypt.alg, "WEP") == 0) {
 				RTW_INFO(FUNC_ADPT_FMT" set WEP TX GTK idx:%u, len:%u\n"
@@ -7062,6 +7076,10 @@ static int rtw_set_encryption(struct net_device *dev, struct ieee_param *param, 
 	if (psecuritypriv->dot11AuthAlgrthm == dot11AuthAlgrthm_8021X && psta) { /* psk/802_1x */
 		if (check_fwstate(pmlmepriv, WIFI_AP_STATE)) {
 			if (param->u.crypt.set_tx == 1) {
+				/* the key the station already has, handed over again: nothing starts over */
+				if (rtw_pairwise_key_reinstall(psta, rtw_key_alg_cipher(param->u.crypt.alg, param->u.crypt.key_len)
+								, param->u.crypt.key, param->u.crypt.key_len))
+					goto exit;
 				_rtw_memcpy(psta->dot118021x_UncstKey.skey,  param->u.crypt.key, (param->u.crypt.key_len > 16 ? 16 : param->u.crypt.key_len));
 
 				if (strcmp(param->u.crypt.alg, "WEP") == 0) {

@@ -1348,6 +1348,11 @@ static int rtw_cfg80211_ap_set_encryption(struct net_device *dev, struct ieee_pa
 
 	if (!psta) { /* group key */
 		if (param->u.crypt.set_tx == 0) { /* group key, TX only */
+			/* the group key this key ID already has, handed over again: nothing starts over */
+			if (rtw_group_key_reinstall(&padapter->securitypriv, param->u.crypt.idx
+						     , rtw_key_alg_cipher(param->u.crypt.alg, param->u.crypt.key_len)
+						     , param->u.crypt.key, param->u.crypt.key_len))
+				goto exit;
 			if (strcmp(param->u.crypt.alg, "WEP") == 0) {
 				RTW_INFO(FUNC_ADPT_FMT" set WEP TX GTK idx:%u, len:%u\n"
 					, FUNC_ADPT_ARG(padapter), param->u.crypt.idx, param->u.crypt.key_len);
@@ -1413,6 +1418,10 @@ static int rtw_cfg80211_ap_set_encryption(struct net_device *dev, struct ieee_pa
 	if (psecuritypriv->dot11AuthAlgrthm == dot11AuthAlgrthm_8021X && psta) { /* psk/802_1x */
 		if (param->u.crypt.set_tx == 1) {
 			/* pairwise key */
+			/* the key the station already has, handed over again: nothing starts over */
+			if (rtw_pairwise_key_reinstall(psta, rtw_key_alg_cipher(param->u.crypt.alg, param->u.crypt.key_len)
+							, param->u.crypt.key, param->u.crypt.key_len))
+				goto exit;
 			_rtw_memcpy(psta->dot118021x_UncstKey.skey,  param->u.crypt.key, (param->u.crypt.key_len > 16 ? 16 : param->u.crypt.key_len));
 
 			if (strcmp(param->u.crypt.alg, "WEP") == 0) {
@@ -1614,6 +1623,10 @@ static int rtw_cfg80211_set_encryption(struct net_device *dev, struct ieee_param
 				if (param->u.crypt.set_tx == 1) { /* pairwise key */
 					RTW_INFO(FUNC_ADPT_FMT" set %s PTK idx:%u, len:%u\n"
 						, FUNC_ADPT_ARG(padapter), param->u.crypt.alg, param->u.crypt.idx, param->u.crypt.key_len);
+					/* the key the station already has, handed over again: nothing starts over */
+					if (rtw_pairwise_key_reinstall(psta, rtw_key_alg_cipher(param->u.crypt.alg, param->u.crypt.key_len)
+									, param->u.crypt.key, param->u.crypt.key_len))
+						goto exit;
 					_rtw_memcpy(psta->dot118021x_UncstKey.skey,  param->u.crypt.key, (param->u.crypt.key_len > 16 ? 16 : param->u.crypt.key_len));
 					if (strcmp(param->u.crypt.alg, "TKIP") == 0) { /* set mic key */
 						_rtw_memcpy(psta->dot11tkiptxmickey.skey, &(param->u.crypt.key[16]), 8);
@@ -1632,6 +1645,11 @@ static int rtw_cfg80211_set_encryption(struct net_device *dev, struct ieee_param
 					if (strcmp(param->u.crypt.alg, "TKIP") == 0 || strcmp(param->u.crypt.alg, "CCMP") == 0) {
 						RTW_INFO(FUNC_ADPT_FMT" set %s GTK idx:%u, len:%u\n"
 							, FUNC_ADPT_ARG(padapter), param->u.crypt.alg, param->u.crypt.idx, param->u.crypt.key_len);
+						/* the group key this key ID already has, handed over again: nothing starts over */
+						if (rtw_group_key_reinstall(&padapter->securitypriv, param->u.crypt.idx
+									     , rtw_key_alg_cipher(param->u.crypt.alg, param->u.crypt.key_len)
+									     , param->u.crypt.key, param->u.crypt.key_len))
+							goto exit;
 						_rtw_memcpy(padapter->securitypriv.dot118021XGrpKey[param->u.crypt.idx].skey,  param->u.crypt.key,
 							(param->u.crypt.key_len > 16 ? 16 : param->u.crypt.key_len));
 						_rtw_memcpy(padapter->securitypriv.dot118021XGrptxmickey[param->u.crypt.idx].skey, &(param->u.crypt.key[16]), 8);

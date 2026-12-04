@@ -137,6 +137,7 @@ struct security_priv {
 	union Keytype	dot118021XGrptxmickey[6];
 	union Keytype	dot118021XGrprxmickey[6];
 	union pn48		dot11Grptxpn;			/* PN48 used for Grp Key xmit. */
+	u8	grp_key_in_place;	/* bit n: key ID n holds a group key of this association (rtw_group_key_reinstall()) */
 	union pn48		dot11Grprxpn;			/* PN48 used for Grp Key recv. */
 	u8				iv_seq[4][8];
 #ifdef CONFIG_IEEE80211W
@@ -488,6 +489,21 @@ int tdls_verify_mic(u8 *kck, u8 trans_seq,
 #endif /* CONFIG_TDLS */
 
 void rtw_sec_restore_wep_key(_adapter *adapter);
+
+/* the cipher a set-key call names; _NO_PRIVACY_ for "none" and for a name the pairwise and group slots do not take */
+static inline u8 rtw_key_alg_cipher(const char *alg, u32 key_len)
+{
+	if (strcmp(alg, "CCMP") == 0)
+		return _AES_;
+	if (strcmp(alg, "TKIP") == 0)
+		return _TKIP_;
+	if (strcmp(alg, "WEP") == 0)
+		return key_len == 13 ? _WEP104_ : _WEP40_;
+	return _NO_PRIVACY_;
+}
+
+bool rtw_pairwise_key_reinstall(struct sta_info *psta, u8 cipher, const u8 *key, u32 key_len);
+bool rtw_group_key_reinstall(struct security_priv *sec, u32 idx, u8 cipher, const u8 *key, u32 key_len);
 u8 rtw_handle_tkip_countermeasure(_adapter *adapter, const char *caller);
 
 #ifdef CONFIG_WOWLAN

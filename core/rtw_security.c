@@ -15,6 +15,7 @@
 #define  _RTW_SECURITY_C_
 
 #include <drv_types.h>
+#include <rtw_rx_pn.h>
 
 static const char *_security_type_str[] = {
 	"N/A",
@@ -3371,3 +3372,56 @@ u16 rtw_calc_crc(u8  *pdata, int length)
 	return crc;
 }
 #endif /*CONFIG_WOWLAN*/
+
+/*
+ * Whether the key user space hands over for a slot is the one the slot
+ * holds already (rtw_key_handover_kind()). key: the 16 key bytes and, for
+ * TKIP, the two MIC keys behind them, as the set-key calls pass them.
+ */
+static bool rtw_key_reinstall(bool in_place, u8 cipher_in_place, u8 cipher, const u8 *k
+			      , const u8 *txmic, const u8 *rxmic, const u8 *key, u32 key_len)
+{
+	u32 len = key_len > 16 ? 16 : key_len;
+	int same = len && rtw_key_bytes_same(k, key, len);
+
+	if (cipher == _TKIP_)
+		same &= rtw_key_bytes_same(txmic, key + 16, 8) & rtw_key_bytes_same(rxmic, key + 24, 8);
+
+	return rtw_key_handover_kind(in_place, cipher_in_place, cipher != _NO_PRIVACY_, cipher, same)
+	       == RTW_KEY_REINSTALL;
+}
+
+/*
+ * A pairwise key is handed over for a station. Returns whether it is the
+ * key the station already has: the caller then changes nothing, neither the
+ * key nor a packet number, and queues no set-key command.
+ */
+bool rtw_pairwise_key_reinstall(struct sta_info *psta, u8 cipher, const u8 *key, u32 key_len)
+{
+	return rtw_key_reinstall(psta->bpairwise_key_installed == _TRUE, (u8)psta->dot118021XPrivacy, cipher
+				 , psta->dot118021x_UncstKey.skey, psta->dot11tkiptxmickey.skey
+				 , psta->dot11tkiprxmickey.skey, key, key_len);
+}
+
+/*
+ * The same for the group key of one key ID. A key ID that gets another key
+ * than it had is remembered as holding one, one whose key is taken away as
+ * empty.
+ */
+bool rtw_group_key_reinstall(struct security_priv *sec, u32 idx, u8 cipher, const u8 *key, u32 key_len)
+{
+	if (idx >= 4)
+		return _FALSE;
+
+	if (rtw_key_reinstall((sec->grp_key_in_place & BIT(idx)) != 0, (u8)sec->dot118021XGrpPrivacy, cipher
+			      , sec->dot118021XGrpKey[idx].skey, sec->dot118021XGrptxmickey[idx].skey
+			      , sec->dot118021XGrprxmickey[idx].skey, key, key_len))
+		return _TRUE;
+
+	if (cipher == _NO_PRIVACY_)
+		sec->grp_key_in_place &= ~BIT(idx);
+	else
+		sec->grp_key_in_place |= BIT(idx);
+	return _FALSE;
+}
+
