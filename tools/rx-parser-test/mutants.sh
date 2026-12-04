@@ -343,9 +343,29 @@ mutant "CCMP: TID left out of the nonce" $S \
 mutant "CCMP: QoS control not authenticated" $S \
 	's/mic_header2\[8\] = mpdu\[24\] & 0x0f; \/\* mute bits 15 - 4 \*\//mic_header2[8] = 0;/'
 mutant "CCMP: Retry bit authenticated" $S \
-	's/mic_header1\[3\] = mpdu\[1\] & 0xc7;/mic_header1[3] = mpdu[1] \& 0xcf;/'
+	's/mic_header1\[3\] = mpdu\[1\] & \(qc_exists \? 0x47 : 0xc7\);/mic_header1[3] = mpdu[1] \& (qc_exists ? 0x4f : 0xcf);/'
 mutant "AES: one S-box entry wrong" $S \
 	's/0x63, 0x7c, 0x77, 0x7b,/0x63, 0x7c, 0x77, 0x7a,/'
+mutant "CCMP: fragment number not authenticated" $S \
+	's/mic_header2\[6\] = mpdu\[22\] & 0x0f;/mic_header2[6] = 0x00;/'
+mutant "CCMP: sequence number authenticated" $S \
+	's/mic_header2\[6\] = mpdu\[22\] & 0x0f;/mic_header2[6] = mpdu[22];/'
+mutant "CCMP: +HTC bit of a QoS frame authenticated" $S \
+	's/mic_header1\[3\] = mpdu\[1\] & \(qc_exists \? 0x47 : 0xc7\);/mic_header1[3] = mpdu[1] \& 0xc7;/'
+mutant "CCMP: Order bit of a frame without QoS not authenticated" $S \
+	's/mic_header1\[3\] = mpdu\[1\] & \(qc_exists \? 0x47 : 0xc7\);/mic_header1[3] = mpdu[1] \& 0x47;/'
+mutant "CCMP: CF bits of the subtype authenticated" $S \
+	's/mic_header1\[2\] = mpdu\[0\] & 0x8f;/mic_header1[2] = mpdu[0];/'
+mutant "CCMP: HT Control counted into the authenticated length" $S \
+	's/sint aad_len = 22 \+ \(a4_exists \? 6 : 0\) \+ \(qc_exists \? 2 : 0\);/sint aad_len = 22 + (a4_exists ? 6 : 0) + (qc_exists ? 2 : 0) + ((mpdu[1] \& 0x80) ? 4 : 0);/'
+mutant "CCMP: address 4 not counted into the authenticated length" $S \
+	's/sint aad_len = 22 \+ \(a4_exists \? 6 : 0\) \+ \(qc_exists \? 2 : 0\);/sint aad_len = 22 + (qc_exists ? 2 : 0);/'
+mutant "CCMP: address 4 assumed from one DS bit" $S \
+	's/\*a4_exists = is_data && \(pframe\[1\] & 0x03\) == 0x03;/*a4_exists = is_data \&\& (pframe[1] \& 0x03);/'
+mutant "CCMP: QoS control assumed in every data frame" $S \
+	's/\*qc_exists = is_data && \(pframe\[0\] & 0x80\);/*qc_exists = is_data;/'
+mutant "CCMP: management frame given a QoS control" $S \
+	's/\*qc_exists = is_data && \(pframe\[0\] & 0x80\);/*qc_exists = (pframe[0] \& 0x80) != 0;/'
 
 rm -f ccmp_extract.h
 rm -rf "$tmp"

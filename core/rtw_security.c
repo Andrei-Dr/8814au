@@ -960,7 +960,8 @@ static void construct_mic_iv(
 	uint frtype);/* add for CONFIG_IEEE80211W, none 11w also can use */
 static void construct_mic_header1(
 	u8 *mic_header1,
-	sint header_length,
+	sint qc_exists,
+	sint a4_exists,
 	u8 *mpdu,
 	uint frtype);/* add for CONFIG_IEEE80211W, none 11w also can use */
 static void construct_mic_header2(
@@ -1206,22 +1207,32 @@ static void construct_mic_iv(
 /************************************************/
 static void construct_mic_header1(
 	u8 *mic_header1,
-	sint header_length,
+	sint qc_exists,
+	sint a4_exists,
 	u8 *mpdu,
 	uint frtype/* add for CONFIG_IEEE80211W, none 11w also can use */
 )
 {
-	mic_header1[0] = (u8)((header_length - 2) / 256);
-	mic_header1[1] = (u8)((header_length - 2) % 256);
+	/*
+	 * Length of the authenticated header fields: frame control, three
+	 * addresses and sequence control, address 4 and QoS control where
+	 * the frame has them. Not the header length less the duration field:
+	 * an HT Control field is in the header but not authenticated.
+	 */
+	sint aad_len = 22 + (a4_exists ? 6 : 0) + (qc_exists ? 2 : 0);
+
+	mic_header1[0] = (u8)(aad_len / 256);
+	mic_header1[1] = (u8)(aad_len % 256);
 #if defined(CONFIG_IEEE80211W) || defined(CONFIG_RTW_MESH)
 	/* 802.11w management frame don't AND subtype bits 4,5,6 of frame control field */
 	if (frtype == WIFI_MGT_TYPE)
 		mic_header1[2] = mpdu[0];
 	else
 #endif
-		mic_header1[2] = mpdu[0] & 0xcf;    /* Mute CF poll & CF ack bits */
+		mic_header1[2] = mpdu[0] & 0x8f;    /* data: subtype bits 4, 5 and 6 masked */
 
-	mic_header1[3] = mpdu[1] & 0xc7;    /* Mute retry, more data and pwr mgt bits */
+	/* Retry, Power Management and More Data masked; +HTC/Order too in a QoS data frame */
+	mic_header1[3] = mpdu[1] & (qc_exists ? 0x47 : 0xc7);
 	mic_header1[4] = mpdu[4];       /* A1 */
 	mic_header1[5] = mpdu[5];
 	mic_header1[6] = mpdu[6];
@@ -1260,9 +1271,9 @@ static void construct_mic_header2(
 	mic_header2[4] = mpdu[20];
 	mic_header2[5] = mpdu[21];
 
-	/* mic_header2[6] = mpdu[22] & 0xf0;    SC */
-	mic_header2[6] = 0x00;
-	mic_header2[7] = 0x00; /* mpdu[23]; */
+	/* sequence control: the sequence number masked, the fragment number authenticated */
+	mic_header2[6] = mpdu[22] & 0x0f;
+	mic_header2[7] = 0x00;
 
 
 	if (!qc_exists && a4_exists) {
@@ -1345,6 +1356,19 @@ static void bitwise_xor(u8 *ina, u8 *inb, u8 *out)
 }
 
 
+/*
+ * Which optional fields the header of a frame has, from its frame control.
+ * The header length does not tell: 30 bytes are a QoS header with an HT
+ * Control field as well as a four-address header without QoS.
+ */
+static void ccmp_hdr_fields(const u8 *pframe, uint *qc_exists, uint *a4_exists)
+{
+	uint is_data = GetFrameType(pframe) == WIFI_DATA_TYPE;
+
+	*a4_exists = is_data && (pframe[1] & 0x03) == 0x03;	/* to and from the DS */
+	*qc_exists = is_data && (pframe[0] & 0x80);		/* QoS subtypes */
+}
+
 static sint aes_cipher(u8 *key, uint	hdrlen,
 		       u8 *pframe, uint plen)
 {
@@ -1365,9 +1389,6 @@ static sint aes_cipher(u8 *key, uint	hdrlen,
 	u8 mic[8];
 	/*	uint	offset = 0; */
 	uint	frtype  = GetFrameType(pframe);
-	uint	frsubtype  = get_frame_sub_type(pframe);
-
-	frsubtype = frsubtype >> 4;
 
 
 	_rtw_memset((void *)mic_iv, 0, 16);
@@ -1378,30 +1399,8 @@ static sint aes_cipher(u8 *key, uint	hdrlen,
 	_rtw_memset((void *)aes_out, 0, 16);
 	_rtw_memset((void *)padded_buffer, 0, 16);
 
-	if ((hdrlen == WLAN_HDR_A3_LEN) || (hdrlen ==  WLAN_HDR_A3_QOS_LEN))
-		a4_exists = 0;
-	else
-		a4_exists = 1;
-
-	if (
-		((frtype | frsubtype) == WIFI_DATA_CFACK) ||
-		((frtype | frsubtype) == WIFI_DATA_CFPOLL) ||
-		((frtype | frsubtype) == WIFI_DATA_CFACKPOLL)) {
-		qc_exists = 1;
-		if (hdrlen != WLAN_HDR_A3_QOS_LEN && hdrlen != WLAN_HDR_A4_QOS_LEN)
-			hdrlen += 2;
-	}
-	/* add for CONFIG_IEEE80211W, none 11w also can use */
-	else if ((frtype == WIFI_DATA) &&
-		 ((frsubtype == 0x08) ||
-		  (frsubtype == 0x09) ||
-		  (frsubtype == 0x0a) ||
-		  (frsubtype == 0x0b))) {
-		if (hdrlen != WLAN_HDR_A3_QOS_LEN && hdrlen != WLAN_HDR_A4_QOS_LEN)
-			hdrlen += 2;
-		qc_exists = 1;
-	} else
-		qc_exists = 0;
+	/* hdrlen is the whole header, as the caller built it */
+	ccmp_hdr_fields(pframe, &qc_exists, &a4_exists);
 
 	pn_vector[0] = pframe[hdrlen];
 	pn_vector[1] = pframe[hdrlen + 1];
@@ -1422,7 +1421,8 @@ static sint aes_cipher(u8 *key, uint	hdrlen,
 
 	construct_mic_header1(
 		mic_header1,
-		hdrlen,
+		qc_exists,
+		a4_exists,
 		pframe,	/* message */
 		frtype /* add for CONFIG_IEEE80211W, none 11w also can use */
 	);
@@ -1671,8 +1671,6 @@ static sint aes_decipher(u8 *key, uint	hdrlen,
 
 	/*	uint	offset = 0; */
 	uint	frtype  = GetFrameType(pframe);
-	uint	frsubtype  = get_frame_sub_type(pframe);
-	frsubtype = frsubtype >> 4;
 
 
 	_rtw_memset((void *)mic_iv, 0, 16);
@@ -1700,25 +1698,7 @@ static sint aes_decipher(u8 *key, uint	hdrlen,
 	pn_vector[4]  = pframe[hdrlen + 6];
 	pn_vector[5]  = pframe[hdrlen + 7];
 
-	if ((hdrlen == WLAN_HDR_A3_LEN) || (hdrlen ==  WLAN_HDR_A3_QOS_LEN))
-		a4_exists = 0;
-	else
-		a4_exists = 1;
-
-	if (
-		((frtype | frsubtype) == WIFI_DATA_CFACK) ||
-		((frtype | frsubtype) == WIFI_DATA_CFPOLL) ||
-		((frtype | frsubtype) == WIFI_DATA_CFACKPOLL)) {
-		qc_exists = 1;
-	} /* only for data packet . add for CONFIG_IEEE80211W, none 11w also can use */
-	else if ((frtype == WIFI_DATA) &&
-		 ((frsubtype == 0x08) ||
-		  (frsubtype == 0x09) ||
-		  (frsubtype == 0x0a) ||
-		  (frsubtype == 0x0b))) {
-		qc_exists = 1;
-	} else
-		qc_exists = 0;
+	ccmp_hdr_fields(pframe, &qc_exists, &a4_exists);
 
 
 	/* now, decrypt pframe with hdrlen offset and plen long */
@@ -1794,7 +1774,8 @@ static sint aes_decipher(u8 *key, uint	hdrlen,
 
 	construct_mic_header1(
 		mic_header1,
-		hdrlen,
+		qc_exists,
+		a4_exists,
 		pframe,
 		frtype /* add for CONFIG_IEEE80211W, none 11w also can use */
 	);
