@@ -2147,6 +2147,10 @@ unsigned int OnAuth(_adapter *padapter, union recv_frame *precv_frame)
 		offset = 4;
 	}
 
+	/* algorithm and sequence, behind an IV if the frame says it has one */
+	if (len < WLAN_HDR_A3_LEN + offset + 4)
+		return _FAIL;
+
 	algorithm = le16_to_cpu(*(u16 *)((SIZE_PTR)pframe + WLAN_HDR_A3_LEN + offset));
 	seq	= le16_to_cpu(*(u16 *)((SIZE_PTR)pframe + WLAN_HDR_A3_LEN + offset + 2));
 
@@ -2297,7 +2301,8 @@ unsigned int OnAuth(_adapter *padapter, union recv_frame *precv_frame)
 			p = rtw_get_ie(pframe + WLAN_HDR_A3_LEN + 4 + _AUTH_IE_OFFSET_ , _CHLGETXT_IE_, (int *)&ie_len,
 				len - WLAN_HDR_A3_LEN - _AUTH_IE_OFFSET_ - 4);
 
-			if ((p == NULL) || (ie_len <= 0)) {
+			/* the challenge sent was 128 bytes: anything else cannot be it, and less must not be compared as 128 */
+			if ((p == NULL) || (ie_len != 128)) {
 				RTW_INFO("auth rejected because challenge failure!(1)\n");
 				status = _STATS_CHALLENGE_FAIL_;
 				goto auth_fail;
@@ -2395,6 +2400,10 @@ normal:
 		return _SUCCESS;
 
 	offset = (GetPrivacy(pframe)) ? 4 : 0;
+
+	/* algorithm, sequence and status, behind an IV if the frame says it has one */
+	if (pkt_len < WLAN_HDR_A3_LEN + offset + _AUTH_IE_OFFSET_)
+		goto authclnt_fail;
 
 	algthm	= le16_to_cpu(*(unsigned short *)((SIZE_PTR)pframe + WLAN_HDR_A3_LEN + offset));
 	seq	= le16_to_cpu(*(unsigned short *)((SIZE_PTR)pframe + WLAN_HDR_A3_LEN + offset + 2));
