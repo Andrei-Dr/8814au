@@ -3947,6 +3947,21 @@ static void rtw_rx_reorder_release_all(_adapter *adapter, struct sta_info *psta)
 #endif
 }
 
+/*
+ * A station (re)associates: fragments it sent before belong to an
+ * association that is over. Left on the queue, they would be joined with
+ * fragments of the new one, which are protected with another key.
+ */
+void rtw_rx_defrag_flush(_adapter *adapter, struct sta_info *psta)
+{
+	_queue *pdefrag_q = &psta->sta_recvpriv.defrag_q;
+	_irqL irqL;
+
+	_enter_critical_bh(&pdefrag_q->lock, &irqL);
+	recvframe_defrag_q_drop(adapter, pdefrag_q);
+	_exit_critical_bh(&pdefrag_q->lock, &irqL);
+}
+
 /* serializes key installations (callers of the set-key ioctls) with the command thread */
 static DEFINE_MUTEX(rtw_rx_key_mutex);
 
@@ -4043,14 +4058,8 @@ void rtw_rx_key_switch_end(_adapter *adapter, struct sta_info *psta, struct rtw_
 	    && rtw_rx_key_switch_due(key, gen)) {
 		rtw_rx_walker_hold(adapter);
 		if (psta) {
-			_queue *pdefrag_q = &psta->sta_recvpriv.defrag_q;
-			_irqL irqL;
-
 			rtw_rx_reorder_release_all(adapter, psta);
-
-			_enter_critical_bh(&pdefrag_q->lock, &irqL);
-			recvframe_defrag_q_drop(adapter, pdefrag_q);
-			_exit_critical_bh(&pdefrag_q->lock, &irqL);
+			rtw_rx_defrag_flush(adapter, psta);
 		}
 		rtw_rx_key_switch_finish(key, get_jiffies_64() + HZ);
 		rtw_rx_walker_release(adapter);

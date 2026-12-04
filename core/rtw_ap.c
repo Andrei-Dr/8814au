@@ -1096,6 +1096,9 @@ void update_sta_info_apmode(_adapter *padapter, struct sta_info *psta)
 	else
 		psta->ieee8021x_blocked = _FALSE;
 
+	/* a station that associates again: what it sent in fragments before is not part of this association */
+	rtw_rx_defrag_flush(padapter, psta);
+
 
 	/* update sta's cap */
 
