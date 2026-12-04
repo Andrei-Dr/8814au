@@ -1994,8 +1994,17 @@ u32	rtw_BIP_verify(_adapter *padapter, u8 *whdr_pos, sint flen
 	struct rtw_ieee80211_hdr *pwlanhdr;
 	u8 mic[16];
 
+	/*
+	 * The management MIC element is the last 18 bytes of the frame: ID,
+	 * length 16, key ID, packet number, MIC. A frame without room for it
+	 * behind the header has none (the 18 bytes in front of its end would
+	 * be header bytes).
+	 */
+	if (flen < (sint)sizeof(struct rtw_ieee80211_hdr_3addr) + 18)
+		return RTW_RX_HANDLED;
+
 	mme = whdr_pos + flen - 18;
-	if (*mme != _MME_IE_)
+	if (*mme != _MME_IE_ || mme[1] != 16)
 		return RTW_RX_HANDLED;
 
 	/* copy key index */
