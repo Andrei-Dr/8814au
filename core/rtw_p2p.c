@@ -2299,10 +2299,17 @@ u32 process_assoc_req_p2p_ie(struct wifidirect_info *pwdinfo, u8 *pframe, uint l
 		/* Check P2P Device Info ATTR */
 		if (rtw_get_p2p_attr_content(p2p_ie, p2p_ielen, P2P_ATTR_DEVICE_INFO, NULL, (uint *)&attr_contentlen)) {
 			RTW_INFO("[%s] Got P2P DEVICE INFO Attr!!\n", __FUNCTION__);
-			pattr_content = pbuf = rtw_zmalloc(attr_contentlen);
+			/*
+			 * Device address, config methods, primary device type and
+			 * the count of secondary types are 17 bytes; the secondary
+			 * types and the device name follow, as long as the peer
+			 * says. Each is read only as far as the attribute goes.
+			 */
+			pattr_content = pbuf = attr_contentlen >= 17 ? rtw_zmalloc(attr_contentlen) : NULL;
 			if (pattr_content) {
 				u8 num_of_secdev_type;
 				u16 dev_name_len;
+				u32 left = attr_contentlen - 17;
 
 
 				rtw_get_p2p_attr_content(p2p_ie, p2p_ielen, P2P_ATTR_DEVICE_INFO , pattr_content, (uint *)&attr_contentlen);
@@ -2323,6 +2330,12 @@ u32 process_assoc_req_p2p_ie(struct wifidirect_info *pwdinfo, u8 *pframe, uint l
 				num_of_secdev_type = *pattr_content;
 				pattr_content += 1;
 
+				/* more secondary types than the attribute holds: none of the rest is where it should be */
+				if ((u32)num_of_secdev_type * 8 > left) {
+					num_of_secdev_type = 0;
+					left = 0;
+				}
+
 				if (num_of_secdev_type == 0)
 					psta->num_of_secdev_type = 0;
 				else {
@@ -2335,13 +2348,16 @@ u32 process_assoc_req_p2p_ie(struct wifidirect_info *pwdinfo, u8 *pframe, uint l
 					_rtw_memcpy(psta->secdev_types_list, pattr_content, len);
 
 					pattr_content += (num_of_secdev_type * 8);
+					left -= num_of_secdev_type * 8;
 				}
 
 
 				/* dev_name_len = attr_contentlen - ETH_ALEN - 2 - 8 - 1 - (num_of_secdev_type*8); */
 				psta->dev_name_len = 0;
-				if (WPS_ATTR_DEVICE_NAME == be16_to_cpu(*(u16 *)pattr_content)) {
-					dev_name_len = be16_to_cpu(*(u16 *)(pattr_content + 2));
+				if (left >= 4 && WPS_ATTR_DEVICE_NAME == RTW_GET_BE16(pattr_content)) {
+					dev_name_len = RTW_GET_BE16(pattr_content + 2);
+					if (dev_name_len > left - 4)
+						dev_name_len = left - 4;
 
 					psta->dev_name_len = (sizeof(psta->dev_name) < dev_name_len) ? sizeof(psta->dev_name) : dev_name_len;
 
@@ -2489,26 +2505,36 @@ u8 process_p2p_provdisc_resp(struct wifidirect_info *pwdinfo,  u8 *pframe)
 	return _TRUE;
 }
 
+/* how many channels of a peer the negotiation code keeps (the size of its lists) */
+#define P2P_PEER_CH_LIST_MAX	100
+
 u8 rtw_p2p_get_peer_ch_list(struct wifidirect_info *pwdinfo, u8 *ch_content, u8 ch_cnt, u8 *peer_ch_list)
 {
-	u8 i = 0, j = 0;
-	u8 temp = 0;
-	u8 ch_no = 0;
-	ch_content += 3;
-	ch_cnt -= 3;
+	/*
+	 * A Channel List attribute: country (3 bytes), then entries of an
+	 * operating class, a channel count and that many channels. The counts
+	 * are the peer's: an entry is read only if all of it is there, and no
+	 * more channels are kept than the callers' lists hold.
+	 */
+	u32 left = ch_cnt;
+	u8 i, n, j = 0;
 
-	while (ch_cnt > 0) {
-		ch_content += 1;
-		ch_cnt -= 1;
-		temp = *ch_content;
-		for (i = 0 ; i < temp ; i++, j++)
-			peer_ch_list[j] = *(ch_content + 1 + i);
-		ch_content += (temp + 1);
-		ch_cnt -= (temp + 1);
-		ch_no += temp ;
+	if (left < 3)
+		return 0;
+	ch_content += 3;
+	left -= 3;
+
+	while (left >= 2) {
+		n = ch_content[1];
+		if (n > left - 2)
+			break;
+		for (i = 0; i < n && j < P2P_PEER_CH_LIST_MAX; i++)
+			peer_ch_list[j++] = ch_content[2 + i];
+		ch_content += 2 + n;
+		left -= 2 + n;
 	}
 
-	return ch_no;
+	return j;
 }
 
 u8 rtw_p2p_ch_inclusion(_adapter *adapter, u8 *peer_ch_list, u8 peer_ch_num, u8 *ch_list_inclusioned)
@@ -2585,9 +2611,9 @@ u8 process_p2p_group_negotation_req(struct wifidirect_info *pwdinfo, u8 *pframe,
 		u32	attr_contentlen = 0;
 		u8	ch_content[100] = { 0x00 };
 		uint	ch_cnt = 0;
-		u8	peer_ch_list[100] = { 0x00 };
+		u8	peer_ch_list[P2P_PEER_CH_LIST_MAX] = { 0x00 };
 		u8	peer_ch_num = 0;
-		u8	ch_list_inclusioned[100] = { 0x00 };
+		u8	ch_list_inclusioned[P2P_PEER_CH_LIST_MAX] = { 0x00 };
 		u8	ch_num_inclusioned = 0;
 		u16	cap_attr;
 		u8 listen_ch_attr[5] = { 0x00 };
@@ -2746,9 +2772,9 @@ u8 process_p2p_group_negotation_resp(struct wifidirect_info *pwdinfo, u8 *pframe
 		u8	operatingch_info[5] = { 0x00 };
 		u8	groupid[38];
 		u16	cap_attr;
-		u8	peer_ch_list[100] = { 0x00 };
+		u8	peer_ch_list[P2P_PEER_CH_LIST_MAX] = { 0x00 };
 		u8	peer_ch_num = 0;
-		u8	ch_list_inclusioned[100] = { 0x00 };
+		u8	ch_list_inclusioned[P2P_PEER_CH_LIST_MAX] = { 0x00 };
 		u8	ch_num_inclusioned = 0;
 
 		while (p2p_ie) {	/*	Found the P2P IE. */
@@ -2888,7 +2914,8 @@ u8 process_p2p_group_negotation_resp(struct wifidirect_info *pwdinfo, u8 *pframe
 			/*	Try to get the group id information if peer is GO */
 			attr_contentlen = 0;
 			_rtw_memset(groupid, 0x00, 38);
-			if (rtw_get_p2p_attr_content(p2p_ie, p2p_ielen, P2P_ATTR_GROUP_ID, groupid, &attr_contentlen)) {
+			if (rtw_get_p2p_attr_content(p2p_ie, p2p_ielen, P2P_ATTR_GROUP_ID, groupid, &attr_contentlen)
+			    && attr_contentlen >= ETH_ALEN) {
 				_rtw_memcpy(pwdinfo->groupid_info.go_device_addr, &groupid[0], ETH_ALEN);
 				_rtw_memcpy(pwdinfo->groupid_info.ssid, &groupid[6], attr_contentlen - ETH_ALEN);
 			}
@@ -2969,7 +2996,8 @@ u8 process_p2p_group_negotation_confirm(struct wifidirect_info *pwdinfo, u8 *pfr
 		/*	Try to get the group id information */
 		attr_contentlen = 0;
 		_rtw_memset(groupid, 0x00, 38);
-		if (rtw_get_p2p_attr_content(p2p_ie, p2p_ielen, P2P_ATTR_GROUP_ID, groupid, &attr_contentlen)) {
+		if (rtw_get_p2p_attr_content(p2p_ie, p2p_ielen, P2P_ATTR_GROUP_ID, groupid, &attr_contentlen)
+		    && attr_contentlen >= ETH_ALEN) {
 			RTW_INFO("[%s] Ssid = %s, ssidlen = %zu\n", __FUNCTION__, &groupid[ETH_ALEN], strlen(&groupid[ETH_ALEN]));
 			_rtw_memcpy(pwdinfo->groupid_info.go_device_addr, &groupid[0], ETH_ALEN);
 			_rtw_memcpy(pwdinfo->groupid_info.ssid, &groupid[6], attr_contentlen - ETH_ALEN);
@@ -3833,7 +3861,7 @@ u8 *dump_p2p_attr_ch_list(u8 *p2p_ie, uint p2p_ielen, u8 *buf, u32 buf_len)
 	u8 ch_list[40];
 
 	pattr = rtw_get_p2p_attr_content(p2p_ie, p2p_ielen, P2P_ATTR_CH_LIST, NULL, &attr_contentlen);
-	if (pattr != NULL) {
+	if (pattr != NULL && attr_contentlen >= 3) {
 		int i, j;
 		u32 num_of_ch;
 		u8 *pattr_temp = pattr + 3 ;
@@ -3842,15 +3870,18 @@ u8 *dump_p2p_attr_ch_list(u8 *p2p_ie, uint p2p_ielen, u8 *buf, u32 buf_len)
 
 		_rtw_memset(ch_list, 0, 40);
 
-		while (attr_contentlen > 0) {
+		/* entries of operating class, channel count, channels: only whole ones, and no more channels than ch_list holds */
+		while (attr_contentlen >= 2) {
 			num_of_ch = *(pattr_temp + 1);
+			if (num_of_ch > attr_contentlen - 2)
+				break;
 
 			for (i = 0; i < num_of_ch; i++) {
 				for (j = 0; j < ch_cnt; j++) {
 					if (ch_list[j] == *(pattr_temp + 2 + i))
 						break;
 				}
-				if (j >= ch_cnt)
+				if (j >= ch_cnt && ch_cnt < sizeof(ch_list))
 					ch_list[ch_cnt++] = *(pattr_temp + 2 + i);
 
 			}
@@ -3860,6 +3891,8 @@ u8 *dump_p2p_attr_ch_list(u8 *p2p_ie, uint p2p_ielen, u8 *buf, u32 buf_len)
 		}
 
 		for (j = 0; j < ch_cnt; j++) {
+			if (w_sz >= buf_len)
+				break;
 			if (j == 0)
 				w_sz += snprintf(buf + w_sz, buf_len - w_sz, "%u", ch_list[j]);
 			else if (ch_list[j] - ch_list[j - 1] != 1)
