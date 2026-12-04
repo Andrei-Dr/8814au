@@ -19,17 +19,17 @@ fail=0 total=0
 mutant() {
 	name=$1 file=$2 subst=$3
 	total=$((total + 1))
-	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtl8814a_rxparse.h "$inc"/rtw_rx_frame.h "$inc"/rtw_rx_radiotap.h "$inc"/rtw_rx_pn.h "$inc"/rtw_rx_msdu.h "$inc"/rtw_rx_ie.h "$inc"/rtl8814a_recv.h "$core"/rtw_security.c "$tmp"/ || exit 2
+	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtl8814a_rxparse.h "$inc"/rtw_rx_frame.h "$inc"/rtw_rx_radiotap.h "$inc"/rtw_rx_pn.h "$inc"/rtw_rx_msdu.h "$inc"/rtw_rx_ie.h "$inc"/rtl8814a_recv.h "$inc"/wlan_bssdef.h "$inc"/rtw_security.h "$inc"/wifi.h "$inc"/ieee80211.h "$core"/rtw_security.c "$core"/rtw_ieee80211.c "$tmp"/ || exit 2
 	perl -0pi -e "$subst" "$tmp/$file"
 	orig=$inc/$file
-	[ "$file" = rtw_security.c ] && orig=$core/$file
+	case $file in *.c) orig=$core/$file ;; esac
 	if cmp -s "$orig" "$tmp/$file"; then
 		echo "STALE    $name: the pattern does not match $file"
 		fail=$((fail + 1))
 		return
 	fi
 	# a removed guard may leave a variable unused: warnings are not the point here
-	rm -f ccmp_extract.h
+	rm -f ccmp_extract.h getters_extract.h wep_extract.h
 	if ! make -s OUT="$tmp/t" PARSER_INC="$tmp" CORE="$tmp" WARN=-w "$tmp/t" >"$tmp/build.log" 2>&1; then
 		echo "NOBUILD  $name (see $tmp/build.log)"
 		fail=$((fail + 1))
@@ -407,7 +407,45 @@ mutant "CCMP: QoS control assumed in every data frame" $S \
 mutant "CCMP: management frame given a QoS control" $S \
 	's/\*qc_exists = is_data && \(pframe\[0\] & 0x80\);/*qc_exists = (pframe[0] \& 0x80) != 0;/'
 
-rm -f ccmp_extract.h
+G=rtw_ieee80211.c
+mutant "getters: element search with a negative limit" $G \
+	's/if \(limit < 1 \|\| index < 0/if (index < 0/'
+mutant "getters: element length handed out without its header" $G \
+	's/\tif \(ielen\)\n\t\t\*ielen = 2u \+ e\.len;/\tif (ielen)\n\t\t*ielen = e.len;/'
+mutant "getters: WPA version read from an element too short for it" $G \
+	's/ie\.len < sizeof\(wpa_oui_type\) \+ 2/ie.len < sizeof(wpa_oui_type)/'
+mutant "getters: WAPI suite read from an element too short for it" $G \
+	's/ie\.id != _WAPI_IE_ \|\| ie\.len < 8/ie.id != _WAPI_IE_/'
+mutant "getters: security elements searched in a frame shorter than its fixed fields" $G \
+	's/in_len > fixed \? in_len - fixed : 0/in_len - fixed/'
+mutant "getters: vendor attributes searched past their element" $G \
+	's/\tif \(ielen > 2u \+ ie\[1\]\)\n\t\tielen = 2u \+ ie\[1\];\n//'
+mutant "getters: vendor element shorter than its OUI taken" $G \
+	's/ie\[0\] != WLAN_EID_VENDOR_SPECIFIC \|\| ie\[1\] < 4/ie[0] != WLAN_EID_VENDOR_SPECIFIC/'
+mutant "getters: vendor element searched behind MAX_IE_SZ" $G \
+	's/\tif \(in_len > MAX_IE_SZ\)\n\t\tin_len = MAX_IE_SZ;\n//'
+mutant "getters: negative P2P search length not refused" $G \
+	's/if \(!in_ie \|\| in_len < 0\) \{\n\t\trtw_warn_on\(1\);\n\t\tif \(p2p_ielen\)/if (!in_ie) {\n\t\trtw_warn_on(1);\n\t\tif (p2p_ielen)/'
+mutant "getters: whole attribute handed out as its content" $G \
+	's/n = content \? a\.len : a\.total;/n = a.len;/'
+mutant "getters: merged P2P length kept in 8 bits" $G \
+	's/(rtw_get_p2p_merged_ies_len\(u8 \*in_ie, u32 in_len\)\n\{\n(?:.*\n){3})\tu32 len = 0;/$1\tu8 len = 0;/'
+mutant "getters: merged P2P length counts the OUIs" $G \
+	's/len \+= ie\.len - 4;\n\t\}\n\n\treturn len \+ 4;\t/len += ie.len;\n\t}\n\n\treturn len + 4;\t/'
+mutant "getters: merged P2P attributes copied with the OUIs" $G \
+	's/\t\t\t\tmerge_ie \+= ie\.len - 4;/\t\t\t\tmerge_ie += ie.len;/'
+
+W=rtw_security.c
+mutant "WEP: ICV not compared" $W \
+	's/\treturn payload\[length - 4\] == \(u8\)crc && /\treturn 1 || payload[length - 4] == (u8)crc \&\& /'
+mutant "WEP: first ICV byte not compared" $W \
+	's/\treturn payload\[length - 4\] == \(u8\)crc && /\treturn /'
+mutant "WEP: last ICV byte not compared" $W \
+	's/\n\t       && payload\[length - 2\] == \(u8\)\(crc >> 16\) && payload\[length - 1\] == \(u8\)\(crc >> 24\);/\n\t       \&\& payload[length - 2] == (u8)(crc >> 16);/'
+mutant "WEP: body without room for an ICV checked" $W \
+	's/\tif \(length < 4\)\n\t\treturn 0;\n\tcrc = getcrc32/\tcrc = getcrc32/'
+
+rm -f ccmp_extract.h getters_extract.h wep_extract.h
 rm -rf "$tmp"
 echo "$((total - fail)) of $total mutants killed"
 [ "$fail" -eq 0 ]

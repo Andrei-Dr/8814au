@@ -25,7 +25,7 @@ SAN := -fsanitize=address,undefined -fno-sanitize-recover=all
 WARN := -Wall -Wextra -Werror -Wshadow -Wno-missing-field-initializers
 CFLAGS := -std=gnu11 -O1 -g -fno-omit-frame-pointer $(WARN) $(SAN) -iquote . -iquote $(PARSER_INC) -idirafter $(PARSER_INC)
 
-SRCS := test_agg.c test_desc.c test_hdr.c test_c2h.c test_rtap.c test_ccmp.c test_pn.c test_msdu.c test_ie.c
+SRCS := test_agg.c test_desc.c test_hdr.c test_c2h.c test_rtap.c test_ccmp.c test_pn.c test_msdu.c test_ie.c test_getters.c test_wep.c
 HDRS := t.h rxparse_host.h $(PARSER_INC)/rtl8814a_rxparse.h $(PARSER_INC)/rtw_rx_frame.h $(PARSER_INC)/rtw_rx_radiotap.h $(PARSER_INC)/rtw_rx_pn.h $(PARSER_INC)/rtw_rx_msdu.h $(PARSER_INC)/rtw_rx_ie.h $(PARSER_INC)/rtl8814a_recv.h
 OUT ?= rxparse_test
 
@@ -34,7 +34,7 @@ OUT ?= rxparse_test
 check: $(OUT)
 	./$(OUT) $(ITERS) $(SEED)
 
-$(OUT): main.c $(SRCS) $(HDRS) ccmp_extract.h ccmp_vectors.h
+$(OUT): main.c $(SRCS) $(HDRS) ccmp_extract.h ccmp_vectors.h getters_shim.h getters_extract.h wep_extract.h
 	$(CC) $(CFLAGS) -o $@ main.c $(SRCS)
 
 # The software CCMP code of the driver, cut out of its source file: the AES
@@ -45,10 +45,40 @@ ccmp_extract.h: $(CORE)/rtw_security.c
 	     /^static sint aes_decipher\(/ { p = 1 } /^u32\trtw_aes_decrypt\(/ { p = 0 } p' $< > $@
 	@grep -q '^static sint aes_decipher' $@ && grep -q '^static sint aes_cipher' $@ || { echo "ccmp_extract.h: markers not found in $<"; rm -f $@; exit 1; }
 
+# Software WEP of the driver: RC4, the CRC-32 and the ICV check, cut out of
+# its source file (from the CRC-32 polynomial to rtw_wep_encrypt).
+wep_extract.h: $(CORE)/rtw_security.c
+	awk '/^#define CRC32_POLY/ { p = 1 } /^void rtw_wep_encrypt\(/ { p = 0 } p' $< > $@
+	@grep -q '^static int wep_icv_ok' $@ && grep -q '^static void arcfour_init' $@ || { echo "wep_extract.h: markers not found in $<"; rm -f $@; exit 1; }
+
+# The element and attribute getters of the driver, cut out of their source
+# file whole, in source order, with the OUIs they search for. The constants
+# of getters_shim.h are checked against the headers that define them.
+GETTERS := rtw_get_ie rtw_get_ie_ex_n rtw_get_wpa_ie rtw_get_wpa2_ie rtw_get_wapi_ie_n \
+	rtw_get_sec_ie_n rtw_vendor_ie_attrs rtw_get_vendor_ie rtw_get_attr_of_run rtw_get_vendor_attr \
+	rtw_get_wps_ie_n rtw_get_wps_attr_n rtw_get_wps_attr_content_n rtw_get_p2p_merged_ies_len \
+	rtw_p2p_merge_ies rtw_get_p2p_ie_n rtw_get_p2p_attr_n rtw_get_p2p_attr_content_n \
+	rtw_get_p2p_attr_content_from_attrs_n rtw_get_wfd_ie_n rtw_get_wfd_attr_n rtw_get_wfd_attr_content_n
+getters_extract.h: $(CORE)/rtw_ieee80211.c getters_shim.h
+	@for c in 'MAX_IE_SZ[[:space:]]+768 wlan_bssdef.h' '_WPA_IE_ID_[[:space:]]+0xdd rtw_security.h' \
+	          '_WPA2_IE_ID_[[:space:]]+0x30 rtw_security.h' '_WAPI_IE_[[:space:]]+68 wifi.h' \
+	          '_VENDOR_SPECIFIC_IE_[[:space:]]+221 wifi.h' '_TIMESTAMP_[[:space:]]+8 wifi.h' \
+	          '_BEACON_ITERVAL_[[:space:]]+2 wifi.h' '_CAPABILITY_[[:space:]]+2 wifi.h' \
+	          'WLAN_EID_VENDOR_SPECIFIC[[:space:]]+221 ieee80211.h'; do \
+		set -- $$c; grep -Eq "^#define[[:space:]]+$$1([[:space:]]|$$)" $(PARSER_INC)/$$2 || \
+			{ echo "getters_shim.h: $$1 differs from $$2"; exit 1; }; done
+	awk -v names="$(GETTERS)" 'BEGIN { n = split(names, a, " "); for (i = 1; i <= n; i++) want[a[i]] = 1 } \
+	     /^static const u8 rtw_(wps|p2p|wfd)_oui\[4\]/ { print; next } \
+	     !p && /^[a-z]/ && !/;[ \t]*$$/ { s = $$0; sub(/\(.*/, "", s); m = split(s, w, /[ *\t]+/); \
+	                                     if (w[m] in want) { p = 1; got[w[m]] = 1 } } \
+	     p { print } p && /^}/ { p = 0; print "" } \
+	     END { for (k in want) if (!(k in got)) { print "getters_extract.h: " k " not found" > "/dev/stderr"; bad = 1 } \
+	           exit bad }' $< > $@ || { rm -f $@; exit 1; }
+
 mutants:
 	sh ./mutants.sh
 
-rxparse_fuzz: fuzz.c $(SRCS) $(HDRS) ccmp_extract.h ccmp_vectors.h
+rxparse_fuzz: fuzz.c $(SRCS) $(HDRS) ccmp_extract.h ccmp_vectors.h getters_shim.h getters_extract.h wep_extract.h
 	clang $(CFLAGS) -fsanitize=fuzzer -o $@ fuzz.c $(SRCS)
 
 fuzz: rxparse_fuzz
@@ -68,4 +98,4 @@ vectors:
 	python3 ccmp_vectors.py > ccmp_vectors.h.tmp && mv ccmp_vectors.h.tmp ccmp_vectors.h
 
 clean:
-	rm -rf rxparse_test rxparse_fuzz radiotap.pcap corpus ccmp_extract.h *.dSYM mutant.tmp
+	rm -rf rxparse_test rxparse_fuzz radiotap.pcap corpus ccmp_extract.h getters_extract.h wep_extract.h *.dSYM mutant.tmp

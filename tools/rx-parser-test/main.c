@@ -33,6 +33,8 @@ int main(int argc, char **argv)
 	test_pn(iters, seed);
 	test_msdu(iters, seed);
 	test_ie(iters, seed);
+	test_getters();
+	test_wep();
 
 	printf("%lu checks, %lu failures (%lu random rounds, seed %llu)\n",
 		t_checks, t_failures, iters, (unsigned long long)seed);

@@ -1,0 +1,292 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * The element and attribute getters of core/rtw_ieee80211.c, built from the
+ * driver's source (getters_extract.h): known answers at the edges of the
+ * buffer they are given. Every buffer is exactly as long as the length the
+ * getter is handed, so a byte read past it trips the address sanitizer.
+ */
+#include "t.h"
+#include "getters_shim.h"
+
+unsigned long t_getter_warnings;
+
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-function"
+#include "getters_extract.h"
+#pragma GCC diagnostic pop
+
+static const u8 wpa_body[] = { 0x00, 0x50, 0xf2, 0x01, 0x01, 0x00 };	/* OUI, type, version 1 */
+static const u8 p2p_oui[] = { 0x50, 0x6f, 0x9a, 0x09 };
+static const u8 wfd_oui[] = { 0x50, 0x6f, 0x9a, 0x0a };
+static const u8 wps_oui[] = { 0x00, 0x50, 0xf2, 0x04 };
+
+static u32 put_ie(u8 *buf, u32 pos, u8 id, const u8 *body, u8 len)
+{
+	buf[pos] = id;
+	buf[pos + 1] = len;
+	if (len)
+		memcpy(buf + pos + 2, body, len);
+	return pos + 2 + len;
+}
+
+static void test_get_ie(void)
+{
+	static const u8 src[] = { 0x00, 3, 'a', 'b', 'c', 0xdd, 2, 0x11, 0x22, 0x30 };
+	u8 *b;
+	sint len;
+	u8 *p;
+
+	/* the last element ends exactly at the limit */
+	b = t_exact(src, 9);
+	p = rtw_get_ie(b, 0xdd, &len, 9);
+	CHECK(p == b + 5 && len == 2, "last element at the limit: %p len %d", (void *)p, len);
+	t_exact_free(b, 9);
+
+	/* the limit 1 short of it */
+	b = t_exact(src, 8);
+	len = 77;
+	p = rtw_get_ie(b, 0xdd, &len, 8);
+	CHECK(p == NULL && len == 0, "limit 1 short: %p len %d", (void *)p, len);
+	t_exact_free(b, 8);
+
+	/* an ID byte with its length byte past the end */
+	b = t_exact(src, 10);
+	p = rtw_get_ie(b, 0x30, &len, 10);
+	CHECK(p == NULL && len == 0, "header past the end: %p", (void *)p);
+	CHECK(rtw_get_ie(b, 0x00, &len, 0) == NULL && len == 0, "limit 0");
+	CHECK(rtw_get_ie(b, 0x00, &len, -1) == NULL, "negative limit");
+	CHECK(rtw_get_ie(b, 256, &len, 10) == NULL, "index past 255");
+	t_exact_free(b, 10);
+}
+
+static void test_get_ie_ex(void)
+{
+	u8 src[64], out[16];
+	static const u8 body[] = { 0x50, 0x6f, 0x9a, 0x09, 0xaa, 0xbb };
+	uint ielen = 99;
+	u32 n;
+	u8 *b, *p;
+
+	n = put_ie(src, 0, 0xdd, wps_oui, 4);	/* a vendor element of another OUI first */
+	n = put_ie(src, n, 0xdd, body, sizeof(body));
+	b = t_exact(src, n);
+	p = rtw_get_ie_ex_n(b, n, 0xdd, p2p_oui, 4, out, sizeof(out), &ielen);
+	CHECK(p == b + 6 && ielen == 8 && out[7] == 0xbb, "found and copied: %p %u", (void *)p, ielen);
+	/* a destination one byte too small: not found, nothing copied */
+	ielen = 99;
+	p = rtw_get_ie_ex_n(b, n, 0xdd, p2p_oui, 4, out, 7, &ielen);
+	CHECK(p == NULL && ielen == 0, "copy that does not fit: %p %u", (void *)p, ielen);
+	/* the element's last byte cut off */
+	p = rtw_get_ie_ex_n(b, n - 1, 0xdd, p2p_oui, 4, NULL, 0, &ielen);
+	CHECK(p == NULL && ielen == 0, "element 1 byte past the limit: %p", (void *)p);
+	t_exact_free(b, n);
+}
+
+static void test_wpa_sec_wapi(void)
+{
+	u8 src[96];
+	u8 rsn[] = { 0x01, 0x00, 0xaa, 0xbb };
+	u8 wapi[8] = { 0x01, 0x00, 0x01, 0x00, 0x00, 0x14, 0x72, 0x01 };
+	u8 wpa_out[32], rsn_out[32], wapi_out[32];
+	u16 rsn_len, wpa_len, wapi_len;
+	int ilen;
+	u32 n;
+	u8 *b, *p;
+
+	/* the WPA element, version 1, ends exactly at the limit */
+	n = put_ie(src, 0, 0xdd, wps_oui, 4);
+	n = put_ie(src, n, 0xdd, wpa_body, sizeof(wpa_body));
+	b = t_exact(src, n);
+	p = rtw_get_wpa_ie(b, &ilen, n);
+	CHECK(p == b + 6 && ilen == 6, "WPA at the limit: %p %d", (void *)p, ilen);
+	p = rtw_get_wpa_ie(b, &ilen, n - 1);
+	CHECK(p == NULL && ilen == 0, "WPA 1 byte short: %p %d", (void *)p, ilen);
+	t_exact_free(b, n);
+
+	/* no room for the version */
+	n = put_ie(src, 0, 0xdd, wpa_body, 5);
+	b = t_exact(src, n);
+	CHECK(rtw_get_wpa_ie(b, &ilen, n) == NULL, "WPA without its version");
+	t_exact_free(b, n);
+
+	/* behind the 12 fixed bytes of a beacon: RSN, WPA, WAPI */
+	memset(src, 0x5a, 12);
+	n = put_ie(src, 12, 0x30, rsn, sizeof(rsn));
+	n = put_ie(src, n, 0xdd, wpa_body, sizeof(wpa_body));
+	n = put_ie(src, n, 68, wapi, sizeof(wapi));
+	b = t_exact(src, n);
+	rsn_len = wpa_len = 0;
+	CHECK(rtw_get_sec_ie_n(b, n, rsn_out, sizeof(rsn_out), &rsn_len, wpa_out, sizeof(wpa_out), &wpa_len) == 14
+	      && rsn_len == 6 && wpa_len == 8 && rsn_out[5] == 0xbb && wpa_out[7] == 0x00,
+	      "RSN and WPA: %u %u", rsn_len, wpa_len);
+	/* the WPA copy does not fit: it is skipped, the RSN one is not */
+	rsn_len = wpa_len = 0;
+	rtw_get_sec_ie_n(b, n, rsn_out, sizeof(rsn_out), &rsn_len, wpa_out, 7, &wpa_len);
+	CHECK(rsn_len == 6 && wpa_len == 0, "WPA copy too large: %u %u", rsn_len, wpa_len);
+	/* nothing behind the fixed fields */
+	rsn_len = wpa_len = 0;
+	CHECK(rtw_get_sec_ie_n(b, 12, NULL, 0, &rsn_len, NULL, 0, &wpa_len) == 0, "fixed fields only");
+	CHECK(rtw_get_sec_ie_n(b, 5, NULL, 0, &rsn_len, NULL, 0, &wpa_len) == 0, "shorter than the fixed fields");
+
+	CHECK(rtw_get_wapi_ie_n(b, n, wapi_out, sizeof(wapi_out), &wapi_len) == 10 && wapi_len == 10
+	      && wapi_out[9] == 0x01, "WAPI at the limit: %u", wapi_len);
+	CHECK(rtw_get_wapi_ie_n(b, n - 1, NULL, 0, &wapi_len) == 0 && wapi_len == 0, "WAPI 1 byte short");
+	CHECK(rtw_get_wapi_ie_n(b, 12, NULL, 0, &wapi_len) == 0, "WAPI: fixed fields only");
+	t_exact_free(b, n);
+
+	/* a WAPI element too short for the suite at offset 4 */
+	memset(src, 0x5a, 12);
+	n = put_ie(src, 12, 68, wapi, 7);
+	b = t_exact(src, n);
+	CHECK(rtw_get_wapi_ie_n(b, n, NULL, 0, &wapi_len) == 0, "WAPI suite cut off");
+	t_exact_free(b, n);
+}
+
+/* a vendor element: OUI and type, then the attributes */
+static u32 put_vendor(u8 *buf, u32 pos, const u8 *oui4, const u8 *attrs, u8 attrs_len)
+{
+	buf[pos] = 0xdd;
+	buf[pos + 1] = 4 + attrs_len;
+	memcpy(buf + pos + 2, oui4, 4);
+	memcpy(buf + pos + 6, attrs, attrs_len);
+	return pos + 6 + attrs_len;
+}
+
+static void test_vendor_attrs(void)
+{
+	/* P2P: ID, length 2 bytes little endian */
+	static const u8 p2p_attrs[] = { 0x02, 0x01, 0x00, 0x0f, 0x11, 0x05, 0x00, 1, 2, 3, 4, 5 };
+	/* WFD: ID, length 2 bytes big endian */
+	static const u8 wfd_attrs[] = { 0x00, 0x00, 0x06, 0x00, 0x10, 0x1c, 0x44, 0x00, 0x32 };
+	/* WPS: ID 2 bytes, length 2 bytes, both big endian */
+	static const u8 wps_attrs[] = { 0x10, 0x4a, 0x00, 0x01, 0x10, 0x10, 0x44, 0x00, 0x01, 0x02 };
+	u8 src[64], out[16];
+	uint clen;
+	u32 alen, n;
+	u8 *b, *ie, *p;
+
+	n = put_vendor(src, 0, wps_oui, wps_attrs, sizeof(wps_attrs));
+	n = put_vendor(src, n, p2p_oui, p2p_attrs, sizeof(p2p_attrs));
+	b = t_exact(src, n);
+	ie = rtw_get_p2p_ie_n(b, n, NULL, 0, &clen);
+	CHECK(ie == b + 16 && clen == 18, "P2P element last: %p %u", (void *)ie, clen);
+	/* the attribute run ends in the last byte of the buffer */
+	p = rtw_get_p2p_attr_content_n(ie, clen, 0x11, out, sizeof(out), &clen);
+	CHECK(p == ie + 6 + 7 && clen == 5 && out[4] == 5, "attribute in the last byte: %p %u", (void *)p, clen);
+	p = rtw_get_p2p_attr_n(ie, 18, 0x02, out, sizeof(out), &alen);
+	CHECK(p == ie + 6 && alen == 4 && out[3] == 0x0f, "whole attribute: %u", alen);
+	/* the element's length cut 1 short: its last attribute is not whole */
+	p = rtw_get_p2p_attr_content_n(ie, 17, 0x11, NULL, 0, &clen);
+	CHECK(p == NULL && clen == 0, "attribute 1 byte past the limit: %p", (void *)p);
+	/* a copy that does not fit */
+	p = rtw_get_p2p_attr_content_n(ie, 18, 0x11, out, 4, &clen);
+	CHECK(p == NULL && clen == 0, "content copy too large: %p", (void *)p);
+	/* the P2P element 1 byte past the limit */
+	CHECK(rtw_get_p2p_ie_n(b, n - 1, NULL, 0, &clen) == NULL && clen == 0, "P2P element cut");
+	/* a WPS attribute content */
+	ie = rtw_get_wps_ie_n(b, n, NULL, 0, &clen);
+	p = rtw_get_wps_attr_content_n(ie, clen, 0x1044, out, sizeof(out), &clen);
+	CHECK(ie == b && p == b + 6 + 5 + 4 && clen == 1 && out[0] == 0x02, "WPS attribute content: %u", clen);
+	/* a negative length is a caller's mistake: nothing found, and a warning */
+	alen = t_getter_warnings;
+	CHECK(rtw_get_p2p_ie_n(b, -1, NULL, 0, &clen) == NULL && clen == 0, "negative length");
+	CHECK(t_getter_warnings == alen + 1, "negative length warns");
+	t_exact_free(b, n);
+
+	/* the length handed in is larger than the element: the attributes behind it are not its own */
+	n = put_vendor(src, 0, p2p_oui, p2p_attrs, 4);
+	memcpy(src + n, p2p_attrs + 4, 8);
+	b = t_exact(src, n + 8);
+	CHECK(rtw_get_p2p_attr_content_n(b, n + 8, 0x11, NULL, 0, &clen) == NULL, "attribute behind the element");
+	CHECK(rtw_get_p2p_attr_content_n(b, n + 8, 0x02, NULL, 0, &clen) == b + 9 && clen == 1, "attribute inside");
+	t_exact_free(b, n + 8);
+
+	/* a vendor element whose length byte is below the OUI */
+	src[0] = 0xdd;
+	src[1] = 3;
+	memcpy(src + 2, p2p_oui, 4);
+	b = t_exact(src, 6);
+	CHECK(rtw_get_p2p_attr_content_n(b, 6, 0x02, NULL, 0, &clen) == NULL, "OUI past the element");
+	t_exact_free(b, 6);
+
+	/* WFD: device information 6 bytes, the last attribute */
+	n = put_vendor(src, 0, wfd_oui, wfd_attrs, sizeof(wfd_attrs));
+	b = t_exact(src, n);
+	ie = rtw_get_wfd_ie_n(b, n, NULL, 0, &clen);
+	p = rtw_get_wfd_attr_content_n(ie, clen, 0x00, out, sizeof(out), &clen);
+	CHECK(p == b + 9 && clen == 6 && out[5] == 0x32, "WFD device information: %u", clen);
+	p = rtw_get_wfd_attr_n(ie, n - 1, 0x00, NULL, 0, &alen);
+	CHECK(p == NULL && alen == 0, "WFD attribute 1 byte past the limit");
+	t_exact_free(b, n);
+
+	/* nothing is looked for behind MAX_IE_SZ */
+	{
+		u8 big[MAX_IE_SZ + 16];
+		u32 i;
+
+		for (i = 0; i + 257 <= MAX_IE_SZ; i += 257) {
+			big[i] = 0x07;
+			big[i + 1] = 255;
+			memset(big + i + 2, 0, 255);
+		}
+		memset(big + i, 0, sizeof(big) - i);
+		big[i] = 0x07;
+		big[i + 1] = (u8)(MAX_IE_SZ - i - 2);
+		n = put_vendor(big, MAX_IE_SZ, p2p_oui, p2p_attrs, 4);
+		b = t_exact(big, n);
+		CHECK(rtw_get_p2p_ie_n(b, n, NULL, 0, &clen) == NULL, "element behind MAX_IE_SZ");
+		t_exact_free(b, n);
+	}
+}
+
+static void test_p2p_merge(void)
+{
+	/* two P2P elements of 4 + 200 bytes: 400 bytes of attributes, more than one length byte holds */
+	u8 src[2 * 206 + 8], merged[512];
+	u8 run[200];
+	u32 n, len, i;
+	uint clen;
+	u8 *b, *p;
+
+	/* the first run: one attribute of 197 bytes; the second: 190 bytes of attribute 0x20, then 0x21 of 7 */
+	run[0] = 0x10;
+	run[1] = 197;
+	run[2] = 0;
+	for (i = 3; i < 200; i++)
+		run[i] = (u8)i;
+	n = put_vendor(src, 0, p2p_oui, run, 200);
+	run[0] = 0x20;
+	run[1] = 187;
+	run[2] = 0;
+	run[190] = 0x21;
+	run[191] = 7;
+	run[192] = 0;
+	for (i = 193; i < 200; i++)
+		run[i] = 0xe0 + (u8)(i - 193);
+	n = put_vendor(src, n, p2p_oui, run, 200);
+	n = put_ie(src, n, 0x30, run, 6);	/* not P2P */
+	b = t_exact(src, n);
+
+	len = rtw_get_p2p_merged_ies_len(b, n);
+	CHECK(len == 404, "merged length: %u", len);
+	CHECK(rtw_p2p_merge_ies(b, n, merged) == 404, "merged copy");
+	CHECK(merged[0] == 0xdd && memcmp(merged + 2, p2p_oui, 4) == 0, "merged header");
+	/* the attribute of the second element ends in the last byte of the run */
+	p = rtw_get_p2p_attr_content_from_attrs_n(merged + 6, len - 4, 0x21, NULL, 0, &clen);
+	CHECK(p == merged + 6 + 200 + 193 && clen == 7 && p[6] == 0xe6, "attribute at the end of the run: %u", clen);
+	p = rtw_get_p2p_attr_content_from_attrs_n(merged + 6, len - 5, 0x21, NULL, 0, &clen);
+	CHECK(p == NULL && clen == 0, "run 1 byte short");
+	/* a P2P element whose length byte is past the end does not count */
+	CHECK(rtw_get_p2p_merged_ies_len(b, 205) == 4, "second element cut: %u", rtw_get_p2p_merged_ies_len(b, 205));
+	CHECK(rtw_get_p2p_merged_ies_len(b, 206) == 204, "first element at the limit");
+	t_exact_free(b, n);
+}
+
+void test_getters(void)
+{
+	test_get_ie();
+	test_get_ie_ex();
+	test_wpa_sec_wapi();
+	test_vendor_attrs();
+	test_p2p_merge();
+}
