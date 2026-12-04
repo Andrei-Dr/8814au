@@ -2891,7 +2891,7 @@ unsigned int OnAssocRsp(_adapter *padapter, union recv_frame *precv_frame)
 				WMM_param_handler(padapter, pIE);
 #if defined(CONFIG_P2P) && defined(CONFIG_WFD)
 			else if (_rtw_memcmp(pIE->data, WFD_OUI, 4))		/* WFD */
-				rtw_process_wfd_ie(padapter, (u8 *)pIE, pIE->Length, __func__);
+				rtw_process_wfd_ie(padapter, (u8 *)pIE, pIE->Length + 2, __func__);
 #endif
 			break;
 
@@ -6360,12 +6360,13 @@ unsigned int on_action_public_p2p(union recv_frame *precv_frame)
 				}
 				_rtw_memset(merged_p2pie, 0x00, merged_p2p_ielen);
 
+				/* the attributes start behind ID, length (left 0), OUI and type */
 				merged_p2p_ielen = rtw_p2p_merge_ies(frame_body + _PUBLIC_ACTION_IE_OFFSET_, len - _PUBLIC_ACTION_IE_OFFSET_, merged_p2pie);
 
-				rtw_get_p2p_attr_content(merged_p2pie, merged_p2p_ielen, P2P_ATTR_INVITATION_FLAGS, &invitation_flag, &attr_contentlen);
+				rtw_get_p2p_attr_content_from_attrs(merged_p2pie + 6, merged_p2p_ielen - 4, P2P_ATTR_INVITATION_FLAGS, &invitation_flag, &attr_contentlen);
 				if (attr_contentlen) {
 
-					rtw_get_p2p_attr_content(merged_p2pie, merged_p2p_ielen, P2P_ATTR_GROUP_BSSID, pwdinfo->p2p_peer_interface_addr, &attr_contentlen);
+					rtw_get_p2p_attr_content_from_attrs(merged_p2pie + 6, merged_p2p_ielen - 4, P2P_ATTR_GROUP_BSSID, pwdinfo->p2p_peer_interface_addr, &attr_contentlen);
 					/*	Commented by Albert 20120510 */
 					/*	Copy to the pwdinfo->p2p_peer_interface_addr. */
 					/*	So that the WFD UI ( or Sigma ) can get the peer interface address by using the following command. */
@@ -6383,7 +6384,7 @@ unsigned int on_action_public_p2p(union recv_frame *precv_frame)
 						/*	Re-invoke the persistent group. */
 
 						_rtw_memset(&group_id, 0x00, sizeof(struct group_id_info));
-						rtw_get_p2p_attr_content(merged_p2pie, merged_p2p_ielen, P2P_ATTR_GROUP_ID, (u8 *) &group_id, &attr_contentlen);
+						rtw_get_p2p_attr_content_from_attrs(merged_p2pie + 6, merged_p2p_ielen - 4, P2P_ATTR_GROUP_ID, (u8 *) &group_id, &attr_contentlen);
 						if (attr_contentlen) {
 							if (_rtw_memcmp(group_id.go_device_addr, adapter_mac_addr(padapter), ETH_ALEN)) {
 								/*	The p2p device sending this p2p invitation request wants this Wi-Fi device to be the persistent GO. */
@@ -6394,7 +6395,7 @@ unsigned int on_action_public_p2p(union recv_frame *precv_frame)
 								/*	The p2p device sending this p2p invitation request wants to be the persistent GO. */
 								if (is_matched_in_profilelist(pwdinfo->p2p_peer_interface_addr, &pwdinfo->profileinfo[0])) {
 									u8 operatingch_info[5] = { 0x00 };
-									if (rtw_get_p2p_attr_content(merged_p2pie, merged_p2p_ielen, P2P_ATTR_OPERATING_CH, operatingch_info,
+									if (rtw_get_p2p_attr_content_from_attrs(merged_p2pie + 6, merged_p2p_ielen - 4, P2P_ATTR_OPERATING_CH, operatingch_info,
 										&attr_contentlen)) {
 										if (rtw_chset_search_ch(adapter_to_chset(padapter), (u32)operatingch_info[4]) >= 0) {
 											/*	The operating channel is acceptable for this device. */
@@ -6437,7 +6438,7 @@ unsigned int on_action_public_p2p(union recv_frame *precv_frame)
 						/*	Received the invitation to join a P2P group. */
 
 						_rtw_memset(&group_id, 0x00, sizeof(struct group_id_info));
-						rtw_get_p2p_attr_content(merged_p2pie, merged_p2p_ielen, P2P_ATTR_GROUP_ID, (u8 *) &group_id, &attr_contentlen);
+						rtw_get_p2p_attr_content_from_attrs(merged_p2pie + 6, merged_p2p_ielen - 4, P2P_ATTR_GROUP_ID, (u8 *) &group_id, &attr_contentlen);
 						if (attr_contentlen) {
 							if (_rtw_memcmp(group_id.go_device_addr, adapter_mac_addr(padapter), ETH_ALEN)) {
 								/*	In this case, the GO can't be myself. */
@@ -6668,10 +6669,11 @@ static u8 rtw_wnm_nb_elem_parsing(
 	ptr = pdata;
 	pend = ptr + data_len;
 	elem_len = data_len;
-	subelem_len = (u32)*(pdata+1);
+	subelem_len = (elem_len >= 2) ? (u32)*(pdata+1) : 0;
 
 	for (i=0; i < RTW_MAX_NB_RPT_NUM; i++) {
-		if (((ptr + 7) > pend) || (elem_len < subelem_len)) 
+		/* a whole neighbor report element, its 13 fixed bytes at least */
+		if (((ptr + 2) > pend) || (subelem_len < 13) || (elem_len < subelem_len + 2))
 			break;
 
 		if (*ptr != 0x34) {
@@ -6684,12 +6686,12 @@ static u8 rtw_wnm_nb_elem_parsing(
 		if (from_btm) {
 			op = rtw_get_ie((u8 *)(ptr+15), 
 				WNM_BTM_CAND_PREF_SUBEID, 
-				&op_len, (subelem_len - 15));
+				&op_len, (subelem_len - 13));
 		}
 
 		ptr = (u8 *)(ptr + subelem_len + 2);
 		elem_len -= (subelem_len +2);
-		subelem_len = *(ptr+1);
+		subelem_len = (elem_len >= 2) ? *(ptr+1) : 0;
 		if (from_btm) {
 			pcandidate = (pcandidates + i);
 			_rtw_memcpy(&pcandidate->nb_rpt, pie, sizeof(struct nb_rpt_hdr));
@@ -8889,7 +8891,7 @@ void issue_asocrsp(_adapter *padapter, unsigned short status, struct sta_info *p
 		unsigned char WMM_PARA_IE[] = {0x00, 0x50, 0xf2, 0x02, 0x01, 0x01};
 
 		for (pbuf = ie + _BEACON_IE_OFFSET_; ; pbuf += (ie_len + 2)) {
-			pbuf = rtw_get_ie(pbuf, _VENDOR_SPECIFIC_IE_, &ie_len, (pnetwork->IELength - _BEACON_IE_OFFSET_ - (ie_len + 2)));
+			pbuf = rtw_get_ie(pbuf, _VENDOR_SPECIFIC_IE_, &ie_len, ie + pnetwork->IELength - pbuf);
 			if (pbuf && _rtw_memcmp(pbuf + 2, WMM_PARA_IE, 6)) {
 				_rtw_memcpy(pframe, pbuf, ie_len + 2);
 				pframe += (ie_len + 2);

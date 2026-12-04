@@ -1906,10 +1906,23 @@ u8 *rtw_set_ie_ch_switch(u8 *buf, u32 *buf_len, u8 ch_switch_mode, u8 new_ch, u8
 u8 *rtw_set_ie_secondary_ch_offset(u8 *buf, u32 *buf_len, u8 secondary_ch_offset);
 u8 *rtw_set_ie_mesh_ch_switch_parm(u8 *buf, u32 *buf_len, u8 ttl, u8 flags, u16 reason, u16 precedence);
 
+#include <rtw_rx_ie.h>
+
 u8 *rtw_get_ie(const u8 *pbuf, sint index, sint *len, sint limit);
 u8 rtw_update_rate_bymode(WLAN_BSSID_EX *pbss_network, u32 mode);
 
-u8 *rtw_get_ie_ex(const u8 *in_ie, uint in_len, u8 eid, const u8 *oui, u8 oui_len, u8 *ie, uint *ielen);
+/*
+ * Where one of the getters below copies what it found to a caller's buffer,
+ * it must know how much room that is. The macros take it from the type of
+ * the destination wherever the compiler knows it (an array, a struct member,
+ * the address of a variable); a destination it cannot size (a pointer handed
+ * down) is the caller's own business, as before.
+ */
+#define RTW_IE_DST_SIZE(buf)	__builtin_object_size(buf, 1)
+
+u8 *rtw_get_ie_ex_n(const u8 *in_ie, uint in_len, u8 eid, const u8 *oui, u8 oui_len, u8 *ie, size_t ie_size, uint *ielen);
+#define rtw_get_ie_ex(in_ie, in_len, eid, oui, oui_len, ie, ielen) \
+	rtw_get_ie_ex_n(in_ie, in_len, eid, oui, oui_len, ie, RTW_IE_DST_SIZE(ie), ielen)
 int rtw_ies_remove_ie(u8 *ies, uint *ies_len, uint offset, u8 eid, u8 *oui, u8 oui_len);
 
 void rtw_set_supported_rate(u8 *SupportedRates, uint mode) ;
@@ -1940,17 +1953,28 @@ unsigned char *rtw_get_wpa_ie(unsigned char *pie, int *wpa_ie_len, int limit);
 unsigned char *rtw_get_wpa2_ie(unsigned char *pie, int *rsn_ie_len, int limit);
 int rtw_get_wpa_cipher_suite(u8 *s);
 int rtw_get_wpa2_cipher_suite(u8 *s);
-int rtw_get_wapi_ie(u8 *in_ie, uint in_len, u8 *wapi_ie, u16 *wapi_len);
+int rtw_get_wapi_ie_n(u8 *in_ie, uint in_len, u8 *wapi_ie, size_t wapi_ie_size, u16 *wapi_len);
+#define rtw_get_wapi_ie(in_ie, in_len, wapi_ie, wapi_len) \
+	rtw_get_wapi_ie_n(in_ie, in_len, wapi_ie, RTW_IE_DST_SIZE(wapi_ie), wapi_len)
 int rtw_parse_wpa_ie(u8 *wpa_ie, int wpa_ie_len, int *group_cipher, int *pairwise_cipher, u32 *akm);
 int rtw_parse_wpa2_ie(u8 *wpa_ie, int wpa_ie_len, int *group_cipher, int *pairwise_cipher, u32 *akm, u8 *mfp_opt);
 
-int rtw_get_sec_ie(u8 *in_ie, uint in_len, u8 *rsn_ie, u16 *rsn_len, u8 *wpa_ie, u16 *wpa_len);
+int rtw_get_sec_ie_n(u8 *in_ie, uint in_len, u8 *rsn_ie, size_t rsn_ie_size, u16 *rsn_len,
+		      u8 *wpa_ie, size_t wpa_ie_size, u16 *wpa_len);
+#define rtw_get_sec_ie(in_ie, in_len, rsn_ie, rsn_len, wpa_ie, wpa_len) \
+	rtw_get_sec_ie_n(in_ie, in_len, rsn_ie, RTW_IE_DST_SIZE(rsn_ie), rsn_len, wpa_ie, RTW_IE_DST_SIZE(wpa_ie), wpa_len)
 
 u8 rtw_is_wps_ie(u8 *ie_ptr, uint *wps_ielen);
 u8 *rtw_get_wps_ie_from_scan_queue(u8 *in_ie, uint in_len, u8 *wps_ie, uint *wps_ielen, enum bss_type frame_type);
-u8 *rtw_get_wps_ie(const u8 *in_ie, uint in_len, u8 *wps_ie, uint *wps_ielen);
-u8 *rtw_get_wps_attr(u8 *wps_ie, uint wps_ielen, u16 target_attr_id , u8 *buf_attr, u32 *len_attr);
-u8 *rtw_get_wps_attr_content(u8 *wps_ie, uint wps_ielen, u16 target_attr_id , u8 *buf_content, uint *len_content);
+u8 *rtw_get_wps_ie_n(const u8 *in_ie, uint in_len, u8 *wps_ie, size_t wps_ie_size, uint *wps_ielen);
+u8 *rtw_get_wps_attr_n(u8 *wps_ie, uint wps_ielen, u16 target_attr_id, u8 *buf_attr, size_t buf_size, u32 *len_attr);
+u8 *rtw_get_wps_attr_content_n(u8 *wps_ie, uint wps_ielen, u16 target_attr_id, u8 *buf_content, size_t buf_size, uint *len_content);
+#define rtw_get_wps_ie(in_ie, in_len, wps_ie, wps_ielen) \
+	rtw_get_wps_ie_n(in_ie, in_len, wps_ie, RTW_IE_DST_SIZE(wps_ie), wps_ielen)
+#define rtw_get_wps_attr(wps_ie, wps_ielen, id, buf_attr, len_attr) \
+	rtw_get_wps_attr_n(wps_ie, wps_ielen, id, buf_attr, RTW_IE_DST_SIZE(buf_attr), len_attr)
+#define rtw_get_wps_attr_content(wps_ie, wps_ielen, id, buf_content, len_content) \
+	rtw_get_wps_attr_content_n(wps_ie, wps_ielen, id, buf_content, RTW_IE_DST_SIZE(buf_content), len_content)
 
 /**
  * for_each_ie - iterate over continuous IEs
@@ -1985,9 +2009,18 @@ void rtw_sync_chbw(u8 *req_ch, u8 *req_bw, u8 *req_offset
 u32 rtw_get_p2p_merged_ies_len(u8 *in_ie, u32 in_len);
 int rtw_p2p_merge_ies(u8 *in_ie, u32 in_len, u8 *merge_ie);
 void dump_p2p_ie(void *sel, const u8 *ie, u32 ie_len);
-u8 *rtw_get_p2p_ie(const u8 *in_ie, int in_len, u8 *p2p_ie, uint *p2p_ielen);
-u8 *rtw_get_p2p_attr(u8 *p2p_ie, uint p2p_ielen, u8 target_attr_id, u8 *buf_attr, u32 *len_attr);
-u8 *rtw_get_p2p_attr_content(u8 *p2p_ie, uint p2p_ielen, u8 target_attr_id, u8 *buf_content, uint *len_content);
+u8 *rtw_get_p2p_ie_n(const u8 *in_ie, int in_len, u8 *p2p_ie, size_t p2p_ie_size, uint *p2p_ielen);
+u8 *rtw_get_p2p_attr_n(u8 *p2p_ie, uint p2p_ielen, u8 target_attr_id, u8 *buf_attr, size_t buf_size, u32 *len_attr);
+u8 *rtw_get_p2p_attr_content_n(u8 *p2p_ie, uint p2p_ielen, u8 target_attr_id, u8 *buf_content, size_t buf_size, uint *len_content);
+#define rtw_get_p2p_ie(in_ie, in_len, p2p_ie, p2p_ielen) \
+	rtw_get_p2p_ie_n(in_ie, in_len, p2p_ie, RTW_IE_DST_SIZE(p2p_ie), p2p_ielen)
+#define rtw_get_p2p_attr(p2p_ie, p2p_ielen, id, buf_attr, len_attr) \
+	rtw_get_p2p_attr_n(p2p_ie, p2p_ielen, id, buf_attr, RTW_IE_DST_SIZE(buf_attr), len_attr)
+#define rtw_get_p2p_attr_content(p2p_ie, p2p_ielen, id, buf_content, len_content) \
+	rtw_get_p2p_attr_content_n(p2p_ie, p2p_ielen, id, buf_content, RTW_IE_DST_SIZE(buf_content), len_content)
+u8 *rtw_get_p2p_attr_content_from_attrs_n(const u8 *attrs, u32 attrs_len, u8 target_attr_id, u8 *buf_content, size_t buf_size, uint *len_content);
+#define rtw_get_p2p_attr_content_from_attrs(attrs, attrs_len, id, buf_content, len_content) \
+	rtw_get_p2p_attr_content_from_attrs_n(attrs, attrs_len, id, buf_content, RTW_IE_DST_SIZE(buf_content), len_content)
 u32 rtw_set_p2p_attr_content(u8 *pbuf, u8 attr_id, u16 attr_len, u8 *pdata_attr);
 uint rtw_del_p2p_ie(u8 *ies, uint ies_len_ori, const char *msg);
 uint rtw_del_p2p_attr(u8 *ie, uint ielen_ori, u8 attr_id);
@@ -1996,9 +2029,15 @@ void rtw_bss_ex_del_p2p_ie(WLAN_BSSID_EX *bss_ex);
 void rtw_bss_ex_del_p2p_attr(WLAN_BSSID_EX *bss_ex, u8 attr_id);
 
 void dump_wfd_ie(void *sel, const u8 *ie, u32 ie_len);
-u8 *rtw_get_wfd_ie(const u8 *in_ie, int in_len, u8 *wfd_ie, uint *wfd_ielen);
-u8 *rtw_get_wfd_attr(u8 *wfd_ie, uint wfd_ielen, u8 target_attr_id, u8 *buf_attr, u32 *len_attr);
-u8 *rtw_get_wfd_attr_content(u8 *wfd_ie, uint wfd_ielen, u8 target_attr_id, u8 *buf_content, uint *len_content);
+u8 *rtw_get_wfd_ie_n(const u8 *in_ie, int in_len, u8 *wfd_ie, size_t wfd_ie_size, uint *wfd_ielen);
+u8 *rtw_get_wfd_attr_n(u8 *wfd_ie, uint wfd_ielen, u8 target_attr_id, u8 *buf_attr, size_t buf_size, u32 *len_attr);
+u8 *rtw_get_wfd_attr_content_n(u8 *wfd_ie, uint wfd_ielen, u8 target_attr_id, u8 *buf_content, size_t buf_size, uint *len_content);
+#define rtw_get_wfd_ie(in_ie, in_len, wfd_ie, wfd_ielen) \
+	rtw_get_wfd_ie_n(in_ie, in_len, wfd_ie, RTW_IE_DST_SIZE(wfd_ie), wfd_ielen)
+#define rtw_get_wfd_attr(wfd_ie, wfd_ielen, id, buf_attr, len_attr) \
+	rtw_get_wfd_attr_n(wfd_ie, wfd_ielen, id, buf_attr, RTW_IE_DST_SIZE(buf_attr), len_attr)
+#define rtw_get_wfd_attr_content(wfd_ie, wfd_ielen, id, buf_content, len_content) \
+	rtw_get_wfd_attr_content_n(wfd_ie, wfd_ielen, id, buf_content, RTW_IE_DST_SIZE(buf_content), len_content)
 uint rtw_del_wfd_ie(u8 *ies, uint ies_len_ori, const char *msg);
 uint rtw_del_wfd_attr(u8 *ie, uint ielen_ori, u8 attr_id);
 u8 *rtw_bss_ex_get_wfd_ie(WLAN_BSSID_EX *bss_ex, u8 *wfd_ie, uint *wfd_ielen);

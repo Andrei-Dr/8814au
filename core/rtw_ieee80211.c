@@ -288,33 +288,28 @@ inline u8 *rtw_set_ie_mesh_ch_switch_parm(u8 *buf, u32 *buf_len, u8 ttl,
 	return rtw_set_ie(buf, 0x118,  6, ie_data, buf_len);
 }
 
+/*
+ * The walkers below search received frames. They are built on the bounded
+ * walks of include/rtw_rx_ie.h: an element or attribute is found only if all
+ * of it lies inside the buffer searched, and a copy out is made only if it
+ * fits the destination (whose size the rtw_get_*() macros of ieee80211.h
+ * take from the destination's type where the compiler knows it).
+ */
+
 /*----------------------------------------------------------------------------
 index: the information element id index, limit is the limit for search
 -----------------------------------------------------------------------------*/
 u8 *rtw_get_ie(const u8 *pbuf, sint index, sint *len, sint limit)
 {
-	sint tmp, i;
-	const u8 *p;
-	if (limit < 1) {
-		return NULL;
-	}
+	struct rtw_ie ie;
 
-	p = pbuf;
-	i = 0;
 	*len = 0;
-	while (1) {
-		if (*p == index) {
-			*len = *(p + 1);
-			return (u8 *)p;
-		} else {
-			tmp = *(p + 1);
-			p += (tmp + 2);
-			i += (tmp + 2);
-		}
-		if (i >= limit)
-			break;
-	}
-	return NULL;
+	if (limit < 1 || index < 0 || index > 255
+	    || !rtw_ie_find(pbuf, limit, (u8)index, NULL, 0, &ie))
+		return NULL;
+
+	*len = ie.len;
+	return (u8 *)ie.start;
 }
 
 /**
@@ -325,43 +320,26 @@ u8 *rtw_get_ie(const u8 *pbuf, sint index, sint *len, sint limit)
  * @oui: OUI to match
  * @oui_len: OUI length
  * @ie: If not NULL and the specific IE is found, the IE will be copied to the buf starting from the specific IE
+ * @ie_size: room at @ie (the rtw_get_ie_ex() macro fills it in)
  * @ielen: If not NULL and the specific IE is found, will set to the length of the entire IE
  *
  * Returns: The address of the specific IE found, or NULL
  */
-u8 *rtw_get_ie_ex(const u8 *in_ie, uint in_len, u8 eid, const u8 *oui, u8 oui_len, u8 *ie, uint *ielen)
+u8 *rtw_get_ie_ex_n(const u8 *in_ie, uint in_len, u8 eid, const u8 *oui, u8 oui_len, u8 *ie, size_t ie_size, uint *ielen)
 {
-	uint cnt;
-	const u8 *target_ie = NULL;
-
+	struct rtw_ie e;
 
 	if (ielen)
 		*ielen = 0;
 
-	if (!in_ie || in_len <= 0)
-		return (u8 *)target_ie;
+	if (!in_ie || !rtw_ie_find(in_ie, in_len, eid, oui, oui_len, &e))
+		return NULL;
+	if (ie && !rtw_ie_copy_out(ie, ie_size, e.start, 2u + e.len))
+		return NULL;
+	if (ielen)
+		*ielen = 2u + e.len;
 
-	cnt = 0;
-
-	while (cnt < in_len) {
-		if (eid == in_ie[cnt]
-		    && (!oui || _rtw_memcmp(&in_ie[cnt + 2], oui, oui_len) == _TRUE)) {
-			target_ie = &in_ie[cnt];
-
-			if (ie)
-				_rtw_memcpy(ie, &in_ie[cnt], in_ie[cnt + 1] + 2);
-
-			if (ielen)
-				*ielen = in_ie[cnt + 1] + 2;
-
-			break;
-		} else {
-			cnt += in_ie[cnt + 1] + 2; /* goto next	 */
-		}
-
-	}
-
-	return (u8 *)target_ie;
+	return (u8 *)e.start;
 }
 
 /**
@@ -605,54 +583,27 @@ int rtw_generate_ie(struct registry_priv *pregistrypriv)
 
 unsigned char *rtw_get_wpa_ie(unsigned char *pie, int *wpa_ie_len, int limit)
 {
-	int len;
-	u16 val16;
-	unsigned char wpa_oui_type[] = {0x00, 0x50, 0xf2, 0x01};
-	u8 *pbuf = pie;
-	int limit_new = limit;
-
-	while (1) {
-		pbuf = rtw_get_ie(pbuf, _WPA_IE_ID_, &len, limit_new);
-
-		if (pbuf) {
-
-			/* check if oui matches... */
-			if (_rtw_memcmp((pbuf + 2), wpa_oui_type, sizeof(wpa_oui_type)) == _FALSE)
-
-				goto check_next_ie;
-
-			/* check version... */
-			_rtw_memcpy((u8 *)&val16, (pbuf + 6), sizeof(val16));
-
-			val16 = le16_to_cpu(val16);
-			if (val16 != 0x0001)
-				goto check_next_ie;
-
-			*wpa_ie_len = *(pbuf + 1);
-
-			return pbuf;
-
-		} else {
-
-			*wpa_ie_len = 0;
-			return NULL;
-		}
-
-check_next_ie:
-
-		limit_new = limit - (pbuf - pie) - 2 - len;
-
-		if (limit_new <= 0)
-			break;
-
-		pbuf += (2 + len);
-
-	}
+	static const u8 wpa_oui_type[] = {0x00, 0x50, 0xf2, 0x01};
+	struct rtw_ie_iter it;
+	struct rtw_ie ie;
 
 	*wpa_ie_len = 0;
+	if (limit < 1)
+		return NULL;
+
+	rtw_ie_iter_init(&it, pie, limit);
+	while (rtw_ie_next(&it, &ie)) {
+		/* the WPA OUI and type, then version 1 */
+		if (ie.id != _WPA_IE_ID_ || ie.len < sizeof(wpa_oui_type) + 2
+		    || _rtw_memcmp(ie.data, wpa_oui_type, sizeof(wpa_oui_type)) == _FALSE
+		    || RTW_GET_LE16(ie.data + 4) != 0x0001)
+			continue;
+
+		*wpa_ie_len = ie.len;
+		return (unsigned char *)ie.start;
+	}
 
 	return NULL;
-
 }
 
 unsigned char *rtw_get_wpa2_ie(unsigned char *pie, int *rsn_ie_len, int limit)
@@ -942,91 +893,63 @@ exit:
 }
 
 /* #ifdef CONFIG_WAPI_SUPPORT */
-int rtw_get_wapi_ie(u8 *in_ie, uint in_len, u8 *wapi_ie, u16 *wapi_len)
+int rtw_get_wapi_ie_n(u8 *in_ie, uint in_len, u8 *wapi_ie, size_t wapi_ie_size, u16 *wapi_len)
 {
+	static const u8 wapi_oui1[4] = {0x0, 0x14, 0x72, 0x01};
+	static const u8 wapi_oui2[4] = {0x0, 0x14, 0x72, 0x02};
+	const uint fixed = _TIMESTAMP_ + _BEACON_ITERVAL_ + _CAPABILITY_;
+	struct rtw_ie_iter it;
+	struct rtw_ie ie;
 	int len = 0;
-	u8 authmode;
-	uint	cnt;
-	u8 wapi_oui1[4] = {0x0, 0x14, 0x72, 0x01};
-	u8 wapi_oui2[4] = {0x0, 0x14, 0x72, 0x02};
-
 
 	if (wapi_len)
 		*wapi_len = 0;
 
-	if (!in_ie || in_len <= 0)
+	if (!in_ie || in_len <= fixed)
 		return len;
 
-	cnt = (_TIMESTAMP_ + _BEACON_ITERVAL_ + _CAPABILITY_);
-
-	while (cnt < in_len) {
-		authmode = in_ie[cnt];
-
-		/* if(authmode==_WAPI_IE_) */
-		if (authmode == _WAPI_IE_ && (_rtw_memcmp(&in_ie[cnt + 6], wapi_oui1, 4) == _TRUE ||
-			_rtw_memcmp(&in_ie[cnt + 6], wapi_oui2, 4) == _TRUE)) {
-			if (wapi_ie)
-				_rtw_memcpy(wapi_ie, &in_ie[cnt], in_ie[cnt + 1] + 2);
-
-			if (wapi_len)
-				*wapi_len = in_ie[cnt + 1] + 2;
-
-			cnt += in_ie[cnt + 1] + 2; /* get next */
-		} else {
-			cnt += in_ie[cnt + 1] + 2; /* get next */
-		}
+	/* the last WAPI element with one of the two suites at offset 4 of its body */
+	rtw_ie_iter_init(&it, in_ie + fixed, in_len - fixed);
+	while (rtw_ie_next(&it, &ie)) {
+		if (ie.id != _WAPI_IE_ || ie.len < 8
+		    || (_rtw_memcmp(ie.data + 4, wapi_oui1, 4) != _TRUE && _rtw_memcmp(ie.data + 4, wapi_oui2, 4) != _TRUE))
+			continue;
+		if (wapi_ie && !rtw_ie_copy_out(wapi_ie, wapi_ie_size, ie.start, 2u + ie.len))
+			continue;
+		if (wapi_len)
+			*wapi_len = 2u + ie.len;
 	}
 
 	if (wapi_len)
 		len = *wapi_len;
 
-
 	return len;
-
 }
 /* #endif */
 
-int rtw_get_sec_ie(u8 *in_ie, uint in_len, u8 *rsn_ie, u16 *rsn_len, u8 *wpa_ie, u16 *wpa_len)
+int rtw_get_sec_ie_n(u8 *in_ie, uint in_len, u8 *rsn_ie, size_t rsn_ie_size, u16 *rsn_len,
+		      u8 *wpa_ie, size_t wpa_ie_size, u16 *wpa_len)
 {
-	u8 authmode, sec_idx;
-	u8 wpa_oui[4] = {0x0, 0x50, 0xf2, 0x01};
-	uint	cnt;
+	static const u8 wpa_oui[4] = {0x0, 0x50, 0xf2, 0x01};
+	const uint fixed = _TIMESTAMP_ + _BEACON_ITERVAL_ + _CAPABILITY_;
+	struct rtw_ie_iter it;
+	struct rtw_ie ie;
 
-
-	/* Search required WPA or WPA2 IE and copy to sec_ie[ ] */
-
-	cnt = (_TIMESTAMP_ + _BEACON_ITERVAL_ + _CAPABILITY_);
-
-	sec_idx = 0;
-
-	while (cnt < in_len) {
-		authmode = in_ie[cnt];
-
-		if ((authmode == _WPA_IE_ID_) && (_rtw_memcmp(&in_ie[cnt + 2], &wpa_oui[0], 4) == _TRUE)) {
-
-			if (wpa_ie)
-				_rtw_memcpy(wpa_ie, &in_ie[cnt], in_ie[cnt + 1] + 2);
-
-			*wpa_len = in_ie[cnt + 1] + 2;
-			cnt += in_ie[cnt + 1] + 2; /* get next */
-		} else {
-			if (authmode == _WPA2_IE_ID_) {
-
-				if (rsn_ie)
-					_rtw_memcpy(rsn_ie, &in_ie[cnt], in_ie[cnt + 1] + 2);
-
-				*rsn_len = in_ie[cnt + 1] + 2;
-				cnt += in_ie[cnt + 1] + 2; /* get next */
-			} else {
-				cnt += in_ie[cnt + 1] + 2; /* get next */
-			}
+	/* Search required WPA or WPA2 IE and copy to sec_ie[ ] (the last of each kind) */
+	rtw_ie_iter_init(&it, in_ie + fixed, in_len > fixed ? in_len - fixed : 0);
+	while (rtw_ie_next(&it, &ie)) {
+		if (ie.id == _WPA_IE_ID_ && ie.len >= 4 && _rtw_memcmp(ie.data, wpa_oui, 4) == _TRUE) {
+			if (wpa_ie && !rtw_ie_copy_out(wpa_ie, wpa_ie_size, ie.start, 2u + ie.len))
+				continue;
+			*wpa_len = 2u + ie.len;
+		} else if (ie.id == _WPA2_IE_ID_) {
+			if (rsn_ie && !rtw_ie_copy_out(rsn_ie, rsn_ie_size, ie.start, 2u + ie.len))
+				continue;
+			*rsn_len = 2u + ie.len;
 		}
-
 	}
 
-
 	return *rsn_len + *wpa_len;
-
 }
 
 u8 rtw_is_wps_ie(u8 *ie_ptr, uint *wps_ielen)
@@ -1071,58 +994,107 @@ u8 *rtw_get_wps_ie_from_scan_queue(u8 *in_ie, uint in_len, u8 *wps_ie, uint *wps
 	return wps;
 }
 
+static const u8 rtw_wps_oui[4] = {0x00, 0x50, 0xf2, 0x04};
+
+/*
+ * The attributes of a vendor element found by one of the getters below:
+ * the caller hands back the element's address and total length. Empty when
+ * that is not such an element, or longer than the element says it is.
+ */
+static void rtw_vendor_ie_attrs(const u8 *ie, uint ielen, const u8 *oui4, const u8 **attrs, u32 *attrs_len)
+{
+	*attrs = NULL;
+	*attrs_len = 0;
+
+	/* 6 = 1(Element ID) + 1(Length) + 4(OUI and type) */
+	if (!ie || ielen < 6 || ie[0] != WLAN_EID_VENDOR_SPECIFIC || ie[1] < 4
+	    || _rtw_memcmp(ie + 2, oui4, 4) != _TRUE)
+		return;
+	if (ielen > 2u + ie[1])
+		ielen = 2u + ie[1];
+
+	*attrs = ie + 6;
+	*attrs_len = ielen - 6;
+}
+
+/* find a vendor element by its 4-byte OUI and type; copy it out if asked and it fits */
+static u8 *rtw_get_vendor_ie(const u8 *in_ie, int in_len, const u8 *oui4, u8 *out, size_t out_size, uint *out_len)
+{
+	struct rtw_ie ie;
+
+	if (out_len)
+		*out_len = 0;
+
+	if (!in_ie || in_len <= 0)
+		return NULL;
+	/* as before: nothing is looked for behind the largest run of elements the driver keeps */
+	if (in_len > MAX_IE_SZ)
+		in_len = MAX_IE_SZ;
+	if (!rtw_ie_find(in_ie, in_len, WLAN_EID_VENDOR_SPECIFIC, oui4, 4, &ie))
+		return NULL;
+	if (out && !rtw_ie_copy_out(out, out_size, ie.start, 2u + ie.len))
+		return NULL;
+	if (out_len)
+		*out_len = 2u + ie.len;
+
+	return (u8 *)ie.start;
+}
+
+/* find an attribute in a run of attributes; copy it (whole, or its content) out if asked and it fits */
+static u8 *rtw_get_attr_of_run(const u8 *attrs, u32 attrs_len, enum rtw_attr_kind kind, u16 id,
+			       int content, u8 *out, size_t out_size, u32 *out_len)
+{
+	const u8 *src;
+	u32 n;
+	struct rtw_attr a;
+
+	if (out_len)
+		*out_len = 0;
+
+	if (!rtw_attr_find(attrs, attrs_len, kind, id, &a))
+		return NULL;
+
+	src = content ? a.data : a.start;
+	n = content ? a.len : a.total;
+	if (out && !rtw_ie_copy_out(out, out_size, src, n))
+		return NULL;
+	if (out_len)
+		*out_len = n;
+
+	return (u8 *)src;
+}
+
+/* find an attribute of a vendor element; copy it (whole, or its content) out if asked and it fits */
+static u8 *rtw_get_vendor_attr(const u8 *ie, uint ielen, const u8 *oui4, enum rtw_attr_kind kind, u16 id,
+			       int content, u8 *out, size_t out_size, u32 *out_len)
+{
+	const u8 *attrs;
+	u32 attrs_len;
+
+	rtw_vendor_ie_attrs(ie, ielen, oui4, &attrs, &attrs_len);
+	return rtw_get_attr_of_run(attrs, attrs_len, kind, id, content, out, out_size, out_len);
+}
+
 /**
  * rtw_get_wps_ie - Search WPS IE from a series of IEs
  * @in_ie: Address of IEs to search
  * @in_len: Length limit from in_ie
  * @wps_ie: If not NULL and WPS IE is found, WPS IE will be copied to the buf starting from wps_ie
+ * @wps_ie_size: room at @wps_ie (the rtw_get_wps_ie() macro fills it in)
  * @wps_ielen: If not NULL and WPS IE is found, will set to the length of the entire WPS IE
  *
  * Returns: The address of the WPS IE found, or NULL
  */
-u8 *rtw_get_wps_ie(const u8 *in_ie, uint in_len, u8 *wps_ie, uint *wps_ielen)
+u8 *rtw_get_wps_ie_n(const u8 *in_ie, uint in_len, u8 *wps_ie, size_t wps_ie_size, uint *wps_ielen)
 {
-	uint cnt;
-	const u8 *wpsie_ptr = NULL;
-	u8 eid, wps_oui[4] = {0x00, 0x50, 0xf2, 0x04};
-
-	if (wps_ielen)
-		*wps_ielen = 0;
-
 	if (!in_ie) {
 		rtw_warn_on(1);
-		return (u8 *)wpsie_ptr;
+		if (wps_ielen)
+			*wps_ielen = 0;
+		return NULL;
 	}
 
-	if (in_len <= 0)
-		return (u8 *)wpsie_ptr;
-
-	cnt = 0;
-
-	while (cnt + 1 + 4 < in_len) {
-		eid = in_ie[cnt];
-
-		if (cnt + 1 + 4 >= MAX_IE_SZ) {
-			rtw_warn_on(1);
-			return NULL;
-		}
-
-		if (eid == WLAN_EID_VENDOR_SPECIFIC && _rtw_memcmp(&in_ie[cnt + 2], wps_oui, 4) == _TRUE) {
-			wpsie_ptr = in_ie + cnt;
-
-			if (wps_ie)
-				_rtw_memcpy(wps_ie, &in_ie[cnt], in_ie[cnt + 1] + 2);
-
-			if (wps_ielen)
-				*wps_ielen = in_ie[cnt + 1] + 2;
-
-			break;
-		} else
-			cnt += in_ie[cnt + 1] + 2;
-
-	}
-
-	return (u8 *)wpsie_ptr;
+	return rtw_get_vendor_ie(in_ie, in_len > INT_MAX ? INT_MAX : (int)in_len, rtw_wps_oui, wps_ie, wps_ie_size, wps_ielen);
 }
 
 /**
@@ -1135,46 +1107,9 @@ u8 *rtw_get_wps_ie(const u8 *in_ie, uint in_len, u8 *wps_ie, uint *wps_ielen)
  *
  * Returns: the address of the specific WPS attribute found, or NULL
  */
-u8 *rtw_get_wps_attr(u8 *wps_ie, uint wps_ielen, u16 target_attr_id , u8 *buf_attr, u32 *len_attr)
+u8 *rtw_get_wps_attr_n(u8 *wps_ie, uint wps_ielen, u16 target_attr_id, u8 *buf_attr, size_t buf_size, u32 *len_attr)
 {
-	u8 *attr_ptr = NULL;
-	u8 *target_attr_ptr = NULL;
-	u8 wps_oui[4] = {0x00, 0x50, 0xF2, 0x04};
-
-	if (len_attr)
-		*len_attr = 0;
-
-	if ((wps_ie[0] != _VENDOR_SPECIFIC_IE_) ||
-	    (_rtw_memcmp(wps_ie + 2, wps_oui , 4) != _TRUE))
-		return attr_ptr;
-
-	/* 6 = 1(Element ID) + 1(Length) + 4(WPS OUI) */
-	attr_ptr = wps_ie + 6; /* goto first attr */
-
-	while (attr_ptr - wps_ie < wps_ielen) {
-		/* 4 = 2(Attribute ID) + 2(Length) */
-		u16 attr_id = RTW_GET_BE16(attr_ptr);
-		u16 attr_data_len = RTW_GET_BE16(attr_ptr + 2);
-		u16 attr_len = attr_data_len + 4;
-
-		/* RTW_INFO("%s attr_ptr:%p, id:%u, length:%u\n", __FUNCTION__, attr_ptr, attr_id, attr_data_len); */
-		if (attr_id == target_attr_id) {
-			target_attr_ptr = attr_ptr;
-
-			if (buf_attr)
-				_rtw_memcpy(buf_attr, attr_ptr, attr_len);
-
-			if (len_attr)
-				*len_attr = attr_len;
-
-			break;
-		} else {
-			attr_ptr += attr_len; /* goto next */
-		}
-
-	}
-
-	return target_attr_ptr;
+	return rtw_get_vendor_attr(wps_ie, wps_ielen, rtw_wps_oui, RTW_ATTR_WPS, target_attr_id, 0, buf_attr, buf_size, len_attr);
 }
 
 /**
@@ -1187,27 +1122,9 @@ u8 *rtw_get_wps_attr(u8 *wps_ie, uint wps_ielen, u16 target_attr_id , u8 *buf_at
  *
  * Returns: the address of the specific WPS attribute content found, or NULL
  */
-u8 *rtw_get_wps_attr_content(u8 *wps_ie, uint wps_ielen, u16 target_attr_id , u8 *buf_content, uint *len_content)
+u8 *rtw_get_wps_attr_content_n(u8 *wps_ie, uint wps_ielen, u16 target_attr_id, u8 *buf_content, size_t buf_size, uint *len_content)
 {
-	u8 *attr_ptr;
-	u32 attr_len;
-
-	if (len_content)
-		*len_content = 0;
-
-	attr_ptr = rtw_get_wps_attr(wps_ie, wps_ielen, target_attr_id, NULL, &attr_len);
-
-	if (attr_ptr && attr_len) {
-		if (buf_content)
-			_rtw_memcpy(buf_content, attr_ptr + 4, attr_len - 4);
-
-		if (len_content)
-			*len_content = attr_len - 4;
-
-		return attr_ptr + 4;
-	}
-
-	return NULL;
+	return rtw_get_vendor_attr(wps_ie, wps_ielen, rtw_wps_oui, RTW_ATTR_WPS, target_attr_id, 1, buf_content, buf_size, len_content);
 }
 
 static int rtw_ieee802_11_parse_vendor_specific(u8 *pos, uint elen,
@@ -1956,19 +1873,16 @@ void rtw_sync_chbw(u8 *req_ch, u8 *req_bw, u8 *req_offset
  */
 u32 rtw_get_p2p_merged_ies_len(u8 *in_ie, u32 in_len)
 {
-	PNDIS_802_11_VARIABLE_IEs	pIE;
-	u8 OUI[4] = { 0x50, 0x6f, 0x9a, 0x09 };
-	int i = 0;
-	int len = 0;
+	static const u8 OUI[4] = { 0x50, 0x6f, 0x9a, 0x09 };
+	struct rtw_ie_iter it;
+	struct rtw_ie ie;
+	u32 len = 0;
 
-	while (i < in_len) {
-		pIE = (PNDIS_802_11_VARIABLE_IEs)(in_ie + i);
-
-		if (pIE->ElementID == _VENDOR_SPECIFIC_IE_ && _rtw_memcmp(pIE->data, OUI, 4)) {
-			len += pIE->Length - 4; /* 4 is P2P OUI length, don't count it in this loop */
-		}
-
-		i += (pIE->Length + 2);
+	rtw_ie_iter_init(&it, in_ie, in_len);
+	while (rtw_ie_next(&it, &ie)) {
+		/* 4 is P2P OUI length, don't count it in this loop */
+		if (ie.id == _VENDOR_SPECIFIC_IE_ && ie.len >= 4 && _rtw_memcmp(ie.data, OUI, 4))
+			len += ie.len - 4;
 	}
 
 	return len + 4;	/* Append P2P OUI length at last. */
@@ -1978,33 +1892,34 @@ u32 rtw_get_p2p_merged_ies_len(u8 *in_ie, u32 in_len)
  * rtw_p2p_merge_ies - Merge muitiple p2p ies into one
  * @in_ie: Pointer of the first p2p ie
  * @in_len: Total len of muiltiple p2p ies
- * @merge_ie: Pointer of merged ie
- * Returns: Length of merged p2p ie
+ * @merge_ie: Pointer of merged ie, with room for 2 + rtw_get_p2p_merged_ies_len() bytes
+ * Returns: Length of merged p2p ie: 4 bytes of OUI and type, then the attributes
+ *
+ * The length byte of the merged element stays 0, as the attributes may not
+ * fit in it: search them with rtw_get_p2p_attr_content_from_attrs() at
+ * merge_ie + 6, for the returned length minus 4.
  */
 int rtw_p2p_merge_ies(u8 *in_ie, u32 in_len, u8 *merge_ie)
 {
-	PNDIS_802_11_VARIABLE_IEs	pIE;
+	static const u8 OUI[4] = { 0x50, 0x6f, 0x9a, 0x09 };
+	static const u8 ELOUI[6] = { 0xDD, 0x00, 0x50, 0x6f, 0x9a, 0x09 };	/* EID;Len;OUI, Len would copy at the end of function */
+	struct rtw_ie_iter it;
+	struct rtw_ie ie;
 	u8 len = 0;
-	u8 OUI[4] = { 0x50, 0x6f, 0x9a, 0x09 };
-	u8 ELOUI[6] = { 0xDD, 0x00, 0x50, 0x6f, 0x9a, 0x09 };	/* EID;Len;OUI, Len would copy at the end of function */
-	int i = 0;
 
 	if (merge_ie != NULL) {
 		/* Set first P2P OUI */
 		_rtw_memcpy(merge_ie, ELOUI, 6);
 		merge_ie += 6;
 
-		while (i < in_len) {
-			pIE = (PNDIS_802_11_VARIABLE_IEs)(in_ie + i);
-
+		rtw_ie_iter_init(&it, in_ie, in_len);
+		while (rtw_ie_next(&it, &ie)) {
 			/* Take out the rest of P2P OUIs */
-			if (pIE->ElementID == _VENDOR_SPECIFIC_IE_ && _rtw_memcmp(pIE->data, OUI, 4)) {
-				_rtw_memcpy(merge_ie, pIE->data + 4, pIE->Length - 4);
-				len += pIE->Length - 4;
-				merge_ie += pIE->Length - 4;
+			if (ie.id == _VENDOR_SPECIFIC_IE_ && ie.len >= 4 && _rtw_memcmp(ie.data, OUI, 4)) {
+				_rtw_memcpy(merge_ie, ie.data + 4, ie.len - 4);
+				len += ie.len - 4;
+				merge_ie += ie.len - 4;
 			}
-
-			i += (pIE->Length + 2);
 		}
 
 		return len + 4;	/* 4 is for P2P OUI */
@@ -2039,58 +1954,29 @@ void dump_p2p_ie(void *sel, const u8 *ie, u32 ie_len)
 	}
 }
 
+static const u8 rtw_p2p_oui[4] = {0x50, 0x6F, 0x9A, 0x09};
+static const u8 rtw_wfd_oui[4] = {0x50, 0x6F, 0x9A, 0x0A};
+
 /**
  * rtw_get_p2p_ie - Search P2P IE from a series of IEs
  * @in_ie: Address of IEs to search
  * @in_len: Length limit from in_ie
  * @p2p_ie: If not NULL and P2P IE is found, P2P IE will be copied to the buf starting from p2p_ie
+ * @p2p_ie_size: room at @p2p_ie (the rtw_get_p2p_ie() macro fills it in)
  * @p2p_ielen: If not NULL and P2P IE is found, will set to the length of the entire P2P IE
  *
  * Returns: The address of the P2P IE found, or NULL
  */
-u8 *rtw_get_p2p_ie(const u8 *in_ie, int in_len, u8 *p2p_ie, uint *p2p_ielen)
+u8 *rtw_get_p2p_ie_n(const u8 *in_ie, int in_len, u8 *p2p_ie, size_t p2p_ie_size, uint *p2p_ielen)
 {
-	uint cnt;
-	const u8 *p2p_ie_ptr = NULL;
-	u8 eid, p2p_oui[4] = {0x50, 0x6F, 0x9A, 0x09};
-
-	if (p2p_ielen)
-		*p2p_ielen = 0;
-
 	if (!in_ie || in_len < 0) {
 		rtw_warn_on(1);
-		return (u8 *)p2p_ie_ptr;
+		if (p2p_ielen)
+			*p2p_ielen = 0;
+		return NULL;
 	}
 
-	if (in_len <= 0)
-		return (u8 *)p2p_ie_ptr;
-
-	cnt = 0;
-
-	while (cnt + 1 + 4 < in_len) {
-		eid = in_ie[cnt];
-
-		if (cnt + 1 + 4 >= MAX_IE_SZ) {
-			rtw_warn_on(1);
-			return NULL;
-		}
-
-		if (eid == WLAN_EID_VENDOR_SPECIFIC && _rtw_memcmp(&in_ie[cnt + 2], p2p_oui, 4) == _TRUE) {
-			p2p_ie_ptr = in_ie + cnt;
-
-			if (p2p_ie)
-				_rtw_memcpy(p2p_ie, &in_ie[cnt], in_ie[cnt + 1] + 2);
-
-			if (p2p_ielen)
-				*p2p_ielen = in_ie[cnt + 1] + 2;
-
-			break;
-		} else
-			cnt += in_ie[cnt + 1] + 2;
-
-	}
-
-	return (u8 *)p2p_ie_ptr;
+	return rtw_get_vendor_ie(in_ie, in_len, rtw_p2p_oui, p2p_ie, p2p_ie_size, p2p_ielen);
 }
 
 /**
@@ -2103,51 +1989,9 @@ u8 *rtw_get_p2p_ie(const u8 *in_ie, int in_len, u8 *p2p_ie, uint *p2p_ielen)
  *
  * Returns: the address of the specific WPS attribute found, or NULL
  */
-u8 *rtw_get_p2p_attr(u8 *p2p_ie, uint p2p_ielen, u8 target_attr_id , u8 *buf_attr, u32 *len_attr)
+u8 *rtw_get_p2p_attr_n(u8 *p2p_ie, uint p2p_ielen, u8 target_attr_id, u8 *buf_attr, size_t buf_size, u32 *len_attr)
 {
-	u8 *attr_ptr = NULL;
-	u8 *target_attr_ptr = NULL;
-	u8 p2p_oui[4] = {0x50, 0x6F, 0x9A, 0x09};
-
-	if (len_attr)
-		*len_attr = 0;
-
-	if (!p2p_ie
-	    || p2p_ielen <= 6
-	    || (p2p_ie[0] != WLAN_EID_VENDOR_SPECIFIC)
-	    || (_rtw_memcmp(p2p_ie + 2, p2p_oui, 4) != _TRUE))
-		return attr_ptr;
-
-	/* 6 = 1(Element ID) + 1(Length) + 3 (OUI) + 1(OUI Type) */
-	attr_ptr = p2p_ie + 6; /* goto first attr */
-
-	while ((attr_ptr - p2p_ie + 3) <= p2p_ielen) {
-		/* 3 = 1(Attribute ID) + 2(Length) */
-		u8 attr_id = *attr_ptr;
-		u16 attr_data_len = RTW_GET_LE16(attr_ptr + 1);
-		u16 attr_len = attr_data_len + 3;
-
-		if (0)
-			RTW_INFO("%s attr_ptr:%p, id:%u, length:%u\n", __func__, attr_ptr, attr_id, attr_data_len);
-
-		if ((attr_ptr - p2p_ie + attr_len) > p2p_ielen)
-			break;
-
-		if (attr_id == target_attr_id) {
-			target_attr_ptr = attr_ptr;
-
-			if (buf_attr)
-				_rtw_memcpy(buf_attr, attr_ptr, attr_len);
-
-			if (len_attr)
-				*len_attr = attr_len;
-
-			break;
-		} else
-			attr_ptr += attr_len;
-	}
-
-	return target_attr_ptr;
+	return rtw_get_vendor_attr(p2p_ie, p2p_ielen, rtw_p2p_oui, RTW_ATTR_P2P, target_attr_id, 0, buf_attr, buf_size, len_attr);
 }
 
 /**
@@ -2160,27 +2004,28 @@ u8 *rtw_get_p2p_attr(u8 *p2p_ie, uint p2p_ielen, u8 target_attr_id , u8 *buf_att
  *
  * Returns: the address of the specific P2P attribute content found, or NULL
  */
-u8 *rtw_get_p2p_attr_content(u8 *p2p_ie, uint p2p_ielen, u8 target_attr_id , u8 *buf_content, uint *len_content)
+u8 *rtw_get_p2p_attr_content_n(u8 *p2p_ie, uint p2p_ielen, u8 target_attr_id, u8 *buf_content, size_t buf_size, uint *len_content)
 {
-	u8 *attr_ptr;
-	u32 attr_len;
+	return rtw_get_vendor_attr(p2p_ie, p2p_ielen, rtw_p2p_oui, RTW_ATTR_P2P, target_attr_id, 1, buf_content, buf_size, len_content);
+}
 
-	if (len_content)
-		*len_content = 0;
-
-	attr_ptr = rtw_get_p2p_attr(p2p_ie, p2p_ielen, target_attr_id, NULL, &attr_len);
-
-	if (attr_ptr && attr_len) {
-		if (buf_content)
-			_rtw_memcpy(buf_content, attr_ptr + 3, attr_len - 3);
-
-		if (len_content)
-			*len_content = attr_len - 3;
-
-		return attr_ptr + 3;
-	}
-
-	return NULL;
+/**
+ * rtw_get_p2p_attr_content_from_attrs - Search a specific P2P attribute content in a bare run of P2P attributes
+ * @attrs: Address of the first attribute (no element header or OUI in front of it)
+ * @attrs_len: Length of the run of attributes
+ * @target_attr_id: The attribute ID of P2P attribute to search
+ * @buf_content: If not NULL and the P2P attribute is found, P2P attribute content will be copied to the buf starting from buf_content
+ * @buf_size: room at @buf_content (the macro of the same name fills it in)
+ * @len_content: If not NULL and the P2P attribute is found, will set to the length of the P2P attribute content
+ *
+ * For the attributes rtw_p2p_merge_ies() gathers behind its header: they can
+ * be more than the length byte of one element holds.
+ *
+ * Returns: the address of the specific P2P attribute content found, or NULL
+ */
+u8 *rtw_get_p2p_attr_content_from_attrs_n(const u8 *attrs, u32 attrs_len, u8 target_attr_id, u8 *buf_content, size_t buf_size, uint *len_content)
+{
+	return rtw_get_attr_of_run(attrs, attrs_len, RTW_ATTR_P2P, target_attr_id, 1, buf_content, buf_size, len_content);
 }
 
 u32 rtw_set_p2p_attr_content(u8 *pbuf, u8 attr_id, u16 attr_len, u8 *pdata_attr)
@@ -2392,49 +2237,16 @@ void dump_wfd_ie(void *sel, const u8 *ie, u32 ie_len)
  *
  * Returns: The address of the P2P IE found, or NULL
  */
-u8 *rtw_get_wfd_ie(const u8 *in_ie, int in_len, u8 *wfd_ie, uint *wfd_ielen)
+u8 *rtw_get_wfd_ie_n(const u8 *in_ie, int in_len, u8 *wfd_ie, size_t wfd_ie_size, uint *wfd_ielen)
 {
-	uint cnt;
-	const u8 *wfd_ie_ptr = NULL;
-	u8 eid, wfd_oui[4] = {0x50, 0x6F, 0x9A, 0x0A};
-
-	if (wfd_ielen)
-		*wfd_ielen = 0;
-
 	if (!in_ie || in_len < 0) {
 		rtw_warn_on(1);
-		return (u8 *)wfd_ie_ptr;
+		if (wfd_ielen)
+			*wfd_ielen = 0;
+		return NULL;
 	}
 
-	if (in_len <= 0)
-		return (u8 *)wfd_ie_ptr;
-
-	cnt = 0;
-
-	while (cnt + 1 + 4 < in_len) {
-		eid = in_ie[cnt];
-
-		if (cnt + 1 + 4 >= MAX_IE_SZ) {
-			rtw_warn_on(1);
-			return NULL;
-		}
-
-		if (eid == WLAN_EID_VENDOR_SPECIFIC && _rtw_memcmp(&in_ie[cnt + 2], wfd_oui, 4) == _TRUE) {
-			wfd_ie_ptr = in_ie + cnt;
-
-			if (wfd_ie)
-				_rtw_memcpy(wfd_ie, &in_ie[cnt], in_ie[cnt + 1] + 2);
-
-			if (wfd_ielen)
-				*wfd_ielen = in_ie[cnt + 1] + 2;
-
-			break;
-		} else
-			cnt += in_ie[cnt + 1] + 2;
-
-	}
-
-	return (u8 *)wfd_ie_ptr;
+	return rtw_get_vendor_ie(in_ie, in_len, rtw_wfd_oui, wfd_ie, wfd_ie_size, wfd_ielen);
 }
 
 /**
@@ -2447,51 +2259,9 @@ u8 *rtw_get_wfd_ie(const u8 *in_ie, int in_len, u8 *wfd_ie, uint *wfd_ielen)
  *
  * Returns: the address of the specific WPS attribute found, or NULL
  */
-u8 *rtw_get_wfd_attr(u8 *wfd_ie, uint wfd_ielen, u8 target_attr_id, u8 *buf_attr, u32 *len_attr)
+u8 *rtw_get_wfd_attr_n(u8 *wfd_ie, uint wfd_ielen, u8 target_attr_id, u8 *buf_attr, size_t buf_size, u32 *len_attr)
 {
-	u8 *attr_ptr = NULL;
-	u8 *target_attr_ptr = NULL;
-	u8 wfd_oui[4] = {0x50, 0x6F, 0x9A, 0x0A};
-
-	if (len_attr)
-		*len_attr = 0;
-
-	if (!wfd_ie
-	    || wfd_ielen <= 6
-	    || (wfd_ie[0] != WLAN_EID_VENDOR_SPECIFIC)
-	    || (_rtw_memcmp(wfd_ie + 2, wfd_oui, 4) != _TRUE))
-		return attr_ptr;
-
-	/* 6 = 1(Element ID) + 1(Length) + 3 (OUI) + 1(OUI Type) */
-	attr_ptr = wfd_ie + 6; /* goto first attr */
-
-	while ((attr_ptr - wfd_ie + 3) <= wfd_ielen) {
-		/* 3 = 1(Attribute ID) + 2(Length) */
-		u8 attr_id = *attr_ptr;
-		u16 attr_data_len = RTW_GET_BE16(attr_ptr + 1);
-		u16 attr_len = attr_data_len + 3;
-
-		if (0)
-			RTW_INFO("%s attr_ptr:%p, id:%u, length:%u\n", __func__, attr_ptr, attr_id, attr_data_len);
-
-		if ((attr_ptr - wfd_ie + attr_len) > wfd_ielen)
-			break;
-
-		if (attr_id == target_attr_id) {
-			target_attr_ptr = attr_ptr;
-
-			if (buf_attr)
-				_rtw_memcpy(buf_attr, attr_ptr, attr_len);
-
-			if (len_attr)
-				*len_attr = attr_len;
-
-			break;
-		} else
-			attr_ptr += attr_len;
-	}
-
-	return target_attr_ptr;
+	return rtw_get_vendor_attr(wfd_ie, wfd_ielen, rtw_wfd_oui, RTW_ATTR_WFD, target_attr_id, 0, buf_attr, buf_size, len_attr);
 }
 
 /**
@@ -2504,27 +2274,9 @@ u8 *rtw_get_wfd_attr(u8 *wfd_ie, uint wfd_ielen, u8 target_attr_id, u8 *buf_attr
  *
  * Returns: the address of the specific WFD attribute content found, or NULL
  */
-u8 *rtw_get_wfd_attr_content(u8 *wfd_ie, uint wfd_ielen, u8 target_attr_id, u8 *buf_content, uint *len_content)
+u8 *rtw_get_wfd_attr_content_n(u8 *wfd_ie, uint wfd_ielen, u8 target_attr_id, u8 *buf_content, size_t buf_size, uint *len_content)
 {
-	u8 *attr_ptr;
-	u32 attr_len;
-
-	if (len_content)
-		*len_content = 0;
-
-	attr_ptr = rtw_get_wfd_attr(wfd_ie, wfd_ielen, target_attr_id, NULL, &attr_len);
-
-	if (attr_ptr && attr_len) {
-		if (buf_content)
-			_rtw_memcpy(buf_content, attr_ptr + 3, attr_len - 3);
-
-		if (len_content)
-			*len_content = attr_len - 3;
-
-		return attr_ptr + 3;
-	}
-
-	return NULL;
+	return rtw_get_vendor_attr(wfd_ie, wfd_ielen, rtw_wfd_oui, RTW_ATTR_WFD, target_attr_id, 1, buf_content, buf_size, len_content);
 }
 
 uint rtw_del_wfd_ie(u8 *ies, uint ies_len_ori, const char *msg)

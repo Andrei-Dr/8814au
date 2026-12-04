@@ -1100,9 +1100,8 @@ static u8 *rm_gen_bcn_detail_elem(_adapter *padapter, u8 *pframe,
 			for (k=0; k<prm->q.opt.bcn.req_len; k++) {
 				eid = prm->q.opt.bcn.req_start[k];
 
-				val8 = pbss->IELength - _FIXED_IE_LENGTH_;
 				ptr = rtw_get_ie(pbss->IEs + _FIXED_IE_LENGTH_,
-					eid, &len, val8);
+					eid, &len, pbss->IELength - _FIXED_IE_LENGTH_);
 
 				if (!ptr)
 					continue;
