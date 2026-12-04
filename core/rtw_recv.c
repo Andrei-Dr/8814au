@@ -4255,7 +4255,10 @@ int recv_func_posthandle(_adapter *padapter, union recv_frame *prframe)
 	psnap_type = get_recvframe_data(orig_prframe) + pattrib->hdrlen + pattrib->iv_len + SNAP_SIZE;
 	pcategory = psnap_type + ETH_TYPE_LEN + PAYLOAD_TYPE_LEN;
 
-	if ((_rtw_memcmp(psnap_type, SNAP_ETH_TYPE_TDLS, ETH_TYPE_LEN)) &&
+	/* only if the frame holds LLC/SNAP, the type, the payload type and the category in front of its ICV */
+	if (orig_prframe->u.hdr.len >= pattrib->hdrlen + pattrib->iv_len + SNAP_SIZE
+			+ ETH_TYPE_LEN + PAYLOAD_TYPE_LEN + 1 + pattrib->icv_len &&
+	    (_rtw_memcmp(psnap_type, SNAP_ETH_TYPE_TDLS, ETH_TYPE_LEN)) &&
 	    ((*pcategory == RTW_WLAN_CATEGORY_TDLS) || (*pcategory == RTW_WLAN_CATEGORY_P2P))) {
 		ret = OnTDLS(padapter, prframe);
 		if (ret == _FAIL)
