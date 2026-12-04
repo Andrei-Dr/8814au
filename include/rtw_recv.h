@@ -367,8 +367,8 @@ struct rtw_rx_urb_stats {
  * Why a received packet did not reach the stack: one counter per reason,
  * exported through ethtool -S. Every count goes through rtw_rx_drop(), so
  * there is no drop count without a reason. Frames the RX path discards
- * because they are not for this station (address filters, duplicates,
- * failed decryption) are not counted here.
+ * because they are not for this station (address filters, duplicates) are
+ * not counted here.
  *
  * DROP reasons are lost frames: ethtool rx_drop_<name>, and their sum is
  * the driver's share of the interface's rx_dropped (the network core adds
@@ -412,6 +412,7 @@ struct rtw_rx_urb_stats {
 	DROP(MON_STOPPED, mon_stopped)	/* monitor: driver stopping */ \
 	SKIP(CRC_ERR, crc_err)		/* FCS error, not asked for */ \
 	SKIP(ICV_ERR, icv_err)		/* ICV error, not asked for */ \
+	SKIP(DECRYPT, decrypt)		/* software decryption failed: integrity check, or no key for the frame */ \
 	SKIP(C2H_DESC, c2h_desc)	/* firmware report with a bad descriptor */ \
 	SKIP(C2H_LEN, c2h_len)		/* firmware report shorter than the fields of its ID */
 

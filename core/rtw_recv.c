@@ -751,6 +751,9 @@ union recv_frame *decryptor(_adapter *padapter, union recv_frame *precv_frame)
 	#endif
 
 	if (res == _FAIL) {
+		/* what the MAC finds wrong with a frame it decrypts is rx_skip_icv_err; this is the driver's own verdict */
+		if (prxattrib->encrypt && !prxattrib->bdecrypted)
+			rtw_rx_drop(&padapter->recvpriv, RTW_RX_SKIP_DECRYPT);
 		rtw_free_recvframe(return_packet, &padapter->recvpriv.free_recv_queue);
 		return_packet = NULL;
 	} else
@@ -2002,6 +2005,7 @@ bip_verify:
 		#if DBG_VALIDATE_MGMT_PROTECT
 		RTW_INFO(FUNC_ADPT_FMT" mgmt descrypt fail  !!!!!!!!!\n", FUNC_ADPT_ARG(adapter));
 		#endif
+		rtw_rx_drop(&adapter->recvpriv, RTW_RX_SKIP_DECRYPT);
 		goto fail;
 	}
 	pattrib->bdecrypted = _TRUE;
@@ -2956,6 +2960,7 @@ chk_mic:
 	if ((prtnframe != NULL) && (prtnframe->u.hdr.attrib.privacy)) {
 		/* after defrag we must check tkip mic code */
 		if (recvframe_chkmic(padapter,  prtnframe) == _FAIL) {
+			rtw_rx_drop(&padapter->recvpriv, RTW_RX_SKIP_DECRYPT);
 			rtw_free_recvframe(prtnframe, pfree_recv_queue);
 			prtnframe = NULL;
 		}
