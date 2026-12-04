@@ -4,9 +4,11 @@
 
 [![license](https://img.shields.io/badge/license-GPL-brightgreen.svg)](LICENSE) ![kernel](https://img.shields.io/badge/kernel-5.4%2B-blue.svg) ![arch](https://img.shields.io/badge/arch-x86__64%20%7C%20arm%20%7C%20arm64-orange.svg) ![dkms](https://img.shields.io/badge/DKMS-supported-purple.svg)
 
-Fork of [morrownr/8814au](https://github.com/morrownr/8814au) focused on monitor mode, packet injection and the
-receive path. The changes below are tested on real hardware (kernel 6.1 on a Raspberry Pi 1 with an ALFA AWUS1900)
-unless marked otherwise; see Known limitations for which kernels the build is verified on.
+Fork of [morrownr/8814au](https://github.com/morrownr/8814au) that works through the whole driver for correctness,
+stability and performance: monitor mode and packet injection, the receive and transmit paths in station and access
+point modes, counters and status reporting, and builds across kernels and distributions. The changes below are tested
+on real hardware (kernel 6.1 on a Raspberry Pi 1 with an ALFA AWUS1900) unless marked otherwise; see Known limitations
+for which kernels the build is verified on.
 
 ## What this fork changes
 
