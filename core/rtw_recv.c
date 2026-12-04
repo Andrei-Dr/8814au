@@ -717,7 +717,7 @@ union recv_frame *decryptor(_adapter *padapter, union recv_frame *precv_frame)
 		case _WEP40_:
 		case _WEP104_:
 			DBG_COUNTER(padapter->rx_logs.core_rx_post_decrypt_wep);
-			rtw_wep_decrypt(padapter, (u8 *)precv_frame);
+			res = rtw_wep_decrypt(padapter, (u8 *)precv_frame);
 			break;
 		case _TKIP_:
 			DBG_COUNTER(padapter->rx_logs.core_rx_post_decrypt_tkip);

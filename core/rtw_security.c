@@ -220,6 +220,18 @@ static u32 getcrc32(u8 *buf, sint len)
 	return ~crc;    /* transmit complement, per CRC-32 spec */
 }
 
+/* a decrypted WEP body ends in its ICV: the CRC-32 of the rest, little endian */
+static int wep_icv_ok(u8 *payload, sint length)
+{
+	u32 crc;
+
+	if (length < 4)
+		return 0;
+	crc = getcrc32(payload, length - 4);
+	return payload[length - 4] == (u8)crc && payload[length - 3] == (u8)(crc >> 8)
+	       && payload[length - 2] == (u8)(crc >> 16) && payload[length - 1] == (u8)(crc >> 24);
+}
+
 
 /*
 	Need to consider the fragment  situation
@@ -300,10 +312,8 @@ void rtw_wep_encrypt(_adapter *padapter, u8 *pxmitframe)
 
 }
 
-void rtw_wep_decrypt(_adapter  *padapter, u8 *precvframe)
+u32 rtw_wep_decrypt(_adapter  *padapter, u8 *precvframe)
 {
-	/* exclude ICV */
-	u8	crc[4];
 	struct arc4context	 mycontext;
 	sint	length;
 	u32	keylength;
@@ -325,6 +335,9 @@ void rtw_wep_decrypt(_adapter  *padapter, u8 *precvframe)
 		/* _rtw_memcpy(&wepkey[3], &psecuritypriv->dot11DefKey[psecuritypriv->dot11PrivacyKeyIndex].skey[0],keylength); */
 		_rtw_memcpy(&wepkey[3], &psecuritypriv->dot11DefKey[keyindex].skey[0], keylength);
 		length = ((union recv_frame *)precvframe)->u.hdr.len - prxattrib->hdrlen - prxattrib->iv_len;
+		/* no room for the ICV */
+		if (length < 4)
+			return _FAIL;
 
 		payload = pframe + prxattrib->iv_len + prxattrib->hdrlen;
 
@@ -332,16 +345,13 @@ void rtw_wep_decrypt(_adapter  *padapter, u8 *precvframe)
 		arcfour_init(&mycontext, wepkey, 3 + keylength);
 		arcfour_encrypt(&mycontext, payload, payload,  length);
 
-		/* calculate icv and compare the icv */
-		*((u32 *)crc) = le32_to_cpu(getcrc32(payload, length - 4));
-
-
 		WEP_SW_DEC_CNT_INC(psecuritypriv, prxattrib->ra);
+
+		if (!wep_icv_ok(payload, length))
+			return _FAIL;
 	}
 
-
-	return;
-
+	return _SUCCESS;
 }
 
 /* 3		=====TKIP related===== */

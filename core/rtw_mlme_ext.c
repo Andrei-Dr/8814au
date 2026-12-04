@@ -2135,6 +2135,10 @@ unsigned int OnAuth(_adapter *padapter, union recv_frame *precv_frame)
 		u8	*iv;
 		struct rx_pkt_attrib	*prxattrib = &(precv_frame->u.hdr.attrib);
 
+		/* the IV, then at least the ICV */
+		if (len < WLAN_HDR_A3_LEN + 4 + 4)
+			return _FAIL;
+
 		prxattrib->hdrlen = WLAN_HDR_A3_LEN;
 		prxattrib->encrypt = _WEP40_;
 
@@ -2144,7 +2148,9 @@ unsigned int OnAuth(_adapter *padapter, union recv_frame *precv_frame)
 		prxattrib->iv_len = 4;
 		prxattrib->icv_len = 4;
 
-		rtw_wep_decrypt(padapter, (u8 *)precv_frame);
+		/* a frame whose ICV does not match is not from who holds the key */
+		if (rtw_wep_decrypt(padapter, (u8 *)precv_frame) == _FAIL)
+			return _FAIL;
 
 		offset = 4;
 	}
