@@ -35,6 +35,7 @@ void	_rtw_init_sta_xmit_priv(struct sta_xmit_priv *psta_xmitpriv)
 	_rtw_memset((unsigned char *)psta_xmitpriv, 0, sizeof(struct sta_xmit_priv));
 
 	_rtw_spinlock_init(&psta_xmitpriv->lock);
+	_rtw_spinlock_init(&psta_xmitpriv->tx_key_lock);
 
 	/* for(i = 0 ; i < MAX_NUMBLKS; i++) */
 	/*	_init_txservq(&(psta_xmitpriv->blk_q[i])); */
@@ -1003,6 +1004,13 @@ static s32 update_attrib_sec_info(_adapter *padapter, struct pkt_attrib *pattrib
 	_rtw_memset(pattrib->dot11tkiptxmickey.skey,  0, 16);
 	pattrib->mac_id = psta->cmn.mac_id;
 
+	/*
+	 * The cipher, the packet number, the key copy and who encrypts belong
+	 * together: one step against a key hand-over, and one draw per number
+	 * however many TX queues run. BH is off here (see tx_key_lock).
+	 */
+	spin_lock(&psta->sta_xmitpriv.tx_key_lock);
+
 	if (psta->ieee8021x_blocked == _TRUE) {
 
 		pattrib->encrypt = 0;
@@ -1130,6 +1138,7 @@ static s32 update_attrib_sec_info(_adapter *padapter, struct pkt_attrib *pattrib
 #endif
 
 exit:
+	spin_unlock(&psta->sta_xmitpriv.tx_key_lock);
 
 	return res;
 
@@ -1316,11 +1325,19 @@ s32 update_tdls_attrib(_adapter *padapter, struct pkt_attrib *pattrib)
 		pattrib->subtype = WIFI_DATA_TYPE;
 	}
 
-	/* TODO:_lock */
-	if (update_attrib_sec_info(padapter, pattrib, psta) == _FAIL) {
-		res = _FAIL;
+	/*
+	 * The binding takes the station's tx_key_lock without _bh, which is
+	 * right for the data path (softirq or BH off). TDLS frames are built from
+	 * process context (cfg80211 tdls_mgmt, the command thread): BH off around
+	 * the binding, so the transmit softirq cannot run into the lock, or draw
+	 * a number, under its holder. rtw_xmit_tdls_coalesce() then draws a
+	 * second number for the frame without the lock; that is not changed.
+	 */
+	local_bh_disable();
+	res = update_attrib_sec_info(padapter, pattrib, psta);
+	local_bh_enable();
+	if (res == _FAIL)
 		goto exit;
-	}
 
 	update_attrib_phy_info(padapter, pattrib, psta);
 
@@ -2888,6 +2905,8 @@ enum rtw_mgmt_protect rtw_mgmt_xmitframe_coalesce(_adapter *padapter, _pkt *pkt,
 	_irqL irqL;
 	u32	ori_len;
 	union pn48 *pn = NULL;
+	struct sta_info *pn_sta = NULL;	/* the station pn belongs to, when it is a station's */
+	u8 pn_uc = _FALSE;		/* and the frame uses that station's pairwise key */
 	u8 kid;
 
 	if (pxmitframe->buf_addr == NULL) {
@@ -2994,6 +3013,7 @@ enum rtw_mgmt_protect rtw_mgmt_xmitframe_coalesce(_adapter *padapter, _pkt *pkt,
 			}
 
 			pn = &psta->dot11txpn;
+			pn_sta = psta;
 			kid = padapter->securitypriv.dot118021XGrpKeyid;
 		} else {
 			#ifdef CONFIG_IEEE80211W
@@ -3124,6 +3144,8 @@ enum rtw_mgmt_protect rtw_mgmt_xmitframe_coalesce(_adapter *padapter, _pkt *pkt,
 		}
 
 		pn = &psta->dot11txpn;
+		pn_sta = psta;
+		pn_uc = _TRUE;
 		kid = 0;
 	}
 
@@ -3155,8 +3177,17 @@ enum rtw_mgmt_protect rtw_mgmt_xmitframe_coalesce(_adapter *padapter, _pkt *pkt,
 
 	switch (pattrib->encrypt) {
 	case _AES_:
-		/* set AES IV header */
+		/*
+		 * set AES IV header: the number and, for a unicast frame, the
+		 * key it goes with, in one step against a key hand-over
+		 */
+		if (pn_sta)
+			spin_lock_bh(&pn_sta->sta_xmitpriv.tx_key_lock);
+		if (pn_uc && pattrib->key_type != IEEE80211W_WRONG_KEY)
+			_rtw_memcpy(pattrib->dot118021x_UncstKey.skey, pn_sta->dot118021x_UncstKey.skey, 16);
 		AES_IV(pattrib->iv, (*pn), kid);
+		if (pn_sta)
+			spin_unlock_bh(&pn_sta->sta_xmitpriv.tx_key_lock);
 		break;
 	default:
 		goto xmitframe_coalesce_fail;

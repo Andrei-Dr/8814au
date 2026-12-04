@@ -728,6 +728,17 @@ struct sta_xmit_priv {
 	_list	legacy_dz;
 	_list  apsd;
 
+	/*
+	 * Orders what binds a frame to the station's key (update_attrib_sec_info:
+	 * cipher, key copy, packet number, who encrypts) against a key hand-over
+	 * and against the other TX queues, which draw from the same counter. A
+	 * leaf: nothing is taken inside it, it is never held across a sleep nor
+	 * together with xmit_priv.lock. The data path takes it with BH off
+	 * already (ndo_start_xmit; the forwarding of received frames runs in
+	 * softirq) and so without _bh; every other taker uses _bh.
+	 * Kept beside txseq_tid, which every frame of the station writes.
+	 */
+	_lock	tx_key_lock;
 	u16 txseq_tid[16];
 
 	/* uint	sta_tx_bytes; */
