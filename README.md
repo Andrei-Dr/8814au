@@ -82,6 +82,10 @@ unless marked otherwise; see Known limitations for which kernels the build is ve
 | Builds on RHEL 8.10 and 9.9 and on mainline 7.2/7.3 (`wireless_dev` key/station ops, new remain-on-channel and mgmt-tx prototypes, `strncpy` removal); transmit callbacks have kCFI-correct prototypes | a45579d, 688e156, 57cc9d6, 87f8de9, b498e1d |
 | Non-default builds: `CONFIG_TDLS=y` probes the `tdls_mgmt` link_id argument from the headers and builds without `CONFIG_TDLS_AUTOSETUP`; `CONFIG_RTW_WIFI_HAL=y` no longer uses `strncpy` | 9308a4f, 1fcb911, c4c3751 |
 | Reproducible builds: no build-directory paths embedded in the module | 4ecd0bc |
+| In station mode the crystal is tuned from the frequency offset of the two RX paths that report one; the average used to include two paths that always read zero, so tracking stopped with about half of the offset uncorrected | e2c8f9c |
+| A robust management frame that needs protection (PMF) and cannot get it is dropped and counted as a TX drop; it used to be sent unprotected (code review only) | 58d4082 |
+| A scan answered from cache no longer completes a newer scan request in its place, and each such scan gets its full completion delay (code review only) | abc5f9c, 1f3ede2 |
+| Non-default builds: stopping the P2P device completes its pending scan (`RTW_P2P_GROUP_INTERFACE=1`); the SDIO management TX buffer ends at its allocated size (code review only) | f003698, ffbc0a9 |
 
 </details>
 
@@ -93,8 +97,9 @@ unless marked otherwise; see Known limitations for which kernels the build is ve
   Ubuntu 24.04's 6.8 and the Raspberry Pi's 6.1, and compile-only (no `Module.symvers`) on mainline 5.4, 5.10, 5.15,
   6.1, 6.6, 6.12, 6.14, 6.16, 6.18, 6.19, 7.2 and 7.3. Other RHEL 8/9 minor releases and mainline versions in between
   are not tested. Hardware testing covers only the Raspberry Pi's 6.1.
-- clang (18, on 6.18) builds with `CONFIG_CFI` and has no kCFI prototype mismatches, but warns in vendor core and HAL
-  code, so it fails on kernels built with `CONFIG_WERROR`.
+- clang (18, on 6.18) builds with `CONFIG_CFI` and has no kCFI prototype mismatches. On a kernel built with
+  `CONFIG_WERROR` the clang build stops at two `-Wparentheses-equality` warnings in `core/rtw_security.c`; clang also
+  warns elsewhere in vendor core and HAL code.
 - Builds with the non-default `CONFIG_TDLS=y` or `CONFIG_RTW_WIFI_HAL=y` are not verified on new kernels.
 
 ---
