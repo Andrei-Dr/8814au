@@ -1,0 +1,167 @@
+/* SPDX-License-Identifier: GPL-2.0 */
+/*
+ * What may be handed to the stack.
+ *
+ * An MSDU is an Ethernet frame by the time it is delivered, whether it came
+ * alone in a data frame or as one of the subframes of an A-MSDU. Two things
+ * are decided on it here, as mac80211 decides them:
+ *
+ * - the gate (rtw_rx_msdu_gate): a link with a key takes nothing that was
+ *   not protected with it, and nothing at all before the 802.1X port of the
+ *   peer is open. The one exception is the key handshake itself (EAPOL),
+ *   which has to work before there is a key, and which is taken only when
+ *   addressed to this station;
+ *
+ * - the walk over an A-MSDU (rtw_rx_amsdu_next): the bit that makes a
+ *   frame an A-MSDU is not covered by the frame's integrity check, so an
+ *   attacker can set it on a recorded frame and have an ordinary packet
+ *   read as subframes of their own making. An ordinary packet starts with
+ *   an LLC/SNAP header, which then stands where a subframe's destination
+ *   address would: an A-MSDU with such a subframe is refused as a whole.
+ *
+ * Like the other RX parser headers this one uses no driver or kernel API,
+ * so that tools/rx-parser-test can compile and exercise it in user space.
+ */
+#ifndef __RTW_RX_MSDU_H__
+#define __RTW_RX_MSDU_H__
+
+#ifdef __KERNEL__
+#include <linux/types.h>
+#include <linux/string.h>
+#else
+#include "rxparse_host.h"
+#endif
+
+#define RTW_RX_ETH_ALEN		6
+#define RTW_RX_ETH_HLEN		14
+#define RTW_RX_ETH_P_PAE	0x888e	/* EAPOL */
+
+static inline int rtw_rx_addr_equal(const u8 *a, const u8 *b)
+{
+	return memcmp(a, b, RTW_RX_ETH_ALEN) == 0;
+}
+
+static inline int rtw_rx_addr_is_group(const u8 *a)
+{
+	return a[0] & 1;
+}
+
+enum rtw_rx_gate {
+	RTW_RX_GATE_PASS = 0,
+	RTW_RX_GATE_EAPOL_DA,	/* EAPOL, but not addressed to this station */
+	RTW_RX_GATE_PORT,	/* the 802.1X port of the transmitter is not open */
+	RTW_RX_GATE_PLAIN,	/* not protected, on a link that has a key */
+};
+
+/*
+ * Whether the MSDU with Ethernet header eth (14 bytes) may be delivered.
+ * own: this interface's address. port_open: the transmitter passed 802.1X
+ * (or the link uses none). is_protected: the frame it came in was protected
+ * and passed decryption. key_set: there is a key for this kind of frame
+ * (pairwise for a unicast receiver address, group otherwise).
+ *
+ * EAPOL is taken, protected or not, when addressed to this station or to
+ * the PAE group address, and never otherwise: an access point must not
+ * forward it, and a station has no use for someone else's handshake.
+ */
+static inline enum rtw_rx_gate rtw_rx_msdu_gate(const u8 *eth, const u8 *own, int port_open,
+						int is_protected, int key_set)
+{
+	static const u8 pae_group[RTW_RX_ETH_ALEN] = { 0x01, 0x80, 0xc2, 0x00, 0x00, 0x03 };
+
+	if (eth[12] == (RTW_RX_ETH_P_PAE >> 8) && eth[13] == (RTW_RX_ETH_P_PAE & 0xff)) {
+		if (rtw_rx_addr_equal(eth, own) || rtw_rx_addr_equal(eth, pae_group))
+			return RTW_RX_GATE_PASS;
+		return RTW_RX_GATE_EAPOL_DA;
+	}
+	if (!port_open)
+		return RTW_RX_GATE_PORT;
+	if (!is_protected && key_set)
+		return RTW_RX_GATE_PLAIN;
+	return RTW_RX_GATE_PASS;
+}
+
+/* an A-MSDU: the body of a data frame, behind the 802.11 header and IV, without the ICV */
+struct rtw_rx_amsdu {
+	const u8 *pos;
+	u32 remain;
+};
+
+struct rtw_rx_subframe {
+	const u8 *da;	/* destination, source: 6 bytes each */
+	const u8 *sa;
+	const u8 *data;	/* the MSDU: LLC/SNAP header and payload */
+	u16 len;
+};
+
+enum rtw_rx_amsdu_res {
+	RTW_RX_AMSDU_OK = 0,	/* *sf is the next subframe */
+	RTW_RX_AMSDU_END,	/* no more subframes */
+	RTW_RX_AMSDU_BAD,	/* not an A-MSDU: nothing of it may be delivered */
+};
+
+static inline void rtw_rx_amsdu_start(struct rtw_rx_amsdu *it, const u8 *body, u32 len)
+{
+	it->pos = body;
+	it->remain = len;
+}
+
+/*
+ * The next subframe: a 14-byte header (destination, source, length) and
+ * that many bytes of MSDU, padded to a multiple of 4 except behind the last
+ * one. RTW_RX_AMSDU_BAD when what is left is neither: a header or a length
+ * that does not fit, or a destination that is an LLC/SNAP header (see the
+ * top of this file). The subframes handed out before must then not be
+ * delivered either, and the walk stays where it is: asked again, it gives
+ * the same answer. Every span handed out lies inside the A-MSDU.
+ */
+static inline enum rtw_rx_amsdu_res rtw_rx_amsdu_next(struct rtw_rx_amsdu *it, struct rtw_rx_subframe *sf)
+{
+	static const u8 llc_snap[RTW_RX_ETH_ALEN] = { 0xaa, 0xaa, 0x03, 0x00, 0x00, 0x00 };
+	u32 len, step, pad;
+
+	if (it->remain == 0)
+		return RTW_RX_AMSDU_END;
+
+	if (it->remain < RTW_RX_ETH_HLEN)
+		return RTW_RX_AMSDU_BAD;
+	len = ((u32)it->pos[12] << 8) | it->pos[13];
+	if (len > it->remain - RTW_RX_ETH_HLEN)
+		return RTW_RX_AMSDU_BAD;
+	if (rtw_rx_addr_equal(it->pos, llc_snap))
+		return RTW_RX_AMSDU_BAD;
+
+	sf->da = it->pos;
+	sf->sa = it->pos + RTW_RX_ETH_ALEN;
+	sf->data = it->pos + RTW_RX_ETH_HLEN;
+	sf->len = (u16)len;
+
+	step = RTW_RX_ETH_HLEN + len;
+	pad = (4 - step) & 3;
+	if (it->remain - step <= pad) {
+		/* the last subframe, with or without (all of) its padding */
+		it->remain = 0;
+	} else {
+		it->pos += step + pad;
+		it->remain -= step + pad;
+	}
+	return RTW_RX_AMSDU_OK;
+}
+
+/*
+ * Whether a subframe is addressed as its A-MSDU allows. check_da: the
+ * destination of the frame that carried the A-MSDU; a subframe must be for
+ * it or for a group (a station takes nothing an AP did not send to it).
+ * check_sa: the source of that frame; a subframe must come from it (an AP
+ * takes nothing a station sends in another's name). NULL: not checked.
+ */
+static inline int rtw_rx_subframe_addr_ok(const struct rtw_rx_subframe *sf, const u8 *check_da, const u8 *check_sa)
+{
+	if (check_da && !rtw_rx_addr_is_group(sf->da) && !rtw_rx_addr_equal(sf->da, check_da))
+		return 0;
+	if (check_sa && !rtw_rx_addr_equal(sf->sa, check_sa))
+		return 0;
+	return 1;
+}
+
+#endif /* __RTW_RX_MSDU_H__ */

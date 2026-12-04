@@ -19,7 +19,7 @@ fail=0 total=0
 mutant() {
 	name=$1 file=$2 subst=$3
 	total=$((total + 1))
-	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtl8814a_rxparse.h "$inc"/rtw_rx_frame.h "$inc"/rtw_rx_radiotap.h "$inc"/rtw_rx_pn.h "$inc"/rtl8814a_recv.h "$core"/rtw_security.c "$tmp"/ || exit 2
+	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtl8814a_rxparse.h "$inc"/rtw_rx_frame.h "$inc"/rtw_rx_radiotap.h "$inc"/rtw_rx_pn.h "$inc"/rtw_rx_msdu.h "$inc"/rtl8814a_recv.h "$core"/rtw_security.c "$tmp"/ || exit 2
 	perl -0pi -e "$subst" "$tmp/$file"
 	orig=$inc/$file
 	[ "$file" = rtw_security.c ] && orig=$core/$file
@@ -283,6 +283,42 @@ mutant "rekey: the management slot waits for the hardware" $N \
 	's/\t\tkey->pn.next\[RTW_RX_PN_SLOT_MGMT\] = rtw_rx_pn_first\(tkip, rsc\);\n//'
 mutant "rekey: the switch takes the management slot back" $N \
 	's/\tkey->pn.next\[RTW_RX_PN_SLOT_MGMT\] = mgmt;\n//'
+
+M=rtw_rx_msdu.h
+mutant "gate: EAPOL to another station passes" $M \
+	's/\t\treturn RTW_RX_GATE_EAPOL_DA;\n/\t\treturn RTW_RX_GATE_PASS;\n/'
+mutant "gate: EAPOL to the PAE group address refused" $M \
+	's/if \(rtw_rx_addr_equal\(eth, own\) \|\| rtw_rx_addr_equal\(eth, pae_group\)\)/if (rtw_rx_addr_equal(eth, own))/'
+mutant "gate: EAPOL to this station refused" $M \
+	's/if \(rtw_rx_addr_equal\(eth, own\) \|\| rtw_rx_addr_equal\(eth, pae_group\)\)/if (rtw_rx_addr_equal(eth, pae_group))/'
+mutant "gate: half of the EtherType compared" $M \
+	's/if \(eth\[12\] == \(RTW_RX_ETH_P_PAE >> 8\) && eth\[13\] == \(RTW_RX_ETH_P_PAE & 0xff\)\) \{/if (eth[12] == (RTW_RX_ETH_P_PAE >> 8)) {/'
+mutant "gate: closed port passes" $M \
+	's/\tif \(!port_open\)\n\t\treturn RTW_RX_GATE_PORT;\n//'
+mutant "gate: plaintext passes on a link with a key" $M \
+	's/\tif \(!is_protected && key_set\)\n\t\treturn RTW_RX_GATE_PLAIN;\n//'
+mutant "gate: plaintext refused on an open link" $M \
+	's/if \(!is_protected && key_set\)/if (!is_protected)/'
+mutant "gate: protected frames refused on a link with a key" $M \
+	's/if \(!is_protected && key_set\)/if (key_set)/'
+mutant "A-MSDU: subframe header not required" $M \
+	's/\tif \(it->remain < RTW_RX_ETH_HLEN\)\n\t\treturn RTW_RX_AMSDU_BAD;\n//'
+mutant "A-MSDU: subframe longer than what is left" $M \
+	's/\tif \(len > it->remain - RTW_RX_ETH_HLEN\)\n\t\treturn RTW_RX_AMSDU_BAD;\n//'
+mutant "A-MSDU: subframe addressed to an LLC\/SNAP header accepted" $M \
+	's/\tif \(rtw_rx_addr_equal\(it->pos, llc_snap\)\)\n\t\treturn RTW_RX_AMSDU_BAD;\n//'
+mutant "A-MSDU: padding not skipped" $M \
+	's/\t\tit->pos \+= step \+ pad;\n\t\tit->remain -= step \+ pad;/\t\tit->pos += step;\n\t\tit->remain -= step;/'
+mutant "A-MSDU: last subframe must not be padded" $M \
+	's/if \(it->remain - step <= pad\) \{/if (it->remain == step) {/'
+mutant "A-MSDU: stray bytes behind the last subframe ignored" $M \
+	's/if \(it->remain - step <= pad\) \{/if (it->remain - step < RTW_RX_ETH_HLEN) {/'
+mutant "A-MSDU: subframe destination not checked" $M \
+	's/\tif \(check_da && !rtw_rx_addr_is_group\(sf->da\) && !rtw_rx_addr_equal\(sf->da, check_da\)\)\n\t\treturn 0;\n//'
+mutant "A-MSDU: group-addressed subframe refused" $M \
+	's/if \(check_da && !rtw_rx_addr_is_group\(sf->da\) && !rtw_rx_addr_equal\(sf->da, check_da\)\)/if (check_da \&\& !rtw_rx_addr_equal(sf->da, check_da))/'
+mutant "A-MSDU: subframe source not checked" $M \
+	's/\tif \(check_sa && !rtw_rx_addr_equal\(sf->sa, check_sa\)\)\n\t\treturn 0;\n//'
 
 S=rtw_security.c
 mutant "CCMP: MIC mismatch not reported" $S \

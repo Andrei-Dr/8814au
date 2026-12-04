@@ -1,0 +1,306 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * What may be handed to the stack (include/rtw_rx_msdu.h): the gate every
+ * MSDU passes (802.1X port, protection, the EAPOL exception and its
+ * limits) and the walk over the subframes of an A-MSDU.
+ */
+#include "t.h"
+#include "rtw_rx_msdu.h"
+
+static const u8 own[6] = { 0x02, 0x00, 0x00, 0x00, 0x00, 0x01 };
+static const u8 other[6] = { 0x02, 0x00, 0x00, 0x00, 0x00, 0x09 };
+static const u8 bcast[6] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff };
+static const u8 pae[6] = { 0x01, 0x80, 0xc2, 0x00, 0x00, 0x03 };
+static const u8 llc[6] = { 0xaa, 0xaa, 0x03, 0x00, 0x00, 0x00 };
+
+static enum rtw_rx_gate gate(const u8 *da, u16 proto, int port_open, int prot, int key_set)
+{
+	u8 e[14], *h;
+	enum rtw_rx_gate g;
+
+	memcpy(e, da, 6);
+	memcpy(e + 6, other, 6);
+	e[12] = (u8)(proto >> 8);
+	e[13] = (u8)proto;
+	h = t_exact(e, 14);	/* the gate reads an Ethernet header and nothing behind it */
+	g = rtw_rx_msdu_gate(h, own, port_open, prot, key_set);
+	t_exact_free(h, 14);
+	return g;
+}
+
+static void test_gate(struct t_rng *r)
+{
+	unsigned int i;
+
+	/* EAPOL to this station or to the PAE group address: always, encrypted or not, port open or not */
+	for (i = 0; i < 8; i++) {
+		CHECK(gate(own, 0x888e, i & 1, i & 2, i & 4) == RTW_RX_GATE_PASS, "EAPOL to this station refused (case %u)", i);
+		CHECK(gate(pae, 0x888e, i & 1, i & 2, i & 4) == RTW_RX_GATE_PASS, "EAPOL to the PAE group address refused (case %u)", i);
+		/* and to nobody else: not to another station (an AP would forward it), not to a group */
+		CHECK(gate(other, 0x888e, i & 1, i & 2, i & 4) == RTW_RX_GATE_EAPOL_DA, "EAPOL to another station passed (case %u)", i);
+		CHECK(gate(bcast, 0x888e, i & 1, i & 2, i & 4) == RTW_RX_GATE_EAPOL_DA, "EAPOL to broadcast passed (case %u)", i);
+	}
+
+	/* anything else needs the port open ... */
+	CHECK(gate(own, 0x0800, 0, 1, 1) == RTW_RX_GATE_PORT, "protected data passed a closed port");
+	CHECK(gate(own, 0x0800, 0, 0, 0) == RTW_RX_GATE_PORT, "data passed a closed port");
+	CHECK(gate(bcast, 0x0806, 0, 0, 1) == RTW_RX_GATE_PORT, "broadcast passed a closed port");
+	/* ... and protection when there is a key for it */
+	CHECK(gate(own, 0x0800, 1, 0, 1) == RTW_RX_GATE_PLAIN, "plaintext data passed on a link with a key");
+	CHECK(gate(bcast, 0x0806, 1, 0, 1) == RTW_RX_GATE_PLAIN, "plaintext broadcast passed on a link with a key");
+	CHECK(gate(own, 0x0800, 1, 1, 1) == RTW_RX_GATE_PASS, "protected data refused");
+	CHECK(gate(own, 0x0800, 1, 0, 0) == RTW_RX_GATE_PASS, "data refused on an open link");
+	CHECK(gate(other, 0x0800, 1, 1, 1) == RTW_RX_GATE_PASS, "protected data for another station (AP forwarding) refused");
+	/* a length field (frame without an LLC/SNAP header) is no EtherType */
+	CHECK(gate(other, 0x0040, 1, 0, 1) == RTW_RX_GATE_PLAIN, "plaintext 802.3 length frame passed");
+	/* a neighbor of the EAPOL type gets no exception */
+	CHECK(gate(own, 0x888f, 1, 0, 1) == RTW_RX_GATE_PLAIN && gate(own, 0x88c7, 1, 0, 1) == RTW_RX_GATE_PLAIN
+	      && gate(own, 0x8e88, 1, 0, 1) == RTW_RX_GATE_PLAIN, "another EtherType got the EAPOL exception");
+
+	/* against the rule written out once more */
+	for (i = 0; i < 20000; i++) {
+		static const u8 *const das[] = { own, other, bcast, pae };
+		static const u16 protos[] = { 0x888e, 0x0800, 0x0806, 0x86dd, 0x888f, 0x0000 };
+		const u8 *da = das[t_below(r, ARRAY_SIZE(das))];
+		u16 proto = protos[t_below(r, ARRAY_SIZE(protos))];
+		int open = (int)t_below(r, 2), prot = (int)t_below(r, 2), key = (int)t_below(r, 2);
+		enum rtw_rx_gate want;
+
+		if (proto == 0x888e)
+			want = (da == own || da == pae) ? RTW_RX_GATE_PASS : RTW_RX_GATE_EAPOL_DA;
+		else if (!open)
+			want = RTW_RX_GATE_PORT;
+		else if (!prot && key)
+			want = RTW_RX_GATE_PLAIN;
+		else
+			want = RTW_RX_GATE_PASS;
+		CHECK(gate(da, proto, open, prot, key) == want, "gate: proto %04x open %d protected %d key %d", proto, open, prot, key);
+	}
+}
+
+/* --- A-MSDU --- */
+
+struct sub {
+	u8 da[6], sa[6];
+	u16 len;
+	u8 pay;		/* payload byte value */
+};
+
+/* subframes as a transmitter lays them out; pad_last: padding behind the last one too */
+static u32 build(u8 *buf, const struct sub *s, unsigned int n, int pad_last)
+{
+	u32 pos = 0;
+	unsigned int i;
+
+	for (i = 0; i < n; i++) {
+		memcpy(buf + pos, s[i].da, 6);
+		memcpy(buf + pos + 6, s[i].sa, 6);
+		buf[pos + 12] = (u8)(s[i].len >> 8);
+		buf[pos + 13] = (u8)s[i].len;
+		memset(buf + pos + 14, s[i].pay, s[i].len);
+		pos += 14u + s[i].len;
+		if (i + 1 < n || pad_last)
+			while (pos & 3)
+				buf[pos++] = 0xee;
+	}
+	return pos;
+}
+
+/* walk an exact-size copy; returns the number of subframes, or -1 if the A-MSDU is refused */
+static int walk(const u8 *body, u32 len, struct rtw_rx_subframe *out, unsigned int max, u8 **keep)
+{
+	u8 *b = t_exact(body, len);
+	struct rtw_rx_amsdu it;
+	struct rtw_rx_subframe sf;
+	enum rtw_rx_amsdu_res res;
+	unsigned int n = 0, guard = 0;
+
+	rtw_rx_amsdu_start(&it, b, len);
+	while ((res = rtw_rx_amsdu_next(&it, &sf)) == RTW_RX_AMSDU_OK) {
+		/* every span the walk hands out lies inside the A-MSDU */
+		CHECK(sf.da >= b && sf.da + 6 <= b + len && sf.sa == sf.da + 6 && sf.data == sf.da + 14
+		      && sf.data + sf.len <= b + len, "subframe %u outside the A-MSDU", n);
+		t_touch(sf.da, 14u + sf.len);
+		if (n < max)
+			out[n] = sf;
+		n++;
+		if (++guard > len + 2) {
+			CHECK(0, "the walk does not end");
+			break;
+		}
+	}
+	/* the verdict is final */
+	CHECK(rtw_rx_amsdu_next(&it, &sf) == res, "the walk changed its mind after the end");
+	if (keep)
+		*keep = b;
+	else
+		t_exact_free(b, len);
+	return res == RTW_RX_AMSDU_END ? (int)n : -1;
+}
+
+static void test_amsdu_fixed(void)
+{
+	u8 buf[512];
+	struct rtw_rx_subframe sf[8];
+	struct sub s[3] = {
+		{ { 2, 0, 0, 0, 0, 1 }, { 2, 0, 0, 0, 0, 2 }, 40, 0x11 },
+		{ { 2, 0, 0, 0, 0, 1 }, { 2, 0, 0, 0, 0, 3 }, 9, 0x22 },
+		{ { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff }, { 2, 0, 0, 0, 0, 4 }, 61, 0x33 },
+	};
+	u8 *keep;
+	u32 len, cut;
+	int n;
+	unsigned int i;
+
+	/* nothing in it */
+	CHECK(walk(buf, 0, sf, 8, NULL) == 0, "an empty A-MSDU is not empty");
+
+	/* three subframes, the last without padding and with it */
+	for (i = 0; i < 2; i++) {
+		len = build(buf, s, 3, (int)i);
+		n = walk(buf, len, sf, 8, &keep);
+		CHECK(n == 3, "three subframes read as %d (padding behind the last: %u)", n, i);
+		if (n == 3) {
+			CHECK(sf[0].len == 40 && sf[1].len == 9 && sf[2].len == 61, "subframe lengths wrong");
+			CHECK(!memcmp(sf[1].da, s[1].da, 6) && !memcmp(sf[1].sa, s[1].sa, 6), "subframe addresses wrong");
+			CHECK(sf[0].data[0] == 0x11 && sf[1].data[8] == 0x22 && sf[2].data[60] == 0x33, "subframe payload wrong");
+		}
+		t_exact_free(keep, len);
+	}
+
+	/* cut anywhere inside: refused as a whole, never read past the cut */
+	len = build(buf, s, 3, 0);
+	for (cut = 1; cut < len; cut++) {
+		n = walk(buf, cut, sf, 8, NULL);
+		/* a cut behind a subframe (with none, some or all of its padding) is a shorter, valid A-MSDU */
+		if (cut == 54 || cut == 55 || cut == 56 || cut == 79 || cut == 80)
+			CHECK(n == (cut < 79 ? 1 : 2), "cut at a subframe boundary (%u): %d subframes", cut, n);
+		else
+			CHECK(n == -1, "A-MSDU cut at %u accepted with %d subframes", cut, n);
+	}
+
+	/* bytes behind the last subframe that are neither its padding nor a subframe */
+	len = build(buf, s, 2, 1);
+	for (i = 1; i < 14; i++) {
+		memset(buf + len, 0, i);
+		CHECK(walk(buf, len + i, sf, 8, NULL) == -1, "%u stray bytes behind the last subframe accepted", i);
+	}
+
+	/* a length that reaches past the end */
+	len = build(buf, s, 2, 0);
+	buf[56 + 13]++;
+	CHECK(walk(buf, len, sf, 8, NULL) == -1, "subframe longer than the A-MSDU accepted");
+	len = build(buf, s, 1, 0);
+	buf[12] = 0xff;
+	buf[13] = 0xff;
+	CHECK(walk(buf, len, sf, 8, NULL) == -1, "subframe of 65535 bytes accepted in a 54-byte A-MSDU");
+
+	/* a subframe without a payload is a subframe (the caller decides what it is worth) */
+	s[1].len = 0;
+	len = build(buf, s, 3, 0);
+	n = walk(buf, len, sf, 8, &keep);
+	CHECK(n == 3 && sf[1].len == 0, "empty subframe not walked");
+	t_exact_free(keep, len);
+	s[1].len = 9;
+
+	/*
+	 * The injection: an ordinary MSDU (LLC/SNAP header, EtherType, IP
+	 * packet) whose QoS field was changed to say A-MSDU. Its LLC/SNAP
+	 * header then reads as the destination of a first subframe; what the
+	 * attacker put into the IP packet would be the subframes behind it.
+	 */
+	memset(buf, 0, 64);
+	memcpy(buf, llc, 6);
+	buf[6] = 0x08;
+	buf[7] = 0x00;
+	buf[8] = 0x45;
+	buf[12] = 0x00;
+	buf[13] = 0x20;		/* reads as a subframe length that fits */
+	CHECK(walk(buf, 14 + 32, sf, 8, NULL) == -1, "an MSDU relabeled as A-MSDU was walked");
+	/* and in any later subframe */
+	memcpy(s[2].da, llc, 6);
+	len = build(buf, s, 3, 0);
+	CHECK(walk(buf, len, sf, 8, NULL) == -1, "a subframe addressed to the LLC/SNAP header accepted");
+}
+
+static void test_amsdu_random(unsigned long iters, struct t_rng *r)
+{
+	static u8 buf[4096];
+	struct sub s[12];
+	struct rtw_rx_subframe sf[12];
+	unsigned long it;
+	unsigned int n, i;
+	u8 *keep;
+	u32 len;
+	int got;
+
+	for (it = 0; it < iters; it++) {
+		/* what a transmitter builds is read back exactly */
+		n = 1 + t_below(r, ARRAY_SIZE(s));
+		for (i = 0; i < n; i++) {
+			unsigned int k;
+
+			for (k = 0; k < 6; k++) {
+				s[i].da[k] = (u8)t_rand(r);
+				s[i].sa[k] = (u8)t_rand(r);
+			}
+			if (!memcmp(s[i].da, llc, 6))
+				s[i].da[0] = 0x02;
+			s[i].len = (u16)t_below(r, 200);
+			s[i].pay = (u8)t_rand(r);
+		}
+		len = build(buf, s, n, (int)t_below(r, 2));
+		got = walk(buf, len, sf, ARRAY_SIZE(sf), &keep);
+		CHECK(got == (int)n, "%u subframes built, %d read", n, got);
+		for (i = 0; got == (int)n && i < n; i++)
+			CHECK(sf[i].len == s[i].len && !memcmp(sf[i].da, s[i].da, 6) && !memcmp(sf[i].sa, s[i].sa, 6)
+			      && (s[i].len == 0 || (sf[i].data[0] == s[i].pay && sf[i].data[s[i].len - 1] == s[i].pay)),
+			      "subframe %u of %u read back wrong", i, n);
+		t_exact_free(keep, len);
+
+		/* and anything at all is walked without leaving the buffer (the sanitizer and walk() watch) */
+		len = t_below(r, 300);
+		for (i = 0; i < len; i++)
+			buf[i] = (u8)t_rand(r);
+		if (len >= 14 && t_below(r, 2)) {	/* make a first subframe plausible */
+			buf[12] = 0;
+			buf[13] = (u8)t_below(r, len);
+		}
+		walk(buf, len, sf, ARRAY_SIZE(sf), NULL);
+	}
+}
+
+static void test_subframe_addr(void)
+{
+	struct rtw_rx_subframe sf;
+	u8 hdr[14];
+
+	memcpy(hdr, own, 6);
+	memcpy(hdr + 6, other, 6);
+	sf.da = hdr;
+	sf.sa = hdr + 6;
+	/* no expectation: anything */
+	CHECK(rtw_rx_subframe_addr_ok(&sf, NULL, NULL), "subframe refused without an address rule");
+	/* a station: for itself or for a group, from anyone behind the AP */
+	CHECK(rtw_rx_subframe_addr_ok(&sf, own, NULL), "subframe to this station refused");
+	CHECK(!rtw_rx_subframe_addr_ok(&sf, other, NULL), "subframe to another station accepted");
+	memcpy(hdr, bcast, 6);
+	CHECK(rtw_rx_subframe_addr_ok(&sf, own, NULL), "group-addressed subframe refused");
+	/* an AP: from the station that sent the A-MSDU, to anyone */
+	CHECK(rtw_rx_subframe_addr_ok(&sf, NULL, other), "subframe from the transmitter refused");
+	CHECK(!rtw_rx_subframe_addr_ok(&sf, NULL, own), "subframe with a source that is not the transmitter accepted");
+	/* both */
+	memcpy(hdr, own, 6);
+	CHECK(rtw_rx_subframe_addr_ok(&sf, own, other) && !rtw_rx_subframe_addr_ok(&sf, own, own)
+	      && !rtw_rx_subframe_addr_ok(&sf, other, other), "both address rules not applied together");
+}
+
+void test_msdu(unsigned long iters, u64 seed)
+{
+	struct t_rng r = { seed ? seed : 0x9e3779b97f4a7c15ULL };
+
+	test_gate(&r);
+	test_amsdu_fixed();
+	test_subframe_addr();
+	test_amsdu_random(iters / 4 + 2000, &r);
+}
