@@ -11,6 +11,7 @@
 set -u
 cd "$(dirname "$0")" || exit 2
 inc=${PARSER_INC:-../../include}
+core=${CORE:-../../core}
 tmp=mutant.tmp
 iters=${MUTANT_ITERS:-3000}
 fail=0 total=0
@@ -18,15 +19,18 @@ fail=0 total=0
 mutant() {
 	name=$1 file=$2 subst=$3
 	total=$((total + 1))
-	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtl8814a_rxparse.h "$inc"/rtw_rx_frame.h "$inc"/rtw_rx_radiotap.h "$inc"/rtl8814a_recv.h "$tmp"/ || exit 2
+	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtl8814a_rxparse.h "$inc"/rtw_rx_frame.h "$inc"/rtw_rx_radiotap.h "$inc"/rtl8814a_recv.h "$core"/rtw_security.c "$tmp"/ || exit 2
 	perl -0pi -e "$subst" "$tmp/$file"
-	if cmp -s "$inc/$file" "$tmp/$file"; then
+	orig=$inc/$file
+	[ "$file" = rtw_security.c ] && orig=$core/$file
+	if cmp -s "$orig" "$tmp/$file"; then
 		echo "STALE    $name: the pattern does not match $file"
 		fail=$((fail + 1))
 		return
 	fi
 	# a removed guard may leave a variable unused: warnings are not the point here
-	if ! make -s OUT="$tmp/t" PARSER_INC="$tmp" WARN=-w "$tmp/t" >"$tmp/build.log" 2>&1; then
+	rm -f ccmp_extract.h
+	if ! make -s OUT="$tmp/t" PARSER_INC="$tmp" CORE="$tmp" WARN=-w "$tmp/t" >"$tmp/build.log" 2>&1; then
 		echo "NOBUILD  $name (see $tmp/build.log)"
 		fail=$((fail + 1))
 		return
@@ -160,6 +164,34 @@ mutant "radiotap: presence words not counted in the length" $R \
 mutant "radiotap: HT bandwidth claimed for 80 MHz" $R \
 	's/if \(in->have_bw && in->bw <= RTW_RTAP_BW_40\) \{/if (in->have_bw) {/'
 
+S=rtw_security.c
+mutant "CCMP: MIC mismatch not reported" $S \
+	's/pframe\(%x\) != computed\(%x\)\\n",\n\t\t\t\ti, pframe\[hdrlen \+ 8 \+ plen - 8 \+ i\], chain_buffer\[i\]\);\n\t\t\tres = _FAIL;/pframe(%x) != computed(%x)\\n",\n\t\t\t\ti, pframe[hdrlen + 8 + plen - 8 + i], chain_buffer[i]);/'
+mutant "CCMP: payload without room for a MIC accepted" $S \
+	's/\tif \(plen < 8\)\n\t\treturn _FAIL;\n//'
+mutant "CCMP: MIC compared at the wrong offset" $S \
+	's/if \(pframe\[hdrlen \+ 8 \+ plen - 8 \+ i\] != chain_buffer\[i\]\) \{/if (pframe[hdrlen + plen - 8 + i] != chain_buffer[i]) {/'
+mutant "CCMP: MIC over one block less of the payload" $S \
+	's/(\tpayload_remainder = \(plen - 8\) % 16;\n\tnum_blocks = \(plen - 8\) \/ 16;\n\n\t\/\* Find start of payload \*\/)/\tpayload_remainder = 0;\n\tnum_blocks = (plen - 8) \/ 16;\n\n\t\/* Find start of payload *\//'
+# errors the two directions would share: only the known answers see these
+mutant "CCMP: wrong flags in the first MIC block" $S \
+	's/mic_iv\[0\] = 0x59;/mic_iv[0] = 0x41;/'
+mutant "CCMP: first byte of address 1 not authenticated" $S \
+	's/mic_header1\[4\] = mpdu\[4\];       \/\* A1 \*\//mic_header1[4] = 0;/'
+mutant "CCMP: address 3 not authenticated" $S \
+	's/mic_header2\[0\] = mpdu\[16\];    \/\* A3 \*\//mic_header2[0] = 0;/'
+mutant "CCMP: packet number reversed in the nonce" $S \
+	's/mic_iv\[i\] = pn_vector\[13 - i\];/mic_iv[i] = pn_vector[i - 8];/; s/ctr_preload\[i\] =    pn_vector\[13 - i\];/ctr_preload[i] =    pn_vector[i - 8];/'
+mutant "CCMP: TID left out of the nonce" $S \
+	's/mic_iv\[1\] = mpdu\[24\] & 0x0f;   \/\* mute bits 7-4   \*\//mic_iv[1] = 0;/; s/ctr_preload\[1\] = mpdu\[24\] & 0x0f;/ctr_preload[1] = 0;/'
+mutant "CCMP: QoS control not authenticated" $S \
+	's/mic_header2\[8\] = mpdu\[24\] & 0x0f; \/\* mute bits 15 - 4 \*\//mic_header2[8] = 0;/'
+mutant "CCMP: Retry bit authenticated" $S \
+	's/mic_header1\[3\] = mpdu\[1\] & 0xc7;/mic_header1[3] = mpdu[1] \& 0xcf;/'
+mutant "AES: one S-box entry wrong" $S \
+	's/0x63, 0x7c, 0x77, 0x7b,/0x63, 0x7c, 0x77, 0x7a,/'
+
+rm -f ccmp_extract.h
 rm -rf "$tmp"
 echo "$((total - fail)) of $total mutants killed"
 [ "$fail" -eq 0 ]
