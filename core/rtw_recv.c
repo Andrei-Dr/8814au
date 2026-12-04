@@ -5295,6 +5295,38 @@ u8 adapter_allow_bmc_data_rx(_adapter *adapter)
 	return 1;
 }
 
+/*
+ * Whether this PPDU's PHY status is worked out. That costs about half of
+ * what receiving a data frame costs, and a station's busy link delivers
+ * hundreds of PPDUs a second where the signal statistics it feeds (RSSI,
+ * link quality, CFO) are averages that a few dozen keep current. So past
+ * RX_PHYST_KEEP data PPDUs in a tenth of a second, three of four go
+ * without, as the later MPDUs of every A-MPDU always did. The other modes
+ * (an AP keeps statistics per client, monitor mode reports every PPDU in
+ * radiotap), MP mode and whatever is not a data frame always get theirs.
+ */
+#define RX_PHYST_KEEP	16
+
+static bool rx_phy_status_wanted(_adapter *adapter, const u8 *wlanhdr)
+{
+	struct recv_priv *precvpriv = &adapter->recvpriv;
+	systime now;
+
+	if (GetFrameType(wlanhdr) != WIFI_DATA_TYPE || !MLME_IS_STA(adapter) ||
+	    MLME_IS_MONITOR(adapter) || adapter->registrypriv.mp_mode != 0)
+		return true;
+
+	/* unsigned: right across a wrap and on the first call (window 0) */
+	now = rtw_get_current_time();
+	if (now - precvpriv->rx_physt_win >= rtw_ms_to_systime(100)) {
+		precvpriv->rx_physt_win = now;
+		precvpriv->rx_physt_cnt = 0;
+	}
+	precvpriv->rx_physt_cnt++;
+
+	return precvpriv->rx_physt_cnt <= RX_PHYST_KEEP || (precvpriv->rx_physt_cnt & 3) == 0;
+}
+
 s32 pre_recv_entry(union recv_frame *precvframe, u8 *pphy_status)
 {
 	s32 ret = _SUCCESS;
@@ -5339,8 +5371,12 @@ bypass_concurrent_hdl:
 		}
 	}
 
-	if (pphy_status)
-		rx_query_phy_status(precvframe, pphy_status);
+	if (pphy_status) {
+		if (rx_phy_status_wanted(precvframe->u.hdr.adapter, pbuf))
+			rx_query_phy_status(precvframe, pphy_status);
+		else /* as for the later MPDUs of an A-MPDU */
+			precvframe->u.hdr.attrib.physt = 0;
+	}
 	ret = rtw_recv_entry(precvframe);
 
 exit:

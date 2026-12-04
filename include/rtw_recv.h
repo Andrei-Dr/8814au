@@ -557,6 +557,10 @@ struct recv_priv {
 	uint  rx_smallpacket_crcerr;
 	uint  rx_middlepacket_crcerr;
 
+	/* data PPDUs whose PHY status was offered in the current window (rx_phy_status_wanted()) */
+	systime rx_physt_win;
+	u32 rx_physt_cnt;
+
 #ifdef CONFIG_USB_HCI
 	/* u8 *pallocated_urb_buf; */
 	_sema allrxreturnevt;
