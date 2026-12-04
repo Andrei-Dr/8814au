@@ -455,15 +455,17 @@ u8 rtw_update_rate_bymode(WLAN_BSSID_EX *pbss_network, u32 mode)
 {
 	u8 network_type, *p, *ie = pbss_network->IEs;
 	sint ie_len;
-	uint network_ielen = pbss_network->IELength;
+	uint network_ielen;
 
 	if (mode == WIRELESS_11B) {
 		/*only keep CCK in support_rate IE and remove whole ext_support_rate IE*/
 		rtw_filter_suppport_rateie(pbss_network, CCK);
 		p = rtw_get_ie(ie + _BEACON_IE_OFFSET_, _EXT_SUPPORTEDRATES_IE_, &ie_len, pbss_network->IELength - _BEACON_IE_OFFSET_);
 		if (p) {
+			/* the length the filter left, less every element removed */
+			network_ielen = pbss_network->IELength;
 			rtw_ies_remove_ie(ie , &network_ielen, _BEACON_IE_OFFSET_, _EXT_SUPPORTEDRATES_IE_, NULL, 0);
-			pbss_network->IELength -= ie_len;
+			pbss_network->IELength = network_ielen;
 		}
 		network_type = WIRELESS_11B;
 	} else if ((mode & WIRELESS_11B) == 0) {
