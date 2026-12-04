@@ -2021,6 +2021,16 @@ bip_verify:
 		goto exit;
 	}
 
+	/*
+	 * A group-addressed management frame is protected by an integrity
+	 * element (BIP, above), never encrypted. Encrypted, it could only be
+	 * under the group data key, which every station of the network holds:
+	 * accepting it would let any of them speak for the AP. (Mesh encrypts
+	 * group-addressed action frames with a key of its own.)
+	 */
+	if (is_bmc && !MLME_IS_MESH(adapter))
+		goto fail;
+
 	/* cases to decrypt mgmt frame */
 	pattrib->bdecrypted = 0;
 	pattrib->encrypt = _AES_;
