@@ -4470,8 +4470,13 @@ int recv_func(_adapter *padapter, union recv_frame *rframe)
 		}
 	}
 #endif
-		/* check if need to handle uc_swdec_pending_queue*/
-		if (check_fwstate(mlmepriv, WIFI_STATION_STATE) && psecuritypriv->busetkipkey) {
+		/*
+		 * check if need to handle uc_swdec_pending_queue. Nearly always
+		 * empty: look before taking its lock for every received frame; a
+		 * frame queued this instant is found by the next one.
+		 */
+		if (check_fwstate(mlmepriv, WIFI_STATION_STATE) && psecuritypriv->busetkipkey
+		    && !_rtw_queue_empty(&padapter->recvpriv.uc_swdec_pending_queue)) {
 			union recv_frame *pending_frame;
 			int cnt = 0;
 
