@@ -1457,7 +1457,7 @@ void flush_all_cam_entry(_adapter *padapter)
 }
 
 #if defined(CONFIG_P2P) && defined(CONFIG_WFD)
-void rtw_process_wfd_ie(_adapter *adapter, u8 *wfd_ie, u8 wfd_ielen, const char *tag)
+void rtw_process_wfd_ie(_adapter *adapter, u8 *wfd_ie, uint wfd_ielen, const char *tag)
 {
 	struct wifidirect_info *wdinfo = &adapter->wdinfo;
 
@@ -1475,7 +1475,7 @@ void rtw_process_wfd_ie(_adapter *adapter, u8 *wfd_ie, u8 wfd_ielen, const char 
 	}
 }
 
-void rtw_process_wfd_ies(_adapter *adapter, u8 *ies, u8 ies_len, const char *tag)
+void rtw_process_wfd_ies(_adapter *adapter, u8 *ies, uint ies_len, const char *tag)
 {
 	u8 *wfd_ie;
 	u32	wfd_ielen;
