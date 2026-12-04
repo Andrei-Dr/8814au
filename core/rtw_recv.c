@@ -807,7 +807,12 @@ sint recv_ucast_pn_decache(union recv_frame *precv_frame)
 	if (tid > 15)
 		return _FAIL;
 
-	if (pattrib->encrypt == _AES_) {
+	/*
+	 * pattrib->encrypt is still what the RX descriptor reported: the
+	 * frame's own Protected bit says whether a CCMP header is there to
+	 * read (validate_recv_frame() made sure a protected frame holds it).
+	 */
+	if (pattrib->encrypt == _AES_ && pattrib->privacy) {
 		tmp_iv_hdr = le64_to_cpu(*(u64*)(pdata + pattrib->hdrlen));
 		pkt_pn = CCMPH_2_PN(tmp_iv_hdr);
 		tmp_iv_hdr = le64_to_cpu(*(u64*)prxcache->iv[tid]);
@@ -838,7 +843,8 @@ sint recv_bcast_pn_decache(union recv_frame *precv_frame)
 	u64 curr_pn = 0, pkt_pn = 0;
 	u8 key_id;
 
-	if ((pattrib->encrypt == _AES_) &&
+	/* as in recv_ucast_pn_decache(): no CCMP header without the Protected bit */
+	if ((pattrib->encrypt == _AES_) && pattrib->privacy &&
 		(check_fwstate(pmlmepriv, WIFI_STATION_STATE) == _TRUE)) {
 
 		tmp_iv_hdr = le64_to_cpu(*(u64*)(pdata + pattrib->hdrlen));
