@@ -15146,14 +15146,13 @@ operation_by_state:
 #ifdef CONFIG_SCAN_BACKOP
 	case SCAN_BACKING_OP: {
 		u8 back_ch, back_bw, back_ch_offset;
-		u8 need_ch_setting_union = _TRUE;
 
+		/* the MCC hook either sets the back-op channel itself or leaves it to the union */
 #ifdef CONFIG_MCC_MODE
-		need_ch_setting_union = rtw_hal_mcc_change_scan_flag(padapter,
-				&back_ch, &back_bw, &back_ch_offset);
+		if (rtw_hal_mcc_change_scan_flag(padapter,
+				&back_ch, &back_bw, &back_ch_offset))
 #endif /* CONFIG_MCC_MODE */
-
-		if (need_ch_setting_union) {
+		{
 			if (rtw_mi_get_ch_setting_union(padapter, &back_ch, &back_bw, &back_ch_offset) == 0)
 				rtw_warn_on(1);
 		}
