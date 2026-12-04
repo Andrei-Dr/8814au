@@ -2728,26 +2728,19 @@ void update_beacon_info(_adapter *padapter, u8 *pframe, uint pkt_len, struct sta
 void process_csa_ie(_adapter *padapter, u8 *ies, uint ies_len)
 {
 	struct rf_ctl_t *rfctl = adapter_to_rfctl(padapter);
-	unsigned int i;
-	PNDIS_802_11_VARIABLE_IEs	pIE;
+	struct rtw_ie_iter it;
+	struct rtw_ie ie;
 	u8 ch = 0;
 
 	/* TODO: compare with scheduling CSA */
 	if (rfctl->csa_ch)
 		return;
 
-	for (i = 0; i + 1 < ies_len;) {
-		pIE = (PNDIS_802_11_VARIABLE_IEs)(ies + i);
-
-		switch (pIE->ElementID) {
-		case _CH_SWTICH_ANNOUNCE_:
-			ch = *(pIE->data + 1);
-			break;
-		default:
-			break;
-		}
-
-		i += (pIE->Length + 2);
+	/* only whole elements, and of a channel switch announcement the three bytes it has: mode, channel, count */
+	rtw_ie_iter_init(&it, ies, ies_len);
+	while (rtw_ie_next(&it, &ie)) {
+		if (ie.id == _CH_SWTICH_ANNOUNCE_ && ie.len >= 3)
+			ch = ie.data[1];
 	}
 
 	if (ch != 0) {
