@@ -1912,7 +1912,7 @@ int rtw_p2p_merge_ies(u8 *in_ie, u32 in_len, u8 *merge_ie)
 	static const u8 ELOUI[6] = { 0xDD, 0x00, 0x50, 0x6f, 0x9a, 0x09 };	/* EID;Len;OUI, Len would copy at the end of function */
 	struct rtw_ie_iter it;
 	struct rtw_ie ie;
-	u8 len = 0;
+	u32 len = 0;
 
 	if (merge_ie != NULL) {
 		/* Set first P2P OUI */
