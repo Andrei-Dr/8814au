@@ -2421,11 +2421,13 @@ normal:
 			p = rtw_get_ie(pframe + WLAN_HDR_A3_LEN + _AUTH_IE_OFFSET_, _CHLGETXT_IE_, (int *)&len,
 				pkt_len - WLAN_HDR_A3_LEN - _AUTH_IE_OFFSET_);
 
-			if (p == NULL) {
+			/* the element's length is the sender's: the text has to fit where it is kept */
+			if (p == NULL || len > sizeof(pmlmeinfo->chg_txt)) {
 				/* RTW_INFO("marc: no challenge text?\n"); */
 				goto authclnt_fail;
 			}
 
+			_rtw_memset((void *)(pmlmeinfo->chg_txt), 0, sizeof(pmlmeinfo->chg_txt));
 			_rtw_memcpy((void *)(pmlmeinfo->chg_txt), (void *)(p + 2), len);
 			pmlmeinfo->auth_seq = 3;
 			issue_auth(padapter, NULL, 0);
