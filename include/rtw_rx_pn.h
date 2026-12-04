@@ -395,4 +395,15 @@ static inline int rtw_rx_park_wanted(int station, int group, int verified_cipher
 	return station && !group && verified_cipher && !decrypted && wpa_psk && !key_ready;
 }
 
+/*
+ * A parked frame keeps what it was validated against: its station, and
+ * pointers into it (reorder control, replay state). It goes on only if that
+ * station is still the one its transmitter address finds: parked is the
+ * station of the validation, hashed the one in the table now (NULL if none).
+ */
+static inline int rtw_rx_park_release_ok(const void *parked, const void *hashed)
+{
+	return parked && parked == hashed;
+}
+
 #endif /* __RTW_RX_PN_H__ */

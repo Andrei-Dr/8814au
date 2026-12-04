@@ -428,14 +428,56 @@ void rtw_free_recvframe_queue(_queue *pframequeue,  _queue *pfree_recv_queue)
 
 }
 
-u32 rtw_free_uc_swdec_pending_queue(_adapter *adapter)
+/*
+ * The frames that wait for their key (see rtw_rx_park_wanted()) belong to
+ * the association they arrived in: when it ends, or the station they were
+ * validated against is freed, the key they wait for will not come. They are
+ * dropped and counted here, all of them or those of one station.
+ */
+static u32 rtw_rx_park_drop(_adapter *adapter, const struct sta_info *psta)
 {
+	_queue *pending = &adapter->recvpriv.uc_swdec_pending_queue;
+	_list *phead, *plist, gone;
+	union recv_frame *prframe;
+	_irqL irqL;
 	u32 cnt = 0;
-	union recv_frame *pending_frame;
-	while ((pending_frame = rtw_alloc_recvframe(&adapter->recvpriv.uc_swdec_pending_queue))) {
-		rtw_free_recvframe(pending_frame, &adapter->recvpriv.free_recv_queue);
+
+	_rtw_init_listhead(&gone);
+
+	_enter_critical_bh(&pending->lock, &irqL);
+	phead = get_list_head(pending);
+	plist = get_next(phead);
+	while (plist != phead) {
+		prframe = LIST_CONTAINOR(plist, union recv_frame, u);
+		plist = get_next(plist);
+		if (psta && prframe->u.hdr.psta != psta)
+			continue;
+		rtw_list_delete(&prframe->u.hdr.list);
+		rtw_list_insert_tail(&prframe->u.hdr.list, &gone);
+	}
+	_exit_critical_bh(&pending->lock, &irqL);
+
+	while (!rtw_is_list_empty(&gone)) {
+		prframe = LIST_CONTAINOR(get_next(&gone), union recv_frame, u);
+		rtw_list_delete(&prframe->u.hdr.list);
+		rtw_rx_drop(&adapter->recvpriv, RTW_RX_DROP_NO_KEY);
+		rtw_free_recvframe(prframe, &adapter->recvpriv.free_recv_queue);
 		cnt++;
 	}
+
+	return cnt;
+}
+
+/* a station is freed: nothing may wait with a pointer to it */
+void rtw_rx_park_drop_sta(_adapter *adapter, const struct sta_info *psta)
+{
+	if (psta)
+		rtw_rx_park_drop(adapter, psta);
+}
+
+u32 rtw_free_uc_swdec_pending_queue(_adapter *adapter)
+{
+	u32 cnt = rtw_rx_park_drop(adapter, NULL);
 
 	if (cnt)
 		RTW_INFO(FUNC_ADPT_FMT" dequeue %d\n", FUNC_ADPT_ARG(adapter), cnt);
@@ -4723,6 +4765,31 @@ _recv_data_drop:
 	return ret;
 }
 
+/*
+ * A frame leaves uc_swdec_pending_queue. It was validated when it arrived,
+ * and it keeps its station and pointers into it from then; the station may
+ * have been freed since, and its entry given to another peer. So it is bound
+ * again: it goes on only into the station it was validated against, and its
+ * packet number is noted against the key that station has now. The frame
+ * was left encrypted by the MAC (nothing else is parked), so software
+ * decryption with the key in place is the next thing that happens to it.
+ */
+static int rtw_rx_park_release(_adapter *padapter, union recv_frame *rframe)
+{
+	struct sta_info *psta = rtw_get_stainfo(&padapter->stapriv, rframe->u.hdr.attrib.ta);
+
+	if (!rtw_rx_park_release_ok(rframe->u.hdr.psta, psta)) {
+		rtw_rx_drop(&padapter->recvpriv, RTW_RX_DROP_NO_KEY);
+		rtw_free_recvframe(rframe, &padapter->recvpriv.free_recv_queue);
+		return _FAIL;
+	}
+	if (rtw_rx_pn_note(padapter, rframe, psta) != _SUCCESS) {
+		rtw_free_recvframe(rframe, &padapter->recvpriv.free_recv_queue);
+		return _FAIL;
+	}
+	return recv_func_posthandle(padapter, rframe);
+}
+
 int recv_func(_adapter *padapter, union recv_frame *rframe)
 {
 	int ret;
@@ -4768,7 +4835,7 @@ int recv_func(_adapter *padapter, union recv_frame *rframe)
 			while ((pending_frame = rtw_alloc_recvframe(&padapter->recvpriv.uc_swdec_pending_queue))) {
 				cnt++;
 				DBG_COUNTER(padapter->rx_logs.core_rx_dequeue);
-				recv_func_posthandle(padapter, pending_frame);
+				rtw_rx_park_release(padapter, pending_frame);
 			}
 
 			if (cnt)
@@ -4795,12 +4862,11 @@ int recv_func(_adapter *padapter, union recv_frame *rframe)
 				/* to prevent from recvframe starvation, get recvframe from uc_swdec_pending_queue to free_recvframe_cnt */
 				rframe = rtw_alloc_recvframe(&padapter->recvpriv.uc_swdec_pending_queue);
 				if (rframe)
-					goto do_posthandle;
+					ret = rtw_rx_park_release(padapter, rframe);
 			}
 			goto exit;
 		}
 
-do_posthandle:
 		ret = recv_func_posthandle(padapter, rframe);
 	}
 

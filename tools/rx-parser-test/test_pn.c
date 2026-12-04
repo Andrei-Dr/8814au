@@ -538,11 +538,13 @@ static void test_rekey(void)
 }
 
 /*
- * Frames that wait for their key: which may be parked.
+ * Frames that wait for their key: which may be parked, and which of the
+ * parked ones may go on when the key is there.
  */
 static void test_park(void)
 {
 	int station, group, checked, decrypted, wpa_psk, key_ready;
+	int a, b;
 
 	CHECK(rtw_rx_park_wanted(1, 0, 1, 0, 1, 0),
 	      "a unicast frame left encrypted, on a WPA-PSK station link whose key is not handed over yet, is not parked");
@@ -565,6 +567,13 @@ static void test_park(void)
 			CHECK(!want, "parked outside the wait for the pairwise key (station %d group %d psk %d ready %d)",
 			      station, group, wpa_psk, key_ready);
 	}
+
+	/* released only into the station it was validated against, while that one is the one in the table */
+	CHECK(rtw_rx_park_release_ok(&a, &a), "the station still in the table is refused");
+	CHECK(!rtw_rx_park_release_ok(&a, NULL), "released although its transmitter has no station any more");
+	CHECK(!rtw_rx_park_release_ok(&a, &b), "released into another station entry");
+	CHECK(!rtw_rx_park_release_ok(NULL, NULL), "released without a station");
+	CHECK(!rtw_rx_park_release_ok(NULL, &a), "a frame validated without a station is released into one");
 }
 
 void test_pn(unsigned long iters, u64 seed)

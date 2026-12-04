@@ -813,6 +813,7 @@ extern int rtw_enqueue_recvframe(union recv_frame *precvframe, _queue *queue);
 
 extern void rtw_free_recvframe_queue(_queue *pframequeue,  _queue *pfree_recv_queue);
 u32 rtw_free_uc_swdec_pending_queue(_adapter *adapter);
+void rtw_rx_park_drop_sta(_adapter *adapter, const struct sta_info *psta);
 
 sint rtw_enqueue_recvbuf_to_head(struct recv_buf *precvbuf, _queue *queue);
 sint rtw_enqueue_recvbuf(struct recv_buf *precvbuf, _queue *queue);

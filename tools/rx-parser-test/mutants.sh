@@ -221,6 +221,12 @@ mutant "park: still parked when the key is there" $N \
 	's/return station && !group && verified_cipher && !decrypted && wpa_psk && !key_ready;/return station \&\& !group \&\& verified_cipher \&\& !decrypted \&\& wpa_psk;/'
 mutant "park: group-addressed frames wait" $N \
 	's/return station && !group && verified_cipher && !decrypted && wpa_psk && !key_ready;/return station \&\& verified_cipher \&\& !decrypted \&\& wpa_psk \&\& !key_ready;/'
+mutant "park: released into whatever station the address finds" $N \
+	's/return parked && parked == hashed;/return parked \&\& hashed;/'
+mutant "park: released although the station is gone" $N \
+	's/return parked && parked == hashed;/return parked != NULL;/'
+mutant "park: a frame without a station released" $N \
+	's/return parked && parked == hashed;/return parked == hashed;/'
 mutant "rekey: the old state survives the switch" $N \
 	's/\trtw_rx_pn_reset\(&key->pn, key->pending_tkip, key->pending_rsc\);\n\tkey->pn.next\[RTW_RX_PN_SLOT_MGMT\] = mgmt;\n//'
 mutant "rekey: the switch forgets the cipher of the new key" $N \

@@ -2011,6 +2011,7 @@ static struct sta_info *rtw_joinbss_update_stainfo(_adapter *padapter, struct wl
 			padapter->securitypriv.bgrpkey_handshake = _FALSE;
 			/* a new association: no key of the last one is in place, nor its replay state */
 			rtw_rx_defrag_flush(padapter, psta);
+			rtw_free_uc_swdec_pending_queue(padapter);
 			_rtw_memset(&psta->rx_key, 0, sizeof(psta->rx_key));
 			_rtw_memset(padapter->securitypriv.grp_rx_key, 0, sizeof(padapter->securitypriv.grp_rx_key));
 
@@ -2659,6 +2660,7 @@ void rtw_ft_update_stainfo(_adapter *padapter, WLAN_BSSID_EX *pnetwork)
 		padapter->securitypriv.bgrpkey_handshake = _FALSE;
 		/* a new association: no key of the last one is in place, nor its replay state */
 		rtw_rx_defrag_flush(padapter, psta);
+		rtw_free_uc_swdec_pending_queue(padapter);
 		_rtw_memset(&psta->rx_key, 0, sizeof(psta->rx_key));
 		_rtw_memset(padapter->securitypriv.grp_rx_key, 0, sizeof(padapter->securitypriv.grp_rx_key));
 

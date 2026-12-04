@@ -751,6 +751,9 @@ u32	rtw_free_stainfo(_adapter *padapter , struct sta_info *psta)
 	/* _rtw_init_sta_xmit_priv(&psta->sta_xmitpriv); */
 	/* _rtw_init_sta_recv_priv(&psta->sta_recvpriv); */
 
+	/* frames that wait for this station's key hold pointers into it */
+	rtw_rx_park_drop_sta(padapter, psta);
+
 	/* return a partly reassembled MSDU to the pool, or its fragments leak with the station */
 	{
 		_queue *pdefrag_q = &psta->sta_recvpriv.defrag_q;
