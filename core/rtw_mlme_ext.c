@@ -7427,10 +7427,23 @@ unsigned int OnAction(_adapter *padapter, union recv_frame *precv_frame)
 	struct action_handler *ptable;
 	unsigned char	*frame_body;
 	u8 *pframe = precv_frame->u.hdr.rx_data;
+	uint body_len;
 
 	frame_body = (unsigned char *)(pframe + sizeof(struct rtw_ieee80211_hdr_3addr));
 
 	category = frame_body[0];
+
+	/*
+	 * Only the category byte is there for sure. The handlers read the
+	 * action code and fixed fields behind it without asking: a frame too
+	 * short for those of its category and action is not one, and is
+	 * dropped here instead of having them read from behind its end.
+	 */
+	body_len = precv_frame->u.hdr.len - sizeof(struct rtw_ieee80211_hdr_3addr);
+	if (body_len < 2 || body_len < rtw_rx_action_min_body(category, frame_body[1])) {
+		rtw_rx_drop(&padapter->recvpriv, RTW_RX_DROP_MGMT_SHORT);
+		return _SUCCESS;
+	}
 
 	for (i = 0; i < sizeof(OnAction_tbl) / sizeof(struct action_handler); i++) {
 		ptable = &OnAction_tbl[i];

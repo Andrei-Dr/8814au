@@ -93,6 +93,38 @@ static inline u8 rtw_rx_mgmt_fixed_len(u8 stype)
 }
 
 /*
+ * The body an action frame must have for the driver's handler of its
+ * category and action code to read it: the category and the action code,
+ * then the fixed fields that handler takes without looking at the length.
+ * A shorter frame cannot be a valid one of its kind and is not dispatched.
+ * action is the second byte of the body; it is not looked at for a body of
+ * one byte (the answer is at least 2 either way).
+ */
+static inline u8 rtw_rx_action_min_body(u8 category, u8 action)
+{
+	switch (category) {
+	case 3:		/* block ack */
+		/* ADDBA request and response: dialog token, 2 + 2 + 2 bytes; DELBA: parameters, reason */
+		return action <= 1 ? 9 : 6;
+	case 4:		/* public */
+		if (action == 0)
+			return 5;	/* 20/40 coexistence: one element with a byte of body */
+		if (action == 9)
+			return 8;	/* vendor specific: OUI and type, subtype, dialog token */
+		return 3;		/* dialog token */
+	case 7:		/* HT: one byte behind the action code */
+	case 21:	/* VHT: the same */
+		return 3;
+	case 8:		/* SA query: transaction ID */
+		return 4;
+	case 0x7f:	/* vendor specific (Wi-Fi Direct): OUI and type, subtype, dialog token */
+		return 7;
+	default:	/* spectrum management and the rest: the action code */
+		return 2;
+	}
+}
+
+/*
  * Classify a frame of len bytes (FCS not included). On RTW_RX_HDR_OK every
  * field of *h is set and the frame holds at least h->hdrlen bytes, a
  * management frame also the fixed fields of its subtype, and a protected

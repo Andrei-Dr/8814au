@@ -140,10 +140,37 @@ static void one(unsigned int fc0, unsigned int fc1, unsigned int len, struct t_r
 	t_exact_free(f, len);
 }
 
+/*
+ * The minimum body of an action frame per category and action: what the
+ * driver's handlers read at fixed offsets (written out here once more from
+ * the handlers, not from the function).
+ */
+static void test_action_min(void)
+{
+	unsigned int cat, act;
+
+	CHECK(rtw_rx_action_min_body(3, 0) == 9 && rtw_rx_action_min_body(3, 1) == 9, "ADDBA frames need 9 bytes of body");
+	CHECK(rtw_rx_action_min_body(3, 2) == 6, "DELBA needs 6 bytes of body");
+	CHECK(rtw_rx_action_min_body(4, 0) == 5, "20/40 coexistence needs 5 bytes of body");
+	CHECK(rtw_rx_action_min_body(4, 9) == 8, "public vendor action needs 8 bytes of body");
+	CHECK(rtw_rx_action_min_body(4, 10) == 3 && rtw_rx_action_min_body(4, 4) == 3, "public action needs its dialog token");
+	CHECK(rtw_rx_action_min_body(7, 1) == 3 && rtw_rx_action_min_body(21, 2) == 3, "HT and VHT actions need one byte behind the action code");
+	CHECK(rtw_rx_action_min_body(8, 0) == 4, "SA query needs its transaction ID");
+	CHECK(rtw_rx_action_min_body(0x7f, 0) == 7, "vendor action needs OUI, subtype and dialog token");
+	CHECK(rtw_rx_action_min_body(0, 4) == 2, "spectrum management needs the action code");
+	/* no category gets by with the category byte alone, and none asks for more than a short frame can hold */
+	for (cat = 0; cat < 256; cat++)
+		for (act = 0; act < 256; act++)
+			CHECK(rtw_rx_action_min_body((u8)cat, (u8)act) >= 2 && rtw_rx_action_min_body((u8)cat, (u8)act) <= 9,
+			      "category %u action %u: minimum body %u", cat, act, rtw_rx_action_min_body((u8)cat, (u8)act));
+}
+
 void test_hdr(u64 seed)
 {
 	struct t_rng r = { seed ? seed : 0x243f6a8885a308d3ULL };
 	unsigned int fc0, fc1, len;
+
+	test_action_min();
 
 	/* every frame control, every length up to past the longest header + fixed fields */
 	for (fc0 = 0; fc0 < 256; fc0++)
