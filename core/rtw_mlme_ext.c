@@ -14925,7 +14925,7 @@ void rtw_leave_opch(_adapter *adapter)
 		return;
 #endif
 
-	_enter_critical_mutex(&rfctl->offch_mutex, NULL);
+	_enter_critical_mutex_lock(&rfctl->offch_mutex, NULL);
 
 	if (rfctl->offch_state == OFFCHS_NONE) {
 		/* prepare to leave operating channel */
@@ -14953,7 +14953,7 @@ void rtw_back_opch(_adapter *adapter)
 		return;
 #endif
 
-	_enter_critical_mutex(&rfctl->offch_mutex, NULL);
+	_enter_critical_mutex_lock(&rfctl->offch_mutex, NULL);
 
 	if (rfctl->offch_state != OFFCHS_NONE) {
 		rfctl->offch_state = OFFCHS_BACKING_OP;
@@ -15053,7 +15053,7 @@ void sitesurvey_set_offch_state(_adapter *adapter, u8 scan_state)
 {
 	struct rf_ctl_t *rfctl = adapter_to_rfctl(adapter);
 
-	_enter_critical_mutex(&rfctl->offch_mutex, NULL);
+	_enter_critical_mutex_lock(&rfctl->offch_mutex, NULL);
 
 	switch (scan_state) {
 	case SCAN_DISABLE:
