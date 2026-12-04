@@ -21,6 +21,29 @@
 
 #ifdef CONFIG_PROC_DEBUG
 
+/*
+ * A seq_file proc entry's ops: struct proc_ops since 5.6, struct
+ * file_operations before. _release is seq_release or single_release.
+ */
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 6, 0))
+#define RTW_PROC_FOPS(_open, _write, _release) {	\
+	.proc_open = _open,				\
+	.proc_read = seq_read,				\
+	.proc_lseek = seq_lseek,			\
+	.proc_release = _release,			\
+	.proc_write = _write,				\
+}
+#else
+#define RTW_PROC_FOPS(_open, _write, _release) {	\
+	.owner = THIS_MODULE,				\
+	.open = _open,					\
+	.read = seq_read,				\
+	.llseek = seq_lseek,				\
+	.release = _release,				\
+	.write = _write,				\
+}
+#endif
+
 static struct proc_dir_entry *rtw_proc = NULL;
 
 inline struct proc_dir_entry *get_rtw_drv_proc(void)
@@ -267,39 +290,11 @@ static ssize_t rtw_drv_proc_write(struct file *file, const char __user *buffer, 
 	return -EROFS;
 }
 
-static const struct rtw_proc_ops rtw_drv_proc_seq_fops = {
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 6, 0))
-	.proc_open = rtw_drv_proc_open,
-	.proc_read = seq_read,
-	.proc_lseek = seq_lseek,
-	.proc_release = seq_release,
-	.proc_write = rtw_drv_proc_write,
-#else
-	.owner = THIS_MODULE,
-	.open = rtw_drv_proc_open,
-	.read = seq_read,
-	.llseek = seq_lseek,
-	.release = seq_release,
-	.write = rtw_drv_proc_write,
-#endif
-};
+static const struct rtw_proc_ops rtw_drv_proc_seq_fops =
+	RTW_PROC_FOPS(rtw_drv_proc_open, rtw_drv_proc_write, seq_release);
 
-static const struct rtw_proc_ops rtw_drv_proc_sseq_fops = {
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 6, 0))
-	.proc_open = rtw_drv_proc_open,
-	.proc_read = seq_read,
-	.proc_lseek = seq_lseek,
-	.proc_release = single_release,
-	.proc_write = rtw_drv_proc_write,
-#else
-	.owner = THIS_MODULE,
-	.open = rtw_drv_proc_open,
-	.read = seq_read,
-	.llseek = seq_lseek,
-	.release = single_release,
-	.write = rtw_drv_proc_write,
-#endif
-};
+static const struct rtw_proc_ops rtw_drv_proc_sseq_fops =
+	RTW_PROC_FOPS(rtw_drv_proc_open, rtw_drv_proc_write, single_release);
 
 int rtw_drv_proc_init(void)
 {
@@ -4598,44 +4593,10 @@ static ssize_t rtw_adapter_proc_write(struct file *file, const char __user *buff
 
 	return -EROFS;
 }
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 6, 0))
-static const struct proc_ops rtw_adapter_proc_seq_fops = {
-	//.owner = THIS_MODULE,
-	.proc_open = rtw_adapter_proc_open,
-	.proc_read = seq_read,
-	.proc_lseek = seq_lseek,
-	.proc_release = seq_release,
-	.proc_write = rtw_adapter_proc_write,
-};
-#else
-static const struct file_operations rtw_adapter_proc_seq_fops = {
-	.owner = THIS_MODULE,
-	.open = rtw_adapter_proc_open,
-	.read = seq_read,
-	.llseek = seq_lseek,
-	.release = seq_release,
-	.write = rtw_adapter_proc_write,
-};
-#endif
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 6, 0))
-static const struct proc_ops rtw_adapter_proc_sseq_fops = {
-	//.owner = THIS_MODULE,
-	.proc_open = rtw_adapter_proc_open,
-	.proc_read = seq_read,
-	.proc_lseek = seq_lseek,
-	.proc_release = single_release,
-	.proc_write = rtw_adapter_proc_write,
-};
-#else
-static const struct file_operations rtw_adapter_proc_sseq_fops = {
-	.owner = THIS_MODULE,
-	.open = rtw_adapter_proc_open,
-	.read = seq_read,
-	.llseek = seq_lseek,
-	.release = single_release,
-	.write = rtw_adapter_proc_write,
-};
-#endif
+static const struct rtw_proc_ops rtw_adapter_proc_seq_fops =
+	RTW_PROC_FOPS(rtw_adapter_proc_open, rtw_adapter_proc_write, seq_release);
+static const struct rtw_proc_ops rtw_adapter_proc_sseq_fops =
+	RTW_PROC_FOPS(rtw_adapter_proc_open, rtw_adapter_proc_write, single_release);
 int proc_get_odm_adaptivity(struct seq_file *m, void *v)
 {
 	struct net_device *dev = m->private;
@@ -4790,44 +4751,10 @@ static ssize_t rtw_odm_proc_write(struct file *file, const char __user *buffer, 
 
 	return -EROFS;
 }
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 6, 0))
-static const struct proc_ops rtw_odm_proc_seq_fops = {
-//	.owner = THIS_MODULE,
-	.proc_open = rtw_odm_proc_open,
-	.proc_read = seq_read,
-	.proc_lseek = seq_lseek,
-	.proc_release = seq_release,
-	.proc_write = rtw_odm_proc_write,
-};
-#else
-static const struct file_operations rtw_odm_proc_seq_fops = {
-	.owner = THIS_MODULE,
-	.open = rtw_odm_proc_open,
-	.read = seq_read,
-	.llseek = seq_lseek,
-	.release = seq_release,
-	.write = rtw_odm_proc_write,
-};
-#endif
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 6, 0))
-static const struct proc_ops rtw_odm_proc_sseq_fops = {
-	//.owner = THIS_MODULE,
-	.proc_open = rtw_odm_proc_open,
-	.proc_read = seq_read,
-	.proc_lseek = seq_lseek,
-	.proc_release = single_release,
-	.proc_write = rtw_odm_proc_write,
-};
-#else
-static const struct file_operations rtw_odm_proc_sseq_fops = {
-	.owner = THIS_MODULE,
-	.open = rtw_odm_proc_open,
-	.read = seq_read,
-	.llseek = seq_lseek,
-	.release = single_release,
-	.write = rtw_odm_proc_write,
-};
-#endif
+static const struct rtw_proc_ops rtw_odm_proc_seq_fops =
+	RTW_PROC_FOPS(rtw_odm_proc_open, rtw_odm_proc_write, seq_release);
+static const struct rtw_proc_ops rtw_odm_proc_sseq_fops =
+	RTW_PROC_FOPS(rtw_odm_proc_open, rtw_odm_proc_write, single_release);
 struct proc_dir_entry *rtw_odm_proc_init(struct net_device *dev)
 {
 	struct proc_dir_entry *dir_odm = NULL;
@@ -4958,44 +4885,10 @@ static ssize_t rtw_mcc_proc_write(struct file *file, const char __user *buffer, 
 
 	return -EROFS;
 }
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 6, 0))
-static const struct proc_ops rtw_mcc_proc_seq_fops = {
-	//.owner = THIS_MODULE,
-	.proc_open = rtw_mcc_proc_open,
-	.proc_read = seq_read,
-	.proc_lseek = seq_lseek,
-	.proc_release = seq_release,
-	.proc_write = rtw_mcc_proc_write,
-};
-#else
-static const struct file_operations rtw_mcc_proc_seq_fops = {
-	.owner = THIS_MODULE,
-	.open = rtw_mcc_proc_open,
-	.read = seq_read,
-	.llseek = seq_lseek,
-	.release = seq_release,
-	.write = rtw_mcc_proc_write,
-};
-#endif
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 6, 0))
-static const struct proc_ops rtw_mcc_proc_sseq_fops = {
-	//.owner = THIS_MODULE,
-	.proc_open = rtw_mcc_proc_open,
-	.proc_read = seq_read,
-	.proc_lseek = seq_lseek,
-	.proc_release = single_release,
-	.proc_write = rtw_mcc_proc_write,
-};
-#else
-static const struct file_operations rtw_mcc_proc_sseq_fops = {
-	.owner = THIS_MODULE,
-	.open = rtw_mcc_proc_open,
-	.read = seq_read,
-	.llseek = seq_lseek,
-	.release = single_release,
-	.write = rtw_mcc_proc_write,
-};
-#endif
+static const struct rtw_proc_ops rtw_mcc_proc_seq_fops =
+	RTW_PROC_FOPS(rtw_mcc_proc_open, rtw_mcc_proc_write, seq_release);
+static const struct rtw_proc_ops rtw_mcc_proc_sseq_fops =
+	RTW_PROC_FOPS(rtw_mcc_proc_open, rtw_mcc_proc_write, single_release);
 struct proc_dir_entry *rtw_mcc_proc_init(struct net_device *dev)
 {
 	struct proc_dir_entry *dir_mcc = NULL;
