@@ -6957,7 +6957,9 @@ unsigned int OnAction_ft(_adapter *padapter, union recv_frame *precv_frame)
 			goto exit;
 		}
 
-		pie = rtw_get_ie(pframe_body, _MDIE_, &ft_ie_len, frame_len);
+		/* the elements follow category, action, STA and target AP addresses, status: 16 bytes */
+		pie = rtw_get_ie(pframe_body + 16, _MDIE_, &ft_ie_len,
+				 frame_len - sizeof(struct rtw_ieee80211_hdr_3addr) - 16);
 		if (pie) {
 			if (!_rtw_memcmp(&pft_roam->mdid, pie+2, 2)) {
 				RTW_ERR("FT: Invalid MDID\n");
