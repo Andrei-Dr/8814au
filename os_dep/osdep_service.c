@@ -1380,7 +1380,7 @@ void	_rtw_mutex_free(_mutex *pmutex)
 #endif
 }
 
-void	_rtw_spinlock_init(_lock *plock)
+void	(_rtw_spinlock_init)(_lock *plock)
 {
 
 #ifdef PLATFORM_LINUX
@@ -1510,7 +1510,7 @@ void	_rtw_spinunlock_ex(_lock *plock)
 
 
 
-void _rtw_init_queue(_queue *pqueue)
+void (_rtw_init_queue)(_queue *pqueue)
 {
 	_rtw_init_listhead(&(pqueue->queue));
 	_rtw_spinlock_init(&(pqueue->lock));

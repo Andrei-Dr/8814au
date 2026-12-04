@@ -406,6 +406,37 @@ extern void rtw_yield_os(void);
 
 extern void rtw_init_timer(_timer *ptimer, void *padapter, void *pfunc, void *ctx);
 
+#if defined(PLATFORM_LINUX) && defined(CONFIG_DEBUG_LOCK_ALLOC)
+/*
+ * lockdep tells locks apart by the static lock_class_key that spin_lock_init()
+ * declares where it expands. Expanded once inside a wrapper function, it puts
+ * every driver lock initialized through the wrapper into one class, and any
+ * nesting of two different driver locks reads as recursive locking. These
+ * macros give each call site its own class, named after the call site's
+ * argument. Without lockdep they are not defined and the wrappers stay the
+ * plain functions they are.
+ */
+#define _rtw_spinlock_init(plock)					\
+	do {								\
+		static struct lock_class_key __rtw_lock_key;		\
+		_lock *__rtw_lock = (plock);				\
+									\
+		(_rtw_spinlock_init)(__rtw_lock);			\
+		lockdep_set_class_and_name(__rtw_lock, &__rtw_lock_key,	\
+					   #plock);			\
+	} while (0)
+
+#define _rtw_init_queue(pqueue)						\
+	do {								\
+		static struct lock_class_key __rtw_queue_key;		\
+		_queue *__rtw_queue = (pqueue);				\
+									\
+		(_rtw_init_queue)(__rtw_queue);				\
+		lockdep_set_class_and_name(&__rtw_queue->lock,		\
+					   &__rtw_queue_key, #pqueue "->lock"); \
+	} while (0)
+#endif /* PLATFORM_LINUX && CONFIG_DEBUG_LOCK_ALLOC */
+
 
 __inline static unsigned char _cancel_timer_ex(_timer *ptimer)
 {
