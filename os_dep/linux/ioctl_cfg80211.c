@@ -7119,11 +7119,25 @@ static int cfg80211_rtw_start_p2p_device(struct wiphy *wiphy, struct wireless_de
 static void cfg80211_rtw_stop_p2p_device(struct wiphy *wiphy, struct wireless_dev *wdev)
 {
 	_adapter *adapter = wiphy_to_adapter(wiphy);
+	struct rtw_wdev_priv *pwdev_priv = adapter_wdev_data(adapter);
 
 	RTW_INFO(FUNC_WIPHY_FMT" wdev=%p\n", FUNC_WIPHY_ARG(wiphy), wdev);
 
 	if (rtw_cfg80211_is_p2p_scan(adapter))
 		rtw_scan_abort(adapter);
+
+	/*
+	 * The P2P device's scan is kept in the primary adapter's scan state,
+	 * and cfg80211 frees a scan request on this wdev as soon as this op
+	 * returns. A survey the abort did not finish, or a deferred completion,
+	 * would then write to a freed request: complete it now, as aborted.
+	 * cfg80211 holds the wiphy mutex, so no new scan starts meanwhile.
+	 */
+	if (rtw_cfg80211_is_scan_by_pd_wdev(adapter)) {
+		cancel_delayed_work_sync(&pwdev_priv->scan_done_work);
+		if (rtw_cfg80211_is_scan_by_pd_wdev(adapter))
+			rtw_cfg80211_indicate_scan_done(adapter, _TRUE);
+	}
 
 	rtw_p2p_enable(adapter, P2P_ROLE_DISABLE);
 }
