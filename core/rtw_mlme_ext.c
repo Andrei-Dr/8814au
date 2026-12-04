@@ -2833,10 +2833,11 @@ void rtw_roam_nb_discover(_adapter *padapter, u8 bfroce)
 
 unsigned int OnAssocRsp(_adapter *padapter, union recv_frame *precv_frame)
 {
-	uint i;
 	int res;
 	unsigned short	status;
-	PNDIS_802_11_VARIABLE_IEs	pIE;
+	PNDIS_802_11_VARIABLE_IEs	pIE = NULL;
+	struct rtw_ie_iter ie_iter;
+	struct rtw_ie ie;
 	struct mlme_priv *pmlmepriv = &padapter->mlmepriv;
 	struct mlme_ext_priv	*pmlmeext = &padapter->mlmeextpriv;
 	struct mlme_ext_info	*pmlmeinfo = &(pmlmeext->mlmext_info);
@@ -2893,15 +2894,17 @@ unsigned int OnAssocRsp(_adapter *padapter, union recv_frame *precv_frame)
 	/* following are moved to join event callback function */
 	/* to handle HT, WMM, rate adaptive, update MAC reg */
 	/* for not to handle the synchronous IO in the tasklet */
-	for (i = (6 + WLAN_HDR_A3_LEN); i < pkt_len;) {
-		pIE = (PNDIS_802_11_VARIABLE_IEs)(pframe + i);
+	/* only elements that lie wholly inside the frame; the handlers check what they need of each */
+	rtw_ie_iter_init(&ie_iter, pframe + 6 + WLAN_HDR_A3_LEN, pkt_len > 6 + WLAN_HDR_A3_LEN ? pkt_len - (6 + WLAN_HDR_A3_LEN) : 0);
+	while (rtw_ie_next(&ie_iter, &ie)) {
+		pIE = (PNDIS_802_11_VARIABLE_IEs)ie.start;
 
 		switch (pIE->ElementID) {
 		case _VENDOR_SPECIFIC_IE_:
-			if (_rtw_memcmp(pIE->data, WMM_PARA_OUI, 6))	/* WMM */
+			if (pIE->Length >= 6 && _rtw_memcmp(pIE->data, WMM_PARA_OUI, 6))	/* WMM */
 				WMM_param_handler(padapter, pIE);
 #if defined(CONFIG_P2P) && defined(CONFIG_WFD)
-			else if (_rtw_memcmp(pIE->data, WFD_OUI, 4))		/* WFD */
+			else if (pIE->Length >= 4 && _rtw_memcmp(pIE->data, WFD_OUI, 4))		/* WFD */
 				rtw_process_wfd_ie(padapter, (u8 *)pIE, pIE->Length + 2, __func__);
 #endif
 			break;
@@ -2967,8 +2970,6 @@ unsigned int OnAssocRsp(_adapter *padapter, union recv_frame *precv_frame)
 		default:
 			break;
 		}
-
-		i += (pIE->Length + 2);
 	}
 
 #ifdef CONFIG_WAPI_SUPPORT

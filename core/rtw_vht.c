@@ -572,6 +572,10 @@ void VHT_caps_handler(_adapter *padapter, PNDIS_802_11_VARIABLE_IEs pIE)
 	if (pvhtpriv->vht_option == _FALSE)
 		return;
 
+	/* capabilities info and the supported MCS set: 12 bytes, all read below */
+	if (pIE->Length < 12)
+		return;
+
 	pmlmeinfo->VHT_enable = 1;
 
 	/* B4 Rx LDPC */

@@ -1503,6 +1503,10 @@ int WMM_param_handler(_adapter *padapter, PNDIS_802_11_VARIABLE_IEs	pIE)
 		return _FALSE;
 	}
 
+	/* the OUI, type, subtype and version, then the parameter element: less is not one */
+	if (pIE->Length < 6 + sizeof(struct WMM_para_element))
+		return _FALSE;
+
 	if (_rtw_memcmp(&(pmlmeinfo->WMM_param), (pIE->data + 6), sizeof(struct WMM_para_element)))
 		return _FALSE;
 	else
@@ -1894,9 +1898,17 @@ void HT_caps_handler(_adapter *padapter, PNDIS_802_11_VARIABLE_IEs pIE)
 	if (phtpriv->ht_option == _FALSE)
 		return;
 
+	/*
+	 * The element is as long as its sender says. What is kept of it is 26
+	 * bytes: a shorter one does not hold the fields read below, and the
+	 * bytes of a longer one must not be ANDed into what lies behind.
+	 */
+	if (pIE->Length < sizeof(pmlmeinfo->HT_caps.u.HT_cap))
+		return;
+
 	pmlmeinfo->HT_caps_enable = 1;
 
-	for (i = 0; i < (pIE->Length); i++) {
+	for (i = 0; i < sizeof(pmlmeinfo->HT_caps.u.HT_cap); i++) {
 		if (i != 2) {
 			/*	Commented by Albert 2010/07/12 */
 			/*	Got the endian issue here. */
