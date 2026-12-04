@@ -19,7 +19,7 @@ fail=0 total=0
 mutant() {
 	name=$1 file=$2 subst=$3
 	total=$((total + 1))
-	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtl8814a_rxparse.h "$inc"/rtw_rx_frame.h "$inc"/rtw_rx_radiotap.h "$inc"/rtw_rx_pn.h "$inc"/rtw_rx_msdu.h "$inc"/rtw_rx_ie.h "$inc"/rtl8814a_recv.h "$inc"/wlan_bssdef.h "$inc"/rtw_security.h "$inc"/wifi.h "$inc"/ieee80211.h "$core"/rtw_security.c "$core"/rtw_ieee80211.c "$tmp"/ || exit 2
+	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtl8814a_rxparse.h "$inc"/rtw_rx_frame.h "$inc"/rtw_rx_radiotap.h "$inc"/rtw_rx_pn.h "$inc"/rtw_tx_key.h "$inc"/rtw_rx_msdu.h "$inc"/rtw_rx_ie.h "$inc"/rtl8814a_recv.h "$inc"/wlan_bssdef.h "$inc"/rtw_security.h "$inc"/wifi.h "$inc"/ieee80211.h "$core"/rtw_security.c "$core"/rtw_ieee80211.c "$tmp"/ || exit 2
 	perl -0pi -e "$subst" "$tmp/$file"
 	orig=$inc/$file
 	case $file in *.c) orig=$core/$file ;; esac
@@ -499,6 +499,75 @@ mutant "alg: TKIP taken for CCMP" $H \
 mutant "alg: a name it does not know taken as CCMP" $H \
 	's/(return key_len == 13 \? _WEP104_ : _WEP40_;\n)\treturn _NO_PRIVACY_;/$1\treturn _AES_;/'
 
+K=rtw_tx_key.h
+mutant "tx key: the hold does not hold" $K \
+	's/return gen \| RTW_TX_KEY_HOLD;/return gen;/'
+mutant "tx key: a held station is not seen as held" $K \
+	's/return gen & RTW_TX_KEY_HOLD;/return 0;/'
+mutant "tx key: the release keeps the hold" $K \
+	's/return gen & \(u8\)~RTW_TX_KEY_HOLD;/return gen;/'
+mutant "tx key: a bump does not move the count" $K \
+	's/return \(u8\)\(gen \+ 2\);/return gen;/'
+mutant "tx key: a bump moves the hold" $K \
+	's/return \(u8\)\(gen \+ 2\);/return (u8)(gen + 1);/'
+mutant "tx key: the switch does not release" $K \
+	's/return rtw_tx_key_release\(rtw_tx_key_bump\(gen\)\);/return rtw_tx_key_bump(gen);/'
+mutant "tx key: the switch does not move the count" $K \
+	's/return rtw_tx_key_release\(rtw_tx_key_bump\(gen\)\);/return rtw_tx_key_release(gen);/'
+mutant "tx key: a frame is stale during the hold of its own count" $K \
+	's/if \(!\(\(sta_gen \^ frame_gen\) & \(u8\)~RTW_TX_KEY_HOLD\)\)/if (!(sta_gen ^ frame_gen))/'
+mutant "tx key: no frame is stale" $K \
+	's/return encrypt && !sw_encrypt;/return 0;/'
+mutant "tx key: a software-encrypted frame is stale" $K \
+	's/return encrypt && !sw_encrypt;/return encrypt;/'
+mutant "tx key: an unencrypted frame is stale" $K \
+	's/return encrypt && !sw_encrypt;/return !sw_encrypt;/'
+mutant "tx key: a command is current during a hold" $K \
+	's/return !rtw_tx_key_held\(sta_gen\) && sta_gen == cmd_gen;/return rtw_tx_key_release(sta_gen) == rtw_tx_key_release(cmd_gen);/'
+mutant "tx key: every command is current" $K \
+	's/return !rtw_tx_key_held\(sta_gen\) && sta_gen == cmd_gen;/return 1;/'
+mutant "tx key: no command is current" $K \
+	's/return !rtw_tx_key_held\(sta_gen\) && sta_gen == cmd_gen;/return 0;/'
+mutant "tx key: a key that leaves the CAM keeps the count" $K \
+	's/return was_in_hw \? rtw_tx_key_bump\(gen\) : gen;/return gen;/'
+mutant "tx key: a clear of a key that was not in the CAM moves the count" $K \
+	's/return was_in_hw \? rtw_tx_key_bump\(gen\) : gen;/return rtw_tx_key_bump(gen);/'
+mutant "tx key: a key the MAC never had is drained" $K \
+	's/return key_in_hw && \(kind == RTW_KEY_REPLACE/return (kind == RTW_KEY_REPLACE/'
+mutant "tx key: no drain before a removal" $K \
+	's/\(kind == RTW_KEY_REPLACE \|\| kind == RTW_KEY_REMOVE\)/(kind == RTW_KEY_REPLACE)/'
+mutant "tx key: no drain before a replacement" $K \
+	's/\(kind == RTW_KEY_REPLACE \|\| kind == RTW_KEY_REMOVE\)/(kind == RTW_KEY_REMOVE)/'
+mutant "tx key: a removal waits for the station queues" $K \
+	's/return kind == RTW_KEY_REPLACE \? RTW_TX_DRAIN_QUEUES : RTW_TX_DRAIN_AIR;/return RTW_TX_DRAIN_QUEUES;/'
+mutant "tx key: a replacement does not wait for the station queues" $K \
+	's/return kind == RTW_KEY_REPLACE \? RTW_TX_DRAIN_QUEUES : RTW_TX_DRAIN_AIR;/return RTW_TX_DRAIN_AIR;/'
+mutant "tx key: the drain waits on a device that is gone" $K \
+	's/\tif \(stopping\)\n\t\treturn RTW_TX_DRAIN_STOP;\n//'
+mutant "tx key: the drain leaves queued frames behind" $K \
+	's/phase == RTW_TX_DRAIN_QUEUES && !sta_queued/phase == RTW_TX_DRAIN_QUEUES/'
+mutant "tx key: the drain does not wait for transfers" $K \
+	's/&& !bufs_out && !chip_queued/\&\& !chip_queued/'
+mutant "tx key: the drain does not wait for the chip" $K \
+	's/&& !bufs_out && !chip_queued/\&\& !bufs_out/'
+mutant "tx key: the drain has no bound" $K \
+	's/\tif \(elapsed_ms >= RTW_TX_KEY_DRAIN_MS\)\n\t\treturn RTW_TX_DRAIN_TIMEOUT;\n//'
+mutant "tx key: the drain runs past its bound" $K \
+	's/elapsed_ms >= RTW_TX_KEY_DRAIN_MS/elapsed_ms > RTW_TX_KEY_DRAIN_MS/'
+mutant "tx key: an outcome of the drain moves" $K \
+	's/\tif \(rtw_tx_key_drain_over\(phase\)\)\n\t\treturn phase;\n//'
+mutant "tx key: the wait never moves the count" $K \
+	's/return from == RTW_TX_DRAIN_QUEUES && to != RTW_TX_DRAIN_QUEUES;/return 0;/'
+mutant "tx key: the count moves only when the wait goes on to AIR" $K \
+	's/return from == RTW_TX_DRAIN_QUEUES && to != RTW_TX_DRAIN_QUEUES;/return from == RTW_TX_DRAIN_QUEUES \&\& to == RTW_TX_DRAIN_AIR;/'
+mutant "tx key: the count moves while the wait stays in QUEUES" $K \
+	's/return from == RTW_TX_DRAIN_QUEUES && to != RTW_TX_DRAIN_QUEUES;/return from == RTW_TX_DRAIN_QUEUES;/'
+mutant "tx key: a look before the move ends the wait" $K \
+	's/return phase == RTW_TX_DRAIN_DONE \? RTW_TX_DRAIN_AIR : phase;/return phase;/'
+mutant "tx key: a removal holds without moving the count" $K \
+	's/start\) \? rtw_tx_key_bump\(gen\) : gen;/start) ? gen : gen;/'
+mutant "tx key: a replacement moves the count with its hold" $K \
+	's/start\) \? rtw_tx_key_bump\(gen\) : gen;/start) ? rtw_tx_key_bump(gen) : rtw_tx_key_bump(gen);/'
 
 rm -f ccmp_extract.h getters_extract.h wep_extract.h keys_extract.h
 rm -rf "$tmp"

@@ -36,6 +36,7 @@ int main(int argc, char **argv)
 	test_getters();
 	test_wep();
 	test_keys();
+	test_txkey(iters, seed);
 
 	printf("%lu checks, %lu failures (%lu random rounds, seed %llu)\n",
 		t_checks, t_failures, iters, (unsigned long long)seed);
