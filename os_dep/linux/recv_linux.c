@@ -276,7 +276,8 @@ _pkt *rtw_os_alloc_msdu_pkt(union recv_frame *prframe, const u8 *da, const u8 *s
 		}
 	}
 
-	eth_type = RTW_GET_BE16(&sub_skb->data[6]);
+	/* the EtherType behind an LLC/SNAP header, if the MSDU is long enough to have one */
+	eth_type = sub_skb->len >= 8 ? RTW_GET_BE16(&sub_skb->data[6]) : 0;
 
 	if (sub_skb->len >= 8
 		&& ((_rtw_memcmp(sub_skb->data, rtw_rfc1042_header, SNAP_SIZE)
