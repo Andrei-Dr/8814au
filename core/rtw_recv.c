@@ -3152,13 +3152,34 @@ exit:
 }
 #endif /* CONFIG_RTW_MESH */
 
+/*
+ * Split an A-MSDU into its MSDUs and hand them to the stack. Consumes the
+ * frame and returns _SUCCESS, or returns _FAIL for an A-MSDU that is
+ * refused as a whole (counted; the caller frees the frame).
+ *
+ * That a frame is an A-MSDU is one bit of its QoS field, and that bit is
+ * not covered by the integrity check (this driver does not negotiate the
+ * protection that would cover it). Whoever can replay a frame can set it.
+ * So, as in mac80211:
+ *  - no A-MSDU to a group address, and none under WEP or TKIP, which
+ *    cannot be used on the HT links A-MSDUs exist on;
+ *  - the subframes are walked by rtw_rx_amsdu_next() alone, and all of
+ *    them before any is delivered: a chain that does not add up, or a
+ *    subframe addressed to an LLC/SNAP header (an ordinary frame read as
+ *    an A-MSDU), drops the whole A-MSDU;
+ *  - a subframe is taken only if it is addressed as the A-MSDU allows
+ *    (rtw_rx_subframe_addr_ok()), and every one passes the same gate as an
+ *    MSDU that came alone (rtw_recv_indicatepkt_check()).
+ */
 int amsdu_to_msdu(_adapter *padapter, union recv_frame *prframe)
 {
 	struct rx_pkt_attrib *rattrib = &prframe->u.hdr.attrib;
-	int	a_len, padding_len;
-	u16	nSubframe_Length;
+	struct mlme_priv *pmlmepriv = &padapter->mlmepriv;
+	struct rtw_rx_amsdu walk;
+	struct rtw_rx_subframe sf;
+	enum rtw_rx_amsdu_res res;
+	const u8 *check_da = rattrib->dst, *check_sa = rattrib->src;
 	u8	nr_subframes, i;
-	u8	*pdata;
 	_pkt *sub_pkt, *subframes[MAX_SUBFRAME_COUNT];
 	struct recv_priv *precvpriv = &padapter->recvpriv;
 	_queue *pfree_recv_queue = &(precvpriv->free_recv_queue);
@@ -3169,25 +3190,52 @@ int amsdu_to_msdu(_adapter *padapter, union recv_frame *prframe)
 	_list b2u_list;
 #endif
 	u8 mctrl_len = 0;
-	int	ret = _SUCCESS;
 
-	nr_subframes = 0;
+	if (IS_MCAST(rattrib->ra) || rattrib->encrypt == _WEP40_ || rattrib->encrypt == _WEP104_
+		|| rattrib->encrypt == _TKIP_)
+		goto refuse;
 
 	recvframe_pull(prframe, rattrib->hdrlen);
 
 	if (rattrib->iv_len > 0)
 		recvframe_pull(prframe, rattrib->iv_len);
 
-	a_len = prframe->u.hdr.len;
-	pdata = prframe->u.hdr.rx_data;
+	/* the ICV or MIC behind the last subframe is not part of the A-MSDU */
+	if (rattrib->encrypt)
+		recvframe_pull_tail(prframe, rattrib->icv_len);
 
-	while (a_len > ETH_HLEN) {
-		/* Offset 12 denote 2 mac address */
-		nSubframe_Length = RTW_GET_BE16(pdata + 12);
-		if (a_len < (ETHERNET_HEADER_SIZE + nSubframe_Length)) {
-			RTW_INFO("nRemain_Length is %d and nSubframe_Length is : %d\n", a_len, nSubframe_Length);
-			break;
+	/* all of it first: nothing of an A-MSDU that is not one is looked at any closer */
+	rtw_rx_amsdu_start(&walk, prframe->u.hdr.rx_data, prframe->u.hdr.len);
+	while ((res = rtw_rx_amsdu_next(&walk, &sf)) == RTW_RX_AMSDU_OK)
+		;
+	if (res != RTW_RX_AMSDU_END)
+		goto refuse;
+
+	/* whom its subframes may be for, and from */
+	if (MLME_IS_MESH(padapter)) {
+		check_da = NULL;	/* the mesh control field decides, below */
+		check_sa = NULL;
+	} else if (check_fwstate(pmlmepriv, WIFI_AP_STATE) == _TRUE) {
+		check_da = NULL;	/* an AP forwards */
+	} else if (check_fwstate(pmlmepriv, WIFI_STATION_STATE) == _TRUE) {
+#ifdef CONFIG_TDLS
+		if (!prframe->u.hdr.psta || !(prframe->u.hdr.psta->tdls_sta_state & TDLS_LINKED_STATE))
+#endif
+			check_sa = NULL;	/* the AP relays for everyone behind it */
+	}
+
+	rtw_rx_amsdu_start(&walk, prframe->u.hdr.rx_data, prframe->u.hdr.len);
+	nr_subframes = 0;
+	while (rtw_rx_amsdu_next(&walk, &sf) == RTW_RX_AMSDU_OK) {
+		/* as for an MSDU that comes alone: room for an LLC/SNAP header and an EtherType */
+		if (sf.len < SNAP_SIZE + 2) {
+			rtw_rx_drop(precvpriv, RTW_RX_DROP_DATA_SHORT);
+			continue;
 		}
+
+		/* not for this station, as far as its A-MSDU is concerned */
+		if (!rtw_rx_subframe_addr_ok(&sf, check_da, check_sa))
+			continue;
 
 		act = RTW_RX_MSDU_ACT_INDICATE;
 
@@ -3195,33 +3243,33 @@ int amsdu_to_msdu(_adapter *padapter, union recv_frame *prframe)
 		fwd_frame = NULL;
 
 		if (MLME_IS_MESH(padapter)) {
-			u8 *mda = pdata, *msa = pdata + ETH_ALEN;
-			struct rtw_ieee80211s_hdr *mctrl = (struct rtw_ieee80211s_hdr *)(pdata + ETH_HLEN);
+			u8 *mda = (u8 *)sf.da, *msa = (u8 *)sf.sa;
+			struct rtw_ieee80211s_hdr *mctrl = (struct rtw_ieee80211s_hdr *)sf.data;
 			int v_ret;
 
 			v_ret = rtw_mesh_rx_data_validate_mctrl(padapter, prframe
 				, mctrl, mda, msa, &mctrl_len, &da, &sa);
-			if (v_ret != _SUCCESS)
-				goto move_to_next;
+			if (v_ret != _SUCCESS || mctrl_len > sf.len)
+				continue;
 
 			act = rtw_mesh_rx_msdu_act_check(prframe
 				, mda, msa, da, sa, mctrl, &fwd_frame, &b2u_list);
 		} else
 		#endif
 		{
-			da = pdata;
-			sa = pdata + ETH_ALEN;
+			da = sf.da;
+			sa = sf.sa;
 		}
 
 		#ifdef CONFIG_RTW_MESH
 		if (!act)
-			goto move_to_next;
+			continue;
 		#endif
 
 		rtw_led_rx_control(padapter, da);
 
 		sub_pkt = rtw_os_alloc_msdu_pkt(prframe, da, sa
-			, pdata + ETH_HLEN + mctrl_len, nSubframe_Length - mctrl_len);
+			, (u8 *)sf.data + mctrl_len, sf.len - mctrl_len);
 		if (sub_pkt == NULL) {
 			if (act & RTW_RX_MSDU_ACT_INDICATE) {
 				#ifdef DBG_RX_DROP_FRAME
@@ -3236,66 +3284,45 @@ int amsdu_to_msdu(_adapter *padapter, union recv_frame *prframe)
 				recv_free_fwd_resource(padapter, fwd_frame, &b2u_list);
 			}
 			#endif
-			/*
-			 * No skb for this subframe: it is lost and counted, the
-			 * ones behind it are still walked (their lengths do not
-			 * depend on this one's skb).
-			 */
+			/* no skb for this subframe: it is lost and counted, the ones behind it go on */
 			rtw_rx_drop(precvpriv, RTW_RX_DROP_NO_SKB);
-			goto move_to_next;
+			continue;
 		}
 
 		#ifdef CONFIG_RTW_MESH
 		if (act & RTW_RX_MSDU_ACT_FORWARD) {
 			recv_fwd_pkt_hdl(padapter, sub_pkt, act, fwd_frame, &b2u_list);
 			if (!(act & RTW_RX_MSDU_ACT_INDICATE))
-				goto move_to_next;
+				continue;
 		}
 		#endif
 
-		if (rtw_recv_indicatepkt_check(prframe, rtw_os_pkt_data(sub_pkt), rtw_os_pkt_len(sub_pkt)) == _SUCCESS)
-			subframes[nr_subframes++] = sub_pkt;
-		else
+		if (rtw_recv_indicatepkt_check(prframe, rtw_os_pkt_data(sub_pkt), rtw_os_pkt_len(sub_pkt)) != _SUCCESS) {
 			rtw_os_pkt_free(sub_pkt);
-
-move_to_next:
-		/* move the data point to data content */
-		pdata += ETH_HLEN;
-		a_len -= ETH_HLEN;
-
-		if (nr_subframes >= MAX_SUBFRAME_COUNT) {
-			RTW_WARN("ParseSubframe(): Too many Subframes! Packets dropped!\n");
-			break;
+			continue;
 		}
 
-		pdata += nSubframe_Length;
-		a_len -= nSubframe_Length;
-		if (a_len != 0) {
-			padding_len = 4 - ((nSubframe_Length + ETH_HLEN) & (4 - 1));
-			if (padding_len == 4)
-				padding_len = 0;
-
-			if (a_len < padding_len) {
-				RTW_INFO("ParseSubframe(): a_len < padding_len !\n");
-				break;
-			}
-			pdata += padding_len;
-			a_len -= padding_len;
+		subframes[nr_subframes++] = sub_pkt;
+		if (nr_subframes == MAX_SUBFRAME_COUNT) {
+			/* an A-MSDU may hold more subframes than this array: hand these on and go on */
+			for (i = 0; i < nr_subframes; i++)
+				rtw_os_recv_indicate_pkt(padapter, subframes[i], prframe);
+			nr_subframes = 0;
 		}
 	}
 
-	for (i = 0; i < nr_subframes; i++) {
-		sub_pkt = subframes[i];
-
-		/* Indicat the packets to upper layer */
-		if (sub_pkt)
-			rtw_os_recv_indicate_pkt(padapter, sub_pkt, prframe);
-	}
+	/* Indicat the packets to upper layer */
+	for (i = 0; i < nr_subframes; i++)
+		rtw_os_recv_indicate_pkt(padapter, subframes[i], prframe);
 
 	prframe->u.hdr.len = 0;
 	rtw_free_recvframe(prframe, pfree_recv_queue);/* free this recv_frame */
 
-	return ret;
+	return _SUCCESS;
+
+refuse:
+	rtw_rx_drop(precvpriv, RTW_RX_DROP_AMSDU);
+	return _FAIL;
 }
 
 /*
