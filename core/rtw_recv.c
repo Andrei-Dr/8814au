@@ -2745,6 +2745,7 @@ union recv_frame *recvframe_defrag(_adapter *adapter, _queue *defrag_q)
 	union recv_frame *prframe, *pnextrframe;
 	_queue	*pfree_recv_queue;
 	uint	max_len;
+	u64	last_pn;
 
 
 	curfragnum = 0;
@@ -2761,6 +2762,7 @@ union recv_frame *recvframe_defrag(_adapter *adapter, _queue *defrag_q)
 		goto drop;
 
 	max_len = pfhdr->attrib.hdrlen + pfhdr->attrib.iv_len + RTW_DEFRAG_MAX_BODY;
+	last_pn = pfhdr->attrib.pn;
 
 #if defined(CONFIG_SDIO_HCI) || defined(CONFIG_GSPI_HCI)
 #ifndef CONFIG_SDIO_RX_COPY
@@ -2810,9 +2812,21 @@ union recv_frame *recvframe_defrag(_adapter *adapter, _queue *defrag_q)
 		recvframe_put(prframe, pnfhdr->len);
 
 		pfhdr->attrib.icv_len = pnfhdr->attrib.icv_len;
+		last_pn = pnfhdr->attrib.pn;
 		plist = get_next(plist);
 
 	};
+
+	/*
+	 * The MSDU is checked for replay with its first fragment's packet
+	 * number and commits its last one (recvframe_defrag_continues() made
+	 * sure they follow each other).
+	 */
+	if (pfhdr->rx_key) {
+		if (last_pn - pfhdr->attrib.pn > 0xffff)
+			goto drop;
+		pfhdr->attrib.pn_span = (u16)(last_pn - pfhdr->attrib.pn);
+	}
 
 	/* free the defrag_q queue and return the prframe */
 	defrag_q_free(defrag_q, pfree_recv_queue);
@@ -2844,8 +2858,10 @@ static void recvframe_defrag_q_drop(_adapter *adapter, _queue *defrag_q)
  * Whether a non-first fragment is the next one of the MSDU queued in
  * defrag_q: same transmitter, frame type, sequence number and protection,
  * the next fragment number, and within the timeout. Checking this before
- * queueing bounds a queue to one MSDU's 16 fragments. The caller holds
- * defrag_q->lock.
+ * queueing bounds a queue to one MSDU's 16 fragments. Fragments protected
+ * with CCMP or TKIP also use one key, with the packet number following the
+ * last fragment's: a fragment taken from another MSDU, which would decrypt
+ * just as well, does not fit. The caller holds defrag_q->lock.
  */
 static u8 recvframe_defrag_continues(_queue *defrag_q, struct recv_frame_hdr *pfhdr, systime start)
 {
@@ -2860,6 +2876,9 @@ static u8 recvframe_defrag_continues(_queue *defrag_q, struct recv_frame_hdr *pf
 		&& pfhdr->attrib.seq_num == ptail->attrib.seq_num
 		&& pfhdr->attrib.privacy == ptail->attrib.privacy
 		&& pfhdr->attrib.encrypt == ptail->attrib.encrypt
+		&& pfhdr->rx_key == ptail->rx_key
+		&& (!ptail->rx_key || rtw_rx_pn_frag_follows(ptail->attrib.encrypt == _AES_,
+							    ptail->attrib.pn, pfhdr->attrib.pn))
 		&& GetFrameType(pfhdr->rx_data) == GetFrameType(ptail->rx_data)
 		&& _rtw_memcmp(pfhdr->attrib.ta, ptail->attrib.ta, ETH_ALEN) == _TRUE
 		&& rtw_get_passing_time_ms(start) <= RTW_DEFRAG_TIMEOUT_MS;
