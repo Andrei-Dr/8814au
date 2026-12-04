@@ -3494,7 +3494,7 @@ static void rtw_change_p2pie_op_ch(_adapter *padapter, const u8 *frame_body, u32
 		attr_contentlen = 0;
 		pattr = NULL;
 		pattr = rtw_get_p2p_attr_content(p2p_ie, p2p_ielen, P2P_ATTR_OPERATING_CH, NULL, (uint *)&attr_contentlen);
-		if (pattr != NULL)
+		if (pattr != NULL && attr_contentlen >= 5)
 			*(pattr + 4) = ch;
 
 		/* Get the next P2P IE */
@@ -3619,7 +3619,7 @@ static bool rtw_chk_p2pie_op_ch_with_buddy(_adapter *padapter, const u8 *frame_b
 		attr_contentlen = 0;
 		pattr = NULL;
 		pattr = rtw_get_p2p_attr_content(p2p_ie, p2p_ielen, P2P_ATTR_OPERATING_CH, NULL, (uint *)&attr_contentlen);
-		if (pattr != NULL) {
+		if (pattr != NULL && attr_contentlen >= 5) {
 			if (*(pattr + 4) == union_ch) {
 				RTW_INFO(FUNC_ADPT_FMT" op_ch fit buddy_ch:%u\n", FUNC_ADPT_ARG(padapter), union_ch);
 				fit = _TRUE;
@@ -3685,7 +3685,7 @@ static void rtw_cfg80211_adjust_p2pie_channel(_adapter *padapter, const u8 *fram
 		attr_contentlen = 0;
 		pattr = NULL;
 		pattr = rtw_get_p2p_attr_content(p2p_ie, p2p_ielen, P2P_ATTR_OPERATING_CH, NULL, (uint *)&attr_contentlen);
-		if (pattr != NULL) {
+		if (pattr != NULL && attr_contentlen >= 5) {
 			if (*(pattr + 4) && *(pattr + 4) != union_ch) {
 				#ifdef RTW_SINGLE_WIPHY
 				RTW_ERR("replace op_ch:%u with:%u\n", *(pattr + 4), union_ch);
@@ -3978,11 +3978,12 @@ int rtw_p2p_check_frames(_adapter *padapter, const u8 *buf, u32 len, u8 tx)
 					#endif
 				}
 
+				/* country string (3), operating class, channel number: the channel is byte 4 */
 				cont = rtw_get_p2p_attr_content(p2p_ie, p2p_ielen, P2P_ATTR_OPERATING_CH, NULL, &cont_len);
-				if (cont)
+				if (cont && cont_len >= 5)
 					op_ch = *(cont + 4);
 				cont = rtw_get_p2p_attr_content(p2p_ie, p2p_ielen, P2P_ATTR_LISTEN_CH, NULL, &cont_len);
-				if (cont)
+				if (cont && cont_len >= 5)
 					listen_ch = *(cont + 4);
 				cont = rtw_get_p2p_attr_content(p2p_ie, p2p_ielen, P2P_ATTR_GO_INTENT, NULL, &cont_len);
 				if (cont)
@@ -4035,7 +4036,7 @@ int rtw_p2p_check_frames(_adapter *padapter, const u8 *buf, u32 len, u8 tx)
 				}
 
 				cont = rtw_get_p2p_attr_content(p2p_ie, p2p_ielen, P2P_ATTR_OPERATING_CH, NULL, &cont_len);
-				if (cont)
+				if (cont && cont_len >= 5)
 					op_ch = *(cont + 4);
 				cont = rtw_get_p2p_attr_content(p2p_ie, p2p_ielen, P2P_ATTR_GO_INTENT, NULL, &cont_len);
 				if (cont)
@@ -4093,7 +4094,7 @@ int rtw_p2p_check_frames(_adapter *padapter, const u8 *buf, u32 len, u8 tx)
 				}
 
 				cont = rtw_get_p2p_attr_content(p2p_ie, p2p_ielen, P2P_ATTR_OPERATING_CH, NULL, &cont_len);
-				if (cont)
+				if (cont && cont_len >= 5)
 					op_ch = *(cont + 4);
 				cont = rtw_get_p2p_attr_content(p2p_ie, p2p_ielen, P2P_ATTR_STATUS, NULL, &cont_len);
 				if (cont)
@@ -4139,7 +4140,7 @@ int rtw_p2p_check_frames(_adapter *padapter, const u8 *buf, u32 len, u8 tx)
 				if (cont)
 					flags = *cont;
 				cont = rtw_get_p2p_attr_content(p2p_ie, p2p_ielen, P2P_ATTR_OPERATING_CH, NULL, &cont_len);
-				if (cont)
+				if (cont && cont_len >= 5)
 					op_ch = *(cont + 4);
 				cont = rtw_get_p2p_attr_content(p2p_ie, p2p_ielen, P2P_ATTR_GROUP_BSSID, NULL, &cont_len);
 				if (cont && cont_len == 6)
@@ -4204,7 +4205,7 @@ int rtw_p2p_check_frames(_adapter *padapter, const u8 *buf, u32 len, u8 tx)
 					status = *cont;
 				}
 				cont = rtw_get_p2p_attr_content(p2p_ie, p2p_ielen, P2P_ATTR_OPERATING_CH, NULL, &cont_len);
-				if (cont)
+				if (cont && cont_len >= 5)
 					op_ch = *(cont + 4);
 				cont = rtw_get_p2p_attr_content(p2p_ie, p2p_ielen, P2P_ATTR_GROUP_BSSID, NULL, &cont_len);
 				if (cont && cont_len == 6)
