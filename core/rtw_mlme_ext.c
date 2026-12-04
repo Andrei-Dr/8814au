@@ -1669,7 +1669,9 @@ _non_rc_device:
 		if (is_valid_p2p_probereq == _TRUE)
 			goto _issue_probersp;
 
-		if ((ielen != 0 && _FALSE == _rtw_memcmp((void *)(p + 2), (void *)cur->Ssid.Ssid, cur->Ssid.SsidLength))
+		/* the SSID asked for is ours only if it is as long as ours (and the compare stays inside the element) */
+		if ((ielen != 0 && (ielen != cur->Ssid.SsidLength
+				    || _FALSE == _rtw_memcmp((void *)(p + 2), (void *)cur->Ssid.Ssid, cur->Ssid.SsidLength)))
 			|| (ielen == 0 && pmlmeinfo->hidden_ssid_mode))
 			goto exit;
 
