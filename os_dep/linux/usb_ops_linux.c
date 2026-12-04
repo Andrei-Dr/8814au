@@ -1342,6 +1342,10 @@ void usb_rx_urb_quiesce(_adapter *padapter)
 		if (precvbuf->purb)
 			usb_kill_urb(precvbuf->purb);
 	}
+#ifdef CONFIG_RTW_RX_AGG_ADAPTIVE
+	/* no completion is left to schedule it */
+	_cancel_workitem_sync(&precvpriv->rx_agg.burst_work);
+#endif
 
 	while (rtw_dequeue_recvbuf(&precvpriv->recv_buf_pending_queue) != NULL)
 		;
@@ -1500,6 +1504,29 @@ void usb_recv_tasklet(void *priv)
 	clear_bit(RTW_RX_URB_WALKING, &precvpriv->rx_urb_flags);
 }
 
+#ifdef CONFIG_RTW_RX_AGG_ADAPTIVE
+/* one more bulk-in transfer with data, for the adaptive RX aggregation (struct rtw_rx_agg) */
+static void usb_rx_agg_account(struct recv_priv *precvpriv, u32 len)
+{
+	struct rtw_rx_agg *agg = &precvpriv->rx_agg;
+
+	agg->xfers++;
+	agg->bytes += len;
+	if (len >= agg->full_len)
+		agg->full++;
+
+	if (agg->idle) {
+		if (time_after(jiffies, agg->burst_start + RTW_RX_AGG_BURST_JIFFIES)) {
+			agg->burst_start = jiffies;
+			agg->burst_xfers = 0;
+		}
+		/* once per window: the work turns the aggregation on */
+		if (++agg->burst_xfers == RTW_RX_AGG_BURST_XFERS)
+			_set_workitem(&agg->burst_work);
+	}
+}
+#endif
+
 void usb_read_port_complete(struct urb *purb, struct pt_regs *regs)
 {
 	struct recv_buf	*precvbuf = (struct recv_buf *)purb->context;
@@ -1539,6 +1566,9 @@ void usb_read_port_complete(struct urb *purb, struct pt_regs *regs)
 			 * MAX_CONTINUAL_IO_ERR failed attempts in a row.
 			 */
 			rtw_reset_continual_io_error(adapter_to_dvobj(padapter));
+#ifdef CONFIG_RTW_RX_AGG_ADAPTIVE
+			usb_rx_agg_account(precvpriv, purb->actual_length);
+#endif
 
 			if (qlen >= RTW_RX_SKBQ_MAX) {
 				/*

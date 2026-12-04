@@ -125,6 +125,223 @@ void rtl8814au_interface_configure(_adapter *padapter)
 
 }
 
+/*
+ * REG_RXDMA_AGG_PG_TH: the RX DMA aggregation size threshold in 4K pages
+ * (low byte) and its timeout in 32 us units (high byte). The chip ends a
+ * bulk-in transfer when either is reached: a frame that arrives alone waits
+ * out the timeout (measured, linear from 1 to 255). A size of 0 turns the
+ * aggregation off whatever the timeout says.
+ *
+ * The fixed setting. Every bulk-in transfer costs the host a fixed amount of
+ * work whatever it carries, so on USB 2 the transfers are made as large as
+ * MAX_RECVBUF_SZ allows with room left for one more maximum-size MPDU (plus
+ * RX descriptor and driver info), up to a 48K threshold; buffers too small
+ * for more keep the vendor's 20K. The vendor's 1 ms timeout ends the
+ * transfers of a saturated 80 MHz download at about 35K, 2 ms lets them
+ * fill to about 44K. USB 3 keeps the vendor's setting.
+ */
+static u16 rx_agg_reg_fixed(HAL_DATA_TYPE *pHalData)
+{
+	if (pHalData->bSupportUSB3)
+		return 0x0a05; /* dmc agg th 20K */
+#if MAX_RECVBUF_SZ >= (48 * 1024 + 11454 + 160)
+	return 0x400c;
+#elif MAX_RECVBUF_SZ >= (28 * 1024 + 11454 + 160)
+	return 0x2007;
+#else
+	return 0x2005; /* dmc agg th 20K */
+#endif
+}
+
+#ifdef CONFIG_RTW_RX_AGG_ADAPTIVE
+/*
+ * Adaptive RX aggregation (module parameter rtw_dynamic_agg_enable).
+ *
+ * The fixed setting is a compromise. A frame that arrives alone waits out
+ * the timeout (2 ms on USB 2 with 60K buffers) before its transfer ends, and
+ * where the fixed timeout is shorter, on a host where a transfer is
+ * expensive it ends the transfers of a download before they are full. So the
+ * setting follows what the transfers themselves show, which holds on any
+ * host and bus speed:
+ *
+ *   idle    few transfers of about one frame each: no aggregation, a frame
+ *           goes out as it arrives.
+ *           A burst of transfers puts the fixed setting back within
+ *           RTW_RX_AGG_BURST_JIFFIES, from a work item, since the register
+ *           write sleeps.
+ *   active  the fixed setting.
+ *   loaded  USB 2 only: a download whose transfers mostly end on the
+ *           timeout gets a longer one, bounded, so that they grow. Whether
+ *           the timeout or the size ends a transfer depends on how fast the
+ *           frames arrive, so a source-limited download gets here as well.
+ *           A fixed setting that already has the longer timeout (60K
+ *           buffers) has no loaded state.
+ *
+ * Going up is immediate, coming down takes RX_AGG_QUIET_PERIODS quiet
+ * watchdog calls. USB 3 keeps the fixed setting: the idle value (size 0)
+ * is measured on USB 2 only.
+ */
+/* aggregation off (size 0); the timeout is then unused, 1 is what mainline writes */
+#define RX_AGG_REG_IDLE		0x0100
+/* 2 ms: a download's transfers grow to about 44K instead of 35K at 1 ms */
+#define RX_AGG_TIMEOUT_LOADED	0x40
+/* per watchdog period of 2 s */
+#define RX_AGG_QUIET_XFERS	200		/* fewer, of about a frame each: go idle */
+#define RX_AGG_LONE_BYTES	2048		/* lone frames: transfers this long on average */
+#define RX_AGG_BUSY_XFERS	600		/* this many while idle: aggregate */
+#define RX_AGG_LOADED_BYTES	(8 * 1024 * 1024)	/* a download */
+#define RX_AGG_QUIET_PERIODS	2
+
+static u16 rx_agg_reg_of(HAL_DATA_TYPE *pHalData, u8 state)
+{
+	u16 reg = rx_agg_reg_fixed(pHalData);
+
+	switch (state) {
+	case RTW_RX_AGG_IDLE:
+		return RX_AGG_REG_IDLE;
+	case RTW_RX_AGG_LOADED:
+		/* never shorter than the fixed timeout */
+		if ((reg >> 8) >= RX_AGG_TIMEOUT_LOADED)
+			return reg;
+		return (reg & 0x00ff) | (RX_AGG_TIMEOUT_LOADED << 8);
+	default:
+		return reg;
+	}
+}
+
+/* USB 2 only, and only where the loaded state lengthens the fixed timeout */
+static bool rx_agg_can_load(HAL_DATA_TYPE *pHalData)
+{
+	return !pHalData->bSupportUSB3 &&
+		rx_agg_reg_of(pHalData, RTW_RX_AGG_LOADED) !=
+		rx_agg_reg_of(pHalData, RTW_RX_AGG_ACTIVE);
+}
+
+/* agg->mutex held; @write: the chip does not have the state's value yet */
+static void rx_agg_enter(PADAPTER Adapter, u8 state, bool write)
+{
+	struct rtw_rx_agg *agg = &Adapter->recvpriv.rx_agg;
+	u16 reg = rx_agg_reg_of(GET_HAL_DATA(Adapter), state);
+
+	/* the completion handler stops looking for a burst before the chip aggregates again */
+	agg->idle = 0;
+	if (write) {
+		/* a failed write leaves the chip, and so the state, as they were */
+		if (rtw_write16(Adapter, REG_RXDMA_AGG_PG_TH_8814A, reg) != _SUCCESS)
+			return;
+		agg->switches++;
+	}
+	/* without a size threshold no transfer is closed by its size */
+	agg->full_len = (reg & 0x00ff) ? (reg & 0x00ff) * 4096 : ~0U;
+	agg->state = state;
+	agg->quiet = 0;
+	if (state == RTW_RX_AGG_IDLE) {
+		agg->burst_start = jiffies;
+		agg->burst_xfers = 0;
+		agg->idle = 1;
+	}
+}
+
+/* the hardware was just initialized with the fixed setting */
+static void rtl8814au_rx_agg_reset(PADAPTER Adapter)
+{
+	struct rtw_rx_agg *agg;
+
+	/* the bulk-in pipe belongs to the primary adapter */
+	Adapter = GET_PRIMARY_ADAPTER(Adapter);
+	agg = &Adapter->recvpriv.rx_agg;
+
+	mutex_lock(&agg->mutex);
+	rx_agg_enter(Adapter, RTW_RX_AGG_ACTIVE, false);
+	agg->seen_xfers = agg->xfers;
+	agg->seen_full = agg->full;
+	agg->seen_bytes = agg->bytes;
+	mutex_unlock(&agg->mutex);
+}
+
+/* a burst of transfers arrived while idle (usb_rx_agg_account()) */
+void rtl8814au_rx_agg_burst_work(_workitem *work)
+{
+	struct rtw_rx_agg *agg = container_of(work, struct rtw_rx_agg, burst_work);
+	PADAPTER Adapter = container_of(agg, struct recv_priv, rx_agg)->adapter;
+
+	if (!rtw_is_hw_init_completed(Adapter) || RTW_CANNOT_RUN(Adapter))
+		return;
+
+	mutex_lock(&agg->mutex);
+	if (agg->state == RTW_RX_AGG_IDLE)
+		rx_agg_enter(Adapter, RTW_RX_AGG_ACTIVE, true);
+	mutex_unlock(&agg->mutex);
+}
+
+/*
+ * From the watchdog, every 2 s, in a context that may sleep. With @enable
+ * clear, and on USB 3, the fixed setting is put back and kept.
+ */
+void rtl8814au_rx_agg_watchdog(PADAPTER Adapter, u8 enable)
+{
+	HAL_DATA_TYPE *pHalData;
+	struct rtw_rx_agg *agg;
+	u32 xfers, full, bytes;
+
+	/* the bulk-in pipe belongs to the primary adapter */
+	Adapter = GET_PRIMARY_ADAPTER(Adapter);
+	pHalData = GET_HAL_DATA(Adapter);
+	agg = &Adapter->recvpriv.rx_agg;
+
+	if (!rtw_is_hw_init_completed(Adapter) || RTW_CANNOT_RUN(Adapter))
+		return;
+
+	mutex_lock(&agg->mutex);
+	xfers = agg->xfers - agg->seen_xfers;
+	full = agg->full - agg->seen_full;
+	bytes = agg->bytes - agg->seen_bytes;
+	agg->seen_xfers += xfers;
+	agg->seen_full += full;
+	agg->seen_bytes += bytes;
+
+	if (!enable || pHalData->bSupportUSB3) {
+		if (agg->state != RTW_RX_AGG_ACTIVE)
+			rx_agg_enter(Adapter, RTW_RX_AGG_ACTIVE, true);
+		goto out;
+	}
+
+	switch (agg->state) {
+	case RTW_RX_AGG_IDLE:
+		/* steady traffic that never made a burst */
+		if (xfers >= RX_AGG_BUSY_XFERS)
+			rx_agg_enter(Adapter, RTW_RX_AGG_ACTIVE, true);
+		break;
+	case RTW_RX_AGG_ACTIVE:
+		/*
+		 * Few transfers is not enough to call it quiet: bursts of frames
+		 * come as few transfers because they are aggregated, and would
+		 * bring the fixed setting straight back.
+		 */
+		if (xfers < RX_AGG_QUIET_XFERS && bytes <= xfers * RX_AGG_LONE_BYTES) {
+			if (++agg->quiet >= RX_AGG_QUIET_PERIODS)
+				rx_agg_enter(Adapter, RTW_RX_AGG_IDLE, true);
+			break;
+		}
+		agg->quiet = 0;
+		/* a download, and the timeout ends most of its transfers */
+		if (rx_agg_can_load(pHalData) && bytes >= RX_AGG_LOADED_BYTES && full * 2 < xfers)
+			rx_agg_enter(Adapter, RTW_RX_AGG_LOADED, true);
+		break;
+	case RTW_RX_AGG_LOADED:
+		if (bytes < RX_AGG_LOADED_BYTES / 2) {
+			if (++agg->quiet >= RX_AGG_QUIET_PERIODS)
+				rx_agg_enter(Adapter, RTW_RX_AGG_ACTIVE, true);
+		} else {
+			agg->quiet = 0;
+		}
+		break;
+	}
+out:
+	mutex_unlock(&agg->mutex);
+}
+#endif /* CONFIG_RTW_RX_AGG_ADAPTIVE */
+
 static void
 _InitBurstPktLen(PADAPTER Adapter)
 {
@@ -151,29 +368,11 @@ _InitBurstPktLen(PADAPTER Adapter)
 			rtw_write8(Adapter, REG_RXDMA_MODE_8814A, 0x2e);
 		}
 
-		/*
-		 * The RX DMA aggregation threshold, in 4K pages (low byte), and
-		 * its timeout, in 32 us units (high byte). Every bulk-in transfer
-		 * costs the host a fixed amount of work whatever it carries, so
-		 * the transfers are made as large as MAX_RECVBUF_SZ allows with
-		 * room left for one more maximum-size MPDU (plus RX descriptor
-		 * and driver info), up to a 48K threshold; buffers too small for
-		 * more keep the vendor's 20K. The vendor's 1 ms timeout ends the
-		 * transfers of a saturated 80 MHz download at about 35K, 2 ms
-		 * lets them fill to about 44K. A frame that arrives alone waits
-		 * out the timeout.
-		 */
-#if MAX_RECVBUF_SZ >= (48 * 1024 + 11454 + 160)
-		rtw_write16(Adapter, REG_RXDMA_AGG_PG_TH_8814A, 0x400c);
-#elif MAX_RECVBUF_SZ >= (28 * 1024 + 11454 + 160)
-		rtw_write16(Adapter, REG_RXDMA_AGG_PG_TH_8814A, 0x2007);
-#else
-		rtw_write16(Adapter, REG_RXDMA_AGG_PG_TH_8814A, 0x2005); /* dmc agg th 20K */
-#endif
+		rtw_write16(Adapter, REG_RXDMA_AGG_PG_TH_8814A, rx_agg_reg_fixed(pHalData));
 	} else { /* USB3 Mode */
 		/* set burst pkt len=1k */
 		rtw_write8(Adapter, REG_RXDMA_MODE_8814A, 0x0e);
-		rtw_write16(Adapter, REG_RXDMA_AGG_PG_TH_8814A, 0x0a05); /* dmc agg th 20K */
+		rtw_write16(Adapter, REG_RXDMA_AGG_PG_TH_8814A, rx_agg_reg_fixed(pHalData));
 
 		/* set Reg 0xf008[3:4] to 2'00 to disable U1/U2 Mode to avoid 2.5G spur in USB3.0. added by page, 20120712 */
 		rtw_write8(Adapter, 0xf008, rtw_read8(Adapter, 0xf008) & 0xE7);
@@ -187,6 +386,10 @@ _InitBurstPktLen(PADAPTER Adapter)
 
 	if (pHalData->AMPDUBurstMode)
 		rtw_write8(Adapter, REG_SW_AMPDU_BURST_MODE_CTRL_8814A,  0x5F);
+
+#ifdef CONFIG_RTW_RX_AGG_ADAPTIVE
+	rtl8814au_rx_agg_reset(Adapter);
+#endif
 }
 
 

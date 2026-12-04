@@ -336,6 +336,47 @@ using enter_critical section to protect
 #define CONFIG_RTW_USB_RX_NAPI_WALK
 #endif
 
+#if defined(CONFIG_USB_HCI) && defined(CONFIG_USB_RX_AGGREGATION) && defined(PLATFORM_LINUX) && \
+	!defined(CONFIG_USE_USB_BUFFER_ALLOC_RX)
+/*
+ * What the bulk-in transfers look like, for the adaptive RX aggregation
+ * (rtl8814au_rx_agg_watchdog()). The completion handler is the only writer
+ * of the three counters; the controller works on their differences. The
+ * CONFIG_USE_USB_BUFFER_ALLOC_RX completion handler does not count them, so
+ * those builds keep the fixed setting.
+ */
+struct rtw_rx_agg {
+	u32 xfers;		/* transfers that carried data */
+	u32 full;		/* of those, the ones the size threshold closed */
+	u32 bytes;		/* wraps: only differences are used */
+	u32 full_len;		/* a transfer of this length or more was closed by its size */
+
+	/* while every frame is its own transfer, a burst asks for aggregation at once */
+	unsigned long burst_start;
+	u16 burst_xfers;
+	u8 idle;
+	_workitem burst_work;
+
+	/* the controller's own, under the mutex */
+	struct mutex mutex;
+	u8 state;		/* enum rtw_rx_agg_state */
+	u8 quiet;		/* watchdog periods in a row below the state's floor */
+	u32 seen_xfers, seen_full, seen_bytes;
+	u32 switches;		/* register changes at run time */
+};
+
+enum rtw_rx_agg_state {
+	RTW_RX_AGG_ACTIVE,	/* the fixed setting */
+	RTW_RX_AGG_IDLE,	/* no aggregation: a lone frame does not wait for the timeout */
+	RTW_RX_AGG_LOADED,	/* a longer timeout, so a slow host gets fewer, larger transfers */
+};
+
+/* this many transfers within this time while idle: a burst */
+#define RTW_RX_AGG_BURST_XFERS		32
+#define RTW_RX_AGG_BURST_JIFFIES	(HZ / 20 ? HZ / 20 : 1)
+#define CONFIG_RTW_RX_AGG_ADAPTIVE
+#endif
+
 /*
  * One counter per way a bulk-in URB slot leaves the normal submit/complete
  * cycle, exported through ethtool -S as rx_urb_<name>.
@@ -509,6 +550,9 @@ struct recv_priv {
 	u32 rx_urb_retry_ms;	/* backoff: grown by the retry work, reset when an error streak ends */
 	ATOMIC_T rx_urb_err_burst;	/* error completions since the last good one */
 	unsigned long rx_urb_flags;	/* RTW_RX_URB_HALT */
+#endif
+#ifdef CONFIG_RTW_RX_AGG_ADAPTIVE
+	struct rtw_rx_agg rx_agg;
 #endif
 
 #ifdef CONFIG_USB_INTERRUPT_IN_PIPE

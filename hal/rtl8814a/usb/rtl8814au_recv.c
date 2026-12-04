@@ -19,10 +19,24 @@
 
 int	rtl8814au_init_recv_priv(_adapter *padapter)
 {
+#ifdef CONFIG_RTW_RX_AGG_ADAPTIVE
+	struct rtw_rx_agg *agg = &padapter->recvpriv.rx_agg;
+
+	mutex_init(&agg->mutex);
+	_init_workitem(&agg->burst_work, rtl8814au_rx_agg_burst_work, padapter);
+	/* until the hardware is initialized: the fixed setting, nothing counted as full */
+	agg->state = RTW_RX_AGG_ACTIVE;
+	agg->full_len = ~0U;
+#endif
 	return usb_init_recv_priv(padapter, INTERRUPT_MSG_FORMAT_LEN);
 }
 
 void rtl8814au_free_recv_priv(_adapter *padapter)
 {
+#ifdef CONFIG_RTW_RX_AGG_ADAPTIVE
+	/* set up in rtl8814au_init_recv_priv(), which an early init failure skips */
+	if (padapter->recvpriv.rx_agg.burst_work.func)
+		_cancel_workitem_sync(&padapter->recvpriv.rx_agg.burst_work);
+#endif
 	usb_free_recv_priv(padapter, INTERRUPT_MSG_FORMAT_LEN);
 }

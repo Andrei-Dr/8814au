@@ -1793,6 +1793,12 @@ static const char rtw_ethtool_stat_names[][ETH_GSTRING_LEN] = {
 	"sta_tim_wake",		/* TIM answers due: the AP held frames for us while awake */
 	"sta_flow_wake",	/* keep-alives due because a flow toward us went silent */
 	"rfk_away",		/* RF calibrations while linked with an away/back due to the AP */
+#ifdef CONFIG_RTW_RX_AGG_ADAPTIVE
+	"rx_agg_xfers",		/* bulk-in transfers that carried data */
+	"rx_agg_full",		/* of those, closed by the aggregation size threshold */
+	"rx_agg_state",		/* enum rtw_rx_agg_state: 0 fixed setting, 1 idle, 2 loaded */
+	"rx_agg_switches",	/* changes of the aggregation setting at run time */
+#endif
 };
 
 static void rtw_ethtool_get_drvinfo(struct net_device *ndev, struct ethtool_drvinfo *info)
@@ -1847,6 +1853,13 @@ static void rtw_ethtool_get_stats(struct net_device *ndev, struct ethtool_stats 
 	data[i++] = self->mlmeextpriv.tim_wake_cnt;
 	data[i++] = self->mlmeextpriv.flow_wake_cnt;
 	data[i++] = adapter_to_rfctl(self)->rfk_away_cnt;
+#ifdef CONFIG_RTW_RX_AGG_ADAPTIVE
+	precvpriv = &GET_PRIMARY_ADAPTER(padapter)->recvpriv;
+	data[i++] = precvpriv->rx_agg.xfers;
+	data[i++] = precvpriv->rx_agg.full;
+	data[i++] = precvpriv->rx_agg.state;
+	data[i++] = precvpriv->rx_agg.switches;
+#endif
 }
 
 static const struct ethtool_ops rtw_ethtool_ops = {

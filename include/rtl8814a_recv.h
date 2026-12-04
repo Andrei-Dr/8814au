@@ -170,6 +170,10 @@
 #ifdef CONFIG_USB_HCI
 	s32 rtl8814au_init_recv_priv(PADAPTER padapter);
 	void rtl8814au_free_recv_priv(PADAPTER padapter);
+#ifdef CONFIG_RTW_RX_AGG_ADAPTIVE
+	void rtl8814au_rx_agg_burst_work(_workitem *work);
+	void rtl8814au_rx_agg_watchdog(PADAPTER Adapter, u8 enable);
+#endif
 #endif
 
 #ifdef CONFIG_PCI_HCI

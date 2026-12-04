@@ -13836,6 +13836,18 @@ void dm_DynamicUsbTxAgg(_adapter *padapter, u8 from_timer)
 	u8 cur_wireless_mode = WIRELESS_INVALID;
 
 #ifdef CONFIG_USB_RX_AGGREGATION
+#ifdef CONFIG_RTW_RX_AGG_ADAPTIVE
+	if (IS_HARDWARE_TYPE_8814AU(padapter)) {
+		/*
+		 * Its own rule, called when switched off as well so that it puts
+		 * the fixed setting back. The module parameter is read here, so
+		 * a write to it in sysfs takes effect at the next period.
+		 */
+		rtl8814au_rx_agg_watchdog(padapter,
+			registry_par->dynamic_agg_enable && rtw_dynamic_agg_enable);
+		return;
+	}
+#endif
 	if (!registry_par->dynamic_agg_enable)
 		return;
 
