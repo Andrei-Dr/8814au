@@ -2197,7 +2197,8 @@ int rtw_check_beacon_data(_adapter *padapter, u8 *pbuf,  int len)
 	if (pregistrypriv->wmm_enable) {
 		for (p = ie + _BEACON_IE_OFFSET_; ; p += (ie_len + 2)) {
 			p = rtw_get_ie(p, _VENDOR_SPECIFIC_IE_, &ie_len, ie + pbss_network->IELength - p);
-			if ((p) && _rtw_memcmp(p + 2, WMM_PARA_IE, 6)) {
+			/* OUI, type, subtype, version, then QoS Info, a reserved byte and four AC records */
+			if (p && ie_len >= 6 + sizeof(struct WMM_para_element) && _rtw_memcmp(p + 2, WMM_PARA_IE, 6)) {
 				pmlmepriv->qospriv.qos_option = 1;
 
 				*(p + 8) |= BIT(7); /* QoS Info, support U-APSD */
