@@ -409,12 +409,12 @@ extern void rtw_init_timer(_timer *ptimer, void *padapter, void *pfunc, void *ct
 #if defined(PLATFORM_LINUX) && defined(CONFIG_DEBUG_LOCK_ALLOC)
 /*
  * lockdep tells locks apart by the static lock_class_key that spin_lock_init()
- * declares where it expands. Expanded once inside a wrapper function, it puts
- * every driver lock initialized through the wrapper into one class, and any
- * nesting of two different driver locks reads as recursive locking. These
- * macros give each call site its own class, named after the call site's
- * argument. Without lockdep they are not defined and the wrappers stay the
- * plain functions they are.
+ * and mutex_init() declare where they expand. Expanded once inside a wrapper
+ * function, they put every driver lock initialized through the wrapper into
+ * one class, and any nesting of two different driver locks reads as recursive
+ * locking. These macros give each call site its own class, named after the
+ * call site's argument. Without lockdep they are not defined and the wrappers
+ * stay the plain functions they are.
  */
 #define _rtw_spinlock_init(plock)					\
 	do {								\
@@ -434,6 +434,16 @@ extern void rtw_init_timer(_timer *ptimer, void *padapter, void *pfunc, void *ct
 		(_rtw_init_queue)(__rtw_queue);				\
 		lockdep_set_class_and_name(&__rtw_queue->lock,		\
 					   &__rtw_queue_key, #pqueue "->lock"); \
+	} while (0)
+
+#define _rtw_mutex_init(pmutex)						\
+	do {								\
+		static struct lock_class_key __rtw_mutex_key;		\
+		_mutex *__rtw_mutex = (pmutex);				\
+									\
+		(_rtw_mutex_init)(__rtw_mutex);				\
+		lockdep_set_class_and_name(__rtw_mutex, &__rtw_mutex_key, \
+					   #pmutex);			\
 	} while (0)
 #endif /* PLATFORM_LINUX && CONFIG_DEBUG_LOCK_ALLOC */
 

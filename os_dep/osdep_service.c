@@ -1330,7 +1330,7 @@ inline void _rtw_wait_for_comp(_completion *comp)
 #endif
 }
 
-void	_rtw_mutex_init(_mutex *pmutex)
+void	(_rtw_mutex_init)(_mutex *pmutex)
 {
 #ifdef PLATFORM_LINUX
 
