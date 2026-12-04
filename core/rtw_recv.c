@@ -2876,6 +2876,17 @@ union recv_frame *recvframe_chk_defrag(PADAPTER padapter, union recv_frame *prec
 		goto chk_mic;
 	}
 
+	/*
+	 * A frame to a group address is never fragmented. One that claims to
+	 * be a fragment would otherwise wait here to be joined with whatever
+	 * comes next from the same transmitter.
+	 */
+	if (IS_MCAST(pfhdr->attrib.ra)) {
+		rtw_rx_drop(&padapter->recvpriv, RTW_RX_DROP_DEFRAG);
+		rtw_free_recvframe(precv_frame, pfree_recv_queue);
+		return NULL;
+	}
+
 	psta_addr = pfhdr->attrib.ta;
 	psta = rtw_get_stainfo(pstapriv, psta_addr);
 	if (psta == NULL) {
