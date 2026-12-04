@@ -880,6 +880,8 @@ static s32 pre_xmitframe(_adapter *padapter, struct xmit_frame *pxmitframe)
 	struct mlme_priv *pmlmepriv = &padapter->mlmepriv;
 	/* the frame is queued because no xmit buffer was free */
 	bool no_buf = _FALSE;
+	/* the frame is queued for the xmit tasklet, which is started for it */
+	bool start = _FALSE;
 
 	_enter_critical_bh(&pxmitpriv->lock, &irqL);
 
@@ -893,6 +895,17 @@ static s32 pre_xmitframe(_adapter *padapter, struct xmit_frame *pxmitframe)
 
 	if (DEV_STA_LG_NUM(padapter->dvobj))
 		goto enqueue;
+
+	/*
+	 * The xmit tasklet is sending queued frames on another CPU, and those
+	 * it took off the queues may not have their sequence numbers yet: a
+	 * frame sent from here could be numbered before them (see
+	 * rtl8814au_xmit_tasklet()). It is queued behind them instead.
+	 */
+	if (smp_load_acquire(&pxmitpriv->xmit_draining)) {
+		start = _TRUE;
+		goto enqueue;
+	}
 
 	pxmitbuf = rtw_alloc_xmitbuf(pxmitpriv);
 	if (pxmitbuf == NULL) {
@@ -923,6 +936,10 @@ enqueue:
 		pxmitpriv->tx_drop++;
 		return _TRUE;
 	}
+
+	/* a run that is over by now did not see the frame: one more */
+	if (start)
+		tasklet_hi_schedule(&pxmitpriv->xmit_tasklet);
 
 	/*
 	 * Every free of a data xmit buffer starts the xmit tasklet when frames

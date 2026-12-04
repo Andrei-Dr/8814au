@@ -807,6 +807,7 @@ struct	xmit_priv	{
 	u8   vcs_setting;
 	u8	vcs;
 	u8	vcs_type;
+	u8	xmit_draining;	/* the xmit tasklet is sending queued data frames: none goes out past them */
 	/* u16  rts_thresh; */
 
 	u64	tx_bytes;

@@ -227,6 +227,19 @@ void rtl8814au_xmit_tasklet(void *priv)
 	_adapter *padapter = (_adapter *)priv;
 	struct xmit_priv *pxmitpriv = &padapter->xmitpriv;
 
+	/*
+	 * A data frame got its PN at the transmit entry; it gets its sequence
+	 * number when it is copied into the xmit buffer. A frame sent from the
+	 * transmit entry on another CPU while this run holds frames it took
+	 * off the queues would be numbered before them: a lower sequence
+	 * number with a higher PN, and the receiver drops the frame numbered
+	 * after it as a replay, with or without a block-ack session.
+	 * pre_xmitframe() queues behind this run instead. The mark is set
+	 * before the first frame is taken, which needs the lock
+	 * pre_xmitframe() tests it under.
+	 */
+	WRITE_ONCE(pxmitpriv->xmit_draining, 1);
+
 	while (1) {
 		if (RTW_CANNOT_TX(padapter)) {
 			RTW_INFO("xmit_tasklet => bDriverStopped or bSurpriseRemoved or bWritePortCancel\n");
@@ -242,6 +255,12 @@ void rtl8814au_xmit_tasklet(void *priv)
 			break;
 
 	}
+
+	/*
+	 * Every frame of this run is numbered by now. A frame queued behind
+	 * the run has started the tasklet again.
+	 */
+	smp_store_release(&pxmitpriv->xmit_draining, 0);
 
 }
 
