@@ -1839,13 +1839,16 @@ static sint aes_decipher(u8 *key, uint	hdrlen,
 	aes128k128d(key, ctr_preload, aes_out);
 	bitwise_xor(aes_out, padded_buffer, chain_buffer);
 
-	/* compare it with the MIC behind the payload */
-	for (i = 0; i < 8; i++) {
-		if (pframe[hdrlen + 8 + plen - 8 + i] != chain_buffer[i]) {
-			RTW_INFO("aes_decipher:mic check error mic[%d]: pframe(%x) != computed(%x)\n",
-				i, pframe[hdrlen + 8 + plen - 8 + i], chain_buffer[i]);
-			res = _FAIL;
-		}
+	/*
+	 * Compare it with the MIC behind the payload: all of it, wherever
+	 * the first difference is, and without logging what was computed.
+	 * That is the MIC this frame would have needed.
+	 */
+	for (i = 0, j = 0; i < 8; i++)
+		j |= pframe[hdrlen + 8 + plen - 8 + i] ^ chain_buffer[i];
+	if (j) {
+		RTW_INFO("aes_decipher: MIC check failed\n");
+		res = _FAIL;
 	}
 	return res;
 }

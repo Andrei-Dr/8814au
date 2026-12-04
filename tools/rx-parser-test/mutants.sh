@@ -322,11 +322,13 @@ mutant "A-MSDU: subframe source not checked" $M \
 
 S=rtw_security.c
 mutant "CCMP: MIC mismatch not reported" $S \
-	's/pframe\(%x\) != computed\(%x\)\\n",\n\t\t\t\ti, pframe\[hdrlen \+ 8 \+ plen - 8 \+ i\], chain_buffer\[i\]\);\n\t\t\tres = _FAIL;/pframe(%x) != computed(%x)\\n",\n\t\t\t\ti, pframe[hdrlen + 8 + plen - 8 + i], chain_buffer[i]);/'
+	's/RTW_INFO\("aes_decipher: MIC check failed\\n"\);\n\t\tres = _FAIL;/RTW_INFO("aes_decipher: MIC check failed\\n");/'
 mutant "CCMP: payload without room for a MIC accepted" $S \
 	's/\tif \(plen < 8\)\n\t\treturn _FAIL;\n//'
 mutant "CCMP: MIC compared at the wrong offset" $S \
-	's/if \(pframe\[hdrlen \+ 8 \+ plen - 8 \+ i\] != chain_buffer\[i\]\) \{/if (pframe[hdrlen + plen - 8 + i] != chain_buffer[i]) {/'
+	's/j \|= pframe\[hdrlen \+ 8 \+ plen - 8 \+ i\] \^ chain_buffer\[i\];/j |= pframe[hdrlen + plen - 8 + i] ^ chain_buffer[i];/'
+mutant "CCMP: only the last byte of the MIC compared" $S \
+	's/j \|= pframe\[hdrlen \+ 8 \+ plen - 8 \+ i\] \^ chain_buffer\[i\];/j = pframe[hdrlen + 8 + plen - 8 + i] ^ chain_buffer[i];/'
 mutant "CCMP: MIC over one block less of the payload" $S \
 	's/(\tpayload_remainder = \(plen - 8\) % 16;\n\tnum_blocks = \(plen - 8\) \/ 16;\n\n\t\/\* Find start of payload \*\/)/\tpayload_remainder = 0;\n\tnum_blocks = (plen - 8) \/ 16;\n\n\t\/* Find start of payload *\//'
 # errors the two directions would share: only the known answers see these
