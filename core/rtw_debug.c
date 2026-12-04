@@ -2828,6 +2828,80 @@ int proc_get_rx_signal(struct seq_file *m, void *v)
 	return 0;
 }
 
+#ifdef CONFIG_RTW_RX_SELFTEST
+/*
+ * RX self-test (debug builds only, root only). The device cannot be made to
+ * send a malformed transfer, so this takes one from user space: each write
+ * to rx_selftest is handled as one bulk-in transfer, through the same
+ * recvbuf2recvframe() and in a buffer laid out like the one a URB completes
+ * into. What lies behind the transfer in that buffer is filled with a
+ * marker, so a frame that reaches a capture with marker bytes in it was read
+ * past its transfer. tools/rx-parser-test writes the transfers to feed.
+ * The proc nodes are world-writable, so the write asks for CAP_NET_ADMIN.
+ */
+static const u8 rx_selftest_marker[8] = { 0xd6, 0x9b, 0x5a, 0xc3, 0x11, 0x7e, 0xe2, 0x4d };
+static DEFINE_MUTEX(rx_selftest_mutex);
+
+int recvbuf2recvframe(PADAPTER padapter, void *ptr);
+
+int proc_get_rx_selftest(struct seq_file *m, void *v)
+{
+	int i;
+
+	RTW_PRINT_SEL(m, "write one bulk-in transfer (at most %d bytes) per write; marker behind it:", MAX_RECVBUF_SZ);
+	for (i = 0; i < sizeof(rx_selftest_marker); i++)
+		_RTW_PRINT_SEL(m, " %02x", rx_selftest_marker[i]);
+	_RTW_PRINT_SEL(m, "\n");
+	return 0;
+}
+
+ssize_t proc_set_rx_selftest(struct file *file, const char __user *buffer, size_t count, loff_t *pos, void *data)
+{
+	struct net_device *dev = data;
+	_adapter *padapter = GET_PRIMARY_ADAPTER((_adapter *)rtw_netdev_priv(dev));
+	_pkt *skb;
+	u32 room, i;
+	ssize_t ret = count;
+
+	if (!capable(CAP_NET_ADMIN))
+		return -EPERM;
+	if (count == 0 || count > MAX_RECVBUF_SZ)
+		return -EINVAL;
+
+	/* as usb_read_port() allocates and aligns a receive buffer */
+	skb = rtw_skb_alloc(MAX_RECVBUF_SZ + RECVBUFF_ALIGN_SZ);
+	if (!skb)
+		return -ENOMEM;
+	skb_reserve(skb, RECVBUFF_ALIGN_SZ - ((SIZE_PTR)skb->data & (RECVBUFF_ALIGN_SZ - 1)));
+
+	room = skb_tailroom(skb);
+	for (i = 0; i < room; i++)
+		skb->data[i] = rx_selftest_marker[i % sizeof(rx_selftest_marker)];
+	if (count > room || copy_from_user(skb->data, buffer, count)) {
+		rtw_skb_free(skb);
+		return -EFAULT;
+	}
+	skb_put(skb, count);
+
+	/*
+	 * In place of the RX walker: one transfer at a time, the real walker
+	 * kept out (usb_rx_walk_hold), and only while the device receives.
+	 */
+	mutex_lock(&rx_selftest_mutex);
+	if (!rtw_is_hw_init_completed(padapter) || RTW_CANNOT_RX(padapter)) {
+		ret = -ENETDOWN;
+	} else {
+		usb_rx_walk_hold(padapter);
+		recvbuf2recvframe(padapter, skb);
+		usb_rx_walk_release(padapter);
+	}
+	mutex_unlock(&rx_selftest_mutex);
+
+	rtw_skb_free(skb);
+	return ret;
+}
+#endif /* CONFIG_RTW_RX_SELFTEST */
+
 ssize_t proc_set_rx_signal(struct file *file, const char __user *buffer, size_t count, loff_t *pos, void *data)
 {
 	struct net_device *dev = data;

@@ -892,6 +892,26 @@ u32 usb_read_port(struct intf_hdl *pintfhdl, u32 addr, u32 cnt, u8 *rmem)
 }
 #else	/* CONFIG_USE_USB_BUFFER_ALLOC_RX */
 
+#ifdef CONFIG_RTW_RX_SELFTEST
+/*
+ * Keep the RX walk (recvbuf2recvframe) to the caller: whoever walks receive
+ * buffers stays out between hold and release. Process context; the caller
+ * runs with bottom halves off until the release. Only the RX self-test of
+ * debug builds uses it, to walk a buffer of its own.
+ */
+void usb_rx_walk_hold(_adapter *padapter)
+{
+	tasklet_disable(&padapter->recvpriv.recv_tasklet);
+	local_bh_disable();
+}
+
+void usb_rx_walk_release(_adapter *padapter)
+{
+	tasklet_enable(&padapter->recvpriv.recv_tasklet);
+	local_bh_enable();
+}
+#endif /* CONFIG_RTW_RX_SELFTEST */
+
 /* Slots waiting on recv_buf_pending_queue to be resubmitted (ethtool gauge). */
 u32 usb_rx_urb_parked(_adapter *padapter)
 {

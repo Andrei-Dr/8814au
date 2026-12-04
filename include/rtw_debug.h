@@ -381,6 +381,12 @@ int proc_get_huawei_trx_info(struct seq_file *m, void *v);
 
 int proc_get_rx_signal(struct seq_file *m, void *v);
 ssize_t proc_set_rx_signal(struct file *file, const char __user *buffer, size_t count, loff_t *pos, void *data);
+#if defined(CONFIG_USB_HCI) && !defined(CONFIG_USE_USB_BUFFER_ALLOC_RX)
+/* debug builds: feed a buffer through the RX path as a bulk-in transfer */
+#define CONFIG_RTW_RX_SELFTEST
+int proc_get_rx_selftest(struct seq_file *m, void *v);
+ssize_t proc_set_rx_selftest(struct file *file, const char __user *buffer, size_t count, loff_t *pos, void *data);
+#endif
 int proc_get_hw_status(struct seq_file *m, void *v);
 ssize_t proc_set_hw_status(struct file *file, const char __user *buffer, size_t count, loff_t *pos, void *data);
 int proc_get_mac_rptbuf(struct seq_file *m, void *v);

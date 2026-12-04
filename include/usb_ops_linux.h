@@ -71,6 +71,11 @@ void usb_read_mem(struct intf_hdl *pintfhdl, u32 addr, u32 cnt, u8 *rmem);
 void usb_write_mem(struct intf_hdl *pintfhdl, u32 addr, u32 cnt, u8 *wmem);
 
 void usb_read_port_cancel(struct intf_hdl *pintfhdl);
+#ifndef CONFIG_USE_USB_BUFFER_ALLOC_RX
+/* the RX self-test of debug builds walks a buffer itself: see usb_ops_linux.c */
+void usb_rx_walk_hold(_adapter *padapter);
+void usb_rx_walk_release(_adapter *padapter);
+#endif
 #ifdef CONFIG_RTW_RX_URB_RECOVERY
 u32 usb_rx_urb_parked(_adapter *padapter);
 void usb_rx_urb_retry_work(struct work_struct *work);
