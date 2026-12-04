@@ -15705,10 +15705,14 @@ u8 setkey_hdl(_adapter *padapter, u8 *pbuf)
 	if (is_wep_enc(pparm->algorithm) && check_mlmeinfo_state(pmlmeext, WIFI_FW_STATION_STATE) &&
 	    _rtw_camctl_chk_cap(padapter, SEC_CAP_CHK_BMC)) {
 		struct set_stakey_parm	sta_pparm;
+		struct sta_info *ap_sta = rtw_get_stainfo(&padapter->stapriv, get_bssid(&padapter->mlmepriv));
 
 		_rtw_memset(&sta_pparm, 0, sizeof(struct set_stakey_parm));
 		sta_pparm.algorithm = pparm->algorithm;
 		sta_pparm.keyid = pparm->keyid;
+		/* before the key bytes are copied (rtw_tx_key_in_hw()) */
+		if (ap_sta)
+			sta_pparm.tx_key_gen = rtw_tx_key_cmd_gen(ap_sta);
 		_rtw_memcpy(sta_pparm.key, pparm->key, 16);
 		_rtw_memcpy(sta_pparm.addr, get_bssid(&padapter->mlmepriv), ETH_ALEN);
 		set_stakey_hdl(padapter, (u8 *)&sta_pparm);
@@ -15741,6 +15745,8 @@ void rtw_ap_wep_pk_setting(_adapter *adapter, struct sta_info *psta)
 			sta_pparm.keyid = keyid;
 			sta_pparm.gk = 0;
 			sta_pparm.rx_key_gen = 0;
+			/* before the key bytes are copied (rtw_tx_key_in_hw()) */
+			sta_pparm.tx_key_gen = rtw_tx_key_cmd_gen(psta);
 			_rtw_memcpy(sta_pparm.key, &(psecuritypriv->dot11DefKey[keyid].skey[0]), 16);
 			_rtw_memcpy(sta_pparm.addr, psta->cmn.mac_addr, ETH_ALEN);
 
@@ -15835,7 +15841,7 @@ write_to_cam:
 			ctrl |= BIT(6);
 		write_cam(padapter, cam_id, ctrl, pparm->addr, pparm->key);
 		if (!pparm->gk)
-			psta->pairwise_key_in_hw = _TRUE;
+			rtw_tx_key_in_hw(psta, pparm->tx_key_gen);
 	}
 	ret = H2C_SUCCESS_RSP;
 

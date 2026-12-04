@@ -946,10 +946,9 @@ exit:
 }
 
 /* any station allocated can be searched by hash list */
-struct sta_info *rtw_get_stainfo(struct sta_priv *pstapriv, const u8 *hwaddr)
+/* rtw_get_stainfo() for a caller that holds sta_hash_lock */
+struct sta_info *rtw_get_stainfo_locked(struct sta_priv *pstapriv, const u8 *hwaddr)
 {
-
-	_irqL	 irqL;
 
 	_list	*plist, *phead;
 
@@ -972,8 +971,6 @@ struct sta_info *rtw_get_stainfo(struct sta_priv *pstapriv, const u8 *hwaddr)
 
 	index = wifi_mac_hash(addr);
 
-	_enter_critical_bh(&pstapriv->sta_hash_lock, &irqL);
-
 	phead = &(pstapriv->sta_hash[index]);
 	plist = get_next(phead);
 
@@ -990,9 +987,18 @@ struct sta_info *rtw_get_stainfo(struct sta_priv *pstapriv, const u8 *hwaddr)
 		plist = get_next(plist);
 	}
 
+	return psta;
+}
+
+struct sta_info *rtw_get_stainfo(struct sta_priv *pstapriv, const u8 *hwaddr)
+{
+	_irqL irqL;
+	struct sta_info *psta;
+
+	_enter_critical_bh(&pstapriv->sta_hash_lock, &irqL);
+	psta = rtw_get_stainfo_locked(pstapriv, hwaddr);
 	_exit_critical_bh(&pstapriv->sta_hash_lock, &irqL);
 	return psta;
-
 }
 
 u32 rtw_init_bcmc_stainfo(_adapter *padapter)

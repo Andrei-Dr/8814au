@@ -2682,7 +2682,7 @@ exit:
 }
 #endif /* CONFIG_RTW_MACADDR_ACL */
 
-static u8 ap_set_sta_key(_adapter *adapter, const u8 *addr, u8 alg, const u8 *key, u8 keyid, u8 gk, u8 rx_key_gen)
+static u8 ap_set_sta_key(_adapter *adapter, const u8 *addr, u8 alg, const u8 *key, u8 keyid, u8 gk, u8 rx_key_gen, u8 tx_key_gen)
 {
 	struct cmd_priv *cmdpriv = &adapter->cmdpriv;
 	struct cmd_obj *cmd;
@@ -2710,6 +2710,7 @@ static u8 ap_set_sta_key(_adapter *adapter, const u8 *addr, u8 alg, const u8 *ke
 	_rtw_memcpy(param->key, key, 16);
 	param->gk = gk;
 	param->rx_key_gen = rx_key_gen;
+	param->tx_key_gen = tx_key_gen;
 
 	res = rtw_enqueue_cmd(cmdpriv, cmd);
 
@@ -2719,13 +2720,15 @@ exit:
 
 u8 rtw_ap_set_sta_key(_adapter *adapter, const u8 *addr, u8 alg, const u8 *key, u8 keyid, u8 gk)
 {
-	return ap_set_sta_key(adapter, addr, alg, key, keyid, gk, 0);
+	return ap_set_sta_key(adapter, addr, alg, key, keyid, gk, 0, 0);
 }
 
 u8 rtw_ap_set_pairwise_key(_adapter *padapter, struct sta_info *psta)
 {
 	/* a pairwise key that replaces one (rtw_rx_key_install()): this command carries the replacement */
 	u8 rx_key_gen = rtw_rx_key_cmd_gen(&psta->rx_key);
+	/* before the key bytes are copied (rtw_tx_key_in_hw()) */
+	u8 tx_key_gen = rtw_tx_key_cmd_gen(psta);
 	u8 res;
 
 	res = ap_set_sta_key(padapter
@@ -2735,6 +2738,7 @@ u8 rtw_ap_set_pairwise_key(_adapter *padapter, struct sta_info *psta)
 		, 0
 		, 0
 		, rx_key_gen
+		, tx_key_gen
 	);
 	/* no command will write the key: the software paths use it already, so does its replay state */
 	if (res != _SUCCESS)

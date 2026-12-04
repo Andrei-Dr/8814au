@@ -4030,6 +4030,22 @@ void dump_bcn_qinfo_8814a(void *sel, struct bcn_qinfo_8814a *info, u32 pkt_num, 
 		     );
 }
 
+/* packets waiting in the MAC's eight AC queues (the counts dump_mac_qinfo_8814a prints) */
+u32 rtl8814a_tx_ac_queued(_adapter *adapter)
+{
+	static const u16 reg[] = {
+		REG_Q0_Q1_INFO_8814A, REG_Q2_Q3_INFO_8814A, REG_Q4_Q5_INFO_8814A, REG_Q6_Q7_INFO_8814A
+	};
+	u32 v, n = 0;
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(reg); i++) {
+		v = rtw_read32(adapter, reg[i]);
+		n += (v & 0xFFF) + ((v >> 15) & 0xFFF);
+	}
+	return n;
+}
+
 void dump_mac_qinfo_8814a(void *sel, _adapter *adapter)
 {
 	u32 q0_info;

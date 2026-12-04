@@ -1422,9 +1422,20 @@ static int rtw_cfg80211_ap_set_encryption(struct net_device *dev, struct ieee_pa
 	if (psecuritypriv->dot11AuthAlgrthm == dot11AuthAlgrthm_8021X && psta) { /* psk/802_1x */
 		if (param->u.crypt.set_tx == 1) {
 			/* pairwise key */
+			/* a cipher the slot does not take changes nothing: no wait, the key stays */
+			if (!rtw_key_alg_pairwise(param->u.crypt.alg)) {
+				RTW_WARN(FUNC_ADPT_FMT" set pairwise key of "MAC_FMT", not support\n"
+					, FUNC_ADPT_ARG(padapter), MAC_ARG(psta->cmn.mac_addr));
+				goto exit;
+			}
 			/* the key the station already has, handed over again: nothing starts over */
 			if (rtw_pairwise_key_reinstall(psta, rtw_key_alg_cipher(param->u.crypt.alg, param->u.crypt.key_len)
 							, param->u.crypt.key, param->u.crypt.key_len))
+				goto exit;
+			/* a key the MAC holds lets its frames out before it goes; the key and the number change in one step */
+			psta = rtw_tx_key_handover_begin(padapter, psta
+				, rtw_key_alg_cipher(param->u.crypt.alg, param->u.crypt.key_len) != _NO_PRIVACY_);
+			if (!psta)
 				goto exit;
 			_rtw_memcpy(psta->dot118021x_UncstKey.skey,  param->u.crypt.key, (param->u.crypt.key_len > 16 ? 16 : param->u.crypt.key_len));
 
@@ -1457,13 +1468,10 @@ static int rtw_cfg80211_ap_set_encryption(struct net_device *dev, struct ieee_pa
 					, FUNC_ADPT_ARG(padapter), MAC_ARG(psta->cmn.mac_addr)
 					, param->u.crypt.idx);
 				psta->dot118021XPrivacy = _NO_PRIVACY_;
-			} else {
-				RTW_WARN(FUNC_ADPT_FMT" set pairwise key of "MAC_FMT", not support\n"
-					, FUNC_ADPT_ARG(padapter), MAC_ARG(psta->cmn.mac_addr));
-				goto exit;
 			}
 
 			psta->dot11txpn.val = RTW_GET_LE64(param->u.crypt.seq);
+			rtw_tx_key_handover_end(psta);
 			psta->dot11rxpn.val = RTW_GET_LE64(param->u.crypt.seq);
 			rtw_rx_key_install(padapter, &psta->rx_key, psta->dot118021XPrivacy, RTW_GET_LE64(param->u.crypt.seq), _TRUE);
 			psta->ieee8021x_blocked = _FALSE;
@@ -1632,6 +1640,11 @@ static int rtw_cfg80211_set_encryption(struct net_device *dev, struct ieee_param
 					if (rtw_pairwise_key_reinstall(psta, rtw_key_alg_cipher(param->u.crypt.alg, param->u.crypt.key_len)
 									, param->u.crypt.key, param->u.crypt.key_len))
 						goto exit;
+					/* a key the MAC holds lets its frames out before it goes; the key and the number change in one step */
+					psta = rtw_tx_key_handover_begin(padapter, psta
+						, rtw_key_alg_cipher(param->u.crypt.alg, param->u.crypt.key_len) != _NO_PRIVACY_);
+					if (!psta)
+						goto exit;
 					_rtw_memcpy(psta->dot118021x_UncstKey.skey,  param->u.crypt.key, (param->u.crypt.key_len > 16 ? 16 : param->u.crypt.key_len));
 					if (strcmp(param->u.crypt.alg, "TKIP") == 0) { /* set mic key */
 						_rtw_memcpy(psta->dot11tkiptxmickey.skey, &(param->u.crypt.key[16]), 8);
@@ -1639,6 +1652,7 @@ static int rtw_cfg80211_set_encryption(struct net_device *dev, struct ieee_param
 						padapter->securitypriv.busetkipkey = _FALSE;
 					}
 					psta->dot11txpn.val = RTW_GET_LE64(param->u.crypt.seq);
+					rtw_tx_key_handover_end(psta);
 					psta->dot11rxpn.val = RTW_GET_LE64(param->u.crypt.seq);
 					rtw_rx_key_install(padapter, &psta->rx_key, psta->dot118021XPrivacy, RTW_GET_LE64(param->u.crypt.seq), _TRUE);
 					psta->bpairwise_key_installed = _TRUE;

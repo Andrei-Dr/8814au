@@ -514,6 +514,12 @@ static inline u8 rtw_key_alg_cipher(const char *alg, u32 key_len)
 	return _NO_PRIVACY_;
 }
 
+/* whether a pairwise set-key call names a cipher the slot takes, or "none" */
+static inline bool rtw_key_alg_pairwise(const char *alg)
+{
+	return rtw_key_alg_cipher(alg, 0) != _NO_PRIVACY_ || strcmp(alg, "none") == 0;
+}
+
 bool rtw_pairwise_key_reinstall(struct sta_info *psta, u8 cipher, const u8 *key, u32 key_len);
 bool rtw_group_key_reinstall(struct security_priv *sec, u32 idx, u8 cipher, const u8 *key, u32 key_len);
 #ifdef CONFIG_IEEE80211W

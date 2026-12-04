@@ -1710,6 +1710,8 @@ u8 rtw_setstakey_cmd(_adapter *padapter, struct sta_info *sta, u8 key_type, bool
 	u8	res = _SUCCESS;
 	/* a pairwise key that replaces one (rtw_rx_key_install()): this command carries the replacement */
 	u8	rx_key_gen = key_type != GROUP_KEY ? rtw_rx_key_cmd_gen(&sta->rx_key) : 0;
+	/* before the key bytes are copied: a hand-over in between leaves the command behind (rtw_tx_key_in_hw()) */
+	u8	tx_key_gen = rtw_tx_key_cmd_gen(sta);
 
 
 	psetstakey_para = (struct set_stakey_parm *)rtw_zmalloc(sizeof(struct set_stakey_parm));
@@ -1738,6 +1740,7 @@ u8 rtw_setstakey_cmd(_adapter *padapter, struct sta_info *sta, u8 key_type, bool
 #endif /* CONFIG_TDLS */
 
 	psetstakey_para->rx_key_gen = rx_key_gen;
+	psetstakey_para->tx_key_gen = tx_key_gen;
 
 	/* jeff: set this becasue at least sw key is ready */
 	padapter->securitypriv.busetkipkey = _TRUE;

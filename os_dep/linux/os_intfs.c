@@ -1769,7 +1769,9 @@ int rtw_init_netdev_name(struct net_device *pnetdev, const char *ifname)
  * share of this interface's rx_dropped), then the RX URB slot counters (struct rtw_rx_urb_stats) and
  * four gauges. The URBs belong to the primary adapter; every interface
  * reports them. Then the link liveness counters of the interface itself and
- * the RF calibrations of the device.
+ * the RF calibrations of the device, the adaptive RX aggregation counters
+ * (when built), then the transmit side of the key hand-overs of the
+ * interface.
  */
 static const char rtw_ethtool_stat_names[][ETH_GSTRING_LEN] = {
 	/* in the order of enum rtw_rx_drop_reason: every drop reason, then every skip reason */
@@ -1799,6 +1801,10 @@ static const char rtw_ethtool_stat_names[][ETH_GSTRING_LEN] = {
 	"rx_agg_state",		/* enum rtw_rx_agg_state: 0 fixed setting, 1 idle, 2 loaded */
 	"rx_agg_switches",	/* changes of the aggregation setting at run time */
 #endif
+	/* the transmit side of a key hand-over (rtw_tx_key.h) */
+	"tx_drop_rekey",	/* data frames refused while the frames of a key being replaced or removed left */
+	"tx_drop_key_stale",	/* frames marked for the MAC whose key had left the security CAM */
+	"tx_key_drain_timeout",	/* hand-overs that went on with frames of the old key still on their way */
 };
 
 static void rtw_ethtool_get_drvinfo(struct net_device *ndev, struct ethtool_drvinfo *info)
@@ -1828,6 +1834,7 @@ static void rtw_ethtool_get_stats(struct net_device *ndev, struct ethtool_stats 
 	_adapter *self = (_adapter *)rtw_netdev_priv(ndev);
 	_adapter *padapter = self;
 	struct recv_priv *precvpriv = &padapter->recvpriv;
+	struct xmit_priv *pxmitpriv = &self->xmitpriv;
 #ifdef CONFIG_RTW_RX_URB_RECOVERY
 	struct rtw_rx_urb_stats *s;
 #endif
@@ -1860,6 +1867,9 @@ static void rtw_ethtool_get_stats(struct net_device *ndev, struct ethtool_stats 
 	data[i++] = precvpriv->rx_agg.state;
 	data[i++] = precvpriv->rx_agg.switches;
 #endif
+	data[i++] = ATOMIC_READ(&pxmitpriv->tx_drop_rekey);
+	data[i++] = ATOMIC_READ(&pxmitpriv->tx_drop_key_stale);
+	data[i++] = ATOMIC_READ(&pxmitpriv->tx_key_drain_timeout);
 }
 
 static const struct ethtool_ops rtw_ethtool_ops = {

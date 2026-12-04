@@ -15,6 +15,7 @@
 #define _RTW_XMIT_C_
 
 #include <drv_types.h>
+#include <rtw_tx_key.h>
 #include <hal_data.h>
 
 static u8 P802_1H_OUI[P80211_OUI_LEN] = { 0x00, 0x00, 0xf8 };
@@ -1010,6 +1011,14 @@ static s32 update_attrib_sec_info(_adapter *padapter, struct pkt_attrib *pattrib
 	 * however many TX queues run. BH is off here (see tx_key_lock).
 	 */
 	spin_lock(&psta->sta_xmitpriv.tx_key_lock);
+
+	pattrib->key_gen = psta->sta_xmitpriv.tx_key_gen;
+	if (unlikely(rtw_tx_key_held(pattrib->key_gen))) {
+		/* a key hand-over lets the frames of the old key out first */
+		ATOMIC_INC(&padapter->xmitpriv.tx_drop_rekey);
+		res = _FAIL;
+		goto exit;
+	}
 
 	if (psta->ieee8021x_blocked == _TRUE) {
 
@@ -2710,6 +2719,17 @@ s32 rtw_xmitframe_coalesce(_adapter *padapter, _pkt *pkt, struct xmit_frame *pxm
 	*/
 	if (pxmitframe->buf_addr == NULL) {
 		RTW_INFO("==> %s buf_addr==NULL\n", __FUNCTION__);
+		return _FAIL;
+	}
+
+	/*
+	 * The MAC is to encrypt this frame, and the key its number was drawn
+	 * for has left the security CAM since (rtw_tx_key.h): it does not go
+	 * out. Every frame serialized here was bound by update_attrib_sec_info.
+	 */
+	if (unlikely(rtw_tx_key_frame_stale(READ_ONCE(pattrib->psta->sta_xmitpriv.tx_key_gen), pattrib->key_gen,
+					    pattrib->encrypt, pattrib->bswenc))) {
+		ATOMIC_INC(&pxmitpriv->tx_drop_key_stale);
 		return _FAIL;
 	}
 
@@ -6318,6 +6338,207 @@ bool rtw_is_xmit_blocked(_adapter *padapter)
 	return ((dvobj->xmit_block) ? _TRUE : _FALSE);
 }
 
+/*
+ * A pairwise key hand-over, transmit side (the rules: rtw_tx_key.h).
+ *
+ * A frame the MAC encrypts was numbered for the key the security CAM held
+ * when the frame was bound. Before a key that is in the CAM is replaced or
+ * removed, the caller of the hand-over (process context) lets those frames
+ * out: new data frames of the station are refused (the hold), the station's
+ * queues empty themselves, its count moves (with the hold, for a removal),
+ * and then, once a look finds a data transfer in flight or a frame in the
+ * chip's AC queues, every dequeue is blocked until there is none. From the
+ * move on, what the station still has queued for the MAC is dropped where
+ * it would be serialized. The wait has a bound; at the bound the hand-over
+ * goes on, and frames still in a transfer or the chip leave under whatever
+ * key the CAM holds when the MAC sends them. Then the caller writes the key
+ * and the number under tx_key_lock and rtw_tx_key_handover_end() takes the
+ * key from the MAC, moves the count again and releases the hold: TX is
+ * software-encrypted with the new key until the set-key command wrote the
+ * CAM and found its count still current (rtw_tx_key_in_hw()).
+ */
+
+/* frames in the station's own queues; the power-save queue is not waited for. Read without the queue locks */
+static unsigned int rtw_tx_key_sta_queued(struct sta_info *sta)
+{
+	struct sta_xmit_priv *sx = &sta->sta_xmitpriv;
+
+	return READ_ONCE(sx->be_q.qcnt) + READ_ONCE(sx->bk_q.qcnt) + READ_ONCE(sx->vi_q.qcnt) + READ_ONCE(sx->vo_q.qcnt);
+}
+
+/* data transmit buffers of the device that are being filled or are in a bulk-out transfer */
+static unsigned int rtw_tx_key_bufs_out(struct dvobj_priv *dvobj)
+{
+	unsigned int n = 0;
+	int i;
+
+	for (i = 0; i < dvobj->iface_nums; i++)
+		if (dvobj->padapters[i])
+			n += NR_XMITBUFF - READ_ONCE(dvobj->padapters[i]->xmitpriv.free_xmitbuf_cnt);
+	return n;
+}
+
+/*
+ * Every frame bound or serialized with BH off before this is where a wait
+ * can see it: in a queue, a transfer or the chip.
+ */
+static void rtw_tx_key_sync(void)
+{
+#if (LINUX_VERSION_CODE < KERNEL_VERSION(4, 20, 0))
+	synchronize_sched();
+#else
+	synchronize_rcu();
+#endif
+}
+
+/*
+ * Moves the station's count while it is still the station of addr, under
+ * sta_hash_lock: the lock under which a station leaves the hash and a pool
+ * entry is handed out again. Returns whether it was.
+ */
+static bool rtw_tx_key_move(_adapter *adapter, struct sta_info *sta, const u8 *addr)
+{
+	struct sta_priv *stapriv = &adapter->stapriv;
+	struct sta_xmit_priv *sx = &sta->sta_xmitpriv;
+	_irqL irqL;
+	bool there;
+
+	_enter_critical_bh(&stapriv->sta_hash_lock, &irqL);
+	there = rtw_get_stainfo_locked(stapriv, addr) == sta;
+	if (there) {
+		spin_lock(&sx->tx_key_lock);
+		WRITE_ONCE(sx->tx_key_gen, rtw_tx_key_bump(sx->tx_key_gen));
+		spin_unlock(&sx->tx_key_lock);
+	}
+	_exit_critical_bh(&stapriv->sta_hash_lock, &irqL);
+	return there;
+}
+
+/*
+ * Returns the station with tx_key_lock held, for the caller to write the
+ * key and the number and call rtw_tx_key_handover_end(); or NULL, with no
+ * lock taken, when the station left during the wait. May sleep.
+ */
+struct sta_info *rtw_tx_key_handover_begin(_adapter *adapter, struct sta_info *sta, bool has_key)
+{
+	struct dvobj_priv *dvobj = adapter_to_dvobj(adapter);
+	struct rf_ctl_t *rfctl = adapter_to_rfctl(adapter);
+	struct sta_xmit_priv *sx = &sta->sta_xmitpriv;
+	enum rtw_key_handover kind = !has_key ? RTW_KEY_REMOVE :
+		sta->bpairwise_key_installed == _TRUE ? RTW_KEY_REPLACE : RTW_KEY_FIRST;
+	enum rtw_tx_drain phase = rtw_tx_key_drain_start(kind), next;
+	bool blocked = _FALSE;
+	u8 addr[ETH_ALEN];
+	systime start;
+	int i;
+
+	spin_lock_bh(&sx->tx_key_lock);
+	if (!rtw_tx_key_drain_wanted(kind, sta->pairwise_key_in_hw))
+		return sta;
+	/* a removal owes its queued frames nothing: its count moves with the hold */
+	WRITE_ONCE(sx->tx_key_gen, rtw_tx_key_hold_for(sx->tx_key_gen, phase));
+	spin_unlock_bh(&sx->tx_key_lock);
+
+	_rtw_memcpy(addr, sta->cmn.mac_addr, ETH_ALEN);
+
+	/* frames are bound and handed to a queue or a transfer in one stretch with BH off */
+	rtw_tx_key_sync();
+
+	start = rtw_get_current_time();
+	for (;;) {
+		bool stop = RTW_CANNOT_RUN(adapter);
+		unsigned int queued = rtw_tx_key_sta_queued(sta);
+		unsigned int out = stop ? 0 : rtw_tx_key_bufs_out(dvobj);
+		/* the chip is asked only when all else is out: four register reads */
+		unsigned int chip = 1;
+
+		if (!stop && !out && (phase == RTW_TX_DRAIN_AIR || !queued))
+			chip = rtl8814a_tx_ac_queued(adapter);
+
+		next = rtw_tx_key_drain_step(phase, queued, out, chip, rtw_get_passing_time_ms(start), stop);
+		if (rtw_tx_key_drain_moves_count(phase, next)) {
+			/*
+			 * The station's queues are out, or the bound or a stop
+			 * came: what it still has queued and what a power-save
+			 * poll releases later were numbered for the key that goes
+			 * and are stale from here, whether or not the dequeue is
+			 * ever blocked. A frame serialized between the look and
+			 * the move is in a transfer or the chip after the grace
+			 * period, and only a look after it may end the wait.
+			 */
+			if (!rtw_tx_key_move(adapter, sta, addr))
+				break;
+			rtw_tx_key_sync();
+			phase = rtw_tx_key_drain_after_move(next);
+			if (phase == RTW_TX_DRAIN_AIR)
+				continue;
+		} else {
+			phase = next;
+		}
+		if (rtw_tx_key_drain_over(phase))
+			break;
+		if (phase == RTW_TX_DRAIN_AIR && !blocked) {
+			/* nothing more is dequeued, of any station: what is out comes back */
+			ATOMIC_INC(&rfctl->tx_key_drain);
+			blocked = _TRUE;
+		}
+		usleep_range(1000, 2000);
+	}
+	if (phase == RTW_TX_DRAIN_TIMEOUT)
+		ATOMIC_INC(&adapter->xmitpriv.tx_key_drain_timeout);
+
+	/*
+	 * Station entries come from a pool: the memory is there, the station
+	 * may not be. Looked up before the lock is taken, which is a leaf. A
+	 * station that left keeps its hold and its entry is not touched again:
+	 * rtw_alloc_stainfo() may be initializing it for another station, and
+	 * that zeroes the byte.
+	 */
+	if (rtw_get_stainfo(&adapter->stapriv, addr) != sta)
+		sta = NULL;
+	/* not under tx_key_lock: the schedule takes xmitpriv->lock */
+	if (blocked) {
+		ATOMIC_DEC(&rfctl->tx_key_drain);
+		for (i = 0; i < dvobj->iface_nums; i++)
+			if (dvobj->padapters[i])
+				rtw_os_xmit_schedule(dvobj->padapters[i]);
+	}
+	if (sta)
+		spin_lock_bh(&sx->tx_key_lock);
+	return sta;
+}
+
+/* the key and the number are written: the MAC does not have this key, frames are taken again */
+void rtw_tx_key_handover_end(struct sta_info *sta)
+{
+	struct sta_xmit_priv *sx = &sta->sta_xmitpriv;
+
+	sta->pairwise_key_in_hw = _FALSE;
+	WRITE_ONCE(sx->tx_key_gen, rtw_tx_key_switch(sx->tx_key_gen));
+	spin_unlock_bh(&sx->tx_key_lock);
+}
+
+/* for a set-key command: read this before the key bytes are copied */
+u8 rtw_tx_key_cmd_gen(struct sta_info *sta)
+{
+	return READ_ONCE(sta->sta_xmitpriv.tx_key_gen);
+}
+
+/*
+ * A set-key command wrote the station's pairwise key to the CAM. The MAC
+ * gets it for TX only if no hand-over started since the command was made:
+ * otherwise the CAM holds a key the software side has left.
+ */
+void rtw_tx_key_in_hw(struct sta_info *sta, u8 cmd_gen)
+{
+	struct sta_xmit_priv *sx = &sta->sta_xmitpriv;
+
+	spin_lock_bh(&sx->tx_key_lock);
+	if (rtw_tx_key_cmd_current(sx->tx_key_gen, cmd_gen))
+		sta->pairwise_key_in_hw = _TRUE;
+	spin_unlock_bh(&sx->tx_key_lock);
+}
+
 bool rtw_xmit_ac_blocked(_adapter *adapter)
 {
 	struct dvobj_priv *dvobj = adapter_to_dvobj(adapter);
@@ -6337,7 +6558,8 @@ bool rtw_xmit_ac_blocked(_adapter *adapter)
 #endif/* #ifdef DBG_CONFIG_ERROR_RESET */
 #endif/* #ifdef DBG_CONFIG_ERROR_DETECT */
 
-	if (rfctl->offch_state != OFFCHS_NONE
+	/* atomic_read(), not the out-of-line ATOMIC_READ(): one load on every dequeue */
+	if (rfctl->offch_state != OFFCHS_NONE || atomic_read(&rfctl->tx_key_drain)
 		#ifdef CONFIG_DFS
 		|| IS_RADAR_DETECTED(rfctl) || rfctl->csa_ch
 		#endif

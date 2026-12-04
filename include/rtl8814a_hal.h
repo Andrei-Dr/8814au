@@ -309,6 +309,7 @@ u8 SetHwReg8814A(PADAPTER padapter, u8 variable, u8 *pval);
 void GetHwReg8814A(PADAPTER padapter, u8 variable, u8 *pval);
 u8 SetHalDefVar8814A(PADAPTER padapter, HAL_DEF_VARIABLE variable, void *pval);
 u8 GetHalDefVar8814A(PADAPTER padapter, HAL_DEF_VARIABLE variable, void *pval);
+u32 rtl8814a_tx_ac_queued(_adapter *adapter);
 void rtl8814_set_hal_ops(struct hal_ops *pHalFunc);
 void init_hal_spec_8814a(_adapter *adapter);
 

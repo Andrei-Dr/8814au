@@ -382,6 +382,7 @@ struct pkt_attrib {
 	u8	type;
 	u8	subtype;
 	u8	bswenc;
+	u8	key_gen;	/* sta_xmit_priv.tx_key_gen when the frame was bound to its key */
 	u8	dhcp_pkt;
 	u16	ether_type;
 	int	pktlen;		/* the original 802.3 pkt raw_data len (not include ether_hdr data) */
@@ -440,6 +441,7 @@ struct pkt_attrib {
 	u8	type;
 	u8	subtype;
 	u8	bswenc;
+	u8	key_gen;	/* sta_xmit_priv.tx_key_gen when the frame was bound to its key */
 	u8	dhcp_pkt;
 	u16	ether_type;
 	u16	seqnum;
@@ -576,6 +578,10 @@ enum {
 };
 
 bool rtw_xmit_ac_blocked(_adapter *adapter);
+struct sta_info *rtw_tx_key_handover_begin(_adapter *adapter, struct sta_info *sta, bool has_key);
+void rtw_tx_key_handover_end(struct sta_info *sta);
+u8 rtw_tx_key_cmd_gen(struct sta_info *sta);
+void rtw_tx_key_in_hw(struct sta_info *sta, u8 cmd_gen);
 
 struct  submit_ctx {
 	systime submit_time; /* */
@@ -739,6 +745,13 @@ struct sta_xmit_priv {
 	 * Kept beside txseq_tid, which every frame of the station writes.
 	 */
 	_lock	tx_key_lock;
+	/*
+	 * Where the station's pairwise key stands for TX (rtw_tx_key.h): bit 0
+	 * holds new frames back during a hand-over, the rest counts the times
+	 * the key the MAC may be asked for changed or left the security CAM.
+	 * Written under tx_key_lock; read without it where a frame is serialized.
+	 */
+	u8	tx_key_gen;
 	u16 txseq_tid[16];
 
 	/* uint	sta_tx_bytes; */
@@ -826,6 +839,9 @@ struct	xmit_priv	{
 	u64	tx_bytes;
 	u64	tx_pkts;
 	u64	tx_drop;
+	ATOMIC_T tx_drop_rekey;		/* data frames refused while a key hand-over let the old key's frames out */
+	ATOMIC_T tx_drop_key_stale;	/* frames marked for the MAC whose key had left the security CAM */
+	ATOMIC_T tx_key_drain_timeout;	/* hand-overs that went on with frames of the old key still on their way */
 	u64	last_tx_pkts;
 
 	struct hw_xmit *hwxmits;

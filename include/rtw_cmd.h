@@ -446,6 +446,7 @@ struct set_stakey_parm {
 	u8 key[16];
 	u8 gk;
 	u8 rx_key_gen;	/* the pairwise RX key replacement this command carries (struct rtw_rx_key), 0 if none */
+	u8 tx_key_gen;	/* pairwise: sta_xmit_priv.tx_key_gen read before the key bytes were copied */
 };
 
 struct set_stakey_rsp {

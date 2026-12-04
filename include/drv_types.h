@@ -926,6 +926,7 @@ struct rf_ctl_t {
 	u8 offch_state;
 	bool offch_by_rfk; /* the absence was begun by an RF calibration and nobody took it over */
 	u32 rfk_away_cnt; /* RF calibrations while linked with an away/back due to the AP */
+	ATOMIC_T tx_key_drain;	/* key hand-overs waiting for the transfers and the chip to empty: no dequeue */
 
 	/* used for debug or by tx power limit */
 	u16 rate_bmp_cck_ofdm;		/* 20MHz */
