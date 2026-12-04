@@ -14916,18 +14916,21 @@ u8 rtw_ps_annc(_adapter *adapter, bool ps)
 	return ps_anc;
 }
 
-void rtw_leave_opch(_adapter *adapter)
+/* who ends an absence: rtw_offch_leave() / rtw_offch_back() in rtw_sta_liveness.h */
+static bool _rtw_leave_opch(_adapter *adapter, bool rfk)
 {
 	struct rf_ctl_t *rfctl = adapter_to_rfctl(adapter);
+	bool left;
 
 #ifdef CONFIG_MCC_MODE
 	if (MCC_EN(adapter) && rtw_hal_check_mcc_status(adapter, MCC_STATUS_DOING_MCC))
-		return;
+		return false;
 #endif
 
 	_enter_critical_mutex_lock(&rfctl->offch_mutex, NULL);
 
-	if (rfctl->offch_state == OFFCHS_NONE) {
+	left = rtw_offch_leave(rfctl->offch_state != OFFCHS_NONE, rfk, &rfctl->offch_by_rfk);
+	if (left) {
 		/* prepare to leave operating channel */
 		rfctl->offch_state = OFFCHS_LEAVING_OP;
 
@@ -14942,9 +14945,11 @@ void rtw_leave_opch(_adapter *adapter)
 	}
 
 	_exit_critical_mutex(&rfctl->offch_mutex, NULL);
+
+	return left;
 }
 
-void rtw_back_opch(_adapter *adapter)
+static void _rtw_back_opch(_adapter *adapter, bool rfk)
 {
 	struct rf_ctl_t *rfctl = adapter_to_rfctl(adapter);
 
@@ -14955,7 +14960,7 @@ void rtw_back_opch(_adapter *adapter)
 
 	_enter_critical_mutex_lock(&rfctl->offch_mutex, NULL);
 
-	if (rfctl->offch_state != OFFCHS_NONE) {
+	if (rtw_offch_back(rfctl->offch_state != OFFCHS_NONE, rfk, &rfctl->offch_by_rfk)) {
 		rfctl->offch_state = OFFCHS_BACKING_OP;
 		rtw_hal_macid_wakeup_all_used(adapter);
 		rtw_ps_annc(adapter, 0);
@@ -14965,6 +14970,36 @@ void rtw_back_opch(_adapter *adapter)
 	}
 
 	_exit_critical_mutex(&rfctl->offch_mutex, NULL);
+}
+
+void rtw_leave_opch(_adapter *adapter)
+{
+	_rtw_leave_opch(adapter, false);
+}
+
+void rtw_back_opch(_adapter *adapter)
+{
+	_rtw_back_opch(adapter, false);
+}
+
+/**
+ * rtw_rfk_leave_opch - go away for an RF calibration that runs while linked
+ * @adapter: any adapter of the device
+ *
+ * Tells the APs we are linked to that they will not reach us for a while, the
+ * way a scan does: flush the TX buffer, hold the MAC IDs, announce power save.
+ *
+ * Returns: true if the device was not away already. rtw_rfk_back_opch() is
+ * safe to call either way.
+ */
+bool rtw_rfk_leave_opch(_adapter *adapter)
+{
+	return _rtw_leave_opch(adapter, true);
+}
+
+void rtw_rfk_back_opch(_adapter *adapter)
+{
+	_rtw_back_opch(adapter, true);
 }
 
 void sitesurvey_set_igi(_adapter *adapter)

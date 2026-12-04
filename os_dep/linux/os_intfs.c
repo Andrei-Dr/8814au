@@ -1768,7 +1768,8 @@ int rtw_init_netdev_name(struct net_device *pnetdev, const char *ifname)
  * stack (RTW_RX_DROP_REASONS; the rx_drop_* ones add up to the driver's
  * share of this interface's rx_dropped), then the RX URB slot counters (struct rtw_rx_urb_stats) and
  * four gauges. The URBs belong to the primary adapter; every interface
- * reports them. Then the link liveness counters of the interface itself.
+ * reports them. Then the link liveness counters of the interface itself and
+ * the RF calibrations of the device.
  */
 static const char rtw_ethtool_stat_names[][ETH_GSTRING_LEN] = {
 	/* in the order of enum rtw_rx_drop_reason: every drop reason, then every skip reason */
@@ -1791,6 +1792,7 @@ static const char rtw_ethtool_stat_names[][ETH_GSTRING_LEN] = {
 #endif
 	"sta_tim_wake",		/* TIM answers due: the AP held frames for us while awake */
 	"sta_flow_wake",	/* keep-alives due because a flow toward us went silent */
+	"rfk_away",		/* RF calibrations while linked with an away/back due to the AP */
 };
 
 static void rtw_ethtool_get_drvinfo(struct net_device *ndev, struct ethtool_drvinfo *info)
@@ -1844,6 +1846,7 @@ static void rtw_ethtool_get_stats(struct net_device *ndev, struct ethtool_stats 
 #endif
 	data[i++] = self->mlmeextpriv.tim_wake_cnt;
 	data[i++] = self->mlmeextpriv.flow_wake_cnt;
+	data[i++] = adapter_to_rfctl(self)->rfk_away_cnt;
 }
 
 static const struct ethtool_ops rtw_ethtool_ops = {

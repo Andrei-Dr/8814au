@@ -417,6 +417,89 @@ static void test_keepalive(void)
 	CHECK(ka_run(&k, 5, 0, 0, 3, RTW_KA_PERIODIC) == (1u << 0 | 1u << 4));
 }
 
+/* the device as the off-channel code keeps it: away or not, and who began the absence */
+struct offch {
+	bool away, by_rfk;
+};
+
+static bool offch_leave(struct offch *o, bool rfk)
+{
+	bool left = rtw_offch_leave(o->away, rfk, &o->by_rfk);
+
+	if (left)
+		o->away = true;
+	return left;
+}
+
+static bool offch_back(struct offch *o, bool rfk)
+{
+	bool back = rtw_offch_back(o->away, rfk, &o->by_rfk);
+
+	if (back)
+		o->away = false;
+	return back;
+}
+
+/*
+ * An absence belongs to whoever asked for it last. An RF calibration ends
+ * only an absence it began and that nobody took over.
+ */
+static void test_offch(void)
+{
+	struct offch o;
+
+	/* the calibration alone: it leaves and comes back */
+	memset(&o, 0, sizeof(o));
+	CHECK(offch_leave(&o, true));
+	CHECK(offch_back(&o, true));
+	CHECK(!o.away && !o.by_rfk);
+
+	/* an off-channel operation starts during the calibration and outlasts it */
+	memset(&o, 0, sizeof(o));
+	CHECK(offch_leave(&o, true));
+	CHECK(!offch_leave(&o, false));
+	CHECK(!offch_back(&o, true));
+	CHECK(o.away);
+	CHECK(offch_back(&o, false));
+	CHECK(!o.away);
+
+	/* it starts and ends during the calibration: the absence ends with it */
+	memset(&o, 0, sizeof(o));
+	CHECK(offch_leave(&o, true));
+	CHECK(!offch_leave(&o, false));
+	CHECK(offch_back(&o, false));
+	CHECK(!offch_back(&o, true));
+	CHECK(!o.away);
+
+	/* the device is away already when the calibration starts: not its absence */
+	memset(&o, 0, sizeof(o));
+	CHECK(offch_leave(&o, false));
+	CHECK(!offch_leave(&o, true));
+	CHECK(!offch_back(&o, true));
+	CHECK(o.away);
+	CHECK(offch_back(&o, false));
+
+	/* somebody ends the calibration's absence early: nothing is left to end */
+	memset(&o, 0, sizeof(o));
+	CHECK(offch_leave(&o, true));
+	CHECK(offch_back(&o, false));
+	CHECK(!offch_back(&o, true));
+	CHECK(!o.away && !o.by_rfk);
+
+	/* coming back without having left does nothing, for either */
+	memset(&o, 0, sizeof(o));
+	CHECK(!offch_back(&o, true));
+	CHECK(!offch_back(&o, false));
+	CHECK(!o.away);
+
+	/* the other callers keep their old rule: leave when not away, come back when away */
+	memset(&o, 0, sizeof(o));
+	CHECK(offch_leave(&o, false));
+	CHECK(!offch_leave(&o, false));
+	CHECK(offch_back(&o, false));
+	CHECK(!offch_back(&o, false));
+}
+
 int main(int argc, char **argv)
 {
 	unsigned long iters = argc > 1 ? strtoul(argv[1], NULL, 0) : 20000;
@@ -428,6 +511,7 @@ int main(int argc, char **argv)
 	test_tim_watch();
 	test_tim_floor();
 	test_keepalive();
+	test_offch();
 
 	printf("%lu checks, %lu failures (%lu random rounds)\n", t_checks, t_failures, iters);
 	return t_failures ? 1 : 0;

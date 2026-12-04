@@ -1107,6 +1107,8 @@ struct cmd_hdl {
 
 void rtw_leave_opch(_adapter *adapter);
 void rtw_back_opch(_adapter *adapter);
+bool rtw_rfk_leave_opch(_adapter *adapter);
+void rtw_rfk_back_opch(_adapter *adapter);
 
 u8 read_macreg_hdl(_adapter *padapter, u8 *pbuf);
 u8 write_macreg_hdl(_adapter *padapter, u8 *pbuf);

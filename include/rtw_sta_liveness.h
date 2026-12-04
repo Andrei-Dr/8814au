@@ -183,4 +183,36 @@ static inline void rtw_ka_not_sent(struct rtw_ka_state *k, enum rtw_ka_action ac
 		k->owed++;
 }
 
+/*
+ * Leaving the operating channel and coming back (scan, remain-on-channel, an
+ * RF calibration while linked): who ends an absence.
+ *
+ * An absence belongs to whoever asked for it last. An RF calibration (@rfk)
+ * ends only an absence it began itself and that nobody took over: an
+ * off-channel operation that starts in the middle of a calibration finds the
+ * device away already and ends the absence when it is done, not when the
+ * calibration is.
+ *
+ * @away: the device is away now
+ * @by_rfk: kept by the caller across calls, under the lock that serializes them
+ */
+
+/* returns true if this call has to leave the channel */
+static inline bool rtw_offch_leave(bool away, bool rfk, bool *by_rfk)
+{
+	bool leave = !away;
+
+	*by_rfk = rfk && leave;
+	return leave;
+}
+
+/* returns true if this call has to come back to the channel */
+static inline bool rtw_offch_back(bool away, bool rfk, bool *by_rfk)
+{
+	bool back = away && (!rfk || *by_rfk);
+
+	*by_rfk = false;
+	return back;
+}
+
 #endif /* __RTW_STA_LIVENESS_H_ */
