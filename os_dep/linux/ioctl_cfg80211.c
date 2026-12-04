@@ -10548,9 +10548,9 @@ int rtw_cfg80211_ndev_res_alloc(_adapter *adapter)
 		rtw_wiphy_free(wiphy);
 		adapter->wiphy = NULL;
 	}
-#endif
 
 exit:
+#endif
 	return ret;
 }
 
@@ -10566,12 +10566,10 @@ void rtw_cfg80211_ndev_res_free(_adapter *adapter)
 
 int rtw_cfg80211_ndev_res_register(_adapter *adapter)
 {
-	int ret = _FAIL;
-
 #if !defined(RTW_SINGLE_WIPHY)
 	if (rtw_wiphy_register(adapter_to_wiphy(adapter)) < 0) {
 		RTW_INFO("%s rtw_wiphy_register fail for if%d\n", __func__, (adapter->iface_id + 1));
-		goto exit;
+		return _FAIL;
 	}
 
 #ifdef CONFIG_RFKILL_POLL
@@ -10579,10 +10577,7 @@ int rtw_cfg80211_ndev_res_register(_adapter *adapter)
 #endif
 #endif
 
-	ret = _SUCCESS;
-
-exit:
-	return ret;
+	return _SUCCESS;
 }
 
 void rtw_cfg80211_ndev_res_unregister(_adapter *adapter)
