@@ -1636,25 +1636,30 @@ void dump_ies(void *sel, const u8 *buf, u32 buf_len)
 {
 	const u8 *pos = buf;
 	u8 id, len;
+	u32 left, n;
 
 	while (pos - buf + 1 < buf_len) {
 		id = *pos;
 		len = *(pos + 1);
+		/* the dumps below get the element, or what the buffer holds of it */
+		left = buf_len - (pos - buf);
+		n = 2u + len <= left ? 2u + len : left;
 
-		RTW_PRINT_SEL(sel, "%s ID:%u, LEN:%u\n", __FUNCTION__, id, len);
+		RTW_PRINT_SEL(sel, "%s ID:%u, LEN:%u%s\n", __FUNCTION__, id, len
+			, n < 2u + len ? "(exceed buf_len)" : "");
 #ifdef CONFIG_80211N_HT
-		dump_ht_cap_ie(sel, pos, len + 2);
-		dump_ht_op_ie(sel, pos, len + 2);
+		dump_ht_cap_ie(sel, pos, n);
+		dump_ht_op_ie(sel, pos, n);
 #endif
 #ifdef CONFIG_80211AC_VHT
-		dump_vht_cap_ie(sel, pos, len + 2);
-		dump_vht_op_ie(sel, pos, len + 2);
+		dump_vht_cap_ie(sel, pos, n);
+		dump_vht_op_ie(sel, pos, n);
 #endif
-		dump_wps_ie(sel, pos, len + 2);
+		dump_wps_ie(sel, pos, n);
 #ifdef CONFIG_P2P
-		dump_p2p_ie(sel, pos, len + 2);
+		dump_p2p_ie(sel, pos, n);
 #ifdef CONFIG_WFD
-		dump_wfd_ie(sel, pos, len + 2);
+		dump_wfd_ie(sel, pos, n);
 #endif
 #endif
 
