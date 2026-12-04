@@ -1111,7 +1111,8 @@ void rtw_tdls_process_wfd_ie(struct tdls_info *ptdlsinfo, u8 *ptr, uint length)
 
 		RTW_INFO("[%s] WFD IE Found!!\n", __FUNCTION__);
 		attr_content = rtw_get_wfd_attr_content(wfd_ie, wfd_ielen, WFD_ATTR_DEVICE_INFO, NULL, &attr_contentlen);
-		if (attr_content && attr_contentlen) {
+		/* device information (2), RTSP port (2), throughput (2) */
+		if (attr_content && attr_contentlen >= 4) {
 			ptdlsinfo->wfd_info->peer_rtsp_ctrlport = RTW_GET_BE16(attr_content + 2);
 			RTW_INFO("[%s] Peer PORT NUM = %d\n", __FUNCTION__, ptdlsinfo->wfd_info->peer_rtsp_ctrlport);
 		}

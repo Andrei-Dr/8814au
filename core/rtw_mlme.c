@@ -278,7 +278,8 @@ int rtw_mlme_update_wfd_ie_data(struct mlme_priv *mlme, u8 type, u8 *ie, u32 ie_
 		u32 attr_contentlen = 0;
 
 		attr_content = rtw_get_wfd_attr_content(*t_ie, *t_ie_len, WFD_ATTR_DEVICE_INFO, NULL, &attr_contentlen);
-		if (attr_content && attr_contentlen) {
+		/* device information (2), RTSP port (2), throughput (2) */
+		if (attr_content && attr_contentlen >= 4) {
 			if (RTW_GET_BE16(attr_content + 2) != wfd_info->rtsp_ctrlport) {
 				wfd_info->rtsp_ctrlport = RTW_GET_BE16(attr_content + 2);
 				RTW_INFO(FUNC_ADPT_FMT" type:%u, RTSP CTRL port = %u\n"

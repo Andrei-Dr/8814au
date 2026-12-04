@@ -309,7 +309,7 @@ static int search_p2p_wfd_ie(_adapter *padapter,
 			uint wfd_devlen;
 
 			wfd_devinfo = rtw_get_wfd_attr_content(wfd_ie, wfd_ielen, WFD_ATTR_DEVICE_INFO, NULL, &wfd_devlen);
-			if (wfd_devinfo) {
+			if (wfd_devinfo && wfd_devlen >= 2) {
 				if (pwdinfo->wfd_info->wfd_device_type == WFD_DEVINFO_PSINK) {
 					/*	the first two bits will indicate the WFD device type */
 					if ((wfd_devinfo[1] & 0x03) == WFD_DEVINFO_SOURCE) {
@@ -4948,7 +4948,7 @@ static int rtw_p2p_invite_req(struct net_device *dev,
 
 			RTW_INFO("[%s] Found WFD IE!\n", __FUNCTION__);
 			wfd_devinfo = rtw_get_wfd_attr_content(wfd_ie, wfd_ielen, WFD_ATTR_DEVICE_INFO, NULL, &wfd_devlen);
-			if (wfd_devinfo) {
+			if (wfd_devinfo && wfd_devlen >= 2) {
 				u16	wfd_devinfo_field = 0;
 
 				/*	Commented by Albert 20120319 */
@@ -5204,7 +5204,7 @@ static int rtw_p2p_set_pc(struct net_device *dev,
 
 			RTW_INFO("[%s] Found WFD IE!\n", __FUNCTION__);
 			wfd_devinfo = rtw_get_wfd_attr_content(wfd_ie, wfd_ielen, WFD_ATTR_DEVICE_INFO, NULL, &wfd_devlen);
-			if (wfd_devinfo) {
+			if (wfd_devinfo && wfd_devlen >= 2) {
 				u16	wfd_devinfo_field = 0;
 
 				/*	Commented by Albert 20120319 */
@@ -5447,7 +5447,7 @@ static int rtw_p2p_prov_disc(struct net_device *dev,
 
 				RTW_INFO("[%s] Found WFD IE!\n", __FUNCTION__);
 				wfd_devinfo = rtw_get_wfd_attr_content(wfd_ie, wfd_ielen, WFD_ATTR_DEVICE_INFO, NULL, &wfd_devlen);
-				if (wfd_devinfo) {
+				if (wfd_devinfo && wfd_devlen >= 2) {
 					u16	wfd_devinfo_field = 0;
 
 					/*	Commented by Albert 20120319 */
