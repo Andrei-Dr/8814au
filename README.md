@@ -102,13 +102,13 @@ for which kernels the build is verified on.
 
 - An AP that falls back to 20 MHz for a legacy client does not switch back to 40/80 MHz.
 - Monitor captures carry no radiotap TSFT: the TSF the RX descriptor reports does not advance in monitor mode.
-- The build is verified with gcc, 0 errors and 0 warnings, on RHEL 8.10 (4.18, gcc 8.5), RHEL 9.9 (5.14, gcc 11.5),
-  Ubuntu 24.04's 6.8 and the Raspberry Pi's 6.1, and compile-only (no `Module.symvers`) on mainline 5.4, 5.10, 5.15,
-  6.1, 6.6, 6.12, 6.14, 6.16, 6.18, 6.19, 7.2 and 7.3. Other RHEL 8/9 minor releases and mainline versions in between
-  are not tested. Hardware testing covers only the Raspberry Pi's 6.1.
-- clang (18, on 6.18) builds with `CONFIG_CFI` and has no kCFI prototype mismatches. On a kernel built with
-  `CONFIG_WERROR` the clang build stops at two `-Wparentheses-equality` warnings in `core/rtw_security.c`; clang also
-  warns elsewhere in vendor core and HAL code.
+- gcc builds of this tree are verified, 0 errors and 0 warnings, on RHEL 8.10 (4.18, gcc 8.5), RHEL 9.9 (5.14,
+  gcc 11.5), Ubuntu 24.04's 6.8 and the Raspberry Pi's 6.1, and compile-only (no `Module.symvers`) on mainline 5.4,
+  5.10, 5.15, 6.1, 6.6, 6.12, 6.14, 6.16, 6.18, 6.19, 7.2 and 7.3. Other RHEL 8/9 minor releases and mainline versions
+  in between are not tested. Hardware testing covers only the Raspberry Pi's 6.1.
+- clang (18, on 6.18) builds of this tree are verified with `CONFIG_CFI`, 0 errors and 0 warnings, also with warnings
+  as errors (a kernel built with `CONFIG_WERROR`), and have no kCFI prototype mismatches. clang covers the default
+  configuration only.
 - Builds with the non-default `CONFIG_TDLS=y` or `CONFIG_RTW_WIFI_HAL=y` are not verified on new kernels.
 
 ---
