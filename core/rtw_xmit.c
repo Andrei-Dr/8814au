@@ -4839,16 +4839,62 @@ static void rtw_inject_set_rate(_adapter *padapter, const struct rtw_inject_rate
 }
 
 /*
+ * The attributes of an injected frame: management defaults, then what its
+ * radiotap header asked for. pframe is the 802.11 header, len bytes long.
+ */
+static void rtw_inject_fill_attrib(_adapter *padapter, struct pkt_attrib *pattrib, u8 *pframe,
+				   unsigned int len, const struct rtw_inject_req *req,
+				   const struct rtw_inject_rate *rate)
+{
+	struct rtw_ieee80211_hdr *pwlanhdr = (struct rtw_ieee80211_hdr *)pframe;
+	u16 frame_ctl;
+
+	/* each header field below is read only when the frame is long enough to carry it */
+	frame_ctl = le16_to_cpu(pwlanhdr->frame_ctl);
+	update_monitor_frame_attrib(padapter, pattrib);
+	if (req->rate_kind != RTW_INJECT_RATE_DEFAULT)
+		rtw_inject_set_rate(padapter, rate, pattrib);
+
+	pattrib->retry_ctrl = _FALSE;
+	pattrib->pktlen = len;
+	pattrib->inject.injected = 1;
+
+	/*
+	 * One transmission unless the radiotap header asks for more: NOACK
+	 * means none, DATA_RETRIES gives the count, and TX_FLAGS without NOACK
+	 * means the sender waits for an ACK, so the management default applies.
+	 */
+	if (req->has_tx_flags && (req->tx_flags & IEEE80211_RADIOTAP_F_TX_NOACK))
+		pattrib->inject.retry_limit = 0;
+	else if (req->has_retries)
+		pattrib->inject.retry_limit = rtw_min(req->retries, RTW_INJECT_RETRY_LIMIT_MAX);
+	else if (req->has_tx_flags)
+		pattrib->inject.retry_limit = RTW_INJECT_RETRY_LIMIT_ACK;
+	else
+		pattrib->inject.retry_limit = 0;
+
+	/*
+	 * Injected frames go out with the sequence number they carry, not one
+	 * the MAC assigns, and leave the driver's own management counter
+	 * alone. Control frames carry no sequence control field.
+	 */
+	pattrib->inject.keep_seq = 1;
+	if (len >= RTW_INJECT_SEQ_END &&
+	    (frame_ctl & RTW_IEEE80211_FCTL_FTYPE) != RTW_IEEE80211_FTYPE_CTL)
+		pattrib->seqnum = GetSequence(pwlanhdr);
+	else
+		pattrib->seqnum = 0;
+	pattrib->last_txcmdsz = pattrib->pktlen;
+}
+
+/*
  * Transmit entry of a monitor interface (ndo_start_xmit semantics): the skb
  * is consumed and NETDEV_TX_OK returned, whether the frame was sent or
  * dropped; NETDEV_TX_BUSY leaves the skb to the stack with the queue stopped.
  */
 netdev_tx_t rtw_monitor_xmit_entry(struct sk_buff *skb, struct net_device *ndev)
 {
-	u16 frame_ctl;
 	_adapter *padapter = (_adapter *)rtw_netdev_priv(ndev);
-	struct rtw_ieee80211_hdr *pwlanhdr;
-	struct pkt_attrib	*pattrib;
 	struct xmit_frame		*pmgntframe;
 	struct xmit_priv	*pxmitpriv = &(padapter->xmitpriv);
 	unsigned char	*pframe;
@@ -4942,47 +4988,7 @@ netdev_tx_t rtw_monitor_xmit_entry(struct sk_buff *skb, struct net_device *ndev)
 	pframe = (u8 *)(pmgntframe->buf_addr) + TXDESC_OFFSET;
 	skb_copy_bits(skb, rtap_len, pframe, len);
 
-	/*
-	 * Check DATA/MGNT frames. Each header field below is read only when
-	 * the frame is long enough to carry it.
-	 */
-	pwlanhdr = (struct rtw_ieee80211_hdr *)pframe;
-	frame_ctl = le16_to_cpu(pwlanhdr->frame_ctl);
-	pattrib = &pmgntframe->attrib;
-	update_monitor_frame_attrib(padapter, pattrib);
-	if (req.rate_kind != RTW_INJECT_RATE_DEFAULT)
-		rtw_inject_set_rate(padapter, &rate, pattrib);
-
-	pattrib->retry_ctrl = _FALSE;
-	pattrib->pktlen = len;
-	pattrib->inject.injected = 1;
-
-	/*
-	 * One transmission unless the radiotap header asks for more: NOACK
-	 * means none, DATA_RETRIES gives the count, and TX_FLAGS without NOACK
-	 * means the sender waits for an ACK, so the management default applies.
-	 */
-	if (req.has_tx_flags && (req.tx_flags & IEEE80211_RADIOTAP_F_TX_NOACK))
-		pattrib->inject.retry_limit = 0;
-	else if (req.has_retries)
-		pattrib->inject.retry_limit = rtw_min(req.retries, RTW_INJECT_RETRY_LIMIT_MAX);
-	else if (req.has_tx_flags)
-		pattrib->inject.retry_limit = RTW_INJECT_RETRY_LIMIT_ACK;
-	else
-		pattrib->inject.retry_limit = 0;
-
-	/*
-	 * Injected frames go out with the sequence number they carry, not one
-	 * the MAC assigns, and leave the driver's own management counter
-	 * alone. Control frames carry no sequence control field.
-	 */
-	pattrib->inject.keep_seq = 1;
-	if (len >= RTW_INJECT_SEQ_END &&
-	    (frame_ctl & RTW_IEEE80211_FCTL_FTYPE) != RTW_IEEE80211_FTYPE_CTL)
-		pattrib->seqnum = GetSequence(pwlanhdr);
-	else
-		pattrib->seqnum = 0;
-	pattrib->last_txcmdsz = pattrib->pktlen;
+	rtw_inject_fill_attrib(padapter, &pmgntframe->attrib, pframe, len, &req, &rate);
 
 	/*
 	 * dump_mgntframe() with its result. TX state is read once, here: a
