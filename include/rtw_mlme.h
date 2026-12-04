@@ -801,6 +801,12 @@ struct mlme_priv {
 	u32	auto_scan_int_ms;
 
 	_timer assoc_timer;
+	/*
+	 * Set under lock by a successful join while it cancels assoc_timer
+	 * outside the lock; rtw_join_timeout_handler() returns without
+	 * acting when it finds this set. Read and written under lock only.
+	 */
+	u8 assoc_timer_canceling;
 
 	uint assoc_by_bssid;
 	uint assoc_by_rssi;

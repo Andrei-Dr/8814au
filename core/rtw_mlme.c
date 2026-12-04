@@ -2156,6 +2156,7 @@ void rtw_joinbss_event_prehandle(_adapter *adapter, u8 *pbuf, u16 status)
 	struct wlan_network	*cur_network = &(pmlmepriv->cur_network);
 	struct wlan_network	*pcur_wlan = NULL, *ptarget_wlan = NULL;
 	unsigned int		the_same_macaddr = _FALSE;
+	u8 cancel_assoc_timer = _FALSE;
 
 	rtw_get_encrypt_decrypt_from_registrypriv(adapter);
 
@@ -2236,8 +2237,18 @@ void rtw_joinbss_event_prehandle(_adapter *adapter, u8 *pbuf, u16 status)
 				rtw_indicate_connect(adapter);
 			}
 
-			/* s5. Cancle assoc_timer					 */
-			_cancel_timer_ex(&pmlmepriv->assoc_timer);
+			/*
+			 * s5. Cancel assoc_timer, after both locks are dropped:
+			 * its callback takes pmlmepriv->lock, so a synchronous
+			 * cancel here would wait for a callback that waits for
+			 * this lock. Until the cancel is done, a callback that
+			 * gets the lock sees assoc_timer_canceling and returns.
+			 * An arm by another context before the cancel is lost;
+			 * such arms start a new join (rtw_do_join(), survey
+			 * done), and start_clnt_join() arms again when it runs.
+			 */
+			pmlmepriv->assoc_timer_canceling = _TRUE;
+			cancel_assoc_timer = _TRUE;
 
 
 		} else {
@@ -2288,6 +2299,14 @@ void rtw_joinbss_event_prehandle(_adapter *adapter, u8 *pbuf, u16 status)
 
 ignore_joinbss_callback:
 	_exit_critical_bh(&pmlmepriv->lock, &irqL);
+
+	if (cancel_assoc_timer) {
+		/* No lock held: waits out a callback already running */
+		_cancel_timer_ex(&pmlmepriv->assoc_timer);
+		_enter_critical_bh(&pmlmepriv->lock, &irqL);
+		pmlmepriv->assoc_timer_canceling = _FALSE;
+		_exit_critical_bh(&pmlmepriv->lock, &irqL);
+	}
 
 exit:
 	return;
@@ -2991,6 +3010,16 @@ void rtw_join_timeout_handler(void *ctx)
 
 
 	_enter_critical_bh(&pmlmepriv->lock, &irqL);
+
+	/*
+	 * A successful join is canceling this timer outside the lock
+	 * (rtw_joinbss_event_prehandle()): this firing is stale.
+	 */
+	if (pmlmepriv->assoc_timer_canceling) {
+		RTW_INFO("%s, stale: join succeeded\n", __FUNCTION__);
+		_exit_critical_bh(&pmlmepriv->lock, &irqL);
+		return;
+	}
 
 #ifdef CONFIG_LAYER2_ROAMING
 	if (rtw_to_roam(adapter) > 0) { /* join timeout caused by roaming */
