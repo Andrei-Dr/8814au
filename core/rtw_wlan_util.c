@@ -776,7 +776,7 @@ static void rtw_sec_hw_keys_all_gone(struct dvobj_priv *dvobj)
 				struct sta_info *sta = LIST_CONTAINOR(plist, struct sta_info, hash_list);
 
 				plist = get_next(plist);
-				sta->pairwise_key_in_hw = _FALSE;
+				rtw_tx_key_leave_hw(sta);
 			}
 		}
 		_exit_critical_bh(&stapriv->sta_hash_lock, &irqL);
@@ -880,8 +880,11 @@ void rtw_sec_cam_ent_hw_key_set(_adapter *adapter, u8 id, u8 in_hw)
 		}
 
 		sta = rtw_get_stainfo(&iface->stapriv, ent.mac);
-		if (sta)
-			sta->pairwise_key_in_hw = in_hw;
+		/* a debug write: setting the flag here skips the set-key handler's rule (rtw_tx_key_in_hw()) */
+		if (sta && in_hw)
+			sta->pairwise_key_in_hw = _TRUE;
+		else if (sta)
+			rtw_tx_key_leave_hw(sta);
 	}
 }
 

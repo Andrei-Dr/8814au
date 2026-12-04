@@ -15790,7 +15790,7 @@ u8 set_stakey_hdl(_adapter *padapter, u8 *pbuf)
 	if (cam_id < 0) {
 		/* the key the station is given does not reach the hardware */
 		if (!pparm->gk)
-			psta->pairwise_key_in_hw = _FALSE;
+			rtw_tx_key_leave_hw(psta);
 		goto exit;
 	}
 
@@ -15825,7 +15825,7 @@ write_to_cam:
 		struct sta_info *key_sta = rtw_get_stainfo(pstapriv, pparm->addr);
 
 		if (key_sta)
-			key_sta->pairwise_key_in_hw = _FALSE;
+			rtw_tx_key_leave_hw(key_sta);
 
 		while ((cam_id = rtw_camid_search(padapter, pparm->addr, -1, -1)) >= 0) {
 			RTW_PRINT("clear key for addr:"MAC_FMT", camid:%d\n", MAC_ARG(pparm->addr), cam_id);

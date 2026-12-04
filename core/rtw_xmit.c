@@ -6518,6 +6518,29 @@ void rtw_tx_key_handover_end(struct sta_info *sta)
 	spin_unlock_bh(&sx->tx_key_lock);
 }
 
+/*
+ * The station's pairwise key leaves the MAC for TX: its entry is about to
+ * be cleared or the table is wiped. Owner flag and count change in one
+ * step, so a frame still queued under the MAC's key is dropped where it
+ * would be serialized instead of asking the MAC for an empty slot
+ * (rtw_tx_key_out_of_hw()). Returns whether the key was in the MAC.
+ * Callers run in process, softirq or IRQ-off context: the lock is taken
+ * with IRQs saved.
+ */
+bool rtw_tx_key_leave_hw(struct sta_info *sta)
+{
+	struct sta_xmit_priv *sx = &sta->sta_xmitpriv;
+	unsigned long flags;
+	bool was_in_hw;
+
+	spin_lock_irqsave(&sx->tx_key_lock, flags);
+	was_in_hw = sta->pairwise_key_in_hw == _TRUE;
+	WRITE_ONCE(sx->tx_key_gen, rtw_tx_key_out_of_hw(sx->tx_key_gen, was_in_hw));
+	sta->pairwise_key_in_hw = _FALSE;
+	spin_unlock_irqrestore(&sx->tx_key_lock, flags);
+	return was_in_hw;
+}
+
 /* for a set-key command: read this before the key bytes are copied */
 u8 rtw_tx_key_cmd_gen(struct sta_info *sta)
 {
