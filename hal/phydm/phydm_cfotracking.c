@@ -374,6 +374,20 @@ void phydm_cfo_tracking_init(void *dm_void)
 #endif
 }
 
+/*
+ * Paths whose CFO the PHY status reports. The 1st-type PHY status (every IC
+ * outside PHYSTS_2ND_TYPE_IC and PHYSTS_3RD_TYPE_IC, the 8814A among them)
+ * carries a CFO tail for path A and B only: on the 8814A, entries 2 and 3 of
+ * that array are the next status bytes, not CFO.
+ */
+static u8 phydm_cfo_path_num(struct dm_struct *dm)
+{
+	if (dm->support_ic_type & (PHYSTS_2ND_TYPE_IC | PHYSTS_3RD_TYPE_IC))
+		return dm->num_rf_path;
+
+	return MIN_2(dm->num_rf_path, 2);
+}
+
 void phydm_cfo_tracking(void *dm_void)
 {
 	struct dm_struct *dm = (struct dm_struct *)dm_void;
@@ -402,7 +416,7 @@ void phydm_cfo_tracking(void *dm_void)
 		cfo_track->packet_count_pre = cfo_track->packet_count;
 
 		/*@Calculate CFO */
-		for (i = 0; i < dm->num_rf_path; i++) {
+		for (i = 0; i < phydm_cfo_path_num(dm); i++) {
 			if (!(dm->rx_ant_status & BIT(i)))
 				continue;
 
@@ -535,7 +549,7 @@ void phydm_parsing_cfo(void *dm_void, void *pktinfo_void, s8 *pcfotail,
 
 		/* @ Update CFO report for path-A & path-B */
 		/* Only paht-A and path-B have CFO tail and short CFO */
-		for (i = 0; i < dm->num_rf_path; i++) {
+		for (i = 0; i < phydm_cfo_path_num(dm); i++) {
 			if (!(dm->rx_ant_status & BIT(i)))
 				continue;
 			cfo_track->CFO_tail[i] += pcfotail[i];
