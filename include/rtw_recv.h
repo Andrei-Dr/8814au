@@ -51,6 +51,7 @@
 
 #include <rtw_rx_frame.h>
 #include <rtw_rx_radiotap.h>
+#include <rtw_rx_msdu.h>
 
 #define NR_RECVFRAME 256
 
@@ -399,6 +400,9 @@ struct rtw_rx_urb_stats {
 	DROP(MGMT_SHORT, mgmt_short)	/* management frame shorter than its fixed fields */ \
 	DROP(DATA_SHORT, data_short)	/* data frame shorter than its header, IV and ICV */ \
 	DROP(DEFRAG, defrag)		/* MSDU lost in reassembly */ \
+	DROP(PORT, port)		/* not EAPOL, and the 802.1X port of its transmitter is closed */ \
+	DROP(PLAINTEXT, plaintext)	/* unprotected data on a link with a key */ \
+	DROP(EAPOL_DA, eapol_da)	/* EAPOL addressed to someone else */ \
 	DROP(REPLAY, replay)		/* packet number not above the last one its key accepted */ \
 	DROP(REKEY, rekey)		/* arrived while its key was being replaced */ \
 	DROP(SEQ_GAP, seq_gap)		/* sequence numbers skipped by the reorder window */ \

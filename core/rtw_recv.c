@@ -762,80 +762,6 @@ union recv_frame *decryptor(_adapter *padapter, union recv_frame *precv_frame)
 
 }
 /*
- * ###set the security information in the recv_frame
- * @psta: the station validate_recv_data_frame() found for this frame in the
- * same pass, or NULL for a frame that waited in a queue (its station may be
- * gone by now). It stands in for the lookup when it is the transmitter.
- */
-static union recv_frame *portctrl(_adapter *adapter, union recv_frame *precv_frame, struct sta_info *psta)
-{
-	u8 *psta_addr = NULL;
-	u8 *ptr;
-	uint  auth_alg;
-	struct recv_frame_hdr *pfhdr;
-	struct sta_priv *pstapriv ;
-	union recv_frame *prtnframe;
-	u16	ether_type = 0;
-	u16  eapol_type = 0x888e;/* for Funia BD's WPA issue  */
-	struct rx_pkt_attrib *pattrib;
-
-
-	pstapriv = &adapter->stapriv;
-
-	auth_alg = adapter->securitypriv.dot11AuthAlgrthm;
-
-	ptr = get_recvframe_data(precv_frame);
-	pfhdr = &precv_frame->u.hdr;
-	pattrib = &pfhdr->attrib;
-	psta_addr = pattrib->ta;
-
-	prtnframe = NULL;
-
-	if (psta == NULL || !_rtw_memcmp(psta->cmn.mac_addr, psta_addr, ETH_ALEN))
-		psta = rtw_get_stainfo(pstapriv, psta_addr);
-
-
-	if (auth_alg == dot11AuthAlgrthm_8021X) {
-		if ((psta != NULL) && (psta->ieee8021x_blocked)) {
-			/* blocked */
-			/* only accept EAPOL frame */
-
-			prtnframe = precv_frame;
-
-			/* get ether_type */
-			ptr = ptr + pfhdr->attrib.hdrlen + pfhdr->attrib.iv_len + LLC_HEADER_SIZE;
-			_rtw_memcpy(&ether_type, ptr, 2);
-			ether_type = ntohs((unsigned short)ether_type);
-
-			if (ether_type == eapol_type)
-				prtnframe = precv_frame;
-			else {
-				/* free this frame */
-				rtw_free_recvframe(precv_frame, &adapter->recvpriv.free_recv_queue);
-				prtnframe = NULL;
-			}
-		} else {
-			/* allowed */
-			/* check decryption status, and decrypt the frame if needed */
-
-
-			prtnframe = precv_frame;
-			/* check is the EAPOL frame or not (Rekey) */
-			/* if(ether_type == eapol_type){ */
-			/* check Rekey */
-
-			/*	prtnframe=precv_frame; */
-			/* } */
-		}
-	} else
-		prtnframe = precv_frame;
-
-
-	return prtnframe;
-
-}
-
-/*
  * The replay state a protected data frame is checked against: the pairwise
  * key of its transmitter, or, in station mode, the group key its header
  * names. NULL for a cipher without packet numbers and where no replay state
@@ -3015,6 +2941,49 @@ chk_mic:
 
 }
 
+/*
+ * The gate every MSDU passes on its way to the stack, alone in a data frame
+ * or as a subframe of an A-MSDU (rtw_rx_msdu_gate(): 802.1X port, protection
+ * on a link with a key, EAPOL only for this station). ehdr is the MSDU's
+ * Ethernet header; rframe the frame it came in, decrypted and reassembled.
+ */
+static int rtw_rx_gate(_adapter *adapter, union recv_frame *rframe, const u8 *ehdr)
+{
+	struct rx_pkt_attrib *pattrib = &rframe->u.hdr.attrib;
+	struct security_priv *psecuritypriv = &adapter->securitypriv;
+	struct sta_info *psta = rframe->u.hdr.psta;
+	int port_open, key_set = 0;
+
+	/* mesh has rules of its own for both (peering, group-addressed forwarding) */
+	if (MLME_IS_MESH(adapter) || !psta)
+		return _SUCCESS;
+
+	port_open = !(psecuritypriv->dot11AuthAlgrthm == dot11AuthAlgrthm_8021X && psta->ieee8021x_blocked);
+
+	/* not protected: is there a key that should have protected it? */
+	if (!pattrib->encrypt) {
+		u8 cipher = _NO_PRIVACY_;
+
+		GET_ENCRY_ALGO(psecuritypriv, psta, cipher, IS_MCAST(pattrib->ra));
+		key_set = cipher != _NO_PRIVACY_;
+	}
+
+	switch (rtw_rx_msdu_gate(ehdr, adapter_mac_addr(adapter), port_open, pattrib->encrypt != _NO_PRIVACY_, key_set)) {
+	case RTW_RX_GATE_PASS:
+		return _SUCCESS;
+	case RTW_RX_GATE_EAPOL_DA:
+		rtw_rx_drop(&adapter->recvpriv, RTW_RX_DROP_EAPOL_DA);
+		break;
+	case RTW_RX_GATE_PORT:
+		rtw_rx_drop(&adapter->recvpriv, RTW_RX_DROP_PORT);
+		break;
+	case RTW_RX_GATE_PLAIN:
+		rtw_rx_drop(&adapter->recvpriv, RTW_RX_DROP_PLAINTEXT);
+		break;
+	}
+	return _FAIL;
+}
+
 static int rtw_recv_indicatepkt_check(union recv_frame *rframe, u8 *ehdr_pos, u32 pkt_len)
 {
 	_adapter *adapter = rframe->u.hdr.adapter;
@@ -3028,6 +2997,13 @@ static int rtw_recv_indicatepkt_check(union recv_frame *rframe, u8 *ehdr_pos, u3
 	struct wlan_network *cur_network = &(pmlmepriv->cur_network);
 #endif/*DBG_IP_R_MONITOR*/
 	int ret = _FAIL;
+
+	if (rtw_rx_gate(adapter, rframe, ehdr_pos) != _SUCCESS) {
+		#ifdef DBG_RX_DROP_FRAME
+		RTW_INFO("DBG_RX_DROP_FRAME "FUNC_ADPT_FMT" not allowed in\n", FUNC_ADPT_ARG(adapter));
+		#endif
+		goto exit;
+	}
 
 #ifdef CONFIG_WAPI_SUPPORT
 	if (rtw_wapi_check_for_drop(adapter, rframe, ehdr_pos)) {
@@ -3092,9 +3068,7 @@ static int rtw_recv_indicatepkt_check(union recv_frame *rframe, u8 *ehdr_pos, u3
 
 	ret = _SUCCESS;
 
-#ifdef CONFIG_WAPI_SUPPORT
 exit:
-#endif
 	return ret;
 }
 
@@ -4565,8 +4539,7 @@ exit:
 }
 
 /*#define DBG_RX_BMC_FRAME*/
-/* @fresh: @prframe comes straight from recv_func_prehandle(), not from a queue */
-static int recv_func_posthandle(_adapter *padapter, union recv_frame *prframe, bool fresh)
+static int recv_func_posthandle(_adapter *padapter, union recv_frame *prframe)
 {
 	int ret = _SUCCESS;
 #ifdef CONFIG_TDLS
@@ -4642,17 +4615,6 @@ static int recv_func_posthandle(_adapter *padapter, union recv_frame *prframe, b
 	/* a reassembled MSDU is another recv_frame: the first fragment's */
 	pattrib = &prframe->u.hdr.attrib;
 
-	prframe = portctrl(padapter, prframe, fresh ? prframe->u.hdr.psta : NULL);
-	if (prframe == NULL) {
-		#ifdef DBG_RX_DROP_FRAME
-		RTW_INFO("DBG_RX_DROP_FRAME "FUNC_ADPT_FMT" portctrl: drop pkt\n"
-			, FUNC_ADPT_ARG(padapter));
-		#endif
-		ret = _FAIL;
-		DBG_COUNTER(padapter->rx_logs.core_rx_post_portctrl_err);
-		goto _recv_data_drop;
-	}
-
 	count_rx_stats(padapter, prframe, NULL);
 
 #ifdef CONFIG_WAPI_SUPPORT
@@ -4695,7 +4657,6 @@ int recv_func(_adapter *padapter, union recv_frame *rframe)
 	struct recv_priv *recvpriv = &padapter->recvpriv;
 	struct security_priv *psecuritypriv = &padapter->securitypriv;
 	struct mlme_priv *mlmepriv = &padapter->mlmepriv;
-	bool fresh = true;
 #ifdef CONFIG_CUSTOMER_ALIBABA_GENERAL
 	u8 type;
 	u8 *ptr = rframe->u.hdr.rx_data;
@@ -4734,7 +4695,7 @@ int recv_func(_adapter *padapter, union recv_frame *rframe)
 			while ((pending_frame = rtw_alloc_recvframe(&padapter->recvpriv.uc_swdec_pending_queue))) {
 				cnt++;
 				DBG_COUNTER(padapter->rx_logs.core_rx_dequeue);
-				recv_func_posthandle(padapter, pending_frame, false);
+				recv_func_posthandle(padapter, pending_frame);
 			}
 
 			if (cnt)
@@ -4760,16 +4721,14 @@ int recv_func(_adapter *padapter, union recv_frame *rframe)
 			if (recvpriv->free_recvframe_cnt < NR_RECVFRAME / 4) {
 				/* to prevent from recvframe starvation, get recvframe from uc_swdec_pending_queue to free_recvframe_cnt */
 				rframe = rtw_alloc_recvframe(&padapter->recvpriv.uc_swdec_pending_queue);
-				if (rframe) {
-					fresh = false;
+				if (rframe)
 					goto do_posthandle;
-				}
 			}
 			goto exit;
 		}
 
 do_posthandle:
-		ret = recv_func_posthandle(padapter, rframe, fresh);
+		ret = recv_func_posthandle(padapter, rframe);
 	}
 
 exit:
