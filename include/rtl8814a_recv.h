@@ -25,10 +25,12 @@
 				#define MAX_RECVBUF_SZ (8192) /* 8K */
 			#else
 				/*
-				 * 40K: the USB2 RX DMA aggregation threshold (28K, see
+				 * 60K: the USB2 RX DMA aggregation threshold (48K, see
 				 * _InitBurstPktLen) plus one maximum-size VHT MPDU must fit.
+				 * A 40K buffer already took a 64K allocation, so the larger
+				 * aggregates cost no memory.
 				 */
-				#define MAX_RECVBUF_SZ (40960) /* 40k */
+				#define MAX_RECVBUF_SZ (61440) /* 60k */
 			#endif
 			/* #define MAX_RECVBUF_SZ (24576) */ /* 24k */
 			/* #define MAX_RECVBUF_SZ (20480) */ /* 20K */

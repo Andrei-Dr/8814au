@@ -152,12 +152,20 @@ _InitBurstPktLen(PADAPTER Adapter)
 		}
 
 		/*
-		 * dmc agg th 28K: fewer, larger bulk-in transfers cut the USB
-		 * completion rate under load, when MAX_RECVBUF_SZ leaves room for
-		 * one more maximum-size MPDU (plus RX descriptor and driver info)
-		 * past the threshold; smaller buffers keep the 20K threshold.
+		 * The RX DMA aggregation threshold, in 4K pages (low byte), and
+		 * its timeout, in 32 us units (high byte). Every bulk-in transfer
+		 * costs the host a fixed amount of work whatever it carries, so
+		 * the transfers are made as large as MAX_RECVBUF_SZ allows with
+		 * room left for one more maximum-size MPDU (plus RX descriptor
+		 * and driver info), up to a 48K threshold; buffers too small for
+		 * more keep the vendor's 20K. The vendor's 1 ms timeout ends the
+		 * transfers of a saturated 80 MHz download at about 35K, 2 ms
+		 * lets them fill to about 44K. A frame that arrives alone waits
+		 * out the timeout.
 		 */
-#if MAX_RECVBUF_SZ >= (28 * 1024 + 11454 + 160)
+#if MAX_RECVBUF_SZ >= (48 * 1024 + 11454 + 160)
+		rtw_write16(Adapter, REG_RXDMA_AGG_PG_TH_8814A, 0x400c);
+#elif MAX_RECVBUF_SZ >= (28 * 1024 + 11454 + 160)
 		rtw_write16(Adapter, REG_RXDMA_AGG_PG_TH_8814A, 0x2007);
 #else
 		rtw_write16(Adapter, REG_RXDMA_AGG_PG_TH_8814A, 0x2005); /* dmc agg th 20K */
