@@ -3117,7 +3117,13 @@ int amsdu_to_msdu(_adapter *padapter, union recv_frame *prframe)
 				recv_free_fwd_resource(padapter, fwd_frame, &b2u_list);
 			}
 			#endif
-			break;
+			/*
+			 * No skb for this subframe: it is lost and counted, the
+			 * ones behind it are still walked (their lengths do not
+			 * depend on this one's skb).
+			 */
+			rtw_rx_drop(precvpriv, RTW_RX_DROP_NO_SKB);
+			goto move_to_next;
 		}
 
 		#ifdef CONFIG_RTW_MESH
@@ -3133,9 +3139,7 @@ int amsdu_to_msdu(_adapter *padapter, union recv_frame *prframe)
 		else
 			rtw_os_pkt_free(sub_pkt);
 
-#ifdef CONFIG_RTW_MESH
 move_to_next:
-#endif
 		/* move the data point to data content */
 		pdata += ETH_HLEN;
 		a_len -= ETH_HLEN;
