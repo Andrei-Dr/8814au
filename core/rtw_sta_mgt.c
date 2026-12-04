@@ -443,27 +443,43 @@ u32	_rtw_free_sta_priv(struct	sta_priv *pstapriv)
 	struct sta_info *psta = NULL;
 	struct recv_reorder_ctrl *preorder_ctrl;
 	int	index;
+	u8 sta_num = 0;
+	u8 sta_list[NUM_STA];
+	int stainfo_offset;
 
 	if (pstapriv) {
 
-		/*	delete all reordering_ctrl_timer		*/
+		/*
+		 * Delete all reordering_ctrl_timer. The timer callback can take
+		 * sta_hash_lock (AP forwarding looks up the destination station
+		 * under the reorder queue lock), so collect the stations under
+		 * the lock and cancel their timers synchronously after it.
+		 */
 		_enter_critical_bh(&pstapriv->sta_hash_lock, &irqL);
 		for (index = 0; index < NUM_STA; index++) {
 			phead = &(pstapriv->sta_hash[index]);
 			plist = get_next(phead);
 
 			while ((rtw_end_of_queue_search(phead, plist)) == _FALSE) {
-				int i;
 				psta = LIST_CONTAINOR(plist, struct sta_info , hash_list);
 				plist = get_next(plist);
 
-				for (i = 0; i < 16 ; i++) {
-					preorder_ctrl = &psta->recvreorder_ctrl[i];
-					_cancel_timer_ex(&preorder_ctrl->reordering_ctrl_timer);
-				}
+				stainfo_offset = rtw_stainfo_offset(pstapriv, psta);
+				if (stainfo_offset_valid(stainfo_offset) && sta_num < NUM_STA)
+					sta_list[sta_num++] = stainfo_offset;
 			}
 		}
 		_exit_critical_bh(&pstapriv->sta_hash_lock, &irqL);
+
+		for (index = 0; index < sta_num; index++) {
+			int i;
+
+			psta = rtw_get_stainfo_by_offset(pstapriv, sta_list[index]);
+			for (i = 0; i < 16 ; i++) {
+				preorder_ctrl = &psta->recvreorder_ctrl[i];
+				_cancel_timer_ex(&preorder_ctrl->reordering_ctrl_timer);
+			}
+		}
 		/*===============================*/
 
 		rtw_mfree_sta_priv_lock(pstapriv);
