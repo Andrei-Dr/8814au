@@ -558,11 +558,12 @@ static inline char *iwe_stream_wpa_wpa2_process(_adapter *padapter,
 		struct iw_request_info *info, struct wlan_network *pnetwork,
 		char *start, char *stop, struct iw_event *iwe)
 {
-	int buf_size = MAX_WPA_IE_LEN * 2;
+	u8 wpa_ie[255] = {0}, rsn_ie[255] = {0};
+	/* "wpa_ie=" or "rsn_ie=", two hex digits per byte of the largest element kept above, and the NUL */
+	int buf_size = 7 + 2 * sizeof(wpa_ie) + 1;
 	/* u8 pbuf[buf_size]={0};	 */
 	u8 *pbuf = rtw_zmalloc(buf_size);
 
-	u8 wpa_ie[255] = {0}, rsn_ie[255] = {0};
 	u16 i, wpa_len = 0, rsn_len = 0;
 	u8 *p;
 	sint out_len = 0;
@@ -603,6 +604,8 @@ static inline char *iwe_stream_wpa_wpa2_process(_adapter *padapter,
 			if (rsn_len > 0) {
 
 				_rtw_memset(pbuf, 0, buf_size);
+				/* from the start of the buffer again, not behind the WPA element's text */
+				p = pbuf;
 				p += sprintf(p, "rsn_ie=");
 				for (i = 0; i < rsn_len; i++)
 					p += sprintf(p, "%02x", rsn_ie[i]);
