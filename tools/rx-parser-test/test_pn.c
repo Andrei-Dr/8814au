@@ -471,6 +471,13 @@ static void test_rekey(void)
 	CHECK(!rtw_rx_pn_fresh(&k.pn, 0, 500000) && rtw_rx_pn_fresh(&k.pn, 0, 500001),
 	      "the old key's state changed when the replacement was handed over");
 	CHECK(!rtw_rx_pn_fresh(&k.pn, 0, 1), "the new key's numbers accepted before the switch");
+	/*
+	 * Management frames are decrypted in software, with the key that was
+	 * just handed over: their slot is the new key's from this moment.
+	 */
+	CHECK(rtw_rx_pn_fresh(&k.pn, RTW_RX_PN_SLOT_MGMT, 1) && !rtw_rx_pn_fresh(&k.pn, RTW_RX_PN_SLOT_MGMT, 0),
+	      "the management slot did not change keys when the replacement was handed over");
+	rtw_rx_pn_commit(&k.pn, RTW_RX_PN_SLOT_MGMT, 3);
 
 	/* a command that carries no replacement, or another one, in between: nothing */
 	rtw_rx_key_switch_start(&k, 0);
@@ -487,8 +494,12 @@ static void test_rekey(void)
 	CHECK(!rtw_rx_key_blocked(&k), "still blocked after the switch");
 	CHECK(rtw_rx_key_cmd_gen(&k) == 0, "a replacement still waits after the switch");
 	for (i = 0; i < RTW_RX_PN_SLOTS; i++)
-		CHECK(rtw_rx_pn_fresh(&k.pn, i, 1) && !rtw_rx_pn_fresh(&k.pn, i, 0),
-		      "slot %u: the new key does not start at 1", i);
+		if (i != RTW_RX_PN_SLOT_MGMT)
+			CHECK(rtw_rx_pn_fresh(&k.pn, i, 1) && !rtw_rx_pn_fresh(&k.pn, i, 0),
+			      "slot %u: the new key does not start at 1", i);
+	/* the management slot went on under the new key meanwhile: the switch must not take it back */
+	CHECK(!rtw_rx_pn_fresh(&k.pn, RTW_RX_PN_SLOT_MGMT, 3) && rtw_rx_pn_fresh(&k.pn, RTW_RX_PN_SLOT_MGMT, 4),
+	      "the switch reset the management slot");
 	/* the same command once more (the key written again): nothing */
 	CHECK(!rtw_rx_key_switch_due(&k, gen), "a finished replacement is due again");
 

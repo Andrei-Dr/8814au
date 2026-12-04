@@ -79,9 +79,14 @@ static inline unsigned int rtw_rx_pn_slot(int qos, unsigned int tid)
  * acceptable is the next. CCMP numbers start at 1. A TKIP transmitter may
  * start a new key at 0, so a TKIP key without a sequence counter takes 0.
  */
+static inline u64 rtw_rx_pn_first(int tkip, u64 rsc)
+{
+	return (tkip && rsc == 0) ? 0 : rsc + 1;
+}
+
 static inline void rtw_rx_pn_reset(struct rtw_rx_pn *st, int tkip, u64 rsc)
 {
-	u64 next = (tkip && rsc == 0) ? 0 : rsc + 1;
+	u64 next = rtw_rx_pn_first(tkip, rsc);
 	unsigned int i;
 
 	for (i = 0; i < RTW_RX_PN_SLOTS; i++)
@@ -193,6 +198,10 @@ static inline enum rtw_key_handover rtw_key_handover_kind(int in_place, int ciph
  * the same key written again after a hardware reset, or a command a later
  * replacement has overtaken, switches nothing.
  *
+ * The slot of management frames is the exception. They are decrypted in
+ * software, with the key as it is handed over, so their slot changes keys
+ * at that moment and the later switch leaves it alone.
+ *
  * The RX path can only vouch for the frames it holds. A frame the hardware
  * decrypted with the old key may still be in the chip or on the bus when the
  * state switches, and nothing in its descriptor says which key decrypted it.
@@ -224,15 +233,12 @@ static inline enum rtw_key_handover rtw_key_handover_kind(int in_place, int ciph
  *    well: 20 to 30 ms of good frames for each replacement.
  *
  * Contexts. A key is handed over, and its replacement started and finished,
- * in process context, serialized by the caller (one mutex). The switch also
- * keeps the RX walk out. `first`, `guard` and `guard_end` are written by the
- * switch and by the walk only (the arrival of a frame), so never by two
- * contexts at once. pn.next[] is written by whoever delivers a frame: the
- * walk, a reorder timer, the switch. The first key is set
- * at the hand-over, which does not keep the walk out: a 64-bit
- * number is two stores on a 32-bit machine, and a frame checked between
- * them sees a number whose upper half is that of the other value. Packet
- * numbers below 2^32 have the same upper half, so in practice nothing.
+ * in process context, serialized by the caller (one mutex), and each of the
+ * three keeps the RX walk out while it writes. So every field but pn.next[]
+ * is written either with the walk held or by the walk itself (the arrival of
+ * a frame), never by two contexts at once, and the walk never reads a
+ * half-written number. pn.next[] is also written by whoever delivers a
+ * frame: the walk, a reorder timer, the switch.
  */
 struct rtw_rx_key {
 	struct rtw_rx_pn pn;
@@ -278,6 +284,7 @@ static inline void rtw_rx_key_set(struct rtw_rx_key *key, int has_pn, int tkip, 
 		key->rekeying = 0;
 		key->guard = 0;
 	} else {
+		key->pn.next[RTW_RX_PN_SLOT_MGMT] = rtw_rx_pn_first(tkip, rsc);
 		key->pending_rsc = rsc;
 		key->pending_tkip = (u8)!!tkip;
 		if (++key->gen == 0)
@@ -322,8 +329,11 @@ static inline int rtw_rx_key_blocked(const struct rtw_rx_key *key)
  */
 static inline void rtw_rx_key_switch_finish(struct rtw_rx_key *key, u64 guard_end)
 {
+	u64 mgmt = key->pn.next[RTW_RX_PN_SLOT_MGMT];
+
 	rtw_rx_pn_reset(&key->pn, key->pending_tkip, key->pending_rsc);
-	key->first = key->pn.next[0];
+	key->pn.next[RTW_RX_PN_SLOT_MGMT] = mgmt;
+	key->first = rtw_rx_pn_first(key->pending_tkip, key->pending_rsc);
 	key->guard_end = guard_end;
 	key->guard = 1;
 	key->pending = 0;

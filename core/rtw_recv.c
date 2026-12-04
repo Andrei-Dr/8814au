@@ -2070,6 +2070,17 @@ bip_verify:
 	}
 	pattrib->bdecrypted = _TRUE;
 
+	/*
+	 * Replay: the frame is verified now, and management frames are not
+	 * reordered. They have a slot of their own in the state of the
+	 * transmitter's pairwise key (rtw_aes_decrypt() found that station).
+	 */
+	if (!psta || !rtw_rx_pn_fresh(&psta->rx_key.pn, RTW_RX_PN_SLOT_MGMT, rtw_rx_pn_ccmp(ptr + pattrib->hdrlen))) {
+		rtw_rx_drop(&adapter->recvpriv, RTW_RX_DROP_REPLAY);
+		goto fail;
+	}
+	rtw_rx_pn_commit(&psta->rx_key.pn, RTW_RX_PN_SLOT_MGMT, rtw_rx_pn_ccmp(ptr + pattrib->hdrlen));
+
 	/* move the body over the CCMP header and drop that and the MIC from the frame */
 	_rtw_memmove(ptr + pattrib->hdrlen, ptr + pattrib->hdrlen + pattrib->iv_len, data_len);
 	recvframe_pull_tail(precv_frame, pattrib->iv_len + pattrib->icv_len);

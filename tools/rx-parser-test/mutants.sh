@@ -170,13 +170,13 @@ mutant "replay: the last accepted number accepted again" $N \
 mutant "replay: a commit leaves its own number acceptable" $N \
 	's/st->next\[slot\] = pn \+ 1;/st->next[slot] = pn;/'
 mutant "replay: a new key ignores its receive sequence counter" $N \
-	's/u64 next = \(tkip && rsc == 0\) \? 0 : rsc \+ 1;/u64 next = (tkip \&\& rsc == 0) ? 0 : 1;/'
+	's/return \(tkip && rsc == 0\) \? 0 : rsc \+ 1;/return (tkip \&\& rsc == 0) ? 0 : 1;/'
 mutant "replay: a new key accepts its receive sequence counter" $N \
-	's/u64 next = \(tkip && rsc == 0\) \? 0 : rsc \+ 1;/u64 next = (tkip \&\& rsc == 0) ? 0 : rsc;/'
+	's/return \(tkip && rsc == 0\) \? 0 : rsc \+ 1;/return (tkip \&\& rsc == 0) ? 0 : rsc;/'
 mutant "replay: packet number 0 accepted on a new CCMP key" $N \
-	's/u64 next = \(tkip && rsc == 0\) \? 0 : rsc \+ 1;/u64 next = (rsc == 0) ? 0 : rsc + 1;/'
+	's/return \(tkip && rsc == 0\) \? 0 : rsc \+ 1;/return (rsc == 0) ? 0 : rsc + 1;/'
 mutant "replay: sequence counter 0 refused on a new TKIP key" $N \
-	's/u64 next = \(tkip && rsc == 0\) \? 0 : rsc \+ 1;/u64 next = rsc + 1;/'
+	's/return \(tkip && rsc == 0\) \? 0 : rsc \+ 1;/return rsc + 1;/'
 mutant "replay: a key installation resets one slot only" $N \
 	's/for \(i = 0; i < RTW_RX_PN_SLOTS; i\+\+\)\n\t\tst->next\[i\] = next;/st->next[0] = next;/'
 mutant "replay: CCMP packet number read through the reserved byte" $N \
@@ -214,7 +214,7 @@ mutant "rekey: still blocked after the switch" $N \
 mutant "rekey: the replacement still waits after the switch" $N \
 	's/\tkey->pending = 0;\n\tkey->rekeying = 0;\n/\tkey->rekeying = 0;\n/'
 mutant "rekey: the old state survives the switch" $N \
-	's/rtw_rx_pn_reset\(&key->pn, key->pending_tkip, key->pending_rsc\);\n//'
+	's/\trtw_rx_pn_reset\(&key->pn, key->pending_tkip, key->pending_rsc\);\n\tkey->pn.next\[RTW_RX_PN_SLOT_MGMT\] = mgmt;\n//'
 mutant "rekey: the switch forgets the cipher of the new key" $N \
 	's/rtw_rx_pn_reset\(&key->pn, key->pending_tkip, key->pending_rsc\);/rtw_rx_pn_reset(\&key->pn, 0, key->pending_rsc);/'
 mutant "rekey: a key without packet numbers leaves a replacement waiting" $N \
@@ -254,9 +254,9 @@ mutant "handover: a key after none is the key in place" $N \
 mutant "handover: a key taken away is a key" $N \
 	's/\tif \(!has_key\)\n\t\treturn RTW_KEY_REMOVE;\n//'
 mutant "guard: the window starts at 1 for every key" $N \
-	's/key->first = key->pn.next\[0\];/key->first = 1;/'
+	's/key->first = rtw_rx_pn_first\(key->pending_tkip, key->pending_rsc\);/key->first = 1;/'
 mutant "guard: the window starts at the counter handed over" $N \
-	's/key->first = key->pn.next\[0\];/key->first = key->pending_rsc;/'
+	's/key->first = rtw_rx_pn_first\(key->pending_tkip, key->pending_rsc\);/key->first = key->pending_rsc;/'
 mutant "guard: the end of the guard time is not kept" $N \
 	's/\tkey->guard_end = guard_end;\n//'
 mutant "guard: the guard time never ends" $N \
@@ -279,6 +279,10 @@ mutant "guard: nothing is a leftover" $N \
 	's/return hw_decrypted && pn - key->first >= RTW_RX_KEY_GUARD_PNS;/return 0;/'
 mutant "rekey: the key after one without packet numbers waits" $N \
 	's/\t\tkey->installed = 0;\n\t\tkey->pending = 0;\n/\t\tkey->pending = 0;\n/'
+mutant "rekey: the management slot waits for the hardware" $N \
+	's/\t\tkey->pn.next\[RTW_RX_PN_SLOT_MGMT\] = rtw_rx_pn_first\(tkip, rsc\);\n//'
+mutant "rekey: the switch takes the management slot back" $N \
+	's/\tkey->pn.next\[RTW_RX_PN_SLOT_MGMT\] = mgmt;\n//'
 
 S=rtw_security.c
 mutant "CCMP: MIC mismatch not reported" $S \
