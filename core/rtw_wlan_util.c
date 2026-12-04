@@ -749,12 +749,14 @@ unsigned int decide_wait_for_beacon_timeout(unsigned int bcn_interval)
 /*
  * No key of the device is in the security CAM any more: no interface's
  * group key and no station's pairwise key. Called before the table is
- * wiped, so that TX turns to software encryption first.
+ * wiped, so that TX turns to software encryption first. Returns whether a
+ * key was the MAC's for TX: frames it encrypts may still be on their way.
  */
-static void rtw_sec_hw_keys_all_gone(struct dvobj_priv *dvobj)
+static bool rtw_sec_hw_keys_all_gone(struct dvobj_priv *dvobj)
 {
 	_irqL irqL;
 	_list *plist, *phead;
+	bool was_in_hw = _FALSE;
 	int i, j;
 
 	for (i = 0; i < dvobj->iface_nums; i++) {
@@ -764,6 +766,8 @@ static void rtw_sec_hw_keys_all_gone(struct dvobj_priv *dvobj)
 		if (!iface)
 			continue;
 
+		if (iface->securitypriv.group_key_in_hw == _TRUE)
+			was_in_hw = _TRUE;
 		iface->securitypriv.group_key_in_hw = _FALSE;
 
 		stapriv = &iface->stapriv;
@@ -776,11 +780,13 @@ static void rtw_sec_hw_keys_all_gone(struct dvobj_priv *dvobj)
 				struct sta_info *sta = LIST_CONTAINOR(plist, struct sta_info, hash_list);
 
 				plist = get_next(plist);
-				rtw_tx_key_leave_hw(sta);
+				if (rtw_tx_key_leave_hw(sta))
+					was_in_hw = _TRUE;
 			}
 		}
 		_exit_critical_bh(&stapriv->sta_hash_lock, &irqL);
 	}
+	return was_in_hw;
 }
 
 void invalidate_cam_all(_adapter *padapter)
@@ -1543,6 +1549,13 @@ void flush_all_cam_entry(_adapter *padapter)
 
 #else /*NON CONFIG_CONCURRENT_MODE*/
 
+	/*
+	 * Every station-mode disconnect comes here: frames the MAC encrypts
+	 * with a key of the table leave before it is wiped. Command thread or
+	 * process context; the CAM write below sleeps too.
+	 */
+	if (rtw_sec_hw_keys_all_gone(adapter_to_dvobj(padapter)))
+		rtw_tx_key_drain_air(padapter);
 	invalidate_cam_all(padapter);
 	/* clear default key related key search setting */
 	rtw_hal_set_hwreg(padapter, HW_VAR_SEC_DK_CFG, (u8 *)_FALSE);

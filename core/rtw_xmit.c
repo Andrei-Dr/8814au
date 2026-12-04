@@ -6495,8 +6495,13 @@ static void rtw_tx_key_unblock(_adapter *adapter)
 			rtw_os_xmit_schedule(dvobj->padapters[i]);
 }
 
-/* a key left the MAC for TX already (its queued frames are stale): what is in a transfer or the chip leaves first */
-static void rtw_tx_key_drain_air(_adapter *adapter)
+/*
+ * A key left the MAC for TX already (its queued frames are stale): what is
+ * in a transfer or the chip leaves first. Before a per-station clear
+ * (rtw_tx_key_clear_prepare()) and before the table is wiped at a
+ * disconnect (flush_all_cam_entry()). May sleep.
+ */
+void rtw_tx_key_drain_air(_adapter *adapter)
 {
 	if (rtw_tx_key_drain(adapter, NULL, NULL, RTW_TX_DRAIN_AIR))
 		rtw_tx_key_unblock(adapter);
