@@ -878,6 +878,8 @@ static s32 pre_xmitframe(_adapter *padapter, struct xmit_frame *pxmitframe)
 	struct xmit_priv *pxmitpriv = &padapter->xmitpriv;
 	struct pkt_attrib *pattrib = &pxmitframe->attrib;
 	struct mlme_priv *pmlmepriv = &padapter->mlmepriv;
+	/* the frame is queued because no xmit buffer was free */
+	bool no_buf = _FALSE;
 
 	_enter_critical_bh(&pxmitpriv->lock, &irqL);
 
@@ -893,8 +895,10 @@ static s32 pre_xmitframe(_adapter *padapter, struct xmit_frame *pxmitframe)
 		goto enqueue;
 
 	pxmitbuf = rtw_alloc_xmitbuf(pxmitpriv);
-	if (pxmitbuf == NULL)
+	if (pxmitbuf == NULL) {
+		no_buf = _TRUE;
 		goto enqueue;
+	}
 
 	_exit_critical_bh(&pxmitpriv->lock, &irqL);
 
@@ -918,6 +922,19 @@ enqueue:
 
 		pxmitpriv->tx_drop++;
 		return _TRUE;
+	}
+
+	/*
+	 * Every free of a data xmit buffer starts the xmit tasklet when frames
+	 * are queued (rtw_free_xmitbuf()). A buffer freed after the failed
+	 * allocation above and before this frame was in the queue was freed
+	 * without seeing it; the count shows that free here, and the tasklet
+	 * is started from here. The barrier pairs with the one after the free.
+	 */
+	if (no_buf) {
+		smp_mb();
+		if (READ_ONCE(pxmitpriv->free_xmitbuf_cnt) > 0)
+			tasklet_hi_schedule(&pxmitpriv->xmit_tasklet);
 	}
 
 	return _FALSE;

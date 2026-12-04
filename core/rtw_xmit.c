@@ -3545,7 +3545,7 @@ struct xmit_buf *rtw_alloc_xmitbuf(struct xmit_priv *pxmitpriv)
 	}
 
 	if (pxmitbuf !=  NULL) {
-		pxmitpriv->free_xmitbuf_cnt--;
+		WRITE_ONCE(pxmitpriv->free_xmitbuf_cnt, pxmitpriv->free_xmitbuf_cnt - 1);
 #ifdef DBG_XMIT_BUF
 		RTW_INFO("DBG_XMIT_BUF ALLOC no=%d,  free_xmitbuf_cnt=%d\n", pxmitbuf->no, pxmitpriv->free_xmitbuf_cnt);
 #endif
@@ -3610,12 +3610,26 @@ s32 rtw_free_xmitbuf(struct xmit_priv *pxmitpriv, struct xmit_buf *pxmitbuf)
 
 		rtw_list_insert_tail(&(pxmitbuf->list), get_list_head(pfree_xmitbuf_queue));
 
-		pxmitpriv->free_xmitbuf_cnt++;
+		WRITE_ONCE(pxmitpriv->free_xmitbuf_cnt, pxmitpriv->free_xmitbuf_cnt + 1);
 		/* RTW_INFO("FREE, free_xmitbuf_cnt=%d\n", pxmitpriv->free_xmitbuf_cnt); */
 #ifdef DBG_XMIT_BUF
 		RTW_INFO("DBG_XMIT_BUF FREE no=%d, free_xmitbuf_cnt=%d\n", pxmitbuf->no , pxmitpriv->free_xmitbuf_cnt);
 #endif
 		_exit_critical(&pfree_xmitbuf_queue->lock, &irqL);
+
+#ifdef CONFIG_USB_HCI
+		/*
+		 * Data frames queued for want of a data xmit buffer wait for this
+		 * one. Every free starts the xmit tasklet for them, so that no
+		 * free path relies on another holder to do it. A sender that
+		 * queues a frame after failing to get a buffer tests the count
+		 * once the frame is in the queue (pre_xmitframe()); with a full
+		 * barrier on both sides, one of the two sees the other.
+		 */
+		smp_mb();
+		if (rtw_txframes_pending(pxmitpriv->adapter))
+			tasklet_hi_schedule(&pxmitpriv->xmit_tasklet);
+#endif
 	}
 
 
