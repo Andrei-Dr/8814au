@@ -3525,15 +3525,19 @@ static void rtw_change_p2pie_ch_list(_adapter *padapter, const u8 *frame_body, u
 
 		/* Check P2P_ATTR_CH_LIST */
 		pattr = rtw_get_p2p_attr_content(p2p_ie, p2p_ielen, P2P_ATTR_CH_LIST, NULL, (uint *)&attr_contentlen);
-		if (pattr != NULL) {
+		/* country string (3), then entries of operating class, count, channels */
+		if (pattr != NULL && attr_contentlen >= 3) {
 			int i;
 			u32 num_of_ch;
 			u8 *pattr_temp = pattr + 3 ;
 
 			attr_contentlen -= 3;
 
-			while (attr_contentlen > 0) {
+			while (attr_contentlen >= 2) {
 				num_of_ch = *(pattr_temp + 1);
+				/* an entry that claims more channels than the attribute holds ends the list */
+				if (num_of_ch > attr_contentlen - 2)
+					break;
 
 				for (i = 0; i < num_of_ch; i++)
 					*(pattr_temp + 2 + i) = ch;
@@ -3568,15 +3572,19 @@ static bool rtw_chk_p2pie_ch_list_with_buddy(_adapter *padapter, const u8 *frame
 
 		/* Check P2P_ATTR_CH_LIST */
 		pattr = rtw_get_p2p_attr_content(p2p_ie, p2p_ielen, P2P_ATTR_CH_LIST, NULL, (uint *)&attr_contentlen);
-		if (pattr != NULL) {
+		/* country string (3), then entries of operating class, count, channels */
+		if (pattr != NULL && attr_contentlen >= 3) {
 			int i;
 			u32 num_of_ch;
 			u8 *pattr_temp = pattr + 3 ;
 
 			attr_contentlen -= 3;
 
-			while (attr_contentlen > 0) {
+			while (attr_contentlen >= 2) {
 				num_of_ch = *(pattr_temp + 1);
+				/* an entry that claims more channels than the attribute holds ends the list */
+				if (num_of_ch > attr_contentlen - 2)
+					break;
 
 				for (i = 0; i < num_of_ch; i++) {
 					if (*(pattr_temp + 2 + i) == union_ch) {
@@ -3657,15 +3665,19 @@ static void rtw_cfg80211_adjust_p2pie_channel(_adapter *padapter, const u8 *fram
 
 		/* Check P2P_ATTR_CH_LIST */
 		pattr = rtw_get_p2p_attr_content(p2p_ie, p2p_ielen, P2P_ATTR_CH_LIST, NULL, (uint *)&attr_contentlen);
-		if (pattr != NULL) {
+		/* country string (3), then entries of operating class, count, channels */
+		if (pattr != NULL && attr_contentlen >= 3) {
 			int i;
 			u32 num_of_ch;
 			u8 *pattr_temp = pattr + 3 ;
 
 			attr_contentlen -= 3;
 
-			while (attr_contentlen > 0) {
+			while (attr_contentlen >= 2) {
 				num_of_ch = *(pattr_temp + 1);
+				/* an entry that claims more channels than the attribute holds ends the list */
+				if (num_of_ch > attr_contentlen - 2)
+					break;
 
 				for (i = 0; i < num_of_ch; i++) {
 					if (*(pattr_temp + 2 + i) && *(pattr_temp + 2 + i) != union_ch) {
