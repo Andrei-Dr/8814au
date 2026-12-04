@@ -2889,7 +2889,7 @@ static int rtw_recv_indicatepkt_check(union recv_frame *rframe, u8 *ehdr_pos, u3
 #endif
 
 	if (rframe->u.hdr.psta)
-		rtw_st_ctl_rx(rframe->u.hdr.psta, ehdr_pos);
+		rtw_st_ctl_rx(rframe->u.hdr.psta, ehdr_pos, pkt_len);
 
 	if (ntohs(ehdr->h_proto) == 0x888e && pkt_len >= ETH_HLEN)
 		parsing_eapol_packet(adapter, ehdr_pos + ETH_HLEN, pkt_len - ETH_HLEN, rframe->u.hdr.psta, 0);

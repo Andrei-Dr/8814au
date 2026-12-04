@@ -121,16 +121,18 @@ inline bool rtw_st_ctl_chk_reg_rule(struct st_ctl_t *st_ctl, _adapter *adapter, 
 	return ret;
 }
 
-void rtw_st_ctl_rx(struct sta_info *sta, u8 *ehdr_pos)
+/* ehdr_pos: pkt_len bytes of an Ethernet frame; the IP and TCP headers are read only if it holds them */
+void rtw_st_ctl_rx(struct sta_info *sta, u8 *ehdr_pos, u32 pkt_len)
 {
 	_adapter *adapter = sta->padapter;
 	struct ethhdr *etherhdr = (struct ethhdr *)ehdr_pos;
 
-	if (ntohs(etherhdr->h_proto) == ETH_P_IP) {
+	if (pkt_len >= ETH_HLEN + 20 && ntohs(etherhdr->h_proto) == ETH_P_IP) {
 		u8 *ip = ehdr_pos + ETH_HLEN;
 
 		if (GET_IPV4_PROTOCOL(ip) == 0x06  /* TCP */
 			&& rtw_st_ctl_chk_reg_s_proto(&sta->st_ctl, 0x06) == _TRUE
+			&& pkt_len >= ETH_HLEN + GET_IPV4_IHL(ip) * 4 + 20
 		) {
 			u8 *tcp = ip + GET_IPV4_IHL(ip) * 4;
 

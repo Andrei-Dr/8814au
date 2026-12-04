@@ -221,7 +221,7 @@ void rtw_st_ctl_register(struct st_ctl_t *st_ctl, u8 st_reg_id, struct st_regist
 void rtw_st_ctl_unregister(struct st_ctl_t *st_ctl, u8 st_reg_id);
 bool rtw_st_ctl_chk_reg_s_proto(struct st_ctl_t *st_ctl, u8 s_proto);
 bool rtw_st_ctl_chk_reg_rule(struct st_ctl_t *st_ctl, _adapter *adapter, u8 *local_naddr, u8 *local_port, u8 *remote_naddr, u8 *remote_port);
-void rtw_st_ctl_rx(struct sta_info *sta, u8 *ehdr_pos);
+void rtw_st_ctl_rx(struct sta_info *sta, u8 *ehdr_pos, u32 pkt_len);
 void dump_st_ctl(void *sel, struct st_ctl_t *st_ctl);
 
 #ifdef CONFIG_TDLS
