@@ -20,10 +20,10 @@ PARSER_INC ?= ../../include
 
 SAN := -fsanitize=address,undefined -fno-sanitize-recover=all
 WARN := -Wall -Wextra -Werror -Wshadow -Wno-missing-field-initializers
-CFLAGS := -std=gnu11 -O1 -g -fno-omit-frame-pointer $(WARN) $(SAN) -iquote . -iquote $(PARSER_INC)
+CFLAGS := -std=gnu11 -O1 -g -fno-omit-frame-pointer $(WARN) $(SAN) -iquote . -iquote $(PARSER_INC) -idirafter $(PARSER_INC)
 
-SRCS := test_agg.c test_hdr.c test_c2h.c test_rtap.c
-HDRS := t.h rxparse_host.h $(PARSER_INC)/rtl8814a_rxparse.h $(PARSER_INC)/rtw_rx_frame.h $(PARSER_INC)/rtw_rx_radiotap.h
+SRCS := test_agg.c test_desc.c test_hdr.c test_c2h.c test_rtap.c
+HDRS := t.h rxparse_host.h $(PARSER_INC)/rtl8814a_rxparse.h $(PARSER_INC)/rtw_rx_frame.h $(PARSER_INC)/rtw_rx_radiotap.h $(PARSER_INC)/rtl8814a_recv.h
 OUT ?= rxparse_test
 
 .PHONY: check mutants fuzz pcap corpus clean

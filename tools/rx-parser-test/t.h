@@ -66,6 +66,7 @@ static inline u32 t_touch(const u8 *p, size_t len)
 }
 
 void test_agg(unsigned long fuzz_iters, u64 seed);
+void test_desc(unsigned long iters, u64 seed);
 void test_hdr(u64 seed);
 void test_c2h(unsigned long fuzz_iters, u64 seed);
 void test_rtap(const char *pcap_path);

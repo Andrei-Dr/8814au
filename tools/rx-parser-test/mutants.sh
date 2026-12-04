@@ -18,7 +18,7 @@ fail=0 total=0
 mutant() {
 	name=$1 file=$2 subst=$3
 	total=$((total + 1))
-	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtl8814a_rxparse.h "$inc"/rtw_rx_frame.h "$inc"/rtw_rx_radiotap.h "$tmp"/ || exit 2
+	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtl8814a_rxparse.h "$inc"/rtw_rx_frame.h "$inc"/rtw_rx_radiotap.h "$inc"/rtl8814a_recv.h "$tmp"/ || exit 2
 	perl -0pi -e "$subst" "$tmp/$file"
 	if cmp -s "$inc/$file" "$tmp/$file"; then
 		echo "STALE    $name: the pattern does not match $file"

@@ -27,9 +27,19 @@ struct pktspec {
 	u8 nopad;	/* last packet: do not pad to 8 bytes */
 };
 
+/* where the generator put a packet: what the parser must find, whatever it reads from the descriptor */
+struct pktmeta {
+	size_t desc_off, data_off, end_off;
+	u16 pkt_len;
+	u8 c2h;
+	u8 pattern;	/* payload is the test pattern */
+};
+
 struct aggbuf {
 	u8 *b;
 	size_t len, cap;
+	struct pktmeta *meta;	/* dropped (nmeta = 0) when bytes are changed behind the generator's back */
+	size_t nmeta, capmeta;
 };
 
 static void agg_room(struct aggbuf *a, size_t more)
@@ -81,6 +91,23 @@ static void agg_add(struct aggbuf *a, const struct pktspec *s)
 	if (agg_payload_hook)
 		agg_payload_hook(d + RTL8814A_RXD_SIZE + (size_t)s->drvinfo * 8 + s->shift, s->pkt_len, s);
 	a->len += total;
+
+	/* an aggregate restarted at a.len = 0, or cut: forget the packets behind this one */
+	while (a->nmeta && a->meta[a->nmeta - 1].desc_off >= off)
+		a->nmeta--;
+	if (a->nmeta == a->capmeta) {
+		a->capmeta = a->capmeta * 2 + 16;
+		a->meta = realloc(a->meta, a->capmeta * sizeof(*a->meta));
+		if (!a->meta)
+			abort();
+	}
+	a->meta[a->nmeta].desc_off = off;
+	a->meta[a->nmeta].data_off = off + RTL8814A_RXD_SIZE + (size_t)s->drvinfo * 8 + s->shift;
+	a->meta[a->nmeta].end_off = off + RTL8814A_RXD_SIZE + body;
+	a->meta[a->nmeta].pkt_len = s->pkt_len & 0x3fff;
+	a->meta[a->nmeta].c2h = s->c2h & 1;
+	a->meta[a->nmeta].pattern = !agg_payload_hook;
+	a->nmeta++;
 }
 
 /* ---- the second reading of the format ---- */
@@ -177,7 +204,8 @@ struct walk_stats {
 	unsigned long frames, c2h;
 };
 
-static void walk(const u8 *src, size_t len, const struct cfg *c, struct walk_stats *st)
+static void walk(const u8 *src, size_t len, const struct cfg *c, struct walk_stats *st,
+	const struct aggbuf *spec)
 {
 	u8 *buf = t_exact(src, len);
 	const u8 *end = buf + len;
@@ -229,7 +257,31 @@ static void walk(const u8 *src, size_t len, const struct cfg *c, struct walk_sta
 			/* what the driver does with it: copy exactly len bytes */
 			{
 				u8 *copy = t_exact(pkt.data, pkt.len);
+				size_t k, body;
+				const struct pktmeta *pm = NULL;
 
+				/*
+				 * The generator knows where it put this packet's
+				 * payload and what is in it: the span must be that
+				 * one, not merely one the model agrees with.
+				 */
+				for (k = 0; spec && k < spec->nmeta; k++)
+					if (spec->meta[k].desc_off == (size_t)(pkt.desc - buf)) {
+						pm = &spec->meta[k];
+						break;
+					}
+				if (pm && pm->end_off <= len) {
+					CHECK((size_t)(pkt.data - buf) == pm->data_off, "payload at %zd, generated at %zu",
+						pkt.data - buf, pm->data_off);
+					CHECK(pkt.len == pm->pkt_len - ((!pm->c2h && !c->keep_fcs) ? c->fcs_len : 0),
+						"payload of %u bytes for a length field of %u", pkt.len, pm->pkt_len);
+					CHECK(!!pkt.is_c2h == pm->c2h, "packet kind");
+					body = pm->data_off - pm->desc_off - RTL8814A_RXD_SIZE;
+					for (k = 0; pm->pattern && k < pkt.len; k++)
+						if (copy[k] != pay_byte(pm->desc_off, body + k))
+							break;
+					CHECK(!pm->pattern || k == pkt.len, "payload byte %zu is not the generated one", k);
+				}
 				t_exact_free(copy, pkt.len);
 			}
 			CHECK(!!pkt.is_c2h == (res == RTL8814A_RX_C2H), "kind flag");
@@ -278,7 +330,7 @@ static void walk_all(const struct aggbuf *a, struct walk_stats *st)
 	size_t i;
 
 	for (i = 0; i < ARRAY_SIZE(cfgs); i++)
-		walk(a->b, a->len, &cfgs[i], i == 0 ? st : NULL);
+		walk(a->b, a->len, &cfgs[i], i == 0 ? st : NULL, a);
 }
 
 /* every prefix of the aggregate: a transfer cut anywhere */
@@ -288,7 +340,7 @@ static void walk_truncated(const struct aggbuf *a)
 
 	for (n = 0; n <= a->len; n++)
 		for (i = 0; i < ARRAY_SIZE(cfgs); i++)
-			walk(a->b, n, &cfgs[i], NULL);
+			walk(a->b, n, &cfgs[i], NULL, a);
 }
 
 /* ---- deterministic cases ---- */
@@ -314,6 +366,7 @@ static void expect1(const struct pktspec *s, const struct cfg *c, enum rtl8814a_
 	t_exact_free(buf, a.len);
 	walk_all(&a, NULL);
 	free(a.b);
+	free(a.meta);
 }
 
 static void test_boundaries(void)
@@ -328,7 +381,7 @@ static void test_boundaries(void)
 	for (i = 0; i <= 24; i++) {
 		u8 z[24] = { 0x01 };
 
-		walk(z, i, &sta, NULL);
+		walk(z, i, &sta, NULL, NULL);
 	}
 
 	/* length field: 0 breaks the chain, 1..13 are runts, 14 is an ACK */
@@ -462,6 +515,7 @@ static void test_boundaries(void)
 			st.frames, st.n[RTL8814A_RX_BAD_CHAIN]);
 	}
 	free(a.b);
+	free(a.meta);
 }
 
 /* ---- random aggregates ---- */
@@ -489,7 +543,7 @@ void fuzz_agg_one(const u8 *data, size_t len)
 	size_t i;
 
 	for (i = 0; i < ARRAY_SIZE(cfgs); i++)
-		walk(data, len, &cfgs[i], NULL);
+		walk(data, len, &cfgs[i], NULL, NULL);
 }
 
 static void fuzz_round(struct t_rng *r)
@@ -501,6 +555,7 @@ static void fuzz_round(struct t_rng *r)
 	if (mode == 0) {
 		/* raw noise */
 		a.len = t_below(r, 600);
+		a.nmeta = 0;
 		agg_room(&a, a.len);
 		for (i = 0; i < a.len; i++)
 			a.b[i] = (u8)t_rand(r);
@@ -523,6 +578,7 @@ static void fuzz_round(struct t_rng *r)
 				if (at < a.len)
 					a.b[at] ^= 1u << t_below(r, 8);
 			}
+			a.nmeta = 0;
 		}
 		if (mode == 4 && a.len)
 			a.len = t_below(r, (u32)a.len + 1);	/* cut the transfer */
@@ -536,8 +592,12 @@ static void fuzz_round(struct t_rng *r)
 			a.len += extra;
 		}
 	}
-	fuzz_agg_one(a.b, a.len);
+	if (a.nmeta)
+		walk_all(&a, NULL);
+	else
+		fuzz_agg_one(a.b, a.len);
 	free(a.b);
+	free(a.meta);
 }
 
 void test_agg(unsigned long fuzz_iters, u64 seed)
@@ -781,10 +841,12 @@ void corpus_agg(const char *dir, u64 seed)
 			if (at < a.len)
 				a.b[at] ^= (u8)(1u << t_below(&r, 8));
 		}
+		a.nmeta = 0;
 		corpus_write(dir, mf, idx++, "monitor", &a);
 	}
 	agg_payload_hook = NULL;
 	fclose(mf);
 	free(a.b);
+	free(a.meta);
 	printf("%u transfers written to %s\n", idx, dir);
 }

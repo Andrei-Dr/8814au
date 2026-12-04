@@ -25,6 +25,7 @@ int main(int argc, char **argv)
 	}
 
 	test_agg(iters, seed);
+	test_desc(iters * 10 + 100000, seed);
 	test_hdr(seed);
 	test_c2h(iters, seed);
 	test_rtap(argc > 3 ? argv[3] : NULL);
