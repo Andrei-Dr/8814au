@@ -907,6 +907,28 @@ static s32 pre_xmitframe(_adapter *padapter, struct xmit_frame *pxmitframe)
 		goto enqueue;
 	}
 
+#ifdef CONFIG_USB_TX_AGGREGATION
+	/*
+	 * In softirq context a frame is rarely alone: a received ACK releases
+	 * several TCP segments, a receive poll forwards frame after frame.
+	 * Sent from here each is a bus transfer of its own, because a transfer
+	 * gives its buffer back before the next frame arrives and
+	 * rtl8814au_xmitframe_complete() never finds two frames queued. The
+	 * frame is queued instead, and the xmit tasklet sends what has
+	 * collected in as few transfers as the aggregator allows. The tasklet
+	 * is a HI softirq: it runs when the handler that queued the frame
+	 * returns, or from ksoftirqd once the softirq restart budget is spent.
+	 * From process context the stack hands over one frame at a time, and
+	 * the frame goes out at once. With wifi_spec a transfer takes one
+	 * descriptor per bus packet (usb_AggSettingTxUpdate_8814A()), which
+	 * leaves nothing to collect for.
+	 */
+	if (in_serving_softirq() && !padapter->registrypriv.wifi_spec) {
+		start = _TRUE;
+		goto enqueue;
+	}
+#endif
+
 	pxmitbuf = rtw_alloc_xmitbuf(pxmitpriv);
 	if (pxmitbuf == NULL) {
 		no_buf = _TRUE;
