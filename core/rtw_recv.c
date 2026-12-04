@@ -4782,11 +4782,11 @@ int recv_func(_adapter *padapter, union recv_frame *rframe)
 	if (ret == _SUCCESS) {
 
 		/* check if need to enqueue into uc_swdec_pending_queue*/
-		if (check_fwstate(mlmepriv, WIFI_STATION_STATE) &&
-		    !IS_MCAST(prxattrib->ra) && prxattrib->encrypt > 0 &&
-		    (prxattrib->bdecrypted == 0 || psecuritypriv->sw_decrypt == _TRUE) &&
-		    psecuritypriv->ndisauthtype == Ndis802_11AuthModeWPAPSK &&
-		    !psecuritypriv->busetkipkey) {
+		if (rtw_rx_park_wanted(check_fwstate(mlmepriv, WIFI_STATION_STATE), IS_MCAST(prxattrib->ra),
+				       prxattrib->encrypt == _TKIP_ || prxattrib->encrypt == _AES_,
+				       prxattrib->bdecrypted,
+				       psecuritypriv->ndisauthtype == Ndis802_11AuthModeWPAPSK,
+				       psecuritypriv->busetkipkey)) {
 			DBG_COUNTER(padapter->rx_logs.core_rx_enqueue);
 			rtw_enqueue_recvframe(rframe, &padapter->recvpriv.uc_swdec_pending_queue);
 			/* RTW_INFO("%s: no key, enqueue uc_swdec_pending_queue\n", __func__); */

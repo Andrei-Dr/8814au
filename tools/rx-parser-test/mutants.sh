@@ -213,6 +213,14 @@ mutant "rekey: still blocked after the switch" $N \
 	's/\tkey->pending = 0;\n\tkey->rekeying = 0;\n/\tkey->pending = 0;\n/'
 mutant "rekey: the replacement still waits after the switch" $N \
 	's/\tkey->pending = 0;\n\tkey->rekeying = 0;\n/\tkey->rekeying = 0;\n/'
+mutant "park: a frame the MAC decrypted waits and is released unchecked" $N \
+	's/return station && !group && verified_cipher && !decrypted && wpa_psk && !key_ready;/return station \&\& !group \&\& verified_cipher \&\& wpa_psk \&\& !key_ready;/'
+mutant "park: a cipher without a verified software path waits" $N \
+	's/return station && !group && verified_cipher && !decrypted && wpa_psk && !key_ready;/return station \&\& !group \&\& !decrypted \&\& wpa_psk \&\& !key_ready;/'
+mutant "park: still parked when the key is there" $N \
+	's/return station && !group && verified_cipher && !decrypted && wpa_psk && !key_ready;/return station \&\& !group \&\& verified_cipher \&\& !decrypted \&\& wpa_psk;/'
+mutant "park: group-addressed frames wait" $N \
+	's/return station && !group && verified_cipher && !decrypted && wpa_psk && !key_ready;/return station \&\& verified_cipher \&\& !decrypted \&\& wpa_psk \&\& !key_ready;/'
 mutant "rekey: the old state survives the switch" $N \
 	's/\trtw_rx_pn_reset\(&key->pn, key->pending_tkip, key->pending_rsc\);\n\tkey->pn.next\[RTW_RX_PN_SLOT_MGMT\] = mgmt;\n//'
 mutant "rekey: the switch forgets the cipher of the new key" $N \

@@ -380,4 +380,19 @@ static inline int rtw_rx_key_leftover(struct rtw_rx_key *key, int hw_decrypted, 
 	return hw_decrypted && pn - key->first >= RTW_RX_KEY_GUARD_PNS;
 }
 
+/*
+ * Frames that wait for their key. On a WPA-PSK station link, a unicast frame
+ * the MAC left encrypted may arrive between the association and the moment
+ * the pairwise key is handed over; it is parked and released when the key is
+ * there, instead of failing decryption now. Only a frame that software
+ * decryption will verify at its release may wait: one the MAC decrypted
+ * would be delivered then with nothing checked, and so would one of a cipher
+ * the software paths do not verify (verified: TKIP and CCMP).
+ */
+static inline int rtw_rx_park_wanted(int station, int group, int verified_cipher, int decrypted,
+				     int wpa_psk, int key_ready)
+{
+	return station && !group && verified_cipher && !decrypted && wpa_psk && !key_ready;
+}
+
 #endif /* __RTW_RX_PN_H__ */

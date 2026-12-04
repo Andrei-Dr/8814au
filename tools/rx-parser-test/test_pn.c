@@ -537,6 +537,36 @@ static void test_rekey(void)
 	      "the key after a key without packet numbers is not treated as a first key");
 }
 
+/*
+ * Frames that wait for their key: which may be parked.
+ */
+static void test_park(void)
+{
+	int station, group, checked, decrypted, wpa_psk, key_ready;
+
+	CHECK(rtw_rx_park_wanted(1, 0, 1, 0, 1, 0),
+	      "a unicast frame left encrypted, on a WPA-PSK station link whose key is not handed over yet, is not parked");
+	/* everything else goes on at once */
+	for (station = 0; station < 2; station++)
+	for (group = 0; group < 2; group++)
+	for (checked = 0; checked < 2; checked++)
+	for (decrypted = 0; decrypted < 2; decrypted++)
+	for (wpa_psk = 0; wpa_psk < 2; wpa_psk++)
+	for (key_ready = 0; key_ready < 2; key_ready++) {
+		int want = rtw_rx_park_wanted(station, group, checked, decrypted, wpa_psk, key_ready);
+
+		/* decrypted by the MAC: nothing verifies it at its release, so it must not wait */
+		if (decrypted)
+			CHECK(!want, "a frame the MAC decrypted is parked");
+		/* a cipher the software paths do not verify would be released as it is */
+		if (!checked)
+			CHECK(!want, "a frame of a cipher without a verified software path is parked");
+		if (!station || group || !wpa_psk || key_ready)
+			CHECK(!want, "parked outside the wait for the pairwise key (station %d group %d psk %d ready %d)",
+			      station, group, wpa_psk, key_ready);
+	}
+}
+
 void test_pn(unsigned long iters, u64 seed)
 {
 	struct t_rng r = { seed ? seed : 0x5bd1e995a2c7f00dULL };
@@ -551,5 +581,6 @@ void test_pn(unsigned long iters, u64 seed)
 	test_handover();
 	test_guard();
 	test_rekey();
+	test_park();
 	test_model(iters * 4 + 20000, &r);
 }
