@@ -401,6 +401,7 @@ struct rtw_rx_urb_stats {
 	DROP(DATA_SHORT, data_short)	/* data frame shorter than its header, IV and ICV */ \
 	DROP(DEFRAG, defrag)		/* MSDU lost in reassembly */ \
 	DROP(AMSDU, amsdu)		/* A-MSDU that cannot be one: group address, WEP or TKIP, subframes that do not add up or are addressed to an LLC header */ \
+	DROP(NO_KEY, no_key)		/* protected, on a link without a cipher */ \
 	DROP(PORT, port)		/* not EAPOL, and the 802.1X port of its transmitter is closed */ \
 	DROP(PLAINTEXT, plaintext)	/* unprotected data on a link with a key */ \
 	DROP(EAPOL_DA, eapol_da)	/* EAPOL addressed to someone else */ \

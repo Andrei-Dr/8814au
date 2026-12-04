@@ -2233,8 +2233,22 @@ pre_validate_status_chk:
 			pattrib->encrypt = psta->dot118021XPrivacy;
 		else
 #endif /* CONFIG_TDLS */
+		{
+			/* the macro leaves its target alone for an authentication mode it does not know */
+			pattrib->encrypt = _NO_PRIVACY_;
 			GET_ENCRY_ALGO(psecuritypriv, psta, pattrib->encrypt, IS_MCAST(pattrib->ra));
+		}
 
+		/*
+		 * Protected, and no cipher is set that it could be decrypted
+		 * with: it must not go on as if it were plaintext (the IV would
+		 * be delivered as data).
+		 */
+		if (pattrib->encrypt == _NO_PRIVACY_) {
+			rtw_rx_drop(&adapter->recvpriv, RTW_RX_DROP_NO_KEY);
+			ret = _FAIL;
+			goto exit;
+		}
 
 		SET_ICE_IV_LEN(pattrib->iv_len, pattrib->icv_len, pattrib->encrypt);
 
