@@ -148,6 +148,7 @@ struct rtw_wdev_priv {
 	#endif
 
 	struct cfg80211_scan_request *scan_request;
+	u32 scan_req_gen; /* bumped on every change of scan_request, under scan_req_lock */
 	_lock scan_req_lock;
 	/* scan answered without running (denied, busy, cached): completed from a work item */
 	struct cfg80211_scan_request *deferred_scan_req;

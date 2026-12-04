@@ -2507,6 +2507,19 @@ exit:
 	return ret;
 }
 
+/*
+ * Every change of scan_request goes through here, under scan_req_lock: the
+ * generation tells the deferred completion whether the request it saw is
+ * still the same one, which comparing addresses cannot (a newer request can
+ * land at a freed one's address).
+ */
+static inline void rtw_cfg80211_set_scan_req(struct rtw_wdev_priv *pwdev_priv,
+					     struct cfg80211_scan_request *req)
+{
+	pwdev_priv->scan_request = req;
+	pwdev_priv->scan_req_gen++;
+}
+
 void rtw_cfg80211_indicate_scan_done(_adapter *adapter, bool aborted)
 {
 	struct rtw_wdev_priv *pwdev_priv = adapter_wdev_data(adapter);
@@ -2535,7 +2548,7 @@ void rtw_cfg80211_indicate_scan_done(_adapter *adapter, bool aborted)
 			cfg80211_scan_done(pwdev_priv->scan_request, aborted);
 #endif
 
-		pwdev_priv->scan_request = NULL;
+		rtw_cfg80211_set_scan_req(pwdev_priv, NULL);
 	} else {
 		#ifdef CONFIG_DEBUG_CFG80211
 		RTW_INFO("%s without scan req\n", __FUNCTION__);
@@ -2724,6 +2737,7 @@ static void rtw_cfg80211_deferred_scan_done(struct work_struct *work)
 	struct rtw_wdev_priv *pwdev_priv = container_of(to_delayed_work(work), struct rtw_wdev_priv, scan_done_work);
 	_adapter *padapter = pwdev_priv->padapter;
 	struct cfg80211_scan_request *req;
+	u32 gen;
 	_irqL irqL;
 #if (KERNEL_VERSION(4, 7, 0) <= LINUX_VERSION_CODE)
 	struct cfg80211_scan_info info;
@@ -2734,6 +2748,7 @@ static void rtw_cfg80211_deferred_scan_done(struct work_struct *work)
 	_enter_critical_bh(&pwdev_priv->scan_req_lock, &irqL);
 	req = pwdev_priv->deferred_scan_req;
 	pwdev_priv->deferred_scan_req = NULL;
+	gen = pwdev_priv->scan_req_gen;
 	/* netdev close or unregister may already have completed it as aborted */
 	if (!req || pwdev_priv->scan_request != req) {
 		_exit_critical_bh(&pwdev_priv->scan_req_lock, &irqL);
@@ -2747,14 +2762,18 @@ static void rtw_cfg80211_deferred_scan_done(struct work_struct *work)
 	 */
 	_rtw_cfg80211_surveydone_event_callback(padapter, NULL);
 
+	/*
+	 * Completed by another path meanwhile, and possibly replaced by a newer
+	 * request at the same address: the generation moved, leave it alone.
+	 */
 	_enter_critical_bh(&pwdev_priv->scan_req_lock, &irqL);
-	if (pwdev_priv->scan_request == req) {
+	if (pwdev_priv->scan_req_gen == gen) {
 #if (KERNEL_VERSION(4, 7, 0) <= LINUX_VERSION_CODE)
 		cfg80211_scan_done(req, &info);
 #else
 		cfg80211_scan_done(req, 0);
 #endif
-		pwdev_priv->scan_request = NULL;
+		rtw_cfg80211_set_scan_req(pwdev_priv, NULL);
 	}
 	_exit_critical_bh(&pwdev_priv->scan_req_lock, &irqL);
 }
@@ -2894,7 +2913,7 @@ u8 rtw_cfg80211_scan_via_buddy(_adapter *padapter, struct cfg80211_scan_request 
 			_enter_critical_bh(&pmlmepriv->lock, &irqL);
 			set_fwstate(pmlmepriv, _FW_UNDER_SURVEY);
 			_exit_critical_bh(&pmlmepriv->lock, &irqL);
-			pwdev_priv->scan_request = request;
+			rtw_cfg80211_set_scan_req(pwdev_priv, request);
 			ret = _TRUE;
 		}
 		_exit_critical_bh(&buddy_wdev_priv->scan_req_lock, &irqL);
@@ -3296,7 +3315,7 @@ bypass_p2p_chk:
 	_enter_critical_bh(&pmlmepriv->lock, &irqL);
 	_status = rtw_sitesurvey_cmd(padapter, &parm);
 	if (_status == _SUCCESS)
-		pwdev_priv->scan_request = request;
+		rtw_cfg80211_set_scan_req(pwdev_priv, request);
 	else
 		ret = -1;
 	_exit_critical_bh(&pmlmepriv->lock, &irqL);
@@ -3306,7 +3325,7 @@ check_need_indicate_scan_done:
 	if (_TRUE == need_indicate_scan_done) {
 		/* report the cached results after this op has returned */
 		_enter_critical_bh(&pwdev_priv->scan_req_lock, &irqL);
-		pwdev_priv->scan_request = request;
+		rtw_cfg80211_set_scan_req(pwdev_priv, request);
 		pwdev_priv->deferred_scan_req = request;
 		_exit_critical_bh(&pwdev_priv->scan_req_lock, &irqL);
 		schedule_delayed_work(&pwdev_priv->scan_done_work, msecs_to_jiffies(RTW_DEFERRED_SCAN_DONE_MS));
@@ -10375,6 +10394,7 @@ int rtw_wdev_alloc(_adapter *padapter, struct wiphy *wiphy)
 	pwdev_priv->ifname_mon[0] = '\0';
 	pwdev_priv->padapter = padapter;
 	pwdev_priv->scan_request = NULL;
+	pwdev_priv->scan_req_gen = 0;
 	_rtw_spinlock_init(&pwdev_priv->scan_req_lock);
 	pwdev_priv->deferred_scan_req = NULL;
 	INIT_DELAYED_WORK(&pwdev_priv->scan_done_work, rtw_cfg80211_deferred_scan_done);
