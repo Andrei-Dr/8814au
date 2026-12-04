@@ -15,6 +15,7 @@
 #define _XMIT_OSDEP_C_
 
 #include <drv_types.h>
+#include <net/sock.h>
 
 #define DBG_DUMP_OS_QUEUE_CTL 0
 
@@ -198,6 +199,9 @@ void dump_os_queue(void *sel, _adapter *padapter)
 }
 
 #define WMM_XMIT_THRESHOLD	(NR_XMITFRAME*2/5)
+
+/* sk_pacing_shift for sockets that send through this driver: 2^-7 s of data */
+#define RTW_TX_SK_PACING_SHIFT	7
 
 static inline bool rtw_os_need_wake_queue(_adapter *padapter, u16 qidx)
 {
@@ -481,6 +485,16 @@ int _rtw_xmit_entry(_pkt *pkt, _nic_hdl pnetdev)
 	}
 
 	rtw_check_xmit_resource(padapter, pkt);
+
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0))
+	/*
+	 * TCP holds back a socket that has about 1 ms of its data below it
+	 * (TCP small queues). On a slow host that is two or three frames,
+	 * and a softirq run can hand over no more than that for one bus
+	 * transfer. Allow 8 ms, as mac80211 does for its drivers.
+	 */
+	sk_pacing_shift_update(pkt->sk, RTW_TX_SK_PACING_SHIFT);
+#endif
 
 #ifdef CONFIG_TX_MCAST2UNI
 	if (!rtw_mc2u_disable
