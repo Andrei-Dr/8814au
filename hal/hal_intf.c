@@ -803,6 +803,33 @@ u8	rtw_hal_intf_ps_func(_adapter *padapter, HAL_INTF_PS_FUNC efunc_id, u8 *val)
 	return _FAIL;
 }
 
+/*
+ * Injected management frames that share a bus transfer (hal_ops.mgnt_agg_*).
+ * The caller holds xmit_priv.mon_agg_lock. A transfer is open only on a HAL
+ * that has the ops, so reserve, commit and xmit need no test of their own.
+ */
+bool	rtw_hal_mgnt_agg_open(_adapter *padapter, struct xmit_frame *first)
+{
+	if (!padapter->hal_func.mgnt_agg_open)
+		return _FALSE;
+	return padapter->hal_func.mgnt_agg_open(padapter, first);
+}
+
+u8	*rtw_hal_mgnt_agg_reserve(_adapter *padapter, u32 len)
+{
+	return padapter->hal_func.mgnt_agg_reserve(padapter, len);
+}
+
+bool	rtw_hal_mgnt_agg_commit(_adapter *padapter, struct xmit_frame *frame, u32 len)
+{
+	return padapter->hal_func.mgnt_agg_commit(padapter, frame, len);
+}
+
+void	rtw_hal_mgnt_agg_xmit(_adapter *padapter)
+{
+	padapter->hal_func.mgnt_agg_xmit(padapter);
+}
+
 s32	rtw_hal_xmitframe_enqueue(_adapter *padapter, struct xmit_frame *pxmitframe)
 {
 	return padapter->hal_func.hal_xmitframe_enqueue(padapter, pxmitframe);

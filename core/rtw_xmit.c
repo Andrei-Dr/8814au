@@ -77,6 +77,10 @@ s32	_rtw_init_xmit_priv(struct xmit_priv *pxmitpriv, _adapter *padapter)
 
 	_rtw_spinlock_init(&pxmitpriv->lock);
 	_rtw_spinlock_init(&pxmitpriv->lock_sctx);
+	_rtw_spinlock_init(&pxmitpriv->mon_agg_lock);
+	pxmitpriv->mon_agg_first = NULL;
+	pxmitpriv->mon_agg_open = 0;
+	pxmitpriv->mon_agg_inflight = 0;
 	_rtw_init_sema(&pxmitpriv->xmit_sema, 0);
 
 	/*
@@ -356,6 +360,7 @@ void  rtw_mfree_xmit_priv_lock(struct xmit_priv *pxmitpriv);
 void  rtw_mfree_xmit_priv_lock(struct xmit_priv *pxmitpriv)
 {
 	_rtw_spinlock_free(&pxmitpriv->lock);
+	_rtw_spinlock_free(&pxmitpriv->mon_agg_lock);
 	_rtw_free_sema(&pxmitpriv->xmit_sema);
 
 	_rtw_spinlock_free(&pxmitpriv->be_pending.lock);
@@ -3539,6 +3544,17 @@ s32 rtw_free_xmitbuf_ext(struct xmit_priv *pxmitpriv, struct xmit_buf *pxmitbuf)
 
 	rtw_mon_txq_wake(pxmitpriv);
 
+#ifdef PLATFORM_LINUX
+	/*
+	 * Injected frames collected behind the transfer this buffer came back
+	 * from (hal_ops.mgnt_agg_*): the xmit tasklet sends them. The barrier
+	 * pairs with the one after mon_agg_open is set.
+	 */
+	smp_mb();
+	if (READ_ONCE(pxmitpriv->mon_agg_open))
+		tasklet_hi_schedule(&pxmitpriv->xmit_tasklet);
+#endif
+
 
 	return _SUCCESS;
 }
@@ -4888,6 +4904,54 @@ static void rtw_inject_fill_attrib(_adapter *padapter, struct pkt_attrib *pattri
 }
 
 /*
+ * Add an injected frame to the bus transfer that is collecting frames, if
+ * one is open and the frame fits behind the others. Returns _TRUE when the
+ * frame was taken: it goes out with that transfer.
+ */
+static bool rtw_mon_agg_append(_adapter *padapter, struct sk_buff *skb, unsigned int rtap_len,
+			       unsigned int len, const struct rtw_inject_req *req,
+			       const struct rtw_inject_rate *rate)
+{
+	struct xmit_priv *pxmitpriv = &padapter->xmitpriv;
+	struct xmit_frame *frame = &pxmitpriv->mon_agg_frame;
+	bool taken = _FALSE;
+	u8 *pframe;
+	_irqL irqL;
+
+	/* nothing open, as always at low rates; a frame refused for TX state takes the counted path */
+	if (!READ_ONCE(pxmitpriv->mon_agg_open) || RTW_CANNOT_TX(padapter))
+		return _FALSE;
+
+	_enter_critical_bh(&pxmitpriv->mon_agg_lock, &irqL);
+	if (pxmitpriv->mon_agg_open) {
+		pframe = rtw_hal_mgnt_agg_reserve(padapter, len);
+		if (pframe == NULL) {
+			/* no room: what collected goes out, this frame starts over */
+			rtw_hal_mgnt_agg_xmit(padapter);
+		} else {
+			/* header fields a short frame does not carry read as zero */
+			if (len < WLAN_HDR_A3_LEN)
+				_rtw_memset(pframe, 0, WLAN_HDR_A3_LEN);
+			skb_copy_bits(skb, rtap_len, pframe, len);
+
+			frame->padapter = padapter;
+			rtw_init_xmitframe(frame);
+			frame->frame_tag = MGNT_FRAMETAG;
+			frame->buf_addr = pframe - TXDESC_OFFSET;
+			rtw_inject_fill_attrib(padapter, &frame->attrib, pframe, len, req, rate);
+			update_mgntframe_attrib_addr(padapter, frame);
+
+			if (rtw_hal_mgnt_agg_commit(padapter, frame, len))
+				rtw_hal_mgnt_agg_xmit(padapter);
+			taken = _TRUE;
+		}
+	}
+	_exit_critical_bh(&pxmitpriv->mon_agg_lock, &irqL);
+
+	return taken;
+}
+
+/*
  * Transmit entry of a monitor interface (ndo_start_xmit semantics): the skb
  * is consumed and NETDEV_TX_OK returned, whether the frame was sent or
  * dropped; NETDEV_TX_BUSY leaves the skb to the stack with the queue stopped.
@@ -4901,6 +4965,7 @@ netdev_tx_t rtw_monitor_xmit_entry(struct sk_buff *skb, struct net_device *ndev)
 	unsigned int len, rtap_len = 0;
 	struct rtw_inject_req req = { 0 };
 	struct rtw_inject_rate rate = { 0 };
+	_irqL irqL;
 	/* a monitor vif (iw interface add) injects through its own netdev */
 	bool vif = ndev != padapter->pnetdev;
 	u8 *txq_stopped = vif ? &pxmitpriv->mon_vif_txq_stopped : &pxmitpriv->mon_txq_stopped;
@@ -4952,6 +5017,10 @@ netdev_tx_t rtw_monitor_xmit_entry(struct sk_buff *skb, struct net_device *ndev)
 	if (unlikely(len < RTW_INJECT_MIN_FRAME_LEN || len > XMIT_EXTBUF_ALLOC_SZ - TXDESC_OFFSET))
 		goto fail;
 
+	/* behind the frames that wait for a transfer in flight, if any do */
+	if (rtw_mon_agg_append(padapter, skb, rtap_len, len, &req, &rate))
+		goto sent;
+
 	pmgntframe = alloc_mgtxmitframe(pxmitpriv);
 	if (pmgntframe == NULL) {
 		/*
@@ -4997,16 +5066,36 @@ netdev_tx_t rtw_monitor_xmit_entry(struct sk_buff *skb, struct net_device *ndev)
 	 * RTW_CANNOT_RUN) matters because usb_write_port() frees the buffer
 	 * on DF_TX_BIT and rtw_dump_xframe() does not report the result of a
 	 * single-fragment write. A usb_submit_urb() failure after this point
-	 * is still counted as sent.
+	 * is still counted as sent. So is a frame kept for, or added to, a
+	 * shared transfer: it reaches usb_submit_urb() one transfer later, and
+	 * a TX state change in between drops it.
 	 */
 	if (RTW_CANNOT_TX(padapter)) {
 		rtw_free_xmitbuf(pxmitpriv, pmgntframe->pxmitbuf);
 		rtw_free_xmitframe(pxmitpriv, pmgntframe);
 		goto fail;
 	}
-	if (rtw_hal_mgnt_xmit(padapter, pmgntframe) != _SUCCESS)
+	/*
+	 * With enough management buffers in flight besides this one, the HAL
+	 * keeps the frame as the first of a transfer that collects the frames
+	 * behind it; the lock orders that transfer against the ones of this
+	 * path. Otherwise, and always at low rates, the frame goes out now:
+	 * nothing of this interface is waiting that it could overtake.
+	 */
+	if (pxmitpriv->mon_agg_inflight &&
+	    (NR_XMIT_EXTBUFF - READ_ONCE(pxmitpriv->free_xmit_extbuf_cnt) >
+	     pxmitpriv->mon_agg_inflight || READ_ONCE(pxmitpriv->mon_agg_open))) {
+		_enter_critical_bh(&pxmitpriv->mon_agg_lock, &irqL);
+		if (!rtw_hal_mgnt_agg_open(padapter, pmgntframe) &&
+		    rtw_hal_mgnt_xmit(padapter, pmgntframe) != _SUCCESS) {
+			_exit_critical_bh(&pxmitpriv->mon_agg_lock, &irqL);
+			goto fail;
+		}
+		_exit_critical_bh(&pxmitpriv->mon_agg_lock, &irqL);
+	} else if (rtw_hal_mgnt_xmit(padapter, pmgntframe) != _SUCCESS)
 		goto fail;
 
+sent:
 	/* injected frames bypass rtw_count_tx_stats(): count them for the netdev */
 	if (vif) {
 		/* the vif has no stats hook: its own counters are the netdev's */

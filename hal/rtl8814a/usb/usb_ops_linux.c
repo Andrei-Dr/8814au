@@ -227,6 +227,10 @@ void rtl8814au_xmit_tasklet(void *priv)
 	_adapter *padapter = (_adapter *)priv;
 	struct xmit_priv *pxmitpriv = &padapter->xmitpriv;
 
+#ifdef CONFIG_USB_TX_AGGREGATION
+	rtl8814au_mgnt_agg_flush(padapter);
+#endif
+
 	/*
 	 * A data frame got its PN at the transmit entry; it gets its sequence
 	 * number when it is copied into the xmit buffer. A frame sent from the

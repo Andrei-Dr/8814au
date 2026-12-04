@@ -300,6 +300,18 @@ struct hal_ops {
 	 */
 	s32(*mgnt_xmit)(_adapter *padapter, struct xmit_frame *pmgntframe);
 	s32(*hal_xmitframe_enqueue)(_adapter *padapter, struct xmit_frame *pxmitframe);
+	/*
+	 * Several injected management frames in one bus transfer; NULL when the
+	 * bus has no such thing. Called with xmit_priv.mon_agg_lock held.
+	 * open: keep the frame as the first of a transfer that collects more
+	 *       (false: send it alone); reserve: where a further frame of len
+	 *       bytes goes, NULL if it does not fit; commit: that frame is in
+	 *       place (true: the transfer is full); xmit: hand the transfer over.
+	 */
+	bool (*mgnt_agg_open)(_adapter *padapter, struct xmit_frame *first);
+	u8 *(*mgnt_agg_reserve)(_adapter *padapter, u32 len);
+	bool (*mgnt_agg_commit)(_adapter *padapter, struct xmit_frame *frame, u32 len);
+	void (*mgnt_agg_xmit)(_adapter *padapter);
 #ifdef CONFIG_XMIT_THREAD_MODE
 	s32(*xmit_thread_handler)(_adapter *padapter);
 #endif
@@ -740,6 +752,10 @@ u8	rtw_hal_intf_ps_func(_adapter *padapter, HAL_INTF_PS_FUNC efunc_id, u8 *val);
 s32	rtw_hal_xmitframe_enqueue(_adapter *padapter, struct xmit_frame *pxmitframe);
 s32	rtw_hal_xmit(_adapter *padapter, struct xmit_frame *pxmitframe);
 s32	rtw_hal_mgnt_xmit(_adapter *padapter, struct xmit_frame *pmgntframe);
+bool	rtw_hal_mgnt_agg_open(_adapter *padapter, struct xmit_frame *first);
+u8	*rtw_hal_mgnt_agg_reserve(_adapter *padapter, u32 len);
+bool	rtw_hal_mgnt_agg_commit(_adapter *padapter, struct xmit_frame *frame, u32 len);
+void	rtw_hal_mgnt_agg_xmit(_adapter *padapter);
 
 s32	rtw_hal_init_xmit_priv(_adapter *padapter);
 void	rtw_hal_free_xmit_priv(_adapter *padapter);

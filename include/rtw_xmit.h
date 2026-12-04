@@ -768,6 +768,8 @@ struct	xmit_priv	{
 
 	u8	mon_txq_stopped;	/* monitor injection waits for an ext xmitbuf */
 	u8	mon_vif_txq_stopped;	/* the same, on the monitor vif's queue */
+	u8	mon_agg_open;		/* injected frames are collecting in a transfer (mon_agg_first, below) */
+	u8	mon_agg_inflight;	/* from this many management buffers in flight on; 0: never */
 
 	_sema	xmit_sema;
 
@@ -912,6 +914,23 @@ struct	xmit_priv	{
 	_timer tx_poll_timer;
 #endif
 	_lock lock_sctx;
+
+	/*
+	 * Injected frames that share a bus transfer. Frames that arrive while
+	 * mon_agg_inflight or more management buffers besides their own are in
+	 * flight collect in one management buffer, which goes out when it is
+	 * full or when a buffer comes back. mon_agg_first is the first frame of
+	 * the buffer being filled (it owns the buffer); mon_agg_open says there
+	 * is one, until it is handed over. mon_agg_lock covers these fields and
+	 * orders the transfers of the frames that collect; a frame that finds
+	 * nothing open and too few buffers in flight goes out without it.
+	 */
+	_lock	mon_agg_lock;
+	struct xmit_frame *mon_agg_first;
+	u32	mon_agg_tail;		/* bytes used in the buffer */
+	u32	mon_agg_bulk_end;	/* end of the bus packet the next descriptor starts in */
+	u8	mon_agg_desc_cnt;	/* descriptors that start in that bus packet */
+	struct xmit_frame mon_agg_frame;	/* attributes of the frame being added */
 
 };
 

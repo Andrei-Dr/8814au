@@ -18,6 +18,16 @@
 #include <rtl8814a_hal.h>
 
 
+/*
+ * Injected frames that share a USB transfer (rtl8814au_mgnt_agg_open() and
+ * the functions after it). One transfer per frame costs the host a URB and
+ * its interrupt for each frame. While this many management buffers are in
+ * flight, the next frame is kept as the first of a transfer that collects
+ * the frames behind it; with fewer in flight every frame goes out alone and
+ * at once, exactly as before.
+ */
+#define RTL8814AU_MGNT_AGG_INFLIGHT	2
+
 s32	rtl8814au_init_xmit_priv(_adapter *padapter)
 {
 	struct xmit_priv	*pxmitpriv = &padapter->xmitpriv;
@@ -27,6 +37,10 @@ s32	rtl8814au_init_xmit_priv(_adapter *padapter)
 	tasklet_init(&pxmitpriv->xmit_tasklet,
 		     (void(*))rtl8814au_xmit_tasklet,
 		     (unsigned long)padapter);
+#endif
+#ifdef CONFIG_USB_TX_AGGREGATION
+	/* injected frames share a transfer from this many in flight (rtl8814au_mgnt_agg_open()) */
+	pxmitpriv->mon_agg_inflight = RTL8814AU_MGNT_AGG_INFLIGHT;
 #endif
 #ifdef CONFIG_TX_EARLY_MODE
 	pHalData->bEarlyModeEnable = padapter->registrypriv.early_mode;
@@ -257,6 +271,12 @@ static s32 update_txdesc(struct xmit_frame *pxmitframe, u8 *pmem, s32 sz , u8 ba
 		DriverFixedRate = 0x01;
 
 		SET_TX_DESC_TX_RATE_8814A(ptxdesc, MRateToHwRate(pattrib->rate));
+
+#ifdef CONFIG_USB_TX_AGGREGATION
+		/* injected frames that share a transfer: the first descriptor says how many */
+		if (pxmitframe->agg_num > 1)
+			SET_TX_DESC_USB_TXAGG_NUM_8814A(ptxdesc, pxmitframe->agg_num);
+#endif
 
 		if (pattrib->inject.injected)
 			rtl8814au_fill_txdesc_inject(padapter, pattrib, ptxdesc);
@@ -1011,6 +1031,169 @@ s32 rtl8814au_mgnt_xmit(_adapter *padapter, struct xmit_frame *pmgntframe)
 {
 	return rtw_dump_xframe(padapter, pmgntframe);
 }
+
+#ifdef CONFIG_USB_TX_AGGREGATION
+/*
+ * hal_ops.mgnt_agg_*, all called with xmit_priv.mon_agg_lock held. The
+ * transfer has the layout the data path builds (rtl8814au_xmitframe_
+ * complete()): first frame = descriptor, PACKET_OFFSET_SZ, frame; each
+ * later one = descriptor, frame, on an 8-byte boundary; and the same limit
+ * on the descriptors that start in one USB packet.
+ */
+bool rtl8814au_mgnt_agg_open(_adapter *padapter, struct xmit_frame *first)
+{
+	struct xmit_priv *pxmitpriv = &padapter->xmitpriv;
+	HAL_DATA_TYPE *pHalData = GET_HAL_DATA(padapter);
+	u32 bulk = pHalData->UsbBulkOutSize;
+	u32 tail = TXDESC_OFFSET + first->attrib.last_txcmdsz;
+
+#if defined(CONFIG_TX_EARLY_MODE) || defined(CONFIG_XMIT_THREAD_MODE)
+	/*
+	 * Not with early mode (no early-mode info is reserved here) or the xmit
+	 * thread (the port is written here, not by the thread).
+	 */
+	return _FALSE;
+#endif
+
+	/*
+	 * The frame's own buffer is one of those out of the pool. With one
+	 * descriptor per bus packet (wifi_spec, usb_AggSettingTxUpdate_8814A())
+	 * a second frame would start in the first one's packet: nothing to
+	 * collect for, as in pre_xmitframe().
+	 */
+	if (pxmitpriv->mon_agg_open || !pHalData->UsbTxAggMode || pHalData->UsbTxAggDescNum <= 1 ||
+	    padapter->registrypriv.mp_mode ||
+	    NR_XMIT_EXTBUFF - READ_ONCE(pxmitpriv->free_xmit_extbuf_cnt) <=
+	    RTL8814AU_MGNT_AGG_INFLIGHT)
+		return _FALSE;
+
+	/* a frame that one of its own size could not join gains nothing from waiting */
+	if (_RND8(tail) + TXDESC_SIZE + first->attrib.last_txcmdsz > XMIT_EXTBUF_ALLOC_SZ)
+		return _FALSE;
+
+	/* rtw_hal_mgnt_xmit() does this for a frame sent alone */
+	update_mgntframe_attrib_addr(padapter, first);
+
+	pxmitpriv->mon_agg_tail = tail;
+	pxmitpriv->mon_agg_desc_cnt = 0;
+	pxmitpriv->mon_agg_bulk_end = (_RND8(tail) / bulk + 1) * bulk;
+	pxmitpriv->mon_agg_first = first;
+	WRITE_ONCE(pxmitpriv->mon_agg_open, 1);
+
+	/*
+	 * The buffers counted above may all have come back before the frame
+	 * was visible to them: then nothing is left to send it. Pairs with the
+	 * barrier in rtw_free_xmitbuf_ext(). This takes every buffer out of
+	 * the pool to be a transfer in flight, whose return flushes; a buffer
+	 * held for long by anything else would leave the frames waiting for
+	 * the next ones.
+	 */
+	smp_mb();
+	if (READ_ONCE(pxmitpriv->free_xmit_extbuf_cnt) >= NR_XMIT_EXTBUFF - 1)
+		rtl8814au_mgnt_agg_xmit(padapter);
+
+	return _TRUE;
+}
+
+u8 *rtl8814au_mgnt_agg_reserve(_adapter *padapter, u32 len)
+{
+	struct xmit_priv *pxmitpriv = &padapter->xmitpriv;
+	u32 pbuf = _RND8(pxmitpriv->mon_agg_tail);
+
+	/* a frame shorter than a header still has its header room cleared */
+	if (len < WLAN_HDR_A3_LEN)
+		len = WLAN_HDR_A3_LEN;
+	if (_RND8(pbuf + TXDESC_SIZE + len) > XMIT_EXTBUF_ALLOC_SZ)
+		return NULL;
+
+	return pxmitpriv->mon_agg_first->pxmitbuf->pbuf + pbuf + TXDESC_SIZE;
+}
+
+bool rtl8814au_mgnt_agg_commit(_adapter *padapter, struct xmit_frame *frame, u32 len)
+{
+	struct xmit_priv *pxmitpriv = &padapter->xmitpriv;
+	HAL_DATA_TYPE *pHalData = GET_HAL_DATA(padapter);
+	struct xmit_frame *first = pxmitpriv->mon_agg_first;
+	u32 bulk = pHalData->UsbBulkOutSize;
+	u32 pbuf = _RND8(pxmitpriv->mon_agg_tail);
+
+	/* not the first frame of the transfer: no packet offset, no frame count */
+	frame->agg_num = 0;
+	frame->pkt_offset = 0;
+	update_txdesc(frame, first->pxmitbuf->pbuf + pbuf, len, _TRUE);
+
+	pxmitpriv->mon_agg_tail = pbuf + TXDESC_SIZE + len;
+	pbuf = _RND8(pxmitpriv->mon_agg_tail);
+	first->agg_num++;
+
+	if (first->agg_num == MAX_TX_AGG_PACKET_NUMBER)
+		return _TRUE;
+	if (pbuf < pxmitpriv->mon_agg_bulk_end) {
+		if (++pxmitpriv->mon_agg_desc_cnt == pHalData->UsbTxAggDescNum)
+			return _TRUE;
+	} else {
+		pxmitpriv->mon_agg_desc_cnt = 0;
+		pxmitpriv->mon_agg_bulk_end = (pbuf / bulk + 1) * bulk;
+	}
+
+	return _FALSE;
+}
+
+void rtl8814au_mgnt_agg_xmit(_adapter *padapter)
+{
+	struct xmit_priv *pxmitpriv = &padapter->xmitpriv;
+	struct xmit_frame *first = pxmitpriv->mon_agg_first;
+	u32 tail = pxmitpriv->mon_agg_tail;
+
+	if (!pxmitpriv->mon_agg_open)
+		return;
+
+	if (first->agg_num == 1) {
+		/* no frame joined it: the transfer of a frame sent alone */
+		rtw_dump_xframe(padapter, first);
+	} else {
+#ifndef CONFIG_USE_USB_BUFFER_ALLOC_TX
+		u32 bulk = GET_HAL_DATA(padapter)->UsbBulkOutSize;
+
+		/*
+		 * A transfer that ends on a USB packet boundary gives up the packet
+		 * offset instead, as in rtl8814au_xmitframe_complete(). Not with a
+		 * coherent TX buffer: its DMA starts at the buffer, not at buf_addr.
+		 */
+		if ((PACKET_OFFSET_SZ != 0) && ((tail % bulk) == 0)) {
+			tail -= PACKET_OFFSET_SZ;
+			first->buf_addr += PACKET_OFFSET_SZ;
+			first->pkt_offset--;
+		}
+#endif
+		update_txdesc(first, first->buf_addr, first->attrib.last_txcmdsz, _TRUE);
+
+		rtw_write_port(padapter, rtw_get_ff_hwaddr(first), tail, (u8 *)first->pxmitbuf);
+		rtw_free_xmitframe(pxmitpriv, first);
+	}
+
+	/*
+	 * Only now: a frame that finds nothing open may go out without the
+	 * lock, and must not get ahead of this transfer.
+	 */
+	pxmitpriv->mon_agg_first = NULL;
+	WRITE_ONCE(pxmitpriv->mon_agg_open, 0);
+}
+
+/* the xmit tasklet, after a transfer completed: send the injected frames that collected */
+void rtl8814au_mgnt_agg_flush(_adapter *padapter)
+{
+	struct xmit_priv *pxmitpriv = &padapter->xmitpriv;
+	_irqL irqL;
+
+	if (!READ_ONCE(pxmitpriv->mon_agg_open))
+		return;
+
+	_enter_critical_bh(&pxmitpriv->mon_agg_lock, &irqL);
+	rtl8814au_mgnt_agg_xmit(padapter);
+	_exit_critical_bh(&pxmitpriv->mon_agg_lock, &irqL);
+}
+#endif /* CONFIG_USB_TX_AGGREGATION */
 
 /*
  * Return

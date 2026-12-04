@@ -2057,6 +2057,12 @@ void rtl8814au_set_hal_ops(_adapter *padapter)
 
 	pHalFunc->hal_xmit = &rtl8814au_hal_xmit;
 	pHalFunc->mgnt_xmit = &rtl8814au_mgnt_xmit;
+#ifdef CONFIG_USB_TX_AGGREGATION
+	pHalFunc->mgnt_agg_open = &rtl8814au_mgnt_agg_open;
+	pHalFunc->mgnt_agg_reserve = &rtl8814au_mgnt_agg_reserve;
+	pHalFunc->mgnt_agg_commit = &rtl8814au_mgnt_agg_commit;
+	pHalFunc->mgnt_agg_xmit = &rtl8814au_mgnt_agg_xmit;
+#endif
 	pHalFunc->hal_xmitframe_enqueue = &rtl8814au_hal_xmitframe_enqueue;
 
 #ifdef CONFIG_HOSTAPD_MLME
