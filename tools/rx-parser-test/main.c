@@ -30,6 +30,7 @@ int main(int argc, char **argv)
 	test_c2h(iters, seed);
 	test_rtap(argc > 3 ? argv[3] : NULL);
 	test_ccmp(iters, seed);
+	test_pn(iters, seed);
 
 	printf("%lu checks, %lu failures (%lu random rounds, seed %llu)\n",
 		t_checks, t_failures, iters, (unsigned long long)seed);

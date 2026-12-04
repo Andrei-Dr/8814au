@@ -19,7 +19,7 @@ fail=0 total=0
 mutant() {
 	name=$1 file=$2 subst=$3
 	total=$((total + 1))
-	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtl8814a_rxparse.h "$inc"/rtw_rx_frame.h "$inc"/rtw_rx_radiotap.h "$inc"/rtl8814a_recv.h "$core"/rtw_security.c "$tmp"/ || exit 2
+	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtl8814a_rxparse.h "$inc"/rtw_rx_frame.h "$inc"/rtw_rx_radiotap.h "$inc"/rtw_rx_pn.h "$inc"/rtl8814a_recv.h "$core"/rtw_security.c "$tmp"/ || exit 2
 	perl -0pi -e "$subst" "$tmp/$file"
 	orig=$inc/$file
 	[ "$file" = rtw_security.c ] && orig=$core/$file
@@ -163,6 +163,122 @@ mutant "radiotap: presence words not counted in the length" $R \
 	's/len = 4 \+ 4 \* words;/len = 8;/'
 mutant "radiotap: HT bandwidth claimed for 80 MHz" $R \
 	's/if \(in->have_bw && in->bw <= RTW_RTAP_BW_40\) \{/if (in->have_bw) {/'
+
+N=rtw_rx_pn.h
+mutant "replay: the last accepted number accepted again" $N \
+	's/return pn >= st->next\[slot\];/return pn + 1 >= st->next[slot];/'
+mutant "replay: a commit leaves its own number acceptable" $N \
+	's/st->next\[slot\] = pn \+ 1;/st->next[slot] = pn;/'
+mutant "replay: a new key ignores its receive sequence counter" $N \
+	's/u64 next = \(tkip && rsc == 0\) \? 0 : rsc \+ 1;/u64 next = (tkip \&\& rsc == 0) ? 0 : 1;/'
+mutant "replay: a new key accepts its receive sequence counter" $N \
+	's/u64 next = \(tkip && rsc == 0\) \? 0 : rsc \+ 1;/u64 next = (tkip \&\& rsc == 0) ? 0 : rsc;/'
+mutant "replay: packet number 0 accepted on a new CCMP key" $N \
+	's/u64 next = \(tkip && rsc == 0\) \? 0 : rsc \+ 1;/u64 next = (rsc == 0) ? 0 : rsc + 1;/'
+mutant "replay: sequence counter 0 refused on a new TKIP key" $N \
+	's/u64 next = \(tkip && rsc == 0\) \? 0 : rsc \+ 1;/u64 next = rsc + 1;/'
+mutant "replay: a key installation resets one slot only" $N \
+	's/for \(i = 0; i < RTW_RX_PN_SLOTS; i\+\+\)\n\t\tst->next\[i\] = next;/st->next[0] = next;/'
+mutant "replay: CCMP packet number read through the reserved byte" $N \
+	's/return \(u64\)h\[0\] \| \(\(u64\)h\[1\] << 8\) \| \(\(u64\)h\[4\] << 16\)/return (u64)h[0] | ((u64)h[1] << 8) | ((u64)h[2] << 16)/'
+mutant "replay: TKIP sequence counter bytes in CCMP order" $N \
+	's/return \(u64\)h\[2\] \| \(\(u64\)h\[0\] << 8\)/return (u64)h[0] | ((u64)h[1] << 8)/'
+mutant "replay: highest number misses the last slot" $N \
+	's/for \(i = 0; i < RTW_RX_PN_SLOTS; i\+\+\)\n\t\tif \(st->next\[i\] > max\)/for (i = 0; i < RTW_RX_PN_SLOTS - 1; i++)\n\t\tif (st->next[i] > max)/'
+mutant "replay: highest number is the next one expected" $N \
+	's/return max \? max - 1 : 0;/return max;/'
+mutant "replay: CCMP header written without the extended IV bit" $N \
+	's/h\[3\] = \(u8\)\(0x20 \| \(\(keyid & 3\) << 6\)\);/h[3] = (u8)((keyid \& 3) << 6);/'
+mutant "replay: TID not masked" $N \
+	's/return qos \? \(tid & 0xf\) : RTW_RX_PN_SLOT_NONQOS;/return qos ? tid : RTW_RX_PN_SLOT_NONQOS;/'
+mutant "replay: non-QoS data shares a TID slot" $N \
+	's/return qos \? \(tid & 0xf\) : RTW_RX_PN_SLOT_NONQOS;/return qos ? (tid \& 0xf) : 0;/'
+mutant "replay: CCMP fragments with a gap in the numbers accepted" $N \
+	's/return ccmp \? pn == prev \+ 1 : pn > prev;/return pn > prev;/'
+mutant "replay: TKIP fragment with the same counter accepted" $N \
+	's/return ccmp \? pn == prev \+ 1 : pn > prev;/return ccmp ? pn == prev + 1 : pn >= prev;/'
+mutant "rekey: a replacement takes over when it is handed over" $N \
+	's/\} else if \(!key->installed\) \{/} else if (1) {/'
+mutant "rekey: an overtaken or repeated command switches" $N \
+	's/return gen && key->pending && key->gen == gen;/return gen \&\& key->pending;/'
+mutant "rekey: a finished replacement is due again" $N \
+	's/return gen && key->pending && key->gen == gen;/return gen \&\& key->gen == gen;/'
+mutant "rekey: generation wraps to 0" $N \
+	's/if \(\+\+key->gen == 0\)\n\t\t\tkey->gen = 1;/++key->gen;/'
+mutant "rekey: not blocked while the hardware key is written" $N \
+	's/if \(rtw_rx_key_switch_due\(key, gen\)\)\n\t\tkey->rekeying = 1;//'
+mutant "rekey: blocked by a command that carries no replacement" $N \
+	's/if \(rtw_rx_key_switch_due\(key, gen\)\)\n\t\tkey->rekeying = 1;/key->rekeying = 1;/'
+mutant "rekey: still blocked after the switch" $N \
+	's/\tkey->pending = 0;\n\tkey->rekeying = 0;\n/\tkey->pending = 0;\n/'
+mutant "rekey: the replacement still waits after the switch" $N \
+	's/\tkey->pending = 0;\n\tkey->rekeying = 0;\n/\tkey->rekeying = 0;\n/'
+mutant "rekey: the old state survives the switch" $N \
+	's/rtw_rx_pn_reset\(&key->pn, key->pending_tkip, key->pending_rsc\);\n//'
+mutant "rekey: the switch forgets the cipher of the new key" $N \
+	's/rtw_rx_pn_reset\(&key->pn, key->pending_tkip, key->pending_rsc\);/rtw_rx_pn_reset(\&key->pn, 0, key->pending_rsc);/'
+mutant "rekey: a key without packet numbers leaves a replacement waiting" $N \
+	's/\t\tkey->installed = 0;\n\t\tkey->pending = 0;\n/\t\tkey->installed = 0;\n/'
+mutant "rekey: a key taken away stays blocked" $N \
+	's/\t\tkey->pending = 0;\n\t\tkey->rekeying = 0;\n\t\tkey->guard = 0;\n\t\} else if/\t\tkey->pending = 0;\n\t\tkey->guard = 0;\n\t} else if/'
+mutant "rekey: a first key inherits a block" $N \
+	's/\t\tkey->installed = 1;\n\t\tkey->rekeying = 0;\n/\t\tkey->installed = 1;\n/'
+mutant "guard: a key taken away keeps its guard time" $N \
+	's/\t\tkey->rekeying = 0;\n\t\tkey->guard = 0;\n\t\} else if/\t\tkey->rekeying = 0;\n\t} else if/'
+mutant "guard: a first key keeps a guard time" $N \
+	's/\t\tkey->rekeying = 0;\n\t\tkey->guard = 0;\n\t\} else \{/\t\tkey->rekeying = 0;\n\t} else {/'
+mutant "guard: no guard time after a switch" $N \
+	's/\tkey->guard = 1;\n//'
+mutant "guard: a first key forgets its first number" $N \
+	's/\t\tkey->first = key->pn.next\[0\];\n\t\tkey->installed = 1;/\t\tkey->installed = 1;/'
+mutant "guard: no guard time for a first key" $N \
+	's/\tkey->guard_end = guard_end;\n\tkey->guard = 1;\n\}/\tkey->guard_end = guard_end;\n}/'
+mutant "guard: a first key's guard time has no end" $N \
+	's/\tkey->guard_end = guard_end;\n\tkey->guard = 1;\n\}/\tkey->guard = 1;\n}/'
+mutant "guard: a guard time without a key" $N \
+	's/if \(!key->installed \|\| key->pending\)/if (key->pending)/'
+mutant "guard: a first key's guard time while a replacement waits" $N \
+	's/if \(!key->installed \|\| key->pending\)/if (!key->installed)/'
+mutant "handover: only the last byte of a key is compared" $N \
+	's/diff \|= \(u8\)\(a\[i\] \^ b\[i\]\);/diff = (u8)(a[i] ^ b[i]);/'
+mutant "handover: the last byte of a key is not compared" $N \
+	's/for \(i = 0; i < len; i\+\+\)\n\t\tdiff/for (i = 0; i + 1 < len; i++)\n\t\tdiff/'
+mutant "handover: every key is the key in place" $N \
+	's/return diff == 0;/return 1;/'
+mutant "handover: the same bytes under another cipher are the key in place" $N \
+	's/if \(cipher_in_place == cipher && same_bytes\)/if (same_bytes)/'
+mutant "handover: another key of the same cipher is the key in place" $N \
+	's/if \(cipher_in_place == cipher && same_bytes\)/if (cipher_in_place == cipher)/'
+mutant "handover: a key after none is the key in place" $N \
+	's/\tif \(!in_place\)\n\t\treturn RTW_KEY_FIRST;\n//'
+mutant "handover: a key taken away is a key" $N \
+	's/\tif \(!has_key\)\n\t\treturn RTW_KEY_REMOVE;\n//'
+mutant "guard: the window starts at 1 for every key" $N \
+	's/key->first = key->pn.next\[0\];/key->first = 1;/'
+mutant "guard: the window starts at the counter handed over" $N \
+	's/key->first = key->pn.next\[0\];/key->first = key->pending_rsc;/'
+mutant "guard: the end of the guard time is not kept" $N \
+	's/\tkey->guard_end = guard_end;\n//'
+mutant "guard: the guard time never ends" $N \
+	's/\tif \(now >= key->guard_end\) \{\n\t\tkey->guard = 0;\n\t\treturn 0;\n\t\}\n//'
+mutant "guard: the guard time ends a tick late" $N \
+	's/if \(now >= key->guard_end\)/if (now > key->guard_end)/'
+mutant "guard: the clock is compared in 32 bits" $N \
+	's/if \(now >= key->guard_end\)/if ((u32)now >= (u32)key->guard_end)/'
+mutant "guard: an ended guard time can reopen" $N \
+	's/\tif \(now >= key->guard_end\) \{\n\t\tkey->guard = 0;\n\t\treturn 0;\n\t\}/\tif (now >= key->guard_end)\n\t\treturn 0;/'
+mutant "guard: software-verified frames judged by their number" $N \
+	's/return hw_decrypted && pn - key->first >= RTW_RX_KEY_GUARD_PNS;/return pn - key->first >= RTW_RX_KEY_GUARD_PNS;/'
+mutant "guard: the window is one number too wide" $N \
+	's/pn - key->first >= RTW_RX_KEY_GUARD_PNS;/pn - key->first > RTW_RX_KEY_GUARD_PNS;/'
+mutant "guard: the window is one number too narrow" $N \
+	's/pn - key->first >= RTW_RX_KEY_GUARD_PNS;/pn - key->first >= RTW_RX_KEY_GUARD_PNS - 1;/'
+mutant "guard: numbers below the first are inside the window" $N \
+	's/pn - key->first >= RTW_RX_KEY_GUARD_PNS;/pn >= key->first + RTW_RX_KEY_GUARD_PNS;/'
+mutant "guard: nothing is a leftover" $N \
+	's/return hw_decrypted && pn - key->first >= RTW_RX_KEY_GUARD_PNS;/return 0;/'
+mutant "rekey: the key after one without packet numbers waits" $N \
+	's/\t\tkey->installed = 0;\n\t\tkey->pending = 0;\n/\t\tkey->pending = 0;\n/'
 
 S=rtw_security.c
 mutant "CCMP: MIC mismatch not reported" $S \

@@ -71,6 +71,7 @@ void test_hdr(u64 seed);
 void test_c2h(unsigned long fuzz_iters, u64 seed);
 void test_rtap(const char *pcap_path);
 void test_ccmp(unsigned long iters, u64 seed);
+void test_pn(unsigned long iters, u64 seed);
 void fuzz_agg_one(const u8 *data, size_t len);
 void corpus_agg(const char *dir, u64 seed);
 
