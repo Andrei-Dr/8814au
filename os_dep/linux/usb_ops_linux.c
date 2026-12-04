@@ -446,7 +446,7 @@ static void usb_write_port_complete(struct urb *purb, struct pt_regs *regs)
 	_adapter	*padapter = pxmitbuf->padapter;
 	struct xmit_priv	*pxmitpriv = &padapter->xmitpriv;
 	/* struct pkt_attrib *pattrib = &pxmitframe->attrib; */
-	bool mgnt;
+	bool data;
 
 
 	switch (pxmitbuf->flags) {
@@ -563,15 +563,17 @@ check_completion:
 		purb->status ? RTW_SCTX_DONE_WRITE_PORT_ERR : RTW_SCTX_DONE_SUCCESS);
 	_exit_critical(&pxmitpriv->lock_sctx, &irqL);
 
-	mgnt = pxmitbuf->buf_tag == XMITBUF_MGNT;
+	data = pxmitbuf->buf_tag == XMITBUF_DATA;
 	rtw_free_xmitbuf(pxmitpriv, pxmitbuf);
 
 	/*
-	 * The xmit tasklet sends the data frames that wait in the queues. A
-	 * management transfer returns no data xmit buffer: after it the tasklet
-	 * has work only if data frames wait already, and is started for them.
+	 * The xmit tasklet sends the data frames that wait in the queues; with
+	 * none waiting it would take a data xmit buffer, find no frame and give
+	 * the buffer back. For a data buffer, rtw_free_xmitbuf() has started it
+	 * already if frames wait. After any other transfer it is started here,
+	 * and likewise only for frames that wait already.
 	 */
-	if (!mgnt || rtw_txframes_pending(padapter))
+	if (!data && rtw_txframes_pending(padapter))
 		tasklet_hi_schedule(&pxmitpriv->xmit_tasklet);
 
 
