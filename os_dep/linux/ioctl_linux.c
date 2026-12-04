@@ -15,6 +15,7 @@
 #define _IOCTL_LINUX_C_
 
 #include <drv_types.h>
+#include <rtw_tx_key.h>
 #include <rtw_mp.h>
 #include "../../hal/phydm/phydm_precomp.h"
 #ifdef RTW_HALMAC
@@ -7145,10 +7146,12 @@ static int rtw_set_encryption(struct net_device *dev, struct ieee_param *param, 
 				}
 
 				psta->dot11txpn.val = RTW_GET_LE64(param->u.crypt.seq);
+				/* in the same step as the key: a station of an 802.1X BSS left without a key is sent nothing in the clear */
+				psta->ieee8021x_blocked = rtw_tx_key_ap_blocked(psta->dot118021XPrivacy != _NO_PRIVACY_
+					, !MLME_IS_MESH(padapter) && psecuritypriv->dot11AuthAlgrthm == dot11AuthAlgrthm_8021X) ? _TRUE : _FALSE;
 				rtw_tx_key_handover_end(psta);
 				psta->dot11rxpn.val = RTW_GET_LE64(param->u.crypt.seq);
 				rtw_rx_key_install(padapter, &psta->rx_key, psta->dot118021XPrivacy, RTW_GET_LE64(param->u.crypt.seq), _TRUE);
-				psta->ieee8021x_blocked = _FALSE;
 
 				if (psta->dot118021XPrivacy != _NO_PRIVACY_) {
 					psta->bpairwise_key_installed = _TRUE;
