@@ -35,10 +35,22 @@ void do_iqk_8814a(void *dm_void, u8 delta_thermal_index, u8 thermal_value,
 		  u8 threshold)
 {
 	struct dm_struct *dm = (struct dm_struct *)dm_void;
+	struct _ADAPTER *adapter = dm->adapter;
+	struct dvobj_priv *dvobj = adapter_to_dvobj(adapter);
 
 	odm_reset_iqk_result(dm);
 	dm->rf_calibrate_info.thermal_value_iqk = thermal_value;
+
+	/*
+	 * The IQK at a channel switch runs inside set_channel_bwmode(), under
+	 * setch_mutex. This one runs from the watchdog in the cmd thread; a
+	 * channel switch from any other thread (a wireless extensions or proc
+	 * request, suspend) must not retune the radio in the middle of it.
+	 * Not interruptible: the calibration must not run without the lock.
+	 */
+	_enter_critical_mutex_lock(&dvobj->setch_mutex, NULL);
 	halrf_iqk_trigger(dm, false);
+	_exit_critical_mutex(&dvobj->setch_mutex, NULL);
 }
 #else
 /*Originally config->do_iqk is hooked phy_iq_calibrate_8814a, but do_iqk_8814a and phy_iq_calibrate_8814a have different arguments*/
