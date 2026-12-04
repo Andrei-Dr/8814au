@@ -1,0 +1,385 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * The walks over the elements of a management frame and over the
+ * attributes inside a vendor element (include/rtw_rx_ie.h): whatever the
+ * lengths in the buffer say, nothing outside the buffer is read or handed
+ * out, every walk ends, and what a sender builds is read back.
+ */
+#include "t.h"
+#include "rtw_rx_ie.h"
+
+struct el {
+	u16 id;
+	u16 len;
+	u8 fill;
+};
+
+static u32 build_ies(u8 *buf, const struct el *e, unsigned int n)
+{
+	u32 pos = 0;
+	unsigned int i;
+
+	for (i = 0; i < n; i++) {
+		buf[pos++] = (u8)e[i].id;
+		buf[pos++] = (u8)e[i].len;
+		memset(buf + pos, e[i].fill, e[i].len);
+		pos += e[i].len;
+	}
+	return pos;
+}
+
+static u32 build_attrs(u8 *buf, enum rtw_attr_kind kind, const struct el *e, unsigned int n)
+{
+	u32 pos = 0;
+	unsigned int i;
+
+	for (i = 0; i < n; i++) {
+		switch (kind) {
+		case RTW_ATTR_WPS:
+			buf[pos++] = (u8)(e[i].id >> 8);
+			buf[pos++] = (u8)e[i].id;
+			buf[pos++] = (u8)(e[i].len >> 8);
+			buf[pos++] = (u8)e[i].len;
+			break;
+		case RTW_ATTR_P2P:
+			buf[pos++] = (u8)e[i].id;
+			buf[pos++] = (u8)e[i].len;
+			buf[pos++] = (u8)(e[i].len >> 8);
+			break;
+		default:
+			buf[pos++] = (u8)e[i].id;
+			buf[pos++] = (u8)(e[i].len >> 8);
+			buf[pos++] = (u8)e[i].len;
+			break;
+		}
+		memset(buf + pos, e[i].fill, e[i].len);
+		pos += e[i].len;
+	}
+	return pos;
+}
+
+/* walk an exact-size copy; every span must lie inside it; returns the number of elements */
+static unsigned int walk_ies(const u8 *src, u32 len, struct rtw_ie *out, unsigned int max, u8 **keep)
+{
+	u8 *b = t_exact(src, len);
+	struct rtw_ie_iter it;
+	struct rtw_ie ie;
+	unsigned int n = 0;
+
+	rtw_ie_iter_init(&it, b, len);
+	while (rtw_ie_next(&it, &ie)) {
+		CHECK(ie.start >= b && ie.data == ie.start + 2 && ie.data + ie.len <= b + len, "element %u outside the buffer", n);
+		CHECK(ie.id == ie.start[0] && ie.len == ie.start[1], "element %u: ID or length not the buffer's", n);
+		t_touch(ie.start, 2u + ie.len);
+		if (n < max)
+			out[n] = ie;
+		if (++n > len) {
+			CHECK(0, "the element walk does not end");
+			break;
+		}
+	}
+	CHECK(!rtw_ie_next(&it, &ie), "the element walk goes on after its end");
+	if (keep)
+		*keep = b;
+	else
+		t_exact_free(b, len);
+	return n;
+}
+
+static unsigned int walk_attrs(const u8 *src, u32 len, enum rtw_attr_kind kind, struct rtw_attr *out, unsigned int max, u8 **keep)
+{
+	u32 hdr = kind == RTW_ATTR_WPS ? 4 : 3;
+	u8 *b = t_exact(src, len);
+	struct rtw_ie_iter it;
+	struct rtw_attr a;
+	unsigned int n = 0;
+
+	rtw_ie_iter_init(&it, b, len);
+	while (rtw_attr_next(&it, kind, &a)) {
+		CHECK(a.start >= b && a.data == a.start + hdr && a.data + a.len <= b + len && a.total == hdr + a.len,
+		      "attribute %u outside the buffer", n);
+		t_touch(a.start, a.total);
+		if (n < max)
+			out[n] = a;
+		if (++n > len) {
+			CHECK(0, "the attribute walk does not end");
+			break;
+		}
+	}
+	CHECK(!rtw_attr_next(&it, kind, &a), "the attribute walk goes on after its end");
+	if (keep)
+		*keep = b;
+	else
+		t_exact_free(b, len);
+	return n;
+}
+
+static void test_ie_fixed(void)
+{
+	static const struct el e[4] = { { 0, 5, 0x11 }, { 221, 9, 0x22 }, { 48, 0, 0 }, { 221, 255, 0x33 } };
+	static const u8 oui[4] = { 0x00, 0x50, 0xf2, 0x04 };
+	u8 buf[600], dst[8];
+	struct rtw_ie out[8], ie;
+	u32 len, cut;
+	u8 *keep;
+	unsigned int n;
+
+	len = build_ies(buf, e, 4);
+	n = walk_ies(buf, len, out, 8, &keep);
+	CHECK(n == 4 && out[0].len == 5 && out[1].id == 221 && out[2].len == 0 && out[3].len == 255 && out[3].data[254] == 0x33,
+	      "four elements read as %u", n);
+	t_exact_free(keep, len);
+
+	/* cut anywhere: only whole elements in front of the cut */
+	for (cut = 0; cut < len; cut++) {
+		unsigned int want = cut >= 7 + 11 + 2 ? 3 : cut >= 7 + 11 ? 2 : cut >= 7 ? 1 : 0;
+
+		n = walk_ies(buf, cut, out, 8, NULL);
+		CHECK(n == want, "cut at %u: %u elements, want %u", cut, n, want);
+	}
+	CHECK(walk_ies(buf, 0, out, 8, NULL) == 0 && walk_ies(buf, 1, out, 8, NULL) == 0, "an element found in less than a header");
+
+	/* a NULL buffer is an empty one */
+	CHECK(!rtw_ie_find(NULL, 100, 0, NULL, 0, &ie), "an element found in no buffer");
+
+	/* find: by ID, the first one */
+	CHECK(rtw_ie_find(buf, len, 221, NULL, 0, &ie) && ie.len == 9, "first vendor element not found");
+	CHECK(rtw_ie_find(buf, len, 48, NULL, 0, &ie) && ie.len == 0, "empty element not found");
+	CHECK(!rtw_ie_find(buf, len, 7, NULL, 0, &ie), "absent element found");
+	/* find: by ID and the start of the body */
+	memcpy(buf + 7 + 11 + 2 + 2, oui, 4);
+	CHECK(rtw_ie_find(buf, len, 221, oui, 4, &ie) && ie.len == 255, "vendor element not found by its OUI");
+	/* an element too short to hold the OUI is not compared (its neighbor's bytes are not its own) */
+	buf[0] = 221;
+	buf[1] = 3;
+	memcpy(buf + 2, oui, 3);
+	buf[5] = oui[3];	/* the next element's ID byte happens to complete the OUI */
+	CHECK(rtw_ie_find(buf, 5, 221, oui, 4, &ie) == 0, "OUI compared past the end of a 3-byte element");
+	{
+		u8 *b = t_exact(buf, 5);
+
+		CHECK(rtw_ie_find(b, 5, 221, oui, 4, &ie) == 0, "OUI compared past the end of the buffer");
+		t_exact_free(b, 5);
+	}
+	/* an element whose length reaches past the buffer is not found, whatever its ID */
+	buf[0] = 221;
+	buf[1] = 200;
+	CHECK(!rtw_ie_find(buf, 100, 221, NULL, 0, &ie), "an element longer than the buffer found");
+
+	/* copies out know their destination */
+	memset(dst, 0xee, sizeof(dst));
+	CHECK(rtw_ie_copy_out(dst, 4, buf, 4) && dst[3] == buf[3] && dst[4] == 0xee, "a copy that fits refused or overran");
+	CHECK(!rtw_ie_copy_out(dst, 4, buf + 8, 5) && dst[0] == buf[0], "a copy that does not fit was made");
+	CHECK(rtw_ie_copy_out(dst, RTW_IE_DST_UNKNOWN, buf, 8), "a copy to a destination of unknown size refused");
+}
+
+static void test_attr_fixed(void)
+{
+	static const struct el e[3] = { { 0x1041, 1, 0x44 }, { 0x1011, 20, 0x55 }, { 0x1008, 2, 0x66 } };
+	static const enum rtw_attr_kind kinds[3] = { RTW_ATTR_WPS, RTW_ATTR_P2P, RTW_ATTR_WFD };
+	u8 buf[200];
+	struct rtw_attr out[8], a;
+	unsigned int k, n;
+	u32 len, cut, hdr;
+	u8 *keep;
+
+	for (k = 0; k < 3; k++) {
+		hdr = kinds[k] == RTW_ATTR_WPS ? 4 : 3;
+		len = build_attrs(buf, kinds[k], e, 3);
+		n = walk_attrs(buf, len, kinds[k], out, 8, &keep);
+		CHECK(n == 3 && out[0].len == 1 && out[1].len == 20 && out[2].len == 2 && out[1].data[19] == 0x55,
+		      "kind %u: three attributes read as %u", k, n);
+		CHECK(out[1].id == (kinds[k] == RTW_ATTR_WPS ? 0x1011 : 0x11), "kind %u: attribute ID read as %x", k, out[1].id);
+		t_exact_free(keep, len);
+
+		for (cut = 0; cut < len; cut++) {
+			unsigned int want = cut >= 2 * hdr + 21 ? 2 : cut >= hdr + 1 ? 1 : 0;
+
+			n = walk_attrs(buf, cut, kinds[k], out, 8, NULL);
+			CHECK(n == want, "kind %u cut at %u: %u attributes, want %u", k, cut, n, want);
+		}
+		CHECK(rtw_attr_find(buf, len, kinds[k], kinds[k] == RTW_ATTR_WPS ? 0x1008 : 0x08, &a) && a.len == 2,
+		      "kind %u: last attribute not found", k);
+		CHECK(!rtw_attr_find(buf, len, kinds[k], 0x99, &a), "kind %u: absent attribute found", k);
+
+		/*
+		 * Lengths near 65535: with 16-bit arithmetic "header plus
+		 * length" wraps to 0, 1 or 2 and a walk stands still or
+		 * steps into the attribute's own header.
+		 */
+		for (n = 0xfff0; n <= 0xffff; n++) {
+			memset(buf, 0, sizeof(buf));
+			switch (kinds[k]) {
+			case RTW_ATTR_WPS: buf[0] = 0; buf[1] = 0x77; buf[2] = (u8)(n >> 8); buf[3] = (u8)n; break;
+			case RTW_ATTR_P2P: buf[0] = 0x77; buf[1] = (u8)n; buf[2] = (u8)(n >> 8); break;
+			default: buf[0] = 0x77; buf[1] = (u8)(n >> 8); buf[2] = (u8)n; break;
+			}
+			CHECK(walk_attrs(buf, sizeof(buf), kinds[k], out, 8, NULL) == 0, "kind %u: attribute of %u bytes walked in a 200-byte buffer", k, n);
+			CHECK(!rtw_attr_find(buf, sizeof(buf), kinds[k], 0x01, &a), "kind %u: something found behind an attribute of %u bytes", k, n);
+		}
+	}
+}
+
+static void test_ie_random(unsigned long iters, struct t_rng *r)
+{
+	static u8 buf[2048];
+	struct el e[6];
+	struct rtw_ie ies[6];
+	struct rtw_attr attrs[6];
+	unsigned long it;
+	unsigned int n, i, got;
+	u32 len;
+	u8 *keep;
+
+	for (it = 0; it < iters; it++) {
+		enum rtw_attr_kind kind = (enum rtw_attr_kind)t_below(r, 3);
+
+		n = 1 + t_below(r, 6);
+		for (i = 0; i < n; i++) {
+			e[i].id = (u16)t_rand(r);
+			e[i].len = (u16)t_below(r, 256);
+			e[i].fill = (u8)t_rand(r);
+		}
+		len = build_ies(buf, e, n);
+		got = walk_ies(buf, len, ies, 6, &keep);
+		CHECK(got == n, "%u elements built, %u read", n, got);
+		for (i = 0; got == n && i < n; i++)
+			CHECK(ies[i].id == (u8)e[i].id && ies[i].len == e[i].len
+			      && (!e[i].len || (ies[i].data[0] == e[i].fill && ies[i].data[e[i].len - 1] == e[i].fill)),
+			      "element %u read back wrong", i);
+		t_exact_free(keep, len);
+
+		len = build_attrs(buf, kind, e, n);
+		got = walk_attrs(buf, len, kind, attrs, 6, &keep);
+		CHECK(got == n, "kind %u: %u attributes built, %u read", (unsigned int)kind, n, got);
+		for (i = 0; got == n && i < n; i++)
+			CHECK(attrs[i].id == (kind == RTW_ATTR_WPS ? e[i].id : (u8)e[i].id) && attrs[i].len == e[i].len,
+			      "attribute %u read back wrong", i);
+		t_exact_free(keep, len);
+
+		/* anything at all: the sanitizer and the walkers' own checks watch */
+		len = t_below(r, 300);
+		for (i = 0; i < len; i++)
+			buf[i] = (u8)t_rand(r);
+		walk_ies(buf, len, ies, 6, NULL);
+		walk_attrs(buf, len, kind, attrs, 6, NULL);
+		{
+			u8 *b = t_exact(buf, len);
+			struct rtw_ie ie;
+			struct rtw_attr a;
+
+			if (rtw_ie_find(b, len, (u8)t_rand(r), buf, t_below(r, 6), &ie))
+				t_touch(ie.start, 2u + ie.len);
+			if (rtw_attr_find(b, len, kind, (u16)t_below(r, 300), &a))
+				t_touch(a.start, a.total);
+			t_exact_free(b, len);
+		}
+	}
+}
+
+/*
+ * The elements behind the fixed fields of a beacon whose last element is
+ * the WMM parameter element (26 bytes), with a WPA element in front of it
+ * or not. In front of both: SSID, rates, DS parameter set, TIM.
+ */
+static u32 build_wmm_last(u8 *buf, int with_wpa)
+{
+	static const u8 head[] = {
+		0, 8, 'r', 't', 'w', '-', 't', 'e', 's', 't',
+		1, 8, 0x82, 0x84, 0x8b, 0x96, 0x0c, 0x12, 0x18, 0x24,
+		3, 1, 6,
+		5, 4, 0, 1, 0, 0,
+	};
+	static const u8 wpa[] = {
+		221, 22, 0x00, 0x50, 0xf2, 0x01, 1, 0, 0x00, 0x50, 0xf2, 2, 1, 0,
+		0x00, 0x50, 0xf2, 2, 1, 0, 0x00, 0x50, 0xf2, 2,
+	};
+	static const u8 wmm[] = {
+		221, 24, 0x00, 0x50, 0xf2, 0x02, 0x01, 0x01, 0x80, 0,
+		0x03, 0xa4, 0x00, 0x00, 0x27, 0xa4, 0x00, 0x00,
+		0x42, 0x43, 0x5e, 0x00, 0x62, 0x32, 0x2f, 0x00,
+	};
+	u32 len = 0;
+
+	memcpy(buf, head, sizeof(head));
+	len += sizeof(head);
+	if (with_wpa) {
+		memcpy(buf + len, wpa, sizeof(wpa));
+		len += sizeof(wpa);
+	}
+	memcpy(buf + len, wmm, sizeof(wmm));
+	return len + sizeof(wmm);
+}
+
+/*
+ * How rtw_check_beacon_data() and issue_asocrsp() look for the WMM
+ * parameter element: rtw_get_ie() for the next vendor element, from p,
+ * with what is left from p to the end of the elements as its limit.
+ */
+static const u8 *wmm_search(const u8 *ies, u32 len)
+{
+	static const u8 wmm_oui[6] = { 0x00, 0x50, 0xf2, 0x02, 0x01, 0x01 };
+	const u8 *p = ies, *end = ies + len;
+	struct rtw_ie ie;
+
+	for (;;) {
+		if (!rtw_ie_find(p, (u32)(end - p), 221, NULL, 0, &ie))
+			return NULL;
+		if (ie.len >= 6 && !memcmp(ie.data, wmm_oui, 6))
+			return ie.start;
+		if (ie.len == 0)
+			return NULL;
+		p = ie.data + ie.len;
+	}
+}
+
+/*
+ * The limit those loops passed before: "IELength - 12 - (ie_len + 2)", with
+ * ie_len the length of the element found on the pass before (0 on the
+ * first). len is IELength - 12, the length of the elements.
+ */
+static u32 wmm_old_limit(u32 len, u32 prev_ie_len)
+{
+	return len - (prev_ie_len + 2);
+}
+
+static void test_ie_wmm_last(void)
+{
+	u8 buf[128], *b;
+	struct rtw_ie ie;
+	u32 len, left;
+
+	/* the WMM element is the first vendor element and the last element */
+	len = build_wmm_last(buf, 0);
+	CHECK(len == 29 + 26, "beacon elements of %u bytes", len);
+	b = t_exact(buf, len);
+	CHECK(wmm_search(b, len) == b + 29, "the last element, a WMM element, not found");
+	/* the old first pass searched 2 bytes short of the end and missed it */
+	CHECK(!rtw_ie_find(b, wmm_old_limit(len, 0), 221, NULL, 0, &ie),
+	      "the WMM element found inside a limit 2 bytes short of it");
+	t_exact_free(b, len);
+
+	/* a WPA element in front: found on the second pass */
+	len = build_wmm_last(buf, 1);
+	CHECK(len == 29 + 24 + 26, "beacon elements of %u bytes", len);
+	b = t_exact(buf, len);
+	CHECK(wmm_search(b, len) == b + 29 + 24, "the WMM element behind a WPA element not found");
+	/* the old first pass finds the WPA element ... */
+	CHECK(rtw_ie_find(b, wmm_old_limit(len, 0), 221, NULL, 0, &ie) && ie.start == b + 29 && ie.len == 22,
+	      "the WPA element not found on the first pass");
+	/* ... and the second pass got a limit reaching past the end, by the WPA element's offset */
+	left = len - (29 + 24);
+	CHECK(wmm_old_limit(len, ie.len) == left + 29, "old second-pass limit %u, %u bytes left",
+	      wmm_old_limit(len, ie.len), left);
+	t_exact_free(b, len);
+}
+
+void test_ie(unsigned long iters, u64 seed)
+{
+	struct t_rng r = { seed ? seed : 0x243f6a8885a308d3ULL };
+
+	test_ie_fixed();
+	test_attr_fixed();
+	test_ie_wmm_last();
+	test_ie_random(iters / 4 + 3000, &r);
+}

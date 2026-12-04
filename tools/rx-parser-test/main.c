@@ -32,6 +32,7 @@ int main(int argc, char **argv)
 	test_ccmp(iters, seed);
 	test_pn(iters, seed);
 	test_msdu(iters, seed);
+	test_ie(iters, seed);
 
 	printf("%lu checks, %lu failures (%lu random rounds, seed %llu)\n",
 		t_checks, t_failures, iters, (unsigned long long)seed);

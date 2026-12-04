@@ -19,7 +19,7 @@ fail=0 total=0
 mutant() {
 	name=$1 file=$2 subst=$3
 	total=$((total + 1))
-	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtl8814a_rxparse.h "$inc"/rtw_rx_frame.h "$inc"/rtw_rx_radiotap.h "$inc"/rtw_rx_pn.h "$inc"/rtw_rx_msdu.h "$inc"/rtl8814a_recv.h "$core"/rtw_security.c "$tmp"/ || exit 2
+	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtl8814a_rxparse.h "$inc"/rtw_rx_frame.h "$inc"/rtw_rx_radiotap.h "$inc"/rtw_rx_pn.h "$inc"/rtw_rx_msdu.h "$inc"/rtw_rx_ie.h "$inc"/rtl8814a_recv.h "$core"/rtw_security.c "$tmp"/ || exit 2
 	perl -0pi -e "$subst" "$tmp/$file"
 	orig=$inc/$file
 	[ "$file" = rtw_security.c ] && orig=$core/$file
@@ -319,6 +319,30 @@ mutant "A-MSDU: group-addressed subframe refused" $M \
 	's/if \(check_da && !rtw_rx_addr_is_group\(sf->da\) && !rtw_rx_addr_equal\(sf->da, check_da\)\)/if (check_da \&\& !rtw_rx_addr_equal(sf->da, check_da))/'
 mutant "A-MSDU: subframe source not checked" $M \
 	's/\tif \(check_sa && !rtw_rx_addr_equal\(sf->sa, check_sa\)\)\n\t\treturn 0;\n//'
+
+I=rtw_rx_ie.h
+mutant "elements: header not required" $I \
+	's/\tif \(it->remain < 2\)\n\t\treturn 0;\n//'
+mutant "elements: length not checked against the buffer" $I \
+	's/\tif \(len > it->remain - 2\)\n\t\treturn 0;\n//'
+mutant "elements: found whatever the ID" $I \
+	's/\t\tif \(ie->id != id\)\n\t\t\tcontinue;\n//'
+mutant "elements: OUI compared in an element too short for it" $I \
+	's/if \(oui && \(ie->len < oui_len \|\| memcmp\(ie->data, oui, oui_len\)\)\)/if (oui \&\& memcmp(ie->data, oui, oui_len))/'
+mutant "elements: OUI not compared" $I \
+	's/\t\tif \(oui && \(ie->len < oui_len \|\| memcmp\(ie->data, oui, oui_len\)\)\)\n\t\t\tcontinue;\n//'
+mutant "attributes: header not required" $I \
+	's/\tif \(it->remain < hdr\)\n\t\treturn 0;\n//'
+mutant "attributes: length not checked against the buffer" $I \
+	's/\tif \(len > it->remain - hdr\)\n\t\treturn 0;\n//'
+mutant "attributes: WPS header taken for 3 bytes" $I \
+	's/u32 hdr = kind == RTW_ATTR_WPS \? 4 : 3, len;/u32 hdr = 3, len;/'
+mutant "attributes: P2P length read big endian" $I \
+	's/len = p\[1\] \| \(\(u32\)p\[2\] << 8\);/len = ((u32)p[1] << 8) | p[2];/'
+mutant "attributes: found whatever the ID" $I \
+	's/\t\tif \(a->id == id\)\n\t\t\treturn 1;\n/\t\treturn 1;\n/'
+mutant "copy out: destination size ignored" $I \
+	's/\tif \(n > dst_size\)\n\t\treturn 0;\n//'
 
 S=rtw_security.c
 mutant "CCMP: MIC mismatch not reported" $S \

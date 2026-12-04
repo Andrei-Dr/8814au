@@ -1,0 +1,165 @@
+/* SPDX-License-Identifier: GPL-2.0 */
+/*
+ * Walking what a management frame carries behind its fixed fields.
+ *
+ * The body of a beacon, a probe or an association frame is a run of
+ * elements: an ID byte, a length byte, that many bytes. Vendor elements
+ * (Wi-Fi Protected Setup, Wi-Fi Direct, Wi-Fi Display) carry a run of
+ * attributes of their own, with a 16-bit length. Every one of these lengths
+ * comes from the air.
+ *
+ * The walks here hand out an element or attribute only if all of it lies
+ * inside the buffer they were given, and stop at the first one that does
+ * not: nothing behind a broken length can be trusted to be where it says.
+ * All arithmetic is 32 bit on lengths of at most 16, so nothing wraps and
+ * every walk ends. Copies out take the size of the destination.
+ *
+ * Like the other RX parser headers this one uses no driver or kernel API,
+ * so that tools/rx-parser-test can compile and exercise it in user space.
+ */
+#ifndef __RTW_RX_IE_H__
+#define __RTW_RX_IE_H__
+
+#ifdef __KERNEL__
+#include <linux/types.h>
+#include <linux/string.h>
+#else
+#include "rxparse_host.h"
+#endif
+
+struct rtw_ie_iter {
+	const u8 *pos;
+	u32 remain;
+};
+
+struct rtw_ie {
+	const u8 *start;	/* the ID byte */
+	const u8 *data;		/* len bytes */
+	u8 id;
+	u8 len;
+};
+
+static inline void rtw_ie_iter_init(struct rtw_ie_iter *it, const u8 *buf, u32 len)
+{
+	it->pos = buf;
+	it->remain = buf ? len : 0;
+}
+
+/* the next element that lies wholly inside the buffer: 1, or 0 when there is none */
+static inline int rtw_ie_next(struct rtw_ie_iter *it, struct rtw_ie *ie)
+{
+	u32 len;
+
+	if (it->remain < 2)
+		return 0;
+	len = it->pos[1];
+	if (len > it->remain - 2)
+		return 0;
+
+	ie->start = it->pos;
+	ie->data = it->pos + 2;
+	ie->id = it->pos[0];
+	ie->len = (u8)len;
+	it->pos += 2 + len;
+	it->remain -= 2 + len;
+	return 1;
+}
+
+/*
+ * The first element with this ID whose body starts with the oui_len bytes
+ * at oui (none asked for with oui NULL): 1 and *ie, or 0.
+ */
+static inline int rtw_ie_find(const u8 *buf, u32 len, u8 id, const u8 *oui, u32 oui_len, struct rtw_ie *ie)
+{
+	struct rtw_ie_iter it;
+
+	rtw_ie_iter_init(&it, buf, len);
+	while (rtw_ie_next(&it, ie)) {
+		if (ie->id != id)
+			continue;
+		if (oui && (ie->len < oui_len || memcmp(ie->data, oui, oui_len)))
+			continue;
+		return 1;
+	}
+	return 0;
+}
+
+/* attributes inside a vendor element: how their header is laid out */
+enum rtw_attr_kind {
+	RTW_ATTR_WPS,	/* ID 2 bytes, length 2 bytes, both big endian */
+	RTW_ATTR_P2P,	/* ID 1 byte, length 2 bytes little endian */
+	RTW_ATTR_WFD,	/* ID 1 byte, length 2 bytes big endian */
+};
+
+struct rtw_attr {
+	const u8 *start;	/* the attribute header */
+	const u8 *data;		/* len bytes */
+	u32 len;
+	u32 total;		/* header and data */
+	u16 id;
+};
+
+/* the next attribute that lies wholly inside the buffer: 1, or 0 when there is none */
+static inline int rtw_attr_next(struct rtw_ie_iter *it, enum rtw_attr_kind kind, struct rtw_attr *a)
+{
+	u32 hdr = kind == RTW_ATTR_WPS ? 4 : 3, len;
+	const u8 *p = it->pos;
+
+	if (it->remain < hdr)
+		return 0;
+	switch (kind) {
+	case RTW_ATTR_WPS:
+		a->id = (u16)((p[0] << 8) | p[1]);
+		len = ((u32)p[2] << 8) | p[3];
+		break;
+	case RTW_ATTR_P2P:
+		a->id = p[0];
+		len = p[1] | ((u32)p[2] << 8);
+		break;
+	default:
+		a->id = p[0];
+		len = ((u32)p[1] << 8) | p[2];
+		break;
+	}
+	if (len > it->remain - hdr)
+		return 0;
+
+	a->start = p;
+	a->data = p + hdr;
+	a->len = len;
+	a->total = hdr + len;
+	it->pos += hdr + len;
+	it->remain -= hdr + len;
+	return 1;
+}
+
+/* the first attribute with this ID: 1 and *a, or 0 */
+static inline int rtw_attr_find(const u8 *buf, u32 len, enum rtw_attr_kind kind, u16 id, struct rtw_attr *a)
+{
+	struct rtw_ie_iter it;
+
+	rtw_ie_iter_init(&it, buf, len);
+	while (rtw_attr_next(&it, kind, a))
+		if (a->id == id)
+			return 1;
+	return 0;
+}
+
+/*
+ * Copy n bytes of an element or attribute to a destination of dst_size
+ * bytes: 1 when they fit, 0 and nothing written when they do not.
+ * RTW_IE_DST_UNKNOWN stands for a destination whose size the caller cannot
+ * tell (a pointer handed down to it): the copy is then as unchecked as the
+ * caller's own knowledge.
+ */
+#define RTW_IE_DST_UNKNOWN	((size_t)-1)
+
+static inline int rtw_ie_copy_out(u8 *dst, size_t dst_size, const u8 *src, u32 n)
+{
+	if (n > dst_size)
+		return 0;
+	memcpy(dst, src, n);
+	return 1;
+}
+
+#endif /* __RTW_RX_IE_H__ */
