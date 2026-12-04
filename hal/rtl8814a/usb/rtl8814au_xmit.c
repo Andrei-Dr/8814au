@@ -865,6 +865,25 @@ static s32 xmitframe_direct(_adapter *padapter, struct xmit_frame *pxmitframe)
 	return res;
 }
 
+#ifdef CONFIG_USB_TX_AGGREGATION
+/*
+ * The stack hands over another frame right after this one: the segments of
+ * one TCP send arrive as a chain, each but the last marked this way. The
+ * mark is only a hint: outside the stack's transmit call it is stale.
+ */
+static bool xmitframe_more(struct xmit_frame *pxmitframe)
+{
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 2, 0))
+	return netdev_xmit_more();
+#elif (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 18, 0)) && !defined(RHEL_RELEASE_CODE)
+	/* a distribution kernel of that age may have either form of the mark */
+	return pxmitframe->pkt && pxmitframe->pkt->xmit_more;
+#else
+	return _FALSE;
+#endif
+}
+#endif
+
 /*
  * Return
  *	_TRUE	dump packet directly
@@ -918,12 +937,21 @@ static s32 pre_xmitframe(_adapter *padapter, struct xmit_frame *pxmitframe)
 	 * collected in as few transfers as the aggregator allows. The tasklet
 	 * is a HI softirq: it runs when the handler that queued the frame
 	 * returns, or from ksoftirqd once the softirq restart budget is spent.
-	 * From process context the stack hands over one frame at a time, and
-	 * the frame goes out at once. With wifi_spec a transfer takes one
-	 * descriptor per bus packet (usb_AggSettingTxUpdate_8814A()), which
-	 * leaves nothing to collect for.
+	 *
+	 * A frame the stack marks as followed by more is queued the same way.
+	 * The stack calls with softirqs off, so the tasklet runs when its
+	 * chain of frames is through (or from ksoftirqd, as above); the last
+	 * of them carries no mark and joins the queue behind the others. A
+	 * held frame never depends on the one after it: each starts the
+	 * tasklet itself.
+	 *
+	 * Any other frame from process context comes alone and goes out at
+	 * once. With wifi_spec a transfer takes one descriptor per bus packet
+	 * (usb_AggSettingTxUpdate_8814A()), which leaves nothing to collect
+	 * for.
 	 */
-	if (in_serving_softirq() && !padapter->registrypriv.wifi_spec) {
+	if ((in_serving_softirq() || xmitframe_more(pxmitframe)) &&
+	    !padapter->registrypriv.wifi_spec) {
 		start = _TRUE;
 		goto enqueue;
 	}
