@@ -986,6 +986,14 @@ void rtw_set_ps_mode(PADAPTER padapter, u8 ps_mode, u8 smart_ps, u8 bcn_ant_mode
 #endif /* CONFIG_TDLS */
 
 			pwrpriv->pwr_mode = ps_mode;
+			/*
+			 * Active again. If the AP still holds us asleep, its
+			 * TIM says so and the TIM answer corrects it. Off the
+			 * operating channel the absence that rtw_ps_annc()
+			 * announced goes on.
+			 */
+			if (READ_ONCE(adapter_to_rfctl(padapter)->offch_state) == OFFCHS_NONE)
+				WRITE_ONCE(padapter->mlmeextpriv.ap_pm_announced, 0);
 			rtw_set_rpwm(padapter, PS_STATE_S4);
 
 #if defined(CONFIG_WOWLAN) || defined(CONFIG_AP_WOWLAN) || defined(CONFIG_P2P_WOWLAN)

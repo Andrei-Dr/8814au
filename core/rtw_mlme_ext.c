@@ -1139,6 +1139,7 @@ int	init_mlme_ext_priv(_adapter *padapter)
 	/* _rtw_memset((u8 *)pmlmeext, 0, sizeof(struct mlme_ext_priv)); */
 
 	pmlmeext->padapter = padapter;
+	_rtw_spinlock_init(&pmlmeext->ap_pm_lock);
 
 	/* fill_fwpriv(padapter, &(pmlmeext->fwpriv)); */
 
@@ -1198,6 +1199,8 @@ void free_mlme_ext_priv(struct mlme_ext_priv *pmlmeext)
 		_cancel_timer_ex(&pmlmeext->survey_timer);
 		_cancel_timer_ex(&pmlmeext->link_timer);
 	}
+
+	_rtw_spinlock_free(&pmlmeext->ap_pm_lock);
 }
 
 #ifdef CONFIG_PATCH_JOIN_WRONG_CHANNEL
@@ -1813,6 +1816,59 @@ static void rtw_check_legacy_ap(_adapter *padapter, u8 *pframe, u32 len)
 	}
 }
 
+/*
+ * Awake: no power save announced to the AP. Not awake: the driver sent the AP
+ * a null frame with the PM bit (scan, off-channel work), or firmware power
+ * save is on and deals with the AP itself.
+ */
+static bool sta_is_awake(_adapter *padapter)
+{
+	return !READ_ONCE(padapter->mlmeextpriv.ap_pm_announced)
+	       && adapter_to_pwrctl(padapter)->pwr_mode == PS_MODE_ACTIVE;
+}
+
+/*
+ * An AP holds the frames of a station it believes asleep and sets the
+ * station's AID in the TIM of its beacons. Some APs mark a station asleep on
+ * their own, after a run of frames it did not acknowledge, and then wait for
+ * it to transmit. If we find our AID in the TIM and never announced power
+ * save, tell the AP that we are awake: a flow we only receive has nothing else
+ * to send, and would stay stopped until the keep-alive of the link watchdog.
+ * Called for every beacon of our AP, in the RX tasklet.
+ */
+static void sta_answer_tim(_adapter *padapter, u8 *pframe, uint len)
+{
+	struct mlme_ext_priv *pmlmeext = &padapter->mlmeextpriv;
+	struct mlme_ext_info *pmlmeinfo = &pmlmeext->mlmext_info;
+	const uint ies = WLAN_HDR_A3_LEN + _BEACON_IE_OFFSET_;
+	sint tim_len = 0;
+	bool held = false;
+	u8 *tim;
+	_irqL irql;
+
+	if (len > ies) {
+		tim = rtw_get_ie(pframe + ies, _TIM_IE_, &tim_len, len - ies);
+		held = tim && tim_len > 0
+		       && rtw_tim_aid_is_set(tim + 2, tim_len, pmlmeinfo->aid);
+	}
+
+	if (!rtw_tim_watch_beacon(&pmlmeext->tim_watch, held, sta_is_awake(padapter),
+				  rtw_get_current_time(), rtw_ms_to_systime(RTW_TIM_ANSWER_GAP_MS)))
+		return;
+
+	/*
+	 * rtw_ps_annc() may be setting out on another CPU. Under the lock,
+	 * either our frame is queued before its "away" frame, or we see that
+	 * we are away and stay quiet.
+	 */
+	_enter_critical_bh(&pmlmeext->ap_pm_lock, &irql);
+	if (sta_is_awake(padapter)) {
+		pmlmeext->tim_wake_cnt++;
+		issue_nulldata(padapter, NULL, 0, 1, 0);
+	}
+	_exit_critical_bh(&pmlmeext->ap_pm_lock, &irql);
+}
+
 unsigned int OnBeacon(_adapter *padapter, union recv_frame *precv_frame)
 {
 	struct sta_info	*psta;
@@ -1943,6 +1999,7 @@ unsigned int OnBeacon(_adapter *padapter, union recv_frame *precv_frame)
 
 				pmlmepriv->cur_network_scanned->network.Rssi = precv_frame->u.hdr.attrib.phy_info.recv_signal_power;
 				pmlmeext->bcn_cnt++;
+				sta_answer_tim(padapter, pframe, len);
 #ifdef CONFIG_BCN_RECV_TIME
 				rtw_rx_bcn_time_update(padapter, len, precv_frame->u.hdr.attrib.data_rate);
 #endif
@@ -2810,6 +2867,9 @@ unsigned int OnAssocRsp(_adapter *padapter, union recv_frame *precv_frame)
 
 	/* AID */
 	res = pmlmeinfo->aid = (int)(le16_to_cpu(*(unsigned short *)(pframe + WLAN_HDR_A3_LEN + 4)) & 0x3fff);
+	/* a new association starts awake, with nothing held */
+	WRITE_ONCE(pmlmeext->ap_pm_announced, 0);
+	_rtw_memset(&pmlmeext->tim_watch, 0, sizeof(pmlmeext->tim_watch));
 	
 	/* check aid value */
 	if (res < 1 || res > 2007) {
@@ -9378,6 +9438,24 @@ void issue_reassocreq(_adapter *padapter)
 	_issue_assocreq(padapter, _TRUE);
 }
 
+/*
+ * A null frame to our AP tells it whether we are in power save from now on.
+ * Off the operating channel the absence started with rtw_ps_annc(), which
+ * records what it told the AP itself; a keep-alive sent meanwhile does not
+ * end the absence.
+ */
+static void sta_note_pm_announced(_adapter *padapter, const u8 *da, unsigned int power_mode)
+{
+	struct mlme_ext_priv *pmlmeext = &padapter->mlmeextpriv;
+
+	if (READ_ONCE(adapter_to_rfctl(padapter)->offch_state) != OFFCHS_NONE)
+		return;
+
+	if (MLME_IS_STA(padapter) && da
+	    && _rtw_memcmp(da, get_my_bssid(&pmlmeext->mlmext_info.network), ETH_ALEN) == _TRUE)
+		WRITE_ONCE(pmlmeext->ap_pm_announced, power_mode ? 1 : 0);
+}
+
 /* when wait_ack is ture, this function shoule be called at process context */
 static int _issue_nulldata(_adapter *padapter, unsigned char *da, unsigned int power_mode, int wait_ack)
 {
@@ -9450,6 +9528,8 @@ static int _issue_nulldata(_adapter *padapter, unsigned char *da, unsigned int p
 	SetSeqNum(pwlanhdr, pmlmeext->mgnt_seq);
 	pmlmeext->mgnt_seq++;
 	set_frame_sub_type(pframe, WIFI_DATA_NULL);
+
+	sta_note_pm_announced(padapter, da, power_mode);
 
 	pframe += sizeof(struct rtw_ieee80211_hdr_3addr) + a4_shift;
 	pattrib->pktlen = sizeof(struct rtw_ieee80211_hdr_3addr) + a4_shift;
@@ -9575,6 +9655,8 @@ static int _issue_qos_nulldata(_adapter *padapter, unsigned char *da, u16 tid, u
 
 	if (ps)
 		SetPwrMgt(fctrl);
+
+	sta_note_pm_announced(padapter, da, ps);
 
 	if (pattrib->mdata)
 		SetMData(fctrl);
@@ -14769,7 +14851,22 @@ u8 rtw_ps_annc(_adapter *adapter, bool ps)
 					set_channel_bwmode(iface, ch, offset, bw);
 				}
 				#endif /* CONFIG_MCC_MODE */
+				/*
+				 * What counts from here on is what we meant to
+				 * tell the AP, also when the frame could not be
+				 * built. Going away, stop answering the TIM
+				 * before the frame is out: a TIM answer that
+				 * holds ap_pm_lock is queued ahead of ours.
+				 */
+				if (ps) {
+					_irqL irql;
+
+					_enter_critical_bh(&iface->mlmeextpriv.ap_pm_lock, &irql);
+					WRITE_ONCE(iface->mlmeextpriv.ap_pm_announced, 1);
+					_exit_critical_bh(&iface->mlmeextpriv.ap_pm_lock, &irql);
+				}
 				issue_nulldata(iface, NULL, ps, 3, 500);
+				WRITE_ONCE(iface->mlmeextpriv.ap_pm_announced, ps ? 1 : 0);
 				ps_anc = 1;
 			}
 		#ifdef CONFIG_RTW_MESH

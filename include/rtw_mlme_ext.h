@@ -15,6 +15,8 @@
 #ifndef __RTW_MLME_EXT_H_
 #define __RTW_MLME_EXT_H_
 
+#include <rtw_sta_liveness.h>
+
 
 /*	Commented by Albert 20101105
  *	Increase the SURVEY_TO value from 100 to 150  ( 100ms to 150ms )
@@ -530,6 +532,22 @@ struct mlme_ext_priv {
 	u32 last_bcn_cnt;
 	u8 cur_bcn_cnt;/*2s*/
 	u8 dtim;/*DTIM Period*/
+	/* station link liveness (rtw_sta_liveness.h) */
+	struct rtw_tim_watch tim_watch;
+	/*
+	 * We told our AP that we are in power save. Read without the lock and
+	 * written from the RX tasklet and the cmd thread: READ_ONCE/WRITE_ONCE.
+	 */
+	u8 ap_pm_announced;
+	/*
+	 * Orders a TIM answer (RX tasklet) against the start of an absence
+	 * that rtw_ps_annc() announces (cmd thread): the answer is queued
+	 * before the flag says away, or not at all. Other senders of a PM=1
+	 * null (TDLS channel switch, MCC, MP; none in the default build) do
+	 * not take it.
+	 */
+	_lock ap_pm_lock;
+	u32 tim_wake_cnt; /* TIM answers due: the AP held frames for us while we were awake */
 #ifdef DBG_RX_BCN
 	u8 tim[4];
 #endif

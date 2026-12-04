@@ -1,0 +1,276 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * Station link liveness tests: usage sta_liveness_test [iterations [seed]]
+ * Runs the fixed cases, then that many random rounds of the TIM lookup
+ * against a full 2008-bit bitmap.
+ */
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef uint8_t u8;
+typedef uint16_t u16;
+typedef uint32_t u32;
+typedef uint64_t u64;
+
+#include "rtw_sta_liveness.h"
+
+static unsigned long t_checks, t_failures;
+
+#define CHECK(cond) \
+	do { \
+		t_checks++; \
+		if (!(cond)) { \
+			t_failures++; \
+			fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #cond); \
+		} \
+	} while (0)
+
+static u64 rnd_state;
+
+static u32 rnd(void)
+{
+	rnd_state = rnd_state * 6364136223846793005ULL + 1442695040888963407ULL;
+	return (u32)(rnd_state >> 33);
+}
+
+/* TIM body: DTIM count, DTIM period, bitmap control, partial virtual bitmap */
+static void test_tim_fixed(void)
+{
+	const u8 aid1[] = { 0, 1, 0x00, 0x02 };
+	const u8 none[] = { 0, 1, 0x00, 0x00 };
+	const u8 group_only[] = { 0, 1, 0x01, 0x00 };
+	/* bitmap offset 1: the bitmap starts at octet 2, AIDs 16..31 */
+	const u8 offs[] = { 1, 3, 0x02, 0x01, 0x80 };
+	/* the group bit of the control octet is not part of the offset */
+	const u8 offs_group[] = { 1, 3, 0x03, 0x01, 0x80 };
+	/* bit 0 of the bitmap itself: no station has AID 0 */
+	const u8 bit0[] = { 0, 1, 0x00, 0x01 };
+	/* the longest body an element can have, every bit set */
+	u8 all[255];
+
+	CHECK(rtw_tim_aid_is_set(aid1, sizeof(aid1), 1));
+	CHECK(!rtw_tim_aid_is_set(aid1, sizeof(aid1), 2));
+	CHECK(!rtw_tim_aid_is_set(aid1, sizeof(aid1), 9));
+	CHECK(!rtw_tim_aid_is_set(none, sizeof(none), 1));
+	/* AID 0 is the group traffic indication, never a station */
+	CHECK(!rtw_tim_aid_is_set(group_only, sizeof(group_only), 0));
+	CHECK(!rtw_tim_aid_is_set(aid1, sizeof(aid1), 0));
+
+	CHECK(rtw_tim_aid_is_set(offs, sizeof(offs), 16));
+	CHECK(rtw_tim_aid_is_set(offs, sizeof(offs), 31));
+	CHECK(!rtw_tim_aid_is_set(offs, sizeof(offs), 17));
+	/* below and above the octets that are present */
+	CHECK(!rtw_tim_aid_is_set(offs, sizeof(offs), 1));
+	CHECK(!rtw_tim_aid_is_set(offs, sizeof(offs), 15));
+	CHECK(!rtw_tim_aid_is_set(offs, sizeof(offs), 32));
+	CHECK(rtw_tim_aid_is_set(offs_group, sizeof(offs_group), 16));
+	CHECK(rtw_tim_aid_is_set(offs_group, sizeof(offs_group), 31));
+
+	/* too short to hold a bitmap octet, or no element at all */
+	CHECK(!rtw_tim_aid_is_set(aid1, 3, 1));
+	CHECK(!rtw_tim_aid_is_set(aid1, 0, 1));
+	CHECK(!rtw_tim_aid_is_set(NULL, 0, 1));
+	CHECK(!rtw_tim_aid_is_set(bit0, sizeof(bit0), 0));
+	/* not an AID, even when the element has an octet for it */
+	memset(all, 0xff, sizeof(all));
+	all[2] = 0;
+	CHECK(rtw_tim_aid_is_set(all, sizeof(all), 1));
+	CHECK(rtw_tim_aid_is_set(all, sizeof(all), 2007));
+	CHECK(!rtw_tim_aid_is_set(all, sizeof(all), 2008));
+	CHECK(!rtw_tim_aid_is_set(all, sizeof(all), 2015));
+	CHECK(!rtw_tim_aid_is_set(aid1, sizeof(aid1), 0xffff));
+}
+
+/* encode a full bitmap the way an AP does and look every AID up */
+static void test_tim_random(unsigned long iters)
+{
+	u8 full[251], tim[3 + 251];
+	unsigned long it;
+
+	for (it = 0; it < iters; it++) {
+		int n1 = 0, n2 = 0, i, nbits = rnd() % 6;
+		u32 len;
+		u16 aid;
+
+		memset(full, 0, sizeof(full));
+		for (i = 0; i < nbits; i++) {
+			aid = 1 + rnd() % 2007;
+			full[aid / 8] |= 1 << (aid % 8);
+		}
+		for (i = 250; i > 0 && !full[i]; i--)
+			;
+		n2 = i;
+		for (i = 0; i < n2 && !full[i]; i++)
+			;
+		n1 = i & ~1;
+		tim[0] = rnd() % 3;
+		tim[1] = 3;
+		tim[2] = n1 | (rnd() & 1);
+		memcpy(tim + 3, full + n1, n2 - n1 + 1);
+		len = 3 + n2 - n1 + 1;
+
+		/* one AID that is set (if any), a few random ones, both edges */
+		for (i = 0; i < 12; i++) {
+			aid = i < 10 ? 1 + rnd() % 2007 : (i == 10 ? n1 * 8 + (n1 == 0) : n2 * 8 + 7);
+			if (aid > 2007)
+				aid = 2007;
+			CHECK(rtw_tim_aid_is_set(tim, len, aid) == !!(full[aid / 8] & (1 << (aid % 8))));
+		}
+	}
+}
+
+/*
+ * A station that is awake and finds its AID in the TIM answers every such
+ * beacon for the first 16 of a run (a null frame that arrived clears the bit
+ * before the next beacon), then every 16th.
+ */
+/* beacons at the usual interval (102.4 TU), on a millisecond clock */
+#define TW_BEACON_MS 102
+#define TW_GAP RTW_TIM_ANSWER_GAP_MS
+static unsigned long tw_now;
+
+static void tw_reset(struct rtw_tim_watch *w)
+{
+	memset(w, 0, sizeof(*w));
+}
+
+static bool tw_beacon(struct rtw_tim_watch *w, bool held, bool awake)
+{
+	tw_now += TW_BEACON_MS;
+	return rtw_tim_watch_beacon(w, held, awake, tw_now, TW_GAP);
+}
+
+static void test_tim_watch(void)
+{
+	struct rtw_tim_watch w;
+	int i, fired = 0;
+
+	tw_reset(&w);
+	/* nothing held for us: nothing to answer */
+	for (i = 0; i < 40; i++)
+		CHECK(!tw_beacon(&w, false, true));
+
+	for (i = 1; i <= 64; i++) {
+		bool f = tw_beacon(&w, true, true);
+
+		CHECK(f == (i <= 16 || i % 16 == 0));
+		fired += f;
+	}
+	CHECK(fired == 19);
+
+	/* the AP let go: the next time it holds frames the answers start over */
+	CHECK(!tw_beacon(&w, false, true));
+	for (i = 1; i <= 17; i++)
+		CHECK(tw_beacon(&w, true, true) == (i <= 16));
+
+	/* we announced power save ourselves (a scan): the AP is right to hold */
+	tw_reset(&w);
+	for (i = 0; i < 40; i++)
+		CHECK(!tw_beacon(&w, true, false));
+	/* back on the channel and awake, still held: answer at once */
+	CHECK(tw_beacon(&w, true, true));
+
+	/* it never stops answering, and the run counter cannot overflow */
+	tw_reset(&w);
+	fired = 0;
+	for (i = 1; i <= 16 * 1000; i++)
+		fired += tw_beacon(&w, true, true);
+	CHECK(fired == 15 + 1000);
+}
+
+/*
+ * Beacons do not set the pace of the answers: a TIM that alternates between
+ * set and clear, or beacons forged at any rate, get at most one answer per
+ * RTW_TIM_ANSWER_GAP_MS. At the usual interval the floor changes nothing.
+ */
+static void test_tim_floor(void)
+{
+	struct rtw_tim_watch w;
+	unsigned long now;
+	int i, fired;
+
+	/*
+	 * jiffies at HZ=100, beacons 102.4 ms apart, each handled 0 to 15 ms
+	 * late: the floor never costs an answer (16 per run of held beacons)
+	 */
+	tw_reset(&w);
+	fired = 0;
+	for (i = 0; i < 20 * 500; i++) {
+		unsigned long ms = (unsigned long)i * 1024 / 10 + rnd() % 16;
+
+		fired += rtw_tim_watch_beacon(&w, i % 20 != 0, true, ms / 10, TW_GAP / 10);
+	}
+	CHECK(fired == 16 * 500);
+
+	/* alternating at the usual interval: one answer per two beacons, as before */
+	tw_reset(&w);
+	fired = 0;
+	for (i = 0; i < 1000; i++)
+		fired += tw_beacon(&w, i % 2 == 0, true);
+	CHECK(fired == 500);
+
+	/* alternating, forged every 5 ms: one answer per gap, the first at once */
+	tw_reset(&w);
+	fired = 0;
+	now = 7;
+	for (i = 0; i < 2000; i++, now += 5)
+		fired += rtw_tim_watch_beacon(&w, i % 2 == 0, true, now, TW_GAP);
+	CHECK(fired == 2000 * 5 / TW_GAP);
+
+	/* always set, forged every 5 ms: at most one answer per gap */
+	tw_reset(&w);
+	fired = 0;
+	now = 0;
+	for (i = 0; i < 20000; i++, now += 5)
+		fired += rtw_tim_watch_beacon(&w, true, true, now, TW_GAP);
+	CHECK(fired >= 1 && fired <= 20000 * 5 / TW_GAP + 1);
+
+	/* two answers never closer than the gap, wherever the run stands */
+	tw_reset(&w);
+	now = 0;
+	{
+		unsigned long prev = 0;
+		bool any = false;
+
+		for (i = 0; i < 20000; i++) {
+			now += 1 + (unsigned long)(rnd() % 150);
+			if (rtw_tim_watch_beacon(&w, rnd() % 4 != 0, rnd() % 8 != 0, now, TW_GAP)) {
+				CHECK(!any || now - prev >= TW_GAP);
+				prev = now;
+				any = true;
+			}
+		}
+		CHECK(any);
+	}
+
+	/* the clock wraps: the gap is measured across the wrap */
+	tw_reset(&w);
+	now = (unsigned long)-50;
+	CHECK(rtw_tim_watch_beacon(&w, true, true, now, TW_GAP));
+	CHECK(!rtw_tim_watch_beacon(&w, true, true, now + TW_GAP - 10, TW_GAP));
+	CHECK(rtw_tim_watch_beacon(&w, true, true, now + TW_GAP, TW_GAP));
+
+	/* an answer long ago (or a clock that went once around) never holds one back for long */
+	tw_reset(&w);
+	CHECK(rtw_tim_watch_beacon(&w, true, true, 1000, TW_GAP));
+	CHECK(!rtw_tim_watch_beacon(&w, false, true, 1000 + 102, TW_GAP));
+	CHECK(rtw_tim_watch_beacon(&w, true, true, 1000 + (unsigned long)-2000, TW_GAP));
+}
+
+int main(int argc, char **argv)
+{
+	unsigned long iters = argc > 1 ? strtoul(argv[1], NULL, 0) : 20000;
+
+	rnd_state = argc > 2 ? strtoull(argv[2], NULL, 0) : 0;
+
+	test_tim_fixed();
+	test_tim_random(iters);
+	test_tim_watch();
+	test_tim_floor();
+
+	printf("%lu checks, %lu failures (%lu random rounds)\n", t_checks, t_failures, iters);
+	return t_failures ? 1 : 0;
+}

@@ -1768,7 +1768,7 @@ int rtw_init_netdev_name(struct net_device *pnetdev, const char *ifname)
  * stack (RTW_RX_DROP_REASONS; the rx_drop_* ones add up to the driver's
  * share of this interface's rx_dropped), then the RX URB slot counters (struct rtw_rx_urb_stats) and
  * four gauges. The URBs belong to the primary adapter; every interface
- * reports them.
+ * reports them. Then the link liveness counters of the interface itself.
  */
 static const char rtw_ethtool_stat_names[][ETH_GSTRING_LEN] = {
 	/* in the order of enum rtw_rx_drop_reason: every drop reason, then every skip reason */
@@ -1789,6 +1789,7 @@ static const char rtw_ethtool_stat_names[][ETH_GSTRING_LEN] = {
 	"rx_skbq_len",		/* filled buffers waiting for the RX tasklet */
 	"rx_skbq_hwm",
 #endif
+	"sta_tim_wake",		/* TIM answers due: the AP held frames for us while awake */
 };
 
 static void rtw_ethtool_get_drvinfo(struct net_device *ndev, struct ethtool_drvinfo *info)
@@ -1815,7 +1816,8 @@ static void rtw_ethtool_get_strings(struct net_device *ndev, u32 sset, u8 *data)
 
 static void rtw_ethtool_get_stats(struct net_device *ndev, struct ethtool_stats *stats, u64 *data)
 {
-	_adapter *padapter = (_adapter *)rtw_netdev_priv(ndev);
+	_adapter *self = (_adapter *)rtw_netdev_priv(ndev);
+	_adapter *padapter = self;
 	struct recv_priv *precvpriv = &padapter->recvpriv;
 #ifdef CONFIG_RTW_RX_URB_RECOVERY
 	struct rtw_rx_urb_stats *s;
@@ -1839,6 +1841,7 @@ static void rtw_ethtool_get_stats(struct net_device *ndev, struct ethtool_stats 
 	data[i++] = skb_queue_len(&precvpriv->rx_skb_queue);
 	data[i++] = s->skbq_hwm;
 #endif
+	data[i++] = self->mlmeextpriv.tim_wake_cnt;
 }
 
 static const struct ethtool_ops rtw_ethtool_ops = {
