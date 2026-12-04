@@ -1178,7 +1178,7 @@ inline void rtw_hlist_del_rcu(rtw_hlist_node *n)
 #endif
 }
 
-void rtw_init_timer(_timer *ptimer, void *padapter, void *pfunc, void *ctx)
+void (rtw_init_timer)(_timer *ptimer, void *padapter, void *pfunc, void *ctx)
 {
 	_adapter *adapter = (_adapter *)padapter;
 

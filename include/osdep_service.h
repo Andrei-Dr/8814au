@@ -447,6 +447,40 @@ extern void rtw_init_timer(_timer *ptimer, void *padapter, void *pfunc, void *ct
 	} while (0)
 #endif /* PLATFORM_LINUX && CONFIG_DEBUG_LOCK_ALLOC */
 
+#if defined(PLATFORM_LINUX) && defined(CONFIG_LOCKDEP)
+/*
+ * Timers and work items carry a lockdep map as well: a timer's is held while
+ * its callback runs and taken by del_timer_sync(), a work item's is held while
+ * it runs and taken by flush_work() and cancel_work_sync(). timer_setup() and
+ * INIT_WORK() key that map per expansion site, and the driver expands them
+ * inside rtw_init_timer() (one function) and _init_workitem() (one copy per
+ * file). Every driver timer then shares one class, so canceling one timer
+ * while holding a lock that another timer's callback takes reads as a lock
+ * inversion. These macros key the map per call site; without lockdep they are
+ * not defined.
+ */
+#define rtw_init_timer(ptimer, padapter, pfunc, ctx)			\
+	do {								\
+		static struct lock_class_key __rtw_timer_key;		\
+		_timer *__rtw_timer = (ptimer);				\
+									\
+		(rtw_init_timer)(__rtw_timer, (padapter), (pfunc), (ctx)); \
+		lockdep_init_map(&__rtw_timer->timer.lockdep_map, #ptimer, \
+				 &__rtw_timer_key, 0);			\
+	} while (0)
+
+#define _init_workitem(pwork, pfunc, cntx)				\
+	do {								\
+		static struct lock_class_key __rtw_work_key;		\
+		_workitem *__rtw_work = (pwork);			\
+									\
+		(_init_workitem)(__rtw_work, (pfunc), (cntx));		\
+		lockdep_init_map(&__rtw_work->lockdep_map,		\
+				 "(work_completion)" #pwork,		\
+				 &__rtw_work_key, 0);			\
+	} while (0)
+#endif /* PLATFORM_LINUX && CONFIG_LOCKDEP */
+
 
 __inline static unsigned char _cancel_timer_ex(_timer *ptimer)
 {

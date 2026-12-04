@@ -261,6 +261,21 @@ void odm_initialize_timer(struct dm_struct *dm, struct phydm_timer_list *timer,
 			  void *call_back_func, void *context,
 			  const char *sz_id);
 
+#if defined(CONFIG_LOCKDEP) && (DM_ODM_SUPPORT_TYPE & ODM_CE) && \
+	!defined(DM_ODM_CE_MAC80211)
+/* One lockdep class per timer: see rtw_init_timer(). */
+#define odm_initialize_timer(dm, ptimer, call_back_func, context, sz_id) \
+	do {								\
+		static struct lock_class_key __odm_timer_key;		\
+		struct phydm_timer_list *__odm_timer = (ptimer);	\
+									\
+		(odm_initialize_timer)((dm), __odm_timer, (call_back_func), \
+				       (context), (sz_id));		\
+		lockdep_init_map(&__odm_timer->timer.lockdep_map, #ptimer, \
+				 &__odm_timer_key, 0);			\
+	} while (0)
+#endif
+
 void odm_cancel_timer(struct dm_struct *dm, struct phydm_timer_list *timer);
 
 void odm_release_timer(struct dm_struct *dm, struct phydm_timer_list *timer);

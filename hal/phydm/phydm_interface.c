@@ -697,9 +697,9 @@ void odm_set_timer(struct dm_struct *dm, struct phydm_timer_list *timer,
 #endif
 }
 
-void odm_initialize_timer(struct dm_struct *dm, struct phydm_timer_list *timer,
-			  void *call_back_func, void *context,
-			  const char *sz_id)
+void (odm_initialize_timer)(struct dm_struct *dm, struct phydm_timer_list *timer,
+			    void *call_back_func, void *context,
+			    const char *sz_id)
 {
 #if (DM_ODM_SUPPORT_TYPE & ODM_AP)
 	init_timer(timer);
