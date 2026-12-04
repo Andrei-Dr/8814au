@@ -157,6 +157,8 @@ int recvbuf2recvframe(PADAPTER padapter, void *ptr)
 	BUILD_BUG_ON(RTL8814A_RX_PHYST_SIZE != DRVINFO_SZ * 8);
 	BUILD_BUG_ON(RTL8814A_RX_RATE_MAX != DESC_RATEVHTSS4MCS9);
 	BUILD_BUG_ON(RTL8814A_RX_FCS_LEN != IEEE80211_FCS_LEN);
+	/* the PHY status parser reads this struct out of the driver-info span */
+	BUILD_BUG_ON(sizeof(struct phy_status_rpt_8812) > RTL8814A_RX_PHYST_SIZE);
 
 #ifdef CONFIG_USE_USB_BUFFER_ALLOC_RX
 	pskb = NULL;
