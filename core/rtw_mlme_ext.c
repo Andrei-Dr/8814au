@@ -1087,7 +1087,7 @@ static void init_mlme_ext_priv_value(_adapter *padapter)
 	pmlmeinfo->state = WIFI_FW_NULL_STATE;
 	pmlmeinfo->reauth_count = 0;
 	pmlmeinfo->reassoc_count = 0;
-	pmlmeinfo->link_count = 0;
+	_rtw_memset(&pmlmeext->ka, 0, sizeof(pmlmeext->ka));
 	pmlmeinfo->auth_seq = 0;
 	pmlmeinfo->auth_algo = dot11AuthAlgrthm_Open;
 	pmlmeinfo->key_index = 0;
@@ -11383,7 +11383,7 @@ void start_clnt_auth(_adapter *padapter)
 	pmlmeinfo->auth_seq = 1;
 	pmlmeinfo->reauth_count = 0;
 	pmlmeinfo->reassoc_count = 0;
-	pmlmeinfo->link_count = 0;
+	_rtw_memset(&pmlmeext->ka, 0, sizeof(pmlmeext->ka));
 	pmlmeext->retry = 0;
 
 #ifdef CONFIG_RTW_80211R
@@ -12630,9 +12630,9 @@ u8 chk_ap_is_alive(_adapter *padapter, struct sta_info *psta)
 		 , pmlmeext->retry
 		);
 
-	RTW_INFO(FUNC_ADPT_FMT" tx_pkts:%llu, link_count:%u\n", FUNC_ADPT_ARG(padapter)
+	RTW_INFO(FUNC_ADPT_FMT" tx_pkts:%llu, quiet periods:%u\n", FUNC_ADPT_ARG(padapter)
 		 , sta_tx_pkts(psta)
-		 , pmlmeinfo->link_count
+		 , pmlmeext->ka.quiet
 		);
 #endif
 
@@ -12811,6 +12811,9 @@ void linked_status_chk(_adapter *padapter, u8 from_timer)
 		int tx_chk = _SUCCESS, rx_chk = _SUCCESS;
 		int rx_chk_limit;
 		int link_count_limit;
+		enum rtw_ka_action ka;
+		s64 rx_uc_now;
+		u32 rx_uc;
 
 #if defined(CONFIG_RTW_REPEATER_SON)
 	rtw_rson_scan_wk_cmd(padapter, RSON_SCAN_PROCESS);
@@ -12890,11 +12893,40 @@ void linked_status_chk(_adapter *padapter, u8 from_timer)
 			/*issue delba when ap does not tx data packet that is Broadcom ap */
 			rtw_delba_check(padapter, psta, from_timer);
 #endif
+			/*
+			 * Unicast data frames from the AP in this period;
+			 * chk_ap_is_alive() moves the mark. The RX tasklet
+			 * counts while we read, so the difference of the
+			 * three counters can come out one frame negative.
+			 */
+			rx_uc_now = sta_rx_data_uc_pkts(psta) - sta_last_rx_data_uc_pkts(psta);
+			rx_uc = rx_uc_now > 0 ? (u32)rx_uc_now : 0;
+
 			if (chk_ap_is_alive(padapter, psta) == _FALSE)
 				rx_chk = _FAIL;
 
 			if (sta_last_tx_pkts(psta) == sta_tx_pkts(psta))
 				tx_chk = _FAIL;
+
+			/*
+			 * The keep-alive: a null frame after link_count_limit + 1
+			 * periods without a transmitted frame, or at once when a
+			 * flow toward us went silent in both directions (the AP
+			 * may hold us asleep and wait for us to transmit).
+			 * Not while a scan has the radio: the AP was told, and
+			 * until the scan is over a null frame of ours would go
+			 * out on another channel or contradict what the scan
+			 * announced last.
+			 */
+			if (rtw_mi_check_fwstate(padapter, _FW_UNDER_SURVEY))
+				ka = RTW_KA_NONE;
+			else
+				ka = rtw_ka_period(&pmlmeext->ka,
+						   sta_tx_pkts(psta) - sta_last_tx_pkts(psta),
+						   rx_uc, link_count_limit,
+						   !from_timer && sta_is_awake(padapter));
+			if (ka == RTW_KA_FLOW_STOPPED)
+				pmlmeext->flow_wake_cnt++;
 
 #ifdef CONFIG_ACTIVE_KEEP_ALIVE_CHECK
 			if (!from_timer && pmlmeext->active_keep_alive_check && (rx_chk == _FAIL || tx_chk == _FAIL)
@@ -12913,8 +12945,11 @@ void linked_status_chk(_adapter *padapter, u8 from_timer)
 #endif
 				if (switch_channel_by_drv) {
 					if (!rtw_mi_get_ch_setting_union(padapter, &union_ch, &union_bw, &union_offset)
-						|| pmlmeext->cur_channel != union_ch)
+						|| pmlmeext->cur_channel != union_ch) {
+							/* not sent: the keep-alive stays due */
+							rtw_ka_not_sent(&pmlmeext->ka, ka);
 							goto bypass_active_keep_alive;
+					}
 
 					/* switch to correct channel of current network  before issue keep-alive frames */
 					if (rtw_get_oper_ch(padapter) != pmlmeext->cur_channel) {
@@ -12928,9 +12963,15 @@ void linked_status_chk(_adapter *padapter, u8 from_timer)
 				if (rx_chk != _SUCCESS)
 					issue_probereq_ex(padapter, &pmlmeinfo->network.Ssid, psta->cmn.mac_addr, 0, 0, 3, 1);
 
-				if ((tx_chk != _SUCCESS && pmlmeinfo->link_count++ == link_count_limit) || rx_chk != _SUCCESS) {
+				if (ka != RTW_KA_NONE || rx_chk != _SUCCESS) {
+					/*
+					 * During a scan, repeat what the AP was told
+					 * last: away while the scan is off the channel,
+					 * awake once the scan has announced it is back.
+					 */
 					if (rtw_mi_check_fwstate(padapter, _FW_UNDER_SURVEY))
-						tx_chk = issue_nulldata(padapter, psta->cmn.mac_addr, 1, 3, 1);
+						tx_chk = issue_nulldata(padapter, psta->cmn.mac_addr,
+									READ_ONCE(pmlmeext->ap_pm_announced) ? 1 : 0, 3, 1);
 					else
 						tx_chk = issue_nulldata(padapter, psta->cmn.mac_addr, 0, 3, 1);
 					/* if tx acked and p2p disabled, set rx_chk _SUCCESS to reset retry count */
@@ -12958,7 +12999,7 @@ bypass_active_keep_alive:
 					}
 				}
 
-				if (tx_chk != _SUCCESS && pmlmeinfo->link_count++ == link_count_limit
+				if (ka != RTW_KA_NONE
 #ifdef CONFIG_MCC_MODE
 				    /* FW tx nulldata under MCC mode, we just check  ap is alive */
 				    && (!rtw_hal_check_mcc_status(padapter, MCC_STATUS_NEED_MCC))
@@ -12967,7 +13008,7 @@ bypass_active_keep_alive:
 					#ifdef DBG_EXPIRATION_CHK
 					RTW_INFO("%s issue_nulldata(%d)\n", __FUNCTION__, from_timer ? 1 : 0);
 					#endif
-					if (from_timer || rtw_mi_check_fwstate(padapter, _FW_UNDER_SURVEY))
+					if (from_timer)
 						tx_chk = issue_nulldata(padapter, NULL, 1, 0, 0);
 					else
 						tx_chk = issue_nulldata(padapter, NULL, 0, 1, 1);
@@ -12986,12 +13027,8 @@ bypass_active_keep_alive:
 			} else
 				pmlmeext->retry = 0;
 
-			if (tx_chk == _FAIL)
-				pmlmeinfo->link_count %= (link_count_limit + 1);
-			else {
+			if (tx_chk != _FAIL)
 				psta->sta_stats.last_tx_pkts = psta->sta_stats.tx_pkts;
-				pmlmeinfo->link_count = 0;
-			}
 
 		} /* end of if ((psta = rtw_get_stainfo(pstapriv, passoc_res->network.MacAddress)) != NULL) */
 

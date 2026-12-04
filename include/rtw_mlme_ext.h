@@ -318,7 +318,6 @@ struct mlme_ext_info {
 #endif
 	u32	reauth_count;
 	u32	reassoc_count;
-	u32	link_count;
 	u32	auth_seq;
 	u32	auth_algo;	/* 802.11 auth, could be open, shared, auto */
 	u16 auth_status;
@@ -548,6 +547,8 @@ struct mlme_ext_priv {
 	 */
 	_lock ap_pm_lock;
 	u32 tim_wake_cnt; /* TIM answers due: the AP held frames for us while we were awake */
+	struct rtw_ka_state ka;
+	u32 flow_wake_cnt; /* keep-alives due because a flow toward us went silent */
 #ifdef DBG_RX_BCN
 	u8 tim[4];
 #endif

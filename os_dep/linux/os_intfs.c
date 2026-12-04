@@ -1790,6 +1790,7 @@ static const char rtw_ethtool_stat_names[][ETH_GSTRING_LEN] = {
 	"rx_skbq_hwm",
 #endif
 	"sta_tim_wake",		/* TIM answers due: the AP held frames for us while awake */
+	"sta_flow_wake",	/* keep-alives due because a flow toward us went silent */
 };
 
 static void rtw_ethtool_get_drvinfo(struct net_device *ndev, struct ethtool_drvinfo *info)
@@ -1842,6 +1843,7 @@ static void rtw_ethtool_get_stats(struct net_device *ndev, struct ethtool_stats 
 	data[i++] = s->skbq_hwm;
 #endif
 	data[i++] = self->mlmeextpriv.tim_wake_cnt;
+	data[i++] = self->mlmeextpriv.flow_wake_cnt;
 }
 
 static const struct ethtool_ops rtw_ethtool_ops = {

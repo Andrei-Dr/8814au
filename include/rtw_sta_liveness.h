@@ -96,4 +96,91 @@ static inline bool rtw_tim_watch_beacon(struct rtw_tim_watch *w, bool held, bool
 	return true;
 }
 
+/*
+ * The keep-alive of the link watchdog. One period is one run of the watchdog
+ * (2 s).
+ */
+enum rtw_ka_action {
+	RTW_KA_NONE,
+	RTW_KA_PERIODIC,	/* nothing transmitted for limit + 1 periods */
+	RTW_KA_FLOW_STOPPED,	/* a flow toward us went silent in both directions */
+};
+
+/* unicast data frames received in one period that make it a flow */
+#define RTW_KA_FLOW_MIN 10
+/* null frames owed to a flow that stopped, one per silent period */
+#define RTW_KA_FLOW_TRIES 3
+
+struct rtw_ka_state {
+	u8 quiet;	/* periods without a transmitted data frame */
+	u8 flow;	/* periods for which the last flow is still remembered */
+	u8 owed;	/* null frames still owed to a flow that stopped */
+};
+
+/*
+ * rtw_ka_period - one watchdog period of a station linked to its AP
+ * @tx: data frames handed to the hardware in the period (not null frames)
+ * @rx_uc: unicast data frames received from the AP in the period
+ * @limit: periods without a transmitted data frame before the idle keep-alive
+ * @awake: the station had not announced power save to the AP
+ *
+ * An idle link gets one null frame every limit + 1 periods. A link that was
+ * receiving a flow and then neither receives nor transmits anything gets one
+ * at once, and in the next periods while the silence lasts: the AP may be
+ * waiting for the station to transmit, and the null frame is not known to
+ * have arrived. A flow that ended on its own costs the same null frames.
+ * Silence while the station is not awake is not a stopped flow; the flow is
+ * remembered until it is awake again. The caller skips the periods in which a
+ * scan has the radio.
+ */
+static inline enum rtw_ka_action rtw_ka_period(struct rtw_ka_state *k, u32 tx, u32 rx_uc, u8 limit,
+					       bool awake)
+{
+	bool was_flow = k->flow;
+
+	if (rx_uc >= RTW_KA_FLOW_MIN)
+		k->flow = 2;
+	else if (k->flow && awake)
+		k->flow--;
+
+	if (tx) {
+		k->quiet = 0;
+		k->owed = 0;
+		return RTW_KA_NONE;
+	}
+
+	if (rx_uc || !awake) {
+		k->owed = 0;
+	} else if (was_flow) {
+		k->owed = RTW_KA_FLOW_TRIES;
+		k->flow = 0;
+	}
+
+	if (k->owed) {
+		k->owed--;
+		k->quiet = 0;
+		return RTW_KA_FLOW_STOPPED;
+	}
+
+	if (k->quiet++ >= limit) {
+		k->quiet = 0;
+		return RTW_KA_PERIODIC;
+	}
+
+	return RTW_KA_NONE;
+}
+
+/*
+ * rtw_ka_not_sent - the keep-alive rtw_ka_period() asked for was not attempted
+ *
+ * It is due again in the next period in which nothing is transmitted.
+ */
+static inline void rtw_ka_not_sent(struct rtw_ka_state *k, enum rtw_ka_action action)
+{
+	if (action == RTW_KA_PERIODIC)
+		k->quiet = 0xff;
+	else if (action == RTW_KA_FLOW_STOPPED)
+		k->owed++;
+}
+
 #endif /* __RTW_STA_LIVENESS_H_ */

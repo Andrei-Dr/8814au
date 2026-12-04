@@ -260,6 +260,163 @@ static void test_tim_floor(void)
 	CHECK(rtw_tim_watch_beacon(&w, true, true, 1000 + (unsigned long)-2000, TW_GAP));
 }
 
+/* run @n watchdog periods with the same traffic; a bit per period that asked for a null frame */
+static u32 ka_run_as(struct rtw_ka_state *k, int n, u32 tx, u32 rx_uc, u8 limit, bool awake,
+		     enum rtw_ka_action want)
+{
+	u32 mask = 0;
+	int i;
+
+	for (i = 0; i < n; i++) {
+		enum rtw_ka_action a = rtw_ka_period(k, tx, rx_uc, limit, awake);
+
+		if (a != RTW_KA_NONE) {
+			CHECK(a == want);
+			mask |= 1u << i;
+		}
+	}
+	return mask;
+}
+
+static u32 ka_run(struct rtw_ka_state *k, int n, u32 tx, u32 rx_uc, u8 limit,
+		  enum rtw_ka_action want)
+{
+	return ka_run_as(k, n, tx, rx_uc, limit, true, want);
+}
+
+static void test_keepalive(void)
+{
+	struct rtw_ka_state k;
+
+	/* an idle link: one null after limit + 1 periods without a transmitted frame, as before */
+	memset(&k, 0, sizeof(k));
+	CHECK(ka_run(&k, 24, 0, 0, 7, RTW_KA_PERIODIC) == (1u << 7 | 1u << 15 | 1u << 23));
+	memset(&k, 0, sizeof(k));
+	CHECK(ka_run(&k, 12, 0, 0, 3, RTW_KA_PERIODIC) == (1u << 3 | 1u << 7 | 1u << 11));
+
+	/* a period with a transmitted frame starts the count again */
+	memset(&k, 0, sizeof(k));
+	CHECK(ka_run(&k, 7, 0, 0, 7, RTW_KA_PERIODIC) == 0);
+	CHECK(ka_run(&k, 1, 1, 0, 7, RTW_KA_PERIODIC) == 0);
+	CHECK(ka_run(&k, 8, 0, 0, 7, RTW_KA_PERIODIC) == 1u << 7);
+
+	/* a link that transmits never needs one */
+	memset(&k, 0, sizeof(k));
+	CHECK(ka_run(&k, 30, 5, 0, 7, RTW_KA_PERIODIC) == 0);
+	CHECK(ka_run(&k, 30, 200, 9000, 7, RTW_KA_PERIODIC) == 0);
+
+	/*
+	 * A download (frames both ways) that goes silent both ways: say so in
+	 * the first silent period and the two after it, then fall back to the
+	 * idle cadence, counted from the last of them.
+	 */
+	memset(&k, 0, sizeof(k));
+	CHECK(ka_run(&k, 5, 200, 9000, 7, RTW_KA_NONE) == 0);
+	CHECK(ka_run(&k, 3, 0, 0, 7, RTW_KA_FLOW_STOPPED) == 7);
+	CHECK(ka_run(&k, 16, 0, 0, 7, RTW_KA_PERIODIC) == (1u << 7 | 1u << 15));
+
+	/* the first null brought the flow back: nothing more is owed, the next stop counts anew */
+	memset(&k, 0, sizeof(k));
+	CHECK(ka_run(&k, 5, 200, 9000, 7, RTW_KA_NONE) == 0);
+	CHECK(ka_run(&k, 1, 0, 0, 7, RTW_KA_FLOW_STOPPED) == 1);
+	CHECK(ka_run(&k, 4, 200, 9000, 7, RTW_KA_NONE) == 0);
+	CHECK(ka_run(&k, 3, 0, 0, 7, RTW_KA_FLOW_STOPPED) == 7);
+	CHECK(ka_run(&k, 7, 0, 0, 7, RTW_KA_PERIODIC) == 0);
+
+	/* a flow we only receive (no frame of ours at all): alive, idle cadence; then it stops */
+	memset(&k, 0, sizeof(k));
+	CHECK(ka_run(&k, 20, 0, 500, 7, RTW_KA_PERIODIC) == (1u << 7 | 1u << 15));
+	CHECK(ka_run(&k, 4, 0, 0, 7, RTW_KA_FLOW_STOPPED) == 7);
+	/* the idle cadence counts from the last null frame of the stop */
+	CHECK(ka_run(&k, 8, 0, 0, 7, RTW_KA_PERIODIC) == 1u << 6);
+
+	/* the AP answered the first null with a few frames: it is in step again */
+	memset(&k, 0, sizeof(k));
+	CHECK(ka_run(&k, 5, 200, 9000, 7, RTW_KA_NONE) == 0);
+	CHECK(ka_run(&k, 1, 0, 0, 7, RTW_KA_FLOW_STOPPED) == 1);
+	CHECK(ka_run(&k, 1, 0, 3, 7, RTW_KA_NONE) == 0);
+	CHECK(ka_run(&k, 3, 0, 0, 7, RTW_KA_NONE) == 0);
+	/* the same when we transmitted in between */
+	memset(&k, 0, sizeof(k));
+	CHECK(ka_run(&k, 5, 200, 9000, 7, RTW_KA_NONE) == 0);
+	CHECK(ka_run(&k, 1, 0, 0, 7, RTW_KA_FLOW_STOPPED) == 1);
+	CHECK(ka_run(&k, 1, 2, 0, 7, RTW_KA_NONE) == 0);
+	CHECK(ka_run(&k, 3, 0, 0, 7, RTW_KA_NONE) == 0);
+
+	/* the stop falls inside a period: its remainder is no flow, the silence after it still counts */
+	memset(&k, 0, sizeof(k));
+	CHECK(ka_run(&k, 5, 200, 9000, 7, RTW_KA_NONE) == 0);
+	CHECK(ka_run(&k, 1, 2, RTW_KA_FLOW_MIN - 1, 7, RTW_KA_NONE) == 0);
+	CHECK(ka_run(&k, 3, 0, 0, 7, RTW_KA_FLOW_STOPPED) == 7);
+
+	/* a trickle is not a flow: when it ends there is nothing to wake */
+	memset(&k, 0, sizeof(k));
+	CHECK(ka_run(&k, 6, 2, RTW_KA_FLOW_MIN - 1, 7, RTW_KA_NONE) == 0);
+	CHECK(ka_run(&k, 8, 0, 0, 7, RTW_KA_PERIODIC) == 1u << 7);
+	/* nor is a flow that thinned out to a trickle two periods ago */
+	memset(&k, 0, sizeof(k));
+	CHECK(ka_run(&k, 5, 200, 9000, 7, RTW_KA_NONE) == 0);
+	CHECK(ka_run(&k, 2, 2, 3, 7, RTW_KA_NONE) == 0);
+	CHECK(ka_run(&k, 8, 0, 0, 7, RTW_KA_PERIODIC) == 1u << 7);
+	/* exactly the minimum is a flow */
+	memset(&k, 0, sizeof(k));
+	CHECK(ka_run(&k, 1, 1, RTW_KA_FLOW_MIN, 7, RTW_KA_NONE) == 0);
+	CHECK(ka_run(&k, 1, 0, 0, 7, RTW_KA_FLOW_STOPPED) == 1);
+
+	/*
+	 * Silence while we are not awake (power save announced to the AP) is
+	 * not a stopped flow. If the flow is still missing once we are, it is.
+	 */
+	memset(&k, 0, sizeof(k));
+	CHECK(ka_run(&k, 5, 200, 9000, 7, RTW_KA_NONE) == 0);
+	CHECK(ka_run_as(&k, 3, 0, 0, 7, false, RTW_KA_NONE) == 0);
+	CHECK(ka_run(&k, 3, 0, 0, 7, RTW_KA_FLOW_STOPPED) == 7);
+	/* awake again, the flow resumes: nothing is owed */
+	memset(&k, 0, sizeof(k));
+	CHECK(ka_run(&k, 5, 200, 9000, 7, RTW_KA_NONE) == 0);
+	CHECK(ka_run_as(&k, 3, 0, 0, 7, false, RTW_KA_NONE) == 0);
+	CHECK(ka_run(&k, 4, 200, 9000, 7, RTW_KA_NONE) == 0);
+	/* going away in the middle of the null frames owed to a stopped flow drops the rest */
+	memset(&k, 0, sizeof(k));
+	CHECK(ka_run(&k, 5, 200, 9000, 7, RTW_KA_NONE) == 0);
+	CHECK(ka_run(&k, 1, 0, 0, 7, RTW_KA_FLOW_STOPPED) == 1);
+	CHECK(ka_run_as(&k, 2, 0, 0, 7, false, RTW_KA_NONE) == 0);
+	CHECK(ka_run(&k, 3, 0, 0, 7, RTW_KA_NONE) == 0);
+	/* the idle cadence does not care whether we are away */
+	memset(&k, 0, sizeof(k));
+	CHECK(ka_run_as(&k, 16, 0, 0, 7, false, RTW_KA_PERIODIC) == (1u << 7 | 1u << 15));
+	memset(&k, 0, sizeof(k));
+	CHECK(ka_run_as(&k, 4, 0, 0, 7, false, RTW_KA_PERIODIC) == 0);
+	CHECK(ka_run(&k, 4, 0, 0, 7, RTW_KA_PERIODIC) == 1u << 3);
+
+	/* a keep-alive that could not be sent is due again in the next silent period */
+	memset(&k, 0, sizeof(k));
+	CHECK(ka_run(&k, 8, 0, 0, 7, RTW_KA_PERIODIC) == 1u << 7);
+	rtw_ka_not_sent(&k, RTW_KA_PERIODIC);
+	CHECK(ka_run(&k, 9, 0, 0, 7, RTW_KA_PERIODIC) == (1u << 0 | 1u << 8));
+	memset(&k, 0, sizeof(k));
+	CHECK(ka_run(&k, 5, 200, 9000, 7, RTW_KA_NONE) == 0);
+	CHECK(ka_run(&k, 1, 0, 0, 7, RTW_KA_FLOW_STOPPED) == 1);
+	rtw_ka_not_sent(&k, RTW_KA_FLOW_STOPPED);
+	CHECK(ka_run(&k, 4, 0, 0, 7, RTW_KA_FLOW_STOPPED) == 7);
+	/* unless we transmitted in between */
+	memset(&k, 0, sizeof(k));
+	CHECK(ka_run(&k, 8, 0, 0, 7, RTW_KA_PERIODIC) == 1u << 7);
+	rtw_ka_not_sent(&k, RTW_KA_PERIODIC);
+	CHECK(ka_run(&k, 1, 3, 0, 7, RTW_KA_NONE) == 0);
+	CHECK(ka_run(&k, 8, 0, 0, 7, RTW_KA_PERIODIC) == 1u << 7);
+	/* nothing was decided: nothing to redo */
+	memset(&k, 0, sizeof(k));
+	CHECK(ka_run(&k, 3, 0, 0, 7, RTW_KA_NONE) == 0);
+	rtw_ka_not_sent(&k, RTW_KA_NONE);
+	CHECK(ka_run(&k, 5, 0, 0, 7, RTW_KA_PERIODIC) == 1u << 4);
+
+	/* the limit shrinks while the count is past it (P2P comes up): the next period sends */
+	memset(&k, 0, sizeof(k));
+	CHECK(ka_run(&k, 6, 0, 0, 7, RTW_KA_PERIODIC) == 0);
+	CHECK(ka_run(&k, 5, 0, 0, 3, RTW_KA_PERIODIC) == (1u << 0 | 1u << 4));
+}
+
 int main(int argc, char **argv)
 {
 	unsigned long iters = argc > 1 ? strtoul(argv[1], NULL, 0) : 20000;
@@ -270,6 +427,7 @@ int main(int argc, char **argv)
 	test_tim_random(iters);
 	test_tim_watch();
 	test_tim_floor();
+	test_keepalive();
 
 	printf("%lu checks, %lu failures (%lu random rounds)\n", t_checks, t_failures, iters);
 	return t_failures ? 1 : 0;
