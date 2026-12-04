@@ -1,6 +1,15 @@
 ccflags-y += $(USER_ccflags-y)
 ccflags-y += -O1
 #ccflags-y += -O3
+# The receive and transmit paths run for every frame: they are built at -O2,
+# the kernel's own level; the rest of the module stays at the vendor's -O1.
+# Kbuild finds per-object flags by object path (CFLAGS_core/rtw_recv.o) or,
+# in older trees, by file name (CFLAGS_rtw_recv.o): both are set.
+RTW_O2_OBJS := core/rtw_recv.o core/rtw_sta_mgt.o core/rtw_xmit.o \
+	os_dep/linux/recv_linux.o os_dep/linux/xmit_linux.o \
+	os_dep/linux/usb_ops_linux.o hal/rtl8814a/usb/usb_ops_linux.o \
+	hal/rtl8814a/usb/rtl8814au_xmit.o hal/rtl8814a/rtl8814a_xmit.o
+$(foreach o,$(RTW_O2_OBJS),$(eval CFLAGS_$(o) += -O2)$(eval CFLAGS_$(notdir $(o)) += -O2))
 #ccflags-y += -Wall
 #ccflags-y += -Wextra
 #ccflags-y += -Werror
