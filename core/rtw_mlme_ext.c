@@ -6941,6 +6941,9 @@ unsigned int OnAction_ft(_adapter *padapter, union recv_frame *precv_frame)
 	switch (action_code) {
 	case RTW_WLAN_ACTION_FT_RSP:
 		RTW_INFO("FT: RTW_WLAN_ACTION_FT_RSP recv.\n");
+		/* category, action, STA address, target AP address, status: 16 bytes */
+		if (frame_len < sizeof(struct rtw_ieee80211_hdr_3addr) + 16)
+			goto exit;
 		if (!_rtw_memcmp(adapter_mac_addr(padapter), &pframe_body[2], ETH_ALEN)) {
 			RTW_ERR("FT: Unmatched STA MAC Address "MAC_FMT"\n", MAC_ARG(&pframe_body[2]));
 			goto exit;
