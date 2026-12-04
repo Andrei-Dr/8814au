@@ -4977,6 +4977,9 @@ static int rtw_add_beacon(_adapter *adapter, const u8 *head, size_t head_len, co
 
 	if (head_len < 24)
 		return -EINVAL;
+	/* the 12 bytes of fixed fields behind the header are read below */
+	if (head_len + tail_len < 24 + _FIXED_IE_LENGTH_)
+		return -EINVAL;
 
 	#ifdef CONFIG_FW_HANDLE_TXBCN
 	if (!rtw_ap_nums_check(adapter)) {
