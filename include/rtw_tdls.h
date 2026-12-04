@@ -179,6 +179,7 @@ void rtw_build_tunneled_probe_rsp_ies(_adapter *padapter, struct xmit_frame *pxm
 
 int rtw_tdls_is_driver_setup(_adapter *padapter);
 void rtw_tdls_set_key(_adapter *padapter, struct sta_info *ptdls_sta);
+void rtw_tdls_install_key(_adapter *padapter, struct sta_info *ptdls_sta);
 const char *rtw_tdls_action_txt(enum TDLS_ACTION_FIELD action);
 #endif /* CONFIG_TDLS */
 

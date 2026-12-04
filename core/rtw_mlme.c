@@ -2009,6 +2009,9 @@ static struct sta_info *rtw_joinbss_update_stainfo(_adapter *padapter, struct wl
 			padapter->securitypriv.binstallGrpkey = _FALSE;
 			padapter->securitypriv.busetkipkey = _FALSE;
 			padapter->securitypriv.bgrpkey_handshake = _FALSE;
+			/* a new association: no key of the last one is in place, nor its replay state */
+			_rtw_memset(&psta->rx_key, 0, sizeof(psta->rx_key));
+			_rtw_memset(padapter->securitypriv.grp_rx_key, 0, sizeof(padapter->securitypriv.grp_rx_key));
 
 			ie = rtw_get_ie(pnetwork->network.IEs + _BEACON_IE_OFFSET_, WLAN_EID_RSN
 				, &ie_len, (pnetwork->network.IELength - _BEACON_IE_OFFSET_));
@@ -2653,6 +2656,9 @@ void rtw_ft_update_stainfo(_adapter *padapter, WLAN_BSSID_EX *pnetwork)
 		padapter->securitypriv.binstallGrpkey = _FALSE;
 		padapter->securitypriv.busetkipkey = _FALSE;
 		padapter->securitypriv.bgrpkey_handshake = _FALSE;
+		/* a new association: no key of the last one is in place, nor its replay state */
+		_rtw_memset(&psta->rx_key, 0, sizeof(psta->rx_key));
+		_rtw_memset(padapter->securitypriv.grp_rx_key, 0, sizeof(padapter->securitypriv.grp_rx_key));
 
 		psta->ieee8021x_blocked = _TRUE;
 		psta->dot118021XPrivacy = padapter->securitypriv.dot11PrivacyAlgrthm;
@@ -3952,6 +3958,9 @@ sint rtw_set_key(_adapter *adapter, struct security_priv *psecuritypriv, sint ke
 	struct setkey_parm	*psetkeyparm;
 	struct cmd_priv		*pcmdpriv = &(adapter->cmdpriv);
 	sint	res = _SUCCESS;
+	struct rtw_rx_key *rx_key = &psecuritypriv->grp_rx_key[keyid & 3];
+	/* a group key that replaces one (rtw_rx_key_install()): this command carries the replacement */
+	u8	rx_key_gen = rtw_rx_key_cmd_gen(rx_key);
 
 
 	psetkeyparm = (struct setkey_parm *)rtw_zmalloc(sizeof(struct setkey_parm));
@@ -3960,6 +3969,7 @@ sint rtw_set_key(_adapter *adapter, struct security_priv *psecuritypriv, sint ke
 		goto exit;
 	}
 	_rtw_memset(psetkeyparm, 0, sizeof(struct setkey_parm));
+	psetkeyparm->rx_key_gen = rx_key_gen;
 
 	if (psecuritypriv->dot11AuthAlgrthm == dot11AuthAlgrthm_8021X) {
 		psetkeyparm->algorithm = (unsigned char)psecuritypriv->dot118021XGrpPrivacy;
@@ -4023,6 +4033,9 @@ sint rtw_set_key(_adapter *adapter, struct security_priv *psecuritypriv, sint ke
 		rtw_mfree((u8 *) psetkeyparm, sizeof(struct setkey_parm));
 	}
 exit:
+	/* no command will write the key: the software paths use it already, so does its replay state */
+	if (res != _SUCCESS)
+		rtw_rx_key_switch_end(adapter, NULL, rx_key, rx_key_gen);
 	return res;
 
 }

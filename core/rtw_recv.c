@@ -835,82 +835,83 @@ static union recv_frame *portctrl(_adapter *adapter, union recv_frame *precv_fra
 
 }
 
-/* VALID_PN_CHK
- * Return true when PN is legal, otherwise false.
- * Legal PN:
- *	1. If old PN is 0, any PN is legal
- *	2. PN > old PN
+/*
+ * The replay state a protected data frame is checked against: the pairwise
+ * key of its transmitter, or, in station mode, the group key its header
+ * names. NULL for a cipher without packet numbers and where no replay state
+ * is kept (group-addressed frames outside station mode).
  */
-#define PN_LESS_CHK(a, b)	(((a-b) & 0x800000000000) != 0)
-#define VALID_PN_CHK(new, old)	(((old) == 0) || PN_LESS_CHK(old, new))
-#define CCMPH_2_KEYID(ch)	(((ch) & 0x00000000c0000000) >> 30)
-sint recv_ucast_pn_decache(union recv_frame *precv_frame);
-sint recv_ucast_pn_decache(union recv_frame *precv_frame)
+static struct rtw_rx_key *rtw_rx_frame_key(_adapter *adapter, struct sta_info *psta,
+					   const struct rx_pkt_attrib *pattrib, const u8 *iv)
+{
+	if (pattrib->encrypt != _AES_ && pattrib->encrypt != _TKIP_)
+		return NULL;
+	if (!IS_MCAST(pattrib->ra))
+		return &psta->rx_key;
+	if (check_fwstate(&adapter->mlmepriv, WIFI_STATION_STATE) == _TRUE)
+		return &adapter->securitypriv.grp_rx_key[iv[3] >> 6];
+	return NULL;
+}
+
+/*
+ * Note the packet number of a protected data frame and the key state it will
+ * be checked against. The check itself is rtw_rx_replay_check(), when the
+ * frame is delivered: this runs in arrival order and before decryption, and
+ * frames of a block ack session arrive out of order.
+ */
+static sint rtw_rx_pn_note(_adapter *adapter, union recv_frame *precv_frame, struct sta_info *psta)
 {
 	struct rx_pkt_attrib *pattrib = &precv_frame->u.hdr.attrib;
-	struct sta_info *sta = precv_frame->u.hdr.psta;
-	struct stainfo_rxcache *prxcache = &sta->sta_recvpriv.rxcache;
-	u8 *pdata = precv_frame->u.hdr.rx_data;
-	sint tid = precv_frame->u.hdr.attrib.priority;
-	u64 tmp_iv_hdr = 0;
-	u64 curr_pn = 0, pkt_pn = 0;
+	const u8 *iv = precv_frame->u.hdr.rx_data + pattrib->hdrlen;
+	struct rtw_rx_key *key = rtw_rx_frame_key(adapter, psta, pattrib, iv);
 
-	if (tid > 15)
+	if (!key)
+		return _SUCCESS;
+
+	/* its key is being replaced: which of the two keys decrypted this frame is not known */
+	if (unlikely(rtw_rx_key_blocked(key))) {
+		rtw_rx_drop(&adapter->recvpriv, RTW_RX_DROP_REKEY);
 		return _FAIL;
-
-	/*
-	 * pattrib->encrypt is still what the RX descriptor reported: the
-	 * frame's own Protected bit says whether a CCMP header is there to
-	 * read (validate_recv_frame() made sure a protected frame holds it).
-	 */
-	if (pattrib->encrypt == _AES_ && pattrib->privacy) {
-		tmp_iv_hdr = le64_to_cpu(*(u64*)(pdata + pattrib->hdrlen));
-		pkt_pn = CCMPH_2_PN(tmp_iv_hdr);
-		tmp_iv_hdr = le64_to_cpu(*(u64*)prxcache->iv[tid]);
-		curr_pn = CCMPH_2_PN(tmp_iv_hdr);
-
-		if (!VALID_PN_CHK(pkt_pn, curr_pn)) {
-			/* return _FAIL; */
-		} else {
-			prxcache->last_tid = tid;
-			_rtw_memcpy(prxcache->iv[tid],
-				    (pdata + pattrib->hdrlen),
-				    sizeof(prxcache->iv[tid]));
-		}
 	}
 
+	pattrib->pn = pattrib->encrypt == _AES_ ? rtw_rx_pn_ccmp(iv) : rtw_rx_pn_tkip(iv);
+
+	/*
+	 * Its key replaced one a moment ago, and the MAC decrypted it with a
+	 * key whose packet numbers are not where the new key's can be yet:
+	 * the old one. Dropped here, before it is reordered, reassembled or
+	 * its Michael MIC is checked with a key that is not its own.
+	 */
+	if (unlikely(rtw_rx_key_guarded(key))
+	    && rtw_rx_key_leftover(key, pattrib->bdecrypted, pattrib->pn, get_jiffies_64())) {
+		rtw_rx_drop(&adapter->recvpriv, RTW_RX_DROP_REKEY);
+		return _FAIL;
+	}
+
+	precv_frame->u.hdr.rx_key = key;
 	return _SUCCESS;
 }
 
-sint recv_bcast_pn_decache(union recv_frame *precv_frame);
-sint recv_bcast_pn_decache(union recv_frame *precv_frame)
+/*
+ * Replay check of a data frame that is about to be delivered: decrypted,
+ * its integrity verified, reassembled, and in the order the reorder buffer
+ * releases frames. Only here may a packet number move the key's state.
+ */
+static sint rtw_rx_replay_check(_adapter *adapter, union recv_frame *prframe)
 {
-	_adapter *padapter = precv_frame->u.hdr.adapter;
-	struct mlme_priv *pmlmepriv = &padapter->mlmepriv;
-	struct security_priv *psecuritypriv = &padapter->securitypriv;
-	struct rx_pkt_attrib *pattrib = &precv_frame->u.hdr.attrib;
-	u8 *pdata = precv_frame->u.hdr.rx_data;
-	u64 tmp_iv_hdr = 0;
-	u64 curr_pn = 0, pkt_pn = 0;
-	u8 key_id;
+	struct rx_pkt_attrib *pattrib = &prframe->u.hdr.attrib;
+	struct rtw_rx_key *key = prframe->u.hdr.rx_key;
+	unsigned int slot;
 
-	/* as in recv_ucast_pn_decache(): no CCMP header without the Protected bit */
-	if ((pattrib->encrypt == _AES_) && pattrib->privacy &&
-		(check_fwstate(pmlmepriv, WIFI_STATION_STATE) == _TRUE)) {
+	if (!key)
+		return _SUCCESS;
 
-		tmp_iv_hdr = le64_to_cpu(*(u64*)(pdata + pattrib->hdrlen));
-		key_id = CCMPH_2_KEYID(tmp_iv_hdr);
-		pkt_pn = CCMPH_2_PN(tmp_iv_hdr);
-
-		curr_pn = le64_to_cpu(*(u64*)psecuritypriv->iv_seq[key_id]);
-		curr_pn &= 0x0000ffffffffffff;
-
-		if (!VALID_PN_CHK(pkt_pn, curr_pn))
-			return _FAIL;
-
-		*(u64*)psecuritypriv->iv_seq[key_id] = cpu_to_le64(pkt_pn);
+	slot = rtw_rx_pn_slot(pattrib->qos, pattrib->priority);
+	if (unlikely(!rtw_rx_pn_fresh(&key->pn, slot, pattrib->pn))) {
+		rtw_rx_drop(&adapter->recvpriv, RTW_RX_DROP_REPLAY);
+		return _FAIL;
 	}
-
+	rtw_rx_pn_commit(&key->pn, slot, pattrib->pn + pattrib->pn_span);
 	return _SUCCESS;
 }
 
@@ -2171,7 +2172,7 @@ sint validate_recv_data_frame(_adapter *adapter, union recv_frame *precv_frame)
 	/*
 	 * validate_recv_frame() set pattrib->hdrlen and made sure the frame
 	 * holds that header, plus the smallest IV + ICV of any cipher if it is
-	 * protected: the PN checks read 8 bytes past the header.
+	 * protected.
 	 */
 
 	/* some address fields are different when using AMSDU */
@@ -2246,6 +2247,7 @@ pre_validate_status_chk:
 
 	precv_frame->u.hdr.psta = psta;
 	precv_frame->u.hdr.preorder_ctrl = NULL;
+	precv_frame->u.hdr.rx_key = NULL;
 	pattrib->ack_policy = 0;
 
 	/* parsing QC field */
@@ -2265,29 +2267,8 @@ pre_validate_status_chk:
 	if (ret  == _FAIL)
 		goto exit;
 
-	if (!IS_MCAST(pattrib->ra)) {
-
-		if (pattrib->qos)
-			precv_frame->u.hdr.preorder_ctrl = &psta->recvreorder_ctrl[pattrib->priority];
-
-		if (recv_ucast_pn_decache(precv_frame) == _FAIL) {
-			#ifdef DBG_RX_DROP_FRAME
-			RTW_INFO("DBG_RX_DROP_FRAME "FUNC_ADPT_FMT" recv_ucast_pn_decache return _FAIL for sta="MAC_FMT"\n"
-				, FUNC_ADPT_ARG(adapter), MAC_ARG(psta->cmn.mac_addr));
-			#endif
-			ret = _FAIL;
-			goto exit;
-		}
-	} else {
-		if (recv_bcast_pn_decache(precv_frame) == _FAIL) {
-			#ifdef DBG_RX_DROP_FRAME
-			RTW_INFO("DBG_RX_DROP_FRAME "FUNC_ADPT_FMT" recv_bcast_pn_decache return _FAIL for sta="MAC_FMT"\n"
-				, FUNC_ADPT_ARG(adapter), MAC_ARG(psta->cmn.mac_addr));
-			#endif
-			ret = _FAIL;
-			goto exit;
-		}
-	}
+	if (!IS_MCAST(pattrib->ra) && pattrib->qos)
+		precv_frame->u.hdr.preorder_ctrl = &psta->recvreorder_ctrl[pattrib->priority];
 
 	if (pattrib->privacy) {
 #ifdef CONFIG_TDLS
@@ -2307,6 +2288,10 @@ pre_validate_status_chk:
 			ret = _FAIL;
 			goto exit;
 		}
+
+		ret = rtw_rx_pn_note(adapter, precv_frame, psta);
+		if (ret == _FAIL)
+			goto exit;
 	} else {
 		pattrib->encrypt = 0;
 		pattrib->iv_len = pattrib->icv_len = 0;
@@ -3289,11 +3274,25 @@ move_to_next:
 	return ret;
 }
 
+/*
+ * Every data frame that reaches the stack goes through here, straight from
+ * the RX path or when the reorder buffer releases it: frames of one TID pass
+ * in the order their transmitter numbered them.
+ */
 static int recv_process_mpdu(_adapter *padapter, union recv_frame *prframe)
 {
 	_queue *pfree_recv_queue = &padapter->recvpriv.free_recv_queue;
 	struct rx_pkt_attrib *pattrib = &prframe->u.hdr.attrib;
 	int ret;
+
+	if (rtw_rx_replay_check(padapter, prframe) != _SUCCESS) {
+		#ifdef DBG_RX_DROP_FRAME
+		RTW_INFO("DBG_RX_DROP_FRAME "FUNC_ADPT_FMT" replay from "MAC_FMT"\n"
+			, FUNC_ADPT_ARG(padapter), MAC_ARG(pattrib->ta));
+		#endif
+		rtw_free_recvframe(prframe, pfree_recv_queue);
+		return _FAIL;
+	}
 
 	if (pattrib->amsdu) {
 		ret = amsdu_to_msdu(padapter, prframe);
@@ -3658,13 +3657,20 @@ static int recv_indicatepkt_reorder(_adapter *padapter, union recv_frame *prfram
 	_queue *ppending_recvframe_queue = preorder_ctrl ? &preorder_ctrl->pending_recvframe_queue : NULL;
 	struct recv_priv  *precvpriv = &padapter->recvpriv;
 
-	if (!pattrib->qos || !preorder_ctrl || preorder_ctrl->enable == _FALSE)
+	/* acquire: a session that rtw_rx_reorder_stop() ended has delivered its queue */
+	if (!pattrib->qos || !preorder_ctrl || smp_load_acquire(&preorder_ctrl->enable) == _FALSE)
 		goto _success_exit;
 
 
 	DBG_COUNTER(padapter->rx_logs.core_rx_post_indicate_reoder);
 
 	_enter_critical_bh(&ppending_recvframe_queue->lock, &irql);
+
+	/* ended since the check above, outside the RX walk: the queue is delivered, go straight on */
+	if (preorder_ctrl->enable == _FALSE) {
+		_exit_critical_bh(&ppending_recvframe_queue->lock, &irql);
+		goto _success_exit;
+	}
 
 
 	if(rtw_test_and_clear_bit(RTW_RECV_ACK_OR_TIMEOUT, &preorder_ctrl->rec_abba_rsp_ack))
@@ -3780,6 +3786,201 @@ void rtw_reordering_ctrl_timeout_handler(void *pcontext)
 
 }
 #endif /* defined(CONFIG_80211N_HT) && defined(CONFIG_RECV_REORDERING_CTRL) */
+
+/*
+ * Keep the RX walk out: when this returns no frame is halfway through the
+ * RX path, and none is walked until rtw_rx_walker_release(). Every frame
+ * walked so far is delivered, dropped or waiting in a reorder or defrag
+ * queue. Transfers that have completed and not been walked yet, and what is
+ * still on the bus or in the chip, are not waited for: no wait can be sure
+ * of them. Process context; the caller runs with bottom halves off in
+ * between.
+ */
+static void rtw_rx_walker_hold(_adapter *adapter)
+{
+#if defined(CONFIG_USB_HCI) && !defined(CONFIG_USE_USB_BUFFER_ALLOC_RX)
+	/* waits for a walk in progress */
+	usb_rx_walk_hold(GET_PRIMARY_ADAPTER(adapter));
+#else
+#error "this configuration has no RX walk hold: the RX key state needs one (struct rtw_rx_key)"
+#endif
+}
+
+static void rtw_rx_walker_release(_adapter *adapter)
+{
+#if defined(CONFIG_USB_HCI) && !defined(CONFIG_USE_USB_BUFFER_ALLOC_RX)
+	usb_rx_walk_release(GET_PRIMARY_ADAPTER(adapter));
+#endif
+}
+
+/*
+ * Deliver what one reorder queue holds, in order, without waiting for the
+ * holes, and stop its timer: with nothing left to wait for, the timer would
+ * find the queue empty and arm itself again, every REORDER_WAIT_TIME, until
+ * the next frame of that TID.
+ */
+void rtw_rx_reorder_release(_adapter *adapter, struct recv_reorder_ctrl *preorder_ctrl)
+{
+#if defined(CONFIG_80211N_HT) && defined(CONFIG_RECV_REORDERING_CTRL)
+	_queue *ppending_recvframe_queue = &preorder_ctrl->pending_recvframe_queue;
+	_irqL irql;
+
+	_enter_critical_bh(&ppending_recvframe_queue->lock, &irql);
+	while (!rtw_is_list_empty(get_list_head(ppending_recvframe_queue)))
+		recv_indicatepkts_in_order(adapter, preorder_ctrl, _TRUE);
+	preorder_ctrl->bReorderWaiting = _FALSE;
+	_exit_critical_bh(&ppending_recvframe_queue->lock, &irql);
+	_cancel_timer_ex(&preorder_ctrl->reordering_ctrl_timer);
+#endif
+}
+
+/*
+ * End reordering on one TID, from any context: what waits is delivered
+ * first, in order, and only then does the TID bypass the queue. Both happen
+ * under the queue lock, which recv_indicatepkt_reorder() takes again before
+ * it queues a frame, so no frame of the TID is delivered ahead of one that
+ * waited (its packet number would make the waiting ones replays).
+ */
+void rtw_rx_reorder_stop(_adapter *adapter, struct recv_reorder_ctrl *preorder_ctrl)
+{
+#if defined(CONFIG_80211N_HT) && defined(CONFIG_RECV_REORDERING_CTRL)
+	_queue *ppending_recvframe_queue = &preorder_ctrl->pending_recvframe_queue;
+	_irqL irql;
+
+	_enter_critical_bh(&ppending_recvframe_queue->lock, &irql);
+	while (!rtw_is_list_empty(get_list_head(ppending_recvframe_queue)))
+		recv_indicatepkts_in_order(adapter, preorder_ctrl, _TRUE);
+	preorder_ctrl->bReorderWaiting = _FALSE;
+	/* after the deliveries: pairs with the acquire in recv_indicatepkt_reorder() */
+	smp_store_release(&preorder_ctrl->enable, _FALSE);
+	_exit_critical_bh(&ppending_recvframe_queue->lock, &irql);
+	_cancel_timer_ex(&preorder_ctrl->reordering_ctrl_timer);
+#else
+	preorder_ctrl->enable = _FALSE;
+#endif
+}
+
+/* the same for every TID of a station */
+static void rtw_rx_reorder_release_all(_adapter *adapter, struct sta_info *psta)
+{
+#if defined(CONFIG_80211N_HT) && defined(CONFIG_RECV_REORDERING_CTRL)
+	int tid;
+
+	for (tid = 0; tid < TID_NUM; tid++)
+		rtw_rx_reorder_release(adapter, &psta->recvreorder_ctrl[tid]);
+#endif
+}
+
+/* serializes key installations (callers of the set-key ioctls) with the command thread */
+static DEFINE_MUTEX(rtw_rx_key_mutex);
+
+/*
+ * A key for RX was handed to the driver, with the receive sequence counter
+ * it came with (0 if none): see struct rtw_rx_key. Called before the
+ * set-key command is built, and only for a key that is not the one in
+ * place already (rtw_key_handover_kind()). Process context.
+ *
+ * A first pairwise key gets a guard time as a replacement does. A first
+ * group key does not: its window would start at the sequence counter the
+ * access point gave, and one that gives a counter far below its real one
+ * would lose a second of group-addressed frames after every association.
+ */
+void rtw_rx_key_install(_adapter *adapter, struct rtw_rx_key *key, u8 cipher, u64 rsc, bool pairwise)
+{
+	mutex_lock(&rtw_rx_key_mutex);
+	rtw_rx_walker_hold(adapter);
+	rtw_rx_key_set(key, cipher == _AES_ || cipher == _TKIP_, cipher == _TKIP_, rsc & 0xffffffffffffULL);
+	if (pairwise)
+		rtw_rx_key_guard_arm(key, get_jiffies_64() + HZ);
+	rtw_rx_walker_release(adapter);
+	mutex_unlock(&rtw_rx_key_mutex);
+}
+
+/*
+ * The set-key command that carries replacement gen is about to write the
+ * key to the hardware: from here to rtw_rx_key_switch_end() the RX path
+ * drops what arrives protected with this key (rtw_rx_pn_note()).
+ */
+void rtw_rx_key_switch_begin(_adapter *adapter, struct rtw_rx_key *key, u8 gen)
+{
+	if (!gen)
+		return;
+
+	mutex_lock(&rtw_rx_key_mutex);
+	rtw_rx_walker_hold(adapter);
+	rtw_rx_key_switch_start(key, gen);
+	rtw_rx_walker_release(adapter);
+	mutex_unlock(&rtw_rx_key_mutex);
+}
+
+/* how long the RX path goes on dropping the frames of a key after its replacement is in the hardware */
+#define RTW_RX_KEY_SETTLE_MS	20
+
+/*
+ * The replacement key is in the hardware (or the command that should have
+ * put it there failed: the software paths use it all the same). Put its
+ * replay state in place:
+ *  - first the drop of rtw_rx_key_switch_begin() stays on for a moment
+ *    longer: what the MAC decrypted with the old key just before the
+ *    hardware key changed is on its way through the chip and the bus, and
+ *    normally arrives now, while everything of this key is dropped anyway;
+ *  - then the RX walk is held, so no frame is halfway through the RX path
+ *    and every frame walked before this point has been checked against
+ *    the old key's state or dropped;
+ *  - the frames of the old key that wait in the station's reorder queues
+ *    are delivered now, against the old state;
+ *  - the fragments in its defrag queue are dropped: the rest of their MSDU
+ *    can only arrive under the new key, and fragments protected with
+ *    different keys must not be joined;
+ *  - the new state takes over, with a guard time in which a frame of the
+ *    old key that arrives all the same is told by its packet number (struct
+ *    rtw_rx_key says what that leaves open).
+ * psta is NULL for a group key, whose frames are neither reordered nor
+ * reassembled. Process context (the command thread, or the caller of a
+ * set-key ioctl); a no-op for a command that carries no replacement.
+ *
+ * The wait is not under the mutex, so that other keys are handed over and
+ * switched meanwhile. The station can leave during it, and its entry can
+ * serve another station by then: after the wait it has to be the one its
+ * address still finds, and the replacement still the one that waits.
+ */
+void rtw_rx_key_switch_end(_adapter *adapter, struct sta_info *psta, struct rtw_rx_key *key, u8 gen)
+{
+	u8 addr[ETH_ALEN];
+	int due;
+
+	if (!gen)
+		return;
+
+	mutex_lock(&rtw_rx_key_mutex);
+	due = rtw_rx_key_switch_due(key, gen);
+	if (due && psta)
+		_rtw_memcpy(addr, psta->cmn.mac_addr, ETH_ALEN);
+	mutex_unlock(&rtw_rx_key_mutex);
+	if (!due)
+		return;
+
+	rtw_msleep_os(RTW_RX_KEY_SETTLE_MS);
+
+	mutex_lock(&rtw_rx_key_mutex);
+	if ((!psta || rtw_get_stainfo(&adapter->stapriv, addr) == psta)
+	    && rtw_rx_key_switch_due(key, gen)) {
+		rtw_rx_walker_hold(adapter);
+		if (psta) {
+			_queue *pdefrag_q = &psta->sta_recvpriv.defrag_q;
+			_irqL irqL;
+
+			rtw_rx_reorder_release_all(adapter, psta);
+
+			_enter_critical_bh(&pdefrag_q->lock, &irqL);
+			recvframe_defrag_q_drop(adapter, pdefrag_q);
+			_exit_critical_bh(&pdefrag_q->lock, &irqL);
+		}
+		rtw_rx_key_switch_finish(key, get_jiffies_64() + HZ);
+		rtw_rx_walker_release(adapter);
+	}
+	mutex_unlock(&rtw_rx_key_mutex);
+}
 
 static void recv_set_iseq_before_mpdu_process(union recv_frame *rframe, u16 seq_num, const char *caller)
 {

@@ -15,6 +15,8 @@
 #ifndef __RTW_SECURITY_H_
 #define __RTW_SECURITY_H_
 
+#include <rtw_rx_pn.h>
+
 
 #define _NO_PRIVACY_		0x0
 #define _WEP40_				0x1
@@ -139,7 +141,7 @@ struct security_priv {
 	union pn48		dot11Grptxpn;			/* PN48 used for Grp Key xmit. */
 	u8	grp_key_in_place;	/* bit n: key ID n holds a group key of this association (rtw_group_key_reinstall()) */
 	union pn48		dot11Grprxpn;			/* PN48 used for Grp Key recv. */
-	u8				iv_seq[4][8];
+	struct rtw_rx_key	grp_rx_key[4];			/* RX replay state per group key ID (station mode) */
 #ifdef CONFIG_IEEE80211W
 	u32	dot11wBIPKeyid;						/* key id used for BIP Key ( tx key index) */
 	union Keytype	dot11wBIPKey[6];		/* BIP Key, for index4 and index5 */

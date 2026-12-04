@@ -96,8 +96,7 @@ static inline u8 rtw_rx_mgmt_fixed_len(u8 stype)
  * Classify a frame of len bytes (FCS not included). On RTW_RX_HDR_OK every
  * field of *h is set and the frame holds at least h->hdrlen bytes, a
  * management frame also the fixed fields of its subtype, and a protected
- * data frame 8 more bytes (the shortest IV + ICV, which the replay checks
- * read before the cipher is known).
+ * data frame 8 more bytes (the shortest IV + ICV of any cipher).
  */
 static inline enum rtw_rx_hdr_res rtw_rx_hdr_parse(const u8 *f, u32 len, struct rtw_rx_hdr *h)
 {

@@ -3751,7 +3751,11 @@ unsigned int OnAction_back(_adapter *padapter, union recv_frame *precv_frame)
 				tid = (frame_body[3] >> 4) & 0x0F;
 
 				preorder_ctrl = &psta->recvreorder_ctrl[tid];
-				preorder_ctrl->enable = _FALSE;
+				/*
+				 * what still waits for a hole is older than anything
+				 * that arrives from here on, and goes first
+				 */
+				rtw_rx_reorder_stop(padapter, preorder_ctrl);
 				preorder_ctrl->ampdu_size = RX_AMPDU_SIZE_INVALID;
 			}
 
@@ -10705,7 +10709,8 @@ static unsigned int _send_delba_sta_tid(_adapter *adapter, u8 initiator, struct 
 		if (force || sta->recvreorder_ctrl[tid].enable == _TRUE) {
 			u8 ampdu_size_bak = sta->recvreorder_ctrl[tid].ampdu_size;
 
-			sta->recvreorder_ctrl[tid].enable = _FALSE;
+			/* as at a DELBA received: what waits goes first */
+			rtw_rx_reorder_stop(adapter, &sta->recvreorder_ctrl[tid]);
 			sta->recvreorder_ctrl[tid].ampdu_size = RX_AMPDU_SIZE_INVALID;
 
 			if (rtw_del_rx_ampdu_test_trigger_no_tx_fail())
@@ -12596,7 +12601,8 @@ void rtw_delba_check(_adapter *padapter, struct sta_info *psta, u8 from_timer)
 							ret = issue_del_ba_ex(padapter, psta->cmn.mac_addr, i, 39, 0, 3, 1);
 						else
 							issue_del_ba(padapter,  psta->cmn.mac_addr, i, 39, 0);
-						psta->recvreorder_ctrl[i].enable = _FALSE;
+						/* as at a DELBA received: what waits goes first */
+						rtw_rx_reorder_stop(padapter, &psta->recvreorder_ctrl[i]);
 						if (ret != _FAIL)
 							psta->recvreorder_ctrl[i].ampdu_size = RX_AMPDU_SIZE_INVALID;
 						rtw_reset_continual_no_rx_packet(psta, i);
@@ -15555,6 +15561,10 @@ u8 setkey_hdl(_adapter *padapter, u8 *pbuf)
 	unsigned char null_addr[] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
 	u8 *addr;
 	bool used = _FALSE;
+	struct rtw_rx_key *rx_key = &padapter->securitypriv.grp_rx_key[pparm->keyid & 3];
+
+	/* a group key that replaces one: its RX replay state follows the hardware */
+	rtw_rx_key_switch_begin(padapter, rx_key, pparm->rx_key_gen);
 
 	/* main tx key for wep. */
 	if (pparm->set_tx)
@@ -15668,6 +15678,8 @@ enable_mc:
 	/* allow multicast packets to driver */
 	rtw_hal_set_hwreg(padapter, HW_VAR_ON_RCR_AM, null_addr);
 
+	rtw_rx_key_switch_end(padapter, NULL, rx_key, pparm->rx_key_gen);
+
 	return H2C_SUCCESS;
 }
 
@@ -15685,6 +15697,7 @@ void rtw_ap_wep_pk_setting(_adapter *adapter, struct sta_info *psta)
 			sta_pparm.algorithm = psecuritypriv->dot11PrivacyAlgrthm;
 			sta_pparm.keyid = keyid;
 			sta_pparm.gk = 0;
+			sta_pparm.rx_key_gen = 0;
 			_rtw_memcpy(sta_pparm.key, &(psecuritypriv->dot11DefKey[keyid].skey[0]), 16);
 			_rtw_memcpy(sta_pparm.addr, psta->cmn.mac_addr, ETH_ALEN);
 
@@ -15706,7 +15719,7 @@ u8 set_stakey_hdl(_adapter *padapter, u8 *pbuf)
 	struct mlme_ext_info	*pmlmeinfo = &(pmlmeext->mlmext_info);
 	struct set_stakey_parm	*pparm = (struct set_stakey_parm *)pbuf;
 	struct sta_priv *pstapriv = &padapter->stapriv;
-	struct sta_info *psta;
+	struct sta_info *psta = NULL;
 
 	if (pparm->algorithm == _NO_PRIVACY_)
 		goto write_to_cam;
@@ -15717,6 +15730,10 @@ u8 set_stakey_hdl(_adapter *padapter, u8 *pbuf)
 		ret = H2C_REJECTED;
 		goto exit;
 	}
+
+	/* a pairwise key that replaces one: its RX replay state follows the hardware */
+	if (!pparm->gk)
+		rtw_rx_key_switch_begin(padapter, &psta->rx_key, pparm->rx_key_gen);
 
 	pmlmeinfo->enc_algo = pparm->algorithm;
 
@@ -15767,6 +15784,8 @@ write_to_cam:
 	ret = H2C_SUCCESS_RSP;
 
 exit:
+	if (psta && !pparm->gk)
+		rtw_rx_key_switch_end(padapter, psta, &psta->rx_key, pparm->rx_key_gen);
 	return ret;
 }
 
@@ -15849,8 +15868,10 @@ u8 add_ba_rsp_hdl(_adapter *padapter, unsigned char *pbuf)
 	if (pparm->status == 0) {
 		preorder_ctrl->enable = _TRUE;
 		preorder_ctrl->ampdu_size = pparm->size;
-	} else if (pparm->status == 37)
-		preorder_ctrl->enable = _FALSE;
+	} else if (pparm->status == 37) {
+		/* a refused ADDBA for a running session ends it: what waits goes first */
+		rtw_rx_reorder_stop(padapter, preorder_ctrl);
+	}
 
 exit:
 	return H2C_SUCCESS;
@@ -16786,6 +16807,9 @@ u8 tdls_hdl(_adapter *padapter, unsigned char *pbuf)
 #endif
 	case TDLS_RS_RCR:
 		rtw_hal_rcr_set_chk_bssid(padapter, MLME_TDLS_NOLINK);
+		break;
+	case TDLS_SET_KEY:
+		rtw_tdls_install_key(padapter, ptdls_sta);
 		break;
 	case TDLS_TEARDOWN_STA:
 	case TDLS_TEARDOWN_STA_NO_WAIT:

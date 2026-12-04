@@ -904,12 +904,14 @@ u32 usb_read_port(struct intf_hdl *pintfhdl, u32 addr, u32 cnt, u8 *rmem)
 
 static void usb_rx_kick(_adapter *padapter);
 
-#ifdef CONFIG_RTW_RX_SELFTEST
 /*
  * Keep the RX walk (recvbuf2recvframe) to the caller: whoever walks receive
  * buffers stays out between hold and release. Process context; the caller
- * runs with bottom halves off until the release. Only the RX self-test of
- * debug builds uses it, to walk a buffer of its own.
+ * runs with bottom halves off until the release. Used by the RX self-test
+ * of debug builds, to walk a buffer of its own, and when a key is handed
+ * over or replaced (rtw_rx_key_install, rtw_rx_key_switch_begin,
+ * rtw_rx_key_switch_end), to change RX state no frame may be halfway
+ * through.
  *
  * The tasklet and the NAPI poll share the walker bit, so the caller takes
  * it too: with bottom halves off first, so that no walker on this CPU can
@@ -954,7 +956,6 @@ void usb_rx_walk_release(_adapter *padapter)
 		usb_rx_kick(padapter);
 	local_bh_enable();
 }
-#endif /* CONFIG_RTW_RX_SELFTEST */
 
 /* Slots waiting on recv_buf_pending_queue to be resubmitted (ethtool gauge). */
 u32 usb_rx_urb_parked(_adapter *padapter)

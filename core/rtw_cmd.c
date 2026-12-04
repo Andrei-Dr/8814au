@@ -1708,6 +1708,8 @@ u8 rtw_setstakey_cmd(_adapter *padapter, struct sta_info *sta, u8 key_type, bool
 	struct mlme_priv			*pmlmepriv = &padapter->mlmepriv;
 	struct security_priv		*psecuritypriv = &padapter->securitypriv;
 	u8	res = _SUCCESS;
+	/* a pairwise key that replaces one (rtw_rx_key_install()): this command carries the replacement */
+	u8	rx_key_gen = key_type != GROUP_KEY ? rtw_rx_key_cmd_gen(&sta->rx_key) : 0;
 
 
 	psetstakey_para = (struct set_stakey_parm *)rtw_zmalloc(sizeof(struct set_stakey_parm));
@@ -1734,6 +1736,8 @@ u8 rtw_setstakey_cmd(_adapter *padapter, struct sta_info *sta, u8 key_type, bool
 		psetstakey_para->algorithm = (u8)sta->dot118021XPrivacy;
 	}
 #endif /* CONFIG_TDLS */
+
+	psetstakey_para->rx_key_gen = rx_key_gen;
 
 	/* jeff: set this becasue at least sw key is ready */
 	padapter->securitypriv.busetkipkey = _TRUE;
@@ -1763,7 +1767,9 @@ u8 rtw_setstakey_cmd(_adapter *padapter, struct sta_info *sta, u8 key_type, bool
 		rtw_mfree((u8 *) psetstakey_para, sizeof(struct set_stakey_parm));
 	}
 exit:
-
+	/* no command will write the key: the software paths use it already, so does its replay state */
+	if (res != _SUCCESS)
+		rtw_rx_key_switch_end(padapter, sta, &sta->rx_key, rx_key_gen);
 
 	return res;
 }

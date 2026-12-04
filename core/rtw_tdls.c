@@ -409,11 +409,23 @@ exit:
 	return ret;
 }
 
-/* TDLS encryption(if needed) will always be CCMP */
+/*
+ * TDLS encryption(if needed) will always be CCMP. Called from the RX walk
+ * (setup response or confirm), which may not sleep: the key goes in from the
+ * command thread (TDLS_SET_KEY, rtw_tdls_install_key()), ahead of the
+ * TDLS_ESTABLISHED command the caller queues next.
+ */
 void rtw_tdls_set_key(_adapter *padapter, struct sta_info *ptdls_sta)
 {
 	ptdls_sta->dot118021XPrivacy = _AES_;
-	rtw_setstakey_cmd(padapter, ptdls_sta, TDLS_KEY, _TRUE);
+	rtw_tdls_cmd(padapter, ptdls_sta->cmn.mac_addr, TDLS_SET_KEY);
+}
+
+/* the command thread's half of rtw_tdls_set_key(): the RX replay state, then the hardware key */
+void rtw_tdls_install_key(_adapter *padapter, struct sta_info *ptdls_sta)
+{
+	rtw_rx_key_install(padapter, &ptdls_sta->rx_key, _AES_, 0, _TRUE);
+	rtw_setstakey_cmd(padapter, ptdls_sta, TDLS_KEY, _FALSE);
 }
 
 #ifdef CONFIG_80211N_HT

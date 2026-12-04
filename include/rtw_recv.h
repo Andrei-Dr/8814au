@@ -100,8 +100,6 @@ struct recv_reorder_ctrl {
 
 struct	stainfo_rxcache	{
 	u16	tid_rxseq[16];
-	u8 iv[16][8];
-	u8 last_tid;
 #if 0
 	unsigned short	tid0_rxseq;
 	unsigned short	tid1_rxseq;
@@ -177,6 +175,14 @@ struct rx_pkt_attrib	{
 	u8	icv_len;
 	u8	crc_err;
 	u8	icv_err;
+
+	/*
+	 * Packet number of a frame protected with CCMP or TKIP (of the first
+	 * fragment of a reassembled MSDU), and how far the last fragment's
+	 * number is above it. Meaningful while the frame's rx_key is set.
+	 */
+	u16	pn_span;
+	u64	pn;
 
 	u16	eth_type;
 
@@ -361,7 +367,7 @@ struct rtw_rx_urb_stats {
  * exported through ethtool -S. Every count goes through rtw_rx_drop(), so
  * there is no drop count without a reason. Frames the RX path discards
  * because they are not for this station (address filters, duplicates,
- * replays, failed decryption) are not counted here.
+ * failed decryption) are not counted here.
  *
  * DROP reasons are lost frames: ethtool rx_drop_<name>, and their sum is
  * the driver's share of the interface's rx_dropped (the network core adds
@@ -393,6 +399,8 @@ struct rtw_rx_urb_stats {
 	DROP(MGMT_SHORT, mgmt_short)	/* management frame shorter than its fixed fields */ \
 	DROP(DATA_SHORT, data_short)	/* data frame shorter than its header, IV and ICV */ \
 	DROP(DEFRAG, defrag)		/* MSDU lost in reassembly */ \
+	DROP(REPLAY, replay)		/* packet number not above the last one its key accepted */ \
+	DROP(REKEY, rekey)		/* arrived while its key was being replaced */ \
 	DROP(SEQ_GAP, seq_gap)		/* sequence numbers skipped by the reorder window */ \
 	DROP(MON_RADIOTAP, mon_radiotap)	/* monitor: no room for the radiotap header */ \
 	DROP(MON_STOPPED, mon_stopped)	/* monitor: driver stopping */ \
@@ -736,6 +744,9 @@ struct recv_frame_hdr {
 	/* for A-MPDU Rx reordering buffer control */
 	struct recv_reorder_ctrl *preorder_ctrl;
 
+	/* data frame protected with CCMP or TKIP: the replay state of its key, else NULL */
+	struct rtw_rx_key *rx_key;
+
 #ifdef CONFIG_WAPI_SUPPORT
 	u8 UserPriority;
 	u8 WapiTempPN[16];
@@ -1005,6 +1016,12 @@ extern void _rtw_init_sta_recv_priv(struct sta_recv_priv *psta_recvpriv);
 extern void  mgt_dispatcher(_adapter *padapter, union recv_frame *precv_frame);
 
 u8 adapter_allow_bmc_data_rx(_adapter *adapter);
+
+void rtw_rx_key_install(_adapter *adapter, struct rtw_rx_key *key, u8 cipher, u64 rsc, bool pairwise);
+void rtw_rx_reorder_release(_adapter *adapter, struct recv_reorder_ctrl *preorder_ctrl);
+void rtw_rx_reorder_stop(_adapter *adapter, struct recv_reorder_ctrl *preorder_ctrl);
+void rtw_rx_key_switch_begin(_adapter *adapter, struct rtw_rx_key *key, u8 gen);
+void rtw_rx_key_switch_end(_adapter *adapter, struct sta_info *psta, struct rtw_rx_key *key, u8 gen);
 s32 pre_recv_entry(union recv_frame *precvframe, u8 *pphy_status);
 void count_rx_stats(_adapter *padapter, union recv_frame *prframe, struct sta_info *sta);
 

@@ -5537,6 +5537,7 @@ static void rtw_hal_update_gtk_offload_info(_adapter *adapter)
 		} else {
 			struct setkey_parm parm_gtk;
 
+			_rtw_memset(&parm_gtk, 0, sizeof(parm_gtk));
 			parm_gtk.algorithm = paoac_rpt->security_type;
 			parm_gtk.keyid = gtk_id;
 			_rtw_memcpy(parm_gtk.key, get_key, 16);
@@ -5565,14 +5566,14 @@ static void rtw_hal_update_gtk_offload_info(_adapter *adapter)
 			KEY_ARG(psecuritypriv->dot118021XGrpKey[gtk_id].skey));
 	}
 
-	/* Update broadcast RX IV */
+	/* Update broadcast RX IV: the firmware's last packet number per key ID is where the host goes on */
 	if (psecuritypriv->dot118021XGrpPrivacy == _AES_) {
-		sz = sizeof(psecuritypriv->iv_seq[0]);
+		sz = sizeof(tmp_iv_hdr);
 		for (i = 0 ; i < 4 ; i++) {
 			_rtw_memcpy(&tmp_iv_hdr, paoac_rpt->rxgtk_iv[i], sz);
 			tmp_iv_hdr = le64_to_cpu(tmp_iv_hdr);
 			pkt_pn = CCMPH_2_PN(tmp_iv_hdr);
-			_rtw_memcpy(psecuritypriv->iv_seq[i], &pkt_pn, sz);
+			rtw_rx_pn_reset(&psecuritypriv->grp_rx_key[i].pn, 0, pkt_pn);
 		}
 	}
 
@@ -5710,7 +5711,9 @@ static void rtw_hal_update_tx_iv(_adapter *adapter)
 static void rtw_hal_update_sw_security_info(_adapter *adapter)
 {
 	struct security_priv *psecpriv = &adapter->securitypriv;
-	u8 sz = sizeof (psecpriv->iv_seq);
+#ifndef CONFIG_GTK_OL
+	int i;
+#endif
 
 	rtw_hal_update_tx_iv(adapter);
 #ifdef CONFIG_GTK_OL
@@ -5718,7 +5721,9 @@ static void rtw_hal_update_sw_security_info(_adapter *adapter)
 	    psecpriv->ndisauthtype == Ndis802_11AuthModeWPA2PSK)
 		rtw_hal_update_gtk_offload_info(adapter);
 #else
-	_rtw_memset(psecpriv->iv_seq, 0, sz);
+	/* the firmware received while the host slept and does not say how far it got */
+	for (i = 0; i < 4; i++)
+		rtw_rx_pn_reset(&psecpriv->grp_rx_key[i].pn, psecpriv->dot118021XGrpPrivacy == _TKIP_, 0);
 #endif
 }
 
@@ -8737,10 +8742,6 @@ static void rtw_hal_construct_GTKRsp(
 }
 #endif /* CONFIG_GTK_OL */
 
-#define PN_2_CCMPH(ch,key_id)	((ch) & 0x000000000000ffff) \
-				| (((ch) & 0x0000ffffffff0000) << 16) \
-				| (((key_id) << 30)) \
-				| BIT(29)
 static void rtw_hal_construct_remote_control_info(_adapter *adapter,
 						  u8 *pframe, u32 *pLength)
 {
@@ -8750,10 +8751,9 @@ static void rtw_hal_construct_remote_control_info(_adapter *adapter,
 	struct mlme_ext_priv *pmlmeext = &adapter->mlmeextpriv;
 	struct mlme_ext_info *pmlmeinfo = &pmlmeext->mlmext_info;
 	struct sta_info *psta;
-	struct stainfo_rxcache *prxcache;
-	u8 cur_dot11rxiv[8], id = 0, tid_id = 0, i = 0;
-	size_t sz = 0, total = 0;
-	u64 ccmp_hdr = 0, tmp_key = 0;
+	u8 cur_dot11rxiv[8], id = 0, i = 0;
+	size_t sz = 0;
+	u64 pn;
 
 	psta = rtw_get_stainfo(pstapriv, get_bssid(pmlmepriv));
 
@@ -8762,7 +8762,6 @@ static void rtw_hal_construct_remote_control_info(_adapter *adapter,
 		return;
 	}
 
-	prxcache = &psta->sta_recvpriv.rxcache;
 	sz = sizeof(cur_dot11rxiv);
 
 	/* 3 SEC IV * 1 page */
@@ -8777,7 +8776,6 @@ static void rtw_hal_construct_remote_control_info(_adapter *adapter,
 
 	if (psecuritypriv->ndisauthtype == Ndis802_11AuthModeWPA2PSK) {
 		id = psecuritypriv->dot118021XGrpKeyid;
-		tid_id = prxcache->last_tid;
 		REMOTE_INFO_CTRL_SET_VALD_EN(cur_dot11rxiv, 0xdd);
 		REMOTE_INFO_CTRL_SET_PTK_EN(cur_dot11rxiv, 1);
 		REMOTE_INFO_CTRL_SET_GTK_EN(cur_dot11rxiv, 1);
@@ -8786,21 +8784,24 @@ static void rtw_hal_construct_remote_control_info(_adapter *adapter,
 		*pLength += sz;
 		pframe += sz;
 
-		_rtw_memcpy(pframe, prxcache->iv[tid_id], sz);
+		/*
+		 * Where the firmware's replay check starts, as CCMP headers: the
+		 * highest packet number the pairwise key has accepted, then that
+		 * of each group key ID (zeros for a key that has accepted none).
+		 */
+		_rtw_memset(&cur_dot11rxiv, 0, sz);
+		pn = rtw_rx_pn_highest(&psta->rx_key.pn);
+		if (pn)
+			rtw_rx_pn_put_ccmp(cur_dot11rxiv, pn, 0);
+		_rtw_memcpy(pframe, cur_dot11rxiv, sz);
 		*pLength += sz;
 		pframe += sz;
 
-		total = sizeof(psecuritypriv->iv_seq);
-		total /= sizeof(psecuritypriv->iv_seq[0]);
-
-		for (i = 0 ; i < total ; i ++) {
-			ccmp_hdr =
-				le64_to_cpu(*(u64*)psecuritypriv->iv_seq[i]);
+		for (i = 0 ; i < 4 ; i++) {
 			_rtw_memset(&cur_dot11rxiv, 0, sz);
-			if (ccmp_hdr != 0) {
-				tmp_key = i;
-				ccmp_hdr = PN_2_CCMPH(ccmp_hdr, tmp_key);
-				*(u64*)cur_dot11rxiv = cpu_to_le64(ccmp_hdr);
+			pn = rtw_rx_pn_highest(&psecuritypriv->grp_rx_key[i].pn);
+			if (pn) {
+				rtw_rx_pn_put_ccmp(cur_dot11rxiv, pn, i);
 				_rtw_memcpy(pframe, cur_dot11rxiv, sz);
 			}
 			*pLength += sz;

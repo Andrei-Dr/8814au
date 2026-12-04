@@ -2678,7 +2678,7 @@ exit:
 }
 #endif /* CONFIG_RTW_MACADDR_ACL */
 
-u8 rtw_ap_set_sta_key(_adapter *adapter, const u8 *addr, u8 alg, const u8 *key, u8 keyid, u8 gk)
+static u8 ap_set_sta_key(_adapter *adapter, const u8 *addr, u8 alg, const u8 *key, u8 keyid, u8 gk, u8 rx_key_gen)
 {
 	struct cmd_priv *cmdpriv = &adapter->cmdpriv;
 	struct cmd_obj *cmd;
@@ -2705,6 +2705,7 @@ u8 rtw_ap_set_sta_key(_adapter *adapter, const u8 *addr, u8 alg, const u8 *key, 
 	param->keyid = keyid;
 	_rtw_memcpy(param->key, key, 16);
 	param->gk = gk;
+	param->rx_key_gen = rx_key_gen;
 
 	res = rtw_enqueue_cmd(cmdpriv, cmd);
 
@@ -2712,15 +2713,30 @@ exit:
 	return res;
 }
 
+u8 rtw_ap_set_sta_key(_adapter *adapter, const u8 *addr, u8 alg, const u8 *key, u8 keyid, u8 gk)
+{
+	return ap_set_sta_key(adapter, addr, alg, key, keyid, gk, 0);
+}
+
 u8 rtw_ap_set_pairwise_key(_adapter *padapter, struct sta_info *psta)
 {
-	return rtw_ap_set_sta_key(padapter
+	/* a pairwise key that replaces one (rtw_rx_key_install()): this command carries the replacement */
+	u8 rx_key_gen = rtw_rx_key_cmd_gen(&psta->rx_key);
+	u8 res;
+
+	res = ap_set_sta_key(padapter
 		, psta->cmn.mac_addr
 		, psta->dot118021XPrivacy
 		, psta->dot118021x_UncstKey.skey
 		, 0
 		, 0
+		, rx_key_gen
 	);
+	/* no command will write the key: the software paths use it already, so does its replay state */
+	if (res != _SUCCESS)
+		rtw_rx_key_switch_end(padapter, psta, &psta->rx_key, rx_key_gen);
+
+	return res;
 }
 
 static int rtw_ap_set_key(_adapter *padapter, u8 *key, u8 alg, int keyid, u8 set_tx)

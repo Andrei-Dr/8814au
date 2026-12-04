@@ -969,6 +969,7 @@ static int wpa_set_encryption(struct net_device *dev, struct ieee_param *param, 
 					}
 					psta->dot11txpn.val = RTW_GET_LE64(param->u.crypt.seq);
 					psta->dot11rxpn.val = RTW_GET_LE64(param->u.crypt.seq);
+					rtw_rx_key_install(padapter, &psta->rx_key, psta->dot118021XPrivacy, RTW_GET_LE64(param->u.crypt.seq), _TRUE);
 					psta->bpairwise_key_installed = _TRUE;
 					rtw_setstakey_cmd(padapter, psta, UNICAST_KEY, _TRUE);
 
@@ -990,7 +991,9 @@ static int wpa_set_encryption(struct net_device *dev, struct ieee_param *param, 
 						}
 						padapter->securitypriv.binstallGrpkey = _TRUE;
 						if (param->u.crypt.idx < 4)
-							_rtw_memcpy(padapter->securitypriv.iv_seq[param->u.crypt.idx], param->u.crypt.seq, 8);
+							rtw_rx_key_install(padapter, &padapter->securitypriv.grp_rx_key[param->u.crypt.idx]
+								, strcmp(param->u.crypt.alg, "TKIP") == 0 ? _TKIP_ : _AES_
+								, RTW_GET_LE64(param->u.crypt.seq), _FALSE);
 						padapter->securitypriv.dot118021XGrpKeyid = param->u.crypt.idx;
 						rtw_set_key(padapter, &padapter->securitypriv, param->u.crypt.idx, 1, _TRUE);
 
@@ -7120,6 +7123,7 @@ static int rtw_set_encryption(struct net_device *dev, struct ieee_param *param, 
 
 				psta->dot11txpn.val = RTW_GET_LE64(param->u.crypt.seq);
 				psta->dot11rxpn.val = RTW_GET_LE64(param->u.crypt.seq);
+				rtw_rx_key_install(padapter, &psta->rx_key, psta->dot118021XPrivacy, RTW_GET_LE64(param->u.crypt.seq), _TRUE);
 				psta->ieee8021x_blocked = _FALSE;
 
 				if (psta->dot118021XPrivacy != _NO_PRIVACY_) {
