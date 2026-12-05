@@ -2,8 +2,9 @@
 /*
  * The set-key guard of core/rtw_security.c (keys_extract.h, cut out of the
  * driver's source): which cipher a set-key call names, and whether the key
- * handed over for a pairwise or a group key slot is the one in place, in
- * which case the caller leaves the slot and its packet numbers alone.
+ * handed over for a pairwise, a group or a management group key slot is the
+ * one in place, in which case the caller leaves the slot and its packet
+ * numbers alone.
  *
  * The key a call hands over sits in a buffer of exactly key_len bytes, as
  * the ioctl paths allocate it, so a read past it trips the sanitizer.
@@ -194,9 +195,85 @@ static void test_group(void)
 	}
 }
 
+static bool bip_same(struct security_priv *sec, u32 idx, const u8 *k, u32 len)
+{
+	u8 *b = t_exact(k, len);
+	bool r = rtw_bip_key_reinstall(sec, idx, b, len);
+
+	t_exact_free(b, len);
+	return r;
+}
+
+/* the management group key (BIP): key IDs 4 and 5, a store of its own */
+static void test_bip(void)
+{
+	struct security_priv sec;
+	u8 k[32], o[32];
+	u32 idx;
+	int i;
+
+	for (idx = 4; idx <= BIP_MAX_KEYID; idx++) {
+		memset(&sec, 0, sizeof(sec));
+		sec.grp_key_in_place = 0x0f;
+		sec.dot118021XGrpPrivacy = _TKIP_;
+		key_fill(k, (u8)(50 + idx));
+
+		CHECK(!bip_same(&sec, idx, k, 16), "BIP key ID %u: the first key taken as a reinstall", idx);
+		CHECK(sec.grp_key_in_place == (0x0f | BIT(idx)), "BIP key ID %u: mask %02x after the first key", idx,
+		      sec.grp_key_in_place);
+		memcpy(sec.dot11wBIPKey[idx].skey, k, 16);
+		CHECK(bip_same(&sec, idx, k, 16), "BIP key ID %u: the key in place not recognized", idx);
+		CHECK(sec.grp_key_in_place == (0x0f | BIT(idx)), "BIP key ID %u: a reinstall changed the mask", idx);
+		for (i = 0; i < 16; i++) {
+			memcpy(o, k, sizeof(o));
+			o[i] ^= 0x01;
+			CHECK(!bip_same(&sec, idx, o, 16), "BIP key ID %u: a key differing in byte %d is in place", idx, i);
+		}
+		CHECK(sec.grp_key_in_place == (0x0f | BIT(idx)), "BIP key ID %u: a replacement forgot the slot", idx);
+		CHECK(!bip_same(&sec, idx, k, 0), "BIP key ID %u: an empty key is the one in place", idx);
+		CHECK(bip_same(&sec, idx, k, 32), "BIP key ID %u: bytes behind the 16 key bytes count", idx);
+
+		/* the group (data) key bookkeeping leaves it alone */
+		CHECK(!rtw_group_key_reinstall(&sec, 0, _NO_PRIVACY_, k, 0), "group key removal");
+		CHECK(bip_same(&sec, idx, k, 16), "BIP key ID %u: lost by a group key removal", idx);
+
+		/* a join forgets it */
+		sec.grp_key_in_place = 0;
+		CHECK(!bip_same(&sec, idx, k, 16), "BIP key ID %u: the key of the last association in place", idx);
+	}
+
+	/* the other key ID, and the data group key store, are not its key */
+	memset(&sec, 0, sizeof(sec));
+	key_fill(k, 60);
+	key_fill(o, 61);
+	CHECK(!bip_same(&sec, 4, k, 16), "BIP key ID 4, first key");
+	memcpy(sec.dot11wBIPKey[4].skey, k, 16);
+	memcpy(sec.dot11wBIPKey[5].skey, k, 16);
+	CHECK(!bip_same(&sec, 5, k, 16), "BIP key ID 5 takes key ID 4's key as its own");
+	memcpy(sec.dot11wBIPKey[5].skey, o, 16);
+	memcpy(sec.dot118021XGrpKey[5].skey, k, 16);
+	CHECK(!bip_same(&sec, 5, k, 16), "BIP key ID 5 compared against the data group key store");
+	CHECK(sec.grp_key_in_place == (BIT(4) | BIT(5)), "mask %02x after two BIP key IDs", sec.grp_key_in_place);
+
+	/* key IDs a management group key does not take: no answer, no bookkeeping */
+	for (idx = 0; idx < 8; idx++) {
+		if (idx == 4 || idx == 5)
+			continue;
+		memset(&sec, 0, sizeof(sec));
+		key_fill(k, (u8)(70 + idx));
+		if (idx < 6)
+			memcpy(sec.dot11wBIPKey[idx].skey, k, 16);
+		sec.grp_key_in_place = (u8)BIT(idx);
+		CHECK(!bip_same(&sec, idx, k, 16), "BIP key ID %u answered", idx);
+		CHECK(sec.grp_key_in_place == (u8)BIT(idx), "BIP key ID %u changed the mask to %02x", idx,
+		      sec.grp_key_in_place);
+	}
+}
+
 void test_keys(void)
 {
 	test_alg_cipher();
 	test_pairwise();
 	test_group();
+	test_bip();
 }

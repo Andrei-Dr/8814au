@@ -1004,11 +1004,15 @@ static int wpa_set_encryption(struct net_device *dev, struct ieee_param *param, 
 					} else if (strcmp(param->u.crypt.alg, "BIP") == 0) {
 						RTW_INFO(FUNC_ADPT_FMT" set IGTK idx:%u, len:%u\n"
 							, FUNC_ADPT_ARG(padapter), param->u.crypt.idx, param->u.crypt.key_len);
-						_rtw_memcpy(padapter->securitypriv.dot11wBIPKey[param->u.crypt.idx].skey,  param->u.crypt.key,
-							(param->u.crypt.key_len > 16 ? 16 : param->u.crypt.key_len));
-						psecuritypriv->dot11wBIPKeyid = param->u.crypt.idx;
-						psecuritypriv->dot11wBIPrxpn.val = RTW_GET_LE64(param->u.crypt.seq);
-						psecuritypriv->binstallBIPkey = _TRUE;
+						/* the management group key this key ID already has, handed over again: its packet number stays */
+						if (!rtw_bip_key_reinstall(&padapter->securitypriv, param->u.crypt.idx
+									   , param->u.crypt.key, param->u.crypt.key_len)) {
+							_rtw_memcpy(padapter->securitypriv.dot11wBIPKey[param->u.crypt.idx].skey,  param->u.crypt.key,
+								(param->u.crypt.key_len > 16 ? 16 : param->u.crypt.key_len));
+							psecuritypriv->dot11wBIPKeyid = param->u.crypt.idx;
+							psecuritypriv->dot11wBIPrxpn.val = RTW_GET_LE64(param->u.crypt.seq);
+							psecuritypriv->binstallBIPkey = _TRUE;
+						}
 					#endif /* CONFIG_IEEE80211W */
 
 					}
@@ -7045,6 +7049,10 @@ static int rtw_set_encryption(struct net_device *dev, struct ieee_param *param, 
 			} else if (strcmp(param->u.crypt.alg, "BIP") == 0) {
 				RTW_INFO(FUNC_ADPT_FMT" set TX IGTK idx:%u, len:%u\n"
 					, FUNC_ADPT_ARG(padapter), param->u.crypt.idx, param->u.crypt.key_len);
+				/* the management group key this key ID already has, handed over again: its packet number stays */
+				if (rtw_bip_key_reinstall(&padapter->securitypriv, param->u.crypt.idx
+							  , param->u.crypt.key, param->u.crypt.key_len))
+					goto exit;
 				_rtw_memcpy(padapter->securitypriv.dot11wBIPKey[param->u.crypt.idx].skey, param->u.crypt.key, (param->u.crypt.key_len > 16 ? 16 : param->u.crypt.key_len));
 				psecuritypriv->dot11wBIPKeyid = param->u.crypt.idx;
 				psecuritypriv->dot11wBIPtxpn.val = RTW_GET_LE64(param->u.crypt.seq);

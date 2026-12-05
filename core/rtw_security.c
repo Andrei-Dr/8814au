@@ -3431,3 +3431,25 @@ bool rtw_group_key_reinstall(struct security_priv *sec, u32 idx, u8 cipher, cons
 	return _FALSE;
 }
 
+#ifdef CONFIG_IEEE80211W
+/*
+ * The same for the management group key (BIP) of key ID 4 or 5, asked where
+ * the key is stored: it has a store of its own and one cipher, and bit 4 or
+ * 5 of grp_key_in_place says the key ID holds one of this association. No
+ * path takes a management group key away. Another key ID gets no answer
+ * and no mark.
+ */
+bool rtw_bip_key_reinstall(struct security_priv *sec, u32 idx, const u8 *key, u32 key_len)
+{
+	if (idx < 4 || idx > BIP_MAX_KEYID)
+		return _FALSE;
+
+	if (rtw_key_reinstall((sec->grp_key_in_place & BIT(idx)) != 0, _BIP_, _BIP_
+			      , sec->dot11wBIPKey[idx].skey, NULL, NULL, key, key_len))
+		return _TRUE;
+
+	sec->grp_key_in_place |= BIT(idx);
+	return _FALSE;
+}
+#endif /* CONFIG_IEEE80211W */
+

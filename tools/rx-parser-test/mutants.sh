@@ -465,6 +465,16 @@ mutant "group: compared against key ID 0" $K \
 	's/sec->dot118021XGrpKey\[idx\]\.skey, sec->dot118021XGrptxmickey/sec->dot118021XGrpKey[0].skey, sec->dot118021XGrptxmickey/'
 mutant "pairwise: a forgotten key counts as in place" $K \
 	's/return rtw_key_reinstall\(psta->bpairwise_key_installed == _TRUE,/return rtw_key_reinstall(1,/'
+mutant "BIP: key IDs below 4 answered" $K \
+	's/\tif \(idx < 4 \|\| idx > BIP_MAX_KEYID\)\n/\tif (idx > BIP_MAX_KEYID)\n/'
+mutant "BIP: key IDs above 5 answered" $K \
+	's/\tif \(idx < 4 \|\| idx > BIP_MAX_KEYID\)\n/\tif (idx < 4)\n/'
+mutant "BIP: a new key not remembered" $K \
+	's/\n\tsec->grp_key_in_place \|= BIT\(idx\);\n\treturn _FALSE;\n/\n\treturn _FALSE;\n/'
+mutant "BIP: whether a key is in place ignored" $K \
+	's/rtw_key_reinstall\(\(sec->grp_key_in_place & BIT\(idx\)\) != 0, _BIP_, _BIP_/rtw_key_reinstall(1, _BIP_, _BIP_/'
+mutant "BIP: compared against the data group key store" $K \
+	's/sec->dot11wBIPKey\[idx\]\.skey, NULL, NULL/sec->dot118021XGrpKey[idx].skey, NULL, NULL/'
 H=rtw_security.h
 mutant "alg: WEP104 not told by its length" $H \
 	's/return key_len == 13 \? _WEP104_ : _WEP40_;/return _WEP40_;/'

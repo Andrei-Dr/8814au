@@ -139,7 +139,11 @@ struct security_priv {
 	union Keytype	dot118021XGrptxmickey[6];
 	union Keytype	dot118021XGrprxmickey[6];
 	union pn48		dot11Grptxpn;			/* PN48 used for Grp Key xmit. */
-	u8	grp_key_in_place;	/* bit n: key ID n holds a group key of this association (rtw_group_key_reinstall()) */
+	/*
+	 * bit n: key ID n holds a group key of this association; key IDs 0-3
+	 * rtw_group_key_reinstall(), 4 and 5 (BIP) rtw_bip_key_reinstall()
+	 */
+	u8	grp_key_in_place;
 	union pn48		dot11Grprxpn;			/* PN48 used for Grp Key recv. */
 	struct rtw_rx_key	grp_rx_key[4];			/* RX replay state per group key ID (station mode) */
 #ifdef CONFIG_IEEE80211W
@@ -512,6 +516,9 @@ static inline u8 rtw_key_alg_cipher(const char *alg, u32 key_len)
 
 bool rtw_pairwise_key_reinstall(struct sta_info *psta, u8 cipher, const u8 *key, u32 key_len);
 bool rtw_group_key_reinstall(struct security_priv *sec, u32 idx, u8 cipher, const u8 *key, u32 key_len);
+#ifdef CONFIG_IEEE80211W
+bool rtw_bip_key_reinstall(struct security_priv *sec, u32 idx, const u8 *key, u32 key_len);
+#endif
 u8 rtw_handle_tkip_countermeasure(_adapter *adapter, const char *caller);
 
 #ifdef CONFIG_WOWLAN

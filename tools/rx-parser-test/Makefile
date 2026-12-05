@@ -79,7 +79,8 @@ getters_extract.h: $(CORE)/rtw_ieee80211.c getters_shim.h
 # cipher a set-key call names, and whether the key handed over is the one in
 # place. The constants of keys_shim.h are checked against the headers that
 # define them.
-KEYFNS := rtw_key_alg_cipher rtw_key_reinstall rtw_pairwise_key_reinstall rtw_group_key_reinstall
+KEYFNS := rtw_key_alg_cipher rtw_key_reinstall rtw_pairwise_key_reinstall rtw_group_key_reinstall \
+	rtw_bip_key_reinstall
 keys_extract.h: $(PARSER_INC)/rtw_security.h $(CORE)/rtw_security.c keys_shim.h
 	@for c in '_NO_PRIVACY_[[:space:]]+0x0 rtw_security.h' '_WEP40_[[:space:]]+0x1 rtw_security.h' \
 	          '_TKIP_[[:space:]]+0x2 rtw_security.h' '_AES_[[:space:]]+0x4 rtw_security.h' \
