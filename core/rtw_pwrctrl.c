@@ -867,7 +867,7 @@ void rtw_leave_lps_and_chk(_adapter *padapter, u8 ps_mode)
 	struct pwrctrl_priv *pwrpriv = adapter_to_pwrctl(padapter);
 
 #ifdef CONFIG_LPS_ACK
-			_enter_critical_mutex(&pwrpriv->lps_ack_mutex, NULL);
+			_enter_critical_mutex_lock(&pwrpriv->lps_ack_mutex, NULL);
 			rtw_sctx_init(&pwrpriv->lps_ack_sctx, 100);
 #endif /* CONFIG_LPS_ACK */
 			rtw_hal_set_hwreg(padapter, HW_VAR_H2C_FW_PWRMODE, (u8 *)(&ps_mode));

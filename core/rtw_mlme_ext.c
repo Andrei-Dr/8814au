@@ -7754,7 +7754,7 @@ s32 dump_mgntframe_and_wait_ack_timeout(_adapter *padapter, struct xmit_frame *p
 		return -1;
 	}
 
-	_enter_critical_mutex(&pxmitpriv->ack_tx_mutex, NULL);
+	_enter_critical_mutex_lock(&pxmitpriv->ack_tx_mutex, NULL);
 	pxmitpriv->ack_tx = _TRUE;
 	pxmitpriv->seq_no = seq_no++;
 	pmgntframe->ack_report = 1;
