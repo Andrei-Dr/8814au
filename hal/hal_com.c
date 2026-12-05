@@ -1254,10 +1254,320 @@ Hal_MappingOutPipe(
 
 }
 
-void rtw_hal_reqtxrpt(_adapter *padapter, u8 macid)
+s32 rtw_hal_reqtxrpt(_adapter *padapter, u8 macid)
 {
 	if (padapter->hal_func.reqtxrpt)
-		padapter->hal_func.reqtxrpt(padapter, macid);
+		return padapter->hal_func.reqtxrpt(padapter, macid);
+
+	return _FAIL;
+}
+
+/* the firmware has counters for this station */
+static bool rtw_txrpt_sta_counted(_adapter *adapter, struct sta_info *sta)
+{
+	return sta->cmn.mac_id < MACID_NUM_SW_LIMIT
+	       && !is_broadcast_mac_addr(sta->cmn.mac_addr)
+	       && _rtw_memcmp(sta->cmn.mac_addr, adapter_mac_addr(adapter), ETH_ALEN) != _TRUE;
+}
+
+/* the firmware of this interface's device can be asked now */
+static bool rtw_txrpt_dev_ready(_adapter *adapter)
+{
+	struct pwrctrl_priv *pwrctl = adapter_to_pwrctl(adapter);
+
+	if (!adapter->hal_func.reqtxrpt)
+		return false;
+	if (rtw_is_surprise_removed(adapter) || rtw_is_drv_stopped(adapter)
+	    || !rtw_is_hw_init_completed(adapter))
+		return false;
+	if (pwrctl->bInSuspend || pwrctl->rf_pwrstate != rf_on)
+		return false;
+	/*
+	 * Not while the firmware is in power save: the link is idle then, so
+	 * the counters hardly move, and what was counted before is reported
+	 * by the next request after traffic resumes.
+	 */
+	if (pwrctl->bFwCurrentInPSMode == _TRUE)
+		return false;
+
+	return true;
+}
+
+/*
+ * Start a station's statistics again, at (re)association and when its entry
+ * is allocated. The new epoch tells a request that was open meanwhile that
+ * its answer is about the station as it was before (rtw_txrpt_same_sta()).
+ * Any context.
+ */
+void rtw_sta_stats_reset(_adapter *adapter, struct sta_info *sta)
+{
+	struct rtw_txrpt_ctl *ctl = &adapter_to_dvobj(adapter)->txrpt;
+	unsigned long flags;
+
+	spin_lock_irqsave(&ctl->lock, flags);
+	_rtw_memset(&sta->sta_stats, 0, sizeof(sta->sta_stats));
+	sta->sta_stats.tx_rpt_epoch = ++ctl->epoch;
+	spin_unlock_irqrestore(&ctl->lock, flags);
+}
+
+/* add what a report brought to a station's totals; ctl->lock held */
+static void rtw_txrpt_add(struct stainfo_stats *stats,
+	const struct rtw_txrpt_res *res, u8 got)
+{
+	stats->tx_ok_cnt += res->ok;
+	stats->tx_fail_cnt += res->fail;
+	stats->tx_retry_cnt += res->retry;
+	stats->tx_rpt_valid = rtw_txrpt_valid(stats->tx_rpt_valid, got);
+}
+
+/*
+ * A counts report that came after its request was given up, and whose it
+ * is; ctl->lock held. False if there is none.
+ */
+static bool rtw_txrpt_late_take(struct rtw_txrpt_ctl *ctl,
+	struct rtw_txrpt_late *late, struct rtw_txrpt_res *res)
+{
+	u8 macid;
+
+	if (!rtw_txrpt_take_late(&ctl->req, &macid, res))
+		return false;
+	*late = ctl->late;
+
+	return late->macid == macid;
+}
+
+/*
+ * Add such a report to the station it names, if that is still the station
+ * that was asked about. ctl->mutex held, ctl->lock not.
+ */
+static void rtw_txrpt_late_add(struct dvobj_priv *dvobj,
+	const struct rtw_txrpt_late *late, const struct rtw_txrpt_res *res)
+{
+	struct rtw_txrpt_ctl *ctl = &dvobj->txrpt;
+	struct sta_info *sta;
+	unsigned long flags;
+	_adapter *adapter;
+
+	if (late->iface_id >= dvobj->iface_nums)
+		return;
+	adapter = dvobj->padapters[late->iface_id];
+	if (!adapter)
+		return;
+
+	/* the hash lock is never taken inside ctl->lock */
+	sta = rtw_get_stainfo(&adapter->stapriv, late->mac);
+
+	spin_lock_irqsave(&ctl->lock, flags);
+	if (sta && rtw_txrpt_same_sta(true, late->macid, sta->cmn.mac_id,
+				      late->epoch, sta->sta_stats.tx_rpt_epoch))
+		rtw_txrpt_add(&sta->sta_stats, res, RTW_TXRPT_GOT_COUNTS);
+	spin_unlock_irqrestore(&ctl->lock, flags);
+}
+
+static void rtw_txrpt_fold_late(struct dvobj_priv *dvobj)
+{
+	struct rtw_txrpt_ctl *ctl = &dvobj->txrpt;
+	struct rtw_txrpt_late late;
+	struct rtw_txrpt_res res;
+	unsigned long flags;
+	bool have;
+
+	spin_lock_irqsave(&ctl->lock, flags);
+	have = rtw_txrpt_late_take(ctl, &late, &res);
+	spin_unlock_irqrestore(&ctl->lock, flags);
+
+	if (have)
+		rtw_txrpt_late_add(dvobj, &late, &res);
+}
+
+/*
+ * rtw_sta_tx_report - a station's transmit counters
+ * @mac: the station's address
+ * @rpt: the totals, may be NULL
+ *
+ * The firmware counts per MAC ID and reports only when asked, each count
+ * since the previous request (include/rtw_txrpt_req.h has the rules). The
+ * firmware is asked first, and its answer added to the totals, at most once
+ * per RTW_TXRPT_MIN_GAP_MS per station. A request hands two H2C commands to the firmware and waits for their two
+ * reports, RTW_TXRPT_WAIT_MS at most; handing a command over waits for the
+ * firmware to take the previous one, a few register reads as a rule and
+ * about 100 ms if the firmware does not. So nobody asks about a station
+ * more than once per RTW_TXRPT_BACKOFF_MS after a request whose reports did
+ * not both come or that could not be handed over, and not while the device
+ * is down or the firmware is in power save. Counts that did come are kept
+ * even if the other report is missing.
+ *
+ * Each count is 16 bits wide in the firmware: if more frames than that pass
+ * between two requests, the totals are a lower bound.
+ *
+ * Sleeps: process context only. Nothing pins the station's entry across
+ * the waits (the cfg80211 station handlers hold no reference either), so it
+ * is looked up by address once the request lock is held, and again after
+ * the wait: the answer is added to the station's totals only if it is still
+ * the station that was asked about (rtw_txrpt_same_sta()).
+ *
+ * Returns which totals are valid (RTW_TXRPT_GOT_*): each kind once a report
+ * of that kind has been added for this station.
+ */
+u8 rtw_sta_tx_report(_adapter *adapter, const u8 *mac,
+	struct rtw_sta_tx_report *rpt)
+{
+	struct dvobj_priv *dvobj = adapter_to_dvobj(adapter);
+	struct rtw_txrpt_ctl *ctl = &dvobj->txrpt;
+	struct stainfo_stats *stats;
+	struct sta_info *sta, *now;
+	struct rtw_txrpt_res res, late_res;
+	struct rtw_txrpt_late late;
+	unsigned long flags;
+	u8 macid = 0, got, out;
+	u32 epoch = 0;
+	u32 wait_ms;
+	u8 valid = 0;
+	bool have_late;
+	bool sent;
+	bool same;
+	bool ask;
+
+	if (rpt)
+		_rtw_memset(rpt, 0, sizeof(*rpt));
+
+	might_sleep();
+	/* not _enter_critical_mutex(): a signal must not skip the lock */
+	mutex_lock(&ctl->mutex);
+
+	rtw_txrpt_fold_late(dvobj);
+
+	/* by address, and only now: the wait for the lock may have been long */
+	sta = rtw_get_stainfo(&adapter->stapriv, mac);
+	if (!sta)
+		goto out;
+	stats = &sta->sta_stats;
+
+	if (!rtw_txrpt_sta_counted(adapter, sta) || !rtw_txrpt_dev_ready(adapter))
+		goto read;
+
+	spin_lock_irqsave(&ctl->lock, flags);
+	ask = rtw_txrpt_may_ask(stats->tx_rpt_asked, stats->tx_rpt_gave_up,
+				rtw_get_passing_time_ms(stats->tx_rpt_time),
+				ctl->settling,
+				rtw_get_passing_time_ms(ctl->settle_time));
+	if (ask) {
+		macid = sta->cmn.mac_id;
+		epoch = stats->tx_rpt_epoch;
+		rtw_txrpt_open(&ctl->req, macid);
+		reinit_completion(&ctl->done);
+	}
+	spin_unlock_irqrestore(&ctl->lock, flags);
+	if (!ask)
+		goto read;
+
+	sent = rtw_hal_reqtxrpt(adapter, macid) == _SUCCESS;
+	wait_ms = rtw_txrpt_wait_ms(sent);
+	if (wait_ms)
+		wait_for_completion_timeout(&ctl->done, msecs_to_jiffies(wait_ms));
+
+	/* the entry may have been freed and given to another peer meanwhile */
+	now = rtw_get_stainfo(&adapter->stapriv, mac);
+
+	spin_lock_irqsave(&ctl->lock, flags);
+	/*
+	 * A late counts report of an earlier request first: the close below
+	 * may make room for this request's, and ctl->late then names it.
+	 */
+	have_late = rtw_txrpt_late_take(ctl, &late, &late_res);
+	/* from here on a late retry report is dropped by its handler */
+	got = rtw_txrpt_close(&ctl->req, sent, &res);
+	out = rtw_txrpt_outcome(sent, got);
+	if (out & RTW_TXRPT_O_TIMEOUT)
+		ctl->timeouts++;
+	if (out & RTW_TXRPT_O_SETTLE) {
+		ctl->settling = 1;
+		ctl->settle_time = rtw_get_current_time();
+	}
+	if (sent && !(got & RTW_TXRPT_GOT_COUNTS)) {
+		/* whose counts report rtw_txrpt_fold_late() may still get */
+		ctl->late.iface_id = adapter->iface_id;
+		ctl->late.macid = macid;
+		ctl->late.epoch = epoch;
+		_rtw_memcpy(ctl->late.mac, mac, ETH_ALEN);
+	}
+	same = rtw_txrpt_same_sta(now == sta, macid, sta->cmn.mac_id, epoch,
+				  stats->tx_rpt_epoch);
+	if (same) {
+		stats->tx_rpt_time = rtw_get_current_time();
+		stats->tx_rpt_asked = 1;
+		stats->tx_rpt_gave_up = !!(out & RTW_TXRPT_O_BACKOFF);
+		rtw_txrpt_add(stats, &res, got);
+	}
+	spin_unlock_irqrestore(&ctl->lock, flags);
+
+	if (have_late)
+		rtw_txrpt_late_add(dvobj, &late, &late_res);
+	if (!same)
+		goto out;
+
+read:
+	spin_lock_irqsave(&ctl->lock, flags);
+	valid = stats->tx_rpt_valid;
+	if (rpt) {
+		rpt->ok = stats->tx_ok_cnt;
+		rpt->fail = stats->tx_fail_cnt;
+		rpt->retry = stats->tx_retry_cnt;
+	}
+	spin_unlock_irqrestore(&ctl->lock, flags);
+out:
+	mutex_unlock(&ctl->mutex);
+
+	return valid;
+}
+
+void rtw_txrpt_init(struct dvobj_priv *dvobj)
+{
+	struct rtw_txrpt_ctl *ctl = &dvobj->txrpt;
+
+	_rtw_mutex_init(&ctl->mutex);
+	_rtw_spinlock_init(&ctl->lock);
+	init_completion(&ctl->done);
+}
+
+void rtw_txrpt_deinit(struct dvobj_priv *dvobj)
+{
+	struct rtw_txrpt_ctl *ctl = &dvobj->txrpt;
+
+	_rtw_mutex_free(&ctl->mutex);
+	_rtw_spinlock_free(&ctl->lock);
+}
+
+/* the firmware's report of acknowledged and failed frames for a MAC ID */
+void rtw_txrpt_c2h_counts(struct dvobj_priv *dvobj, u8 macid, u16 ok, u16 fail)
+{
+	struct rtw_txrpt_ctl *ctl = &dvobj->txrpt;
+	unsigned long flags;
+
+	spin_lock_irqsave(&ctl->lock, flags);
+	if (rtw_txrpt_on_counts(&ctl->req, macid, ok, fail))
+		complete(&ctl->done);
+	spin_unlock_irqrestore(&ctl->lock, flags);
+}
+
+/*
+ * The firmware's report of retransmissions; it carries no MAC ID. @idx and
+ * @len are its first byte and its length, kept for the tx_stat proc file:
+ * the vendor header names two layouts told apart by that byte, and only the
+ * one read here was ever seen.
+ */
+void rtw_txrpt_c2h_retry(struct dvobj_priv *dvobj, u8 idx, u8 len, u16 retry)
+{
+	struct rtw_txrpt_ctl *ctl = &dvobj->txrpt;
+	unsigned long flags;
+
+	spin_lock_irqsave(&ctl->lock, flags);
+	ctl->retry_idx = idx;
+	ctl->retry_len = len;
+	ctl->retry_seen = 1;
+	if (rtw_txrpt_on_retry(&ctl->req, retry))
+		complete(&ctl->done);
+	spin_unlock_irqrestore(&ctl->lock, flags);
 }
 
 void rtw_hal_dump_macaddr(void *sel, _adapter *adapter)

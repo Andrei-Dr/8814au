@@ -17,6 +17,7 @@ typedef uint32_t u32;
 typedef uint64_t u64;
 
 #include "rtw_tx_rate_info.h"
+#include "rtw_txrpt_req.h"
 
 static unsigned long t_checks, t_failures;
 
@@ -167,11 +168,375 @@ static void test_rate_source(void)
 	      && RTW_TXR_SRC_NONE != RTW_TXR_SRC_REPORT);
 }
 
+static void test_txrpt_fixed(void)
+{
+	struct rtw_txrpt_req q;
+	struct rtw_txrpt_res r;
+
+	memset(&q, 0, sizeof(q));
+
+	/* no request open: nothing is taken, nothing completes */
+	CHECK(!rtw_txrpt_on_counts(&q, 0, 5, 1));
+	CHECK(!rtw_txrpt_on_retry(&q, 9));
+	memset(&r, 0xa5, sizeof(r));
+	CHECK(rtw_txrpt_close(&q, true, &r) == 0);
+	CHECK(r.ok == 0 && r.fail == 0 && r.retry == 0);
+
+	/* counts, then retry: the second report completes */
+	rtw_txrpt_open(&q, 3);
+	CHECK(!rtw_txrpt_on_counts(&q, 3, 100, 7));
+	CHECK(rtw_txrpt_on_retry(&q, 42));
+	CHECK(rtw_txrpt_close(&q, true, &r) == RTW_TXRPT_GOT_ALL);
+	CHECK(r.ok == 100 && r.fail == 7 && r.retry == 42);
+
+	/* retry, then counts */
+	rtw_txrpt_open(&q, 3);
+	CHECK(!rtw_txrpt_on_retry(&q, 1));
+	CHECK(rtw_txrpt_on_counts(&q, 3, 2, 3));
+	CHECK(rtw_txrpt_close(&q, true, &r) == RTW_TXRPT_GOT_ALL);
+	CHECK(r.ok == 2 && r.fail == 3 && r.retry == 1);
+
+	/* counts for another MAC ID are not this request's */
+	rtw_txrpt_open(&q, 3);
+	CHECK(!rtw_txrpt_on_counts(&q, 4, 1000, 1000));
+	CHECK(!rtw_txrpt_on_retry(&q, 6));
+	CHECK(rtw_txrpt_close(&q, true, &r) == RTW_TXRPT_GOT_RETRY);
+	CHECK(r.ok == 0 && r.fail == 0 && r.retry == 6);
+
+	/* a second report of a kind is not taken and does not complete */
+	rtw_txrpt_open(&q, 0);
+	CHECK(!rtw_txrpt_on_counts(&q, 0, 10, 1));
+	CHECK(!rtw_txrpt_on_counts(&q, 0, 500, 500));
+	CHECK(rtw_txrpt_on_retry(&q, 2));
+	CHECK(!rtw_txrpt_on_retry(&q, 900));
+	CHECK(rtw_txrpt_close(&q, true, &r) == RTW_TXRPT_GOT_ALL);
+	CHECK(r.ok == 10 && r.fail == 1 && r.retry == 2);
+
+	/* given up with the counts only: they are kept, the retry count is 0 */
+	rtw_txrpt_open(&q, 1);
+	CHECK(!rtw_txrpt_on_counts(&q, 1, 65535, 65535));
+	CHECK(rtw_txrpt_close(&q, true, &r) == RTW_TXRPT_GOT_COUNTS);
+	CHECK(r.ok == 65535 && r.fail == 65535 && r.retry == 0);
+
+	/* reports that come after the close are dropped */
+	CHECK(!rtw_txrpt_on_retry(&q, 77));
+	CHECK(!rtw_txrpt_on_counts(&q, 1, 8, 8));
+	CHECK(rtw_txrpt_close(&q, true, &r) == 0);
+	CHECK(r.ok == 0 && r.fail == 0 && r.retry == 0);
+
+	/* a new request starts empty: nothing of the last one is left */
+	rtw_txrpt_open(&q, 1);
+	CHECK(rtw_txrpt_close(&q, true, &r) == 0);
+	CHECK(r.ok == 0 && r.fail == 0 && r.retry == 0);
+	rtw_txrpt_open(&q, 2);
+	CHECK(!rtw_txrpt_on_retry(&q, 5));
+	rtw_txrpt_open(&q, 2);
+	CHECK(!rtw_txrpt_on_counts(&q, 2, 1, 1));
+	CHECK(rtw_txrpt_close(&q, true, &r) == RTW_TXRPT_GOT_COUNTS);
+	CHECK(r.retry == 0);
+}
+
+/* a counts report after its request was given up, and a request not sent */
+static void test_txrpt_late(void)
+{
+	struct rtw_txrpt_req q;
+	struct rtw_txrpt_res r;
+	u8 macid;
+
+	memset(&q, 0, sizeof(q));
+
+	/* nothing was given up: nothing is kept, nothing to take */
+	CHECK(!rtw_txrpt_on_counts(&q, 3, 5, 1));
+	macid = 0xee;
+	CHECK(!rtw_txrpt_take_late(&q, &macid, &r) && macid == 0xee);
+
+	/* given up without counts: the report that then comes is kept, once */
+	rtw_txrpt_open(&q, 3);
+	CHECK(!rtw_txrpt_on_retry(&q, 4));
+	CHECK(rtw_txrpt_close(&q, true, &r) == RTW_TXRPT_GOT_RETRY);
+	CHECK(!rtw_txrpt_take_late(&q, &macid, &r));
+	CHECK(!rtw_txrpt_on_counts(&q, 4, 9, 9));	/* another MAC ID: not it */
+	CHECK(!rtw_txrpt_take_late(&q, &macid, &r));
+	CHECK(!rtw_txrpt_on_counts(&q, 3, 70, 2));
+	CHECK(!rtw_txrpt_on_counts(&q, 3, 500, 500));	/* a second one: dropped */
+	memset(&r, 0xa5, sizeof(r));
+	CHECK(rtw_txrpt_take_late(&q, &macid, &r));
+	CHECK(macid == 3 && r.ok == 70 && r.fail == 2 && r.retry == 0);
+	CHECK(!rtw_txrpt_take_late(&q, &macid, &r));
+	CHECK(!rtw_txrpt_on_counts(&q, 3, 1, 1));	/* no longer waited for */
+	CHECK(!rtw_txrpt_take_late(&q, &macid, &r));
+
+	/* it comes while another station's request is open: still kept */
+	rtw_txrpt_open(&q, 3);
+	CHECK(rtw_txrpt_close(&q, true, &r) == 0);
+	rtw_txrpt_open(&q, 5);
+	CHECK(!rtw_txrpt_on_counts(&q, 3, 11, 12));
+	CHECK(!rtw_txrpt_on_counts(&q, 5, 21, 22));
+	CHECK(rtw_txrpt_on_retry(&q, 23));
+	CHECK(rtw_txrpt_close(&q, true, &r) == RTW_TXRPT_GOT_ALL);
+	CHECK(r.ok == 21 && r.fail == 22 && r.retry == 23);
+	CHECK(rtw_txrpt_take_late(&q, &macid, &r));
+	CHECK(macid == 3 && r.ok == 11 && r.fail == 12);
+
+	/*
+	 * It comes while the same station's next request is open: that
+	 * request takes it, and its own counts report is the one kept.
+	 */
+	rtw_txrpt_open(&q, 3);
+	CHECK(rtw_txrpt_close(&q, true, &r) == 0);
+	rtw_txrpt_open(&q, 3);
+	CHECK(!rtw_txrpt_on_counts(&q, 3, 1, 2));
+	CHECK(!rtw_txrpt_on_counts(&q, 3, 3, 4));
+	CHECK(rtw_txrpt_close(&q, true, &r) == RTW_TXRPT_GOT_COUNTS);
+	CHECK(r.ok == 1 && r.fail == 2);
+	CHECK(rtw_txrpt_take_late(&q, &macid, &r));
+	CHECK(macid == 3 && r.ok == 3 && r.fail == 4);
+
+	/* a request that got its counts leaves nothing to wait for */
+	rtw_txrpt_open(&q, 6);
+	CHECK(!rtw_txrpt_on_counts(&q, 6, 1, 1));
+	CHECK(rtw_txrpt_close(&q, true, &r) == RTW_TXRPT_GOT_COUNTS);
+	CHECK(!rtw_txrpt_on_counts(&q, 6, 8, 8));
+	CHECK(!rtw_txrpt_take_late(&q, &macid, &r));
+
+	/*
+	 * A request that was not sent: a retry report that came while it
+	 * was open is not its own and is dropped, counts for its MAC ID
+	 * are that station's and are kept. No report is waited for
+	 * afterwards.
+	 */
+	rtw_txrpt_open(&q, 7);
+	CHECK(!rtw_txrpt_on_retry(&q, 99));
+	CHECK(rtw_txrpt_on_counts(&q, 7, 98, 97));
+	memset(&r, 0xa5, sizeof(r));
+	CHECK(rtw_txrpt_close(&q, false, &r) == RTW_TXRPT_GOT_COUNTS);
+	CHECK(r.ok == 98 && r.fail == 97 && r.retry == 0);
+	rtw_txrpt_open(&q, 7);
+	CHECK(!rtw_txrpt_on_retry(&q, 99));
+	memset(&r, 0xa5, sizeof(r));
+	CHECK(rtw_txrpt_close(&q, false, &r) == 0);
+	CHECK(r.ok == 0 && r.fail == 0 && r.retry == 0);
+	rtw_txrpt_open(&q, 7);
+	CHECK(rtw_txrpt_close(&q, false, &r) == 0);
+	CHECK(!rtw_txrpt_on_counts(&q, 7, 5, 5));
+	CHECK(!rtw_txrpt_take_late(&q, &macid, &r));
+}
+
+/* when a station is asked: over the times around every threshold */
+static void test_txrpt_pacing(void)
+{
+	static const u32 t[] = {
+		0, 1, RTW_TXRPT_SETTLE_MS - 1, RTW_TXRPT_SETTLE_MS,
+		RTW_TXRPT_MIN_GAP_MS - 1, RTW_TXRPT_MIN_GAP_MS,
+		RTW_TXRPT_BACKOFF_MS - 1, RTW_TXRPT_BACKOFF_MS, 0xffffffffu,
+	};
+	unsigned int a, b, v;
+
+	/* the numbers the rules are stated with */
+	CHECK(RTW_TXRPT_MIN_GAP_MS == 1000 && RTW_TXRPT_BACKOFF_MS == 5000);
+	CHECK(RTW_TXRPT_SETTLE_MS == 250 && RTW_TXRPT_WAIT_MS == 60);
+
+	for (a = 0; a < sizeof(t) / sizeof(t[0]); a++)
+		for (b = 0; b < sizeof(t) / sizeof(t[0]); b++)
+			for (v = 0; v < 8; v++) {
+				bool asked = v & 1, gave_up = v & 2;
+				bool settling = v & 4;
+				bool want;
+
+				if (settling && t[b] < 250)
+					want = false;
+				else if (!asked)
+					want = true;
+				else if (gave_up)
+					want = t[a] >= 5000;
+				else
+					want = t[a] >= 1000;
+				CHECK(rtw_txrpt_may_ask(asked, gave_up, t[a],
+							settling, t[b]) == want);
+			}
+
+	/* a request that was not sent is not waited for */
+	CHECK(rtw_txrpt_wait_ms(true) == 60);
+	CHECK(rtw_txrpt_wait_ms(false) == 0);
+}
+
+/* what follows from a closed request, over every input */
+static void test_txrpt_outcome(void)
+{
+	unsigned int sent, got;
+
+	for (sent = 0; sent < 2; sent++)
+		for (got = 0; got < 4; got++) {
+			u8 out = rtw_txrpt_outcome(sent, (u8)got);
+			bool all = got == RTW_TXRPT_GOT_ALL;
+
+			/* counted only if it was sent and a report is missing */
+			CHECK(!!(out & RTW_TXRPT_O_TIMEOUT) == (sent && !all));
+			/* backed off whenever it was not answered in full */
+			CHECK(!!(out & RTW_TXRPT_O_BACKOFF) == !all);
+			/* the device settles only while a retry report is out */
+			CHECK(!!(out & RTW_TXRPT_O_SETTLE)
+			      == (sent && !(got & RTW_TXRPT_GOT_RETRY)));
+			CHECK(!(out & ~(RTW_TXRPT_O_TIMEOUT | RTW_TXRPT_O_BACKOFF
+					| RTW_TXRPT_O_SETTLE)));
+		}
+	CHECK(RTW_TXRPT_O_TIMEOUT != RTW_TXRPT_O_BACKOFF
+	      && RTW_TXRPT_O_BACKOFF != RTW_TXRPT_O_SETTLE
+	      && RTW_TXRPT_O_TIMEOUT != RTW_TXRPT_O_SETTLE);
+}
+
+/* the station re-check and which totals are valid */
+static void test_txrpt_sta(void)
+{
+	unsigned int v, got;
+
+	for (v = 0; v < 8; v++) {
+		bool same_entry = v & 1, same_macid = v & 2, same_epoch = v & 4;
+
+		CHECK(rtw_txrpt_same_sta(same_entry, 7, same_macid ? 7 : 8,
+					 100, same_epoch ? 100 : 101)
+		      == (same_entry && same_macid && same_epoch));
+	}
+	CHECK(rtw_txrpt_same_sta(true, 0, 0, 0xffffffffu, 0xffffffffu));
+	CHECK(!rtw_txrpt_same_sta(true, 0, 0, 0xffffffffu, 0));
+
+	for (v = 0; v < 4; v++)
+		for (got = 0; got < 4; got++)
+			CHECK(rtw_txrpt_valid((u8)v, (u8)got) == (v | got));
+	/* the counts alone do not make the retry total valid, nor the reverse */
+	CHECK(!(rtw_txrpt_valid(0, RTW_TXRPT_GOT_COUNTS) & RTW_TXRPT_GOT_RETRY));
+	CHECK(!(rtw_txrpt_valid(0, RTW_TXRPT_GOT_RETRY) & RTW_TXRPT_GOT_COUNTS));
+	CHECK(rtw_txrpt_valid(0, 0) == 0);
+}
+
+static u64 rnd_state = 0x9e3779b97f4a7c15ULL;
+
+static u32 rnd(void)
+{
+	rnd_state = rnd_state * 6364136223846793005ULL + 1442695040888963407ULL;
+	return (u32)(rnd_state >> 33);
+}
+
+/*
+ * Random open / report / close sequences against a model that keeps, per
+ * request, the first report of each kind that is addressed to it, no retry
+ * report for a request that was not sent, and aside the one counts report that
+ * comes for the last request closed without one. What the closes and the
+ * late reports return must add up to exactly what the model took.
+ */
+static void test_txrpt_random(unsigned int rounds)
+{
+	struct rtw_txrpt_req q;
+	struct rtw_txrpt_res r;
+	bool m_open = false, m_counts = false, m_retry = false, done, sent;
+	bool m_lwait = false, m_lhave = false;
+	u8 m_macid = 0, m_last = 0, m_lmacid = 0, got, want, lm;
+	u16 m_ok = 0, m_fail = 0, m_rty = 0, m_lok = 0, m_lfail = 0;
+	u64 sum = 0, m_sum = 0, late = 0;
+
+	memset(&q, 0, sizeof(q));
+	while (rounds--) {
+		u8 macid = rnd() % 3;
+		u16 a = (u16)rnd(), b = (u16)rnd();
+
+		switch (rnd() % 5) {
+		case 0:
+			rtw_txrpt_open(&q, macid);
+			m_open = true;
+			m_counts = m_retry = false;
+			m_macid = m_last = macid;
+			break;
+		case 1:
+			done = rtw_txrpt_on_counts(&q, macid, a, b);
+			if (m_open && !m_counts && macid == m_macid) {
+				m_counts = true;
+				m_ok = a;
+				m_fail = b;
+				CHECK(done == m_retry);
+			} else {
+				CHECK(!done);
+				if (m_lwait && !m_lhave && macid == m_lmacid) {
+					m_lhave = true;
+					m_lok = a;
+					m_lfail = b;
+				}
+			}
+			break;
+		case 2:
+			done = rtw_txrpt_on_retry(&q, a);
+			if (m_open && !m_retry) {
+				m_retry = true;
+				m_rty = a;
+				CHECK(done == m_counts);
+			} else {
+				CHECK(!done);
+			}
+			break;
+		case 3:
+			memset(&r, 0xa5, sizeof(r));
+			lm = 0xee;
+			if (rtw_txrpt_take_late(&q, &lm, &r)) {
+				CHECK(m_lhave && lm == m_lmacid);
+				CHECK(r.ok == m_lok && r.fail == m_lfail && r.retry == 0);
+				sum += (u64)r.ok + r.fail;
+				m_sum += (u64)m_lok + m_lfail;
+				late++;
+			} else {
+				CHECK(!m_lhave && lm == 0xee);
+			}
+			m_lhave = false;
+			if (lm != 0xee)
+				m_lwait = false;
+			break;
+		default:
+			sent = rnd() % 4 != 0;
+			memset(&r, 0xa5, sizeof(r));
+			got = rtw_txrpt_close(&q, sent, &r);
+			want = (m_open && m_counts ? RTW_TXRPT_GOT_COUNTS : 0)
+			       | (m_open && m_retry ? RTW_TXRPT_GOT_RETRY : 0);
+			if (!sent)
+				want &= RTW_TXRPT_GOT_COUNTS;
+			CHECK(got == want);
+			if (want & RTW_TXRPT_GOT_COUNTS) {
+				CHECK(r.ok == m_ok && r.fail == m_fail);
+				m_sum += (u64)m_ok + m_fail;
+			} else {
+				CHECK(r.ok == 0 && r.fail == 0);
+			}
+			if (want & RTW_TXRPT_GOT_RETRY) {
+				CHECK(r.retry == m_rty);
+				m_sum += m_rty;
+			} else {
+				CHECK(r.retry == 0);
+			}
+			sum += (u64)r.ok + r.fail + r.retry;
+			/*
+			 * Closing with no request open names the MAC ID of
+			 * the last one opened: the caller always opens first.
+			 */
+			if (sent && !(want & RTW_TXRPT_GOT_COUNTS) && !m_lhave) {
+				m_lwait = true;
+				m_lmacid = m_last;
+			}
+			m_open = m_counts = m_retry = false;
+			break;
+		}
+	}
+	CHECK(sum == m_sum);
+	CHECK(late > 100);	/* the path was walked */
+}
+
 int main(void)
 {
 	test_rate_fixed();
 	test_rate_all();
 	test_rate_source();
+	test_txrpt_fixed();
+	test_txrpt_late();
+	test_txrpt_pacing();
+	test_txrpt_outcome();
+	test_txrpt_sta();
+	test_txrpt_random(2000000);
 
 	printf("%lu checks, %lu failures\n", t_checks, t_failures);
 	return t_failures ? 1 : 0;

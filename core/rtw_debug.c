@@ -1042,6 +1042,10 @@ int proc_get_rx_stat(struct seq_file *m, void *v)
 	return 0;
 }
 
+/*
+ * The transmit counters of every station of the interface, refreshed from
+ * the firmware: totals since the station's entry was set up.
+ */
 int proc_get_tx_stat(struct seq_file *m, void *v)
 {
 	_irqL	irqL;
@@ -1050,14 +1054,12 @@ int proc_get_tx_stat(struct seq_file *m, void *v)
 	_adapter *adapter = (_adapter *)rtw_netdev_priv(dev);
 	struct sta_info *psta = NULL;
 	u8 sta_mac[NUM_STA][ETH_ALEN] = {{0}};
-	uint mac_id[NUM_STA];
-	struct stainfo_stats	*pstats = NULL;
 	struct sta_priv	*pstapriv = &(adapter->stapriv);
-	struct sta_priv	*pstapriv_primary = &(GET_PRIMARY_ADAPTER(adapter))->stapriv;
+	struct rtw_txrpt_ctl *ctl = &adapter_to_dvobj(adapter)->txrpt;
+	struct rtw_sta_tx_report rpt;
 	u32 i, macid_rec_idx = 0;
 	u8 bc_addr[ETH_ALEN] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
 	u8 null_addr[ETH_ALEN] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
-	struct submit_ctx gotc2h;
 
 	_enter_critical_bh(&pstapriv->sta_hash_lock, &irqL);
 	for (i = 0; i < NUM_STA; i++) {
@@ -1066,49 +1068,36 @@ int proc_get_tx_stat(struct seq_file *m, void *v)
 		while ((rtw_end_of_queue_search(phead, plist)) == _FALSE) {
 			psta = LIST_CONTAINOR(plist, struct sta_info, hash_list);
 			plist = get_next(plist);
-			if ((_rtw_memcmp(psta->cmn.mac_addr, bc_addr, ETH_ALEN) !=  _TRUE)
+			if (macid_rec_idx < NUM_STA
+				&& (_rtw_memcmp(psta->cmn.mac_addr, bc_addr, ETH_ALEN) !=  _TRUE)
 				&& (_rtw_memcmp(psta->cmn.mac_addr, null_addr, ETH_ALEN) != _TRUE)
 				&& (_rtw_memcmp(psta->cmn.mac_addr, adapter_mac_addr(adapter), ETH_ALEN) != _TRUE)) {
 				_rtw_memcpy(&sta_mac[macid_rec_idx][0], psta->cmn.mac_addr, ETH_ALEN);
-				mac_id[macid_rec_idx] = psta->cmn.mac_id;
 				macid_rec_idx++;
 			}
 		}
 	}
 	_exit_critical_bh(&pstapriv->sta_hash_lock, &irqL);
+	RTW_PRINT_SEL(m, "timeouts: %u\n", ctl->timeouts);
+	if (ctl->retry_seen)
+		RTW_PRINT_SEL(m, "last retry report: first byte 0x%02x, %u bytes\n",
+			ctl->retry_idx, ctl->retry_len);
 	for (i = 0; i < macid_rec_idx; i++) {
-		_rtw_memcpy(pstapriv_primary->c2h_sta_mac, &sta_mac[i][0], ETH_ALEN);
-		pstapriv_primary->c2h_adapter_id = adapter->iface_id;
-		rtw_sctx_init(&gotc2h, 60);
-		pstapriv_primary->gotc2h = &gotc2h;
-		rtw_hal_reqtxrpt(adapter, mac_id[i]);
-		if (rtw_sctx_wait(&gotc2h, __func__)) {
-			psta = rtw_get_stainfo(pstapriv, &sta_mac[i][0]);
-			if(psta) {
-				pstats = &psta->sta_stats;
-#ifndef ROKU_PRIVATE
-				RTW_PRINT_SEL(m, "data_sent_cnt :\t%u\n", pstats->tx_ok_cnt + pstats->tx_fail_cnt);
-				RTW_PRINT_SEL(m, "success_cnt :\t%u\n", pstats->tx_ok_cnt);
-				RTW_PRINT_SEL(m, "failure_cnt :\t%u\n", pstats->tx_fail_cnt);
-				RTW_PRINT_SEL(m, "retry_cnt :\t%u\n\n", pstats->tx_retry_cnt);
-#else
-				RTW_PRINT_SEL(m, "MAC: " MAC_FMT " sent: %u fail: %u retry: %u\n",
-				MAC_ARG(&sta_mac[i][0]), pstats->tx_ok_cnt, pstats->tx_fail_cnt, pstats->tx_retry_cnt);
-#endif /* ROKU_PRIVATE */
-
-			} else
-				RTW_PRINT_SEL(m, "STA is gone\n");
-		} else {
-			//to avoid c2h modify counters
-			pstapriv_primary->gotc2h = NULL;
-			_rtw_memset(pstapriv_primary->c2h_sta_mac, 0, ETH_ALEN);
-			pstapriv_primary->c2h_adapter_id = CONFIG_IFACE_NUMBER;
-			RTW_PRINT_SEL(m, "Warming : Query timeout, operation abort!!\n");
-			break;
+		if (!(rtw_sta_tx_report(adapter, &sta_mac[i][0], &rpt)
+		      & RTW_TXRPT_GOT_COUNTS)) {
+			RTW_PRINT_SEL(m, "MAC: " MAC_FMT " no report yet\n", MAC_ARG(&sta_mac[i][0]));
+			continue;
 		}
-		pstapriv_primary->gotc2h = NULL;
-		_rtw_memset(pstapriv_primary->c2h_sta_mac, 0, ETH_ALEN);
-		pstapriv_primary->c2h_adapter_id = CONFIG_IFACE_NUMBER;
+#ifndef ROKU_PRIVATE
+		RTW_PRINT_SEL(m, "MAC: " MAC_FMT "\n", MAC_ARG(&sta_mac[i][0]));
+		RTW_PRINT_SEL(m, "data_sent_cnt :\t%llu\n", rpt.ok + rpt.fail);
+		RTW_PRINT_SEL(m, "success_cnt :\t%llu\n", rpt.ok);
+		RTW_PRINT_SEL(m, "failure_cnt :\t%llu\n", rpt.fail);
+		RTW_PRINT_SEL(m, "retry_cnt :\t%llu\n\n", rpt.retry);
+#else
+		RTW_PRINT_SEL(m, "MAC: " MAC_FMT " sent: %llu fail: %llu retry: %llu\n",
+			MAC_ARG(&sta_mac[i][0]), rpt.ok, rpt.fail, rpt.retry);
+#endif /* ROKU_PRIVATE */
 	}
 	return 0;
 }

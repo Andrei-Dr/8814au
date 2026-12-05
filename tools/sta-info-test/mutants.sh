@@ -81,5 +81,111 @@ mutant "initial rate for a MAC ID that has none" $R \
 mutant "report taken before one came" $R \
 	's/return reported \? RTW_TXR_SRC_REPORT : RTW_TXR_SRC_NONE;/return RTW_TXR_SRC_REPORT;/'
 
+Q=rtw_txrpt_req.h
+mutant "counts taken with no request open" $Q \
+	's/if \(!req->open \|\| macid != req->macid/if (macid != req->macid/'
+mutant "counts taken for another MAC ID" $Q \
+	's/if \(!req->open \|\| macid != req->macid\n\t    \|\|/if (!req->open ||/'
+mutant "second counts report overwrites the first" $Q \
+	's/if \(!req->open \|\| macid != req->macid\n\t    \|\| \(req->got & RTW_TXRPT_GOT_COUNTS\)\)/if (!req->open || macid != req->macid)/'
+mutant "retry taken with no request open" $Q \
+	's/if \(!req->open \|\| \(req->got & RTW_TXRPT_GOT_RETRY\)\)/if (req->got & RTW_TXRPT_GOT_RETRY)/'
+mutant "second retry report overwrites the first" $Q \
+	's/if \(!req->open \|\| \(req->got & RTW_TXRPT_GOT_RETRY\)\)/if (!req->open)/'
+mutant "counts alone complete the request" $Q \
+	's/req->got \|= RTW_TXRPT_GOT_COUNTS;\n\n\treturn req->got == RTW_TXRPT_GOT_ALL;/req->got |= RTW_TXRPT_GOT_COUNTS;\n\n\treturn true;/'
+mutant "retry alone completes the request" $Q \
+	's/req->got \|= RTW_TXRPT_GOT_RETRY;\n\n\treturn req->got == RTW_TXRPT_GOT_ALL;/req->got |= RTW_TXRPT_GOT_RETRY;\n\n\treturn true;/'
+mutant "request never completes" $Q \
+	's/return req->got == RTW_TXRPT_GOT_ALL;/return false;/g'
+mutant "close leaves the request open" $Q \
+	's/\treq->open = 0;\n\treq->got = 0;\n/\treq->got = 0;\n/'
+mutant "close reports counts that did not come" $Q \
+	's/res->ok = \(got & RTW_TXRPT_GOT_COUNTS\) \? req->ok : 0;/res->ok = req->ok;/'
+mutant "close reports a retry count that did not come" $Q \
+	's/res->retry = \(got & RTW_TXRPT_GOT_RETRY\) \? req->retry : 0;/res->retry = req->retry;/'
+mutant "open keeps the last request's reports" $Q \
+	's/\treq->macid = macid;\n\treq->got = 0;\n/\treq->macid = macid;\n/'
+mutant "open does not open" $Q \
+	's/\treq->retry = 0;\n\treq->open = 1;\n/\treq->retry = 0;\n/'
+mutant "unsent request keeps the retry report that came" $Q \
+	's/\tif \(!sent\)\n\t\tgot &= RTW_TXRPT_GOT_COUNTS;\n//'
+mutant "unsent request drops the counts that came" $Q \
+	's/\t\tgot &= RTW_TXRPT_GOT_COUNTS;\n/\t\tgot = 0;\n/'
+mutant "late counts report dropped" $Q \
+	's/\t\t\treq->late_have = 1;\n//'
+mutant "late counts report kept though none is waited for" $Q \
+	's/if \(req->late_wait && !req->late_have/if (!req->late_have/'
+mutant "second late counts report overwrites the first" $Q \
+	's/if \(req->late_wait && !req->late_have\n\t\t    && macid/if (req->late_wait\n\t\t    \&\& macid/'
+mutant "late counts report of another MAC ID kept" $Q \
+	's/ && !req->late_have\n\t\t    && macid == req->late_macid\)/ \&\& !req->late_have)/'
+mutant "unsent request waits for a late report" $Q \
+	's/if \(sent && !\(got & RTW_TXRPT_GOT_COUNTS\) && !req->late_have\)/if (!(got \& RTW_TXRPT_GOT_COUNTS) \&\& !req->late_have)/'
+mutant "request that got its counts waits for a late report" $Q \
+	's/if \(sent && !\(got & RTW_TXRPT_GOT_COUNTS\) && !req->late_have\)/if (sent \&\& !req->late_have)/'
+mutant "a new wait renames a kept late report" $Q \
+	's/if \(sent && !\(got & RTW_TXRPT_GOT_COUNTS\) && !req->late_have\)/if (sent \&\& !(got \& RTW_TXRPT_GOT_COUNTS))/'
+mutant "late report taken though none came" $Q \
+	's/\tif \(!req->late_have\)\n\t\treturn false;\n//'
+mutant "late report taken twice" $Q \
+	's/\treq->late_have = 0;\n\treq->late_wait = 0;\n/\treq->late_wait = 0;\n/'
+mutant "late report still waited for after it was taken" $Q \
+	's/\treq->late_have = 0;\n\treq->late_wait = 0;\n/\treq->late_have = 0;\n/'
+mutant "late report carries a retry count" $Q \
+	's/\tres->retry = 0;\n\treq->late_have = 0;/\treq->late_have = 0;/'
+
+# when a station is asked
+mutant "station asked without the one-second gap" $Q \
+	's/gap = RTW_TXRPT_MIN_GAP_MS;/gap = 0;/'
+mutant "one-second gap is not one second" $Q \
+	's/#define RTW_TXRPT_MIN_GAP_MS\t1000\n/#define RTW_TXRPT_MIN_GAP_MS\t999\n/'
+mutant "no backoff after a request given up" $Q \
+	's/\tif \(gave_up\)\n\t\tgap = RTW_TXRPT_BACKOFF_MS;\n\telse\n\t\tgap = /\tgap = /'
+mutant "backoff is not five seconds" $Q \
+	's/#define RTW_TXRPT_BACKOFF_MS\t5000\n/#define RTW_TXRPT_BACKOFF_MS\t1000\n/'
+mutant "gap comparison inverted" $Q \
+	's/return since_ask_ms >= gap;/return since_ask_ms < gap;/'
+mutant "asked one millisecond late" $Q \
+	's/return since_ask_ms >= gap;/return since_ask_ms > gap;/'
+mutant "station never asked before waits for a gap" $Q \
+	's/\tif \(!asked\)\n\t\treturn true;\n//'
+mutant "settle time ignored" $Q \
+	's/\tif \(settling && since_settle_ms < RTW_TXRPT_SETTLE_MS\)\n\t\treturn false;\n//'
+mutant "settle time never ends" $Q \
+	's/if \(settling && since_settle_ms < RTW_TXRPT_SETTLE_MS\)/if (settling)/'
+mutant "settle time applies though nothing settles" $Q \
+	's/if \(settling && since_settle_ms < RTW_TXRPT_SETTLE_MS\)/if (since_settle_ms < RTW_TXRPT_SETTLE_MS)/'
+mutant "request not sent is waited for" $Q \
+	's/return sent \? RTW_TXRPT_WAIT_MS : 0;/return RTW_TXRPT_WAIT_MS;/'
+mutant "request sent is not waited for" $Q \
+	's/return sent \? RTW_TXRPT_WAIT_MS : 0;/return 0;/'
+
+# what follows from a closed request
+mutant "request not sent counted as a timeout" $Q \
+	's/\tif \(sent\) \{\n\t\tout \|= RTW_TXRPT_O_TIMEOUT;/\tout |= RTW_TXRPT_O_TIMEOUT;\n\tif (sent) {/'
+mutant "timeout not counted" $Q \
+	's/\t\tout \|= RTW_TXRPT_O_TIMEOUT;\n//'
+mutant "complete request treated as given up" $Q \
+	's/\tif \(got == RTW_TXRPT_GOT_ALL\)\n\t\treturn 0;\n\n\tout = /\tout = /'
+mutant "failed hand-over not backed off" $Q \
+	's/\tout = RTW_TXRPT_O_BACKOFF;/\tout = sent ? RTW_TXRPT_O_BACKOFF : 0;/'
+mutant "no settle time after a missing retry report" $Q \
+	's/\t\tif \(!\(got & RTW_TXRPT_GOT_RETRY\)\)\n\t\t\tout \|= RTW_TXRPT_O_SETTLE;\n//'
+mutant "settle time after every timeout" $Q \
+	's/\t\tif \(!\(got & RTW_TXRPT_GOT_RETRY\)\)\n\t\t\tout \|= RTW_TXRPT_O_SETTLE;/\t\tout |= RTW_TXRPT_O_SETTLE;/'
+
+# the station re-check and the valid totals
+mutant "answer added to an entry the address no longer leads to" $Q \
+	's/return same_entry && macid_asked == macid_now/return macid_asked == macid_now/'
+mutant "answer added though the MAC ID changed" $Q \
+	's/return same_entry && macid_asked == macid_now\n\t       && epoch_asked/return same_entry\n\t       \&\& epoch_asked/'
+mutant "answer added though the statistics started again" $Q \
+	's/ && macid_asked == macid_now\n\t       && epoch_asked == epoch_now;/ \&\& macid_asked == macid_now;/'
+mutant "retry total valid once the counts came" $Q \
+	's/return valid \| \(got & RTW_TXRPT_GOT_ALL\);/return valid | (got ? RTW_TXRPT_GOT_ALL : 0);/'
+mutant "valid totals forgotten" $Q \
+	's/return valid \| \(got & RTW_TXRPT_GOT_ALL\);/return got \& RTW_TXRPT_GOT_ALL;/'
+
 echo "$((total - fail)) of $total mutants killed"
 [ "$fail" -eq 0 ]

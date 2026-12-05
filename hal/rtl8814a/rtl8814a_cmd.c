@@ -246,16 +246,25 @@ Set_RA_LDPC_8814(
 	/* RTW_INFO("MacId %d bLDPC %d\n", psta->cmn.mac_id, bLDPC); */
 }
 
-void rtl8814_req_txrpt_cmd(PADAPTER padapter, u8 macid)
+/*
+ * Ask the firmware for a MAC ID's TX counters: one command for the
+ * acknowledged and failed counts, one for the retry count. _FAIL if the
+ * first could not be handed over, so that no answer is waited for; if only
+ * the second fails, the counts still come.
+ */
+s32 rtl8814_req_txrpt_cmd(PADAPTER padapter, u8 macid)
 {
 	u8 u1H2CApReqRptParm[H2C_AP_REQ_TXRPT_LEN] = {0};
 
 	SET_8814A_H2CCMD_TXREP_PARM_STA1(u1H2CApReqRptParm, macid);
 	SET_8814A_H2CCMD_TXREP_PARM_STA2(u1H2CApReqRptParm, 0xff);
 	SET_8814A_H2CCMD_TXREP_PARM_RTY(u1H2CApReqRptParm, 0x00);
-	FillH2CCmd_8814(padapter, H2C_AP_REQ_TXRPT, H2C_AP_REQ_TXRPT_LEN, u1H2CApReqRptParm);
+	if (FillH2CCmd_8814(padapter, H2C_AP_REQ_TXRPT, H2C_AP_REQ_TXRPT_LEN, u1H2CApReqRptParm) != _SUCCESS)
+		return _FAIL;
 	SET_8814A_H2CCMD_TXREP_PARM_RTY(u1H2CApReqRptParm, 0x02);
 	FillH2CCmd_8814(padapter, H2C_AP_REQ_TXRPT, H2C_AP_REQ_TXRPT_LEN, u1H2CApReqRptParm);
+
+	return _SUCCESS;
 }
 
 void rtl8814_set_FwPwrMode_cmd(PADAPTER padapter, u8 PSMode)
@@ -647,6 +656,10 @@ C2HTxFeedbackHandler_8814(
 #endif
 }
 
+/*
+ * The two answers to rtl8814_req_txrpt_cmd(). The C2H parser hands on only
+ * reports long enough for these fields (rtl8814a_c2h_min_plen()).
+ */
 static void
 C2HTxRPTHandler_8814(
 		PADAPTER	Adapter,
@@ -654,39 +667,10 @@ C2HTxRPTHandler_8814(
 		u8			CmdLen
 )
 {
-	_irqL	 irqL;
-	u8 macid = 0, IniRate = 0;
-	u16 TxOK = 0, TxFail = 0;
-	struct sta_priv	*pstapriv = &(GET_PRIMARY_ADAPTER(Adapter))->stapriv, *pstapriv_original = NULL;
-	struct sta_info *psta = NULL;
-	struct sta_info *pbcmc_stainfo = rtw_get_bcmc_stainfo(Adapter);
-	_list	*plist, *phead;
-	PADAPTER	adapter_ognl = NULL;
-
-	if(!pstapriv->gotc2h) {
-		RTW_WARN("%s,%d: No gotc2h!\n", __FUNCTION__, __LINE__);
-		return;
-	}
-	
-	adapter_ognl = rtw_get_iface_by_id(GET_PRIMARY_ADAPTER(Adapter), pstapriv->c2h_adapter_id);
-	if(!adapter_ognl) {
-		RTW_WARN("%s: No adapter!\n", __FUNCTION__);
-		return;
-	}
-
-	psta = rtw_get_stainfo(&adapter_ognl->stapriv, pstapriv->c2h_sta_mac);
-	if (!psta) {
-		RTW_WARN("%s: No corresponding sta_info!\n", __FUNCTION__);
-		return;
-	}
-	
-	macid = GET_8814A_C2H_TC2H_APREQ_TXRPT_MACID1(CmdBuf);
-	TxOK = GET_8814A_C2H_TC2H_APREQ_TXRPT_TXOK1(CmdBuf);
-	TxFail = GET_8814A_C2H_TC2H_APREQ_TXRPT_TXFAIL1(CmdBuf);
-	IniRate = GET_8814A_C2H_TC2H_APREQ_TXRPT_INIRATE1(CmdBuf);
-	psta->sta_stats.tx_ok_cnt = TxOK;
-	psta->sta_stats.tx_fail_cnt = TxFail;
-
+	rtw_txrpt_c2h_counts(adapter_to_dvobj(Adapter),
+		GET_8814A_C2H_TC2H_APREQ_TXRPT_MACID1(CmdBuf),
+		GET_8814A_C2H_TC2H_APREQ_TXRPT_TXOK1(CmdBuf),
+		GET_8814A_C2H_TC2H_APREQ_TXRPT_TXFAIL1(CmdBuf));
 }
 
 static void
@@ -696,30 +680,9 @@ C2HSPC_STAT_8814(
 		u8			CmdLen
 )
 {
-	_irqL	 irqL;
-	struct sta_priv	*pstapriv = &(GET_PRIMARY_ADAPTER(Adapter))->stapriv;
-	struct sta_info *psta = NULL;
-	_list	*plist, *phead;
-	PADAPTER	adapter_ognl = NULL;
-
-	if(!pstapriv->gotc2h) {
-		RTW_WARN("%s, %d: No gotc2h!\n", __FUNCTION__, __LINE__);
-		return;
-	}
-	
-	adapter_ognl = rtw_get_iface_by_id(GET_PRIMARY_ADAPTER(Adapter), pstapriv->c2h_adapter_id);
-	if(!adapter_ognl) {
-		RTW_WARN("%s: No adapter!\n", __FUNCTION__);
-		return;
-	}
-
-	psta = rtw_get_stainfo(&adapter_ognl->stapriv, pstapriv->c2h_sta_mac);
-	if (!psta) {
-		RTW_WARN("%s: No corresponding sta_info!\n", __FUNCTION__);
-		return;
-	}
-	psta->sta_stats.tx_retry_cnt = GET_8814A_C2H_SPC_STAT_TYPEB_RETRY1(CmdBuf);
-	rtw_sctx_done(&pstapriv->gotc2h);
+	rtw_txrpt_c2h_retry(adapter_to_dvobj(Adapter),
+		GET_8814A_C2H_SPC_STAT_IDX(CmdBuf), CmdLen,
+		GET_8814A_C2H_SPC_STAT_TYPEB_RETRY1(CmdBuf));
 }
 
 s32 c2h_handler_8814a(_adapter *adapter, u8 id, u8 seq, u8 plen, u8 *payload)

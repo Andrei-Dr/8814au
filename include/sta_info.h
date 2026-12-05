@@ -155,9 +155,20 @@ struct	stainfo_stats	{
 	u64 last_rx_data_uc_pkts; /* For Read & Clear requirement in proc_get_rx_stat() */
 	u32 duplicate_cnt;	/* Read & Clear, in proc_get_rx_stat() */
 	u32 rxratecnt[128];	/* Read & Clear, in proc_get_rx_stat() */
-	u32 tx_ok_cnt;		/* Read & Clear, in proc_get_tx_stat() */
-	u32 tx_fail_cnt;	/* Read & Clear, in proc_get_tx_stat() */
-	u32 tx_retry_cnt;	/* Read & Clear, in proc_get_tx_stat() */
+	/*
+	 * Totals of the firmware's TX reports for this station, counted and
+	 * read through rtw_sta_tx_report() (hal/hal_com.c) under
+	 * dvobj->txrpt.lock. They start again from 0 where this whole struct
+	 * is cleared, at (re)association: rtw_sta_stats_reset(), nothing else.
+	 */
+	u64 tx_ok_cnt;		/* frames the peer acknowledged */
+	u64 tx_fail_cnt;	/* frames given up on */
+	u64 tx_retry_cnt;	/* retransmissions */
+	systime tx_rpt_time;	/* when the firmware was last asked */
+	u32 tx_rpt_epoch;	/* which start of these statistics this is */
+	u8 tx_rpt_asked;	/* tx_rpt_time is set */
+	u8 tx_rpt_gave_up;	/* the last request's reports did not both come */
+	u8 tx_rpt_valid;	/* RTW_TXRPT_GOT_*: a report of that kind was added */
 #ifdef CONFIG_RTW_MESH
 	u32 rx_hwmp_pkts;
 	u32 last_rx_hwmp_pkts;
@@ -721,9 +732,6 @@ struct	sta_priv {
 #ifdef CONFIG_ATMEL_RC_PATCH
 	u8 atmel_rc_pattern[6];
 #endif
-	u8 c2h_sta_mac[ETH_ALEN];
-	u8 c2h_adapter_id;
-	struct submit_ctx *gotc2h;
 };
 
 

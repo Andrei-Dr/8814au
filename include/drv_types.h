@@ -101,6 +101,7 @@ typedef struct _ADAPTER _adapter, ADAPTER, *PADAPTER;
 #include <osdep_intf.h>
 #include <rtw_eeprom.h>
 #include <sta_info.h>
+#include <rtw_txrpt_req.h>
 #include <rtw_event.h>
 #include <rtw_mlme_ext.h>
 #include <rtw_mi.h>
@@ -1072,6 +1073,40 @@ struct protsel {
 #endif
 #endif
 
+/*
+ * A station's transmit counters are asked from the firmware, one request at
+ * a time for the whole device: the report with the retry count does not say
+ * which station it is about. See rtw_sta_tx_report() in hal/hal_com.c.
+ */
+struct rtw_txrpt_late {		/* whose counts report may still come */
+	u8 iface_id;
+	u8 macid;
+	u8 mac[ETH_ALEN];
+	u32 epoch;
+};
+
+struct rtw_txrpt_ctl {
+	_mutex mutex;		/* one request at a time */
+	/*
+	 * Everything below but done, and the totals and the request
+	 * times of every station (struct stainfo_stats), against the
+	 * report handlers and rtw_sta_stats_reset().
+	 * Innermost: a station hash lock may be held around it, never the
+	 * other way round.
+	 */
+	_lock lock;
+	struct completion done;	/* both reports of the open request came */
+	struct rtw_txrpt_req req;
+	struct rtw_txrpt_late late;
+	u32 epoch;		/* the last one given to a station's statistics */
+	u32 timeouts;		/* requests whose reports did not both come */
+	systime settle_time;	/* when a request closed without its retry report */
+	u8 settling;		/* settle_time is set */
+	u8 retry_seen;		/* a retry report came: retry_idx, retry_len */
+	u8 retry_idx;		/* the last retry report's first byte */
+	u8 retry_len;		/* and its length */
+};
+
 struct dvobj_priv {
 	/*-------- below is common data --------*/
 	u8	chip_type;
@@ -1087,6 +1122,8 @@ struct dvobj_priv {
 
 	_mutex hw_init_mutex;
 	_mutex h2c_fwcmd_mutex;
+
+	struct rtw_txrpt_ctl txrpt;
 
 	_mutex ioctrl_mutex;
 

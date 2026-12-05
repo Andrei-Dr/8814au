@@ -2542,6 +2542,7 @@ struct dvobj_priv *devobj_init(void)
 
 	_rtw_mutex_init(&pdvobj->hw_init_mutex);
 	_rtw_mutex_init(&pdvobj->h2c_fwcmd_mutex);
+	rtw_txrpt_init(pdvobj);
 	_rtw_mutex_init(&pdvobj->setch_mutex);
 	_rtw_mutex_init(&pdvobj->setbw_mutex);
 	_rtw_mutex_init(&pdvobj->rf_read_reg_mutex);
@@ -2640,6 +2641,7 @@ void devobj_deinit(struct dvobj_priv *pdvobj)
 
 	_rtw_mutex_free(&pdvobj->hw_init_mutex);
 	_rtw_mutex_free(&pdvobj->h2c_fwcmd_mutex);
+	rtw_txrpt_deinit(pdvobj);
 
 #ifdef CONFIG_RTW_CUSTOMER_STR
 	_rtw_mutex_free(&pdvobj->customer_str_mutex);

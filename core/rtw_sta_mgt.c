@@ -698,7 +698,7 @@ struct	sta_info *rtw_alloc_stainfo(struct	sta_priv *pstapriv, const u8 *hwaddr)
 #endif
 		/* init for the sequence number of received management frame */
 		psta->RxMgmtFrameSeqNum = 0xffff;
-		_rtw_memset(&psta->sta_stats, 0, sizeof(struct stainfo_stats));
+		rtw_sta_stats_reset(pstapriv->padapter, psta);
 
 		rtw_alloc_macid(pstapriv->padapter, psta);
 

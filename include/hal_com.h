@@ -481,7 +481,22 @@ void rtw_var_set_basic_rate(PADAPTER padapter, u8 *val);
 u8 SetHwReg(PADAPTER padapter, u8 variable, u8 *val);
 void GetHwReg(PADAPTER padapter, u8 variable, u8 *val);
 void rtw_hal_check_rxfifo_full(_adapter *adapter);
-void rtw_hal_reqtxrpt(_adapter *padapter, u8 macid);
+s32 rtw_hal_reqtxrpt(_adapter *padapter, u8 macid);
+
+/* a station's transmit counters, summed over the firmware's reports */
+struct rtw_sta_tx_report {
+	u64 ok;		/* frames the peer acknowledged */
+	u64 fail;	/* frames given up on */
+	u64 retry;	/* retransmissions */
+};
+u8 rtw_sta_tx_report(_adapter *adapter, const u8 *mac,
+	struct rtw_sta_tx_report *rpt);
+struct dvobj_priv;
+void rtw_sta_stats_reset(_adapter *adapter, struct sta_info *sta);
+void rtw_txrpt_init(struct dvobj_priv *dvobj);
+void rtw_txrpt_deinit(struct dvobj_priv *dvobj);
+void rtw_txrpt_c2h_counts(struct dvobj_priv *dvobj, u8 macid, u16 ok, u16 fail);
+void rtw_txrpt_c2h_retry(struct dvobj_priv *dvobj, u8 idx, u8 len, u16 retry);
 
 u8 SetHalDefVar(_adapter *adapter, HAL_DEF_VARIABLE variable, void *value);
 u8 GetHalDefVar(_adapter *adapter, HAL_DEF_VARIABLE variable, void *value);
