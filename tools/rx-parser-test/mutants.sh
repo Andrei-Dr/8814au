@@ -449,6 +449,8 @@ mutant "same key: an empty key counts as the one in place" $K \
 	's/int same = len && rtw_key_bytes_same\(k, key, len\);/int same = rtw_key_bytes_same(k, key, len);/'
 mutant "same key: TKIP MIC keys not compared" $K \
 	's/\n\tif \(cipher == _TKIP_\)\n\t\tsame &= [^;]*;\n//'
+mutant "same key: MIC keys of a short TKIP key read" $K \
+	's/same &= key_len >= 32\n\t\t\t&& /same \&= /'
 mutant "same key: RX MIC key not compared" $K \
 	's/ & rtw_key_bytes_same\(rxmic, key \+ 24, 8\)//'
 mutant "same key: only 15 key bytes compared" $K \

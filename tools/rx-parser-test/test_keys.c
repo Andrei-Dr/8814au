@@ -110,6 +110,13 @@ static void test_pairwise(void)
 		CHECK(!pairwise_same(&sta, _TKIP_, o, 32), "a TKIP key differing in byte %d is the one in place", i);
 	}
 
+	/*
+	 * A TKIP key too short to hold its MIC keys: not the key in place,
+	 * and nothing behind its key_len bytes is read.
+	 */
+	for (i = 0; i <= 31; i++)
+		CHECK(!pairwise_same(&sta, _TKIP_, k, (u32)i), "a TKIP key of %d bytes is the one in place", i);
+
 	/* no key in place: whatever the bytes, nothing is a reinstall */
 	sta.bpairwise_key_installed = _FALSE;
 	CHECK(!pairwise_same(&sta, _TKIP_, k, 32), "a forgotten key still counts as in place");
@@ -166,6 +173,8 @@ static void test_group(void)
 	memcpy(o, k, sizeof(o));
 	o[31] ^= 0x01;
 	CHECK(!group_same(&sec, 0, _TKIP_, o, 32), "TKIP group key with another RX MIC key is the one in place");
+
+	CHECK(!group_same(&sec, 0, _TKIP_, k, 16), "a TKIP group key without its MIC keys is the one in place");
 
 	/* a join forgets every key ID */
 	sec.grp_key_in_place = 0;

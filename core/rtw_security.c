@@ -3379,7 +3379,9 @@ u16 rtw_calc_crc(u8  *pdata, int length)
 /*
  * Whether the key user space hands over for a slot is the one the slot
  * holds already (rtw_key_handover_kind()). key: the 16 key bytes and, for
- * TKIP, the two MIC keys behind them, as the set-key calls pass them.
+ * TKIP, the two MIC keys behind them, as the set-key calls pass them; a
+ * TKIP key of fewer than 32 bytes has no MIC keys to compare, and is not
+ * the key in place.
  */
 static bool rtw_key_reinstall(bool in_place, u8 cipher_in_place, u8 cipher, const u8 *k
 			      , const u8 *txmic, const u8 *rxmic, const u8 *key, u32 key_len)
@@ -3388,7 +3390,8 @@ static bool rtw_key_reinstall(bool in_place, u8 cipher_in_place, u8 cipher, cons
 	int same = len && rtw_key_bytes_same(k, key, len);
 
 	if (cipher == _TKIP_)
-		same &= rtw_key_bytes_same(txmic, key + 16, 8) & rtw_key_bytes_same(rxmic, key + 24, 8);
+		same &= key_len >= 32
+			&& (rtw_key_bytes_same(txmic, key + 16, 8) & rtw_key_bytes_same(rxmic, key + 24, 8));
 
 	return rtw_key_handover_kind(in_place, cipher_in_place, cipher != _NO_PRIVACY_, cipher, same)
 	       == RTW_KEY_REINSTALL;
