@@ -102,11 +102,13 @@ static inline u16 rtw_rx_agg_reg_fixed(int usb3, u32 bufsz)
 /*
  * Whether the setting follows the traffic on this bus. Only a high-speed
  * bus adapts: the idle value (size 0) is measured there alone, so USB 3 and
- * full speed (@bulk_size 64) keep the fixed setting.
+ * full speed (@bulk_size 64) keep the fixed setting. So does a build whose
+ * @fixed setting has no size threshold: idle's value is the same one, and
+ * the two states would only write it over itself.
  */
-static inline int rtw_rx_agg_can_adapt(int usb3, u32 bulk_size)
+static inline int rtw_rx_agg_can_adapt(int usb3, u32 bulk_size, u16 fixed)
 {
-	return !usb3 && bulk_size == RTW_RX_AGG_HS_BULK_SIZE;
+	return !usb3 && bulk_size == RTW_RX_AGG_HS_BULK_SIZE && (fixed & 0x00ff) != 0;
 }
 
 /* the register value of @state, given the fixed setting */

@@ -145,7 +145,7 @@ static u16 rx_agg_reg_fixed(HAL_DATA_TYPE *pHalData)
 
 static bool rx_agg_can_adapt(HAL_DATA_TYPE *pHalData)
 {
-	return rtw_rx_agg_can_adapt(pHalData->bSupportUSB3, pHalData->UsbBulkOutSize);
+	return rtw_rx_agg_can_adapt(pHalData->bSupportUSB3, pHalData->UsbBulkOutSize, rx_agg_reg_fixed(pHalData));
 }
 
 /* agg->mutex held; @write: the chip does not have the state's value yet */
