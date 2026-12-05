@@ -1683,7 +1683,8 @@ static int rtw_wx_get_range(struct net_device *dev,
 	for (i = 0; i < RATE_COUNT && i < IW_MAX_BITRATES; i++)
 		range->bitrate[i] = rtw_rates[i];
 
-	range->min_frag = MIN_FRAG_THRESHOLD;
+	/* the one threshold rtw_wx_set_frag() takes: no fragmentation */
+	range->min_frag = MAX_FRAG_THRESHOLD;
 	range->max_frag = MAX_FRAG_THRESHOLD;
 
 	range->pm_capa = 0;
@@ -2641,6 +2642,13 @@ static int rtw_wx_get_rts(struct net_device *dev,
 	return 0;
 }
 
+/*
+ * The driver sends every frame as one MPDU in one USB transfer: the transmit
+ * path has no working fragmentation (rtw_xmitframe_coalesce() refuses a frame
+ * that needs a second fragment). The only threshold it can honor is the
+ * maximum, which no frame of this interface's MTU reaches, so "off" and the
+ * maximum are accepted and a lower threshold is refused, not silently ignored.
+ */
 static int rtw_wx_set_frag(struct net_device *dev,
 			   struct iw_request_info *info,
 			   union iwreq_data *wrqu, char *extra)
@@ -2648,15 +2656,16 @@ static int rtw_wx_set_frag(struct net_device *dev,
 	_adapter *padapter = (_adapter *)rtw_netdev_priv(dev);
 
 
-	if (wrqu->frag.disabled)
-		padapter->xmitpriv.frag_len = MAX_FRAG_THRESHOLD;
-	else {
-		if (wrqu->frag.value < MIN_FRAG_THRESHOLD ||
-		    wrqu->frag.value > MAX_FRAG_THRESHOLD)
+	if (!wrqu->frag.disabled) {
+		if (wrqu->frag.value < (int)MIN_FRAG_THRESHOLD ||
+		    wrqu->frag.value > (int)MAX_FRAG_THRESHOLD)
 			return -EINVAL;
 
-		padapter->xmitpriv.frag_len = wrqu->frag.value & ~0x1;
+		if (wrqu->frag.value != (int)MAX_FRAG_THRESHOLD)
+			return -EOPNOTSUPP;
 	}
+
+	padapter->xmitpriv.frag_len = MAX_FRAG_THRESHOLD;
 
 	RTW_INFO("%s, frag_len=%d\n", __func__, padapter->xmitpriv.frag_len);
 
