@@ -23,6 +23,12 @@ typedef int32_t s32;
 #define unlikely(x)	__builtin_expect(!!(x), 0)
 #endif
 
+/* one thread: a plain access is the single access these stand for */
+#ifndef READ_ONCE
+#define READ_ONCE(x)		(x)
+#define WRITE_ONCE(x, v)	((x) = (v))
+#endif
+
 #ifndef ARRAY_SIZE
 #define ARRAY_SIZE(a)	(sizeof(a) / sizeof((a)[0]))
 #endif

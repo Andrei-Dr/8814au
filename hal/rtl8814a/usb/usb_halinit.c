@@ -150,10 +150,10 @@ static void rx_agg_enter(PADAPTER Adapter, u8 state, bool write)
 	rtw_rx_agg_leave(&agg->ctl);
 	if (write && rtw_write16(Adapter, REG_RXDMA_AGG_PG_TH_8814A, reg) != _SUCCESS) {
 		/* the state stays, the next watchdog call writes its value again */
-		rtw_rx_agg_write_failed(&agg->ctl, jiffies);
+		rtw_rx_agg_write_failed(&agg->ctl);
 		return;
 	}
-	rtw_rx_agg_entered(&agg->ctl, state, reg, write, jiffies);
+	rtw_rx_agg_entered(&agg->ctl, state, reg, write);
 }
 
 /* the hardware was just initialized with the fixed setting */

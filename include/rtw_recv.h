@@ -352,6 +352,8 @@ struct rtw_rx_agg {
 	u32 full;		/* of those, the ones the size threshold closed */
 	u32 bytes;		/* wraps: only differences are used */
 
+	struct rtw_rx_agg_burst burst;
+
 	struct rtw_rx_agg_ctl ctl;
 	_workitem burst_work;	/* a burst while idle: turn the aggregation on */
 

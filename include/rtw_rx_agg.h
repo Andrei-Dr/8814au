@@ -86,42 +86,57 @@ static inline u32 rtw_rx_agg_full_len(u16 reg)
 }
 
 /*
- * The controller's state. The watchdog and the burst work change it under
- * struct rtw_rx_agg's mutex; the completion handler reads idle and full_len
- * and counts the burst.
+ * The controller's state. The watchdog and the burst work are its only
+ * writers, under struct rtw_rx_agg's mutex. The completion handler cannot
+ * take the mutex: it reads arm and full_len, one word each, and nothing
+ * else.
  */
 struct rtw_rx_agg_ctl {
 	u8 state;		/* enum rtw_rx_agg_state */
 	u8 quiet;		/* watchdog calls in a row with few transfers of about a frame each */
-	u8 idle;		/* every frame is its own transfer: a burst asks for aggregation at once */
 	u8 dirty;		/* a register write failed: the chip has the state's value or the one refused */
-	u16 burst_xfers;
-	unsigned long burst_start;
+	/*
+	 * Not 0 while every frame is its own transfer and a burst asks for
+	 * aggregation at once; a value not used before each time that begins.
+	 */
+	u32 arm;
+	u32 arm_last;
 	u32 full_len;		/* rtw_rx_agg_full_len() of the value the chip has */
 	u32 switches;		/* register writes at run time */
 };
 
+/* the burst count: the completion handler's own, nobody else reads or writes it */
+struct rtw_rx_agg_burst {
+	u32 arm;		/* the value of rtw_rx_agg_ctl.arm this count belongs to */
+	u16 xfers;
+	unsigned long start;
+};
+
+/* the completion handler looks for a burst from here on, with a count of its own */
+static inline void rtw_rx_agg_arm(struct rtw_rx_agg_ctl *c)
+{
+	if (++c->arm_last == 0)
+		c->arm_last = 1;
+	WRITE_ONCE(c->arm, c->arm_last);
+}
+
 /* before the register write: the completion handler stops looking for a burst before the chip aggregates again */
 static inline void rtw_rx_agg_leave(struct rtw_rx_agg_ctl *c)
 {
-	c->idle = 0;
+	WRITE_ONCE(c->arm, 0);
 }
 
 /* the chip has the value @reg of @state; @written: by a register write just now */
-static inline void rtw_rx_agg_entered(struct rtw_rx_agg_ctl *c, u8 state, u16 reg,
-	int written, unsigned long now)
+static inline void rtw_rx_agg_entered(struct rtw_rx_agg_ctl *c, u8 state, u16 reg, int written)
 {
 	if (written)
 		c->switches++;
-	c->full_len = rtw_rx_agg_full_len(reg);
+	WRITE_ONCE(c->full_len, rtw_rx_agg_full_len(reg));
 	c->state = state;
 	c->quiet = 0;
 	c->dirty = 0;
-	if (state == RTW_RX_AGG_IDLE) {
-		c->burst_start = now;
-		c->burst_xfers = 0;
-		c->idle = 1;
-	}
+	if (state == RTW_RX_AGG_IDLE)
+		rtw_rx_agg_arm(c);
 }
 
 /*
@@ -131,32 +146,38 @@ static inline void rtw_rx_agg_entered(struct rtw_rx_agg_ctl *c, u8 state, u16 re
  * burst meanwhile: the aggregation is still off, or the chip took the write
  * and the burst work finds that out by writing once more.
  */
-static inline void rtw_rx_agg_write_failed(struct rtw_rx_agg_ctl *c, unsigned long now)
+static inline void rtw_rx_agg_write_failed(struct rtw_rx_agg_ctl *c)
 {
 	c->dirty = 1;
-	if (c->state == RTW_RX_AGG_IDLE) {
-		c->burst_start = now;
-		c->burst_xfers = 0;
-		c->idle = 1;
-	}
+	if (c->state == RTW_RX_AGG_IDLE)
+		rtw_rx_agg_arm(c);
 }
 
 /*
  * One more bulk-in transfer with data, at @now, in the completion handler.
  * True when it is the RTW_RX_AGG_BURST_XFERS-th of a window of @window
  * while idle, once per window: time to turn the aggregation on.
+ *
+ * The count starts over when the controller armed the detector anew, so
+ * nothing counted before (an earlier idle spell, the transfers ahead of a
+ * failed write) is taken for part of this burst, and the controller never
+ * has to touch the count. A value of arm read just before the controller
+ * cleared it costs one burst work that finds the state no longer idle.
  */
-static inline int rtw_rx_agg_burst(struct rtw_rx_agg_ctl *c, unsigned long now,
-	unsigned long window)
+static inline int rtw_rx_agg_burst(const struct rtw_rx_agg_ctl *c, struct rtw_rx_agg_burst *b,
+	unsigned long now, unsigned long window)
 {
-	if (!c->idle)
+	u32 arm = READ_ONCE(c->arm);
+
+	if (!arm)
 		return 0;
-	/* now is after burst_start + window, whatever the counter's wrap */
-	if ((long)(now - c->burst_start - window) > 0) {
-		c->burst_start = now;
-		c->burst_xfers = 0;
+	/* now is after start + window, whatever the counter's wrap */
+	if (arm != b->arm || (long)(now - b->start - window) > 0) {
+		b->arm = arm;
+		b->start = now;
+		b->xfers = 0;
 	}
-	return ++c->burst_xfers == RTW_RX_AGG_BURST_XFERS;
+	return ++b->xfers == RTW_RX_AGG_BURST_XFERS;
 }
 
 /*
