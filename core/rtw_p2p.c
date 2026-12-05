@@ -3714,6 +3714,27 @@ static void rtw_cfg80211_adjust_p2pie_channel(_adapter *padapter, const u8 *fram
 }
 #endif
 
+/*
+ * _TRUE when the frame in xframe is an action frame that holds the fixed
+ * part of its category and action code. The frame comes from user space
+ * (cfg80211 mgmt_tx), which also sends probe responses and authentication
+ * frames this way and may send an action frame of any length: the two
+ * functions below read the category, the OUI, the subtype and the dialog
+ * token, and take the elements from the eighth byte of the body on.
+ */
+static bool rtw_xframe_is_action(struct xmit_frame *xframe)
+{
+	u8 *frame = xframe->buf_addr + TXDESC_OFFSET;
+	u32 len = xframe->attrib.pktlen;
+
+	if (len < sizeof(struct rtw_ieee80211_hdr_3addr)
+	    || get_frame_sub_type(frame) != WIFI_ACTION)
+		return _FALSE;
+
+	return rtw_rx_action_body_ok(frame + sizeof(struct rtw_ieee80211_hdr_3addr),
+				     len - sizeof(struct rtw_ieee80211_hdr_3addr)) ? _TRUE : _FALSE;
+}
+
 #ifdef CONFIG_WFD
 u32 rtw_xframe_build_wfd_ie(struct xmit_frame *xframe)
 {
@@ -3724,6 +3745,9 @@ u32 rtw_xframe_build_wfd_ie(struct xmit_frame *xframe)
 	u8 *frame_tail = frame + xframe->attrib.pktlen;
 	u8 category, action, OUI_Subtype, dialogToken = 0;
 	u32	wfdielen = 0;
+
+	if (!rtw_xframe_is_action(xframe))
+		return 0;
 
 	category = frame_body[0];
 	if (category == RTW_WLAN_CATEGORY_PUBLIC) {
@@ -3803,6 +3827,9 @@ bool rtw_xframe_del_wfd_ie(struct xmit_frame *xframe)
 	u8 *ies = NULL;
 	uint ies_len_ori = 0;
 	uint ies_len = 0;
+
+	if (!rtw_xframe_is_action(xframe))
+		return _FALSE;
 
 	category = frame_body[0];
 	if (category == RTW_WLAN_CATEGORY_PUBLIC) {
