@@ -1088,9 +1088,9 @@ struct rtw_txrpt_late {		/* whose counts report may still come */
 struct rtw_txrpt_ctl {
 	_mutex mutex;		/* one request at a time */
 	/*
-	 * Everything below but done, and the totals and the request
-	 * times of every station (struct stainfo_stats), against the
-	 * report handlers and rtw_sta_stats_reset().
+	 * Everything below but done, the totals and the request
+	 * times of every station (struct stainfo_stats) and interface
+	 * (tx_rpt), against the report handlers and rtw_sta_stats_reset().
 	 * Innermost: a station hash lock may be held around it, never the
 	 * other way round.
 	 */
@@ -1500,6 +1500,11 @@ struct _ADAPTER {
 	u8 vap_id;
 	#endif
 	struct dvobj_priv *dvobj;
+	/*
+	 * Totals of the firmware's TX reports over every station this
+	 * interface had; under dvobj->txrpt.lock (rtw_sta_tx_report()).
+	 */
+	struct rtw_sta_tx_report tx_rpt;
 	struct	mlme_priv mlmepriv;
 	struct	mlme_ext_priv mlmeextpriv;
 	struct	cmd_priv	cmdpriv;

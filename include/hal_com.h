@@ -492,6 +492,8 @@ struct rtw_sta_tx_report {
 u8 rtw_sta_tx_report(_adapter *adapter, const u8 *mac,
 	struct rtw_sta_tx_report *rpt);
 struct dvobj_priv;
+void rtw_adapter_tx_report(_adapter *adapter, struct rtw_sta_tx_report *rpt,
+	u32 *timeouts);
 void rtw_sta_stats_reset(_adapter *adapter, struct sta_info *sta);
 void rtw_txrpt_init(struct dvobj_priv *dvobj);
 void rtw_txrpt_deinit(struct dvobj_priv *dvobj);

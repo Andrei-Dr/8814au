@@ -1338,7 +1338,7 @@ static bool rtw_txrpt_late_take(struct rtw_txrpt_ctl *ctl,
 
 /*
  * Add such a report to the station it names, if that is still the station
- * that was asked about. ctl->mutex held, ctl->lock not.
+ * that was asked about, and to its interface. ctl->mutex held, ctl->lock not.
  */
 static void rtw_txrpt_late_add(struct dvobj_priv *dvobj,
 	const struct rtw_txrpt_late *late, const struct rtw_txrpt_res *res)
@@ -1358,6 +1358,8 @@ static void rtw_txrpt_late_add(struct dvobj_priv *dvobj,
 	sta = rtw_get_stainfo(&adapter->stapriv, late->mac);
 
 	spin_lock_irqsave(&ctl->lock, flags);
+	adapter->tx_rpt.ok += res->ok;
+	adapter->tx_rpt.fail += res->fail;
 	if (sta && rtw_txrpt_same_sta(true, late->macid, sta->cmn.mac_id,
 				      late->epoch, sta->sta_stats.tx_rpt_epoch))
 		rtw_txrpt_add(&sta->sta_stats, res, RTW_TXRPT_GOT_COUNTS);
@@ -1491,6 +1493,11 @@ u8 rtw_sta_tx_report(_adapter *adapter, const u8 *mac,
 		ctl->late.epoch = epoch;
 		_rtw_memcpy(ctl->late.mac, mac, ETH_ALEN);
 	}
+	/* the interface keeps what its stations counted after they are gone */
+	adapter->tx_rpt.ok += res.ok;
+	adapter->tx_rpt.fail += res.fail;
+	adapter->tx_rpt.retry += res.retry;
+
 	same = rtw_txrpt_same_sta(now == sta, macid, sta->cmn.mac_id, epoch,
 				  stats->tx_rpt_epoch);
 	if (same) {
@@ -1519,6 +1526,67 @@ out:
 	mutex_unlock(&ctl->mutex);
 
 	return valid;
+}
+
+/*
+ * The addresses of the stations of an interface the firmware counts for.
+ * Returns how many it wrote.
+ */
+static u32 rtw_txrpt_sta_list(_adapter *adapter, u8 (*sta_mac)[ETH_ALEN])
+{
+	struct sta_priv *pstapriv = &adapter->stapriv;
+	struct sta_info *psta;
+	_list *plist, *phead;
+	u32 i, num = 0;
+	_irqL irqL;
+
+	/* the addresses first: a request sleeps, the hash lock must not */
+	_enter_critical_bh(&pstapriv->sta_hash_lock, &irqL);
+	for (i = 0; i < NUM_STA; i++) {
+		phead = &pstapriv->sta_hash[i];
+		plist = get_next(phead);
+		while (rtw_end_of_queue_search(phead, plist) == _FALSE) {
+			psta = LIST_CONTAINOR(plist, struct sta_info, hash_list);
+			plist = get_next(plist);
+			if (!rtw_txrpt_sta_counted(adapter, psta))
+				continue;
+			if (num < NUM_STA)
+				_rtw_memcpy(sta_mac[num++], psta->cmn.mac_addr, ETH_ALEN);
+		}
+	}
+	_exit_critical_bh(&pstapriv->sta_hash_lock, &irqL);
+
+	return num;
+}
+
+/*
+ * rtw_adapter_tx_report - the transmit counters of an interface
+ * @rpt: the totals over every station the interface has and had
+ * @timeouts: requests of the whole device whose reports did not all come
+ *
+ * Asks about every station of the interface first, each as
+ * rtw_sta_tx_report() allows. Sleeps: process context only.
+ */
+void rtw_adapter_tx_report(_adapter *adapter, struct rtw_sta_tx_report *rpt,
+	u32 *timeouts)
+{
+	struct dvobj_priv *dvobj = adapter_to_dvobj(adapter);
+	struct rtw_txrpt_ctl *ctl = &dvobj->txrpt;
+	u8 sta_mac[NUM_STA][ETH_ALEN];
+	unsigned long flags;
+	u32 i, num;
+
+	num = rtw_txrpt_sta_list(adapter, sta_mac);
+	for (i = 0; i < num; i++)
+		rtw_sta_tx_report(adapter, sta_mac[i], NULL);
+
+	mutex_lock(&ctl->mutex);
+	rtw_txrpt_fold_late(dvobj);
+	spin_lock_irqsave(&ctl->lock, flags);
+	*rpt = adapter->tx_rpt;
+	*timeouts = ctl->timeouts;
+	spin_unlock_irqrestore(&ctl->lock, flags);
+	mutex_unlock(&ctl->mutex);
 }
 
 void rtw_txrpt_init(struct dvobj_priv *dvobj)

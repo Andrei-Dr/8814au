@@ -1782,10 +1782,13 @@ int rtw_init_netdev_name(struct net_device *pnetdev, const char *ifname)
  * stack (RTW_RX_DROP_REASONS; the rx_drop_* ones add up to the driver's
  * share of this interface's rx_dropped), then the RX URB slot counters (struct rtw_rx_urb_stats) and
  * four gauges. The URBs belong to the primary adapter; every interface
- * reports them. Then the link liveness counters of the interface itself and
- * the RF calibrations of the device, the adaptive RX aggregation counters
- * (when built), the transmit side of the key hand-overs of the interface,
- * the beamformee state, then the gain control's view of the channel.
+ * reports them. Then the link liveness counters of the interface itself,
+ * the RF calibrations of the device, what the firmware counted of the
+ * frames sent to this interface's stations (reading those asks the
+ * firmware, at most once a second per station, so this handler may
+ * sleep), the adaptive RX aggregation counters (when built), the transmit
+ * side of the key hand-overs of the interface, the beamformee state, then
+ * the gain control's view of the channel.
  */
 static const char rtw_ethtool_stat_names[][ETH_GSTRING_LEN] = {
 	/* in the order of enum rtw_rx_drop_reason: every drop reason, then every skip reason */
@@ -1809,6 +1812,11 @@ static const char rtw_ethtool_stat_names[][ETH_GSTRING_LEN] = {
 	"sta_tim_wake",		/* TIM answers due: the AP held frames for us while awake */
 	"sta_flow_wake",	/* keep-alives due because a flow toward us went silent */
 	"rfk_away",		/* RF calibrations while linked with an away/back due to the AP */
+	/* the firmware's TX reports over this interface's stations (rtw_adapter_tx_report()) */
+	"tx_acked",		/* frames a peer acknowledged */
+	"tx_retries",		/* retransmissions */
+	"tx_failed",		/* frames given up on */
+	"tx_report_timeouts",	/* requests of the device whose reports did not all come */
 #ifdef CONFIG_RTW_RX_AGG_ADAPTIVE
 	"rx_agg_xfers",		/* bulk-in transfers that carried data */
 	"rx_agg_full",		/* of those, closed by the aggregation size threshold */
@@ -1861,6 +1869,8 @@ static void rtw_ethtool_get_stats(struct net_device *ndev, struct ethtool_stats 
 #ifdef CONFIG_RTW_RX_URB_RECOVERY
 	struct rtw_rx_urb_stats *s;
 #endif
+	struct rtw_sta_tx_report tx_rpt;
+	u32 tx_rpt_timeouts;
 	struct rtw_dig_stat dig;
 	int i = 0, n;
 
@@ -1884,6 +1894,11 @@ static void rtw_ethtool_get_stats(struct net_device *ndev, struct ethtool_stats 
 	data[i++] = self->mlmeextpriv.tim_wake_cnt;
 	data[i++] = self->mlmeextpriv.flow_wake_cnt;
 	data[i++] = adapter_to_rfctl(self)->rfk_away_cnt;
+	rtw_adapter_tx_report(self, &tx_rpt, &tx_rpt_timeouts);
+	data[i++] = tx_rpt.ok;
+	data[i++] = tx_rpt.retry;
+	data[i++] = tx_rpt.fail;
+	data[i++] = tx_rpt_timeouts;
 #ifdef CONFIG_RTW_RX_AGG_ADAPTIVE
 	precvpriv = &GET_PRIMARY_ADAPTER(padapter)->recvpriv;
 	data[i++] = precvpriv->rx_agg.xfers;
