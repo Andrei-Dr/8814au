@@ -2237,7 +2237,12 @@ int rtw_check_beacon_data(_adapter *padapter, u8 *pbuf,  int len)
 		is_supported_ht(padapter->registrypriv.wireless_mode)) {
 		/* parsing HT_CAP_IE */
 		p = rtw_get_ie(ie + _BEACON_IE_OFFSET_, _HT_CAPABILITY_IE_, &ie_len, (pbss_network->IELength - _BEACON_IE_OFFSET_));
-		if (p && ie_len > 0) {
+		/*
+		 * The element is edited in place below as a struct
+		 * rtw_ieee80211_ht_cap and then kept: a shorter one does not
+		 * hold those fields and is no HT capabilities element.
+		 */
+		if (p && ie_len >= (sint)sizeof(struct rtw_ieee80211_ht_cap)) {
 			HT_CAP_AMPDU_FACTOR max_rx_ampdu_factor = MAX_AMPDU_FACTOR_64K;
 			struct rtw_ieee80211_ht_cap *pht_cap = (struct rtw_ieee80211_ht_cap *)(p + 2);
 
@@ -2340,7 +2345,8 @@ int rtw_check_beacon_data(_adapter *padapter, u8 *pbuf,  int len)
 			}
 #endif /* CONFIG_BEAMFORMING */
 
-			_rtw_memcpy(&pmlmepriv->htpriv.ht_cap, p + 2, ie_len);
+			/* what is kept is the structure, however long the element says it is */
+			_rtw_memcpy(&pmlmepriv->htpriv.ht_cap, p + 2, sizeof(pmlmepriv->htpriv.ht_cap));
 
 			if (0) {
 				RTW_INFO(FUNC_ADPT_FMT" HT_CAP_IE driver masked:\n", FUNC_ADPT_ARG(padapter));
