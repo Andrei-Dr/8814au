@@ -3484,7 +3484,8 @@ struct xmit_buf *rtw_alloc_xmitbuf_ext(struct xmit_priv *pxmitpriv)
 	}
 
 	if (pxmitbuf !=  NULL) {
-		pxmitpriv->free_xmit_extbuf_cnt--;
+		/* read without the queue lock by the injection entry and the shared transfer */
+		WRITE_ONCE(pxmitpriv->free_xmit_extbuf_cnt, pxmitpriv->free_xmit_extbuf_cnt - 1);
 #ifdef DBG_XMIT_BUF_EXT
 		RTW_INFO("DBG_XMIT_BUF_EXT ALLOC no=%d,  free_xmit_extbuf_cnt=%d\n", pxmitbuf->no, pxmitpriv->free_xmit_extbuf_cnt);
 #endif
@@ -3522,7 +3523,7 @@ struct xmit_buf *rtw_alloc_xmitbuf_ext(struct xmit_priv *pxmitpriv)
 /* enough free management buffers and frames to wake a stopped monitor queue */
 static bool rtw_mon_txq_room(struct xmit_priv *pxmitpriv)
 {
-	return pxmitpriv->free_xmit_extbuf_cnt >= RTW_MON_TXQ_WAKE_FREE &&
+	return READ_ONCE(pxmitpriv->free_xmit_extbuf_cnt) >= RTW_MON_TXQ_WAKE_FREE &&
 	       pxmitpriv->free_xframe_ext_cnt >= RTW_MON_TXQ_WAKE_FREE;
 }
 
@@ -3590,7 +3591,7 @@ s32 rtw_free_xmitbuf_ext(struct xmit_priv *pxmitpriv, struct xmit_buf *pxmitbuf)
 	rtw_list_delete(&pxmitbuf->list);
 
 	rtw_list_insert_tail(&(pxmitbuf->list), get_list_head(pfree_queue));
-	pxmitpriv->free_xmit_extbuf_cnt++;
+	WRITE_ONCE(pxmitpriv->free_xmit_extbuf_cnt, pxmitpriv->free_xmit_extbuf_cnt + 1);
 #ifdef DBG_XMIT_BUF_EXT
 	RTW_INFO("DBG_XMIT_BUF_EXT FREE no=%d, free_xmit_extbuf_cnt=%d\n", pxmitbuf->no , pxmitpriv->free_xmit_extbuf_cnt);
 #endif
@@ -5098,7 +5099,7 @@ netdev_tx_t rtw_monitor_xmit_entry(struct sk_buff *skb, struct net_device *ndev)
 	}
 
 	/* stop before the next frame finds a pool empty */
-	if (pxmitpriv->free_xmit_extbuf_cnt == 0 || pxmitpriv->free_xframe_ext_cnt == 0) {
+	if (READ_ONCE(pxmitpriv->free_xmit_extbuf_cnt) == 0 || pxmitpriv->free_xframe_ext_cnt == 0) {
 		*txq_stopped = 1;
 		rtw_netif_stop_queue(ndev);
 		smp_mb();
