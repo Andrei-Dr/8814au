@@ -221,6 +221,23 @@ static inline const u8 *rtw_rx_frame_ta(const u8 *f, u32 len)
 	return f + 10;
 }
 
+/*
+ * The station a control frame is from. A control frame sent as a non-HT
+ * duplicate may set the group bit of its transmitter address to say that it
+ * signals its bandwidth (a VHT access point does that on sounding
+ * announcements, block ack requests and the like); no station has a group
+ * address, so the bit is not part of who sent the frame. The frame must hold
+ * a transmitter address: RTW_RX_HDR_A2 bytes, see rtw_rx_frame_ta().
+ */
+static inline void rtw_rx_ctrl_frame_peer(const u8 *f, u8 *peer)
+{
+	int i;
+
+	for (i = 0; i < 6; i++)
+		peer[i] = f[10 + i];
+	peer[0] &= 0xfe;
+}
+
 /* the BSSID of a management or data frame of len bytes, or NULL */
 static inline const u8 *rtw_rx_frame_bssid(const u8 *f, u32 len)
 {

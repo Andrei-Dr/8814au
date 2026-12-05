@@ -1654,6 +1654,7 @@ sint validate_recv_ctrl_frame(_adapter *padapter, union recv_frame *precv_frame)
 	struct sta_priv *pstapriv = &padapter->stapriv;
 	u8 *pframe = precv_frame->u.hdr.rx_data;
 	struct sta_info *psta = NULL;
+	u8 peer[ETH_ALEN];
 	/* uint len = precv_frame->u.hdr.len; */
 
 	/* RTW_INFO("+validate_recv_ctrl_frame\n"); */
@@ -1665,7 +1666,9 @@ sint validate_recv_ctrl_frame(_adapter *padapter, union recv_frame *precv_frame)
 	if (!_rtw_memcmp(GetAddr1Ptr(pframe), adapter_mac_addr(padapter), ETH_ALEN))
 		return _FAIL;
 
-	psta = rtw_get_stainfo(pstapriv, get_addr2_ptr(pframe));
+	/* without the bandwidth signaling bit, or the station is not found */
+	rtw_rx_ctrl_frame_peer(pframe, peer);
+	psta = rtw_get_stainfo(pstapriv, peer);
 	if (psta == NULL)
 		return _FAIL;
 

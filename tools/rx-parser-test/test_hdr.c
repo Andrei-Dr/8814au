@@ -122,6 +122,14 @@ static void one(unsigned int fc0, unsigned int fc1, unsigned int len, struct t_r
 			CHECK(!((fc0 & 0x0c) == 0x04 && ((fc0 >> 4) == 12 || (fc0 >> 4) == 13 || (fc0 >> 4) == 7)),
 				"transmitter address of fc %02x", fc0);
 			t_touch(p, 6);
+			if ((fc0 & 0x0c) == 0x04) {
+				u8 peer[6];
+
+				/* a control frame's sender: the address without the bandwidth signaling bit */
+				rtw_rx_ctrl_frame_peer(f, peer);
+				CHECK(peer[0] == (p[0] & 0xfe) && !memcmp(peer + 1, p + 1, 5),
+					"sender of control frame fc %02x", fc0);
+			}
 		} else {
 			CHECK(len < 16 || ((fc0 & 0x0c) == 0x04 && ((fc0 >> 4) == 12 || (fc0 >> 4) == 13 || (fc0 >> 4) == 7)),
 				"no transmitter address: fc %02x len %u", fc0, len);

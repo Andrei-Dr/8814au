@@ -32,9 +32,9 @@ SRCS := test_agg.c test_desc.c test_hdr.c test_c2h.c test_rtap.c test_ccmp.c tes
 HDRS := t.h rxparse_host.h $(PARSER_INC)/rtl8814a_rxparse.h $(PARSER_INC)/rtw_rx_frame.h $(PARSER_INC)/rtw_rx_radiotap.h $(PARSER_INC)/rtw_rx_pn.h $(PARSER_INC)/rtw_tx_key.h $(PARSER_INC)/rtw_rx_msdu.h $(PARSER_INC)/rtw_rx_ie.h $(PARSER_INC)/rtl8814a_recv.h $(PARSER_INC)/rtw_rx_agg.h
 OUT ?= rxparse_test
 
-.PHONY: check pn-sites key-sites mutants fuzz pcap corpus vectors clean
+.PHONY: check pn-sites key-sites wiring mutants fuzz pcap corpus vectors clean
 
-check: pn-sites key-sites $(OUT)
+check: pn-sites key-sites wiring $(OUT)
 	./$(OUT) $(ITERS) $(SEED)
 
 # The four places that install a pairwise key from user space (cfg80211 and
@@ -56,6 +56,18 @@ pn-sites:
 # order on the guard and the number rule themselves.
 key-sites:
 	@awk -f key_sites.awk $(OSDEP)/ioctl_cfg80211.c $(OSDEP)/ioctl_linux.c
+
+# Helpers of the tested headers that the tests can only check alone: the
+# module must call them where it matters. validate_recv_ctrl_frame() looks the
+# sender of a control frame up by the address rtw_rx_ctrl_frame_peer() gives
+# (without the bandwidth signaling bit), and by nothing else.
+wiring: $(CORE)/rtw_recv.c
+	@awk '/^sint validate_recv_ctrl_frame\(/ { p = 1 } \
+	     p && /^\trtw_rx_ctrl_frame_peer\(pframe, peer\);/ { h = 1 } \
+	     p && /rtw_get_stainfo\(/ { n++; if (!h || $$0 !~ /rtw_get_stainfo\(pstapriv, peer\);/) bad = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !(n && !bad) }' $< || \
+		{ echo "wiring: validate_recv_ctrl_frame() does not look the sender up through rtw_rx_ctrl_frame_peer()"; exit 1; }
 
 $(OUT): main.c $(SRCS) $(HDRS) ccmp_extract.h ccmp_vectors.h getters_shim.h getters_extract.h wep_extract.h keys_shim.h keys_extract.h
 	$(CC) $(CFLAGS) -o $@ main.c $(SRCS)
