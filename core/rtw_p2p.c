@@ -2342,9 +2342,10 @@ u32 process_assoc_req_p2p_ie(struct wifidirect_info *pwdinfo, u8 *pframe, uint l
 				else {
 					u32 len;
 
-					psta->num_of_secdev_type = num_of_secdev_type;
-
 					len = (sizeof(psta->secdev_types_list) < (num_of_secdev_type * 8)) ? (sizeof(psta->secdev_types_list)) : (num_of_secdev_type * 8);
+
+					/* the count of the types kept, not of the types the peer listed */
+					psta->num_of_secdev_type = len / 8;
 
 					_rtw_memcpy(psta->secdev_types_list, pattr_content, len);
 
