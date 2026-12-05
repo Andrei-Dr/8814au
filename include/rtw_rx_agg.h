@@ -96,6 +96,19 @@ static inline u16 rtw_rx_agg_reg_fixed(int usb3, u32 bufsz)
 	return 0x2000 | (pages < 5 ? pages : 5); /* dmc agg th 20K */
 }
 
+/* the packet size of a bulk endpoint on a high-speed bus */
+#define RTW_RX_AGG_HS_BULK_SIZE	512
+
+/*
+ * Whether the setting follows the traffic on this bus. Only a high-speed
+ * bus adapts: the idle value (size 0) is measured there alone, so USB 3 and
+ * full speed (@bulk_size 64) keep the fixed setting.
+ */
+static inline int rtw_rx_agg_can_adapt(int usb3, u32 bulk_size)
+{
+	return !usb3 && bulk_size == RTW_RX_AGG_HS_BULK_SIZE;
+}
+
 /* the register value of @state, given the fixed setting */
 static inline u16 rtw_rx_agg_reg_of(u8 state, u16 fixed)
 {

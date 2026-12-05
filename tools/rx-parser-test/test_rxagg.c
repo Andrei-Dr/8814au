@@ -164,6 +164,12 @@ static void test_reg(void)
 		CHECK(prev[0] == 12 && prev[1] == 5, "largest thresholds %u and %u pages", prev[0], prev[1]);
 	}
 
+	/* the bus that adapts: high speed, told by its bulk packet size */
+	CHECK(rtw_rx_agg_can_adapt(0, 512), "a high-speed bus does not adapt");
+	CHECK(!rtw_rx_agg_can_adapt(0, 64), "a full-speed bus adapts");
+	CHECK(!rtw_rx_agg_can_adapt(1, 1024), "USB 3 adapts");
+	CHECK(!rtw_rx_agg_can_adapt(1, 512), "USB 3 with a high-speed packet size adapts");
+
 	CHECK(rtw_rx_agg_reg_of(RTW_RX_AGG_ACTIVE, 0x400c) == 0x400c, "active is the fixed setting");
 	CHECK((rtw_rx_agg_reg_of(RTW_RX_AGG_IDLE, 0x400c) & 0xff) == 0, "idle has no size threshold");
 

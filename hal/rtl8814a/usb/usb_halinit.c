@@ -137,13 +137,15 @@ static u16 rx_agg_reg_fixed(HAL_DATA_TYPE *pHalData)
 /*
  * Adaptive RX aggregation (module parameter rtw_dynamic_agg_enable): the
  * setting follows what the transfers themselves show. The states and the
- * rules are in rtw_rx_agg.h. Only a high-speed bus adapts: the idle value
- * (size 0) is measured there alone, so USB 3 and full speed keep the fixed
- * setting.
+ * rules are in rtw_rx_agg.h, and so is which bus adapts.
  */
+#if USB_HIGH_SPEED_BULK_SIZE != RTW_RX_AGG_HS_BULK_SIZE
+#error "rtw_rx_agg.h tells a high-speed bus by another bulk packet size than usb_ops.h"
+#endif
+
 static bool rx_agg_can_adapt(HAL_DATA_TYPE *pHalData)
 {
-	return !pHalData->bSupportUSB3 && pHalData->UsbBulkOutSize == USB_HIGH_SPEED_BULK_SIZE;
+	return rtw_rx_agg_can_adapt(pHalData->bSupportUSB3, pHalData->UsbBulkOutSize);
 }
 
 /* agg->mutex held; @write: the chip does not have the state's value yet */

@@ -670,6 +670,10 @@ mutant "agg: threshold not capped by the buffer" $A \
 	's/return 0x0a00 \| \(pages < 5 \? pages : 5\);/return 0x0a05;/'
 mutant "agg: aggregation left on with room for no page" $A \
 	's/\tif \(pages == 0\)\n\t\treturn RTW_RX_AGG_REG_OFF;\n/\tif (pages == 0)\n\t\tpages = 5;\n/'
+mutant "agg: full speed adapts" $A \
+	's/return !usb3 && bulk_size == RTW_RX_AGG_HS_BULK_SIZE/return !usb3/'
+mutant "agg: USB 3 adapts" $A \
+	's/return !usb3 && bulk_size == RTW_RX_AGG_HS_BULK_SIZE/return bulk_size >= RTW_RX_AGG_HS_BULK_SIZE/'
 mutant "agg: 48K tier one page early" $A \
 	's/if \(pages >= 12\)\n\t\treturn 0x400c;/if (pages >= 11)\n\t\treturn 0x400c;/'
 mutant "agg: failed write leaves the burst detector off" $A \
