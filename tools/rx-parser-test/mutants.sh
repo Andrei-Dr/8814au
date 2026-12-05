@@ -12,6 +12,7 @@ set -u
 cd "$(dirname "$0")" || exit 2
 inc=${PARSER_INC:-../../include}
 core=${CORE:-../../core}
+osdep=${OSDEP:-../../os_dep/linux}
 tmp=mutant.tmp
 iters=${MUTANT_ITERS:-3000}
 fail=0 total=0
@@ -103,6 +104,27 @@ mutant "trace: report without text walked" $P \
 	's/if \(room == 0 \|\| \*off >= len \|\| len - \*off <= 3\)/if (room == 0 || *off >= len)/'
 mutant "trace: next message past the report" $P \
 	's/ && left - n >= 2 && text\[n\] != /  \&\& text[n] != /'
+
+# The same for the source checks of the set-key handlers (make pn-sites
+# key-sites), which no host test compiles: one step of a key install changed
+# in a scratch copy, and the checks must fail.
+site_mutant() {
+	name=$1 file=$2 subst=$3
+	total=$((total + 1))
+	rm -rf "$tmp" && mkdir "$tmp" && cp "$osdep"/ioctl_cfg80211.c "$osdep"/ioctl_linux.c "$tmp"/ || exit 2
+	perl -0pi -e "$subst" "$tmp/$file"
+	if cmp -s "$osdep/$file" "$tmp/$file"; then
+		echo "STALE    $name: the pattern does not match $file"
+		fail=$((fail + 1))
+		return
+	fi
+	if make -s OSDEP="$tmp" pn-sites key-sites >"$tmp/run.log" 2>&1; then
+		echo "SURVIVED $name"
+		fail=$((fail + 1))
+	else
+		echo "killed   $name"
+	fi
+}
 
 H=rtw_rx_frame.h
 mutant "header: frames shorter than an ACK classified" $H \
@@ -597,6 +619,51 @@ mutant "tx key model: frames a wipe left behind skip the pair check" $T \
 	's/\tif \(key\) \{/\tif (key && f.residual != M_CLEARED) {/'
 mutant "tx key model: frames a hand-over left behind skip the pair check" $T \
 	's/\tif \(key\) \{/\tif (key && f.residual != M_BOUND) {/'
+
+# the set-key handlers: the steps of a key install and their order
+C=ioctl_cfg80211.c
+L=ioctl_linux.c
+site_mutant "sites: an AP pairwise install without the same-key guard" $C \
+	's/\t+if \(rtw_pairwise_key_reinstall\(psta, [^\n]*\n[^\n]*\)\)\n\t+goto exit;\n//'
+site_mutant "sites: a station pairwise install whose guard does not leave" $L \
+	's/(\t+if \(rtw_pairwise_key_reinstall\(psta, [^\n]*\n[^\n]*\)\)\n\t+)goto exit;\n/$1;\n/'
+site_mutant "sites: a pairwise guard asked and not heeded" $C \
+	's/if \(rtw_pairwise_key_reinstall\(psta, /if (0 \&\& rtw_pairwise_key_reinstall(psta, /'
+site_mutant "sites: the transmit number of a new key starts over" $L \
+	's/dot11txpn\.val = rtw_tx_key_first_pn\(RTW_GET_LE64\(param->u\.crypt\.seq\), psta->dot11txpn\.val\);/dot11txpn.val = RTW_GET_LE64(param->u.crypt.seq);/'
+site_mutant "sites: the transmit number continues from the call's number alone" $C \
+	's/rtw_tx_key_first_pn\(RTW_GET_LE64\(param->u\.crypt\.seq\), psta->dot11txpn\.val\);/rtw_tx_key_first_pn(RTW_GET_LE64(param->u.crypt.seq), 0);/'
+site_mutant "sites: the transmit number written twice" $C \
+	's/(\t+psta->dot11txpn\.val = rtw_tx_key_first_pn\([^\n]*\n)/$1$1/'
+site_mutant "sites: the transmit number written after the hand-over ended" $C \
+	's/(\t+psta->dot11txpn\.val = rtw_tx_key_first_pn\([^\n]*\n)(\t+rtw_tx_key_handover_end\(psta\);\n)/$2$1/'
+site_mutant "sites: the transmit number written before the hand-over began" $L \
+	's/(\t+\/\* a key the MAC holds[^\n]*\n\t+psta = rtw_tx_key_handover_begin\()/\t\t\t\t\tpsta->dot11txpn.val = rtw_tx_key_first_pn(RTW_GET_LE64(param->u.crypt.seq), psta->dot11txpn.val);\n$1/'
+site_mutant "sites: the receive number takes the transmit floor" $C \
+	's/psta->dot11rxpn\.val = RTW_GET_LE64\(param->u\.crypt\.seq\);/psta->dot11rxpn.val = psta->dot11txpn.val;/'
+site_mutant "sites: the receive number not written" $L \
+	's/\t+psta->dot11rxpn\.val = RTW_GET_LE64\(param->u\.crypt\.seq\);\n//'
+site_mutant "sites: the receive number written before the guard" $L \
+	's/(\t+\/\* the key the station already has[^\n]*\n\t+if \(rtw_pairwise_key_reinstall\()/\t\t\t\t\tpsta->dot11rxpn.val = RTW_GET_LE64(param->u.crypt.seq);\n$1/'
+site_mutant "sites: the receive replay state not installed" $C \
+	's/\t+rtw_rx_key_install\(padapter, &psta->rx_key, [^\n]*\n//'
+site_mutant "sites: an AP management group key without the same-key guard" $C \
+	's/\t+if \(rtw_bip_key_reinstall\([^\n]*\n[^\n]*\)\)\n\t+goto exit;\n//'
+site_mutant "sites: an AP management group key whose guard does not leave" $L \
+	's/(\t+if \(rtw_bip_key_reinstall\([^\n]*\n[^\n]*\)\)\n\t+)goto exit;\n/$1;\n/'
+site_mutant "sites: a station management group key guard asked and not heeded" $C \
+	's/if \(!rtw_bip_key_reinstall\(/if (1 || !rtw_bip_key_reinstall(/'
+site_mutant "sites: a station management group key number written outside its guard" $L \
+	's/(\t+)\t(psecuritypriv->dot11wBIPrxpn\.val = [^\n]*\n)(\t+psecuritypriv->binstallBIPkey = _TRUE;\n\t+\}\n)/$3$1$2/'
+site_mutant "sites: a group key without the same-key guard" $C \
+	's/\t+if \(rtw_group_key_reinstall\([^\n]*\n[^\n]*\n[^\n]*\)\)\n\t+goto exit;\n//'
+site_mutant "sites: a group key whose guard does not leave" $L \
+	's/(\t+if \(rtw_group_key_reinstall\([^\n]*\n[^\n]*\n[^\n]*\)\)\n\t+)goto exit;\n/$1;\n/'
+
+mutant "first number: a new key starts at the call's number, below frames on their way" rtw_tx_key.h \
+	's/return old_pn > seq \? old_pn : seq;/return seq;/'
+mutant "first number: a number handed over with the key is ignored" rtw_tx_key.h \
+	's/return old_pn > seq \? old_pn : seq;/return old_pn;/'
 
 rm -f ccmp_extract.h getters_extract.h wep_extract.h keys_extract.h
 rm -rf "$tmp"

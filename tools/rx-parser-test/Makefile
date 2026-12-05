@@ -32,9 +32,9 @@ SRCS := test_agg.c test_desc.c test_hdr.c test_c2h.c test_rtap.c test_ccmp.c tes
 HDRS := t.h rxparse_host.h $(PARSER_INC)/rtl8814a_rxparse.h $(PARSER_INC)/rtw_rx_frame.h $(PARSER_INC)/rtw_rx_radiotap.h $(PARSER_INC)/rtw_rx_pn.h $(PARSER_INC)/rtw_tx_key.h $(PARSER_INC)/rtw_rx_msdu.h $(PARSER_INC)/rtw_rx_ie.h $(PARSER_INC)/rtl8814a_recv.h
 OUT ?= rxparse_test
 
-.PHONY: check pn-sites mutants fuzz pcap corpus vectors clean
+.PHONY: check pn-sites key-sites mutants fuzz pcap corpus vectors clean
 
-check: pn-sites $(OUT)
+check: pn-sites key-sites $(OUT)
 	./$(OUT) $(ITERS) $(SEED)
 
 # The four places that install a pairwise key from user space (cfg80211 and
@@ -48,6 +48,14 @@ pn-sites:
 		grep -vcE 'pbcmc_sta->dot11txpn\.val = |dot11txpn\.val = rtw_tx_key_first_pn\('); \
 	[ "$$n" = 4 ] && [ "$$o" = 0 ] || { echo "FAIL pn-sites: $$n of 4 pairwise installs in $(OSDEP)" \
 		"continue the station's number (rtw_tx_key_first_pn()), $$o other writes of a dot11txpn"; exit 1; }
+
+# The same places and the group key installs beside them, step by step: the
+# same-key guard leaves before any packet number is touched, a pairwise
+# install then continues the transmit number and starts the receive number,
+# each once and apart (key_sites.awk). test_keys.c runs these steps in this
+# order on the guard and the number rule themselves.
+key-sites:
+	@awk -f key_sites.awk $(OSDEP)/ioctl_cfg80211.c $(OSDEP)/ioctl_linux.c
 
 $(OUT): main.c $(SRCS) $(HDRS) ccmp_extract.h ccmp_vectors.h getters_shim.h getters_extract.h wep_extract.h keys_shim.h keys_extract.h
 	$(CC) $(CFLAGS) -o $@ main.c $(SRCS)

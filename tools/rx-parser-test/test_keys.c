@@ -11,6 +11,7 @@
  */
 #include "t.h"
 #include "keys_shim.h"
+#include "rtw_tx_key.h"
 
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-function"
@@ -270,10 +271,144 @@ static void test_bip(void)
 	}
 }
 
+/*
+ * A pairwise install as the four set-key handlers run it; "make key-sites"
+ * holds their source to these steps in this order. The guard first: the key
+ * in place, handed over again, moves neither number. Another key continues
+ * the transmit number (frames of the old key may still be on their way, and
+ * the MAC encrypts them with the new one) and starts the receive number
+ * where the call says. The two numbers are separate state: the floor of the
+ * one is not the other's.
+ */
+struct site {
+	struct sta_info sta;
+	u64 txpn;	/* dot11txpn of the station */
+	u64 rxpn;	/* dot11rxpn of the station */
+};
+
+static bool site_install(struct site *s, u8 cipher, const u8 *k, u32 len, u64 seq)
+{
+	if (pairwise_same(&s->sta, cipher, k, len))
+		return false;
+	if (cipher == _NO_PRIVACY_)
+		s->sta.dot118021XPrivacy = _NO_PRIVACY_;	/* the handlers leave the rest of the slot */
+	else
+		pairwise_store(&s->sta, cipher, k);
+	s->txpn = rtw_tx_key_first_pn(seq, s->txpn);
+	s->rxpn = seq;
+	return true;
+}
+
+static void test_install_site(void)
+{
+	struct site s;
+	u8 k1[32], k2[32], k3[32];
+	u64 lcg = 12345, tx, rx, seq;
+	u8 cur[32], next[32];
+	int i;
+
+	memset(&s, 0, sizeof(s));
+	key_fill(k1, 1);
+	key_fill(k2, 2);
+	key_fill(k3, 3);
+
+	CHECK(site_install(&s, _AES_, k1, 16, 0), "a first key is refused");
+	CHECK(s.txpn == 0 && s.rxpn == 0, "a first key starts at %llu / %llu",
+	      (unsigned long long)s.txpn, (unsigned long long)s.rxpn);
+
+	/* frames sent and received under it */
+	s.txpn = 1000;
+	s.rxpn = 700;
+
+	/* the same key again, as a replayed handshake message makes user space do */
+	CHECK(!site_install(&s, _AES_, k1, 16, 0), "the key in place is installed again");
+	CHECK(s.txpn == 1000, "a reinstall moved the transmit number to %llu", (unsigned long long)s.txpn);
+	CHECK(s.rxpn == 700, "a reinstall moved the receive number to %llu", (unsigned long long)s.rxpn);
+	CHECK(!site_install(&s, _AES_, k1, 16, 5000), "the key in place with another number is installed again");
+	CHECK(s.txpn == 1000 && s.rxpn == 700, "a reinstall with a higher number moved one: %llu / %llu",
+	      (unsigned long long)s.txpn, (unsigned long long)s.rxpn);
+
+	/* another key: the transmit number goes on, the receive number starts over */
+	CHECK(site_install(&s, _AES_, k2, 16, 0), "another key is taken for the one in place");
+	CHECK(s.txpn == 1000, "a replacement took the transmit number back to %llu", (unsigned long long)s.txpn);
+	CHECK(s.rxpn == 0, "the receive number of a replacement starts at %llu, the transmit floor leaked",
+	      (unsigned long long)s.rxpn);
+
+	/* the replacement is the key in place now: the guard holds for it too */
+	s.txpn = 1200;
+	s.rxpn = 40;
+	CHECK(!site_install(&s, _AES_, k2, 16, 0), "the replacement in place is installed again");
+	CHECK(s.txpn == 1200 && s.rxpn == 40, "a reinstall of the replacement moved a number");
+	/* and the key before it is another key again */
+	CHECK(site_install(&s, _AES_, k1, 16, 0), "the key before the one in place is a reinstall");
+	CHECK(s.txpn == 1200 && s.rxpn == 0, "the old key back: %llu / %llu",
+	      (unsigned long long)s.txpn, (unsigned long long)s.rxpn);
+
+	/* a key that comes with a number above the station's: both start there */
+	CHECK(site_install(&s, _AES_, k3, 16, 5000), "a third key is refused");
+	CHECK(s.txpn == 5000 && s.rxpn == 5000, "a key handed over with a number: %llu / %llu",
+	      (unsigned long long)s.txpn, (unsigned long long)s.rxpn);
+
+	/*
+	 * A TKIP key too short to hold its MIC keys is not the key in place:
+	 * it goes through the install, and the transmit number still does
+	 * not go back.
+	 */
+	memset(&s, 0, sizeof(s));
+	CHECK(site_install(&s, _TKIP_, k1, 32, 0), "a first TKIP key is refused");
+	s.txpn = 77;
+	s.rxpn = 55;
+	CHECK(site_install(&s, _TKIP_, k1, 16, 0), "a TKIP key without MIC keys is the one in place");
+	CHECK(s.txpn == 77, "a short TKIP key took the transmit number back to %llu", (unsigned long long)s.txpn);
+
+	/* a key taken away and handed over again: not a reinstall, and no number is used twice */
+	memset(&s, 0, sizeof(s));
+	CHECK(site_install(&s, _AES_, k1, 16, 0), "a first key is refused");
+	s.txpn = 300;
+	CHECK(site_install(&s, _NO_PRIVACY_, k1, 0, 0), "a removal is taken for a reinstall");
+	CHECK(s.txpn == 300, "a removal took the transmit number back to %llu", (unsigned long long)s.txpn);
+	CHECK(site_install(&s, _AES_, k1, 16, 0), "the key handed over after its removal is a reinstall");
+	CHECK(s.txpn == 300, "the key back after its removal restarts at %llu", (unsigned long long)s.txpn);
+
+	/* any order of the same key, another key, numbers and traffic */
+	memset(&s, 0, sizeof(s));
+	key_fill(cur, 100);
+	CHECK(site_install(&s, _AES_, cur, 16, 0), "a first key is refused");
+	for (i = 0; i < 4000; i++) {
+		bool same, done;
+
+		lcg = lcg * 6364136223846793005ULL + 1442695040888963407ULL;
+		same = (lcg >> 60) & 1;
+		seq = (lcg >> 61) & 1 ? (lcg >> 20) & 0xffff : 0;
+		s.txpn += (lcg >> 40) & 0xff;
+		s.rxpn += (lcg >> 48) & 0xff;
+		tx = s.txpn;
+		rx = s.rxpn;
+
+		memcpy(next, cur, sizeof(next));
+		if (!same)
+			next[(lcg >> 32) & 15] ^= (u8)(1 << ((lcg >> 36) & 7));
+		done = site_install(&s, _AES_, next, 16, seq);
+		CHECK(done == !same, "round %d: a %s key was %s", i, same ? "same" : "new", done ? "installed" : "kept");
+		CHECK(s.txpn >= tx, "round %d: the transmit number went back from %llu to %llu", i,
+		      (unsigned long long)tx, (unsigned long long)s.txpn);
+		if (same) {
+			CHECK(s.txpn == tx && s.rxpn == rx, "round %d: a reinstall moved a number", i);
+		} else {
+			CHECK(s.txpn == (seq > tx ? seq : tx), "round %d: transmit number %llu after %llu and %llu", i,
+			      (unsigned long long)s.txpn, (unsigned long long)tx, (unsigned long long)seq);
+			CHECK(s.rxpn == seq, "round %d: receive number %llu, handed over %llu", i,
+			      (unsigned long long)s.rxpn, (unsigned long long)seq);
+		}
+		memcpy(cur, next, sizeof(cur));
+	}
+}
+
 void test_keys(void)
 {
 	test_alg_cipher();
 	test_pairwise();
 	test_group();
 	test_bip();
+	test_install_site();
 }
