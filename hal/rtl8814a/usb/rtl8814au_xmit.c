@@ -436,18 +436,38 @@ s32 rtl8814au_xmit_buf_handler(PADAPTER padapter)
 #endif /* CONFIG_XMIT_THREAD_MODE */
 
 
-/* for non-agg data frame or  management frame */
+/*
+ * For a data frame sent alone or a management frame: one MPDU, one transfer.
+ *
+ * An xmit buffer has one URB in use (usb_write_port() takes pxmit_urb[0]) and
+ * is freed by that URB's completion, or by usb_write_port() when it could not
+ * submit. It can carry one transfer at a time, so a frame coalesced into more
+ * than one fragment cannot be sent from here: a second write on the buffer
+ * would refill a URB in flight and free the buffer twice. No sender builds
+ * such a frame (rtw_xmitframe_coalesce() refuses it); one that did would be
+ * dropped here with its buffer.
+ *
+ * The result of the write is not reported: rtw_write_port() has freed the
+ * buffer on failure, and callers that count a refused frame test the TX state
+ * themselves before the call (rtw_monitor_xmit_entry()).
+ */
 static s32 rtw_dump_xframe(_adapter *padapter, struct xmit_frame *pxmitframe)
 {
-	s32 ret = _SUCCESS;
-	s32 inner_ret = _SUCCESS;
-	int t, sz, w_sz, pull = 0;
+	int sz, w_sz, pull = 0;
 	u8 *mem_addr;
 	u32 ff_hwaddr;
 	struct xmit_buf *pxmitbuf = pxmitframe->pxmitbuf;
 	struct pkt_attrib *pattrib = &pxmitframe->attrib;
 	struct xmit_priv *pxmitpriv = &padapter->xmitpriv;
-	struct security_priv *psecuritypriv = &padapter->securitypriv;
+
+	if (pattrib->nr_frags != 1) {
+		rtw_warn_on(1);
+		rtw_free_xmitbuf(pxmitpriv, pxmitbuf);
+		rtw_free_xmitframe(pxmitpriv, pxmitframe);
+		pxmitpriv->tx_drop++;
+		return _FAIL;
+	}
+
 #ifdef CONFIG_80211N_HT
 	if ((pxmitframe->frame_tag == DATA_FRAMETAG) &&
 	    (pxmitframe->attrib.ether_type != 0x0806) &&
@@ -458,65 +478,41 @@ static s32 rtw_dump_xframe(_adapter *padapter, struct xmit_frame *pxmitframe)
 #endif /* CONFIG_80211N_HT */
 	mem_addr = pxmitframe->buf_addr;
 
-	/* RTW_INFO("rtw_dump_xframe()\n"); */
+	sz = pattrib->last_txcmdsz;
 
-	for (t = 0; t < pattrib->nr_frags; t++) {
-		if (inner_ret != _SUCCESS && ret == _SUCCESS)
-			ret = _FAIL;
+	pull = update_txdesc(pxmitframe, mem_addr, sz, _FALSE);
 
-		if (t != (pattrib->nr_frags - 1)) {
+	if (pull) {
+		mem_addr += PACKET_OFFSET_SZ; /* pull txdesc head */
 
-			sz = pxmitpriv->frag_len;
-			sz = sz - 4 - (psecuritypriv->sw_encrypt ? 0 : pattrib->icv_len);
-		} else /* no frag */
-			sz = pattrib->last_txcmdsz;
+		pxmitframe->buf_addr = mem_addr;
 
-		pull = update_txdesc(pxmitframe, mem_addr, sz, _FALSE);
+		w_sz = sz + TXDESC_SIZE;
+	} else
+		w_sz = sz + TXDESC_SIZE + PACKET_OFFSET_SZ;
 
-		if (pull) {
-			mem_addr += PACKET_OFFSET_SZ; /* pull txdesc head */
-
-			/* pxmitbuf->pbuf = mem_addr;			 */
-			pxmitframe->buf_addr = mem_addr;
-
-			w_sz = sz + TXDESC_SIZE;
-		} else
-			w_sz = sz + TXDESC_SIZE + PACKET_OFFSET_SZ;
-
-		ff_hwaddr = rtw_get_ff_hwaddr(pxmitframe);
+	ff_hwaddr = rtw_get_ff_hwaddr(pxmitframe);
 
 #ifdef CONFIG_XMIT_THREAD_MODE
-		pxmitbuf->len = w_sz;
-		pxmitbuf->ff_hwaddr = ff_hwaddr;
+	pxmitbuf->len = w_sz;
+	pxmitbuf->ff_hwaddr = ff_hwaddr;
 
-		if (pxmitframe->attrib.qsel == QSLT_BEACON)
-			/* download rsvd page*/
-			rtw_write_port(padapter, ff_hwaddr, w_sz, (u8 *)pxmitbuf);
-		else
-			enqueue_pending_xmitbuf(pxmitpriv, pxmitbuf);
+	if (pxmitframe->attrib.qsel == QSLT_BEACON)
+		/* download rsvd page*/
+		rtw_write_port(padapter, ff_hwaddr, w_sz, (u8 *)pxmitbuf);
+	else
+		enqueue_pending_xmitbuf(pxmitpriv, pxmitbuf);
 #else
-		inner_ret = rtw_write_port(padapter, ff_hwaddr, w_sz, (unsigned char *)pxmitbuf);
+	rtw_write_port(padapter, ff_hwaddr, w_sz, (unsigned char *)pxmitbuf);
 #endif
-		rtw_count_tx_stats(padapter, pxmitframe, sz);
-
-		/* RTW_INFO("rtw_write_port, w_sz=%d\n", w_sz); */
-		/* RTW_INFO("rtw_write_port, w_sz=%d, sz=%d, txdesc_sz=%d, tid=%d\n", w_sz, sz, w_sz-sz, pattrib->priority);       */
-
-		mem_addr += w_sz;
-
-		mem_addr = (u8 *)RND4(((SIZE_PTR)(mem_addr)));
-
-	}
+	rtw_count_tx_stats(padapter, pxmitframe, sz);
 
 #ifdef CONFIG_XMIT_THREAD_MODE
 	if (pxmitframe->attrib.qsel == QSLT_BEACON)
 #endif
 	rtw_free_xmitframe(pxmitpriv, pxmitframe);
 
-	if (ret != _SUCCESS)
-		rtw_sctx_done_err(&pxmitbuf->sctx, RTW_SCTX_DONE_UNKNOWN);
-
-	return ret;
+	return _SUCCESS;
 }
 
 #ifdef CONFIG_USB_TX_AGGREGATION

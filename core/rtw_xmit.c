@@ -2675,8 +2675,6 @@ s32 rtw_xmitframe_coalesce(_adapter *padapter, _pkt *pkt, struct xmit_frame *pxm
 
 	s32 frg_inx, frg_len, mpdu_len, llc_sz, mem_sz;
 
-	SIZE_PTR addr;
-
 	u8 *pframe, *mem_start;
 	u8 hw_hdr_offset;
 
@@ -2858,11 +2856,17 @@ s32 rtw_xmitframe_coalesce(_adapter *padapter, _pkt *pkt, struct xmit_frame *pxm
 			break;
 		}
 
-		addr = (SIZE_PTR)(pframe);
-
-		mem_start = (unsigned char *)RND4(addr) + hw_hdr_offset;
-		_rtw_memcpy(mem_start, pbuf_start + hw_hdr_offset, pattrib->hdrlen);
-
+		/*
+		 * The frame does not fit in one MPDU of the fragmentation
+		 * threshold. Neither sender can transmit the fragments: the
+		 * xmit buffer carries one USB transfer (rtw_dump_xframe()),
+		 * the aggregator places and describes each frame as one MPDU,
+		 * and the descriptor never marks a fragment that has more to
+		 * follow. The threshold is the maximum and a frame of the
+		 * interface's MTU never reaches it; one that does is dropped.
+		 */
+		res = _FAIL;
+		goto exit;
 	}
 
 	if (xmitframe_addmic(padapter, pxmitframe) == _FAIL) {
