@@ -1960,32 +1960,6 @@ s32 rtw_register_rx_alive(PADAPTER padapter)
 }
 
 /*
- * Caller: evt_isr or evt_thread
- *
- * Calling Context: Dispatch/ISR or Passive
- *
- * Return Value:
- *	_SUCCESS
- *	_FAIL
- */
-s32 rtw_register_evt_alive(PADAPTER padapter)
-{
-	struct pwrctrl_priv *pwrctrl;
-
-
-	pwrctrl = adapter_to_pwrctl(padapter);
-
-	_enter_pwrlock(&pwrctrl->lock);
-
-	register_task_alive(pwrctrl, EVT_ALIVE);
-
-	_exit_pwrlock(&pwrctrl->lock);
-
-
-	return _SUCCESS;
-}
-
-/*
  * Caller: ISR
  *
  * If ISR's txdone,
@@ -2115,20 +2089,6 @@ void rtw_unregister_rx_alive(PADAPTER padapter)
 	_enter_pwrlock(&pwrctrl->lock);
 
 	unregister_task_alive(pwrctrl, RECV_ALIVE);
-
-
-	_exit_pwrlock(&pwrctrl->lock);
-
-}
-
-void rtw_unregister_evt_alive(PADAPTER padapter)
-{
-	struct pwrctrl_priv *pwrctrl;
-
-
-	pwrctrl = adapter_to_pwrctl(padapter);
-
-	unregister_task_alive(pwrctrl, EVT_ALIVE);
 
 
 	_exit_pwrlock(&pwrctrl->lock);

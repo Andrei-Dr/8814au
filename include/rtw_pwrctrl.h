@@ -171,9 +171,19 @@ __inline static void _free_pwrlock(_pwrlock *plock)
 }
 
 
+/*
+ * The power lock is a semaphore used as a mutex. It is not taken with
+ * _rtw_down_sema(): that one gives up on a signal, and a caller that went on
+ * without the lock would then raise the count past one in _exit_pwrlock(),
+ * after which two tasks can hold the lock at once for good.
+ */
 __inline static void _enter_pwrlock(_pwrlock *plock)
 {
+#ifdef PLATFORM_LINUX
+	down(plock);
+#else
 	_rtw_down_sema(plock);
+#endif
 }
 
 
@@ -525,8 +535,6 @@ extern s32 rtw_register_rx_alive(PADAPTER padapter);
 extern void rtw_unregister_rx_alive(PADAPTER padapter);
 extern s32 rtw_register_cmd_alive(PADAPTER padapter);
 extern void rtw_unregister_cmd_alive(PADAPTER padapter);
-extern s32 rtw_register_evt_alive(PADAPTER padapter);
-extern void rtw_unregister_evt_alive(PADAPTER padapter);
 extern void cpwm_int_hdl(PADAPTER padapter, struct reportpwrstate_parm *preportpwrstate);
 extern void LPS_Leave_check(PADAPTER padapter);
 #endif
