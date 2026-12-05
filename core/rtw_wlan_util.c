@@ -2778,8 +2778,9 @@ exit:
 
 void update_beacon_info(_adapter *padapter, u8 *pframe, uint pkt_len, struct sta_info *psta)
 {
-	unsigned int i;
-	unsigned int len;
+	const uint ies_offset = _BEACON_IE_OFFSET_ + WLAN_HDR_A3_LEN;
+	struct rtw_ie_iter it;
+	struct rtw_ie ie;
 	PNDIS_802_11_VARIABLE_IEs	pIE;
 
 #ifdef CONFIG_TDLS
@@ -2787,26 +2788,35 @@ void update_beacon_info(_adapter *padapter, u8 *pframe, uint pkt_len, struct sta
 	u8 tdls_prohibited[] = { 0x00, 0x00, 0x00, 0x00, 0x10 }; /* bit(38): TDLS_prohibited */
 #endif /* CONFIG_TDLS */
 
-	len = pkt_len - (_BEACON_IE_OFFSET_ + WLAN_HDR_A3_LEN);
+	if (pkt_len < ies_offset)
+		return;
 
-	for (i = 0; i < len;) {
-		pIE = (PNDIS_802_11_VARIABLE_IEs)(pframe + (_BEACON_IE_OFFSET_ + WLAN_HDR_A3_LEN) + i);
+	/*
+	 * Only elements that lie wholly inside the beacon, and each handler
+	 * only with the bytes it reads: the lengths are the sender's.
+	 */
+	rtw_ie_iter_init(&it, pframe + ies_offset, pkt_len - ies_offset);
+	while (rtw_ie_next(&it, &ie)) {
+		pIE = (PNDIS_802_11_VARIABLE_IEs)ie.start;
 
-		switch (pIE->ElementID) {
+		switch (ie.id) {
 		case _VENDOR_SPECIFIC_IE_:
 			/* to update WMM paramter set while receiving beacon */
-			if (_rtw_memcmp(pIE->data, WMM_PARA_OUI, 6) && pIE->Length == WLAN_WMM_LEN)	/* WMM */
+			if (ie.len == WLAN_WMM_LEN && _rtw_memcmp(pIE->data, WMM_PARA_OUI, 6))	/* WMM */
 				(WMM_param_handler(padapter, pIE)) ? report_wmm_edca_update(padapter) : 0;
 
 			break;
 
 		case _HT_EXTRA_INFO_IE_:	/* HT info */
 			/* HT_info_handler(padapter, pIE); */
-			bwmode_update_check(padapter, pIE);
+			/* the primary channel and the byte with the secondary channel offset and the width */
+			if (ie.len >= 2)
+				bwmode_update_check(padapter, pIE);
 			break;
 #ifdef CONFIG_80211AC_VHT
 		case EID_OpModeNotification:
-			rtw_process_vht_op_mode_notify(padapter, pIE->data, psta);
+			if (ie.len >= 1)
+				rtw_process_vht_op_mode_notify(padapter, pIE->data, psta);
 			break;
 #endif /* CONFIG_80211AC_VHT */
 		case _ERPINFO_IE_:
@@ -2825,8 +2835,6 @@ void update_beacon_info(_adapter *padapter, u8 *pframe, uint pkt_len, struct sta
 		default:
 			break;
 		}
-
-		i += (pIE->Length + 2);
 	}
 }
 
