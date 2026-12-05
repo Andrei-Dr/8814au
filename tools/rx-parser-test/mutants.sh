@@ -19,10 +19,10 @@ fail=0 total=0
 mutant() {
 	name=$1 file=$2 subst=$3
 	total=$((total + 1))
-	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtl8814a_rxparse.h "$inc"/rtw_rx_frame.h "$inc"/rtw_rx_radiotap.h "$inc"/rtw_rx_pn.h "$inc"/rtw_tx_key.h "$inc"/rtw_rx_msdu.h "$inc"/rtw_rx_ie.h "$inc"/rtl8814a_recv.h "$inc"/wlan_bssdef.h "$inc"/rtw_security.h "$inc"/wifi.h "$inc"/ieee80211.h "$core"/rtw_security.c "$core"/rtw_ieee80211.c "$tmp"/ || exit 2
+	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtl8814a_rxparse.h "$inc"/rtw_rx_frame.h "$inc"/rtw_rx_radiotap.h "$inc"/rtw_rx_pn.h "$inc"/rtw_tx_key.h "$inc"/rtw_rx_msdu.h "$inc"/rtw_rx_ie.h "$inc"/rtl8814a_recv.h "$inc"/wlan_bssdef.h "$inc"/rtw_security.h "$inc"/wifi.h "$inc"/ieee80211.h "$core"/rtw_security.c "$core"/rtw_ieee80211.c test_txkey.c "$tmp"/ || exit 2
 	perl -0pi -e "$subst" "$tmp/$file"
 	orig=$inc/$file
-	case $file in *.c) orig=$core/$file ;; esac
+	case $file in test_*.c) orig=$file ;; *.c) orig=$core/$file ;; esac
 	if cmp -s "$orig" "$tmp/$file"; then
 		echo "STALE    $name: the pattern does not match $file"
 		fail=$((fail + 1))
@@ -30,7 +30,7 @@ mutant() {
 	fi
 	# a removed guard may leave a variable unused: warnings are not the point here
 	rm -f ccmp_extract.h getters_extract.h wep_extract.h keys_extract.h
-	if ! make -s OUT="$tmp/t" PARSER_INC="$tmp" CORE="$tmp" WARN=-w "$tmp/t" >"$tmp/build.log" 2>&1; then
+	if ! make -s OUT="$tmp/t" PARSER_INC="$tmp" CORE="$tmp" TXKEY_SRC="$tmp/test_txkey.c" WARN=-w "$tmp/t" >"$tmp/build.log" 2>&1; then
 		echo "NOBUILD  $name (see $tmp/build.log)"
 		fail=$((fail + 1))
 		return
@@ -568,6 +568,12 @@ mutant "tx key: a removal holds without moving the count" $K \
 	's/start\) \? rtw_tx_key_bump\(gen\) : gen;/start) ? gen : gen;/'
 mutant "tx key: a replacement moves the count with its hold" $K \
 	's/start\) \? rtw_tx_key_bump\(gen\) : gen;/start) ? rtw_tx_key_bump(gen) : rtw_tx_key_bump(gen);/'
+mutant "tx key: a new key's numbers start over" $K \
+	's/return old_pn > seq \? old_pn : seq;/return seq;/'
+mutant "tx key: a new key draws the station's last number again" $K \
+	's/return old_pn > seq \? old_pn : seq;/return old_pn > seq ? old_pn - 1 : seq;/'
+mutant "tx key: a new key starts below the caller's number" $K \
+	's/return old_pn > seq \? old_pn : seq;/return old_pn;/'
 mutant "tx key: a clear without a CAM entry waits" $K \
 	's/return cam_entry && \(!sta_found \|\| was_in_hw\);/return !sta_found || was_in_hw;/'
 mutant "tx key: a clear for a station that is gone does not wait" $K \
@@ -582,6 +588,15 @@ mutant "tx key: a station of an open BSS is refused data" $K \
 	's/return !has_key && uses_8021x;/return !has_key;/'
 mutant "tx key: a station with a key is refused data" $K \
 	's/return !has_key && uses_8021x;/return uses_8021x;/'
+
+# the model, where it stands for driver behavior or checks itself
+T=test_txkey.c
+mutant "tx key model: a rejoin restarts the station's numbers" $T \
+	's/(\tif \(m_clear\(s, r, c\)\)\n\t\tc->wipe_left\+\+;\n)/$1\ts->pn = 0;\n/'
+mutant "tx key model: frames a wipe left behind skip the pair check" $T \
+	's/\tif \(key\) \{/\tif (key && f.residual != M_CLEARED) {/'
+mutant "tx key model: frames a hand-over left behind skip the pair check" $T \
+	's/\tif \(key\) \{/\tif (key && f.residual != M_BOUND) {/'
 
 rm -f ccmp_extract.h getters_extract.h wep_extract.h keys_extract.h
 rm -rf "$tmp"

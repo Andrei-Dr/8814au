@@ -20,19 +20,34 @@ SEED ?= 0
 FUZZ_SECS ?= 60
 PARSER_INC ?= ../../include
 CORE ?= ../../core
+OSDEP ?= ../../os_dep/linux
 
 SAN := -fsanitize=address,undefined -fno-sanitize-recover=all
 WARN := -Wall -Wextra -Werror -Wshadow -Wno-missing-field-initializers
 CFLAGS := -std=gnu11 -O1 -g -fno-omit-frame-pointer $(WARN) $(SAN) -iquote . -iquote $(PARSER_INC) -idirafter $(PARSER_INC)
 
-SRCS := test_agg.c test_desc.c test_hdr.c test_c2h.c test_rtap.c test_ccmp.c test_pn.c test_msdu.c test_ie.c test_getters.c test_wep.c test_keys.c test_txkey.c
+# the model of the key hand-over; mutants.sh builds a mutated copy
+TXKEY_SRC ?= test_txkey.c
+SRCS := test_agg.c test_desc.c test_hdr.c test_c2h.c test_rtap.c test_ccmp.c test_pn.c test_msdu.c test_ie.c test_getters.c test_wep.c test_keys.c $(TXKEY_SRC)
 HDRS := t.h rxparse_host.h $(PARSER_INC)/rtl8814a_rxparse.h $(PARSER_INC)/rtw_rx_frame.h $(PARSER_INC)/rtw_rx_radiotap.h $(PARSER_INC)/rtw_rx_pn.h $(PARSER_INC)/rtw_tx_key.h $(PARSER_INC)/rtw_rx_msdu.h $(PARSER_INC)/rtw_rx_ie.h $(PARSER_INC)/rtl8814a_recv.h
 OUT ?= rxparse_test
 
-.PHONY: check mutants fuzz pcap corpus vectors clean
+.PHONY: check pn-sites mutants fuzz pcap corpus vectors clean
 
-check: $(OUT)
+check: pn-sites $(OUT)
 	./$(OUT) $(ITERS) $(SEED)
+
+# The four places that install a pairwise key from user space (cfg80211 and
+# WEXT, AP and station side) continue the station's transmit number through
+# rtw_tx_key_first_pn(); every other write of a dot11txpn there is the group
+# station's. No host test reaches those places, so a merge that brings back
+# a plain assignment fails here.
+pn-sites:
+	@n=$$(cat $(OSDEP)/*.c | grep -cE 'dot11txpn\.val = rtw_tx_key_first_pn\('); \
+	o=$$(cat $(OSDEP)/*.c | grep -E 'dot11txpn\.val[[:space:]]*=[^=]' | \
+		grep -vcE 'pbcmc_sta->dot11txpn\.val = |dot11txpn\.val = rtw_tx_key_first_pn\('); \
+	[ "$$n" = 4 ] && [ "$$o" = 0 ] || { echo "FAIL pn-sites: $$n of 4 pairwise installs in $(OSDEP)" \
+		"continue the station's number (rtw_tx_key_first_pn()), $$o other writes of a dot11txpn"; exit 1; }
 
 $(OUT): main.c $(SRCS) $(HDRS) ccmp_extract.h ccmp_vectors.h getters_shim.h getters_extract.h wep_extract.h keys_shim.h keys_extract.h
 	$(CC) $(CFLAGS) -o $@ main.c $(SRCS)

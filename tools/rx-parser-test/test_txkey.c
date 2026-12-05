@@ -4,7 +4,7 @@
  * and counts, when a queued frame is stale, when a set-key command may give
  * the key to the MAC, the drain with its bound, and when the drain moves
  * the count. Then a model: frames bound, queued, serialized and in flight
- * across random hand-overs, clears and commands, with the invariant checked
+ * across random hand-overs, clears, wipes and commands, with the invariant checked
  * at every frame the MAC sends; and, step by step, the window between a
  * look of the wait and the move of the count.
  */
@@ -112,6 +112,13 @@ static void test_drain(void)
 		CHECK(rtw_tx_key_drain_after_move(p) == (p == RTW_TX_DRAIN_DONE ? RTW_TX_DRAIN_AIR : p),
 		      "after a move %d becomes %d", p, rtw_tx_key_drain_after_move(p));
 	}
+	/* a new key's first number: the caller's, or the station's own when that is higher */
+	CHECK(rtw_tx_key_first_pn(0, 500) == 500, "the station drew 500, the new key starts at %llu",
+	      (unsigned long long)rtw_tx_key_first_pn(0, 500));
+	CHECK(rtw_tx_key_first_pn(900, 500) == 900, "the new key starts below the caller's number");
+	CHECK(rtw_tx_key_first_pn(500, 500) == 500 && rtw_tx_key_first_pn(0, 0) == 0, "equal numbers, the new key moved");
+	CHECK(rtw_tx_key_first_pn(0, 0xffffffffffffULL) == 0xffffffffffffULL, "a 48-bit number is cut");
+
 	/* a wait that starts at AIR moves the count with its hold; one that starts at QUEUES does not */
 	for (g = 0; g < 256; g++) {
 		u8 gen = (u8)g;
@@ -135,9 +142,11 @@ static void test_drain(void)
  * a transfer), then waits in a transfer or the chip, where nothing recalls
  * it, until the MAC sends it, oldest first. Checked at every frame that
  * leaves: a frame the MAC encrypts finds the key it was numbered for in the
- * CAM, and no (key, number) pair leaves twice. Exempt, and counted, are the
- * frames still in flight when a wait reached its bound or when the table
- * was wiped without one.
+ * CAM, and no (key, number) pair leaves twice, the key being the one the
+ * frame leaves under. Exempt from the first check only, and counted, are
+ * the frames still in flight when a wait reached its bound; one that meets
+ * a later key carries a number at or below the one that key started from,
+ * so the key never draws it and the peer's counter does not jump.
  *
  * A hand-over's wait is a sequence of looks. Between a look and what the
  * wait does with it, and between the end of the wait and the switch,
@@ -147,6 +156,9 @@ static void test_drain(void)
 #define MF 16
 #define MC 8
 #define ML 6	/* looks until the bound */
+#define MK 64	/* keys whose first number is kept; the CAM is never that far behind */
+#define M_CLEARED	1	/* how a frame was left behind: m_left_behind() */
+#define M_BOUND		2
 struct m_frame {
 	u8 gen, hw, parked, residual;
 	unsigned int key;
@@ -167,31 +179,84 @@ struct m_sta {
 	enum rtw_key_handover kind;
 	enum rtw_tx_drain phase, next;
 	unsigned int looks;
+	/* the number each of the last MK keys started from, by key % MK */
+	struct { unsigned int key; u64 pn; } start[MK];
 	/* set-key commands on their way, oldest first; key 0 clears the entry */
 	struct { unsigned int key; u8 gen; } cmd[MC];
 	unsigned int ncmd;
-	u64 sent[MQ * 4][2];
-	unsigned int nsent;
 };
 
 struct m_count {
 	unsigned long left, dropped, hw, switches, late, refused, waits, timeouts, residual;
+	/* wipes after a wait that left frames behind; such frames that left under a key written later */
+	unsigned long wipe_left, met;
 };
+
+/* every (key, number) pair that left: an open-addressed set that grows */
+static struct {
+	u64 *v;
+	unsigned long size, n;
+} m_sent;
+
+static void m_sent_clear(void)
+{
+	free(m_sent.v);
+	memset(&m_sent, 0, sizeof(m_sent));
+}
+
+static u64 *m_sent_slot(u64 v)
+{
+	unsigned long h = (unsigned long)(v * 0x9e3779b97f4a7c15ULL >> 32) & (m_sent.size - 1);
+
+	while (m_sent.v[h] && m_sent.v[h] != v)
+		h = (h + 1) & (m_sent.size - 1);
+	return &m_sent.v[h];
+}
+
+/* records that the pair left (key 1 to 0xffff, a 48-bit number); returns whether it had left before */
+static int m_sent_twice(unsigned int key, u64 pn)
+{
+	u64 v = (u64)key << 48 | pn, *old = m_sent.v, *slot;
+	unsigned long size = m_sent.size, i;
+
+	if (2 * (m_sent.n + 1) > size) {
+		m_sent.size = size ? 2 * size : 4096;
+		m_sent.v = calloc(m_sent.size, sizeof(*m_sent.v));
+		if (!m_sent.v)
+			abort();
+		for (i = 0; i < size; i++)
+			if (old[i])
+				*m_sent_slot(old[i]) = old[i];
+		free(old);
+	}
+	slot = m_sent_slot(v);
+	if (*slot)
+		return 1;
+	*slot = v;
+	m_sent.n++;
+	return 0;
+}
 
 /* the MAC sends the oldest frame in flight */
 static void m_air(struct m_sta *s, struct m_count *c)
 {
 	struct m_frame f = s->fl[0];
-	unsigned int j;
+	/* the key the frame leaves under: a frame for the MAC gets what the CAM holds then */
+	unsigned int key = f.hw ? s->cam_key : f.key;
 
 	memmove(&s->fl[0], &s->fl[1], sizeof(s->fl[0]) * --s->nfl);
-	for (j = 0; j < s->nsent; j++)
-		CHECK(s->sent[j][0] != f.key || s->sent[j][1] != f.pn, "key %u number %llu left twice", f.key,
+	if (key) {
+		CHECK(key <= 0xffff && f.pn < 1ULL << 48, "key %u number %llu out of the model's range", key,
 		      (unsigned long long)f.pn);
-	if (s->nsent == MQ * 4)
-		s->nsent = 0;
-	s->sent[s->nsent][0] = f.key;
-	s->sent[s->nsent++][1] = f.pn;
+		CHECK(!m_sent_twice(key, f.pn), "key %u number %llu left twice", key, (unsigned long long)f.pn);
+		if (key != f.key) {
+			CHECK(s->start[key % MK].key == key, "the model lost the first number of key %u", key);
+			CHECK(f.pn <= s->start[key % MK].pn, "number %llu of key %u meets key %u, which started at %llu",
+			      (unsigned long long)f.pn, f.key, key, (unsigned long long)s->start[key % MK].pn);
+		}
+		if (f.residual == M_CLEARED && f.hw)
+			c->met++;
+	}
 	if (f.residual) {
 		c->residual++;
 		return;
@@ -223,37 +288,59 @@ static void m_serialize(struct m_sta *s, struct t_rng *r, struct m_count *c)
 	s->fl[s->nfl++] = f;
 }
 
-/* what is still in flight leaves under whatever the CAM holds then */
-static void m_left_behind(struct m_sta *s)
+/*
+ * What is still in flight leaves under whatever the CAM holds then. Left
+ * by a clear or a wipe (M_CLEARED): what the MAC does with an empty slot is
+ * not known, and a key written later may meet its number. Left at the
+ * bound of a hand-over (M_BOUND): it may meet the new key. Either way no
+ * later key of the station may draw its number again.
+ */
+static void m_left_behind(struct m_sta *s, u8 how)
 {
 	unsigned int i;
 
 	for (i = 0; i < s->nfl; i++)
-		s->fl[i].residual = 1;
+		if (!s->fl[i].residual)
+			s->fl[i].residual = how;
 }
 
 /*
- * A clear. The key leaves the MAC for TX (owner flag and count in one
- * step); a clear that can wait lets what is in flight leave first while
- * the entry still holds the key, if the MAC had the key, until the bound;
- * then the entry goes. A wipe that cannot wait leaves it all behind.
+ * A clear, or a wipe of the table. The key leaves the MAC for TX (owner
+ * flag and count in one step); if the MAC had the key, what is in flight
+ * leaves first while the entry still holds it, until the bound (nothing
+ * leaves without r); then the entry goes. Returns whether frames were left
+ * behind.
  */
-static void m_clear(struct m_sta *s, struct t_rng *r, struct m_count *c, int can_wait)
+static int m_clear(struct m_sta *s, struct t_rng *r, struct m_count *c)
 {
-	int was_in_hw = s->in_hw;
+	int was_in_hw = s->in_hw, left = 0;
 
 	s->gen = rtw_tx_key_out_of_hw(s->gen, was_in_hw);
 	s->in_hw = 0;
-	if (!can_wait) {
-		m_left_behind(s);
-	} else if (rtw_tx_key_clear_drain_wanted(s->cam_key != 0, 1, was_in_hw)) {
-		while (s->nfl && t_below(r, 8))
+	if (rtw_tx_key_clear_drain_wanted(s->cam_key != 0, 1, was_in_hw)) {
+		while (s->nfl && r && t_below(r, 8))
 			m_air(s, c);
-		if (s->nfl)
+		if (s->nfl) {
 			c->timeouts++;
-		m_left_behind(s);
+			left = 1;
+		}
+		m_left_behind(s, M_CLEARED);
 	}
 	s->cam_key = 0;
+	return left;
+}
+
+/*
+ * The table wiped after a wait, the station kept, with its numbers: a
+ * rejoin of the same BSS (join_cmd_hdl() flushes the table, the station
+ * entry is reused with no key installed). The station's next key is a first
+ * one. It runs in the command thread after the commands queued before it.
+ */
+static void m_flush(struct m_sta *s, struct t_rng *r, struct m_count *c)
+{
+	if (m_clear(s, r, c))
+		c->wipe_left++;
+	s->sw_key = 0;
 }
 
 static void m_cmd(struct m_sta *s, unsigned int key)
@@ -269,7 +356,9 @@ static void m_switch(struct m_sta *s, struct m_count *c)
 	s->in_hw = 0;
 	s->gen = rtw_tx_key_switch(s->gen);
 	s->sw_key = s->kind == RTW_KEY_REMOVE ? 0 : s->next_key++;
-	s->pn = 0;
+	s->pn = rtw_tx_key_first_pn(0, s->pn);
+	s->start[s->sw_key % MK].key = s->sw_key;
+	s->start[s->sw_key % MK].pn = s->pn;
 	m_cmd(s, s->sw_key);
 	c->switches++;
 }
@@ -280,7 +369,7 @@ static void m_run_cmd(struct m_sta *s, struct t_rng *r, struct m_count *c)
 	if (!s->ncmd)
 		return;
 	if (!s->cmd[0].key) {
-		m_clear(s, r, c, 1);
+		m_clear(s, r, c);
 	} else {
 		s->cam_key = s->cmd[0].key;
 		if (rtw_tx_key_cmd_current(s->gen, s->cmd[0].gen))
@@ -324,7 +413,7 @@ static void m_wait(struct m_sta *s, struct m_count *c)
 	}
 	if (s->phase == RTW_TX_DRAIN_TIMEOUT) {
 		c->timeouts++;
-		m_left_behind(s);
+		m_left_behind(s, M_BOUND);
 	}
 	s->blocked = 0;
 	s->handover = 2;
@@ -336,6 +425,7 @@ static void test_model(unsigned long iters, struct t_rng *r)
 	struct m_count c;
 	unsigned long it;
 
+	m_sent_clear();
 	memset(&s, 0, sizeof(s));
 	memset(&c, 0, sizeof(c));
 	s.next_key = 1;
@@ -391,12 +481,19 @@ static void test_model(unsigned long iters, struct t_rng *r)
 		case 26: case 27: case 28:
 			m_run_cmd(&s, r, &c);
 			break;
-		case 29: /* a wipe that does not wait (chip init, a mode change through WEXT), the key written back */
+		case 29: /* chip init: what is in flight is lost, the table is empty, the key is written back */
 			if (t_below(r, 8) || s.ncmd >= MC / 2)
 				break;
-			m_clear(&s, r, &c, 0);
+			c.dropped += s.nfl;
+			s.nfl = 0;
+			m_clear(&s, r, &c);
 			if (s.sw_key)
 				m_cmd(&s, s.sw_key);
+			break;
+		case 31: /* a rejoin of the same BSS: the table wiped after a wait, the station kept */
+			if (t_below(r, 8) || s.handover || s.ncmd)
+				break;
+			m_flush(&s, r, &c);
 			break;
 		default:
 			break;
@@ -404,10 +501,10 @@ static void test_model(unsigned long iters, struct t_rng *r)
 		CHECK(!s.in_hw || s.cam_key == s.sw_key, "the flag is set over key %u, the software key is %u", s.cam_key, s.sw_key);
 	}
 	CHECK(c.left > iters / 32 && c.dropped && c.hw > iters / 64 && c.switches > iters / 256 && c.late &&
-	      c.refused && c.waits > iters / 512 && c.timeouts && c.residual && c.residual < c.left / 8,
+	      c.refused && c.waits > iters / 512 && c.timeouts && c.residual && c.residual < c.left / 8 && c.wipe_left,
 	      "the model did not exercise its paths: %lu left, %lu dropped, %lu for the MAC, %lu switches, %lu late commands, "
-	      "%lu refused, %lu waits, %lu timeouts, %lu left behind",
-	      c.left, c.dropped, c.hw, c.switches, c.late, c.refused, c.waits, c.timeouts, c.residual);
+	      "%lu refused, %lu waits, %lu timeouts, %lu left behind, %lu wipes left frames, %lu of them met a later key",
+	      c.left, c.dropped, c.hw, c.switches, c.late, c.refused, c.waits, c.timeouts, c.residual, c.wipe_left, c.met);
 }
 
 /*
@@ -478,6 +575,90 @@ static void test_clear(void)
 	CHECK(!rtw_tx_key_ap_blocked(1, 0), "a station with a key in an open BSS is refused data");
 }
 
+/* a station whose key 1 is in the MAC */
+static void m_station(struct m_sta *s, struct m_count *c)
+{
+	m_sent_clear();
+	memset(s, 0, sizeof(*s));
+	memset(c, 0, sizeof(*c));
+	s->sw_key = s->cam_key = 1;
+	s->start[1].key = 1;
+	s->next_key = 2;
+	s->in_hw = 1;
+}
+
+/* n frames bound under the station's key, none parked, each serialized: in flight */
+static void m_send(struct m_sta *s, struct t_rng *r, struct m_count *c, unsigned int n)
+{
+	while (n--) {
+		s->q[s->n].gen = s->gen;
+		s->q[s->n].hw = s->in_hw;
+		s->q[s->n].parked = 0;
+		s->q[s->n].residual = 0;
+		s->q[s->n].key = s->sw_key;
+		s->q[s->n++].pn = ++s->pn;
+		m_serialize(s, r, c);
+	}
+}
+
+/*
+ * A replacement whose wait reaches its bound with a frame of the old key
+ * still in flight: the frame leaves under the new key once the CAM has it,
+ * and the new key's own numbers must not meet its number.
+ */
+static void test_bound(struct t_rng *r)
+{
+	struct m_sta s;
+	struct m_count c;
+	unsigned int i;
+
+	m_station(&s, &c);
+	m_send(&s, r, &c, 3);
+	s.kind = RTW_KEY_REPLACE;
+	s.phase = rtw_tx_key_drain_start(s.kind);
+	s.gen = rtw_tx_key_hold_for(s.gen, s.phase);
+	s.handover = 1;
+	/* nothing leaves: the bound, within twice the looks it allows (a wait without one stops here too) */
+	for (i = 0; s.handover == 1 && i < 4 * (ML + 1); i++)
+		m_wait(&s, &c);
+	CHECK(s.phase == RTW_TX_DRAIN_TIMEOUT && s.nfl == 3, "the wait ended %d with %u in flight", s.phase, s.nfl);
+	m_wait(&s, &c);			/* the switch */
+	m_run_cmd(&s, r, &c);
+	m_send(&s, r, &c, 6);
+	while (s.nfl)
+		m_air(&s, &c);
+	CHECK(c.residual == 3 && c.left == 6 && m_sent.n == 9, "%lu left behind, %lu left, %lu pairs checked",
+	      c.residual, c.left, m_sent.n);
+}
+
+/*
+ * A rejoin of the same BSS whose wait before the wipe reaches its bound
+ * with frames of the old key in flight: the station keeps its entry, its
+ * next key is a first one, written without a wait, and the frames leave
+ * under it once the CAM has it. That key's own numbers must not meet
+ * theirs, and frames a wipe left behind must be checked for it.
+ */
+static void test_flush(struct t_rng *r)
+{
+	struct m_sta s;
+	struct m_count c;
+
+	m_station(&s, &c);
+	m_send(&s, r, &c, 3);
+	m_flush(&s, NULL, &c);		/* nothing leaves: the bound */
+	CHECK(c.wipe_left == 1 && s.nfl == 3 && !s.cam_key && !s.sw_key, "the wipe left %u in flight", s.nfl);
+	s.kind = RTW_KEY_FIRST;
+	CHECK(!rtw_tx_key_drain_wanted(s.kind, s.in_hw), "a first key after the wipe waits");
+	m_switch(&s, &c);
+	m_run_cmd(&s, r, &c);
+	CHECK(s.in_hw && s.cam_key == 2, "the first key is not in the MAC: key %u, flag %d", s.cam_key, s.in_hw);
+	m_send(&s, r, &c, 6);
+	while (s.nfl)
+		m_air(&s, &c);
+	CHECK(c.residual == 3 && c.left == 6 && c.met == 3 && m_sent.n == 9,
+	      "%lu left behind, %lu left, %lu met the first key, %lu pairs checked", c.residual, c.left, c.met, m_sent.n);
+}
+
 void test_txkey(unsigned long iters, u64 seed)
 {
 	struct t_rng r = { seed ^ 0x74786b6579ULL };
@@ -486,5 +667,8 @@ void test_txkey(unsigned long iters, u64 seed)
 	test_drain();
 	test_clear();
 	test_window(&r);
+	test_bound(&r);
+	test_flush(&r);
 	test_model(iters * 4 + 20000, &r);
+	m_sent_clear();
 }

@@ -127,8 +127,8 @@ static inline int rtw_tx_key_ap_blocked(int has_key, int uses_8021x)
  * queued frames nothing and starts at AIR. The outcome is DONE, or TIMEOUT
  * at the bound (counted; what is still queued is stale and dropped, and
  * what is in a transfer or the chip leaves under whatever key the CAM holds
- * when the MAC sends it), or STOP when the device is gone or the driver
- * stops: nothing more will be sent.
+ * when the MAC sends it: rtw_tx_key_first_pn()), or STOP when the device
+ * is gone or the driver stops: nothing more will be sent.
  *
  * The station's count moves when the wait leaves QUEUES (for AIR, at the
  * bound or at a stop), or with the hold when the wait starts at AIR. From
@@ -185,6 +185,38 @@ static inline int rtw_tx_key_drain_moves_count(enum rtw_tx_drain from, enum rtw_
 static inline enum rtw_tx_drain rtw_tx_key_drain_after_move(enum rtw_tx_drain phase)
 {
 	return phase == RTW_TX_DRAIN_DONE ? RTW_TX_DRAIN_AIR : phase;
+}
+
+/*
+ * The transmit number a pairwise key starts from when a hand-over writes it
+ * (a first key, a replacement or a removal): the caller's (seq), or the
+ * station's own (old_pn, sta_info.dot11txpn: the last number it drew, under
+ * whatever key it had) when that is higher. The IV macros increment before
+ * use, so the key's first number is one above the value returned.
+ *
+ * Frames of an earlier key that were still in a transfer or in the chip
+ * when a wait reached its bound (a hand-over's, a clear's, or the one
+ * before the whole table is wiped) leave under whatever key the CAM holds
+ * when the MAC sends them, possibly a key written later. A station that
+ * keeps its entry never draws a CCMP or TKIP number twice, under any of its
+ * keys, so those frames carry numbers no later key of it draws, and nothing
+ * that follows sits below them in the peer's replay counter. That holds
+ * however the wait ended. WEP's 24-bit number carries over too; it wraps
+ * and has no replay check.
+ *
+ * Not covered: a station entry that is freed and allocated again starts at
+ * 0. A disconnect followed by a new association frees it (cfg80211's
+ * connect while linked and the driver's roaming included), and so does an
+ * AP's station that is deleted and added again. Frames still in the chip
+ * when the wait before the clear or the wipe reached its bound may then
+ * meet the next key at numbers it draws again. A floor kept for the
+ * interface would close that without a longer wait: raised to the number
+ * of every entry that is freed, with a new entry's first key starting
+ * above it. It is not done here.
+ */
+static inline u64 rtw_tx_key_first_pn(u64 seq, u64 old_pn)
+{
+	return old_pn > seq ? old_pn : seq;
 }
 
 /* the station's byte as a hand-over whose wait starts at start begins: held, and moved if the wait starts at AIR */

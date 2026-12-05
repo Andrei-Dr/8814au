@@ -976,7 +976,7 @@ static int wpa_set_encryption(struct net_device *dev, struct ieee_param *param, 
 						_rtw_memcpy(psta->dot11tkiprxmickey.skey, &(param->u.crypt.key[24]), 8);
 						padapter->securitypriv.busetkipkey = _FALSE;
 					}
-					psta->dot11txpn.val = RTW_GET_LE64(param->u.crypt.seq);
+					psta->dot11txpn.val = rtw_tx_key_first_pn(RTW_GET_LE64(param->u.crypt.seq), psta->dot11txpn.val);
 					rtw_tx_key_handover_end(psta);
 					psta->dot11rxpn.val = RTW_GET_LE64(param->u.crypt.seq);
 					rtw_rx_key_install(padapter, &psta->rx_key, psta->dot118021XPrivacy, RTW_GET_LE64(param->u.crypt.seq), _TRUE);
@@ -7145,7 +7145,7 @@ static int rtw_set_encryption(struct net_device *dev, struct ieee_param *param, 
 					psta->dot118021XPrivacy = _NO_PRIVACY_;
 				}
 
-				psta->dot11txpn.val = RTW_GET_LE64(param->u.crypt.seq);
+				psta->dot11txpn.val = rtw_tx_key_first_pn(RTW_GET_LE64(param->u.crypt.seq), psta->dot11txpn.val);
 				/* in the same step as the key: a station of an 802.1X BSS left without a key is sent nothing in the clear */
 				psta->ieee8021x_blocked = rtw_tx_key_ap_blocked(psta->dot118021XPrivacy != _NO_PRIVACY_
 					, !MLME_IS_MESH(padapter) && psecuritypriv->dot11AuthAlgrthm == dot11AuthAlgrthm_8021X) ? _TRUE : _FALSE;
