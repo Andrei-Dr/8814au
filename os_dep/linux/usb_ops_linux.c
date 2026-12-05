@@ -1560,6 +1560,16 @@ void usb_read_port_complete(struct urb *purb, struct pt_regs *regs)
 			 * MAX_CONTINUAL_IO_ERR failed attempts in a row.
 			 */
 			rtw_reset_continual_io_error(adapter_to_dvobj(padapter));
+			/*
+			 * The chip ends a transfer short of the buffer (the
+			 * aggregation threshold leaves room for one more packet).
+			 * One that fills it was longer: the host reports no
+			 * overflow when the buffer is a multiple of the packet
+			 * size, the rest comes as the next transfer and the walk
+			 * starts that one in the middle of a packet.
+			 */
+			if (purb->actual_length == purb->transfer_buffer_length)
+				ATOMIC_INC(&precvpriv->rx_urb_stats.buf_full);
 #ifdef CONFIG_RTW_RX_AGG_ADAPTIVE
 			usb_rx_agg_account(precvpriv, purb->actual_length);
 #endif

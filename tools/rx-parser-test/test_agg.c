@@ -490,16 +490,105 @@ static void test_boundaries(void)
 		a.len = 0;
 	}
 
-	/* a full 40 KB transfer of the smallest frames */
+	/* a full RX buffer of the smallest frames: 40K, and the 60K of the default build */
 	{
-		struct walk_stats st = { { 0 } };
-		struct pktspec p = { .pkt_len = 14, .rate = 4 };
+		static const size_t bufsz[] = { 40960, 61440 };
+		size_t n;
 
-		while (a.len + 40 <= 40960)
+		for (n = 0; n < ARRAY_SIZE(bufsz); n++) {
+			struct walk_stats st = { { 0 } };
+			struct pktspec p = { .pkt_len = 14, .rate = 4 };
+
+			while (a.len + 40 <= bufsz[n])
+				agg_add(&a, &p);
+			CHECK(a.len == bufsz[n], "%zu bytes built", a.len);
+			walk_all(&a, &st);
+			CHECK(st.frames == bufsz[n] / 40, "%lu frames in a full %zu-byte buffer", st.frames, bufsz[n]);
+			a.len = 0;
+		}
+	}
+
+	/*
+	 * A transfer the chip made longer than the RX buffer: the host fills
+	 * the buffer and delivers the rest as the next transfer. The first
+	 * walk loses the packet that was cut, once, and nothing before it.
+	 * The second starts in the middle of that packet.
+	 */
+	{
+		const size_t bufsz = 61440;
+		struct walk_stats st = { { 0 } }, st2 = { { 0 } };
+		struct pktspec p = { .pkt_len = 1500, .drvinfo = 4, .physt = 1, .rate = 0x2c };
+		struct rtl8814a_rx_agg agg;
+		struct rtl8814a_rx_pkt pkt;
+		enum rtl8814a_rx_res res;
+		unsigned long whole = 0;
+		size_t cut_at, inner;
+		u8 *rest;
+
+		/* past the 48K threshold, then one maximum-size MPDU across the end of the buffer */
+		while (a.len < 52000) {
 			agg_add(&a, &p);
-		walk_all(&a, &st);
-		CHECK(st.frames == 1024, "%lu frames in a full buffer", st.frames);
+			whole++;
+		}
+		cut_at = a.len;
+		p.pkt_len = RTL8814A_RX_MAX_PKT_LEN;
+		agg_add(&a, &p);
+		CHECK(a.len > bufsz && cut_at < bufsz - 64, "aggregate of %zu bytes, last packet at %zu", a.len, cut_at);
+
+		walk(a.b, bufsz, &cfgs[0], &st, &a);
+		CHECK(st.frames == whole && st.n[RTL8814A_RX_BAD_CHAIN] == 1,
+			"buffer-full part: %lu of %lu frames, %lu chain breaks", st.frames, whole, st.n[RTL8814A_RX_BAD_CHAIN]);
+
+		/* the rest is test-pattern payload: no descriptor, and the walk says so at its first step */
+		rest = t_exact(a.b + bufsz, a.len - bufsz);
+		rtl8814a_rx_agg_init(&agg, rest, (u32)(a.len - bufsz), 4, 0, 0);
+		res = rtl8814a_rx_agg_next(&agg, &pkt);
+		CHECK(rtl8814a_rx_res_not_desc(res), "rest of a cut packet: first result %d", res);
+		t_exact_free(rest, a.len - bufsz);
+		walk(a.b + bufsz, a.len - bufsz, &cfgs[0], &st2, NULL);
+		CHECK(st2.frames == 0 && st2.c2h == 0, "rest of a cut packet: %lu frames, %lu reports handed on",
+			st2.frames, st2.c2h);
+
+		/*
+		 * It is a sign only. A sender chooses the payload, so the bytes
+		 * behind the cut can be a whole packet of their own: that rest
+		 * starts with a descriptor like any other and its frame is handed
+		 * on. Counting cannot tell it apart; only the first walk's lost
+		 * packet and the full buffer show that it happened.
+		 */
+		inner = bufsz - (cut_at + RTL8814A_RXD_SIZE + 32);	/* payload offset that lands on the cut */
+		{
+			struct aggbuf in = { 0 };
+			struct pktspec q = { .pkt_len = 200, .drvinfo = 4, .physt = 1, .rate = 0x0b };
+
+			agg_add(&in, &q);
+			memcpy(a.b + cut_at + RTL8814A_RXD_SIZE + 32 + inner, in.b, in.len);
+			a.nmeta = 0;	/* bytes changed behind the generator's back */
+			rest = t_exact(a.b + bufsz, a.len - bufsz);
+			rtl8814a_rx_agg_init(&agg, rest, (u32)(a.len - bufsz), 4, 0, 0);
+			res = rtl8814a_rx_agg_next(&agg, &pkt);
+			CHECK(res == RTL8814A_RX_FRAME && !rtl8814a_rx_res_not_desc(res) && pkt.len == 196,
+				"packet inside the cut packet: result %d, %u bytes", res, pkt.len);
+			t_exact_free(rest, a.len - bufsz);
+			free(in.b);
+			free(in.meta);
+		}
 		a.len = 0;
+	}
+
+	/* which results say "this was no descriptor" */
+	{
+		static const struct { enum rtl8814a_rx_res res; int not_desc; } r[] = {
+			{ RTL8814A_RX_END, 0 }, { RTL8814A_RX_FRAME, 0 }, { RTL8814A_RX_C2H, 0 },
+			{ RTL8814A_RX_BAD_DRVINFO, 1 }, { RTL8814A_RX_BAD_LEN, 1 }, { RTL8814A_RX_BAD_RATE, 1 },
+			{ RTL8814A_RX_BAD_PHYST, 1 }, { RTL8814A_RX_CRC_ERR, 0 }, { RTL8814A_RX_ICV_ERR, 0 },
+			{ RTL8814A_RX_RUNT, 0 }, { RTL8814A_RX_BAD_CHAIN, 1 },
+		};
+		size_t n;
+
+		for (n = 0; n < ARRAY_SIZE(r); n++)
+			CHECK(!!rtl8814a_rx_res_not_desc(r[n].res) == r[n].not_desc, "result %d", r[n].res);
+		CHECK(ARRAY_SIZE(r) == RTL8814A_RX_BAD_CHAIN + 1, "a result without a row");
 	}
 
 	/* a length that points past the transfer ends the walk, counted once */

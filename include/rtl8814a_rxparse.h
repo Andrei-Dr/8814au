@@ -192,6 +192,25 @@ rtl8814a_rx_agg_next(struct rtl8814a_rx_agg *agg, struct rtl8814a_rx_pkt *pkt)
 }
 
 /*
+ * A result that says the 24 bytes read were not an RX descriptor of this
+ * parser's format: its lengths do not fit the transfer, or it has a field
+ * value no descriptor carries. For the first packet of a transfer that
+ * means the transfer does not start with a packet. The one known cause is a
+ * transfer the chip made longer than the RX buffer: the host fills the
+ * buffer, reports no error, and delivers the rest as the next transfer,
+ * which then starts in the middle of a packet.
+ *
+ * It is a sign, not a test: the middle of a packet can hold bytes that pass
+ * for a descriptor.
+ */
+static inline int rtl8814a_rx_res_not_desc(enum rtl8814a_rx_res res)
+{
+	return res == RTL8814A_RX_BAD_CHAIN || res == RTL8814A_RX_BAD_DRVINFO ||
+		res == RTL8814A_RX_BAD_LEN || res == RTL8814A_RX_BAD_RATE ||
+		res == RTL8814A_RX_BAD_PHYST;
+}
+
+/*
  * Firmware reports (C2H): a byte of ID, a byte of sequence number, then the
  * payload. The handlers read fixed offsets of the payload, so each ID has a
  * least payload length; a report shorter than that is not handed to them.

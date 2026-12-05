@@ -133,6 +133,13 @@ static enum rtw_rx_drop_reason rx_drop_reason(enum rtl8814a_rx_res res, u8 is_c2
 	}
 }
 
+/* the URB counters exist where the skb-based RX path does (CONFIG_RTW_RX_URB_RECOVERY) */
+#ifdef CONFIG_RTW_RX_URB_RECOVERY
+#define rx_count_bad_head(precvpriv)	ATOMIC_INC(&(precvpriv)->rx_urb_stats.bad_head)
+#else
+#define rx_count_bad_head(precvpriv)	do { } while (0)
+#endif
+
 /*
  * Hand the packets of one bulk-in transfer to the stack. Every length and
  * pointer used here comes from the aggregate parser (rtl8814a_rxparse.h).
@@ -152,6 +159,7 @@ int recvbuf2recvframe(PADAPTER padapter, void *ptr)
 	struct rtl8814a_rx_pkt	pkt;
 	enum rtl8814a_rx_res	res;
 	_pkt *pskb;
+	bool head = true;
 
 	BUILD_BUG_ON(RTL8814A_RXD_SIZE != RXDESC_SIZE);
 	BUILD_BUG_ON(RTL8814A_RX_PHYST_SIZE != DRVINFO_SZ * 8);
@@ -183,6 +191,14 @@ int recvbuf2recvframe(PADAPTER padapter, void *ptr)
 		monitor || padapter->registrypriv.mp_mode != 0);
 
 	while ((res = rtl8814a_rx_agg_next(&agg, &pkt)) != RTL8814A_RX_END) {
+		/*
+		 * A transfer that does not start with a packet (it goes on
+		 * from one that filled its buffer, rx_urb_buf_full). Its
+		 * packets are still counted by their reasons below.
+		 */
+		if (head && rtl8814a_rx_res_not_desc(res))
+			rx_count_bad_head(precvpriv);
+		head = false;
 		if (res == RTL8814A_RX_C2H) {
 			/* a firmware report is handled where it lies, or copied by its handler */
 			rtw_hal_c2h_pkt_pre_hdl(padapter, (u8 *)pkt.data, pkt.len);
