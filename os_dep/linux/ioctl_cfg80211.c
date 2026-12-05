@@ -6214,6 +6214,7 @@ static int	cfg80211_rtw_dump_station(struct wiphy *wiphy, struct net_device *nde
 	int ret = 0;
 	_irqL irqL;
 	_adapter *padapter = (_adapter *)rtw_netdev_priv(ndev);
+	struct mlme_priv *pmlmepriv = &padapter->mlmepriv;
 	struct sta_priv *pstapriv = &padapter->stapriv;
 	struct sta_info *psta = NULL;
 #ifdef CONFIG_RTW_MESH
@@ -6224,9 +6225,19 @@ static int	cfg80211_rtw_dump_station(struct wiphy *wiphy, struct net_device *nde
 	if (DBG_DUMP_STATION)
 		RTW_INFO(FUNC_NDEV_FMT"\n", FUNC_NDEV_ARG(ndev));
 
-	_enter_critical_bh(&pstapriv->asoc_list_lock, &irqL);
-	psta = rtw_sta_info_get_by_idx(pstapriv, idx, &asoc_list_num);
-	_exit_critical_bh(&pstapriv->asoc_list_lock, &irqL);
+	if (check_fwstate(pmlmepriv, WIFI_STATION_STATE)) {
+		/*
+		 * A station's only peer is its AP, which is never on asoc_list
+		 * (that list holds the stations of an AP or mesh interface).
+		 */
+		asoc_list_num = 0;
+		if (idx == 0 && check_fwstate(pmlmepriv, _FW_LINKED))
+			psta = rtw_get_stainfo(pstapriv, get_bssid(pmlmepriv));
+	} else {
+		_enter_critical_bh(&pstapriv->asoc_list_lock, &irqL);
+		psta = rtw_sta_info_get_by_idx(pstapriv, idx, &asoc_list_num);
+		_exit_critical_bh(&pstapriv->asoc_list_lock, &irqL);
+	}
 
 #ifdef CONFIG_RTW_MESH
 	if (MLME_IS_MESH(padapter)) {
