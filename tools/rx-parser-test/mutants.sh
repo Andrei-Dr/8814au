@@ -379,6 +379,10 @@ mutant "attributes: WPS header taken for 3 bytes" $I \
 	's/u32 hdr = kind == RTW_ATTR_WPS \? 4 : 3, len;/u32 hdr = 3, len;/'
 mutant "attributes: P2P length read big endian" $I \
 	's/len = p\[1\] \| \(\(u32\)p\[2\] << 8\);/len = ((u32)p[1] << 8) | p[2];/'
+mutant "attributes: first byte read from an empty attribute" $I \
+	's/return data && len >= 1 \? data\[0\] : absent;/return data ? data[0] : absent;/'
+mutant "attributes: first byte read without an attribute" $I \
+	's/return data && len >= 1 \? data\[0\] : absent;/return len >= 1 ? data[0] : absent;/'
 mutant "attributes: found whatever the ID" $I \
 	's/\t\tif \(a->id == id\)\n\t\t\treturn 1;\n/\t\treturn 1;\n/'
 mutant "copy out: destination size ignored" $I \

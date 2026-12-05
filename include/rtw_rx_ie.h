@@ -146,6 +146,17 @@ static inline int rtw_attr_find(const u8 *buf, u32 len, enum rtw_attr_kind kind,
 }
 
 /*
+ * The first byte of an attribute's content, or absent when there is no
+ * attribute or it is empty: a status, an intent, a flags byte. The getters
+ * hand out a content pointer for an attribute of length 0 too; it then
+ * points at whatever follows the attribute, or at the end of the frame.
+ */
+static inline int rtw_attr_u8(const u8 *data, u32 len, int absent)
+{
+	return data && len >= 1 ? data[0] : absent;
+}
+
+/*
  * Copy n bytes of an element or attribute to a destination of dst_size
  * bytes: 1 when they fit, 0 and nothing written when they do not.
  * RTW_IE_DST_UNKNOWN stands for a destination whose size the caller cannot

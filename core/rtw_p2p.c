@@ -4038,8 +4038,7 @@ int rtw_p2p_check_frames(_adapter *padapter, const u8 *buf, u32 len, u8 tx)
 				if (cont && cont_len >= 5)
 					listen_ch = *(cont + 4);
 				cont = rtw_get_p2p_attr_content(p2p_ie, p2p_ielen, P2P_ATTR_GO_INTENT, NULL, &cont_len);
-				if (cont)
-					intent = *cont;
+				intent = rtw_attr_u8(cont, cont_len, 0);
 				cont = rtw_get_p2p_attr_content(p2p_ie, p2p_ielen, P2P_ATTR_INTENDED_IF_ADDR, NULL, &cont_len);
 				if (cont && cont_len == 6)
 					iaddr = cont;
@@ -4091,11 +4090,9 @@ int rtw_p2p_check_frames(_adapter *padapter, const u8 *buf, u32 len, u8 tx)
 				if (cont && cont_len >= 5)
 					op_ch = *(cont + 4);
 				cont = rtw_get_p2p_attr_content(p2p_ie, p2p_ielen, P2P_ATTR_GO_INTENT, NULL, &cont_len);
-				if (cont)
-					intent = *cont;
+				intent = rtw_attr_u8(cont, cont_len, 0);
 				cont = rtw_get_p2p_attr_content(p2p_ie, p2p_ielen, P2P_ATTR_STATUS, NULL, &cont_len);
-				if (cont)
-					status = *cont;
+				status = rtw_attr_u8(cont, cont_len, -1);
 				cont = rtw_get_p2p_attr_content(p2p_ie, p2p_ielen, P2P_ATTR_INTENDED_IF_ADDR, NULL, &cont_len);
 				if (cont && cont_len == 6)
 					iaddr = cont;
@@ -4149,8 +4146,7 @@ int rtw_p2p_check_frames(_adapter *padapter, const u8 *buf, u32 len, u8 tx)
 				if (cont && cont_len >= 5)
 					op_ch = *(cont + 4);
 				cont = rtw_get_p2p_attr_content(p2p_ie, p2p_ielen, P2P_ATTR_STATUS, NULL, &cont_len);
-				if (cont)
-					status = *cont;
+				status = rtw_attr_u8(cont, cont_len, -1);
 
 				if (nego_info->token == dialogToken && nego_info->state == 1
 				    && _rtw_memcmp(nego_info->peer_mac, tx ? GetAddr1Ptr(buf) : get_addr2_ptr(buf), ETH_ALEN) == _TRUE
@@ -4189,8 +4185,7 @@ int rtw_p2p_check_frames(_adapter *padapter, const u8 *buf, u32 len, u8 tx)
 				}
 
 				cont = rtw_get_p2p_attr_content(p2p_ie, p2p_ielen, P2P_ATTR_INVITATION_FLAGS, NULL, &cont_len);
-				if (cont)
-					flags = *cont;
+				flags = rtw_attr_u8(cont, cont_len, -1);
 				cont = rtw_get_p2p_attr_content(p2p_ie, p2p_ielen, P2P_ATTR_OPERATING_CH, NULL, &cont_len);
 				if (cont && cont_len >= 5)
 					op_ch = *(cont + 4);
@@ -4247,7 +4242,7 @@ int rtw_p2p_check_frames(_adapter *padapter, const u8 *buf, u32 len, u8 tx)
 				}
 
 				cont = rtw_get_p2p_attr_content(p2p_ie, p2p_ielen, P2P_ATTR_STATUS, NULL, &cont_len);
-				if (cont) {
+				if (cont && cont_len >= 1) {
 					#ifdef CONFIG_P2P_INVITE_IOT
 					if (tx && *cont == 7) {
 						RTW_INFO("TX_P2P_INVITE_RESP, status is no common channel, change to unknown group\n");
@@ -4289,7 +4284,7 @@ int rtw_p2p_check_frames(_adapter *padapter, const u8 *buf, u32 len, u8 tx)
 				break;
 			case P2P_DEVDISC_RESP:
 				cont = rtw_get_p2p_attr_content(p2p_ie, p2p_ielen, P2P_ATTR_STATUS, NULL, &cont_len);
-				RTW_INFO("RTW_%s:P2P_DEVDISC_RESP, dialogToken=%d, status:%d\n", (tx == _TRUE) ? "Tx" : "Rx", dialogToken, cont ? *cont : -1);
+				RTW_INFO("RTW_%s:P2P_DEVDISC_RESP, dialogToken=%d, status:%d\n", (tx == _TRUE) ? "Tx" : "Rx", dialogToken, rtw_attr_u8(cont, cont_len, -1));
 				break;
 			case P2P_PROVISION_DISC_REQ: {
 				size_t frame_body_len = len - sizeof(struct rtw_ieee80211_hdr_3addr);

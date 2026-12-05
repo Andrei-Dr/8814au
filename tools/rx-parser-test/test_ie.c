@@ -477,6 +477,33 @@ static void test_auth_challenge(unsigned long iters, struct t_rng *r)
 	}
 }
 
+/*
+ * A one-byte attribute (status, GO intent, invitation flags) that is the
+ * last thing in the frame, with its content, and with a length of 0: the
+ * getter's content pointer is then the end of the buffer.
+ */
+static void test_attr_u8(void)
+{
+	static const u8 with[] = { 0x00, 0x01, 0x00, 0x07 };	/* status 7 */
+	static const u8 empty[] = { 0x00, 0x00, 0x00 };		/* status, no content */
+	struct rtw_attr a;
+	u8 *b;
+
+	b = t_exact(with, sizeof(with));
+	CHECK(rtw_attr_find(b, sizeof(with), RTW_ATTR_P2P, 0, &a) && a.len == 1, "status attribute not found");
+	CHECK(rtw_attr_u8(a.data, a.len, -1) == 7, "status %d", rtw_attr_u8(a.data, a.len, -1));
+	t_exact_free(b, sizeof(with));
+
+	b = t_exact(empty, sizeof(empty));
+	CHECK(rtw_attr_find(b, sizeof(empty), RTW_ATTR_P2P, 0, &a) && a.len == 0 && a.data == b + sizeof(empty),
+	      "empty status attribute not found");
+	CHECK(rtw_attr_u8(a.data, a.len, -1) == -1, "a byte read from an empty attribute");
+	t_exact_free(b, sizeof(empty));
+
+	CHECK(rtw_attr_u8(NULL, 0, 5) == 5, "a byte read from no attribute");
+	CHECK(rtw_attr_u8(NULL, 3, 5) == 5, "a byte read from no attribute with a stale length");
+}
+
 void test_ie(unsigned long iters, u64 seed)
 {
 	struct t_rng r = { seed ? seed : 0x243f6a8885a308d3ULL };
@@ -484,6 +511,7 @@ void test_ie(unsigned long iters, u64 seed)
 	test_ie_fixed();
 	test_attr_fixed();
 	test_ie_wmm_last();
+	test_attr_u8();
 	test_ie_random(iters / 4 + 3000, &r);
 	test_auth_challenge(iters / 4 + 3000, &r);
 }
