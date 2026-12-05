@@ -101,4 +101,47 @@ static inline bool rtw_mgnt_agg_layout_add(struct rtw_mgnt_agg_layout *l, u32 de
 	return false;
 }
 
+/*
+ * The backlog of a sender that offers more than the air takes. The driver
+ * has no queue of its own for injected frames: what it holds is what the
+ * management buffers out of the pool hold, and the netdev queue stops when
+ * they hold enough. A buffer used to hold one frame's room at most (@one
+ * bytes), so the pool of @nr buffers was the bound: nr * one bytes. A shared
+ * transfer can hold several times that. The bound stays where it was, in
+ * bytes: every buffer out of the pool counts as @one, and a shared transfer
+ * adds what it holds beyond that (rtw_mgnt_agg_over()).
+ */
+
+/* bytes a transfer of @tail bytes holds beyond one frame's room */
+static inline u32 rtw_mgnt_agg_over(u32 tail, u32 one)
+{
+	return tail > one ? tail - one : 0;
+}
+
+/*
+ * rtw_mgnt_agg_backlog_full - stop taking frames?
+ * @free: buffers in the pool
+ * @over: sum of rtw_mgnt_agg_over() of the buffers out of the pool
+ *
+ * True when the room the free buffers stand for is used up by what the
+ * shared transfers hold beyond theirs; always with an empty pool. With
+ * nothing shared this is the empty pool alone.
+ */
+static inline bool rtw_mgnt_agg_backlog_full(u32 free, u32 over, u32 one)
+{
+	return over >= free * one;
+}
+
+/*
+ * rtw_mgnt_agg_backlog_room - take frames again?
+ * @wake: free buffers a stopped queue waits for
+ *
+ * True when the backlog is @wake buffers' room below the bound. With
+ * nothing shared this is @wake free buffers.
+ */
+static inline bool rtw_mgnt_agg_backlog_room(u32 free, u32 over, u32 one, u32 wake)
+{
+	return free >= wake && over <= (free - wake) * one;
+}
+
 #endif /* __RTW_MGNT_AGG_H_ */

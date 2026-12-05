@@ -1056,7 +1056,9 @@ s32 rtl8814au_mgnt_xmit(_adapter *padapter, struct xmit_frame *pmgntframe)
  * transfer has the layout the data path builds (rtl8814au_xmitframe_
  * complete()): first frame = descriptor, PACKET_OFFSET_SZ, frame; each
  * later one = descriptor, frame, on an 8-byte boundary; and the same limit
- * on the descriptors that start in one USB packet.
+ * on the descriptors that start in one USB packet (rtw_mgnt_agg.h). The
+ * frames collect in the first frame's management buffer, which has
+ * XMIT_EXTBUF_SHARE_SZ bytes for them.
  */
 bool rtl8814au_mgnt_agg_open(_adapter *padapter, struct xmit_frame *first)
 {
@@ -1085,7 +1087,7 @@ bool rtl8814au_mgnt_agg_open(_adapter *padapter, struct xmit_frame *first)
 		return _FALSE;
 
 	/* a frame that one of its own size could not join gains nothing from waiting */
-	if (!rtw_mgnt_agg_can_share(TXDESC_OFFSET, TXDESC_SIZE, len, XMIT_EXTBUF_ALLOC_SZ))
+	if (!rtw_mgnt_agg_can_share(TXDESC_OFFSET, TXDESC_SIZE, len, XMIT_EXTBUF_SHARE_SZ))
 		return _FALSE;
 
 	/* rtw_hal_mgnt_xmit() does this for a frame sent alone */
@@ -1119,7 +1121,7 @@ u8 *rtl8814au_mgnt_agg_reserve(_adapter *padapter, u32 len)
 	/* a frame shorter than a header still has its header room cleared */
 	if (len < WLAN_HDR_A3_LEN)
 		len = WLAN_HDR_A3_LEN;
-	if (!rtw_mgnt_agg_layout_fits(layout, TXDESC_SIZE, len, XMIT_EXTBUF_ALLOC_SZ))
+	if (!rtw_mgnt_agg_layout_fits(layout, TXDESC_SIZE, len, XMIT_EXTBUF_SHARE_SZ))
 		return NULL;
 
 	return pxmitpriv->mon_agg_first->pxmitbuf->pbuf + rtw_mgnt_agg_layout_next(layout) +

@@ -83,6 +83,7 @@ s32	_rtw_init_xmit_priv(struct xmit_priv *pxmitpriv, _adapter *padapter)
 	pxmitpriv->mon_agg_first = NULL;
 	pxmitpriv->mon_agg_open = 0;
 	pxmitpriv->mon_agg_inflight = 0;
+	ATOMIC_SET(&pxmitpriv->mon_agg_over, 0);
 	_rtw_init_sema(&pxmitpriv->xmit_sema, 0);
 
 	/*
@@ -251,7 +252,7 @@ s32	_rtw_init_xmit_priv(struct xmit_priv *pxmitpriv, _adapter *padapter)
 		pxmitbuf->padapter = padapter;
 		pxmitbuf->buf_tag = XMITBUF_MGNT;
 
-		res = rtw_os_xmit_resource_alloc(padapter, pxmitbuf, XMIT_EXTBUF_ALLOC_SZ + XMITBUF_ALIGN_SZ, _TRUE);
+		res = rtw_os_xmit_resource_alloc(padapter, pxmitbuf, XMIT_EXTBUF_SHARE_SZ + XMITBUF_ALIGN_SZ, _TRUE);
 		if (res == _FAIL) {
 			res = _FAIL;
 			goto exit;
@@ -259,7 +260,7 @@ s32	_rtw_init_xmit_priv(struct xmit_priv *pxmitpriv, _adapter *padapter)
 
 #if defined(CONFIG_SDIO_HCI) || defined(CONFIG_GSPI_HCI)
 		pxmitbuf->phead = pxmitbuf->pbuf;
-		pxmitbuf->pend = pxmitbuf->pbuf + XMIT_EXTBUF_ALLOC_SZ;
+		pxmitbuf->pend = pxmitbuf->pbuf + XMIT_EXTBUF_SHARE_SZ;
 		pxmitbuf->len = 0;
 		pxmitbuf->pdata = pxmitbuf->ptail = pxmitbuf->phead;
 #endif
@@ -430,7 +431,7 @@ void _rtw_free_xmit_priv(struct xmit_priv *pxmitpriv)
 
 	pxmitbuf = (struct xmit_buf *)pxmitpriv->pxmit_extbuf;
 	for (i = 0; i < NR_XMIT_EXTBUFF; i++) {
-		rtw_os_xmit_resource_free(padapter, pxmitbuf, (XMIT_EXTBUF_ALLOC_SZ + XMITBUF_ALIGN_SZ), _TRUE);
+		rtw_os_xmit_resource_free(padapter, pxmitbuf, (XMIT_EXTBUF_SHARE_SZ + XMITBUF_ALIGN_SZ), _TRUE);
 
 		pxmitbuf++;
 	}
@@ -3520,17 +3521,19 @@ struct xmit_buf *rtw_alloc_xmitbuf_ext(struct xmit_priv *pxmitpriv)
 	return pxmitbuf;
 }
 
-/* enough free management buffers and frames to wake a stopped monitor queue */
+/* enough room in the backlog, and enough free frames, to wake a stopped monitor queue */
 static bool rtw_mon_txq_room(struct xmit_priv *pxmitpriv)
 {
-	return READ_ONCE(pxmitpriv->free_xmit_extbuf_cnt) >= RTW_MON_TXQ_WAKE_FREE &&
+	return rtw_mgnt_agg_backlog_room(READ_ONCE(pxmitpriv->free_xmit_extbuf_cnt),
+					 ATOMIC_READ(&pxmitpriv->mon_agg_over),
+					 XMIT_EXTBUF_ALLOC_SZ, RTW_MON_TXQ_WAKE_FREE) &&
 	       pxmitpriv->free_xframe_ext_cnt >= RTW_MON_TXQ_WAKE_FREE;
 }
 
 /*
  * Monitor injection stops the queue when the ext xmitbuf or ext xmitframe
- * pool runs dry (rtw_monitor_xmit_entry); wake it once both have room again
- * (RTW_MON_TXQ_WAKE_FREE of each).
+ * pool runs dry or the backlog reaches its bound (rtw_monitor_xmit_entry);
+ * wake it once both have room again (RTW_MON_TXQ_WAKE_FREE of each).
  * Outside monitor mode the data path owns the primary queue state
  * (rtw_check_xmit_resource), so only drop the flag there. A monitor vif
  * injects whatever mode the primary interface is in, so its queue is woken
@@ -3585,6 +3588,12 @@ s32 rtw_free_xmitbuf_ext(struct xmit_priv *pxmitpriv, struct xmit_buf *pxmitbuf)
 
 	if (pxmitbuf == NULL)
 		return _FAIL;
+
+	/* a shared transfer came back: its frames leave the backlog */
+	if (pxmitbuf->share_over) {
+		ATOMIC_SUB(&pxmitpriv->mon_agg_over, pxmitbuf->share_over);
+		pxmitbuf->share_over = 0;
+	}
 
 	_enter_critical(&pfree_queue->lock, &irqL);
 
@@ -4970,7 +4979,9 @@ static bool rtw_mon_agg_append(_adapter *padapter, struct sk_buff *skb, unsigned
 {
 	struct xmit_priv *pxmitpriv = &padapter->xmitpriv;
 	struct xmit_frame *frame = &pxmitpriv->mon_agg_frame;
-	bool taken = _FALSE;
+	struct xmit_buf *pxmitbuf;
+	bool taken = _FALSE, full;
+	u32 over;
 	u8 *pframe;
 	_irqL irqL;
 
@@ -4997,7 +5008,17 @@ static bool rtw_mon_agg_append(_adapter *padapter, struct sk_buff *skb, unsigned
 			rtw_inject_fill_attrib(padapter, &frame->attrib, pframe, len, req, rate);
 			update_mgntframe_attrib_addr(padapter, frame);
 
-			if (rtw_hal_mgnt_agg_commit(padapter, frame, len))
+			full = rtw_hal_mgnt_agg_commit(padapter, frame, len);
+
+			/* what the buffer now holds beyond one frame's room counts as backlog */
+			over = rtw_mgnt_agg_over(pxmitpriv->mon_agg_layout.tail, XMIT_EXTBUF_ALLOC_SZ);
+			pxmitbuf = pxmitpriv->mon_agg_first->pxmitbuf;
+			if (over != pxmitbuf->share_over) {
+				ATOMIC_ADD(&pxmitpriv->mon_agg_over, over - pxmitbuf->share_over);
+				pxmitbuf->share_over = over;
+			}
+
+			if (full)
 				rtw_hal_mgnt_agg_xmit(padapter);
 			taken = _TRUE;
 		}
@@ -5005,6 +5026,39 @@ static bool rtw_mon_agg_append(_adapter *padapter, struct sk_buff *skb, unsigned
 	_exit_critical_bh(&pxmitpriv->mon_agg_lock, &irqL);
 
 	return taken;
+}
+
+/*
+ * The backlog of injected frames is at its bound, or a pool is empty: the
+ * monitor queue stops (rtw_mgnt_agg_backlog_full()).
+ */
+static bool rtw_mon_txq_full(struct xmit_priv *pxmitpriv)
+{
+	return rtw_mgnt_agg_backlog_full(READ_ONCE(pxmitpriv->free_xmit_extbuf_cnt),
+					 ATOMIC_READ(&pxmitpriv->mon_agg_over),
+					 XMIT_EXTBUF_ALLOC_SZ) ||
+	       pxmitpriv->free_xframe_ext_cnt == 0;
+}
+
+/*
+ * Stop the monitor queue of an interface when the next injected frame would
+ * find a pool empty or the backlog at its bound. rtw_free_xmitbuf_ext()
+ * wakes it; the test after the barrier covers the buffers that came back
+ * before the queue was seen stopped.
+ */
+static void rtw_mon_txq_stop_if_full(struct xmit_priv *pxmitpriv, struct net_device *ndev,
+				     u8 *txq_stopped)
+{
+	if (!rtw_mon_txq_full(pxmitpriv))
+		return;
+
+	*txq_stopped = 1;
+	rtw_netif_stop_queue(ndev);
+	smp_mb();
+	if (rtw_mon_txq_room(pxmitpriv)) {
+		*txq_stopped = 0;
+		rtw_netif_wake_queue(ndev);
+	}
 }
 
 /*
@@ -5067,15 +5121,18 @@ netdev_tx_t rtw_monitor_xmit_entry(struct sk_buff *skb, struct net_device *ndev)
 
 	/*
 	 * The frame is copied after the TX descriptor into a management xmit
-	 * buffer: anything longer would overrun it. Anything shorter than an
-	 * ACK is not a valid 802.11 frame.
+	 * buffer, where one frame has XMIT_EXTBUF_ALLOC_SZ bytes. Anything
+	 * shorter than an ACK is not a valid 802.11 frame.
 	 */
 	if (unlikely(len < RTW_INJECT_MIN_FRAME_LEN || len > XMIT_EXTBUF_ALLOC_SZ - TXDESC_OFFSET))
 		goto fail;
 
 	/* behind the frames that wait for a transfer in flight, if any do */
-	if (rtw_mon_agg_append(padapter, skb, rtap_len, len, &req, &rate))
+	if (rtw_mon_agg_append(padapter, skb, rtap_len, len, &req, &rate)) {
+		/* it took no buffer, but the backlog grew: stop at its bound */
+		rtw_mon_txq_stop_if_full(pxmitpriv, ndev, txq_stopped);
 		goto sent;
+	}
 
 	pmgntframe = alloc_mgtxmitframe(pxmitpriv);
 	if (pmgntframe == NULL) {
@@ -5099,15 +5156,7 @@ netdev_tx_t rtw_monitor_xmit_entry(struct sk_buff *skb, struct net_device *ndev)
 	}
 
 	/* stop before the next frame finds a pool empty */
-	if (READ_ONCE(pxmitpriv->free_xmit_extbuf_cnt) == 0 || pxmitpriv->free_xframe_ext_cnt == 0) {
-		*txq_stopped = 1;
-		rtw_netif_stop_queue(ndev);
-		smp_mb();
-		if (rtw_mon_txq_room(pxmitpriv)) {
-			*txq_stopped = 0;
-			rtw_netif_wake_queue(ndev);
-		}
-	}
+	rtw_mon_txq_stop_if_full(pxmitpriv, ndev, txq_stopped);
 
 	_rtw_memset(pmgntframe->buf_addr, 0, WLANHDR_OFFSET + TXDESC_OFFSET);
 	pframe = (u8 *)(pmgntframe->buf_addr) + TXDESC_OFFSET;

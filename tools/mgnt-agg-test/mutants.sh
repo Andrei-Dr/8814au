@@ -64,6 +64,18 @@ mutant "descriptor count kept across packets" \
 	's/\} else \{\n\t\tl->desc_cnt = 0;/} else {/'
 mutant "later packet ends where it starts" \
 	's/l->bulk_end = \(next \/ bulk \+ 1\) \* bulk;/l->bulk_end = (next \/ bulk) * bulk;/'
+mutant "transfer within one frame's room counted as backlog" \
+	's/return tail > one \? tail - one : 0;/return tail - one;/'
+mutant "shared transfers add nothing to the backlog" \
+	's/return tail > one \? tail - one : 0;/return 0;/'
+mutant "backlog one byte past its bound" \
+	's/return over >= free \* one;/return over > free * one;/'
+mutant "queue wakes one buffer early" \
+	's/return free >= wake && over <= \(free - wake\) \* one;/return free + 1 >= wake \&\& over <= (free - wake) * one;/'
+mutant "queue wakes at the bound" \
+	's/over <= \(free - wake\) \* one;/over <= free * one;/'
+mutant "queue wakes one byte late" \
+	's/over <= \(free - wake\) \* one;/over < (free - wake) * one;/'
 
 echo "mutants: $total run, $fail not killed"
 [ "$fail" -eq 0 ]

@@ -140,6 +140,64 @@ static void test_fixed(void)
 	CHECK(rtw_mgnt_agg_layout_add(&l, DESC, 60, 512, 3, 4, MAX_FRAMES));
 }
 
+/*
+ * The bound on the backlog, with the driver's values: 32 buffers, 2048 bytes
+ * of room for one frame, a stopped queue wakes with 8 buffers' room.
+ */
+static void test_backlog(void)
+{
+	u32 free, used;
+
+	CHECK(rtw_mgnt_agg_over(100, 2048) == 0);
+	CHECK(rtw_mgnt_agg_over(2048, 2048) == 0);
+	CHECK(rtw_mgnt_agg_over(2049, 2048) == 1);
+	CHECK(rtw_mgnt_agg_over(7608, 2048) == 5560);
+
+	/* nothing shared: the empty pool stops, 8 free buffers wake, as before */
+	for (free = 0; free <= 32; free++) {
+		CHECK(rtw_mgnt_agg_backlog_full(free, 0, 2048) == (free == 0));
+		CHECK(rtw_mgnt_agg_backlog_room(free, 0, 2048, 8) == (free >= 8));
+	}
+
+	/* one buffer's room is used up by exactly that many bytes beyond another's */
+	CHECK(!rtw_mgnt_agg_backlog_full(1, 2047, 2048));
+	CHECK(rtw_mgnt_agg_backlog_full(1, 2048, 2048));
+	CHECK(rtw_mgnt_agg_backlog_room(9, 2048, 2048, 8));
+	CHECK(!rtw_mgnt_agg_backlog_room(9, 2049, 2048, 8));
+	CHECK(!rtw_mgnt_agg_backlog_room(8, 1, 2048, 8));
+	CHECK(!rtw_mgnt_agg_backlog_room(7, 0, 2048, 8));
+
+	/*
+	 * Transfers of five 1480-byte frames (7608 bytes): eight of them out
+	 * leave room, the ninth stops the queue, where 32 single frames did.
+	 * It wakes when three have come back.
+	 */
+	CHECK(fill(1480, 7680, 512, 3, &used) == 5 && used == 7608);
+	CHECK(!rtw_mgnt_agg_backlog_full(32 - 8, 8 * rtw_mgnt_agg_over(used, 2048), 2048));
+	CHECK(rtw_mgnt_agg_backlog_full(32 - 9, 9 * rtw_mgnt_agg_over(used, 2048), 2048));
+	CHECK(!rtw_mgnt_agg_backlog_room(32 - 7, 7 * rtw_mgnt_agg_over(used, 2048), 2048, 8));
+	CHECK(rtw_mgnt_agg_backlog_room(32 - 6, 6 * rtw_mgnt_agg_over(used, 2048), 2048, 8));
+
+	/* whatever is shared, a full backlog is never more than the old pool's bytes plus one transfer */
+	for (free = 0; free <= 32; free++) {
+		u32 over;
+
+		for (over = 0; over <= 32 * 5632; over += 8) {
+			u32 held = (32 - free) * 2048 + over;
+
+			if (!rtw_mgnt_agg_backlog_full(free, over, 2048))
+				CHECK(held < 32 * 2048);
+			else
+				CHECK(held >= 32 * 2048);
+			/* a queue that may wake is not full */
+			if (rtw_mgnt_agg_backlog_room(free, over, 2048, 8))
+				CHECK(held <= (32 - 8) * 2048);
+			else
+				CHECK(held > (32 - 8) * 2048);
+		}
+	}
+}
+
 /* one random transfer, checked against the offsets it produced */
 static void test_random(void)
 {
@@ -209,6 +267,7 @@ int main(int argc, char **argv)
 	rnd_state = argc > 2 ? strtoull(argv[2], NULL, 0) : 0;
 
 	test_fixed();
+	test_backlog();
 	for (i = 0; i < iters; i++)
 		test_random();
 

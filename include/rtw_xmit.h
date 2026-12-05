@@ -89,10 +89,10 @@
 /* xmit extension buff defination */
 #define MAX_XMIT_EXTBUF_SZ	(1536)
 /*
- * Allocated size of a management (extension) xmit buffer. MAX_XMIT_EXTBUF_SZ
- * also sizes the firmware download blocks, so it stays; the buffers are larger
- * so a monitor-injected 802.11 frame of the netdev's MTU fits after the TX
- * descriptor.
+ * Room a single frame has in a management (extension) xmit buffer, its TX
+ * descriptor included. MAX_XMIT_EXTBUF_SZ also sizes the firmware download
+ * blocks, so it stays; this is larger so a monitor-injected 802.11 frame of
+ * the netdev's MTU fits after the TX descriptor.
  */
 #define XMIT_EXTBUF_ALLOC_SZ	(2048)
 /*
@@ -105,6 +105,21 @@
  */
 #define RTW_MGMT_TX_TAIL_ROOM	((2 + MAX_WFD_IE_LEN) + 32)
 #define RTW_MGMT_TX_MAX_LEN	(XMIT_EXTBUF_ALLOC_SZ - TXDESC_OFFSET - RTW_MGMT_TX_TAIL_ROOM)
+/*
+ * What a management xmit buffer is allocated with. One frame never takes
+ * more than XMIT_EXTBUF_ALLOC_SZ of it; the rest is for the injected frames
+ * that share a bus transfer (hal_ops.mgnt_agg_*), which collect in the first
+ * frame's buffer. Five 1480-byte frames fit. With XMITBUF_ALIGN_SZ a buffer
+ * is 8192 bytes, NR_XMIT_EXTBUFF of them 256 KB. A build in which no
+ * transfer is ever shared (rtl8814au_mgnt_agg_open()) keeps the one frame's
+ * room.
+ */
+#if defined(CONFIG_USB_HCI) && defined(CONFIG_USB_TX_AGGREGATION) && \
+	!defined(CONFIG_TX_EARLY_MODE) && !defined(CONFIG_XMIT_THREAD_MODE)
+#define XMIT_EXTBUF_SHARE_SZ	(7680)
+#else
+#define XMIT_EXTBUF_SHARE_SZ	XMIT_EXTBUF_ALLOC_SZ
+#endif
 
 #ifdef CONFIG_SINGLE_XMIT_BUF
 	#define NR_XMIT_EXTBUFF	(1)
@@ -646,6 +661,7 @@ struct xmit_buf {
 	u32 alloc_sz;
 
 	u32  len;
+	u32  share_over;	/* a shared injection transfer: bytes beyond one frame's room (xmit_priv.mon_agg_over) */
 
 	struct submit_ctx *sctx;
 
@@ -970,6 +986,14 @@ struct	xmit_priv	{
 	struct xmit_frame *mon_agg_first;
 	struct rtw_mgnt_agg_layout mon_agg_layout;	/* what the buffer holds (rtw_mgnt_agg.h) */
 	struct xmit_frame mon_agg_frame;	/* attributes of the frame being added */
+	/*
+	 * What the shared transfers out of the pool hold beyond one frame's
+	 * room each, in bytes (xmit_buf.share_over, rtw_mgnt_agg_over()):
+	 * added to under mon_agg_lock, taken off when the buffer comes back.
+	 * With the free count it bounds the backlog of injected frames
+	 * (rtw_mgnt_agg_backlog_full()).
+	 */
+	ATOMIC_T mon_agg_over;
 
 };
 
