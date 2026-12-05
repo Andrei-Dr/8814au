@@ -572,6 +572,9 @@ u8 rtw_hal_busagg_qsel_check(_adapter *padapter, u8 pre_qsel, u8 next_qsel);
 
 u8 rtw_get_current_tx_rate(_adapter *padapter, struct sta_info *psta);
 u8 rtw_get_current_tx_sgi(_adapter *padapter, struct sta_info *psta);
+struct rtw_tx_rate_info;
+bool rtw_get_current_tx_rate_info(_adapter *padapter, struct sta_info *psta,
+	struct rtw_tx_rate_info *info);
 #ifdef CONFIG_CUSTOMER01_SMART_ANTENNA
 void rtw_hal_set_pathb_phase(_adapter *adapter, u8 phase_idx);
 #endif

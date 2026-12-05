@@ -45,6 +45,7 @@
 #endif /* Linux kernel >= 4.0.0 */
 
 #include <rtw_wifi_regd.h>
+#include <rtw_tx_rate_info.h>
 
 #define RTW_MAX_MGMT_TX_CNT (8)
 #define RTW_MAX_MGMT_TX_MS_GAS (500)
@@ -2511,6 +2512,83 @@ static void rtw_cfg80211_fill_mesh_only_sta_info(struct mesh_plink_ent *plink, s
 #endif /* CONFIG_RTW_MESH */
 
 /*
+ * The rate data frames to this station are sent at now, not the highest one
+ * the link allows. Left out while it is not known: a number that never moves
+ * hides what the rate adaptation does on a weak link.
+ */
+static void rtw_cfg80211_fill_tx_rate(_adapter *padapter, struct sta_info *psta,
+	struct station_info *sinfo)
+{
+	struct rtw_tx_rate_info r;
+	struct rate_info *txrate = &sinfo->txrate;
+
+	if (!rtw_get_current_tx_rate_info(padapter, psta, &r))
+		return;
+
+	_rtw_memset(txrate, 0, sizeof(*txrate));
+
+	switch (r.kind) {
+	case RTW_TXR_LEGACY:
+		txrate->legacy = r.legacy;
+		break;
+	case RTW_TXR_HT:
+		txrate->flags |= RATE_INFO_FLAGS_MCS;
+		txrate->mcs = r.mcs;
+		break;
+	case RTW_TXR_VHT:
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 8, 0))
+		txrate->flags |= RATE_INFO_FLAGS_VHT_MCS;
+		txrate->mcs = r.mcs;
+		txrate->nss = r.nss;
+		break;
+#else
+		return;
+#endif
+	default:
+		return;
+	}
+
+	if (r.sgi)
+		txrate->flags |= RATE_INFO_FLAGS_SHORT_GI;
+
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 0, 0))
+	switch (r.bw) {
+	case RTW_TXR_BW_160:
+		txrate->bw = RATE_INFO_BW_160;
+		break;
+	case RTW_TXR_BW_80:
+		txrate->bw = RATE_INFO_BW_80;
+		break;
+	case RTW_TXR_BW_40:
+		txrate->bw = RATE_INFO_BW_40;
+		break;
+	default:
+		txrate->bw = RATE_INFO_BW_20;
+		break;
+	}
+#else
+	/* before 4.0 the width is a flag */
+	switch (r.bw) {
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 8, 0))
+	case RTW_TXR_BW_160:
+		txrate->flags |= RATE_INFO_FLAGS_160_MHZ_WIDTH;
+		break;
+	case RTW_TXR_BW_80:
+		txrate->flags |= RATE_INFO_FLAGS_80_MHZ_WIDTH;
+		break;
+#endif
+	case RTW_TXR_BW_40:
+		txrate->flags |= RATE_INFO_FLAGS_40_MHZ_WIDTH;
+		break;
+	default:
+		break;
+	}
+#endif
+
+	sinfo->filled |= STATION_INFO_TX_BITRATE;
+}
+
+/*
  * What get_station and dump_station report about one peer: both go through
  * here, so a field is never in one answer and missing from the other.
  * psta is NULL for a mesh peer link that has no station entry yet.
@@ -2526,9 +2604,6 @@ static void rtw_cfg80211_fill_sta_info(_adapter *padapter, struct sta_info *psta
 	if (sta_linked) {
 		sinfo->filled |= STATION_INFO_SIGNAL;
 		sinfo->signal = translate_percentage_to_dbm(padapter->recvpriv.signal_strength);
-
-		sinfo->filled |= STATION_INFO_TX_BITRATE;
-		sinfo->txrate.legacy = rtw_get_cur_max_rate(padapter);
 	}
 
 	if (!psta)
@@ -2538,6 +2613,7 @@ static void rtw_cfg80211_fill_sta_info(_adapter *padapter, struct sta_info *psta
 		sinfo->filled |= STATION_INFO_SIGNAL;
 		sinfo->signal = translate_percentage_to_dbm(psta->cmn.rssi_stat.rssi);
 	}
+	rtw_cfg80211_fill_tx_rate(padapter, psta, sinfo);
 	sinfo->filled |= STATION_INFO_INACTIVE_TIME;
 	sinfo->inactive_time = rtw_get_passing_time_ms(psta->sta_stats.last_rx_time);
 	sinfo->filled |= STATION_INFO_RX_PACKETS;

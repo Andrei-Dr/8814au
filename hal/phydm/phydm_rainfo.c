@@ -476,6 +476,8 @@ void phydm_c2h_ra_report_handler(void *dm_void, u8 *cmd_buf, u8 cmd_len)
 		sta->ra_info.curr_tx_rate = rate;
 		sta->ra_info.curr_tx_bw = (enum channel_width)curr_bw;
 		sta->ra_info.curr_retry_ratio = ra_ratio;
+		/* a zeroed entry reads as CCK 1M: say that a report was seen */
+		sta->ra_info.curr_tx_rate_valid = 1;
 	}
 
 	/*trigger power training*/

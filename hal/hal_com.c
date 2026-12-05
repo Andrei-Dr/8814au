@@ -18,6 +18,7 @@
 #include "hal_com_h2c.h"
 
 #include "hal_data.h"
+#include <rtw_tx_rate_info.h>
 
 #ifdef RTW_HALMAC
 #include "../../hal/hal_halmac.h"
@@ -14509,6 +14510,55 @@ u8 rtw_get_current_tx_rate(_adapter *padapter, struct sta_info *psta)
 	}
 
 	return rate_id;
+}
+
+/*
+ * The rate unicast data frames to this station go out at now, decoded. The
+ * source is chosen as the TX descriptor is filled (rtl8814a_fill_default_txdesc
+ * and its siblings): a rate fixed by the user, else the driver's initial
+ * rate while the firmware does not adapt the rate, else the firmware's last
+ * rate-adaptation report. The firmware lowers the rate of a retry on its
+ * own, and EAPOL, ARP, DHCP and management frames use fixed low rates:
+ * neither shows here.
+ *
+ * Returns false when the rate is not known: the firmware has not reported
+ * one for this station yet, or the code is not a rate.
+ */
+bool rtw_get_current_tx_rate_info(_adapter *padapter, struct sta_info *psta,
+	struct rtw_tx_rate_info *info)
+{
+	HAL_DATA_TYPE *hal_data = GET_HAL_DATA(padapter);
+	struct ra_sta_info *ra_info;
+	u8 rate, link_bw;
+	u8 rpt_bw = 0xff;
+
+	if (!psta)
+		return false;
+
+	ra_info = &psta->cmn.ra_info;
+	switch (rtw_tx_rate_source(padapter->fix_rate != 0xff,
+				   hal_data->fw_ractrl != _FALSE,
+				   psta->cmn.mac_id < MACID_NUM_SW_LIMIT,
+				   ra_info->curr_tx_rate_valid)) {
+	case RTW_TXR_SRC_FIXED:
+		rate = padapter->fix_rate;
+		break;
+	case RTW_TXR_SRC_INITIAL:
+		rate = hal_data->INIDATA_RATE[psta->cmn.mac_id];
+		break;
+	case RTW_TXR_SRC_REPORT:
+		rate = ra_info->curr_tx_rate;
+		rpt_bw = (u8)ra_info->curr_tx_bw;
+		break;
+	default:
+		return false;
+	}
+
+	/* the width update_attrib_phy_info() gives a data frame */
+	link_bw = rtw_min(rtw_get_tx_bw_mode(padapter, psta),
+			  padapter->mlmeextpriv.cur_bwmode);
+
+	return rtw_tx_rate_decode(rate, rpt_bw, link_bw, info);
 }
 
 void update_IOT_info(_adapter *padapter)

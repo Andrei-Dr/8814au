@@ -185,6 +185,7 @@ struct ra_sta_info {
 	enum channel_width	ra_bw_mode;	/*[Driver] max bandwidth, for RA only*/
 	enum channel_width	curr_tx_bw;	/*[PHYDM] FW->Driver*/
 	u8	curr_retry_ratio;		/*[PHYDM] FW->Driver*/
+	u8	curr_tx_rate_valid;		/*[PHYDM] FW->Driver: a report has set curr_tx_rate*/
 	u64	ramask;
 };
 
