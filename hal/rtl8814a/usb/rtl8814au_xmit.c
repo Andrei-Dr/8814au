@@ -1062,8 +1062,7 @@ bool rtl8814au_mgnt_agg_open(_adapter *padapter, struct xmit_frame *first)
 {
 	struct xmit_priv *pxmitpriv = &padapter->xmitpriv;
 	HAL_DATA_TYPE *pHalData = GET_HAL_DATA(padapter);
-	u32 bulk = pHalData->UsbBulkOutSize;
-	u32 tail = TXDESC_OFFSET + first->attrib.last_txcmdsz;
+	u32 len = first->attrib.last_txcmdsz;
 
 #if defined(CONFIG_TX_EARLY_MODE) || defined(CONFIG_XMIT_THREAD_MODE)
 	/*
@@ -1086,15 +1085,14 @@ bool rtl8814au_mgnt_agg_open(_adapter *padapter, struct xmit_frame *first)
 		return _FALSE;
 
 	/* a frame that one of its own size could not join gains nothing from waiting */
-	if (_RND8(tail) + TXDESC_SIZE + first->attrib.last_txcmdsz > XMIT_EXTBUF_ALLOC_SZ)
+	if (!rtw_mgnt_agg_can_share(TXDESC_OFFSET, TXDESC_SIZE, len, XMIT_EXTBUF_ALLOC_SZ))
 		return _FALSE;
 
 	/* rtw_hal_mgnt_xmit() does this for a frame sent alone */
 	update_mgntframe_attrib_addr(padapter, first);
 
-	pxmitpriv->mon_agg_tail = tail;
-	pxmitpriv->mon_agg_desc_cnt = 0;
-	pxmitpriv->mon_agg_bulk_end = (_RND8(tail) / bulk + 1) * bulk;
+	rtw_mgnt_agg_layout_open(&pxmitpriv->mon_agg_layout, TXDESC_OFFSET, len,
+				 pHalData->UsbBulkOutSize);
 	pxmitpriv->mon_agg_first = first;
 	WRITE_ONCE(pxmitpriv->mon_agg_open, 1);
 
@@ -1116,52 +1114,42 @@ bool rtl8814au_mgnt_agg_open(_adapter *padapter, struct xmit_frame *first)
 u8 *rtl8814au_mgnt_agg_reserve(_adapter *padapter, u32 len)
 {
 	struct xmit_priv *pxmitpriv = &padapter->xmitpriv;
-	u32 pbuf = _RND8(pxmitpriv->mon_agg_tail);
+	struct rtw_mgnt_agg_layout *layout = &pxmitpriv->mon_agg_layout;
 
 	/* a frame shorter than a header still has its header room cleared */
 	if (len < WLAN_HDR_A3_LEN)
 		len = WLAN_HDR_A3_LEN;
-	if (_RND8(pbuf + TXDESC_SIZE + len) > XMIT_EXTBUF_ALLOC_SZ)
+	if (!rtw_mgnt_agg_layout_fits(layout, TXDESC_SIZE, len, XMIT_EXTBUF_ALLOC_SZ))
 		return NULL;
 
-	return pxmitpriv->mon_agg_first->pxmitbuf->pbuf + pbuf + TXDESC_SIZE;
+	return pxmitpriv->mon_agg_first->pxmitbuf->pbuf + rtw_mgnt_agg_layout_next(layout) +
+	       TXDESC_SIZE;
 }
 
 bool rtl8814au_mgnt_agg_commit(_adapter *padapter, struct xmit_frame *frame, u32 len)
 {
 	struct xmit_priv *pxmitpriv = &padapter->xmitpriv;
 	HAL_DATA_TYPE *pHalData = GET_HAL_DATA(padapter);
+	struct rtw_mgnt_agg_layout *layout = &pxmitpriv->mon_agg_layout;
 	struct xmit_frame *first = pxmitpriv->mon_agg_first;
-	u32 bulk = pHalData->UsbBulkOutSize;
-	u32 pbuf = _RND8(pxmitpriv->mon_agg_tail);
 
 	/* not the first frame of the transfer: no packet offset, no frame count */
 	frame->agg_num = 0;
 	frame->pkt_offset = 0;
-	update_txdesc(frame, first->pxmitbuf->pbuf + pbuf, len, _TRUE);
+	update_txdesc(frame, first->pxmitbuf->pbuf + rtw_mgnt_agg_layout_next(layout), len, _TRUE);
 
-	pxmitpriv->mon_agg_tail = pbuf + TXDESC_SIZE + len;
-	pbuf = _RND8(pxmitpriv->mon_agg_tail);
 	first->agg_num++;
 
-	if (first->agg_num == MAX_TX_AGG_PACKET_NUMBER)
-		return _TRUE;
-	if (pbuf < pxmitpriv->mon_agg_bulk_end) {
-		if (++pxmitpriv->mon_agg_desc_cnt == pHalData->UsbTxAggDescNum)
-			return _TRUE;
-	} else {
-		pxmitpriv->mon_agg_desc_cnt = 0;
-		pxmitpriv->mon_agg_bulk_end = (pbuf / bulk + 1) * bulk;
-	}
-
-	return _FALSE;
+	return rtw_mgnt_agg_layout_add(layout, TXDESC_SIZE, len, pHalData->UsbBulkOutSize,
+				       pHalData->UsbTxAggDescNum, first->agg_num,
+				       MAX_TX_AGG_PACKET_NUMBER);
 }
 
 void rtl8814au_mgnt_agg_xmit(_adapter *padapter)
 {
 	struct xmit_priv *pxmitpriv = &padapter->xmitpriv;
 	struct xmit_frame *first = pxmitpriv->mon_agg_first;
-	u32 tail = pxmitpriv->mon_agg_tail;
+	u32 tail = pxmitpriv->mon_agg_layout.tail;
 
 	if (!pxmitpriv->mon_agg_open)
 		return;

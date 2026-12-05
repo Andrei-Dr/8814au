@@ -15,6 +15,7 @@
 #ifndef _RTW_XMIT_H_
 #define _RTW_XMIT_H_
 
+#include <rtw_mgnt_agg.h>
 
 #if defined(CONFIG_SDIO_HCI) || defined(CONFIG_GSPI_HCI)
 	#ifdef CONFIG_TX_AGGREGATION
@@ -967,9 +968,7 @@ struct	xmit_priv	{
 	 */
 	_lock	mon_agg_lock;
 	struct xmit_frame *mon_agg_first;
-	u32	mon_agg_tail;		/* bytes used in the buffer */
-	u32	mon_agg_bulk_end;	/* end of the bus packet the next descriptor starts in */
-	u8	mon_agg_desc_cnt;	/* descriptors that start in that bus packet */
+	struct rtw_mgnt_agg_layout mon_agg_layout;	/* what the buffer holds (rtw_mgnt_agg.h) */
 	struct xmit_frame mon_agg_frame;	/* attributes of the frame being added */
 
 };
