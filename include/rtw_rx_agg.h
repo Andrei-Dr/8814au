@@ -134,6 +134,7 @@ struct rtw_rx_agg_ctl {
 	u8 state;		/* enum rtw_rx_agg_state */
 	u8 quiet;		/* watchdog periods in a row with few transfers of about a frame each */
 	u8 dirty;		/* a register write failed: the chip has the state's value or the one refused */
+	u8 rearmed;		/* a failed write armed the burst detector again since the last watchdog call */
 	/*
 	 * Not 0 while every frame is its own transfer and a burst asks for
 	 * aggregation at once; a value not used before each time that begins.
@@ -184,12 +185,21 @@ static inline void rtw_rx_agg_entered(struct rtw_rx_agg_ctl *c, u8 state, u16 re
  * watchdog call writes its value again. An idle state goes on looking for a
  * burst meanwhile: the aggregation is still off, or the chip took the write
  * and the burst work finds that out by writing once more.
+ *
+ * Once per watchdog call, though. A write that fails takes seconds of
+ * retries with the controller's lock held, and while a download runs every
+ * window brings a burst: armed again each time, the burst work would do
+ * nothing but fail writes, and the watchdog would wait for the lock behind
+ * each. After the second failure the detector stays off until the watchdog
+ * has had its turn.
  */
 static inline void rtw_rx_agg_write_failed(struct rtw_rx_agg_ctl *c)
 {
 	c->dirty = 1;
-	if (c->state == RTW_RX_AGG_IDLE)
+	if (c->state == RTW_RX_AGG_IDLE && !c->rearmed) {
+		c->rearmed = 1;
 		rtw_rx_agg_arm(c);
+	}
 }
 
 /*
@@ -278,6 +288,7 @@ static inline int rtw_rx_agg_watchdog(struct rtw_rx_agg_ctl *c, int adapt, u32 x
 		span = ~(u32)0;
 	if (span < period / 2)
 		return RTW_RX_AGG_WD_EARLY;
+	c->rearmed = 0;
 
 	if (!adapt)
 		state = RTW_RX_AGG_ACTIVE;

@@ -679,7 +679,13 @@ mutant "agg: a setting without a size threshold adapts" $A \
 mutant "agg: 48K tier one page early" $A \
 	's/if \(pages >= 12\)\n\t\treturn 0x400c;/if (pages >= 11)\n\t\treturn 0x400c;/'
 mutant "agg: failed write leaves the burst detector off" $A \
-	's/c->dirty = 1;\n\tif \(c->state == RTW_RX_AGG_IDLE\)\n\t\trtw_rx_agg_arm\(c\);/c->dirty = 1;/'
+	's/c->dirty = 1;\n\tif \(c->state == RTW_RX_AGG_IDLE && !c->rearmed\) \{\n\t\tc->rearmed = 1;\n\t\trtw_rx_agg_arm\(c\);\n\t\}/c->dirty = 1;/'
+mutant "agg: burst work retries a failing write without bound" $A \
+	's/if \(c->state == RTW_RX_AGG_IDLE && !c->rearmed\) \{/if (c->state == RTW_RX_AGG_IDLE) {/'
+mutant "agg: one retry of a failed write for good, not per watchdog call" $A \
+	's/\treturn RTW_RX_AGG_WD_EARLY;\n\tc->rearmed = 0;\n/\treturn RTW_RX_AGG_WD_EARLY;\n/'
+mutant "agg: early watchdog call hands out another retry" $A \
+	's/(\tif \(span < period \/ 2\)\n\t\treturn RTW_RX_AGG_WD_EARLY;\n)\tc->rearmed = 0;\n/\tc->rearmed = 0;\n$1/'
 mutant "agg: failed write not written again" $A \
 	's/return \(state != c->state \|\| c->dirty\) \? state : RTW_RX_AGG_WD_NONE;/return (state != c->state) ? state : RTW_RX_AGG_WD_NONE;/'
 mutant "agg: counts decided on after a failed write" $A \

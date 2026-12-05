@@ -486,13 +486,63 @@ static void test_write_failed(void)
 		/* the next burst tries again, in the same window too */
 		CHECK(sim_xfers(&s, RTW_RX_AGG_BURST_XFERS - 1) == 0, "31 transfers made a burst");
 		CHECK(sim_xfers(&s, 1) == 1, "applied %d: no second burst after the failed write", applied);
-		sim_burst_work(&s);
-		CHECK(s.c.state == RTW_RX_AGG_IDLE && s.c.arm, "second failed write");
 		s.fail = 0;
-		CHECK(sim_xfers(&s, RTW_RX_AGG_BURST_XFERS) == 1, "no third burst");
 		sim_burst_work(&s);
 		CHECK(s.c.state == RTW_RX_AGG_ACTIVE && s.chip == s.fixed && !s.c.arm && !s.c.dirty,
 			"applied %d: state %u chip %#x after the write went through", applied, s.c.state, s.chip);
+
+		/*
+		 * Writes that keep failing while a download runs: the burst
+		 * work tries once more, then waits for the watchdog. Each
+		 * watchdog call writes once and allows the burst work one
+		 * write, however many bursts there are.
+		 */
+		sim_init(&s, 77);
+		sim_go_idle(&s);
+		CHECK(sim_xfers(&s, RTW_RX_AGG_BURST_XFERS) == 1, "no burst");
+		s.fail = 1;
+		s.applied = applied;
+		sim_burst_work(&s);
+		/* a watchdog call too early to be one does not count as the watchdog's turn */
+		CHECK(sim_watchdog_after(&s, 1, 1, 0, 0) == RTW_RX_AGG_WD_EARLY, "not early");
+		CHECK(sim_xfers(&s, RTW_RX_AGG_BURST_XFERS) == 1, "no second burst");
+		sim_burst_work(&s);
+		CHECK(s.c.state == RTW_RX_AGG_IDLE && s.c.dirty && !s.c.arm && s.writes == 3,
+			"second failed write: state %u arm %u, %u writes", s.c.state, s.c.arm, s.writes);
+		{
+			unsigned int n, k;
+
+			for (n = 0; n < 3; n++) {
+				for (k = 0; k < 40; k++) {
+					s.now += WINDOW + 1;
+					if (sim_xfers(&s, 500))
+						sim_burst_work(&s);
+				}
+				CHECK(s.writes == 3 + 2 * n, "applied %d: %u writes before watchdog call %u", applied, s.writes, n);
+				/* an early call does not hand out another try */
+				CHECK(sim_watchdog_after(&s, 1, 1, 0, 0) == RTW_RX_AGG_WD_EARLY && !s.c.arm, "early call armed");
+				s.now += PERIOD;
+				sim_watchdog(&s, 40 * 500, 40 * 500 * 1500);
+				CHECK(s.c.state == RTW_RX_AGG_IDLE && s.c.dirty && s.c.arm && s.writes == 4 + 2 * n,
+					"watchdog call %u: arm %u, %u writes", n, s.c.arm, s.writes);
+			}
+		}
+		/* the writes work again: the watchdog puts idle's value back, the next burst ends idle */
+		s.fail = 0;
+		sim_watchdog(&s, 5000, 5000 * 1500);
+		CHECK(s.c.state == RTW_RX_AGG_IDLE && s.chip == RTW_RX_AGG_REG_OFF && !s.c.dirty && s.c.arm,
+			"applied %d: state %u chip %#x after the rewrite", applied, s.c.state, s.chip);
+		s.now += WINDOW + 1;
+		CHECK(sim_xfers(&s, RTW_RX_AGG_BURST_XFERS) == 1, "no burst after the rewrite");
+		sim_burst_work(&s);
+		CHECK(s.c.state == RTW_RX_AGG_ACTIVE && s.chip == s.fixed && !s.c.dirty, "state %u chip %#x", s.c.state, s.chip);
+		/* and a failure after that is a new one, with its own second try */
+		sim_go_idle(&s);
+		s.fail = 1;
+		CHECK(sim_xfers(&s, RTW_RX_AGG_BURST_XFERS) == 1, "no burst");
+		sim_burst_work(&s);
+		CHECK(s.c.arm, "applied %d: a later failed write did not arm the detector again", applied);
+		s.fail = 0;
 
 		/* out of idle, no burst follows: the watchdog writes idle's value again */
 		sim_init(&s, 77);
