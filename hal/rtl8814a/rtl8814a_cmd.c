@@ -78,7 +78,7 @@ s32 FillH2CCmd_8814(PADAPTER padapter, u8 ElementID, u32 CmdLen, u8 *pCmdBuffer)
 		return ret;
 	}
 
-	_enter_critical_mutex(&(adapter_to_dvobj(padapter)->h2c_fwcmd_mutex), NULL);
+	_enter_critical_mutex_lock(&(adapter_to_dvobj(padapter)->h2c_fwcmd_mutex), NULL);
 
 
 	if (!pCmdBuffer)
