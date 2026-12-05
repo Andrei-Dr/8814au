@@ -15821,11 +15821,8 @@ u8 set_stakey_hdl(_adapter *padapter, u8 *pbuf)
 
 write_to_cam:
 	if (pparm->algorithm == _NO_PRIVACY_) {
-		/* the station may be gone already; if not, its key leaves the hardware */
-		struct sta_info *key_sta = rtw_get_stainfo(pstapriv, pparm->addr);
-
-		if (key_sta)
-			rtw_tx_key_leave_hw(key_sta);
+		/* the station may be gone already; if not, its key leaves the hardware; frames on their way leave first */
+		rtw_tx_key_clear_prepare(padapter, NULL, pparm->addr);
 
 		while ((cam_id = rtw_camid_search(padapter, pparm->addr, -1, -1)) >= 0) {
 			RTW_PRINT("clear key for addr:"MAC_FMT", camid:%d\n", MAC_ARG(pparm->addr), cam_id);

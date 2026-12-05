@@ -1804,7 +1804,7 @@ static const char rtw_ethtool_stat_names[][ETH_GSTRING_LEN] = {
 	/* the transmit side of a key hand-over (rtw_tx_key.h) */
 	"tx_drop_rekey",	/* data frames refused while the frames of a key being replaced or removed left */
 	"tx_drop_key_stale",	/* frames marked for the MAC whose key had left the security CAM */
-	"tx_key_drain_timeout",	/* hand-overs that went on with frames of the old key still on their way */
+	"tx_key_drain_timeout",	/* hand-overs and clears that went on with frames of the old key still on their way */
 };
 
 static void rtw_ethtool_get_drvinfo(struct net_device *ndev, struct ethtool_drvinfo *info)
