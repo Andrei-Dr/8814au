@@ -275,7 +275,7 @@ void fill_txdesc_bmc_tx_rate(struct pkt_attrib *pattrib, u8 *ptxdesc);
 	s32 rtl8814au_hal_xmit(PADAPTER padapter, struct xmit_frame *pxmitframe);
 	s32 rtl8814au_mgnt_xmit(PADAPTER padapter, struct xmit_frame *pmgntframe);
 #ifdef CONFIG_USB_TX_AGGREGATION
-	bool rtl8814au_mgnt_agg_open(_adapter *padapter, struct xmit_frame *first);
+	bool rtl8814au_mgnt_agg_open(_adapter *padapter, struct xmit_frame *first, bool hold);
 	u8 *rtl8814au_mgnt_agg_reserve(_adapter *padapter, u32 len);
 	bool rtl8814au_mgnt_agg_commit(_adapter *padapter, struct xmit_frame *frame, u32 len);
 	void rtl8814au_mgnt_agg_xmit(_adapter *padapter);

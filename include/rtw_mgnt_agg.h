@@ -15,7 +15,7 @@
  * first descriptor is in takes desc_per_pkt more, every later packet takes
  * desc_per_pkt.
  *
- * Needs u32 and bool from the includer.
+ * Needs u32, u64 and bool from the includer.
  */
 #ifndef __RTW_MGNT_AGG_H_
 #define __RTW_MGNT_AGG_H_
@@ -142,6 +142,87 @@ static inline bool rtw_mgnt_agg_backlog_full(u32 free, u32 over, u32 one)
 static inline bool rtw_mgnt_agg_backlog_room(u32 free, u32 over, u32 one, u32 wake)
 {
 	return free >= wake && over <= (free - wake) * one;
+}
+
+/*
+ * What sends the transfer that is collecting injected frames
+ * (xmit_priv.mon_agg_open).
+ */
+#define RTW_MON_AGG_CLOSED	0	/* none is collecting */
+#define RTW_MON_AGG_INFLIGHT	1	/* the next management buffer that comes back */
+#define RTW_MON_AGG_HELD	2	/* the hold timer; a buffer that comes back does not */
+
+/*
+ * rtw_mgnt_agg_hold - keep a frame that would go out alone, for company?
+ * @gap_ns: time since the injected frame before it arrived
+ * @hold_ns: the longest a frame may be kept; 0: never
+ *
+ * A sender that is the limit itself (the CPU, not the air) never has a
+ * transfer in flight to collect behind: each one completes before the next
+ * frame arrives. Its frames share a transfer only if the first is kept for a
+ * moment. That is worth the delay only when the next frame can be expected
+ * within it: when the one before came less than hold_ns ago. The first frame
+ * of a burst and frames paced slower than that are never kept.
+ */
+static inline bool rtw_mgnt_agg_hold(u64 gap_ns, u32 hold_ns)
+{
+	return hold_ns && gap_ns < hold_ns;
+}
+
+/*
+ * rtw_mgnt_agg_first_kind - the transfer a frame in a buffer of its own opens
+ * @open: the kind that is collecting now
+ * @out: management buffers out of the pool, the frame's own included
+ * @inflight: frames collect behind transfers in flight when more than this
+ *	many buffers are out
+ * @hold: the frame may be kept for company (rtw_mgnt_agg_hold())
+ *
+ * RTW_MON_AGG_CLOSED: none, the frame goes out alone. Transfers in flight
+ * come first: one of them sends the frames sooner than the timer would.
+ */
+static inline u32 rtw_mgnt_agg_first_kind(u32 open, u32 out, u32 inflight, bool hold)
+{
+	if (open != RTW_MON_AGG_CLOSED)
+		return RTW_MON_AGG_CLOSED;
+	if (out > inflight)
+		return RTW_MON_AGG_INFLIGHT;
+	return hold ? RTW_MON_AGG_HELD : RTW_MON_AGG_CLOSED;
+}
+
+/*
+ * rtw_mgnt_agg_stranded - nothing is left to send a transfer just opened?
+ * @free: buffers in the pool, read after the kind was published
+ * @nr: buffers there are
+ *
+ * The buffers that were out when the transfer was opened behind them may
+ * all have come back before they could see it. One that is kept has its
+ * timer.
+ */
+static inline bool rtw_mgnt_agg_stranded(u32 open, u32 free, u32 nr)
+{
+	return open == RTW_MON_AGG_INFLIGHT && free + 1 >= nr;
+}
+
+/*
+ * A management buffer came back: does that send the collecting transfer?
+ * Not one that is kept for company: transfers in flight come back at times
+ * that have nothing to do with the hold and would end it early.
+ */
+static inline bool rtw_mgnt_agg_return_sends(u32 open)
+{
+	return open == RTW_MON_AGG_INFLIGHT;
+}
+
+/* what the hold timer does when it fires */
+#define RTW_MGNT_AGG_TIMEOUT_NONE	0	/* nothing is kept: it left full, or was never this timer's */
+#define RTW_MGNT_AGG_TIMEOUT_SEND	1
+#define RTW_MGNT_AGG_TIMEOUT_DROP	2	/* transmission ended during the hold */
+
+static inline u32 rtw_mgnt_agg_timeout(u32 open, bool can_tx)
+{
+	if (open != RTW_MON_AGG_HELD)
+		return RTW_MGNT_AGG_TIMEOUT_NONE;
+	return can_tx ? RTW_MGNT_AGG_TIMEOUT_SEND : RTW_MGNT_AGG_TIMEOUT_DROP;
 }
 
 #endif /* __RTW_MGNT_AGG_H_ */

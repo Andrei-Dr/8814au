@@ -66,6 +66,49 @@ void rtw_free_xmit_block(_adapter *padapter)
 	_rtw_spinlock_free(&dvobj->xmit_block_lock);
 }
 
+#ifdef RTW_MON_AGG_HOLD
+/*
+ * The hold of a transfer that was kept for company is over (softirq
+ * context). The transfer may have left already because it was full, and
+ * another kind may be collecting by now: that one is not this timer's.
+ *
+ * The entry took the frames with the interface up and the hardware
+ * initialized. Either may have changed during the hold (the interface was
+ * closed, inactive power save turned the MAC off), and nothing on those
+ * paths waits for this timer: the frames are dropped then, as a frame is
+ * that the entry meets in that state. They were counted as sent when they
+ * were taken, like every frame that a TX state change catches between the
+ * entry and the bus.
+ */
+static enum hrtimer_restart rtw_mon_agg_hold_timeout(struct hrtimer *timer)
+{
+	struct xmit_priv *pxmitpriv = container_of(timer, struct xmit_priv, mon_agg_hold_timer);
+	_adapter *padapter = pxmitpriv->adapter;
+	struct xmit_frame *first;
+	_irqL irqL;
+
+	_enter_critical_bh(&pxmitpriv->mon_agg_lock, &irqL);
+	switch (rtw_mgnt_agg_timeout(pxmitpriv->mon_agg_open,
+				     padapter->bup && rtw_is_hw_init_completed(padapter))) {
+	case RTW_MGNT_AGG_TIMEOUT_SEND:
+		rtw_hal_mgnt_agg_xmit(padapter);
+		break;
+	case RTW_MGNT_AGG_TIMEOUT_DROP:
+		first = pxmitpriv->mon_agg_first;
+		pxmitpriv->mon_agg_first = NULL;
+		WRITE_ONCE(pxmitpriv->mon_agg_open, RTW_MON_AGG_CLOSED);
+		rtw_free_xmitbuf(pxmitpriv, first->pxmitbuf);
+		rtw_free_xmitframe(pxmitpriv, first);
+		break;
+	default:
+		break;
+	}
+	_exit_critical_bh(&pxmitpriv->mon_agg_lock, &irqL);
+
+	return HRTIMER_NORESTART;
+}
+#endif /* RTW_MON_AGG_HOLD */
+
 s32	_rtw_init_xmit_priv(struct xmit_priv *pxmitpriv, _adapter *padapter)
 {
 	int i;
@@ -81,7 +124,7 @@ s32	_rtw_init_xmit_priv(struct xmit_priv *pxmitpriv, _adapter *padapter)
 	_rtw_spinlock_init(&pxmitpriv->lock_sctx);
 	_rtw_spinlock_init(&pxmitpriv->mon_agg_lock);
 	pxmitpriv->mon_agg_first = NULL;
-	pxmitpriv->mon_agg_open = 0;
+	pxmitpriv->mon_agg_open = RTW_MON_AGG_CLOSED;
 	pxmitpriv->mon_agg_inflight = 0;
 	ATOMIC_SET(&pxmitpriv->mon_agg_over, 0);
 	_rtw_init_sema(&pxmitpriv->xmit_sema, 0);
@@ -91,6 +134,17 @@ s32	_rtw_init_xmit_priv(struct xmit_priv *pxmitpriv, _adapter *padapter)
 	*/
 
 	pxmitpriv->adapter = padapter;
+
+#ifdef RTW_MON_AGG_HOLD
+#if RTW_HRTIMER_HAS_SETUP
+	hrtimer_setup(&pxmitpriv->mon_agg_hold_timer, rtw_mon_agg_hold_timeout, CLOCK_MONOTONIC,
+		      HRTIMER_MODE_REL_SOFT);
+#else
+	hrtimer_init(&pxmitpriv->mon_agg_hold_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL_SOFT);
+	pxmitpriv->mon_agg_hold_timer.function = rtw_mon_agg_hold_timeout;
+#endif
+	pxmitpriv->mon_agg_hold_ready = 1;
+#endif
 
 	/* for(i = 0 ; i < MAX_NUMBLKS; i++) */
 	/*	_rtw_init_queue(&pxmitpriv->blk_strms[i]); */
@@ -388,6 +442,19 @@ void _rtw_free_xmit_priv(struct xmit_priv *pxmitpriv)
 	struct xmit_frame	*pxmitframe = (struct xmit_frame *) pxmitpriv->pxmit_frame_buf;
 	struct xmit_buf *pxmitbuf = (struct xmit_buf *)pxmitpriv->pxmitbuf;
 
+
+#ifdef RTW_MON_AGG_HOLD
+	/*
+	 * The timer hands a transfer to the bus under mon_agg_lock: it must
+	 * not run past this point, where the HAL stops the bus side and the
+	 * lock and the buffers are freed. Nothing arms it again: the net
+	 * devices that inject are unregistered by now.
+	 */
+	if (pxmitpriv->mon_agg_hold_ready) {
+		hrtimer_cancel(&pxmitpriv->mon_agg_hold_timer);
+		pxmitpriv->mon_agg_hold_ready = 0;
+	}
+#endif
 
 	rtw_hal_free_xmit_priv(padapter);
 
@@ -3613,10 +3680,12 @@ s32 rtw_free_xmitbuf_ext(struct xmit_priv *pxmitpriv, struct xmit_buf *pxmitbuf)
 	/*
 	 * Injected frames collected behind the transfer this buffer came back
 	 * from (hal_ops.mgnt_agg_*): the xmit tasklet sends them. The barrier
-	 * pairs with the one after mon_agg_open is set.
+	 * pairs with the one after mon_agg_open is set. Frames that are kept
+	 * for company (RTW_MON_AGG_HELD) wait for their timer instead
+	 * (rtw_mgnt_agg_return_sends()).
 	 */
 	smp_mb();
-	if (READ_ONCE(pxmitpriv->mon_agg_open))
+	if (rtw_mgnt_agg_return_sends(READ_ONCE(pxmitpriv->mon_agg_open)))
 		tasklet_hi_schedule(&pxmitpriv->xmit_tasklet);
 #endif
 
@@ -5031,14 +5100,28 @@ static bool rtw_mon_agg_append(_adapter *padapter, struct sk_buff *skb, unsigned
 /*
  * An injected frame in a management buffer of its own, with mon_agg_lock
  * held: keep it as the first of a transfer that collects the frames behind
- * it, or send it now.
+ * it, or send it now. With hold_ns, a frame that nothing in flight would
+ * send may be kept for company for that long: the timer started here sends
+ * it then.
  */
-static s32 rtw_mon_agg_first(_adapter *padapter, struct xmit_frame *pmgntframe)
+static s32 rtw_mon_agg_first(_adapter *padapter, struct xmit_frame *pmgntframe, u32 hold_ns)
 {
 	struct xmit_priv *pxmitpriv = &padapter->xmitpriv;
 
-	if (rtw_hal_mgnt_agg_open(padapter, pmgntframe))
+	if (rtw_hal_mgnt_agg_open(padapter, pmgntframe, hold_ns != 0)) {
+#ifdef RTW_MON_AGG_HOLD
+		/*
+		 * Under the lock, so that the transfer never waits without its
+		 * timer. A timer still set for a kept transfer that left full
+		 * is moved to this one; a timer function that already waits
+		 * for the lock is not, and ends this hold at once.
+		 */
+		if (pxmitpriv->mon_agg_open == RTW_MON_AGG_HELD)
+			hrtimer_start(&pxmitpriv->mon_agg_hold_timer, ns_to_ktime(hold_ns),
+				      HRTIMER_MODE_REL_SOFT);
+#endif
 		return _SUCCESS;
+	}
 
 	/*
 	 * Not kept. If a transfer is collecting all the same (the other
@@ -5098,6 +5181,8 @@ netdev_tx_t rtw_monitor_xmit_entry(struct sk_buff *skb, struct net_device *ndev)
 	unsigned int len, rtap_len = 0;
 	struct rtw_inject_req req = { 0 };
 	struct rtw_inject_rate rate = { 0 };
+	bool inflight;
+	u32 hold_ns = 0;
 	s32 res;
 	_irqL irqL;
 	/* a monitor vif (iw interface add) injects through its own netdev */
@@ -5151,7 +5236,31 @@ netdev_tx_t rtw_monitor_xmit_entry(struct sk_buff *skb, struct net_device *ndev)
 	if (unlikely(len < RTW_INJECT_MIN_FRAME_LEN || len > XMIT_EXTBUF_ALLOC_SZ - TXDESC_OFFSET))
 		goto fail;
 
-	/* behind the frames that wait for a transfer in flight, if any do */
+#ifdef RTW_MON_AGG_HOLD
+	/*
+	 * Should this frame, if it would go out alone, be kept for company
+	 * (rtw_mgnt_agg_hold())? The module parameter is read here, for every
+	 * frame, so a write to it applies at once. Only where frames share
+	 * transfers at all, and only with high-resolution timers: one that
+	 * fires on the tick would end the hold up to a tick late. The primary
+	 * interface and a monitor vif may get here at the same time: the
+	 * arrival time is a hint, a lost update of it costs one decision.
+	 */
+	hold_ns = READ_ONCE(rtw_inject_hold_us);
+	if (hold_ns && pxmitpriv->mon_agg_inflight) {
+		s64 now = ktime_to_ns(ktime_get());
+
+		hold_ns = rtw_min(hold_ns, (u32)RTW_INJECT_HOLD_US_MAX) * NSEC_PER_USEC;
+		if (!rtw_mgnt_agg_hold(now - READ_ONCE(pxmitpriv->mon_agg_last), hold_ns) ||
+		    hrtimer_resolution >= NSEC_PER_USEC)
+			hold_ns = 0;
+		WRITE_ONCE(pxmitpriv->mon_agg_last, now);
+	} else {
+		hold_ns = 0;
+	}
+#endif
+
+	/* behind the frames that wait for a transfer in flight or are kept for company, if any do */
 	if (rtw_mon_agg_append(padapter, skb, rtap_len, len, &req, &rate)) {
 		/* it took no buffer, but the backlog grew: stop at its bound */
 		rtw_mon_txq_stop_if_full(pxmitpriv, ndev, txq_stopped);
@@ -5196,8 +5305,8 @@ netdev_tx_t rtw_monitor_xmit_entry(struct sk_buff *skb, struct net_device *ndev)
 	 * on DF_TX_BIT and rtw_dump_xframe() does not report the result of a
 	 * single-fragment write. A usb_submit_urb() failure after this point
 	 * is still counted as sent. So is a frame kept for, or added to, a
-	 * shared transfer: it reaches usb_submit_urb() one transfer later, and
-	 * a TX state change in between drops it.
+	 * shared transfer: it reaches usb_submit_urb() one transfer later, or
+	 * when its hold ends, and a TX state change in between drops it.
 	 */
 	if (RTW_CANNOT_TX(padapter)) {
 		rtw_free_xmitbuf(pxmitpriv, pmgntframe->pxmitbuf);
@@ -5208,14 +5317,18 @@ netdev_tx_t rtw_monitor_xmit_entry(struct sk_buff *skb, struct net_device *ndev)
 	 * With enough management buffers in flight besides this one, the HAL
 	 * keeps the frame as the first of a transfer that collects the frames
 	 * behind it; the lock orders that transfer against the ones of this
-	 * path. Otherwise, and always at low rates, the frame goes out now:
-	 * nothing of this interface is waiting that it could overtake.
+	 * path. With too few in flight, a frame that follows the one before it
+	 * closely is kept all the same if the hold is on, until the timer that
+	 * is started here fires. Otherwise, and always at low rates, the frame
+	 * goes out now: nothing of this interface is waiting that it could
+	 * overtake.
 	 */
-	if (pxmitpriv->mon_agg_inflight &&
-	    (NR_XMIT_EXTBUFF - READ_ONCE(pxmitpriv->free_xmit_extbuf_cnt) >
-	     pxmitpriv->mon_agg_inflight || READ_ONCE(pxmitpriv->mon_agg_open))) {
+	inflight = pxmitpriv->mon_agg_inflight &&
+		   (NR_XMIT_EXTBUFF - READ_ONCE(pxmitpriv->free_xmit_extbuf_cnt) >
+		    pxmitpriv->mon_agg_inflight || READ_ONCE(pxmitpriv->mon_agg_open));
+	if (inflight || hold_ns) {
 		_enter_critical_bh(&pxmitpriv->mon_agg_lock, &irqL);
-		res = rtw_mon_agg_first(padapter, pmgntframe);
+		res = rtw_mon_agg_first(padapter, pmgntframe, hold_ns);
 		_exit_critical_bh(&pxmitpriv->mon_agg_lock, &irqL);
 		if (res != _SUCCESS)
 			goto fail;

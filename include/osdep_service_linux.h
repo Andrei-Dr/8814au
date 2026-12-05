@@ -37,6 +37,10 @@
 #ifndef RTW_GET_TX_POWER_HAS_LINK_ID
 #define RTW_GET_TX_POWER_HAS_LINK_ID (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 14, 0))
 #endif
+/* hrtimer_setup() takes the function; hrtimer_init() and the open-coded assignment go away */
+#ifndef RTW_HRTIMER_HAS_SETUP
+#define RTW_HRTIMER_HAS_SETUP (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 15, 0))
+#endif
 #ifndef RTW_HAS_UPDATE_MGMT_FRAME_REGISTRATIONS
 #define RTW_HAS_UPDATE_MGMT_FRAME_REGISTRATIONS (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 8, 0))
 #endif

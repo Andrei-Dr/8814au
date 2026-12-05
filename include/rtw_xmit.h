@@ -17,6 +17,23 @@
 
 #include <rtw_mgnt_agg.h>
 
+/*
+ * A frame injected by a sender that the CPU limits can be kept for a moment
+ * so that the next ones share its bus transfer (module parameter
+ * rtw_inject_hold_us, rtw_mgnt_agg_hold()). Needs a timer that runs its
+ * function in softirq context (Linux 4.16).
+ */
+#if defined(PLATFORM_LINUX) && defined(CONFIG_USB_TX_AGGREGATION)
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 16, 0))
+#include <linux/hrtimer.h>
+#define RTW_MON_AGG_HOLD
+/* microseconds; the injection entry reads it for every frame, so a write applies at once */
+extern unsigned int rtw_inject_hold_us;
+#endif
+#endif
+/* the longest hold the module parameter can ask for, in microseconds */
+#define RTW_INJECT_HOLD_US_MAX	5000
+
 #if defined(CONFIG_SDIO_HCI) || defined(CONFIG_GSPI_HCI)
 	#ifdef CONFIG_TX_AGGREGATION
 		#ifdef CONFIG_RTL8822C
@@ -822,7 +839,7 @@ struct	xmit_priv	{
 
 	u8	mon_txq_stopped;	/* monitor injection waits for an ext xmitbuf */
 	u8	mon_vif_txq_stopped;	/* the same, on the monitor vif's queue */
-	u8	mon_agg_open;		/* injected frames are collecting in a transfer (mon_agg_first, below) */
+	u8	mon_agg_open;		/* injected frames are collecting in a transfer: RTW_MON_AGG_* (mon_agg_first, below) */
 	u8	mon_agg_inflight;	/* from this many management buffers in flight on; 0: never */
 
 	_sema	xmit_sema;
@@ -976,11 +993,15 @@ struct	xmit_priv	{
 	 * Injected frames that share a bus transfer. Frames that arrive while
 	 * mon_agg_inflight or more management buffers besides their own are in
 	 * flight collect in one management buffer, which goes out when it is
-	 * full or when a buffer comes back. mon_agg_first is the first frame of
-	 * the buffer being filled (it owns the buffer); mon_agg_open says there
-	 * is one, until it is handed over. mon_agg_lock covers these fields and
-	 * orders the transfers of the frames that collect; a frame that finds
-	 * nothing open and too few buffers in flight goes out without it.
+	 * full or when a buffer comes back (RTW_MON_AGG_INFLIGHT). With
+	 * rtw_inject_hold_us set, a frame that follows the one before it closely
+	 * enough is kept even with nothing in flight, and its buffer goes out
+	 * when it is full or when mon_agg_hold_timer fires (RTW_MON_AGG_HELD).
+	 * mon_agg_first is the first frame of the buffer being filled (it owns
+	 * the buffer); mon_agg_open says there is one, and which kind, until it
+	 * is handed over. mon_agg_lock covers these fields and orders the
+	 * transfers of the frames that collect; a frame that finds nothing open
+	 * and no reason to open goes out without it.
 	 */
 	_lock	mon_agg_lock;
 	struct xmit_frame *mon_agg_first;
@@ -994,6 +1015,11 @@ struct	xmit_priv	{
 	 * (rtw_mgnt_agg_backlog_full()).
 	 */
 	ATOMIC_T mon_agg_over;
+#ifdef RTW_MON_AGG_HOLD
+	u8	mon_agg_hold_ready;	/* the timer is set up (_rtw_free_xmit_priv() may cancel it) */
+	s64	mon_agg_last;		/* when the last injected frame arrived (ktime, ns) */
+	struct hrtimer mon_agg_hold_timer;
+#endif
 
 };
 

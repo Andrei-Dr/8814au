@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * Shared-transfer layout tests: usage mgnt_agg_test [iterations [seed]]
- * Runs the fixed cases, then that many random transfers, each checked against
- * the list of descriptor offsets it produced.
+ * Shared-transfer tests: usage mgnt_agg_test [iterations [seed]]
+ * Runs the fixed cases of the layout, of the backlog bound and of the hold,
+ * then that many random transfers, each checked against the list of
+ * descriptor offsets it produced, and a twentieth as many runs of a model of
+ * the driver around the header's decisions (test_machine()).
  */
 #include <stdbool.h>
 #include <stdint.h>
@@ -198,6 +200,24 @@ static void test_backlog(void)
 	}
 }
 
+/* keeping a frame that would go out alone */
+static void test_hold(void)
+{
+	/* off */
+	CHECK(!rtw_mgnt_agg_hold(0, 0));
+	CHECK(!rtw_mgnt_agg_hold(100, 0));
+	/* the frame before came within the hold: the next one can be expected within it */
+	CHECK(rtw_mgnt_agg_hold(0, 300000));
+	CHECK(rtw_mgnt_agg_hold(299999, 300000));
+	/* paced at the hold or slower, and the first frame of a burst: never kept */
+	CHECK(!rtw_mgnt_agg_hold(300000, 300000));
+	CHECK(!rtw_mgnt_agg_hold(1000000000ULL, 300000));
+	/* a gap that reads negative (two senders raced on the arrival time) keeps nothing */
+	CHECK(!rtw_mgnt_agg_hold((u64)-5LL, 300000));
+	/* a gap past 32 bits is not cut down to a short one */
+	CHECK(!rtw_mgnt_agg_hold(0x100000000ULL + 10, 300000));
+}
+
 /* one random transfer, checked against the offsets it produced */
 static void test_random(void)
 {
@@ -259,6 +279,376 @@ static void test_random(void)
 	}
 }
 
+/* which transfer a frame in a buffer of its own opens, and what ends one */
+static void test_kinds(void)
+{
+	/* behind transfers in flight from the third buffer out on, asked to hold or not */
+	CHECK(rtw_mgnt_agg_first_kind(RTW_MON_AGG_CLOSED, 2, 2, false) == RTW_MON_AGG_CLOSED);
+	CHECK(rtw_mgnt_agg_first_kind(RTW_MON_AGG_CLOSED, 3, 2, false) == RTW_MON_AGG_INFLIGHT);
+	CHECK(rtw_mgnt_agg_first_kind(RTW_MON_AGG_CLOSED, 3, 2, true) == RTW_MON_AGG_INFLIGHT);
+	/* with fewer out, only for company */
+	CHECK(rtw_mgnt_agg_first_kind(RTW_MON_AGG_CLOSED, 1, 2, true) == RTW_MON_AGG_HELD);
+	CHECK(rtw_mgnt_agg_first_kind(RTW_MON_AGG_CLOSED, 2, 2, true) == RTW_MON_AGG_HELD);
+	CHECK(rtw_mgnt_agg_first_kind(RTW_MON_AGG_CLOSED, 1, 2, false) == RTW_MON_AGG_CLOSED);
+	/* never a second one */
+	CHECK(rtw_mgnt_agg_first_kind(RTW_MON_AGG_INFLIGHT, 9, 2, true) == RTW_MON_AGG_CLOSED);
+	CHECK(rtw_mgnt_agg_first_kind(RTW_MON_AGG_HELD, 1, 2, true) == RTW_MON_AGG_CLOSED);
+
+	/* only the frame's own buffer is out: nothing in flight will send it */
+	CHECK(rtw_mgnt_agg_stranded(RTW_MON_AGG_INFLIGHT, 31, 32));
+	CHECK(!rtw_mgnt_agg_stranded(RTW_MON_AGG_INFLIGHT, 30, 32));
+	CHECK(!rtw_mgnt_agg_stranded(RTW_MON_AGG_HELD, 31, 32));
+
+	CHECK(rtw_mgnt_agg_return_sends(RTW_MON_AGG_INFLIGHT));
+	CHECK(!rtw_mgnt_agg_return_sends(RTW_MON_AGG_HELD));
+	CHECK(!rtw_mgnt_agg_return_sends(RTW_MON_AGG_CLOSED));
+
+	CHECK(rtw_mgnt_agg_timeout(RTW_MON_AGG_HELD, true) == RTW_MGNT_AGG_TIMEOUT_SEND);
+	CHECK(rtw_mgnt_agg_timeout(RTW_MON_AGG_HELD, false) == RTW_MGNT_AGG_TIMEOUT_DROP);
+	CHECK(rtw_mgnt_agg_timeout(RTW_MON_AGG_INFLIGHT, true) == RTW_MGNT_AGG_TIMEOUT_NONE);
+	CHECK(rtw_mgnt_agg_timeout(RTW_MON_AGG_CLOSED, false) == RTW_MGNT_AGG_TIMEOUT_NONE);
+}
+
+/*
+ * A model of the driver around the header's decisions: the pool of management
+ * buffers, the transfer that is collecting, the transfers in flight, the
+ * xmit tasklet, the hold timer and the netdev queue, driven by random events.
+ * It does what rtw_monitor_xmit_entry(), rtw_free_xmitbuf_ext(),
+ * rtw_mon_agg_hold_timeout() and the 8814AU mgnt_agg_* functions do with the
+ * answers of the header, and checks what must hold whatever the order of
+ * events: frames reach the bus in the order they were taken, a transfer that
+ * collects always has something left to send it, the backlog keeps its bound,
+ * a stopped queue is woken, and every buffer comes back.
+ */
+#define M_NR		32	/* NR_XMIT_EXTBUFF */
+#define M_ONE		2048	/* XMIT_EXTBUF_ALLOC_SZ */
+#define M_SHARE		7680	/* XMIT_EXTBUF_SHARE_SZ */
+#define M_WAKE		8	/* RTW_MON_TXQ_WAKE_FREE */
+#define M_INFLIGHT	2	/* RTL8814AU_MGNT_AGG_INFLIGHT */
+#define M_BULK		512
+#define M_DPP		3
+
+/* why a collecting transfer left */
+enum { M_FULL, M_NOROOM, M_RETURN, M_TIMER, M_STRANDED, M_ORDER };
+
+struct m_buf {
+	bool out;
+	u32 over;	/* xmit_buf.share_over */
+	u32 n;		/* frames it carries */
+	u32 bytes;	/* and bytes */
+	u32 seq;	/* number of the first one */
+};
+
+static struct {
+	struct m_buf buf[M_NR];
+	u32 free, over;			/* free_xmit_extbuf_cnt, mon_agg_over */
+	u32 open;			/* mon_agg_open */
+	int first;			/* buffer of mon_agg_first */
+	struct rtw_mgnt_agg_layout l;
+	u32 frames;
+	u64 opened;			/* when the first frame of the transfer arrived */
+	int flight[M_NR];		/* transfers on the bus, oldest first */
+	u32 fl_head, fl_n;
+	bool tasklet, timer, stopped, up;
+	u64 expiry, now, last;
+	u32 hold_ns;
+	u32 seq, bus_seq;		/* next frame taken, next frame the bus may see */
+	u64 accepted, sent, dropped;
+} m;
+
+static bool m_room(void)
+{
+	return rtw_mgnt_agg_backlog_room(m.free, m.over, M_ONE, M_WAKE);
+}
+
+static bool m_full(void)
+{
+	return rtw_mgnt_agg_backlog_full(m.free, m.over, M_ONE);
+}
+
+/* rtw_free_xmitbuf_ext() */
+static void m_free(int i)
+{
+	CHECK(m.buf[i].out);
+	CHECK(m.over >= m.buf[i].over);
+	m.over -= m.buf[i].over;
+	m.buf[i].over = 0;
+	m.buf[i].out = false;
+	m.free++;
+	if (m.stopped && m_room())
+		m.stopped = false;
+	if (rtw_mgnt_agg_return_sends(m.open))
+		m.tasklet = true;
+}
+
+/* a buffer is handed to the bus; with transmission off its frames are lost there */
+static void m_submit(int i)
+{
+	CHECK(m.buf[i].seq >= m.bus_seq);
+	m.bus_seq = m.buf[i].seq + m.buf[i].n;
+	if (!m.up) {
+		m.dropped += m.buf[i].n;
+		m_free(i);
+		return;
+	}
+	m.sent += m.buf[i].n;
+	CHECK(m.fl_n < M_NR);
+	m.flight[(m.fl_head + m.fl_n++) % M_NR] = i;
+}
+
+/* rtl8814au_mgnt_agg_xmit() */
+static void m_xmit(int why)
+{
+	int i = m.first;
+
+	CHECK(m.open != RTW_MON_AGG_CLOSED);
+	if (m.open == RTW_MON_AGG_CLOSED)
+		return;
+	CHECK(m.buf[i].n == m.frames);
+	CHECK(m.l.tail <= M_SHARE);
+	if (m.open == RTW_MON_AGG_HELD) {
+		/* only its timer, a full buffer or a frame that must not overtake sends it */
+		CHECK(why == M_FULL || why == M_NOROOM || why == M_TIMER || why == M_ORDER);
+		CHECK(m.now - m.opened <= m.hold_ns);
+		/* and the timer only while transmission is on */
+		CHECK(why != M_TIMER || m.up);
+	} else {
+		CHECK(why != M_TIMER);
+	}
+	m.open = RTW_MON_AGG_CLOSED;
+	m.first = -1;
+	m_submit(i);
+}
+
+/* the bus is done with its oldest transfer */
+static void m_complete(void)
+{
+	int i;
+
+	if (!m.fl_n)
+		return;
+	i = m.flight[m.fl_head];
+	m.fl_head = (m.fl_head + 1) % M_NR;
+	m.fl_n--;
+	m_free(i);
+}
+
+/* rtl8814au_mgnt_agg_flush() from the xmit tasklet */
+static void m_tasklet(void)
+{
+	m.tasklet = false;
+	if (rtw_mgnt_agg_return_sends(m.open))
+		m_xmit(M_RETURN);
+}
+
+/* rtw_mon_agg_hold_timeout() */
+static void m_timeout(void)
+{
+	int i = m.first;
+
+	m.timer = false;
+	switch (rtw_mgnt_agg_timeout(m.open, m.up)) {
+	case RTW_MGNT_AGG_TIMEOUT_SEND:
+		m_xmit(M_TIMER);
+		break;
+	case RTW_MGNT_AGG_TIMEOUT_DROP:
+		CHECK(!m.up);
+		CHECK(m.open == RTW_MON_AGG_HELD);
+		m.dropped += m.frames;
+		m.open = RTW_MON_AGG_CLOSED;
+		m.first = -1;
+		m_free(i);
+		break;
+	default:
+		break;
+	}
+}
+
+static void m_stop_if_full(void)
+{
+	if (!m_full())
+		return;
+	m.stopped = true;
+	if (m_room())
+		m.stopped = false;
+}
+
+/* rtw_monitor_xmit_entry(); race: buffers come back while the first frame's transfer is opened */
+static void m_arrive(u32 len, bool race)
+{
+	bool hold = false, inflight;
+	u32 kind, over;
+	int i;
+
+	if (m.stopped || !m.up)
+		return;
+
+	if (m.hold_ns) {
+		hold = rtw_mgnt_agg_hold(m.now - m.last, m.hold_ns);
+		m.last = m.now;
+	}
+
+	/* rtw_mon_agg_append() */
+	if (m.open != RTW_MON_AGG_CLOSED) {
+		if (fits(&m.l, len, M_SHARE)) {
+			struct m_buf *b = &m.buf[m.first];
+			bool full;
+
+			CHECK(m.seq == b->seq + b->n);
+			m.seq++;
+			b->n++;
+			m.accepted++;
+			m.frames++;
+			full = rtw_mgnt_agg_layout_add(&m.l, DESC, len, M_BULK, M_DPP, m.frames,
+						       MAX_FRAMES);
+			over = rtw_mgnt_agg_over(m.l.tail, M_ONE);
+			m.over += over - b->over;
+			b->over = over;
+			b->bytes = m.l.tail;
+			if (full)
+				m_xmit(M_FULL);
+			m_stop_if_full();
+			return;
+		}
+		m_xmit(M_NOROOM);
+	}
+
+	if (!m.free) {
+		/* NETDEV_TX_BUSY: the frame stays with the sender */
+		m.stopped = true;
+		if (m_room())
+			m.stopped = false;
+		return;
+	}
+	for (i = 0; m.buf[i].out; i++)
+		;
+	m.buf[i].out = true;
+	m.buf[i].n = 1;
+	m.buf[i].bytes = FIRST_OFF + len;
+	m.buf[i].seq = m.seq++;
+	m.free--;
+	m.accepted++;
+	m_stop_if_full();
+
+	inflight = M_NR - m.free > M_INFLIGHT || m.open != RTW_MON_AGG_CLOSED;
+	if (inflight || hold) {
+		/* rtw_mon_agg_first(), rtl8814au_mgnt_agg_open() */
+		kind = rtw_mgnt_agg_first_kind(m.open, M_NR - m.free, M_INFLIGHT, hold);
+		if (kind != RTW_MON_AGG_CLOSED &&
+		    rtw_mgnt_agg_can_share(FIRST_OFF, DESC, len, M_SHARE)) {
+			CHECK(m.open == RTW_MON_AGG_CLOSED);
+			/* never kept for company unasked, or after a pause */
+			CHECK(kind != RTW_MON_AGG_HELD || hold);
+			rtw_mgnt_agg_layout_open(&m.l, FIRST_OFF, len, M_BULK);
+			m.first = i;
+			m.frames = 1;
+			m.opened = m.now;
+			/* these saw nothing collecting when they came back */
+			while (race && m.fl_n && (rnd() & 3))
+				m_complete();
+			m.open = kind;
+			if (rtw_mgnt_agg_stranded(kind, m.free, M_NR))
+				m_xmit(M_STRANDED);
+			if (m.open == RTW_MON_AGG_HELD) {
+				m.timer = true;
+				m.expiry = m.now + m.hold_ns;
+			}
+			return;
+		}
+		if (m.open != RTW_MON_AGG_CLOSED)
+			m_xmit(M_ORDER);
+	}
+	m_submit(i);
+}
+
+static void m_advance(u64 dt)
+{
+	if (m.timer && m.now + dt >= m.expiry) {
+		m.now = m.expiry;
+		m_timeout();
+		return;
+	}
+	m.now += dt;
+}
+
+static void m_check(void)
+{
+	u32 i, out = 0, over = 0, bytes = 0;
+
+	for (i = 0; i < M_NR; i++) {
+		out += m.buf[i].out;
+		over += m.buf[i].over;
+		if (m.buf[i].out)
+			bytes += m.buf[i].bytes;
+		CHECK(m.buf[i].out || !m.buf[i].over);
+	}
+	CHECK(out == M_NR - m.free);
+	CHECK(over == m.over);
+	CHECK((m.open == RTW_MON_AGG_CLOSED) == (m.first < 0));
+	CHECK(m.accepted == m.sent + m.dropped + (m.open != RTW_MON_AGG_CLOSED ? m.frames : 0));
+
+	/* a transfer that collects has something left to send it */
+	if (m.open == RTW_MON_AGG_HELD)
+		CHECK(m.timer && m.expiry == m.opened + m.hold_ns);
+	if (m.open == RTW_MON_AGG_INFLIGHT)
+		CHECK(m.fl_n || m.tasklet);
+	if (!m.hold_ns)
+		CHECK(m.open != RTW_MON_AGG_HELD && !m.timer);
+
+	/* the backlog: a queue that runs is below the bound, one that is stopped gets woken */
+	CHECK(m.stopped || !m_full());
+	CHECK(!m.stopped || !m_room());
+	CHECK(m_room() || m.fl_n || m.open != RTW_MON_AGG_CLOSED);
+	/* what the driver holds: never more than the pool held before transfers were shared, plus one frame */
+	CHECK(bytes < (M_NR + 1) * M_ONE);
+}
+
+/* one run: a sender, a bus and an interface of random tempers */
+static void test_machine(void)
+{
+	u32 steps = 200 + rnd() % 2000, arrive = 1 + rnd() % 8, complete = 1 + rnd() % 8;
+	u32 lens = rnd() % 3, step = 100 + rnd() % 400, guard = 0;
+	bool flap = !(rnd() % 4), race = rnd() & 1;
+
+	memset(&m, 0, sizeof(m));
+	m.free = M_NR;
+	m.first = -1;
+	m.up = true;
+	m.hold_ns = (rnd() & 1) ? 0 : 100000 + rnd() % 400000;
+	m.now = 1000000000;
+
+	while (steps--) {
+		u32 e = rnd() % (arrive + complete + 4);
+
+		if (e < arrive)
+			m_arrive(lens == 0 ? 100 : lens == 1 ? 1480 : 10 + rnd() % 1991, race);
+		else if (e < arrive + complete)
+			m_complete();
+		else if (e < arrive + complete + 2)
+			m_advance(rnd() % (step * 1000));
+		else if (e == arrive + complete + 2 && m.tasklet)
+			m_tasklet();
+		else if (flap && !(rnd() % 16))
+			m.up = !m.up;
+		m_check();
+	}
+
+	/* the sender stops: everything drains */
+	while ((m.fl_n || m.tasklet || m.timer || m.open != RTW_MON_AGG_CLOSED) && guard++ < 4 * M_NR) {
+		if (m.fl_n)
+			m_complete();
+		else if (m.tasklet)
+			m_tasklet();
+		else
+			m_advance(1000000000);
+		m_check();
+	}
+	CHECK(m.free == M_NR && !m.over);
+	CHECK(m.open == RTW_MON_AGG_CLOSED && !m.timer && !m.tasklet && !m.stopped);
+	CHECK(m.accepted == m.sent + m.dropped);
+	CHECK(m.bus_seq <= m.seq);
+}
+
 int main(int argc, char **argv)
 {
 	unsigned long iters = argc > 1 ? strtoul(argv[1], NULL, 0) : 20000;
@@ -268,10 +658,15 @@ int main(int argc, char **argv)
 
 	test_fixed();
 	test_backlog();
+	test_hold();
+	test_kinds();
 	for (i = 0; i < iters; i++)
 		test_random();
+	/* a run of the model is some thousand events: a twentieth as many of them */
+	for (i = 0; i < iters / 20 + 1; i++)
+		test_machine();
 
-	printf("mgnt-agg-test: %lu checks, %lu failures (%lu random transfers)\n",
-	       t_checks, t_failures, iters);
+	printf("mgnt-agg-test: %lu checks, %lu failures (%lu random transfers, %lu runs of the model)\n",
+	       t_checks, t_failures, iters, iters / 20 + 1);
 	return t_failures ? 1 : 0;
 }

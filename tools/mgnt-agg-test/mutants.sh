@@ -76,6 +76,36 @@ mutant "queue wakes at the bound" \
 	's/over <= \(free - wake\) \* one;/over <= free * one;/'
 mutant "queue wakes one byte late" \
 	's/over <= \(free - wake\) \* one;/over < (free - wake) * one;/'
+mutant "frame kept at a gap of exactly the hold" \
+	's/return hold_ns && gap_ns < hold_ns;/return hold_ns \&\& gap_ns <= hold_ns;/'
+mutant "second transfer opened while one collects" \
+	's/if \(open != RTW_MON_AGG_CLOSED\)\n\t\treturn RTW_MON_AGG_CLOSED;\n\tif \(out > inflight\)/if (out > inflight)/'
+mutant "collects behind one transfer too few" \
+	's/if \(out > inflight\)/if (out >= inflight)/'
+mutant "kept for company unasked" \
+	's/return hold \? RTW_MON_AGG_HELD : RTW_MON_AGG_CLOSED;/return RTW_MON_AGG_HELD;/'
+mutant "never kept for company" \
+	's/return hold \? RTW_MON_AGG_HELD : RTW_MON_AGG_CLOSED;/return RTW_MON_AGG_CLOSED;/'
+mutant "kept for company although transfers are in flight" \
+	's/if \(out > inflight\)\n\t\treturn RTW_MON_AGG_INFLIGHT;\n\treturn hold \? RTW_MON_AGG_HELD : RTW_MON_AGG_CLOSED;/if (hold)\n\t\treturn RTW_MON_AGG_HELD;\n\treturn out > inflight ? RTW_MON_AGG_INFLIGHT : RTW_MON_AGG_CLOSED;/'
+mutant "transfer left with nothing in flight to send it" \
+	's/return open == RTW_MON_AGG_INFLIGHT && free \+ 1 >= nr;/return open == RTW_MON_AGG_INFLIGHT \&\& free >= nr;/'
+mutant "stranded transfer never sent" \
+	's/return open == RTW_MON_AGG_INFLIGHT && free \+ 1 >= nr;/return false;/'
+mutant "kept transfer sent at once as stranded" \
+	's/return open == RTW_MON_AGG_INFLIGHT && free \+ 1 >= nr;/return free + 1 >= nr;/'
+mutant "returned buffer ends a hold" \
+	's/static inline bool rtw_mgnt_agg_return_sends\(u32 open\)\n\{\n\treturn open == RTW_MON_AGG_INFLIGHT;/static inline bool rtw_mgnt_agg_return_sends(u32 open)\n{\n\treturn open != RTW_MON_AGG_CLOSED;/'
+mutant "returned buffer sends nothing" \
+	's/static inline bool rtw_mgnt_agg_return_sends\(u32 open\)\n\{\n\treturn open == RTW_MON_AGG_INFLIGHT;/static inline bool rtw_mgnt_agg_return_sends(u32 open)\n{\n\treturn false;/'
+mutant "timer sends a transfer that is not its own" \
+	's/if \(open != RTW_MON_AGG_HELD\)\n\t\treturn RTW_MGNT_AGG_TIMEOUT_NONE;/if (open == RTW_MON_AGG_CLOSED)\n\t\treturn RTW_MGNT_AGG_TIMEOUT_NONE;/'
+mutant "timer sends with transmission off" \
+	's/return can_tx \? RTW_MGNT_AGG_TIMEOUT_SEND : RTW_MGNT_AGG_TIMEOUT_DROP;/return RTW_MGNT_AGG_TIMEOUT_SEND;/'
+mutant "timer drops with transmission on" \
+	's/return can_tx \? RTW_MGNT_AGG_TIMEOUT_SEND : RTW_MGNT_AGG_TIMEOUT_DROP;/return RTW_MGNT_AGG_TIMEOUT_DROP;/'
+mutant "timer does nothing" \
+	's/return can_tx \? RTW_MGNT_AGG_TIMEOUT_SEND : RTW_MGNT_AGG_TIMEOUT_DROP;/return RTW_MGNT_AGG_TIMEOUT_NONE;/'
 
 echo "mutants: $total run, $fail not killed"
 [ "$fail" -eq 0 ]

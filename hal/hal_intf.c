@@ -808,11 +808,11 @@ u8	rtw_hal_intf_ps_func(_adapter *padapter, HAL_INTF_PS_FUNC efunc_id, u8 *val)
  * The caller holds xmit_priv.mon_agg_lock. A transfer is open only on a HAL
  * that has the ops, so reserve, commit and xmit need no test of their own.
  */
-bool	rtw_hal_mgnt_agg_open(_adapter *padapter, struct xmit_frame *first)
+bool	rtw_hal_mgnt_agg_open(_adapter *padapter, struct xmit_frame *first, bool hold)
 {
 	if (!padapter->hal_func.mgnt_agg_open)
 		return _FALSE;
-	return padapter->hal_func.mgnt_agg_open(padapter, first);
+	return padapter->hal_func.mgnt_agg_open(padapter, first, hold);
 }
 
 u8	*rtw_hal_mgnt_agg_reserve(_adapter *padapter, u32 len)

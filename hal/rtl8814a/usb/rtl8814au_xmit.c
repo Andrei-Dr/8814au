@@ -24,7 +24,9 @@
  * its interrupt for each frame. While this many management buffers are in
  * flight, the next frame is kept as the first of a transfer that collects
  * the frames behind it; with fewer in flight every frame goes out alone and
- * at once, exactly as before.
+ * at once, exactly as before, unless the hold is on (module parameter
+ * rtw_inject_hold_us): then a frame that follows the one before it closely
+ * is kept for that long at most, whatever is in flight.
  */
 #define RTL8814AU_MGNT_AGG_INFLIGHT	2
 
@@ -50,9 +52,10 @@ s32	rtl8814au_init_xmit_priv(_adapter *padapter)
 }
 
 /*
- * Called first thing by _rtw_free_xmit_priv(), which then frees the locks, the
- * frames and the buffers the xmit tasklet and the bulk-out completions work on.
- * Neither may run or be pending past this point.
+ * Called by _rtw_free_xmit_priv() first, after only the injection hold timer
+ * (RTW_MON_AGG_HOLD) is canceled; it then frees the locks, the frames and the
+ * buffers the xmit tasklet and the bulk-out completions work on. Neither may
+ * run or be pending past this point.
  *
  * The first kill waits out a tasklet run that started before the driver was
  * stopped and may still submit a transfer. Poisoning the URBs then waits out
@@ -61,8 +64,8 @@ s32	rtl8814au_init_xmit_priv(_adapter *padapter)
  * when frames are queued, and so does the buffer free on its way: the second
  * kill waits out that run, which can send nothing. Nothing starts the tasklet
  * after that: the callers' teardown has stopped the senders (net devices
- * unregistered, command thread stopped, rtw_cancel_all_timer(), receive
- * stopped).
+ * unregistered, command thread stopped, rtw_cancel_all_timer(), the hold
+ * timer canceled, receive stopped).
  */
 void	rtl8814au_free_xmit_priv(_adapter *padapter)
 {
@@ -1060,11 +1063,12 @@ s32 rtl8814au_mgnt_xmit(_adapter *padapter, struct xmit_frame *pmgntframe)
  * frames collect in the first frame's management buffer, which has
  * XMIT_EXTBUF_SHARE_SZ bytes for them.
  */
-bool rtl8814au_mgnt_agg_open(_adapter *padapter, struct xmit_frame *first)
+bool rtl8814au_mgnt_agg_open(_adapter *padapter, struct xmit_frame *first, bool hold)
 {
 	struct xmit_priv *pxmitpriv = &padapter->xmitpriv;
 	HAL_DATA_TYPE *pHalData = GET_HAL_DATA(padapter);
 	u32 len = first->attrib.last_txcmdsz;
+	u32 kind;
 
 #if defined(CONFIG_TX_EARLY_MODE) || defined(CONFIG_XMIT_THREAD_MODE)
 	/*
@@ -1078,12 +1082,14 @@ bool rtl8814au_mgnt_agg_open(_adapter *padapter, struct xmit_frame *first)
 	 * The frame's own buffer is one of those out of the pool. With one
 	 * descriptor per bus packet (wifi_spec, usb_AggSettingTxUpdate_8814A())
 	 * a second frame would start in the first one's packet: nothing to
-	 * collect for, as in pre_xmitframe().
+	 * collect for, as in pre_xmitframe(). With too few in flight the frame
+	 * is kept only for company, if the caller allows it.
 	 */
-	if (pxmitpriv->mon_agg_open || !pHalData->UsbTxAggMode || pHalData->UsbTxAggDescNum <= 1 ||
-	    padapter->registrypriv.mp_mode ||
-	    NR_XMIT_EXTBUFF - READ_ONCE(pxmitpriv->free_xmit_extbuf_cnt) <=
-	    RTL8814AU_MGNT_AGG_INFLIGHT)
+	kind = rtw_mgnt_agg_first_kind(pxmitpriv->mon_agg_open,
+				       NR_XMIT_EXTBUFF - READ_ONCE(pxmitpriv->free_xmit_extbuf_cnt),
+				       RTL8814AU_MGNT_AGG_INFLIGHT, hold);
+	if (kind == RTW_MON_AGG_CLOSED || !pHalData->UsbTxAggMode ||
+	    pHalData->UsbTxAggDescNum <= 1 || padapter->registrypriv.mp_mode)
 		return _FALSE;
 
 	/* a frame that one of its own size could not join gains nothing from waiting */
@@ -1096,18 +1102,21 @@ bool rtl8814au_mgnt_agg_open(_adapter *padapter, struct xmit_frame *first)
 	rtw_mgnt_agg_layout_open(&pxmitpriv->mon_agg_layout, TXDESC_OFFSET, len,
 				 pHalData->UsbBulkOutSize);
 	pxmitpriv->mon_agg_first = first;
-	WRITE_ONCE(pxmitpriv->mon_agg_open, 1);
+
+	WRITE_ONCE(pxmitpriv->mon_agg_open, kind);
 
 	/*
-	 * The buffers counted above may all have come back before the frame
-	 * was visible to them: then nothing is left to send it. Pairs with the
-	 * barrier in rtw_free_xmitbuf_ext(). This takes every buffer out of
-	 * the pool to be a transfer in flight, whose return flushes; a buffer
-	 * held for long by anything else would leave the frames waiting for
-	 * the next ones.
+	 * Behind transfers in flight: the buffers counted above may all have
+	 * come back before the frame was visible to them, and then nothing is
+	 * left to send it. Pairs with the barrier in rtw_free_xmitbuf_ext().
+	 * This takes every buffer out of the pool to be a transfer in flight,
+	 * whose return flushes; a buffer held for long by anything else would
+	 * leave the frames waiting for the next ones. A frame that is kept for
+	 * company waits for the caller's timer; no buffer that comes back
+	 * sends it.
 	 */
 	smp_mb();
-	if (READ_ONCE(pxmitpriv->free_xmit_extbuf_cnt) >= NR_XMIT_EXTBUFF - 1)
+	if (rtw_mgnt_agg_stranded(kind, READ_ONCE(pxmitpriv->free_xmit_extbuf_cnt), NR_XMIT_EXTBUFF))
 		rtl8814au_mgnt_agg_xmit(padapter);
 
 	return _TRUE;
@@ -1185,20 +1194,25 @@ void rtl8814au_mgnt_agg_xmit(_adapter *padapter)
 	 * lock, and must not get ahead of this transfer.
 	 */
 	pxmitpriv->mon_agg_first = NULL;
-	WRITE_ONCE(pxmitpriv->mon_agg_open, 0);
+	WRITE_ONCE(pxmitpriv->mon_agg_open, RTW_MON_AGG_CLOSED);
 }
 
-/* the xmit tasklet, after a transfer completed: send the injected frames that collected */
+/*
+ * The xmit tasklet, after a transfer completed: send the injected frames
+ * that collected behind it. Not the ones that are kept for company: their
+ * timer sends them.
+ */
 void rtl8814au_mgnt_agg_flush(_adapter *padapter)
 {
 	struct xmit_priv *pxmitpriv = &padapter->xmitpriv;
 	_irqL irqL;
 
-	if (!READ_ONCE(pxmitpriv->mon_agg_open))
+	if (!rtw_mgnt_agg_return_sends(READ_ONCE(pxmitpriv->mon_agg_open)))
 		return;
 
 	_enter_critical_bh(&pxmitpriv->mon_agg_lock, &irqL);
-	rtl8814au_mgnt_agg_xmit(padapter);
+	if (rtw_mgnt_agg_return_sends(pxmitpriv->mon_agg_open))
+		rtl8814au_mgnt_agg_xmit(padapter);
 	_exit_critical_bh(&pxmitpriv->mon_agg_lock, &irqL);
 }
 #endif /* CONFIG_USB_TX_AGGREGATION */

@@ -349,6 +349,14 @@ int rtw_check_hw_status = 0;
 
 int rtw_low_power = 0;
 int rtw_wifi_spec = 0;
+/*
+ * Injection by a sender that the CPU limits: keep a frame that follows the
+ * one before it within this many microseconds for at most that long, so
+ * that the next ones share its USB transfer. 0: never keep a frame. Read by
+ * rtw_monitor_xmit_entry() for every frame, not copied at probe: a write to
+ * the parameter in sysfs applies to the next frame.
+ */
+unsigned int rtw_inject_hold_us;
 
 #ifdef CONFIG_SPECIAL_RF_PATH /* configure Nss/xTxR IC to 1ss/1T1R */
 int rtw_rf_path = RF_1T1R;
@@ -563,6 +571,8 @@ module_param(rtw_power_mgnt, int, 0644);
 module_param(rtw_smart_ps, int, 0644);
 module_param(rtw_low_power, int, 0644);
 module_param(rtw_wifi_spec, int, 0644);
+module_param(rtw_inject_hold_us, uint, 0644);
+MODULE_PARM_DESC(rtw_inject_hold_us, "Monitor injection: keep a frame up to this many microseconds so that the frames behind it share its USB transfer (0 = off, default; max 5000)");
 
 module_param(rtw_full_ch_in_p2p_handshake, int, 0644);
 module_param(rtw_antdiv_cfg, int, 0644);

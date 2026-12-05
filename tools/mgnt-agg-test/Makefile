@@ -1,10 +1,13 @@
 # SPDX-License-Identifier: GPL-2.0
 #
-# User-space tests of the layout of injected frames that share a bus transfer.
+# User-space tests of the layout of injected frames that share a bus transfer,
+# of the bound on their backlog, and of the rules by which a transfer that
+# collects frames is opened, kept and sent.
 # They compile the header the module itself is built from (../../include), not
 # a copy.
 #
-#   make check          fixed cases + ITERS random transfers, under ASan and UBSan
+#   make check          fixed cases, ITERS random transfers and ITERS / 20 runs of
+#                       the driver model, under ASan and UBSan
 #   make mutants        proof that the tests can fail: every change mutants.sh
 #                       makes to the header must fail the run
 #
