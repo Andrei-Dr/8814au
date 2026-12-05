@@ -7713,6 +7713,53 @@ static int rtw_ioctl_set_macaddr_acl(struct net_device *dev, struct ieee_param *
 }
 #endif /* CONFIG_RTW_MACADDR_ACL */
 
+/* where a field of a request ends: the request must be that long for the field to be there */
+#define RTW_HOSTAPD_PARAM_END(field) \
+	(FIELD_OFFSET(struct ieee_param, field) + sizeof(((struct ieee_param *)0)->field))
+
+/*
+ * The bytes of a request its command reads or writes. hostapd sends some
+ * commands as a whole struct ieee_param and others (a beacon, WPS
+ * elements) as the 14 bytes in front of bcn_ie.buf plus what follows, so
+ * sizeof(struct ieee_param) cannot be asked of all of them. cmd itself is
+ * there when this is called.
+ */
+static u32 rtw_hostapd_ioctl_min_len(u32 cmd)
+{
+	switch (cmd) {
+	case RTL871X_HOSTAPD_ADD_STA:
+		return RTW_HOSTAPD_PARAM_END(u.add_sta.ht_cap);
+	case RTL871X_HOSTAPD_REMOVE_STA:
+#if CONFIG_RTW_MACADDR_ACL
+	case RTL871X_HOSTAPD_ACL_ADD_STA:
+	case RTL871X_HOSTAPD_ACL_REMOVE_STA:
+#endif
+		return RTW_HOSTAPD_PARAM_END(sta_addr);
+	case RTL871X_HOSTAPD_SET_BEACON:
+	case RTL871X_HOSTAPD_SET_WPS_BEACON:
+	case RTL871X_HOSTAPD_SET_WPS_PROBE_RESP:
+	case RTL871X_HOSTAPD_SET_WPS_ASSOC_RESP:
+	case RTL871X_HOSTAPD_SET_HIDDEN_SSID:
+		/* the handlers take "length - 14" bytes behind these */
+		return RTW_HOSTAPD_PARAM_END(u.bcn_ie.reserved);
+	case RTL871X_SET_ENCRYPTION:
+		/* rtw_set_encryption() asks for exactly this plus the key */
+		return sizeof(struct ieee_param);
+	case RTL871X_HOSTAPD_GET_WPAIE_STA:
+		/* the station's WPA or RSN element is written to wpa_ie.reserved */
+		return RTW_HOSTAPD_PARAM_END(u.wpa_ie.reserved);
+	case RTL871X_HOSTAPD_GET_INFO_STA:
+		/* a struct sta_data is written behind the address */
+		return FIELD_OFFSET(struct ieee_param_ex, data) + sizeof(struct sta_data);
+#if CONFIG_RTW_MACADDR_ACL
+	case RTL871X_HOSTAPD_SET_MACADDR_ACL:
+		return RTW_HOSTAPD_PARAM_END(u.mlme.command);
+#endif
+	default:
+		return RTW_HOSTAPD_PARAM_END(cmd);
+	}
+}
+
 static int rtw_hostapd_ioctl(struct net_device *dev, struct iw_point *p)
 {
 	struct ieee_param *param;
@@ -7732,8 +7779,11 @@ static int rtw_hostapd_ioctl(struct net_device *dev, struct iw_point *p)
 	}
 
 
-	/* if (p->length < sizeof(struct ieee_param) || !p->pointer){ */
-	if (!p->pointer) {
+	/*
+	 * Not sizeof(struct ieee_param): some requests are shorter (see
+	 * rtw_hostapd_ioctl_min_len()). But the command must be there.
+	 */
+	if (!p->pointer || p->length < RTW_HOSTAPD_PARAM_END(cmd)) {
 		ret = -EINVAL;
 		goto out;
 	}
@@ -7747,6 +7797,13 @@ static int rtw_hostapd_ioctl(struct net_device *dev, struct iw_point *p)
 	if (copy_from_user(param, p->pointer, p->length)) {
 		rtw_mfree((u8 *)param, p->length);
 		ret = -EFAULT;
+		goto out;
+	}
+
+	/* the handlers read and write their fields without looking at the length */
+	if (p->length < rtw_hostapd_ioctl_min_len(param->cmd)) {
+		rtw_mfree((u8 *)param, p->length);
+		ret = -EINVAL;
 		goto out;
 	}
 
