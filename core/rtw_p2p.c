@@ -36,18 +36,32 @@ int is_any_client_associated(_adapter *padapter)
 	return padapter->stapriv.asoc_list_cnt ? _TRUE : _FALSE;
 }
 
-static u32 go_add_group_info_attr(struct wifidirect_info *pwdinfo, u8 *pbuf)
+/*
+ * The Group Info attribute at pbuf, which has room bytes: one descriptor
+ * per associated Wi-Fi Direct client, as many whole ones as fit there (a
+ * client whose descriptor does not fit is left out). Returns the bytes
+ * written, 0 when no client is listed.
+ */
+static u32 go_add_group_info_attr(struct wifidirect_info *pwdinfo, u8 *pbuf, u32 room)
 {
 	_irqL irqL;
 	_list	*phead, *plist;
 	u32 len = 0;
-	u16 attr_len = 0;
-	u8 tmplen, *pdata_attr, *pstart, *pcur;
+	u32 attr_len = 0, n;
+	u8 *pdata_attr;
 	struct sta_info *psta = NULL;
 	_adapter *padapter = pwdinfo->padapter;
 	struct sta_priv *pstapriv = &padapter->stapriv;
+	struct rtw_p2p_client_desc desc;
 
 	RTW_INFO(FUNC_ADPT_FMT"\n", FUNC_ADPT_ARG(padapter));
+
+	/* the attribute's ID and length come first */
+	if (room <= 3)
+		goto _exit;
+	room -= 3;
+	if (room > MAX_P2P_IE_LEN)
+		room = MAX_P2P_IE_LEN;
 
 	pdata_attr = rtw_zmalloc(MAX_P2P_IE_LEN);
 
@@ -55,9 +69,6 @@ static u32 go_add_group_info_attr(struct wifidirect_info *pwdinfo, u8 *pbuf)
 		RTW_INFO("%s pdata_attr malloc failed\n", __FUNCTION__);
 		goto _exit;
 	}
-
-	pstart = pdata_attr;
-	pcur = pdata_attr;
 
 	_enter_critical_bh(&pstapriv->asoc_list_lock, &irqL);
 	phead = &pstapriv->asoc_list;
@@ -69,62 +80,26 @@ static u32 go_add_group_info_attr(struct wifidirect_info *pwdinfo, u8 *pbuf)
 
 		plist = get_next(plist);
 
+		if (!psta->is_p2p_device)
+			continue;
 
-		if (psta->is_p2p_device) {
-			tmplen = 0;
+		desc.dev_addr = psta->dev_addr;
+		desc.if_addr = psta->cmn.mac_addr;
+		desc.dev_cap = psta->dev_cap;
+		desc.config_methods = psta->config_methods;
+		desc.pri_dev_type = psta->primary_dev_type;
+		/* never more than the station entry holds, whatever its counts say */
+		desc.num_sec = psta->num_of_secdev_type;
+		if (desc.num_sec > sizeof(psta->secdev_types_list) / 8)
+			desc.num_sec = sizeof(psta->secdev_types_list) / 8;
+		desc.sec_dev_types = psta->secdev_types_list;
+		desc.name_len = psta->dev_name_len;
+		if (desc.name_len > sizeof(psta->dev_name))
+			desc.name_len = sizeof(psta->dev_name);
+		desc.name = psta->dev_name;
 
-			pcur++;
-
-			/* P2P device address */
-			_rtw_memcpy(pcur, psta->dev_addr, ETH_ALEN);
-			pcur += ETH_ALEN;
-
-			/* P2P interface address */
-			_rtw_memcpy(pcur, psta->cmn.mac_addr, ETH_ALEN);
-			pcur += ETH_ALEN;
-
-			*pcur = psta->dev_cap;
-			pcur++;
-
-			/* *(u16*)(pcur) = cpu_to_be16(psta->config_methods); */
-			RTW_PUT_BE16(pcur, psta->config_methods);
-			pcur += 2;
-
-			_rtw_memcpy(pcur, psta->primary_dev_type, 8);
-			pcur += 8;
-
-			*pcur = psta->num_of_secdev_type;
-			pcur++;
-
-			_rtw_memcpy(pcur, psta->secdev_types_list, psta->num_of_secdev_type * 8);
-			pcur += psta->num_of_secdev_type * 8;
-
-			if (psta->dev_name_len > 0) {
-				/* *(u16*)(pcur) = cpu_to_be16( WPS_ATTR_DEVICE_NAME ); */
-				RTW_PUT_BE16(pcur, WPS_ATTR_DEVICE_NAME);
-				pcur += 2;
-
-				/* *(u16*)(pcur) = cpu_to_be16( psta->dev_name_len ); */
-				RTW_PUT_BE16(pcur, psta->dev_name_len);
-				pcur += 2;
-
-				_rtw_memcpy(pcur, psta->dev_name, psta->dev_name_len);
-				pcur += psta->dev_name_len;
-			}
-
-
-			tmplen = (u8)(pcur - pstart);
-
-			*pstart = (tmplen - 1);
-
-			attr_len += tmplen;
-
-			/* pstart += tmplen; */
-			pstart = pcur;
-
-		}
-
-
+		n = rtw_p2p_put_client_desc(pdata_attr + attr_len, room - attr_len, &desc);
+		attr_len += n;
 	}
 	_exit_critical_bh(&pstapriv->asoc_list_lock, &irqL);
 
@@ -2006,7 +1981,8 @@ u32 build_probe_resp_p2p_ie(struct wifidirect_info *pwdinfo, u8 *pbuf)
 	/*	Length: */
 	/*	Value: */
 	if (rtw_p2p_chk_role(pwdinfo, P2P_ROLE_GO))
-		p2pielen += go_add_group_info_attr(pwdinfo, p2pie + p2pielen);
+		/* an element body is at most 255 bytes: the clients that still fit in it */
+		p2pielen += go_add_group_info_attr(pwdinfo, p2pie + p2pielen, p2pielen < 255 ? 255 - p2pielen : 0);
 
 
 	pbuf = rtw_set_ie(pbuf, _VENDOR_SPECIFIC_IE_, p2pielen, (unsigned char *) p2pie, &len);

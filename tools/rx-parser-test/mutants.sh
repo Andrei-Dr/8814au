@@ -389,6 +389,16 @@ mutant "NoA: descriptors taken from a length that is no whole number of them" $I
 	's/\tif \(\(len - RTW_P2P_NOA_FIXED\) % RTW_P2P_NOA_DESC\)\n\t\tn = 0;\n//'
 mutant "NoA: more descriptors than the caller holds" $I \
 	's/noa->descs = n < max_descs \? n : max_descs;/noa->descs = n;/'
+mutant "group info: descriptor written without room for it" $I \
+	's/if \(n > room \|\| n - 1 > 255\)/if (n - 1 > 255)/'
+mutant "group info: descriptor longer than its length byte written" $I \
+	's/if \(n > room \|\| n - 1 > 255\)/if (n > room)/'
+mutant "group info: descriptor that fits exactly refused" $I \
+	's/if \(n > room \|\| n - 1 > 255\)/if (n >= room || n - 1 > 255)/'
+mutant "group info: name header not counted" $I \
+	's/\(c->name_len \? 4u \+ c->name_len : 0\)/c->name_len/'
+mutant "group info: secondary types not counted" $I \
+	's/RTW_P2P_CLIENT_DESC_FIXED \+ 8u \* c->num_sec \+/RTW_P2P_CLIENT_DESC_FIXED +/'
 mutant "attributes: found whatever the ID" $I \
 	's/\t\tif \(a->id == id\)\n\t\t\treturn 1;\n/\t\treturn 1;\n/'
 mutant "copy out: destination size ignored" $I \

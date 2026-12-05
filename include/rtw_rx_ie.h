@@ -194,6 +194,70 @@ static inline int rtw_p2p_noa_parse(const u8 *data, u32 len, u32 max_descs, stru
 }
 
 /*
+ * One client descriptor of a Wi-Fi Direct Group Info attribute, as a group
+ * owner lists its clients in a probe response: a length byte, the device
+ * and interface addresses, the device capability, the config methods, the
+ * primary device type, the count of secondary device types and the types,
+ * then the device name as a WPS attribute (ID 0x1011) when there is one.
+ */
+struct rtw_p2p_client_desc {
+	const u8 *dev_addr;		/* 6 bytes */
+	const u8 *if_addr;		/* 6 bytes */
+	const u8 *pri_dev_type;		/* 8 bytes */
+	const u8 *sec_dev_types;	/* num_sec times 8 bytes */
+	const u8 *name;			/* name_len bytes */
+	u16 config_methods;
+	u16 name_len;
+	u8 dev_cap;
+	u8 num_sec;
+};
+
+#define RTW_P2P_CLIENT_DESC_FIXED	25	/* all of the above but the types and the name */
+
+static inline u32 rtw_p2p_client_desc_len(const struct rtw_p2p_client_desc *c)
+{
+	return RTW_P2P_CLIENT_DESC_FIXED + 8u * c->num_sec + (c->name_len ? 4u + c->name_len : 0);
+}
+
+/*
+ * Write the descriptor to dst, which has room bytes: the bytes written, or
+ * 0 and nothing written when it does not fit there or its length does not
+ * fit the length byte.
+ */
+static inline u32 rtw_p2p_put_client_desc(u8 *dst, u32 room, const struct rtw_p2p_client_desc *c)
+{
+	u32 n = rtw_p2p_client_desc_len(c);
+	u8 *p = dst;
+
+	if (n > room || n - 1 > 255)
+		return 0;
+
+	*p++ = (u8)(n - 1);
+	memcpy(p, c->dev_addr, 6);
+	p += 6;
+	memcpy(p, c->if_addr, 6);
+	p += 6;
+	*p++ = c->dev_cap;
+	*p++ = (u8)(c->config_methods >> 8);
+	*p++ = (u8)c->config_methods;
+	memcpy(p, c->pri_dev_type, 8);
+	p += 8;
+	*p++ = c->num_sec;
+	if (c->num_sec) {
+		memcpy(p, c->sec_dev_types, 8u * c->num_sec);
+		p += 8u * c->num_sec;
+	}
+	if (c->name_len) {
+		*p++ = 0x10;
+		*p++ = 0x11;
+		*p++ = (u8)(c->name_len >> 8);
+		*p++ = (u8)c->name_len;
+		memcpy(p, c->name, c->name_len);
+	}
+	return n;
+}
+
+/*
  * Copy n bytes of an element or attribute to a destination of dst_size
  * bytes: 1 when they fit, 0 and nothing written when they do not.
  * RTW_IE_DST_UNKNOWN stands for a destination whose size the caller cannot

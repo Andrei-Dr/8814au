@@ -544,6 +544,83 @@ static void test_noa(void)
 	      "three descriptors: %u", noa.descs);
 }
 
+/*
+ * Group Info client descriptors: every count of secondary device types up
+ * to 4 and name lengths around the limits, written into a destination of
+ * exactly the room given (one byte short, exact, one byte over), then read
+ * back field by field.
+ */
+static void test_client_desc(void)
+{
+	static const u8 dev[6] = { 0x02, 0x11, 0x22, 0x33, 0x44, 0x55 }, itf[6] = { 0x02, 0x66, 0x77, 0x88, 0x99, 0xaa };
+	static const u8 pri[8] = { 0x00, 0x0a, 0x00, 0x50, 0xf2, 0x04, 0x00, 0x05 };
+	static const u16 names[] = { 0, 1, 31, 32 };
+	u8 sec[4 * 8], name[32], *d;
+	struct rtw_p2p_client_desc c;
+	u32 i, k, want, room, n, pos;
+
+	for (i = 0; i < sizeof(sec); i++)
+		sec[i] = (u8)(0xc0 + i);
+	for (i = 0; i < sizeof(name); i++)
+		name[i] = (u8)('a' + i % 26);
+
+	c.dev_addr = dev;
+	c.if_addr = itf;
+	c.pri_dev_type = pri;
+	c.sec_dev_types = sec;
+	c.name = name;
+	c.config_methods = 0x0188;
+	c.dev_cap = 0x25;
+
+	for (i = 0; i <= 4; i++) {
+		for (k = 0; k < sizeof(names) / sizeof(names[0]); k++) {
+			c.num_sec = (u8)i;
+			c.name_len = names[k];
+			want = 25 + 8 * i + (names[k] ? 4 + names[k] : 0);
+			CHECK(rtw_p2p_client_desc_len(&c) == want, "%u types, name of %u: %u bytes, %u expected",
+			      i, names[k], rtw_p2p_client_desc_len(&c), want);
+
+			for (room = want - 1; room <= want + 1; room++) {
+				d = malloc(room);
+				if (!d)
+					abort();
+				memset(d, 0x5a, room);
+				n = rtw_p2p_put_client_desc(d, room, &c);
+				CHECK(n == (room >= want ? want : 0), "room %u for %u bytes: %u written", room, want, n);
+				if (!n) {
+					for (pos = 0; pos < room && d[pos] == 0x5a; pos++)
+						;
+					CHECK(pos == room, "byte %u written of a descriptor that does not fit", pos);
+					free(d);
+					continue;
+				}
+				CHECK(d[0] == want - 1, "length byte %u", d[0]);
+				CHECK(!memcmp(d + 1, dev, 6) && !memcmp(d + 7, itf, 6), "addresses");
+				CHECK(d[13] == 0x25 && d[14] == 0x01 && d[15] == 0x88, "capability and config methods");
+				CHECK(!memcmp(d + 16, pri, 8) && d[24] == i, "primary type and count %u", d[24]);
+				CHECK(!memcmp(d + 25, sec, 8 * i), "secondary types");
+				pos = 25 + 8 * i;
+				if (names[k])
+					CHECK(d[pos] == 0x10 && d[pos + 1] == 0x11 && d[pos + 2] == 0 && d[pos + 3] == names[k]
+					      && !memcmp(d + pos + 4, name, names[k]), "device name attribute");
+				if (room > want)
+					CHECK(d[want] == 0x5a, "byte written behind the descriptor");
+				free(d);
+			}
+		}
+	}
+
+	/* a descriptor longer than its length byte can say is not written */
+	c.num_sec = 28;
+	c.name_len = 32;
+	d = malloc(512);
+	if (!d)
+		abort();
+	CHECK(rtw_p2p_client_desc_len(&c) == 25 + 224 + 36 && !rtw_p2p_put_client_desc(d, 512, &c),
+	      "descriptor of %u bytes written", rtw_p2p_client_desc_len(&c));
+	free(d);
+}
+
 void test_ie(unsigned long iters, u64 seed)
 {
 	struct t_rng r = { seed ? seed : 0x243f6a8885a308d3ULL };
@@ -553,6 +630,7 @@ void test_ie(unsigned long iters, u64 seed)
 	test_ie_wmm_last();
 	test_attr_u8();
 	test_noa();
+	test_client_desc();
 	test_ie_random(iters / 4 + 3000, &r);
 	test_auth_challenge(iters / 4 + 3000, &r);
 }
