@@ -3841,6 +3841,9 @@ static int rtw_cfg80211_set_wpa_ie(_adapter *padapter, u8 *pie, size_t ielen)
 	int wpa2_ielen = 0;
 	u8 *pwpa, *pwpa2;
 	u8 null_addr[] = {0, 0, 0, 0, 0, 0};
+	int user_ie_len;
+
+	padapter->securitypriv.assoc_req_user_ie_len = 0;
 
 	if (pie == NULL || !ielen) {
 		/* Treat this as normal case, but need to clear WIFI_UNDER_WPS */
@@ -3860,6 +3863,14 @@ static int rtw_cfg80211_set_wpa_ie(_adapter *padapter, u8 *pie, size_t ielen)
 	}
 
 	_rtw_memcpy(buf, pie , ielen);
+
+	user_ie_len = rtw_assoc_req_user_ies(buf, ielen, padapter->securitypriv.assoc_req_user_ie,
+					     sizeof(padapter->securitypriv.assoc_req_user_ie));
+	if (user_ie_len < 0) {
+		ret = -EINVAL;
+		goto exit;
+	}
+	padapter->securitypriv.assoc_req_user_ie_len = user_ie_len;
 
 	RTW_INFO("set wpa_ie(length:%zu):\n", ielen);
 	RTW_INFO_DUMP(NULL, buf, ielen);

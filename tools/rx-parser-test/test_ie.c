@@ -783,10 +783,66 @@ static void test_bcn_data(void)
 	CHECK(bcn_data_ok(src, 12 + 1, 768) == 1, "an ID byte alone");
 }
 
+/*
+ * rtw_assoc_req_user_ies(): of a connect request's elements, the RSN
+ * extension element and the OWE Diffie-Hellman parameter are kept, in
+ * order and byte for byte; every other element stays out; what does not
+ * fit is refused, not cut.
+ */
+static void test_assoc_req_user_ies(void)
+{
+	static const u8 req[] = {
+		0x30, 0x02, 0x01, 0x00,			/* RSN (the driver builds it) */
+		0xf4, 0x01, 0x20,			/* RSNX: hash-to-element */
+		0xdd, 0x04, 0x00, 0x50, 0xf2, 0x04,	/* vendor: WPS */
+		0xff, 0x05, 0x20, 0x13, 0x00, 0xaa, 0xbb, /* extension: OWE DH parameter, group 19 */
+		0xff, 0x02, 0x23, 0x00,			/* extension: another kind */
+		0x7f, 0x01, 0x00,			/* extended capabilities */
+	};
+	static const u8 want[] = { 0xf4, 0x01, 0x20, 0xff, 0x05, 0x20, 0x13, 0x00, 0xaa, 0xbb };
+	u8 out[sizeof(want) + 4];
+	u8 cut[sizeof(req)];
+	size_t i;
+
+	memset(out, 0x5a, sizeof(out));
+	CHECK((int)(rtw_assoc_req_user_ies(req, sizeof(req), out, sizeof(want))) == (int)((int)sizeof(want)), "user ies: %d", (int)(rtw_assoc_req_user_ies(req, sizeof(req), out, sizeof(want))));
+	CHECK(!memcmp(out, want, sizeof(want)), "user ies: bytes differ");
+	CHECK((int)(out[sizeof(want)]) == (int)(0x5a), "user ies: %d", (int)(out[sizeof(want)]));
+
+	/* one byte short for the second element, for the first, and no room at all */
+	CHECK((int)(rtw_assoc_req_user_ies(req, sizeof(req), out, sizeof(want) - 1)) == (int)(-1), "user ies: %d", (int)(rtw_assoc_req_user_ies(req, sizeof(req), out, sizeof(want) - 1)));
+	CHECK((int)(out[sizeof(want)]) == (int)(0x5a), "user ies: %d", (int)(out[sizeof(want)]));
+	CHECK((int)(rtw_assoc_req_user_ies(req, sizeof(req), out, 2)) == (int)(-1), "user ies: %d", (int)(rtw_assoc_req_user_ies(req, sizeof(req), out, 2)));
+	CHECK((int)(rtw_assoc_req_user_ies(req, sizeof(req), out, 0)) == (int)(-1), "user ies: %d", (int)(rtw_assoc_req_user_ies(req, sizeof(req), out, 0)));
+
+	/* nothing of that kind, an empty request, no request */
+	CHECK((int)(rtw_assoc_req_user_ies(req, 4, out, sizeof(out))) == (int)(0), "user ies: %d", (int)(rtw_assoc_req_user_ies(req, 4, out, sizeof(out))));
+	CHECK((int)(rtw_assoc_req_user_ies(req, 0, out, sizeof(out))) == (int)(0), "user ies: %d", (int)(rtw_assoc_req_user_ies(req, 0, out, sizeof(out))));
+	CHECK((int)(rtw_assoc_req_user_ies(NULL, 16, out, sizeof(out))) == (int)(0), "user ies: %d", (int)(rtw_assoc_req_user_ies(NULL, 16, out, sizeof(out))));
+
+	/* an extension element without its ID byte is not the OWE one */
+	{
+		static const u8 bare[] = { 0xff, 0x00, 0x20, 0x01, 0x00, 0xf4, 0x00 };
+
+		CHECK((int)(rtw_assoc_req_user_ies(bare, sizeof(bare), out, sizeof(out))) == (int)(2), "user ies: %d", (int)(rtw_assoc_req_user_ies(bare, sizeof(bare), out, sizeof(out))));
+		CHECK((int)(out[0]) == (int)(0xf4), "user ies: %d", (int)(out[0]));
+	}
+
+	/* a request cut anywhere yields only elements that lie wholly inside it */
+	for (i = 0; i < sizeof(req); i++) {
+		int n;
+
+		memcpy(cut, req, i);
+		n = rtw_assoc_req_user_ies(cut, (u32)i, out, sizeof(out));
+		CHECK((int)(n) == (int)(i >= 20 ? 10 : i >= 7 ? 3 : 0), "user ies: %d", (int)(n));
+	}
+}
+
 void test_ie(unsigned long iters, u64 seed)
 {
 	struct t_rng r = { seed ? seed : 0x243f6a8885a308d3ULL };
 
+	test_assoc_req_user_ies();
 	test_ie_fixed();
 	test_attr_fixed();
 	test_ie_wmm_last();

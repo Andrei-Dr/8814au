@@ -171,6 +171,13 @@ struct security_priv {
 	u8 wps_ie[MAX_WPS_IE_LEN];/* added in assoc req */
 	int wps_ie_len;
 
+	/*
+	 * Elements of the last cfg80211 connect request that go into the
+	 * association request unchanged (rtw_assoc_req_user_ies()).
+	 */
+	u8 assoc_req_user_ie[RTW_ASSOC_REQ_USER_IE_MAX];
+	u32 assoc_req_user_ie_len;
+
 
 	u8	binstallGrpkey;
 #ifdef CONFIG_GTK_OL

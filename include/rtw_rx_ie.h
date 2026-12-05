@@ -372,4 +372,48 @@ static inline int rtw_auth_challenge_answered(int decrypted, const u8 *body, u32
 	return ie.len == chg_len && memcmp(ie.data, chg, chg_len) == 0;
 }
 
+/*
+ * The elements of a connect request that go into the association request
+ * as user space wrote them, because the driver builds none of their kind:
+ * the RSN extension element (it announces SAE hash-to-element, and the AP
+ * compares it with the one in message 2 of the 4-way handshake) and the
+ * Diffie-Hellman parameter of OWE (without it there is no OWE). Copies
+ * them to dst in the order found and returns their length, or -1 and an
+ * unspecified dst when they do not fit in dst_size.
+ */
+#define RTW_EID_RSNX			244
+#define RTW_EID_EXTENSION		255
+#define RTW_EID_EXT_OWE_DH_PARAM	32
+/*
+ * Room for an RSN extension element and the public key of the largest
+ * curve (P-521: 71 bytes as an element), and small enough that the
+ * association request stays inside its transmit buffer whatever else the
+ * request carries.
+ */
+#define RTW_ASSOC_REQ_USER_IE_MAX	128
+
+static inline int rtw_ie_is_assoc_req_user_ie(const struct rtw_ie *ie)
+{
+	if (ie->id == RTW_EID_RSNX)
+		return 1;
+	return ie->id == RTW_EID_EXTENSION && ie->len >= 1 && ie->data[0] == RTW_EID_EXT_OWE_DH_PARAM;
+}
+
+static inline int rtw_assoc_req_user_ies(const u8 *ies, u32 len, u8 *dst, size_t dst_size)
+{
+	struct rtw_ie_iter it;
+	struct rtw_ie ie;
+	size_t n = 0;
+
+	rtw_ie_iter_init(&it, ies, len);
+	while (rtw_ie_next(&it, &ie)) {
+		if (!rtw_ie_is_assoc_req_user_ie(&ie))
+			continue;
+		if (!rtw_ie_copy_out(dst + n, dst_size - n, ie.start, 2 + (u32)ie.len))
+			return -1;
+		n += 2 + (size_t)ie.len;
+	}
+	return (int)n;
+}
+
 #endif /* __RTW_RX_IE_H__ */

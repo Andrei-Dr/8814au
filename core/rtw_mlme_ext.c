@@ -9287,6 +9287,13 @@ void _issue_assocreq(_adapter *padapter, u8 is_reassoc)
 		i += (pIE->Length + 2);
 	}
 
+	/* what user space asked to have in this frame and the driver does not build */
+	if (padapter->securitypriv.assoc_req_user_ie_len) {
+		_rtw_memcpy(pframe, padapter->securitypriv.assoc_req_user_ie, padapter->securitypriv.assoc_req_user_ie_len);
+		pframe += padapter->securitypriv.assoc_req_user_ie_len;
+		pattrib->pktlen += padapter->securitypriv.assoc_req_user_ie_len;
+	}
+
 	if (pmlmeinfo->assoc_AP_vendor == HT_IOT_PEER_REALTEK)
 		pframe = rtw_set_ie(pframe, _VENDOR_SPECIFIC_IE_, 6 , REALTEK_96B_IE, &(pattrib->pktlen));
 

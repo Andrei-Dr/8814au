@@ -448,6 +448,16 @@ mutant "device types: the count the peer sent is kept" $I \
 	's/return listed < room \/ 8 \? listed : room \/ 8;/return listed;/'
 mutant "device types: a type that fits only in part is counted" $I \
 	's/return listed < room \/ 8 \? listed : room \/ 8;/return listed < (room + 7) \/ 8 ? listed : (room + 7) \/ 8;/'
+mutant "association request: RSN extension element left out" $I \
+	's/\tif \(ie->id == RTW_EID_RSNX\)\n\t\treturn 1;\n//'
+mutant "association request: every extension element taken" $I \
+	's/return ie->id == RTW_EID_EXTENSION && ie->len >= 1 && ie->data\[0\] == RTW_EID_EXT_OWE_DH_PARAM;/return ie->id == RTW_EID_EXTENSION;/'
+mutant "association request: extension ID read from an empty element" $I \
+	's/ie->id == RTW_EID_EXTENSION && ie->len >= 1 && ie->data\[0\]/ie->id == RTW_EID_EXTENSION \&\& ie->data[0]/'
+mutant "association request: other elements taken too" $I \
+	's/\t\tif \(!rtw_ie_is_assoc_req_user_ie\(&ie\)\)\n\t\t\tcontinue;\n//'
+mutant "association request: what does not fit is cut, not refused" $I \
+	's/ie\.start, 2 \+ \(u32\)ie\.len\)\)\n\t\t\treturn -1;/ie.start, 2 + (u32)ie.len))\n\t\t\tbreak;/'
 
 S=rtw_security.c
 mutant "CCMP: MIC mismatch not reported" $S \
