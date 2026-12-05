@@ -707,6 +707,16 @@ void test_agg(unsigned long fuzz_iters, u64 seed)
  * frames nothing reacts to: a transmitter and a BSSID no network has, no
  * authentication, association, deauthentication or action frames, and no
  * firmware report of a known ID with a length its handler would accept.
+ * Behind them come management frames written out one by one (see
+ * corpus_mgmt()).
+ *
+ * manifest.txt: "B <file> <class> <bytes>" per transfer, then its "E <mode>
+ * <counter>=<n>..." lines (what ethtool -S must move by in monitor and in
+ * station mode) and its "F <bytes> <crc32>" lines (the frames a monitor
+ * capture must show, in order). Class "all" is replayed in both modes,
+ * "monitor" in monitor mode only, "bss" on an associated interface with the
+ * addresses of the "A <name> <address>" lines replaced (and in monitor mode
+ * as it is).
  */
 static struct t_rng corpus_rng;
 
@@ -761,6 +771,198 @@ static void corpus_payload(u8 *p, size_t len, const struct pktspec *s)
 	hdr[10] = 0x02; hdr[15] = 0x02;	/* TA 02:00:00:00:00:02 */
 	hdr[16] = 0x02; hdr[21] = 0x03;	/* address 3 02:00:00:00:00:03 */
 	memcpy(p, hdr, len < sizeof(hdr) ? len : sizeof(hdr));
+}
+
+/* ---- received management frames, for the same replay ---- */
+
+static void corpus_write(const char *dir, FILE *mf, unsigned int idx, const char *class, const struct aggbuf *a);
+
+/*
+ * Frames with the lengths the handlers of received management frames must
+ * not trust: action frames whose body ends before the fields of their
+ * category and action code, beacons and probe responses whose last element
+ * is shorter than what its reader takes from it.
+ *
+ * Two kinds. Class "all": from a transmitter no network has, to the
+ * broadcast address, so that every interface takes them up to the handler
+ * and nothing answers. Class "bss": the same from the access point the
+ * interface is associated with. The corpus cannot know that address, nor
+ * the interface's own: it writes the two placeholders below (manifest
+ * lines "A"), and whoever replays the class puts the real addresses in
+ * their place.
+ */
+static const u8 corpus_bc[6] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff };
+static const u8 corpus_nobody[6] = { 0x02, 0x00, 0x00, 0x00, 0x00, 0x03 };
+static const u8 corpus_own[6] = { 0x02, 0x00, 0x00, 0x00, 0x00, 0xa1 };	/* placeholder: the interface */
+static const u8 corpus_ap[6] = { 0x02, 0x00, 0x00, 0x00, 0x00, 0xb5 };	/* placeholder: its access point */
+
+static const u8 *corpus_frame;	/* the frame the next packet carries; 4 bytes of FCS follow it */
+
+static void corpus_frame_payload(u8 *p, size_t len, const struct pktspec *s)
+{
+	size_t i;
+
+	(void)s;
+	for (i = 0; i < len; i++)
+		p[i] = (u8)(0x30 + (i % 61));
+	memcpy(p, corpus_frame, len - 4);
+}
+
+static void corpus_add_frame(struct aggbuf *a, const u8 *f, size_t len)
+{
+	static unsigned int n;
+	struct pktspec s;
+
+	memset(&s, 0, sizeof(s));
+	s.pkt_len = (u16)(len + 4);
+	s.rate = (u8)(4 + n++ % 12);
+	corpus_frame = f;
+	agg_add(a, &s);
+}
+
+static size_t corpus_mgmt_hdr(u8 *f, u8 fc0, const u8 *ra, const u8 *ta)
+{
+	static u16 seq;
+
+	memset(f, 0, 24);
+	f[0] = fc0;
+	memcpy(f + 4, ra, 6);
+	memcpy(f + 10, ta, 6);
+	memcpy(f + 16, ta, 6);
+	seq = (seq + 1) & 0xfff;
+	f[22] = (u8)(seq << 4);	/* fragment 0 */
+	f[23] = (u8)(seq >> 4);
+	return 24;
+}
+
+struct corpus_action {
+	u8 category, action;
+	u8 pass;	/* also the shortest body its handler takes, and one byte more */
+};
+
+/*
+ * The action frames of a list, each with every body length from none to
+ * one short of what rtw_rx_action_min_body() asks for it, 12 to a transfer.
+ */
+static void corpus_actions(const char *dir, FILE *mf, unsigned int *idx, const char *class, struct aggbuf *a,
+	const struct corpus_action *list, size_t n, const u8 *ra, const u8 *ta)
+{
+	u8 f[24 + 16];
+	size_t i, k, len, max, count = 0;
+
+	a->len = 0;
+	for (i = 0; i < n; i++) {
+		max = rtw_rx_action_min_body(list[i].category, list[i].action);
+		max = list[i].pass ? max + 1 : max - 1;
+		for (len = 0; len <= max; len++) {
+			corpus_mgmt_hdr(f, i % 5 == 4 ? 0xe0 : 0xd0, ra, ta);	/* some as action no ack */
+			f[24] = list[i].category;
+			f[25] = list[i].action;
+			for (k = 2; k < 16; k++)
+				f[24 + k] = (u8)(0x60 + k);	/* no OUI anything knows */
+			corpus_add_frame(a, f, 24 + len);
+			if (++count % 12 == 0) {
+				corpus_write(dir, mf, (*idx)++, class, a);
+				a->len = 0;
+			}
+		}
+	}
+	if (a->len)
+		corpus_write(dir, mf, (*idx)++, class, a);
+}
+
+/* elements that end a beacon with less than their reader takes; each is the last element of its frame */
+static const struct { u8 id, len; u8 body[8]; } corpus_tail[] = {
+	{ 61, 1, { 6 } },				/* HT operation: no width byte */
+	{ 61, 0, { 0 } },				/* HT operation: nothing */
+	{ 199, 0, { 0 } },				/* operating mode notification: nothing */
+	{ 221, 5, { 0x00, 0x50, 0xf2, 0x02, 0x01 } },	/* a vendor element that ends inside the WMM OUI and subtype */
+	{ 221, 3, { 0x00, 0x50, 0xf2 } },		/* a vendor element that is its OUI */
+	{ 5, 1, { 0 } },				/* TIM: the DTIM count alone */
+	{ 42, 0, { 0 } },				/* ERP: nothing */
+	{ 221, 8, { 0x50, 0x6f, 0x9a, 0x09, 12, 1, 0, 0x33 } },	/* Wi-Fi Direct: a Notice of Absence of one byte */
+	{ 221, 7, { 0x50, 0x6f, 0x9a, 0x09, 12, 0, 0 } },	/* Wi-Fi Direct: an empty Notice of Absence */
+	{ 192, 1, { 1 } },				/* VHT operation: the width alone */
+	{ 3, 0, { 0 } },				/* DSSS parameter set: nothing */
+};
+
+/*
+ * A beacon or probe response (fc0) that ends with element t of
+ * corpus_tail. Its HT capabilities element is one byte short on purpose:
+ * rtw_get_bcn_keys() then gives up on the frame, so one sent in the name
+ * of the associated access point is not taken for a change of that
+ * network, and the per-element handlers still walk it.
+ */
+static size_t corpus_beacon(u8 *f, u8 fc0, const u8 *ta, size_t t)
+{
+	size_t n = corpus_mgmt_hdr(f, fc0, corpus_bc, ta), k;
+
+	for (k = 0; k < 12; k++)
+		f[n++] = (u8)(0x30 + k);	/* timestamp, interval, capability */
+	f[n++] = 0;				/* SSID */
+	f[n++] = 1;
+	f[n++] = 'x';
+	f[n++] = 45;				/* HT capabilities, 25 bytes */
+	f[n++] = 25;
+	memset(f + n, 0, 25);
+	n += 25;
+	f[n++] = corpus_tail[t].id;
+	f[n++] = corpus_tail[t].len;
+	memcpy(f + n, corpus_tail[t].body, corpus_tail[t].len);
+	return n + corpus_tail[t].len;
+}
+
+static void corpus_mgmt(const char *dir, FILE *mf, unsigned int *idx, struct aggbuf *a)
+{
+	/* handlers that do nothing for a frame to the broadcast address from a station they do not know */
+	static const struct corpus_action all[] = {
+		{ 0, 4, 1 }, { 3, 0, 1 }, { 3, 1, 1 }, { 3, 2, 1 }, { 4, 0, 1 }, { 4, 5, 1 }, { 4, 9, 1 },
+		{ 7, 1, 1 }, { 8, 1, 1 }, { 8, 0, 0 }, { 17, 0, 1 }, { 21, 1, 1 }, { 0x7f, 9, 1 }, { 0x30, 0, 1 },
+	};
+	/*
+	 * To the interface from its access point: categories that need no
+	 * protection on a link with management frame protection, and a
+	 * whole frame only where the handler of a station does nothing
+	 * with it (SM power save, a vendor frame of an unknown OUI).
+	 */
+	static const struct corpus_action bss[] = {
+		{ 4, 0, 0 }, { 4, 5, 0 }, { 4, 9, 0 }, { 7, 1, 1 }, { 21, 1, 0 }, { 21, 2, 0 }, { 0x7f, 9, 1 },
+	};
+	u8 f[24 + 12 + 3 + 27 + 2 + 8 + 4];
+	size_t t, k, n;
+
+	fprintf(mf, "A own %02x%02x%02x%02x%02x%02x\n", corpus_own[0], corpus_own[1], corpus_own[2],
+		corpus_own[3], corpus_own[4], corpus_own[5]);
+	fprintf(mf, "A ap %02x%02x%02x%02x%02x%02x\n", corpus_ap[0], corpus_ap[1], corpus_ap[2],
+		corpus_ap[3], corpus_ap[4], corpus_ap[5]);
+	agg_payload_hook = corpus_frame_payload;
+
+	corpus_actions(dir, mf, idx, "all", a, all, ARRAY_SIZE(all), corpus_bc, corpus_nobody);
+	a->len = 0;
+	for (t = 0; t < ARRAY_SIZE(corpus_tail); t++) {
+		n = corpus_beacon(f, 0x80, corpus_nobody, t);
+		corpus_add_frame(a, f, n);
+		n = corpus_beacon(f, 0x50, corpus_nobody, t);
+		corpus_add_frame(a, f, n);
+		/* and with the element cut by the end of the frame */
+		if (corpus_tail[t].len)
+			corpus_add_frame(a, f, n - 1);
+	}
+	corpus_write(dir, mf, (*idx)++, "all", a);
+
+	corpus_actions(dir, mf, idx, "bss", a, bss, ARRAY_SIZE(bss), corpus_own, corpus_ap);
+	/*
+	 * update_beacon_info() runs for one beacon in 16 of the access
+	 * point's: 16 of each in a row, so that every kind gets its turn.
+	 */
+	for (t = 0; t < ARRAY_SIZE(corpus_tail); t++) {
+		a->len = 0;
+		for (k = 0; k < 16; k++) {
+			n = corpus_beacon(f, 0x80, corpus_ap, t);
+			corpus_add_frame(a, f, n);
+		}
+		corpus_write(dir, mf, (*idx)++, "bss", a);
+	}
 }
 
 static u32 crc32_ieee(const u8 *p, size_t len)
@@ -826,9 +1028,20 @@ static void corpus_expect(FILE *mf, const u8 *buf, size_t len, const struct cfg 
 				case RTW_RX_HDR_MGMT_SHORT: n[C_MGMT_SHORT]++; break;
 				case RTW_RX_HDR_DATA_SHORT: n[C_DATA_SHORT]++; break;
 				case RTW_RX_HDR_OK:
+					if (h.type != RTW_RX_FTYPE_MGMT)
+						break;
 					/* a management fragment: More Fragments or a fragment number */
-					if (h.type == RTW_RX_FTYPE_MGMT && ((f[1] & 0x04) || (f[22] & 0x0f)))
+					if ((f[1] & 0x04) || (f[22] & 0x0f))
 						n[C_MGMT_FRAG]++;
+					/*
+					 * an action frame (or action no ack) that gets to OnAction(), which is one
+					 * to the broadcast address or to the interface: its body must hold what
+					 * the handler of its category and action code reads
+					 */
+					else if (((f[0] & 0xf0) == 0xd0 || (f[0] & 0xf0) == 0xe0)
+						 && (!memcmp(f + 4, corpus_bc, 6) || !memcmp(f + 4, corpus_own, 6))
+						 && !rtw_rx_action_body_ok(f + 24, m.len - 24))
+						n[C_MGMT_SHORT]++;
 					break;
 				default:
 					break;
@@ -933,6 +1146,7 @@ void corpus_agg(const char *dir, u64 seed)
 		a.nmeta = 0;
 		corpus_write(dir, mf, idx++, "monitor", &a);
 	}
+	corpus_mgmt(dir, mf, &idx, &a);
 	agg_payload_hook = NULL;
 	fclose(mf);
 	free(a.b);
