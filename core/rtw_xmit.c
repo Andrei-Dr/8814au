@@ -5029,6 +5029,29 @@ static bool rtw_mon_agg_append(_adapter *padapter, struct sk_buff *skb, unsigned
 }
 
 /*
+ * An injected frame in a management buffer of its own, with mon_agg_lock
+ * held: keep it as the first of a transfer that collects the frames behind
+ * it, or send it now.
+ */
+static s32 rtw_mon_agg_first(_adapter *padapter, struct xmit_frame *pmgntframe)
+{
+	struct xmit_priv *pxmitpriv = &padapter->xmitpriv;
+
+	if (rtw_hal_mgnt_agg_open(padapter, pmgntframe))
+		return _SUCCESS;
+
+	/*
+	 * Not kept. If a transfer is collecting all the same (the other
+	 * interface opened it, or this frame was not added because TX was
+	 * off for a moment), it holds earlier frames: they go first.
+	 */
+	if (pxmitpriv->mon_agg_open)
+		rtw_hal_mgnt_agg_xmit(padapter);
+
+	return rtw_hal_mgnt_xmit(padapter, pmgntframe);
+}
+
+/*
  * The backlog of injected frames is at its bound, or a pool is empty: the
  * monitor queue stops (rtw_mgnt_agg_backlog_full()).
  */
@@ -5075,6 +5098,7 @@ netdev_tx_t rtw_monitor_xmit_entry(struct sk_buff *skb, struct net_device *ndev)
 	unsigned int len, rtap_len = 0;
 	struct rtw_inject_req req = { 0 };
 	struct rtw_inject_rate rate = { 0 };
+	s32 res;
 	_irqL irqL;
 	/* a monitor vif (iw interface add) injects through its own netdev */
 	bool vif = ndev != padapter->pnetdev;
@@ -5191,12 +5215,10 @@ netdev_tx_t rtw_monitor_xmit_entry(struct sk_buff *skb, struct net_device *ndev)
 	    (NR_XMIT_EXTBUFF - READ_ONCE(pxmitpriv->free_xmit_extbuf_cnt) >
 	     pxmitpriv->mon_agg_inflight || READ_ONCE(pxmitpriv->mon_agg_open))) {
 		_enter_critical_bh(&pxmitpriv->mon_agg_lock, &irqL);
-		if (!rtw_hal_mgnt_agg_open(padapter, pmgntframe) &&
-		    rtw_hal_mgnt_xmit(padapter, pmgntframe) != _SUCCESS) {
-			_exit_critical_bh(&pxmitpriv->mon_agg_lock, &irqL);
-			goto fail;
-		}
+		res = rtw_mon_agg_first(padapter, pmgntframe);
 		_exit_critical_bh(&pxmitpriv->mon_agg_lock, &irqL);
+		if (res != _SUCCESS)
+			goto fail;
 	} else if (rtw_hal_mgnt_xmit(padapter, pmgntframe) != _SUCCESS)
 		goto fail;
 
