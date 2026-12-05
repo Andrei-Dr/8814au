@@ -137,9 +137,14 @@ static u16 rx_agg_reg_fixed(HAL_DATA_TYPE *pHalData)
 /*
  * Adaptive RX aggregation (module parameter rtw_dynamic_agg_enable): the
  * setting follows what the transfers themselves show. The states and the
- * rules are in rtw_rx_agg.h. USB 3 keeps the fixed setting: the idle value
- * (size 0) is measured on USB 2 only.
+ * rules are in rtw_rx_agg.h. Only a high-speed bus adapts: the idle value
+ * (size 0) is measured there alone, so USB 3 and full speed keep the fixed
+ * setting.
  */
+static bool rx_agg_can_adapt(HAL_DATA_TYPE *pHalData)
+{
+	return !pHalData->bSupportUSB3 && pHalData->UsbBulkOutSize == USB_HIGH_SPEED_BULK_SIZE;
+}
 
 /* agg->mutex held; @write: the chip does not have the state's value yet */
 static void rx_agg_enter(PADAPTER Adapter, u8 state, bool write)
@@ -189,7 +194,8 @@ void rtl8814au_rx_agg_burst_work(_workitem *work)
 
 /*
  * From the watchdog, every 2 s, in a context that may sleep. With @enable
- * clear, and on USB 3, the fixed setting is put back and kept.
+ * clear, and on a bus that does not adapt, the fixed setting is put back
+ * and kept.
  */
 void rtl8814au_rx_agg_watchdog(PADAPTER Adapter, u8 enable)
 {
@@ -212,7 +218,7 @@ void rtl8814au_rx_agg_watchdog(PADAPTER Adapter, u8 enable)
 	agg->seen_xfers += xfers;
 	agg->seen_bytes += bytes;
 
-	state = rtw_rx_agg_watchdog(&agg->ctl, enable && !pHalData->bSupportUSB3, xfers, bytes);
+	state = rtw_rx_agg_watchdog(&agg->ctl, enable && rx_agg_can_adapt(pHalData), xfers, bytes);
 	if (state >= 0)
 		rx_agg_enter(Adapter, state, true);
 	mutex_unlock(&agg->mutex);
