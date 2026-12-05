@@ -7510,6 +7510,9 @@ static int rtw_set_wps_beacon(struct net_device *dev, struct ieee_param *param, 
 
 	ie_len = len - 12 - 2; /* 12 = param header, 2:no packed */
 
+	/* what is saved here goes into management frames by its saved length */
+	if (ie_len > MAX_WPS_IE_LEN)
+		return -EINVAL;
 
 	if (pmlmepriv->wps_beacon_ie) {
 		rtw_mfree(pmlmepriv->wps_beacon_ie, pmlmepriv->wps_beacon_ie_len);
@@ -7551,6 +7554,9 @@ static int rtw_set_wps_probe_resp(struct net_device *dev, struct ieee_param *par
 
 	ie_len = len - 12 - 2; /* 12 = param header, 2:no packed */
 
+	/* what is saved here goes into management frames by its saved length */
+	if (ie_len > MAX_WPS_IE_LEN)
+		return -EINVAL;
 
 	if (pmlmepriv->wps_probe_resp_ie) {
 		rtw_mfree(pmlmepriv->wps_probe_resp_ie, pmlmepriv->wps_probe_resp_ie_len);
@@ -7586,6 +7592,9 @@ static int rtw_set_wps_assoc_resp(struct net_device *dev, struct ieee_param *par
 
 	ie_len = len - 12 - 2; /* 12 = param header, 2:no packed */
 
+	/* what is saved here goes into management frames by its saved length */
+	if (ie_len > MAX_WPS_IE_LEN)
+		return -EINVAL;
 
 	if (pmlmepriv->wps_assoc_resp_ie) {
 		rtw_mfree(pmlmepriv->wps_assoc_resp_ie, pmlmepriv->wps_assoc_resp_ie_len);
