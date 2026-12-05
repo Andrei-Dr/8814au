@@ -1,2 +1,4 @@
 dig_bcn_test
+dig_extract.h
+mutant.tmp
 *.dSYM
