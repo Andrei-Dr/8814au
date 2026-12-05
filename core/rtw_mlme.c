@@ -1277,6 +1277,22 @@ exit:
 	return;
 }
 
+/*
+ * Record why a join failed when the AP never answered (enum rtw_join_timeout)
+ * and the BSS it was aimed at (NULL: none was chosen), for the connect report.
+ * Callers hold pmlmepriv->lock.
+ */
+static void rtw_set_join_timeout(_adapter *adapter, enum rtw_join_timeout timeout, const u8 *bssid)
+{
+	struct mlme_priv *pmlmepriv = &adapter->mlmepriv;
+
+	pmlmepriv->join_timeout = timeout;
+	if (bssid && timeout != RTW_JOIN_TIMEOUT_NONE)
+		_rtw_memcpy(pmlmepriv->join_timeout_bssid, bssid, ETH_ALEN);
+	else
+		_rtw_memset(pmlmepriv->join_timeout_bssid, 0, ETH_ALEN);
+}
+
 void rtw_surveydone_event_callback(_adapter	*adapter, u8 *pbuf)
 {
 	_irqL  irqL;
@@ -1357,6 +1373,10 @@ void rtw_surveydone_event_callback(_adapter	*adapter, u8 *pbuf)
 				_clr_fwstate_(pmlmepriv, _FW_UNDER_LINKING);
 				rtw_indicate_connect(adapter);
 			} else {
+				/* no BSS to join: a scan timeout; pin: the BSSID asked for */
+				const u8 *pin = pmlmepriv->assoc_by_bssid ?
+					pmlmepriv->assoc_bssid : NULL;
+
 				RTW_INFO("try_to_join, but select scanning queue fail, to_roam:%d\n", rtw_to_roam(adapter));
 
 				if (rtw_to_roam(adapter) != 0) {
@@ -1372,11 +1392,15 @@ void rtw_surveydone_event_callback(_adapter	*adapter, u8 *pbuf)
 					   ) {
 						rtw_set_to_roam(adapter, 0);
 						rtw_free_assoc_resources(adapter, _TRUE);
+						rtw_set_join_timeout(adapter,
+							RTW_JOIN_TIMEOUT_SCAN, pin);
 						rtw_indicate_disconnect(adapter, 0, _FALSE);
 					} else
 						pmlmepriv->to_join = _TRUE;
-				} else
+				} else {
+					rtw_set_join_timeout(adapter, RTW_JOIN_TIMEOUT_SCAN, pin);
 					rtw_indicate_disconnect(adapter, 0, _FALSE);
+				}
 				_clr_fwstate_(pmlmepriv, _FW_UNDER_LINKING);
 			}
 		}
@@ -2156,7 +2180,8 @@ static void rtw_joinbss_update_network(_adapter *padapter, struct wlan_network *
  * if join_res > 0, update "cur_network->network" from "pnetwork->network" if (ptarget_wlan !=NULL).
  */
 /* #define REJOIN */
-void rtw_joinbss_event_prehandle(_adapter *adapter, u8 *pbuf, u16 status)
+void rtw_joinbss_event_prehandle(_adapter *adapter, u8 *pbuf, u16 status,
+	enum rtw_join_timeout timeout)
 {
 	_irqL irqL;
 	static u8 retry = 0;
@@ -2178,6 +2203,9 @@ void rtw_joinbss_event_prehandle(_adapter *adapter, u8 *pbuf, u16 status)
 		goto exit;
 
 	_enter_critical_bh(&pmlmepriv->lock, &irqL);
+
+	/* every join result replaces the timeout class of the one before */
+	rtw_set_join_timeout(adapter, timeout, pnetwork->network.MacAddress);
 
 	pmlmepriv->LinkDetectInfo.TrafficTransitionCount = 0;
 	pmlmepriv->LinkDetectInfo.LowPowerTransitionCount = 0;
@@ -3037,6 +3065,27 @@ void rtw_join_timeout_handler(void *ctx)
 		return;
 	}
 
+	/*
+	 * The join timer ran out before any join result (e.g. an SAE join):
+	 * report the authentication status the AP sent, if it sent one;
+	 * otherwise the MLME state names the stage the join stopped at.
+	 */
+	if (pmlmepriv->join_status == 0 && pmlmepriv->join_timeout == RTW_JOIN_TIMEOUT_NONE) {
+		struct mlme_ext_info *pmlmeinfo = &adapter->mlmeextpriv.mlmext_info;
+		const u8 *bss = pmlmeinfo->network.MacAddress;
+
+		if (pmlmeinfo->auth_status) {
+			/* e.g. Open System auth with a cached SAE PMKSA, refused */
+			pmlmepriv->join_status = pmlmeinfo->auth_status;
+			pmlmeinfo->auth_status = 0;
+		} else if (pmlmeinfo->state & WIFI_FW_AUTH_NULL)
+			rtw_set_join_timeout(adapter, RTW_JOIN_TIMEOUT_SCAN, bss);
+		else if (pmlmeinfo->state & WIFI_FW_AUTH_STATE)
+			rtw_set_join_timeout(adapter, RTW_JOIN_TIMEOUT_AUTH, bss);
+		else if (pmlmeinfo->state & WIFI_FW_ASSOC_STATE)
+			rtw_set_join_timeout(adapter, RTW_JOIN_TIMEOUT_ASSOC, bss);
+	}
+
 #ifdef CONFIG_LAYER2_ROAMING
 	if (rtw_to_roam(adapter) > 0) { /* join timeout caused by roaming */
 		while (1) {
@@ -3074,6 +3123,7 @@ void rtw_join_timeout_handler(void *ctx)
 	}
 
 	pmlmepriv->join_status = 0; /* reset */
+	rtw_set_join_timeout(adapter, RTW_JOIN_TIMEOUT_NONE, NULL);
 
 	_exit_critical_bh(&pmlmepriv->lock, &irqL);
 

@@ -11894,7 +11894,8 @@ void report_surveydone_event(_adapter *padapter)
 
 }
 
-u32 report_join_res(_adapter *padapter, int aid_res, u16 status)
+static u32 _report_join_res(_adapter *padapter, int aid_res, u16 status,
+	enum rtw_join_timeout timeout)
 {
 	struct cmd_obj *pcmd_obj;
 	u8	*pevtcmd;
@@ -11935,16 +11936,28 @@ u32 report_join_res(_adapter *padapter, int aid_res, u16 status)
 	_rtw_memcpy((unsigned char *)(&(pjoinbss_evt->network.network)), &(pmlmeinfo->network), sizeof(WLAN_BSSID_EX));
 	pjoinbss_evt->network.join_res	= pjoinbss_evt->network.aid = aid_res;
 
-	RTW_INFO("report_join_res(%d, %u)\n", aid_res, status);
+	RTW_INFO("report_join_res(%d, %u, timeout %u)\n", aid_res, status, timeout);
 
 
-	rtw_joinbss_event_prehandle(padapter, (u8 *)&pjoinbss_evt->network, status);
+	rtw_joinbss_event_prehandle(padapter, (u8 *)&pjoinbss_evt->network, status, timeout);
 
 
 	ret = rtw_enqueue_cmd(pcmdpriv, pcmd_obj);
 
 exit:
 	return ret;
+}
+
+/* a join result; status is what the AP sent (or WLAN_STATUS_SUCCESS) */
+u32 report_join_res(_adapter *padapter, int aid_res, u16 status)
+{
+	return _report_join_res(padapter, aid_res, status, RTW_JOIN_TIMEOUT_NONE);
+}
+
+/* a failed join the AP never answered (enum rtw_join_timeout) */
+u32 report_join_timeout(_adapter *padapter, int aid_res, enum rtw_join_timeout timeout)
+{
+	return _report_join_res(padapter, aid_res, WLAN_STATUS_UNSPECIFIED_FAILURE, timeout);
 }
 
 void report_wmm_edca_update(_adapter *padapter)
@@ -13187,7 +13200,7 @@ void link_timer_hdl(void *ctx)
 	if (pmlmeinfo->state & WIFI_FW_AUTH_NULL) {
 		RTW_INFO("link_timer_hdl:no beacon while connecting\n");
 		pmlmeinfo->state = WIFI_FW_NULL_STATE;
-		report_join_res(padapter, -3, WLAN_STATUS_UNSPECIFIED_FAILURE);
+		report_join_timeout(padapter, -3, RTW_JOIN_TIMEOUT_SCAN);
 	} else if (pmlmeinfo->state & WIFI_FW_AUTH_STATE) {
 
 #ifdef CONFIG_IOCTL_CFG80211
@@ -13204,7 +13217,7 @@ void link_timer_hdl(void *ctx)
 				report_join_res(padapter, -1, pmlmeinfo->auth_status);
 				pmlmeinfo->auth_status = 0; /* reset */
 			} else
-				report_join_res(padapter, -1, WLAN_STATUS_UNSPECIFIED_FAILURE);
+				report_join_timeout(padapter, -1, RTW_JOIN_TIMEOUT_AUTH);
 			return;
 			/* } */
 			/* else */
@@ -13229,7 +13242,7 @@ void link_timer_hdl(void *ctx)
 					rtw_free_stainfo(padapter,  psta);
 			}
 #endif
-			report_join_res(padapter, -2, WLAN_STATUS_UNSPECIFIED_FAILURE);
+			report_join_timeout(padapter, -2, RTW_JOIN_TIMEOUT_ASSOC);
 			return;
 		}
 

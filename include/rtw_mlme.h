@@ -748,12 +748,33 @@ struct roam_nb_info {
 #endif	/* defined(CONFIG_RTW_WNM) || defined(CONFIG_RTW_80211K) */
 #endif
 
+/* a join that failed without a frame from the AP: reported as a timeout, not as a status */
+enum rtw_join_timeout {
+	RTW_JOIN_TIMEOUT_NONE = 0,	/* the AP answered, or the join succeeded */
+	RTW_JOIN_TIMEOUT_SCAN,		/* no beacon of the BSS, or no BSS to join */
+	RTW_JOIN_TIMEOUT_AUTH,		/* no authentication response */
+	RTW_JOIN_TIMEOUT_ASSOC,		/* no association response */
+};
+
 struct mlme_priv {
 
 	_lock	lock;
 	sint	fw_state;	/* shall we protect this variable? maybe not necessarily... */
 	u8	to_join; /* flag */
 	u16 join_status;
+	/*
+	 * Why the last join failed when the AP never answered (enum
+	 * rtw_join_timeout), and the BSS it was aimed at (zero when none was
+	 * chosen or pinned). Set under pmlmepriv->lock by each join result
+	 * (rtw_joinbss_event_prehandle), by the scan done event that found no
+	 * BSS to join and by rtw_join_timeout_handler when the join timer ran
+	 * out with no result. Cleared when a join starts (rtw_joinbss_cmd), at
+	 * the end of rtw_join_timeout_handler, and by the connect report that
+	 * uses it (rtw_cfg80211_indicate_disconnect, which some disconnect
+	 * paths call without the lock).
+	 */
+	u8 join_timeout;
+	u8 join_timeout_bssid[ETH_ALEN];
 #ifdef CONFIG_LAYER2_ROAMING
 	u8 to_roam; /* roaming trying times */
 	struct wlan_network *roam_network; /* the target of active roam */
@@ -1027,7 +1048,8 @@ extern void hostapd_mode_unload(_adapter *padapter);
 #endif
 
 
-extern void rtw_joinbss_event_prehandle(_adapter *adapter, u8 *pbuf, u16 status);
+extern void rtw_joinbss_event_prehandle(_adapter *adapter, u8 *pbuf, u16 status,
+	enum rtw_join_timeout timeout);
 extern void rtw_survey_event_callback(_adapter *adapter, u8 *pbuf);
 extern void rtw_surveydone_event_callback(_adapter *adapter, u8 *pbuf);
 extern void rtw_joinbss_event_callback(_adapter *adapter, u8 *pbuf);

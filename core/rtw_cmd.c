@@ -1371,6 +1371,10 @@ u8 rtw_joinbss_cmd(_adapter  *padapter, struct wlan_network *pnetwork)
 
 	rtw_led_control(padapter, LED_CTL_START_TO_LINK);
 
+	/* a new join: the result of an earlier one does not apply to it */
+	pmlmepriv->join_status = 0;
+	pmlmepriv->join_timeout = RTW_JOIN_TIMEOUT_NONE;
+
 	pcmd = (struct cmd_obj *)rtw_zmalloc(sizeof(struct cmd_obj));
 	if (pcmd == NULL) {
 		res = _FAIL;
@@ -5791,9 +5795,13 @@ void rtw_joinbss_cmd_callback(_adapter	*padapter,  struct cmd_obj *pcmd)
 	if (pcmd->res == H2C_DROPPED) {
 		/* TODO: cancel timer and do timeout handler directly... */
 		/* need to make timeout handlerOS independent */
+		/* the driver dropped the join: not a timeout of the AP */
+		pmlmepriv->join_status = WLAN_STATUS_UNSPECIFIED_FAILURE;
 		_set_timer(&pmlmepriv->assoc_timer, 1);
-	} else if (pcmd->res != H2C_SUCCESS)
+	} else if (pcmd->res != H2C_SUCCESS) {
+		pmlmepriv->join_status = WLAN_STATUS_UNSPECIFIED_FAILURE;
 		_set_timer(&pmlmepriv->assoc_timer, 1);
+	}
 
 	rtw_free_cmd_obj(pcmd);
 

@@ -1181,14 +1181,62 @@ check_bss:
 	_exit_critical_bh(&pwdev_priv->connect_req_lock, &irqL);
 }
 
+#if RTW_HAS_CFG80211_CONNECT_TIMEOUT
+static enum nl80211_timeout_reason rtw_join_timeout_reason(enum rtw_join_timeout timeout)
+{
+	switch (timeout) {
+	case RTW_JOIN_TIMEOUT_AUTH:
+		return NL80211_TIMEOUT_AUTH;
+	case RTW_JOIN_TIMEOUT_ASSOC:
+		return NL80211_TIMEOUT_ASSOC;
+	default:
+		return NL80211_TIMEOUT_SCAN;
+	}
+}
+#endif
+
+/*
+ * A failed connect. A join the AP never answered goes up as a timeout, with
+ * the BSS it was aimed at when one was chosen, so userspace does not read it
+ * as a reject from the AP; a status the AP sent goes up as that status.
+ * Kernels without cfg80211_connect_timeout() get the status as before.
+ */
+static void rtw_cfg80211_connect_failed(_adapter *padapter, u16 status,
+	enum rtw_join_timeout timeout, const u8 *bssid)
+{
+	struct wireless_dev *pwdev = padapter->rtw_wdev;
+
+#if RTW_HAS_CFG80211_CONNECT_TIMEOUT
+	if (timeout != RTW_JOIN_TIMEOUT_NONE) {
+		RTW_INFO(FUNC_ADPT_FMT" call cfg80211_connect_timeout, timeout:%u\n",
+			FUNC_ADPT_ARG(padapter), timeout);
+		cfg80211_connect_timeout(wdev_to_ndev(pwdev),
+			is_zero_mac_addr(bssid) ? NULL : bssid, NULL, 0, GFP_ATOMIC,
+			rtw_join_timeout_reason(timeout));
+		return;
+	}
+#endif
+	RTW_INFO(FUNC_ADPT_FMT" call cfg80211_connect_result, status:%u\n",
+		FUNC_ADPT_ARG(padapter), status);
+	rtw_cfg80211_connect_result(pwdev, NULL, NULL, 0, NULL, 0,
+		status ? status : WLAN_STATUS_UNSPECIFIED_FAILURE, GFP_ATOMIC);
+}
+
 void rtw_cfg80211_indicate_disconnect(_adapter *padapter, u16 reason, u8 locally_generated)
 {
 	struct wireless_dev *pwdev = padapter->rtw_wdev;
 	struct rtw_wdev_priv *pwdev_priv = adapter_wdev_data(padapter);
+	struct mlme_priv *pmlmepriv = &padapter->mlmepriv;
+	enum rtw_join_timeout join_timeout = pmlmepriv->join_timeout;
+	u8 join_timeout_bssid[ETH_ALEN];
 	_irqL irqL;
 #ifdef CONFIG_P2P
 	struct wifidirect_info *pwdinfo = &(padapter->wdinfo);
 #endif
+
+	/* one failed join, one report: a later disconnect must not reuse the class */
+	_rtw_memcpy(join_timeout_bssid, pmlmepriv->join_timeout_bssid, ETH_ALEN);
+	pmlmepriv->join_timeout = RTW_JOIN_TIMEOUT_NONE;
 
 	RTW_INFO(FUNC_ADPT_FMT" ,reason = %d\n", FUNC_ADPT_ARG(padapter), reason);
 
@@ -1230,10 +1278,8 @@ void rtw_cfg80211_indicate_disconnect(_adapter *padapter, u16 reason, u8 locally
 		RTW_INFO("pwdev->sme_state(b)=%d\n", pwdev->sme_state);
 
 		if (pwdev->sme_state == CFG80211_SME_CONNECTING) {
-			RTW_INFO(FUNC_ADPT_FMT" call cfg80211_connect_result, reason:%d\n", FUNC_ADPT_ARG(padapter), reason);
-			rtw_cfg80211_connect_result(pwdev, NULL, NULL, 0, NULL, 0,
-				reason?reason:WLAN_STATUS_UNSPECIFIED_FAILURE,
-				GFP_ATOMIC);
+			rtw_cfg80211_connect_failed(padapter, reason, join_timeout,
+				join_timeout_bssid);
 		} else if (pwdev->sme_state == CFG80211_SME_CONNECTED) {
 			RTW_INFO(FUNC_ADPT_FMT" call cfg80211_disconnected, reason:%d\n", FUNC_ADPT_ARG(padapter), reason);
 			rtw_cfg80211_disconnected(pwdev, reason, NULL, 0, locally_generated, GFP_ATOMIC);
@@ -1242,10 +1288,8 @@ void rtw_cfg80211_indicate_disconnect(_adapter *padapter, u16 reason, u8 locally
 		RTW_INFO("pwdev->sme_state(a)=%d\n", pwdev->sme_state);
 		#else
 		if (pwdev_priv->connect_req) {
-			RTW_INFO(FUNC_ADPT_FMT" call cfg80211_connect_result, reason:%d\n", FUNC_ADPT_ARG(padapter), reason);
-			rtw_cfg80211_connect_result(pwdev, NULL, NULL, 0, NULL, 0,
-				reason?reason:WLAN_STATUS_UNSPECIFIED_FAILURE,
-				GFP_ATOMIC);
+			rtw_cfg80211_connect_failed(padapter, reason, join_timeout,
+				join_timeout_bssid);
 		} else {
 			RTW_INFO(FUNC_ADPT_FMT" call cfg80211_disconnected, reason:%d\n", FUNC_ADPT_ARG(padapter), reason);
 			rtw_cfg80211_disconnected(pwdev, reason, NULL, 0, locally_generated, GFP_ATOMIC);
