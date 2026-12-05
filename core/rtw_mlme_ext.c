@@ -2288,10 +2288,8 @@ unsigned int OnAuth(_adapter *padapter, union recv_frame *precv_frame)
 		}
 	} else { /* shared system or auto authentication */
 		if (seq == 1) {
-			/* prepare for the challenging txt... */
-
-			/* get_random_bytes((void *)pstat->chg_txt, 128); */ /* TODO: */
-			_rtw_memset((void *)pstat->chg_txt, 78, 128);
+			/* a challenge of its own for each attempt: a recorded answer answers no other */
+			get_random_bytes(pstat->chg_txt, sizeof(pstat->chg_txt));
 #ifdef CONFIG_IEEE80211W
 			if ((pstat->bpairwise_key_installed != _TRUE && (pstat->flags & WLAN_STA_MFP)) 
 				|| !(pstat->flags & WLAN_STA_MFP))
