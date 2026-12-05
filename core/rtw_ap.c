@@ -1009,6 +1009,7 @@ void update_bmc_sta(_adapter *padapter)
 		psta->ieee8021x_blocked = 0;
 
 		rtw_sta_stats_reset(padapter, psta);
+		rtw_txrpt_poll_kick(adapter_to_dvobj(padapter), RTW_TXRPT_POLL_MS);
 
 		/* psta->dot118021XPrivacy = _NO_PRIVACY_; */ /* !!! remove it, because it has been set before this. */
 
@@ -1192,6 +1193,7 @@ void update_sta_info_apmode(_adapter *padapter, struct sta_info *psta)
 	/* todo: init other variables */
 
 	rtw_sta_stats_reset(padapter, psta);
+	rtw_txrpt_poll_kick(adapter_to_dvobj(padapter), RTW_TXRPT_POLL_MS);
 
 
 	/* add ratid */

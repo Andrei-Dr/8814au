@@ -1078,12 +1078,12 @@ int proc_get_tx_stat(struct seq_file *m, void *v)
 		}
 	}
 	_exit_critical_bh(&pstapriv->sta_hash_lock, &irqL);
-	RTW_PRINT_SEL(m, "timeouts: %u\n", ctl->timeouts);
+	RTW_PRINT_SEL(m, "requests: %u, timeouts: %u\n", ctl->requests, ctl->timeouts);
 	if (ctl->retry_seen)
 		RTW_PRINT_SEL(m, "last retry report: first byte 0x%02x, %u bytes\n",
 			ctl->retry_idx, ctl->retry_len);
 	for (i = 0; i < macid_rec_idx; i++) {
-		if (!(rtw_sta_tx_report(adapter, &sta_mac[i][0], &rpt)
+		if (!(rtw_sta_tx_report(adapter, &sta_mac[i][0], false, &rpt)
 		      & RTW_TXRPT_GOT_COUNTS)) {
 			RTW_PRINT_SEL(m, "MAC: " MAC_FMT " no report yet\n", MAC_ARG(&sta_mac[i][0]));
 			continue;

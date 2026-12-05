@@ -2264,6 +2264,8 @@ void rtw_joinbss_event_prehandle(_adapter *adapter, u8 *pbuf, u16 status,
 					_exit_critical_bh(&(pmlmepriv->scanned_queue.lock), &irqL);
 					goto ignore_joinbss_callback;
 				}
+				/* the AP's entry now takes frames: count them from the start */
+				rtw_txrpt_poll_kick(adapter_to_dvobj(adapter), RTW_TXRPT_POLL_MS);
 
 				/* Queue TX packets before FW/HW ready */
 				/* clear in mlmeext_joinbss_event_callback() */
@@ -3545,6 +3547,8 @@ void rtw_dynamic_check_timer_handlder(void *ctx)
 	collect_traffic_statistics(adapter);
 	collect_sta_traffic_statistics(adapter);
 	rtw_mi_dynamic_check_timer_handlder(adapter);
+	/* in case no association started it since it last ended */
+	rtw_txrpt_poll_kick(pdvobj, RTW_TXRPT_POLL_MS);
 
 	if (!is_drv_in_lps(adapter))
 		rtw_dynamic_chk_wk_cmd(adapter);

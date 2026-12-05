@@ -2631,7 +2631,7 @@ static void rtw_cfg80211_fill_sta_info(_adapter *padapter, struct sta_info *psta
 	 * left out until the firmware has reported it once for this station.
 	 */
 	_rtw_memcpy(mac, psta->cmn.mac_addr, ETH_ALEN);
-	valid = rtw_sta_tx_report(padapter, mac, &rpt);
+	valid = rtw_sta_tx_report(padapter, mac, false, &rpt);
 	if (valid & RTW_TXRPT_GOT_RETRY) {
 		sinfo->filled |= STATION_INFO_TX_RETRIES;
 		sinfo->tx_retries = (u32)rpt.retry;

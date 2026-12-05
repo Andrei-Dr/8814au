@@ -187,5 +187,31 @@ mutant "retry total valid once the counts came" $Q \
 mutant "valid totals forgotten" $Q \
 	's/return valid \| \(got & RTW_TXRPT_GOT_ALL\);/return got \& RTW_TXRPT_GOT_ALL;/'
 
+# the driver's own round
+mutant "station that moved no frame is asked" $Q \
+	's/return tx_pkts != tx_pkts_asked;/return true;/'
+mutant "station that moved frames is not asked" $Q \
+	's/return tx_pkts != tx_pkts_asked;/return tx_pkts > tx_pkts_asked + 1;/'
+mutant "frame count compared in its low half only" $Q \
+	's/return tx_pkts != tx_pkts_asked;/return (u32)tx_pkts != (u32)tx_pkts_asked;/'
+mutant "round held to the reader's gap" $Q \
+	's/\tif \(poll\)\n\t\treturn since_ask_ms >= \(dead \? RTW_TXRPT_BACKOFF_MS : 0\);\n//'
+mutant "round does not back off from a silent firmware" $Q \
+	's/return since_ask_ms >= \(dead \? RTW_TXRPT_BACKOFF_MS : 0\);/return true;/'
+mutant "round backs off after a request that brought one report" $Q \
+	's/return since_ask_ms >= \(dead \? RTW_TXRPT_BACKOFF_MS : 0\);/return since_ask_ms >= (gave_up ? RTW_TXRPT_BACKOFF_MS : 0);/'
+mutant "request that brought one report shows no sign of the firmware" $Q \
+	's/\tif \(!sent \|\| !got\)\n\t\tout \|= RTW_TXRPT_O_DEAD;/\tif (!sent || got != RTW_TXRPT_GOT_ALL)\n\t\tout |= RTW_TXRPT_O_DEAD;/'
+mutant "silent firmware not noticed" $Q \
+	's/\tif \(!sent \|\| !got\)\n\t\tout \|= RTW_TXRPT_O_DEAD;\n//'
+mutant "failed hand-over taken for a sign of the firmware" $Q \
+	's/\tif \(!sent \|\| !got\)\n/\tif (!got)\n/'
+mutant "poll period too long for a 16-bit count" $Q \
+	's/#define RTW_TXRPT_POLL_MS\t100\n/#define RTW_TXRPT_POLL_MS\t150\n/'
+mutant "round time not taken off the pause" $Q \
+	's/return RTW_TXRPT_POLL_MS - round_ms;/return RTW_TXRPT_POLL_MS;/'
+mutant "no minimum pause between rounds" $Q \
+	's/\tif \(round_ms >= RTW_TXRPT_POLL_MS - RTW_TXRPT_POLL_MIN_MS\)\n\t\treturn RTW_TXRPT_POLL_MIN_MS;\n\n//'
+
 echo "$((total - fail)) of $total mutants killed"
 [ "$fail" -eq 0 ]

@@ -164,10 +164,12 @@ struct	stainfo_stats	{
 	u64 tx_ok_cnt;		/* frames the peer acknowledged */
 	u64 tx_fail_cnt;	/* frames given up on */
 	u64 tx_retry_cnt;	/* retransmissions */
+	u64 tx_rpt_pkts;	/* tx_pkts when the firmware was last asked */
 	systime tx_rpt_time;	/* when the firmware was last asked */
 	u32 tx_rpt_epoch;	/* which start of these statistics this is */
 	u8 tx_rpt_asked;	/* tx_rpt_time is set */
 	u8 tx_rpt_gave_up;	/* the last request's reports did not both come */
+	u8 tx_rpt_dead;		/* ... neither of them, or it was not handed over */
 	u8 tx_rpt_valid;	/* RTW_TXRPT_GOT_*: a report of that kind was added */
 #ifdef CONFIG_RTW_MESH
 	u32 rx_hwmp_pkts;

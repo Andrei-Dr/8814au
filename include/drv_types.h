@@ -1088,7 +1088,7 @@ struct rtw_txrpt_late {		/* whose counts report may still come */
 struct rtw_txrpt_ctl {
 	_mutex mutex;		/* one request at a time */
 	/*
-	 * Everything below but done, the totals and the request
+	 * Everything below but done and poll, the totals and the request
 	 * times of every station (struct stainfo_stats) and interface
 	 * (tx_rpt), against the report handlers and rtw_sta_stats_reset().
 	 * Innermost: a station hash lock may be held around it, never the
@@ -1099,12 +1099,15 @@ struct rtw_txrpt_ctl {
 	struct rtw_txrpt_req req;
 	struct rtw_txrpt_late late;
 	u32 epoch;		/* the last one given to a station's statistics */
+	u32 requests;		/* requests handed to the firmware */
 	u32 timeouts;		/* requests whose reports did not both come */
 	systime settle_time;	/* when a request closed without its retry report */
 	u8 settling;		/* settle_time is set */
 	u8 retry_seen;		/* a retry report came: retry_idx, retry_len */
 	u8 retry_idx;		/* the last retry report's first byte */
 	u8 retry_len;		/* and its length */
+	u8 poll_dead;		/* the device is going: the round is not queued */
+	struct delayed_work poll;	/* the driver's own round */
 };
 
 struct dvobj_priv {

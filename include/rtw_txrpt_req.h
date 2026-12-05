@@ -24,7 +24,7 @@
  * while it calls rtw_txrpt_open(), rtw_txrpt_close() and
  * rtw_txrpt_take_late().
  *
- * Needs u8, u16, u32 and bool from the includer.
+ * Needs u8, u16, u32, u64 and bool from the includer.
  */
 #ifndef __RTW_TXRPT_REQ_H_
 #define __RTW_TXRPT_REQ_H_
@@ -35,17 +35,58 @@
 
 /* how long the two reports of one request are waited for */
 #define RTW_TXRPT_WAIT_MS	60
-/* a station is asked about at most this often */
+/* a reader's query asks about a station at most this often */
 #define RTW_TXRPT_MIN_GAP_MS	1000
-/* ... and after a request whose reports did not both come, this often */
+/* after a request whose reports did not both come, anyone asks this often */
 #define RTW_TXRPT_BACKOFF_MS	5000
 /* nobody asks this long after a request that closed without its retry report */
 #define RTW_TXRPT_SETTLE_MS	250
+
+/*
+ * The driver asks on its own, so that no count passes 65535 between two
+ * requests whoever reads, or does not read, the totals.
+ *
+ * The bound is the number of MPDUs the air can carry, because every count
+ * (acknowledged, given up, retransmitted) is at most the number of MPDUs
+ * transmitted. The densest traffic is one A-MPDU after the other inside a
+ * transmit opportunity:
+ *
+ *   MPDUs per A-MPDU             64   (the block ack window)
+ *   smallest aggregated MPDU     64 bytes (QoS header 26, LLC/SNAP 8, an IP
+ *                                header 20, FCS 4, delimiter 4, padding)
+ *   fastest rate                 1733.3 Mbit/s (VHT 80 MHz, 4 streams, MCS 9,
+ *                                short guard interval): 6240 bits a symbol
+ *   64 x 64 bytes                32768 bits: 6 symbols of 3.6 us = 21.6 us
+ *   VHT preamble, 4 streams      52 us
+ *   SIFS, block ack, SIFS        16 + 32 + 16 us
+ *
+ * That is 137.6 us for 64 MPDUs, about 465,000 MPDUs a second, or 65535 in
+ * 140.9 ms. No real link comes near it (full-size frames at that rate are
+ * about 108,000 a second), but nothing in the driver bounds the frame size.
+ * So a station that moved frames is asked every RTW_TXRPT_POLL_MS: 100 ms
+ * leaves 40 ms for the request to be late. A station that handed no frame
+ * to the chip since its last request is not asked, so an idle link costs no
+ * request.
+ *
+ * A request that brought one of its two reports does not stop the round: the
+ * firmware answers, so the station is asked again at the next round (after
+ * RTW_TXRPT_SETTLE_MS if the retry report is the missing one). After a
+ * request that brought nothing, or could not be handed over, the round
+ * leaves the station alone for RTW_TXRPT_BACKOFF_MS as a reader does. The
+ * bound does not hold across such pauses (each is counted as a timeout), nor
+ * while the firmware is in power save. The stations are asked one after the
+ * other, so it holds for each of several busy stations only while a round
+ * over all of them fits in the period.
+ */
+#define RTW_TXRPT_POLL_MS	100
+/* the pause between two rounds when a round took the whole period */
+#define RTW_TXRPT_POLL_MIN_MS	10
 
 /* what a request leads to: rtw_txrpt_outcome() */
 #define RTW_TXRPT_O_TIMEOUT	0x01	/* count it as a timeout */
 #define RTW_TXRPT_O_BACKOFF	0x02	/* ask this station after RTW_TXRPT_BACKOFF_MS */
 #define RTW_TXRPT_O_SETTLE	0x04	/* ask nobody for RTW_TXRPT_SETTLE_MS */
+#define RTW_TXRPT_O_DEAD	0x08	/* no sign of the firmware: the round backs off too */
 
 struct rtw_txrpt_req {
 	u8 open;	/* a request waits for its reports */
@@ -73,12 +114,14 @@ struct rtw_txrpt_res {
  * May a station be asked now?
  * @asked: it was asked before, @since_ask_ms ago
  * @gave_up: and that request's reports did not both come
+ * @dead: and it brought no report at all, or could not be handed over
+ * @poll: the driver's own round asks, not a reader
  * @settling: a request of the device closed without its retry report,
  *            @since_settle_ms ago
  */
-static inline bool rtw_txrpt_may_ask(bool asked, bool gave_up,
-				     u32 since_ask_ms, bool settling,
-				     u32 since_settle_ms)
+static inline bool rtw_txrpt_may_ask(bool asked, bool gave_up, bool dead,
+				     bool poll, u32 since_ask_ms,
+				     bool settling, u32 since_settle_ms)
 {
 	u32 gap;
 
@@ -86,6 +129,8 @@ static inline bool rtw_txrpt_may_ask(bool asked, bool gave_up,
 		return false;
 	if (!asked)
 		return true;
+	if (poll)
+		return since_ask_ms >= (dead ? RTW_TXRPT_BACKOFF_MS : 0);
 	if (gave_up)
 		gap = RTW_TXRPT_BACKOFF_MS;
 	else
@@ -106,7 +151,8 @@ static inline u32 rtw_txrpt_wait_ms(bool sent)
 /*
  * What follows from a closed request. One that was not sent is not a
  * timeout, but the station is backed off all the same: handing a command to
- * a firmware that does not take it costs about 100 ms each time.
+ * a firmware that does not take it costs about 100 ms each time. One that
+ * was not sent or brought no report shows no sign of the firmware.
  */
 static inline u8 rtw_txrpt_outcome(bool sent, u8 got)
 {
@@ -121,6 +167,8 @@ static inline u8 rtw_txrpt_outcome(bool sent, u8 got)
 		if (!(got & RTW_TXRPT_GOT_RETRY))
 			out |= RTW_TXRPT_O_SETTLE;
 	}
+	if (!sent || !got)
+		out |= RTW_TXRPT_O_DEAD;
 
 	return out;
 }
@@ -147,6 +195,24 @@ static inline bool rtw_txrpt_same_sta(bool same_entry, u8 macid_asked,
 static inline u8 rtw_txrpt_valid(u8 valid, u8 got)
 {
 	return valid | (got & RTW_TXRPT_GOT_ALL);
+}
+
+/*
+ * Does the driver's round ask about a station? Only if it handed frames for
+ * it to the chip since its last request (@tx_pkts then: @tx_pkts_asked).
+ */
+static inline bool rtw_txrpt_poll_due(u64 tx_pkts, u64 tx_pkts_asked)
+{
+	return tx_pkts != tx_pkts_asked;
+}
+
+/* the pause before the next round, after one that took @round_ms */
+static inline u32 rtw_txrpt_poll_delay_ms(u32 round_ms)
+{
+	if (round_ms >= RTW_TXRPT_POLL_MS - RTW_TXRPT_POLL_MIN_MS)
+		return RTW_TXRPT_POLL_MIN_MS;
+
+	return RTW_TXRPT_POLL_MS - round_ms;
 }
 
 static inline void rtw_txrpt_open(struct rtw_txrpt_req *req, u8 macid)

@@ -489,14 +489,17 @@ struct rtw_sta_tx_report {
 	u64 fail;	/* frames given up on */
 	u64 retry;	/* retransmissions */
 };
-u8 rtw_sta_tx_report(_adapter *adapter, const u8 *mac,
+u8 rtw_sta_tx_report(_adapter *adapter, const u8 *mac, bool poll,
 	struct rtw_sta_tx_report *rpt);
 struct dvobj_priv;
 void rtw_adapter_tx_report(_adapter *adapter, struct rtw_sta_tx_report *rpt,
-	u32 *timeouts);
+	u32 *requests, u32 *timeouts);
 void rtw_sta_stats_reset(_adapter *adapter, struct sta_info *sta);
 void rtw_txrpt_init(struct dvobj_priv *dvobj);
 void rtw_txrpt_deinit(struct dvobj_priv *dvobj);
+void rtw_txrpt_poll_kick(struct dvobj_priv *dvobj, u32 delay_ms);
+void rtw_txrpt_poll_stop(struct dvobj_priv *dvobj, bool forever);
+extern int rtw_tx_report_poll;
 void rtw_txrpt_c2h_counts(struct dvobj_priv *dvobj, u8 macid, u16 ok, u16 fail);
 void rtw_txrpt_c2h_retry(struct dvobj_priv *dvobj, u8 idx, u8 len, u16 retry);
 

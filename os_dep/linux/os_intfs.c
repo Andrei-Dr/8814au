@@ -164,6 +164,16 @@ module_param(rtw_usb_rxagg_mode, int, 0644);
 int rtw_dynamic_agg_enable = 1;
 module_param(rtw_dynamic_agg_enable, int, 0644);
 
+/*
+ * The driver asks the firmware for a station's TX counts on its own, often
+ * enough that none of the 16-bit counts is lost (include/rtw_txrpt_req.h).
+ * 0: only a reader's query asks, and the totals are a lower bound when more
+ * than 65535 frames pass between two queries.
+ */
+int rtw_tx_report_poll = 1;
+module_param(rtw_tx_report_poll, int, 0644);
+MODULE_PARM_DESC(rtw_tx_report_poll, "Ask the firmware for TX counts every 100 ms on a link with traffic (default 1; 0: only when read)");
+
 /* set log level when inserting driver module, default log level is _DRV_INFO_ = 4,
 * please refer to "How_to_set_driver_debug_log_level.doc" to set the available level.
 */
@@ -1816,7 +1826,8 @@ static const char rtw_ethtool_stat_names[][ETH_GSTRING_LEN] = {
 	"tx_acked",		/* frames a peer acknowledged */
 	"tx_retries",		/* retransmissions */
 	"tx_failed",		/* frames given up on */
-	"tx_report_timeouts",	/* requests of the device whose reports did not all come */
+	"tx_report_requests",	/* requests handed to the firmware of the device */
+	"tx_report_timeouts",	/* of those, the ones whose reports did not all come */
 #ifdef CONFIG_RTW_RX_AGG_ADAPTIVE
 	"rx_agg_xfers",		/* bulk-in transfers that carried data */
 	"rx_agg_full",		/* of those, closed by the aggregation size threshold */
@@ -1870,7 +1881,7 @@ static void rtw_ethtool_get_stats(struct net_device *ndev, struct ethtool_stats 
 	struct rtw_rx_urb_stats *s;
 #endif
 	struct rtw_sta_tx_report tx_rpt;
-	u32 tx_rpt_timeouts;
+	u32 tx_rpt_requests, tx_rpt_timeouts;
 	struct rtw_dig_stat dig;
 	int i = 0, n;
 
@@ -1894,10 +1905,11 @@ static void rtw_ethtool_get_stats(struct net_device *ndev, struct ethtool_stats 
 	data[i++] = self->mlmeextpriv.tim_wake_cnt;
 	data[i++] = self->mlmeextpriv.flow_wake_cnt;
 	data[i++] = adapter_to_rfctl(self)->rfk_away_cnt;
-	rtw_adapter_tx_report(self, &tx_rpt, &tx_rpt_timeouts);
+	rtw_adapter_tx_report(self, &tx_rpt, &tx_rpt_requests, &tx_rpt_timeouts);
 	data[i++] = tx_rpt.ok;
 	data[i++] = tx_rpt.retry;
 	data[i++] = tx_rpt.fail;
+	data[i++] = tx_rpt_requests;
 	data[i++] = tx_rpt_timeouts;
 #ifdef CONFIG_RTW_RX_AGG_ADAPTIVE
 	precvpriv = &GET_PRIMARY_ADAPTER(padapter)->recvpriv;
@@ -3019,6 +3031,8 @@ void rtw_cancel_all_timer(_adapter *padapter)
 #endif
 
 	_cancel_timer_ex(&adapter_to_dvobj(padapter)->dynamic_chk_timer);
+	/* after the timer that starts it; an association starts it again */
+	rtw_txrpt_poll_stop(adapter_to_dvobj(padapter), false);
 	_cancel_timer_ex(&adapter_to_dvobj(padapter)->periodic_tsf_update_end_timer);
 #ifdef CONFIG_RTW_SW_LED
 	/* cancel sw led timer */

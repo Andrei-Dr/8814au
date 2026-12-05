@@ -1567,6 +1567,8 @@ os_ndevs_deinit:
 #endif
 free_if_vir:
 	if (status != _SUCCESS) {
+		/* an interface that was opened meanwhile may have started it */
+		rtw_txrpt_poll_stop(dvobj, true);
 		#ifdef CONFIG_CONCURRENT_MODE
 		rtw_drv_stop_vir_ifaces(dvobj);
 		rtw_drv_free_vir_ifaces(dvobj);
@@ -1599,6 +1601,9 @@ static void rtw_dev_remove(struct usb_interface *pusb_intf)
 	RTW_INFO("+rtw_dev_remove\n");
 
 	dvobj->processing_dev_remove = _TRUE;
+
+	/* it walks the interfaces that are freed below */
+	rtw_txrpt_poll_stop(dvobj, true);
 
 	/* TODO: use rtw_os_ndevs_deinit instead at the first stage of driver's dev deinit function */
 	rtw_os_ndevs_unregister(dvobj);

@@ -338,21 +338,23 @@ static void test_txrpt_pacing(void)
 
 	for (a = 0; a < sizeof(t) / sizeof(t[0]); a++)
 		for (b = 0; b < sizeof(t) / sizeof(t[0]); b++)
-			for (v = 0; v < 8; v++) {
-				bool asked = v & 1, gave_up = v & 2;
-				bool settling = v & 4;
+			for (v = 0; v < 32; v++) {
+				bool asked = v & 1, gave_up = v & 2, poll = v & 4;
+				bool settling = v & 8, dead = v & 16;
 				bool want;
 
 				if (settling && t[b] < 250)
 					want = false;
 				else if (!asked)
 					want = true;
+				else if (poll)
+					want = !dead || t[a] >= 5000;
 				else if (gave_up)
 					want = t[a] >= 5000;
 				else
 					want = t[a] >= 1000;
-				CHECK(rtw_txrpt_may_ask(asked, gave_up, t[a],
-							settling, t[b]) == want);
+				CHECK(rtw_txrpt_may_ask(asked, gave_up, dead, poll,
+							t[a], settling, t[b]) == want);
 			}
 
 	/* a request that was not sent is not waited for */
@@ -377,12 +379,15 @@ static void test_txrpt_outcome(void)
 			/* the device settles only while a retry report is out */
 			CHECK(!!(out & RTW_TXRPT_O_SETTLE)
 			      == (sent && !(got & RTW_TXRPT_GOT_RETRY)));
+			/* no sign of the firmware: not sent, or nothing came */
+			CHECK(!!(out & RTW_TXRPT_O_DEAD) == (!all && (!sent || !got)));
 			CHECK(!(out & ~(RTW_TXRPT_O_TIMEOUT | RTW_TXRPT_O_BACKOFF
-					| RTW_TXRPT_O_SETTLE)));
+					| RTW_TXRPT_O_SETTLE | RTW_TXRPT_O_DEAD)));
 		}
 	CHECK(RTW_TXRPT_O_TIMEOUT != RTW_TXRPT_O_BACKOFF
 	      && RTW_TXRPT_O_BACKOFF != RTW_TXRPT_O_SETTLE
 	      && RTW_TXRPT_O_TIMEOUT != RTW_TXRPT_O_SETTLE);
+	CHECK(RTW_TXRPT_O_DEAD == 0x08);
 }
 
 /* the station re-check and which totals are valid */
@@ -407,6 +412,49 @@ static void test_txrpt_sta(void)
 	CHECK(!(rtw_txrpt_valid(0, RTW_TXRPT_GOT_COUNTS) & RTW_TXRPT_GOT_RETRY));
 	CHECK(!(rtw_txrpt_valid(0, RTW_TXRPT_GOT_RETRY) & RTW_TXRPT_GOT_COUNTS));
 	CHECK(rtw_txrpt_valid(0, 0) == 0);
+}
+
+/*
+ * The driver's own round. The period must keep every 16-bit count below
+ * its limit at the densest traffic the air can carry; the derivation is
+ * redone here in integers from the numbers the header gives.
+ */
+static void test_txrpt_poll(void)
+{
+	/* one A-MPDU exchange in units of 0.1 us */
+	const u32 bits = 64 * 64 * 8;			/* 64 MPDUs of 64 bytes */
+	const u32 sym_bits = 6240;			/* 1733.3 Mbit/s x 3.6 us */
+	const u32 syms = (bits + sym_bits - 1) / sym_bits;
+	const u32 exch = syms * 36 + 520 + 160 + 320 + 160;
+	/* MPDUs in a period plus the 40 ms a request may be late */
+	const u64 worst = (u64)(RTW_TXRPT_POLL_MS + 40) * 10000 * 64 / exch;
+	u32 ms;
+
+	CHECK(syms == 6 && exch == 1376);
+	CHECK(worst <= 65535);
+	/* and the margin is what the header says: 41 ms late is too late */
+	CHECK((u64)(RTW_TXRPT_POLL_MS + 41) * 10000 * 64 / exch > 65535);
+
+	/* a station that moved no frame since its last request is not asked */
+	CHECK(!rtw_txrpt_poll_due(0, 0));
+	CHECK(!rtw_txrpt_poll_due(123456789012ULL, 123456789012ULL));
+	CHECK(rtw_txrpt_poll_due(1, 0));
+	CHECK(rtw_txrpt_poll_due(123456789013ULL, 123456789012ULL));
+	CHECK(rtw_txrpt_poll_due(1ULL << 32, 0));	/* not only the low half */
+	CHECK(rtw_txrpt_poll_due(0, 5));		/* statistics started again */
+
+	/* rounds start one period apart, never closer than the minimum pause */
+	for (ms = 0; ms <= 3 * RTW_TXRPT_POLL_MS; ms++) {
+		u32 d = rtw_txrpt_poll_delay_ms(ms);
+
+		CHECK(d >= RTW_TXRPT_POLL_MIN_MS && d <= RTW_TXRPT_POLL_MS);
+		if (ms + RTW_TXRPT_POLL_MIN_MS <= RTW_TXRPT_POLL_MS)
+			CHECK(ms + d == RTW_TXRPT_POLL_MS);
+		else
+			CHECK(d == RTW_TXRPT_POLL_MIN_MS);
+	}
+	CHECK(rtw_txrpt_poll_delay_ms(0xffffffffu) == RTW_TXRPT_POLL_MIN_MS);
+	CHECK(RTW_TXRPT_POLL_MIN_MS > 0 && RTW_TXRPT_POLL_MIN_MS < RTW_TXRPT_POLL_MS);
 }
 
 static u64 rnd_state = 0x9e3779b97f4a7c15ULL;
@@ -536,6 +584,7 @@ int main(void)
 	test_txrpt_pacing();
 	test_txrpt_outcome();
 	test_txrpt_sta();
+	test_txrpt_poll();
 	test_txrpt_random(2000000);
 
 	printf("%lu checks, %lu failures\n", t_checks, t_failures);
