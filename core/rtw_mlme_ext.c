@@ -13897,6 +13897,16 @@ u8 stop_ap_hdl(_adapter *adapter)
 {
 	RTW_INFO(FUNC_ADPT_FMT"\n", FUNC_ADPT_ARG(adapter));
 
+#ifndef CONFIG_CONCURRENT_MODE
+	/*
+	 * stop_ap_mode() wipes the key table: the stations' keys leave the
+	 * MAC for TX first, and what it may still encrypt with them leaves
+	 * while the table holds them. Here, not in stop_ap_mode(): some of
+	 * its callers hold a spinlock.
+	 */
+	if (rtw_sec_hw_keys_all_gone(adapter_to_dvobj(adapter)))
+		rtw_tx_key_drain_air(adapter);
+#endif
 	rtw_set_802_11_infrastructure_mode(adapter, Ndis802_11Infrastructure, RTW_CMDF_DIRECTLY);
 	rtw_setopmode_cmd(adapter, Ndis802_11Infrastructure, RTW_CMDF_DIRECTLY);
 

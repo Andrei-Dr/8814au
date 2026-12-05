@@ -739,6 +739,7 @@ void clear_cam_cache(_adapter *adapter, u8 id);
 void invalidate_cam_all(_adapter *padapter);
 
 void flush_all_cam_entry(_adapter *padapter);
+bool rtw_sec_hw_keys_all_gone(struct dvobj_priv *dvobj);
 
 BOOLEAN IsLegal5GChannel(PADAPTER Adapter, u8 channel);
 

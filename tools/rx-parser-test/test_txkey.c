@@ -391,7 +391,7 @@ static void test_model(unsigned long iters, struct t_rng *r)
 		case 26: case 27: case 28:
 			m_run_cmd(&s, r, &c);
 			break;
-		case 29: /* a wipe that does not wait (AP stop, chip init), the key written back */
+		case 29: /* a wipe that does not wait (chip init, a mode change through WEXT), the key written back */
 			if (t_below(r, 8) || s.ncmd >= MC / 2)
 				break;
 			m_clear(&s, r, &c, 0);

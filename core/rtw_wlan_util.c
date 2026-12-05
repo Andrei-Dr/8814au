@@ -752,7 +752,7 @@ unsigned int decide_wait_for_beacon_timeout(unsigned int bcn_interval)
  * wiped, so that TX turns to software encryption first. Returns whether a
  * key was the MAC's for TX: frames it encrypts may still be on their way.
  */
-static bool rtw_sec_hw_keys_all_gone(struct dvobj_priv *dvobj)
+bool rtw_sec_hw_keys_all_gone(struct dvobj_priv *dvobj)
 {
 	_irqL irqL;
 	_list *plist, *phead;
