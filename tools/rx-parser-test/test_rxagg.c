@@ -12,6 +12,7 @@
 #include "rtw_rx_agg.h"
 
 #define WINDOW	5ul	/* jiffies: RTW_RX_AGG_BURST_JIFFIES at HZ 100 */
+#define PERIOD	200ul	/* jiffies: RTW_RX_AGG_PERIOD_JIFFIES at HZ 100 */
 #define BUFSZ	61440u	/* the default MAX_RECVBUF_SZ */
 
 struct sim {
@@ -23,6 +24,9 @@ struct sim {
 	unsigned int writes;
 	int fail;		/* the next writes are reported as failed */
 	int applied;		/* and reach the chip all the same */
+	/* since the last watchdog call that took the counts */
+	u32 xfers, bytes;
+	unsigned long elapsed;
 };
 
 static void sim_enter(struct sim *s, u8 state, int write)
@@ -52,13 +56,34 @@ static void sim_init(struct sim *s, unsigned long now)
 	sim_enter(s, RTW_RX_AGG_ACTIVE, 0);
 }
 
-/* one watchdog call with the counts of its period */
-static void sim_watchdog_adapt(struct sim *s, int adapt, u32 xfers, u32 bytes)
+/*
+ * One watchdog call, @elapsed after the one before, with the transfers that
+ * came in between. Like rtl8814au_rx_agg_watchdog(), it keeps the counts and
+ * the time of a call that came too early for the next one. Returns what the
+ * rules returned.
+ */
+static int sim_watchdog_after(struct sim *s, int adapt, unsigned long elapsed, u32 xfers, u32 bytes)
 {
-	int state = rtw_rx_agg_watchdog(&s->c, adapt, xfers, bytes);
+	int state;
 
+	s->xfers += xfers;
+	s->bytes += bytes;
+	s->elapsed += elapsed;
+	state = rtw_rx_agg_watchdog(&s->c, adapt, s->xfers, s->bytes, s->elapsed, PERIOD);
+	if (state != RTW_RX_AGG_WD_EARLY) {
+		s->xfers = 0;
+		s->bytes = 0;
+		s->elapsed = 0;
+	}
 	if (state >= 0)
 		sim_enter(s, (u8)state, 1);
+	return state;
+}
+
+/* one watchdog call a period after the last, with the counts of that period */
+static void sim_watchdog_adapt(struct sim *s, int adapt, u32 xfers, u32 bytes)
+{
+	sim_watchdog_after(s, adapt, PERIOD, xfers, bytes);
 }
 
 static void sim_watchdog(struct sim *s, u32 xfers, u32 bytes)
@@ -88,7 +113,7 @@ static void sim_go_idle(struct sim *s)
 	int i;
 
 	for (i = 0; i < RTW_RX_AGG_QUIET_PERIODS; i++) {
-		s->now += 200;
+		s->now += PERIOD;
 		sim_watchdog(s, 10, 1000);
 	}
 }
@@ -197,6 +222,112 @@ static void test_rules(void)
 	CHECK(s.c.state == RTW_RX_AGG_IDLE, "silence stayed active");
 }
 
+/* watchdog calls that do not come a period apart */
+static void test_period(void)
+{
+	struct sim s;
+	int r;
+
+	/*
+	 * Too early to be a period: nothing is decided and the counts stay.
+	 * Two calls of no traffic at all, a tick apart, are not two quiet
+	 * periods.
+	 */
+	sim_init(&s, 0);
+	sim_watchdog(&s, 10, 1000);
+	CHECK(s.c.quiet == 1, "quiet %u after one quiet period", s.c.quiet);
+	r = sim_watchdog_after(&s, 1, 1, 0, 0);
+	CHECK(r == RTW_RX_AGG_WD_EARLY && s.c.state == RTW_RX_AGG_ACTIVE && s.c.quiet == 1 && s.writes == 0,
+		"a call one tick after the last: %d, state %u quiet %u", r, s.c.state, s.c.quiet);
+	r = sim_watchdog_after(&s, 1, PERIOD / 2 - 2, 0, 0);
+	CHECK(r == RTW_RX_AGG_WD_EARLY && s.c.state == RTW_RX_AGG_ACTIVE && s.c.quiet == 1,
+		"a call one tick short of half a period: %d, state %u quiet %u", r, s.c.state, s.c.quiet);
+	/* half a period is one: the three calls' counts and time together */
+	r = sim_watchdog_after(&s, 1, 1, 0, 0);
+	CHECK(r == RTW_RX_AGG_IDLE && s.c.state == RTW_RX_AGG_IDLE, "a call half a period after the last: %d", r);
+
+	/* the counts of early calls are not lost: a download that began in them is seen */
+	sim_init(&s, 0);
+	sim_watchdog(&s, 10, 1000);
+	r = sim_watchdog_after(&s, 1, PERIOD / 2 - 1, 5000, 5000 * 1500);
+	CHECK(r == RTW_RX_AGG_WD_EARLY && s.c.quiet == 1, "early call: %d quiet %u", r, s.c.quiet);
+	r = sim_watchdog_after(&s, 1, PERIOD / 2 + 1, 0, 0);
+	CHECK(r == RTW_RX_AGG_WD_NONE && s.c.quiet == 0, "the early call's download was not counted: %d quiet %u", r, s.c.quiet);
+
+	/* an early call does nothing else either: no switch-off, no rewrite after a failed write */
+	sim_init(&s, 0);
+	sim_go_idle(&s);
+	r = sim_watchdog_after(&s, 0, PERIOD / 2 - 1, 0, 0);
+	CHECK(r == RTW_RX_AGG_WD_EARLY && s.c.state == RTW_RX_AGG_IDLE, "early call switched the adaptation off: %d", r);
+	r = sim_watchdog_after(&s, 0, 1, 0, 0);
+	CHECK(r == RTW_RX_AGG_ACTIVE && s.c.state == RTW_RX_AGG_ACTIVE && s.chip == s.fixed, "switched off: %d", r);
+	sim_init(&s, 0);
+	sim_go_idle(&s);
+	s.fail = 1;
+	sim_watchdog(&s, RTW_RX_AGG_BUSY_XFERS, 60000);
+	CHECK(s.c.dirty && s.writes == 2, "failed write: dirty %u writes %u", s.c.dirty, s.writes);
+	s.fail = 0;
+	r = sim_watchdog_after(&s, 1, PERIOD / 2 - 1, 0, 0);
+	CHECK(r == RTW_RX_AGG_WD_EARLY && s.c.dirty && s.writes == 2, "early call rewrote: %d writes %u", r, s.writes);
+
+	/*
+	 * A late call has the counts of more than a period. Idle, behind a
+	 * command thread held for 5 s: 240 transfers a period are not the
+	 * 600 that end idle, though 600 came in all.
+	 */
+	sim_init(&s, 0);
+	sim_go_idle(&s);
+	r = sim_watchdog_after(&s, 1, 5 * PERIOD / 2, RTW_RX_AGG_BUSY_XFERS, 60000);
+	CHECK(r == RTW_RX_AGG_WD_NONE && s.c.state == RTW_RX_AGG_IDLE, "600 transfers in 5 s ended idle: %d", r);
+	/* at the bound: 600 a period for two and a half periods */
+	r = sim_watchdog_after(&s, 1, 5 * PERIOD / 2, 5 * RTW_RX_AGG_BUSY_XFERS / 2 - 1, 60000);
+	CHECK(r == RTW_RX_AGG_WD_NONE && s.c.state == RTW_RX_AGG_IDLE, "1499 transfers in 5 s ended idle: %d", r);
+	r = sim_watchdog_after(&s, 1, 5 * PERIOD / 2, 5 * RTW_RX_AGG_BUSY_XFERS / 2, 60000);
+	CHECK(r == RTW_RX_AGG_ACTIVE && s.c.state == RTW_RX_AGG_ACTIVE, "1500 transfers in 5 s left idle: %d", r);
+	/* active: 300 lone frames in 3 s are fewer than 200 a period, 299 in 1.5 periods; 300 are not */
+	sim_watchdog_after(&s, 1, 3 * PERIOD / 2, 3 * RTW_RX_AGG_QUIET_XFERS / 2, 300 * 100);
+	CHECK(s.c.quiet == 0, "300 transfers in a period and a half counted as quiet");
+	sim_watchdog_after(&s, 1, 3 * PERIOD / 2, 3 * RTW_RX_AGG_QUIET_XFERS / 2 - 1, 299 * 100);
+	CHECK(s.c.quiet == 1, "299 transfers in a period and a half not counted as quiet");
+
+	/*
+	 * A call between half a period and a whole one: 150 transfers in
+	 * half a period are 300 a period, not few. 99 are.
+	 */
+	sim_init(&s, 0);
+	sim_watchdog_after(&s, 1, PERIOD / 2, 150, 150 * 100);
+	CHECK(s.c.quiet == 0, "150 transfers in half a period counted as quiet");
+	sim_watchdog_after(&s, 1, PERIOD / 2, RTW_RX_AGG_QUIET_XFERS / 2, 100 * 100);
+	CHECK(s.c.quiet == 0, "100 transfers in half a period counted as quiet");
+	sim_watchdog_after(&s, 1, PERIOD / 2, RTW_RX_AGG_QUIET_XFERS / 2 - 1, 99 * 100);
+	CHECK(s.c.quiet == 1, "99 transfers in half a period not counted as quiet");
+	/* idle: 300 in half a period are the 600 a period that end it */
+	sim_init(&s, 0);
+	sim_go_idle(&s);
+	sim_watchdog_after(&s, 1, PERIOD / 2, RTW_RX_AGG_BUSY_XFERS / 2 - 1, 30000);
+	CHECK(s.c.state == RTW_RX_AGG_IDLE, "299 transfers in half a period ended idle");
+	sim_watchdog_after(&s, 1, PERIOD / 2, RTW_RX_AGG_BUSY_XFERS / 2, 30000);
+	CHECK(s.c.state == RTW_RX_AGG_ACTIVE, "300 transfers in half a period left idle");
+
+	/* counts and times as large as they get do not overflow the comparison */
+	sim_init(&s, 0);
+	sim_go_idle(&s);
+	r = sim_watchdog_after(&s, 1, ~0ul, ~(u32)0, 0);
+	CHECK(r == RTW_RX_AGG_WD_NONE, "all the transfers a counter holds in the longest time ended idle: %d", r);
+	/* where the time counter is wider than 32 bits, a time one tick past them is long, not one tick */
+	if (sizeof(unsigned long) > 4) {
+		r = sim_watchdog_after(&s, 1, (unsigned long)~(u32)0 + 2, 0, 0);
+		CHECK(r == RTW_RX_AGG_WD_NONE, "a call 32 bits and a tick after the last: %d", r);
+	}
+	/* 21474837 * 200 is 104 more than 32 bits hold */
+	r = sim_watchdog_after(&s, 1, PERIOD, 21474837, 0);
+	CHECK(r == RTW_RX_AGG_ACTIVE, "21474837 transfers in a period left idle: %d", r);
+	sim_init(&s, 0);
+	sim_watchdog_after(&s, 1, PERIOD, RTW_RX_AGG_QUIET_XFERS - 1, 0);
+	r = sim_watchdog_after(&s, 1, ~0ul, 3000000, ~(u32)0);
+	CHECK(r == RTW_RX_AGG_IDLE, "3000000 lone transfers in the longest time: %d", r);
+}
+
 static void test_burst(void)
 {
 	static const unsigned long starts[] = { 0, 1000, ~0ul - 2, ~0ul, (~0ul >> 1) - 1 };
@@ -240,18 +371,18 @@ static void test_burst(void)
 	 * after it: its end as a plain sum is a small number, and the time of
 	 * every transfer before the wrap is a large one.
 	 */
-	sim_init(&s, ~0ul - 2 * 200 - 2);
+	sim_init(&s, ~0ul - 2 * PERIOD - 2);
 	sim_go_idle(&s);
 	CHECK(s.now == ~0ul - 2 && s.c.state == RTW_RX_AGG_IDLE, "now %lu state %u", s.now, s.c.state);
 	CHECK(sim_xfers(&s, RTW_RX_AGG_BURST_XFERS) == 1, "32 transfers three ticks before the wrap made no burst");
-	sim_init(&s, ~0ul - 2 * 200 - 2);
+	sim_init(&s, ~0ul - 2 * PERIOD - 2);
 	sim_go_idle(&s);
 	CHECK(sim_xfers(&s, RTW_RX_AGG_BURST_XFERS - 2) == 0, "30 transfers before the wrap");
 	s.now += WINDOW;	/* past the wrap, the window's last tick */
 	CHECK(s.now == 2, "now %lu", s.now);
 	CHECK(sim_xfers(&s, 1) == 0, "31 so far");
 	CHECK(sim_xfers(&s, 1) == 1, "the 32nd, after the wrap and within the window, made no burst");
-	sim_init(&s, ~0ul - 2 * 200 - 2);
+	sim_init(&s, ~0ul - 2 * PERIOD - 2);
 	sim_go_idle(&s);
 	CHECK(sim_xfers(&s, RTW_RX_AGG_BURST_XFERS - 1) == 0, "31 transfers before the wrap");
 	s.now += WINDOW + 1;	/* past the wrap and past the window */
@@ -424,6 +555,7 @@ void test_rxagg(void)
 {
 	test_reg();
 	test_rules();
+	test_period();
 	test_burst();
 	test_fixed();
 	test_write_failed();

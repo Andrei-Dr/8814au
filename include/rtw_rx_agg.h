@@ -44,13 +44,22 @@ enum rtw_rx_agg_state {
 #define RTW_RX_AGG_REG_OFF	0x0100
 
 /*
- * Counts of one watchdog period. The watchdog calls every 2 s; the caller
- * leaves out a call that comes less than half of that after the last.
+ * Counts of one watchdog period, which is 2 s. A call takes the counts
+ * since the last call that took them and the time that passed since, and
+ * the rules compare the two as a rate: a call that comes late (its commands
+ * queue up behind a busy command thread) has the counts of more than a
+ * period, and is not taken for a busy one. A call that comes less than half
+ * a period after the last (the watchdog timer is restarted at a disconnect)
+ * has too few to judge: it leaves the counts for the next call.
  */
 #define RTW_RX_AGG_QUIET_XFERS	200	/* fewer, of about a frame each: go idle */
 #define RTW_RX_AGG_LONE_BYTES	2048	/* lone frames: transfers this long on average */
 #define RTW_RX_AGG_BUSY_XFERS	600	/* this many while idle: aggregate */
 #define RTW_RX_AGG_QUIET_PERIODS	2
+
+/* what rtw_rx_agg_watchdog() returns when no state is to be written */
+#define RTW_RX_AGG_WD_NONE	(-1)	/* the counts were taken, nothing to write */
+#define RTW_RX_AGG_WD_EARLY	(-2)	/* too soon after the last call: the counts stay for the next */
 
 /* this many transfers within one window while idle: a burst */
 #define RTW_RX_AGG_BURST_XFERS	32
@@ -196,21 +205,33 @@ static inline int rtw_rx_agg_burst(const struct rtw_rx_agg_ctl *c, struct rtw_rx
 }
 
 /*
- * The state the counts of one watchdog call ask for: @xfers transfers that
- * carried @bytes bytes since the call before.
+ * @xfers transfers in @elapsed are fewer than @limit per @period. Products
+ * in 64 bits, no division: the module is built for 32-bit targets too.
  */
-static inline u8 rtw_rx_agg_decide(struct rtw_rx_agg_ctl *c, u32 xfers, u32 bytes)
+static inline int rtw_rx_agg_rate_below(u32 xfers, u32 limit, u32 elapsed, u32 period)
+{
+	return (u64)xfers * period < (u64)limit * elapsed;
+}
+
+/*
+ * The state the counts of one watchdog call ask for: @xfers transfers that
+ * carried @bytes bytes in the @elapsed time since the call before, where the
+ * rules count per @period.
+ */
+static inline u8 rtw_rx_agg_decide(struct rtw_rx_agg_ctl *c, u32 xfers, u32 bytes, u32 elapsed, u32 period)
 {
 	if (c->state == RTW_RX_AGG_IDLE) {
 		/* steady traffic that never made a burst */
-		return xfers >= RTW_RX_AGG_BUSY_XFERS ? RTW_RX_AGG_ACTIVE : RTW_RX_AGG_IDLE;
+		return rtw_rx_agg_rate_below(xfers, RTW_RX_AGG_BUSY_XFERS, elapsed, period) ?
+			RTW_RX_AGG_IDLE : RTW_RX_AGG_ACTIVE;
 	}
 	/*
 	 * Few transfers is not enough to call it quiet: bursts of frames
 	 * come as few transfers because they are aggregated, and would
 	 * bring the fixed setting straight back.
 	 */
-	if (xfers < RTW_RX_AGG_QUIET_XFERS && bytes <= xfers * RTW_RX_AGG_LONE_BYTES) {
+	if (rtw_rx_agg_rate_below(xfers, RTW_RX_AGG_QUIET_XFERS, elapsed, period) &&
+	    bytes <= (u64)xfers * RTW_RX_AGG_LONE_BYTES) {
 		if (++c->quiet >= RTW_RX_AGG_QUIET_PERIODS)
 			return RTW_RX_AGG_IDLE;
 	} else {
@@ -220,24 +241,37 @@ static inline u8 rtw_rx_agg_decide(struct rtw_rx_agg_ctl *c, u32 xfers, u32 byte
 }
 
 /*
- * One watchdog call. Returns the state whose value is to be written to the
- * chip now, or -1 for none. Without @adapt the fixed setting is put back
- * and kept. After a failed write the call only writes the state's value
- * again and leaves the counts aside: what they show came from a chip whose
- * setting is not known.
+ * One watchdog call, @elapsed after the last one that took the counts, of a
+ * watchdog that calls every @period (in the same unit). Returns the
+ * state whose value is to be written to the chip now, RTW_RX_AGG_WD_NONE
+ * when there is nothing to write, or RTW_RX_AGG_WD_EARLY when the call came
+ * too soon to be a period: the caller then keeps the counts and the time
+ * for the next call, and nothing else has happened.
+ *
+ * Without @adapt the fixed setting is put back and kept. After a failed
+ * write the call only writes the state's value again and leaves the counts
+ * aside: what they show came from a chip whose setting is not known.
  */
-static inline int rtw_rx_agg_watchdog(struct rtw_rx_agg_ctl *c, int adapt, u32 xfers, u32 bytes)
+static inline int rtw_rx_agg_watchdog(struct rtw_rx_agg_ctl *c, int adapt, u32 xfers, u32 bytes,
+	unsigned long elapsed, u32 period)
 {
+	u32 span = (u32)elapsed;
 	u8 state;
+
+	/* longer than 32 bits hold: as long as they hold */
+	if (span != elapsed)
+		span = ~(u32)0;
+	if (span < period / 2)
+		return RTW_RX_AGG_WD_EARLY;
 
 	if (!adapt)
 		state = RTW_RX_AGG_ACTIVE;
 	else if (c->dirty)
 		state = c->state;
 	else
-		state = rtw_rx_agg_decide(c, xfers, bytes);
+		state = rtw_rx_agg_decide(c, xfers, bytes, span, period);
 
-	return (state != c->state || c->dirty) ? state : -1;
+	return (state != c->state || c->dirty) ? state : RTW_RX_AGG_WD_NONE;
 }
 
 #endif /* __RTW_RX_AGG_H__ */

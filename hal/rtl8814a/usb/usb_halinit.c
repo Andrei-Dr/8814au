@@ -202,6 +202,7 @@ void rtl8814au_rx_agg_watchdog(PADAPTER Adapter, u8 enable)
 {
 	HAL_DATA_TYPE *pHalData;
 	struct rtw_rx_agg *agg;
+	unsigned long now;
 	u32 xfers, bytes;
 	int state;
 
@@ -215,24 +216,24 @@ void rtl8814au_rx_agg_watchdog(PADAPTER Adapter, u8 enable)
 
 	mutex_lock(&agg->mutex);
 	/*
-	 * The rules count transfers per period. A call that comes early (the
-	 * watchdog timer is restarted at a disconnect, and its commands queue
-	 * up behind a busy command thread) has the counts of a fraction of
-	 * one: they stay for the next call. The difference is taken unsigned,
-	 * so a last call of any age ago counts as long ago.
+	 * The counts and the time since the last call that took them: the
+	 * rules weigh one against the other, and leave both here when the
+	 * call came too early to be a period (rtw_rx_agg.h). The time
+	 * difference is unsigned, so a last call of any age ago counts as
+	 * long ago.
 	 */
-	if (jiffies - agg->seen_at < RTW_RX_AGG_MIN_PERIOD_JIFFIES)
-		goto out;
-	agg->seen_at = jiffies;
+	now = jiffies;
 	xfers = agg->xfers - agg->seen_xfers;
 	bytes = agg->bytes - agg->seen_bytes;
-	agg->seen_xfers += xfers;
-	agg->seen_bytes += bytes;
-
-	state = rtw_rx_agg_watchdog(&agg->ctl, enable && rx_agg_can_adapt(pHalData), xfers, bytes);
+	state = rtw_rx_agg_watchdog(&agg->ctl, enable && rx_agg_can_adapt(pHalData), xfers, bytes,
+		now - agg->seen_at, RTW_RX_AGG_PERIOD_JIFFIES);
+	if (state != RTW_RX_AGG_WD_EARLY) {
+		agg->seen_at = now;
+		agg->seen_xfers += xfers;
+		agg->seen_bytes += bytes;
+	}
 	if (state >= 0)
 		rx_agg_enter(Adapter, state, true);
-out:
 	mutex_unlock(&agg->mutex);
 }
 #endif /* CONFIG_RTW_RX_AGG_ADAPTIVE */

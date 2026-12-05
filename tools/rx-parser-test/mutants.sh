@@ -675,7 +675,7 @@ mutant "agg: 48K tier one page early" $A \
 mutant "agg: failed write leaves the burst detector off" $A \
 	's/c->dirty = 1;\n\tif \(c->state == RTW_RX_AGG_IDLE\)\n\t\trtw_rx_agg_arm\(c\);/c->dirty = 1;/'
 mutant "agg: failed write not written again" $A \
-	's/return \(state != c->state \|\| c->dirty\) \? state : -1;/return (state != c->state) ? state : -1;/'
+	's/return \(state != c->state \|\| c->dirty\) \? state : RTW_RX_AGG_WD_NONE;/return (state != c->state) ? state : RTW_RX_AGG_WD_NONE;/'
 mutant "agg: counts decided on after a failed write" $A \
 	's/\telse if \(c->dirty\)\n\t\tstate = c->state;\n//'
 mutant "agg: fixed setting not put back when switched off" $A \
@@ -695,7 +695,21 @@ mutant "agg: idle after one quiet period" $A \
 mutant "agg: quiet count not reset by traffic" $A \
 	's/\t\} else \{\n\t\tc->quiet = 0;\n\t\}\n\treturn RTW_RX_AGG_ACTIVE;/\t}\n\treturn RTW_RX_AGG_ACTIVE;/'
 mutant "agg: aggregated bursts taken for quiet" $A \
-	's/xfers < RTW_RX_AGG_QUIET_XFERS && bytes <= xfers \* RTW_RX_AGG_LONE_BYTES/xfers < RTW_RX_AGG_QUIET_XFERS/'
+	's/elapsed, period\) &&\n\t    bytes <= \(u64\)xfers \* RTW_RX_AGG_LONE_BYTES\) \{/elapsed, period)) {/'
+mutant "agg: early watchdog call taken for a period" $A \
+	's/\tif \(span < period \/ 2\)\n\t\treturn RTW_RX_AGG_WD_EARLY;\n//'
+mutant "agg: watchdog call half a period after the last left out" $A \
+	's/if \(span < period \/ 2\)/if (span <= period \/ 2)/'
+mutant "agg: idle ended by the counts of a late watchdog call" $A \
+	's/return rtw_rx_agg_rate_below\(xfers, RTW_RX_AGG_BUSY_XFERS, elapsed, period\) \?/return xfers < RTW_RX_AGG_BUSY_XFERS ?/'
+mutant "agg: quiet judged on the counts of a short or long period" $A \
+	's/if \(rtw_rx_agg_rate_below\(xfers, RTW_RX_AGG_QUIET_XFERS, elapsed, period\) &&/if (xfers < RTW_RX_AGG_QUIET_XFERS \&\&/'
+mutant "agg: time since the last watchdog call cut to 32 bits" $A \
+	's/\tif \(span != elapsed\)\n\t\tspan = ~\(u32\)0;\n//'
+mutant "agg: rate compared in 32 bits" $A \
+	's/return \(u64\)xfers \* period < \(u64\)limit \* elapsed;/return (u32)(xfers * period) < (u32)(limit * elapsed);/'
+mutant "agg: lone-frame bound computed in 32 bits" $A \
+	's/bytes <= \(u64\)xfers \* RTW_RX_AGG_LONE_BYTES/bytes <= (u32)(xfers * RTW_RX_AGG_LONE_BYTES)/'
 mutant "agg: no transfer counted as full without a threshold" $A \
 	's/\(u32\)\(reg & 0x00ff\) \* RTW_RX_AGG_PAGE : ~\(u32\)0;/(u32)(reg \& 0x00ff) * RTW_RX_AGG_PAGE : 0;/'
 mutant "rest of a cut packet not told from a descriptor" $P \

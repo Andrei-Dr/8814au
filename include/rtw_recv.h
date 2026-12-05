@@ -365,8 +365,8 @@ struct rtw_rx_agg {
 
 /* RTW_RX_AGG_BURST_XFERS transfers within this time while idle: a burst */
 #define RTW_RX_AGG_BURST_JIFFIES	(HZ / 20 ? HZ / 20 : 1)
-/* a watchdog call sooner than this after the last one is not a period (the watchdog's is 2 s) */
-#define RTW_RX_AGG_MIN_PERIOD_JIFFIES	HZ
+/* the watchdog's period (dynamic_chk_timer, 2000 ms): what the rules of rtw_rx_agg.h count per */
+#define RTW_RX_AGG_PERIOD_JIFFIES	(2 * HZ)
 #define CONFIG_RTW_RX_AGG_ADAPTIVE
 #endif
 
