@@ -2604,6 +2604,10 @@ int rtw_action_frame_parse(const u8 *frame, u32 frame_len, u8 *category, u8 *act
 	u8 c;
 	u8 a = ACT_PUBLIC_MAX;
 
+	/* the header and the category: a frame from user space may be no longer */
+	if (frame_len < sizeof(struct rtw_ieee80211_hdr_3addr) + 1)
+		return _FALSE;
+
 	fc = le16_to_cpu(((struct rtw_ieee80211_hdr_3addr *)frame)->frame_ctl);
 
 	if ((fc & (RTW_IEEE80211_FCTL_FTYPE | RTW_IEEE80211_FCTL_STYPE))
@@ -2617,6 +2621,9 @@ int rtw_action_frame_parse(const u8 *frame, u32 frame_len, u8 *category, u8 *act
 	case RTW_WLAN_CATEGORY_P2P: /* vendor-specific */
 		break;
 	default:
+		/* an action frame of any other category has an action code */
+		if (frame_len < sizeof(struct rtw_ieee80211_hdr_3addr) + 2)
+			return _FALSE;
 		a = frame_body[1];
 	}
 

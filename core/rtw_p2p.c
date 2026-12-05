@@ -3949,6 +3949,19 @@ int rtw_p2p_check_frames(_adapter *padapter, const u8 *buf, u32 len, u8 tx)
 	u8 *gbssid = NULL;
 
 	frame_body = (unsigned char *)(buf + sizeof(struct rtw_ieee80211_hdr_3addr));
+
+	/*
+	 * The category, the action code, the OUI, the subtype and the dialog
+	 * token are read below, and the elements are searched in the length
+	 * minus the header and those 8 bytes. A received frame has passed
+	 * OnAction(); of a frame that user space hands over to be sent only
+	 * the header and the category are sure to be there. A frame without
+	 * the fixed part of its kind is no P2P frame.
+	 */
+	if (len < sizeof(struct rtw_ieee80211_hdr_3addr)
+	    || !rtw_rx_action_body_ok(frame_body, len - sizeof(struct rtw_ieee80211_hdr_3addr)))
+		return is_p2p_frame;
+
 	category = frame_body[0];
 	/* just for check */
 	if (category == RTW_WLAN_CATEGORY_PUBLIC) {

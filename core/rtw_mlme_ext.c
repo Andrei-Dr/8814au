@@ -7459,7 +7459,7 @@ unsigned int OnAction(_adapter *padapter, union recv_frame *precv_frame)
 	 * dropped here instead of having them read from behind its end.
 	 */
 	body_len = precv_frame->u.hdr.len - sizeof(struct rtw_ieee80211_hdr_3addr);
-	if (body_len < 2 || body_len < rtw_rx_action_min_body(category, frame_body[1])) {
+	if (!rtw_rx_action_body_ok(frame_body, body_len)) {
 		rtw_rx_drop(&padapter->recvpriv, RTW_RX_DROP_MGMT_SHORT);
 		return _SUCCESS;
 	}

@@ -125,6 +125,18 @@ static inline u8 rtw_rx_action_min_body(u8 category, u8 action)
 }
 
 /*
+ * 1 when the body of an action frame, body_len bytes behind the header,
+ * holds what the handler of its category and action code reads, else 0.
+ * Received frames are asked this once, in OnAction(); a frame that user
+ * space hands over to be sent goes through some of the same parsers and
+ * has to be asked too.
+ */
+static inline int rtw_rx_action_body_ok(const u8 *body, u32 body_len)
+{
+	return body_len >= 2 && body_len >= rtw_rx_action_min_body(body[0], body[1]);
+}
+
+/*
  * Classify a frame of len bytes (FCS not included). On RTW_RX_HDR_OK every
  * field of *h is set and the frame holds at least h->hdrlen bytes, a
  * management frame also the fixed fields of its subtype, and a protected

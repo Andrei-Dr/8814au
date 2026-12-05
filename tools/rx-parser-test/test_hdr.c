@@ -165,12 +165,56 @@ static void test_action_min(void)
 			      "category %u action %u: minimum body %u", cat, act, rtw_rx_action_min_body((u8)cat, (u8)act));
 }
 
+/*
+ * The question asked of an action frame before its fixed part is read
+ * (received ones in OnAction(), ones to be sent in rtw_p2p_check_frames()
+ * and rtw_xframe_del_wfd_ie()): the answer for a body of every length up to
+ * past the longest minimum, from a buffer of exactly that length, so that
+ * asking does not itself read an action code that is not there.
+ */
+static void test_action_body_ok(void)
+{
+	static const u8 p2p_pub[] = { 4, 9, 0x50, 0x6f, 0x9a, 0x09, 0, 1 };	/* GO negotiation request, token 1 */
+	static const u8 p2p_act[] = { 0x7f, 0x50, 0x6f, 0x9a, 0x09, 1, 1 };	/* presence request, token 1 */
+	unsigned int cat, act, n;
+	u8 src[12], *b;
+
+	for (cat = 0; cat < 256; cat++)
+		for (act = 0; act < 16; act++)
+			for (n = 0; n <= 10; n++) {
+				int want = n >= 2 && n >= rtw_rx_action_min_body((u8)cat, (u8)act);
+
+				memset(src, 0, sizeof(src));
+				src[0] = (u8)cat;
+				src[1] = (u8)act;
+				b = t_exact(src, n);
+				CHECK(rtw_rx_action_body_ok(b, n) == want, "category %u action %u, %u bytes of body: %d",
+				      cat, act, n, rtw_rx_action_body_ok(b, n));
+				t_exact_free(b, n);
+			}
+
+	/* the two frames the Wi-Fi Direct code reads up to the dialog token: whole, and one byte short */
+	b = t_exact(p2p_pub, sizeof(p2p_pub));
+	CHECK(rtw_rx_action_body_ok(b, sizeof(p2p_pub)), "public vendor action with its dialog token refused");
+	t_exact_free(b, sizeof(p2p_pub));
+	b = t_exact(p2p_pub, sizeof(p2p_pub) - 1);
+	CHECK(!rtw_rx_action_body_ok(b, sizeof(p2p_pub) - 1), "public vendor action without its dialog token taken");
+	t_exact_free(b, sizeof(p2p_pub) - 1);
+	b = t_exact(p2p_act, sizeof(p2p_act));
+	CHECK(rtw_rx_action_body_ok(b, sizeof(p2p_act)), "Wi-Fi Direct action with its dialog token refused");
+	t_exact_free(b, sizeof(p2p_act));
+	b = t_exact(p2p_act, sizeof(p2p_act) - 1);
+	CHECK(!rtw_rx_action_body_ok(b, sizeof(p2p_act) - 1), "Wi-Fi Direct action without its dialog token taken");
+	t_exact_free(b, sizeof(p2p_act) - 1);
+}
+
 void test_hdr(u64 seed)
 {
 	struct t_rng r = { seed ? seed : 0x243f6a8885a308d3ULL };
 	unsigned int fc0, fc1, len;
 
 	test_action_min();
+	test_action_body_ok();
 
 	/* every frame control, every length up to past the longest header + fixed fields */
 	for (fc0 = 0; fc0 < 256; fc0++)

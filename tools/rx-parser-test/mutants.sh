@@ -161,6 +161,10 @@ mutant "accessor: BSSID of a short frame" $H \
 	's/if \(len < RTW_RX_HDR_A3\)\n\t\treturn NULL;\n\ttype = /type = /'
 mutant "accessor: BSSID of a control frame" $H \
 	's/if \(type != RTW_RX_FTYPE_MGMT && type != RTW_RX_FTYPE_DATA\)\n\t\treturn NULL;\n//'
+mutant "action: action code of a one-byte body read" $H \
+	's/return body_len >= 2 && body_len >= rtw_rx_action_min_body/return body_len >= rtw_rx_action_min_body/'
+mutant "action: fixed part of the category not required" $H \
+	's/return body_len >= 2 && body_len >= rtw_rx_action_min_body\(body\[0\], body\[1\]\);/return body_len >= 2;/'
 
 R=rtw_rx_radiotap.h
 mutant "radiotap: RX flags not aligned" $R \
