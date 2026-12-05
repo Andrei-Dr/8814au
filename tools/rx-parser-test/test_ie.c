@@ -708,6 +708,26 @@ static void test_sec_types_kept(void)
 	CHECK(rtw_p2p_sec_types_kept(0, 0) == 0, "nothing listed, no room");
 }
 
+/* a saved element is whole when its length byte stays inside what was saved */
+static void test_ie_whole(void)
+{
+	u8 src[2 + 255];
+	u32 n, len;
+	u8 *b;
+
+	memset(src, 0x33, sizeof(src));
+	src[0] = 221;
+	CHECK(!rtw_ie_whole(NULL, 0) && !rtw_ie_whole(NULL, 16), "no buffer");
+	for (len = 0; len <= 255; len += len < 4 ? 1 : 83) {
+		src[1] = (u8)len;
+		for (n = 0; n <= 2 + len + 1 && n <= sizeof(src); n++) {
+			b = t_exact(src, n);
+			CHECK(rtw_ie_whole(b, n) == (n >= 2 + len), "element of %u bytes saved as %u", len, n);
+			t_exact_free(b, n);
+		}
+	}
+}
+
 /* beacon data of exactly n bytes, the first of src */
 static int bcn_data_ok(const u8 *src, int n, u32 max_len)
 {
@@ -777,6 +797,7 @@ void test_ie(unsigned long iters, u64 seed)
 	test_bcn_ie_min_len();
 	test_sec_types_kept();
 	test_bcn_data();
+	test_ie_whole();
 	test_ie_random(iters / 4 + 3000, &r);
 	test_auth_challenge(iters / 4 + 3000, &r);
 }

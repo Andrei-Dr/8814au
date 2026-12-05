@@ -416,6 +416,12 @@ mutant "shared key: challenge length not checked" $I \
 	's/\treturn ie\.len == chg_len && memcmp/\treturn memcmp/'
 mutant "shared key: challenge bytes not compared" $I \
 	's/\treturn ie\.len == chg_len && memcmp\(ie\.data, chg, chg_len\) == 0;/\treturn ie.len == chg_len;/'
+mutant "saved element: length byte read from a buffer without one" $I \
+	's/return buf && len >= 2 && 2u \+ buf\[1\] <= len;/return buf \&\& 2u + buf[1] <= len;/'
+mutant "saved element: longer than what was saved accepted" $I \
+	's/return buf && len >= 2 && 2u \+ buf\[1\] <= len;/return buf \&\& len >= 2;/'
+mutant "saved element: its header not counted" $I \
+	's/return buf && len >= 2 && 2u \+ buf\[1\] <= len;/return buf \&\& len >= 2 \&\& buf[1] <= len;/'
 mutant "prefix: compared in a body shorter than it" $I \
 	's/return len >= n && !memcmp\(body, prefix, n\);/return !memcmp(body, prefix, n);/'
 mutant "prefix: found whatever the bytes" $I \

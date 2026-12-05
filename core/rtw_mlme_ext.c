@@ -8208,8 +8208,14 @@ void issue_probersp(_adapter *padapter, unsigned char *da, u8 is_valid_p2p_probe
 	if ((pmlmeinfo->state & 0x03) == WIFI_FW_AP_STATE) {
 		pwps_ie = rtw_get_wps_ie(cur_network->IEs + _FIXED_IE_LENGTH_, cur_network->IELength - _FIXED_IE_LENGTH_, NULL, &wps_ielen);
 
-		/* inerset & update wps_probe_resp_ie */
-		if ((pmlmepriv->wps_probe_resp_ie != NULL) && pwps_ie && (wps_ielen > 0)) {
+		/*
+		 * inerset & update wps_probe_resp_ie: it is copied below by
+		 * the length its second byte states, so only an element that
+		 * lies inside what was saved (the legacy hostapd ioctl saves
+		 * whatever it was handed)
+		 */
+		if (rtw_ie_whole(pmlmepriv->wps_probe_resp_ie, pmlmepriv->wps_probe_resp_ie_len)
+		    && pwps_ie && (wps_ielen > 0)) {
 			uint wps_offset, remainder_ielen;
 			u8 *premainder_ie;
 

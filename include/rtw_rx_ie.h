@@ -85,6 +85,17 @@ static inline int rtw_ie_find(const u8 *buf, u32 len, u8 id, const u8 *oui, u32 
 }
 
 /*
+ * 1 when a buffer of len bytes starts with a whole element: its ID and
+ * length bytes and the body the length byte states. An element that was
+ * saved as handed over is copied on by that length byte, which need not
+ * agree with how much was saved.
+ */
+static inline int rtw_ie_whole(const u8 *buf, u32 len)
+{
+	return buf && len >= 2 && 2u + buf[1] <= len;
+}
+
+/*
  * 1 when a body of len bytes starts with the n bytes at prefix: an OUI, or
  * an OUI with the type and subtype behind it. A vendor element need not be
  * as long as what it is compared with.
