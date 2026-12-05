@@ -2510,6 +2510,44 @@ static void rtw_cfg80211_fill_mesh_only_sta_info(struct mesh_plink_ent *plink, s
 }
 #endif /* CONFIG_RTW_MESH */
 
+/*
+ * What get_station and dump_station report about one peer: both go through
+ * here, so a field is never in one answer and missing from the other.
+ * psta is NULL for a mesh peer link that has no station entry yet.
+ */
+static void rtw_cfg80211_fill_sta_info(_adapter *padapter, struct sta_info *psta,
+	struct station_info *sinfo)
+{
+	struct mlme_priv *pmlmepriv = &padapter->mlmepriv;
+	bool sta_linked = check_fwstate(pmlmepriv, WIFI_STATION_STATE)
+		&& check_fwstate(pmlmepriv, _FW_LINKED);
+
+	/* for infra./P2PClient mode: the only peer is the AP */
+	if (sta_linked) {
+		sinfo->filled |= STATION_INFO_SIGNAL;
+		sinfo->signal = translate_percentage_to_dbm(padapter->recvpriv.signal_strength);
+
+		sinfo->filled |= STATION_INFO_TX_BITRATE;
+		sinfo->txrate.legacy = rtw_get_cur_max_rate(padapter);
+	}
+
+	if (!psta)
+		return;
+
+	if (!sta_linked) {
+		sinfo->filled |= STATION_INFO_SIGNAL;
+		sinfo->signal = translate_percentage_to_dbm(psta->cmn.rssi_stat.rssi);
+	}
+	sinfo->filled |= STATION_INFO_INACTIVE_TIME;
+	sinfo->inactive_time = rtw_get_passing_time_ms(psta->sta_stats.last_rx_time);
+	sinfo->filled |= STATION_INFO_RX_PACKETS;
+	sinfo->rx_packets = sta_rx_data_pkts(psta);
+	sinfo->filled |= STATION_INFO_TX_PACKETS;
+	sinfo->tx_packets = psta->sta_stats.tx_pkts;
+	sinfo->filled |= STATION_INFO_TX_FAILED;
+	sinfo->tx_failed = psta->sta_stats.tx_fail_cnt;
+}
+
 static int cfg80211_rtw_get_station(struct wiphy *wiphy,
 	struct net_device *ndev,
 #if (LINUX_VERSION_CODE < KERNEL_VERSION(3, 16, 0))
@@ -2572,30 +2610,9 @@ static int cfg80211_rtw_get_station(struct wiphy *wiphy,
 			ret = -ENOENT;
 			goto exit;
 		}
-
-		sinfo->filled |= STATION_INFO_SIGNAL;
-		sinfo->signal = translate_percentage_to_dbm(padapter->recvpriv.signal_strength);
-
-		sinfo->filled |= STATION_INFO_TX_BITRATE;
-		sinfo->txrate.legacy = rtw_get_cur_max_rate(padapter);
 	}
 
-	if (psta) {
-		if (check_fwstate(pmlmepriv, WIFI_STATION_STATE) == _FALSE
-			|| check_fwstate(pmlmepriv, _FW_LINKED) == _FALSE
-		) {
-			sinfo->filled |= STATION_INFO_SIGNAL;
-			sinfo->signal = translate_percentage_to_dbm(psta->cmn.rssi_stat.rssi);
-		}
-		sinfo->filled |= STATION_INFO_INACTIVE_TIME;
-		sinfo->inactive_time = rtw_get_passing_time_ms(psta->sta_stats.last_rx_time);
-		sinfo->filled |= STATION_INFO_RX_PACKETS;
-		sinfo->rx_packets = sta_rx_data_pkts(psta);
-		sinfo->filled |= STATION_INFO_TX_PACKETS;
-		sinfo->tx_packets = psta->sta_stats.tx_pkts;
-		sinfo->filled |= STATION_INFO_TX_FAILED;
-		sinfo->tx_failed = psta->sta_stats.tx_fail_cnt;
-	}
+	rtw_cfg80211_fill_sta_info(padapter, psta, sinfo);
 
 #ifdef CONFIG_RTW_MESH
 	if (MLME_IS_MESH(padapter))
@@ -6240,12 +6257,7 @@ static int	cfg80211_rtw_dump_station(struct wiphy *wiphy, struct net_device *nde
 
 	sinfo->filled = 0;
 
-	if (psta) {
-		sinfo->filled |= STATION_INFO_SIGNAL;
-		sinfo->signal = translate_percentage_to_dbm(psta->cmn.rssi_stat.rssi);
-		sinfo->filled |= STATION_INFO_INACTIVE_TIME;
-		sinfo->inactive_time = rtw_get_passing_time_ms(psta->sta_stats.last_rx_time);
-	}
+	rtw_cfg80211_fill_sta_info(padapter, psta, sinfo);
 
 #ifdef CONFIG_RTW_MESH
 	if (MLME_IS_MESH(padapter))
