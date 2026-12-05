@@ -126,6 +126,7 @@ Every measured change on the main branch that the test log compares within one s
 | Injected frames with a malformed radiotap header (length below 8 or past the frame) or that are too large are dropped and counted in `tx_dropped`; a radiotap length below 8 used to hang the CPU | f33a1aa |
 | An injected frame refused because TX is disabled counts in `tx_dropped`, not as sent (code review only) | 3bb3676 |
 | Monitor frames that never reach the network stack (radiotap fill failure, full backlog) count as `rx_dropped`, not as received (backlog drop: code review only) | 0ce4099, b0b483f |
+| The interface's `rx_packets` and `rx_bytes` count what was handed to the network stack, one per MSDU in Ethernet frame bytes: no management frames, an A-MSDU by its subframes, and a frame a full backlog refuses is dropped, not received (code review only) | 24dec98 |
 | Radiotap carries the signal of each RX chain (one extended presence word per chain, the layout mac80211 uses) and leaves the signal out rather than report 0 dBm | 64cb723, 10ced75, 382ec16 |
 | Injection through a monitor interface added with `iw ... type monitor` is memory safe and shares the bounded entry of the primary interface (code review only) | eb9b986, 40d6ada, 7ff2994 |
 | Injected frames honor radiotap: the frame's own sequence number, no hardware retries unless `DATA_RETRIES` asks, and the requested `RATE`/`MCS`/`VHT` with width and coding (no rate fallback); verified on air with a second radio | 48a23d7, 4c5ef48, 384d2a3, aaf7b4a |
