@@ -1949,7 +1949,14 @@ int rtw_check_beacon_data(_adapter *padapter, u8 *pbuf,  int len)
 		return _FAIL;
 
 
-	if (len > MAX_IE_SZ)
+	/*
+	 * Timestamp, beacon interval and capability come first and are read
+	 * below whatever the length says, and every element is searched in
+	 * the length minus those 12 bytes. Data shorter than that has
+	 * neither (a caller that subtracts a header of its own can hand in
+	 * a negative length too).
+	 */
+	if (len < _BEACON_IE_OFFSET_ || len > MAX_IE_SZ)
 		return _FAIL;
 
 	pbss_network->IELength = len;
