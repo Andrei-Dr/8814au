@@ -37,6 +37,7 @@
 #define STATION_INFO_TX_BITRATE		BIT(NL80211_STA_INFO_TX_BITRATE)
 #define STATION_INFO_RX_PACKETS		BIT(NL80211_STA_INFO_RX_PACKETS)
 #define STATION_INFO_TX_PACKETS		BIT(NL80211_STA_INFO_TX_PACKETS)
+#define STATION_INFO_TX_RETRIES		BIT(NL80211_STA_INFO_TX_RETRIES)
 #define STATION_INFO_TX_FAILED		BIT(NL80211_STA_INFO_TX_FAILED)
 #define STATION_INFO_LOCAL_PM		BIT(NL80211_STA_INFO_LOCAL_PM)
 #define STATION_INFO_PEER_PM		BIT(NL80211_STA_INFO_PEER_PM)
@@ -2597,6 +2598,9 @@ static void rtw_cfg80211_fill_sta_info(_adapter *padapter, struct sta_info *psta
 	struct station_info *sinfo)
 {
 	struct mlme_priv *pmlmepriv = &padapter->mlmepriv;
+	struct rtw_sta_tx_report rpt;
+	u8 mac[ETH_ALEN];
+	u8 valid;
 	bool sta_linked = check_fwstate(pmlmepriv, WIFI_STATION_STATE)
 		&& check_fwstate(pmlmepriv, _FW_LINKED);
 
@@ -2620,8 +2624,22 @@ static void rtw_cfg80211_fill_sta_info(_adapter *padapter, struct sta_info *psta
 	sinfo->rx_packets = sta_rx_data_pkts(psta);
 	sinfo->filled |= STATION_INFO_TX_PACKETS;
 	sinfo->tx_packets = psta->sta_stats.tx_pkts;
-	sinfo->filled |= STATION_INFO_TX_FAILED;
-	sinfo->tx_failed = psta->sta_stats.tx_fail_cnt;
+
+	/*
+	 * Frames the firmware retransmitted and gave up on, asked from it
+	 * here (at most once a second, see rtw_sta_tx_report()). Each is
+	 * left out until the firmware has reported it once for this station.
+	 */
+	_rtw_memcpy(mac, psta->cmn.mac_addr, ETH_ALEN);
+	valid = rtw_sta_tx_report(padapter, mac, &rpt);
+	if (valid & RTW_TXRPT_GOT_RETRY) {
+		sinfo->filled |= STATION_INFO_TX_RETRIES;
+		sinfo->tx_retries = (u32)rpt.retry;
+	}
+	if (valid & RTW_TXRPT_GOT_COUNTS) {
+		sinfo->filled |= STATION_INFO_TX_FAILED;
+		sinfo->tx_failed = (u32)rpt.fail;
+	}
 }
 
 static int cfg80211_rtw_get_station(struct wiphy *wiphy,
