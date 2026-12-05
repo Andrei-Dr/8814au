@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * The element and attribute getters of core/rtw_ieee80211.c, built from the
+ * The element and attribute getters of core/rtw_ieee80211.c, and the two
+ * parsers of that file that read a width and an action code, built from the
  * driver's source (getters_extract.h): known answers at the edges of the
  * buffer they are given. Every buffer is exactly as long as the length the
  * getter is handed, so a byte read past it trips the address sanitizer.
@@ -282,6 +283,146 @@ static void test_p2p_merge(void)
 	t_exact_free(b, n);
 }
 
+/* channel, width and offset of the elements in src, from a buffer of exactly n bytes */
+static void chbw(const u8 *src, u32 n, u8 ht, u8 vht, u8 *ch, u8 *bw, u8 *offset)
+{
+	u8 *b = t_exact(src, n);
+
+	*ch = *bw = *offset = 0xee;
+	rtw_ies_get_chbw(b, (int)n, ch, bw, offset, ht, vht);
+	t_exact_free(b, n);
+}
+
+static void test_chbw(void)
+{
+	static const u8 ds6[] = { 6 };
+	u8 src[128], cap[26] = { 0 }, op[22] = { 0 }, vop[5] = { 0 };
+	u8 ch, bw, offset;
+	u32 n, n_cap;
+
+	/* a DSSS parameter set alone */
+	n = put_ie(src, 0, _DSSET_IE_, ds6, 1);
+	chbw(src, n, 1, 1, &ch, &bw, &offset);
+	CHECK(ch == 6 && bw == CHANNEL_WIDTH_20 && offset == HAL_PRIME_CHNL_OFFSET_DONT_CARE,
+	      "DSSS only: %u %u %u", ch, bw, offset);
+	chbw(src, 0, 1, 1, &ch, &bw, &offset);
+	CHECK(ch == 0 && bw == CHANNEL_WIDTH_20 && offset == HAL_PRIME_CHNL_OFFSET_DONT_CARE,
+	      "no elements: %u %u %u", ch, bw, offset);
+
+	/* 40 MHz: the capability allows it, the operation element says it and where */
+	cap[0] = 0x02;			/* supported channel width set */
+	op[0] = 6;
+	op[1] = 0x04 | SCA;		/* any width, secondary channel above */
+	n_cap = put_ie(src, n, EID_HTCapability, cap, sizeof(cap));
+	n = put_ie(src, n_cap, EID_HTInfo, op, sizeof(op));
+	chbw(src, n, 1, 0, &ch, &bw, &offset);
+	CHECK(ch == 6 && bw == CHANNEL_WIDTH_40 && offset == HAL_PRIME_CHNL_OFFSET_LOWER,
+	      "40 MHz above: %u %u %u", ch, bw, offset);
+	chbw(src, n, 0, 0, &ch, &bw, &offset);
+	CHECK(ch == 6 && bw == CHANNEL_WIDTH_20 && offset == HAL_PRIME_CHNL_OFFSET_DONT_CARE,
+	      "HT not asked for: %u %u %u", ch, bw, offset);
+	op[1] = 0x04 | SCB;
+	put_ie(src, n_cap, EID_HTInfo, op, sizeof(op));
+	chbw(src, n, 1, 0, &ch, &bw, &offset);
+	CHECK(bw == CHANNEL_WIDTH_40 && offset == HAL_PRIME_CHNL_OFFSET_UPPER, "40 MHz below: %u %u", bw, offset);
+	op[1] = SCA;			/* 20 MHz only, whatever the capability */
+	put_ie(src, n_cap, EID_HTInfo, op, sizeof(op));
+	chbw(src, n, 1, 0, &ch, &bw, &offset);
+	CHECK(bw == CHANNEL_WIDTH_20 && offset == HAL_PRIME_CHNL_OFFSET_DONT_CARE, "20 MHz only: %u %u", bw, offset);
+
+	/* 80 MHz from the VHT operation element, when asked for */
+	op[1] = 0x04 | SCA;
+	put_ie(src, n_cap, EID_HTInfo, op, sizeof(op));
+	vop[0] = 1;
+	n = put_ie(src, n, EID_VHTOperation, vop, sizeof(vop));
+	chbw(src, n, 1, 1, &ch, &bw, &offset);
+	CHECK(bw == CHANNEL_WIDTH_80 && offset == HAL_PRIME_CHNL_OFFSET_LOWER, "80 MHz: %u %u", bw, offset);
+	chbw(src, n, 1, 0, &ch, &bw, &offset);
+	CHECK(bw == CHANNEL_WIDTH_40, "VHT not asked for: %u", bw);
+
+	/* the primary channel of the operation element where there is no DSSS parameter set */
+	op[0] = 11;
+	n = put_ie(src, 0, EID_HTInfo, op, sizeof(op));
+	chbw(src, n, 1, 0, &ch, &bw, &offset);
+	CHECK(ch == 11 && bw == CHANNEL_WIDTH_20, "primary channel: %u %u", ch, bw);
+
+	/*
+	 * An operation element that ends the buffer with 2 bytes is read, with
+	 * 1 byte or none it is not: its second byte, and for an empty one the
+	 * first, would be the byte behind the buffer.
+	 */
+	op[0] = 6;
+	n_cap = put_ie(src, 0, _DSSET_IE_, ds6, 1);
+	n_cap = put_ie(src, n_cap, EID_HTCapability, cap, sizeof(cap));
+	n = put_ie(src, n_cap, EID_HTInfo, op, 2);
+	chbw(src, n, 1, 1, &ch, &bw, &offset);
+	CHECK(ch == 6 && bw == CHANNEL_WIDTH_40 && offset == HAL_PRIME_CHNL_OFFSET_LOWER,
+	      "operation element of 2 bytes: %u %u %u", ch, bw, offset);
+	n = put_ie(src, n_cap, EID_HTInfo, op, 1);
+	chbw(src, n, 1, 1, &ch, &bw, &offset);
+	CHECK(ch == 6 && bw == CHANNEL_WIDTH_40 && offset == HAL_PRIME_CHNL_OFFSET_DONT_CARE,
+	      "operation element of 1 byte: %u %u %u", ch, bw, offset);
+	n = put_ie(src, n_cap, EID_HTInfo, op, 0);
+	chbw(src, n, 1, 1, &ch, &bw, &offset);
+	CHECK(ch == 6 && bw == CHANNEL_WIDTH_40 && offset == HAL_PRIME_CHNL_OFFSET_DONT_CARE,
+	      "empty operation element: %u %u %u", ch, bw, offset);
+	/* and it gives no primary channel either */
+	n = put_ie(src, 0, EID_HTInfo, op, 1);
+	chbw(src, n, 1, 1, &ch, &bw, &offset);
+	CHECK(ch == 0 && bw == CHANNEL_WIDTH_20, "1 byte, no DSSS parameter set: %u %u", ch, bw);
+	n = put_ie(src, 0, EID_HTInfo, op, 0);
+	chbw(src, n, 1, 1, &ch, &bw, &offset);
+	CHECK(ch == 0 && bw == CHANNEL_WIDTH_20, "empty, no DSSS parameter set: %u %u", ch, bw);
+}
+
+/* the answer of rtw_action_frame_parse() for the first n bytes of src, from a buffer of exactly n bytes */
+static int action_parse(const u8 *src, u32 n, u8 *category, u8 *action)
+{
+	u8 *b = t_exact(src, n);
+	int r;
+
+	*category = *action = 0xee;
+	r = rtw_action_frame_parse(b, n, category, action);
+	t_exact_free(b, n);
+	return r;
+}
+
+static void test_action_parse(void)
+{
+	u8 src[32] = { 0xd0, 0x00 };	/* action */
+	u8 c, a;
+	u32 n;
+
+	src[24] = 4;	/* public */
+	src[25] = 9;	/* vendor specific */
+
+	/* no frame, a cut header, a header alone: nothing behind it is read */
+	for (n = 0; n <= 24; n++)
+		CHECK(action_parse(src, n, &c, &a) == _FALSE && c == 0xee && a == 0xee, "%u bytes", n);
+	/* the category alone is not enough where the category has an action code */
+	CHECK(action_parse(src, 25, &c, &a) == _FALSE && c == 0xee && a == 0xee, "category without an action code");
+	CHECK(action_parse(src, 26, &c, &a) == _TRUE && c == 4 && a == 9, "category and action code: %u %u", c, a);
+	CHECK(action_parse(src, 32, &c, &a) == _TRUE && c == 4 && a == 9, "longer body: %u %u", c, a);
+	CHECK(rtw_action_frame_parse(src, 26, NULL, NULL) == _TRUE, "nobody asks for the fields");
+
+	/* the Wi-Fi Direct category has none: the answer says so */
+	src[24] = RTW_WLAN_CATEGORY_P2P;
+	CHECK(action_parse(src, 24, &c, &a) == _FALSE, "Wi-Fi Direct, no body");
+	CHECK(action_parse(src, 25, &c, &a) == _TRUE && c == RTW_WLAN_CATEGORY_P2P && a == ACT_PUBLIC_MAX,
+	      "Wi-Fi Direct, one byte: %u %u", c, a);
+	CHECK(action_parse(src, 26, &c, &a) == _TRUE && c == RTW_WLAN_CATEGORY_P2P && a == ACT_PUBLIC_MAX,
+	      "Wi-Fi Direct, two bytes: %u %u", c, a);
+
+	/* other frames are no action frames, whatever their length */
+	src[24] = 4;
+	src[0] = 0x80;	/* beacon */
+	CHECK(action_parse(src, 32, &c, &a) == _FALSE && c == 0xee, "beacon");
+	src[0] = 0xd8;	/* a data frame with the subtype bits of an action frame */
+	CHECK(action_parse(src, 32, &c, &a) == _FALSE && c == 0xee, "data frame");
+	src[0] = 0xe0;	/* action no ack */
+	CHECK(action_parse(src, 32, &c, &a) == _FALSE && c == 0xee, "action no ack");
+}
+
 void test_getters(void)
 {
 	test_get_ie();
@@ -289,4 +430,6 @@ void test_getters(void)
 	test_wpa_sec_wapi();
 	test_vendor_attrs();
 	test_p2p_merge();
+	test_chbw();
+	test_action_parse();
 }

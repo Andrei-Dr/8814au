@@ -75,14 +75,24 @@ wep_extract.h: $(CORE)/rtw_security.c
 	@grep -q '^static int wep_icv_ok' $@ && grep -q '^static void arcfour_init' $@ || { echo "wep_extract.h: markers not found in $<"; rm -f $@; exit 1; }
 
 # The element and attribute getters of the driver, cut out of their source
-# file whole, in source order, with the OUIs they search for. The constants
-# of getters_shim.h are checked against the headers that define them.
+# file whole, in source order, with the OUIs they search for; behind them the
+# two parsers of the same file that take a width and an action code from a
+# length somebody else chose. The constants of getters_shim.h are checked
+# against the headers that define them, and the field macros those two use
+# are cut out of the driver's headers (GETTER_MACROS), not copied.
 GETTERS := rtw_get_ie rtw_get_ie_ex_n rtw_get_wpa_ie rtw_get_wpa2_ie rtw_get_wapi_ie_n \
 	rtw_get_sec_ie_n rtw_vendor_ie_attrs rtw_get_vendor_ie rtw_get_attr_of_run rtw_get_vendor_attr \
 	rtw_get_wps_ie_n rtw_get_wps_attr_n rtw_get_wps_attr_content_n rtw_get_p2p_merged_ies_len \
 	rtw_p2p_merge_ies rtw_get_p2p_ie_n rtw_get_p2p_attr_n rtw_get_p2p_attr_content_n \
-	rtw_get_p2p_attr_content_from_attrs_n rtw_get_wfd_ie_n rtw_get_wfd_attr_n rtw_get_wfd_attr_content_n
-getters_extract.h: $(CORE)/rtw_ieee80211.c getters_shim.h
+	rtw_get_p2p_attr_content_from_attrs_n rtw_get_wfd_ie_n rtw_get_wfd_attr_n rtw_get_wfd_attr_content_n \
+	rtw_ies_get_chbw rtw_action_frame_parse
+GETTER_MACROS := BIT_LEN_MASK_8 LE_P1BYTE_TO_HOST_1BYTE LE_BITS_TO_1BYTE GET_HT_CAP_ELE_CHL_WIDTH \
+	GET_HT_OP_ELE_PRI_CHL GET_HT_OP_ELE_2ND_CHL_OFFSET GET_HT_OP_ELE_STA_CHL_WIDTH \
+	GET_VHT_OPERATION_ELE_CHL_WIDTH HAL_PRIME_CHNL_OFFSET_DONT_CARE HAL_PRIME_CHNL_OFFSET_LOWER \
+	HAL_PRIME_CHNL_OFFSET_UPPER _DSSET_IE_ RTW_IEEE80211_FCTL_FTYPE RTW_IEEE80211_FCTL_STYPE \
+	RTW_IEEE80211_FTYPE_MGMT RTW_IEEE80211_STYPE_ACTION
+GETTER_MACRO_HDRS := $(addprefix $(PARSER_INC)/,basic_types.h rtw_ht.h rtw_vht.h rtw_rf.h wifi.h ieee80211.h)
+getters_extract.h: $(CORE)/rtw_ieee80211.c getters_shim.h $(GETTER_MACRO_HDRS) $(PARSER_INC)/cmn_info/rtw_sta_info.h
 	@for c in 'MAX_IE_SZ[[:space:]]+768 wlan_bssdef.h' '_WPA_IE_ID_[[:space:]]+0xdd rtw_security.h' \
 	          '_WPA2_IE_ID_[[:space:]]+0x30 rtw_security.h' '_WAPI_IE_[[:space:]]+68 wifi.h' \
 	          '_VENDOR_SPECIFIC_IE_[[:space:]]+221 wifi.h' '_TIMESTAMP_[[:space:]]+8 wifi.h' \
@@ -90,13 +100,26 @@ getters_extract.h: $(CORE)/rtw_ieee80211.c getters_shim.h
 	          'WLAN_EID_VENDOR_SPECIFIC[[:space:]]+221 ieee80211.h'; do \
 		set -- $$c; grep -Eq "^#define[[:space:]]+$$1([[:space:]]|$$)" $(PARSER_INC)/$$2 || \
 			{ echo "getters_shim.h: $$1 differs from $$2"; exit 1; }; done
+	@for c in 'EID_HTCapability 45 wifi.h' 'EID_HTInfo 61 wifi.h' 'EID_VHTOperation 192 wifi.h' \
+	          'SCA 1 ieee80211.h' 'SCB 3 ieee80211.h' 'RTW_WLAN_CATEGORY_P2P 0x7f ieee80211.h' \
+	          'ACT_PUBLIC_LOCATION_TRACK 15 ieee80211.h' 'CHANNEL_WIDTH_20 0 cmn_info/rtw_sta_info.h' \
+	          'CHANNEL_WIDTH_40 1 cmn_info/rtw_sta_info.h' 'CHANNEL_WIDTH_80 2 cmn_info/rtw_sta_info.h'; do \
+		set -- $$c; grep -Eq "^[[:space:]]*$$1[[:space:]]*=[[:space:]]*$$2[[:space:]]*,"  $(PARSER_INC)/$$3 || \
+			{ echo "getters_shim.h: $$1 differs from $$3"; exit 1; }; done
+	@awk '/ACT_PUBLIC_LOCATION_TRACK = 15,/ { getline; ok = $$1 == "ACT_PUBLIC_MAX" } END { exit !ok }' \
+		$(PARSER_INC)/ieee80211.h || { echo "getters_shim.h: ACT_PUBLIC_MAX is not 16 in ieee80211.h"; exit 1; }
+	awk -v names="$(GETTER_MACROS)" 'BEGIN { n = split(names, a, " "); for (i = 1; i <= n; i++) want[a[i]] = 1 } \
+	     c { print; c = /\\$$/; next } \
+	     /^#define[ \t]/ { s = $$2; sub(/\(.*/, "", s); if ((s in want) && !(s in got)) { print; got[s] = 1; c = /\\$$/ } } \
+	     END { for (k in want) if (!(k in got)) { print "getters_extract.h: macro " k " not found" > "/dev/stderr"; bad = 1 } \
+	           exit bad }' $(GETTER_MACRO_HDRS) > $@ || { rm -f $@; exit 1; }
 	awk -v names="$(GETTERS)" 'BEGIN { n = split(names, a, " "); for (i = 1; i <= n; i++) want[a[i]] = 1 } \
 	     /^static const u8 rtw_(wps|p2p|wfd)_oui\[4\]/ { print; next } \
 	     !p && /^[a-z]/ && !/;[ \t]*$$/ { s = $$0; sub(/\(.*/, "", s); m = split(s, w, /[ *\t]+/); \
 	                                     if (w[m] in want) { p = 1; got[w[m]] = 1 } } \
 	     p { print } p && /^}/ { p = 0; print "" } \
 	     END { for (k in want) if (!(k in got)) { print "getters_extract.h: " k " not found" > "/dev/stderr"; bad = 1 } \
-	           exit bad }' $< > $@ || { rm -f $@; exit 1; }
+	           exit bad }' $< >> $@ || { rm -f $@; exit 1; }
 
 # The set-key guard of the driver, cut out of its source files whole: the
 # cipher a set-key call names, and whether the key handed over is the one in

@@ -20,7 +20,8 @@ fail=0 total=0
 mutant() {
 	name=$1 file=$2 subst=$3
 	total=$((total + 1))
-	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtl8814a_rxparse.h "$inc"/rtw_rx_frame.h "$inc"/rtw_rx_radiotap.h "$inc"/rtw_rx_pn.h "$inc"/rtw_tx_key.h "$inc"/rtw_rx_msdu.h "$inc"/rtw_rx_ie.h "$inc"/rtl8814a_recv.h "$inc"/rtw_rx_agg.h "$inc"/wlan_bssdef.h "$inc"/rtw_security.h "$inc"/wifi.h "$inc"/ieee80211.h "$core"/rtw_security.c "$core"/rtw_ieee80211.c test_txkey.c "$tmp"/ || exit 2
+	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtl8814a_rxparse.h "$inc"/rtw_rx_frame.h "$inc"/rtw_rx_radiotap.h "$inc"/rtw_rx_pn.h "$inc"/rtw_tx_key.h "$inc"/rtw_rx_msdu.h "$inc"/rtw_rx_ie.h "$inc"/rtl8814a_recv.h "$inc"/rtw_rx_agg.h "$inc"/wlan_bssdef.h "$inc"/rtw_security.h "$inc"/wifi.h "$inc"/ieee80211.h "$inc"/basic_types.h "$inc"/rtw_ht.h "$inc"/rtw_vht.h "$inc"/rtw_rf.h "$core"/rtw_security.c "$core"/rtw_ieee80211.c test_txkey.c "$tmp"/ || exit 2
+	mkdir "$tmp"/cmn_info && cp "$inc"/cmn_info/rtw_sta_info.h "$tmp"/cmn_info/ || exit 2
 	perl -0pi -e "$subst" "$tmp/$file"
 	orig=$inc/$file
 	case $file in test_*.c) orig=$file ;; *.c) orig=$core/$file ;; esac
@@ -492,6 +493,16 @@ mutant "getters: merged P2P length counts the OUIs" $G \
 	's/len \+= ie\.len - 4;\n\t\}\n\n\treturn len \+ 4;\t/len += ie.len;\n\t}\n\n\treturn len + 4;\t/'
 mutant "getters: merged P2P attributes copied with the OUIs" $G \
 	's/\t\t\t\tmerge_ie \+= ie\.len - 4;/\t\t\t\tmerge_ie += ie.len;/'
+mutant "width: taken from an HT operation element of one byte" $G \
+	's/if \(ht_op_ie && ht_op_ielen >= 2\) \{/if (ht_op_ie \&\& ht_op_ielen) {/'
+mutant "width: primary channel taken from an empty HT operation element" $G \
+	's/if \(ht_op_ie && ht_op_ielen >= 2\) \{/if (ht_op_ie) {/'
+mutant "action frame: category read from a frame that ends with its header" $G \
+	's/\tif \(frame_len < sizeof\(struct rtw_ieee80211_hdr_3addr\) \+ 1\)\n\t\treturn _FALSE;\n//'
+mutant "action frame: action code read from a body of one byte" $G \
+	's/\t\tif \(frame_len < sizeof\(struct rtw_ieee80211_hdr_3addr\) \+ 2\)\n\t\t\treturn _FALSE;\n//'
+mutant "action frame: a Wi-Fi Direct frame needs an action code" $G \
+	's/\tcase RTW_WLAN_CATEGORY_P2P: \/\* vendor-specific \*\/\n\t\tbreak;\n//'
 
 W=rtw_security.c
 mutant "WEP: ICV not compared" $W \
