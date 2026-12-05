@@ -60,16 +60,28 @@ enum rtw_rx_agg_state {
  * keep the vendor's 20K. The vendor's 1 ms timeout ends the transfers of a
  * saturated 80 MHz download at about 35K, 2 ms lets them fill to about 44K.
  * USB 3 keeps the vendor's setting.
+ *
+ * Whatever the tier, the threshold leaves that room in the buffer: the chip
+ * closes a transfer once it has reached the threshold, so the packet that
+ * takes it there comes on top. A transfer longer than the buffer is not an
+ * error to the host. The buffer fills, the rest arrives as the next
+ * transfer, and the RX walk would start that one in the middle of a packet.
+ * So a buffer too small for the tier's threshold gets the pages it has room
+ * for, and one with room for none gets no aggregation.
  */
 static inline u16 rtw_rx_agg_reg_fixed(int usb3, u32 bufsz)
 {
+	u32 pages = bufsz > RTW_RX_AGG_PKT_ROOM ? (bufsz - RTW_RX_AGG_PKT_ROOM) / RTW_RX_AGG_PAGE : 0;
+
+	if (pages == 0)
+		return RTW_RX_AGG_REG_OFF;
 	if (usb3)
-		return 0x0a05; /* dmc agg th 20K */
-	if (bufsz >= 12 * RTW_RX_AGG_PAGE + RTW_RX_AGG_PKT_ROOM)
+		return 0x0a00 | (pages < 5 ? pages : 5); /* dmc agg th 20K */
+	if (pages >= 12)
 		return 0x400c;
-	if (bufsz >= 7 * RTW_RX_AGG_PAGE + RTW_RX_AGG_PKT_ROOM)
+	if (pages >= 7)
 		return 0x2007;
-	return 0x2005; /* dmc agg th 20K */
+	return 0x2000 | (pages < 5 ? pages : 5); /* dmc agg th 20K */
 }
 
 /* the register value of @state, given the fixed setting */

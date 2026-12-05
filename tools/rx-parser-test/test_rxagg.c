@@ -103,6 +103,41 @@ static void test_reg(void)
 	CHECK(rtw_rx_agg_reg_fixed(0, 40286) == 0x2007, "28K threshold at its least buffer");
 	CHECK(rtw_rx_agg_reg_fixed(0, 40285) == 0x2005, "one byte short of the 28K tier");
 	CHECK(rtw_rx_agg_reg_fixed(1, 61440) == 0x0a05, "USB 3 keeps the vendor's setting");
+	CHECK(rtw_rx_agg_reg_fixed(0, 32768) == 0x2005, "the vendor's 32K buffers keep the vendor's 20K");
+	CHECK(rtw_rx_agg_reg_fixed(0, 32094) == 0x2005, "20K threshold at its least buffer");
+
+	/* a buffer too small for the tier: the pages it has room for, or none */
+	CHECK(rtw_rx_agg_reg_fixed(0, 32093) == 0x2004, "one byte short of 20K: %#x", rtw_rx_agg_reg_fixed(0, 32093));
+	CHECK(rtw_rx_agg_reg_fixed(1, 32093) == 0x0a04, "USB 3, one byte short of 20K: %#x", rtw_rx_agg_reg_fixed(1, 32093));
+	CHECK(rtw_rx_agg_reg_fixed(0, 15710) == 0x2001, "room for one page");
+	CHECK(rtw_rx_agg_reg_fixed(0, 15709) == RTW_RX_AGG_REG_OFF, "room for no page");
+	CHECK(rtw_rx_agg_reg_fixed(0, 8192) == RTW_RX_AGG_REG_OFF, "8K buffers: %#x", rtw_rx_agg_reg_fixed(0, 8192));
+	CHECK(rtw_rx_agg_reg_fixed(1, 8192) == RTW_RX_AGG_REG_OFF, "8K buffers on USB 3: %#x", rtw_rx_agg_reg_fixed(1, 8192));
+	CHECK(rtw_rx_agg_reg_fixed(0, 0) == RTW_RX_AGG_REG_OFF, "no buffer");
+	{
+		u32 bufsz, pages, prev[2] = { 0, 0 };
+		int usb3;
+		u16 reg;
+
+		for (bufsz = 0; bufsz <= 131072; bufsz++) {
+			for (usb3 = 0; usb3 <= 1; usb3++) {
+				reg = rtw_rx_agg_reg_fixed(usb3, bufsz);
+				pages = reg & 0xff;
+				/* the threshold plus one more packet fits */
+				if (pages && pages * RTW_RX_AGG_PAGE + RTW_RX_AGG_PKT_ROOM > bufsz) {
+					CHECK(0, "usb3 %d bufsz %u: %#x does not fit", usb3, bufsz, reg);
+					return;
+				}
+				/* a timeout whenever there is a size, and never a smaller threshold for a larger buffer */
+				if ((pages && !(reg >> 8)) || pages < prev[usb3] || pages > (usb3 ? 5u : 12u)) {
+					CHECK(0, "usb3 %d bufsz %u: %#x after %u pages", usb3, bufsz, reg, prev[usb3]);
+					return;
+				}
+				prev[usb3] = pages;
+			}
+		}
+		CHECK(prev[0] == 12 && prev[1] == 5, "largest thresholds %u and %u pages", prev[0], prev[1]);
+	}
 
 	CHECK(rtw_rx_agg_reg_of(RTW_RX_AGG_ACTIVE, 0x400c) == 0x400c, "active is the fixed setting");
 	CHECK((rtw_rx_agg_reg_of(RTW_RX_AGG_IDLE, 0x400c) & 0xff) == 0, "idle has no size threshold");
