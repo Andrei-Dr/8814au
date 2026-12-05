@@ -2462,7 +2462,7 @@ u32 rtw_sec_read_cam(_adapter *adapter, u8 addr)
 	u8 timeout = 0;
 	u8 sr = 0;
 
-	_enter_critical_mutex(mutex, NULL);
+	_enter_critical_mutex_lock(mutex, NULL);
 
 	rtw_write32(adapter, REG_CAMCMD, CAM_POLLINIG | addr);
 
@@ -2504,7 +2504,7 @@ void rtw_sec_write_cam(_adapter *adapter, u8 addr, u32 wdata)
 	u8 timeout = 0;
 	u8 sr = 0;
 
-	_enter_critical_mutex(mutex, NULL);
+	_enter_critical_mutex_lock(mutex, NULL);
 
 	rtw_write32(adapter, REG_CAMWRITE, wdata);
 	rtw_write32(adapter, REG_CAMCMD, CAM_POLLINIG | CAM_WRITE | addr);
