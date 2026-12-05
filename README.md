@@ -61,7 +61,7 @@ xychart-beta
 40 pings after 10 s of quiet, mean of 3 interleaved rounds per build. Each pair measured in one session, ms: 3.33 → 4.24 (48K fixed, n=3); 4.46 → 1.83 (adaptive, n=3).
 
 <details>
-<summary><b>All measured changes</b> (31 rows)</summary>
+<summary><b>All measured changes</b> (32 rows)</summary>
 
 | Area | Change | Before | After | Difference | n (before / after) | Evidence |
 |:---|:---|:---|:---|:---|:---|:---|
@@ -96,6 +96,7 @@ xychart-beta
 | Station download | RX aggregation up to 48K per USB transfer | 22.17 MB/s; 3.33 ms idle ping (min) | 24.66 MB/s; 4.24 ms idle ping (min) | +11.2% MB/s; +0.9 ms idle ping (min) | 3 / 3 | Same-session A/B, 3 interleaved rounds, HTTP download with a sha256 check, CPU 99-100% in both; it also raised the idle ping (full table) |
 | Monitor capture | RX aggregation up to 48K (as above), tcpdump under a downlink flood | 98.4% CPU; 11,955-20,308 drops; 1,529 USB IRQ/s | 90.9% CPU; 333-3,725 drops; 1,093 USB IRQ/s | -7.5 points CPU; 11.5x fewer drops; -28.5% USB IRQ/s | 3 / 3 | 3 interleaved rounds, 20 s tcpdump capture under a downlink flood; frames/s are set by the flood |
 | Idle latency | RX aggregation switched off while the link is idle, back on with traffic | 4.46 ms min; 6.30 ms avg; 24.71 MB/s download | 1.83 ms min; 3.88 ms avg; 24.78 MB/s download | -2.6 ms min; -2.4 ms avg; +0.3% download | 3 / 3 | 3 interleaved rounds, 40 pings after 10 s of quiet; the Before is the 48K build; measured before its review fixes |
+| CPU per received frame | The RX reorder lock is taken without switching bottom halves off and on for every frame of the walk | 41,338 cycles per frame; 24.55 MB/s download | 40,403 cycles per frame; 24.89 MB/s download | -2.3% per frame; +1.4% download | 2 / 2 | 2 interleaved rounds (a third was void: the base arm's download failed), saturated station download; busy cycles per frame from the cost case |
 
 Every measured change on the main branch that the test log compares within one session; repeated or secondary readings of the same comparison are left out. n counts runs per build, or forced calibrations or rounds where the Evidence says so; rows with n = 1 are single runs and read as indications only. A row measured on an earlier form of its commits says so in the Evidence. Values are means unless shown as a range.
 
