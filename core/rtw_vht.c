@@ -1073,6 +1073,17 @@ void rtw_vht_ies_attach(_adapter *padapter, WLAN_BSSID_EX *pnetwork)
 	if (p && ie_len > 0)
 		return;
 
+	/*
+	 * Three elements are appended below: extended capabilities (10
+	 * bytes), VHT capabilities (14) and VHT operation (7). Without room
+	 * for all of them the network stays without VHT.
+	 */
+	if (pnetwork->IELength > MAX_IE_SZ - (10 + 14 + 7)) {
+		RTW_WARN(FUNC_ADPT_FMT" no room for the VHT elements behind %u bytes of elements\n",
+			 FUNC_ADPT_ARG(padapter), pnetwork->IELength);
+		return;
+	}
+
 	rtw_vht_use_default_setting(padapter);
 
 	/* VHT Operation mode notifiy bit in Extended IE (127) */
