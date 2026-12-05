@@ -443,6 +443,31 @@ __inline static void _exit_critical_bh(_lock *plock, _irqL *pirqL)
 	spin_unlock_bh(plock);
 }
 
+/*
+ * _enter_critical_bh() for a caller that almost always runs with bottom
+ * halves off already (the RX walk: NAPI poll, tasklet, a walk holder). It
+ * turns them off only if they are on: toggling them again buys nothing and
+ * costs, since local_bh_enable() is out of line and, on kernels with
+ * CONFIG_TRACE_IRQFLAGS, masks and unmasks interrupts through the tracer.
+ * *pirqL records the form taken: _exit_critical_bh_lazy() needs the same one.
+ */
+__inline static void _enter_critical_bh_lazy(_lock *plock, _irqL *pirqL)
+{
+	*pirqL = softirq_count();
+	if (*pirqL)
+		spin_lock(plock);
+	else
+		spin_lock_bh(plock);
+}
+
+__inline static void _exit_critical_bh_lazy(_lock *plock, _irqL *pirqL)
+{
+	if (*pirqL)
+		spin_unlock(plock);
+	else
+		spin_unlock_bh(plock);
+}
+
 __inline static void enter_critical_bh(_lock *plock)
 {
 	spin_lock_bh(plock);

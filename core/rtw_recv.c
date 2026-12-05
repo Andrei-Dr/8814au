@@ -3776,11 +3776,12 @@ static int recv_indicatepkt_reorder(_adapter *padapter, union recv_frame *prfram
 
 	DBG_COUNTER(padapter->rx_logs.core_rx_post_indicate_reoder);
 
-	_enter_critical_bh(&ppending_recvframe_queue->lock, &irql);
+	/* the RX walk runs with bottom halves off: the lock needs no toggle of them */
+	_enter_critical_bh_lazy(&ppending_recvframe_queue->lock, &irql);
 
 	/* ended since the check above, outside the RX walk: the queue is delivered, go straight on */
 	if (preorder_ctrl->enable == _FALSE) {
-		_exit_critical_bh(&ppending_recvframe_queue->lock, &irql);
+		_exit_critical_bh_lazy(&ppending_recvframe_queue->lock, &irql);
 		goto _success_exit;
 	}
 
@@ -3809,7 +3810,7 @@ static int recv_indicatepkt_reorder(_adapter *padapter, union recv_frame *prfram
 #if 0
 		rtw_recv_indicatepkt(padapter, prframe);
 
-		_exit_critical_bh(&ppending_recvframe_queue->lock, &irql);
+		_exit_critical_bh_lazy(&ppending_recvframe_queue->lock, &irql);
 
 		goto _success_exit;
 #else
@@ -3847,10 +3848,10 @@ static int recv_indicatepkt_reorder(_adapter *padapter, union recv_frame *prfram
 			preorder_ctrl->bReorderWaiting = _TRUE;
 			_set_timer(&preorder_ctrl->reordering_ctrl_timer, REORDER_WAIT_TIME);
 		}
-		_exit_critical_bh(&ppending_recvframe_queue->lock, &irql);
+		_exit_critical_bh_lazy(&ppending_recvframe_queue->lock, &irql);
 	} else {
 		preorder_ctrl->bReorderWaiting = _FALSE;
-		_exit_critical_bh(&ppending_recvframe_queue->lock, &irql);
+		_exit_critical_bh_lazy(&ppending_recvframe_queue->lock, &irql);
 		_cancel_timer_ex(&preorder_ctrl->reordering_ctrl_timer);
 	}
 
@@ -3862,7 +3863,7 @@ _success_exit:
 
 _err_exit:
 
-	_exit_critical_bh(&ppending_recvframe_queue->lock, &irql);
+	_exit_critical_bh_lazy(&ppending_recvframe_queue->lock, &irql);
 
 	return _FAIL;
 }
