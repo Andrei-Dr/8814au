@@ -2656,7 +2656,8 @@ int rtw_get_bcn_keys(ADAPTER *Adapter, u8 *pframe, u32 packet_len,
 	} else if (capability & BIT(4))
 		recv_beacon->encryp_protocol = ENCRYP_PROTOCOL_WEP;
 
-	if (elems.tim && elems.tim_len) {
+	/* the DTIM period is the second byte of the element */
+	if (elems.tim && elems.tim_len >= 2) {
 		struct mlme_ext_priv *pmlmeext = &Adapter->mlmeextpriv;
 
 		#ifdef DBG_RX_BCN
