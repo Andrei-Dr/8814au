@@ -235,6 +235,28 @@ static void test_burst(void)
 		CHECK(s.writes == 2, "%u writes", s.writes);
 	}
 
+	/*
+	 * A window that begins before the wrap of the time counter and ends
+	 * after it: its end as a plain sum is a small number, and the time of
+	 * every transfer before the wrap is a large one.
+	 */
+	sim_init(&s, ~0ul - 2 * 200 - 2);
+	sim_go_idle(&s);
+	CHECK(s.now == ~0ul - 2 && s.c.state == RTW_RX_AGG_IDLE, "now %lu state %u", s.now, s.c.state);
+	CHECK(sim_xfers(&s, RTW_RX_AGG_BURST_XFERS) == 1, "32 transfers three ticks before the wrap made no burst");
+	sim_init(&s, ~0ul - 2 * 200 - 2);
+	sim_go_idle(&s);
+	CHECK(sim_xfers(&s, RTW_RX_AGG_BURST_XFERS - 2) == 0, "30 transfers before the wrap");
+	s.now += WINDOW;	/* past the wrap, the window's last tick */
+	CHECK(s.now == 2, "now %lu", s.now);
+	CHECK(sim_xfers(&s, 1) == 0, "31 so far");
+	CHECK(sim_xfers(&s, 1) == 1, "the 32nd, after the wrap and within the window, made no burst");
+	sim_init(&s, ~0ul - 2 * 200 - 2);
+	sim_go_idle(&s);
+	CHECK(sim_xfers(&s, RTW_RX_AGG_BURST_XFERS - 1) == 0, "31 transfers before the wrap");
+	s.now += WINDOW + 1;	/* past the wrap and past the window */
+	CHECK(sim_xfers(&s, 1) == 0, "a transfer after the window's end counted into it across the wrap");
+
 	/* a count left from an idle spell does not shorten the next one's burst */
 	sim_init(&s, 50);
 	sim_go_idle(&s);

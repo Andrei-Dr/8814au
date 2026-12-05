@@ -684,6 +684,8 @@ mutant "agg: old count taken for a new burst" $A \
 	's/if \(arm != b->arm \|\| \(long\)/if ((long)/'
 mutant "agg: burst window never ends" $A \
 	's/if \(arm != b->arm \|\| \(long\)\(now - b->start - window\) > 0\)/if (arm != b->arm)/'
+mutant "agg: end of the burst window compared without regard to the wrap of the counter" $A \
+	's/\(long\)\(now - b->start - window\) > 0/now > b->start + window/'
 mutant "agg: burst detector on while aggregating" $A \
 	's/static inline void rtw_rx_agg_leave\(struct rtw_rx_agg_ctl \*c\)\n\{\n\tWRITE_ONCE\(c->arm, 0\);/static inline void rtw_rx_agg_leave(struct rtw_rx_agg_ctl *c)\n{\n\t(void)c;/'
 mutant "agg: arm value 0 at its wrap" $A \
