@@ -26,6 +26,12 @@
 /********	Custommize Part	***********************/
 
 unsigned char	RTW_RSON_OUI[] = {0xFA, 0xFA, 0xFA};
+/*
+ * What is read of the repeater's vendor element behind its header: the OUI,
+ * the version, the ID (4 bytes), the hop count, the connectible flag and
+ * the loading. A shorter vendor element is not one of ours.
+ */
+#define RTW_RSON_IE_BODY_LEN	(sizeof(RTW_RSON_OUI) + 1 + 4 + 1 + 1 + 1)
 #define RSON_SCORE_DIFF_TH				8
 
 /*
@@ -218,7 +224,8 @@ int rtw_get_rson_struct(WLAN_BSSID_EX *bssid, struct  rtw_rson_struct *rson_data
 		p = rtw_get_ie(p, _VENDOR_SPECIFIC_IE_, &len, bssid->IEs + bssid->IELength - p);
 		if ((p == NULL) || (len == 0))
 			break;
-		if (p && (_rtw_memcmp(p + 2, RTW_RSON_OUI, sizeof(RTW_RSON_OUI)) == _TRUE)
+		if (p && len >= RTW_RSON_IE_BODY_LEN
+			&& (_rtw_memcmp(p + 2, RTW_RSON_OUI, sizeof(RTW_RSON_OUI)) == _TRUE)
 			&& rtw_rson_varify_ie(p)) {
 			p = p + 2 + sizeof(RTW_RSON_OUI);
 			rson_data->ver = *p;
@@ -435,7 +442,8 @@ u8 rtw_rson_ap_check_sta(_adapter *padapter, u8 *pframe, uint pkt_len, unsigned 
 		if ((p == NULL) || (len == 0))
 			break;
 
-		if (p && (_rtw_memcmp(p + 2, RTW_RSON_OUI, sizeof(RTW_RSON_OUI)) == _TRUE)
+		if (p && len >= (int)RTW_RSON_IE_BODY_LEN
+			&& (_rtw_memcmp(p + 2, RTW_RSON_OUI, sizeof(RTW_RSON_OUI)) == _TRUE)
 			&& rtw_rson_varify_ie(p)) {
 			p = p + 2 + sizeof(RTW_RSON_OUI);
 			rson_target.ver = *p;
