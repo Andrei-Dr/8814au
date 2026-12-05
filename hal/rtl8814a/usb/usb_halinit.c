@@ -174,6 +174,7 @@ static void rtl8814au_rx_agg_reset(PADAPTER Adapter)
 	rx_agg_enter(Adapter, RTW_RX_AGG_ACTIVE, false);
 	agg->seen_xfers = agg->xfers;
 	agg->seen_bytes = agg->bytes;
+	agg->seen_at = jiffies;
 	mutex_unlock(&agg->mutex);
 }
 
@@ -213,6 +214,16 @@ void rtl8814au_rx_agg_watchdog(PADAPTER Adapter, u8 enable)
 		return;
 
 	mutex_lock(&agg->mutex);
+	/*
+	 * The rules count transfers per period. A call that comes early (the
+	 * watchdog timer is restarted at a disconnect, and its commands queue
+	 * up behind a busy command thread) has the counts of a fraction of
+	 * one: they stay for the next call. The difference is taken unsigned,
+	 * so a last call of any age ago counts as long ago.
+	 */
+	if (jiffies - agg->seen_at < RTW_RX_AGG_MIN_PERIOD_JIFFIES)
+		goto out;
+	agg->seen_at = jiffies;
 	xfers = agg->xfers - agg->seen_xfers;
 	bytes = agg->bytes - agg->seen_bytes;
 	agg->seen_xfers += xfers;
@@ -221,6 +232,7 @@ void rtl8814au_rx_agg_watchdog(PADAPTER Adapter, u8 enable)
 	state = rtw_rx_agg_watchdog(&agg->ctl, enable && rx_agg_can_adapt(pHalData), xfers, bytes);
 	if (state >= 0)
 		rx_agg_enter(Adapter, state, true);
+out:
 	mutex_unlock(&agg->mutex);
 }
 #endif /* CONFIG_RTW_RX_AGG_ADAPTIVE */

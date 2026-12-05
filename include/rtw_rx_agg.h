@@ -18,7 +18,7 @@
  *   active  the fixed setting.
  *
  * Going up is immediate, coming down takes RTW_RX_AGG_QUIET_PERIODS quiet
- * watchdog calls.
+ * watchdog periods.
  *
  * This file holds what can be decided without the driver: it uses no driver
  * or kernel API on purpose, so tools/rx-parser-test runs the same code in
@@ -43,7 +43,10 @@ enum rtw_rx_agg_state {
 /* aggregation off (size 0); the timeout is then unused */
 #define RTW_RX_AGG_REG_OFF	0x0100
 
-/* counts of one watchdog call */
+/*
+ * Counts of one watchdog period. The watchdog calls every 2 s; the caller
+ * leaves out a call that comes less than half of that after the last.
+ */
 #define RTW_RX_AGG_QUIET_XFERS	200	/* fewer, of about a frame each: go idle */
 #define RTW_RX_AGG_LONE_BYTES	2048	/* lone frames: transfers this long on average */
 #define RTW_RX_AGG_BUSY_XFERS	600	/* this many while idle: aggregate */
@@ -105,7 +108,7 @@ static inline u32 rtw_rx_agg_full_len(u16 reg)
  */
 struct rtw_rx_agg_ctl {
 	u8 state;		/* enum rtw_rx_agg_state */
-	u8 quiet;		/* watchdog calls in a row with few transfers of about a frame each */
+	u8 quiet;		/* watchdog periods in a row with few transfers of about a frame each */
 	u8 dirty;		/* a register write failed: the chip has the state's value or the one refused */
 	/*
 	 * Not 0 while every frame is its own transfer and a burst asks for

@@ -360,10 +360,13 @@ struct rtw_rx_agg {
 	/* the controller's own, under the mutex, with ctl */
 	struct mutex mutex;
 	u32 seen_xfers, seen_bytes;
+	unsigned long seen_at;	/* jiffies of the watchdog call that took them */
 };
 
 /* RTW_RX_AGG_BURST_XFERS transfers within this time while idle: a burst */
 #define RTW_RX_AGG_BURST_JIFFIES	(HZ / 20 ? HZ / 20 : 1)
+/* a watchdog call sooner than this after the last one is not a period (the watchdog's is 2 s) */
+#define RTW_RX_AGG_MIN_PERIOD_JIFFIES	HZ
 #define CONFIG_RTW_RX_AGG_ADAPTIVE
 #endif
 
