@@ -453,7 +453,13 @@ __inline static void exit_critical_bh(_lock *plock)
 	spin_unlock_bh(plock);
 }
 
-__inline static int _enter_critical_mutex(_mutex *pmutex, _irqL *pirqL)
+/*
+ * Interruptible: returns nonzero, without the mutex, when a signal arrives
+ * while it waits. The caller must check the result and, on failure, neither
+ * run the section nor call _exit_critical_mutex(). Use
+ * _enter_critical_mutex_lock() when the section has to run.
+ */
+__inline static int __must_check _enter_critical_mutex(_mutex *pmutex, _irqL *pirqL)
 {
 	int ret = 0;
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 37))
