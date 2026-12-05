@@ -125,89 +125,33 @@ void rtl8814au_interface_configure(_adapter *padapter)
 
 }
 
-/*
- * REG_RXDMA_AGG_PG_TH: the RX DMA aggregation size threshold in 4K pages
- * (low byte) and its timeout in 32 us units (high byte). The chip ends a
- * bulk-in transfer when either is reached: a frame that arrives alone waits
- * out the timeout (measured, linear from 1 to 255). A size of 0 turns the
- * aggregation off whatever the timeout says.
- *
- * The fixed setting. Every bulk-in transfer costs the host a fixed amount of
- * work whatever it carries, so on USB 2 the transfers are made as large as
- * MAX_RECVBUF_SZ allows with room left for one more maximum-size MPDU (plus
- * RX descriptor and driver info), up to a 48K threshold; buffers too small
- * for more keep the vendor's 20K. The vendor's 1 ms timeout ends the
- * transfers of a saturated 80 MHz download at about 35K, 2 ms lets them
- * fill to about 44K. USB 3 keeps the vendor's setting.
- */
+#include <rtw_rx_agg.h>
+
+/* the fixed REG_RXDMA_AGG_PG_TH value of this bus speed and RX buffer size (rtw_rx_agg.h) */
 static u16 rx_agg_reg_fixed(HAL_DATA_TYPE *pHalData)
 {
-	if (pHalData->bSupportUSB3)
-		return 0x0a05; /* dmc agg th 20K */
-#if MAX_RECVBUF_SZ >= (48 * 1024 + 11454 + 160)
-	return 0x400c;
-#elif MAX_RECVBUF_SZ >= (28 * 1024 + 11454 + 160)
-	return 0x2007;
-#else
-	return 0x2005; /* dmc agg th 20K */
-#endif
+	return rtw_rx_agg_reg_fixed(pHalData->bSupportUSB3, MAX_RECVBUF_SZ);
 }
 
 #ifdef CONFIG_RTW_RX_AGG_ADAPTIVE
 /*
- * Adaptive RX aggregation (module parameter rtw_dynamic_agg_enable).
- *
- * The fixed setting is a compromise: a frame that arrives alone waits out
- * the timeout (2 ms on USB 2 with 60K buffers) before its transfer ends. So
- * the setting follows what the transfers themselves show:
- *
- *   idle    few transfers of about one frame each: no aggregation, a frame
- *           goes out as it arrives.
- *           A burst of transfers puts the fixed setting back within
- *           RTW_RX_AGG_BURST_JIFFIES, from a work item, since the register
- *           write sleeps.
- *   active  the fixed setting.
- *
- * Going up is immediate, coming down takes RX_AGG_QUIET_PERIODS quiet
- * watchdog calls. USB 3 keeps the fixed setting: the idle value (size 0)
- * is measured on USB 2 only.
+ * Adaptive RX aggregation (module parameter rtw_dynamic_agg_enable): the
+ * setting follows what the transfers themselves show. The states and the
+ * rules are in rtw_rx_agg.h. USB 3 keeps the fixed setting: the idle value
+ * (size 0) is measured on USB 2 only.
  */
-/* aggregation off (size 0); the timeout is then unused, 1 is what mainline writes */
-#define RX_AGG_REG_IDLE		0x0100
-/* per watchdog period of 2 s */
-#define RX_AGG_QUIET_XFERS	200		/* fewer, of about a frame each: go idle */
-#define RX_AGG_LONE_BYTES	2048		/* lone frames: transfers this long on average */
-#define RX_AGG_BUSY_XFERS	600		/* this many while idle: aggregate */
-#define RX_AGG_QUIET_PERIODS	2
-
-static u16 rx_agg_reg_of(HAL_DATA_TYPE *pHalData, u8 state)
-{
-	return state == RTW_RX_AGG_IDLE ? RX_AGG_REG_IDLE : rx_agg_reg_fixed(pHalData);
-}
 
 /* agg->mutex held; @write: the chip does not have the state's value yet */
 static void rx_agg_enter(PADAPTER Adapter, u8 state, bool write)
 {
 	struct rtw_rx_agg *agg = &Adapter->recvpriv.rx_agg;
-	u16 reg = rx_agg_reg_of(GET_HAL_DATA(Adapter), state);
+	u16 reg = rtw_rx_agg_reg_of(state, rx_agg_reg_fixed(GET_HAL_DATA(Adapter)));
 
-	/* the completion handler stops looking for a burst before the chip aggregates again */
-	agg->idle = 0;
-	if (write) {
-		/* a failed write leaves the chip, and so the state, as they were */
-		if (rtw_write16(Adapter, REG_RXDMA_AGG_PG_TH_8814A, reg) != _SUCCESS)
-			return;
-		agg->switches++;
-	}
-	/* without a size threshold no transfer is closed by its size */
-	agg->full_len = (reg & 0x00ff) ? (reg & 0x00ff) * 4096 : ~0U;
-	agg->state = state;
-	agg->quiet = 0;
-	if (state == RTW_RX_AGG_IDLE) {
-		agg->burst_start = jiffies;
-		agg->burst_xfers = 0;
-		agg->idle = 1;
-	}
+	rtw_rx_agg_leave(&agg->ctl);
+	/* a failed write leaves the chip, and so the state, as they were */
+	if (write && rtw_write16(Adapter, REG_RXDMA_AGG_PG_TH_8814A, reg) != _SUCCESS)
+		return;
+	rtw_rx_agg_entered(&agg->ctl, state, reg, write, jiffies);
 }
 
 /* the hardware was just initialized with the fixed setting */
@@ -236,7 +180,7 @@ void rtl8814au_rx_agg_burst_work(_workitem *work)
 		return;
 
 	mutex_lock(&agg->mutex);
-	if (agg->state == RTW_RX_AGG_IDLE)
+	if (agg->ctl.state == RTW_RX_AGG_IDLE)
 		rx_agg_enter(Adapter, RTW_RX_AGG_ACTIVE, true);
 	mutex_unlock(&agg->mutex);
 }
@@ -250,6 +194,7 @@ void rtl8814au_rx_agg_watchdog(PADAPTER Adapter, u8 enable)
 	HAL_DATA_TYPE *pHalData;
 	struct rtw_rx_agg *agg;
 	u32 xfers, bytes;
+	u8 state;
 
 	/* the bulk-in pipe belongs to the primary adapter */
 	Adapter = GET_PRIMARY_ADAPTER(Adapter);
@@ -266,31 +211,14 @@ void rtl8814au_rx_agg_watchdog(PADAPTER Adapter, u8 enable)
 	agg->seen_bytes += bytes;
 
 	if (!enable || pHalData->bSupportUSB3) {
-		if (agg->state != RTW_RX_AGG_ACTIVE)
+		if (agg->ctl.state != RTW_RX_AGG_ACTIVE)
 			rx_agg_enter(Adapter, RTW_RX_AGG_ACTIVE, true);
 		goto out;
 	}
 
-	switch (agg->state) {
-	case RTW_RX_AGG_IDLE:
-		/* steady traffic that never made a burst */
-		if (xfers >= RX_AGG_BUSY_XFERS)
-			rx_agg_enter(Adapter, RTW_RX_AGG_ACTIVE, true);
-		break;
-	case RTW_RX_AGG_ACTIVE:
-		/*
-		 * Few transfers is not enough to call it quiet: bursts of frames
-		 * come as few transfers because they are aggregated, and would
-		 * bring the fixed setting straight back.
-		 */
-		if (xfers < RX_AGG_QUIET_XFERS && bytes <= xfers * RX_AGG_LONE_BYTES) {
-			if (++agg->quiet >= RX_AGG_QUIET_PERIODS)
-				rx_agg_enter(Adapter, RTW_RX_AGG_IDLE, true);
-			break;
-		}
-		agg->quiet = 0;
-		break;
-	}
+	state = rtw_rx_agg_decide(&agg->ctl, xfers, bytes);
+	if (state != agg->ctl.state)
+		rx_agg_enter(Adapter, state, true);
 out:
 	mutex_unlock(&agg->mutex);
 }

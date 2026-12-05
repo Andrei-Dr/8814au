@@ -1,0 +1,211 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * The adaptive USB RX aggregation (include/rtw_rx_agg.h): the register
+ * value per bus speed and buffer size, the rules of the watchdog and the
+ * burst detector of the completion handler.
+ *
+ * The driver's own part is the register write between rtw_rx_agg_leave()
+ * and rtw_rx_agg_entered() (rx_agg_enter() in usb_halinit.c); sim_enter()
+ * stands in for it with a chip register that can refuse a write.
+ */
+#include "t.h"
+#include "rtw_rx_agg.h"
+
+#define WINDOW	5ul	/* jiffies: RTW_RX_AGG_BURST_JIFFIES at HZ 100 */
+#define BUFSZ	61440u	/* the default MAX_RECVBUF_SZ */
+
+struct sim {
+	struct rtw_rx_agg_ctl c;
+	u16 fixed;
+	u16 chip;		/* what the register holds */
+	unsigned long now;
+	unsigned int writes;
+	int fail;		/* the next writes fail */
+};
+
+static void sim_enter(struct sim *s, u8 state, int write)
+{
+	u16 reg = rtw_rx_agg_reg_of(state, s->fixed);
+
+	rtw_rx_agg_leave(&s->c);
+	if (write) {
+		s->writes++;
+		if (s->fail)
+			return;
+		s->chip = reg;
+	}
+	rtw_rx_agg_entered(&s->c, state, reg, write, s->now);
+}
+
+/* the hardware was just initialized with the fixed setting */
+static void sim_init(struct sim *s, unsigned long now)
+{
+	memset(s, 0, sizeof(*s));
+	s->fixed = rtw_rx_agg_reg_fixed(0, BUFSZ);
+	s->chip = s->fixed;
+	s->now = now;
+	sim_enter(s, RTW_RX_AGG_ACTIVE, 0);
+}
+
+/* one watchdog call with the counts of its period */
+static void sim_watchdog(struct sim *s, u32 xfers, u32 bytes)
+{
+	u8 state = rtw_rx_agg_decide(&s->c, xfers, bytes);
+
+	if (state != s->c.state)
+		sim_enter(s, state, 1);
+}
+
+/* @n transfers at the present time; returns how often the burst work was queued */
+static unsigned int sim_xfers(struct sim *s, unsigned int n)
+{
+	unsigned int fired = 0;
+
+	while (n--)
+		fired += rtw_rx_agg_burst(&s->c, s->now, WINDOW) ? 1 : 0;
+	return fired;
+}
+
+/* the burst work */
+static void sim_burst_work(struct sim *s)
+{
+	if (s->c.state == RTW_RX_AGG_IDLE)
+		sim_enter(s, RTW_RX_AGG_ACTIVE, 1);
+}
+
+static void sim_go_idle(struct sim *s)
+{
+	int i;
+
+	for (i = 0; i < RTW_RX_AGG_QUIET_PERIODS; i++) {
+		s->now += 200;
+		sim_watchdog(s, 10, 1000);
+	}
+}
+
+static void test_reg(void)
+{
+	/* the tiers of the default and of smaller buffers */
+	CHECK(rtw_rx_agg_reg_fixed(0, 61440) == 0x400c, "60K buffers: %#x", rtw_rx_agg_reg_fixed(0, 61440));
+	CHECK(rtw_rx_agg_reg_fixed(0, 60766) == 0x400c, "48K threshold at its least buffer");
+	CHECK(rtw_rx_agg_reg_fixed(0, 60765) == 0x2007, "one byte short of the 48K tier");
+	CHECK(rtw_rx_agg_reg_fixed(0, 40960) == 0x2007, "40K buffers");
+	CHECK(rtw_rx_agg_reg_fixed(0, 40286) == 0x2007, "28K threshold at its least buffer");
+	CHECK(rtw_rx_agg_reg_fixed(0, 40285) == 0x2005, "one byte short of the 28K tier");
+	CHECK(rtw_rx_agg_reg_fixed(1, 61440) == 0x0a05, "USB 3 keeps the vendor's setting");
+
+	CHECK(rtw_rx_agg_reg_of(RTW_RX_AGG_ACTIVE, 0x400c) == 0x400c, "active is the fixed setting");
+	CHECK((rtw_rx_agg_reg_of(RTW_RX_AGG_IDLE, 0x400c) & 0xff) == 0, "idle has no size threshold");
+
+	CHECK(rtw_rx_agg_full_len(0x400c) == 49152, "48K threshold");
+	CHECK(rtw_rx_agg_full_len(0x0a05) == 20480, "20K threshold");
+	CHECK(rtw_rx_agg_full_len(RTW_RX_AGG_REG_OFF) > 0x7fffffffu, "no threshold: no transfer is full");
+}
+
+static void test_rules(void)
+{
+	struct sim s;
+
+	sim_init(&s, 1000);
+	CHECK(s.c.state == RTW_RX_AGG_ACTIVE && !s.c.idle && s.writes == 0 && s.c.switches == 0,
+		"after init: the fixed setting, nothing written");
+	CHECK(s.c.full_len == 49152, "full_len %u after init", s.c.full_len);
+
+	/* one quiet call is not enough */
+	sim_watchdog(&s, 10, 1000);
+	CHECK(s.c.state == RTW_RX_AGG_ACTIVE && s.writes == 0, "idle after one quiet call");
+	/* a busy call in between starts the count again */
+	sim_watchdog(&s, 5000, 5000 * 1500);
+	sim_watchdog(&s, 10, 1000);
+	CHECK(s.c.state == RTW_RX_AGG_ACTIVE, "idle after quiet, busy, quiet");
+	sim_watchdog(&s, 10, 1000);
+	CHECK(s.c.state == RTW_RX_AGG_IDLE && s.chip == RTW_RX_AGG_REG_OFF && s.c.switches == 1,
+		"two quiet calls: state %u chip %#x", s.c.state, s.chip);
+	CHECK(s.c.idle && s.c.full_len > 0x7fffffffu, "idle: burst detector on, nothing counted as full");
+
+	/* slow traffic stays idle, steady traffic that never made a burst leaves */
+	sim_watchdog(&s, RTW_RX_AGG_BUSY_XFERS - 1, 599 * 100);
+	CHECK(s.c.state == RTW_RX_AGG_IDLE, "599 transfers left idle");
+	sim_watchdog(&s, RTW_RX_AGG_BUSY_XFERS, 600 * 100);
+	CHECK(s.c.state == RTW_RX_AGG_ACTIVE && s.chip == s.fixed && !s.c.idle && s.c.switches == 2,
+		"600 transfers: state %u chip %#x", s.c.state, s.chip);
+
+	/* few transfers that are aggregates are a burst of frames, not quiet */
+	sim_watchdog(&s, 100, 100 * 30000);
+	sim_watchdog(&s, 100, 100 * 30000);
+	sim_watchdog(&s, 100, 100 * 30000);
+	CHECK(s.c.state == RTW_RX_AGG_ACTIVE, "aggregated bursts went idle");
+	/* at the bounds of the quiet test */
+	sim_watchdog(&s, RTW_RX_AGG_QUIET_XFERS, 200 * 100);
+	sim_watchdog(&s, RTW_RX_AGG_QUIET_XFERS, 200 * 100);
+	CHECK(s.c.state == RTW_RX_AGG_ACTIVE, "200 transfers per call are not few");
+	sim_watchdog(&s, 199, 199 * RTW_RX_AGG_LONE_BYTES + 1);
+	sim_watchdog(&s, 199, 199 * RTW_RX_AGG_LONE_BYTES + 1);
+	CHECK(s.c.state == RTW_RX_AGG_ACTIVE, "transfers above the lone-frame average went idle");
+	sim_watchdog(&s, 199, 199 * RTW_RX_AGG_LONE_BYTES);
+	sim_watchdog(&s, 199, 199 * RTW_RX_AGG_LONE_BYTES);
+	CHECK(s.c.state == RTW_RX_AGG_IDLE, "199 lone-frame transfers twice stayed active");
+	/* no traffic at all */
+	sim_init(&s, 0);
+	sim_watchdog(&s, 0, 0);
+	sim_watchdog(&s, 0, 0);
+	CHECK(s.c.state == RTW_RX_AGG_IDLE, "silence stayed active");
+}
+
+static void test_burst(void)
+{
+	static const unsigned long starts[] = { 0, 1000, ~0ul - 2, ~0ul, (~0ul >> 1) - 1 };
+	struct sim s;
+	unsigned int i;
+
+	/* not idle: nothing is counted */
+	sim_init(&s, 1000);
+	CHECK(sim_xfers(&s, 1000) == 0, "burst while aggregating");
+
+	for (i = 0; i < ARRAY_SIZE(starts); i++) {
+		sim_init(&s, starts[i]);
+		sim_go_idle(&s);
+		CHECK(s.c.state == RTW_RX_AGG_IDLE, "start %lu: not idle", starts[i]);
+
+		/* 31 per window, window after window: never a burst */
+		s.now += 1;
+		CHECK(sim_xfers(&s, RTW_RX_AGG_BURST_XFERS - 1) == 0, "31 transfers made a burst");
+		s.now += WINDOW + 1;
+		CHECK(sim_xfers(&s, RTW_RX_AGG_BURST_XFERS - 1) == 0, "31 in the next window made a burst");
+		/* the window is the time of its first transfer up to WINDOW later, inclusive */
+		s.now += WINDOW + 1;
+		CHECK(sim_xfers(&s, 1) == 0, "one transfer");
+		s.now += WINDOW;
+		CHECK(sim_xfers(&s, RTW_RX_AGG_BURST_XFERS - 2) == 0, "31 so far");
+		CHECK(sim_xfers(&s, 1) == 1, "the 32nd within the window did not make a burst");
+		/* once per window */
+		CHECK(sim_xfers(&s, 500) == 0, "a second burst in the same window");
+
+		sim_burst_work(&s);
+		CHECK(s.c.state == RTW_RX_AGG_ACTIVE && s.chip == s.fixed && !s.c.idle,
+			"burst work: state %u chip %#x", s.c.state, s.chip);
+		CHECK(sim_xfers(&s, 500) == 0, "burst after the aggregation is back");
+		/* a burst work that comes late does nothing */
+		sim_burst_work(&s);
+		CHECK(s.writes == 2, "%u writes", s.writes);
+	}
+
+	/* a count left from an idle spell does not shorten the next one's burst */
+	sim_init(&s, 50);
+	sim_go_idle(&s);
+	CHECK(sim_xfers(&s, 20) == 0, "20 transfers");
+	sim_watchdog(&s, RTW_RX_AGG_BUSY_XFERS, 60000);
+	CHECK(s.c.state == RTW_RX_AGG_ACTIVE, "not active");
+	sim_watchdog(&s, 1, 100);
+	sim_watchdog(&s, 1, 100);
+	CHECK(s.c.state == RTW_RX_AGG_IDLE, "not idle again");
+	CHECK(sim_xfers(&s, RTW_RX_AGG_BURST_XFERS - 1) == 0, "an old count made a burst of 31");
+	CHECK(sim_xfers(&s, 1) == 1, "32 did not make a burst");
+}
+
+void test_rxagg(void)
+{
+	test_reg();
+	test_rules();
+	test_burst();
+}

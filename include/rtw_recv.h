@@ -338,40 +338,29 @@ using enter_critical section to protect
 
 #if defined(CONFIG_USB_HCI) && defined(CONFIG_USB_RX_AGGREGATION) && defined(PLATFORM_LINUX) && \
 	!defined(CONFIG_USE_USB_BUFFER_ALLOC_RX)
+#include <rtw_rx_agg.h>
+
 /*
  * What the bulk-in transfers look like, for the adaptive RX aggregation
- * (rtl8814au_rx_agg_watchdog()). The completion handler is the only writer
- * of the three counters; the controller works on their differences. The
- * CONFIG_USE_USB_BUFFER_ALLOC_RX completion handler does not count them, so
- * those builds keep the fixed setting.
+ * (rtl8814au_rx_agg_watchdog(), rtw_rx_agg.h). The completion handler is the
+ * only writer of the three counters; the controller works on their
+ * differences. The CONFIG_USE_USB_BUFFER_ALLOC_RX completion handler does
+ * not count them, so those builds keep the fixed setting.
  */
 struct rtw_rx_agg {
 	u32 xfers;		/* transfers that carried data */
 	u32 full;		/* of those, the ones the size threshold closed */
 	u32 bytes;		/* wraps: only differences are used */
-	u32 full_len;		/* a transfer of this length or more was closed by its size */
 
-	/* while every frame is its own transfer, a burst asks for aggregation at once */
-	unsigned long burst_start;
-	u16 burst_xfers;
-	u8 idle;
-	_workitem burst_work;
+	struct rtw_rx_agg_ctl ctl;
+	_workitem burst_work;	/* a burst while idle: turn the aggregation on */
 
-	/* the controller's own, under the mutex */
+	/* the controller's own, under the mutex, with ctl */
 	struct mutex mutex;
-	u8 state;		/* enum rtw_rx_agg_state */
-	u8 quiet;		/* watchdog calls in a row with few transfers of about a frame each */
 	u32 seen_xfers, seen_bytes;
-	u32 switches;		/* register changes at run time */
 };
 
-enum rtw_rx_agg_state {
-	RTW_RX_AGG_ACTIVE,	/* the fixed setting */
-	RTW_RX_AGG_IDLE,	/* no aggregation: a lone frame does not wait for the timeout */
-};
-
-/* this many transfers within this time while idle: a burst */
-#define RTW_RX_AGG_BURST_XFERS		32
+/* RTW_RX_AGG_BURST_XFERS transfers within this time while idle: a burst */
 #define RTW_RX_AGG_BURST_JIFFIES	(HZ / 20 ? HZ / 20 : 1)
 #define CONFIG_RTW_RX_AGG_ADAPTIVE
 #endif

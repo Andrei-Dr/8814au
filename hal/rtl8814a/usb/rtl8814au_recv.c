@@ -25,8 +25,8 @@ int	rtl8814au_init_recv_priv(_adapter *padapter)
 	mutex_init(&agg->mutex);
 	_init_workitem(&agg->burst_work, rtl8814au_rx_agg_burst_work, padapter);
 	/* until the hardware is initialized: the fixed setting, nothing counted as full */
-	agg->state = RTW_RX_AGG_ACTIVE;
-	agg->full_len = ~0U;
+	agg->ctl.state = RTW_RX_AGG_ACTIVE;
+	agg->ctl.full_len = ~0U;
 #endif
 	return usb_init_recv_priv(padapter, INTERRUPT_MSG_FORMAT_LEN);
 }

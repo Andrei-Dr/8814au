@@ -1864,8 +1864,8 @@ static void rtw_ethtool_get_stats(struct net_device *ndev, struct ethtool_stats 
 	precvpriv = &GET_PRIMARY_ADAPTER(padapter)->recvpriv;
 	data[i++] = precvpriv->rx_agg.xfers;
 	data[i++] = precvpriv->rx_agg.full;
-	data[i++] = precvpriv->rx_agg.state;
-	data[i++] = precvpriv->rx_agg.switches;
+	data[i++] = precvpriv->rx_agg.ctl.state;
+	data[i++] = precvpriv->rx_agg.ctl.switches;
 #endif
 	data[i++] = ATOMIC_READ(&pxmitpriv->tx_drop_rekey);
 	data[i++] = ATOMIC_READ(&pxmitpriv->tx_drop_key_stale);

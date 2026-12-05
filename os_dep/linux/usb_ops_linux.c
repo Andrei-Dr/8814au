@@ -1512,18 +1512,12 @@ static void usb_rx_agg_account(struct recv_priv *precvpriv, u32 len)
 
 	agg->xfers++;
 	agg->bytes += len;
-	if (len >= agg->full_len)
+	if (len >= agg->ctl.full_len)
 		agg->full++;
 
-	if (agg->idle) {
-		if (time_after(jiffies, agg->burst_start + RTW_RX_AGG_BURST_JIFFIES)) {
-			agg->burst_start = jiffies;
-			agg->burst_xfers = 0;
-		}
-		/* once per window: the work turns the aggregation on */
-		if (++agg->burst_xfers == RTW_RX_AGG_BURST_XFERS)
-			_set_workitem(&agg->burst_work);
-	}
+	/* once per window: the work turns the aggregation on */
+	if (rtw_rx_agg_burst(&agg->ctl, jiffies, RTW_RX_AGG_BURST_JIFFIES))
+		_set_workitem(&agg->burst_work);
 }
 #endif
 
