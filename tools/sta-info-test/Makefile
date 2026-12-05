@@ -4,7 +4,8 @@
 # side. They compile the headers the module itself is built from
 # (../../include), not copies.
 #
-#   make check          fixed cases + every input of the decoders, under ASan and UBSan
+#   make check          fixed cases, the rate decoder over every input, the others
+#                       over each input's range or against a model; ASan and UBSan
 #   make mutants        remove each guard from a scratch copy of the headers in
 #                       turn; every such build must fail the tests
 #

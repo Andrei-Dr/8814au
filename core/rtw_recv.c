@@ -4446,7 +4446,7 @@ static sint fill_radiotap_hdr(_adapter *padapter, union recv_frame *precvframe, 
 	u8 cur_ch = rtw_get_oper_ch(padapter);
 	struct rtw_rx_rtap rtap;
 	u8 hdr_buf[RTW_RX_RTAP_MAX_LEN];
-	unsigned int rt_len, i;
+	unsigned int rt_len;
 	u8 *ptr;
 
 	_rtw_memset(&rtap, 0, sizeof(rtap));
@@ -4463,23 +4463,11 @@ static sint fill_radiotap_hdr(_adapter *padapter, union recv_frame *precvframe, 
 		rtap.have_bw = 1;
 		rtap.bw = pattrib->bw;
 		rtap.signal = pattrib->phy_info.recv_signal_power;
-		/*
-		 * Per chain: the OFDM part of the PHY status reports each RX
-		 * path's power; for a CCK frame there is one value only, the
-		 * combined one. A path that is off, or reports the bottom of
-		 * the scale or no attenuation at all, has measured nothing.
-		 */
-		if (pattrib->data_rate > DESC_RATE11M) {
-			for (i = 0; i < RTW_RX_RTAP_CHAINS; i++) {
-				s8 pwr = pattrib->phy_info.rx_pwr[i];
-
-				if (!(pHalData->odmpriv.rx_ant_status & BIT(i))
-					|| pwr <= -110 || pwr >= 0)
-					continue;
-				rtap.chain_mask |= BIT(i);
-				rtap.chain_signal[i] = pwr;
-			}
-		}
+		/* per chain: only what a path measured (rtw_chain_signal.h) */
+		BUILD_BUG_ON(RTW_RX_RTAP_CHAINS != RTW_CHAIN_SIGNAL_NUM);
+		rtap.chain_mask = rtw_chain_signal_pick(pattrib->data_rate,
+			pHalData->odmpriv.rx_ant_status,
+			pattrib->phy_info.rx_pwr, rtap.chain_signal);
 		precvpriv->mon_ppdu_bw = rtap.bw;
 		precvpriv->mon_ppdu_signal = rtap.signal;
 		precvpriv->mon_ppdu_chain_mask = rtap.chain_mask;
@@ -5241,6 +5229,28 @@ void rx_query_phy_status(
 						precvframe->u.hdr.psta = psta;
 					rx_process_phy_info(padapter, precvframe);
 			}
+		}
+	}
+
+	/*
+	 * Per-chain signal of the station, for the station queries: only of
+	 * a frame without CRC or ICV error that was accounted to a station
+	 * above. A frame without per-chain values (CCK) leaves the last ones
+	 * in place.
+	 */
+	psta = precvframe->u.hdr.psta;
+	if (psta && !pattrib->crc_err && !pattrib->icv_err) {
+		s8 chain_signal[RTW_CHAIN_SIGNAL_NUM];
+		u8 chain_mask, i;
+
+		chain_mask = rtw_chain_signal_pick(pattrib->data_rate,
+			pHalData->odmpriv.rx_ant_status,
+			p_phy_info->rx_pwr, chain_signal);
+		if (chain_mask) {
+			for (i = 0; i < RTW_CHAIN_SIGNAL_NUM; i++)
+				if (chain_mask & BIT(i))
+					psta->rx_chain_signal[i] = chain_signal[i];
+			psta->rx_chain_mask = chain_mask;
 		}
 	}
 

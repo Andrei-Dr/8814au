@@ -213,5 +213,27 @@ mutant "round time not taken off the pause" $Q \
 mutant "no minimum pause between rounds" $Q \
 	's/\tif \(round_ms >= RTW_TXRPT_POLL_MS - RTW_TXRPT_POLL_MIN_MS\)\n\t\treturn RTW_TXRPT_POLL_MIN_MS;\n\n//'
 
+C=rtw_chain_signal.h
+mutant "CCK frame reported per chain" $C \
+	's/\tif \(rate <= RTW_CHAIN_RATE_CCK_LAST\)\n\t\treturn 0;\n//'
+mutant "11M counted as OFDM" $C \
+	's/rate <= RTW_CHAIN_RATE_CCK_LAST/rate < RTW_CHAIN_RATE_CCK_LAST/'
+mutant "6M counted as CCK" $C \
+	's/#define RTW_CHAIN_RATE_CCK_LAST\t0x03/#define RTW_CHAIN_RATE_CCK_LAST\t0x04/'
+mutant "path that is off reported" $C \
+	's/if \(!\(rx_paths & \(1u << i\)\)\n\t\t    \|\| pwr/if (pwr/'
+mutant "bottom of the scale reported" $C \
+	's/pwr\[i\] <= RTW_CHAIN_SIGNAL_MIN \|\| //'
+mutant "-110 reported" $C \
+	's/pwr\[i\] <= RTW_CHAIN_SIGNAL_MIN/pwr[i] < RTW_CHAIN_SIGNAL_MIN/'
+mutant "0 dBm and above reported" $C \
+	's/ \|\| pwr\[i\] >= 0\)/)/'
+mutant "-1 dBm refused" $C \
+	's/pwr\[i\] >= 0/pwr[i] >= -1/'
+mutant "value not stored" $C \
+	's/\t\tout\[i\] = pwr\[i\];\n//'
+mutant "three paths only" $C \
+	's/#define RTW_CHAIN_SIGNAL_NUM\t4/#define RTW_CHAIN_SIGNAL_NUM\t3/'
+
 echo "$((total - fail)) of $total mutants killed"
 [ "$fail" -eq 0 ]

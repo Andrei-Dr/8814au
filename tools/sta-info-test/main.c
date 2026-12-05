@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
  * Tests of the station transmit-side reporting helpers: usage sta_info_test
- * Runs fixed cases, then every input of each decoder against an independent
- * statement of the rule.
+ * Runs fixed cases, then the rate decoder over every input, the report
+ * request rules over random sequences and the chain rule over each input's
+ * range, each against an independent statement of the rule.
  */
 #include <stdbool.h>
 #include <stdint.h>
@@ -18,6 +19,7 @@ typedef uint64_t u64;
 
 #include "rtw_tx_rate_info.h"
 #include "rtw_txrpt_req.h"
+#include "rtw_chain_signal.h"
 
 static unsigned long t_checks, t_failures;
 
@@ -574,6 +576,67 @@ static void test_txrpt_random(unsigned int rounds)
 	CHECK(late > 100);	/* the path was walked */
 }
 
+static void test_chain_fixed(void)
+{
+	const s8 pwr[4] = { -40, -55, -70, -90 };
+	const s8 edge[4] = { -110, -109, -1, 0 };
+	const s8 pos[4] = { 5, 127, -128, -111 };
+	s8 out[4];
+
+	/* an OFDM frame, all four paths on */
+	memset(out, 1, sizeof(out));
+	CHECK(rtw_chain_signal_pick(0x04, 0x0f, pwr, out) == 0x0f);
+	CHECK(!memcmp(out, pwr, 4));
+
+	/* CCK: one combined value, nothing per path; the output is not written */
+	memset(out, 1, sizeof(out));
+	CHECK(rtw_chain_signal_pick(0x00, 0x0f, pwr, out) == 0);
+	CHECK(rtw_chain_signal_pick(0x03, 0x0f, pwr, out) == 0);
+	CHECK(out[0] == 1 && out[1] == 1 && out[2] == 1 && out[3] == 1);
+
+	/* a path that is off is not reported, its slot is left alone */
+	memset(out, 1, sizeof(out));
+	CHECK(rtw_chain_signal_pick(0x2c, 0x05, pwr, out) == 0x05);
+	CHECK(out[0] == -40 && out[1] == 1 && out[2] == -70 && out[3] == 1);
+
+	/* the bottom of the scale and no attenuation at all are not values */
+	memset(out, 1, sizeof(out));
+	CHECK(rtw_chain_signal_pick(0x0c, 0x0f, edge, out) == 0x06);
+	CHECK(out[0] == 1 && out[1] == -109 && out[2] == -1 && out[3] == 1);
+	memset(out, 1, sizeof(out));
+	CHECK(rtw_chain_signal_pick(0x0c, 0x0f, pos, out) == 0);
+	CHECK(out[0] == 1 && out[1] == 1 && out[2] == 1 && out[3] == 1);
+
+	/* path bits past the fourth do not exist */
+	CHECK(rtw_chain_signal_pick(0x0c, 0xf0, pwr, out) == 0);
+}
+
+/* every rate and path mask, with every power of one path, the others fixed */
+static void test_chain_all(void)
+{
+	unsigned int rate, paths, p, v;
+
+	for (rate = 0; rate < 256; rate++)
+		for (paths = 0; paths < 256; paths++)
+			for (p = 0; p < 4; p++)
+				for (v = 0; v < 256; v++) {
+					s8 pwr[4] = { -50, -50, -50, -50 };
+					s8 out[4] = { 1, 1, 1, 1 };
+					u8 mask, want = 0;
+					unsigned int i;
+
+					pwr[p] = (s8)v;
+					mask = rtw_chain_signal_pick(rate, paths, pwr, out);
+					for (i = 0; i < 4; i++)
+						if (rate > 3 && (paths & (1u << i))
+						    && pwr[i] > -110 && pwr[i] < 0)
+							want |= 1u << i;
+					CHECK(mask == want);
+					for (i = 0; i < 4; i++)
+						CHECK(out[i] == ((want & (1u << i)) ? pwr[i] : 1));
+				}
+}
+
 int main(void)
 {
 	test_rate_fixed();
@@ -586,6 +649,8 @@ int main(void)
 	test_txrpt_sta();
 	test_txrpt_poll();
 	test_txrpt_random(2000000);
+	test_chain_fixed();
+	test_chain_all();
 
 	printf("%lu checks, %lu failures\n", t_checks, t_failures);
 	return t_failures ? 1 : 0;

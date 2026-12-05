@@ -38,6 +38,7 @@
 #define STATION_INFO_RX_PACKETS		BIT(NL80211_STA_INFO_RX_PACKETS)
 #define STATION_INFO_TX_PACKETS		BIT(NL80211_STA_INFO_TX_PACKETS)
 #define STATION_INFO_TX_RETRIES		BIT(NL80211_STA_INFO_TX_RETRIES)
+#define STATION_INFO_CHAIN_SIGNAL	BIT(NL80211_STA_INFO_CHAIN_SIGNAL)
 #define STATION_INFO_TX_FAILED		BIT(NL80211_STA_INFO_TX_FAILED)
 #define STATION_INFO_LOCAL_PM		BIT(NL80211_STA_INFO_LOCAL_PM)
 #define STATION_INFO_PEER_PM		BIT(NL80211_STA_INFO_PEER_PM)
@@ -2590,6 +2591,30 @@ static void rtw_cfg80211_fill_tx_rate(_adapter *padapter, struct sta_info *psta,
 }
 
 /*
+ * The signal per RX chain of the last frame from this station that had
+ * per-chain values; the chain mask says which entries are set.
+ */
+static void rtw_cfg80211_fill_chain_signal(struct sta_info *psta,
+	struct station_info *sinfo)
+{
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 11, 0))
+	u8 mask = psta->rx_chain_mask;
+	u8 i;
+
+	BUILD_BUG_ON(RTW_CHAIN_SIGNAL_NUM > IEEE80211_MAX_CHAINS);
+
+	if (!mask)
+		return;
+
+	for (i = 0; i < RTW_CHAIN_SIGNAL_NUM; i++)
+		if (mask & BIT(i))
+			sinfo->chain_signal[i] = psta->rx_chain_signal[i];
+	sinfo->chains = mask;
+	sinfo->filled |= STATION_INFO_CHAIN_SIGNAL;
+#endif
+}
+
+/*
  * What get_station and dump_station report about one peer: both go through
  * here, so a field is never in one answer and missing from the other.
  * psta is NULL for a mesh peer link that has no station entry yet.
@@ -2618,6 +2643,7 @@ static void rtw_cfg80211_fill_sta_info(_adapter *padapter, struct sta_info *psta
 		sinfo->signal = translate_percentage_to_dbm(psta->cmn.rssi_stat.rssi);
 	}
 	rtw_cfg80211_fill_tx_rate(padapter, psta, sinfo);
+	rtw_cfg80211_fill_chain_signal(psta, sinfo);
 	sinfo->filled |= STATION_INFO_INACTIVE_TIME;
 	sinfo->inactive_time = rtw_get_passing_time_ms(psta->sta_stats.last_rx_time);
 	sinfo->filled |= STATION_INFO_RX_PACKETS;

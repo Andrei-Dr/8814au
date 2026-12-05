@@ -18,6 +18,8 @@
 #include <cmn_info/rtw_sta_info.h>
 
 #define IBSS_START_MAC_ID	2
+#include <rtw_chain_signal.h>
+
 #define NUM_STA MACID_NUM_SW_LIMIT
 
 #ifndef CONFIG_RTW_MACADDR_ACL
@@ -521,6 +523,13 @@ struct sta_info {
 	u8 max_agg_num_minimal_record; /*keep minimal tx desc max_agg_num setting*/
 	u8 curr_rx_rate;
 	u8 curr_rx_rate_bmc;
+	/*
+	 * Per RX path, the power of the last frame from this station whose
+	 * PHY status had per-path values (rx_query_phy_status()). Plain
+	 * bytes, written in the RX path and read by the station queries.
+	 */
+	u8 rx_chain_mask;	/* paths with a value */
+	s8 rx_chain_signal[RTW_CHAIN_SIGNAL_NUM];	/* dBm */
 #ifdef CONFIG_RTS_FULL_BW
 	bool vendor_8812;
 #endif
