@@ -316,7 +316,27 @@ _pkt *rtw_os_alloc_msdu_pkt(union recv_frame *prframe, const u8 *da, const u8 *s
 }
 
 #ifdef CONFIG_RTW_NAPI
-/* Hands one frame to the stack. Only from the NAPI poll of @padapter. */
+/*
+ * The Ethernet frame length of a frame queued for the poll:
+ * eth_type_trans() has pulled the header. To be read before the frame is
+ * handed over, the stack may free it.
+ */
+static inline u32 napi_skb_frame_len(const _pkt *pskb)
+{
+	return pskb->len + ETH_HLEN;
+}
+
+/*
+ * Hands one frame to the stack. Only from the NAPI poll of @padapter.
+ *
+ * The caller counts the frame as received whatever comes back from here.
+ * netif_receive_skb() and napi_gro_receive() run the stack on the frame
+ * at once (packet sockets first), so what they return is the verdict of
+ * whoever handled it, a protocol that had no use for the frame included,
+ * and since Linux 5.12 the GRO path returns none. A frame the core itself
+ * gives up there (no handler) it counts in rx_dropped on top of this, as
+ * the interface statistics define it: received, then dropped by the host.
+ */
 static u8 napi_deliver(_adapter *padapter, _pkt *pskb)
 {
 	u8 rx_ok = _FALSE;
@@ -356,9 +376,15 @@ out:
 void rtw_recv_poll_deliver(_adapter *padapter)
 {
 	_pkt *pskb;
+	u32 pkts = 0, bytes = 0;
 
-	while ((pskb = __skb_dequeue(&padapter->recvpriv.rx_poll_skbs)) != NULL)
+	while ((pskb = __skb_dequeue(&padapter->recvpriv.rx_poll_skbs)) != NULL) {
+		pkts++;
+		bytes += napi_skb_frame_len(pskb);
 		napi_deliver(padapter, pskb);
+	}
+	if (pkts)
+		rtw_rx_stack_add(&padapter->recvpriv, pkts, bytes);
 }
 
 /* the frames other contexts queued for the poll */
@@ -367,6 +393,7 @@ static int napi_recv(_adapter *padapter, int budget)
 	_pkt *pskb;
 	struct recv_priv *precvpriv = &padapter->recvpriv;
 	int work_done = 0;
+	u32 pkts = 0, bytes = 0;
 
 	while ((work_done < budget) &&
 	       (!skb_queue_empty(&precvpriv->rx_napi_skb_queue))) {
@@ -374,9 +401,13 @@ static int napi_recv(_adapter *padapter, int budget)
 		if (!pskb)
 			break;
 
+		pkts++;
+		bytes += napi_skb_frame_len(pskb);
 		if (napi_deliver(padapter, pskb) == _TRUE)
 			work_done++;
 	}
+	if (pkts)
+		rtw_rx_stack_add(precvpriv, pkts, bytes);
 
 	return work_done;
 }
@@ -483,6 +514,7 @@ void rtw_os_recv_indicate_pkt(_adapter *padapter, _pkt *pkt, union recv_frame *r
 	void *br_port = NULL;
 #endif
 	int ret;
+	u32 len;
 
 	/* Indicat the packets to upper layer */
 	if (pkt) {
@@ -513,6 +545,7 @@ void rtw_os_recv_indicate_pkt(_adapter *padapter, _pkt *pkt, union recv_frame *r
 					/* RTW_INFO("directly forwarding to the rtw_xmit_entry\n"); */
 
 					/* skb->ip_summed = CHECKSUM_NONE; */
+					len = pkt->len;
 					pkt->dev = pnetdev;
 					#if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 35))
 					skb_set_queue_mapping(pkt, rtw_recv_select_queue(pkt));
@@ -524,6 +557,8 @@ void rtw_os_recv_indicate_pkt(_adapter *padapter, _pkt *pkt, union recv_frame *r
 						pkt = pskb2;
 						DBG_COUNTER(padapter->rx_logs.os_indicate_ap_mcast);
 					} else {
+						/* received, and sent on to its station: no copy goes up */
+						rtw_rx_stack_add(precvpriv, 1, len);
 						DBG_COUNTER(padapter->rx_logs.os_indicate_ap_forward);
 						return;
 					}
@@ -564,6 +599,7 @@ void rtw_os_recv_indicate_pkt(_adapter *padapter, _pkt *pkt, union recv_frame *r
 		}
 #endif /* CONFIG_BR_EXT */
 
+		len = pkt->len;	/* the Ethernet frame */
 		/* After eth_type_trans process , pkt->data pointer will move from ethrnet header to ip header */
 		pkt->protocol = eth_type_trans(pkt, padapter->pnetdev);
 		pkt->dev = padapter->pnetdev;
@@ -612,10 +648,17 @@ void rtw_os_recv_indicate_pkt(_adapter *padapter, _pkt *pkt, union recv_frame *r
 		}
 #endif /* CONFIG_RTW_NAPI */
 
+		/*
+		 * netif_rx() only queues the frame for the stack: what it
+		 * refuses is a frame its backlog had no room for, freed and
+		 * counted in the interface's rx_dropped by the core. That one
+		 * was not received, and is not counted again as a drop here.
+		 */
 		ret = rtw_netif_rx(padapter->pnetdev, pkt);
-		if (ret == NET_RX_SUCCESS)
+		if (ret == NET_RX_SUCCESS) {
+			rtw_rx_stack_add(precvpriv, 1, len);
 			DBG_COUNTER(padapter->rx_logs.os_netif_ok);
-		else
+		} else
 			DBG_COUNTER(padapter->rx_logs.os_netif_err);
 	}
 }
@@ -749,12 +792,14 @@ int rtw_recv_monitor(_adapter *padapter, union recv_frame *precv_frame)
 	precv_frame->u.hdr.pkt = NULL;
 
 	/*
-	 * Monitor frames bypass count_rx_stats(): rx_pkts is counted by the
-	 * caller on _SUCCESS. A full backlog drops (and frees) the skb and the
-	 * core already counts it in the netdev rx_dropped, so it is neither
-	 * received nor counted again here.
+	 * A full backlog drops (and frees) the skb and the core already counts
+	 * it in the netdev rx_dropped, so it is neither received nor counted
+	 * again here. Monitor frames bypass count_rx_stats(): the traffic
+	 * statistics get their bytes here, and rx_pkts from the caller on
+	 * _SUCCESS.
 	 */
 	if (rtw_netif_rx(padapter->pnetdev, skb) == NET_RX_SUCCESS) {
+		rtw_rx_stack_add(precvpriv, 1, len);
 		precvpriv->rx_bytes += len;
 		ret = _SUCCESS;
 	}

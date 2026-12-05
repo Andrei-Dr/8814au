@@ -506,8 +506,25 @@ struct recv_priv {
 
 	u32 is_any_non_be_pkts;
 
+	/*
+	 * What the RX path took off the air: every frame recv_func() accepted
+	 * (management and control frames too, an A-MSDU as one, a frame the
+	 * reorder window still holds) and the 802.11 bytes of the data frames.
+	 * They feed the traffic statistics (busy detection, power save, the
+	 * dynamic mechanisms) and the poll's budget, which follow the radio;
+	 * they are not the interface's counters.
+	 */
 	u64	rx_bytes;
 	u64	rx_pkts;
+	/*
+	 * The interface's rx_packets and rx_bytes: what was handed to the
+	 * network stack, one count per MSDU, in Ethernet frame bytes
+	 * (rtw_rx_stack_add()). Written wherever a frame is handed over: the
+	 * NAPI poll, and the RX walk, a reorder timer or a thread when they
+	 * deliver or forward themselves. Hence atomic64_t, as rx_drop_cnt.
+	 */
+	atomic64_t	rx_stack_pkts;
+	atomic64_t	rx_stack_bytes;
 	atomic64_t	rx_drop_cnt[RTW_RX_REASON_NUM];	/* rtw_rx_drop(), rtw_rx_dropped() */
 
 	/*
@@ -652,6 +669,13 @@ static inline void rtw_rx_drop_n(struct recv_priv *recvpriv, enum rtw_rx_drop_re
 static inline void rtw_rx_drop(struct recv_priv *recvpriv, enum rtw_rx_drop_reason why)
 {
 	rtw_rx_drop_n(recvpriv, why, 1);
+}
+
+/* count MSDUs handed to the network stack, bytes of Ethernet frame in all */
+static inline void rtw_rx_stack_add(struct recv_priv *recvpriv, u32 pkts, u32 bytes)
+{
+	atomic64_add(pkts, &recvpriv->rx_stack_pkts);
+	atomic64_add(bytes, &recvpriv->rx_stack_bytes);
 }
 
 static inline u64 rtw_rx_drop_read(const struct recv_priv *recvpriv, enum rtw_rx_drop_reason why)

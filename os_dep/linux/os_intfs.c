@@ -1527,11 +1527,11 @@ static struct net_device_stats *rtw_net_get_stats(struct net_device *pnetdev)
 	struct recv_priv *precvpriv = &(padapter->recvpriv);
 
 	padapter->stats.tx_packets = pxmitpriv->tx_pkts;/* pxmitpriv->tx_pkts++; */
-	padapter->stats.rx_packets = precvpriv->rx_pkts;/* precvpriv->rx_pkts++; */
+	padapter->stats.rx_packets = atomic64_read(&precvpriv->rx_stack_pkts);
 	padapter->stats.tx_dropped = pxmitpriv->tx_drop;
 	padapter->stats.rx_dropped = rtw_rx_dropped(precvpriv);
 	padapter->stats.tx_bytes = pxmitpriv->tx_bytes;
-	padapter->stats.rx_bytes = precvpriv->rx_bytes;
+	padapter->stats.rx_bytes = atomic64_read(&precvpriv->rx_stack_bytes);
 
 	return &padapter->stats;
 }
