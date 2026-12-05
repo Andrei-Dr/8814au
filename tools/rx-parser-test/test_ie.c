@@ -504,6 +504,46 @@ static void test_attr_u8(void)
 	CHECK(rtw_attr_u8(NULL, 3, 5) == 5, "a byte read from no attribute with a stale length");
 }
 
+/*
+ * A Notice of Absence attribute of every length up to three descriptors
+ * and a bit, each from a buffer of exactly that length: the fixed bytes
+ * and the descriptors handed out are read through.
+ */
+static void test_noa(void)
+{
+	u8 src[RTW_P2P_NOA_FIXED + 3 * RTW_P2P_NOA_DESC + 2], *b;
+	struct rtw_p2p_noa noa;
+	u32 len, i, want;
+	int ok;
+
+	for (i = 0; i < sizeof(src); i++)
+		src[i] = (u8)(0x80 + i);
+
+	for (len = 0; len <= sizeof(src); len++) {
+		b = t_exact(src, len);
+		memset(&noa, 0xee, sizeof(noa));
+		ok = rtw_p2p_noa_parse(b, len, 2, &noa);
+		CHECK(ok == (len >= RTW_P2P_NOA_FIXED), "attribute of %u bytes: %d", len, ok);
+		if (ok) {
+			want = (len - RTW_P2P_NOA_FIXED) % RTW_P2P_NOA_DESC ? 0 : (len - RTW_P2P_NOA_FIXED) / RTW_P2P_NOA_DESC;
+			if (want > 2)
+				want = 2;
+			CHECK(noa.index == 0x80 && noa.ctwindow_oppps == 0x81, "fixed bytes %02x %02x", noa.index, noa.ctwindow_oppps);
+			CHECK(noa.descs == want, "%u bytes: %u descriptors, %u expected", len, noa.descs, want);
+			CHECK(noa.desc == b + RTW_P2P_NOA_FIXED, "descriptors at %p", (void *)noa.desc);
+			t_touch(noa.desc, noa.descs * RTW_P2P_NOA_DESC);
+			/* with no limit to speak of, every whole descriptor is handed out */
+			CHECK(rtw_p2p_noa_parse(b, len, 255, &noa)
+			      && noa.descs * RTW_P2P_NOA_DESC + RTW_P2P_NOA_FIXED <= len, "descriptors past %u bytes", len);
+			t_touch(noa.desc, noa.descs * RTW_P2P_NOA_DESC);
+		}
+		t_exact_free(b, len);
+	}
+	CHECK(!rtw_p2p_noa_parse(NULL, 15, 2, &noa), "no attribute parsed");
+	CHECK(rtw_p2p_noa_parse(src, RTW_P2P_NOA_FIXED + 3 * RTW_P2P_NOA_DESC, 255, &noa) && noa.descs == 3,
+	      "three descriptors: %u", noa.descs);
+}
+
 void test_ie(unsigned long iters, u64 seed)
 {
 	struct t_rng r = { seed ? seed : 0x243f6a8885a308d3ULL };
@@ -512,6 +552,7 @@ void test_ie(unsigned long iters, u64 seed)
 	test_attr_fixed();
 	test_ie_wmm_last();
 	test_attr_u8();
+	test_noa();
 	test_ie_random(iters / 4 + 3000, &r);
 	test_auth_challenge(iters / 4 + 3000, &r);
 }

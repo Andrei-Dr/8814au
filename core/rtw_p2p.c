@@ -4483,7 +4483,8 @@ void process_p2p_ps_ie(PADAPTER padapter, u8 *IEs, u32 IELength)
 
 	struct wifidirect_info	*pwdinfo = &(padapter->wdinfo);
 	u8	find_p2p = _FALSE, find_p2p_ps = _FALSE;
-	u8	noa_offset, noa_num, noa_index;
+	u8	noa_num, noa_index;
+	struct rtw_p2p_noa noa;
 
 
 	if (rtw_p2p_chk_state(pwdinfo, P2P_STATE_NONE))
@@ -4506,36 +4507,25 @@ void process_p2p_ps_ie(PADAPTER padapter, u8 *IEs, u32 IELength)
 		find_p2p = _TRUE;
 		/* Get Notice of Absence IE. */
 		noa_attr = rtw_get_p2p_attr_content(p2p_ie, p2p_ielen, P2P_ATTR_NOA, NULL, &attr_contentlen);
-		if (noa_attr) {
+		/* an attribute without its index and CTWindow bytes is no Notice of Absence */
+		if (rtw_p2p_noa_parse(noa_attr, attr_contentlen, P2P_MAX_NOA_NUM, &noa)) {
 			find_p2p_ps = _TRUE;
-			noa_index = noa_attr[0];
+			noa_index = noa.index;
 
 			if ((pwdinfo->p2p_ps_mode == P2P_PS_NONE) ||
 			    (noa_index != pwdinfo->noa_index)) { /* if index change, driver should reconfigure related setting. */
 				pwdinfo->noa_index = noa_index;
-				pwdinfo->opp_ps = noa_attr[1] >> 7;
-				pwdinfo->ctwindow = noa_attr[1] & 0x7F;
+				pwdinfo->opp_ps = noa.ctwindow_oppps >> 7;
+				pwdinfo->ctwindow = noa.ctwindow_oppps & 0x7F;
 
-				noa_offset = 2;
-				noa_num = 0;
 				/* NoA length should be n*(13) + 2 */
-				if (attr_contentlen > 2 && (attr_contentlen - 2) % 13 == 0) {
-					while (noa_offset < attr_contentlen && noa_num < P2P_MAX_NOA_NUM) {
-						/* _rtw_memcpy(&wifidirect_info->noa_count[noa_num], &noa_attr[noa_offset], 1); */
-						pwdinfo->noa_count[noa_num] = noa_attr[noa_offset];
-						noa_offset += 1;
+				for (noa_num = 0; noa_num < noa.descs; noa_num++) {
+					const u8 *desc = noa.desc + noa_num * RTW_P2P_NOA_DESC;
 
-						_rtw_memcpy(&pwdinfo->noa_duration[noa_num], &noa_attr[noa_offset], 4);
-						noa_offset += 4;
-
-						_rtw_memcpy(&pwdinfo->noa_interval[noa_num], &noa_attr[noa_offset], 4);
-						noa_offset += 4;
-
-						_rtw_memcpy(&pwdinfo->noa_start_time[noa_num], &noa_attr[noa_offset], 4);
-						noa_offset += 4;
-
-						noa_num++;
-					}
+					pwdinfo->noa_count[noa_num] = desc[0];
+					_rtw_memcpy(&pwdinfo->noa_duration[noa_num], desc + 1, 4);
+					_rtw_memcpy(&pwdinfo->noa_interval[noa_num], desc + 5, 4);
+					_rtw_memcpy(&pwdinfo->noa_start_time[noa_num], desc + 9, 4);
 				}
 				pwdinfo->noa_num = noa_num;
 

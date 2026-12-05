@@ -157,6 +157,43 @@ static inline int rtw_attr_u8(const u8 *data, u32 len, int absent)
 }
 
 /*
+ * The content of a Wi-Fi Direct Notice of Absence attribute: an index, a
+ * byte with the CTWindow and the opportunistic power save bit, then
+ * descriptors of 13 bytes (count, duration, interval, start time).
+ */
+#define RTW_P2P_NOA_FIXED	2
+#define RTW_P2P_NOA_DESC	13
+
+struct rtw_p2p_noa {
+	const u8 *desc;		/* descs descriptors of RTW_P2P_NOA_DESC bytes */
+	u32 descs;
+	u8 index;
+	u8 ctwindow_oppps;
+};
+
+/*
+ * 1 and *noa when the attribute holds its two fixed bytes, else 0. The
+ * descriptors are handed out only when what follows the fixed bytes is a
+ * whole number of them, and at most max_descs of them.
+ */
+static inline int rtw_p2p_noa_parse(const u8 *data, u32 len, u32 max_descs, struct rtw_p2p_noa *noa)
+{
+	u32 n;
+
+	if (!data || len < RTW_P2P_NOA_FIXED)
+		return 0;
+
+	noa->index = data[0];
+	noa->ctwindow_oppps = data[1];
+	noa->desc = data + RTW_P2P_NOA_FIXED;
+	n = (len - RTW_P2P_NOA_FIXED) / RTW_P2P_NOA_DESC;
+	if ((len - RTW_P2P_NOA_FIXED) % RTW_P2P_NOA_DESC)
+		n = 0;
+	noa->descs = n < max_descs ? n : max_descs;
+	return 1;
+}
+
+/*
  * Copy n bytes of an element or attribute to a destination of dst_size
  * bytes: 1 when they fit, 0 and nothing written when they do not.
  * RTW_IE_DST_UNKNOWN stands for a destination whose size the caller cannot

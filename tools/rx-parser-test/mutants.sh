@@ -383,6 +383,12 @@ mutant "attributes: first byte read from an empty attribute" $I \
 	's/return data && len >= 1 \? data\[0\] : absent;/return data ? data[0] : absent;/'
 mutant "attributes: first byte read without an attribute" $I \
 	's/return data && len >= 1 \? data\[0\] : absent;/return len >= 1 ? data[0] : absent;/'
+mutant "NoA: attribute shorter than its fixed bytes parsed" $I \
+	's/if \(!data \|\| len < RTW_P2P_NOA_FIXED\)/if (!data)/'
+mutant "NoA: descriptors taken from a length that is no whole number of them" $I \
+	's/\tif \(\(len - RTW_P2P_NOA_FIXED\) % RTW_P2P_NOA_DESC\)\n\t\tn = 0;\n//'
+mutant "NoA: more descriptors than the caller holds" $I \
+	's/noa->descs = n < max_descs \? n : max_descs;/noa->descs = n;/'
 mutant "attributes: found whatever the ID" $I \
 	's/\t\tif \(a->id == id\)\n\t\t\treturn 1;\n/\t\treturn 1;\n/'
 mutant "copy out: destination size ignored" $I \
