@@ -63,6 +63,20 @@ s8 rtw_phydm_get_min_rssi(_adapter *adapter);
 u8 rtw_phydm_get_cur_igi(_adapter *adapter);
 u8 rtw_phydm_su_bfee_peers(_adapter *adapter);
 
+/*
+ * The gain control's view of the channel, as of its last watchdog period
+ * (2 s): values it keeps anyway, read without touching the hardware.
+ */
+struct rtw_dig_stat {
+	u8 igi;			/* initial gain index in force */
+	u32 fa;			/* false alarms of the period */
+	u32 cca;		/* carrier detections of the period */
+	u8 bcn;			/* beacons of our AP in the period */
+	u8 bcn_loss_th;		/* fewer beacons than this: the link is losing them */
+	u32 bcn_loss_cnt;	/* periods the gain was dropped to its floor for that, since the probe */
+};
+void rtw_phydm_get_dig_stat(_adapter *adapter, struct rtw_dig_stat *st);
+
 /* os_intfs.c: share of the due beacons below which DIG drops to its floor gain */
 extern int rtw_dig_bcn_loss_pct;
 

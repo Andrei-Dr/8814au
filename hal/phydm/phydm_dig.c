@@ -1040,6 +1040,7 @@ u8 phydm_get_new_igi(struct dm_struct *dm, u8 igi, u32 fa_cnt,
 		    dm->support_ic_type != ODM_RTL8723D) {
 			dig_t->rx_gain_range_min = 0x1c;
 			igi = dig_t->rx_gain_range_min;
+			dig_t->bcn_loss_cnt++;
 			PHYDM_DBG(dm, DBG_DIG, "Beacon_num=%d,force igi=0x%x\n",
 				  dm->phy_dbg_info.num_qry_beacon_pkt, igi);
 		} else {

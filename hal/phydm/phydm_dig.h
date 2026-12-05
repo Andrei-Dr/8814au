@@ -167,6 +167,8 @@ struct phydm_dig_struct {
 	 * floor. 0: never. Set by the driver from the AP's beacon interval.
 	 */
 	u8		bcn_loss_th;
+	/* watchdog periods the rule above fired in; counts on from the probe of the device, never reset */
+	u32		bcn_loss_cnt;
 #if (RTL8822B_SUPPORT || RTL8197F_SUPPORT || RTL8821C_SUPPORT ||\
 	RTL8198F_SUPPORT || RTL8192F_SUPPORT || RTL8195B_SUPPORT ||\
 	RTL8822C_SUPPORT || RTL8814B_SUPPORT || RTL8721D_SUPPORT ||\

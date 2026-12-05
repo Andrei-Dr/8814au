@@ -857,6 +857,18 @@ u8 rtw_phydm_su_bfee_peers(_adapter *adapter)
 #endif
 }
 
+void rtw_phydm_get_dig_stat(_adapter *adapter, struct rtw_dig_stat *st)
+{
+	struct dm_struct *phydm = adapter_to_phydm(adapter);
+
+	st->igi = phydm->dm_dig_table.cur_ig_value;
+	st->fa = phydm->false_alm_cnt.cnt_all;
+	st->cca = phydm->false_alm_cnt.cnt_cca_all;
+	st->bcn = phydm->phy_dbg_info.beacon_cnt_in_period;
+	st->bcn_loss_th = phydm->dm_dig_table.bcn_loss_th;
+	st->bcn_loss_cnt = phydm->dm_dig_table.bcn_loss_cnt;
+}
+
 u32 rtw_phydm_get_phy_cnt(_adapter *adapter, enum phy_cnt cnt)
 {
 	struct dm_struct *phydm = adapter_to_phydm(adapter);

@@ -1785,7 +1785,7 @@ int rtw_init_netdev_name(struct net_device *pnetdev, const char *ifname)
  * reports them. Then the link liveness counters of the interface itself and
  * the RF calibrations of the device, the adaptive RX aggregation counters
  * (when built), the transmit side of the key hand-overs of the interface,
- * then the beamformee state.
+ * the beamformee state, then the gain control's view of the channel.
  */
 static const char rtw_ethtool_stat_names[][ETH_GSTRING_LEN] = {
 	/* in the order of enum rtw_rx_drop_reason: every drop reason, then every skip reason */
@@ -1821,6 +1821,13 @@ static const char rtw_ethtool_stat_names[][ETH_GSTRING_LEN] = {
 	"tx_key_drain_timeout",	/* hand-overs, clears and table wipes that went on with frames of the old key still on their way */
 	"bf_su_bfee",		/* beamformer peers that have an entry (we are their beamformee) */
 	"bf_ndpa_rx",		/* sounding announcements linked stations addressed to us */
+	/* the gain control (DIG), as of its last 2 s period; device-wide */
+	"dig_igi",		/* initial gain index in force */
+	"dig_fa",		/* false alarms */
+	"dig_cca",		/* carrier detections */
+	"dig_bcn",		/* beacons of our AP */
+	"dig_bcn_loss_th",	/* fewer beacons than this count as losing them (rtw_dig_bcn_loss_pct) */
+	"dig_bcn_loss",		/* periods the gain was dropped to its floor for that, since the device was probed */
 };
 
 static void rtw_ethtool_get_drvinfo(struct net_device *ndev, struct ethtool_drvinfo *info)
@@ -1854,6 +1861,7 @@ static void rtw_ethtool_get_stats(struct net_device *ndev, struct ethtool_stats 
 #ifdef CONFIG_RTW_RX_URB_RECOVERY
 	struct rtw_rx_urb_stats *s;
 #endif
+	struct rtw_dig_stat dig;
 	int i = 0, n;
 
 	/* in the order of the names: the drop reasons, then the skip reasons */
@@ -1888,6 +1896,13 @@ static void rtw_ethtool_get_stats(struct net_device *ndev, struct ethtool_stats 
 	data[i++] = ATOMIC_READ(&pxmitpriv->tx_key_drain_timeout);
 	data[i++] = rtw_phydm_su_bfee_peers(self);
 	data[i++] = self->mlmeextpriv.ndpa_rx_cnt;
+	rtw_phydm_get_dig_stat(self, &dig);
+	data[i++] = dig.igi;
+	data[i++] = dig.fa;
+	data[i++] = dig.cca;
+	data[i++] = dig.bcn;
+	data[i++] = dig.bcn_loss_th;
+	data[i++] = dig.bcn_loss_cnt;
 }
 
 static const struct ethtool_ops rtw_ethtool_ops = {
