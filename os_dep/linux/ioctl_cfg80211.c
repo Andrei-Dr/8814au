@@ -7359,6 +7359,16 @@ static int _cfg80211_rtw_mgmt_tx(_adapter *padapter, u8 tx_ch, u8 no_cck, const 
 #ifdef CONFIG_MCC_MODE
 issue_mgmt_frame:
 #endif
+	/*
+	 * The frame is copied into a management xmit buffer below.
+	 * cfg80211_rtw_mgmt_tx() has refused a longer one; this is for a
+	 * frame that grew on the way here (the mesh path may replace it).
+	 */
+	if (len > RTW_MGMT_TX_MAX_LEN) {
+		ret = _FAIL;
+		goto exit;
+	}
+
 	/* starting alloc mgmt frame to dump it */
 	pmgntframe = alloc_mgtxmitframe(pxmitpriv);
 	if (pmgntframe == NULL) {
@@ -7565,6 +7575,16 @@ static int cfg80211_rtw_mgmt_tx(struct wiphy *wiphy,
 #endif
 
 	if (chan == NULL) {
+		ret = -EINVAL;
+		goto exit;
+	}
+
+	/*
+	 * nl80211 takes a frame of up to IEEE80211_MAX_DATA_LEN (2304) bytes;
+	 * the management xmit buffer it is copied into is smaller. Refused
+	 * before a cookie is drawn and before a TX status is reported for it.
+	 */
+	if (len > RTW_MGMT_TX_MAX_LEN) {
 		ret = -EINVAL;
 		goto exit;
 	}

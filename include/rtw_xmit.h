@@ -94,6 +94,16 @@
  * descriptor.
  */
 #define XMIT_EXTBUF_ALLOC_SZ	(2048)
+/*
+ * The longest management frame taken from user space through cfg80211
+ * mgmt_tx. It is copied behind the TX descriptor into such a buffer, and the
+ * driver may still append to it: a Wi-Fi Display element (an element header
+ * and up to MAX_WFD_IE_LEN bytes, rtw_xframe_build_wfd_ie()), then what
+ * management frame protection adds (an IV and a MIC of up to 16 bytes each,
+ * or the 18 bytes of a management MIC element).
+ */
+#define RTW_MGMT_TX_TAIL_ROOM	((2 + MAX_WFD_IE_LEN) + 32)
+#define RTW_MGMT_TX_MAX_LEN	(XMIT_EXTBUF_ALLOC_SZ - TXDESC_OFFSET - RTW_MGMT_TX_TAIL_ROOM)
 
 #ifdef CONFIG_SINGLE_XMIT_BUF
 	#define NR_XMIT_EXTBUFF	(1)
