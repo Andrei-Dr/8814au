@@ -15,6 +15,7 @@
 
 #include <drv_types.h>
 #include <hal_data.h>
+#include <rtw_dig_bcn.h>
 
 /* A mapping from HalData to ODM. */
 enum odm_board_type boardType(u8 InterfaceSel)
@@ -1741,6 +1742,31 @@ void rtw_phydm_pwr_tracking_directly(_adapter *adapter)
 }
 #endif
 
+/*
+ * The gain control drops to its floor when a watchdog period brought too few
+ * beacons of our AP. How many are too few depends on how many are due: tell
+ * it the count for the beacon interval of the AP we are a station of.
+ * Without such a link the count does not matter (the rule needs one).
+ */
+static void rtw_phydm_dig_bcn_loss_update(_adapter *adapter)
+{
+	struct dvobj_priv *dvobj = adapter_to_dvobj(adapter);
+	_adapter *iface;
+	u16 bcn_interval = 0;
+	int i;
+
+	for (i = 0; i < dvobj->iface_nums; i++) {
+		iface = dvobj->padapters[i];
+		if (iface && is_client_associated_to_ap(iface) == _TRUE) {
+			bcn_interval = iface->mlmeextpriv.mlmext_info.bcn_interval;
+			break;
+		}
+	}
+
+	phydm_dig_set_bcn_loss_th(adapter_to_phydm(adapter),
+		rtw_dig_bcn_loss_th(bcn_interval, RTW_DIG_BCN_LOSS_PCT));
+}
+
 void rtw_phydm_watchdog(_adapter *adapter, bool in_lps)
 {
 	u8	bLinked = _FALSE;
@@ -1806,6 +1832,8 @@ void rtw_phydm_watchdog(_adapter *adapter, bool in_lps)
 	#ifdef CONFIG_TDMADIG
 	rtw_phydm_tdmadig(adapter, TDMADIG_NON_INIT);
 	#endif/*CONFIG_TDMADIG*/
+
+	rtw_phydm_dig_bcn_loss_update(adapter);
 
 	if (in_lps)
 		phydm_watchdog_lps(&pHalData->odmpriv);

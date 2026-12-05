@@ -769,6 +769,7 @@ void phydm_dig_init(void *dm_void)
 	dig_t->fa_th[1] = 500;
 	dig_t->fa_th[2] = 750;
 	dig_t->is_dbg_fa_th = false;
+	dig_t->bcn_loss_th = DM_DIG_BCN_LOSS_TH;
 #if (DM_ODM_SUPPORT_TYPE & (ODM_AP))
 	/* @For RTL8881A */
 	false_alm_cnt->cnt_ofdm_fail_pre = 0;
@@ -810,6 +811,18 @@ void phydm_dig_init(void *dm_void)
 	dig_t->dig_dl_en = 1;
 #endif
 }
+
+/*
+ * The beacon count of a watchdog period below which phydm_get_new_igi()
+ * takes a linked station for one that is losing beacons; 0 turns that off.
+ */
+void phydm_dig_set_bcn_loss_th(void *dm_void, u8 th)
+{
+	struct dm_struct *dm = (struct dm_struct *)dm_void;
+
+	dm->dm_dig_table.bcn_loss_th = th;
+}
+
 void phydm_dig_abs_boundary_decision(struct dm_struct *dm, boolean is_dfs_band)
 {
 	struct phydm_dig_struct *dig_t = &dm->dm_dig_table;
@@ -1022,7 +1035,7 @@ u8 phydm_get_new_igi(struct dm_struct *dm, u8 igi, u32 fa_cnt,
 		PHYDM_DBG(dm, DBG_DIG, "Adjust IGI @ linked\n");
 		/* @4 Abnormal # beacon case */
 		#if (DM_ODM_SUPPORT_TYPE & (ODM_WIN | ODM_CE))
-		if (dm->phy_dbg_info.num_qry_beacon_pkt < 5 &&
+		if (dm->phy_dbg_info.num_qry_beacon_pkt < dig_t->bcn_loss_th &&
 		    fa_cnt < DM_DIG_FA_TH1 && dm->bsta_state &&
 		    dm->support_ic_type != ODM_RTL8723D) {
 			dig_t->rx_gain_range_min = 0x1c;

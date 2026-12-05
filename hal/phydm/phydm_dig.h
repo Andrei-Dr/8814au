@@ -72,6 +72,13 @@
 #define	DM_DIG_FA_TH0			500
 #define	DM_DIG_FA_TH1			750
 
+/*
+ * Beacons per watchdog period below which a linked station is losing them,
+ * until the driver sets the count for the AP's beacon interval
+ * (phydm_dig_set_bcn_loss_th): a quarter of the 19.5 due at 100 TU, rounded up.
+ */
+#define	DM_DIG_BCN_LOSS_TH		5
+
 /*@LPS*/
 #define	DM_DIG_FA_TH0_LPS		4	/* @-> 4 lps */
 #define	DM_DIG_FA_TH1_LPS		15	/* @-> 15 lps */
@@ -154,6 +161,12 @@ struct phydm_dig_struct {
 	u8		*is_p2p_in_process;
 	enum dig_goupcheck_level	go_up_chk_lv;
 	u16		fa_th[3];
+	/*
+	 * Fewer beacons of our AP than this in a watchdog period, and few
+	 * false alarms: the link is losing beacons and the gain goes to its
+	 * floor. 0: never. Set by the driver from the AP's beacon interval.
+	 */
+	u8		bcn_loss_th;
 #if (RTL8822B_SUPPORT || RTL8197F_SUPPORT || RTL8821C_SUPPORT ||\
 	RTL8198F_SUPPORT || RTL8192F_SUPPORT || RTL8195B_SUPPORT ||\
 	RTL8822C_SUPPORT || RTL8814B_SUPPORT || RTL8721D_SUPPORT ||\
@@ -278,6 +291,8 @@ void odm_pause_dig(void *dm_void, enum phydm_pause_type pause_type,
 		   enum phydm_pause_level pause_level, u8 igi_value);
 
 void phydm_dig_init(void *dm_void);
+
+void phydm_dig_set_bcn_loss_th(void *dm_void, u8 th);
 
 void phydm_dig(void *dm_void);
 
