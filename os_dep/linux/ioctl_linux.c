@@ -6868,6 +6868,11 @@ static int wpa_supplicant_ioctl(struct net_device *dev, struct iw_point *p)
 
 	case IEEE_CMD_SET_WPA_IE:
 		/* ret = wpa_set_wpa_ie(dev, param, p->length); */
+		/* the element is copied from behind the fixed part: it must be inside the request */
+		if (param->u.wpa_ie.len > (u32)(p->length - FIELD_OFFSET(struct ieee_param, u.wpa_ie.data))) {
+			ret = -EINVAL;
+			break;
+		}
 		ret =  rtw_set_wpa_ie((_adapter *)rtw_netdev_priv(dev), (char *)param->u.wpa_ie.data, (u16)param->u.wpa_ie.len);
 		break;
 
