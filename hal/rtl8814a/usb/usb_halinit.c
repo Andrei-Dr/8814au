@@ -148,9 +148,11 @@ static void rx_agg_enter(PADAPTER Adapter, u8 state, bool write)
 	u16 reg = rtw_rx_agg_reg_of(state, rx_agg_reg_fixed(GET_HAL_DATA(Adapter)));
 
 	rtw_rx_agg_leave(&agg->ctl);
-	/* a failed write leaves the chip, and so the state, as they were */
-	if (write && rtw_write16(Adapter, REG_RXDMA_AGG_PG_TH_8814A, reg) != _SUCCESS)
+	if (write && rtw_write16(Adapter, REG_RXDMA_AGG_PG_TH_8814A, reg) != _SUCCESS) {
+		/* the state stays, the next watchdog call writes its value again */
+		rtw_rx_agg_write_failed(&agg->ctl, jiffies);
 		return;
+	}
 	rtw_rx_agg_entered(&agg->ctl, state, reg, write, jiffies);
 }
 
@@ -194,7 +196,7 @@ void rtl8814au_rx_agg_watchdog(PADAPTER Adapter, u8 enable)
 	HAL_DATA_TYPE *pHalData;
 	struct rtw_rx_agg *agg;
 	u32 xfers, bytes;
-	u8 state;
+	int state;
 
 	/* the bulk-in pipe belongs to the primary adapter */
 	Adapter = GET_PRIMARY_ADAPTER(Adapter);
@@ -210,16 +212,9 @@ void rtl8814au_rx_agg_watchdog(PADAPTER Adapter, u8 enable)
 	agg->seen_xfers += xfers;
 	agg->seen_bytes += bytes;
 
-	if (!enable || pHalData->bSupportUSB3) {
-		if (agg->ctl.state != RTW_RX_AGG_ACTIVE)
-			rx_agg_enter(Adapter, RTW_RX_AGG_ACTIVE, true);
-		goto out;
-	}
-
-	state = rtw_rx_agg_decide(&agg->ctl, xfers, bytes);
-	if (state != agg->ctl.state)
+	state = rtw_rx_agg_watchdog(&agg->ctl, enable && !pHalData->bSupportUSB3, xfers, bytes);
+	if (state >= 0)
 		rx_agg_enter(Adapter, state, true);
-out:
 	mutex_unlock(&agg->mutex);
 }
 #endif /* CONFIG_RTW_RX_AGG_ADAPTIVE */

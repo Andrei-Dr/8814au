@@ -94,6 +94,7 @@ struct rtw_rx_agg_ctl {
 	u8 state;		/* enum rtw_rx_agg_state */
 	u8 quiet;		/* watchdog calls in a row with few transfers of about a frame each */
 	u8 idle;		/* every frame is its own transfer: a burst asks for aggregation at once */
+	u8 dirty;		/* a register write failed: the chip has the state's value or the one refused */
 	u16 burst_xfers;
 	unsigned long burst_start;
 	u32 full_len;		/* rtw_rx_agg_full_len() of the value the chip has */
@@ -115,7 +116,25 @@ static inline void rtw_rx_agg_entered(struct rtw_rx_agg_ctl *c, u8 state, u16 re
 	c->full_len = rtw_rx_agg_full_len(reg);
 	c->state = state;
 	c->quiet = 0;
+	c->dirty = 0;
 	if (state == RTW_RX_AGG_IDLE) {
+		c->burst_start = now;
+		c->burst_xfers = 0;
+		c->idle = 1;
+	}
+}
+
+/*
+ * The register write failed. A control transfer that timed out may have
+ * reached the chip or not, so the state stays what it was and the next
+ * watchdog call writes its value again. An idle state goes on looking for a
+ * burst meanwhile: the aggregation is still off, or the chip took the write
+ * and the burst work finds that out by writing once more.
+ */
+static inline void rtw_rx_agg_write_failed(struct rtw_rx_agg_ctl *c, unsigned long now)
+{
+	c->dirty = 1;
+	if (c->state == RTW_RX_AGG_IDLE) {
 		c->burst_start = now;
 		c->burst_xfers = 0;
 		c->idle = 1;
@@ -162,6 +181,27 @@ static inline u8 rtw_rx_agg_decide(struct rtw_rx_agg_ctl *c, u32 xfers, u32 byte
 		c->quiet = 0;
 	}
 	return RTW_RX_AGG_ACTIVE;
+}
+
+/*
+ * One watchdog call. Returns the state whose value is to be written to the
+ * chip now, or -1 for none. Without @adapt the fixed setting is put back
+ * and kept. After a failed write the call only writes the state's value
+ * again and leaves the counts aside: what they show came from a chip whose
+ * setting is not known.
+ */
+static inline int rtw_rx_agg_watchdog(struct rtw_rx_agg_ctl *c, int adapt, u32 xfers, u32 bytes)
+{
+	u8 state;
+
+	if (!adapt)
+		state = RTW_RX_AGG_ACTIVE;
+	else if (c->dirty)
+		state = c->state;
+	else
+		state = rtw_rx_agg_decide(c, xfers, bytes);
+
+	return (state != c->state || c->dirty) ? state : -1;
 }
 
 #endif /* __RTW_RX_AGG_H__ */

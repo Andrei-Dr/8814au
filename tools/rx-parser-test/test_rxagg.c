@@ -20,7 +20,8 @@ struct sim {
 	u16 chip;		/* what the register holds */
 	unsigned long now;
 	unsigned int writes;
-	int fail;		/* the next writes fail */
+	int fail;		/* the next writes are reported as failed */
+	int applied;		/* and reach the chip all the same */
 };
 
 static void sim_enter(struct sim *s, u8 state, int write)
@@ -30,9 +31,12 @@ static void sim_enter(struct sim *s, u8 state, int write)
 	rtw_rx_agg_leave(&s->c);
 	if (write) {
 		s->writes++;
-		if (s->fail)
+		if (!s->fail || s->applied)
+			s->chip = reg;
+		if (s->fail) {
+			rtw_rx_agg_write_failed(&s->c, s->now);
 			return;
-		s->chip = reg;
+		}
 	}
 	rtw_rx_agg_entered(&s->c, state, reg, write, s->now);
 }
@@ -48,12 +52,17 @@ static void sim_init(struct sim *s, unsigned long now)
 }
 
 /* one watchdog call with the counts of its period */
+static void sim_watchdog_adapt(struct sim *s, int adapt, u32 xfers, u32 bytes)
+{
+	int state = rtw_rx_agg_watchdog(&s->c, adapt, xfers, bytes);
+
+	if (state >= 0)
+		sim_enter(s, (u8)state, 1);
+}
+
 static void sim_watchdog(struct sim *s, u32 xfers, u32 bytes)
 {
-	u8 state = rtw_rx_agg_decide(&s->c, xfers, bytes);
-
-	if (state != s->c.state)
-		sim_enter(s, state, 1);
+	sim_watchdog_adapt(s, 1, xfers, bytes);
 }
 
 /* @n transfers at the present time; returns how often the burst work was queued */
@@ -203,9 +212,104 @@ static void test_burst(void)
 	CHECK(sim_xfers(&s, 1) == 1, "32 did not make a burst");
 }
 
+/* the adaptation switched off (the module parameter, USB 3): the fixed setting, kept */
+static void test_fixed(void)
+{
+	struct sim s;
+
+	sim_init(&s, 0);
+	sim_watchdog_adapt(&s, 0, 0, 0);
+	sim_watchdog_adapt(&s, 0, 0, 0);
+	sim_watchdog_adapt(&s, 0, 0, 0);
+	CHECK(s.c.state == RTW_RX_AGG_ACTIVE && s.writes == 0, "switched off: state %u, %u writes", s.c.state, s.writes);
+
+	sim_go_idle(&s);
+	CHECK(s.c.state == RTW_RX_AGG_IDLE, "not idle");
+	sim_watchdog_adapt(&s, 0, 0, 0);
+	CHECK(s.c.state == RTW_RX_AGG_ACTIVE && s.chip == s.fixed && !s.c.idle && s.writes == 2,
+		"switched off while idle: state %u chip %#x", s.c.state, s.chip);
+}
+
+/* a register write that fails, with and without reaching the chip */
+static void test_write_failed(void)
+{
+	struct sim s;
+	int applied;
+
+	for (applied = 0; applied <= 1; applied++) {
+		/* out of idle, from the burst work */
+		sim_init(&s, 77);
+		sim_go_idle(&s);
+		s.now += 3;
+		CHECK(sim_xfers(&s, RTW_RX_AGG_BURST_XFERS) == 1, "no burst");
+		s.fail = 1;
+		s.applied = applied;
+		sim_burst_work(&s);
+		CHECK(s.c.state == RTW_RX_AGG_IDLE, "applied %d: a failed write changed the state to %u", applied, s.c.state);
+		CHECK(s.c.idle, "applied %d: a failed write out of idle turned the burst detector off", applied);
+		/* the next burst tries again, in the same window too */
+		CHECK(sim_xfers(&s, RTW_RX_AGG_BURST_XFERS - 1) == 0, "31 transfers made a burst");
+		CHECK(sim_xfers(&s, 1) == 1, "applied %d: no second burst after the failed write", applied);
+		sim_burst_work(&s);
+		CHECK(s.c.state == RTW_RX_AGG_IDLE && s.c.idle, "second failed write");
+		s.fail = 0;
+		CHECK(sim_xfers(&s, RTW_RX_AGG_BURST_XFERS) == 1, "no third burst");
+		sim_burst_work(&s);
+		CHECK(s.c.state == RTW_RX_AGG_ACTIVE && s.chip == s.fixed && !s.c.idle && !s.c.dirty,
+			"applied %d: state %u chip %#x after the write went through", applied, s.c.state, s.chip);
+
+		/* out of idle, no burst follows: the watchdog writes idle's value again */
+		sim_init(&s, 77);
+		sim_go_idle(&s);
+		s.fail = 1;
+		s.applied = applied;
+		sim_watchdog(&s, RTW_RX_AGG_BUSY_XFERS, 60000);
+		CHECK(s.c.state == RTW_RX_AGG_IDLE && s.c.idle && s.c.dirty, "failed write from the watchdog");
+		CHECK(s.chip == (applied ? s.fixed : RTW_RX_AGG_REG_OFF), "chip %#x", s.chip);
+		/* while the writes fail nothing is decided */
+		sim_watchdog(&s, 5000, 5000 * 1500);
+		CHECK(s.c.state == RTW_RX_AGG_IDLE && s.c.dirty, "state %u while the writes fail", s.c.state);
+		s.fail = 0;
+		sim_watchdog(&s, 0, 0);
+		CHECK(s.c.state == RTW_RX_AGG_IDLE && s.chip == RTW_RX_AGG_REG_OFF && !s.c.dirty && s.c.idle,
+			"applied %d: state %u chip %#x after the rewrite", applied, s.c.state, s.chip);
+
+		/* into idle, and a download starts before the next call */
+		sim_init(&s, 77);
+		sim_watchdog(&s, 1, 100);
+		s.fail = 1;
+		s.applied = applied;
+		sim_watchdog(&s, 1, 100);
+		CHECK(s.c.state == RTW_RX_AGG_ACTIVE && !s.c.idle && s.c.dirty,
+			"failed write into idle: state %u idle %u", s.c.state, s.c.idle);
+		s.fail = 0;
+		sim_watchdog(&s, 5000, 5000 * 1500);
+		CHECK(s.c.state == RTW_RX_AGG_ACTIVE && s.chip == s.fixed && !s.c.dirty,
+			"applied %d: a download runs with chip %#x after a failed write into idle", applied, s.chip);
+		/* and the quiet count starts again from a known setting */
+		sim_watchdog(&s, 1, 100);
+		CHECK(s.c.state == RTW_RX_AGG_ACTIVE, "idle after one quiet call");
+		sim_watchdog(&s, 1, 100);
+		CHECK(s.c.state == RTW_RX_AGG_IDLE && s.chip == RTW_RX_AGG_REG_OFF, "not idle after two");
+
+		/* switched off while a failed write is open: the fixed value is written even in the active state */
+		sim_init(&s, 77);
+		sim_watchdog(&s, 1, 100);
+		s.fail = 1;
+		s.applied = applied;
+		sim_watchdog(&s, 1, 100);
+		s.fail = 0;
+		sim_watchdog_adapt(&s, 0, 0, 0);
+		CHECK(s.c.state == RTW_RX_AGG_ACTIVE && s.chip == s.fixed && !s.c.dirty,
+			"applied %d: switched off with chip %#x", applied, s.chip);
+	}
+}
+
 void test_rxagg(void)
 {
 	test_reg();
 	test_rules();
 	test_burst();
+	test_fixed();
+	test_write_failed();
 }
