@@ -365,6 +365,26 @@ static void test_write_failed(void)
 		sim_watchdog(&s, 1, 100);
 		CHECK(s.c.state == RTW_RX_AGG_IDLE && s.chip == RTW_RX_AGG_REG_OFF, "not idle after two");
 
+		/*
+		 * Into idle, and it stays quiet: the call after the failed
+		 * write puts the state's value back and decides nothing on
+		 * counts that came from a setting nobody knows. Idle takes
+		 * two quiet periods from there, like any other time.
+		 */
+		sim_init(&s, 77);
+		sim_watchdog(&s, 1, 100);
+		s.fail = 1;
+		s.applied = applied;
+		sim_watchdog(&s, 1, 100);
+		s.fail = 0;
+		sim_watchdog(&s, 1, 100);
+		CHECK(s.c.state == RTW_RX_AGG_ACTIVE && s.chip == s.fixed && !s.c.dirty,
+			"applied %d: state %u chip %#x in the call after a failed write", applied, s.c.state, s.chip);
+		sim_watchdog(&s, 1, 100);
+		CHECK(s.c.state == RTW_RX_AGG_ACTIVE, "idle one quiet period after the rewrite");
+		sim_watchdog(&s, 1, 100);
+		CHECK(s.c.state == RTW_RX_AGG_IDLE && s.chip == RTW_RX_AGG_REG_OFF, "not idle two quiet periods after the rewrite");
+
 		/* switched off while a failed write is open: the fixed value is written even in the active state */
 		sim_init(&s, 77);
 		sim_watchdog(&s, 1, 100);

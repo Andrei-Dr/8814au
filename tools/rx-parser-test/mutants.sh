@@ -665,6 +665,40 @@ mutant "first number: a new key starts at the call's number, below frames on the
 mutant "first number: a number handed over with the key is ignored" rtw_tx_key.h \
 	's/return old_pn > seq \? old_pn : seq;/return old_pn;/'
 
+A=rtw_rx_agg.h
+mutant "agg: threshold not capped by the buffer" $A \
+	's/return 0x0a00 \| \(pages < 5 \? pages : 5\);/return 0x0a05;/'
+mutant "agg: aggregation left on with room for no page" $A \
+	's/\tif \(pages == 0\)\n\t\treturn RTW_RX_AGG_REG_OFF;\n/\tif (pages == 0)\n\t\tpages = 5;\n/'
+mutant "agg: 48K tier one page early" $A \
+	's/if \(pages >= 12\)\n\t\treturn 0x400c;/if (pages >= 11)\n\t\treturn 0x400c;/'
+mutant "agg: failed write leaves the burst detector off" $A \
+	's/c->dirty = 1;\n\tif \(c->state == RTW_RX_AGG_IDLE\)\n\t\trtw_rx_agg_arm\(c\);/c->dirty = 1;/'
+mutant "agg: failed write not written again" $A \
+	's/return \(state != c->state \|\| c->dirty\) \? state : -1;/return (state != c->state) ? state : -1;/'
+mutant "agg: counts decided on after a failed write" $A \
+	's/\telse if \(c->dirty\)\n\t\tstate = c->state;\n//'
+mutant "agg: fixed setting not put back when switched off" $A \
+	's/\tif \(!adapt\)\n\t\tstate = RTW_RX_AGG_ACTIVE;\n\telse if/\tif/'
+mutant "agg: old count taken for a new burst" $A \
+	's/if \(arm != b->arm \|\| \(long\)/if ((long)/'
+mutant "agg: burst window never ends" $A \
+	's/if \(arm != b->arm \|\| \(long\)\(now - b->start - window\) > 0\)/if (arm != b->arm)/'
+mutant "agg: burst detector on while aggregating" $A \
+	's/static inline void rtw_rx_agg_leave\(struct rtw_rx_agg_ctl \*c\)\n\{\n\tWRITE_ONCE\(c->arm, 0\);/static inline void rtw_rx_agg_leave(struct rtw_rx_agg_ctl *c)\n{\n\t(void)c;/'
+mutant "agg: arm value 0 at its wrap" $A \
+	's/\tif \(\+\+c->arm_last == 0\)\n\t\tc->arm_last = 1;/\t++c->arm_last;/'
+mutant "agg: idle after one quiet period" $A \
+	's/if \(\+\+c->quiet >= RTW_RX_AGG_QUIET_PERIODS\)/if (++c->quiet >= 1)/'
+mutant "agg: quiet count not reset by traffic" $A \
+	's/\t\} else \{\n\t\tc->quiet = 0;\n\t\}\n\treturn RTW_RX_AGG_ACTIVE;/\t}\n\treturn RTW_RX_AGG_ACTIVE;/'
+mutant "agg: aggregated bursts taken for quiet" $A \
+	's/xfers < RTW_RX_AGG_QUIET_XFERS && bytes <= xfers \* RTW_RX_AGG_LONE_BYTES/xfers < RTW_RX_AGG_QUIET_XFERS/'
+mutant "agg: no transfer counted as full without a threshold" $A \
+	's/\(u32\)\(reg & 0x00ff\) \* RTW_RX_AGG_PAGE : ~\(u32\)0;/(u32)(reg \& 0x00ff) * RTW_RX_AGG_PAGE : 0;/'
+mutant "rest of a cut packet not told from a descriptor" $P \
+	's/return res == RTL8814A_RX_BAD_CHAIN \|\| res == RTL8814A_RX_BAD_DRVINFO \|\|/return res == RTL8814A_RX_BAD_DRVINFO ||/'
+
 rm -f ccmp_extract.h getters_extract.h wep_extract.h keys_extract.h
 rm -rf "$tmp"
 echo "$((total - fail)) of $total mutants killed"
