@@ -1798,7 +1798,7 @@ static const char rtw_ethtool_stat_names[][ETH_GSTRING_LEN] = {
 #ifdef CONFIG_RTW_RX_AGG_ADAPTIVE
 	"rx_agg_xfers",		/* bulk-in transfers that carried data */
 	"rx_agg_full",		/* of those, closed by the aggregation size threshold */
-	"rx_agg_state",		/* enum rtw_rx_agg_state: 0 fixed setting, 1 idle, 2 loaded */
+	"rx_agg_state",		/* enum rtw_rx_agg_state: 0 fixed setting, 1 idle */
 	"rx_agg_switches",	/* changes of the aggregation setting at run time */
 #endif
 	/* the transmit side of a key hand-over (rtw_tx_key.h) */

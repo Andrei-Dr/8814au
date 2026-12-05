@@ -157,12 +157,9 @@ static u16 rx_agg_reg_fixed(HAL_DATA_TYPE *pHalData)
 /*
  * Adaptive RX aggregation (module parameter rtw_dynamic_agg_enable).
  *
- * The fixed setting is a compromise. A frame that arrives alone waits out
- * the timeout (2 ms on USB 2 with 60K buffers) before its transfer ends, and
- * where the fixed timeout is shorter, on a host where a transfer is
- * expensive it ends the transfers of a download before they are full. So the
- * setting follows what the transfers themselves show, which holds on any
- * host and bus speed:
+ * The fixed setting is a compromise: a frame that arrives alone waits out
+ * the timeout (2 ms on USB 2 with 60K buffers) before its transfer ends. So
+ * the setting follows what the transfers themselves show:
  *
  *   idle    few transfers of about one frame each: no aggregation, a frame
  *           goes out as it arrives.
@@ -170,12 +167,6 @@ static u16 rx_agg_reg_fixed(HAL_DATA_TYPE *pHalData)
  *           RTW_RX_AGG_BURST_JIFFIES, from a work item, since the register
  *           write sleeps.
  *   active  the fixed setting.
- *   loaded  USB 2 only: a download whose transfers mostly end on the
- *           timeout gets a longer one, bounded, so that they grow. Whether
- *           the timeout or the size ends a transfer depends on how fast the
- *           frames arrive, so a source-limited download gets here as well.
- *           A fixed setting that already has the longer timeout (60K
- *           buffers) has no loaded state.
  *
  * Going up is immediate, coming down takes RX_AGG_QUIET_PERIODS quiet
  * watchdog calls. USB 3 keeps the fixed setting: the idle value (size 0)
@@ -183,38 +174,15 @@ static u16 rx_agg_reg_fixed(HAL_DATA_TYPE *pHalData)
  */
 /* aggregation off (size 0); the timeout is then unused, 1 is what mainline writes */
 #define RX_AGG_REG_IDLE		0x0100
-/* 2 ms: a download's transfers grow to about 44K instead of 35K at 1 ms */
-#define RX_AGG_TIMEOUT_LOADED	0x40
 /* per watchdog period of 2 s */
 #define RX_AGG_QUIET_XFERS	200		/* fewer, of about a frame each: go idle */
 #define RX_AGG_LONE_BYTES	2048		/* lone frames: transfers this long on average */
 #define RX_AGG_BUSY_XFERS	600		/* this many while idle: aggregate */
-#define RX_AGG_LOADED_BYTES	(8 * 1024 * 1024)	/* a download */
 #define RX_AGG_QUIET_PERIODS	2
 
 static u16 rx_agg_reg_of(HAL_DATA_TYPE *pHalData, u8 state)
 {
-	u16 reg = rx_agg_reg_fixed(pHalData);
-
-	switch (state) {
-	case RTW_RX_AGG_IDLE:
-		return RX_AGG_REG_IDLE;
-	case RTW_RX_AGG_LOADED:
-		/* never shorter than the fixed timeout */
-		if ((reg >> 8) >= RX_AGG_TIMEOUT_LOADED)
-			return reg;
-		return (reg & 0x00ff) | (RX_AGG_TIMEOUT_LOADED << 8);
-	default:
-		return reg;
-	}
-}
-
-/* USB 2 only, and only where the loaded state lengthens the fixed timeout */
-static bool rx_agg_can_load(HAL_DATA_TYPE *pHalData)
-{
-	return !pHalData->bSupportUSB3 &&
-		rx_agg_reg_of(pHalData, RTW_RX_AGG_LOADED) !=
-		rx_agg_reg_of(pHalData, RTW_RX_AGG_ACTIVE);
+	return state == RTW_RX_AGG_IDLE ? RX_AGG_REG_IDLE : rx_agg_reg_fixed(pHalData);
 }
 
 /* agg->mutex held; @write: the chip does not have the state's value yet */
@@ -254,7 +222,6 @@ static void rtl8814au_rx_agg_reset(PADAPTER Adapter)
 	mutex_lock(&agg->mutex);
 	rx_agg_enter(Adapter, RTW_RX_AGG_ACTIVE, false);
 	agg->seen_xfers = agg->xfers;
-	agg->seen_full = agg->full;
 	agg->seen_bytes = agg->bytes;
 	mutex_unlock(&agg->mutex);
 }
@@ -282,7 +249,7 @@ void rtl8814au_rx_agg_watchdog(PADAPTER Adapter, u8 enable)
 {
 	HAL_DATA_TYPE *pHalData;
 	struct rtw_rx_agg *agg;
-	u32 xfers, full, bytes;
+	u32 xfers, bytes;
 
 	/* the bulk-in pipe belongs to the primary adapter */
 	Adapter = GET_PRIMARY_ADAPTER(Adapter);
@@ -294,10 +261,8 @@ void rtl8814au_rx_agg_watchdog(PADAPTER Adapter, u8 enable)
 
 	mutex_lock(&agg->mutex);
 	xfers = agg->xfers - agg->seen_xfers;
-	full = agg->full - agg->seen_full;
 	bytes = agg->bytes - agg->seen_bytes;
 	agg->seen_xfers += xfers;
-	agg->seen_full += full;
 	agg->seen_bytes += bytes;
 
 	if (!enable || pHalData->bSupportUSB3) {
@@ -324,17 +289,6 @@ void rtl8814au_rx_agg_watchdog(PADAPTER Adapter, u8 enable)
 			break;
 		}
 		agg->quiet = 0;
-		/* a download, and the timeout ends most of its transfers */
-		if (rx_agg_can_load(pHalData) && bytes >= RX_AGG_LOADED_BYTES && full * 2 < xfers)
-			rx_agg_enter(Adapter, RTW_RX_AGG_LOADED, true);
-		break;
-	case RTW_RX_AGG_LOADED:
-		if (bytes < RX_AGG_LOADED_BYTES / 2) {
-			if (++agg->quiet >= RX_AGG_QUIET_PERIODS)
-				rx_agg_enter(Adapter, RTW_RX_AGG_ACTIVE, true);
-		} else {
-			agg->quiet = 0;
-		}
 		break;
 	}
 out:

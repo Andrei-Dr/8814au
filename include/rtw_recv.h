@@ -360,15 +360,14 @@ struct rtw_rx_agg {
 	/* the controller's own, under the mutex */
 	struct mutex mutex;
 	u8 state;		/* enum rtw_rx_agg_state */
-	u8 quiet;		/* watchdog periods in a row below the state's floor */
-	u32 seen_xfers, seen_full, seen_bytes;
+	u8 quiet;		/* watchdog calls in a row with few transfers of about a frame each */
+	u32 seen_xfers, seen_bytes;
 	u32 switches;		/* register changes at run time */
 };
 
 enum rtw_rx_agg_state {
 	RTW_RX_AGG_ACTIVE,	/* the fixed setting */
 	RTW_RX_AGG_IDLE,	/* no aggregation: a lone frame does not wait for the timeout */
-	RTW_RX_AGG_LOADED,	/* a longer timeout, so a slow host gets fewer, larger transfers */
 };
 
 /* this many transfers within this time while idle: a burst */
