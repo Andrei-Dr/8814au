@@ -946,6 +946,22 @@ module_param(rtw_napi_threshold, int, 0644);
 enable gro = 1, disable gro = 0*/
 int rtw_en_gro = 1;
 module_param(rtw_en_gro, int, 0644);
+/*
+ * The netdev's gro_flush_timeout at registration, in us (0, the default:
+ * the kernel's own, no hold). The poll completes with napi_complete_done(),
+ * so with a timeout the TCP segments GRO is still merging when a poll ends
+ * wait for the next poll instead of going up: a poll walks about one bulk-in
+ * transfer, so a download's segments then go up in fewer, larger packets and
+ * the TCP stack and its ACKs cost a slow host less CPU. The price is latency:
+ * a held segment waits up to the timeout when the link goes quiet (a jiffy
+ * without high-resolution timers), on a busy link until its packet is full
+ * or a jiffy old, and a short TCP transfer pays that per round trip. Not held:
+ * ICMP, UDP (unless its socket asked for UDP GRO), a TCP segment with PSH.
+ */
+static uint rtw_gro_flush_us;
+module_param(rtw_gro_flush_us, uint, 0444);
+MODULE_PARM_DESC(rtw_gro_flush_us, "GRO hold between NAPI polls in us (0 = off, default; at most 10000; kernel 5.0+): less CPU per bulk TCP download on a slow host, milliseconds more per round trip of a short TCP transfer");
+#define RTW_GRO_FLUSH_US_MAX	10000
 #endif /* CONFIG_RTW_GRO */
 #endif /* CONFIG_RTW_NAPI */
 
@@ -2107,6 +2123,25 @@ int rtw_os_ndev_register(_adapter *adapter, const char *name)
 	struct net_device *ndev = adapter->pnetdev;
 	u8 rtnl_lock_needed = rtw_rtnl_lock_needed(dvobj);
 
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 19, 0))
+	/*
+	 * Before netif_napi_add(): from 6.13 a NAPI instance takes the
+	 * netdev's gro_flush_timeout when it is added. sysfs still sets it.
+	 * rtw_gro_flush_us only from 5.0, the first release checked to flush
+	 * aged GRO packets when a poll completes with the timeout set: without
+	 * that, a quiet flow's segment can wait as long as another flow keeps
+	 * the polls busy.
+	 */
+#if defined(CONFIG_PCI_HCI)
+	ndev->gro_flush_timeout = 100000;
+#elif defined(CONFIG_RTW_NAPI) && defined(CONFIG_RTW_GRO) && \
+	(LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0))
+	if (rtw_gro_flush_us)
+		ndev->gro_flush_timeout = (unsigned long)min_t(uint, rtw_gro_flush_us,
+			RTW_GRO_FLUSH_US_MAX) * NSEC_PER_USEC;
+#endif
+#endif
+
 #ifdef CONFIG_RTW_NAPI
 #if RTW_HAS_NETIF_NAPI_ADD_WEIGHT
 	netif_napi_add_weight(ndev, &adapter->napi, rtw_recv_napi_poll, RTL_NAPI_WEIGHT);
@@ -2121,9 +2156,6 @@ int rtw_os_ndev_register(_adapter *adapter, const char *name)
 		ret = _FAIL;
 		goto exit;
 	}
-#endif
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 19, 0)) && defined(CONFIG_PCI_HCI)
-	ndev->gro_flush_timeout = 100000;
 #endif
 	/* alloc netdev name */
 	rtw_init_netdev_name(ndev, name);

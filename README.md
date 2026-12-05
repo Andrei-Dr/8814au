@@ -410,6 +410,10 @@ sudo ./edit-options.sh
 
 Documentation for all options is included in `8814au.conf`.
 
+On a slow host whose CPU limits downloads (a Raspberry Pi 1), `rtw_gro_flush_us=2000` (kernel 5.0 or later) lets GRO
+merge TCP segments across NAPI polls: a few percent more download throughput, for up to a jiffy (10 ms at HZ=100) more
+latency on TCP data and milliseconds more on a short TCP transfer. It is off by default; see `8814au.conf`.
+
 </details>
 
 ---
