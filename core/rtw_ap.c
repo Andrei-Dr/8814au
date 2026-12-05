@@ -3190,6 +3190,15 @@ static void update_bcn_wps_ie(_adapter *padapter)
 	if (pwps_ie_src == NULL)
 		return;
 
+	/*
+	 * The saved element is copied below by the length it states in its
+	 * second byte. The legacy hostapd ioctl saves whatever it was handed:
+	 * the element must have that byte, and lie inside what was saved.
+	 */
+	if (pmlmepriv->wps_beacon_ie_len < 2
+	    || (uint)pwps_ie_src[1] + 2 > pmlmepriv->wps_beacon_ie_len)
+		return;
+
 	wps_offset = (uint)(pwps_ie - ie);
 
 	premainder_ie = pwps_ie + wps_ielen;
