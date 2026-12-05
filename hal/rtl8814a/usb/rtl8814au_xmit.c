@@ -49,8 +49,30 @@ s32	rtl8814au_init_xmit_priv(_adapter *padapter)
 	return _SUCCESS;
 }
 
+/*
+ * Called first thing by _rtw_free_xmit_priv(), which then frees the locks, the
+ * frames and the buffers the xmit tasklet and the bulk-out completions work on.
+ * Neither may run or be pending past this point.
+ *
+ * The first kill waits out a tasklet run that started before the driver was
+ * stopped and may still submit a transfer. Poisoning the URBs then waits out
+ * every completion and makes the USB core refuse any later submit, so no
+ * transfer can complete into freed buffers. A completion starts the tasklet
+ * when frames are queued, and so does the buffer free on its way: the second
+ * kill waits out that run, which can send nothing. Nothing starts the tasklet
+ * after that: the callers' teardown has stopped the senders (net devices
+ * unregistered, command thread stopped, rtw_cancel_all_timer(), receive
+ * stopped).
+ */
 void	rtl8814au_free_xmit_priv(_adapter *padapter)
 {
+#ifdef PLATFORM_LINUX
+	struct xmit_priv	*pxmitpriv = &padapter->xmitpriv;
+
+	tasklet_kill(&pxmitpriv->xmit_tasklet);
+	usb_write_port_kill(padapter, true);
+	tasklet_kill(&pxmitpriv->xmit_tasklet);
+#endif
 }
 
 /*

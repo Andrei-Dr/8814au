@@ -716,30 +716,49 @@ exit:
 
 }
 
-void usb_write_port_cancel(struct intf_hdl *pintfhdl)
+static void usb_kill_xmitbuf_urbs(struct xmit_buf *pxmitbuf, int nr, bool poison)
 {
 	int i, j;
-	_adapter	*padapter = pintfhdl->padapter;
-	struct xmit_buf *pxmitbuf = (struct xmit_buf *)padapter->xmitpriv.pxmitbuf;
 
+	for (i = 0; i < nr; i++, pxmitbuf++) {
+		for (j = 0; j < 8; j++) {
+			if (!pxmitbuf->pxmit_urb[j])
+				continue;
+			if (poison)
+				usb_poison_urb(pxmitbuf->pxmit_urb[j]);
+			else
+				usb_kill_urb(pxmitbuf->pxmit_urb[j]);
+		}
+	}
+}
+
+/*
+ * Kill every bulk-out URB of the adapter and wait for its completion handler:
+ * the data buffers, the management buffers and the command buffers (beacon and
+ * reserved page downloads). On return no completion of this adapter is running
+ * or pending. With poison the URBs also stay unusable: the USB core refuses a
+ * later submit, so none can be in flight again; that is for the buffers' last
+ * use, before they are freed. Sleeps. Safe on an xmit_priv whose pools were
+ * never allocated.
+ */
+void usb_write_port_kill(_adapter *padapter, bool poison)
+{
+	struct xmit_priv *pxmitpriv = &padapter->xmitpriv;
+
+	if (pxmitpriv->pxmitbuf)
+		usb_kill_xmitbuf_urbs((struct xmit_buf *)pxmitpriv->pxmitbuf, NR_XMITBUFF, poison);
+
+	if (pxmitpriv->pxmit_extbuf)
+		usb_kill_xmitbuf_urbs((struct xmit_buf *)pxmitpriv->pxmit_extbuf, NR_XMIT_EXTBUFF, poison);
+
+	usb_kill_xmitbuf_urbs(pxmitpriv->pcmd_xmitbuf, CMDBUF_MAX, poison);
+}
+
+void usb_write_port_cancel(struct intf_hdl *pintfhdl)
+{
 	RTW_INFO("%s\n", __func__);
 
-	for (i = 0; i < NR_XMITBUFF; i++) {
-		for (j = 0; j < 8; j++) {
-			if (pxmitbuf->pxmit_urb[j])
-				usb_kill_urb(pxmitbuf->pxmit_urb[j]);
-		}
-		pxmitbuf++;
-	}
-
-	pxmitbuf = (struct xmit_buf *)padapter->xmitpriv.pxmit_extbuf;
-	for (i = 0; i < NR_XMIT_EXTBUFF ; i++) {
-		for (j = 0; j < 8; j++) {
-			if (pxmitbuf->pxmit_urb[j])
-				usb_kill_urb(pxmitbuf->pxmit_urb[j]);
-		}
-		pxmitbuf++;
-	}
+	usb_write_port_kill(pintfhdl->padapter, false);
 }
 
 void usb_init_recvbuf(_adapter *padapter, struct recv_buf *precvbuf)
