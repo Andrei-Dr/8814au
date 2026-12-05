@@ -14063,7 +14063,8 @@ u8 join_cmd_hdl(_adapter *padapter, u8 *pbuf)
 #ifdef CONFIG_ANTENNA_DIVERSITY
 	struct joinbss_parm	*pparm = (struct joinbss_parm *)pbuf;
 #endif /* CONFIG_ANTENNA_DIVERSITY */
-	u32 i;
+	struct rtw_ie_iter ie_iter;
+	struct rtw_ie ie;
 	/* u8	initialgain; */
 	/* u32	acparm; */
 	u8 u_ch, u_bw, u_offset;
@@ -14132,12 +14133,15 @@ u8 join_cmd_hdl(_adapter *padapter, u8 *pbuf)
 	/* pmlmeinfo->assoc_AP_vendor = check_assoc_AP(pnetwork->IEs, pnetwork->IELength); */
 
 	/* sizeof(NDIS_802_11_FIXED_IEs)	 */
-	for (i = _FIXED_IE_LENGTH_ ; i < pnetwork->IELength - 2 ;) {
-		pIE = (PNDIS_802_11_VARIABLE_IEs)(pnetwork->IEs + i);
+	/* only elements that lie wholly inside the stored ones; they are the AP's, as received */
+	rtw_ie_iter_init(&ie_iter, pnetwork->IEs + _FIXED_IE_LENGTH_,
+			 pnetwork->IELength > _FIXED_IE_LENGTH_ ? pnetwork->IELength - _FIXED_IE_LENGTH_ : 0);
+	while (rtw_ie_next(&ie_iter, &ie)) {
+		pIE = (PNDIS_802_11_VARIABLE_IEs)ie.start;
 
 		switch (pIE->ElementID) {
 		case _VENDOR_SPECIFIC_IE_: /* Get WMM IE. */
-			if (_rtw_memcmp(pIE->data, WMM_OUI, 4))
+			if (pIE->Length >= 4 && _rtw_memcmp(pIE->data, WMM_OUI, 4))
 				WMM_param_handler(padapter, pIE);
 			break;
 
@@ -14162,8 +14166,6 @@ u8 join_cmd_hdl(_adapter *padapter, u8 *pbuf)
 		default:
 			break;
 		}
-
-		i += (pIE->Length + 2);
 	}
 
 	rtw_bss_get_chbw(pnetwork
