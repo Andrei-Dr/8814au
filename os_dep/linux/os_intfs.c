@@ -1770,8 +1770,8 @@ int rtw_init_netdev_name(struct net_device *pnetdev, const char *ifname)
  * four gauges. The URBs belong to the primary adapter; every interface
  * reports them. Then the link liveness counters of the interface itself and
  * the RF calibrations of the device, the adaptive RX aggregation counters
- * (when built), then the transmit side of the key hand-overs of the
- * interface.
+ * (when built), the transmit side of the key hand-overs of the interface,
+ * then the beamformee state.
  */
 static const char rtw_ethtool_stat_names[][ETH_GSTRING_LEN] = {
 	/* in the order of enum rtw_rx_drop_reason: every drop reason, then every skip reason */
@@ -1805,6 +1805,8 @@ static const char rtw_ethtool_stat_names[][ETH_GSTRING_LEN] = {
 	"tx_drop_rekey",	/* data frames refused while the frames of a key being replaced or removed left */
 	"tx_drop_key_stale",	/* frames marked for the MAC whose key had left the security CAM */
 	"tx_key_drain_timeout",	/* hand-overs, clears and table wipes that went on with frames of the old key still on their way */
+	"bf_su_bfee",		/* beamformer peers that have an entry (we are their beamformee) */
+	"bf_ndpa_rx",		/* sounding announcements linked stations addressed to us */
 };
 
 static void rtw_ethtool_get_drvinfo(struct net_device *ndev, struct ethtool_drvinfo *info)
@@ -1870,6 +1872,8 @@ static void rtw_ethtool_get_stats(struct net_device *ndev, struct ethtool_stats 
 	data[i++] = ATOMIC_READ(&pxmitpriv->tx_drop_rekey);
 	data[i++] = ATOMIC_READ(&pxmitpriv->tx_drop_key_stale);
 	data[i++] = ATOMIC_READ(&pxmitpriv->tx_key_drain_timeout);
+	data[i++] = rtw_phydm_su_bfee_peers(self);
+	data[i++] = self->mlmeextpriv.ndpa_rx_cnt;
 }
 
 static const struct ethtool_ops rtw_ethtool_ops = {

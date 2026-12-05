@@ -1794,6 +1794,11 @@ sint validate_recv_ctrl_frame(_adapter *padapter, union recv_frame *precv_frame)
 		}
 #endif /* CONFIG_AP_MODE */
 	} else if (get_frame_sub_type(pframe) == WIFI_NDPA) {
+		/*
+		 * A station we are linked to announces a sounding to us: it
+		 * uses us as a beamformee. The MAC answers on its own.
+		 */
+		padapter->mlmeextpriv.ndpa_rx_cnt++;
 #ifdef CONFIG_BEAMFORMING
 		rtw_beamforming_get_ndpa_frame(padapter, precv_frame);
 #endif/*CONFIG_BEAMFORMING*/

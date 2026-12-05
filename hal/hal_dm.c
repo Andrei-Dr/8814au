@@ -839,6 +839,23 @@ u8 rtw_phydm_get_cur_igi(_adapter *adapter)
 	return cur_igi;
 }
 
+/*
+ * How many peers we are the beamformee of: the peer said it is a beamformer
+ * (VHT SU or HT explicit), we said we are a beamformee, and phydm holds an
+ * entry for it. The count rises when the entry is taken at the join, before
+ * the work item that programs the MAC for it has run. 0 when beamforming was
+ * not negotiated, when the entry table (two peers) was full, or when
+ * beamforming is not built.
+ */
+u8 rtw_phydm_su_bfee_peers(_adapter *adapter)
+{
+#if defined(CONFIG_BEAMFORMING) && defined(PHYDM_BEAMFORMING_SUPPORT)
+	return adapter_to_phydm(adapter)->beamforming_info.beamformer_su_cnt;
+#else
+	return 0;
+#endif
+}
+
 u32 rtw_phydm_get_phy_cnt(_adapter *adapter, enum phy_cnt cnt)
 {
 	struct dm_struct *phydm = adapter_to_phydm(adapter);

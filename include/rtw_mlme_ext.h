@@ -550,6 +550,7 @@ struct mlme_ext_priv {
 	u32 tim_wake_cnt; /* TIM answers due: the AP held frames for us while we were awake */
 	struct rtw_ka_state ka;
 	u32 flow_wake_cnt; /* keep-alives due because a flow toward us went silent */
+	u32 ndpa_rx_cnt; /* sounding announcements (NDPA) a linked station addressed to us */
 #ifdef DBG_RX_BCN
 	u8 tim[4];
 #endif
