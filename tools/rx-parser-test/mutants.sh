@@ -357,6 +357,18 @@ mutant "attributes: found whatever the ID" $I \
 	's/\t\tif \(a->id == id\)\n\t\t\treturn 1;\n/\t\treturn 1;\n/'
 mutant "copy out: destination size ignored" $I \
 	's/\tif \(n > dst_size\)\n\t\treturn 0;\n//'
+mutant "shared key: an answer not under WEP taken" $I \
+	's/\tif \(!decrypted \|\| len < /\tif (len < /'
+mutant "shared key: the ICV searched as elements" $I \
+	's/\t\t\t len - RTW_AUTH_WEP_IV_LEN - RTW_AUTH_FIXED_LEN - RTW_AUTH_WEP_ICV_LEN,/\t\t\t len - RTW_AUTH_WEP_IV_LEN - RTW_AUTH_FIXED_LEN,/'
+mutant "shared key: elements looked for at the IV" $I \
+	's/rtw_ie_find\(body \+ RTW_AUTH_WEP_IV_LEN \+ RTW_AUTH_FIXED_LEN,/rtw_ie_find(body + RTW_AUTH_FIXED_LEN,/'
+mutant "shared key: a body too short for its fixed fields read" $I \
+	's/len < RTW_AUTH_WEP_IV_LEN \+ RTW_AUTH_FIXED_LEN \+ RTW_AUTH_WEP_ICV_LEN\)/len < RTW_AUTH_WEP_ICV_LEN)/'
+mutant "shared key: challenge length not checked" $I \
+	's/\treturn ie\.len == chg_len && memcmp/\treturn memcmp/'
+mutant "shared key: challenge bytes not compared" $I \
+	's/\treturn ie\.len == chg_len && memcmp\(ie\.data, chg, chg_len\) == 0;/\treturn ie.len == chg_len;/'
 
 S=rtw_security.c
 mutant "CCMP: MIC mismatch not reported" $S \

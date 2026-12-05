@@ -162,4 +162,31 @@ static inline int rtw_ie_copy_out(u8 *dst, size_t dst_size, const u8 *src, u32 n
 	return 1;
 }
 
+/*
+ * The third frame of a shared-key authentication answers the challenge the
+ * second one sent only if it came under WEP and decrypted with a key this
+ * side holds (decrypted: the Privacy bit was set and the ICV checked out),
+ * and carries the challenge element with exactly the chg_len bytes sent.
+ * body: what follows the 802.11 header, len bytes: the IV, the algorithm,
+ * sequence and status, the elements, the ICV. The ICV is not an element.
+ */
+#define RTW_AUTH_WEP_IV_LEN	4
+#define RTW_AUTH_FIXED_LEN	6	/* algorithm, sequence, status */
+#define RTW_AUTH_WEP_ICV_LEN	4
+#define RTW_EID_CHALLENGE	16
+
+static inline int rtw_auth_challenge_answered(int decrypted, const u8 *body, u32 len,
+					      const u8 *chg, u32 chg_len)
+{
+	struct rtw_ie ie;
+
+	if (!decrypted || len < RTW_AUTH_WEP_IV_LEN + RTW_AUTH_FIXED_LEN + RTW_AUTH_WEP_ICV_LEN)
+		return 0;
+	if (!rtw_ie_find(body + RTW_AUTH_WEP_IV_LEN + RTW_AUTH_FIXED_LEN,
+			 len - RTW_AUTH_WEP_IV_LEN - RTW_AUTH_FIXED_LEN - RTW_AUTH_WEP_ICV_LEN,
+			 RTW_EID_CHALLENGE, NULL, 0, &ie))
+		return 0;
+	return ie.len == chg_len && memcmp(ie.data, chg, chg_len) == 0;
+}
+
 #endif /* __RTW_RX_IE_H__ */

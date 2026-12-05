@@ -2091,8 +2091,8 @@ unsigned int OnAuth(_adapter *padapter, union recv_frame *precv_frame)
 {
 #ifdef CONFIG_AP_MODE
 	_irqL irqL;
-	unsigned int	auth_mode, seq, ie_len;
-	unsigned char	*sa, *p;
+	unsigned int	auth_mode, seq;
+	unsigned char	*sa;
 	u16	algorithm;
 	int	status;
 	static struct sta_info stat;
@@ -2306,31 +2306,27 @@ unsigned int OnAuth(_adapter *padapter, union recv_frame *precv_frame)
 			/* checking for challenging txt... */
 			RTW_INFO("checking for challenging txt...\n");
 
-			p = rtw_get_ie(pframe + WLAN_HDR_A3_LEN + 4 + _AUTH_IE_OFFSET_ , _CHLGETXT_IE_, (int *)&ie_len,
-				len - WLAN_HDR_A3_LEN - _AUTH_IE_OFFSET_ - 4);
-
-			/* the challenge sent was 128 bytes: anything else cannot be it, and less must not be compared as 128 */
-			if ((p == NULL) || (ie_len != 128)) {
-				RTW_INFO("auth rejected because challenge failure!(1)\n");
+			/*
+			 * only an answer that came under WEP and decrypted with a key
+			 * of ours counts (offset is 4 only then); the challenge lies
+			 * behind the IV and the fixed fields, before the ICV
+			 */
+			if (!rtw_auth_challenge_answered(offset != 0, pframe + WLAN_HDR_A3_LEN, len - WLAN_HDR_A3_LEN
+							 , pstat->chg_txt, sizeof(pstat->chg_txt))) {
+				RTW_INFO("auth rejected because challenge failure!%s\n", offset ? "" : " (not encrypted)");
 				status = _STATS_CHALLENGE_FAIL_;
 				goto auth_fail;
 			}
 
-			if (_rtw_memcmp((void *)(p + 2), pstat->chg_txt, 128)) {
 #ifdef CONFIG_IEEE80211W
-				if ((pstat->bpairwise_key_installed != _TRUE && (pstat->flags & WLAN_STA_MFP)) 
-					|| !(pstat->flags & WLAN_STA_MFP))
+			if ((pstat->bpairwise_key_installed != _TRUE && (pstat->flags & WLAN_STA_MFP))
+				|| !(pstat->flags & WLAN_STA_MFP))
 #endif /* CONFIG_IEEE80211W */
-				{
-					pstat->state &= (~WIFI_FW_AUTH_STATE);
-					pstat->state |= WIFI_FW_AUTH_SUCCESS;
-					/* challenging txt is correct... */
-					pstat->expire_to =  pstapriv->assoc_to;
-				}
-			} else {
-				RTW_INFO("auth rejected because challenge failure!\n");
-				status = _STATS_CHALLENGE_FAIL_;
-				goto auth_fail;
+			{
+				pstat->state &= (~WIFI_FW_AUTH_STATE);
+				pstat->state |= WIFI_FW_AUTH_SUCCESS;
+				/* challenging txt is correct... */
+				pstat->expire_to =  pstapriv->assoc_to;
 			}
 		} else {
 			RTW_INFO("(3)auth rejected because out of seq [rx_seq=%d, exp_seq=%d]!\n",

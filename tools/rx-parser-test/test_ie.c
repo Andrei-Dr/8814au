@@ -374,6 +374,109 @@ static void test_ie_wmm_last(void)
 	t_exact_free(b, len);
 }
 
+/* the third frame of a shared-key authentication, behind the 802.11 header, in an exact buffer */
+static int auth_answer(int decrypted, const u8 *body, u32 len, const u8 *chg)
+{
+	u8 *b = t_exact(body, len);
+	int r = rtw_auth_challenge_answered(decrypted, b, len, chg, 128);
+
+	t_exact_free(b, len);
+	return r;
+}
+
+/* IV, algorithm 1, sequence 3, status 0, then the elements, then the ICV */
+static u32 auth_build(u8 *b, const u8 *chg, u32 chg_len, int vendor_first)
+{
+	static const u8 head[] = { 0x11, 0x22, 0x33, 0x00, 0x01, 0x00, 0x03, 0x00, 0x00, 0x00 };
+	u32 n = sizeof(head);
+
+	memcpy(b, head, n);
+	if (vendor_first) {
+		static const u8 v[] = { 221, 4, 0x00, 0x50, 0xf2, 0x02 };
+
+		memcpy(b + n, v, sizeof(v));
+		n += sizeof(v);
+	}
+	b[n++] = 16;
+	b[n++] = (u8)chg_len;
+	memcpy(b + n, chg, chg_len);
+	n += chg_len;
+	memset(b + n, 0xee, 4);
+	return n + 4;
+}
+
+static void test_auth_challenge(unsigned long iters, struct t_rng *r)
+{
+	u8 chg[129], b[400], o[400];
+	u32 len, i, k;
+	unsigned long it;
+
+	for (i = 0; i < sizeof(chg); i++)
+		chg[i] = (u8)(i * 13 + 5);
+
+	len = auth_build(b, chg, 128, 0);
+	CHECK(len == 4 + 6 + 130 + 4, "auth frame of %u bytes", len);
+	CHECK(auth_answer(1, b, len, chg), "the right answer under WEP refused");
+	CHECK(!auth_answer(0, b, len, chg), "an answer that did not come under WEP taken");
+	len = auth_build(b, chg, 128, 1);
+	CHECK(auth_answer(1, b, len, chg), "the right answer behind a vendor element refused");
+
+	/* every byte of the challenge counts */
+	len = auth_build(b, chg, 128, 0);
+	for (i = 0; i < 128; i++) {
+		memcpy(o, b, len);
+		o[4 + 6 + 2 + i] ^= 0x01;
+		CHECK(!auth_answer(1, o, len, chg), "challenge byte %u changed, yet taken", i);
+	}
+
+	/* a challenge of another length is not the one sent */
+	len = auth_build(b, chg, 127, 0);
+	CHECK(!auth_answer(1, b, len, chg), "a 127-byte challenge taken");
+	len = auth_build(b, chg, 129, 0);
+	CHECK(!auth_answer(1, b, len, chg), "a 129-byte challenge taken");
+
+	/* the ICV is not part of the elements: a challenge reaching into it is cut short */
+	len = auth_build(b, chg, 128, 0);
+	for (k = 1; k <= 4; k++)
+		CHECK(!auth_answer(1, b, len - k, chg), "a challenge reaching %u bytes into the ICV taken", k);
+
+	/*
+	 * The forgery of an unprotected answer: no IV, 4 filler bytes after the
+	 * fixed fields, so that the element sits where an IV would put it, and
+	 * 4 bytes behind it where an ICV would be. Only the missing encryption
+	 * tells it from the right answer.
+	 */
+	len = auth_build(o, chg, 128, 0);
+	memcpy(b, o + 4, 6);
+	memset(b + 6, 0, 4);
+	memcpy(b + 10, o + 10, len - 10);
+	CHECK(!auth_answer(0, b, len, chg), "the unprotected forgery taken");
+
+	/* frames too short for the fixed fields and an ICV, read no further than they go */
+	len = auth_build(b, chg, 128, 0);
+	for (k = 0; k <= 16; k++)
+		CHECK(!auth_answer(1, b, k, chg), "a body of %u bytes taken", k);
+
+	/* a broken element in front hides the rest */
+	len = auth_build(b + 2, chg, 128, 0);
+	memmove(b, b + 2, 10);
+	b[10] = 221;
+	b[11] = 250;
+	CHECK(!auth_answer(1, b, len + 2, chg), "a challenge behind a broken element taken");
+
+	/* whatever the bytes, nothing is read past the body */
+	for (it = 0; it < iters; it++) {
+		len = t_below(r, 200);
+		for (i = 0; i < len; i++)
+			b[i] = (u8)t_rand(r);
+		if (len > 12 && t_below(r, 2)) {
+			b[10] = 16;
+			b[11] = (u8)(t_below(r, 3) + 127);
+		}
+		(void)auth_answer((int)t_below(r, 2), b, len, chg);
+	}
+}
+
 void test_ie(unsigned long iters, u64 seed)
 {
 	struct t_rng r = { seed ? seed : 0x243f6a8885a308d3ULL };
@@ -382,4 +485,5 @@ void test_ie(unsigned long iters, u64 seed)
 	test_attr_fixed();
 	test_ie_wmm_last();
 	test_ie_random(iters / 4 + 3000, &r);
+	test_auth_challenge(iters / 4 + 3000, &r);
 }
