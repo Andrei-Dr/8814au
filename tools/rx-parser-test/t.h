@@ -76,6 +76,7 @@ void test_msdu(unsigned long iters, u64 seed);
 void test_ie(unsigned long iters, u64 seed);
 void test_getters(void);
 void test_wep(void);
+void test_keys(void);
 void fuzz_agg_one(const u8 *data, size_t len);
 void corpus_agg(const char *dir, u64 seed);
 

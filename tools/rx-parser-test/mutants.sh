@@ -29,7 +29,7 @@ mutant() {
 		return
 	fi
 	# a removed guard may leave a variable unused: warnings are not the point here
-	rm -f ccmp_extract.h getters_extract.h wep_extract.h
+	rm -f ccmp_extract.h getters_extract.h wep_extract.h keys_extract.h
 	if ! make -s OUT="$tmp/t" PARSER_INC="$tmp" CORE="$tmp" WARN=-w "$tmp/t" >"$tmp/build.log" 2>&1; then
 		echo "NOBUILD  $name (see $tmp/build.log)"
 		fail=$((fail + 1))
@@ -444,8 +444,35 @@ mutant "WEP: last ICV byte not compared" $W \
 	's/\n\t       && payload\[length - 2\] == \(u8\)\(crc >> 16\) && payload\[length - 1\] == \(u8\)\(crc >> 24\);/\n\t       \&\& payload[length - 2] == (u8)(crc >> 16);/'
 mutant "WEP: body without room for an ICV checked" $W \
 	's/\tif \(length < 4\)\n\t\treturn 0;\n\tcrc = getcrc32/\tcrc = getcrc32/'
+K=rtw_security.c
+mutant "same key: an empty key counts as the one in place" $K \
+	's/int same = len && rtw_key_bytes_same\(k, key, len\);/int same = rtw_key_bytes_same(k, key, len);/'
+mutant "same key: TKIP MIC keys not compared" $K \
+	's/\n\tif \(cipher == _TKIP_\)\n\t\tsame &= [^;]*;\n//'
+mutant "same key: RX MIC key not compared" $K \
+	's/ & rtw_key_bytes_same\(rxmic, key \+ 24, 8\)//'
+mutant "same key: only 15 key bytes compared" $K \
+	's/u32 len = key_len > 16 \? 16 : key_len;/u32 len = key_len > 15 ? 15 : key_len;/'
+mutant "group: a new key not remembered" $K \
+	's/\telse\n\t\tsec->grp_key_in_place \|= BIT\(idx\);/\telse\n\t\tsec->grp_key_in_place |= 0;/'
+mutant "group: a removed key still remembered" $K \
+	's/sec->grp_key_in_place &= ~BIT\(idx\);/sec->grp_key_in_place \&= 0xff;/'
+mutant "group: key IDs 4 and 5 taken as group key IDs" $K \
+	's/\tif \(idx >= 4\)\n\t\treturn _FALSE;\n\n\tif \(rtw_key_reinstall\(/\tif (rtw_key_reinstall(/'
+mutant "group: compared against key ID 0" $K \
+	's/sec->dot118021XGrpKey\[idx\]\.skey, sec->dot118021XGrptxmickey/sec->dot118021XGrpKey[0].skey, sec->dot118021XGrptxmickey/'
+mutant "pairwise: a forgotten key counts as in place" $K \
+	's/return rtw_key_reinstall\(psta->bpairwise_key_installed == _TRUE,/return rtw_key_reinstall(1,/'
+H=rtw_security.h
+mutant "alg: WEP104 not told by its length" $H \
+	's/return key_len == 13 \? _WEP104_ : _WEP40_;/return _WEP40_;/'
+mutant "alg: TKIP taken for CCMP" $H \
+	's/if \(strcmp\(alg, "TKIP"\) == 0\)\n\t\treturn _TKIP_;/if (strcmp(alg, "TKIP") == 0)\n\t\treturn _AES_;/'
+mutant "alg: a name it does not know taken as CCMP" $H \
+	's/(return key_len == 13 \? _WEP104_ : _WEP40_;\n)\treturn _NO_PRIVACY_;/$1\treturn _AES_;/'
 
-rm -f ccmp_extract.h getters_extract.h wep_extract.h
+
+rm -f ccmp_extract.h getters_extract.h wep_extract.h keys_extract.h
 rm -rf "$tmp"
 echo "$((total - fail)) of $total mutants killed"
 [ "$fail" -eq 0 ]

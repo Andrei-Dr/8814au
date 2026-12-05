@@ -25,7 +25,7 @@ SAN := -fsanitize=address,undefined -fno-sanitize-recover=all
 WARN := -Wall -Wextra -Werror -Wshadow -Wno-missing-field-initializers
 CFLAGS := -std=gnu11 -O1 -g -fno-omit-frame-pointer $(WARN) $(SAN) -iquote . -iquote $(PARSER_INC) -idirafter $(PARSER_INC)
 
-SRCS := test_agg.c test_desc.c test_hdr.c test_c2h.c test_rtap.c test_ccmp.c test_pn.c test_msdu.c test_ie.c test_getters.c test_wep.c
+SRCS := test_agg.c test_desc.c test_hdr.c test_c2h.c test_rtap.c test_ccmp.c test_pn.c test_msdu.c test_ie.c test_getters.c test_wep.c test_keys.c
 HDRS := t.h rxparse_host.h $(PARSER_INC)/rtl8814a_rxparse.h $(PARSER_INC)/rtw_rx_frame.h $(PARSER_INC)/rtw_rx_radiotap.h $(PARSER_INC)/rtw_rx_pn.h $(PARSER_INC)/rtw_rx_msdu.h $(PARSER_INC)/rtw_rx_ie.h $(PARSER_INC)/rtl8814a_recv.h
 OUT ?= rxparse_test
 
@@ -34,7 +34,7 @@ OUT ?= rxparse_test
 check: $(OUT)
 	./$(OUT) $(ITERS) $(SEED)
 
-$(OUT): main.c $(SRCS) $(HDRS) ccmp_extract.h ccmp_vectors.h getters_shim.h getters_extract.h wep_extract.h
+$(OUT): main.c $(SRCS) $(HDRS) ccmp_extract.h ccmp_vectors.h getters_shim.h getters_extract.h wep_extract.h keys_shim.h keys_extract.h
 	$(CC) $(CFLAGS) -o $@ main.c $(SRCS)
 
 # The software CCMP code of the driver, cut out of its source file: the AES
@@ -75,10 +75,29 @@ getters_extract.h: $(CORE)/rtw_ieee80211.c getters_shim.h
 	     END { for (k in want) if (!(k in got)) { print "getters_extract.h: " k " not found" > "/dev/stderr"; bad = 1 } \
 	           exit bad }' $< > $@ || { rm -f $@; exit 1; }
 
+# The set-key guard of the driver, cut out of its source files whole: the
+# cipher a set-key call names, and whether the key handed over is the one in
+# place. The constants of keys_shim.h are checked against the headers that
+# define them.
+KEYFNS := rtw_key_alg_cipher rtw_key_reinstall rtw_pairwise_key_reinstall rtw_group_key_reinstall
+keys_extract.h: $(PARSER_INC)/rtw_security.h $(CORE)/rtw_security.c keys_shim.h
+	@for c in '_NO_PRIVACY_[[:space:]]+0x0 rtw_security.h' '_WEP40_[[:space:]]+0x1 rtw_security.h' \
+	          '_TKIP_[[:space:]]+0x2 rtw_security.h' '_AES_[[:space:]]+0x4 rtw_security.h' \
+	          '_WEP104_[[:space:]]+0x5 rtw_security.h' '_BIP_[[:space:]]+0x8 rtw_security.h' \
+	          'BIP_MAX_KEYID[[:space:]]+5 ieee80211.h'; do \
+		set -- $$c; grep -Eq "^#define[[:space:]]+$$1([[:space:]]|$$)" $(PARSER_INC)/$$2 || \
+			{ echo "keys_shim.h: $$1 differs from $$2"; exit 1; }; done
+	awk -v names="$(KEYFNS)" 'BEGIN { n = split(names, a, " "); for (i = 1; i <= n; i++) want[a[i]] = 1 } \
+	     !p && /^[a-z]/ && !/;[ \t]*$$/ { s = $$0; sub(/\(.*/, "", s); m = split(s, w, /[ *\t]+/); \
+	                                     if (w[m] in want) { p = 1; got[w[m]] = 1 } } \
+	     p { print } p && /^}/ { p = 0; print "" } \
+	     END { for (k in want) if (!(k in got)) { print "keys_extract.h: " k " not found" > "/dev/stderr"; bad = 1 } \
+	           exit bad }' $(PARSER_INC)/rtw_security.h $(CORE)/rtw_security.c > $@ || { rm -f $@; exit 1; }
+
 mutants:
 	sh ./mutants.sh
 
-rxparse_fuzz: fuzz.c $(SRCS) $(HDRS) ccmp_extract.h ccmp_vectors.h getters_shim.h getters_extract.h wep_extract.h
+rxparse_fuzz: fuzz.c $(SRCS) $(HDRS) ccmp_extract.h ccmp_vectors.h getters_shim.h getters_extract.h wep_extract.h keys_shim.h keys_extract.h
 	clang $(CFLAGS) -fsanitize=fuzzer -o $@ fuzz.c $(SRCS)
 
 fuzz: rxparse_fuzz
@@ -98,4 +117,4 @@ vectors:
 	python3 ccmp_vectors.py > ccmp_vectors.h.tmp && mv ccmp_vectors.h.tmp ccmp_vectors.h
 
 clean:
-	rm -rf rxparse_test rxparse_fuzz radiotap.pcap corpus ccmp_extract.h getters_extract.h wep_extract.h *.dSYM mutant.tmp
+	rm -rf rxparse_test rxparse_fuzz radiotap.pcap corpus ccmp_extract.h getters_extract.h wep_extract.h keys_extract.h *.dSYM mutant.tmp
