@@ -3294,7 +3294,7 @@ static int ro_ch_handler(_adapter *adapter, u8 *buf)
 	u8 remain_ch;
 	unsigned int duration;
 
-	_enter_critical_mutex(&pwdev_priv->roch_mutex, NULL);
+	_enter_critical_mutex_lock(&pwdev_priv->roch_mutex, NULL);
 
 	if (rtw_cfg80211_get_is_roch(adapter) != _TRUE)
 		goto exit;
@@ -3387,7 +3387,7 @@ static int cancel_ro_ch_handler(_adapter *padapter, u8 *buf)
 	struct wifidirect_info *pwdinfo = &padapter->wdinfo;
 	u8 ch, bw, offset;
 
-	_enter_critical_mutex(&pwdev_priv->roch_mutex, NULL);
+	_enter_critical_mutex_lock(&pwdev_priv->roch_mutex, NULL);
 
 	if (rtw_cfg80211_get_is_roch(padapter) != _TRUE)
 		goto exit;
