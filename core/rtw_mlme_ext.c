@@ -178,7 +178,7 @@ void rtw_txpwr_init_regd(struct rf_ctl_t *rfctl)
 	struct txpwr_lmt_ent *ent;
 	_irqL irqL;
 
-	_enter_critical_mutex(&rfctl->txpwr_lmt_mutex, &irqL);
+	_enter_critical_mutex_lock(&rfctl->txpwr_lmt_mutex, &irqL);
 
 	rfctl->regd_name = NULL;
 
