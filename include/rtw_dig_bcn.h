@@ -21,7 +21,10 @@
 #define RTW_DIG_WD_TU_NUM	15625
 #define RTW_DIG_WD_TU_DEN	8
 
-/* the share of the due beacons below which the link is losing them, in percent */
+/*
+ * The share of the due beacons below which the link is losing them, in
+ * percent: the default of the rtw_dig_bcn_loss_pct module parameter.
+ */
 #define RTW_DIG_BCN_LOSS_PCT	25
 /* the count that share comes to at 100 TU; used while the interval is unknown */
 #define RTW_DIG_BCN_LOSS_TH	5

@@ -63,6 +63,9 @@ s8 rtw_phydm_get_min_rssi(_adapter *adapter);
 u8 rtw_phydm_get_cur_igi(_adapter *adapter);
 u8 rtw_phydm_su_bfee_peers(_adapter *adapter);
 
+/* os_intfs.c: share of the due beacons below which DIG drops to its floor gain */
+extern int rtw_dig_bcn_loss_pct;
+
 
 #ifdef CONFIG_LPS_LCLK_WD_TIMER
 extern void phydm_rssi_monitor_check(void *p_dm_void);

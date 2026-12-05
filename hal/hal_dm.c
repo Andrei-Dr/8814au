@@ -1747,6 +1747,8 @@ void rtw_phydm_pwr_tracking_directly(_adapter *adapter)
  * beacons of our AP. How many are too few depends on how many are due: tell
  * it the count for the beacon interval of the AP we are a station of.
  * Without such a link the count does not matter (the rule needs one).
+ * rtw_dig_bcn_loss_pct is read on every run, so writing the parameter takes
+ * effect within one watchdog period.
  */
 static void rtw_phydm_dig_bcn_loss_update(_adapter *adapter)
 {
@@ -1764,7 +1766,7 @@ static void rtw_phydm_dig_bcn_loss_update(_adapter *adapter)
 	}
 
 	phydm_dig_set_bcn_loss_th(adapter_to_phydm(adapter),
-		rtw_dig_bcn_loss_th(bcn_interval, RTW_DIG_BCN_LOSS_PCT));
+		rtw_dig_bcn_loss_th(bcn_interval, rtw_dig_bcn_loss_pct));
 }
 
 void rtw_phydm_watchdog(_adapter *adapter, bool in_lps)

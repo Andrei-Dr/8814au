@@ -16,6 +16,7 @@
 
 #include <drv_types.h>
 #include <hal_data.h>
+#include <rtw_dig_bcn.h>
 
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 8, 0))
 #define strlcpy strscpy
@@ -785,6 +786,19 @@ module_param(rtw_path_div_enable, int, 0644);
 MODULE_PARM_DESC(rtw_path_div_enable, "0:Disable, 1:Enable path diversity");
 #endif
 
+
+/*
+ * A linked station whose watchdog period (2 s) brought fewer than this share
+ * of the AP's beacons, and few false alarms, drops its initial gain to the
+ * floor (phydm_get_new_igi). 25 is the vendor's rule (5 of the 19.5 beacons
+ * due at 100 TU), 50 the one of the in-kernel rtw88 driver, 0 turns it off.
+ * Up to 50 a link that loses no beacon never trips the rule; a larger share
+ * can ask for more beacons than a period holds. Read on every watchdog run:
+ * can be changed while linked.
+ */
+int rtw_dig_bcn_loss_pct = RTW_DIG_BCN_LOSS_PCT;
+module_param(rtw_dig_bcn_loss_pct, int, 0644);
+MODULE_PARM_DESC(rtw_dig_bcn_loss_pct, "Share of the AP's beacons (percent per 2 s) below which the receive gain drops to its floor: 0 off, 25 default, 50 as rtw88");
 
 int rtw_tsf_update_pause_factor = CONFIG_TSF_UPDATE_PAUSE_FACTOR;
 module_param(rtw_tsf_update_pause_factor, int, 0644);
