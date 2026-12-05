@@ -1993,6 +1993,11 @@ int rtw_check_beacon_data(_adapter *padapter, u8 *pbuf,  int len)
 
 	/* SSID */
 	p = rtw_get_ie(ie + _BEACON_IE_OFFSET_, _SSID_IE_, &ie_len, (pbss_network->IELength - _BEACON_IE_OFFSET_));
+	/* the element is as long as user space made it; an SSID is 32 bytes at most */
+	if (p && ie_len > (sint)sizeof(pbss_network->Ssid.Ssid)) {
+		RTW_INFO(FUNC_ADPT_FMT" SSID element of %d bytes\n", FUNC_ADPT_ARG(padapter), ie_len);
+		return _FAIL;
+	}
 	if (p && ie_len > 0) {
 		_rtw_memset(&pbss_network->Ssid, 0, sizeof(NDIS_802_11_SSID));
 		_rtw_memcpy(pbss_network->Ssid.Ssid, (p + 2), ie_len);
@@ -2007,6 +2012,8 @@ int rtw_check_beacon_data(_adapter *padapter, u8 *pbuf,  int len)
 	/* Mesh ID */
 	if (MLME_IS_MESH(padapter)) {
 		p = rtw_get_ie(ie + _BEACON_IE_OFFSET_, WLAN_EID_MESH_ID, &ie_len, (pbss_network->IELength - _BEACON_IE_OFFSET_));
+		if (p && ie_len > (sint)sizeof(pbss_network->mesh_id.Ssid))
+			return _FAIL;
 		if (p && ie_len > 0) {
 			_rtw_memset(&pbss_network->mesh_id, 0, sizeof(NDIS_802_11_SSID));
 			_rtw_memcpy(pbss_network->mesh_id.Ssid, (p + 2), ie_len);
