@@ -26,7 +26,7 @@
 			#else
 				/*
 				 * 60K: the USB2 RX DMA aggregation threshold (48K, see
-				 * _InitBurstPktLen) plus one maximum-size VHT MPDU must fit.
+				 * rtw_rx_agg_reg_fixed()) plus one maximum-size VHT MPDU must fit.
 				 * A 40K buffer already took a 64K allocation, so the larger
 				 * aggregates cost no memory.
 				 */

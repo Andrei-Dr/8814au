@@ -1578,7 +1578,7 @@ void usb_read_port_complete(struct urb *purb, struct pt_regs *regs)
 				/*
 				 * The RX walk lags this far behind: drop the aggregate and
 				 * resubmit with the same buffer, so the queue cannot pin an
-				 * unbounded number of RX buffers (64 KB each).
+				 * unbounded number of RX buffers (MAX_RECVBUF_SZ each).
 				 */
 				ATOMIC_INC(&precvpriv->rx_urb_stats.skbq_drop);
 				usb_rx_urb_log(padapter, "rx_skb_queue full, aggregate dropped", qlen);
