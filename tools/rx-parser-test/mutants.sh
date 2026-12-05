@@ -416,6 +416,20 @@ mutant "shared key: challenge length not checked" $I \
 	's/\treturn ie\.len == chg_len && memcmp/\treturn memcmp/'
 mutant "shared key: challenge bytes not compared" $I \
 	's/\treturn ie\.len == chg_len && memcmp\(ie\.data, chg, chg_len\) == 0;/\treturn ie.len == chg_len;/'
+mutant "prefix: compared in a body shorter than it" $I \
+	's/return len >= n && !memcmp\(body, prefix, n\);/return !memcmp(body, prefix, n);/'
+mutant "prefix: found whatever the bytes" $I \
+	's/return len >= n && !memcmp\(body, prefix, n\);/return len >= n;/'
+mutant "beacon: HT operation element of one byte handed to its handler" $I \
+	's/\tcase 61:\n\t\treturn 2;\n/\tcase 61:\n\t\treturn 1;\n/'
+mutant "beacon: empty HT operation element handed to its handler" $I \
+	's/\tcase 61:\n\t\treturn 2;\n//'
+mutant "beacon: empty operating mode notification handed to its handler" $I \
+	's/\tcase 199:\n\t\treturn 1;\n//'
+mutant "device types: the count the peer sent is kept" $I \
+	's/return listed < room \/ 8 \? listed : room \/ 8;/return listed;/'
+mutant "device types: a type that fits only in part is counted" $I \
+	's/return listed < room \/ 8 \? listed : room \/ 8;/return listed < (room + 7) \/ 8 ? listed : (room + 7) \/ 8;/'
 
 S=rtw_security.c
 mutant "CCMP: MIC mismatch not reported" $S \

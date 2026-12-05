@@ -2799,24 +2799,25 @@ void update_beacon_info(_adapter *padapter, u8 *pframe, uint pkt_len, struct sta
 	while (rtw_ie_next(&it, &ie)) {
 		pIE = (PNDIS_802_11_VARIABLE_IEs)ie.start;
 
+		/* too short for what its handler below reads: not handed to it */
+		if (ie.len < rtw_bcn_ie_min_len(ie.id))
+			continue;
+
 		switch (ie.id) {
 		case _VENDOR_SPECIFIC_IE_:
 			/* to update WMM paramter set while receiving beacon */
-			if (ie.len == WLAN_WMM_LEN && _rtw_memcmp(pIE->data, WMM_PARA_OUI, 6))	/* WMM */
+			if (ie.len == WLAN_WMM_LEN && rtw_ie_body_starts(ie.data, ie.len, WMM_PARA_OUI, 6))	/* WMM */
 				(WMM_param_handler(padapter, pIE)) ? report_wmm_edca_update(padapter) : 0;
 
 			break;
 
 		case _HT_EXTRA_INFO_IE_:	/* HT info */
 			/* HT_info_handler(padapter, pIE); */
-			/* the primary channel and the byte with the secondary channel offset and the width */
-			if (ie.len >= 2)
-				bwmode_update_check(padapter, pIE);
+			bwmode_update_check(padapter, pIE);
 			break;
 #ifdef CONFIG_80211AC_VHT
 		case EID_OpModeNotification:
-			if (ie.len >= 1)
-				rtw_process_vht_op_mode_notify(padapter, pIE->data, psta);
+			rtw_process_vht_op_mode_notify(padapter, pIE->data, psta);
 			break;
 #endif /* CONFIG_80211AC_VHT */
 		case _ERPINFO_IE_:

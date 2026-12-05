@@ -14141,7 +14141,7 @@ u8 join_cmd_hdl(_adapter *padapter, u8 *pbuf)
 
 		switch (pIE->ElementID) {
 		case _VENDOR_SPECIFIC_IE_: /* Get WMM IE. */
-			if (pIE->Length >= 4 && _rtw_memcmp(pIE->data, WMM_OUI, 4))
+			if (rtw_ie_body_starts(ie.data, ie.len, WMM_OUI, 4))
 				WMM_param_handler(padapter, pIE);
 			break;
 

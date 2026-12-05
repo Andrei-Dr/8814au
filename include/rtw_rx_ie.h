@@ -84,6 +84,36 @@ static inline int rtw_ie_find(const u8 *buf, u32 len, u8 id, const u8 *oui, u32 
 	return 0;
 }
 
+/*
+ * 1 when a body of len bytes starts with the n bytes at prefix: an OUI, or
+ * an OUI with the type and subtype behind it. A vendor element need not be
+ * as long as what it is compared with.
+ */
+static inline int rtw_ie_body_starts(const u8 *body, u32 len, const u8 *prefix, u32 n)
+{
+	return len >= n && !memcmp(body, prefix, n);
+}
+
+/*
+ * The bytes of body an element of the joined AP's beacon must have for the
+ * handler update_beacon_info() hands it to, which reads them without
+ * asking: the primary channel and the byte with the secondary channel
+ * offset and the width of an HT operation element (61), the one byte of an
+ * operating mode notification (199). The other handlers look at the length
+ * themselves.
+ */
+static inline u8 rtw_bcn_ie_min_len(u8 id)
+{
+	switch (id) {
+	case 61:
+		return 2;
+	case 199:
+		return 1;
+	default:
+		return 0;
+	}
+}
+
 /* attributes inside a vendor element: how their header is laid out */
 enum rtw_attr_kind {
 	RTW_ATTR_WPS,	/* ID 2 bytes, length 2 bytes, both big endian */
@@ -191,6 +221,16 @@ static inline int rtw_p2p_noa_parse(const u8 *data, u32 len, u32 max_descs, stru
 		n = 0;
 	noa->descs = n < max_descs ? n : max_descs;
 	return 1;
+}
+
+/*
+ * How many of the secondary device types a Wi-Fi Direct peer listed (8
+ * bytes each) a list of room bytes keeps: the count that goes with the
+ * list, whatever count the peer sent.
+ */
+static inline u32 rtw_p2p_sec_types_kept(u32 listed, u32 room)
+{
+	return listed < room / 8 ? listed : room / 8;
 }
 
 /*

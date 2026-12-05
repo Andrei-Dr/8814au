@@ -2130,7 +2130,7 @@ int rtw_check_beacon_data(_adapter *padapter, u8 *pbuf,  int len)
 	for (p = ie + _BEACON_IE_OFFSET_; ; p += (ie_len + 2)) {
 		p = rtw_get_ie(p, _SSN_IE_1_, &ie_len, ie + pbss_network->IELength - p);
 		/* the OUI and type are compared only in an element that has them */
-		if ((p) && ie_len >= 4 && (_rtw_memcmp(p + 2, OUI1, 4))) {
+		if ((p) && rtw_ie_body_starts(p + 2, ie_len, OUI1, 4)) {
 			if (rtw_parse_wpa_ie(p, ie_len + 2, &group_cipher, &pairwise_cipher, NULL) == _SUCCESS) {
 				psecuritypriv->dot11AuthAlgrthm = dot11AuthAlgrthm_8021X;
 				psecuritypriv->ndisauthtype = Ndis802_11AuthModeWPAPSK;

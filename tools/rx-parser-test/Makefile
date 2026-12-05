@@ -93,6 +93,9 @@ GETTER_MACROS := BIT_LEN_MASK_8 LE_P1BYTE_TO_HOST_1BYTE LE_BITS_TO_1BYTE GET_HT_
 	RTW_IEEE80211_FTYPE_MGMT RTW_IEEE80211_STYPE_ACTION
 GETTER_MACRO_HDRS := $(addprefix $(PARSER_INC)/,basic_types.h rtw_ht.h rtw_vht.h rtw_rf.h wifi.h ieee80211.h)
 getters_extract.h: $(CORE)/rtw_ieee80211.c getters_shim.h $(GETTER_MACRO_HDRS) $(PARSER_INC)/cmn_info/rtw_sta_info.h
+	@grep -Eq '^#define[[:space:]]+_HT_EXTRA_INFO_IE_[[:space:]]+61([[:space:]]|$$)' $(PARSER_INC)/wifi.h && \
+	 grep -Eq '^[[:space:]]*EID_OpModeNotification[[:space:]]*=[[:space:]]*199[[:space:]]*,' $(PARSER_INC)/wifi.h || \
+		{ echo "rtw_rx_ie.h: the element IDs of rtw_bcn_ie_min_len() differ from wifi.h"; exit 1; }
 	@for c in 'MAX_IE_SZ[[:space:]]+768 wlan_bssdef.h' '_WPA_IE_ID_[[:space:]]+0xdd rtw_security.h' \
 	          '_WPA2_IE_ID_[[:space:]]+0x30 rtw_security.h' '_WAPI_IE_[[:space:]]+68 wifi.h' \
 	          '_VENDOR_SPECIFIC_IE_[[:space:]]+221 wifi.h' '_TIMESTAMP_[[:space:]]+8 wifi.h' \

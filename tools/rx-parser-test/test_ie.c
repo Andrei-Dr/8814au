@@ -621,6 +621,93 @@ static void test_client_desc(void)
 	free(d);
 }
 
+/* a prefix compared inside the body it is looked for in, from bodies of exactly their length */
+static void test_body_starts(void)
+{
+	static const u8 wmm_param[] = { 0x00, 0x50, 0xf2, 0x02, 0x01, 0x01, 0x00, 0x00 };
+	static const u8 wmm[] = { 0x00, 0x50, 0xf2, 0x02 };
+	u8 other[8];
+	u32 n, k;
+	u8 *b;
+
+	for (n = 0; n <= sizeof(wmm_param); n++) {
+		b = t_exact(wmm_param, n);
+		CHECK(rtw_ie_body_starts(b, n, wmm_param, 6) == (n >= 6), "6 bytes looked for in %u", n);
+		CHECK(rtw_ie_body_starts(b, n, wmm, 4) == (n >= 4), "4 bytes looked for in %u", n);
+		CHECK(rtw_ie_body_starts(b, n, wmm, 0), "an empty prefix in %u", n);
+		t_exact_free(b, n);
+	}
+	/* every byte of the prefix counts */
+	for (k = 0; k < 6; k++) {
+		memcpy(other, wmm_param, sizeof(other));
+		other[k] ^= 0x10;
+		CHECK(!rtw_ie_body_starts(other, sizeof(other), wmm_param, 6), "byte %u differs", k);
+		CHECK(rtw_ie_body_starts(other, sizeof(other), wmm_param, k), "the %u bytes before it", k);
+	}
+}
+
+/*
+ * What update_beacon_info() does with the elements of a beacon: the walk,
+ * the minimum per ID, and what is then read, on a body that ends with an
+ * element too short for its handler. Each handler is stood in for by the
+ * bytes it reads without asking.
+ */
+static void test_bcn_ie_min_len(void)
+{
+	/* HT operation of 22, 2, 1 and 0 bytes; operating mode notification of 1 and 0; ERP of 1 */
+	static const struct { u8 id, len, handed; } el[] = {
+		{ 61, 22, 1 }, { 61, 2, 1 }, { 61, 1, 0 }, { 61, 0, 0 },
+		{ 199, 1, 1 }, { 199, 3, 1 }, { 199, 0, 0 },
+		{ 42, 1, 1 }, { 42, 0, 1 }, { 221, 0, 1 }, { 0, 0, 1 }, { 255, 0, 1 },
+	};
+	struct rtw_ie_iter it;
+	struct rtw_ie ie;
+	u8 src[2 + 255];
+	unsigned int i, id;
+	u32 n;
+	u8 *b;
+
+	for (id = 0; id < 256; id++)
+		CHECK(rtw_bcn_ie_min_len((u8)id) == (id == 61 ? 2 : id == 199 ? 1 : 0), "minimum for ID %u", id);
+
+	for (i = 0; i < ARRAY_SIZE(el); i++) {
+		volatile u32 sum = 0;
+		int handed = 0;
+
+		/* the element is the last thing in a buffer of exactly its size */
+		memset(src, 0x5a, sizeof(src));
+		src[0] = el[i].id;
+		src[1] = el[i].len;
+		n = 2u + el[i].len;
+		b = t_exact(src, n);
+		rtw_ie_iter_init(&it, b, n);
+		while (rtw_ie_next(&it, &ie)) {
+			if (ie.len < rtw_bcn_ie_min_len(ie.id))
+				continue;
+			handed = 1;
+			if (ie.id == 61)
+				sum += ie.data[0] + ie.data[1];	/* bwmode_update_check() */
+			else if (ie.id == 199)
+				sum += ie.data[0];		/* rtw_process_vht_op_mode_notify() */
+		}
+		CHECK(handed == el[i].handed, "ID %u of %u bytes: handed on %d", el[i].id, el[i].len, handed);
+		t_exact_free(b, n);
+	}
+}
+
+static void test_sec_types_kept(void)
+{
+	u32 listed, room;
+
+	/* the station entry keeps 4 types; a peer can list as many as an attribute holds */
+	for (listed = 0; listed <= 40; listed++)
+		CHECK(rtw_p2p_sec_types_kept(listed, 32) == (listed < 4 ? listed : 4), "%u listed, room 32", listed);
+	for (room = 0; room <= 40; room++)
+		CHECK(rtw_p2p_sec_types_kept(255, room) == room / 8 && rtw_p2p_sec_types_kept(255, room) * 8 <= room,
+		      "255 listed, room %u", room);
+	CHECK(rtw_p2p_sec_types_kept(0, 0) == 0, "nothing listed, no room");
+}
+
 void test_ie(unsigned long iters, u64 seed)
 {
 	struct t_rng r = { seed ? seed : 0x243f6a8885a308d3ULL };
@@ -631,6 +718,9 @@ void test_ie(unsigned long iters, u64 seed)
 	test_attr_u8();
 	test_noa();
 	test_client_desc();
+	test_body_starts();
+	test_bcn_ie_min_len();
+	test_sec_types_kept();
 	test_ie_random(iters / 4 + 3000, &r);
 	test_auth_challenge(iters / 4 + 3000, &r);
 }

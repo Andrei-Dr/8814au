@@ -89,9 +89,7 @@ static u32 go_add_group_info_attr(struct wifidirect_info *pwdinfo, u8 *pbuf, u32
 		desc.config_methods = psta->config_methods;
 		desc.pri_dev_type = psta->primary_dev_type;
 		/* never more than the station entry holds, whatever its counts say */
-		desc.num_sec = psta->num_of_secdev_type;
-		if (desc.num_sec > sizeof(psta->secdev_types_list) / 8)
-			desc.num_sec = sizeof(psta->secdev_types_list) / 8;
+		desc.num_sec = rtw_p2p_sec_types_kept(psta->num_of_secdev_type, sizeof(psta->secdev_types_list));
 		desc.sec_dev_types = psta->secdev_types_list;
 		desc.name_len = psta->dev_name_len;
 		if (desc.name_len > sizeof(psta->dev_name))
@@ -2318,10 +2316,9 @@ u32 process_assoc_req_p2p_ie(struct wifidirect_info *pwdinfo, u8 *pframe, uint l
 				else {
 					u32 len;
 
-					len = (sizeof(psta->secdev_types_list) < (num_of_secdev_type * 8)) ? (sizeof(psta->secdev_types_list)) : (num_of_secdev_type * 8);
-
 					/* the count of the types kept, not of the types the peer listed */
-					psta->num_of_secdev_type = len / 8;
+					psta->num_of_secdev_type = rtw_p2p_sec_types_kept(num_of_secdev_type, sizeof(psta->secdev_types_list));
+					len = psta->num_of_secdev_type * 8;
 
 					_rtw_memcpy(psta->secdev_types_list, pattr_content, len);
 
