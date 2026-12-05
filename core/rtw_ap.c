@@ -1954,10 +1954,13 @@ int rtw_check_beacon_data(_adapter *padapter, u8 *pbuf,  int len)
 	 * below whatever the length says, and every element is searched in
 	 * the length minus those 12 bytes. Data shorter than that has
 	 * neither (a caller that subtracts a header of its own can hand in
-	 * a negative length too).
+	 * a negative length too). An SSID element longer than an SSID is
+	 * refused here as well, before the data replaces what is staged.
 	 */
-	if (len < _BEACON_IE_OFFSET_ || len > MAX_IE_SZ)
+	if (!rtw_bcn_data_ok(pbuf, len, MAX_IE_SZ, sizeof(pbss_network->Ssid.Ssid))) {
+		RTW_INFO(FUNC_ADPT_FMT" beacon data of %d bytes refused\n", FUNC_ADPT_ARG(padapter), len);
 		return _FAIL;
+	}
 
 	pbss_network->IELength = len;
 
@@ -1993,11 +1996,9 @@ int rtw_check_beacon_data(_adapter *padapter, u8 *pbuf,  int len)
 
 	/* SSID */
 	p = rtw_get_ie(ie + _BEACON_IE_OFFSET_, _SSID_IE_, &ie_len, (pbss_network->IELength - _BEACON_IE_OFFSET_));
-	/* the element is as long as user space made it; an SSID is 32 bytes at most */
-	if (p && ie_len > (sint)sizeof(pbss_network->Ssid.Ssid)) {
-		RTW_INFO(FUNC_ADPT_FMT" SSID element of %d bytes\n", FUNC_ADPT_ARG(padapter), ie_len);
+	/* an SSID is 32 bytes at most: rtw_bcn_data_ok() above let no longer element through */
+	if (p && ie_len > (sint)sizeof(pbss_network->Ssid.Ssid))
 		return _FAIL;
-	}
 	if (p && ie_len > 0) {
 		_rtw_memset(&pbss_network->Ssid, 0, sizeof(NDIS_802_11_SSID));
 		_rtw_memcpy(pbss_network->Ssid.Ssid, (p + 2), ie_len);

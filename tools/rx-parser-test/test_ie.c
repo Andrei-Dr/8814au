@@ -708,6 +708,61 @@ static void test_sec_types_kept(void)
 	CHECK(rtw_p2p_sec_types_kept(0, 0) == 0, "nothing listed, no room");
 }
 
+/* beacon data of exactly n bytes, the first of src */
+static int bcn_data_ok(const u8 *src, int n, u32 max_len)
+{
+	u8 *b = t_exact(src, n > 0 ? (size_t)n : 0);
+	int r = rtw_bcn_data_ok(b, n, max_len, 32);
+
+	t_exact_free(b, n > 0 ? (size_t)n : 0);
+	return r;
+}
+
+static void test_bcn_data(void)
+{
+	u8 src[12 + 2 + 255 + 2 + 40];
+	int n;
+
+	memset(src, 0x41, sizeof(src));
+
+	/* the fixed fields: 12 bytes, and nothing is read of less */
+	for (n = -3; n <= 13; n++)
+		CHECK(bcn_data_ok(src, n > 0 ? n : 0, 768) == (n >= 12) && rtw_bcn_data_ok(src, n, 768, 32) == (n >= 12),
+		      "%d bytes", n);
+	CHECK(rtw_bcn_data_ok(src, -2147483647 - 1, 768, 32) == 0, "the most negative length");
+
+	/* no longer than where it is staged */
+	src[12] = 221;
+	src[13] = 255;
+	CHECK(bcn_data_ok(src, 12 + 257, 12 + 257) == 1, "as long as the room");
+	CHECK(bcn_data_ok(src, 12 + 257, 12 + 256) == 0, "one byte longer than the room");
+
+	/* an SSID element of up to 32 bytes */
+	src[12] = 0;
+	for (n = 0; n <= 255; n++) {
+		src[13] = (u8)n;
+		CHECK(bcn_data_ok(src, 12 + 2 + n, 768) == (n <= 32), "SSID element of %d bytes", n);
+	}
+	/* behind another element */
+	src[12] = 1;
+	src[13] = 8;
+	src[12 + 10] = 0;
+	src[12 + 11] = 33;
+	CHECK(bcn_data_ok(src, 12 + 10 + 2 + 33, 768) == 0, "SSID element of 33 bytes behind the rates");
+	src[12 + 11] = 32;
+	CHECK(bcn_data_ok(src, 12 + 10 + 2 + 32, 768) == 1, "SSID element of 32 bytes behind the rates");
+	/* the first SSID element is the one that is kept: a second one is not looked at */
+	src[12] = 0;
+	src[13] = 3;
+	src[12 + 5] = 0;
+	src[12 + 6] = 40;
+	CHECK(bcn_data_ok(src, 12 + 5 + 2 + 40, 768) == 1, "a second SSID element");
+	/* one that does not lie inside the data is none: no getter finds it either */
+	src[13] = 33;
+	CHECK(bcn_data_ok(src, 12 + 2 + 32, 768) == 1, "SSID element cut by the end");
+	CHECK(bcn_data_ok(src, 12 + 1, 768) == 1, "an ID byte alone");
+}
+
 void test_ie(unsigned long iters, u64 seed)
 {
 	struct t_rng r = { seed ? seed : 0x243f6a8885a308d3ULL };
@@ -721,6 +776,7 @@ void test_ie(unsigned long iters, u64 seed)
 	test_body_starts();
 	test_bcn_ie_min_len();
 	test_sec_types_kept();
+	test_bcn_data();
 	test_ie_random(iters / 4 + 3000, &r);
 	test_auth_challenge(iters / 4 + 3000, &r);
 }

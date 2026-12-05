@@ -426,6 +426,16 @@ mutant "beacon: empty HT operation element handed to its handler" $I \
 	's/\tcase 61:\n\t\treturn 2;\n//'
 mutant "beacon: empty operating mode notification handed to its handler" $I \
 	's/\tcase 199:\n\t\treturn 1;\n//'
+mutant "beacon data: shorter than its fixed fields accepted" $I \
+	's/if \(len < 12 \|\| \(u32\)len > max_len\)/if ((u32)len > max_len)/'
+mutant "beacon data: fixed fields taken for 11 bytes" $I \
+	's/if \(len < 12 \|\| \(u32\)len > max_len\)/if (len < 11 || (u32)len > max_len)/'
+mutant "beacon data: longer than its staging buffer accepted" $I \
+	's/if \(len < 12 \|\| \(u32\)len > max_len\)/if (len < 12)/'
+mutant "beacon data: SSID element of any length accepted" $I \
+	's/\tif \(rtw_ie_find\(buf \+ 12, \(u32\)len - 12, 0, NULL, 0, &ie\) && ie\.len > max_ssid\)\n\t\treturn 0;\n//'
+mutant "beacon data: SSID of 32 bytes refused" $I \
+	's/NULL, 0, &ie\) && ie\.len > max_ssid\)/NULL, 0, \&ie) \&\& ie.len >= max_ssid)/'
 mutant "device types: the count the peer sent is kept" $I \
 	's/return listed < room \/ 8 \? listed : room \/ 8;/return listed;/'
 mutant "device types: a type that fits only in part is counted" $I \

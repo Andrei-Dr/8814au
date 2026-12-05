@@ -114,6 +114,26 @@ static inline u8 rtw_bcn_ie_min_len(u8 id)
 	}
 }
 
+/*
+ * Beacon data as user space hands it over to start or change a BSS: the 12
+ * bytes of timestamp, beacon interval and capability, then the elements.
+ * 1 when it holds those 12 bytes, is no longer than max_len (what the
+ * network it is staged in holds) and its SSID element, the first one, is no
+ * longer than max_ssid; else 0. The lengths are user space's: nl80211 checks
+ * that the elements are well formed, not how long each one is, and a legacy
+ * caller that subtracts a header of its own can hand in a negative length.
+ */
+static inline int rtw_bcn_data_ok(const u8 *buf, int len, u32 max_len, u32 max_ssid)
+{
+	struct rtw_ie ie;
+
+	if (len < 12 || (u32)len > max_len)
+		return 0;
+	if (rtw_ie_find(buf + 12, (u32)len - 12, 0, NULL, 0, &ie) && ie.len > max_ssid)
+		return 0;
+	return 1;
+}
+
 /* attributes inside a vendor element: how their header is laid out */
 enum rtw_attr_kind {
 	RTW_ATTR_WPS,	/* ID 2 bytes, length 2 bytes, both big endian */
