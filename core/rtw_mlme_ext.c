@@ -16993,6 +16993,15 @@ int rtw_sae_preprocess(_adapter *adapter, const u8 *buf, u32 len, u8 tx)
 	u16 status;
 	int ret = _FAIL;
 
+	/*
+	 * The algorithm, the transaction sequence and the status are read. A
+	 * received frame holds them (rtw_rx_hdr_parse()); of a frame that
+	 * user space hands over to be sent only the header and one byte are
+	 * sure to be there.
+	 */
+	if (len < sizeof(struct rtw_ieee80211_hdr_3addr) + 6)
+		goto exit;
+
 	alg = RTW_GET_LE16(frame_body);
 	if (alg != WLAN_AUTH_SAE)
 		goto exit;
