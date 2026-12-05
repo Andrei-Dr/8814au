@@ -3064,14 +3064,13 @@ void rtw_join_timeout_handler(void *ctx)
 	} else
 #endif
 	{
+		/*
+		 * No roam is pending here, so rtw_indicate_disconnect() reports
+		 * the failed join to cfg80211 itself. A second report would reach
+		 * userspace as one more connect failure.
+		 */
 		rtw_indicate_disconnect(adapter, pmlmepriv->join_status, _FALSE);
 		free_scanqueue(pmlmepriv);/* ??? */
-
-#ifdef CONFIG_IOCTL_CFG80211
-		/* indicate disconnect for the case that join_timeout and check_fwstate != FW_LINKED */
-		rtw_cfg80211_indicate_disconnect(adapter, pmlmepriv->join_status, _FALSE);
-#endif /* CONFIG_IOCTL_CFG80211 */
-
 	}
 
 	pmlmepriv->join_status = 0; /* reset */
