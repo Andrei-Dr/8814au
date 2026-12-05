@@ -444,6 +444,10 @@ mutant "WEP: last ICV byte not compared" $W \
 	's/\n\t       && payload\[length - 2\] == \(u8\)\(crc >> 16\) && payload\[length - 1\] == \(u8\)\(crc >> 24\);/\n\t       \&\& payload[length - 2] == (u8)(crc >> 16);/'
 mutant "WEP: body without room for an ICV checked" $W \
 	's/\tif \(length < 4\)\n\t\treturn 0;\n\tcrc = getcrc32/\tcrc = getcrc32/'
+mutant "WEP: a key slot without a key decrypts" $W \
+	's/\treturn keylength == 5 \|\| keylength == 13;/\treturn keylength <= 13;/'
+mutant "WEP: a 13-byte key slot refused" $W \
+	's/\treturn keylength == 5 \|\| keylength == 13;/\treturn keylength == 5;/'
 K=rtw_security.c
 mutant "same key: an empty key counts as the one in place" $K \
 	's/int same = len && rtw_key_bytes_same\(k, key, len\);/int same = rtw_key_bytes_same(k, key, len);/'

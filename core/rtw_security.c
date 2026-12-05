@@ -220,6 +220,17 @@ static u32 getcrc32(u8 *buf, sint len)
 	return ~crc;    /* transmit complement, per CRC-32 spec */
 }
 
+/*
+ * Whether a key slot holds a WEP key: 5 or 13 bytes, what every path that
+ * stores one normalizes it to. A slot without one would key RC4 with the IV
+ * alone, which the frame carries in clear: anyone could make a body whose
+ * ICV checks out.
+ */
+static int wep_keylen_ok(u32 keylength)
+{
+	return keylength == 5 || keylength == 13;
+}
+
 /* a decrypted WEP body ends in its ICV: the CRC-32 of the rest, little endian */
 static int wep_icv_ok(u8 *payload, sint length)
 {
@@ -331,6 +342,9 @@ u32 rtw_wep_decrypt(_adapter  *padapter, u8 *precvframe)
 		/* keyindex=(iv[3]&0x3); */
 		keyindex = prxattrib->key_index;
 		keylength = psecuritypriv->dot11DefKeylen[keyindex];
+		/* the key ID the frame names must hold a key */
+		if (!wep_keylen_ok(keylength))
+			return _FAIL;
 		_rtw_memcpy(&wepkey[0], iv, 3);
 		/* _rtw_memcpy(&wepkey[3], &psecuritypriv->dot11DefKey[psecuritypriv->dot11PrivacyKeyIndex].skey[0],keylength); */
 		_rtw_memcpy(&wepkey[3], &psecuritypriv->dot11DefKey[keyindex].skey[0], keylength);

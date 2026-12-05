@@ -3,7 +3,8 @@
  * Software WEP of core/rtw_security.c (wep_extract.h: RC4, the CRC-32 and
  * the ICV check, cut out of the driver's source): a known answer made with
  * Python's zlib.crc32 and a reference RC4, decrypted and checked; any bit
- * changed in the ciphertext, and a body without room for an ICV, fail.
+ * changed in the ciphertext, and a body without room for an ICV, fail; a
+ * key slot without a key decrypts nothing.
  */
 #include "t.h"
 
@@ -69,5 +70,30 @@ void test_wep(void)
 		b = t_exact(empty_icv, 4);
 		CHECK(wep_icv_ok(b, 4), "ICV of an empty body");
 		t_exact_free(b, 4);
+	}
+
+	/*
+	 * A slot without a key: RC4 would be keyed by the IV alone, which the
+	 * frame carries in clear, so anyone can make a body whose ICV checks
+	 * out. Only a slot holding a WEP key of 5 or 13 bytes may decrypt.
+	 */
+	{
+		struct arc4context ctx;
+		u8 iv_only[3] = { 0x01, 0x02, 0x03 }, f[sizeof(wep_plain) + 4];
+		u32 crc = getcrc32((u8 *)wep_plain, sizeof(wep_plain));
+		u32 kl;
+
+		memcpy(f, wep_plain, sizeof(wep_plain));
+		for (i = 0; i < 4; i++)
+			f[sizeof(wep_plain) + i] = (u8)(crc >> (8 * i));
+		arcfour_init(&ctx, iv_only, sizeof(iv_only));
+		arcfour_encrypt(&ctx, f, f, sizeof(f));
+		arcfour_init(&ctx, iv_only, sizeof(iv_only));
+		arcfour_encrypt(&ctx, f, f, sizeof(f));
+		CHECK(wep_icv_ok(f, sizeof(f)), "a body made under the IV alone fails its ICV");
+
+		for (kl = 0; kl <= 32; kl++)
+			CHECK(wep_keylen_ok(kl) == (kl == 5 || kl == 13), "a key slot of %u bytes", kl);
+		CHECK(!wep_keylen_ok(0xffffffffu), "a key slot of 2^32 - 1 bytes");
 	}
 }
