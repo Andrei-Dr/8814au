@@ -246,7 +246,7 @@ static void m_clear(struct m_sta *s, struct t_rng *r, struct m_count *c, int can
 	s->in_hw = 0;
 	if (!can_wait) {
 		m_left_behind(s);
-	} else if (s->cam_key && was_in_hw) {
+	} else if (rtw_tx_key_clear_drain_wanted(s->cam_key != 0, 1, was_in_hw)) {
 		while (s->nfl && t_below(r, 8))
 			m_air(s, c);
 		if (s->nfl)
@@ -457,12 +457,34 @@ static void test_window(struct t_rng *r)
 	      c.left, c.residual, c.dropped);
 }
 
+/* the clear's drain gate and the AP block, every input */
+static void test_clear(void)
+{
+	int e, f, w;
+
+	for (e = 0; e < 2; e++)
+		for (f = 0; f < 2; f++)
+			for (w = 0; w < 2; w++)
+				CHECK(rtw_tx_key_clear_drain_wanted(e, f, w) == (e && (!f || w)),
+				      "clear drain: entry %d, station %d, in hw %d", e, f, w);
+	CHECK(!rtw_tx_key_clear_drain_wanted(0, 0, 1), "a clear without an entry waits");
+	CHECK(rtw_tx_key_clear_drain_wanted(1, 0, 0), "a clear for a station that is gone does not wait");
+	CHECK(rtw_tx_key_clear_drain_wanted(1, 1, 1), "a clear of a key in the MAC does not wait");
+	CHECK(!rtw_tx_key_clear_drain_wanted(1, 1, 0), "a clear after a hand-over waits again");
+
+	CHECK(rtw_tx_key_ap_blocked(0, 1), "a station without a key gets data in an 802.1X BSS");
+	CHECK(!rtw_tx_key_ap_blocked(1, 1), "a station with a key is refused data");
+	CHECK(!rtw_tx_key_ap_blocked(0, 0), "a station of an open BSS is refused data");
+	CHECK(!rtw_tx_key_ap_blocked(1, 0), "a station with a key in an open BSS is refused data");
+}
+
 void test_txkey(unsigned long iters, u64 seed)
 {
 	struct t_rng r = { seed ^ 0x74786b6579ULL };
 
 	test_gen();
 	test_drain();
+	test_clear();
 	test_window(&r);
 	test_model(iters * 4 + 20000, &r);
 }

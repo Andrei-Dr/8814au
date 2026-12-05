@@ -568,6 +568,20 @@ mutant "tx key: a removal holds without moving the count" $K \
 	's/start\) \? rtw_tx_key_bump\(gen\) : gen;/start) ? gen : gen;/'
 mutant "tx key: a replacement moves the count with its hold" $K \
 	's/start\) \? rtw_tx_key_bump\(gen\) : gen;/start) ? rtw_tx_key_bump(gen) : rtw_tx_key_bump(gen);/'
+mutant "tx key: a clear without a CAM entry waits" $K \
+	's/return cam_entry && \(!sta_found \|\| was_in_hw\);/return !sta_found || was_in_hw;/'
+mutant "tx key: a clear for a station that is gone does not wait" $K \
+	's/return cam_entry && \(!sta_found \|\| was_in_hw\);/return cam_entry && was_in_hw;/'
+mutant "tx key: a clear of a key in the MAC does not wait" $K \
+	's/return cam_entry && \(!sta_found \|\| was_in_hw\);/return cam_entry && !sta_found;/'
+mutant "tx key: every clear with an entry waits" $K \
+	's/return cam_entry && \(!sta_found \|\| was_in_hw\);/return cam_entry;/'
+mutant "tx key: a keyless station gets data in the clear" $K \
+	's/return !has_key && uses_8021x;/return 0;/'
+mutant "tx key: a station of an open BSS is refused data" $K \
+	's/return !has_key && uses_8021x;/return !has_key;/'
+mutant "tx key: a station with a key is refused data" $K \
+	's/return !has_key && uses_8021x;/return uses_8021x;/'
 
 rm -f ccmp_extract.h getters_extract.h wep_extract.h keys_extract.h
 rm -rf "$tmp"

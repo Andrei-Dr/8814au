@@ -96,6 +96,30 @@ static inline int rtw_tx_key_drain_wanted(enum rtw_key_handover kind, int key_in
 }
 
 /*
+ * Before a station's pairwise entry is cleared from the CAM (cam_entry: the
+ * CAM holds one for its address): whether frames the MAC may still encrypt
+ * with it must leave first. A station that is still there says it: a key
+ * that was in the MAC had frames marked for it, a cleared flag means a
+ * hand-over let them out already or none were marked. A station that is
+ * gone says nothing, so they are waited for. The wait starts at AIR.
+ */
+static inline int rtw_tx_key_clear_drain_wanted(int cam_entry, int sta_found, int was_in_hw)
+{
+	return cam_entry && (!sta_found || was_in_hw);
+}
+
+/*
+ * AP side, after a station's pairwise key is set (has_key) or removed:
+ * whether its data frames are refused, only EAPOL passing. In a BSS that
+ * uses 802.1X keys a station without a key is refused, as a station that
+ * has just associated is: nothing goes to it in the clear.
+ */
+static inline int rtw_tx_key_ap_blocked(int has_key, int uses_8021x)
+{
+	return !has_key && uses_8021x;
+}
+
+/*
  * The drain, one look at a time. QUEUES: wait until the station's own
  * queues are empty, with the CAM still holding the old key. AIR: wait until
  * no data transfer is in flight and the chip's queues are empty; every
