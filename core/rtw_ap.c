@@ -4224,6 +4224,36 @@ void rtw_ap_bcmc_sta_flush(_adapter *padapter)
 #endif
 }
 
+/*
+ * Close the 802.1X port of every station of the AP, the broadcast station's
+ * included (group-addressed frames are bound through it). Each under the
+ * station's tx_key_lock, the lock a frame's cipher is decided under, so a
+ * frame is bound either before this, with the keys still in place, or
+ * after, and then refused unless it is EAPOL (tx_drop_port).
+ */
+static void rtw_ap_close_all_ports(_adapter *padapter)
+{
+	struct sta_priv *pstapriv = &padapter->stapriv;
+	_list *phead, *plist;
+	_irqL irqL;
+	int i;
+
+	_enter_critical_bh(&pstapriv->sta_hash_lock, &irqL);
+	for (i = 0; i < NUM_STA; i++) {
+		phead = &pstapriv->sta_hash[i];
+		plist = get_next(phead);
+		while (rtw_end_of_queue_search(phead, plist) == _FALSE) {
+			struct sta_info *psta = LIST_CONTAINOR(plist, struct sta_info, hash_list);
+
+			plist = get_next(plist);
+			spin_lock(&psta->sta_xmitpriv.tx_key_lock);
+			psta->ieee8021x_blocked = _TRUE;
+			spin_unlock(&psta->sta_xmitpriv.tx_key_lock);
+		}
+	}
+	_exit_critical_bh(&pstapriv->sta_hash_lock, &irqL);
+}
+
 void stop_ap_mode(_adapter *padapter)
 {
 	u8 self_action = MLME_ACTION_UNKNOWN;
@@ -4248,6 +4278,14 @@ void stop_ap_mode(_adapter *padapter)
 	/*pmlmeext->bstart_bss = _FALSE;*/
 	padapter->netif_up = _FALSE;
 	/* _rtw_spinlock_free(&pmlmepriv->bcn_update_lock); */
+
+	/*
+	 * The security state is cleared next and the stations are flushed
+	 * only after it. In between an authorized station would still be
+	 * sent to, with the cipher read from the cleared state: none. So no
+	 * data frame is bound for any of them from here on.
+	 */
+	rtw_ap_close_all_ports(padapter);
 
 	/* reset and init security priv , this can refine with rtw_reset_securitypriv */
 	_rtw_memset((unsigned char *)&padapter->securitypriv, 0, sizeof(struct security_priv));
