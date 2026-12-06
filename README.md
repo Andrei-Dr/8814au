@@ -553,8 +553,11 @@ If roaming instability appears after driver upgrades, test pinning BSSID for the
 
 ## Tested Distributions
 
+This fork's own testing is listed under [Known limitations](#known-limitations): gcc builds on RHEL 8.10 and 9.9,
+Ubuntu 24.04 and mainline 5.4 to 7.3, clang 18 builds on 6.18, and hardware tests on the Raspberry Pi's 6.1 only.
+
 <details>
-<summary><b>Community-verified distros</b></summary>
+<summary><b>Distributions reported for the upstream driver</b> (morrownr/8814au's list, not retested on this fork)</summary>
 
 | Distribution | Kernel(s) |
 |:---|:---|
@@ -566,8 +569,6 @@ If roaming instability appears after driver upgrades, test pinning BSSID for the
 | Raspberry Pi OS | 2023-12-05 (ARM 32/64) |
 | Ubuntu 22.04 / 22.10 | 5.15, 5.19, 6.2, 6.5 |
 | Void Linux | 5.18 |
-
-Kernels 5.4 and later; see Known limitations for the exact verified build matrix (RHEL 8.10 and 9.9, Ubuntu 24.04, mainline 5.4 to 7.3).
 
 </details>
 
