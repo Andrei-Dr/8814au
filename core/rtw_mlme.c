@@ -1995,7 +1995,6 @@ static struct sta_info *rtw_joinbss_update_stainfo(_adapter *padapter, struct wl
 {
 	int i;
 	struct sta_info *psta = NULL;
-	struct recv_reorder_ctrl *preorder_ctrl;
 	struct sta_priv *pstapriv = &padapter->stapriv;
 	struct mlme_ext_priv	*pmlmeext = &padapter->mlmeextpriv;
 #ifdef CONFIG_RTS_FULL_BW
@@ -2083,27 +2082,14 @@ static struct sta_info *rtw_joinbss_update_stainfo(_adapter *padapter, struct wl
 		}
 
 
-		/* for A-MPDU Rx reordering buffer control for sta_info */
-		/* if A-MPDU Rx is enabled, reseting  rx_ordering_ctrl wstart_b(indicate_seq) to default value=0xffff */
-		/* todo: check if AP can send A-MPDU packets */
-		for (i = 0; i < 16 ; i++) {
-			/* preorder_ctrl = &precvpriv->recvreorder_ctrl[i]; */
-			preorder_ctrl = &psta->recvreorder_ctrl[i];
-			preorder_ctrl->enable = _FALSE;
-			preorder_ctrl->indicate_seq = 0xffff;
-			rtw_clear_bit(RTW_RECV_ACK_OR_TIMEOUT, &preorder_ctrl->rec_abba_rsp_ack);
-			#ifdef DBG_RX_SEQ
-			RTW_INFO("DBG_RX_SEQ "FUNC_ADPT_FMT" tid:%u SN_CLEAR indicate_seq:%u preorder_ctrl->rec_abba_rsp_ack:%lu\n"
-				, FUNC_ADPT_ARG(padapter)
-				, i
-				, preorder_ctrl->indicate_seq
-				,preorder_ctrl->rec_abba_rsp_ack
-				);
-			#endif
-			preorder_ctrl->wend_b = 0xffff;
-			preorder_ctrl->wsize_b = 64;/* max_ampdu_sz; */ /* ex. 32(kbytes) -> wsize_b=32 */
-			preorder_ctrl->ampdu_size = RX_AMPDU_SIZE_INVALID;
-		}
+		/*
+		 * A-MPDU RX reordering starts over with the association. What
+		 * still waits in a queue is of the association before this one
+		 * (an entry that was not given back in between): dropped, not
+		 * delivered into this one.
+		 */
+		for (i = 0; i < 16 ; i++)
+			rtw_rx_reorder_end_drop(padapter, &psta->recvreorder_ctrl[i]);
 	}
 
 #ifdef	CONFIG_RTW_80211K

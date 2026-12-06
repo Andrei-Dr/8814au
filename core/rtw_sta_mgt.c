@@ -959,50 +959,15 @@ u32	rtw_free_stainfo(_adapter *padapter , struct sta_info *psta)
 	psta->tdls_sta_state = TDLS_STATE_NONE;
 #endif /* CONFIG_TDLS */
 
-	/* for A-MPDU Rx reordering buffer control, cancel reordering_ctrl_timer */
+	/*
+	 * A-MPDU RX reordering: end each TID's session and drop what waits,
+	 * under the queue lock. An RX walk that matched the station before it
+	 * was unhashed takes that lock and re-checks enable before it queues a
+	 * frame or arms the timer, so after the cancel nothing arms it again.
+	 */
 	for (i = 0; i < 16 ; i++) {
-		_irqL irqL;
-		_list	*phead, *plist;
-		union recv_frame *prframe;
-		_queue *ppending_recvframe_queue;
-		_queue *pfree_recv_queue = &padapter->recvpriv.free_recv_queue;
-
 		preorder_ctrl = &psta->recvreorder_ctrl[i];
-		rtw_clear_bit(RTW_RECV_ACK_OR_TIMEOUT, &preorder_ctrl->rec_abba_rsp_ack);
-
-		ppending_recvframe_queue = &preorder_ctrl->pending_recvframe_queue;
-
-		_enter_critical_bh(&ppending_recvframe_queue->lock, &irqL);
-
-		/*
-		 * End the session under the queue lock first: an RX walk that
-		 * matched the station before it was unhashed takes this lock and
-		 * re-checks enable before it queues a frame or arms the timer
-		 * (recv_indicatepkt_reorder()), so after the cancel below nothing
-		 * arms it again.
-		 */
-#if defined(CONFIG_80211N_HT) && defined(CONFIG_RECV_REORDERING_CTRL)
-		smp_store_release(&preorder_ctrl->enable, _FALSE);
-#else
-		preorder_ctrl->enable = _FALSE;
-#endif
-		preorder_ctrl->bReorderWaiting = _FALSE;
-
-		phead =	get_list_head(ppending_recvframe_queue);
-		plist = get_next(phead);
-
-		while (!rtw_is_list_empty(phead)) {
-			prframe = LIST_CONTAINOR(plist, union recv_frame, u);
-
-			plist = get_next(plist);
-
-			rtw_list_delete(&(prframe->u.hdr.list));
-
-			rtw_free_recvframe(prframe, pfree_recv_queue);
-		}
-
-		_exit_critical_bh(&ppending_recvframe_queue->lock, &irqL);
-
+		rtw_rx_reorder_end_drop(padapter, preorder_ctrl);
 		/* outside the lock: the timer callback takes it */
 		_cancel_timer_ex(&preorder_ctrl->reordering_ctrl_timer);
 	}

@@ -3889,7 +3889,32 @@ void rtw_reordering_ctrl_timeout_handler(void *pcontext)
 
 	_enter_critical_bh(&ppending_recvframe_queue->lock, &irql);
 
+	/*
+	 * The session ended after this timer was armed: its queue has been
+	 * delivered or dropped under this lock, and a forced indication of
+	 * an empty queue would arm the timer again, for nothing or for the
+	 * next session's frames.
+	 */
+	if (preorder_ctrl->enable == _FALSE) {
+		_exit_critical_bh(&ppending_recvframe_queue->lock, &irql);
+		return;
+	}
+
 	preorder_ctrl->bReorderWaiting = _FALSE;
+
+	/*
+	 * Nothing waits: there is no hole to give up on. The timer can still
+	 * fire here: armed by the session before this one and not canceled
+	 * at the join (reordering was accepted again before it expired), or
+	 * passed by a cancel that came while it was already running. A
+	 * forced indication of an empty queue reports "frames wait", and the
+	 * timer would arm itself again every REORDER_WAIT_TIME until this
+	 * TID's next frame.
+	 */
+	if (rtw_is_list_empty(get_list_head(ppending_recvframe_queue))) {
+		_exit_critical_bh(&ppending_recvframe_queue->lock, &irql);
+		return;
+	}
 
 	if (recv_indicatepkts_in_order(padapter, preorder_ctrl, _TRUE) == _TRUE)
 		_set_timer(&preorder_ctrl->reordering_ctrl_timer, REORDER_WAIT_TIME);
@@ -3970,6 +3995,60 @@ void rtw_rx_reorder_stop(_adapter *adapter, struct recv_reorder_ctrl *preorder_c
 #else
 	preorder_ctrl->enable = _FALSE;
 #endif
+}
+
+/*
+ * End reordering on one TID and drop what waits: the frames are of an
+ * association that is over (its station leaves, or associates again), so
+ * they are not delivered into the next one, where they would also be judged
+ * by replay state that starts over. The window starts over too.
+ *
+ * All of it under the queue lock. recv_indicatepkt_reorder() takes that lock
+ * again and re-reads enable before it queues a frame or arms the timer, and
+ * the timer callback does nothing for a session that is off, so nothing is
+ * queued, delivered or armed for the ended session afterwards. No cancel
+ * here: callers run under spinlocks the delivery path may want. A caller
+ * that gives the entry back cancels synchronously itself.
+ */
+void rtw_rx_reorder_end_drop(_adapter *adapter, struct recv_reorder_ctrl *preorder_ctrl)
+{
+	_queue *ppending_recvframe_queue = &preorder_ctrl->pending_recvframe_queue;
+	_queue *pfree_recv_queue = &adapter->recvpriv.free_recv_queue;
+	_list *phead, *plist;
+	union recv_frame *prframe;
+	u32 dropped = 0;
+	_irqL irql;
+
+	_enter_critical_bh(&ppending_recvframe_queue->lock, &irql);
+
+#if defined(CONFIG_80211N_HT) && defined(CONFIG_RECV_REORDERING_CTRL)
+	/* pairs with the acquire in recv_indicatepkt_reorder() */
+	smp_store_release(&preorder_ctrl->enable, _FALSE);
+#else
+	preorder_ctrl->enable = _FALSE;
+#endif
+	preorder_ctrl->bReorderWaiting = _FALSE;
+
+	phead = get_list_head(ppending_recvframe_queue);
+	plist = get_next(phead);
+	while (!rtw_is_list_empty(phead)) {
+		prframe = LIST_CONTAINOR(plist, union recv_frame, u);
+		plist = get_next(plist);
+		rtw_list_delete(&(prframe->u.hdr.list));
+		rtw_free_recvframe(prframe, pfree_recv_queue);
+		dropped++;
+	}
+
+	preorder_ctrl->indicate_seq = 0xffff;
+	preorder_ctrl->wend_b = 0xffff;
+	preorder_ctrl->wsize_b = 64;
+	preorder_ctrl->ampdu_size = RX_AMPDU_SIZE_INVALID;
+	rtw_clear_bit(RTW_RECV_ACK_OR_TIMEOUT, &preorder_ctrl->rec_abba_rsp_ack);
+
+	_exit_critical_bh(&ppending_recvframe_queue->lock, &irql);
+
+	if (dropped)
+		rtw_rx_drop_n(&adapter->recvpriv, RTW_RX_DROP_ASSOC_END, dropped);
 }
 
 /* the same for every TID of a station */

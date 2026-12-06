@@ -451,6 +451,7 @@ struct rtw_rx_urb_stats {
 	DROP(EAPOL_DA, eapol_da)	/* EAPOL addressed to someone else */ \
 	DROP(REPLAY, replay)		/* packet number not above the last one its key accepted */ \
 	DROP(REKEY, rekey)		/* arrived while its key was being replaced */ \
+	DROP(ASSOC_END, assoc_end)	/* waited in a reorder queue when its association ended */ \
 	DROP(MON_RADIOTAP, mon_radiotap)	/* monitor: no room for the radiotap header */ \
 	DROP(MON_STOPPED, mon_stopped)	/* monitor: driver stopping */ \
 	SKIP(SEQ_GAP, seq_gap)		/* sequence numbers skipped by the reorder window */ \
@@ -1101,6 +1102,7 @@ extern void  mgt_dispatcher(_adapter *padapter, union recv_frame *precv_frame);
 u8 adapter_allow_bmc_data_rx(_adapter *adapter);
 
 void rtw_rx_defrag_flush(_adapter *adapter, struct sta_info *psta);
+void rtw_rx_reorder_end_drop(_adapter *adapter, struct recv_reorder_ctrl *preorder_ctrl);
 void rtw_rx_key_install(_adapter *adapter, struct rtw_rx_key *key, u8 cipher, u64 rsc, bool pairwise);
 void rtw_rx_reorder_release(_adapter *adapter, struct recv_reorder_ctrl *preorder_ctrl);
 void rtw_rx_reorder_stop(_adapter *adapter, struct recv_reorder_ctrl *preorder_ctrl);
