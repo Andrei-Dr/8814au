@@ -1676,15 +1676,17 @@ u16 rtw_recv_select_queue(struct sk_buff *skb)
 
 #endif
 
+/*
+ * The driver's own netdevs (the primary and the virtual interfaces) are the ones
+ * that transmit through rtw_xmit_entry; the monitor and mgnt netdevs do not.
+ */
 static u8 is_rtw_ndev(struct net_device *ndev)
 {
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 29))
 	return ndev->netdev_ops
-		&& ndev->netdev_ops->ndo_do_ioctl
-		&& ndev->netdev_ops->ndo_do_ioctl == rtw_ioctl;
+		&& ndev->netdev_ops->ndo_start_xmit == rtw_xmit_entry;
 #else
-	return ndev->do_ioctl
-		&& ndev->do_ioctl == rtw_ioctl;
+	return ndev->hard_start_xmit == rtw_xmit_entry;
 #endif
 }
 
