@@ -7360,6 +7360,9 @@ void rtw_pd_iface_free(struct wiphy *wiphy)
 	struct dvobj_priv *dvobj = wiphy_to_dvobj(wiphy);
 	struct rtw_wiphy_data *wiphy_data = rtw_wiphy_priv(wiphy);
 	u8 rtnl_lock_needed;
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 12, 0))
+	bool wiphy_lock_needed;
+#endif
 
 	if (!wiphy_data->pd_wdev)
 		goto exit;
@@ -7371,7 +7374,20 @@ void rtw_pd_iface_free(struct wiphy *wiphy)
 	rtnl_lock_needed = rtw_rtnl_lock_needed(dvobj);
 	if (rtnl_lock_needed)
 		rtnl_lock();
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 12, 0))
+	/*
+	 * cfg80211_unregister_wdev() wants the RTNL and the wiphy mutex. The
+	 * del_virtual_intf op holds both; rtw_wiphy_unregister() holds neither.
+	 */
+	wiphy_lock_needed = rtnl_lock_needed || !dvobj->rtnl_holder_has_wiphy;
+	if (wiphy_lock_needed)
+		wiphy_lock(wiphy);
+#endif
 	cfg80211_unregister_wdev(wiphy_data->pd_wdev);
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 12, 0))
+	if (wiphy_lock_needed)
+		wiphy_unlock(wiphy);
+#endif
 	if (rtnl_lock_needed)
 		rtnl_unlock();
 
