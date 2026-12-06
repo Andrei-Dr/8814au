@@ -62,6 +62,7 @@ sint	_rtw_init_cmd_priv(struct	cmd_priv *pcmdpriv)
 	pcmdpriv->cmd_issued_cnt = pcmdpriv->cmd_done_cnt = pcmdpriv->rsp_cnt = 0;
 
 	_rtw_mutex_init(&pcmdpriv->sctx_mutex);
+	ATOMIC_SET(&pcmdpriv->c2h_pending, 0);
 exit:
 
 
@@ -405,6 +406,14 @@ static void rtw_cmd_not_run(struct cmd_obj *pcmd)
 
 	if (!pcmd->parmbuf)
 		return;
+
+	/* a firmware report that waited: it waits no longer (rtw_c2h_wk_cmd()) */
+	if (pcmd->cmdcode == GEN_CMD_CODE(_Set_Drv_Extra)
+	    && ((struct drvextra_cmd_parm *)pcmd->parmbuf)->ec_id == C2H_WK_CID) {
+		ATOMIC_DEC(&adapter->cmdpriv.c2h_pending);
+		rtw_rx_drop(&adapter->recvpriv, RTW_RX_SKIP_C2H_QUEUE);
+		return;
+	}
 
 	if (pcmd->cmdcode == _SetStaKey_CMD_) {
 		struct set_stakey_parm *parm = (struct set_stakey_parm *)pcmd->parmbuf;
@@ -5164,6 +5173,17 @@ inline u8 rtw_customer_str_write_cmd(_adapter *adapter, const u8 *cstr)
 }
 #endif /* CONFIG_RTW_CUSTOMER_STR */
 
+/*
+ * A firmware report that is not handled where it arrives goes to the command
+ * thread as a command, with a copy of the report: three allocations, from
+ * the RX path. Nothing bounded how many of them could wait, so a device that
+ * sent reports faster than the thread ran them grew the queue, and the
+ * memory behind it, without limit. No more than RTW_C2H_PENDING_MAX wait at
+ * one time now; a report beyond that is dropped and counted
+ * (rx_skip_c2h_queue), as one that finds no memory is. The count goes down
+ * where a queued report ends: its handler ran (rtw_drvextra_cmd_hdl()), or
+ * it was dropped unrun (rtw_cmd_not_run()), or it could not be queued (here).
+ */
 u8 rtw_c2h_wk_cmd(PADAPTER padapter, u8 *pbuf, u16 length, u8 type)
 {
 	struct cmd_obj *ph2c;
@@ -5171,6 +5191,11 @@ u8 rtw_c2h_wk_cmd(PADAPTER padapter, u8 *pbuf, u16 length, u8 type)
 	struct cmd_priv *pcmdpriv = &padapter->cmdpriv;
 	u8 *extra_cmd_buf;
 	u8 res = _SUCCESS;
+
+	if (ATOMIC_INC_RETURN(&pcmdpriv->c2h_pending) > RTW_C2H_PENDING_MAX) {
+		res = _FAIL;
+		goto exit;
+	}
 
 	ph2c = (struct cmd_obj *)rtw_zmalloc(sizeof(struct cmd_obj));
 	if (ph2c == NULL) {
@@ -5204,6 +5229,10 @@ u8 rtw_c2h_wk_cmd(PADAPTER padapter, u8 *pbuf, u16 length, u8 type)
 	res = rtw_enqueue_cmd(pcmdpriv, ph2c);
 
 exit:
+	if (res != _SUCCESS) {
+		ATOMIC_DEC(&pcmdpriv->c2h_pending);
+		rtw_rx_drop(&padapter->recvpriv, RTW_RX_SKIP_C2H_QUEUE);
+	}
 	return res;
 }
 
@@ -5727,6 +5756,8 @@ u8 rtw_drvextra_cmd_hdl(_adapter *padapter, unsigned char *pbuf)
 		free_assoc_resources_hdl(padapter, (u8)pdrvextra_cmd->type);
 		break;
 	case C2H_WK_CID:
+		/* it waits no longer: rtw_c2h_wk_cmd() */
+		ATOMIC_DEC(&padapter->cmdpriv.c2h_pending);
 		switch (pdrvextra_cmd->type) {
 		#ifdef CONFIG_FW_C2H_REG
 		case C2H_TYPE_REG:

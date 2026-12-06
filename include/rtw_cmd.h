@@ -62,6 +62,8 @@ struct cmd_priv {
 	u32	rsp_cnt;
 	ATOMIC_T cmdthd_running;
 	/* u8 cmdthd_running; */
+	/* firmware reports queued as commands and not yet run or dropped: rtw_c2h_wk_cmd() */
+	ATOMIC_T c2h_pending;
 
 	_adapter *padapter;
 	_mutex sctx_mutex;
@@ -1054,6 +1056,9 @@ extern u8 rtw_setfwra_cmd(_adapter *padapter, u8 type);
 extern u8 rtw_addbareq_cmd(_adapter *padapter, u8 tid, u8 *addr);
 extern u8 rtw_addbarsp_cmd(_adapter *padapter, u8 *addr, u16 tid, u8 status, u8 size, u16 start_seq);
 /* add for CONFIG_IEEE80211W, none 11w also can use */
+/* the most firmware reports that wait for the command thread at one time */
+#define RTW_C2H_PENDING_MAX	64
+
 extern u8 rtw_reset_securitypriv_cmd(_adapter *padapter);
 extern u8 rtw_free_assoc_resources_cmd(_adapter *padapter, u8 lock_scanned_queue, int flags);
 extern u8 rtw_dynamic_chk_wk_cmd(_adapter *adapter);

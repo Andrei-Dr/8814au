@@ -1939,6 +1939,24 @@ exit:
 }
 #endif /* CONFIG_FW_C2H_REG */
 
+/*
+ * Whether one more log line about a firmware report may be printed. The
+ * budget is the driver's own: the kernel-wide one (printk_ratelimit()) is
+ * shared with every other user, and a device that floods reports would spend
+ * it for all of them. Asked only for a line the log level lets through, so
+ * a quiet driver spends nothing.
+ */
+static inline bool rtw_c2h_log_allowed(void)
+{
+#ifdef CONFIG_RTW_DEBUG
+	static DEFINE_RATELIMIT_STATE(rs, 5 * HZ, 10);
+
+	return rtw_drv_log_level >= _DRV_ALWAYS_ && __ratelimit(&rs);
+#else
+	return false;
+#endif
+}
+
 #ifdef CONFIG_FW_C2H_PKT
 #ifndef DBG_C2H_PKT_PRE_HDL
 #define DBG_C2H_PKT_PRE_HDL 0
@@ -1972,7 +1990,8 @@ void rtw_hal_c2h_pkt_pre_hdl(_adapter *adapter, u8 *buf, u16 len)
 exit:
 	if (parse_fail)
 		RTW_DBG("%s parse fail, buf=%p, len=:%u\n", __func__, buf, len);
-	else if (ret != _SUCCESS || DBG_C2H_PKT_PRE_HDL > 0) {
+	else if ((ret != _SUCCESS && rtw_c2h_log_allowed()) || DBG_C2H_PKT_PRE_HDL > 0) {
+		/* a line per report nobody takes would follow a device that floods them: rate-limited */
 		RTW_PRINT("%s: id=0x%02x, seq=%u, plen=%u, %s %s\n", __func__, id, seq, plen
 			, hdl_here ? "handle" : "enqueue"
 			, ret == _SUCCESS ? "ok" : "fail"
@@ -2012,7 +2031,7 @@ void rtw_hal_c2h_pkt_hdl(_adapter *adapter, u8 *buf, u16 len)
 exit:
 	if (parse_fail)
 		RTW_ERR("%s parse fail, buf=%p, len=:%u\n", __func__, buf, len);
-	else if (ret != _SUCCESS || bypass || DBG_C2H_PKT_HDL > 0) {
+	else if (((ret != _SUCCESS || bypass) && rtw_c2h_log_allowed()) || DBG_C2H_PKT_HDL > 0) {
 		RTW_PRINT("%s: id=0x%02x, seq=%u, plen=%u, %s %s\n", __func__, id, seq, plen
 			, !bypass ? "handle" : "bypass"
 			, ret == _SUCCESS ? "ok" : "fail"
@@ -2302,15 +2321,14 @@ int c2h_defeature_dbg_hdl(_adapter *adapter, u8 *data, u8 len)
 {
 	int ret = _FAIL;
 
-	int i;
-
 	if (len < DEFEATURE_DBG_LEN) {
 		RTW_WARN("%s len(%u) < %d\n", __func__, len, DEFEATURE_DBG_LEN);
 		goto exit;
 	}
 
-	for (i = 0; i < len; i++)
-		RTW_PRINT("%s: 0x%02X\n", __func__, *(data + i));
+	/* one dump, not a line per byte (up to 254), and not for every report of a flood */
+	if (rtw_c2h_log_allowed())
+		RTW_PRINT_DUMP("c2h_defeature_dbg: ", data, len);
 
 	ret = _SUCCESS;
 	
