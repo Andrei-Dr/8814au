@@ -5067,6 +5067,8 @@ void rtw_adapter_proc_replace(struct net_device *dev)
 
 	rtw_adapter_proc_init(dev);
 
+	/* the directory now carries the new name: the next rename removes it by that name */
+	strscpy(adapter->old_ifname, dev->name, sizeof(adapter->old_ifname));
 }
 
 #endif /* CONFIG_PROC_DEBUG */
