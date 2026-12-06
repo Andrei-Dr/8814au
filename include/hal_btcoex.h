@@ -36,6 +36,7 @@ void hal_btcoex_SetChipType(PADAPTER padapter, u8 chipType);
 void hal_btcoex_SetPgAntNum(PADAPTER padapter, u8 antNum);
 
 u8 hal_btcoex_Initialize(PADAPTER padapter);
+void hal_btcoex_shutdown_timer(void);
 void hal_btcoex_PowerOnSetting(PADAPTER padapter);
 void hal_btcoex_AntInfoSetting(PADAPTER padapter);
 void hal_btcoex_PowerOffSetting(PADAPTER padapter);

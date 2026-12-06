@@ -5605,6 +5605,12 @@ void hal_btcoex_SetPgAntNum(PADAPTER padapter, u8 antNum)
 	pHalData->bt_coexist.btTotalAntNum = antNum;
 }
 
+/* module exit: the BT MP operation timer is a module global, shared by every device */
+void hal_btcoex_shutdown_timer(void)
+{
+	_shutdown_timer(&GLBtcBtMpOperTimer);
+}
+
 u8 hal_btcoex_Initialize(PADAPTER padapter)
 {
 	HAL_DATA_TYPE	*pHalData = GET_HAL_DATA(padapter);

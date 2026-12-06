@@ -1709,6 +1709,10 @@ static void __exit rtw_drv_halt(void)
 	WRITE_ONCE(usb_drv.drv_registered, _FALSE);
 
 	usb_deregister(&usb_drv.usbdrv);
+#ifdef CONFIG_BT_COEXIST
+	/* every device is gone: the module-global BT MP operation timer goes now */
+	hal_btcoex_shutdown_timer();
+#endif
 
 	platform_wifi_power_off();
 
