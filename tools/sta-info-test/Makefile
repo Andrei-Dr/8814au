@@ -16,7 +16,7 @@ SAN := -fsanitize=address,undefined -fno-sanitize-recover=all
 WARN := -Wall -Wextra -Werror -Wshadow
 CFLAGS := -std=gnu11 -O1 -g -fno-omit-frame-pointer $(WARN) $(SAN) -iquote $(INC)
 OUT := sta_info_test
-HDRS := $(wildcard $(INC)/rtw_tx_rate_info.h $(INC)/rtw_txrpt_req.h $(INC)/rtw_chain_signal.h)
+HDRS := $(wildcard $(INC)/rtw_tx_rate_info.h $(INC)/rtw_txrpt_req.h $(INC)/rtw_chain_signal.h $(INC)/rtw_sta_session.h)
 
 .PHONY: check mutants clean
 

@@ -18,7 +18,7 @@ mutant() {
 	name=$1 file=$2 subst=$3
 	total=$((total + 1))
 	rm -rf "$tmp" && mkdir "$tmp" || exit 2
-	for h in rtw_tx_rate_info.h rtw_txrpt_req.h rtw_chain_signal.h; do
+	for h in rtw_tx_rate_info.h rtw_txrpt_req.h rtw_chain_signal.h rtw_sta_session.h; do
 		[ -f "$inc/$h" ] && cp "$inc/$h" "$tmp"/
 	done
 	perl -0pi -e "$subst" "$tmp/$file"
@@ -234,6 +234,20 @@ mutant "value not stored" $C \
 	's/\t\tout\[i\] = pwr\[i\];\n//'
 mutant "three paths only" $C \
 	's/#define RTW_CHAIN_SIGNAL_NUM\t4/#define RTW_CHAIN_SIGNAL_NUM\t3/'
+
+S=rtw_sta_session.h
+mutant "re-association in place does not move the session" $S \
+	's/return \(s & 1\) \? s \+ 2 : s \+ 1;/return s | 1;/'
+mutant "re-association in place leaves the entry free" $S \
+	's/return \(s & 1\) \? s \+ 2 : s \+ 1;/return s + 1;/'
+mutant "a free entry given back becomes a station's" $S \
+	's/return \(s & 1\) \? s \+ 1 : s;/return s + 1;/'
+mutant "an entry given back keeps its session" $S \
+	's/return \(s & 1\) \? s \+ 1 : s;/return s;/'
+mutant "a record from a free entry counts" $S \
+	's/return now == then && rtw_sta_session_live\(then\);/return now == then;/'
+mutant "any live session is the same" $S \
+	's/return now == then && rtw_sta_session_live\(then\);/return rtw_sta_session_live(then) \&\& rtw_sta_session_live(now);/'
 
 echo "$((total - fail)) of $total mutants killed"
 [ "$fail" -eq 0 ]

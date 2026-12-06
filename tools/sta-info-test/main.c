@@ -20,6 +20,7 @@ typedef uint64_t u64;
 #include "rtw_tx_rate_info.h"
 #include "rtw_txrpt_req.h"
 #include "rtw_chain_signal.h"
+#include "rtw_sta_session.h"
 
 static unsigned long t_checks, t_failures;
 
@@ -637,6 +638,86 @@ static void test_chain_all(void)
 				}
 }
 
+/*
+ * The session number of a station entry, against a model that numbers every
+ * hand-out, give-back and re-association of the entry and remembers whether
+ * the entry is a station's.
+ */
+static void test_session_fixed(void)
+{
+	CHECK(rtw_sta_session_begin(0) == 1);
+	CHECK(rtw_sta_session_end(1) == 2);
+	CHECK(rtw_sta_session_begin(2) == 3);
+	/* associating again in the entry: the old session ends and a new one begins */
+	CHECK(rtw_sta_session_begin(3) == 5);
+	/* a free entry given back again stays free */
+	CHECK(rtw_sta_session_end(2) == 2);
+	CHECK(!rtw_sta_session_live(0));
+	CHECK(rtw_sta_session_live(1));
+	CHECK(rtw_sta_session_same(5, 5));
+	CHECK(!rtw_sta_session_same(5, 3));
+	/* recorded from a free entry: never the same, even if nothing moved */
+	CHECK(!rtw_sta_session_same(4, 4));
+	/* the number wraps without losing its meaning */
+	CHECK(rtw_sta_session_begin(0xfffffffeu) == 0xffffffffu);
+	CHECK(rtw_sta_session_end(0xffffffffu) == 0);
+	CHECK(rtw_sta_session_begin(0xffffffffu) == 1);
+}
+
+static void test_session_random(unsigned long rounds)
+{
+	u32 s = 0, rec = 0;
+	unsigned long m_epoch = 0, m_rec_epoch = 0;
+	bool m_live = false, m_rec_live = false, recorded = false;
+	unsigned long i, sames = 0, others = 0;
+
+	srand(7);
+	for (i = 0; i < rounds; i++) {
+		switch (rand() % 5) {
+		case 0:	/* handed out */
+			if (!m_live) {
+				s = rtw_sta_session_begin(s);
+				m_live = true;
+				m_epoch++;
+			}
+			break;
+		case 1:	/* given back, also when it already is */
+			s = rtw_sta_session_end(s);
+			if (m_live) {
+				m_live = false;
+				m_epoch++;
+			}
+			break;
+		case 2:	/* associates again in place */
+			if (m_live) {
+				s = rtw_sta_session_begin(s);
+				m_epoch++;
+			}
+			break;
+		case 3:	/* a holder records */
+			rec = s;
+			m_rec_epoch = m_epoch;
+			m_rec_live = m_live;
+			recorded = true;
+			break;
+		default: /* the holder acts */
+			if (recorded) {
+				bool want = m_rec_live && m_rec_epoch == m_epoch;
+
+				CHECK(!!rtw_sta_session_same(s, rec) == want);
+				if (want)
+					sames++;
+				else
+					others++;
+			}
+			break;
+		}
+		CHECK(!!rtw_sta_session_live(s) == m_live);
+	}
+	/* both answers were asked for */
+	CHECK(sames > rounds / 100 && others > rounds / 100);
+}
+
 int main(void)
 {
 	test_rate_fixed();
@@ -651,6 +732,8 @@ int main(void)
 	test_txrpt_random(2000000);
 	test_chain_fixed();
 	test_chain_all();
+	test_session_fixed();
+	test_session_random(200000);
 
 	printf("%lu checks, %lu failures\n", t_checks, t_failures);
 	return t_failures ? 1 : 0;

@@ -2006,6 +2006,13 @@ static struct sta_info *rtw_joinbss_update_stainfo(_adapter *padapter, struct wl
 	psta = rtw_get_stainfo(pstapriv, pnetwork->network.MacAddress);
 	if (psta == NULL)
 		psta = rtw_alloc_stainfo(pstapriv, pnetwork->network.MacAddress);
+	else
+#ifdef CONFIG_RTW_80211R
+	/* a fast transition installs this association's key before the join completes: that is of this session */
+	if (psta->ft_pairwise_key_installed == _FALSE)
+#endif
+		/* an entry from before this join: what it held is of an association that is over */
+		rtw_sta_session_restart(padapter, psta);
 
 	if (psta) { /* update ptarget_sta */
 		RTW_INFO("%s\n", __FUNCTION__);

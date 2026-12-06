@@ -201,8 +201,12 @@ void dump_st_ctl(void *sel, struct st_ctl_t *st_ctl)
  * wheel linked to memory that no longer says it is pending, which no cancel
  * finds and which fires after the pool is freed.
  */
-/* the adapter pointer, ADDBA, SA Query and 7 TDLS timers, a reorder timer and its adapter per TID, the work */
-#define STA_KEEP_MAX (3 + 7 + 2 * TID_NUM + 1)
+/*
+ * The entry's session number is kept too: it is what tells one use of the
+ * entry from the next (rtw_sta_session.h).
+ */
+/* the adapter pointer, the session, ADDBA, SA Query and 7 TDLS timers, a reorder timer and its adapter per TID, the work */
+#define STA_KEEP_MAX (4 + 7 + 2 * TID_NUM + 1)
 
 static void rtw_stainfo_zero(struct sta_info *psta)
 {
@@ -213,6 +217,7 @@ static void rtw_stainfo_zero(struct sta_info *psta)
 
 #define KEEP(m) do { keep[n].off = (u8 *)&(m) - base; keep[n].len = sizeof(m); n++; } while (0)
 	KEEP(psta->padapter);
+	KEEP(psta->session);
 	KEEP(psta->addba_retry_timer);
 #ifdef CONFIG_IEEE80211W
 	KEEP(psta->dot11w_expire_timer);
@@ -604,6 +609,21 @@ u32	_rtw_free_sta_priv(struct	sta_priv *pstapriv)
 }
 
 
+/*
+ * A station associates again without leaving its entry: what the entry held
+ * for the association that is over is void for whoever recorded its session.
+ */
+void rtw_sta_session_restart(_adapter *padapter, struct sta_info *psta)
+{
+	struct sta_priv *pstapriv = &padapter->stapriv;
+	_irqL irqL;
+
+	_enter_critical_bh(&pstapriv->sta_hash_lock, &irqL);
+	if (rtw_sta_session_live(psta->session))
+		WRITE_ONCE(psta->session, rtw_sta_session_begin(psta->session));
+	_exit_critical_bh(&pstapriv->sta_hash_lock, &irqL);
+}
+
 /* struct	sta_info *rtw_alloc_stainfo(_queue *pfree_sta_queue, unsigned char *hwaddr) */
 struct	sta_info *rtw_alloc_stainfo(struct	sta_priv *pstapriv, const u8 *hwaddr)
 {
@@ -632,6 +652,8 @@ struct	sta_info *rtw_alloc_stainfo(struct	sta_priv *pstapriv, const u8 *hwaddr)
 
 		/* _exit_critical_bh(&(pfree_sta_queue->lock), &irqL); */
 		_rtw_init_stainfo(psta);
+		/* under sta_hash_lock: the entry is this station's from here */
+		WRITE_ONCE(psta->session, rtw_sta_session_begin(psta->session));
 
 		psta->padapter = pstapriv->padapter;
 
@@ -750,12 +772,16 @@ u32	rtw_free_stainfo(_adapter *padapter , struct sta_info *psta)
 		pstapriv->sta_hash_gen++;
 		rtw_list_delete(&psta->hash_list);
 		pstapriv->asoc_sta_count--;
+		/* with the unhash: whoever recorded the session finds it over */
+		WRITE_ONCE(psta->session, rtw_sta_session_end(psta->session));
 		_exit_critical_bh(&(pstapriv->sta_hash_lock), &irqL0);
 		rtw_mi_update_iface_status(&(padapter->mlmepriv), 0);
 	} else {
 		_enter_critical_bh(&psta->lock, &irqL0);
 		psta->state = WIFI_FW_PRE_LINK;
 		_exit_critical_bh(&psta->lock, &irqL0);
+		/* the entry stays the peer's, the association it had is over */
+		rtw_sta_session_restart(padapter, psta);
 	}
 
 	_enter_critical_bh(&psta->lock, &irqL0);

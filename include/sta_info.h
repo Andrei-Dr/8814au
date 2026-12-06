@@ -19,6 +19,7 @@
 
 #define IBSS_START_MAC_ID	2
 #include <rtw_chain_signal.h>
+#include <rtw_sta_session.h>
 
 #define NUM_STA MACID_NUM_SW_LIMIT
 
@@ -367,6 +368,13 @@ struct sta_info {
 	_timer	pti_timer;
 	u8	TDLS_RSNIE[20];	/* Save peer's RSNIE, used for sending TDLS_SETUP_RSP */
 #endif /* CONFIG_TDLS */
+
+	/*
+	 * Which session of this pool entry this is: see rtw_sta_session.h. Kept
+	 * across the zeroing of the entry; written under sta_hash_lock
+	 * (rtw_alloc_stainfo(), rtw_free_stainfo(), rtw_sta_session_restart()).
+	 */
+	u32 session;
 
 	/* for A-MPDU TX, ADDBA timeout check	 */
 	_timer addba_retry_timer;
@@ -765,6 +773,7 @@ __inline static u32 wifi_mac_hash(const u8 *mac)
 
 
 extern u32	_rtw_init_sta_priv(struct sta_priv *pstapriv);
+void rtw_sta_session_restart(_adapter *padapter, struct sta_info *psta);
 extern u32	_rtw_free_sta_priv(struct sta_priv *pstapriv);
 void rtw_stainfo_shutdown_all(struct sta_priv *pstapriv);
 
