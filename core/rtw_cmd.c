@@ -388,6 +388,42 @@ void rtw_free_cmd_priv(struct	cmd_priv *pcmdpriv)
 	_rtw_free_cmd_priv(pcmdpriv);
 }
 
+/*
+ * A queued command will not get to its handler: the filter refuses it at
+ * its turn (the hardware is not initialized, the thread is stopping), or
+ * the thread empties its queue on the way out. A set-key command carries the
+ * replacement of an RX key that waits for it (struct rtw_rx_key), and only
+ * its handler, or the failure to queue it, ended that wait. Without this the
+ * replacement stayed pending and the old key's replay state went on judging
+ * the new key's frames until the next association. No command will write
+ * the key now: the software paths use it already, so does its replay state.
+ * Command thread; rtw_rx_key_switch_end() may sleep.
+ */
+static void rtw_cmd_not_run(struct cmd_obj *pcmd)
+{
+	_adapter *adapter = pcmd->padapter;
+
+	if (!pcmd->parmbuf)
+		return;
+
+	if (pcmd->cmdcode == _SetStaKey_CMD_) {
+		struct set_stakey_parm *parm = (struct set_stakey_parm *)pcmd->parmbuf;
+		struct sta_info *sta;
+
+		if (parm->gk || !parm->rx_key_gen)
+			return;
+		sta = rtw_get_stainfo(&adapter->stapriv, parm->addr);
+		if (sta)
+			rtw_rx_key_switch_end(adapter, sta, &sta->rx_key, parm->rx_key_gen);
+	} else if (pcmd->cmdcode == _SetKey_CMD_) {
+		struct setkey_parm *parm = (struct setkey_parm *)pcmd->parmbuf;
+
+		if (parm->rx_key_gen)
+			rtw_rx_key_switch_end(adapter, NULL,
+				&adapter->securitypriv.grp_rx_key[parm->keyid & 3], parm->rx_key_gen);
+	}
+}
+
 int rtw_cmd_filter(struct cmd_priv *pcmdpriv, struct cmd_obj *cmd_obj);
 int rtw_cmd_filter(struct cmd_priv *pcmdpriv, struct cmd_obj *cmd_obj)
 {
@@ -604,6 +640,7 @@ _next:
 
 		if (_FAIL == rtw_cmd_filter(pcmdpriv, pcmd)) {
 			pcmd->res = H2C_DROPPED;
+			rtw_cmd_not_run(pcmd);
 			if (pcmd->cmdcode == GEN_CMD_CODE(_Set_Drv_Extra)) {
 				extra_parm = (struct drvextra_cmd_parm *)pcmd->parmbuf;
 				if (extra_parm && extra_parm->pbuf && extra_parm->size > 0)
@@ -703,6 +740,8 @@ post_process:
 
 		if (0)
 			RTW_INFO("%s: leaving... drop "CMD_FMT"\n", __func__, CMD_ARG(pcmd));
+
+		rtw_cmd_not_run(pcmd);
 
 		if (pcmd->cmdcode == GEN_CMD_CODE(_Set_Drv_Extra)) {
 			extra_parm = (struct drvextra_cmd_parm *)pcmd->parmbuf;
