@@ -656,17 +656,32 @@ u32	_rtw_free_sta_priv(struct	sta_priv *pstapriv)
 
 /*
  * A station associates again without leaving its entry: what the entry held
- * for the association that is over is void for whoever recorded its session.
+ * for the association that is over is void for whoever recorded its session,
+ * and what that association left behind in the entry goes, as it would have
+ * gone with the entry in rtw_free_stainfo():
+ *  - frames waiting in a reorder queue and fragments of an MSDU are dropped
+ *    (both under their queue locks; they would be delivered into, or joined
+ *    with frames of, the new association);
+ *  - the TX rate the firmware last reported is forgotten until its first
+ *    report for this association.
+ * Not under sta_hash_lock: the reorder timer callback can take that lock
+ * under a queue lock (AP forwarding looks the destination up).
  */
 void rtw_sta_session_restart(_adapter *padapter, struct sta_info *psta)
 {
 	struct sta_priv *pstapriv = &padapter->stapriv;
 	_irqL irqL;
+	int tid;
 
 	_enter_critical_bh(&pstapriv->sta_hash_lock, &irqL);
 	if (rtw_sta_session_live(psta->session))
 		WRITE_ONCE(psta->session, rtw_sta_session_begin(psta->session));
 	_exit_critical_bh(&pstapriv->sta_hash_lock, &irqL);
+
+	for (tid = 0; tid < TID_NUM; tid++)
+		rtw_rx_reorder_end_drop(padapter, &psta->recvreorder_ctrl[tid]);
+	rtw_rx_defrag_flush(padapter, psta);
+	psta->cmn.ra_info.curr_tx_rate_valid = 0;
 }
 
 /*
