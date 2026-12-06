@@ -170,9 +170,9 @@ module_param(rtw_dynamic_agg_enable, int, 0644);
  * 0: only a reader's query asks, and the totals are a lower bound when more
  * than 65535 frames pass between two queries.
  */
-int rtw_tx_report_poll = 0;
+int rtw_tx_report_poll = 1;
 module_param(rtw_tx_report_poll, int, 0644);
-MODULE_PARM_DESC(rtw_tx_report_poll, "Ask the firmware for a station's TX counts without being read, once the station has handed 16384 frames to the chip since its last request (default 0: only when read)");
+MODULE_PARM_DESC(rtw_tx_report_poll, "Ask the firmware for a station's TX counts without being read, once the station has handed 16384 frames to the chip since its last request (default 1; 0: only when read)");
 
 /* set log level when inserting driver module, default log level is _DRV_INFO_ = 4,
 * please refer to "How_to_set_driver_debug_log_level.doc" to set the available level.
