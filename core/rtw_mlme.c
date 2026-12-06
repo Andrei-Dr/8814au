@@ -3086,6 +3086,13 @@ void rtw_join_timeout_handler(void *ctx)
 			rtw_set_join_timeout(adapter, RTW_JOIN_TIMEOUT_ASSOC, bss);
 	}
 
+	/*
+	 * The join is over. Queued before a roam queues the next join below,
+	 * so mlme_ext ends this one first (rtw_mlmeext_end_timed_out_join()).
+	 */
+	if (rtw_run_in_thread_cmd(adapter, rtw_mlmeext_end_timed_out_join, adapter) != _SUCCESS)
+		RTW_WARN(FUNC_ADPT_FMT" could not queue the end of the timed out join\n", FUNC_ADPT_ARG(adapter));
+
 #ifdef CONFIG_LAYER2_ROAMING
 	if (rtw_to_roam(adapter) > 0) { /* join timeout caused by roaming */
 		while (1) {

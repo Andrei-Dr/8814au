@@ -12569,6 +12569,32 @@ exit_mlmeext_joinbss_event_callback:
 	RTW_INFO("=>%s - End to Connection without 4-way\n", __FUNCTION__);
 }
 
+/*
+ * The end of a join the MLME join timer gave up on without a result, run
+ * on the command thread (queued by rtw_join_timeout_handler()), where
+ * join_cmd_hdl() and the join events run. The failures mlme_ext notices itself
+ * (link_timer_hdl() out of retries, a join abort, a rejected association)
+ * return the stage to WIFI_FW_NULL_STATE and report, and the report ends
+ * the join in hardware through mlmeext_joinbss_event_callback(). A join
+ * waiting on an SAE external authentication user space never finished, or
+ * finished with a failure, did neither: its WIFI_FW_AUTH_STATE outlived it
+ * into the next join's scan, and the hardware stayed set up to join. End
+ * it the same way here. A stage already idle was ended by those paths, and
+ * any later join is queued behind this command.
+ */
+void rtw_mlmeext_end_timed_out_join(void *ctx)
+{
+	_adapter *padapter = (_adapter *)ctx;
+	struct mlme_ext_info *pmlmeinfo = &padapter->mlmeextpriv.mlmext_info;
+
+	if (pmlmeinfo->state == WIFI_FW_NULL_STATE)
+		return;
+
+	RTW_INFO(FUNC_ADPT_FMT" join timed out in stage 0x%x\n", FUNC_ADPT_ARG(padapter), pmlmeinfo->state);
+	pmlmeinfo->state = WIFI_FW_NULL_STATE;
+	mlmeext_joinbss_event_callback(padapter, -1);
+}
+
 /* currently only adhoc mode will go here */
 void mlmeext_sta_add_event_callback(_adapter *padapter, struct sta_info *psta)
 {

@@ -1037,6 +1037,7 @@ void rtw_wnm_issue_action(_adapter *padapter, u8 action, u8 reason);
 u32 rtw_wnm_btm_candidates_survey(_adapter *padapter, u8* pframe, u32 elem_len, u8 is_preference);
 #endif
 void mlmeext_joinbss_event_callback(_adapter *padapter, int join_res);
+void rtw_mlmeext_end_timed_out_join(void *ctx);
 void mlmeext_sta_del_event_callback(_adapter *padapter);
 void mlmeext_sta_add_event_callback(_adapter *padapter, struct sta_info *psta);
 
