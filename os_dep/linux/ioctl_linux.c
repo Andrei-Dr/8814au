@@ -964,6 +964,19 @@ static int wpa_set_encryption(struct net_device *dev, struct ieee_param *param, 
 			if (psta == NULL) {
 				/* DEBUG_ERR( ("Set wpa_set_encryption: Obtain Sta_info fail\n")); */
 			} else {
+				/*
+				 * A pairwise key of a cipher the slot does not take (a
+				 * name the driver does not know, or a group-only one
+				 * such as BIP) changes nothing: the port, the key and
+				 * its number stay as they are. As the AP side does.
+				 */
+				if (param->u.crypt.set_tx == 1 && !rtw_key_alg_pairwise(param->u.crypt.alg)) {
+					RTW_WARN(FUNC_ADPT_FMT" set pairwise key, not support\n", FUNC_ADPT_ARG(padapter));
+					/* the caller must not take the key for installed */
+					ret = -EOPNOTSUPP;
+					goto exit;
+				}
+
 				/* Jeff: don't disable ieee8021x_blocked while clearing key */
 				if (strcmp(param->u.crypt.alg, "none") != 0)
 					psta->ieee8021x_blocked = _FALSE;
@@ -7086,6 +7099,8 @@ static int rtw_set_encryption(struct net_device *dev, struct ieee_param *param, 
 				if (!rtw_key_alg_pairwise(param->u.crypt.alg)) {
 					RTW_WARN(FUNC_ADPT_FMT" set pairwise key of "MAC_FMT", not support\n"
 						, FUNC_ADPT_ARG(padapter), MAC_ARG(psta->cmn.mac_addr));
+					/* the caller must not take the key for installed */
+					ret = -EOPNOTSUPP;
 					goto exit;
 				}
 				/* the key the station already has, handed over again: nothing starts over */
