@@ -618,7 +618,6 @@ struct rx_logs {
 	u32 core_rx_post_decrypt_unknown;
 	u32 core_rx_post_decrypt_err;
 	u32 core_rx_post_defrag_err;
-	u32 core_rx_post_portctrl_err;
 	u32 core_rx_post_indicate;
 	u32 core_rx_post_indicate_in_oder;
 	u32 core_rx_post_indicate_reoder;

@@ -2460,7 +2460,6 @@ int proc_get_rx_logs(struct seq_file *m, void *v)
 		      "core_rx_post_decrypt_unknown=%d\n"
 		      "core_rx_post_decrypt_err=%d\n"
 		      "core_rx_post_defrag_err=%d\n"
-		      "core_rx_post_portctrl_err=%d\n"
 		      "core_rx_post_indicate=%d\n"
 		      "core_rx_post_indicate_in_oder=%d\n"
 		      "core_rx_post_indicate_reoder=%d\n"
@@ -2503,7 +2502,6 @@ int proc_get_rx_logs(struct seq_file *m, void *v)
 		      rx_logs->core_rx_post_decrypt_unknown,
 		      rx_logs->core_rx_post_decrypt_err,
 		      rx_logs->core_rx_post_defrag_err,
-		      rx_logs->core_rx_post_portctrl_err,
 		      rx_logs->core_rx_post_indicate,
 		      rx_logs->core_rx_post_indicate_in_oder,
 		      rx_logs->core_rx_post_indicate_reoder,
