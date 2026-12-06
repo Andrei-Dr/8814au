@@ -890,6 +890,7 @@ struct	xmit_priv	{
 	ATOMIC_T tx_drop_rekey;		/* data frames refused while a key hand-over let the old key's frames out */
 	ATOMIC_T tx_drop_key_stale;	/* frames marked for the MAC whose key had left the security CAM */
 	ATOMIC_T tx_key_drain_timeout;	/* hand-overs that went on with frames of the old key still on their way */
+	ATOMIC_T tx_drop_port;		/* data frames, not EAPOL, to a station whose 802.1X port is closed */
 	u64	last_tx_pkts;
 
 	struct hw_xmit *hwxmits;

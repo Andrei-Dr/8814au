@@ -1869,6 +1869,7 @@ static const char rtw_ethtool_stat_names[][ETH_GSTRING_LEN] = {
 	"tx_drop_rekey",	/* data frames refused while the frames of a key being replaced or removed left */
 	"tx_drop_key_stale",	/* frames marked for the MAC whose key had left the security CAM */
 	"tx_key_drain_timeout",	/* hand-overs, clears and table wipes that went on with frames of the old key still on their way */
+	"tx_drop_port",		/* data frames, not EAPOL, refused to a station whose 802.1X port is closed (no key yet, or its key was removed) */
 	"bf_su_bfee",		/* beamformer peers that have an entry (we are their beamformee) */
 	"bf_ndpa_rx",		/* sounding announcements linked stations addressed to us */
 	/* the gain control (DIG), as of its last 2 s period; device-wide */
@@ -1953,6 +1954,7 @@ static void rtw_ethtool_get_stats(struct net_device *ndev, struct ethtool_stats 
 	data[i++] = ATOMIC_READ(&pxmitpriv->tx_drop_rekey);
 	data[i++] = ATOMIC_READ(&pxmitpriv->tx_drop_key_stale);
 	data[i++] = ATOMIC_READ(&pxmitpriv->tx_key_drain_timeout);
+	data[i++] = ATOMIC_READ(&pxmitpriv->tx_drop_port);
 	data[i++] = rtw_phydm_su_bfee_peers(self);
 	data[i++] = self->mlmeextpriv.ndpa_rx_cnt;
 	rtw_phydm_get_dig_stat(self, &dig);

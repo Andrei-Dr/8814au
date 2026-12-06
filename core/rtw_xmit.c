@@ -1098,6 +1098,7 @@ static s32 update_attrib_sec_info(_adapter *padapter, struct pkt_attrib *pattrib
 #ifdef DBG_TX_DROP_FRAME
 			RTW_INFO("DBG_TX_DROP_FRAME %s psta->ieee8021x_blocked == _TRUE,  pattrib->ether_type(%04x) != 0x888e\n", __FUNCTION__, pattrib->ether_type);
 #endif
+			ATOMIC_INC(&padapter->xmitpriv.tx_drop_port);
 			res = _FAIL;
 			goto exit;
 		}
