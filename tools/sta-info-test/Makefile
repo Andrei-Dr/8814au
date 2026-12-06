@@ -5,7 +5,8 @@
 # (../../include), not copies.
 #
 #   make check          fixed cases, the rate decoder over every input, the others
-#                       over each input's range or against a model; ASan and UBSan
+#                       over each input's range or against a model; ASan and UBSan;
+#                       and the steps of phydm's dB table, read from its source
 #   make mutants        remove each guard from a scratch copy of the headers in
 #                       turn; every such build must fail the tests
 #
@@ -18,10 +19,16 @@ CFLAGS := -std=gnu11 -O1 -g -fno-omit-frame-pointer $(WARN) $(SAN) -iquote $(INC
 OUT := sta_info_test
 HDRS := $(wildcard $(INC)/rtw_zero_keep.h $(INC)/rtw_tx_rate_info.h $(INC)/rtw_txrpt_req.h $(INC)/rtw_chain_signal.h $(INC)/rtw_sta_session.h $(INC)/rtw_rx_bar.h)
 
-.PHONY: check mutants clean
+HAL ?= ../../hal
 
-check: $(OUT)
+.PHONY: check dbtable mutants clean
+
+check: dbtable $(OUT)
 	./$(OUT)
+
+# phydm's dB table: every entry one step above the last (db_table.awk says why)
+dbtable:
+	awk -f db_table.awk $(HAL)/phydm/phydm_math_lib.c
 
 $(OUT): main.c $(HDRS)
 	$(CC) $(CFLAGS) -o $@ main.c
