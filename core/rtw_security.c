@@ -359,10 +359,11 @@ u32 rtw_wep_decrypt(_adapter  *padapter, u8 *precvframe)
 		arcfour_init(&mycontext, wepkey, 3 + keylength);
 		arcfour_encrypt(&mycontext, payload, payload,  length);
 
-		WEP_SW_DEC_CNT_INC(psecuritypriv, prxattrib->ra);
-
 		if (!wep_icv_ok(payload, length))
 			return _FAIL;
+
+		/* after the verdict: a frame that fails its ICV was not decrypted */
+		WEP_SW_DEC_CNT_INC(psecuritypriv, prxattrib->ra);
 	}
 
 	return _SUCCESS;

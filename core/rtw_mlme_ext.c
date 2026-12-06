@@ -2149,9 +2149,16 @@ unsigned int OnAuth(_adapter *padapter, union recv_frame *precv_frame)
 		prxattrib->iv_len = 4;
 		prxattrib->icv_len = 4;
 
-		/* a frame whose ICV does not match is not from who holds the key */
-		if (rtw_wep_decrypt(padapter, (u8 *)precv_frame) == _FAIL)
+		/*
+		 * A frame whose ICV does not match is not from who holds the
+		 * key. No answer, as before; counted like a data frame that
+		 * fails software decryption, so a client with the wrong key
+		 * can be told from silence.
+		 */
+		if (rtw_wep_decrypt(padapter, (u8 *)precv_frame) == _FAIL) {
+			rtw_rx_drop(&padapter->recvpriv, RTW_RX_SKIP_DECRYPT);
 			return _FAIL;
+		}
 
 		offset = 4;
 	}
