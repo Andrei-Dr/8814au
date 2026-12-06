@@ -1457,6 +1457,27 @@ static int rtw_wx_set_mode(struct net_device *dev, struct iw_request_info *a,
 		goto exit;
 	}
 
+#ifdef CONFIG_AP_MODE
+	/*
+	 * Leaving AP mode wipes the key table (stop_ap_mode()). The AP is
+	 * stopped as cfg80211 stops it, by stop_ap_hdl() in the command
+	 * thread: there the stations' keys leave the MAC for TX first, what
+	 * it may still encrypt with them leaves while the table holds them,
+	 * and no set-key command can put a key back in between, because the
+	 * same thread runs those. The interface is a station when the
+	 * command has run, and the mode change below goes on from there.
+	 * This handler holds no spinlock, so it can wait.
+	 */
+	if (MLME_IS_AP(padapter) && networkType != Ndis802_11APMode) {
+		rtw_stop_ap_cmd(padapter, RTW_CMDF_WAIT_ACK);
+		/* still an AP: the command was not queued, or its turn has not come. No mode change beside it. */
+		if (MLME_IS_AP(padapter)) {
+			ret = -EBUSY;
+			goto exit;
+		}
+	}
+#endif
+
 	if (rtw_set_802_11_infrastructure_mode(padapter, networkType, 0) == _FALSE) {
 
 		ret = -EPERM;
