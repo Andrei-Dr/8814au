@@ -2413,7 +2413,8 @@ normal:
 
 	if (status != 0) {
 		RTW_INFO("clnt auth fail, status: %d\n", status);
-		if (status == 13) { /* && pmlmeinfo->auth_algo == dot11AuthAlgrthm_Auto) */
+		/* unsupported algorithm: try the other one of the driver's own, not for an SAE frame */
+		if (status == 13 && algthm != WLAN_AUTH_SAE) { /* && pmlmeinfo->auth_algo == dot11AuthAlgrthm_Auto) */
 			if (pmlmeinfo->auth_algo == dot11AuthAlgrthm_Shared)
 				pmlmeinfo->auth_algo = dot11AuthAlgrthm_Open;
 			else
@@ -2425,6 +2426,16 @@ normal:
 		set_link_timer(pmlmeext, 1);
 		goto authclnt_fail;
 	}
+
+	/*
+	 * SAE is user space's exchange (an external authentication, its frames
+	 * forwarded above). The driver's own is Open System, Shared Key or FT:
+	 * an SAE confirm, sequence 2 and status 0, is not its success. Such a
+	 * frame gets here once the PMKSA of a just finished SAE is cached, or
+	 * when user space could not register for authentication frames.
+	 */
+	if (algthm == WLAN_AUTH_SAE)
+		goto authclnt_fail;
 
 	if (seq == 2) {
 		if (pmlmeinfo->auth_algo == dot11AuthAlgrthm_Shared) {
