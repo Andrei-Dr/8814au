@@ -192,10 +192,90 @@ void dump_st_ctl(void *sel, struct st_ctl_t *st_ctl)
 
 }
 
+/*
+ * A station's timers and TX queue work are set up once per pool entry
+ * (rtw_stainfo_setup_deferred()) and never zeroed again, nor are the adapter
+ * pointers their callbacks read. A timer armed after rtw_free_stainfo() by a
+ * context that held the station (an RX walk, the command thread) can still be
+ * pending when the entry is allocated again: zeroing it would leave the timer
+ * wheel linked to memory that no longer says it is pending, which no cancel
+ * finds and which fires after the pool is freed.
+ */
+/* the adapter pointer, ADDBA, SA Query and 7 TDLS timers, a reorder timer and its adapter per TID, the work */
+#define STA_KEEP_MAX (3 + 7 + 2 * TID_NUM + 1)
+
+static void rtw_stainfo_zero(struct sta_info *psta)
+{
+	struct { size_t off, len; } keep[STA_KEEP_MAX], k;
+	u8 *base = (u8 *)psta;
+	size_t pos = 0;
+	int n = 0, i, j;
+
+#define KEEP(m) do { keep[n].off = (u8 *)&(m) - base; keep[n].len = sizeof(m); n++; } while (0)
+	KEEP(psta->padapter);
+	KEEP(psta->addba_retry_timer);
+#ifdef CONFIG_IEEE80211W
+	KEEP(psta->dot11w_expire_timer);
+#endif
+#ifdef CONFIG_TDLS
+	KEEP(psta->TPK_timer);
+#ifdef CONFIG_TDLS_CH_SW
+	KEEP(psta->ch_sw_timer);
+	KEEP(psta->delay_timer);
+	KEEP(psta->stay_on_base_chnl_timer);
+	KEEP(psta->ch_sw_monitor_timer);
+#endif
+	KEEP(psta->handshake_timer);
+	KEEP(psta->pti_timer);
+#endif
+	for (i = 0; i < TID_NUM; i++) {
+		KEEP(psta->recvreorder_ctrl[i].padapter);
+		KEEP(psta->recvreorder_ctrl[i].reordering_ctrl_timer);
+	}
+	KEEP(psta->tx_q_work);
+#undef KEEP
+
+	for (i = 1; i < n; i++)
+		for (j = i; j > 0 && keep[j - 1].off > keep[j].off; j--) {
+			k = keep[j];
+			keep[j] = keep[j - 1];
+			keep[j - 1] = k;
+		}
+	for (i = 0; i < n; i++) {
+		_rtw_memset(base + pos, 0, keep[i].off - pos);
+		pos = keep[i].off + keep[i].len;
+	}
+	_rtw_memset(base + pos, 0, sizeof(*psta) - pos);
+}
+
+/* once per pool entry, after rtw_stainfo_zero() of the zeroed pool: see there */
+static void rtw_stainfo_setup_deferred(_adapter *padapter, struct sta_info *psta)
+{
+	int i;
+
+	psta->padapter = padapter;
+	rtw_init_timer(&psta->addba_retry_timer, padapter, addba_timer_hdl, psta);
+#ifdef CONFIG_IEEE80211W
+	rtw_init_timer(&psta->dot11w_expire_timer, padapter, sa_query_timer_hdl, psta);
+#endif
+#ifdef CONFIG_TDLS
+	rtw_init_tdls_timer(padapter, psta);
+#endif
+	for (i = 0; i < TID_NUM; i++) {
+		struct recv_reorder_ctrl *preorder_ctrl = &psta->recvreorder_ctrl[i];
+
+		preorder_ctrl->padapter = padapter;
+#if defined(CONFIG_80211N_HT) && defined(CONFIG_RECV_REORDERING_CTRL)
+		rtw_init_timer(&preorder_ctrl->reordering_ctrl_timer, padapter, rtw_reordering_ctrl_timeout_handler, preorder_ctrl);
+#endif
+	}
+	_init_workitem(&psta->tx_q_work, rtw_xmit_dequeue_callback, NULL);
+}
+
 void _rtw_init_stainfo(struct sta_info *psta);
 void _rtw_init_stainfo(struct sta_info *psta)
 {
-	_rtw_memset((u8 *)psta, 0, sizeof(struct sta_info));
+	rtw_stainfo_zero(psta);
 
 	_rtw_spinlock_init(&psta->lock);
 	_rtw_init_listhead(&psta->list);
@@ -256,6 +336,7 @@ u32	_rtw_init_sta_priv(struct	sta_priv *pstapriv)
 
 	for (i = 0; i < NUM_STA; i++) {
 		_rtw_init_stainfo(psta);
+		rtw_stainfo_setup_deferred(adapter, psta);
 
 		_rtw_init_listhead(&(pstapriv->sta_hash[i]));
 
@@ -521,15 +602,6 @@ u32	_rtw_free_sta_priv(struct	sta_priv *pstapriv)
 }
 
 
-static void rtw_init_recv_timer(struct recv_reorder_ctrl *preorder_ctrl)
-{
-	_adapter *padapter = preorder_ctrl->padapter;
-
-#if defined(CONFIG_80211N_HT) && defined(CONFIG_RECV_REORDERING_CTRL)
-	rtw_init_timer(&(preorder_ctrl->reordering_ctrl_timer), padapter, rtw_reordering_ctrl_timeout_handler, preorder_ctrl);
-#endif
-}
-
 /* struct	sta_info *rtw_alloc_stainfo(_queue *pfree_sta_queue, unsigned char *hwaddr) */
 struct	sta_info *rtw_alloc_stainfo(struct	sta_priv *pstapriv, const u8 *hwaddr)
 {
@@ -590,13 +662,7 @@ struct	sta_info *rtw_alloc_stainfo(struct	sta_priv *pstapriv, const u8 *hwaddr)
 			_rtw_memcpy(&psta->sta_recvpriv.bmc_tid_rxseq[i], &wRxSeqInitialValue, 2);
 		}
 
-		rtw_init_timer(&psta->addba_retry_timer, psta->padapter, addba_timer_hdl, psta);
-#ifdef CONFIG_IEEE80211W
-		rtw_init_timer(&psta->dot11w_expire_timer, psta->padapter, sa_query_timer_hdl, psta);
-#endif /* CONFIG_IEEE80211W */
-#ifdef CONFIG_TDLS
-		rtw_init_tdls_timer(pstapriv->padapter, psta);
-#endif /* CONFIG_TDLS */
+		/* the station's timers and TX queue work were set up with the pool: rtw_stainfo_zero() */
 
 		/* for A-MPDU Rx reordering buffer control */
 		for (i = 0; i < 16 ; i++) {
@@ -616,7 +682,6 @@ struct	sta_info *rtw_alloc_stainfo(struct	sta_priv *pstapriv, const u8 *hwaddr)
 
 			_rtw_init_queue(&preorder_ctrl->pending_recvframe_queue);
 
-			rtw_init_recv_timer(preorder_ctrl);
 			rtw_clear_bit(RTW_RECV_ACK_OR_TIMEOUT, &preorder_ctrl->rec_abba_rsp_ack);
 
 		}
@@ -637,7 +702,6 @@ struct	sta_info *rtw_alloc_stainfo(struct	sta_priv *pstapriv, const u8 *hwaddr)
 
 		psta->tx_q_enable = 0;
 		_rtw_init_queue(&psta->tx_queue);
-		_init_workitem(&psta->tx_q_work, rtw_xmit_dequeue_callback, NULL);
 	}
 
 exit:
@@ -802,13 +866,24 @@ u32	rtw_free_stainfo(_adapter *padapter , struct sta_info *psta)
 
 		preorder_ctrl = &psta->recvreorder_ctrl[i];
 		rtw_clear_bit(RTW_RECV_ACK_OR_TIMEOUT, &preorder_ctrl->rec_abba_rsp_ack);
-		
-		_cancel_timer_ex(&preorder_ctrl->reordering_ctrl_timer);
-
 
 		ppending_recvframe_queue = &preorder_ctrl->pending_recvframe_queue;
 
 		_enter_critical_bh(&ppending_recvframe_queue->lock, &irqL);
+
+		/*
+		 * End the session under the queue lock first: an RX walk that
+		 * matched the station before it was unhashed takes this lock and
+		 * re-checks enable before it queues a frame or arms the timer
+		 * (recv_indicatepkt_reorder()), so after the cancel below nothing
+		 * arms it again.
+		 */
+#if defined(CONFIG_80211N_HT) && defined(CONFIG_RECV_REORDERING_CTRL)
+		smp_store_release(&preorder_ctrl->enable, _FALSE);
+#else
+		preorder_ctrl->enable = _FALSE;
+#endif
+		preorder_ctrl->bReorderWaiting = _FALSE;
 
 		phead =	get_list_head(ppending_recvframe_queue);
 		plist = get_next(phead);
@@ -825,6 +900,8 @@ u32	rtw_free_stainfo(_adapter *padapter , struct sta_info *psta)
 
 		_exit_critical_bh(&ppending_recvframe_queue->lock, &irqL);
 
+		/* outside the lock: the timer callback takes it */
+		_cancel_timer_ex(&preorder_ctrl->reordering_ctrl_timer);
 	}
 
 	if (!((psta->state & WIFI_AP_STATE) || MacAddr_isBcst(psta->cmn.mac_addr)) && is_pre_link_sta == _FALSE)
