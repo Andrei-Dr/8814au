@@ -431,22 +431,64 @@ static void test_txrpt_poll(void)
 	const u32 sym_bits = 6240;			/* 1733.3 Mbit/s x 3.6 us */
 	const u32 syms = (bits + sym_bits - 1) / sym_bits;
 	const u32 exch = syms * 36 + 520 + 160 + 320 + 160;
-	/* MPDUs in a period plus the 40 ms a request may be late */
-	const u64 worst = (u64)(RTW_TXRPT_POLL_MS + 40) * 10000 * 64 / exch;
-	u32 ms;
+	/* MPDUs the air carries in one period, at the bound */
+	const u64 air = (u64)RTW_TXRPT_POLL_MS * 10000 * 64 / exch;
+	const u64 L = RTW_TXRPT_POLL_FRAMES;
+	u32 ms, frames, retry;
 
 	CHECK(syms == 6 && exch == 1376);
-	CHECK(worst <= 65535);
-	/* and the margin is what the header says: 41 ms late is too late */
-	CHECK((u64)(RTW_TXRPT_POLL_MS + 41) * 10000 * 64 / exch > 65535);
+	/* the header's figure for one period covers the bound */
+	CHECK(air <= RTW_TXRPT_POLL_AIR && air + 2 > RTW_TXRPT_POLL_AIR);
+	/* frames: one short of the limit at a look, and a period of the densest traffic before the request */
+	CHECK(L - 1 + RTW_TXRPT_POLL_AIR <= 65535);
+	/* and the margin is what the header says: 105 ms from look to request, not 106 */
+	CHECK(L - 1 + (u64)105 * 10000 * 64 / exch <= 65535);
+	CHECK(L - 1 + (u64)106 * 10000 * 64 / exch > 65535);
+	CHECK(RTW_TXRPT_POLL_ROOM == 65535 - RTW_TXRPT_POLL_AIR && L <= RTW_TXRPT_POLL_ROOM);
 
-	/* a station that moved no frame since its last request is not asked */
-	CHECK(!rtw_txrpt_poll_due(0, 0));
-	CHECK(!rtw_txrpt_poll_due(123456789012ULL, 123456789012ULL));
-	CHECK(rtw_txrpt_poll_due(1, 0));
-	CHECK(rtw_txrpt_poll_due(123456789013ULL, 123456789012ULL));
-	CHECK(rtw_txrpt_poll_due(1ULL << 32, 0));	/* not only the low half */
-	CHECK(rtw_txrpt_poll_due(0, 5));		/* statistics started again */
+	/* a station is asked once it handed the limit over since its last request, not before */
+	CHECK(!rtw_txrpt_poll_due(0, 0, (u32)L));
+	CHECK(!rtw_txrpt_poll_due(L - 1, 0, (u32)L));
+	CHECK(rtw_txrpt_poll_due(L, 0, (u32)L));
+	CHECK(!rtw_txrpt_poll_due(123456789012ULL + L - 1, 123456789012ULL, (u32)L));
+	CHECK(rtw_txrpt_poll_due(123456789012ULL + L, 123456789012ULL, (u32)L));
+	CHECK(!rtw_txrpt_poll_due((1ULL << 32) + 5, 1ULL << 32, (u32)L));	/* not only the low half */
+	CHECK(rtw_txrpt_poll_due(1ULL << 32, 0, (u32)L));
+	CHECK(rtw_txrpt_poll_due(0, 5, (u32)L));		/* statistics started again */
+	/* a limit of 1 is the rule the round had: any frame, and none on an idle link */
+	CHECK(rtw_txrpt_poll_due(8, 7, 1) && !rtw_txrpt_poll_due(7, 7, 1));
+
+	/* the limit: full without retransmissions, never 0, never above the full one */
+	CHECK(rtw_txrpt_poll_limit(0, 0) == L && rtw_txrpt_poll_limit(50000, 0) == L);
+	CHECK(rtw_txrpt_poll_limit(1000, 100) == L);	/* one frame in ten retransmitted */
+	CHECK(rtw_txrpt_poll_limit(0, 9) == 1);		/* retransmissions and nothing delivered */
+	CHECK(rtw_txrpt_poll_limit(1, 65535) == 1);
+	CHECK(rtw_txrpt_poll_limit(65535, 65535) == RTW_TXRPT_POLL_ROOM / 2);
+	/* counts no 16-bit report can bring are cut, not multiplied into a wrapped product */
+	CHECK(rtw_txrpt_poll_limit(0xffffffffu, 65535) == L);
+	CHECK(rtw_txrpt_poll_limit(0xffffffffu, 0xffffffffu) == L);
+	CHECK(rtw_txrpt_poll_limit(0x10000u, 0xffffffffu) == RTW_TXRPT_POLL_ROOM / 2);
+	CHECK(rtw_txrpt_poll_limit(226000, 65535) == L);	/* 19023 x 226000 does not fit 32 bits */
+	CHECK(rtw_txrpt_poll_limit(300000, 30000) == L);
+	for (frames = 0; frames <= 131070; frames += 331)
+		for (retry = 0; retry <= 65535; retry += 97) {
+			u32 lim = rtw_txrpt_poll_limit(frames, retry);
+
+			CHECK(lim >= 1 && lim <= L);
+			/* more retransmissions never raise it */
+			CHECK(rtw_txrpt_poll_limit(frames, retry + 1) <= lim);
+			/*
+			 * At twice the retry rate of the last answer the
+			 * retransmissions of the frames before the look that
+			 * asks leave room for a period of the densest traffic.
+			 * A limit of 1 asks at every look: nothing to prove.
+			 */
+			if (lim > 1 && frames)
+				CHECK((u64)(lim - 1) * 2 * retry / frames + RTW_TXRPT_POLL_AIR <= 65535);
+			/* and the limit is not lower than that needs */
+			if (lim < L && frames)
+				CHECK((u64)(lim + 1) * 2 * retry > (u64)RTW_TXRPT_POLL_ROOM * frames);
+		}
 
 	/* rounds start one period apart, never closer than the minimum pause */
 	for (ms = 0; ms <= 3 * RTW_TXRPT_POLL_MS; ms++) {

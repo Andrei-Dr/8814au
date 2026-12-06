@@ -189,11 +189,29 @@ mutant "valid totals forgotten" $Q \
 
 # the driver's own round
 mutant "station that moved no frame is asked" $Q \
-	's/return tx_pkts != tx_pkts_asked;/return true;/'
-mutant "station that moved frames is not asked" $Q \
-	's/return tx_pkts != tx_pkts_asked;/return tx_pkts > tx_pkts_asked + 1;/'
+	's/return tx_pkts - tx_pkts_asked >= limit;/return true;/'
+mutant "station is asked for any frame, whatever the limit" $Q \
+	's/return tx_pkts - tx_pkts_asked >= limit;/return tx_pkts != tx_pkts_asked;/'
+mutant "station at its limit is not asked yet" $Q \
+	's/return tx_pkts - tx_pkts_asked >= limit;/return tx_pkts - tx_pkts_asked > limit;/'
 mutant "frame count compared in its low half only" $Q \
-	's/return tx_pkts != tx_pkts_asked;/return (u32)tx_pkts != (u32)tx_pkts_asked;/'
+	's/return tx_pkts - tx_pkts_asked >= limit;/return (u32)tx_pkts - (u32)tx_pkts_asked >= limit;/'
+mutant "statistics that started again are not asked" $Q \
+	's/return tx_pkts - tx_pkts_asked >= limit;/return tx_pkts >= tx_pkts_asked \&\& tx_pkts - tx_pkts_asked >= limit;/'
+mutant "the limit ignores retransmissions" $Q \
+	's/\tlimit = RTW_TXRPT_POLL_ROOM \* frames \/ \(2 \* retry\);\n/\tlimit = RTW_TXRPT_POLL_FRAMES;\n/'
+mutant "the limit assumes the retry rate stays" $Q \
+	's/frames \/ \(2 \* retry\);/frames \/ retry;/'
+mutant "the limit's product overflows for counts past 16 bits" $Q \
+	's/\tif \(frames > 2 \* 65535\)\n\t\tframes = 2 \* 65535;\n//'
+mutant "the limit can be 0" $Q \
+	's/\tif \(limit < 1\)\n\t\tlimit = 1;\n//'
+mutant "the limit can pass the full one" $Q \
+	's/\tif \(limit > RTW_TXRPT_POLL_FRAMES\)\n\t\tlimit = RTW_TXRPT_POLL_FRAMES;\n//'
+mutant "the full limit leaves no room for a period on air" $Q \
+	's/#define RTW_TXRPT_POLL_FRAMES\t16384/#define RTW_TXRPT_POLL_FRAMES\t19100/'
+mutant "the air's bound for a period is understated" $Q \
+	's/#define RTW_TXRPT_POLL_AIR\t46512/#define RTW_TXRPT_POLL_AIR\t40000/'
 mutant "round held to the reader's gap" $Q \
 	's/\tif \(poll\)\n\t\treturn since_ask_ms >= \(dead \? RTW_TXRPT_BACKOFF_MS : 0\);\n//'
 mutant "round does not back off from a silent firmware" $Q \

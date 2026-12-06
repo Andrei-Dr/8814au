@@ -168,6 +168,9 @@ struct	stainfo_stats	{
 	u64 tx_fail_cnt;	/* frames given up on */
 	u64 tx_retry_cnt;	/* retransmissions */
 	u64 tx_rpt_pkts;	/* tx_pkts when the firmware was last asked */
+	/* the last answer that brought both reports: rtw_txrpt_poll_limit() */
+	u32 tx_rpt_last_frames;	/* frames acknowledged or given up */
+	u32 tx_rpt_last_retry;	/* retransmissions */
 	systime tx_rpt_time;	/* when the firmware was last asked */
 	u32 tx_rpt_epoch;	/* which start of these statistics this is */
 	u8 tx_rpt_asked;	/* tx_rpt_time is set */

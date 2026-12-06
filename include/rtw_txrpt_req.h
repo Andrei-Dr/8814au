@@ -63,10 +63,33 @@
  * That is 137.6 us for 64 MPDUs, about 465,000 MPDUs a second, or 65535 in
  * 140.9 ms. No real link comes near it (full-size frames at that rate are
  * about 108,000 a second), but nothing in the driver bounds the frame size.
- * So a station that moved frames is asked every RTW_TXRPT_POLL_MS: 100 ms
- * leaves 40 ms for the request to be late. A station that handed no frame
- * to the chip since its last request is not asked, so an idle link costs no
- * request.
+ *
+ * A request is not free: asking every 100 ms cost a station about 5 % of a
+ * download that the CPU limits, and the firmware's counts covered fewer of
+ * the frames the more often it was asked. So the round looks every
+ * RTW_TXRPT_POLL_MS but
+ * asks about a station only once it has handed RTW_TXRPT_POLL_FRAMES frames
+ * to the chip since its last request (rtw_txrpt_poll_due()):
+ *
+ *  - Acknowledged and given-up frames: at most the frames handed over. The
+ *    look before the one that asks saw fewer than the limit, and until the
+ *    request is out the air carries at most RTW_TXRPT_POLL_AIR more, the
+ *    bound above for one period: 16383 + 46512 = 62895. That leaves 105 ms
+ *    from look to request at the bound, 5 ms more than the period, and 455
+ *    ms at 108,000 frames a second.
+ *  - Retransmissions are not bounded by the frames handed over. The limit
+ *    comes down with the retry rate of the station's last answer, assuming
+ *    it at most doubles until the next: rtw_txrpt_poll_limit(). A link that
+ *    retransmits little keeps the full limit; one that retransmits every
+ *    frame several times is asked every few hundred frames, down to every
+ *    look, which is what the round did for every station before. A link
+ *    whose retry rate jumps by more than that between two answers can pass
+ *    65535 retransmissions once; the answer after it brings the limit down.
+ *
+ * At a download's acknowledgment rate that is a request every few seconds
+ * instead of ten a second, and about two a second at 30,000 frames a second
+ * of upload. A station that handed fewer frames than the limit is not
+ * asked by the round at all; whoever reads its counters asks for it then.
  *
  * A request that brought one of its two reports does not stop the round: the
  * firmware answers, so the station is asked again at the next round (after
@@ -81,6 +104,12 @@
 #define RTW_TXRPT_POLL_MS	100
 /* the pause between two rounds when a round took the whole period */
 #define RTW_TXRPT_POLL_MIN_MS	10
+/* frames handed to the chip since a station's last request before the round asks again */
+#define RTW_TXRPT_POLL_FRAMES	16384
+/* the most MPDUs the air carries in one RTW_TXRPT_POLL_MS: 64 every 137.6 us, rounded up */
+#define RTW_TXRPT_POLL_AIR	46512
+/* what a count may reach before the look that asks, with RTW_TXRPT_POLL_AIR still to come */
+#define RTW_TXRPT_POLL_ROOM	(65535 - RTW_TXRPT_POLL_AIR)
 
 /* what a request leads to: rtw_txrpt_outcome() */
 #define RTW_TXRPT_O_TIMEOUT	0x01	/* count it as a timeout */
@@ -198,12 +227,46 @@ static inline u8 rtw_txrpt_valid(u8 valid, u8 got)
 }
 
 /*
- * Does the driver's round ask about a station? Only if it handed frames for
- * it to the chip since its last request (@tx_pkts then: @tx_pkts_asked).
+ * How many frames a station may hand to the chip between two requests of
+ * the round. @frames and @retry are what the last answer that brought both
+ * reports said: frames acknowledged or given up, and retransmissions. With
+ * no retransmissions in it (or no answer yet) the limit is the full one,
+ * under which the frame counts stay in 16 bits. Otherwise the retry count
+ * must stay in 16 bits too if the link retransmits up to twice as often as
+ * it did: limit x 2 x @retry / @frames within RTW_TXRPT_POLL_ROOM. Never 0:
+ * a station that retransmits without end is asked at every look.
+ *
+ * Both counts come from 16-bit reports (@frames is the sum of two), and are
+ * cut to that here, so the product below stays in 32 bits: no 64-bit
+ * division, which a 32-bit kernel does not link.
  */
-static inline bool rtw_txrpt_poll_due(u64 tx_pkts, u64 tx_pkts_asked)
+static inline u32 rtw_txrpt_poll_limit(u32 frames, u32 retry)
 {
-	return tx_pkts != tx_pkts_asked;
+	u32 limit;
+
+	if (!retry)
+		return RTW_TXRPT_POLL_FRAMES;
+	if (frames > 2 * 65535)
+		frames = 2 * 65535;
+	if (retry > 65535)
+		retry = 65535;
+	limit = RTW_TXRPT_POLL_ROOM * frames / (2 * retry);
+	if (limit > RTW_TXRPT_POLL_FRAMES)
+		limit = RTW_TXRPT_POLL_FRAMES;
+	if (limit < 1)
+		limit = 1;
+	return (u32)limit;
+}
+
+/*
+ * Does the driver's round ask about a station? Once it has handed @limit
+ * frames to the chip since its last request (@tx_pkts then:
+ * @tx_pkts_asked). A count that is behind the one asked at means the
+ * statistics started again: asked.
+ */
+static inline bool rtw_txrpt_poll_due(u64 tx_pkts, u64 tx_pkts_asked, u32 limit)
+{
+	return tx_pkts - tx_pkts_asked >= limit;
 }
 
 /* the pause before the next round, after one that took @round_ms */

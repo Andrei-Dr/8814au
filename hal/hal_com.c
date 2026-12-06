@@ -1522,6 +1522,11 @@ u8 rtw_sta_tx_report(_adapter *adapter, const u8 *mac, bool poll,
 		stats->tx_rpt_gave_up = !!(out & RTW_TXRPT_O_BACKOFF);
 		stats->tx_rpt_dead = !!(out & RTW_TXRPT_O_DEAD);
 		stats->tx_rpt_pkts = tx_pkts;
+		if (got == RTW_TXRPT_GOT_ALL) {
+			/* how often this link retransmits: the round's next limit */
+			stats->tx_rpt_last_frames = (u32)res.ok + res.fail;
+			stats->tx_rpt_last_retry = res.retry;
+		}
 		rtw_txrpt_add(stats, &res, got);
 	}
 	spin_unlock_irqrestore(&ctl->lock, flags);
@@ -1578,7 +1583,9 @@ static u32 rtw_txrpt_sta_list(_adapter *adapter, u8 (*sta_mac)[ETH_ALEN],
 			if (due_only) {
 				spin_lock_irqsave(&ctl->lock, flags);
 				due = rtw_txrpt_poll_due(psta->sta_stats.tx_pkts,
-							 psta->sta_stats.tx_rpt_pkts);
+							 psta->sta_stats.tx_rpt_pkts,
+							 rtw_txrpt_poll_limit(psta->sta_stats.tx_rpt_last_frames,
+									      psta->sta_stats.tx_rpt_last_retry));
 				spin_unlock_irqrestore(&ctl->lock, flags);
 				if (!due)
 					continue;
@@ -1626,8 +1633,8 @@ void rtw_adapter_tx_report(_adapter *adapter, struct rtw_sta_tx_report *rpt,
 
 /*
  * The driver's own round (include/rtw_txrpt_req.h says why and how often):
- * ask about every station that had frames handed to the chip since its last
- * request. It runs while any running interface of the device has a station
+ * ask about every station that had enough frames handed to the chip since
+ * its last request. It runs while any running interface of the device has a station
  * the firmware counts for, also while the firmware is in power save and
  * nothing is asked, so that it asks again as soon as the firmware wakes. It
  * ends when no interface has such a station, when the device is stopped or

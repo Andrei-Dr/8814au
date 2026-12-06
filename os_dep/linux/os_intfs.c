@@ -172,7 +172,7 @@ module_param(rtw_dynamic_agg_enable, int, 0644);
  */
 int rtw_tx_report_poll = 0;
 module_param(rtw_tx_report_poll, int, 0644);
-MODULE_PARM_DESC(rtw_tx_report_poll, "Ask the firmware for TX counts every 100 ms on a link with traffic (default 0: only when read; 1: costs about 5 % of a CPU-bound download)");
+MODULE_PARM_DESC(rtw_tx_report_poll, "Ask the firmware for a station's TX counts without being read, once the station has handed 16384 frames to the chip since its last request (default 0: only when read)");
 
 /* set log level when inserting driver module, default log level is _DRV_INFO_ = 4,
 * please refer to "How_to_set_driver_debug_log_level.doc" to set the available level.
