@@ -1826,6 +1826,15 @@ void rtw_indicate_disconnect(_adapter *padapter, u16 reason, u8 locally_generate
 		rtw_led_control(padapter, LED_CTL_NO_LINK);
 
 		rtw_clear_scan_deny(padapter);
+
+		/*
+		 * The busy-traffic flag describes the link that has just
+		 * ended, and the watchdog refreshes it only every two seconds.
+		 * A join started before that needs to scan when its BSS is not
+		 * in the scan queue, and rtw_do_join() refuses the scan while
+		 * the flag is set.
+		 */
+		pmlmepriv->LinkDetectInfo.bBusyTraffic = _FALSE;
 	}
 
 #ifdef CONFIG_P2P_PS
