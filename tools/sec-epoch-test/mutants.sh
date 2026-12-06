@@ -1,0 +1,77 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
+#
+# Proof that the tests can fail: remove one rule at a time from a scratch
+# copy of the header, rebuild, and require the test run to fail. A mutant
+# that survives means that rule is not tested; a pattern that no longer
+# matches the source is an error too, so this list cannot silently rot.
+#
+# Each entry: name | perl substitution applied to the whole file.
+set -u
+cd "$(dirname "$0")" || exit 2
+inc=${INC:-../../include}
+file=rtw_sec_epoch.h
+tmp=mutant.tmp
+fail=0 total=0
+
+mutant() {
+	name=$1 subst=$2
+	total=$((total + 1))
+	rm -rf "$tmp" && mkdir "$tmp" || exit 2
+	cp "$inc/$file" "$tmp"/
+	perl -0pi -e "$subst" "$tmp/$file"
+	if cmp -s "$inc/$file" "$tmp/$file"; then
+		echo "STALE    $name: the pattern does not match $file"
+		fail=$((fail + 1))
+		return
+	fi
+	# a removed rule may leave a variable unused: warnings are not the point here
+	if ! make -s OUT="$tmp/t" INC="$tmp" WARN=-w "$tmp/t" >"$tmp/build.log" 2>&1; then
+		echo "NOBUILD  $name (see $tmp/build.log)"
+		fail=$((fail + 1))
+		return
+	fi
+	if "$tmp/t" >"$tmp/run.log" 2>&1; then
+		echo "SURVIVED $name"
+		fail=$((fail + 1))
+	else
+		echo "killed   $name"
+	fi
+}
+
+mutant "a queued reset is not owed" \
+	's/e->reset_owed = 1;/e->reset_owed = 0;/'
+mutant "a reset clears whatever number it was queued under" \
+	's/if \(stamp != e->gen\)\n\t\treturn 0;\n//'
+mutant "a reset clears only under another number" \
+	's/if \(stamp != e->gen\)/if (stamp == e->gen)/'
+mutant "a reset that ran is still owed" \
+	's/(stamp != e->gen\)\n\t\treturn 0;\n)\te->reset_owed = 0;\n/$1/'
+mutant "a stale reset takes what a newer one owes" \
+	's/if \(stamp != e->gen\)\n\t\treturn 0;/if (stamp != e->gen) {\n\t\te->reset_owed = 0;\n\t\treturn 0;\n\t}/'
+mutant "a connect does not move the number" \
+	's/(int owed = e->reset_owed;\n\n\te->reset_owed = 0;\n)\te->gen\+\+;\n/$1/'
+mutant "a connect does not run the reset that is owed" \
+	's/return owed;/return 0;/'
+mutant "a connect clears with nothing owed" \
+	's/return owed;/return 1;/'
+mutant "a reset the connect ran is still owed" \
+	's/(int owed = e->reset_owed;\n\n)\te->reset_owed = 0;\n/$1/'
+mutant "a join asked for does not move the number" \
+	's/(rtw_sec_join_asked\(struct rtw_sec_epoch \*e\)\n\{\n\te->reset_owed = 0;\n)\te->gen\+\+;\n/$1/'
+mutant "a join asked for leaves the reset owed" \
+	's/(rtw_sec_join_asked\(struct rtw_sec_epoch \*e\)\n\{\n)\te->reset_owed = 0;\n/$1/'
+mutant "a join issued is not asked for" \
+	's/\trtw_sec_join_asked\(e\);\n//'
+mutant "a join issued is not remembered" \
+	's/\te->join_gen = e->gen;\n//'
+mutant "a failed join clears whatever is in place" \
+	's/if \(e->join_gen != e->gen\)\n\t\treturn 0;\n//'
+mutant "a failed join clears only newer settings" \
+	's/if \(e->join_gen != e->gen\)/if (e->join_gen == e->gen)/'
+mutant "a failed join that cleared leaves the reset owed" \
+	's/(e->join_gen != e->gen\)\n\t\treturn 0;\n)\te->reset_owed = 0;\n/$1/'
+
+echo "$((total - fail)) of $total mutants killed"
+rm -rf "$tmp"
+[ "$fail" -eq 0 ]

@@ -81,6 +81,14 @@ u8 rtw_do_join(_adapter *padapter)
 	u8 ret = _SUCCESS;
 
 
+	/*
+	 * The join asked for here uses the security settings in place. A
+	 * caller that found the station linked has just ended that link, and
+	 * the reset queued for it would clear them before the join is issued
+	 * (a site survey may come first): rtw_sec_epoch.h.
+	 */
+	rtw_sec_join_begin(padapter, false);
+
 	_enter_critical_bh(&(pmlmepriv->scanned_queue.lock), &irqL);
 	phead = get_list_head(queue);
 	plist = get_next(phead);

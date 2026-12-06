@@ -94,66 +94,137 @@ void rtw_os_indicate_scan_done(_adapter *padapter, bool aborted)
 	indicate_wx_scan_complete_event(padapter);
 }
 
-static RT_PMKID_LIST   backupPMKIDList[NUM_PMKID_CACHE];
-void rtw_reset_securitypriv(_adapter *adapter)
+/*
+ * Clears the security state of an association that is over. The caller holds
+ * security_key_mutex.
+ *
+ * Kept, of an 802.1X association: the PMK cache (for PMK caching) and the
+ * TKIP countermeasure state (the station has to stay away for 60 s). Kept
+ * always: group_key_in_hw, which says what the key table holds, not what the
+ * association was. The table is wiped by its own command, which looks at
+ * this flag to know whether frames the MAC encrypts are still on their way.
+ */
+static void rtw_sec_state_reset(_adapter *adapter)
 {
-	u8	backupPMKIDIndex = 0;
-	u8	backupTKIPCountermeasure = 0x00;
-	u32	backupTKIPcountermeasure_time = 0;
-	/* add for CONFIG_IEEE80211W, none 11w also can use */
+	struct security_priv *sec = &adapter->securitypriv;
+
+	if (sec->dot11AuthAlgrthm == dot11AuthAlgrthm_8021X) { /* 802.1x */
+		const size_t pmk_off = offsetof(struct security_priv, PMKIDList);
+		const size_t pmk_end = pmk_off + sizeof(sec->PMKIDList);
+		u8 pmkid_index = sec->PMKIDIndex;
+		u8 countermeasure = sec->btkip_countermeasure;
+		systime countermeasure_time = sec->btkip_countermeasure_time;
+		u8 group_key_in_hw = sec->group_key_in_hw;
+
+		/* around the PMK cache: no copy of it, this runs in more than one context */
+		_rtw_memset((u8 *)sec, 0, pmk_off);
+		_rtw_memset((u8 *)sec + pmk_end, 0, sizeof(*sec) - pmk_end);
+
+		sec->PMKIDIndex = pmkid_index;
+		sec->btkip_countermeasure = countermeasure;
+		sec->btkip_countermeasure_time = countermeasure_time;
+		sec->group_key_in_hw = group_key_in_hw;
+
+		sec->ndisauthtype = Ndis802_11AuthModeOpen;
+		sec->ndisencryptstatus = Ndis802_11WEPDisabled;
+
+		sec->extauth_status = WLAN_STATUS_UNSPECIFIED_FAILURE;
+
+	} else { /* reset values in securitypriv */
+		sec->dot11AuthAlgrthm = dot11AuthAlgrthm_Open; /* open system */
+		sec->dot11PrivacyAlgrthm = _NO_PRIVACY_;
+		sec->dot11PrivacyKeyIndex = 0;
+
+		sec->dot118021XGrpPrivacy = _NO_PRIVACY_;
+		sec->dot118021XGrpKeyid = 1;
+
+		sec->ndisauthtype = Ndis802_11AuthModeOpen;
+		sec->ndisencryptstatus = Ndis802_11WEPDisabled;
+
+		sec->extauth_status = WLAN_STATUS_UNSPECIFIED_FAILURE;
+	}
+}
+
+/*
+ * The queued reset of a link that ended (reset_securitypriv_hdl()). stamp is
+ * what rtw_sec_reset_stamp() returned when it was queued: a connect that has
+ * begun to write since, or a join asked for on the settings in place, keeps
+ * its settings (rtw_sec_epoch.h).
+ */
+void rtw_reset_securitypriv(_adapter *adapter, u32 stamp)
+{
+	_irqL irqL;
+	int due;
+
+	_enter_critical_bh(&adapter->security_key_mutex, &irqL);
+	due = rtw_sec_reset_due(&adapter->sec_epoch, stamp);
+	if (due)
+		rtw_sec_state_reset(adapter);
+	else
+		adapter->sec_reset_stale++;
+	_exit_critical_bh(&adapter->security_key_mutex, &irqL);
+
+	RTW_INFO(FUNC_ADPT_FMT" - End to Disconnect%s\n", FUNC_ADPT_ARG(adapter),
+		 due ? "" : " (newer settings in place: kept)");
+}
+
+/* a reset is about to be queued: the number its command carries. Any context. */
+u32 rtw_sec_reset_stamp(_adapter *adapter)
+{
+	_irqL irqL;
+	u32 stamp;
+
+	_enter_critical_bh(&adapter->security_key_mutex, &irqL);
+	stamp = rtw_sec_reset_queued(&adapter->sec_epoch);
+	_exit_critical_bh(&adapter->security_key_mutex, &irqL);
+	return stamp;
+}
+
+/*
+ * The caller is about to write the settings of a next association or BSS (a
+ * connect, an IBSS join, an AP start). A reset still queued for the last one
+ * would clear them: it runs here instead, before the first write, and the
+ * queued one finds its number moved. Any context.
+ */
+void rtw_sec_next_assoc(_adapter *adapter)
+{
 	_irqL irqL;
 
 	_enter_critical_bh(&adapter->security_key_mutex, &irqL);
-
-	if (adapter->securitypriv.dot11AuthAlgrthm == dot11AuthAlgrthm_8021X) { /* 802.1x */
-		/* Added by Albert 2009/02/18 */
-		/* We have to backup the PMK information for WiFi PMK Caching test item. */
-		/*  */
-		/* Backup the btkip_countermeasure information. */
-		/* When the countermeasure is trigger, the driver have to disconnect with AP for 60 seconds. */
-
-		_rtw_memset(&backupPMKIDList[0], 0x00, sizeof(RT_PMKID_LIST) * NUM_PMKID_CACHE);
-
-		_rtw_memcpy(&backupPMKIDList[0], &adapter->securitypriv.PMKIDList[0], sizeof(RT_PMKID_LIST) * NUM_PMKID_CACHE);
-		backupPMKIDIndex = adapter->securitypriv.PMKIDIndex;
-		backupTKIPCountermeasure = adapter->securitypriv.btkip_countermeasure;
-		backupTKIPcountermeasure_time = adapter->securitypriv.btkip_countermeasure_time;
-		_rtw_memset((unsigned char *)&adapter->securitypriv, 0, sizeof(struct security_priv));
-
-		/* Added by Albert 2009/02/18 */
-		/* Restore the PMK information to securitypriv structure for the following connection. */
-		_rtw_memcpy(&adapter->securitypriv.PMKIDList[0], &backupPMKIDList[0], sizeof(RT_PMKID_LIST) * NUM_PMKID_CACHE);
-		adapter->securitypriv.PMKIDIndex = backupPMKIDIndex;
-		adapter->securitypriv.btkip_countermeasure = backupTKIPCountermeasure;
-		adapter->securitypriv.btkip_countermeasure_time = backupTKIPcountermeasure_time;
-
-		adapter->securitypriv.ndisauthtype = Ndis802_11AuthModeOpen;
-		adapter->securitypriv.ndisencryptstatus = Ndis802_11WEPDisabled;
-
-		adapter->securitypriv.extauth_status = WLAN_STATUS_UNSPECIFIED_FAILURE;
-
-	} else { /* reset values in securitypriv */
-		/* if(adapter->mlmepriv.fw_state & WIFI_STATION_STATE) */
-		/* { */
-		struct security_priv *psec_priv = &adapter->securitypriv;
-
-		psec_priv->dot11AuthAlgrthm = dot11AuthAlgrthm_Open; /* open system */
-		psec_priv->dot11PrivacyAlgrthm = _NO_PRIVACY_;
-		psec_priv->dot11PrivacyKeyIndex = 0;
-
-		psec_priv->dot118021XGrpPrivacy = _NO_PRIVACY_;
-		psec_priv->dot118021XGrpKeyid = 1;
-
-		psec_priv->ndisauthtype = Ndis802_11AuthModeOpen;
-		psec_priv->ndisencryptstatus = Ndis802_11WEPDisabled;
-		/* } */
-
-		psec_priv->extauth_status = WLAN_STATUS_UNSPECIFIED_FAILURE;
-	}
-	/* add for CONFIG_IEEE80211W, none 11w also can use */
+	if (rtw_sec_connect_begin(&adapter->sec_epoch))
+		rtw_sec_state_reset(adapter);
 	_exit_critical_bh(&adapter->security_key_mutex, &irqL);
+}
 
-	RTW_INFO(FUNC_ADPT_FMT" - End to Disconnect\n", FUNC_ADPT_ARG(adapter));
+/*
+ * A join is asked for (issued: its command is being built) on the settings
+ * in place. A reset queued before this is void: where the station was still
+ * linked, the disconnect inside the join queued it after the settings were
+ * written. Any context.
+ */
+void rtw_sec_join_begin(_adapter *adapter, bool issued)
+{
+	_irqL irqL;
+
+	_enter_critical_bh(&adapter->security_key_mutex, &irqL);
+	if (issued)
+		rtw_sec_join_issued(&adapter->sec_epoch);
+	else
+		rtw_sec_join_asked(&adapter->sec_epoch);
+	_exit_critical_bh(&adapter->security_key_mutex, &irqL);
+}
+
+/* the join that was issued could not start: its settings go, unless newer ones are in place */
+void rtw_sec_join_failed(_adapter *adapter)
+{
+	_irqL irqL;
+
+	_enter_critical_bh(&adapter->security_key_mutex, &irqL);
+	if (rtw_sec_join_failed_due(&adapter->sec_epoch))
+		rtw_sec_state_reset(adapter);
+	else
+		adapter->sec_reset_stale++;
+	_exit_critical_bh(&adapter->security_key_mutex, &irqL);
 }
 
 void rtw_os_indicate_disconnect(_adapter *adapter,  u16 reason, u8 locally_generated)

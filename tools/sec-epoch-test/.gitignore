@@ -1,0 +1,3 @@
+sec_epoch_test
+*.dSYM/
+mutant.tmp/

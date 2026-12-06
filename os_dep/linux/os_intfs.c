@@ -1852,6 +1852,7 @@ static const char rtw_ethtool_stat_names[][ETH_GSTRING_LEN] = {
 	"sta_tim_wake",		/* TIM answers due: the AP held frames for us while awake */
 	"sta_flow_wake",	/* keep-alives due because a flow toward us went silent */
 	"rfk_away",		/* RF calibrations while linked with an away/back due to the AP */
+	"sec_reset_stale",	/* security-state resets, queued by a disconnect, that found a newer connect's settings in place and left them */
 	/* the firmware's TX reports over this interface's stations (rtw_adapter_tx_report()) */
 	"tx_acked",		/* frames a peer acknowledged */
 	"tx_retries",		/* retransmissions */
@@ -1935,6 +1936,7 @@ static void rtw_ethtool_get_stats(struct net_device *ndev, struct ethtool_stats 
 	data[i++] = self->mlmeextpriv.tim_wake_cnt;
 	data[i++] = self->mlmeextpriv.flow_wake_cnt;
 	data[i++] = adapter_to_rfctl(self)->rfk_away_cnt;
+	data[i++] = self->sec_reset_stale;
 	rtw_adapter_tx_report(self, &tx_rpt, &tx_rpt_requests, &tx_rpt_timeouts);
 	data[i++] = tx_rpt.ok;
 	data[i++] = tx_rpt.retry;

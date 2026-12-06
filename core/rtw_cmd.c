@@ -1371,6 +1371,9 @@ u8 rtw_joinbss_cmd(_adapter  *padapter, struct wlan_network *pnetwork)
 
 	rtw_led_control(padapter, LED_CTL_START_TO_LINK);
 
+	/* the join takes the security settings in place: no reset queued before this clears them */
+	rtw_sec_join_begin(padapter, true);
+
 	/* a new join: the result of an earlier one does not apply to it */
 	pmlmepriv->join_status = 0;
 	pmlmepriv->join_timeout = RTW_JOIN_TIMEOUT_NONE;
@@ -2028,7 +2031,10 @@ exit:
 
 	return res;
 }
-/* add for CONFIG_IEEE80211W, none 11w can use it */
+/*
+ * Queue the reset of the security state (the disconnect indication does, from
+ * any context). add for CONFIG_IEEE80211W, none 11w can use it
+ */
 u8 rtw_reset_securitypriv_cmd(_adapter *padapter)
 {
 	struct cmd_obj		*ph2c;
@@ -2051,7 +2057,8 @@ u8 rtw_reset_securitypriv_cmd(_adapter *padapter)
 	}
 
 	pdrvextra_cmd_parm->ec_id = RESET_SECURITYPRIV;
-	pdrvextra_cmd_parm->type = 0;
+	/* a connect that begins before this runs keeps its settings: rtw_sec_epoch.h */
+	pdrvextra_cmd_parm->type = (int)rtw_sec_reset_stamp(padapter);
 	pdrvextra_cmd_parm->size = 0;
 	pdrvextra_cmd_parm->pbuf = NULL;
 
@@ -3771,9 +3778,9 @@ void power_saving_wk_hdl(_adapter *padapter)
 }
 
 /* add for CONFIG_IEEE80211W, none 11w can use it */
-void reset_securitypriv_hdl(_adapter *padapter)
+void reset_securitypriv_hdl(_adapter *padapter, u32 stamp)
 {
-	rtw_reset_securitypriv(padapter);
+	rtw_reset_securitypriv(padapter, stamp);
 }
 
 #ifdef CONFIG_P2P
@@ -5618,7 +5625,7 @@ u8 rtw_drvextra_cmd_hdl(_adapter *padapter, unsigned char *pbuf)
 #endif
 	/* add for CONFIG_IEEE80211W, none 11w can use it */
 	case RESET_SECURITYPRIV:
-		reset_securitypriv_hdl(padapter);
+		reset_securitypriv_hdl(padapter, (u32)pdrvextra_cmd->type);
 		break;
 	case FREE_ASSOC_RESOURCES:
 		free_assoc_resources_hdl(padapter, (u8)pdrvextra_cmd->type);

@@ -4230,6 +4230,9 @@ static int cfg80211_rtw_join_ibss(struct wiphy *wiphy, struct net_device *ndev,
 
 	/* RTW_INFO("ssid=%s, len=%zu\n", ndis_ssid.Ssid, params->ssid_len); */
 
+	/* the settings of the next association are written from here: rtw_sec_epoch.h */
+	rtw_sec_next_assoc(padapter);
+
 	psecuritypriv->ndisencryptstatus = Ndis802_11EncryptionDisabled;
 	psecuritypriv->dot11PrivacyAlgrthm = _NO_PRIVACY_;
 	psecuritypriv->dot118021XGrpPrivacy = _NO_PRIVACY_;
@@ -4464,6 +4467,15 @@ static int cfg80211_rtw_connect(struct wiphy *wiphy, struct net_device *ndev,
 	if (sme->bssid)
 		RTW_INFO("bssid="MAC_FMT"\n", MAC_ARG(sme->bssid));
 
+
+	/*
+	 * The settings of the next association are written from here. A
+	 * link that just ended (above, or on its own) has queued the reset
+	 * of the security state to the command thread; run after these
+	 * writes it would clear them, and the join would go out as an open
+	 * association. It runs now instead: rtw_sec_epoch.h.
+	 */
+	rtw_sec_next_assoc(padapter);
 
 	psecuritypriv->ndisencryptstatus = Ndis802_11EncryptionDisabled;
 	psecuritypriv->dot11PrivacyAlgrthm = _NO_PRIVACY_;
@@ -5525,6 +5537,8 @@ static int cfg80211_rtw_add_beacon(struct wiphy *wiphy, struct net_device *ndev,
 		ret = -ENOTSUPP;
 		goto exit;
 	}
+	/* the BSS's security settings are written from here: as in the start_ap variant below */
+	rtw_sec_next_assoc(adapter);
 	rtw_mi_scan_abort(adapter, _TRUE);
 	rtw_mi_buddy_set_scan_deny(adapter, 300);
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 7, 0)
@@ -5575,6 +5589,14 @@ static int cfg80211_rtw_start_ap(struct wiphy *wiphy, struct net_device *ndev,
 		ret = -ENOTSUPP;
 		goto exit;
 	}
+
+	/*
+	 * The BSS's security settings are written from here. A station link
+	 * that the change to AP mode ended has queued the reset of the
+	 * security state behind its own commands; run after these writes it
+	 * would clear them. It runs now instead: rtw_sec_epoch.h.
+	 */
+	rtw_sec_next_assoc(adapter);
 
 	/*
 	Kernel < v5.1, the auth_type set as NL80211_AUTHTYPE_AUTOMATIC.

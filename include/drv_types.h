@@ -73,6 +73,7 @@ typedef struct _ADAPTER _adapter, ADAPTER, *PADAPTER;
 #include <rtw_cmd.h>
 #include <cmd_osdep.h>
 #include <rtw_security.h>
+#include <rtw_sec_epoch.h>
 #include <rtw_xmit.h>
 #include <xmit_osdep.h>
 #include <rtw_recv.h>
@@ -1529,6 +1530,9 @@ struct _ADAPTER {
 	struct	sta_priv	stapriv;
 	struct	security_priv	securitypriv;
 	_lock   security_key_mutex; /* add for CONFIG_IEEE80211W, none 11w also can use */
+	/* whose settings securitypriv holds (rtw_sec_epoch.h); under security_key_mutex */
+	struct rtw_sec_epoch sec_epoch;
+	u32 sec_reset_stale;	/* resets that found newer settings in place and left them (ethtool -S) */
 	struct	registry_priv	registrypriv;
 
 #ifdef CONFIG_RTW_NAPI

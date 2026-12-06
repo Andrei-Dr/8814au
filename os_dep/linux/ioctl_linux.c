@@ -825,6 +825,14 @@ static int wpa_set_auth_algs(struct net_device *dev, u32 value)
 	_adapter *padapter = (_adapter *) rtw_netdev_priv(dev);
 	int ret = 0;
 
+	/*
+	 * wpa_supplicant sets the authentication algorithm at the start of
+	 * an association's settings (rtw_wx_set_auth() ends a live link for
+	 * it): what is written from here is the next association's, and the
+	 * reset queued for the last one must not clear it (rtw_sec_epoch.h).
+	 */
+	rtw_sec_next_assoc(padapter);
+
 	if ((value & AUTH_ALG_SHARED_KEY) && (value & AUTH_ALG_OPEN_SYSTEM)) {
 		RTW_INFO("wpa_set_auth_algs, AUTH_ALG_SHARED_KEY and  AUTH_ALG_OPEN_SYSTEM [value:0x%x]\n", value);
 		padapter->securitypriv.ndisencryptstatus = Ndis802_11Encryption1Enabled;
