@@ -5861,10 +5861,20 @@ void rtw_create_ibss_post_hdl(_adapter *padapter, int status)
 	WLAN_BSSID_EX *pdev_network = &padapter->registrypriv.dev_network;
 	struct wlan_network *mlme_cur_network = &(pmlmepriv->cur_network);
 
-	if (status != H2C_SUCCESS)
-		_set_timer(&pmlmepriv->assoc_timer, 1);
-
+	/* the join timer that covered the create: over either way */
 	_cancel_timer_ex(&pmlmepriv->assoc_timer);
+
+	if (status != H2C_SUCCESS) {
+		/*
+		 * No BSS was created: nothing to record below. The join
+		 * timeout handler cleans up, as for a join that failed. The
+		 * timer is armed after the cancel; armed before it, as it
+		 * was, it never fired.
+		 */
+		pmlmepriv->join_status = WLAN_STATUS_UNSPECIFIED_FAILURE;
+		_set_timer(&pmlmepriv->assoc_timer, 1);
+		return;
+	}
 
 	_enter_critical_bh(&pmlmepriv->lock, &irqL);
 
