@@ -2899,6 +2899,7 @@ union recv_frame *recvframe_chk_defrag(PADAPTER padapter, union recv_frame *prec
 	_irqL irqL;
 	union recv_frame *prtnframe = NULL;
 	_queue *pfree_recv_queue, *pdefrag_q = NULL;
+	u32 session = 0;
 
 
 	pstapriv = &padapter->stapriv;
@@ -2929,7 +2930,7 @@ union recv_frame *recvframe_chk_defrag(PADAPTER padapter, union recv_frame *prec
 	}
 
 	psta_addr = pfhdr->attrib.ta;
-	psta = rtw_get_stainfo(pstapriv, psta_addr);
+	psta = rtw_get_stainfo_session(pstapriv, psta_addr, &session);
 	if (psta == NULL) {
 		/* no station, no defrag queue: free this recv_frame */
 		rtw_free_recvframe(precv_frame, pfree_recv_queue);
@@ -2940,11 +2941,16 @@ union recv_frame *recvframe_chk_defrag(PADAPTER padapter, union recv_frame *prec
 	_enter_critical_bh(&pdefrag_q->lock, &irqL);
 
 	/*
-	 * rtw_free_stainfo() takes the station off the hash list and then
-	 * empties this queue under its lock: a fragment queued behind that
-	 * would stay on a freed station.
+	 * The association the fragment was looked up in may be over by now:
+	 * the station left (rtw_free_stainfo()), its entry was handed out
+	 * again, or it associated again in place (rtw_sta_session_restart()).
+	 * Each moves the session number first and empties this queue under its
+	 * lock after that, so a fragment queued once the number has moved
+	 * would stay behind on a free entry, or be joined with fragments of
+	 * another association. Under the lock, "same session" means the
+	 * emptying has not been here yet.
 	 */
-	if (rtw_is_list_empty(&psta->hash_list)) {
+	if (!rtw_sta_session_same(READ_ONCE(psta->session), session)) {
 		_exit_critical_bh(&pdefrag_q->lock, &irqL);
 		rtw_free_recvframe(precv_frame, pfree_recv_queue);
 		return NULL;
