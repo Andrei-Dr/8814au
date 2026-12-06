@@ -238,9 +238,10 @@ Every measured change on the main branch that the test log compares within one s
   (`CONFIG_RTW_LEGACY_IOCTL = n` in the Makefile); cfg80211 is the interface:
   - `iwconfig` works through the kernel's cfg80211 compatibility layer (`CONFIG_CFG80211_WEXT`). On an access point
     interface it no longer shows the ESSID, frequency or access point; `iw dev <if> info` does.
-  - `iwconfig <if> txpower <dBm>`, and `iwconfig <if> power on|off` on a station, now reach the driver through the
+  - `iwconfig <if> txpower <value>`, and `iwconfig <if> power on|off` on a station, now reach the driver through the
     handlers of `iw dev <if> set txpower fixed` and `iw dev <if> set power_save`; they used to fail (code review
-    only).
+    only). The value sets the driver's TX power index (0 to 40), not dBm. `iwconfig <if> txpower off` blocks the
+    radio through rfkill, which takes down every interface on the adapter; `txpower on` or a value unblocks it.
   - `iwpriv` lists no commands. Realtek's `rtl871xdrv` hostapd and wpa_supplicant drivers and the Android `DRIVER`
     commands lose their ioctls; only kernels that still pass device-private ioctls to the driver's `ndo_do_ioctl`
     reached them (the Raspberry Pi's 6.1 does not).
