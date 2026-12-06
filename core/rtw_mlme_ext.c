@@ -15980,14 +15980,34 @@ u8 add_ba_rsp_hdl(_adapter *padapter, unsigned char *pbuf)
 	struct recv_reorder_ctrl *preorder_ctrl;
 	struct sta_priv *pstapriv = &padapter->stapriv;
 	struct sta_info *psta;
+	_queue *ppending_recvframe_queue;
+	u32 session;
+	_irqL irqL;
 	u8 ret = _TRUE;
 
-	psta = rtw_get_stainfo(pstapriv, pparm->addr);
+	psta = rtw_get_stainfo_session(pstapriv, pparm->addr, &session);
 	if (!psta)
 		goto exit;
 
 	preorder_ctrl = &psta->recvreorder_ctrl[pparm->tid];
+	ppending_recvframe_queue = &preorder_ctrl->pending_recvframe_queue;
+	/* sleeps: up to three tries of 50 ms each */
 	ret = issue_addba_rsp_wait_ack(padapter, pparm->addr, pparm->tid, pparm->status, pparm->size, 3, 50);
+
+	/*
+	 * The station may have left during the wait, and its entry may be
+	 * another station's by now, or the same peer's next association. The
+	 * session's end moves the number first and ends the TID's reordering
+	 * under the queue lock after that, so under this lock "same session"
+	 * means the end has not been here yet, and it undoes what is written
+	 * now when it comes. The RX walk and the reorder timer read these
+	 * fields under the same lock.
+	 */
+	_enter_critical_bh(&ppending_recvframe_queue->lock, &irqL);
+	if (!rtw_sta_session_same(READ_ONCE(psta->session), session)) {
+		_exit_critical_bh(&ppending_recvframe_queue->lock, &irqL);
+		goto exit;
+	}
 
 #ifdef CONFIG_UPDATE_INDICATE_SEQ_WHILE_PROCESS_ADDBA_REQ
 	/* status = 0 means accept this addba req, so update indicate seq = start_seq under this compile flag */
@@ -16016,12 +16036,14 @@ u8 add_ba_rsp_hdl(_adapter *padapter, unsigned char *pbuf)
 	  * status = 37 means reject this addba req
 	  */
 	if (pparm->status == 0) {
-		preorder_ctrl->enable = _TRUE;
 		preorder_ctrl->ampdu_size = pparm->size;
-	} else if (pparm->status == 37) {
-		/* a refused ADDBA for a running session ends it: what waits goes first */
-		rtw_rx_reorder_stop(padapter, preorder_ctrl);
+		preorder_ctrl->enable = _TRUE;
 	}
+	_exit_critical_bh(&ppending_recvframe_queue->lock, &irqL);
+
+	/* a refused ADDBA for a running session ends it: what waits goes first (takes the queue lock itself) */
+	if (pparm->status == 37)
+		rtw_rx_reorder_stop(padapter, preorder_ctrl);
 
 exit:
 	return H2C_SUCCESS;

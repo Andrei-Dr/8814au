@@ -776,6 +776,7 @@ __inline static u32 wifi_mac_hash(const u8 *mac)
 
 extern u32	_rtw_init_sta_priv(struct sta_priv *pstapriv);
 void rtw_sta_session_restart(_adapter *padapter, struct sta_info *psta);
+struct sta_info *rtw_get_stainfo_session(struct sta_priv *pstapriv, const u8 *hwaddr, u32 *session);
 bool rtw_sta_set_timer(_adapter *padapter, struct sta_info *psta, const u8 *addr,
 		       _timer *timer, u32 *session, u32 ms);
 /* for the handler of a timer armed with rtw_sta_set_timer(): the session it was armed for is still on */

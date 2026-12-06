@@ -685,6 +685,26 @@ void rtw_sta_session_restart(_adapter *padapter, struct sta_info *psta)
 }
 
 /*
+ * rtw_get_stainfo() for a caller that will sleep, or otherwise let go of the
+ * moment, before it acts on the station: the session the station has at the
+ * lookup comes with it, read under the same hold of sta_hash_lock. Later
+ * the caller acts only if rtw_sta_session_same(READ_ONCE(sta->session),
+ * session), under a lock the session's end also takes for what it acts on.
+ */
+struct sta_info *rtw_get_stainfo_session(struct sta_priv *pstapriv, const u8 *hwaddr, u32 *session)
+{
+	struct sta_info *psta;
+	_irqL irqL;
+
+	_enter_critical_bh(&pstapriv->sta_hash_lock, &irqL);
+	psta = rtw_get_stainfo_locked(pstapriv, hwaddr);
+	if (psta)
+		*session = psta->session;
+	_exit_critical_bh(&pstapriv->sta_hash_lock, &irqL);
+	return psta;
+}
+
+/*
  * Arm one of a station's own timers (ADDBA, SA Query). Under sta_hash_lock,
  * and only while the entry is still hashed as the station of addr:
  * rtw_free_stainfo() unhashes under that lock before it cancels the
