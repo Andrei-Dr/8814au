@@ -2969,8 +2969,15 @@ u8 rtw_init_drv_sw(_adapter *padapter)
 #endif
 
 exit:
-
-
+#ifdef CONFIG_NEW_SIGNAL_STAT_PROCESS
+	/*
+	 * The caller frees the adapter on a failure: the signal timer that
+	 * _rtw_init_recv_priv() armed, the one timer armed here, must not
+	 * outlive it.
+	 */
+	if (ret8 == _FAIL)
+		_shutdown_timer(&padapter->recvpriv.signal_stat_timer);
+#endif
 
 	return ret8;
 
