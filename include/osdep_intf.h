@@ -77,7 +77,9 @@ void rtw_cancel_all_timer(_adapter *padapter);
 uint loadparam(_adapter *adapter);
 
 #ifdef PLATFORM_LINUX
+#ifdef CONFIG_RTW_LEGACY_IOCTL
 int rtw_ioctl(struct net_device *dev, struct ifreq *rq, int cmd);
+#endif
 
 int rtw_init_netdev_name(struct net_device *pnetdev, const char *ifname);
 struct net_device *rtw_init_netdev(_adapter *padapter);

@@ -129,6 +129,12 @@ CONFIG_APPEND_VENDOR_IE_ENABLE = n
 CONFIG_RTW_NAPI = y
 CONFIG_RTW_GRO = y
 CONFIG_RTW_NETIF_SG = y
+# Legacy control surfaces: the driver's own wireless extensions handlers (the iwpriv table, iwconfig served by the
+# driver) and the device-private ioctls of the old hostapd and wpa_supplicant drivers. n: cfg80211 is the only
+# interface; iwconfig works through the kernel's cfg80211 compatibility layer (CONFIG_CFG80211_WEXT). y: for tools
+# that need iwpriv commands. CONFIG_MP_INCLUDED = y turns it on (the MP tools work through iwpriv). In a kernel tree
+# the RTW_LEGACY_IOCTL Kconfig option sets it, and selects the WIRELESS_EXT and WEXT_PRIV it needs.
+CONFIG_RTW_LEGACY_IOCTL ?= n
 CONFIG_RTW_IPCAM_APPLICATION = n
 CONFIG_RTW_REPEATER_SON = n
 CONFIG_RTW_WIFI_HAL = n
@@ -1288,6 +1294,11 @@ endif
 
 ifeq ($(CONFIG_RTW_NETIF_SG), y)
 ccflags-y += -DCONFIG_RTW_NETIF_SG
+endif
+
+# CONFIG_MP_INCLUDED = y needs it whatever CONFIG_RTW_LEGACY_IOCTL says: the MP tools work through iwpriv.
+ifneq ($(filter y,$(CONFIG_RTW_LEGACY_IOCTL) $(CONFIG_MP_INCLUDED)),)
+ccflags-y += -DCONFIG_RTW_LEGACY_IOCTL
 endif
 
 ifeq ($(CONFIG_ICMP_VOQ), y)

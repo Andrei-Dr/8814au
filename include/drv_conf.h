@@ -62,6 +62,14 @@
 
 #endif
 
+/* CONFIG_RTW_LEGACY_IOCTL is required without cfg80211 (it is the only control interface) and by the MP tools */
+#if !defined(CONFIG_IOCTL_CFG80211) && !defined(CONFIG_RTW_LEGACY_IOCTL)
+	#error "Without CONFIG_IOCTL_CFG80211 the driver has no control interface: enable CONFIG_RTW_LEGACY_IOCTL\n"
+#endif
+#if defined(CONFIG_MP_INCLUDED) && !defined(CONFIG_RTW_LEGACY_IOCTL)
+	#error "CONFIG_MP_INCLUDED needs CONFIG_RTW_LEGACY_IOCTL: the MP tools work through iwpriv\n"
+#endif
+
 /* Older Android kernel doesn't has CONFIG_ANDROID defined,
  * add this to force CONFIG_ANDROID defined */
 #ifdef CONFIG_PLATFORM_ANDROID

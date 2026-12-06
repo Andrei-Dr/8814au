@@ -31,7 +31,7 @@ struct oid_par_priv {
 	u32		dbg;
 };
 
-#if defined(PLATFORM_LINUX) && defined(CONFIG_WIRELESS_EXT)
+#if defined(PLATFORM_LINUX) && defined(CONFIG_WIRELESS_EXT) && defined(CONFIG_RTW_LEGACY_IOCTL)
 extern struct iw_handler_def  rtw_handlers_def;
 #endif
 

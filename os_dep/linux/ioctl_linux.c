@@ -62,6 +62,7 @@ extern u8 str_2char2num(u8 hch, u8 lch);
 extern void macstr2num(u8 *dst, u8 *src);
 extern u8 convert_ip_addr(u8 hch, u8 mch, u8 lch);
 
+#ifdef CONFIG_RTW_LEGACY_IOCTL
 u32 rtw_rates[] = {1000000, 2000000, 5500000, 11000000,
 	6000000, 9000000, 12000000, 18000000, 24000000, 36000000, 48000000, 54000000};
 
@@ -120,6 +121,7 @@ static void indicate_wx_custom_event(_adapter *padapter, char *msg)
 
 }
 #endif
+#endif /* CONFIG_RTW_LEGACY_IOCTL */
 
 #if 0
 static void request_wps_pbc_event(_adapter *padapter)
@@ -230,6 +232,8 @@ void rtw_indicate_wx_disassoc_event(_adapter *padapter)
 	wireless_send_event(padapter->pnetdev, SIOCGIWAP, &wrqu, NULL);
 #endif
 }
+
+#ifdef CONFIG_RTW_LEGACY_IOCTL
 
 /*
 uint	rtw_is_cckrates_included(u8 *rate)
@@ -5795,7 +5799,7 @@ static int rtw_cta_test_start(struct net_device *dev,
 #include "../../hal/hal_dm_acs.h"
 #endif
 #ifdef DBG_CMD_QUEUE
-u8 dump_cmd_id = 0;
+extern u8 dump_cmd_id;
 #endif
 
 static int rtw_dbg_port(struct net_device *dev,
@@ -8255,6 +8259,7 @@ static int rtw_pm_set(struct net_device *dev,
 
 	return ret;
 }
+#endif /* CONFIG_RTW_LEGACY_IOCTL */
 #ifdef CONFIG_APPEND_VENDOR_IE_ENABLE
 
 int rtw_vendor_ie_get_raw_data(struct net_device *dev, u32 vendor_ie_num,
@@ -8465,6 +8470,7 @@ _clear_path:
 	return -EFAULT;
 }
 #endif
+#ifdef CONFIG_RTW_LEGACY_IOCTL
 
 static int rtw_mp_efuse_get(struct net_device *dev,
 			    struct iw_request_info *info,
@@ -12936,3 +12942,4 @@ int rtw_ioctl(struct net_device *dev, struct ifreq *rq, int cmd)
 
 	return ret;
 }
+#endif /* CONFIG_RTW_LEGACY_IOCTL */

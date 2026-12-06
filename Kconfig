@@ -1,7 +1,16 @@
 config RTL8814AU
 	tristate "Realtek 8814A USB WiFi"
 	depends on USB
-	select WIRELESS_EXT
 	help
 	  Help message of RTL8814AU
 
+config RTW_LEGACY_IOCTL
+	bool "Legacy wireless extensions handlers and private ioctls (iwpriv)"
+	depends on RTL8814AU
+	select WIRELESS_EXT
+	select WEXT_PRIV
+	help
+	  The driver's own wireless extensions handlers (the iwpriv table, iwconfig served by the driver) and the
+	  device-private ioctls of the old hostapd and wpa_supplicant drivers. Without it cfg80211 is the only
+	  interface, and iwconfig works through CFG80211_WEXT. A build with the driver's MP tools needs this
+	  option too.

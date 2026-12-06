@@ -240,7 +240,7 @@ ISR/Call-Back functions can't call this sub-function.
 
 */
 #ifdef DBG_CMD_QUEUE
-extern u8 dump_cmd_id;
+u8 dump_cmd_id;
 #endif
 
 sint _rtw_enqueue_cmd(_queue *queue, struct cmd_obj *obj, bool to_head)
