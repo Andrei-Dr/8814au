@@ -7796,7 +7796,22 @@ static int cfg80211_rtw_mgmt_tx(struct wiphy *wiphy,
 	wdev = ndev_to_wdev(ndev);
 #endif
 
-	if (chan == NULL) {
+	/*
+	 * Without a channel the frame goes out on the interface's current one
+	 * (nl80211_tx_mgmt()): wpa_supplicant 2.9 sends the SAE frames of an
+	 * external authentication that way. An interface has a current channel
+	 * while it is on a BSS, or once a join has tuned to the BSS and has
+	 * started to authenticate (before that, while the join scans,
+	 * cur_channel can still be the last BSS's): that BSS's channel.
+	 */
+	if (chan) {
+		tx_ch = (u8)ieee80211_frequency_to_channel(chan->center_freq);
+	} else if (check_fwstate(&padapter->mlmepriv, WIFI_ASOC_STATE)
+		|| (check_fwstate(&padapter->mlmepriv, WIFI_UNDER_LINKING)
+			&& (padapter->mlmeextpriv.mlmext_info.state & (WIFI_FW_AUTH_STATE | WIFI_FW_AUTH_SUCCESS
+				| WIFI_FW_ASSOC_STATE | WIFI_FW_ASSOC_SUCCESS)))) {
+		tx_ch = padapter->mlmeextpriv.cur_channel;
+	} else {
 		ret = -EINVAL;
 		goto exit;
 	}
@@ -7812,7 +7827,6 @@ static int cfg80211_rtw_mgmt_tx(struct wiphy *wiphy,
 	}
 
 	rfctl = adapter_to_rfctl(padapter);
-	tx_ch = (u8)ieee80211_frequency_to_channel(chan->center_freq);
 	if (IS_CH_WAITING(rfctl)) {
 		#ifdef CONFIG_DFS_MASTER
 		if (_rtw_rfctl_overlap_radar_detect_ch(rfctl, tx_ch, CHANNEL_WIDTH_20, HAL_PRIME_CHNL_OFFSET_DONT_CARE)) {
