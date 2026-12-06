@@ -24,7 +24,8 @@ static u8 RFC1042_OUI[P80211_OUI_LEN] = { 0x00, 0x00, 0x00 };
 static void _init_txservq(struct tx_servq *ptxservq)
 {
 	_rtw_init_listhead(&ptxservq->tx_pending);
-	_rtw_init_queue(&ptxservq->sta_pending);
+	/* the queue's lock is one of the station entry's, set up with the pool */
+	_rtw_init_listhead(&ptxservq->sta_pending.queue);
 	ptxservq->qcnt = 0;
 }
 
@@ -33,10 +34,11 @@ void	_rtw_init_sta_xmit_priv(struct sta_xmit_priv *psta_xmitpriv)
 {
 
 
-	_rtw_memset((unsigned char *)psta_xmitpriv, 0, sizeof(struct sta_xmit_priv));
-
-	_rtw_spinlock_init(&psta_xmitpriv->lock);
-	_rtw_spinlock_init(&psta_xmitpriv->tx_key_lock);
+	/*
+	 * Zeroed by the caller, except its locks, which are set up once with
+	 * the pool and must not be zeroed or set up again here: a late holder
+	 * may hold one (rtw_stainfo_zero()).
+	 */
 
 	/* for(i = 0 ; i < MAX_NUMBLKS; i++) */
 	/*	_init_txservq(&(psta_xmitpriv->blk_q[i])); */

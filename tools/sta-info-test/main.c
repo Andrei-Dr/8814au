@@ -17,6 +17,7 @@ typedef uint16_t u16;
 typedef uint32_t u32;
 typedef uint64_t u64;
 
+#include "rtw_zero_keep.h"
 #include "rtw_tx_rate_info.h"
 #include "rtw_txrpt_req.h"
 #include "rtw_chain_signal.h"
@@ -643,6 +644,112 @@ static void test_chain_all(void)
  * hand-out, give-back and re-association of the entry and remembers whether
  * the entry is a station's.
  */
+/*
+ * rtw_zero_keep() against a byte map: a byte is kept if any entry covers it
+ * and zeroed if none does. The object is a heap block of exactly its size,
+ * so a write outside it is a sanitizer report.
+ */
+#define ZK_MAX 80
+
+static void zero_keep_case(size_t size, const struct rtw_zero_keep *tab, int n)
+{
+	struct rtw_zero_keep keep[ZK_MAX];
+	u8 *obj = malloc(size), *kept = calloc(size, 1);
+	unsigned long bad = 0;
+	size_t b;
+	int i;
+
+	if (!obj || !kept || n > ZK_MAX)
+		abort();
+	for (i = 0; i < n; i++)
+		for (b = tab[i].off; b < (u64)tab[i].off + tab[i].len && b < size; b++)
+			kept[b] = 1;
+	memset(obj, 0xa5, size);
+	memcpy(keep, tab, (size_t)n * sizeof(*tab));
+	rtw_zero_keep(obj, size, keep, n);
+	for (b = 0; b < size; b++)
+		if (obj[b] != (kept[b] ? 0xa5 : 0))
+			bad++;
+	CHECK(bad == 0);
+	free(obj);
+	free(kept);
+}
+
+static void test_zero_keep_fixed(void)
+{
+	/*
+	 * A station entry as a 32-bit kernel for one CPU lays it out (a
+	 * spinlock has no size there), in the order rtw_stainfo_zero() lists
+	 * it: each reorder queue's lock sits at its timer's offset and is
+	 * listed after it, and so does the TX queue's lock after the work.
+	 */
+	struct rtw_zero_keep up[ZK_MAX];
+	const struct rtw_zero_keep member_then_empty[] = { { 8, 4 }, { 8, 0 } };
+	const struct rtw_zero_keep empty_then_member[] = { { 8, 0 }, { 8, 4 } };
+	const struct rtw_zero_keep twice[] = { { 8, 4 }, { 8, 4 } };
+	const struct rtw_zero_keep inside[] = { { 4, 12 }, { 8, 2 }, { 20, 4 } };
+	const struct rtw_zero_keep overlap[] = { { 4, 8 }, { 8, 8 }, { 20, 4 } };
+	const struct rtw_zero_keep unsorted[] = { { 20, 4 }, { 0, 4 }, { 28, 4 }, { 8, 4 } };
+	const struct rtw_zero_keep ends[] = { { 0, 4 }, { 28, 4 } };
+	const struct rtw_zero_keep empty_ends[] = { { 0, 0 }, { 32, 0 }, { 16, 0 } };
+	const struct rtw_zero_keep all[] = { { 0, 32 } };
+	const struct rtw_zero_keep past_end[] = { { 30, 8 }, { 8, 4 } };
+	const struct rtw_zero_keep beyond[] = { { 40, 4 }, { 8, 4 } };
+	const struct rtw_zero_keep huge[] = { { 8, 0xffffffff }, { 0xffffffff, 0xffffffff } };
+	static const u32 locks[] = { 0, 384, 3348, 3368, 120, 224, 144, 164, 184, 204, 260, 272 };
+	unsigned int i;
+	int n = 0;
+
+	up[n++] = (struct rtw_zero_keep){ 16, 4 };
+	up[n++] = (struct rtw_zero_keep){ 1824, 4 };
+	up[n++] = (struct rtw_zero_keep){ 1828, 28 };
+	up[n++] = (struct rtw_zero_keep){ 648, 28 };
+	for (i = 0; i < 16; i++) {
+		up[n++] = (struct rtw_zero_keep){ 1860 + 56 * i, 4 };
+		up[n++] = (struct rtw_zero_keep){ 1880 + 56 * i, 28 };
+		up[n++] = (struct rtw_zero_keep){ 1880 + 56 * i, 0 };
+	}
+	up[n++] = (struct rtw_zero_keep){ 3368, 16 };
+	for (i = 0; i < sizeof(locks) / sizeof(locks[0]); i++)
+		up[n++] = (struct rtw_zero_keep){ locks[i], 0 };
+	zero_keep_case(3384, up, n);
+
+	zero_keep_case(32, all, 0);
+	zero_keep_case(32, member_then_empty, 2);
+	zero_keep_case(32, empty_then_member, 2);
+	zero_keep_case(32, twice, 2);
+	zero_keep_case(32, inside, 3);
+	zero_keep_case(32, overlap, 3);
+	zero_keep_case(32, unsorted, 4);
+	zero_keep_case(32, ends, 2);
+	zero_keep_case(32, empty_ends, 3);
+	zero_keep_case(32, all, 1);
+	zero_keep_case(32, past_end, 2);
+	zero_keep_case(32, beyond, 2);
+	zero_keep_case(32, huge, 2);
+}
+
+/* random lists: members of no size, shared offsets, nesting, entries past the end, any order */
+static void test_zero_keep_random(unsigned long rounds)
+{
+	struct rtw_zero_keep tab[ZK_MAX];
+	unsigned long r;
+
+	srand(7);
+	for (r = 0; r < rounds; r++) {
+		size_t size = 1 + (size_t)(rand() % 256);
+		int n = rand() % (ZK_MAX + 1), i;
+
+		for (i = 0; i < n; i++) {
+			tab[i].off = (u32)rand() % (u32)(size + 8);
+			tab[i].len = (rand() % 3) ? (u32)rand() % 24 : 0;
+			if (i && !(rand() % 4))
+				tab[i].off = tab[i - 1].off;
+		}
+		zero_keep_case(size, tab, n);
+	}
+}
+
 static void test_session_fixed(void)
 {
 	CHECK(rtw_sta_session_begin(0) == 1);
@@ -732,6 +839,8 @@ int main(void)
 	test_txrpt_random(2000000);
 	test_chain_fixed();
 	test_chain_all();
+	test_zero_keep_fixed();
+	test_zero_keep_random(200000);
 	test_session_fixed();
 	test_session_random(200000);
 

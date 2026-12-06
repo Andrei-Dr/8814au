@@ -48,17 +48,16 @@ int recv_frame_monitor(_adapter *padapter, union recv_frame *rframe);
 #endif
 void _rtw_init_sta_recv_priv(struct sta_recv_priv *psta_recvpriv)
 {
-
-
-
-	_rtw_memset((u8 *)psta_recvpriv, 0, sizeof(struct sta_recv_priv));
-
-	_rtw_spinlock_init(&psta_recvpriv->lock);
+	/*
+	 * Zeroed by the caller, except its locks, which are set up once with
+	 * the pool and must not be zeroed or set up again here: a late holder
+	 * may hold one (rtw_stainfo_zero()).
+	 */
 
 	/* for(i=0; i<MAX_RX_NUMBLKS; i++) */
 	/*	_rtw_init_queue(&psta_recvpriv->blk_strms[i]); */
 
-	_rtw_init_queue(&psta_recvpriv->defrag_q);
+	_rtw_init_listhead(&psta_recvpriv->defrag_q.queue);
 
 
 }

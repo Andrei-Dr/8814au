@@ -33,6 +33,17 @@ allocation's memset (rtw_stainfo_zero()), and that every stop's #if guards are
 implied by its setup's: a stop compiled out where its setup is compiled in is a
 failure.
 
+The same for a station entry's spinlocks, which a late holder of the entry may
+hold while it is handed out again: every lock rtw_stainfo_setup_deferred() sets
+up is kept out of the allocation's memset under the same expression, and
+nothing reached from rtw_alloc_stainfo() sets up a lock or a queue (which has
+one).
+
+A spinlock has no size on a kernel built for one CPU, and then has the offset
+of the member after it. rtw_stainfo_zero() therefore leaves the zeroing to
+rtw_zero_keep() (include/rtw_zero_keep.h, tested in tools/sta-info-test), which
+takes such a list, and does no memset of its own.
+
 Matching is by member path, resolved through the declared types: the setup
 &pmlmepriv->assoc_timer and the stop &padapter->mlmepriv.assoc_timer are both
 mlme_priv.assoc_timer. A path the audit cannot resolve is a failure.
@@ -560,6 +571,32 @@ def audit(root, quiet=False):
                 fail('%s() (reached from rtw_alloc_stainfo()) zeroes a whole sta_info' % fn)
     STA_TYPES = ('sta_info', 'recv_reorder_ctrl')
 
+    # ---- station locks: set up once with the pool, kept by the zeroing, never set up at an allocation
+    def squeeze(e):
+        return re.sub(r'\s+', '', e).lstrip('&')
+    kept_exprs = set()
+    for (_, _, _, zbody) in t.funcs.get('rtw_stainfo_zero', []):
+        for (_, args, _) in t.calls_in(zbody, ['KEEP']):
+            kept_exprs.add(squeeze(args[0]))
+    sta_locks = 0
+    for (rel, sl, _, dbody) in t.funcs.get('rtw_stainfo_setup_deferred', []):
+        for (_, args, _) in t.calls_in(dbody, ['_rtw_spinlock_init']):
+            sta_locks += 1
+            if squeeze(args[0]) not in kept_exprs:
+                fail('%s rtw_stainfo_setup_deferred() %s: rtw_stainfo_zero() does not keep its lock out of the allocation memset'
+                     % (rel, squeeze(args[0])))
+    if not sta_locks:
+        fail('rtw_stainfo_setup_deferred() sets up no lock of the station entry')
+    for fn in sorted(sta_alloc):
+        for (rel, sl, _, fbody) in t.funcs.get(fn, []):
+            for (prim, args, _) in t.calls_in(fbody, ['_rtw_spinlock_init', '_rtw_init_queue']):
+                fail('%s %s() %s(%s): sets up a lock at every station allocation' % (rel, fn, prim, squeeze(args[0])))
+
+    # ---- the zeroing itself: the walk the host tests hold (include/rtw_zero_keep.h), which takes a member of no size
+    for (rel, sl, _, zbody) in t.funcs.get('rtw_stainfo_zero', []):
+        if not list(t.calls_in(zbody, ['rtw_zero_keep'])) or list(t.calls_in(zbody, ['_rtw_memset', 'memset'])):
+            fail('%s rtw_stainfo_zero(): zeroes the entry by hand, not through rtw_zero_keep()' % rel)
+
     # ---- setup sites
     seen = set()
     for rel in sorted(t.files):
@@ -660,6 +697,12 @@ MUTANTS = [
     ('a whole-station memset put back in the allocation', 'core/rtw_sta_mgt.c',
      r'(void _rtw_init_stainfo\(struct sta_info \*psta\)\n\{\n)\trtw_stainfo_zero\(psta\);',
      r'\1\t_rtw_memset((u8 *)psta, 0, sizeof(struct sta_info));'),
+    ('the reorder queue locks left in the allocation memset', 'core/rtw_sta_mgt.c',
+     r'\n\t\tKEEP\(psta->recvreorder_ctrl\[i\]\.pending_recvframe_queue\.lock\);', ''),
+    ('the defrag queue set up again, lock and all, at every station allocation', 'core/rtw_recv.c',
+     r'_rtw_init_listhead\(&psta_recvpriv->defrag_q\.queue\);', r'_rtw_init_queue(&psta_recvpriv->defrag_q);'),
+    ('the station entry zeroed by a walk of its own', 'core/rtw_sta_mgt.c',
+     r'rtw_zero_keep\(psta, sizeof\(\*psta\), keep, n\);', r'_rtw_memset(base, 0, keep[0].off);'),
 ]
 
 
@@ -677,6 +720,9 @@ EXPECT = {
     'the ADDBA timer set up again at every station allocation': 'set up again at every station allocation',
     'the reorder timers left in the allocation memset': 'does not keep it out of the allocation memset',
     'a whole-station memset put back in the allocation': 'zeroes a whole sta_info',
+    'the reorder queue locks left in the allocation memset': 'does not keep its lock out of the allocation memset',
+    'the defrag queue set up again, lock and all, at every station allocation': 'sets up a lock at every station allocation',
+    'the station entry zeroed by a walk of its own': 'not through rtw_zero_keep()',
 }
 
 

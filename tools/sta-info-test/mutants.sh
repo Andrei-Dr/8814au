@@ -18,7 +18,7 @@ mutant() {
 	name=$1 file=$2 subst=$3
 	total=$((total + 1))
 	rm -rf "$tmp" && mkdir "$tmp" || exit 2
-	for h in rtw_tx_rate_info.h rtw_txrpt_req.h rtw_chain_signal.h rtw_sta_session.h; do
+	for h in rtw_zero_keep.h rtw_tx_rate_info.h rtw_txrpt_req.h rtw_chain_signal.h rtw_sta_session.h; do
 		[ -f "$inc/$h" ] && cp "$inc/$h" "$tmp"/
 	done
 	perl -0pi -e "$subst" "$tmp/$file"
@@ -234,6 +234,22 @@ mutant "value not stored" $C \
 	's/\t\tout\[i\] = pwr\[i\];\n//'
 mutant "three paths only" $C \
 	's/#define RTW_CHAIN_SIGNAL_NUM\t4/#define RTW_CHAIN_SIGNAL_NUM\t3/'
+
+Z=rtw_zero_keep.h
+mutant "a member of no size, listed after one at its offset, zeroes backwards from that one's end" $Z \
+	's/\t\tif \(off > pos\)\n\t\t\tmemset/\t\t\tmemset/'
+mutant "an entry that ends before the walk's place moves the walk back, into a kept member" $Z \
+	's/\t\tif \(off \+ len > pos\)\n\t\t\tpos = off \+ len;/\t\t\tpos = off + len;/'
+mutant "the list is walked in the order it was written" $Z \
+	's/j > 0 && keep\[j - 1\]\.off > keep\[j\]\.off/j > 0 \&\& 0/'
+mutant "an entry that starts past the end is zeroed up to" $Z \
+	's/off = keep\[i\]\.off < size \? keep\[i\]\.off : size;/off = keep[i].off;/'
+mutant "an entry that runs past the end takes the walk past it" $Z \
+	's/len = keep\[i\]\.len < size - off \? keep\[i\]\.len : size - off;/len = keep[i].len;/'
+mutant "the bytes after the last kept member stay as they were" $Z \
+	's/\tmemset\(base \+ pos, 0, size - pos\);\n//'
+mutant "the gap before a kept member stays as it was" $Z \
+	's/\t\t\tmemset\(base \+ pos, 0, off - pos\);/\t\t\t;/'
 
 S=rtw_sta_session.h
 mutant "re-association in place does not move the session" $S \

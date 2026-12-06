@@ -15,6 +15,7 @@
 #define _RTW_STA_MGT_C_
 
 #include <drv_types.h>
+#include <rtw_zero_keep.h>
 
 bool test_st_match_rule(_adapter *adapter, u8 *local_naddr, u8 *local_port, u8 *remote_naddr, u8 *remote_port)
 {
@@ -31,7 +32,8 @@ struct st_register test_st_reg = {
 inline void rtw_st_ctl_init(struct st_ctl_t *st_ctl)
 {
 	_rtw_memset(st_ctl->reg, 0 , sizeof(struct st_register) * SESSION_TRACKER_REG_ID_NUM);
-	_rtw_init_queue(&st_ctl->tracker_q);
+	/* its lock is one of the station entry's, set up with the pool */
+	_rtw_init_listhead(&st_ctl->tracker_q.queue);
 }
 
 inline void rtw_st_ctl_clear_tracker_q(struct st_ctl_t *st_ctl)
@@ -205,17 +207,37 @@ void dump_st_ctl(void *sel, struct st_ctl_t *st_ctl)
  * The entry's session number is kept too: it is what tells one use of the
  * entry from the next (rtw_sta_session.h).
  */
+/*
+ * The entry's spinlocks are kept as well, and set up once with the pool.
+ * Whoever holds a station across its free (the command thread after a wait,
+ * a timer, an RX walk) may take one of its locks afterwards: to see, under
+ * the lock, that the session has moved on, and let go. If the next
+ * allocation zeroed and initialized that lock again while it is held, the
+ * new owner could take it too, and the late holder's unlock would release
+ * the new owner's hold. Only the lists the locks guard start over at an
+ * allocation; the free before it has emptied them.
+ */
 /* the adapter pointer, the session, ADDBA, SA Query and 7 TDLS timers, a reorder timer and its adapter per TID, the work */
-#define STA_KEEP_MAX (4 + 7 + 2 * TID_NUM + 1)
+#define STA_KEEP_TIMERS (4 + 7 + 2 * TID_NUM + 1)
+/* lock, sleep_q, tracker_q, tx_queue; sta_xmitpriv: lock, tx_key_lock, 4 queues; sta_recvpriv: lock, defrag_q; a reorder queue per TID */
+#define STA_KEEP_LOCKS (4 + 6 + 2 + TID_NUM)
+#define STA_KEEP_MAX (STA_KEEP_TIMERS + STA_KEEP_LOCKS)
 
 static void rtw_stainfo_zero(struct sta_info *psta)
 {
-	struct { size_t off, len; } keep[STA_KEEP_MAX], k;
+	/* 32 bits each: the table is on the stack of whoever allocates a station, the RX path included */
+	struct rtw_zero_keep keep[STA_KEEP_MAX];
 	u8 *base = (u8 *)psta;
-	size_t pos = 0;
-	int n = 0, i, j;
+	int n = 0, i;
 
-#define KEEP(m) do { keep[n].off = (u8 *)&(m) - base; keep[n].len = sizeof(m); n++; } while (0)
+/* a member past the end of keep[] would be zeroed: say so at the first pool setup instead */
+#define KEEP(m) do { \
+		if (n < STA_KEEP_MAX) { \
+			keep[n].off = (u32)((u8 *)&(m) - base); keep[n].len = (u32)sizeof(m); n++; \
+		} else { \
+			rtw_warn_on(1); \
+		} \
+	} while (0)
 	KEEP(psta->padapter);
 	KEEP(psta->session);
 	KEEP(psta->addba_retry_timer);
@@ -236,21 +258,29 @@ static void rtw_stainfo_zero(struct sta_info *psta)
 	for (i = 0; i < TID_NUM; i++) {
 		KEEP(psta->recvreorder_ctrl[i].padapter);
 		KEEP(psta->recvreorder_ctrl[i].reordering_ctrl_timer);
+		KEEP(psta->recvreorder_ctrl[i].pending_recvframe_queue.lock);
 	}
 	KEEP(psta->tx_q_work);
+	KEEP(psta->lock);
+	KEEP(psta->sleep_q.lock);
+	KEEP(psta->st_ctl.tracker_q.lock);
+	KEEP(psta->tx_queue.lock);
+	KEEP(psta->sta_xmitpriv.lock);
+	KEEP(psta->sta_xmitpriv.tx_key_lock);
+	KEEP(psta->sta_xmitpriv.be_q.sta_pending.lock);
+	KEEP(psta->sta_xmitpriv.bk_q.sta_pending.lock);
+	KEEP(psta->sta_xmitpriv.vi_q.sta_pending.lock);
+	KEEP(psta->sta_xmitpriv.vo_q.sta_pending.lock);
+	KEEP(psta->sta_recvpriv.lock);
+	KEEP(psta->sta_recvpriv.defrag_q.lock);
 #undef KEEP
 
-	for (i = 1; i < n; i++)
-		for (j = i; j > 0 && keep[j - 1].off > keep[j].off; j--) {
-			k = keep[j];
-			keep[j] = keep[j - 1];
-			keep[j - 1] = k;
-		}
-	for (i = 0; i < n; i++) {
-		_rtw_memset(base + pos, 0, keep[i].off - pos);
-		pos = keep[i].off + keep[i].len;
-	}
-	_rtw_memset(base + pos, 0, sizeof(*psta) - pos);
+	/*
+	 * A lock has no size on a kernel for one CPU, and then shares its
+	 * offset with the member after it, a timer or the work among them:
+	 * rtw_zero_keep() takes such a list.
+	 */
+	rtw_zero_keep(psta, sizeof(*psta), keep, n);
 }
 
 /* once per pool entry, after rtw_stainfo_zero() of the zeroed pool: see there */
@@ -273,8 +303,23 @@ static void rtw_stainfo_setup_deferred(_adapter *padapter, struct sta_info *psta
 #if defined(CONFIG_80211N_HT) && defined(CONFIG_RECV_REORDERING_CTRL)
 		rtw_init_timer(&preorder_ctrl->reordering_ctrl_timer, padapter, rtw_reordering_ctrl_timeout_handler, preorder_ctrl);
 #endif
+		_rtw_spinlock_init(&psta->recvreorder_ctrl[i].pending_recvframe_queue.lock);
 	}
 	_init_workitem(&psta->tx_q_work, rtw_xmit_dequeue_callback, NULL);
+
+	/* the entry's locks: rtw_stainfo_zero() keeps them, an allocation only starts their lists over */
+	_rtw_spinlock_init(&psta->lock);
+	_rtw_spinlock_init(&psta->sleep_q.lock);
+	_rtw_spinlock_init(&psta->st_ctl.tracker_q.lock);
+	_rtw_spinlock_init(&psta->tx_queue.lock);
+	_rtw_spinlock_init(&psta->sta_xmitpriv.lock);
+	_rtw_spinlock_init(&psta->sta_xmitpriv.tx_key_lock);
+	_rtw_spinlock_init(&psta->sta_xmitpriv.be_q.sta_pending.lock);
+	_rtw_spinlock_init(&psta->sta_xmitpriv.bk_q.sta_pending.lock);
+	_rtw_spinlock_init(&psta->sta_xmitpriv.vi_q.sta_pending.lock);
+	_rtw_spinlock_init(&psta->sta_xmitpriv.vo_q.sta_pending.lock);
+	_rtw_spinlock_init(&psta->sta_recvpriv.lock);
+	_rtw_spinlock_init(&psta->sta_recvpriv.defrag_q.lock);
 }
 
 void _rtw_init_stainfo(struct sta_info *psta);
@@ -282,14 +327,14 @@ void _rtw_init_stainfo(struct sta_info *psta)
 {
 	rtw_stainfo_zero(psta);
 
-	_rtw_spinlock_init(&psta->lock);
+	/* the locks were set up with the pool (rtw_stainfo_setup_deferred()): only the lists start over */
 	_rtw_init_listhead(&psta->list);
 	_rtw_init_listhead(&psta->hash_list);
 	/* _rtw_init_listhead(&psta->asoc_list); */
 	/* _rtw_init_listhead(&psta->sleep_list); */
 	/* _rtw_init_listhead(&psta->wakeup_list);	 */
 
-	_rtw_init_queue(&psta->sleep_q);
+	_rtw_init_listhead(&psta->sleep_q.queue);
 
 	_rtw_init_sta_xmit_priv(&psta->sta_xmitpriv);
 	_rtw_init_sta_recv_priv(&psta->sta_recvpriv);
@@ -704,7 +749,7 @@ struct	sta_info *rtw_alloc_stainfo(struct	sta_priv *pstapriv, const u8 *hwaddr)
 			preorder_ctrl->wsize_b = 64;/* 64; */
 			preorder_ctrl->ampdu_size = RX_AMPDU_SIZE_INVALID;
 
-			_rtw_init_queue(&preorder_ctrl->pending_recvframe_queue);
+			_rtw_init_listhead(&preorder_ctrl->pending_recvframe_queue.queue);
 
 			rtw_clear_bit(RTW_RECV_ACK_OR_TIMEOUT, &preorder_ctrl->rec_abba_rsp_ack);
 
@@ -725,7 +770,7 @@ struct	sta_info *rtw_alloc_stainfo(struct	sta_priv *pstapriv, const u8 *hwaddr)
 		rtw_alloc_macid(pstapriv->padapter, psta);
 
 		psta->tx_q_enable = 0;
-		_rtw_init_queue(&psta->tx_queue);
+		_rtw_init_listhead(&psta->tx_queue.queue);
 	}
 
 exit:
