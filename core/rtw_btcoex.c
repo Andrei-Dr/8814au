@@ -1630,6 +1630,8 @@ void rtw_btcoex_close_socket(_adapter *padapter)
 		}
 
 		if (pcoex_info->btcoex_wq != NULL) {
+			/* flush and destroy do not wait for a delayed work whose timer is still pending */
+			cancel_delayed_work_sync(&pcoex_info->recvmsg_work);
 			flush_workqueue(pcoex_info->btcoex_wq);
 			destroy_workqueue(pcoex_info->btcoex_wq);
 		}
