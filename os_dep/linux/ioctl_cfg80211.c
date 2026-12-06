@@ -6641,6 +6641,8 @@ void rtw_cfg80211_rx_p2p_action_public(_adapter *adapter, union recv_frame *rfra
 indicate:
 #endif
 	#if defined(RTW_DEDICATED_P2P_DEVICE)
+	/* the P2P device wdev is freed one RCU grace period after it is cleared */
+	rcu_read_lock();
 	if (rtw_cfg80211_redirect_pd_wdev(dvobj_to_wiphy(dvobj), get_ra(frame), &wdev))
 		if (0)
 			RTW_INFO("redirect to pd_wdev:%p\n", wdev);
@@ -6651,6 +6653,9 @@ indicate:
 #else
 	cfg80211_rx_action(adapter->pnetdev, freq, frame, frame_len, GFP_ATOMIC);
 #endif
+	#if defined(RTW_DEDICATED_P2P_DEVICE)
+	rcu_read_unlock();
+	#endif
 }
 
 void rtw_cfg80211_rx_action(_adapter *adapter, union recv_frame *rframe, const char *msg)
@@ -7340,7 +7345,8 @@ int rtw_pd_iface_alloc(struct wiphy *wiphy, const char *name, struct wireless_de
 	wdev->iftype = NL80211_IFTYPE_P2P_DEVICE;
 	_rtw_memcpy(wdev->address, adapter_mac_addr(primary_adpt), ETH_ALEN);
 
-	wiphy_data->pd_wdev = wdev;
+	/* RX reads it under RCU (rtw_cfg80211_rx_p2p_action_public()) */
+	rcu_assign_pointer(wiphy_data->pd_wdev, wdev);
 	*pd_wdev = wdev;
 
 	RTW_INFO(FUNC_WIPHY_FMT" pd_wdev:%p, addr="MAC_FMT" added\n"
@@ -7359,17 +7365,11 @@ void rtw_pd_iface_free(struct wiphy *wiphy)
 {
 	struct dvobj_priv *dvobj = wiphy_to_dvobj(wiphy);
 	struct rtw_wiphy_data *wiphy_data = rtw_wiphy_priv(wiphy);
+	struct wireless_dev *pd_wdev;
 	u8 rtnl_lock_needed;
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 12, 0))
 	bool wiphy_lock_needed;
 #endif
-
-	if (!wiphy_data->pd_wdev)
-		goto exit;
-
-	RTW_INFO(FUNC_WIPHY_FMT" pd_wdev:%p, addr="MAC_FMT"\n"
-		, FUNC_WIPHY_ARG(wiphy), wiphy_data->pd_wdev
-		, MAC_ARG(wdev_address(wiphy_data->pd_wdev)));
 
 	rtnl_lock_needed = rtw_rtnl_lock_needed(dvobj);
 	if (rtnl_lock_needed)
@@ -7383,7 +7383,19 @@ void rtw_pd_iface_free(struct wiphy *wiphy)
 	if (wiphy_lock_needed)
 		wiphy_lock(wiphy);
 #endif
-	cfg80211_unregister_wdev(wiphy_data->pd_wdev);
+	/*
+	 * Read it only under the locks that every writer holds: at rmmod the
+	 * primary netdev goes first, wpa_supplicant then deletes its P2P device
+	 * through the del_virtual_intf op, and that op frees it while this path
+	 * waits for the locks.
+	 */
+	pd_wdev = wiphy_data->pd_wdev;
+	if (pd_wdev) {
+		RTW_INFO(FUNC_WIPHY_FMT" pd_wdev:%p, addr="MAC_FMT"\n"
+			, FUNC_WIPHY_ARG(wiphy), pd_wdev, MAC_ARG(wdev_address(pd_wdev)));
+		cfg80211_unregister_wdev(pd_wdev);
+		RCU_INIT_POINTER(wiphy_data->pd_wdev, NULL);
+	}
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 12, 0))
 	if (wiphy_lock_needed)
 		wiphy_unlock(wiphy);
@@ -7391,11 +7403,11 @@ void rtw_pd_iface_free(struct wiphy *wiphy)
 	if (rtnl_lock_needed)
 		rtnl_unlock();
 
-	rtw_mfree((u8 *)wiphy_data->pd_wdev, sizeof(struct wireless_dev));
-	wiphy_data->pd_wdev = NULL;
-
-exit:
-	return;
+	if (pd_wdev) {
+		/* RX may still hold it inside rcu_read_lock() */
+		synchronize_rcu();
+		rtw_mfree((u8 *)pd_wdev, sizeof(struct wireless_dev));
+	}
 }
 
 static int cfg80211_rtw_start_p2p_device(struct wiphy *wiphy, struct wireless_dev *wdev)
@@ -7436,7 +7448,8 @@ static void cfg80211_rtw_stop_p2p_device(struct wiphy *wiphy, struct wireless_de
 
 inline int rtw_cfg80211_redirect_pd_wdev(struct wiphy *wiphy, u8 *ra, struct wireless_dev **wdev)
 {
-	struct wireless_dev *pd_wdev = wiphy_to_pd_wdev(wiphy);
+	/* the caller holds rcu_read_lock() */
+	struct wireless_dev *pd_wdev = rcu_dereference(wiphy_to_pd_wdev(wiphy));
 
 	if (pd_wdev && pd_wdev != *wdev
 		&& _rtw_memcmp(wdev_address(pd_wdev), ra, ETH_ALEN) == _TRUE
