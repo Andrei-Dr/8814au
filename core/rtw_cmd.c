@@ -1637,6 +1637,63 @@ exit:
 }
 
 
+/*
+ * flush_all_cam_entry() for a caller outside the command thread. The flush
+ * takes every key from the MAC, waits for the frames the MAC may still
+ * encrypt with them, and wipes the table. Set-key commands write the table
+ * and hand keys to the MAC from the command thread; run from another
+ * context, the flush could have one of them land between its wait and its
+ * wipe, and the wipe then took a key with frames in flight. Queued here, it
+ * runs between two commands, and with RTW_CMDF_WAIT_ACK the caller sleeps
+ * until it has.
+ */
+u8 rtw_flush_all_cam_cmd(_adapter *adapter, u8 flags)
+{
+	struct cmd_obj *cmdobj;
+	struct drvextra_cmd_parm *parm;
+	struct cmd_priv *pcmdpriv = &adapter->cmdpriv;
+	struct submit_ctx sctx;
+	u8 res = _SUCCESS;
+
+	parm = (struct drvextra_cmd_parm *)rtw_zmalloc(sizeof(struct drvextra_cmd_parm));
+	if (parm == NULL) {
+		res = _FAIL;
+		goto exit;
+	}
+
+	parm->ec_id = FLUSH_ALL_CAM_WK_CID;
+	parm->type = 0;
+	parm->size = 0;
+	parm->pbuf = NULL;
+
+	cmdobj = (struct cmd_obj *)rtw_zmalloc(sizeof(*cmdobj));
+	if (cmdobj == NULL) {
+		rtw_mfree((u8 *)parm, sizeof(*parm));
+		res = _FAIL;
+		goto exit;
+	}
+
+	init_h2fwcmd_w_parm_no_rsp(cmdobj, parm, GEN_CMD_CODE(_Set_Drv_Extra));
+
+	if (flags & RTW_CMDF_WAIT_ACK) {
+		cmdobj->sctx = &sctx;
+		rtw_sctx_init(&sctx, 2000);
+	}
+
+	res = rtw_enqueue_cmd(pcmdpriv, cmdobj);
+
+	if (res == _SUCCESS && (flags & RTW_CMDF_WAIT_ACK)) {
+		rtw_sctx_wait(&sctx, __func__);
+		_enter_critical_mutex_lock(&pcmdpriv->sctx_mutex, NULL);
+		if (sctx.status == RTW_SCTX_SUBMITTED)
+			cmdobj->sctx = NULL;
+		_exit_critical_mutex(&pcmdpriv->sctx_mutex, NULL);
+	}
+
+exit:
+	return res;
+}
+
 u8 rtw_stop_ap_cmd(_adapter  *adapter, u8 flags)
 {
 #ifdef CONFIG_AP_MODE
@@ -5773,6 +5830,9 @@ u8 rtw_drvextra_cmd_hdl(_adapter *padapter, unsigned char *pbuf)
 		stop_ap_hdl(padapter);
 		break;
 #endif
+	case FLUSH_ALL_CAM_WK_CID:
+		flush_all_cam_entry(padapter);
+		break;
 	default:
 		break;
 	}

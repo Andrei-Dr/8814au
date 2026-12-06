@@ -6204,7 +6204,8 @@ static int	cfg80211_rtw_del_station(struct wiphy *wiphy, struct net_device *ndev
 	if (!target_mac) {
 		RTW_INFO("flush all sta, and cam_entry\n");
 
-		flush_all_cam_entry(padapter);	/* clear CAM */
+		/* the key table has one writer, the command thread: the flush runs there */
+		rtw_flush_all_cam_cmd(padapter, RTW_CMDF_WAIT_ACK);
 
 #ifdef CONFIG_AP_MODE
 		ret = rtw_sta_flush(padapter, _TRUE);

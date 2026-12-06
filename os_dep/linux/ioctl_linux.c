@@ -7207,7 +7207,8 @@ static int rtw_hostapd_sta_flush(struct net_device *dev)
 
 	RTW_INFO("%s\n", __FUNCTION__);
 
-	flush_all_cam_entry(padapter);	/* clear CAM */
+	/* the key table has one writer, the command thread: the flush runs there */
+	rtw_flush_all_cam_cmd(padapter, RTW_CMDF_WAIT_ACK);
 #ifdef CONFIG_AP_MODE
 	ret = rtw_sta_flush(padapter, _TRUE);
 #endif

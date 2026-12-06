@@ -258,6 +258,7 @@ enum rtw_drvextra_cmd_id {
 #ifdef CONFIG_AP_MODE
 	STOP_AP_WK_CID,
 #endif
+	FLUSH_ALL_CAM_WK_CID,	/* flush_all_cam_entry() for a caller outside the command thread */
 	MAX_WK_CID
 };
 
@@ -1031,6 +1032,7 @@ extern u8 rtw_joinbss_cmd(_adapter  *padapter, struct wlan_network *pnetwork);
 u8 rtw_disassoc_cmd(_adapter *padapter, u32 deauth_timeout_ms, int flags);
 #ifdef CONFIG_AP_MODE
 u8 rtw_stop_ap_cmd(_adapter *adapter, u8 flags);
+u8 rtw_flush_all_cam_cmd(_adapter *adapter, u8 flags);
 #endif
 extern u8 rtw_setopmode_cmd(_adapter  *padapter, NDIS_802_11_NETWORK_INFRASTRUCTURE networktype, u8 flags);
 extern u8 rtw_setdatarate_cmd(_adapter  *padapter, u8 *rateset);
