@@ -3044,18 +3044,25 @@ void rtw_cancel_all_timer(_adapter *padapter)
 }
 
 /*
- * Final teardown, right before the adapter's memory starts to go: no timer of
- * the adapter, its stations, its HAL data or (primary) the device object may
- * stay pending past this point. A pending one fires into freed memory, after
- * the module text may be gone too. rtw_cancel_all_timer() runs at every stop
- * (unload, IPS, suspend) and leaves out timers that only a link arms, and
- * contexts that arm timers still ran after it.
+ * Final teardown, right before the adapter's memory starts to go (the first
+ * step of rtw_free_drv_sw()): no timer of the adapter, its stations, its HAL
+ * data or (primary) the device object may stay pending past this point, nor
+ * be armed again. A pending one fires into freed memory, after the module text
+ * may be gone too. rtw_cancel_all_timer() runs at every stop (unload, IPS,
+ * suspend), cancels without shutting down and leaves out timers that only a
+ * link arms.
  *
- * Every context that arms a timer is stopped first: rtw_dev_unload() stopped
- * the RX path and the command thread; here the stations' TX queue works go
- * (rtw_stainfo_shutdown_all(), which also shuts down the station timers), then
- * the xmit tasklet that those works kick. Then every timer is shut down. The
- * device object's timers call into the primary adapter, so they go with it.
+ * What still runs here: rtw_dev_remove() stopped the command thread
+ * (usb_intf.c) and, with the adapter up, rtw_dev_unload() stopped the RX path
+ * and the bulk transfers; every path that reaches rtw_free_drv_sw() with the
+ * adapter down never started them. Left are the timers themselves, the
+ * stations' TX queue works and the xmit tasklet. Each step shuts down what the
+ * later ones would otherwise re-arm or schedule: the device object's timers
+ * first (their callbacks call into the primary adapter and enqueue commands),
+ * then the stations (their timers can send frames and disconnect), the
+ * adapter's timers, the HAL data's, and last the xmit tasklet that all of them
+ * can schedule. From 6.2 a late arm of a shut-down timer is refused; before,
+ * the order and the RTW_CANNOT_RUN checks of the callbacks are what hold.
  */
 static void rtw_shutdown_all_timer(_adapter *padapter)
 {
@@ -3064,8 +3071,22 @@ static void rtw_shutdown_all_timer(_adapter *padapter)
 	struct dvobj_priv *dvobj = adapter_to_dvobj(padapter);
 	struct pwrctrl_priv *pwrctl = adapter_to_pwrctl(padapter);
 
+	if (is_primary_adapter(padapter)) {
+		_shutdown_timer(&dvobj->dynamic_chk_timer);
+		_shutdown_timer(&dvobj->periodic_tsf_update_end_timer);
+#ifdef CONFIG_SWTIMER_BASED_TXBCN
+		_shutdown_timer(&dvobj->txbcn_timer);
+#endif
+#ifdef CONFIG_DFS_MASTER
+		_shutdown_timer(&adapter_to_rfctl(padapter)->radar_detect_timer);
+#endif
+		_shutdown_timer(&pwrctl->pwr_state_check_timer);
+#if defined(CONFIG_LPS_LCLK) && defined(CONFIG_LPS_RPWM_TIMER)
+		_shutdown_timer(&pwrctl->pwr_rpwm_timer);
+#endif
+	}
+
 	rtw_stainfo_shutdown_all(&padapter->stapriv);
-	tasklet_kill(&padapter->xmitpriv.xmit_tasklet);
 
 	_shutdown_timer(&pmlmepriv->assoc_timer);
 	_shutdown_timer(&pmlmepriv->scan_to_timer);
@@ -3105,27 +3126,36 @@ static void rtw_shutdown_all_timer(_adapter *padapter)
 #endif
 #endif /* CONFIG_P2P */
 
-	if (!is_primary_adapter(padapter))
-		return;
+	if (is_primary_adapter(padapter)) {
+		/* the HAL data is the primary's */
+#if defined(CONFIG_RTW_LED) && defined(CONFIG_RTW_SW_LED)
+		struct led_priv *ledpriv = adapter_to_led(padapter);
 
-	/* the HAL data is the primary's: its LED and phydm timers, canceled again */
-#ifdef CONFIG_RTW_SW_LED
-	rtw_hal_sw_led_deinit(padapter);
+		/*
+		 * The blink timer first, then the work its callback queues: the
+		 * work's rearm of the timer is refused from 6.2 and returns on
+		 * RTW_CANNOT_RUN before (BlinkHandler()).
+		 */
+		_shutdown_timer(&ledpriv->SwLed0.BlinkTimer);
+		_shutdown_timer(&ledpriv->SwLed1.BlinkTimer);
+		_shutdown_timer(&ledpriv->SwLed2.BlinkTimer);
+#ifndef CONFIG_PCI_HCI
+		if (ledpriv->SwLed0.BlinkWorkItem.func)
+			_cancel_workitem_sync(&ledpriv->SwLed0.BlinkWorkItem);
+		if (ledpriv->SwLed1.BlinkWorkItem.func)
+			_cancel_workitem_sync(&ledpriv->SwLed1.BlinkWorkItem);
+		if (ledpriv->SwLed2.BlinkWorkItem.func)
+			_cancel_workitem_sync(&ledpriv->SwLed2.BlinkWorkItem);
 #endif
-	rtw_hal_dm_deinit(padapter);
+#endif
+#ifdef PHYDM_BEAMFORMING_SUPPORT
+		_shutdown_timer(&GET_HAL_DATA(padapter)->odmpriv.beamforming_info.beamforming_timer);
+#endif
+		/* phydm's other timers (features off for this chip) are canceled */
+		rtw_hal_dm_deinit(padapter);
+	}
 
-	_shutdown_timer(&dvobj->dynamic_chk_timer);
-	_shutdown_timer(&dvobj->periodic_tsf_update_end_timer);
-#ifdef CONFIG_SWTIMER_BASED_TXBCN
-	_shutdown_timer(&dvobj->txbcn_timer);
-#endif
-#ifdef CONFIG_DFS_MASTER
-	_shutdown_timer(&adapter_to_rfctl(padapter)->radar_detect_timer);
-#endif
-	_shutdown_timer(&pwrctl->pwr_state_check_timer);
-#if defined(CONFIG_LPS_LCLK) && defined(CONFIG_LPS_RPWM_TIMER)
-	_shutdown_timer(&pwrctl->pwr_rpwm_timer);
-#endif
+	tasklet_kill(&padapter->xmitpriv.xmit_tasklet);
 }
 
 u8 rtw_free_drv_sw(_adapter *padapter)
