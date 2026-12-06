@@ -963,8 +963,16 @@ void process_wmmps_data(_adapter *padapter, union recv_frame *precv_frame, struc
 
 	if (psta->state & WIFI_SLEEP_STATE) {
 		u8 wmmps_ac = 0;
+		/*
+		 * The TID of the frame's own QoS control field (the caller
+		 * passes QoS data subtypes only). attrib.priority is not it
+		 * yet: until validate_recv_data_frame() has parsed that field
+		 * it holds what the RX descriptor says.
+		 */
+		u8 *pframe = precv_frame->u.hdr.rx_data;
+		u8 tid = GetPriority(pframe + WLAN_HDR_A3_LEN + (pattrib->to_fr_ds == 3 ? ETH_ALEN : 0));
 
-		switch (pattrib->priority) {
+		switch (tid) {
 		case 1:
 		case 2:
 			wmmps_ac = psta->uapsd_bk & BIT(1);
@@ -990,7 +998,7 @@ void process_wmmps_data(_adapter *padapter, union recv_frame *precv_frame, struc
 				xmit_delivery_enabled_frames(padapter, psta);
 			} else {
 				/* issue one qos null frame with More data bit = 0 and the EOSP bit set (=1) */
-				issue_qos_nulldata(padapter, psta->cmn.mac_addr, (u16)pattrib->priority, 0, 0, 0);
+				issue_qos_nulldata(padapter, psta->cmn.mac_addr, (u16)tid, 0, 0, 0);
 			}
 		}
 
@@ -1685,25 +1693,16 @@ sint validate_recv_ctrl_frame(_adapter *padapter, union recv_frame *precv_frame)
 		if (psta->cmn.aid != aid)
 			return _FAIL;
 
-		switch (pattrib->priority) {
-		case 1:
-		case 2:
-			wmmps_ac = psta->uapsd_bk & BIT(0);
-			break;
-		case 4:
-		case 5:
-			wmmps_ac = psta->uapsd_vi & BIT(0);
-			break;
-		case 6:
-		case 7:
-			wmmps_ac = psta->uapsd_vo & BIT(0);
-			break;
-		case 0:
-		case 3:
-		default:
-			wmmps_ac = psta->uapsd_be & BIT(0);
-			break;
-		}
+		/*
+		 * A PS-Poll carries no TID: it is the legacy power-save poll.
+		 * The access category looked at here used to come from the RX
+		 * descriptor's TID field, which says nothing for a control
+		 * frame. Best effort, the category of TID 0, is what that
+		 * field held when it was zero: a station whose best-effort
+		 * category is delivery-enabled is served by trigger frames,
+		 * not by PS-Poll.
+		 */
+		wmmps_ac = psta->uapsd_be & BIT(0);
 
 		if (wmmps_ac)
 			return _FAIL;
