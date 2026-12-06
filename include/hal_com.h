@@ -501,7 +501,8 @@ void rtw_txrpt_poll_kick(struct dvobj_priv *dvobj, u32 delay_ms);
 void rtw_txrpt_poll_stop(struct dvobj_priv *dvobj, bool forever);
 extern int rtw_tx_report_poll;
 void rtw_txrpt_c2h_counts(struct dvobj_priv *dvobj, u8 macid, u16 ok, u16 fail);
-void rtw_txrpt_c2h_retry(struct dvobj_priv *dvobj, u8 idx, u8 len, u16 retry);
+void rtw_txrpt_c2h_retry(struct dvobj_priv *dvobj, u8 idx, u8 len, u16 retry,
+	u16 pkts);
 
 u8 SetHalDefVar(_adapter *adapter, HAL_DEF_VARIABLE variable, void *value);
 u8 GetHalDefVar(_adapter *adapter, HAL_DEF_VARIABLE variable, void *value);

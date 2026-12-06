@@ -1043,6 +1043,30 @@ int proc_get_rx_stat(struct seq_file *m, void *v)
 }
 
 /*
+ * The firmware's reports no request took since the device was set up (whose
+ * counts are in no station's totals), and the packets field of the retry
+ * reports that were taken.
+ */
+static void tx_stat_untaken(struct seq_file *m, struct rtw_txrpt_ctl *ctl)
+{
+	unsigned long flags;
+	u32 open, closed, retry;
+	u64 sum, pkts;
+
+	spin_lock_irqsave(&ctl->lock, flags);
+	open = ctl->counts_untaken_open;
+	closed = ctl->counts_untaken_closed;
+	sum = ctl->counts_untaken_sum;
+	retry = ctl->retry_untaken;
+	pkts = ctl->retry_pkts;
+	spin_unlock_irqrestore(&ctl->lock, flags);
+
+	RTW_PRINT_SEL(m, "untaken counts reports: open %u closed %u acked+failed %llu; untaken retry reports: %u\n",
+		open, closed, sum, retry);
+	RTW_PRINT_SEL(m, "retry report packets: %llu\n", pkts);
+}
+
+/*
  * The transmit counters of every station of the interface, refreshed from
  * the firmware: totals since the station's entry was set up.
  */
@@ -1099,6 +1123,7 @@ int proc_get_tx_stat(struct seq_file *m, void *v)
 			MAC_ARG(&sta_mac[i][0]), rpt.ok, rpt.fail, rpt.retry);
 #endif /* ROKU_PRIVATE */
 	}
+	tx_stat_untaken(m, ctl);
 	return 0;
 }
 

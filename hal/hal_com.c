@@ -1716,15 +1716,30 @@ void rtw_txrpt_deinit(struct dvobj_priv *dvobj)
 	_rtw_spinlock_free(&ctl->lock);
 }
 
-/* the firmware's report of acknowledged and failed frames for a MAC ID */
+/*
+ * The firmware's report of acknowledged and failed frames for a MAC ID. One
+ * that neither the open request nor a closed one waiting for it took is
+ * counted for the tx_stat proc file, with its counts.
+ */
 void rtw_txrpt_c2h_counts(struct dvobj_priv *dvobj, u8 macid, u16 ok, u16 fail)
 {
 	struct rtw_txrpt_ctl *ctl = &dvobj->txrpt;
 	unsigned long flags;
+	u8 open, got, late;
 
 	spin_lock_irqsave(&ctl->lock, flags);
+	open = ctl->req.open;
+	got = ctl->req.got;
+	late = ctl->req.late_have;
 	if (rtw_txrpt_on_counts(&ctl->req, macid, ok, fail))
 		complete(&ctl->done);
+	if (ctl->req.got == got && ctl->req.late_have == late) {
+		if (open)
+			ctl->counts_untaken_open++;
+		else
+			ctl->counts_untaken_closed++;
+		ctl->counts_untaken_sum += (u32)ok + fail;
+	}
 	spin_unlock_irqrestore(&ctl->lock, flags);
 }
 
@@ -1732,19 +1747,28 @@ void rtw_txrpt_c2h_counts(struct dvobj_priv *dvobj, u8 macid, u16 ok, u16 fail)
  * The firmware's report of retransmissions; it carries no MAC ID. @idx and
  * @len are its first byte and its length, kept for the tx_stat proc file:
  * the vendor header names two layouts told apart by that byte, and only the
- * one read here was ever seen.
+ * one read here was ever seen. @pkts is that layout's packets field, summed
+ * for the same file over the reports a request took; a report no request
+ * took is counted there.
  */
-void rtw_txrpt_c2h_retry(struct dvobj_priv *dvobj, u8 idx, u8 len, u16 retry)
+void rtw_txrpt_c2h_retry(struct dvobj_priv *dvobj, u8 idx, u8 len, u16 retry,
+	u16 pkts)
 {
 	struct rtw_txrpt_ctl *ctl = &dvobj->txrpt;
 	unsigned long flags;
+	u8 got;
 
 	spin_lock_irqsave(&ctl->lock, flags);
 	ctl->retry_idx = idx;
 	ctl->retry_len = len;
 	ctl->retry_seen = 1;
+	got = ctl->req.got;
 	if (rtw_txrpt_on_retry(&ctl->req, retry))
 		complete(&ctl->done);
+	if (ctl->req.got != got)
+		ctl->retry_pkts += pkts;
+	else
+		ctl->retry_untaken++;
 	spin_unlock_irqrestore(&ctl->lock, flags);
 }
 

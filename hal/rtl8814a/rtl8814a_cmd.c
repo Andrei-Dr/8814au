@@ -682,7 +682,8 @@ C2HSPC_STAT_8814(
 {
 	rtw_txrpt_c2h_retry(adapter_to_dvobj(Adapter),
 		GET_8814A_C2H_SPC_STAT_IDX(CmdBuf), CmdLen,
-		GET_8814A_C2H_SPC_STAT_TYPEB_RETRY1(CmdBuf));
+		GET_8814A_C2H_SPC_STAT_TYPEB_RETRY1(CmdBuf),
+		GET_8814A_C2H_SPC_STAT_TYPEB_PKT1(CmdBuf));
 }
 
 s32 c2h_handler_8814a(_adapter *adapter, u8 id, u8 seq, u8 plen, u8 *payload)

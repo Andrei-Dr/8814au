@@ -1106,6 +1106,12 @@ struct rtw_txrpt_ctl {
 	u8 retry_seen;		/* a retry report came: retry_idx, retry_len */
 	u8 retry_idx;		/* the last retry report's first byte */
 	u8 retry_len;		/* and its length */
+	/* for the tx_stat proc file: the reports no request took */
+	u32 counts_untaken_open;	/* counts after the open request had its own */
+	u32 counts_untaken_closed;	/* counts while no request waited for them */
+	u64 counts_untaken_sum;		/* acknowledged + failed in both kinds */
+	u32 retry_untaken;		/* retry reports */
+	u64 retry_pkts;			/* the packets field of the retry reports taken */
 	u8 poll_dead;		/* the device is going: the round is not queued */
 	struct delayed_work poll;	/* the driver's own round */
 };
