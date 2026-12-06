@@ -1184,18 +1184,24 @@ inline void rtw_hlist_del_rcu(rtw_hlist_node *n)
 #endif
 }
 
+/*
+ * padapter is NULL for a timer of the device (rtw_init_dev_timer()): it
+ * belongs to no interface, and it is set up before any interface exists.
+ * The handle is only passed on, and only some platforms use it; reading it
+ * through a NULL adapter, as this did, was undefined all the same.
+ */
 void (rtw_init_timer)(_timer *ptimer, void *padapter, void *pfunc, void *ctx)
 {
 	_adapter *adapter = (_adapter *)padapter;
 
 #ifdef PLATFORM_LINUX
-	_init_timer(ptimer, adapter->pnetdev, pfunc, ctx);
+	_init_timer(ptimer, adapter ? adapter->pnetdev : NULL, pfunc, ctx);
 #endif
 #ifdef PLATFORM_FREEBSD
-	_init_timer(ptimer, adapter->pifp, pfunc, ctx);
+	_init_timer(ptimer, adapter ? adapter->pifp : NULL, pfunc, ctx);
 #endif
 #ifdef PLATFORM_WINDOWS
-	_init_timer(ptimer, adapter->hndis_adapter, pfunc, ctx);
+	_init_timer(ptimer, adapter ? adapter->hndis_adapter : NULL, pfunc, ctx);
 #endif
 }
 

@@ -542,6 +542,9 @@ extern void rtw_init_timer(_timer *ptimer, void *padapter, void *pfunc, void *ct
 #endif /* PLATFORM_LINUX && CONFIG_LOCKDEP */
 
 
+/* a timer of the device, not of one of its interfaces: there is no adapter to hand over */
+#define rtw_init_dev_timer(ptimer, pfunc, ctx) rtw_init_timer(ptimer, NULL, pfunc, ctx)
+
 __inline static unsigned char _cancel_timer_ex(_timer *ptimer)
 {
 	u8 bcancelled;
