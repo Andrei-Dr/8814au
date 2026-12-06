@@ -4684,6 +4684,10 @@ static int cfg80211_rtw_set_pmksa(struct wiphy *wiphy,
 	u8	strZeroMacAddress[ETH_ALEN] = { 0x00 };
 	bool sae_auth = rtw_sec_chk_auth_type(padapter, NL80211_AUTHTYPE_SAE);
 
+	/* a PMKSA named by SSID and FILS cache identifier has no BSSID: not kept here */
+	if (!pmksa->bssid)
+		return -EOPNOTSUPP;
+
 	RTW_INFO(FUNC_NDEV_FMT" "MAC_FMT" "KEY_FMT"\n", FUNC_NDEV_ARG(ndev)
 		, MAC_ARG(pmksa->bssid), KEY_ARG(pmksa->pmkid));
 
@@ -4713,6 +4717,10 @@ static int cfg80211_rtw_del_pmksa(struct wiphy *wiphy,
 	u8	index, bMatched = _FALSE;
 	_adapter *padapter = (_adapter *)rtw_netdev_priv(ndev);
 	struct security_priv	*psecuritypriv = &padapter->securitypriv;
+
+	/* a PMKSA named by SSID and FILS cache identifier has no BSSID: none is kept here */
+	if (!pmksa->bssid)
+		return -EOPNOTSUPP;
 
 	RTW_INFO(FUNC_NDEV_FMT" "MAC_FMT" "KEY_FMT"\n", FUNC_NDEV_ARG(ndev)
 		, MAC_ARG(pmksa->bssid), KEY_ARG(pmksa->pmkid));
