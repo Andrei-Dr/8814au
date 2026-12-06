@@ -16,6 +16,7 @@
 
 #include <drv_types.h>
 #include <rtw_zero_keep.h>
+#include <rtw_tx_key.h>
 
 bool test_st_match_rule(_adapter *adapter, u8 *local_naddr, u8 *local_port, u8 *remote_naddr, u8 *remote_port)
 {
@@ -764,6 +765,8 @@ struct	sta_info *rtw_alloc_stainfo(struct	sta_priv *pstapriv, const u8 *hwaddr)
 		_rtw_init_stainfo(psta);
 		/* under sta_hash_lock: the entry is this station's from here */
 		WRITE_ONCE(psta->session, rtw_sta_session_begin(psta->session));
+		/* its first key numbers above every frame an earlier entry sent: rtw_tx_key_first_pn() */
+		psta->dot11txpn.val = pstapriv->tx_pn_floor;
 
 		psta->padapter = pstapriv->padapter;
 
@@ -884,6 +887,8 @@ u32	rtw_free_stainfo(_adapter *padapter , struct sta_info *psta)
 		pstapriv->asoc_sta_count--;
 		/* with the unhash: whoever recorded the session finds it over */
 		WRITE_ONCE(psta->session, rtw_sta_session_end(psta->session));
+		/* the entry draws no more numbers; what it drew, no later entry draws again */
+		pstapriv->tx_pn_floor = rtw_tx_key_pn_floor(pstapriv->tx_pn_floor, rtw_tx_key_sta_end(psta));
 		_exit_critical_bh(&(pstapriv->sta_hash_lock), &irqL0);
 		rtw_mi_update_iface_status(&(padapter->mlmepriv), 0);
 	} else {

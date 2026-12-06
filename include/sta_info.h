@@ -704,6 +704,13 @@ struct	sta_priv {
 	 * handed out again was unhashed before, so its reuse needs none either.
 	 */
 	u32 sta_hash_gen;
+
+	/*
+	 * The highest TX packet number an entry that was given back had drawn
+	 * (rtw_tx_key_pn_floor()); a new entry starts from it. Under
+	 * sta_hash_lock. Never reset: it lives as long as the interface.
+	 */
+	u64 tx_pn_floor;
 	int asoc_sta_count;
 	_queue sleep_q;
 	_queue wakeup_q;

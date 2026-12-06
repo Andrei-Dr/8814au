@@ -745,6 +745,10 @@ site_mutant "sites: a group key without the same-key guard" $C \
 site_mutant "sites: a group key whose guard does not leave" $L \
 	's/(\t+if \(rtw_group_key_reinstall\([^\n]*\n[^\n]*\n[^\n]*\)\)\n\t+)goto exit;\n/$1;\n/'
 
+mutant "floor: an entry given back leaves the floor where it was" rtw_tx_key.h \
+	's/return pn > floor \? pn : floor;/return floor;/'
+mutant "floor: an entry that drew less lowers the floor" rtw_tx_key.h \
+	's/return pn > floor \? pn : floor;/return pn;/'
 mutant "first number: a new key starts at the call's number, below frames on their way" rtw_tx_key.h \
 	's/return old_pn > seq \? old_pn : seq;/return seq;/'
 mutant "first number: a number handed over with the key is ignored" rtw_tx_key.h \

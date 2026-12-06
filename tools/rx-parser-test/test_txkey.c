@@ -118,6 +118,10 @@ static void test_drain(void)
 	CHECK(rtw_tx_key_first_pn(900, 500) == 900, "the new key starts below the caller's number");
 	CHECK(rtw_tx_key_first_pn(500, 500) == 500 && rtw_tx_key_first_pn(0, 0) == 0, "equal numbers, the new key moved");
 	CHECK(rtw_tx_key_first_pn(0, 0xffffffffffffULL) == 0xffffffffffffULL, "a 48-bit number is cut");
+	CHECK(rtw_tx_key_pn_floor(100, 500) == 500, "an entry that drew 500 leaves the floor at %llu",
+	      (unsigned long long)rtw_tx_key_pn_floor(100, 500));
+	CHECK(rtw_tx_key_pn_floor(500, 100) == 500, "an entry that drew less lowered the floor");
+	CHECK(rtw_tx_key_first_pn(0, rtw_tx_key_pn_floor(0, 500)) == 500, "a new entry's first key starts below the floor");
 
 	/* a wait that starts at AIR moves the count with its hold; one that starts at QUEUES does not */
 	for (g = 0; g < 256; g++) {
@@ -169,6 +173,8 @@ struct m_sta {
 	u8 gen, in_hw;
 	unsigned int sw_key, cam_key, next_key;
 	u64 pn;
+	/* the interface's floor: the highest number an entry that was given back had drawn */
+	u64 floor;
 	struct m_frame q[MQ];
 	unsigned int n;
 	/* in a transfer or the chip, oldest first */
@@ -190,6 +196,8 @@ struct m_count {
 	unsigned long left, dropped, hw, switches, late, refused, waits, timeouts, residual;
 	/* wipes after a wait that left frames behind; such frames that left under a key written later */
 	unsigned long wipe_left, met;
+	/* the station's entry given back and handed out again after such a wipe */
+	unsigned long reallocs;
 };
 
 /* every (key, number) pair that left: an open-addressed set that grows */
@@ -490,21 +498,47 @@ static void test_model(unsigned long iters, struct t_rng *r)
 			if (s.sw_key)
 				m_cmd(&s, s.sw_key);
 			break;
-		case 31: /* a rejoin of the same BSS: the table wiped after a wait, the station kept */
+		case 31: { /* the table wiped after a wait: a rejoin of the same BSS, or a disconnect and a new association */
+			unsigned long wipes = c.wipe_left;
+
 			if (t_below(r, 8) || s.handover || s.ncmd)
 				break;
-			m_flush(&s, r, &c);
+			/* one wait in four finds the peer gone: nothing leaves before the bound */
+			m_flush(&s, t_below(r, 4) ? r : NULL, &c);
+			if (t_below(r, 2)) {
+				/*
+				 * The station's entry is given back and handed out
+				 * again: what it had queued goes with it, the entry
+				 * is zeroed, and its number starts at the floor.
+				 */
+				c.dropped += s.n;
+				s.n = 0;
+				s.gen = 0;
+				s.floor = rtw_tx_key_pn_floor(s.floor, s.pn);
+				s.pn = s.floor;
+				c.reallocs++;
+			}
+			if (c.wipe_left != wipes) {
+				/* the next key is in the MAC before what the wipe left behind has gone */
+				s.kind = RTW_KEY_FIRST;
+				m_switch(&s, &c);
+				m_run_cmd(&s, r, &c);
+			}
 			break;
+		}
 		default:
 			break;
 		}
 		CHECK(!s.in_hw || s.cam_key == s.sw_key, "the flag is set over key %u, the software key is %u", s.cam_key, s.sw_key);
 	}
 	CHECK(c.left > iters / 32 && c.dropped && c.hw > iters / 64 && c.switches > iters / 256 && c.late &&
-	      c.refused && c.waits > iters / 512 && c.timeouts && c.residual && c.residual < c.left / 8 && c.wipe_left,
+	      c.refused && c.waits > iters / 512 && c.timeouts && c.residual && c.residual < c.left / 8 && c.wipe_left &&
+	      c.met && c.reallocs,
 	      "the model did not exercise its paths: %lu left, %lu dropped, %lu for the MAC, %lu switches, %lu late commands, "
-	      "%lu refused, %lu waits, %lu timeouts, %lu left behind, %lu wipes left frames, %lu of them met a later key",
-	      c.left, c.dropped, c.hw, c.switches, c.late, c.refused, c.waits, c.timeouts, c.residual, c.wipe_left, c.met);
+	      "%lu refused, %lu waits, %lu timeouts, %lu left behind, %lu wipes left frames, %lu of them met a later key, "
+	      "%lu entries handed out again",
+	      c.left, c.dropped, c.hw, c.switches, c.late, c.refused, c.waits, c.timeouts, c.residual, c.wipe_left, c.met,
+	      c.reallocs);
 }
 
 /*

@@ -204,19 +204,25 @@ static inline enum rtw_tx_drain rtw_tx_key_drain_after_move(enum rtw_tx_drain ph
  * however the wait ended. WEP's 24-bit number carries over too; it wraps
  * and has no replay check.
  *
- * Not covered: a station entry that is freed and allocated again starts at
- * 0. A disconnect followed by a new association frees it (cfg80211's
- * connect while linked and the driver's roaming included), and so does an
- * AP's station that is deleted and added again. Frames still in the chip
- * when the wait before the clear or the wipe reached its bound may then
- * meet the next key at numbers it draws again. A floor kept for the
- * interface would close that without a longer wait: raised to the number
- * of every entry that is freed, with a new entry's first key starting
- * above it. It is not done here.
+ * A station entry that is given back and allocated again is zeroed, and a
+ * disconnect followed by a new association does that (cfg80211's connect
+ * while linked and the driver's roaming included), as does an AP's station
+ * that is deleted and added again. So the numbers carry over through a
+ * floor kept for the interface (rtw_tx_key_pn_floor()): it is raised to the
+ * number of every entry that is given back, after the entry has stopped
+ * drawing (rtw_tx_key_sta_end()), and a new entry starts from it. The first
+ * key of the new entry then numbers above everything an earlier entry sent,
+ * whichever peer that was for.
  */
 static inline u64 rtw_tx_key_first_pn(u64 seq, u64 old_pn)
 {
 	return old_pn > seq ? old_pn : seq;
+}
+
+/* the interface's floor once an entry that had drawn up to pn is given back: it never goes down */
+static inline u64 rtw_tx_key_pn_floor(u64 floor, u64 pn)
+{
+	return pn > floor ? pn : floor;
 }
 
 /* the station's byte as a hand-over whose wait starts at start begins: held, and moved if the wait starts at AIR */

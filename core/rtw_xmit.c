@@ -6830,6 +6830,26 @@ void rtw_tx_key_clear_prepare(_adapter *adapter, struct sta_info *sta, u8 *addr)
 		rtw_tx_key_drain_air(adapter);
 }
 
+/*
+ * The station's entry is given back. From here no frame of it draws a
+ * number: the binding refuses a held station, and the hold stays until the
+ * entry's next allocation zeroes the byte. Returns the number the entry
+ * reached, for the interface's floor (rtw_tx_key_pn_floor()). Under
+ * tx_key_lock, as every draw is; callers hold sta_hash_lock.
+ */
+u64 rtw_tx_key_sta_end(struct sta_info *sta)
+{
+	struct sta_xmit_priv *sx = &sta->sta_xmitpriv;
+	unsigned long flags;
+	u64 pn;
+
+	spin_lock_irqsave(&sx->tx_key_lock, flags);
+	WRITE_ONCE(sx->tx_key_gen, rtw_tx_key_hold(sx->tx_key_gen));
+	pn = sta->dot11txpn.val;
+	spin_unlock_irqrestore(&sx->tx_key_lock, flags);
+	return pn;
+}
+
 /* for a set-key command: read this before the key bytes are copied */
 u8 rtw_tx_key_cmd_gen(struct sta_info *sta)
 {
