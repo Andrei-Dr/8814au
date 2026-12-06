@@ -568,7 +568,9 @@ void rtw_stainfo_shutdown_all(struct sta_priv *pstapriv)
 
 u32	_rtw_free_sta_priv(struct	sta_priv *pstapriv)
 {
+#if CONFIG_RTW_MACADDR_ACL
 	int	index;
+#endif
 
 	if (pstapriv) {
 
