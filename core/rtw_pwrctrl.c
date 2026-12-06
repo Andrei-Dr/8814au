@@ -2316,6 +2316,8 @@ void rtw_free_pwrctrl_priv(PADAPTER adapter)
 
 
 #ifdef CONFIG_RESUME_IN_WORKQUEUE
+	/* also queued with _set_workitem() (system workqueue), which the destroy below does not drain */
+	_cancel_workitem_sync(&pwrctrlpriv->resume_work);
 	if (pwrctrlpriv->rtw_workqueue) {
 		flush_workqueue(pwrctrlpriv->rtw_workqueue);
 		destroy_workqueue(pwrctrlpriv->rtw_workqueue);
