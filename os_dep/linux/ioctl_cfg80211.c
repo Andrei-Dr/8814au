@@ -4680,6 +4680,7 @@ static int cfg80211_rtw_set_pmksa(struct wiphy *wiphy,
 	u8	index, blInserted = _FALSE;
 	_adapter *padapter = (_adapter *)rtw_netdev_priv(ndev);
 	struct mlme_priv *mlme = &padapter->mlmepriv;
+	struct mlme_ext_info *pmlmeinfo = &padapter->mlmeextpriv.mlmext_info;
 	struct security_priv	*psecuritypriv = &padapter->securitypriv;
 	u8	strZeroMacAddress[ETH_ALEN] = { 0x00 };
 	bool sae_auth = rtw_sec_chk_auth_type(padapter, NL80211_AUTHTYPE_SAE);
@@ -4701,8 +4702,19 @@ static int cfg80211_rtw_set_pmksa(struct wiphy *wiphy,
 
 	_rtw_set_pmksa(ndev, (u8 *)pmksa->bssid, (u8 *)pmksa->pmkid);
 
-	if (sae_auth &&
-		(psecuritypriv->extauth_status == WLAN_STATUS_SUCCESS)) {
+	/*
+	 * After a successful SAE external authentication the join stays in
+	 * the authentication phase until user space sets the PMKSA it derived,
+	 * and associates then. A PMKSA user space sets at any other time is
+	 * only kept, and the status is used once. The BSSID is not compared:
+	 * wpa_supplicant 2.9 names the BSS it asked for, which is not the one
+	 * a roam of the driver's own authenticates with.
+	 */
+	if (sae_auth
+		&& psecuritypriv->extauth_status == WLAN_STATUS_SUCCESS
+		&& check_fwstate(mlme, WIFI_UNDER_LINKING)
+		&& (pmlmeinfo->state & WIFI_FW_AUTH_STATE)) {
+		psecuritypriv->extauth_status = WLAN_STATUS_UNSPECIFIED_FAILURE;
 		RTW_PRINT("SAE: auth success, start assoc\n");
 		start_clnt_assoc(padapter);
 	}
