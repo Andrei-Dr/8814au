@@ -14,7 +14,7 @@ for which kernels the build is verified on.
 
 <!-- glance:begin -->
 
-Measured on the Raspberry Pi 1 named above: one core and USB 2, with its CPU the limit in every download test, so more MB/s there is also less CPU per MB. USB 3 hosts are not measured.
+Measured on the Raspberry Pi 1 named above: one core and USB 2, with its CPU the limit in every download test, so more MB/s there is also less CPU per MB. USB 3 is measured once, outside these tables: main at b5fca7c in a KVM guest (Linux 7.3 with KASAN, 4 vCPUs) on an x86 host, with the adapter passed through at 5 Gbit/s and a 1300 Mbit/s 5 GHz link, downloaded 40.6 to 41.2 MB/s and uploaded 151 to 180 Mbit/s in three 20 s rounds each; what limited those numbers was not measured.
 
 | Area | Change | Before | After | Difference | Evidence |
 |:---|:---|:---|:---|:---|:---|
