@@ -4051,6 +4051,58 @@ void rtw_rx_reorder_end_drop(_adapter *adapter, struct recv_reorder_ctrl *preord
 		rtw_rx_drop_n(&adapter->recvpriv, RTW_RX_DROP_ASSOC_END, dropped);
 }
 
+/*
+ * A Block Ack Request for one TID, from the RX walk. Whether it moves the
+ * window is rtw_rx_bar_moves_window()'s rule, decided and applied under the
+ * queue lock like every other change of the window. When it moves, the
+ * frames that waited behind the new start go up in order, and the numbers
+ * in between that no frame waited with are counted as skipped: the
+ * originator has given them up.
+ */
+void rtw_rx_reorder_bar(_adapter *adapter, struct recv_reorder_ctrl *preorder_ctrl, u16 start_seq)
+{
+#if defined(CONFIG_80211N_HT) && defined(CONFIG_RECV_REORDERING_CTRL)
+	_queue *ppending_recvframe_queue = &preorder_ctrl->pending_recvframe_queue;
+	_list *phead, *plist;
+	u32 gap, waiting = 0;
+	_irqL irql;
+
+	start_seq &= 0xfff;
+
+	_enter_critical_bh(&ppending_recvframe_queue->lock, &irql);
+
+	if (!rtw_rx_bar_moves_window(preorder_ctrl->enable != _FALSE, preorder_ctrl->indicate_seq, start_seq)) {
+		_exit_critical_bh(&ppending_recvframe_queue->lock, &irql);
+		return;
+	}
+
+	phead = get_list_head(ppending_recvframe_queue);
+	for (plist = get_next(phead); plist != phead; plist = get_next(plist)) {
+		union recv_frame *prframe = LIST_CONTAINOR(plist, union recv_frame, u);
+
+		if (SN_LESS(prframe->u.hdr.attrib.seq_num, start_seq))
+			waiting++;
+	}
+	gap = (u32)(start_seq - preorder_ctrl->indicate_seq) & 0xfff;
+	if (gap > waiting)
+		rtw_rx_drop_n(&adapter->recvpriv, RTW_RX_SKIP_SEQ_GAP, gap - waiting);
+
+	preorder_ctrl->indicate_seq = start_seq;
+
+	if (recv_indicatepkts_in_order(adapter, preorder_ctrl, _FALSE) == _TRUE) {
+		if (!preorder_ctrl->bReorderWaiting) {
+			preorder_ctrl->bReorderWaiting = _TRUE;
+			_set_timer(&preorder_ctrl->reordering_ctrl_timer, REORDER_WAIT_TIME);
+		}
+		_exit_critical_bh(&ppending_recvframe_queue->lock, &irql);
+	} else {
+		preorder_ctrl->bReorderWaiting = _FALSE;
+		_exit_critical_bh(&ppending_recvframe_queue->lock, &irql);
+		_cancel_timer_ex(&preorder_ctrl->reordering_ctrl_timer);
+	}
+#endif
+}
+
 /* the same for every TID of a station */
 static void rtw_rx_reorder_release_all(_adapter *adapter, struct sta_info *psta)
 {

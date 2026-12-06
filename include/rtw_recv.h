@@ -50,6 +50,7 @@
 #endif
 
 #include <rtw_rx_frame.h>
+#include <rtw_rx_bar.h>
 #include <rtw_rx_radiotap.h>
 #include <rtw_rx_msdu.h>
 
@@ -1103,6 +1104,7 @@ u8 adapter_allow_bmc_data_rx(_adapter *adapter);
 
 void rtw_rx_defrag_flush(_adapter *adapter, struct sta_info *psta);
 void rtw_rx_reorder_end_drop(_adapter *adapter, struct recv_reorder_ctrl *preorder_ctrl);
+void rtw_rx_reorder_bar(_adapter *adapter, struct recv_reorder_ctrl *preorder_ctrl, u16 start_seq);
 void rtw_rx_key_install(_adapter *adapter, struct rtw_rx_key *key, u8 cipher, u64 rsc, bool pairwise);
 void rtw_rx_reorder_release(_adapter *adapter, struct recv_reorder_ctrl *preorder_ctrl);
 void rtw_rx_reorder_stop(_adapter *adapter, struct recv_reorder_ctrl *preorder_ctrl);

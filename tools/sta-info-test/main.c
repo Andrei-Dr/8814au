@@ -22,6 +22,7 @@ typedef uint64_t u64;
 #include "rtw_txrpt_req.h"
 #include "rtw_chain_signal.h"
 #include "rtw_sta_session.h"
+#include "rtw_rx_bar.h"
 
 static unsigned long t_checks, t_failures;
 
@@ -825,6 +826,48 @@ static void test_session_random(unsigned long rounds)
 	CHECK(sames > rounds / 100 && others > rounds / 100);
 }
 
+/*
+ * A Block Ack Request moves the reorder window only forward, by less than
+ * half the sequence space, on a TID whose session is on and whose window a
+ * frame has placed: every start and request number, against the distance
+ * worked out in plain integers.
+ */
+static void test_bar(void)
+{
+	int win, ssn, moved = 0, kept = 0;
+
+	/* reordering off: the window is not touched, whatever the number */
+	CHECK(!rtw_rx_bar_moves_window(0, 100, 101));
+	/* no frame has placed the window yet */
+	CHECK(!rtw_rx_bar_moves_window(1, 0xffff, 5));
+	/* forward, and across the wrap */
+	CHECK(rtw_rx_bar_moves_window(1, 100, 101));
+	CHECK(rtw_rx_bar_moves_window(1, 4095, 0));
+	CHECK(rtw_rx_bar_moves_window(1, 4000, 1950));
+	/* the start itself, behind it, and half the space ahead */
+	CHECK(!rtw_rx_bar_moves_window(1, 100, 100));
+	CHECK(!rtw_rx_bar_moves_window(1, 100, 99));
+	CHECK(rtw_rx_bar_moves_window(1, 100, 100 + 2047));
+	CHECK(!rtw_rx_bar_moves_window(1, 100, 100 + 2048));
+	CHECK(!rtw_rx_bar_moves_window(1, 0, 4095));
+
+	for (win = 0; win < 4096; win++)
+		for (ssn = 0; ssn < 4096; ssn++) {
+			int d = (ssn - win + 4096) % 4096;
+			bool want = d >= 1 && d <= 2047;
+
+			CHECK(!!rtw_rx_bar_moves_window(1, (u16)win, (u16)ssn) == want);
+			CHECK(!rtw_rx_bar_moves_window(0, (u16)win, (u16)ssn));
+			if (want)
+				moved++;
+			else
+				kept++;
+		}
+	CHECK(moved == 4096 * 2047 && kept == 4096 * 2049);
+	for (ssn = 0; ssn < 4096; ssn++)
+		CHECK(!rtw_rx_bar_moves_window(1, 0xffff, (u16)ssn));
+}
+
 int main(void)
 {
 	test_rate_fixed();
@@ -843,6 +886,7 @@ int main(void)
 	test_zero_keep_random(200000);
 	test_session_fixed();
 	test_session_random(200000);
+	test_bar();
 
 	printf("%lu checks, %lu failures\n", t_checks, t_failures);
 	return t_failures ? 1 : 0;

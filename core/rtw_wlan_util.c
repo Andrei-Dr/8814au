@@ -3668,30 +3668,28 @@ exit:
 	return;
 }
 
+/*
+ * A Block Ack Request addressed to us (validate_recv_ctrl_frame(): the frame
+ * holds its BAR control and starting sequence fields). The default control
+ * frame filter keeps these from the host; they arrive while it is opened
+ * wider, as with a monitor interface on the radio.
+ */
 void rtw_process_bar_frame(_adapter *padapter, union recv_frame *precv_frame)
 {
 	struct sta_priv *pstapriv = &padapter->stapriv;
 	u8 *pframe = precv_frame->u.hdr.rx_data;
-	struct sta_info *psta = NULL;
-	struct recv_reorder_ctrl *preorder_ctrl = NULL;
-	u8 tid = 0;
-	u16 start_seq=0;
+	struct sta_info *psta;
+	u8 peer[ETH_ALEN];
+	u8 tid;
 
-	psta = rtw_get_stainfo(pstapriv, get_addr2_ptr(pframe));
+	/* the transmitter without its bandwidth signaling bit, as the caller looked it up */
+	rtw_rx_ctrl_frame_peer(pframe, peer);
+	psta = rtw_get_stainfo(pstapriv, peer);
 	if (psta == NULL)
-		goto exit;
+		return;
 
-	tid = ((cpu_to_le16((*(u16 *)(pframe + 16))) & 0xf000) >> 12);
-	preorder_ctrl = &psta->recvreorder_ctrl[tid];
-	start_seq = ((cpu_to_le16(*(u16 *)(pframe + 18))) >> 4);
-	preorder_ctrl->indicate_seq = start_seq;
-
-	/* for Debug use */
-	if (0)
-		RTW_INFO(FUNC_ADPT_FMT" tid=%d, start_seq=%d\n", FUNC_ADPT_ARG(padapter),  tid, start_seq);
-
-exit:
-	return;
+	tid = (RTW_GET_LE16(pframe + 16) & 0xf000) >> 12;
+	rtw_rx_reorder_bar(padapter, &psta->recvreorder_ctrl[tid], RTW_GET_LE16(pframe + 18) >> 4);
 }
 
 void update_TSF(struct mlme_ext_priv *pmlmeext, u8 *pframe, uint len)

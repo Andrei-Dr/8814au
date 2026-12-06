@@ -18,7 +18,7 @@ mutant() {
 	name=$1 file=$2 subst=$3
 	total=$((total + 1))
 	rm -rf "$tmp" && mkdir "$tmp" || exit 2
-	for h in rtw_zero_keep.h rtw_tx_rate_info.h rtw_txrpt_req.h rtw_chain_signal.h rtw_sta_session.h; do
+	for h in rtw_zero_keep.h rtw_tx_rate_info.h rtw_txrpt_req.h rtw_chain_signal.h rtw_sta_session.h rtw_rx_bar.h; do
 		[ -f "$inc/$h" ] && cp "$inc/$h" "$tmp"/
 	done
 	perl -0pi -e "$subst" "$tmp/$file"
@@ -264,6 +264,20 @@ mutant "a record from a free entry counts" $S \
 	's/return now == then && rtw_sta_session_live\(then\);/return now == then;/'
 mutant "any live session is the same" $S \
 	's/return now == then && rtw_sta_session_live\(then\);/return rtw_sta_session_live(then) \&\& rtw_sta_session_live(now);/'
+
+B=rtw_rx_bar.h
+mutant "a request moves the window of a TID without a session" $B \
+	's/if \(!enabled \|\| win_start > 0xfff\)/if (win_start > 0xfff)/'
+mutant "a request places a window no frame has placed" $B \
+	's/if \(!enabled \|\| win_start > 0xfff\)/if (!enabled)/'
+mutant "a request for the window start counts as a move" $B \
+	's/return ahead != 0 && ahead < 0x800;/return ahead < 0x800;/'
+mutant "half the sequence space ahead moves the window" $B \
+	's/ahead < 0x800;/ahead <= 0x800;/'
+mutant "a number behind the start moves the window" $B \
+	's/return ahead != 0 && ahead < 0x800;/return ahead != 0;/'
+mutant "the distance is not taken modulo 4096" $B \
+	's/ahead = \(u16\)\(ssn - win_start\) & 0xfff;/ahead = (u16)(ssn - win_start);/'
 
 echo "$((total - fail)) of $total mutants killed"
 [ "$fail" -eq 0 ]
