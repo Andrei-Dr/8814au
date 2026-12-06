@@ -956,9 +956,11 @@ static int wpa_set_encryption(struct net_device *dev, struct ieee_param *param, 
 	if (padapter->securitypriv.dot11AuthAlgrthm == dot11AuthAlgrthm_8021X) { /* 802_1x */
 		struct sta_info *psta, *pbcmc_sta;
 		struct sta_priv *pstapriv = &padapter->stapriv;
+		/* the session of the association the station is looked up in: a key is handed over to that one only */
+		u32 sta_session = 0;
 
 		if (check_fwstate(pmlmepriv, WIFI_STATION_STATE | WIFI_MP_STATE) == _TRUE) { /* sta mode */
-			psta = rtw_get_stainfo(pstapriv, get_bssid(pmlmepriv));
+			psta = rtw_get_stainfo_session(pstapriv, get_bssid(pmlmepriv), &sta_session);
 			if (psta == NULL) {
 				/* DEBUG_ERR( ("Set wpa_set_encryption: Obtain Sta_info fail\n")); */
 			} else {
@@ -978,7 +980,7 @@ static int wpa_set_encryption(struct net_device *dev, struct ieee_param *param, 
 									, param->u.crypt.key, param->u.crypt.key_len))
 						goto exit;
 					/* a key the MAC holds lets its frames out before it goes; the key and the number change in one step */
-					psta = rtw_tx_key_handover_begin(padapter, psta
+					psta = rtw_tx_key_handover_begin(padapter, psta, sta_session
 						, rtw_key_alg_cipher(param->u.crypt.alg, param->u.crypt.key_len) != _NO_PRIVACY_);
 					if (!psta)
 						goto exit;
@@ -6857,6 +6859,8 @@ static int rtw_set_encryption(struct net_device *dev, struct ieee_param *param, 
 	u32 wep_key_idx, wep_key_len, wep_total_len;
 	NDIS_802_11_WEP	*pwep = NULL;
 	struct sta_info *psta = NULL, *pbcmc_sta = NULL;
+	/* the session of the association the station is looked up in: a key is handed over to that one only */
+	u32 sta_session = 0;
 	_adapter *padapter = (_adapter *)rtw_netdev_priv(dev);
 	struct mlme_priv	*pmlmepriv = &padapter->mlmepriv;
 	struct security_priv *psecuritypriv = &(padapter->securitypriv);
@@ -6886,7 +6890,7 @@ static int rtw_set_encryption(struct net_device *dev, struct ieee_param *param, 
 			goto exit;
 		}
 	} else {
-		psta = rtw_get_stainfo(pstapriv, param->sta_addr);
+		psta = rtw_get_stainfo_session(pstapriv, param->sta_addr, &sta_session);
 		if (!psta) {
 			/* ret = -EINVAL; */
 			RTW_INFO("rtw_set_encryption(), sta has already been removed or never been added\n");
@@ -7068,7 +7072,7 @@ static int rtw_set_encryption(struct net_device *dev, struct ieee_param *param, 
 								, param->u.crypt.key, param->u.crypt.key_len))
 					goto exit;
 				/* a key the MAC holds lets its frames out before it goes; the key and the number change in one step */
-				psta = rtw_tx_key_handover_begin(padapter, psta
+				psta = rtw_tx_key_handover_begin(padapter, psta, sta_session
 					, rtw_key_alg_cipher(param->u.crypt.alg, param->u.crypt.key_len) != _NO_PRIVACY_);
 				if (!psta)
 					goto exit;

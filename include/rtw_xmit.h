@@ -621,7 +621,7 @@ enum {
 };
 
 bool rtw_xmit_ac_blocked(_adapter *adapter);
-struct sta_info *rtw_tx_key_handover_begin(_adapter *adapter, struct sta_info *sta, bool has_key);
+struct sta_info *rtw_tx_key_handover_begin(_adapter *adapter, struct sta_info *sta, u32 session, bool has_key);
 void rtw_tx_key_handover_end(struct sta_info *sta);
 bool rtw_tx_key_leave_hw(struct sta_info *sta);
 void rtw_tx_key_clear_prepare(_adapter *adapter, struct sta_info *sta, u8 *addr);

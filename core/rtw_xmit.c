@@ -6587,11 +6587,14 @@ static void rtw_tx_key_sync(void)
 }
 
 /*
- * Moves the station's count while it is still the station of addr, under
- * sta_hash_lock: the lock under which a station leaves the hash and a pool
- * entry is handed out again. Returns whether it was.
+ * Moves the station's count while it is still the station of addr in the
+ * association the hand-over began in (session), under sta_hash_lock: the
+ * lock under which a station leaves the hash, a pool entry is handed out
+ * again and an entry's session moves on. Returns whether it was. The
+ * address and the pointer alone do not say so: the same peer can be back in
+ * the same entry, zeroed, as a new association that has no key yet.
  */
-static bool rtw_tx_key_move(_adapter *adapter, struct sta_info *sta, const u8 *addr)
+static bool rtw_tx_key_move(_adapter *adapter, struct sta_info *sta, const u8 *addr, u32 session)
 {
 	struct sta_priv *stapriv = &adapter->stapriv;
 	struct sta_xmit_priv *sx = &sta->sta_xmitpriv;
@@ -6599,7 +6602,8 @@ static bool rtw_tx_key_move(_adapter *adapter, struct sta_info *sta, const u8 *a
 	bool there;
 
 	_enter_critical_bh(&stapriv->sta_hash_lock, &irqL);
-	there = rtw_get_stainfo_locked(stapriv, addr) == sta;
+	there = rtw_get_stainfo_locked(stapriv, addr) == sta
+		&& rtw_sta_session_same(sta->session, session);
 	if (there) {
 		spin_lock(&sx->tx_key_lock);
 		WRITE_ONCE(sx->tx_key_gen, rtw_tx_key_bump(sx->tx_key_gen));
@@ -6612,14 +6616,15 @@ static bool rtw_tx_key_move(_adapter *adapter, struct sta_info *sta, const u8 *a
 /*
  * Waits until the frames the MAC may encrypt with a key that is about to go
  * have left (the rules: rtw_tx_key_drain_step()), from phase: QUEUES with
- * the station whose queues are waited for and its address, whose count
- * the wait moves when it leaves QUEUES; AIR (sta may be NULL) when only
+ * the station whose queues are waited for, its address and its session,
+ * whose count the wait moves when it leaves QUEUES; AIR (sta may be NULL) when only
  * transfers and the chip are, after the caller moved the count. Every
  * dequeue is blocked once an AIR look finds work; returns whether the
  * block is still set, for the caller to lift it with rtw_tx_key_unblock().
  * A timeout is counted. May sleep; no spinlock held.
  */
-static bool rtw_tx_key_drain(_adapter *adapter, struct sta_info *sta, const u8 *addr, enum rtw_tx_drain phase)
+static bool rtw_tx_key_drain(_adapter *adapter, struct sta_info *sta, const u8 *addr, u32 session,
+			     enum rtw_tx_drain phase)
 {
 	struct dvobj_priv *dvobj = adapter_to_dvobj(adapter);
 	struct rf_ctl_t *rfctl = adapter_to_rfctl(adapter);
@@ -6651,7 +6656,7 @@ static bool rtw_tx_key_drain(_adapter *adapter, struct sta_info *sta, const u8 *
 			 * the move is in a transfer or the chip after the grace
 			 * period, and only a look after it may end the wait.
 			 */
-			if (!rtw_tx_key_move(adapter, sta, addr))
+			if (!rtw_tx_key_move(adapter, sta, addr, session))
 				break;
 			rtw_tx_key_sync();
 			phase = rtw_tx_key_drain_after_move(next);
@@ -6694,23 +6699,58 @@ static void rtw_tx_key_unblock(_adapter *adapter)
  */
 void rtw_tx_key_drain_air(_adapter *adapter)
 {
-	if (rtw_tx_key_drain(adapter, NULL, NULL, RTW_TX_DRAIN_AIR))
+	if (rtw_tx_key_drain(adapter, NULL, NULL, 0, RTW_TX_DRAIN_AIR))
 		rtw_tx_key_unblock(adapter);
 }
 
 /*
+ * Whether the pool entry is still the station of the association a
+ * hand-over is for: hashed under its address and in the same session.
+ * Station entries come from a pool: the memory is there, the station may
+ * not be, and a station that is back in the same entry as a new association
+ * has left too, as far as this key goes. The session tells; the address and
+ * the pointer do not. Takes sta_hash_lock: not under tx_key_lock, which is
+ * taken inside it (rtw_tx_key_move()).
+ */
+static bool rtw_tx_key_sta_is(_adapter *adapter, struct sta_info *sta, const u8 *addr, u32 session)
+{
+	u32 now = 0;
+
+	return rtw_get_stainfo_session(&adapter->stapriv, addr, &now) == sta
+	       && rtw_sta_session_same(now, session);
+}
+
+/*
+ * session is what the caller's lookup of sta returned
+ * (rtw_get_stainfo_session()): the association the key is handed over for.
  * Returns the station with tx_key_lock held, for the caller to write the
  * key and the number and call rtw_tx_key_handover_end(); or NULL, with no
- * lock taken, when the station left during the wait. May sleep.
+ * lock taken, when that association is over: the station left, before the
+ * call or during the wait, or associated again in its entry. May sleep.
+ *
+ * An association that ends after the last look here, while the caller
+ * writes, is not seen: the ends of a session do not take tx_key_lock.
  */
-struct sta_info *rtw_tx_key_handover_begin(_adapter *adapter, struct sta_info *sta, bool has_key)
+struct sta_info *rtw_tx_key_handover_begin(_adapter *adapter, struct sta_info *sta, u32 session, bool has_key)
 {
 	struct sta_xmit_priv *sx = &sta->sta_xmitpriv;
-	enum rtw_key_handover kind = !has_key ? RTW_KEY_REMOVE :
-		sta->bpairwise_key_installed == _TRUE ? RTW_KEY_REPLACE : RTW_KEY_FIRST;
-	enum rtw_tx_drain start = rtw_tx_key_drain_start(kind);
+	enum rtw_key_handover kind;
+	enum rtw_tx_drain start;
 	bool blocked;
 	u8 addr[ETH_ALEN];
+
+	/*
+	 * The address is read from the entry, which may have changed hands
+	 * since the caller's lookup: then it is another station's address,
+	 * and the session under it is not the caller's.
+	 */
+	_rtw_memcpy(addr, sta->cmn.mac_addr, ETH_ALEN);
+	if (!rtw_tx_key_sta_is(adapter, sta, addr, session))
+		return NULL;
+
+	kind = !has_key ? RTW_KEY_REMOVE :
+		sta->bpairwise_key_installed == _TRUE ? RTW_KEY_REPLACE : RTW_KEY_FIRST;
+	start = rtw_tx_key_drain_start(kind);
 
 	spin_lock_bh(&sx->tx_key_lock);
 	if (!rtw_tx_key_drain_wanted(kind, sta->pairwise_key_in_hw))
@@ -6719,18 +6759,15 @@ struct sta_info *rtw_tx_key_handover_begin(_adapter *adapter, struct sta_info *s
 	WRITE_ONCE(sx->tx_key_gen, rtw_tx_key_hold_for(sx->tx_key_gen, start));
 	spin_unlock_bh(&sx->tx_key_lock);
 
-	_rtw_memcpy(addr, sta->cmn.mac_addr, ETH_ALEN);
-
-	blocked = rtw_tx_key_drain(adapter, sta, addr, start);
+	blocked = rtw_tx_key_drain(adapter, sta, addr, session, start);
 
 	/*
-	 * Station entries come from a pool: the memory is there, the station
-	 * may not be. Looked up before the lock is taken, which is a leaf. A
-	 * station that left keeps its hold and its entry is not touched again:
-	 * rtw_alloc_stainfo() may be initializing it for another station, and
-	 * that zeroes the byte.
+	 * Looked up again before the lock is taken, which is a leaf. A
+	 * station whose association ended during the wait keeps its hold and
+	 * its entry is not touched again: rtw_alloc_stainfo() may be
+	 * initializing it for another station, and that zeroes the byte.
 	 */
-	if (rtw_get_stainfo(&adapter->stapriv, addr) != sta)
+	if (!rtw_tx_key_sta_is(adapter, sta, addr, session))
 		sta = NULL;
 	if (blocked)
 		rtw_tx_key_unblock(adapter);

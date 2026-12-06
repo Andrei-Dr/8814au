@@ -1544,6 +1544,8 @@ static int rtw_cfg80211_ap_set_encryption(struct net_device *dev, struct ieee_pa
 	int ret = 0;
 	u32 wep_key_idx, wep_key_len;
 	struct sta_info *psta = NULL, *pbcmc_sta = NULL;
+	/* the session of the association the station is looked up in: a key is handed over to that one only */
+	u32 sta_session = 0;
 	_adapter *padapter = (_adapter *)rtw_netdev_priv(dev);
 	struct security_priv *psecuritypriv = &(padapter->securitypriv);
 	struct sta_priv *pstapriv = &padapter->stapriv;
@@ -1563,7 +1565,7 @@ static int rtw_cfg80211_ap_set_encryption(struct net_device *dev, struct ieee_pa
 			goto exit;
 		}
 	} else {
-		psta = rtw_get_stainfo(pstapriv, param->sta_addr);
+		psta = rtw_get_stainfo_session(pstapriv, param->sta_addr, &sta_session);
 		if (!psta) {
 			ret = -EINVAL;
 			RTW_INFO(FUNC_ADPT_FMT", sta "MAC_FMT" not found\n"
@@ -1710,7 +1712,7 @@ static int rtw_cfg80211_ap_set_encryption(struct net_device *dev, struct ieee_pa
 							, param->u.crypt.key, param->u.crypt.key_len))
 				goto exit;
 			/* a key the MAC holds lets its frames out before it goes; the key and the number change in one step */
-			psta = rtw_tx_key_handover_begin(padapter, psta
+			psta = rtw_tx_key_handover_begin(padapter, psta, sta_session
 				, rtw_key_alg_cipher(param->u.crypt.alg, param->u.crypt.key_len) != _NO_PRIVACY_);
 			if (!psta)
 				goto exit;
@@ -1889,6 +1891,8 @@ static int rtw_cfg80211_set_encryption(struct net_device *dev, struct ieee_param
 
 	if (padapter->securitypriv.dot11AuthAlgrthm == dot11AuthAlgrthm_8021X) { /* 802_1x */
 		struct sta_info *psta, *pbcmc_sta;
+		/* the session of the association the station is looked up in: a key is handed over to that one only */
+		u32 sta_session = 0;
 		struct sta_priv *pstapriv = &padapter->stapriv;
 
 		/* RTW_INFO("%s, : dot11AuthAlgrthm == dot11AuthAlgrthm_8021X\n", __func__); */
@@ -1896,10 +1900,10 @@ static int rtw_cfg80211_set_encryption(struct net_device *dev, struct ieee_param
 		if (check_fwstate(pmlmepriv, WIFI_STATION_STATE | WIFI_MP_STATE) == _TRUE) { /* sta mode */
 #ifdef CONFIG_RTW_80211R
 			if (rtw_ft_roam(padapter))
-				psta = rtw_get_stainfo(pstapriv, pmlmepriv->assoc_bssid);
+				psta = rtw_get_stainfo_session(pstapriv, pmlmepriv->assoc_bssid, &sta_session);
 			else
 #endif
-				psta = rtw_get_stainfo(pstapriv, get_bssid(pmlmepriv));
+				psta = rtw_get_stainfo_session(pstapriv, get_bssid(pmlmepriv), &sta_session);
 			if (psta == NULL) {
 				/* DEBUG_ERR( ("Set wpa_set_encryption: Obtain Sta_info fail\n")); */
 				RTW_INFO("%s, : Obtain Sta_info fail\n", __func__);
@@ -1920,7 +1924,7 @@ static int rtw_cfg80211_set_encryption(struct net_device *dev, struct ieee_param
 									, param->u.crypt.key, param->u.crypt.key_len))
 						goto exit;
 					/* a key the MAC holds lets its frames out before it goes; the key and the number change in one step */
-					psta = rtw_tx_key_handover_begin(padapter, psta
+					psta = rtw_tx_key_handover_begin(padapter, psta, sta_session
 						, rtw_key_alg_cipher(param->u.crypt.alg, param->u.crypt.key_len) != _NO_PRIVACY_);
 					if (!psta)
 						goto exit;
