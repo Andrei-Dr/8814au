@@ -230,7 +230,9 @@ Every measured change on the main branch that the test log compares within one s
   configuration only.
 - The Makefile no longer turns off the kernel's `-Werror=return-type`: a function that ends without its return value
   stops the build. The default configuration has none; should a non-default one stop there, `make
-  KCFLAGS=-Wno-return-type` builds it as before.
+  KCFLAGS=-Wno-return-type` builds it as before. With DKMS (`install-driver.sh` uses it when it is installed), put the
+  switch in the tree instead: add the line `ccflags-y += -Wno-return-type` to the top of the Makefile before running
+  `install-driver.sh`, which copies the tree to `/usr/src`; DKMS builds from that copy, also for later kernels.
 - Builds with the non-default `CONFIG_TDLS=y` or `CONFIG_RTW_WIFI_HAL=y` are not verified on new kernels.
 
 ---
