@@ -6832,6 +6832,24 @@ void rtw_tx_key_clear_prepare(_adapter *adapter, struct sta_info *sta, u8 *addr)
 }
 
 /*
+ * The interface's group key leaves the MAC for TX. Group-addressed frames
+ * are bound through the broadcast station, so its count moves, as a
+ * station's does when its pairwise key leaves: what is still queued and
+ * marked for the MAC is dropped where it would be serialized, instead of
+ * meeting an empty or rewritten slot. Frames bound from here on are
+ * encrypted in software (the caller cleared the owner flag).
+ */
+void rtw_tx_key_group_leave_hw(struct sta_info *bcmc_sta)
+{
+	struct sta_xmit_priv *sx = &bcmc_sta->sta_xmitpriv;
+	unsigned long flags;
+
+	spin_lock_irqsave(&sx->tx_key_lock, flags);
+	WRITE_ONCE(sx->tx_key_gen, rtw_tx_key_bump(sx->tx_key_gen));
+	spin_unlock_irqrestore(&sx->tx_key_lock, flags);
+}
+
+/*
  * The station's entry is given back. From here no frame of it draws a
  * number: the binding refuses a held station, and the hold stays until the
  * entry's next allocation zeroes the byte. Returns the number the entry

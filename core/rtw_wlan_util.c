@@ -756,7 +756,7 @@ bool rtw_sec_hw_keys_all_gone(struct dvobj_priv *dvobj)
 {
 	_irqL irqL;
 	_list *plist, *phead;
-	bool was_in_hw = _FALSE;
+	bool was_in_hw = _FALSE, group_in_hw;
 	int i, j;
 
 	for (i = 0; i < dvobj->iface_nums; i++) {
@@ -766,7 +766,8 @@ bool rtw_sec_hw_keys_all_gone(struct dvobj_priv *dvobj)
 		if (!iface)
 			continue;
 
-		if (iface->securitypriv.group_key_in_hw == _TRUE)
+		group_in_hw = iface->securitypriv.group_key_in_hw == _TRUE;
+		if (group_in_hw)
 			was_in_hw = _TRUE;
 		iface->securitypriv.group_key_in_hw = _FALSE;
 
@@ -782,6 +783,9 @@ bool rtw_sec_hw_keys_all_gone(struct dvobj_priv *dvobj)
 				plist = get_next(plist);
 				if (rtw_tx_key_leave_hw(sta))
 					was_in_hw = _TRUE;
+				/* group-addressed frames marked for the MAC go stale with the group key */
+				if (group_in_hw && MacAddr_isBcst(sta->cmn.mac_addr))
+					rtw_tx_key_group_leave_hw(sta);
 			}
 		}
 		_exit_critical_bh(&stapriv->sta_hash_lock, &irqL);
