@@ -436,51 +436,55 @@ void rtw_mfree_sta_priv_lock(struct	sta_priv *pstapriv)
 
 }
 
+/*
+ * Final teardown of the station pool, before its memory goes: every station
+ * ever allocated from it, still hashed or back on the free queue, has its TX
+ * queue work canceled and its timers shut down. rtw_free_stainfo() cancels a
+ * station's timers when it frees the station, but a frame the RX walk had
+ * already matched to it can arm its reorder timer again after that, and
+ * nothing looked at a free station's timers before the pool went; the
+ * station's ADDBA and SA Query timers were not canceled here at all.
+ *
+ * Process context, after whatever arms a station timer is stopped (the RX
+ * path, the command thread, the xmit tasklet). No lock is held: a reorder
+ * timer callback can take sta_hash_lock (AP forwarding looks up the
+ * destination station under the reorder queue lock). A station never
+ * allocated is still zero and skipped: its timers and work were never set up.
+ */
+void rtw_stainfo_shutdown_all(struct sta_priv *pstapriv)
+{
+	struct sta_info *psta;
+	int i, tid;
+
+	if (!pstapriv->pstainfo_buf)
+		return;
+
+	for (i = 0; i < NUM_STA; i++) {
+		psta = (struct sta_info *)pstapriv->pstainfo_buf + i;
+
+		if (psta->tx_q_work.func)
+			_cancel_workitem_sync(&psta->tx_q_work);
+
+		_shutdown_timer(&psta->addba_retry_timer);
+#ifdef CONFIG_IEEE80211W
+		_shutdown_timer(&psta->dot11w_expire_timer);
+#endif
+#ifdef CONFIG_TDLS
+		if (psta->TPK_timer.function)
+			rtw_cancel_tdls_timer(psta);
+#endif
+		for (tid = 0; tid < TID_NUM; tid++)
+			_shutdown_timer(&psta->recvreorder_ctrl[tid].reordering_ctrl_timer);
+	}
+}
+
 u32	_rtw_free_sta_priv(struct	sta_priv *pstapriv)
 {
-	_irqL	irqL;
-	_list	*phead, *plist;
-	struct sta_info *psta = NULL;
-	struct recv_reorder_ctrl *preorder_ctrl;
 	int	index;
-	u8 sta_num = 0;
-	u8 sta_list[NUM_STA];
-	int stainfo_offset;
 
 	if (pstapriv) {
 
-		/*
-		 * Delete all reordering_ctrl_timer. The timer callback can take
-		 * sta_hash_lock (AP forwarding looks up the destination station
-		 * under the reorder queue lock), so collect the stations under
-		 * the lock and cancel their timers synchronously after it.
-		 */
-		_enter_critical_bh(&pstapriv->sta_hash_lock, &irqL);
-		for (index = 0; index < NUM_STA; index++) {
-			phead = &(pstapriv->sta_hash[index]);
-			plist = get_next(phead);
-
-			while ((rtw_end_of_queue_search(phead, plist)) == _FALSE) {
-				psta = LIST_CONTAINOR(plist, struct sta_info , hash_list);
-				plist = get_next(plist);
-
-				stainfo_offset = rtw_stainfo_offset(pstapriv, psta);
-				if (stainfo_offset_valid(stainfo_offset) && sta_num < NUM_STA)
-					sta_list[sta_num++] = stainfo_offset;
-			}
-		}
-		_exit_critical_bh(&pstapriv->sta_hash_lock, &irqL);
-
-		for (index = 0; index < sta_num; index++) {
-			int i;
-
-			psta = rtw_get_stainfo_by_offset(pstapriv, sta_list[index]);
-			for (i = 0; i < 16 ; i++) {
-				preorder_ctrl = &psta->recvreorder_ctrl[i];
-				_cancel_timer_ex(&preorder_ctrl->reordering_ctrl_timer);
-			}
-		}
-		/*===============================*/
+		rtw_stainfo_shutdown_all(pstapriv);
 
 		rtw_mfree_sta_priv_lock(pstapriv);
 

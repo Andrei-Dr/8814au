@@ -569,6 +569,24 @@ __inline static void _cancel_timer(_timer *ptimer, u8 *bcancelled)
 #endif
 }
 
+/*
+ * Final teardown, before the timer's memory is freed: wait out a running
+ * callback and leave the timer disarmed. From 6.2 the kernel also makes every
+ * later arm of it a no-op (timer_shutdown_sync()); before 6.2 the caller must
+ * have stopped whatever arms it. A timer that was never set up (its memory
+ * still zero) is skipped: lockdep and debugobjects reject a cancel of one.
+ */
+__inline static void _shutdown_timer(_timer *ptimer)
+{
+	if (!ptimer->function)
+		return;
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 2, 0))
+	timer_shutdown_sync(&ptimer->timer);
+#else
+	del_timer_sync(&ptimer->timer);
+#endif
+}
+
 static inline void _init_workitem(_workitem *pwork, void *pfunc, void *cntx)
 {
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 20))
