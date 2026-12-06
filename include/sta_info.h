@@ -333,6 +333,7 @@ struct sta_info {
 #endif /* CONFIG_GTK_OL */
 #ifdef CONFIG_IEEE80211W
 	_timer dot11w_expire_timer;
+	u32 sa_query_session;	/* the session dot11w_expire_timer was armed for */
 #endif /* CONFIG_IEEE80211W */
 
 	u8	bssrateset[16];
@@ -378,6 +379,7 @@ struct sta_info {
 
 	/* for A-MPDU TX, ADDBA timeout check	 */
 	_timer addba_retry_timer;
+	u32 addba_session;	/* the session addba_retry_timer was armed for */
 
 	/* for A-MPDU Rx reordering buffer control */
 	struct recv_reorder_ctrl recvreorder_ctrl[TID_NUM];
@@ -774,6 +776,10 @@ __inline static u32 wifi_mac_hash(const u8 *mac)
 
 extern u32	_rtw_init_sta_priv(struct sta_priv *pstapriv);
 void rtw_sta_session_restart(_adapter *padapter, struct sta_info *psta);
+bool rtw_sta_set_timer(_adapter *padapter, struct sta_info *psta, const u8 *addr,
+		       _timer *timer, u32 *session, u32 ms);
+/* for the handler of a timer armed with rtw_sta_set_timer(): the session it was armed for is still on */
+#define rtw_sta_timer_due(psta, armed_for) rtw_sta_session_same(READ_ONCE((psta)->session), armed_for)
 extern u32	_rtw_free_sta_priv(struct sta_priv *pstapriv);
 void rtw_stainfo_shutdown_all(struct sta_priv *pstapriv);
 

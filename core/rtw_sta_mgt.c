@@ -669,6 +669,36 @@ void rtw_sta_session_restart(_adapter *padapter, struct sta_info *psta)
 	_exit_critical_bh(&pstapriv->sta_hash_lock, &irqL);
 }
 
+/*
+ * Arm one of a station's own timers (ADDBA, SA Query). Under sta_hash_lock,
+ * and only while the entry is still hashed as the station of addr:
+ * rtw_free_stainfo() unhashes under that lock before it cancels the
+ * station's timers, so no timer is armed on an entry after that cancel, to
+ * fire on whoever is handed the entry next. The caller looked the station up
+ * a moment ago and may hold a pointer to an entry that has changed hands
+ * since; then nothing is armed.
+ *
+ * The session the timer is armed for goes to *session. The handler asks
+ * rtw_sta_timer_due() with it and does nothing for a session that is over:
+ * a station that associates again in its entry cancels nothing by itself.
+ */
+bool rtw_sta_set_timer(_adapter *padapter, struct sta_info *psta, const u8 *addr,
+		       _timer *timer, u32 *session, u32 ms)
+{
+	struct sta_priv *pstapriv = &padapter->stapriv;
+	_irqL irqL;
+	bool there;
+
+	_enter_critical_bh(&pstapriv->sta_hash_lock, &irqL);
+	there = rtw_get_stainfo_locked(pstapriv, addr) == psta;
+	if (there) {
+		*session = psta->session;
+		_set_timer(timer, ms);
+	}
+	_exit_critical_bh(&pstapriv->sta_hash_lock, &irqL);
+	return there;
+}
+
 /* struct	sta_info *rtw_alloc_stainfo(_queue *pfree_sta_queue, unsigned char *hwaddr) */
 struct	sta_info *rtw_alloc_stainfo(struct	sta_priv *pstapriv, const u8 *hwaddr)
 {

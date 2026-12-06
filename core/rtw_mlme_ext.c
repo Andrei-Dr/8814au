@@ -10087,7 +10087,8 @@ void issue_action_SA_Query(_adapter *padapter, unsigned char *raddr, unsigned ch
 			psta = rtw_get_stainfo(pstapriv, pwlanhdr->addr1);
 			if (psta != NULL) {
 				/* RTW_INFO("%s, %d, set dot11w_expire_timer\n", __func__, __LINE__); */
-				_set_timer(&psta->dot11w_expire_timer, 1000);
+				rtw_sta_set_timer(padapter, psta, pwlanhdr->addr1,
+					&psta->dot11w_expire_timer, &psta->sa_query_session, 1000);
 			}
 		}
 		break;
@@ -13325,6 +13326,10 @@ void addba_timer_hdl(void *ctx)
 	if (!psta)
 		return;
 
+	/* armed for an association that is over: the entry is free or another station's */
+	if (!rtw_sta_timer_due(psta, psta->addba_session))
+		return;
+
 	phtpriv = &psta->htpriv;
 
 	if ((phtpriv->ht_option == _TRUE) && (phtpriv->ampdu_enable == _TRUE)) {
@@ -13409,6 +13414,14 @@ void sa_query_timer_hdl(void *ctx)
 	_irqL irqL;
 	struct sta_priv *pstapriv = &padapter->stapriv;
 	struct mlme_priv *pmlmepriv = &padapter->mlmepriv;
+
+	/*
+	 * Armed for an association that is over: the entry is free, or its
+	 * station (the same peer or another) has associated since. The
+	 * timeout would disconnect a link the query was never sent on.
+	 */
+	if (!rtw_sta_timer_due(psta, psta->sa_query_session))
+		return;
 
 	if (check_fwstate(pmlmepriv, WIFI_STATION_STATE) == _TRUE &&
 	    check_fwstate(pmlmepriv, _FW_LINKED) == _TRUE)
@@ -15942,14 +15955,16 @@ u8 add_ba_hdl(_adapter *padapter, unsigned char *pbuf)
 		/* pmlmeinfo->candidate_tid_bitmap |= (0x1 << pparm->tid);		 */
 		/* psta->htpriv.candidate_tid_bitmap |= BIT(pparm->tid); */
 		issue_addba_req(padapter, pparm->addr, (u8)pparm->tid);
-		_set_timer(&psta->addba_retry_timer, ADDBA_TO);
+		rtw_sta_set_timer(padapter, psta, pparm->addr,
+			&psta->addba_retry_timer, &psta->addba_session, ADDBA_TO);
 	}
 #ifdef CONFIG_TDLS
 	else if ((psta->tdls_sta_state & TDLS_LINKED_STATE) &&
 		 (psta->htpriv.ht_option == _TRUE) &&
 		 (psta->htpriv.ampdu_enable == _TRUE)) {
 		issue_addba_req(padapter, pparm->addr, (u8)pparm->tid);
-		_set_timer(&psta->addba_retry_timer, ADDBA_TO);
+		rtw_sta_set_timer(padapter, psta, pparm->addr,
+			&psta->addba_retry_timer, &psta->addba_session, ADDBA_TO);
 	}
 #endif /* CONFIG */
 	else

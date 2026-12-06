@@ -588,7 +588,8 @@ void	expire_timeout_chk(_adapter *padapter)
 
 						issue_addba_req(padapter, psta->cmn.mac_addr, (u8)priority);
 
-						_set_timer(&psta->addba_retry_timer, ADDBA_TO);
+						rtw_sta_set_timer(padapter, psta, psta->cmn.mac_addr,
+							&psta->addba_retry_timer, &psta->addba_session, ADDBA_TO);
 
 						psta->keep_alive_trycnt++;
 
