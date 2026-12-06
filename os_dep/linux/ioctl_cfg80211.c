@@ -1325,6 +1325,7 @@ check_bss:
 		roam_info.resp_ie_len = pmlmepriv->assoc_rsp_len - sizeof(struct rtw_ieee80211_hdr_3addr) - 6;
 
 		cfg80211_roamed(padapter->pnetdev, &roam_info, GFP_ATOMIC);
+		pwdev_priv->cfg_link_up = true;
 		#else
 		cfg80211_roamed(padapter->pnetdev
 			#if LINUX_VERSION_CODE > KERNEL_VERSION(2, 6, 39) || defined(COMPAT_KERNEL_RELEASE)
@@ -1336,6 +1337,7 @@ check_bss:
 			, pmlmepriv->assoc_rsp + sizeof(struct rtw_ieee80211_hdr_3addr) + 6
 			, pmlmepriv->assoc_rsp_len - sizeof(struct rtw_ieee80211_hdr_3addr) - 6
 			, GFP_ATOMIC);
+		pwdev_priv->cfg_link_up = true;
 		#endif /*LINUX_VERSION_CODE >= KERNEL_VERSION(4, 12, 0)*/
 
 		RTW_INFO(FUNC_ADPT_FMT" call cfg80211_roamed\n", FUNC_ADPT_ARG(padapter));
@@ -1349,13 +1351,15 @@ check_bss:
 		RTW_INFO("pwdev->sme_state(b)=%d\n", pwdev->sme_state);
 		#endif
 
-		if (check_fwstate(pmlmepriv, WIFI_MONITOR_STATE) != _TRUE)
+		if (check_fwstate(pmlmepriv, WIFI_MONITOR_STATE) != _TRUE) {
 			rtw_cfg80211_connect_result(pwdev, cur_network->network.MacAddress
 				, pmlmepriv->assoc_req + sizeof(struct rtw_ieee80211_hdr_3addr) + 2
 				, pmlmepriv->assoc_req_len - sizeof(struct rtw_ieee80211_hdr_3addr) - 2
 				, pmlmepriv->assoc_rsp + sizeof(struct rtw_ieee80211_hdr_3addr) + 6
 				, pmlmepriv->assoc_rsp_len - sizeof(struct rtw_ieee80211_hdr_3addr) - 6
 				, WLAN_STATUS_SUCCESS, GFP_ATOMIC);
+			pwdev_priv->cfg_link_up = true;
+		}
 		#if LINUX_VERSION_CODE < KERNEL_VERSION(3, 11, 0) || defined(COMPAT_KERNEL_RELEASE)
 		RTW_INFO("pwdev->sme_state(a)=%d\n", pwdev->sme_state);
 		#endif
@@ -1405,6 +1409,46 @@ static void rtw_cfg80211_connect_failed(_adapter *padapter, u16 status,
 		FUNC_ADPT_ARG(padapter), status);
 	rtw_cfg80211_connect_result(pwdev, NULL, NULL, 0, NULL, 0,
 		status ? status : WLAN_STATUS_UNSPECIFIED_FAILURE, GFP_ATOMIC);
+}
+
+/*
+ * A connect on a linked station ends the old link with the disconnect event
+ * held back (RTW_CFG80211_BLOCK_DISCON_WHEN_CONNECT): cfg80211 would take the
+ * event for the end of the connect it has just started. When that connect
+ * then fails, cfg80211 may still believe in the old connection, and it then
+ * answers every later connect with -EALREADY without calling the driver. So
+ * the event is owed: send it once the connect has failed.
+ *
+ * after_result says how it failed:
+ *
+ * - false: the connect operation returned an error after it ended the old
+ *   link. No result follows, and no cfg80211 gives up a connection for an
+ *   operation that fails. The event is sent.
+ * - true: the join failed and the failed result has just been reported. A
+ *   cfg80211 that keeps wdev->connected (Linux 6.0 and later, and kernels
+ *   with that wireless stack backported) leaves the flag set when it takes a
+ *   failed result, so the event is sent. An older one drops the old BSS with
+ *   the failed result (__cfg80211_connect_result() clears current_bss before
+ *   it looks at the status), and its __cfg80211_disconnected() has no "not
+ *   connected" exit: the event would reach user space as a second disconnect
+ *   and delete the keys again. Nothing is sent there.
+ *
+ * The caller holds connect_req_lock.
+ */
+static void rtw_cfg80211_link_lost(_adapter *padapter, bool after_result)
+{
+	struct rtw_wdev_priv *pwdev_priv = adapter_wdev_data(padapter);
+
+	if (!pwdev_priv->cfg_link_up)
+		return;
+	pwdev_priv->cfg_link_up = false;
+
+	if (after_result && !RTW_WDEV_HAS_CONNECTED)
+		return;
+
+	RTW_INFO(FUNC_ADPT_FMT" call cfg80211_disconnected for the link the connect replaced\n",
+		FUNC_ADPT_ARG(padapter));
+	rtw_cfg80211_disconnected(padapter->rtw_wdev, 0, NULL, 0, 1, GFP_ATOMIC);
 }
 
 void rtw_cfg80211_indicate_disconnect(_adapter *padapter, u16 reason, u8 locally_generated)
@@ -1468,6 +1512,7 @@ void rtw_cfg80211_indicate_disconnect(_adapter *padapter, u16 reason, u8 locally
 		} else if (pwdev->sme_state == CFG80211_SME_CONNECTED) {
 			RTW_INFO(FUNC_ADPT_FMT" call cfg80211_disconnected, reason:%d\n", FUNC_ADPT_ARG(padapter), reason);
 			rtw_cfg80211_disconnected(pwdev, reason, NULL, 0, locally_generated, GFP_ATOMIC);
+			pwdev_priv->cfg_link_up = false;
 		}
 
 		RTW_INFO("pwdev->sme_state(a)=%d\n", pwdev->sme_state);
@@ -1475,9 +1520,11 @@ void rtw_cfg80211_indicate_disconnect(_adapter *padapter, u16 reason, u8 locally
 		if (pwdev_priv->connect_req) {
 			rtw_cfg80211_connect_failed(padapter, reason, join_timeout,
 				join_timeout_bssid);
+			rtw_cfg80211_link_lost(padapter, true);
 		} else {
 			RTW_INFO(FUNC_ADPT_FMT" call cfg80211_disconnected, reason:%d\n", FUNC_ADPT_ARG(padapter), reason);
 			rtw_cfg80211_disconnected(pwdev, reason, NULL, 0, locally_generated, GFP_ATOMIC);
+			pwdev_priv->cfg_link_up = false;
 
 			cfg80211_connect_result(padapter->pnetdev, NULL, NULL, 0, NULL, 0,
 				WLAN_STATUS_UNSPECIFIED_FAILURE, GFP_ATOMIC);
@@ -4387,6 +4434,7 @@ static int cfg80211_rtw_connect(struct wiphy *wiphy, struct net_device *ndev,
 	struct security_priv *psecuritypriv = &padapter->securitypriv;
 	struct rtw_wdev_priv *pwdev_priv = adapter_wdev_data(padapter);
 	struct mlme_priv *pmlmepriv = &(padapter->mlmepriv);
+	bool link_ended = false;
 	_irqL irqL;
 
 #if (RTW_CFG80211_BLOCK_STA_DISCON_EVENT & RTW_CFG80211_BLOCK_DISCON_WHEN_CONNECT)
@@ -4412,6 +4460,7 @@ static int cfg80211_rtw_connect(struct wiphy *wiphy, struct net_device *ndev,
 	if (check_fwstate(pmlmepriv, _FW_LINKED | _FW_UNDER_LINKING) == _TRUE) {
 
 		_rtw_disconnect(wiphy, ndev);
+		link_ended = true;
 		RTW_INFO("%s disconnect before connecting! fw_state=0x%x\n",
 			__FUNCTION__, pmlmepriv->fw_state);
 	}
@@ -4639,6 +4688,18 @@ exit:
 	rtw_wdev_set_not_indic_disco(pwdev_priv, 0);
 #endif
 
+	/*
+	 * No join was started, so no result will follow. If the old link was
+	 * ended above with its disconnect event held back, cfg80211 still
+	 * believes in it: say so now. Not while the driver roams: the roam
+	 * reports for itself, and cfg80211 must still be connected for that.
+	 */
+	if (ret < 0 && link_ended && rtw_to_roam(padapter) <= 0) {
+		_enter_critical_bh(&pwdev_priv->connect_req_lock, &irqL);
+		rtw_cfg80211_link_lost(padapter, false);
+		_exit_critical_bh(&pwdev_priv->connect_req_lock, &irqL);
+	}
+
 	return ret;
 }
 
@@ -4666,6 +4727,21 @@ static int cfg80211_rtw_disconnect(struct wiphy *wiphy, struct net_device *ndev,
 #if (RTW_CFG80211_BLOCK_STA_DISCON_EVENT & RTW_CFG80211_BLOCK_DISCON_WHEN_DISCONNECT)
 	rtw_wdev_set_not_indic_disco(adapter_wdev_data(padapter), 0);
 #endif
+
+	/*
+	 * cfg80211 asked for this disconnect: the link it knew of is over for
+	 * it, with the event (sent above, unless this kernel wants it held
+	 * back here) or without. Nothing is owed for it if a later connect
+	 * fails (rtw_cfg80211_link_lost()).
+	 */
+	{
+		struct rtw_wdev_priv *pwdev_priv = adapter_wdev_data(padapter);
+		_irqL irqL;
+
+		_enter_critical_bh(&pwdev_priv->connect_req_lock, &irqL);
+		pwdev_priv->cfg_link_up = false;
+		_exit_critical_bh(&pwdev_priv->connect_req_lock, &irqL);
+	}
 
 	RTW_INFO(FUNC_NDEV_FMT" return 0\n", FUNC_NDEV_ARG(ndev));
 	return 0;

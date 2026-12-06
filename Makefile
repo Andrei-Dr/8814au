@@ -2359,6 +2359,8 @@ ccflags-y += -DRTW_STOP_AP_HAS_LINK_ID=$(shell $(RTW_KAPI) op-has $(RTW_CFG80211
 ccflags-y += -DRTW_GET_CHANNEL_HAS_LINK_ID=$(shell $(RTW_KAPI) op-has $(RTW_CFG80211_H) get_channel link_id)
 ccflags-y += -DRTW_TDLS_MGMT_HAS_LINK_ID=$(shell $(RTW_KAPI) op-has $(RTW_CFG80211_H) tdls_mgmt link_id)
 ccflags-y += -DRTW_WDEV_HAS_LINKS=$(shell $(RTW_KAPI) struct-has $(RTW_CFG80211_H) wireless_dev 'links\[')
+# a failed connect result leaves the connection of before in place (mainline 6.0)
+ccflags-y += -DRTW_WDEV_HAS_CONNECTED=$(shell $(RTW_KAPI) struct-has $(RTW_CFG80211_H) wireless_dev ' connected[:;]')
 ccflags-y += -DRTW_CHANGE_BEACON_TAKES_AP_UPDATE=$(shell $(RTW_KAPI) op-has $(RTW_CFG80211_H) change_beacon cfg80211_ap_update)
 ccflags-y += -DRTW_ROC_HAS_RX_ADDR=$(shell $(RTW_KAPI) op-has $(RTW_CFG80211_H) remain_on_channel rx_addr)
 ccflags-y += -DRTW_ROC_COOKIE_BY_VALUE=$(shell $(RTW_KAPI) op-has $(RTW_CFG80211_H) remain_on_channel 'u64 cookie')

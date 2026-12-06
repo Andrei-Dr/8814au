@@ -158,6 +158,11 @@ struct rtw_wdev_priv {
 
 	struct cfg80211_connect_params *connect_req;
 	_lock connect_req_lock;
+	/*
+	 * cfg80211 was told of a connection (a connect result or a roam) and
+	 * not yet of its end. Under connect_req_lock.
+	 */
+	bool cfg_link_up;
 
 	struct net_device *pmon_ndev;/* for monitor interface */
 	char ifname_mon[IFNAMSIZ + 1]; /* interface name for monitor interface */
