@@ -68,6 +68,10 @@
 #define RTW_CH_SWITCH_NOTIFY_ARGS 2
 #endif
 #endif
+/* struct wireless_dev's mutex, which 6.7 folded into the wiphy mutex */
+#ifndef RTW_WDEV_HAS_MTX
+#define RTW_WDEV_HAS_MTX (LINUX_VERSION_CODE < KERNEL_VERSION(6, 7, 0))
+#endif
 #ifndef RTW_HAS_KTHREAD_COMPLETE_AND_EXIT
 #define RTW_HAS_KTHREAD_COMPLETE_AND_EXIT (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 17, 0))
 #endif

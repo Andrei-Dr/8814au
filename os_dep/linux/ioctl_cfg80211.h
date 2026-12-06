@@ -138,6 +138,8 @@ struct rtw_wdev_nego_info {
 		(nego_info)->conf_op_ch = 0; \
 	} while (0)
 
+#include <rtw_ch_switch_queue.h>
+
 struct rtw_wdev_priv {
 	struct wireless_dev *rtw_wdev;
 
@@ -183,6 +185,22 @@ struct rtw_wdev_priv {
 
 #ifdef CONFIG_CONCURRENT_MODE
 	ATOMIC_T switch_ch_to;
+#endif
+
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 5, 0))
+	/*
+	 * Channel switch events for cfg80211, queued by rtw_cfg80211_ch_switch_notify()
+	 * and handed over by ch_sw_work under the lock cfg80211 asserts: the wdev
+	 * mutex where struct wireless_dev has one, else the wiphy mutex, which
+	 * cfg80211 holds while a wiphy work runs.
+	 */
+	spinlock_t ch_sw_lock;
+	struct rtw_ch_sw_queue ch_sw_queue;
+#if RTW_WDEV_HAS_MTX
+	struct work_struct ch_sw_work;
+#else
+	struct wiphy_work ch_sw_work;
+#endif
 #endif
 
 #ifdef CONFIG_RTW_CFGVENDOR_RANDOM_MAC_OUI
@@ -413,6 +431,8 @@ void rtw_cfg80211_deinit_rfkill(struct wiphy *wiphy);
 
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 5, 0))
 u8 rtw_cfg80211_ch_switch_notify(_adapter *adapter, u8 ch, u8 bw, u8 offset, u8 ht, bool started);
+void rtw_cfg80211_ch_switch_notify_start(_adapter *adapter);
+void rtw_cfg80211_ch_switch_notify_stop(_adapter *adapter);
 #endif
 
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 26)) && (LINUX_VERSION_CODE < KERNEL_VERSION(4, 7, 0))

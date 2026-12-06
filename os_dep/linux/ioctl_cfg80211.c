@@ -408,70 +408,252 @@ static void rtw_get_chbw_from_nl80211_channel_type(struct ieee80211_channel *cha
 #endif /* (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 29)) */
 
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 5, 0))
-u8 rtw_cfg80211_ch_switch_notify(_adapter *adapter, u8 ch, u8 bw, u8 offset,
-	 u8 ht, bool started)
+/*
+ * Whether a done event still applies when the work runs. From 6.0,
+ * cfg80211_ch_switch_notify() WARNs for a station without a BSS and for the
+ * types that do not hold a channel of their own; this mirrors that switch
+ * (older kernels check less, or other types, and are not modeled). An AP or
+ * GO that stopped meanwhile (stop_ap ran first under the same lock) gets
+ * nothing: cfg80211 would store the channel of a BSS that is gone and tell
+ * user space about it. start_ap sets the beacon interval before it drops the
+ * lock, so the work always sees the AP it started.
+ */
+static bool rtw_cfg80211_ch_switch_done_allowed(struct wireless_dev *wdev)
 {
-	struct wiphy *wiphy = adapter_to_wiphy(adapter);
-	u8 ret = _SUCCESS;
+	switch (wdev->iftype) {
+	case NL80211_IFTYPE_AP:
+	case NL80211_IFTYPE_P2P_GO:
+#if RTW_WDEV_HAS_LINKS
+		return wdev->links[0].ap.beacon_interval != 0;
+#else
+		return wdev->beacon_interval != 0;
+#endif
+	case NL80211_IFTYPE_MESH_POINT:
+	case NL80211_IFTYPE_ADHOC:
+		return true;
+	case NL80211_IFTYPE_STATION:
+	case NL80211_IFTYPE_P2P_CLIENT:
+#if RTW_WDEV_HAS_LINKS
+		return wdev->links[0].client.current_bss != NULL;
+#else
+		return wdev->current_bss != NULL;
+#endif
+	default:
+		return false;
+	}
+}
 
+/* hand one event to cfg80211; the caller holds the lock it asserts */
+static void rtw_cfg80211_ch_switch_deliver(_adapter *adapter, struct net_device *ndev,
+	const struct rtw_ch_sw_ev *ev)
+{
+	struct wireless_dev *wdev = ndev->ieee80211_ptr;
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 8, 0))
 	struct cfg80211_chan_def chdef = {};
+#else
+	int freq;
+	enum nl80211_channel_type ctype;
+#endif
 
-	ret = rtw_chbw_to_cfg80211_chan_def(wiphy, &chdef, ch, bw, offset, ht);
-	if (ret != _SUCCESS)
-		goto exit;
+	/* cfg80211 drops the wdev on NETDEV_UNREGISTER, under this same lock */
+	if (ndev->reg_state != NETREG_REGISTERED)
+		return;
+
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 8, 0))
+	if (rtw_chbw_to_cfg80211_chan_def(wdev->wiphy, &chdef, ev->ch, ev->bw, ev->offset, ev->ht) != _SUCCESS)
+		return;
 
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 19, 0))
-	if (started) {
+	if (ev->started) {
 		/*
 		 * The arguments after chandef: (6.1+) link_id, count, (5.11+) quiet
 		 * (block-tx requested by the AP; this path runs for a station before
 		 * it connects, so false), (6.3 to 6.8) punct_bitmap.
 		 */
 #if RTW_CH_SWITCH_STARTED_NOTIFY_ARGS == 6
-		cfg80211_ch_switch_started_notify(adapter->pnetdev, &chdef, 0, 0, false, 0);
+		cfg80211_ch_switch_started_notify(ndev, &chdef, 0, 0, false, 0);
 #elif RTW_CH_SWITCH_STARTED_NOTIFY_ARGS == 5
-		cfg80211_ch_switch_started_notify(adapter->pnetdev, &chdef, 0, 0, false);
+		cfg80211_ch_switch_started_notify(ndev, &chdef, 0, 0, false);
 #elif RTW_CH_SWITCH_STARTED_NOTIFY_ARGS == 4
-		cfg80211_ch_switch_started_notify(adapter->pnetdev, &chdef, 0, false);
+		cfg80211_ch_switch_started_notify(ndev, &chdef, 0, false);
 #else
-		cfg80211_ch_switch_started_notify(adapter->pnetdev, &chdef, 0);
+		cfg80211_ch_switch_started_notify(ndev, &chdef, 0);
 #endif
-		goto exit;
+		return;
 	}
 #endif
-//
-//	if (!rtw_cfg80211_allow_ch_switch_notify(adapter))
-//		goto exit;
+
+	if (!rtw_cfg80211_ch_switch_done_allowed(wdev)) {
+		RTW_INFO(FUNC_ADPT_FMT" iftype:%d, drop the switch to ch:%u\n"
+			, FUNC_ADPT_ARG(adapter), wdev->iftype, ev->ch);
+		return;
+	}
 
 	/* (5.19.2+) link_id, (6.3 to 6.8) punct_bitmap */
 #if RTW_CH_SWITCH_NOTIFY_ARGS == 4
-	cfg80211_ch_switch_notify(adapter->pnetdev, &chdef, 0, 0);
+	cfg80211_ch_switch_notify(ndev, &chdef, 0, 0);
 #elif RTW_CH_SWITCH_NOTIFY_ARGS == 3
-	cfg80211_ch_switch_notify(adapter->pnetdev, &chdef, 0);
+	cfg80211_ch_switch_notify(ndev, &chdef, 0);
 #else
-	cfg80211_ch_switch_notify(adapter->pnetdev, &chdef);
+	cfg80211_ch_switch_notify(ndev, &chdef);
 #endif
 
 #else
-	int freq = rtw_ch2freq(ch);
-	enum nl80211_channel_type ctype;
+	freq = rtw_ch2freq(ev->ch);
+	if (!freq)
+		return;
 
-	if (!freq) {
-		ret = _FAIL;
-		goto exit;
+	if (!rtw_cfg80211_ch_switch_done_allowed(wdev))
+		return;
+
+	ctype = rtw_chbw_to_nl80211_channel_type(ev->ch, ev->bw, ev->offset, ev->ht);
+	cfg80211_ch_switch_notify(ndev, freq, ctype);
+#endif
+}
+
+static bool rtw_cfg80211_ch_switch_take(struct rtw_wdev_priv *pwdev_priv, struct rtw_ch_sw_ev *ev)
+{
+	bool got;
+
+	spin_lock_bh(&pwdev_priv->ch_sw_lock);
+	got = rtw_ch_sw_queue_take(&pwdev_priv->ch_sw_queue, ev);
+	spin_unlock_bh(&pwdev_priv->ch_sw_lock);
+
+	return got;
+}
+
+/*
+ * Hand every queued event over. Without the wdev mutex (6.7+) this runs as a
+ * wiphy work, so cfg80211 already holds the wiphy mutex.
+ */
+static void rtw_cfg80211_ch_switch_run(struct rtw_wdev_priv *pwdev_priv)
+{
+	_adapter *adapter = pwdev_priv->padapter;
+	struct net_device *ndev = adapter->pnetdev;
+	struct wireless_dev *wdev = ndev ? ndev->ieee80211_ptr : NULL;
+	struct rtw_ch_sw_ev ev;
+
+	/* 3.14 to 6.6 assert the wdev mutex; up to 3.13 cfg80211_ch_switch_notify() takes it */
+#if RTW_WDEV_HAS_MTX && (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 14, 0))
+	if (wdev)
+		mutex_lock(&wdev->mtx);
+#endif
+
+	while (rtw_cfg80211_ch_switch_take(pwdev_priv, &ev)) {
+		if (wdev)
+			rtw_cfg80211_ch_switch_deliver(adapter, ndev, &ev);
 	}
 
-	ctype = rtw_chbw_to_nl80211_channel_type(ch, bw, offset, ht);
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 19, 2))
-	cfg80211_ch_switch_notify(adapter->pnetdev, freq, ctype, 0);
-#else
-	cfg80211_ch_switch_notify(adapter->pnetdev, freq, ctype);
+#if RTW_WDEV_HAS_MTX && (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 14, 0))
+	if (wdev)
+		mutex_unlock(&wdev->mtx);
 #endif
+}
+
+#if RTW_WDEV_HAS_MTX
+static void rtw_cfg80211_ch_switch_work(struct work_struct *work)
+{
+	rtw_cfg80211_ch_switch_run(container_of(work, struct rtw_wdev_priv, ch_sw_work));
+}
+#else
+/* cfg80211 runs a wiphy work with the wiphy mutex held */
+static void rtw_cfg80211_ch_switch_work(struct wiphy *wiphy, struct wiphy_work *work)
+{
+	rtw_cfg80211_ch_switch_run(container_of(work, struct rtw_wdev_priv, ch_sw_work));
+}
 #endif
 
-exit:
-	return ret;
+static void rtw_cfg80211_ch_switch_notify_init(struct rtw_wdev_priv *pwdev_priv)
+{
+	spin_lock_init(&pwdev_priv->ch_sw_lock);
+	/* closed until rtw_os_ndev_register() has registered the netdev */
+	rtw_ch_sw_queue_init(&pwdev_priv->ch_sw_queue);
+#if RTW_WDEV_HAS_MTX
+	INIT_WORK(&pwdev_priv->ch_sw_work, rtw_cfg80211_ch_switch_work);
+#else
+	wiphy_work_init(&pwdev_priv->ch_sw_work, rtw_cfg80211_ch_switch_work);
+#endif
+}
+
+/* take events: the netdev is registered, so cfg80211 knows the wdev */
+void rtw_cfg80211_ch_switch_notify_start(_adapter *adapter)
+{
+	struct rtw_wdev_priv *pwdev_priv = adapter_wdev_data(adapter);
+
+	spin_lock_bh(&pwdev_priv->ch_sw_lock);
+	rtw_ch_sw_queue_start(&pwdev_priv->ch_sw_queue);
+	spin_unlock_bh(&pwdev_priv->ch_sw_lock);
+}
+
+/*
+ * Before the netdev is unregistered: drop the queued events, refuse new ones
+ * (the command thread still runs), and make sure no work delivers one later.
+ */
+void rtw_cfg80211_ch_switch_notify_stop(_adapter *adapter)
+{
+	struct rtw_wdev_priv *pwdev_priv = adapter_wdev_data(adapter);
+#if !RTW_WDEV_HAS_MTX
+	struct dvobj_priv *dvobj = adapter_to_dvobj(adapter);
+#endif
+
+	spin_lock_bh(&pwdev_priv->ch_sw_lock);
+	rtw_ch_sw_queue_stop(&pwdev_priv->ch_sw_queue);
+	spin_unlock_bh(&pwdev_priv->ch_sw_lock);
+
+#if RTW_WDEV_HAS_MTX
+	/* the work takes only the wdev mutex, which no caller of this holds */
+	cancel_work_sync(&pwdev_priv->ch_sw_work);
+#else
+	/*
+	 * wiphy_work_cancel() wants the wiphy mutex. The del_virtual_intf op holds
+	 * it (single-wiphy builds), and must cancel: the adapter goes back to the
+	 * pool, and its next rtw_wdev_alloc() runs wiphy_work_init() on this work,
+	 * which would corrupt the wiphy's work list if the work were still queued.
+	 * Anywhere else the work may stay queued with nothing to deliver:
+	 * wiphy_unregister() runs it, under the mutex, before the adapter is freed.
+	 */
+	if (!rtw_rtnl_lock_needed(dvobj) && dvobj->rtnl_holder_has_wiphy)
+		wiphy_work_cancel(adapter_to_wiphy(adapter), &pwdev_priv->ch_sw_work);
+#endif
+}
+
+/*
+ * Tell cfg80211 that the channel is changing (@started) or has changed. The
+ * callers run on the command thread, or in a cfg80211 op, with or without
+ * the lock cfg80211 asserts, and an op holding it may be waiting for the
+ * command thread (start_ap: rtw_startbss_cmd() with RTW_CMDF_WAIT_ACK), so
+ * the event is queued and handed over by ch_sw_work under that lock.
+ */
+u8 rtw_cfg80211_ch_switch_notify(_adapter *adapter, u8 ch, u8 bw, u8 offset,
+	 u8 ht, bool started)
+{
+	struct rtw_wdev_priv *pwdev_priv = adapter_wdev_data(adapter);
+	struct rtw_ch_sw_ev ev = {
+		.ch = ch,
+		.bw = bw,
+		.offset = offset,
+		.ht = ht,
+		.started = started,
+	};
+	bool queued, dropped;
+
+	spin_lock_bh(&pwdev_priv->ch_sw_lock);
+	queued = rtw_ch_sw_queue_put(&pwdev_priv->ch_sw_queue, &ev, &dropped);
+	/* under the lock: once stopped, nothing queues the work again */
+	if (queued) {
+#if RTW_WDEV_HAS_MTX
+		schedule_work(&pwdev_priv->ch_sw_work);
+#else
+		wiphy_work_queue(adapter_to_wiphy(adapter), &pwdev_priv->ch_sw_work);
+#endif
+	}
+	spin_unlock_bh(&pwdev_priv->ch_sw_lock);
+
+	if (dropped)
+		RTW_INFO(FUNC_ADPT_FMT" channel switch events pile up, dropped the oldest\n"
+			, FUNC_ADPT_ARG(adapter));
+
+	return queued ? _SUCCESS : _FAIL;
 }
 #endif /* (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 5, 0)) */
 
@@ -10550,6 +10732,10 @@ int rtw_wdev_alloc(_adapter *padapter, struct wiphy *wiphy)
 
 #ifdef CONFIG_CONCURRENT_MODE
 	ATOMIC_SET(&pwdev_priv->switch_ch_to, 1);
+#endif
+
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 5, 0))
+	rtw_cfg80211_ch_switch_notify_init(pwdev_priv);
 #endif
 
 #ifdef CONFIG_RTW_CFGVEDNOR_RSSIMONITOR

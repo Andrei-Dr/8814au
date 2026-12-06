@@ -2114,10 +2114,15 @@ int rtw_os_ndev_register(_adapter *adapter, const char *name)
 	else
 		ret = (register_netdevice(ndev) == 0) ? _SUCCESS : _FAIL;
 
-	if (ret == _SUCCESS)
+	if (ret == _SUCCESS) {
 		adapter->registered = 1;
-	else
+#if defined(CONFIG_IOCTL_CFG80211) && (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 5, 0))
+		/* channel switch events from here on; rtw_os_ndev_unregister() stops them */
+		rtw_cfg80211_ch_switch_notify_start(adapter);
+#endif
+	} else {
 		RTW_INFO(FUNC_NDEV_FMT" if%d Failed!\n", FUNC_NDEV_ARG(ndev), (adapter->iface_id + 1));
+	}
 
 #if defined(CONFIG_IOCTL_CFG80211)
 	if (ret != _SUCCESS) {
@@ -2145,6 +2150,11 @@ void rtw_os_ndev_unregister(_adapter *adapter)
 		return;
 
 	adapter->ndev_unregistering = 1;
+
+#if defined(CONFIG_IOCTL_CFG80211) && (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 5, 0))
+	/* no channel switch event for a netdev that cfg80211 is about to drop */
+	rtw_cfg80211_ch_switch_notify_stop(adapter);
+#endif
 
 	netdev = adapter->pnetdev;
 

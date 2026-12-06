@@ -2341,6 +2341,7 @@ ccflags-y += -DRTW_HAS_UPDATE_MGMT_FRAME_REGISTRATIONS=$(shell $(RTW_KAPI) has $
 ccflags-y += -DRTW_HAS_CFG80211_CONNECT_TIMEOUT=$(shell $(RTW_KAPI) has $(RTW_CFG80211_H) 'nl80211_timeout_reason')
 ccflags-y += -DRTW_CH_SWITCH_STARTED_NOTIFY_ARGS=$(shell $(RTW_KAPI) fn-args $(RTW_CFG80211_H) cfg80211_ch_switch_started_notify)
 ccflags-y += -DRTW_CH_SWITCH_NOTIFY_ARGS=$(shell $(RTW_KAPI) fn-args $(RTW_CFG80211_H) cfg80211_ch_switch_notify)
+ccflags-y += -DRTW_WDEV_HAS_MTX=$(shell $(RTW_KAPI) struct-has $(RTW_CFG80211_H) wireless_dev 'struct mutex mtx;')
 ccflags-y += -DRTW_KEY_OPS_HAVE_LINK_ID=$(shell $(RTW_KAPI) op-has $(RTW_CFG80211_H) add_key link_id)
 ccflags-y += -DRTW_STOP_AP_HAS_LINK_ID=$(shell $(RTW_KAPI) op-has $(RTW_CFG80211_H) stop_ap link_id)
 ccflags-y += -DRTW_GET_CHANNEL_HAS_LINK_ID=$(shell $(RTW_KAPI) op-has $(RTW_CFG80211_H) get_channel link_id)
