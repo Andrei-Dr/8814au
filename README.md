@@ -234,6 +234,9 @@ Every measured change on the main branch that the test log compares within one s
   switch in the tree instead: add the line `ccflags-y += -Wno-return-type` to the top of the Makefile before running
   `install-driver.sh`, which copies the tree to `/usr/src`; DKMS builds from that copy, also for later kernels.
 - Builds with the non-default `CONFIG_TDLS=y` or `CONFIG_RTW_WIFI_HAL=y` are not verified on new kernels.
+- The driver's own wireless extensions handlers are compiled out by default: `iwconfig` works through the kernel's
+  cfg80211 compatibility layer (`CONFIG_CFG80211_WEXT`); `iwpriv` commands need `CONFIG_RTW_LEGACY_IOCTL = y` in
+  the Makefile.
 
 ---
 
