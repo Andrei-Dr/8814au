@@ -177,6 +177,8 @@ struct rtw_wdev_priv {
 
 	/* report mgmt_frame registered */
 	u16 report_mgmt;
+	/* registrations per management subtype, before 5.8 (mgmt_frame_register) */
+	u8 report_mgmt_regs[16];
 
 	u8 is_mgmt_tx;
 	u16 mgmt_tx_cookie;
@@ -294,6 +296,15 @@ struct rtw_wiphy_data {
 #define SET_CFG80211_REPORT_MGMT(w, t, v) (w->report_mgmt |= BIT(t >> 4))
 #define CLR_CFG80211_REPORT_MGMT(w, t, v) (w->report_mgmt &= (~BIT(t >> 4)))
 #define GET_CFG80211_REPORT_MGMT(w, t) ((w->report_mgmt & BIT(t >> 4)) > 0)
+
+/*
+ * The management frame subtypes handed to user space while it is registered
+ * for them (report_mgmt, kept by the frame registration op): authentication
+ * frames, which carry SAE (OnAuth() as an AP, OnAuthClient() as a station).
+ * Not probe requests: report_mgmt also decides whether P2P answers those in
+ * the driver or hands them to user space.
+ */
+#define RTW_CFG80211_REPORT_MGMT_STYPES BIT(IEEE80211_STYPE_AUTH >> 4)
 
 struct wiphy *rtw_wiphy_alloc(_adapter *padapter, struct device *dev);
 void rtw_wiphy_free(struct wiphy *wiphy);

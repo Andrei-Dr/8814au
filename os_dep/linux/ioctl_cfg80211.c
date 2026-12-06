@@ -8045,9 +8045,44 @@ static void cfg80211_rtw_mgmt_frame_register(struct wiphy *wiphy,
 	adapter = (_adapter *)rtw_netdev_priv(ndev);
 	pwdev_priv = adapter_wdev_data(adapter);
 
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 6, 0))
+	/* a monitor interface's netdev leads to its parent adapter: its registrations are not the parent's */
+	if (wdev != adapter->rtw_wdev)
+		goto exit;
+#endif
+
+#if RTW_HAS_UPDATE_MGMT_FRAME_REGISTRATIONS
 #ifdef CONFIG_DEBUG_CFG80211
-	RTW_INFO(FUNC_ADPT_FMT" frame_type:%x, reg:%d\n", FUNC_ADPT_ARG(adapter),
-		frame_type, reg);
+	RTW_INFO(FUNC_ADPT_FMT" interface_stypes:0x%x\n", FUNC_ADPT_ARG(adapter),
+		upd->interface_stypes);
+#endif
+	/* every subtype registered on this interface, each time one comes or goes */
+	pwdev_priv->report_mgmt = upd->interface_stypes & RTW_CFG80211_REPORT_MGMT_STYPES;
+#else
+	{
+		u8 i = (frame_type & IEEE80211_FCTL_STYPE) >> 4;
+
+#ifdef CONFIG_DEBUG_CFG80211
+		RTW_INFO(FUNC_ADPT_FMT" frame_type:%x, reg:%d\n", FUNC_ADPT_ARG(adapter),
+			frame_type, reg);
+#endif
+		/*
+		 * One call per registration made and per registration gone, both
+		 * under RTNL (from 4.4). A subtype can have several on one interface
+		 * (wpa_supplicant 2.11 registers authentication frames once for
+		 * SAE and once for PASN): it is reported while any stands.
+		 */
+		if (!(BIT(i) & RTW_CFG80211_REPORT_MGMT_STYPES))
+			goto exit;
+		if (reg)
+			pwdev_priv->report_mgmt_regs[i]++;
+		else if (pwdev_priv->report_mgmt_regs[i])
+			pwdev_priv->report_mgmt_regs[i]--;
+		if (pwdev_priv->report_mgmt_regs[i])
+			pwdev_priv->report_mgmt |= BIT(i);
+		else
+			pwdev_priv->report_mgmt &= ~BIT(i);
+	}
 #endif
 
 exit:
