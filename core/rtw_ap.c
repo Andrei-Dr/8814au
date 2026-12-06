@@ -1996,10 +1996,13 @@ int rtw_check_beacon_data(_adapter *padapter, u8 *pbuf,  int len)
 	/* pbss_network->Configuration.BeaconPeriod = le16_to_cpu(*(unsigned short*)p); */
 	pbss_network->Configuration.BeaconPeriod = RTW_GET_LE16(p);
 
-	/* capability */
-	/* cap = *(unsigned short *)rtw_get_capability_from_ie(ie); */
-	/* cap = le16_to_cpu(cap); */
-	cap = RTW_GET_LE16(ie);
+	/*
+	 * The capability field: behind the timestamp and the beacon interval.
+	 * Read from the start of the fixed fields, as it was, it was the
+	 * first two bytes of the timestamp, which user space sends as 0, so
+	 * the stored network never had Privacy set.
+	 */
+	cap = RTW_GET_LE16(rtw_get_capability_from_ie(ie));
 
 	/* SSID */
 	p = rtw_get_ie(ie + _BEACON_IE_OFFSET_, _SSID_IE_, &ie_len, (pbss_network->IELength - _BEACON_IE_OFFSET_));
