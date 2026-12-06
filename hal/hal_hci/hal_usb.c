@@ -155,6 +155,13 @@ void usb_free_recv_priv(_adapter *padapter, u16 ini_in_buf_sz)
 	struct recv_buf *precvbuf;
 	struct recv_priv	*precvpriv = &padapter->recvpriv;
 
+#ifdef PLATFORM_LINUX
+	/*
+	 * The walk it runs uses the recv_bufs freed below. The RX stop kills it
+	 * only in the skb-based build (usb_rx_urb_quiesce()).
+	 */
+	tasklet_kill(&precvpriv->recv_tasklet);
+#endif
 #ifdef CONFIG_RTW_RX_URB_RECOVERY
 	/* the retry work touches the recv_bufs freed below; func is NULL if init never ran */
 	if (precvpriv->rx_urb_retry_work.work.func)
