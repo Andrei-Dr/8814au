@@ -3036,8 +3036,94 @@ void rtw_cancel_all_timer(_adapter *padapter)
 #endif
 }
 
+/*
+ * Final teardown, right before the adapter's memory starts to go: no timer of
+ * the adapter, its stations, its HAL data or (primary) the device object may
+ * stay pending past this point. A pending one fires into freed memory, after
+ * the module text may be gone too. rtw_cancel_all_timer() runs at every stop
+ * (unload, IPS, suspend) and leaves out timers that only a link arms, and
+ * contexts that arm timers still ran after it.
+ *
+ * Every context that arms a timer is stopped first: rtw_dev_unload() stopped
+ * the RX path and the command thread; here the stations' TX queue works go
+ * (rtw_stainfo_shutdown_all(), which also shuts down the station timers), then
+ * the xmit tasklet that those works kick. Then every timer is shut down. The
+ * device object's timers call into the primary adapter, so they go with it.
+ */
+static void rtw_shutdown_all_timer(_adapter *padapter)
+{
+	struct mlme_priv *pmlmepriv = &padapter->mlmepriv;
+	struct mlme_ext_priv *pmlmeext = &padapter->mlmeextpriv;
+	struct dvobj_priv *dvobj = adapter_to_dvobj(padapter);
+	struct pwrctrl_priv *pwrctl = adapter_to_pwrctl(padapter);
+
+	rtw_stainfo_shutdown_all(&padapter->stapriv);
+	tasklet_kill(&padapter->xmitpriv.xmit_tasklet);
+
+	_shutdown_timer(&pmlmepriv->assoc_timer);
+	_shutdown_timer(&pmlmepriv->scan_to_timer);
+#ifdef CONFIG_SET_SCAN_DENY_TIMER
+	_shutdown_timer(&pmlmepriv->set_scan_deny_timer);
+#endif
+	_shutdown_timer(&pmlmeext->survey_timer);
+	_shutdown_timer(&pmlmeext->link_timer);
+#ifdef CONFIG_RTW_80211R
+	_shutdown_timer(&pmlmeext->ft_link_timer);
+	_shutdown_timer(&pmlmeext->ft_roam_timer);
+#endif
+#ifdef CONFIG_RTW_REPEATER_SON
+	_shutdown_timer(&pmlmeext->rson_scan_timer);
+#endif
+#ifdef CONFIG_NEW_SIGNAL_STAT_PROCESS
+	_shutdown_timer(&padapter->recvpriv.signal_stat_timer);
+#endif
+#ifdef CONFIG_TX_AMSDU
+	_shutdown_timer(&padapter->xmitpriv.amsdu_bk_timer);
+	_shutdown_timer(&padapter->xmitpriv.amsdu_be_timer);
+	_shutdown_timer(&padapter->xmitpriv.amsdu_vo_timer);
+	_shutdown_timer(&padapter->xmitpriv.amsdu_vi_timer);
+#endif
+#ifdef CONFIG_P2P
+	/* rtw_free_drv_sw() canceled three of these, and only with P2P on */
+	_shutdown_timer(&padapter->wdinfo.find_phase_timer);
+	_shutdown_timer(&padapter->wdinfo.restore_p2p_state_timer);
+	_shutdown_timer(&padapter->wdinfo.pre_tx_scan_timer);
+	_shutdown_timer(&padapter->wdinfo.reset_ch_sitesurvey);
+	_shutdown_timer(&padapter->wdinfo.reset_ch_sitesurvey2);
+#ifdef CONFIG_CONCURRENT_MODE
+	_shutdown_timer(&padapter->wdinfo.ap_p2p_switch_timer);
+#endif
+#ifdef CONFIG_IOCTL_CFG80211
+	_shutdown_timer(&padapter->cfg80211_wdinfo.remain_on_ch_timer);
+#endif
+#endif /* CONFIG_P2P */
+
+	if (!is_primary_adapter(padapter))
+		return;
+
+	/* the HAL data is the primary's: its LED and phydm timers, canceled again */
+#ifdef CONFIG_RTW_SW_LED
+	rtw_hal_sw_led_deinit(padapter);
+#endif
+	rtw_hal_dm_deinit(padapter);
+
+	_shutdown_timer(&dvobj->dynamic_chk_timer);
+	_shutdown_timer(&dvobj->periodic_tsf_update_end_timer);
+#ifdef CONFIG_SWTIMER_BASED_TXBCN
+	_shutdown_timer(&dvobj->txbcn_timer);
+#endif
+#ifdef CONFIG_DFS_MASTER
+	_shutdown_timer(&adapter_to_rfctl(padapter)->radar_detect_timer);
+#endif
+	_shutdown_timer(&pwrctl->pwr_state_check_timer);
+#if defined(CONFIG_LPS_LCLK) && defined(CONFIG_LPS_RPWM_TIMER)
+	_shutdown_timer(&pwrctl->pwr_rpwm_timer);
+#endif
+}
+
 u8 rtw_free_drv_sw(_adapter *padapter)
 {
+	rtw_shutdown_all_timer(padapter);
 
 #ifdef CONFIG_WAPI_SUPPORT
 	rtw_wapi_free(padapter);
