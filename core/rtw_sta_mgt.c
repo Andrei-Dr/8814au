@@ -470,8 +470,15 @@ void rtw_stainfo_shutdown_all(struct sta_priv *pstapriv)
 		_shutdown_timer(&psta->dot11w_expire_timer);
 #endif
 #ifdef CONFIG_TDLS
-		if (psta->TPK_timer.function)
-			rtw_cancel_tdls_timer(psta);
+		_shutdown_timer(&psta->TPK_timer);
+#ifdef CONFIG_TDLS_CH_SW
+		_shutdown_timer(&psta->ch_sw_timer);
+		_shutdown_timer(&psta->delay_timer);
+		_shutdown_timer(&psta->stay_on_base_chnl_timer);
+		_shutdown_timer(&psta->ch_sw_monitor_timer);
+#endif
+		_shutdown_timer(&psta->handshake_timer);
+		_shutdown_timer(&psta->pti_timer);
 #endif
 		for (tid = 0; tid < TID_NUM; tid++)
 			_shutdown_timer(&psta->recvreorder_ctrl[tid].reordering_ctrl_timer);

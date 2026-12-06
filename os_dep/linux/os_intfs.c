@@ -3125,10 +3125,35 @@ static void rtw_shutdown_all_timer(_adapter *padapter)
 	_shutdown_timer(&padapter->cfg80211_wdinfo.remain_on_ch_timer);
 #endif
 #endif /* CONFIG_P2P */
+#ifdef CONFIG_RTW_80211K
+	_shutdown_timer(&padapter->rmpriv.rm_timer);
+#endif
+#ifdef CONFIG_RTW_WNM
+	_shutdown_timer(&pmlmepriv->nb_info.roam_scan_timer);
+#endif
+#ifdef CONFIG_RTW_MESH
+	/* the path timers queue mesh_work: the timers first */
+	_shutdown_timer(&padapter->mesh_path_timer);
+	_shutdown_timer(&padapter->mesh_path_root_timer);
+	_shutdown_timer(&padapter->mesh_atlm_param_req_timer);
+	if (padapter->mesh_work.func)
+		_cancel_workitem_sync(&padapter->mesh_work);
+#endif
+#if defined(CONFIG_MP_INCLUDED) && defined(CONFIG_RTL8723B)
+	_shutdown_timer(&padapter->mppriv.mpt_ctx.MPh2c_timeout_timer);
+#endif
+#ifdef CONFIG_PCI_TX_POLLING
+	_shutdown_timer(&padapter->xmitpriv.tx_poll_timer);
+#endif
+#ifdef RTK_DMP_PLATFORM
+	/* queued at link up and down (mlme_linux.c) and canceled nowhere else */
+	_cancel_workitem_sync(&pmlmepriv->Linkup_workitem);
+	_cancel_workitem_sync(&pmlmepriv->Linkdown_workitem);
+#endif
 
 	if (is_primary_adapter(padapter)) {
 		/* the HAL data is the primary's */
-#if defined(CONFIG_RTW_LED) && defined(CONFIG_RTW_SW_LED)
+#ifdef CONFIG_RTW_SW_LED
 		struct led_priv *ledpriv = adapter_to_led(padapter);
 
 		/*
@@ -3139,7 +3164,6 @@ static void rtw_shutdown_all_timer(_adapter *padapter)
 		_shutdown_timer(&ledpriv->SwLed0.BlinkTimer);
 		_shutdown_timer(&ledpriv->SwLed1.BlinkTimer);
 		_shutdown_timer(&ledpriv->SwLed2.BlinkTimer);
-#ifndef CONFIG_PCI_HCI
 		if (ledpriv->SwLed0.BlinkWorkItem.func)
 			_cancel_workitem_sync(&ledpriv->SwLed0.BlinkWorkItem);
 		if (ledpriv->SwLed1.BlinkWorkItem.func)
@@ -3147,9 +3171,13 @@ static void rtw_shutdown_all_timer(_adapter *padapter)
 		if (ledpriv->SwLed2.BlinkWorkItem.func)
 			_cancel_workitem_sync(&ledpriv->SwLed2.BlinkWorkItem);
 #endif
-#endif
 #ifdef PHYDM_BEAMFORMING_SUPPORT
 		_shutdown_timer(&GET_HAL_DATA(padapter)->odmpriv.beamforming_info.beamforming_timer);
+#endif
+#if defined(CONFIG_BEAMFORMING) && defined(RTW_BEAMFORMING_VERSION_2)
+		/* the sounding callback rearms itself and never checks RTW_CANNOT_RUN */
+		_shutdown_timer(&GET_BEAMFORM_INFO(padapter)->sounding_timer);
+		_shutdown_timer(&GET_BEAMFORM_INFO(padapter)->sounding_timeout_timer);
 #endif
 		/* phydm's other timers (features off for this chip) are canceled */
 		rtw_hal_dm_deinit(padapter);
