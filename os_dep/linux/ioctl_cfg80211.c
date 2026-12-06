@@ -6492,7 +6492,9 @@ static int	cfg80211_rtw_assoc(struct wiphy *wiphy, struct net_device *ndev,
 
 void rtw_cfg80211_external_auth_request(_adapter *padapter, union recv_frame *rframe)
 {
-	struct rtw_external_auth_params params;
+#if (KERNEL_VERSION(4, 17, 0) <= LINUX_VERSION_CODE)
+	struct cfg80211_external_auth_params params;
+#endif
 	struct wireless_dev *wdev = padapter->rtw_wdev;
 	struct net_device *netdev = wdev_to_ndev(wdev);
 	struct mlme_ext_priv *pmlmeext = &(padapter->mlmeextpriv);
@@ -6511,15 +6513,21 @@ void rtw_cfg80211_external_auth_request(_adapter *padapter, union recv_frame *rf
 #endif
 
 #if (KERNEL_VERSION(4, 17, 0) <= LINUX_VERSION_CODE)
-	params.action = EXTERNAL_AUTH_START;
+	/* zeroed: since 6.3 cfg80211 also sends mld_addr, unless it is all zero */
+	_rtw_memset(&params, 0, sizeof(params));
+	params.action = NL80211_EXTERNAL_AUTH_START;
 	_rtw_memcpy(params.bssid, get_my_bssid(&pmlmeinfo->network), ETH_ALEN);
 	params.ssid.ssid_len = pmlmeinfo->network.Ssid.SsidLength;
 	_rtw_memcpy(params.ssid.ssid, pmlmeinfo->network.Ssid.Ssid,
 		pmlmeinfo->network.Ssid.SsidLength);
+	/*
+	 * The SAE AKM suite with its bytes swapped, as the first external
+	 * authentication drivers sent it: wpa_supplicant 2.9 and 2.10 take only
+	 * this form (RSN_SELECTOR_GET() of the value), 2.11 takes both.
+	 */
 	params.key_mgmt_suite = 0x8ac0f00;
 
-	cfg80211_external_auth_request(netdev,
-		(struct cfg80211_external_auth_params *)&params, GFP_ATOMIC);
+	cfg80211_external_auth_request(netdev, &params, GFP_ATOMIC);
 #elif (KERNEL_VERSION(2, 6, 37) <= LINUX_VERSION_CODE)
 	set_frame_sub_type(frame, WIFI_AUTH);
 
@@ -10246,12 +10254,24 @@ int rtw_hostapd_acs_dump_survey(struct wiphy *wiphy, struct net_device *netdev, 
 int cfg80211_rtw_external_auth(struct wiphy *wiphy, struct net_device *dev,
 	struct cfg80211_external_auth_params *params)
 {
-	PADAPTER padapter = (_adapter *)rtw_netdev_priv(dev);
+	struct rtw_external_auth_params p;
 
 	RTW_INFO(FUNC_NDEV_FMT"\n", FUNC_NDEV_ARG(dev));
 
-	rtw_cfg80211_external_auth_status(wiphy, dev,
-		(struct rtw_external_auth_params *)params);
+	_rtw_memset(&p, 0, sizeof(p));
+	p.action = (enum external_auth_action)params->action;
+	_rtw_memcpy(p.bssid, params->bssid, ETH_ALEN);
+	p.ssid = params->ssid;
+	p.key_mgmt_suite = params->key_mgmt_suite;
+	p.status = params->status;
+#if RTW_EXT_AUTH_HAS_PMKID
+	if (params->pmkid) {
+		_rtw_memcpy(p.pmkid, params->pmkid, PMKID_LEN);
+		p.has_pmkid = _TRUE;
+	}
+#endif
+
+	rtw_cfg80211_external_auth_status(wiphy, dev, &p);
 
 	return 0;
 }
@@ -10287,9 +10307,8 @@ void rtw_cfg80211_external_auth_status(struct wiphy *wiphy, struct net_device *d
 		psta->state |= WIFI_FW_AUTH_SUCCESS;
 		psta->expire_to = padapter->stapriv.assoc_to;
 
-		/* ToDo: Kernel v5.1 pmkid is pointer */
-		/* RTW_INFO_DUMP("PMKID:", params->pmkid, PMKID_LEN); */
-		_rtw_set_pmksa(dev, params->bssid, params->pmkid);
+		if (params->has_pmkid)
+			_rtw_set_pmksa(dev, params->bssid, params->pmkid);
 
 		_enter_critical_bh(&psta->lock, &irqL);
 		if ((psta->auth_len != 0) && (psta->pauth_frame != NULL)) {

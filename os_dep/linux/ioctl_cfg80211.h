@@ -221,6 +221,13 @@ enum external_auth_action {
 	EXTERNAL_AUTH_ABORT,
 };
 
+/*
+ * The driver's copy of an external authentication's status, filled field by
+ * field from cfg80211's (cfg80211_rtw_external_auth()) or from the Android
+ * private command. It is not cfg80211_external_auth_params: there the PMKID
+ * is a pointer that may be NULL (5.1), and the struct has grown (mld_addr,
+ * 6.3).
+ */
 struct rtw_external_auth_params {
 	enum external_auth_action action;
 	u8 bssid[ETH_ALEN]__aligned(2);
@@ -228,6 +235,7 @@ struct rtw_external_auth_params {
 	unsigned int key_mgmt_suite;
 	u16 status;
 	u8 pmkid[PMKID_LEN];
+	bool has_pmkid;
 };
 
 bool rtw_cfg80211_is_connect_requested(_adapter *adapter);

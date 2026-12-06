@@ -16635,6 +16635,7 @@ void rtw_set_external_auth_status(_adapter *padapter,
 	params.key_mgmt_suite = RTW_GET_BE32((u8 *)data + 58);
 	params.status = RTW_GET_BE16((u8 *)data + 62);
 	_rtw_memcpy(&params.pmkid, (u8 *)data + 64, PMKID_LEN);
+	params.has_pmkid = _TRUE;
 
 	rtw_cfg80211_external_auth_status(wiphy, dev, &params);
 #endif /* CONFIG_IOCTL_CFG80211 */

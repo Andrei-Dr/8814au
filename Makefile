@@ -2339,6 +2339,7 @@ ccflags-y += -DRTW_GET_TX_POWER_HAS_RADIO_IDX=$(shell $(RTW_KAPI) op-has $(RTW_C
 ccflags-y += -DRTW_GET_TX_POWER_HAS_LINK_ID=$(shell $(RTW_KAPI) op-has $(RTW_CFG80211_H) get_tx_power link_id)
 ccflags-y += -DRTW_HAS_UPDATE_MGMT_FRAME_REGISTRATIONS=$(shell $(RTW_KAPI) has $(RTW_CFG80211_H) '[*]update_mgmt_frame_registrations')
 ccflags-y += -DRTW_HAS_CFG80211_CONNECT_TIMEOUT=$(shell $(RTW_KAPI) has $(RTW_CFG80211_H) 'nl80211_timeout_reason')
+ccflags-y += -DRTW_EXT_AUTH_HAS_PMKID=$(shell $(RTW_KAPI) struct-has $(RTW_CFG80211_H) cfg80211_external_auth_params pmkid)
 ccflags-y += -DRTW_CH_SWITCH_STARTED_NOTIFY_ARGS=$(shell $(RTW_KAPI) fn-args $(RTW_CFG80211_H) cfg80211_ch_switch_started_notify)
 ccflags-y += -DRTW_CH_SWITCH_NOTIFY_ARGS=$(shell $(RTW_KAPI) fn-args $(RTW_CFG80211_H) cfg80211_ch_switch_notify)
 ccflags-y += -DRTW_WDEV_HAS_MTX=$(shell $(RTW_KAPI) struct-has $(RTW_CFG80211_H) wireless_dev 'struct mutex mtx;')
