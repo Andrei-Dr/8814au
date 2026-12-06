@@ -5698,7 +5698,7 @@ static int cfg80211_rtw_start_ap(struct wiphy *wiphy, struct net_device *ndev,
 			rtw_cfg80211_set_mgnt_wpsp2pie(ndev, (char *)settings->beacon.proberesp_ies,
 				settings->beacon.proberesp_ies_len, 0x2/*PROBE_RESP*/);
 		}
-		if(settings->beacon.assocresp_ies && settings->beacon.assocresp_ies_len < 0) {
+		if(settings->beacon.assocresp_ies && settings->beacon.assocresp_ies_len > 0) {
 			rtw_cfg80211_set_mgnt_wpsp2pie(ndev, (char *)settings->beacon.assocresp_ies,
 				settings->beacon.assocresp_ies_len, 0x4/*ASSOC_RESP*/);
 		}
