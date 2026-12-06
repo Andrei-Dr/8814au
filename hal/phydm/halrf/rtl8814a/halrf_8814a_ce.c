@@ -458,7 +458,14 @@ boolean get_tssi_mode_tx_agc_bb_swing_offset(struct dm_struct *dm,
 			tx_agc_index = 0;
 			offset_vaule = ((~offset_vaule) + 1) & 0X1F;
 
-			if (tx_bb_swing_index >= (u8)offset_vaule)
+			/*
+			 * The subtraction below is from the default index, so
+			 * that is what has to cover the offset: tested against
+			 * the running index, a default below the offset wrapped
+			 * the u8 to 225 and above (the offset is at most 31),
+			 * past every swing table.
+			 */
+			if (cali_info->default_ofdm_index >= (u8)offset_vaule)
 				tx_bb_swing_index = cali_info->default_ofdm_index - (u8)offset_vaule;
 			else
 				tx_bb_swing_index = bb_swing_lower_bound;
