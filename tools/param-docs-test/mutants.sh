@@ -1,0 +1,86 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
+#
+# Proof that the check can fail: break a scratch copy of 8814au.conf or of a
+# source file in one way at a time and require check.sh to fail, naming the
+# problem. The scratch tree holds only the source files that declare module
+# parameters and the conf; it must pass the check before any mutant runs. An
+# edit that changes nothing is an error too (STALE), so this list cannot
+# silently rot.
+#
+# Each entry: name | file (conf or a path under the tree) | perl substitution
+# applied to the whole file | text the check's output must contain.
+set -u
+cd "$(dirname "$0")" || exit 2
+root=$(cd ../.. && pwd) || exit 2
+tmp=mutant.tmp
+fail=0 total=0
+
+# fresh scratch tree: the conf plus every .c/.h outside tools/ with a module_param
+scratch() {
+	rm -rf "$tmp" && mkdir -p "$tmp/tree" || exit 2
+	cp "$root/8814au.conf" "$tmp/tree/" || exit 2
+	(cd "$root" && find . \( -path ./tools -o -name .git \) -prune -o \
+		-type f \( -name '*.c' -o -name '*.h' \) -print |
+		xargs grep -l 'module_param') |
+	while IFS= read -r f; do
+		mkdir -p "$tmp/tree/$(dirname "$f")" && cp "$root/$f" "$tmp/tree/$f" || exit 2
+	done
+}
+
+run_check() {
+	ROOT="$tmp/tree" CONF="$tmp/tree/8814au.conf" sh ./check.sh >"$tmp/check.log" 2>&1
+}
+
+mutant() {
+	name=$1 file=$2 subst=$3 want=$4
+	total=$((total + 1))
+	scratch
+	[ "$file" = conf ] && file=8814au.conf
+	cp "$tmp/tree/$file" "$tmp/orig" || exit 2
+	perl -0pi -e "$subst" "$tmp/tree/$file"
+	if cmp -s "$tmp/orig" "$tmp/tree/$file"; then
+		echo "STALE    $name: the pattern does not match $file"
+		fail=$((fail + 1))
+		return
+	fi
+	if run_check; then
+		echo "SURVIVED $name"
+		fail=$((fail + 1))
+	elif ! grep -q -- "$want" "$tmp/check.log"; then
+		echo "WRONG    $name: failed without \"$want\" (see $tmp/check.log)"
+		fail=$((fail + 1))
+	else
+		echo "killed   $name"
+	fi
+}
+
+scratch
+if ! run_check; then
+	echo "BASELINE the unmutated scratch tree fails the check:"
+	cat "$tmp/check.log"
+	exit 1
+fi
+
+mutant "a documented parameter loses its line" conf \
+	's/^#   rtw_led_ctrl=[^\n]*\n//m' \
+	'not documented in 8814au.conf: rtw_led_ctrl'
+mutant "a line documents a name that is not a parameter" conf \
+	's/^(#   rtw_led_ctrl=[^\n]*\n)/$1#   rtw_no_such_param=0  Not a parameter\n/m' \
+	'documented but not a module parameter: rtw_no_such_param'
+mutant "a parameter is documented twice" conf \
+	's/^(#   rtw_led_ctrl=[^\n]*\n)/$1#   rtw_led_ctrl=2  Documented again\n/m' \
+	'documented more than once: rtw_led_ctrl'
+mutant "the options line names a parameter that does not exist" conf \
+	's/^(options 8814au [^\n]*)$/$1 rtw_bogus_opt=1/m' \
+	'on the options line but not a module parameter: rtw_bogus_opt'
+mutant "a new parameter in the source is not documented" os_dep/linux/os_intfs.c \
+	's/^(module_param\(rtw_led_ctrl, [^\n]*\n)/$1module_param(rtw_new_thing, int, 0644);\n/m' \
+	'not documented in 8814au.conf: rtw_new_thing'
+mutant "the options line is commented out" conf \
+	's/^options 8814au /#options 8814au /m' \
+	"0 active 'options 8814au' lines"
+
+echo "$((total - fail)) of $total mutants killed"
+rm -rf "$tmp"
+[ "$fail" -eq 0 ]

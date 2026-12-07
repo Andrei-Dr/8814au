@@ -645,8 +645,9 @@ ls /sys/module/8814au/parameters/
 grep . /sys/module/8814au/parameters/rtw_tx_pwr_*
 ```
 
-The options a monitor, injection or long-range setup needs most. Defaults are the values in the source
-(`os_dep/linux/os_intfs.c`); `8814au.conf` documents more of them.
+The options a monitor, injection or long-range setup needs most are in the table below. Every module parameter
+the source has, with its default and one line on what it does, is in [`8814au.conf`](8814au.conf) under
+"All module parameters"; `make check` fails when that list and the parameters in the code differ.
 
 | Option | Default | What it does |
 |:---|:---|:---|
