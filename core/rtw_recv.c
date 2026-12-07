@@ -4165,11 +4165,23 @@ static DEFINE_MUTEX(rtw_rx_key_mutex);
  * group key does not: its window would start at the sequence counter the
  * access point gave, and one that gives a counter far below its real one
  * would lose a second of group-addressed frames after every association.
+ *
+ * A pairwise key that replaces one also drops the fragments its station
+ * has queued. Reassembly tells keys apart by the station's replay state,
+ * which is the same object before and after the hand-over, so only a flush
+ * keeps fragments of two keys from being joined. The one at the end of the
+ * switch (rtw_rx_key_switch_end()) comes with the set-key command, later.
+ * Where the driver decrypts in software, the new key decrypts from the
+ * hand-over on: a first fragment of the old key still queued then could be
+ * completed by a fragment of the new key that carries the next packet
+ * number. A pairwise key is always the rx_key of its station entry.
  */
 void rtw_rx_key_install(_adapter *adapter, struct rtw_rx_key *key, u8 cipher, u64 rsc, bool pairwise)
 {
 	mutex_lock(&rtw_rx_key_mutex);
 	rtw_rx_walker_hold(adapter);
+	if (pairwise && key->installed)
+		rtw_rx_defrag_flush(adapter, container_of(key, struct sta_info, rx_key));
 	rtw_rx_key_set(key, cipher == _AES_ || cipher == _TKIP_, cipher == _TKIP_, rsc & 0xffffffffffffULL);
 	if (pairwise)
 		rtw_rx_key_guard_arm(key, get_jiffies_64() + HZ);

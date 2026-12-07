@@ -597,6 +597,12 @@ mutant "control frame sender looked up by the raw address" $R \
 	's/psta = rtw_get_stainfo\(pstapriv, peer\);/psta = rtw_get_stainfo(pstapriv, get_addr2_ptr(pframe));/'
 mutant "control frame sender never worked out" $R \
 	's/\trtw_rx_ctrl_frame_peer\(pframe, peer\);\n//'
+mutant "defrag: a replaced pairwise key keeps the queued fragments" $R \
+	's/\tif \(pairwise && key->installed\)\n\t\trtw_rx_defrag_flush\(adapter, container_of\(key, struct sta_info, rx_key\)\);\n//'
+mutant "defrag: fragments dropped after the key state changed" $R \
+	's/(\tif \(pairwise && key->installed\)\n\t\trtw_rx_defrag_flush\(adapter, container_of\(key, struct sta_info, rx_key\)\);\n)(\trtw_rx_key_set\([^\n]*\n)/$2$1/'
+mutant "defrag: fragments dropped at a first key too" $R \
+	's/\tif \(pairwise && key->installed\)\n\t\trtw_rx_defrag_flush/\tif (pairwise)\n\t\trtw_rx_defrag_flush/'
 
 W=rtw_security.c
 mutant "WEP: ICV not compared" $W \

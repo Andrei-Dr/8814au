@@ -61,6 +61,9 @@ key-sites:
 # module must call them where it matters. validate_recv_ctrl_frame() looks the
 # sender of a control frame up by the address rtw_rx_ctrl_frame_peer() gives
 # (without the bandwidth signaling bit), and by nothing else.
+# rtw_rx_key_install() drops the fragments a station has queued when its
+# pairwise key is replaced, and tells a replacement by the key state as it is
+# before the hand-over changes it: fragments of two keys are never joined.
 wiring: $(CORE)/rtw_recv.c
 	@awk '/^sint validate_recv_ctrl_frame\(/ { p = 1 } \
 	     p && /^\trtw_rx_ctrl_frame_peer\(pframe, peer\);/ { h = 1 } \
@@ -68,6 +71,12 @@ wiring: $(CORE)/rtw_recv.c
 	     p && /^}/ { exit } \
 	     END { exit !(n && !bad) }' $< || \
 		{ echo "wiring: validate_recv_ctrl_frame() does not look the sender up through rtw_rx_ctrl_frame_peer()"; exit 1; }
+	@awk '/^void rtw_rx_key_install\(/ { p = 1 } \
+	     p && /^\tif \(pairwise && key->installed\)$$/ { c = 1; next } \
+	     p && c == 1 && /^\t\trtw_rx_defrag_flush\(adapter, container_of\(key, struct sta_info, rx_key\)\);$$/ { c = 2; next } \
+	     p && /rtw_rx_key_set\(/ { if (c == 2) ok = 1; exit } \
+	     END { exit !ok }' $< || \
+		{ echo "wiring: rtw_rx_key_install() does not drop the queued fragments of a pairwise key that is replaced, before its state changes"; exit 1; }
 
 $(OUT): main.c $(SRCS) $(HDRS) ccmp_extract.h ccmp_vectors.h getters_shim.h getters_extract.h wep_extract.h keys_shim.h keys_extract.h
 	$(CC) $(CFLAGS) -o $@ main.c $(SRCS)
