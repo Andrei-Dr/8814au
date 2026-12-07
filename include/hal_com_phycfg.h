@@ -260,6 +260,8 @@ int phy_load_tx_power_by_rate(_adapter *adapter, u8 chk_file);
 #if CONFIG_TXPWR_LIMIT
 int phy_load_tx_power_limit(_adapter *adapter, u8 chk_file);
 #endif
+bool phy_txpwr_base_known(_adapter *adapter);
+int phy_get_tx_power_mbm(_adapter *adapter, s32 *mbm);
 void phy_load_tx_power_ext_info(_adapter *adapter, u8 chk_file);
 void phy_reload_tx_power_ext_info(_adapter *adapter);
 void phy_reload_default_tx_power_ext_info(_adapter *adapter);

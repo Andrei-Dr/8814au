@@ -33,6 +33,7 @@
 #if defined(CONFIG_RTW_ACS) || defined(CONFIG_BACKGROUND_NOISE_MONITOR)
 #include "../hal/hal_dm_acs.h"
 #endif
+#include <rtw_txpwr_user.h>
 
 /*
  * <Roger_Notes> For RTL8723 WiFi/BT/GPS multi-function configuration. 2010.10.06.
@@ -536,7 +537,8 @@ typedef struct hal_com_data {
 	u8	txpwr_limit_loaded:1;
 	u8	txpwr_limit_from_file:1;
 	u8	rf_power_tracking_type;
-	u8	CurrentTxPwrIdx;
+	/* the user's TX power request (cfg80211 set_tx_power); written under setch_mutex */
+	struct rtw_txpwr_user txpwr_user;
 
 	/* Read/write are allow for following hardware information variables	 */
 	u8	crystal_cap;

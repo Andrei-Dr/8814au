@@ -4779,57 +4779,56 @@ static int cfg80211_rtw_set_txpower(struct wiphy *wiphy,
 	enum tx_power_setting type, int dbm)
 #endif
 {
-
-	// Set TXPower code from aircrack-ng 5.6.4.2
-
 	_adapter *padapter = wiphy_to_adapter(wiphy);
-	HAL_DATA_TYPE   *pHalData = GET_HAL_DATA(padapter);
-	int value;
-	#if (LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,36)) || defined(COMPAT_KERNEL_RELEASE)
-		value = mbm/100;
-	#else
-		value = dbm;
-	#endif
+	struct dvobj_priv *dvobj = adapter_to_dvobj(padapter);
+	HAL_DATA_TYPE *pHalData = GET_HAL_DATA(padapter);
+	struct rtw_txpwr_user user = { RTW_TXPWR_AUTO, 0 };
 
-	// Limits to '4000mw'
-	if(value < 0)
-		value = 0;
-	if(value > 40)
-		value = 40;
-
-	if(type == NL80211_TX_POWER_FIXED) {
-		pHalData->CurrentTxPwrIdx = value;
-		rtw_hal_set_tx_power_level(padapter, pHalData->current_channel);
-	} else
-		return -EOPNOTSUPP;
-
-#if 0
-	struct iwm_priv *iwm = wiphy_to_iwm(wiphy);
-	int ret;
-
+	/*
+	 * A power in dBm per transmit path (rtw_txpwr_user.h): automatic is
+	 * the power the calibration and the power-by-rate table give each
+	 * rate, a limit caps it, and a fixed power sets every rate to it.
+	 * All three stay under the regulatory limit table when that is on.
+	 */
 	switch (type) {
 	case NL80211_TX_POWER_AUTOMATIC:
-		return 0;
+		break;
+	case NL80211_TX_POWER_LIMITED:
+		user.type = RTW_TXPWR_LIMITED;
+		break;
 	case NL80211_TX_POWER_FIXED:
-		if (mbm < 0 || (mbm % 100))
-			return -EOPNOTSUPP;
-
-		if (!test_bit(IWM_STATUS_READY, &iwm->status))
-			return 0;
-
-		ret = iwm_umac_set_config_fix(iwm, UMAC_PARAM_TBL_CFG_FIX,
-					      CFG_TX_PWR_LIMIT_USR,
-					      MBM_TO_DBM(mbm) * 2);
-		if (ret < 0)
-			return ret;
-
-		return iwm_tx_power_trigger(iwm);
+		user.type = RTW_TXPWR_FIXED;
+		break;
 	default:
-		IWM_ERR(iwm, "Unsupported power type: %d\n", type);
 		return -EOPNOTSUPP;
 	}
+	if (user.type != RTW_TXPWR_AUTO) {
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 36)) || defined(COMPAT_KERNEL_RELEASE)
+		user.mbm = mbm;
+#else
+		user.mbm = dbm * 100;
 #endif
-	RTW_INFO("%s\n", __func__);
+		/* far outside what any index reaches, and no overflow in the mapping */
+		if (user.mbm < -10000 || user.mbm > 10000)
+			return -EINVAL;
+		/* a power in dBm maps through the base power of the rate sections */
+		if (!phy_txpwr_base_known(padapter))
+			return -EOPNOTSUPP;
+	}
+
+	/*
+	 * A channel switch writes the power indexes of the channel it sets,
+	 * from this request: both under the channel lock, so that the indexes
+	 * in the chip are those of one request and one channel. A chip that
+	 * is not up gets them with its first channel.
+	 */
+	_enter_critical_mutex_lock(&dvobj->setch_mutex, NULL);
+	pHalData->txpwr_user = user;
+	if (rtw_is_hw_init_completed(padapter))
+		rtw_hal_set_tx_power_level(padapter, pHalData->current_channel);
+	_exit_critical_mutex(&dvobj->setch_mutex, NULL);
+
+	RTW_INFO("%s type %d, %d mBm\n", __func__, user.type, user.mbm);
 	return 0;
 }
 
@@ -4846,11 +4845,17 @@ static int cfg80211_rtw_get_txpower(struct wiphy *wiphy,
 	int *dbm)
 {
 	_adapter *padapter = wiphy_to_adapter(wiphy);
-	HAL_DATA_TYPE *pHalData = GET_HAL_DATA(padapter);
+	s32 mbm;
 
-	RTW_INFO("%s\n", __func__);
+	/*
+	 * The power in force on the current channel, per transmit path: what
+	 * the strongest rate is set to (phy_get_tx_power_mbm()), rounded down.
+	 * Not known without a base power: cfg80211 then reports none.
+	 */
+	if (phy_get_tx_power_mbm(padapter, &mbm) != _SUCCESS)
+		return -EOPNOTSUPP;
 
-	*dbm = pHalData->CurrentTxPwrIdx;
+	*dbm = mbm >= 0 ? mbm / 100 : -((-mbm + 99) / 100);
 
 	return 0;
 }

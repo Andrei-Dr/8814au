@@ -592,45 +592,17 @@ PHY_RFConfig8814A(
 
 /* 1 5. Tx  Power setting API */
 
-void
-phy_TxPwrAdjInPercentage(
-	PADAPTER		Adapter,
-	s16*			pTxPwrIdx)
+/* the rate section whose calibrated index and base power a rate uses */
+static u8 phy_rate_to_rs_8814a(u8 rate)
 {
-	HAL_DATA_TYPE	*pHalData = GET_HAL_DATA(Adapter);
-	int txPower = *pTxPwrIdx + pHalData->CurrentTxPwrIdx - 18;
-
-	*pTxPwrIdx = txPower > RF6052_MAX_TX_PWR ? RF6052_MAX_TX_PWR : txPower;
+	if (IS_CCK_RATE(rate))
+		return CCK;
+	if (IS_OFDM_RATE(rate))
+		return OFDM;
+	if (IS_HT_RATE(rate))
+		return HT_1SS + (IS_HT1SS_RATE(rate) ? 0 : IS_HT2SS_RATE(rate) ? 1 : IS_HT3SS_RATE(rate) ? 2 : 3);
+	return VHT_1SS + (IS_VHT1SS_RATE(rate) ? 0 : IS_VHT2SS_RATE(rate) ? 1 : IS_VHT3SS_RATE(rate) ? 2 : 3);
 }
-
-
-#if 0 //unused?
-void
-PHY_GetTxPowerLevel8814(
-	IN	PADAPTER		Adapter,
-	OUT s32*    		powerlevel
-	)
-{
-	HAL_DATA_TYPE	*pHalData = GET_HAL_DATA(Adapter);
-	*powerlevel = pHalData->CurrentTxPwrIdx;
-#if 0
-	HAL_DATA_TYPE	*pHalData = GET_HAL_DATA(Adapter);
-	PMGNT_INFO		pMgntInfo = &(Adapter->MgntInfo);
-	s4Byte			TxPwrDbm = 13;
-
-	if ( pMgntInfo->ClientConfigPwrInDbm != UNSPECIFIED_PWR_DBM )
-		*powerlevel = pMgntInfo->ClientConfigPwrInDbm;
-	else
-		*powerlevel = TxPwrDbm;
-#endif //0
-/*
-	//PMPT_CONTEXT            pMptCtx = &(Adapter->mppriv.mpt_ctx);
-	//u8 mgn_rate = mpt_to_mgnt_rate(HwRateToMPTRate(Adapter->mppriv.rateidx));
-	*powerlevel=PHY_GetTxPowerIndex8814A(Adapter,RF_PATH_A ,MGN_MCS7, pHalData->current_channel_bw, pHalData->current_channel, NULL);
-	*powerlevel/=2;
-*/
-}
-#endif
 
 void
 PHY_SetTxPowerLevel8814(
@@ -696,6 +668,8 @@ PHY_GetTxPowerIndex8814A(
 	s8 by_rate_diff = 0, limit = 0, tpt_offset = 0;
 	u8 ntx_idx = phy_get_current_tx_num(pAdapter, Rate);
 	BOOLEAN bIn24G = FALSE;
+	s16 base = 0;
+	int has_base = 0;
 
 	pg = phy_get_pg_txpwr_idx(pAdapter, RFPath, Rate, ntx_idx, BandWidth, Channel, &bIn24G);
 
@@ -707,17 +681,24 @@ PHY_GetTxPowerIndex8814A(
 	if (tic)
 		txpwr_idx_comp_set(tic, ntx_idx, pg, by_rate_diff, limit, tpt_offset, 0, 0, 0);
 
-	by_rate_diff = by_rate_diff > limit ? limit : by_rate_diff;
-	power_idx = pg + by_rate_diff + tpt_offset;
+	/*
+	 * What the table and the regulatory limit give the rate, and what the
+	 * user asked for (rtw_txpwr_user.h). A power in dBm needs the base
+	 * power of the rate's section; the 5 GHz band has none for CCK.
+	 */
+	if (pHalData->txpwr_user.type != RTW_TXPWR_AUTO && phy_txpwr_base_known(pAdapter)
+	    && (bIn24G || !IS_CCK_RATE(Rate))) {
+		base = PHY_GetTxPowerByRateBase(pAdapter, (u8)(!bIn24G), RFPath, phy_rate_to_rs_8814a(Rate));
+		has_base = base != 0;	/* a section the table does not fill has none */
+	}
+	power_idx = pg + rtw_txpwr_offset(&pHalData->txpwr_user, by_rate_diff, limit, base, has_base,
+					  hal_spec->txgi_pdbm) + tpt_offset;
 
 #if 0 /* todo ? */
 #if CCX_SUPPORT
 	CCX_CellPowerLimit(pAdapter, Channel, Rate, &power_idx);
 #endif
 #endif
-
-
-	phy_TxPwrAdjInPercentage(pAdapter, &power_idx);
 
 	if (power_idx < 0)
 		power_idx = 0;

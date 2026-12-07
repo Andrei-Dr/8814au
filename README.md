@@ -451,7 +451,7 @@ than the ranges is not a difference.
     interface it no longer shows the ESSID, frequency or access point; `iw dev <if> info` does.
   - `iwconfig <if> txpower <value>`, and `iwconfig <if> power on|off` on a station, now reach the driver through the
     handlers of `iw dev <if> set txpower fixed` and `iw dev <if> set power_save`; they used to fail (code review
-    only). The value sets the driver's TX power index (0 to 40), not dBm. `iwconfig <if> txpower off` blocks the
+    only). The value is a fixed TX power in dBm, as with `iw dev <if> set txpower fixed`. `iwconfig <if> txpower off` blocks the
     radio through rfkill, which takes down every interface on the adapter; `txpower on` or a value unblocks it.
   - `iwpriv` lists no commands. Realtek's `rtl871xdrv` hostapd and wpa_supplicant drivers and the Android `DRIVER`
     commands lose their ioctls; only kernels that still pass device-private ioctls to the driver's `ndo_do_ioctl`
@@ -655,7 +655,7 @@ The options a monitor, injection or long-range setup needs most. Defaults are th
 | **TX power** | | |
 | `rtw_tx_pwr_by_rate` | 0 (off) | The chip's power-by-rate table: 0 off, 1 on, 2 as the adapter's EEPROM says. Off, every rate of a rate section is sent at the section's calibrated power. |
 | `rtw_tx_pwr_lmt_enable` | 0 (off) | The regulatory power limit tables: 0 off, 1 on, 2 as the adapter's EEPROM says. Off, no regulatory limit is applied to the TX power. |
-| `iw dev <if> set txpower fixed <mBm>` | 2000 | Not a module option: at run time, an offset over the calibrated power in steps of 0.5 dB, not dBm. 1800 is the calibrated power, the default 2000 is 1 dB above it, and the range is 0 to 4000. |
+| `iw dev <if> set txpower auto`, `limit <mBm>` or `fixed <mBm>` | auto | Not a module option: the TX power at run time, in dBm per transmit path (2000 is 20 dBm). `auto` is the calibrated power of each rate plus 1 dB, as this driver has always set it (with `rtw_tx_pwr_lmt_enable` on, that 1 dB is over the regulatory limit). `limit` keeps every rate at or under the value. `fixed` sets every rate to the value, also above its calibrated power, as far as the chip's power index goes. `iw dev` shows the power in force: that of the strongest rate on the current channel, as the calibration tables give it. |
 | **Channels and country** | | |
 | `rtw_country_code` | not set | Two-letter country code. It selects the driver's channel plan, unless the adapter's EEPROM enforces its own. |
 | `rtw_channel_plan` | 0xFF (not set) | A Realtek channel plan ID, used when no country code is given. Not set, the plan is the one in the adapter's EEPROM, or the driver's default when it holds none. |

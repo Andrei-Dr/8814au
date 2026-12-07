@@ -2278,7 +2278,12 @@ phy_ConvertTxPowerByRateInDbmToRelativeValues(
 		vht4ssRates[10] = {MGN_VHT4SS_MCS0, MGN_VHT4SS_MCS1, MGN_VHT4SS_MCS2, MGN_VHT4SS_MCS3, MGN_VHT4SS_MCS4,
 			MGN_VHT4SS_MCS5, MGN_VHT4SS_MCS6, MGN_VHT4SS_MCS7, MGN_VHT4SS_MCS8, MGN_VHT4SS_MCS9};
 			
-	/* RTW_INFO("===>PHY_ConvertTxPowerByRateInDbmToRelativeValues()\n" ); */
+		/*
+	 * Read ungated (_PHY_GetTxPowerByRate()): the table is converted
+	 * whether or not it is applied. Through the gated getter every entry
+	 * of a table that is not applied would be stored as "0 - base".
+	 */
+/* RTW_INFO("===>PHY_ConvertTxPowerByRateInDbmToRelativeValues()\n" ); */
 
 	for (band = BAND_ON_2_4G; band <= BAND_ON_5G; ++band) {
 		for (path = RF_PATH_A; path <= RF_PATH_D; ++path) {
@@ -2286,7 +2291,7 @@ phy_ConvertTxPowerByRateInDbmToRelativeValues(
 			if (band == BAND_ON_2_4G) {
 				base = PHY_GetTxPowerByRateBase(pAdapter, band, path, CCK);
 				for (i = 0; i < sizeof(cckRates); ++i) {
-					value = PHY_GetTxPowerByRate(pAdapter, band, path, cckRates[i]);
+					value = _PHY_GetTxPowerByRate(pAdapter, band, path, cckRates[i]);
 					PHY_SetTxPowerByRate(pAdapter, band, path, cckRates[i], value - base);
 				}
 			}
@@ -2294,63 +2299,63 @@ phy_ConvertTxPowerByRateInDbmToRelativeValues(
 			/* OFDM */
 			base = PHY_GetTxPowerByRateBase(pAdapter, band, path, OFDM);
 			for (i = 0; i < sizeof(ofdmRates); ++i) {
-				value = PHY_GetTxPowerByRate(pAdapter, band, path, ofdmRates[i]);
+				value = _PHY_GetTxPowerByRate(pAdapter, band, path, ofdmRates[i]);
 				PHY_SetTxPowerByRate(pAdapter, band, path, ofdmRates[i], value - base);
 			}
 
 			/* HT MCS0~7 */
 			base = PHY_GetTxPowerByRateBase(pAdapter, band, path, HT_1SS);
 			for (i = 0; i < sizeof(mcs0_7Rates); ++i) {
-				value = PHY_GetTxPowerByRate(pAdapter, band, path, mcs0_7Rates[i]);
+				value = _PHY_GetTxPowerByRate(pAdapter, band, path, mcs0_7Rates[i]);
 				PHY_SetTxPowerByRate(pAdapter, band, path, mcs0_7Rates[i], value - base);
 			}
 
 			/* HT MCS8~15 */
 			base = PHY_GetTxPowerByRateBase(pAdapter, band, path, HT_2SS);
 			for (i = 0; i < sizeof(mcs8_15Rates); ++i) {
-				value = PHY_GetTxPowerByRate(pAdapter, band, path, mcs8_15Rates[i]);
+				value = _PHY_GetTxPowerByRate(pAdapter, band, path, mcs8_15Rates[i]);
 				PHY_SetTxPowerByRate(pAdapter, band, path, mcs8_15Rates[i], value - base);
 			}
 
 			/* HT MCS16~23 */
 			base = PHY_GetTxPowerByRateBase(pAdapter, band, path, HT_3SS);
 			for (i = 0; i < sizeof(mcs16_23Rates); ++i) {
-				value = PHY_GetTxPowerByRate(pAdapter, band, path, mcs16_23Rates[i]);
+				value = _PHY_GetTxPowerByRate(pAdapter, band, path, mcs16_23Rates[i]);
 				PHY_SetTxPowerByRate(pAdapter, band, path, mcs16_23Rates[i], value - base);
 			}
 			
 			/* HT MCS24~31 */
 			base = PHY_GetTxPowerByRateBase(pAdapter, band, path, HT_4SS);
 			for (i = 0; i < sizeof(mcs24_31Rates); ++i) {
-				value = PHY_GetTxPowerByRate(pAdapter, band, path, mcs24_31Rates[i]);
+				value = _PHY_GetTxPowerByRate(pAdapter, band, path, mcs24_31Rates[i]);
 				PHY_SetTxPowerByRate(pAdapter, band, path, mcs24_31Rates[i], value - base);
 			}
 
 			/* VHT 1SS */
 			base = PHY_GetTxPowerByRateBase(pAdapter, band, path, VHT_1SS);
 			for (i = 0; i < sizeof(vht1ssRates); ++i) {
-				value = PHY_GetTxPowerByRate(pAdapter, band, path, vht1ssRates[i]);
+				value = _PHY_GetTxPowerByRate(pAdapter, band, path, vht1ssRates[i]);
 				PHY_SetTxPowerByRate(pAdapter, band, path, vht1ssRates[i], value - base);
 			}
 
 			/* VHT 2SS */
 			base = PHY_GetTxPowerByRateBase(pAdapter, band, path, VHT_2SS);
 			for (i = 0; i < sizeof(vht2ssRates); ++i) {
-				value = PHY_GetTxPowerByRate(pAdapter, band, path, vht2ssRates[i]);
+				value = _PHY_GetTxPowerByRate(pAdapter, band, path, vht2ssRates[i]);
 				PHY_SetTxPowerByRate(pAdapter, band, path, vht2ssRates[i], value - base);
 			}
 
 			/* VHT 3SS */
 			base = PHY_GetTxPowerByRateBase(pAdapter, band, path, VHT_3SS);
 			for (i = 0; i < sizeof(vht3ssRates); ++i) {
-				value = PHY_GetTxPowerByRate(pAdapter, band, path, vht3ssRates[i]);
+				value = _PHY_GetTxPowerByRate(pAdapter, band, path, vht3ssRates[i]);
 				PHY_SetTxPowerByRate(pAdapter, band, path, vht3ssRates[i], value - base);
 			}
 			
 			/* VHT 4SS */
 			base = PHY_GetTxPowerByRateBase(pAdapter, band, path, VHT_4SS);
 			for (i = 0; i < sizeof(vht4ssRates); ++i) {
-				value = PHY_GetTxPowerByRate(pAdapter, band, path, vht4ssRates[i]);
+				value = _PHY_GetTxPowerByRate(pAdapter, band, path, vht4ssRates[i]);
 				PHY_SetTxPowerByRate(pAdapter, band, path, vht4ssRates[i], value - base);
 			}
 		}
@@ -3998,10 +4003,72 @@ PHY_SetTxPowerIndex(
 	rtw_hal_set_tx_power_index(pAdapter, PowerIndex, RFPath, Rate);
 }
 
+/*
+ * Whether the base power of the rate sections is known: the power, in index
+ * steps, that a path delivers at a section's calibrated index. It comes
+ * from the power-by-rate table or from the target powers given as module
+ * parameters. A TX power in dBm can only be mapped with it.
+ */
+bool phy_txpwr_base_known(_adapter *adapter)
+{
+	return GET_HAL_DATA(adapter)->txpwr_by_rate_loaded
+		|| adapter_to_regsty(adapter)->target_tx_pwr_valid == _TRUE;
+}
+
+/*
+ * The TX power in force on the current channel: the highest power of a rate
+ * on path A, per path, in mBm, worked back from the index each rate gets
+ * (so every bound on it is in: the table, the regulatory limit, the user's
+ * request and the range of the index). _FAIL without a base power, and
+ * before the chip is up.
+ */
+int phy_get_tx_power_mbm(_adapter *adapter, s32 *mbm)
+{
+	HAL_DATA_TYPE *hal_data = GET_HAL_DATA(adapter);
+	struct hal_spec_t *hal_spec = GET_HAL_SPEC(adapter);
+	struct txpwr_idx_comp tic;
+	u8 band = hal_data->current_band_type;
+	u8 cch = hal_data->current_channel;
+	u8 bw = hal_data->current_channel_bw;
+	u8 rs, i, idx, base;
+	s32 steps, best = 0;
+	bool found = _FALSE;
+
+	/* no channel is set before the chip is up */
+	if (!rtw_is_hw_init_completed(adapter) || !phy_txpwr_base_known(adapter) || !hal_spec->txgi_pdbm
+	    || !HAL_SPEC_CHK_RF_PATH(hal_spec, band, RF_PATH_A))
+		return _FAIL;
+
+	for (rs = CCK; rs < RATE_SECTION_NUM; rs++) {
+		if (rate_section_to_tx_num(rs) + 1 > hal_data->tx_nss)
+			continue;
+		if (band == BAND_ON_5G && IS_CCK_RATE_SECTION(rs))
+			continue;
+		if (IS_VHT_RATE_SECTION(rs) && !IS_HARDWARE_TYPE_JAGUAR_ALL(adapter))
+			continue;
+		base = PHY_GetTxPowerByRateBase(adapter, band, RF_PATH_A, rs);
+		if (!base)
+			continue;
+		for (i = 0; i < rates_by_sections[rs].rate_num; i++) {
+			idx = rtw_hal_get_tx_power_index(adapter, RF_PATH_A, rates_by_sections[rs].rates[i], bw, cch, &tic);
+			steps = (s32)base + idx - tic.pg;
+			if (!found || steps > best)
+				best = steps;
+			found = _TRUE;
+		}
+	}
+	if (!found)
+		return _FAIL;
+
+	*mbm = rtw_txpwr_steps_to_mbm(best, hal_spec->txgi_pdbm);
+	return _SUCCESS;
+}
+
 void dump_tx_power_idx_title(void *sel, _adapter *adapter)
 {
 	HAL_DATA_TYPE *hal_data = GET_HAL_DATA(adapter);
 	u8 bw = hal_data->current_channel_bw;
+	s32 mbm;
 
 	RTW_PRINT_SEL(sel, "%s", ch_width_str(bw));
 	if (bw >= CHANNEL_WIDTH_80)
@@ -4009,6 +4076,17 @@ void dump_tx_power_idx_title(void *sel, _adapter *adapter)
 	if (bw >= CHANNEL_WIDTH_40)
 		_RTW_PRINT_SEL(sel, ", cch40:%u", hal_data->cch_40);
 	_RTW_PRINT_SEL(sel, ", cch20:%u\n", hal_data->cch_20);
+
+	/* the user's request (rtw_txpwr_user.h) and the power in force; pwr below includes the request */
+	if (hal_data->txpwr_user.type == RTW_TXPWR_AUTO)
+		RTW_PRINT_SEL(sel, "txpower: auto");
+	else
+		RTW_PRINT_SEL(sel, "txpower: %s %d mBm"
+			, hal_data->txpwr_user.type == RTW_TXPWR_FIXED ? "fixed" : "limit", hal_data->txpwr_user.mbm);
+	if (phy_get_tx_power_mbm(adapter, &mbm) == _SUCCESS)
+		_RTW_PRINT_SEL(sel, ", in force: %d mBm per path\n", mbm);
+	else
+		_RTW_PRINT_SEL(sel, ", in force: unknown\n");
 
 	RTW_PRINT_SEL(sel, "%-4s %-9s %2s %-3s%6s %-3s %-3s %-4s %-4s %-3s %-5s %-3s %-3s\n"
 		, "path", "rate", "", "pwr", "", "pg", "", "(byr", "lmt)", "tpt", "ebias", "btc", "dpd");
@@ -4193,11 +4271,13 @@ void phy_load_tx_power_ext_info(_adapter *adapter, u8 chk_file)
 	/* check registy target tx power */
 	regsty->target_tx_pwr_valid = rtw_regsty_chk_target_tx_power_valid(adapter);
 
-	/* power by rate and limit */
-	if (phy_is_tx_power_by_rate_needed(adapter)
-		|| (phy_is_tx_power_limit_needed(adapter) && regsty->target_tx_pwr_valid != _TRUE)
-	)
-		phy_load_tx_power_by_rate(adapter, chk_file);
+	/*
+	 * The power-by-rate table is loaded whether or not it is applied
+	 * (PHY_GetTxPowerByRate() decides that): the base power of every rate
+	 * section comes from it, which the limit table and a TX power asked
+	 * for in dBm (rtw_txpwr_user.h) are relative to.
+	 */
+	phy_load_tx_power_by_rate(adapter, chk_file);
 
 #if CONFIG_TXPWR_LIMIT
 	if (phy_is_tx_power_limit_needed(adapter))
@@ -4222,7 +4302,7 @@ void dump_tx_power_ext_info(void *sel, _adapter *adapter)
 
 	if (regsty->target_tx_pwr_valid == _TRUE)
 		RTW_PRINT_SEL(sel, "target_tx_power: from registry\n");
-	else if (phy_is_tx_power_by_rate_needed(adapter))
+	else if (hal_data->txpwr_by_rate_loaded)
 		RTW_PRINT_SEL(sel, "target_tx_power: from power by rate\n");
 	else
 		RTW_PRINT_SEL(sel, "target_tx_power: unavailable\n");
