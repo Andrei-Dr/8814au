@@ -206,6 +206,30 @@ static inline u32 rtw_bcn_ie_del(u8 *ies, u32 len, u8 id)
 }
 
 /*
+ * The TIM element the driver puts in a beacon it stages (rtw_set_tim_ie()):
+ * its length when no station is asleep, the least it ever takes.
+ */
+#define RTW_BCN_TIM_MIN_LEN	6
+
+/*
+ * The room an element the driver adds to a beacon user space hands over may
+ * take, for elements of len bytes at ies with room for max: max less what
+ * the TIM the driver puts in afterwards needs on top of what the beacon has.
+ * The TIM takes the place of one the beacon brings, else it adds
+ * RTW_BCN_TIM_MIN_LEN bytes; an element added in that room leaves the TIM
+ * room wherever it had room before.
+ */
+static inline u32 rtw_bcn_room_keep_tim(const u8 *ies, u32 len, u32 max)
+{
+	struct rtw_ie ie;
+	u32 tim = RTW_BCN_TIM_MIN_LEN;
+
+	if (rtw_ie_find(ies, len, 5, NULL, 0, &ie))
+		tim = 2u + ie.len >= tim ? 0 : tim - (2u + ie.len);
+	return max > tim ? max - tim : 0;
+}
+
+/*
  * Which elements a line about a beacon with no room for them was printed
  * for, on one adapter: one line per element per period. The period starts
  * with its first line.

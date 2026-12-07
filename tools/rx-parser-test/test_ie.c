@@ -1053,6 +1053,82 @@ static void test_bcn_log(void)
 		CHECK(rtw_bcn_log_due(&a, (u8)id, 8, period) == 0, "element %u: no second line", id);
 }
 
+/*
+ * The elements of a beacon at AP start, len bytes as "iw ap start" hands
+ * them over (SSID, rates, a TIM of tim bytes when tim, then vendor elements
+ * up to len) into b: 1, or 0 when no such split of len exists.
+ */
+static int bcn_room_ies(u8 *b, u32 len, u32 tim)
+{
+	static const u8 head[] = { 0, 2, 'a', 'p', 1, 4, 0x8c, 0x12, 0x98, 0x24 };
+	u32 at = sizeof(head), r, n;
+
+	if (len < at + tim)
+		return 0;
+	memcpy(b, head, at);
+	if (tim) {
+		b[at] = 5;
+		b[at + 1] = (u8)(tim - 2);
+		memset(b + at + 2, 0, tim - 2);
+		if (tim >= 4)
+			b[at + 3] = 1;	/* DTIM period */
+		at += tim;
+	}
+	for (; at < len; at += n) {
+		r = len - at;
+		n = r > 257 ? (r - 257 >= 2 ? 257 : r - 2) : r;
+		if (n < 2)
+			return 0;
+		b[at] = 221;
+		b[at + 1] = (u8)(n - 2);
+		memset(b + at + 2, 0, n - 2);
+	}
+	return 1;
+}
+
+/*
+ * The room the DS parameter set is put in at AP start
+ * (cfg80211_rtw_add_beacon() in os_dep/linux/ioctl_cfg80211.c): the
+ * elements and the 24 bytes of header the buffer has to spare, at most what
+ * a network holds (768 bytes, 12 of them fixed). The TIM the driver puts in
+ * afterwards (rtw_set_tim_ie(), 6 bytes with no station asleep, in place of
+ * a TIM the beacon brings) still fits wherever it fit without the DS
+ * element, and the DS element goes in wherever both fit.
+ */
+static void test_bcn_room_keep_tim(void)
+{
+	static const u8 ds[] = { 3, 1, 36 }, tim[] = { 5, 4, 0, 1, 0, 0 };
+	static const u32 tims[] = { 0, 6, 3, 8 };
+	const u32 cap = 768 - 12;
+	static u8 src[768 - 12];
+	u32 i, len;
+
+	for (i = 0; i < sizeof(tims) / sizeof(tims[0]); i++) {
+		u32 have = tims[i];
+
+		for (len = 10 + have; len <= cap; len++) {
+			u32 max = len + 24 < cap ? len + 24 : cap, room, n, after;
+			int fit, ds_fits, tim_fits;
+			u8 *b;
+
+			if (!bcn_room_ies(src, len, have))
+				continue;
+			fit = len - have + sizeof(tim) <= cap;
+			ds_fits = len + sizeof(ds) <= max && len + sizeof(ds) - have + sizeof(tim) <= cap;
+
+			b = t_exact(src, cap);
+			room = rtw_bcn_room_keep_tim(b, len, max);
+			n = rtw_bcn_ie_put(b, len, room, ds, sizeof(ds));
+			after = n ? n : len;
+			tim_fits = rtw_bcn_ie_put(b, after, cap, tim, sizeof(tim)) != 0;
+			t_exact_free(b, cap);
+
+			CHECK(!fit || tim_fits, "len %u, TIM %u: the TIM no longer fits behind the DS element", len, have);
+			CHECK((n != 0) == ds_fits, "len %u, TIM %u: DS put %u, both fit %d", len, have, n, ds_fits);
+		}
+	}
+}
+
 void test_ie(unsigned long iters, u64 seed)
 {
 	struct t_rng r = { seed ? seed : 0x243f6a8885a308d3ULL };
@@ -1072,6 +1148,7 @@ void test_ie(unsigned long iters, u64 seed)
 	test_bcn_ie_put(&r, iters / 8 + 2000);
 	test_bcn_ie_del();
 	test_bcn_log();
+	test_bcn_room_keep_tim();
 	test_ie_random(iters / 4 + 3000, &r);
 	test_auth_challenge(iters / 4 + 3000, &r);
 }

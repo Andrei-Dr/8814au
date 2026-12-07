@@ -5622,12 +5622,16 @@ static int rtw_add_beacon(_adapter *adapter, const u8 *head, size_t head_len, co
 		if (ie_ch == 0) {
 			/*
 			 * The buffer has the 24 bytes of the header to spare. A
-			 * beacon the element would make longer than a network
-			 * holds stays as it is and starts as it did before.
+			 * beacon the element would leave without room in a
+			 * network for the TIM put in later stays as it is and
+			 * starts as it did before.
 			 */
 			const u8 ds[] = { _DSSET_IE_, 1, ch };
 			u32 room = rtw_min(head_len + tail_len, (size_t)MAX_IE_SZ) - _BEACON_IE_OFFSET_;
-			u32 n = rtw_bcn_ie_put(pbuf + _BEACON_IE_OFFSET_, len - _BEACON_IE_OFFSET_
+			u32 n;
+
+			room = rtw_bcn_room_keep_tim(pbuf + _BEACON_IE_OFFSET_, len - _BEACON_IE_OFFSET_, room);
+			n = rtw_bcn_ie_put(pbuf + _BEACON_IE_OFFSET_, len - _BEACON_IE_OFFSET_
 				, room, ds, sizeof(ds));
 
 			if (n)
