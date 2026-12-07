@@ -2152,6 +2152,11 @@ static int cfg80211_rtw_add_key(struct wiphy *wiphy, struct net_device *ndev
 		if (rtw_tdls_is_driver_setup(padapter) == _FALSE && mac_addr) {
 			ptdls_sta = rtw_get_stainfo(&padapter->stapriv, (void *)mac_addr);
 			if (ptdls_sta != NULL && ptdls_sta->tdls_sta_state) {
+				/* the TPK-TK slot holds a CCMP key, 16 bytes */
+				if (params->key_len > sizeof(ptdls_sta->tpk.tk)) {
+					ret = -EINVAL;
+					goto addkey_end;
+				}
 				_rtw_memcpy(ptdls_sta->tpk.tk, params->key, params->key_len);
 				rtw_tdls_set_key(padapter, ptdls_sta);
 				goto addkey_end;
