@@ -9,6 +9,9 @@
 # branches that must do so.
 /^int nat25_db_handle\(/ { f = 1 }
 f && /^}/ { f = 0 }
+# nothing is read from the frame before it is known to hold an Ethernet header
+f && /skb->len < ETH_HLEN/ { hdr = 1 }
+f && /skb->data/ && !hdr { early = 1 }
 f && /protocol == __constant_htons\(ETH_P_IP\)\)/ { helper = "rtw_ipv4_hdr_len"; seen = 0 }
 f && /protocol == __constant_htons\(ETH_P_ARP\)\)/ { helper = "rtw_arp_eth_ipv4_ok"; seen = 0 }
 f && /protocol == __constant_htons\(ETH_P_PPP_DISC\)\)/ { helper = "rtw_pppoe_payload_len"; seen = 0 }
@@ -24,6 +27,10 @@ f && /switch \(method\)/ {
 	helper = ""
 }
 END {
+	if (early || !hdr) {
+		print "wiring: nat25_db_handle() reads the frame before it has asked for the Ethernet header"
+		exit 1
+	}
 	if (bad != "" || n != want) {
 		print "wiring: nat25_db_handle() has " n " of " want " protocol branches that ask a length helper before the switch;" \
 		      " not called there:" (bad == "" ? " none" : bad)

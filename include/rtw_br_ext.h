@@ -64,6 +64,18 @@ struct br_ext_info {
 	unsigned int	nat25sc_disable;
 };
 
+#include <rtw_br_frame.h>
+
+/*
+ * Whether skb->data holds an Ethernet header and n more bytes behind it.
+ * The client bridge reads and rewrites frames of other hosts at fixed
+ * offsets (a VLAN tag, the addresses of an IPv4 or ARP packet): each such
+ * place is asked for here first. skb_headlen() counts only what skb->data
+ * points at, so the answer also holds for a frame that is not linear.
+ */
+#define rtw_br_frame_has(skb, n)	(skb_headlen(skb) >= ETH_HLEN + (n))
+#define RTW_BR_VLAN_TAG_LEN	4
+
 void nat25_db_cleanup(_adapter *priv);
 
 #endif /* _RTW_BR_EXT_H_ */

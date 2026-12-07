@@ -4519,6 +4519,19 @@ int rtw_br_client_tx(_adapter *padapter, struct sk_buff **pskb)
 
 		/* mac_clone_handle_frame(priv, skb); */
 
+		/*
+		 * The frame is another host's or a local socket's, and it is
+		 * read below at fixed offsets before it is made linear: the
+		 * part skb->data holds has to contain the Ethernet header, a
+		 * VLAN tag before the tag is taken off (and put back), and an
+		 * IPv4 header before its address is read. A frame without its
+		 * own header or tag is sent as it is.
+		 */
+		if (!rtw_br_frame_has(skb, 0) ||
+		    (*((unsigned short *)(skb->data + MACADDRLEN * 2)) == __constant_htons(ETH_P_8021Q) &&
+		     !rtw_br_frame_has(skb, RTW_BR_VLAN_TAG_LEN)))
+			return 0;
+
 #if (LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 35))
 		br_port = padapter->pnetdev->br_port;
 #else   /* (LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 35)) */
@@ -4551,10 +4564,12 @@ int rtw_br_client_tx(_adapter *padapter, struct sk_buff **pskb)
 			}
 			/* if SA == br_mac && skb== IP  => copy SIP to br_ip ?? why */
 			if (!memcmp(skb->data + MACADDRLEN, padapter->br_mac, MACADDRLEN) &&
-			    (*((unsigned short *)(skb->data + MACADDRLEN * 2)) == __constant_htons(ETH_P_IP)))
+			    (*((unsigned short *)(skb->data + MACADDRLEN * 2)) == __constant_htons(ETH_P_IP)) &&
+			    rtw_br_frame_has(skb, RTW_IPV4_HDR_MIN_LEN))
 				memcpy(padapter->br_ip, skb->data + WLAN_ETHHDR_LEN + 12, 4);
 
-			if (*((unsigned short *)(skb->data + MACADDRLEN * 2)) == __constant_htons(ETH_P_IP)) {
+			if (*((unsigned short *)(skb->data + MACADDRLEN * 2)) == __constant_htons(ETH_P_IP) &&
+			    rtw_br_frame_has(skb, RTW_IPV4_HDR_MIN_LEN)) {
 				if (memcmp(padapter->scdb_mac, skb->data + MACADDRLEN, MACADDRLEN)) {
 					void *scdb_findEntry(_adapter *priv, unsigned char *macAddr, unsigned char *ipAddr);
 
@@ -4580,6 +4595,28 @@ int rtw_br_client_tx(_adapter *padapter, struct sk_buff **pskb)
 #endif /* 1 */
 			if (do_nat25) {
 				int nat25_db_handle(_adapter *priv, struct sk_buff *skb, int method);
+
+				/*
+				 * Linear before the first look, not only before
+				 * the second: nat25_db_handle() goes by skb->len
+				 * from skb->data, and NAT25_CHECK has to see the
+				 * frame NAT25_INSERT will see, or a frame it took
+				 * no copy of could be rewritten.
+				 */
+				if (skb_is_nonlinear(skb))
+					DEBUG_ERR("%s(): skb_is_nonlinear!!\n", __FUNCTION__);
+
+#if (LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 18))
+				res = skb_linearize(skb, GFP_ATOMIC);
+#else	/* (LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 18)) */
+				res = skb_linearize(skb);
+#endif /* (LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 18)) */
+				if (res < 0) {
+					DEBUG_ERR("TX DROP: skb_linearize fail!\n");
+					/* goto free_and_stop; */
+					return -1;
+				}
+
 				if (nat25_db_handle(padapter, skb, NAT25_CHECK) == 0) {
 					struct sk_buff *newskb;
 
@@ -4607,21 +4644,6 @@ int rtw_br_client_tx(_adapter *padapter, struct sk_buff **pskb)
 							*((unsigned short *)(skb->data + MACADDRLEN * 2 + 2 - i * 2)) = *((unsigned short *)(skb->data + MACADDRLEN * 2 - 2 - i * 2));
 						skb_pull(skb, 4);
 					}
-				}
-
-				if (skb_is_nonlinear(skb))
-					DEBUG_ERR("%s(): skb_is_nonlinear!!\n", __FUNCTION__);
-
-
-#if (LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 18))
-				res = skb_linearize(skb, GFP_ATOMIC);
-#else	/* (LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 18)) */
-				res = skb_linearize(skb);
-#endif /* (LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 18)) */
-				if (res < 0) {
-					DEBUG_ERR("TX DROP: skb_linearize fail!\n");
-					/* goto free_and_stop; */
-					return -1;
 				}
 
 				res = nat25_db_handle(padapter, skb, NAT25_INSERT);

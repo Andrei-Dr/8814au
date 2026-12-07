@@ -692,6 +692,10 @@ int nat25_db_handle(_adapter *priv, struct sk_buff *skb, int method)
 	if ((method <= NAT25_MIN) || (method >= NAT25_MAX))
 		return -1;
 
+	/* the protocol is read from the Ethernet header: no header, no protocol */
+	if (skb->len < ETH_HLEN)
+		return -1;
+
 	protocol = *((unsigned short *)(skb->data + 2 * ETH_ALEN));
 
 	/*---------------------------------------------------*/
@@ -1132,6 +1136,14 @@ int nat25_db_handle(_adapter *priv, struct sk_buff *skb, int method)
 
 int nat25_handle_frame(_adapter *priv, struct sk_buff *skb)
 {
+	/*
+	 * A received frame that does not hold what is read below at fixed
+	 * offsets (the Ethernet header, a VLAN tag, the address of an IPv4
+	 * or ARP packet) is left as it is.
+	 */
+	if (!rtw_br_frame_has(skb, 0))
+		return -1;
+
 #ifdef BR_EXT_DEBUG
 	if ((!priv->ethBrExtInfo.nat25_disable) && (!(skb->data[0] & 1))) {
 		panic_printk("NAT25: Input Frame: DA=%02x%02x%02x%02x%02x%02x SA=%02x%02x%02x%02x%02x%02x\n",
@@ -1155,6 +1167,9 @@ int nat25_handle_frame(_adapter *priv, struct sk_buff *skb)
 		unsigned short vlan_hdr = 0;
 
 		if (*((unsigned short *)(skb->data + ETH_ALEN * 2)) == __constant_htons(ETH_P_8021Q)) {
+			/* a tag the frame does not hold is not taken off (and put back) */
+			if (!rtw_br_frame_has(skb, RTW_BR_VLAN_TAG_LEN))
+				return -1;
 			is_vlan_tag = 1;
 			vlan_hdr = *((unsigned short *)(skb->data + ETH_ALEN * 2 + 2));
 			for (i = 0; i < 6; i++)
@@ -1172,6 +1187,7 @@ int nat25_handle_frame(_adapter *priv, struct sk_buff *skb)
 			 */
 			if (!priv->ethBrExtInfo.nat25sc_disable &&
 			    (*((unsigned short *)(skb->data + ETH_ALEN * 2)) == __constant_htons(ETH_P_IP)) &&
+			    rtw_br_frame_has(skb, RTW_IPV4_HDR_MIN_LEN) &&
 			    !memcmp(priv->scdb_ip, skb->data + ETH_HLEN + 16, 4)) {
 				memcpy(skb->data, priv->scdb_mac, ETH_ALEN);
 
@@ -1183,8 +1199,10 @@ int nat25_handle_frame(_adapter *priv, struct sk_buff *skb)
 			}
 		} else {
 			if (((*((unsigned short *)(skb->data + ETH_ALEN * 2)) == __constant_htons(ETH_P_IP)) &&
+			     rtw_br_frame_has(skb, RTW_IPV4_HDR_MIN_LEN) &&
 			     !memcmp(priv->br_ip, skb->data + ETH_HLEN + 16, 4)) ||
 			    ((*((unsigned short *)(skb->data + ETH_ALEN * 2)) == __constant_htons(ETH_P_ARP)) &&
+			     rtw_br_frame_has(skb, RTW_ARP_ETH_IPV4_LEN) &&
 			     !memcmp(priv->br_ip, skb->data + ETH_HLEN + 24, 4))) {
 				/* for traffic to upper TCP/IP */
 				retval = nat25_db_handle(priv, skb, NAT25_LOOKUP);
