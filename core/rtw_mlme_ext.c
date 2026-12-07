@@ -8737,6 +8737,13 @@ void issue_auth(_adapter *padapter, struct sta_info *psta, unsigned short status
 
 		/* setting IV for auth seq #3 */
 		if ((pmlmeinfo->auth_seq == 3) && (pmlmeinfo->state & WIFI_FW_AUTH_STATE) && (use_shared_key == 1)) {
+			/* the answer is encrypted with the WEP default key: a slot without one would key RC4 with the IV alone */
+			if (!rtw_wep_keylen_ok(padapter->securitypriv.dot11DefKeylen[padapter->securitypriv.dot11PrivacyKeyIndex])) {
+				RTW_WARN(FUNC_ADPT_FMT" shared key authentication without a WEP key, not sent\n", FUNC_ADPT_ARG(padapter));
+				rtw_free_xmitbuf(pxmitpriv, pmgntframe->pxmitbuf);
+				rtw_free_xmitframe(pxmitpriv, pmgntframe);
+				return;
+			}
 			/* RTW_INFO("==> iv(%d),key_index(%d)\n",pmlmeinfo->iv,pmlmeinfo->key_index); */
 			val32 = ((pmlmeinfo->iv++) | (pmlmeinfo->key_index << 30));
 			val32 = cpu_to_le32(val32);

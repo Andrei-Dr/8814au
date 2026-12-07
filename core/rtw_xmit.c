@@ -1159,6 +1159,18 @@ static s32 update_attrib_sec_info(_adapter *padapter, struct pkt_attrib *pattrib
 	switch (pattrib->encrypt) {
 	case _WEP40_:
 	case _WEP104_:
+		/*
+		 * A WEP default key slot without a key: software would key RC4
+		 * with the IV alone, the CAM holds no key. The frame is not sent.
+		 */
+		if (psecuritypriv->dot11AuthAlgrthm != dot11AuthAlgrthm_8021X
+		    && !rtw_wep_keylen_ok(psecuritypriv->dot11DefKeylen[pattrib->key_idx])) {
+#ifdef DBG_TX_DROP_FRAME
+			RTW_INFO("DBG_TX_DROP_FRAME %s WEP key %u holds no key\n", __FUNCTION__, pattrib->key_idx);
+#endif
+			res = _FAIL;
+			goto exit;
+		}
 		pattrib->iv_len = 4;
 		pattrib->icv_len = 4;
 		WEP_IV(pattrib->iv, psta->dot11txpn, pattrib->key_idx);

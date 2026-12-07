@@ -226,7 +226,7 @@ static u32 getcrc32(u8 *buf, sint len)
  * alone, which the frame carries in clear: anyone could make a body whose
  * ICV checks out.
  */
-static int wep_keylen_ok(u32 keylength)
+int rtw_wep_keylen_ok(u32 keylength)
 {
 	return keylength == 5 || keylength == 13;
 }
@@ -351,7 +351,7 @@ u32 rtw_wep_decrypt(_adapter  *padapter, u8 *precvframe)
 		keyindex = prxattrib->key_index;
 		keylength = psecuritypriv->dot11DefKeylen[keyindex];
 		/* the key ID the frame names must hold a key */
-		if (!wep_keylen_ok(keylength))
+		if (!rtw_wep_keylen_ok(keylength))
 			return _FAIL;
 		_rtw_memcpy(&wepkey[0], iv, 3);
 		/* _rtw_memcpy(&wepkey[3], &psecuritypriv->dot11DefKey[psecuritypriv->dot11PrivacyKeyIndex].skey[0],keylength); */

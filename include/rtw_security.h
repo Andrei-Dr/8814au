@@ -488,6 +488,7 @@ void rtw_seccalctkipmic(
 u32 rtw_aes_encrypt(_adapter *padapter, u8 *pxmitframe);
 u32 rtw_tkip_encrypt(_adapter *padapter, u8 *pxmitframe);
 void rtw_wep_encrypt(_adapter *padapter, u8  *pxmitframe);
+int rtw_wep_keylen_ok(u32 keylength);
 
 u32 rtw_aes_decrypt(_adapter *padapter, u8  *precvframe);
 u32 rtw_tkip_decrypt(_adapter *padapter, u8  *precvframe);

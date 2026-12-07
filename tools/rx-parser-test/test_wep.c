@@ -93,7 +93,7 @@ void test_wep(void)
 		CHECK(wep_icv_ok(f, sizeof(f)), "a body made under the IV alone fails its ICV");
 
 		for (kl = 0; kl <= 32; kl++)
-			CHECK(wep_keylen_ok(kl) == (kl == 5 || kl == 13), "a key slot of %u bytes", kl);
-		CHECK(!wep_keylen_ok(0xffffffffu), "a key slot of 2^32 - 1 bytes");
+			CHECK(rtw_wep_keylen_ok(kl) == (kl == 5 || kl == 13), "a key slot of %u bytes", kl);
+		CHECK(!rtw_wep_keylen_ok(0xffffffffu), "a key slot of 2^32 - 1 bytes");
 	}
 }
