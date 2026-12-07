@@ -176,7 +176,14 @@ a case are averaged. A difference smaller than the ranges is not a difference.
 | Kernel warnings | none in 3 runs | 1 in each run, when the monitor channel is set | none in 3 runs | 2 in each run, at unload |
 | **Monitor mode and injection** | | | | |
 | Monitor mode on a set channel | 3 of 3 | 0 of 3 (reports no channel after the set) | 3 of 3 | 3 of 3 |
-| Injection rate and accuracy | not yet measured | not yet measured | not yet measured | not yet measured |
+| Injection, 100-byte frames at the default rate, frames/s seen by a second radio | 4,810 (4,770-4,860) | 4,818 (4,791-4,835) | 4,621 (4,599-4,635) | 4,817 (4,810-4,824) |
+| Injected 100-byte frames seen, % of those the driver accepted | 99.3 (99.0-99.8) | 73.3 (73.0-73.6) | 99.5 (99.4-99.6) | 97.9 (97.6-98.1) |
+| Injected 1500-byte frames seen, % of those the driver accepted | 99.0 (97.9-99.8) | 20.0 (19.9-20.1) | 99.7 (99.7-99.8) | 19.8 (19.2-20.2) |
+| Injection with 24 Mbit/s requested in the radiotap header (100-byte frames), frames/s seen | 9,162 (9,112-9,208) | 4,932 (4,912-4,944) | 4,652 (4,627-4,678) | 9,041 (9,033-9,052) |
+| Frames seen at the requested 24 Mbit/s, % | 100 in 3 runs | 0 (all at 6 Mbit/s) | 0 (all at 6 Mbit/s) | 100 in 3 runs |
+| Injected at 24 Mbit/s requested, frames seen, % of those the driver accepted | 99.6 (99.3-99.8) | 74.1 (73.9-74.2) | 99.6 (99.5-99.7) | 94.7 (86.6-98.8) |
+| Guest CPU busy while injecting 100-byte frames, % of 4 vCPUs | 0.9 (0.8-1.0) | 28.7 (28.5-28.9) | 8.2 (8.1-8.2) | 27.9 (27.9-28.0) |
+| Monitor capture of a 10 s flood of 100-byte frames, frames received intact | 45,974 (45,239-46,524) | not determined (the frames arrived; the test tool's payload check failed on all of them, cause not established) | 0 (no frames received) | 46,059 (45,666-46,374) |
 
 - After association the regulatory domain read DE (the access point's country) for this fork, the baseline and
   aircrack-ng, and stayed US for rtw88, in every run.
@@ -199,8 +206,28 @@ a case are averaged. A difference smaller than the ranges is not a difference.
   CPU per MB downloaded and over three times per MB uploaded, and its idle p99 ping is about 12 ms against about 4 ms
   for the others. aircrack-ng uploads about a third less than the others. This fork and rtw88 finish their slowest
   reconnect in about 4.5 s, the baseline and aircrack-ng in about 10.
-- Injection rate and accuracy need a second radio as a witness; in this session it did not come up in its guest, so
-  there are no injection numbers yet.
+- Injection and capture were measured in a second session the same day: 3 interleaved rounds in the same order, with the
+  same builds, kernels and USB 3 switch. A second radio counts what each driver sends: an RTL8812AU adapter at USB 2 in
+  its own guest, running aircrack-ng v5.6.4.2 (the driver of the aircrack-ng column, on another adapter) in monitor mode
+  on the same 20 MHz channel in the 5 GHz band. Each run injects 10 s of 100-byte and 10 s of 1500-byte frames (the
+  radiotap header included) at the driver's default rate, then 5 s of 100-byte frames whose radiotap header asks for
+  24 Mbit/s, one `send()` per frame, as fast as the driver takes them. Every frame carries a sequence number and a CRC
+  of its payload; the second radio counts each frame once, and only intact ones. No `send()` failed in any run, so the
+  frames the driver accepted are all the frames the program tried to send. A frame the second radio missed may also
+  have been lost on the air, so the percentages are lower bounds.
+- At the default rate all four send at 6 Mbit/s and level off at about 4,600 to 4,800 100-byte frames/s and 475 to
+  490 1500-byte frames/s. The second radio counted up to 9,208 frames/s with no drops at its socket, so it is not what
+  holds them there.
+- This fork and rtw88 hold the sending program back while their queue is full, so about 99% of what they accept
+  reaches the air. The baseline and aircrack-ng accept frames faster than they can send them and drop the rest without
+  an error: four in five 1500-byte frames never go out with either, and about a quarter of the 100-byte frames with
+  the baseline (2% with aircrack-ng). While they inject, the guest is about 28% busy across its 4 vCPUs (this fork:
+  about 1%, rtw88: about 8%). With 24 Mbit/s asked in the radiotap header, this fork and aircrack-ng send at 24
+  Mbit/s; the baseline and rtw88 send at 6 Mbit/s.
+- Monitor capture: the second radio floods 10 s of 100-byte frames while the driver under test counts them. rtw88's
+  interface received no frames in monitor mode. The baseline's frames arrived, but the test tool's payload check
+  failed on every one of them; the cause is not established, so its cell is left open. The baseline reports no channel
+  after the channel set, yet its injected frames arrive on that channel.
 
 ### Bare metal, Ubuntu 24.04 (6.8)
 
