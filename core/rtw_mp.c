@@ -391,7 +391,7 @@ void mpt_InitHWConfig(PADAPTER Adapter)
 
 static void PHY_IQCalibrate(PADAPTER padapter, u8 bReCovery)
 {
-	halrf_iqk_trigger(&(GET_HAL_DATA(padapter)->odmpriv), bReCovery);
+	rtw_hal_iqk_trigger_offch(padapter, bReCovery);
 }
 
 static void PHY_LCCalibrate(PADAPTER padapter)

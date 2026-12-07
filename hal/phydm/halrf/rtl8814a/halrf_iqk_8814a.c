@@ -35,41 +35,16 @@ void do_iqk_8814a(void *dm_void, u8 delta_thermal_index, u8 thermal_value,
 		  u8 threshold)
 {
 	struct dm_struct *dm = (struct dm_struct *)dm_void;
-	struct _ADAPTER *adapter = dm->adapter;
-	struct dvobj_priv *dvobj = adapter_to_dvobj(adapter);
-	bool away = false;
 
 	odm_reset_iqk_result(dm);
 	dm->rf_calibrate_info.thermal_value_iqk = thermal_value;
 
 	/*
-	 * This IQK runs while linked, whenever the thermal meter has moved far
-	 * enough, and takes the receiver and the transmitter off the channel
-	 * for 150 ms and more. An AP that is not told keeps transmitting to
-	 * us, exhausts its retries and drops or holds our frames; some then
-	 * treat us as asleep until we transmit. Go away the way a scan does
-	 * and come back when the calibration is done. Not when
-	 * halrf_iqk_trigger() is going to return without calibrating.
+	 * This IQK runs while linked, from the watchdog in the cmd thread,
+	 * whenever the thermal meter has moved far enough: with the APs told
+	 * and under the channel switch lock.
 	 */
-	if ((dm->rf_table.rf_supportability & HAL_RF_IQK) && !dm->IQK_info.rfk_forbidden
-	    && rtw_mi_check_status(adapter, MI_STA_LINKED))
-		away = rtw_rfk_leave_opch(adapter);
-
-	/*
-	 * The IQK at a channel switch runs inside set_channel_bwmode(), under
-	 * setch_mutex. This one runs from the watchdog in the cmd thread; a
-	 * channel switch from any other thread (a wireless extensions or proc
-	 * request, suspend) must not retune the radio in the middle of it.
-	 * Not interruptible: the calibration must not run without the lock.
-	 */
-	_enter_critical_mutex_lock(&dvobj->setch_mutex, NULL);
-	halrf_iqk_trigger(dm, false);
-	_exit_critical_mutex(&dvobj->setch_mutex, NULL);
-
-	if (away) {
-		adapter_to_rfctl(adapter)->rfk_away_cnt++;
-		rtw_rfk_back_opch(adapter);
-	}
+	rtw_hal_iqk_trigger_offch(dm->adapter, false);
 }
 #else
 /*Originally config->do_iqk is hooked phy_iq_calibrate_8814a, but do_iqk_8814a and phy_iq_calibrate_8814a have different arguments*/

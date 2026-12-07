@@ -66,6 +66,69 @@ enum odm_board_type boardType(u8 InterfaceSel)
 	return board;
 }
 
+/*
+ * An IQK that is not part of a channel switch: the thermal one of the
+ * watchdog, the offload switch below, the phydm rf command, the proc test
+ * and MP.
+ *
+ * It takes the receiver and the transmitter off the channel for 150 ms and
+ * more. An AP that is not told keeps transmitting to us, exhausts its
+ * retries and drops or holds our frames; some then treat us as asleep until
+ * we transmit. So when linked as a station, go away the way a scan does and
+ * come back when the calibration is done. Not when halrf_iqk_trigger() is
+ * going to return without calibrating.
+ *
+ * The IQK at a channel switch runs inside set_channel_bwmode(), under
+ * setch_mutex, and calls halrf_iqk_trigger() itself. This one runs in
+ * another thread, and a channel switch must not retune the radio in the
+ * middle of it. Not interruptible: the calibration must not run without the
+ * lock. Sleeps; never call it with setch_mutex held.
+ *
+ * A device that has gone does not hold the waiters of the lock long. The
+ * poll loops of the 8814A calibration are counted: the LOK is 4 paths of at
+ * most 11 ms, the IQK 2 kinds x 4 paths x at most 4 tries of at most 30 ms,
+ * 1.0 s together whatever the registers read. Register I/O gives up after
+ * five control transfers in a row failed (at once at an unplug, after 0.5 s
+ * each on a device that stopped answering): that sets the surprise-removed
+ * flag, and every access after it returns at once and reads 0, which ends
+ * each poll at its first read (about 0.1 s for the whole calibration).
+ */
+void rtw_hal_iqk_trigger_offch(_adapter *adapter, bool recovery)
+{
+	struct dm_struct *dm = adapter_to_phydm(adapter);
+	struct dvobj_priv *dvobj = adapter_to_dvobj(adapter);
+	bool away = false;
+
+	/*
+	 * The lock spans the whole absence, not only the calibration: two of
+	 * these may run at once (the watchdog's in the command thread, a proc
+	 * or MP one in a user thread), and the second to leave would find the
+	 * device away already and take the absence over, so the first would
+	 * not come back and the second never left (rtw_offch_leave()). A scan
+	 * that starts meanwhile takes the absence over
+	 * (sitesurvey_set_offch_state()). Lock order setch_mutex ->
+	 * offch_mutex: nothing that holds offch_mutex takes setch_mutex. With
+	 * MCC that is not so (rtw_ps_annc() can switch the channel), so an MCC
+	 * build calibrates without leaving.
+	 */
+	_enter_critical_mutex_lock(&dvobj->setch_mutex, NULL);
+
+#ifndef CONFIG_MCC_MODE
+	if ((dm->rf_table.rf_supportability & HAL_RF_IQK) && !dm->IQK_info.rfk_forbidden
+	    && rtw_mi_check_status(adapter, MI_STA_LINKED))
+		away = rtw_rfk_leave_opch(adapter);
+#endif
+
+	halrf_iqk_trigger(dm, recovery);
+
+	if (away) {
+		adapter_to_rfctl(adapter)->rfk_away_cnt++;
+		rtw_rfk_back_opch(adapter);
+	}
+
+	_exit_critical_mutex(&dvobj->setch_mutex, NULL);
+}
+
 void rtw_hal_update_iqk_fw_offload_cap(_adapter *adapter)
 {
 	PHAL_DATA_TYPE hal = GET_HAL_DATA(adapter);
@@ -83,7 +146,7 @@ void rtw_hal_update_iqk_fw_offload_cap(_adapter *adapter)
 		#ifdef CONFIG_LPS
 		LPS_Leave(adapter, "SWITCH_IQK_OFFLOAD");
 		#endif
-		halrf_iqk_trigger(p_dm_odm, _FALSE);
+		rtw_hal_iqk_trigger_offch(adapter, false);
 	}
 }
 
@@ -114,7 +177,7 @@ void rtw_phydm_iqk_trigger_dbg(_adapter *adapter, bool recovery, bool clear, boo
 #if ((RTL8822B_SUPPORT == 1) || (RTL8821C_SUPPORT == 1) || (RTL8814B_SUPPORT == 1) || (RTL8822C_SUPPORT == 1))
 		halrf_segment_iqk_trigger(p_dm_odm, clear, segment);
 #else
-		halrf_iqk_trigger(p_dm_odm, recovery);
+		rtw_hal_iqk_trigger_offch(adapter, recovery);
 #endif
 }
 void rtw_phydm_lck_trigger(_adapter *adapter)

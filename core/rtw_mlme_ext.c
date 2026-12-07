@@ -15233,6 +15233,12 @@ void sitesurvey_set_offch_state(_adapter *adapter, u8 scan_state)
 		break;
 	case SCAN_START:
 	case SCAN_LEAVING_OP:
+		/*
+		 * The scan takes the absence over: an RF calibration that left
+		 * the channel before it (rtw_hal_iqk_trigger_offch(), from a
+		 * user thread) must not end it when it is done.
+		 */
+		rfctl->offch_by_rfk = false;
 		rfctl->offch_state = OFFCHS_LEAVING_OP;
 		break;
 	case SCAN_ENTER:

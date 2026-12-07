@@ -294,7 +294,12 @@ void halrf_cmd_parser(void *dm_void, char input[][16], u32 *_used, char *output,
 	case HALRF_IQK:
 		PDM_SNPF(out_len, used, output + used, out_len - used,
 			 "TRX IQK Trigger\n");
+#if (DM_ODM_SUPPORT_TYPE & ODM_CE)
+		/* not in a channel switch: the lock and the away announcement */
+		rtw_hal_iqk_trigger_offch(dm->adapter, false);
+#else
 		halrf_iqk_trigger(dm, false);
+#endif
 #if (RTL8822B_SUPPORT == 1 || RTL8821C_SUPPORT == 1)
 		halrf_iqk_info_dump(dm, &used, output, &out_len);
 #endif
