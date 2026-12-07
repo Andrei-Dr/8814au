@@ -4717,7 +4717,9 @@ phy_DecryptBBPgParaFile(
 		/* RTW_INFO("Decrypted Line: %s\n", BufOfLines ); */
 		if (strlen(BufOfLines) != 0)
 			i++;
-		BufOfLines[strlen(BufOfLines)] = '\n';
+		/* the last line ends at the buffer's terminator, not at a delimiter */
+		if (ptmp)
+			BufOfLines[strlen(BufOfLines)] = '\n';
 	}
 	return _TRUE;
 }

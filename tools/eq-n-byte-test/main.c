@@ -232,6 +232,41 @@ static void dec_spare(const char *text, size_t len, int want, const char *want_t
 	free(buf);
 }
 
+/*
+ * The decoder on text of len bytes in a block of exactly len + 1, as the
+ * driver's buffer is when the file fills it to its last byte: the text is
+ * decoded, the terminator behind it stays, and the decoded buffer can be cut
+ * into lines as the parsers do.
+ */
+static void dec_exact(const char *text, size_t len, const char *want_text, int want_lines, const char *what)
+{
+	char *buf = malloc(len + 1), *p, *line;
+	BOOLEAN got;
+	int lines = 0;
+
+	if (!buf)
+		exit(2);
+	memcpy(buf, text, len + 1);
+	got = phy_DecryptBBPgParaFile(NULL, buf);
+	cases++;
+	if (!got || buf[len] != '\0' || memcmp(buf, want_text, len)) {
+		fails++;
+		printf("FAIL phy_DecryptBBPgParaFile(%s, exact block): got %d, terminator 0x%02x\n",
+		       what, got, (u8)buf[len]);
+		free(buf);
+		return;
+	}
+	p = buf;
+	for (line = GetLineFromBuffer(p); line != NULL; line = GetLineFromBuffer(p))
+		lines++;
+	cases++;
+	if (lines != want_lines) {
+		fails++;
+		printf("FAIL phy_DecryptBBPgParaFile(%s, exact block): %d lines, want %d\n", what, lines, want_lines);
+	}
+	free(buf);
+}
+
 static void test_dec(void)
 {
 	static const char *const two[] = { "#[v2][Exact]#", "0xffff" };
@@ -246,6 +281,19 @@ static void test_dec(void)
 	dec_spare(enc, n, 1, "#[v2][Exact]#\n\n0xffff", "an empty line between");
 	n = encode(enc, two, 2, "\r\n");
 	dec_spare(enc, n, 1, "#[v2][Exact]#\n\n0xffff", "CR LF");
+
+	/* a file that fills the buffer, with and without a line end behind its last line */
+	n = encode(enc, two, 2, "\n");
+	dec_exact(enc, n, "#[v2][Exact]#\n0xffff", 2, "no line end at the end");
+	n = encode(enc, two, 2, "\n");
+	enc[n++] = '\n';
+	enc[n] = '\0';
+	dec_exact(enc, n, "#[v2][Exact]#\n0xffff\n", 3, "line end at the end");
+	n = encode(enc, two, 2, "\r\n");
+	enc[n++] = '\r';
+	enc[n++] = '\n';
+	enc[n] = '\0';
+	dec_exact(enc, n, "#[v2][Exact]#\n\n0xffff\n\n", 5, "CR LF at the end");
 
 	/* a byte that decodes below ' ' or above '~' has no entry in the map: refused */
 	dec_spare("\x7f", 1, 0, "", "decodes to 127");
