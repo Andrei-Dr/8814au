@@ -5521,7 +5521,15 @@ exit:
 	return ret;
 }
 
-static int rtw_add_beacon(_adapter *adapter, const u8 *head, size_t head_len, const u8 *tail, size_t tail_len)
+/*
+ * ch: the channel the BSS is on, as user space gave it beside the beacon
+ * or as the running BSS has it (0: not known). A beacon names its channel
+ * in a DS parameter set or in an HT operation element. One with neither (a
+ * 5 GHz beacon without HT, or a head made by hand for "iw ap start") made
+ * the driver choose a channel of its own, whatever frequency was asked
+ * for: such a beacon gets a DS parameter set with ch.
+ */
+static int rtw_add_beacon(_adapter *adapter, const u8 *head, size_t head_len, const u8 *tail, size_t tail_len, u8 ch)
 {
 	int ret = 0;
 	u8 *pbuf = NULL;
@@ -5601,6 +5609,26 @@ static int rtw_add_beacon(_adapter *adapter, const u8 *head, size_t head_len, co
 	rtw_ies_remove_ie(pbuf, &len, _BEACON_IE_OFFSET_, _VENDOR_SPECIFIC_IE_, P2P_OUI, 4);
 	rtw_ies_remove_ie(pbuf, &len, _BEACON_IE_OFFSET_, _VENDOR_SPECIFIC_IE_, WFD_OUI, 4);
 
+	if (ch) {
+		u8 ie_ch, ie_bw, ie_offset;
+
+		rtw_ies_get_chbw(pbuf + _BEACON_IE_OFFSET_, len - _BEACON_IE_OFFSET_, &ie_ch, &ie_bw, &ie_offset, 1, 1);
+		if (ie_ch == 0) {
+			/*
+			 * The buffer has the 24 bytes of the header to spare. A
+			 * beacon the element would make longer than a network
+			 * holds stays as it is and starts as it did before.
+			 */
+			const u8 ds[] = { _DSSET_IE_, 1, ch };
+			u32 room = rtw_min(head_len + tail_len, (size_t)MAX_IE_SZ) - _BEACON_IE_OFFSET_;
+			u32 n = rtw_bcn_ie_put(pbuf + _BEACON_IE_OFFSET_, len - _BEACON_IE_OFFSET_
+				, room, ds, sizeof(ds));
+
+			if (n)
+				len = _BEACON_IE_OFFSET_ + n;
+		}
+	}
+
 	if (rtw_check_beacon_data(adapter, pbuf,  len) == _SUCCESS) {
 #ifdef CONFIG_P2P
 		/* check p2p if enable */
@@ -5638,9 +5666,9 @@ static int cfg80211_rtw_add_beacon(struct wiphy *wiphy, struct net_device *ndev,
 	rtw_mi_scan_abort(adapter, _TRUE);
 	rtw_mi_buddy_set_scan_deny(adapter, 300);
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 7, 0)
-	ret = rtw_add_beacon(adapter, info->beacon.head, info->beacon.head_len, info->beacon.tail, info->beacon.tail_len);
+	ret = rtw_add_beacon(adapter, info->beacon.head, info->beacon.head_len, info->beacon.tail, info->beacon.tail_len, 0);
 #else
-	ret = rtw_add_beacon(adapter, info->head, info->head_len, info->tail, info->tail_len);
+	ret = rtw_add_beacon(adapter, info->head, info->head_len, info->tail, info->tail_len, 0);
 #endif
 
 exit:
@@ -5677,9 +5705,15 @@ static int cfg80211_rtw_start_ap(struct wiphy *wiphy, struct net_device *ndev,
 {
 	int ret = 0;
 	_adapter *adapter = (_adapter *)rtw_netdev_priv(ndev);
+	u8 ch = 0;
 
 	RTW_INFO(FUNC_NDEV_FMT" hidden_ssid:%d, auth_type:%d\n", FUNC_NDEV_ARG(ndev),
 		settings->hidden_ssid, settings->auth_type);
+
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 8, 0))
+	if (settings->chandef.chan)
+		ch = (u8)ieee80211_frequency_to_channel(settings->chandef.chan->center_freq);
+#endif
 
 	if (rtw_cfg80211_sync_iftype(adapter) != _SUCCESS) {
 		ret = -ENOTSUPP;
@@ -5706,7 +5740,7 @@ static int cfg80211_rtw_start_ap(struct wiphy *wiphy, struct net_device *ndev,
 
 	adapter->mlmeextpriv.mlmext_info.hidden_ssid_mode = settings->hidden_ssid;
 	ret = rtw_add_beacon(adapter, settings->beacon.head, settings->beacon.head_len,
-		settings->beacon.tail, settings->beacon.tail_len);
+		settings->beacon.tail, settings->beacon.tail_len, ch);
 
 	// In cases like WPS, the proberesp and assocresp IEs vary from the beacon, and need to be explicitly set
 	if(ret == 0) {
@@ -5753,13 +5787,15 @@ static int cfg80211_rtw_change_beacon(struct wiphy *wiphy, struct net_device *nd
 {
 	int ret = 0;
 	_adapter *adapter = (_adapter *)rtw_netdev_priv(ndev);
+	/* a new beacon for the BSS that runs: it stays on its channel */
+	u8 ch = MLME_IS_ASOC(adapter) ? adapter->mlmeextpriv.cur_channel : 0;
 
 	RTW_INFO(FUNC_NDEV_FMT"\n", FUNC_NDEV_ARG(ndev));
 
 #if RTW_CHANGE_BEACON_TAKES_AP_UPDATE
-	ret = rtw_add_beacon(adapter, info->beacon.head, info->beacon.head_len, info->beacon.tail, info->beacon.tail_len);
+	ret = rtw_add_beacon(adapter, info->beacon.head, info->beacon.head_len, info->beacon.tail, info->beacon.tail_len, ch);
 #else
-	ret = rtw_add_beacon(adapter, info->head, info->head_len, info->tail, info->tail_len);
+	ret = rtw_add_beacon(adapter, info->head, info->head_len, info->tail, info->tail_len, ch);
 #endif
 
 	// In cases like WPS, the proberesp and assocresp IEs vary from the beacon, and need to be explicitly set
