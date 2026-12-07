@@ -529,14 +529,14 @@ ssize_t proc_set_sdio_dbg(struct file *file, const char __user *buffer,
 	struct dvobj_priv *d;
 	struct _ADAPTER *a;
 	struct sdio_data *sdio;
-	char tmp[32], cmd[32] = {0};
+	char tmp[32] = {0}, cmd[32] = {0};
 	int num;
 
 
 	if (count < 1)
 		return -EFAULT;
 
-	if (count > sizeof(tmp)) {
+	if (count >= sizeof(tmp)) {
 		rtw_warn_on(1);
 		return -EFAULT;
 	}
@@ -546,7 +546,7 @@ ssize_t proc_set_sdio_dbg(struct file *file, const char __user *buffer,
 	sdio = &d->intf_data;
 
 	if (buffer && !copy_from_user(tmp, buffer, count)) {
-		num = sscanf(tmp, "%s", cmd);
+		num = sscanf(tmp, "%31s", cmd);
 
 		if (num >= 1) {
 			if (strnicmp(cmd, "reg_reset", 10) == 0) {
@@ -1443,7 +1443,7 @@ ssize_t proc_set_macaddr_acl(struct file *file, const char __user *buffer, size_
 	if (count < 1)
 		return -EFAULT;
 
-	if (count > sizeof(tmp)) {
+	if (count >= sizeof(tmp)) {
 		rtw_warn_on(1);
 		return -EFAULT;
 	}
@@ -1471,7 +1471,7 @@ ssize_t proc_set_macaddr_acl(struct file *file, const char __user *buffer, size_
 		}
 
 		c = strsep(&next, " \t");
-		if (!c || sscanf(c, "%s", cmd) != 1)
+		if (!c || sscanf(c, "%31s", cmd) != 1)
 			goto exit;
 
 		for (i = 0; i < MAC_ACL_CMD_NUM; i++)
@@ -1578,7 +1578,7 @@ ssize_t proc_set_pre_link_sta(struct file *file, const char __user *buffer, size
 	if (count < 1)
 		return -EFAULT;
 
-	if (count > sizeof(tmp)) {
+	if (count >= sizeof(tmp)) {
 		rtw_warn_on(1);
 		return -EFAULT;
 	}
@@ -1591,7 +1591,7 @@ ssize_t proc_set_pre_link_sta(struct file *file, const char __user *buffer, size
 		next = tmp;
 		c = strsep(&next, " \t");
 
-		if (sscanf(c, "%s", arg0) != 1)
+		if (sscanf(c, "%15s", arg0) != 1)
 			goto exit;
 
 		for (i = 0; i < PRE_LINK_STA_CMD_NUM; i++)
@@ -2118,7 +2118,7 @@ static ssize_t proc_set_sec_cam(struct file *file, const char __user *buffer, si
 	char cmd[4];
 	u8 id_1 = 0, id_2 = 0;
 
-	if (count > sizeof(tmp)) {
+	if (count >= sizeof(tmp)) {
 		rtw_warn_on(1);
 		return -EFAULT;
 	}
@@ -2129,7 +2129,7 @@ static ssize_t proc_set_sec_cam(struct file *file, const char __user *buffer, si
 		/* wfc <id_1>: write specific cam entry from cam cache */
 		/* sw <id_1> <id_2>: sec_cam 1/2 swap */
 
-		int num = sscanf(tmp, "%s %hhu %hhu", cmd, &id_1, &id_2);
+		int num = sscanf(tmp, "%3s %hhu %hhu", cmd, &id_1, &id_2);
 
 		if (num < 2)
 			return count;
@@ -2474,14 +2474,14 @@ static ssize_t proc_set_tx_power_ext_info(struct file *file, const char __user *
 	char tmp[32] = {0};
 	char cmd[16] = {0};
 
-	if (count > sizeof(tmp)) {
+	if (count >= sizeof(tmp)) {
 		rtw_warn_on(1);
 		return -EFAULT;
 	}
 
 	if (buffer && !copy_from_user(tmp, buffer, count)) {
 
-		int num = sscanf(tmp, "%s", cmd);
+		int num = sscanf(tmp, "%15s", cmd);
 
 		if (num < 1)
 			return count;
@@ -2650,7 +2650,7 @@ static ssize_t proc_set_kfree_bb_gain(struct file *file, const char __user *buff
 	s8 bb_gain[BB_GAIN_NUM];
 	char ch_band_Group[6];
 
-	if (count > sizeof(tmp)) {
+	if (count >= sizeof(tmp)) {
 		rtw_warn_on(1);
 		return -EFAULT;
 	}
@@ -2662,7 +2662,7 @@ static ssize_t proc_set_kfree_bb_gain(struct file *file, const char __user *buff
 		next = tmp;
 		c = strsep(&next, " \t");
 
-		if (sscanf(c, "%s", ch_band_Group) != 1) {
+		if (sscanf(c, "%5s", ch_band_Group) != 1) {
 			RTW_INFO("Error Head Format, channel Group select\n,Please input:\t 2G , 5GLB1 , 5GLB2 , 5GMB1 , 5GMB2 , 5GHB\n");
 			return count;
 		}
@@ -2831,7 +2831,7 @@ static int btreg_parse_str(char const *input, u8 *type, u16 *addr, u16 *val)
 	u8 i, n;
 
 
-	num = sscanf(input, "%s %x %x", str, &a, &v);
+	num = sscanf(input, "%79s %x %x", str, &a, &v);
 	if (num < 2) {
 		RTW_INFO("%s: INVALID input!(%s)\n", __FUNCTION__, input);
 		return -EINVAL;

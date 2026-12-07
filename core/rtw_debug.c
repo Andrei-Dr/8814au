@@ -1553,13 +1553,13 @@ ssize_t proc_set_rson_data(struct file *file, const char __user *buffer, size_t 
 	if (count < 1)
 		return -EFAULT;
 
-	if (count > sizeof(tmp)) {
+	if (count >= sizeof(tmp)) {
 		rtw_warn_on(1);
 		return -EFAULT;
 	}
 
 	if (buffer && !copy_from_user(tmp, buffer, count)) {
-		num = sscanf(tmp, "%s %s", field, value);
+		num = sscanf(tmp, "%9s %63s", field, value);
 		if (num != 2) {
 			RTW_INFO("Invalid format : echo <field> <value> > son_data\n");
 			return count;

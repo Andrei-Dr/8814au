@@ -8063,8 +8063,8 @@ static int rtw_wx_set_priv(struct net_device *dev,
 		break;
 
 	case ANDROID_WIFI_CMD_COUNTRY: {
-		char country_code[10];
-		sscanf(ext, "%*s %s", country_code);
+		char country_code[10] = "";
+		sscanf(ext, "%*s %9s", country_code);
 		rtw_set_country(padapter, country_code);
 		sprintf(ext, "OK");
 	}
