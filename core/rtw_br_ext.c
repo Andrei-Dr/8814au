@@ -25,6 +25,7 @@
 #if 1	/* rtw_wifi_driver */
 	#include <drv_types.h>
 	#include <rtw_pppoe_tag.h>
+	#include <rtw_br_frame.h>
 #else	/* rtw_wifi_driver */
 	#include "./8192cd_cfg.h"
 
@@ -818,8 +819,19 @@ int nat25_db_handle(_adapter *priv, struct sk_buff *skb, int method)
 		unsigned char *arp_ptr = (unsigned char *)(arp + 1);
 		unsigned int *sender, *target;
 
-		if (arp->ar_pro != __constant_htons(ETH_P_IP)) {
-			DEBUG_WARN("NAT25: arp protocol unknown (%4x)!\n", htons(arp->ar_pro));
+		/*
+		 * The address lengths in the header are the sender's, and
+		 * the code below finds, reads and rewrites the addresses by
+		 * them. Only an ARP packet for IPv4 on Ethernet that holds
+		 * its four addresses is handled; any other is passed on as
+		 * it is, like a frame of a protocol this code does not
+		 * know. All three methods ask the same question, so a frame
+		 * NAT25_CHECK took no copy of is not written to by
+		 * NAT25_INSERT either.
+		 */
+		if (skb->len < ETH_HLEN ||
+		    !rtw_arp_eth_ipv4_ok((unsigned char *)arp, skb->len - ETH_HLEN)) {
+			DEBUG_WARN("NAT25: not an ARP packet for IPv4 on Ethernet!\n");
 			return -1;
 		}
 

@@ -28,8 +28,8 @@ CFLAGS := -std=gnu11 -O1 -g -fno-omit-frame-pointer $(WARN) $(SAN) -iquote . -iq
 
 # the model of the key hand-over; mutants.sh builds a mutated copy
 TXKEY_SRC ?= test_txkey.c
-SRCS := test_agg.c test_desc.c test_hdr.c test_c2h.c test_rtap.c test_ccmp.c test_pn.c test_msdu.c test_ie.c test_getters.c test_wep.c test_keys.c $(TXKEY_SRC) test_rxagg.c test_pppoe.c
-HDRS := t.h rxparse_host.h $(PARSER_INC)/rtl8814a_rxparse.h $(PARSER_INC)/rtw_rx_frame.h $(PARSER_INC)/rtw_rx_radiotap.h $(PARSER_INC)/rtw_rx_pn.h $(PARSER_INC)/rtw_tx_key.h $(PARSER_INC)/rtw_rx_msdu.h $(PARSER_INC)/rtw_rx_ie.h $(PARSER_INC)/rtl8814a_recv.h $(PARSER_INC)/rtw_rx_agg.h $(PARSER_INC)/rtw_pppoe_tag.h
+SRCS := test_agg.c test_desc.c test_hdr.c test_c2h.c test_rtap.c test_ccmp.c test_pn.c test_msdu.c test_ie.c test_getters.c test_wep.c test_keys.c $(TXKEY_SRC) test_rxagg.c test_pppoe.c test_br.c
+HDRS := t.h rxparse_host.h $(PARSER_INC)/rtl8814a_rxparse.h $(PARSER_INC)/rtw_rx_frame.h $(PARSER_INC)/rtw_rx_radiotap.h $(PARSER_INC)/rtw_rx_pn.h $(PARSER_INC)/rtw_tx_key.h $(PARSER_INC)/rtw_rx_msdu.h $(PARSER_INC)/rtw_rx_ie.h $(PARSER_INC)/rtl8814a_recv.h $(PARSER_INC)/rtw_rx_agg.h $(PARSER_INC)/rtw_pppoe_tag.h $(PARSER_INC)/rtw_br_frame.h
 OUT ?= rxparse_test
 
 .PHONY: check pn-sites key-sites wiring mutants fuzz pcap corpus vectors clean
@@ -64,7 +64,8 @@ key-sites:
 # rtw_rx_key_install() drops the fragments a station has queued when its
 # pairwise key is replaced, and tells a replacement by the key state as it is
 # before the hand-over changes it: fragments of two keys are never joined.
-wiring: $(CORE)/rtw_recv.c
+wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c br_sites.awk
+	@awk -v want=2 -f br_sites.awk $(CORE)/rtw_br_ext.c
 	@awk '/^sint validate_recv_ctrl_frame\(/ { p = 1 } \
 	     p && /^\trtw_rx_ctrl_frame_peer\(pframe, peer\);/ { h = 1 } \
 	     p && /rtw_get_stainfo\(/ { n++; if (!h || $$0 !~ /rtw_get_stainfo\(pstapriv, peer\);/) bad = 1 } \

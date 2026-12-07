@@ -24,7 +24,7 @@ mutant() {
 	name=$1 file=$2 subst=$3
 	case $name in *"$only"*) ;; *) return ;; esac
 	total=$((total + 1))
-	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtl8814a_rxparse.h "$inc"/rtw_rx_frame.h "$inc"/rtw_rx_radiotap.h "$inc"/rtw_rx_pn.h "$inc"/rtw_tx_key.h "$inc"/rtw_rx_msdu.h "$inc"/rtw_rx_ie.h "$inc"/rtl8814a_recv.h "$inc"/rtw_rx_agg.h "$inc"/rtw_pppoe_tag.h "$inc"/wlan_bssdef.h "$inc"/rtw_security.h "$inc"/wifi.h "$inc"/ieee80211.h "$inc"/basic_types.h "$inc"/rtw_ht.h "$inc"/rtw_vht.h "$inc"/rtw_rf.h "$inc"/osdep_service.h "$core"/rtw_security.c "$core"/rtw_ieee80211.c "$core"/rtw_recv.c test_txkey.c "$tmp"/ || exit 2
+	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtl8814a_rxparse.h "$inc"/rtw_rx_frame.h "$inc"/rtw_rx_radiotap.h "$inc"/rtw_rx_pn.h "$inc"/rtw_tx_key.h "$inc"/rtw_rx_msdu.h "$inc"/rtw_rx_ie.h "$inc"/rtl8814a_recv.h "$inc"/rtw_rx_agg.h "$inc"/rtw_pppoe_tag.h "$inc"/rtw_br_frame.h "$inc"/wlan_bssdef.h "$inc"/rtw_security.h "$inc"/wifi.h "$inc"/ieee80211.h "$inc"/basic_types.h "$inc"/rtw_ht.h "$inc"/rtw_vht.h "$inc"/rtw_rf.h "$inc"/osdep_service.h "$core"/rtw_security.c "$core"/rtw_ieee80211.c "$core"/rtw_recv.c test_txkey.c "$tmp"/ || exit 2
 	mkdir "$tmp"/cmn_info && cp "$inc"/cmn_info/rtw_sta_info.h "$tmp"/cmn_info/ || exit 2
 	perl -0pi -e "$subst" "$tmp/$file"
 	orig=$inc/$file
@@ -426,6 +426,16 @@ mutant "pppoe: a tag whose data passes the end by one byte found" rtw_pppoe_tag.
 	's/if \(tag_len > len - off - RTW_PPPOE_TAG_HDR_LEN\)/if (tag_len > len - off - RTW_PPPOE_TAG_HDR_LEN + 1)/'
 mutant "pppoe: the tag length not added" rtw_pppoe_tag.h \
 	's/off \+= RTW_PPPOE_TAG_HDR_LEN \+ tag_len;/off += RTW_PPPOE_TAG_HDR_LEN;/'
+mutant "br: an ARP packet shorter than its addresses taken" rtw_br_frame.h \
+	's/return n >= RTW_ARP_ETH_IPV4_LEN &&\n/return 1 \&\&\n/'
+mutant "br: an ARP packet one byte short of its addresses taken" rtw_br_frame.h \
+	's/return n >= RTW_ARP_ETH_IPV4_LEN &&/return n >= RTW_ARP_ETH_IPV4_LEN - 1 \&\&/'
+mutant "br: an ARP hardware address of another length taken" rtw_br_frame.h \
+	's/arp\[4\] == 6 && arp\[5\] == 4;/arp[5] == 4;/'
+mutant "br: an ARP protocol address of another length taken" rtw_br_frame.h \
+	's/arp\[4\] == 6 && arp\[5\] == 4;/arp[4] == 6;/'
+mutant "br: an ARP packet of another protocol taken" rtw_br_frame.h \
+	's/\t       arp\[2\] == 0x08 && arp\[3\] == 0x00 &&\t\/\* protocol: IPv4 \*\/\n//'
 mutant "attributes: header not required" $I \
 	's/\tif \(it->remain < hdr\)\n\t\treturn 0;\n//'
 mutant "attributes: length not checked against the buffer" $I \
