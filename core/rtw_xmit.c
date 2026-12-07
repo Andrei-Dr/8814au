@@ -720,9 +720,25 @@ void rtw_update_tx_rate_bmp(struct dvobj_priv *dvobj)
 				update_vht_rs = _TRUE;
 		}
 
+		/*
+		 * The power indexes of the current channel are written again.
+		 * A channel switch and a TX power request write them under the
+		 * channel lock (set_channel_bwmode(), cfg80211_rtw_set_txpower()),
+		 * so this write takes it too, and reads the channel under it:
+		 * otherwise the three interleave, and the chip is left with
+		 * the indexes of two channels or of two requests. Sleeps, as
+		 * the register writes below always did. No caller holds the
+		 * lock: nothing under it registers a station's rates or
+		 * reports a media status. A chip that is not up gets its
+		 * indexes with its first channel.
+		 */
 		/* TODO: per rfpath and rate section handling? */
-		if (update_ht_rs == _TRUE || update_vht_rs == _TRUE)
-			rtw_hal_set_tx_power_level(dvobj_get_primary_adapter(dvobj), hal_data->current_channel);
+		if (update_ht_rs == _TRUE || update_vht_rs == _TRUE) {
+			_enter_critical_mutex_lock(&dvobj->setch_mutex, NULL);
+			if (rtw_is_hw_init_completed(adapter))
+				rtw_hal_set_tx_power_level(adapter, hal_data->current_channel);
+			_exit_critical_mutex(&dvobj->setch_mutex, NULL);
+		}
 	}
 #endif /* CONFIG_TXPWR_LIMIT */
 }
