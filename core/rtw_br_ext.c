@@ -24,6 +24,7 @@
 
 #if 1	/* rtw_wifi_driver */
 	#include <drv_types.h>
+	#include <rtw_pppoe_tag.h>
 #else	/* rtw_wifi_driver */
 	#include "./8192cd_cfg.h"
 
@@ -94,22 +95,16 @@ static inline char *rtw_pppoe_tag_data(struct pppoe_tag *tag)
 	return (char *)(tag + 1);
 }
 
-/* Find a tag in pppoe frame and return the pointer */
+/*
+ * Find a tag in a PPPoE frame and return the pointer. The caller has checked
+ * that the frame holds the payload its header states; a tag is found only
+ * when it lies inside that payload with all its data.
+ */
 static unsigned char *__nat25_find_pppoe_tag(struct pppoe_hdr *ph, unsigned short type)
 {
-	unsigned char *cur_ptr, *start_ptr;
-	unsigned short tagLen, tagType;
+	int off = rtw_pppoe_tag_find(rtw_pppoe_tags(ph), ntohs(ph->length), type);
 
-	start_ptr = cur_ptr = rtw_pppoe_tags(ph);
-	while ((cur_ptr - start_ptr) < ntohs(ph->length)) {
-		/* prevent un-alignment access */
-		tagType = (unsigned short)((cur_ptr[0] << 8) + cur_ptr[1]);
-		tagLen  = (unsigned short)((cur_ptr[2] << 8) + cur_ptr[3]);
-		if (tagType == type)
-			return cur_ptr;
-		cur_ptr = cur_ptr + TAG_HDR_LEN + tagLen;
-	}
-	return 0;
+	return off < 0 ? NULL : rtw_pppoe_tags(ph) + off;
 }
 
 
@@ -123,6 +118,9 @@ static int __nat25_add_pppoe_tag(struct sk_buff *skb, struct pppoe_tag *tag)
 		_DEBUG_ERR("skb_tailroom() failed in add SID tag!\n");
 		return -1;
 	}
+	/* the payload length is a 16-bit field */
+	if (ntohs(ph->length) + data_len > 0xffff)
+		return -1;
 
 	skb_put(skb, data_len);
 	/* have a room for new tag */
@@ -877,6 +875,19 @@ int nat25_db_handle(_adapter *priv, struct sk_buff *skb, int method)
 		 (protocol == __constant_htons(ETH_P_PPP_SES))) {
 		struct pppoe_hdr *ph = (struct pppoe_hdr *)(skb->data + ETH_HLEN);
 		unsigned short *pMagic;
+
+		/*
+		 * The payload length in the header is the sender's, and the
+		 * tag handling below walks, moves and copies by it. A frame
+		 * that does not hold what its header states is passed on as
+		 * it is, like a frame of a protocol this code does not know.
+		 * All three methods ask the same question of skb->len, so a
+		 * frame NAT25_CHECK took no copy of is not written to by
+		 * NAT25_INSERT either.
+		 */
+		if (skb->len < ETH_HLEN ||
+		    rtw_pppoe_payload_len((unsigned char *)ph, skb->len - ETH_HLEN) < 0)
+			return -1;
 
 		switch (method) {
 		case NAT25_CHECK:
