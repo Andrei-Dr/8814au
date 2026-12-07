@@ -520,6 +520,11 @@ HalROMDownloadFWRSVDPage8814A(
 
 	dmem_pkt_size = (u32)GET_FIRMWARE_HDR_TOTAL_DMEM_SZ_3081(pbuffer);
 	iram_pkt_size = (u32)GET_FIRMWARE_HDR_IRAM_SZ_3081(pbuffer);
+	/* each section within the image before they are added: the sum cannot wrap */
+	if (dmem_pkt_size > Len || iram_pkt_size > Len) {
+		RTW_INFO("ERROR: Fw Hdr dmem %u or iram %u exceeds the fw size %u!!\n", dmem_pkt_size, iram_pkt_size, Len);
+		return;
+	}
 	dmem_pkt_size += (u32)FW_CHKSUM_DUMMY_SZ;
 	iram_pkt_size += (u32)FW_CHKSUM_DUMMY_SZ;
 
