@@ -5251,6 +5251,46 @@ initDeltaSwingIndexTables(
 		RTW_INFO("===>initDeltaSwingIndexTables(): The input is invalid!!\n");
 }
 
+/*
+ * One line of the TX power tracking file,
+ * "[band][path][sign][rate][group] = { values }": band, path and sign stand
+ * at fixed places, the rate, the group and the values are cut out by their
+ * brackets. The lines of the 2.4G tables have no group: chnl stays empty for
+ * them, as it does for a group that does not fit. _FALSE for a line that is
+ * too short, has no rate or has no values: it is skipped.
+ */
+static BOOLEAN
+phy_ParseTxPwrTrackLine(
+	char	*szLine,
+	char	*band,
+	char	*path,
+	char	*sign,
+	char	*rate,
+	u32	rate_sz,
+	char	*chnl,
+	u32	chnl_sz,
+	char	*data,
+	u32	data_sz
+)
+{
+	u32	i = 10;
+
+	if (strlen(szLine) < 10 || szLine[0] != '[')
+		return _FALSE;
+
+	memcpy(band, szLine + 1, 2);
+	memcpy(path, szLine + 5, 1);
+	memcpy(sign, szLine + 8, 1);
+
+	if (!ParseQualifiedString(szLine, &i, rate, rate_sz, '[', ']'))
+		return _FALSE;
+	/* a line without a group leaves the position where it is */
+	ParseQualifiedString(szLine, &i, chnl, chnl_sz, '[', ']');
+	while (szLine[i] != '{' && szLine[i] != '\0')
+		i++;
+	return ParseQualifiedString(szLine, &i, data, data_sz, '{', '}');
+}
+
 int
 PHY_ConfigRFWithTxPwrTrackParaFile(
 		PADAPTER		Adapter,
@@ -5261,7 +5301,6 @@ PHY_ConfigRFWithTxPwrTrackParaFile(
 	struct dm_struct			*pDM_Odm = &pHalData->odmpriv;
 	int	rlen = 0, rtStatus = _FAIL;
 	char	*szLine, *ptmp;
-	u32	i = 0;
 
 	if (!(Adapter->registrypriv.load_phy_file & LOAD_RF_TXPWR_TRACK_PARA_FILE))
 		return rtStatus;
@@ -5301,25 +5340,9 @@ PHY_ConfigRFWithTxPwrTrackParaFile(
 				char	chnl[5] = "", rate[10] = "";
 				char	data[300] = ""; /* 100 is too small */
 
-				if (strlen(szLine) < 10 || szLine[0] != '[')
+				if (!phy_ParseTxPwrTrackLine(szLine, band, path, sign, rate, sizeof(rate)
+					, chnl, sizeof(chnl), data, sizeof(data)))
 					continue;
-
-				memcpy(band, szLine + 1, 2);
-				memcpy(path, szLine + 5, 1);
-				memcpy(sign, szLine + 8, 1);
-
-				i = 10; /* szLine+10 */
-				if (!ParseQualifiedString(szLine, &i, rate, sizeof(rate), '[', ']')) {
-					/* RTW_INFO("Fail to parse rate!\n"); */
-				}
-				if (!ParseQualifiedString(szLine, &i, chnl, sizeof(chnl), '[', ']')) {
-					/* RTW_INFO("Fail to parse channel group!\n"); */
-				}
-				while (szLine[i] != '{' && i < strlen(szLine))
-					i++;
-				if (!ParseQualifiedString(szLine, &i, data, sizeof(data), '{', '}')) {
-					/* RTW_INFO("Fail to parse data!\n"); */
-				}
 
 				initDeltaSwingIndexTables(Adapter, band, path, sign, chnl, rate, data);
 			}

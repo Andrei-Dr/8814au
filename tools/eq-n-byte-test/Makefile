@@ -10,6 +10,8 @@
 #                       and UBSan: a read past a string ends the run; and
 #                       ParseQualifiedString() on lines and destinations of
 #                       exact size: no byte behind either is touched
+#                       and the line parser of the TX power tracking file on
+#                       lines with and without a channel group
 #
 CC ?= cc
 HAL ?= ../../hal
@@ -24,7 +26,7 @@ OUT := eq_n_byte_test
 check: $(OUT)
 	./$(OUT)
 
-$(OUT): main.c eq_extract.h pqs_extract.h
+$(OUT): main.c eq_extract.h pqs_extract.h trk_extract.h
 	$(CC) $(CFLAGS) -o $@ main.c
 
 # The function, cut out of its source file whole.
@@ -40,5 +42,12 @@ pqs_extract.h: $(HAL)/hal_com.c
 	@grep -q '^ParseQualifiedString($$' $@ && grep -q '^}' $@ || \
 		{ echo "pqs_extract.h: ParseQualifiedString() not found in $<"; rm -f $@; exit 1; }
 
+# phy_ParseTxPwrTrackLine(), which cuts a line of the TX power tracking file
+# into its fields.
+trk_extract.h: $(HAL)/hal_com_phycfg.c
+	awk '/^phy_ParseTxPwrTrackLine\($$/ { p = 1; print "static BOOLEAN" } p { print } p && /^}/ { p = 0 }' $< > $@
+	@grep -q '^phy_ParseTxPwrTrackLine($$' $@ && grep -q '^}' $@ || \
+		{ echo "trk_extract.h: phy_ParseTxPwrTrackLine() not found in $<"; rm -f $@; exit 1; }
+
 clean:
-	rm -rf $(OUT) eq_extract.h pqs_extract.h *.dSYM
+	rm -rf $(OUT) eq_extract.h pqs_extract.h trk_extract.h *.dSYM

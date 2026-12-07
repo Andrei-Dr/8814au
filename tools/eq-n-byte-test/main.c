@@ -24,6 +24,7 @@ typedef unsigned char BOOLEAN;
 
 #include "eq_extract.h"
 #include "pqs_extract.h"
+#include "trk_extract.h"
 
 /* the literals of the driver's calls: each is passed with its own length */
 static const char *const lit[] = {
@@ -120,6 +121,64 @@ static void test_pqs(void)
 	pqs("[OFDM", 5, 10, '[', ']', 0, 5, "");
 }
 
+/*
+ * phy_ParseTxPwrTrackLine() on a line in a block of its exact size, into
+ * destinations of the sizes the driver's parser has: the result and, for a
+ * line that is taken, its six fields.
+ */
+static void trk(const char *line, int want, const char *band, const char *path, const char *sign,
+		const char *rate, const char *chnl, const char *data)
+{
+	char *in = (char *)exact(line, strlen(line) + 1);
+	char *b = calloc(1, 5), *p = calloc(1, 5), *s = calloc(1, 5);
+	char *r = calloc(1, 10), *c = calloc(1, 5), *d = calloc(1, 300);
+	BOOLEAN got;
+
+	if (!b || !p || !s || !r || !c || !d)
+		exit(2);
+	got = phy_ParseTxPwrTrackLine(in, b, p, s, r, 10, c, 5, d, 300);
+	cases++;
+	if (!!got != !!want || (want && (strcmp(b, band) || strcmp(p, path) || strcmp(s, sign) ||
+					 strcmp(r, rate) || strcmp(c, chnl) || strcmp(d, data)))) {
+		fails++;
+		printf("FAIL phy_ParseTxPwrTrackLine(\"%.60s\"): got %d [%s][%s][%s][%s][%s]{%.20s}, want %d\n",
+		       line, got, b, p, s, r, c, d, want);
+	}
+	free(in); free(b); free(p); free(s); free(r); free(c); free(d);
+}
+
+static void test_trk(void)
+{
+	char longline[400];
+
+	/* a 2.4G line has no channel group, with or without the " = " */
+	trk("[2G][A][+][CCK] = { 0, 1, 1, 2 }", 1, "2G", "A", "+", "CCK", "", " 0, 1, 1, 2 ");
+	trk("[2G][B][-][ALL]{0,1}", 1, "2G", "B", "-", "ALL", "", "0,1");
+	/* a 5G line has one */
+	trk("[5G][A][+][ALL][0] = { 1, 2 }", 1, "5G", "A", "+", "ALL", "0", " 1, 2 ");
+	trk("[5G][D][-][ALL][3]{7}", 1, "5G", "D", "-", "ALL", "3", "7");
+	/* a group that does not fit its 5 bytes: the line is taken with no group, which matches no 5G table */
+	trk("[5G][A][+][ALL][12345] = { 1 }", 1, "5G", "A", "+", "ALL", "", " 1 ");
+
+	/* no rate, no values, values without an end, a rate or values that do not fit */
+	trk("[2G][A][+] = { 0, 1 }", 0, "", "", "", "", "", "");
+	trk("[2G][A][+][CCK]", 0, "", "", "", "", "", "");
+	trk("[2G][A][+][CCK] = ", 0, "", "", "", "", "", "");
+	trk("[2G][A][+][CCK] = { 0, 1", 0, "", "", "", "", "", "");
+	trk("[2G][A][+][CCK][0", 0, "", "", "", "", "", "");
+	trk("[2G][A][+][CCKCCKCCKC] = { 0 }", 0, "", "", "", "", "", "");
+	memset(longline, '1', sizeof(longline));
+	memcpy(longline, "[2G][A][+][CCK] = {", 19);
+	longline[sizeof(longline) - 2] = '}';
+	longline[sizeof(longline) - 1] = '\0';
+	trk(longline, 0, "", "", "", "", "", "");
+
+	/* too short for the fixed places, or not a table line */
+	trk("", 0, "", "", "", "", "", "");
+	trk("[2G][A][+", 0, "", "", "", "", "", "");
+	trk("x2G][A][+][CCK] = { 0 }", 0, "", "", "", "", "", "");
+}
+
 /* str against the literal l and its length, with str on either side */
 static void pair(const char *str, const char *l)
 {
@@ -167,6 +226,7 @@ int main(void)
 	free(b);
 
 	test_pqs();
+	test_trk();
 
 	if (fails) {
 		printf("eq-n-byte-test: %u of %u cases failed\n", fails, cases);
