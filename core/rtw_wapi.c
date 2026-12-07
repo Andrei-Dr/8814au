@@ -1267,6 +1267,10 @@ void rtw_wapi_set_set_encryption(_adapter *padapter, struct ieee_param *param)
 	u8					WapiAEPNInitialValueSrc[16] = {0x37, 0x5C, 0x36, 0x5C, 0x36, 0x5C, 0x36, 0x5C, 0x36, 0x5C, 0x36, 0x5C, 0x36, 0x5C, 0x36, 0x5C} ;
 	u8					WapiAEMultiCastPNInitialValueSrc[16] = {0x36, 0x5C, 0x36, 0x5C, 0x36, 0x5C, 0x36, 0x5C, 0x36, 0x5C, 0x36, 0x5C, 0x36, 0x5C, 0x36, 0x5C} ;
 
+	/* an SMS4 key is a 16-byte data key and a 16-byte MIC key */
+	if (param->u.crypt.key_len < 32)
+		return;
+
 	if (param->u.crypt.set_tx == 1) {
 		list_for_each_entry(pWapiSta, &pWapiInfo->wapiSTAUsedList, list) {
 			if (_rtw_memcmp(pWapiSta->PeerMacAddr, param->sta_addr, 6)) {
