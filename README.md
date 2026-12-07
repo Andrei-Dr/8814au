@@ -268,7 +268,10 @@ than the ranges is not a difference.
 | **Monitor mode and injection** | | | |
 | Monitor mode on a set channel | 3 of 3 | 3 of 3 | 3 of 3 |
 | Injection, 100-byte frames at the default rate, frames/s seen by a second radio | 4,774 (4,767-4,783) | 0 (0-0) | 0 (0-0) |
+| Injection, 100-byte frames at the default rate, frames/s the driver accepted | 5,057 (5,044-5,069) | 1,482,129 (1,478,528-1,486,387) | 1,491,866 (1,488,998-1,496,192) |
 | Injected 100-byte frames seen, % of those the driver accepted | 94.4 (94.2-94.6) | 0.0 (0.0-0.0) | 0.0 (0.0-0.0) |
+| Injection, 1500-byte frames at the default rate, frames/s seen by a second radio | 491 (491-492) | 0 (0-0) | 0 (0-0) |
+| Injection, 1500-byte frames at the default rate, frames/s the driver accepted | 754 (753-755) | 257,340 (256,051-258,253) | 257,519 (257,280-257,818) |
 | Injected 1500-byte frames seen, % of those the driver accepted | 65.1 (65.0-65.2) | 0.0 (0.0-0.0) | 0.0 (0.0-0.0) |
 | Injection with 24 Mbit/s requested in the radiotap header (100-byte frames), frames/s seen | 8,845 (8,823-8,867) | 0 (0-0) | 0 (0-0) |
 | Frames seen at the requested 24 Mbit/s, % | 100 in 3 runs | none seen | none seen |
@@ -298,6 +301,9 @@ than the ranges is not a difference.
   sending program back as it does in the guest. It accepted about 5,060 100-byte and 754 1500-byte frames/s and
   dropped the excess without an error, so 94% of the 100-byte and 65% of the 1500-byte frames it accepted went out
   (99% in the guest). The second radio saw over 99% of the frames the interface counted as sent.
+- That loss bypasses the backpressure this fork applies to injection (81cf501, measured on the Raspberry Pi and in
+  the guest), and the drop is not counted in `tx_dropped`. The path it takes is being traced; until it is fixed, the
+  backpressure entry below holds for the Raspberry Pi and the guest, not for this host.
 - rtw88 0.6 sent nothing the second radio could see, at USB 3 or at USB 2. Every `send()` succeeded, at about 1.5
   million frames/s, and its interface counted no transmitted frames. Meanwhile the second radio kept receiving other
   traffic on the channel and counted this fork's runs before and after each rtw88 run. The cause is not established.
