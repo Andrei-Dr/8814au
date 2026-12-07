@@ -252,7 +252,9 @@ Every measured change on the main branch that the test log compares within one s
   as errors (a kernel built with `CONFIG_WERROR`). That is a compile-time check, and a cast through `void *` hides a
   callback's type from it. The timer, work, tasklet and command-thread callbacks are therefore registered through
   typed parameters with no cast, so the compiler checks each one against the type it is called through. The module
-  has not been run on a kernel built with kCFI. clang covers the default configuration only.
+  has also run on a kCFI kernel (mainline 7.3 built with clang 18 and `CONFIG_CFI`, in an x86 KVM guest with the
+  adapter passed through at USB 3): load, association, downloads and uploads, and unload, with no CFI failure and no
+  warning in the kernel log. clang covers the default configuration only.
 - The Makefile no longer turns off the kernel's `-Werror=return-type`: a function that ends without its return value
   stops the build. The default configuration has none; should a non-default one stop there, `make
   KCFLAGS=-Wno-return-type` builds it as before. With DKMS (`install-driver.sh` uses it when it is installed), put the
