@@ -521,6 +521,15 @@ static inline u8 rtw_key_alg_cipher(const char *alg, u32 key_len)
 	return _NO_PRIVACY_;
 }
 
+/*
+ * The length a WEP key is stored with in its 16-byte slot: 5 bytes (WEP-40)
+ * for a key of up to 5, else 13 (WEP-104), whatever length user space names.
+ */
+static inline u32 rtw_wep_key_len(u32 key_len)
+{
+	return key_len <= 5 ? 5 : 13;
+}
+
 /* whether a pairwise set-key call names a cipher the slot takes, or "none" */
 static inline bool rtw_key_alg_pairwise(const char *alg)
 {

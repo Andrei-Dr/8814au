@@ -926,6 +926,9 @@ static int wpa_set_encryption(struct net_device *dev, struct ieee_param *param, 
 			goto exit;
 		}
 
+		/* the slot takes 5 or 13 bytes, also when a default key is set */
+		wep_key_len = rtw_wep_key_len(wep_key_len);
+
 		/*
 		 * A WEP key is a setting of the next association, not a key of
 		 * the link in place as the TKIP and CCMP ones below are.
@@ -934,8 +937,6 @@ static int wpa_set_encryption(struct net_device *dev, struct ieee_param *param, 
 
 		if (psecuritypriv->bWepDefaultKeyIdxSet == 0) {
 			/* wep default key has not been set, so use this key index as default key.*/
-
-			wep_key_len = wep_key_len <= 5 ? 5 : 13;
 
 			psecuritypriv->ndisencryptstatus = Ndis802_11Encryption1Enabled;
 			psecuritypriv->dot11PrivacyAlgrthm = _WEP40_;
@@ -2881,7 +2882,7 @@ static int rtw_wx_set_enc(struct net_device *dev,
 
 	wep.KeyIndex = key;
 	if (erq->length > 0) {
-		wep.KeyLength = erq->length <= 5 ? 5 : 13;
+		wep.KeyLength = rtw_wep_key_len(erq->length);
 
 		wep.Length = wep.KeyLength + FIELD_OFFSET(NDIS_802_11_WEP, KeyMaterial);
 	} else {
@@ -6992,7 +6993,7 @@ static int rtw_set_encryption(struct net_device *dev, struct ieee_param *param, 
 
 
 		if (wep_key_len > 0) {
-			wep_key_len = wep_key_len <= 5 ? 5 : 13;
+			wep_key_len = rtw_wep_key_len(wep_key_len);
 			wep_total_len = wep_key_len + FIELD_OFFSET(NDIS_802_11_WEP, KeyMaterial);
 			pwep = (NDIS_802_11_WEP *)rtw_malloc(wep_total_len);
 			if (pwep == NULL) {

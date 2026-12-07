@@ -79,6 +79,24 @@ static void test_alg_cipher(void)
 	CHECK(rtw_key_alg_cipher("", 0) == _NO_PRIVACY_, "empty name");
 }
 
+/* the length a WEP key is stored with: one its slot holds, and the one a valid key has */
+static void test_wep_key_len(void)
+{
+	union Keytype slot;
+	u32 len, s;
+
+	CHECK(rtw_wep_key_len(5) == 5, "a WEP-40 key keeps its 5 bytes");
+	CHECK(rtw_wep_key_len(13) == 13, "a WEP-104 key keeps its 13 bytes");
+	for (len = 0; len <= 0x10000; len++) {
+		s = rtw_wep_key_len(len);
+		CHECK(s == 5 || s == 13, "a key of %u bytes is stored with %u", len, s);
+		CHECK(s <= sizeof(slot.skey), "a key of %u bytes is stored with %u, the slot holds %zu", len, s,
+		      sizeof(slot.skey));
+		CHECK(s == (len <= 5 ? 5u : 13u), "a key of %u bytes is stored with %u", len, s);
+	}
+	CHECK(rtw_wep_key_len(0xffffffffu) == 13, "a key of 2^32 - 1 bytes");
+}
+
 static void test_pairwise(void)
 {
 	struct sta_info sta;
@@ -407,6 +425,7 @@ static void test_install_site(void)
 void test_keys(void)
 {
 	test_alg_cipher();
+	test_wep_key_len();
 	test_pairwise();
 	test_group();
 	test_bip();

@@ -680,6 +680,12 @@ u8 rtw_set_802_11_add_wep(_adapter *padapter, NDIS_802_11_WEP *wep)
 		goto exit;
 	}
 
+	/* the key is copied into its 16-byte slot */
+	if (wep->KeyLength > sizeof(psecuritypriv->dot11DefKey[keyid].skey)) {
+		ret = _FALSE;
+		goto exit;
+	}
+
 	switch (wep->KeyLength) {
 	case 5:
 		psecuritypriv->dot11PrivacyAlgrthm = _WEP40_;
