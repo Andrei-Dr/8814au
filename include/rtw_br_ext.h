@@ -30,6 +30,16 @@
 #define NAT25_HASH_BITS		4
 #define NAT25_HASH_SIZE		(1 << NAT25_HASH_BITS)
 #define NAT25_AGEING_TIME	300
+/*
+ * The most entries the database holds. Every source address a bridged host
+ * sends from adds one, and a frame's lookup walks the entries of its hash
+ * row under br_ext_lock: without a bound, the hosts behind the bridge
+ * decide how much memory the table takes and how long that walk is. An
+ * entry lives NAT25_AGEING_TIME seconds after its last use; a new address
+ * that finds the table full is not recorded until one has aged out (its
+ * frames are still sent).
+ */
+#define NAT25_DB_MAX		1024
 
 #ifdef CL_IPV6_PASS
 	#define MAX_NETWORK_ADDR_LEN	17

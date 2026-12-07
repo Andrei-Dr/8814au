@@ -432,6 +432,12 @@ static void __nat25_db_network_insert(_adapter *priv,
 		db = db->next_hash;
 	}
 
+	/* a full table takes no new address: see NAT25_DB_MAX */
+	if (priv->nethash_num >= NAT25_DB_MAX) {
+		_exit_critical_bh(&priv->br_ext_lock, &irqL);
+		return;
+	}
+
 	db = (struct nat25_network_db_entry *) rtw_malloc(sizeof(*db));
 	if (db == NULL) {
 		_exit_critical_bh(&priv->br_ext_lock, &irqL);
@@ -444,6 +450,7 @@ static void __nat25_db_network_insert(_adapter *priv,
 	db->ageing_timer = jiffies;
 
 	__network_hash_link(priv, db, hash);
+	priv->nethash_num++;
 
 	_exit_critical_bh(&priv->br_ext_lock, &irqL);
 }
@@ -555,6 +562,7 @@ void nat25_db_cleanup(_adapter *priv)
 				priv->scdb_entry = NULL;
 			}
 			__network_hash_unlink(f);
+			priv->nethash_num--;
 			rtw_mfree((u8 *) f, sizeof(struct nat25_network_db_entry));
 
 			f = g;
@@ -640,6 +648,7 @@ void nat25_db_expire(_adapter *priv)
 							priv->scdb_entry = NULL;
 						}
 						__network_hash_unlink(f);
+						priv->nethash_num--;
 						rtw_mfree((u8 *) f, sizeof(struct nat25_network_db_entry));
 					}
 				}

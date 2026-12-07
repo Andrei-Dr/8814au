@@ -1689,6 +1689,7 @@ struct _ADAPTER {
 	_lock					br_ext_lock;
 	/* unsigned int			macclone_completed; */
 	struct nat25_network_db_entry	*nethash[NAT25_HASH_SIZE];
+	int				nethash_num;	/* entries in nethash[], under br_ext_lock */
 	int				pppoe_connection_in_progress;
 	unsigned char			pppoe_addr[MACADDRLEN];
 	unsigned char			scdb_mac[MACADDRLEN];
