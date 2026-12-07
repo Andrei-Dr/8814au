@@ -2427,8 +2427,10 @@ int rtw_readable_file_sz_chk(const char *path, u32 sz)
 	if (rtw_is_file_readable_with_size(path, &fsz) == _FALSE)
 		return _FALSE;
 
-	if (fsz > sz)
+	if (fsz > sz) {
+		RTW_PRINT("%s has %u bytes, more than the %u that can be loaded: not read\n", path, fsz, sz);
 		return _FALSE;
+	}
 
 	return _TRUE;
 }

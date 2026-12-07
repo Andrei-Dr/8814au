@@ -4513,8 +4513,8 @@ phy_ConfigMACWithParaFile(
 	if ((pHalData->mac_reg_len == 0) && (pHalData->mac_reg == NULL)) {
 		rtw_get_phy_file_path(Adapter, pFileName);
 		if (rtw_readable_file_sz_chk(rtw_phy_para_file_path, 
-			MAX_PARA_FILE_BUF_LEN) == _TRUE) {
-			rlen = rtw_retrieve_from_file(rtw_phy_para_file_path, pHalData->para_file_buf, MAX_PARA_FILE_BUF_LEN);
+			MAX_PARA_FILE_BUF_LEN - 1) == _TRUE) {
+			rlen = rtw_retrieve_from_file(rtw_phy_para_file_path, pHalData->para_file_buf, MAX_PARA_FILE_BUF_LEN - 1);
 			if (rlen > 0) {
 				rtStatus = _SUCCESS;
 				pHalData->mac_reg = rtw_zvmalloc(rlen);
@@ -4593,8 +4593,8 @@ phy_ConfigBBWithParaFile(
 	if ((pBufLen != NULL) && (*pBufLen == 0) && (pBuf == NULL)) {
 		rtw_get_phy_file_path(Adapter, pFileName);
 		if (rtw_readable_file_sz_chk(rtw_phy_para_file_path, 
-			MAX_PARA_FILE_BUF_LEN) == _TRUE) {
-			rlen = rtw_retrieve_from_file(rtw_phy_para_file_path, pHalData->para_file_buf, MAX_PARA_FILE_BUF_LEN);
+			MAX_PARA_FILE_BUF_LEN - 1) == _TRUE) {
+			rlen = rtw_retrieve_from_file(rtw_phy_para_file_path, pHalData->para_file_buf, MAX_PARA_FILE_BUF_LEN - 1);
 			if (rlen > 0) {
 				rtStatus = _SUCCESS;
 				pBuf = rtw_zvmalloc(rlen);
@@ -4900,8 +4900,8 @@ phy_ConfigBBWithPgParaFile(
 	if (pHalData->bb_phy_reg_pg == NULL) {
 		rtw_get_phy_file_path(Adapter, pFileName);
 		if (rtw_readable_file_sz_chk(rtw_phy_para_file_path, 
-			MAX_PARA_FILE_BUF_LEN) == _TRUE) {
-			rlen = rtw_retrieve_from_file(rtw_phy_para_file_path, pHalData->para_file_buf, MAX_PARA_FILE_BUF_LEN);
+			MAX_PARA_FILE_BUF_LEN - 1) == _TRUE) {
+			rlen = rtw_retrieve_from_file(rtw_phy_para_file_path, pHalData->para_file_buf, MAX_PARA_FILE_BUF_LEN - 1);
 			if (rlen > 0) {
 				rtStatus = _SUCCESS;
 				pHalData->bb_phy_reg_pg = rtw_zvmalloc(rlen);
@@ -4950,8 +4950,8 @@ phy_ConfigBBWithMpParaFile(
 	if ((pHalData->bb_phy_reg_mp_len == 0) && (pHalData->bb_phy_reg_mp == NULL)) {
 		rtw_get_phy_file_path(Adapter, pFileName);
 		if (rtw_readable_file_sz_chk(rtw_phy_para_file_path, 
-			MAX_PARA_FILE_BUF_LEN) == _TRUE) {
-			rlen = rtw_retrieve_from_file(rtw_phy_para_file_path, pHalData->para_file_buf, MAX_PARA_FILE_BUF_LEN);
+			MAX_PARA_FILE_BUF_LEN - 1) == _TRUE) {
+			rlen = rtw_retrieve_from_file(rtw_phy_para_file_path, pHalData->para_file_buf, MAX_PARA_FILE_BUF_LEN - 1);
 			if (rlen > 0) {
 				rtStatus = _SUCCESS;
 				pHalData->bb_phy_reg_mp = rtw_zvmalloc(rlen);
@@ -5055,8 +5055,8 @@ PHY_ConfigRFWithParaFile(
 	if ((pBufLen != NULL) && (*pBufLen == 0) && (pBuf == NULL)) {
 		rtw_get_phy_file_path(Adapter, pFileName);
 		if (rtw_readable_file_sz_chk(rtw_phy_para_file_path, 
-			MAX_PARA_FILE_BUF_LEN) == _TRUE) {
-			rlen = rtw_retrieve_from_file(rtw_phy_para_file_path, pHalData->para_file_buf, MAX_PARA_FILE_BUF_LEN);
+			MAX_PARA_FILE_BUF_LEN - 1) == _TRUE) {
+			rlen = rtw_retrieve_from_file(rtw_phy_para_file_path, pHalData->para_file_buf, MAX_PARA_FILE_BUF_LEN - 1);
 			if (rlen > 0) {
 				rtStatus = _SUCCESS;
 				pBuf = rtw_zvmalloc(rlen);
@@ -5253,8 +5253,8 @@ PHY_ConfigRFWithTxPwrTrackParaFile(
 	if ((pHalData->rf_tx_pwr_track_len == 0) && (pHalData->rf_tx_pwr_track == NULL)) {
 		rtw_get_phy_file_path(Adapter, pFileName);
 		if (rtw_readable_file_sz_chk(rtw_phy_para_file_path, 
-			MAX_PARA_FILE_BUF_LEN) == _TRUE) {
-			rlen = rtw_retrieve_from_file(rtw_phy_para_file_path, pHalData->para_file_buf, MAX_PARA_FILE_BUF_LEN);
+			MAX_PARA_FILE_BUF_LEN - 1) == _TRUE) {
+			rlen = rtw_retrieve_from_file(rtw_phy_para_file_path, pHalData->para_file_buf, MAX_PARA_FILE_BUF_LEN - 1);
 			if (rlen > 0) {
 				rtStatus = _SUCCESS;
 				pHalData->rf_tx_pwr_track = rtw_zvmalloc(rlen);
@@ -5753,8 +5753,8 @@ PHY_ConfigRFWithPowerLimitTableParaFile(
 	if (pHalData->rf_tx_pwr_lmt == NULL) {
 		rtw_get_phy_file_path(Adapter, pFileName);
 		if (rtw_readable_file_sz_chk(rtw_phy_para_file_path, 
-			MAX_PARA_FILE_BUF_LEN) == _TRUE) {
-			rlen = rtw_retrieve_from_file(rtw_phy_para_file_path, pHalData->para_file_buf, MAX_PARA_FILE_BUF_LEN);
+			MAX_PARA_FILE_BUF_LEN - 1) == _TRUE) {
+			rlen = rtw_retrieve_from_file(rtw_phy_para_file_path, pHalData->para_file_buf, MAX_PARA_FILE_BUF_LEN - 1);
 			if (rlen > 0) {
 				rtStatus = _SUCCESS;
 				pHalData->rf_tx_pwr_lmt = rtw_zvmalloc(rlen);

@@ -6267,7 +6267,7 @@ hal_btcoex_AntIsolationConfig_ParaFile(
 
 	rtw_get_phy_file_path(Adapter, pFileName);
 	if (rtw_is_file_readable(rtw_phy_para_file_path) == _TRUE) {
-		rlen = rtw_retrieve_from_file(rtw_phy_para_file_path, pHalData->para_file_buf, MAX_PARA_FILE_BUF_LEN);
+		rlen = rtw_retrieve_from_file(rtw_phy_para_file_path, pHalData->para_file_buf, MAX_PARA_FILE_BUF_LEN - 1);
 		if (rlen > 0)
 			rtStatus = _SUCCESS;
 	}
