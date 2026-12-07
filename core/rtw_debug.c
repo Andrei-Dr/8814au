@@ -6238,7 +6238,8 @@ ssize_t proc_set_pathb_phase(struct file *file, const char __user *buffer, size_
 
 	if (rtw_proc_write_str(tmp, buffer, count)) {
 		num = sscanf(tmp, "%u", &tmp_idx);
-		if ((tmp_idx < 0) || (tmp_idx > 11)) {
+		/* no number scanned: tmp_idx holds whatever the stack did */
+		if (num != 1 || (tmp_idx < 0) || (tmp_idx > 11)) {
 			RTW_INFO(FUNC_ADPT_FMT "Invalid input value\n", FUNC_ADPT_ARG(padapter));
 			return count;
 		}
