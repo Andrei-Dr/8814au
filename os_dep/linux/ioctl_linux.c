@@ -3283,7 +3283,7 @@ static int rtw_wx_set_enc_ext(struct net_device *dev,
 #ifdef CONFIG_WAPI_SUPPORT
 #ifndef CONFIG_IOCTL_CFG80211
 		if (pext->alg == IW_ENCODE_ALG_SM4)
-			_rtw_memcpy(param->u.crypt.seq, pext->rx_seq, 16);
+			_rtw_memcpy(param->u.crypt.seq, pext->rx_seq, sizeof(param->u.crypt.seq));
 		else
 #endif /* CONFIG_IOCTL_CFG80211 */
 #endif /* CONFIG_WAPI_SUPPORT */
