@@ -24,6 +24,13 @@ and requires a stop:
           (rtw_dev_remove(), the rmmod path, through netdev unregister's
           ndo_stop and cfg80211 leave ops).
 
+An interface stop is not a teardown: suspend, power save and ndo_stop cancel
+the transfers and the same URBs are used again afterwards. There the audit
+requires the order: _rtw_write_port_cancel() sets DF_TX_BIT first, and
+usb_write_port_cancel() waits out the xmit tasklet before it kills the
+bulk-out URBs, so a run that tested RTW_CANNOT_TX before the stop cannot
+submit a transfer after the kill.
+
 It also requires that the disconnect reaches rtw_free_drv_sw() and the final
 teardown, that rtw_free_drv_sw() calls rtw_shutdown_all_timer() before it frees
 anything, that _rtw_free_sta_priv() shuts the stations down before the pool
@@ -511,6 +518,18 @@ def audit(root, quiet=False):
     s2 = re.search(r'\brtw_vmfree\s*\(\s*pstapriv->pallocated_stainfo_buf', sbody)
     if not s1 or not s2 or s1.start() > s2.start():
         fail('_rtw_free_sta_priv() does not shut the stations down before it frees the pool')
+    # ---- an interface stop (suspend, power save, ndo_stop) refuses new transfers, waits out the xmit tasklet and
+    # only then kills the bulk-out URBs: a run that passed RTW_CANNOT_TX before the refusal submits after the kill
+    cbody = t.funcs.get('_rtw_write_port_cancel', [(None, 0, 0, '')])[0][3]
+    c1 = re.search(r'\bRTW_DISABLE_FUNC\s*\([^;]*\bDF_TX_BIT\b', cbody)
+    c2 = re.search(r'\b_write_port_cancel\s*\(\s*pintfhdl\s*\)', cbody)
+    if not c1 or not c2 or c1.start() > c2.start():
+        fail('_rtw_write_port_cancel() does not set DF_TX_BIT before it cancels the transfers')
+    wbody = t.funcs.get('usb_write_port_cancel', [(None, 0, 0, '')])[0][3]
+    w1 = re.search(r'\btasklet_kill\s*\(\s*&[^;]*\bxmit_tasklet\b', wbody)
+    w2 = re.search(r'\busb_write_port_kill\s*\(', wbody)
+    if not w1 or not w2 or w1.start() > w2.start():
+        fail('usb_write_port_cancel() does not wait out the xmit tasklet before it kills the bulk-out URBs')
     phydm_final = 'odm_cancel_all_timers' in reach_final
     phydm_cancel_scope = t.reach('odm_cancel_all_timers') | {'odm_cancel_all_timers'}
     reach_exit = t.reach(MODULE_EXIT) if MODULE_EXIT in t.funcs else set()
@@ -703,6 +722,14 @@ MUTANTS = [
      r'_rtw_init_listhead\(&psta_recvpriv->defrag_q\.queue\);', r'_rtw_init_queue(&psta_recvpriv->defrag_q);'),
     ('the station entry zeroed by a walk of its own', 'core/rtw_sta_mgt.c',
      r'rtw_zero_keep\(psta, sizeof\(\*psta\), keep, n\);', r'_rtw_memset(base, 0, keep[0].off);'),
+    ('the xmit tasklet kill of an interface stop deleted', 'os_dep/linux/usb_ops_linux.c',
+     r'(void usb_write_port_cancel\([\s\S]*?)\n\ttasklet_kill\(&padapter->xmitpriv\.xmit_tasklet\);', r'\1'),
+    ('the xmit tasklet kill of an interface stop moved after the URB kill', 'os_dep/linux/usb_ops_linux.c',
+     r'(void usb_write_port_cancel\([\s\S]*?)(\n\ttasklet_kill\(&padapter->xmitpriv\.xmit_tasklet\);)(\n\tusb_write_port_kill\(padapter, false\);)',
+     r'\1\3\2'),
+    ('an interface stop that refuses new transfers only after it canceled them', 'core/rtw_io.c',
+     r'(\n\tRTW_DISABLE_FUNC\(adapter, DF_TX_BIT\);\n)(\n\tif \(_write_port_cancel\)\n\t\t_write_port_cancel\(pintfhdl\);\n)',
+     r'\2\1'),
 ]
 
 
@@ -723,6 +750,9 @@ EXPECT = {
     'the reorder queue locks left in the allocation memset': 'does not keep its lock out of the allocation memset',
     'the defrag queue set up again, lock and all, at every station allocation': 'sets up a lock at every station allocation',
     'the station entry zeroed by a walk of its own': 'not through rtw_zero_keep()',
+    'the xmit tasklet kill of an interface stop deleted': 'does not wait out the xmit tasklet',
+    'the xmit tasklet kill of an interface stop moved after the URB kill': 'does not wait out the xmit tasklet',
+    'an interface stop that refuses new transfers only after it canceled them': 'does not set DF_TX_BIT before',
 }
 
 

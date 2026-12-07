@@ -754,11 +754,24 @@ void usb_write_port_kill(_adapter *padapter, bool poison)
 	usb_kill_xmitbuf_urbs(pxmitpriv->pcmd_xmitbuf, CMDBUF_MAX, poison);
 }
 
+/*
+ * An interface stop (suspend, power save, ndo_stop): the URBs are used again
+ * at the next start, so they are killed, not poisoned. The caller has set
+ * DF_TX_BIT. An xmit tasklet run that tested RTW_CANNOT_TX before that, on
+ * another CPU, may still be on its way to usb_submit_urb(); a kill that ran
+ * first would leave that transfer in flight across the suspend. So the run is
+ * waited out first. A completion of the kill below starts the tasklet again;
+ * that run finds DF_TX_BIT and submits nothing. Sleeps, and must not be called
+ * from the tasklet.
+ */
 void usb_write_port_cancel(struct intf_hdl *pintfhdl)
 {
+	_adapter *padapter = pintfhdl->padapter;
+
 	RTW_INFO("%s\n", __func__);
 
-	usb_write_port_kill(pintfhdl->padapter, false);
+	tasklet_kill(&padapter->xmitpriv.xmit_tasklet);
+	usb_write_port_kill(padapter, false);
 }
 
 void usb_init_recvbuf(_adapter *padapter, struct recv_buf *precvbuf)
