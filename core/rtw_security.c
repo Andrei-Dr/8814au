@@ -285,6 +285,14 @@ void rtw_wep_encrypt(_adapter *padapter, u8 *pxmitframe)
 	/* start to encrypt each fragment */
 	if ((pattrib->encrypt == _WEP40_) || (pattrib->encrypt == _WEP104_)) {
 		keylength = psecuritypriv->dot11DefKeylen[psecuritypriv->dot11PrivacyKeyIndex];
+		/*
+		 * The key goes behind the 3 IV bytes of wepkey[], never more
+		 * of it than fits there. The set-key paths store 5 or 13; a
+		 * longer length is cut, so the frame is still encrypted and
+		 * nothing leaves in the clear.
+		 */
+		if (keylength > sizeof(wepkey) - 3)
+			keylength = sizeof(wepkey) - 3;
 
 		for (curfragnum = 0; curfragnum < pattrib->nr_frags; curfragnum++) {
 			iv = pframe + pattrib->hdrlen;
