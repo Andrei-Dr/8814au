@@ -392,6 +392,20 @@ mutant "elements: OUI compared in an element too short for it" $I \
 	's/if \(oui && \(ie->len < oui_len \|\| memcmp\(ie->data, oui, oui_len\)\)\)/if (oui \&\& memcmp(ie->data, oui, oui_len))/'
 mutant "elements: OUI not compared" $I \
 	's/\t\tif \(oui && \(ie->len < oui_len \|\| memcmp\(ie->data, oui, oui_len\)\)\)\n\t\t\tcontinue;\n//'
+mutant "beacon element put: room not checked" $I \
+	's/\tif \(len - old \+ n > max\)\n\t\treturn 0;\n//'
+mutant "beacon element put: an element that is there is not replaced" $I \
+	's/\t\told = 2u \+ ie.len;\n//'
+mutant "beacon element put: put behind every element" $I \
+	's/while \(rtw_ie_next\(&it, &ie\) && ie.id < elem\[0\]\);/while (rtw_ie_next(\&it, \&ie));/'
+mutant "beacon element put: put in front of every element" $I \
+	's/while \(rtw_ie_next\(&it, &ie\) && ie.id < elem\[0\]\);/while (0);/'
+mutant "beacon element put: the element need not be whole" $I \
+	's/ \|\| !rtw_ie_whole\(elem, n\) \|\| 2u \+ elem\[1\] != n\)/)/'
+mutant "beacon element put: more than one element taken" $I \
+	's/ \|\| 2u \+ elem\[1\] != n\)/)/'
+mutant "beacon element put: elements longer than the room taken" $I \
+	's/if \(!ies \|\| len > max \|\| /if (!ies || /'
 mutant "attributes: header not required" $I \
 	's/\tif \(it->remain < hdr\)\n\t\treturn 0;\n//'
 mutant "attributes: length not checked against the buffer" $I \

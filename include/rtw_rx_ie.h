@@ -145,6 +145,47 @@ static inline int rtw_bcn_data_ok(const u8 *buf, int len, u32 max_len, u32 max_s
 	return 1;
 }
 
+/*
+ * An element put among the ones a beacon starts with, which stand in the
+ * order of their IDs (SSID 0, supported rates 1, DS parameter set 3, CF
+ * parameter set 4, TIM 5): in place of the first element with its ID, else
+ * in front of the first one with a higher ID, else behind the last whole
+ * element. Not every beacon carries all of them (one on 5 GHz need not have
+ * a DS parameter set), so the place is found by walking the elements, not
+ * by adding up the lengths of the ones expected in front. The bytes behind
+ * the place move.
+ *
+ * ies holds len bytes of elements and has room for max; elem is the whole
+ * element, its n bytes include the ID and length bytes. The new length of
+ * the elements, or 0 when the result would not fit or elem is not exactly
+ * one element: nothing is written then.
+ */
+static inline u32 rtw_bcn_ie_put(u8 *ies, u32 len, u32 max, const u8 *elem, u32 n)
+{
+	struct rtw_ie_iter it;
+	struct rtw_ie ie;
+	u32 off, old = 0;
+
+	if (!ies || len > max || !rtw_ie_whole(elem, n) || 2u + elem[1] != n)
+		return 0;
+
+	if (rtw_ie_find(ies, len, elem[0], NULL, 0, &ie)) {
+		off = (u32)(ie.start - ies);
+		old = 2u + ie.len;
+	} else {
+		rtw_ie_iter_init(&it, ies, len);
+		do {
+			off = (u32)(it.pos - ies);
+		} while (rtw_ie_next(&it, &ie) && ie.id < elem[0]);
+	}
+	if (len - old + n > max)
+		return 0;
+
+	memmove(ies + off + n, ies + off + old, len - off - old);
+	memcpy(ies + off, elem, n);
+	return len - old + n;
+}
+
 /* attributes inside a vendor element: how their header is laid out */
 enum rtw_attr_kind {
 	RTW_ATTR_WPS,	/* ID 2 bytes, length 2 bytes, both big endian */

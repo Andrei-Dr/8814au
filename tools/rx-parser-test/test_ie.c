@@ -838,6 +838,138 @@ static void test_assoc_req_user_ies(void)
 	}
 }
 
+/*
+ * rtw_bcn_ie_put() on elements of exactly len bytes in a buffer of exactly
+ * max: what it returns, the result copied to out (max bytes)
+ */
+static u32 bcn_put(const u8 *src, u32 len, u32 max, const u8 *elem, u32 n, u8 *out)
+{
+	static const u8 fill[160];
+	u8 *b = t_exact(fill, max), *e = t_exact(elem, n);
+	u32 r;
+
+	memset(b, 0xee, max);
+	memcpy(b, src, len < max ? len : max);
+	r = rtw_bcn_ie_put(b, len, max, e, n);
+	memcpy(out, b, max);
+	t_exact_free(b, max);
+	t_exact_free(e, n);
+	return r;
+}
+
+static void test_bcn_ie_put(struct t_rng *r, unsigned long iters)
+{
+	static const u8 ssid[] = { 0, 2, 'a', 'p' }, rates[] = { 1, 4, 0x8c, 0x12, 0x98, 0x24 };
+	static const u8 ds[] = { 3, 1, 36 }, country[] = { 7, 3, 'U', 'S', ' ' }, erp[] = { 42, 1, 0 };
+	static const u8 tim[] = { 5, 4, 0, 1, 0, 0 }, tim7[] = { 5, 7, 0, 1, 0, 1, 2, 3, 4 };
+	u8 src[128], out[160], want[160];
+	u32 len, n, i;
+	unsigned long k;
+
+#define CAT(buf, at, e) do { memcpy((buf) + (at), e, sizeof(e)); (at) += sizeof(e); } while (0)
+	/* SSID and rates only, as "iw ap start" sends a head: the TIM goes behind them, not 3 bytes further */
+	len = 0; CAT(src, len, ssid); CAT(src, len, rates);
+	n = 0; CAT(want, n, ssid); CAT(want, n, rates); CAT(want, n, tim);
+	CHECK(bcn_put(src, len, len + sizeof(tim), tim, sizeof(tim), out) == n && !memcmp(out, want, n),
+	      "TIM behind SSID and rates when there is no DS element");
+
+	/* a 5 GHz beacon: no DS element, the tail starts with the country: the TIM goes in front of it, whole */
+	len = 0; CAT(src, len, ssid); CAT(src, len, rates); CAT(src, len, country); CAT(src, len, erp);
+	n = 0; CAT(want, n, ssid); CAT(want, n, rates); CAT(want, n, tim); CAT(want, n, country); CAT(want, n, erp);
+	CHECK(bcn_put(src, len, len + sizeof(tim), tim, sizeof(tim), out) == n && !memcmp(out, want, n),
+	      "TIM in front of the first element of the tail");
+
+	/* with a DS element: behind it */
+	len = 0; CAT(src, len, ssid); CAT(src, len, rates); CAT(src, len, ds); CAT(src, len, erp);
+	n = 0; CAT(want, n, ssid); CAT(want, n, rates); CAT(want, n, ds); CAT(want, n, tim); CAT(want, n, erp);
+	CHECK(bcn_put(src, len, 150, tim, sizeof(tim), out) == n && !memcmp(out, want, n), "TIM behind the DS element");
+
+	/* a TIM that is there is replaced, by a longer and by a shorter one, and what is behind it stays whole */
+	memcpy(src, want, n); len = n;
+	n = 0; CAT(want, n, ssid); CAT(want, n, rates); CAT(want, n, ds); CAT(want, n, tim7); CAT(want, n, erp);
+	CHECK(bcn_put(src, len, len + 3, tim7, sizeof(tim7), out) == n && !memcmp(out, want, n), "a longer TIM replaces the TIM");
+	CHECK(bcn_put(src, len, len + 2, tim7, sizeof(tim7), out) == 0 && !memcmp(out, src, len),
+	      "a longer TIM with one byte too little room: refused, nothing written");
+	memcpy(src, want, n); len = n;
+	CHECK(bcn_put(src, len, len - 1, tim, sizeof(tim), out) == 0, "elements longer than the room, though the result would fit");
+	n = 0; CAT(want, n, ssid); CAT(want, n, rates); CAT(want, n, ds); CAT(want, n, tim); CAT(want, n, erp);
+	CHECK(bcn_put(src, len, len, tim, sizeof(tim), out) == n && !memcmp(out, want, n), "a shorter TIM replaces the TIM");
+
+	/* a DS element for a beacon that has none: behind the rates */
+	len = 0; CAT(src, len, ssid); CAT(src, len, rates); CAT(src, len, country);
+	n = 0; CAT(want, n, ssid); CAT(want, n, rates); CAT(want, n, ds); CAT(want, n, country);
+	CHECK(bcn_put(src, len, len + sizeof(ds), ds, sizeof(ds), out) == n && !memcmp(out, want, n), "DS behind the rates");
+
+	/* no room, no elements, more elements than room, and things that are not one element */
+	len = 0; CAT(src, len, ssid); CAT(src, len, rates);
+	CHECK(bcn_put(src, len, len + sizeof(tim) - 1, tim, sizeof(tim), out) == 0 && !memcmp(out, src, len),
+	      "one byte too little room: refused, nothing written");
+	CHECK(bcn_put(src, 0, sizeof(tim), tim, sizeof(tim), out) == sizeof(tim) && !memcmp(out, tim, sizeof(tim)), "into no elements");
+	CHECK(bcn_put(src, len, len - 1, tim, sizeof(tim), out) == 0, "elements longer than the room");
+	CHECK(bcn_put(src, len, 150, tim, sizeof(tim) - 1, out) == 0, "an element cut short");
+	CHECK(bcn_put(src, len, 150, src, len, out) == 0, "two elements are not one");
+	CHECK(bcn_put(src, len, 150, tim, 1, out) == 0 && bcn_put(src, len, 150, tim, 0, out) == 0, "less than an element header");
+	CHECK(rtw_bcn_ie_put(NULL, 0, 150, tim, sizeof(tim)) == 0, "no buffer");
+
+	/* bytes at the end that are no whole element stay behind the TIM */
+	len = 0; CAT(src, len, ssid); CAT(src, len, rates); src[len++] = 7; src[len++] = 200; src[len++] = 'U';
+	n = 0; CAT(want, n, ssid); CAT(want, n, rates); CAT(want, n, tim); want[n++] = 7; want[n++] = 200; want[n++] = 'U';
+	CHECK(bcn_put(src, len, len + sizeof(tim), tim, sizeof(tim), out) == n && !memcmp(out, want, n), "in front of a cut element");
+#undef CAT
+
+	/*
+	 * random elements in the order of their IDs, each ID once, without the
+	 * one put: afterwards the walk finds every one of them unchanged, and
+	 * the new one once, between the lower and the higher IDs
+	 */
+	for (k = 0; k < iters; k++) {
+		u8 e[2 + 9];
+		u8 id = (u8)(1 + t_rand(r) % 60), cur = 0;
+		struct rtw_ie_iter it;
+		struct rtw_ie ie;
+		u32 seen = 0, got, pos = 0;
+
+		len = 0;
+		while (len + 2 + 9 <= 100) {
+			u8 l = (u8)(t_rand(r) % 10);
+
+			if (cur > 240)
+				break;
+			cur = (u8)(cur + (len ? 1 : 0) + t_rand(r) % 6);
+			if (cur == id)
+				cur++;
+			src[len] = cur; src[len + 1] = l;
+			for (i = 0; i < l; i++)
+				src[len + 2 + i] = (u8)t_rand(r);
+			len += 2 + l;
+			if (t_rand(r) % 5 == 0)
+				break;
+		}
+		e[0] = id; e[1] = (u8)(t_rand(r) % 10);
+		for (i = 0; i < e[1]; i++)
+			e[2 + i] = (u8)t_rand(r);
+		n = 2u + e[1];
+
+		got = bcn_put(src, len, len + n, e, n, out);
+		CHECK(got == len + n, "random: %u + %u gives %u", len, n, got);
+		rtw_ie_iter_init(&it, out, got);
+		cur = 0;
+		while (rtw_ie_next(&it, &ie)) {
+			CHECK(ie.id >= cur, "random: ID %u behind ID %u", ie.id, cur);
+			cur = ie.id;
+			if (ie.id == id) {
+				seen++;
+				CHECK(ie.len == e[1] && !memcmp(ie.data, e + 2, e[1]), "random: the element put is not what was handed in");
+			} else {
+				CHECK(pos + 2u + ie.len <= len && !memcmp(ie.start, src + pos, 2u + ie.len),
+				      "random: an element changed at %u", pos);
+				pos += 2u + ie.len;
+			}
+		}
+		CHECK(seen == 1 && pos == len && it.remain == 0, "random: seen %u, %u of %u bytes kept", seen, pos, len);
+	}
+}
+
 void test_ie(unsigned long iters, u64 seed)
 {
 	struct t_rng r = { seed ? seed : 0x243f6a8885a308d3ULL };
@@ -854,6 +986,7 @@ void test_ie(unsigned long iters, u64 seed)
 	test_sec_types_kept();
 	test_bcn_data();
 	test_ie_whole();
+	test_bcn_ie_put(&r, iters / 8 + 2000);
 	test_ie_random(iters / 4 + 3000, &r);
 	test_auth_challenge(iters / 4 + 3000, &r);
 }
