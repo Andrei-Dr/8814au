@@ -241,10 +241,41 @@ static void test_nd(unsigned long iters, u64 seed)
 	}
 }
 
+/* rtw_ipv6_payload_len() on a header that states len, in a block of exactly n bytes */
+static int ipv6_payload(u32 len, u32 n)
+{
+	u8 hdr[128] = { 0x60 };
+	u8 *b;
+	int r;
+
+	hdr[4] = (u8)(len >> 8);
+	hdr[5] = (u8)len;
+	b = t_exact(hdr, n);
+	r = rtw_ipv6_payload_len(b, n);
+	t_exact_free(b, n);
+	return r;
+}
+
+static void test_ipv6(void)
+{
+	u32 n;
+
+	CHECK(ipv6_payload(0, 40) == 0, "ipv6: a header and no payload");
+	CHECK(ipv6_payload(32, 72) == 32, "ipv6: a payload that ends with the frame");
+	CHECK(ipv6_payload(32, 100) == 32, "ipv6: padding behind the payload");
+	CHECK(ipv6_payload(33, 72) == -1, "ipv6: a payload one byte longer than the frame");
+	/* the length is in network byte order: 0x2000 is not 0x0020 */
+	CHECK(ipv6_payload(0x2000, 72) == -1, "ipv6: a payload of 8192 bytes in a frame of 72");
+	CHECK(ipv6_payload(0xffff, 128) == -1, "ipv6: the longest payload a header can state");
+	for (n = 0; n < 40; n++)
+		CHECK(ipv6_payload(0, n) == -1, "ipv6: %u bytes are no header", n);
+}
+
 void test_br(unsigned long iters, u64 seed)
 {
 	test_arp();
 	test_ipv4();
 	test_dhcp();
+	test_ipv6();
 	test_nd(iters, seed);
 }

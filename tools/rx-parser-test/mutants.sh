@@ -476,6 +476,14 @@ mutant "br: the options of a redirect looked for in its addresses" rtw_br_frame.
 	's/(redirect \*\/\n\t\tfixed = )40;/${1}24;/'
 mutant "br: the address option header taken for the address" rtw_br_frame.h \
 	's/\(int\)fixed \+ off \+ 2;/(int)fixed + off;/'
+mutant "br: an IPv6 header in fewer than 40 bytes taken" rtw_br_frame.h \
+	's/\tif \(n < RTW_IPV6_HDR_LEN\)\n\t\treturn -1;\n//'
+mutant "br: an IPv6 payload longer than the frame taken" rtw_br_frame.h \
+	's/\tif \(len > n - RTW_IPV6_HDR_LEN\)\n\t\treturn -1;\n//'
+mutant "br: an IPv6 payload one byte longer than the frame taken" rtw_br_frame.h \
+	's/if \(len > n - RTW_IPV6_HDR_LEN\)/if (len > n - RTW_IPV6_HDR_LEN + 1)/'
+mutant "br: the IPv6 payload length read in the wrong byte order" rtw_br_frame.h \
+	's/len = \(\(u32\)ip6\[4\] << 8\) \| ip6\[5\];/len = ((u32)ip6[5] << 8) | ip6[4];/'
 mutant "attributes: header not required" $I \
 	's/\tif \(it->remain < hdr\)\n\t\treturn 0;\n//'
 mutant "attributes: length not checked against the buffer" $I \

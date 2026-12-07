@@ -1051,7 +1051,7 @@ int nat25_db_handle(_adapter *priv, struct sk_buff *skb, int method)
 	else if (protocol == __constant_htons(ETH_P_IPV6)) {
 		struct ipv6hdr *iph = (struct ipv6hdr *)(skb->data + ETH_HLEN);
 
-		if (sizeof(*iph) >= (skb->len - ETH_HLEN)) {
+		if (skb->len < ETH_HLEN || sizeof(*iph) >= (skb->len - ETH_HLEN)) {
 			DEBUG_WARN("NAT25: malformed IPv6 packet !\n");
 			return -1;
 		}
@@ -1063,6 +1063,8 @@ int nat25_db_handle(_adapter *priv, struct sk_buff *skb, int method)
 			return -1;
 
 		case NAT25_INSERT: {
+			int plen;
+
 			RTW_INFO("NAT25: Insert IP, SA=%4x:%4x:%4x:%4x:%4x:%4x:%4x:%4x,"
 				" DA=%4x:%4x:%4x:%4x:%4x:%4x:%4x:%4x\n",
 				iph->saddr.s6_addr16[0], iph->saddr.s6_addr16[1], iph->saddr.s6_addr16[2], iph->saddr.s6_addr16[3],
@@ -1075,16 +1077,25 @@ int nat25_db_handle(_adapter *priv, struct sk_buff *skb, int method)
 				__nat25_db_network_insert(priv, skb->data + ETH_ALEN, networkAddr);
 				__nat25_db_print(priv);
 
-				if (iph->nexthdr == IPPROTO_ICMPV6 &&
-				    skb->len > (ETH_HLEN +  sizeof(*iph) + 4)) {
+				/*
+				 * The payload length is the sender's, in
+				 * network byte order. The message is walked
+				 * and its checksum summed by that length,
+				 * converted, and only when the frame holds
+				 * that much payload: a frame that states
+				 * more than it has keeps its message as it
+				 * is.
+				 */
+				plen = rtw_ipv6_payload_len((unsigned char *)iph, skb->len - ETH_HLEN);
+				if (iph->nexthdr == IPPROTO_ICMPV6 && plen > 4) {
 					if (update_nd_link_layer_addr(skb->data + ETH_HLEN + sizeof(*iph),
-						skb->len - ETH_HLEN - sizeof(*iph), GET_MY_HWADDR(priv))) {
+						plen, GET_MY_HWADDR(priv))) {
 						struct icmp6hdr  *hdr = (struct icmp6hdr *)(skb->data + ETH_HLEN + sizeof(*iph));
 						hdr->icmp6_cksum = 0;
 						hdr->icmp6_cksum = csum_ipv6_magic(&iph->saddr, &iph->daddr,
-							iph->payload_len,
+							plen,
 							IPPROTO_ICMPV6,
-							csum_partial((__u8 *)hdr, iph->payload_len, 0));
+							csum_partial((__u8 *)hdr, plen, 0));
 					}
 				}
 			}

@@ -78,6 +78,27 @@ static inline int rtw_dhcp_request_udp_off(const u8 *iph, u32 n)
 	return ihl;
 }
 
+#define RTW_IPV6_HDR_LEN		40
+
+/*
+ * The payload length an IPv6 header states, when the n bytes that start
+ * with that header hold the header and that much payload; else -1. The
+ * length is the sender's, in network byte order: what is walked and
+ * summed by it has to be inside the frame. A frame may be longer than
+ * header and payload (padding), never shorter.
+ */
+static inline int rtw_ipv6_payload_len(const u8 *ip6, u32 n)
+{
+	u32 len;
+
+	if (n < RTW_IPV6_HDR_LEN)
+		return -1;
+	len = ((u32)ip6[4] << 8) | ip6[5];
+	if (len > n - RTW_IPV6_HDR_LEN)
+		return -1;
+	return (int)len;
+}
+
 #define RTW_ND_OPT_UNIT	8	/* a neighbor discovery option's length counts units of 8 bytes */
 
 /*
