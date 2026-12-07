@@ -2357,6 +2357,15 @@ int rtw_mp_dpk_track(struct net_device *dev,
 }
 
 
+/*
+ * The efuse mask and map handlers take a path. Their string arrives in a
+ * block of at least the set size of the private ioctl they are called
+ * through (IW_PRIV_TYPE_CHAR | 1024, SIOCIWFIRSTPRIV + 0x0E in
+ * rtw_private_args), and not always zeroed behind its length: a string of
+ * that length leaves no byte for its terminator.
+ */
+#define RTW_MP_SET_STR_MAX	1024
+
 int rtw_bt_efuse_mask_file(struct net_device *dev,
 			struct iw_request_info *info,
 			union iwreq_data *wrqu, char *extra)
@@ -2364,6 +2373,9 @@ int rtw_bt_efuse_mask_file(struct net_device *dev,
 	char *rtw_efuse_mask_file_path;
 	u8 Status;
 	PADAPTER padapter = rtw_netdev_priv(dev);
+
+	if (wrqu->data.length >= RTW_MP_SET_STR_MAX)
+		return -E2BIG;
 
 	_rtw_memset(btmaskfileBuffer, 0x00, sizeof(btmaskfileBuffer));
 
@@ -2443,6 +2455,9 @@ int rtw_efuse_mask_file(struct net_device *dev,
 	char *rtw_efuse_mask_file_path;
 	u8 Status;
 	PADAPTER padapter = rtw_netdev_priv(dev);
+
+	if (wrqu->data.length >= RTW_MP_SET_STR_MAX)
+		return -E2BIG;
 
 	_rtw_memset(maskfileBuffer, 0x00, sizeof(maskfileBuffer));
 
@@ -2538,8 +2553,11 @@ int rtw_efuse_file_map(struct net_device *dev,
 	struct mp_priv *pmp_priv = &padapter->mppriv;
 
 	pEfuseHal = &pHalData->EfuseHal;
+	if (wrqu->data.length >= RTW_MP_SET_STR_MAX)
+		return -E2BIG;
 	if (copy_from_user(extra, wrqu->data.pointer, wrqu->data.length))
 		return -EFAULT;
+	*(extra + wrqu->data.length) = '\0';
 
 	rtw_efuse_file_map_path = extra;
 
@@ -2575,8 +2593,11 @@ int rtw_bt_efuse_file_map(struct net_device *dev,
 	struct mp_priv *pmp_priv = &padapter->mppriv;
 
 	pEfuseHal = &pHalData->EfuseHal;
+	if (wrqu->data.length >= RTW_MP_SET_STR_MAX)
+		return -E2BIG;
 	if (copy_from_user(extra, wrqu->data.pointer, wrqu->data.length))
 		return -EFAULT;
+	*(extra + wrqu->data.length) = '\0';
 
 	rtw_efuse_file_map_path = extra;
 
