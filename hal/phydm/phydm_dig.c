@@ -2046,7 +2046,7 @@ void phydm_tdma_dig_timers(void *dm_void, u8 state)
 
 	if (state == INIT_TDMA_DIG_TIMMER)
 		odm_initialize_timer(dm, &dm->tdma_dig_timer,
-				     (void *)phydm_tdma_dig_cbk,
+				     phydm_tdma_dig_cbk,
 				     NULL, "phydm_tdma_dig_timer");
 	else if (state == CANCEL_TDMA_DIG_TIMMER)
 		odm_cancel_timer(dm, &dm->tdma_dig_timer);

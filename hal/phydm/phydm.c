@@ -2998,10 +2998,10 @@ void odm_init_all_timers(struct dm_struct *dm)
 
 #if (DM_ODM_SUPPORT_TYPE == ODM_WIN)
 	odm_initialize_timer(dm, &dm->sbdcnt_timer,
-			     (void *)phydm_sbd_callback, NULL, "SbdTimer");
+			     phydm_sbd_callback, NULL, "SbdTimer");
 #ifdef PHYDM_BEAMFORMING_SUPPORT
 	odm_initialize_timer(dm, &dm->beamforming_info.txbf_info.txbf_fw_ndpa_timer,
-			     (void *)hal_com_txbf_fw_ndpa_timer_callback, NULL,
+			     hal_com_txbf_fw_ndpa_timer_callback, NULL,
 			     "txbf_fw_ndpa_timer");
 #endif
 #endif
@@ -3009,7 +3009,7 @@ void odm_init_all_timers(struct dm_struct *dm)
 #if (DM_ODM_SUPPORT_TYPE & (ODM_WIN | ODM_CE))
 #ifdef PHYDM_BEAMFORMING_SUPPORT
 	odm_initialize_timer(dm, &dm->beamforming_info.beamforming_timer,
-			     (void *)beamforming_sw_timer_callback, NULL,
+			     beamforming_sw_timer_callback, NULL,
 			     "beamforming_timer");
 #endif
 #endif

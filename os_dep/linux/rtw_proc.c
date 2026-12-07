@@ -22,6 +22,29 @@
 #ifdef CONFIG_PROC_DEBUG
 
 /*
+ * What a proc write hands to the command thread. rtw_run_in_thread_cmd()
+ * calls through a void (*)(void *); a function that takes an adapter pointer,
+ * cast into that slot, is a call through the wrong type, which a kernel
+ * built with kCFI traps on. So each one has a function of the slot's type.
+ */
+#if CONFIG_TX_AC_LIFETIME
+static void rtw_proc_update_tx_aclt_cmd(void *ctx)
+{
+	rtw_hal_update_tx_aclt(ctx);
+}
+#endif
+
+static void rtw_proc_reload_default_tx_power_cmd(void *ctx)
+{
+	phy_reload_default_tx_power_ext_info(ctx);
+}
+
+static void rtw_proc_reload_tx_power_cmd(void *ctx)
+{
+	phy_reload_tx_power_ext_info(ctx);
+}
+
+/*
  * A seq_file proc entry's ops: struct proc_ops since 5.6, struct
  * file_operations before. _release is seq_release or single_release.
  */
@@ -878,7 +901,7 @@ static int proc_get_lps_pg_debug(struct seq_file *m, void *v)
 	_adapter *adapter = rtw_netdev_priv(dev);
 	struct dm_struct *dm = adapter_to_phydm(adapter);
 
-	rtw_run_in_thread_cmd(adapter, ((void *)(odm_lps_pg_debug_8822c)), dm);
+	rtw_run_in_thread_cmd(adapter, odm_lps_pg_debug_8822c, dm);
 
 	return 0;
 }
@@ -2227,7 +2250,7 @@ static ssize_t proc_set_tx_aclt_force_val(struct file *file, const char __user *
 			return count;
 
 		rtw_hal_set_tx_aclt_force_val(adapter, &input, num);
-		rtw_run_in_thread_cmd(adapter, ((void *)(rtw_hal_update_tx_aclt)), adapter);
+		rtw_run_in_thread_cmd(adapter, rtw_proc_update_tx_aclt_cmd, adapter);
 	}
 
 	return count;
@@ -2268,7 +2291,7 @@ static ssize_t proc_set_tx_aclt_flags(struct file *file, const char __user *buff
 
 		dvobj->tx_aclt_flags = flags;
 
-		rtw_run_in_thread_cmd(adapter, ((void *)(rtw_hal_update_tx_aclt)), adapter);
+		rtw_run_in_thread_cmd(adapter, rtw_proc_update_tx_aclt_cmd, adapter);
 	}
 
 	return count;
@@ -2307,7 +2330,7 @@ static ssize_t proc_set_tx_aclt_confs(struct file *file, const char __user *buff
 			return count;
 
 		rtw_hal_set_tx_aclt_conf(adapter, id, &input, num - 1);
-		rtw_run_in_thread_cmd(adapter, ((void *)(rtw_hal_update_tx_aclt)), adapter);
+		rtw_run_in_thread_cmd(adapter, rtw_proc_update_tx_aclt_cmd, adapter);
 	}
 
 	return count;
@@ -2472,9 +2495,9 @@ static ssize_t proc_set_tx_power_ext_info(struct file *file, const char __user *
 			goto clear_ps_deny;
 
 		if (strcmp("default", cmd) == 0)
-			rtw_run_in_thread_cmd(adapter, ((void *)(phy_reload_default_tx_power_ext_info)), adapter);
+			rtw_run_in_thread_cmd(adapter, rtw_proc_reload_default_tx_power_cmd, adapter);
 		else
-			rtw_run_in_thread_cmd(adapter, ((void *)(phy_reload_tx_power_ext_info)), adapter);
+			rtw_run_in_thread_cmd(adapter, rtw_proc_reload_tx_power_cmd, adapter);
 
 clear_ps_deny:
 		rtw_ps_deny_cancel(adapter, PS_DENY_IOCTL);

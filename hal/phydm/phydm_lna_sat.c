@@ -502,7 +502,7 @@ void phydm_lna_sat_chk_timers(
 	if (state == INIT_LNA_SAT_CHK_TIMMER) {
 		odm_initialize_timer(dm,
 				     &lna_info->phydm_lna_sat_chk_timer,
-				     (void *)phydm_lna_sat_chk_callback, NULL,
+				     phydm_lna_sat_chk_callback, NULL,
 				     "phydm_lna_sat_chk_timer");
 	} else if (state == CANCEL_LNA_SAT_CHK_TIMMER) {
 		odm_cancel_timer(dm, &lna_info->phydm_lna_sat_chk_timer);

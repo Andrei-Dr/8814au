@@ -464,7 +464,7 @@ extern void	rtw_udelay_os(int us);
 extern void rtw_yield_os(void);
 
 
-extern void rtw_init_timer(_timer *ptimer, void *padapter, void *pfunc, void *ctx);
+extern void rtw_init_timer(_timer *ptimer, void *padapter, void (*pfunc)(void *), void *ctx);
 
 #if defined(PLATFORM_LINUX) && defined(CONFIG_DEBUG_LOCK_ALLOC)
 /*

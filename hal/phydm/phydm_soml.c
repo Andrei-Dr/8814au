@@ -1280,7 +1280,7 @@ void phydm_adaptive_soml_timers(void *dm_void, u8 state)
 	{
 	if (state == INIT_SOML_TIMMER) {
 		odm_initialize_timer(dm, &soml_tab->phydm_adaptive_soml_timer,
-				     (void *)phydm_adaptive_soml_callback, NULL,
+				     phydm_adaptive_soml_callback, NULL,
 				     "phydm_adaptive_soml_timer");
 	} else if (state == CANCEL_SOML_TIMMER) {
 		odm_cancel_timer(dm, &soml_tab->phydm_adaptive_soml_timer);

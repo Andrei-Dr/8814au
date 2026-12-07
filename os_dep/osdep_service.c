@@ -1190,7 +1190,7 @@ inline void rtw_hlist_del_rcu(rtw_hlist_node *n)
  * The handle is only passed on, and only some platforms use it; reading it
  * through a NULL adapter, as this did, was undefined all the same.
  */
-void (rtw_init_timer)(_timer *ptimer, void *padapter, void *pfunc, void *ctx)
+void (rtw_init_timer)(_timer *ptimer, void *padapter, void (*pfunc)(void *), void *ctx)
 {
 	_adapter *adapter = (_adapter *)padapter;
 

@@ -258,7 +258,7 @@ void odm_set_timer(struct dm_struct *dm, struct phydm_timer_list *timer,
 		   u32 ms_delay);
 
 void odm_initialize_timer(struct dm_struct *dm, struct phydm_timer_list *timer,
-			  void *call_back_func, void *context,
+			  void (*call_back_func)(void *), void *context,
 			  const char *sz_id);
 
 #if defined(CONFIG_LOCKDEP) && (DM_ODM_SUPPORT_TYPE & ODM_CE) && \

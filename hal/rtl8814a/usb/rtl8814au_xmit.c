@@ -37,7 +37,7 @@ s32	rtl8814au_init_xmit_priv(_adapter *padapter)
 
 #ifdef PLATFORM_LINUX
 	tasklet_init(&pxmitpriv->xmit_tasklet,
-		     (void(*))rtl8814au_xmit_tasklet,
+		     rtl8814au_xmit_tasklet,
 		     (unsigned long)padapter);
 #endif
 #ifdef CONFIG_USB_TX_AGGREGATION

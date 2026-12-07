@@ -229,8 +229,10 @@ Every measured change on the main branch that the test log compares within one s
   5.10, 5.15, 6.1, 6.6, 6.12, 6.14, 6.16, 6.18, 6.19, 7.2 and 7.3. Other RHEL 8/9 minor releases and mainline versions
   in between are not tested. Hardware testing covers only the Raspberry Pi's 6.1.
 - clang (18, on 6.18) builds of this tree are verified with `CONFIG_CFI`, 0 errors and 0 warnings, also with warnings
-  as errors (a kernel built with `CONFIG_WERROR`), and have no kCFI prototype mismatches. clang covers the default
-  configuration only.
+  as errors (a kernel built with `CONFIG_WERROR`). That is a compile-time check, and a cast through `void *` hides a
+  callback's type from it. The timer, work, tasklet and command-thread callbacks are therefore registered through
+  typed parameters with no cast, so the compiler checks each one against the type it is called through. The module
+  has not been run on a kernel built with kCFI. clang covers the default configuration only.
 - The Makefile no longer turns off the kernel's `-Werror=return-type`: a function that ends without its return value
   stops the build. The default configuration has none; should a non-default one stop there, `make
   KCFLAGS=-Wno-return-type` builds it as before. With DKMS (`install-driver.sh` uses it when it is installed), put the

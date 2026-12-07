@@ -237,7 +237,7 @@ int recvbuf2recvframe(PADAPTER padapter, void *ptr)
 }
 
 
-void rtl8814au_xmit_tasklet(void *priv)
+void rtl8814au_xmit_tasklet(unsigned long priv)
 {
 	int ret = _FALSE;
 	_adapter *padapter = (_adapter *)priv;

@@ -5759,18 +5759,18 @@ void odm_ant_div_timers(void *dm_void, u8 state)
 #ifdef CONFIG_S0S1_SW_ANTENNA_DIVERSITY
 		odm_initialize_timer(dm,
 				     &dm->dm_swat_table.sw_antdiv_timer,
-				     (void *)odm_sw_antdiv_callback, NULL,
+				     odm_sw_antdiv_callback, NULL,
 				     "sw_antdiv_timer");
 #elif (defined(CONFIG_5G_CG_SMART_ANT_DIVERSITY)) ||\
 	(defined(CONFIG_2G_CG_SMART_ANT_DIVERSITY))
 		odm_initialize_timer(dm, &dm->fast_ant_training_timer,
-				     (void *)odm_fast_ant_training_callback,
+				     odm_fast_ant_training_callback,
 				     NULL, "fast_ant_training_timer");
 #endif
 
 #ifdef ODM_EVM_ENHANCE_ANTDIV
 		odm_initialize_timer(dm, &dm->evm_fast_ant_training_timer,
-				     (void *)phydm_evm_antdiv_callback, NULL,
+				     phydm_evm_antdiv_callback, NULL,
 				     "evm_fast_ant_training_timer");
 #endif
 	} else if (state == CANCEL_ANTDIV_TIMMER) {

@@ -6768,6 +6768,12 @@ ssize_t proc_set_ack_timeout(struct file *file, const char __user *buffer, size_
 	return count;
 }
 
+/* of the type rtw_run_in_thread_cmd() calls through (kCFI) */
+static void rtw_iqk_fw_offload_cap_cmd(void *ctx)
+{
+	rtw_hal_update_iqk_fw_offload_cap(ctx);
+}
+
 ssize_t proc_set_fw_offload(struct file *file, const char __user *buffer, size_t count, loff_t *pos, void *data)
 {
 	struct net_device *dev = data;
@@ -6803,7 +6809,7 @@ ssize_t proc_set_fw_offload(struct file *file, const char __user *buffer, size_t
 
 		if (hal->RegIQKFWOffload != iqk_offload_enable) {
 			hal->RegIQKFWOffload = iqk_offload_enable;
-			rtw_run_in_thread_cmd(pri_adapter, ((void *)(rtw_hal_update_iqk_fw_offload_cap)), pri_adapter);
+			rtw_run_in_thread_cmd(pri_adapter, rtw_iqk_fw_offload_cap_cmd, pri_adapter);
 		}
 
 		if (hal->ch_switch_offload != ch_switch_offload_enable)

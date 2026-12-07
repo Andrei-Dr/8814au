@@ -551,7 +551,7 @@ static inline void timer_hdl(unsigned long cntx)
 	ptimer->function(ptimer->arg);
 }
 
-__inline static void _init_timer(_timer *ptimer, _nic_hdl nic_hdl, void *pfunc, void *cntx)
+__inline static void _init_timer(_timer *ptimer, _nic_hdl nic_hdl, void (*pfunc)(void *), void *cntx)
 {
 	ptimer->function = pfunc;
 	ptimer->arg = cntx;
@@ -612,7 +612,7 @@ __inline static void _shutdown_timer(_timer *ptimer)
 #endif
 }
 
-static inline void _init_workitem(_workitem *pwork, void *pfunc, void *cntx)
+static inline void _init_workitem(_workitem *pwork, void (*pfunc)(_workitem *), void *cntx)
 {
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 20))
 	INIT_WORK(pwork, pfunc);
