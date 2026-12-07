@@ -2117,7 +2117,7 @@ static ssize_t proc_set_sec_cam(struct file *file, const char __user *buffer, si
 	struct dvobj_priv *dvobj = adapter_to_dvobj(adapter);
 	struct cam_ctl_t *cam_ctl = &dvobj->cam_ctl;
 	char tmp[32] = {0};
-	char cmd[4];
+	char cmd[5];	/* one more than the longest command: a longer word matches none */
 	u8 id_1 = 0, id_2 = 0;
 
 	if (count >= sizeof(tmp)) {
@@ -2131,7 +2131,7 @@ static ssize_t proc_set_sec_cam(struct file *file, const char __user *buffer, si
 		/* wfc <id_1>: write specific cam entry from cam cache */
 		/* sw <id_1> <id_2>: sec_cam 1/2 swap */
 
-		int num = sscanf(tmp, "%3s %hhu %hhu", cmd, &id_1, &id_2);
+		int num = sscanf(tmp, "%4s %hhu %hhu", cmd, &id_1, &id_2);
 
 		if (num < 2)
 			return count;
@@ -2650,7 +2650,7 @@ static ssize_t proc_set_kfree_bb_gain(struct file *file, const char __user *buff
 	char tmp[BB_GAIN_NUM * RF_PATH_MAX] = {0};
 	u8 chidx;
 	s8 bb_gain[RF_PATH_MAX];
-	char ch_band_Group[6];
+	char ch_band_Group[7];	/* one more than the longest group: a longer word matches none */
 
 	if (count >= sizeof(tmp)) {
 		rtw_warn_on(1);
@@ -2664,7 +2664,7 @@ static ssize_t proc_set_kfree_bb_gain(struct file *file, const char __user *buff
 		next = tmp;
 		c = strsep(&next, " \t");
 
-		if (sscanf(c, "%5s", ch_band_Group) != 1) {
+		if (sscanf(c, "%6s", ch_band_Group) != 1) {
 			RTW_INFO("Error Head Format, channel Group select\n,Please input:\t 2G , 5GLB1 , 5GLB2 , 5GMB1 , 5GMB2 , 5GHB\n");
 			return count;
 		}
