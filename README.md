@@ -267,7 +267,13 @@ than the ranges is not a difference.
 | Kernel warnings | none in 3 runs | none in 3 runs | none in 3 runs |
 | **Monitor mode and injection** | | | |
 | Monitor mode on a set channel | 3 of 3 | 3 of 3 | 3 of 3 |
-| Injection rate and accuracy | not yet measured | not yet measured | not yet measured |
+| Injection, 100-byte frames at the default rate, frames/s seen by a second radio | 4,774 (4,767-4,783) | 0 (0-0) | 0 (0-0) |
+| Injected 100-byte frames seen, % of those the driver accepted | 94.4 (94.2-94.6) | 0.0 (0.0-0.0) | 0.0 (0.0-0.0) |
+| Injected 1500-byte frames seen, % of those the driver accepted | 65.1 (65.0-65.2) | 0.0 (0.0-0.0) | 0.0 (0.0-0.0) |
+| Injection with 24 Mbit/s requested in the radiotap header (100-byte frames), frames/s seen | 8,845 (8,823-8,867) | 0 (0-0) | 0 (0-0) |
+| Frames seen at the requested 24 Mbit/s, % | 100 in 3 runs | none seen | none seen |
+| Injected at 24 Mbit/s requested, frames seen, % of those the driver accepted | 98.0 (97.9-98.0) | 0.0 (0.0-0.0) | 0.0 (0.0-0.0) |
+| Host CPU busy while injecting 100-byte frames, % of 12 CPUs (whole host, the second radio's VM included) | 1.2 (1.2-1.3) | 8.5 (8.5-8.6) | 8.4 (8.4-8.4) |
 
 - After association the regulatory domain read DE (the access point's country) for this fork and stayed US for rtw88
   at both speeds, in every run.
@@ -282,7 +288,22 @@ than the ranges is not a difference.
   against 10.9 ms), it uses less host CPU per MB in both directions, and its slowest reconnect is shorter (4.2 against
   4.7 s). Ping beside a download is level. At USB 2, rtw88 moves about half as much, and its p50 ping beside a
   download is 94 ms against 28 to 38 ms at USB 3.
-- Injection rate and accuracy are not yet measured on this host either.
+- Injection was measured later the same day in 3 more interleaved rounds, in the same order, with the same builds and
+  USB speeds. The second radio is the one from the guest table, still in its own guest with aircrack-ng, listening on
+  a 20 MHz channel in the 5 GHz band while the driver under test runs on the host. The cases are those of the guest
+  table, with two differences: these runs put the interface in monitor mode straight after loading the driver, without
+  associating first, and they leave out the capture case.
+- This fork sends at the same airtime limits as in the guest: about 4,800 100-byte and 490 1500-byte frames/s at the
+  default 6 Mbit/s, and 24 Mbit/s when the radiotap header asks for it. On bare metal, though, it does not hold the
+  sending program back as it does in the guest. It accepted about 5,060 100-byte and 754 1500-byte frames/s and
+  dropped the excess without an error, so 94% of the 100-byte and 65% of the 1500-byte frames it accepted went out
+  (99% in the guest). The second radio saw over 99% of the frames the interface counted as sent.
+- rtw88 0.6 sent nothing the second radio could see, at USB 3 or at USB 2. Every `send()` succeeded, at about 1.5
+  million frames/s, and its interface counted no transmitted frames. Meanwhile the second radio kept receiving other
+  traffic on the channel and counted this fork's runs before and after each rtw88 run. The cause is not established.
+  The rtw88 of the guest table, a newer tree on 6.18, injected 99.5%.
+- The CPU row is the whole host. It includes the second radio's VM, which takes about 0.13 of this fork's 0.14 cores,
+  and the sending program. rtw88's 8.5% is the sending program looping on a driver that never makes it wait.
 
 ## What this fork changes
 
