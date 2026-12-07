@@ -4502,6 +4502,13 @@ bool rtw_wowlan_parser_pattern_cmd(u8 *input, char *pattern,
 		*cp = 0;
 
 	while (input) {
+		/* a pattern holds MAX_WKFM_PATTERN_SIZE bytes, masked ones included */
+		if (pos >= MAX_WKFM_PATTERN_SIZE) {
+			RTW_ERR("%s:[ERROR] pattern is longer than %d bytes\n",
+				__func__, MAX_WKFM_PATTERN_SIZE);
+			goto error;
+		}
+
 		cp = strsep((char **)(&input), ":");
 
 		if (bit_mask && (strcmp(cp, "-") == 0 ||

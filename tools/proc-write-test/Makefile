@@ -15,6 +15,10 @@
 #                       helper but the RX self-test's copy into its skb, and
 #                       no "count > sizeof(" bound (a write of the buffer's
 #                       exact size has no room for the terminator)
+#                       and rtw_wowlan_parser_pattern_cmd(), cut out of its
+#                       source file, on patterns up to and past
+#                       MAX_WKFM_PATTERN_SIZE bytes, with the content and
+#                       mask in heap blocks of their exact size
 #
 CC ?= cc
 INC ?= ../../include
@@ -25,14 +29,29 @@ SAN := -fsanitize=address,undefined -fno-sanitize-recover=all
 WARN := -Wall -Wextra -Werror -Wshadow
 CFLAGS := -std=gnu11 -O1 -g -fno-omit-frame-pointer $(WARN) $(SAN) -iquote . -iquote $(INC)
 OUT := proc_write_test
+WOW := wow_pattern_test
+CORE ?= ../../core
 
 .PHONY: check reject sources clean
 
-check: $(OUT) reject sources
+check: $(OUT) $(WOW) reject sources
 	./$(OUT)
+	./$(WOW)
 
 $(OUT): main.c shim.h $(INC)/rtw_proc_write.h
 	$(CC) $(CFLAGS) -o $@ main.c
+
+$(WOW): wow_test.c wow_extract.h $(INC)/rtw_pwrctrl.h
+	@grep -q '^#define MAX_WKFM_SIZE[[:space:]]*16[[:space:]]' $(INC)/rtw_pwrctrl.h && \
+	grep -q '^#define MAX_WKFM_PATTERN_SIZE[[:space:]]*128$$' $(INC)/rtw_pwrctrl.h || \
+		{ echo "$(WOW): the sizes in $(INC)/rtw_pwrctrl.h are not the test's"; exit 1; }
+	$(CC) $(CFLAGS) -Wno-pointer-sign -Wno-unused-variable -o $@ wow_test.c
+
+# The parser, cut out of its source file whole.
+wow_extract.h: $(CORE)/rtw_wlan_util.c
+	awk '/^bool rtw_wowlan_parser_pattern_cmd\(/ { p = 1; sub(/^bool/, "static bool") } p { print } p && /^}/ { p = 0 }' $< > $@
+	@grep -q 'rtw_wowlan_parser_pattern_cmd(' $@ && grep -q '^}' $@ || \
+		{ echo "wow_extract.h: the parser not found in $<"; rm -f $@; exit 1; }
 
 # The control must compile and each misuse must not.
 reject: reject.c shim.h $(INC)/rtw_proc_write.h
@@ -64,4 +83,4 @@ sources:
 	@echo "sources: every proc write handler copies through rtw_proc_write_str()"
 
 clean:
-	rm -rf $(OUT) $(OUT).dSYM
+	rm -rf $(OUT) $(OUT).dSYM $(WOW) $(WOW).dSYM wow_extract.h

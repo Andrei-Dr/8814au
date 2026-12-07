@@ -1,2 +1,4 @@
 *.dSYM/
 proc_write_test
+wow_pattern_test
+wow_extract.h
