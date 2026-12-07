@@ -1015,6 +1015,44 @@ static void test_bcn_ie_del(void)
 #undef CAT
 }
 
+/*
+ * The state that decides whether the line about an element that found no
+ * room in a beacon is printed (rtw_bcn_ie_no_room() in core/rtw_ap.c): one
+ * line per element per period on each adapter, so a refusal of one element
+ * neither hides the refusal of another nor the same refusal on another
+ * adapter. The period starts with its first line, whatever the tick value,
+ * and the tick counter may wrap inside it.
+ */
+static void test_bcn_log(void)
+{
+	static const u32 starts[] = { 0, 1, 12345, 0x7fffffffu, 0xfffffff0u };
+	const u32 period = 60 * 250;
+	struct rtw_bcn_log a, b;
+	unsigned int i, id;
+
+	for (i = 0; i < sizeof(starts) / sizeof(starts[0]); i++) {
+		u32 t = starts[i];
+
+		memset(&a, 0, sizeof(a));
+		memset(&b, 0, sizeof(b));
+		CHECK(rtw_bcn_log_due(&a, 5, t, period) == 1, "start %#x: the first line", t);
+		CHECK(rtw_bcn_log_due(&a, 5, t + 1, period) == 0, "start %#x: the same element in the period", t);
+		CHECK(rtw_bcn_log_due(&a, 42, t + 2, period) == 1, "start %#x: another element in the period", t);
+		CHECK(rtw_bcn_log_due(&a, 50, t + 3, period) == 1, "start %#x: a third element in the period", t);
+		CHECK(rtw_bcn_log_due(&b, 5, t + 4, period) == 1, "start %#x: the same element on another adapter", t);
+		CHECK(rtw_bcn_log_due(&a, 42, t + period - 1, period) == 0, "start %#x: the last tick of the period", t);
+		CHECK(rtw_bcn_log_due(&a, 42, t + period, period) == 1, "start %#x: the element after the period", t);
+		CHECK(rtw_bcn_log_due(&a, 42, t + period + 1, period) == 0, "start %#x: once in the next period", t);
+		CHECK(rtw_bcn_log_due(&a, 5, t + period + 2, period) == 1, "start %#x: the first element again", t);
+	}
+	/* every ID, 0 and 255 included, once */
+	memset(&a, 0, sizeof(a));
+	for (id = 0; id < 256; id++)
+		CHECK(rtw_bcn_log_due(&a, (u8)id, 7, period) == 1, "element %u: the first line", id);
+	for (id = 0; id < 256; id++)
+		CHECK(rtw_bcn_log_due(&a, (u8)id, 8, period) == 0, "element %u: no second line", id);
+}
+
 void test_ie(unsigned long iters, u64 seed)
 {
 	struct t_rng r = { seed ? seed : 0x243f6a8885a308d3ULL };
@@ -1033,6 +1071,7 @@ void test_ie(unsigned long iters, u64 seed)
 	test_ie_whole();
 	test_bcn_ie_put(&r, iters / 8 + 2000);
 	test_bcn_ie_del();
+	test_bcn_log();
 	test_ie_random(iters / 4 + 3000, &r);
 	test_auth_challenge(iters / 4 + 3000, &r);
 }

@@ -205,6 +205,38 @@ static inline u32 rtw_bcn_ie_del(u8 *ies, u32 len, u8 id)
 	return len - n;
 }
 
+/*
+ * Which elements a line about a beacon with no room for them was printed
+ * for, on one adapter: one line per element per period. The period starts
+ * with its first line.
+ */
+struct rtw_bcn_log {
+	u32 since;		/* the tick the period started */
+	u16 n;			/* the elements printed in it */
+	u8 done[256 / 8];	/* which ones, by ID */
+};
+
+/*
+ * 1 when the line for element id is due at tick now (periods of period
+ * ticks, the counter may wrap): it counts as printed then. A zeroed state
+ * prints the first line of every element. The state is a log filter only:
+ * two callers that race on it print a line twice or not at all.
+ */
+static inline int rtw_bcn_log_due(struct rtw_bcn_log *l, u8 id, u32 now, u32 period)
+{
+	if (l->n && now - l->since >= period) {
+		memset(l->done, 0, sizeof(l->done));
+		l->n = 0;
+	}
+	if (l->done[id >> 3] & (1u << (id & 7)))
+		return 0;
+	if (!l->n++)
+		l->since = now;
+	l->done[id >> 3] |= (u8)(1u << (id & 7));
+	return 1;
+}
+
+
 /* attributes inside a vendor element: how their header is laid out */
 enum rtw_attr_kind {
 	RTW_ATTR_WPS,	/* ID 2 bytes, length 2 bytes, both big endian */

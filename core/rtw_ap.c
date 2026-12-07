@@ -87,15 +87,14 @@ u8 rtw_set_tim_ie(u8 dtim_cnt, u8 dtim_period
 
 /*
  * An element found no room in the beacon the driver stages, which then keeps
- * what it had. One line a minute at most: the caller can come here on every
- * change of the element.
+ * what it had. One line a minute at most for each element on each adapter:
+ * the caller can come here on every change of the element.
  */
 static void rtw_bcn_ie_no_room(_adapter *padapter, u8 eid)
 {
 #ifdef CONFIG_RTW_DEBUG
-	static DEFINE_RATELIMIT_STATE(rs, 60 * HZ, 1);
-
-	if (rtw_drv_log_level >= _DRV_ALWAYS_ && __ratelimit(&rs))
+	if (rtw_drv_log_level >= _DRV_ALWAYS_
+	    && rtw_bcn_log_due(&padapter->stapriv.bcn_no_room, eid, (u32)jiffies, 60 * HZ))
 		RTW_PRINT(ADPT_FMT" no room in the beacon for element %u: not updated\n"
 			, ADPT_ARG(padapter), eid);
 #endif

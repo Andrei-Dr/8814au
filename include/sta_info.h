@@ -747,6 +747,7 @@ struct	sta_priv {
 	u8 aid_bmp_len; /* in byte */
 	u8 *sta_dz_bitmap;
 	u8 *tim_bitmap;
+	struct rtw_bcn_log bcn_no_room;	/* lines about elements with no room in the beacon */
 
 	u16 max_num_sta;
 
