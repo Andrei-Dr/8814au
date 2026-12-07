@@ -2494,6 +2494,19 @@ uninstall:
 	rm -f $(MODDESTDIR)$(MODULE_NAME).ko
 	/sbin/depmod -a ${KVER}
 
+# The host checks; they need no kernel tree. Every tools/*/Makefile has a
+# check target: the host tests of the rules that can run off the target, and
+# tools/timer-teardown-audit, which fails when a timer, work, tasklet or NAPI
+# context has no stop on the teardown path. The first failure ends the run.
+HOST_CHECKS := $(sort $(dir $(wildcard tools/*/Makefile)))
+
+check:
+	@set -e; for d in $(HOST_CHECKS); do \
+		echo "== $$d"; \
+		$(MAKE) --no-print-directory -C $$d check; \
+	done; \
+	echo "check: $(words $(HOST_CHECKS)) of $(words $(HOST_CHECKS)) passed"
+
 sign:
 	@openssl req -new -x509 -newkey rsa:2048 -keyout MOK.priv -outform DER -out MOK.der -nodes -days 36500 -subj "/CN=Custom MOK/"
 	@mokutil --import MOK.der
@@ -2540,7 +2553,7 @@ config_r:
 	/bin/bash script/Configure script/config.in
 
 
-.PHONY: modules clean
+.PHONY: modules clean check
 
 clean:
 	#$(MAKE) -C $(KSRC) M=$(shell pwd) clean
