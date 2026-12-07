@@ -458,6 +458,24 @@ mutant "br: a DHCP request behind an IP header the frame does not hold taken" rt
 	's/if \(ihl < 0 \|\| iph\[9\] != 17\)/if (iph[9] != 17)/'
 mutant "br: other ports taken for a DHCP request" rtw_br_frame.h \
 	's/\tif \(udp\[0\] != 0 \|\| udp\[1\] != 68 \|\| udp\[2\] != 0 \|\| udp\[3\] != 67\)\n\t\treturn -1;\n//'
+mutant "br: a neighbor discovery option of length 0 walked over" rtw_br_frame.h \
+	's/if \(opt_len == 0 \|\| opt_len > len - off\)/if (!opt_len)\n\t\t\topt_len = RTW_ND_OPT_UNIT;\n\t\tif (opt_len > len - off)/'
+mutant "br: a neighbor discovery option that passes the end walked over" rtw_br_frame.h \
+	's/if \(opt_len == 0 \|\| opt_len > len - off\)/if (opt_len == 0)/'
+mutant "br: a neighbor discovery option header behind the end read" rtw_br_frame.h \
+	's/while \(len - off >= RTW_ND_OPT_UNIT\)/while (off < len)/'
+mutant "br: a neighbor discovery option of another length found" rtw_br_frame.h \
+	's/if \(opts\[off\] == type && opts\[off \+ 1\] == units\)/if (opts[off] == type)/'
+mutant "br: a neighbor discovery message shorter than its fixed part walked" rtw_br_frame.h \
+	's/\tif \(len < fixed\)\n\t\treturn -1;\n//'
+mutant "br: the target address of a neighbor solicitation replaced" rtw_br_frame.h \
+	's/(neighbor solicitation \*\/\n\t\tfixed = 24;\n\t\topt = )1;/${1}2;/'
+mutant "br: the source address of a neighbor advertisement replaced" rtw_br_frame.h \
+	's/(neighbor advertisement \*\/\n\t\tfixed = 24;\n\t\topt = )2;/${1}1;/'
+mutant "br: the options of a redirect looked for in its addresses" rtw_br_frame.h \
+	's/(redirect \*\/\n\t\tfixed = )40;/${1}24;/'
+mutant "br: the address option header taken for the address" rtw_br_frame.h \
+	's/\(int\)fixed \+ off \+ 2;/(int)fixed + off;/'
 mutant "attributes: header not required" $I \
 	's/\tif \(it->remain < hdr\)\n\t\treturn 0;\n//'
 mutant "attributes: length not checked against the buffer" $I \

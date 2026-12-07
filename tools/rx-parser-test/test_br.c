@@ -144,11 +144,107 @@ static void test_dhcp(void)
 	CHECK(dhcp_off(pkt, 268) == -1, "dhcp: an IP header shorter than 20 bytes");
 }
 
+/* rtw_nd_opt_find() on a block of exactly len bytes */
+static int nd_find(const u8 *opts, u32 len, u8 type)
+{
+	u8 *b = t_exact(opts, len);
+	int r = rtw_nd_opt_find(b, len, type, 1);
+
+	t_exact_free(b, len);
+	return r;
+}
+
+/* rtw_nd_lladdr_off() on a message of this type with one address option behind its fixed part, cut to n bytes */
+static int nd_lladdr(u8 type, u32 fixed, u8 opt, u32 n)
+{
+	u8 msg[64] = { 0 };
+	u8 *b;
+	int r;
+
+	msg[0] = type;
+	msg[fixed] = opt;
+	msg[fixed + 1] = 1;
+	b = t_exact(msg, n);
+	r = rtw_nd_lladdr_off(b, n);
+	t_exact_free(b, n);
+	return r;
+}
+
+static void test_nd(unsigned long iters, u64 seed)
+{
+	struct t_rng r = { seed ? seed : 0x243f6a8885a308d3ULL };
+	/* an MTU option, then a source link-layer address */
+	static const u8 opts[] = {
+		5, 1, 0, 0, 0, 0, 5, 220,
+		1, 1, 2, 0, 0, 0, 0, 1,
+	};
+	/* an option of length 0 in front of an address option */
+	static const u8 zero[] = {
+		9, 0, 0, 0, 0, 0, 0, 0,
+		1, 1, 2, 0, 0, 0, 0, 1,
+	};
+	/* a prefix option that states 16 bytes more than are there */
+	static const u8 over[] = {
+		3, 4, 0, 0, 0, 0, 0, 0,
+		1, 1, 2, 0, 0, 0, 0, 1,
+	};
+	static const struct { u8 type; u32 fixed; u8 opt; } msgs[] = {
+		{ 133, 8, 1 }, { 134, 16, 1 }, { 135, 24, 1 }, { 136, 24, 2 }, { 137, 40, 2 },
+	};
+	unsigned long k;
+	u32 i, n;
+
+	/* the walk ends at an option of length 0 and finds nothing behind it */
+	CHECK(nd_find(zero, sizeof(zero), 1) == -1, "nd: an option of length 0 ends the walk");
+	CHECK(nd_find(zero, sizeof(zero), 9) == -1, "nd: an option of length 0 is not found");
+	CHECK(nd_find(over, sizeof(over), 1) == -1, "nd: an option that passes the end ends the walk");
+
+	CHECK(nd_find(opts, sizeof(opts), 5) == 0, "nd: the first option");
+	CHECK(nd_find(opts, sizeof(opts), 1) == 8, "nd: the second option");
+	CHECK(nd_find(opts, sizeof(opts), 2) == -1, "nd: a type that is not there");
+	CHECK(nd_find(opts, 0, 1) == -1, "nd: no options");
+	/* cut at every length: an option is found only while all of it is left */
+	for (i = 0; i < sizeof(opts); i++) {
+		CHECK(nd_find(opts, i, 5) == (i >= 8 ? 0 : -1), "nd: cut at %u: the first option", i);
+		CHECK(nd_find(opts, i, 1) == -1, "nd: cut at %u: the second option is not whole", i);
+	}
+
+	/* each message type: its fixed part, its option type, the address behind the option header */
+	for (i = 0; i < sizeof(msgs) / sizeof(msgs[0]); i++) {
+		u32 fixed = msgs[i].fixed;
+
+		CHECK(nd_lladdr(msgs[i].type, fixed, msgs[i].opt, fixed + 8) == (int)fixed + 2,
+		      "nd: type %u, the address of its option", msgs[i].type);
+		CHECK(nd_lladdr(msgs[i].type, fixed, (u8)(3 - msgs[i].opt), fixed + 8) == -1,
+		      "nd: type %u, the other address option", msgs[i].type);
+		for (n = 0; n < fixed + 8; n++)
+			CHECK(nd_lladdr(msgs[i].type, fixed, msgs[i].opt, n) == -1,
+			      "nd: type %u cut at %u bytes", msgs[i].type, n);
+	}
+	CHECK(nd_lladdr(128, 8, 1, 16) == -1, "nd: an echo request has no address to replace");
+	CHECK(nd_lladdr(132, 8, 1, 16) == -1 && nd_lladdr(138, 8, 1, 16) == -1, "nd: the types next to the five");
+
+	/* random bytes: whatever is found lies inside the buffer, and the walk ends */
+	for (k = 0; k < iters; k++) {
+		u8 buf[48];
+		u32 len = t_below(&r, sizeof(buf) + 1);
+		u8 type = (u8)t_below(&r, 4);
+		int off;
+
+		for (i = 0; i < len; i++)
+			buf[i] = (u8)t_below(&r, 4);
+		off = nd_find(buf, len, type);
+		if (off < 0)
+			continue;
+		CHECK((u32)off + 8 <= len && buf[off] == type && buf[off + 1] == 1,
+		      "nd random: the option at %d of %u", off, len);
+	}
+}
+
 void test_br(unsigned long iters, u64 seed)
 {
-	(void)iters;
-	(void)seed;
 	test_arp();
 	test_ipv4();
 	test_dhcp();
+	test_nd(iters, seed);
 }

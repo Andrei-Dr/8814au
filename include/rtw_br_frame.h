@@ -78,4 +78,75 @@ static inline int rtw_dhcp_request_udp_off(const u8 *iph, u32 n)
 	return ihl;
 }
 
+#define RTW_ND_OPT_UNIT	8	/* a neighbor discovery option's length counts units of 8 bytes */
+
+/*
+ * The first neighbor discovery option of this type and length (in units)
+ * among len bytes of options: its offset, or -1. Only an option that lies
+ * inside the len bytes is found. The walk ends at an option that states
+ * more than is left, and at one of length 0, which no walk gets past
+ * (RFC 4861 4.6: such a message is discarded).
+ */
+static inline int rtw_nd_opt_find(const u8 *opts, u32 len, u8 type, u8 units)
+{
+	u32 off = 0, opt_len;
+
+	while (len - off >= RTW_ND_OPT_UNIT) {
+		opt_len = (u32)opts[off + 1] * RTW_ND_OPT_UNIT;
+		if (opt_len == 0 || opt_len > len - off)
+			break;
+		if (opts[off] == type && opts[off + 1] == units)
+			return (int)off;
+		off += opt_len;
+	}
+	return -1;
+}
+
+/*
+ * The offset, in the len bytes of an ICMPv6 message, of the 6-byte
+ * link-layer address that a neighbor discovery message carries for the
+ * node the client bridge stands in for: the source address option of a
+ * router solicitation, router advertisement or neighbor solicitation, the
+ * target address option of a neighbor advertisement or redirect. -1 when
+ * the message is of another type, does not hold its fixed part, or has no
+ * such option inside the len bytes.
+ */
+static inline int rtw_nd_lladdr_off(const u8 *icmp6, u32 len)
+{
+	u32 fixed;
+	u8 opt;
+	int off;
+
+	if (len < 1)
+		return -1;
+	switch (icmp6[0]) {
+	case 133:	/* router solicitation */
+		fixed = 8;
+		opt = 1;
+		break;
+	case 134:	/* router advertisement */
+		fixed = 16;
+		opt = 1;
+		break;
+	case 135:	/* neighbor solicitation */
+		fixed = 24;
+		opt = 1;
+		break;
+	case 136:	/* neighbor advertisement */
+		fixed = 24;
+		opt = 2;
+		break;
+	case 137:	/* redirect */
+		fixed = 40;
+		opt = 2;
+		break;
+	default:
+		return -1;
+	}
+	if (len < fixed)
+		return -1;
+	off = rtw_nd_opt_find(icmp6 + fixed, len - fixed, opt, 1);
+	return off < 0 ? -1 : (int)fixed + off + 2;
+}
+
 #endif /* __RTW_BR_FRAME_H__ */
