@@ -3136,9 +3136,11 @@ phy_GetChannelIndexOfTxPowerLimit(
 	s8	channelIndex = -1;
 	u8	i = 0;
 
-	if (Band == BAND_ON_2_4G)
-		channelIndex = Channel - 1;
-	else if (Band == BAND_ON_5G) {
+	if (Band == BAND_ON_2_4G) {
+		/* the table has a column for each of the channels 1 to 14 */
+		if (Channel >= 1 && Channel <= CENTER_CH_2G_NUM)
+			channelIndex = Channel - 1;
+	} else if (Band == BAND_ON_5G) {
 		for (i = 0; i < CENTER_CH_5G_ALL_NUM; ++i) {
 			if (center_ch_5g_all[i] == Channel)
 				channelIndex = i;
@@ -3967,6 +3969,12 @@ phy_set_tx_power_limit(
 
 		if (channelIndex == -1) {
 			RTW_PRINT("unsupported channel: %d at 5G\n", channel);
+			return;
+		}
+
+		/* the 5G table starts with the OFDM rates: there is no row for CCK */
+		if (tlrs == TXPWR_LMT_RS_CCK) {
+			RTW_PRINT("unsupported rate section: %s at 5G\n", RateSection);
 			return;
 		}
 
@@ -5596,6 +5604,12 @@ phy_ParsePowerLimitTableFile(
 				while (szLine[i] != ' ' && szLine[i] != '\t' && szLine[i] != '\0')
 					i++;
 
+				/* a limit is stored under the name of its column */
+				if (i == i_ns) {
+					RTW_ERR("%u regulation names for %u columns\n", forCnt, colNum);
+					goto exit;
+				}
+
 				regulation[forCnt] = (char *)rtw_malloc(i - i_ns + 1);
 				if (!regulation[forCnt]) {
 					RTW_ERR("Regulation alloc fail\n");
@@ -5655,6 +5669,10 @@ phy_ParsePowerLimitTableFile(
 			/* load the channel number */
 			cnt = 0;
 			while (szLine[i] >= '0' && szLine[i] <= '9') {
+				if (cnt >= sizeof(channel) - 1) {
+					RTW_ERR("Channel number too long: %s\n", szLine);
+					goto exit;
+				}
 				channel[cnt] = szLine[i];
 				++cnt;
 				++i;
@@ -5715,8 +5733,8 @@ phy_ParsePowerLimitTableFile(
 					sprintf(powerLimit, "%d", lmt);
 
 				} else {
-					RTW_ERR("Wrong limit expression \"%c%c\"(%d, %d)\n"
-						, szLine[i], szLine[i + 1], szLine[i], szLine[i + 1]);
+					/* at the end of the line there is no second character */
+					RTW_ERR("Wrong limit expression \"%s\"\n", &szLine[i]);
 					goto exit;
 				}
 
