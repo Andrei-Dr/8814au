@@ -2648,7 +2648,7 @@ static ssize_t proc_set_kfree_bb_gain(struct file *file, const char __user *buff
 	struct kfree_data_t *kfree_data = GET_KFREE_DATA(adapter);
 	char tmp[BB_GAIN_NUM * RF_PATH_MAX] = {0};
 	u8 chidx;
-	s8 bb_gain[BB_GAIN_NUM];
+	s8 bb_gain[RF_PATH_MAX];
 	char ch_band_Group[6];
 
 	if (count >= sizeof(tmp)) {
@@ -2687,7 +2687,8 @@ static ssize_t proc_set_kfree_bb_gain(struct file *file, const char __user *buff
 		}
 		c = strsep(&next, " \t");
 
-		while (c != NULL) {
+		/* one value per RF path: the ones after the last path are ignored */
+		while (c != NULL && i < RF_PATH_MAX) {
 			if (sscanf(c, "%hhx", &bb_gain[i]) != 1)
 				break;
 
