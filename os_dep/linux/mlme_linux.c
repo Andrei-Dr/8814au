@@ -17,6 +17,7 @@
 #define _MLME_OSDEP_C_
 
 #include <drv_types.h>
+#include <rtw_zero_keep.h>
 
 
 #ifdef RTK_DMP_PLATFORM
@@ -96,34 +97,46 @@ void rtw_os_indicate_scan_done(_adapter *padapter, bool aborted)
 
 /*
  * Clears the security state of an association that is over. The caller holds
- * security_key_mutex.
+ * security_key_mutex, in any context: the command thread for a queued reset,
+ * the caller of a connect or join request for one that runs at its start.
  *
  * Kept, of an 802.1X association: the PMK cache (for PMK caching) and the
- * TKIP countermeasure state (the station has to stay away for 60 s). Kept
- * always: group_key_in_hw, which says what the key table holds, not what the
- * association was. The table is wiped by its own command, which looks at
- * this flag to know whether frames the MAC encrypts are still on their way.
+ * TKIP countermeasure state (the station has to stay away for 60 s). Two
+ * more members are not this function's to write at all, because their
+ * writers do not take security_key_mutex and may run at the same time:
+ *
+ * - group_key_in_hw says what the key table holds, not what the association
+ *   was. The set-key handlers and the table wipe write it, and the wipe
+ *   looks at it to know whether frames the MAC encrypts are still on their
+ *   way. Saved and written back here, a wipe in between was lost.
+ * - grp_rx_key[], the replay state of the group keys: a key install writes
+ *   an entry with the RX walk held under the key mutex (rtw_rx_pn.h, struct
+ *   rtw_rx_key), a sleeping lock that cannot be taken here, so zeroing it
+ *   here could fall into the middle of an install. Nothing is lost by
+ *   leaving it: the next association zeroes it when it joins
+ *   (rtw_joinbss_update_stainfo(), as it always has, without that lock),
+ *   and the next key starts its entry over (rtw_rx_key_install()).
+ *
+ * So nothing that is kept is read and stored again: the state is zeroed
+ * around those members (rtw_zero_keep.h).
  */
+#define RTW_SEC_KEEP(m) { offsetof(struct security_priv, m), sizeof(((struct security_priv *)0)->m) }
+
 static void rtw_sec_state_reset(_adapter *adapter)
 {
 	struct security_priv *sec = &adapter->securitypriv;
 
 	if (sec->dot11AuthAlgrthm == dot11AuthAlgrthm_8021X) { /* 802.1x */
-		const size_t pmk_off = offsetof(struct security_priv, PMKIDList);
-		const size_t pmk_end = pmk_off + sizeof(sec->PMKIDList);
-		u8 pmkid_index = sec->PMKIDIndex;
-		u8 countermeasure = sec->btkip_countermeasure;
-		systime countermeasure_time = sec->btkip_countermeasure_time;
-		u8 group_key_in_hw = sec->group_key_in_hw;
+		struct rtw_zero_keep keep[] = {
+			RTW_SEC_KEEP(grp_rx_key),
+			RTW_SEC_KEEP(group_key_in_hw),
+			RTW_SEC_KEEP(btkip_countermeasure),
+			RTW_SEC_KEEP(btkip_countermeasure_time),
+			RTW_SEC_KEEP(PMKIDList),
+			RTW_SEC_KEEP(PMKIDIndex),
+		};
 
-		/* around the PMK cache: no copy of it, this runs in more than one context */
-		_rtw_memset((u8 *)sec, 0, pmk_off);
-		_rtw_memset((u8 *)sec + pmk_end, 0, sizeof(*sec) - pmk_end);
-
-		sec->PMKIDIndex = pmkid_index;
-		sec->btkip_countermeasure = countermeasure;
-		sec->btkip_countermeasure_time = countermeasure_time;
-		sec->group_key_in_hw = group_key_in_hw;
+		rtw_zero_keep(sec, sizeof(*sec), keep, ARRAY_SIZE(keep));
 
 		sec->ndisauthtype = Ndis802_11AuthModeOpen;
 		sec->ndisencryptstatus = Ndis802_11WEPDisabled;
