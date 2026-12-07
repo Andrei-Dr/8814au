@@ -2478,32 +2478,22 @@ void rtw_absorb_ssid_ifneed(_adapter *padapter, WLAN_BSSID_EX *bssid, u8 *pframe
 {
 	struct wlan_network *scanned = NULL;
 	WLAN_BSSID_EX	*snetwork;
-	u8 ie_offset, *p=NULL, *next_ie=NULL, *mac = get_addr2_ptr(pframe);
-	sint ssid_len_ori;
-	u32 remain_len = 0;
-	u8 backupIE[MAX_IE_SZ];
+	u8 *mac = get_addr2_ptr(pframe);
 	u16 subtype = get_frame_sub_type(pframe);
+	u32 ie_offset;
 	_irqL irqL;
 
 	if ((!bssid) || (!pframe))
 		return;
 
-	if (subtype == WIFI_BEACON) {
+	if (subtype == WIFI_BEACON)
 		bssid->Reserved[0] = BSS_TYPE_BCN;
-		ie_offset = _BEACON_IE_OFFSET_;
-	} else {
-		/* FIXME : more type */
-		if (subtype == WIFI_PROBERSP) {
-			ie_offset = _PROBERSP_IE_OFFSET_;
-			bssid->Reserved[0] = BSS_TYPE_PROB_RSP;
-		} else if (subtype == WIFI_PROBEREQ) {
-			ie_offset = _PROBEREQ_IE_OFFSET_;
-			bssid->Reserved[0] = BSS_TYPE_PROB_REQ;
-		} else {
-			bssid->Reserved[0] = BSS_TYPE_UNDEF;
-			ie_offset = _FIXED_IE_LENGTH_;
-		}
-	}
+	else if (subtype == WIFI_PROBERSP)
+		bssid->Reserved[0] = BSS_TYPE_PROB_RSP;
+	else if (subtype == WIFI_PROBEREQ)
+		bssid->Reserved[0] = BSS_TYPE_PROB_REQ;
+	else
+		bssid->Reserved[0] = BSS_TYPE_UNDEF;
 	
 	_enter_critical_bh(&padapter->mlmepriv.scanned_queue.lock, &irqL);
 	scanned = _rtw_find_network(&padapter->mlmepriv.scanned_queue, mac);
@@ -2513,24 +2503,33 @@ void rtw_absorb_ssid_ifneed(_adapter *padapter, WLAN_BSSID_EX *bssid, u8 *pframe
 	}
 
 	snetwork = &(scanned->network);
+	/* where the stored entry's elements start: its own frame type decides, not the type of this frame */
+	ie_offset = BSS_EX_FIXED_IE_OFFSET(snetwork);
 	/* scan queue records as Hidden SSID && Input frame is NOT Hidden SSID	*/
-	if (hidden_ssid_ap(snetwork) && !hidden_ssid_ap(bssid)) {
-		p = rtw_get_ie(snetwork->IEs+ie_offset, _SSID_IE_, &ssid_len_ori, snetwork->IELength-ie_offset);
-		if (!p) {
-			_exit_critical_bh(&padapter->mlmepriv.scanned_queue.lock, &irqL);
-			return;
-		}
-		next_ie = p + 2 + ssid_len_ori;
-		remain_len = snetwork->IELength - (next_ie - snetwork->IEs);
-		scanned->network.Ssid.SsidLength = bssid->Ssid.SsidLength;
-		_rtw_memcpy(scanned->network.Ssid.Ssid, bssid->Ssid.Ssid, bssid->Ssid.SsidLength);
+	if (hidden_ssid_ap(snetwork) && !hidden_ssid_ap(bssid)
+	    && bssid->Ssid.SsidLength <= sizeof(bssid->Ssid.Ssid)
+	    && snetwork->IELength >= ie_offset && snetwork->IELength <= MAX_IE_SZ) {
+		u8 ssid_ie[2 + sizeof(bssid->Ssid.Ssid)];
+		struct rtw_ie ie;
+		u32 len = 0;
 
-		//update pnetwork->ssid, pnetwork->ssidlen
-		_rtw_memcpy(backupIE, next_ie, remain_len);
-		*(p+1) = bssid->Ssid.SsidLength;
-		_rtw_memcpy(p+2, bssid->Ssid.Ssid, bssid->Ssid.SsidLength);
-		_rtw_memcpy(p+2+bssid->Ssid.SsidLength, backupIE, remain_len);
-		snetwork->IELength += bssid->Ssid.SsidLength;
+		/*
+		 * The SSID element of the stored network is replaced by the
+		 * one heard now, which is longer than the empty or zeroed one
+		 * of a hidden network: the elements grow by the difference,
+		 * and only if the stored network has that much room left.
+		 */
+		ssid_ie[0] = _SSID_IE_;
+		ssid_ie[1] = (u8)bssid->Ssid.SsidLength;
+		_rtw_memcpy(ssid_ie + 2, bssid->Ssid.Ssid, bssid->Ssid.SsidLength);
+		if (rtw_ie_find(snetwork->IEs + ie_offset, snetwork->IELength - ie_offset, _SSID_IE_, NULL, 0, &ie))
+			len = rtw_bcn_ie_put(snetwork->IEs + ie_offset, snetwork->IELength - ie_offset
+				, MAX_IE_SZ - ie_offset, ssid_ie, 2 + bssid->Ssid.SsidLength);
+		if (len) {
+			snetwork->IELength = ie_offset + len;
+			snetwork->Ssid.SsidLength = bssid->Ssid.SsidLength;
+			_rtw_memcpy(snetwork->Ssid.Ssid, bssid->Ssid.Ssid, bssid->Ssid.SsidLength);
+		}
 	}
 	_exit_critical_bh(&padapter->mlmepriv.scanned_queue.lock, &irqL);
 }
