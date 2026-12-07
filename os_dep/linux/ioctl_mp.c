@@ -28,6 +28,50 @@
  */
 #define RTW_MP_SET_STR_MAX	1024
 
+typedef int (*rtw_mp_input_fn)(struct net_device *dev, struct iw_request_info *info,
+			       struct iw_point *wrqu, char *extra, void *buf);
+typedef int (*rtw_mp_input_data_fn)(struct net_device *dev, struct iw_request_info *info,
+				    union iwreq_data *wrqu, char *extra, void *buf);
+
+/*
+ * The handlers that parse their string argument from a copy of their own get
+ * that copy as buf: a zeroed heap block of the argument's length and one more
+ * byte, where they had a stack array sized by the caller's length.
+ */
+static int rtw_mp_with_input(struct net_device *dev, struct iw_request_info *info,
+			     struct iw_point *wrqu, char *extra, rtw_mp_input_fn fn)
+{
+	u32 len = wrqu->length;
+	void *buf;
+	int ret;
+
+	if (len >= RTW_MP_SET_STR_MAX)
+		return -E2BIG;
+	buf = rtw_zmalloc(len + 1);
+	if (buf == NULL)
+		return -ENOMEM;
+	ret = fn(dev, info, wrqu, extra, buf);
+	rtw_mfree(buf, len + 1);
+	return ret;
+}
+
+static int rtw_mp_with_input_data(struct net_device *dev, struct iw_request_info *info,
+				  union iwreq_data *wrqu, char *extra, rtw_mp_input_data_fn fn)
+{
+	u32 len = wrqu->data.length;
+	void *buf;
+	int ret;
+
+	if (len >= RTW_MP_SET_STR_MAX)
+		return -E2BIG;
+	buf = rtw_zmalloc(len + 1);
+	if (buf == NULL)
+		return -ENOMEM;
+	ret = fn(dev, info, wrqu, extra, buf);
+	rtw_mfree(buf, len + 1);
+	return ret;
+}
+
 
 #if defined(CONFIG_RTL8723B)
 	#include <rtw_bt_mp.h>
@@ -42,9 +86,9 @@
  *	1st %d is address(offset)
  *	2st %d is data to write
  */
-int rtw_mp_write_reg(struct net_device *dev,
+static int _rtw_mp_write_reg(struct net_device *dev,
 		     struct iw_request_info *info,
-		     struct iw_point *wrqu, char *extra)
+		     struct iw_point *wrqu, char *extra, void *buf)
 {
 	char *pch, *pnext;
 	char *width_str;
@@ -52,9 +96,7 @@ int rtw_mp_write_reg(struct net_device *dev,
 	u32 addr, data;
 	int ret;
 	PADAPTER padapter = rtw_netdev_priv(dev);
-	char input[wrqu->length + 1];
-
-	_rtw_memset(input, 0, sizeof(input));
+	char *input = buf;
 
 	if (copy_from_user(input, wrqu->pointer, wrqu->length))
 		return -EFAULT;
@@ -122,6 +164,13 @@ int rtw_mp_write_reg(struct net_device *dev,
 	return ret;
 }
 
+int rtw_mp_write_reg(struct net_device *dev,
+		     struct iw_request_info *info,
+		     struct iw_point *wrqu, char *extra)
+{
+	return rtw_mp_with_input(dev, info, wrqu, extra, _rtw_mp_write_reg);
+}
+
 
 /*
  * Input Format: %s,%d
@@ -134,11 +183,11 @@ int rtw_mp_write_reg(struct net_device *dev,
  * Return:
  *	%d for data readed
  */
-int rtw_mp_read_reg(struct net_device *dev,
+static int _rtw_mp_read_reg(struct net_device *dev,
 		    struct iw_request_info *info,
-		    struct iw_point *wrqu, char *extra)
+		    struct iw_point *wrqu, char *extra, void *buf)
 {
-	char input[wrqu->length + 1];
+	char *input = buf;
 	char *pch, *pnext;
 	char *width_str;
 	char width;
@@ -151,7 +200,6 @@ int rtw_mp_read_reg(struct net_device *dev,
 	if (wrqu->length > 128)
 		return -EFAULT;
 
-	_rtw_memset(input, 0, sizeof(input));
 	if (copy_from_user(input, wrqu->pointer, wrqu->length))
 		return -EFAULT;
 
@@ -257,6 +305,13 @@ int rtw_mp_read_reg(struct net_device *dev,
 	return ret;
 }
 
+int rtw_mp_read_reg(struct net_device *dev,
+		    struct iw_request_info *info,
+		    struct iw_point *wrqu, char *extra)
+{
+	return rtw_mp_with_input(dev, info, wrqu, extra, _rtw_mp_read_reg);
+}
+
 
 /*
  * Input Format: %d,%x,%x
@@ -264,15 +319,15 @@ int rtw_mp_read_reg(struct net_device *dev,
  *	1st %x is address(offset)
  *	2st %x is data to write
  */
-int rtw_mp_write_rf(struct net_device *dev,
+static int _rtw_mp_write_rf(struct net_device *dev,
 		    struct iw_request_info *info,
-		    struct iw_point *wrqu, char *extra)
+		    struct iw_point *wrqu, char *extra, void *buf)
 {
 
 	u32 path, addr, data;
 	int ret;
 	PADAPTER padapter = rtw_netdev_priv(dev);
-	char input[wrqu->length];
+	char *input = buf;
 
 
 	_rtw_memset(input, 0, wrqu->length);
@@ -301,6 +356,13 @@ int rtw_mp_write_rf(struct net_device *dev,
 	return 0;
 }
 
+int rtw_mp_write_rf(struct net_device *dev,
+		    struct iw_request_info *info,
+		    struct iw_point *wrqu, char *extra)
+{
+	return rtw_mp_with_input(dev, info, wrqu, extra, _rtw_mp_write_rf);
+}
+
 
 /*
  * Input Format: %d,%x
@@ -310,11 +372,11 @@ int rtw_mp_write_rf(struct net_device *dev,
  * Return:
  *	%d for data readed
  */
-int rtw_mp_read_rf(struct net_device *dev,
+static int _rtw_mp_read_rf(struct net_device *dev,
 		   struct iw_request_info *info,
-		   struct iw_point *wrqu, char *extra)
+		   struct iw_point *wrqu, char *extra, void *buf)
 {
-	char input[wrqu->length];
+	char *input = buf;
 	char *pch, *pnext;
 	char data[20], tmp[20];
 	u32 path, addr, strtou;
@@ -371,6 +433,13 @@ int rtw_mp_read_rf(struct net_device *dev,
 	return 0;
 }
 
+int rtw_mp_read_rf(struct net_device *dev,
+		   struct iw_request_info *info,
+		   struct iw_point *wrqu, char *extra)
+{
+	return rtw_mp_with_input(dev, info, wrqu, extra, _rtw_mp_read_rf);
+}
+
 
 int rtw_mp_start(struct net_device *dev,
 		 struct iw_request_info *info,
@@ -425,16 +494,15 @@ int rtw_mp_stop(struct net_device *dev,
 }
 
 
-int rtw_mp_rate(struct net_device *dev,
+static int _rtw_mp_rate(struct net_device *dev,
 		struct iw_request_info *info,
-		struct iw_point *wrqu, char *extra)
+		struct iw_point *wrqu, char *extra, void *buf)
 {
 	u32 rate = MPT_RATE_1M;
-	u8		input[wrqu->length + 1];
+	u8		*input = buf;
 	PADAPTER padapter = rtw_netdev_priv(dev);
 	PMPT_CONTEXT		pMptCtx = &(padapter->mppriv.mpt_ctx);
 
-	_rtw_memset(input, 0, sizeof(input));
 	if (copy_from_user(input, wrqu->pointer, wrqu->length))
 		return -EFAULT;
 
@@ -472,18 +540,24 @@ int rtw_mp_rate(struct net_device *dev,
 	return 0;
 }
 
+int rtw_mp_rate(struct net_device *dev,
+		struct iw_request_info *info,
+		struct iw_point *wrqu, char *extra)
+{
+	return rtw_mp_with_input(dev, info, wrqu, extra, _rtw_mp_rate);
+}
 
-int rtw_mp_channel(struct net_device *dev,
+
+static int _rtw_mp_channel(struct net_device *dev,
 		   struct iw_request_info *info,
-		   struct iw_point *wrqu, char *extra)
+		   struct iw_point *wrqu, char *extra, void *buf)
 {
 
 	PADAPTER padapter = rtw_netdev_priv(dev);
 	HAL_DATA_TYPE	*pHalData	= GET_HAL_DATA(padapter);
-	u8		input[wrqu->length + 1];
+	u8		*input = buf;
 	u32	channel = 1;
 
-	_rtw_memset(input, 0, sizeof(input));
 	if (copy_from_user(input, wrqu->pointer, wrqu->length))
 		return -EFAULT;
 
@@ -500,17 +574,23 @@ int rtw_mp_channel(struct net_device *dev,
 	return 0;
 }
 
-
-int rtw_mp_ch_offset(struct net_device *dev,
+int rtw_mp_channel(struct net_device *dev,
 		   struct iw_request_info *info,
 		   struct iw_point *wrqu, char *extra)
 {
+	return rtw_mp_with_input(dev, info, wrqu, extra, _rtw_mp_channel);
+}
+
+
+static int _rtw_mp_ch_offset(struct net_device *dev,
+		   struct iw_request_info *info,
+		   struct iw_point *wrqu, char *extra, void *buf)
+{
 
 	PADAPTER padapter = rtw_netdev_priv(dev);
-	u8		input[wrqu->length + 1];
+	u8		*input = buf;
 	u32	ch_offset = 0;
 
-	_rtw_memset(input, 0, sizeof(input));
 	if (copy_from_user(input, wrqu->pointer, wrqu->length))
 		return -EFAULT;
 
@@ -526,15 +606,22 @@ int rtw_mp_ch_offset(struct net_device *dev,
 	return 0;
 }
 
+int rtw_mp_ch_offset(struct net_device *dev,
+		   struct iw_request_info *info,
+		   struct iw_point *wrqu, char *extra)
+{
+	return rtw_mp_with_input(dev, info, wrqu, extra, _rtw_mp_ch_offset);
+}
 
-int rtw_mp_bandwidth(struct net_device *dev,
+
+static int _rtw_mp_bandwidth(struct net_device *dev,
 		     struct iw_request_info *info,
-		     struct iw_point *wrqu, char *extra)
+		     struct iw_point *wrqu, char *extra, void *buf)
 {
 	u32 bandwidth = 0, sg = 0;
 	PADAPTER padapter = rtw_netdev_priv(dev);
 	HAL_DATA_TYPE	*pHalData	= GET_HAL_DATA(padapter);
-	u8		input[wrqu->length];
+	u8		*input = buf;
 
 	if (copy_from_user(input, wrqu->pointer, wrqu->length))
 		return -EFAULT;
@@ -562,22 +649,27 @@ int rtw_mp_bandwidth(struct net_device *dev,
 	return 0;
 }
 
+int rtw_mp_bandwidth(struct net_device *dev,
+		     struct iw_request_info *info,
+		     struct iw_point *wrqu, char *extra)
+{
+	return rtw_mp_with_input(dev, info, wrqu, extra, _rtw_mp_bandwidth);
+}
 
-int rtw_mp_txpower_index(struct net_device *dev,
+
+static int _rtw_mp_txpower_index(struct net_device *dev,
 			 struct iw_request_info *info,
-			 struct iw_point *wrqu, char *extra)
+			 struct iw_point *wrqu, char *extra, void *buf)
 {
 	PADAPTER padapter = rtw_netdev_priv(dev);
  	HAL_DATA_TYPE	*phal_data	= GET_HAL_DATA(padapter);
-	char input[wrqu->length + 1];
+	char *input = buf;
 	u32 rfpath;
 	u32 txpower_inx = 0;
 	char *pextra = extra;
 
 	if (wrqu->length > 128)
 		return -EFAULT;
-
-	_rtw_memset(input, 0, sizeof(input));
 
 	if (copy_from_user(input, wrqu->pointer, wrqu->length))
 		return -EFAULT;
@@ -612,14 +704,21 @@ int rtw_mp_txpower_index(struct net_device *dev,
 	return 0;
 }
 
+int rtw_mp_txpower_index(struct net_device *dev,
+			 struct iw_request_info *info,
+			 struct iw_point *wrqu, char *extra)
+{
+	return rtw_mp_with_input(dev, info, wrqu, extra, _rtw_mp_txpower_index);
+}
 
-int rtw_mp_txpower(struct net_device *dev,
+
+static int _rtw_mp_txpower(struct net_device *dev,
 		   struct iw_request_info *info,
-		   struct iw_point *wrqu, char *extra)
+		   struct iw_point *wrqu, char *extra, void *buf)
 {
 	u32 idx_a = 0, idx_b = 0, idx_c = 0, idx_d = 0;
 	int MsetPower = 1;
-	u8		input[wrqu->length];
+	u8		*input = buf;
 
 	PADAPTER padapter = rtw_netdev_priv(dev);
 	PMPT_CONTEXT		pMptCtx = &(padapter->mppriv.mpt_ctx);
@@ -651,18 +750,24 @@ int rtw_mp_txpower(struct net_device *dev,
 	return 0;
 }
 
+int rtw_mp_txpower(struct net_device *dev,
+		   struct iw_request_info *info,
+		   struct iw_point *wrqu, char *extra)
+{
+	return rtw_mp_with_input(dev, info, wrqu, extra, _rtw_mp_txpower);
+}
 
-int rtw_mp_ant_tx(struct net_device *dev,
+
+static int _rtw_mp_ant_tx(struct net_device *dev,
 		  struct iw_request_info *info,
-		  struct iw_point *wrqu, char *extra)
+		  struct iw_point *wrqu, char *extra, void *buf)
 {
 	u8 i;
-	u8		input[wrqu->length + 1];
+	u8		*input = buf;
 	u16 antenna = 0;
 	PADAPTER padapter = rtw_netdev_priv(dev);
 	HAL_DATA_TYPE	*pHalData = GET_HAL_DATA(padapter);
 
-	_rtw_memset(input, 0, sizeof(input));
 	if (copy_from_user(input, wrqu->pointer, wrqu->length))
 		return -EFAULT;
 
@@ -704,18 +809,24 @@ int rtw_mp_ant_tx(struct net_device *dev,
 	return 0;
 }
 
-
-int rtw_mp_ant_rx(struct net_device *dev,
+int rtw_mp_ant_tx(struct net_device *dev,
 		  struct iw_request_info *info,
 		  struct iw_point *wrqu, char *extra)
 {
+	return rtw_mp_with_input(dev, info, wrqu, extra, _rtw_mp_ant_tx);
+}
+
+
+static int _rtw_mp_ant_rx(struct net_device *dev,
+		  struct iw_request_info *info,
+		  struct iw_point *wrqu, char *extra, void *buf)
+{
 	u8 i;
 	u16 antenna = 0;
-	u8		input[wrqu->length + 1];
+	u8		*input = buf;
 	PADAPTER padapter = rtw_netdev_priv(dev);
 	HAL_DATA_TYPE	*pHalData = GET_HAL_DATA(padapter);
 
-	_rtw_memset(input, 0, sizeof(input));
 	if (copy_from_user(input, wrqu->pointer, wrqu->length))
 		return -EFAULT;
 
@@ -751,6 +862,13 @@ int rtw_mp_ant_rx(struct net_device *dev,
 	wrqu->length = strlen(extra);
 
 	return 0;
+}
+
+int rtw_mp_ant_rx(struct net_device *dev,
+		  struct iw_request_info *info,
+		  struct iw_point *wrqu, char *extra)
+{
+	return rtw_mp_with_input(dev, info, wrqu, extra, _rtw_mp_ant_rx);
 }
 
 
@@ -921,18 +1039,16 @@ int rtw_mp_ctx(struct net_device *dev,
 
 
 
-int rtw_mp_disable_bt_coexist(struct net_device *dev,
+static int _rtw_mp_disable_bt_coexist(struct net_device *dev,
 			      struct iw_request_info *info,
-			      union iwreq_data *wrqu, char *extra)
+			      union iwreq_data *wrqu, char *extra, void *buf)
 {
 #ifdef CONFIG_BT_COEXIST
 	PADAPTER padapter = (PADAPTER)rtw_netdev_priv(dev);
 
 #endif
-	u8 input[wrqu->data.length + 1];
+	u8 *input = buf;
 	u32 bt_coexist;
-
-	_rtw_memset(input, 0, sizeof(input));
 
 	if (copy_from_user(input, wrqu->data.pointer, wrqu->data.length))
 		return -EFAULT;
@@ -960,14 +1076,21 @@ int rtw_mp_disable_bt_coexist(struct net_device *dev,
 	return 0;
 }
 
+int rtw_mp_disable_bt_coexist(struct net_device *dev,
+			      struct iw_request_info *info,
+			      union iwreq_data *wrqu, char *extra)
+{
+	return rtw_mp_with_input_data(dev, info, wrqu, extra, _rtw_mp_disable_bt_coexist);
+}
 
-int rtw_mp_arx(struct net_device *dev,
+
+static int _rtw_mp_arx(struct net_device *dev,
 	       struct iw_request_info *info,
-	       struct iw_point *wrqu, char *extra)
+	       struct iw_point *wrqu, char *extra, void *buf)
 {
 	int bStartRx = 0, bStopRx = 0, bQueryPhy = 0, bQueryMac = 0, bSetBssid = 0, bSetRxframe = 0;
 	int bmac_filter = 0, bmon = 0, bSmpCfg = 0;
-	u8		input[wrqu->length];
+	u8		*input = buf;
 	char *pch, *token, *tmp[2] = {0x00, 0x00};
 	u32 i = 0, jj = 0, kk = 0, cnts = 0, ret;
 	PADAPTER padapter = rtw_netdev_priv(dev);
@@ -1119,6 +1242,13 @@ int rtw_mp_arx(struct net_device *dev,
 	return 0;
 }
 
+int rtw_mp_arx(struct net_device *dev,
+	       struct iw_request_info *info,
+	       struct iw_point *wrqu, char *extra)
+{
+	return rtw_mp_with_input(dev, info, wrqu, extra, _rtw_mp_arx);
+}
+
 
 int rtw_mp_trx_query(struct net_device *dev,
 		     struct iw_request_info *info,
@@ -1149,15 +1279,15 @@ int rtw_mp_trx_query(struct net_device *dev,
 }
 
 
-int rtw_mp_pwrtrk(struct net_device *dev,
+static int _rtw_mp_pwrtrk(struct net_device *dev,
 		  struct iw_request_info *info,
-		  struct iw_point *wrqu, char *extra)
+		  struct iw_point *wrqu, char *extra, void *buf)
 {
 	u8 enable;
 	u32 thermal;
 	s32 ret;
 	PADAPTER padapter = rtw_netdev_priv(dev);
-	u8		input[wrqu->length];
+	u8		*input = buf;
 
 	if (copy_from_user(input, wrqu->pointer, wrqu->length))
 		return -EFAULT;
@@ -1188,16 +1318,22 @@ int rtw_mp_pwrtrk(struct net_device *dev,
 	return 0;
 }
 
+int rtw_mp_pwrtrk(struct net_device *dev,
+		  struct iw_request_info *info,
+		  struct iw_point *wrqu, char *extra)
+{
+	return rtw_mp_with_input(dev, info, wrqu, extra, _rtw_mp_pwrtrk);
+}
 
 
-int rtw_mp_psd(struct net_device *dev,
+
+static int _rtw_mp_psd(struct net_device *dev,
 	       struct iw_request_info *info,
-	       struct iw_point *wrqu, char *extra)
+	       struct iw_point *wrqu, char *extra, void *buf)
 {
 	PADAPTER padapter = rtw_netdev_priv(dev);
-	u8		input[wrqu->length + 1];
+	u8		*input = buf;
 
-	_rtw_memset(input, 0, sizeof(input));
 	if (copy_from_user(input, wrqu->pointer, wrqu->length))
 		return -EFAULT;
 
@@ -1207,6 +1343,13 @@ int rtw_mp_psd(struct net_device *dev,
 	wrqu->length = mp_query_psd(padapter, extra);
 
 	return 0;
+}
+
+int rtw_mp_psd(struct net_device *dev,
+	       struct iw_request_info *info,
+	       struct iw_point *wrqu, char *extra)
+{
+	return rtw_mp_with_input(dev, info, wrqu, extra, _rtw_mp_psd);
 }
 
 
@@ -1347,12 +1490,12 @@ int rtw_mp_reset_stats(struct net_device *dev,
 }
 
 
-int rtw_mp_dump(struct net_device *dev,
+static int _rtw_mp_dump(struct net_device *dev,
 		struct iw_request_info *info,
-		struct iw_point *wrqu, char *extra)
+		struct iw_point *wrqu, char *extra, void *buf)
 {
 	struct mp_priv *pmp_priv;
-	u8		input[wrqu->length];
+	u8		*input = buf;
 	PADAPTER padapter = rtw_netdev_priv(dev);
 
 	pmp_priv = &padapter->mppriv;
@@ -1368,15 +1511,22 @@ int rtw_mp_dump(struct net_device *dev,
 	return 0;
 }
 
+int rtw_mp_dump(struct net_device *dev,
+		struct iw_request_info *info,
+		struct iw_point *wrqu, char *extra)
+{
+	return rtw_mp_with_input(dev, info, wrqu, extra, _rtw_mp_dump);
+}
 
-int rtw_mp_phypara(struct net_device *dev,
+
+static int _rtw_mp_phypara(struct net_device *dev,
 		   struct iw_request_info *info,
-		   struct iw_point *wrqu, char *extra)
+		   struct iw_point *wrqu, char *extra, void *buf)
 {
 
 	PADAPTER padapter = rtw_netdev_priv(dev);
 	HAL_DATA_TYPE	*pHalData	= GET_HAL_DATA(padapter);
-	char	input[wrqu->length];
+	char	*input = buf;
 	u32		invalxcap = 0, ret = 0, bwrite_xcap = 0, hwxtaladdr = 0;
 	u16		pgval;
 
@@ -1425,13 +1575,20 @@ int rtw_mp_phypara(struct net_device *dev,
 	return ret;
 }
 
+int rtw_mp_phypara(struct net_device *dev,
+		   struct iw_request_info *info,
+		   struct iw_point *wrqu, char *extra)
+{
+	return rtw_mp_with_input(dev, info, wrqu, extra, _rtw_mp_phypara);
+}
 
-int rtw_mp_SetRFPath(struct net_device *dev,
+
+static int _rtw_mp_SetRFPath(struct net_device *dev,
 		     struct iw_request_info *info,
-		     struct iw_point *wrqu, char *extra)
+		     struct iw_point *wrqu, char *extra, void *buf)
 {
 	PADAPTER padapter = rtw_netdev_priv(dev);
-	char	input[wrqu->length];
+	char	*input = buf;
 	int		bMain = 1, bTurnoff = 1;
 #ifdef CONFIG_ANTENNA_DIVERSITY
 	u8 ret = _TRUE;
@@ -1475,14 +1632,21 @@ int rtw_mp_SetRFPath(struct net_device *dev,
 	return 0;
 }
 
+int rtw_mp_SetRFPath(struct net_device *dev,
+		     struct iw_request_info *info,
+		     struct iw_point *wrqu, char *extra)
+{
+	return rtw_mp_with_input(dev, info, wrqu, extra, _rtw_mp_SetRFPath);
+}
 
-int rtw_mp_switch_rf_path(struct net_device *dev,
+
+static int _rtw_mp_switch_rf_path(struct net_device *dev,
 			struct iw_request_info *info,
-			struct iw_point *wrqu, char *extra)
+			struct iw_point *wrqu, char *extra, void *buf)
 {
 	PADAPTER padapter = rtw_netdev_priv(dev);
 	struct mp_priv *pmp_priv;
-	char	input[wrqu->length];
+	char	*input = buf;
 	int		bwlg = 1, bwla = 1, btg = 1, bbt=1;
 	u8 ret = 0;
 
@@ -1526,12 +1690,19 @@ int rtw_mp_switch_rf_path(struct net_device *dev,
 	return ret;
 
 }
-int rtw_mp_QueryDrv(struct net_device *dev,
+
+int rtw_mp_switch_rf_path(struct net_device *dev,
+			struct iw_request_info *info,
+			struct iw_point *wrqu, char *extra)
+{
+	return rtw_mp_with_input(dev, info, wrqu, extra, _rtw_mp_switch_rf_path);
+}
+static int _rtw_mp_QueryDrv(struct net_device *dev,
 		    struct iw_request_info *info,
-		    union iwreq_data *wrqu, char *extra)
+		    union iwreq_data *wrqu, char *extra, void *buf)
 {
 	PADAPTER padapter = rtw_netdev_priv(dev);
-	char	input[wrqu->data.length];
+	char	*input = buf;
 	int	qAutoLoad = 1;
 
 	PHAL_DATA_TYPE pHalData = GET_HAL_DATA(padapter);
@@ -1554,13 +1725,20 @@ int rtw_mp_QueryDrv(struct net_device *dev,
 	return 0;
 }
 
-
-int rtw_mp_PwrCtlDM(struct net_device *dev,
+int rtw_mp_QueryDrv(struct net_device *dev,
 		    struct iw_request_info *info,
-		    struct iw_point *wrqu, char *extra)
+		    union iwreq_data *wrqu, char *extra)
+{
+	return rtw_mp_with_input_data(dev, info, wrqu, extra, _rtw_mp_QueryDrv);
+}
+
+
+static int _rtw_mp_PwrCtlDM(struct net_device *dev,
+		    struct iw_request_info *info,
+		    struct iw_point *wrqu, char *extra, void *buf)
 {
 	PADAPTER padapter = rtw_netdev_priv(dev);
-	u8		input[wrqu->length];
+	u8		*input = buf;
 	int		bstart = 1;
 
 	if (copy_from_user(input, wrqu->pointer, wrqu->length))
@@ -1577,6 +1755,13 @@ int rtw_mp_PwrCtlDM(struct net_device *dev,
 	wrqu->length = strlen(extra);
 
 	return 0;
+}
+
+int rtw_mp_PwrCtlDM(struct net_device *dev,
+		    struct iw_request_info *info,
+		    struct iw_point *wrqu, char *extra)
+{
+	return rtw_mp_with_input(dev, info, wrqu, extra, _rtw_mp_PwrCtlDM);
 }
 
 int rtw_mp_iqk(struct net_device *dev,
@@ -2655,13 +2840,13 @@ static inline void dump_buf(u8 *buf, u32 len)
 	RTW_INFO("\n");
 }
 
-int rtw_mp_link(struct net_device *dev,
+static int _rtw_mp_link(struct net_device *dev,
 			struct iw_request_info *info,
-			struct iw_point *wrqu, char *extra)
+			struct iw_point *wrqu, char *extra, void *buf)
 {
 	PADAPTER padapter = rtw_netdev_priv(dev);
 	struct mp_priv *pmp_priv;
-	char	input[wrqu->length];
+	char	*input = buf;
 	int		bgetrxdata = 0, btxdata = 0, bsetbt = 0;
 	u8 err = 0;
 	u32 i = 0, datalen = 0,jj, kk, waittime = 0;
@@ -2836,6 +3021,13 @@ exit:
 	wrqu->length = strlen(extra);
 	return err;
 
+}
+
+int rtw_mp_link(struct net_device *dev,
+			struct iw_request_info *info,
+			struct iw_point *wrqu, char *extra)
+{
+	return rtw_mp_with_input(dev, info, wrqu, extra, _rtw_mp_link);
 }
 
 #if defined(CONFIG_RTL8723B)
