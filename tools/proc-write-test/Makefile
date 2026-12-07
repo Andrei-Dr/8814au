@@ -10,19 +10,25 @@
 #                       copy, on heap blocks of exact size under ASan and
 #                       UBSan: a byte past either block ends the run; a
 #                       pointer or a wide array as the buffer must not
-#                       compile
+#                       compile; and in the two files of proc write
+#                       handlers no copy_from_user() is left outside the
+#                       helper but the RX self-test's copy into its skb, and
+#                       no "count > sizeof(" bound (a write of the buffer's
+#                       exact size has no room for the terminator)
 #
 CC ?= cc
 INC ?= ../../include
+DRV ?= ../..
+HANDLERS := $(DRV)/core/rtw_debug.c $(DRV)/os_dep/linux/rtw_proc.c
 
 SAN := -fsanitize=address,undefined -fno-sanitize-recover=all
 WARN := -Wall -Wextra -Werror -Wshadow
 CFLAGS := -std=gnu11 -O1 -g -fno-omit-frame-pointer $(WARN) $(SAN) -iquote . -iquote $(INC)
 OUT := proc_write_test
 
-.PHONY: check reject clean
+.PHONY: check reject sources clean
 
-check: $(OUT) reject
+check: $(OUT) reject sources
 	./$(OUT)
 
 $(OUT): main.c shim.h $(INC)/rtw_proc_write.h
@@ -39,6 +45,23 @@ reject: reject.c shim.h $(INC)/rtw_proc_write.h
 		fi; \
 	done
 	@echo "reject: a pointer and a wide array do not compile"
+
+# The one copy left in the handler files is the RX self-test's, which copies
+# into an skb under its own bound and parses nothing as a string.
+sources:
+	@for f in $(HANDLERS); do test -f $$f || { echo "sources: $$f missing"; exit 1; }; done
+	@n=$$(cat $(HANDLERS) | grep -c 'copy_from_user('); \
+	k=$$(cat $(HANDLERS) | grep -c 'copy_from_user(skb->data, buffer, count)'); \
+	if [ "$$n" != 1 ] || [ "$$k" != 1 ]; then \
+		echo "sources: a copy_from_user() outside rtw_proc_write_str():"; \
+		grep -n 'copy_from_user(' $(HANDLERS) | grep -v 'copy_from_user(skb->data'; \
+		exit 1; \
+	fi
+	@if grep -n 'count > sizeof(' $(HANDLERS); then \
+		echo "sources: a bound above lets a write fill its buffer with no terminator"; \
+		exit 1; \
+	fi
+	@echo "sources: every proc write handler copies through rtw_proc_write_str()"
 
 clean:
 	rm -rf $(OUT) $(OUT).dSYM

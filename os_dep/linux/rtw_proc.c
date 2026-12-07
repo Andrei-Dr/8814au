@@ -15,6 +15,7 @@
 
 #include <linux/ctype.h>	/* tolower() */
 #include <drv_types.h>
+#include <rtw_proc_write.h>
 #include <hal_data.h>
 #include "rtw_proc.h"
 #include <rtw_btcoex.h>
@@ -181,13 +182,13 @@ static ssize_t proc_set_log_level(struct file *file, const char __user *buffer, 
 	if (count < 1)
 		return -EINVAL;
 
-	if (count > sizeof(tmp)) {
+	if (count >= sizeof(tmp)) {
 		rtw_warn_on(1);
 		return -EFAULT;
 	}
 
 #ifdef CONFIG_RTW_DEBUG
-	if (buffer && !copy_from_user(tmp, buffer, count)) {
+	if (rtw_proc_write_str(tmp, buffer, count)) {
 
 		int num = sscanf(tmp, "%d ", &log_level);
 
@@ -545,7 +546,7 @@ ssize_t proc_set_sdio_dbg(struct file *file, const char __user *buffer,
 	d = adapter_to_dvobj(a);
 	sdio = &d->intf_data;
 
-	if (buffer && !copy_from_user(tmp, buffer, count)) {
+	if (rtw_proc_write_str(tmp, buffer, count)) {
 		num = sscanf(tmp, "%31s", cmd);
 
 		if (num >= 1) {
@@ -664,12 +665,12 @@ ssize_t proc_set_led_config(struct file *file, const char __user *buffer, size_t
 	if (count < 1)
 		return -EFAULT;
 
-	if (count > sizeof(tmp)) {
+	if (count >= sizeof(tmp)) {
 		rtw_warn_on(1);
 		return -EFAULT;
 	}
 
-	if (buffer && !copy_from_user(tmp, buffer, count)) {
+	if (rtw_proc_write_str(tmp, buffer, count)) {
 
 		int num = sscanf(tmp, "%hhu %hhx", &strategy, &iface_en_mask);
 
@@ -707,12 +708,12 @@ ssize_t proc_set_aid_status(struct file *file, const char __user *buffer, size_t
 	if (count < 1)
 		return -EFAULT;
 
-	if (count > sizeof(tmp)) {
+	if (count >= sizeof(tmp)) {
 		rtw_warn_on(1);
 		return -EFAULT;
 	}
 
-	if (buffer && !copy_from_user(tmp, buffer, count)) {
+	if (rtw_proc_write_str(tmp, buffer, count)) {
 
 		int num = sscanf(tmp, "%hhu %hu", &rr, &started_aid);
 
@@ -794,12 +795,12 @@ static ssize_t proc_set_backop_flags_sta(struct file *file, const char __user *b
 	if (count < 1)
 		return -EFAULT;
 
-	if (count > sizeof(tmp)) {
+	if (count >= sizeof(tmp)) {
 		rtw_warn_on(1);
 		return -EFAULT;
 	}
 
-	if (buffer && !copy_from_user(tmp, buffer, count)) {
+	if (rtw_proc_write_str(tmp, buffer, count)) {
 
 		int num = sscanf(tmp, "%hhx", &flags);
 
@@ -834,12 +835,12 @@ static ssize_t proc_set_backop_flags_ap(struct file *file, const char __user *bu
 	if (count < 1)
 		return -EFAULT;
 
-	if (count > sizeof(tmp)) {
+	if (count >= sizeof(tmp)) {
 		rtw_warn_on(1);
 		return -EFAULT;
 	}
 
-	if (buffer && !copy_from_user(tmp, buffer, count)) {
+	if (rtw_proc_write_str(tmp, buffer, count)) {
 
 		int num = sscanf(tmp, "%hhx", &flags);
 
@@ -875,12 +876,12 @@ static ssize_t proc_set_backop_flags_mesh(struct file *file, const char __user *
 	if (count < 1)
 		return -EFAULT;
 
-	if (count > sizeof(tmp)) {
+	if (count >= sizeof(tmp)) {
 		rtw_warn_on(1);
 		return -EFAULT;
 	}
 
-	if (buffer && !copy_from_user(tmp, buffer, count)) {
+	if (rtw_proc_write_str(tmp, buffer, count)) {
 
 		int num = sscanf(tmp, "%hhx", &flags);
 
@@ -919,12 +920,12 @@ static ssize_t proc_set_config_gpio(struct file *file, const char __user *buffer
 	if (count < 2)
 		return -EFAULT;
 
-	if (count > sizeof(tmp)) {
+	if (count >= sizeof(tmp)) {
 		rtw_warn_on(1);
 		return -EFAULT;
 	}
 
-	if (buffer && !copy_from_user(tmp, buffer, count)) {
+	if (rtw_proc_write_str(tmp, buffer, count)) {
 		num	= sscanf(tmp, "%d %d", &gpio_pin, &gpio_mode);
 		RTW_INFO("num=%d gpio_pin=%d mode=%d\n", num, gpio_pin, gpio_mode);
 		padapter->pre_gpio_pin = gpio_pin;
@@ -945,12 +946,12 @@ static ssize_t proc_set_gpio_output_value(struct file *file, const char __user *
 	if (count < 2)
 		return -EFAULT;
 
-	if (count > sizeof(tmp)) {
+	if (count >= sizeof(tmp)) {
 		rtw_warn_on(1);
 		return -EFAULT;
 	}
 
-	if (buffer && !copy_from_user(tmp, buffer, count)) {
+	if (rtw_proc_write_str(tmp, buffer, count)) {
 		num	= sscanf(tmp, "%d %d", &gpio_pin, &pin_mode);
 		RTW_INFO("num=%d gpio_pin=%d pin_high=%d\n", num, gpio_pin, pin_mode);
 		padapter->pre_gpio_pin = gpio_pin;
@@ -984,12 +985,12 @@ static ssize_t proc_set_gpio(struct file *file, const char __user *buffer, size_
 	if (count < 1)
 		return -EFAULT;
 
-	if (count > sizeof(tmp)) {
+	if (count >= sizeof(tmp)) {
 		rtw_warn_on(1);
 		return -EFAULT;
 	}
 
-	if (buffer && !copy_from_user(tmp, buffer, count)) {
+	if (rtw_proc_write_str(tmp, buffer, count)) {
 		num	= sscanf(tmp, "%d", &gpio_pin);
 		RTW_INFO("num=%d gpio_pin=%d\n", num, gpio_pin);
 		padapter->pre_gpio_pin = gpio_pin;
@@ -1016,12 +1017,12 @@ static ssize_t proc_set_rx_info_msg(struct file *file, const char __user *buffer
 		return -EFAULT;
 	}
 
-	if (count > sizeof(tmp)) {
+	if (count >= sizeof(tmp)) {
 		rtw_warn_on(1);
 		return -EFAULT;
 	}
 
-	if (buffer && !copy_from_user(tmp, buffer, count)) {
+	if (rtw_proc_write_str(tmp, buffer, count)) {
 		int num = sscanf(tmp, "%d", &phy_info_flag);
 
 		if (num == 1)
@@ -1144,7 +1145,7 @@ static ssize_t proc_set_linked_info_dump(struct file *file, const char __user *b
 	if (count < 1)
 		return -EFAULT;
 
-	if (count > sizeof(tmp)) {
+	if (count >= sizeof(tmp)) {
 		rtw_warn_on(1);
 		return -EFAULT;
 	}
@@ -1152,7 +1153,7 @@ static ssize_t proc_set_linked_info_dump(struct file *file, const char __user *b
 	pre_mode = padapter->bLinkInfoDump;
 	RTW_INFO("pre_mode=%d\n", pre_mode);
 
-	if (buffer && !copy_from_user(tmp, buffer, count)) {
+	if (rtw_proc_write_str(tmp, buffer, count)) {
 
 		num	= sscanf(tmp, "%d ", &mode);
 		RTW_INFO("num=%d mode=%d\n", num, mode);
@@ -1197,12 +1198,12 @@ static ssize_t proc_set_sta_tp_dump(struct file *file, const char __user *buffer
 	if (count < 1)
 		return -EFAULT;
 
-	if (count > sizeof(tmp)) {
+	if (count >= sizeof(tmp)) {
 		rtw_warn_on(1);
 		return -EFAULT;
 	}
 
-	if (buffer && !copy_from_user(tmp, buffer, count)) {
+	if (rtw_proc_write_str(tmp, buffer, count)) {
 
 		num	= sscanf(tmp, "%d ", &mode);
 
@@ -1264,10 +1265,10 @@ static ssize_t proc_set_turboedca_ctrl(struct file *file, const char __user *buf
 	if (count < 1)
 		return -EFAULT;
 
-	if (count > sizeof(tmp))
+	if (count >= sizeof(tmp))
 		return -EFAULT;
 
-	if (buffer && !copy_from_user(tmp, buffer, count)) {
+	if (rtw_proc_write_str(tmp, buffer, count)) {
 
 		num = sscanf(tmp, "%d %x", &mode, &param_mode);
 
@@ -1347,12 +1348,12 @@ static ssize_t proc_set_chan_plan(struct file *file, const char __user *buffer, 
 		return -EFAULT;
 	}
 
-	if (count > sizeof(tmp)) {
+	if (count >= sizeof(tmp)) {
 		rtw_warn_on(1);
 		return -EFAULT;
 	}
 
-	if (buffer && !copy_from_user(tmp, buffer, count)) {
+	if (rtw_proc_write_str(tmp, buffer, count)) {
 		int num = sscanf(tmp, "%hhx", &chan_plan);
 		if (num !=  1)
 			return count;
@@ -1388,12 +1389,12 @@ static ssize_t proc_set_country_code(struct file *file, const char __user *buffe
 	if (count < 1)
 		return -EFAULT;
 
-	if (count > sizeof(tmp)) {
+	if (count >= sizeof(tmp)) {
 		rtw_warn_on(1);
 		return -EFAULT;
 	}
 
-	if (!buffer || copy_from_user(tmp, buffer, count))
+	if (!rtw_proc_write_str(tmp, buffer, count))
 		goto exit;
 
 	num = sscanf(tmp, "%c%c", &alpha2[0], &alpha2[1]);
@@ -1448,7 +1449,7 @@ ssize_t proc_set_macaddr_acl(struct file *file, const char __user *buffer, size_
 		return -EFAULT;
 	}
 
-	if (buffer && !copy_from_user(tmp, buffer, count)) {
+	if (rtw_proc_write_str(tmp, buffer, count)) {
 		/*
 		* <period> mode <mode> <macaddr> [<macaddr>]
 		* <period> mode <mode>
@@ -1583,7 +1584,7 @@ ssize_t proc_set_pre_link_sta(struct file *file, const char __user *buffer, size
 		return -EFAULT;
 	}
 
-	if (buffer && !copy_from_user(tmp, buffer, count)) {
+	if (rtw_proc_write_str(tmp, buffer, count)) {
 		/* cmd [<macaddr>] */
 		char *c, *next;
 		int i;
@@ -1656,12 +1657,12 @@ static ssize_t proc_set_ch_sel_policy(struct file *file, const char __user *buff
 	if (count < 1)
 		return -EFAULT;
 
-	if (count > sizeof(tmp)) {
+	if (count >= sizeof(tmp)) {
 		rtw_warn_on(1);
 		return -EFAULT;
 	}
 
-	if (!buffer || copy_from_user(tmp, buffer, count))
+	if (!rtw_proc_write_str(tmp, buffer, count))
 		goto exit;
 
 	num = sscanf(tmp, "%hhu", &sb_prefer);
@@ -1700,12 +1701,12 @@ static ssize_t proc_set_dfs_test_case(struct file *file, const char __user *buff
 	if (count < 1)
 		return -EFAULT;
 
-	if (count > sizeof(tmp)) {
+	if (count >= sizeof(tmp)) {
 		rtw_warn_on(1);
 		return -EFAULT;
 	}
 
-	if (buffer && !copy_from_user(tmp, buffer, count)) {
+	if (rtw_proc_write_str(tmp, buffer, count)) {
 		int num = sscanf(tmp, "%hhu %hhu", &radar_detect_trigger_non, &choose_dfs_ch_first);
 
 		if (num >= 1)
@@ -1729,12 +1730,12 @@ ssize_t proc_set_update_non_ocp(struct file *file, const char __user *buffer, si
 	if (count < 1)
 		return -EFAULT;
 
-	if (count > sizeof(tmp)) {
+	if (count >= sizeof(tmp)) {
 		rtw_warn_on(1);
 		return -EFAULT;
 	}
 
-	if (buffer && !copy_from_user(tmp, buffer, count)) {
+	if (rtw_proc_write_str(tmp, buffer, count)) {
 
 		int num = sscanf(tmp, "%hhu %hhu %hhu %d", &ch, &bw, &offset, &ms);
 
@@ -1764,12 +1765,12 @@ ssize_t proc_set_radar_detect(struct file *file, const char __user *buffer, size
 	if (count < 1)
 		return -EFAULT;
 
-	if (count > sizeof(tmp)) {
+	if (count >= sizeof(tmp)) {
 		rtw_warn_on(1);
 		return -EFAULT;
 	}
 
-	if (buffer && !copy_from_user(tmp, buffer, count)) {
+	if (rtw_proc_write_str(tmp, buffer, count)) {
 
 		int num = sscanf(tmp, "%hhu", &fake_radar_detect_cnt);
 
@@ -1806,12 +1807,12 @@ static ssize_t proc_set_dfs_ch_sel_d_flags(struct file *file, const char __user 
 	if (count < 1)
 		return -EFAULT;
 
-	if (count > sizeof(tmp)) {
+	if (count >= sizeof(tmp)) {
 		rtw_warn_on(1);
 		return -EFAULT;
 	}
 
-	if (!buffer || copy_from_user(tmp, buffer, count))
+	if (!rtw_proc_write_str(tmp, buffer, count))
 		goto exit;
 
 	num = sscanf(tmp, "%hhx", &d_flags);
@@ -1848,12 +1849,12 @@ static ssize_t proc_set_dfs_slave_with_rd(struct file *file, const char __user *
 	if (count < 1)
 		return -EFAULT;
 
-	if (count > sizeof(tmp)) {
+	if (count >= sizeof(tmp)) {
 		rtw_warn_on(1);
 		return -EFAULT;
 	}
 
-	if (!buffer || copy_from_user(tmp, buffer, count))
+	if (!rtw_proc_write_str(tmp, buffer, count))
 		goto exit;
 
 	num = sscanf(tmp, "%hhu", &rd);
@@ -1896,12 +1897,12 @@ ssize_t proc_set_rx_ampdu_size_limit(struct file *file, const char __user *buffe
 	if (count < 1)
 		return -EFAULT;
 
-	if (count > sizeof(tmp)) {
+	if (count >= sizeof(tmp)) {
 		rtw_warn_on(1);
 		return -EFAULT;
 	}
 
-	if (buffer && !copy_from_user(tmp, buffer, count)) {
+	if (rtw_proc_write_str(tmp, buffer, count)) {
 		int i;
 		int num = sscanf(tmp, "%hhu %hhu %hhu %hhu %hhu"
 			, &nss, &limit_by_bw[0], &limit_by_bw[1], &limit_by_bw[2], &limit_by_bw[3]);
@@ -1944,12 +1945,12 @@ static ssize_t proc_set_rx_chk_limit(struct file *file, const char __user *buffe
 		return -EFAULT;
 	}
 
-	if (count > sizeof(tmp)) {
+	if (count >= sizeof(tmp)) {
 		rtw_warn_on(1);
 		return -EFAULT;
 	}
 
-	if (buffer && !copy_from_user(tmp, buffer, count)) {
+	if (rtw_proc_write_str(tmp, buffer, count)) {
 		int num = sscanf(tmp, "%d", &rx_chk_limit);
 
 		rtw_set_rx_chk_limit(padapter, rx_chk_limit);
@@ -1984,12 +1985,12 @@ static ssize_t proc_set_udpport(struct file *file, const char __user *buffer, si
 		return -EFAULT;
 	}
 
-	if (count > sizeof(tmp)) {
+	if (count >= sizeof(tmp)) {
 		rtw_warn_on(1);
 		return -EFAULT;
 	}
 
-	if (buffer && !copy_from_user(tmp, buffer, count)) {
+	if (rtw_proc_write_str(tmp, buffer, count)) {
 
 		int num = sscanf(tmp, "%d", &sink_udpport);
 
@@ -2123,7 +2124,7 @@ static ssize_t proc_set_sec_cam(struct file *file, const char __user *buffer, si
 		return -EFAULT;
 	}
 
-	if (buffer && !copy_from_user(tmp, buffer, count)) {
+	if (rtw_proc_write_str(tmp, buffer, count)) {
 
 		/* c <id_1>: clear specific cam entry */
 		/* wfc <id_1>: write specific cam entry from cam cache */
@@ -2184,12 +2185,12 @@ static ssize_t proc_set_change_bss_chbw(struct file *file, const char __user *bu
 	if (count < 1)
 		return -EFAULT;
 
-	if (count > sizeof(tmp)) {
+	if (count >= sizeof(tmp)) {
 		rtw_warn_on(1);
 		return -EFAULT;
 	}
 
-	if (buffer && !copy_from_user(tmp, buffer, count)) {
+	if (rtw_proc_write_str(tmp, buffer, count)) {
 
 		int num = sscanf(tmp, "%hd %hhd %hhd %hhx", &ch, &bw, &offset, &ifbmp);
 
@@ -2236,12 +2237,12 @@ static ssize_t proc_set_tx_aclt_force_val(struct file *file, const char __user *
 	_adapter *adapter = rtw_netdev_priv(dev);
 	char tmp[32] = {0};
 
-	if (count > sizeof(tmp)) {
+	if (count >= sizeof(tmp)) {
 		rtw_warn_on(1);
 		return -EFAULT;
 	}
 
-	if (buffer && !copy_from_user(tmp, buffer, count)) {
+	if (rtw_proc_write_str(tmp, buffer, count)) {
 		struct dvobj_priv *dvobj = adapter_to_dvobj(adapter);
 		struct tx_aclt_conf_t input;
 		int num = sscanf(tmp, "%hhx %u %u", &input.en, &input.vo_vi, &input.be_bk);
@@ -2273,12 +2274,12 @@ static ssize_t proc_set_tx_aclt_flags(struct file *file, const char __user *buff
 	_adapter *adapter = rtw_netdev_priv(dev);
 	char tmp[32] = {0};
 
-	if (count > sizeof(tmp)) {
+	if (count >= sizeof(tmp)) {
 		rtw_warn_on(1);
 		return -EFAULT;
 	}
 
-	if (buffer && !copy_from_user(tmp, buffer, count)) {
+	if (rtw_proc_write_str(tmp, buffer, count)) {
 		struct dvobj_priv *dvobj = adapter_to_dvobj(adapter);
 		u8 flags;
 		int num = sscanf(tmp, "%hhx", &flags);
@@ -2315,12 +2316,12 @@ static ssize_t proc_set_tx_aclt_confs(struct file *file, const char __user *buff
 	_adapter *adapter = rtw_netdev_priv(dev);
 	char tmp[32] = {0};
 
-	if (count > sizeof(tmp)) {
+	if (count >= sizeof(tmp)) {
 		rtw_warn_on(1);
 		return -EFAULT;
 	}
 
-	if (buffer && !copy_from_user(tmp, buffer, count)) {
+	if (rtw_proc_write_str(tmp, buffer, count)) {
 		struct dvobj_priv *dvobj = adapter_to_dvobj(adapter);
 		u8 id;
 		struct tx_aclt_conf_t input;
@@ -2386,12 +2387,12 @@ static ssize_t proc_set_tx_bw_mode(struct file *file, const char __user *buffer,
 	if (count < 1)
 		return -EFAULT;
 
-	if (count > sizeof(tmp)) {
+	if (count >= sizeof(tmp)) {
 		rtw_warn_on(1);
 		return -EFAULT;
 	}
 
-	if (buffer && !copy_from_user(tmp, buffer, count)) {
+	if (rtw_proc_write_str(tmp, buffer, count)) {
 
 		int num = sscanf(tmp, "%hhx", &bw_mode);
 
@@ -2479,7 +2480,7 @@ static ssize_t proc_set_tx_power_ext_info(struct file *file, const char __user *
 		return -EFAULT;
 	}
 
-	if (buffer && !copy_from_user(tmp, buffer, count)) {
+	if (rtw_proc_write_str(tmp, buffer, count)) {
 
 		int num = sscanf(tmp, "%15s", cmd);
 
@@ -2583,12 +2584,12 @@ static ssize_t proc_set_kfree_flag(struct file *file, const char __user *buffer,
 	char tmp[32] = {0};
 	u8 flag;
 
-	if (count > sizeof(tmp)) {
+	if (count >= sizeof(tmp)) {
 		rtw_warn_on(1);
 		return -EFAULT;
 	}
 
-	if (buffer && !copy_from_user(tmp, buffer, count)) {
+	if (rtw_proc_write_str(tmp, buffer, count)) {
 
 		int num = sscanf(tmp, "%hhx", &flag);
 
@@ -2655,7 +2656,7 @@ static ssize_t proc_set_kfree_bb_gain(struct file *file, const char __user *buff
 		return -EFAULT;
 	}
 
-	if (buffer && !copy_from_user(tmp, buffer, count)) {
+	if (rtw_proc_write_str(tmp, buffer, count)) {
 		char *c, *next;
 		int i = 0;
 
@@ -2722,12 +2723,12 @@ static ssize_t proc_set_kfree_thermal(struct file *file, const char __user *buff
 	char tmp[32] = {0};
 	s8 thermal;
 
-	if (count > sizeof(tmp)) {
+	if (count >= sizeof(tmp)) {
 		rtw_warn_on(1);
 		return -EFAULT;
 	}
 
-	if (buffer && !copy_from_user(tmp, buffer, count)) {
+	if (rtw_proc_write_str(tmp, buffer, count)) {
 
 		int num = sscanf(tmp, "%hhd", &thermal);
 
@@ -2752,12 +2753,12 @@ static ssize_t proc_set_tx_gain_offset(struct file *file, const char __user *buf
 	if (!adapter)
 		return -EFAULT;
 
-	if (count > sizeof(tmp)) {
+	if (count >= sizeof(tmp)) {
 		rtw_warn_on(1);
 		return -EFAULT;
 	}
 
-	if (buffer && !copy_from_user(tmp, buffer, count)) {
+	if (rtw_proc_write_str(tmp, buffer, count)) {
 		int num = sscanf(tmp, "%hhu %hhd", &rf_path, &offset);
 
 		if (num < 2)
@@ -2782,12 +2783,12 @@ ssize_t proc_set_btinfo_evt(struct file *file, const char __user *buffer, size_t
 	if (count < 6)
 		return -EFAULT;
 
-	if (count > sizeof(tmp)) {
+	if (count >= sizeof(tmp)) {
 		rtw_warn_on(1);
 		return -EFAULT;
 	}
 
-	if (buffer && !copy_from_user(tmp, buffer, count)) {
+	if (rtw_proc_write_str(tmp, buffer, count)) {
 		int num = 0;
 
 		_rtw_memset(btinfo, 0, 8);
@@ -2946,7 +2947,7 @@ ssize_t proc_set_btreg_read(struct file *file, const char __user *buffer, size_t
 	if (num > (sizeof(tmp) - 1))
 		num = (sizeof(tmp) - 1);
 
-	if (copy_from_user(tmp, buffer, num)) {
+	if (!rtw_proc_write_str(tmp, buffer, num)) {
 		RTW_INFO(FUNC_ADPT_FMT ": copy buffer from user space FAIL!\n",
 			 FUNC_ADPT_ARG(padapter));
 		err = -EFAULT;
@@ -3026,7 +3027,7 @@ ssize_t proc_set_btreg_write(struct file *file, const char __user *buffer, size_
 	if (num > (sizeof(tmp) - 1))
 		num = (sizeof(tmp) - 1);
 
-	if (copy_from_user(tmp, buffer, num)) {
+	if (!rtw_proc_write_str(tmp, buffer, num)) {
 		RTW_INFO(FUNC_ADPT_FMT ": copy buffer from user space FAIL!\n",
 			 FUNC_ADPT_ARG(padapter));
 		err = -EFAULT;
@@ -3097,7 +3098,7 @@ ssize_t proc_set_btc_reduce_wl_txpwr(struct file *file, const char __user *buffe
 	if (num > (sizeof(tmp) - 1))
 		num = (sizeof(tmp) - 1);
 
-	if (copy_from_user(tmp, buffer, num)) {
+	if (!rtw_proc_write_str(tmp, buffer, num)) {
 		RTW_INFO(FUNC_ADPT_FMT ": copy buffer from user space FAIL!\n",
 			 FUNC_ADPT_ARG(padapter));
 
@@ -3156,11 +3157,11 @@ static ssize_t proc_set_skip_band(struct file *file, const char __user *buffer, 
 	if (count < 1)
 		return -EFAULT;
 
-	if (count > sizeof(tmp)) {
+	if (count >= sizeof(tmp)) {
 		rtw_warn_on(1);
 		return -EFAULT;
 	}
-	if (buffer && !copy_from_user(tmp, buffer, count)) {
+	if (rtw_proc_write_str(tmp, buffer, count)) {
 
 		int num = sscanf(tmp, "%hhu", &skip_band);
 
@@ -3216,11 +3217,11 @@ static ssize_t proc_set_acs(struct file *file, const char __user *buffer, size_t
 	if (count < 1)
 		return -EFAULT;
 
-	if (count > sizeof(tmp)) {
+	if (count >= sizeof(tmp)) {
 		rtw_warn_on(1);
 		return -EFAULT;
 	}
-	if (buffer && !copy_from_user(tmp, buffer, count)) {
+	if (rtw_proc_write_str(tmp, buffer, count)) {
 
 		int num = sscanf(tmp, "%hhu %hhu %hu %hhx %hhu",
 			&acs_state, &scan_type, &scan_ch_ms, &igi, &bw);
@@ -3271,11 +3272,11 @@ static ssize_t proc_set_nm(struct file *file, const char __user *buffer, size_t 
 	if (count < 1)
 		return -EFAULT;
 
-	if (count > sizeof(tmp)) {
+	if (count >= sizeof(tmp)) {
 		rtw_warn_on(1);
 		return -EFAULT;
 	}
-	if (buffer && !copy_from_user(tmp, buffer, count)) {
+	if (rtw_proc_write_str(tmp, buffer, count)) {
 
 		int num = sscanf(tmp, "%hhu", &nm_state);
 
@@ -3353,11 +3354,11 @@ static ssize_t proc_set_rsvd_page_info(struct file *file, const char __user *buf
 	if (count < 2)
 		return -EFAULT;
 
-	if (count > sizeof(tmp)) {
+	if (count >= sizeof(tmp)) {
 		rtw_warn_on(1);
 		return -EFAULT;
 	}
-	if (buffer && !copy_from_user(tmp, buffer, count)) {
+	if (rtw_proc_write_str(tmp, buffer, count)) {
 
 		int num = sscanf(tmp, "%hhu %hhu", &page_offset, &page_num);
 
@@ -3390,11 +3391,11 @@ static ssize_t proc_set_fifo_info(struct file *file, const char __user *buffer, 
 	if (count < 3)
 		return -EFAULT;
 
-	if (count > sizeof(tmp)) {
+	if (count >= sizeof(tmp)) {
 		rtw_warn_on(1);
 		return -EFAULT;
 	}
-	if (buffer && !copy_from_user(tmp, buffer, count)) {
+	if (rtw_proc_write_str(tmp, buffer, count)) {
 
 		int num = sscanf(tmp, "%hhu %x %d", &fifo_sel, &fifo_addr, &fifo_size);
 
@@ -3486,7 +3487,7 @@ static ssize_t proc_set_napi_th(struct file *file, const char __user *buffer, si
 	if (count < 1)
 		return -EFAULT;
 
-	if (count > sizeof(tmp)) {
+	if (count >= sizeof(tmp)) {
 		rtw_warn_on(1);
 		return -EFAULT;
 	}
@@ -3497,7 +3498,7 @@ static ssize_t proc_set_napi_th(struct file *file, const char __user *buffer, si
 	for (i = 0; i < dvobj->iface_nums; i++) {
 		iface = dvobj->padapters[i];
 		if (iface) {
-			if (buffer && !copy_from_user(tmp, buffer, count)) {
+			if (rtw_proc_write_str(tmp, buffer, count)) {
 				registry = &iface->registrypriv;
 				num = sscanf(tmp, "%d", &thrshld);
 				if (num > 0) {
@@ -3523,12 +3524,12 @@ ssize_t proc_set_dynamic_agg_enable(struct file *file, const char __user *buffer
 	char tmp[32];
 	int enable = 0, i = 0;
 
-	if (count > sizeof(tmp)) {
+	if (count >= sizeof(tmp)) {
 		rtw_warn_on(1);
 		return -EFAULT;
 	}
 
-	if (buffer && !copy_from_user(tmp, buffer, count)) {
+	if (rtw_proc_write_str(tmp, buffer, count)) {
 
 		struct dvobj_priv *dvobj = adapter_to_dvobj(padapter);
 		PADAPTER iface = NULL;
@@ -3596,12 +3597,12 @@ static ssize_t proc_set_mesh_acnode_prevent(struct file *file, const char __user
 	if (count < 1)
 		return -EFAULT;
 
-	if (count > sizeof(tmp)) {
+	if (count >= sizeof(tmp)) {
 		rtw_warn_on(1);
 		return -EFAULT;
 	}
 
-	if (buffer && !copy_from_user(tmp, buffer, count)) {
+	if (rtw_proc_write_str(tmp, buffer, count)) {
 		struct mesh_peer_sel_policy *peer_sel_policy = &adapter->mesh_cfg.peer_sel_policy;
 		u8 enable;
 		u32 conf_timeout_ms;
@@ -3641,12 +3642,12 @@ static ssize_t proc_set_mesh_offch_cand(struct file *file, const char __user *bu
 	if (count < 1)
 		return -EFAULT;
 
-	if (count > sizeof(tmp)) {
+	if (count >= sizeof(tmp)) {
 		rtw_warn_on(1);
 		return -EFAULT;
 	}
 
-	if (buffer && !copy_from_user(tmp, buffer, count)) {
+	if (rtw_proc_write_str(tmp, buffer, count)) {
 		struct mesh_peer_sel_policy *peer_sel_policy = &adapter->mesh_cfg.peer_sel_policy;
 		u8 enable;
 		u32 find_int_ms;
@@ -3686,12 +3687,12 @@ static ssize_t proc_set_mesh_peer_blacklist(struct file *file, const char __user
 	if (count < 1)
 		return -EFAULT;
 
-	if (count > sizeof(tmp)) {
+	if (count >= sizeof(tmp)) {
 		rtw_warn_on(1);
 		return -EFAULT;
 	}
 
-	if (buffer && !copy_from_user(tmp, buffer, count)) {
+	if (rtw_proc_write_str(tmp, buffer, count)) {
 		struct mesh_peer_sel_policy *peer_sel_policy = &adapter->mesh_cfg.peer_sel_policy;
 		u32 conf_timeout_ms;
 		u32 blacklist_timeout_ms;
@@ -3728,12 +3729,12 @@ static ssize_t proc_set_mesh_cto_mgate_require(struct file *file, const char __u
 	if (count < 1)
 		return -EFAULT;
 
-	if (count > sizeof(tmp)) {
+	if (count >= sizeof(tmp)) {
 		rtw_warn_on(1);
 		return -EFAULT;
 	}
 
-	if (buffer && !copy_from_user(tmp, buffer, count)) {
+	if (rtw_proc_write_str(tmp, buffer, count)) {
 		struct mesh_peer_sel_policy *peer_sel_policy = &adapter->mesh_cfg.peer_sel_policy;
 		u8 require;
 		int num = sscanf(tmp, "%hhu", &require);
@@ -3775,12 +3776,12 @@ static ssize_t proc_set_mesh_cto_mgate_blacklist(struct file *file, const char _
 	if (count < 1)
 		return -EFAULT;
 
-	if (count > sizeof(tmp)) {
+	if (count >= sizeof(tmp)) {
 		rtw_warn_on(1);
 		return -EFAULT;
 	}
 
-	if (buffer && !copy_from_user(tmp, buffer, count)) {
+	if (rtw_proc_write_str(tmp, buffer, count)) {
 		struct mesh_peer_sel_policy *peer_sel_policy = &adapter->mesh_cfg.peer_sel_policy;
 		u32 conf_timeout_ms;
 		u32 blacklist_timeout_ms;
@@ -3871,12 +3872,12 @@ static ssize_t proc_set_mesh_b2u_flags(struct file *file, const char __user *buf
 	if (count < 1)
 		return -EFAULT;
 
-	if (count > sizeof(tmp)) {
+	if (count >= sizeof(tmp)) {
 		rtw_warn_on(1);
 		return -EFAULT;
 	}
 
-	if (buffer && !copy_from_user(tmp, buffer, count)) {
+	if (rtw_proc_write_str(tmp, buffer, count)) {
 		struct rtw_mesh_cfg *mcfg = &adapter->mesh_cfg;
 		u8 msrc, mfwd;
 		int num = sscanf(tmp, "%hhx %hhx", &msrc, &mfwd);
@@ -3923,12 +3924,12 @@ static ssize_t proc_set_mesh_gate_timeout(struct file *file, const char __user *
 	if (count < 1)
 		return -EFAULT;
 
-	if (count > sizeof(tmp)) {
+	if (count >= sizeof(tmp)) {
 		rtw_warn_on(1);
 		return -EFAULT;
 	}
 
-	if (buffer && !copy_from_user(tmp, buffer, count)) {
+	if (rtw_proc_write_str(tmp, buffer, count)) {
 		struct rtw_mesh_cfg *mcfg = &adapter->mesh_cfg;
 		u32 timeout;
 		int num = sscanf(tmp, "%u", &timeout);
@@ -3987,12 +3988,12 @@ proc_set_peer_alive_based_preq(struct file *file, const char __user *buffer,
 	int num = 0;
 	u8 enable = 0;
 
-	if (count > sizeof(tmp)) {
+	if (count >= sizeof(tmp)) {
 		rtw_warn_on(1);
 		return -EFAULT;
 	}
 
-	if (!buffer || copy_from_user(tmp, buffer, count))
+	if (!rtw_proc_write_str(tmp, buffer, count))
 		goto exit;
 
 	num = sscanf(tmp, "%hhu", &enable);
@@ -4033,12 +4034,12 @@ static ssize_t proc_set_scan_deny(struct file *file, const char __user *buffer,
 	int num = 0;
 	int enable = 0;
 
-	if (count > sizeof(tmp)) {
+	if (count >= sizeof(tmp)) {
 		rtw_warn_on(1);
 		return -EFAULT;
 	}
 
-	if (!buffer || copy_from_user(tmp, buffer, count))
+	if (!rtw_proc_write_str(tmp, buffer, count))
 		goto exit;
 
 	num = sscanf(tmp, "%d", &enable);
@@ -4151,12 +4152,12 @@ static ssize_t proc_set_tpt_mode(struct file *file, const char __user *buffer,
 
 #define MAX_TPT_MODE_NUM 4
 
-	if (count > sizeof(tmp)) {
+	if (count >= sizeof(tmp)) {
 		rtw_warn_on(1);
 		return -EFAULT;
 	}
 
-	if (!buffer || copy_from_user(tmp, buffer, count))
+	if (!rtw_proc_write_str(tmp, buffer, count))
 		goto exit;
 
 	num = sscanf(tmp, "%d", &mode);
@@ -4646,12 +4647,12 @@ ssize_t proc_set_odm_adaptivity(struct file *file, const char __user *buffer, si
 	if (count < 1)
 		return -EFAULT;
 
-	if (count > sizeof(tmp)) {
+	if (count >= sizeof(tmp)) {
 		rtw_warn_on(1);
 		return -EFAULT;
 	}
 
-	if (buffer && !copy_from_user(tmp, buffer, count)) {
+	if (rtw_proc_write_str(tmp, buffer, count)) {
 
 		int num = sscanf(tmp, "%x %hhd", &th_l2h_ini, &th_edcca_hl_diff);
 
@@ -4710,10 +4711,10 @@ ssize_t proc_set_phydm_cmd(struct file *file, const char __user *buffer, size_t 
 		return -EFAULT;
 
 	/* phydm_cmd() splits the words of a string: keep its terminator */
-	if (count > sizeof(tmp) - 1)
+	if (count >= sizeof(tmp))
 		return -EFAULT;
 
-	if (buffer && !copy_from_user(tmp, buffer, count)) {
+	if (rtw_proc_write_str(tmp, buffer, count)) {
 		if (NULL == phydm_msg) {
 			phydm_msg = rtw_zmalloc(PHYDM_MSG_LEN);
 			if (NULL == phydm_msg)
