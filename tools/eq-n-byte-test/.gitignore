@@ -1,3 +1,4 @@
 *.dSYM/
 eq_n_byte_test
 eq_extract.h
+pqs_extract.h

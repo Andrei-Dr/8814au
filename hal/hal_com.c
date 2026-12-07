@@ -13538,34 +13538,47 @@ GetU1ByteIntegerFromStringInDecimal(
 	return _TRUE;
 }
 
-/* <20121004, Kordan> For example,
- * ParseQualifiedString(inString, 0, outString, '[', ']') gets "Kordan" from a string "Hello [Kordan]".
- * If RightQualifier does not exist, it will hang on in the while loop */
+/*
+ * With *Start at the '[' of "Hello [Kordan]",
+ * ParseQualifiedString(inString, &start, outString, sizeof(outString), '[', ']')
+ * copies "Kordan" to outString, terminates it and leaves *Start behind the ']'.
+ *
+ * _FALSE, with nothing copied, when the string at *Start does not begin with
+ * LeftQualifier, when no RightQualifier follows, or when what stands between
+ * the two does not fit into OutSize bytes with its terminator. The lines
+ * parsed come from a file: *Start is then left on the byte that ended the
+ * search, the terminator at most, so that a caller that goes on reads nothing
+ * behind the string.
+ */
 BOOLEAN
 ParseQualifiedString(
 			char	*In,
 			u32	*Start,
 			char	*Out,
+			u32	OutSize,
 			char		LeftQualifier,
 			char		RightQualifier
 )
 {
-	u32	i = 0, j = 0;
-	char	c = In[(*Start)++];
+	u32	i, n;
 
-	if (c != LeftQualifier)
+	if (In[*Start] != LeftQualifier)
 		return _FALSE;
 
-	i = (*Start);
-	c = In[(*Start)++];
-	while (c != RightQualifier && c != '\0')
-		c = In[(*Start)++];
+	i = ++(*Start);
+	while (In[*Start] != RightQualifier) {
+		if (In[*Start] == '\0')
+			return _FALSE;
+		(*Start)++;
+	}
 
-	if (c == '\0')
+	n = *Start - i;
+	if (n >= OutSize)
 		return _FALSE;
+	(*Start)++;
 
-	j = (*Start) - 2;
-	memcpy(Out, In + i, j - i + 1);
+	memcpy(Out, In + i, n);
+	Out[n] = '\0';
 
 	return _TRUE;
 }

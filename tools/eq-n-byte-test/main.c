@@ -23,6 +23,7 @@ typedef unsigned char BOOLEAN;
 #define _FALSE 0
 
 #include "eq_extract.h"
+#include "pqs_extract.h"
 
 /* the literals of the driver's calls: each is passed with its own length */
 static const char *const lit[] = {
@@ -63,6 +64,60 @@ static void expect(BOOLEAN got, int want, const char *what, const char *a, const
 		fails++;
 		printf("FAIL %s: \"%s\" \"%s\" %u: got %d, want %d\n", what, a, b, num, got, want);
 	}
+}
+
+/*
+ * ParseQualifiedString() on a line in a block of its exact size (terminator
+ * included), from start, into a destination block of exactly out_size bytes:
+ * the result, where it leaves the start, and what it copied.
+ */
+static void pqs(const char *line, u32 start, u32 out_size, char l, char r,
+		int want, u32 want_start, const char *want_out)
+{
+	char *in = (char *)exact(line, strlen(line) + 1);
+	char *out = malloc(out_size ? out_size : 1);
+	u32 at = start;
+	BOOLEAN got;
+
+	if (!out)
+		exit(2);
+	memset(out, 'x', out_size);
+	got = ParseQualifiedString(in, &at, out, out_size, l, r);
+	cases++;
+	if (!!got != !!want || at != want_start || (want && strcmp(out, want_out)) ||
+	    (!want && out_size && out[0] != 'x')) {
+		fails++;
+		printf("FAIL ParseQualifiedString(\"%s\", %u, %u bytes, '%c', '%c'): got %d at %u, want %d at %u\n",
+		       line, start, out_size, l, r, got, at, want, want_start);
+	}
+	free(in);
+	free(out);
+}
+
+static void test_pqs(void)
+{
+	/* the fields of a table label, one after the other, as the limit file parser reads them */
+	pqs(" 2.4G, 20M, 1T, CCK,", 0, 10, ' ', ',', 1, 6, "2.4G");
+	pqs(" 2.4G, 20M, 1T, CCK,", 6, 10, ' ', ',', 1, 11, "20M");
+	pqs(" 2.4G, 20M, 1T, CCK,", 15, 10, ' ', ',', 1, 20, "CCK");
+	pqs("#5# FCC", 0, 10, '#', '#', 1, 3, "5");
+	pqs("[OFDM][0] { 1, 2 }", 0, 10, '[', ']', 1, 6, "OFDM");
+	pqs("[]", 0, 1, '[', ']', 1, 2, "");
+
+	/* a field needs room for its terminator: 9 characters fit into 10 bytes, 10 do not */
+	pqs(" 123456789,", 0, 10, ' ', ',', 1, 11, "123456789");
+	pqs(" 1234567890,", 0, 10, ' ', ',', 0, 11, "");
+	pqs(" 2.4GGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGG,", 0, 10, ' ', ',', 0, 43, "");
+	pqs("[x]", 0, 1, '[', ']', 0, 2, "");
+	pqs("[x]", 0, 0, '[', ']', 0, 2, "");
+
+	/* no left qualifier: the start stays; no right qualifier: it stops at the terminator */
+	pqs("2.4G,", 0, 10, ' ', ',', 0, 0, "");
+	pqs("", 0, 10, '[', ']', 0, 0, "");
+	pqs("[OFDM", 0, 10, '[', ']', 0, 5, "");
+	pqs("[", 0, 10, '[', ']', 0, 1, "");
+	/* called again where a failed call stopped, as a caller that ignores the result would */
+	pqs("[OFDM", 5, 10, '[', ']', 0, 5, "");
 }
 
 /* str against the literal l and its length, with str on either side */
@@ -110,6 +165,8 @@ int main(void)
 	expect(eqNByte(a, b, 4), 0, "first byte differs", "H", "O", 4);
 	free(a);
 	free(b);
+
+	test_pqs();
 
 	if (fails) {
 		printf("eq-n-byte-test: %u of %u cases failed\n", fails, cases);

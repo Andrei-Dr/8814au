@@ -7,7 +7,9 @@
 #   make check          every comparison the driver makes, against every
 #                       string of the table and strings shorter than the
 #                       count, each in a buffer of its exact size, under ASan
-#                       and UBSan: a read past a string ends the run
+#                       and UBSan: a read past a string ends the run; and
+#                       ParseQualifiedString() on lines and destinations of
+#                       exact size: no byte behind either is touched
 #
 CC ?= cc
 HAL ?= ../../hal
@@ -22,7 +24,7 @@ OUT := eq_n_byte_test
 check: $(OUT)
 	./$(OUT)
 
-$(OUT): main.c eq_extract.h
+$(OUT): main.c eq_extract.h pqs_extract.h
 	$(CC) $(CFLAGS) -o $@ main.c
 
 # The function, cut out of its source file whole.
@@ -31,5 +33,12 @@ eq_extract.h: $(HAL)/hal_com.c
 	@grep -q '^eqNByte($$' $@ && grep -q '^}' $@ || \
 		{ echo "eq_extract.h: eqNByte() not found in $<"; rm -f $@; exit 1; }
 
+# ParseQualifiedString(), which cuts the fields out of a line of a parameter
+# file into the parsers' fixed buffers.
+pqs_extract.h: $(HAL)/hal_com.c
+	awk '/^ParseQualifiedString\($$/ { p = 1; print "static BOOLEAN" } p { print } p && /^}/ { p = 0 }' $< > $@
+	@grep -q '^ParseQualifiedString($$' $@ && grep -q '^}' $@ || \
+		{ echo "pqs_extract.h: ParseQualifiedString() not found in $<"; rm -f $@; exit 1; }
+
 clean:
-	rm -rf $(OUT) eq_extract.h *.dSYM
+	rm -rf $(OUT) eq_extract.h pqs_extract.h *.dSYM
