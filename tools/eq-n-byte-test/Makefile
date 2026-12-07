@@ -11,7 +11,9 @@
 #                       ParseQualifiedString() on lines and destinations of
 #                       exact size: no byte behind either is touched
 #                       and the line parser of the TX power tracking file on
-#                       lines with and without a channel group
+#                       lines with and without a channel group; and the
+#                       decoder of the encrypted parameter files on files it
+#                       decodes and on bytes it refuses
 #
 CC ?= cc
 HAL ?= ../../hal
@@ -26,7 +28,7 @@ OUT := eq_n_byte_test
 check: $(OUT)
 	./$(OUT)
 
-$(OUT): main.c eq_extract.h pqs_extract.h trk_extract.h
+$(OUT): main.c eq_extract.h pqs_extract.h trk_extract.h dec_extract.h
 	$(CC) $(CFLAGS) -o $@ main.c
 
 # The function, cut out of its source file whole.
@@ -49,5 +51,12 @@ trk_extract.h: $(HAL)/hal_com_phycfg.c
 	@grep -q '^phy_ParseTxPwrTrackLine($$' $@ && grep -q '^}' $@ || \
 		{ echo "trk_extract.h: phy_ParseTxPwrTrackLine() not found in $<"; rm -f $@; exit 1; }
 
+# phy_DecryptBBPgParaFile(), which decodes PHY_REG_PG.txt and TXPWR_LMT.txt
+# in place before they are parsed.
+dec_extract.h: $(HAL)/hal_com_phycfg.c
+	awk '/^phy_DecryptBBPgParaFile\($$/ { p = 1; print "static " prev } p { print } p && /^}/ { p = 0 } { prev = $$0 }' $< > $@
+	@grep -q '^phy_DecryptBBPgParaFile($$' $@ && grep -q '^}' $@ || \
+		{ echo "dec_extract.h: phy_DecryptBBPgParaFile() not found in $<"; rm -f $@; exit 1; }
+
 clean:
-	rm -rf $(OUT) eq_extract.h pqs_extract.h trk_extract.h *.dSYM
+	rm -rf $(OUT) eq_extract.h pqs_extract.h trk_extract.h dec_extract.h *.dSYM

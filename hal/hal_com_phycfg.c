@@ -4677,7 +4677,11 @@ phy_ConfigBBWithParaFile(
 	return rtStatus;
 }
 
-void
+/*
+ * Decodes the file in place. _FALSE, with the file left part decoded, when a
+ * byte does not decode into the range of map[]: the caller does not parse it.
+ */
+BOOLEAN
 phy_DecryptBBPgParaFile(
 	PADAPTER		Adapter,
 	char			*buffer
@@ -4705,6 +4709,8 @@ phy_DecryptBBPgParaFile(
 				break;
 
 			currentChar -= (u8)((((i + j) * 3) % 128));
+			if (currentChar < 32 || currentChar > 126)
+				return _FALSE;
 
 			BufOfLines[j] = map[currentChar - 32] + 32;
 		}
@@ -4713,6 +4719,7 @@ phy_DecryptBBPgParaFile(
 			i++;
 		BufOfLines[strlen(BufOfLines)] = '\n';
 	}
+	return _TRUE;
 }
 
 #ifndef DBG_TXPWR_BY_RATE_FILE_PARSE
@@ -4735,8 +4742,11 @@ phy_ParseBBPgParaFile(
 	u8	tx_num = 0;
 	u8	band = 0, rf_path = 0;
 
-	if (Adapter->registrypriv.RegDecryptCustomFile == 1)
-		phy_DecryptBBPgParaFile(Adapter, buffer);
+	if (Adapter->registrypriv.RegDecryptCustomFile == 1
+		&& phy_DecryptBBPgParaFile(Adapter, buffer) == _FALSE) {
+		RTW_ERR("PHY_REG_PG does not decrypt\n");
+		goto exit;
+	}
 
 	ptmp = buffer;
 	for (szLine = GetLineFromBuffer(ptmp); szLine != NULL; szLine = GetLineFromBuffer(ptmp)) {
@@ -5508,8 +5518,11 @@ phy_ParsePowerLimitTableFile(
 	char **regulation = NULL;
 	u8	colNum = 0;
 
-	if (Adapter->registrypriv.RegDecryptCustomFile == 1)
-		phy_DecryptBBPgParaFile(Adapter, buffer);
+	if (Adapter->registrypriv.RegDecryptCustomFile == 1
+		&& phy_DecryptBBPgParaFile(Adapter, buffer) == _FALSE) {
+		RTW_ERR("TXPWR_LMT does not decrypt\n");
+		goto exit;
+	}
 
 	ptmp = buffer;
 	for (szLine = GetLineFromBuffer(ptmp); szLine != NULL; szLine = GetLineFromBuffer(ptmp)) {

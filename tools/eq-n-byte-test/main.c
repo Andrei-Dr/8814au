@@ -26,6 +26,13 @@ typedef unsigned char BOOLEAN;
 #include "pqs_extract.h"
 #include "trk_extract.h"
 
+typedef void *PADAPTER;
+#define GetLineFromBuffer(buffer)	strsep(&buffer, "\r\n")
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+#include "dec_extract.h"
+#pragma GCC diagnostic pop
+
 /* the literals of the driver's calls: each is passed with its own length */
 static const char *const lit[] = {
 	"CCK", "OFDM", "HT", "VHT",		/* rate section */
@@ -179,6 +186,77 @@ static void test_trk(void)
 	trk("x2G][A][+][CCK] = { 0 }", 0, "", "", "", "", "", "");
 }
 
+/*
+ * The encoding phy_DecryptBBPgParaFile() undoes: byte j of the i-th line that
+ * is not empty holds 158 - plain + (i + j) * 3 % 128 (mod 256). The lines of
+ * plain are separated by sep ("\n" or "\r\n").
+ */
+static size_t encode(char *dst, const char *const *lines, int n, const char *sep)
+{
+	size_t at = 0, j;
+	int i, k = 0;
+
+	for (i = 0; i < n; i++) {
+		for (j = 0; lines[i][j]; j++)
+			dst[at++] = (char)(u8)(158 - (u8)lines[i][j] + (k + j) * 3 % 128);
+		if (lines[i][0])
+			k++;
+		if (i < n - 1) {
+			memcpy(dst + at, sep, strlen(sep));
+			at += strlen(sep);
+		}
+	}
+	dst[at] = '\0';
+	return at;
+}
+
+/*
+ * The decoder on text of len bytes in a block of len + 2 (the terminator and
+ * one more zero byte, as the driver's buffer has behind a file shorter than
+ * it): the result, and for a file it takes, the decoded text.
+ */
+static void dec_spare(const char *text, size_t len, int want, const char *want_text, const char *what)
+{
+	char *buf = calloc(1, len + 2);
+	BOOLEAN got;
+
+	if (!buf)
+		exit(2);
+	memcpy(buf, text, len);
+	got = phy_DecryptBBPgParaFile(NULL, buf);
+	cases++;
+	if (!!got != !!want || (want && memcmp(buf, want_text, len))) {
+		fails++;
+		printf("FAIL phy_DecryptBBPgParaFile(%s): got %d, want %d\n", what, got, want);
+	}
+	free(buf);
+}
+
+static void test_dec(void)
+{
+	static const char *const two[] = { "#[v2][Exact]#", "0xffff" };
+	static const char *const gap[] = { "#[v2][Exact]#", "", "0xffff" };
+	char enc[64];
+	size_t n;
+
+	/* files it decodes: the delimiters it cut at come back as '\n' */
+	n = encode(enc, two, 2, "\n");
+	dec_spare(enc, n, 1, "#[v2][Exact]#\n0xffff", "two lines");
+	n = encode(enc, gap, 3, "\n");
+	dec_spare(enc, n, 1, "#[v2][Exact]#\n\n0xffff", "an empty line between");
+	n = encode(enc, two, 2, "\r\n");
+	dec_spare(enc, n, 1, "#[v2][Exact]#\n\n0xffff", "CR LF");
+
+	/* a byte that decodes below ' ' or above '~' has no entry in the map: refused */
+	dec_spare("\x7f", 1, 0, "", "decodes to 127");
+	dec_spare("\x1f", 1, 0, "", "decodes to 31");
+	dec_spare("\xff", 1, 0, "", "decodes to 255");
+	dec_spare("\x01", 1, 0, "", "decodes to 1");
+	n = encode(enc, two, 2, "\n");
+	enc[n - 1] = (char)(u8)(127 + (1 + 5) * 3);	/* line 1, byte 5: decodes to 127 */
+	dec_spare(enc, n, 0, "", "last byte decodes out of range");
+}
+
 /* str against the literal l and its length, with str on either side */
 static void pair(const char *str, const char *l)
 {
@@ -227,6 +305,7 @@ int main(void)
 
 	test_pqs();
 	test_trk();
+	test_dec();
 
 	if (fails) {
 		printf("eq-n-byte-test: %u of %u cases failed\n", fails, cases);
