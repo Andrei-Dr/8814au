@@ -2497,7 +2497,9 @@ uninstall:
 # The host checks; they need no kernel tree. Every tools/*/Makefile has a
 # check target: the host tests of the rules that can run off the target, and
 # tools/timer-teardown-audit, which fails when a timer, work, tasklet or NAPI
-# context has no stop on the teardown path. The first failure ends the run.
+# context has no stop on the teardown path, and tools/zero-length-array-audit,
+# which fails when a structure tail is declared "name[0]" instead of "name[]".
+# The first failure ends the run.
 HOST_CHECKS := $(sort $(dir $(wildcard tools/*/Makefile)))
 
 check:
