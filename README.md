@@ -186,7 +186,10 @@ a case are averaged. A difference smaller than the ranges is not a difference.
 | Monitor capture of a 10 s flood of 100-byte frames, frames received intact | 45,974 (45,239-46,524) | not determined (the frames arrived; the test tool's payload check failed on all of them, cause not established) | 0 (no frames received) | 46,059 (45,666-46,374) |
 
 - After association the regulatory domain read DE (the access point's country) for this fork, the baseline and
-  aircrack-ng, and stayed US for rtw88, in every run.
+  aircrack-ng, and stayed US for rtw88, in every run. In 3 further interleaved rounds of uploads only, rtw88 set to DE
+  uploaded at this fork's level (70.5 against 71.1 MB/s), the domain did not change this fork's transmit power, and this
+  fork lowered by 3 dB (`iw dev <if> set txpower fixed 1400`, rtw88's power under US on that channel) uploaded
+  80.8 MB/s against rtw88's 79.8 under US.
 - Setup: an x86-64 host runs each driver in a KVM guest (4 vCPUs, a non-debug kernel, gcc 14.2). QEMU passes the
   adapter through, and each driver moves it to USB 3 with its own option (`rtw_switch_usb_mode=1`; for rtw88
   `switch_usb_mode=1`); every run was at 5 Gbit/s. One access point on a 5 GHz DFS channel at 80 MHz, and a wired
