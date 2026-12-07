@@ -18,6 +18,16 @@
 #include <rtw_mp.h>
 #include "../../hal/phydm/phydm_precomp.h"
 
+/*
+ * The MP handlers copy their string argument into extra, a block the
+ * dispatcher sizes from the argument size of the private ioctl they are
+ * called through: at least 1024 bytes (IW_PRIV_TYPE_CHAR | 1024, the set
+ * size of SIOCIWFIRSTPRIV + 0x0E and 0x0F in rtw_private_args), and not
+ * always zeroed behind the string. A string of 1024 bytes or more is
+ * refused, so that it and its terminator stay inside the block.
+ */
+#define RTW_MP_SET_STR_MAX	1024
+
 
 #if defined(CONFIG_RTL8723B)
 	#include <rtw_bt_mp.h>
@@ -793,6 +803,8 @@ int rtw_mp_ctx(struct net_device *dev,
 		return 0;
 	}
 
+	if (wrqu->length >= RTW_MP_SET_STR_MAX)
+		return -E2BIG;
 	if (copy_from_user(extra, wrqu->pointer, wrqu->length))
 		return -EFAULT;
 
@@ -1253,6 +1265,8 @@ int rtw_mp_thermal(struct net_device *dev,
 	ther_path_addr[0] = EEPROM_THERMAL_METER_8814B;
 #endif
 
+	if (wrqu->length >= RTW_MP_SET_STR_MAX)
+		return -E2BIG;
 	if (copy_from_user(extra, wrqu->pointer, wrqu->length))
 		return -EFAULT;
 
@@ -1599,6 +1613,8 @@ int rtw_mp_dpk(struct net_device *dev,
 	u8 ips_mode = IPS_NUM; /* init invalid value */
 	u8 lps_mode = PS_MODE_NUM; /* init invalid value */
 
+	if (wrqu->data.length >= RTW_MP_SET_STR_MAX)
+		return -E2BIG;
 	if (copy_from_user(extra, wrqu->data.pointer, wrqu->data.length))
 		return -EFAULT;
 
@@ -1649,6 +1665,8 @@ int rtw_mp_getver(struct net_device *dev,
 
 	pmp_priv = &padapter->mppriv;
 
+	if (wrqu->data.length >= RTW_MP_SET_STR_MAX)
+		return -E2BIG;
 	if (copy_from_user(extra, wrqu->data.pointer, wrqu->data.length))
 		return -EFAULT;
 
@@ -1670,6 +1688,8 @@ int rtw_mp_mon(struct net_device *dev,
 	int bstart = 1, bstop = 1;
 
 	networkType = Ndis802_11Infrastructure;
+	if (wrqu->data.length >= RTW_MP_SET_STR_MAX)
+		return -E2BIG;
 	if (copy_from_user(extra, wrqu->data.pointer, wrqu->data.length))
 		return -EFAULT;
 
@@ -1811,6 +1831,8 @@ int rtw_mp_tx(struct net_device *dev,
 #endif
 	u16 antenna = 0;
 
+	if (wrqu->data.length >= RTW_MP_SET_STR_MAX)
+		return -E2BIG;
 	if (copy_from_user(extra, wrqu->data.pointer, wrqu->data.length))
 		return -EFAULT;
 	RTW_INFO("extra = %s\n", extra);
@@ -2130,6 +2152,8 @@ int rtw_mp_rx(struct net_device *dev,
 	u16 antenna = 0;
 	u8 bStartRx = 0;
 
+	if (wrqu->data.length >= RTW_MP_SET_STR_MAX)
+		return -E2BIG;
 	if (copy_from_user(extra, wrqu->data.pointer, wrqu->data.length))
 		return -EFAULT;
 
@@ -2249,6 +2273,8 @@ int rtw_mp_hwtx(struct net_device *dev,
 	PMPT_CONTEXT		pMptCtx = &(padapter->mppriv.mpt_ctx);
 
 #if defined(CONFIG_RTL8814A) || defined(CONFIG_RTL8821B) || defined(CONFIG_RTL8822B) || defined(CONFIG_RTL8821C) || defined(CONFIG_RTL8822C)
+	if (wrqu->data.length >= RTW_MP_SET_STR_MAX)
+		return -E2BIG;
 	if (copy_from_user(extra, wrqu->data.pointer, wrqu->data.length))
 		return -EFAULT;
 	*(extra + wrqu->data.length) = '\0';
@@ -2279,6 +2305,8 @@ int rtw_mp_pwrlmt(struct net_device *dev,
 	struct registry_priv  *registry_par = &padapter->registrypriv;
 	u8 pwrlimtstat = 0;
 
+	if (wrqu->data.length >= RTW_MP_SET_STR_MAX)
+		return -E2BIG;
 	if (copy_from_user(extra, wrqu->data.pointer, wrqu->data.length))
 		return -EFAULT;
 
@@ -2308,6 +2336,8 @@ int rtw_mp_pwrbyrate(struct net_device *dev,
 {
 	PADAPTER padapter = rtw_netdev_priv(dev);
 
+	if (wrqu->data.length >= RTW_MP_SET_STR_MAX)
+		return -E2BIG;
 	if (copy_from_user(extra, wrqu->data.pointer, wrqu->data.length))
 		return -EFAULT;
 
@@ -2338,6 +2368,8 @@ int rtw_mp_dpk_track(struct net_device *dev,
 	struct dm_struct		*pDM_Odm = &pHalData->odmpriv;
 
 
+	if (wrqu->data.length >= RTW_MP_SET_STR_MAX)
+		return -E2BIG;
 	if (copy_from_user(extra, wrqu->data.pointer, wrqu->data.length))
 		return -EFAULT;
 
@@ -2356,15 +2388,6 @@ int rtw_mp_dpk_track(struct net_device *dev,
 	return 0;
 }
 
-
-/*
- * The efuse mask and map handlers take a path. Their string arrives in a
- * block of at least the set size of the private ioctl they are called
- * through (IW_PRIV_TYPE_CHAR | 1024, SIOCIWFIRSTPRIV + 0x0E in
- * rtw_private_args), and not always zeroed behind its length: a string of
- * that length leaves no byte for its terminator.
- */
-#define RTW_MP_SET_STR_MAX	1024
 
 int rtw_bt_efuse_mask_file(struct net_device *dev,
 			struct iw_request_info *info,
@@ -2838,6 +2861,8 @@ int rtw_mp_SetBT(struct net_device *dev,
 	u32 i = 0, ii = 0, jj = 0, kk = 0, cnts = 0, status = 0;
 	PRT_MP_FIRMWARE pBTFirmware = NULL;
 
+	if (wrqu->data.length >= RTW_MP_SET_STR_MAX)
+		return -E2BIG;
 	if (copy_from_user(extra, wrqu->data.pointer, wrqu->data.length))
 		return -EFAULT;
 
