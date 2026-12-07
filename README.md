@@ -14,7 +14,7 @@ for which kernels the build is verified on.
 
 <!-- glance:begin -->
 
-Measured on the Raspberry Pi 1 named above: one core and USB 2, with its CPU the limit in every download test, so more MB/s there is also less CPU per MB. USB 3 is measured once, outside these tables: main at b5fca7c in a KVM guest (Linux 7.3 with KASAN, 4 vCPUs) on an x86 host, with the adapter passed through at 5 Gbit/s and a 1300 Mbit/s 5 GHz link, downloaded 40.6 to 41.2 MB/s and uploaded 151 to 180 Mbit/s in three 20 s rounds each; what limited those numbers was not measured.
+Measured on the Raspberry Pi 1 named above: one core and USB 2, with its CPU the limit in every download test, so more MB/s there is also less CPU per MB. USB 3 is measured outside these tables: in the four-driver comparison under Compared with other drivers (non-debug 6.18 and 6.14 guests), and once at b5fca7c in a KVM guest (Linux 7.3 with KASAN, 4 vCPUs) on an x86 host, with the adapter passed through at 5 Gbit/s and a 1300 Mbit/s 5 GHz link, downloaded 40.6 to 41.2 MB/s and uploaded 151 to 180 Mbit/s in three 20 s rounds each; what limited those numbers was not measured.
 
 **Current main (fcedad2, 2026-12-07)**
 
@@ -46,7 +46,7 @@ One bar per landing on main, oldest first: the landed tip's own HTTP download wi
 | Monitor capture | RX aggregation up to 48K (as above), tcpdump under a downlink flood | 98.4% CPU; 11,955-20,308 drops | 90.9% CPU; 333-3,725 drops | -7.5 points CPU; 11.5x fewer drops | 3 interleaved rounds, 20 s tcpdump capture under a downlink flood; frames/s are set by the flood |
 | Idle latency | RX aggregation switched off while the link is idle, back on with traffic | 4.46 ms min; 6.30 ms avg; 24.71 MB/s download | 1.83 ms min; 3.88 ms avg; 24.78 MB/s download | -2.6 ms min; -2.4 ms avg; +0.3% download | 3 interleaved rounds, 40 pings after 10 s of quiet; the Before is the 48K build; measured before its review fixes |
 
-Each row compares a build with the change against the same tree without it, on the same rig in the same session, or one build with the change switched off and on where the Evidence says so; a cross-driver comparison will follow.
+Each row compares a build with the change against the same tree without it, on the same rig in the same session, or one build with the change switched off and on where the Evidence says so; the cross-driver comparison is under Compared with other drivers.
 
 ```mermaid
 xychart-beta
@@ -128,6 +128,77 @@ Every measured change on the main branch that the test log compares within one s
 
 <!-- cmp:begin -->
 <!-- cmp:end -->
+
+## Compared with other drivers
+
+### x86 KVM guest, USB 3 passthrough
+
+The same ALFA AWUS1900 with four drivers, measured on 2026-12-07 in one session of 3 interleaved rounds:
+
+| Arm | Driver | Version measured | Guest kernel |
+|:---|:---|:---|:---|
+| This fork | this repository, main | `9cd3804` | 6.18.67 |
+| Baseline | morrownr/8814au, the commit this fork branched from | `1840d7b` | 6.18.67 |
+| rtw88 | lwfinger/rtw88, the out-of-tree mac80211 driver (five modules) | `f1dd7c3a5b87` | 6.18.67 |
+| aircrack-ng | aircrack-ng/rtl8812au, branch v5.6.4.2 | `734485506a30` | 6.14.11, `CONFIG_WERROR` off |
+
+None of the guest kernels tried (6.14, 6.18 and 7.3) builds all four unmodified: aircrack-ng v5.6.4.2 does not build
+on 6.18 (it stops at its own headers, which its Makefile adds through `EXTRA_CFLAGS`), and the baseline does not build
+on 6.14 (its cfg80211 callbacks do not match that kernel's prototypes). So aircrack-ng ran on 6.14.11 and the other three on 6.18.67; read the aircrack-ng
+column, its CPU cells most of all, as measured on another kernel. Every tree was built in the guest with its own
+Makefile and no source change.
+
+Each cell is the mean of the 3 rounds with the lowest and highest round in brackets; within a round, the two windows of
+a case are averaged. A difference smaller than the ranges is not a difference.
+
+| Metric | This fork (6.18.67) | Baseline (6.18.67) | rtw88 (6.18.67) | aircrack-ng (6.14.11) |
+|:---|:---|:---|:---|:---|
+| **Throughput** | | | | |
+| Download with a sha256 check (150 MB file), MB/s | 62.1 (57.0-65.5) | 66.0 (61.9-70.0) | 52.5 (50.1-56.7) | 63.4 (62.1-65.1) |
+| Download, 20 s, MB/s | 67.3 (64.8-71.7) | 68.5 (63.4-77.6) | 63.1 (62.0-64.6) | 66.8 (65.9-67.5) |
+| Upload, 20 s, MB/s received by the server | 66.4 (61.7-72.6) | 66.7 (60.8-72.4) | 71.8 (70.2-74.8) | 44.7 (40.8-47.6) |
+| **Latency** | | | | |
+| Ping idle, p50, ms | 2.9 (2.6-3.0) | 2.6 (2.6-2.6) | 3.2 (3.2-3.3) | 2.6 (2.6-2.7) |
+| Ping idle, p99, ms | 4.2 (3.9-4.4) | 3.8 (3.7-3.9) | 11.8 (10.4-14.4) | 3.8 (3.5-4.0) |
+| Ping beside a download, p50, ms | 28.2 (17.2-33.9) | 25.8 (15.5-39.1) | 27.7 (16.5-37.5) | 31.5 (23.2-39.4) |
+| Ping beside a download, p99, ms | 62.5 (58.4-66.1) | 58.0 (49.6-73.7) | 73.1 (62.1-83.2) | 65.6 (58.1-71.1) |
+| Ping loss beside a download, % | 0.2 (0.0-0.5) | 0.0 (0.0-0.0) | 0.0 (0.0-0.0) | 0.0 (0.0-0.0) |
+| Association, s | 4.6 (4.5-4.7) | 4.5 (4.4-4.5) | 4.6 (4.6-4.6) | 4.0 (4.0-4.1) |
+| **Resource use** | | | | |
+| Guest CPU busy during the 20 s download, % of 4 vCPUs | 9.2 (8.2-10.3) | 9.9 (8.6-11.2) | 15.0 (14.6-15.3) | 7.0 (6.7-7.5) |
+| CPU per MB downloaded, core-ms | 5.0 (4.6-5.3) | 5.3 (4.9-5.8) | 9.2 (9.1-9.4) | 3.8 (3.6-4.0) |
+| CPU per MB uploaded, core-ms | 1.2 (1.1-1.3) | 1.1 (1.1-1.1) | 4.4 (4.3-4.5) | 1.2 (1.1-1.3) |
+| CPU busy while associated and idle, % of 4 vCPUs | 0.8 (0.7-0.8) | 0.7 (0.7-0.8) | 0.7 (0.7-0.7) | 0.7 (0.6-0.7) |
+| Loaded module size, KiB | 2936 | 2940 | 612 (five modules; the kernel's mac80211 not counted) | 2720 |
+| **Stability** | | | | |
+| Reconnects completed | 30 of 30 | 30 of 30 | 30 of 30 | 30 of 30 |
+| Slowest of 10 reconnects, s | 4.5 (4.5-4.5) | 10.8 (9.4-13.6) | 4.6 (4.6-4.6) | 9.6 (9.5-9.6) |
+| Kernel warnings | none in 3 runs | 1 in each run, when the monitor channel is set | none in 3 runs | 2 in each run, at unload |
+| **Monitor mode and injection** | | | | |
+| Monitor mode on a set channel | 3 of 3 | 0 of 3 (reports no channel after the set) | 3 of 3 | 3 of 3 |
+| Injection rate and accuracy | not yet measured | not yet measured | not yet measured | not yet measured |
+
+- Setup: an x86-64 host runs each driver in a KVM guest (4 vCPUs, a non-debug kernel, gcc 14.2). QEMU passes the
+  adapter through, and each driver moves it to USB 3 with its own option (`rtw_switch_usb_mode=1`; for rtw88
+  `switch_usb_mode=1`); every run was at 5 Gbit/s. One access point on a 5 GHz DFS channel at 80 MHz, and a wired
+  server on gigabit Ethernet. The round order was this fork, baseline, rtw88, aircrack-ng, then reversed, then forward
+  again.
+- A run loads the driver, scans and associates, downloads a 150 MB file twice with a sha256 check (all 24 matched), runs
+  two 20 s downloads and two 20 s uploads, pings 200 times at 5 per second idle and 200 times beside a download, makes
+  10 reconnects, puts the interface in monitor mode on a set channel, unloads the driver and counts the kernel log's
+  warnings. MB/s is 10^6 bytes per second.
+- CPU is the whole guest's busy time (driver, network stack, the HTTP client and the hash), summed over the 4 vCPUs;
+  core-ms per MB is that busy time divided by the bytes moved.
+- Load time is not compared: the guest sometimes has to re-attach the adapter after its switch to USB 3, which adds
+  about 11 s to that load.
+- The CPU is not the limit here (about 10% of the 4 vCPUs during a download), and all four drivers average 63 to
+  69 MB/s in the 20 s downloads; what limits them (the link, the access point or the passthrough) was not measured.
+  This fork and the baseline are level in throughput and CPU within these ranges. rtw88 uses nearly twice this fork's
+  CPU per MB downloaded and over three times per MB uploaded, and its idle p99 ping is about 12 ms against about 4 ms
+  for the others. aircrack-ng uploads about a third less than the others. This fork and rtw88 finish their slowest
+  reconnect in about 4.5 s, the baseline and aircrack-ng in about 10.
+- Injection rate and accuracy need a second radio as a witness; in this session it did not come up in its guest, so
+  there are no injection numbers yet.
 
 ## What this fork changes
 
@@ -247,7 +318,8 @@ Every measured change on the main branch that the test log compares within one s
 - gcc builds of this tree are verified, 0 errors and 0 warnings, on RHEL 8.10 (4.18, gcc 8.5), RHEL 9.9 (5.14,
   gcc 11.5), Ubuntu 24.04's 6.8 and the Raspberry Pi's 6.1, and compile-only (no `Module.symvers`) on mainline 5.4,
   5.10, 5.15, 6.1, 6.6, 6.12, 6.14, 6.16, 6.18, 6.19, 7.2 and 7.3. Other RHEL 8/9 minor releases and mainline versions
-  in between are not tested. Hardware testing covers only the Raspberry Pi's 6.1.
+  in between are not tested. Hardware testing covers the Raspberry Pi's 6.1 and x86 KVM guests with the adapter passed
+  through at USB 3 (mainline 6.18, and 7.3 with KASAN or kCFI).
 - clang (18, on 6.18) builds of this tree are verified with `CONFIG_CFI`, 0 errors and 0 warnings, also with warnings
   as errors (a kernel built with `CONFIG_WERROR`). That is a compile-time check, and a cast through `void *` hides a
   callback's type from it. The timer, work, tasklet and command-thread callbacks are therefore registered through
@@ -598,7 +670,8 @@ If roaming instability appears after driver upgrades, test pinning BSSID for the
 ## Tested Distributions
 
 This fork's own testing is listed under [Known limitations](#known-limitations): gcc builds on RHEL 8.10 and 9.9,
-Ubuntu 24.04 and mainline 5.4 to 7.3, clang 18 builds on 6.18, and hardware tests on the Raspberry Pi's 6.1 only.
+Ubuntu 24.04 and mainline 5.4 to 7.3, clang 18 builds on 6.18, and hardware tests on the Raspberry Pi's 6.1 and in x86
+KVM guests on mainline 6.18 and 7.3.
 
 <details>
 <summary><b>Distributions reported for the upstream driver</b> (morrownr/8814au's list, not retested on this fork)</summary>
