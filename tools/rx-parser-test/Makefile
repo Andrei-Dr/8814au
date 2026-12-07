@@ -65,7 +65,7 @@ key-sites:
 # pairwise key is replaced, and tells a replacement by the key state as it is
 # before the hand-over changes it: fragments of two keys are never joined.
 wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c br_sites.awk
-	@awk -v want=2 -f br_sites.awk $(CORE)/rtw_br_ext.c
+	@awk -v want=3 -f br_sites.awk $(CORE)/rtw_br_ext.c
 	@awk '/^sint validate_recv_ctrl_frame\(/ { p = 1 } \
 	     p && /^\trtw_rx_ctrl_frame_peer\(pframe, peer\);/ { h = 1 } \
 	     p && /rtw_get_stainfo\(/ { n++; if (!h || $$0 !~ /rtw_get_stainfo\(pstapriv, peer\);/) bad = 1 } \

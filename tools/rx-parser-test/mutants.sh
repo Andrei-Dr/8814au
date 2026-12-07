@@ -436,6 +436,14 @@ mutant "br: an ARP protocol address of another length taken" rtw_br_frame.h \
 	's/arp\[4\] == 6 && arp\[5\] == 4;/arp[4] == 6;/'
 mutant "br: an ARP packet of another protocol taken" rtw_br_frame.h \
 	's/\t       arp\[2\] == 0x08 && arp\[3\] == 0x00 &&\t\/\* protocol: IPv4 \*\/\n//'
+mutant "br: an IPv4 header in fewer than 20 bytes taken" rtw_br_frame.h \
+	's/\tif \(n < RTW_IPV4_HDR_MIN_LEN\)\n\t\treturn -1;\n//'
+mutant "br: an IPv4 header shorter than 20 bytes taken" rtw_br_frame.h \
+	's/if \(len < RTW_IPV4_HDR_MIN_LEN \|\| len > n\)/if (len > n)/'
+mutant "br: an IPv4 header longer than the frame taken" rtw_br_frame.h \
+	's/if \(len < RTW_IPV4_HDR_MIN_LEN \|\| len > n\)/if (len < RTW_IPV4_HDR_MIN_LEN)/'
+mutant "br: an IPv4 header one byte longer than the frame taken" rtw_br_frame.h \
+	's/if \(len < RTW_IPV4_HDR_MIN_LEN \|\| len > n\)/if (len < RTW_IPV4_HDR_MIN_LEN || len > n + 1)/'
 mutant "attributes: header not required" $I \
 	's/\tif \(it->remain < hdr\)\n\t\treturn 0;\n//'
 mutant "attributes: length not checked against the buffer" $I \

@@ -30,4 +30,24 @@ static inline int rtw_arp_eth_ipv4_ok(const u8 *arp, u32 n)
 	       arp[4] == 6 && arp[5] == 4;
 }
 
+#define RTW_IPV4_HDR_MIN_LEN	20
+
+/*
+ * The length of the IPv4 header at iph when the n bytes there hold it
+ * whole; else -1. The header length is the sender's nibble: the addresses
+ * are read from the first 20 bytes and whatever follows the header is
+ * found by this length.
+ */
+static inline int rtw_ipv4_hdr_len(const u8 *iph, u32 n)
+{
+	u32 len;
+
+	if (n < RTW_IPV4_HDR_MIN_LEN)
+		return -1;
+	len = (u32)(iph[0] & 0x0f) * 4;
+	if (len < RTW_IPV4_HDR_MIN_LEN || len > n)
+		return -1;
+	return (int)len;
+}
+
 #endif /* __RTW_BR_FRAME_H__ */

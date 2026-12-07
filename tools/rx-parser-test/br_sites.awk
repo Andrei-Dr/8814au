@@ -9,6 +9,7 @@
 # branches that must do so.
 /^int nat25_db_handle\(/ { f = 1 }
 f && /^}/ { f = 0 }
+f && /protocol == __constant_htons\(ETH_P_IP\)\)/ { helper = "rtw_ipv4_hdr_len"; seen = 0 }
 f && /protocol == __constant_htons\(ETH_P_ARP\)\)/ { helper = "rtw_arp_eth_ipv4_ok"; seen = 0 }
 f && /protocol == __constant_htons\(ETH_P_PPP_DISC\)\)/ { helper = "rtw_pppoe_payload_len"; seen = 0 }
 f && /protocol == __constant_htons\(0x888e\)\)/ { helper = "" }

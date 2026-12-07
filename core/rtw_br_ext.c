@@ -751,7 +751,12 @@ int nat25_db_handle(_adapter *priv, struct sk_buff *skb, int method)
 	if (protocol == __constant_htons(ETH_P_IP)) {
 		struct iphdr *iph = (struct iphdr *)(skb->data + ETH_HLEN);
 
-		if (((unsigned char *)(iph) + (iph->ihl << 2)) >= (skb->data + ETH_HLEN + skb->len)) {
+		/*
+		 * The addresses are read from the header below, which the
+		 * frame has to hold whole, with the length it states.
+		 */
+		if (skb->len < ETH_HLEN ||
+		    rtw_ipv4_hdr_len((unsigned char *)iph, skb->len - ETH_HLEN) < 0) {
 			DEBUG_WARN("NAT25: malformed IP packet !\n");
 			return -1;
 		}

@@ -51,9 +51,38 @@ static void test_arp(void)
 	CHECK(!arp_ok(pkt, 46), "arp: a protocol that is not IPv4");
 }
 
+/* rtw_ipv4_hdr_len() on a header that states ihl words, in a block of exactly n bytes */
+static int ipv4_len(u32 ihl, u32 n)
+{
+	u8 hdr[80] = { 0 };
+	u8 *b;
+	int r;
+
+	hdr[0] = (u8)(0x40 | ihl);
+	b = t_exact(hdr, n);
+	r = rtw_ipv4_hdr_len(b, n);
+	t_exact_free(b, n);
+	return r;
+}
+
+static void test_ipv4(void)
+{
+	u32 ihl, n;
+
+	CHECK(ipv4_len(5, 20) == 20, "ipv4: a header that ends the frame");
+	CHECK(ipv4_len(5, 60) == 20, "ipv4: a header and its payload");
+	CHECK(ipv4_len(15, 60) == 60, "ipv4: the longest header");
+	/* every header length against every frame length */
+	for (ihl = 0; ihl < 16; ihl++)
+		for (n = 0; n <= 64; n++)
+			CHECK(ipv4_len(ihl, n) == (ihl >= 5 && n >= ihl * 4 ? (int)ihl * 4 : -1),
+			      "ipv4: a header of %u words in %u bytes", ihl, n);
+}
+
 void test_br(unsigned long iters, u64 seed)
 {
 	(void)iters;
 	(void)seed;
 	test_arp();
+	test_ipv4();
 }
