@@ -4777,6 +4777,11 @@ phy_ParseBBPgParaFile(
 							goto exit;
 						}
 
+						/* "#[2.4G][A]#": a label that ends at its band names no path */
+						if (szLine[index - 1] == '\0' || szLine[index] == '\0') {
+							RTW_ERR("No RF path in label %s in PHY_REG_PG.txt\n", szLine);
+							goto exit;
+						}
 						rf_path = szLine[index] - 'A';
 						if (DBG_TXPWR_BY_RATE_FILE_PARSE)
 							RTW_INFO(" Table label Band %d, RfPath %d\n", band, rf_path );
@@ -4794,8 +4799,13 @@ phy_ParseBBPgParaFile(
 							goto exit;
 						}
 
-						while (szLine[index] != ']')
+						while (szLine[index] != ']') {
+							if (szLine[index] == '\0') {
+								RTW_ERR("Invalid row in PHY_REG_PG.txt: no ']' in %s\n", szLine);
+								goto exit;
+							}
 							++index;
+						}
 						++index;/* skip ] */
 
 						/* Get 2nd hex value as register offset. */
