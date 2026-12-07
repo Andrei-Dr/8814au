@@ -4709,7 +4709,8 @@ ssize_t proc_set_phydm_cmd(struct file *file, const char __user *buffer, size_t 
 	if (count < 1)
 		return -EFAULT;
 
-	if (count > sizeof(tmp))
+	/* phydm_cmd() splits the words of a string: keep its terminator */
+	if (count > sizeof(tmp) - 1)
 		return -EFAULT;
 
 	if (buffer && !copy_from_user(tmp, buffer, count)) {

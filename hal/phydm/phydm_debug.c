@@ -5483,8 +5483,15 @@ s32 phydm_cmd(struct dm_struct *dm, char *input, u32 in_len, u8 flag,
 	do {
 		token = strsep(&input, ", ");
 		if (token) {
-			if (strlen(token) <= MAX_ARGV)
+			/*
+			 * a word that does not fit with its terminator is
+			 * taken as an empty one, not left as whatever the
+			 * stack held
+			 */
+			if (strlen(token) < MAX_ARGV)
 				strcpy(argv[argc], token);
+			else
+				argv[argc][0] = '\0';
 
 			argc++;
 		} else {
@@ -5492,7 +5499,8 @@ s32 phydm_cmd(struct dm_struct *dm, char *input, u32 in_len, u8 flag,
 		}
 	} while (argc < MAX_ARGC);
 
-	if (argc == 1)
+	/* a single word ends with the newline of the write: cut it */
+	if (argc == 1 && argv[0][0] != '\0')
 		argv[0][strlen(argv[0]) - 1] = '\0';
 
 	phydm_cmd_parser(dm, argv, argc, flag, output, out_len);
