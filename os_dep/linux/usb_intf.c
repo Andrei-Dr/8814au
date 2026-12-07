@@ -18,6 +18,7 @@
 #include <hal_data.h>
 
 #include <platform_ops.h>
+#include <rtw_usb_teardown.h>
 
 #ifndef CONFIG_USB_HCI
 #error "CONFIG_USB_HCI shall be on!\n"
@@ -1608,10 +1609,13 @@ static void rtw_dev_remove(struct usb_interface *pusb_intf)
 	/* TODO: use rtw_os_ndevs_deinit instead at the first stage of driver's dev deinit function */
 	rtw_os_ndevs_unregister(dvobj);
 
-	if (usb_drv.drv_registered == _TRUE) {
-		/* RTW_INFO("r871xu_dev_remove():padapter->bSurpriseRemoved == _TRUE\n"); */
+	/*
+	 * Module unload and a driver unbind leave the device there: the
+	 * hardware is powered down below. Anything else (unplug,
+	 * de-authorization) is a device that went away: no register I/O.
+	 */
+	if (!rtw_usb_teardown_is_ours(dvobj))
 		rtw_set_surprise_removed(padapter);
-	}
 	/*else
 	{
 
@@ -1705,6 +1709,22 @@ exit:
 int rtw_usb_drv_unloading(void)
 {
 	return READ_ONCE(usb_drv.drv_registered) == _FALSE;
+}
+
+/*
+ * The fields are the USB core's, written under the device lock; a URB
+ * completion reads them without it. The core sets them before it disables
+ * the endpoints (usb_unbind_interface(), usb_disable_device()), so a
+ * completion that fails because of the teardown finds them set.
+ */
+bool rtw_usb_teardown_is_ours(struct dvobj_priv *dvobj)
+{
+	struct usb_interface *intf = dvobj->pusbintf;
+
+	return rtw_usb_teardown_ours(rtw_usb_drv_unloading(),
+				     READ_ONCE(intf->condition) == USB_INTERFACE_UNBINDING,
+				     intf->unregistering,
+				     READ_ONCE(dvobj->pusbdev->state) == USB_STATE_NOTATTACHED);
 }
 
 static void __exit rtw_drv_halt(void)

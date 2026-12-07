@@ -1167,11 +1167,12 @@ recv_buf_hook:
 	case -ENOENT:
 		/*
 		 * Device gone or endpoint disabled, possibly only for a reset.
-		 * On module unload usb_deregister() disables the endpoints while
-		 * completed URBs still resubmit: expected, not logged.
+		 * On module unload and on a driver unbind the USB core disables
+		 * the endpoints while completed URBs still resubmit: expected,
+		 * not logged.
 		 */
 		usb_rx_urb_park_slow(adapter, precvbuf,
-				     rtw_usb_drv_unloading() ? NULL :
+				     rtw_usb_teardown_is_ours(adapter_to_dvobj(adapter)) ? NULL :
 				     "submit refused, endpoint unavailable, slot parked", err);
 		return RTW_RX_URB_PARKED;
 	case -EPIPE:
@@ -1228,13 +1229,15 @@ static void usb_rx_urb_error(_adapter *padapter, struct recv_buf *precvbuf, int 
 	case -ENODEV:
 		/*
 		 * The device or the host controller is going away: stop as before.
-		 * On module unload usb_deregister() disables the endpoints, which
-		 * completes these URBs with -ESHUTDOWN before dev_remove runs: our
-		 * own teardown, not logged. Anything else keeps its warning.
+		 * On module unload and on a driver unbind the USB core disables
+		 * the endpoints, which completes these URBs with -ESHUTDOWN before
+		 * dev_remove runs: our own teardown, not logged. Anything else
+		 * (unplug, de-authorization) keeps its warning.
 		 */
 		rtw_set_drv_stopped(padapter);
 		usb_rx_urb_park_slow(padapter, precvbuf,
-				     rtw_usb_drv_unloading() ? NULL : "device gone, RX stopped", status);
+				     rtw_usb_teardown_is_ours(adapter_to_dvobj(padapter)) ? NULL :
+				     "device gone, RX stopped", status);
 		return;
 	case -EPIPE:
 		usb_rx_urb_halt(padapter, precvbuf, status);

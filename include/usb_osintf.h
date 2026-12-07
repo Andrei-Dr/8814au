@@ -29,5 +29,13 @@ u8 usbvendorrequest(struct dvobj_priv *pdvobjpriv, RT_USB_BREQUEST brequest, RT_
  */
 int rtw_usb_drv_unloading(void);
 
+/*
+ * True when the teardown under way is our own side's: module unload or a
+ * driver unbind with the device still there (rtw_usb_teardown_ours() has the
+ * table). The RX URB failures it causes are expected, and disconnect() can
+ * still power the hardware down. Any context.
+ */
+bool rtw_usb_teardown_is_ours(struct dvobj_priv *dvobj);
+
 
 #endif
