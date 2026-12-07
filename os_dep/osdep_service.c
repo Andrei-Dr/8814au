@@ -2250,7 +2250,7 @@ static int isFileReadable(const char *path, u32 *sz)
 		#endif
 
 		if (1 != readFile(fp, &buf, 1))
-			ret = PTR_ERR(fp);
+			ret = -EIO;
 
 		if (ret == 0 && sz) {
 			#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 19, 0))
