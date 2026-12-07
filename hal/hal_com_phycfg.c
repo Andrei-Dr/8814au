@@ -4262,6 +4262,31 @@ post_hdl:
 exit:
 	return ret;
 }
+
+/*
+ * A build whose default is to apply the regulatory power limit tables, or to
+ * do as the adapter's EEPROM says, on an adapter that ends up without them:
+ * turned off (options 8814au rtw_tx_pwr_lmt_enable=0), left off by the
+ * EEPROM under 2, a value that selects nothing, or a table that did not
+ * load. Nothing in the driver keeps the TX power under a regulatory limit
+ * then, and the user is told so, once per adapter. Through the kernel's own
+ * warning level: the driver's log level hides its warnings by default. A
+ * build whose own default is off says nothing.
+ */
+static void phy_txpwr_limit_off_warn(_adapter *adapter)
+{
+#if CONFIG_TXPWR_LIMIT_EN
+	HAL_DATA_TYPE *hal_data = GET_HAL_DATA(adapter);
+
+	if (hal_data->txpwr_limit_loaded || hal_data->txpwr_limit_off_warned)
+		return;
+	hal_data->txpwr_limit_off_warned = 1;
+	dev_warn(dvobj_to_dev(adapter_to_dvobj(adapter)),
+		 "no regulatory TX power limit is applied (rtw_tx_pwr_lmt_enable=%u). "
+		 "Keeping the transmit power within the limits that apply where you are is your responsibility.\n",
+		 adapter_to_regsty(adapter)->RegEnableTxPowerLimit);
+#endif
+}
 #endif /* CONFIG_TXPWR_LIMIT */
 
 void phy_load_tx_power_ext_info(_adapter *adapter, u8 chk_file)
@@ -4282,6 +4307,7 @@ void phy_load_tx_power_ext_info(_adapter *adapter, u8 chk_file)
 #if CONFIG_TXPWR_LIMIT
 	if (phy_is_tx_power_limit_needed(adapter))
 		phy_load_tx_power_limit(adapter, chk_file);
+	phy_txpwr_limit_off_warn(adapter);
 #endif
 }
 

@@ -536,6 +536,7 @@ typedef struct hal_com_data {
 	u8	txpwr_by_rate_from_file:1;
 	u8	txpwr_limit_loaded:1;
 	u8	txpwr_limit_from_file:1;
+	u8	txpwr_limit_off_warned:1;	/* the user was told that no regulatory limit is applied */
 	u8	rf_power_tracking_type;
 	/* the user's TX power request (cfg80211 set_tx_power); written under setch_mutex */
 	struct rtw_txpwr_user txpwr_user;
