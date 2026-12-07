@@ -3212,6 +3212,10 @@ static int rtw_wx_set_enc_ext(struct net_device *dev,
 	struct iw_encode_ext *pext = (struct iw_encode_ext *)extra;
 	int ret = 0;
 
+	/* the key is copied from behind the iw_encode_ext: it must be inside what was handed over */
+	if (pencoding->length < sizeof(*pext) || pext->key_len > pencoding->length - sizeof(*pext))
+		return -EINVAL;
+
 	param_len = sizeof(struct ieee_param) + pext->key_len;
 	param = (struct ieee_param *)rtw_malloc(param_len);
 	if (param == NULL)
