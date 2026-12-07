@@ -530,6 +530,15 @@ static inline u32 rtw_wep_key_len(u32 key_len)
 	return key_len <= 5 ? 5 : 13;
 }
 
+/*
+ * Whether a set-key call hands over every byte the slots of its cipher take:
+ * a TKIP key carries the TX and the RX MIC key behind its 16 key bytes.
+ */
+static inline bool rtw_key_len_covers(const char *alg, u32 key_len)
+{
+	return strcmp(alg, "TKIP") != 0 || key_len >= 32;
+}
+
 /* whether a pairwise set-key call names a cipher the slot takes, or "none" */
 static inline bool rtw_key_alg_pairwise(const char *alg)
 {

@@ -97,6 +97,23 @@ static void test_wep_key_len(void)
 	CHECK(rtw_wep_key_len(0xffffffffu) == 13, "a key of 2^32 - 1 bytes");
 }
 
+/* a TKIP key is taken only with the two MIC keys the set-key paths copy from behind its 16 key bytes */
+static void test_key_len_covers(void)
+{
+	u32 len;
+
+	for (len = 0; len <= 0x10000; len++)
+		CHECK(rtw_key_len_covers("TKIP", len) == (len >= 32), "a TKIP key of %u bytes", len);
+	CHECK(rtw_key_len_covers("TKIP", 0xffffffffu), "a TKIP key of 2^32 - 1 bytes");
+	/* the other ciphers copy no more than the length they name */
+	CHECK(rtw_key_len_covers("CCMP", 16), "CCMP");
+	CHECK(rtw_key_len_covers("CCMP", 0), "CCMP, no bytes");
+	CHECK(rtw_key_len_covers("WEP", 1), "WEP");
+	CHECK(rtw_key_len_covers("BIP", 16), "BIP");
+	CHECK(rtw_key_len_covers("none", 0), "none");
+	CHECK(rtw_key_len_covers("tkip", 0), "lower case names no cipher");
+}
+
 static void test_pairwise(void)
 {
 	struct sta_info sta;
@@ -426,6 +443,7 @@ void test_keys(void)
 {
 	test_alg_cipher();
 	test_wep_key_len();
+	test_key_len_covers();
 	test_pairwise();
 	test_group();
 	test_bip();

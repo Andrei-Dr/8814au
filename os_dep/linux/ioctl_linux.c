@@ -893,6 +893,12 @@ static int wpa_set_encryption(struct net_device *dev, struct ieee_param *param, 
 		goto exit;
 	}
 
+	/* a TKIP key is copied with the two MIC keys behind its 16 key bytes */
+	if (!rtw_key_len_covers(param->u.crypt.alg, param->u.crypt.key_len)) {
+		ret = -EINVAL;
+		goto exit;
+	}
+
 	if (param->sta_addr[0] == 0xff && param->sta_addr[1] == 0xff &&
 	    param->sta_addr[2] == 0xff && param->sta_addr[3] == 0xff &&
 	    param->sta_addr[4] == 0xff && param->sta_addr[5] == 0xff) {
@@ -6941,6 +6947,12 @@ static int rtw_set_encryption(struct net_device *dev, struct ieee_param *param, 
 	/* if (param_len !=  (u32) ((u8 *) param->u.crypt.key - (u8 *) param) + param->u.crypt.key_len) */
 	if (param_len !=  sizeof(struct ieee_param) + param->u.crypt.key_len) {
 		ret =  -EINVAL;
+		goto exit;
+	}
+
+	/* a TKIP key is copied with the two MIC keys behind its 16 key bytes */
+	if (!rtw_key_len_covers(param->u.crypt.alg, param->u.crypt.key_len)) {
+		ret = -EINVAL;
 		goto exit;
 	}
 
