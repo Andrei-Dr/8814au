@@ -261,6 +261,9 @@ handle_tkip_countermeasure:
 	_rtw_memcpy(&pmlmepriv->assoc_bssid, bssid, ETH_ALEN);
 	pmlmepriv->assoc_by_bssid = _TRUE;
 
+	/* a reset still owed for a link that ended before this request: rtw_sec_epoch.h */
+	rtw_sec_join_by_user(padapter);
+
 	if (check_fwstate(pmlmepriv, _FW_UNDER_SURVEY) == _TRUE)
 		pmlmepriv->to_join = _TRUE;
 	else
@@ -357,6 +360,9 @@ handle_tkip_countermeasure:
 	_rtw_memcpy(&pmlmepriv->assoc_ssid, ssid, sizeof(NDIS_802_11_SSID));
 	pmlmepriv->assoc_by_bssid = _FALSE;
 
+	/* a reset still owed for a link that ended before this request: rtw_sec_epoch.h */
+	rtw_sec_join_by_user(padapter);
+
 	if (check_fwstate(pmlmepriv, _FW_UNDER_SURVEY) == _TRUE)
 		pmlmepriv->to_join = _TRUE;
 	else
@@ -425,6 +431,9 @@ handle_tkip_countermeasure:
 		pmlmepriv->assoc_by_bssid = _TRUE;
 	} else
 		pmlmepriv->assoc_by_bssid = _FALSE;
+
+	/* a reset still owed for a link that ended before this request: rtw_sec_epoch.h */
+	rtw_sec_join_by_user(padapter);
 
 	if (check_fwstate(pmlmepriv, _FW_UNDER_SURVEY) == _TRUE)
 		pmlmepriv->to_join = _TRUE;

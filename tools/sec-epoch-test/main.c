@@ -57,9 +57,40 @@ static void test_fixed(void)
 	CHECK(!rtw_sec_connect_begin(&e));
 	CHECK(!rtw_sec_connect_begin(&e));
 
-	/* a reset queued after the connect began is that connect's own (it failed): it clears */
+	/*
+	 * A reset queued after the connect began and before its join is
+	 * issued ends an older link or join (its timeout fired late): it never
+	 * clears what the connect is writing, whenever it runs. It stays owed,
+	 * so the next connect begins with it.
+	 */
 	memset(&e, 0, sizeof(e));
 	CHECK(!rtw_sec_connect_begin(&e));
+	s = rtw_sec_reset_queued(&e);
+	CHECK(!rtw_sec_reset_due(&e, s));
+	CHECK(e.reset_owed);
+	rtw_sec_join_asked(&e, 1);
+	CHECK(!rtw_sec_reset_due(&e, s));
+	rtw_sec_join_issued(&e);
+	CHECK(!rtw_sec_reset_due(&e, s));
+	/* the same one queued after the join was asked for, while a survey runs */
+	memset(&e, 0, sizeof(e));
+	CHECK(!rtw_sec_connect_begin(&e));
+	CHECK(!rtw_sec_join_asked(&e, 1));
+	s = rtw_sec_reset_queued(&e);
+	CHECK(!rtw_sec_reset_due(&e, s));
+	rtw_sec_join_issued(&e);
+	CHECK(!rtw_sec_reset_due(&e, s));
+	/* a connect that never got to its join: what was queued meanwhile is run by the next connect */
+	memset(&e, 0, sizeof(e));
+	CHECK(!rtw_sec_connect_begin(&e));
+	s = rtw_sec_reset_queued(&e);
+	CHECK(rtw_sec_connect_begin(&e));
+	CHECK(!rtw_sec_reset_due(&e, s));
+	/* once the join is issued the state is that join's: the reset of its end clears */
+	memset(&e, 0, sizeof(e));
+	CHECK(!rtw_sec_connect_begin(&e));
+	CHECK(!rtw_sec_join_asked(&e, 1));
+	rtw_sec_join_issued(&e);
 	s = rtw_sec_reset_queued(&e);
 	CHECK(rtw_sec_reset_due(&e, s));
 
@@ -73,17 +104,70 @@ static void test_fixed(void)
 	CHECK(rtw_sec_connect_begin(&e));
 	CHECK(!rtw_sec_reset_due(&e, s2));
 
-	/* a join asked for while linked: the reset its disconnect queued is void, and nothing is owed */
+	/*
+	 * A connect while linked: its settings are written, then the join
+	 * the user asked for ends the old link. The reset that disconnect
+	 * queued is void, nothing is cleared and nothing is owed.
+	 */
 	memset(&e, 0, sizeof(e));
+	rtw_sec_join_issued(&e);
+	CHECK(!rtw_sec_connect_begin(&e));
 	s = rtw_sec_reset_queued(&e);
-	rtw_sec_join_asked(&e);
+	CHECK(!rtw_sec_join_asked(&e, 1));
+	CHECK(!e.reset_owed);
+	CHECK(!rtw_sec_reset_due(&e, s));
+	CHECK(!rtw_sec_join_asked(&e, 0));
+	rtw_sec_join_issued(&e);
+	CHECK(!rtw_sec_reset_due(&e, s));
+
+	/*
+	 * The user asks for a join after a link ended, and no connect has
+	 * written anything since: the settings in place are the old link's.
+	 * The reset still owed for it runs first, there and then.
+	 */
+	memset(&e, 0, sizeof(e));
+	rtw_sec_join_issued(&e);
+	s = rtw_sec_reset_queued(&e);
+	CHECK(rtw_sec_join_asked(&e, 1));
 	CHECK(!e.reset_owed);
 	CHECK(!rtw_sec_reset_due(&e, s));
 	CHECK(!rtw_sec_connect_begin(&e));
+	/* nothing owed: nothing to run */
+	memset(&e, 0, sizeof(e));
+	rtw_sec_join_issued(&e);
+	CHECK(!rtw_sec_join_asked(&e, 1));
+
+	/*
+	 * The driver asks for a join itself, on the settings of the link it
+	 * tries to keep: a roam, or the next try after a join timed out. It
+	 * never clears them, and a reset queued before is void.
+	 */
+	memset(&e, 0, sizeof(e));
+	rtw_sec_join_issued(&e);
+	s = rtw_sec_reset_queued(&e);
+	CHECK(!rtw_sec_join_asked(&e, 0));
+	CHECK(!e.reset_owed);
+	CHECK(!rtw_sec_reset_due(&e, s));
+	rtw_sec_join_issued(&e);
+	CHECK(!rtw_sec_join_asked(&e, 0));	/* the join timed out: one more try */
+	rtw_sec_join_issued(&e);
+	s = rtw_sec_reset_queued(&e);		/* the last try timed out too */
+	CHECK(rtw_sec_reset_due(&e, s));
+
+	/*
+	 * An access point or an ad hoc network is started: its settings are
+	 * in use from the start command on, as a join's are from its issue.
+	 * The reset queued when it stops clears them.
+	 */
+	memset(&e, 0, sizeof(e));
+	CHECK(!rtw_sec_connect_begin(&e));
+	rtw_sec_join_issued(&e);
+	s = rtw_sec_reset_queued(&e);
+	CHECK(rtw_sec_reset_due(&e, s));
 
 	/* the same when the reset is queued between the asking and the issue (a survey came first) */
 	memset(&e, 0, sizeof(e));
-	rtw_sec_join_asked(&e);
+	CHECK(!rtw_sec_join_asked(&e, 1));
 	s = rtw_sec_reset_queued(&e);
 	rtw_sec_join_issued(&e);
 	CHECK(!e.reset_owed);
@@ -113,11 +197,50 @@ static void test_fixed(void)
 	/* nor when another join was asked for since, and what is owed then stays owed */
 	memset(&e, 0, sizeof(e));
 	rtw_sec_join_issued(&e);
-	rtw_sec_join_asked(&e);
+	CHECK(!rtw_sec_join_asked(&e, 0));
 	s = rtw_sec_reset_queued(&e);
 	CHECK(!rtw_sec_join_failed_due(&e));
 	CHECK(e.reset_owed);
 	CHECK(rtw_sec_reset_due(&e, s));
+
+	/*
+	 * Settings written one request at a time (WEXT). The station is linked,
+	 * the user writes a key and then asks for a join: the disconnect inside
+	 * that join queues the old link's reset, and neither it nor the join
+	 * clears the key.
+	 */
+	memset(&e, 0, sizeof(e));
+	rtw_sec_join_issued(&e);
+	CHECK(!rtw_sec_setting_begin(&e));
+	s = rtw_sec_reset_queued(&e);
+	CHECK(!rtw_sec_join_asked(&e, 1));
+	CHECK(!rtw_sec_reset_due(&e, s));
+	/* the link had ended on its own and its reset is still queued: it runs before the key is written, not after */
+	memset(&e, 0, sizeof(e));
+	rtw_sec_join_issued(&e);
+	s = rtw_sec_reset_queued(&e);
+	CHECK(rtw_sec_setting_begin(&e));
+	CHECK(!rtw_sec_join_asked(&e, 1));
+	CHECK(!rtw_sec_reset_due(&e, s));
+	/* a second setting is the same connect's: a reset that came to be owed after the first does not clear the first */
+	memset(&e, 0, sizeof(e));
+	CHECK(!rtw_sec_setting_begin(&e));
+	s = rtw_sec_reset_queued(&e);
+	CHECK(!rtw_sec_setting_begin(&e));
+	CHECK(e.reset_owed);
+	CHECK(!rtw_sec_join_asked(&e, 1));
+	CHECK(!rtw_sec_reset_due(&e, s));
+	/* once the join is issued, the next setting begins the next connect */
+	rtw_sec_join_issued(&e);
+	s = rtw_sec_reset_queued(&e);
+	CHECK(rtw_sec_setting_begin(&e));
+	CHECK(!rtw_sec_reset_due(&e, s));
+	/* with nothing written since the link ended, the user's join clears: the settings are the old link's */
+	memset(&e, 0, sizeof(e));
+	CHECK(!rtw_sec_setting_begin(&e));
+	rtw_sec_join_issued(&e);
+	s = rtw_sec_reset_queued(&e);
+	CHECK(rtw_sec_join_asked(&e, 1));
 
 	/* the number wraps without losing its meaning */
 	memset(&e, 0, sizeof(e));
@@ -127,6 +250,11 @@ static void test_fixed(void)
 	CHECK(rtw_sec_connect_begin(&e));
 	CHECK(e.gen == 0);
 	CHECK(!rtw_sec_reset_due(&e, s));
+	/* in the connect's window the stamp is the number before the wrap: past */
+	s = rtw_sec_reset_queued(&e);
+	CHECK(s == 0xffffffffu);
+	CHECK(!rtw_sec_reset_due(&e, s));
+	rtw_sec_join_issued(&e);
 	s = rtw_sec_reset_queued(&e);
 	CHECK(rtw_sec_reset_due(&e, s));
 }
@@ -153,7 +281,8 @@ static void test_random(unsigned long rounds)
 	struct rtw_sec_epoch e;
 	u32 stamp[MAX_PENDING];
 	unsigned long hands_at[MAX_PENDING], hands = 0, join_hands = 0;
-	int pending = 0, owed = 0;
+	int void_at[MAX_PENDING];	/* queued while a connect's settings waited for their join */
+	int pending = 0, owed = 0, writes = 0, by_user;
 	unsigned long r;
 
 	memset(&e, 0, sizeof(e));
@@ -161,19 +290,20 @@ static void test_random(unsigned long rounds)
 	e.join_gen = e.gen;
 
 	for (r = 0; r < rounds; r++) {
-		switch (rnd() % 6) {
+		switch (rnd() % 8) {
 		case 0: /* a disconnect queues a reset */
 			if (pending == MAX_PENDING)
 				break;
 			stamp[pending] = rtw_sec_reset_queued(&e);
 			hands_at[pending] = hands;
+			void_at[pending] = writes;
 			pending++;
 			owed = 1;
 			break;
 		case 1: /* the oldest queued reset runs */
 			if (!pending)
 				break;
-			if (hands_at[0] == hands) {
+			if (hands_at[0] == hands && !void_at[0]) {
 				CHECK(rtw_sec_reset_due(&e, stamp[0]));
 				owed = 0;
 			} else {
@@ -182,22 +312,35 @@ static void test_random(unsigned long rounds)
 			pending--;
 			memmove(stamp, stamp + 1, pending * sizeof(stamp[0]));
 			memmove(hands_at, hands_at + 1, pending * sizeof(hands_at[0]));
+			memmove(void_at, void_at + 1, pending * sizeof(void_at[0]));
 			break;
 		case 2: /* a connect begins to write */
 			CHECK(rtw_sec_connect_begin(&e) == owed);
 			owed = 0;
+			writes = 1;
 			hands++;
 			break;
-		case 3: /* a join is asked for */
-			rtw_sec_join_asked(&e);
+		case 3: /* a join is asked for, by the user or by the driver */
+		case 6:
+			by_user = rnd() & 1;
+			CHECK(rtw_sec_join_asked(&e, by_user) == (by_user && owed && !writes));
 			owed = 0;
 			hands++;
 			break;
 		case 4: /* a join is issued */
 			rtw_sec_join_issued(&e);
 			owed = 0;
+			writes = 0;
 			hands++;
 			join_hands = hands;
+			break;
+		case 7: /* one setting is written by a request of its own */
+			CHECK(rtw_sec_setting_begin(&e) == (writes ? 0 : owed));
+			if (!writes) {
+				owed = 0;
+				writes = 1;
+				hands++;
+			}
 			break;
 		case 5: /* the issued join could not start */
 			if (join_hands == hands) {

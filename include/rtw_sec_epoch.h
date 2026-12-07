@@ -22,6 +22,8 @@
  * - A connect begins to write (rtw_sec_connect_begin()). The state is
  *   nobody's at that point, so a reset that is still owed runs right there,
  *   before the first write, instead of after it.
+ *   Where the settings come one request at a time (WEXT), the first of
+ *   them is that beginning (rtw_sec_setting_begin()).
  * - A join is asked for or issued on the settings in place
  *   (rtw_sec_join_asked(), rtw_sec_join_issued()). A disconnect that is part
  *   of such a join (the station was still linked) has queued its reset after
@@ -31,19 +33,38 @@
  *   group key, TKIP key and group handshake flags of an 802.1X association;
  *   not the management group key's).
  *
+ * From the connect's first write until its join is issued, the settings in
+ * place wait for that join (writes_open), and two more rules follow:
+ *
+ * - A reset queued in that time ends an older link or join, not this one
+ *   (a join that outlived the wait for its abort, and timed out since). It
+ *   is stamped with a number that is already past, so it clears nothing
+ *   whenever its turn comes. It stays owed: if the connect never gets to
+ *   its join, the next connect begins with it.
+ * - A reset owed when the user asks for a join outside that time (a
+ *   set-SSID or set-BSSID request with no connect before it) is of a link
+ *   that ended with nothing written since: the settings in place are the
+ *   old link's. It runs there and then instead of being void. A join the
+ *   driver asks for itself, a roam or the next try after a timeout, is on
+ *   the settings of the link it tries to keep and never clears them.
+ *
+ * An access point or ad hoc network the interface starts counts as a join
+ * issued: its settings are in use from the start command on.
+ *
  * All under the interface's security_key_mutex.
  */
 struct rtw_sec_epoch {
 	u32 gen;	/* moves when the settings change hands */
 	u32 join_gen;	/* gen when the last join was issued */
-	u8 reset_owed;	/* a reset was queued under gen and has not run */
+	u8 reset_owed;	/* a reset was queued and has not run */
+	u8 writes_open;	/* a connect has begun to write and its join is not issued yet */
 };
 
 /* a disconnect queues the reset: returns the number its command carries */
 static inline u32 rtw_sec_reset_queued(struct rtw_sec_epoch *e)
 {
 	e->reset_owed = 1;
-	return e->gen;
+	return e->writes_open ? e->gen - 1 : e->gen;
 }
 
 /* the queued reset's turn has come: whether it clears the state */
@@ -61,21 +82,48 @@ static inline int rtw_sec_connect_begin(struct rtw_sec_epoch *e)
 	int owed = e->reset_owed;
 
 	e->reset_owed = 0;
+	e->writes_open = 1;
 	e->gen++;
 	return owed;
 }
 
-/* a join is asked for on the settings in place: a reset queued before is void */
-static inline void rtw_sec_join_asked(struct rtw_sec_epoch *e)
+/*
+ * One setting of the next association is written by a request of its own
+ * (the WEXT handlers: a request per setting, and none that says "connect").
+ * The first one begins the connect, as above. Those after it, until the
+ * join, are the same connect's: a reset that came to be owed between them
+ * ends an older link (rtw_sec_reset_queued() stamped it past), and to run
+ * it here would clear what the first ones wrote. Returns whether the state
+ * is cleared first.
+ */
+static inline int rtw_sec_setting_begin(struct rtw_sec_epoch *e)
 {
-	e->reset_owed = 0;
-	e->gen++;
+	if (e->writes_open)
+		return 0;
+	return rtw_sec_connect_begin(e);
 }
 
-/* the join command is issued: as rtw_sec_join_asked(), and the join is remembered */
+/*
+ * A join is asked for on the settings in place, by the user or by the driver
+ * itself: a reset queued before is void. Returns whether the state is
+ * cleared first (the user asks, and what is owed is of a link that ended
+ * with nothing written since).
+ */
+static inline int rtw_sec_join_asked(struct rtw_sec_epoch *e, int by_user)
+{
+	int clear = by_user && e->reset_owed && !e->writes_open;
+
+	e->reset_owed = 0;
+	e->gen++;
+	return clear;
+}
+
+/* the join command is issued: a reset queued before is void, and the join is remembered */
 static inline void rtw_sec_join_issued(struct rtw_sec_epoch *e)
 {
-	rtw_sec_join_asked(e);
+	e->reset_owed = 0;
+	e->writes_open = 0;
+	e->gen++;
 	e->join_gen = e->gen;
 }
 

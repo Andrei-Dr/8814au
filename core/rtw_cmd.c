@@ -1331,6 +1331,9 @@ exit:
 
 inline u8 rtw_create_ibss_cmd(_adapter *adapter, int flags)
 {
+	/* the network starts on the security settings in place, as a join does: rtw_sec_epoch.h */
+	rtw_sec_join_begin(adapter, true);
+
 	return rtw_createbss_cmd(adapter, flags
 		, 1
 		, 0, 0
@@ -1340,6 +1343,9 @@ inline u8 rtw_create_ibss_cmd(_adapter *adapter, int flags)
 
 inline u8 rtw_startbss_cmd(_adapter *adapter, int flags)
 {
+	/* the BSS starts on the security settings in place, as a join does: rtw_sec_epoch.h */
+	rtw_sec_join_begin(adapter, true);
+
 	return rtw_createbss_cmd(adapter, flags
 		, 0
 		, BIT(adapter->iface_id), 0

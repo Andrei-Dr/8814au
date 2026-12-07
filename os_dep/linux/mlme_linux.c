@@ -149,7 +149,8 @@ static void rtw_sec_state_reset(_adapter *adapter)
  * The queued reset of a link that ended (reset_securitypriv_hdl()). stamp is
  * what rtw_sec_reset_stamp() returned when it was queued: a connect that has
  * begun to write since, or a join asked for on the settings in place, keeps
- * its settings (rtw_sec_epoch.h).
+ * its settings, and so does a connect that was already writing when the
+ * reset was queued (rtw_sec_epoch.h).
  */
 void rtw_reset_securitypriv(_adapter *adapter, u32 stamp)
 {
@@ -197,6 +198,23 @@ void rtw_sec_next_assoc(_adapter *adapter)
 }
 
 /*
+ * The caller is about to write one setting of a next association by a
+ * request of its own (a WEXT handler: a key, an element, an authentication
+ * mode). The first such write since the last join begins the connect, as
+ * rtw_sec_next_assoc() does; the ones after it are the same connect's and
+ * run no reset, or they would clear what the first ones wrote. Any context.
+ */
+void rtw_sec_next_setting(_adapter *adapter)
+{
+	_irqL irqL;
+
+	_enter_critical_bh(&adapter->security_key_mutex, &irqL);
+	if (rtw_sec_setting_begin(&adapter->sec_epoch))
+		rtw_sec_state_reset(adapter);
+	_exit_critical_bh(&adapter->security_key_mutex, &irqL);
+}
+
+/*
  * A join is asked for (issued: its command is being built) on the settings
  * in place. A reset queued before this is void: where the station was still
  * linked, the disconnect inside the join queued it after the settings were
@@ -210,7 +228,25 @@ void rtw_sec_join_begin(_adapter *adapter, bool issued)
 	if (issued)
 		rtw_sec_join_issued(&adapter->sec_epoch);
 	else
-		rtw_sec_join_asked(&adapter->sec_epoch);
+		rtw_sec_join_asked(&adapter->sec_epoch, 0);
+	_exit_critical_bh(&adapter->security_key_mutex, &irqL);
+}
+
+/*
+ * The user asks for a join (a set-SSID, set-BSSID or connect request) on the
+ * settings in place. After a connect's writes those are the connect's, and
+ * a reset queued since is void, as for any join. With no connect before it,
+ * a reset still owed is of a link that ended with nothing written since:
+ * the settings in place are the old link's, and the reset runs here instead
+ * of never. Any context.
+ */
+void rtw_sec_join_by_user(_adapter *adapter)
+{
+	_irqL irqL;
+
+	_enter_critical_bh(&adapter->security_key_mutex, &irqL);
+	if (rtw_sec_join_asked(&adapter->sec_epoch, 1))
+		rtw_sec_state_reset(adapter);
 	_exit_critical_bh(&adapter->security_key_mutex, &irqL);
 }
 

@@ -49,20 +49,42 @@ mutant "a reset that ran is still owed" \
 	's/(stamp != e->gen\)\n\t\treturn 0;\n)\te->reset_owed = 0;\n/$1/'
 mutant "a stale reset takes what a newer one owes" \
 	's/if \(stamp != e->gen\)\n\t\treturn 0;/if (stamp != e->gen) {\n\t\te->reset_owed = 0;\n\t\treturn 0;\n\t}/'
+mutant "a reset queued inside a connect's writes clears them" \
+	's/return e->writes_open \? e->gen - 1 : e->gen;/return e->gen;/'
+mutant "every queued reset is void" \
+	's/return e->writes_open \? e->gen - 1 : e->gen;/return e->gen - 1;/'
 mutant "a connect does not move the number" \
-	's/(int owed = e->reset_owed;\n\n\te->reset_owed = 0;\n)\te->gen\+\+;\n/$1/'
+	's/(int owed = e->reset_owed;\n\n\te->reset_owed = 0;\n\te->writes_open = 1;\n)\te->gen\+\+;\n/$1/'
 mutant "a connect does not run the reset that is owed" \
 	's/return owed;/return 0;/'
 mutant "a connect clears with nothing owed" \
 	's/return owed;/return 1;/'
 mutant "a reset the connect ran is still owed" \
 	's/(int owed = e->reset_owed;\n\n)\te->reset_owed = 0;\n/$1/'
+mutant "a connect's settings do not wait for their join" \
+	's/\te->writes_open = 1;\n//'
+mutant "a setting written one request at a time never begins a connect" \
+	's/if \(e->writes_open\)\n\t\treturn 0;\n\treturn rtw_sec_connect_begin\(e\);/return 0;/'
+mutant "every setting written begins a connect and runs what is owed" \
+	's/if \(e->writes_open\)\n\t\treturn 0;\n(\treturn rtw_sec_connect_begin\(e\);)/$1/'
 mutant "a join asked for does not move the number" \
-	's/(rtw_sec_join_asked\(struct rtw_sec_epoch \*e\)\n\{\n\te->reset_owed = 0;\n)\te->gen\+\+;\n/$1/'
+	's/(!e->writes_open;\n\n\te->reset_owed = 0;\n)\te->gen\+\+;\n/$1/'
 mutant "a join asked for leaves the reset owed" \
-	's/(rtw_sec_join_asked\(struct rtw_sec_epoch \*e\)\n\{\n)\te->reset_owed = 0;\n/$1/'
-mutant "a join issued is not asked for" \
-	's/\trtw_sec_join_asked\(e\);\n//'
+	's/(!e->writes_open;\n\n)\te->reset_owed = 0;\n/$1/'
+mutant "a join the user asks for never clears" \
+	's/int clear = by_user && e->reset_owed && !e->writes_open;/int clear = 0;/'
+mutant "a join the driver asks for clears" \
+	's/int clear = by_user && /int clear = /'
+mutant "a join the user asks for clears with nothing owed" \
+	's/int clear = by_user && e->reset_owed && /int clear = by_user && /'
+mutant "a join the user asks for clears a connect's settings" \
+	's/ && !e->writes_open;/;/'
+mutant "a join issued does not move the number" \
+	's/(\te->writes_open = 0;\n)\te->gen\+\+;\n/$1/'
+mutant "a join issued leaves the reset owed" \
+	's/(rtw_sec_join_issued\(struct rtw_sec_epoch \*e\)\n\{\n)\te->reset_owed = 0;\n/$1/'
+mutant "a join issued leaves the connect's writes open" \
+	's/\te->writes_open = 0;\n//'
 mutant "a join issued is not remembered" \
 	's/\te->join_gen = e->gen;\n//'
 mutant "a failed join clears whatever is in place" \

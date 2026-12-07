@@ -826,12 +826,12 @@ static int wpa_set_auth_algs(struct net_device *dev, u32 value)
 	int ret = 0;
 
 	/*
-	 * wpa_supplicant sets the authentication algorithm at the start of
+	 * wpa_supplicant sets the authentication algorithm near the start of
 	 * an association's settings (rtw_wx_set_auth() ends a live link for
 	 * it): what is written from here is the next association's, and the
 	 * reset queued for the last one must not clear it (rtw_sec_epoch.h).
 	 */
-	rtw_sec_next_assoc(padapter);
+	rtw_sec_next_setting(padapter);
 
 	if ((value & AUTH_ALG_SHARED_KEY) && (value & AUTH_ALG_OPEN_SYSTEM)) {
 		RTW_INFO("wpa_set_auth_algs, AUTH_ALG_SHARED_KEY and  AUTH_ALG_OPEN_SYSTEM [value:0x%x]\n", value);
@@ -925,6 +925,12 @@ static int wpa_set_encryption(struct net_device *dev, struct ieee_param *param, 
 			ret = -EINVAL;
 			goto exit;
 		}
+
+		/*
+		 * A WEP key is a setting of the next association, not a key of
+		 * the link in place as the TKIP and CCMP ones below are.
+		 */
+		rtw_sec_next_setting(padapter);
 
 		if (psecuritypriv->bWepDefaultKeyIdxSet == 0) {
 			/* wep default key has not been set, so use this key index as default key.*/
@@ -1109,6 +1115,10 @@ static int rtw_set_wpa_ie(_adapter *padapter, char *pie, unsigned short ielen)
 		else
 			return -EINVAL;
 	}
+
+	/* an element is a setting of the next association; none (ielen 0) takes the last one's away and writes nothing */
+	if (ielen)
+		rtw_sec_next_setting(padapter);
 
 	if (ielen) {
 		buf = rtw_zmalloc(ielen);
@@ -2794,6 +2804,13 @@ static int rtw_wx_set_enc(struct net_device *dev,
 	struct pwrctrl_priv *pwrpriv = adapter_to_pwrctl(padapter);
 	RTW_INFO("+rtw_wx_set_enc, flags=0x%x\n", erq->flags);
 
+	/*
+	 * The key, the cipher and the authentication mode written here are the
+	 * next association's (rtw_sec_epoch.h): a join the user asks for after
+	 * this must not take them for the settings of a link that ended.
+	 */
+	rtw_sec_next_setting(padapter);
+
 	_rtw_memset(&wep, 0, sizeof(NDIS_802_11_WEP));
 
 	key = erq->flags & IW_ENCODE_INDEX;
@@ -3105,6 +3122,12 @@ static int rtw_wx_set_auth(struct net_device *dev,
 			/* then it needn't reset it; */
 		}
 
+		/*
+		 * Not a setting of the next association for rtw_sec_epoch.h:
+		 * wpa_supplicant sends this before the authentication algorithm,
+		 * on a link that is still up, and what it writes is what the
+		 * reset of a link writes.
+		 */
 		if (param->value) {
 			padapter->securitypriv.ndisencryptstatus = Ndis802_11EncryptionDisabled;
 			padapter->securitypriv.dot11PrivacyAlgrthm = _NO_PRIVACY_;
@@ -6684,6 +6707,7 @@ static int wpa_set_param(struct net_device *dev, u8 name, u32 value)
 	switch (name) {
 	case IEEE_PARAM_WPA_ENABLED:
 
+		rtw_sec_next_setting(padapter);
 		padapter->securitypriv.dot11AuthAlgrthm = dot11AuthAlgrthm_8021X; /* 802.1x */
 
 		/* ret = ieee80211_wpa_enable(ieee, value); */
