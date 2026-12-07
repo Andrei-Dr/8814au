@@ -173,13 +173,13 @@ getters_extract.h: $(CORE)/rtw_ieee80211.c getters_shim.h $(GETTER_MACRO_HDRS) $
 # cipher a set-key call names, and whether the key handed over is the one in
 # place. The constants of keys_shim.h are checked against the headers that
 # define them.
-KEYFNS := rtw_key_alg_cipher rtw_wep_key_len rtw_key_len_covers rtw_key_reinstall rtw_pairwise_key_reinstall rtw_group_key_reinstall \
+KEYFNS := rtw_key_alg_cipher rtw_wep_key_len rtw_key_len_covers rtw_key_idx_ok rtw_key_reinstall rtw_pairwise_key_reinstall rtw_group_key_reinstall \
 	rtw_bip_key_reinstall
 keys_extract.h: $(PARSER_INC)/rtw_security.h $(CORE)/rtw_security.c keys_shim.h
 	@for c in '_NO_PRIVACY_[[:space:]]+0x0 rtw_security.h' '_WEP40_[[:space:]]+0x1 rtw_security.h' \
 	          '_TKIP_[[:space:]]+0x2 rtw_security.h' '_AES_[[:space:]]+0x4 rtw_security.h' \
 	          '_WEP104_[[:space:]]+0x5 rtw_security.h' '_BIP_[[:space:]]+0x8 rtw_security.h' \
-	          'BIP_MAX_KEYID[[:space:]]+5 ieee80211.h'; do \
+	          'BIP_MAX_KEYID[[:space:]]+5 ieee80211.h' 'WEP_KEYS[[:space:]]+4 ieee80211.h'; do \
 		set -- $$c; grep -Eq "^#define[[:space:]]+$$1([[:space:]]|$$)" $(PARSER_INC)/$$2 || \
 			{ echo "keys_shim.h: $$1 differs from $$2"; exit 1; }; done
 	awk -v names="$(KEYFNS)" 'BEGIN { n = split(names, a, " "); for (i = 1; i <= n; i++) want[a[i]] = 1 } \

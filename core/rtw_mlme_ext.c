@@ -15715,6 +15715,14 @@ u8 setkey_hdl(_adapter *padapter, u8 *pbuf)
 	bool used = _FALSE;
 	struct rtw_rx_key *rx_key = &padapter->securitypriv.grp_rx_key[pparm->keyid & 3];
 
+	/*
+	 * key IDs 0-3: the group key slots, grp_rx_key[] and the key ID of the
+	 * CAM control word. rtw_set_key() builds no other, so no RX key
+	 * replacement waits on a command refused here.
+	 */
+	if (pparm->keyid > 3)
+		return H2C_PARAMETERS_ERROR;
+
 	/* a group key that replaces one: its RX replay state follows the hardware */
 	rtw_rx_key_switch_begin(padapter, rx_key, pparm->rx_key_gen);
 

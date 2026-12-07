@@ -903,11 +903,7 @@ static int wpa_set_encryption(struct net_device *dev, struct ieee_param *param, 
 	    param->sta_addr[2] == 0xff && param->sta_addr[3] == 0xff &&
 	    param->sta_addr[4] == 0xff && param->sta_addr[5] == 0xff) {
 
-		if (param->u.crypt.idx >= WEP_KEYS
-#ifdef CONFIG_IEEE80211W
-		    && param->u.crypt.idx > BIP_MAX_KEYID
-#endif /* CONFIG_IEEE80211W */
-		   ) {
+		if (!rtw_key_idx_ok(param->u.crypt.alg, param->u.crypt.idx)) {
 			ret = -EINVAL;
 			goto exit;
 		}
@@ -6963,11 +6959,7 @@ static int rtw_set_encryption(struct net_device *dev, struct ieee_param *param, 
 	if (param->sta_addr[0] == 0xff && param->sta_addr[1] == 0xff &&
 	    param->sta_addr[2] == 0xff && param->sta_addr[3] == 0xff &&
 	    param->sta_addr[4] == 0xff && param->sta_addr[5] == 0xff) {
-		if (param->u.crypt.idx >= WEP_KEYS
-#ifdef CONFIG_IEEE80211W
-		    && param->u.crypt.idx > BIP_MAX_KEYID
-#endif /* CONFIG_IEEE80211W */
-		   ) {
+		if (!rtw_key_idx_ok(param->u.crypt.alg, param->u.crypt.idx)) {
 			ret = -EINVAL;
 			goto exit;
 		}

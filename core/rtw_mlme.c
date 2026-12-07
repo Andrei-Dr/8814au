@@ -4030,6 +4030,9 @@ sint rtw_set_key(_adapter *adapter, struct security_priv *psecuritypriv, sint ke
 	/* a group key that replaces one (rtw_rx_key_install()): this command carries the replacement */
 	u8	rx_key_gen = rtw_rx_key_cmd_gen(rx_key);
 
+	/* key IDs 0-3: the group key slots, grp_rx_key[] and the key ID of the CAM control word */
+	if (keyid < 0 || keyid > 3)
+		return _FAIL;
 
 	psetkeyparm = (struct setkey_parm *)rtw_zmalloc(sizeof(struct setkey_parm));
 	if (psetkeyparm == NULL) {

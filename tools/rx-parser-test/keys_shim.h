@@ -29,6 +29,7 @@ typedef unsigned int uint;
 #define _WEP104_	0x5	/* include/rtw_security.h */
 #define _BIP_		0x8	/* include/rtw_security.h */
 #define BIP_MAX_KEYID	5	/* include/ieee80211.h */
+#define WEP_KEYS	4	/* include/ieee80211.h */
 
 union Keytype {
 	u8 skey[16];

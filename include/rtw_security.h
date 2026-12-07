@@ -540,6 +540,23 @@ static inline bool rtw_key_len_covers(const char *alg, u32 key_len)
 	return strcmp(alg, "TKIP") != 0 || key_len >= 32;
 }
 
+/*
+ * Whether a set-key call may name key ID idx: 0-3 for every cipher; 4 and 5
+ * only for a management group key (BIP) or its removal ("none"). The group
+ * key slots of the other ciphers, grp_rx_key[] and the key ID of the CAM
+ * control word take 0-3.
+ */
+static inline bool rtw_key_idx_ok(const char *alg, u32 idx)
+{
+	if (idx < WEP_KEYS)
+		return true;
+#ifdef CONFIG_IEEE80211W
+	if (idx <= BIP_MAX_KEYID)
+		return strcmp(alg, "BIP") == 0 || strcmp(alg, "none") == 0;
+#endif
+	return false;
+}
+
 /* whether a pairwise set-key call names a cipher the slot takes, or "none" */
 static inline bool rtw_key_alg_pairwise(const char *alg)
 {

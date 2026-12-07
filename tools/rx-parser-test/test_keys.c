@@ -114,6 +114,22 @@ static void test_key_len_covers(void)
 	CHECK(rtw_key_len_covers("tkip", 0), "lower case names no cipher");
 }
 
+/* the key IDs a set-key call may name: 4 and 5 only for a management group key or its removal */
+static void test_key_idx_ok(void)
+{
+	static const char *const algs[] = { "WEP", "TKIP", "CCMP", "BIP", "none", "SMS4", "" };
+	u32 a, idx;
+	bool want;
+
+	for (a = 0; a < sizeof(algs) / sizeof(algs[0]); a++) {
+		for (idx = 0; idx <= 0x100; idx++) {
+			want = idx < 4 || (idx <= 5 && (!strcmp(algs[a], "BIP") || !strcmp(algs[a], "none")));
+			CHECK(rtw_key_idx_ok(algs[a], idx) == want, "%s key ID %u", algs[a], idx);
+		}
+		CHECK(!rtw_key_idx_ok(algs[a], 0xffffffffu), "%s key ID 2^32 - 1", algs[a]);
+	}
+}
+
 static void test_pairwise(void)
 {
 	struct sta_info sta;
@@ -444,6 +460,7 @@ void test_keys(void)
 	test_alg_cipher();
 	test_wep_key_len();
 	test_key_len_covers();
+	test_key_idx_ok();
 	test_pairwise();
 	test_group();
 	test_bip();
