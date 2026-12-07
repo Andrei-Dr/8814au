@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: GPL-2.0
+#
+# User-space test of eqNByte(), the comparison the power limit table and the
+# parameter files are parsed with. It compiles the function cut out of the
+# driver's own source file, not a copy.
+#
+#   make check          every comparison the driver makes, against every
+#                       string of the table and strings shorter than the
+#                       count, each in a buffer of its exact size, under ASan
+#                       and UBSan: a read past a string ends the run
+#
+CC ?= cc
+HAL ?= ../../hal
+
+SAN := -fsanitize=address,undefined -fno-sanitize-recover=all
+WARN := -Wall -Wextra -Werror -Wshadow
+CFLAGS := -std=gnu11 -O1 -g -fno-omit-frame-pointer $(WARN) $(SAN) -iquote .
+OUT := eq_n_byte_test
+
+.PHONY: check clean
+
+check: $(OUT)
+	./$(OUT)
+
+$(OUT): main.c eq_extract.h
+	$(CC) $(CFLAGS) -o $@ main.c
+
+# The function, cut out of its source file whole.
+eq_extract.h: $(HAL)/hal_com.c
+	awk '/^eqNByte\($$/ { p = 1; print "static BOOLEAN" } p { print } p && /^}/ { p = 0 }' $< > $@
+	@grep -q '^eqNByte($$' $@ && grep -q '^}' $@ || \
+		{ echo "eq_extract.h: eqNByte() not found in $<"; rm -f $@; exit 1; }
+
+clean:
+	rm -rf $(OUT) eq_extract.h *.dSYM

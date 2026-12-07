@@ -13344,6 +13344,17 @@ GetHalDefVar(_adapter *adapter, HAL_DEF_VARIABLE variable, void *value)
 }
 
 
+/*
+ * _TRUE when the first num bytes of str1 and str2 are equal; _FALSE when one
+ * differs, or when num is 0.
+ *
+ * The bytes are compared from the first one, and none behind the first
+ * difference is read. The callers pass a string literal with its length on
+ * one side and a string that can end sooner on the other (the rate section
+ * "HT" of the power limit table against "OFDM", 4): the terminator of the
+ * shorter string is then the last byte read of it. Compared from the last
+ * byte, as this was, the first read was already past its end.
+ */
 BOOLEAN
 eqNByte(
 	u8	*str1,
@@ -13351,11 +13362,12 @@ eqNByte(
 	u32	num
 )
 {
+	u32 i;
+
 	if (num == 0)
 		return _FALSE;
-	while (num > 0) {
-		num--;
-		if (str1[num] != str2[num])
+	for (i = 0; i < num; i++) {
+		if (str1[i] != str2[i])
 			return _FALSE;
 	}
 	return _TRUE;
