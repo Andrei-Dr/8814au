@@ -70,6 +70,24 @@
 	#error "CONFIG_MP_INCLUDED needs CONFIG_RTW_LEGACY_IOCTL: the MP tools work through iwpriv\n"
 #endif
 
+/*
+ * Build options this tree does not support. None of them compiles; each
+ * stops the build here with its reason instead of at the first line that
+ * no longer compiles. The README's "Build options" table lists every switch.
+ */
+#ifdef CONFIG_WOWLAN
+	#error "CONFIG_WOWLAN is not supported: the wake-on-WLAN code does not compile in this tree (rtw_wow_lps_level_decide() is not declared) and has never been run\n"
+#endif
+#ifdef CONFIG_BT_COEXIST
+	#error "CONFIG_BT_COEXIST is not supported: the Bluetooth coexistence sources (hal/btc) are not in this tree\n"
+#endif
+#ifdef CONFIG_FW_C2H_REG
+	#error "CONFIG_FW_C2H_REG is not supported: it does not compile for this chip (REG_C2HEVT_CMD_LEN_88XX is not defined); its firmware reports arrive as packets (CONFIG_FW_C2H_PKT)\n"
+#endif
+#ifdef CONFIG_RTW_MESH
+	#error "CONFIG_RTW_MESH is not supported: the mesh code (core/mesh) does not compile against current kernels and has never been run\n"
+#endif
+
 /* Older Android kernel doesn't has CONFIG_ANDROID defined,
  * add this to force CONFIG_ANDROID defined */
 #ifdef CONFIG_PLATFORM_ANDROID
