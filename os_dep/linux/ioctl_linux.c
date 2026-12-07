@@ -4195,6 +4195,13 @@ static int rtw_p2p_setDN(struct net_device *dev,
 	struct wifidirect_info *pwdinfo = &(padapter->wdinfo);
 
 
+	/*
+	 * the name without its terminator: what the P2P elements are built
+	 * with, in buffers sized for a device name
+	 */
+	if (wrqu->data.length < 1 || wrqu->data.length - 1 > WPS_MAX_DEVICE_NAME_LEN)
+		return -EINVAL;
+
 	RTW_INFO("[%s] %s %d\n", __FUNCTION__, extra, wrqu->data.length - 1);
 	_rtw_memset(pwdinfo->device_name, 0x00, WPS_MAX_DEVICE_NAME_LEN);
 	_rtw_memcpy(pwdinfo->device_name, extra, wrqu->data.length - 1);
