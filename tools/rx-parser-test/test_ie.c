@@ -970,6 +970,51 @@ static void test_bcn_ie_put(struct t_rng *r, unsigned long iters)
 	}
 }
 
+/* rtw_bcn_ie_del() on elements of exactly len bytes: what it returns, the result copied to out */
+static u32 bcn_del(const u8 *src, u32 len, u8 id, u8 *out)
+{
+	u8 *b = t_exact(src, len);
+	u32 r = rtw_bcn_ie_del(b, len, id);
+
+	memcpy(out, b, len);
+	t_exact_free(b, len);
+	return r;
+}
+
+static void test_bcn_ie_del(void)
+{
+	static const u8 ssid[] = { 0, 2, 'a', 'p' }, rates[] = { 1, 4, 0x8c, 0x12, 0x98, 0x24 };
+	static const u8 erp[] = { 42, 1, 0 }, xr[] = { 50, 2, 0x30, 0x48 }, empty[] = { 42, 0 };
+	u8 src[64], out[64], want[64];
+	u32 len, n;
+
+#define CAT(buf, at, e) do { memcpy((buf) + (at), e, sizeof(e)); (at) += sizeof(e); } while (0)
+	/* from the middle: what is behind it moves up */
+	len = 0; CAT(src, len, ssid); CAT(src, len, rates); CAT(src, len, erp); CAT(src, len, xr);
+	n = 0; CAT(want, n, ssid); CAT(want, n, rates); CAT(want, n, xr);
+	CHECK(bcn_del(src, len, 42, out) == n && !memcmp(out, want, n), "an element taken out of the middle");
+	/* the last one, and the first one */
+	n = 0; CAT(want, n, ssid); CAT(want, n, rates); CAT(want, n, erp);
+	CHECK(bcn_del(src, len, 50, out) == n && !memcmp(out, want, n), "the last element taken out");
+	n = 0; CAT(want, n, rates); CAT(want, n, erp); CAT(want, n, xr);
+	CHECK(bcn_del(src, len, 0, out) == n && !memcmp(out, want, n), "the first element taken out");
+	/* one that is not there: nothing changes */
+	CHECK(bcn_del(src, len, 3, out) == len && !memcmp(out, src, len), "no such element: unchanged");
+	/* only the first of two with the same ID */
+	len = 0; CAT(src, len, ssid); CAT(src, len, erp); CAT(src, len, rates); CAT(src, len, erp);
+	n = 0; CAT(want, n, ssid); CAT(want, n, rates); CAT(want, n, erp);
+	CHECK(bcn_del(src, len, 42, out) == n && !memcmp(out, want, n), "the first of two with the ID");
+	/* an element with no body is an element */
+	len = 0; CAT(src, len, ssid); CAT(src, len, empty); CAT(src, len, xr);
+	n = 0; CAT(want, n, ssid); CAT(want, n, xr);
+	CHECK(bcn_del(src, len, 42, out) == n && !memcmp(out, want, n), "an element with no body");
+	/* one that is cut short by the end of the buffer is not found, and nothing behind the buffer is read */
+	len = 0; CAT(src, len, ssid); CAT(src, len, xr);
+	CHECK(bcn_del(src, len - 1, 50, out) == len - 1 && !memcmp(out, src, len - 1), "a cut element stays");
+	CHECK(rtw_bcn_ie_del(NULL, 0, 0) == 0, "no buffer");
+#undef CAT
+}
+
 void test_ie(unsigned long iters, u64 seed)
 {
 	struct t_rng r = { seed ? seed : 0x243f6a8885a308d3ULL };
@@ -987,6 +1032,7 @@ void test_ie(unsigned long iters, u64 seed)
 	test_bcn_data();
 	test_ie_whole();
 	test_bcn_ie_put(&r, iters / 8 + 2000);
+	test_bcn_ie_del();
 	test_ie_random(iters / 4 + 3000, &r);
 	test_auth_challenge(iters / 4 + 3000, &r);
 }

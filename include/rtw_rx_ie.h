@@ -186,6 +186,25 @@ static inline u32 rtw_bcn_ie_put(u8 *ies, u32 len, u32 max, const u8 *elem, u32 
 	return len - old + n;
 }
 
+/*
+ * The first element with this ID taken out of len bytes of elements: the
+ * bytes behind it move up. The new length, which is len when there is no
+ * such element.
+ */
+static inline u32 rtw_bcn_ie_del(u8 *ies, u32 len, u8 id)
+{
+	struct rtw_ie ie;
+	u32 off, n;
+
+	if (!rtw_ie_find(ies, len, id, NULL, 0, &ie))
+		return len;
+
+	off = (u32)(ie.start - ies);
+	n = 2u + ie.len;
+	memmove(ies + off, ies + off + n, len - off - n);
+	return len - n;
+}
+
 /* attributes inside a vendor element: how their header is laid out */
 enum rtw_attr_kind {
 	RTW_ATTR_WPS,	/* ID 2 bytes, length 2 bytes, both big endian */

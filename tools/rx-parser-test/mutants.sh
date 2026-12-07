@@ -406,6 +406,12 @@ mutant "beacon element put: more than one element taken" $I \
 	's/ \|\| 2u \+ elem\[1\] != n\)/)/'
 mutant "beacon element put: elements longer than the room taken" $I \
 	's/if \(!ies \|\| len > max \|\| /if (!ies || /'
+mutant "beacon element del: the bytes behind it do not move up" $I \
+	's/\tmemmove\(ies \+ off, ies \+ off \+ n, len - off - n\);\n//'
+mutant "beacon element del: the length stays" $I \
+	's/\treturn len - n;\n}/\treturn len;\n}/'
+mutant "beacon element del: the bytes behind the next element move up" $I \
+	's/memmove\(ies \+ off, ies \+ off \+ n, len - off - n\);/memmove(ies + off, ies + off + n + 2, len - off - n - 2);/'
 mutant "attributes: header not required" $I \
 	's/\tif \(it->remain < hdr\)\n\t\treturn 0;\n//'
 mutant "attributes: length not checked against the buffer" $I \
