@@ -33,6 +33,41 @@ typedef void *PADAPTER;
 #include "dec_extract.h"
 #pragma GCC diagnostic pop
 
+/* the file rtw_efuse_file_read() reads, and what it needs around it */
+static const char *file_text;
+static size_t file_len;
+
+static int rtw_readable_file_sz_chk(const void *path, u32 sz)
+{
+	(void)path;
+	return file_len <= sz;
+}
+
+static int rtw_retrieve_from_file(const void *path, void *buf, u32 sz)
+{
+	size_t n = file_len < sz ? file_len : sz;
+
+	(void)path;
+	memcpy(buf, file_text, n);
+	return (int)n;
+}
+
+static void *rtw_zmalloc(u32 sz)
+{
+	/* the driver's block is exactly this size */
+	return calloc(1, sz);
+}
+
+#define rtw_mfree(p, sz)	free(p)
+#define RTW_ERR(...)		do {} while (0)
+#define RTW_WARN(...)		do {} while (0)
+#define RTW_DBG(...)		do {} while (0)
+#define RTW_INFO(...)		do {} while (0)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+#include "efr_extract.h"
+#pragma GCC diagnostic pop
+
 /* the literals of the driver's calls: each is passed with its own length */
 static const char *const lit[] = {
 	"CCK", "OFDM", "HT", "VHT",		/* rate section */
@@ -305,6 +340,55 @@ static void test_dec(void)
 	dec_spare(enc, n, 0, "", "last byte decodes out of range");
 }
 
+/*
+ * rtw_efuse_file_read() on a file of len bytes: ntok tokens "00 11 22 ... ",
+ * then '0' to the end of the file as one token with no line end behind it,
+ * into a 64-byte mask.
+ */
+static void efr(size_t len, size_t ntok, int want, const char *what)
+{
+	char *text = malloc(len + 1);
+	u8 mask[64], want_mask[64];
+	size_t i;
+	u8 got;
+
+	if (!text)
+		exit(2);
+	memset(text, '0', len);
+	text[len] = '\0';
+	for (i = 0; i < len && i < 3 * ntok; i++)
+		text[i] = i % 3 == 2 ? ' ' : "0123456789abcdef"[(i / 3) % 16];
+	memset(want_mask, 0xee, sizeof(want_mask));
+	for (i = 0; i < ntok && i < sizeof(want_mask); i++)
+		want_mask[i] = (u8)(((i % 16) << 4) | (i % 16));
+	if (ntok < sizeof(want_mask) && len > 3 * ntok)
+		want_mask[ntok] = 0;
+	file_text = text;
+	file_len = len;
+	memset(mask, 0xee, sizeof(mask));
+	got = rtw_efuse_file_read(NULL, (u8 *)"mask", mask, sizeof(mask));
+	cases++;
+	if (!!got != !!want || (want && memcmp(mask, want_mask, sizeof(mask)))) {
+		fails++;
+		printf("FAIL rtw_efuse_file_read(%s, %zu bytes): got %d, want %d\n", what, len, got, want);
+	}
+	free(text);
+}
+
+static void test_efr(void)
+{
+	/* files that fit the 4096-byte buffer with its terminator */
+	efr(192, 64, 1, "64 tokens");
+	efr(4095, 64, 1, "fills all but the terminator");
+	efr(4095, 40, 1, "fills all but the terminator, last token to the end");
+	/* files that do not: refused, nothing read */
+	efr(4096, 40, 0, "one byte too long, last token to the end");
+	efr(4096, 64, 0, "one byte too long");
+	efr(6000, 40, 0, "longer");
+	/* too short to be a map */
+	efr(90, 30, 0, "90 bytes");
+}
+
 /* str against the literal l and its length, with str on either side */
 static void pair(const char *str, const char *l)
 {
@@ -354,6 +438,7 @@ int main(void)
 	test_pqs();
 	test_trk();
 	test_dec();
+	test_efr();
 
 	if (fails) {
 		printf("eq-n-byte-test: %u of %u cases failed\n", fails, cases);

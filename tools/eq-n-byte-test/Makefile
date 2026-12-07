@@ -13,10 +13,13 @@
 #                       and the line parser of the TX power tracking file on
 #                       lines with and without a channel group; and the
 #                       decoder of the encrypted parameter files on files it
-#                       decodes and on bytes it refuses
+#                       decodes and on bytes it refuses; and the reader of
+#                       the MP efuse map and mask files on files that fit its
+#                       buffer and files that do not
 #
 CC ?= cc
 HAL ?= ../../hal
+CORE ?= ../../core
 
 SAN := -fsanitize=address,undefined -fno-sanitize-recover=all
 WARN := -Wall -Wextra -Werror -Wshadow
@@ -28,7 +31,7 @@ OUT := eq_n_byte_test
 check: $(OUT)
 	./$(OUT)
 
-$(OUT): main.c eq_extract.h pqs_extract.h trk_extract.h dec_extract.h
+$(OUT): main.c eq_extract.h pqs_extract.h trk_extract.h dec_extract.h efr_extract.h
 	$(CC) $(CFLAGS) -o $@ main.c
 
 # The function, cut out of its source file whole.
@@ -58,5 +61,12 @@ dec_extract.h: $(HAL)/hal_com_phycfg.c
 	@grep -q '^phy_DecryptBBPgParaFile($$' $@ && grep -q '^}' $@ || \
 		{ echo "dec_extract.h: phy_DecryptBBPgParaFile() not found in $<"; rm -f $@; exit 1; }
 
+# rtw_efuse_file_read(), which reads the hex text of an efuse map or mask
+# file for the MP ioctls.
+efr_extract.h: $(CORE)/efuse/rtw_efuse.c
+	awk '/^u8 rtw_efuse_file_read\(/ { p = 1; sub(/^u8/, "static u8") } p { print } p && /^}/ { p = 0 }' $< > $@
+	@grep -q '^static u8 rtw_efuse_file_read(' $@ && grep -q '^}' $@ || \
+		{ echo "efr_extract.h: rtw_efuse_file_read() not found in $<"; rm -f $@; exit 1; }
+
 clean:
-	rm -rf $(OUT) eq_extract.h pqs_extract.h trk_extract.h dec_extract.h *.dSYM
+	rm -rf $(OUT) eq_extract.h pqs_extract.h trk_extract.h dec_extract.h efr_extract.h *.dSYM

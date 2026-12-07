@@ -3239,11 +3239,15 @@ u8 rtw_efuse_file_read(PADAPTER padapter, u8 *filepatch, u8 *buf, u32 len)
 	int err;
 	u32 bufsize = 4096;
 
+	/* the text is scanned as a string: the last byte stays its terminator */
+	if (rtw_readable_file_sz_chk(filepatch, bufsize - 1) == _FALSE)
+		return _FALSE;
+
 	ptmpbuf = rtw_zmalloc(bufsize);
 	if (ptmpbuf == NULL)
 		return _FALSE;
 
-	count = rtw_retrieve_from_file(filepatch, ptmpbuf, bufsize);
+	count = rtw_retrieve_from_file(filepatch, ptmpbuf, bufsize - 1);
 	if (count <= 90) {
 		rtw_mfree(ptmpbuf, bufsize);
 		RTW_ERR("%s, filepatch %s, size=%d, FAIL!!\n", __FUNCTION__, filepatch, count);
