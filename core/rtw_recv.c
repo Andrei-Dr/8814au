@@ -2073,7 +2073,21 @@ union recv_frame *recvframe_chk_defrag(PADAPTER padapter, union recv_frame *prec
 
 sint validate_recv_mgnt_frame(PADAPTER padapter, union recv_frame *precv_frame)
 {
-	struct sta_info *psta = precv_frame->u.hdr.psta
+	struct rx_pkt_attrib *pattrib = &precv_frame->u.hdr.attrib;
+	struct sta_info *psta;
+
+	/*
+	 * +HTC: validate_recv_frame() made sure the 4 bytes of HT Control and
+	 * the fixed fields behind them are there. Take the field out before
+	 * anything reads the body (rtw_rx_mgmt_strip_htc()).
+	 */
+	if (pattrib->order) {
+		rtw_rx_mgmt_strip_htc(precv_frame->u.hdr.rx_data);
+		recvframe_pull(precv_frame, RTW_RX_HTC_LEN);
+		DBG_COUNTER(padapter->rx_logs.core_rx_pre_mgmt_htc);
+	}
+
+	psta = precv_frame->u.hdr.psta
 		= rtw_get_stainfo(&padapter->stapriv, get_addr2_ptr(precv_frame->u.hdr.rx_data));
 
 	/*
@@ -2101,6 +2115,10 @@ sint validate_recv_mgnt_frame(PADAPTER padapter, union recv_frame *precv_frame)
 		goto exit;
 	}
 #endif
+
+	/* verified, or never protected: the HT Control field is gone, and so is its bit */
+	if (pattrib->order)
+		rtw_rx_mgmt_clear_order(precv_frame->u.hdr.rx_data);
 
 	/* for rx pkt statistics */
 	if (psta) {

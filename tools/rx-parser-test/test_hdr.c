@@ -59,8 +59,8 @@ static void want_hdr(unsigned int fc0, unsigned int fc1, unsigned int len, struc
 		w->res = len < w->hdrlen ? RTW_RX_HDR_SHORT : RTW_RX_HDR_OK;
 		break;
 	case 0:	/* management */
-		w->hdrlen = 24;
-		w->need = 24 + want_mgmt_fixed(st);
+		w->hdrlen = (fc1 & 0x80) ? 28 : 24;	/* +HTC: HT Control behind the header */
+		w->need = w->hdrlen + want_mgmt_fixed(st);
 		w->res = len < 24 ? RTW_RX_HDR_SHORT : len < w->need ? RTW_RX_HDR_MGMT_SHORT : RTW_RX_HDR_OK;
 		break;
 	case 2:	/* data */
@@ -216,8 +216,66 @@ static void test_action_body_ok(void)
 	t_exact_free(b, sizeof(p2p_act) - 1);
 }
 
+/*
+ * A management frame with the Order bit: 4 bytes of HT Control sit between
+ * the header and the body. The fixed fields are counted behind them, and
+ * rtw_rx_mgmt_strip_htc() leaves the frame every handler expects.
+ */
+static void test_mgmt_htc(void)
+{
+	/* an SA Query request (category 8, action 0, transaction ID) and a protected deauthentication */
+	static const u8 action[] = {
+		0xd0, 0x00, 0x3c, 0x00, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 0x10, 0x00,
+		8, 0, 0xab, 0xcd,
+	};
+	static const u8 deauth[] = {
+		0xc0, 0x40, 0x3c, 0x00, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 0x20, 0x00,
+		1, 0, 0, 0x20, 0, 0, 0, 0,		/* CCMP header */
+		0x11, 0x22,				/* reason, encrypted */
+		9, 9, 9, 9, 9, 9, 9, 9,			/* MIC */
+	};
+	static const struct { const u8 *f; unsigned int len, fixed; } v[] = {
+		{ action, sizeof(action), 1 }, { deauth, sizeof(deauth), 2 },
+	};
+	static const u8 htc[4] = { 0xde, 0xad, 0xbe, 0xef };
+	struct rtw_rx_hdr h;
+	u8 raw[64];
+	unsigned int i, n;
+	u8 *f;
+
+	for (i = 0; i < 2; i++) {
+		memcpy(raw, v[i].f, 24);
+		raw[1] |= 0x80;
+		memcpy(raw + 24, htc, 4);
+		memcpy(raw + 28, v[i].f + 24, v[i].len - 24);
+		n = v[i].len + 4;
+
+		f = t_exact(raw, n);
+		CHECK(rtw_rx_hdr_parse(f, n, &h) == RTW_RX_HDR_OK && h.hdrlen == 28 && h.order == 1,
+		      "+HTC management frame %u: hdrlen %u", i, h.hdrlen);
+		rtw_rx_mgmt_strip_htc(f);
+		CHECK(f[RTW_RX_HTC_LEN + 1] == (v[i].f[1] | 0x80), "the Order bit stays for the MIC: %02x", f[RTW_RX_HTC_LEN + 1]);
+		rtw_rx_mgmt_clear_order(f + RTW_RX_HTC_LEN);
+		CHECK(memcmp(f + RTW_RX_HTC_LEN, v[i].f, v[i].len) == 0, "+HTC management frame %u, stripped, is the plain one", i);
+		t_exact_free(f, n);
+
+		/* the fixed fields are counted behind the HT Control field */
+		f = t_exact(raw, 28 + v[i].fixed);
+		CHECK(rtw_rx_hdr_parse(f, 28 + v[i].fixed, &h) == RTW_RX_HDR_OK, "+HTC frame %u with its fixed fields", i);
+		t_exact_free(f, 28 + v[i].fixed);
+		f = t_exact(raw, 28 + v[i].fixed - 1);
+		CHECK(rtw_rx_hdr_parse(f, 28 + v[i].fixed - 1, &h) == RTW_RX_HDR_MGMT_SHORT,
+		      "+HTC frame %u one byte short of its fixed fields", i);
+		t_exact_free(f, 28 + v[i].fixed - 1);
+		f = t_exact(raw, 27);
+		CHECK(rtw_rx_hdr_parse(f, 27, &h) == RTW_RX_HDR_MGMT_SHORT, "+HTC frame %u cut inside the HT Control field", i);
+		t_exact_free(f, 27);
+	}
+}
+
 void test_hdr(u64 seed)
 {
+	test_mgmt_htc();
 	struct t_rng r = { seed ? seed : 0x243f6a8885a308d3ULL };
 	unsigned int fc0, fc1, len;
 

@@ -2438,6 +2438,7 @@ int proc_get_rx_logs(struct seq_file *m, void *v)
 		      "core_rx_pre_ver_err=%d\n"
 		      "core_rx_pre_mgmt=%d\n"
 		      "core_rx_pre_mgmt_err_80211w=%d\n"
+		      "core_rx_pre_mgmt_htc=%d\n"
 		      "core_rx_pre_mgmt_err=%d\n"
 		      "core_rx_pre_ctrl=%d\n"
 		      "core_rx_pre_ctrl_err=%d\n"
@@ -2480,6 +2481,7 @@ int proc_get_rx_logs(struct seq_file *m, void *v)
 		      rx_logs->core_rx_pre_ver_err,
 		      rx_logs->core_rx_pre_mgmt,
 		      rx_logs->core_rx_pre_mgmt_err_80211w,
+		      rx_logs->core_rx_pre_mgmt_htc,
 		      rx_logs->core_rx_pre_mgmt_err,
 		      rx_logs->core_rx_pre_ctrl,
 		      rx_logs->core_rx_pre_ctrl_err,

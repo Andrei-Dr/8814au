@@ -41,6 +41,7 @@
 #define RTW_RX_HDR_MIN		10	/* frame control, duration, RA: ACK and CTS */
 #define RTW_RX_HDR_A2		16	/* ... and a transmitter address */
 #define RTW_RX_HDR_A3		24	/* management and data header */
+#define RTW_RX_HTC_LEN		4	/* HT Control, behind the header of a frame that has it */
 
 enum rtw_rx_hdr_res {
 	RTW_RX_HDR_OK = 0,
@@ -172,9 +173,12 @@ static inline enum rtw_rx_hdr_res rtw_rx_hdr_parse(const u8 *f, u32 len, struct 
 
 	case RTW_RX_FTYPE_MGMT:
 		h->hdrlen = RTW_RX_HDR_A3;
+		/* HT Control: every management frame with the Order bit has it */
+		if (h->order)
+			h->hdrlen += RTW_RX_HTC_LEN;
 		if (len < RTW_RX_HDR_A3)
 			return RTW_RX_HDR_SHORT;
-		if (len < (u32)RTW_RX_HDR_A3 + rtw_rx_mgmt_fixed_len(h->stype))
+		if (len < (u32)h->hdrlen + rtw_rx_mgmt_fixed_len(h->stype))
 			return RTW_RX_HDR_MGMT_SHORT;
 		return RTW_RX_HDR_OK;
 
@@ -198,6 +202,29 @@ static inline enum rtw_rx_hdr_res rtw_rx_hdr_parse(const u8 *f, u32 len, struct 
 	default:
 		return RTW_RX_HDR_TYPE;
 	}
+}
+
+/*
+ * A management frame with the Order bit set carries 4 bytes of HT Control
+ * between its header and its body (rtw_rx_hdr_parse() counted them: hdrlen
+ * 28). No reader of a management frame knows that: the handlers, the
+ * decryption and what is handed to cfg80211 all take the body at byte 24. So
+ * the header is moved up over the field, and the frame then starts
+ * RTW_RX_HTC_LEN bytes later and is that much shorter.
+ *
+ * The Order bit stays set until the frame is verified: frame control is part
+ * of what CCMP and BIP authenticate, with that bit as it was sent (HT
+ * Control itself is not). rtw_rx_mgmt_clear_order() then makes the frame say
+ * what it holds.
+ */
+static inline void rtw_rx_mgmt_strip_htc(u8 *f)
+{
+	memmove(f + RTW_RX_HTC_LEN, f, RTW_RX_HDR_A3);
+}
+
+static inline void rtw_rx_mgmt_clear_order(u8 *f)
+{
+	f[1] &= (u8)~RTW_RX_FC1_ORDER;
 }
 
 /*

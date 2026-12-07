@@ -596,6 +596,7 @@ struct rx_logs {
 	u32 core_rx_pre_ver_err;
 	u32 core_rx_pre_mgmt;
 	u32 core_rx_pre_mgmt_err_80211w;
+	u32 core_rx_pre_mgmt_htc;
 	u32 core_rx_pre_mgmt_err;
 	u32 core_rx_pre_ctrl;
 	u32 core_rx_pre_ctrl_err;

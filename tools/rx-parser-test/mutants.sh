@@ -135,6 +135,12 @@ site_mutant() {
 }
 
 H=rtw_rx_frame.h
+mutant "management frame with the Order bit given a 24-byte header" $H \
+	's/\t\tif \(h->order\)\n\t\t\th->hdrlen \+= RTW_RX_HTC_LEN;\n//'
+mutant "HT Control strip that moves part of the management header" $H \
+	's/memmove\(f \+ RTW_RX_HTC_LEN, f, RTW_RX_HDR_A3\);/memmove(f + RTW_RX_HTC_LEN, f, RTW_RX_HDR_A2);/'
+mutant "Order bit left on a management frame without its HT Control" $H \
+	's/f\[1\] &= \(u8\)~RTW_RX_FC1_ORDER;//'
 mutant "header: frames shorter than an ACK classified" $H \
 	's/if \(len < RTW_RX_HDR_MIN\)\n\t\treturn RTW_RX_HDR_SHORT;\n//'
 mutant "header: version not checked" $H \
@@ -146,9 +152,9 @@ mutant "header: BAR as short as other control frames" $H \
 mutant "header: control wrapper given a transmitter" $H \
 	's/h->stype == RTW_RX_STYPE_ACK \|\| h->stype == RTW_RX_STYPE_CTS\n\t\t\t\|\| h->stype == RTW_RX_STYPE_CTRL_WRAPPER\)/h->stype == RTW_RX_STYPE_ACK || h->stype == RTW_RX_STYPE_CTS)/'
 mutant "header: management fixed fields not required" $H \
-	's/if \(len < \(u32\)RTW_RX_HDR_A3 \+ rtw_rx_mgmt_fixed_len\(h->stype\)\)\n\t\t\treturn RTW_RX_HDR_MGMT_SHORT;\n//'
+	's/if \(len < \(u32\)h->hdrlen \+ rtw_rx_mgmt_fixed_len\(h->stype\)\)\n\t\t\treturn RTW_RX_HDR_MGMT_SHORT;\n//'
 mutant "header: management header not required" $H \
-	's/h->hdrlen = RTW_RX_HDR_A3;\n\t\tif \(len < RTW_RX_HDR_A3\)\n\t\t\treturn RTW_RX_HDR_SHORT;\n\t\tif \(len < \(u32\)RTW_RX_HDR_A3 \+/h->hdrlen = RTW_RX_HDR_A3;\n\t\tif (len < (u32)RTW_RX_HDR_A3 +/'
+	's/h->hdrlen \+= RTW_RX_HTC_LEN;\n\t\tif \(len < RTW_RX_HDR_A3\)\n\t\t\treturn RTW_RX_HDR_SHORT;\n\t\tif \(len < \(u32\)h->hdrlen \+/h->hdrlen += RTW_RX_HTC_LEN;\n\t\tif (len < (u32)h->hdrlen +/'
 mutant "header: address 4 not counted" $H \
 	's/h->hdrlen \+= 6;\t\t\/\* address 4 \*\///'
 mutant "header: QoS control not counted" $H \
