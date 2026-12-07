@@ -138,10 +138,11 @@ inline struct proc_dir_entry *rtw_proc_create_entry(const char *name, struct pro
 {
 	struct proc_dir_entry *entry;
 
+	/* readable by every user, writable by root only (0644) */
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 26))
-	entry = proc_create_data(name,  S_IFREG | S_IRUGO | S_IWUGO, parent, fops, data);
+	entry = proc_create_data(name,  S_IFREG | S_IRUGO | S_IWUSR, parent, fops, data);
 #else
-	entry = create_proc_entry(name, S_IFREG | S_IRUGO | S_IWUGO, parent);
+	entry = create_proc_entry(name, S_IFREG | S_IRUGO | S_IWUSR, parent);
 	if (entry) {
 		entry->data = data;
 		entry->proc_fops = fops;
