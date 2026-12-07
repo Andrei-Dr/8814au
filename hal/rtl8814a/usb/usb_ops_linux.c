@@ -140,6 +140,13 @@ static enum rtw_rx_drop_reason rx_drop_reason(enum rtl8814a_rx_res res, u8 is_c2
 #define rx_count_bad_head(precvpriv)	do { } while (0)
 #endif
 
+/* frames by PHY status and shift, counted in a debug build only (rtl8814a_rxparse.h) */
+#ifdef CONFIG_PROC_DEBUG
+#define rx_count_physt(precvpriv, pkt)	rtl8814a_rx_physt_count(&(precvpriv)->rx_physt_stat, pkt)
+#else
+#define rx_count_physt(precvpriv, pkt)	do { } while (0)
+#endif
+
 /*
  * Hand the packets of one bulk-in transfer to the stack. Every length and
  * pointer used here comes from the aggregate parser (rtl8814a_rxparse.h).
@@ -208,6 +215,7 @@ int recvbuf2recvframe(PADAPTER padapter, void *ptr)
 			rtw_rx_drop(precvpriv, rx_drop_reason(res, pkt.is_c2h));
 			continue;
 		}
+		rx_count_physt(precvpriv, &pkt);
 
 		precvframe = rtw_alloc_recvframe_rx(precvpriv);
 		if (precvframe == NULL) {

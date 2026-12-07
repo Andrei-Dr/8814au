@@ -53,6 +53,9 @@
 #include <rtw_rx_bar.h>
 #include <rtw_rx_radiotap.h>
 #include <rtw_rx_msdu.h>
+#ifdef CONFIG_PROC_DEBUG
+#include <rtl8814a_rxparse.h>	/* struct rtl8814a_rx_physt_stat */
+#endif
 
 #define NR_RECVFRAME 256
 
@@ -579,6 +582,10 @@ struct recv_priv {
 #endif
 #ifdef CONFIG_RTW_RX_AGG_ADAPTIVE
 	struct rtw_rx_agg rx_agg;
+#endif
+#ifdef CONFIG_PROC_DEBUG
+	/* frames by PHY status and shift (rtl8814a_rxparse.h); written by the RX walk only */
+	struct rtl8814a_rx_physt_stat rx_physt_stat;
 #endif
 
 #ifdef CONFIG_USB_INTERRUPT_IN_PIPE

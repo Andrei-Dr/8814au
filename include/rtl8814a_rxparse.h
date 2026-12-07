@@ -192,6 +192,36 @@ rtl8814a_rx_agg_next(struct rtl8814a_rx_agg *agg, struct rtl8814a_rx_pkt *pkt)
 }
 
 /*
+ * Frames by PHY status and shift.
+ *
+ * The PHY status is read right behind the descriptor, whatever the shift
+ * (phy_status above); mainline rtw88 reads it behind the shift. Both places
+ * lie inside the packet. Which one this chip uses when it shifts a frame
+ * that has a PHY status is not known, because no such frame has been counted
+ * yet. A build with CONFIG_PROC_DEBUG counts every frame handed on here
+ * (ethtool -S: rx_physt, rx_shift, rx_physt_shift); the default build does
+ * not, so its RX walk pays nothing for it.
+ */
+struct rtl8814a_rx_physt_stat {
+	u32 physt;		/* frames with a PHY status */
+	u32 shift;		/* frames with a nonzero shift */
+	u32 physt_shift;	/* frames with both */
+};
+
+/* pkt: a packet rtl8814a_rx_agg_next() returned as RTL8814A_RX_FRAME */
+static inline void rtl8814a_rx_physt_count(struct rtl8814a_rx_physt_stat *st,
+	const struct rtl8814a_rx_pkt *pkt)
+{
+	if (pkt->phy_status)
+		st->physt++;
+	if (pkt->shift_sz) {
+		st->shift++;
+		if (pkt->phy_status)
+			st->physt_shift++;
+	}
+}
+
+/*
  * A result that says the 24 bytes read were not an RX descriptor of this
  * parser's format: its lengths do not fit the transfer, or it has a field
  * value no descriptor carries. For the first packet of a transfer that

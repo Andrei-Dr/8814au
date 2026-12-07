@@ -24,6 +24,8 @@ void test_desc(unsigned long iters, u64 seed)
 	struct rtl8814a_rx_agg agg;
 	struct rtl8814a_rx_pkt pkt;
 	enum rtl8814a_rx_res res;
+	/* frames by PHY status and shift: the counter of a debug build against the vendor macros */
+	struct rtl8814a_rx_physt_stat st = { 0, 0, 0 }, want = { 0, 0, 0 };
 	unsigned long n;
 	unsigned int i;
 
@@ -54,6 +56,21 @@ void test_desc(unsigned long iters, u64 seed)
 				+ GET_RX_STATUS_DESC_SHIFT_8814A(buf), "payload offset");
 			if (res == RTL8814A_RX_FRAME)
 				CHECK(!!pkt.phy_status == GET_RX_STATUS_DESC_PHY_STATUS_8814A(buf), "PHY status bit");
+		}
+		if (res == RTL8814A_RX_FRAME) {
+			u32 physt = GET_RX_STATUS_DESC_PHY_STATUS_8814A(buf);
+			u32 shift = GET_RX_STATUS_DESC_SHIFT_8814A(buf) != 0;
+
+			rtl8814a_rx_physt_count(&st, &pkt);
+			want.physt += physt;
+			want.shift += shift;
+			want.physt_shift += physt && shift;
+			CHECK(st.physt == want.physt, "frames with a PHY status: %u counted, %u in the descriptors",
+				st.physt, want.physt);
+			CHECK(st.shift == want.shift, "frames with a shift: %u counted, %u in the descriptors",
+				st.shift, want.shift);
+			CHECK(st.physt_shift == want.physt_shift, "frames with both: %u counted, %u in the descriptors",
+				st.physt_shift, want.physt_shift);
 		}
 		if (res == RTL8814A_RX_BAD_CHAIN)
 			CHECK(GET_RX_STATUS_DESC_PKT_LEN_8814A(buf) == 0, "chain broken with a length of %u in a full buffer",

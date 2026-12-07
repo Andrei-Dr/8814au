@@ -1849,6 +1849,12 @@ static const char rtw_ethtool_stat_names[][ETH_GSTRING_LEN] = {
 	"rx_skbq_len",		/* filled buffers waiting for the RX walk */
 	"rx_skbq_hwm",
 #endif
+#ifdef CONFIG_PROC_DEBUG
+	/* a debug build's count of frames by PHY status and shift (rtl8814a_rxparse.h) */
+	"rx_physt",		/* frames with a PHY status */
+	"rx_shift",		/* frames with a nonzero shift */
+	"rx_physt_shift",	/* frames with both: where their PHY status lies is the open question */
+#endif
 	"sta_tim_wake",		/* TIM answers due: the AP held frames for us while awake */
 	"sta_flow_wake",	/* keep-alives due because a flow toward us went silent */
 	"rfk_away",		/* RF calibrations while linked with an away/back due to the AP */
@@ -1933,6 +1939,11 @@ static void rtw_ethtool_get_stats(struct net_device *ndev, struct ethtool_stats 
 	data[i++] = usb_rx_urb_parked(padapter);
 	data[i++] = skb_queue_len(&precvpriv->rx_skb_queue);
 	data[i++] = s->skbq_hwm;
+#endif
+#ifdef CONFIG_PROC_DEBUG
+	data[i++] = precvpriv->rx_physt_stat.physt;
+	data[i++] = precvpriv->rx_physt_stat.shift;
+	data[i++] = precvpriv->rx_physt_stat.physt_shift;
 #endif
 	data[i++] = self->mlmeextpriv.tim_wake_cnt;
 	data[i++] = self->mlmeextpriv.flow_wake_cnt;

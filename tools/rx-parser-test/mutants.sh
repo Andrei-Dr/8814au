@@ -89,6 +89,13 @@ mutant "payload offset ignores the shift" $P \
 mutant "payload offset ignores the driver info" $P \
 	's/pkt->data = desc \+ RTL8814A_RXD_SIZE \+ drvinfo_sz \+ shift_sz;/pkt->data = desc + RTL8814A_RXD_SIZE + shift_sz;/'
 
+mutant "PHY status count: frames without one counted" $P \
+	's/if \(pkt->phy_status\)\n\t\tst->physt\+\+;/st->physt++;/'
+mutant "shift count: frames without one counted" $P \
+	's/if \(pkt->shift_sz\) \{\n\t\tst->shift\+\+;/{\n\t\tst->shift++;/'
+mutant "PHY status with shift: counted without a PHY status" $P \
+	's/if \(pkt->phy_status\)\n\t\t\tst->physt_shift\+\+;/st->physt_shift++;/'
+
 mutant "C2H: empty report accepted" $P \
 	's/if \(len <= RTL8814A_C2H_HDR_SIZE \|\| len > RTL8814A_C2H_MAX_LEN\)/if (len > RTL8814A_C2H_MAX_LEN)/'
 mutant "C2H: oversize report accepted" $P \
