@@ -16,6 +16,24 @@ for which kernels the build is verified on.
 
 Measured on the Raspberry Pi 1 named above: one core and USB 2, with its CPU the limit in every download test, so more MB/s there is also less CPU per MB. USB 3 is measured once, outside these tables: main at b5fca7c in a KVM guest (Linux 7.3 with KASAN, 4 vCPUs) on an x86 host, with the adapter passed through at 5 Gbit/s and a 1300 Mbit/s 5 GHz link, downloaded 40.6 to 41.2 MB/s and uploaded 151 to 180 Mbit/s in three 20 s rounds each; what limited those numbers was not measured.
 
+**Current main (fcedad2, 2026-12-07)**
+
+| Measurement | Value | n | How |
+|:---|:---|:---|:---|
+| Station download | 24.88 MB/s | 1 | one gate run, HTTP download with a sha256 check, CPU 99.7% busy |
+| Station download, cost case | 24.93 MB/s | 3 | mean of the cost case's download windows, 24.69-25.23 MB/s |
+| Station download against bcee223 | +1.0% (24.79 → 25.03 MB/s) | 3 / 3 | same-session A/B, 3 interleaved rounds, CPU 99.4-99.7% busy; measured on an earlier form of this tip |
+
+```mermaid
+xychart-beta
+    title "Station download on main, per landing"
+    x-axis ["e2e309e", "session fixes", "teardown fixes"]
+    y-axis "MB/s" 0 --> 30
+    bar [24.51, 24.79, 24.88]
+```
+
+One bar per landing on main, oldest first: the landed tip's own HTTP download with a sha256 check (its gate run, or the mean of its rounds as an A/B arm): e2e309e (2026-12-06) 24.51 MB/s, n=3; session fixes = bcee223 (2026-12-07) 24.79 MB/s, n=3; teardown fixes = fcedad2 (2026-12-07) 24.88 MB/s, n=1. The bars come from different sessions, so they are not a same-session comparison; each landing's A/B against the main before it is.
+
 | Area | Change | Before | After | Difference | Evidence |
 |:---|:---|:---|:---|:---|:---|
 | Station stall | The station tells the AP it is away during the thermal calibration (IQK), answers a TIM set while it is awake, and sends a keep-alive when a flow goes silent | 5 of 5 stalled | 0 of 5 stalled | -5 stalled | TCP upload under a same-AP flood, calibration forced 5 times per arm, interleaved; one test build with its fixes switched off and on at run time |
@@ -61,7 +79,7 @@ xychart-beta
 40 pings after 10 s of quiet, mean of 3 interleaved rounds per build. Each pair measured in one session, ms: 3.33 → 4.24 (48K fixed, n=3); 4.46 → 1.83 (adaptive, n=3).
 
 <details>
-<summary><b>All measured changes</b> (34 rows)</summary>
+<summary><b>All measured changes</b> (36 rows)</summary>
 
 | Area | Change | Before | After | Difference | n (before / after) | Evidence |
 |:---|:---|:---|:---|:---|:---|:---|
@@ -99,6 +117,8 @@ xychart-beta
 | CPU per received frame | The RX reorder lock is taken without switching bottom halves off and on for every frame of the walk | 41,338 cycles per frame; 24.55 MB/s download | 40,403 cycles per frame; 24.89 MB/s download | -2.3% per frame; +1.4% download | 2 / 2 | 2 interleaved rounds (a third was void: the base arm's download failed), saturated station download; busy cycles per frame from the cost case |
 | CPU per received frame | On a station's busy link (more than 16 data PPDUs in a tenth of a second), the PHY status (signal statistics) is worked out for one data PPDU in four; quiet links, management frames, AP and monitor mode keep every one | 24.17 MB/s download | 24.85 MB/s download | +2.8% download | 3 / 3 | 3 interleaved rounds on the previous main base, saturated station download (both arms at least 97% CPU busy, the download host otherwise idle): the integrity download and the mean of the cost case's two windows |
 | Injection | Large injected frames share a USB transfer too (7680-byte management buffers, backlog bounded in bytes) | 110.7k cycles/frame; 1.11 USB IRQs per frame; 7,226 frames/s 100 B at 100% CPU | 60.9k cycles/frame; 0.36 USB IRQs per frame; 7,192 frames/s 100 B at 100% CPU | -45.0% cycles/frame; -67.6% USB IRQs per frame; -0.5% 100 B at 100% CPU | 6 / 6 | 6 rounds (5x5 Latin square plus a reversed round) on the previous main base, saturated injection of 1480-byte group-addressed frames at 54 Mbit/s; 100-byte floods at 100% CPU stay inside the noise floor |
+| Station download | Station and AP session fixes: reorder, Block Ack, key hand-over and timer state bound to the association that set it up, AP start and stop, the TX count round back on (33 commits) | 24.52 MB/s; 24.52 MB/s without the TX count round commit | 24.73 MB/s; 24.85 MB/s without the TX count round commit | +0.8% MB/s; +1.3% without the TX count round commit | 3 / 3 | Same-session A/B, 3 interleaved rounds, per round the mean of three download windows (an HTTP download with a sha256 check and the cost case's two), CPU 97.9-99.8% busy in the sha256-checked downloads; a correctness series, read as no cost, not as a gain; the second figure leaves out the commit that turns the TX count round back on; measured before two review fix rounds, which touch no per-frame path |
+| Station download | Teardown and parser fixes: interface stop and driver unbind, IQK under the channel lock, the SA Query timer at station free, short WPA and RSN elements, the Order bit, callbacks through their real types (8 commits) | 24.79 MB/s | 25.03 MB/s | +1.0% | 3 / 3 | Same-session A/B, 3 interleaved rounds, HTTP download with a sha256 check, CPU 99-100% in both; a correctness series, read as no cost, not as a gain; measured before its review fix (the scan and IQK lock span), which touches no per-frame path; the landed form's own download is in the Current main table |
 
 Every measured change on the main branch that the test log compares within one session; repeated or secondary readings of the same comparison are left out. n counts runs per build, or forced calibrations or rounds where the Evidence says so; rows with n = 1 are single runs and read as indications only. A row measured on an earlier form of its commits says so in the Evidence. Values are means unless shown as a range.
 
