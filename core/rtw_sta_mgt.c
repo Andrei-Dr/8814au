@@ -991,7 +991,19 @@ u32	rtw_free_stainfo(_adapter *padapter , struct sta_info *psta)
 		_exit_critical_bh(&pdefrag_q->lock, &irqL0);
 	}
 #ifdef CONFIG_IEEE80211W
-	_cancel_timer_ex(&psta->dot11w_expire_timer);
+	/*
+	 * Not waited for: callers hold pmlmepriv->lock here (a join that
+	 * replaces the AP, the end of a scan, an AP start), and the SA Query
+	 * timeout takes that lock when it reports a join result, which it
+	 * does when a join is under way on a live link (CONFIG_RTW_80211R).
+	 * Nothing needs the wait. The session ended with the unhash above,
+	 * so a callback that starts now does nothing and nothing arms the
+	 * timer again (rtw_sta_set_timer()); one that is past its check acts
+	 * for the association that is ending, as it could a moment earlier,
+	 * and reads the entry, which stays in the pool until
+	 * rtw_stainfo_shutdown_all() has waited for every timer.
+	 */
+	_cancel_timer_nowait(&psta->dot11w_expire_timer);
 #endif /* CONFIG_IEEE80211W */
 	_cancel_timer_ex(&psta->addba_retry_timer);
 

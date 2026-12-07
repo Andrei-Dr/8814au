@@ -581,6 +581,20 @@ __inline static void _cancel_timer(_timer *ptimer, u8 *bcancelled)
 }
 
 /*
+ * Disarm without waiting for a callback that is running. For a caller that
+ * holds a lock the callback takes, and only where a late callback is
+ * harmless and the timer's memory outlives it.
+ */
+__inline static void _cancel_timer_nowait(_timer *ptimer)
+{
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 2, 0))
+	timer_delete(&ptimer->timer);
+#else
+	del_timer(&ptimer->timer);
+#endif
+}
+
+/*
  * Final teardown, before the timer's memory is freed: wait out a running
  * callback and leave the timer disarmed. From 6.2 the kernel also makes every
  * later arm of it a no-op (timer_shutdown_sync()); before 6.2 the caller must

@@ -13421,6 +13421,15 @@ void sa_query_timer_hdl(void *ctx)
 	_irqL irqL;
 	struct sta_priv *pstapriv = &padapter->stapriv;
 	struct mlme_priv *pmlmepriv = &padapter->mlmepriv;
+	u8 addr[ETH_ALEN];
+
+	/*
+	 * rtw_free_stainfo() does not wait for this callback, so the entry may
+	 * change hands while it runs. The address is read before the session
+	 * is checked: when the session is still the one the timer was armed
+	 * for, the address is that station's.
+	 */
+	_rtw_memcpy(addr, psta->cmn.mac_addr, ETH_ALEN);
 
 	/*
 	 * Armed for an association that is over: the entry is free, or its
@@ -13434,7 +13443,7 @@ void sa_query_timer_hdl(void *ctx)
 	    check_fwstate(pmlmepriv, _FW_LINKED) == _TRUE)
 		clnt_sa_query_timeout(padapter);
 	else if (check_fwstate(pmlmepriv, WIFI_AP_STATE) == _TRUE)
-		report_sta_timeout_event(padapter, psta->cmn.mac_addr, WLAN_REASON_PREV_AUTH_NOT_VALID);
+		report_sta_timeout_event(padapter, addr, WLAN_REASON_PREV_AUTH_NOT_VALID);
 }
 
 #endif /* CONFIG_IEEE80211W */
