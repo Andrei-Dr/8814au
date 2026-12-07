@@ -444,6 +444,20 @@ mutant "br: an IPv4 header longer than the frame taken" rtw_br_frame.h \
 	's/if \(len < RTW_IPV4_HDR_MIN_LEN \|\| len > n\)/if (len < RTW_IPV4_HDR_MIN_LEN)/'
 mutant "br: an IPv4 header one byte longer than the frame taken" rtw_br_frame.h \
 	's/if \(len < RTW_IPV4_HDR_MIN_LEN \|\| len > n\)/if (len < RTW_IPV4_HDR_MIN_LEN || len > n + 1)/'
+mutant "br: a DHCP request shorter than its fixed fields taken" rtw_br_frame.h \
+	's/\tif \(n - ihl < RTW_UDP_HDR_LEN \+ RTW_BOOTP_FIXED_LEN\)\n\t\treturn -1;\n//'
+mutant "br: a DHCP request one byte short of its fixed fields taken" rtw_br_frame.h \
+	's/if \(n - ihl < RTW_UDP_HDR_LEN \+ RTW_BOOTP_FIXED_LEN\)/if (n - ihl < RTW_UDP_HDR_LEN + RTW_BOOTP_FIXED_LEN - 1)/'
+mutant "br: a later fragment taken for a DHCP request" rtw_br_frame.h \
+	's/\tif \(\(iph\[6\] & 0x1f\) \|\| iph\[7\]\)\n\t\treturn -1;\n//'
+mutant "br: a fragment offset below 256 taken for a DHCP request" rtw_br_frame.h \
+	's/if \(\(iph\[6\] & 0x1f\) \|\| iph\[7\]\)/if (iph[6] \& 0x1f)/'
+mutant "br: a datagram that is not UDP taken for a DHCP request" rtw_br_frame.h \
+	's/if \(ihl < 0 \|\| iph\[9\] != 17\)/if (ihl < 0)/'
+mutant "br: a DHCP request behind an IP header the frame does not hold taken" rtw_br_frame.h \
+	's/if \(ihl < 0 \|\| iph\[9\] != 17\)/if (iph[9] != 17)/'
+mutant "br: other ports taken for a DHCP request" rtw_br_frame.h \
+	's/\tif \(udp\[0\] != 0 \|\| udp\[1\] != 68 \|\| udp\[2\] != 0 \|\| udp\[3\] != 67\)\n\t\treturn -1;\n//'
 mutant "attributes: header not required" $I \
 	's/\tif \(it->remain < hdr\)\n\t\treturn 0;\n//'
 mutant "attributes: length not checked against the buffer" $I \

@@ -50,4 +50,32 @@ static inline int rtw_ipv4_hdr_len(const u8 *iph, u32 n)
 	return (int)len;
 }
 
+#define RTW_UDP_HDR_LEN		8
+#define RTW_BOOTP_FIXED_LEN	240	/* the fixed fields, through the magic cookie */
+
+/*
+ * The offset of the UDP header in the n bytes at iph when they are an IPv4
+ * datagram from the DHCP client port to the server port that holds the
+ * BOOTP fields through the magic cookie; else -1. The bridge sets a flag
+ * in those fields and adjusts the UDP checksum, so all of them have to be
+ * there. Only a first fragment starts with the UDP header; in a later one
+ * the same bytes are payload.
+ */
+static inline int rtw_dhcp_request_udp_off(const u8 *iph, u32 n)
+{
+	const u8 *udp;
+	int ihl = rtw_ipv4_hdr_len(iph, n);
+
+	if (ihl < 0 || iph[9] != 17)
+		return -1;
+	if ((iph[6] & 0x1f) || iph[7])
+		return -1;
+	if (n - ihl < RTW_UDP_HDR_LEN + RTW_BOOTP_FIXED_LEN)
+		return -1;
+	udp = iph + ihl;
+	if (udp[0] != 0 || udp[1] != 68 || udp[2] != 0 || udp[3] != 67)
+		return -1;
+	return ihl;
+}
+
 #endif /* __RTW_BR_FRAME_H__ */

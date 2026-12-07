@@ -79,10 +79,76 @@ static void test_ipv4(void)
 			      "ipv4: a header of %u words in %u bytes", ihl, n);
 }
 
+/* rtw_dhcp_request_udp_off() on the first n bytes of a datagram, in a block of exactly n bytes */
+static int dhcp_off(const u8 *pkt, u32 n)
+{
+	u8 *b = t_exact(pkt, n);
+	int r = rtw_dhcp_request_udp_off(b, n);
+
+	t_exact_free(b, n);
+	return r;
+}
+
+/* a DHCP request behind an IPv4 header of ihl words: UDP from port 68 to port 67 */
+static void dhcp_request(u8 *pkt, u32 size, u32 ihl)
+{
+	memset(pkt, 0, size);
+	pkt[0] = (u8)(0x40 | ihl);
+	pkt[9] = 17;
+	pkt[ihl * 4 + 1] = 68;
+	pkt[ihl * 4 + 3] = 67;
+}
+
+static void test_dhcp(void)
+{
+	u8 pkt[400];
+	u32 n, i;
+
+	/* the fixed fields end the frame, or options follow them */
+	dhcp_request(pkt, sizeof(pkt), 5);
+	CHECK(dhcp_off(pkt, 268) == 20, "dhcp: a request that ends with the magic cookie");
+	CHECK(dhcp_off(pkt, 400) == 20, "dhcp: a request with options");
+	/* cut anywhere in front of that, the flags or the cookie are not there */
+	for (n = 0; n < 268; n++)
+		CHECK(dhcp_off(pkt, n) == -1, "dhcp: %u bytes do not hold the fixed fields", n);
+	/* IP options move everything behind them */
+	dhcp_request(pkt, sizeof(pkt), 15);
+	CHECK(dhcp_off(pkt, 308) == 60, "dhcp: a request behind the longest IP header");
+	CHECK(dhcp_off(pkt, 307) == -1, "dhcp: one byte short behind the longest IP header");
+
+	/* a first fragment and a datagram that may not be fragmented start with the UDP header */
+	dhcp_request(pkt, sizeof(pkt), 5);
+	pkt[6] = 0x20;
+	CHECK(dhcp_off(pkt, 268) == 20, "dhcp: a first fragment");
+	pkt[6] = 0x40;
+	CHECK(dhcp_off(pkt, 268) == 20, "dhcp: a datagram with the don't-fragment flag");
+	/* a later fragment holds payload where the UDP header would be */
+	for (i = 1; i < 0x2000; i += 61) {
+		pkt[6] = (u8)(i >> 8);
+		pkt[7] = (u8)i;
+		CHECK(dhcp_off(pkt, 268) == -1, "dhcp: a fragment at offset %u", i);
+	}
+
+	/* another protocol, other ports */
+	dhcp_request(pkt, sizeof(pkt), 5);
+	pkt[9] = 6;
+	CHECK(dhcp_off(pkt, 268) == -1, "dhcp: a datagram that is not UDP");
+	for (i = 0; i < 4; i++) {
+		dhcp_request(pkt, sizeof(pkt), 5);
+		pkt[20 + i] ^= 0x01;
+		CHECK(dhcp_off(pkt, 268) == -1, "dhcp: another port (byte %u)", i);
+	}
+	/* a header the frame does not hold is no header */
+	dhcp_request(pkt, sizeof(pkt), 5);
+	pkt[0] = 0x44;
+	CHECK(dhcp_off(pkt, 268) == -1, "dhcp: an IP header shorter than 20 bytes");
+}
+
 void test_br(unsigned long iters, u64 seed)
 {
 	(void)iters;
 	(void)seed;
 	test_arp();
 	test_ipv4();
+	test_dhcp();
 }

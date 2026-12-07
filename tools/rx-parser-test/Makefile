@@ -66,6 +66,9 @@ key-sites:
 # before the hand-over changes it: fragments of two keys are never joined.
 wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c br_sites.awk
 	@awk -v want=3 -f br_sites.awk $(CORE)/rtw_br_ext.c
+	@grep -q 'rtw_dhcp_request_udp_off((unsigned char \*)iph, skb_headlen(skb) - ETH_HLEN)' $(CORE)/rtw_br_ext.c && \
+	 ! grep -q 'iph->ihl' $(CORE)/rtw_br_ext.c || \
+		{ echo "wiring: dhcp_flag_bcast() does not find the UDP header through rtw_dhcp_request_udp_off(), or the client bridge still goes by iph->ihl itself"; exit 1; }
 	@awk '/^sint validate_recv_ctrl_frame\(/ { p = 1 } \
 	     p && /^\trtw_rx_ctrl_frame_peer\(pframe, peer\);/ { h = 1 } \
 	     p && /rtw_get_stainfo\(/ { n++; if (!h || $$0 !~ /rtw_get_stainfo\(pstapriv, peer\);/) bad = 1 } \

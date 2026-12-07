@@ -1306,14 +1306,21 @@ void dhcp_flag_bcast(_adapter *priv, struct sk_buff *skb)
 	if (skb == NULL)
 		return;
 
-	if (!priv->ethBrExtInfo.dhcp_bcst_disable) {
+	/*
+	 * The frame is not always linear here, so only what skb->data holds
+	 * counts. The UDP header is found by the IP header's length, and the
+	 * flags and the checksum below are rewritten in place: the frame has
+	 * to hold all of that (rtw_dhcp_request_udp_off()).
+	 */
+	if (!priv->ethBrExtInfo.dhcp_bcst_disable && skb_headlen(skb) >= ETH_HLEN) {
 		unsigned short protocol = *((unsigned short *)(skb->data + 2 * ETH_ALEN));
 
 		if (protocol == __constant_htons(ETH_P_IP)) { /* IP */
 			struct iphdr *iph = (struct iphdr *)(skb->data + ETH_HLEN);
+			int udp_off = rtw_dhcp_request_udp_off((unsigned char *)iph, skb_headlen(skb) - ETH_HLEN);
 
-			if (iph->protocol == IPPROTO_UDP) { /* UDP */
-				struct udphdr *udph = (struct udphdr *)((SIZE_PTR)iph + (iph->ihl << 2));
+			if (udp_off >= 0) { /* UDP, client to server */
+				struct udphdr *udph = (struct udphdr *)((SIZE_PTR)iph + udp_off);
 
 				if ((udph->source == __constant_htons(CLIENT_PORT))
 				    && (udph->dest == __constant_htons(SERVER_PORT))) { /* DHCP request */
