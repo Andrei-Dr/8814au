@@ -426,7 +426,8 @@ void rtw_filter_suppport_rateie(WLAN_BSSID_EX *pbss_network, u8 keep)
 		return;
 
 	_rtw_memset(new_rate, 0, NDIS_802_11_LENGTH_RATES_EX);
-	for (i=0; i < ie_orilen; i++) {
+	/* an element can hold more rates than a rate set has room for: the rest is dropped */
+	for (i = 0; i < ie_orilen && idx < NDIS_802_11_LENGTH_RATES_EX; i++) {
 		iscck = rtw_is_cck_rate(p[i+2]);
 		isofdm= rtw_is_ofdm_rate(p[i+2]);
 		if (((keep == CCK) && iscck)
