@@ -15,12 +15,16 @@ core=${CORE:-../../core}
 osdep=${OSDEP:-../../os_dep/linux}
 tmp=mutant.tmp
 iters=${MUTANT_ITERS:-3000}
+# MUTANT_ONLY=<text>: run only the entries whose name holds it (a new guard's
+# own mutants, in seconds); the full list stays the proof
+only=${MUTANT_ONLY:-}
 fail=0 total=0
 
 mutant() {
 	name=$1 file=$2 subst=$3
+	case $name in *"$only"*) ;; *) return ;; esac
 	total=$((total + 1))
-	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtl8814a_rxparse.h "$inc"/rtw_rx_frame.h "$inc"/rtw_rx_radiotap.h "$inc"/rtw_rx_pn.h "$inc"/rtw_tx_key.h "$inc"/rtw_rx_msdu.h "$inc"/rtw_rx_ie.h "$inc"/rtl8814a_recv.h "$inc"/rtw_rx_agg.h "$inc"/wlan_bssdef.h "$inc"/rtw_security.h "$inc"/wifi.h "$inc"/ieee80211.h "$inc"/basic_types.h "$inc"/rtw_ht.h "$inc"/rtw_vht.h "$inc"/rtw_rf.h "$core"/rtw_security.c "$core"/rtw_ieee80211.c "$core"/rtw_recv.c test_txkey.c "$tmp"/ || exit 2
+	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtl8814a_rxparse.h "$inc"/rtw_rx_frame.h "$inc"/rtw_rx_radiotap.h "$inc"/rtw_rx_pn.h "$inc"/rtw_tx_key.h "$inc"/rtw_rx_msdu.h "$inc"/rtw_rx_ie.h "$inc"/rtl8814a_recv.h "$inc"/rtw_rx_agg.h "$inc"/wlan_bssdef.h "$inc"/rtw_security.h "$inc"/wifi.h "$inc"/ieee80211.h "$inc"/basic_types.h "$inc"/rtw_ht.h "$inc"/rtw_vht.h "$inc"/rtw_rf.h "$inc"/osdep_service.h "$core"/rtw_security.c "$core"/rtw_ieee80211.c "$core"/rtw_recv.c test_txkey.c "$tmp"/ || exit 2
 	mkdir "$tmp"/cmn_info && cp "$inc"/cmn_info/rtw_sta_info.h "$tmp"/cmn_info/ || exit 2
 	perl -0pi -e "$subst" "$tmp/$file"
 	orig=$inc/$file
@@ -113,6 +117,7 @@ mutant "trace: next message past the report" $P \
 # in a scratch copy, and the checks must fail.
 site_mutant() {
 	name=$1 file=$2 subst=$3
+	case $name in *"$only"*) ;; *) return ;; esac
 	total=$((total + 1))
 	rm -rf "$tmp" && mkdir "$tmp" && cp "$osdep"/ioctl_cfg80211.c "$osdep"/ioctl_linux.c "$tmp"/ || exit 2
 	perl -0pi -e "$subst" "$tmp/$file"
@@ -535,6 +540,32 @@ mutant "getters: merged P2P length counts the OUIs" $G \
 	's/len \+= ie\.len - 4;\n\t\}\n\n\treturn len \+ 4;\t/len += ie.len;\n\t}\n\n\treturn len + 4;\t/'
 mutant "getters: merged P2P attributes copied with the OUIs" $G \
 	's/\t\t\t\tmerge_ie \+= ie\.len - 4;/\t\t\t\tmerge_ie += ie.len;/'
+mutant "WPA parser: header compared in an element shorter than it" $G \
+	's/if \(wpa_ie_len < 8\)\n\t\treturn _FAIL;/if (wpa_ie_len <= 0)\n\t\treturn _FAIL;/'
+mutant "WPA parser: length byte not compared with the length" $G \
+	's/ \|\| \(\*\(wpa_ie \+ 1\) != \(u8\)\(wpa_ie_len - 2\)\)//'
+mutant "WPA parser: group suite read from a rest shorter than it" $G \
+	's/if \(left >= WPA_SELECTOR_LEN\) \{/if (left >= 1) {/'
+mutant "WPA parser: pairwise list not checked against the rest" $G \
+	's/count == 0 \|\| left < count \* WPA_SELECTOR_LEN/count == 0/'
+mutant "WPA parser: AKM suite read from a rest shorter than it" $G \
+	's/\t\tif \(left >= 6\) \{/\t\tif (left >= 2) {/'
+mutant "RSN parser: element read at a length no element has" $G \
+	's/if \(ie_len < 4 \|\| ie_len > 2 \+ 255\)/if (0)/'
+mutant "RSN parser: length byte not compared with the length" $G \
+	's/\*ie != WLAN_EID_RSN \|\| \*\(ie \+ 1\) != ie_len - 2/*ie != WLAN_EID_RSN/'
+mutant "RSN parser: group suite taken from an element that ends before it" $G \
+	's/(\/\* Group CS \*\/\n\t)if \(ie \+ ie_len < pos \+ 4\) \{/$1if (0) {/'
+mutant "RSN parser: pairwise list not checked against the element" $G \
+	's/if \(ie \+ ie_len < pos \+ 4 \* cnt\) \{/if (0) {/'
+mutant "RSN parser: AKM list not checked against the element" $G \
+	's/(info->pcs_list = \(u8 \*\)pos;[\s\S]*?)if \(ie \+ ie_len < pos \+ 4 \* cnt\) \{/$1if (0) {/'
+mutant "RSN parser: capabilities taken from an element that ends before them" $G \
+	's/(\/\* RSN cap \*\/\n\t)if \(ie \+ ie_len < pos \+ 2\) \{/$1if (0) {/'
+mutant "RSN parser: PMKID list not checked against the element" $G \
+	's/if \(ie \+ ie_len < pos \+ 16 \* cnt\) \{/if (0) {/'
+mutant "RSN parser: group management suite taken from an element that ends before it" $G \
+	's/(\/\* Group Mgmt CS \*\/\n\t)if \(ie \+ ie_len < pos \+ 4\) \{/$1if (0) {/'
 mutant "width: taken from an HT operation element of one byte" $G \
 	's/if \(ht_op_ie && ht_op_ielen >= 2\) \{/if (ht_op_ie \&\& ht_op_ielen) {/'
 mutant "width: primary channel taken from an empty HT operation element" $G \

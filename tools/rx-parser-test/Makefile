@@ -89,7 +89,8 @@ wep_extract.h: $(CORE)/rtw_security.c
 # The element and attribute getters of the driver, cut out of their source
 # file whole, in source order, with the OUIs they search for; behind them the
 # two parsers of the same file that take a width and an action code from a
-# length somebody else chose. The constants of getters_shim.h are checked
+# length somebody else chose, and the WPA and RSN element parsers with the
+# suite selectors they compare against. The constants of getters_shim.h are checked
 # against the headers that define them, and the field macros those two use
 # are cut out of the driver's headers (GETTER_MACROS), not copied.
 GETTERS := rtw_get_ie rtw_get_ie_ex_n rtw_get_wpa_ie rtw_get_wpa2_ie rtw_get_wapi_ie_n \
@@ -97,12 +98,21 @@ GETTERS := rtw_get_ie rtw_get_ie_ex_n rtw_get_wpa_ie rtw_get_wpa2_ie rtw_get_wap
 	rtw_get_wps_ie_n rtw_get_wps_attr_n rtw_get_wps_attr_content_n rtw_get_p2p_merged_ies_len \
 	rtw_p2p_merge_ies rtw_get_p2p_ie_n rtw_get_p2p_attr_n rtw_get_p2p_attr_content_n \
 	rtw_get_p2p_attr_content_from_attrs_n rtw_get_wfd_ie_n rtw_get_wfd_attr_n rtw_get_wfd_attr_content_n \
-	rtw_ies_get_chbw rtw_action_frame_parse
+	rtw_ies_get_chbw rtw_action_frame_parse \
+	rtw_get_wpa_cipher_suite rtw_get_wpa2_cipher_suite rtw_get_akm_suite_bitmap \
+	rtw_parse_wpa_ie rtw_rsne_info_parse rtw_parse_wpa2_ie
 GETTER_MACROS := BIT_LEN_MASK_8 LE_P1BYTE_TO_HOST_1BYTE LE_BITS_TO_1BYTE GET_HT_CAP_ELE_CHL_WIDTH \
 	GET_HT_OP_ELE_PRI_CHL GET_HT_OP_ELE_2ND_CHL_OFFSET GET_HT_OP_ELE_STA_CHL_WIDTH \
 	GET_VHT_OPERATION_ELE_CHL_WIDTH HAL_PRIME_CHNL_OFFSET_DONT_CARE HAL_PRIME_CHNL_OFFSET_LOWER \
 	HAL_PRIME_CHNL_OFFSET_UPPER _DSSET_IE_ RTW_IEEE80211_FCTL_FTYPE RTW_IEEE80211_FCTL_STYPE \
-	RTW_IEEE80211_FTYPE_MGMT RTW_IEEE80211_STYPE_ACTION
+	RTW_IEEE80211_FTYPE_MGMT RTW_IEEE80211_STYPE_ACTION \
+	WPA_SELECTOR_LEN RSN_SELECTOR_LEN WPA_CIPHER_NONE WPA_CIPHER_WEP40 WPA_CIPHER_WEP104 WPA_CIPHER_TKIP \
+	WPA_CIPHER_CCMP WLAN_AKM_TYPE_8021X WLAN_AKM_TYPE_PSK WLAN_AKM_TYPE_FT_8021X WLAN_AKM_TYPE_FT_PSK \
+	WLAN_AKM_TYPE_8021X_SHA256 WLAN_AKM_TYPE_PSK_SHA256 WLAN_AKM_TYPE_TDLS WLAN_AKM_TYPE_SAE \
+	WLAN_AKM_TYPE_FT_OVER_SAE WLAN_AKM_TYPE_8021X_SUITE_B WLAN_AKM_TYPE_8021X_SUITE_B_192 \
+	WLAN_AKM_TYPE_FILS_SHA256 WLAN_AKM_TYPE_FILS_SHA384 WLAN_AKM_TYPE_FT_FILS_SHA256 \
+	WLAN_AKM_TYPE_FT_FILS_SHA384 BIT_LEN_MASK_16 LE_P2BYTE_TO_HOST_2BYTE LE_BITS_TO_2BYTE \
+	GET_RSN_CAP_MFP_OPTION MFP_NO
 GETTER_MACRO_HDRS := $(addprefix $(PARSER_INC)/,basic_types.h rtw_ht.h rtw_vht.h rtw_rf.h wifi.h ieee80211.h)
 getters_extract.h: $(CORE)/rtw_ieee80211.c getters_shim.h $(GETTER_MACRO_HDRS) $(PARSER_INC)/cmn_info/rtw_sta_info.h
 	@grep -Eq '^#define[[:space:]]+_HT_EXTRA_INFO_IE_[[:space:]]+61([[:space:]]|$$)' $(PARSER_INC)/wifi.h && \
@@ -112,7 +122,8 @@ getters_extract.h: $(CORE)/rtw_ieee80211.c getters_shim.h $(GETTER_MACRO_HDRS) $
 	          '_WPA2_IE_ID_[[:space:]]+0x30 rtw_security.h' '_WAPI_IE_[[:space:]]+68 wifi.h' \
 	          '_VENDOR_SPECIFIC_IE_[[:space:]]+221 wifi.h' '_TIMESTAMP_[[:space:]]+8 wifi.h' \
 	          '_BEACON_ITERVAL_[[:space:]]+2 wifi.h' '_CAPABILITY_[[:space:]]+2 wifi.h' \
-	          'WLAN_EID_VENDOR_SPECIFIC[[:space:]]+221 ieee80211.h'; do \
+	          'WLAN_EID_VENDOR_SPECIFIC[[:space:]]+221 ieee80211.h' '_FAIL[[:space:]]+0 osdep_service.h' \
+	          '_SUCCESS[[:space:]]+1 osdep_service.h' 'WLAN_EID_RSN[[:space:]]+48 ieee80211.h'; do \
 		set -- $$c; grep -Eq "^#define[[:space:]]+$$1([[:space:]]|$$)" $(PARSER_INC)/$$2 || \
 			{ echo "getters_shim.h: $$1 differs from $$2"; exit 1; }; done
 	@for c in 'EID_HTCapability 45 wifi.h' 'EID_HTInfo 61 wifi.h' 'EID_VHTOperation 192 wifi.h' \
@@ -128,8 +139,12 @@ getters_extract.h: $(CORE)/rtw_ieee80211.c getters_shim.h $(GETTER_MACRO_HDRS) $
 	     /^#define[ \t]/ { s = $$2; sub(/\(.*/, "", s); if ((s in want) && !(s in got)) { print; got[s] = 1; c = /\\$$/ } } \
 	     END { for (k in want) if (!(k in got)) { print "getters_extract.h: macro " k " not found" > "/dev/stderr"; bad = 1 } \
 	           exit bad }' $(GETTER_MACRO_HDRS) > $@ || { rm -f $@; exit 1; }
+	awk '/^struct rsne_info \{/ { p = 1 } p { print } p && /^\};/ { p = 0; ok = 1 } \
+	     END { if (!ok) { print "getters_extract.h: struct rsne_info not found" > "/dev/stderr"; exit 1 } }' \
+		$(PARSER_INC)/ieee80211.h >> $@ || { rm -f $@; exit 1; }
 	awk -v names="$(GETTERS)" 'BEGIN { n = split(names, a, " "); for (i = 1; i <= n; i++) want[a[i]] = 1 } \
 	     /^static const u8 rtw_(wps|p2p|wfd)_oui\[4\]/ { print; next } \
+	     /^u8 (RTW_WPA_OUI_TYPE|WPA_CIPHER_SUITE_[A-Z0-9]+|RSN_CIPHER_SUITE_[A-Z0-9]+|WLAN_AKM_[A-Z0-9_]+)\[\] = \{.*\};/ { print; next } \
 	     !p && /^[a-z]/ && !/;[ \t]*$$/ { s = $$0; sub(/\(.*/, "", s); m = split(s, w, /[ *\t]+/); \
 	                                     if (w[m] in want) { p = 1; got[w[m]] = 1 } } \
 	     p { print } p && /^}/ { p = 0; print "" } \

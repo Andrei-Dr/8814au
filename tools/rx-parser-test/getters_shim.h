@@ -18,6 +18,12 @@ typedef unsigned int uint;
 
 #define _TRUE	1
 #define _FALSE	0
+#define _FAIL		0	/* include/osdep_service.h */
+#define _SUCCESS	1	/* include/osdep_service.h */
+#ifndef BIT
+#define BIT(x)	(1 << (x))	/* include/basic_types.h */
+#endif
+#define _rtw_memset(d, c, n)	memset((d), (c), (n))
 
 /* the driver's compare answers _TRUE for equal bytes */
 #define _rtw_memcmp(a, b, n)	(memcmp((a), (b), (n)) == 0 ? _TRUE : _FALSE)
@@ -38,6 +44,7 @@ extern unsigned long t_getter_warnings;
 #define _BEACON_ITERVAL_		2	/* include/wifi.h */
 #define _CAPABILITY_			2	/* include/wifi.h */
 #define WLAN_EID_VENDOR_SPECIFIC	221	/* include/ieee80211.h */
+#define WLAN_EID_RSN			48	/* include/ieee80211.h */
 
 /*
  * For rtw_ies_get_chbw() and rtw_action_frame_parse(). The default build

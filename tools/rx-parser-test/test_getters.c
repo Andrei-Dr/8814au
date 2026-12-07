@@ -423,6 +423,177 @@ static void test_action_parse(void)
 	CHECK(action_parse(src, 32, &c, &a) == _FALSE && c == 0xee, "action no ack");
 }
 
+/*
+ * rtw_parse_wpa_ie(): the element is handed over with its total length, and
+ * that is all there is of it.
+ */
+static void test_parse_wpa(void)
+{
+	static const u8 full[] = {
+		0xdd, 22, 0x00, 0x50, 0xf2, 0x01, 0x01, 0x00,	/* header, OUI, type, version */
+		0x00, 0x50, 0xf2, 0x02,				/* group: TKIP */
+		0x01, 0x00, 0x00, 0x50, 0xf2, 0x04,		/* 1 pairwise: CCMP */
+		0x01, 0x00, 0x00, 0x50, 0xf2, 0x01,		/* 1 AKM: 802.1X */
+	};
+	/* what a cut after n bytes must give: 1 parsed, 0 refused */
+	static const u8 cut_ok[sizeof(full) + 1] = {
+		[8] = 1,	/* version, nothing behind it */
+		[12] = 1,	/* the group suite */
+		[18] = 1,	/* the pairwise list */
+		[19] = 1, [20] = 1, [21] = 1, [22] = 1, [23] = 1,	/* an AKM part too short to read: left alone */
+		[24] = 1,
+	};
+	u8 tmp[sizeof(full)];
+	int group, pairwise, n;
+	u32 akm;
+	u8 *b;
+
+	for (n = 1; n <= (int)sizeof(full); n++) {
+		memcpy(tmp, full, sizeof(full));
+		tmp[1] = (u8)(n - 2);
+		b = t_exact(tmp, n);
+		group = -1;
+		pairwise = 0;
+		akm = 0;
+		CHECK(rtw_parse_wpa_ie(b, n, &group, &pairwise, &akm) == (cut_ok[n] ? _SUCCESS : _FAIL),
+		      "WPA element cut after %d bytes", n);
+		if (n == 8)
+			CHECK(group == -1 && pairwise == 0 && akm == 0, "version only: %d %d %u", group, pairwise, akm);
+		if (n >= 12 && cut_ok[n])
+			CHECK(group == WPA_CIPHER_TKIP, "group suite at %d: %d", n, group);
+		if (n >= 18 && cut_ok[n])
+			CHECK(pairwise == WPA_CIPHER_CCMP, "pairwise suite at %d: %d", n, pairwise);
+		CHECK(akm == (n == 24 ? WLAN_AKM_TYPE_8021X : 0), "AKM at %d: %u", n, akm);
+		t_exact_free(b, n);
+	}
+
+	b = t_exact(full, sizeof(full));
+	CHECK(rtw_parse_wpa_ie(b, 0, &group, &pairwise, NULL) == _FAIL, "length 0");
+	CHECK(rtw_parse_wpa_ie(b, -1, &group, &pairwise, NULL) == _FAIL, "negative length");
+	CHECK(rtw_parse_wpa_ie(b, sizeof(full) - 1, &group, &pairwise, NULL) == _FAIL,
+	      "length byte that disagrees with the length");
+	t_exact_free(b, sizeof(full));
+
+	/* a pairwise count of 0, and one that claims a suite more than there is */
+	memcpy(tmp, full, sizeof(full));
+	tmp[12] = 0;
+	b = t_exact(tmp, sizeof(full));
+	CHECK(rtw_parse_wpa_ie(b, sizeof(full), &group, &pairwise, NULL) == _FAIL, "pairwise count 0");
+	t_exact_free(b, sizeof(full));
+	tmp[12] = 2;
+	tmp[1] = 16;
+	b = t_exact(tmp, 18);
+	pairwise = 0;
+	CHECK(rtw_parse_wpa_ie(b, 18, &group, &pairwise, NULL) == _FAIL && pairwise == 0,
+	      "pairwise count 2 with one suite: %d", pairwise);
+	t_exact_free(b, 18);
+	tmp[12] = 0xff;
+	tmp[13] = 0xff;
+	b = t_exact(tmp, 18);
+	CHECK(rtw_parse_wpa_ie(b, 18, &group, &pairwise, NULL) == _FAIL, "pairwise count 65535");
+	t_exact_free(b, 18);
+}
+
+/* rtw_rsne_info_parse() and rtw_parse_wpa2_ie(), the same way */
+static void test_parse_rsn(void)
+{
+	static const u8 full[] = {
+		0x30, 42, 0x01, 0x00,				/* header, version */
+		0x00, 0x0f, 0xac, 0x04,				/* group: CCMP */
+		0x01, 0x00, 0x00, 0x0f, 0xac, 0x04,		/* 1 pairwise: CCMP */
+		0x01, 0x00, 0x00, 0x0f, 0xac, 0x02,		/* 1 AKM: PSK */
+		0xc0, 0x00,					/* capabilities: MFP capable and required */
+		0x01, 0x00,					/* 1 PMKID */
+		1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
+		0x00, 0x0f, 0xac, 0x06,				/* group management suite */
+	};
+	/*
+	 * A cut is taken where a field ends, and right behind a count whose
+	 * list is not there at all; anywhere else the element is refused.
+	 */
+	static const u8 cut_ok[sizeof(full) + 1] = {
+		[4] = 1, [8] = 1, [10] = 1, [14] = 1, [16] = 1, [20] = 1, [22] = 1, [24] = 1, [40] = 1, [44] = 1,
+	};
+	u8 tmp[sizeof(full)];
+	struct rsne_info info;
+	int group, pairwise, n;
+	u32 akm;
+	u8 mfp;
+	u8 *b;
+
+	for (n = 1; n <= (int)sizeof(full); n++) {
+		memcpy(tmp, full, sizeof(full));
+		tmp[1] = (u8)(n - 2);
+		b = t_exact(tmp, n);
+		CHECK(rtw_rsne_info_parse(b, n, &info) == (cut_ok[n] ? _SUCCESS : _FAIL) && info.err == !cut_ok[n],
+		      "RSN element cut after %d bytes", n);
+		if (cut_ok[n]) {
+			CHECK((info.gcs != NULL) == (n >= 8) && info.pcs_cnt == (n >= 14) && info.akm_cnt == (n >= 20)
+			      && (info.cap != NULL) == (n >= 22) && info.pmkid_cnt == (n >= 40)
+			      && (info.gmcs != NULL) == (n >= 44), "fields of an RSN element of %d bytes", n);
+			CHECK(!info.gcs || info.gcs == b + 4, "group suite position at %d", n);
+			CHECK(!info.pcs_cnt || info.pcs_list == b + 10, "pairwise list position at %d", n);
+			CHECK(!info.akm_cnt || info.akm_list == b + 16, "AKM list position at %d", n);
+			CHECK(!info.cap || info.cap == b + 20, "capabilities position at %d", n);
+			CHECK(!info.pmkid_cnt || info.pmkid_list == b + 24, "PMKID list position at %d", n);
+			CHECK(!info.gmcs || info.gmcs == b + 40, "group management suite position at %d", n);
+		}
+		group = pairwise = -1;
+		akm = 77;
+		mfp = 77;
+		CHECK(rtw_parse_wpa2_ie(b, n, &group, &pairwise, &akm, &mfp) == (cut_ok[n] ? _SUCCESS : _FAIL),
+		      "RSN element cut after %d bytes, through rtw_parse_wpa2_ie()", n);
+		if (cut_ok[n])
+			CHECK(group == (n >= 8 ? WPA_CIPHER_CCMP : 0) && pairwise == (n >= 14 ? WPA_CIPHER_CCMP : 0)
+			      && akm == (n >= 20 ? WLAN_AKM_TYPE_PSK : 0) && mfp == (n >= 22 ? 3 : MFP_NO),
+			      "answers at %d: %d %d %u %u", n, group, pairwise, akm, mfp);
+		else
+			CHECK(group == -1 && pairwise == -1 && akm == 77 && mfp == 77, "answers of a refused element at %d", n);
+		t_exact_free(b, n);
+	}
+
+	/* lengths no element has: nothing of the buffer is read */
+	b = t_exact(full, 1);
+	CHECK(rtw_rsne_info_parse(b, 0, &info) == _FAIL, "length 0");
+	CHECK(rtw_rsne_info_parse(b, 3, &info) == _FAIL, "length 3");
+	CHECK(rtw_rsne_info_parse(b, (uint)-1, &info) == _FAIL, "length -1 as unsigned");
+	CHECK(rtw_rsne_info_parse(b, 258, &info) == _FAIL, "longer than an element can be");
+	CHECK(rtw_parse_wpa2_ie(b, -1, NULL, NULL, NULL, NULL) == _FAIL, "negative length");
+	t_exact_free(b, 1);
+
+	b = t_exact(full, sizeof(full));
+	CHECK(rtw_rsne_info_parse(b, sizeof(full) - 1, &info) == _FAIL, "length byte that disagrees with the length");
+	/* a length at which a cut element is taken, with the length byte of the whole one */
+	CHECK(rtw_rsne_info_parse(b, 8, &info) == _FAIL, "length byte of 42 in 8 bytes");
+	t_exact_free(b, sizeof(full));
+
+	/* counts that claim more than the element holds */
+	memcpy(tmp, full, sizeof(full));
+	tmp[8] = 2;
+	tmp[1] = 12;
+	b = t_exact(tmp, 14);
+	CHECK(rtw_rsne_info_parse(b, 14, &info) == _FAIL, "pairwise count 2 with one suite");
+	t_exact_free(b, 14);
+	tmp[8] = 0xff;
+	tmp[9] = 0xff;
+	b = t_exact(tmp, 14);
+	CHECK(rtw_rsne_info_parse(b, 14, &info) == _FAIL, "pairwise count 65535");
+	t_exact_free(b, 14);
+	memcpy(tmp, full, sizeof(full));
+	tmp[14] = 2;
+	tmp[1] = 18;
+	b = t_exact(tmp, 20);
+	CHECK(rtw_rsne_info_parse(b, 20, &info) == _FAIL, "AKM count 2 with one suite");
+	t_exact_free(b, 20);
+	memcpy(tmp, full, sizeof(full));
+	tmp[22] = 0xff;
+	tmp[23] = 0xff;
+	tmp[1] = 38;
+	b = t_exact(tmp, 40);
+	CHECK(rtw_rsne_info_parse(b, 40, &info) == _FAIL, "PMKID count 65535 with one PMKID");
+	t_exact_free(b, 40);
+}
+
 void test_getters(void)
 {
 	test_get_ie();
@@ -432,4 +603,6 @@ void test_getters(void)
 	test_p2p_merge();
 	test_chbw();
 	test_action_parse();
+	test_parse_wpa();
+	test_parse_rsn();
 }

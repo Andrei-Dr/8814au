@@ -691,11 +691,13 @@ int rtw_parse_wpa_ie(u8 *wpa_ie, int wpa_ie_len, int *group_cipher,
 	u8 *pos;
 	u8 SUITE_1X[4] = {0x00, 0x50, 0xf2, 1};
 
-	if (wpa_ie_len <= 0) {
-		/* No WPA IE - fail silently */
+	/*
+	 * No WPA IE - fail silently. And none without the ID, the length, the
+	 * OUI with its type and the version (8 bytes): the header is compared
+	 * below, and everything behind it is counted from the version on.
+	 */
+	if (wpa_ie_len < 8)
 		return _FAIL;
-	}
-
 
 	if ((*wpa_ie != _WPA_IE_ID_) || (*(wpa_ie + 1) != (u8)(wpa_ie_len - 2)) ||
 	    (_rtw_memcmp(wpa_ie + 2, RTW_WPA_OUI_TYPE, WPA_SELECTOR_LEN) != _TRUE))
@@ -763,7 +765,12 @@ int rtw_rsne_info_parse(const u8 *ie, uint ie_len, struct rsne_info *info)
 
 	_rtw_memset(info, 0, sizeof(struct rsne_info));
 
-	if (ie + ie_len < pos + 4)
+	/*
+	 * The ID, the length and the version, and no more than an element
+	 * holds: a caller's negative length arrives here as a huge one, and
+	 * nothing of the buffer is read for it.
+	 */
+	if (ie_len < 4 || ie_len > 2 + 255)
 		goto err;
 
 	if (*ie != WLAN_EID_RSN || *(ie + 1) != ie_len - 2)
