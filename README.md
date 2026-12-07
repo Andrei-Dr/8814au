@@ -178,6 +178,8 @@ a case are averaged. A difference smaller than the ranges is not a difference.
 | Monitor mode on a set channel | 3 of 3 | 0 of 3 (reports no channel after the set) | 3 of 3 | 3 of 3 |
 | Injection rate and accuracy | not yet measured | not yet measured | not yet measured | not yet measured |
 
+- After association the regulatory domain read DE (the access point's country) for this fork, the baseline and
+  aircrack-ng, and stayed US for rtw88, in every run.
 - Setup: an x86-64 host runs each driver in a KVM guest (4 vCPUs, a non-debug kernel, gcc 14.2). QEMU passes the
   adapter through, and each driver moves it to USB 3 with its own option (`rtw_switch_usb_mode=1`; for rtw88
   `switch_usb_mode=1`); every run was at 5 Gbit/s. One access point on a 5 GHz DFS channel at 80 MHz, and a wired
@@ -199,6 +201,57 @@ a case are averaged. A difference smaller than the ranges is not a difference.
   reconnect in about 4.5 s, the baseline and aircrack-ng in about 10.
 - Injection rate and accuracy need a second radio as a witness; in this session it did not come up in its guest, so
   there are no injection numbers yet.
+
+### Bare metal, Ubuntu 24.04 (6.8)
+
+The same adapter, access point and server on the x86-64 host itself (12 CPUs, Ubuntu 24.04's kernel 6.8.0-151, no
+virtual machine), measured on 2026-12-07 in 3 interleaved rounds. This fork (`9cd3804`, built on the host with gcc 13.3)
+runs at USB 3; rtw88 runs at USB 3 and at USB 2, its installed default. The rtw88 here is the host's installed DKMS
+package, rtw88 0.6, not the `f1dd7c3a5b87` tree built for the guest table above. The baseline and aircrack-ng do not
+build on this kernel: Ubuntu backported the three-argument `set_monitor_channel` callback to 6.8, and both trees choose
+the two-argument form by kernel version.
+
+Each cell is the mean of the 3 rounds with the lowest and highest round in brackets, as above; a difference smaller
+than the ranges is not a difference.
+
+| Metric | This fork, USB 3 | rtw88 0.6, USB 3 | rtw88 0.6, USB 2 (its default) |
+|:---|:---|:---|:---|
+| **Throughput** | | | |
+| Download with a sha256 check (150 MB file), MB/s | 62.5 (59.9-65.1) | 57.8 (56.3-59.2) | 29.9 (29.6-30.0) |
+| Download, 20 s, MB/s | 65.2 (62.4-68.4) | 59.6 (53.7-63.8) | 29.1 (28.8-29.4) |
+| Upload, 20 s, MB/s received by the server | 62.6 (61.5-64.3) | 75.3 (74.9-75.8) | 38.8 (38.5-39.3) |
+| **Latency** | | | |
+| Ping idle, p50, ms | 2.6 (2.5-2.8) | 3.0 (2.8-3.2) | 2.8 (2.1-3.2) |
+| Ping idle, p99, ms | 3.5 (3.3-4.1) | 10.9 (6.2-16.3) | 7.4 (4.7-12.2) |
+| Ping beside a download, p50, ms | 38.2 (34.9-40.0) | 28.1 (14.2-43.5) | 94.1 (85.9-99.6) |
+| Ping beside a download, p99, ms | 74.8 (65.7-86.3) | 62.1 (32.1-81.1) | 153.0 (138.0-162.0) |
+| Ping loss beside a download, % | 0.0 (0.0-0.0) | 0.0 (0.0-0.0) | 0.0 (0.0-0.0) |
+| **Resource use** | | | |
+| Host CPU per MB downloaded, core-ms (whole host, server included) | 1.7 (1.6-1.8) | 2.7 (2.2-2.9) | 2.8 (2.5-3.0) |
+| Host CPU per MB uploaded, core-ms (whole host, sink included) | 2.0 (1.9-2.1) | 3.3 (3.2-3.4) | 3.4 (3.3-3.5) |
+| Loaded module size, KiB | 2984 | 680 (five modules; mac80211 not counted) | 680 (the same modules) |
+| **Stability** | | | |
+| Slowest of 10 reconnects, s | 4.2 (4.2-4.2) | 4.7 (4.6-4.7) | 4.6 (4.6-4.7) |
+| Reconnects completed | 30 of 30 | 30 of 30 | 30 of 30 |
+| Kernel warnings | none in 3 runs | none in 3 runs | none in 3 runs |
+| **Monitor mode and injection** | | | |
+| Monitor mode on a set channel | 3 of 3 | 3 of 3 | 3 of 3 |
+| Injection rate and accuracy | not yet measured | not yet measured | not yet measured |
+
+- After association the regulatory domain read DE (the access point's country) for this fork and stayed US for rtw88
+  at both speeds, in every run.
+- CPU is the whole host: the download server and the upload sink run on the same machine and are counted in it, so the
+  core-ms per MB give the direction between drivers, not the driver's own cost.
+- Setup: the station interface runs in its own network namespace and reaches the server through the access point and
+  the wired network. The round order was this fork, rtw88 at USB 3, rtw88 at USB 2, then reversed, then forward again.
+  The cases are those of the guest table. Association time is left out: moving this fork's interface into the
+  namespace adds a scan just before it.
+- Against rtw88 at USB 3, this fork downloads more in the sha256-checked transfer (62.5 against 57.8 MB/s) and is
+  level in the 20 s downloads; rtw88 uploads more (75.3 against 62.6 MB/s). This fork's idle p99 ping is lower (3.5
+  against 10.9 ms), it uses less host CPU per MB in both directions, and its slowest reconnect is shorter (4.2 against
+  4.7 s). Ping beside a download is level. At USB 2, rtw88 moves about half as much, and its p50 ping beside a
+  download is 94 ms against 28 to 38 ms at USB 3.
+- Injection rate and accuracy are not yet measured on this host either.
 
 ## What this fork changes
 
@@ -318,8 +371,8 @@ a case are averaged. A difference smaller than the ranges is not a difference.
 - gcc builds of this tree are verified, 0 errors and 0 warnings, on RHEL 8.10 (4.18, gcc 8.5), RHEL 9.9 (5.14,
   gcc 11.5), Ubuntu 24.04's 6.8 and the Raspberry Pi's 6.1, and compile-only (no `Module.symvers`) on mainline 5.4,
   5.10, 5.15, 6.1, 6.6, 6.12, 6.14, 6.16, 6.18, 6.19, 7.2 and 7.3. Other RHEL 8/9 minor releases and mainline versions
-  in between are not tested. Hardware testing covers the Raspberry Pi's 6.1 and x86 KVM guests with the adapter passed
-  through at USB 3 (mainline 6.18, and 7.3 with KASAN or kCFI).
+  in between are not tested. Hardware testing covers the Raspberry Pi's 6.1, x86 KVM guests with the adapter passed
+  through at USB 3 (mainline 6.18, and 7.3 with KASAN or kCFI), and Ubuntu 24.04's 6.8 on x86 bare metal at USB 3.
 - clang (18, on 6.18) builds of this tree are verified with `CONFIG_CFI`, 0 errors and 0 warnings, also with warnings
   as errors (a kernel built with `CONFIG_WERROR`). That is a compile-time check, and a cast through `void *` hides a
   callback's type from it. The timer, work, tasklet and command-thread callbacks are therefore registered through
@@ -670,8 +723,8 @@ If roaming instability appears after driver upgrades, test pinning BSSID for the
 ## Tested Distributions
 
 This fork's own testing is listed under [Known limitations](#known-limitations): gcc builds on RHEL 8.10 and 9.9,
-Ubuntu 24.04 and mainline 5.4 to 7.3, clang 18 builds on 6.18, and hardware tests on the Raspberry Pi's 6.1 and in x86
-KVM guests on mainline 6.18 and 7.3.
+Ubuntu 24.04 and mainline 5.4 to 7.3, clang 18 builds on 6.18, and hardware tests on the Raspberry Pi's 6.1, in x86
+KVM guests on mainline 6.18 and 7.3, and on x86 bare metal with Ubuntu 24.04's 6.8.
 
 <details>
 <summary><b>Distributions reported for the upstream driver</b> (morrownr/8814au's list, not retested on this fork)</summary>
