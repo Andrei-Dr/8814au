@@ -8207,7 +8207,12 @@ static int rtw_wowlan_set_pattern(struct net_device *dev,
 	struct mlme_priv *pmlmepriv = &padapter->mlmepriv;
 	struct wowlan_ioctl_param poidparam;
 	int ret = 0;
-	u8 input[wrqu->data.length];
+	/*
+	 * "pattern=" and MAX_WKFM_PATTERN_SIZE bytes as "xx:" each, with
+	 * room to spare; the command is parsed as a string, so it is taken
+	 * only when it leaves a byte for its terminator.
+	 */
+	u8 input[8 + 3 * MAX_WKFM_PATTERN_SIZE + 120];
 	u8 index = 0;
 
 	poidparam.subcode = 0;
@@ -8223,11 +8228,16 @@ static int rtw_wowlan_set_pattern(struct net_device *dev,
 		ret = -EFAULT;
 		RTW_INFO("ERROR: parameter length <= 0\n");
 		goto _rtw_wowlan_set_pattern_exit;
+	} else if (wrqu->data.length >= sizeof(input)) {
+		ret = -E2BIG;
+		RTW_INFO("ERROR: parameter too long\n");
+		goto _rtw_wowlan_set_pattern_exit;
 	} else {
 		/* set pattern */
 		if (copy_from_user(input,
 				   wrqu->data.pointer, wrqu->data.length))
 			return -EFAULT;
+		input[wrqu->data.length] = '\0';
 		/* leave PS first */
 		rtw_ps_deny(padapter, PS_DENY_IOCTL);
 		LeaveAllPowerSaveModeDirect(padapter);
