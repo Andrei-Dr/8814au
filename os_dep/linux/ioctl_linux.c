@@ -4029,9 +4029,14 @@ static int rtw_p2p_set_go_nego_ssid(struct net_device *dev,
 	_adapter *padapter = (_adapter *)rtw_netdev_priv(dev);
 	struct wifidirect_info *pwdinfo = &(padapter->wdinfo);
 
-	RTW_INFO("[%s] ssid = %s, len = %zu\n", __FUNCTION__, extra, strlen(extra));
-	_rtw_memcpy(pwdinfo->nego_ssid, extra, strlen(extra));
-	pwdinfo->nego_ssidlen = strlen(extra);
+	size_t len = strlen(extra);
+
+	RTW_INFO("[%s] ssid = %s, len = %zu\n", __FUNCTION__, extra, len);
+	/* an SSID is at most the 32 bytes nego_ssid[] has */
+	if (len > sizeof(pwdinfo->nego_ssid))
+		return -EINVAL;
+	_rtw_memcpy(pwdinfo->nego_ssid, extra, len);
+	pwdinfo->nego_ssidlen = len;
 
 	return ret;
 
@@ -4951,7 +4956,8 @@ static int rtw_p2p_invite_req(struct net_device *dev,
 
 	RTW_INFO("[%s] data = %s\n", __FUNCTION__, extra);
 
-	if (wrqu->data.length <=  37) {
+	/* two addresses of 17 characters, a space behind each, and an SSID of at most the 32 bytes go_ssid[] has */
+	if (wrqu->data.length <=  37 || wrqu->data.length - 36 > sizeof(pinvite_req_info->go_ssid)) {
 		RTW_INFO("[%s] Wrong format!\n", __FUNCTION__);
 		return ret;
 	}
@@ -5700,7 +5706,7 @@ static int rtw_p2p_set(struct net_device *dev,
 		rtw_p2p_set_intent(dev, info, wrqu, &extra[7]);
 	} else if (_rtw_memcmp(extra, "ssid=", 5)) {
 		wrqu->data.length -= 5;
-		rtw_p2p_set_go_nego_ssid(dev, info, wrqu, &extra[5]);
+		ret = rtw_p2p_set_go_nego_ssid(dev, info, wrqu, &extra[5]);
 	} else if (_rtw_memcmp(extra, "got_wpsinfo=", 12)) {
 		wrqu->data.length -= 12;
 		rtw_p2p_got_wpsinfo(dev, info, wrqu, &extra[12]);
