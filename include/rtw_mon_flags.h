@@ -8,10 +8,11 @@
  * the adapter's own interface, and the monitor vif added to it, each get
  * them or not by their own flag.
  *
- * The receive path itself is as it was: in monitor mode the MAC hands every
- * frame up, and one with an FCS error still goes through the radiotap code,
- * which keeps the signal of the first MPDU of an A-MPDU for the MPDUs behind
- * it. It is at the hand-over to the stack that an interface gets it or not
+ * The MAC is asked for such frames (RCR_ACRC32) only while an interface
+ * that asked is there to take them, as rtw88 sets the bit only under
+ * FIF_FCSFAIL: without a request they cost no USB transfer and no CPU. With
+ * a request they arrive for the adapter as a whole, and it is at the
+ * hand-over to the stack that each interface gets them or not
  * (rtw_recv_monitor()).
  *
  * The rules are in a header of their own so that the host test in
@@ -23,6 +24,17 @@
 /* recv_priv.mon_fcsfail: the interfaces that asked */
 #define RTW_MON_FCSFAIL_IF	0x1	/* the adapter's interface */
 #define RTW_MON_FCSFAIL_VIF	0x2	/* its monitor vif */
+
+/*
+ * Does the MAC hand up frames with an FCS error for this adapter? Only while
+ * its interface is in monitor mode (@monitor) and the interface or its vif
+ * asked. The vif can carry its flag beside a station or an AP: then never,
+ * the receive filter of a station or an AP does not get the bit.
+ */
+static inline bool rtw_mon_accept_crc_err(bool monitor, unsigned int fcsfail)
+{
+	return monitor && fcsfail != 0;
+}
 
 /* Monitor mode: does the interface @who get this frame? */
 static inline bool rtw_mon_fcs_wanted(unsigned int fcsfail, unsigned int who, bool bad_fcs)

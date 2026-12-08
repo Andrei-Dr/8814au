@@ -447,6 +447,8 @@ u8 rtw_hal_rcr_add(_adapter *adapter, u32 add);
 u8 rtw_hal_rcr_clear(_adapter *adapter, u32 clear);
 void rtw_hal_rcr_set_chk_bssid(_adapter *adapter, u8 self_action);
 u8 rtw_hal_monitor_rx_open(_adapter *adapter);
+bool rtw_hal_mon_want_crc_err(_adapter *adapter);
+void rtw_hal_mon_crc_err_update(_adapter *adapter);
 u16 rtw_hal_rxfltmap2_unlinked(_adapter *adapter);
 
 void rtw_iface_enable_tsf_update(_adapter *adapter);

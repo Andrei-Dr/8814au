@@ -3176,11 +3176,17 @@ static void hw_var_set_monitor(PADAPTER Adapter, u8 variable, u8 *val)
 		rcr_bits |= RCR_APPFCS;
 #endif
 		/*
-		 * In monitor mode we prefer visibility over validation so capture tools
-		 * can observe control traffic even when frames have bad CRC/ICV.
-		 * The previous value is restored when leaving monitor mode.
+		 * Frames with a good FCS that the MAC decrypted with a key it
+		 * still holds and found wrong (ICV error) are handed up: they
+		 * arrived whole. Frames with an FCS error only while a monitor
+		 * interface asked for them (the monitor flag fcsfail), as rtw88
+		 * sets BIT_ACRC32 only under FIF_FCSFAIL; a change of the flags
+		 * later goes through rtw_hal_mon_crc_err_update(). The previous
+		 * value is restored when leaving monitor mode.
 		 */
-		rcr_bits |= (RCR_ACRC32 | RCR_AICV);
+		rcr_bits |= RCR_AICV;
+		if (rtw_hal_mon_want_crc_err(Adapter))
+			rcr_bits |= RCR_ACRC32;
 
 		/* back up the pre-monitor filters once, for the iface that enters monitor first */
 		if (!pHalData->monitor_iface) {

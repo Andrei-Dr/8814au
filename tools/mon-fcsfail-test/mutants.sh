@@ -47,6 +47,16 @@ if ! run; then
 	exit 2
 fi
 
+mutant "a station's receive filter takes FCS-error frames when the vif carries the flag" \
+	's/return monitor && fcsfail != 0;/return fcsfail != 0;/'
+mutant "monitor mode asks the MAC for FCS-error frames unasked" \
+	's/return monitor && fcsfail != 0;/return monitor;/'
+mutant "the MAC is never asked for FCS-error frames" \
+	's/return monitor && fcsfail != 0;/return false;/'
+mutant "only the interface's flag asks the MAC, not the vif's" \
+	's/return monitor && fcsfail != 0;/return monitor \&\& (fcsfail \& RTW_MON_FCSFAIL_IF) != 0;/'
+mutant "only the vif's flag asks the MAC, not the interface's" \
+	's/return monitor && fcsfail != 0;/return monitor \&\& (fcsfail \& RTW_MON_FCSFAIL_VIF) != 0;/'
 mutant "a good frame needs the flag" \
 	's/return !bad_fcs \|\| \(fcsfail & who\) != 0;/return (fcsfail \& who) != 0;/'
 mutant "either flag serves both interfaces" \

@@ -190,8 +190,9 @@ int recvbuf2recvframe(PADAPTER padapter, void *ptr)
 		fcs_len = IEEE80211_FCS_LEN;
 #endif
 	/*
-	 * Monitor mode asks the MAC for CRC/ICV-error frames (RCR_ACRC32/AICV)
-	 * and flags them through radiotap; it also keeps the FCS for radiotap.
+	 * Monitor mode asks the MAC for ICV-error frames (RCR_AICV) and, while
+	 * a monitor interface wants them, for FCS-error frames (RCR_ACRC32); it
+	 * flags the latter through radiotap and keeps the FCS for radiotap.
 	 */
 	monitor = MLME_IS_MONITOR(padapter) ? 1 : 0;
 	rtl8814a_rx_agg_init(&agg, pbuf, transfer_len, fcs_len, monitor,

@@ -5,9 +5,8 @@
 # monitor mode stops using the rules of include/rtw_mon_flags.h (main.c tests
 # the rules themselves):
 #   1. recvbuf2recvframe() still lets the aggregate parser hand error frames
-#      on in monitor mode: the radiotap code must see them (it keeps the
-#      signal of an A-MPDU's first MPDU for the rest), and an interface that
-#      asked must get them;
+#      on in monitor mode: an interface that asked must get the ones the MAC
+#      hands up;
 #   2. rtw_recv_monitor() asks rtw_mon_fcs_wanted() for the interface and for
 #      the vif, each with its own flag, the flags read once; a frame the
 #      interface did not ask for is counted as rx_skip_crc_err and freed, not
@@ -20,7 +19,17 @@
 #      is set and before the receive filters follow, for the vif when it is
 #      added and when a request names it, and with "no monitor interface"
 #      when the vif goes;
-#   5. nothing else writes the flags.
+#   5. nothing else writes the flags;
+#   6. the MAC is asked for frames with an FCS error (RCR_ACRC32) by the rule
+#      rtw_mon_accept_crc_err() and nowhere else: rtw_hal_mon_want_crc_err()
+#      applies it to every interface with that interface's mode, the monitor
+#      receive filter takes the bit only from it (hw_var_set_monitor(), which
+#      still asks for ICV-error frames), and rtw_hal_mon_crc_err_update()
+#      adds or clears the bit only while the monitor filter is the one in the
+#      MAC, so that the filter saved for a station or an AP never holds it;
+#   7. a change of the vif's flag, a new vif and a deleted vif queue that
+#      update to the command thread; the adapter's own interface gets it
+#      from the mode set that follows its request.
 #
 # Environment: ROOT (the driver source tree, default ../..), so that the
 # negative tests can run the audit on scratch trees.
@@ -37,6 +46,8 @@ audit() {
 	recv=$root/os_dep/linux/recv_linux.c
 	core=$root/core/rtw_recv.c
 	cfg=$root/os_dep/linux/ioctl_cfg80211.c
+	halc=$root/hal/hal_com.c
+	init=$root/hal/rtl8814a/rtl8814a_hal_init.c
 
 	# 1. the parser's switches
 	awk '/^int recvbuf2recvframe\(/ { p = 1 }
@@ -117,11 +128,71 @@ audit() {
 		bad=1
 	}
 
-	# 5. one writer, the two readers of the receive path
-	n=$(grep -rhE 'mon_fcsfail\b' "$root/core" "$root/os_dep" "$root/hal/rtl8814a" 2>/dev/null | grep -Ev '^[[:space:]]*(/\*|\*)' |
-		grep -Evc 'fcsfail = READ_ONCE\(precvpriv->mon_fcsfail\);|WRITE_ONCE\(precvpriv->mon_fcsfail, next\);|u8 cur = precvpriv->mon_fcsfail;|rtw_cfg80211_mon_fcsfail\(')
+	# 5. one writer, the reader of the receive path, the reader of the receive filter
+	n=$(grep -rhE 'mon_fcsfail\b' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | grep -Ev '^[[:space:]]*(/\*|\*)' |
+		grep -Evc 'fcsfail = READ_ONCE\(precvpriv->mon_fcsfail\);|WRITE_ONCE\(precvpriv->mon_fcsfail, next\);|u8 cur = precvpriv->mon_fcsfail;|rtw_cfg80211_mon_fcsfail\(|rtw_mon_accept_crc_err\(MLME_IS_MONITOR\(iface\), READ_ONCE\(iface->recvpriv\.mon_fcsfail\)\)')
 	[ "$n" = 0 ] || {
 		echo "the flags (recv_priv.mon_fcsfail) are used in $n place(s) the audit does not know"
+		bad=1
+	}
+
+	# 6. the receive filter
+	awk '/^bool rtw_hal_mon_want_crc_err\(_adapter \*adapter\)$/ { p = 1 }
+	     p && /for \(i = 0; i < dvobj->iface_nums; i\+\+\) \{/ { l = NR }
+	     p && /if \(iface && rtw_mon_accept_crc_err\(MLME_IS_MONITOR\(iface\), READ_ONCE\(iface->recvpriv\.mon_fcsfail\)\)\)$/ { r = NR }
+	     p && r && NR == r + 1 && /^\t\t\treturn true;$/ { t = NR }
+	     p && /^\treturn false;$/ { f = NR }
+	     p && /^}/ { exit }
+	     END { exit !(l && r > l && t && f > t) }' "$halc" || {
+		echo "hal_com.c: rtw_hal_mon_want_crc_err() must apply rtw_mon_accept_crc_err() to every interface, with its own mode"
+		bad=1
+	}
+	awk '/^void rtw_hal_mon_crc_err_update\(_adapter \*adapter\)$/ { p = 1 }
+	     p && /if \(!hal->monitor_iface \|\| !rtw_is_hw_init_completed\(adapter\) \|\| RTW_CANNOT_RUN\(adapter\)$/ { g = NR }
+	     p && g && !rt && /^\t\treturn;$/ { rt = NR }
+	     p && /if \(rtw_hal_mon_want_crc_err\(adapter\)\)$/ { w = NR }
+	     p && /rtw_hal_rcr_add\(adapter, RCR_ACRC32\);/ { a = NR }
+	     p && /^\telse$/ { e = NR }
+	     p && /rtw_hal_rcr_clear\(adapter, RCR_ACRC32\);/ { c = NR }
+	     p && /^}/ { exit }
+	     END { exit !(g && rt > g && w > rt && a == w + 1 && e == a + 1 && c == e + 1) }' "$halc" || {
+		echo "hal_com.c: rtw_hal_mon_crc_err_update() must add or clear RCR_ACRC32 by rtw_hal_mon_want_crc_err(), and only while the monitor receive filter is set"
+		bad=1
+	}
+	awk '/^static void hw_var_set_monitor\(/ { p = 1 }
+	     p && /^\t\trcr_bits \|= RCR_AICV;$/ { i = NR }
+	     p && /^\t\tif \(rtw_hal_mon_want_crc_err\(Adapter\)\)$/ { w = NR }
+	     p && /^\t\t\trcr_bits \|= RCR_ACRC32;$/ { c = NR }
+	     p && /rtw_hal_get_hwreg\(Adapter, HW_VAR_RCR, \(u8 \*\)&pHalData->rcr_backup\);/ { b = NR }
+	     p && /rtw_hal_set_hwreg\(Adapter, HW_VAR_RCR, \(u8 \*\)&rcr_bits\);/ { s = NR }
+	     p && /^}/ { exit }
+	     END { exit !(i && w == i + 1 && c == w + 1 && b > c && s > b) }' "$init" || {
+		echo "rtl8814a_hal_init.c: hw_var_set_monitor() must take RCR_ACRC32 only from rtw_hal_mon_want_crc_err()"
+		bad=1
+	}
+	# the tab as a character: GNU grep reads \t in a pattern as the letter t
+	tab=$(printf '\t')
+	n=$(grep -rhE 'RCR_ACRC32' "$root/core" "$root/os_dep" "$halc" "$root/hal/rtl8814a" 2>/dev/null | grep -Ev '^[[:space:]]*(/\*|\*)' |
+		grep -Evc "^$tab$tab${tab}rcr_bits \|= RCR_ACRC32;\$|^$tab${tab}rtw_hal_rcr_add\(adapter, RCR_ACRC32\);\$|^$tab${tab}rtw_hal_rcr_clear\(adapter, RCR_ACRC32\);\$|^$tab${tab}pHalData->ReceiveConfig \|= RCR_ACRC32;\$")
+	[ "$n" = 0 ] || {
+		echo "RCR_ACRC32 is used in $n place(s) the audit does not know (a station's or an AP's receive filter must never get it)"
+		bad=1
+	}
+
+	# 7. the vif's changes reach the receive filter
+	awk '/^static void rtw_cfg80211_mon_vif_crc_err_sync\(_adapter \*padapter\)$/ { p = 1 }
+	     p && /rtw_run_in_thread_cmd\(padapter, rtw_cfg80211_mon_crc_err_cmd, padapter\);/ { q = NR }
+	     p && /^}/ { exit }
+	     END { exit !q }' "$cfg" && grep -q '^	rtw_hal_mon_crc_err_update(ctx);$' "$cfg" || {
+		echo "ioctl_cfg80211.c: rtw_cfg80211_mon_vif_crc_err_sync() must queue rtw_hal_mon_crc_err_update() to the command thread"
+		bad=1
+	}
+	n=$(awk '/rtw_cfg80211_mon_fcsfail\((padapter|adapter), RTW_MON_FCSFAIL_VIF, (true, true, mntr_given, mntr|true, false, mntr_given, mntr|false, true, false, 0)\);/ { f = NR }
+	     f && NR == f + 1 && /rtw_cfg80211_mon_vif_crc_err_sync\((padapter|adapter)\);/ { n++ }
+	     END { print n + 0 }' "$cfg")
+	m=$(grep -c 'rtw_cfg80211_mon_vif_crc_err_sync(' "$cfg")
+	[ "$n" = 3 ] && [ "$m" = 4 ] || {
+		echo "ioctl_cfg80211.c: the update must be queued after the vif's flag is set by a request on it, by its add and by its delete ($n of 3; $m uses of the function, want 4)"
 		bad=1
 	}
 	return $bad
@@ -132,7 +203,7 @@ selftest() {
 	trap 'rm -rf "$t"' EXIT
 	fail=0 total=0
 	src=$here/../..
-	files="hal/rtl8814a/usb/usb_ops_linux.c os_dep/linux/recv_linux.c core/rtw_recv.c os_dep/linux/ioctl_cfg80211.c"
+	files="hal/rtl8814a/usb/usb_ops_linux.c os_dep/linux/recv_linux.c core/rtw_recv.c os_dep/linux/ioctl_cfg80211.c hal/hal_com.c hal/rtl8814a/rtl8814a_hal_init.c"
 	neg() { # neg <name> <file> <perl substitution>: the audit must fail on the changed tree
 		total=$((total + 1))
 		rm -rf "$t/hal" "$t/os_dep" "$t/core"
@@ -167,6 +238,20 @@ selftest() {
 	neg "a new vif inherits the flag of the one before" $C 's/RTW_MON_FCSFAIL_VIF, true, false, mntr_given, mntr\);/RTW_MON_FCSFAIL_VIF, true, true, mntr_given, mntr);/'
 	neg "a deleted vif leaves its flag" $C 's/\t\t\t\/\* its monitor flags go with it \*\/\n\t\t\trtw_cfg80211_mon_fcsfail\(adapter, RTW_MON_FCSFAIL_VIF, false, true, false, 0\);\n//'
 	neg "the flags are written without the rule" $C 's/(\t\tnext \|= who;\n\tWRITE_ONCE\(precvpriv->mon_fcsfail, next\);\n)/$1\tprecvpriv->mon_fcsfail |= who;\n/'
+	neg "a new vif's flag does not reach the receive filter" $C 's/(RTW_MON_FCSFAIL_VIF, true, false, mntr_given, mntr\);\n)\t\t\trtw_cfg80211_mon_vif_crc_err_sync\(padapter\);\n/$1/'
+	neg "a request on the vif does not reach the receive filter" $C 's/(RTW_MON_FCSFAIL_VIF, true, true, mntr_given, mntr\);\n)\t\t\trtw_cfg80211_mon_vif_crc_err_sync\(padapter\);\n/$1/'
+	neg "a deleted vif leaves the receive filter open" $C 's/(RTW_MON_FCSFAIL_VIF, false, true, false, 0\);\n)\t\t\trtw_cfg80211_mon_vif_crc_err_sync\(adapter\);\n/$1/'
+	neg "the receive filter is written from the caller's thread" $C 's/\trtw_run_in_thread_cmd\(padapter, rtw_cfg80211_mon_crc_err_cmd, padapter\);/\trtw_hal_mon_crc_err_update(padapter);/'
+	H=hal/hal_com.c
+	neg "a station's receive filter takes the bit when the vif carries the flag" $H 's/rtw_mon_accept_crc_err\(MLME_IS_MONITOR\(iface\), READ_ONCE\(iface->recvpriv\.mon_fcsfail\)\)/rtw_mon_accept_crc_err(true, READ_ONCE(iface->recvpriv.mon_fcsfail))/'
+	neg "the bit is added before the monitor filter is set (and saved for the station)" $H 's/if \(!hal->monitor_iface \|\| !rtw_is_hw_init_completed\(adapter\)/if (!rtw_is_hw_init_completed(adapter)/'
+	neg "the bit is never cleared again" $H 's/\tif \(rtw_hal_mon_want_crc_err\(adapter\)\)\n\t\trtw_hal_rcr_add\(adapter, RCR_ACRC32\);\n\telse\n\t\trtw_hal_rcr_clear\(adapter, RCR_ACRC32\);\n/\tif (rtw_hal_mon_want_crc_err(adapter))\n\t\trtw_hal_rcr_add(adapter, RCR_ACRC32);\n/'
+	neg "the bit is added whatever the flags say" $H 's/\tif \(rtw_hal_mon_want_crc_err\(adapter\)\)\n(\t\trtw_hal_rcr_add\(adapter, RCR_ACRC32\);\n)\telse\n\t\trtw_hal_rcr_clear\(adapter, RCR_ACRC32\);\n/$1/'
+	I=hal/rtl8814a/rtl8814a_hal_init.c
+	neg "monitor mode asks the MAC for FCS-error frames unasked" $I 's/\t\tif \(rtw_hal_mon_want_crc_err\(Adapter\)\)\n\t\t\trcr_bits \|= RCR_ACRC32;\n/\t\trcr_bits |= RCR_ACRC32;\n/'
+	neg "monitor mode never asks the MAC for FCS-error frames" $I 's/\t\tif \(rtw_hal_mon_want_crc_err\(Adapter\)\)\n\t\t\trcr_bits \|= RCR_ACRC32;\n//'
+	neg "monitor mode stops asking for ICV-error frames" $I 's/\t\trcr_bits \|= RCR_AICV;\n//'
+	neg "a station's receive filter gets the bit" $I 's/(\t\trtw_hal_set_hwreg\(Adapter, HW_VAR_RCR, \(u8 \*\)&pHalData->rcr_backup\);\n)/\t\tpHalData->rcr_backup |= RCR_ACRC32;\n$1/'
 	echo "mon-fcsfail-test: $((total - fail)) of $total negative tests fail the audit"
 	[ "$fail" -eq 0 ]
 }

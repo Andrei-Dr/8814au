@@ -867,8 +867,9 @@ int rtw_recv_monitor(_adapter *padapter, union recv_frame *precv_frame)
 
 	/*
 	 * A frame with an FCS error is for the interfaces that asked for those
-	 * (rtw_mon_flags.h). It got here either way: the radiotap code has
-	 * seen it, flagged it, and kept what it says about its PPDU.
+	 * (rtw_mon_flags.h). The MAC hands it up while one of them asks; it
+	 * can also arrive when none does any more, on its way while the flags
+	 * changed.
 	 */
 	bad_fcs = pattrib->crc_err;
 	fcsfail = READ_ONCE(precvpriv->mon_fcsfail);

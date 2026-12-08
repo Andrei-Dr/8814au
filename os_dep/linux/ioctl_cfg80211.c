@@ -2861,6 +2861,25 @@ static void rtw_cfg80211_mon_fcsfail(_adapter *padapter, u8 who, bool monitor, b
 	WRITE_ONCE(precvpriv->mon_fcsfail, next);
 }
 
+/* of the type rtw_run_in_thread_cmd() calls through (kCFI) */
+static void rtw_cfg80211_mon_crc_err_cmd(void *ctx)
+{
+	rtw_hal_mon_crc_err_update(ctx);
+}
+
+/*
+ * The vif's flag changed, or the vif came or went: whether the MAC hands up
+ * frames with an FCS error follows (RCR_ACRC32), in the command thread. A
+ * request on the adapter's own interface needs no call: it sets the
+ * interface's mode again, which works the bit out. When the command cannot
+ * be queued (the interface is down) the next mode set does it too, and a
+ * frame that arrives unasked meanwhile is dropped at the hand-over.
+ */
+static void rtw_cfg80211_mon_vif_crc_err_sync(_adapter *padapter)
+{
+	rtw_run_in_thread_cmd(padapter, rtw_cfg80211_mon_crc_err_cmd, padapter);
+}
+
 static int cfg80211_rtw_change_iface(struct wiphy *wiphy,
 				     struct net_device *ndev,
 				     enum nl80211_iftype type,
@@ -2917,10 +2936,12 @@ static int cfg80211_rtw_change_iface(struct wiphy *wiphy,
 	 * interface and nothing else; its flags are its own.
 	 */
 	if (ndev == rcu_access_pointer(adapter_wdev_data(padapter)->pmon_ndev)) {
-		if (type != NL80211_IFTYPE_MONITOR)
+		if (type != NL80211_IFTYPE_MONITOR) {
 			ret = -EOPNOTSUPP;
-		else
+		} else {
 			rtw_cfg80211_mon_fcsfail(padapter, RTW_MON_FCSFAIL_VIF, true, true, mntr_given, mntr);
+			rtw_cfg80211_mon_vif_crc_err_sync(padapter);
+		}
 		goto exit;
 	}
 
@@ -5548,6 +5569,7 @@ static int
 			wdev = ndev->ieee80211_ptr;
 			/* a new vif: the flags it is given, or none */
 			rtw_cfg80211_mon_fcsfail(padapter, RTW_MON_FCSFAIL_VIF, true, false, mntr_given, mntr);
+			rtw_cfg80211_mon_vif_crc_err_sync(padapter);
 		}
 		break;
 
@@ -5653,6 +5675,7 @@ static int cfg80211_rtw_del_virtual_intf(struct wiphy *wiphy,
 			pwdev_priv->ifname_mon[0] = '\0';
 			/* its monitor flags go with it */
 			rtw_cfg80211_mon_fcsfail(adapter, RTW_MON_FCSFAIL_VIF, false, true, false, 0);
+			rtw_cfg80211_mon_vif_crc_err_sync(adapter);
 			RTW_INFO(FUNC_NDEV_FMT" remove monitor ndev\n", FUNC_NDEV_ARG(ndev));
 		} else {
 #if !defined(RTW_SINGLE_WIPHY)

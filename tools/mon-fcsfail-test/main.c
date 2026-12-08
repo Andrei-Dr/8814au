@@ -2,9 +2,12 @@
 /*
  * Host test of who gets a frame with an FCS error in monitor mode. It
  * compiles the header the module is built from (include/rtw_mon_flags.h) and
- * runs its two rules over every input.
+ * runs its three rules over every input.
  *
  * What it holds:
+ *   - the MAC is asked for such frames only for an adapter whose interface
+ *     is in monitor mode and that has a request, from the interface or from
+ *     its vif; never for a station or an AP, whatever flag the vif carries;
  *   - each interface gets such a frame by its own flag only: the adapter's
  *     interface by its flag, the monitor vif by its own;
  *   - a frame with a good FCS goes to every monitor interface, flag or not;
@@ -30,6 +33,18 @@ static int failures;
 } while (0)
 
 #define BOTH (RTW_MON_FCSFAIL_IF | RTW_MON_FCSFAIL_VIF)
+
+/* the MAC's receive filter: frames with an FCS error only for an adapter in monitor mode with a request */
+static void test_accept(void)
+{
+	unsigned int f;
+
+	for (f = 0; f <= BOTH; f++) {
+		CHECK(!rtw_mon_accept_crc_err(false, f), "flags 0x%x: a station's or an AP's receive filter takes FCS-error frames", f);
+		CHECK(rtw_mon_accept_crc_err(true, f) == (f != 0), "flags 0x%x: monitor mode, the MAC %s", f,
+		      f ? "is not asked for FCS-error frames" : "is asked for FCS-error frames nobody wants");
+	}
+}
 
 static void test_wanted(void)
 {
@@ -90,6 +105,7 @@ static void test_session(void)
 
 int main(void)
 {
+	test_accept();
 	test_wanted();
 	test_next();
 	test_session();
@@ -98,6 +114,6 @@ int main(void)
 		printf("mon-fcsfail-test: %d checks failed\n", failures);
 		return 1;
 	}
-	printf("mon-fcsfail-test: the two rules over every input, one session of requests: ok\n");
+	printf("mon-fcsfail-test: the three rules over every input, one session of requests: ok\n");
 	return 0;
 }

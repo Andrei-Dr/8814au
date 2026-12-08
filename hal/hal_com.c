@@ -4314,6 +4314,47 @@ u8 rtw_hal_monitor_rx_open(_adapter *adapter)
 }
 
 /*
+ * Does an interface in monitor mode, or the monitor vif of one, ask for
+ * frames with an FCS error (cfg80211's monitor flag fcsfail,
+ * rtw_mon_flags.h)?
+ */
+bool rtw_hal_mon_want_crc_err(_adapter *adapter)
+{
+	struct dvobj_priv *dvobj = adapter_to_dvobj(adapter);
+	int i;
+
+	for (i = 0; i < dvobj->iface_nums; i++) {
+		_adapter *iface = dvobj->padapters[i];
+
+		if (iface && rtw_mon_accept_crc_err(MLME_IS_MONITOR(iface), READ_ONCE(iface->recvpriv.mon_fcsfail)))
+			return true;
+	}
+	return false;
+}
+
+/*
+ * The monitor flags changed, or a monitor vif came or went: RCR_ACRC32
+ * follows. Only while the monitor receive filters are the ones in the MAC
+ * (monitor_iface): setting them works the bit out itself (the chip's
+ * HW_VAR_SET_OPMODE), and before that the filters are a station's or an
+ * AP's, which never get the bit and are what is saved for the way back.
+ * Runs in the command thread, as the other changes of the RCR do.
+ */
+void rtw_hal_mon_crc_err_update(_adapter *adapter)
+{
+	HAL_DATA_TYPE *hal = GET_HAL_DATA(adapter);
+
+	if (!hal->monitor_iface || !rtw_is_hw_init_completed(adapter) || RTW_CANNOT_RUN(adapter)
+	    || adapter->registrypriv.mp_mode != 0)
+		return;
+
+	if (rtw_hal_mon_want_crc_err(adapter))
+		rtw_hal_rcr_add(adapter, RCR_ACRC32);
+	else
+		rtw_hal_rcr_clear(adapter, RCR_ACRC32);
+}
+
+/*
  * REG_RXFLTMAP2 value for a transition that leaves no data link: reject data
  * frames, unless an interface is in monitor mode and must keep capturing them
  */
