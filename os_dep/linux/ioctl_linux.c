@@ -9799,6 +9799,12 @@ static int rtw_mp_efuse_set(struct net_device *dev,
 		RTW_INFO("%s: cnts=%d\n", __FUNCTION__, cnts);
 		RTW_INFO("%s: BT tmp data=%s\n", __FUNCTION__, tmp[2]);
 
+		/* the bytes go into the map from addr on: all of them inside it */
+		if (addr + cnts > sizeof(pEfuseHal->fakeBTEfuseModifiedMap)) {
+			err = -EINVAL;
+			goto exit;
+		}
+
 		for (jj = 0, kk = 0; jj < cnts; jj++, kk += 2)
 			pEfuseHal->fakeBTEfuseModifiedMap[addr + jj] = key_2char2num(tmp[2][kk], tmp[2][kk + 1]);
 	} else if (strcmp(tmp[0], "btdumpfake") == 0) {
@@ -9989,6 +9995,12 @@ static int rtw_mp_efuse_set(struct net_device *dev,
 		RTW_INFO("%s: addr=0x%X\n", __FUNCTION__, addr);
 		RTW_INFO("%s: cnts=%d\n", __FUNCTION__, cnts);
 		RTW_INFO("%s: map tmp data=%s\n", __FUNCTION__, tmp[2]);
+
+		/* the bytes go into the map from addr on: all of them inside it */
+		if (addr + cnts > sizeof(pEfuseHal->fakeEfuseModifiedMap)) {
+			err = -EINVAL;
+			goto exit;
+		}
 
 		for (jj = 0, kk = 0; jj < cnts; jj++, kk += 2)
 			pEfuseHal->fakeEfuseModifiedMap[addr + jj] = key_2char2num(tmp[2][kk], tmp[2][kk + 1]);
