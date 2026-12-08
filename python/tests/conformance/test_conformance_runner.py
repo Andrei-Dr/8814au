@@ -66,7 +66,7 @@ class Runner(unittest.TestCase):
 
     def run_main(self, argv, mods, call=None):
         out, err = io.StringIO(), io.StringIO()
-        rc = runner.main(argv, call=call or (lambda op, args: {'ok': True}), root=self.root,
+        rc = runner.main(argv, call=call or (lambda op, args, **kw: {'ok': True}), root=self.root,
                          modules=mods, stdout=out, stderr=err, ops=None)
         lines = [json.loads(x) for x in out.getvalue().splitlines() if x.strip()]
         return rc, lines, err.getvalue()
@@ -152,7 +152,7 @@ class Runner(unittest.TestCase):
 
     def test_a_module_whose_op_is_not_in_the_catalog_is_refused(self):
         out, err = io.StringIO(), io.StringIO()
-        rc = runner.main(['--json', '--srcversion', SRCV], call=lambda o, a: {}, root=self.root,
+        rc = runner.main(['--json', '--srcversion', SRCV], call=lambda o, a, **kw: {}, root=self.root,
                          modules=[module('iface.bogus', a=ok)], stdout=out, stderr=err, ops=['iface.info'])
         self.assertEqual((rc, out.getvalue()), (2, ''))
         self.assertIn('iface.bogus', err.getvalue())
@@ -175,6 +175,17 @@ class Runner(unittest.TestCase):
         _, lines, _ = self.run_main(['--json', '--srcversion', SRCV], [module('iface.del', a=bad_cleanup)])
         self.assertEqual(lines[0]['verdict'], 'error')
         self.assertIn('cleanup', lines[0]['detail'])
+
+    def test_cases_call_with_disruptive_allowed_unless_they_say_otherwise(self):
+        seen = []
+
+        def look(ctx):
+            ctx.call('link.set_state', {'up': True})
+            ctx.call('link.set_state', {'up': True}, allow=())
+
+        self.run_main(['--json', '--srcversion', SRCV], [module('link.set_state', a=look)],
+                      call=lambda op, args, **kw: seen.append(kw) or {'ok': True})
+        self.assertEqual(seen, [{'allow': ('disruptive',)}, {'allow': ()}])
 
     def test_the_catalog_comes_from_the_installed_manifest(self):
         root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..')

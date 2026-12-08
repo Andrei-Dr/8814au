@@ -76,6 +76,19 @@ def default_call():
     return rtl8814au.call
 
 
+ALLOW = ('disruptive',)
+
+
+def allowing(call):
+    """The cases' call: running the conformance suite is the consent to the disruptive ops it exercises (link
+    down and up, type changes, vif deletion; each one put back). Nothing in it transmits or persists, so only
+    that class is allowed; a case can still pass allow=() to check the refusal."""
+    def wrapped(op, args=None, **kw):
+        kw.setdefault('allow', ALLOW)
+        return call(op, args, **kw)
+    return wrapped
+
+
 def main(argv=None, call=None, root='/', modules=None, stdout=None, stderr=None, ops=False, fs=None):
     """`ops` is the catalog's method list (False: from the installed manifest); `fs` the kernel's files
     (default: the real ones under ROOT)."""
@@ -130,6 +143,7 @@ def main(argv=None, call=None, root='/', modules=None, stdout=None, stderr=None,
         return 2
     if call is None:
         call = default_call()
+    call = allowing(call)
     if not a.ifname:
         a.ifname = adapter_ifname(ident)
 

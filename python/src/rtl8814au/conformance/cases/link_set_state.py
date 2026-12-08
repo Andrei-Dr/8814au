@@ -22,6 +22,13 @@ def case_down_then_up(ctx):
         ctx.expect(again['changed'] is False, 'a repeat of up=%s reports changed %r' % (up, again['changed']))
 
 
+def case_refused_without_allow(ctx):
+    ifname = ctx.need_iface()
+    before = net_iface(ctx, ifname)['up']
+    ctx.error(OP, {'ifname': ifname, 'up': not before}, 'invalid_argument', allow=())
+    ctx.expect(net_iface(ctx, ifname)['up'] is before, 'a call refused for want of allow changed the link')
+
+
 def case_dry_run_sends_nothing(ctx):
     ifname = ctx.need_iface()
     ctx.need_admin()
