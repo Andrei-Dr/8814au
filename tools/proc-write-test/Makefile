@@ -108,6 +108,10 @@ p2p_set_extract.h: $(OSDEP)/ioctl_linux.c
 	@grep -q 'if (len > sizeof(pwdinfo->nego_ssid))' $< && \
 	grep -q 'wrqu->data.length - 36 > sizeof(pinvite_req_info->go_ssid)' $< || \
 		{ echo "p2p_set_extract.h: an SSID of a p2p_set command in $< is copied without the size of its field"; rm -f $@; exit 1; }
+	@awk '/^static int rtw_p2p_get2\(/,/^}/' $< > $@.get2; \
+	grep -q 'char buffer\[64\] = "";' $@.get2 && grep -q 'if (!rtw_proc_write_str(buffer, wrqu->data.pointer, wrqu->data.length))' $@.get2 && \
+	! grep -q 'copy_from_user\|rtw_malloc' $@.get2 && grep -q 'IW_PRIV_TYPE_CHAR | 64, IW_PRIV_TYPE_CHAR | 64 , "p2p_get2"' $<; r=$$?; rm -f $@.get2; [ $$r = 0 ] || \
+		{ echo "p2p_set_extract.h: p2p_get2 in $< does not copy its command into a zeroed array of the declared size"; rm -f $@; exit 1; }
 	@if awk '/^static int rtw_p2p_get\(/,/^}/' $< | grep -n 'memcmp(wrqu->data.pointer\|(char \*) wrqu->data.pointer'; then \
 		echo "p2p_set_extract.h: p2p_get reads its caller's pointer without a copy from user space"; rm -f $@; exit 1; fi
 

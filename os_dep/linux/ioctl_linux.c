@@ -5830,18 +5830,19 @@ static int rtw_p2p_get2(struct net_device *dev,
 
 #ifdef CONFIG_P2P
 
-	int length = wrqu->data.length;
-	char *buffer = (u8 *)rtw_malloc(length);
+	/*
+	 * The command, "name=xx:xx:xx:xx:xx:xx": 64 bytes is what the private
+	 * ioctl declares for it. The array is zeroed, so that the names
+	 * compared below (10 characters at most) and the 17 characters of
+	 * the address the handlers read behind the name lie inside it
+	 * however short the caller's string is.
+	 */
+	char buffer[64] = "";
 
-	if (buffer == NULL) {
-		ret = -ENOMEM;
-		goto bad;
-	}
-
-	if (copy_from_user(buffer, wrqu->data.pointer, wrqu->data.length)) {
-		ret = -EFAULT;
-		goto bad;
-	}
+	if (wrqu->data.length >= sizeof(buffer))
+		return -E2BIG;
+	if (!rtw_proc_write_str(buffer, wrqu->data.pointer, wrqu->data.length))
+		return -EFAULT;
 
 	RTW_INFO("[%s] buffer = %s\n", __FUNCTION__, buffer);
 
@@ -5859,10 +5860,6 @@ static int rtw_p2p_get2(struct net_device *dev,
 		snprintf(extra, sizeof("Command not found."), "Command not found.");
 		wrqu->data.length = strlen(extra);
 	}
-
-bad:
-	if (buffer)
-		rtw_mfree(buffer, length);
 
 #endif /* CONFIG_P2P */
 
