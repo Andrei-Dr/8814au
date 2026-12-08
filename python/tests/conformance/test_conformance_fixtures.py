@@ -1,0 +1,85 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
+"""Every netlink fixture is already in scrubbed form, and a synthetic one says exactly what it was built from."""
+import glob
+import json
+import os
+import struct
+import unittest
+
+from rtl8814au.conformance.scrub import Scrubber, build
+from rtl8814au.manifest import load
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+FIXTURES = sorted(glob.glob(os.path.join(HERE, '..', 'fixtures', 'nl80211', '*.json')))
+FMT = {'u8': '=B', 'u16': '=H', 'u32': '=I', 'u64': '=Q', 's32': '=i'}
+
+
+def messages(fx):
+    yield fx['request']
+    for r in fx['replies']:
+        yield r
+
+
+class Fixtures(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        m = load()
+        cls.names = {'enums': m.names['enums']}
+        cls.map = m.map
+        cls.num = dict((n, v) for n, v in cls.names['enums']['nl80211_attrs'])
+        cls.typ = cls.map['sets']['nl80211_attrs']
+
+    def test_there_are_fixtures(self):
+        self.assertTrue(FIXTURES)
+
+    def test_shape(self):
+        for p in FIXTURES:
+            with open(p) as f:
+                fx = json.load(f)
+            self.assertEqual(fx['fixture'], os.path.basename(p)[:-len('.json')], p)
+            self.assertIn(fx['source'], ('recorded', 'synthetic'), p)
+            self.assertEqual(sorted(fx['request']), ['attrs', 'cmd', 'dump'], p)
+            for r in fx['replies']:
+                self.assertEqual(sorted(r), ['attrs', 'cmd', 'version'], p)
+            self.assertTrue(fx['error'] is None or sorted(fx['error']) == ['errno', 'errno_name', 'extack'], p)
+
+    def test_every_fixture_is_a_fixed_point_of_the_scrubber(self):
+        for p in FIXTURES:
+            with open(p) as f:
+                fx = json.load(f)
+            s = Scrubber(self.names, self.map)
+            for msg in messages(fx):
+                raw = bytes.fromhex(msg['attrs'])
+                self.assertEqual(s.scrub(raw).hex(), msg['attrs'], '%s %s' % (p, msg['cmd']))
+            self.assertEqual(s.dropped, {}, p)
+
+    def test_synthetic_fixtures_encode_their_values(self):
+        for p in FIXTURES:
+            with open(p) as f:
+                fx = json.load(f)
+            if fx['source'] != 'synthetic':
+                self.assertNotIn('values', fx, p)
+                continue
+            want = [fx['values']['request']] + fx['values']['replies']
+            for msg, values in zip(messages(fx), want):
+                self.assertEqual(self.encode(values).hex(), msg['attrs'], '%s %s' % (p, msg['cmd']))
+
+    def encode(self, values):
+        out = b''
+        for name, v in values:
+            t = self.typ[name]
+            if t in FMT:
+                payload = struct.pack(FMT[t], v)
+            elif t == 'string':
+                payload = v.encode() + b'\0'
+            elif t == 'mac':
+                payload = bytes(int(x, 16) for x in v.split(':'))
+            else:
+                self.fail('no encoder for %s in a synthetic fixture' % t)
+            out += build(self.num[name], payload)
+        return out
+
+
+if __name__ == '__main__':
+    unittest.main()
