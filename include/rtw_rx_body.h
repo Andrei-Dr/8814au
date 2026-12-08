@@ -191,6 +191,44 @@ static inline enum rtw_rx_mic_verdict rtw_rx_tkip_mic_verdict(int mic_ok, u32 no
 	return decrypted && key_current ? RTW_RX_MIC_REPORT : RTW_RX_MIC_BAD;
 }
 
+/* what becomes of a unicast CCMP or TKIP frame (data or management) at decryption */
+enum rtw_rx_pairwise_verdict {
+	RTW_RX_PAIRWISE_TAKE,		/* it goes on */
+	RTW_RX_PAIRWISE_NO_KEY,		/* its station's pairwise key is not in place: dropped */
+	RTW_RX_PAIRWISE_GONE,		/* its association ended while software decrypted it: dropped */
+};
+
+/*
+ * The verdict on a unicast CCMP or TKIP frame of a station, once it is
+ * decrypted. keyed: the station's pairwise key is in place (struct
+ * rtw_rx_key installed), read after the session recorded when the frame was
+ * bound to the station, and before any byte of the key. sw: software
+ * decrypted the frame with that key; 0 when the MAC did, or when nothing was
+ * decrypted because keyed is 0. now: the station's session, read after the
+ * last byte of the key; then: the session recorded at the bind.
+ *
+ * Software decrypts a unicast frame with the key RX took over for the
+ * station (sw_key). Until a key is in place those bytes are zeroes: before
+ * the first key of an association is handed over, and from the moment a
+ * join that keeps the entry zeroes it (rtw_sta_pairwise_key_forget()) to the
+ * handshake's key. A frame encrypted under a key of zeroes is one anyone can
+ * make, so it is dropped whatever decryption said, and so is a frame the MAC
+ * decrypted then: its key, if any, is not this association's.
+ *
+ * The zeroing does not keep the RX walk out. It ends the session before its
+ * first byte and begins it again after its last, so a frame bound before or
+ * during it whose key read saw a zeroed byte reads a session that moved, and
+ * a frame bound after it reads no key in place.
+ */
+static inline enum rtw_rx_pairwise_verdict rtw_rx_pairwise_verdict(int keyed, int sw, u32 now, u32 then)
+{
+	if (!keyed)
+		return RTW_RX_PAIRWISE_NO_KEY;
+	if (sw && !rtw_sta_session_same(now, then))
+		return RTW_RX_PAIRWISE_GONE;
+	return RTW_RX_PAIRWISE_TAKE;
+}
+
 /* --- 802.11 to Ethernet (wlanhdr_to_ethhdr()) --- */
 
 #define RTW_BODY_SNAP_LEN	6	/* LLC (3 bytes) and SNAP OUI (3 bytes) */

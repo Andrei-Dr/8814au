@@ -20,7 +20,7 @@ fail=0 total=0
 
 # every header the tests include and every source file "make wiring" reads
 scratch() {
-	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtw_rx_body.h "$inc"/rtw_sta_session.h "$inc"/rtw_rx_frame.h "$inc"/rtw_rx_defrag.h "$inc"/rtw_rx_pn.h "$core"/rtw_wlan_util.c "$core"/rtw_recv.c "$core"/rtw_sta_mgt.c "$core"/rtw_mlme.c "$tmp"/ || exit 2
+	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtw_rx_body.h "$inc"/rtw_sta_session.h "$inc"/rtw_rx_frame.h "$inc"/rtw_rx_defrag.h "$inc"/rtw_rx_pn.h "$core"/rtw_wlan_util.c "$core"/rtw_recv.c "$core"/rtw_sta_mgt.c "$core"/rtw_mlme.c "$core"/rtw_security.c "$tmp"/ || exit 2
 }
 # a removed rule may leave a variable unused: warnings are not the point here
 passes() {
@@ -191,6 +191,48 @@ mutant "site: a wrong MIC not counted" $R \
 	's/(\t\t\tRTW_INFO\(" mic error :prxattrib->bdecrypted=%d\\n", prxattrib->bdecrypted\);\n)\t\t\trtw_rx_drop\([^\n]*\n/$1/'
 mutant "site: a group frame without its key not counted" $R \
 	's/(\t\t\tif \(!rtw_group_key_slot_ready\(psecuritypriv, prxattrib->key_index\)\) \{\n)\t\t\t\trtw_rx_drop\([^\n]*\n/$1/'
+
+C=rtw_security.c
+mutant "site: a key taken away by user space zeroes the RX key state outside the walk hold" $C \
+	's/(\t_rtw_memset\(&psta->dot11tkiprxmickey, 0, sizeof\(psta->dot11tkiprxmickey\)\);\n\}\n)/\t_rtw_memset(&psta->rx_key, 0, sizeof(psta->rx_key));\n$1/'
+mutant "pairwise: a unicast frame taken with no key in place" $B \
+	's/\tif \(!keyed\)\n\t\treturn RTW_RX_PAIRWISE_NO_KEY;\n//'
+mutant "pairwise: the session not compared after software decryption" $B \
+	's/\tif \(sw && !rtw_sta_session_same\(now, then\)\)\n\t\treturn RTW_RX_PAIRWISE_GONE;\n//'
+mutant "pairwise: the session of a free entry taken for a station's" $B \
+	's/if \(sw && !rtw_sta_session_same\(now, then\)\)/if (sw \&\& now != then)/'
+mutant "pairwise: the session compared only where the MAC decrypted" $B \
+	's/if \(sw && !rtw_sta_session_same\(now, then\)\)/if (!sw \&\& !rtw_sta_session_same(now, then))/'
+mutant "site: decryption does not ask whether the pairwise key is in place" $R \
+	's/\t\tkeyed = psta \? READ_ONCE\(psta->rx_key\.installed\) : 0;\n//'
+mutant "site: the key in place read before the session recorded at the bind" $R \
+	's/(\tif \(pairwise\) \{\n)\t\tsmp_rmb\(\);\n/$1/'
+mutant "site: the session read before the last byte of the key" $R \
+	's/(\t\t\/\* after the last read of the key: rtw_sta_pairwise_key_forget\(\) \*\/\n)\t\tsmp_rmb\(\);\n/$1/'
+mutant "site: decryption tells the verdict the MAC decrypted" $R \
+	's/rtw_rx_pairwise_verdict\(keyed, sw && keyed, /rtw_rx_pairwise_verdict(keyed, 0, /'
+mutant "site: decryption compares the session with itself" $R \
+	's/precv_frame->u\.hdr\.sta_session\);/keyed ? READ_ONCE(psta->session) : 0);/'
+mutant "site: a frame is decrypted with no key in place" $R \
+	's/switch \(keyed \? prxattrib->encrypt : _NO_PRIVACY_\)/switch (prxattrib->encrypt)/'
+mutant "site: a frame the pairwise verdict refuses goes on" $R \
+	's/(RTW_RX_DROP_NO_KEY\);\n)\t\t\trtw_free_recvframe\(return_packet, [^\n]*\n\t\t\treturn NULL;\n/$1/'
+mutant "site: a protected management frame is decrypted with no key in place" $R \
+	's/\tkeyed = psta \? READ_ONCE\(psta->rx_key\.installed\) : 0;\n\tif \(keyed && /\tkeyed = psta != NULL;\n\tif (keyed \&\& /'
+mutant "site: a management frame's key in place read before the session of its lookup" $R \
+	's/\tsmp_rmb\(\);\n(\tkeyed = psta)/$1/'
+mutant "site: a management frame's session read before the last byte of its key" $R \
+	's/(\t\/\* after the last read of the key: rtw_sta_pairwise_key_forget\(\) \*\/\n)\tsmp_rmb\(\);\n(\tverdict = )/$1$2/'
+mutant "site: a protected management frame is taken without its session compared" $R \
+	's/rtw_rx_pairwise_verdict\(keyed, keyed, /rtw_rx_pairwise_verdict(keyed, 0, /'
+mutant "site: a management frame is looked up without its session" $R \
+	's/rtw_get_stainfo_session\(&padapter->stapriv, get_addr2_ptr\(precv_frame->u\.hdr\.rx_data\),\n\t+  &precv_frame->u\.hdr\.sta_session\);/rtw_get_stainfo(\&padapter->stapriv, get_addr2_ptr(precv_frame->u.hdr.rx_data));/'
+mutant "site: a protected management frame the pairwise verdict refuses is taken" $R \
+	's/(RTW_RX_DROP_NO_KEY\);\n)\t\tgoto fail;\n/$1/'
+mutant "site: TKIP decryption looks the station up again by address" $C \
+	's/(\tif \(prxattrib->encrypt == _TKIP_\) \{\n\n[^\n]*\n)\t\tstainfo = \(\(union recv_frame \*\)precvframe\)->u\.hdr\.psta;/$1\t\tstainfo = rtw_get_stainfo(\&padapter->stapriv, \&prxattrib->ta[0]);/'
+mutant "site: CCMP decryption looks the station up again by address" $C \
+	's/(\tif \(prxattrib->encrypt == _AES_\) \{\n\n[^\n]*\n)\t\tstainfo = \(\(union recv_frame \*\)precvframe\)->u\.hdr\.psta;/$1\t\tstainfo = rtw_get_stainfo(\&padapter->stapriv, \&prxattrib->ta[0]);/'
 
 M=rtw_mlme.c
 mutant "join: the pairwise key zeroed with the session live" $S \

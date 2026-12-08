@@ -34,9 +34,15 @@
 #   and strips the LLC/SNAP header exactly when the rule says so;
 # - validate_mgmt_protect() takes the body of a protected management frame
 #   from rtw_rx_mgmt_prot_body() over the frame's own length and subtype, and
-#   drops a frame it refuses before it reads the key index or decrypts.
+#   drops a frame it refuses before it reads the key index or decrypts;
+# - a unicast CCMP or TKIP frame, data (decryptor()) or management
+#   (validate_mgmt_protect()), is decrypted only while its station's pairwise
+#   key is in place, read after the session recorded at the lookup, and goes
+#   on only by rtw_rx_pairwise_verdict() over the session read after the
+#   key; the decryption takes the key from the station the frame was bound
+#   to (rtw_tkip_decrypt(), rtw_aes_decrypt()), not from another lookup.
 #
-# usage: awk -f sites_lib.awk -f body_sites.awk core/rtw_wlan_util.c core/rtw_recv.c core/rtw_sta_mgt.c core/rtw_mlme.c
+# usage: awk -f sites_lib.awk -f body_sites.awk core/rtw_wlan_util.c core/rtw_recv.c core/rtw_sta_mgt.c core/rtw_mlme.c core/rtw_security.c
 BEGIN {
 	want["parsing_eapol_packet"] = 1
 	want["rtw_recv_indicatepkt_check"] = 1
@@ -51,6 +57,11 @@ BEGIN {
 	want["ap2sta_data_frame"] = 1
 	want["sta2ap_data_frame"] = 1
 	want["recv_get_stainfo"] = 1
+	want["decryptor"] = 1
+	want["rtw_tkip_decrypt"] = 1
+	want["rtw_pairwise_key_remove"] = 1
+	want["rtw_aes_decrypt"] = 1
+	want["validate_recv_mgnt_frame"] = 1
 }
 
 # rtw_mlme.c is read by line (its join has #ifdef branches that each open a
@@ -148,9 +159,14 @@ END {
 	if (!g || count(b, "_rtw_memset(") != 4 || count(b, "WRITE_ONCE(") != 3 || assigns(b, "ended") != 1 \
 	    || count(b, "_exit_critical_bh(") != 2 || count(b, "tx_key_lock") != 2)
 		fail("rtw_sta_pairwise_key_forget() does not close the port with the TX key zeroed under tx_key_lock, and zero the RX key with the session ended, beginning it again only after")
+	# the other place a station's key bytes go: taken away by user space, inside the transmit hand-over; it leaves
+	# the RX key state to the install that follows with the RX walk held
+	r = body["rtw_pairwise_key_remove"]
+	if (count(r, "_rtw_memset(") != 3 || count(r, "rx_key"))
+		fail("rtw_pairwise_key_remove() zeroes something else than the station's key and its two TKIP MIC keys, or touches the RX key state outside the RX walk hold")
 	for (f in key_zero)
-		if (f !~ /rtw_sta_mgt\.c$/ || key_zero[f] != 4)
-			fail(f ": a station's pairwise key is zeroed outside rtw_sta_pairwise_key_forget()")
+		if (!(f ~ /rtw_sta_mgt\.c$/ && key_zero[f] == 4) && !(f ~ /rtw_security\.c$/ && key_zero[f] == 3))
+			fail(f ": a station's pairwise key is zeroed outside rtw_sta_pairwise_key_forget() and rtw_pairwise_key_remove()")
 	if (forget_calls != 2)
 		fail("the join and the fast transition do not zero the pairwise key through rtw_sta_pairwise_key_forget()")
 
@@ -168,6 +184,34 @@ END {
 	a = pos_tok(b, "rtw_aes_decrypt(", 1)
 	if (!ok || assigns(b, "data_len") != 1 || !pos_tok(b, "u32 data_len=0;", 1) || (k && k < ok) || (a && a < ok))
 		fail("validate_mgmt_protect() does not take the body from rtw_rx_mgmt_prot_body() and drop a short frame before it decrypts")
+
+	# a unicast frame is decrypted with its station's pairwise key, and taken, only while one is in place
+	kd = pos_tok(b, "smp_rmb();keyed=psta?READ_ONCE(psta->rx_key.installed):0;if(keyed&&rtw_aes_decrypt(adapter,(u8*)precv_frame)==_FAIL){", 1)
+	v = kd ? pos_tok(b, "smp_rmb();verdict=rtw_rx_pairwise_verdict(keyed,keyed,keyed?READ_ONCE(psta->session):0,precv_frame->u.hdr.sta_session);if(verdict!=RTW_RX_PAIRWISE_TAKE){rtw_rx_drop(&adapter->recvpriv,verdict==RTW_RX_PAIRWISE_GONE?RTW_RX_DROP_ASSOC_END:RTW_RX_DROP_NO_KEY);goto fail;}pattrib->bdecrypted=_TRUE;", kd) : 0
+	if (!v || count(b, "rtw_aes_decrypt(") != 1 || assigns(b, "keyed") != 1 || assigns(b, "verdict") != 1 \
+	    || !pos_tok(b, "struct sta_info*psta=precv_frame->u.hdr.psta;", 1) || assigns(b, "psta") != 1 \
+	    || !pos_tok(body["validate_recv_mgnt_frame"], "psta=precv_frame->u.hdr.psta=rtw_get_stainfo_session(&padapter->stapriv,get_addr2_ptr(precv_frame->u.hdr.rx_data),&precv_frame->u.hdr.sta_session);", 1) \
+	    || count(body["validate_recv_mgnt_frame"], "rtw_get_stainfo("))
+		fail("validate_mgmt_protect() decrypts or takes a unicast frame without its station's pairwise key in place, or outside the session of its lookup")
+
+	b = body["decryptor"]
+	p = pos_tok(b, "struct sta_info*psta=precv_frame->u.hdr.psta;", 1)
+	kd = pos_tok(b, "int pairwise=!IS_MCAST(prxattrib->ra)&&(prxattrib->encrypt==_AES_||prxattrib->encrypt==_TKIP_);int sw=prxattrib->encrypt&&!prxattrib->bdecrypted;u8 keyed=1;", 1)
+	k = kd ? pos_tok(b, "if(pairwise){smp_rmb();keyed=psta?READ_ONCE(psta->rx_key.installed):0;}", kd) : 0
+	s = k ? pos_tok(b, "if(sw){", k) : 0
+	d = s ? pos_tok(b, "switch(keyed?prxattrib->encrypt:_NO_PRIVACY_){", s) : 0
+	v = d ? pos_tok(b, "if(res!=_FAIL&&pairwise){smp_rmb();verdict=rtw_rx_pairwise_verdict(keyed,sw&&keyed,keyed?READ_ONCE(psta->session):0,precv_frame->u.hdr.sta_session);if(verdict!=RTW_RX_PAIRWISE_TAKE){rtw_rx_drop(&padapter->recvpriv,verdict==RTW_RX_PAIRWISE_GONE?RTW_RX_DROP_ASSOC_END:RTW_RX_DROP_NO_KEY);rtw_free_recvframe(return_packet,&padapter->recvpriv.free_recv_queue);return NULL;}}if(res==_FAIL){", d) : 0
+	if (!p || !v || assigns(b, "psta") != 1 || assigns(b, "keyed") != 2 || assigns(b, "sw") != 1 \
+	    || assigns(b, "pairwise") != 1 || assigns(b, "verdict") != 1 || count(b, "switch(") != 2 \
+	    || pos_last(b, "rtw_aes_decrypt(", length(b) + 1) > v || pos_last(b, "rtw_tkip_decrypt(", length(b) + 1) > v)
+		fail("decryptor() decrypts or takes a unicast frame without its station's pairwise key in place, or outside the session it was bound in")
+	split("rtw_tkip_decrypt rtw_aes_decrypt", df, " ")
+	for (i = 1; i <= 2; i++) {
+		b = body[df[i]]
+		if (!pos_tok(b, "stainfo=((union recv_frame*)precvframe)->u.hdr.psta;", 1) || assigns(b, "stainfo") != 1 \
+		    || count(b, "rtw_get_stainfo") || count(b, "prwskey=&stainfo->rx_key.sw_key[0];") != 1)
+			fail(df[i] "() decrypts a unicast frame with the key of a station other than the one it was bound to")
+	}
 
 	exit bad
 }

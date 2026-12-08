@@ -37,8 +37,8 @@ $(OUT): main.c $(SRCS) $(HDRS)
 # (body_sites.awk); the reassembly goes by include/rtw_rx_defrag.h
 # (defrag_sites.awk). Both read the code of the functions, not its layout
 # (sites_lib.awk).
-wiring: sites_lib.awk body_sites.awk defrag_sites.awk $(CORE)/rtw_wlan_util.c $(CORE)/rtw_recv.c $(CORE)/rtw_sta_mgt.c $(CORE)/rtw_mlme.c
-	@awk -f sites_lib.awk -f body_sites.awk $(CORE)/rtw_wlan_util.c $(CORE)/rtw_recv.c $(CORE)/rtw_sta_mgt.c $(CORE)/rtw_mlme.c
+wiring: sites_lib.awk body_sites.awk defrag_sites.awk $(CORE)/rtw_wlan_util.c $(CORE)/rtw_recv.c $(CORE)/rtw_sta_mgt.c $(CORE)/rtw_mlme.c $(CORE)/rtw_security.c
+	@awk -f sites_lib.awk -f body_sites.awk $(CORE)/rtw_wlan_util.c $(CORE)/rtw_recv.c $(CORE)/rtw_sta_mgt.c $(CORE)/rtw_mlme.c $(CORE)/rtw_security.c
 	@awk -f sites_lib.awk -f defrag_sites.awk $(CORE)/rtw_recv.c
 
 mutants:

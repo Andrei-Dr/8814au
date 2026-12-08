@@ -239,6 +239,106 @@ static void test_mic_rejoin(void)
 	CHECK(rejoin_bad(steps, n, 0, 1) > 0, "a join that zeroes the key in a live session passes the rejoin model");
 }
 
+/*
+ * rtw_rx_pairwise_verdict(): a unicast frame goes on from decryption only
+ * with its station's pairwise key in place, and one software decrypted only
+ * in the session it was bound in.
+ */
+static void test_pairwise_verdict(void)
+{
+	static const u32 sess[] = { 0, 1, 2, 3, 5, 0x7fffffff, 0x80000000u, 0xfffffffeu, 0xffffffffu };
+	unsigned int a, b, key, sw;
+
+	for (a = 0; a < sizeof(sess) / sizeof(sess[0]); a++)
+		for (b = 0; b < sizeof(sess) / sizeof(sess[0]); b++)
+			for (key = 0; key < 2; key++)
+				for (sw = 0; sw < 2; sw++) {
+					u32 now = sess[a], then = sess[b];
+					enum rtw_rx_pairwise_verdict v = rtw_rx_pairwise_verdict(key, sw, now, then);
+					enum rtw_rx_pairwise_verdict want;
+
+					if (!key)
+						want = RTW_RX_PAIRWISE_NO_KEY;
+					else if (sw && (now != then || !(then & 1)))
+						want = RTW_RX_PAIRWISE_GONE;
+					else
+						want = RTW_RX_PAIRWISE_TAKE;
+					CHECK(v == want, "session %#x then %#x, key in place %u, software decrypted %u: verdict %d, not %d",
+					      now, then, key, sw, v, want);
+				}
+
+	/* the cases the RX path meets */
+	CHECK(rtw_rx_pairwise_verdict(1, 1, 3, 3) == RTW_RX_PAIRWISE_TAKE, "a frame decrypted in its association refused");
+	CHECK(rtw_rx_pairwise_verdict(1, 0, 5, 3) == RTW_RX_PAIRWISE_TAKE, "a frame the MAC decrypted refused for a session it does not read");
+	/* a fresh join before the handshake's key, or a join in place after the zeroing: the key is zeroes */
+	CHECK(rtw_rx_pairwise_verdict(0, 0, 3, 3) == RTW_RX_PAIRWISE_NO_KEY,
+	      "a frame taken while its station's pairwise key is not in place");
+	CHECK(rtw_rx_pairwise_verdict(1, 1, 4, 3) == RTW_RX_PAIRWISE_GONE,
+	      "a frame software decrypted while its station's key was zeroed taken");
+	CHECK(rtw_rx_pairwise_verdict(1, 1, 4, 4) == RTW_RX_PAIRWISE_GONE, "a frame bound while the session was over taken");
+}
+
+/*
+ * The join of test_mic_rejoin() against software decryption of a unicast
+ * frame (decryptor(), validate_mgmt_protect()): the session recorded at the
+ * bind, whether the key is in place, the key's bytes (the 8 of the model
+ * stand for the 16 of sw_key), the session again. A frame decrypts when the
+ * bytes read are the key it was encrypted under. A frame encrypted under a
+ * key of zeroes must never be taken, and one the AP sent under the key
+ * before only in the association it was sent in.
+ */
+static unsigned long rejoin_dec_bad(const int *steps, int n, int report, int ask_keyed, int ask_session)
+{
+	static const u8 sent[8] = { 0xa1, 0xa2, 0xa3, 0xa4, 0xa5, 0xa6, 0xa7, 0xa8 };
+	static const u8 zero[8];
+	unsigned long bad = 0;
+	int b, k, m, s, forged;
+
+	for (b = 0; b <= n; b++)
+		for (k = b; k <= n; k++)
+			for (m = k; m <= n; m++)
+				for (s = m; s <= n; s++)
+					for (forged = 0; forged < 2; forged++) {
+						u32 then = rejoin_at(steps, b).session;
+						int keyed = ask_keyed ? rejoin_at(steps, k).keyed : 1;
+						struct rejoin key = rejoin_at(steps, m);
+						u32 now = rejoin_at(steps, s).session;
+						int ok = !memcmp(key.mic, forged ? zero : sent, 8);
+						enum rtw_rx_pairwise_verdict v = rtw_rx_pairwise_verdict(keyed, ask_session ? keyed : 0, now, then);
+						int wrong = v == RTW_RX_PAIRWISE_TAKE && ok && (forged || then != 3);
+
+						if (report)
+							CHECK(!wrong, "bind, key in place, key, session read after join steps %d, %d, %d, %d of %d, %s frame: taken",
+							      b, k, m, s, n, forged ? "forged" : "sent");
+						bad += wrong;
+					}
+	return bad;
+}
+
+static void test_dec_rejoin(void)
+{
+	int steps[11], n, i, p, rev;
+
+	for (p = 0; p < 9; p++)
+		for (rev = 0; rev < 2; rev++) {
+			n = 0;
+			steps[n++] = J_END;
+			for (i = 0; i < 8; i++) {
+				if (i == p)
+					steps[n++] = J_ZERO + 8;
+				steps[n++] = J_ZERO + (rev ? 7 - i : i);
+			}
+			if (p == 8)
+				steps[n++] = J_ZERO + 8;
+			steps[n++] = J_BEGIN;
+			rejoin_dec_bad(steps, n, 1, 1, 1);
+		}
+
+	/* the model can fail: a decryption that does not ask whether the key is in place, or not the session after it */
+	CHECK(rejoin_dec_bad(steps, n, 0, 0, 1) > 0, "a decryption that ignores the key in place passes the rejoin model");
+	CHECK(rejoin_dec_bad(steps, n, 0, 1, 0) > 0, "a decryption that ignores the session after it passes the rejoin model");
+}
+
 void test_mic(unsigned long iters, u64 seed)
 {
 	struct t_rng r = { seed ? seed ^ 0x3c1c : 0xd1b54a32d192ed03ULL };
@@ -246,5 +346,7 @@ void test_mic(unsigned long iters, u64 seed)
 	test_mic_fixed();
 	test_mic_verdict();
 	test_mic_rejoin();
+	test_pairwise_verdict();
+	test_dec_rejoin();
 	test_mic_random(iters, &r);
 }

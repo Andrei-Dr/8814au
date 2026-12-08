@@ -695,10 +695,25 @@ union recv_frame *decryptor(_adapter *padapter, union recv_frame *precv_frame)
 	struct rx_pkt_attrib *prxattrib = &precv_frame->u.hdr.attrib;
 	struct security_priv *psecuritypriv = &padapter->securitypriv;
 	union recv_frame *return_packet = precv_frame;
+	struct sta_info *psta = precv_frame->u.hdr.psta;
+	enum rtw_rx_pairwise_verdict verdict;
 	u32	 res = _SUCCESS;
+	int	pairwise = !IS_MCAST(prxattrib->ra) && (prxattrib->encrypt == _AES_ || prxattrib->encrypt == _TKIP_);
+	int	sw = prxattrib->encrypt && !prxattrib->bdecrypted;
+	u8	keyed = 1;	/* a group frame's key is checked where it is decrypted */
 
 
 	DBG_COUNTER(padapter->rx_logs.core_rx_post_decrypt);
+
+	/*
+	 * A unicast frame is decrypted with its station's pairwise key, and
+	 * taken, only while one is in place (rtw_rx_pairwise_verdict()): read
+	 * after the session recorded at the bind, before the key's bytes.
+	 */
+	if (pairwise) {
+		smp_rmb();
+		keyed = psta ? READ_ONCE(psta->rx_key.installed) : 0;
+	}
 
 
 	if (prxattrib->encrypt > 0) {
@@ -722,7 +737,7 @@ union recv_frame *decryptor(_adapter *padapter, union recv_frame *precv_frame)
 		}
 	}
 
-	if (prxattrib->encrypt && !prxattrib->bdecrypted) {
+	if (sw) {
 #ifdef DBG_RX_SW_DECRYPTOR
 		RTW_INFO(ADPT_FMT" - sec_type:%s DO SW decryption\n",
 			ADPT_ARG(padapter), security_type_str(prxattrib->encrypt));
@@ -736,7 +751,8 @@ union recv_frame *decryptor(_adapter *padapter, union recv_frame *precv_frame)
 			 prxattrib->encrypt);
 #endif
 
-		switch (prxattrib->encrypt) {
+		/* with no pairwise key in place there is nothing to decrypt with: the verdict drops the frame */
+		switch (keyed ? prxattrib->encrypt : _NO_PRIVACY_) {
 		case _WEP40_:
 		case _WEP104_:
 			DBG_COUNTER(padapter->rx_logs.core_rx_post_decrypt_wep);
@@ -788,6 +804,19 @@ union recv_frame *decryptor(_adapter *padapter, union recv_frame *precv_frame)
 		&& prxattrib->mesh_ctrl_present)
 		res = rtw_mesh_rx_validate_mctrl_non_amsdu(padapter, precv_frame);
 	#endif
+
+	if (res != _FAIL && pairwise) {
+		/* after the last read of the key: rtw_sta_pairwise_key_forget() */
+		smp_rmb();
+		verdict = rtw_rx_pairwise_verdict(keyed, sw && keyed, keyed ? READ_ONCE(psta->session) : 0,
+						  precv_frame->u.hdr.sta_session);
+		if (verdict != RTW_RX_PAIRWISE_TAKE) {
+			rtw_rx_drop(&padapter->recvpriv,
+				    verdict == RTW_RX_PAIRWISE_GONE ? RTW_RX_DROP_ASSOC_END : RTW_RX_DROP_NO_KEY);
+			rtw_free_recvframe(return_packet, &padapter->recvpriv.free_recv_queue);
+			return NULL;
+		}
+	}
 
 	if (res == _FAIL) {
 		/* what the MAC finds wrong with a frame it decrypts is rx_skip_icv_err; this is the driver's own verdict */
@@ -1860,6 +1889,8 @@ static sint validate_mgmt_protect(_adapter *adapter, union recv_frame *precv_fra
 	u8 subtype;
 	u8 is_bmc;
 	u8 category = 0xFF;
+	u8 keyed;
+	enum rtw_rx_pairwise_verdict verdict;
 
 #ifdef CONFIG_IEEE80211W
 	const u8 *igtk;
@@ -2063,11 +2094,27 @@ bip_verify:
 	 * caller of this function frees every management frame itself.
 	 */
 	pattrib->key_index = (ptr[pattrib->hdrlen + 3] >> 6) & 0x3;
-	if (rtw_aes_decrypt(adapter, (u8 *)precv_frame) == _FAIL) {
+	/*
+	 * Decrypted with its transmitter's pairwise key, and taken, only while
+	 * one is in place (rtw_rx_pairwise_verdict()): read after the session
+	 * recorded at the lookup, before the key's bytes.
+	 */
+	smp_rmb();
+	keyed = psta ? READ_ONCE(psta->rx_key.installed) : 0;
+	if (keyed && rtw_aes_decrypt(adapter, (u8 *)precv_frame) == _FAIL) {
 		#if DBG_VALIDATE_MGMT_PROTECT
 		RTW_INFO(FUNC_ADPT_FMT" mgmt descrypt fail  !!!!!!!!!\n", FUNC_ADPT_ARG(adapter));
 		#endif
 		rtw_rx_drop(&adapter->recvpriv, RTW_RX_SKIP_DECRYPT);
+		goto fail;
+	}
+	/* after the last read of the key: rtw_sta_pairwise_key_forget() */
+	smp_rmb();
+	verdict = rtw_rx_pairwise_verdict(keyed, keyed, keyed ? READ_ONCE(psta->session) : 0,
+					  precv_frame->u.hdr.sta_session);
+	if (verdict != RTW_RX_PAIRWISE_TAKE) {
+		rtw_rx_drop(&adapter->recvpriv,
+			    verdict == RTW_RX_PAIRWISE_GONE ? RTW_RX_DROP_ASSOC_END : RTW_RX_DROP_NO_KEY);
 		goto fail;
 	}
 	pattrib->bdecrypted = _TRUE;
@@ -2127,8 +2174,10 @@ sint validate_recv_mgnt_frame(PADAPTER padapter, union recv_frame *precv_frame)
 		DBG_COUNTER(padapter->rx_logs.core_rx_pre_mgmt_htc);
 	}
 
+	/* with the session a protected frame is decrypted in (validate_mgmt_protect()) */
 	psta = precv_frame->u.hdr.psta
-		= rtw_get_stainfo(&padapter->stapriv, get_addr2_ptr(precv_frame->u.hdr.rx_data));
+		= rtw_get_stainfo_session(&padapter->stapriv, get_addr2_ptr(precv_frame->u.hdr.rx_data),
+					  &precv_frame->u.hdr.sta_session);
 
 	/*
 	 * The caller (recv_func_prehandle) frees every management frame after

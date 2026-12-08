@@ -128,13 +128,13 @@ RTW_STAT_RX_DROP(MGMT_SHORT, mgmt_short, interface, frames, air)	/* management f
 RTW_STAT_RX_DROP(DATA_SHORT, data_short, interface, frames, air)	/* data frame shorter than its header, IV and ICV */
 RTW_STAT_RX_DROP(DEFRAG, defrag, interface, frames, air)	/* MSDU lost in reassembly; also a fragment to a group address, which the receive rules refuse */
 RTW_STAT_RX_DROP(AMSDU, amsdu, interface, frames, policy)	/* A-MSDU that cannot be one: group address, WEP or TKIP, subframes that do not add up or are addressed to an LLC header */
-RTW_STAT_RX_DROP(NO_KEY, no_key, interface, frames, policy)	/* protected, on a link without a cipher */
+RTW_STAT_RX_DROP(NO_KEY, no_key, interface, frames, policy)	/* protected, on a link without a cipher, or unicast while its station's pairwise key is not in place */
 RTW_STAT_RX_DROP(PORT, port, interface, frames, policy)	/* not EAPOL, and the 802.1X port of its transmitter is closed */
 RTW_STAT_RX_DROP(PLAINTEXT, plaintext, interface, frames, policy)	/* unprotected data on a link with a key */
 RTW_STAT_RX_DROP(EAPOL_DA, eapol_da, interface, frames, policy)	/* EAPOL addressed to someone else */
 RTW_STAT_RX_DROP(REPLAY, replay, interface, frames, policy)	/* packet number not above the last one its key accepted */
 RTW_STAT_RX_DROP(REKEY, rekey, interface, frames, policy)	/* arrived while its key was being replaced */
-RTW_STAT_RX_DROP(ASSOC_END, assoc_end, interface, frames, policy)	/* its association ended on the way: waited in a reorder queue, a fragment to be queued, or its TKIP MIC was to be checked */
+RTW_STAT_RX_DROP(ASSOC_END, assoc_end, interface, frames, policy)	/* its association ended on the way: waited in a reorder queue, a fragment to be queued, its TKIP MIC was to be checked, or software decrypted it */
 RTW_STAT_RX_DROP(MON_RADIOTAP, mon_radiotap, interface, frames, host)	/* monitor: no room for the radiotap header */
 RTW_STAT_RX_DROP(MON_STOPPED, mon_stopped, interface, frames, host)	/* monitor: driver stopping */
 RTW_STAT_RX_SKIP(SEQ_GAP, seq_gap, interface, MPDUs, air)	/* sequence numbers skipped by the reorder window */

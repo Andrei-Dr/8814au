@@ -887,7 +887,8 @@ u32 rtw_tkip_decrypt(_adapter *padapter, u8 *precvframe)
 	/* 4 start to decrypt recvframe */
 	if (prxattrib->encrypt == _TKIP_) {
 
-		stainfo = rtw_get_stainfo(&padapter->stapriv , &prxattrib->ta[0]);
+		/* the station the frame was bound to, whose key in place the caller asked about: not one looked up again */
+		stainfo = ((union recv_frame *)precvframe)->u.hdr.psta;
 		if (stainfo != NULL) {
 
 			if (IS_MCAST(prxattrib->ra)) {
@@ -1955,7 +1956,8 @@ u32	rtw_aes_decrypt(_adapter *padapter, u8 *precvframe)
 	/* 4 start to encrypt each fragment */
 	if (prxattrib->encrypt == _AES_) {
 
-		stainfo = rtw_get_stainfo(&padapter->stapriv , &prxattrib->ta[0]);
+		/* the station the frame was bound to, whose key in place the caller asked about: not one looked up again */
+		stainfo = ((union recv_frame *)precvframe)->u.hdr.psta;
 		if (stainfo != NULL) {
 
 			if (IS_MCAST(prxattrib->ra)) {
