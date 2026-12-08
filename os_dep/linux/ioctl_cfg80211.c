@@ -2842,6 +2842,25 @@ enum nl80211_iftype {
 	NL80211_IFTYPE_MAX = NUM_NL80211_IFTYPES - 1
 };
 #endif
+/*
+ * What a cfg80211 request makes of the fcsfail flag of an interface: the
+ * adapter's (@who RTW_MON_FCSFAIL_IF) or the monitor vif's
+ * (RTW_MON_FCSFAIL_VIF). @given: the request carries monitor flags, @mntr.
+ * The rule is rtw_mon_fcsfail_next(). The requests run under RTNL, one at a
+ * time; the receive path reads the result without a lock.
+ */
+static void rtw_cfg80211_mon_fcsfail(_adapter *padapter, u8 who, bool monitor, bool was_monitor,
+				     bool given, u32 mntr)
+{
+	struct recv_priv *precvpriv = &padapter->recvpriv;
+	u8 cur = precvpriv->mon_fcsfail;
+	u8 next = cur & ~who;
+
+	if (rtw_mon_fcsfail_next(cur & who, monitor, was_monitor, given, mntr & MONITOR_FLAG_FCSFAIL))
+		next |= who;
+	WRITE_ONCE(precvpriv->mon_fcsfail, next);
+}
+
 static int cfg80211_rtw_change_iface(struct wiphy *wiphy,
 				     struct net_device *ndev,
 				     enum nl80211_iftype type,
@@ -2863,8 +2882,28 @@ static int cfg80211_rtw_change_iface(struct wiphy *wiphy,
 #endif
 	int ret = 0;
 	u8 change = _FALSE;
+	bool mntr_given = false;
+	u32 mntr = 0;
 
 	RTW_INFO(FUNC_NDEV_FMT" type=%d, hw_port:%d\n", FUNC_NDEV_ARG(ndev), type, padapter->hw_port);
+
+	/*
+	 * The monitor flags of the request. Since 4.12 they come in the
+	 * parameters, with MONITOR_FLAG_CHANGED when the request carries any.
+	 * Before that through a pointer that is NULL when it carries none: a
+	 * branch the kernels this was built on (6.1, 6.12) do not compile.
+	 */
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 12, 0))
+	if (params && (params->flags & MONITOR_FLAG_CHANGED)) {
+		mntr_given = true;
+		mntr = params->flags;
+	}
+#else
+	if (flags) {
+		mntr_given = true;
+		mntr = *flags;
+	}
+#endif
 
 	if (adapter_to_dvobj(padapter)->processing_dev_remove == _TRUE) {
 		ret = -EPERM;
@@ -2875,11 +2914,13 @@ static int cfg80211_rtw_change_iface(struct wiphy *wiphy,
 	 * A request on the monitor vif. The private data of its netdev is the
 	 * adapter of the interface it was added to, so everything below would
 	 * open and retype that interface instead. The vif is a monitor
-	 * interface and nothing else.
+	 * interface and nothing else; its flags are its own.
 	 */
 	if (ndev == rcu_access_pointer(adapter_wdev_data(padapter)->pmon_ndev)) {
 		if (type != NL80211_IFTYPE_MONITOR)
 			ret = -EOPNOTSUPP;
+		else
+			rtw_cfg80211_mon_fcsfail(padapter, RTW_MON_FCSFAIL_VIF, true, true, mntr_given, mntr);
 		goto exit;
 	}
 
@@ -2996,6 +3037,10 @@ static int cfg80211_rtw_change_iface(struct wiphy *wiphy,
 		ret = -EPERM;
 		goto exit;
 	}
+
+	/* before the receive filters of the new mode are set */
+	rtw_cfg80211_mon_fcsfail(padapter, RTW_MON_FCSFAIL_IF, type == NL80211_IFTYPE_MONITOR,
+				 old_type == NL80211_IFTYPE_MONITOR, mntr_given, mntr);
 
 	rtw_setopmode_cmd(padapter, networkType, RTW_CMDF_WAIT_ACK);
 #ifdef CONFIG_MONITOR_MODE_XMIT
@@ -5471,6 +5516,21 @@ static int
 	struct net_device *ndev = NULL;
 	_adapter *padapter;
 	struct dvobj_priv *dvobj = wiphy_to_dvobj(wiphy);
+	bool mntr_given = false;
+	u32 mntr = 0;
+
+	/* the monitor flags of the request, as in cfg80211_rtw_change_iface() */
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 12, 0))
+	if (params && (params->flags & MONITOR_FLAG_CHANGED)) {
+		mntr_given = true;
+		mntr = params->flags;
+	}
+#else
+	if (flags) {
+		mntr_given = true;
+		mntr = *flags;
+	}
+#endif
 
 	rtw_set_rtnl_lock_holder(dvobj, current);
 #if defined(RTW_SINGLE_WIPHY) && (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 12, 0))
@@ -5484,8 +5544,11 @@ static int
 	case NL80211_IFTYPE_MONITOR:
 		padapter = wiphy_to_adapter(wiphy); /* TODO: get ap iface ? */
 		ret = rtw_cfg80211_add_monitor_if(padapter, (char *)name, &ndev);
-		if (ret == 0)
+		if (ret == 0) {
 			wdev = ndev->ieee80211_ptr;
+			/* a new vif: the flags it is given, or none */
+			rtw_cfg80211_mon_fcsfail(padapter, RTW_MON_FCSFAIL_VIF, true, false, mntr_given, mntr);
+		}
 		break;
 
 #if defined(CONFIG_P2P) && ((LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 37)) || defined(COMPAT_KERNEL_RELEASE))
@@ -5588,6 +5651,8 @@ static int cfg80211_rtw_del_virtual_intf(struct wiphy *wiphy,
 			unregister_netdevice(ndev);
 #endif
 			pwdev_priv->ifname_mon[0] = '\0';
+			/* its monitor flags go with it */
+			rtw_cfg80211_mon_fcsfail(adapter, RTW_MON_FCSFAIL_VIF, false, true, false, 0);
 			RTW_INFO(FUNC_NDEV_FMT" remove monitor ndev\n", FUNC_NDEV_ARG(ndev));
 		} else {
 #if !defined(RTW_SINGLE_WIPHY)
@@ -11409,6 +11474,7 @@ void rtw_wdev_unregister(struct wireless_dev *wdev)
 			unregister_netdev(mon_ndev);
 		/* its destructor freed the ndev and wdev */
 		pwdev_priv->ifname_mon[0] = '\0';
+		rtw_cfg80211_mon_fcsfail(adapter, RTW_MON_FCSFAIL_VIF, false, true, false, 0);
 	}
 }
 

@@ -53,6 +53,7 @@
 #include <rtw_rx_bar.h>
 #include <rtw_rx_radiotap.h>
 #include <rtw_rx_msdu.h>
+#include <rtw_mon_flags.h>
 #ifdef CONFIG_PROC_DEBUG
 #include <rtl8814a_rxparse.h>	/* struct rtl8814a_rx_physt_stat */
 #endif
@@ -535,6 +536,14 @@ struct recv_priv {
 	atomic64_t	rx_stack_pkts;
 	atomic64_t	rx_stack_bytes;
 	atomic64_t	rx_drop_cnt[RTW_RX_REASON_NUM];	/* rtw_rx_drop(), rtw_rx_dropped() */
+
+	/*
+	 * The interfaces that asked for frames with an FCS error in monitor
+	 * mode (RTW_MON_FCSFAIL_*, rtw_mon_flags.h). Written by the cfg80211
+	 * requests that carry or reset monitor flags, under RTNL; read once
+	 * for each frame where the receive path hands it to the stack.
+	 */
+	u8	mon_fcsfail;
 
 	/*
 	 * Monitor radiotap: the MAC appends PHY status to the first MPDU of a

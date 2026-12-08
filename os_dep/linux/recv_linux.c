@@ -836,7 +836,8 @@ int rtw_recv_monitor(_adapter *padapter, union recv_frame *precv_frame)
 	_queue	*pfree_recv_queue;
 	_pkt *skb;
 	struct sk_buff *mon_skb = NULL;
-	bool mon_vif;
+	bool mon_vif, bad_fcs;
+	u8 fcsfail;
 	struct rx_pkt_attrib *pattrib;
 
 	if (NULL == precv_frame)
@@ -865,13 +866,21 @@ int rtw_recv_monitor(_adapter *padapter, union recv_frame *precv_frame)
 	precv_frame->u.hdr.pkt = NULL;
 
 	/*
+	 * A frame with an FCS error is for the interfaces that asked for those
+	 * (rtw_mon_flags.h). It got here either way: the radiotap code has
+	 * seen it, flagged it, and kept what it says about its PPDU.
+	 */
+	bad_fcs = pattrib->crc_err;
+	fcsfail = READ_ONCE(precvpriv->mon_fcsfail);
+
+	/*
 	 * The vif's copy is taken before the skb is handed over, which may free
 	 * it, and handed over after it: the interface's frame is ahead of the
 	 * copy in the backlog. GFP_ATOMIC: USB receive runs in the receive
 	 * tasklet. The copy belongs to the stack from the start and is not
 	 * counted in the driver's memory statistics.
 	 */
-	mon_vif = rtw_mon_vif_up(padapter);
+	mon_vif = rtw_mon_vif_up(padapter) && rtw_mon_fcs_wanted(fcsfail, RTW_MON_FCSFAIL_VIF, bad_fcs);
 	if (mon_vif)
 		mon_skb = skb_clone(skb, GFP_ATOMIC);
 
@@ -882,7 +891,11 @@ int rtw_recv_monitor(_adapter *padapter, union recv_frame *precv_frame)
 	 * statistics get their bytes here, and rx_pkts from the caller on
 	 * _SUCCESS.
 	 */
-	if (rtw_netif_rx(padapter->pnetdev, skb) == NET_RX_SUCCESS) {
+	if (!rtw_mon_fcs_wanted(fcsfail, RTW_MON_FCSFAIL_IF, bad_fcs)) {
+		/* an FCS error the interface did not ask for: counted as in the modes that never ask */
+		rtw_rx_drop(precvpriv, RTW_RX_SKIP_CRC_ERR);
+		rtw_skb_free(skb);
+	} else if (rtw_netif_rx(padapter->pnetdev, skb) == NET_RX_SUCCESS) {
 		rtw_rx_stack_add(precvpriv, 1, len);
 		precvpriv->rx_bytes += len;
 		ret = _SUCCESS;

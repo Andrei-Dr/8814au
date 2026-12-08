@@ -1131,7 +1131,14 @@ static void corpus_expect(FILE *mf, const u8 *buf, size_t len, const struct cfg 
 			break;
 		}
 		case RTL8814A_RX_FRAME:
-			if (monitor) {
+			if (monitor && bits(d, 0, 14, 1)) {
+				/*
+				 * The parser hands a frame with an FCS error on in monitor mode,
+				 * and the interface gets it only when it asked (iw dev <if> set
+				 * monitor fcsfail). The corpus is for an interface that did not.
+				 */
+				n[C_CRC]++;
+			} else if (monitor) {
 				fprintf(mf, "F %u %08x\n", m.len, crc32_ieee(buf + m.data_off, m.len));
 			} else {
 				const u8 *f = buf + m.data_off;
