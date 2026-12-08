@@ -11,6 +11,13 @@
 #            module_param and MODULE_PARM_DESC lines and extern declarations.
 #            Comments do not count.
 #
+#   default  Where the variable has exactly one definition and its initializer
+#            is a literal, the conf's default equals it: numbers by value
+#            (0x21 = 33), arrays item by item, a scalar without initializer is
+#            0; a charp is "unset" for no initializer, 0 or NULL, "empty" for
+#            "", else the string itself. Guarded alternatives (two or more
+#            definitions) and macros are not literals and are left alone.
+#
 # Usage: rules.pl ROOT CONF. Prints one "param-docs: ..." line per finding;
 # exits 1 if there is any.
 use strict;
@@ -111,4 +118,80 @@ for my $n (@live) {
 	}
 	finding("(live) but read only by loadparam(): $n") unless $read;
 }
+
+# defaults: the conf's value against the C initializer, where there is exactly one
+# definition of the variable and its initializer is a literal
+my %type;
+for my $f (@files) {
+	while ($text{$f} =~ /\bmodule_param(?:_array)?\s*\(\s*([A-Za-z_]\w*)\s*,\s*(\w+)/g) {
+		$type{$1} = $2;
+	}
+}
+my %doc;
+open($ch, '<', $conf) or die "$conf: $!\n";
+while (<$ch>) {
+	$doc{$1} = $2 if /^#   ([A-Za-z0-9_]+)=(\S+)  \S/;
+}
+close $ch;
+
+sub num {
+	my ($s) = @_;
+	$s =~ s/\s+//g;
+	my $neg = $s =~ s/^-//;
+	return undef unless $s =~ /^(0[xX][0-9a-fA-F]+|\d+)[uUlL]*$/;
+	my $lit = $1;
+	my $v = $lit =~ /^0[xX]/ ? hex($lit) : $lit + 0;
+	return $neg ? -$v : $v;
+}
+
+# the conf form of a C initializer, or undef when it is not a literal
+sub conf_form {
+	my ($typ, $ptr, $arr, $init) = @_;
+	if ($typ eq 'charp') {
+		return 'unset' if !defined $init || $init =~ /^\s*(0|NULL)\s*$/;
+		return 'empty' if $init =~ /^\s*""\s*$/;
+		return $1 if $init =~ /^\s*"([^"\s]+)"\s*$/;
+		return undef;
+	}
+	if ($arr) {
+		return undef unless defined $init && $init =~ /^\s*\{(.*)\}\s*$/;
+		my @v = map { num($_) } grep { /\S/ } split /,/, $1;
+		return undef if !@v || grep { !defined } @v;
+		return join(',', @v);
+	}
+	return 0 unless defined $init;
+	return num($init);
+}
+
+my $ndefaults = 0;
+my %defs;	# name -> [[ptr, array, initializer], ...] of every definition line
+for my $f (@files) {
+	next unless $text{$f} =~ /\bmodule_param/;
+	while ($text{$f} =~ /^[ \t]*(?:static\s+)?(?:unsigned\s+|signed\s+)?[a-z_0-9]+\s*(\*?)\s*([A-Za-z_]\w*)\s*(\[[^\]]*\])?\s*(?:=\s*([^;]*))?;/mg) {
+		push @{$defs{$2}}, [$1, $3, $4] if exists $type{$2};
+	}
+}
+
+for my $n (sort keys %doc) {
+	next unless exists $type{$n} && exists $defs{$n};
+	my @defs = @{$defs{$n}};
+	next unless @defs == 1;
+	my ($ptr, $arr, $init) = @{$defs[0]};
+	my $code = conf_form($type{$n}, $ptr, $arr, $init);
+	next unless defined $code;
+	my $have = $doc{$n};
+	my $same;
+	if ($type{$n} eq 'charp') {
+		$same = $have eq $code;
+	} elsif ($arr) {
+		my @h = map { num($_) } split /,/, $have;
+		$same = !grep({ !defined } @h) && join(',', @h) eq $code;
+	} else {
+		my $h = num($have);
+		$same = defined $h && $h == $code;
+	}
+	$ndefaults++;
+	finding("default $have in 8814au.conf, the code says $code: $n") unless $same;
+}
+print "rules: " . scalar(@live) . " (live) parameters checked, $ndefaults literal defaults checked\n" unless $fail;
 exit($fail ? 1 : 0);

@@ -85,6 +85,15 @@ mutant "a parameter read only in loadparam() is marked (live)" conf \
 mutant "a read-only (0444) parameter is marked (live)" conf \
 	's/^#   rtw_gro_flush_us=(\S+)  /#   rtw_gro_flush_us=$1  (live) /m' \
 	'(live) but not writable after load: rtw_gro_flush_us'
+mutant "a documented default differs from the C literal" conf \
+	's/^#   rtw_led_ctrl=1  /#   rtw_led_ctrl=2  /m' \
+	'default 2 in 8814au.conf, the code says 1: rtw_led_ctrl'
+mutant "the C literal of a default changes and the conf does not" os_dep/linux/os_intfs.c \
+	's/^int rtw_led_ctrl = 1;/int rtw_led_ctrl = 0;/m' \
+	'default 1 in 8814au.conf, the code says 0: rtw_led_ctrl'
+mutant "an unset string parameter is documented as empty" conf \
+	's/^#   rtw_initmac=unset  /#   rtw_initmac=empty  /m' \
+	'default empty in 8814au.conf, the code says unset: rtw_initmac'
 
 echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"
