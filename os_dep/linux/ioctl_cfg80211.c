@@ -5179,6 +5179,46 @@ void rtw_cfg80211_indicate_sta_disassoc(_adapter *padapter, const u8 *da, unsign
 #endif /* defined(RTW_USE_CFG80211_STA_EVENT) */
 }
 
+/*
+ * The monitor vif receives exactly while the adapter's interface is in
+ * monitor mode (rtw_mon_vif_rx()); in any other mode it only transmits. A
+ * capture on the vif then waits in silence, so the kernel log says it: when
+ * the vif is brought up beside an interface that is not in monitor mode, and
+ * when the interface leaves monitor mode, or comes back to it, under a vif
+ * that is up. One line per change, at the level the driver always prints.
+ * Rate-limited with a budget of its own in case something switches the mode
+ * in a loop: beyond ten lines in five seconds the log says how many were
+ * held back, and the last change may be among them.
+ */
+static void rtw_mon_vif_say(struct net_device *mon, _adapter *padapter, bool receives)
+{
+#ifdef CONFIG_RTW_DEBUG
+	static DEFINE_RATELIMIT_STATE(rs, 5 * HZ, 10);
+
+	if (rtw_drv_log_level < _DRV_ALWAYS_ || !__ratelimit(&rs))
+		return;
+
+	if (receives)
+		RTW_PRINT(NDEV_FMT" receives again: "NDEV_FMT" is in monitor mode\n",
+			  NDEV_ARG(mon), NDEV_ARG(padapter->pnetdev));
+	else
+		RTW_PRINT(NDEV_FMT" transmits only: it receives while "NDEV_FMT" is in monitor mode\n",
+			  NDEV_ARG(mon), NDEV_ARG(padapter->pnetdev));
+#endif
+}
+
+/* The adapter's interface has entered (@monitor) or left monitor mode. */
+void rtw_cfg80211_mon_vif_primary_mode(_adapter *padapter, bool monitor)
+{
+	struct net_device *mon;
+
+	rcu_read_lock();
+	mon = rcu_dereference(adapter_wdev_data(padapter)->pmon_ndev);
+	if (mon && netif_running(mon))
+		rtw_mon_vif_say(mon, padapter, monitor);
+	rcu_read_unlock();
+}
+
 static int rtw_cfg80211_monitor_if_open(struct net_device *ndev)
 {
 	int ret = 0;
@@ -5186,10 +5226,8 @@ static int rtw_cfg80211_monitor_if_open(struct net_device *ndev)
 
 	RTW_INFO("%s\n", __func__);
 
-	/* said once per open: a capture tool on this vif would wait in silence (rtw_mon_vif_rx()) */
 	if (!MLME_IS_MONITOR(padapter))
-		RTW_PRINT(NDEV_FMT" transmits only: it receives while "NDEV_FMT" is in monitor mode\n",
-			  NDEV_ARG(ndev), NDEV_ARG(padapter->pnetdev));
+		rtw_mon_vif_say(ndev, padapter, false);
 
 	rtw_netif_start_queue(ndev);
 

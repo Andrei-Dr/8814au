@@ -21,6 +21,18 @@
 #      any RCU section, and hands the clone to the vif after the interface's
 #      own frame, which so comes first in the backlog.
 #
+# The vif receives only while the adapter's interface is in monitor mode. A
+# capture on it must not go silent without a line in the kernel log:
+#   4. bringing the vif up beside an interface that is not in monitor mode
+#      says so (rtw_cfg80211_monitor_if_open());
+#   5. rtw_set_802_11_infrastructure_mode(), through which every change of
+#      the interface's mode goes, reads the old mode before it clears it and
+#      the new one before it releases the lock, and after the lock, when
+#      monitor mode was entered or left, calls
+#      rtw_cfg80211_mon_vif_primary_mode(), which speaks for a vif that is
+#      up, followed under RCU;
+#   6. the lines are rate-limited (rtw_mon_vif_say()).
+#
 # Environment: ROOT (the driver source tree, default ../..), so that the
 # negative tests can run the audit on scratch trees.
 set -u
@@ -92,6 +104,54 @@ audit() {
 		echo "ioctl_cfg80211.c: both teardown paths must clear pmon_ndev before each unregister of the vif ($n)"
 		bad=1
 	}
+
+	# 4. the vif brought up beside an interface that is not in monitor mode
+	awk '/^static int rtw_cfg80211_monitor_if_open\(struct net_device \*ndev\)$/ { p = 1; next }
+	     p && /if \(!MLME_IS_MONITOR\(padapter\)\)$/ { c = NR }
+	     p && /rtw_mon_vif_say\(ndev, padapter, false\);/ { s = NR }
+	     p && /^}/ { exit }
+	     END { exit !(c && s == c + 1) }' "$cfg" || {
+		echo "ioctl_cfg80211.c: rtw_cfg80211_monitor_if_open() must say that the vif only transmits when the interface is not in monitor mode"
+		bad=1
+	}
+
+	# 5. the interface entering or leaving monitor mode
+	awk '/^u8 rtw_set_802_11_infrastructure_mode\(/ { p = 1 }
+	     p && /was_monitor = check_fwstate\(pmlmepriv, WIFI_MONITOR_STATE\);/ { was = NR }
+	     p && /_clr_fwstate_\(pmlmepriv, ~WIFI_NULL_STATE\);/ { clr = NR }
+	     p && /set_fwstate\(pmlmepriv, WIFI_MONITOR_STATE\);/ { set = NR }
+	     p && /is_monitor = check_fwstate\(pmlmepriv, WIFI_MONITOR_STATE\);/ { is = NR }
+	     p && /_exit_critical_bh\(&pmlmepriv->lock, &irqL\);/ { unl = NR }
+	     p && /if \(was_monitor != is_monitor\)$/ { cond = NR }
+	     p && /rtw_cfg80211_mon_vif_primary_mode\(padapter, is_monitor\);/ { call = NR; nc++ }
+	     p && /^}/ { exit }
+	     END { exit !(was && clr == was + 1 && set > clr && is > set && unl > is && cond > unl && call == cond + 1 && nc == 1) }' \
+		"$root/core/rtw_ioctl_set.c" || {
+		echo "rtw_ioctl_set.c: rtw_set_802_11_infrastructure_mode() must tell the monitor vif, after the lock, when monitor mode was entered or left"
+		bad=1
+	}
+	awk '/^void rtw_cfg80211_mon_vif_primary_mode\(_adapter \*padapter, bool monitor\)$/ { p = 1; next }
+	     p && /rcu_read_lock\(\);/ { lock = NR }
+	     p && /mon = rcu_dereference\(adapter_wdev_data\(padapter\)->pmon_ndev\);/ { rd = NR }
+	     p && /if \(mon && netif_running\(mon\)\)$/ { run = NR }
+	     p && /rtw_mon_vif_say\(mon, padapter, monitor\);/ { say = NR }
+	     p && /rcu_read_unlock\(\);/ { unlock = NR }
+	     p && /^}/ { exit }
+	     END { exit !(lock && lock < rd && rd < run && say == run + 1 && say < unlock) }' "$cfg" || {
+		echo "ioctl_cfg80211.c: rtw_cfg80211_mon_vif_primary_mode() must speak for a vif that is up, followed under RCU"
+		bad=1
+	}
+
+	# 6. both lines, rate-limited
+	awk '/^static void rtw_mon_vif_say\(struct net_device \*mon, _adapter \*padapter, bool receives\)$/ { p = 1; next }
+	     p && /if \(rtw_drv_log_level < _DRV_ALWAYS_ \|\| !__ratelimit\(&rs\)\)$/ { rl = NR }
+	     p && /RTW_PRINT\(NDEV_FMT" receives again: "/ { again = NR }
+	     p && /RTW_PRINT\(NDEV_FMT" transmits only: /{ only = NR }
+	     p && /^}/ { exit }
+	     END { exit !(rl && again > rl && only > rl) }' "$cfg" || {
+		echo "ioctl_cfg80211.c: rtw_mon_vif_say() must print both lines, rate-limited"
+		bad=1
+	}
 	return $bad
 }
 
@@ -99,18 +159,20 @@ selftest() {
 	t=$(mktemp -d) || exit 2
 	trap 'rm -rf "$t"' EXIT
 	fail=0 total=0
-	src=$here/../../os_dep/linux
+	src=$here/../..
 	neg() { # neg <name> <file> <perl substitution>: the audit must fail on the changed tree
 		total=$((total + 1))
-		rm -rf "$t/os_dep" && mkdir -p "$t/os_dep/linux" &&
-			cp "$src/recv_linux.c" "$src/ioctl_cfg80211.c" "$src/ioctl_cfg80211.h" "$t/os_dep/linux/" || exit 2
-		perl -0pi -e "$3" "$t/os_dep/linux/$2"
-		if cmp -s "$src/$2" "$t/os_dep/linux/$2"; then
+		rm -rf "$t/os_dep" "$t/core" && mkdir -p "$t/os_dep/linux" "$t/core" &&
+			cp "$src/os_dep/linux/recv_linux.c" "$src/os_dep/linux/ioctl_cfg80211.c" "$src/os_dep/linux/ioctl_cfg80211.h" \
+				"$t/os_dep/linux/" &&
+			cp "$src/core/rtw_ioctl_set.c" "$t/core/" || exit 2
+		perl -0pi -e "$3" "$t/$2"
+		if cmp -s "$src/$2" "$t/$2"; then
 			echo "STALE    $1: the pattern does not match $2"; fail=$((fail + 1)); return
 		fi
 		if audit "$t" >/dev/null 2>&1; then echo "SURVIVED $1"; fail=$((fail + 1)); fi
 	}
-	R=recv_linux.c
+	R=os_dep/linux/recv_linux.c
 	neg "no RCU around the delivery" $R 's/\trcu_read_lock\(\);\n(\tmon = rcu_dereference\(adapter_wdev_data\(padapter\)->pmon_ndev\);\n\tif \(mon && netif_running\(mon\)\) \{\n\t\tif \(!clone\))/$1/'
 	neg "the netdev read without the accessor" $R 's/(\tmon = )rcu_dereference\((adapter_wdev_data\(padapter\)->pmon_ndev)\);(\n\tif \(mon && netif_running\(mon\)\) \{\n\t\tif \(!clone\))/$1READ_ONCE($2);$3/'
 	neg "the netdev read twice" $R 's/(\tif \(mon && netif_running\()mon(\)\) \{\n\t\tif \(!clone\))/$1rcu_dereference(adapter_wdev_data(padapter)->pmon_ndev)$2/'
@@ -121,18 +183,30 @@ selftest() {
 	neg "the clone handed to the vif before the interface gets its frame" $R 's/(\t\tmon_skb = skb_clone\(skb, GFP_ATOMIC\);\n)(.*?)\n(\tif \(mon_vif\)\n\t\trtw_mon_vif_rx\(padapter, mon_skb, len\);\n)/$1$3$2/s'
 	neg "the clone allocated by the guess of the context" $R 's/mon_skb = skb_clone\(skb, GFP_ATOMIC\);/mon_skb = rtw_skb_clone(skb);/'
 	neg "the clone taken inside an RCU section" $R 's/(\tif \(mon_vif\)\n)(\t\tmon_skb = skb_clone\(skb, GFP_ATOMIC\);\n)/$1\t\trcu_read_lock();\n$2\t\trcu_read_unlock();\n/'
-	C=ioctl_cfg80211.c
+	C=os_dep/linux/ioctl_cfg80211.c
 	neg "vif deleted: unregistered before pmon_ndev is cleared" $C 's/\t\t\tRCU_INIT_POINTER\(pwdev_priv->pmon_ndev, NULL\);\n(#if \(LINUX_VERSION_CODE >= KERNEL_VERSION\(5, 12, 0\)\)\n\t\t\t\/\* wiphy mutex held.*?#endif\n)/$1\t\t\tRCU_INIT_POINTER(pwdev_priv->pmon_ndev, NULL);\n/s'
 	neg "wiphy freed: unregistered before pmon_ndev is cleared" $C 's/\t\tRCU_INIT_POINTER\(pwdev_priv->pmon_ndev, NULL\);\n(#if \(LINUX_VERSION_CODE >= KERNEL_VERSION\(5, 12, 0\)\)\n\t\tif \(dvobj->rtnl_holder_has_wiphy\).*?unregister_netdev\(mon_ndev\);\n)/$1\t\tRCU_INIT_POINTER(pwdev_priv->pmon_ndev, NULL);\n/s'
 	neg "vif deleted: pmon_ndev never cleared" $C 's/\t\t\tRCU_INIT_POINTER\(pwdev_priv->pmon_ndev, NULL\);\n//'
 	neg "the vif published with a plain store" $C 's/rcu_assign_pointer\(pwdev_priv->pmon_ndev, mon_ndev\);/pwdev_priv->pmon_ndev = mon_ndev;/'
 	neg "the vif compared with a plain read" $C 's/if \(ndev == rcu_access_pointer\(pwdev_priv->pmon_ndev\)\) \{/if (ndev == pwdev_priv->pmon_ndev) {/'
-	neg "pmon_ndev not declared __rcu" ioctl_cfg80211.h 's/struct net_device __rcu \*pmon_ndev;/struct net_device *pmon_ndev;/'
+	neg "pmon_ndev not declared __rcu" os_dep/linux/ioctl_cfg80211.h 's/struct net_device __rcu \*pmon_ndev;/struct net_device *pmon_ndev;/'
+	neg "the vif brought up beside a station says nothing" $C 's/\tif \(!MLME_IS_MONITOR\(padapter\)\)\n\t\trtw_mon_vif_say\(ndev, padapter, false\);\n\n//'
+	neg "the vif brought up says it whatever the interface's mode" $C 's/\tif \(!MLME_IS_MONITOR\(padapter\)\)\n(\t\trtw_mon_vif_say\(ndev, padapter, false\);\n)/$1/'
+	neg "a vif that is down is spoken for" $C 's/\tif \(mon && netif_running\(mon\)\)\n(\t\trtw_mon_vif_say\(mon, padapter, monitor\);)/\tif (mon)\n$1/'
+	neg "the vif followed without RCU for the notice" $C 's/\trcu_read_lock\(\);\n(\tmon = rcu_dereference\(adapter_wdev_data\(padapter\)->pmon_ndev\);\n\tif \(mon && netif_running\(mon\)\)\n)/$1/'
+	neg "the notices are not rate-limited" $C 's/if \(rtw_drv_log_level < _DRV_ALWAYS_ \|\| !__ratelimit\(&rs\)\)/if (rtw_drv_log_level < _DRV_ALWAYS_)/'
+	neg "the interface coming back to monitor mode says nothing" $C 's/\tif \(receives\)\n\t\tRTW_PRINT\(NDEV_FMT" receives again: "NDEV_FMT" is in monitor mode\\n",\n\t\t\t  NDEV_ARG\(mon\), NDEV_ARG\(padapter->pnetdev\)\);\n\telse\n//'
+	S=core/rtw_ioctl_set.c
+	neg "the interface leaving monitor mode is not told to the vif" $S 's/\t\tif \(was_monitor != is_monitor\)\n\t\t\trtw_cfg80211_mon_vif_primary_mode\(padapter, is_monitor\);\n//'
+	neg "the vif is told on every change of the mode" $S 's/\t\tif \(was_monitor != is_monitor\)\n(\t\t\trtw_cfg80211_mon_vif_primary_mode\(padapter, is_monitor\);\n)/$1/'
+	neg "the vif is told under the mlme lock" $S 's/(\t\t_exit_critical_bh\(&pmlmepriv->lock, &irqL\);\n\n)(#ifdef CONFIG_IOCTL_CFG80211\n.*?#endif\n)/$2$1/s'
+	neg "the old mode read after it was cleared" $S 's/(\t\twas_monitor = check_fwstate\(pmlmepriv, WIFI_MONITOR_STATE\);\n)(\t\t_clr_fwstate_\(pmlmepriv, ~WIFI_NULL_STATE\);\n)/$2$1/'
+	neg "the new mode read before it is set" $S 's/\n\t\tis_monitor = check_fwstate\(pmlmepriv, WIFI_MONITOR_STATE\);\n//; s/(\t\t_clr_fwstate_\(pmlmepriv, ~WIFI_NULL_STATE\);\n)/$1\t\tis_monitor = check_fwstate(pmlmepriv, WIFI_MONITOR_STATE);\n/'
 	echo "mon-vif-rx-audit: $((total - fail)) of $total negative tests fail the audit"
 	[ "$fail" -eq 0 ]
 }
 
 case ${1:-} in
 --selftest) selftest ;;
-*) audit "${ROOT:-$here/../..}" && echo "mon-vif-rx-audit: the accessors, the reader, the hand-over and both teardown paths hold" ;;
+*) audit "${ROOT:-$here/../..}" && echo "mon-vif-rx-audit: the accessors, the reader, the hand-over, both teardown paths and the notices hold" ;;
 esac
