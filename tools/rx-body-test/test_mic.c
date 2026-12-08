@@ -132,13 +132,21 @@ static void test_mic_verdict(void)
  * session at the bind, reads whether the key is in place, then the MIC key,
  * then the session again (in that order: the barriers on both sides make
  * every interleaving of the steps one of these). Every interleaving is run,
- * for each order the zeroing can write the 9 bytes in.
+ * for each order the zeroing can write the 9 bytes in, for the join as the
+ * driver runs it (rtw_joinbss_update_stainfo(): the session restarts at its
+ * top, rtw_sta_session_restart(), and the forget comes later) and for the
+ * fast transition (the forget alone).
  *
+ * A frame whose MIC was computed with a key of zeroes must never be taken.
  * A frame the AP sent under the key before (the MAC can still decrypt it
- * with the key it holds) must be taken only in the association it was sent
- * in; a frame whose MIC was computed with a key of zeroes must never be
- * taken; and a MIC failure is reported only when the MIC was computed with
- * the whole key of the association the frame was bound to.
+ * with the key it holds) is taken, and a MIC failure is reported, only with
+ * the whole key before and in a session the key before still serves: the
+ * association before, and the one the join's restart begins, up to the
+ * forget's end. In that stretch the MAC and the MIC key both hold the key
+ * before, and the frame's packet number is checked against its replay state
+ * (the forget zeroes that too), so taking it there takes the AP's own frame
+ * once and reporting a failure there reports one under the key the frame
+ * was checked with.
  */
 enum { J_END, J_BEGIN, J_RESTART, J_ZERO };	/* J_ZERO + i: byte i (8: the key in place) */
 
@@ -173,6 +181,20 @@ static struct rejoin rejoin_at(const int *steps, int n)
 	return e;
 }
 
+/* whether then is a session of the entry before the forget of the join ends one: the key before still serves it */
+static int rejoin_key_before(const int *steps, int n, u32 then)
+{
+	int i;
+
+	for (i = 0; i <= n; i++) {
+		if (rejoin_at(steps, i).session == then)
+			return 1;
+		if (i < n && steps[i] == J_END)
+			return 0;
+	}
+	return 0;
+}
+
 /* how many interleavings of the join break the rules; 0 when none does */
 static unsigned long rejoin_bad(const int *steps, int n, int report, int ask_keyed)
 {
@@ -193,8 +215,9 @@ static unsigned long rejoin_bad(const int *steps, int n, int report, int ask_key
 						int ok = !memcmp(key.mic, forged ? zero : sent, 8);
 						enum rtw_rx_mic_verdict v = rtw_rx_tkip_mic_verdict(ok, now, then, keyed, 1, 1);
 						/* a failure is real only against the whole key of the association the frame is in */
-						int wrong = (v == RTW_RX_MIC_REPORT && (memcmp(key.mic, sent, 8) || then != 3))
-							    || (v == RTW_RX_MIC_TAKE && (forged || then != 3));
+						int before = rejoin_key_before(steps, n, then);
+							int wrong = (v == RTW_RX_MIC_REPORT && (memcmp(key.mic, sent, 8) || !before))
+							    || (v == RTW_RX_MIC_TAKE && (forged || !before));
 
 						if (report)
 							CHECK(!wrong, "bind, key in place, MIC key, session read after join steps %d, %d, %d, %d of %d, %s frame: verdict %d",
@@ -204,25 +227,41 @@ static unsigned long rejoin_bad(const int *steps, int n, int report, int ask_key
 	return bad;
 }
 
+/*
+ * The steps of a join into steps[] (12 at most); returns how many. restart:
+ * the session restarts first, as rtw_joinbss_update_stainfo() does (the
+ * fast transition does not). Then the forget: the session ends, the 9 bytes
+ * are zeroed (the key in place at position p of the MIC key's bytes, those
+ * in reverse order if rev), the session begins.
+ */
+static int rejoin_steps(int *steps, int restart, int p, int rev)
+{
+	int n = 0, i;
+
+	if (restart)
+		steps[n++] = J_RESTART;
+	steps[n++] = J_END;
+	for (i = 0; i < 8; i++) {
+		if (i == p)
+			steps[n++] = J_ZERO + 8;
+		steps[n++] = J_ZERO + (rev ? 7 - i : i);
+	}
+	if (p == 8)
+		steps[n++] = J_ZERO + 8;
+	steps[n++] = J_BEGIN;
+	return n;
+}
+
 static void test_mic_rejoin(void)
 {
-	int steps[11], n, i, p, rev;
+	int steps[12], n = 0, i, p, rev, restart;
 
-	/* the join: the session ends, the 9 bytes are zeroed, the session begins */
-	for (p = 0; p < 9; p++)
-		for (rev = 0; rev < 2; rev++) {
-			n = 0;
-			steps[n++] = J_END;
-			for (i = 0; i < 8; i++) {
-				if (i == p)
-					steps[n++] = J_ZERO + 8;
-				steps[n++] = J_ZERO + (rev ? 7 - i : i);
+	for (restart = 0; restart < 2; restart++)
+		for (p = 0; p < 9; p++)
+			for (rev = 0; rev < 2; rev++) {
+				n = rejoin_steps(steps, restart, p, rev);
+				rejoin_bad(steps, n, 1, 1);
 			}
-			if (p == 8)
-				steps[n++] = J_ZERO + 8;
-			steps[n++] = J_BEGIN;
-			rejoin_bad(steps, n, 1, 1);
-		}
 
 	/*
 	 * The model can fail. The join as it was, the session moved on before
@@ -305,7 +344,7 @@ static unsigned long rejoin_dec_bad(const int *steps, int n, int report, int ask
 						u32 now = rejoin_at(steps, s).session;
 						int ok = !memcmp(key.mic, forged ? zero : sent, 8);
 						enum rtw_rx_pairwise_verdict v = rtw_rx_pairwise_verdict(keyed, ask_session ? keyed : 0, now, then);
-						int wrong = v == RTW_RX_PAIRWISE_TAKE && ok && (forged || then != 3);
+						int wrong = v == RTW_RX_PAIRWISE_TAKE && ok && (forged || !rejoin_key_before(steps, n, then));
 
 						if (report)
 							CHECK(!wrong, "bind, key in place, key, session read after join steps %d, %d, %d, %d of %d, %s frame: taken",
@@ -317,22 +356,14 @@ static unsigned long rejoin_dec_bad(const int *steps, int n, int report, int ask
 
 static void test_dec_rejoin(void)
 {
-	int steps[11], n, i, p, rev;
+	int steps[12], n = 0, p, rev, restart;
 
-	for (p = 0; p < 9; p++)
-		for (rev = 0; rev < 2; rev++) {
-			n = 0;
-			steps[n++] = J_END;
-			for (i = 0; i < 8; i++) {
-				if (i == p)
-					steps[n++] = J_ZERO + 8;
-				steps[n++] = J_ZERO + (rev ? 7 - i : i);
+	for (restart = 0; restart < 2; restart++)
+		for (p = 0; p < 9; p++)
+			for (rev = 0; rev < 2; rev++) {
+				n = rejoin_steps(steps, restart, p, rev);
+				rejoin_dec_bad(steps, n, 1, 1, 1);
 			}
-			if (p == 8)
-				steps[n++] = J_ZERO + 8;
-			steps[n++] = J_BEGIN;
-			rejoin_dec_bad(steps, n, 1, 1, 1);
-		}
 
 	/* the model can fail: a decryption that does not ask whether the key is in place, or not the session after it */
 	CHECK(rejoin_dec_bad(steps, n, 0, 0, 1) > 0, "a decryption that ignores the key in place passes the rejoin model");
