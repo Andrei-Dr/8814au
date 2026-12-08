@@ -1,0 +1,196 @@
+# SPDX-License-Identifier: GPL-2.0
+"""docs.py: docs/API.md and the generated blocks of AGENTS.md come from api/openrpc.json (rule C6)."""
+import copy
+import json
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'api-manifest'))
+import docs  # noqa: E402
+
+
+def method(name, safety='read', privilege='none', errors=(), **extra):
+    m = {
+        'name': name,
+        'summary': 'Summary of %s.' % name,
+        'params': [{'name': 'ifname', 'required': True, 'schema': {'$ref': '#/components/schemas/Ifname'}}],
+        'result': {'name': 'out', 'schema': {'type': 'object'}},
+        'errors': [{'code': c, 'message': n} for c, n in errors],
+        'x-transport': [{'kind': 'sysfs', 'paths': ['/sys/module/8814au/version']}],
+        'x-privilege': privilege,
+        'x-safety': safety,
+        'x-idempotent': True,
+        'x-requires': [],
+        'x-since': '1.0',
+        'x-conformance': name.replace('.', '_'),
+    }
+    m.update(extra)
+    return m
+
+
+CATALOG = {
+    'openrpc': '1.3.2',
+    'info': {'title': 'rtl8814au control API', 'version': '1.0', 'description': 'The catalog.'},
+    'x-envelope': {'ok': '{ok: true, op, result}', 'error': '{ok: false, op, error: {code}}'},
+    'x-error-codes': {
+        'not_found': {'meaning': 'the interface does not exist', 'hint': 'run iface.list', 'retryable': False},
+        'busy': {'meaning': 'the kernel answered EBUSY', 'hint': 'delete the other monitor vif', 'retryable': True},
+        'timeout': {'meaning': 'the op did not finish', 'hint': 'raise timeout_ms', 'retryable': True},
+    },
+    'methods': [
+        method('iface.info', errors=[(1, 'not_found')]),
+        method('iface.set_channel', safety='reversible', privilege='CAP_NET_ADMIN',
+               errors=[(1, 'not_found'), (6, 'busy')],
+               examples=[{'name': 'channel 36',
+                          'params': [{'name': 'ifname', 'value': 'wlan1'}, {'name': 'freq', 'value': 5180}],
+                          'result': {'name': 'channel', 'value': {'freq': 5180}}}]),
+    ],
+    'components': {'schemas': {'Ifname': {'type': 'string', 'pattern': '^[a-z0-9]{1,15}$'}}},
+}
+
+AGENTS = ('# AGENTS\n\nprose before\n\n'
+          '<!-- ops:begin -->\nstale\n<!-- ops:end -->\n\nprose between\n\n'
+          '<!-- errors:begin -->\n<!-- errors:end -->\n\nprose after\n')
+
+
+class Render(unittest.TestCase):
+    def test_api_md_names_every_op_and_schema(self):
+        text = docs.api_md(CATALOG)
+        for name in ('iface.info', 'iface.set_channel'):
+            self.assertIn('\n### %s\n' % name, text)
+        self.assertIn('\n### Ifname\n', text)
+
+    def test_api_md_is_deterministic(self):
+        self.assertEqual(docs.api_md(CATALOG), docs.api_md(copy.deepcopy(CATALOG)))
+
+    def test_op_table_has_one_row_per_method_in_catalog_order(self):
+        rows = [l for l in docs.op_table(CATALOG).splitlines() if l.startswith('| `')]
+        self.assertEqual([r.split('`')[1] for r in rows], ['iface.info', 'iface.set_channel'])
+        self.assertIn('reversible', rows[1])
+        self.assertIn('CAP_NET_ADMIN', rows[1])
+
+    def test_error_table_lists_every_code_even_those_no_method_names(self):
+        rows = [l for l in docs.error_table(CATALOG).splitlines() if l.startswith('| `')]
+        self.assertEqual([r.split('`')[1] for r in rows], ['not_found', 'busy', 'timeout'])
+        self.assertIn('raise timeout_ms', rows[2])
+
+    def test_pipe_in_a_summary_is_escaped(self):
+        c = copy.deepcopy(CATALOG)
+        c['methods'][0]['summary'] = 'a | b'
+        self.assertIn('a \\| b', docs.op_table(c))
+
+    def test_example_renders_cli_line_and_result(self):
+        text = docs.api_md(CATALOG)
+        self.assertIn('python -m rtl8814au iface.set_channel --args \'{"freq": 5180, "ifname": "wlan1"}\'', text)
+        self.assertIn('"freq": 5180', text)
+
+    def test_param_ref_names_its_schema(self):
+        self.assertIn('[Ifname](#ifname)', docs.api_md(CATALOG))
+
+    def test_the_catalogs_method_fields_are_rendered(self):
+        c = copy.deepcopy(CATALOG)
+        c['methods'][1].update({'description': 'Why it reads as it does.', 'x-effects': ['file'],
+                                'x-previous': {'$ref': '#/components/schemas/Ifname'}})
+        text = docs.api_md(c)
+        self.assertIn('Why it reads as it does.', text)
+        self.assertIn('| Effects | `file` |', text)
+        self.assertIn('What it replaced (`previous`): [Ifname](#ifname)', text)
+
+
+class FailClosed(unittest.TestCase):
+    def bad(self, mutate, want):
+        c = copy.deepcopy(CATALOG)
+        mutate(c)
+        with self.assertRaises(docs.DocsError) as e:
+            docs.api_md(c)
+        self.assertIn(want, str(e.exception))
+
+    def test_unknown_method_key(self):
+        self.bad(lambda c: c['methods'][0].__setitem__('x-new', 1), 'x-new')
+
+    def test_missing_x_field(self):
+        self.bad(lambda c: c['methods'][0].pop('x-safety'), 'x-safety')
+
+    def test_unknown_safety_class(self):
+        self.bad(lambda c: c['methods'][0].__setitem__('x-safety', 'dangerous'), 'dangerous')
+
+    def test_error_name_not_in_x_error_codes(self):
+        self.bad(lambda c: c['methods'][0]['errors'].append({'code': 9, 'message': 'drift'}), 'drift')
+
+    def test_one_name_two_numbers(self):
+        self.bad(lambda c: c['methods'][1]['errors'].__setitem__(0, {'code': 7, 'message': 'not_found'}),
+                 'not_found')
+
+    def test_error_code_without_hint(self):
+        self.bad(lambda c: c['x-error-codes']['busy'].pop('hint'), 'hint')
+
+    def test_dangling_ref(self):
+        self.bad(lambda c: c['components']['schemas'].pop('Ifname'), 'Ifname')
+
+
+class Splice(unittest.TestCase):
+    def test_replaces_only_between_markers(self):
+        out = docs.splice(AGENTS, 'ops', 'NEW\n')
+        self.assertIn('<!-- ops:begin -->\nNEW\n<!-- ops:end -->', out)
+        self.assertNotIn('stale', out)
+        self.assertTrue(out.startswith('# AGENTS\n\nprose before\n'))
+        self.assertTrue(out.endswith('prose after\n'))
+
+    def test_missing_marker_fails(self):
+        with self.assertRaises(docs.DocsError):
+            docs.splice(AGENTS.replace('<!-- ops:end -->\n', ''), 'ops', 'x\n')
+
+    def test_twice_marked_block_fails(self):
+        with self.assertRaises(docs.DocsError):
+            docs.splice(AGENTS + '<!-- ops:begin -->\n<!-- ops:end -->\n', 'ops', 'x\n')
+
+
+class WriteCheck(unittest.TestCase):
+    def setUp(self):
+        self.root = tempfile.mkdtemp()
+        os.makedirs(os.path.join(self.root, 'api'))
+        with open(os.path.join(self.root, 'api', 'openrpc.json'), 'w') as f:
+            json.dump(CATALOG, f)
+        with open(os.path.join(self.root, 'AGENTS.md'), 'w') as f:
+            f.write(AGENTS)
+
+    def tearDown(self):
+        shutil.rmtree(self.root)
+
+    def run_main(self, *args):
+        return docs.main(list(args) + ['--root', self.root])
+
+    def test_write_then_check_passes(self):
+        self.assertEqual(self.run_main('--write'), 0)
+        self.assertEqual(self.run_main('--check'), 0)
+
+    def test_hand_edit_of_api_md_fails_check(self):
+        self.run_main('--write')
+        with open(os.path.join(self.root, 'docs', 'API.md'), 'a') as f:
+            f.write('hand edit\n')
+        self.assertEqual(self.run_main('--check'), 1)
+
+    def test_hand_edit_inside_agents_block_fails_check(self):
+        self.run_main('--write')
+        p = os.path.join(self.root, 'AGENTS.md')
+        with open(p) as f:
+            text = f.read()
+        with open(p, 'w') as f:
+            f.write(text.replace('| `iface.info`', '| `iface.inf0`'))
+        self.assertEqual(self.run_main('--check'), 1)
+
+    def test_prose_edit_outside_blocks_keeps_check_green(self):
+        self.run_main('--write')
+        p = os.path.join(self.root, 'AGENTS.md')
+        with open(p) as f:
+            text = f.read()
+        with open(p, 'w') as f:
+            f.write(text.replace('prose between', 'other prose'))
+        self.assertEqual(self.run_main('--check'), 0)
+
+
+if __name__ == '__main__':
+    unittest.main()

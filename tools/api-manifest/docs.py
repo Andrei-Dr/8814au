@@ -1,0 +1,254 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
+"""Generate docs/API.md and the generated blocks of AGENTS.md from api/openrpc.json (standard library only).
+
+  docs.py --write [--root DIR]   write docs/API.md and every generated block of AGENTS.md
+  docs.py --check [--root DIR]   exit 1 and name each generated text that differs from
+                                 what the catalog makes now (rule C6)
+
+A generated block of AGENTS.md sits between `<!-- NAME:begin -->` and `<!-- NAME:end -->`;
+the prose around the blocks is hand-written and never touched. The catalog is read
+strictly: a method key, safety class, privilege, error name or $ref this generator does
+not know is an error, so a catalog change cannot reach the docs half-rendered.
+"""
+import argparse
+import json
+import os
+import re
+import sys
+
+CATALOG = 'api/openrpc.json'
+API_MD = 'docs/API.md'
+AGENTS_MD = 'AGENTS.md'
+X_REQUIRED = ('x-transport', 'x-privilege', 'x-safety', 'x-idempotent', 'x-requires', 'x-since', 'x-conformance')
+METHOD_KEYS = frozenset(('name', 'summary', 'description', 'params', 'result', 'errors', 'examples', 'x-preconditions',
+                         'x-params-any-of', 'x-effects', 'x-previous') + X_REQUIRED)
+SAFETY = ('read', 'reversible', 'disruptive', 'transmit', 'persistent')
+PRIVILEGE = ('none', 'CAP_NET_ADMIN', 'CAP_NET_RAW', 'root')
+ERROR_KEYS = ('meaning', 'hint', 'retryable')
+REF = '#/components/schemas/'
+CLI = 'python -m rtl8814au'
+NOTE = '<!-- Generated from %s by tools/api-manifest/docs.py --write; rule C6 of make check compares it. -->' % CATALOG
+HEADER = ('<!-- SPDX-License-Identifier: MIT -->\n'
+          '<!-- Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors -->\n')
+
+
+class DocsError(Exception):
+    pass
+
+
+def compact(v):
+    return json.dumps(v, sort_keys=True, separators=(', ', ': '))
+
+
+def pretty(v):
+    return json.dumps(v, sort_keys=True, indent=2)
+
+
+def cell(text):
+    return ' '.join(str(text).split()).replace('|', '\\|')
+
+
+def anchor(name):
+    return re.sub(r'[^a-z0-9_-]', '', name.lower().replace(' ', '-'))
+
+
+def validate(cat):
+    """Fail closed on anything the renderer would have to guess about."""
+    schemas = cat.get('components', {}).get('schemas', {})
+    codes = cat.get('x-error-codes')
+    if not isinstance(codes, dict) or not codes:
+        raise DocsError('x-error-codes: missing or empty')
+    for name, v in codes.items():
+        if not isinstance(v, dict):
+            raise DocsError('x-error-codes.%s: expected {%s}, found %s' % (name, ', '.join(ERROR_KEYS), compact(v)))
+        for k in ERROR_KEYS:
+            if k not in v:
+                raise DocsError('x-error-codes.%s: no %s' % (name, k))
+        extra = sorted(set(v) - set(ERROR_KEYS))
+        if extra:
+            raise DocsError('x-error-codes.%s: unknown key %s' % (name, ', '.join(extra)))
+    for k in ('ok', 'error'):
+        if k not in cat.get('x-envelope', {}):
+            raise DocsError('x-envelope: no %s' % k)
+    numbers = {}
+    seen = set()
+    for m in cat.get('methods', []):
+        name = m.get('name')
+        if not name or name in seen:
+            raise DocsError('method without a name, or named twice: %s' % name)
+        seen.add(name)
+        unknown = sorted(set(m) - METHOD_KEYS)
+        if unknown:
+            raise DocsError('%s: unknown key %s' % (name, ', '.join(unknown)))
+        for k in ('summary', 'params', 'result', 'errors') + X_REQUIRED:
+            if k not in m:
+                raise DocsError('%s: no %s' % (name, k))
+        if m['x-safety'] not in SAFETY:
+            raise DocsError('%s: x-safety %s is not one of %s' % (name, m['x-safety'], ', '.join(SAFETY)))
+        if m['x-privilege'] not in PRIVILEGE:
+            raise DocsError('%s: x-privilege %s is not one of %s' % (name, m['x-privilege'], ', '.join(PRIVILEGE)))
+        for e in m['errors']:
+            en = e.get('message')
+            if en not in codes:
+                raise DocsError('%s: error %s is not in x-error-codes' % (name, en))
+            if numbers.setdefault(en, e.get('code')) != e.get('code'):
+                raise DocsError('%s: error %s has code %s here and %s elsewhere' % (name, en, e.get('code'), numbers[en]))
+    for ref in sorted(set(re.findall(r'"\$ref": "([^"]*)"', json.dumps(cat)))):
+        if not ref.startswith(REF) or ref[len(REF):] not in schemas:
+            raise DocsError('$ref %s names no schema in components.schemas' % ref)
+
+
+def schema_text(s):
+    ref = s.get('$ref') if isinstance(s, dict) else None
+    if ref and len(s) == 1:
+        n = ref[len(REF):]
+        return '[%s](#%s)' % (n, anchor(n))
+    return '`%s`' % cell(compact(s))
+
+
+def cli_line(op, params):
+    args = {p['name']: p['value'] for p in params}
+    line = '%s %s' % (CLI, op)
+    if args:
+        line += " --args '%s'" % compact(args)
+    return line
+
+
+def op_table(cat):
+    validate(cat)
+    out = ['| Op | Safety | Privilege | Idempotent | Since | Summary |', '|:---|:---|:---|:---|:---|:---|']
+    for m in cat['methods']:
+        out.append('| `%s` | %s | %s | %s | %s | %s |' % (
+            m['name'], m['x-safety'], m['x-privilege'], 'yes' if m['x-idempotent'] else 'no', m['x-since'],
+            cell(m['summary'])))
+    return '\n'.join(out) + '\n'
+
+
+def error_table(cat):
+    validate(cat)
+    out = ['| Code | Meaning | What to do | Retryable |', '|:---|:---|:---|:---|']
+    for name, v in cat['x-error-codes'].items():
+        out.append('| `%s` | %s | %s | %s |' % (name, cell(v['meaning']), cell(v['hint']),
+                                                  'yes' if v['retryable'] else 'no'))
+    return '\n'.join(out) + '\n'
+
+
+def method_md(m):
+    out = ['### %s' % m['name'], '', m['summary'], ''] + ([m['description'], ''] if m.get('description') else []) + [
+           '| | |', '|:---|:---|',
+           '| Safety | %s |' % m['x-safety'],
+           '| Privilege | %s |' % m['x-privilege'],
+           '| Idempotent | %s |' % ('yes' if m['x-idempotent'] else 'no'),
+           '| Since | %s |' % m['x-since'],
+           '| Conformance case | `%s` |' % m['x-conformance']]
+    for t in m['x-transport']:
+        rest = dict((k, v) for k, v in t.items() if k != 'kind')
+        out.append('| Transport | %s%s |' % (t.get('kind'), (' `%s`' % cell(compact(rest))) if rest else ''))
+    for r in m['x-requires']:
+        out.append('| Requires | `%s` |' % cell(compact(r)))
+    for e in m.get('x-effects', []):
+        out.append('| Effects | `%s` |' % e)
+    out.append('| Errors | %s |' % (', '.join('`%s`' % e['message'] for e in m['errors']) or 'none declared'))
+    out.append('')
+    if m['params']:
+        out += ['Parameters:', '', '| Name | Required | Schema |', '|:---|:---|:---|']
+        for p in m['params']:
+            out.append('| `%s` | %s | %s |' % (p['name'], 'yes' if p.get('required') else 'no',
+                                              schema_text(p.get('schema', {}))))
+        out.append('')
+    else:
+        out += ['Parameters: none.', '']
+    out += ['Result `%s`: %s' % (m['result'].get('name', 'result'), schema_text(m['result'].get('schema', {}))), '']
+    if 'x-previous' in m:
+        out += ['What it replaced (`previous`): %s' % schema_text(m['x-previous']), '']
+    for ex in m.get('examples', []):
+        out += ['Example: %s' % ex.get('name', ''), '', '```sh', cli_line(m['name'], ex.get('params', [])), '```', '']
+        if 'result' in ex:
+            out += ['`result`:', '', '```json', pretty(ex['result'].get('value')), '```', '']
+    return out
+
+
+def api_md(cat):
+    validate(cat)
+    info = cat.get('info', {})
+    out = [HEADER + NOTE, '', '# %s %s' % (info.get('title', ''), info.get('version', '')), '',
+           info.get('description', ''), '',
+           'Every op is reached the same way: `rtl8814au.call(op, args)` in Python, `%s <op>` on the command line,'
+           % CLI,
+           'or a tool exported for an LLM harness. AGENTS.md says how to use them; this file is the reference.', '',
+           '## Envelope', '']
+    for k in ('ok', 'error'):
+        v = cat['x-envelope'][k]
+        out.append('- %s: `%s`' % (k, v if isinstance(v, str) else compact(v)))
+    out += ['', '## Error codes', '', error_table(cat), '## Operations', '', op_table(cat)]
+    for m in cat['methods']:
+        out += method_md(m)
+    out += ['## Schemas', '']
+    for name in sorted(cat.get('components', {}).get('schemas', {})):
+        out += ['### %s' % name, '', '```json', pretty(cat['components']['schemas'][name]), '```', '']
+    text = '\n'.join(out)
+    return re.sub(r'\n{3,}', '\n\n', text).rstrip('\n') + '\n'
+
+
+BLOCKS = (('ops', op_table), ('errors', error_table))
+
+
+def splice(text, name, body):
+    begin, end = '<!-- %s:begin -->\n' % name, '<!-- %s:end -->' % name
+    if text.count(begin) != 1 or text.count(end) != 1:
+        raise DocsError('%s: the block %s needs one %s and one %s' % (AGENTS_MD, name, begin.strip(), end))
+    a = text.index(begin) + len(begin)
+    b = text.index(end)
+    if b < a:
+        raise DocsError('%s: %s comes before %s' % (AGENTS_MD, end, begin.strip()))
+    return text[:a] + body + text[b:]
+
+
+def outputs(root):
+    with open(os.path.join(root, CATALOG), encoding='utf-8') as f:
+        cat = json.load(f)
+    with open(os.path.join(root, AGENTS_MD), encoding='utf-8') as f:
+        agents = f.read()
+    for name, render in BLOCKS:
+        agents = splice(agents, name, NOTE + '\n\n' + render(cat))
+    return [(API_MD, api_md(cat)), (AGENTS_MD, agents)]
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
+    g = ap.add_mutually_exclusive_group(required=True)
+    g.add_argument('--write', action='store_true')
+    g.add_argument('--check', action='store_true')
+    ap.add_argument('--root', default=os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
+    a = ap.parse_args(argv)
+    root = os.path.abspath(a.root)
+    try:
+        outs = outputs(root)
+    except (OSError, ValueError, DocsError) as e:
+        print('api-docs: %s' % e)
+        return 1
+    bad = 0
+    for rel, text in outs:
+        path = os.path.join(root, rel)
+        if a.write:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, 'w', encoding='utf-8', newline='\n') as f:
+                f.write(text)
+            continue
+        try:
+            with open(path, encoding='utf-8') as f:
+                have = f.read()
+        except OSError:
+            have = None
+        if have != text:
+            print('drift: %s differs from %s; run tools/api-manifest/docs.py --write' % (rel, CATALOG))
+            bad = 1
+    if a.check and not bad:
+        print('api-docs: %d generated texts match %s' % (len(outs), CATALOG))
+    return bad
+
+
+if __name__ == '__main__':
+    sys.exit(main())
