@@ -10698,8 +10698,8 @@ void rtw_cfg80211_external_auth_status(struct wiphy *wiphy, struct net_device *d
 	RTW_INFO("SAE: action: %u, status: %u\n", params->action, params->status);
 	if (params->status == WLAN_STATUS_SUCCESS) {
 		RTW_INFO("bssid: "MAC_FMT"\n", MAC_ARG(params->bssid));
-		RTW_INFO("SSID: [%s]\n",
-			((params->ssid.ssid_len == 0) ? "" : (char *)params->ssid.ssid));
+		/* by its length: an SSID that fills the field has no terminator */
+		RTW_INFO("SSID: [%.*s]\n", (int)params->ssid.ssid_len, (char *)params->ssid.ssid);
 		RTW_INFO("suite: 0x%08x\n", params->key_mgmt_suite);
 	}
 

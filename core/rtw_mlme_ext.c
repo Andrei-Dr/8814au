@@ -16707,6 +16707,13 @@ exit:
 	return connect_allow == _TRUE ? _SUCCESS : _FAIL;
 }
 
+/*
+ * The fields of the private command lie at fixed offsets: action at 0,
+ * BSSID at 4, SSID at 10 (32 bytes), SSID length at 42 (8 bytes), AKM
+ * suite at 58, status at 62, and last the PMKID at 64.
+ */
+#define RTW_EXT_AUTH_STATUS_CMD_LEN	(64 + PMKID_LEN)
+
 void rtw_set_external_auth_status(_adapter *padapter,
 	const void *data, int len)
 {
@@ -16714,12 +16721,21 @@ void rtw_set_external_auth_status(_adapter *padapter,
 	struct net_device *dev = padapter->pnetdev;
 	struct wiphy *wiphy = adapter_to_wiphy(padapter);
 	struct rtw_external_auth_params params;
+	u64 ssid_len;
+
+	/* all of the fields have to be there, and the SSID has to fit its field */
+	if (!data || len < RTW_EXT_AUTH_STATUS_CMD_LEN)
+		return;
+	ssid_len = RTW_GET_BE64((u8 *)data + 42);
+	if (ssid_len > WLAN_SSID_MAXLEN)
+		return;
 
 	/* convert data to external_auth_params */
+	_rtw_memset(&params, 0, sizeof(params));
 	params.action = RTW_GET_BE32((u8 *)data);
 	_rtw_memcpy(&params.bssid, (u8 *)data + 4, ETH_ALEN);
 	_rtw_memcpy(&params.ssid.ssid, (u8 *)data + 10, WLAN_SSID_MAXLEN);
-	params.ssid.ssid_len = RTW_GET_BE64((u8 *)data + 42);
+	params.ssid.ssid_len = (u8)ssid_len;
 	params.key_mgmt_suite = RTW_GET_BE32((u8 *)data + 58);
 	params.status = RTW_GET_BE16((u8 *)data + 62);
 	_rtw_memcpy(&params.pmkid, (u8 *)data + 64, PMKID_LEN);
