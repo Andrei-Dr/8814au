@@ -986,10 +986,6 @@ static int wpa_set_encryption(struct net_device *dev, struct ieee_param *param, 
 					goto exit;
 				}
 
-				/* Jeff: don't disable ieee8021x_blocked while clearing key */
-				if (strcmp(param->u.crypt.alg, "none") != 0)
-					psta->ieee8021x_blocked = _FALSE;
-
 				if ((padapter->securitypriv.ndisencryptstatus == Ndis802_11Encryption2Enabled) ||
 				    (padapter->securitypriv.ndisencryptstatus ==  Ndis802_11Encryption3Enabled))
 					psta->dot118021XPrivacy = padapter->securitypriv.dot11PrivacyAlgrthm;
@@ -1012,6 +1008,9 @@ static int wpa_set_encryption(struct net_device *dev, struct ieee_param *param, 
 						_rtw_memcpy(psta->dot11tkiprxmickey.skey, &(param->u.crypt.key[24]), 8);
 						padapter->securitypriv.busetkipkey = _FALSE;
 					}
+					/* the port opens with the key in place, under tx_key_lock: see rtw_cfg80211_set_encryption() */
+					if (strcmp(param->u.crypt.alg, "none") != 0)
+						psta->ieee8021x_blocked = _FALSE;
 					psta->dot11txpn.val = rtw_tx_key_first_pn(RTW_GET_LE64(param->u.crypt.seq), psta->dot11txpn.val);
 					rtw_tx_key_handover_end(psta);
 					psta->dot11rxpn.val = RTW_GET_LE64(param->u.crypt.seq);

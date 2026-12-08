@@ -1920,10 +1920,6 @@ static int rtw_cfg80211_set_encryption(struct net_device *dev, struct ieee_param
 					goto exit;
 				}
 
-				/* Jeff: don't disable ieee8021x_blocked while clearing key */
-				if (strcmp(param->u.crypt.alg, "none") != 0)
-					psta->ieee8021x_blocked = _FALSE;
-
 				if ((padapter->securitypriv.ndisencryptstatus == Ndis802_11Encryption2Enabled) ||
 				    (padapter->securitypriv.ndisencryptstatus ==  Ndis802_11Encryption3Enabled))
 					psta->dot118021XPrivacy = padapter->securitypriv.dot11PrivacyAlgrthm;
@@ -1946,6 +1942,17 @@ static int rtw_cfg80211_set_encryption(struct net_device *dev, struct ieee_param
 						_rtw_memcpy(psta->dot11tkiprxmickey.skey, &(param->u.crypt.key[24]), 8);
 						padapter->securitypriv.busetkipkey = _FALSE;
 					}
+					/*
+					 * The 802.1X port opens with the key in place, in the
+					 * same tx_key_lock section, as on the AP side: a frame
+					 * bound to the open port takes this key, never the
+					 * zeroes before it. Not for "none" (Jeff: don't disable
+					 * ieee8021x_blocked while clearing key), nor for a
+					 * group key: without a pairwise key in place there is
+					 * nothing to open the port for.
+					 */
+					if (strcmp(param->u.crypt.alg, "none") != 0)
+						psta->ieee8021x_blocked = _FALSE;
 					psta->dot11txpn.val = rtw_tx_key_first_pn(RTW_GET_LE64(param->u.crypt.seq), psta->dot11txpn.val);
 					rtw_tx_key_handover_end(psta);
 					psta->dot11rxpn.val = RTW_GET_LE64(param->u.crypt.seq);

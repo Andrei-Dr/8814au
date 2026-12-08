@@ -935,6 +935,19 @@ site_mutant "sites: a group key without the same-key guard" $C \
 	's/\t+if \(rtw_group_key_reinstall\([^\n]*\n[^\n]*\n[^\n]*\)\)\n\t+goto exit;\n//'
 site_mutant "sites: a group key whose guard does not leave" $L \
 	's/(\t+if \(rtw_group_key_reinstall\([^\n]*\n[^\n]*\n[^\n]*\)\)\n\t+)goto exit;\n/$1;\n/'
+site_mutant "sites: a station's port opens before the pairwise install (the old order)" $C \
+	's/(\t+)(if \(\(padapter->securitypriv\.ndisencryptstatus == Ndis802_11Encryption2Enabled\) \|\|)/$1if (strcmp(param->u.crypt.alg, "none") != 0)\n$1\tpsta->ieee8021x_blocked = _FALSE;\n\n$1$2/; s/\t+\/\*\n\t+ \* The 802\.1X port opens with the key in place[^\0]*?\*\/\n\t+if \(strcmp\(param->u\.crypt\.alg, "none"\) != 0\)\n\t+psta->ieee8021x_blocked = _FALSE;\n//'
+site_mutant "sites: a station's port opens before its key is copied in" $L \
+	's/(\t+_rtw_memcpy\(psta->dot118021x_UncstKey\.skey, [^\n]*\n)((?:[^\n]*\n){5})(\t+\/\* the port opens with the key in place[^\n]*\n\t+if \(strcmp[^\n]*\n\t+psta->ieee8021x_blocked = _FALSE;\n)/$3$1$2/'
+site_mutant "sites: a station pairwise install that leaves the port closed" $L \
+	's/\t+\/\* the port opens with the key in place[^\n]*\n\t+if \(strcmp[^\n]*\n\t+psta->ieee8021x_blocked = _FALSE;\n//'
+site_mutant "sites: a group key opens the station's port" $C \
+	's/(\t+padapter->securitypriv\.binstallGrpkey = _TRUE;\n)/$1\t\t\t\t\t\tpsta->ieee8021x_blocked = _FALSE;\n/'
+site_mutant "sites: the AP port set after the hand-over ended" $C \
+	's/(\t+psta->ieee8021x_blocked = rtw_tx_key_ap_blocked\([^\n]*\n[^\n]*\n)(\t+rtw_tx_key_handover_end\(psta\);\n)/$2$1/'
+site_mutant "sites: the AP port written twice in one install" $L \
+	's/(\t+psta->ieee8021x_blocked = rtw_tx_key_ap_blocked\([^\n]*\n[^\n]*\n)/$1$1/'
+
 
 mutant "floor: an entry given back leaves the floor where it was" rtw_tx_key.h \
 	's/return pn > floor \? pn : floor;/return floor;/'

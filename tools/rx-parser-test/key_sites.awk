@@ -15,6 +15,12 @@
 # Each step once, in this order, and none of them anywhere else: the guard
 # covers both numbers, and the two numbers are written apart.
 #
+# The 802.1X port of a peer (psta->ieee8021x_blocked) is written only inside
+# a pairwise install's hand-over (between 2 and 4), once, after the key is
+# copied in: a frame bound to the open port under tx_key_lock never takes
+# the zeroes that stand where no key is in place yet. The group station's
+# port (pbcmc_sta) is not a peer's.
+#
 # A management group key (four places): its packet number is written only
 # behind its same-key guard. A group key (four places): the guard leaves.
 
@@ -60,6 +66,24 @@ FNR == 1 {
 	else if ($0 ~ /rtw_rx_key_install\(.*&psta->rx_key/)
 		tok = 6
 
+	# the key and the port, inside the hand-over (st 3: begun, st 4: number written)
+	if (index($0, "_rtw_memcpy(psta->dot118021x_UncstKey.skey,")) {
+		if (st != 3)
+			bad("a pairwise key copied in outside its hand-over")
+		else
+			key_in = 1
+	}
+	if ($0 ~ /(^|[^A-Za-z0-9_])psta->ieee8021x_blocked[ \t]*=[^=]/) {
+		if (st != 3 && st != 4)
+			bad("a peer's 802.1X port written outside a pairwise install's hand-over")
+		else if (!key_in)
+			bad("a peer's 802.1X port written before its pairwise key is copied in")
+		else if (port_set)
+			bad("a peer's 802.1X port written twice in one pairwise install")
+		else
+			port_set = 1
+	}
+
 	if (st == 1) {
 		if (leaves && tok < 0)
 			st = 2
@@ -80,8 +104,15 @@ FNR == 1 {
 		} else if (tok == 6) {
 			pairs++
 			st = 0
-		} else
+		} else {
+			if (tok == 2)
+				key_in = port_set = 0
+			else if (tok == 4 && !port_set)
+				bad("a pairwise install whose hand-over ends without the peer's 802.1X port")
+			else if (tok == 4)
+				ports++
 			st++
+		}
 	}
 
 	# management group key
@@ -131,9 +162,9 @@ FNR == 1 {
 END {
 	if (st)
 		bad("the file ends inside a pairwise install, before " name[st])
-	if (pairs != 4 || bips != 4 || grps != 4) {
-		printf "FAIL key-sites: %d of 4 pairwise, %d of 4 management group, %d of 4 group key installs found\n", \
-			pairs, bips, grps > "/dev/stderr"
+	if (pairs != 4 || ports != 4 || bips != 4 || grps != 4) {
+		printf "FAIL key-sites: %d of 4 pairwise installs, %d of 4 opening the port with the key, %d of 4 management group, %d of 4 group key installs found\n", \
+			pairs, ports, bips, grps > "/dev/stderr"
 		failed = 1
 	}
 	exit failed
