@@ -21,7 +21,7 @@ WARN := -Wall -Wextra -Werror -Wshadow -Wno-missing-field-initializers
 # rxparse_host.h: the kernel types the RX parser headers use, in user space
 CFLAGS := -std=gnu11 -O1 -g -fno-omit-frame-pointer $(WARN) $(SAN) -iquote . -iquote $(INC) -iquote ../rx-parser-test
 
-SRCS := test_eapol.c test_tcp.c test_mic.c
+SRCS := test_eapol.c test_tcp.c test_mic.c test_llc.c
 HDRS := t.h $(INC)/rtw_rx_body.h
 OUT ?= rxbody_test
 
@@ -46,6 +46,10 @@ $(OUT): main.c $(SRCS) $(HDRS)
 # recvframe_chkmic() takes the length the MIC covers from
 # rtw_rx_tkip_mic_body() over the frame's own length, and drops the frame
 # when it is too short, before it reads anything of the body.
+#
+# wlanhdr_to_ethhdr() asks rtw_rx_llc_kind() about the body behind the
+# header, IV and mesh control, once the ICV is off, drops what it refuses,
+# and strips the LLC/SNAP header exactly when the rule says so.
 wiring: $(CORE)/rtw_wlan_util.c $(CORE)/rtw_recv.c $(CORE)/rtw_sta_mgt.c
 	@awk '/^void parsing_eapol_packet\(/ { p = 1 } \
 	     p && /^\tswitch \(rtw_eapol_kind\(key_payload, len\)\) \{$$/ { s = 1 } \
@@ -80,6 +84,18 @@ wiring: $(CORE)/rtw_wlan_util.c $(CORE)/rtw_recv.c $(CORE)/rtw_sta_mgt.c
 	     p && /^}/ { exit } \
 	     END { exit !(ok && !bad) }' $(CORE)/rtw_recv.c || \
 		{ echo "wiring: recvframe_chkmic() does not take the MIC's length from rtw_rx_tkip_mic_body() and drop a short frame first"; exit 1; }
+	@awk '/^sint wlanhdr_to_ethhdr\(union recv_frame \*precvframe\)$$/ { p = 1 } \
+	     p && /^\t\trecvframe_pull_tail\(precvframe, pattrib->icv_len\);$$/ { t = 1 } \
+	     p && t && /^\tllc = rtw_rx_llc_kind\(ptr, precvframe->u\.hdr\.len,$$/ { c = 1; next } \
+	     p && c == 1 { c = /^\t\t\t      pattrib->hdrlen \+ pattrib->iv_len \+ RATTRIB_GET_MCTRL_LEN\(pattrib\)\);$$/ ? 2 : 0; next } \
+	     p && c == 2 { c = /^\tif \(llc == RTW_RX_LLC_SHORT\) \{$$/ ? 3 : 0; next } \
+	     p && c == 3 { c = /^\t\trtw_rx_drop\(/ ? 4 : 0; next } \
+	     p && c == 4 { if (/^\t\treturn _FAIL;$$/) g = 1; c = 0 } \
+	     p && g && /^\tbsnaphdr = llc == RTW_RX_LLC_STRIP;$$/ { ok = 1 } \
+	     p && /bsnaphdr = / && !/^\tbsnaphdr = llc == RTW_RX_LLC_STRIP;$$/ { bad = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !(ok && !bad) }' $(CORE)/rtw_recv.c || \
+		{ echo "wiring: wlanhdr_to_ethhdr() does not go by rtw_rx_llc_kind() for the body behind the header, IV and mesh control"; exit 1; }
 
 mutants:
 	sh ./mutants.sh

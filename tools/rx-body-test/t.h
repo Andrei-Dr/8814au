@@ -68,5 +68,6 @@ static inline u32 t_touch(const u8 *p, size_t len)
 void test_eapol(unsigned long iters, u64 seed);
 void test_tcp(unsigned long iters, u64 seed);
 void test_mic(unsigned long iters, u64 seed);
+void test_llc(unsigned long iters, u64 seed);
 
 #endif /* __RXBODY_T_H__ */

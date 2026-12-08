@@ -15,6 +15,7 @@ int main(int argc, char **argv)
 	test_eapol(iters, seed);
 	test_tcp(iters, seed);
 	test_mic(iters, seed);
+	test_llc(iters, seed);
 
 	printf("%lu checks, %lu failures (%lu random rounds, seed %llu)\n",
 		t_checks, t_failures, iters, (unsigned long long)seed);

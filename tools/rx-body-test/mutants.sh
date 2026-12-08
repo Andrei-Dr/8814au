@@ -114,6 +114,25 @@ mutant "site: the MIC check goes on with a frame too short for it" $R \
 mutant "site: the MIC length taken from a length the frame does not have" $R \
 	's/rtw_rx_tkip_mic_body\(precvframe->u\.hdr\.len, /rtw_rx_tkip_mic_body(precvframe->u.hdr.len + 8, /'
 
+mutant "llc: no length check" $B \
+	's/\tif \(len < body_off \+ RTW_BODY_SNAP_LEN \+ 2\)\n\t\treturn RTW_RX_LLC_SHORT;\n//'
+mutant "llc: the EtherType not counted in the length check" $B \
+	's/if \(len < body_off \+ RTW_BODY_SNAP_LEN \+ 2\)/if (len < body_off + RTW_BODY_SNAP_LEN)/'
+mutant "llc: IPX stripped" $B \
+	's/ && type != RTW_BODY_ETH_P_IPX//'
+mutant "llc: AppleTalk ARP stripped" $B \
+	's/ && type != RTW_BODY_ETH_P_AARP//'
+mutant "llc: bridge tunnel kept" $B \
+	's/\n\t    \|\| !memcmp\(llc, bridge_tunnel, RTW_BODY_SNAP_LEN\)\)/)/'
+mutant "llc: the last byte of the OUI not compared" $B \
+	's/!memcmp\(llc, rfc1042, RTW_BODY_SNAP_LEN\)/!memcmp(llc, rfc1042, RTW_BODY_SNAP_LEN - 1)/'
+mutant "site: the LLC/SNAP header looked for in front of the IV" $R \
+	's/(\tllc = rtw_rx_llc_kind\(ptr, precvframe->u\.hdr\.len,\n\t\t\t      pattrib->hdrlen) \+ pattrib->iv_len/$1/'
+mutant "site: a body too short for an LLC/SNAP header converted" $R \
+	's/(\tif \(llc == RTW_RX_LLC_SHORT\) \{\n\t\trtw_rx_drop\([^\n]*\n)\t\treturn _FAIL;\n/$1/'
+mutant "site: every body taken for RFC 1042" $R \
+	's/\tbsnaphdr = llc == RTW_RX_LLC_STRIP;/\tbsnaphdr = _TRUE;/'
+
 echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"
 [ "$fail" -eq 0 ]
