@@ -1,19 +1,27 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
+#
+# The rtl8814au Python SDK, built from the root of the driver repository so that
+#   pip install "git+https://github.com/Andrei-Dr/8814au.git"
+# works with no #subdirectory. Only the SDK is packaged: the source under
+# python/src/rtl8814au and the manifest under api/ (carried as rtl8814au/_api).
+# The driver itself (GPL-2.0, root LICENSE) is never in a wheel or an sdist.
+
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [project]
 name = "rtl8814au"
 version = "1.0.0.dev0"
 description = "Low-level control API for the rtl8814au Wi-Fi driver: nl80211, ethtool, sysfs and monitor calls from Python, one manifest shared with the driver"
-readme = "README.md"
+readme = "python/README.md"
 license = "MIT"
-license-files = ["LICENSE"]
+license-files = ["python/LICENSE"]
 authors = [{name = "Andrei"}]
 requires-python = ">=3.11"
 dependencies = ["pyroute2>=0.9.1,<0.10"]
 classifiers = [
-    "License :: OSI Approved :: MIT License",
     "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3",
     "Topic :: System :: Networking",
@@ -28,15 +36,17 @@ Issues = "https://github.com/Andrei-Dr/8814au/issues"
 rtl8814au = "rtl8814au.cli:main"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/rtl8814au"]
+packages = ["python/src/rtl8814au"]
 
-# The manifest lives in the driver repository's api/ directory; the wheel carries a copy as rtl8814au/_api.
-# Install from a checkout or a git URL (#subdirectory=python): an sdist cannot carry ../api, so none is published.
 [tool.hatch.build.targets.wheel.force-include]
-"../api" = "rtl8814au/_api"
+"api" = "rtl8814au/_api"
+
+# The sdist carries the SDK and its manifest, nothing of the driver; a wheel built from it is the same wheel.
+[tool.hatch.build.targets.sdist]
+only-include = ["pyproject.toml", "api", "python/LICENSE", "python/README.md", "python/Makefile", "python/src", "python/tests"]
 
 [tool.pytest.ini_options]
-pythonpath = ["src"]
-testpaths = ["tests"]
+pythonpath = ["python/src"]
+testpaths = ["python/tests"]
 # pyroute2 0.9 defines ctypes structures newer Pythons warn about; not ours to fix
 filterwarnings = ["ignore::DeprecationWarning:pyroute2.*"]

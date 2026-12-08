@@ -10,6 +10,10 @@
 #   make check          the unit tests in every venv
 #   make check-tree TREE=DIR
 #                       the same tests on another tree (an export of a commit)
+#   make check-install [REV=HEAD]
+#                       the install forms the docs print, against commit REV:
+#                       wheel and sdist, pip install git+file://, pip install -e
+#                       (fresh venvs on PY_OLD; needs network, so not in check)
 #
 PY_OLD ?= 3.11
 PY_MID ?= 3.12
@@ -18,8 +22,9 @@ PR_FLOOR ?= 0.9.1
 PR_NEW ?= 0.9.7
 VENVS := .venv-311 .venv-312 .venv-new .venv-newn
 TREE ?= ..
+REV ?= HEAD
 
-.PHONY: check check-tree venv clean
+.PHONY: check check-tree check-install venv clean
 
 check:
 	@$(MAKE) --no-print-directory check-tree TREE=..
@@ -32,6 +37,9 @@ check-tree:
 		echo "== $$v: $$($(CURDIR)/$$v/bin/python -c 'import sys, pyroute2; print(sys.version.split()[0], "pyroute2", pyroute2.__version__)')"; \
 		(cd "$(TREE)/python" && PYTHONDONTWRITEBYTECODE=1 "$(CURDIR)/$$v/bin/python" -m pytest -q -p no:cacheprovider tests); \
 	done; echo "python check: $(words $(VENVS)) of $(words $(VENVS)) venvs passed"
+
+check-install:
+	python3 install_check.py --repo .. --rev $(REV) --python "$$(uv python find $(PY_OLD))"
 
 venv:
 	uv python install $(PY_OLD) $(PY_MID) $(PY_NEW)
