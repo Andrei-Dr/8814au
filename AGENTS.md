@@ -123,11 +123,11 @@ counters, since nl80211 cannot), and `unknown` where the module cannot say. See
 
 Frames are parsed by the SDK's own radiotap parser, written for exactly the fields this driver writes. It
 exists twice: in pure Python (always there) and as an optional compiled helper (built for the CPython stable
-ABI, used when its wheel or a compiler was available at install time). The results of `driver.identity` and
-`monitor.profile` carry `capture_engine`, and `monitor.sample`'s capture report carries the same object as
-`capture.engine`:
+ABI, used when its wheel or a compiler was available at install time). `driver.identity` carries
+`capture_engine`, and `monitor.sample`'s capture report carries the same object as `capture.engine`:
 
-- `c_extension`: `present`, `absent`, or `present-but-disabled` (installed, and turned off);
+- `c_extension`: `present`, `absent`, or `present-but-disabled` (installed, and turned off with
+  `RTL8814AU_FORCE_PY=1`); `c_extension_version` is the helper's version, `null` without one;
 - `parser`: `c` or `python`, the radiotap parser that served;
 - `harvest` and `writer`: `c` or `python`, the code that read the capture ring and the code that wrote output.
 
