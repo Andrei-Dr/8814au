@@ -1,0 +1,181 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
+"""The conformance runner: step zero, one JSON line per case, verdicts, exit codes."""
+import io
+import json
+import os
+import tempfile
+import types
+import unittest
+
+from rtl8814au.conformance import runner
+from rtl8814au.conformance.check import Fail, Skip
+
+SRCV = '0123456789ABCDEF01234567'
+
+
+def tree(root, srcversion=SRCV, rtw_api='1.0+0123456789ab', capeff='000001ffffffffff'):
+    files = {
+        'sys/module/8814au/srcversion': srcversion + '\n',
+        'sys/module/8814au/version': 'v5.8.5.1_35583.20191029\n',
+        'proc/sys/kernel/osrelease': '6.1.21+\n',
+        'proc/sys/kernel/random/boot_id': '00000000-0000-4000-8000-000000000000\n',
+        'proc/self/status': 'Name:\tpython3\nCapEff:\t%s\n' % capeff,
+    }
+    if rtw_api is not None:
+        files['sys/module/8814au/parameters/rtw_api'] = rtw_api + '\n'
+    for rel, text in files.items():
+        p = os.path.join(root, rel)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, 'w') as f:
+            f.write(text)
+
+
+def module(op, **cases):
+    m = types.ModuleType('case_' + op.replace('.', '_'))
+    m.OP = op
+    for name, fn in cases.items():
+        setattr(m, 'case_' + name, fn)
+    return m
+
+
+def ok(ctx):
+    pass
+
+
+def fails(ctx):
+    raise Fail('readback differs: 2412 != 2437')
+
+
+def skips(ctx):
+    raise Skip('needs CAP_NET_ADMIN')
+
+
+def crashes(ctx):
+    raise KeyError('ifindex')
+
+
+class Runner(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = self.tmp.name
+        tree(self.root)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_main(self, argv, mods, call=None):
+        out, err = io.StringIO(), io.StringIO()
+        rc = runner.main(argv, call=call or (lambda op, args: {'ok': True}), root=self.root,
+                         modules=mods, stdout=out, stderr=err, ops=None)
+        lines = [json.loads(x) for x in out.getvalue().splitlines() if x.strip()]
+        return rc, lines, err.getvalue()
+
+    def test_step_zero_mismatch_prints_no_rows_and_fails(self):
+        rc, lines, err = self.run_main(['--json', '--srcversion', 'FFFFFFFFFFFFFFFFFFFFFFFF'],
+                                       [module('driver.identity', a=ok)])
+        self.assertEqual(rc, 3)
+        self.assertEqual(lines, [])
+        self.assertIn('srcversion', err)
+
+    def test_step_zero_needs_a_candidate(self):
+        rc, lines, err = self.run_main(['--json'], [module('driver.identity', a=ok)])
+        self.assertEqual(rc, 2)
+        self.assertEqual(lines, [])
+
+    def test_step_zero_without_a_loaded_module(self):
+        os.remove(os.path.join(self.root, 'sys/module/8814au/srcversion'))
+        rc, lines, err = self.run_main(['--json', '--srcversion', SRCV], [module('driver.identity', a=ok)])
+        self.assertEqual((rc, lines), (3, []))
+        self.assertIn('not loaded', err)
+
+    def test_candidate_ko_gives_srcversion_and_module_sha(self):
+        ko = os.path.join(self.root, 'm.ko')
+        with open(ko, 'wb') as f:
+            f.write(b'\x7fELF junk\0license=GPL\0srcversion=%s\0depends=cfg80211\0' % SRCV.encode())
+        rc, lines, _ = self.run_main(['--json', '--candidate-ko', ko], [module('driver.identity', a=ok)])
+        self.assertEqual(rc, 0)
+        import hashlib
+        with open(ko, 'rb') as f:
+            want = hashlib.sha256(f.read()).hexdigest()
+        self.assertEqual(lines[0]['module_sha'], want)
+        self.assertEqual(lines[0]['srcversion'], SRCV)
+
+    def test_one_line_per_case_with_the_identity_columns(self):
+        rc, lines, _ = self.run_main(['--json', '--srcversion', SRCV, '--module-sha', 'abc123'],
+                                     [module('driver.identity', first=ok, second=ok), module('iface.info', a=ok)])
+        self.assertEqual(rc, 0)
+        self.assertEqual([(x['op'], x['case']) for x in lines],
+                         [('driver.identity', 'first'), ('driver.identity', 'second'), ('iface.info', 'a')])
+        for x in lines:
+            self.assertEqual(x['verdict'], 'pass')
+            self.assertEqual((x['srcversion'], x['rtw_api'], x['kernel'], x['module_sha']),
+                             (SRCV, '1.0+0123456789ab', '6.1.21+', 'abc123'))
+            self.assertIsInstance(x['duration_ms'], float)
+            self.assertEqual(sorted(x), sorted(runner.COLUMNS))
+
+    def test_verdicts_and_exit_code(self):
+        rc, lines, _ = self.run_main(['--json', '--srcversion', SRCV],
+                                     [module('iface.set_channel', a=ok, b=fails, c=skips, d=crashes)])
+        self.assertEqual(rc, 1)
+        self.assertEqual([x['verdict'] for x in lines], ['pass', 'fail', 'skip', 'error'])
+        self.assertIn('2412 != 2437', lines[1]['detail'])
+        self.assertIn('CAP_NET_ADMIN', lines[2]['detail'])
+        self.assertIn('KeyError', lines[3]['detail'])
+
+    def test_skips_alone_do_not_fail_the_run(self):
+        rc, _, _ = self.run_main(['--json', '--srcversion', SRCV], [module('iface.del', a=skips)])
+        self.assertEqual(rc, 0)
+
+    def test_no_rtw_api_is_null(self):
+        os.remove(os.path.join(self.root, 'sys/module/8814au/parameters/rtw_api'))
+        _, lines, _ = self.run_main(['--json', '--srcversion', SRCV], [module('driver.identity', a=ok)])
+        self.assertIsNone(lines[0]['rtw_api'])
+
+    def test_only_selects_ops(self):
+        _, lines, _ = self.run_main(['--json', '--srcversion', SRCV, '--only', 'iface.info'],
+                                    [module('driver.identity', a=ok), module('iface.info', a=ok)])
+        self.assertEqual([x['op'] for x in lines], ['iface.info'])
+
+    def test_a_module_whose_op_is_not_in_the_catalog_is_refused(self):
+        out, err = io.StringIO(), io.StringIO()
+        rc = runner.main(['--json', '--srcversion', SRCV], call=lambda o, a: {}, root=self.root,
+                         modules=[module('iface.bogus', a=ok)], stdout=out, stderr=err, ops=['iface.info'])
+        self.assertEqual((rc, out.getvalue()), (2, ''))
+        self.assertIn('iface.bogus', err.getvalue())
+
+    def test_deferred_cleanups_run_after_each_case_even_on_failure(self):
+        seen = []
+
+        def changes_state(ctx):
+            ctx.defer(lambda: seen.append('restored'))
+            raise Fail('x')
+
+        rc, lines, _ = self.run_main(['--json', '--srcversion', SRCV], [module('link.set_state', a=changes_state)])
+        self.assertEqual(seen, ['restored'])
+        self.assertEqual(lines[0]['verdict'], 'fail')
+
+    def test_a_failing_cleanup_is_reported(self):
+        def bad_cleanup(ctx):
+            ctx.defer(lambda: (_ for _ in ()).throw(OSError('busy')))
+
+        _, lines, _ = self.run_main(['--json', '--srcversion', SRCV], [module('iface.del', a=bad_cleanup)])
+        self.assertEqual(lines[0]['verdict'], 'error')
+        self.assertIn('cleanup', lines[0]['detail'])
+
+    def test_capabilities_come_from_capeff(self):
+        tree(self.root, capeff='0000000000000000')
+        got = {}
+
+        def look(ctx):
+            got['admin'], got['raw'] = ctx.cap_net_admin, ctx.cap_net_raw
+
+        self.run_main(['--json', '--srcversion', SRCV], [module('ops.list', a=look)])
+        self.assertEqual(got, {'admin': False, 'raw': False})
+        tree(self.root, capeff='0000000000003000')
+        self.run_main(['--json', '--srcversion', SRCV], [module('ops.list', a=look)])
+        self.assertEqual(got, {'admin': True, 'raw': True})
+
+
+if __name__ == '__main__':
+    unittest.main()

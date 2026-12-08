@@ -1,0 +1,117 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
+"""What a conformance case sees: the SDK call, the kernel's own files, and its verdict exceptions.
+
+A case is a function `case_<name>(ctx)` in a module of conformance/cases/ that
+declares `OP`. It returns to pass, raises Fail when the SDK and the kernel
+disagree, and Skip when a precondition is missing (the reason says which).
+Any other exception is an error of the case itself. State a case changes is
+put back by the cleanups it registers with ctx.defer(), which run after the
+case in reverse order, whatever its verdict.
+"""
+import os
+
+
+class Fail(AssertionError):
+    """The SDK's answer and the independent readback disagree."""
+
+
+class Skip(Exception):
+    """A precondition is missing; the reason names it."""
+
+
+CAP_NET_ADMIN = 12
+CAP_NET_RAW = 13
+
+
+class Ctx:
+    def __init__(self, call, root, args, op=None):
+        self._call = call
+        self.root = root
+        self.args = args
+        self.op = op
+        self.ifname = getattr(args, 'ifname', None)
+        capeff = self.status_field('CapEff')
+        caps = int(capeff, 16) if capeff else 0
+        self.cap_net_admin = bool(caps >> CAP_NET_ADMIN & 1)
+        self.cap_net_raw = bool(caps >> CAP_NET_RAW & 1)
+        self._cleanups = []
+
+    # -- the kernel's own files (the independent readback) --------------------
+    def path(self, rel):
+        return os.path.join(self.root, rel.lstrip('/'))
+
+    def read(self, rel, default=None):
+        """The stripped text of a kernel file, or default when it does not exist."""
+        try:
+            with open(self.path(rel), encoding='utf-8', errors='replace') as f:
+                return f.read().strip()
+        except FileNotFoundError:
+            return default
+
+    def exists(self, rel):
+        return os.path.exists(self.path(rel))
+
+    def listdir(self, rel):
+        try:
+            return sorted(os.listdir(self.path(rel)))
+        except FileNotFoundError:
+            return []
+
+    def status_field(self, name):
+        text = self.read('proc/self/status', '')
+        for line in text.splitlines():
+            k, _, v = line.partition(':')
+            if k == name:
+                return v.strip()
+        return None
+
+    # -- the SDK ----------------------------------------------------------------
+    def call(self, op, args=None):
+        return self._call(op, dict(args or {}))
+
+    def ok(self, op, args=None):
+        """The result of a call that must succeed; Fail with the error envelope otherwise."""
+        env = self.call(op, args)
+        if not isinstance(env, dict) or env.get('ok') is not True:
+            raise Fail('%s %s failed: %s' % (op, args or {}, _brief(env)))
+        return env
+
+    def error(self, op, args, code):
+        """The error envelope of a call that must fail with `code`; Fail otherwise."""
+        env = self.call(op, args)
+        if not isinstance(env, dict) or env.get('ok') is not False:
+            raise Fail('%s %s: expected error %s, got %s' % (op, args, code, _brief(env)))
+        got = (env.get('error') or {}).get('code')
+        if got != code:
+            raise Fail('%s %s: expected error %s, got %s' % (op, args, code, _brief(env)))
+        return env
+
+    def require(self, cond, why):
+        if not cond:
+            raise Skip(why)
+
+    def expect(self, cond, why):
+        if not cond:
+            raise Fail(why)
+
+    # -- state ------------------------------------------------------------------
+    def defer(self, fn):
+        self._cleanups.append(fn)
+
+    def run_cleanups(self):
+        errors = []
+        while self._cleanups:
+            fn = self._cleanups.pop()
+            try:
+                fn()
+            except Exception as e:  # noqa: BLE001 - every cleanup runs; each failure is reported
+                errors.append('%s: %s' % (type(e).__name__, e))
+        return errors
+
+
+def _brief(env):
+    if isinstance(env, dict) and env.get('ok') is False:
+        e = env.get('error') or {}
+        return '%s (%s) %s' % (e.get('code'), e.get('errno_name'), e.get('message') or '')
+    return repr(env)[:300]
