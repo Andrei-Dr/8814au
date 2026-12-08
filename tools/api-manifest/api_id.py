@@ -53,6 +53,17 @@ def compute(facts, ver):
     return '%s+%s' % (ver, digest(facts))
 
 
+ID_FILE = 'api/id.json'
+
+
+def id_document(api):
+    """api/id.json: the same id for the SDK, which carries api/ but not include/."""
+    m = re.fullmatch(r'(\d+)\.(\d+)\+([0-9a-f]{12})', api)
+    if not m:
+        raise IdError('%r is not MAJOR.MINOR+<12 hex>' % api)
+    return {'rtw_api': api, 'major': int(m.group(1)), 'minor': int(m.group(2)), 'hash': m.group(3)}
+
+
 def header(api):
     return ('/* SPDX-License-Identifier: GPL-2.0 */\n'
             '/*\n'

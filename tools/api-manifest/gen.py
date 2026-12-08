@@ -57,7 +57,9 @@ def api_id_of(root, f):
 def outputs(root):
     f = facts(root)
     out = [(rel, jsonout.dumps(v)) for rel, v in f.items()]
-    out.append((api_id.HEADER, api_id.header(api_id_of(root, f))))
+    i = api_id_of(root, f)
+    out.append((api_id.ID_FILE, jsonout.dumps(api_id.id_document(i))))
+    out.append((api_id.HEADER, api_id.header(i)))
     return out
 
 

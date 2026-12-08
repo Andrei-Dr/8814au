@@ -45,6 +45,10 @@ class ApiId(unittest.TestCase):
             with self.assertRaises(api_id.IdError):
                 api_id.version(bad)
 
+    def test_id_file_for_the_sdk(self):
+        self.assertEqual(api_id.id_document('1.0+0123456789ab'),
+                         {'rtw_api': '1.0+0123456789ab', 'major': 1, 'minor': 0, 'hash': '0123456789ab'})
+
     def test_header_text(self):
         h = api_id.header('1.0+0123456789ab')
         self.assertIn('#define RTW_API_ID "1.0+0123456789ab"', h)
