@@ -117,8 +117,9 @@ wep_extract.h: $(CORE)/rtw_security.c
 # The element and attribute getters of the driver, cut out of their source
 # file whole, in source order, with the OUIs they search for; behind them the
 # two parsers of the same file that take a width and an action code from a
-# length somebody else chose, and the WPA and RSN element parsers with the
-# suite selectors they compare against. The constants of getters_shim.h are checked
+# length somebody else chose, the WPA and RSN element parsers with the
+# suite selectors they compare against, and the rewrite of an RSN element's
+# PMKID list. The constants of getters_shim.h are checked
 # against the headers that define them, and the field macros those two use
 # are cut out of the driver's headers (GETTER_MACROS), not copied.
 GETTERS := rtw_get_ie rtw_get_ie_ex_n rtw_get_wpa_ie rtw_get_wpa2_ie rtw_get_wapi_ie_n \
@@ -128,7 +129,7 @@ GETTERS := rtw_get_ie rtw_get_ie_ex_n rtw_get_wpa_ie rtw_get_wpa2_ie rtw_get_wap
 	rtw_get_p2p_attr_content_from_attrs_n rtw_get_wfd_ie_n rtw_get_wfd_attr_n rtw_get_wfd_attr_content_n \
 	rtw_ies_get_chbw rtw_action_frame_parse \
 	rtw_get_wpa_cipher_suite rtw_get_wpa2_cipher_suite rtw_get_akm_suite_bitmap \
-	rtw_parse_wpa_ie rtw_rsne_info_parse rtw_parse_wpa2_ie
+	rtw_parse_wpa_ie rtw_rsne_info_parse rtw_parse_wpa2_ie rtw_rsne_set_pmkid
 GETTER_MACROS := BIT_LEN_MASK_8 LE_P1BYTE_TO_HOST_1BYTE LE_BITS_TO_1BYTE GET_HT_CAP_ELE_CHL_WIDTH \
 	GET_HT_OP_ELE_PRI_CHL GET_HT_OP_ELE_2ND_CHL_OFFSET GET_HT_OP_ELE_STA_CHL_WIDTH \
 	GET_VHT_OPERATION_ELE_CHL_WIDTH HAL_PRIME_CHNL_OFFSET_DONT_CARE HAL_PRIME_CHNL_OFFSET_LOWER \

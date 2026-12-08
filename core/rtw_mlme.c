@@ -4331,63 +4331,24 @@ int rtw_cached_pmkid(_adapter *Adapter, u8 *bssid)
 int rtw_rsn_sync_pmkid(_adapter *adapter, u8 *ie, uint ie_len, int i_ent)
 {
 	struct security_priv *sec = &adapter->securitypriv;
-	struct rsne_info info;
-	u8 gm_cs[4];
-	int i;
+	const u8 *pmkid = i_ent >= 0 ? sec->PMKIDList[i_ent].PMKID : NULL;
+	uint len;
 
-	rtw_rsne_info_parse(ie, ie_len, &info);
-
-	if (info.err) {
+	len = rtw_rsne_set_pmkid(ie, ie_len, pmkid);
+	if (!len) {
 		RTW_WARN(FUNC_ADPT_FMT" rtw_rsne_info_parse error\n"
 			, FUNC_ADPT_ARG(adapter));
 		return 0;
 	}
 
-	if (i_ent < 0 && info.pmkid_cnt == 0)
-		goto exit;
+	if (pmkid)
+		RTW_INFO(FUNC_ADPT_FMT" PMKID:"KEY_FMT", element of %u bytes, was %u\n"
+			, FUNC_ADPT_ARG(adapter), KEY_ARG(pmkid), len, ie_len);
+	else if (len != ie_len)
+		RTW_INFO(FUNC_ADPT_FMT" no PMKID, element of %u bytes, was %u\n"
+			, FUNC_ADPT_ARG(adapter), len, ie_len);
 
-	if (i_ent >= 0 && info.pmkid_cnt == 1 && _rtw_memcmp(info.pmkid_list, sec->PMKIDList[i_ent].PMKID, 16)) {
-		RTW_INFO(FUNC_ADPT_FMT" has carried the same PMKID:"KEY_FMT"\n"
-			, FUNC_ADPT_ARG(adapter), KEY_ARG(&sec->PMKIDList[i_ent].PMKID));
-		goto exit;
-	}
-
-	/* bakcup group mgmt cs */
-	if (info.gmcs)
-		_rtw_memcpy(gm_cs, info.gmcs, 4);
-
-	if (info.pmkid_cnt) {
-		RTW_INFO(FUNC_ADPT_FMT" remove original PMKID, count:%u\n"
-			 , FUNC_ADPT_ARG(adapter), info.pmkid_cnt);
-		for (i = 0; i < info.pmkid_cnt; i++)
-			RTW_INFO("    "KEY_FMT"\n", KEY_ARG(info.pmkid_list + i * 16));
-	}
-
-	if (i_ent >= 0) {
-		RTW_INFO(FUNC_ADPT_FMT" append PMKID:"KEY_FMT"\n"
-			, FUNC_ADPT_ARG(adapter), KEY_ARG(sec->PMKIDList[i_ent].PMKID));
-
-		info.pmkid_cnt = 1; /* update new pmkid_cnt */
-		_rtw_memcpy(info.pmkid_list, sec->PMKIDList[i_ent].PMKID, 16);
-	} else
-		info.pmkid_cnt = 0; /* update new pmkid_cnt */
-
-	RTW_PUT_LE16(info.pmkid_list - 2, info.pmkid_cnt);
-	if (info.gmcs)
-		_rtw_memcpy(info.pmkid_list + 16 * info.pmkid_cnt, gm_cs, 4);
-
-	ie_len = 1 + 1 + 2 + 4
-		+ 2 + 4 * info.pcs_cnt
-		+ 2 + 4 * info.akm_cnt
-		+ 2
-		+ 2 + 16 * info.pmkid_cnt
-		+ (info.gmcs ? 4 : 0)
-		;
-	
-	ie[1] = (u8)(ie_len - 2);
-
-exit:
-	return ie_len;
+	return len;
 }
 
 sint rtw_restruct_sec_ie(_adapter *adapter, u8 *out_ie)

@@ -594,6 +594,125 @@ static void test_parse_rsn(void)
 	t_exact_free(b, 40);
 }
 
+/*
+ * rtw_rsne_set_pmkid(). The elements are built here: version, group suite,
+ * one pairwise suite, akms AKM suites and the capabilities; behind them a
+ * PMKID count (cnt < 0: the element ends without one) with the PMKIDs named
+ * in ids, a group management suite (gm) and tail more bytes.
+ */
+#define T_RSNE_MAX	(2 + 255)
+
+static void t_pmkid(u8 *p, u8 id)
+{
+	int i;
+
+	for (i = 0; i < 16; i++)
+		p[i] = (u8)(id + i);
+}
+
+static uint t_rsne(u8 *b, int akms, int cnt, const char *ids, int gm, int tail)
+{
+	static const u8 head[] = {
+		0x30, 0, 0x01, 0x00, 0x00, 0x0f, 0xac, 0x04, 0x01, 0x00, 0x00, 0x0f, 0xac, 0x04,
+	};
+	static const u8 akm[] = { 0x00, 0x0f, 0xac, 0x08 }, gmcs[] = { 0x00, 0x0f, 0xac, 0x06 };
+	uint len = sizeof(head);
+	int i;
+
+	memcpy(b, head, len);
+	b[len++] = (u8)akms;
+	b[len++] = 0;
+	for (i = 0; i < akms; i++, len += 4)
+		memcpy(b + len, akm, 4);
+	b[len++] = 0xc0;
+	b[len++] = 0x00;
+	if (cnt >= 0) {
+		b[len++] = (u8)cnt;
+		b[len++] = 0;
+		for (; *ids; ids++, len += 16)
+			t_pmkid(b + len, (u8)*ids);
+		if (gm) {
+			memcpy(b + len, gmcs, 4);
+			len += 4;
+		}
+		for (i = 0; i < tail; i++)
+			b[len++] = (u8)(0xe0 + i);
+	}
+	b[1] = (u8)(len - 2);
+	return len;
+}
+
+/*
+ * One rewrite in a buffer of exactly room bytes: the answer is want_len, and
+ * the element is want (NULL: the bytes it was given).
+ */
+static void t_set_pmkid(const char *what, const u8 *in, uint in_len, uint room, const u8 *pmkid,
+			const u8 *want, uint want_len)
+{
+	u8 tmp[2 * T_RSNE_MAX];
+	uint got, cmp_len = want ? want_len : in_len;
+	u8 *b;
+
+	memset(tmp, 0xa5, sizeof(tmp));
+	memcpy(tmp, in, in_len);
+	b = t_exact(tmp, room);
+	got = rtw_rsne_set_pmkid(b, in_len, pmkid);
+	CHECK(got == want_len, "%s: length %u, not %u", what, got, want_len);
+	CHECK(memcmp(b, want ? want : in, cmp_len) == 0, "%s: bytes of the element", what);
+	CHECK(room <= in_len || room <= want_len || b[room - 1] == 0xa5, "%s: byte behind the element", what);
+	t_exact_free(b, room);
+}
+
+static void test_rsne_set_pmkid(void)
+{
+	u8 in[2 * T_RSNE_MAX], want[2 * T_RSNE_MAX], a[16], b[16];
+	uint n, w;
+	int gm;
+
+	t_pmkid(a, 'A');
+	t_pmkid(b, 'B');
+
+	for (gm = 0; gm <= 1; gm++) {
+		/* one or more PMKIDs become the one asked for */
+		n = t_rsne(in, 1, 1, "A", gm, 0);
+		w = t_rsne(want, 1, 1, "B", gm, 0);
+		t_set_pmkid("another PMKID in place of the one", in, n, n, b, want, w);
+		n = t_rsne(in, 1, 2, "AC", gm, 0);
+		t_set_pmkid("one PMKID in place of two", in, n, n, b, want, w);
+		n = t_rsne(in, 1, 3, "ABC", gm, 0);
+		t_set_pmkid("one PMKID in place of three with it among them", in, n, n, b, want, w);
+
+		/* and none when none is asked for */
+		w = t_rsne(want, 1, 0, "", gm, 0);
+		n = t_rsne(in, 1, 1, "A", gm, 0);
+		t_set_pmkid("the PMKID taken out", in, n, n, NULL, want, w);
+		n = t_rsne(in, 1, 2, "AB", gm, 0);
+		t_set_pmkid("two PMKIDs taken out", in, n, n, NULL, want, w);
+
+		/* nothing to do: the bytes stay */
+		n = t_rsne(in, 1, 1, "A", gm, 0);
+		t_set_pmkid("the same PMKID", in, n, n, a, NULL, n);
+		n = t_rsne(in, 1, 0, "", gm, 0);
+		t_set_pmkid("no PMKID in an empty list", in, n, n, NULL, NULL, n);
+
+		/* an empty list takes the PMKID where the buffer has the 16 bytes */
+		w = t_rsne(want, 1, 1, "B", gm, 0);
+		t_set_pmkid("a PMKID into an empty list", in, n, n + 16, b, want, w);
+	}
+
+	/* an element without a count, or with a count and no list behind it, and no PMKID to set */
+	n = t_rsne(in, 1, -1, "", 0, 0);
+	t_set_pmkid("no PMKID in an element without a count", in, n, n, NULL, NULL, n);
+	n = t_rsne(in, 1, 1, "", 0, 0);
+	t_set_pmkid("no PMKID in an element that ends behind its count", in, n, n, NULL, NULL, n);
+
+	/* an element that does not parse is left alone */
+	n = t_rsne(in, 1, 1, "A", 0, 0);
+	in[1]++;
+	t_set_pmkid("a length byte that disagrees with the length", in, n, n, b, NULL, 0);
+	t_set_pmkid("three bytes of an element", in, 3, 3, b, NULL, 0);
+}
+
 void test_getters(void)
 {
 	test_get_ie();
@@ -605,4 +724,5 @@ void test_getters(void)
 	test_action_parse();
 	test_parse_wpa();
 	test_parse_rsn();
+	test_rsne_set_pmkid();
 }

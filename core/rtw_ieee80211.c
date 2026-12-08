@@ -902,6 +902,51 @@ exit:
 	return ret;
 }
 
+/*
+ * The PMKID list of the RSN element at ie is made to hold pmkid alone, or
+ * nothing when pmkid is NULL. Answers the length of the element afterwards,
+ * 0 for an element that does not parse.
+ */
+uint rtw_rsne_set_pmkid(u8 *ie, uint ie_len, const u8 *pmkid)
+{
+	struct rsne_info info;
+	u8 gm_cs[4];
+
+	rtw_rsne_info_parse(ie, ie_len, &info);
+	if (info.err)
+		return 0;
+
+	if (!pmkid && info.pmkid_cnt == 0)
+		return ie_len;
+
+	if (pmkid && info.pmkid_cnt == 1 && _rtw_memcmp(info.pmkid_list, pmkid, 16))
+		return ie_len;
+
+	/* the group management suite moves with the end of the list */
+	if (info.gmcs)
+		_rtw_memcpy(gm_cs, info.gmcs, 4);
+
+	info.pmkid_cnt = pmkid ? 1 : 0;
+	if (pmkid)
+		_rtw_memcpy(info.pmkid_list, pmkid, 16);
+
+	RTW_PUT_LE16(info.pmkid_list - 2, info.pmkid_cnt);
+	if (info.gmcs)
+		_rtw_memcpy(info.pmkid_list + 16 * info.pmkid_cnt, gm_cs, 4);
+
+	ie_len = 1 + 1 + 2 + 4
+		+ 2 + 4 * info.pcs_cnt
+		+ 2 + 4 * info.akm_cnt
+		+ 2
+		+ 2 + 16 * info.pmkid_cnt
+		+ (info.gmcs ? 4 : 0)
+		;
+
+	ie[1] = (u8)(ie_len - 2);
+
+	return ie_len;
+}
+
 /* #ifdef CONFIG_WAPI_SUPPORT */
 int rtw_get_wapi_ie_n(u8 *in_ie, uint in_len, u8 *wapi_ie, size_t wapi_ie_size, u16 *wapi_len)
 {
