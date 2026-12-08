@@ -5293,9 +5293,9 @@ static int rtw_cfg80211_add_monitor_if(_adapter *padapter, char *name, struct ne
 		goto out;
 	}
 
-	if (pwdev_priv->pmon_ndev) {
-		RTW_INFO(FUNC_ADPT_FMT" monitor interface exist: "NDEV_FMT"\n",
-			FUNC_ADPT_ARG(padapter), NDEV_ARG(pwdev_priv->pmon_ndev));
+	if (rcu_access_pointer(pwdev_priv->pmon_ndev)) {
+		RTW_INFO(FUNC_ADPT_FMT" monitor interface exist: %s\n",
+			FUNC_ADPT_ARG(padapter), pwdev_priv->ifname_mon);
 		ret = -EBUSY;
 		goto out;
 	}
@@ -5376,7 +5376,7 @@ static int rtw_cfg80211_add_monitor_if(_adapter *padapter, char *name, struct ne
 	mon_ndev->destructor = rtw_ndev_destructor;
 #endif
 
-	WRITE_ONCE(pwdev_priv->pmon_ndev, mon_ndev);
+	rcu_assign_pointer(pwdev_priv->pmon_ndev, mon_ndev);
 	*ndev = mon_ndev;
 	strscpy(pwdev_priv->ifname_mon, name, sizeof(pwdev_priv->ifname_mon));
 
@@ -5525,13 +5525,13 @@ static int cfg80211_rtw_del_virtual_intf(struct wiphy *wiphy,
 		adapter = (_adapter *)rtw_netdev_priv(ndev);
 		pwdev_priv = adapter_wdev_data(adapter);
 
-		if (ndev == pwdev_priv->pmon_ndev) {
+		if (ndev == rcu_access_pointer(pwdev_priv->pmon_ndev)) {
 			/*
 			 * Cleared before the netdev is unregistered: the receive
 			 * path reads it under RCU (rtw_mon_vif_rx()), and
 			 * unregistering waits for those readers.
 			 */
-			WRITE_ONCE(pwdev_priv->pmon_ndev, NULL);
+			RCU_INIT_POINTER(pwdev_priv->pmon_ndev, NULL);
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 12, 0))
 			/* wiphy mutex held, see rtw_cfg80211_add_monitor_if() */
 			cfg80211_unregister_netdevice(ndev);
@@ -11239,7 +11239,7 @@ int rtw_wdev_alloc(_adapter *padapter, struct wiphy *wiphy)
 	/* init pwdev_priv */
 	pwdev_priv = adapter_wdev_data(padapter);
 	pwdev_priv->rtw_wdev = wdev;
-	pwdev_priv->pmon_ndev = NULL;
+	RCU_INIT_POINTER(pwdev_priv->pmon_ndev, NULL);
 	pwdev_priv->ifname_mon[0] = '\0';
 	pwdev_priv->padapter = padapter;
 	pwdev_priv->scan_request = NULL;
@@ -11341,13 +11341,14 @@ void rtw_wdev_unregister(struct wireless_dev *wdev)
 	}
 	#endif
 
-	if (pwdev_priv->pmon_ndev) {
+	if (rcu_access_pointer(pwdev_priv->pmon_ndev)) {
 		struct dvobj_priv *dvobj = adapter_to_dvobj(adapter);
-		struct net_device *mon_ndev = pwdev_priv->pmon_ndev;
+		/* the update side of pmon_ndev, as the add and the delete of the vif */
+		struct net_device *mon_ndev = rcu_dereference_protected(pwdev_priv->pmon_ndev, 1);
 
 		RTW_INFO("%s, unregister monitor interface\n", __func__);
 		/* cleared first: rtw_mon_vif_rx() reads it under RCU, unregistering waits for it */
-		WRITE_ONCE(pwdev_priv->pmon_ndev, NULL);
+		RCU_INIT_POINTER(pwdev_priv->pmon_ndev, NULL);
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 12, 0))
 		if (dvobj->rtnl_holder_has_wiphy)
 			cfg80211_unregister_netdevice(mon_ndev);

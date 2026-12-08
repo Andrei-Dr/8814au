@@ -164,7 +164,12 @@ struct rtw_wdev_priv {
 	 */
 	bool cfg_link_up;
 
-	struct net_device *pmon_ndev;/* for monitor interface */
+	/*
+	 * The monitor vif. The receive path follows it under RCU
+	 * (rtw_mon_vif_rx()); set and cleared by the add, the delete and the
+	 * unregister of the vif, which exclude each other.
+	 */
+	struct net_device __rcu *pmon_ndev;
 	char ifname_mon[IFNAMSIZ + 1]; /* interface name for monitor interface */
 
 	u8 p2p_enabled;

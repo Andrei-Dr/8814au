@@ -760,32 +760,65 @@ void rtw_hostapd_mlme_rx(_adapter *padapter, union recv_frame *precv_frame)
  * the interface the MAC filters for that mode, nothing comes through here,
  * and the vif only transmits.
  *
- * The vif's netdev is read under RCU: both teardown paths clear pmon_ndev
- * before they unregister it, and unregistering waits for the readers
- * (synchronize_net()) before the netdev goes. Its statistics are written
- * here only, in the one receive context of the adapter.
+ * The vif's netdev is followed under RCU only: both teardown paths clear
+ * pmon_ndev before they unregister it, and unregistering waits for the
+ * readers (synchronize_net()) before the netdev goes. Its statistics are
+ * written here only, in the one receive context of the adapter.
  */
-static void rtw_mon_vif_rx(_adapter *padapter, struct sk_buff *skb)
+
+/* Is a vif up to take a copy of the frame? */
+static bool rtw_mon_vif_up(_adapter *padapter)
 {
 	struct net_device *mon;
-	struct sk_buff *clone;
-	unsigned int len = skb->len;
+	bool up;
+
+	/* no vif, the common case: the pointer is tested, not followed */
+	if (!rcu_access_pointer(adapter_wdev_data(padapter)->pmon_ndev))
+		return false;
 
 	rcu_read_lock();
-	mon = READ_ONCE(adapter_wdev_data(padapter)->pmon_ndev);
+	mon = rcu_dereference(adapter_wdev_data(padapter)->pmon_ndev);
+	up = mon && netif_running(mon);
+	rcu_read_unlock();
+
+	return up;
+}
+
+/*
+ * Hands the vif its copy of a frame of @len bytes, or counts the frame as
+ * dropped when there was no memory for the copy (@clone NULL). Consumes
+ * @clone: a vif that went down or away since rtw_mon_vif_up() gets nothing.
+ */
+static void rtw_mon_vif_rx(_adapter *padapter, struct sk_buff *clone, unsigned int len)
+{
+	struct net_device *mon;
+
+	rcu_read_lock();
+	mon = rcu_dereference(adapter_wdev_data(padapter)->pmon_ndev);
 	if (mon && netif_running(mon)) {
-		clone = rtw_skb_clone(skb);
 		if (!clone) {
 			mon->stats.rx_dropped++;
-		} else if (rtw_netif_rx(mon, clone) == NET_RX_SUCCESS) {
-			mon->stats.rx_packets++;
-			mon->stats.rx_bytes += len;
+		} else {
+			clone->dev = mon;
+			if (netif_rx(clone) == NET_RX_SUCCESS) {
+				mon->stats.rx_packets++;
+				mon->stats.rx_bytes += len;
+			}
+			clone = NULL; /* the stack has it, or has freed it */
 		}
 	}
 	rcu_read_unlock();
+
+	if (clone)
+		dev_kfree_skb_any(clone);
 }
 #else
-static inline void rtw_mon_vif_rx(_adapter *padapter, struct sk_buff *skb)
+static inline bool rtw_mon_vif_up(_adapter *padapter)
+{
+	return false;
+}
+
+static inline void rtw_mon_vif_rx(_adapter *padapter, struct sk_buff *clone, unsigned int len)
 {
 }
 #endif
@@ -802,6 +835,8 @@ int rtw_recv_monitor(_adapter *padapter, union recv_frame *precv_frame)
 	struct recv_priv *precvpriv;
 	_queue	*pfree_recv_queue;
 	_pkt *skb;
+	struct sk_buff *mon_skb = NULL;
+	bool mon_vif;
 	struct rx_pkt_attrib *pattrib;
 
 	if (NULL == precv_frame)
@@ -829,8 +864,17 @@ int rtw_recv_monitor(_adapter *padapter, union recv_frame *precv_frame)
 	/* pointers to NULL before rtw_free_recvframe(): the stack owns the skb now */
 	precv_frame->u.hdr.pkt = NULL;
 
-	/* before the skb is handed over: it may be freed by then */
-	rtw_mon_vif_rx(padapter, skb);
+	/*
+	 * The vif's copy is taken before the skb is handed over, which may free
+	 * it. GFP_ATOMIC: USB receive runs in the receive tasklet. The copy
+	 * belongs to the stack from the start and is not counted in the
+	 * driver's memory statistics.
+	 */
+	mon_vif = rtw_mon_vif_up(padapter);
+	if (mon_vif) {
+		mon_skb = skb_clone(skb, GFP_ATOMIC);
+		rtw_mon_vif_rx(padapter, mon_skb, len);
+	}
 
 	/*
 	 * A full backlog drops (and frees) the skb and the core already counts
