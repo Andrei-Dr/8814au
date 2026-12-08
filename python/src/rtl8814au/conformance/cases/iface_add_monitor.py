@@ -39,7 +39,7 @@ def case_a_second_vif_is_busy(ctx):
 
 def case_with_fcsfail(ctx):
     ifname, phy = _adapter(ctx)
-    if not fcsfail_honored():
+    if not fcsfail_honored(ctx):
         ctx.error(OP, {'adapter': phy, 'name': VIF, 'flags': ['fcsfail']}, 'unsupported')
         ctx.expect(net_iface(ctx, VIF) is None, 'a refused add created the vif')
         return

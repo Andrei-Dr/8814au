@@ -14,7 +14,7 @@ def case_absent_things_say_absent(ctx):
 
 def case_flags_follow_the_manifest(ctx):
     f = ctx.result(OP, {'ifname': ctx.need_iface()})['flags']
-    want = 'honored' if fcsfail_honored() else 'accepted_ignored'
+    want = 'honored' if fcsfail_honored(ctx) else 'accepted_ignored'
     ctx.expect(f.get('fcsfail') == want, 'fcsfail %r, the manifest says %s' % (f.get('fcsfail'), want))
     for flag in IGNORED:
         ctx.expect(f.get(flag) == 'accepted_ignored', '%s %r: the driver reads no such flag' % (flag, f.get(flag)))

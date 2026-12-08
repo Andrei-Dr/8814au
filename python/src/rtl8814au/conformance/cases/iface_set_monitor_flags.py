@@ -10,7 +10,7 @@ OP = 'iface.set_monitor_flags'
 def case_fcsfail_on_then_off(ctx):
     monitor(ctx)
     ifname = ctx.ifname
-    if not fcsfail_honored():
+    if not fcsfail_honored(ctx):
         ctx.error(OP, {'ifname': ifname, 'flags': ['fcsfail']}, 'unsupported')
         return
     ctx.defer(lambda: ctx.ok(OP, {'ifname': ifname, 'flags': []}))

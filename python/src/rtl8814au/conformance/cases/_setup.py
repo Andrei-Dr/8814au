@@ -7,8 +7,14 @@ from ..kernel import ARPHRD_IEEE80211_RADIOTAP, our_ifaces
 VIF = 'rtwconf0'
 
 
-def fcsfail_honored():
-    return 'FCSFAIL' in load().nl80211.get('monitor_flags_read', [])
+def fcsfail_honored(ctx):
+    """Whether the SDK must accept fcsfail: its manifest reads the flag and the loaded module proves it was built
+    from a manifest of the same MAJOR (rtw_api). A module without rtw_api (stock, or older than the id) cannot
+    prove it, so the SDK refuses fcsfail there before sending anything."""
+    m = load()
+    mod = ctx.read('sys/module/8814au/parameters/rtw_api')
+    return 'FCSFAIL' in m.nl80211.get('monitor_flags_read', []) and mod is not None \
+        and mod.split('.')[0] == m.rtw_api.split('.')[0]
 
 
 def monitor(ctx):
