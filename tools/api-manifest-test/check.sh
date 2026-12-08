@@ -1,0 +1,45 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
+#
+# The drift rules of the API manifest (api/), with python3's standard library
+# only. Each rule prints its name and fails the run; every rule is run so that
+# one look shows every drift.
+#
+#   C1  tools/api-manifest/gen.py --check: every generated file equals what the
+#       source makes now; the generator's parameter count equals the one
+#       tools/param-docs-test counts from the same source
+#
+# Environment: ROOT (the tree, default ../..) and PYTHON, so that mutants.sh can
+# run it on scratch copies.
+set -u
+LC_ALL=C
+export LC_ALL
+here=$(cd "$(dirname "$0")" && pwd) || exit 2
+ROOT=$(cd "${ROOT:-$here/../..}" && pwd) || exit 2
+PYTHON=${PYTHON:-python3}
+GEN="$PYTHON -B -I $here/../api-manifest/gen.py --root $ROOT"
+fail=0
+
+rule() { # rule <id> <cmd...>
+	id=$1; shift
+	if out=$("$@" 2>&1); then
+		echo "$id ok: $(printf '%s\n' "$out" | tail -1)"
+	else
+		printf '%s\n' "$out" | sed "s/^/$id: /"
+		echo "$id FAILED"
+		fail=1
+	fi
+}
+
+count() {
+	pd=$(ROOT="$ROOT" sh "$here/../param-docs-test/check.sh" 2>&1) || { echo "param-docs-test fails: $pd"; return 1; }
+	want=$(printf '%s\n' "$pd" | sed -n 's/^\([0-9][0-9]*\) parameters documented.*/\1/p')
+	have=$($PYTHON -B -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["count"])' "$ROOT/api/params.json") || return 1
+	[ -n "$want" ] && [ "$want" = "$have" ] || { echo "count: api/params.json has $have parameters, param-docs-test counts $want"; return 1; }
+	echo "$have parameters in api/params.json and in param-docs-test"
+}
+
+rule C1 $GEN --check
+rule C1-count count
+[ "$fail" -eq 0 ] || { echo "api-manifest-test: FAILED"; exit 1; }
+echo "api-manifest-test: all rules pass"
