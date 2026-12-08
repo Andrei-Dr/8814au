@@ -36,9 +36,9 @@ CATALOG = {
     'info': {'title': 'rtl8814au control API', 'version': '1.0', 'description': 'The catalog.'},
     'x-envelope': {'ok': '{ok: true, op, result}', 'error': '{ok: false, op, error: {code}}'},
     'x-error-codes': {
-        'not_found': {'meaning': 'the interface does not exist', 'hint': 'run iface.list', 'retryable': False},
-        'busy': {'meaning': 'the kernel answered EBUSY', 'hint': 'delete the other monitor vif', 'retryable': True},
-        'timeout': {'meaning': 'the op did not finish', 'hint': 'raise timeout_ms', 'retryable': True},
+        'not_found': {'meaning': 'the interface does not exist', 'hint': 'run iface.list'},
+        'busy': {'meaning': 'the kernel answered EBUSY', 'hint': 'delete the other monitor vif'},
+        'timeout': {'meaning': 'the op did not finish', 'hint': 'raise timeout_ms'},
     },
     'methods': [
         method('iface.info', errors=[(1, 'not_found')]),

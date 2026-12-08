@@ -33,7 +33,7 @@ METHOD_KEYS = frozenset(('name', 'summary', 'description', 'params', 'result', '
                          'x-params-any-of', 'x-effects', 'x-previous') + X_REQUIRED)
 SAFETY = ('read', 'reversible', 'disruptive', 'transmit', 'persistent')
 PRIVILEGE = ('none', 'CAP_NET_ADMIN', 'CAP_NET_RAW', 'root')
-ERROR_KEYS = ('meaning', 'hint', 'retryable')
+ERROR_KEYS = ('meaning', 'hint')
 REF = '#/components/schemas/'
 CLI = 'python -m rtl8814au'
 NOTE = '<!-- Generated from %s by tools/api-manifest/docs.py --write; rule C6 of make check compares it. -->' % CATALOG
@@ -135,10 +135,9 @@ def op_table(cat):
 
 def error_table(cat):
     validate(cat)
-    out = ['| Code | Meaning | What to do | Retryable |', '|:---|:---|:---|:---|']
+    out = ['| Code | Meaning | What to do |', '|:---|:---|:---|']
     for name, v in cat['x-error-codes'].items():
-        out.append('| `%s` | %s | %s | %s |' % (name, cell(v['meaning']), cell(v['hint']),
-                                                  'yes' if v['retryable'] else 'no'))
+        out.append('| `%s` | %s | %s |' % (name, cell(v['meaning']), cell(v['hint'])))
     return '\n'.join(out) + '\n'
 
 
