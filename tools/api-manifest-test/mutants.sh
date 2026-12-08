@@ -124,6 +124,12 @@ mutant "a method loses an x- field" api/openrpc.json \
 mutant "a pending requirement the facts have caught up with" api/nl80211.json \
 	's/"monitor_flags_read": \[\]/"monitor_flags_read": ["FCSFAIL"]/' \
 	'monitor_flag FCSFAIL is stale'
+mutant "an Rtap key reads a radiotap field the driver does not write" api/openrpc.json \
+	's/"ampdu_ref": "ampdu_status"/"ampdu_ref": "tsft"/' \
+	'x-rtap ampdu_ref reads'
+mutant "a radiotap field no Rtap key reads" api/openrpc.json \
+	's/"rx_flags": "rx_flags"/"rx_flags": "flags"/' \
+	'the driver writes rx_flags and no Rtap key reads it'
 
 echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"

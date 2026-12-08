@@ -13,6 +13,10 @@
   driver sets, a monitor flag the driver reads, a counter, a parameter), or is
   listed in api/pending.json. A pending entry the facts now carry is stale and
   fails, so that file empties as the driver work lands.
+- api/openrpc.json's x-rtap names, for every key of the Rtap schema, the field
+  of api/radiotap.json it is read from ("header" for it_len, "per_chain" for
+  the per-chain words), and every field the driver writes is read by a key:
+  a new radiotap field in the facts fails until the catalog says where it goes.
 
 Returns (errors, pending entries in use) so the caller can print the latter.
 """
@@ -172,6 +176,35 @@ def check(cat, mp, facts, names, pending, lock):
     return errs, listed
 
 
+RTAP_SKIP = ('ext', 'namespace')
+
+
+def check_rtap(cat, radiotap):
+    """x-rtap against the Rtap schema's keys and the RX fields of api/radiotap.json, both ways."""
+    errs = []
+    xr = cat.get('x-rtap')
+    if not isinstance(xr, dict):
+        return ['openrpc.json: no x-rtap (Rtap key -> radiotap field)']
+    keys = set(cat.get('components', {}).get('schemas', {}).get('Rtap', {}).get('properties', {}))
+    fields = radiotap.get('rx', {}).get('fields', [])
+    common = set(f['field'] for f in fields if f.get('word') == 'common' and f['field'] not in RTAP_SKIP)
+    per_chain = any(f.get('word') == 'per_chain' for f in fields)
+    for k in sorted(keys - set(xr)):
+        errs.append('openrpc.json: Rtap key %s has no x-rtap field' % k)
+    for k in sorted(set(xr) - keys):
+        errs.append('openrpc.json: x-rtap %s is not a key of the Rtap schema' % k)
+    for k, f in sorted(xr.items()):
+        if f == 'header' or f in common or (f == 'per_chain' and per_chain):
+            continue
+        errs.append('openrpc.json: x-rtap %s reads %r, which api/radiotap.json does not write' % (k, f))
+    read = set(xr.values())
+    for f in sorted(common - read):
+        errs.append('api/radiotap.json: the driver writes %s and no Rtap key reads it (x-rtap)' % f)
+    if per_chain and 'per_chain' not in read:
+        errs.append('api/radiotap.json: the driver writes per_chain words and no Rtap key reads them (x-rtap)')
+    return errs
+
+
 def _load(root, rel):
     with open(os.path.join(root, rel), encoding='utf-8') as f:
         return json.load(f)
@@ -181,9 +214,11 @@ def main(argv=None):
     root = (argv or sys.argv[1:] or ['.'])[0]
     facts = {'nl80211': _load(root, 'api/nl80211.json'), 'counters': _load(root, 'api/counters.json'),
              'params': _load(root, 'api/params.json')}
-    errs, listed = check(_load(root, 'api/openrpc.json'), _load(root, 'api/nl80211.map.json'), facts,
+    cat = _load(root, 'api/openrpc.json')
+    errs, listed = check(cat, _load(root, 'api/nl80211.map.json'), facts,
                          _load(root, 'api/vendor/nl80211.names.json')['enums'], _load(root, 'api/pending.json'),
                          _load(root, 'api/api.lock')['api'])
+    errs += check_rtap(cat, _load(root, 'api/radiotap.json'))
     for e in errs:
         print(e)
     if errs:

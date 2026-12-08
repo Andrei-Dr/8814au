@@ -9,6 +9,10 @@
     "ok": "{ok: true, op, api: {sdk, driver}, result, changed (set ops), previous (set ops), warnings: []}",
     "error": "{ok: false, op, api, error: {code, errno, errno_name, extack, message, hint, retryable, transport}}"
   },
+  "x-rtap": {"it_len": "header", "flags": "flags", "fcs_included": "flags", "fcs_ok": "flags", "wep": "flags", "frag": "flags",
+             "freq": "channel", "band": "channel", "modulation": "channel", "rate_kbps": "rate", "mcs": "mcs", "vht": "vht",
+             "signal_dbm": "dbm_antsignal", "antenna": "antenna", "chains": "per_chain", "ampdu_ref": "ampdu_status",
+             "rx_flags": "rx_flags"},
   "x-error-codes": {
     "not_found": "the interface, adapter or name does not exist",
     "not_our_driver": "the interface or wiphy is not bound to this driver (module 8814au)",

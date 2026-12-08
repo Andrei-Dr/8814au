@@ -119,5 +119,56 @@ class Closure(unittest.TestCase):
         self.assertTrue(any('twice' in x for x in e), e)
 
 
+RADIOTAP = {'rx': {'fields': [
+    {'field': 'flags', 'word': 'common'}, {'field': 'channel', 'word': 'common'}, {'field': 'rate', 'word': 'common'},
+    {'field': 'ext', 'word': 'common'}, {'field': 'namespace', 'word': 'common'},
+    {'field': 'dbm_antsignal', 'word': 'per_chain'}]}}
+RTAP_CAT = {'x-rtap': {'it_len': 'header', 'flags': 'flags', 'fcs_ok': 'flags', 'freq': 'channel',
+                       'rate_kbps': 'rate', 'chains': 'per_chain'},
+            'components': {'schemas': {'Rtap': {'properties': {k: {} for k in
+                                                               ('it_len', 'flags', 'fcs_ok', 'freq', 'rate_kbps',
+                                                                'chains')}}}}}
+
+
+class RtapFields(unittest.TestCase):
+    """x-rtap maps every Rtap key to the radiotap field it is read from; both sides closed."""
+
+    def errs(self, cat=None, rt=None):
+        return closure.check_rtap(cat or RTAP_CAT, rt or RADIOTAP)
+
+    def test_good(self):
+        self.assertEqual(self.errs(), [])
+
+    def test_a_key_without_a_field(self):
+        cat = copy.deepcopy(RTAP_CAT)
+        cat['components']['schemas']['Rtap']['properties']['ampdu_ref'] = {}
+        self.assertTrue(any('ampdu_ref' in e for e in self.errs(cat)), self.errs(cat))
+
+    def test_a_mapping_without_a_key(self):
+        cat = copy.deepcopy(RTAP_CAT)
+        cat['x-rtap']['vht'] = 'vht'
+        self.assertTrue(any('vht' in e for e in self.errs(cat)))
+
+    def test_a_field_the_driver_does_not_write(self):
+        cat = copy.deepcopy(RTAP_CAT)
+        cat['x-rtap']['freq'] = 'tsft'
+        self.assertTrue(any('tsft' in e for e in self.errs(cat)))
+
+    def test_a_new_driver_field_no_key_reads(self):
+        rt = copy.deepcopy(RADIOTAP)
+        rt['rx']['fields'].append({'field': 'mcs', 'word': 'common'})
+        self.assertTrue(any('mcs' in e for e in self.errs(rt=rt)))
+
+    def test_per_chain_needs_per_chain_words(self):
+        rt = copy.deepcopy(RADIOTAP)
+        rt['rx']['fields'] = [f for f in rt['rx']['fields'] if f['word'] != 'per_chain']
+        self.assertTrue(any('per_chain' in e for e in self.errs(rt=rt)))
+
+    def test_no_x_rtap(self):
+        cat = copy.deepcopy(RTAP_CAT)
+        del cat['x-rtap']
+        self.assertTrue(self.errs(cat))
+
+
 if __name__ == '__main__':
     unittest.main()

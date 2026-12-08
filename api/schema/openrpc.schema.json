@@ -3,7 +3,7 @@
   "$id": "rtl8814au/api/openrpc.schema.json",
   "title": "api/openrpc.json: the op catalog, OpenRPC 1.3 with the x- fields of this API (hand-written). The subset of OpenRPC this catalog uses, made strict.",
   "type": "object",
-  "required": ["openrpc", "info", "methods", "components", "x-envelope", "x-error-codes"],
+  "required": ["openrpc", "info", "methods", "components", "x-envelope", "x-error-codes", "x-rtap"],
   "additionalProperties": false,
   "properties": {
     "openrpc": {"type": "string", "pattern": "^1\\.3\\.[0-9]+$"},
@@ -13,6 +13,8 @@
                      "description": {"type": "string"}}
     },
     "x-envelope": {"type": "object", "additionalProperties": {"type": "string"}},
+    "x-rtap": {"type": "object", "additionalProperties": {"type": "string"},
+               "description": "Rtap key -> the api/radiotap.json RX field it is read from (header, per_chain for the per-chain words)"},
     "x-error-codes": {
       "type": "object", "additionalProperties": false,
       "required": ["not_found", "not_our_driver", "permission", "unsupported", "invalid_argument", "busy", "no_device",
