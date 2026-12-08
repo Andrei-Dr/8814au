@@ -20,7 +20,7 @@ fail=0 total=0
 
 # every header the tests include and every source file "make wiring" reads
 scratch() {
-	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtw_rx_body.h "$inc"/rtw_rx_frame.h "$core"/rtw_wlan_util.c "$core"/rtw_recv.c "$core"/rtw_sta_mgt.c "$tmp"/ || exit 2
+	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtw_rx_body.h "$inc"/rtw_rx_frame.h "$inc"/rtw_rx_defrag.h "$inc"/rtw_rx_pn.h "$core"/rtw_wlan_util.c "$core"/rtw_recv.c "$core"/rtw_sta_mgt.c "$tmp"/ || exit 2
 }
 # a removed rule may leave a variable unused: warnings are not the point here
 passes() {
@@ -143,6 +143,72 @@ mutant "site: a protected management frame too short for its subtype decrypted" 
 	's/(\t\trtw_rx_drop\(&adapter->recvpriv, RTW_RX_DROP_MGMT_SHORT\);\n)\t\tgoto fail;\n/$1/'
 mutant "site: the body of a protected management frame taken by the wrong subtype" $R \
 	's/(pattrib->icv_len,\n\t\t\t\t   )subtype, &data_len\)\)/${1}WIFI_ACTION, \&data_len))/'
+
+D=rtw_rx_defrag.h
+mutant "defrag: fragment number not compared" $D \
+	's/return f->frag == tail->frag \+ 1\n\t\t&& /return /'
+mutant "defrag: a repeated fragment number taken" $D \
+	's/f->frag == tail->frag \+ 1/f->frag >= tail->frag/'
+mutant "defrag: sequence number not compared" $D \
+	's/\t\t&& f->seq == tail->seq\n//'
+mutant "defrag: protection not compared" $D \
+	's/\t\t&& f->privacy == tail->privacy\n//'
+mutant "defrag: cipher not compared" $D \
+	's/\t\t&& f->encrypt == tail->encrypt\n//'
+mutant "defrag: key not compared" $D \
+	's/\t\t&& f->key == tail->key\n//'
+mutant "defrag: packet numbers not compared" $D \
+	's/\t\t&& \(!tail->key \|\| rtw_rx_pn_frag_follows\(tail->ccmp, tail->pn, f->pn\)\)\n//'
+mutant "defrag: packet numbers compared as TKIP for CCMP" $D \
+	's/rtw_rx_pn_frag_follows\(tail->ccmp, /rtw_rx_pn_frag_follows(0, /'
+mutant "defrag: frame type not compared" $D \
+	's/\t\t&& f->ftype == tail->ftype\n//'
+mutant "defrag: transmitter not compared" $D \
+	's/\t\t&& memcmp\(f->ta, tail->ta, 6\) == 0\n//'
+mutant "defrag: transmitter compared in 5 bytes" $D \
+	's/memcmp\(f->ta, tail->ta, 6\)/memcmp(f->ta, tail->ta, 5)/'
+mutant "defrag: no timeout" $D \
+	's/\n\t\t&& ms <= RTW_RX_DEFRAG_TIMEOUT_MS;/;/'
+mutant "defrag: the timeout one millisecond short" $D \
+	's/ms <= RTW_RX_DEFRAG_TIMEOUT_MS/ms < RTW_RX_DEFRAG_TIMEOUT_MS/'
+mutant "defrag: the join takes any fragment number" $D \
+	's/return frag == curfrag && seq == msdu_seq;/return seq == msdu_seq;/'
+mutant "defrag: the join takes any sequence number" $D \
+	's/return frag == curfrag && seq == msdu_seq;/return frag == curfrag;/'
+mutant "defrag: the MSDU cap without the MIC" $D \
+	's/#define RTW_RX_DEFRAG_MAX_BODY\t\t\(2304 \+ 8\)/#define RTW_RX_DEFRAG_MAX_BODY\t\t2304/'
+mutant "defrag: the MSDU cap without the header" $D \
+	's/return hdrlen \+ iv_len \+ RTW_RX_DEFRAG_MAX_BODY;/return iv_len + RTW_RX_DEFRAG_MAX_BODY;/'
+mutant "defrag: no room check" $D \
+	's/if \(len > room \|\| have \+ len > max_len\)/if (have + len > max_len)/'
+mutant "defrag: no MSDU cap" $D \
+	's/if \(len > room \|\| have \+ len > max_len\)/if (len > room)/'
+mutant "defrag: the room one byte larger" $D \
+	's/if \(len > room \|\| /if (len > room + 1 || /'
+mutant "defrag: no packet number span check" $D \
+	's/\tif \(last - first > 0xffff\)\n\t\treturn 0;\n//'
+mutant "site: a fragment described without its transmitter" $R \
+	's/\tf->ta = h->attrib\.ta;\n/\tf->ta = (const u8 *)"\\0\\0\\0\\0\\0";\n/'
+mutant "site: a fragment described without its key" $R \
+	's/\tf->key = h->rx_key;\n/\tf->key = NULL;\n/'
+mutant "site: a fragment described without its cipher kind" $R \
+	's/\tf->ccmp = h->attrib\.encrypt == _AES_;\n/\tf->ccmp = 0;\n/'
+mutant "site: the queue takes a fragment without asking the rule" $R \
+	's/\treturn rtw_rx_frag_follows\(&tail, &f, rtw_get_passing_time_ms\(start\)\);/\treturn _TRUE;/'
+mutant "site: the clock not started at a first fragment" $R \
+	's/\t\tpsta->sta_recvpriv\.defrag_start = rtw_get_current_time\(\);\n//'
+mutant "site: a group-addressed fragment queued" $R \
+	's/\tif \(IS_MCAST\(pfhdr->attrib\.ra\)\) \{\n\t\trtw_rx_drop\(&padapter->recvpriv, RTW_RX_DROP_DEFRAG\);\n[^\n]*\n[^\n]*\n\t\}\n//'
+mutant "site: the join copies without the rule" $R \
+	's/\t\tif \(!rtw_rx_defrag_append\([^\n]*\n[^\n]*\n\t\t\tgoto drop;\n/\t\t_rtw_memcpy(pfhdr->rx_tail, pnfhdr->rx_data, pnfhdr->len);\n/'
+mutant "site: the join takes a first fragment of any number" $R \
+	's/\tif \(!rtw_rx_defrag_in_order\(curfragnum, pfhdr->attrib\.seq_num, pfhdr->attrib\.frag_num, pfhdr->attrib\.seq_num\)\)\n\t\tgoto drop;\n//'
+mutant "site: the join takes fragments out of order" $R \
+	's/\t\tif \(!rtw_rx_defrag_in_order\(curfragnum, [^\n]*\n\t\t\tgoto drop;\n//'
+mutant "site: the MSDU cap left out" $R \
+	's/\tmax_len = rtw_rx_defrag_max_len\(pfhdr->attrib\.hdrlen, pfhdr->attrib\.iv_len\);/\tmax_len = 0xffff;/'
+mutant "site: the packet number span not checked" $R \
+	's/\tif \(pfhdr->rx_key && !rtw_rx_defrag_pn_span\(pfhdr->attrib\.pn, last_pn, &pfhdr->attrib\.pn_span\)\)\n\t\tgoto drop;\n/\tpfhdr->attrib.pn_span = (u16)(last_pn - pfhdr->attrib.pn);\n/'
 
 echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"

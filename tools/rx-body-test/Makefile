@@ -21,8 +21,8 @@ WARN := -Wall -Wextra -Werror -Wshadow -Wno-missing-field-initializers
 # rxparse_host.h: the kernel types the RX parser headers use, in user space
 CFLAGS := -std=gnu11 -O1 -g -fno-omit-frame-pointer $(WARN) $(SAN) -iquote . -iquote $(INC) -iquote ../rx-parser-test
 
-SRCS := test_eapol.c test_tcp.c test_mic.c test_llc.c test_mgmt.c
-HDRS := t.h $(INC)/rtw_rx_body.h $(INC)/rtw_rx_frame.h
+SRCS := test_eapol.c test_tcp.c test_mic.c test_llc.c test_mgmt.c test_defrag.c
+HDRS := t.h $(INC)/rtw_rx_body.h $(INC)/rtw_rx_frame.h $(INC)/rtw_rx_defrag.h $(INC)/rtw_rx_pn.h
 OUT ?= rxbody_test
 
 .PHONY: check wiring mutants clean
@@ -54,7 +54,10 @@ $(OUT): main.c $(SRCS) $(HDRS)
 # validate_mgmt_protect() takes the body of a protected management frame
 # from rtw_rx_mgmt_prot_body() over the frame's own length and subtype, and
 # drops a frame it refuses before it reads the key index or decrypts.
-wiring: $(CORE)/rtw_wlan_util.c $(CORE)/rtw_recv.c $(CORE)/rtw_sta_mgt.c
+#
+# The reassembly goes by include/rtw_rx_defrag.h (defrag_sites.awk).
+wiring: $(CORE)/rtw_wlan_util.c $(CORE)/rtw_recv.c $(CORE)/rtw_sta_mgt.c defrag_sites.awk
+	@awk -f defrag_sites.awk $(CORE)/rtw_recv.c
 	@awk '/^void parsing_eapol_packet\(/ { p = 1 } \
 	     p && /^\tswitch \(rtw_eapol_kind\(key_payload, len\)\) \{$$/ { s = 1 } \
 	     p && /^\tcase RTW_EAPOL_/ { c = $$2 } \

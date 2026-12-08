@@ -70,5 +70,6 @@ void test_tcp(unsigned long iters, u64 seed);
 void test_mic(unsigned long iters, u64 seed);
 void test_llc(unsigned long iters, u64 seed);
 void test_mgmt(unsigned long iters, u64 seed);
+void test_defrag(unsigned long iters, u64 seed);
 
 #endif /* __RXBODY_T_H__ */

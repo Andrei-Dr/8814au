@@ -17,6 +17,7 @@ int main(int argc, char **argv)
 	test_mic(iters, seed);
 	test_llc(iters, seed);
 	test_mgmt(iters, seed);
+	test_defrag(iters, seed);
 
 	printf("%lu checks, %lu failures (%lu random rounds, seed %llu)\n",
 		t_checks, t_failures, iters, (unsigned long long)seed);
