@@ -3,7 +3,8 @@
  * Where the TCP header of a received Ethernet frame starts
  * (include/rtw_rx_body.h, rtw_rx_ipv4_tcp_off()), for the session tracker:
  * only in a frame that holds the IP header its IHL gives and the TCP header
- * behind it, of IP version 4 and not a later fragment of a datagram; run on
+ * behind it, of IP version 4 and not a later fragment of a datagram, whose
+ * total length covers both headers and ends inside the frame; run on
  * buffers of exactly the frame's length.
  */
 #include "t.h"
@@ -11,7 +12,8 @@
 
 /*
  * Ethernet, IPv4 with ihl words of header, TCP with 20 bytes of header and
- * pay bytes of payload; an unfragmented datagram (Don't Fragment set)
+ * pay bytes of payload; an unfragmented datagram (Don't Fragment set) whose
+ * total length is all of it
  */
 static u32 tcp_frame(u8 *f, u16 ethertype, u8 proto, u8 ihl, u32 pay)
 {
@@ -22,6 +24,8 @@ static u32 tcp_frame(u8 *f, u16 ethertype, u8 proto, u8 ihl, u32 pay)
 	f[12] = (u8)(ethertype >> 8);
 	f[13] = (u8)ethertype;
 	f[14] = (u8)(0x40 | ihl);
+	f[14 + 2] = (u8)((iplen + 20 + pay) >> 8);
+	f[14 + 3] = (u8)(iplen + 20 + pay);
 	f[14 + 6] = 0x40;
 	f[14 + 7] = 0;
 	f[14 + 9] = proto;
@@ -48,16 +52,53 @@ static void test_tcp_fixed(void)
 	u32 len, cut, v;
 	u8 ihl;
 
-	/* every header length, cut to every length: found from the length that holds both headers on */
+	/*
+	 * every header length, cut to every length: a datagram is found only in
+	 * a frame that holds all of it; one whose total length is just the two
+	 * headers (the rest of the frame is padding) from the length that holds
+	 * both on
+	 */
 	for (ihl = 5; ihl <= 15; ihl++) {
 		len = tcp_frame(f, 0x0800, 6, ihl, 8);
 		for (cut = 0; cut <= len; cut++) {
 			u32 off = off_of(f, cut);
 
+			CHECK(off == (cut == len ? 14 + ihl * 4u : 0), "IHL %u, datagram cut to %u of %u bytes: TCP header at %u",
+			      ihl, cut, len, off);
+		}
+		f[14 + 2] = 0;
+		f[14 + 3] = (u8)(ihl * 4u + 20);
+		for (cut = 0; cut <= len; cut++) {
+			u32 off = off_of(f, cut);
+
 			CHECK(off == (cut >= 14 + ihl * 4u + 20 ? 14 + ihl * 4u : 0),
-			      "IHL %u cut to %u bytes: TCP header at %u", ihl, cut, off);
+			      "IHL %u, headers alone in a frame of %u bytes: TCP header at %u", ihl, cut, off);
 		}
 	}
+
+	/*
+	 * every total length against a frame of a 20-byte IP header, a TCP
+	 * header and 8 bytes: found from the two headers up to the frame's end
+	 * (a tiny first fragment, RFC 1858, has no TCP header to read; bytes
+	 * behind the datagram are not its own)
+	 */
+	for (v = 0; v < 0x10000; v++) {
+		len = tcp_frame(f, 0x0800, 6, 5, 8);
+		f[14 + 2] = (u8)(v >> 8);
+		f[14 + 3] = (u8)v;
+		CHECK(off_of(f, len) == (v >= 20 + 20 && 14 + v <= len ? 14 + 20u : 0),
+		      "total length %u in a frame of %u bytes: TCP header found wrong", v, len);
+	}
+	len = tcp_frame(f, 0x0800, 6, 6, 8);
+	f[14 + 2] = 0;
+	f[14 + 3] = 24 + 19;
+	CHECK(off_of(f, len) == 0, "a datagram one byte short of its TCP header read as TCP");
+	f[14 + 3] = 24 + 20;
+	CHECK(off_of(f, len) == 14 + 24, "a datagram of exactly its two headers refused");
+	f[14 + 3] = (u8)(len - 14 + 1);
+	CHECK(off_of(f, len) == 0, "a datagram longer than its frame read as TCP");
+	f[14 + 3] = (u8)(len - 14);
+	CHECK(off_of(f, len) == 14 + 24, "a datagram that ends with its frame refused");
 
 	/* not IPv4, not TCP: nothing, at any length */
 	len = tcp_frame(f, 0x86dd, 6, 5, 8);
@@ -118,14 +159,15 @@ static void test_tcp_fixed(void)
 /* the rule written out once more */
 static u32 ref_off(const u8 *f, u32 len)
 {
-	u32 ihl;
+	u32 ihl, tot;
 
 	if (len < 34 || ((f[12] << 8) | f[13]) != 0x0800 || f[23] != 6)
 		return 0;
 	if (f[14] >> 4 != 4 || (((f[20] << 8) | f[21]) & 0x1fff) != 0)
 		return 0;
 	ihl = (f[14] & 15) * 4u;
-	return ihl >= 20 && len >= 14 + ihl + 20 ? 14 + ihl : 0;
+	tot = (f[16] << 8) | f[17];
+	return ihl >= 20 && tot >= ihl + 20 && 14 + tot <= len ? 14 + ihl : 0;
 }
 
 static void test_tcp_random(unsigned long iters, struct t_rng *r)
@@ -149,6 +191,13 @@ static void test_tcp_random(unsigned long iters, struct t_rng *r)
 				f[20] &= 0xe0;
 				if (t_below(r, 4))
 					f[21] = 0;
+			}
+			if (t_below(r, 4)) {
+				/* the frame's own length, a few bytes less (padding), or one more */
+				u32 tot = len - 14 - t_below(r, 4) + (t_below(r, 8) == 0);
+
+				f[16] = (u8)(tot >> 8);
+				f[17] = (u8)tot;
 			}
 		}
 		CHECK(off_of(f, len) == ref_off(f, len), "random frame of %u bytes: TCP header found wrong", len);

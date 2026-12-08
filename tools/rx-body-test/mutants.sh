@@ -92,8 +92,18 @@ mutant "tcp: any EtherType taken for IPv4" $B \
 	's/ \|\| eth\[12\] != 0x08 \|\| eth\[13\] != 0x00\)/)/'
 mutant "tcp: any IP protocol taken for TCP" $B \
 	's/\tif \(ip\[9\] != 6\)\n\t\treturn 0;\n//'
-mutant "tcp: no length check for the TCP header" $B \
-	's/\tif \(len < RTW_BODY_ETH_HLEN \+ ihl \+ RTW_BODY_TCP_HLEN\)\n\t\treturn 0;\n//'
+mutant "tcp: no check of the total length" $B \
+	's/\tif \(tot_len < ihl \+ RTW_BODY_TCP_HLEN \|\| RTW_BODY_ETH_HLEN \+ tot_len > len\)\n\t\treturn 0;\n//'
+mutant "tcp: a datagram shorter than its two headers taken" $B \
+	's/tot_len < ihl \+ RTW_BODY_TCP_HLEN \|\| //'
+mutant "tcp: the TCP header not counted in the total length" $B \
+	's/tot_len < ihl \+ RTW_BODY_TCP_HLEN/tot_len < ihl/'
+mutant "tcp: a datagram longer than its frame taken" $B \
+	's/ \|\| RTW_BODY_ETH_HLEN \+ tot_len > len\)/)/'
+mutant "tcp: the Ethernet header not counted against the frame" $B \
+	's/RTW_BODY_ETH_HLEN \+ tot_len > len/tot_len > len/'
+mutant "tcp: the total length read in the wrong byte order" $B \
+	's/tot_len = \(\(u32\)ip\[2\] << 8\) \| ip\[3\];/tot_len = ((u32)ip[3] << 8) | ip[2];/'
 mutant "tcp: an IHL below 5 taken for an IP header" $B \
 	's/\tif \(ihl < RTW_BODY_IPV4_HLEN\)\n\t\treturn 0;\n//'
 mutant "tcp: any IP version taken for 4" $B \

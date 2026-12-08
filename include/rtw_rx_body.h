@@ -98,7 +98,7 @@ static inline enum rtw_eapol_kind rtw_eapol_kind(const u8 *p, u32 len)
 static inline u32 rtw_rx_ipv4_tcp_off(const u8 *eth, u32 len)
 {
 	const u8 *ip = eth + RTW_BODY_ETH_HLEN;
-	u32 ihl;
+	u32 ihl, tot_len;
 
 	if (len < RTW_BODY_ETH_HLEN + RTW_BODY_IPV4_HLEN || eth[12] != 0x08 || eth[13] != 0x00)
 		return 0;
@@ -112,7 +112,14 @@ static inline u32 rtw_rx_ipv4_tcp_off(const u8 *eth, u32 len)
 	ihl = (u32)(ip[0] & 0x0f) * 4;
 	if (ihl < RTW_BODY_IPV4_HLEN)
 		return 0;
-	if (len < RTW_BODY_ETH_HLEN + ihl + RTW_BODY_TCP_HLEN)
+	/*
+	 * The datagram (its total length) holds both headers, and the frame
+	 * holds the datagram: what follows it in the frame (Ethernet padding, a
+	 * trailer) is no part of it, and a first fragment too short for the TCP
+	 * header has none to read. This also keeps the TCP header in the frame.
+	 */
+	tot_len = ((u32)ip[2] << 8) | ip[3];
+	if (tot_len < ihl + RTW_BODY_TCP_HLEN || RTW_BODY_ETH_HLEN + tot_len > len)
 		return 0;
 	return RTW_BODY_ETH_HLEN + ihl;
 }
