@@ -96,5 +96,40 @@ class Tree(unittest.TestCase):
         self.assertTrue(any('api/a.json: not JSON' in x for x in e), e)
 
 
+class CatalogExamples(unittest.TestCase):
+    """A method may carry OpenRPC example pairings: {name, params: [{name, value}], result: {name, value}}."""
+    ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'api')
+
+    def setUp(self):
+        import copy
+        import json
+        with open(os.path.join(self.ROOT, 'schema', 'openrpc.schema.json')) as f:
+            self.schema = json.load(f)
+        with open(os.path.join(self.ROOT, 'openrpc.json')) as f:
+            self.cat = json.load(f)
+        self.copy = copy.deepcopy
+
+    def with_examples(self, examples):
+        cat = self.copy(self.cat)
+        cat['methods'][0]['examples'] = examples
+        return schema.validate(cat, self.schema)
+
+    def test_a_pairing_is_accepted(self):
+        self.assertEqual(self.with_examples([
+            {'name': 'the first wiphy', 'summary': 's', 'description': 'd',
+             'params': [{'name': 'ifname', 'value': 'wlan1'}],
+             'result': {'name': 'identity', 'value': {'any': ['json', 1, None]}}},
+            {'name': 'no params, no result', 'params': []}]), [])
+
+    def test_a_pairing_needs_a_name_and_params(self):
+        self.assertNotEqual(self.with_examples([{'params': []}]), [])
+        self.assertNotEqual(self.with_examples([{'name': 'x'}]), [])
+
+    def test_unknown_keys_fail(self):
+        self.assertNotEqual(self.with_examples([{'name': 'x', 'params': [], 'args': {}}]), [])
+        self.assertNotEqual(self.with_examples([{'name': 'x', 'params': [{'name': 'a', 'value': 1, 'x': 2}]}]), [])
+        self.assertNotEqual(self.with_examples([{'name': 'x', 'params': [], 'result': {'value': 1}}]), [])
+
+
 if __name__ == '__main__':
     unittest.main()
