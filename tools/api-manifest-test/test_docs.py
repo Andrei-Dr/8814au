@@ -148,6 +148,39 @@ class Splice(unittest.TestCase):
             docs.splice(AGENTS + '<!-- ops:begin -->\n<!-- ops:end -->\n', 'ops', 'x\n')
 
 
+class HandWrittenCalls(unittest.TestCase):
+    def problems(self, text):
+        return docs.call_problems(CATALOG, 'x.md', text)
+
+    def test_good_cli_and_python_calls_pass(self):
+        self.assertEqual(self.problems(
+            "python -m rtl8814au iface.info --args '{\"ifname\": \"wlan1\"}'\n"
+            'r = rtl8814au.call("iface.info", {"ifname": "wlan1"})\n'
+            'python -m rtl8814au ops --available\n'), [])
+
+    def test_unknown_op(self):
+        p = self.problems("python -m rtl8814au iface.inf0 --args '{\"ifname\": \"wlan1\"}'\n")
+        self.assertEqual(len(p), 1)
+        self.assertIn('x.md:1', p[0])
+        self.assertIn('iface.inf0', p[0])
+
+    def test_unknown_parameter(self):
+        p = self.problems("python -m rtl8814au iface.info --args '{\"ifname\": \"wlan1\", \"type\": 1}'\n")
+        self.assertIn('type', p[0])
+
+    def test_missing_required_parameter(self):
+        p = self.problems('python -m rtl8814au iface.info\n')
+        self.assertIn('ifname', p[0])
+
+    def test_value_against_its_schema(self):
+        p = self.problems('x = rtl8814au.call("iface.info", {"ifname": "WLAN 1"})\n')
+        self.assertIn('pattern', p[0])
+
+    def test_args_that_are_not_json(self):
+        p = self.problems("python -m rtl8814au iface.info --args '{ifname: wlan1}'\n")
+        self.assertIn('JSON', p[0])
+
+
 class WriteCheck(unittest.TestCase):
     def setUp(self):
         self.root = tempfile.mkdtemp()
@@ -180,6 +213,13 @@ class WriteCheck(unittest.TestCase):
             text = f.read()
         with open(p, 'w') as f:
             f.write(text.replace('| `iface.info`', '| `iface.inf0`'))
+        self.assertEqual(self.run_main('--check'), 1)
+
+    def test_wrong_call_in_a_guide_fails_check(self):
+        self.run_main('--write')
+        os.makedirs(os.path.join(self.root, 'docs', 'sdk'))
+        with open(os.path.join(self.root, 'docs', 'sdk', 'guide.md'), 'w') as f:
+            f.write("python -m rtl8814au iface.info --args '{\"ifname\": \"wlan1\", \"bogus\": 1}'\n")
         self.assertEqual(self.run_main('--check'), 1)
 
     def test_prose_edit_outside_blocks_keeps_check_green(self):

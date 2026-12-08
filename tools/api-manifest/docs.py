@@ -8,7 +8,11 @@
                                  what the catalog makes now (rule C6)
 
 A generated block of AGENTS.md sits between `<!-- NAME:begin -->` and `<!-- NAME:end -->`;
-the prose around the blocks is hand-written and never touched. The catalog is read
+the prose around the blocks is hand-written and never touched, but every op call
+written in it (a `python -m rtl8814au <op> --args '<json>'` line or an
+`rtl8814au.call("<op>", {...})`), in AGENTS.md, README.md, python/README.md and
+docs/sdk/*.md, must name an op of the catalog with parameters that its schemas
+accept; both modes fail on one that does not. The catalog is read
 strictly: a method key, safety class, privilege, error name or $ref this generator does
 not know is an error, so a catalog change cannot reach the docs half-rendered.
 """
@@ -17,6 +21,9 @@ import json
 import os
 import re
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import schema  # noqa: E402
 
 CATALOG = 'api/openrpc.json'
 API_MD = 'docs/API.md'
@@ -193,6 +200,58 @@ def api_md(cat):
 
 
 BLOCKS = (('ops', op_table), ('errors', error_table))
+CLI_CALL = re.compile(r"python -m rtl8814au (\w+\.[\w.]+)((?: --(?!args )[a-z-]+)*)(?: --args '([^']*)')?")
+PY_CALL = re.compile(r'rtl8814au\.call\("([^"]+)"(?:, (\{[^{}]*\}))?')
+GUIDES = (AGENTS_MD, 'README.md', 'python/README.md', 'docs/sdk')
+
+
+def param_problems(cat, op, args):
+    """What is wrong with calling OP with ARGS (a dict), by the catalog's params."""
+    m = dict((x['name'], x) for x in cat['methods']).get(op)
+    if m is None:
+        return ['%s is not an op of the catalog' % op]
+    params = dict((p['name'], p) for p in m['params'])
+    out = ['%s: unknown parameter %s' % (op, k) for k in sorted(set(args) - set(params))]
+    out += ['%s: required parameter %s missing' % (op, p['name'])
+            for p in m['params'] if p.get('required') and p['name'] not in args]
+    defs = json.loads(json.dumps(cat.get('components', {}).get('schemas', {})).replace(REF, '#/definitions/'))
+    for k in sorted(set(args) & set(params)):
+        s = json.loads(json.dumps(params[k].get('schema', {})).replace(REF, '#/definitions/'))
+        s['definitions'] = defs
+        try:
+            out += ['%s: %s' % (op, e.replace('$', k, 1)) for e in schema.validate(args[k], s)]
+        except schema.SchemaError as e:
+            out.append('%s: the schema of %s cannot be checked: %s' % (op, k, e))
+    return out
+
+
+def call_problems(cat, rel, text):
+    """Every op call written in TEXT (CLI lines and rtl8814au.call) checked against the catalog."""
+    out = []
+    for n, line in enumerate(text.splitlines(), 1):
+        found = [(m.group(1), m.group(3)) for m in CLI_CALL.finditer(line)]
+        found += [(m.group(1), m.group(2)) for m in PY_CALL.finditer(line)]
+        for op, raw in found:
+            try:
+                args = json.loads(raw) if raw else {}
+            except ValueError as e:
+                out.append('%s:%d: %s: the arguments are not JSON (%s)' % (rel, n, op, e))
+                continue
+            out += ['%s:%d: %s' % (rel, n, p) for p in param_problems(cat, op, args)]
+    return out
+
+
+def guide_texts(root):
+    """(relative path, text) of every hand-written file whose calls are checked."""
+    out = []
+    for rel in GUIDES:
+        path = os.path.join(root, rel)
+        names = [os.path.join(rel, f) for f in sorted(os.listdir(path)) if f.endswith('.md')] \
+            if os.path.isdir(path) else ([rel] if os.path.isfile(path) else [])
+        for r in names:
+            with open(os.path.join(root, r), encoding='utf-8') as f:
+                out.append((r, f.read()))
+    return out
 
 
 def splice(text, name, body):
@@ -213,7 +272,10 @@ def outputs(root):
         agents = f.read()
     for name, render in BLOCKS:
         agents = splice(agents, name, NOTE + '\n\n' + render(cat))
-    return [(API_MD, api_md(cat)), (AGENTS_MD, agents)]
+    problems = []
+    for rel, text in guide_texts(root):
+        problems += call_problems(cat, rel, text)
+    return [(API_MD, api_md(cat)), (AGENTS_MD, agents)], problems
 
 
 def main(argv=None):
@@ -225,11 +287,14 @@ def main(argv=None):
     a = ap.parse_args(argv)
     root = os.path.abspath(a.root)
     try:
-        outs = outputs(root)
+        outs, problems = outputs(root)
     except (OSError, ValueError, DocsError) as e:
         print('api-docs: %s' % e)
         return 1
     bad = 0
+    for p in problems:
+        print('call: %s' % p)
+        bad = 1
     for rel, text in outs:
         path = os.path.join(root, rel)
         if a.write:
