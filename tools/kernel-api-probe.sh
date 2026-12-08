@@ -12,11 +12,25 @@
 # Prints 0 for a header that does not exist, so callers keep their version-based fallback by not probing.
 # fn-args and fn-has skip comment lines: kernel-doc text such as " *	the cfg80211_new_sta() calls" names a
 # function before its declaration does.
+# op-has reads the member only inside the ops structure the header defines for the driver (struct cfg80211_ops
+# in cfg80211.h, struct net_device_ops in netdevice.h), so a same-named function pointer of another structure,
+# placed ahead of it, cannot answer. Any other header gets a message on stderr, a 0 on stdout (so a Makefile
+# caller still defines its macro and keeps the fallback, rather than an empty -DRTW_X= that breaks "#if RTW_X")
+# and exit status 2: add its structure here first.
 mode=$1 hdr=$2
 [ -f "$hdr" ] || { echo 0; exit 0; }
 case $mode in
 op-has)
-	awk -v op="$3" '!f && index($0, "(*" op ")(") { f = 1 } f { print; if ($0 ~ /;/) exit }' "$hdr" |
+	case ${hdr##*/} in
+	cfg80211.h) st=cfg80211_ops ;;
+	netdevice.h) st=net_device_ops ;;
+	*) echo "$0: op-has: no ops structure known for $hdr" >&2; echo 0; exit 2 ;;
+	esac
+	awk -v st="$st" -v op="$3" '
+		!s && $0 ~ "^struct " st " \\{" { s = 1; next }
+		s && !f && $0 ~ /^\};/ { exit }
+		s && !f && index($0, "(*" op ")(") { f = 1 }
+		f { print; if ($0 ~ /;/) exit }' "$hdr" |
 		grep -q -- "$4" && echo 1 || echo 0 ;;
 fn-args)
 	awk -v fn="$3" '

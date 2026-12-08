@@ -333,9 +333,11 @@ static inline u32 napi_skb_frame_len(const _pkt *pskb)
  * netif_receive_skb() and napi_gro_receive() run the stack on the frame
  * at once (packet sockets first), so what they return is the verdict of
  * whoever handled it, a protocol that had no use for the frame included,
- * and since Linux 5.12 the GRO path returns none. A frame the core itself
- * gives up there (no handler) it counts in rx_dropped on top of this, as
- * the interface statistics define it: received, then dropped by the host.
+ * and since Linux 5.12 the GRO path has no drop result at all: GRO_DROP is
+ * gone, and what napi_gro_receive() still returns (merged, held, passed
+ * up) says nothing about a drop. A frame the core itself gives up there
+ * (no handler) it counts in rx_dropped on top of this, as the interface
+ * statistics define it: received, then dropped by the host.
  */
 static u8 napi_deliver(_adapter *padapter, _pkt *pskb)
 {

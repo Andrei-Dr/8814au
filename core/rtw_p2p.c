@@ -37,17 +37,34 @@ int is_any_client_associated(_adapter *padapter)
 }
 
 /*
+ * A group owner that leaves clients out of Group Info stops advertising
+ * them, which shows up only as a discovery failure on the peer's side. One
+ * warning line per 5 s at most: the attribute is built for every probe
+ * response.
+ */
+static void go_log_group_info_left_out(_adapter *padapter, u32 left_out)
+{
+#ifdef CONFIG_RTW_DEBUG
+	static DEFINE_RATELIMIT_STATE(rs, 5 * HZ, 1);
+
+	if (_DRV_WARNING_ <= rtw_drv_log_level && __ratelimit(&rs))
+		RTW_WARN(FUNC_ADPT_FMT" Group Info left out %u client(s): no room in the element, or a descriptor over 255 bytes\n",
+			 FUNC_ADPT_ARG(padapter), left_out);
+#endif
+}
+
+/*
  * The Group Info attribute at pbuf, which has room bytes: one descriptor
  * per associated Wi-Fi Direct client, as many whole ones as fit there (a
- * client whose descriptor does not fit is left out). Returns the bytes
- * written, 0 when no client is listed.
+ * client whose descriptor does not fit is left out, and logged). Returns
+ * the bytes written, 0 when no client is listed.
  */
 static u32 go_add_group_info_attr(struct wifidirect_info *pwdinfo, u8 *pbuf, u32 room)
 {
 	_irqL irqL;
 	_list	*phead, *plist;
 	u32 len = 0;
-	u32 attr_len = 0, n;
+	u32 attr_len = 0, n, left_out = 0;
 	u8 *pdata_attr;
 	struct sta_info *psta = NULL;
 	_adapter *padapter = pwdinfo->padapter;
@@ -97,9 +114,14 @@ static u32 go_add_group_info_attr(struct wifidirect_info *pwdinfo, u8 *pbuf, u32
 		desc.name = psta->dev_name;
 
 		n = rtw_p2p_put_client_desc(pdata_attr + attr_len, room - attr_len, &desc);
+		if (!n)
+			left_out++;
 		attr_len += n;
 	}
 	_exit_critical_bh(&pstapriv->asoc_list_lock, &irqL);
+
+	if (left_out)
+		go_log_group_info_left_out(padapter, left_out);
 
 	if (attr_len > 0)
 		len = rtw_set_p2p_attr_content(pbuf, P2P_ATTR_GROUP_INFO, attr_len, pdata_attr);

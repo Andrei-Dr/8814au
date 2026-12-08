@@ -34,7 +34,15 @@ int	rtl8814au_init_recv_priv(_adapter *padapter)
 void rtl8814au_free_recv_priv(_adapter *padapter)
 {
 #ifdef CONFIG_RTW_RX_AGG_ADAPTIVE
-	/* set up in rtl8814au_init_recv_priv(), which an early init failure skips */
+	/*
+	 * Set up in rtl8814au_init_recv_priv(). The primary adapter is zeroed
+	 * at allocation, so when its init fails before that call, func is NULL
+	 * and there is nothing to cancel. The guard does not cover a virtual
+	 * adapter: it starts as a byte copy of the primary
+	 * (rtw_drv_add_vir_if()), and when its own init fails before
+	 * _rtw_init_recv_priv(), the recv_priv it frees still names the
+	 * primary as its adapter, so this runs on the primary itself.
+	 */
 	if (padapter->recvpriv.rx_agg.burst_work.func)
 		_cancel_workitem_sync(&padapter->recvpriv.rx_agg.burst_work);
 #endif

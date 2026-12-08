@@ -82,9 +82,11 @@
 
 
 /*
- * 7.1 hid the flexible arrays of struct pppoe_hdr (tag[]) and struct pppoe_tag
- * (tag_data[]) from kernel code. Both structs are packed, so the tags start
- * right after the header and a tag's data right after the tag header.
+ * The flexible arrays of struct pppoe_hdr (tag[]) and struct pppoe_tag
+ * (tag_data[]) are hidden from kernel code by 7.2: the 7.2 and 7.3 headers
+ * hide them, and no 7.1 tree was checked. Both structs are packed, so the
+ * tags start right after the header and a tag's data right after the tag
+ * header.
  */
 static inline unsigned char *rtw_pppoe_tags(struct pppoe_hdr *ph)
 {
