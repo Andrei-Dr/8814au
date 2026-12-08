@@ -3691,8 +3691,9 @@ static void rtw_mon_txq_wake(struct xmit_priv *pxmitpriv)
 
 /*
  * A management buffer or frame came back, or a frame joined the ones that
- * wait: start the xmit tasklet for them (rtw_mon_pend_drain()) when a stopped
- * queue would have been woken, or to drop them with transmission off. One
+ * wait: start the xmit tasklet for them (rtw_mon_pend_drain()) when the pool
+ * has room for a batch (rtw_mon_txq_take()), or to drop them with
+ * transmission off. One
  * byte read when no frame waits. The barrier pairs with the one in the other
  * caller: the free that makes room sees the frame, or the frame's entry sees
  * the room.

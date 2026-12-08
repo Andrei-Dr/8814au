@@ -70,11 +70,11 @@ mutant "shared transfers add nothing to the backlog" \
 	's/return tail > one \? tail - one : 0;/return 0;/'
 mutant "backlog one byte past its bound" \
 	's/return over >= free \* one;/return over > free * one;/'
-mutant "queue wakes one buffer early" \
+mutant "waiting frames taken one buffer early" \
 	's/return free >= wake && over <= \(free - wake\) \* one;/return free + 1 >= wake \&\& over <= (free - wake) * one;/'
-mutant "queue wakes at the bound" \
+mutant "waiting frames taken at the bound" \
 	's/over <= \(free - wake\) \* one;/over <= free * one;/'
-mutant "queue wakes one byte late" \
+mutant "waiting frames taken one byte late" \
 	's/over <= \(free - wake\) \* one;/over < (free - wake) * one;/'
 mutant "frame passes the frames that wait" \
 	's/static inline bool rtw_mgnt_agg_pend\(bool active, bool full\)\n\{\n\treturn active \|\| full;/static inline bool rtw_mgnt_agg_pend(bool active, bool full)\n{\n\treturn full;/'
@@ -110,9 +110,9 @@ mutant "kept transfer sent at once as stranded" \
 	's/return open == RTW_MON_AGG_INFLIGHT && !inflight;/return !inflight;/'
 mutant "transfer behind transfers in flight sent at once" \
 	's/return open == RTW_MON_AGG_INFLIGHT && !inflight;/return open == RTW_MON_AGG_INFLIGHT;/'
-mutant "stopped queue waits for room with nothing in flight" \
+mutant "waiting frames wait for room with nothing in flight" \
 	's/return room \|\| \(!inflight && !full\);/return room;/'
-mutant "stopped queue woken by every buffer that comes back" \
+mutant "waiting frames taken at every buffer that comes back" \
 	's/return room \|\| \(!inflight && !full\);/return room || !full;/'
 mutant "full backlog taken for room with nothing in flight" \
 	's/return room \|\| \(!inflight && !full\);/return room || !inflight;/'

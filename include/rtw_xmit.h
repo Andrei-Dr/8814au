@@ -145,10 +145,9 @@ extern unsigned int rtw_inject_hold_us;
 #endif
 
 /*
- * A monitor queue that stopped for want of management xmit buffers or frames
- * is woken once this many of each are free again. Waking it for every
- * buffer a transfer returns runs the stack's transmit softirq, and the stop
- * that follows, once per injected frame.
+ * Injected frames that wait for management xmit buffers or frames are taken
+ * again once this many of each are free. Taking them for every buffer a
+ * transfer returns runs the xmit tasklet once per injected frame.
  */
 #define RTW_MON_TXQ_WAKE_FREE	(NR_XMIT_EXTBUFF >= 4 ? NR_XMIT_EXTBUFF / 4 : 1)
 

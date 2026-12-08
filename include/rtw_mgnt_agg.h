@@ -102,14 +102,15 @@ static inline bool rtw_mgnt_agg_layout_add(struct rtw_mgnt_agg_layout *l, u32 de
 }
 
 /*
- * The backlog of a sender that offers more than the air takes. The driver
- * has no queue of its own for injected frames: what it holds is what the
- * management buffers out of the pool hold, and the netdev queue stops when
- * they hold enough. A buffer used to hold one frame's room at most (@one
- * bytes), so the pool of @nr buffers was the bound: nr * one bytes. A shared
- * transfer can hold several times that. The bound stays where it was, in
- * bytes: every buffer out of the pool counts as @one, and a shared transfer
- * adds what it holds beyond that (rtw_mgnt_agg_over()).
+ * The backlog of a sender that offers more than the air takes: what the
+ * management buffers out of the pool hold. Frames are placed in them only
+ * below a bound; the ones that arrive beyond it wait in the driver, each
+ * still its sender's (xmit_priv.mon_pend, below). A buffer used to hold one
+ * frame's room at most (@one bytes), so the pool of @nr buffers was the
+ * bound: nr * one bytes. A shared transfer can hold several times that. The
+ * bound stays where it was, in bytes: every buffer out of the pool counts as
+ * @one, and a shared transfer adds what it holds beyond that
+ * (rtw_mgnt_agg_over()).
  */
 
 /* bytes a transfer of @tail bytes holds beyond one frame's room */
@@ -119,7 +120,7 @@ static inline u32 rtw_mgnt_agg_over(u32 tail, u32 one)
 }
 
 /*
- * rtw_mgnt_agg_backlog_full - stop taking frames?
+ * rtw_mgnt_agg_backlog_full - place no more frames?
  * @free: buffers in the pool
  * @over: sum of rtw_mgnt_agg_over() of the buffers out of the pool
  *
@@ -133,8 +134,8 @@ static inline bool rtw_mgnt_agg_backlog_full(u32 free, u32 over, u32 one)
 }
 
 /*
- * rtw_mgnt_agg_backlog_room - take frames again?
- * @wake: free buffers a stopped queue waits for
+ * rtw_mgnt_agg_backlog_room - place frames again?
+ * @wake: free buffers the frames that wait are held back for
  *
  * True when the backlog is @wake buffers' room below the bound. With
  * nothing shared this is @wake free buffers.
@@ -145,17 +146,17 @@ static inline bool rtw_mgnt_agg_backlog_room(u32 free, u32 over, u32 one, u32 wa
 }
 
 /*
- * rtw_mgnt_agg_backlog_take - does a stopped queue take frames again?
+ * rtw_mgnt_agg_backlog_take - are the frames that wait placed again?
  * @room: rtw_mgnt_agg_backlog_room(), and as many free frames
  * @full: rtw_mgnt_agg_backlog_full(), or no free frame
  * @inflight: management transfers on the bus
  *
- * With room, and that is what the queue waits for while transfers are on
- * the bus: each brings a buffer back, and the queue is woken once for a
- * batch of them instead of once for each. With none on the bus nothing is
- * on its way: the buffers out of the pool are kept by somebody, for as long
- * as they like. Then whatever room there is is used, and only a backlog
- * that is full waits, for the buffer whose return ends that.
+ * With room, and that is what they wait for while transfers are on the
+ * bus: each brings a buffer back, and the frames are taken once for a batch
+ * of buffers instead of once for each. With none on the bus nothing is on
+ * its way: the buffers out of the pool are kept by somebody, for as long as
+ * they like. Then whatever room there is is used, and only a backlog that
+ * is full waits, for the buffer whose return ends that.
  */
 static inline bool rtw_mgnt_agg_backlog_take(bool room, bool full, u32 inflight)
 {
@@ -176,8 +177,8 @@ static inline bool rtw_mgnt_agg_backlog_take(bool room, bool full, u32 inflight)
  * blocks, or gets EAGAIN from a non-blocking socket, whatever qdisc the
  * netdev has, and with none (the monitor vif).
  *
- * The xmit tasklet takes the frames when a stopped queue would have been
- * woken (rtw_mgnt_agg_backlog_take()). Frames reach the bus in the order
+ * The xmit tasklet takes the frames when the pool has room for a batch of
+ * them (rtw_mgnt_agg_backlog_take()). Frames reach the bus in the order
  * they were taken: while frames wait, or the tasklet holds one it took off
  * the queue, a frame that arrives waits behind them.
  */
