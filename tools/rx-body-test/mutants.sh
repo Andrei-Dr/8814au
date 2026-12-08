@@ -130,7 +130,15 @@ mutant "site: a TKIP frame whose station is gone taken without a MIC check" $R \
 mutant "site: the MIC length taken from a length the frame does not have" $R \
 	's/rtw_rx_tkip_mic_body\(precvframe->u\.hdr\.len, /rtw_rx_tkip_mic_body(precvframe->u.hdr.len + 8, /'
 mutant "mic: a frame of an association that is over taken by its MIC" $B \
-	's/(\tif \(!rtw_sta_session_same\(now, then\)\)\n\t\treturn RTW_RX_MIC_GONE;\n)(\tif \(mic_ok\)\n\t\treturn RTW_RX_MIC_TAKE;\n)/$2$1/'
+	's/(\tif \(!rtw_sta_session_same\(now, then\)\)\n\t\treturn RTW_RX_MIC_GONE;\n)(\tif \(!keyed\)\n\t\treturn RTW_RX_MIC_BAD;\n\tif \(mic_ok\)\n\t\treturn RTW_RX_MIC_TAKE;\n)/$2$1/'
+mutant "mic: a frame whose key is not in place goes by its MIC" $B \
+	's/\tif \(!keyed\)\n\t\treturn RTW_RX_MIC_BAD;\n//'
+mutant "mic: a frame whose key is not in place taken by its MIC" $B \
+	's/(\tif \(!keyed\)\n\t\treturn RTW_RX_MIC_BAD;\n)(\tif \(mic_ok\)\n\t\treturn RTW_RX_MIC_TAKE;\n)/$2$1/'
+mutant "site: the pairwise key in place not asked" $R \
+	's/\t\t\tkeyed = READ_ONCE\(stainfo->rx_key\.installed\);\n//'
+mutant "site: the verdict told every key is in place" $R \
+	's/precvframe->u\.hdr\.sta_session, keyed, /precvframe->u.hdr.sta_session, 1, /'
 mutant "mic: the session not compared" $B \
 	's/\tif \(!rtw_sta_session_same\(now, then\)\)\n\t\treturn RTW_RX_MIC_GONE;\n//'
 mutant "mic: the session of a free entry taken for a station's" $B \

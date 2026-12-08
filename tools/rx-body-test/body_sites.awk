@@ -78,7 +78,7 @@ END {
 	if (!l || assigns(b, "stainfo") != 1 || b ~ /rtw_get_stainfo/ || l > pos_tok(b, "mickey=", 1))
 		fail("recvframe_chkmic() does not check a TKIP frame with the station it was validated with, or takes one without")
 	c = pos_tok(b, "rtw_seccalctkipmic(mickey,", 1)
-	v = pos_tok(b, "smp_rmb();verdict=rtw_rx_tkip_mic_verdict(bmic_err==_FALSE,READ_ONCE(stainfo->session),precvframe->u.hdr.sta_session,prxattrib->bdecrypted==_TRUE,!IS_MCAST(prxattrib->ra)||prxattrib->key_index==pmlmeinfo->key_index);", 1)
+	v = pos_tok(b, "smp_rmb();verdict=rtw_rx_tkip_mic_verdict(bmic_err==_FALSE,READ_ONCE(stainfo->session),precvframe->u.hdr.sta_session,keyed,prxattrib->bdecrypted==_TRUE,!IS_MCAST(prxattrib->ra)||prxattrib->key_index==pmlmeinfo->key_index);", 1)
 	gt = "if(verdict==RTW_RX_MIC_GONE){rtw_rx_drop(&adapter->recvpriv,RTW_RX_DROP_ASSOC_END);res=_FAIL;goto exit;}if(verdict!=RTW_RX_MIC_TAKE){if(verdict==RTW_RX_MIC_REPORT)rtw_handle_tkip_mic_err(adapter,stainfo,(u8)IS_MCAST(prxattrib->ra));"
 	g = v ? pos_tok(b, gt, v) : 0
 	e = g ? pos_from(b, "rtw_rx_drop(&adapter->recvpriv,RTW_RX_SKIP_DECRYPT);res=_FAIL;goto exit;}", g + length(gt)) : 0
@@ -88,6 +88,10 @@ END {
 	    || count(b, "rtw_handle_tkip_mic_err(") != 1 || assigns(b, "verdict") != 1 \
 	    || b ~ /mickey/ && pos_last(b, "mickey", length(b) + 1) > v || !k || k < e || !p || p < e)
 		fail("recvframe_chkmic() takes, or reports, a TKIP frame by its MIC without the verdict over the session it was validated in")
+	# a unicast frame's key in place is read with its MIC key, before the session; a group frame's is checked before
+	kd = pos_tok(b, "}else{keyed=READ_ONCE(stainfo->rx_key.installed);mickey=&stainfo->rx_key.sw_mic[0];}", 1)
+	if (!pos_tok(b, "u8 keyed=1;", 1) || !kd || assigns(b, "keyed") != 2 || !v || kd > v)
+		fail("recvframe_chkmic() takes, or reports, a unicast TKIP frame without asking whether its pairwise key is in place")
 
 	# every frame it refuses is counted once, there and not by the caller
 	if (count(b, "res=_FAIL;") != count(b, "rtw_rx_drop(") || count(b, "res=_FAIL;") != 5 \

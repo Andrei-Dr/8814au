@@ -139,7 +139,7 @@ static inline int rtw_rx_tkip_mic_body(u32 len, u32 hdrlen, u32 iv_len, u32 icv_
 enum rtw_rx_mic_verdict {
 	RTW_RX_MIC_TAKE,	/* the MIC is right: the frame goes on */
 	RTW_RX_MIC_GONE,	/* its association ended on the way: dropped, nothing reported */
-	RTW_RX_MIC_BAD,		/* wrong MIC: dropped */
+	RTW_RX_MIC_BAD,		/* wrong MIC, or its key not in place: dropped */
 	RTW_RX_MIC_REPORT,	/* wrong MIC, a failure for TKIP countermeasures: dropped and reported */
 };
 
@@ -148,9 +148,18 @@ enum rtw_rx_mic_verdict {
  * station it was validated with. mic_ok: the MIC is right. now: that
  * station's session, read after the last read of its MIC key; then: the
  * session recorded when the frame was bound to the station
- * (recv_frame_hdr.sta_session). decrypted: the MAC decrypted the frame.
+ * (recv_frame_hdr.sta_session). keyed: the key the MIC was computed with
+ * is in place, read with the MIC key (a group frame without its group key
+ * is refused before). decrypted: the MAC decrypted the frame.
  * key_current: not a group-addressed frame under a key index other than
  * the one in use.
+ *
+ * A join zeroes the pairwise key of a station that associates again in
+ * place, and its handshake installs the new one later. In between, the MAC
+ * can still decrypt the frames of the key before with the one it holds, and
+ * their MIC would be computed with a MIC key of zeroes: a failure for every
+ * such frame, or a frame taken under a key anyone knows. A frame whose key
+ * is not in place is dropped whatever its MIC says and never reported.
  *
  * The pool entry of a station that left is zeroed and handed out again,
  * MIC key and all, and a station that associates again in place gets a new
@@ -162,11 +171,13 @@ enum rtw_rx_mic_verdict {
  * again, so a read of the key that saw either is followed by a read of the
  * session that sees it moved.
  */
-static inline enum rtw_rx_mic_verdict rtw_rx_tkip_mic_verdict(int mic_ok, u32 now, u32 then,
+static inline enum rtw_rx_mic_verdict rtw_rx_tkip_mic_verdict(int mic_ok, u32 now, u32 then, int keyed,
 							      int decrypted, int key_current)
 {
 	if (!rtw_sta_session_same(now, then))
 		return RTW_RX_MIC_GONE;
+	if (!keyed)
+		return RTW_RX_MIC_BAD;
 	if (mic_ok)
 		return RTW_RX_MIC_TAKE;
 	return decrypted && key_current ? RTW_RX_MIC_REPORT : RTW_RX_MIC_BAD;

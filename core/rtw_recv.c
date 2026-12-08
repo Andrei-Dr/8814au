@@ -590,6 +590,7 @@ sint recvframe_chkmic(_adapter *adapter,  union recv_frame *precvframe)
 	u8	bmic_err = _FALSE;
 	u8	*pframe, *payload, *pframemic;
 	u8	*mickey;
+	u8	keyed = 1;	/* a group frame without its group key is refused before its MIC */
 	enum rtw_rx_mic_verdict verdict;
 	struct	sta_info		*stainfo;
 	struct	rx_pkt_attrib	*prxattrib = &precvframe->u.hdr.attrib;
@@ -623,7 +624,8 @@ sint recvframe_chkmic(_adapter *adapter,  union recv_frame *precvframe)
 				goto exit;
 			}
 		} else {
-			/* the MIC key of the pairwise key software decrypted this frame with */
+			/* the MIC key of the pairwise key software decrypted this frame with, if one is in place */
+			keyed = READ_ONCE(stainfo->rx_key.installed);
 			mickey = &stainfo->rx_key.sw_mic[0];
 		}
 
@@ -654,7 +656,7 @@ sint recvframe_chkmic(_adapter *adapter,  union recv_frame *precvframe)
 		 * psecuritypriv->dot118021XGrpKeyid, which has one too).
 		 */
 		verdict = rtw_rx_tkip_mic_verdict(bmic_err == _FALSE, READ_ONCE(stainfo->session),
-						  precvframe->u.hdr.sta_session, prxattrib->bdecrypted == _TRUE,
+						  precvframe->u.hdr.sta_session, keyed, prxattrib->bdecrypted == _TRUE,
 						  !IS_MCAST(prxattrib->ra) || prxattrib->key_index == pmlmeinfo->key_index);
 		if (verdict == RTW_RX_MIC_GONE) {
 			rtw_rx_drop(&adapter->recvpriv, RTW_RX_DROP_ASSOC_END);
