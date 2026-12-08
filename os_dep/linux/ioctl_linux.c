@@ -12542,7 +12542,8 @@ static const struct iw_priv_args rtw_mp_private_args[] = {
 #endif /* CONFIG_MP_INCLUDED */
 };
 
-static iw_handler rtw_private_handler[] = {
+/* The handlers of the private ioctls. They are called by rtw_private_call() only. */
+static iw_handler rtw_private_impl[] = {
 	rtw_wx_write32,					/* 0x00 */
 	rtw_wx_read32,					/* 0x01 */
 	NULL,					/* 0x02 */
@@ -12599,6 +12600,58 @@ static iw_handler rtw_private_handler[] = {
 	NULL,							/* 0x1C is reserved for hostapd */
 	rtw_test,						/* 0x1D */
 };
+
+static int rtw_private_gate(struct net_device *dev, struct iw_request_info *info,
+			    union iwreq_data *wrqu, char *extra);
+
+/*
+ * The table the kernel calls through. A number that has no handler stays
+ * empty here as well: the kernel answers it by itself, and 0x1C is hostapd's.
+ */
+static iw_handler rtw_private_handler[] = {
+	[0x00 ... 0x01] = rtw_private_gate,
+	[0x03 ... 0x11] = rtw_private_gate,
+	[0x13 ... 0x17] = rtw_private_gate,
+	[0x19 ... 0x1B] = rtw_private_gate,
+	[0x1D] = rtw_private_gate,
+};
+
+/*
+ * Every private ioctl asks for CAP_NET_ADMIN, in this one place.
+ *
+ * The kernel asks for it on the even numbers only, and the handlers with odd
+ * numbers do not just read: they write MAC, baseband and RF registers, send
+ * commands to the firmware, store the process that is signaled at resume
+ * and, in an MP build, run every MP command. The driver's own dispatch of a
+ * command given by name (rtw_ioctl() with SIOCDEVPRIVATE) reaches every
+ * number and is checked by nobody. Both ways in end here: the table the
+ * kernel calls through holds rtw_private_gate() for each number that has a
+ * handler, and _rtw_ioctl_wext_private() calls this function. A number with
+ * no handler is refused; a name can map to one.
+ */
+static int rtw_private_call(struct net_device *dev, struct iw_request_info *info,
+			    unsigned int cmd, union iwreq_data *wrqu, char *extra)
+{
+	iw_handler handler;
+
+	BUILD_BUG_ON(ARRAY_SIZE(rtw_private_handler) != ARRAY_SIZE(rtw_private_impl));
+
+	if (cmd < SIOCIWFIRSTPRIV || cmd - SIOCIWFIRSTPRIV >= ARRAY_SIZE(rtw_private_impl))
+		return -EOPNOTSUPP;
+	handler = rtw_private_impl[cmd - SIOCIWFIRSTPRIV];
+	if (handler == NULL)
+		return -EOPNOTSUPP;
+	if (!capable(CAP_NET_ADMIN))
+		return -EPERM;
+
+	return handler(dev, info, wrqu, extra);
+}
+
+static int rtw_private_gate(struct net_device *dev, struct iw_request_info *info,
+			    union iwreq_data *wrqu, char *extra)
+{
+	return rtw_private_call(dev, info, info->cmd, wrqu, extra);
+}
 
 #if WIRELESS_EXT >= 17
 static struct iw_statistics *rtw_get_wireless_stats(struct net_device *dev)
@@ -12718,15 +12771,12 @@ static int _rtw_ioctl_wext_private(struct net_device *dev, union iwreq_data *wrq
 	u32 extra_size = 0;
 
 	s32 k;
-	const iw_handler *priv;		/* Private ioctl */
 	const struct iw_priv_args *priv_args;	/* Private ioctl description */
 	const struct iw_priv_args *mp_priv_args;	/*MP Private ioctl description */
 	const struct iw_priv_args *sel_priv_args;	/*Selected Private ioctl description */
-	u32 num_priv;				/* Number of ioctl */
 	u32 num_priv_args;			/* Number of descriptions */
 	u32 num_mp_priv_args;			/*Number of MP descriptions */
 	u32 num_sel_priv_args;			/*Number of Selected descriptions */
-	iw_handler handler;
 	int temp;
 	int subcmd = 0;				/* sub-ioctl index */
 	int offset = 0;				/* Space for sub-ioctl index */
@@ -12764,10 +12814,8 @@ static int _rtw_ioctl_wext_private(struct net_device *dev, union iwreq_data *wrq
 	len -= cmdlen;
 	RTW_DBG("%s: parameters=%s\n", __func__, ptr);
 
-	priv = rtw_private_handler;
 	priv_args = rtw_private_args;
 	mp_priv_args = rtw_mp_private_args;
-	num_priv = sizeof(rtw_private_handler) / sizeof(iw_handler);
 	num_priv_args = sizeof(rtw_private_args) / sizeof(struct iw_priv_args);
 	num_mp_priv_args = sizeof(rtw_mp_private_args) / sizeof(struct iw_priv_args);
 
@@ -12965,8 +13013,7 @@ static int _rtw_ioctl_wext_private(struct net_device *dev, union iwreq_data *wrq
 	} else
 		extra = buffer;
 
-	handler = priv[priv_args[k].cmd - SIOCIWFIRSTPRIV];
-	err = handler(dev, NULL, &wdata, extra);
+	err = rtw_private_call(dev, NULL, priv_args[k].cmd, &wdata, extra);
 
 	/* If we have to get some data */
 	if ((priv_args[k].get_args & IW_PRIV_TYPE_MASK) &&

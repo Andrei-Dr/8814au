@@ -39,7 +39,14 @@
 #                       of the p2p_get2 device name, the SSIDs and command
 #                       copies of p2p_set, p2p_get and p2p_get2, the tdls
 #                       handlers
-#   make mutants        take one bound or rule at a time out of a scratch
+#                       and rtw_private_call(), rtw_private_gate() and the
+#                       two tables of the private ioctls, cut out of their
+#                       source file, with stub handlers: every number, odd
+#                       and even, by the entry the kernel calls and by the
+#                       driver's own dispatch by name, is refused without
+#                       CAP_NET_ADMIN before a handler runs; a number with no
+#                       handler has no entry; nothing else names the tables
+#   make mutants       take one bound or rule at a time out of a scratch
 #                       copy of the handlers' source file; every such run
 #                       of make check must fail
 #
@@ -58,9 +65,11 @@ P2P := p2p_set_test
 CORE ?= ../../core
 OSDEP ?= ../../os_dep/linux
 
-.PHONY: check reject sources mutants clean
+PRIV := priv_gate_test
 
-check: $(OUT) $(WOW) $(EFUSE) $(P2P) reject sources
+.PHONY: check reject sources privgate mutants clean
+
+check: $(OUT) $(WOW) $(EFUSE) $(P2P) reject sources privgate
 	./$(OUT)
 	./$(WOW)
 	./$(EFUSE)
@@ -205,6 +214,36 @@ tdls_names.h: $(OSDEP)/ioctl_linux.c
 	@[ "$$(grep -c '^	{ "' $@)" -ge 13 ] && ! grep -q '#error' $@ || \
 		{ echo "tdls_names.h: the dispatcher of tdls in $< is not as expected"; cat $@; rm -f $@; exit 1; }
 
+# The dispatch of the private ioctls, cut out of its source file whole: the
+# handlers' table, the table the kernel calls through, rtw_private_call() and
+# rtw_private_gate(). The test runs once for each set of options the handlers'
+# table depends on. In the source, nothing outside the cut names the handlers'
+# table, the kernel's table is named only where it is registered, and the
+# driver's own dispatch by name calls rtw_private_call().
+privgate: priv_gate_test.c priv_gate_extract.h
+	@for o in "" "-DCONFIG_MP_INCLUDED" "-DMP_IOCTL_HDL -DCONFIG_RTW_80211K"; do \
+		$(CC) $(CFLAGS) $$o -o $(PRIV) priv_gate_test.c && ./$(PRIV) || exit 1; done
+
+priv_gate_extract.h: $(OSDEP)/ioctl_linux.c
+	awk '/^static iw_handler rtw_private_impl\[\] = \{$$/ { p = 1 } p { print } \
+	     p && /^\treturn rtw_private_call\(dev, info, info->cmd, wrqu, extra\);$$/ { e = 1; next } \
+	     p && e && /^}/ { exit }' $< > $@
+	@grep -q '^static int rtw_private_call(' $@ && grep -q '^static iw_handler rtw_private_handler\[\] = {$$' $@ && \
+	[ "$$(tail -1 $@)" = "}" ] || \
+		{ echo "priv_gate_extract.h: the dispatch of the private ioctls not found in $<"; rm -f $@; exit 1; }
+	@a=$$(grep -c 'rtw_private_impl' $<); b=$$(grep -c 'rtw_private_impl' $@); [ "$$a" = "$$b" ] || \
+		{ echo "priv_gate_extract.h: the handlers of the private ioctls are reached outside rtw_private_call():"; \
+		  grep -n 'rtw_private_impl' $<; rm -f $@; exit 1; }
+	@a=$$(grep -c 'rtw_private_handler' $<); b=$$(grep -c 'rtw_private_handler' $@); \
+	k=$$(grep -cE '^[[:space:]]+\.(private = rtw_private_handler|num_private = sizeof\(rtw_private_handler\) / sizeof\(iw_handler\)),$$' $<); \
+	[ "$$k" = 2 ] && [ "$$a" = "$$((b + 2))" ] || \
+		{ echo "priv_gate_extract.h: the table of gates is named elsewhere than where the kernel is given it:"; \
+		  grep -n 'rtw_private_handler' $<; rm -f $@; exit 1; }
+	@n=$$(awk '/^static int _rtw_ioctl_wext_private\(/ { p = 1 } \
+	          p && /^\terr = rtw_private_call\(dev, NULL, priv_args\[k\]\.cmd, &wdata, extra\);$$/ { n++ } \
+	          p && /^}/ { exit } END { print n + 0 }' $<); [ "$$n" = 1 ] || \
+		{ echo "priv_gate_extract.h: the dispatch of a private ioctl by name does not call rtw_private_call()"; rm -f $@; exit 1; }
+
 # The control must compile and each misuse must not.
 reject: reject.c shim.h $(INC)/rtw_proc_write.h
 	@$(CC) $(CFLAGS) -fsyntax-only -DREJECT=0 reject.c || \
@@ -239,4 +278,5 @@ mutants:
 
 clean:
 	rm -rf $(OUT) $(OUT).dSYM $(WOW) $(WOW).dSYM wow_extract.h $(EFUSE) $(EFUSE).dSYM efuse_cmd_extract.h \
-		$(P2P) $(P2P).dSYM p2p_set_extract.h p2p_set_names.h tdls_names.h mutant.tmp
+		$(P2P) $(P2P).dSYM p2p_set_extract.h p2p_set_names.h tdls_names.h \
+		$(PRIV) $(PRIV).dSYM priv_gate_extract.h mutant.tmp

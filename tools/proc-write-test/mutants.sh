@@ -21,7 +21,7 @@ only=${MUTANT_ONLY:-}
 
 scratch() {
 	rm -rf "$tmp" && mkdir -p "$tmp/t" "$tmp/src/core" "$tmp/src/os_dep/linux" "$tmp/src/include" || exit 2
-	cp Makefile main.c reject.c shim.h wow_test.c efuse_cmd_test.c p2p_set_test.c "$tmp/t/" || exit 2
+	cp Makefile main.c reject.c shim.h wow_test.c efuse_cmd_test.c p2p_set_test.c priv_gate_test.c "$tmp/t/" || exit 2
 	cp "$drv"/core/rtw_debug.c "$drv"/core/rtw_wlan_util.c "$tmp/src/core/" || exit 2
 	cp "$drv"/os_dep/linux/rtw_proc.c "$drv"/os_dep/linux/ioctl_linux.c "$tmp/src/os_dep/linux/" || exit 2
 	cp "$drv"/include/rtw_proc_write.h "$drv"/include/rtw_pwrctrl.h "$tmp/src/include/" || exit 2
@@ -118,6 +118,32 @@ mutant "write: a refused length parsed all the same" $L \
 	's/(\tret = rtw_priv_set_str\(extra, wrqu->data\.length, RTW_WRITE_SET_SIZE\);\n)\tif \(ret\)\n\t\treturn ret;\n/$1/'
 mutant "write: the rule goes by a larger block than the ioctl declares" $L \
 	's/#define RTW_WRITE_SET_SIZE\t0x7FF\n/#define RTW_WRITE_SET_SIZE\t0xFFF\n/'
+
+# the one capability check of the private ioctls
+mutant "private ioctl: no capability asked for" $L \
+	's/\tif \(!capable\(CAP_NET_ADMIN\)\)\n\t\treturn -EPERM;\n\n(\treturn handler\(dev, info, wrqu, extra\);\n)/$1/'
+mutant "private ioctl: another capability asked for" $L \
+	's/\tif \(!capable\(CAP_NET_ADMIN\)\)\n(\t\treturn -EPERM;\n\n\treturn handler\(dev, info, wrqu, extra\);\n)/\tif (!capable(CAP_NET_RAW))\n$1/'
+mutant "private ioctl: the capability asked for after the handler ran" $L \
+	's/\tif \(!capable\(CAP_NET_ADMIN\)\)\n\t\treturn -EPERM;\n\n\treturn handler\(dev, info, wrqu, extra\);\n/\tif (handler(dev, info, wrqu, extra) < 0 || !capable(CAP_NET_ADMIN))\n\t\treturn -EPERM;\n\n\treturn 0;\n/'
+mutant "private ioctl: an odd number's handler in the kernel's table itself" $L \
+	's/\t\[0x1D\] = rtw_private_gate,\n/\t[0x1D] = rtw_test,\n/'
+mutant "private ioctl: an even number's handler in the kernel's table itself" $L \
+	's/\t\[0x00 \.\.\. 0x01\] = rtw_private_gate,\n/\t[0x00] = rtw_wx_write32,\n\t[0x01] = rtw_private_gate,\n/'
+mutant "private ioctl: hostapd's number given an entry" $L \
+	's/\t\[0x19 \.\.\. 0x1B\] = rtw_private_gate,\n/\t[0x19 ... 0x1C] = rtw_private_gate,\n/'
+mutant "private ioctl: a number with a handler left out of the kernel's table" $L \
+	's/\t\[0x13 \.\.\. 0x17\] = rtw_private_gate,\n/\t[0x13 ... 0x16] = rtw_private_gate,\n/'
+mutant "private ioctl: a number without a handler is called" $L \
+	's/(\thandler = rtw_private_impl\[cmd - SIOCIWFIRSTPRIV\];\n)\tif \(handler == NULL\)\n\t\treturn -EOPNOTSUPP;\n/$1/'
+mutant "private ioctl: the number behind the table is looked up" $L \
+	's/cmd - SIOCIWFIRSTPRIV >= ARRAY_SIZE\(rtw_private_impl\)\)/cmd - SIOCIWFIRSTPRIV > ARRAY_SIZE(rtw_private_impl))/'
+mutant "private ioctl: a number below the first private one is looked up" $L \
+	's/\tif \(cmd < SIOCIWFIRSTPRIV \|\| cmd - SIOCIWFIRSTPRIV >= /\tif ((int)(cmd - SIOCIWFIRSTPRIV) >= (int)/'
+mutant "private ioctl: the dispatch by name calls the handler itself" $L \
+	's/\terr = rtw_private_call\(dev, NULL, priv_args\[k\]\.cmd, &wdata, extra\);\n/\terr = rtw_private_impl[priv_args[k].cmd - SIOCIWFIRSTPRIV](dev, NULL, &wdata, extra);\n/'
+mutant "private ioctl: the kernel is given the handlers' table" $L \
+	's/\t\.private = rtw_private_handler,\n/\t.private = rtw_private_impl,\n/'
 
 echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"
