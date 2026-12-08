@@ -1,0 +1,108 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
+#
+# Proof that the drift rules can fail: break a scratch copy of the tree in one
+# way at a time and require check.sh to fail, naming the problem. The scratch
+# tree holds what the rules read (the driver source, 8814au.conf, api/, the
+# generator and the two checks); it must pass before any mutant runs, and each
+# mutated file is put back before the next mutant. An edit that changes
+# nothing is an error too (STALE), so this list cannot silently rot.
+#
+# Each entry: name | file under the tree | perl substitution applied to the
+# whole file | text the check's output must contain.
+set -u
+cd "$(dirname "$0")" || exit 2
+root=$(cd ../.. && pwd) || exit 2
+tmp=$(pwd)/mutant.tmp
+PYTHON=${PYTHON:-python3}
+fail=0 total=0
+
+rm -rf "$tmp" && mkdir -p "$tmp/tree/tools" || exit 2
+for d in core hal include os_dep platform api; do
+	cp -R "$root/$d" "$tmp/tree/$d" || exit 2
+done
+cp "$root/8814au.conf" "$tmp/tree/" || exit 2
+for d in api-manifest api-manifest-test param-docs-test; do
+	mkdir -p "$tmp/tree/tools/$d" && cp "$root/tools/$d"/*.* "$tmp/tree/tools/$d/" 2>/dev/null
+done
+rm -rf "$tmp/tree/tools/api-manifest-test/mutant.tmp"
+
+run_check() {
+	ROOT="$tmp/tree" PYTHON="$PYTHON" sh "$tmp/tree/tools/api-manifest-test/check.sh" >"$tmp/check.log" 2>&1
+}
+
+mutant() {
+	name=$1 file=$2 subst=$3 want=$4
+	total=$((total + 1))
+	cp "$tmp/tree/$file" "$tmp/orig" || exit 2
+	perl -0pi -e "$subst" "$tmp/tree/$file"
+	if cmp -s "$tmp/orig" "$tmp/tree/$file"; then
+		echo "STALE    $name: the pattern does not match $file"
+		fail=$((fail + 1))
+	elif run_check; then
+		echo "SURVIVED $name"
+		fail=$((fail + 1))
+	elif ! grep -qF -- "$want" "$tmp/check.log"; then
+		echo "WRONG    $name: failed without \"$want\""
+		sed 's/^/    /' "$tmp/check.log" | head -20
+		fail=$((fail + 1))
+	else
+		echo "killed   $name"
+	fi
+	cp "$tmp/orig" "$tmp/tree/$file" || exit 2
+}
+
+if ! run_check; then
+	echo "BASELINE the unmutated scratch tree fails the check:"
+	cat "$tmp/check.log"
+	exit 1
+fi
+
+# C1: a driver change without a manifest change
+mutant "a new module parameter without its conf line" os_dep/linux/os_intfs.c \
+	's/^(module_param\(rtw_led_ctrl, [^\n]*\n)/$1int rtw_new_thing;\nmodule_param(rtw_new_thing, int, 0644);\n/m' \
+	'not documented in 8814au.conf: rtw_new_thing'
+mutant "a module parameter's perm changes" os_dep/linux/os_intfs.c \
+	's/^module_param\(rtw_led_ctrl, int, 0644\);/module_param(rtw_led_ctrl, int, 0444);/m' \
+	'drift: api/params.json'
+mutant "a conf default changes, params.json and the id not regenerated" 8814au.conf \
+	's/^#   rtw_led_ctrl=1  /#   rtw_led_ctrl=2  /m' \
+	'drift: api/params.json'
+mutant "a cfg80211 ops row is deleted" os_dep/linux/ioctl_cfg80211.c \
+	's/^\t\.scan = cfg80211_rtw_scan,\n//m' \
+	'drift: api/nl80211.json'
+mutant "the driver starts reading a monitor flag" os_dep/linux/ioctl_cfg80211.c \
+	's/^(static struct cfg80211_ops rtw_cfg80211_ops = \{)/static const u32 rtw_mutant_flag = MONITOR_FLAG_FCSFAIL;\n$1/m' \
+	'drift: api/nl80211.json'
+mutant "a new cfg80211 call that is not classified as an event or not" os_dep/linux/ioctl_cfg80211.c \
+	's/^(static struct cfg80211_ops rtw_cfg80211_ops = \{)/static void rtw_mutant(void) { cfg80211_mutant_event(0); }\n$1/m' \
+	'is not classified as an event'
+mutant "an ethtool stat is renamed" os_dep/linux/os_intfs.c \
+	's/"tx_acked",/"tx_ackd",/' \
+	'drift: api/counters.json'
+mutant "a radiotap field loses its condition" include/rtw_rx_radiotap.h \
+	's/if \(in->have_signal\) \{/if (1) {/' \
+	'drift: api/radiotap.json'
+mutant "the API id header is edited by hand" include/rtw_api_id.h \
+	's/(#define RTW_API_ID "[0-9]+\.[0-9]+\+)[0-9a-f]{12}"/${1}000000000000"/' \
+	'drift: include/rtw_api_id.h'
+mutant "api.lock is bumped without a regenerated header" api/api.lock \
+	's/"api": "([0-9]+)\.([0-9]+)"/"api": "$1.9$2"/' \
+	'drift: include/rtw_api_id.h'
+# C2: a malformed or hand-edited manifest file
+mutant "a facts file is hand-edited to a malformed value" api/params.json \
+	's/"perm": "0644"/"perm": "0x644"/' \
+	'C2: api/params.json: $.params['
+mutant "api.lock is malformed" api/api.lock \
+	's/"api": "([0-9]+\.[0-9]+)"/"api": "v$1"/' \
+	'C2: api/api.lock: $.api'
+mutant "a schema is emptied" api/schema/radiotap.schema.json \
+	's/.*//s' \
+	'C2: api/schema/radiotap.schema.json: not JSON'
+mutant "a schema uses a keyword the validator does not check" api/schema/counters.schema.json \
+	's/"minimum": 1\}/"minimum": 1, "multipleOf": 2}/' \
+	'keywords this validator does not check: multipleOf'
+
+echo "$((total - fail)) of $total mutants killed"
+rm -rf "$tmp"
+[ "$fail" -eq 0 ]
