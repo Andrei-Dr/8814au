@@ -812,6 +812,25 @@ static void rtw_mon_vif_rx(_adapter *padapter, struct sk_buff *clone, unsigned i
 	if (clone)
 		dev_kfree_skb_any(clone);
 }
+
+/*
+ * A frame with an FCS error that a vif which is up did not ask for. It is
+ * counted in the vif's own statistics, as the frames it gets are:
+ * rx_crc_errors, and rx_errors, which includes them. rx_skip_crc_err is the
+ * count of the adapter's interface, and that one may have taken this frame.
+ */
+static void rtw_mon_vif_crc_err(_adapter *padapter)
+{
+	struct net_device *mon;
+
+	rcu_read_lock();
+	mon = rcu_dereference(adapter_wdev_data(padapter)->pmon_ndev);
+	if (mon && netif_running(mon)) {
+		mon->stats.rx_crc_errors++;
+		mon->stats.rx_errors++;
+	}
+	rcu_read_unlock();
+}
 #else
 static inline bool rtw_mon_vif_up(_adapter *padapter)
 {
@@ -819,6 +838,10 @@ static inline bool rtw_mon_vif_up(_adapter *padapter)
 }
 
 static inline void rtw_mon_vif_rx(_adapter *padapter, struct sk_buff *clone, unsigned int len)
+{
+}
+
+static inline void rtw_mon_vif_crc_err(_adapter *padapter)
 {
 }
 #endif
@@ -879,11 +902,14 @@ int rtw_recv_monitor(_adapter *padapter, union recv_frame *precv_frame)
 	 * it, and handed over after it: the interface's frame is ahead of the
 	 * copy in the backlog. GFP_ATOMIC: USB receive runs in the receive
 	 * tasklet. The copy belongs to the stack from the start and is not
-	 * counted in the driver's memory statistics.
+	 * counted in the driver's memory statistics. An FCS error the vif did
+	 * not ask for is counted for it instead.
 	 */
 	mon_vif = rtw_mon_vif_up(padapter) && rtw_mon_fcs_wanted(fcsfail, RTW_MON_FCSFAIL_VIF, bad_fcs);
 	if (mon_vif)
 		mon_skb = skb_clone(skb, GFP_ATOMIC);
+	else if (bad_fcs)
+		rtw_mon_vif_crc_err(padapter);
 
 	/*
 	 * A full backlog drops (and frees) the skb and the core already counts

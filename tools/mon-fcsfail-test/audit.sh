@@ -10,7 +10,9 @@
 #   2. rtw_recv_monitor() asks rtw_mon_fcs_wanted() for the interface and for
 #      the vif, each with its own flag, the flags read once; a frame the
 #      interface did not ask for is counted as rx_skip_crc_err and freed, not
-#      handed to the stack;
+#      handed to the stack; one a vif that is up did not ask for is counted
+#      in the vif's own statistics (rx_crc_errors and rx_errors,
+#      rtw_mon_vif_crc_err());
 #   3. fill_radiotap_hdr() flags a frame with an FCS error as BADFCS whenever
 #      it is delivered;
 #   4. the flags come from cfg80211: both requests that can carry them read
@@ -71,8 +73,22 @@ audit() {
 	     p && /\} else if \(rtw_netif_rx\(padapter->pnetdev, skb\) == NET_RX_SUCCESS\) \{$/ { r = NR }
 	     p && /rtw_netif_rx\(padapter->pnetdev, skb\)/ { nr++ }
 	     p && /^}/ { exit }
-	     END { exit !(b && f > b && nf == 1 && v > f && i > v && d > i && k == d + 1 && r == k + 1 && nr == 1) }' "$recv" || {
-		echo "recv_linux.c: rtw_recv_monitor() must give a frame with an FCS error only to the interface and the vif that asked, and count and free the one the interface did not ask for"
+	     p && /^\telse if \(bad_fcs\)$/ { e = NR }
+	     p && /^\t\trtw_mon_vif_crc_err\(padapter\);$/ { x = NR }
+	     END { exit !(b && f > b && nf == 1 && v > f && e == v + 3 && x == e + 1 && i > v && d > i && k == d + 1 && r == k + 1 && nr == 1) }' "$recv" || {
+		echo "recv_linux.c: rtw_recv_monitor() must give a frame with an FCS error only to the interface and the vif that asked, count and free the one the interface did not ask for, and count the one the vif did not ask for"
+		bad=1
+	}
+	awk '/^static void rtw_mon_vif_crc_err\(_adapter \*padapter\)$/ { p = 1; next }
+	     p && /^\trcu_read_lock\(\);$/ { l = NR }
+	     p && /^\tmon = rcu_dereference\(adapter_wdev_data\(padapter\)->pmon_ndev\);$/ { d = NR }
+	     p && /^\tif \(mon && netif_running\(mon\)\) \{$/ { r = NR }
+	     p && /^\t\tmon->stats\.rx_crc_errors\+\+;$/ { c = NR }
+	     p && /^\t\tmon->stats\.rx_errors\+\+;$/ { e = NR }
+	     p && /^\trcu_read_unlock\(\);$/ { u = NR }
+	     p && /^}/ { exit }
+	     END { exit !(l && d == l + 1 && r == d + 1 && c == r + 1 && e == c + 1 && u > e) }' "$recv" || {
+		echo "recv_linux.c: rtw_mon_vif_crc_err() must count the frame as rx_crc_errors and rx_errors of a vif that is up, followed under RCU"
 		bad=1
 	}
 
@@ -225,6 +241,11 @@ selftest() {
 	neg "a frame the interface did not ask for is not counted" $R 's/\t\trtw_rx_drop\(precvpriv, RTW_RX_SKIP_CRC_ERR\);\n(\t\trtw_skb_free\(skb\);)/$1/'
 	neg "a frame the interface did not ask for is leaked" $R 's/(\t\trtw_rx_drop\(precvpriv, RTW_RX_SKIP_CRC_ERR\);\n)\t\trtw_skb_free\(skb\);\n/$1/'
 	neg "the flags are read twice for one frame" $R 's/rtw_mon_fcs_wanted\(fcsfail, RTW_MON_FCSFAIL_VIF, bad_fcs\);/rtw_mon_fcs_wanted(READ_ONCE(precvpriv->mon_fcsfail), RTW_MON_FCSFAIL_VIF, bad_fcs);/'
+	neg "an FCS-error frame the vif did not ask for is counted nowhere" $R 's/\n\telse if \(bad_fcs\)\n\t\trtw_mon_vif_crc_err\(padapter\);//'
+	neg "a frame the vif does not get counts as an FCS error whatever its FCS" $R 's/\n\telse if \(bad_fcs\)\n(\t\trtw_mon_vif_crc_err\(padapter\);)/\n\telse\n$1/'
+	neg "a vif that is down counts FCS errors" $R 's/\tif \(mon && netif_running\(mon\)\) \{\n(\t\tmon->stats\.rx_crc_errors\+\+;)/\tif (mon) {\n$1/'
+	neg "the vif's skipped frame is counted as a dropped one" $R 's/\t\tmon->stats\.rx_crc_errors\+\+;\n\t\tmon->stats\.rx_errors\+\+;/\t\tmon->stats.rx_dropped++;/'
+	neg "the vif followed without RCU for its count" $R 's/\trcu_read_lock\(\);\n(\tmon = rcu_dereference\(adapter_wdev_data\(padapter\)->pmon_ndev\);\n\tif \(mon && netif_running\(mon\)\) \{\n\t\tmon->stats\.rx_crc_errors)/$1/'
 	K=core/rtw_recv.c
 	neg "a delivered FCS-error frame is not flagged BADFCS" $K 's/\tif \(pattrib->crc_err\)\n\t\trtap\.flags \|= IEEE80211_RADIOTAP_F_BADFCS;\n//'
 	C=os_dep/linux/ioctl_cfg80211.c
