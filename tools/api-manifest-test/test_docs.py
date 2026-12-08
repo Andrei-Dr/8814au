@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0
 """docs.py: docs/API.md and the generated blocks of AGENTS.md come from api/openrpc.json (rule C6)."""
+import contextlib
 import copy
+import io
 import json
 import os
 import shutil
@@ -256,7 +258,10 @@ class WriteCheck(unittest.TestCase):
         shutil.rmtree(self.root)
 
     def run_main(self, *args):
-        return docs.main(list(args) + ['--root', self.root])
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            rc = docs.main(list(args) + ['--root', self.root])
+        self.out = out.getvalue()
+        return rc
 
     def test_write_then_check_passes(self):
         self.assertEqual(self.run_main('--write'), 0)
