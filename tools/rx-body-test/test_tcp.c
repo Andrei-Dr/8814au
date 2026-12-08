@@ -1,0 +1,112 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * Where the TCP header of a received Ethernet frame starts
+ * (include/rtw_rx_body.h, rtw_rx_ipv4_tcp_off()), for the session tracker:
+ * only in a frame that holds the IP header its IHL gives and the TCP header
+ * behind it, run on buffers of exactly the frame's length.
+ */
+#include "t.h"
+#include "rtw_rx_body.h"
+
+/* Ethernet, IPv4 with ihl words of header, TCP with 20 bytes of header and pay bytes of payload */
+static u32 tcp_frame(u8 *f, u16 ethertype, u8 proto, u8 ihl, u32 pay)
+{
+	u32 iplen = ihl * 4u, len = 14 + iplen + 20 + pay, i;
+
+	for (i = 0; i < len; i++)
+		f[i] = (u8)(0x30 + i);
+	f[12] = (u8)(ethertype >> 8);
+	f[13] = (u8)ethertype;
+	f[14] = (u8)(0x40 | ihl);
+	f[14 + 9] = proto;
+	return len;
+}
+
+static u32 off_of(const u8 *f, u32 len)
+{
+	u8 *b = t_exact(f, len);
+	u32 off = rtw_rx_ipv4_tcp_off(b, len);
+
+	/* what the session tracker reads: the IP addresses and the TCP ports and flags */
+	if (off) {
+		t_touch(b + 14 + 12, 8);
+		t_touch(b + off, RTW_BODY_TCP_HLEN);
+	}
+	t_exact_free(b, len);
+	return off;
+}
+
+static void test_tcp_fixed(void)
+{
+	u8 f[14 + 60 + 20 + 8];
+	u32 len, cut;
+	u8 ihl;
+
+	/* every header length, cut to every length: found from the length that holds both headers on */
+	for (ihl = 5; ihl <= 15; ihl++) {
+		len = tcp_frame(f, 0x0800, 6, ihl, 8);
+		for (cut = 0; cut <= len; cut++) {
+			u32 off = off_of(f, cut);
+
+			CHECK(off == (cut >= 14 + ihl * 4u + 20 ? 14 + ihl * 4u : 0),
+			      "IHL %u cut to %u bytes: TCP header at %u", ihl, cut, off);
+		}
+	}
+
+	/* not IPv4, not TCP: nothing, at any length */
+	len = tcp_frame(f, 0x86dd, 6, 5, 8);
+	CHECK(off_of(f, len) == 0, "an IPv6 frame read as IPv4");
+	len = tcp_frame(f, 0x0806, 6, 5, 8);
+	CHECK(off_of(f, len) == 0, "an ARP frame read as IPv4");
+	len = tcp_frame(f, 0x0008, 6, 5, 8);
+	CHECK(off_of(f, len) == 0, "the EtherType read in the wrong byte order");
+	len = tcp_frame(f, 0x0800, 17, 5, 8);
+	CHECK(off_of(f, len) == 0, "a UDP packet read as TCP");
+	len = tcp_frame(f, 0x0800, 1, 5, 8);
+	CHECK(off_of(f, len) == 0, "an ICMP packet read as TCP");
+
+	/* an IHL of 15 in a frame that only holds a header of 20: not read past */
+	len = tcp_frame(f, 0x0800, 6, 5, 0);
+	f[14] = 0x4f;
+	CHECK(off_of(f, len) == 0, "IHL 15 taken in a frame with a 20-byte IP header and no room for it");
+}
+
+/* the rule written out once more */
+static u32 ref_off(const u8 *f, u32 len)
+{
+	u32 ihl;
+
+	if (len < 34 || ((f[12] << 8) | f[13]) != 0x0800 || f[23] != 6)
+		return 0;
+	ihl = (f[14] & 15) * 4u;
+	return len >= 14 + ihl + 20 ? 14 + ihl : 0;
+}
+
+static void test_tcp_random(unsigned long iters, struct t_rng *r)
+{
+	u8 f[160];
+	unsigned long it;
+	u32 len, i;
+
+	for (it = 0; it < iters; it++) {
+		len = t_below(r, sizeof(f) + 1);
+		for (i = 0; i < len; i++)
+			f[i] = (u8)t_rand(r);
+		if (len > 23 && t_below(r, 4)) {
+			f[12] = 0x08;
+			f[13] = 0x00;
+			f[23] = 6;
+			if (t_below(r, 2))
+				f[14] = (u8)(0x40 | (5 + t_below(r, 11)));
+		}
+		CHECK(off_of(f, len) == ref_off(f, len), "random frame of %u bytes: TCP header found wrong", len);
+	}
+}
+
+void test_tcp(unsigned long iters, u64 seed)
+{
+	struct t_rng r = { seed ? seed ^ 0x7cb0 : 0x9e3779b97f4a7c15ULL };
+
+	test_tcp_fixed();
+	test_tcp_random(iters, &r);
+}

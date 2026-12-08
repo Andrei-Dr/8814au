@@ -13,6 +13,7 @@ int main(int argc, char **argv)
 	u64 seed = argc > 2 ? strtoull(argv[2], NULL, 0) : 0;
 
 	test_eapol(iters, seed);
+	test_tcp(iters, seed);
 
 	printf("%lu checks, %lu failures (%lu random rounds, seed %llu)\n",
 		t_checks, t_failures, iters, (unsigned long long)seed);

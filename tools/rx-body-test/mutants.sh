@@ -20,7 +20,7 @@ fail=0 total=0
 
 # every header the tests include and every source file "make wiring" reads
 scratch() {
-	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtw_rx_body.h "$core"/rtw_wlan_util.c "$core"/rtw_recv.c "$tmp"/ || exit 2
+	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtw_rx_body.h "$core"/rtw_wlan_util.c "$core"/rtw_recv.c "$core"/rtw_sta_mgt.c "$tmp"/ || exit 2
 }
 # a removed rule may leave a variable unused: warnings are not the point here
 passes() {
@@ -84,6 +84,22 @@ mutant "site: group 1/2 ends the WPA handshake" $W \
 	's/(\tcase RTW_EAPOL_GROUP_1:\n)/$1\t\tif (psta)\n\t\t\tpsta->state &= (~WIFI_UNDER_KEY_HANDSHAKE);\n/'
 mutant "site: the RX path hands over a frame shorter than an Ethernet header" $R \
 	's/\tif \(ntohs\(ehdr->h_proto\) == 0x888e && pkt_len >= ETH_HLEN\)\n/\tif (ntohs(ehdr->h_proto) == 0x888e)\n/'
+
+S=rtw_sta_mgt.c
+mutant "tcp: no length check for the IP header" $B \
+	's/len < RTW_BODY_ETH_HLEN \+ RTW_BODY_IPV4_HLEN \|\| //'
+mutant "tcp: any EtherType taken for IPv4" $B \
+	's/ \|\| eth\[12\] != 0x08 \|\| eth\[13\] != 0x00\)/)/'
+mutant "tcp: any IP protocol taken for TCP" $B \
+	's/\tif \(ip\[9\] != 6\)\n\t\treturn 0;\n//'
+mutant "tcp: no length check for the TCP header" $B \
+	's/\tif \(len < RTW_BODY_ETH_HLEN \+ ihl \+ RTW_BODY_TCP_HLEN\)\n\t\treturn 0;\n//'
+mutant "tcp: the IP header length counted in bytes" $B \
+	's/ihl = \(u32\)\(ip\[0\] & 0x0f\) \* 4;/ihl = (u32)(ip[0] \& 0x0f);/'
+mutant "site: the session tracker reads TCP behind an IP header it did not check" $S \
+	's/\ttcp = ehdr_pos \+ tcp_off;/\ttcp = ip + GET_IPV4_IHL(ip) * 4;/'
+mutant "site: the session tracker reads a frame that is no TCP" $S \
+	's/\tif \(!tcp_off \|\| rtw_st_ctl_chk_reg_s_proto/\tif (rtw_st_ctl_chk_reg_s_proto/'
 
 echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"

@@ -21,7 +21,7 @@ WARN := -Wall -Wextra -Werror -Wshadow -Wno-missing-field-initializers
 # rxparse_host.h: the kernel types the RX parser headers use, in user space
 CFLAGS := -std=gnu11 -O1 -g -fno-omit-frame-pointer $(WARN) $(SAN) -iquote . -iquote $(INC) -iquote ../rx-parser-test
 
-SRCS := test_eapol.c
+SRCS := test_eapol.c test_tcp.c
 HDRS := t.h $(INC)/rtw_rx_body.h
 OUT ?= rxbody_test
 
@@ -39,7 +39,10 @@ $(OUT): main.c $(SRCS) $(HDRS)
 # length it was handed, and a group key 2/2 alone ends the key handshake of a
 # WPA-PSK station. The RX path hands it what follows the Ethernet header of a
 # frame that has one.
-wiring: $(CORE)/rtw_wlan_util.c $(CORE)/rtw_recv.c
+#
+# rtw_st_ctl_rx() reads the IP and TCP headers of a received frame for the
+# session tracker only where rtw_rx_ipv4_tcp_off() found them.
+wiring: $(CORE)/rtw_wlan_util.c $(CORE)/rtw_recv.c $(CORE)/rtw_sta_mgt.c
 	@awk '/^void parsing_eapol_packet\(/ { p = 1 } \
 	     p && /^\tswitch \(rtw_eapol_kind\(key_payload, len\)\) \{$$/ { s = 1 } \
 	     p && /^\tcase RTW_EAPOL_/ { c = $$2 } \
@@ -54,6 +57,14 @@ wiring: $(CORE)/rtw_wlan_util.c $(CORE)/rtw_recv.c
 	     p && /^}/ { exit } \
 	     END { exit !(ok && n == 1) }' $(CORE)/rtw_recv.c || \
 		{ echo "wiring: the RX path does not hand parsing_eapol_packet() the bytes behind the Ethernet header of a frame that has one"; exit 1; }
+	@awk '/^void rtw_st_ctl_rx\(/ { p = 1 } \
+	     p && /^\tu32 tcp_off = rtw_rx_ipv4_tcp_off\(ehdr_pos, pkt_len\);$$/ { o = 1 } \
+	     p && o && /^\tif \(!tcp_off \|\| / { g = 1 } \
+	     p && g && /^\ttcp = ehdr_pos \+ tcp_off;$$/ { ok = 1 } \
+	     p && /GET_IPV4_IHL|ip \+ / { bad = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !(ok && !bad) }' $(CORE)/rtw_sta_mgt.c || \
+		{ echo "wiring: rtw_st_ctl_rx() reads the TCP header without rtw_rx_ipv4_tcp_off()"; exit 1; }
 
 mutants:
 	sh ./mutants.sh
