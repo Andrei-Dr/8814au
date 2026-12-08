@@ -302,8 +302,4 @@ enum UAPSD_MAX_SP {
 };
 
 
-/* john */
-#define NUM_PRE_AUTH_KEY 16
-#define NUM_PMKID_CACHE NUM_PRE_AUTH_KEY
-
 #endif /* #ifndef WLAN_BSSDEF_H_ */

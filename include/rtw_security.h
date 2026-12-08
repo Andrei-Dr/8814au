@@ -112,14 +112,7 @@ union Keytype {
 };
 
 
-typedef struct _RT_PMKID_LIST {
-	u8						bUsed;
-	u8						Bssid[6];
-	u8						PMKID[16];
-	u8						SsidBuf[33];
-	u8						*ssid_octet;
-	u16						ssid_length;
-} RT_PMKID_LIST, *PRT_PMKID_LIST;
+#include <rtw_pmksa.h>
 
 
 struct security_priv {

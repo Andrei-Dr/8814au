@@ -1555,7 +1555,7 @@ static int rtw_wx_set_pmkid(struct net_device *dev,
 			    union iwreq_data *wrqu, char *extra)
 {
 	_adapter *padapter = (_adapter *)rtw_netdev_priv(dev);
-	u8          j, blInserted = _FALSE;
+	u8          j;
 	int         intReturn = _FALSE;
 	struct security_priv *psecuritypriv = &padapter->securitypriv;
 	struct iw_pmksa  *pPMK = (struct iw_pmksa *) extra;
@@ -1581,36 +1581,7 @@ static int rtw_wx_set_pmkid(struct net_device *dev,
 			return intReturn ;
 		else
 			intReturn = _TRUE;
-		blInserted = _FALSE;
-
-		/* overwrite PMKID */
-		for (j = 0 ; j < NUM_PMKID_CACHE; j++) {
-			if (_rtw_memcmp(psecuritypriv->PMKIDList[j].Bssid, strIssueBssid, ETH_ALEN) == _TRUE) {
-				/* BSSID is matched, the same AP => rewrite with new PMKID. */
-
-				RTW_INFO("[rtw_wx_set_pmkid] BSSID exists in the PMKList.\n");
-
-				_rtw_memcpy(psecuritypriv->PMKIDList[j].PMKID, pPMK->pmkid, IW_PMKID_LEN);
-				psecuritypriv->PMKIDList[j].bUsed = _TRUE;
-				psecuritypriv->PMKIDIndex = j + 1;
-				blInserted = _TRUE;
-				break;
-			}
-		}
-
-		if (!blInserted) {
-			/* Find a new entry */
-			RTW_INFO("[rtw_wx_set_pmkid] Use the new entry index = %d for this PMKID.\n",
-				 psecuritypriv->PMKIDIndex);
-
-			_rtw_memcpy(psecuritypriv->PMKIDList[psecuritypriv->PMKIDIndex].Bssid, strIssueBssid, ETH_ALEN);
-			_rtw_memcpy(psecuritypriv->PMKIDList[psecuritypriv->PMKIDIndex].PMKID, pPMK->pmkid, IW_PMKID_LEN);
-
-			psecuritypriv->PMKIDList[psecuritypriv->PMKIDIndex].bUsed = _TRUE;
-			psecuritypriv->PMKIDIndex++ ;
-			if (psecuritypriv->PMKIDIndex == 16)
-				psecuritypriv->PMKIDIndex = 0;
-		}
+		rtw_pmksa_store(psecuritypriv->PMKIDList, &psecuritypriv->PMKIDIndex, strIssueBssid, pPMK->pmkid);
 	} else if (pPMK->cmd == IW_PMKSA_REMOVE) {
 		RTW_INFO("[rtw_wx_set_pmkid] IW_PMKSA_REMOVE!\n");
 		intReturn = _TRUE;
