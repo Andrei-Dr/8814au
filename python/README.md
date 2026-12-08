@@ -1,0 +1,14 @@
+# rtl8814au: Python control API for the rtl8814au driver
+
+A low-level client for this driver: nl80211, ethtool, sysfs and monitor
+calls from Python, with no `iw`, `ethtool` or `ip` subprocess. Every call
+goes through `rtl8814au.call(op, args)` and returns a JSON envelope; the
+operations are the catalog `api/openrpc.json` of this repository.
+
+Install from a checkout or a git URL (the package carries the driver's
+`api/` manifest, so it is not published as an sdist):
+
+    pip install ./python
+    pip install "git+https://github.com/Andrei-Dr/8814au.git#subdirectory=python"
+
+Requires Linux, Python 3.9 or newer and pyroute2 0.9. License: MIT.
