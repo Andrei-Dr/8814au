@@ -268,14 +268,14 @@ than the ranges is not a difference.
 | **Monitor mode and injection** | | | |
 | Monitor mode on a set channel | 3 of 3 | 3 of 3 | 3 of 3 |
 | Injection, 100-byte frames at the default rate, frames/s seen by a second radio | 4,774 (4,767-4,783) | 0 (0-0) | 0 (0-0) |
-| Injection, 100-byte frames at the default rate, frames/s the driver accepted | 5,057 (5,044-5,069) | 1,482,129 (1,478,528-1,486,387) | 1,491,866 (1,488,998-1,496,192) |
-| Injected 100-byte frames seen, % of those the driver accepted | 94.4 (94.2-94.6) | 0.0 (0.0-0.0) | 0.0 (0.0-0.0) |
+| Injection, 100-byte frames at the default rate, frames/s handed to the interface | 5,057 (5,044-5,069) | 1,482,129 (1,478,528-1,486,387) | 1,491,866 (1,488,998-1,496,192) |
+| Injected 100-byte frames seen, % of those handed to the interface | 94.4 (94.2-94.6) | 0.0 (0.0-0.0) | 0.0 (0.0-0.0) |
 | Injection, 1500-byte frames at the default rate, frames/s seen by a second radio | 491 (491-492) | 0 (0-0) | 0 (0-0) |
-| Injection, 1500-byte frames at the default rate, frames/s the driver accepted | 754 (753-755) | 257,340 (256,051-258,253) | 257,519 (257,280-257,818) |
-| Injected 1500-byte frames seen, % of those the driver accepted | 65.1 (65.0-65.2) | 0.0 (0.0-0.0) | 0.0 (0.0-0.0) |
+| Injection, 1500-byte frames at the default rate, frames/s handed to the interface | 754 (753-755) | 257,340 (256,051-258,253) | 257,519 (257,280-257,818) |
+| Injected 1500-byte frames seen, % of those handed to the interface | 65.1 (65.0-65.2) | 0.0 (0.0-0.0) | 0.0 (0.0-0.0) |
 | Injection with 24 Mbit/s requested in the radiotap header (100-byte frames), frames/s seen | 8,845 (8,823-8,867) | 0 (0-0) | 0 (0-0) |
 | Frames seen at the requested 24 Mbit/s, % | 100 in 3 runs | none seen | none seen |
-| Injected at 24 Mbit/s requested, frames seen, % of those the driver accepted | 98.0 (97.9-98.0) | 0.0 (0.0-0.0) | 0.0 (0.0-0.0) |
+| Injected at 24 Mbit/s requested, frames seen, % of those handed to the interface | 98.0 (97.9-98.0) | 0.0 (0.0-0.0) | 0.0 (0.0-0.0) |
 | Host CPU busy while injecting 100-byte frames, % of 12 CPUs (whole host, the second radio's VM included) | 1.2 (1.2-1.3) | 8.5 (8.5-8.6) | 8.4 (8.4-8.4) |
 
 - After association the regulatory domain read DE (the access point's country) for this fork and stayed US for rtw88
@@ -297,17 +297,23 @@ than the ranges is not a difference.
   table, with two differences: these runs put the interface in monitor mode straight after loading the driver, without
   associating first, and they leave out the capture case.
 - This fork sends at the same airtime limits as in the guest: about 4,800 100-byte and 490 1500-byte frames/s at the
-  default 6 Mbit/s, and 24 Mbit/s when the radiotap header asks for it. On bare metal, though, it does not hold the
-  sending program back as it does in the guest. It accepted about 5,060 100-byte and 754 1500-byte frames/s and
-  dropped the excess without an error, so 94% of the 100-byte and 65% of the 1500-byte frames it accepted went out
-  (99% in the guest). The second radio saw over 99% of the frames the interface counted as sent.
-- That loss bypasses the backpressure this fork applies to injection (81cf501, measured on the Raspberry Pi and in
-  the guest), and the drop is not counted in `tx_dropped`. The path it takes is being traced; until it is fixed, the
-  backpressure entry below holds for the Raspberry Pi and the guest, not for this host.
-- rtw88 0.6 sent nothing the second radio could see, at USB 3 or at USB 2. Every `send()` succeeded, at about 1.5
-  million frames/s, and its interface counted no transmitted frames. Meanwhile the second radio kept receiving other
-  traffic on the channel and counted this fork's runs before and after each rtw88 run. The cause is not established.
-  The rtw88 of the guest table, a newer tree on 6.18, injected 99.5%.
+  default 6 Mbit/s, and 24 Mbit/s when the radiotap header asks for it. The sending program handed over about 5,060
+  100-byte and 754 1500-byte frames/s; 94% and 65% of them went out (99% in the guest). The rest never reached the
+  driver: while the driver holds its queue stopped, the host's default queue discipline (`fq_codel`) drops what waits
+  in it, and its drop count matches the missing frames exactly in every run (2,574 of 50,688 100-byte frames in 10 s,
+  10,120 in 20 s: CoDel's drop rate grows with time, so the share depends on how long a run lasts). Under a plain
+  `pfifo` nothing is lost: every frame handed over is sent and the sending program is paced to the airtime. The
+  driver's own counters miss nothing; the second radio saw over 99% of the frames the interface counted as sent.
+- Unicast injection, measured the next day in 4 runs with the same setup: a QoS data frame whose QoS Control field says No Ack is sent once and at the broadcast rate, 9,220 to 9,280
+  100-byte frames/s at 24 Mbit/s against 8,780 to 8,800 for broadcast frames. A unicast frame that asks for no ACK
+  only through the radiotap NOACK flag is sent once too, but the chip waits out its ACK timeout after it (4,320 to
+  4,390 frames/s); without the flag the chip retries, about 12 copies of each frame on the air. The 8814A's transmit descriptor has no
+  field that tells the chip not to expect an ACK, so the frame itself has to say it.
+- rtw88 0.6 sent nothing the second radio could see, at USB 3 or at USB 2, also after associating with the access
+  point first. The monitor interface was on the channel asked for (36, 20 MHz) before and during the send, every
+  `send()` succeeded (about 1.5 million frames/s) and the interface counted no transmitted frames. Its wireless device
+  marks every 5 GHz channel "No IR" on this host; mac80211 does not transmit monitor frames on such a channel (not
+  confirmed with a 2.4 GHz run). The rtw88 of the guest table, a newer tree on 6.18, injected 99.5%.
 - The CPU row is the whole host. It includes the second radio's VM, which takes about 0.13 of this fork's 0.14 cores,
   and the sending program. rtw88's 8.5% is the sending program looping on a driver that never makes it wait.
 
