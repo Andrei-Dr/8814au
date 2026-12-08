@@ -478,7 +478,7 @@
       "guard": [],
       "default": "25",
       "build_option": null,
-      "live": false,
+      "live": true,
       "read_after_load": true,
       "doc": "Station: share of the AP's beacons (percent per 2 s) below which the RX gain drops to its floor; 0 = off"
     },
@@ -504,7 +504,7 @@
       "guard": ["CONFIG_RTW_DEBUG"],
       "default": "1",
       "build_option": null,
-      "live": false,
+      "live": true,
       "read_after_load": true,
       "doc": "Log level: 0 = none, 1 = always ... 5 = debug; 6 and above count as 5 (see above)"
     },
@@ -883,7 +883,7 @@
       "guard": [],
       "default": "0",
       "build_option": null,
-      "live": false,
+      "live": true,
       "read_after_load": true,
       "doc": "Monitor injection: hold a frame up to this many us so that the next ones share its USB transfer (see above)"
     },
@@ -1065,7 +1065,7 @@
       "guard": ["CONFIG_TX_MCAST2UNI"],
       "default": "0",
       "build_option": null,
-      "live": false,
+      "live": true,
       "read_after_load": true,
       "doc": "AP mode: 0 = send multicast IP frames to each station as unicast, 1 = send them as multicast"
     },
@@ -2005,7 +2005,7 @@
       "guard": [],
       "default": "1",
       "build_option": null,
-      "live": false,
+      "live": true,
       "read_after_load": true,
       "doc": "1 = ask the firmware for each station's TX counts often enough that none is lost; 0 = only when read"
     },
