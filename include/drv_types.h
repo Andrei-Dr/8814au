@@ -345,6 +345,7 @@ struct registry_priv {
 #ifdef CONFIG_LAYER2_ROAMING
 	u8	max_roaming_times; /* the max number driver will try to roaming */
 #endif
+	u8	join_narrow;	/* rtw_join_narrow: wait for an AP's first beacon 20 MHz wide (rtw_join_width.h) */
 
 #ifdef CONFIG_IOL
 	u8 fw_iol; /* enable iol without other concern */

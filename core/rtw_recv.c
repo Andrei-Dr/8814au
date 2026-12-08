@@ -4227,6 +4227,65 @@ void rtw_rx_key_install(_adapter *adapter, struct rtw_rx_key *key, u8 cipher, u6
 }
 
 /*
+ * rtw_rx_key_install() of a station's pairwise key, for a set-key request
+ * that looked the station up with its session (rtw_get_stainfo_session())
+ * and has slept since (the transmit hand-over): the station's pool entry
+ * may be another association's by now. The replay state is written under
+ * sta_hash_lock, where a session ends, and only while the entry is still
+ * that association; the cipher is read there too. Returns whether it was:
+ * the caller makes its set-key command only then. Process context.
+ *
+ * keyed says whether the call brings a key. The station side stores the
+ * BSS's cipher in its entry whatever the call names, and "none" copies no
+ * key in: with keyed false no key is in place afterwards (installed 0),
+ * whatever bytes are, and software decryption takes none
+ * (rtw_rx_pairwise_key_ready()).
+ *
+ * It is also the step where software decryption changes keys, as in
+ * rtw_rx_key_install(): the station's key and TKIP MIC key are taken over
+ * into the RX key state behind the flush, with the RX walk held
+ * (rtw_rx_key_sw_take()), and here under the same lock and look as the
+ * replay state, so they are that association's key.
+ *
+ * The fragments are dropped between two looks, because that takes locks of
+ * its own: a station that left in between has none of this key queued.
+ */
+bool rtw_rx_key_install_sta(_adapter *adapter, struct sta_info *sta, u32 session, bool keyed, u64 rsc)
+{
+	struct sta_priv *pstapriv = &adapter->stapriv;
+	struct rtw_rx_key *key = &sta->rx_key;
+	bool there, replaced;
+	_irqL irqL;
+	u8 cipher;
+
+	mutex_lock(&rtw_rx_key_mutex);
+	rtw_rx_walker_hold(adapter);
+
+	_enter_critical_bh(&pstapriv->sta_hash_lock, &irqL);
+	replaced = rtw_sta_session_is_locked(pstapriv, sta, session) && key->installed;
+	_exit_critical_bh(&pstapriv->sta_hash_lock, &irqL);
+	if (replaced)
+		rtw_rx_defrag_flush(adapter, sta);
+
+	_enter_critical_bh(&pstapriv->sta_hash_lock, &irqL);
+	there = rtw_sta_session_is_locked(pstapriv, sta, session);
+	if (there) {
+		cipher = sta->dot118021XPrivacy;
+		if (!keyed)
+			cipher = _NO_PRIVACY_;
+		rtw_rx_key_set(key, cipher == _AES_ || cipher == _TKIP_, cipher == _TKIP_, rsc & 0xffffffffffffULL);
+		rtw_rx_key_sw_take(key, sta);
+		rtw_rx_key_guard_arm(key, get_jiffies_64() + HZ);
+	}
+	_exit_critical_bh(&pstapriv->sta_hash_lock, &irqL);
+
+	rtw_rx_walker_release(adapter);
+	mutex_unlock(&rtw_rx_key_mutex);
+
+	return there;
+}
+
+/*
  * The set-key command that carries replacement gen is about to write the
  * key to the hardware: from here to rtw_rx_key_switch_end() the RX path
  * drops what arrives protected with this key (rtw_rx_pn_note()).

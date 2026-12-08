@@ -1751,10 +1751,12 @@ static int rtw_cfg80211_ap_set_encryption(struct net_device *dev, struct ieee_pa
 			/* in the same step as the key: a station of an 802.1X BSS left without a key is sent nothing in the clear */
 			psta->ieee8021x_blocked = rtw_tx_key_ap_blocked(psta->dot118021XPrivacy != _NO_PRIVACY_
 				, !MLME_IS_MESH(padapter) && psecuritypriv->dot11AuthAlgrthm == dot11AuthAlgrthm_8021X) ? _TRUE : _FALSE;
-			rtw_tx_key_handover_end(psta);
+			/*
+			 * Everything else that is stored into the station's entry for
+			 * this key, before the hand-over ends: after it the entry may be
+			 * another association's.
+			 */
 			psta->dot11rxpn.val = RTW_GET_LE64(param->u.crypt.seq);
-			rtw_rx_key_install(padapter, &psta->rx_key, psta->dot118021XPrivacy, RTW_GET_LE64(param->u.crypt.seq), _TRUE);
-
 			if (psta->dot118021XPrivacy != _NO_PRIVACY_) {
 				psta->bpairwise_key_installed = _TRUE;
 
@@ -1762,8 +1764,10 @@ static int rtw_cfg80211_ap_set_encryption(struct net_device *dev, struct ieee_pa
 				if (psecuritypriv->ndisauthtype == Ndis802_11AuthModeWPA2PSK)
 					psta->state &= (~WIFI_UNDER_KEY_HANDSHAKE);
 			}
-
-			rtw_ap_set_pairwise_key(padapter, psta);
+			rtw_tx_key_handover_end(padapter, psta);
+			/* the two steps that sleep: for the association that was looked up, or not at all */
+			if (rtw_rx_key_install_sta(padapter, psta, sta_session, _TRUE, RTW_GET_LE64(param->u.crypt.seq)))
+				rtw_ap_set_pairwise_key_session(padapter, psta, sta_session);
 		} else {
 			/* peer's group key, RX only */
 			#ifdef CONFIG_RTW_MESH
@@ -1892,6 +1896,7 @@ static int rtw_cfg80211_set_encryption(struct net_device *dev, struct ieee_param
 		struct sta_info *psta, *pbcmc_sta;
 		/* the session of the association the station is looked up in: a key is handed over to that one only */
 		u32 sta_session = 0;
+		bool sta_open, sta_cipher;
 		struct sta_priv *pstapriv = &padapter->stapriv;
 
 		/* RTW_INFO("%s, : dot11AuthAlgrthm == dot11AuthAlgrthm_8021X\n", __func__); */
@@ -1920,9 +1925,27 @@ static int rtw_cfg80211_set_encryption(struct net_device *dev, struct ieee_param
 					goto exit;
 				}
 
-				if ((padapter->securitypriv.ndisencryptstatus == Ndis802_11Encryption2Enabled) ||
-				    (padapter->securitypriv.ndisencryptstatus ==  Ndis802_11Encryption3Enabled))
-					psta->dot118021XPrivacy = padapter->securitypriv.dot11PrivacyAlgrthm;
+				/*
+				 * A key gives the association the cipher of its data
+				 * frames, and a pairwise key opens its 802.1X port (not
+				 * while a key is cleared). Both are stores into the
+				 * station's pool entry, which may have changed hands
+				 * since the lookup above: they are made for the
+				 * association that was looked up and for no other. With
+				 * a pairwise key, under the hand-over's last look, in the
+				 * same step as the key (below). Any other key stores the
+				 * cipher only, under the lock a session ends under
+				 * (rtw_sta_port_open(), which is told to leave the port
+				 * as it is): without a pairwise key in place there is
+				 * nothing to open the port for.
+				 */
+				sta_open = strcmp(param->u.crypt.alg, "none") != 0;
+				sta_cipher = (padapter->securitypriv.ndisencryptstatus == Ndis802_11Encryption2Enabled) ||
+					     (padapter->securitypriv.ndisencryptstatus == Ndis802_11Encryption3Enabled);
+
+				if (param->u.crypt.set_tx != 1)
+					rtw_sta_port_open(pstapriv, psta, sta_session, _FALSE
+						, sta_cipher ? &padapter->securitypriv.dot11PrivacyAlgrthm : NULL);
 
 				if (param->u.crypt.set_tx == 1) { /* pairwise key */
 					RTW_INFO(FUNC_ADPT_FMT" set %s PTK idx:%u, len:%u\n"
@@ -1936,6 +1959,8 @@ static int rtw_cfg80211_set_encryption(struct net_device *dev, struct ieee_param
 						, rtw_key_alg_cipher(param->u.crypt.alg, param->u.crypt.key_len) != _NO_PRIVACY_);
 					if (!psta)
 						goto exit;
+					if (sta_cipher)
+						psta->dot118021XPrivacy = padapter->securitypriv.dot11PrivacyAlgrthm;
 					_rtw_memcpy(psta->dot118021x_UncstKey.skey,  param->u.crypt.key, (param->u.crypt.key_len > 16 ? 16 : param->u.crypt.key_len));
 					if (strcmp(param->u.crypt.alg, "TKIP") == 0) { /* set mic key */
 						_rtw_memcpy(psta->dot11tkiptxmickey.skey, &(param->u.crypt.key[16]), 8);
@@ -1951,23 +1976,30 @@ static int rtw_cfg80211_set_encryption(struct net_device *dev, struct ieee_param
 					 * group key: without a pairwise key in place there is
 					 * nothing to open the port for.
 					 */
-					if (strcmp(param->u.crypt.alg, "none") != 0)
+					if (sta_open)
 						psta->ieee8021x_blocked = _FALSE;
 					psta->dot11txpn.val = rtw_tx_key_first_pn(RTW_GET_LE64(param->u.crypt.seq), psta->dot11txpn.val);
-					rtw_tx_key_handover_end(psta);
-					psta->dot11rxpn.val = RTW_GET_LE64(param->u.crypt.seq);
 					/*
-					 * The cipher here is the BSS's, not the call's: "none"
-					 * copies no key in, and must not leave RX taking the
-					 * bytes in place for a key (rx_key.installed).
+					 * Everything else that is stored into the station's entry
+					 * for this key, before the hand-over ends: after it the
+					 * entry may be another association's.
 					 */
-					rtw_rx_key_install(padapter, &psta->rx_key, strcmp(param->u.crypt.alg, "none") == 0 ? _NO_PRIVACY_ : psta->dot118021XPrivacy, RTW_GET_LE64(param->u.crypt.seq), _TRUE);
+					psta->dot11rxpn.val = RTW_GET_LE64(param->u.crypt.seq);
 					psta->bpairwise_key_installed = _TRUE;
 					#ifdef CONFIG_RTW_80211R
 					/* the key of a fast transition is one that arrives while the roam is under way */
 					psta->ft_pairwise_key_installed = rtw_ft_roam(padapter) ? _TRUE : _FALSE;
 					#endif
-					rtw_setstakey_cmd(padapter, psta, UNICAST_KEY, _TRUE);
+					rtw_tx_key_handover_end(padapter, psta);
+					/*
+					 * The two steps that sleep: for the association that was
+					 * looked up, or not at all. The cipher the first reads in
+					 * the entry is the BSS's, not the call's: "none" copies no
+					 * key in, and must not leave RX taking the bytes in place
+					 * for a key (rx_key.installed), so it is told.
+					 */
+					if (rtw_rx_key_install_sta(padapter, psta, sta_session, sta_open, RTW_GET_LE64(param->u.crypt.seq)))
+						rtw_setstakey_cmd_session(padapter, psta, sta_session);
 
 				} else { /* group key */
 					if (strcmp(param->u.crypt.alg, "TKIP") == 0 || strcmp(param->u.crypt.alg, "CCMP") == 0) {
@@ -4410,6 +4442,8 @@ static int cfg80211_rtw_join_ibss(struct wiphy *wiphy, struct net_device *ndev,
 	pmlmeext->cur_channel = rtw_freq2ch(pch->center_freq);
 
 	if (rtw_set_802_11_ssid(padapter, &ndis_ssid) == _FALSE) {
+		/* no join will follow the settings written above: rtw_sec_epoch.h */
+		rtw_sec_assoc_abandoned(padapter);
 		ret = -1;
 		goto cancel_ps_deny;
 	}
@@ -4552,6 +4586,7 @@ static int cfg80211_rtw_connect(struct wiphy *wiphy, struct net_device *ndev,
 	struct rtw_wdev_priv *pwdev_priv = adapter_wdev_data(padapter);
 	struct mlme_priv *pmlmepriv = &(padapter->mlmepriv);
 	bool link_ended = false;
+	bool sec_begun = false;
 	_irqL irqL;
 
 #if (RTW_CFG80211_BLOCK_STA_DISCON_EVENT & RTW_CFG80211_BLOCK_DISCON_WHEN_CONNECT)
@@ -4642,6 +4677,7 @@ static int cfg80211_rtw_connect(struct wiphy *wiphy, struct net_device *ndev,
 	 * association. It runs now instead: rtw_sec_epoch.h.
 	 */
 	rtw_sec_next_assoc(padapter);
+	sec_begun = true;
 
 	psecuritypriv->ndisencryptstatus = Ndis802_11EncryptionDisabled;
 	psecuritypriv->dot11PrivacyAlgrthm = _NO_PRIVACY_;
@@ -4817,6 +4853,14 @@ exit:
 		_exit_critical_bh(&pwdev_priv->connect_req_lock, &irqL);
 	}
 
+	/*
+	 * And the settings written above wait for a join that will not come:
+	 * they go now (rtw_sec_epoch.h), instead of staying in place, with
+	 * every later reset void, until the next connect.
+	 */
+	if (ret < 0 && sec_begun)
+		rtw_sec_assoc_abandoned(padapter);
+
 	return ret;
 }
 
@@ -4840,6 +4884,14 @@ static int cfg80211_rtw_disconnect(struct wiphy *wiphy, struct net_device *ndev,
 	{
 		_rtw_disconnect(wiphy, ndev);
 	}
+
+	/*
+	 * A connect that had not got to its join yet ends here too (its scan
+	 * and its join were aborted above): its settings do not stay in
+	 * place waiting for a join (rtw_sec_epoch.h). A link that was up has
+	 * no settings waiting, and its reset is queued as always.
+	 */
+	rtw_sec_assoc_abandoned(padapter);
 
 #if (RTW_CFG80211_BLOCK_STA_DISCON_EVENT & RTW_CFG80211_BLOCK_DISCON_WHEN_DISCONNECT)
 	rtw_wdev_set_not_indic_disco(adapter_wdev_data(padapter), 0);
@@ -5900,6 +5952,9 @@ static int cfg80211_rtw_add_beacon(struct wiphy *wiphy, struct net_device *ndev,
 #else
 	ret = rtw_add_beacon(adapter, info->head, info->head_len, info->tail, info->tail_len, 0);
 #endif
+	/* the BSS did not start: its settings do not stay in place (rtw_sec_epoch.h) */
+	if (ret)
+		rtw_sec_assoc_abandoned(adapter);
 
 exit:
 	return ret;
@@ -5971,6 +6026,9 @@ static int cfg80211_rtw_start_ap(struct wiphy *wiphy, struct net_device *ndev,
 	adapter->mlmeextpriv.mlmext_info.hidden_ssid_mode = settings->hidden_ssid;
 	ret = rtw_add_beacon(adapter, settings->beacon.head, settings->beacon.head_len,
 		settings->beacon.tail, settings->beacon.tail_len, ch);
+	/* the BSS did not start: its settings do not stay in place (rtw_sec_epoch.h) */
+	if (ret)
+		rtw_sec_assoc_abandoned(adapter);
 
 	// In cases like WPS, the proberesp and assocresp IEs vary from the beacon, and need to be explicitly set
 	if(ret == 0) {

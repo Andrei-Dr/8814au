@@ -54,7 +54,7 @@ int rtw_acl_remove_sta(_adapter *adapter, u8 period, const u8 *addr);
 #endif /* CONFIG_RTW_MACADDR_ACL */
 
 u8 rtw_ap_set_sta_key(_adapter *adapter, const u8 *addr, u8 alg, const u8 *key, u8 keyid, u8 gk);
-u8 rtw_ap_set_pairwise_key(_adapter *padapter, struct sta_info *psta);
+u8 rtw_ap_set_pairwise_key_session(_adapter *padapter, struct sta_info *psta, u32 session);
 int rtw_ap_set_group_key(_adapter *padapter, u8 *key, u8 alg, int keyid);
 int rtw_ap_set_wep_key(_adapter *padapter, u8 *key, u8 keylen, int keyid, u8 set_tx);
 

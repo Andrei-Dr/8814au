@@ -11,16 +11,108 @@
 #
 CC ?= cc
 INC ?= ../../include
+OSDEP ?= ../../os_dep/linux
+CORE ?= ../../core
 
 SAN := -fsanitize=address,undefined -fno-sanitize-recover=all
 WARN := -Wall -Wextra -Werror -Wshadow
 CFLAGS := -std=gnu11 -O1 -g -fno-omit-frame-pointer $(WARN) $(SAN) -iquote $(INC)
 OUT := sec_epoch_test
 
-.PHONY: check mutants clean
+.PHONY: check wiring giveup-sites begin-sites mutants clean
 
-check: $(OUT)
+check: wiring $(OUT)
 	./$(OUT)
+
+# The security state of an interface is cleared whole in two places: when an
+# 802.1X association ends (rtw_sec_state_reset()) and when an AP stops
+# (stop_ap_mode()). What the state holds of the module's options is no
+# association's and no BSS's: every member marked "from registry_priv" in
+# struct security_priv is on the one list both places zero around
+# (RTW_SEC_KEEP_ALWAYS, with and without the counters), and so are the
+# software-crypto counters, which count since the interface came up. No host
+# test reaches those functions, so a member that drops off the list, a new
+# option copied into the state without it, or a clear that does not use the
+# list fails here.
+wiring: $(OSDEP)/mlme_linux.c $(CORE)/rtw_ap.c $(INC)/rtw_security.h giveup-sites begin-sites
+	@n=0; for m in $$(awk '/^struct security_priv \{/ { p = 1 } \
+			p && /from registry_priv/ { sub(/;.*/, "", $$2); print $$2 } \
+			p && /^\};/ { exit }' $(INC)/rtw_security.h); do \
+		n=$$((n + 1)); \
+		[ "$$(awk '/^#define RTW_SEC_KEEP_ALWAYS/ { p = 1; next } p { print } p && !/\\$$/ { p = 0 }' $(INC)/rtw_security.h | \
+			grep -c "^[[:space:]]*RTW_SEC_KEEP($$m)")" = 2 ] || \
+			{ echo "wiring: a clear of the security state zeroes $$m, which is the module option's value and no association's"; exit 1; }; \
+	done; \
+	[ "$$n" -ge 2 ] || { echo "wiring: $$n members of struct security_priv are marked 'from registry_priv' (2 or more expected)"; exit 1; }
+	@[ "$$(grep -c '^[[:space:]]*RTW_SEC_KEEP_RANGE(wep_sw_enc_cnt_bc, aes_sw_dec_cnt_uc)$$' $(INC)/rtw_security.h)" = 1 ] || \
+		{ echo "wiring: a clear of the security state zeroes the software-crypto counters"; exit 1; }
+	@for f in $(OSDEP)/mlme_linux.c $(CORE)/rtw_ap.c; do \
+		grep -q '^[[:space:]]*RTW_SEC_KEEP_ALWAYS' $$f || \
+			{ echo "wiring: $$f clears the security state without the list of what is no association's (RTW_SEC_KEEP_ALWAYS)"; exit 1; }; \
+	done
+	@! grep -n '^[^/]*_rtw_memset(.*securitypriv, 0, sizeof' $(CORE)/*.c $(OSDEP)/*.c || \
+		{ echo "wiring: the security state is zeroed whole, the module's options and the counters with it"; exit 1; }
+
+# A request that began to write the next association's settings and returns
+# an error leaves no join to wait for (rtw_sec_connect_abandoned()), and a
+# join that finds no BSS ends its connect (rtw_sec_join_dropped()). The
+# places that say so are kernel-only: the connect's error exit, taken only
+# when this call began the writes; the user's disconnect, after the join is
+# aborted; the IBSS join and the two AP starts; and the one place a join
+# asked for is given up for want of a BSS, before its disconnect is
+# reported, so that the reset queued there is due.
+giveup-sites: $(OSDEP)/ioctl_cfg80211.c $(CORE)/rtw_mlme.c
+	@n=$$(grep -c 'rtw_sec_assoc_abandoned(' $(OSDEP)/ioctl_cfg80211.c); \
+	[ "$$n" = 5 ] || { echo "giveup-sites: $$n of 5 requests in ioctl_cfg80211.c give their settings up when no join follows"; exit 1; }
+	@awk '/^static int cfg80211_rtw_connect\(/ { p = 1 } \
+	     p && /^\trtw_sec_next_assoc\(padapter\);$$/ { b = 1; next } \
+	     p && b == 1 { b = ($$0 ~ /^\tsec_begun = true;$$/) ? 2 : -1 } \
+	     p && /^\tif \(ret < 0 && sec_begun\)$$/ { c = 1; next } \
+	     p && c == 1 { c = ($$0 ~ /^\t\trtw_sec_assoc_abandoned\(padapter\);$$/) ? 2 : -1 } \
+	     p && /^}/ { exit } \
+	     END { exit !(b == 2 && c == 2) }' $(OSDEP)/ioctl_cfg80211.c || \
+		{ echo "giveup-sites: cfg80211_rtw_connect() does not give up the settings it began to write, and only those, on an error return"; exit 1; }
+	@awk '/^static int cfg80211_rtw_disconnect\(/ { p = 1 } \
+	     p && /_rtw_disconnect\(wiphy, ndev\);/ { d = 1 } \
+	     p && /rtw_sec_assoc_abandoned\(padapter\);/ { if (d) ok = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !ok }' $(OSDEP)/ioctl_cfg80211.c || \
+		{ echo "giveup-sites: cfg80211_rtw_disconnect() does not end a connect's wait for its join after the join is aborted"; exit 1; }
+	@awk '/^void rtw_surveydone_event_callback\(/ { p = 1 } \
+	     p && /rtw_sec_join_no_bss\(adapter\);/ { n++; j = NR } \
+	     p && j && NR == j + 1 { ok = ($$0 ~ /^\t*rtw_indicate_disconnect\(adapter, 0, _FALSE\);$$/) } \
+	     p && /^}/ { exit } \
+	     END { exit !(n == 1 && ok) }' $(CORE)/rtw_mlme.c || \
+		{ echo "giveup-sites: rtw_surveydone_event_callback() does not end the connect of a join without a BSS before it reports the disconnect"; exit 1; }
+
+# Every request that starts a BSS writes that BSS's security settings, and
+# says so before the first of them, or the reset still queued for the
+# station link the interface had before runs after them and the BSS starts
+# without its settings. cfg80211's start hands them over in one request
+# (rtw_sec_next_assoc()). The legacy hostapd interface
+# (CONFIG_RTW_LEGACY_IOCTL) hands them over one request at a time, the
+# default keys first and the beacon after them, so each of those requests
+# is a setting of the same start (rtw_sec_next_setting()): a beacon that
+# began a new start by itself would run the owed reset over the keys just
+# written. A key or a beacon for a BSS that is up is that BSS's and begins
+# nothing; a first beacon that is refused gives its settings up. No host
+# test reaches these handlers.
+begin-sites: $(OSDEP)/ioctl_linux.c
+	@awk '/^static int rtw_set_beacon\(/ { p = 1 } \
+	     p && /^\tif \(!padapter->mlmeextpriv\.bstart_bss\)$$/ { g = NR } \
+	     p && g && NR == g + 1 && /^\t\trtw_sec_next_setting\(padapter\);$$/ { b = 1 } \
+	     p && /rtw_sec_next_assoc\(/ { bad = 1 } \
+	     p && /rtw_check_beacon_data\(/ { if (b) ok = 1; else bad = 1 } \
+	     p && /rtw_sec_assoc_abandoned\(padapter\);/ { if (ok) ab = 1; else bad = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !(ok && ab && !bad) }' $(OSDEP)/ioctl_linux.c || \
+		{ echo "begin-sites: rtw_set_beacon() does not write a new BSS's security settings as one more setting of its start (rtw_sec_next_setting() before them, given up when the first beacon is refused)"; exit 1; }
+	@awk '/^static int rtw_set_encryption\(/ { p = 1 } \
+	     p && /rtw_sec_next_setting\(padapter\);/ { b = 1 } \
+	     p && /psecuritypriv->dot11AuthAlgrthm = / { if (!b) bad = 1; n++ } \
+	     p && /^}/ { exit } \
+	     END { exit !(b && n >= 2 && !bad) }' $(OSDEP)/ioctl_linux.c || \
+		{ echo "begin-sites: rtw_set_encryption() writes an AP's default key settings without rtw_sec_next_setting() before them"; exit 1; }
 
 $(OUT): main.c $(INC)/rtw_sec_epoch.h
 	$(CC) $(CFLAGS) -o $@ main.c

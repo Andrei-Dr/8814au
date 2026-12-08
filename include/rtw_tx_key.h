@@ -87,6 +87,22 @@ static inline int rtw_tx_key_cmd_current(u8 sta_gen, u8 cmd_gen)
 }
 
 /*
+ * The same for a command that says which association it was made for
+ * (has_session; same_session: the station's entry is still in it). The
+ * entry's byte starts over with every association, and two associations
+ * that went through the same steps hold the same byte: the byte alone
+ * would let a command of the association before hand its key to the MAC
+ * for the one after. A command that does not say (a default key written
+ * directly) goes by the byte, as before.
+ */
+static inline int rtw_tx_key_cmd_takes(u8 sta_gen, u8 cmd_gen, int has_session, int same_session)
+{
+	if (has_session && !same_session)
+		return 0;
+	return rtw_tx_key_cmd_current(sta_gen, cmd_gen);
+}
+
+/*
  * Whether a hand-over must let old frames out first: only when a key goes
  * (replaced or removed) that the MAC may be using for frames on their way.
  */

@@ -7074,32 +7074,56 @@ void rtw_tx_key_drain_air(_adapter *adapter)
 }
 
 /*
- * Whether the pool entry is still the station of the association a
- * hand-over is for: hashed under its address and in the same session.
- * Station entries come from a pool: the memory is there, the station may
- * not be, and a station that is back in the same entry as a new association
- * has left too, as far as this key goes. The session tells; the address and
- * the pointer do not. Takes sta_hash_lock: not under tx_key_lock, which is
- * taken inside it (rtw_tx_key_move()).
+ * Looks whether the pool entry is still the station of the association a
+ * hand-over is for, hashed under its address and in the same session, and
+ * if so returns it with sta_hash_lock and, inside it, tx_key_lock held;
+ * NULL with no lock otherwise. Station entries come from a pool: the memory
+ * is there, the station may not be, and a station that is back in the same
+ * entry as a new association has left too, as far as this key goes. The
+ * session tells; the address and the pointer do not.
+ *
+ * Both locks, because a session begins and ends under sta_hash_lock
+ * (rtw_alloc_stainfo(), rtw_free_stainfo(), rtw_sta_session_restart()) and
+ * under nothing else: while the caller holds it, the association it looked
+ * at cannot end, so what it writes under the two locks is written to that
+ * association and to no other. tx_key_lock is the leaf it always was
+ * (rtw_tx_key_move() takes it inside sta_hash_lock too).
  */
-static bool rtw_tx_key_sta_is(_adapter *adapter, struct sta_info *sta, const u8 *addr, u32 session)
+static struct sta_info *rtw_tx_key_lock_sta(_adapter *adapter, struct sta_info *sta, const u8 *addr, u32 session)
 {
-	u32 now = 0;
+	struct sta_priv *stapriv = &adapter->stapriv;
 
-	return rtw_get_stainfo_session(&adapter->stapriv, addr, &now) == sta
-	       && rtw_sta_session_same(now, session);
+	spin_lock_bh(&stapriv->sta_hash_lock);
+	if (rtw_get_stainfo_locked(stapriv, addr) != sta
+	    || !rtw_sta_session_same(sta->session, session)) {
+		spin_unlock_bh(&stapriv->sta_hash_lock);
+		return NULL;
+	}
+	spin_lock(&sta->sta_xmitpriv.tx_key_lock);
+	return sta;
 }
 
 /*
  * session is what the caller's lookup of sta returned
  * (rtw_get_stainfo_session()): the association the key is handed over for.
- * Returns the station with tx_key_lock held, for the caller to write the
- * key and the number and call rtw_tx_key_handover_end(); or NULL, with no
- * lock taken, when that association is over: the station left, before the
- * call or during the wait, or associated again in its entry. May sleep.
+ * Returns the station with sta_hash_lock and tx_key_lock held, for the
+ * caller to write the key and the number and call
+ * rtw_tx_key_handover_end(); or NULL, with no lock taken, when that
+ * association is over: the station left, before the call or during the
+ * wait, or associated again in its entry. May sleep; what the caller does
+ * between the return and rtw_tx_key_handover_end() must not, and must take
+ * no lock.
  *
- * An association that ends after the last look here, while the caller
- * writes, is not seen: the ends of a session do not take tx_key_lock.
+ * The last look and the caller's writes are one hold of sta_hash_lock
+ * (rtw_tx_key_lock_sta()): the association cannot end between them, so
+ * everything the caller stores into the entry it stores there (the key,
+ * the two numbers, the port, the mark that the key is installed). It can
+ * end after rtw_tx_key_handover_end(). What the caller still has to do
+ * then sleeps and cannot be under these locks, so it takes the session
+ * and looks again where it acts: the receive replay state
+ * (rtw_rx_key_install_sta()) and the set-key command
+ * (rtw_setstakey_cmd_session(), rtw_ap_set_pairwise_key_session(), and
+ * the command's handler through rtw_tx_key_in_hw()).
  */
 struct sta_info *rtw_tx_key_handover_begin(_adapter *adapter, struct sta_info *sta, u32 session, bool has_key)
 {
@@ -7115,45 +7139,47 @@ struct sta_info *rtw_tx_key_handover_begin(_adapter *adapter, struct sta_info *s
 	 * and the session under it is not the caller's.
 	 */
 	_rtw_memcpy(addr, sta->cmn.mac_addr, ETH_ALEN);
-	if (!rtw_tx_key_sta_is(adapter, sta, addr, session))
+	if (!rtw_tx_key_lock_sta(adapter, sta, addr, session))
 		return NULL;
 
 	kind = !has_key ? RTW_KEY_REMOVE :
 		sta->bpairwise_key_installed == _TRUE ? RTW_KEY_REPLACE : RTW_KEY_FIRST;
 	start = rtw_tx_key_drain_start(kind);
 
-	spin_lock_bh(&sx->tx_key_lock);
 	if (!rtw_tx_key_drain_wanted(kind, sta->pairwise_key_in_hw))
 		return sta;
 	/* a removal owes its queued frames nothing: its count moves with the hold */
 	WRITE_ONCE(sx->tx_key_gen, rtw_tx_key_hold_for(sx->tx_key_gen, start));
-	spin_unlock_bh(&sx->tx_key_lock);
+	spin_unlock(&sx->tx_key_lock);
+	spin_unlock_bh(&adapter->stapriv.sta_hash_lock);
 
 	blocked = rtw_tx_key_drain(adapter, sta, addr, session, start);
 
-	/*
-	 * Looked up again before the lock is taken, which is a leaf. A
-	 * station whose association ended during the wait keeps its hold and
-	 * its entry is not touched again: rtw_alloc_stainfo() may be
-	 * initializing it for another station, and that zeroes the byte.
-	 */
-	if (!rtw_tx_key_sta_is(adapter, sta, addr, session))
-		sta = NULL;
+	/* the schedule it asks for takes xmitpriv->lock: before the locks below */
 	if (blocked)
 		rtw_tx_key_unblock(adapter);
-	if (sta)
-		spin_lock_bh(&sx->tx_key_lock);
-	return sta;
+
+	/*
+	 * Looked up again, with the locks taken in the same hold. A station
+	 * whose association ended during the wait keeps its hold and its
+	 * entry is not touched again: rtw_alloc_stainfo() may be
+	 * initializing it for another station, and that zeroes the byte.
+	 */
+	return rtw_tx_key_lock_sta(adapter, sta, addr, session);
 }
 
-/* the key and the number are written: the MAC does not have this key, frames are taken again */
-void rtw_tx_key_handover_end(struct sta_info *sta)
+/*
+ * The key and the number are written: the MAC does not have this key, frames
+ * are taken again. Releases what rtw_tx_key_handover_begin() returned with.
+ */
+void rtw_tx_key_handover_end(_adapter *adapter, struct sta_info *sta)
 {
 	struct sta_xmit_priv *sx = &sta->sta_xmitpriv;
 
 	sta->pairwise_key_in_hw = _FALSE;
 	WRITE_ONCE(sx->tx_key_gen, rtw_tx_key_switch(sx->tx_key_gen));
-	spin_unlock_bh(&sx->tx_key_lock);
+	spin_unlock(&sx->tx_key_lock);
+	spin_unlock_bh(&adapter->stapriv.sta_hash_lock);
 }
 
 /*
@@ -7247,16 +7273,24 @@ u8 rtw_tx_key_cmd_gen(struct sta_info *sta)
 /*
  * A set-key command wrote the station's pairwise key to the CAM. The MAC
  * gets it for TX only if no hand-over started since the command was made:
- * otherwise the CAM holds a key the software side has left.
+ * otherwise the CAM holds a key the software side has left. And, for a
+ * command that says which association it was made for, only if the entry is
+ * still in that association: the entry's count starts over with each one,
+ * so a command of the association before can find its own count again
+ * (rtw_tx_key_cmd_takes()). Under sta_hash_lock, where a session ends, and
+ * tx_key_lock inside it.
  */
-void rtw_tx_key_in_hw(struct sta_info *sta, u8 cmd_gen)
+void rtw_tx_key_in_hw(_adapter *adapter, struct sta_info *sta, u8 cmd_gen, bool has_session, u32 session)
 {
+	struct sta_priv *stapriv = &adapter->stapriv;
 	struct sta_xmit_priv *sx = &sta->sta_xmitpriv;
 
-	spin_lock_bh(&sx->tx_key_lock);
-	if (rtw_tx_key_cmd_current(sx->tx_key_gen, cmd_gen))
+	spin_lock_bh(&stapriv->sta_hash_lock);
+	spin_lock(&sx->tx_key_lock);
+	if (rtw_tx_key_cmd_takes(sx->tx_key_gen, cmd_gen, has_session, rtw_sta_session_same(sta->session, session)))
 		sta->pairwise_key_in_hw = _TRUE;
-	spin_unlock_bh(&sx->tx_key_lock);
+	spin_unlock(&sx->tx_key_lock);
+	spin_unlock_bh(&stapriv->sta_hash_lock);
 }
 
 bool rtw_xmit_ac_blocked(_adapter *adapter)

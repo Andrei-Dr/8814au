@@ -15,6 +15,10 @@
 # rtw_joinbss_update_stainfo() and rtw_ft_update_stainfo(): installed is
 # stored 0, then smp_wmb(), then rx_key is zeroed, and the key with it. One
 # memset of rx_key does not order the two.
+#
+# rtw_rx_key_install_sta() (core/rtw_recv.c): the cipher it read in the
+# entry counts for none when the caller brings no key, before the replay
+# state, and installed with it, is set from it.
 
 function bad(msg)
 {
@@ -46,6 +50,9 @@ FNR == 1 {
 }
 /^u32[ \t]+rtw_(tkip|aes)_decrypt\(/ {
 	fn = "dec"; r = 0; taken = 0; dec = 0; k = 0; next
+}
+/^bool rtw_rx_key_install_sta\(_adapter \*adapter, struct sta_info \*sta, u32 session, bool keyed, u64 rsc\)$/ {
+	fn = "inst"; c = 0; next
 }
 /^static struct sta_info \*rtw_joinbss_update_stainfo\(/ || /^void rtw_ft_update_stainfo\(/ {
 	fn = "join"; z = 0; w = 0; zeroed = 0; next
@@ -104,6 +111,28 @@ fn == "dec" {
 	next
 }
 
+fn == "inst" {
+	t = trim($0)
+	if (t ~ /(^|[^A-Za-z0-9_])keyed[ \t]*=[^=]/)
+		bad("rtw_rx_key_install_sta() decides by itself whether the call brings a key")
+	if (t == "cipher = sta->dot118021XPrivacy;")
+		c = 1
+	else if (c == 1 && t == "if (!keyed)")
+		c = 2
+	else if (c == 2 && t == "cipher = _NO_PRIVACY_;")
+		c = 3
+	else if (index(t, "rtw_rx_key_set(key, cipher == _AES_ || cipher == _TKIP_,")) {
+		if (c != 3)
+			bad("rtw_rx_key_install_sta() sets the replay state from the entry's cipher for a call that brings no key")
+		else
+			insts++
+	} else if (c)
+		c = 0
+	if ($0 == "}")
+		fn = ""
+	next
+}
+
 fn == "join" {
 	t = trim($0)
 	if (t == "WRITE_ONCE(psta->rx_key.installed, 0);")
@@ -125,9 +154,9 @@ fn == "join" {
 }
 
 END {
-	if (!helpers["ready"] || !helpers["kept"] || decs != 2 || joins != 2) {
-		printf "FAIL nokey-sites: %d of 2 helpers, %d of 2 software decryptions of a unicast frame, %d of 2 joins that zero the key found as they should be\n", \
-			helpers["ready"] + helpers["kept"], decs, joins > "/dev/stderr"
+	if (!helpers["ready"] || !helpers["kept"] || decs != 2 || joins != 2 || insts != 1) {
+		printf "FAIL nokey-sites: %d of 2 helpers, %d of 2 software decryptions of a unicast frame, %d of 2 joins that zero the key, %d of 1 install that takes a station's session found as they should be\n", \
+			helpers["ready"] + helpers["kept"], decs, joins, insts > "/dev/stderr"
 		failed = 1
 	}
 	exit failed

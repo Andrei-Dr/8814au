@@ -93,6 +93,20 @@ mutant "a failed join clears only newer settings" \
 	's/if \(e->join_gen != e->gen\)/if (e->join_gen == e->gen)/'
 mutant "a failed join that cleared leaves the reset owed" \
 	's/(e->join_gen != e->gen\)\n\t\treturn 0;\n)\te->reset_owed = 0;\n/$1/'
+mutant "a connect that gave up leaves its settings waiting" \
+	's/(static inline int rtw_sec_connect_abandoned\(struct rtw_sec_epoch \*e\)\n\{\n\tif \(!e->writes_open\)\n\t\treturn 0;\n)\te->writes_open = 0;\n/$1/'
+mutant "a connect that gave up clears nothing" \
+	's/(\te->writes_open = 0;\n\te->reset_owed = 0;\n)\treturn 1;/$1\treturn 0;/'
+mutant "a connect that gave up leaves a reset owed" \
+	's/\te->writes_open = 0;\n\te->reset_owed = 0;\n\treturn 1;/\te->writes_open = 0;\n\treturn 1;/'
+mutant "giving up clears with no connect writing" \
+	's/\tif \(!e->writes_open\)\n\t\treturn 0;\n\te->writes_open = 0;/\te->writes_open = 0;/'
+mutant "a join without a BSS ends a newer connect too" \
+	's/\tif \(e->ask_gen != e->gen\)\n\t\treturn 0;\n//'
+mutant "a join without a BSS never ends its connect" \
+	's/return rtw_sec_connect_abandoned\(e\);/return 0;/'
+mutant "a join asked for is not remembered" \
+	's/\te->ask_gen = e->gen;\n//'
 
 echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"

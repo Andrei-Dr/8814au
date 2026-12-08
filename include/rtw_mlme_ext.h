@@ -16,6 +16,7 @@
 #define __RTW_MLME_EXT_H_
 
 #include <rtw_sta_liveness.h>
+#include <rtw_join_width.h>
 
 
 /*	Commented by Albert 20101105
@@ -523,6 +524,17 @@ struct mlme_ext_priv {
 	systime last_scan_time;
 	u8	scan_abort;
 	u8 join_abort;
+	/*
+	 * How wide the radio is tuned while a join waits for the first beacon
+	 * of its AP (rtw_join_width.h): written by the command thread when a
+	 * join begins and when its widening has run, and by the receive path
+	 * when that beacon is in. join_wide_*: the channel, offset and width
+	 * the link will have, which the widening tunes.
+	 */
+	u8 join_width;
+	u8 join_wide_ch;
+	u8 join_wide_offset;
+	u8 join_wide_bw;
 	u8	tx_rate; /* TXRATE when USERATE is set. */
 
 	u32	retry; /* retry for issue probereq */

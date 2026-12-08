@@ -42,6 +42,26 @@ static void test_gen(void)
 		CHECK(!rtw_tx_key_cmd_current(rtw_tx_key_switch(gen), rtw_tx_key_release(gen)), "a command of %u is current after a switch", g);
 		CHECK(!rtw_tx_key_cmd_current(rtw_tx_key_bump(rtw_tx_key_release(gen)), rtw_tx_key_release(gen)),
 		      "a command of %u is current after a clear", g);
+		/*
+		 * A command that says which association it was made for: the
+		 * entry's count starts over with every association, so the
+		 * count alone can match a command of the one before.
+		 */
+		CHECK(rtw_tx_key_cmd_takes(rtw_tx_key_release(gen), rtw_tx_key_release(gen), 1, 1),
+		      "the command of %u is not taken in its own association", g);
+		CHECK(!rtw_tx_key_cmd_takes(rtw_tx_key_release(gen), rtw_tx_key_release(gen), 1, 0),
+		      "the command of an association that is over is taken at the count %u", g);
+		CHECK(!rtw_tx_key_cmd_takes(rtw_tx_key_switch(gen), rtw_tx_key_release(gen), 1, 1),
+		      "a command of %u is taken after a switch in its own association", g);
+		CHECK(!rtw_tx_key_cmd_takes(rtw_tx_key_hold(gen), rtw_tx_key_release(gen), 1, 1),
+		      "a command is taken during the hold of %u", g);
+		/* one that does not say (a default key, a direct write) goes by the count, as before */
+		CHECK(rtw_tx_key_cmd_takes(rtw_tx_key_release(gen), rtw_tx_key_release(gen), 0, 0),
+		      "a command of %u that names no association is not taken", g);
+		CHECK(rtw_tx_key_cmd_takes(rtw_tx_key_release(gen), rtw_tx_key_release(gen), 0, 1),
+		      "a command of %u that names no association is not taken", g);
+		CHECK(!rtw_tx_key_cmd_takes(rtw_tx_key_switch(gen), rtw_tx_key_release(gen), 0, 0),
+		      "a command of %u that names no association is taken after a switch", g);
 		CHECK(rtw_tx_key_out_of_hw(gen, 1) == rtw_tx_key_bump(gen), "a key that leaves the CAM keeps the count %u", g);
 		CHECK(rtw_tx_key_out_of_hw(gen, 0) == gen, "a key that was not in the CAM moves the count %u", g);
 		for (f = 0; f < 256; f += 2)

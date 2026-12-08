@@ -117,10 +117,16 @@ void rtw_os_indicate_scan_done(_adapter *padapter, bool aborted)
  *   (rtw_joinbss_update_stainfo(), as it always has, without that lock),
  *   and the next key starts its entry over (rtw_rx_key_install()).
  *
+ * Not an association's at all, and kept for that reason
+ * (RTW_SEC_KEEP_ALWAYS, rtw_security.h): sw_encrypt and sw_decrypt, which
+ * are the module's software-crypto options; zeroed here, the first 802.1X
+ * association that ended turned an option that was on off for the rest of
+ * the interface's life. And the software-crypto counters, which the reset
+ * of any other association leaves alone (below).
+ *
  * So nothing that is kept is read and stored again: the state is zeroed
  * around those members (rtw_zero_keep.h).
  */
-#define RTW_SEC_KEEP(m) { offsetof(struct security_priv, m), sizeof(((struct security_priv *)0)->m) }
 
 static void rtw_sec_state_reset(_adapter *adapter)
 {
@@ -134,7 +140,15 @@ static void rtw_sec_state_reset(_adapter *adapter)
 			RTW_SEC_KEEP(btkip_countermeasure_time),
 			RTW_SEC_KEEP(PMKIDList),
 			RTW_SEC_KEEP(PMKIDIndex),
+			RTW_SEC_KEEP_ALWAYS
 		};
+
+		BUILD_BUG_ON(offsetof(struct security_priv, sw_encrypt) > offsetof(struct security_priv, sw_decrypt));
+#ifdef DBG_SW_SEC_CNT
+		/* 18 counters, wep_sw_enc_cnt_bc first and aes_sw_dec_cnt_uc last, nothing else between them */
+		BUILD_BUG_ON(offsetof(struct security_priv, aes_sw_dec_cnt_uc)
+			     - offsetof(struct security_priv, wep_sw_enc_cnt_bc) != 17 * sizeof(u64));
+#endif
 
 		rtw_zero_keep(sec, sizeof(*sec), keep, ARRAY_SIZE(keep));
 
@@ -259,6 +273,39 @@ void rtw_sec_join_by_user(_adapter *adapter)
 
 	_enter_critical_bh(&adapter->security_key_mutex, &irqL);
 	if (rtw_sec_join_asked(&adapter->sec_epoch, 1))
+		rtw_sec_state_reset(adapter);
+	_exit_critical_bh(&adapter->security_key_mutex, &irqL);
+}
+
+/*
+ * The request whose settings wait for their join (a connect, an IBSS join,
+ * an AP start) returns an error after it began to write, or the user takes
+ * a connect back before its join: no join will follow. What it wrote goes
+ * now, and a join asked for later with nothing written does not go out on
+ * it. Nothing happens when no such settings wait. Any context.
+ */
+void rtw_sec_assoc_abandoned(_adapter *adapter)
+{
+	_irqL irqL;
+
+	_enter_critical_bh(&adapter->security_key_mutex, &irqL);
+	if (rtw_sec_connect_abandoned(&adapter->sec_epoch))
+		rtw_sec_state_reset(adapter);
+	_exit_critical_bh(&adapter->security_key_mutex, &irqL);
+}
+
+/*
+ * The join that was asked for found no BSS and will not be issued. If the
+ * settings in place waited for it, their connect is over and they go; the
+ * disconnect the caller reports next queues a reset that is due again. If a
+ * newer connect is writing, nothing is touched. Any context.
+ */
+void rtw_sec_join_no_bss(_adapter *adapter)
+{
+	_irqL irqL;
+
+	_enter_critical_bh(&adapter->security_key_mutex, &irqL);
+	if (rtw_sec_join_dropped(&adapter->sec_epoch))
 		rtw_sec_state_reset(adapter);
 	_exit_critical_bh(&adapter->security_key_mutex, &irqL);
 }

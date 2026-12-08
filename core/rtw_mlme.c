@@ -1399,6 +1399,14 @@ void rtw_surveydone_event_callback(_adapter	*adapter, u8 *pbuf)
 						pmlmepriv->to_join = _TRUE;
 				} else {
 					rtw_set_join_timeout(adapter, RTW_JOIN_TIMEOUT_SCAN, pin);
+					/*
+					 * The join a connect's settings waited
+					 * for will not be issued: they go, and
+					 * the reset queued below is due
+					 * (rtw_sec_epoch.h). A roam's try above
+					 * is on the settings of its link.
+					 */
+					rtw_sec_join_no_bss(adapter);
 					rtw_indicate_disconnect(adapter, 0, _FALSE);
 				}
 				_clr_fwstate_(pmlmepriv, _FW_UNDER_LINKING);

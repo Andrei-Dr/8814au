@@ -258,6 +258,34 @@ struct security_priv {
 #endif /* DBG_SW_SEC_CNT */
 };
 
+/*
+ * A clear of the whole security state zeroes around a list of members
+ * (rtw_zero_keep.h), each an offset and a length.
+ */
+#define RTW_SEC_KEEP(m) { offsetof(struct security_priv, m), sizeof(((struct security_priv *)0)->m) }
+/* the members from first to last, which follow each other in the struct */
+#define RTW_SEC_KEEP_RANGE(first, last) { offsetof(struct security_priv, first), \
+	offsetof(struct security_priv, last) + sizeof(((struct security_priv *)0)->last) - offsetof(struct security_priv, first) }
+
+/*
+ * What the state holds that is no association's and no BSS's, and so is on
+ * the list of every such clear (the end of an 802.1X association,
+ * rtw_sec_state_reset(); the stop of an AP, stop_ap_mode()): sw_encrypt and
+ * sw_decrypt, the driver's software-crypto options, copied in once when the
+ * interface gets its defaults (rtw_init_default_value()), and the
+ * software-crypto counters, which count since the interface came up.
+ */
+#ifdef DBG_SW_SEC_CNT
+#define RTW_SEC_KEEP_ALWAYS \
+	RTW_SEC_KEEP(sw_encrypt), \
+	RTW_SEC_KEEP(sw_decrypt), \
+	RTW_SEC_KEEP_RANGE(wep_sw_enc_cnt_bc, aes_sw_dec_cnt_uc)
+#else
+#define RTW_SEC_KEEP_ALWAYS \
+	RTW_SEC_KEEP(sw_encrypt), \
+	RTW_SEC_KEEP(sw_decrypt)
+#endif
+
 #ifdef CONFIG_IEEE80211W
 #define SEC_IS_BIP_KEY_INSTALLED(sec) ((sec)->binstallBIPkey)
 #else

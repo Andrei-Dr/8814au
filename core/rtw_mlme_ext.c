@@ -1872,6 +1872,8 @@ static void sta_answer_tim(_adapter *padapter, u8 *pframe, uint len)
 	_exit_critical_bh(&pmlmeext->ap_pm_lock, &irql);
 }
 
+static void rtw_join_widen_hdl(void *ctx);
+
 unsigned int OnBeacon(_adapter *padapter, union recv_frame *precv_frame)
 {
 	struct sta_info	*psta;
@@ -1911,10 +1913,16 @@ unsigned int OnBeacon(_adapter *padapter, union recv_frame *precv_frame)
 		if ((pmlmeinfo->state & WIFI_FW_AUTH_NULL)
 			&& (rtw_sta_linking_test_wait_done() || pmlmeext->join_abort)
 		) {
+			u8 join_width;
+
 			if (rtw_sta_linking_test_force_fail() || pmlmeext->join_abort) {
 				set_link_timer(pmlmeext, 1);
 				return _SUCCESS;
 			}
+
+			/* the first beacon was taken in and the widening it asked for is on its way (rtw_join_width.h) */
+			if (READ_ONCE(pmlmeext->join_width) == RTW_JOIN_WIDENING)
+				return _SUCCESS;
 
 			/* we should update current network before auth, or some IE is wrong */
 			pbss = (WLAN_BSSID_EX *)rtw_malloc(sizeof(WLAN_BSSID_EX));
@@ -1964,8 +1972,31 @@ unsigned int OnBeacon(_adapter *padapter, union recv_frame *precv_frame)
 			}
 #endif /* CONFIG_P2P CONFIG_P2P and CONFIG_CONCURRENT_MODE */
 
-			/* start auth */
-			start_clnt_auth(padapter);
+			/*
+			 * Start the authentication. A join that waited for this
+			 * beacon 20 MHz wide is tuned to the link's width first,
+			 * which sleeps and so is the command thread's to do; the
+			 * authentication starts from there (rtw_join_width.h).
+			 * The link timer, which was the wait for this beacon,
+			 * is set again to cover that step: if the step never
+			 * runs, the join ends as one without a beacon.
+			 */
+			join_width = READ_ONCE(pmlmeext->join_width);
+			switch (rtw_join_on_beacon(&join_width)) {
+			case RTW_JOIN_BCN_WIDEN:
+				WRITE_ONCE(pmlmeext->join_width, join_width);
+				set_link_timer(pmlmeext, decide_wait_for_beacon_timeout(pmlmeinfo->bcn_interval));
+				if (rtw_run_in_thread_cmd(padapter, rtw_join_widen_hdl, padapter) != _SUCCESS) {
+					rtw_join_widen_not_queued(&join_width);
+					WRITE_ONCE(pmlmeext->join_width, join_width);
+				}
+				break;
+			case RTW_JOIN_BCN_NONE:
+				break;
+			default:
+				start_clnt_auth(padapter);
+				break;
+			}
 
 			return _SUCCESS;
 		}
@@ -14253,6 +14284,93 @@ exit:
 	return ret;
 }
 
+/*
+ * Whether the join authenticates at once instead of waiting for a beacon of
+ * its AP: a fast-transition roam does (rtw_ft_start_clnt_join(), in a build
+ * that has it). Such a join has no first beacon to widen at, so it is tuned
+ * to the link's width from the start (rtw_join_width.h).
+ */
+static bool rtw_join_skips_beacon(_adapter *padapter)
+{
+#ifdef CONFIG_RTW_80211R
+	return rtw_ft_roam(padapter);
+#else
+	return _FALSE;
+#endif
+}
+
+/* tunes the channel and width of a link, with the calibration a join does there */
+static void rtw_join_tune(_adapter *padapter, u8 ch, u8 offset, u8 bw)
+{
+	u8 doiqk = _TRUE;
+
+	rtw_hal_set_hwreg(padapter, HW_VAR_DO_IQK, &doiqk);
+	set_channel_bwmode(padapter, ch, offset, bw);
+	doiqk = _FALSE;
+	rtw_hal_set_hwreg(padapter, HW_VAR_DO_IQK, &doiqk);
+}
+
+/* whether the join still waits for the first beacon of its AP */
+static bool rtw_join_waits_for_beacon(_adapter *padapter)
+{
+	struct mlme_ext_priv *pmlmeext = &padapter->mlmeextpriv;
+
+	return (pmlmeext->mlmext_info.state & WIFI_FW_AUTH_NULL) && !pmlmeext->join_abort;
+}
+
+/*
+ * The first beacon of the AP is in for a join that waited for it 20 MHz
+ * wide (rtw_join_width.h), and OnBeacon() queued this: in the command
+ * thread, because tuning sleeps. Tunes the link's width, with the join's
+ * calibration, and starts the authentication, which OnBeacon() starts
+ * itself for a join that was tuned wide from the beginning. The link timer
+ * was set again when this was queued and runs across the tuning; if it or
+ * an abort ended the join meanwhile, nothing is started.
+ *
+ * Of the type rtw_run_in_thread_cmd() calls through (kCFI).
+ */
+static void rtw_join_widen_hdl(void *ctx)
+{
+	_adapter *padapter = ctx;
+	struct mlme_ext_priv *pmlmeext = &padapter->mlmeextpriv;
+	u8 state = READ_ONCE(pmlmeext->join_width);
+	u8 ch = pmlmeext->join_wide_ch, offset = pmlmeext->join_wide_offset, bw = pmlmeext->join_wide_bw;
+
+	if (!rtw_join_widen_due(state, rtw_join_waits_for_beacon(padapter)))
+		return;
+
+	/*
+	 * The join began narrow because no other interface held the radio's
+	 * channel. One may hold it now (an AP started beside this station
+	 * while it waited: the start of an AP does not wait for a join in
+	 * progress). Then the channel and width to tune are not this link's
+	 * alone but what both can have, asked for again as the join asked at
+	 * its start (rtw_chk_start_clnt_join()); and a join that may not go
+	 * on beside the other interface ends here as it would have there.
+	 */
+	if (rtw_mi_get_ch_setting_union_no_self(padapter, NULL, NULL, NULL) != 0
+	    && rtw_chk_start_clnt_join(padapter, &ch, &bw, &offset) == _FAIL) {
+		WRITE_ONCE(pmlmeext->join_width, RTW_JOIN_WIDE);
+		_cancel_timer_ex(&pmlmeext->link_timer);
+		pmlmeext->mlmext_info.state = WIFI_FW_NULL_STATE;
+		report_join_res(padapter, -4, WLAN_STATUS_UNSPECIFIED_FAILURE);
+		return;
+	}
+
+	rtw_join_tune(padapter, ch, offset, bw);
+	rtw_mi_update_union_chan_inf(padapter, ch, offset, bw);
+
+	/*
+	 * The state is stored after the authentication has started, not
+	 * before: start_clnt_auth() ends the wait for a beacon, and until it
+	 * has, a beacon that found the join marked wide would start a second
+	 * authentication beside this one (OnBeacon()).
+	 */
+	if (rtw_join_widened(&state, rtw_join_waits_for_beacon(padapter)))
+		start_clnt_auth(padapter);
+	WRITE_ONCE(pmlmeext->join_width, state);
+}
+
 u8 join_cmd_hdl(_adapter *padapter, u8 *pbuf)
 {
 	u8	join_type;
@@ -14268,7 +14386,7 @@ u8 join_cmd_hdl(_adapter *padapter, u8 *pbuf)
 	/* u8	initialgain; */
 	/* u32	acparm; */
 	u8 u_ch, u_bw, u_offset;
-	u8 doiqk = _FALSE;
+	int narrow;
 
 	/* check already connecting to AP or not */
 	if (pmlmeinfo->state & WIFI_FW_ASSOC_SUCCESS) {
@@ -14424,14 +14542,28 @@ u8 join_cmd_hdl(_adapter *padapter, u8 *pbuf)
 	join_type = 0;
 	rtw_hal_set_hwreg(padapter, HW_VAR_MLME_JOIN, (u8 *)(&join_type));
 
-	doiqk = _TRUE;
-	rtw_hal_set_hwreg(padapter , HW_VAR_DO_IQK , &doiqk);
-
-	set_channel_bwmode(padapter, u_ch, u_offset, u_bw);
+	/*
+	 * A station that joins an AP by itself waits for the AP's first
+	 * beacon the way a scan listens, 20 MHz wide on the primary channel,
+	 * and is tuned to the link's width, and calibrated, when that beacon
+	 * is in (rtw_join_width.h, rtw_join_widen_hdl()). Any other join
+	 * tunes the link's channel and width now, as every join did. The
+	 * width the link will have stays in cur_bwmode and cur_ch_offset,
+	 * which the association request is built from.
+	 */
+	narrow = rtw_join_starts_narrow(adapter_to_regsty(padapter)->join_narrow
+		, MLME_IS_STA(padapter) && (rtw_get_capability(pnetwork) & cap_ESS) && !rtw_join_skips_beacon(padapter)
+		, rtw_mi_get_ch_setting_union_no_self(padapter, NULL, NULL, NULL) == 0
+		, u_bw);
+	pmlmeext->join_wide_ch = u_ch;
+	pmlmeext->join_wide_offset = u_offset;
+	pmlmeext->join_wide_bw = u_bw;
+	WRITE_ONCE(pmlmeext->join_width, rtw_join_begin(narrow));
+	if (narrow)
+		set_channel_bwmode(padapter, pmlmeext->cur_channel, HAL_PRIME_CHNL_OFFSET_DONT_CARE, CHANNEL_WIDTH_20);
+	else
+		rtw_join_tune(padapter, u_ch, u_offset, u_bw);
 	rtw_mi_update_union_chan_inf(padapter, u_ch, u_offset, u_bw);
-
-	doiqk = _FALSE;
-	rtw_hal_set_hwreg(padapter , HW_VAR_DO_IQK , &doiqk);
 
 	/* cancel link timer */
 	_cancel_timer_ex(&pmlmeext->link_timer);
@@ -15984,6 +16116,8 @@ void rtw_ap_wep_pk_setting(_adapter *adapter, struct sta_info *psta)
 			sta_pparm.keyid = keyid;
 			sta_pparm.gk = 0;
 			sta_pparm.rx_key_gen = 0;
+			sta_pparm.has_session = 0;
+			sta_pparm.session = 0;
 			/* before the key bytes are copied (rtw_tx_key_in_hw()) */
 			sta_pparm.tx_key_gen = rtw_tx_key_cmd_gen(psta);
 			_rtw_memcpy(sta_pparm.key, &(psecuritypriv->dot11DefKey[keyid].skey[0]), 16);
@@ -16009,10 +16143,34 @@ u8 set_stakey_hdl(_adapter *padapter, u8 *pbuf)
 	struct sta_priv *pstapriv = &padapter->stapriv;
 	struct sta_info *psta = NULL;
 
-	if (pparm->algorithm == _NO_PRIVACY_)
-		goto write_to_cam;
+	if (pparm->has_session) {
+		u32 now = 0;
 
-	psta = rtw_get_stainfo(pstapriv, pparm->addr);
+		/*
+		 * The command was made for one association of this address.
+		 * The station may have left since, and be back in the same
+		 * pool entry as another: that one has no key yet, or its own,
+		 * and this command's is not it, nor is its key this command's
+		 * to clear. Nothing of the entry or of the key table is
+		 * touched then.
+		 */
+		psta = rtw_get_stainfo_session(pstapriv, pparm->addr, &now);
+		if (psta && !rtw_sta_session_same(now, pparm->session)) {
+			RTW_PRINT("%s sta:"MAC_FMT" is in another association than the key's\n", __func__, MAC_ARG(pparm->addr));
+			psta = NULL;
+			ret = H2C_REJECTED;
+			goto exit;
+		}
+	}
+
+	if (pparm->algorithm == _NO_PRIVACY_) {
+		/* a removal goes by the address, whether or not the station is still there */
+		psta = NULL;
+		goto write_to_cam;
+	}
+
+	if (!pparm->has_session)
+		psta = rtw_get_stainfo(pstapriv, pparm->addr);
 	if (!psta) {
 		RTW_PRINT("%s sta:"MAC_FMT" not found\n", __func__, MAC_ARG(pparm->addr));
 		ret = H2C_REJECTED;
@@ -16077,7 +16235,7 @@ write_to_cam:
 			ctrl |= BIT(6);
 		write_cam(padapter, cam_id, ctrl, pparm->addr, pparm->key);
 		if (!pparm->gk)
-			rtw_tx_key_in_hw(psta, pparm->tx_key_gen);
+			rtw_tx_key_in_hw(padapter, psta, pparm->tx_key_gen, pparm->has_session, pparm->session);
 	}
 	ret = H2C_SUCCESS_RSP;
 

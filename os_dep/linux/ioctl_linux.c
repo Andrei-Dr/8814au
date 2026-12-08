@@ -968,6 +968,7 @@ static int wpa_set_encryption(struct net_device *dev, struct ieee_param *param, 
 		struct sta_priv *pstapriv = &padapter->stapriv;
 		/* the session of the association the station is looked up in: a key is handed over to that one only */
 		u32 sta_session = 0;
+		bool sta_open, sta_cipher;
 
 		if (check_fwstate(pmlmepriv, WIFI_STATION_STATE | WIFI_MP_STATE) == _TRUE) { /* sta mode */
 			psta = rtw_get_stainfo_session(pstapriv, get_bssid(pmlmepriv), &sta_session);
@@ -987,9 +988,27 @@ static int wpa_set_encryption(struct net_device *dev, struct ieee_param *param, 
 					goto exit;
 				}
 
-				if ((padapter->securitypriv.ndisencryptstatus == Ndis802_11Encryption2Enabled) ||
-				    (padapter->securitypriv.ndisencryptstatus ==  Ndis802_11Encryption3Enabled))
-					psta->dot118021XPrivacy = padapter->securitypriv.dot11PrivacyAlgrthm;
+				/*
+				 * A key gives the association the cipher of its data
+				 * frames, and a pairwise key opens its 802.1X port (not
+				 * while a key is cleared). Both are stores into the
+				 * station's pool entry, which may have changed hands
+				 * since the lookup above: they are made for the
+				 * association that was looked up and for no other. With
+				 * a pairwise key, under the hand-over's last look, in the
+				 * same step as the key (below). Any other key stores the
+				 * cipher only, under the lock a session ends under
+				 * (rtw_sta_port_open(), which is told to leave the port
+				 * as it is): without a pairwise key in place there is
+				 * nothing to open the port for.
+				 */
+				sta_open = strcmp(param->u.crypt.alg, "none") != 0;
+				sta_cipher = (padapter->securitypriv.ndisencryptstatus == Ndis802_11Encryption2Enabled) ||
+					     (padapter->securitypriv.ndisencryptstatus == Ndis802_11Encryption3Enabled);
+
+				if (param->u.crypt.set_tx != 1)
+					rtw_sta_port_open(pstapriv, psta, sta_session, _FALSE
+						, sta_cipher ? &padapter->securitypriv.dot11PrivacyAlgrthm : NULL);
 
 				if (param->u.crypt.set_tx == 1) { /* pairwise key */
 					RTW_INFO(FUNC_ADPT_FMT" set %s PTK idx:%u, len:%u\n"
@@ -1003,6 +1022,8 @@ static int wpa_set_encryption(struct net_device *dev, struct ieee_param *param, 
 						, rtw_key_alg_cipher(param->u.crypt.alg, param->u.crypt.key_len) != _NO_PRIVACY_);
 					if (!psta)
 						goto exit;
+					if (sta_cipher)
+						psta->dot118021XPrivacy = padapter->securitypriv.dot11PrivacyAlgrthm;
 					_rtw_memcpy(psta->dot118021x_UncstKey.skey,  param->u.crypt.key, (param->u.crypt.key_len > 16 ? 16 : param->u.crypt.key_len));
 					if (strcmp(param->u.crypt.alg, "TKIP") == 0) { /* set mic key */
 						_rtw_memcpy(psta->dot11tkiptxmickey.skey, &(param->u.crypt.key[16]), 8);
@@ -1010,15 +1031,26 @@ static int wpa_set_encryption(struct net_device *dev, struct ieee_param *param, 
 						padapter->securitypriv.busetkipkey = _FALSE;
 					}
 					/* the port opens with the key in place, under tx_key_lock: see rtw_cfg80211_set_encryption() */
-					if (strcmp(param->u.crypt.alg, "none") != 0)
+					if (sta_open)
 						psta->ieee8021x_blocked = _FALSE;
 					psta->dot11txpn.val = rtw_tx_key_first_pn(RTW_GET_LE64(param->u.crypt.seq), psta->dot11txpn.val);
-					rtw_tx_key_handover_end(psta);
+					/*
+					 * Everything else that is stored into the station's entry
+					 * for this key, before the hand-over ends: after it the
+					 * entry may be another association's.
+					 */
 					psta->dot11rxpn.val = RTW_GET_LE64(param->u.crypt.seq);
-					/* "none" leaves RX with no key in place: see rtw_cfg80211_set_encryption() */
-					rtw_rx_key_install(padapter, &psta->rx_key, strcmp(param->u.crypt.alg, "none") == 0 ? _NO_PRIVACY_ : psta->dot118021XPrivacy, RTW_GET_LE64(param->u.crypt.seq), _TRUE);
 					psta->bpairwise_key_installed = _TRUE;
-					rtw_setstakey_cmd(padapter, psta, UNICAST_KEY, _TRUE);
+					rtw_tx_key_handover_end(padapter, psta);
+					/*
+					 * The two steps that sleep: for the association that was
+					 * looked up, or not at all. The cipher the first reads in
+					 * the entry is the BSS's, not the call's: "none" copies no
+					 * key in, and must not leave RX taking the bytes in place
+					 * for a key (rx_key.installed), so it is told.
+					 */
+					if (rtw_rx_key_install_sta(padapter, psta, sta_session, sta_open, RTW_GET_LE64(param->u.crypt.seq)))
+						rtw_setstakey_cmd_session(padapter, psta, sta_session);
 
 				} else { /* group key */
 					if (strcmp(param->u.crypt.alg, "TKIP") == 0 || strcmp(param->u.crypt.alg, "CCMP") == 0) {
@@ -1840,6 +1872,21 @@ static int rtw_wx_set_wap(struct net_device *dev,
 
 	if (temp->sa_family != ARPHRD_ETHER) {
 		ret = -EINVAL;
+		goto cancel_ps_deny;
+	}
+
+	/*
+	 * An AP joins no BSS, as rtw_wx_set_essid() says too. The mode
+	 * change below, for the kind of network the BSSID was last seen as,
+	 * would otherwise take the interface out of AP mode from here: with
+	 * the scan queue's spinlock held, and with stop_ap_mode() wiping the
+	 * key table beside the command thread, which is the one place that
+	 * writes it (the AP stop command; rtw_wx_set_mode() goes through it).
+	 * A mesh point is the same case: the mode change stops it through
+	 * stop_ap_mode() too.
+	 */
+	if (check_fwstate(pmlmepriv, WIFI_AP_STATE | WIFI_MESH_STATE) == _TRUE) {
+		ret = -1;
 		goto cancel_ps_deny;
 	}
 
@@ -6999,6 +7046,17 @@ static int rtw_set_encryption(struct net_device *dev, struct ieee_param *param, 
 		}
 	}
 
+	/*
+	 * A default key, or its removal, for a BSS that is not up yet is a
+	 * setting of the BSS about to start (rtw_sec_epoch.h): the reset
+	 * still queued for the station link before it runs here, before the
+	 * key is written, and the beacon that follows is the same start's
+	 * (rtw_set_beacon()). For a BSS that is up it is that BSS's key.
+	 */
+	if (!psta && !padapter->mlmeextpriv.bstart_bss
+	    && (strcmp(param->u.crypt.alg, "none") == 0 || strcmp(param->u.crypt.alg, "WEP") == 0))
+		rtw_sec_next_setting(padapter);
+
 	if (strcmp(param->u.crypt.alg, "none") == 0 && (psta == NULL)) {
 		/* todo:clear default encryption keys */
 
@@ -7216,10 +7274,12 @@ static int rtw_set_encryption(struct net_device *dev, struct ieee_param *param, 
 				/* in the same step as the key: a station of an 802.1X BSS left without a key is sent nothing in the clear */
 				psta->ieee8021x_blocked = rtw_tx_key_ap_blocked(psta->dot118021XPrivacy != _NO_PRIVACY_
 					, !MLME_IS_MESH(padapter) && psecuritypriv->dot11AuthAlgrthm == dot11AuthAlgrthm_8021X) ? _TRUE : _FALSE;
-				rtw_tx_key_handover_end(psta);
+				/*
+				 * Everything else that is stored into the station's entry for
+				 * this key, before the hand-over ends: after it the entry may be
+				 * another association's.
+				 */
 				psta->dot11rxpn.val = RTW_GET_LE64(param->u.crypt.seq);
-				rtw_rx_key_install(padapter, &psta->rx_key, psta->dot118021XPrivacy, RTW_GET_LE64(param->u.crypt.seq), _TRUE);
-
 				if (psta->dot118021XPrivacy != _NO_PRIVACY_) {
 					psta->bpairwise_key_installed = _TRUE;
 
@@ -7227,8 +7287,10 @@ static int rtw_set_encryption(struct net_device *dev, struct ieee_param *param, 
 					if (psecuritypriv->ndisauthtype == Ndis802_11AuthModeWPA2PSK)
 						psta->state &= (~WIFI_UNDER_KEY_HANDSHAKE);
 				}
-
-				rtw_ap_set_pairwise_key(padapter, psta);
+				rtw_tx_key_handover_end(padapter, psta);
+				/* the two steps that sleep: for the association that was looked up, or not at all */
+				if (rtw_rx_key_install_sta(padapter, psta, sta_session, _TRUE, RTW_GET_LE64(param->u.crypt.seq)))
+					rtw_ap_set_pairwise_key_session(padapter, psta, sta_session);
 			} else {
 				RTW_WARN(FUNC_ADPT_FMT" set group key of "MAC_FMT", not support\n"
 					, FUNC_ADPT_ARG(padapter), MAC_ARG(psta->cmn.mac_addr));
@@ -7267,11 +7329,32 @@ static int rtw_set_beacon(struct net_device *dev, struct ieee_param *param, int 
 	if ((pstapriv->max_num_sta > NUM_STA) || (pstapriv->max_num_sta <= 0))
 		pstapriv->max_num_sta = NUM_STA;
 
+	/*
+	 * The security settings of a BSS that is about to start are written
+	 * from here: the reset still queued for a station link that the
+	 * change to AP mode ended runs before them, not after
+	 * (rtw_sec_epoch.h). This interface hands a BSS's settings over one
+	 * request at a time, the default keys first (rtw_set_encryption())
+	 * and the beacon after them: the beacon is one more setting of the
+	 * same start, not a start of its own, which would run that reset
+	 * over the keys just written. A beacon set again for a BSS that is
+	 * up is that BSS's and begins nothing.
+	 */
+	if (!padapter->mlmeextpriv.bstart_bss)
+		rtw_sec_next_setting(padapter);
 
-	if (rtw_check_beacon_data(padapter, pbuf, (len - 12 - 2)) == _SUCCESS) /* 12 = param header, 2:no packed */
+	if (rtw_check_beacon_data(padapter, pbuf, (len - 12 - 2)) == _SUCCESS) { /* 12 = param header, 2:no packed */
 		ret = 0;
-	else
+	} else {
+		/*
+		 * The first beacon was refused: the BSS does not start, and
+		 * what was written for it does not stay in place waiting. A
+		 * BSS that is up keeps what it has.
+		 */
+		if (!padapter->mlmeextpriv.bstart_bss)
+			rtw_sec_assoc_abandoned(padapter);
 		ret = -EINVAL;
+	}
 
 
 	return ret;

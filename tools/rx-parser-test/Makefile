@@ -33,9 +33,9 @@ SRCS := test_agg.c test_desc.c test_hdr.c test_c2h.c test_rtap.c test_ccmp.c tes
 HDRS := t.h rxparse_host.h $(PARSER_INC)/rtl8814a_rxparse.h $(PARSER_INC)/rtw_rx_frame.h $(PARSER_INC)/rtw_rx_radiotap.h $(PARSER_INC)/rtw_rx_pn.h $(PARSER_INC)/rtw_tx_key.h $(PARSER_INC)/rtw_rx_msdu.h $(PARSER_INC)/rtw_rx_ie.h $(PARSER_INC)/rtl8814a_recv.h $(PARSER_INC)/rtw_rx_agg.h $(PARSER_INC)/rtw_pppoe_tag.h $(PARSER_INC)/rtw_br_frame.h
 OUT ?= rxparse_test
 
-.PHONY: check pn-sites key-sites wiring mutants fuzz pcap corpus vectors clean
+.PHONY: check pn-sites key-sites mode-sites wiring mutants fuzz pcap corpus vectors clean
 
-check: pn-sites key-sites wiring $(OUT)
+check: pn-sites key-sites mode-sites wiring $(OUT)
 	./$(OUT) $(ITERS) $(SEED)
 
 # The four places that install a pairwise key from user space (cfg80211 and
@@ -58,6 +58,22 @@ pn-sites:
 key-sites:
 	@awk -f key_sites.awk $(OSDEP)/ioctl_cfg80211.c $(OSDEP)/ioctl_linux.c
 
+# Leaving AP mode wipes the key table (stop_ap_mode()), and that has one
+# place: the command thread, through the AP stop command. A request of the
+# wireless extensions that changes the mode from its own context does not
+# take an AP out of AP mode: the set-BSSID request refuses for an AP before
+# the mode change it makes for the BSS it found, as the set-SSID request
+# always did. A mesh interface leaves its mode the same way
+# (rtw_set_802_11_infrastructure_mode() calls stop_ap_mode() for both), so
+# it is refused too. No host test compiles these handlers.
+mode-sites:
+	@awk '/^static int rtw_wx_set_wap\(/ { p = 1 } \
+	     p && /check_fwstate\(pmlmepriv, WIFI_AP_STATE [|] WIFI_MESH_STATE\) == _TRUE/ { g = 1 } \
+	     p && /rtw_set_802_11_infrastructure_mode\(/ { if (g) ok = 1; else bad = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !(ok && !bad) }' $(OSDEP)/ioctl_linux.c || \
+		{ echo "FAIL mode-sites: rtw_wx_set_wap() changes the mode of an interface that is an AP or a mesh point"; exit 1; }
+
 # Helpers of the tested headers that the tests can only check alone: the
 # module must call them where it matters. validate_recv_ctrl_frame() looks the
 # sender of a control frame up by the address rtw_rx_ctrl_frame_peer() gives
@@ -72,7 +88,9 @@ key-sites:
 # is written before the hand-over.
 # Software decryption takes that key only while one is in place, read before
 # and after the key's bytes, and a join stores that none is in place before
-# it zeroes the RX key state, the key in it (nokey_sites.awk).
+# it zeroes the RX key state, the key in it; the install that takes a
+# station's session leaves none in place for a call that brings no key
+# (nokey_sites.awk).
 # rtw_cfg80211_sae_assoc_when_done() starts the association of an SAE join by
 # rtw_sae_assoc_due() and by nothing else: a join that also waited for a
 # PMKSA never associated with a supplicant that sets none.
@@ -95,8 +113,8 @@ key-sites:
 # goes out with the one update_tdls_attrib() drew under the station's
 # tx_key_lock, for the station that function found, and not at all when it
 # found none or bound nothing.
-wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_debug.c $(CORE)/rtw_security.c $(CORE)/rtw_mlme.c $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_xmit.c br_sites.awk nokey_sites.awk
-	@awk -f nokey_sites.awk $(CORE)/rtw_security.c $(CORE)/rtw_mlme.c
+wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_debug.c $(CORE)/rtw_security.c $(CORE)/rtw_mlme.c $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_xmit.c $(CORE)/rtw_sta_mgt.c br_sites.awk nokey_sites.awk
+	@awk -f nokey_sites.awk $(CORE)/rtw_security.c $(CORE)/rtw_mlme.c $(CORE)/rtw_recv.c
 	@n=$$(grep -c 'goes_on = rtl8814a_rx_xfer_goes_on(&precvpriv->rx_urb_prev_full, purb->actual_length,' $(OSDEP)/usb_ops_linux.c); \
 	 c=$$(grep -c '^void usb_read_port_complete(struct urb \*purb, struct pt_regs \*regs)$$' $(OSDEP)/usb_ops_linux.c); \
 	 w=$$(grep -c 'if (goes_on) {$$' $(OSDEP)/usb_ops_linux.c); \
@@ -132,6 +150,46 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_debug.c $(CORE)/rtw_
 	     p && /^}/ { exit } \
 	     END { exit !ok }' $(CORE)/rtw_xmit.c || \
 		{ echo "wiring: rtw_xmit_tdls_coalesce() draws a packet number of its own, or builds a frame update_tdls_attrib() bound nothing for"; exit 1; }
+	@awk '/^void rtw_tx_key_in_hw\(/ { p = 1 } \
+	     p && /spin_lock_bh\(&stapriv->sta_hash_lock\);/ { h = 1 } \
+	     p && /spin_lock\(&sx->tx_key_lock\);/ { if (h) k = 1 } \
+	     p && /rtw_tx_key_cmd_takes\(sx->tx_key_gen, cmd_gen, has_session, rtw_sta_session_same\(sta->session, session\)\)/ { if (k) ok = 1 } \
+	     p && /rtw_tx_key_cmd_current\(/ { bad = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !(ok && !bad) }' $(CORE)/rtw_xmit.c || \
+		{ echo "wiring: rtw_tx_key_in_hw() hands a command's key to the MAC without asking whether the entry is still the association the command was made for (rtw_tx_key_cmd_takes(), under sta_hash_lock)"; exit 1; }
+	@awk '/^bool rtw_rx_key_install_sta\(/ { p = 1 } \
+	     p && /rtw_sta_session_is_locked\(pstapriv, sta, session\)/ { n++ } \
+	     p && /rtw_rx_defrag_flush\(adapter, sta\);/ { fl = 1 } \
+	     p && /rtw_rx_key_set\(/ { if (n == 2 && fl) s = 1; else bad = 1 } \
+	     p && /rtw_rx_key_sw_take\(key, sta\);/ { if (s) t = 1; else bad = 1 } \
+	     p && /_exit_critical_bh\(&pstapriv->sta_hash_lock, &irqL\);/ { if (s && t) ok = 1 } \
+	     p && /rtw_rx_walker_release\(adapter\);/ { if (!ok) bad = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !(ok && !bad) }' $(CORE)/rtw_recv.c || \
+		{ echo "wiring: rtw_rx_key_install_sta() does not write the replay state and take the software key over under the lock a session ends under, after looking at the session there, behind the flush and with the walk held"; exit 1; }
+	@awk '/^bool rtw_sta_port_open\(/ { p = 1 } \
+	     p && /_enter_critical_bh\(&pstapriv->sta_hash_lock, &irqL\);/ { h = 1 } \
+	     p && /spin_lock\(&psta->sta_xmitpriv\.tx_key_lock\);/ { if (h) k = 1 } \
+	     p && /psta->ieee8021x_blocked = _FALSE;/ { if (k) a = 1; else bad = 1 } \
+	     p && /psta->dot118021XPrivacy = \*cipher;/ { if (k) b = 1; else bad = 1 } \
+	     p && /spin_unlock\(&psta->sta_xmitpriv\.tx_key_lock\);/ { if (a && b) ok = 1; k = 0 } \
+	     p && /^}/ { exit } \
+	     END { exit !(ok && !bad) }' $(CORE)/rtw_sta_mgt.c || \
+		{ echo "wiring: rtw_sta_port_open() opens a station's port and sets its cipher outside tx_key_lock, the lock a frame's cipher and port are decided under"; exit 1; }
+	@awk '/^struct sta_info \*rtw_tx_key_handover_begin\(/ { p = 1 } \
+	     p && /rtw_tx_key_lock_sta\(adapter, sta, addr, session\)/ { n++ } \
+	     p && /spin_lock(_bh)?\(/ { bad = 1 } \
+	     p && /^\t\treturn sta;$$/ { r++ } \
+	     p && /^}/ { exit } \
+	     END { exit !(n == 2 && r == 1 && !bad) }' $(CORE)/rtw_xmit.c && \
+	 awk '/^static struct sta_info \*rtw_tx_key_lock_sta\(/ { p = 1 } \
+	     p && /spin_lock_bh\(&stapriv->sta_hash_lock\);/ { h = NR } \
+	     p && /rtw_sta_session_same\(sta->session, session\)/ { if (h) c = NR } \
+	     p && /spin_lock\(&sta->sta_xmitpriv.tx_key_lock\);/ { if (c) ok = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !ok }' $(CORE)/rtw_xmit.c || \
+		{ echo "wiring: rtw_tx_key_handover_begin() does not return its station from the look under sta_hash_lock that also takes tx_key_lock (rtw_tx_key_lock_sta())"; exit 1; }
 	@awk -v want=3 -f br_sites.awk $(CORE)/rtw_br_ext.c
 	@grep -q 'rtw_dhcp_request_udp_off((unsigned char \*)iph, skb_headlen(skb) - ETH_HLEN)' $(CORE)/rtw_br_ext.c && \
 	 ! grep -q 'iph->ihl' $(CORE)/rtw_br_ext.c || \

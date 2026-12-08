@@ -636,12 +636,12 @@ bool rtw_xmit_ac_blocked(_adapter *adapter);
 struct sta_info *rtw_tx_key_handover_begin(_adapter *adapter, struct sta_info *sta, u32 session, bool has_key);
 u64 rtw_tx_key_sta_end(struct sta_info *sta);
 void rtw_tx_key_group_leave_hw(struct sta_info *bcmc_sta);
-void rtw_tx_key_handover_end(struct sta_info *sta);
+void rtw_tx_key_handover_end(_adapter *adapter, struct sta_info *sta);
 bool rtw_tx_key_leave_hw(struct sta_info *sta);
 void rtw_tx_key_clear_prepare(_adapter *adapter, struct sta_info *sta, u8 *addr);
 void rtw_tx_key_drain_air(_adapter *adapter);
 u8 rtw_tx_key_cmd_gen(struct sta_info *sta);
-void rtw_tx_key_in_hw(struct sta_info *sta, u8 cmd_gen);
+void rtw_tx_key_in_hw(_adapter *adapter, struct sta_info *sta, u8 cmd_gen, bool has_session, u32 session);
 
 struct  submit_ctx {
 	systime submit_time; /* */
