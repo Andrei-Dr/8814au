@@ -1,0 +1,59 @@
+# The security settings of an association: every request that writes them or
+# asks for a join tells the epoch of include/rtw_sec_epoch.h (tested in
+# tools/sec-epoch-test) first, and the reset of the state spares what is not
+# the association's.
+
+rule a connect, an IBSS join and an AP start run a reset still owed before they write their settings
+in os_dep/linux/ioctl_cfg80211.c cfg80211_rtw_connect
+need rtw_sec_next_assoc\(padapter\);
+in os_dep/linux/ioctl_cfg80211.c cfg80211_rtw_join_ibss
+need rtw_sec_next_assoc\(padapter\);
+in os_dep/linux/ioctl_cfg80211.c cfg80211_rtw_add_beacon
+need rtw_sec_next_assoc\(adapter\);
+in os_dep/linux/ioctl_cfg80211.c cfg80211_rtw_start_ap
+need rtw_sec_next_assoc\(adapter\);
+
+rule a WEXT request that writes one security setting begins the next association's settings
+in os_dep/linux/ioctl_linux.c wpa_set_auth_algs
+need rtw_sec_next_setting\(padapter\);
+in os_dep/linux/ioctl_linux.c wpa_set_encryption
+need rtw_sec_next_setting\(padapter\);
+in os_dep/linux/ioctl_linux.c rtw_set_wpa_ie
+need rtw_sec_next_setting\(padapter\);
+in os_dep/linux/ioctl_linux.c rtw_wx_set_enc
+need rtw_sec_next_setting\(padapter\);
+in os_dep/linux/ioctl_linux.c wpa_set_param
+need rtw_sec_next_setting\(padapter\);
+
+rule a join asked for on the settings in place voids a reset queued before it
+in core/rtw_cmd.c rtw_joinbss_cmd
+need rtw_sec_join_begin\(padapter, true\);
+in core/rtw_cmd.c rtw_create_ibss_cmd
+need rtw_sec_join_begin\(adapter, true\);
+in core/rtw_cmd.c rtw_startbss_cmd
+need rtw_sec_join_begin\(adapter, true\);
+in core/rtw_ioctl_set.c rtw_do_join
+need rtw_sec_join_begin\(padapter, false\);
+in core/rtw_ioctl_set.c rtw_set_802_11_bssid
+need rtw_sec_join_by_user\(padapter\);
+in core/rtw_ioctl_set.c rtw_set_802_11_ssid
+need rtw_sec_join_by_user\(padapter\);
+in core/rtw_ioctl_set.c rtw_set_802_11_connect
+need rtw_sec_join_by_user\(padapter\);
+
+rule every reset of the security state runs under security_key_mutex, at an epoch decision
+in os_dep/linux/mlme_linux.c
+count 5 ^\t+rtw_sec_state_reset\(adapter\);
+in os_dep/linux/mlme_linux.c rtw_sec_next_assoc
+order _enter_critical_bh\(&adapter->security_key_mutex, &irqL\); => if \(rtw_sec_connect_begin\(&adapter->sec_epoch\)\)
+in os_dep/linux/mlme_linux.c rtw_sec_next_setting
+order _enter_critical_bh\(&adapter->security_key_mutex, &irqL\); => if \(rtw_sec_setting_begin\(&adapter->sec_epoch\)\)
+in os_dep/linux/mlme_linux.c rtw_sec_join_by_user
+order _enter_critical_bh\(&adapter->security_key_mutex, &irqL\); => if \(rtw_sec_join_asked\(&adapter->sec_epoch, 1\)\)
+
+rule the reset of an 802.1X association's state writes neither the key-table flag nor the group replay state
+in os_dep/linux/mlme_linux.c rtw_sec_state_reset
+need RTW_SEC_KEEP\(grp_rx_key\),
+need RTW_SEC_KEEP\(group_key_in_hw\),
+need rtw_zero_keep\(sec, sizeof\(\*sec\), keep, ARRAY_SIZE\(keep\)\);
+never group_key_in_hw[ \t]*=|grp_rx_key[^,)]*=|_rtw_memset\(sec|memcpy\(sec
