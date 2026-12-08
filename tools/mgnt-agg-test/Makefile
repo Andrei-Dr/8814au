@@ -29,7 +29,7 @@ check: restart-sites $(OUT)
 
 # Source checks: where a hold on the data queues ends (rtw_xmit_ac_blocked(),
 # pre_xmitframe()), the frames that queued behind it are started.
-restart-sites: $(CORE)/rtw_cmd.c
+restart-sites: $(CORE)/rtw_cmd.c $(CORE)/rtw_mi.c
 	@n=$$(cat $(CORE)/*.c | grep -c 'csa_ch = 0;'); \
 	 awk '/^void rtw_csa_ch_clear\(/ { p = 1 } p && /csa_ch = 0;/ { c = 1 } \
 	      p && c && /^\trtw_mi_os_xmit_schedule\(adapter\);/ { ok = 1 } p && /^}/ { exit } END { exit !ok }' $< && \
@@ -37,6 +37,12 @@ restart-sites: $(CORE)/rtw_cmd.c
 	      p && c && /^\trtw_mi_os_xmit_schedule\(pri_adapter\);/ { ok = 1 } p && /^}/ { exit } END { exit !ok }' $< && \
 	 [ "$$n" = 2 ] || \
 		{ echo "restart-sites: a pending channel switch is cleared ($$n writes of csa_ch = 0 in $(CORE), 2 wanted) without starting the frames queued behind it"; exit 1; }
+	@awk '/^inline void rtw_mi_update_iface_status\(/ { p = 1 } \
+	      p && /^\twas_linking = MSTATE_STA_LG_NUM\(iface_state\);/ { c = 1; next } \
+	      p && c == 1 && /^\tif \(was_linking && !MSTATE_STA_LG_NUM\(&tmp_mstate\)\)/ { c = 2; next } \
+	      p && c == 2 { if (/^\t\trtw_mi_linking_done_xmit\(dvobj\);/) ok = 1; exit } \
+	      p && /^}/ { exit } END { exit !ok }' $(CORE)/rtw_mi.c || \
+		{ echo "restart-sites: rtw_mi_update_iface_status() does not start the queued frames when the last linking station interface stops linking"; exit 1; }
 
 $(OUT): main.c $(INC)/rtw_mgnt_agg.h
 	$(CC) $(CFLAGS) -o $@ main.c

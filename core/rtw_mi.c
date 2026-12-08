@@ -361,6 +361,32 @@ void dump_dvobj_mi_status(void *sel, const char *fun_name, _adapter *adapter)
 	dump_mi_status(sel, adapter_to_dvobj(adapter));
 }
 
+/*
+ * No station interface is linking any more. While one was, every interface
+ * queued its data frames instead of sending them (pre_xmitframe()). A join
+ * that ends in its event starts them (rtw_joinbss_event_callback()); one
+ * that times out, is given up or is cut short by a disconnect or a mode
+ * change ends here alone, and its frames waited for the next transfer that
+ * happened to complete. The tasklet is started without the xmit lock, since
+ * the state changes in any context and under the locks of its callers; it
+ * takes that lock to dequeue, as pre_xmitframe() does to read the state and
+ * queue, so it sees every frame that was queued for this.
+ */
+static void rtw_mi_linking_done_xmit(struct dvobj_priv *dvobj)
+{
+#if defined(PLATFORM_LINUX) && defined(CONFIG_USB_HCI)
+	_adapter *iface;
+	int i;
+
+	for (i = 0; i < dvobj->iface_nums; i++) {
+		iface = dvobj->padapters[i];
+		/* not during setup or teardown: the tasklet exists while the adapter is up */
+		if (iface && rtw_is_adapter_up(iface))
+			tasklet_hi_schedule(&iface->xmitpriv.xmit_tasklet);
+	}
+#endif
+}
+
 inline void rtw_mi_update_iface_status(struct mlme_priv *pmlmepriv, sint state)
 {
 	_adapter *adapter = container_of(pmlmepriv, _adapter, mlmepriv);
@@ -368,6 +394,7 @@ inline void rtw_mi_update_iface_status(struct mlme_priv *pmlmepriv, sint state)
 	struct mi_state *iface_state = &dvobj->iface_state;
 	struct mi_state tmp_mstate;
 	u8 u_ch, u_offset, u_bw;
+	u8 was_linking;
 
 	if (state == WIFI_MONITOR_STATE
 		|| state == 0xFFFFFFFF
@@ -377,8 +404,11 @@ inline void rtw_mi_update_iface_status(struct mlme_priv *pmlmepriv, sint state)
 	if (0)
 		RTW_INFO("%s => will change or clean state to 0x%08x\n", __func__, state);
 
+	was_linking = MSTATE_STA_LG_NUM(iface_state);
 	rtw_mi_status(adapter, &tmp_mstate);
 	_rtw_memcpy(iface_state, &tmp_mstate, sizeof(struct mi_state));
+	if (was_linking && !MSTATE_STA_LG_NUM(&tmp_mstate))
+		rtw_mi_linking_done_xmit(dvobj);
 
 	if (rtw_mi_get_ch_setting_union(adapter, &u_ch, &u_bw, &u_offset))
 		rtw_mi_update_union_chan_inf(adapter , u_ch, u_offset , u_bw);
