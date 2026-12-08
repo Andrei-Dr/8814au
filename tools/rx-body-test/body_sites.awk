@@ -28,7 +28,8 @@
 #   rtw_sta_pairwise_key_forget(), which closes the station's 802.1X port
 #   with the TX key zeroed in one hold of its tx_key_lock, and ends the
 #   station's session before the first byte of the RX key and begins it
-#   after the last (core/rtw_mlme.c is read by line for the calls);
+#   after the last, then drops the station's queued fragments (core/rtw_mlme.c
+#   is read by line for the calls);
 # - wlanhdr_to_ethhdr() asks rtw_rx_llc_kind() about the body behind the
 #   header, IV and mesh control, once the ICV is off, drops what it refuses,
 #   and strips the LLC/SNAP header exactly when the rule says so;
@@ -155,10 +156,10 @@ END {
 	# and closes the port with the TX key zeroed in one hold of tx_key_lock, inside sta_hash_lock
 	t = e ? pos_tok(b, "spin_lock(&psta->sta_xmitpriv.tx_key_lock);psta->ieee8021x_blocked=_TRUE;psta->bpairwise_key_installed=_FALSE;_rtw_memset(&psta->dot118021x_UncstKey,0,sizeof(psta->dot118021x_UncstKey));_rtw_memset(&psta->dot11tkiptxmickey,0,sizeof(psta->dot11tkiptxmickey));spin_unlock(&psta->sta_xmitpriv.tx_key_lock);_exit_critical_bh(&pstapriv->sta_hash_lock,&irqL);smp_wmb();", e) : 0
 	z = t ? pos_tok(b, "smp_wmb();_rtw_memset(&psta->rx_key,0,sizeof(psta->rx_key));_rtw_memset(&psta->dot11tkiprxmickey,0,sizeof(psta->dot11tkiprxmickey));smp_wmb();", t) : 0
-	g = z ? pos_tok(b, "smp_wmb();_enter_critical_bh(&pstapriv->sta_hash_lock,&irqL);if(ended&&!rtw_sta_session_live(psta->session)&&rtw_get_stainfo_locked(pstapriv,psta->cmn.mac_addr)==psta)WRITE_ONCE(psta->session,rtw_sta_session_begin(psta->session));_exit_critical_bh(&pstapriv->sta_hash_lock,&irqL);", z + 1) : 0
+	g = z ? pos_tok(b, "smp_wmb();_enter_critical_bh(&pstapriv->sta_hash_lock,&irqL);if(ended&&!rtw_sta_session_live(psta->session)&&rtw_get_stainfo_locked(pstapriv,psta->cmn.mac_addr)==psta)WRITE_ONCE(psta->session,rtw_sta_session_begin(psta->session));_exit_critical_bh(&pstapriv->sta_hash_lock,&irqL);rtw_rx_defrag_flush(padapter,psta);", z + 1) : 0
 	if (!g || count(b, "_rtw_memset(") != 4 || count(b, "WRITE_ONCE(") != 2 || assigns(b, "ended") != 1 \
-	    || count(b, "_exit_critical_bh(") != 2 || count(b, "tx_key_lock") != 2)
-		fail("rtw_sta_pairwise_key_forget() does not close the port with the TX key zeroed under tx_key_lock, and zero the RX key with the session ended, beginning it again only after")
+	    || count(b, "_exit_critical_bh(") != 2 || count(b, "tx_key_lock") != 2 || count(b, "rtw_rx_defrag_flush(") != 1)
+		fail("rtw_sta_pairwise_key_forget() does not close the port with the TX key zeroed under tx_key_lock, and zero the RX key with the session ended, beginning it again only after and then dropping the station's fragments")
 	# the other place a station's key bytes go: taken away by user space, inside the transmit hand-over; it leaves
 	# the RX key state to the install that follows with the RX walk held
 	r = body["rtw_pairwise_key_remove"]

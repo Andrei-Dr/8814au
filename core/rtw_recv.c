@@ -3047,8 +3047,9 @@ union recv_frame *recvframe_chk_defrag(PADAPTER padapter, union recv_frame *prec
 	/*
 	 * The association the fragment was looked up in may be over by now:
 	 * the station left (rtw_free_stainfo()), its entry was handed out
-	 * again, or it associated again in place (rtw_sta_session_restart()).
-	 * Each moves the session number first and empties this queue under its
+	 * again, it associated again in place (rtw_sta_session_restart()), or
+	 * a join zeroed its pairwise key (rtw_sta_pairwise_key_forget()). Each
+	 * moves the session number first and empties this queue under its
 	 * lock after that, so a fragment queued once the number has moved
 	 * would stay behind on a free entry, or be joined with fragments of
 	 * another association. Under the lock, "same session" means the

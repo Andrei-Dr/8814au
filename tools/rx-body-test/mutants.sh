@@ -259,6 +259,10 @@ mutant "join: the TX key zeroed outside tx_key_lock" $S \
 	's/(\t_rtw_memset\(&psta->dot118021x_UncstKey, [^\n]*\n\t_rtw_memset\(&psta->dot11tkiptxmickey, [^\n]*\n)(\tspin_unlock\(&psta->sta_xmitpriv\.tx_key_lock\);\n)/$2$1/'
 mutant "join: the TX key zeroed with the RX key, after the locks" $S \
 	's/(\t_rtw_memset\(&psta->dot118021x_UncstKey, [^\n]*\n)(.*?)(\t_rtw_memset\(&psta->dot11tkiprxmickey, )/$2$1$3/s'
+mutant "join: the fragments of the session that ended kept" $S \
+	's/\n\trtw_rx_defrag_flush\(padapter, psta\);\n}/\n}/'
+mutant "join: the fragments dropped before the session moved" $S \
+	's/(\tbool ended;\n\n)(.*?)\n\trtw_rx_defrag_flush\(padapter, psta\);\n}/$1\trtw_rx_defrag_flush(padapter, psta);\n$2\n}/s'
 mutant "join: the join zeroes the pairwise key in a live session" $M \
 	's/\n\t\t\trtw_sta_pairwise_key_forget\(padapter, psta\);\n/\n\t\t\t_rtw_memset(\&psta->rx_key, 0, sizeof(psta->rx_key));\n/'
 mutant "join: the fast transition zeroes the pairwise key in a live session" $M \

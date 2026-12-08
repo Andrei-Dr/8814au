@@ -2077,7 +2077,6 @@ static struct sta_info *rtw_joinbss_update_stainfo(_adapter *padapter, struct wl
 			padapter->securitypriv.bgrpkey_handshake = _FALSE;
 			/* a new association: no key of the last one is in place, nor its replay state */
 			rtw_tx_key_leave_hw(psta);
-			rtw_rx_defrag_flush(padapter, psta);
 			rtw_free_uc_swdec_pending_queue(padapter);
 			/* the port closed with the key zeroed, under the locks a frame is bound and its session ends under */
 			rtw_sta_pairwise_key_forget(padapter, psta);
@@ -2740,7 +2739,6 @@ void rtw_ft_update_stainfo(_adapter *padapter, WLAN_BSSID_EX *pnetwork)
 		padapter->securitypriv.busetkipkey = _FALSE;
 		padapter->securitypriv.bgrpkey_handshake = _FALSE;
 		/* a new association: no key of the last one is in place, nor its replay state */
-		rtw_rx_defrag_flush(padapter, psta);
 		rtw_free_uc_swdec_pending_queue(padapter);
 		/* the port closed with the key zeroed, under the locks a frame is bound and its session ends under */
 		rtw_sta_pairwise_key_forget(padapter, psta);

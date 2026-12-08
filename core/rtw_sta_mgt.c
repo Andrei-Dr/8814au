@@ -743,6 +743,12 @@ void rtw_sta_pairwise_key_forget(_adapter *padapter, struct sta_info *psta)
 	    && rtw_get_stainfo_locked(pstapriv, psta->cmn.mac_addr) == psta)
 		WRITE_ONCE(psta->session, rtw_sta_session_begin(psta->session));
 	_exit_critical_bh(&pstapriv->sta_hash_lock, &irqL);
+
+	/*
+	 * A session move: the fragments queued in the session that ended go,
+	 * after it moved on, as recvframe_chk_defrag() relies on.
+	 */
+	rtw_rx_defrag_flush(padapter, psta);
 }
 
 /*
