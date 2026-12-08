@@ -11482,6 +11482,8 @@ void start_clnt_auth(_adapter *padapter)
 		}
 
 		RTW_PRINT("SAE: start external auth\n");
+		/* the status that starts the association is this authentication's */
+		padapter->securitypriv.extauth_status = WLAN_STATUS_UNSPECIFIED_FAILURE;
 		rtw_cfg80211_external_auth_request(padapter, NULL);
 		return;
 	}

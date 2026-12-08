@@ -64,6 +64,9 @@ key-sites:
 # rtw_rx_key_install() drops the fragments a station has queued when its
 # pairwise key is replaced, and tells a replacement by the key state as it is
 # before the hand-over changes it: fragments of two keys are never joined.
+# rtw_cfg80211_sae_assoc_when_done() starts the association of an SAE join by
+# rtw_sae_assoc_due() and by nothing else: a join that also waited for a
+# PMKSA never associated with a supplicant that sets none.
 wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c br_sites.awk
 	@awk -v want=3 -f br_sites.awk $(CORE)/rtw_br_ext.c
 	@grep -q 'rtw_dhcp_request_udp_off((unsigned char \*)iph, skb_headlen(skb) - ETH_HLEN)' $(CORE)/rtw_br_ext.c && \
@@ -86,6 +89,13 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c br_sites.awk
 	     p && /rtw_rx_key_set\(/ { if (c == 2) ok = 1; exit } \
 	     END { exit !ok }' $< || \
 		{ echo "wiring: rtw_rx_key_install() does not drop the queued fragments of a pairwise key that is replaced, before its state changes"; exit 1; }
+
+	@awk '/^static void rtw_cfg80211_sae_assoc_when_done\(/ { p = 1 } \
+	     p && /rtw_sae_assoc_due\(/ { h = 1 } \
+	     p && /rtw_cached_pmkid\(/ { bad = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !(h && !bad) }' $(OSDEP)/ioctl_cfg80211.c || \
+		{ echo "wiring: rtw_cfg80211_sae_assoc_when_done() does not decide by rtw_sae_assoc_due() alone (an SAE join associates on the status of its external authentication, with or without a PMKSA)"; exit 1; }
 
 $(OUT): main.c $(SRCS) $(HDRS) ccmp_extract.h ccmp_vectors.h getters_shim.h getters_extract.h wep_extract.h keys_shim.h keys_extract.h
 	$(CC) $(CFLAGS) -o $@ main.c $(SRCS)

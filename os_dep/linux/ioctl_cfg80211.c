@@ -4945,33 +4945,30 @@ static void rtw_cfg80211_sae_start_assoc(void *ctx)
 }
 
 /*
- * After a successful SAE external authentication the join stays in the
- * authentication stage until user space has both reported the success and
- * set the PMKSA it derived, and associates on the second of the two, in
- * either order: queued to the command thread (rtw_cfg80211_sae_start_assoc()).
- * pmksa_set: called for the PMKSA just set; otherwise for the status, and a
- * PMKSA for the BSS joined must be cached already (the join only
- * authenticates with SAE when none was). The PMKSA's BSSID is not compared
- * on the first path: wpa_supplicant 2.9 names the BSS it asked for, which
- * is not the one a roam of the driver's own authenticates with. Outside the
- * authentication stage a PMKSA is only kept, and the status is used once.
+ * An SAE join stays in the authentication stage while user space runs the
+ * external authentication, and associates once user space reports it a
+ * success (rtw_sae_assoc_due()), as nl80211 defines the hand-over: queued
+ * to the command thread (rtw_cfg80211_sae_start_assoc()). The PMKSA user
+ * space derived is not waited for: it is set after the status or never,
+ * and it is only kept, for the next join to this BSS. The status is used
+ * once. Called for the status, and for a PMKSA set while a success is
+ * still unused, which is the case only if the association could not be
+ * queued for the status.
  */
-static void rtw_cfg80211_sae_assoc_when_done(_adapter *padapter, bool pmksa_set)
+static void rtw_cfg80211_sae_assoc_when_done(_adapter *padapter)
 {
 	struct security_priv *psecuritypriv = &padapter->securitypriv;
 	struct mlme_ext_info *pmlmeinfo = &padapter->mlmeextpriv.mlmext_info;
 
-	if (!rtw_sec_chk_auth_type(padapter, NL80211_AUTHTYPE_SAE)
-		|| psecuritypriv->extauth_status != WLAN_STATUS_SUCCESS
-		|| !check_fwstate(&padapter->mlmepriv, WIFI_UNDER_LINKING)
-		|| !(pmlmeinfo->state & WIFI_FW_AUTH_STATE))
-		return;
-	if (!pmksa_set && rtw_cached_pmkid(padapter, get_my_bssid(&pmlmeinfo->network)) == -1)
+	if (!rtw_sae_assoc_due(rtw_sec_chk_auth_type(padapter, NL80211_AUTHTYPE_SAE),
+			psecuritypriv->extauth_status,
+			check_fwstate(&padapter->mlmepriv, WIFI_UNDER_LINKING),
+			(pmlmeinfo->state & WIFI_FW_AUTH_STATE) != 0))
 		return;
 
 	psecuritypriv->extauth_status = WLAN_STATUS_UNSPECIFIED_FAILURE;
 	if (rtw_run_in_thread_cmd(padapter, rtw_cfg80211_sae_start_assoc, padapter) != _SUCCESS) {
-		/* left for the other of the two, or for the join timeout */
+		/* left for a PMKSA set after it, or for the join timeout */
 		psecuritypriv->extauth_status = WLAN_STATUS_SUCCESS;
 		RTW_WARN(FUNC_ADPT_FMT" could not queue the SAE association\n", FUNC_ADPT_ARG(padapter));
 	}
@@ -5004,7 +5001,7 @@ static int cfg80211_rtw_set_pmksa(struct wiphy *wiphy,
 
 	_rtw_set_pmksa(ndev, (u8 *)pmksa->bssid, (u8 *)pmksa->pmkid);
 
-	rtw_cfg80211_sae_assoc_when_done(padapter, _TRUE);
+	rtw_cfg80211_sae_assoc_when_done(padapter);
 
 	return 0;
 }
@@ -10754,7 +10751,7 @@ void rtw_cfg80211_external_auth_status(struct wiphy *wiphy, struct net_device *d
 	} else {
 		/* STA mode */
 		psecuritypriv->extauth_status = params->status;
-		rtw_cfg80211_sae_assoc_when_done(padapter, _FALSE);
+		rtw_cfg80211_sae_assoc_when_done(padapter);
 	}
 }
 

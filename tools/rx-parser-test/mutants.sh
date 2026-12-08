@@ -568,6 +568,16 @@ mutant "association request: other elements taken too" $I \
 	's/\t\tif \(!rtw_ie_is_assoc_req_user_ie\(&ie\)\)\n\t\t\tcontinue;\n//'
 mutant "association request: what does not fit is cut, not refused" $I \
 	's/ie\.start, 2 \+ \(u32\)ie\.len\)\)\n\t\t\treturn -1;/ie.start, 2 + (u32)ie.len))\n\t\t\tbreak;/'
+mutant "SAE association: started on a failure status" $I \
+	's/return sae_join && status == 0 && linking && auth_stage;/return sae_join \&\& linking \&\& auth_stage;/'
+mutant "SAE association: status compared in 8 bits" $I \
+	's/return sae_join && status == 0 && linking/return sae_join \&\& (u8)status == 0 \&\& linking/'
+mutant "SAE association: started outside the authentication stage" $I \
+	's/status == 0 && linking && auth_stage;/status == 0 \&\& linking;/'
+mutant "SAE association: started with no join running" $I \
+	's/status == 0 && linking && auth_stage;/status == 0 \&\& auth_stage;/'
+mutant "SAE association: started for a join that does not authenticate with SAE" $I \
+	's/return sae_join && status == 0/return status == 0/'
 
 S=rtw_security.c
 mutant "CCMP: MIC mismatch not reported" $S \

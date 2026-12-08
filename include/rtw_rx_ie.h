@@ -489,6 +489,25 @@ static inline int rtw_auth_challenge_answered(int decrypted, const u8 *body, u32
 }
 
 /*
+ * An SAE join authenticates in user space (an external authentication): the
+ * driver asks for it, hands the SAE frames both ways and is told the outcome
+ * as a status. nl80211 has the driver go on to associate once that status
+ * is a success, and nothing else is waited for. User space may set the
+ * PMKSA it derived afterwards or not at all (a supplicant built without a
+ * PMKSA cache never does), and the association request that follows an SAE
+ * authentication does not carry its PMKID either way.
+ *
+ * sae_join: the connect authenticates with SAE. status: the status user
+ * space reported for the external authentication, not used yet (all 16
+ * bits of it). linking: a join is running. auth_stage: that join is in its
+ * authentication stage.
+ */
+static inline int rtw_sae_assoc_due(int sae_join, u16 status, int linking, int auth_stage)
+{
+	return sae_join && status == 0 && linking && auth_stage;
+}
+
+/*
  * The elements of a connect request that go into the association request
  * as user space wrote them, because the driver builds none of their kind:
  * the RSN extension element (it announces SAE hash-to-element, and the AP

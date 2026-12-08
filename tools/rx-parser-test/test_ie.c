@@ -1129,10 +1129,36 @@ static void test_bcn_room_keep_tim(void)
 	}
 }
 
+/*
+ * rtw_sae_assoc_due(): an SAE join associates on the success status of its
+ * external authentication while it is in the authentication stage, and on
+ * nothing else. No PMKSA is asked for: the rule has no input for one.
+ */
+static void test_sae_assoc_due(void)
+{
+	static const u16 statuses[] = { 0, 1, 15, 53, 77, 255, 256, 0x8000, 0xffff };
+	unsigned int i, m;
+
+	CHECK(rtw_sae_assoc_due(1, 0, 1, 1) == 1, "sae assoc: a success status in the authentication stage");
+	/* the callers hand over bits of their state words, not 0 or 1 */
+	CHECK(rtw_sae_assoc_due(4, 0, 0x80, 0x100) == 1, "sae assoc: flags given as state bits");
+
+	for (i = 0; i < sizeof(statuses) / sizeof(statuses[0]); i++) {
+		for (m = 0; m < 8; m++) {
+			int sae = m & 1, linking = (m >> 1) & 1, auth = (m >> 2) & 1;
+			int want = sae && linking && auth && statuses[i] == 0;
+
+			CHECK(!!rtw_sae_assoc_due(sae, statuses[i], linking, auth) == want,
+			      "sae assoc: sae %d status %u linking %d auth %d", sae, statuses[i], linking, auth);
+		}
+	}
+}
+
 void test_ie(unsigned long iters, u64 seed)
 {
 	struct t_rng r = { seed ? seed : 0x243f6a8885a308d3ULL };
 
+	test_sae_assoc_due();
 	test_assoc_req_user_ies();
 	test_ie_fixed();
 	test_attr_fixed();
