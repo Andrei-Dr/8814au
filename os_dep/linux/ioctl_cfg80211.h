@@ -166,8 +166,8 @@ struct rtw_wdev_priv {
 
 	/*
 	 * The monitor vif. The receive path follows it under RCU
-	 * (rtw_mon_vif_rx()); set and cleared by the add, the delete and the
-	 * unregister of the vif, which exclude each other.
+	 * (rtw_mon_vif_rx()); set by the add of the vif, cleared by its
+	 * delete and by the unregister of the adapter's interface.
 	 */
 	struct net_device __rcu *pmon_ndev;
 	char ifname_mon[IFNAMSIZ + 1]; /* interface name for monitor interface */

@@ -269,6 +269,11 @@ static void test_same_band(u8 from, u8 to)
 	check_rearm_last(igi, what);
 }
 
+/*
+ * The branch for a channel switch by the firmware. Nothing in this driver
+ * sets RegFWOffload to 2, so it never runs: this only holds that the branch
+ * was left as it was (the firmware would write the RF, the driver does not).
+ */
 static void test_fw_offload(void)
 {
 	u32 igi[4];
@@ -277,9 +282,9 @@ static void test_fw_offload(void)
 	ad.hal.RegFWOffload = 2;
 	snapshot_igi(igi);
 	phy_SwChnlAndSetBwMode8814A(&ad);
-	CHECK(count(EV_RF_W) == 0, "firmware channel switch: the driver wrote the RF too");
-	CHECK(count(EV_H2C) == 1 && count(EV_BAND) == 1 && first(EV_BAND) < first(EV_H2C), "firmware channel switch: order changed");
-	check_rearm_last(igi, "firmware channel switch");
+	CHECK(count(EV_RF_W) == 0, "the unused firmware-switch branch: the driver writes the RF there now");
+	CHECK(count(EV_H2C) == 1 && count(EV_BAND) == 1 && first(EV_BAND) < first(EV_H2C), "the unused firmware-switch branch: order changed");
+	check_rearm_last(igi, "the unused firmware-switch branch");
 }
 
 static void test_pseudo_rf(void)

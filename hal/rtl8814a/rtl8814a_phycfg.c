@@ -1910,9 +1910,14 @@ phy_SwChnl8814A(
 	 * until the next retune inside the band; in 30 of 30 with 5 ms
 	 * between the two steps, in 28 of 30 with RF 0x18 written a second
 	 * time. A baseband reset or a new initial gain did not end it. With
-	 * the RF first and the re-arm that ends the retune: 0 of 235. The RF
-	 * first needs that re-arm: 12 of 40 without it. The firmware's
-	 * channel switch keeps the vendor's order, it writes the RF itself.
+	 * the RF first and the re-arm that ends the retune: 0 of 30 and 1 of
+	 * 40 in the experiment that chose the order, 0 of 235 on builds of
+	 * this code. The RF first needs that re-arm: 12 of 40 without it.
+	 * All of it from channel 6 to channel 104; to channel 36 the state
+	 * was never seen, and arrivals on channel 140 and above are not
+	 * measured for it (no traffic there to receive). The branch for a
+	 * channel switch by the firmware (RegFWOffload 2, which nothing in
+	 * this driver sets) is left as it was.
 	 */
 	bool			rf_first = phy_bb_band_8814a(pAdapter) != phy_ch_band_8814a(channelToSW)
 					   && pHalData->rf_chip != RF_PSEUDO_11N
@@ -2091,17 +2096,22 @@ HAL_HandleSwChnl8814A(/*  Call after initialization */
  * Seen on the adapter: a retune that changes the band can leave the RF of
  * paths A, B and D, at times C too, in standby (RF 0x00 reads mode 0). The
  * false alarm and CCA counters of the baseband then stand still and no
- * frame arrives. It ends at once with a transmit, a new value of the
- * initial gain of path A or B, or the OFDM and CCK enables going off and
- * on. Left alone it ended after 11 to 15 s in five runs and not within 10
- * minutes in a sixth; what ended it there was not found. The reading of
+ * frame arrives. In single tries through the debug registers it ended at
+ * once with a transmit (1 of 1), a new value of the initial gain of path A
+ * (2 of 2) or B (1 of 1), or the OFDM and CCK enables going off and on (1
+ * of 1). Left alone it ended after 11 to 15 s in five runs and not within
+ * 10 minutes in a sixth; what ended it there was not found. The reading of
  * this, not shown: the baseband sends an RF section the command to receive
  * when its own receive state changes, not when the RF is retuned. A station
  * transmits. A monitor interface does not, and can stay deaf.
  *
  * So write another initial gain and the old one back, on every path: the
- * gain of A or B brings A, B and D back, that of C or D only its own path,
- * and writing the value the register already holds does nothing.
+ * gain of A or B brought A, B and D back, that of D only D with still
+ * nothing received, that of C did not end it in its one try (its RF not
+ * read back), and writing a register the value it already holds did
+ * nothing (0 of 6 registers, the initial gains of A and C among them).
+ * What carries the fix is the count on the retunes themselves: 26 of 40
+ * arrivals on 2.4 GHz from 5 GHz deaf before it, 0 of 40 with it.
  *
  * The gain control writes these registers from another thread
  * (rtw_hal_igi_lock()). Under its lock the value read here and written back

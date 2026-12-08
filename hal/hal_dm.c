@@ -138,10 +138,11 @@ void rtw_hal_iqk_trigger_offch(_adapter *adapter, bool recovery)
  * (phy_rx_rearm_8814a()) reads each register, writes another value and the
  * one it read back. The gain control runs in the command thread, from the
  * watchdog and from a scan. A retune runs there too, and in the thread of an
- * open, a resume or an nl80211 management transmit. Interleaved, the re-arm
- * writes back a value the gain control has just replaced, and the gain
- * control, whose record says the new one, does not write again before its
- * target moves. Both hold this lock from their first access to their last.
+ * open, a resume or the nl80211 request that sends an SAE confirm.
+ * Interleaved, the re-arm writes back a value the gain control has just
+ * replaced, and the gain control, whose record says the new one, does not
+ * write again before its target moves. Both hold this lock from their first
+ * access to their last.
  *
  * A leaf: taken with setch_mutex held (a retune) and without (the
  * watchdog), and nothing is taken under it but the lock of the register

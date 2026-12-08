@@ -75,7 +75,8 @@ mutant "the RF written first inside a band too" $P \
 	's/phy_bb_band_8814a\(pAdapter\) != phy_ch_band_8814a\(channelToSW\)\n/1\n/'
 mutant "RF 0x18 not written at all on a band change" $P \
 	's/\tif \(rf_first\)\n\t\tphy_rf_set_channel_8814a\(pAdapter, channelToSW\);\n//'
-mutant "the driver writes the RF under a firmware channel switch" $P \
+# RegFWOffload is set nowhere: this branch never runs, the mutant only shows the test would see it change
+mutant "the unused firmware-switch branch changed: the driver writes the RF there" $P \
 	's/\n\t\t\t\t\t   && pHalData->RegFWOffload != 2;/;/'
 mutant "a pseudo RF is written" $P \
 	's/\n\t\t\t\t\t   && pHalData->rf_chip != RF_PSEUDO_11N//'
