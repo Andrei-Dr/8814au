@@ -1,0 +1,104 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
+#
+# Proof that the checks can fail: take one bound or rule at a time out of a
+# scratch copy of the driver's source, and require "make check" on that copy
+# to fail. A mutant that survives means the bound is not held by anything; a
+# pattern that no longer matches the source is an error too, so this list
+# cannot silently rot.
+#
+# The scratch copy is a small tree of its own (the test directory and the
+# files it reads), so that nothing a run cuts out of a mutated source is left
+# behind in this directory.
+#
+# Each entry: name | file | perl substitution applied to the whole file.
+set -u
+cd "$(dirname "$0")" || exit 2
+drv=${DRV:-../..}
+tmp=mutant.tmp
+fail=0 total=0
+only=${MUTANT_ONLY:-}
+
+scratch() {
+	rm -rf "$tmp" && mkdir -p "$tmp/t" "$tmp/src/core" "$tmp/src/os_dep/linux" "$tmp/src/include" || exit 2
+	cp Makefile main.c reject.c shim.h wow_test.c efuse_cmd_test.c p2p_set_test.c "$tmp/t/" || exit 2
+	cp "$drv"/core/rtw_debug.c "$drv"/core/rtw_wlan_util.c "$tmp/src/core/" || exit 2
+	cp "$drv"/os_dep/linux/rtw_proc.c "$drv"/os_dep/linux/ioctl_linux.c "$tmp/src/os_dep/linux/" || exit 2
+	cp "$drv"/include/rtw_proc_write.h "$drv"/include/rtw_pwrctrl.h "$tmp/src/include/" || exit 2
+}
+# a removed rule may leave a variable unused: warnings are not the point here
+passes() {
+	make -s -C "$tmp/t" DRV=../src INC=../src/include CORE=../src/core OSDEP=../src/os_dep/linux WARN=-w check \
+		>"$tmp/run.log" 2>&1
+}
+
+# The scratch copy must pass before anything is taken out of it: a copy that
+# fails by itself would count every mutant as killed.
+scratch
+if ! passes; then
+	echo "the scratch copy fails with nothing taken out (see $tmp/run.log)"
+	exit 2
+fi
+
+mutant() {
+	name=$1 file=$2 subst=$3
+	case $name in *"$only"*) ;; *) return ;; esac
+	total=$((total + 1))
+	scratch
+	perl -0pi -e "$subst" "$tmp/src/$file"
+	if cmp -s "$drv/$file" "$tmp/src/$file"; then
+		echo "STALE    $name: the pattern does not match $file"
+		fail=$((fail + 1))
+		return
+	fi
+	if passes; then
+		echo "SURVIVED $name"
+		fail=$((fail + 1))
+	else
+		echo "killed   $name"
+	fi
+}
+
+L=os_dep/linux/ioctl_linux.c
+mutant "efuse: a command that fills the reply block taken" $L \
+	's/if \(wrqu->length >= RTW_EFUSE_EXTRA_SIZE\)/if (wrqu->length > RTW_EFUSE_EXTRA_SIZE)/'
+mutant "efuse: the command copied by the length the caller states" $L \
+	's/\tif \(wrqu->length >= RTW_EFUSE_EXTRA_SIZE\)\n\t\treturn -E2BIG;\n//'
+mutant "efuse: a handler copies its command itself" $L \
+	's/(\tpEfuseHal = &pHalData->EfuseHal;\n\n)\terr = rtw_efuse_cmd_from_user\(extra, wrqu\);\n\tif \(err\)\n\t\treturn err;\n/$1\tif (copy_from_user(extra, wrqu->pointer, wrqu->length))\n\t\treturn -EFAULT;\n/'
+mutant "efuse: rmap prints any count of bytes" $L \
+	's/\t\t\/\* "0xNN " for each byte \*\/\n\t\tif \(cnts > RTW_EFUSE_REPLY_BYTES\(5\)\) \{\n\t\t\terr = -E2BIG;\n\t\t\tgoto exit;\n\t\t\}\n//'
+mutant "efuse: wlwfake writes at any address" $L \
+	's/\t\tif \(addr \+ cnts > sizeof\(pEfuseHal->fakeEfuseModifiedMap\)\) \{\n\t\t\terr = -EINVAL;\n\t\t\tgoto exit;\n\t\t\}\n//'
+mutant "efuse: btwfake writes at any address" $L \
+	's/\t\tif \(addr \+ cnts > sizeof\(pEfuseHal->fakeBTEfuseModifiedMap\)\) \{\n\t\t\terr = -EINVAL;\n\t\t\tgoto exit;\n\t\t\}\n//'
+mutant "efuse: btwfake goes on to write behind a refused bound" $L \
+	's/(\t\tif \(addr \+ cnts > sizeof\(pEfuseHal->fakeBTEfuseModifiedMap\)\) \{\n\t\t\terr = -EINVAL;\n)\t\t\tgoto exit;\n/$1/'
+mutant "efuse: btwfake bounded by the size of the other map" $L \
+	's/\t\tif \(addr \+ cnts > sizeof\(pEfuseHal->fakeBTEfuseModifiedMap\)\) \{/\t\tif (addr + cnts > sizeof(pEfuseHal->fakeEfuseModifiedMap)) {/'
+mutant "p2p_set: the command is not ended inside its stated length" $L \
+	's/\textra\[length - 1\] = .\\0.;\n//'
+mutant "p2p_set: a stated length of 0 taken" $L \
+	's/if \(length == 0 \|\| length > size\)/if (length > size)/'
+mutant "p2p_set: a stated length past the block taken" $L \
+	's/if \(length == 0 \|\| length > size\)/if (length == 0)/'
+mutant "p2p_set: an ssid= of any length copied" $L \
+	's/\tif \(len > sizeof\(pwdinfo->nego_ssid\)\)\n\t\treturn -EINVAL;\n//'
+mutant "p2p_set: an invite= SSID of any length copied" $L \
+	's/ \|\| wrqu->data\.length - 36 > sizeof\(pinvite_req_info->go_ssid\)//'
+mutant "p2p_get: the name read at the caller's pointer" $L \
+	's/if \(_rtw_memcmp\(cmd, "status", 6\)\)/if (_rtw_memcmp(wrqu->data.pointer, "status", 6))/'
+mutant "p2p_get2: the command in a block of the caller's length" $L \
+	's/\tchar buffer\[64\] = "";\n/\tchar buffer[1024] = "";\n/'
+mutant "p2p_get2: the device name printed to its first zero byte" $L \
+	's/sprintf\(dev_name_str, "\\n\\nN=%\.\*s", \(int\)dev_len, dev_name\);/sprintf(dev_name_str, "\\n\\nN=%s", dev_name);/'
+mutant "p2p_get2: the device name printed by a length past its array" $L \
+	's/\t\t\t\t\tif \(dev_len > sizeof\(dev_name\)\)\n\t\t\t\t\t\tdev_len = sizeof\(dev_name\);\n//'
+mutant "tdls: a handler writes a terminator behind the stated length" $L \
+	's/(static int rtw_tdls_dump_ch\([\s\S]*?)\t\/\* extra is a string: rtw_tdls\(\) ended it inside the stated length \*\/\n/$1\textra[wrqu->data.length] = 0x00;\n/'
+mutant "tdls_get: the name read at the caller's pointer" $L \
+	's/if \(_rtw_memcmp\(cmd, "ip", 2\)\)/if (_rtw_memcmp(wrqu->data.pointer, "ip", 2))/'
+
+echo "$((total - fail)) of $total mutants killed"
+rm -rf "$tmp"
+[ "$fail" -eq 0 ]

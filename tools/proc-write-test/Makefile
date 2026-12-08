@@ -33,7 +33,15 @@
 #                       p2p_set and tdls dispatchers (read out of the source
 #                       with what they take off the length), in a heap block
 #                       of the size the ioctl declares that holds no
-#                       terminator
+#                       terminator; and in the source of the private ioctl
+#                       handlers, the bounds no test here can run: the two
+#                       fake efuse map writes of the MP build, the length
+#                       of the p2p_get2 device name, the SSIDs and command
+#                       copies of p2p_set, p2p_get and p2p_get2, the tdls
+#                       handlers
+#   make mutants        take one bound or rule at a time out of a scratch
+#                       copy of the handlers' source file; every such run
+#                       of make check must fail
 #
 CC ?= cc
 INC ?= ../../include
@@ -50,7 +58,7 @@ P2P := p2p_set_test
 CORE ?= ../../core
 OSDEP ?= ../../os_dep/linux
 
-.PHONY: check reject sources clean
+.PHONY: check reject sources mutants clean
 
 check: $(OUT) $(WOW) $(EFUSE) $(P2P) reject sources
 	./$(OUT)
@@ -93,6 +101,18 @@ efuse_cmd_extract.h: $(OSDEP)/ioctl_linux.c
 	@grep -q '{ SIOCIWFIRSTPRIV + 0x0F, IW_PRIV_TYPE_CHAR | 1024, IW_PRIV_TYPE_CHAR | IW_PRIV_SIZE_MASK , ""}' $< && \
 	grep -q '{SIOCIWFIRSTPRIV + 0x1B, IW_PRIV_TYPE_CHAR | 128, IW_PRIV_TYPE_CHAR | IW_PRIV_SIZE_MASK, "efuse_get"}' $< || \
 		{ echo "efuse_cmd_extract.h: the reply size of the efuse ioctls in $< is not IW_PRIV_SIZE_MASK"; rm -f $@; exit 1; }
+	@awk '/^static int rtw_mp_efuse_set\(/ { p = 1 } \
+	     p && /^\t\tif \(addr \+ cnts > sizeof\(pEfuseHal->fake(BT)?EfuseModifiedMap\)\) \{$$/ { \
+	          m = $$0; sub(/^.*pEfuseHal->/, "", m); sub(/\).*$$/, "", m); c = 1; next } \
+	     p && c == 1 { c = /^\t\t\terr = -EINVAL;$$/ ? 2 : 0; next } \
+	     p && c == 2 { c = /^\t\t\tgoto exit;$$/ ? 3 : 0; next } \
+	     p && c == 3 { c = /^\t\t\}$$/ ? 4 : 0; next } \
+	     p && /ModifiedMap\[addr \+ jj\] = key_2char2num\(tmp\[2\]/ { \
+	          n++; w = $$0; sub(/^.*pEfuseHal->/, "", w); sub(/\[.*$$/, "", w); if (c >= 4 && w == m) ok++; c = 0; next } \
+	     p && c >= 4 { if (++c > 6) c = 0 } \
+	     p && /^}/ { exit } \
+	     END { exit !(n == 2 && ok == 2) }' $< || \
+		{ echo "efuse_cmd_extract.h: a fake efuse map is written at the caller's address without the bound of that map right ahead of the loop (wlwfake, btwfake)"; rm -f $@; exit 1; }
 
 $(P2P): p2p_set_test.c p2p_set_extract.h p2p_set_names.h tdls_names.h
 	$(CC) $(CFLAGS) -o $@ p2p_set_test.c
@@ -121,6 +141,14 @@ p2p_set_extract.h: $(OSDEP)/ioctl_linux.c
 		{ echo "p2p_set_extract.h: p2p_get2 in $< does not copy its command into a zeroed array of the declared size"; rm -f $@; exit 1; }
 	@if awk '/^static int rtw_p2p_get\(/,/^}/' $< | grep -n 'memcmp(wrqu->data.pointer\|(char \*) wrqu->data.pointer'; then \
 		echo "p2p_set_extract.h: p2p_get reads its caller's pointer without a copy from user space"; rm -f $@; exit 1; fi
+	@awk '/^static int rtw_p2p_get_device_name\(/ { p = 1 } \
+	     p && /^\t\t\t\t\tif \(dev_len > sizeof\(dev_name\)\)$$/ { c = 1; next } \
+	     p && c == 1 { c = /^\t\t\t\t\t\tdev_len = sizeof\(dev_name\);$$/ ? 2 : 0; next } \
+	     p && c == 2 { if (/^\t\t\t\t\tsprintf\(dev_name_str, "\\n\\nN=%\.\*s", \(int\)dev_len, dev_name\);$$/) ok = 1; c = 0 } \
+	     p && /N=%s/ { bad = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !(ok && !bad) }' $< || \
+		{ echo "p2p_set_extract.h: p2p_get2 devN prints the device name, which has no terminator, without its length"; rm -f $@; exit 1; }
 
 # NAMES_AWK, with fn (the dispatcher) and size (its block) set: one line
 # "{ name, characters compared, taken off the length }" for each name.
@@ -175,6 +203,9 @@ sources:
 	fi
 	@echo "sources: every proc write handler copies through rtw_proc_write_str()"
 
+mutants:
+	sh ./mutants.sh
+
 clean:
 	rm -rf $(OUT) $(OUT).dSYM $(WOW) $(WOW).dSYM wow_extract.h $(EFUSE) $(EFUSE).dSYM efuse_cmd_extract.h \
-		$(P2P) $(P2P).dSYM p2p_set_extract.h p2p_set_names.h tdls_names.h
+		$(P2P) $(P2P).dSYM p2p_set_extract.h p2p_set_names.h tdls_names.h mutant.tmp
