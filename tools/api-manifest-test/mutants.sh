@@ -204,6 +204,9 @@ mutant "a guide calls an op with a parameter the catalog does not have" docs/sdk
 mutant "AGENTS.md names an op the catalog does not have" AGENTS.md \
 	's/^(## Idempotency and dry runs\n)/$1\npython -m rtl8814au iface.set_txpower --args \x27{"ifname": "wlan1"}\x27\n/m' \
 	'iface.set_txpower is not an op of the catalog'
+mutant "the README installs from a form the package does not support" README.md \
+	's|pip install "git\+https://github\.com/Andrei-Dr/8814au\.git"|pip install "git+https://github.com/Andrei-Dr/8814au.git#subdirectory=python"|' \
+	'install line is not a supported form'
 
 mutant "an any-of group names a param the method does not have" api/openrpc.json \
 	's/\[\["duration_ms", "max_frames", "max_bytes"\]\]/[["duration_ms", "max_frames", "max_octets"]]/' \

@@ -181,6 +181,32 @@ class HandWrittenCalls(unittest.TestCase):
         self.assertIn('JSON', p[0])
 
 
+class InstallLines(unittest.TestCase):
+    def test_the_three_supported_forms_pass(self):
+        self.assertEqual(docs.install_problems('x.md', (
+            'pip install "git+https://github.com/Andrei-Dr/8814au.git"\n'
+            '~/.venvs/r/bin/pip install "git+https://github.com/Andrei-Dr/8814au.git@v1.0.0"\n'
+            'pip install rtl8814au --find-links https://github.com/Andrei-Dr/8814au/releases/expanded_assets/v1.0.0\n'
+            'pip install -e .\n'
+            'pip install "git+https://github.com/Andrei-Dr/8814au.git"   # or @v<version> to pin\n')), [])
+
+    def test_the_old_subdirectory_form_fails(self):
+        p = docs.install_problems('x.md', 'pip install "rtl8814au @ git+https://github.com/Andrei-Dr/8814au'
+                                          '#subdirectory=python"\n')
+        self.assertEqual(len(p), 1)
+        self.assertIn('x.md:1', p[0])
+
+    def test_a_pypi_install_fails_while_unpublished(self):
+        self.assertEqual(len(docs.install_problems('x.md', 'pip install rtl8814au\n')), 1)
+
+    def test_a_pypi_install_marked_not_yet_published_passes(self):
+        self.assertEqual(docs.install_problems(
+            'x.md', '- PyPI: not yet published; when it is, `pip install rtl8814au`.\n'), [])
+
+    def test_unrelated_pip_lines_are_not_checked(self):
+        self.assertEqual(docs.install_problems('x.md', 'pip install pytest\n'), [])
+
+
 class WriteCheck(unittest.TestCase):
     def setUp(self):
         self.root = tempfile.mkdtemp()

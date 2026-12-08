@@ -15,6 +15,12 @@ docs/sdk/*.md, must name an op of the catalog with parameters that its schemas
 accept; both modes fail on one that does not. The catalog is read
 strictly: a method key, safety class, privilege, error name or $ref this generator does
 not know is an error, so a catalog change cannot reach the docs half-rendered.
+Every `pip install` of the package in those files must be one of the supported
+install forms (INSTALL_FORMS).
+
+This is build tooling, not the SDK: it runs in `make check` on the GNU gate image,
+whose Python is 3.9, so it stays 3.9-compatible (no match, no `X | Y` types); the
+SDK's own 3.11 floor does not apply to it.
 """
 import argparse
 import json
@@ -240,6 +246,34 @@ def call_problems(cat, rel, text):
     return out
 
 
+VERSION = r'v(?:<version>|[0-9][\w.+-]*)'
+INSTALL_FORMS = (
+    re.compile(r'pip install "git\+https://github\.com/Andrei-Dr/8814au\.git(?:@%s)?"$' % VERSION),
+    re.compile(r'pip install rtl8814au --find-links https://github\.com/Andrei-Dr/8814au/releases/expanded_assets/%s$'
+               % VERSION),
+    re.compile(r'pip install -e \.$'),
+)
+PIP = re.compile(r'pip install [^`\n]*')
+
+
+def install_problems(rel, text):
+    """Every `pip install` of this package written in TEXT must be one of INSTALL_FORMS: from the repository
+    (optionally pinned to a release tag), from a release's assets, or editable from a checkout. PyPI is not
+    one of them until the package is published there; until then `pip install rtl8814au` may only appear on a
+    line that says it is "not yet published"."""
+    out = []
+    for n, line in enumerate(text.splitlines(), 1):
+        for m in PIP.finditer(line):
+            cmd = m.group(0).split(' #')[0].strip()
+            if '8814au' not in cmd:
+                continue
+            if cmd == 'pip install rtl8814au' and 'not yet published' in line:
+                continue
+            if not any(f.match(cmd) for f in INSTALL_FORMS):
+                out.append('%s:%d: install line is not a supported form: %s' % (rel, n, cmd))
+    return out
+
+
 def guide_texts(root):
     """(relative path, text) of every hand-written file whose calls are checked."""
     out = []
@@ -273,7 +307,7 @@ def outputs(root):
         agents = splice(agents, name, NOTE + '\n\n' + render(cat))
     problems = []
     for rel, text in guide_texts(root):
-        problems += call_problems(cat, rel, text)
+        problems += call_problems(cat, rel, text) + install_problems(rel, text)
     return [(API_MD, api_md(cat)), (AGENTS_MD, agents)], problems
 
 
@@ -292,7 +326,7 @@ def main(argv=None):
         return 1
     bad = 0
     for p in problems:
-        print('call: %s' % p)
+        print('docs: %s' % p)
         bad = 1
     for rel, text in outs:
         path = os.path.join(root, rel)
