@@ -1107,16 +1107,16 @@ bool rtl8814au_mgnt_agg_open(_adapter *padapter, struct xmit_frame *first, bool 
 
 	/*
 	 * Behind transfers in flight: the buffers counted above may all have
-	 * come back before the frame was visible to them, and then nothing is
-	 * left to send it. Pairs with the barrier in rtw_free_xmitbuf_ext().
-	 * This takes every buffer out of the pool to be a transfer in flight,
-	 * whose return flushes; a buffer held for long by anything else would
-	 * leave the frames waiting for the next ones. A frame that is kept for
-	 * company waits for the caller's timer; no buffer that comes back
-	 * sends it.
+	 * come back before the frame was visible to them, or be out of the
+	 * pool without being on the bus, and then nothing is left to send it.
+	 * Only a transfer on the bus is sure to come back and flush
+	 * (xmit_priv.mon_ext_inflight; it is counted down before its buffer
+	 * is freed). Pairs with the barrier in rtw_free_xmitbuf_ext(). A
+	 * frame that is kept for company waits for the caller's timer; no
+	 * buffer that comes back sends it.
 	 */
 	smp_mb();
-	if (rtw_mgnt_agg_stranded(kind, READ_ONCE(pxmitpriv->free_xmit_extbuf_cnt), NR_XMIT_EXTBUFF))
+	if (rtw_mgnt_agg_stranded(kind, ATOMIC_READ(&pxmitpriv->mon_ext_inflight)))
 		rtl8814au_mgnt_agg_xmit(padapter);
 
 	return _TRUE;

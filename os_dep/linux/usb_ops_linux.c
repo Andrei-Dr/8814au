@@ -564,6 +564,9 @@ check_completion:
 	_exit_critical(&pxmitpriv->lock_sctx, &irqL);
 
 	data = pxmitbuf->buf_tag == XMITBUF_DATA;
+	/* off the bus before it is back in the pool: the free looks at what is still on its way */
+	if (pxmitbuf->buf_tag == XMITBUF_MGNT)
+		ATOMIC_DEC(&pxmitpriv->mon_ext_inflight);
 	rtw_free_xmitbuf(pxmitpriv, pxmitbuf);
 
 	/*
@@ -675,6 +678,10 @@ u32 usb_write_port(struct intf_hdl *pintfhdl, u32 addr, u32 cnt, u8 *wmem)
 		purb->transfer_flags |= URB_ZERO_PACKET;
 #endif
 
+	/* on the bus from here to its completion: counted where the completion counts it off */
+	if (pxmitbuf->buf_tag == XMITBUF_MGNT)
+		ATOMIC_INC(&pxmitbuf->padapter->xmitpriv.mon_ext_inflight);
+
 	status = usb_submit_urb(purb, GFP_ATOMIC);
 	if (!status) {
 		#ifdef DBG_CONFIG_ERROR_DETECT
@@ -684,6 +691,8 @@ u32 usb_write_port(struct intf_hdl *pintfhdl, u32 addr, u32 cnt, u8 *wmem)
 		}
 		#endif
 	} else {
+		if (pxmitbuf->buf_tag == XMITBUF_MGNT)
+			ATOMIC_DEC(&pxmitbuf->padapter->xmitpriv.mon_ext_inflight);
 		rtw_sctx_done_err(&pxmitbuf->sctx, RTW_SCTX_DONE_WRITE_PORT_ERR);
 		RTW_INFO("usb_write_port, status=%d\n", status);
 

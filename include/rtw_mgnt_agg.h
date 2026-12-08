@@ -145,6 +145,24 @@ static inline bool rtw_mgnt_agg_backlog_room(u32 free, u32 over, u32 one, u32 wa
 }
 
 /*
+ * rtw_mgnt_agg_backlog_take - does a stopped queue take frames again?
+ * @room: rtw_mgnt_agg_backlog_room(), and as many free frames
+ * @full: rtw_mgnt_agg_backlog_full(), or no free frame
+ * @inflight: management transfers on the bus
+ *
+ * With room, and that is what the queue waits for while transfers are on
+ * the bus: each brings a buffer back, and the queue is woken once for a
+ * batch of them instead of once for each. With none on the bus nothing is
+ * on its way: the buffers out of the pool are kept by somebody, for as long
+ * as they like. Then whatever room there is is used, and only a backlog
+ * that is full waits, for the buffer whose return ends that.
+ */
+static inline bool rtw_mgnt_agg_backlog_take(bool room, bool full, u32 inflight)
+{
+	return room || (!inflight && !full);
+}
+
+/*
  * What sends the transfer that is collecting injected frames
  * (xmit_priv.mon_agg_open).
  */
@@ -191,16 +209,17 @@ static inline u32 rtw_mgnt_agg_first_kind(u32 open, u32 out, u32 inflight, bool 
 
 /*
  * rtw_mgnt_agg_stranded - nothing is left to send a transfer just opened?
- * @free: buffers in the pool, read after the kind was published
- * @nr: buffers there are
+ * @inflight: management transfers on the bus, read after the kind was
+ *	published
  *
- * The buffers that were out when the transfer was opened behind them may
- * all have come back before they could see it. One that is kept has its
- * timer.
+ * The transfers that were on the bus when this one was opened behind them
+ * may all have completed before they could see it. A buffer that is out of
+ * the pool without being on the bus is not counted on: it comes back when
+ * its keeper pleases. One that is kept has its timer.
  */
-static inline bool rtw_mgnt_agg_stranded(u32 open, u32 free, u32 nr)
+static inline bool rtw_mgnt_agg_stranded(u32 open, u32 inflight)
 {
-	return open == RTW_MON_AGG_INFLIGHT && free + 1 >= nr;
+	return open == RTW_MON_AGG_INFLIGHT && !inflight;
 }
 
 /*

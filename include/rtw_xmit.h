@@ -1018,6 +1018,17 @@ struct	xmit_priv	{
 	 * (rtw_mgnt_agg_backlog_full()).
 	 */
 	ATOMIC_T mon_agg_over;
+	/*
+	 * Management transfers on the bus: counted up before a management
+	 * buffer is submitted, down when its transfer completes or the submit
+	 * fails, in both cases before the buffer goes back to the pool. They
+	 * are the buffers that are sure to come back. A buffer that is out of
+	 * the pool without being on the bus (a frame being built, a frame
+	 * somebody keeps) is not counted on by a stopped monitor queue
+	 * (rtw_mgnt_agg_backlog_take()) or by a transfer that collects frames
+	 * (rtw_mgnt_agg_stranded()).
+	 */
+	ATOMIC_T mon_ext_inflight;
 #ifdef RTW_MON_AGG_HOLD
 	u8	mon_agg_hold_ready;	/* the timer is set up (_rtw_free_xmit_priv() may cancel it) */
 	s64	mon_agg_last;		/* when the last injected frame arrived (ktime, ns) */

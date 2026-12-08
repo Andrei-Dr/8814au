@@ -88,12 +88,18 @@ mutant "never kept for company" \
 	's/return hold \? RTW_MON_AGG_HELD : RTW_MON_AGG_CLOSED;/return RTW_MON_AGG_CLOSED;/'
 mutant "kept for company although transfers are in flight" \
 	's/if \(out > inflight\)\n\t\treturn RTW_MON_AGG_INFLIGHT;\n\treturn hold \? RTW_MON_AGG_HELD : RTW_MON_AGG_CLOSED;/if (hold)\n\t\treturn RTW_MON_AGG_HELD;\n\treturn out > inflight ? RTW_MON_AGG_INFLIGHT : RTW_MON_AGG_CLOSED;/'
-mutant "transfer left with nothing in flight to send it" \
-	's/return open == RTW_MON_AGG_INFLIGHT && free \+ 1 >= nr;/return open == RTW_MON_AGG_INFLIGHT \&\& free >= nr;/'
 mutant "stranded transfer never sent" \
-	's/return open == RTW_MON_AGG_INFLIGHT && free \+ 1 >= nr;/return false;/'
+	's/return open == RTW_MON_AGG_INFLIGHT && !inflight;/return false;/'
 mutant "kept transfer sent at once as stranded" \
-	's/return open == RTW_MON_AGG_INFLIGHT && free \+ 1 >= nr;/return free + 1 >= nr;/'
+	's/return open == RTW_MON_AGG_INFLIGHT && !inflight;/return !inflight;/'
+mutant "transfer behind transfers in flight sent at once" \
+	's/return open == RTW_MON_AGG_INFLIGHT && !inflight;/return open == RTW_MON_AGG_INFLIGHT;/'
+mutant "stopped queue waits for room with nothing in flight" \
+	's/return room \|\| \(!inflight && !full\);/return room;/'
+mutant "stopped queue woken by every buffer that comes back" \
+	's/return room \|\| \(!inflight && !full\);/return room || !full;/'
+mutant "full backlog taken for room with nothing in flight" \
+	's/return room \|\| \(!inflight && !full\);/return room || !inflight;/'
 mutant "returned buffer ends a hold" \
 	's/static inline bool rtw_mgnt_agg_return_sends\(u32 open\)\n\{\n\treturn open == RTW_MON_AGG_INFLIGHT;/static inline bool rtw_mgnt_agg_return_sends(u32 open)\n{\n\treturn open != RTW_MON_AGG_CLOSED;/'
 mutant "returned buffer sends nothing" \

@@ -161,6 +161,18 @@ static void test_backlog(void)
 		CHECK(rtw_mgnt_agg_backlog_room(free, 0, 2048, 8) == (free >= 8));
 	}
 
+	/*
+	 * A stopped queue takes frames again with room, as before; with no
+	 * transfer on the bus it does not wait for room that nothing will
+	 * bring, and takes them unless the backlog is full.
+	 */
+	CHECK(rtw_mgnt_agg_backlog_take(true, false, 5));
+	CHECK(rtw_mgnt_agg_backlog_take(true, false, 0));
+	CHECK(!rtw_mgnt_agg_backlog_take(false, false, 1));
+	CHECK(rtw_mgnt_agg_backlog_take(false, false, 0));
+	CHECK(!rtw_mgnt_agg_backlog_take(false, true, 0));
+	CHECK(!rtw_mgnt_agg_backlog_take(false, true, 3));
+
 	/* one buffer's room is used up by exactly that many bytes beyond another's */
 	CHECK(!rtw_mgnt_agg_backlog_full(1, 2047, 2048));
 	CHECK(rtw_mgnt_agg_backlog_full(1, 2048, 2048));
@@ -294,10 +306,11 @@ static void test_kinds(void)
 	CHECK(rtw_mgnt_agg_first_kind(RTW_MON_AGG_INFLIGHT, 9, 2, true) == RTW_MON_AGG_CLOSED);
 	CHECK(rtw_mgnt_agg_first_kind(RTW_MON_AGG_HELD, 1, 2, true) == RTW_MON_AGG_CLOSED);
 
-	/* only the frame's own buffer is out: nothing in flight will send it */
-	CHECK(rtw_mgnt_agg_stranded(RTW_MON_AGG_INFLIGHT, 31, 32));
-	CHECK(!rtw_mgnt_agg_stranded(RTW_MON_AGG_INFLIGHT, 30, 32));
-	CHECK(!rtw_mgnt_agg_stranded(RTW_MON_AGG_HELD, 31, 32));
+	/* no transfer is on the bus: none will come back and send it */
+	CHECK(rtw_mgnt_agg_stranded(RTW_MON_AGG_INFLIGHT, 0));
+	CHECK(!rtw_mgnt_agg_stranded(RTW_MON_AGG_INFLIGHT, 1));
+	CHECK(!rtw_mgnt_agg_stranded(RTW_MON_AGG_HELD, 0));
+	CHECK(!rtw_mgnt_agg_stranded(RTW_MON_AGG_CLOSED, 0));
 
 	CHECK(rtw_mgnt_agg_return_sends(RTW_MON_AGG_INFLIGHT));
 	CHECK(!rtw_mgnt_agg_return_sends(RTW_MON_AGG_HELD));
@@ -333,6 +346,7 @@ enum { M_FULL, M_NOROOM, M_RETURN, M_TIMER, M_STRANDED, M_ORDER };
 
 struct m_buf {
 	bool out;
+	bool held;	/* out, kept by another user of the pool */
 	u32 over;	/* xmit_buf.share_over */
 	u32 n;		/* frames it carries */
 	u32 bytes;	/* and bytes */
@@ -349,6 +363,8 @@ static struct {
 	u64 opened;			/* when the first frame of the transfer arrived */
 	int flight[M_NR];		/* transfers on the bus, oldest first */
 	u32 fl_head, fl_n;
+	u32 held;			/* buffers out that are neither collecting nor on the bus */
+	bool holders;			/* this run has such users of the pool */
 	bool tasklet, timer, stopped, up;
 	u64 expiry, now, last;
 	u32 hold_ns;
@@ -366,6 +382,12 @@ static bool m_full(void)
 	return rtw_mgnt_agg_backlog_full(m.free, m.over, M_ONE);
 }
 
+/* rtw_mon_txq_take(): the transfers on the bus are the ones that will bring a buffer back */
+static bool m_take(void)
+{
+	return rtw_mgnt_agg_backlog_take(m_room(), m_full(), m.fl_n);
+}
+
 /* rtw_free_xmitbuf_ext() */
 static void m_free(int i)
 {
@@ -375,7 +397,7 @@ static void m_free(int i)
 	m.buf[i].over = 0;
 	m.buf[i].out = false;
 	m.free++;
-	if (m.stopped && m_room())
+	if (m.stopped && m_take())
 		m.stopped = false;
 	if (rtw_mgnt_agg_return_sends(m.open))
 		m.tasklet = true;
@@ -469,8 +491,48 @@ static void m_stop_if_full(void)
 	if (!m_full())
 		return;
 	m.stopped = true;
-	if (m_room())
+	if (m_take())
 		m.stopped = false;
+}
+
+/*
+ * Another user of the pool (a management frame of the driver's own) takes a
+ * buffer and keeps it for a while before it frees it or hands it to the bus.
+ * The driver has no such user that keeps one for long; the rules must not
+ * depend on that.
+ */
+static void m_hold(void)
+{
+	int i;
+
+	if (!m.free)
+		return;
+	for (i = 0; m.buf[i].out; i++)
+		;
+	m.buf[i].out = true;
+	m.buf[i].held = true;
+	m.buf[i].n = 0;
+	m.buf[i].bytes = M_ONE;
+	m.free--;
+	m.held++;
+}
+
+static void m_unhold(bool to_bus)
+{
+	int i;
+
+	if (!m.held)
+		return;
+	for (i = 0; !m.buf[i].held; i++)
+		;
+	m.buf[i].held = false;
+	m.held--;
+	if (to_bus && m.up) {
+		CHECK(m.fl_n < M_NR);
+		m.flight[(m.fl_head + m.fl_n++) % M_NR] = i;
+	} else {
+		m_free(i);
+	}
 }
 
 /* rtw_monitor_xmit_entry(); race: buffers come back while the first frame's transfer is opened */
@@ -516,7 +578,7 @@ static void m_arrive(u32 len, bool race)
 	if (!m.free) {
 		/* NETDEV_TX_BUSY: the frame stays with the sender */
 		m.stopped = true;
-		if (m_room())
+		if (m_take())
 			m.stopped = false;
 		return;
 	}
@@ -547,7 +609,7 @@ static void m_arrive(u32 len, bool race)
 			while (race && m.fl_n && (rnd() & 3))
 				m_complete();
 			m.open = kind;
-			if (rtw_mgnt_agg_stranded(kind, m.free, M_NR))
+			if (rtw_mgnt_agg_stranded(kind, m.fl_n))
 				m_xmit(M_STRANDED);
 			if (m.open == RTW_MON_AGG_HELD) {
 				m.timer = true;
@@ -596,11 +658,18 @@ static void m_check(void)
 		CHECK(m.open != RTW_MON_AGG_HELD && !m.timer);
 
 	/* the backlog: a queue that runs is below the bound, one that is stopped gets woken */
-	CHECK(m.stopped || !m_full());
+	/* (another user's buffer can fill the backlog under a running queue: the next frame stops it) */
+	CHECK(m.stopped || !m_full() || m.holders);
 	CHECK(!m.stopped || !m_room());
-	CHECK(m_room() || m.fl_n || m.open != RTW_MON_AGG_CLOSED);
+	CHECK(m_room() || m.fl_n || m.open != RTW_MON_AGG_CLOSED || m.held);
+	/*
+	 * A stopped queue waits for a buffer that is on its way: a transfer
+	 * on the bus. With none there, it is stopped only while there is no
+	 * room at all, and then the buffer that makes room wakes it.
+	 */
+	CHECK(!m.stopped || m.fl_n || m_full());
 	/* what the driver holds: never more than the pool held before transfers were shared, plus one frame */
-	CHECK(bytes < (M_NR + 1) * M_ONE);
+	CHECK(bytes < (M_NR + 1) * M_ONE || m.holders);
 }
 
 /* one run: a sender, a bus and an interface of random tempers */
@@ -614,6 +683,7 @@ static void test_machine(void)
 	m.free = M_NR;
 	m.first = -1;
 	m.up = true;
+	m.holders = !(rnd() % 3);
 	m.hold_ns = (rnd() & 1) ? 0 : 100000 + rnd() % 400000;
 	m.now = 1000000000;
 
@@ -630,8 +700,12 @@ static void test_machine(void)
 			m_tasklet();
 		else if (flap && !(rnd() % 16))
 			m.up = !m.up;
+		else if (m.holders && !(rnd() % 3))
+			(rnd() % 3) ? m_hold() : m_unhold(rnd() & 1);
 		m_check();
 	}
+	while (m.held)
+		m_unhold(false);
 
 	/* the sender stops: everything drains */
 	while ((m.fl_n || m.tasklet || m.timer || m.open != RTW_MON_AGG_CLOSED) && guard++ < 4 * M_NR) {

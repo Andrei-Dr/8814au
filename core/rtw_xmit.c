@@ -128,6 +128,7 @@ s32	_rtw_init_xmit_priv(struct xmit_priv *pxmitpriv, _adapter *padapter)
 	pxmitpriv->mon_agg_first = NULL;
 	pxmitpriv->mon_agg_open = RTW_MON_AGG_CLOSED;
 	pxmitpriv->mon_agg_inflight = 0;
+	ATOMIC_SET(&pxmitpriv->mon_ext_inflight, 0);
 	ATOMIC_SET(&pxmitpriv->mon_agg_over, 0);
 	_rtw_init_sema(&pxmitpriv->xmit_sema, 0);
 
@@ -3629,9 +3630,34 @@ static bool rtw_mon_txq_room(struct xmit_priv *pxmitpriv)
 }
 
 /*
+ * The backlog of injected frames is at its bound, or a pool is empty: the
+ * monitor queue stops (rtw_mgnt_agg_backlog_full()).
+ */
+static bool rtw_mon_txq_full(struct xmit_priv *pxmitpriv)
+{
+	return rtw_mgnt_agg_backlog_full(READ_ONCE(pxmitpriv->free_xmit_extbuf_cnt),
+					 ATOMIC_READ(&pxmitpriv->mon_agg_over),
+					 XMIT_EXTBUF_ALLOC_SZ) ||
+	       pxmitpriv->free_xframe_ext_cnt == 0;
+}
+
+/*
+ * A stopped monitor queue takes frames again: with room, or, when no
+ * management transfer is on the bus to bring a buffer back, with any room at
+ * all (rtw_mgnt_agg_backlog_take()).
+ */
+static bool rtw_mon_txq_take(struct xmit_priv *pxmitpriv)
+{
+	return rtw_mgnt_agg_backlog_take(rtw_mon_txq_room(pxmitpriv), rtw_mon_txq_full(pxmitpriv),
+					 ATOMIC_READ(&pxmitpriv->mon_ext_inflight));
+}
+
+/*
  * Monitor injection stops the queue when the ext xmitbuf or ext xmitframe
  * pool runs dry or the backlog reaches its bound (rtw_monitor_xmit_entry);
- * wake it once both have room again (RTW_MON_TXQ_WAKE_FREE of each).
+ * wake it once both have room again (RTW_MON_TXQ_WAKE_FREE of each), or any
+ * room when no transfer is on the bus that would bring more
+ * (rtw_mon_txq_take()).
  * Outside monitor mode the data path owns the primary queue state
  * (rtw_check_xmit_resource), so only drop the flag there. A monitor vif
  * injects whatever mode the primary interface is in, so its queue is woken
@@ -3646,7 +3672,7 @@ static void rtw_mon_txq_wake(struct xmit_priv *pxmitpriv)
 	smp_mb();
 	if ((!pxmitpriv->mon_txq_stopped && !pxmitpriv->mon_vif_txq_stopped) || !adapter)
 		return;
-	room = rtw_mon_txq_room(pxmitpriv);
+	room = rtw_mon_txq_take(pxmitpriv);
 
 	if (pxmitpriv->mon_txq_stopped && adapter->pnetdev) {
 		if (!MLME_IS_MONITOR(adapter))
@@ -5188,18 +5214,6 @@ static s32 rtw_mon_agg_first(_adapter *padapter, struct xmit_frame *pmgntframe, 
 }
 
 /*
- * The backlog of injected frames is at its bound, or a pool is empty: the
- * monitor queue stops (rtw_mgnt_agg_backlog_full()).
- */
-static bool rtw_mon_txq_full(struct xmit_priv *pxmitpriv)
-{
-	return rtw_mgnt_agg_backlog_full(READ_ONCE(pxmitpriv->free_xmit_extbuf_cnt),
-					 ATOMIC_READ(&pxmitpriv->mon_agg_over),
-					 XMIT_EXTBUF_ALLOC_SZ) ||
-	       pxmitpriv->free_xframe_ext_cnt == 0;
-}
-
-/*
  * Stop the monitor queue of an interface when the next injected frame would
  * find a pool empty or the backlog at its bound. rtw_free_xmitbuf_ext()
  * wakes it; the test after the barrier covers the buffers that came back
@@ -5214,7 +5228,7 @@ static void rtw_mon_txq_stop_if_full(struct xmit_priv *pxmitpriv, struct net_dev
 	*txq_stopped = 1;
 	rtw_netif_stop_queue(ndev);
 	smp_mb();
-	if (rtw_mon_txq_room(pxmitpriv)) {
+	if (rtw_mon_txq_take(pxmitpriv)) {
 		*txq_stopped = 0;
 		rtw_netif_wake_queue(ndev);
 	}
@@ -5331,7 +5345,7 @@ netdev_tx_t rtw_monitor_xmit_entry(struct sk_buff *skb, struct net_device *ndev)
 		*txq_stopped = 1;
 		rtw_netif_stop_queue(ndev);
 		smp_mb();
-		if (rtw_mon_txq_room(pxmitpriv)) {
+		if (rtw_mon_txq_take(pxmitpriv)) {
 			/* both pools refilled before the queue stopped */
 			*txq_stopped = 0;
 			rtw_netif_wake_queue(ndev);
