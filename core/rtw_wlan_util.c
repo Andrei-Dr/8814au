@@ -16,6 +16,7 @@
 
 #include <drv_types.h>
 #include <hal_data.h>
+#include <rtw_rx_body.h>
 
 #if defined(CONFIG_WOWLAN) || defined(CONFIG_AP_WOWLAN)
 	#include <linux/inetdevice.h>
@@ -2874,56 +2875,49 @@ void process_csa_ie(_adapter *padapter, u8 *ies, uint ies_len)
 void parsing_eapol_packet(_adapter *padapter, u8 *key_payload, u32 len, struct sta_info *psta, u8 trx_type)
 {
 	struct security_priv *psecuritypriv = &(padapter->securitypriv);
-	struct ieee802_1x_hdr *hdr;
-	struct wpa_eapol_key *key;
-	u16 key_info, key_data_length;
 	char *trx_msg = trx_type ? "send" : "recv";
 
-	if (len < sizeof(*hdr))
-		return;
+	/* rtw_eapol_kind() reads the packet by these layouts */
+	BUILD_BUG_ON(sizeof(struct ieee802_1x_hdr) != RTW_EAPOL_HDR_LEN);
+	BUILD_BUG_ON(sizeof(struct ieee802_1x_hdr) + sizeof(struct wpa_eapol_key) != RTW_EAPOL_KEY_END);
+	BUILD_BUG_ON(RTW_EAPOL_HDR_LEN + offsetof(struct wpa_eapol_key, key_info) != RTW_EAPOL_KEY_INFO_OFF);
+	BUILD_BUG_ON(RTW_EAPOL_HDR_LEN + offsetof(struct wpa_eapol_key, key_data_length) != RTW_EAPOL_KEY_DATA_LEN_OFF);
+	BUILD_BUG_ON(WPA_KEY_INFO_KEY_TYPE != RTW_EAPOL_KEY_INFO_KEY_TYPE);
+	BUILD_BUG_ON(WPA_KEY_INFO_ACK != RTW_EAPOL_KEY_INFO_ACK);
+	BUILD_BUG_ON(WPA_KEY_INFO_MIC != RTW_EAPOL_KEY_INFO_MIC);
 
-	hdr = (struct ieee802_1x_hdr *) key_payload;
-
-	 /* WPS - eapol start packet */
-	if (hdr->type == 1 && hdr->length == 0) {
+	switch (rtw_eapol_kind(key_payload, len)) {
+	case RTW_EAPOL_START:	/* WPS */
 		RTW_INFO("%s eapol start packet\n", trx_msg);
-		return;
-	}
-
-	if (hdr->type == 0) { /* WPS - eapol packet */
+		break;
+	case RTW_EAPOL_EAP:	/* WPS */
 		RTW_INFO("%s eapol packet\n", trx_msg);
-		return;
-	}
+		break;
+	case RTW_EAPOL_GROUP_1:
+		RTW_PRINT("%s eapol packet - WPA Group Key 1/2\n", trx_msg);
+		break;
+	case RTW_EAPOL_GROUP_2:
+		RTW_PRINT("%s eapol packet - WPA Group Key 2/2\n", trx_msg);
 
-	/* an EAPOL-Key packet: the key descriptor is read up to its data length */
-	if (len < sizeof(*hdr) + sizeof(*key))
-		return;
-
-	key = (struct wpa_eapol_key *) (hdr + 1);
-	key_info = be16_to_cpu(*((u16 *)(key->key_info)));
-	key_data_length = be16_to_cpu(*((u16 *)(key->key_data_length)));
-
-	if (!(key_info & WPA_KEY_INFO_KEY_TYPE)) { /* WPA group key handshake */
-		if (key_info & WPA_KEY_INFO_ACK) {
-			RTW_PRINT("%s eapol packet - WPA Group Key 1/2\n", trx_msg);
-		} else {
-			RTW_PRINT("%s eapol packet - WPA Group Key 2/2\n", trx_msg);
-
-			/* WPA key-handshake has completed */
-			if (psta && psecuritypriv->ndisauthtype == Ndis802_11AuthModeWPAPSK)
-				psta->state &= (~WIFI_UNDER_KEY_HANDSHAKE);
-		}
-	} else if (key_info & WPA_KEY_INFO_MIC) {
-		if (key_data_length == 0)
-			RTW_PRINT("%s eapol packet 4/4\n", trx_msg);
-		else if (key_info & WPA_KEY_INFO_ACK)
-			RTW_PRINT("%s eapol packet 3/4\n", trx_msg);
-		else
-			RTW_PRINT("%s eapol packet 2/4\n", trx_msg);
-	} else {
+		/* WPA key-handshake has completed */
+		if (psta && psecuritypriv->ndisauthtype == Ndis802_11AuthModeWPAPSK)
+			psta->state &= (~WIFI_UNDER_KEY_HANDSHAKE);
+		break;
+	case RTW_EAPOL_4WAY_1:
 		RTW_PRINT("%s eapol packet 1/4\n", trx_msg);
+		break;
+	case RTW_EAPOL_4WAY_2:
+		RTW_PRINT("%s eapol packet 2/4\n", trx_msg);
+		break;
+	case RTW_EAPOL_4WAY_3:
+		RTW_PRINT("%s eapol packet 3/4\n", trx_msg);
+		break;
+	case RTW_EAPOL_4WAY_4:
+		RTW_PRINT("%s eapol packet 4/4\n", trx_msg);
+		break;
+	case RTW_EAPOL_SHORT:
+		break;
 	}
-
 }
 
 unsigned int is_ap_in_tkip(_adapter *padapter)

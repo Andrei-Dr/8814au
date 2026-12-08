@@ -1,0 +1,78 @@
+/* SPDX-License-Identifier: GPL-2.0 */
+/*
+ * The lengths behind the parser: what the RX path reads in the body of a
+ * frame once it is decrypted and reassembled, and how much of it there has
+ * to be first.
+ *
+ * Each rule here is the length test of one reader in the driver, apart from
+ * the frame and station structures it reads them out of, so that a
+ * user-space test (tools/rx-body-test) can run it on buffers of exactly the
+ * length it allows. The readers call these and nothing else for the test.
+ *
+ * Like the other RX parser headers this one uses no driver or kernel API.
+ */
+#ifndef __RTW_RX_BODY_H__
+#define __RTW_RX_BODY_H__
+
+#ifdef __KERNEL__
+#include <linux/types.h>
+#include <linux/string.h>
+#else
+#include "rxparse_host.h"
+#endif
+
+/* --- EAPOL (parsing_eapol_packet()) --- */
+
+#define RTW_EAPOL_HDR_LEN		4	/* version, type, body length */
+#define RTW_EAPOL_KEY_END		99	/* 802.1X header and key descriptor, to the key data length */
+#define RTW_EAPOL_KEY_INFO_OFF		5	/* key information, big endian */
+#define RTW_EAPOL_KEY_DATA_LEN_OFF	97	/* key data length, big endian */
+#define RTW_EAPOL_KEY_INFO_KEY_TYPE	0x0008	/* pairwise */
+#define RTW_EAPOL_KEY_INFO_ACK		0x0080
+#define RTW_EAPOL_KEY_INFO_MIC		0x0100
+
+enum rtw_eapol_kind {
+	RTW_EAPOL_SHORT = 0,	/* too short for what its type says it is */
+	RTW_EAPOL_START,	/* EAPOL-Start without a body */
+	RTW_EAPOL_EAP,		/* an EAP packet */
+	RTW_EAPOL_GROUP_1,	/* WPA group key handshake */
+	RTW_EAPOL_GROUP_2,
+	RTW_EAPOL_4WAY_1,	/* 4-way handshake */
+	RTW_EAPOL_4WAY_2,
+	RTW_EAPOL_4WAY_3,
+	RTW_EAPOL_4WAY_4,
+};
+
+/*
+ * Which message an EAPOL packet of len bytes at p is, read as the driver
+ * logs it: every packet that is neither an EAPOL-Start without a body nor
+ * an EAP packet is taken for a key frame, whose descriptor has to be there
+ * up to its key data length. Nothing past len is read.
+ */
+static inline enum rtw_eapol_kind rtw_eapol_kind(const u8 *p, u32 len)
+{
+	u16 info, data_len;
+
+	if (len < RTW_EAPOL_HDR_LEN)
+		return RTW_EAPOL_SHORT;
+	if (p[1] == 1 && p[2] == 0 && p[3] == 0)
+		return RTW_EAPOL_START;
+	if (p[1] == 0)
+		return RTW_EAPOL_EAP;
+	if (len < RTW_EAPOL_KEY_END)
+		return RTW_EAPOL_SHORT;
+
+	info = ((u16)p[RTW_EAPOL_KEY_INFO_OFF] << 8) | p[RTW_EAPOL_KEY_INFO_OFF + 1];
+	data_len = ((u16)p[RTW_EAPOL_KEY_DATA_LEN_OFF] << 8) | p[RTW_EAPOL_KEY_DATA_LEN_OFF + 1];
+
+	if (!(info & RTW_EAPOL_KEY_INFO_KEY_TYPE))
+		return info & RTW_EAPOL_KEY_INFO_ACK ? RTW_EAPOL_GROUP_1 : RTW_EAPOL_GROUP_2;
+	if (info & RTW_EAPOL_KEY_INFO_MIC) {
+		if (data_len == 0)
+			return RTW_EAPOL_4WAY_4;
+		return info & RTW_EAPOL_KEY_INFO_ACK ? RTW_EAPOL_4WAY_3 : RTW_EAPOL_4WAY_2;
+	}
+	return RTW_EAPOL_4WAY_1;
+}
+
+#endif /* __RTW_RX_BODY_H__ */
