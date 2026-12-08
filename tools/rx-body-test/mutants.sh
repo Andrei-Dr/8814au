@@ -1,0 +1,90 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
+#
+# Proof that the tests can fail: remove one rule at a time from a scratch
+# copy of the header or of the source file, rebuild, and require the run
+# (the tests and "make wiring") to fail. A mutant that survives means that
+# rule is not tested; a pattern that no longer matches the source is an error
+# too, so this list cannot silently rot.
+#
+# Each entry: name | file | perl substitution applied to the whole file.
+set -u
+cd "$(dirname "$0")" || exit 2
+inc=${INC:-../../include}
+core=${CORE:-../../core}
+tmp=mutant.tmp
+iters=${MUTANT_ITERS:-3000}
+# MUTANT_ONLY=<text>: run only the entries whose name holds it
+only=${MUTANT_ONLY:-}
+fail=0 total=0
+
+# every header the tests include and every source file "make wiring" reads
+scratch() {
+	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtw_rx_body.h "$core"/rtw_wlan_util.c "$core"/rtw_recv.c "$tmp"/ || exit 2
+}
+# a removed rule may leave a variable unused: warnings are not the point here
+passes() {
+	make -s OUT="$tmp/t" INC="$tmp" WARN=-w "$tmp/t" >"$tmp/build.log" 2>&1 || return 2
+	make -s CORE="$tmp" wiring >"$tmp/run.log" 2>&1 || return 1
+	# a sanitizer abort is a failed run; the shell's report of it is not output
+	sh -c '"$0" "$1" >>"$2" 2>&1' "$tmp/t" "$iters" "$tmp/run.log" 2>/dev/null || return 1
+	return 0
+}
+
+# The scratch copy must pass before any rule is removed: a harness that
+# fails by itself would report every mutant killed.
+scratch
+if ! passes; then
+	echo "the scratch copy fails with no rule removed (see $tmp/build.log, $tmp/run.log)"
+	exit 2
+fi
+
+mutant() {
+	name=$1 file=$2 subst=$3
+	case $name in *"$only"*) ;; *) return ;; esac
+	total=$((total + 1))
+	scratch
+	perl -0pi -e "$subst" "$tmp/$file"
+	orig=$inc/$file
+	case $file in *.c) orig=$core/$file ;; esac
+	if cmp -s "$orig" "$tmp/$file"; then
+		echo "STALE    $name: the pattern does not match $file"
+		fail=$((fail + 1))
+		return
+	fi
+	passes
+	case $? in
+	0) echo "SURVIVED $name"; fail=$((fail + 1)) ;;
+	2) echo "NOBUILD  $name (see $tmp/build.log)"; fail=$((fail + 1)) ;;
+	*) echo "killed   $name" ;;
+	esac
+}
+
+B=rtw_rx_body.h
+W=rtw_wlan_util.c
+R=rtw_recv.c
+
+mutant "eapol: no 802.1X header length check" $B \
+	's/\tif \(len < RTW_EAPOL_HDR_LEN\)\n\t\treturn RTW_EAPOL_SHORT;\n//'
+mutant "eapol: no key descriptor length check" $B \
+	's/\tif \(len < RTW_EAPOL_KEY_END\)\n\t\treturn RTW_EAPOL_SHORT;\n//'
+mutant "eapol: the key descriptor taken to end at its MIC" $B \
+	's/#define RTW_EAPOL_KEY_END\t\t99/#define RTW_EAPOL_KEY_END\t\t97/'
+mutant "eapol: a start with a body length taken for a start" $B \
+	's/p\[1\] == 1 && p\[2\] == 0 && p\[3\] == 0/p[1] == 1 \&\& p[3] == 0/'
+mutant "eapol: the key information read one byte early" $B \
+	's/#define RTW_EAPOL_KEY_INFO_OFF\t\t5/#define RTW_EAPOL_KEY_INFO_OFF\t\t4/'
+mutant "eapol: group messages told apart without the ACK bit" $B \
+	's/return info & RTW_EAPOL_KEY_INFO_ACK \? RTW_EAPOL_GROUP_1 : RTW_EAPOL_GROUP_2;/return RTW_EAPOL_GROUP_2;/'
+mutant "eapol: 4/4 told by its MIC bit alone" $B \
+	's/\t\tif \(data_len == 0\)\n\t\t\treturn RTW_EAPOL_4WAY_4;\n//'
+mutant "site: parsing_eapol_packet() reads past the length it was handed" $W \
+	's/switch \(rtw_eapol_kind\(key_payload, len\)\)/switch (rtw_eapol_kind(key_payload, len + 2))/'
+mutant "site: group 1/2 ends the WPA handshake" $W \
+	's/(\tcase RTW_EAPOL_GROUP_1:\n)/$1\t\tif (psta)\n\t\t\tpsta->state &= (~WIFI_UNDER_KEY_HANDSHAKE);\n/'
+mutant "site: the RX path hands over a frame shorter than an Ethernet header" $R \
+	's/\tif \(ntohs\(ehdr->h_proto\) == 0x888e && pkt_len >= ETH_HLEN\)\n/\tif (ntohs(ehdr->h_proto) == 0x888e)\n/'
+
+echo "$((total - fail)) of $total mutants killed"
+rm -rf "$tmp"
+[ "$fail" -eq 0 ]

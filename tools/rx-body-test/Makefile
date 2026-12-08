@@ -1,0 +1,62 @@
+# SPDX-License-Identifier: GPL-2.0
+#
+# User-space tests of the length rules the RX path applies to the body of a
+# frame behind the parser (../../include/rtw_rx_body.h). They compile the
+# header the module itself is built from, not a copy, and run every rule on
+# buffers of exactly the length it allows, under ASan and UBSan.
+#
+#   make check          fixed cases + ITERS random rounds; and in the source,
+#                       the readers go by the rules (make wiring)
+#   make mutants        remove each rule from a scratch copy of the header or
+#                       of the source in turn; every such run must fail
+#
+CC ?= cc
+ITERS ?= 200000
+SEED ?= 0
+INC ?= ../../include
+CORE ?= ../../core
+
+SAN := -fsanitize=address,undefined -fno-sanitize-recover=all
+WARN := -Wall -Wextra -Werror -Wshadow -Wno-missing-field-initializers
+# rxparse_host.h: the kernel types the RX parser headers use, in user space
+CFLAGS := -std=gnu11 -O1 -g -fno-omit-frame-pointer $(WARN) $(SAN) -iquote . -iquote $(INC) -iquote ../rx-parser-test
+
+SRCS := test_eapol.c
+HDRS := t.h $(INC)/rtw_rx_body.h
+OUT ?= rxbody_test
+
+.PHONY: check wiring mutants clean
+
+check: wiring $(OUT)
+	./$(OUT) $(ITERS) $(SEED)
+
+$(OUT): main.c $(SRCS) $(HDRS)
+	$(CC) $(CFLAGS) -o $@ main.c $(SRCS)
+
+# The readers go by the rules, and by nothing else for the length:
+#
+# parsing_eapol_packet() tells the messages apart by rtw_eapol_kind() over the
+# length it was handed, and a group key 2/2 alone ends the key handshake of a
+# WPA-PSK station. The RX path hands it what follows the Ethernet header of a
+# frame that has one.
+wiring: $(CORE)/rtw_wlan_util.c $(CORE)/rtw_recv.c
+	@awk '/^void parsing_eapol_packet\(/ { p = 1 } \
+	     p && /^\tswitch \(rtw_eapol_kind\(key_payload, len\)\) \{$$/ { s = 1 } \
+	     p && /^\tcase RTW_EAPOL_/ { c = $$2 } \
+	     p && /WIFI_UNDER_KEY_HANDSHAKE/ { if (c == "RTW_EAPOL_GROUP_2:") g++; else bad = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !(s && g == 1 && !bad) }' $(CORE)/rtw_wlan_util.c || \
+		{ echo "wiring: parsing_eapol_packet() does not go by rtw_eapol_kind(key_payload, len), or ends the handshake on another message than group 2/2"; exit 1; }
+	@awk '/^static int rtw_recv_indicatepkt_check\(/ { p = 1 } \
+	     p && /^\tif \(ntohs\(ehdr->h_proto\) == 0x888e && pkt_len >= ETH_HLEN\)$$/ { c = 1; next } \
+	     p && c == 1 { if (/^\t\tparsing_eapol_packet\(adapter, ehdr_pos \+ ETH_HLEN, pkt_len - ETH_HLEN, /) ok = 1; c = 0 } \
+	     p && /parsing_eapol_packet\(/ { n++ } \
+	     p && /^}/ { exit } \
+	     END { exit !(ok && n == 1) }' $(CORE)/rtw_recv.c || \
+		{ echo "wiring: the RX path does not hand parsing_eapol_packet() the bytes behind the Ethernet header of a frame that has one"; exit 1; }
+
+mutants:
+	sh ./mutants.sh
+
+clean:
+	rm -rf $(OUT) *.dSYM mutant.tmp
