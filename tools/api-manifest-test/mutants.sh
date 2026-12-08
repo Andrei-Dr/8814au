@@ -102,6 +102,28 @@ mutant "a schema is emptied" api/schema/radiotap.schema.json \
 mutant "a schema uses a keyword the validator does not check" api/schema/counters.schema.json \
 	's/"minimum": 1\}/"minimum": 1, "multipleOf": 2}/' \
 	'keywords this validator does not check: multipleOf'
+# C3: a catalog or map entry about something the driver or the kernel does not have
+mutant "a cfg80211 op loses its map row" api/nl80211.map.json \
+	's/^    "scan": \["NL80211_CMD_TRIGGER_SCAN"\],\n//m' \
+	'cfg80211 op scan: no row'
+mutant "the map names a command the uAPI does not have" api/nl80211.map.json \
+	's/"NL80211_CMD_TRIGGER_SCAN"/"NL80211_CMD_TRIGGER_SCANS"/' \
+	'NL80211_CMD_TRIGGER_SCANS is not a uAPI command'
+mutant "the map types an attribute set it does not define" api/nl80211.map.json \
+	's/"list:nl80211_frequency_attr"/"list:nl80211_freq_attrs"/' \
+	'names set nl80211_freq_attrs'
+mutant "a method requires a counter the driver does not have" api/openrpc.json \
+	's/"x-requires": \[\{"iftype": "monitor"\}\]/"x-requires": [{"iftype": "monitor"}, {"counter": "rx_no_such"}]/' \
+	"x-requires counter 'rx_no_such': not in the facts"
+mutant "a method requires a command no cfg80211 op is reached by" api/openrpc.json \
+	's/"x-requires": \[\{"cmd": "NL80211_CMD_SET_CHANNEL"\}/"x-requires": [{"cmd": "NL80211_CMD_AUTHENTICATE"}/' \
+	'NL80211_CMD_AUTHENTICATE reaches no cfg80211 op'
+mutant "a method loses an x- field" api/openrpc.json \
+	's/"x-safety": "disruptive",\n      "x-idempotent": true,\n      "x-requires": \[\],/"x-idempotent": true,\n      "x-requires": [],/' \
+	'link.set_state: no x-safety'
+mutant "a pending requirement the facts have caught up with" api/nl80211.json \
+	's/"monitor_flags_read": \[\]/"monitor_flags_read": ["FCSFAIL"]/' \
+	'monitor_flag FCSFAIL is stale'
 
 echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"
