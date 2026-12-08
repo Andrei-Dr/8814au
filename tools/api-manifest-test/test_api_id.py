@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: GPL-2.0
+"""api_id.py: RTW_API_ID = "MAJOR.MINOR+<12 hex>" over the structure of the facts, not their doc text."""
+import copy
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'api-manifest'))
+import api_id  # noqa: E402
+
+FACTS = {
+    'api/params.json': {'count': 1, 'params': [{
+        'name': 'rtw_a', 'type': 'int', 'perm': '0644', 'array': None, 'file': 'a.c', 'guard': [],
+        'default': '1', 'build_option': None, 'live': False, 'read_after_load': True, 'doc': 'Text'}]},
+    'api/counters.json': {'source': 'names-initializer', 'count': 1, 'counters': [{
+        'name': 'rx_x', 'guard': [], 'kind': None, 'scope': None, 'unit': None, 'domain': None, 'doc': 'x'}]},
+    'api/nl80211.json': {'ops': [{'member': 'scan', 'function': 'f', 'guard': []}]},
+    'api/radiotap.json': {'rx': {'fields': []}, 'tx': {'fields': ['rate'], 'bits': []}},
+}
+
+
+class ApiId(unittest.TestCase):
+    def test_form(self):
+        i = api_id.compute(FACTS, '1.0')
+        self.assertRegex(i, r'^1\.0\+[0-9a-f]{12}$')
+
+    def test_doc_text_does_not_move_the_id(self):
+        f = copy.deepcopy(FACTS)
+        f['api/params.json']['params'][0]['doc'] = 'Other text'
+        f['api/counters.json']['counters'][0]['doc'] = 'other'
+        self.assertEqual(api_id.compute(f, '1.0'), api_id.compute(FACTS, '1.0'))
+
+    def test_structure_moves_the_id(self):
+        for path, edit in ((('api/params.json', 'params', 0, 'type'), 'uint'),
+                           (('api/params.json', 'params', 0, 'default'), '2'),
+                           (('api/counters.json', 'counters', 0, 'name'), 'rx_y'),
+                           (('api/nl80211.json', 'ops', 0, 'member'), 'connect')):
+            f = copy.deepcopy(FACTS)
+            f[path[0]][path[1]][path[2]][path[3]] = edit
+            self.assertNotEqual(api_id.compute(f, '1.0'), api_id.compute(FACTS, '1.0'), path)
+
+    def test_version_from_the_lock(self):
+        self.assertEqual(api_id.version({'api': '1.2'}), '1.2')
+        for bad in ({}, {'api': '1'}, {'api': 'x.y'}, {'api': '1.2', 'other': 1}):
+            with self.assertRaises(api_id.IdError):
+                api_id.version(bad)
+
+    def test_header_text(self):
+        h = api_id.header('1.0+0123456789ab')
+        self.assertIn('#define RTW_API_ID "1.0+0123456789ab"', h)
+        self.assertIn('gen.py', h)
+        self.assertTrue(h.startswith('/* SPDX-License-Identifier: GPL-2.0 */'))
+
+
+if __name__ == '__main__':
+    unittest.main()

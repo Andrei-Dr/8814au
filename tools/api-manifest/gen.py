@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: GPL-2.0
 """Generate the facts files of api/ from the driver source (standard library only).
 
-  gen.py --write [--root DIR]   write every generated file
+  gen.py --write [--root DIR]   write every generated file: the four facts files
+                                and include/rtw_api_id.h
   gen.py --check [--root DIR]   exit 1 and name each generated file that differs
                                 from what the source makes now (rule C1)
 
@@ -16,6 +17,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import api_id  # noqa: E402
 import ctext  # noqa: E402
 import facts_counters  # noqa: E402
 import facts_nl80211  # noqa: E402
@@ -25,7 +27,7 @@ import jsonout  # noqa: E402
 
 NAMES = 'api/vendor/nl80211.names.json'
 ERRORS = (facts_params.FactsError, facts_counters.FactsError, facts_nl80211.FactsError, facts_radiotap.FactsError,
-          ctext.CError)
+          ctext.CError, api_id.IdError)
 
 
 def vendored_names(root):
@@ -43,8 +45,20 @@ def facts(root):
     }
 
 
+def api_id_of(root, f):
+    try:
+        with open(os.path.join(root, api_id.LOCK), encoding='utf-8') as fp:
+            lock = json.load(fp)
+    except (OSError, ValueError) as e:
+        raise api_id.IdError('%s: %s' % (api_id.LOCK, e))
+    return api_id.compute(f, api_id.version(lock))
+
+
 def outputs(root):
-    return [(rel, jsonout.dumps(v)) for rel, v in facts(root).items()]
+    f = facts(root)
+    out = [(rel, jsonout.dumps(v)) for rel, v in f.items()]
+    out.append((api_id.HEADER, api_id.header(api_id_of(root, f))))
+    return out
 
 
 def main(argv=None):
