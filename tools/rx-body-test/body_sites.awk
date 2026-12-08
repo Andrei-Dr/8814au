@@ -92,7 +92,7 @@ END {
 		fail("recvframe_chkmic() does not check a TKIP frame with the station it was validated with, or takes one without")
 	c = pos_tok(b, "rtw_seccalctkipmic(mickey,", 1)
 	v = pos_tok(b, "smp_rmb();verdict=rtw_rx_tkip_mic_verdict(bmic_err==_FALSE,READ_ONCE(stainfo->session),precvframe->u.hdr.sta_session,keyed,prxattrib->bdecrypted==_TRUE,!IS_MCAST(prxattrib->ra)||prxattrib->key_index==pmlmeinfo->key_index);", 1)
-	gt = "if(verdict==RTW_RX_MIC_GONE){rtw_rx_drop(&adapter->recvpriv,RTW_RX_DROP_ASSOC_END);res=_FAIL;goto exit;}if(verdict!=RTW_RX_MIC_TAKE){if(verdict==RTW_RX_MIC_REPORT)rtw_handle_tkip_mic_err(adapter,stainfo,(u8)IS_MCAST(prxattrib->ra));"
+	gt = "if(verdict==RTW_RX_MIC_GONE){rtw_rx_drop(&adapter->recvpriv,RTW_RX_DROP_ASSOC_END);res=_FAIL;goto exit;}if(verdict!=RTW_RX_MIC_TAKE){if(verdict==RTW_RX_MIC_REPORT)rtw_handle_tkip_mic_err(adapter,prxattrib->ta,(u8)IS_MCAST(prxattrib->ra));"
 	g = v ? pos_tok(b, gt, v) : 0
 	e = g ? pos_from(b, "rtw_rx_drop(&adapter->recvpriv,RTW_RX_SKIP_DECRYPT);res=_FAIL;goto exit;}", g + length(gt)) : 0
 	k = pos_tok(b, "psecuritypriv->bcheck_grpkey=_TRUE;", 1)

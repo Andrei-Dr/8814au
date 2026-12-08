@@ -667,7 +667,7 @@ sint recvframe_chkmic(_adapter *adapter,  union recv_frame *precvframe)
 		}
 		if (verdict != RTW_RX_MIC_TAKE) {
 			if (verdict == RTW_RX_MIC_REPORT)
-				rtw_handle_tkip_mic_err(adapter, stainfo, (u8)IS_MCAST(prxattrib->ra));
+				rtw_handle_tkip_mic_err(adapter, prxattrib->ta, (u8)IS_MCAST(prxattrib->ra));
 			RTW_INFO(" mic error :prxattrib->bdecrypted=%d\n", prxattrib->bdecrypted);
 			rtw_rx_drop(&adapter->recvpriv, RTW_RX_SKIP_DECRYPT);
 			res = _FAIL;

@@ -665,7 +665,13 @@ void rtw_os_recv_indicate_pkt(_adapter *padapter, _pkt *pkt, union recv_frame *r
 	}
 }
 
-void rtw_handle_tkip_mic_err(_adapter *padapter, struct sta_info *sta, u8 bgroup)
+/*
+ * A TKIP MIC failure: toward the countermeasures, and to user space with
+ * the address of the frame's transmitter (ta). Not the address in its
+ * station entry: that is read when the failure is reported, and the entry
+ * may be another station's by then.
+ */
+void rtw_handle_tkip_mic_err(_adapter *padapter, const u8 *ta, u8 bgroup)
 {
 #ifdef CONFIG_IOCTL_CFG80211
 	enum nl80211_key_type key_type = 0;
@@ -694,7 +700,7 @@ void rtw_handle_tkip_mic_err(_adapter *padapter, struct sta_info *sta, u8 bgroup
 	else
 		key_type |= NL80211_KEYTYPE_PAIRWISE;
 
-	cfg80211_michael_mic_failure(padapter->pnetdev, sta->cmn.mac_addr, key_type, -1, NULL, GFP_ATOMIC);
+	cfg80211_michael_mic_failure(padapter->pnetdev, ta, key_type, -1, NULL, GFP_ATOMIC);
 #endif
 
 	_rtw_memset(&ev, 0x00, sizeof(ev));
@@ -704,7 +710,7 @@ void rtw_handle_tkip_mic_err(_adapter *padapter, struct sta_info *sta, u8 bgroup
 		ev.flags |= IW_MICFAILURE_PAIRWISE;
 
 	ev.src_addr.sa_family = ARPHRD_ETHER;
-	_rtw_memcpy(ev.src_addr.sa_data, sta->cmn.mac_addr, ETH_ALEN);
+	_rtw_memcpy(ev.src_addr.sa_data, ta, ETH_ALEN);
 
 	_rtw_memset(&wrqu, 0x00, sizeof(wrqu));
 	wrqu.data.length = sizeof(ev);

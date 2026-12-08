@@ -31,8 +31,7 @@ extern int rtw_recv_monitor(_adapter *padapter, union recv_frame *precv_frame);
 extern void rtw_hostapd_mlme_rx(_adapter *padapter, union recv_frame *precv_frame);
 #endif
 
-struct sta_info;
-extern void rtw_handle_tkip_mic_err(_adapter *padapter, struct sta_info *sta, u8 bgroup);
+extern void rtw_handle_tkip_mic_err(_adapter *padapter, const u8 *ta, u8 bgroup);
 
 
 int rtw_os_recv_resource_init(struct recv_priv *precvpriv, _adapter *padapter);

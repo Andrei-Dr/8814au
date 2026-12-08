@@ -157,6 +157,8 @@ mutant "site: the session compared with itself, not with the one validated in" $
 	's/READ_ONCE\(stainfo->session\),\n([ \t]+)precvframe->u\.hdr\.sta_session,/READ_ONCE(stainfo->session),\n$1READ_ONCE(stainfo->session),/'
 mutant "site: every wrong MIC reported" $R \
 	's/\t\t\tif \(verdict == RTW_RX_MIC_REPORT\)\n\t\t\t\trtw_handle_tkip_mic_err/\t\t\trtw_handle_tkip_mic_err/'
+mutant "site: a MIC failure names the address in the station entry, not the transmitter" $R \
+	's/rtw_handle_tkip_mic_err\(adapter, prxattrib->ta, /rtw_handle_tkip_mic_err(adapter, stainfo->cmn.mac_addr, /'
 mutant "site: a frame of an association that is over goes on" $R \
 	's/\t\tif \(verdict == RTW_RX_MIC_GONE\) {\n(\t\t\t[^\n]*\n)*?\t\t}\n//'
 mutant "site: a frame bound without the session of its station" $R \
