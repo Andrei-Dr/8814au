@@ -134,7 +134,7 @@ RTW_STAT_RX_DROP(PLAINTEXT, plaintext, interface, frames, policy)	/* unprotected
 RTW_STAT_RX_DROP(EAPOL_DA, eapol_da, interface, frames, policy)	/* EAPOL addressed to someone else */
 RTW_STAT_RX_DROP(REPLAY, replay, interface, frames, policy)	/* packet number not above the last one its key accepted */
 RTW_STAT_RX_DROP(REKEY, rekey, interface, frames, policy)	/* arrived while its key was being replaced */
-RTW_STAT_RX_DROP(ASSOC_END, assoc_end, interface, frames, policy)	/* waited in a reorder queue when its association ended */
+RTW_STAT_RX_DROP(ASSOC_END, assoc_end, interface, frames, policy)	/* its association ended on the way: waited in a reorder queue, or its TKIP MIC was to be checked */
 RTW_STAT_RX_DROP(MON_RADIOTAP, mon_radiotap, interface, frames, host)	/* monitor: no room for the radiotap header */
 RTW_STAT_RX_DROP(MON_STOPPED, mon_stopped, interface, frames, host)	/* monitor: driver stopping */
 RTW_STAT_RX_SKIP(SEQ_GAP, seq_gap, interface, MPDUs, air)	/* sequence numbers skipped by the reorder window */

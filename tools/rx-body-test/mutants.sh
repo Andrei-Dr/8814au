@@ -126,7 +126,7 @@ mutant "mic: the ICV counted in what the MIC covers" $B \
 mutant "site: the MIC check goes on with a frame too short for it" $R \
 	's/(\t\t\trtw_rx_drop\(&adapter->recvpriv, RTW_RX_DROP_DATA_SHORT\);\n\t\t\tres = _FAIL;\n)\t\t\tgoto exit;\n/$1/'
 mutant "site: a TKIP frame whose station is gone taken without a MIC check" $R \
-	's/\t\tif \(stainfo == NULL\) \{\n\t\t\tres = _FAIL;\n\t\t\tgoto exit;\n\t\t\}\n//'
+	's/\t\tif \(stainfo == NULL\) \{\n\t\t\trtw_rx_drop[^\n]*\n\t\t\tres = _FAIL;\n\t\t\tgoto exit;\n\t\t\}\n//'
 mutant "site: the MIC length taken from a length the frame does not have" $R \
 	's/rtw_rx_tkip_mic_body\(precvframe->u\.hdr\.len, /rtw_rx_tkip_mic_body(precvframe->u.hdr.len + 8, /'
 mutant "mic: a frame of an association that is over taken by its MIC" $B \
@@ -151,6 +151,14 @@ mutant "site: a frame of an association that is over goes on" $R \
 	's/\t\tif \(verdict == RTW_RX_MIC_GONE\) {\n(\t\t\t[^\n]*\n)*?\t\t}\n//'
 mutant "site: a frame bound without the session of its station" $R \
 	's/\tprecv_frame->u\.hdr\.sta_session = READ_ONCE\(psta->session\);\n//'
+mutant "site: a refused TKIP frame counted again by the caller" $R \
+	's/(\t\tif \(recvframe_chkmic\(padapter,  prtnframe\) == _FAIL\) \{\n)/$1\t\t\trtw_rx_drop(\&padapter->recvpriv, RTW_RX_SKIP_DECRYPT);\n/'
+mutant "site: a frame of an association that is over counted as a MIC failure" $R \
+	's/(\t\tif \(verdict == RTW_RX_MIC_GONE\) \{\n\t\t\trtw_rx_drop\(&adapter->recvpriv, )RTW_RX_DROP_ASSOC_END/${1}RTW_RX_SKIP_DECRYPT/'
+mutant "site: a wrong MIC not counted" $R \
+	's/(\t\t\tRTW_INFO\(" mic error :prxattrib->bdecrypted=%d\\n", prxattrib->bdecrypted\);\n)\t\t\trtw_rx_drop\([^\n]*\n/$1/'
+mutant "site: a group frame without its key not counted" $R \
+	's/(\t\t\tif \(!rtw_group_key_slot_ready\(psecuritypriv, prxattrib->key_index\)\) \{\n)\t\t\t\trtw_rx_drop\([^\n]*\n/$1/'
 
 mutant "llc: no length check" $B \
 	's/\tif \(len < body_off \+ RTW_BODY_SNAP_LEN \+ 2\)\n\t\treturn RTW_RX_LLC_SHORT;\n//'

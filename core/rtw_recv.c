@@ -577,7 +577,8 @@ struct recv_buf *rtw_dequeue_recvbuf(_queue *queue)
 }
 
 /*
- * The Michael MIC of a TKIP frame, decrypted and reassembled.
+ * The Michael MIC of a TKIP frame, decrypted and reassembled. Every frame
+ * it refuses is counted here, under its reason; the caller frees it.
  */
 sint recvframe_chkmic(_adapter *adapter,  union recv_frame *precvframe);
 sint recvframe_chkmic(_adapter *adapter,  union recv_frame *precvframe)
@@ -606,6 +607,7 @@ sint recvframe_chkmic(_adapter *adapter,  union recv_frame *precvframe)
 		 */
 		stainfo = precvframe->u.hdr.psta;
 		if (stainfo == NULL) {
+			rtw_rx_drop(&adapter->recvpriv, RTW_RX_DROP_ASSOC_END);
 			res = _FAIL;
 			goto exit;
 		}
@@ -615,6 +617,7 @@ sint recvframe_chkmic(_adapter *adapter,  union recv_frame *precvframe)
 
 			/* the MIC key of a key ID that holds no group key is zeroes */
 			if (!rtw_group_key_slot_ready(psecuritypriv, prxattrib->key_index)) {
+				rtw_rx_drop(&adapter->recvpriv, RTW_RX_SKIP_DECRYPT);
 				res = _FAIL;
 				RTW_INFO("\n recvframe_chkmic:didn't install group key!!!!!!!!!!\n");
 				goto exit;
@@ -654,6 +657,7 @@ sint recvframe_chkmic(_adapter *adapter,  union recv_frame *precvframe)
 						  precvframe->u.hdr.sta_session, prxattrib->bdecrypted == _TRUE,
 						  !IS_MCAST(prxattrib->ra) || prxattrib->key_index == pmlmeinfo->key_index);
 		if (verdict == RTW_RX_MIC_GONE) {
+			rtw_rx_drop(&adapter->recvpriv, RTW_RX_DROP_ASSOC_END);
 			res = _FAIL;
 			goto exit;
 		}
@@ -661,6 +665,7 @@ sint recvframe_chkmic(_adapter *adapter,  union recv_frame *precvframe)
 			if (verdict == RTW_RX_MIC_REPORT)
 				rtw_handle_tkip_mic_err(adapter, stainfo, (u8)IS_MCAST(prxattrib->ra));
 			RTW_INFO(" mic error :prxattrib->bdecrypted=%d\n", prxattrib->bdecrypted);
+			rtw_rx_drop(&adapter->recvpriv, RTW_RX_SKIP_DECRYPT);
 			res = _FAIL;
 			goto exit;
 		}
@@ -3021,9 +3026,8 @@ union recv_frame *recvframe_chk_defrag(PADAPTER padapter, union recv_frame *prec
 
 chk_mic:
 	if ((prtnframe != NULL) && (prtnframe->u.hdr.attrib.privacy)) {
-		/* after defrag we must check tkip mic code */
+		/* after defrag we must check tkip mic code: what it refuses, it has counted */
 		if (recvframe_chkmic(padapter,  prtnframe) == _FAIL) {
-			rtw_rx_drop(&padapter->recvpriv, RTW_RX_SKIP_DECRYPT);
 			rtw_free_recvframe(prtnframe, pfree_recv_queue);
 			prtnframe = NULL;
 		}
