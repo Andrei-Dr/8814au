@@ -92,11 +92,11 @@ perl s/(if \(num != 1 \|\| \(tmp_idx < 0\) \|\| \(tmp_idx > 11\)\) \{\n)/$1\t\ti
 
 mutant regression 22 (rx.rules)
 file core/rtw_recv.c
-perl s/(\|\| pfhdr->len \+ pnfhdr->len > max_len\)\n)\t+goto drop;\n/$1\t\t\t;\n/
+perl s/(\t\tif \(!rtw_rx_defrag_append\([^\n]*\n[^\n]*pnfhdr->len\)\)\n)\t+goto drop;\n/$1\t\t\t;\n/
 
 mutant regression 23 (rx.rules)
-file core/rtw_recv.c
-perl s/(\t\tif \(pnfhdr->len > \(uint\)[^\n]*\n[^\n]*max_len\)\n\t+goto drop;\n\n)(\t\t_rtw_memcpy\(pfhdr->rx_tail[^\n]*\n)/$2$1/
+file include/rtw_rx_defrag.h
+perl s/(\tif \(len > room \|\| have \+ len > max_len\)\n\t\treturn 0;\n)(\tmemcpy\(tail, data, len\);\n)/$2$1/
 
 mutant regression 24 (teardown-tx.rules)
 file core/rtw_xmit.c
@@ -104,7 +104,7 @@ perl s/(\t\t \*\/\n)\t\tres = _FAIL;\n\t\tgoto exit;\n(\t\}\n\n\tif \(xmitframe_
 
 mutant regression 25 (rx.rules)
 file core/rtw_recv.c
-perl s/(\|\| pfhdr->len \+ pnfhdr->len > max_len\)\n)(\t+goto drop;\n)/$1\t\t\tif (0)\n$2/
+perl s/(\t\tif \(!rtw_rx_defrag_append\([^\n]*\n[^\n]*pnfhdr->len\)\)\n)(\t+goto drop;\n)/$1\t\t\tif (0)\n$2/
 
 mutant regression 26 (beacon.rules)
 file core/rtw_ap.c
@@ -167,8 +167,8 @@ file hal/phydm/phydm_debug.c
 perl s/\} while \(argc < MAX_ARGC\);/} while (argc <= MAX_ARGC);/
 
 mutant regression 41 (rx.rules)
-file core/rtw_recv.c
-perl s/#define RTW_DEFRAG_MAX_BODY\t\(2304 \+ 8\)/#define RTW_DEFRAG_MAX_BODY\t(2304 + 8 + 1)/
+file include/rtw_rx_defrag.h
+perl s/#define RTW_RX_DEFRAG_MAX_BODY\t\t\(2304 \+ 8\)/#define RTW_RX_DEFRAG_MAX_BODY\t\t(2304 + 8 + 1)/
 
 mutant regression 42 (keys.rules)
 file core/rtw_ioctl_set.c

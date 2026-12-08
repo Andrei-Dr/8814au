@@ -17,6 +17,7 @@
 #include <drv_types.h>
 #include <hal_data.h>
 #include <rtw_rx_body.h>
+#include <rtw_rx_defrag.h>
 
 #ifdef CONFIG_NEW_SIGNAL_STAT_PROCESS
 static void rtw_signal_stat_timer_hdl(void *ctx);
@@ -2738,14 +2739,11 @@ static void recvframe_expand_pkt(
 #endif
 
 /*
- * Fragments are reassembled in place in the first fragment's buffer,
- * which bounds every copy: 1664 bytes for a first fragment of up to 1650
- * (os_dep/linux/recv_linux.c), so a fragmented MSDU larger than that is
- * dropped, not reassembled. This cap on the body (an 802.11 MSDU of 2304
- * bytes plus a TKIP MIC) only bites when the first fragment itself is
- * larger. No PN continuity or TID check is made across fragments.
+ * Fragments are reassembled in place in the first fragment's buffer, which
+ * bounds every copy, so a fragmented MSDU larger than that is dropped, not
+ * reassembled. Which fragments join, and what joining them may write:
+ * include/rtw_rx_defrag.h.
  */
-#define RTW_DEFRAG_MAX_BODY	(2304 + 8)
 
 /* perform defrag */
 union recv_frame *recvframe_defrag(_adapter *adapter, _queue *defrag_q);
@@ -2792,10 +2790,10 @@ union recv_frame *recvframe_defrag(_adapter *adapter, _queue *defrag_q)
 	rtw_list_delete(&(prframe->u.list));
 
 	/* the first fragment number must be 0 */
-	if (curfragnum != pfhdr->attrib.frag_num)
+	if (!rtw_rx_defrag_in_order(curfragnum, pfhdr->attrib.seq_num, pfhdr->attrib.frag_num, pfhdr->attrib.seq_num))
 		goto drop;
 
-	max_len = pfhdr->attrib.hdrlen + pfhdr->attrib.iv_len + RTW_DEFRAG_MAX_BODY;
+	max_len = rtw_rx_defrag_max_len(pfhdr->attrib.hdrlen, pfhdr->attrib.iv_len);
 	last_pn = pfhdr->attrib.pn;
 
 #if defined(CONFIG_SDIO_HCI) || defined(CONFIG_GSPI_HCI)
@@ -2818,8 +2816,7 @@ union recv_frame *recvframe_defrag(_adapter *adapter, _queue *defrag_q)
 
 
 		/* fragments of one MSDU: one sequence number, increasing fragment numbers */
-		if (curfragnum != pnfhdr->attrib.frag_num
-			|| pnfhdr->attrib.seq_num != pfhdr->attrib.seq_num)
+		if (!rtw_rx_defrag_in_order(curfragnum, pfhdr->attrib.seq_num, pnfhdr->attrib.frag_num, pnfhdr->attrib.seq_num))
 			goto drop;
 
 		curfragnum++;
@@ -2837,11 +2834,9 @@ union recv_frame *recvframe_defrag(_adapter *adapter, _queue *defrag_q)
 			goto drop;
 
 		/* the payload must fit the first fragment's buffer before it is copied */
-		if (pnfhdr->len > (uint)(pfhdr->rx_end - pfhdr->rx_tail)
-			|| pfhdr->len + pnfhdr->len > max_len)
+		if (!rtw_rx_defrag_append(pfhdr->rx_tail, (u32)(pfhdr->rx_end - pfhdr->rx_tail), pfhdr->len, max_len,
+					  pnfhdr->rx_data, pnfhdr->len))
 			goto drop;
-
-		_rtw_memcpy(pfhdr->rx_tail, pnfhdr->rx_data, pnfhdr->len);
 
 		recvframe_put(prframe, pnfhdr->len);
 
@@ -2856,11 +2851,8 @@ union recv_frame *recvframe_defrag(_adapter *adapter, _queue *defrag_q)
 	 * number and commits its last one (recvframe_defrag_continues() made
 	 * sure they follow each other).
 	 */
-	if (pfhdr->rx_key) {
-		if (last_pn - pfhdr->attrib.pn > 0xffff)
-			goto drop;
-		pfhdr->attrib.pn_span = (u16)(last_pn - pfhdr->attrib.pn);
-	}
+	if (pfhdr->rx_key && !rtw_rx_defrag_pn_span(pfhdr->attrib.pn, last_pn, &pfhdr->attrib.pn_span))
+		goto drop;
 
 	/* free the defrag_q queue and return the prframe */
 	defrag_q_free(defrag_q, pfree_recv_queue);
@@ -2874,9 +2866,6 @@ drop:
 	rtw_rx_drop(&adapter->recvpriv, RTW_RX_DROP_DEFRAG);
 	return NULL;
 }
-
-/* every fragment of an MSDU must arrive within this time of the first (as mac80211) */
-#define RTW_DEFRAG_TIMEOUT_MS	2000
 
 /* free an unfinished MSDU's fragments; its loss counts once (defrag_q->lock held) */
 static void recvframe_defrag_q_drop(_adapter *adapter, _queue *defrag_q)
@@ -2897,25 +2886,32 @@ static void recvframe_defrag_q_drop(_adapter *adapter, _queue *defrag_q)
  * last fragment's: a fragment taken from another MSDU, which would decrypt
  * just as well, does not fit. The caller holds defrag_q->lock.
  */
+static void recvframe_frag_of(const struct recv_frame_hdr *h, struct rtw_rx_frag *f)
+{
+	f->ta = h->attrib.ta;
+	f->key = h->rx_key;
+	f->pn = h->attrib.pn;
+	f->seq = h->attrib.seq_num;
+	f->frag = h->attrib.frag_num;
+	f->ftype = GetFrameType(h->rx_data);
+	f->privacy = h->attrib.privacy;
+	f->encrypt = h->attrib.encrypt;
+	f->ccmp = h->attrib.encrypt == _AES_;
+}
+
 static u8 recvframe_defrag_continues(_queue *defrag_q, struct recv_frame_hdr *pfhdr, systime start)
 {
 	struct recv_frame_hdr *ptail;
+	struct rtw_rx_frag tail, f;
 
 	if (_rtw_queue_empty(defrag_q) == _TRUE)
 		return _FALSE;
 
 	ptail = &LIST_CONTAINOR(get_list_head(defrag_q)->prev, union recv_frame, u)->u.hdr;
+	recvframe_frag_of(ptail, &tail);
+	recvframe_frag_of(pfhdr, &f);
 
-	return pfhdr->attrib.frag_num == ptail->attrib.frag_num + 1
-		&& pfhdr->attrib.seq_num == ptail->attrib.seq_num
-		&& pfhdr->attrib.privacy == ptail->attrib.privacy
-		&& pfhdr->attrib.encrypt == ptail->attrib.encrypt
-		&& pfhdr->rx_key == ptail->rx_key
-		&& (!ptail->rx_key || rtw_rx_pn_frag_follows(ptail->attrib.encrypt == _AES_,
-							    ptail->attrib.pn, pfhdr->attrib.pn))
-		&& GetFrameType(pfhdr->rx_data) == GetFrameType(ptail->rx_data)
-		&& _rtw_memcmp(pfhdr->attrib.ta, ptail->attrib.ta, ETH_ALEN) == _TRUE
-		&& rtw_get_passing_time_ms(start) <= RTW_DEFRAG_TIMEOUT_MS;
+	return rtw_rx_frag_follows(&tail, &f, rtw_get_passing_time_ms(start));
 }
 
 /*
