@@ -36,8 +36,8 @@
   },
   "definitions": {
     "errorCode": {
-      "type": "object", "required": ["meaning", "hint"], "additionalProperties": false,
-      "properties": {"meaning": {"type": "string"}, "hint": {"type": "string"}}
+      "type": "object", "required": ["meaning", "hint", "retryable"], "additionalProperties": false,
+      "properties": {"meaning": {"type": "string"}, "hint": {"type": "string"}, "retryable": {"type": "boolean"}}
     },
     "method": {
       "type": "object",

@@ -36,9 +36,9 @@ CATALOG = {
     'info': {'title': 'rtl8814au control API', 'version': '1.0', 'description': 'The catalog.'},
     'x-envelope': {'ok': '{ok: true, op, result}', 'error': '{ok: false, op, error: {code}}'},
     'x-error-codes': {
-        'not_found': {'meaning': 'the interface does not exist', 'hint': 'run iface.list'},
-        'busy': {'meaning': 'the kernel answered EBUSY', 'hint': 'delete the other monitor vif'},
-        'timeout': {'meaning': 'the op did not finish', 'hint': 'raise timeout_ms'},
+        'not_found': {'meaning': 'the interface does not exist', 'hint': 'run iface.list', 'retryable': False},
+        'busy': {'meaning': 'the kernel answered EBUSY', 'hint': 'delete the other monitor vif', 'retryable': True},
+        'timeout': {'meaning': 'the op did not finish', 'hint': 'raise timeout_ms', 'retryable': True},
     },
     'methods': [
         method('iface.info', errors=[(1, 'not_found')]),
@@ -79,6 +79,8 @@ class Render(unittest.TestCase):
         rows = [l for l in docs.error_table(CATALOG).splitlines() if l.startswith('| `')]
         self.assertEqual([r.split('`')[1] for r in rows], ['not_found', 'busy', 'timeout'])
         self.assertIn('raise timeout_ms', rows[2])
+        self.assertTrue(rows[1].rstrip().endswith('| yes |'))
+        self.assertTrue(rows[0].rstrip().endswith('| no |'))
 
     def test_pipe_in_a_summary_is_escaped(self):
         c = copy.deepcopy(CATALOG)
@@ -129,6 +131,9 @@ class FailClosed(unittest.TestCase):
 
     def test_error_code_without_hint(self):
         self.bad(lambda c: c['x-error-codes']['busy'].pop('hint'), 'hint')
+
+    def test_error_code_without_retryable(self):
+        self.bad(lambda c: c['x-error-codes']['busy'].pop('retryable'), 'retryable')
 
     def test_example_with_an_unknown_parameter(self):
         self.bad(lambda c: c['methods'][1]['examples'][0]['params'].append({'name': 'bogus', 'value': 1}),

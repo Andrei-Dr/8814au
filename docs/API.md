@@ -16,19 +16,19 @@ or a tool exported for an LLM harness. AGENTS.md says how to use them; this file
 
 ## Error codes
 
-| Code | Meaning | What to do |
-|:---|:---|:---|
-| `not_found` | the interface, adapter or name does not exist | Run iface.list or adapter.list and use a name they return; names change when an adapter is replugged. |
-| `not_our_driver` | the interface or wiphy is not bound to this driver (module 8814au) | Use an interface of this driver (iface.list lists only those); the SDK does not manage other drivers' adapters. |
-| `permission` | the process lacks the capability the error names | Run with the capability the error names (the op's x-privilege; driver.doctor shows what this process has). |
-| `unsupported` | a requirement of the op (x-requires) does not hold for the loaded module; nothing was sent | Nothing was sent. The error names the requirement that failed; ops.list and monitor.profile show what the loaded module offers. Do not retry unchanged. |
-| `invalid_argument` | an argument fails its schema, or the kernel answered EINVAL (extack attached) | Fix the argument the message or extack names (the op's parameter schemas are in docs/API.md). Do not retry unchanged. |
-| `busy` | the kernel answered EBUSY (for one: a second monitor vif on one adapter) | Something else holds the interface or adapter (another monitor vif, another program). Free it, then retry; take the link down before a type change. |
-| `no_device` | the device went away (ENODEV) | The adapter or interface went away (unplugged, module reloaded). Run adapter.list again before any other call. |
-| `timeout` | the op did not finish within its timeout | Read the state back before retrying; writes are idempotent, so repeating the call is safe. |
-| `drift` | strict mode: the module's API MAJOR differs from the SDK's, writes refused | The module was built from another API major than this SDK. Use the SDK from the module's source tree; reads still work. |
-| `kernel` | any other errno; errno and errno_name say which | An errno the SDK does not classify; errno and errno_name say which. Report it with the output of driver.identity. |
-| `wrong_state` | the interface's live state does not meet the op's x-preconditions; nothing was sent; the hint names the op that fixes it | Nothing was sent. Run the op this error's own hint names (the fixed_by of the op's x-preconditions, such as iface.set_type), then repeat the call. |
+| Code | Meaning | What to do | Usually retryable |
+|:---|:---|:---|:---|
+| `not_found` | the interface, adapter or name does not exist | Run iface.list or adapter.list and use a name they return; names change when an adapter is replugged. | no |
+| `not_our_driver` | the interface or wiphy is not bound to this driver (module 8814au) | Use an interface of this driver (iface.list lists only those); the SDK does not manage other drivers' adapters. | no |
+| `permission` | the process lacks the capability the error names | Run with the capability the error names (the op's x-privilege; driver.doctor shows what this process has). | no |
+| `unsupported` | a requirement of the op (x-requires) does not hold for the loaded module; nothing was sent | Nothing was sent. The error names the requirement that failed; ops.list and monitor.profile show what the loaded module offers. Do not retry unchanged. | no |
+| `invalid_argument` | an argument fails its schema, or the kernel answered EINVAL (extack attached) | Fix the argument the message or extack names (the op's parameter schemas are in docs/API.md). Do not retry unchanged. | no |
+| `busy` | the kernel answered EBUSY (for one: a second monitor vif on one adapter) | Something else holds the interface or adapter (another monitor vif, another program). Free it, then retry; take the link down before a type change. | yes |
+| `no_device` | the device went away (ENODEV) | The adapter or interface went away (unplugged, module reloaded). Run adapter.list again before any other call. | no |
+| `timeout` | the op did not finish within its timeout | Read the state back before retrying; writes are idempotent, so repeating the call is safe. | yes |
+| `drift` | strict mode: the module's API MAJOR differs from the SDK's, writes refused | The module was built from another API major than this SDK. Use the SDK from the module's source tree; reads still work. | no |
+| `kernel` | any other errno; errno and errno_name say which | An errno the SDK does not classify; errno and errno_name say which. Report it with the output of driver.identity. | no |
+| `wrong_state` | the interface's live state does not meet the op's x-preconditions; nothing was sent; the hint names the op that fixes it | Nothing was sent. Run the op this error's own hint names (the fixed_by of the op's x-preconditions, such as iface.set_type), then repeat the call. | no |
 
 ## Operations
 
