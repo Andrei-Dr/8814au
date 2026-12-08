@@ -11535,6 +11535,8 @@ void start_clnt_auth(_adapter *padapter)
 
 #ifdef CONFIG_IOCTL_CFG80211
 	if (rtw_sec_chk_auth_type(padapter, NL80211_AUTHTYPE_SAE)) {
+		_irqL irqL;
+
 		if (rtw_cached_pmkid(padapter, get_my_bssid(&pmlmeinfo->network)) != -1) {
 			RTW_INFO("SAE: PMKSA cache entry found\n");
 			padapter->securitypriv.auth_alg = WLAN_AUTH_OPEN;
@@ -11545,9 +11547,14 @@ void start_clnt_auth(_adapter *padapter)
 		/*
 		 * The status that starts the association is this authentication's:
 		 * one taken before, for any BSS, is not acted on from here on.
+		 * Under the lock rtw_cfg80211_external_auth_status() looks at the
+		 * BSS and stores under: a status it has found to be for the join
+		 * before this one is in before the clearing, not behind it.
 		 */
+		_enter_critical_bh(&padapter->security_key_mutex, &irqL);
 		padapter->securitypriv.extauth_status = WLAN_STATUS_UNSPECIFIED_FAILURE;
 		_rtw_memset(padapter->securitypriv.extauth_bssid, 0, ETH_ALEN);
+		_exit_critical_bh(&padapter->security_key_mutex, &irqL);
 		rtw_cfg80211_external_auth_request(padapter, NULL);
 		return;
 	}

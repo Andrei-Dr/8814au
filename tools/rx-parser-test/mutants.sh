@@ -614,11 +614,21 @@ mutant "SAE status: half of the BSSID compared" $I \
 mutant "SAE status: the one for the BSS being joined dropped" $I \
 	's/return memcmp\(status_bssid, request_bssid, 6\) == 0;/return memcmp(status_bssid, request_bssid, 6) != 0;/'
 mutant "SAE status: taken without a look at its BSSID" ioctl_cfg80211.c \
-	's/\t\tif \(!rtw_sae_status_for_request\(params->bssid, get_my_bssid\(&pmlmeinfo->network\)\)\) \{\n[^\n]*\n[^\n]*\n\t\t\treturn;\n\t\t\}\n//'
+	's/\t\tfor_request = rtw_sae_status_for_request\(params->bssid, get_my_bssid\(&pmlmeinfo->network\)\);\n/\t\tfor_request = 1;\n/'
 mutant "SAE status: one for another BSS logged and taken" ioctl_cfg80211.c \
 	's/(, FUNC_NDEV_ARG\(dev\), params->status, MAC_ARG\(params->bssid\)\);\n)\t\t\treturn;\n/$1/'
 mutant "SAE status: the BSS it was reported for not kept" ioctl_cfg80211.c \
-	's/\t\t_rtw_memcpy\(psecuritypriv->extauth_bssid, params->bssid, ETH_ALEN\);\n//'
+	's/\t\t\t_rtw_memcpy\(psecuritypriv->extauth_bssid, params->bssid, ETH_ALEN\);\n//'
+mutant "SAE status lock: the look at the BSS ahead of the lock" ioctl_cfg80211.c \
+	's/(\t\t_enter_critical_bh\(&padapter->security_key_mutex, &irqL\);\n)(\t\tfor_request = [^\n]*\n)/$2$1/'
+mutant "SAE status lock: the stores behind the lock" ioctl_cfg80211.c \
+	's/(\t\tif \(for_request\) \{\n[^\n]*\n[^\n]*\n\t\t\}\n)(\t\t_exit_critical_bh\(&padapter->security_key_mutex, &irqL\);\n)/$2$1/'
+mutant "SAE status lock: look and stores with no lock" ioctl_cfg80211.c \
+	's/\t\t_enter_critical_bh\(&padapter->security_key_mutex, &irqL\);\n(\t\tfor_request = )/$1/; s/(\t\t\tpsecuritypriv->extauth_status = params->status;\n\t\t\}\n)\t\t_exit_critical_bh\(&padapter->security_key_mutex, &irqL\);\n/$1/'
+mutant "SAE status lock: a new request clears with no lock" rtw_mlme_ext.c \
+	's/\t\t_enter_critical_bh\(&padapter->security_key_mutex, &irqL\);\n(\t\tpadapter->securitypriv\.extauth_status = WLAN_STATUS_UNSPECIFIED_FAILURE;\n[^\n]*\n)\t\t_exit_critical_bh\(&padapter->security_key_mutex, &irqL\);\n/$1/'
+mutant "SAE status lock: a new request lets the lock go before the BSS is cleared" rtw_mlme_ext.c \
+	's/(\t\t_rtw_memset\(padapter->securitypriv\.extauth_bssid, 0, ETH_ALEN\);\n)(\t\t_exit_critical_bh\(&padapter->security_key_mutex, &irqL\);\n)/$2$1/'
 mutant "SAE failure: a success status ends the join" $I \
 	's/return sae_join && status != 0 && linking && auth_stage;/return sae_join \&\& linking \&\& auth_stage;/'
 mutant "SAE failure: status compared in 8 bits" $I \

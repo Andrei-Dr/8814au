@@ -10784,15 +10784,31 @@ void rtw_cfg80211_external_auth_status(struct wiphy *wiphy, struct net_device *d
 	} else {
 		/* STA mode */
 		struct mlme_ext_info *pmlmeinfo = &padapter->mlmeextpriv.mlmext_info;
+		_irqL irqL;
+		int for_request;
 
-		/* the answer to an earlier request, of a join that is over */
-		if (!rtw_sae_status_for_request(params->bssid, get_my_bssid(&pmlmeinfo->network))) {
+		/*
+		 * The answer to an earlier request, of a join that is over, is
+		 * dropped. The look and the two stores are one step against
+		 * start_clnt_auth(), which forgets the status of the request
+		 * before its own under the same lock: a status found to be for
+		 * the join that was running is not stored behind the next
+		 * request's clearing. One that arrives late for a new join to
+		 * the same BSS still passes the look: nl80211 names the request
+		 * a status answers by its BSS alone.
+		 */
+		_enter_critical_bh(&padapter->security_key_mutex, &irqL);
+		for_request = rtw_sae_status_for_request(params->bssid, get_my_bssid(&pmlmeinfo->network));
+		if (for_request) {
+			_rtw_memcpy(psecuritypriv->extauth_bssid, params->bssid, ETH_ALEN);
+			psecuritypriv->extauth_status = params->status;
+		}
+		_exit_critical_bh(&padapter->security_key_mutex, &irqL);
+		if (!for_request) {
 			RTW_INFO(FUNC_NDEV_FMT" SAE status %u for "MAC_FMT", not the BSS being joined: dropped\n"
 				, FUNC_NDEV_ARG(dev), params->status, MAC_ARG(params->bssid));
 			return;
 		}
-		_rtw_memcpy(psecuritypriv->extauth_bssid, params->bssid, ETH_ALEN);
-		psecuritypriv->extauth_status = params->status;
 		rtw_cfg80211_sae_assoc_when_done(padapter);
 		rtw_cfg80211_sae_fail_when_done(padapter, params->status);
 	}

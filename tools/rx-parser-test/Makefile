@@ -75,7 +75,9 @@ key-sites:
 # rtw_cfg80211_external_auth_status() takes a station's status only when it
 # names the BSS being joined (rtw_sae_status_for_request()), and keeps that
 # BSSID; rtw_cfg80211_sae_start_assoc() asks again on the command thread: the
-# late status of a join that timed out does not associate the next one.
+# late status of a join that timed out does not associate the next one. That
+# look and the stores are one step under security_key_mutex, the lock under
+# which start_clnt_auth() forgets an earlier status for its own request.
 # A status that is no success ends the join (rtw_sae_join_failed()), on the
 # command thread and with that status as the result, instead of leaving it to
 # the join timer.
@@ -149,12 +151,15 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_mlme_ext.c $(CORE)/r
 	     END { exit !(h && !bad) }' $(OSDEP)/ioctl_cfg80211.c || \
 		{ echo "wiring: rtw_cfg80211_sae_assoc_when_done() does not decide by rtw_sae_assoc_due() alone (an SAE join associates on the status of its external authentication, with or without a PMKSA)"; exit 1; }
 	@awk '/^void rtw_cfg80211_external_auth_status\(/ { p = 1 } \
-	     p && /^\t\tif \(!rtw_sae_status_for_request\(params->bssid, get_my_bssid\(&pmlmeinfo->network\)\)\) \{$$/ { c = 1; next } \
-	     p && c == 1 && /^\t\t\treturn;$$/ { c = 2; next } \
-	     p && c == 2 && /^\t\t_rtw_memcpy\(psecuritypriv->extauth_bssid, params->bssid, ETH_ALEN\);$$/ { c = 3; next } \
 	     p && /psecuritypriv->extauth_status = params->status;/ { n++; if (c != 3) bad = 1 } \
+	     p && /^\t\tfor_request = rtw_sae_status_for_request\(params->bssid, get_my_bssid\(&pmlmeinfo->network\)\);$$/ { c = 1; next } \
+	     p && c == 1 { c = /^\t\tif \(for_request\) \{$$/ ? 2 : 0; next } \
+	     p && c == 2 { c = /^\t\t\t_rtw_memcpy\(psecuritypriv->extauth_bssid, params->bssid, ETH_ALEN\);$$/ ? 3 : 0; next } \
+	     p && /^\t\tif \(!for_request\) \{$$/ { r = 1; next } \
+	     p && r == 1 && /^\t\t\treturn;$$/ { r = 2 } \
+	     p && r == 1 && /^\t\t\}$$/ { r = 0 } \
 	     p && /^}/ { exit } \
-	     END { exit !(n == 1 && !bad) }' $(OSDEP)/ioctl_cfg80211.c && \
+	     END { exit !(n == 1 && !bad && r == 2) }' $(OSDEP)/ioctl_cfg80211.c && \
 	 awk '/^static void rtw_cfg80211_sae_start_assoc\(/ { p = 1 } \
 	     p && /\|\| !rtw_sae_status_for_request\(padapter->securitypriv.extauth_bssid, get_my_bssid\(&pmlmeinfo->network\)\)\) \{$$/ { h = 1 } \
 	     p && /start_clnt_assoc\(/ { if (h) ok = 1 } \
@@ -166,6 +171,26 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_mlme_ext.c $(CORE)/r
 	     p && /^}/ { exit } \
 	     END { exit !ok }' $(CORE)/rtw_mlme_ext.c || \
 		{ echo "wiring: the status of an SAE external authentication moves the join without being matched to the BSS being joined, where it arrives or on the command thread, or a new request leaves an earlier status standing"; exit 1; }
+	@awk '/^void rtw_cfg80211_external_auth_status\(/ { p = 1 } \
+	     p && /^\t\t_enter_critical_bh\(&padapter->security_key_mutex, &irqL\);$$/ { c = 1; next } \
+	     p && c == 1 { c = /^\t\tfor_request = rtw_sae_status_for_request\(/ ? 2 : 0; next } \
+	     p && c == 2 { c = /^\t\tif \(for_request\) \{$$/ ? 3 : 0; next } \
+	     p && c == 3 { c = /^\t\t\t_rtw_memcpy\(psecuritypriv->extauth_bssid, / ? 4 : 0; next } \
+	     p && c == 4 { c = /^\t\t\tpsecuritypriv->extauth_status = params->status;$$/ ? 5 : 0; next } \
+	     p && c == 5 { c = /^\t\t\}$$/ ? 6 : 0; next } \
+	     p && c == 6 { if (/^\t\t_exit_critical_bh\(&padapter->security_key_mutex, &irqL\);$$/) ok = 1; c = 0 } \
+	     p && /^}/ { exit } \
+	     END { exit !ok }' $(OSDEP)/ioctl_cfg80211.c && \
+	 awk '/^void start_clnt_auth\(/ { p = 1 } \
+	     p && /extauth_status = / { n++ } \
+	     p && /^\t\t_enter_critical_bh\(&padapter->security_key_mutex, &irqL\);$$/ { c = 1; next } \
+	     p && c == 1 { c = /^\t\tpadapter->securitypriv\.extauth_status = WLAN_STATUS_UNSPECIFIED_FAILURE;$$/ ? 2 : 0; next } \
+	     p && c == 2 { c = /^\t\t_rtw_memset\(padapter->securitypriv\.extauth_bssid, 0, ETH_ALEN\);$$/ ? 3 : 0; next } \
+	     p && c == 3 { c = /^\t\t_exit_critical_bh\(&padapter->security_key_mutex, &irqL\);$$/ ? 4 : 0; next } \
+	     p && c == 4 { if (/^\t\trtw_cfg80211_external_auth_request\(padapter, NULL\);$$/) ok = 1; c = 0 } \
+	     p && /^}/ { exit } \
+	     END { exit !(ok && n == 1) }' $(CORE)/rtw_mlme_ext.c || \
+		{ echo "wiring: the look at the BSS of an SAE status and its stores, or the clearing a new request does, are not one step under security_key_mutex: a status found to be for one join can be stored behind the next request's clearing"; exit 1; }
 	@awk '/^void rtw_cfg80211_external_auth_status\(/ { p = 1 } \
 	     p && /psecuritypriv->extauth_status = params->status;/ { s = 1 } \
 	     p && /^\t\trtw_cfg80211_sae_fail_when_done\(padapter, params->status\);$$/ { if (s) ok = 1 } \
