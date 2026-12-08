@@ -23,7 +23,7 @@ fail=0 total=0
 # The scratch copy: every header the tests include and every source file the
 # build or the source checks ("make wiring") read.
 scratch() {
-	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtl8814a_rxparse.h "$inc"/rtw_rx_frame.h "$inc"/rtw_rx_radiotap.h "$inc"/rtw_rx_pn.h "$inc"/rtw_tx_key.h "$inc"/rtw_rx_msdu.h "$inc"/rtw_rx_ie.h "$inc"/rtl8814a_recv.h "$inc"/rtw_rx_agg.h "$inc"/rtw_pppoe_tag.h "$inc"/rtw_br_frame.h "$inc"/wlan_bssdef.h "$inc"/rtw_security.h "$inc"/wifi.h "$inc"/ieee80211.h "$inc"/basic_types.h "$inc"/rtw_ht.h "$inc"/rtw_vht.h "$inc"/rtw_rf.h "$inc"/osdep_service.h "$core"/rtw_security.c "$core"/rtw_ieee80211.c "$core"/rtw_recv.c "$core"/rtw_br_ext.c test_txkey.c "$tmp"/ || exit 2
+	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtl8814a_rxparse.h "$inc"/rtw_rx_frame.h "$inc"/rtw_rx_radiotap.h "$inc"/rtw_rx_pn.h "$inc"/rtw_tx_key.h "$inc"/rtw_rx_msdu.h "$inc"/rtw_rx_ie.h "$inc"/rtl8814a_recv.h "$inc"/rtw_rx_agg.h "$inc"/rtw_pppoe_tag.h "$inc"/rtw_br_frame.h "$inc"/wlan_bssdef.h "$inc"/rtw_security.h "$inc"/wifi.h "$inc"/ieee80211.h "$inc"/basic_types.h "$inc"/rtw_ht.h "$inc"/rtw_vht.h "$inc"/rtw_rf.h "$inc"/osdep_service.h "$core"/rtw_security.c "$core"/rtw_ieee80211.c "$core"/rtw_recv.c "$core"/rtw_br_ext.c "$core"/rtw_debug.c test_txkey.c "$tmp"/ || exit 2
 	mkdir "$tmp"/cmn_info && cp "$inc"/cmn_info/rtw_sta_info.h "$tmp"/cmn_info/ || exit 2
 }
 # a removed guard may leave a variable unused: warnings are not the point here

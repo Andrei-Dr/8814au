@@ -65,7 +65,7 @@ key-sites:
 # rtw_rx_key_install() drops the fragments a station has queued when its
 # pairwise key is replaced, and tells a replacement by the key state as it is
 # before the hand-over changes it: fragments of two keys are never joined.
-wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c br_sites.awk
+wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_debug.c br_sites.awk
 	@n=$$(grep -c 'goes_on = rtl8814a_rx_xfer_goes_on(&precvpriv->rx_urb_prev_full, purb->actual_length,' $(OSDEP)/usb_ops_linux.c); \
 	 c=$$(grep -c '^void usb_read_port_complete(struct urb \*purb, struct pt_regs \*regs)$$' $(OSDEP)/usb_ops_linux.c); \
 	 w=$$(grep -c 'if (goes_on) {$$' $(OSDEP)/usb_ops_linux.c); \
@@ -81,6 +81,10 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c br_sites.awk
 	      p && c && /^\trtl8814a_rx_xfer_restart\(&GET_PRIMARY_ADAPTER\(Adapter\)->recvpriv.rx_urb_prev_full\);/ { ok = 1 } \
 	      p && /^}/ { exit } END { exit !ok }' $(HAL)/usb_halinit.c || \
 		{ echo "wiring: rtl8814au_hal_init() does not clear the bulk-in pipe's state (rtl8814a_rx_xfer_restart()) once the chip is powered on"; exit 1; }
+	@n=$$(grep -c 'rtl8814a_rx_xfer_goes_on(&rx_selftest_prev_full, count, MAX_RECVBUF_SZ)' $(CORE)/rtw_debug.c); \
+	 l=$$(grep -c 'if (rtl8814a_rx_xfer_lost(1, count))$$' $(CORE)/rtw_debug.c); \
+	 [ "$$n" = 1 ] && [ "$$l" = 1 ] || \
+		{ echo "wiring: the RX self-test does not treat its writes as the transfers of a pipe ($$n of 1 rtl8814a_rx_xfer_goes_on(), $$l of 1 rtl8814a_rx_xfer_lost())"; exit 1; }
 	@awk -v want=3 -f br_sites.awk $(CORE)/rtw_br_ext.c
 	@grep -q 'rtw_dhcp_request_udp_off((unsigned char \*)iph, skb_headlen(skb) - ETH_HLEN)' $(CORE)/rtw_br_ext.c && \
 	 ! grep -q 'iph->ihl' $(CORE)/rtw_br_ext.c || \

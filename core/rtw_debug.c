@@ -2861,9 +2861,17 @@ int proc_get_rx_signal(struct seq_file *m, void *v)
  * marker, so a frame that reaches a capture with marker bytes in it was read
  * past its transfer. tools/rx-parser-test writes the transfers to feed.
  * The proc nodes are world-writable, so the write asks for CAP_NET_ADMIN.
+ *
+ * The writes are the transfers of a pipe of their own, in the order they
+ * come: as in the completion handler, the one behind a write that filled
+ * the buffer (MAX_RECVBUF_SZ bytes) is not walked, and is counted
+ * (rx_urb_after_full). The device cannot be made to send a transfer longer
+ * than the buffer either. That pipe's state is this node's, not the
+ * device's: a write decides nothing about a real transfer.
  */
 static const u8 rx_selftest_marker[8] = { 0xd6, 0x9b, 0x5a, 0xc3, 0x11, 0x7e, 0xe2, 0x4d };
 static DEFINE_MUTEX(rx_selftest_mutex);
+static u8 rx_selftest_prev_full;	/* rtl8814a_rx_xfer_goes_on() of the writes; under rx_selftest_mutex */
 
 int recvbuf2recvframe(PADAPTER padapter, void *ptr);
 
@@ -2913,6 +2921,12 @@ ssize_t proc_set_rx_selftest(struct file *file, const char __user *buffer, size_
 	mutex_lock(&rx_selftest_mutex);
 	if (!rtw_is_hw_init_completed(padapter) || RTW_CANNOT_RX(padapter)) {
 		ret = -ENETDOWN;
+	} else if (rtl8814a_rx_xfer_goes_on(&rx_selftest_prev_full, count, MAX_RECVBUF_SZ)) {
+		/* behind a full one: not walked, and counted by the handler's rule */
+#ifdef CONFIG_RTW_RX_URB_RECOVERY
+		if (rtl8814a_rx_xfer_lost(1, count))
+			ATOMIC_INC(&padapter->recvpriv.rx_urb_stats.after_full);
+#endif
 	} else {
 		usb_rx_walk_hold(padapter);
 		recvbuf2recvframe(padapter, skb);
