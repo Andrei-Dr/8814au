@@ -33,7 +33,7 @@ SPDX-FileCopyrightText = [
 SPDX-License-Identifier = "ISC"
 
 [[annotations]]
-path = ["python/README.md", "python/tests/**/*.txt", "python/tests/**/*.json"]
+path = ["python/tests/**/*.txt", "python/tests/**/*.json"]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 Andrei (https://github.com/Andrei-Dr) and contributors"
 SPDX-License-Identifier = "MIT"
