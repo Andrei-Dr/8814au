@@ -11351,12 +11351,13 @@ static int rtw_tdls_getsta(struct net_device *dev,
 	u8 i, j;
 	_adapter *padapter = (_adapter *)rtw_netdev_priv(dev);
 	u8 addr[ETH_ALEN] = {0};
-	char charmac[17];
+	/* the 17 characters of an address and the terminator the prints go by */
+	char charmac[17 + 1] = "";
 	struct sta_info *ptdls_sta = NULL;
 
 	RTW_INFO("[%s] %d\n", __FUNCTION__, wrqu->data.length - 1);
 
-	if (copy_from_user(charmac, wrqu->data.pointer + 9, 17)) {
+	if (copy_from_user(charmac, wrqu->data.pointer + 9, sizeof(charmac) - 1)) {
 		ret = -EFAULT;
 		goto exit;
 	}

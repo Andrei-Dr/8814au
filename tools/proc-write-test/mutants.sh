@@ -98,6 +98,10 @@ mutant "tdls: a handler writes a terminator behind the stated length" $L \
 	's/(static int rtw_tdls_dump_ch\([\s\S]*?)\t\/\* extra is a string: rtw_tdls\(\) ended it inside the stated length \*\/\n/$1\textra[wrqu->data.length] = 0x00;\n/'
 mutant "tdls_get: the name read at the caller's pointer" $L \
 	's/if \(_rtw_memcmp\(cmd, "ip", 2\)\)/if (_rtw_memcmp(wrqu->data.pointer, "ip", 2))/'
+mutant "tdls_get: the address of tdls_sta= in an array with no room for a terminator" $L \
+	's/\tchar charmac\[17 \+ 1\] = "";\n/\tchar charmac[17];\n/'
+mutant "tdls_get: the address of tdls_sta= copied over its terminator" $L \
+	's/copy_from_user\(charmac, wrqu->data\.pointer \+ 9, sizeof\(charmac\) - 1\)/copy_from_user(charmac, wrqu->data.pointer + 9, sizeof(charmac))/'
 
 echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"

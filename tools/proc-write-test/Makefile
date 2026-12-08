@@ -132,6 +132,13 @@ p2p_set_extract.h: $(OSDEP)/ioctl_linux.c
 		echo "p2p_set_extract.h: a tdls handler writes a terminator one byte behind the stated length"; rm -f $@; exit 1; fi
 	@if awk '/^static int rtw_tdls_get(sta)?\(/,/^}/' $< | grep -n 'memcmp(wrqu->data.pointer\|(char \*) *wrqu->data.pointer'; then \
 		echo "p2p_set_extract.h: tdls_get reads its caller's pointer without a copy from user space"; rm -f $@; exit 1; fi
+	@awk '/^static int rtw_tdls_getsta\(/ { p = 1 } \
+	     p && /^\tchar charmac\[17 \+ 1\] = "";$$/ { ended = 1 } \
+	     p && /copy_from_user\(charmac, wrqu->data\.pointer \+ 9, sizeof\(charmac\) - 1\)/ { copied = 1; next } \
+	     p && /charmac\[|\(charmac,|charmac =|&charmac/ && !/^\tchar charmac\[17 \+ 1\] = "";$$/ { bad = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !(ended && copied && !bad) }' $< || \
+		{ echo "p2p_set_extract.h: tdls_get tdls_sta= prints the address it copied from its caller as a string with no terminator behind it"; rm -f $@; exit 1; }
 	@grep -q 'if (len > sizeof(pwdinfo->nego_ssid))' $< && \
 	grep -q 'wrqu->data.length - 36 > sizeof(pinvite_req_info->go_ssid)' $< || \
 		{ echo "p2p_set_extract.h: an SSID of a p2p_set command in $< is copied without the size of its field"; rm -f $@; exit 1; }
