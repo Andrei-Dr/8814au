@@ -37,6 +37,11 @@ restart-sites: $(CORE)/rtw_cmd.c $(CORE)/rtw_mi.c
 	      p && c && /^\trtw_mi_os_xmit_schedule\(pri_adapter\);/ { ok = 1 } p && /^}/ { exit } END { exit !ok }' $< && \
 	 [ "$$n" = 2 ] || \
 		{ echo "restart-sites: a pending channel switch is cleared ($$n writes of csa_ch = 0 in $(CORE), 2 wanted) without starting the frames queued behind it"; exit 1; }
+	@n=$$(cat $(CORE)/*.c | grep -c 'radar_detected = 0;'); \
+	 awk '/^static void rtw_dfs_rd_clear_detected\(/ { p = 1 } p && /radar_detected = 0;/ { c = 1 } \
+	      p && c && /^\trtw_mi_os_xmit_schedule\(adapter\);/ { ok = 1 } p && /^}/ { exit } END { exit !ok }' $< && \
+	 [ "$$n" = 1 ] || \
+		{ echo "restart-sites: the radar flag is cleared ($$n writes of radar_detected = 0 in $(CORE), 1 wanted) without starting the frames queued behind it"; exit 1; }
 	@awk '/^inline void rtw_mi_update_iface_status\(/ { p = 1 } \
 	      p && /^\twas_linking = MSTATE_STA_LG_NUM\(iface_state\);/ { c = 1; next } \
 	      p && c == 1 && /^\tif \(was_linking && !MSTATE_STA_LG_NUM\(&tmp_mstate\)\)/ { c = 2; next } \

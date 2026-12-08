@@ -4459,6 +4459,19 @@ void rtw_dfs_rd_timer_hdl(void *ctx)
 	rtw_dfs_rd_cmd(dvobj_get_primary_adapter(dvobj), _TRUE);
 }
 
+/*
+ * The radar flag kept every data frame queued (rtw_xmit_ac_blocked()). The
+ * channel switch it leads to starts them when it ends; a flag that outlives
+ * the switch is cleared here, by the next decision, and they start here.
+ */
+static void rtw_dfs_rd_clear_detected(struct rf_ctl_t *rfctl, _adapter *adapter)
+{
+	if (!rfctl->radar_detected)
+		return;
+	rfctl->radar_detected = 0;
+	rtw_mi_os_xmit_schedule(adapter);
+}
+
 static void rtw_dfs_rd_enable(struct rf_ctl_t *rfctl, u8 ch, u8 bw, u8 offset, bool bypass_cac)
 {
 	struct dvobj_priv *dvobj = rfctl_to_dvobj(rfctl);
@@ -4476,7 +4489,7 @@ static void rtw_dfs_rd_enable(struct rf_ctl_t *rfctl, u8 ch, u8 bw, u8 offset, b
 	rfctl->radar_detect_bw = bw;
 	rfctl->radar_detect_offset = offset;
 
-	rfctl->radar_detected = 0;
+	rtw_dfs_rd_clear_detected(rfctl, adapter);
 
 	if (IS_CH_WAITING(rfctl))
 		StopTxBeacon(adapter);
@@ -4513,7 +4526,7 @@ static void rtw_dfs_rd_disable(struct rf_ctl_t *rfctl, u8 ch, u8 bw, u8 offset, 
 		RTW_INFO("%s clear radar_detect_enabled\n", __func__);
 
 		rfctl->radar_detect_enabled = 0;
-		rfctl->radar_detected = 0;
+		rtw_dfs_rd_clear_detected(rfctl, adapter);
 		rfctl->radar_detect_ch = 0;
 		rfctl->radar_detect_bw = 0;
 		rfctl->radar_detect_offset = 0;
