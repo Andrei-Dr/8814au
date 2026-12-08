@@ -5769,36 +5769,48 @@ static int rtw_p2p_get(struct net_device *dev,
 	int ret = 0;
 #ifdef CONFIG_P2P
 	_adapter *padapter = (_adapter *)rtw_netdev_priv(dev);
+	/* the name of what to get; the longest one compared below has 13 characters */
+	char cmd[16] = "";
+	u32 len = wrqu->data.length;
+
+	/*
+	 * A "get" private ioctl: extra is the block for the reply, and the
+	 * name is still in user space, at the caller's pointer.
+	 */
+	if (len > sizeof(cmd) - 1)
+		len = sizeof(cmd) - 1;
+	if (copy_from_user(cmd, wrqu->data.pointer, len))
+		return -EFAULT;
 
 	if (padapter->bShowGetP2PState)
-		RTW_INFO("[%s] extra = %s\n", __FUNCTION__, (char *) wrqu->data.pointer);
+		RTW_INFO("[%s] extra = %s\n", __FUNCTION__, cmd);
 
-	if (_rtw_memcmp(wrqu->data.pointer, "status", 6))
+	if (_rtw_memcmp(cmd, "status", 6))
 		rtw_p2p_get_status(dev, info, wrqu, extra);
-	else if (_rtw_memcmp(wrqu->data.pointer, "role", 4))
+	else if (_rtw_memcmp(cmd, "role", 4))
 		rtw_p2p_get_role(dev, info, wrqu, extra);
-	else if (_rtw_memcmp(wrqu->data.pointer, "peer_ifa", 8))
+	else if (_rtw_memcmp(cmd, "peer_ifa", 8))
 		rtw_p2p_get_peer_ifaddr(dev, info, wrqu, extra);
-	else if (_rtw_memcmp(wrqu->data.pointer, "req_cm", 6))
+	else if (_rtw_memcmp(cmd, "req_cm", 6))
 		rtw_p2p_get_req_cm(dev, info, wrqu, extra);
-	else if (_rtw_memcmp(wrqu->data.pointer, "peer_deva", 9)) {
+	else if (_rtw_memcmp(cmd, "peer_deva", 9)) {
 		/*	Get the P2P device address when receiving the provision discovery request frame. */
 		rtw_p2p_get_peer_devaddr(dev, info, wrqu, extra);
-	} else if (_rtw_memcmp(wrqu->data.pointer, "group_id", 8))
+	} else if (_rtw_memcmp(cmd, "group_id", 8))
 		rtw_p2p_get_groupid(dev, info, wrqu, extra);
-	else if (_rtw_memcmp(wrqu->data.pointer, "inv_peer_deva", 13)) {
+	else if (_rtw_memcmp(cmd, "inv_peer_deva", 13)) {
 		/*	Get the P2P device address when receiving the P2P Invitation request frame. */
 		rtw_p2p_get_peer_devaddr_by_invitation(dev, info, wrqu, extra);
-	} else if (_rtw_memcmp(wrqu->data.pointer, "op_ch", 5))
+	} else if (_rtw_memcmp(cmd, "op_ch", 5))
 		rtw_p2p_get_op_ch(dev, info, wrqu, extra);
 
 #ifdef CONFIG_WFD
 	if (hal_chk_wl_func(padapter, WL_FUNC_MIRACAST)) {
-		if (_rtw_memcmp(wrqu->data.pointer, "peer_port", 9))
+		if (_rtw_memcmp(cmd, "peer_port", 9))
 			rtw_p2p_get_peer_wfd_port(dev, info, wrqu, extra);
-		else if (_rtw_memcmp(wrqu->data.pointer, "wfd_sa", 6))
+		else if (_rtw_memcmp(cmd, "wfd_sa", 6))
 			rtw_p2p_get_peer_wfd_session_available(dev, info, wrqu, extra);
-		else if (_rtw_memcmp(wrqu->data.pointer, "wfd_pc", 6))
+		else if (_rtw_memcmp(cmd, "wfd_pc", 6))
 			rtw_p2p_get_peer_wfd_preferred_connection(dev, info, wrqu, extra);
 	}
 #endif /* CONFIG_WFD */

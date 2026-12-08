@@ -108,6 +108,8 @@ p2p_set_extract.h: $(OSDEP)/ioctl_linux.c
 	@grep -q 'if (len > sizeof(pwdinfo->nego_ssid))' $< && \
 	grep -q 'wrqu->data.length - 36 > sizeof(pinvite_req_info->go_ssid)' $< || \
 		{ echo "p2p_set_extract.h: an SSID of a p2p_set command in $< is copied without the size of its field"; rm -f $@; exit 1; }
+	@if awk '/^static int rtw_p2p_get\(/,/^}/' $< | grep -n 'memcmp(wrqu->data.pointer\|(char \*) wrqu->data.pointer'; then \
+		echo "p2p_set_extract.h: p2p_get reads its caller's pointer without a copy from user space"; rm -f $@; exit 1; fi
 
 p2p_set_names.h: $(OSDEP)/ioctl_linux.c
 	awk '/^static int rtw_p2p_set\(/ { p = 1 } \
