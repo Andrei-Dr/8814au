@@ -38,6 +38,15 @@
 #   7. cfg80211_rtw_change_iface() answers a request on the vif before it
 #      opens or retypes anything, and accepts no type but monitor for it.
 #
+# The vif is taken down from two threads: its delete through nl80211, under
+# RTNL, and the unregister of the adapter's interface, which a USB disconnect
+# reaches without it:
+#   8. rtw_wdev_unregister() reads pmon_ndev, clears it and unregisters the
+#      netdev under RTNL, taken there unless this thread is the one on record
+#      as holding it, so that only one of the two unregisters the netdev; and
+#      it takes the wiphy mutex as held (rtnl_holder_has_wiphy) only as that
+#      thread, never on the word of a request that runs in another.
+#
 # Environment: ROOT (the driver source tree, default ../..), so that the
 # negative tests can run the audit on scratch trees.
 set -u
@@ -59,7 +68,7 @@ audit() {
 		bad=1
 	}
 	n=$(grep -hE 'pmon_ndev' "$recv" "$cfg" | grep -Ev '^[[:space:]]*(/\*|\*)' |
-		grep -Evc '(rcu_access_pointer|rcu_dereference|rcu_dereference_protected|rcu_assign_pointer|RCU_INIT_POINTER)\([^;]*pmon_ndev')
+		grep -Evc '(rcu_access_pointer|rcu_dereference|rtnl_dereference|rcu_assign_pointer|RCU_INIT_POINTER)\([^;]*pmon_ndev')
 	[ "$n" = 0 ] || {
 		echo "pmon_ndev is used without an RCU accessor in $n place(s)"
 		bad=1
@@ -104,9 +113,29 @@ audit() {
 		if (!cleared || NR - cleared > 14) late++
 	     }
 	     /^}/ { cleared = 0 }
-	     END { if (late || c != 3 || u != 5) print "bad " c " " u " " late + 0; else print "ok" }' "$cfg")
+	     END { if (late || c != 3 || u != 4) print "bad " c " " u " " late + 0; else print "ok" }' "$cfg")
 	[ "$n" = ok ] || {
 		echo "ioctl_cfg80211.c: both teardown paths must clear pmon_ndev before each unregister of the vif ($n)"
+		bad=1
+	}
+
+	# 8. the unregister of the adapter's interface takes the vif down under RTNL, as the vif's delete does
+	awk '/^void rtw_wdev_unregister\(struct wireless_dev \*wdev\)$/ { p = 1; next }
+	     p && /bool rtnl_held = !rtw_rtnl_lock_needed\(dvobj\);/ { h = NR }
+	     p && /^\t\tif \(!rtnl_held\)$/ { nh++; if (!l1) l1 = NR; else l2 = NR }
+	     p && /^\t\t\trtnl_lock\(\);$/ { lk = NR }
+	     p && /^\t\tmon_ndev = rtnl_dereference\(pwdev_priv->pmon_ndev\);$/ { rd = NR }
+	     p && /^\t\tif \(mon_ndev\) \{$/ { t = NR }
+	     p && /RCU_INIT_POINTER\(pwdev_priv->pmon_ndev, NULL\);/ { c = NR }
+	     p && /^\t\t\tif \(rtnl_held && dvobj->rtnl_holder_has_wiphy\)$/ { w = NR }
+	     p && /rtnl_holder_has_wiphy/ && !/^[[:space:]]*(\/\*|\*)/ { nw++ }
+	     p && /unregister_netdev\(/ { plain = 1 }
+	     p && /rcu_dereference_protected/ { prot = 1 }
+	     p && /^\t\t\trtnl_unlock\(\);$/ { ul = NR }
+	     p && /^}/ { exit }
+	     END { exit !(h && nh == 2 && l1 > h && lk == l1 + 1 && rd == lk + 1 && t == rd + 1 && c > t && w > c && nw == 1 &&
+			  l2 > w && ul == l2 + 1 && !plain && !prot) }' "$cfg" || {
+		echo "ioctl_cfg80211.c: rtw_wdev_unregister() must read, clear and unregister the vif under RTNL (taken here, or held by this thread), and take rtnl_holder_has_wiphy only as the thread that holds RTNL"
 		bad=1
 	}
 
@@ -203,7 +232,14 @@ selftest() {
 	neg "the clone taken inside an RCU section" $R 's/(\tif \(mon_vif\)\n)(\t\tmon_skb = skb_clone\(skb, GFP_ATOMIC\);\n)/$1\t\trcu_read_lock();\n$2\t\trcu_read_unlock();\n/'
 	C=os_dep/linux/ioctl_cfg80211.c
 	neg "vif deleted: unregistered before pmon_ndev is cleared" $C 's/\t\t\tRCU_INIT_POINTER\(pwdev_priv->pmon_ndev, NULL\);\n(#if \(LINUX_VERSION_CODE >= KERNEL_VERSION\(5, 12, 0\)\)\n\t\t\t\/\* wiphy mutex held.*?#endif\n)/$1\t\t\tRCU_INIT_POINTER(pwdev_priv->pmon_ndev, NULL);\n/s'
-	neg "wiphy freed: unregistered before pmon_ndev is cleared" $C 's/\t\tRCU_INIT_POINTER\(pwdev_priv->pmon_ndev, NULL\);\n(#if \(LINUX_VERSION_CODE >= KERNEL_VERSION\(5, 12, 0\)\)\n\t\tif \(dvobj->rtnl_holder_has_wiphy\).*?unregister_netdev\(mon_ndev\);\n)/$1\t\tRCU_INIT_POINTER(pwdev_priv->pmon_ndev, NULL);\n/s'
+	neg "wiphy freed: unregistered before pmon_ndev is cleared" $C 's/\t\t\tRCU_INIT_POINTER\(pwdev_priv->pmon_ndev, NULL\);\n(#if \(LINUX_VERSION_CODE >= KERNEL_VERSION\(5, 12, 0\)\)\n\t\t\tif \(rtnl_held && dvobj->rtnl_holder_has_wiphy\).*?\t\t\t\tunregister_netdevice\(mon_ndev\);\n)/$1\t\t\tRCU_INIT_POINTER(pwdev_priv->pmon_ndev, NULL);\n/s'
+	neg "wiphy freed: the vif read, cleared and unregistered without RTNL" $C 's/\t\tif \(!rtnl_held\)\n\t\t\trtnl_lock\(\);\n//'
+	neg "wiphy freed: the vif read before RTNL is taken" $C 's/(\t\tif \(!rtnl_held\)\n\t\t\trtnl_lock\(\);\n)(\t\tmon_ndev = rtnl_dereference\(pwdev_priv->pmon_ndev\);\n)/$2$1/'
+	neg "wiphy freed: RTNL taken by a thread that holds it" $C 's/\t\tif \(!rtnl_held\)\n(\t\t\trtnl_lock\(\);\n)/$1/'
+	neg "wiphy freed: RTNL not released" $C 's/\t\tif \(!rtnl_held\)\n\t\t\trtnl_unlock\(\);\n//'
+	neg "wiphy freed: the vif read with a constant for the lock" $C 's/mon_ndev = rtnl_dereference\(pwdev_priv->pmon_ndev\);/mon_ndev = rcu_dereference_protected(pwdev_priv->pmon_ndev, 1);/'
+	neg "wiphy freed: the wiphy mutex taken as held on another thread's word" $C 's/if \(rtnl_held && dvobj->rtnl_holder_has_wiphy\)/if (dvobj->rtnl_holder_has_wiphy)/'
+	neg "wiphy freed: the vif unregistered once more when the delete took it first" $C 's/\t\tif \(mon_ndev\) \{\n(\t\t\tRTW_INFO\("%s, unregister monitor interface\\n", __func__\);)/\t\t{\n$1/'
 	neg "vif deleted: pmon_ndev never cleared" $C 's/\t\t\tRCU_INIT_POINTER\(pwdev_priv->pmon_ndev, NULL\);\n//'
 	neg "the vif published with a plain store" $C 's/rcu_assign_pointer\(pwdev_priv->pmon_ndev, mon_ndev\);/pwdev_priv->pmon_ndev = mon_ndev;/'
 	neg "the vif compared with a plain read" $C 's/if \(ndev == rcu_access_pointer\(pwdev_priv->pmon_ndev\)\) \{/if (ndev == pwdev_priv->pmon_ndev) {/'

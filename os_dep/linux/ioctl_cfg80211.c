@@ -11478,26 +11478,43 @@ void rtw_wdev_unregister(struct wireless_dev *wdev)
 	}
 	#endif
 
+	/*
+	 * The monitor vif goes with the interface it was added to. Its delete
+	 * through nl80211 reads pmon_ndev, clears it and unregisters the
+	 * netdev under RTNL. This does the same under RTNL, or both could
+	 * unregister the one netdev, the second after it was freed. A USB
+	 * disconnect comes here without RTNL and takes it; the delete of an
+	 * interface comes here inside its cfg80211 request, as the thread on
+	 * record as the holder. Only as that thread is rtnl_holder_has_wiphy
+	 * this thread's own: any request sets it while it runs.
+	 *
+	 * The test before the lock keeps a caller without a vif from taking
+	 * RTNL here at all, as before.
+	 */
 	if (rcu_access_pointer(pwdev_priv->pmon_ndev)) {
 		struct dvobj_priv *dvobj = adapter_to_dvobj(adapter);
-		/* the update side of pmon_ndev, as the add and the delete of the vif */
-		struct net_device *mon_ndev = rcu_dereference_protected(pwdev_priv->pmon_ndev, 1);
+		bool rtnl_held = !rtw_rtnl_lock_needed(dvobj);
+		struct net_device *mon_ndev;
 
-		RTW_INFO("%s, unregister monitor interface\n", __func__);
-		/* cleared first: rtw_mon_vif_rx() reads it under RCU, unregistering waits for it */
-		RCU_INIT_POINTER(pwdev_priv->pmon_ndev, NULL);
+		if (!rtnl_held)
+			rtnl_lock();
+		mon_ndev = rtnl_dereference(pwdev_priv->pmon_ndev);
+		if (mon_ndev) {
+			RTW_INFO("%s, unregister monitor interface\n", __func__);
+			/* cleared first: rtw_mon_vif_rx() reads it under RCU, unregistering waits for it */
+			RCU_INIT_POINTER(pwdev_priv->pmon_ndev, NULL);
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 12, 0))
-		if (dvobj->rtnl_holder_has_wiphy)
-			cfg80211_unregister_netdevice(mon_ndev);
-		else
+			if (rtnl_held && dvobj->rtnl_holder_has_wiphy)
+				cfg80211_unregister_netdevice(mon_ndev);
+			else
 #endif
-		if (!rtw_rtnl_lock_needed(dvobj))
-			unregister_netdevice(mon_ndev);
-		else
-			unregister_netdev(mon_ndev);
-		/* its destructor freed the ndev and wdev */
-		pwdev_priv->ifname_mon[0] = '\0';
-		rtw_cfg80211_mon_fcsfail(adapter, RTW_MON_FCSFAIL_VIF, false, true, false, 0);
+				unregister_netdevice(mon_ndev);
+			/* its destructor frees the ndev and wdev once RTNL is released */
+			pwdev_priv->ifname_mon[0] = '\0';
+			rtw_cfg80211_mon_fcsfail(adapter, RTW_MON_FCSFAIL_VIF, false, true, false, 0);
+		}
+		if (!rtnl_held)
+			rtnl_unlock();
 	}
 }
 
