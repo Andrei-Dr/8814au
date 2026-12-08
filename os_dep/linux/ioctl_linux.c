@@ -3365,7 +3365,8 @@ static int rtw_wx_read32(struct net_device *dev,
 	if (0 == len)
 		return -EINVAL;
 
-	ptmp = (u8 *)rtw_malloc(len);
+	/* one zeroed byte behind the caller's: sscanf() needs a string */
+	ptmp = (u8 *)rtw_zmalloc(len + 1);
 	if (NULL == ptmp)
 		return -ENOMEM;
 
@@ -3414,7 +3415,7 @@ static int rtw_wx_read32(struct net_device *dev,
 	RTW_INFO("%s: addr=0x%08X data=%s\n", __func__, addr, extra);
 
 exit:
-	rtw_mfree(ptmp, len);
+	rtw_mfree(ptmp, len + 1);
 
 	return 0;
 }

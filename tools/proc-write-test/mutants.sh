@@ -106,6 +106,12 @@ mutant "apinfo: the caller's bytes in an array with no room for a terminator" $L
 	's/\tchar data\[32 \+ 1\] = "";\n/\tchar data[32];\n/'
 mutant "apinfo: the caller's bytes copied over the terminator" $L \
 	's/copy_from_user\(data, pdata->pointer, 32\)/copy_from_user(data, pdata->pointer, sizeof(data))/'
+mutant "read: the caller's bytes parsed in a block with no room for a terminator" $L \
+	's/\tptmp = \(u8 \*\)rtw_zmalloc\(len \+ 1\);\n/\tptmp = (u8 *)rtw_zmalloc(len);\n/'
+mutant "read: the byte behind the caller's is whatever the block held" $L \
+	's/\tptmp = \(u8 \*\)rtw_zmalloc\(len \+ 1\);\n/\tptmp = (u8 *)rtw_malloc(len + 1);\n/'
+mutant "read: the caller's bytes copied over the terminator" $L \
+	's/\tif \(copy_from_user\(ptmp, p->pointer, len\)\) \{\n/\tif (copy_from_user(ptmp, p->pointer, len + 1)) {\n/'
 
 echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"
