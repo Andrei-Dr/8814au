@@ -1,0 +1,97 @@
+# Release of the rtl8814au Python SDK, on a v* tag only (the first tag is the maintainer's call).
+#
+# Build jobs each upload one artifact named dist-<job>; `release` waits for all of them, attaches every file
+# to the GitHub Release of the tag (pip install rtl8814au --find-links <the release's assets>), and `publish`
+# uploads to PyPI through Trusted Publishing (environment "pypi", an OIDC id-token; no API token anywhere).
+# A new build job joins `release`'s needs list and uploads dist-<its name>.
+name: release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  sdist:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: the tag names the package version
+        run: |
+          version=$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
+          test "$GITHUB_REF_NAME" = "v$version" || { echo "tag $GITHUB_REF_NAME is not v$version"; exit 1; }
+      - run: python -m pip install build
+      - run: python -m build --sdist --outdir dist .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-sdist
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  wheel-pure:
+    runs-on: ubuntu-24.04
+    env:
+      RTL8814AU_BUILD_C: '0'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install build
+      - run: python -m build --wheel --outdir dist .
+      - name: the wheel is pure and carries the manifest
+        run: |
+          ls dist/*-py3-none-any.whl
+          python -m venv /tmp/v
+          /tmp/v/bin/pip install dist/*-py3-none-any.whl
+          cd /tmp && /tmp/v/bin/python -I -c 'from rtl8814au import manifest as m; assert m.api_dir().endswith("rtl8814au/_api"); print(len(m.load().methods), "methods")'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-wheel-pure
+          path: dist/*.whl
+          if-no-files-found: error
+
+  release:
+    needs: [sdist, wheel-pure]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: dist-*
+          merge-multiple: true
+          path: dist
+      - name: attach every file to the GitHub Release of the tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -l dist
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "rtl8814au $GITHUB_REF_NAME" \
+            --notes "Python SDK $GITHUB_REF_NAME. pip install rtl8814au --find-links https://github.com/$GITHUB_REPOSITORY/releases/expanded_assets/$GITHUB_REF_NAME"
+
+  publish:
+    needs: [release]
+    runs-on: ubuntu-24.04
+    environment:
+      name: pypi
+      url: https://pypi.org/p/rtl8814au
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: dist-*
+          merge-multiple: true
+          path: dist
+      - name: the armv6 wheel stays on the GitHub Release (PyPI's acceptance of linux_armv6l is unverified)
+        run: rm -f dist/*linux_armv6l*.whl && ls -l dist
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/

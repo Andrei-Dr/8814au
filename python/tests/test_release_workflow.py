@@ -1,0 +1,83 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
+"""The release workflow's promises, read from .github/workflows/release.yml as text (no YAML dependency).
+
+It runs only for a v* tag, builds the sdist and the pure wheel, checks the tag against the package version,
+attaches everything to the GitHub Release, and publishes to PyPI through Trusted Publishing: environment
+"pypi", an id-token, pypa/gh-action-pypi-publish, and no API token anywhere.
+"""
+import os
+import re
+
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..')
+WF = os.path.join(ROOT, '.github', 'workflows', 'release.yml')
+
+
+def text():
+    with open(WF, encoding='utf-8') as f:
+        return f.read()
+
+
+def jobs(t):
+    """{job name: its text}, for the jobs block's two-space-indented keys."""
+    body = t.split('\njobs:\n', 1)[1]
+    out, name = {}, None
+    for line in body.splitlines():
+        m = re.match(r'^  ([a-z0-9-]+):\s*$', line)
+        if m:
+            name = m.group(1)
+            out[name] = ''
+        elif name:
+            out[name] += line + '\n'
+    return out
+
+
+def test_runs_only_for_version_tags():
+    t = text()
+    on = t.split('\non:\n', 1)[1].split('\n\n', 1)[0]
+    assert re.search(r"tags:\s*\[\s*'v\*'\s*\]", on), on
+    assert 'branches' not in on and 'pull_request' not in on and 'schedule' not in on
+
+
+def test_the_integrator_jobs_exist():
+    assert {'sdist', 'wheel-pure', 'release', 'publish'} <= set(jobs(text()))
+
+
+def test_every_build_job_uploads_a_dist_artifact():
+    j = jobs(text())
+    for name in ('sdist', 'wheel-pure'):
+        assert 'actions/upload-artifact@' in j[name] and 'name: dist-%s' % name in j[name], name
+
+
+def test_the_pure_wheel_is_built_without_the_c_helper():
+    assert "RTL8814AU_BUILD_C: '0'" in jobs(text())['wheel-pure']
+
+
+def test_the_tag_must_equal_the_package_version():
+    assert 'v$version' in jobs(text())['sdist']
+
+
+def test_release_collects_every_dist_artifact_after_every_build():
+    j = jobs(text())
+    r = j['release']
+    needs = re.search(r'needs:\s*\[([^\]]*)\]', r).group(1)
+    builds = [n for n in j if n not in ('release', 'publish')]
+    assert set(x.strip() for x in needs.split(',')) == set(builds), (needs, builds)
+    assert 'pattern: dist-*' in r and 'merge-multiple: true' in r
+    assert 'contents: write' in r
+
+
+def test_publish_uses_trusted_publishing_only():
+    t = text()
+    p = jobs(t)['publish']
+    assert re.search(r'environment:\s*\n\s*name: pypi', p) or 'environment: pypi' in p
+    assert 'id-token: write' in p
+    assert 'pypa/gh-action-pypi-publish@' in p
+    assert 'needs: [release]' in p
+    for word in ('password', 'PYPI_TOKEN', 'API_TOKEN', 'secrets.'):
+        assert word not in t, word
+
+
+def test_publish_leaves_the_armv6_wheel_on_the_release_only():
+    p = jobs(text())['publish']
+    assert 'linux_armv6l' in p
