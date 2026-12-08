@@ -28,6 +28,10 @@ for d in api-manifest api-manifest-test param-docs-test; do
 	mkdir -p "$tmp/tree/tools/$d" && cp "$root/tools/$d"/*.* "$tmp/tree/tools/$d/" 2>/dev/null
 done
 rm -rf "$tmp/tree/tools/api-manifest-test/mutant.tmp"
+for d in python/tests/fixtures python/tests/golden; do
+	[ -d "$root/$d" ] || continue
+	mkdir -p "$tmp/tree/$d" && cp -R "$root/$d/." "$tmp/tree/$d/" || exit 2
+done
 
 run_check() {
 	ROOT="$tmp/tree" PYTHON="$PYTHON" sh "$tmp/tree/tools/api-manifest-test/check.sh" >"$tmp/check.log" 2>&1
@@ -179,6 +183,17 @@ mutant311 "pyroute2 imported outside its socket modules" python/src/rtl8814au/op
 mutant "a radiotap field no Rtap key reads" api/openrpc.json \
 	's/"rx_flags": "rx_flags"/"rx_flags": "flags"/' \
 	'the driver writes rx_flags and no Rtap key reads it'
+# C7: rig data in the public repo
+mutant "a globally administered MAC in a fixture" python/tests/fixtures/nl80211/get_interface_monitor.json \
+	's/0a000600020000000001/0a000600001122000001/' \
+	'is not 02:00:00:xx:xx:xx'
+mutant "an attribute in a fixture that is neither typed nor reviewed" \
+	python/tests/fixtures/nl80211/get_interface_monitor.json \
+	's/"attrs": "0800030003000000"/"attrs": "0800940003000000"/' \
+	'neither typed nor on the reviewed opaque list'
+mutant "information elements put on the opaque list" tools/api-manifest/leakscan.json \
+	's/"NL80211_ATTR_VENDOR_DATA":/"NL80211_ATTR_IE":/' \
+	'never opaque-listed'
 
 mutant "an any-of group names a param the method does not have" api/openrpc.json \
 	's/\[\["duration_ms", "max_frames", "max_bytes"\]\]/[["duration_ms", "max_frames", "max_octets"]]/' \

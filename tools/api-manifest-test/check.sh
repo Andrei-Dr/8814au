@@ -24,6 +24,12 @@
 #   C9  the SDK's core imports the standard library and pyroute2 only, pyroute2
 #       from its three socket modules, and no adapter under ext/ is an @op
 #       (tools/api-manifest/imports.py, policy tools/api-manifest/imports.json)
+#   C7  the SDK's fixtures and goldens (python/tests/fixtures, golden) carry no
+#       rig data: every netlink message in them is decoded attribute by
+#       attribute; MACs are 02:00:00:xx:xx:xx, SSIDs allowlisted, binary or
+#       untyped attributes only on the reviewed opaque list, strings and the
+#       rest of the text free of addresses, host names and home paths
+#       (tools/api-manifest/leakscan.py, its policy leakscan.json)
 #
 # Environment: ROOT (the tree, default ../..) and PYTHON, so that mutants.sh can
 # run it on scratch copies.
@@ -62,5 +68,6 @@ rule C3 $PYTHON -B -I $here/../api-manifest/closure.py $ROOT
 rule C4 $PYTHON -B -I $here/../api-manifest/opset.py $ROOT
 rule C10 $PYTHON -B -I $here/../api-manifest/provenance.py --code-fields $ROOT
 rule C9 $PYTHON -B -I $here/../api-manifest/imports.py $ROOT
+rule C7 $PYTHON -B -I $here/../api-manifest/leakscan.py --root $ROOT
 [ "$fail" -eq 0 ] || { echo "api-manifest-test: FAILED"; exit 1; }
 echo "api-manifest-test: all rules pass"
