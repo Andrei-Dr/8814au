@@ -105,4 +105,22 @@ static inline u32 rtw_rx_ipv4_tcp_off(const u8 *eth, u32 len)
 	return RTW_BODY_ETH_HLEN + ihl;
 }
 
+/* --- TKIP: the Michael MIC (recvframe_chkmic()) --- */
+
+#define RTW_BODY_TKIP_MIC_LEN	8
+
+/*
+ * The bytes the Michael MIC of a decrypted TKIP frame of len bytes covers:
+ * the body behind the header (hdrlen) and IV, up to the MIC, which takes
+ * the 8 bytes before the ICV. 0 when the frame is too short to hold the
+ * MIC; else 1, with *data_len set, and the MIC at body + *data_len.
+ */
+static inline int rtw_rx_tkip_mic_body(u32 len, u32 hdrlen, u32 iv_len, u32 icv_len, u32 *data_len)
+{
+	if (len < hdrlen + iv_len + icv_len + RTW_BODY_TKIP_MIC_LEN)
+		return 0;
+	*data_len = len - hdrlen - iv_len - icv_len - RTW_BODY_TKIP_MIC_LEN;
+	return 1;
+}
+
 #endif /* __RTW_RX_BODY_H__ */

@@ -16,6 +16,7 @@
 
 #include <drv_types.h>
 #include <hal_data.h>
+#include <rtw_rx_body.h>
 
 #ifdef CONFIG_NEW_SIGNAL_STAT_PROCESS
 static void rtw_signal_stat_timer_hdl(void *ctx);
@@ -619,12 +620,12 @@ sint recvframe_chkmic(_adapter *adapter,  union recv_frame *precvframe)
 			}
 
 			/* the MIC is 8 bytes of the body: without them datalen wraps */
-			if (precvframe->u.hdr.len < prxattrib->hdrlen + prxattrib->iv_len + prxattrib->icv_len + 8) {
+			if (!rtw_rx_tkip_mic_body(precvframe->u.hdr.len, prxattrib->hdrlen, prxattrib->iv_len,
+						  prxattrib->icv_len, &datalen)) {
 				rtw_rx_drop(&adapter->recvpriv, RTW_RX_DROP_DATA_SHORT);
 				res = _FAIL;
 				goto exit;
 			}
-			datalen = precvframe->u.hdr.len - prxattrib->hdrlen - prxattrib->iv_len - prxattrib->icv_len - 8; /* icv_len included the mic code */
 			pframe = precvframe->u.hdr.rx_data;
 			payload = pframe + prxattrib->hdrlen + prxattrib->iv_len;
 
