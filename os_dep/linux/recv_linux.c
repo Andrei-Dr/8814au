@@ -866,15 +866,14 @@ int rtw_recv_monitor(_adapter *padapter, union recv_frame *precv_frame)
 
 	/*
 	 * The vif's copy is taken before the skb is handed over, which may free
-	 * it. GFP_ATOMIC: USB receive runs in the receive tasklet. The copy
-	 * belongs to the stack from the start and is not counted in the
-	 * driver's memory statistics.
+	 * it, and handed over after it: the interface's frame is ahead of the
+	 * copy in the backlog. GFP_ATOMIC: USB receive runs in the receive
+	 * tasklet. The copy belongs to the stack from the start and is not
+	 * counted in the driver's memory statistics.
 	 */
 	mon_vif = rtw_mon_vif_up(padapter);
-	if (mon_vif) {
+	if (mon_vif)
 		mon_skb = skb_clone(skb, GFP_ATOMIC);
-		rtw_mon_vif_rx(padapter, mon_skb, len);
-	}
 
 	/*
 	 * A full backlog drops (and frees) the skb and the core already counts
@@ -888,6 +887,9 @@ int rtw_recv_monitor(_adapter *padapter, union recv_frame *precv_frame)
 		precvpriv->rx_bytes += len;
 		ret = _SUCCESS;
 	}
+
+	if (mon_vif)
+		rtw_mon_vif_rx(padapter, mon_skb, len);
 
 _recv_drop:
 

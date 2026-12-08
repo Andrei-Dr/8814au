@@ -18,7 +18,8 @@
 #      unregistering (synchronize_net()) covers every reader that saw it;
 #   3. rtw_recv_monitor() takes the clone before it hands the skb to the
 #      stack (after that the skb may be freed), with GFP_ATOMIC and outside
-#      any RCU section.
+#      any RCU section, and hands the clone to the vif after the interface's
+#      own frame, which so comes first in the backlog.
 #
 # Environment: ROOT (the driver source tree, default ../..), so that the
 # negative tests can run the audit on scratch trees.
@@ -66,15 +67,15 @@ audit() {
 		bad=1
 	}
 
-	# 3. the clone: before the skb is handed over, GFP_ATOMIC, no RCU section
+	# 3. the clone: before the skb is handed over, GFP_ATOMIC, no RCU section; delivered after the interface's frame
 	awk '/^int rtw_recv_monitor\(/ { p = 1 }
 	     p && /mon_skb = skb_clone\(skb, GFP_ATOMIC\);/ { c = NR }
 	     p && /rtw_netif_rx\(padapter->pnetdev, skb\)/ { r = NR }
 	     p && /rtw_mon_vif_rx\(padapter, mon_skb, len\);/ { m = NR }
 	     p && /rcu_read_lock|rtw_skb_clone/ { no = 1 }
 	     p && /^}/ { exit }
-	     END { exit !(c && r && m && c < r && c < m && !no) }' "$recv" || {
-		echo "recv_linux.c: rtw_recv_monitor() must clone (GFP_ATOMIC, no RCU section) before it hands the skb to the stack"
+	     END { exit !(c && r && m && c < r && r < m && !no) }' "$recv" || {
+		echo "recv_linux.c: rtw_recv_monitor() must clone (GFP_ATOMIC, no RCU section) before it hands the skb to the stack, and hand the clone to the vif after it"
 		bad=1
 	}
 
@@ -116,9 +117,10 @@ selftest() {
 	neg "delivered to a netdev that is down" $R 's/\tif \(mon && netif_running\(mon\)\) \{(\n\t\tif \(!clone\))/\tif (mon) {$1/'
 	neg "RCU left before the delivery" $R 's/(\tif \(mon && netif_running\(mon\)\) \{\n\t\tif \(!clone\))/\trcu_read_unlock();\n$1/'
 	neg "a clone that was not delivered is not freed" $R 's/\n\tif \(clone\)\n\t\tdev_kfree_skb_any\(clone\);\n/\n/'
-	neg "the clone taken after the skb was handed over" $R 's/(\tmon_vif = rtw_mon_vif_up\(padapter\);\n\tif \(mon_vif\) \{\n\t\tmon_skb = skb_clone\(skb, GFP_ATOMIC\);\n\t\trtw_mon_vif_rx\(padapter, mon_skb, len\);\n\t\}\n)(.*?)(\n_recv_drop:\n)/$2\n$1$3/s'
+	neg "the clone taken after the skb was handed over" $R 's/(\tmon_vif = rtw_mon_vif_up\(padapter\);\n\tif \(mon_vif\)\n\t\tmon_skb = skb_clone\(skb, GFP_ATOMIC\);\n)(.*?)(\n\tif \(mon_vif\)\n\t\trtw_mon_vif_rx)/$2\n$1$3/s'
+	neg "the clone handed to the vif before the interface gets its frame" $R 's/(\t\tmon_skb = skb_clone\(skb, GFP_ATOMIC\);\n)(.*?)\n(\tif \(mon_vif\)\n\t\trtw_mon_vif_rx\(padapter, mon_skb, len\);\n)/$1$3$2/s'
 	neg "the clone allocated by the guess of the context" $R 's/mon_skb = skb_clone\(skb, GFP_ATOMIC\);/mon_skb = rtw_skb_clone(skb);/'
-	neg "the clone taken inside an RCU section" $R 's/(\tif \(mon_vif\) \{\n)(\t\tmon_skb = skb_clone\(skb, GFP_ATOMIC\);\n)/$1\t\trcu_read_lock();\n$2\t\trcu_read_unlock();\n/'
+	neg "the clone taken inside an RCU section" $R 's/(\tif \(mon_vif\)\n)(\t\tmon_skb = skb_clone\(skb, GFP_ATOMIC\);\n)/$1\t\trcu_read_lock();\n$2\t\trcu_read_unlock();\n/'
 	C=ioctl_cfg80211.c
 	neg "vif deleted: unregistered before pmon_ndev is cleared" $C 's/\t\t\tRCU_INIT_POINTER\(pwdev_priv->pmon_ndev, NULL\);\n(#if \(LINUX_VERSION_CODE >= KERNEL_VERSION\(5, 12, 0\)\)\n\t\t\t\/\* wiphy mutex held.*?#endif\n)/$1\t\t\tRCU_INIT_POINTER(pwdev_priv->pmon_ndev, NULL);\n/s'
 	neg "wiphy freed: unregistered before pmon_ndev is cleared" $C 's/\t\tRCU_INIT_POINTER\(pwdev_priv->pmon_ndev, NULL\);\n(#if \(LINUX_VERSION_CODE >= KERNEL_VERSION\(5, 12, 0\)\)\n\t\tif \(dvobj->rtnl_holder_has_wiphy\).*?unregister_netdev\(mon_ndev\);\n)/$1\t\tRCU_INIT_POINTER(pwdev_priv->pmon_ndev, NULL);\n/s'
