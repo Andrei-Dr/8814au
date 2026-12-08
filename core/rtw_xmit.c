@@ -3665,51 +3665,27 @@ static bool rtw_mon_txq_take(struct xmit_priv *pxmitpriv)
 }
 
 /*
- * A netdev queue that stopped because the injected frames that wait were at
- * their bound (rtw_mon_pend_add()) runs again when half of them are gone.
- * Called when frames leave mon_pend. Outside monitor mode the data path owns
- * the primary queue state (rtw_check_xmit_resource), so only drop the flag
- * there. A monitor vif injects whatever mode the primary interface is in, so
- * its queue is woken on its own flag.
+ * The primary netdev queue, stopped because the injected frames that wait
+ * were at their bound (rtw_mon_pend_add()), runs again when half of them are
+ * gone. Called when frames leave mon_pend. Outside monitor mode the data
+ * path owns the queue state (rtw_check_xmit_resource), so only drop the flag
+ * there. The monitor vif has no qdisc and is never stopped.
  */
 static void rtw_mon_txq_wake(struct xmit_priv *pxmitpriv)
 {
 #ifdef PLATFORM_LINUX
 	_adapter *adapter = pxmitpriv->adapter;
-	bool room;
 
 	smp_mb();
-	if ((!pxmitpriv->mon_txq_stopped && !pxmitpriv->mon_vif_txq_stopped) || !adapter)
+	if (!pxmitpriv->mon_txq_stopped || !adapter || !adapter->pnetdev)
 		return;
-	room = rtw_mgnt_agg_pend_wake(skb_queue_len(&pxmitpriv->mon_pend), RTW_MON_PEND_MAX);
 
-	if (pxmitpriv->mon_txq_stopped && adapter->pnetdev) {
-		if (!MLME_IS_MONITOR(adapter))
-			pxmitpriv->mon_txq_stopped = 0;
-		else if (room) {
-			pxmitpriv->mon_txq_stopped = 0;
-			rtw_netif_wake_queue(adapter->pnetdev);
-		}
+	if (!MLME_IS_MONITOR(adapter))
+		pxmitpriv->mon_txq_stopped = 0;
+	else if (rtw_mgnt_agg_pend_wake(skb_queue_len(&pxmitpriv->mon_pend), RTW_MON_PEND_MAX)) {
+		pxmitpriv->mon_txq_stopped = 0;
+		rtw_netif_wake_queue(adapter->pnetdev);
 	}
-
-#ifdef CONFIG_IOCTL_CFG80211
-	if (pxmitpriv->mon_vif_txq_stopped && room) {
-		struct net_device *mon_ndev;
-
-		/*
-		 * The vif's ndo_stop clears the flag, and unregister_netdevice()
-		 * waits for an RCU grace period after ndo_stop: a flag still set
-		 * inside this read-side section means the vif is not freed yet.
-		 */
-		rcu_read_lock();
-		mon_ndev = READ_ONCE(adapter_wdev_data(adapter)->pmon_ndev);
-		if (READ_ONCE(pxmitpriv->mon_vif_txq_stopped) && mon_ndev) {
-			pxmitpriv->mon_vif_txq_stopped = 0;
-			rtw_netif_wake_queue(mon_ndev);
-		}
-		rcu_read_unlock();
-	}
-#endif /* CONFIG_IOCTL_CFG80211 */
 #endif /* PLATFORM_LINUX */
 }
 
@@ -5427,14 +5403,16 @@ fail:
  * An injected frame the pool has no room for, or that arrived behind such
  * frames, waits in the driver: on mon_pend, still charged to its socket,
  * which is what holds its sender back (rtw_mgnt_agg.h). At the bound of
- * mon_pend the netdev queue stops and the stack keeps the frame.
+ * mon_pend the primary netdev's queue stops and its qdisc keeps the frame.
+ * The monitor vif has no qdisc to keep it (a stopped queue or a frame handed
+ * back makes the stack drop the frame with ENETDOWN and log an error): its
+ * frame is dropped here and the sender told, NET_XMIT_DROP being ENOBUFS to
+ * it.
  */
 static netdev_tx_t rtw_mon_pend_add(_adapter *padapter, struct sk_buff *skb, struct net_device *ndev)
 {
 	struct xmit_priv *pxmitpriv = &padapter->xmitpriv;
 	struct sk_buff_head *q = &pxmitpriv->mon_pend;
-	u8 *txq_stopped = ndev != padapter->pnetdev ? &pxmitpriv->mon_vif_txq_stopped :
-						      &pxmitpriv->mon_txq_stopped;
 	unsigned long flags;
 	bool over;
 
@@ -5452,12 +5430,17 @@ static netdev_tx_t rtw_mon_pend_add(_adapter *padapter, struct sk_buff *skb, str
 		return NETDEV_TX_OK;
 	}
 
+	if (ndev != padapter->pnetdev) {
+		rtw_mon_xmit_drop(padapter, skb, ndev);
+		return NET_XMIT_DROP;
+	}
+
 	/* the test after the barrier covers the frames that left before the queue was seen stopped */
-	*txq_stopped = 1;
+	pxmitpriv->mon_txq_stopped = 1;
 	rtw_netif_stop_queue(ndev);
 	smp_mb();
 	if (rtw_mgnt_agg_pend_wake(skb_queue_len(q), RTW_MON_PEND_MAX)) {
-		*txq_stopped = 0;
+		pxmitpriv->mon_txq_stopped = 0;
 		rtw_netif_wake_queue(ndev);
 	}
 	/* the stack keeps the skb and calls us again: undo the count */
@@ -5469,7 +5452,8 @@ static netdev_tx_t rtw_mon_pend_add(_adapter *padapter, struct sk_buff *skb, str
  * Transmit entry of a monitor interface (ndo_start_xmit semantics): the skb
  * is consumed and NETDEV_TX_OK returned, whether the frame was sent, dropped
  * or kept to be sent when there is room; NETDEV_TX_BUSY leaves the skb to
- * the stack with the queue stopped.
+ * the stack with the queue stopped (the primary netdev only), NET_XMIT_DROP
+ * tells the sender of a frame dropped for want of room (the monitor vif only).
  *
  * A frame is placed from here only when none waits and the tasklet holds
  * none (mon_pend_active), so it cannot get ahead of one that was taken

@@ -5173,7 +5173,6 @@ static int rtw_cfg80211_monitor_if_open(struct net_device *ndev)
 
 	RTW_INFO("%s\n", __func__);
 
-	/* the queue may have been stopped by injection when it was closed */
 	rtw_netif_start_queue(ndev);
 
 	return ret;
@@ -5187,13 +5186,10 @@ static int rtw_cfg80211_monitor_if_close(struct net_device *ndev)
 	RTW_INFO("%s\n", __func__);
 
 	/*
-	 * No transmit runs past this point. Dropping the flag here keeps
-	 * rtw_mon_txq_wake() off this netdev once it is unregistered, and
-	 * taking its frames off the ones that wait keeps the xmit tasklet off
-	 * it (rtw_mon_pend_drain()).
+	 * No transmit runs past this point. Taking its frames off the ones
+	 * that wait keeps the xmit tasklet off this netdev once it is
+	 * unregistered (rtw_mon_pend_drain()).
 	 */
-	padapter->xmitpriv.mon_vif_txq_stopped = 0;
-	smp_mb();
 	rtw_mon_pend_purge(padapter, ndev);
 
 	return ret;
@@ -5280,6 +5276,19 @@ static int rtw_cfg80211_add_monitor_if(_adapter *padapter, char *name, struct ne
 	mon_ndev->type = ARPHRD_IEEE80211_RADIOTAP;
 	strscpy(mon_ndev->name, name, sizeof(mon_ndev->name));
 
+	/*
+	 * No qdisc, as on a mac80211 interface: the transmit entry never
+	 * stops this queue or hands a frame back, it keeps the frames it has
+	 * no room for (rtw_mon_pend_add()), so a qdisc would have nothing to
+	 * hold, only a policy of its own to drop by. The primary interface
+	 * keeps its qdisc: it is a station most of the time.
+	 */
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 3, 0))
+	mon_ndev->priv_flags |= IFF_NO_QUEUE;
+#else
+	mon_ndev->tx_queue_len = 0;
+#endif
+
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 29))
 	mon_ndev->netdev_ops = &rtw_cfg80211_monitor_if_ops;
 #else
@@ -5330,7 +5339,6 @@ static int rtw_cfg80211_add_monitor_if(_adapter *padapter, char *name, struct ne
 	mon_ndev->destructor = rtw_ndev_destructor;
 #endif
 
-	/* rtw_mon_txq_wake() reads it from the transmit completion path */
 	WRITE_ONCE(pwdev_priv->pmon_ndev, mon_ndev);
 	*ndev = mon_ndev;
 	strscpy(pwdev_priv->ifname_mon, name, sizeof(pwdev_priv->ifname_mon));

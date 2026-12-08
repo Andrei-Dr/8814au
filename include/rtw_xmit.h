@@ -848,8 +848,7 @@ struct	xmit_priv	{
 
 	_lock	lock;
 
-	u8	mon_txq_stopped;	/* the netdev queue is stopped: injected frames wait at their bound (mon_pend) */
-	u8	mon_vif_txq_stopped;	/* the same, on the monitor vif's queue */
+	u8	mon_txq_stopped;	/* the primary netdev queue is stopped: injected frames wait at their bound (mon_pend) */
 	u8	mon_pend_active;	/* frames wait on mon_pend, or the xmit tasklet is placing one it took off */
 	u8	mon_agg_open;		/* injected frames are collecting in a transfer: RTW_MON_AGG_* (mon_agg_first, below) */
 	u8	mon_agg_inflight;	/* from this many management buffers in flight on; 0: never */
