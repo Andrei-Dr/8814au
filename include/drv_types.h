@@ -74,6 +74,7 @@ typedef struct _ADAPTER _adapter, ADAPTER, *PADAPTER;
 #include <cmd_osdep.h>
 #include <rtw_security.h>
 #include <rtw_sec_epoch.h>
+#include <rtw_pmf.h>
 #include <rtw_xmit.h>
 #include <xmit_osdep.h>
 #include <rtw_recv.h>

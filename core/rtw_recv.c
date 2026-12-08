@@ -1846,7 +1846,9 @@ static sint validate_mgmt_protect(_adapter *adapter, union recv_frame *precv_fra
 			return pattrib->privacy ? _FAIL : _SUCCESS;
 	} else
 #endif
-	if (SEC_IS_BIP_KEY_INSTALLED(sec) == _FALSE)
+	if (!rtw_pmf_rx_checked(SEC_IS_BIP_KEY_INSTALLED(sec) != _FALSE,
+			psta && (psta->flags & WLAN_STA_MFP),
+			psta && psta->bpairwise_key_installed == _TRUE))
 		return _SUCCESS;
 
 	ptr = precv_frame->u.hdr.rx_data;
@@ -1955,6 +1957,9 @@ bip_verify:
 		} else
 		#endif
 		{
+			/* no key to verify it with: it cannot be told from a forged one */
+			if (!rtw_pmf_bip_verifiable(SEC_IS_BIP_KEY_INSTALLED(sec) != _FALSE))
+				goto fail;
 			igtk = sec->dot11wBIPKey[sec->dot11wBIPKeyid].skey;
 			igtk_id = sec->dot11wBIPKeyid;
 			ipn = &sec->dot11wBIPrxpn.val;
