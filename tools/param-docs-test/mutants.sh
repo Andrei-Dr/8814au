@@ -16,13 +16,13 @@ root=$(cd ../.. && pwd) || exit 2
 tmp=mutant.tmp
 fail=0 total=0
 
-# fresh scratch tree: the conf plus every .c/.h outside tools/ with a module_param
+# the scratch tree: the conf plus every .c/.h outside tools/ (the (live) rule
+# reads the whole source); built once, each mutated file is put back after
 scratch() {
 	rm -rf "$tmp" && mkdir -p "$tmp/tree" || exit 2
 	cp "$root/8814au.conf" "$tmp/tree/" || exit 2
-	(cd "$root" && find . \( -path ./tools -o -name .git \) -prune -o \
-		-type f \( -name '*.c' -o -name '*.h' \) -print |
-		xargs grep -l 'module_param') |
+	(cd "$root" && find . \( -path ./tools -o -path ./python -o -path ./api -o -name .git \) -prune -o \
+		-type f \( -name '*.c' -o -name '*.h' \) -print) |
 	while IFS= read -r f; do
 		mkdir -p "$tmp/tree/$(dirname "$f")" && cp "$root/$f" "$tmp/tree/$f" || exit 2
 	done
@@ -35,16 +35,13 @@ run_check() {
 mutant() {
 	name=$1 file=$2 subst=$3 want=$4
 	total=$((total + 1))
-	scratch
 	[ "$file" = conf ] && file=8814au.conf
 	cp "$tmp/tree/$file" "$tmp/orig" || exit 2
 	perl -0pi -e "$subst" "$tmp/tree/$file"
 	if cmp -s "$tmp/orig" "$tmp/tree/$file"; then
 		echo "STALE    $name: the pattern does not match $file"
 		fail=$((fail + 1))
-		return
-	fi
-	if run_check; then
+	elif run_check; then
 		echo "SURVIVED $name"
 		fail=$((fail + 1))
 	elif ! grep -q -- "$want" "$tmp/check.log"; then
@@ -53,6 +50,7 @@ mutant() {
 	else
 		echo "killed   $name"
 	fi
+	cp "$tmp/orig" "$tmp/tree/$file" || exit 2
 }
 
 scratch
@@ -80,6 +78,13 @@ mutant "a new parameter in the source is not documented" os_dep/linux/os_intfs.c
 mutant "the options line is commented out" conf \
 	's/^options 8814au /#options 8814au /m' \
 	"0 active 'options 8814au' lines"
+
+mutant "a parameter read only in loadparam() is marked (live)" conf \
+	's/^#   rtw_led_ctrl=1  /#   rtw_led_ctrl=1  (live) /m' \
+	'(live) but read only by loadparam(): rtw_led_ctrl'
+mutant "a read-only (0444) parameter is marked (live)" conf \
+	's/^#   rtw_gro_flush_us=(\S+)  /#   rtw_gro_flush_us=$1  (live) /m' \
+	'(live) but not writable after load: rtw_gro_flush_us'
 
 echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"

@@ -7,7 +7,8 @@
 #
 #   make check          every parameter has exactly one "#   name=default  text"
 #                       line in 8814au.conf; every name documented that way and
-#                       every name on the active options line is a parameter
+#                       every name on the active options line is a parameter;
+#                       a "(live)" parameter is writable and read after load
 #   make mutants        break the conf or the source in a scratch copy in turn;
 #                       every such copy must fail the check
 #
