@@ -1,0 +1,17 @@
+# client bridge
+
+mutant address table without a cap
+file core/rtw_br_ext.c
+perl s/if \(priv->nethash_num >= NAT25_DB_MAX\) \{/if (0) {/
+
+mutant address table count not dropped at a cleanup
+file core/rtw_br_ext.c
+perl s/(void nat25_db_cleanup\(.*?)\t*priv->nethash_num--;\n/$1/s
+
+mutant address table count not dropped at an expiry
+file core/rtw_br_ext.c
+perl s/(void nat25_db_expire\(.*?)\t*priv->nethash_num--;\n/$1/s
+
+mutant PPPoE tag added with its byte-swapped length
+file core/rtw_br_ext.c
+perl s/data_len = ntohs\(tag->tag_len\) \+ TAG_HDR_LEN;/data_len = tag->tag_len + TAG_HDR_LEN;/
