@@ -1031,8 +1031,8 @@ static int wpa_set_encryption(struct net_device *dev, struct ieee_param *param, 
 							goto exit;
 						_rtw_memcpy(padapter->securitypriv.dot118021XGrpKey[param->u.crypt.idx].skey,  param->u.crypt.key,
 							(param->u.crypt.key_len > 16 ? 16 : param->u.crypt.key_len));
-						/* only TKIP group key need to install this */
-						if (param->u.crypt.key_len > 16) {
+						/* the MIC keys of a TKIP key: its length is checked to cover them, on entry */
+						if (strcmp(param->u.crypt.alg, "TKIP") == 0) {
 							_rtw_memcpy(padapter->securitypriv.dot118021XGrptxmickey[param->u.crypt.idx].skey, &(param->u.crypt.key[16]), 8);
 							_rtw_memcpy(padapter->securitypriv.dot118021XGrprxmickey[param->u.crypt.idx].skey, &(param->u.crypt.key[24]), 8);
 						}

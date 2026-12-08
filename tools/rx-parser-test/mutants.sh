@@ -959,6 +959,12 @@ site_mutant "sites: a group key without the same-key guard" $C \
 	's/\t+if \(rtw_group_key_reinstall\([^\n]*\n[^\n]*\n[^\n]*\)\)\n\t+goto exit;\n//'
 site_mutant "sites: a group key whose guard does not leave" $L \
 	's/(\t+if \(rtw_group_key_reinstall\([^\n]*\n[^\n]*\n[^\n]*\)\)\n\t+)goto exit;\n/$1;\n/'
+site_mutant "sites: the MIC keys of a WEXT station group key read for any key over 16 bytes" $L \
+	's/if \(strcmp\(param->u\.crypt\.alg, "TKIP"\) == 0\) \{\n(\t+_rtw_memcpy\(padapter->securitypriv\.dot118021XGrptxmickey)/if (param->u.crypt.key_len > 16) {\n$1/'
+site_mutant "sites: the MIC keys of a cfg80211 station group key read for every cipher" $C \
+	's/\t+if \(strcmp\(param->u\.crypt\.alg, "TKIP"\) == 0\) \{\n(\t+_rtw_memcpy\(padapter->securitypriv\.dot118021XGrptxmickey[^\n]*\n[^\n]*\n)\t+\}\n/$1/'
+site_mutant "sites: the MIC keys of a WEXT pairwise key read for every cipher" $L \
+	's/if \(strcmp\(param->u\.crypt\.alg, "TKIP"\) == 0\) \{ \/\* set mic key \*\//if (1) { \/* set mic key *\//'
 
 mutant "floor: an entry given back leaves the floor where it was" rtw_tx_key.h \
 	's/return pn > floor \? pn : floor;/return floor;/'
