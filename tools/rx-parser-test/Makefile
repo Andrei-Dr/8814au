@@ -70,6 +70,11 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c br_sites.awk
 	 w=$$(grep -c 'if (goes_on) {$$' $(OSDEP)/usb_ops_linux.c); \
 	 [ "$$c" = 2 ] && [ "$$n" = 2 ] && [ "$$w" = 2 ] || \
 		{ echo "wiring: $$n of $$c bulk-in completion handlers apply rtl8814a_rx_xfer_goes_on() to every transfer, $$w leave the one it names unwalked"; exit 1; }
+	@n=$$(grep -c 'ATOMIC_INC(&precvpriv->rx_urb_stats.after_full);' $(OSDEP)/usb_ops_linux.c); \
+	 l=$$(grep -B1 'ATOMIC_INC(&precvpriv->rx_urb_stats.after_full);' $(OSDEP)/usb_ops_linux.c | \
+		grep -c 'if (rtl8814a_rx_xfer_lost(goes_on, purb->actual_length))$$'); \
+	 [ "$$n" = 1 ] && [ "$$l" = 1 ] || \
+		{ echo "wiring: rx_urb_after_full is counted $$n times in the completion handlers, $$l of them by rtl8814a_rx_xfer_lost()"; exit 1; }
 	@awk -v want=3 -f br_sites.awk $(CORE)/rtw_br_ext.c
 	@grep -q 'rtw_dhcp_request_udp_off((unsigned char \*)iph, skb_headlen(skb) - ETH_HLEN)' $(CORE)/rtw_br_ext.c && \
 	 ! grep -q 'iph->ihl' $(CORE)/rtw_br_ext.c || \

@@ -343,6 +343,8 @@ static void walk_truncated(const struct aggbuf *a)
 			walk(a->b, n, &cfgs[i], NULL, a);
 }
 
+static unsigned int pipe_lost;
+
 /*
  * One completed bulk-in transfer, as the completion handler treats it: the
  * rule decides whether it is walked at all. Returns 1 when it was.
@@ -350,7 +352,11 @@ static void walk_truncated(const struct aggbuf *a)
 static int pipe_xfer(u8 *prev_full, const u8 *src, size_t len, size_t bufsz, struct walk_stats *st,
 	const struct aggbuf *spec)
 {
-	if (rtl8814a_rx_xfer_goes_on(prev_full, (u32)len, (u32)bufsz))
+	int goes_on = rtl8814a_rx_xfer_goes_on(prev_full, (u32)len, (u32)bufsz);
+
+	/* the handler's count of the transfers that were given up with something in them */
+	pipe_lost += rtl8814a_rx_xfer_lost(goes_on, (u32)len);
+	if (goes_on)
 		return 0;
 	/* shorter than a descriptor: the handler counts it and walks nothing */
 	if (len >= RTL8814A_RXD_SIZE)
@@ -623,19 +629,26 @@ static void test_boundaries(void)
 	 * the buffer, and is the rest that is skipped.
 	 */
 	{
+		/*
+		 * lost: the skipped ones that held something. Not the transfer
+		 * of no bytes that ends an exact fit, nor one too short for a
+		 * descriptor; a descriptor's length is enough.
+		 */
 		static const struct {
 			size_t bufsz;
 			size_t len[5];
 			u8 walked[5];
 			unsigned int n;
+			unsigned int lost;
 		} seq[] = {
-			{ 61440, { 100, 200, 300 }, { 1, 1, 1 }, 3 },
-			{ 61440, { 61440, 72, 300 }, { 1, 0, 1 }, 3 },
-			{ 61440, { 61440, 0, 300, 61440, 8 }, { 1, 0, 1, 1, 0 }, 5 },
-			{ 61440, { 61440, 61440, 61440, 16, 40 }, { 1, 0, 0, 0, 1 }, 5 },
-			{ 61440, { 61439, 300, 61432, 40 }, { 1, 1, 1, 1 }, 4 },
-			{ 40960, { 40960, 300, 40952, 40 }, { 1, 0, 1, 1 }, 4 },
-			{ 40960, { 300, 40960, 40960, 40 }, { 1, 1, 0, 0 }, 4 },
+			{ 61440, { 100, 200, 300 }, { 1, 1, 1 }, 3, 0 },
+			{ 61440, { 61440, 72, 300 }, { 1, 0, 1 }, 3, 1 },
+			{ 61440, { 61440, 0, 300, 61440, 8 }, { 1, 0, 1, 1, 0 }, 5, 0 },
+			{ 61440, { 61440, 61440, 61440, 16, 40 }, { 1, 0, 0, 0, 1 }, 5, 2 },
+			{ 61440, { 61439, 300, 61432, 40 }, { 1, 1, 1, 1 }, 4, 0 },
+			{ 40960, { 40960, 300, 40952, 40 }, { 1, 0, 1, 1 }, 4, 1 },
+			{ 40960, { 300, 40960, 40960, 40 }, { 1, 1, 0, 0 }, 4, 2 },
+			{ 61440, { 61440, 24, 61440, 23 }, { 1, 0, 1, 0 }, 4, 1 },
 		};
 		struct pktspec p = { .pkt_len = 14, .rate = 4 };
 		size_t n;
@@ -646,10 +659,13 @@ static void test_boundaries(void)
 		for (n = 0; n < ARRAY_SIZE(seq); n++) {
 			u8 prev_full = 0;
 
+			pipe_lost = 0;
 			for (i = 0; i < seq[n].n; i++)
 				CHECK(pipe_xfer(&prev_full, a.b, seq[n].len[i], seq[n].bufsz, NULL, NULL)
 					== seq[n].walked[i], "pipe %zu, transfer %u of %zu bytes: want walked %d",
 					n, i, seq[n].len[i], seq[n].walked[i]);
+			CHECK(pipe_lost == seq[n].lost, "pipe %zu: %u transfers counted as lost, want %u",
+				n, pipe_lost, seq[n].lost);
 		}
 		a.len = 0;
 	}

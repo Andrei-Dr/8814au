@@ -271,6 +271,24 @@ static inline int rtl8814a_rx_xfer_goes_on(u8 *prev_full, u32 len, u32 buf_len)
 }
 
 /*
+ * rtl8814a_rx_xfer_lost - did a transfer that is not walked hold anything?
+ * @goes_on: rtl8814a_rx_xfer_goes_on() of it
+ * @len: bytes it delivered
+ *
+ * The transfer that only ends one which fitted the buffer exactly holds
+ * nothing: no bytes, and never as many as a descriptor. Skipping it costs no
+ * frame. Any other transfer behind a full one is the rest of a longer
+ * transfer, or a whole transfer where the chip sent no such end, and what it
+ * held is lost. The count of these is the count of the times frames were
+ * given up for this cause; a count of all skipped transfers would move
+ * without a loss and say nothing.
+ */
+static inline int rtl8814a_rx_xfer_lost(int goes_on, u32 len)
+{
+	return goes_on && len >= RTL8814A_RXD_SIZE;
+}
+
+/*
  * Firmware reports (C2H): a byte of ID, a byte of sequence number, then the
  * payload. The handlers read fixed offsets of the payload, so each ID has a
  * least payload length; a report shorter than that is not handed to them.

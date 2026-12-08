@@ -1593,7 +1593,8 @@ void usb_read_port_complete(struct urb *purb, struct pt_regs *regs)
 		int goes_on = rtl8814a_rx_xfer_goes_on(&precvpriv->rx_urb_prev_full, purb->actual_length,
 						       purb->transfer_buffer_length);
 
-		if (goes_on)
+		/* counted when it held something: the transfer of no bytes that ends an exact fit costs nothing */
+		if (rtl8814a_rx_xfer_lost(goes_on, purb->actual_length))
 			ATOMIC_INC(&precvpriv->rx_urb_stats.after_full);
 
 		if ((purb->actual_length > MAX_RECVBUF_SZ) || (purb->actual_length < RXDESC_SIZE)) {

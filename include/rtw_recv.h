@@ -394,7 +394,7 @@ struct rtw_rx_agg {
 	X(err_backoff)		/* error past the budget: slot parked with backoff */ \
 	X(bad_len)		/* completed with an impossible length */ \
 	X(buf_full)		/* completed with the buffer full: a longer transfer goes on in the next one */ \
-	X(after_full)		/* completed behind a full one: starts in the middle of a packet, not walked */ \
+	X(after_full)		/* completed behind a full one with bytes of packets in it: not walked, they are lost */ \
 	X(bad_head)		/* walked, and the first RX descriptor is none: not the start of a packet */ \
 	X(halt)			/* -EPIPE: endpoint stalled, halt cleared */ \
 	X(halt_clear_err)	/* usb_clear_halt failed */ \
