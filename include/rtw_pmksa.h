@@ -22,8 +22,19 @@ typedef struct _RT_PMKID_LIST {
 } RT_PMKID_LIST, *PRT_PMKID_LIST;
 
 /*
+ * The entry an index names. PMKIDIndex is kept below NUM_PMKID_CACHE by
+ * every store; an index is still reduced where it is used, so that no value
+ * of it names an entry outside the cache.
+ */
+static inline u8 rtw_pmksa_entry(unsigned int index)
+{
+	return index % NUM_PMKID_CACHE;
+}
+
+/*
  * Keep the PMKID of a BSSID: in the entry that has the BSSID already, else in
- * the entry *next names. *next then names the entry after the one written.
+ * the entry *next names. *next then names the entry after the one written,
+ * the first one after the last.
  */
 static inline void rtw_pmksa_store(RT_PMKID_LIST *list, u8 *next, const u8 *bssid, const u8 *pmkid)
 {
@@ -32,19 +43,13 @@ static inline void rtw_pmksa_store(RT_PMKID_LIST *list, u8 *next, const u8 *bssi
 	for (i = 0; i < NUM_PMKID_CACHE; i++)
 		if (!memcmp(list[i].Bssid, bssid, sizeof(list[i].Bssid)))
 			break;
-	if (i < NUM_PMKID_CACHE) {
-		memcpy(list[i].PMKID, pmkid, sizeof(list[i].PMKID));
-		list[i].bUsed = 1;
-		*next = i + 1;
-		return;
+	if (i == NUM_PMKID_CACHE) {
+		i = rtw_pmksa_entry(*next);
+		memcpy(list[i].Bssid, bssid, sizeof(list[i].Bssid));
 	}
-
-	memcpy(list[*next].Bssid, bssid, sizeof(list[*next].Bssid));
-	memcpy(list[*next].PMKID, pmkid, sizeof(list[*next].PMKID));
-	list[*next].bUsed = 1;
-	(*next)++;
-	if (*next == 16)
-		*next = 0;
+	memcpy(list[i].PMKID, pmkid, sizeof(list[i].PMKID));
+	list[i].bUsed = 1;
+	*next = rtw_pmksa_entry(i + 1);
 }
 
 #endif /* __RTW_PMKSA_H__ */

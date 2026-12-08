@@ -1,0 +1,3 @@
+pmksa_test
+*.dSYM/
+mutant.tmp/
