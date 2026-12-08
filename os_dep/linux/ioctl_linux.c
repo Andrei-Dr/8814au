@@ -16,6 +16,7 @@
 
 #include <drv_types.h>
 #include <rtw_tx_key.h>
+#include <rtw_proc_write.h>
 #include <rtw_mp.h>
 #include "../../hal/phydm/phydm_precomp.h"
 #ifdef RTW_HALMAC
@@ -8542,6 +8543,28 @@ _clear_path:
 #endif
 #ifdef CONFIG_RTW_LEGACY_IOCTL
 
+/*
+ * rtw_mp_efuse_get() and rtw_mp_efuse_set() are called for "get" private
+ * ioctls. The kernel hands such a handler no input and does not look at the
+ * length the caller states, so the two read their command string from user
+ * space themselves, into extra, the block for the reply. That block is as
+ * large as the reply size rtw_private_args declares for the ioctls they are
+ * called through, SIOCIWFIRSTPRIV + 0x0F and + 0x1B: IW_PRIV_TYPE_CHAR |
+ * IW_PRIV_SIZE_MASK, so IW_PRIV_SIZE_MASK bytes (the driver's own dispatcher,
+ * _rtw_ioctl_wext_private(), hands a larger one). A string that does not fit
+ * there with its terminator is refused.
+ */
+#define RTW_EFUSE_EXTRA_SIZE	IW_PRIV_SIZE_MASK
+
+static int rtw_efuse_cmd_from_user(char *extra, const struct iw_point *wrqu)
+{
+	if (wrqu->length >= RTW_EFUSE_EXTRA_SIZE)
+		return -E2BIG;
+	if (!_rtw_proc_write_str(extra, RTW_EFUSE_EXTRA_SIZE, wrqu->pointer, wrqu->length))
+		return -EFAULT;
+	return 0;
+}
+
 static int rtw_mp_efuse_get(struct net_device *dev,
 			    struct iw_request_info *info,
 			    union iwreq_data *wdata, char *extra)
@@ -8572,7 +8595,10 @@ static int rtw_mp_efuse_get(struct net_device *dev,
 	pwrctrlpriv = adapter_to_pwrctl(padapter);
 	pEfuseHal = &pHalData->EfuseHal;
 
-	err = 0;
+	err = rtw_efuse_cmd_from_user(extra, wrqu);
+	if (err)
+		return err;
+
 	data = rtw_zmalloc(EFUSE_BT_MAX_MAP_LEN);
 	if (data == NULL) {
 		err = -ENOMEM;
@@ -8583,13 +8609,6 @@ static int rtw_mp_efuse_get(struct net_device *dev,
 		err = -ENOMEM;
 		goto exit;
 	}
-
-	if (copy_from_user(extra, wrqu->pointer, wrqu->length)) {
-		err = -EFAULT;
-		goto exit;
-	}
-
-	*(extra + wrqu->length) = '\0';
 
 #ifdef CONFIG_LPS
 	lps_mode = pwrctrlpriv->power_mgnt;/* keep org value */
@@ -9274,12 +9293,9 @@ static int rtw_mp_efuse_set(struct net_device *dev,
 	pHalFunc = &padapter->hal_func;
 	pmp_priv = &padapter->mppriv;
 
-	err = 0;
-
-	if (copy_from_user(extra, wrqu->pointer, wrqu->length))
-		return -EFAULT;
-
-	*(extra + wrqu->length) = '\0';
+	err = rtw_efuse_cmd_from_user(extra, wrqu);
+	if (err)
+		return err;
 
 	EFUSE_GetEfuseDefinition(padapter, EFUSE_WIFI, TYPE_EFUSE_MAP_LEN , (void *)&wifimaplen, _FALSE);
 

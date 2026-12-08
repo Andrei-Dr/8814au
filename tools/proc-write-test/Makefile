@@ -19,6 +19,12 @@
 #                       source file, on patterns up to and past
 #                       MAX_WKFM_PATTERN_SIZE bytes, with the content and
 #                       mask in heap blocks of their exact size
+#                       and rtw_efuse_cmd_from_user(), cut out of its source
+#                       file, on command strings up to and past the reply
+#                       block of the efuse private ioctls, a heap block of
+#                       its exact size; the two efuse handlers have no copy
+#                       from user space left outside it, and the ioctls they
+#                       are called through declare a reply of that size
 #
 CC ?= cc
 INC ?= ../../include
@@ -30,13 +36,16 @@ WARN := -Wall -Wextra -Werror -Wshadow
 CFLAGS := -std=gnu11 -O1 -g -fno-omit-frame-pointer $(WARN) $(SAN) -iquote . -iquote $(INC)
 OUT := proc_write_test
 WOW := wow_pattern_test
+EFUSE := efuse_cmd_test
 CORE ?= ../../core
+OSDEP ?= ../../os_dep/linux
 
 .PHONY: check reject sources clean
 
-check: $(OUT) $(WOW) reject sources
+check: $(OUT) $(WOW) $(EFUSE) reject sources
 	./$(OUT)
 	./$(WOW)
+	./$(EFUSE)
 
 $(OUT): main.c shim.h $(INC)/rtw_proc_write.h
 	$(CC) $(CFLAGS) -o $@ main.c
@@ -52,6 +61,25 @@ wow_extract.h: $(CORE)/rtw_wlan_util.c
 	awk '/^bool rtw_wowlan_parser_pattern_cmd\(/ { p = 1; sub(/^bool/, "static bool") } p { print } p && /^}/ { p = 0 }' $< > $@
 	@grep -q 'rtw_wowlan_parser_pattern_cmd(' $@ && grep -q '^}' $@ || \
 		{ echo "wow_extract.h: the parser not found in $<"; rm -f $@; exit 1; }
+
+$(EFUSE): efuse_cmd_test.c efuse_cmd_extract.h shim.h $(INC)/rtw_proc_write.h
+	$(CC) $(CFLAGS) -o $@ efuse_cmd_test.c
+
+# The bound and the copy, cut out of their source file whole. The handlers
+# that use them must have no copy of their own left, and the private ioctls
+# they are called through (SIOCIWFIRSTPRIV + 0x0F, and + 0x1B outside MP
+# builds) must declare the reply size the bound is.
+efuse_cmd_extract.h: $(OSDEP)/ioctl_linux.c
+	awk '/^#define RTW_EFUSE_EXTRA_SIZE/ { print } /^static int rtw_efuse_cmd_from_user\(/ { p = 1 } p { print } p && /^}/ { p = 0 }' $< > $@
+	@grep -q '^#define RTW_EFUSE_EXTRA_SIZE[[:space:]]*IW_PRIV_SIZE_MASK$$' $@ && grep -q '^static int rtw_efuse_cmd_from_user(' $@ && grep -q '^}' $@ || \
+		{ echo "efuse_cmd_extract.h: the copy not found in $<"; rm -f $@; exit 1; }
+	@if grep -n 'copy_from_user(extra' $<; then \
+		echo "efuse_cmd_extract.h: a copy into the reply block outside rtw_efuse_cmd_from_user()"; rm -f $@; exit 1; fi
+	@n=$$(grep -c 'rtw_efuse_cmd_from_user(extra, wrqu)' $<); [ "$$n" = 2 ] || \
+		{ echo "efuse_cmd_extract.h: $$n efuse handlers copy through rtw_efuse_cmd_from_user(), not 2"; rm -f $@; exit 1; }
+	@grep -q '{ SIOCIWFIRSTPRIV + 0x0F, IW_PRIV_TYPE_CHAR | 1024, IW_PRIV_TYPE_CHAR | IW_PRIV_SIZE_MASK , ""}' $< && \
+	grep -q '{SIOCIWFIRSTPRIV + 0x1B, IW_PRIV_TYPE_CHAR | 128, IW_PRIV_TYPE_CHAR | IW_PRIV_SIZE_MASK, "efuse_get"}' $< || \
+		{ echo "efuse_cmd_extract.h: the reply size of the efuse ioctls in $< is not IW_PRIV_SIZE_MASK"; rm -f $@; exit 1; }
 
 # The control must compile and each misuse must not.
 reject: reject.c shim.h $(INC)/rtw_proc_write.h
@@ -83,4 +111,4 @@ sources:
 	@echo "sources: every proc write handler copies through rtw_proc_write_str()"
 
 clean:
-	rm -rf $(OUT) $(OUT).dSYM $(WOW) $(WOW).dSYM wow_extract.h
+	rm -rf $(OUT) $(OUT).dSYM $(WOW) $(WOW).dSYM wow_extract.h $(EFUSE) $(EFUSE).dSYM efuse_cmd_extract.h
