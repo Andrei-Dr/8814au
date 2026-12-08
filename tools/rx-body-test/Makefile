@@ -21,7 +21,7 @@ WARN := -Wall -Wextra -Werror -Wshadow -Wno-missing-field-initializers
 # rxparse_host.h: the kernel types the RX parser headers use, in user space
 CFLAGS := -std=gnu11 -O1 -g -fno-omit-frame-pointer $(WARN) $(SAN) -iquote . -iquote $(INC) -iquote ../rx-parser-test
 
-SRCS := test_eapol.c test_tcp.c
+SRCS := test_eapol.c test_tcp.c test_mic.c
 HDRS := t.h $(INC)/rtw_rx_body.h
 OUT ?= rxbody_test
 
@@ -42,6 +42,10 @@ $(OUT): main.c $(SRCS) $(HDRS)
 #
 # rtw_st_ctl_rx() reads the IP and TCP headers of a received frame for the
 # session tracker only where rtw_rx_ipv4_tcp_off() found them.
+#
+# recvframe_chkmic() takes the length the MIC covers from
+# rtw_rx_tkip_mic_body() over the frame's own length, and drops the frame
+# when it is too short, before it reads anything of the body.
 wiring: $(CORE)/rtw_wlan_util.c $(CORE)/rtw_recv.c $(CORE)/rtw_sta_mgt.c
 	@awk '/^void parsing_eapol_packet\(/ { p = 1 } \
 	     p && /^\tswitch \(rtw_eapol_kind\(key_payload, len\)\) \{$$/ { s = 1 } \
@@ -65,6 +69,17 @@ wiring: $(CORE)/rtw_wlan_util.c $(CORE)/rtw_recv.c $(CORE)/rtw_sta_mgt.c
 	     p && /^}/ { exit } \
 	     END { exit !(ok && !bad) }' $(CORE)/rtw_sta_mgt.c || \
 		{ echo "wiring: rtw_st_ctl_rx() reads the TCP header without rtw_rx_ipv4_tcp_off()"; exit 1; }
+	@awk '/^sint recvframe_chkmic\(_adapter \*adapter,  union recv_frame \*precvframe\)$$/ { p = 1 } \
+	     p && /^\t\t\tif \(!rtw_rx_tkip_mic_body\(precvframe->u\.hdr\.len, prxattrib->hdrlen, prxattrib->iv_len,$$/ { c = 1; next } \
+	     p && c == 1 { c = /^\t\t\t\t\t\t  prxattrib->icv_len, &datalen\)\) \{$$/ ? 2 : 0; next } \
+	     p && c == 2 { c = /^\t\t\t\trtw_rx_drop\(/ ? 3 : 0; next } \
+	     p && c == 3 { c = /^\t\t\t\tres = _FAIL;$$/ ? 4 : 0; next } \
+	     p && c == 4 { if (/^\t\t\t\tgoto exit;$$/) ok = 1; c = 0 } \
+	     p && /datalen = / { bad = 1 } \
+	     p && /payload = / && !ok { bad = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !(ok && !bad) }' $(CORE)/rtw_recv.c || \
+		{ echo "wiring: recvframe_chkmic() does not take the MIC's length from rtw_rx_tkip_mic_body() and drop a short frame first"; exit 1; }
 
 mutants:
 	sh ./mutants.sh

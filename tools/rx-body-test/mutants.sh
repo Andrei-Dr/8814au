@@ -103,6 +103,17 @@ mutant "site: the session tracker reads TCP behind an IP header it did not check
 mutant "site: the session tracker reads a frame that is no TCP" $S \
 	's/\tif \(!tcp_off \|\| rtw_st_ctl_chk_reg_s_proto/\tif (rtw_st_ctl_chk_reg_s_proto/'
 
+mutant "mic: no length check" $B \
+	's/\tif \(len < hdrlen \+ iv_len \+ icv_len \+ RTW_BODY_TKIP_MIC_LEN\)\n\t\treturn 0;\n//'
+mutant "mic: the MIC not counted in the length check" $B \
+	's/if \(len < hdrlen \+ iv_len \+ icv_len \+ RTW_BODY_TKIP_MIC_LEN\)/if (len < hdrlen + iv_len + icv_len)/'
+mutant "mic: the ICV counted in what the MIC covers" $B \
+	's/\*data_len = len - hdrlen - iv_len - icv_len - RTW_BODY_TKIP_MIC_LEN;/*data_len = len - hdrlen - iv_len - RTW_BODY_TKIP_MIC_LEN;/'
+mutant "site: the MIC check goes on with a frame too short for it" $R \
+	's/(\t\t\t\trtw_rx_drop\(&adapter->recvpriv, RTW_RX_DROP_DATA_SHORT\);\n\t\t\t\tres = _FAIL;\n)\t\t\t\tgoto exit;\n/$1/'
+mutant "site: the MIC length taken from a length the frame does not have" $R \
+	's/rtw_rx_tkip_mic_body\(precvframe->u\.hdr\.len, /rtw_rx_tkip_mic_body(precvframe->u.hdr.len + 8, /'
+
 echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"
 [ "$fail" -eq 0 ]
