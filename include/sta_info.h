@@ -788,6 +788,7 @@ __inline static u32 wifi_mac_hash(const u8 *mac)
 
 extern u32	_rtw_init_sta_priv(struct sta_priv *pstapriv);
 void rtw_sta_session_restart(_adapter *padapter, struct sta_info *psta);
+void rtw_sta_pairwise_key_forget(_adapter *padapter, struct sta_info *psta);
 struct sta_info *rtw_get_stainfo_session(struct sta_priv *pstapriv, const u8 *hwaddr, u32 *session);
 bool rtw_sta_session_is_locked(struct sta_priv *pstapriv, struct sta_info *psta, u32 session);
 bool rtw_sta_port_open(struct sta_priv *pstapriv, struct sta_info *psta, u32 session, bool open, const u32 *cipher);

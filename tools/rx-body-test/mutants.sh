@@ -20,7 +20,7 @@ fail=0 total=0
 
 # every header the tests include and every source file "make wiring" reads
 scratch() {
-	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtw_rx_body.h "$inc"/rtw_sta_session.h "$inc"/rtw_rx_frame.h "$inc"/rtw_rx_defrag.h "$inc"/rtw_rx_pn.h "$core"/rtw_wlan_util.c "$core"/rtw_recv.c "$core"/rtw_sta_mgt.c "$tmp"/ || exit 2
+	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtw_rx_body.h "$inc"/rtw_sta_session.h "$inc"/rtw_rx_frame.h "$inc"/rtw_rx_defrag.h "$inc"/rtw_rx_pn.h "$core"/rtw_wlan_util.c "$core"/rtw_recv.c "$core"/rtw_sta_mgt.c "$core"/rtw_mlme.c "$tmp"/ || exit 2
 }
 # a removed rule may leave a variable unused: warnings are not the point here
 passes() {
@@ -150,7 +150,9 @@ mutant "mic: a failure reported under a group key index not in use" $B \
 mutant "site: the MIC checked with the station looked up again by address" $R \
 	's/\t\tstainfo = precvframe->u\.hdr\.psta;\n/\t\tstainfo = rtw_get_stainfo(&adapter->stapriv, &prxattrib->ta[0]);\n/'
 mutant "site: the session read before the MIC key is" $R \
-	's/\t\tsmp_rmb\(\);\n//'
+	's/\t\tsmp_rmb\(\);\n(\t\t\/\*\n\t\t \* A group key index)/$1/'
+mutant "site: the MIC key read before the session recorded at the bind" $R \
+	's/(\t\t\/\* the key read after the session recorded at the bind: [^\n]*\n)\t\tsmp_rmb\(\);\n/$1/'
 mutant "site: the session compared with itself, not with the one validated in" $R \
 	's/READ_ONCE\(stainfo->session\),\n([ \t]+)precvframe->u\.hdr\.sta_session,/READ_ONCE(stainfo->session),\n$1READ_ONCE(stainfo->session),/'
 mutant "site: every wrong MIC reported" $R \
@@ -167,6 +169,34 @@ mutant "site: a wrong MIC not counted" $R \
 	's/(\t\t\tRTW_INFO\(" mic error :prxattrib->bdecrypted=%d\\n", prxattrib->bdecrypted\);\n)\t\t\trtw_rx_drop\([^\n]*\n/$1/'
 mutant "site: a group frame without its key not counted" $R \
 	's/(\t\t\tif \(!rtw_group_key_slot_ready\(psecuritypriv, prxattrib->key_index\)\) \{\n)\t\t\t\trtw_rx_drop\([^\n]*\n/$1/'
+
+M=rtw_mlme.c
+mutant "join: the pairwise key zeroed with the session live" $S \
+	's/\tif \(ended\)\n\t\tWRITE_ONCE\(psta->session, rtw_sta_session_end\(psta->session\)\);\n//'
+mutant "join: the session moved on in one step before the zeroing" $S \
+	's/WRITE_ONCE\(psta->session, rtw_sta_session_end\(psta->session\)\);/WRITE_ONCE(psta->session, rtw_sta_session_begin(psta->session));/'
+mutant "join: the end not ordered before the zeroing" $S \
+	's/(\t\/\* the end before the first byte zeroed \*\/\n)\tsmp_wmb\(\);\n/$1/'
+mutant "join: the zeroing not ordered before the begin" $S \
+	's/(\t\/\* the last byte zeroed before the new session \*\/\n)\tsmp_wmb\(\);\n/$1/'
+mutant "join: a key byte zeroed after the session began" $S \
+	's/\t(_rtw_memset\(&psta->dot11tkiprxmickey, 0, sizeof\(psta->dot11tkiprxmickey\)\);)\n(.*?WRITE_ONCE\(psta->session, rtw_sta_session_begin\(psta->session\)\);\n)/$2\t$1\n/s'
+mutant "join: the session begun for an entry given back meanwhile" $S \
+	's/\n\t    && rtw_get_stainfo_locked\(pstapriv, psta->cmn\.mac_addr\) == psta\)/)/'
+mutant "join: a session begun that the call did not end" $S \
+	's/if \(ended && !rtw_sta_session_live\(psta->session\)/if (!rtw_sta_session_live(psta->session)/'
+mutant "join: the key zeroed with the port left open" $S \
+	's/(\tspin_lock\(&psta->sta_xmitpriv\.tx_key_lock\);\n)\tpsta->ieee8021x_blocked = _TRUE;\n/$1/'
+mutant "join: the port closed outside tx_key_lock" $S \
+	's/(\tspin_lock\(&psta->sta_xmitpriv\.tx_key_lock\);\n)(\tpsta->ieee8021x_blocked = _TRUE;\n)/$2$1/'
+mutant "join: the TX key zeroed outside tx_key_lock" $S \
+	's/(\t_rtw_memset\(&psta->dot118021x_UncstKey, [^\n]*\n\t_rtw_memset\(&psta->dot11tkiptxmickey, [^\n]*\n)(\tspin_unlock\(&psta->sta_xmitpriv\.tx_key_lock\);\n)/$2$1/'
+mutant "join: the TX key zeroed with the RX key, after the locks" $S \
+	's/(\t_rtw_memset\(&psta->dot118021x_UncstKey, [^\n]*\n)(.*?)(\t_rtw_memset\(&psta->dot11tkiprxmickey, )/$2$1$3/s'
+mutant "join: the join zeroes the pairwise key in a live session" $M \
+	's/\n\t\t\trtw_sta_pairwise_key_forget\(padapter, psta\);\n/\n\t\t\t_rtw_memset(\&psta->rx_key, 0, sizeof(psta->rx_key));\n/'
+mutant "join: the fast transition zeroes the pairwise key in a live session" $M \
+	's/\n\t\trtw_sta_pairwise_key_forget\(padapter, psta\);\n/\n\t\t_rtw_memset(\&psta->dot11tkiprxmickey, 0, sizeof(union Keytype));\n/'
 
 mutant "llc: no length check" $B \
 	's/\tif \(len < body_off \+ RTW_BODY_SNAP_LEN \+ 2\)\n\t\treturn RTW_RX_LLC_SHORT;\n//'

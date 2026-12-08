@@ -18,7 +18,13 @@
 #   or reports it only by rtw_rx_tkip_mic_verdict() over the session
 #   validate_recv_data_frame() recorded, after the last read of the MIC key;
 #   it counts every frame it refuses, once, under its reason, and its caller
-#   (recvframe_chk_defrag()) does not count them again;
+#   (recvframe_chk_defrag()) does not count them again. It asks whether a
+#   unicast frame's pairwise key is in place, with the MIC key;
+# - a join that keeps a station's entry zeroes its pairwise key only through
+#   rtw_sta_pairwise_key_forget(), which closes the station's 802.1X port
+#   with the TX key zeroed in one hold of its tx_key_lock, and ends the
+#   station's session before the first byte of the RX key and begins it
+#   after the last (core/rtw_mlme.c is read by line for the calls);
 # - wlanhdr_to_ethhdr() asks rtw_rx_llc_kind() about the body behind the
 #   header, IV and mesh control, once the ICV is off, drops what it refuses,
 #   and strips the LLC/SNAP header exactly when the rule says so;
@@ -26,7 +32,7 @@
 #   from rtw_rx_mgmt_prot_body() over the frame's own length and subtype, and
 #   drops a frame it refuses before it reads the key index or decrypts.
 #
-# usage: awk -f sites_lib.awk -f body_sites.awk core/rtw_wlan_util.c core/rtw_recv.c core/rtw_sta_mgt.c
+# usage: awk -f sites_lib.awk -f body_sites.awk core/rtw_wlan_util.c core/rtw_recv.c core/rtw_sta_mgt.c core/rtw_mlme.c
 BEGIN {
 	want["parsing_eapol_packet"] = 1
 	want["rtw_recv_indicatepkt_check"] = 1
@@ -36,7 +42,14 @@ BEGIN {
 	want["validate_mgmt_protect"] = 1
 	want["validate_recv_data_frame"] = 1
 	want["recvframe_chk_defrag"] = 1
+	want["rtw_sta_pairwise_key_forget"] = 1
 }
+
+# rtw_mlme.c is read by line (its join has #ifdef branches that each open a
+# brace): a join zeroes a station's pairwise key only through
+# rtw_sta_pairwise_key_forget(), and no file read here zeroes it elsewhere
+FILENAME ~ /rtw_mlme\.c$/ && /rtw_sta_pairwise_key_forget\(padapter, psta\);/ { forget_calls++ }
+/_rtw_memset\(.*(&psta->rx_key|dot118021x_UncstKey|dot11tkiprxmickey|dot11tkiptxmickey)/ { key_zero[FILENAME]++ }
 
 END {
 	for (f in want)
@@ -74,7 +87,7 @@ END {
 	p = pos_tok(b, "payload=", 1)
 	if (!ok || assigns(b, "datalen") || (p && p < ok))
 		fail("recvframe_chkmic() does not take the MIC's length from rtw_rx_tkip_mic_body() and drop a short frame first")
-	l = pos_tok(b, "stainfo=precvframe->u.hdr.psta;if(stainfo==NULL){rtw_rx_drop(&adapter->recvpriv,RTW_RX_DROP_ASSOC_END);res=_FAIL;goto exit;}", 1)
+	l = pos_tok(b, "stainfo=precvframe->u.hdr.psta;if(stainfo==NULL){rtw_rx_drop(&adapter->recvpriv,RTW_RX_DROP_ASSOC_END);res=_FAIL;goto exit;}smp_rmb();", 1)
 	if (!l || assigns(b, "stainfo") != 1 || b ~ /rtw_get_stainfo/ || l > pos_tok(b, "mickey=", 1))
 		fail("recvframe_chkmic() does not check a TKIP frame with the station it was validated with, or takes one without")
 	c = pos_tok(b, "rtw_seccalctkipmic(mickey,", 1)
@@ -104,6 +117,22 @@ END {
 	if (!pos_tok(b, "precv_frame->u.hdr.psta=psta;precv_frame->u.hdr.sta_session=READ_ONCE(psta->session);", 1) \
 	    || count(b, "sta_session=") != 1)
 		fail("validate_recv_data_frame() does not record the session of the station it binds a frame to")
+
+	# a join that keeps the entry zeroes its pairwise key with the session ended, and begins it after
+	b = body["rtw_sta_pairwise_key_forget"]
+	e = pos_tok(b, "_enter_critical_bh(&pstapriv->sta_hash_lock,&irqL);ended=rtw_sta_session_live(psta->session);if(ended)WRITE_ONCE(psta->session,rtw_sta_session_end(psta->session));", 1)
+	# and closes the port with the TX key zeroed in one hold of tx_key_lock, inside sta_hash_lock
+	t = e ? pos_tok(b, "spin_lock(&psta->sta_xmitpriv.tx_key_lock);psta->ieee8021x_blocked=_TRUE;_rtw_memset(&psta->dot118021x_UncstKey,0,sizeof(psta->dot118021x_UncstKey));_rtw_memset(&psta->dot11tkiptxmickey,0,sizeof(psta->dot11tkiptxmickey));spin_unlock(&psta->sta_xmitpriv.tx_key_lock);_exit_critical_bh(&pstapriv->sta_hash_lock,&irqL);smp_wmb();", e) : 0
+	z = t ? pos_tok(b, "smp_wmb();_rtw_memset(&psta->rx_key,0,sizeof(psta->rx_key));_rtw_memset(&psta->dot11tkiprxmickey,0,sizeof(psta->dot11tkiprxmickey));smp_wmb();", t) : 0
+	g = z ? pos_tok(b, "smp_wmb();_enter_critical_bh(&pstapriv->sta_hash_lock,&irqL);if(ended&&!rtw_sta_session_live(psta->session)&&rtw_get_stainfo_locked(pstapriv,psta->cmn.mac_addr)==psta)WRITE_ONCE(psta->session,rtw_sta_session_begin(psta->session));_exit_critical_bh(&pstapriv->sta_hash_lock,&irqL);", z + 1) : 0
+	if (!g || count(b, "_rtw_memset(") != 4 || count(b, "WRITE_ONCE(") != 3 || assigns(b, "ended") != 1 \
+	    || count(b, "_exit_critical_bh(") != 2 || count(b, "tx_key_lock") != 2)
+		fail("rtw_sta_pairwise_key_forget() does not close the port with the TX key zeroed under tx_key_lock, and zero the RX key with the session ended, beginning it again only after")
+	for (f in key_zero)
+		if (f !~ /rtw_sta_mgt\.c$/ || key_zero[f] != 4)
+			fail(f ": a station's pairwise key is zeroed outside rtw_sta_pairwise_key_forget()")
+	if (forget_calls != 2)
+		fail("the join and the fast transition do not zero the pairwise key through rtw_sta_pairwise_key_forget()")
 
 	b = body["wlanhdr_to_ethhdr"]
 	t = pos_tok(b, "recvframe_pull_tail(precvframe,pattrib->icv_len);", 1)

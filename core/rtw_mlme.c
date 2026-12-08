@@ -2079,10 +2079,8 @@ static struct sta_info *rtw_joinbss_update_stainfo(_adapter *padapter, struct wl
 			rtw_tx_key_leave_hw(psta);
 			rtw_rx_defrag_flush(padapter, psta);
 			rtw_free_uc_swdec_pending_queue(padapter);
-			/* no key in place before its bytes go (rx_key.sw_key): rtw_rx_pairwise_key_kept() */
-			WRITE_ONCE(psta->rx_key.installed, 0);
-			smp_wmb();
-			_rtw_memset(&psta->rx_key, 0, sizeof(psta->rx_key));
+			/* the port closed with the key zeroed, under the locks a frame is bound and its session ends under */
+			rtw_sta_pairwise_key_forget(padapter, psta);
 			_rtw_memset(padapter->securitypriv.grp_rx_key, 0, sizeof(padapter->securitypriv.grp_rx_key));
 
 			ie = rtw_get_ie(pnetwork->network.IEs + _BEACON_IE_OFFSET_, WLAN_EID_RSN
@@ -2095,20 +2093,13 @@ static struct sta_info *rtw_joinbss_update_stainfo(_adapter *padapter, struct wl
 			}
 
 			/*
-			 * The port, the cipher and the key bytes in one hold of
-			 * tx_key_lock, the lock a frame's port and key are read
-			 * under (update_attrib_sec_info()): a frame is bound to
-			 * the entry as the last association left it, or refused
-			 * at the shut port, never to the open port with the
-			 * zeroes.
+			 * The cipher under tx_key_lock, the lock a frame's cipher and
+			 * port are read under (update_attrib_sec_info()). The port is
+			 * shut by now, with the key zeroed, in one hold of that lock
+			 * (rtw_sta_pairwise_key_forget() above).
 			 */
 			spin_lock_irqsave(&psta->sta_xmitpriv.tx_key_lock, flags);
-			psta->ieee8021x_blocked = _TRUE;
 			psta->dot118021XPrivacy = padapter->securitypriv.dot11PrivacyAlgrthm;
-
-			_rtw_memset((u8 *)&psta->dot118021x_UncstKey, 0, sizeof(union Keytype));
-			_rtw_memset((u8 *)&psta->dot11tkiprxmickey, 0, sizeof(union Keytype));
-			_rtw_memset((u8 *)&psta->dot11tkiptxmickey, 0, sizeof(union Keytype));
 			spin_unlock_irqrestore(&psta->sta_xmitpriv.tx_key_lock, flags);
 		}
 
@@ -2751,20 +2742,18 @@ void rtw_ft_update_stainfo(_adapter *padapter, WLAN_BSSID_EX *pnetwork)
 		/* a new association: no key of the last one is in place, nor its replay state */
 		rtw_rx_defrag_flush(padapter, psta);
 		rtw_free_uc_swdec_pending_queue(padapter);
-		/* no key in place before its bytes go (rx_key.sw_key): rtw_rx_pairwise_key_kept() */
-		WRITE_ONCE(psta->rx_key.installed, 0);
-		smp_wmb();
-		_rtw_memset(&psta->rx_key, 0, sizeof(psta->rx_key));
+		/* the port closed with the key zeroed, under the locks a frame is bound and its session ends under */
+		rtw_sta_pairwise_key_forget(padapter, psta);
 		_rtw_memset(padapter->securitypriv.grp_rx_key, 0, sizeof(padapter->securitypriv.grp_rx_key));
 
-		/* in one hold of tx_key_lock: see rtw_joinbss_update_stainfo() */
+		/*
+		 * The cipher under tx_key_lock, the lock a frame's cipher and
+		 * port are read under (update_attrib_sec_info()). The port is
+		 * shut by now, with the key zeroed, in one hold of that lock
+		 * (rtw_sta_pairwise_key_forget() above).
+		 */
 		spin_lock_irqsave(&psta->sta_xmitpriv.tx_key_lock, flags);
-		psta->ieee8021x_blocked = _TRUE;
 		psta->dot118021XPrivacy = padapter->securitypriv.dot11PrivacyAlgrthm;
-
-		_rtw_memset((u8 *)&psta->dot118021x_UncstKey, 0, sizeof(union Keytype));
-		_rtw_memset((u8 *)&psta->dot11tkiprxmickey, 0, sizeof(union Keytype));
-		_rtw_memset((u8 *)&psta->dot11tkiptxmickey, 0, sizeof(union Keytype));
 		spin_unlock_irqrestore(&psta->sta_xmitpriv.tx_key_lock, flags);
 	}
 

@@ -168,8 +168,9 @@ enum rtw_rx_mic_verdict {
  * is dropped whatever its MIC says, and its MIC failure, which would count
  * toward TKIP countermeasures (two in 60 s close the link), is never
  * reported. The session moves before the entry is zeroed or handed out
- * again, so a read of the key that saw either is followed by a read of the
- * session that sees it moved.
+ * again, and a join that keeps the entry ends it while it zeroes the
+ * pairwise key (rtw_sta_pairwise_key_forget()), so a read of the key that
+ * saw either is followed by a read of the session that sees it moved.
  */
 static inline enum rtw_rx_mic_verdict rtw_rx_tkip_mic_verdict(int mic_ok, u32 now, u32 then, int keyed,
 							      int decrypted, int key_current)

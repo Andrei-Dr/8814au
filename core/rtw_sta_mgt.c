@@ -685,6 +685,67 @@ void rtw_sta_session_restart(_adapter *padapter, struct sta_info *psta)
 }
 
 /*
+ * A join that keeps the station's entry starts it with no pairwise key and
+ * its 802.1X port closed (rtw_joinbss_update_stainfo(),
+ * rtw_ft_update_stainfo()), until the handshake hands the new key over and
+ * opens the port again.
+ *
+ * TX: the port is closed and the key and the TX MIC key are zeroed in one
+ * hold of the station's tx_key_lock, the lock under which a data frame's
+ * port is decided and its key copied (update_attrib_sec_info()). A frame is
+ * bound with the port open and the whole key of before, or not at all. The
+ * lock is taken inside sta_hash_lock, as rtw_sta_port_open() takes it.
+ *
+ * RX: the RX key state and the RX MIC key are zeroed outside both locks. The
+ * RX walk is not kept out (the join runs under a spinlock, and the walk hold
+ * sleeps), so a frame can be decrypted, or have its MIC computed, while
+ * these bytes change. Its station's session ends, in the same hold of
+ * sta_hash_lock as the TX step, before the first of them is zeroed, and
+ * begins again after the last: a frame bound to the station before or
+ * during the zeroing finds its session moved once its key is read
+ * (rtw_rx_pairwise_verdict(), rtw_rx_tkip_mic_verdict()), and a frame bound
+ * after it reads the zeroed state, no key in place. The writes pair with
+ * the reads of decryption and of recvframe_chkmic(): key bytes, smp_rmb(),
+ * session; and session at the bind, smp_rmb(), key bytes.
+ *
+ * The session begins again only if this call ended it and the entry is
+ * still hashed with it ended: an entry given back in between stays free.
+ */
+void rtw_sta_pairwise_key_forget(_adapter *padapter, struct sta_info *psta)
+{
+	struct sta_priv *pstapriv = &padapter->stapriv;
+	_irqL irqL;
+	bool ended;
+
+	_enter_critical_bh(&pstapriv->sta_hash_lock, &irqL);
+	ended = rtw_sta_session_live(psta->session);
+	if (ended)
+		WRITE_ONCE(psta->session, rtw_sta_session_end(psta->session));
+	spin_lock(&psta->sta_xmitpriv.tx_key_lock);
+	psta->ieee8021x_blocked = _TRUE;
+	_rtw_memset(&psta->dot118021x_UncstKey, 0, sizeof(psta->dot118021x_UncstKey));
+	_rtw_memset(&psta->dot11tkiptxmickey, 0, sizeof(psta->dot11tkiptxmickey));
+	spin_unlock(&psta->sta_xmitpriv.tx_key_lock);
+	_exit_critical_bh(&pstapriv->sta_hash_lock, &irqL);
+	/* the end before the first byte zeroed */
+	smp_wmb();
+
+	/* no key in place before its bytes go (rx_key.sw_key): rtw_rx_pairwise_key_kept() */
+	WRITE_ONCE(psta->rx_key.installed, 0);
+	smp_wmb();
+	_rtw_memset(&psta->rx_key, 0, sizeof(psta->rx_key));
+	_rtw_memset(&psta->dot11tkiprxmickey, 0, sizeof(psta->dot11tkiprxmickey));
+
+	/* the last byte zeroed before the new session */
+	smp_wmb();
+	_enter_critical_bh(&pstapriv->sta_hash_lock, &irqL);
+	if (ended && !rtw_sta_session_live(psta->session)
+	    && rtw_get_stainfo_locked(pstapriv, psta->cmn.mac_addr) == psta)
+		WRITE_ONCE(psta->session, rtw_sta_session_begin(psta->session));
+	_exit_critical_bh(&pstapriv->sta_hash_lock, &irqL);
+}
+
+/*
  * rtw_get_stainfo() for a caller that will sleep, or otherwise let go of the
  * moment, before it acts on the station: the session the station has at the
  * lookup comes with it, read under the same hold of sta_hash_lock. Later

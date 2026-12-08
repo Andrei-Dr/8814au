@@ -612,6 +612,8 @@ sint recvframe_chkmic(_adapter *adapter,  union recv_frame *precvframe)
 			res = _FAIL;
 			goto exit;
 		}
+		/* the key read after the session recorded at the bind: rtw_sta_pairwise_key_forget() */
+		smp_rmb();
 
 		if (IS_MCAST(prxattrib->ra)) {
 			mickey = &psecuritypriv->dot118021XGrprxmickey[prxattrib->key_index].skey[0];

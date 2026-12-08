@@ -124,11 +124,127 @@ static void test_mic_verdict(void)
 	      "a frame taken by a MIC computed with a pairwise key that is not in place");
 }
 
+/*
+ * A station associates again in place, and the join zeroes its pairwise key
+ * while frames go on (rtw_sta_pairwise_key_forget(), core/rtw_sta_mgt.c).
+ * The join is a list of steps on the entry: its session, the TKIP MIC key
+ * (8 bytes) and whether a key is in place. recvframe_chkmic() records the
+ * session at the bind, reads whether the key is in place, then the MIC key,
+ * then the session again (in that order: the barriers on both sides make
+ * every interleaving of the steps one of these). Every interleaving is run,
+ * for each order the zeroing can write the 9 bytes in.
+ *
+ * A frame the AP sent under the key before (the MAC can still decrypt it
+ * with the key it holds) must be taken only in the association it was sent
+ * in; a frame whose MIC was computed with a key of zeroes must never be
+ * taken; and a MIC failure is reported only when the MIC was computed with
+ * the whole key of the association the frame was bound to.
+ */
+enum { J_END, J_BEGIN, J_RESTART, J_ZERO };	/* J_ZERO + i: byte i (8: the key in place) */
+
+struct rejoin {
+	u32 session;
+	u8 mic[8];
+	u8 keyed;
+};
+
+static void rejoin_step(struct rejoin *e, int step)
+{
+	if (step == J_END)
+		e->session = rtw_sta_session_end(e->session);
+	else if (step == J_BEGIN)
+		e->session = rtw_sta_session_begin(e->session);
+	else if (step == J_RESTART)
+		e->session = rtw_sta_session_begin(e->session);	/* a live session moves on in one step */
+	else if (step - J_ZERO < 8)
+		e->mic[step - J_ZERO] = 0;
+	else
+		e->keyed = 0;
+}
+
+/* the state after the first n steps of the join */
+static struct rejoin rejoin_at(const int *steps, int n)
+{
+	struct rejoin e = { 3, { 0xa1, 0xa2, 0xa3, 0xa4, 0xa5, 0xa6, 0xa7, 0xa8 }, 1 };
+	int i;
+
+	for (i = 0; i < n; i++)
+		rejoin_step(&e, steps[i]);
+	return e;
+}
+
+/* how many interleavings of the join break the rules; 0 when none does */
+static unsigned long rejoin_bad(const int *steps, int n, int report, int ask_keyed)
+{
+	static const u8 sent[8] = { 0xa1, 0xa2, 0xa3, 0xa4, 0xa5, 0xa6, 0xa7, 0xa8 };
+	static const u8 zero[8];
+	unsigned long bad = 0;
+	int b, k, m, s, forged;
+
+	for (b = 0; b <= n; b++)
+		for (k = b; k <= n; k++)
+			for (m = k; m <= n; m++)
+				for (s = m; s <= n; s++)
+					for (forged = 0; forged < 2; forged++) {
+						u32 then = rejoin_at(steps, b).session;
+						int keyed = ask_keyed ? rejoin_at(steps, k).keyed : 1;
+						struct rejoin key = rejoin_at(steps, m);
+						u32 now = rejoin_at(steps, s).session;
+						int ok = !memcmp(key.mic, forged ? zero : sent, 8);
+						enum rtw_rx_mic_verdict v = rtw_rx_tkip_mic_verdict(ok, now, then, keyed, 1, 1);
+						/* a failure is real only against the whole key of the association the frame is in */
+						int wrong = (v == RTW_RX_MIC_REPORT && (memcmp(key.mic, sent, 8) || then != 3))
+							    || (v == RTW_RX_MIC_TAKE && (forged || then != 3));
+
+						if (report)
+							CHECK(!wrong, "bind, key in place, MIC key, session read after join steps %d, %d, %d, %d of %d, %s frame: verdict %d",
+							      b, k, m, s, n, forged ? "forged" : "sent", v);
+						bad += wrong;
+					}
+	return bad;
+}
+
+static void test_mic_rejoin(void)
+{
+	int steps[11], n, i, p, rev;
+
+	/* the join: the session ends, the 9 bytes are zeroed, the session begins */
+	for (p = 0; p < 9; p++)
+		for (rev = 0; rev < 2; rev++) {
+			n = 0;
+			steps[n++] = J_END;
+			for (i = 0; i < 8; i++) {
+				if (i == p)
+					steps[n++] = J_ZERO + 8;
+				steps[n++] = J_ZERO + (rev ? 7 - i : i);
+			}
+			if (p == 8)
+				steps[n++] = J_ZERO + 8;
+			steps[n++] = J_BEGIN;
+			rejoin_bad(steps, n, 1, 1);
+		}
+
+	/*
+	 * The model can fail. The join as it was, the session moved on before
+	 * the zeroing and nothing ended while it ran, breaks the rules; so does
+	 * the join of above for a MIC check that does not ask whether the key
+	 * is in place (a frame bound after the join, checked with zeroes).
+	 */
+	CHECK(rejoin_bad(steps, n, 0, 0) > 0, "a MIC check that ignores the key in place passes the rejoin model");
+	n = 0;
+	steps[n++] = J_RESTART;
+	for (i = 0; i < 8; i++)
+		steps[n++] = J_ZERO + i;
+	steps[n++] = J_ZERO + 8;
+	CHECK(rejoin_bad(steps, n, 0, 1) > 0, "a join that zeroes the key in a live session passes the rejoin model");
+}
+
 void test_mic(unsigned long iters, u64 seed)
 {
 	struct t_rng r = { seed ? seed ^ 0x3c1c : 0xd1b54a32d192ed03ULL };
 
 	test_mic_fixed();
 	test_mic_verdict();
+	test_mic_rejoin();
 	test_mic_random(iters, &r);
 }
