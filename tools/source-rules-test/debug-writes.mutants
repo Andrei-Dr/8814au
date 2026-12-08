@@ -1,0 +1,45 @@
+# debug writes
+
+mutant proc files writable by every user
+file os_dep/linux/rtw_proc.c
+perl s/entry = proc_create_data\(name,  S_IFREG \| S_IRUGO \| S_IWUSR, parent, fops, data\);/entry = proc_create_data(name,  S_IFREG | S_IRUGO | S_IWUGO, parent, fops, data);/
+
+mutant proc files created with mode 0666
+file os_dep/linux/rtw_proc.c
+perl s/entry = create_proc_entry\(name, S_IFREG \| S_IRUGO \| S_IWUSR, parent\);/entry = create_proc_entry(name, 0666, parent);/
+
+mutant string scanned out of a proc write without a width
+file os_dep/linux/rtw_proc.c
+perl s/sscanf\(c, "%31s", cmd\)/sscanf(c, "%s", cmd)/
+
+mutant string scanned out of a debug write without a width
+file core/rtw_debug.c
+perl s/(sscanf\([^;\n]*")%[0-9]+s/$1%s/
+
+mutant string scanned out of a private ioctl without a width
+file os_dep/linux/ioctl_linux.c
+perl s/(sscanf\([^;\n]*")%[0-9]+s/$1%s/
+
+mutant WoWLAN pattern ioctl copies any length
+file os_dep/linux/ioctl_linux.c
+perl s/\} else if \(wrqu->data\.length >= sizeof\(input\)\) \{/} else if (0) {/
+
+mutant WoWLAN pattern ioctl leaves its command unterminated
+file os_dep/linux/ioctl_linux.c
+perl s/\t*input\[wrqu->data\.length\] = '\\0';\n//
+
+mutant pathb_phase index used when none was scanned
+file core/rtw_debug.c
+perl s/if \(num != 1 \|\| \(tmp_idx < 0\) \|\| \(tmp_idx > 11\)\) \{/if ((tmp_idx < 0) || (tmp_idx > 11)) {/
+
+mutant kfree_bb_gain stores past its RF paths
+file os_dep/linux/rtw_proc.c
+perl s/while \(c != NULL && i < RF_PATH_MAX\) \{/while (c != NULL) {/
+
+mutant phydm cmd write fills its buffer to the last byte
+file os_dep/linux/rtw_proc.c
+perl s/(proc_set_phydm_cmd\(.*?)if \(count >= sizeof\(tmp\)\)/$1if (count > sizeof(tmp))/s
+
+mutant phydm cmd word copied whatever its length
+file hal/phydm/phydm_debug.c
+perl s/if \(strlen\(token\) < MAX_ARGV\)/if (1)/

@@ -1,0 +1,52 @@
+# Debug writes from user space: proc files and private ioctls. Each takes a
+# string of the length user space names into a fixed buffer; the scans and
+# copies out of it stay inside the buffers they fill.
+
+rule the driver's proc files are writable by root only
+in os_dep/linux/rtw_proc.c rtw_proc_create_entry
+count 2 S_IFREG \| S_IRUGO \| S_IWUSR, parent
+in os_dep/linux/rtw_proc.c
+never S_IWUGO|S_IWOTH|S_IWGRP|S_IRWXUGO|S_IALLUGO|, 0[0-7]?[0-7][2367][2367]
+
+rule a string scanned out of a debug write is cut to the buffer it goes into (every %s and %[ has a width)
+in core/efuse/rtw_efuse.c
+never sscanf\(.*%(s|\[)
+in core/rtw_debug.c
+never sscanf\(.*%(s|\[)
+in core/rtw_mp.c
+never sscanf\(.*%(s|\[)
+in core/rtw_rm.c
+never sscanf\(.*%(s|\[)
+in core/rtw_rson.c
+never sscanf\(.*%(s|\[)
+in hal/hal_com_phycfg.c
+never sscanf\(.*%(s|\[)
+in os_dep/linux/ioctl_linux.c
+never sscanf\(.*%(s|\[)
+in os_dep/linux/ioctl_mp.c
+never sscanf\(.*%(s|\[)
+in os_dep/linux/rtw_android.c
+never sscanf\(.*%(s|\[)
+in os_dep/linux/rtw_proc.c
+never sscanf\(.*%(s|\[)
+
+rule the WoWLAN pattern ioctl takes a command that fits its buffer, as a string
+in os_dep/linux/ioctl_linux.c rtw_wowlan_set_pattern
+need u8 input\[8 \+ 3 \* MAX_WKFM_PATTERN_SIZE \+ 120\];
+order \} else if \(wrqu->data\.length >= sizeof\(input\)\) \{ => copy_from_user\(input
+need input\[wrqu->data\.length\] = '\\0';
+
+rule the pathb_phase writer takes an index only when it scanned one, and only 0 to 11
+in core/rtw_debug.c proc_set_pathb_phase
+need if \(num != 1 \|\| \(tmp_idx < 0\) \|\| \(tmp_idx > 11\)\) \{
+
+rule the kfree_bb_gain writer stores one gain per RF path at most
+in os_dep/linux/rtw_proc.c proc_set_kfree_bb_gain
+need s8 bb_gain\[RF_PATH_MAX\];
+need while \(c != NULL && i < RF_PATH_MAX\) \{
+
+rule a write to the phydm cmd file keeps its terminator and each word inside the argument table
+in os_dep/linux/rtw_proc.c proc_set_phydm_cmd
+order if \(count >= sizeof\(tmp\)\) => if \(rtw_proc_write_str\(tmp, buffer, count\)\)
+in hal/phydm/phydm_debug.c phydm_cmd
+need if \(strlen\(token\) < MAX_ARGV\)
