@@ -62,14 +62,16 @@ key-sites:
 # wireless extensions that changes the mode from its own context does not
 # take an AP out of AP mode: the set-BSSID request refuses for an AP before
 # the mode change it makes for the BSS it found, as the set-SSID request
-# always did. No host test compiles these handlers.
+# always did. A mesh interface leaves its mode the same way
+# (rtw_set_802_11_infrastructure_mode() calls stop_ap_mode() for both), so
+# it is refused too. No host test compiles these handlers.
 mode-sites:
 	@awk '/^static int rtw_wx_set_wap\(/ { p = 1 } \
-	     p && /check_fwstate\(pmlmepriv, WIFI_AP_STATE\) == _TRUE/ { g = 1 } \
+	     p && /check_fwstate\(pmlmepriv, WIFI_AP_STATE [|] WIFI_MESH_STATE\) == _TRUE/ { g = 1 } \
 	     p && /rtw_set_802_11_infrastructure_mode\(/ { if (g) ok = 1; else bad = 1 } \
 	     p && /^}/ { exit } \
 	     END { exit !(ok && !bad) }' $(OSDEP)/ioctl_linux.c || \
-		{ echo "FAIL mode-sites: rtw_wx_set_wap() changes the mode of an interface that is an AP"; exit 1; }
+		{ echo "FAIL mode-sites: rtw_wx_set_wap() changes the mode of an interface that is an AP or a mesh point"; exit 1; }
 
 # Helpers of the tested headers that the tests can only check alone: the
 # module must call them where it matters. validate_recv_ctrl_frame() looks the

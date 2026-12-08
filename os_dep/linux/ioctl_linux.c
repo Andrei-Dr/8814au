@@ -1866,8 +1866,10 @@ static int rtw_wx_set_wap(struct net_device *dev,
 	 * the scan queue's spinlock held, and with stop_ap_mode() wiping the
 	 * key table beside the command thread, which is the one place that
 	 * writes it (the AP stop command; rtw_wx_set_mode() goes through it).
+	 * A mesh point is the same case: the mode change stops it through
+	 * stop_ap_mode() too.
 	 */
-	if (check_fwstate(pmlmepriv, WIFI_AP_STATE) == _TRUE) {
+	if (check_fwstate(pmlmepriv, WIFI_AP_STATE | WIFI_MESH_STATE) == _TRUE) {
 		ret = -1;
 		goto cancel_ps_deny;
 	}
