@@ -18,12 +18,12 @@ import argparse
 import hashlib
 import importlib
 import json
-import os
 import pkgutil
 import sys
 import time
 
-from .check import Ctx, Fail, Skip
+from .check import Ctx, Fail, RealFS, Skip
+from .kernel import adapter_ifname
 
 COLUMNS = ('op', 'case', 'verdict', 'detail', 'module_sha', 'srcversion', 'rtw_api', 'kernel', 'duration_ms')
 MODULE = 'sys/module/8814au'
@@ -76,24 +76,17 @@ def default_call():
     return rtl8814au.call
 
 
-def first_ifname(root):
-    net = os.path.join(root, 'sys/class/net')
-    for name in sorted(os.listdir(net)) if os.path.isdir(net) else ():
-        mod = os.path.join(net, name, 'device', 'driver', 'module')
-        if os.path.basename(os.path.realpath(mod)) == '8814au':
-            return name
-    return None
-
-
-def main(argv=None, call=None, root='/', modules=None, stdout=None, stderr=None, ops=False):
-    """`ops` is the catalog's method list; False loads it from the installed manifest."""
+def main(argv=None, call=None, root='/', modules=None, stdout=None, stderr=None, ops=False, fs=None):
+    """`ops` is the catalog's method list (False: from the installed manifest); `fs` the kernel's files
+    (default: the real ones under ROOT)."""
     out = stdout or sys.stdout
     err = stderr or sys.stderr
     try:
         a = parse_args(argv)
     except SystemExit as e:
         return 2 if e.code else 0
-    ident = Ctx(None, root, a)
+    fs = fs or RealFS(root)
+    ident = Ctx(None, fs, a)
 
     # step zero
     module_sha = a.module_sha
@@ -134,7 +127,7 @@ def main(argv=None, call=None, root='/', modules=None, stdout=None, stderr=None,
     if call is None:
         call = default_call()
     if not a.ifname:
-        a.ifname = first_ifname(root)
+        a.ifname = adapter_ifname(ident)
 
     common = {'module_sha': module_sha, 'srcversion': loaded,
               'rtw_api': ident.read(MODULE + '/parameters/rtw_api'),
@@ -144,7 +137,7 @@ def main(argv=None, call=None, root='/', modules=None, stdout=None, stderr=None,
         if only is not None and mod.OP not in only:
             continue
         for name, fn in case_functions(mod):
-            ctx = Ctx(call, root, a, mod.OP)
+            ctx = Ctx(call, fs, a, mod.OP)
             t0 = time.monotonic()
             try:
                 fn(ctx)

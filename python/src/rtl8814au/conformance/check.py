@@ -24,10 +24,41 @@ CAP_NET_ADMIN = 12
 CAP_NET_RAW = 13
 
 
-class Ctx:
-    def __init__(self, call, root, args, op=None):
-        self._call = call
+class RealFS:
+    """The kernel's files under ROOT ("/" on a rig; a scratch tree in tests). Paths are absolute."""
+
+    def __init__(self, root='/'):
         self.root = root
+
+    def _p(self, path):
+        return os.path.join(self.root, path.lstrip('/'))
+
+    def read(self, path):
+        try:
+            with open(self._p(path), encoding='utf-8', errors='replace') as f:
+                return f.read()
+        except (FileNotFoundError, NotADirectoryError):
+            return None
+
+    def realpath(self, path):
+        p = self._p(path)
+        if not os.path.lexists(p):
+            return None
+        r = os.path.realpath(p)
+        root = os.path.realpath(self.root)
+        return '/' + os.path.relpath(r, root) if root != '/' else r
+
+    def listdir(self, path):
+        try:
+            return sorted(os.listdir(self._p(path)))
+        except (FileNotFoundError, NotADirectoryError):
+            return None
+
+
+class Ctx:
+    def __init__(self, call, fs, args, op=None):
+        self._call = call
+        self.fs = fs
         self.args = args
         self.op = op
         self.ifname = getattr(args, 'ifname', None)
@@ -38,25 +69,20 @@ class Ctx:
         self._cleanups = []
 
     # -- the kernel's own files (the independent readback) --------------------
-    def path(self, rel):
-        return os.path.join(self.root, rel.lstrip('/'))
-
-    def read(self, rel, default=None):
+    def read(self, path, default=None):
         """The stripped text of a kernel file, or default when it does not exist."""
-        try:
-            with open(self.path(rel), encoding='utf-8', errors='replace') as f:
-                return f.read().strip()
-        except FileNotFoundError:
-            return default
+        v = self.fs.read('/' + path.lstrip('/'))
+        return default if v is None else v.strip()
 
-    def exists(self, rel):
-        return os.path.exists(self.path(rel))
+    def exists(self, path):
+        p = '/' + path.lstrip('/')
+        return self.fs.read(p) is not None or self.fs.listdir(p) is not None or self.fs.realpath(p) is not None
 
-    def listdir(self, rel):
-        try:
-            return sorted(os.listdir(self.path(rel)))
-        except FileNotFoundError:
-            return []
+    def listdir(self, path):
+        return self.fs.listdir('/' + path.lstrip('/')) or []
+
+    def realpath(self, path):
+        return self.fs.realpath('/' + path.lstrip('/'))
 
     def status_field(self, name):
         text = self.read('proc/self/status', '')
@@ -76,6 +102,17 @@ class Ctx:
         if not isinstance(env, dict) or env.get('ok') is not True:
             raise Fail('%s %s failed: %s' % (op, args or {}, _brief(env)))
         return env
+
+    def result(self, op, args=None):
+        return self.ok(op, args)['result']
+
+    def need_admin(self):
+        """Skip unless this process holds CAP_NET_ADMIN (the unprivileged pass checks `permission` instead)."""
+        self.require(self.cap_net_admin, 'needs CAP_NET_ADMIN (the unprivileged case checks the refusal)')
+
+    def need_iface(self):
+        self.require(self.ifname, 'no interface of an 8814au adapter (--ifname)')
+        return self.ifname
 
     def error(self, op, args, code):
         """The error envelope of a call that must fail with `code`; Fail otherwise."""
