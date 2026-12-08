@@ -13159,6 +13159,16 @@ int rtw_ioctl(struct net_device *dev, struct ifreq *rq, int cmd)
 	struct iwreq *wrq = (struct iwreq *)rq;
 	int ret = 0;
 
+	/*
+	 * Nothing here is for a caller without CAP_NET_ADMIN. The kernel
+	 * asks for no capability on SIOCDEVPRIVATE and SIOCDEVPRIVATE + 1:
+	 * where it still hands them to this function, the check is this one.
+	 * The other numbers are even-numbered wireless ioctls, which the
+	 * kernel has checked by the same rule.
+	 */
+	if (!capable(CAP_NET_ADMIN))
+		return -EPERM;
+
 	switch (cmd) {
 	case RTL_IOCTL_WPA_SUPPLICANT:
 		ret = wpa_supplicant_ioctl(dev, &wrq->u.data);

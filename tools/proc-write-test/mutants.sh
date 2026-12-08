@@ -21,10 +21,10 @@ only=${MUTANT_ONLY:-}
 
 scratch() {
 	rm -rf "$tmp" && mkdir -p "$tmp/t" "$tmp/src/core" "$tmp/src/os_dep/linux" "$tmp/src/include" || exit 2
-	cp Makefile main.c reject.c shim.h wow_test.c efuse_cmd_test.c p2p_set_test.c priv_gate_test.c "$tmp/t/" || exit 2
+	cp Makefile main.c reject.c shim.h wow_test.c efuse_cmd_test.c p2p_set_test.c priv_gate_test.c ioctl_entry_test.c "$tmp/t/" || exit 2
 	cp "$drv"/core/rtw_debug.c "$drv"/core/rtw_wlan_util.c "$tmp/src/core/" || exit 2
 	cp "$drv"/os_dep/linux/rtw_proc.c "$drv"/os_dep/linux/ioctl_linux.c "$tmp/src/os_dep/linux/" || exit 2
-	cp "$drv"/include/rtw_proc_write.h "$drv"/include/rtw_pwrctrl.h "$tmp/src/include/" || exit 2
+	cp "$drv"/include/rtw_proc_write.h "$drv"/include/rtw_pwrctrl.h "$drv"/include/ieee80211.h "$tmp/src/include/" || exit 2
 }
 # a removed rule may leave a variable unused: warnings are not the point here
 passes() {
@@ -144,6 +144,18 @@ mutant "private ioctl: the dispatch by name calls the handler itself" $L \
 	's/\terr = rtw_private_call\(dev, NULL, priv_args\[k\]\.cmd, &wdata, extra\);\n/\terr = rtw_private_impl[priv_args[k].cmd - SIOCIWFIRSTPRIV](dev, NULL, &wdata, extra);\n/'
 mutant "private ioctl: the kernel is given the handlers' table" $L \
 	's/\t\.private = rtw_private_handler,\n/\t.private = rtw_private_impl,\n/'
+
+# the capability check of the old-style ioctl entry
+mutant "ioctl entry: no capability asked for" $L \
+	's/\tif \(!capable\(CAP_NET_ADMIN\)\)\n\t\treturn -EPERM;\n\n(\tswitch \(cmd\) \{\n\tcase RTL_IOCTL_WPA_SUPPLICANT:\n)/$1/'
+mutant "ioctl entry: another capability asked for" $L \
+	's/\tif \(!capable\(CAP_NET_ADMIN\)\)\n(\t\treturn -EPERM;\n\n\tswitch \(cmd\) \{\n\tcase RTL_IOCTL_WPA_SUPPLICANT:\n)/\tif (!capable(CAP_NET_RAW))\n$1/'
+mutant "ioctl entry: the capability asked for ahead of the commands by name only" $L \
+	's/\tif \(!capable\(CAP_NET_ADMIN\)\)\n\t\treturn -EPERM;\n\n(\tswitch \(cmd\) \{\n\tcase RTL_IOCTL_WPA_SUPPLICANT:\n.*?\tcase SIOCDEVPRIVATE:\n)/$1\t\tif (!capable(CAP_NET_ADMIN))\n\t\t\treturn -EPERM;\n/s'
+mutant "ioctl entry: the capability asked for ahead of the Android commands only" $L \
+	's/\tif \(!capable\(CAP_NET_ADMIN\)\)\n\t\treturn -EPERM;\n\n(\tswitch \(cmd\) \{\n\tcase RTL_IOCTL_WPA_SUPPLICANT:\n.*?\tcase \(SIOCDEVPRIVATE\+1\):\n)/$1\t\tif (!capable(CAP_NET_ADMIN))\n\t\t\treturn -EPERM;\n/s'
+mutant "ioctl entry: the commands by name parsed from a second place" $L \
+	's/(\tcase SIOCSIWMODE:\n\t\tret = rtw_wx_set_mode\(dev, NULL, &wrq->u, NULL\);\n)/\tcase SIOCSIWMODE:\n\t\tret = rtw_ioctl_wext_private(dev, rq);\n/'
 
 echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"

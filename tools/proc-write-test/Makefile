@@ -46,6 +46,9 @@
 #                       driver's own dispatch by name, is refused without
 #                       CAP_NET_ADMIN before a handler runs; a number with no
 #                       handler has no entry; nothing else names the tables
+#                       and rtw_ioctl(), the old-style ioctl entry, cut out
+#                       of its source file: no number reaches anything
+#                       without CAP_NET_ADMIN
 #   make mutants       take one bound or rule at a time out of a scratch
 #                       copy of the handlers' source file; every such run
 #                       of make check must fail
@@ -66,10 +69,11 @@ CORE ?= ../../core
 OSDEP ?= ../../os_dep/linux
 
 PRIV := priv_gate_test
+ENTRY := ioctl_entry_test
 
-.PHONY: check reject sources privgate mutants clean
+.PHONY: check reject sources privgate ioctlentry mutants clean
 
-check: $(OUT) $(WOW) $(EFUSE) $(P2P) reject sources privgate
+check: $(OUT) $(WOW) $(EFUSE) $(P2P) reject sources privgate ioctlentry
 	./$(OUT)
 	./$(WOW)
 	./$(EFUSE)
@@ -244,6 +248,28 @@ priv_gate_extract.h: $(OSDEP)/ioctl_linux.c
 	          p && /^}/ { exit } END { print n + 0 }' $<); [ "$$n" = 1 ] || \
 		{ echo "priv_gate_extract.h: the dispatch of a private ioctl by name does not call rtw_private_call()"; rm -f $@; exit 1; }
 
+# The old-style ioctl entry, cut out of its source file whole. The kernel asks
+# for no capability on the two device-private numbers it serves, so the check
+# is its own, ahead of everything. The numbers the test goes by are checked
+# against the source, and the two things behind those numbers have no other
+# caller.
+ioctlentry: ioctl_entry_test.c rtw_ioctl_extract.h
+	@$(CC) $(CFLAGS) -o $(ENTRY) ioctl_entry_test.c && ./$(ENTRY)
+
+rtw_ioctl_extract.h: $(OSDEP)/ioctl_linux.c $(INC)/ieee80211.h
+	awk '/^int rtw_ioctl\(struct net_device \*dev, struct ifreq \*rq, int cmd\)$$/ { p = 1; sub(/^int/, "static int") } \
+	     p { print } p && /^}/ { exit }' $< > $@
+	@grep -q '^static int rtw_ioctl(' $@ && [ "$$(tail -1 $@)" = "}" ] || \
+		{ echo "rtw_ioctl_extract.h: rtw_ioctl() not found in $<"; rm -f $@; exit 1; }
+	@grep -Eq '^#define RTL_IOCTL_WPA_SUPPLICANT[[:space:]]+\(SIOCIWFIRSTPRIV\+30\)$$' $< && \
+	grep -Eq '^#define RTL_IOCTL_HOSTAPD \(SIOCIWFIRSTPRIV \+ 28\)$$' $(INC)/ieee80211.h || \
+		{ echo "rtw_ioctl_extract.h: the ioctl numbers of the test are not the source's"; rm -f $@; exit 1; }
+	@a=$$(grep -c 'rtw_android_priv_cmd(' $<); b=$$(grep -c 'rtw_ioctl_wext_private(dev, rq)' $<); \
+	c=$$(grep -c '_rtw_ioctl_wext_private(dev, &wrq_data)' $<); \
+	[ "$$a" = 1 ] && [ "$$b" = 1 ] && [ "$$c" = 2 ] || \
+		{ echo "rtw_ioctl_extract.h: the private commands by name or the Android commands have a caller besides rtw_ioctl() ($$a $$b $$c)"; \
+		  rm -f $@; exit 1; }
+
 # The control must compile and each misuse must not.
 reject: reject.c shim.h $(INC)/rtw_proc_write.h
 	@$(CC) $(CFLAGS) -fsyntax-only -DREJECT=0 reject.c || \
@@ -279,4 +305,4 @@ mutants:
 clean:
 	rm -rf $(OUT) $(OUT).dSYM $(WOW) $(WOW).dSYM wow_extract.h $(EFUSE) $(EFUSE).dSYM efuse_cmd_extract.h \
 		$(P2P) $(P2P).dSYM p2p_set_extract.h p2p_set_names.h tdls_names.h \
-		$(PRIV) $(PRIV).dSYM priv_gate_extract.h mutant.tmp
+		$(PRIV) $(PRIV).dSYM priv_gate_extract.h $(ENTRY) $(ENTRY).dSYM rtw_ioctl_extract.h mutant.tmp

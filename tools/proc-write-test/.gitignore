@@ -10,3 +10,5 @@ p2p_set_names.h
 tdls_names.h
 priv_gate_test
 priv_gate_extract.h
+ioctl_entry_test
+rtw_ioctl_extract.h
