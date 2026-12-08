@@ -1183,12 +1183,40 @@ static void test_sae_status_for_request(void)
 	}
 }
 
+/*
+ * rtw_sae_join_failed(): an SAE join ends on a status of its external
+ * authentication that is no success, while it is in the authentication
+ * stage, and on nothing else. No status both ends a join and associates it.
+ */
+static void test_sae_join_failed(void)
+{
+	static const u16 statuses[] = { 0, 1, 15, 53, 77, 255, 256, 0x8000, 0xffff };
+	unsigned int i, m;
+
+	CHECK(rtw_sae_join_failed(1, 1, 1, 1) == 1, "sae fail: a failure status in the authentication stage");
+	CHECK(rtw_sae_join_failed(4, 0x100, 0x80, 0x100) == 1, "sae fail: flags given as state bits, a status above 8 bits");
+
+	for (i = 0; i < sizeof(statuses) / sizeof(statuses[0]); i++) {
+		for (m = 0; m < 8; m++) {
+			int sae = m & 1, linking = (m >> 1) & 1, auth = (m >> 2) & 1;
+			int want = sae && linking && auth && statuses[i] != 0;
+
+			CHECK(!!rtw_sae_join_failed(sae, statuses[i], linking, auth) == want,
+			      "sae fail: sae %d status %u linking %d auth %d", sae, statuses[i], linking, auth);
+			CHECK(!(rtw_sae_join_failed(sae, statuses[i], linking, auth)
+				&& rtw_sae_assoc_due(sae, statuses[i], linking, auth)),
+			      "sae fail: status %u both ends and associates the join", statuses[i]);
+		}
+	}
+}
+
 void test_ie(unsigned long iters, u64 seed)
 {
 	struct t_rng r = { seed ? seed : 0x243f6a8885a308d3ULL };
 
 	test_sae_assoc_due();
 	test_sae_status_for_request();
+	test_sae_join_failed();
 	test_assoc_req_user_ies();
 	test_ie_fixed();
 	test_attr_fixed();

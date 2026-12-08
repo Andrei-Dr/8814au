@@ -76,6 +76,9 @@ key-sites:
 # names the BSS being joined (rtw_sae_status_for_request()), and keeps that
 # BSSID; rtw_cfg80211_sae_start_assoc() asks again on the command thread: the
 # late status of a join that timed out does not associate the next one.
+# A status that is no success ends the join (rtw_sae_join_failed()), on the
+# command thread and with that status as the result, instead of leaving it to
+# the join timer.
 # _issue_assocreq() puts the cached PMKID into its own copy of the RSN
 # element, one with room for the longest element, and sends that copy: the
 # elements of the join are read there and never written.
@@ -143,6 +146,24 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_mlme_ext.c br_sites.
 	     p && /^}/ { exit } \
 	     END { exit !ok }' $(CORE)/rtw_mlme_ext.c || \
 		{ echo "wiring: the status of an SAE external authentication moves the join without being matched to the BSS being joined, where it arrives or on the command thread, or a new request leaves an earlier status standing"; exit 1; }
+	@awk '/^void rtw_cfg80211_external_auth_status\(/ { p = 1 } \
+	     p && /psecuritypriv->extauth_status = params->status;/ { s = 1 } \
+	     p && /^\t\trtw_cfg80211_sae_fail_when_done\(padapter, params->status\);$$/ { if (s) ok = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !ok }' $(OSDEP)/ioctl_cfg80211.c && \
+	 awk '/^static void rtw_cfg80211_sae_fail_when_done\(/ { p = 1 } \
+	     p && /if \(!rtw_sae_join_failed\(/ { h = 1 } \
+	     p && /rtw_run_in_thread_cmd\(padapter, rtw_cfg80211_sae_end_join, padapter\)/ { if (h) ok = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !ok }' $(OSDEP)/ioctl_cfg80211.c && \
+	 awk '/^static void rtw_cfg80211_sae_end_join\(/ { p = 1 } \
+	     p && /if \(!rtw_sae_join_failed\(/ { h = 1 } \
+	     p && /\|\| !rtw_sae_status_for_request\(psecuritypriv->extauth_bssid, get_my_bssid\(&pmlmeinfo->network\)\)\)$$/ { if (h) h = 2 } \
+	     p && /^\tif \(report_join_res\(padapter, -1, status\) != _FAIL\)$$/ { if (h == 2) c = 1; next } \
+	     p && c == 1 { ok = /^\t\tpmlmeinfo->state = WIFI_FW_NULL_STATE;$$/; c = 2 } \
+	     p && /^}/ { exit } \
+	     END { exit !ok }' $(OSDEP)/ioctl_cfg80211.c || \
+		{ echo "wiring: a failure status of an SAE external authentication does not end the join by rtw_sae_join_failed(), on the command thread, for the BSS it was reported for"; exit 1; }
 	@awk '/^void _issue_assocreq\(/ { p = 1 } \
 	     p && /u8 rsne_buf\[2 \+ 255\];/ { b = 1 } \
 	     p && /rtw_rsn_sync_pmkid\(/ { n++; \

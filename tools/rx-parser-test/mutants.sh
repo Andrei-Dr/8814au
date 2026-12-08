@@ -619,6 +619,24 @@ mutant "SAE status: one for another BSS logged and taken" ioctl_cfg80211.c \
 	's/(, FUNC_NDEV_ARG\(dev\), params->status, MAC_ARG\(params->bssid\)\);\n)\t\t\treturn;\n/$1/'
 mutant "SAE status: the BSS it was reported for not kept" ioctl_cfg80211.c \
 	's/\t\t_rtw_memcpy\(psecuritypriv->extauth_bssid, params->bssid, ETH_ALEN\);\n//'
+mutant "SAE failure: a success status ends the join" $I \
+	's/return sae_join && status != 0 && linking && auth_stage;/return sae_join \&\& linking \&\& auth_stage;/'
+mutant "SAE failure: status compared in 8 bits" $I \
+	's/return sae_join && status != 0 && linking/return sae_join \&\& (u8)status != 0 \&\& linking/'
+mutant "SAE failure: the join ended outside the authentication stage" $I \
+	's/status != 0 && linking && auth_stage;/status != 0 \&\& linking;/'
+mutant "SAE failure: ended with no join running" $I \
+	's/status != 0 && linking && auth_stage;/status != 0 \&\& auth_stage;/'
+mutant "SAE failure: ended for a join that does not authenticate with SAE" $I \
+	's/return sae_join && status != 0/return status != 0/'
+mutant "SAE failure: the status left to the join timer" ioctl_cfg80211.c \
+	's/\t\trtw_cfg80211_sae_fail_when_done\(padapter, params->status\);\n//'
+mutant "SAE failure: the end not queued to the command thread" ioctl_cfg80211.c \
+	's/if \(rtw_run_in_thread_cmd\(padapter, rtw_cfg80211_sae_end_join, padapter\) != _SUCCESS\)\n[^\n]*\n/rtw_cfg80211_sae_end_join(padapter);\n/'
+mutant "SAE failure: ended for whatever join runs on the command thread" ioctl_cfg80211.c \
+	's/\n\t\t\|\| !rtw_sae_status_for_request\(psecuritypriv->extauth_bssid, get_my_bssid\(&pmlmeinfo->network\)\)\)\n\t\treturn;/)\n\t\treturn;/'
+mutant "SAE failure: the stage left though the result could not be queued" ioctl_cfg80211.c \
+	's/\tif \(report_join_res\(padapter, -1, status\) != _FAIL\)\n\t\tpmlmeinfo->state = WIFI_FW_NULL_STATE;/\tpmlmeinfo->state = WIFI_FW_NULL_STATE;\n\treport_join_res(padapter, -1, status);/'
 mutant "SAE status: one taken before a new request still stands after it" rtw_mlme_ext.c \
 	's/\t\t_rtw_memset\(padapter->securitypriv\.extauth_bssid, 0, ETH_ALEN\);\n//'
 mutant "SAE status: acted on for whatever join runs on the command thread" ioctl_cfg80211.c \

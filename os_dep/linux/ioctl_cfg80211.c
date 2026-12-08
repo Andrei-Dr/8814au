@@ -4958,6 +4958,54 @@ static void rtw_cfg80211_sae_assoc_when_done(_adapter *padapter)
 	}
 }
 
+/*
+ * The end of an SAE join whose external authentication user space reported
+ * failed, on the command thread, as its association is
+ * (rtw_cfg80211_sae_start_assoc()): the join ends with the reported status
+ * as its result, as one whose authentication the AP refused does, if it is
+ * still in the authentication stage and still the join to the BSS the
+ * status was reported for. If the result cannot be queued the stage stays,
+ * for the join timer to end (rtw_mlmeext_end_timed_out_join()).
+ */
+static void rtw_cfg80211_sae_end_join(void *ctx)
+{
+	_adapter *padapter = (_adapter *)ctx;
+	struct security_priv *psecuritypriv = &padapter->securitypriv;
+	struct mlme_ext_info *pmlmeinfo = &padapter->mlmeextpriv.mlmext_info;
+	u16 status = psecuritypriv->extauth_status;
+
+	if (!rtw_sae_join_failed(rtw_sec_chk_auth_type(padapter, NL80211_AUTHTYPE_SAE),
+			status,
+			check_fwstate(&padapter->mlmepriv, WIFI_UNDER_LINKING),
+			(pmlmeinfo->state & WIFI_FW_AUTH_STATE) != 0)
+		|| !rtw_sae_status_for_request(psecuritypriv->extauth_bssid, get_my_bssid(&pmlmeinfo->network)))
+		return;
+
+	RTW_PRINT("SAE: auth failed, status %u: end the join\n", status);
+	if (report_join_res(padapter, -1, status) != _FAIL)
+		pmlmeinfo->state = WIFI_FW_NULL_STATE;
+}
+
+/*
+ * A status that is no success ends the join (rtw_sae_join_failed()): queued
+ * to the command thread, where the stage is looked at again. status is the
+ * one user space reported just now: the stored one also reads as a failure
+ * once a success has been used.
+ */
+static void rtw_cfg80211_sae_fail_when_done(_adapter *padapter, u16 status)
+{
+	struct mlme_ext_info *pmlmeinfo = &padapter->mlmeextpriv.mlmext_info;
+
+	if (!rtw_sae_join_failed(rtw_sec_chk_auth_type(padapter, NL80211_AUTHTYPE_SAE),
+			status,
+			check_fwstate(&padapter->mlmepriv, WIFI_UNDER_LINKING),
+			(pmlmeinfo->state & WIFI_FW_AUTH_STATE) != 0))
+		return;
+
+	if (rtw_run_in_thread_cmd(padapter, rtw_cfg80211_sae_end_join, padapter) != _SUCCESS)
+		RTW_WARN(FUNC_ADPT_FMT" could not queue the end of the SAE join\n", FUNC_ADPT_ARG(padapter));
+}
+
 static int cfg80211_rtw_set_pmksa(struct wiphy *wiphy,
 				  struct net_device *ndev,
 				  struct cfg80211_pmksa *pmksa)
@@ -10745,6 +10793,7 @@ void rtw_cfg80211_external_auth_status(struct wiphy *wiphy, struct net_device *d
 		_rtw_memcpy(psecuritypriv->extauth_bssid, params->bssid, ETH_ALEN);
 		psecuritypriv->extauth_status = params->status;
 		rtw_cfg80211_sae_assoc_when_done(padapter);
+		rtw_cfg80211_sae_fail_when_done(padapter, params->status);
 	}
 }
 

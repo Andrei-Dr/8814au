@@ -523,6 +523,18 @@ static inline int rtw_sae_status_for_request(const u8 *status_bssid, const u8 *r
 }
 
 /*
+ * The other outcome: user space reports a status that is no success (a
+ * wrong password, a commit the AP refused). nl80211 has the driver end the
+ * connect then. The join is over at once, with that status as its result,
+ * and does not sit in its authentication stage until the join timer gives
+ * up on it. Same inputs as rtw_sae_assoc_due(); the two never both hold.
+ */
+static inline int rtw_sae_join_failed(int sae_join, u16 status, int linking, int auth_stage)
+{
+	return sae_join && status != 0 && linking && auth_stage;
+}
+
+/*
  * The elements of a connect request that go into the association request
  * as user space wrote them, because the driver builds none of their kind:
  * the RSN extension element (it announces SAE hash-to-element, and the AP
