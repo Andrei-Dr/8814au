@@ -137,6 +137,12 @@ class Runner(unittest.TestCase):
                                     [module('driver.identity', a=ok), module('iface.info', a=ok)])
         self.assertEqual([x['op'] for x in lines], ['iface.info'])
 
+    def test_only_with_an_unknown_op_is_a_usage_error(self):
+        rc, lines, err = self.run_main(['--json', '--srcversion', SRCV, '--only', 'iface.inf'],
+                                       [module('iface.info', a=ok)])
+        self.assertEqual((rc, lines), (2, []))
+        self.assertIn('iface.inf', err)
+
     def test_a_module_whose_op_is_not_in_the_catalog_is_refused(self):
         out, err = io.StringIO(), io.StringIO()
         rc = runner.main(['--json', '--srcversion', SRCV], call=lambda o, a: {}, root=self.root,

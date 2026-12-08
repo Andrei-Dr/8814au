@@ -124,6 +124,10 @@ def main(argv=None, call=None, root='/', modules=None, stdout=None, stderr=None,
             print('case modules for ops the catalog does not have: %s' % ', '.join(stray), file=err)
             return 2
     only = set(a.only.split(',')) if a.only else None
+    unknown = sorted((only or set()) - set(m.OP for m in modules))
+    if unknown:
+        print('--only names ops without cases: %s' % ', '.join(unknown), file=err)
+        return 2
     if call is None:
         call = default_call()
     if not a.ifname:
