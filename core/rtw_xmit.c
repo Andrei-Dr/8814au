@@ -114,6 +114,7 @@ static enum hrtimer_restart rtw_mon_agg_hold_timeout(struct hrtimer *timer)
 s32	_rtw_init_xmit_priv(struct xmit_priv *pxmitpriv, _adapter *padapter)
 {
 	int i;
+	int nbuf = 0, next = 0, ncmd = 0;	/* transmit buffers this call has allocated whole */
 	struct xmit_buf *pxmitbuf;
 	struct xmit_frame *pxframe;
 	sint	res = _SUCCESS;
@@ -136,6 +137,16 @@ s32	_rtw_init_xmit_priv(struct xmit_priv *pxmitpriv, _adapter *padapter)
 	*/
 
 	pxmitpriv->adapter = padapter;
+
+	/*
+	 * The blocks this call allocates. On the adapter of a virtual interface
+	 * they start as the primary's pointers (the adapter is a copy of it):
+	 * from here on what is not NULL is this call's own to take back.
+	 */
+	pxmitpriv->pallocated_frame_buf = NULL;
+	pxmitpriv->pallocated_xmitbuf = NULL;
+	pxmitpriv->xframe_ext_alloc_addr = NULL;
+	pxmitpriv->pallocated_xmit_extbuf = NULL;
 
 #ifdef RTW_MON_AGG_HOLD
 #if RTW_HRTIMER_HAS_SETUP
@@ -242,6 +253,7 @@ s32	_rtw_init_xmit_priv(struct xmit_priv *pxmitpriv, _adapter *padapter)
 		pxmitbuf->pdata = pxmitbuf->ptail = pxmitbuf->phead;
 #endif
 
+		nbuf++;
 		pxmitbuf->flags = XMIT_VO_QUEUE;
 
 		rtw_list_insert_tail(&pxmitbuf->list, &(pxmitpriv->free_xmitbuf_queue.queue));
@@ -313,6 +325,7 @@ s32	_rtw_init_xmit_priv(struct xmit_priv *pxmitpriv, _adapter *padapter)
 			res = _FAIL;
 			goto exit;
 		}
+		next++;
 
 #if defined(CONFIG_SDIO_HCI) || defined(CONFIG_GSPI_HCI)
 		pxmitbuf->phead = pxmitbuf->pbuf;
@@ -345,6 +358,7 @@ s32	_rtw_init_xmit_priv(struct xmit_priv *pxmitpriv, _adapter *padapter)
 				res = _FAIL;
 				goto exit;
 			}
+			ncmd++;
 
 #if defined(CONFIG_SDIO_HCI) || defined(CONFIG_GSPI_HCI)
 			pxmitbuf->phead = pxmitbuf->pbuf;
@@ -357,6 +371,11 @@ s32	_rtw_init_xmit_priv(struct xmit_priv *pxmitpriv, _adapter *padapter)
 	}
 
 	rtw_alloc_hwxmits(padapter);
+	/* it allocates the table the next line writes */
+	if (pxmitpriv->hwxmits == NULL) {
+		res = _FAIL;
+		goto exit;
+	}
 	rtw_init_hwxmits(pxmitpriv->hwxmits, pxmitpriv->hwxmit_entry);
 
 	for (i = 0; i < 4; i++)
@@ -410,7 +429,51 @@ s32	_rtw_init_xmit_priv(struct xmit_priv *pxmitpriv, _adapter *padapter)
 	rtw_hal_init_xmit_priv(padapter);
 
 exit:
+	/*
+	 * The step takes back what it allocated and nothing else: who gets
+	 * _FAIL from here frees the adapter without _rtw_free_xmit_priv()
+	 * (rtw_init_drv_sw()). The transmit buffers counted are whole; the one
+	 * that failed has taken itself back (rtw_os_xmit_resource_alloc()). The
+	 * queues that listed the freed frames and buffers are empty again.
+	 */
+	if (res == _FAIL) {
+		for (i = 0; i < ncmd; i++)
+			rtw_os_xmit_resource_free(padapter, &pxmitpriv->pcmd_xmitbuf[i], MAX_CMDBUF_SZ + XMITBUF_ALIGN_SZ, _TRUE);
 
+		if (pxmitpriv->pallocated_xmit_extbuf) {
+			pxmitbuf = (struct xmit_buf *)pxmitpriv->pxmit_extbuf;
+			for (i = 0; i < next; i++)
+				rtw_os_xmit_resource_free(padapter, &pxmitbuf[i], XMIT_EXTBUF_SHARE_SZ + XMITBUF_ALIGN_SZ, _TRUE);
+			rtw_vmfree(pxmitpriv->pallocated_xmit_extbuf, NR_XMIT_EXTBUFF * sizeof(struct xmit_buf) + 4);
+			pxmitpriv->pallocated_xmit_extbuf = NULL;
+			pxmitpriv->pxmit_extbuf = NULL;
+			_rtw_init_listhead(&pxmitpriv->free_xmit_extbuf_queue.queue);
+		}
+
+		if (pxmitpriv->xframe_ext_alloc_addr) {
+			rtw_vmfree(pxmitpriv->xframe_ext_alloc_addr, NR_XMIT_EXTBUFF * sizeof(struct xmit_frame) + 4);
+			pxmitpriv->xframe_ext_alloc_addr = NULL;
+			pxmitpriv->xframe_ext = NULL;
+			_rtw_init_listhead(&pxmitpriv->free_xframe_ext_queue.queue);
+		}
+
+		if (pxmitpriv->pallocated_xmitbuf) {
+			pxmitbuf = (struct xmit_buf *)pxmitpriv->pxmitbuf;
+			for (i = 0; i < nbuf; i++)
+				rtw_os_xmit_resource_free(padapter, &pxmitbuf[i], MAX_XMITBUF_SZ + XMITBUF_ALIGN_SZ, _TRUE);
+			rtw_vmfree(pxmitpriv->pallocated_xmitbuf, NR_XMITBUFF * sizeof(struct xmit_buf) + 4);
+			pxmitpriv->pallocated_xmitbuf = NULL;
+			pxmitpriv->pxmitbuf = NULL;
+			_rtw_init_listhead(&pxmitpriv->free_xmitbuf_queue.queue);
+		}
+
+		if (pxmitpriv->pallocated_frame_buf) {
+			rtw_vmfree(pxmitpriv->pallocated_frame_buf, NR_XMITFRAME * sizeof(struct xmit_frame) + 4);
+			pxmitpriv->pallocated_frame_buf = NULL;
+			pxmitpriv->pxmit_frame_buf = NULL;
+			_rtw_init_listhead(&pxmitpriv->free_xmit_queue.queue);
+		}
+	}
 
 	return res;
 }

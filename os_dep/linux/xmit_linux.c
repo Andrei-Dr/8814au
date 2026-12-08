@@ -142,6 +142,22 @@ int rtw_os_xmit_resource_alloc(_adapter *padapter, struct xmit_buf *pxmitbuf, u3
 			pxmitbuf->pxmit_urb[i] = usb_alloc_urb(0, GFP_KERNEL);
 			if (pxmitbuf->pxmit_urb[i] == NULL) {
 				RTW_INFO("pxmitbuf->pxmit_urb[i]==NULL");
+				/*
+				 * The call takes back what it allocated, the URBs
+				 * before this one and its buffer: who gets _FAIL
+				 * holds nothing of it, and may ask again. The
+				 * entries behind this one were not set here and
+				 * stay as they are.
+				 */
+				while (i-- > 0) {
+					usb_free_urb(pxmitbuf->pxmit_urb[i]);
+					pxmitbuf->pxmit_urb[i] = NULL;
+				}
+				if (alloc_sz > 0) {
+					rtw_os_xmit_resource_free(padapter, pxmitbuf, alloc_sz, _FALSE);
+					pxmitbuf->pallocated_buf = NULL;
+					pxmitbuf->pbuf = NULL;
+				}
 				return _FAIL;
 			}
 		}

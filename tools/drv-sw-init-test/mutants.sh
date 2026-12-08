@@ -88,6 +88,32 @@ mutant "usb: the URB of the interrupt endpoint kept" hal_usb.c \
 	's/\n\tusb_free_urb\(precvpriv->int_in_urb\);\n/\n/'
 mutant "usb: the buffer of the interrupt endpoint kept" hal_usb.c \
 	's/\tif \(precvpriv->int_in_buf\)\n\t\trtw_mfree\(precvpriv->int_in_buf, ini_in_buf_sz\);\n(\tprecvpriv->int_in_buf = NULL;\n)/$1/'
+mutant "xmit buffer: the URBs before the one that failed kept" xmit_linux.c \
+	's/\t\t\t\twhile \(i-- > 0\) \{\n[^\n]*\n[^\n]*\n\t\t\t\t\}\n//'
+mutant "xmit buffer: its memory kept when a URB cannot be had" xmit_linux.c \
+	's/\t\t\t\t\trtw_os_xmit_resource_free\(padapter, pxmitbuf, alloc_sz, _FALSE\);\n//'
+mutant "xmit: a block of the primary taken for the step's own" rtw_xmit.c \
+	's/\n\tpxmitpriv->pallocated_xmitbuf = NULL;\n/\n/'
+mutant "xmit: the data buffers that are whole not counted" rtw_xmit.c \
+	's/\t\tnbuf\+\+;\n//'
+mutant "xmit: the management buffers that are whole not counted" rtw_xmit.c \
+	's/\t\tnext\+\+;\n//'
+mutant "xmit: the command buffers that are whole not counted" rtw_xmit.c \
+	's/\t\t\tncmd\+\+;\n//'
+mutant "xmit: the command buffers kept" rtw_xmit.c \
+	's/\t\tfor \(i = 0; i < ncmd; i\+\+\)\n[^\n]*\n//'
+mutant "xmit: the frame block kept" rtw_xmit.c \
+	's/\t\t\trtw_vmfree\(pxmitpriv->pallocated_frame_buf, [^\n]*\n//'
+mutant "xmit: the array of data buffers kept" rtw_xmit.c \
+	's/\t\t\trtw_vmfree\(pxmitpriv->pallocated_xmitbuf, [^\n]*\n//'
+mutant "xmit: the block of management frames kept" rtw_xmit.c \
+	's/\t\t\trtw_vmfree\(pxmitpriv->xframe_ext_alloc_addr, [^\n]*\n//'
+mutant "xmit: the array of management buffers kept" rtw_xmit.c \
+	's/\t\t\trtw_vmfree\(pxmitpriv->pallocated_xmit_extbuf, [^\n]*\n//'
+mutant "xmit: the free queue left on the frames that went back" rtw_xmit.c \
+	's/\t\t\t_rtw_init_listhead\(&pxmitpriv->free_xmit_queue\.queue\);\n//'
+mutant "xmit: no table for the hardware queues goes unnoticed" rtw_xmit.c \
+	's/\tif \(pxmitpriv->hwxmits == NULL\) \{\n\t\tres = _FAIL;\n\t\tgoto exit;\n\t\}\n//'
 
 echo "$((total - fail)) of $total mutants killed"
 [ "$fail" -eq 0 ]

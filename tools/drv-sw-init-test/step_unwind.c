@@ -463,6 +463,7 @@ int main(void)
 {
 	test_step("_rtw_init_cmd_priv", step_cmd, clean_cmd, 0);
 	test_step("_rtw_init_recv_priv", step_recv, clean_recv, NR_PREALLOC_RECV_SKB);
+	test_step("_rtw_init_xmit_priv", step_xmit, clean_xmit, 0);
 
 	printf("step-unwind-test: %lu checks, %lu failures\n", t_checks, t_failures);
 	return t_failures ? 1 : 0;
