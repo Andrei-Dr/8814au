@@ -139,6 +139,19 @@ sint _rtw_init_recv_priv(struct recv_priv *precvpriv, _adapter *padapter)
 
 	res = rtw_hal_init_recv_priv(padapter);
 
+	/*
+	 * The step takes back the frame block it allocated (the frames hold
+	 * nothing yet), as the bus side has taken back its own
+	 * (usb_init_recv_priv()): who gets _FAIL from here frees the adapter
+	 * and nothing of this step (rtw_init_drv_sw()).
+	 */
+	if (res == _FAIL) {
+		rtw_vmfree(precvpriv->pallocated_frame_buf, NR_RECVFRAME * sizeof(union recv_frame) + RXFRAME_ALIGN_SZ);
+		precvpriv->pallocated_frame_buf = NULL;
+		precvpriv->precv_frame_buf = NULL;
+		_rtw_init_listhead(&precvpriv->free_recv_queue.queue);
+	}
+
 #ifdef CONFIG_NEW_SIGNAL_STAT_PROCESS
 	rtw_init_timer(&precvpriv->signal_stat_timer, padapter, rtw_signal_stat_timer_hdl, padapter);
 

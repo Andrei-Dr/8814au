@@ -44,14 +44,14 @@ int	usb_init_recv_priv(_adapter *padapter, u16 ini_in_buf_sz)
 	if (precvpriv->int_in_urb == NULL) {
 		res = _FAIL;
 		RTW_INFO("alloc_urb for interrupt in endpoint fail !!!!\n");
-		goto exit;
+		return res;	/* the first allocation: nothing to take back */
 	}
 #endif /* PLATFORM_LINUX */
 	precvpriv->int_in_buf = rtw_zmalloc(ini_in_buf_sz);
 	if (precvpriv->int_in_buf == NULL) {
 		res = _FAIL;
 		RTW_INFO("alloc_mem for interrupt in endpoint fail !!!!\n");
-		goto exit;
+		goto take_back_int_in;
 	}
 #endif /* CONFIG_USB_INTERRUPT_IN_PIPE */
 
@@ -68,7 +68,7 @@ int	usb_init_recv_priv(_adapter *padapter, u16 ini_in_buf_sz)
 	precvpriv->pallocated_recv_buf = rtw_zmalloc(NR_RECVBUFF * sizeof(struct recv_buf) + 4);
 	if (precvpriv->pallocated_recv_buf == NULL) {
 		res = _FAIL;
-		goto exit;
+		goto take_back_int_in;
 	}
 
 	precvpriv->precv_buf = (u8 *)N_BYTE_ALIGMENT((SIZE_PTR)(precvpriv->pallocated_recv_buf), 4);
@@ -92,6 +92,24 @@ int	usb_init_recv_priv(_adapter *padapter, u16 ini_in_buf_sz)
 		/* rtw_list_insert_tail(&precvbuf->list, &(precvpriv->free_recv_buf_queue.queue)); */
 
 		precvbuf++;
+	}
+
+	/*
+	 * The step takes back what it allocated: the URB (and the buffer, with
+	 * CONFIG_USE_USB_BUFFER_ALLOC_RX) of every recv_buf up to the one that
+	 * failed, which had set its own fields before it gave up, and the
+	 * array. No receive skb is preallocated for an init that has failed:
+	 * who gets _FAIL from here frees nothing of this step
+	 * (_rtw_init_recv_priv()).
+	 */
+	if (res == _FAIL) {
+		precvbuf = (struct recv_buf *)precvpriv->precv_buf;
+		for (; i >= 0; i--)
+			rtw_os_recvbuf_resource_free(padapter, &precvbuf[i]);
+		rtw_mfree(precvpriv->pallocated_recv_buf, NR_RECVBUFF * sizeof(struct recv_buf) + 4);
+		precvpriv->pallocated_recv_buf = NULL;
+		precvpriv->precv_buf = NULL;
+		goto take_back_int_in;
 	}
 
 	precvpriv->free_recv_buf_queue_cnt = NR_RECVBUFF;
@@ -144,8 +162,19 @@ int	usb_init_recv_priv(_adapter *padapter, u16 ini_in_buf_sz)
 
 #endif /* defined(PLATFORM_LINUX) || defined(PLATFORM_FREEBSD) */
 
-exit:
+	return res;
 
+take_back_int_in:
+#ifdef CONFIG_USB_INTERRUPT_IN_PIPE
+	/* the interrupt endpoint's buffer and URB, allocated first; the buffer is NULL where it was the one that failed */
+	if (precvpriv->int_in_buf)
+		rtw_mfree(precvpriv->int_in_buf, ini_in_buf_sz);
+	precvpriv->int_in_buf = NULL;
+#ifdef PLATFORM_LINUX
+	usb_free_urb(precvpriv->int_in_urb);
+	precvpriv->int_in_urb = NULL;
+#endif /* PLATFORM_LINUX */
+#endif /* CONFIG_USB_INTERRUPT_IN_PIPE */
 	return res;
 }
 

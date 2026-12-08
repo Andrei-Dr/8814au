@@ -14,21 +14,53 @@
 #                       and UBSan, which see a second free and a use of the
 #                       freed adapter; and in the source, the signal timer is
 #                       armed by _rtw_init_recv_priv() only when it succeeds,
-#                       which is what the stand-in does
+#                       which is what the stand-in does; and the steps
+#                       that allocate more than one thing
+#                       (_rtw_init_cmd_priv(), _rtw_init_recv_priv() with
+#                       usb_init_recv_priv(), _rtw_init_xmit_priv(), cut
+#                       out with the buffer functions they call) run with
+#                       every allocation failing in turn, on an adapter of
+#                       their own and on a virtual interface's copy of a
+#                       primary: a step that fails keeps nothing it
+#                       allocated and frees nothing else (step_unwind.c)
+#   make mutants        take one line of that taking back out of a scratch
+#                       copy of the sources in turn; every such run must fail
 #
 CC ?= cc
 OSDEP ?= ../../os_dep/linux
 CORE ?= ../../core
+HAL ?= ../../hal
 
 SAN := -fsanitize=address,undefined -fno-sanitize-recover=all
 WARN := -Wall -Wextra -Werror -Wshadow
 CFLAGS := -std=gnu11 -O1 -g -fno-omit-frame-pointer $(WARN) $(SAN) -iquote .
 OUT := drv_sw_init_test
+STEPS := step_unwind_test
+# the cut-out steps are the vendor's code as it stands: its warnings are not this test's
+STEPS_WARN := -Wall -Wno-unused -Wno-sign-compare
 
-.PHONY: check clean
+.PHONY: check mutants clean
 
-check: $(OUT)
+check: $(OUT) $(STEPS)
 	./$(OUT)
+	./$(STEPS)
+
+$(STEPS): step_unwind.c steps_extract.h
+	$(CC) -std=gnu11 -O1 -g -fno-omit-frame-pointer $(STEPS_WARN) $(SAN) -iquote . -o $@ step_unwind.c
+
+# The steps and the buffer functions they call, cut out whole; the buffer
+# functions first, as their callers come after them.
+steps_extract.h: $(OSDEP)/xmit_linux.c $(OSDEP)/recv_linux.c $(HAL)/hal_hci/hal_usb.c $(CORE)/rtw_cmd.c $(CORE)/rtw_recv.c $(CORE)/rtw_xmit.c
+	awk '/^int rtw_os_xmit_resource_alloc\(/ || /^void rtw_os_xmit_resource_free\(/ || \
+	     /^int rtw_os_recvbuf_resource_alloc\(/ || /^int rtw_os_recvbuf_resource_free\(/ || \
+	     /^int\tusb_init_recv_priv\(/ || /^sint\t_rtw_init_cmd_priv\(/ || \
+	     /^sint _rtw_init_recv_priv\(/ || /^s32\t_rtw_init_xmit_priv\(/ { p = 1 } \
+	     p { print } p && /^}/ { p = 0; print "" }' $^ > $@
+	@[ "$$(grep -c '^}' $@)" = 8 ] || \
+		{ echo "steps_extract.h: not all eight functions found in the sources"; rm -f $@; exit 1; }
+
+mutants:
+	sh ./mutants.sh
 
 $(OUT): main.c init_extract.h
 	$(CC) $(CFLAGS) -o $@ main.c
@@ -50,4 +82,4 @@ init_extract.h: $(OSDEP)/os_intfs.c $(CORE)/rtw_recv.c
 		{ echo "init_extract.h: _rtw_init_recv_priv() in $(CORE)/rtw_recv.c arms the signal timer when it fails too"; rm -f $@; exit 1; }
 
 clean:
-	rm -rf $(OUT) init_extract.h *.dSYM
+	rm -rf $(OUT) $(STEPS) init_extract.h steps_extract.h *.dSYM mutant.tmp

@@ -53,6 +53,10 @@ sint	_rtw_init_cmd_priv(struct	cmd_priv *pcmdpriv)
 	pcmdpriv->rsp_allocated_buf = rtw_zmalloc(MAX_RSPSZ + 4);
 
 	if (pcmdpriv->rsp_allocated_buf == NULL) {
+		/* the step takes back the buffer it has allocated: its caller frees nothing of a step that failed */
+		rtw_mfree(pcmdpriv->cmd_allocated_buf, MAX_CMDSZ + CMDBUFF_ALIGN_SZ);
+		pcmdpriv->cmd_allocated_buf = NULL;
+		pcmdpriv->cmd_buf = NULL;
 		res = _FAIL;
 		goto exit;
 	}
