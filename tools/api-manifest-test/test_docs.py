@@ -44,9 +44,12 @@ CATALOG = {
         method('iface.info', errors=[(1, 'not_found')]),
         method('iface.set_channel', safety='reversible', privilege='CAP_NET_ADMIN',
                errors=[(1, 'not_found'), (6, 'busy')],
+               params=[{'name': 'ifname', 'required': True, 'schema': {'$ref': '#/components/schemas/Ifname'}},
+                       {'name': 'freq', 'required': True, 'schema': {'type': 'integer'}}],
                examples=[{'name': 'channel 36',
                           'params': [{'name': 'ifname', 'value': 'wlan1'}, {'name': 'freq', 'value': 5180}],
                           'result': {'name': 'channel', 'value': {'freq': 5180}}}]),
+        method('iface.del', safety='disruptive', privilege='CAP_NET_ADMIN'),
     ],
     'components': {'schemas': {'Ifname': {'type': 'string', 'pattern': '^[a-z0-9]{1,15}$'}}},
 }
@@ -68,7 +71,7 @@ class Render(unittest.TestCase):
 
     def test_op_table_has_one_row_per_method_in_catalog_order(self):
         rows = [l for l in docs.op_table(CATALOG).splitlines() if l.startswith('| `')]
-        self.assertEqual([r.split('`')[1] for r in rows], ['iface.info', 'iface.set_channel'])
+        self.assertEqual([r.split('`')[1] for r in rows], ['iface.info', 'iface.set_channel', 'iface.del'])
         self.assertIn('reversible', rows[1])
         self.assertIn('CAP_NET_ADMIN', rows[1])
 
@@ -127,6 +130,15 @@ class FailClosed(unittest.TestCase):
     def test_error_code_without_hint(self):
         self.bad(lambda c: c['x-error-codes']['busy'].pop('hint'), 'hint')
 
+    def test_example_with_an_unknown_parameter(self):
+        self.bad(lambda c: c['methods'][1]['examples'][0]['params'].append({'name': 'bogus', 'value': 1}),
+                 'unknown parameter bogus')
+
+    def test_example_result_against_the_result_schema(self):
+        def m(c):
+            c['methods'][1]['result']['schema'] = {'type': 'object', 'required': ['freq', 'width']}
+        self.bad(m, "missing 'width'")
+
     def test_dangling_ref(self):
         self.bad(lambda c: c['components']['schemas'].pop('Ifname'), 'Ifname')
 
@@ -175,6 +187,25 @@ class HandWrittenCalls(unittest.TestCase):
     def test_value_against_its_schema(self):
         p = self.problems('x = rtl8814au.call("iface.info", {"ifname": "WLAN 1"})\n')
         self.assertIn('pattern', p[0])
+
+    def test_disruptive_op_without_allow(self):
+        p = self.problems("python -m rtl8814au iface.del --args '{\"ifname\": \"mon0\"}'\n")
+        self.assertEqual(len(p), 1)
+        self.assertIn('--allow disruptive', p[0])
+
+    def test_disruptive_op_with_allow_or_dry_run(self):
+        self.assertEqual(self.problems(
+            "python -m rtl8814au iface.del --allow disruptive --args '{\"ifname\": \"mon0\"}'\n"
+            "python -m rtl8814au iface.del --dry-run --timeout-ms 2000 --args '{\"ifname\": \"mon0\"}'\n"
+            'rtl8814au.call("iface.del", {"ifname": "mon0"}, allow=["disruptive"])\n'), [])
+
+    def test_python_disruptive_call_without_allow(self):
+        p = self.problems('rtl8814au.call("iface.del", {"ifname": "mon0"})\n')
+        self.assertIn('allow=', p[0])
+
+    def test_flag_with_a_value_before_args(self):
+        p = self.problems("python -m rtl8814au iface.info --timeout-ms 2000 --args '{\"ifname\": \"wlan1\", \"x\": 1}'\n")
+        self.assertIn('unknown parameter x', p[0])
 
     def test_args_that_are_not_json(self):
         p = self.problems("python -m rtl8814au iface.info --args '{ifname: wlan1}'\n")

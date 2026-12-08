@@ -40,6 +40,7 @@ METHOD_KEYS = frozenset(('name', 'summary', 'description', 'params', 'result', '
 SAFETY = ('read', 'reversible', 'disruptive', 'transmit', 'persistent')
 PRIVILEGE = ('none', 'CAP_NET_ADMIN', 'CAP_NET_RAW', 'root')
 ERROR_KEYS = ('meaning', 'hint')
+NEEDS_ALLOW = ('disruptive', 'transmit', 'persistent')
 REF = '#/components/schemas/'
 CLI = 'python -m rtl8814au'
 NOTE = '<!-- Generated from %s by tools/api-manifest/docs.py --write; rule C6 of make check compares it. -->' % CATALOG
@@ -111,6 +112,15 @@ def validate(cat):
     for ref in sorted(set(re.findall(r'"\$ref": "([^"]*)"', json.dumps(cat)))):
         if not ref.startswith(REF) or ref[len(REF):] not in schemas:
             raise DocsError('$ref %s names no schema in components.schemas' % ref)
+    for m in cat.get('methods', []):
+        for ex in m.get('examples', []):
+            where = '%s: example %r' % (m['name'], ex.get('name'))
+            args = dict((p['name'], p['value']) for p in ex.get('params', []))
+            bad = [p.split(': ', 1)[1] for p in param_problems(cat, m['name'], args)]
+            if 'result' in ex:
+                bad += ['result: %s' % e for e in schema_problems(cat, ex['result'].get('value'), m['result'].get('schema', {}))]
+            if bad:
+                raise DocsError('%s: %s' % (where, '; '.join(bad)))
 
 
 def schema_text(s):
@@ -205,8 +215,9 @@ def api_md(cat):
 
 
 BLOCKS = (('ops', op_table), ('errors', error_table))
-CLI_CALL = re.compile(r"python -m rtl8814au (\w+\.[\w.]+)((?: --(?!args )[a-z-]+)*)(?: --args '([^']*)')?")
-PY_CALL = re.compile(r'rtl8814au\.call\("([^"]+)"(?:, (\{[^{}]*\}))?')
+CLI_CALL = re.compile(r"python -m rtl8814au (\w+\.[\w.]+)((?: --(?!args )[a-z-]+(?: (?!--)[^\s']+)?)*)"
+                      r"(?: --args '([^']*)')?")
+PY_CALL = re.compile(r'rtl8814au\.call\("([^"]+)"(?:, (\{[^{}]*\}))?([^)]*)\)?')
 GUIDES = (AGENTS_MD, 'README.md', 'python/README.md', 'docs/sdk')
 
 
@@ -219,30 +230,53 @@ def param_problems(cat, op, args):
     out = ['%s: unknown parameter %s' % (op, k) for k in sorted(set(args) - set(params))]
     out += ['%s: required parameter %s missing' % (op, p['name'])
             for p in m['params'] if p.get('required') and p['name'] not in args]
-    defs = json.loads(json.dumps(cat.get('components', {}).get('schemas', {})).replace(REF, '#/definitions/'))
     for k in sorted(set(args) & set(params)):
-        s = json.loads(json.dumps(params[k].get('schema', {})).replace(REF, '#/definitions/'))
-        s['definitions'] = defs
-        try:
-            out += ['%s: %s' % (op, e.replace('$', k, 1)) for e in schema.validate(args[k], s)]
-        except schema.SchemaError as e:
-            out.append('%s: the schema of %s cannot be checked: %s' % (op, k, e))
+        out += ['%s: %s' % (op, e.replace('$', k, 1)) for e in schema_problems(cat, args[k], params[k].get('schema', {}))]
     return out
+
+
+def schema_problems(cat, value, s):
+    """VALUE against the catalog schema S (its $refs resolved in components.schemas), by the C2 validator."""
+    defs = json.loads(json.dumps(cat.get('components', {}).get('schemas', {})).replace(REF, '#/definitions/'))
+    s = json.loads(json.dumps(s).replace(REF, '#/definitions/'))
+    s['definitions'] = defs
+    try:
+        return schema.validate(value, s)
+    except schema.SchemaError as e:
+        return ['the schema cannot be checked: %s' % e]
+
+
+def allow_problem(cat, op, allowed, dry_run, how):
+    """An op of a class in NEEDS_ALLOW runs only with that class allowed (or as a dry run)."""
+    m = dict((x['name'], x) for x in cat['methods']).get(op)
+    if m is None or m['x-safety'] not in NEEDS_ALLOW or dry_run or m['x-safety'] in allowed:
+        return []
+    c = m['x-safety']
+    return ['%s is %s: it needs %s' % (op, c, how % c)]
 
 
 def call_problems(cat, rel, text):
     """Every op call written in TEXT (CLI lines and rtl8814au.call) checked against the catalog."""
     out = []
     for n, line in enumerate(text.splitlines(), 1):
-        found = [(m.group(1), m.group(3)) for m in CLI_CALL.finditer(line)]
-        found += [(m.group(1), m.group(2)) for m in PY_CALL.finditer(line)]
-        for op, raw in found:
+        found = []
+        for m in CLI_CALL.finditer(line):
+            flags = m.group(2)
+            found.append((m.group(1), m.group(3), re.findall(r'--allow (\w+)', flags), '--dry-run' in flags,
+                          '--allow %s (or --dry-run)'))
+        for m in PY_CALL.finditer(line):
+            kw = m.group(3) or ''
+            al = re.search(r'allow=[\[(]([^\])]*)', kw)
+            found.append((m.group(1), m.group(2), re.findall(r'\w+', al.group(1)) if al else [],
+                          'dry_run=True' in kw, "allow=['%s'] (or dry_run=True)"))
+        for op, raw, allowed, dry, how in found:
             try:
                 args = json.loads(raw) if raw else {}
             except ValueError as e:
                 out.append('%s:%d: %s: the arguments are not JSON (%s)' % (rel, n, op, e))
                 continue
-            out += ['%s:%d: %s' % (rel, n, p) for p in param_problems(cat, op, args)]
+            out += ['%s:%d: %s' % (rel, n, p)
+                    for p in param_problems(cat, op, args) + allow_problem(cat, op, allowed, dry, how)]
     return out
 
 

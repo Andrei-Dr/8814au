@@ -20,8 +20,10 @@ works by. The full reference of every op is [docs/API.md](docs/API.md), generate
    write that already holds returns `changed: false` and does nothing. `--dry-run` (Python `dry_run=True`)
    returns the request it would send and the capability verdict, and sends nothing.
 4. **Mind the safety class.** `read` ops change nothing. `reversible` ops change state you can set back.
-   `disruptive` ops take an interface down, change its type or delete it: connections and captures on it end.
-   Nothing in v1 transmits or persists across a reboot.
+   `disruptive` ops take an interface down, change its type or delete it: connections and captures on it end,
+   so they run only when the caller says so with `--allow disruptive` (Python `allow=["disruptive"]`). Without
+   it the SDK returns `invalid_argument` and sends nothing; a dry run needs no flag. Nothing in v1 transmits or
+   persists across a reboot (`transmit` and `persistent` would need `--allow` the same way).
 5. **One controller per radio.** If another program (Kismet, airodump-ng, NetworkManager, wpa_supplicant,
    hostapd) controls the adapter, the SDK observes: read ops only. Write only when the SDK owns the radio.
 6. **Never shell out.** Do not run or parse `iw`, `iwconfig`, `iwpriv` or `ethtool`, and do not read
@@ -179,6 +181,21 @@ of requests the call would have made.
 | `iface.add_monitor` | reversible | CAP_NET_ADMIN | yes | 1.0 | Add a monitor vif on an adapter, as iw dev IF interface add NAME type monitor [flags]. One more vif than the driver takes per adapter (api/nl80211.json monitor_vif) is busy: refused before sending on a module this manifest describes, by the kernel on any other. |
 | `iface.del` | disruptive | CAP_NET_ADMIN | yes | 1.0 | Delete a virtual interface (a monitor vif), as iw dev IF del. Deleting one that is not there reports changed false. |
 <!-- ops:end -->
+
+## The command line
+
+```
+python -m rtl8814au <op> [--args JSON | --<param> VALUE ...] [--dry-run] [--timeout-ms N] [--no-strict] [--allow CLASS ...]
+python -m rtl8814au ops [--available] [--safety CLASS]
+python -m rtl8814au describe <op>
+python -m rtl8814au tools --format anthropic|openai|mcp [--safety read]
+python -m rtl8814au --version
+```
+
+Output is always JSON on stdout with sorted keys, with no prompts and no color. Exit codes: 0 the op succeeded,
+1 the op returned an error envelope, 2 a usage error. `describe <op>` prints the op's catalog entry.
+`--no-strict` lets writes run against a module of another API major (strict mode is on by default). The Python
+form of an op is `rtl8814au.call(op, args=None, *, dry_run=False, strict=True, timeout_ms=5000, allow=())`.
 
 ## Using it from an LLM harness
 

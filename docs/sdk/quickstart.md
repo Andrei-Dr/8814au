@@ -60,9 +60,9 @@ other program controls the adapter (NetworkManager, wpa_supplicant, Kismet): see
 AGENTS.md.
 
 ```sh
-python -m rtl8814au link.set_state --args '{"ifname": "wlan1", "up": false}'
-python -m rtl8814au iface.set_type --args '{"ifname": "wlan1", "iftype": "monitor"}'
-python -m rtl8814au link.set_state --args '{"ifname": "wlan1", "up": true}'
+python -m rtl8814au link.set_state --allow disruptive --args '{"ifname": "wlan1", "up": false}'
+python -m rtl8814au iface.set_type --allow disruptive --args '{"ifname": "wlan1", "iftype": "monitor"}'
+python -m rtl8814au link.set_state --allow disruptive --args '{"ifname": "wlan1", "up": true}'
 python -m rtl8814au iface.set_channel --dry-run --args '{"ifname": "wlan1", "freq": 5180, "width": 80}'
 python -m rtl8814au iface.set_channel --args '{"ifname": "wlan1", "freq": 5180, "width": 80}'
 python -m rtl8814au iface.set_monitor_flags --args '{"ifname": "wlan1", "flags": ["fcsfail"]}'
@@ -70,7 +70,9 @@ python -m rtl8814au monitor.sample --args '{"ifname": "wlan1", "max_frames": 20,
 ```
 
 Every write returns `changed` and `previous`; running the same line twice returns `changed: false` the second
-time. The `--dry-run` line shows the request and the capability verdict and sends nothing.
+time. The `--dry-run` line shows the request and the capability verdict and sends nothing. Taking a link down
+and changing an interface's type are `disruptive`: they run only with `--allow disruptive` (Python:
+`allow=["disruptive"]`); without it the SDK returns `invalid_argument` and sends nothing.
 
 To undo: set the type back to `station` the same way, or keep `previous` from each write and set it back.
 
