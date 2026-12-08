@@ -85,6 +85,7 @@ expect 1 "op-has: ndo_select_queue read from net_device_ops (sb_dev)" op-has "$d
 expect 0 "op-has: header_ops' ndo_select_queue does not answer" op-has "$d" ndo_select_queue fallback
 expect 0 "op-has: a header that does not exist keeps the fallback" op-has "$tmp/net/none.h" add_key link_id
 expect_error "op-has: a header with no known ops structure is an error" op-has "$tmp/other/mac80211.h" add_key link_id
+expect 0 "op-has: ...that still prints 0, so a Makefile macro is never left empty" op-has "$tmp/other/mac80211.h" add_key link_id
 
 echo "kernel-api-probe-test: $((n - fail)) of $n passed"
 [ "$fail" -eq 0 ]
