@@ -1,0 +1,243 @@
+# Broken checks written by hand; each must fail the rules. This is a fixed
+# list: an entry is never dropped or loosened to make it pass, only added to.
+# It holds what the generated mutants cannot make: code added where a rule
+# says never, a second unchecked copy or call site, a check under a
+# condition or a block that does not enclose what it protects, the lock let
+# go and taken again inside the critical section, a bound or a constant
+# moved by one, the right check with the wrong length at the copy.
+
+mutant regression 01 (keys.rules)
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(\t+if \(params->key_len > sizeof\(ptdls_sta->tpk\.tk\)\) \{\n[^\n]*\n[^\n]*\n\t+\}\n)(\t+_rtw_memcpy\(ptdls_sta->tpk\.tk[^\n]*\n)/$2$1/s
+
+mutant regression 02 (keys.rules)
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(if \(params->key_len > sizeof\(ptdls_sta->tpk\.tk\)\) \{\n\t+ret = -EINVAL;\n)\t+goto addkey_end;\n/$1/
+
+mutant regression 03 (keys.rules)
+file core/rtw_wapi.c
+perl s/(if \(param->u\.crypt\.key_len < 32\)\n)\t+return;\n/$1\t\t;\n/
+
+mutant regression 04 (keys.rules)
+file core/rtw_mlme.c
+perl s/(if \(keyid < 0 \|\| keyid > 3\)\n)\t+return _FAIL;/$1\t\t;/
+
+mutant regression 05 (keys.rules)
+file core/rtw_mlme_ext.c
+perl s/(if \(pparm->keyid > 3\)\n)\t+return H2C_PARAMETERS_ERROR;/$1\t\t;/
+
+mutant regression 06 (keys.rules)
+file os_dep/linux/ioctl_linux.c
+perl s/(static int wpa_set_encryption\(.*?if \(!rtw_key_len_covers\([^\n]*\n\t+ret = -EINVAL;\n)\t+goto exit;\n/$1/s
+
+mutant regression 07 (keys.rules)
+file os_dep/linux/ioctl_linux.c
+perl s/(static int wpa_set_encryption\(.*?if \(!rtw_key_idx_ok\([^\n]*\n\t+ret = -EINVAL;\n)\t+goto exit;\n/$1/s
+
+mutant regression 08 (keys.rules)
+file core/rtw_security.c
+perl s/(if \(!rtw_wep_keylen_ok\(keylength\)\)\n)\t+return _FAIL;/$1\t\t\t;/
+
+mutant regression 09 (keys.rules)
+file core/rtw_ioctl_set.c
+perl s/(if \(wep->KeyLength > sizeof\(psecuritypriv->dot11DefKey\[keyid\]\.skey\)\) \{\n\t+ret = _FALSE;\n)\t+goto exit;\n/$1/
+
+mutant regression 10 (private-ioctls.rules)
+file os_dep/linux/ioctl_mp.c
+perl s/(int rtw_efuse_file_map\(.*?)\t\*\(extra \+ wrqu->data\.length\) = .\\0.;\n/$1/s
+
+mutant regression 11 (private-ioctls.rules)
+file os_dep/linux/ioctl_mp.c
+perl s/(int rtw_efuse_file_map\(.*?if \(wrqu->data\.length >= RTW_MP_SET_STR_MAX\)\n)\t+return -E2BIG;\n/$1/s
+
+mutant regression 12 (private-ioctls.rules)
+file os_dep/linux/ioctl_mp.c
+perl s/(int rtw_mp_ctx\(.*?if \(wrqu->length >= RTW_MP_SET_STR_MAX\)\n)\t+return -E2BIG;\n/$1/s
+
+mutant regression 13 (bridge.rules)
+file core/rtw_br_ext.c
+perl s/(if \(priv->nethash_num >= NAT25_DB_MAX\) \{\n)\t+_exit_critical_bh\(&priv->br_ext_lock, &irqL\);\n\t+return;\n\t+\}/$1\t}/
+
+mutant regression 14 (security-state.rules)
+file os_dep/linux/mlme_linux.c
+perl s/(void rtw_reset_securitypriv\(.*?)\t_enter_critical_bh\(&adapter->security_key_mutex, &irqL\);\n(.*?)\t_exit_critical_bh\(&adapter->security_key_mutex, &irqL\);\n/$1$2/s
+
+mutant regression 15 (security-state.rules)
+file os_dep/linux/mlme_linux.c
+perl s/(void rtw_sec_next_assoc\(.*?)(\tif \(rtw_sec_connect_begin[^\n]*\n\t+rtw_sec_state_reset\(adapter\);\n)(\t_exit_critical_bh\(&adapter->security_key_mutex, &irqL\);\n)/$1$3$2/s
+
+mutant regression 16 (security-state.rules)
+file os_dep/linux/mlme_linux.c
+perl s/(void rtw_sec_join_failed\(.*?)\t_enter_critical_bh\(&adapter->security_key_mutex, &irqL\);\n(.*?)\t_exit_critical_bh\(&adapter->security_key_mutex, &irqL\);\n/$1$2/s
+
+mutant regression 17 (debug-writes.rules)
+file os_dep/linux/rtw_proc.c
+perl s/(\tentry = proc_create_data\(name,  S_IFREG \| S_IRUGO \| S_IWUSR, parent, fops, data\);)/$1\n\tproc_create_data("x", 0646, parent, fops, data);/
+
+mutant regression 18 (debug-writes.rules)
+file os_dep/linux/rtw_proc.c
+perl s/(\tentry = proc_create_data\(name,  S_IFREG \| S_IRUGO \| S_IWUSR, parent, fops, data\);)/$1\n\tproc_create_data("x", 0664, parent, fops, data);/
+
+mutant regression 19 (debug-writes.rules)
+file core/rtw_debug.c
+perl s/(\n)(ssize_t proc_set_pathb_phase\()/$1static void sx(const char *b, char *o) { sscanf(b,\n\t"%s", o); }\n$2/
+
+mutant regression 20 (debug-writes.rules)
+file os_dep/linux/ioctl_linux.c
+perl s/(\} else if \(wrqu->data\.length >= sizeof\(input\)\) \{\n)/$1\t\tif (0)\n/
+
+mutant regression 21 (debug-writes.rules)
+file core/rtw_debug.c
+perl s/(if \(num != 1 \|\| \(tmp_idx < 0\) \|\| \(tmp_idx > 11\)\) \{\n)/$1\t\tif (0)\n/
+
+mutant regression 22 (rx.rules)
+file core/rtw_recv.c
+perl s/(\|\| pfhdr->len \+ pnfhdr->len > max_len\)\n)\t+goto drop;\n/$1\t\t\t;\n/
+
+mutant regression 23 (rx.rules)
+file core/rtw_recv.c
+perl s/(\t\tif \(pnfhdr->len > \(uint\)[^\n]*\n[^\n]*max_len\)\n\t+goto drop;\n\n)(\t\t_rtw_memcpy\(pfhdr->rx_tail[^\n]*\n)/$2$1/
+
+mutant regression 24 (teardown-tx.rules)
+file core/rtw_xmit.c
+perl s/(\t\t \*\/\n)\t\tres = _FAIL;\n\t\tgoto exit;\n(\t\}\n\n\tif \(xmitframe_addmic)/$1$2/
+
+mutant regression 25 (rx.rules)
+file core/rtw_recv.c
+perl s/(\|\| pfhdr->len \+ pnfhdr->len > max_len\)\n)(\t+goto drop;\n)/$1\t\t\tif (0)\n$2/
+
+mutant regression 26 (beacon.rules)
+file core/rtw_ap.c
+perl s/(void rtw_add_bcn_ie\(.*?)n = rtw_bcn_ie_put\(/$1(void)rtw_bcn_ie_put(/s
+
+mutant regression 27 (private-ioctls.rules)
+file os_dep/linux/ioctl_mp.c
+perl s/\tchar \*input = buf;\n/\tchar input[wrqu->length + 1];\n/
+
+mutant regression 28 (private-ioctls.rules)
+file os_dep/linux/ioctl_linux.c
+perl s/(static int rtw_wx_set_mtk_wps_ie\()/static int rereg_nd_name_back(void);\n$1/
+
+mutant regression 29 (security-state.rules)
+file os_dep/linux/mlme_linux.c
+perl s/\t\t\tRTW_SEC_KEEP\(group_key_in_hw\),\n//
+
+mutant regression 30 (security-state.rules)
+file os_dep/linux/mlme_linux.c
+perl s/(rtw_zero_keep\(sec, sizeof\(\*sec\), keep, ARRAY_SIZE\(keep\)\);\n)/$1\t\t_rtw_memset(sec->grp_rx_key, 0, sizeof(sec->grp_rx_key));\n/
+
+mutant regression 31 (teardown-tx.rules)
+file os_dep/linux/ioctl_cfg80211.c
+perl s/\treturn rtw_monitor_xmit_entry\(skb, ndev\);\n\}/\treturn rtw_xmit_entry(skb, ndev);\n}/
+
+mutant regression 32 (teardown-tx.rules)
+file core/rtw_sta_mgt.c
+perl s/(void rtw_stainfo_shutdown_all\(struct sta_priv \*pstapriv\)\n\{\n)/$1\t_irqL irqL;\n\n\t_enter_critical_bh(\&pstapriv->sta_hash_lock, \&irqL);\n/
+
+mutant regression 34 (files.rules)
+file hal/hal_com_phycfg.c
+perl s/(phy_ConfigBBWithParaFile\(.*?rlen = rtw_retrieve_from_file\(rtw_phy_para_file_path, pHalData->para_file_buf, )MAX_PARA_FILE_BUF_LEN - 1\)/$1MAX_PARA_FILE_BUF_LEN)/s
+
+mutant regression 35 (files.rules)
+file hal/hal_btcoex.c
+perl s/MAX_PARA_FILE_BUF_LEN - 1\);/MAX_PARA_FILE_BUF_LEN);/
+
+mutant regression 33 (keys.rules)
+file os_dep/linux/ioctl_linux.c
+perl s/_rtw_memcpy\(param->u\.crypt\.seq, pext->rx_seq, sizeof\(param->u\.crypt\.seq\)\);/_rtw_memcpy(param->u.crypt.seq, pext->rx_seq, 16);/
+
+mutant regression 36 (keys.rules)
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(\t+)(if \(params->key_len > sizeof\(ptdls_sta->tpk\.tk\)\) \{\n[^\n]*\n[^\n]*\n\t+\}\n)/#if 0\n$1$2#endif\n/
+
+mutant regression 37 (keys.rules)
+file core/rtw_mlme.c
+perl s/(\tif \(keyid < 0 \|\| keyid > 3\)\n\t+return _FAIL;\n)/#ifdef CONFIG_RTW_NOT_SET\n$1#endif\n/
+
+mutant regression 38 (keys.rules)
+file core/rtw_wapi.c
+perl s/(\tif \(param->u\.crypt\.key_len < 32\)\n\t+return;\n)/\tif (param->u.crypt.set_tx == 7) {\n$1\t}\n/
+
+mutant regression 39 (keys.rules)
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(#endif \/\* CONFIG_TDLS \*\/\n)(\t\tret = rtw_cfg80211_set_encryption\(ndev, param\);)/$1#ifdef CONFIG_TDLS\n\t\tif (ptdls_sta)\n\t\t\t_rtw_memcpy(ptdls_sta->tpk.tk, params->key, params->key_len);\n#endif\n$2/
+
+mutant regression 40 (debug-writes.rules)
+file hal/phydm/phydm_debug.c
+perl s/\} while \(argc < MAX_ARGC\);/} while (argc <= MAX_ARGC);/
+
+mutant regression 41 (rx.rules)
+file core/rtw_recv.c
+perl s/#define RTW_DEFRAG_MAX_BODY\t\(2304 \+ 8\)/#define RTW_DEFRAG_MAX_BODY\t(2304 + 8 + 1)/
+
+mutant regression 42 (keys.rules)
+file core/rtw_ioctl_set.c
+perl s/(_rtw_memcpy\(&\(psecuritypriv->dot11DefKey\[keyid\]\.skey\[0\]\), &\(wep->KeyMaterial\), )wep->KeyLength\);/$1wep->Length);/
+
+mutant regression 43 (keys.rules)
+file core/rtw_security.c
+perl s/(\t_rtw_memcpy\(&wepkey\[3\], &psecuritypriv->dot11DefKey\[keyindex\]\.skey\[0\], )keylength\);/$1psecuritypriv->dot11DefKeylen[keyindex]);/
+
+mutant regression 44 (security-state.rules)
+file os_dep/linux/mlme_linux.c
+perl s/(void rtw_sec_next_setting\(.*?)\tif \(rtw_sec_setting_begin\(&adapter->sec_epoch\)\)\n\t\trtw_sec_state_reset\(adapter\);\n/$1\tif (rtw_sec_setting_begin(&adapter->sec_epoch)) {\n\t\t_exit_critical_bh(&adapter->security_key_mutex, &irqL);\n\t\trtw_sec_state_reset(adapter);\n\t\t_enter_critical_bh(&adapter->security_key_mutex, &irqL);\n\t}\n/s
+
+mutant regression 45 (security-state.rules)
+file os_dep/linux/mlme_linux.c
+perl s/(void rtw_sec_next_assoc\(.*?)_enter_critical_bh\(&adapter->security_key_mutex/$1_enter_critical_bh(&adapter->sec_epoch_lock/s
+
+mutant regression 46 (security-state.rules)
+file os_dep/linux/mlme_linux.c
+perl s/(\nvoid rtw_os_indicate_disconnect\()/\nvoid rtw_sec_reset_now(_adapter *padapter)\n{\n\trtw_sec_state_reset(padapter);\n}\n$1/
+
+mutant regression 47 (debug-writes.rules)
+file core/rtw_debug.c
+perl s/(\n)(ssize_t proc_set_pathb_phase\()/$1#define RTW_WORD_FMT "%s"\nstatic void sx(const char *b, char *o)\n{\n\tsscanf(b, RTW_WORD_FMT, o);\n}\n$2/
+
+mutant regression 48 (keys.rules)
+file core/rtw_mlme_ext.c
+perl s/(\t\t\tif \(!rtw_wep_keylen_ok\(padapter->securitypriv\.dot11DefKeylen\[[^\n]*\n(?:[^\n]*\n){4}\t\t\t\}\n)(.*?\tdump_mgntframe\(padapter, pmgntframe\);\n)/$2$1/s
+
+mutant regression 49 (private-ioctls.rules)
+file os_dep/linux/ioctl_mp.c
+perl s/(int rtw_mp_tx\(.*?\*\(extra \+ wrqu->data\.length\) = .\\0.;\n)/$1\tif (copy_from_user(extra, wrqu->data.pointer, wrqu->data.length + 4096))\n\t\treturn -EFAULT;\n/s
+
+mutant regression 50 (debug-writes.rules)
+file hal/phydm/phydm_debug.c
+perl s/(\t\t\tif \(strlen\(token\) < MAX_ARGV\)\n)(\t\t\t\tstrcpy\(argv\[argc\], token\);\n)\t\t\telse\n\t\t\t\targv\[argc\]\[0\] = .\\0.;\n/#ifdef CONFIG_SDIO_HCI\n$1#endif\n$2/
+
+mutant regression 51 (security-state.rules)
+file os_dep/linux/mlme_linux.c
+perl s/(void rtw_reset_securitypriv\(.*?)(\tif \(due\)\n)(\t\trtw_sec_state_reset\(adapter\);\n)\telse\n\t\tadapter->sec_reset_stale\+\+;\n/$1#ifdef CONFIG_PCI_HCI\n$2#endif\n$3/s
+
+mutant regression 52 (bridge.rules)
+file core/rtw_br_ext.c
+perl s/(\tif \(priv->nethash_num >= NAT25_DB_MAX\) \{\n[^\n]*\n[^\n]*\n\t\}\n)/#ifdef CONFIG_SDIO_HCI\n$1#endif\n/
+
+mutant regression 53 (keys.rules)
+file core/rtw_mlme.c
+perl s/(\tif \(keyid < 0 \|\| keyid > 3\)\n\t+return _FAIL;\n)/#ifndef CONFIG_RTL8814A\n$1#endif\n/
+
+mutant regression 54 (keys.rules)
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(\t+)(if \(params->key_len > sizeof\(ptdls_sta->tpk\.tk\)\) \{\n[^\n]*\n[^\n]*\n\t+\}\n)/#if (0)\n$1$2#endif\n/
+
+mutant regression 55 (keys.rules)
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(\nstatic int cfg80211_rtw_add_key\()/\nstatic void rtw_tdls_tk_set(struct sta_info *ptdls_sta, struct key_params *params)\n{\n\t_rtw_memcpy(ptdls_sta->tpk.tk, params->key, params->key_len);\n}\n$1/
+
+mutant regression 56 (private-ioctls.rules)
+file os_dep/linux/ioctl_mp.c
+perl s/(\nint rtw_mp_hwtx\()/\nint rtw_mp_hwtx2(struct net_device *dev, struct iw_request_info *info, union iwreq_data *wrqu, char *extra)\n{\n\tif (copy_from_user(extra, wrqu->data.pointer, wrqu->data.length))\n\t\treturn -EFAULT;\n\treturn 0;\n}\n$1/
+
+mutant regression 57 (security-state.rules)
+file os_dep/linux/mlme_linux.c
+perl s/(void rtw_sec_next_assoc\(.*?)(\t_enter_critical_bh\(&adapter->security_key_mutex, &irqL\);\n)/$1\tif (adapter->sec_reset_stale)\n\t$2/s
+
+mutant regression 58 (bridge.rules)
+file core/rtw_br_ext.c
+perl s/#define TAG_HDR_LEN\t\t4/#define TAG_HDR_LEN\t\t5/
+
+mutant regression 59 (private-ioctls.rules)
+file include/rtw_mlme.h
+perl s/u8(\s+)device_name\[WPS_MAX_DEVICE_NAME_LEN\];/u8$1device_name[WPS_MAX_DEVICE_NAME_LEN - 1];/

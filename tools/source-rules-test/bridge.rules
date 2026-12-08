@@ -1,0 +1,22 @@
+# The client bridge (NAT25): its address table and the PPPoE tags it writes.
+# rx-parser-test tests how it reads frames; these rules hold what it stores.
+
+rule the client bridge's address table takes no entry past NAT25_DB_MAX
+in include/rtw_br_ext.h
+need ^#define NAT25_DB_MAX 1024$
+in core/rtw_br_ext.c __nat25_db_network_insert
+guard if \(priv->nethash_num >= NAT25_DB_MAX\) => return; before priv->nethash_num\+\+;
+guard if \(priv->nethash_num >= NAT25_DB_MAX\) => _exit_critical_bh\(&priv->br_ext_lock, &irqL\);
+
+rule an entry the client bridge drops from its address table leaves the count
+in core/rtw_br_ext.c nat25_db_cleanup
+call priv->nethash_num--;
+in core/rtw_br_ext.c nat25_db_expire
+call priv->nethash_num--;
+
+rule a PPPoE tag is added with its host-order length
+in core/rtw_br_ext.c __nat25_add_pppoe_tag
+call data_len = ntohs\(tag->tag_len\) \+ TAG_HDR_LEN; before skb_put\(skb, data_len\);
+in core/rtw_br_ext.c
+need ^#define TAG_HDR_LEN 4$
+never data_len = tag->tag_len

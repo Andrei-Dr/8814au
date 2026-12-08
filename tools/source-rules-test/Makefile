@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: GPL-2.0
+#
+# Rules about driver code that no host test compiles: handlers of ioctls,
+# proc files and parameter files, and teardown steps, whose behavior rests on
+# a check the module must keep, with what the check does when it trips, ahead
+# of what it protects (rules.awk says how a rule reads).
+#
+# These rules are TRIPWIRES for accidental regressions, not proofs. The
+# classes of change they must catch are:
+#   (a) a check dropped;
+#   (b) a check moved behind what it protects;
+#   (c) a check wrapped in dead or configured-off code (#if 0, an #ifdef that
+#       no build sets, if (0)), or put inside an unrelated block that does
+#       not enclose what it protects;
+#   (d) what a check protects copied once more without the check, or reached
+#       from a new place;
+#   (e) a lock pair that no longer encloses the reset it protects (the lock
+#       let go and taken again in between included);
+#   (f) a bound constant or a loop bound changed by one.
+# A change outside these classes that the rules miss is a recorded
+# limitation, not a defect of the rules. regression.mutants is a fixed list:
+# entries are added, never dropped or loosened.
+#
+#   make check          every rule of *.rules against the tree, then every
+#                       mutant: for each check, the mutants rules.awk makes
+#                       (one or more per class above), and the broken checks
+#                       of regression.mutants; the rules must fail on each
+#   make rules          the rules alone
+#   make mutants        the mutants alone (MUTANT_ONLY=<text> narrows them)
+#
+SRC ?= ../..
+
+.PHONY: check rules mutants clean
+
+check: rules mutants
+
+rules:
+	@SRC=$(SRC) awk -f rules.awk *.rules
+
+mutants:
+	@SRC=$(SRC) sh mutants.sh
+
+clean:
+	rm -rf mutant.tmp mutant.tmp.log mutant.tmp.gen mutant.tmp.known

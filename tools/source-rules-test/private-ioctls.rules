@@ -1,0 +1,88 @@
+# Private ioctls (MP test mode and the legacy P2P and interface commands):
+# each copies a string of the length user space names into a block whose size
+# it does not choose.
+
+rule an MP handler refuses a string argument of RTW_MP_SET_STR_MAX bytes or more before it copies it
+in os_dep/linux/ioctl_mp.c
+need ^#define RTW_MP_SET_STR_MAX 1024$
+each copy_from_user\(extra, => if \(wrqu->(data\.)?length >= RTW_MP_SET_STR_MAX\)
+in os_dep/linux/ioctl_mp.c rtw_mp_ctx
+guard if \(wrqu->length >= RTW_MP_SET_STR_MAX\) => return -E2BIG; before copy_from_user\(
+count 1 copy_from_user\(
+in os_dep/linux/ioctl_mp.c rtw_mp_thermal
+guard if \(wrqu->length >= RTW_MP_SET_STR_MAX\) => return -E2BIG; before copy_from_user\(
+count 1 copy_from_user\(
+in os_dep/linux/ioctl_mp.c rtw_mp_dpk
+guard if \(wrqu->data\.length >= RTW_MP_SET_STR_MAX\) => return -E2BIG; before copy_from_user\(
+count 1 copy_from_user\(
+in os_dep/linux/ioctl_mp.c rtw_mp_getver
+guard if \(wrqu->data\.length >= RTW_MP_SET_STR_MAX\) => return -E2BIG; before copy_from_user\(
+count 1 copy_from_user\(
+in os_dep/linux/ioctl_mp.c rtw_mp_mon
+guard if \(wrqu->data\.length >= RTW_MP_SET_STR_MAX\) => return -E2BIG; before copy_from_user\(
+count 1 copy_from_user\(
+in os_dep/linux/ioctl_mp.c rtw_mp_tx
+guard if \(wrqu->data\.length >= RTW_MP_SET_STR_MAX\) => return -E2BIG; before copy_from_user\(
+count 1 copy_from_user\(
+in os_dep/linux/ioctl_mp.c rtw_mp_rx
+guard if \(wrqu->data\.length >= RTW_MP_SET_STR_MAX\) => return -E2BIG; before copy_from_user\(
+count 1 copy_from_user\(
+in os_dep/linux/ioctl_mp.c rtw_mp_hwtx
+guard if \(wrqu->data\.length >= RTW_MP_SET_STR_MAX\) => return -E2BIG; before copy_from_user\(
+count 1 copy_from_user\(
+in os_dep/linux/ioctl_mp.c rtw_mp_pwrlmt
+guard if \(wrqu->data\.length >= RTW_MP_SET_STR_MAX\) => return -E2BIG; before copy_from_user\(
+count 1 copy_from_user\(
+in os_dep/linux/ioctl_mp.c rtw_mp_pwrbyrate
+guard if \(wrqu->data\.length >= RTW_MP_SET_STR_MAX\) => return -E2BIG; before copy_from_user\(
+count 1 copy_from_user\(
+in os_dep/linux/ioctl_mp.c rtw_mp_dpk_track
+guard if \(wrqu->data\.length >= RTW_MP_SET_STR_MAX\) => return -E2BIG; before copy_from_user\(
+count 1 copy_from_user\(
+in os_dep/linux/ioctl_mp.c rtw_mp_SetBT
+guard if \(wrqu->data\.length >= RTW_MP_SET_STR_MAX\) => return -E2BIG; before copy_from_user\(
+count 1 copy_from_user\(
+
+rule the MP efuse mask and map handlers refuse an over-long path and keep the one they take terminated
+in os_dep/linux/ioctl_mp.c rtw_efuse_mask_file
+guard if \(wrqu->data\.length >= RTW_MP_SET_STR_MAX\) => return -E2BIG; before copy_from_user\(
+count 1 copy_from_user\(
+order if \(copy_from_user\(extra, wrqu->data\.pointer, wrqu->data\.length\)\) => \*\(extra \+ wrqu->data\.length\) = '\\0';
+in os_dep/linux/ioctl_mp.c rtw_bt_efuse_mask_file
+guard if \(wrqu->data\.length >= RTW_MP_SET_STR_MAX\) => return -E2BIG; before copy_from_user\(
+count 1 copy_from_user\(
+order if \(copy_from_user\(extra, wrqu->data\.pointer, wrqu->data\.length\)\) => \*\(extra \+ wrqu->data\.length\) = '\\0';
+in os_dep/linux/ioctl_mp.c rtw_efuse_file_map
+guard if \(wrqu->data\.length >= RTW_MP_SET_STR_MAX\) => return -E2BIG; before copy_from_user\(
+count 1 copy_from_user\(
+order if \(copy_from_user\(extra, wrqu->data\.pointer, wrqu->data\.length\)\) => \*\(extra \+ wrqu->data\.length\) = '\\0';
+in os_dep/linux/ioctl_mp.c rtw_bt_efuse_file_map
+guard if \(wrqu->data\.length >= RTW_MP_SET_STR_MAX\) => return -E2BIG; before copy_from_user\(
+count 1 copy_from_user\(
+order if \(copy_from_user\(extra, wrqu->data\.pointer, wrqu->data\.length\)\) => \*\(extra \+ wrqu->data\.length\) = '\\0';
+
+rule no MP handler sizes a stack array by the caller's length: they parse a bounded heap copy
+in os_dep/linux/ioctl_mp.c
+never (char|u8|s8|u16|u32|int) [A-Za-z_0-9]+\[[^]]*(wrqu|len)
+in os_dep/linux/ioctl_mp.c rtw_mp_with_input
+guard if \(len >= RTW_MP_SET_STR_MAX\) => return -E2BIG; before buf = rtw_zmalloc\(len \+ 1\);
+in os_dep/linux/ioctl_mp.c rtw_mp_with_input_data
+guard if \(len >= RTW_MP_SET_STR_MAX\) => return -E2BIG; before buf = rtw_zmalloc\(len \+ 1\);
+
+rule the legacy "p2p_set setDN" command takes a device name of at most WPS_MAX_DEVICE_NAME_LEN bytes
+in os_dep/linux/ioctl_linux.c rtw_p2p_setDN
+guard if \(wrqu->data\.length < 1 \|\| wrqu->data\.length - 1 > WPS_MAX_DEVICE_NAME_LEN\) => return -EINVAL; before _rtw_memcpy\(pwdinfo->device_name, extra, wrqu->data\.length - 1\);
+in include/rtw_mlme.h
+need ^u8 device_name\[WPS_MAX_DEVICE_NAME_LEN\];$
+in include/wifi.h
+need ^#define WPS_MAX_DEVICE_NAME_LEN 32$
+
+rule no private ioctl renames the interface from under the network stack (rereg_nd_name stays removed)
+in os_dep/linux/ioctl_linux.c
+never rereg_nd_name|rtw_change_ifname
+in os_dep/linux/os_intfs.c
+never rereg_nd_name|rtw_change_ifname
+in os_dep/osdep_service.c
+never rereg_nd_name|rtw_change_ifname
+in include/drv_types.h
+never rereg_nd_name|rtw_change_ifname

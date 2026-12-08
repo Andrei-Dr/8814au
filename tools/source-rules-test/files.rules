@@ -1,0 +1,43 @@
+# Files the driver reads at run time: the parameter files of the PHY, the
+# firmware image and the readability tests in front of them. eq-n-byte-test
+# tests the line parsers it can cut out; these rules hold the rest.
+
+rule a parameter file that would fill the read buffer to its last byte is not loaded: every loader reads one byte less than the buffer, for its terminator
+in os_dep/osdep_service.c rtw_readable_file_sz_chk
+guard if \(fsz > sz\) => return _FALSE;
+in hal/hal_com_phycfg.c
+count 7 ^if \(rtw_readable_file_sz_chk\(rtw_phy_para_file_path, MAX_PARA_FILE_BUF_LEN - 1\) == _TRUE\) \{$
+count 7 ^rlen = rtw_retrieve_from_file\(rtw_phy_para_file_path, pHalData->para_file_buf, MAX_PARA_FILE_BUF_LEN - 1\);$
+never (rtw_readable_file_sz_chk|rtw_retrieve_from_file)\(.*MAX_PARA_FILE_BUF_LEN\)
+in hal/hal_btcoex.c
+call rlen = rtw_retrieve_from_file\(rtw_phy_para_file_path, pHalData->para_file_buf, MAX_PARA_FILE_BUF_LEN - 1\);
+never rtw_retrieve_from_file\(.*MAX_PARA_FILE_BUF_LEN\)
+
+rule a file whose first byte cannot be read is not reported readable
+in os_dep/osdep_service.c isFileReadable
+guard if \(1 != readFile\(fp, &buf, 1\)\) => ret = -EIO;
+
+rule the directory test puts the path reference it takes
+in os_dep/osdep_service.c isDirReadable
+order error = kern_path\(pathname, LOOKUP_FOLLOW, &path\); => if \(error == 0\) => path_put\(&path\);
+guard if \(error == 0\) => path_put\(&path\);
+
+rule the 8814A firmware header's section sizes are bounded by the image before they are added
+in hal/rtl8814a/rtl8814a_hal_init.c HalROMDownloadFWRSVDPage8814A
+guard if \(dmem_pkt_size > Len \|\| iram_pkt_size > Len\) => return;
+
+rule a TXPWR_LMT.txt row stays inside the limit table: a 2.4G channel 1 to 14, no CCK row at 5G, a channel of at most 9 digits, a name per column
+in hal/hal_com_phycfg.c phy_GetChannelIndexOfTxPowerLimit
+guard if \(Channel >= 1 && Channel <= CENTER_CH_2G_NUM\) => channelIndex = Channel - 1;
+in hal/hal_com_phycfg.c phy_set_tx_power_limit
+guard if \(tlrs == TXPWR_LMT_RS_CCK\) \{ => return;
+order if \(tlrs == TXPWR_LMT_RS_CCK\) \{ => rtw_txpwr_lmt_add\(.*\);
+in hal/hal_com_phycfg.c phy_ParsePowerLimitTableFile
+guard if \(i == i_ns\) => goto exit; before regulation\[forCnt\] = \(char \*\)rtw_malloc\(i - i_ns \+ 1\);
+guard if \(cnt >= sizeof\(channel\) - 1\) => goto exit; before channel\[cnt\] = szLine\[i\];
+
+rule a PHY_REG_PG.txt label without an RF path or a row without its closing bracket is refused
+in hal/hal_com_phycfg.c phy_ParseBBPgParaFile
+guard if \(szLine\[index - 1\] == '\\0' \|\| szLine\[index\] == '\\0'\) => goto exit;
+guard if \(szLine\[index\] == '\\0'\) => goto exit;
+order while \(szLine\[index\] != '\]'\) \{ => if \(szLine\[index\] == '\\0'\) \{
