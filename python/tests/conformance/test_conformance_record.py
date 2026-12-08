@@ -1,0 +1,174 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
+"""The recorder: raw generic netlink framing, and fixtures that leave the machine scrubbed."""
+import io
+import json
+import os
+import struct
+import tempfile
+import unittest
+
+from rtl8814au.conformance import linux, record
+from rtl8814au.conformance.check import RealFS
+from rtl8814au.manifest import load
+
+M = load()
+CMD = dict((n, v) for n, v in M.enums['nl80211_commands'])
+ATTR = dict((n, v) for n, v in M.enums['nl80211_attrs'])
+IFX = 'wl' 'x001122334455'  # a predictable name that embeds a MAC (built so no source line is one)
+
+
+def a(name, payload):
+    return linux.nla(ATTR[name], payload)
+
+
+def u32(v):
+    return struct.pack('=I', v)
+
+
+def kmsg(typ, flags, seq, body):
+    return linux.NLHDR.pack(linux.NLHDR.size + len(body), typ, flags, seq, 0) + body + b'\0' * (-len(body) % 4)
+
+
+class Framing(unittest.TestCase):
+    def test_pack_is_a_request_with_ack_and_dump(self):
+        raw = linux.pack(30, 5, b'', 7, dump=True)
+        n, typ, flags, seq, pid = linux.NLHDR.unpack_from(raw)
+        self.assertEqual((n, typ, seq, pid), (len(raw), 30, 7, 0))
+        self.assertEqual(flags, linux.NLM_F_REQUEST | linux.NLM_F_ACK | linux.NLM_F_DUMP)
+        self.assertEqual(raw[16:20], b'\x05\x00\x00\x00')
+
+    def test_parse_replies_and_done_of_its_own_sequence_only(self):
+        body = linux.GENLHDR.pack(7, 1, 0) + a('NL80211_ATTR_IFINDEX', u32(3))
+        buf = kmsg(30, linux.NLM_F_MULTI, 9, body) + kmsg(30, linux.NLM_F_MULTI, 8, body) \
+            + kmsg(linux.NLMSG_DONE, linux.NLM_F_MULTI, 9, struct.pack('=i', 0))
+        replies, done, err = linux.parse(buf, 9)
+        self.assertEqual(replies, [(7, 1, a('NL80211_ATTR_IFINDEX', u32(3)))])
+        self.assertTrue(done)
+        self.assertIsNone(err)
+
+    def test_parse_error_with_extack(self):
+        orig = linux.NLHDR.pack(20, 30, 5, 9, 0)
+        tlv = linux.nla(linux.NLMSGERR_ATTR_MSG, b'No such device\0') + linux.nla(linux.NLMSGERR_ATTR_OFFS, u32(20))
+        body = struct.pack('=i', -19) + orig + tlv
+        _, done, err = linux.parse(kmsg(linux.NLMSG_ERROR, linux.NLM_F_CAPPED | linux.NLM_F_ACK_TLVS, 9, body), 9)
+        self.assertTrue(done)
+        self.assertEqual((err.errno, err.extack_msg, err.extack_offset), (19, 'No such device', 20))
+
+    def test_ack_is_done_without_error(self):
+        body = struct.pack('=i', 0) + linux.NLHDR.pack(20, 30, 5, 9, 0)
+        replies, done, err = linux.parse(kmsg(linux.NLMSG_ERROR, linux.NLM_F_CAPPED, 9, body), 9)
+        self.assertEqual((replies, done, err), ([], True, None))
+
+
+class FakeGenl(object):
+    """Two wiphys: 0 is ours, 1 another driver's. Real-looking replies with a real MAC, SSID and names."""
+
+    def __init__(self):
+        self.sent = []
+
+    def request(self, cmd, attrs=b'', dump=False):
+        self.sent.append((cmd, attrs, dump))
+        if cmd == CMD['NL80211_CMD_GET_WIPHY'] and not dump:
+            return [], linux.NetlinkError(19, 'no such wiphy', None)
+        if cmd == CMD['NL80211_CMD_GET_WIPHY']:
+            w0 = a('NL80211_ATTR_WIPHY', u32(0)) + a('NL80211_ATTR_WIPHY_NAME', b'phy3\0') \
+                + a('NL80211_ATTR_HT_CAPABILITY_MASK', b'\xff' * 4)
+            w1 = a('NL80211_ATTR_WIPHY', u32(1)) + a('NL80211_ATTR_WIPHY_NAME', b'phy1\0')
+            return [(CMD['NL80211_CMD_NEW_WIPHY'], 1, w0), (CMD['NL80211_CMD_NEW_WIPHY'], 1, w1)], None
+        if cmd == CMD['NL80211_CMD_GET_INTERFACE'] and not dump:
+            return [], linux.NetlinkError(19, None, None)
+        if cmd == CMD['NL80211_CMD_GET_INTERFACE']:
+            i0 = a('NL80211_ATTR_IFINDEX', u32(4)) + a('NL80211_ATTR_IFNAME', IFX.encode() + b'\0') \
+                + a('NL80211_ATTR_WIPHY', u32(0)) + a('NL80211_ATTR_MAC', bytes.fromhex('001122334455')) \
+                + a('NL80211_ATTR_SSID', b'HomeNet')
+            i1 = a('NL80211_ATTR_IFINDEX', u32(9)) + a('NL80211_ATTR_WIPHY', u32(1))
+            return [(CMD['NL80211_CMD_NEW_INTERFACE'], 1, i0), (CMD['NL80211_CMD_NEW_INTERFACE'], 1, i1)], None
+        if cmd == CMD['NL80211_CMD_GET_PROTOCOL_FEATURES']:
+            return [(cmd, 1, a('NL80211_ATTR_PROTOCOL_FEATURES', u32(1)))], None
+        raise AssertionError('unexpected request %d' % cmd)
+
+
+def sysfs(root):
+    def put(rel, text):
+        p = os.path.join(root, rel)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, 'w') as f:
+            f.write(text)
+    put('proc/sys/kernel/osrelease', '6.1.21+\n')
+    put('sys/module/8814au/srcversion', '0123456789ABCDEF01234567\n')
+    put('sys/module/8814au/parameters/rtw_led_ctrl', '1\n')
+    put('sys/module/8814au/parameters/rtw_initmac', ':'.join(['00', '11', '22', '33', '44', '55']) + '\n')
+    os.makedirs(os.path.join(root, 'sys/module/other'))
+    for phy, idx, mod in (('phy3', 0, '8814au'), ('phy1', 1, 'other')):
+        put('sys/class/ieee80211/%s/index' % phy, '%d\n' % idx)
+        os.makedirs(os.path.join(root, 'sys/class/ieee80211/%s/device/driver' % phy))
+        os.symlink(os.path.join(root, 'sys/module', mod),
+                   os.path.join(root, 'sys/class/ieee80211/%s/device/driver/module' % phy))
+    put('sys/class/net/%s/ifindex' % IFX, '4\n')
+    put('sys/class/net/%s/type' % IFX, '1\n')
+    os.symlink(os.path.join(root, 'sys/class/ieee80211/phy3'), os.path.join(root, 'sys/class/net/%s/phy80211' % IFX))
+
+
+class Record(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = os.path.join(self.tmp.name, 'root')
+        sysfs(self.root)
+        self.out = os.path.join(self.tmp.name, 'out')
+        self.golden = os.path.join(self.tmp.name, 'golden.json')
+        self.genl = FakeGenl()
+        rc = record.main(['--out', self.out, '--golden', self.golden], genl=self.genl, fs=RealFS(self.root),
+                         ethtool=lambda ifname: (['rx_drop_runt', 'tx_acked'], [1, 2]), stdout=io.StringIO())
+        self.assertEqual(rc, 0)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def load(self, name):
+        with open(os.path.join(self.out, name + '.json')) as f:
+            return json.load(f)
+
+    def test_six_fixtures_and_only_reads_were_sent(self):
+        self.assertEqual(sorted(os.listdir(self.out)), sorted(
+            n + '.json' for n in ('get_wiphy_split', 'get_wiphy', 'get_interface', 'get_protocol_features',
+                                  'error_get_interface_enodev', 'error_get_wiphy_enodev')))
+        gets = set(v for n, v in CMD.items() if n.startswith('NL80211_CMD_GET_'))
+        self.assertTrue(all(c in gets for c, _, _ in self.genl.sent))
+
+    def test_other_drivers_wiphys_are_dropped(self):
+        fx = self.load('get_interface')
+        self.assertEqual(len(fx['replies']), 1)
+        self.assertEqual(len(self.load('get_wiphy_split')['replies']), 1)
+
+    def test_nothing_identifying_reaches_a_file(self):
+        blob = ''
+        for n in os.listdir(self.out):
+            with open(os.path.join(self.out, n)) as f:
+                blob += f.read()
+        with open(self.golden) as f:
+            blob += f.read()
+        for bad in ('001122334455', '00:11:22', 'HomeNet'.encode().hex(), 'wlx', 'phy3'.encode().hex()):
+            self.assertNotIn(bad, blob.lower())
+        i = bytes.fromhex(self.load('get_interface')['replies'][0]['attrs'])
+        self.assertIn(bytes.fromhex('020000000001'), i)
+        self.assertIn(b'rtl8814au-test', i)
+        self.assertIn(b'wlan0\0', i)
+
+    def test_errors_are_recorded_with_their_errno(self):
+        e = self.load('error_get_wiphy_enodev')
+        self.assertEqual((e['replies'], e['error']['errno'], e['error']['errno_name']), ([], 19, 'ENODEV'))
+        self.assertEqual(e['error']['extack']['msg'], 'no such wiphy')
+
+    def test_golden_has_names_never_values(self):
+        with open(self.golden) as f:
+            g = json.load(f)
+        self.assertEqual(g['params'], ['rtw_initmac', 'rtw_led_ctrl'])
+        self.assertEqual(g['ethtool_stats'], ['rx_drop_runt', 'tx_acked'])
+        self.assertEqual(g['kernel'], '6.1')
+        self.assertEqual(g['recorded_from']['srcversion'], '0123456789ABCDEF01234567')
+        self.assertIn('nl80211_attrs.NL80211_ATTR_HT_CAPABILITY_MASK', g['dropped'])
+
+
+if __name__ == '__main__':
+    unittest.main()
