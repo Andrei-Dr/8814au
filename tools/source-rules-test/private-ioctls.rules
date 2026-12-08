@@ -1,0 +1,61 @@
+# Private ioctls (MP test mode and the legacy P2P and interface commands):
+# each copies a string of the length user space names into a block whose size
+# it does not choose.
+
+rule an MP handler refuses a string argument of RTW_MP_SET_STR_MAX bytes or more before it copies it
+in os_dep/linux/ioctl_mp.c
+need ^#define RTW_MP_SET_STR_MAX[ \t]+1024$
+in os_dep/linux/ioctl_mp.c rtw_mp_ctx
+order length >= RTW_MP_SET_STR_MAX\) => copy_from_user\(
+in os_dep/linux/ioctl_mp.c rtw_mp_thermal
+order length >= RTW_MP_SET_STR_MAX\) => copy_from_user\(
+in os_dep/linux/ioctl_mp.c rtw_mp_dpk
+order length >= RTW_MP_SET_STR_MAX\) => copy_from_user\(
+in os_dep/linux/ioctl_mp.c rtw_mp_getver
+order length >= RTW_MP_SET_STR_MAX\) => copy_from_user\(
+in os_dep/linux/ioctl_mp.c rtw_mp_mon
+order length >= RTW_MP_SET_STR_MAX\) => copy_from_user\(
+in os_dep/linux/ioctl_mp.c rtw_mp_tx
+order length >= RTW_MP_SET_STR_MAX\) => copy_from_user\(
+in os_dep/linux/ioctl_mp.c rtw_mp_rx
+order length >= RTW_MP_SET_STR_MAX\) => copy_from_user\(
+in os_dep/linux/ioctl_mp.c rtw_mp_hwtx
+order length >= RTW_MP_SET_STR_MAX\) => copy_from_user\(
+in os_dep/linux/ioctl_mp.c rtw_mp_pwrlmt
+order length >= RTW_MP_SET_STR_MAX\) => copy_from_user\(
+in os_dep/linux/ioctl_mp.c rtw_mp_pwrbyrate
+order length >= RTW_MP_SET_STR_MAX\) => copy_from_user\(
+in os_dep/linux/ioctl_mp.c rtw_mp_dpk_track
+order length >= RTW_MP_SET_STR_MAX\) => copy_from_user\(
+in os_dep/linux/ioctl_mp.c rtw_mp_SetBT
+order length >= RTW_MP_SET_STR_MAX\) => copy_from_user\(
+in os_dep/linux/ioctl_mp.c rtw_bt_efuse_mask_file
+order length >= RTW_MP_SET_STR_MAX\) => copy_from_user\(
+in os_dep/linux/ioctl_mp.c rtw_efuse_mask_file
+order length >= RTW_MP_SET_STR_MAX\) => copy_from_user\(
+in os_dep/linux/ioctl_mp.c rtw_efuse_file_map
+order length >= RTW_MP_SET_STR_MAX\) => copy_from_user\(
+in os_dep/linux/ioctl_mp.c rtw_bt_efuse_file_map
+order length >= RTW_MP_SET_STR_MAX\) => copy_from_user\(
+
+rule no MP handler sizes a stack array by the caller's length: they parse a bounded heap copy
+in os_dep/linux/ioctl_mp.c
+never (char|u8|s8|u16|u32|int)[ \t]+[A-Za-z_0-9]+\[[^]]*(wrqu|len)
+in os_dep/linux/ioctl_mp.c rtw_mp_with_input
+order if \(len >= RTW_MP_SET_STR_MAX\) => buf = rtw_zmalloc\(len \+ 1\);
+in os_dep/linux/ioctl_mp.c rtw_mp_with_input_data
+order if \(len >= RTW_MP_SET_STR_MAX\) => buf = rtw_zmalloc\(len \+ 1\);
+
+rule the legacy "p2p_set setDN" command takes a device name of at most WPS_MAX_DEVICE_NAME_LEN bytes
+in os_dep/linux/ioctl_linux.c rtw_p2p_setDN
+order if \(wrqu->data\.length < 1 \|\| wrqu->data\.length - 1 > WPS_MAX_DEVICE_NAME_LEN\) => _rtw_memcpy\(pwdinfo->device_name
+
+rule no private ioctl renames the interface from under the network stack (rereg_nd_name stays removed)
+in os_dep/linux/ioctl_linux.c
+never rereg_nd_name|rtw_change_ifname
+in os_dep/linux/os_intfs.c
+never rereg_nd_name|rtw_change_ifname
+in os_dep/osdep_service.c
+never rereg_nd_name|rtw_change_ifname
+in include/drv_types.h
+never rereg_nd_name|rtw_change_ifname
