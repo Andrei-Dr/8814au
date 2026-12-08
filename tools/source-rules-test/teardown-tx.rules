@@ -5,15 +5,14 @@
 
 rule the xmit tasklet and the bulk-out transfers are stopped before the xmit state is freed
 in hal/rtl8814a/usb/rtl8814au_xmit.c rtl8814au_free_xmit_priv
-count 2 ^\ttasklet_kill\(&pxmitpriv->xmit_tasklet\);
-order tasklet_kill\(&pxmitpriv->xmit_tasklet\); => usb_write_port_kill\(padapter, true\);
-near 1 usb_write_port_kill\(padapter, true\); => tasklet_kill\(&pxmitpriv->xmit_tasklet\);
+order tasklet_kill\(&pxmitpriv->xmit_tasklet\); => usb_write_port_kill\(padapter, true\); => tasklet_kill\(&pxmitpriv->xmit_tasklet\);
+count 2 ^tasklet_kill\(&pxmitpriv->xmit_tasklet\);$
 in core/rtw_xmit.c _rtw_free_xmit_priv
-order rtw_hal_free_xmit_priv\(padapter\); => rtw_(v)?mfree
+call rtw_hal_free_xmit_priv\(padapter\); before rtw_(v)?mfree
 
 rule the stations' timers stop before the station pool is freed, outside the station hash lock
 in core/rtw_sta_mgt.c rtw_stainfo_shutdown_all
-need _shutdown_timer\(&psta->recvreorder_ctrl\[tid\]\.reordering_ctrl_timer\);
+call _shutdown_timer\(&psta->recvreorder_ctrl\[tid\]\.reordering_ctrl_timer\);
 never sta_hash_lock
 in core/rtw_sta_mgt.c _rtw_free_sta_priv
 order rtw_stainfo_shutdown_all\(pstapriv\); => rtw_mfree_sta_priv_lock\(pstapriv\);
@@ -21,22 +20,20 @@ never sta_hash_lock
 
 rule one xmit buffer carries one MPDU: a frame that would need a second fragment is dropped
 in core/rtw_xmit.c rtw_xmitframe_coalesce
-near 2 one that does is dropped\. => ^\t\tres = _FAIL;$
-near 3 one that does is dropped\. => ^\t\tgoto exit;$
+then if \(bmcst \|\| \(rtw_endofpktfile\(&pktfile\) == _TRUE\)\) \{ => res = _FAIL; => goto exit;
 in hal/rtl8814a/usb/rtl8814au_xmit.c rtw_dump_xframe
-order if \(pattrib->nr_frags != 1\) \{ => rtw_write_port\(
-near 6 if \(pattrib->nr_frags != 1\) \{ => return _FAIL;
+guard if \(pattrib->nr_frags != 1\) => return _FAIL; before rtw_write_port\(
 
 rule a frame injected on a monitor vif takes the bounded monitor entry the primary takes
 in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_monitor_if_xmit_entry
-need return rtw_monitor_xmit_entry\(skb, ndev\);
-never rtw_xmit\(|dev_queue_xmit|rtw_dump_xframe|rtw_mgnt_xmit
+call return rtw_monitor_xmit_entry\(skb, ndev\);
+never rtw_xmit\(|dev_queue_xmit|rtw_dump_xframe|rtw_mgnt_xmit|rtw_xmit_entry
 
 rule the adapter's wiphy can move to another network namespace right after it is loaded
 in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_preinit_wiphy
-need wiphy->flags \|= WIPHY_FLAG_NETNS_OK;
+call wiphy->flags \|= WIPHY_FLAG_NETNS_OK;
 
 rule the TSSI trim table holds all nine trim groups
 in hal/phydm/halrf/halrf_kfree.h
 need ^#define TSSI_TRIM_GROUP_NUM 9$
-need s8 tssi_trim\[TSSI_TRIM_GROUP_NUM\]\[MAX_RF_PATH\];
+need ^s8 tssi_trim\[TSSI_TRIM_GROUP_NUM\]\[MAX_RF_PATH\];$

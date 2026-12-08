@@ -3,17 +3,18 @@
 
 rule the client bridge's address table takes no entry past NAT25_DB_MAX
 in include/rtw_br_ext.h
-need ^#define NAT25_DB_MAX[ \t]+1024$
+need ^#define NAT25_DB_MAX 1024$
 in core/rtw_br_ext.c __nat25_db_network_insert
-order if \(priv->nethash_num >= NAT25_DB_MAX\) \{ => priv->nethash_num\+\+;
+guard if \(priv->nethash_num >= NAT25_DB_MAX\) => return; before priv->nethash_num\+\+;
+guard if \(priv->nethash_num >= NAT25_DB_MAX\) => _exit_critical_bh\(&priv->br_ext_lock, &irqL\);
 
 rule an entry the client bridge drops from its address table leaves the count
 in core/rtw_br_ext.c nat25_db_cleanup
-need priv->nethash_num--;
+call priv->nethash_num--;
 in core/rtw_br_ext.c nat25_db_expire
-need priv->nethash_num--;
+call priv->nethash_num--;
 
 rule a PPPoE tag is added with its host-order length
 in core/rtw_br_ext.c __nat25_add_pppoe_tag
-need data_len = ntohs\(tag->tag_len\) \+ TAG_HDR_LEN;
+call data_len = ntohs\(tag->tag_len\) \+ TAG_HDR_LEN; before skb_put\(skb, data_len\);
 never data_len = tag->tag_len

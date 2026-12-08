@@ -2,11 +2,16 @@
 #
 # Rules about driver code that no host test compiles: handlers of ioctls,
 # proc files and parameter files, and teardown steps, whose behavior rests on
-# lines the module must keep (rules.awk says how a rule reads).
+# a check the module must keep, with what the check does when it trips, ahead
+# of what it protects (rules.awk says how a rule reads).
 #
 #   make check          every rule of *.rules against the tree, then every
-#                       mutant of *.mutants: each takes a line a rule stands
-#                       on out of a scratch copy, and the rules must fail
+#                       mutant: for each check, the mutants rules.awk makes
+#                       (the check made dead or false, its consequence
+#                       emptied or made dead, the check moved behind what it
+#                       protects, the statement taken out), and the broken
+#                       checks of regression.mutants; the rules must fail on
+#                       each of them
 #   make rules          the rules alone
 #   make mutants        the mutants alone (MUTANT_ONLY=<text> narrows them)
 #
@@ -23,4 +28,4 @@ mutants:
 	@SRC=$(SRC) sh mutants.sh
 
 clean:
-	rm -rf mutant.tmp mutant.tmp.log
+	rm -rf mutant.tmp mutant.tmp.log mutant.tmp.gen

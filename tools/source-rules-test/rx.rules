@@ -1,26 +1,25 @@
 # The RX path calls the parsers that tools/rx-parser-test tests; these rules
-# hold the calls and the bounds around them in the module's own code.
+# hold the calls, what the module does with their verdicts, and the bound of
+# fragment reassembly, in the module's own code.
 
 rule a bulk-in transfer is walked through the bounds-checked aggregate parser
 in hal/rtl8814a/usb/usb_ops_linux.c recvbuf2recvframe
-need while \(\(res = rtl8814a_rx_agg_next\(&agg, &pkt\)\) != RTL8814A_RX_END\)
+call while \(\(res = rtl8814a_rx_agg_next\(&agg, &pkt\)\) != RTL8814A_RX_END\) \{
 
 rule a received frame is classified by rtw_rx_hdr_parse() before its header is read
 in core/rtw_recv.c validate_recv_frame
-need switch \(rtw_rx_hdr_parse\(ptr, precv_frame->u\.hdr\.len, &hdr\)\)
+call switch \(rtw_rx_hdr_parse\(ptr, precv_frame->u\.hdr\.len, &hdr\)\) \{
 
 rule a management frame with the Order bit loses its HT Control field before its body is read
 in core/rtw_recv.c validate_recv_mgnt_frame
-order if \(pattrib->order\) \{ => rtw_rx_mgmt_strip_htc\(precv_frame->u\.hdr\.rx_data\);
-need recvframe_pull\(precv_frame, RTW_RX_HTC_LEN\);
+guard if \(pattrib->order\) \{ => rtw_rx_mgmt_strip_htc\(precv_frame->u\.hdr\.rx_data\);
+order rtw_rx_mgmt_strip_htc\(precv_frame->u\.hdr\.rx_data\); => recvframe_pull\(precv_frame, RTW_RX_HTC_LEN\);
 
 rule a frame that waited for its key is released only into the station it was received for
 in core/rtw_recv.c rtw_rx_park_release
-need if \(!rtw_rx_park_release_ok\(rframe->u\.hdr\.psta, psta\)\)
+guard if \(!rtw_rx_park_release_ok\(rframe->u\.hdr\.psta, psta\)\) => return _FAIL; before rtw_rx_pn_note\(
 
 rule fragment reassembly copies a fragment only into the room of the first fragment's buffer
 in core/rtw_recv.c recvframe_defrag
-need max_len = pfhdr->attrib\.hdrlen \+ pfhdr->attrib\.iv_len \+ RTW_DEFRAG_MAX_BODY;
-need if \(pnfhdr->len > \(uint\)\(pfhdr->rx_end - pfhdr->rx_tail\)
-need \|\| pfhdr->len \+ pnfhdr->len > max_len\)
-order \|\| pfhdr->len \+ pnfhdr->len > max_len\) => _rtw_memcpy\(
+call max_len = pfhdr->attrib\.hdrlen \+ pfhdr->attrib\.iv_len \+ RTW_DEFRAG_MAX_BODY; before pfhdr->len \+ pnfhdr->len > max_len
+guard if \(pnfhdr->len > \(uint\)\(pfhdr->rx_end - pfhdr->rx_tail\) \|\| pfhdr->len \+ pnfhdr->len > max_len\) => goto drop; before _rtw_memcpy\(pfhdr->rx_tail, pnfhdr->rx_data, pnfhdr->len\);
