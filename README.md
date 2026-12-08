@@ -16,23 +16,22 @@ for which kernels the build is verified on.
 
 Measured on the Raspberry Pi 1 named above: one core and USB 2, with its CPU the limit in every download test, so more MB/s there is also less CPU per MB. USB 3 is measured outside these tables: in the four-driver comparison under Compared with other drivers (non-debug 6.18 and 6.14 guests), and once at b5fca7c in a KVM guest (Linux 7.3 with KASAN, 4 vCPUs) on an x86 host, with the adapter passed through at 5 Gbit/s and a 1300 Mbit/s 5 GHz link, downloaded 40.6 to 41.2 MB/s and uploaded 151 to 180 Mbit/s in three 20 s rounds each; what limited those numbers was not measured.
 
-**Current main (fcedad2, 2026-12-07)**
+**Current main (92ecdbd, 2026-12-08)**
 
 | Measurement | Value | n | How |
 |:---|:---|:---|:---|
-| Station download | 24.88 MB/s | 1 | one gate run, HTTP download with a sha256 check, CPU 99.7% busy |
-| Station download, cost case | 24.93 MB/s | 3 | mean of the cost case's download windows, 24.69-25.23 MB/s |
-| Station download against bcee223 | +1.0% (24.79 → 25.03 MB/s) | 3 / 3 | same-session A/B, 3 interleaved rounds, CPU 99.4-99.7% busy; measured on an earlier form of this tip |
+| Station download | 25.99 MB/s | 1 | one gate run, HTTP download with a sha256 check, CPU 97.3% busy |
+| Station download, cost case | 27.56 MB/s | 3 | mean of the cost case's download windows, 27.28-27.75 MB/s |
 
 ```mermaid
 xychart-beta
     title "Station download on main, per landing"
-    x-axis ["e2e309e", "session fixes", "teardown fixes"]
+    x-axis ["e2e309e", "session fixes", "teardown fixes", "correctness fixes", "injection backpressure and -O2"]
     y-axis "MB/s" 0 --> 30
-    bar [24.51, 24.79, 24.88]
+    bar [24.51, 24.79, 24.88, 25.87, 25.99]
 ```
 
-One bar per landing on main, oldest first: the landed tip's own HTTP download with a sha256 check (its gate run, or the mean of its rounds as an A/B arm): e2e309e (2026-12-06) 24.51 MB/s, n=3; session fixes = bcee223 (2026-12-07) 24.79 MB/s, n=3; teardown fixes = fcedad2 (2026-12-07) 24.88 MB/s, n=1. The bars come from different sessions, so they are not a same-session comparison; each landing's A/B against the main before it is.
+One bar per landing on main, oldest first: the landed tip's own HTTP download with a sha256 check (its gate run, or the mean of its rounds as an A/B arm): e2e309e (2026-12-06) 24.51 MB/s, n=3; session fixes = bcee223 (2026-12-07) 24.79 MB/s, n=3; teardown fixes = fcedad2 (2026-12-07) 24.88 MB/s, n=1; correctness fixes = 555485d (2026-12-08) 25.87 MB/s, n=1; injection backpressure and -O2 = 92ecdbd (2026-12-08) 25.99 MB/s, n=1. The bars come from different sessions, so they are not a same-session comparison; each landing's A/B against the main before it is.
 
 | Area | Change | Before | After | Difference | Evidence |
 |:---|:---|:---|:---|:---|:---|
@@ -304,6 +303,9 @@ than the ranges is not a difference.
   10,120 in 20 s: CoDel's drop rate grows with time, so the share depends on how long a run lasts). Under a plain
   `pfifo` nothing is lost: every frame handed over is sent and the sending program is paced to the airtime. The
   driver's own counters miss nothing; the second radio saw over 99% of the frames the interface counted as sent.
+  These runs predate c8a6cd1: the driver now keeps the frames it has no room for itself, charged to the sending
+  program's socket, so the queue discipline holds nothing to drop and the sending program waits in `send()` under
+  `fq_codel` too (not yet measured on this host).
 - Unicast injection, measured the next day in 4 runs with the same setup: a QoS data frame whose QoS Control field says No Ack is sent once and at the broadcast rate, 9,220 to 9,280
   100-byte frames/s at 24 Mbit/s against 8,780 to 8,800 for broadcast frames. A unicast frame that asks for no ACK
   only through the radiotap NOACK flag is sent once too, but the chip waits out its ACK timeout after it (4,320 to
@@ -332,7 +334,7 @@ than the ranges is not a difference.
 | Radiotap signal and bandwidth are correct for every MPDU of an A-MPDU, not only the first; VHT MCS/NSS reported in the right user slot | a6a70e4 |
 | Radiotap A-MPDU status field | 75ed533 |
 | Monitor frames are no longer dropped when the radiotap header did not fit (headroom reserved) | a2284f6 |
-| Injection applies backpressure (`ENOBUFS`) instead of silently dropping frames | 81cf501 |
+| Injection applies backpressure instead of silently dropping frames (`ENOBUFS` at first; how a sender is held back now: the row on injected frames that wait in the driver) | 81cf501 |
 | Monitor RX byte and injected TX frame counters | 4ac1b41 |
 | Injected frames with a malformed radiotap header (length below 8 or past the frame) or that are too large are dropped and counted in `tx_dropped`; a radiotap length below 8 used to hang the CPU | f33a1aa |
 | An injected frame refused because TX is disabled counts in `tx_dropped`, not as sent (code review only) | 3bb3676 |
@@ -342,6 +344,7 @@ than the ranges is not a difference.
 | Injection through a monitor interface added with `iw ... type monitor` is memory safe and shares the bounded entry of the primary interface (code review only) | eb9b986, 40d6ada, 7ff2994 |
 | Injected frames honor radiotap: the frame's own sequence number, no hardware retries unless `DATA_RETRIES` asks, and the requested `RATE`/`MCS`/`VHT` with width and coding (no rate fallback); verified on air with a second radio | 48a23d7, 4c5ef48, 384d2a3, aaf7b4a |
 | Injected management frames are sent as given, never encrypted or PMF-protected with the driver's keys (code review only) | bf94985, fae5672 |
+| An injected frame the driver has no room for waits in the driver, charged to the sending socket, not in the host's queue discipline: a blocking sender blocks and a non-blocking one gets `EAGAIN` whatever the qdisc, so the default `fq_codel` no longer drops frames the sender was told were accepted. A monitor interface added with `iw ... type monitor` has no qdisc (`noqueue`, as mac80211 sets up its interfaces). The frames that wait are bounded at 2048 and at the memory of 8 default send buffers; beyond either, the added monitor interface refuses the frame with `ENOBUFS` and the primary interface stops its queue until they are down to half. Frames that wait for an interface that is taken down, deleted or unplugged are dropped and counted in `tx_dropped` (the added interface's count no longer loses increments), and a queue stopped at the bound runs again when the interface leaves monitor mode (rules tested in user space against a model of the driver, with mutants, in `tools/mgnt-agg-test`. On hardware, injecting through the primary interface in monitor mode: 4,651 100-byte and 479 1500-byte frames/s, as before, with no frame accepted and then lost and no error other than `ENOBUFS`/`EAGAIN`; adding and deleting monitor interfaces logged no `Virtual device ... asks to queue packet`. A host whose default qdisc is `fq_codel` not yet measured) | c8a6cd1, 4ace9fd, 6999019, a9120a3, 1bd3506, 9562ccb, 92ecdbd |
 
 </details>
 
@@ -390,6 +393,8 @@ than the ranges is not a difference.
 | `tx bitrate` is the rate the firmware's rate adaptation uses now (legacy rate or HT/VHT MCS, streams, width, short GI), per station also in AP mode; it used to be the highest rate the association allows. Not reported until the firmware's first rate report for the station (on hardware: it changed between 780 and 650 Mbit/s during a run, VHT MCS 9 and MCS 7 with short GI on one 80 MHz link) | 01ca2c2 |
 | `tx retries` and `tx failed` of a station come from the firmware's TX report in a default build. The firmware counts 16 bits per request and stops at 65535, so the driver asks on its own (`rtw_tx_report_poll=1`, the default): about a station once it has handed 16384 frames to the chip since its last request, sooner when the station retransmits a lot, so that no count reaches 65535 at any frame rate the air can carry (465,000 MPDUs a second), and not at all on an idle link. Asked every 100 ms instead, the round cost 5 % of a station download that keeps the CPU busy and was off by default; asked by frames it measured -0.5 % on hardware (three interleaved rounds), and `rtw_tx_report_poll=0` turns it off. Without it a query asks at most once a second, and the totals are a lower bound past 65535 frames between two queries. `ethtool -S` has `tx_acked`, `tx_retries`, `tx_failed` per interface and `tx_report_requests`, `tx_report_timeouts` per device. On hardware `tx_acked` + `tx_failed` grew by 79 to 99 % of the frames handed to the chip (`tx_packets`) over the same time, with no timeout and power save off. A counts report that arrives after its request was given up is still added to its station. A debug build's `tx_stat` proc file no longer keeps its wait context on the reader's stack and counts the firmware reports that no request took. A signal no longer lets a firmware command skip the command lock | 713d11b, f8ad8b5, 6ba5024, 0ee895c, b6b80ea, 4f2ec6b, 6c0ee83, e852293 |
 | The station queries report the signal per RX chain (`signal: -52 [-54, -55, -60, -58] dBm` in `iw`), from the last OFDM, HT or VHT frame of the station (not yet run on hardware) | 26df929 |
+| Data frames held back while a channel switch is pending, while a station interface links, or while the radar flag is set (`CONFIG_DFS_MASTER` builds) are started however the hold ends: a channel switch that is given up, a join that times out or is cut short, a radar flag cleared after its switch. They used to wait for the next transfer of any kind, a keep-alive null frame at worst. The device's interface state is read, counted and stored under one lock, so the end of one interface's linking is no longer lost to another interface's state change; a stopped monitor queue, and a transfer that collects injected frames, no longer wait for management buffers that are not on the bus (source checks and a model of the driver in `tools/mgnt-agg-test`; otherwise code review only) | 2ddedd7, 25bba3e, a3e8863, b89ea2c, 0e42c5c |
+| A bulk-in transfer that goes on from one that filled the RX buffer is not walked: the RX walk read an RX descriptor from the middle of a packet, bytes of a frame's payload that its sender chooses. `ethtool -S` `rx_urb_after_full` counts the transfers that held frames and were given up, and the state is cleared when the chip is initialized again. A sender that keeps to the 802.11 length limit never fills the buffer (rule tested in user space with mutants in `tools/rx-parser-test`; debug builds apply it to the writes of `rx_selftest`. On hardware, over three saturated 60 s station downloads, `rx_urb_buf_full`, `rx_urb_after_full` and `rx_urb_bad_head` read 0: the completion handler's branch is not reached by standard traffic) | 1ba5378, 301b8b0, 0f10318, cf2c45a |
 
 </details>
 
@@ -402,6 +407,7 @@ than the ranges is not a difference.
 | Larger USB RX aggregates and 16 bulk-in URBs: about half the USB completions under heavy capture | c5da13c |
 | Traffic LED updated at most once per tick | f72c977 |
 | Fewer per-frame lookups and dispatches on the RX path | a00a139, b152581 |
+| The files a frame passes through on its way in and out (the RX core, the USB walk, the station table, the transmit path) build at the kernel's -O2; the rest of the driver stays at -O1. CPU-bound station download on a Raspberry Pi: no regression (mean +2.5% over 3 interleaved rounds, inside the run-to-run spread) | 10b3747 |
 
 </details>
 
