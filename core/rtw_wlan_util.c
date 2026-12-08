@@ -2865,7 +2865,7 @@ void process_csa_ie(_adapter *padapter, u8 *ies, uint ies_len)
 	if (ch != 0) {
 		rfctl->csa_ch = ch;
 		if (rtw_set_csa_cmd(padapter) != _SUCCESS)
-			rfctl->csa_ch = 0;
+			rtw_csa_ch_clear(padapter);
 	}
 }
 #endif /* CONFIG_DFS */

@@ -657,7 +657,7 @@ _next:
 			}
 			#ifdef CONFIG_DFS
 			else if (pcmd->cmdcode == GEN_CMD_CODE(_SetChannelSwitch))
-				adapter_to_rfctl(padapter)->csa_ch = 0;
+				rtw_csa_ch_clear(padapter);
 			#endif
 			goto post_process;
 		}
@@ -759,7 +759,7 @@ post_process:
 		}
 		#ifdef CONFIG_DFS
 		else if (pcmd->cmdcode == GEN_CMD_CODE(_SetChannelSwitch))
-			adapter_to_rfctl(padapter)->csa_ch = 0;
+			rtw_csa_ch_clear(padapter);
 		#endif
 
 		_enter_critical_mutex_lock(&(pcmd->padapter->cmdpriv.sctx_mutex), NULL);
@@ -4151,6 +4151,19 @@ exit:
 }
 
 #ifdef CONFIG_DFS
+/*
+ * A channel switch that was announced will not be made: its command was
+ * dropped or could not be queued. While it was pending no data frame was
+ * dequeued (rtw_xmit_ac_blocked()); what queued meanwhile starts here, on
+ * every interface, as it does at the end of a switch that is made
+ * (rtw_dfs_ch_switch_hdl()). Takes each interface's xmit lock.
+ */
+void rtw_csa_ch_clear(_adapter *adapter)
+{
+	adapter_to_rfctl(adapter)->csa_ch = 0;
+	rtw_mi_os_xmit_schedule(adapter);
+}
+
 void rtw_dfs_ch_switch_hdl(struct dvobj_priv *dvobj)
 {
 	struct rf_ctl_t *rfctl = dvobj_to_rfctl(dvobj);

@@ -1114,6 +1114,9 @@ u8 rtw_set_country_cmd(_adapter *adapter, int flags, const char *country_code, u
 
 extern u8 rtw_led_blink_cmd(_adapter *padapter, void *pLed);
 extern u8 rtw_set_csa_cmd(_adapter *adapter);
+#ifdef CONFIG_DFS
+void rtw_csa_ch_clear(_adapter *adapter);
+#endif
 extern u8 rtw_tdls_cmd(_adapter *padapter, u8 *addr, u8 option);
 
 u8 rtw_mp_cmd(_adapter *adapter, u8 mp_cmd_id, u8 flags);
