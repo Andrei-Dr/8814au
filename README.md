@@ -528,7 +528,7 @@ supports before anything is sent, and reads monitor-mode frames with their radio
 or newer and pyroute2.
 
 ```sh
-pip install "rtl8814au @ git+https://github.com/Andrei-Dr/8814au#subdirectory=python"
+pip install "git+https://github.com/Andrei-Dr/8814au.git"   # or @v<version> to pin a release
 python -m rtl8814au driver.identity
 python -m rtl8814au iface.info --args '{"ifname": "wlan1"}'
 ```

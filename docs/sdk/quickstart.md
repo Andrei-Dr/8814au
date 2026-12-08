@@ -13,11 +13,18 @@ Python 3.11 or newer, in a virtual environment. The only dependency is pyroute2.
 
 ```sh
 python3 -m venv ~/.venvs/rtl8814au
-~/.venvs/rtl8814au/bin/pip install "rtl8814au @ git+https://github.com/Andrei-Dr/8814au#subdirectory=python"
+~/.venvs/rtl8814au/bin/pip install "git+https://github.com/Andrei-Dr/8814au.git"
 ```
 
-From a checkout of this repository: `pip install -e python`. The package is not on PyPI while it lives in the
-driver's repository.
+- Pin a release by its tag: `pip install "git+https://github.com/Andrei-Dr/8814au.git@v<version>"`.
+- From a checkout of this repository: `pip install -e .` at its root.
+- An install from source always works in pure Python. The optional compiled parser is built only when a C
+  compiler is there; without one it is skipped, never an install failure (see [monitor.md](monitor.md), "Which
+  parser served").
+- Prebuilt wheels (with the compiled parser for x86_64, aarch64, armv7 and armv6) are attached to GitHub
+  Releases: `pip install rtl8814au --find-links https://github.com/Andrei-Dr/8814au/releases/expanded_assets/v<version>`
+  picks the wheel for your architecture, else the pure-Python one. This form is verified at the first release.
+- PyPI: not yet published; when it is, `pip install rtl8814au`.
 
 On a distribution whose system Python is older than 3.11 (Raspberry Pi OS bullseye ships 3.9), install a newer
 Python beside it and make the venv from that one; leave the system Python alone.
