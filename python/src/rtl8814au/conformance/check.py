@@ -93,12 +93,12 @@ class Ctx:
         return None
 
     # -- the SDK ----------------------------------------------------------------
-    def call(self, op, args=None):
-        return self._call(op, dict(args or {}))
+    def call(self, op, args=None, **kw):
+        return self._call(op, dict(args or {}), **kw)
 
-    def ok(self, op, args=None):
+    def ok(self, op, args=None, **kw):
         """The result of a call that must succeed; Fail with the error envelope otherwise."""
-        env = self.call(op, args)
+        env = self.call(op, args, **kw)
         if not isinstance(env, dict) or env.get('ok') is not True:
             raise Fail('%s %s failed: %s' % (op, args or {}, _brief(env)))
         return env
@@ -114,9 +114,9 @@ class Ctx:
         self.require(self.ifname, 'no interface of an 8814au adapter (--ifname)')
         return self.ifname
 
-    def error(self, op, args, code):
+    def error(self, op, args, code, **kw):
         """The error envelope of a call that must fail with `code`; Fail otherwise."""
-        env = self.call(op, args)
+        env = self.call(op, args, **kw)
         if not isinstance(env, dict) or env.get('ok') is not False:
             raise Fail('%s %s: expected error %s, got %s' % (op, args, code, _brief(env)))
         got = (env.get('error') or {}).get('code')
