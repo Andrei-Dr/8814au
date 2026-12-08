@@ -4548,6 +4548,9 @@ static int netdev_close(struct net_device *pnetdev)
 	padapter->netif_up = _FALSE;
 	pmlmepriv->LinkDetectInfo.bBusyTraffic = _FALSE;
 
+	/* frames injected through this netdev that still wait for a buffer: its senders are not left blocked */
+	rtw_mon_pend_purge(padapter, pnetdev);
+
 #ifdef CONFIG_CLIENT_PORT_CFG
 	if (MLME_IS_STA(padapter))
 		rtw_hw_client_port_release(padapter);

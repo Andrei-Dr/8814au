@@ -851,6 +851,9 @@ static void usb_intf_stop(_adapter *padapter)
 	/* cancel out irp */
 	rtw_write_port_cancel(padapter);
 
+	/* nothing is sent until the next start: the injected frames that wait are dropped, of both netdevs */
+	rtw_mon_pend_purge(padapter, NULL);
+
 	/* todo:cancel other irps */
 
 	hal->usb_intf_start = _FALSE;

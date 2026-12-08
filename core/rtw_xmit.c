@@ -130,6 +130,9 @@ s32	_rtw_init_xmit_priv(struct xmit_priv *pxmitpriv, _adapter *padapter)
 	pxmitpriv->mon_agg_inflight = 0;
 	ATOMIC_SET(&pxmitpriv->mon_ext_inflight, 0);
 	ATOMIC_SET(&pxmitpriv->mon_agg_over, 0);
+#ifdef PLATFORM_LINUX
+	skb_queue_head_init(&pxmitpriv->mon_pend);
+#endif
 	_rtw_init_sema(&pxmitpriv->xmit_sema, 0);
 
 	/*
@@ -465,6 +468,15 @@ void _rtw_free_xmit_priv(struct xmit_priv *pxmitpriv)
 
 	if (pxmitpriv->pxmit_frame_buf == NULL)
 		goto out;
+
+#if defined(PLATFORM_LINUX) && (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 24))
+	/*
+	 * The tasklet that takes them is gone: injected frames that still wait
+	 * are dropped. Behind the test above: an xmit_priv that was never set
+	 * up has no queue to walk.
+	 */
+	rtw_mon_pend_purge(padapter, NULL);
+#endif
 
 	for (i = 0; i < NR_XMITFRAME; i++) {
 		rtw_os_xmit_complete(padapter, pxmitframe);
@@ -3642,7 +3654,7 @@ static bool rtw_mon_txq_full(struct xmit_priv *pxmitpriv)
 }
 
 /*
- * A stopped monitor queue takes frames again: with room, or, when no
+ * The injected frames that wait are taken again: with room, or, when no
  * management transfer is on the bus to bring a buffer back, with any room at
  * all (rtw_mgnt_agg_backlog_take()).
  */
@@ -3653,15 +3665,12 @@ static bool rtw_mon_txq_take(struct xmit_priv *pxmitpriv)
 }
 
 /*
- * Monitor injection stops the queue when the ext xmitbuf or ext xmitframe
- * pool runs dry or the backlog reaches its bound (rtw_monitor_xmit_entry);
- * wake it once both have room again (RTW_MON_TXQ_WAKE_FREE of each), or any
- * room when no transfer is on the bus that would bring more
- * (rtw_mon_txq_take()).
- * Outside monitor mode the data path owns the primary queue state
- * (rtw_check_xmit_resource), so only drop the flag there. A monitor vif
- * injects whatever mode the primary interface is in, so its queue is woken
- * on its own flag.
+ * A netdev queue that stopped because the injected frames that wait were at
+ * their bound (rtw_mon_pend_add()) runs again when half of them are gone.
+ * Called when frames leave mon_pend. Outside monitor mode the data path owns
+ * the primary queue state (rtw_check_xmit_resource), so only drop the flag
+ * there. A monitor vif injects whatever mode the primary interface is in, so
+ * its queue is woken on its own flag.
  */
 static void rtw_mon_txq_wake(struct xmit_priv *pxmitpriv)
 {
@@ -3672,7 +3681,7 @@ static void rtw_mon_txq_wake(struct xmit_priv *pxmitpriv)
 	smp_mb();
 	if ((!pxmitpriv->mon_txq_stopped && !pxmitpriv->mon_vif_txq_stopped) || !adapter)
 		return;
-	room = rtw_mon_txq_take(pxmitpriv);
+	room = rtw_mgnt_agg_pend_wake(skb_queue_len(&pxmitpriv->mon_pend), RTW_MON_PEND_MAX);
 
 	if (pxmitpriv->mon_txq_stopped && adapter->pnetdev) {
 		if (!MLME_IS_MONITOR(adapter))
@@ -3704,6 +3713,25 @@ static void rtw_mon_txq_wake(struct xmit_priv *pxmitpriv)
 #endif /* PLATFORM_LINUX */
 }
 
+/*
+ * A management buffer or frame came back, or a frame joined the ones that
+ * wait: start the xmit tasklet for them (rtw_mon_pend_drain()) when a stopped
+ * queue would have been woken, or to drop them with transmission off. One
+ * byte read when no frame waits. The barrier pairs with the one in the other
+ * caller: the free that makes room sees the frame, or the frame's entry sees
+ * the room.
+ */
+static void rtw_mon_pend_kick(struct xmit_priv *pxmitpriv)
+{
+#ifdef PLATFORM_LINUX
+	smp_mb();
+	if (!READ_ONCE(pxmitpriv->mon_pend_active))
+		return;
+	if (rtw_mgnt_agg_pend_kick(_TRUE, rtw_mon_txq_take(pxmitpriv), !RTW_CANNOT_TX(pxmitpriv->adapter)))
+		tasklet_hi_schedule(&pxmitpriv->xmit_tasklet);
+#endif
+}
+
 s32 rtw_free_xmitbuf_ext(struct xmit_priv *pxmitpriv, struct xmit_buf *pxmitbuf)
 {
 	_irqL irqL;
@@ -3731,7 +3759,7 @@ s32 rtw_free_xmitbuf_ext(struct xmit_priv *pxmitpriv, struct xmit_buf *pxmitbuf)
 
 	_exit_critical(&pfree_queue->lock, &irqL);
 
-	rtw_mon_txq_wake(pxmitpriv);
+	rtw_mon_pend_kick(pxmitpriv);
 
 #ifdef PLATFORM_LINUX
 	/*
@@ -4054,7 +4082,7 @@ s32 rtw_free_xmitframe(struct xmit_priv *pxmitpriv, struct xmit_frame *pxmitfram
 	_exit_critical_bh(&queue->lock, &irqL);
 
 	if (pxmitframe->ext_tag == 1)
-		rtw_mon_txq_wake(pxmitpriv);
+		rtw_mon_pend_kick(pxmitpriv);
 
 check_pkt_complete:
 
@@ -5213,33 +5241,26 @@ static s32 rtw_mon_agg_first(_adapter *padapter, struct xmit_frame *pmgntframe, 
 	return rtw_hal_mgnt_xmit(padapter, pmgntframe);
 }
 
-/*
- * Stop the monitor queue of an interface when the next injected frame would
- * find a pool empty or the backlog at its bound. rtw_free_xmitbuf_ext()
- * wakes it; the test after the barrier covers the buffers that came back
- * before the queue was seen stopped.
- */
-static void rtw_mon_txq_stop_if_full(struct xmit_priv *pxmitpriv, struct net_device *ndev,
-				     u8 *txq_stopped)
+/* an injected frame that is not sent: it shows up in the netdev's tx_dropped counter */
+static void rtw_mon_xmit_drop(_adapter *padapter, struct sk_buff *skb, struct net_device *ndev)
 {
-	if (!rtw_mon_txq_full(pxmitpriv))
-		return;
-
-	*txq_stopped = 1;
-	rtw_netif_stop_queue(ndev);
-	smp_mb();
-	if (rtw_mon_txq_take(pxmitpriv)) {
-		*txq_stopped = 0;
-		rtw_netif_wake_queue(ndev);
-	}
+	/* the vif has no stats hook: its own counters are the netdev's */
+	if (ndev != padapter->pnetdev)
+		ndev->stats.tx_dropped++;
+	else
+		padapter->xmitpriv.tx_drop++;
+	rtw_skb_free(skb);
 }
 
+#define RTW_MON_XMIT_DONE	0	/* the skb is consumed: the frame was sent or dropped */
+#define RTW_MON_XMIT_NOBUF	1	/* no management buffer or frame: the skb is the caller's still */
+
 /*
- * Transmit entry of a monitor interface (ndo_start_xmit semantics): the skb
- * is consumed and NETDEV_TX_OK returned, whether the frame was sent or
- * dropped; NETDEV_TX_BUSY leaves the skb to the stack with the queue stopped.
+ * Place one injected frame: in the transfer that is collecting, or in a
+ * management buffer of its own. Called by the transmit entry of the frame's
+ * netdev, and by the xmit tasklet for a frame that waited.
  */
-netdev_tx_t rtw_monitor_xmit_entry(struct sk_buff *skb, struct net_device *ndev)
+static int rtw_monitor_xmit_one(struct sk_buff *skb, struct net_device *ndev)
 {
 	_adapter *padapter = (_adapter *)rtw_netdev_priv(ndev);
 	struct xmit_frame		*pmgntframe;
@@ -5254,9 +5275,6 @@ netdev_tx_t rtw_monitor_xmit_entry(struct sk_buff *skb, struct net_device *ndev)
 	_irqL irqL;
 	/* a monitor vif (iw interface add) injects through its own netdev */
 	bool vif = ndev != padapter->pnetdev;
-	u8 *txq_stopped = vif ? &pxmitpriv->mon_vif_txq_stopped : &pxmitpriv->mon_txq_stopped;
-
-	rtw_mstat_update(MSTAT_TYPE_SKB, MSTAT_ALLOC_SUCCESS, skb->truesize);
 
 	/*
 	 * A monitor vif can transmit while the primary interface is down, or
@@ -5328,35 +5346,18 @@ netdev_tx_t rtw_monitor_xmit_entry(struct sk_buff *skb, struct net_device *ndev)
 #endif
 
 	/* behind the frames that wait for a transfer in flight or are kept for company, if any do */
-	if (rtw_mon_agg_append(padapter, skb, rtap_len, len, &req, &rate)) {
-		/* it took no buffer, but the backlog grew: stop at its bound */
-		rtw_mon_txq_stop_if_full(pxmitpriv, ndev, txq_stopped);
+	if (rtw_mon_agg_append(padapter, skb, rtap_len, len, &req, &rate))
 		goto sent;
-	}
 
+	/*
+	 * Out of management xmit buffers or frames: the frame waits in the
+	 * driver (rtw_mon_pend_add()) until one comes back. Busy-waiting here
+	 * and dropping the frame burned the CPU while reporting success to the
+	 * sender.
+	 */
 	pmgntframe = alloc_mgtxmitframe(pxmitpriv);
-	if (pmgntframe == NULL) {
-		/*
-		 * Out of management xmit buffers: stop the queue and have the
-		 * stack requeue this frame; rtw_free_xmitbuf_ext() wakes the
-		 * queue. Busy-waiting here and dropping the frame burned the CPU
-		 * while reporting success to the sender.
-		 */
-		*txq_stopped = 1;
-		rtw_netif_stop_queue(ndev);
-		smp_mb();
-		if (rtw_mon_txq_take(pxmitpriv)) {
-			/* both pools refilled before the queue stopped */
-			*txq_stopped = 0;
-			rtw_netif_wake_queue(ndev);
-		}
-		/* the stack keeps the skb and calls us again: undo the count */
-		rtw_mstat_update(MSTAT_TYPE_SKB, MSTAT_FREE, skb->truesize);
-		return NETDEV_TX_BUSY;
-	}
-
-	/* stop before the next frame finds a pool empty */
-	rtw_mon_txq_stop_if_full(pxmitpriv, ndev, txq_stopped);
+	if (pmgntframe == NULL)
+		return RTW_MON_XMIT_NOBUF;
 
 	_rtw_memset(pmgntframe->buf_addr, 0, WLANHDR_OFFSET + TXDESC_OFFSET);
 	pframe = (u8 *)(pmgntframe->buf_addr) + TXDESC_OFFSET;
@@ -5415,16 +5416,174 @@ sent:
 
 	/* the frame was copied into the management buffer */
 	rtw_skb_free(skb);
-	return NETDEV_TX_OK;
+	return RTW_MON_XMIT_DONE;
 
 fail:
-	/* rejected frames show up in the netdev tx_dropped counter */
-	if (vif)
-		ndev->stats.tx_dropped++;
-	else
-		pxmitpriv->tx_drop++;
-	rtw_skb_free(skb);
-	return NETDEV_TX_OK;
+	rtw_mon_xmit_drop(padapter, skb, ndev);
+	return RTW_MON_XMIT_DONE;
+}
+
+/*
+ * An injected frame the pool has no room for, or that arrived behind such
+ * frames, waits in the driver: on mon_pend, still charged to its socket,
+ * which is what holds its sender back (rtw_mgnt_agg.h). At the bound of
+ * mon_pend the netdev queue stops and the stack keeps the frame.
+ */
+static netdev_tx_t rtw_mon_pend_add(_adapter *padapter, struct sk_buff *skb, struct net_device *ndev)
+{
+	struct xmit_priv *pxmitpriv = &padapter->xmitpriv;
+	struct sk_buff_head *q = &pxmitpriv->mon_pend;
+	u8 *txq_stopped = ndev != padapter->pnetdev ? &pxmitpriv->mon_vif_txq_stopped :
+						      &pxmitpriv->mon_txq_stopped;
+	unsigned long flags;
+	bool over;
+
+	spin_lock_irqsave(&q->lock, flags);
+	over = rtw_mgnt_agg_pend_over(skb_queue_len(q), RTW_MON_PEND_MAX);
+	if (!over) {
+		__skb_queue_tail(q, skb);
+		WRITE_ONCE(pxmitpriv->mon_pend_active, 1);
+	}
+	spin_unlock_irqrestore(&q->lock, flags);
+
+	if (!over) {
+		/* room may have come back before the frame could be seen waiting */
+		rtw_mon_pend_kick(pxmitpriv);
+		return NETDEV_TX_OK;
+	}
+
+	/* the test after the barrier covers the frames that left before the queue was seen stopped */
+	*txq_stopped = 1;
+	rtw_netif_stop_queue(ndev);
+	smp_mb();
+	if (rtw_mgnt_agg_pend_wake(skb_queue_len(q), RTW_MON_PEND_MAX)) {
+		*txq_stopped = 0;
+		rtw_netif_wake_queue(ndev);
+	}
+	/* the stack keeps the skb and calls us again: undo the count */
+	rtw_mstat_update(MSTAT_TYPE_SKB, MSTAT_FREE, skb->truesize);
+	return NETDEV_TX_BUSY;
+}
+
+/*
+ * Transmit entry of a monitor interface (ndo_start_xmit semantics): the skb
+ * is consumed and NETDEV_TX_OK returned, whether the frame was sent, dropped
+ * or kept to be sent when there is room; NETDEV_TX_BUSY leaves the skb to
+ * the stack with the queue stopped.
+ *
+ * A frame is placed from here only when none waits and the tasklet holds
+ * none (mon_pend_active), so it cannot get ahead of one that was taken
+ * before it, and only below the bound of the backlog. The flag is set under
+ * the queue's lock by the entry that makes a frame wait and stays set until
+ * the tasklet has placed the last one it took off, so the next frame of the
+ * same sender sees it.
+ */
+netdev_tx_t rtw_monitor_xmit_entry(struct sk_buff *skb, struct net_device *ndev)
+{
+	_adapter *padapter = (_adapter *)rtw_netdev_priv(ndev);
+	struct xmit_priv *pxmitpriv = &padapter->xmitpriv;
+
+	rtw_mstat_update(MSTAT_TYPE_SKB, MSTAT_ALLOC_SUCCESS, skb->truesize);
+
+	if (!rtw_mgnt_agg_pend(READ_ONCE(pxmitpriv->mon_pend_active), rtw_mon_txq_full(pxmitpriv)) &&
+	    rtw_monitor_xmit_one(skb, ndev) == RTW_MON_XMIT_DONE)
+		return NETDEV_TX_OK;
+
+	return rtw_mon_pend_add(padapter, skb, ndev);
+}
+
+/*
+ * From the xmit tasklet: place the injected frames that wait, oldest first,
+ * while the backlog has room, at most RTW_MON_PEND_BUDGET in one run. With
+ * transmission off they are dropped instead: a frame that waited for a
+ * device that stopped would keep its sender blocked. One byte read when none
+ * waits, which is all a station's tasklet run pays.
+ */
+void rtw_mon_pend_drain(_adapter *padapter)
+{
+	struct xmit_priv *pxmitpriv = &padapter->xmitpriv;
+	struct sk_buff_head *q = &pxmitpriv->mon_pend;
+	unsigned int budget = RTW_MON_PEND_BUDGET;
+	struct net_device *ndev;
+	struct sk_buff *skb;
+	unsigned long flags;
+	bool can_tx;
+
+	if (!READ_ONCE(pxmitpriv->mon_pend_active))
+		return;
+
+	/*
+	 * A monitor vif's ndo_stop takes its frames off the queue
+	 * (rtw_mon_pend_purge()), and unregister_netdevice() waits for an RCU
+	 * grace period after ndo_stop: the netdev of a frame taken off inside
+	 * this read-side section is not freed before the section ends.
+	 */
+	rcu_read_lock();
+	for (;;) {
+		can_tx = !RTW_CANNOT_TX(padapter) && padapter->bup && rtw_is_hw_init_completed(padapter);
+		if (can_tx && !skb_queue_empty(q)) {
+			if (rtw_mon_txq_full(pxmitpriv))
+				break;
+			if (!budget--) {
+				tasklet_hi_schedule(&pxmitpriv->xmit_tasklet);
+				break;
+			}
+		}
+
+		spin_lock_irqsave(&q->lock, flags);
+		skb = __skb_dequeue(q);
+		if (!skb)
+			WRITE_ONCE(pxmitpriv->mon_pend_active, 0);
+		spin_unlock_irqrestore(&q->lock, flags);
+		if (!skb)
+			break;
+
+		ndev = skb->dev;
+		/* transmission is off, or the primary interface left monitor mode while the frame waited */
+		if (!can_tx ||
+		    (ndev == padapter->pnetdev && !check_fwstate(&padapter->mlmepriv, WIFI_MONITOR_STATE))) {
+			rtw_mon_xmit_drop(padapter, skb, ndev);
+			continue;
+		}
+		if (rtw_monitor_xmit_one(skb, ndev) == RTW_MON_XMIT_NOBUF) {
+			/* the pool emptied under the test above: the frame stays the oldest */
+			skb_queue_head(q, skb);
+			break;
+		}
+	}
+	rcu_read_unlock();
+
+	rtw_mon_txq_wake(pxmitpriv);
+}
+
+/*
+ * Drop the injected frames that wait: those of @ndev, or all of them with
+ * NULL. For every stop after which they would not be sent: the netdev
+ * closes, the bus side stops, the xmit_priv is freed. Process context.
+ */
+void rtw_mon_pend_purge(_adapter *padapter, struct net_device *ndev)
+{
+	struct xmit_priv *pxmitpriv = &padapter->xmitpriv;
+	struct sk_buff_head *q = &pxmitpriv->mon_pend;
+	struct sk_buff_head drop;
+	struct sk_buff *skb, *tmp;
+	unsigned long flags;
+
+	__skb_queue_head_init(&drop);
+	spin_lock_irqsave(&q->lock, flags);
+	skb_queue_walk_safe(q, skb, tmp) {
+		if (ndev && skb->dev != ndev)
+			continue;
+		__skb_unlink(skb, q);
+		__skb_queue_tail(&drop, skb);
+	}
+	spin_unlock_irqrestore(&q->lock, flags);
+
+	while ((skb = __skb_dequeue(&drop)) != NULL)
+		rtw_mon_xmit_drop(padapter, skb, skb->dev);
+
+	/* a netdev queue that stopped at their bound has nothing left to wait for */
+	rtw_mon_txq_wake(pxmitpriv);
 }
 #endif
 

@@ -163,6 +163,66 @@ static inline bool rtw_mgnt_agg_backlog_take(bool room, bool full, u32 inflight)
 }
 
 /*
+ * Injected frames that wait in the driver (xmit_priv.mon_pend).
+ *
+ * A sender that offers more than the air takes has to be held back. The
+ * driver used to stop the netdev queue and leave the frames to the qdisc,
+ * and the default qdisc of most hosts (fq_codel) drops what waits in it for
+ * more than a few milliseconds, without telling the sender. So the netdev
+ * queue is not stopped any more: a frame the pool has no room for is kept
+ * here, as mac80211 keeps the frames of a queue the driver stopped. It stays
+ * charged to its socket until it is copied into a management buffer, and
+ * that charge is the backpressure: a sender whose send buffer is used up
+ * blocks, or gets EAGAIN from a non-blocking socket, whatever qdisc the
+ * netdev has, and with none (the monitor vif).
+ *
+ * The xmit tasklet takes the frames when a stopped queue would have been
+ * woken (rtw_mgnt_agg_backlog_take()). Frames reach the bus in the order
+ * they were taken: while frames wait, or the tasklet holds one it took off
+ * the queue, a frame that arrives waits behind them.
+ */
+
+/*
+ * rtw_mgnt_agg_pend - does an injected frame that arrives wait in the driver?
+ * @active: frames wait, or the tasklet is placing one that did
+ * @full: rtw_mgnt_agg_backlog_full(), or no free frame
+ */
+static inline bool rtw_mgnt_agg_pend(bool active, bool full)
+{
+	return active || full;
+}
+
+/*
+ * rtw_mgnt_agg_pend_kick - start the tasklet for the frames that wait?
+ * @take: rtw_mgnt_agg_backlog_take()
+ * @can_tx: transmission is on
+ *
+ * With transmission off it drops them: a frame that waited for a device that
+ * stopped would keep its sender blocked.
+ */
+static inline bool rtw_mgnt_agg_pend_kick(bool active, bool take, bool can_tx)
+{
+	return active && (take || !can_tx);
+}
+
+/*
+ * The bound on the frames that wait, for senders whose send buffers together
+ * allow more (one socket's default allows a few hundred). At @max a netdev
+ * with a qdisc is stopped and hands the frame back to it; one without drops
+ * the frame and returns NET_XMIT_DROP, which the sender sees as ENOBUFS. A
+ * stopped queue runs again when half of them are gone.
+ */
+static inline bool rtw_mgnt_agg_pend_over(u32 len, u32 max)
+{
+	return len >= max;
+}
+
+static inline bool rtw_mgnt_agg_pend_wake(u32 len, u32 max)
+{
+	return len <= max / 2;
+}
+
+/*
  * What sends the transfer that is collecting injected frames
  * (xmit_priv.mon_agg_open).
  */

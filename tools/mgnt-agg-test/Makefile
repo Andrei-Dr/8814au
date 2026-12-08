@@ -6,7 +6,7 @@
 # They compile the header the module itself is built from (../../include), not
 # a copy.
 #
-#   make check          the source checks (restart-sites), then fixed cases, ITERS random
+#   make check          the source checks (restart-sites, pend-sites), then fixed cases, ITERS random
 #                       transfers and ITERS / 20 runs of the driver model, under ASan and UBSan
 #   make mutants        proof that the tests can fail: every change mutants.sh
 #                       makes to the header must fail the run
@@ -16,15 +16,17 @@ ITERS ?= 20000
 SEED ?= 0
 INC ?= ../../include
 CORE ?= ../../core
+OSDEP ?= ../../os_dep/linux
+HAL ?= ../../hal/rtl8814a/usb
 
 SAN := -fsanitize=address,undefined -fno-sanitize-recover=all
 WARN := -Wall -Wextra -Werror -Wshadow
 CFLAGS := -std=gnu11 -O1 -g -fno-omit-frame-pointer $(WARN) $(SAN) -iquote $(INC)
 OUT := mgnt_agg_test
 
-.PHONY: check restart-sites mutants clean
+.PHONY: check restart-sites pend-sites mutants clean
 
-check: restart-sites $(OUT)
+check: restart-sites pend-sites $(OUT)
 	./$(OUT) $(ITERS) $(SEED)
 
 # Source checks: where a hold on the data queues ends (rtw_xmit_ac_blocked(),
@@ -48,6 +50,17 @@ restart-sites: $(CORE)/rtw_cmd.c $(CORE)/rtw_mi.c
 	      p && c == 2 { if (/^\t\trtw_mi_linking_done_xmit\(dvobj\);/) ok = 1; exit } \
 	      p && /^}/ { exit } END { exit !ok }' $(CORE)/rtw_mi.c || \
 		{ echo "restart-sites: rtw_mi_update_iface_status() does not start the queued frames when the last linking station interface stops linking"; exit 1; }
+
+# Source checks: the injected frames that wait in the driver are taken by the
+# xmit tasklet, which every return of a management buffer or frame starts,
+# and dropped at every stop after which they would not be sent.
+pend-sites: $(CORE)/rtw_xmit.c
+	@k=$$(grep -c '^\t\{1,2\}rtw_mon_pend_kick(pxmitpriv);$$' $<); \
+	 d=$$(grep -c '^\trtw_mon_pend_drain(padapter);$$' $(HAL)/usb_ops_linux.c); \
+	 u=$$(cat $(CORE)/rtw_xmit.c $(OSDEP)/ioctl_cfg80211.c $(OSDEP)/os_intfs.c $(OSDEP)/usb_intf.c | \
+		grep -c '^\trtw_mon_pend_purge(padapter, \(NULL\|ndev\|pnetdev\));$$'); \
+	 [ "$$k" = 3 ] && [ "$$d" = 1 ] && [ "$$u" = 4 ] || \
+		{ echo "pend-sites: $$k of 3 starts of the tasklet (two frees, one arrival), $$d of 1 call from the xmit tasklet, $$u of 4 drops at a stop (vif close, netdev close, bus stop, free)"; exit 1; }
 
 $(OUT): main.c $(INC)/rtw_mgnt_agg.h
 	$(CC) $(CFLAGS) -o $@ main.c

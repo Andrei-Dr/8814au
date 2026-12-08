@@ -255,6 +255,8 @@ void rtl8814au_xmit_tasklet(unsigned long priv)
 #ifdef CONFIG_USB_TX_AGGREGATION
 	rtl8814au_mgnt_agg_flush(padapter);
 #endif
+	/* then the injected frames that waited for a management buffer: behind the ones that collected */
+	rtw_mon_pend_drain(padapter);
 
 	/*
 	 * A data frame got its PN at the transmit entry; it gets its sequence

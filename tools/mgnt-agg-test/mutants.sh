@@ -76,6 +76,22 @@ mutant "queue wakes at the bound" \
 	's/over <= \(free - wake\) \* one;/over <= free * one;/'
 mutant "queue wakes one byte late" \
 	's/over <= \(free - wake\) \* one;/over < (free - wake) * one;/'
+mutant "frame passes the frames that wait" \
+	's/static inline bool rtw_mgnt_agg_pend\(bool active, bool full\)\n\{\n\treturn active \|\| full;/static inline bool rtw_mgnt_agg_pend(bool active, bool full)\n{\n\treturn full;/'
+mutant "frame placed in a full backlog" \
+	's/static inline bool rtw_mgnt_agg_pend\(bool active, bool full\)\n\{\n\treturn active \|\| full;/static inline bool rtw_mgnt_agg_pend(bool active, bool full)\n{\n\treturn active;/'
+mutant "frames that wait are never taken" \
+	's/return active && \(take \|\| !can_tx\);/return false;/'
+mutant "frames wait for a device that stopped" \
+	's/return active && \(take \|\| !can_tx\);/return active \&\& take;/'
+mutant "frames that wait taken one buffer at a time" \
+	's/return active && \(take \|\| !can_tx\);/return active;/'
+mutant "frames wait past their bound" \
+	's/static inline bool rtw_mgnt_agg_pend_over\(u32 len, u32 max\)\n\{\n\treturn len >= max;/static inline bool rtw_mgnt_agg_pend_over(u32 len, u32 max)\n{\n\treturn len > max;/'
+mutant "netdev queue stopped at the bound never runs again" \
+	's/return len <= max \/ 2;/return false;/'
+mutant "netdev queue runs again at the bound" \
+	's/return len <= max \/ 2;/return len <= max;/'
 mutant "frame kept at a gap of exactly the hold" \
 	's/return hold_ns && gap_ns < hold_ns;/return hold_ns \&\& gap_ns <= hold_ns;/'
 mutant "second transfer opened while one collects" \

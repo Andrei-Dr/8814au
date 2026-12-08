@@ -5188,10 +5188,13 @@ static int rtw_cfg80211_monitor_if_close(struct net_device *ndev)
 
 	/*
 	 * No transmit runs past this point. Dropping the flag here keeps
-	 * rtw_mon_txq_wake() off this netdev once it is unregistered.
+	 * rtw_mon_txq_wake() off this netdev once it is unregistered, and
+	 * taking its frames off the ones that wait keeps the xmit tasklet off
+	 * it (rtw_mon_pend_drain()).
 	 */
 	padapter->xmitpriv.mon_vif_txq_stopped = 0;
 	smp_mb();
+	rtw_mon_pend_purge(padapter, ndev);
 
 	return ret;
 }

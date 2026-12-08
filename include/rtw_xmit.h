@@ -152,6 +152,15 @@ extern unsigned int rtw_inject_hold_us;
  */
 #define RTW_MON_TXQ_WAKE_FREE	(NR_XMIT_EXTBUFF >= 4 ? NR_XMIT_EXTBUFF / 4 : 1)
 
+/*
+ * The most injected frames that wait in the driver (rtw_mgnt_agg_pend_over()):
+ * several sockets' worth at the default send buffer size, which is what
+ * bounds a single sender. And the most the xmit tasklet places in one run
+ * before it gives way to the other softirqs and runs again.
+ */
+#define RTW_MON_PEND_MAX	2048
+#define RTW_MON_PEND_BUDGET	64
+
 #ifdef CONFIG_RTL8812A
 	#define MAX_CMDBUF_SZ	(512 * 18)
 #elif defined(CONFIG_RTL8723D) && defined(CONFIG_LPS_POFF)
@@ -839,8 +848,9 @@ struct	xmit_priv	{
 
 	_lock	lock;
 
-	u8	mon_txq_stopped;	/* monitor injection waits for an ext xmitbuf */
+	u8	mon_txq_stopped;	/* the netdev queue is stopped: injected frames wait at their bound (mon_pend) */
 	u8	mon_vif_txq_stopped;	/* the same, on the monitor vif's queue */
+	u8	mon_pend_active;	/* frames wait on mon_pend, or the xmit tasklet is placing one it took off */
 	u8	mon_agg_open;		/* injected frames are collecting in a transfer: RTW_MON_AGG_* (mon_agg_first, below) */
 	u8	mon_agg_inflight;	/* from this many management buffers in flight on; 0: never */
 
@@ -1018,6 +1028,16 @@ struct	xmit_priv	{
 	 * (rtw_mgnt_agg_backlog_full()).
 	 */
 	ATOMIC_T mon_agg_over;
+#ifdef PLATFORM_LINUX
+	/*
+	 * Injected frames the pool had no room for, oldest first, each still
+	 * charged to its sender's socket (rtw_mgnt_agg.h). Added by the
+	 * transmit entries, taken by the xmit tasklet (rtw_mon_pend_drain()),
+	 * which alone clears mon_pend_active, under the queue's lock, when it
+	 * finds the queue empty.
+	 */
+	struct sk_buff_head mon_pend;
+#endif
 	/*
 	 * Management transfers on the bus: counted up before a management
 	 * buffer is submitted, down when its transfer completes or the submit
@@ -1140,6 +1160,8 @@ void rtw_alloc_hwxmits(_adapter *padapter);
 void rtw_free_hwxmits(_adapter *padapter);
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 24))
 netdev_tx_t rtw_monitor_xmit_entry(struct sk_buff *skb, struct net_device *ndev);
+void rtw_mon_pend_drain(_adapter *padapter);
+void rtw_mon_pend_purge(_adapter *padapter, struct net_device *ndev);
 #endif
 void rtw_xmit_dequeue_callback(_workitem *work);
 void rtw_xmit_queue_set(struct sta_info *sta);
