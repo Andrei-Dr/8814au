@@ -230,20 +230,33 @@ static inline bool rtw_mgnt_agg_pend_kick(bool active, bool draining, bool take,
 }
 
 /*
- * The bound on the frames that wait, for senders whose send buffers together
- * allow more (one socket's default allows a few hundred). At @max a netdev
- * with a qdisc is stopped and hands the frame back to it; one without drops
- * the frame and returns NET_XMIT_DROP, which the sender sees as ENOBUFS. A
- * stopped queue runs again when half of them are gone.
+ * The bounds on the frames that wait, for senders whose send buffers
+ * together allow more (one socket's default allows a few hundred small
+ * frames): @max frames, and @max_bytes of memory, which is what the frames
+ * pin for as long as the bus takes nothing. The number alone lets large
+ * frames pin several times what small ones do. Beyond either, a netdev with
+ * a qdisc is stopped and hands the frame back to it; one without drops the
+ * frame and returns NET_XMIT_DROP, which the sender sees as ENOBUFS. A
+ * stopped queue runs again when the frames are down to half of both.
  */
-static inline bool rtw_mgnt_agg_pend_over(u32 len, u32 max)
+
+/*
+ * rtw_mgnt_agg_pend_over - is the frame that arrives one too many?
+ * @len: frames that wait
+ * @bytes: memory they hold
+ * @add: memory the frame holds
+ *
+ * A frame that arrives alone waits whatever its size: a bound it could not
+ * get under would stop its netdev's queue with nothing left to start it.
+ */
+static inline bool rtw_mgnt_agg_pend_over(u32 len, u32 max, u32 bytes, u32 add, u32 max_bytes)
 {
-	return len >= max;
+	return len >= max || (len && bytes + add > max_bytes);
 }
 
-static inline bool rtw_mgnt_agg_pend_wake(u32 len, u32 max)
+static inline bool rtw_mgnt_agg_pend_wake(u32 len, u32 max, u32 bytes, u32 max_bytes)
 {
-	return len <= max / 2;
+	return len <= max / 2 && bytes <= max_bytes / 2;
 }
 
 /*

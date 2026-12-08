@@ -186,11 +186,18 @@ static void test_backlog(void)
 	/* and is not started for them while it is at them */
 	CHECK(!rtw_mgnt_agg_pend_kick(true, true, true, true));
 	CHECK(!rtw_mgnt_agg_pend_kick(true, true, false, false));
-	/* their bound, and where a netdev queue that stopped at it runs again */
-	CHECK(!rtw_mgnt_agg_pend_over(2047, 2048));
-	CHECK(rtw_mgnt_agg_pend_over(2048, 2048));
-	CHECK(rtw_mgnt_agg_pend_wake(1024, 2048));
-	CHECK(!rtw_mgnt_agg_pend_wake(1025, 2048));
+	/* their bounds, and where a netdev queue that stopped at one runs again */
+	CHECK(!rtw_mgnt_agg_pend_over(2047, 2048, 0, 768, 1 << 20));
+	CHECK(rtw_mgnt_agg_pend_over(2048, 2048, 0, 768, 1 << 20));
+	CHECK(!rtw_mgnt_agg_pend_over(400, 2048, (1 << 20) - 2304, 2304, 1 << 20));
+	CHECK(rtw_mgnt_agg_pend_over(400, 2048, (1 << 20) - 2303, 2304, 1 << 20));
+	/* a frame that is alone waits, whatever it holds */
+	CHECK(!rtw_mgnt_agg_pend_over(0, 2048, 0, (1 << 20) + 1, 1 << 20));
+	CHECK(rtw_mgnt_agg_pend_over(1, 2048, 1, 1 << 20, 1 << 20));
+	CHECK(rtw_mgnt_agg_pend_wake(1024, 2048, 1 << 19, 1 << 20));
+	CHECK(!rtw_mgnt_agg_pend_wake(1025, 2048, 1 << 19, 1 << 20));
+	CHECK(!rtw_mgnt_agg_pend_wake(1024, 2048, (1 << 19) + 1, 1 << 20));
+	CHECK(rtw_mgnt_agg_pend_wake(0, 2048, 0, 1 << 20));
 
 	/* one buffer's room is used up by exactly that many bytes beyond another's */
 	CHECK(!rtw_mgnt_agg_backlog_full(1, 2047, 2048));
@@ -365,6 +372,10 @@ static void test_kinds(void)
 #define M_WAKE		8	/* RTW_MON_TXQ_WAKE_FREE */
 #define M_INFLIGHT	2	/* RTL8814AU_MGNT_AGG_INFLIGHT */
 #define M_PEND		24	/* RTW_MON_PEND_MAX, small enough to be reached */
+/* RTW_MON_PEND_MAX_BYTES: the bound that large frames reach first (9 of 1480 bytes), where small ones reach M_PEND */
+#define M_PEND_BYTES	16384
+#define M_TRUESIZE(len)	(256 + (len))	/* what a frame of len bytes holds */
+#define M_TRUESIZE_MAX	M_TRUESIZE(2000)
 #define M_BUDGET	8	/* RTW_MON_PEND_BUDGET */
 #define M_BULK		512
 #define M_DPP		3
@@ -406,6 +417,7 @@ static struct {
 	/* xmit_priv.mon_pend, oldest first; one more than the bound: the tasklet puts a frame back */
 	struct m_frame pend[M_PEND + 1];
 	u32 pend_head, pend_n;
+	u32 pend_bytes;			/* mon_pend_bytes */
 	bool active;			/* mon_pend_active */
 	bool draining;			/* the tasklet is in rtw_mon_pend_drain() */
 	bool took;			/* and holds a frame it took off the queue */
@@ -683,6 +695,12 @@ static bool m_one(u32 seq, u32 len, bool race)
 
 #define M_PEND_SLOTS	(M_PEND + 1)
 
+/* rtw_mon_pend_low() */
+static bool m_pend_low(void)
+{
+	return rtw_mgnt_agg_pend_wake(m.pend_n, M_PEND, m.pend_bytes, M_PEND_BYTES);
+}
+
 /* rtw_mon_pend_add(): false when the frame is not taken */
 static bool m_pend_add(u32 seq, u32 len, u32 dev)
 {
@@ -693,7 +711,7 @@ static bool m_pend_add(u32 seq, u32 len, u32 dev)
 		m.dropped++;
 		return true;
 	}
-	if (rtw_mgnt_agg_pend_over(m.pend_n, M_PEND)) {
+	if (rtw_mgnt_agg_pend_over(m.pend_n, M_PEND, m.pend_bytes, M_TRUESIZE(len), M_PEND_BYTES)) {
 		if (dev == M_VIF) {
 			/* NET_XMIT_DROP: the sender is told */
 			m.refused++;
@@ -701,7 +719,7 @@ static bool m_pend_add(u32 seq, u32 len, u32 dev)
 		}
 		/* NETDEV_TX_BUSY: the frame stays with the stack, the queue stops */
 		m.stopped = true;
-		if (rtw_mgnt_agg_pend_wake(m.pend_n, M_PEND))
+		if (m_pend_low())
 			m.stopped = false;
 		return false;
 	}
@@ -710,6 +728,7 @@ static bool m_pend_add(u32 seq, u32 len, u32 dev)
 	f->len = len;
 	f->dev = dev;
 	m.pend_n++;
+	m.pend_bytes += M_TRUESIZE(len);
 	m.active = true;
 	m_kick();
 	return true;
@@ -740,7 +759,7 @@ static void m_drain_end(void)
 	m_kick();
 #endif
 	/* rtw_mon_txq_wake() */
-	if (m.stopped && rtw_mgnt_agg_pend_wake(m.pend_n, M_PEND))
+	if (m.stopped && m_pend_low())
 		m.stopped = false;
 }
 
@@ -766,6 +785,7 @@ static void m_drain_take(void)
 	m.took_f = m.pend[m.pend_head];
 	m.pend_head = (m.pend_head + 1) % M_PEND_SLOTS;
 	m.pend_n--;
+	m.pend_bytes -= M_TRUESIZE(m.took_f.len);
 	m.took = true;
 }
 
@@ -789,6 +809,7 @@ static void m_drain_place(void)
 	m.pend_head = (m.pend_head + M_PEND_SLOTS - 1) % M_PEND_SLOTS;
 	m.pend[m.pend_head] = m.took_f;
 	m.pend_n++;
+	m.pend_bytes += M_TRUESIZE(m.took_f.len);
 	m.ending = true;
 }
 
@@ -824,16 +845,18 @@ static void m_purge(u32 dev)
 	for (i = 0; i < n; i++) {
 		struct m_frame f = m.pend[(m.pend_head + i) % M_PEND_SLOTS];
 
-		if (dev < M_DEVS && f.dev != dev)
+		if (dev < M_DEVS && f.dev != dev) {
 			m.pend[(m.pend_head + m.pend_n++) % M_PEND_SLOTS] = f;
-		else
+		} else {
+			m.pend_bytes -= M_TRUESIZE(f.len);
 			m.dropped++;
+		}
 	}
 	/* the tasklet holds none: with none on the queue, none waits */
 	if (!m.pend_n)
 		m.active = false;
 	/* rtw_mon_txq_wake() */
-	if (m.stopped && rtw_mgnt_agg_pend_wake(m.pend_n, M_PEND))
+	if (m.stopped && m_pend_low())
 		m.stopped = false;
 }
 
@@ -849,7 +872,7 @@ static void m_advance(u64 dt)
 
 static void m_check(void)
 {
-	u32 i, out = 0, over = 0, bytes = 0;
+	u32 i, out = 0, over = 0, bytes = 0, wait = 0;
 
 	for (i = 0; i < M_NR; i++) {
 		out += m.buf[i].out;
@@ -886,10 +909,14 @@ static void m_check(void)
 	/* the tasklet does not start itself for the frames that wait by placing one of them */
 	CHECK(!m.self);
 	CHECK(!m.pend_n || m.tasklet || m.draining || m.fl_n || m_full());
-	/* their bound, and the one the tasklet may put back on top of it */
+	/* their bounds, and the one the tasklet may put back on top of them */
 	CHECK(m.pend_n + m.took <= M_PEND + 1);
-	/* a netdev queue stops only at their bound */
-	CHECK(!m.stopped || m.draining || m.pend_n > M_PEND / 2);
+	for (i = 0; i < m.pend_n; i++)
+		wait += M_TRUESIZE(m.pend[(m.pend_head + i) % M_PEND_SLOTS].len);
+	CHECK(wait == m.pend_bytes);
+	CHECK(wait + (m.took ? M_TRUESIZE(m.took_f.len) : 0) <= M_PEND_BYTES + M_TRUESIZE_MAX);
+	/* a netdev queue stops only at one of them */
+	CHECK(!m.stopped || m.draining || m.pend_n > M_PEND / 2 || m.pend_bytes > M_PEND_BYTES / 2);
 	/*
 	 * None waits for a netdev that closed, on the queue or in the
 	 * tasklet's hands: such a netdev may be freed, and the frame points
@@ -964,7 +991,7 @@ static void test_machine(void)
 	}
 	CHECK(m.free == M_NR && !m.over);
 	CHECK(m.open == RTW_MON_AGG_CLOSED && !m.timer && !m.tasklet && !m.draining && !m.stopped);
-	CHECK(!m.pend_n && !m.took && !m.active);
+	CHECK(!m.pend_n && !m.pend_bytes && !m.took && !m.active);
 	CHECK(m.accepted == m.sent + m.dropped);
 	CHECK(m.bus_seq <= m.seq);
 }

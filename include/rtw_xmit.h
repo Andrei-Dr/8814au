@@ -152,12 +152,16 @@ extern unsigned int rtw_inject_hold_us;
 #define RTW_MON_TXQ_WAKE_FREE	(NR_XMIT_EXTBUFF >= 4 ? NR_XMIT_EXTBUFF / 4 : 1)
 
 /*
- * The most injected frames that wait in the driver (rtw_mgnt_agg_pend_over()):
- * several sockets' worth at the default send buffer size, which is what
- * bounds a single sender. And the most the xmit tasklet places in one run
- * before it gives way to the other softirqs and runs again.
+ * The most injected frames that wait in the driver, and the most memory they
+ * hold (rtw_mgnt_agg_pend_over()): several sockets' worth at the default
+ * send buffer size, which is what bounds a single sender. Eight of those
+ * buffers in bytes (1.6 MiB where a socket's default is 208 KiB), so that
+ * frames of any size pin no more than small ones did at the bound on their
+ * number. And the most the xmit tasklet places in one run before it gives
+ * way to the other softirqs and runs again.
  */
 #define RTW_MON_PEND_MAX	2048
+#define RTW_MON_PEND_SNDBUFS	8	/* RTW_MON_PEND_MAX_BYTES, rtw_xmit.c */
 #define RTW_MON_PEND_BUDGET	64
 
 #ifdef CONFIG_RTL8812A
@@ -1034,9 +1038,12 @@ struct	xmit_priv	{
 	 * transmit entries, taken by the xmit tasklet (rtw_mon_pend_drain()),
 	 * which clears mon_pend_active, under the queue's lock, when it finds
 	 * the queue empty; so does a stop that empties it with the tasklet kept
-	 * out (rtw_mon_pend_purge()).
+	 * out (rtw_mon_pend_purge()). mon_pend_bytes is the memory they hold
+	 * (what each added when it joined, kept in its control block), under
+	 * the queue's lock.
 	 */
 	struct sk_buff_head mon_pend;
+	u32 mon_pend_bytes;
 #endif
 	/*
 	 * Management transfers on the bus: counted up before a management

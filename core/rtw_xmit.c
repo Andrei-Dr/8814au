@@ -17,6 +17,9 @@
 #include <drv_types.h>
 #include <rtw_tx_key.h>
 #include <hal_data.h>
+#ifdef PLATFORM_LINUX
+#include <net/sock.h>
+#endif
 
 static u8 P802_1H_OUI[P80211_OUI_LEN] = { 0x00, 0x00, 0xf8 };
 static u8 RFC1042_OUI[P80211_OUI_LEN] = { 0x00, 0x00, 0x00 };
@@ -3664,10 +3667,38 @@ static bool rtw_mon_txq_take(struct xmit_priv *pxmitpriv)
 					 ATOMIC_READ(&pxmitpriv->mon_ext_inflight));
 }
 
+#ifdef PLATFORM_LINUX
+/* RTW_MON_PEND_SNDBUFS send buffers of the default size (the kernel's own default for wmem_default) */
+#ifdef SK_WMEM_MAX
+#define RTW_MON_PEND_MAX_BYTES	(RTW_MON_PEND_SNDBUFS * SK_WMEM_MAX)
+#else
+#define RTW_MON_PEND_MAX_BYTES	(RTW_MON_PEND_SNDBUFS * 212992)
+#endif
+
+/*
+ * What an injected frame that waits adds to xmit_priv.mon_pend_bytes: its
+ * truesize when it joined the queue, kept in its control block so that the
+ * same number comes off when it leaves, whatever was done to the skb in
+ * between (the tasklet may put back a frame it has pulled the header of).
+ * The control block is the driver's from the transmit entry on.
+ */
+static u32 *rtw_mon_pend_charge(struct sk_buff *skb)
+{
+	return (u32 *)skb->cb;
+}
+
+/* the frames that wait are down to half of their bounds: a netdev queue stopped at them runs again */
+static bool rtw_mon_pend_low(struct xmit_priv *pxmitpriv)
+{
+	return rtw_mgnt_agg_pend_wake(skb_queue_len(&pxmitpriv->mon_pend), RTW_MON_PEND_MAX,
+				      READ_ONCE(pxmitpriv->mon_pend_bytes), RTW_MON_PEND_MAX_BYTES);
+}
+#endif
+
 /*
  * The primary netdev queue, stopped because the injected frames that wait
- * were at their bound (rtw_mon_pend_add()), runs again when half of them are
- * gone. Called when frames leave mon_pend. Outside monitor mode the data
+ * were at a bound (rtw_mon_pend_add()), runs again when they are down to
+ * half of both. Called when frames leave mon_pend. Outside monitor mode the data
  * path owns the queue state (rtw_check_xmit_resource), so only drop the flag
  * there. The monitor vif has no qdisc and is never stopped.
  */
@@ -3682,7 +3713,7 @@ static void rtw_mon_txq_wake(struct xmit_priv *pxmitpriv)
 
 	if (!MLME_IS_MONITOR(adapter))
 		pxmitpriv->mon_txq_stopped = 0;
-	else if (rtw_mgnt_agg_pend_wake(skb_queue_len(&pxmitpriv->mon_pend), RTW_MON_PEND_MAX)) {
+	else if (rtw_mon_pend_low(pxmitpriv)) {
 		pxmitpriv->mon_txq_stopped = 0;
 		rtw_netif_wake_queue(adapter->pnetdev);
 	}
@@ -5414,8 +5445,9 @@ fail:
 /*
  * An injected frame the pool has no room for, or that arrived behind such
  * frames, waits in the driver: on mon_pend, still charged to its socket,
- * which is what holds its sender back (rtw_mgnt_agg.h). At the bound of
- * mon_pend the primary netdev's queue stops and its qdisc keeps the frame.
+ * which is what holds its sender back (rtw_mgnt_agg.h). At the bounds of
+ * mon_pend (frames, and the memory they hold) the primary netdev's queue
+ * stops and its qdisc keeps the frame.
  * The monitor vif has no qdisc to keep it (a stopped queue or a frame handed
  * back makes the stack drop the frame with ENETDOWN and log an error): its
  * frame is dropped here and the sender told, NET_XMIT_DROP being ENOBUFS to
@@ -5439,8 +5471,11 @@ static netdev_tx_t rtw_mon_pend_add(_adapter *padapter, struct sk_buff *skb, str
 	spin_lock_irqsave(&q->lock, flags);
 	wait = rtw_mgnt_agg_pend_wait(netif_running(ndev));
 	if (wait)
-		over = rtw_mgnt_agg_pend_over(skb_queue_len(q), RTW_MON_PEND_MAX);
+		over = rtw_mgnt_agg_pend_over(skb_queue_len(q), RTW_MON_PEND_MAX, pxmitpriv->mon_pend_bytes,
+					      skb->truesize, RTW_MON_PEND_MAX_BYTES);
 	if (wait && !over) {
+		*rtw_mon_pend_charge(skb) = skb->truesize;
+		WRITE_ONCE(pxmitpriv->mon_pend_bytes, pxmitpriv->mon_pend_bytes + skb->truesize);
 		__skb_queue_tail(q, skb);
 		WRITE_ONCE(pxmitpriv->mon_pend_active, 1);
 	}
@@ -5467,7 +5502,7 @@ static netdev_tx_t rtw_mon_pend_add(_adapter *padapter, struct sk_buff *skb, str
 	pxmitpriv->mon_txq_stopped = 1;
 	rtw_netif_stop_queue(ndev);
 	smp_mb();
-	if (rtw_mgnt_agg_pend_wake(skb_queue_len(q), RTW_MON_PEND_MAX)) {
+	if (rtw_mon_pend_low(pxmitpriv)) {
 		pxmitpriv->mon_txq_stopped = 0;
 		rtw_netif_wake_queue(ndev);
 	}
@@ -5550,7 +5585,10 @@ void rtw_mon_pend_drain(_adapter *padapter)
 
 		spin_lock_irqsave(&q->lock, flags);
 		skb = __skb_dequeue(q);
-		if (!skb)
+		if (skb)
+			WRITE_ONCE(pxmitpriv->mon_pend_bytes,
+				   pxmitpriv->mon_pend_bytes - *rtw_mon_pend_charge(skb));
+		else
 			WRITE_ONCE(pxmitpriv->mon_pend_active, 0);
 		spin_unlock_irqrestore(&q->lock, flags);
 		if (!skb)
@@ -5565,7 +5603,11 @@ void rtw_mon_pend_drain(_adapter *padapter)
 		}
 		if (rtw_monitor_xmit_one(skb, ndev) == RTW_MON_XMIT_NOBUF) {
 			/* the pool emptied under the test above: the frame stays the oldest */
-			skb_queue_head(q, skb);
+			spin_lock_irqsave(&q->lock, flags);
+			WRITE_ONCE(pxmitpriv->mon_pend_bytes,
+				   pxmitpriv->mon_pend_bytes + *rtw_mon_pend_charge(skb));
+			__skb_queue_head(q, skb);
+			spin_unlock_irqrestore(&q->lock, flags);
 			break;
 		}
 	}
@@ -5615,6 +5657,7 @@ void rtw_mon_pend_purge(_adapter *padapter, struct net_device *ndev)
 	skb_queue_walk_safe(q, skb, tmp) {
 		if (ndev && skb->dev != ndev)
 			continue;
+		WRITE_ONCE(pxmitpriv->mon_pend_bytes, pxmitpriv->mon_pend_bytes - *rtw_mon_pend_charge(skb));
 		__skb_unlink(skb, q);
 		__skb_queue_tail(&drop, skb);
 	}

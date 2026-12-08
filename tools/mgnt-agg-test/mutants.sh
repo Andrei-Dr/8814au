@@ -113,11 +113,19 @@ mutant "tasklet started for the frames it is placing" \
 	's/return active && !draining && \(take \|\| !can_tx\);/return active \&\& (take || !can_tx);/'
 mutant_model "tasklet returns without a last look at the frames that wait" M_MUTANT_NO_LAST_LOOK
 mutant "frames wait past their bound" \
-	's/static inline bool rtw_mgnt_agg_pend_over\(u32 len, u32 max\)\n\{\n\treturn len >= max;/static inline bool rtw_mgnt_agg_pend_over(u32 len, u32 max)\n{\n\treturn len > max;/'
+	's/return len >= max \|\| \(len && bytes \+ add > max_bytes\);/return len > max || (len \&\& bytes + add > max_bytes);/'
+mutant "frames that wait hold any amount of memory" \
+	's/return len >= max \|\| \(len && bytes \+ add > max_bytes\);/return len >= max;/'
+mutant "frames wait one byte past their bound in memory" \
+	's/return len >= max \|\| \(len && bytes \+ add > max_bytes\);/return len >= max || (len \&\& bytes + add > max_bytes + 1);/'
+mutant "frame that arrives alone is counted as too many" \
+	's/return len >= max \|\| \(len && bytes \+ add > max_bytes\);/return len >= max || bytes + add > max_bytes;/'
 mutant "netdev queue stopped at the bound never runs again" \
-	's/return len <= max \/ 2;/return false;/'
+	's/return len <= max \/ 2 && bytes <= max_bytes \/ 2;/return false;/'
 mutant "netdev queue runs again at the bound" \
-	's/return len <= max \/ 2;/return len <= max;/'
+	's/return len <= max \/ 2 && bytes <= max_bytes \/ 2;/return len <= max \&\& bytes <= max_bytes \/ 2;/'
+mutant "netdev queue runs again at the bound in memory" \
+	's/return len <= max \/ 2 && bytes <= max_bytes \/ 2;/return len <= max \/ 2;/'
 mutant "frame kept at a gap of exactly the hold" \
 	's/return hold_ns && gap_ns < hold_ns;/return hold_ns \&\& gap_ns <= hold_ns;/'
 mutant "second transfer opened while one collects" \
