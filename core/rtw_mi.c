@@ -395,6 +395,7 @@ inline void rtw_mi_update_iface_status(struct mlme_priv *pmlmepriv, sint state)
 	struct mi_state tmp_mstate;
 	u8 u_ch, u_offset, u_bw;
 	u8 was_linking;
+	_irqL irqL;
 
 	if (state == WIFI_MONITOR_STATE
 		|| state == 0xFFFFFFFF
@@ -404,9 +405,21 @@ inline void rtw_mi_update_iface_status(struct mlme_priv *pmlmepriv, sint state)
 	if (0)
 		RTW_INFO("%s => will change or clean state to 0x%08x\n", __func__, state);
 
+	/*
+	 * Each interface calls this under its own lock, so two of them get
+	 * here at once. Without a lock of the device's, one could store a
+	 * count it took before the other's change, on top of the count taken
+	 * after it: iface_state then said "none is linking" while one was, the
+	 * interface that stopped linking found nothing to end, and the frames
+	 * queued meanwhile were not started. As one step, the state stored
+	 * last is the state counted last, and whoever counts "none" over
+	 * "some" starts them.
+	 */
+	_enter_critical(&dvobj->iface_state_lock, &irqL);
 	was_linking = MSTATE_STA_LG_NUM(iface_state);
 	rtw_mi_status(adapter, &tmp_mstate);
 	_rtw_memcpy(iface_state, &tmp_mstate, sizeof(struct mi_state));
+	_exit_critical(&dvobj->iface_state_lock, &irqL);
 	if (was_linking && !MSTATE_STA_LG_NUM(&tmp_mstate))
 		rtw_mi_linking_done_xmit(dvobj);
 

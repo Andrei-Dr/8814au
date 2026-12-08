@@ -45,11 +45,15 @@ restart-sites: $(CORE)/rtw_cmd.c $(CORE)/rtw_mi.c
 	 [ "$$n" = 1 ] || \
 		{ echo "restart-sites: the radar flag is cleared ($$n writes of radar_detected = 0 in $(CORE), 1 wanted) without starting the frames queued behind it"; exit 1; }
 	@awk '/^inline void rtw_mi_update_iface_status\(/ { p = 1 } \
-	      p && /^\twas_linking = MSTATE_STA_LG_NUM\(iface_state\);/ { c = 1; next } \
-	      p && c == 1 && /^\tif \(was_linking && !MSTATE_STA_LG_NUM\(&tmp_mstate\)\)/ { c = 2; next } \
-	      p && c == 2 { if (/^\t\trtw_mi_linking_done_xmit\(dvobj\);/) ok = 1; exit } \
+	      p && /^\t_enter_critical\(&dvobj->iface_state_lock, &irqL\);/ { c = 1; next } \
+	      p && c == 1 { c = /^\twas_linking = MSTATE_STA_LG_NUM\(iface_state\);/ ? 2 : -1; next } \
+	      p && c == 2 { c = /^\trtw_mi_status\(adapter, &tmp_mstate\);/ ? 3 : -1; next } \
+	      p && c == 3 { c = /^\t_rtw_memcpy\(iface_state, &tmp_mstate, sizeof\(struct mi_state\)\);/ ? 4 : -1; next } \
+	      p && c == 4 { c = /^\t_exit_critical\(&dvobj->iface_state_lock, &irqL\);/ ? 5 : -1; next } \
+	      p && c == 5 { c = /^\tif \(was_linking && !MSTATE_STA_LG_NUM\(&tmp_mstate\)\)/ ? 6 : -1; next } \
+	      p && c == 6 { if (/^\t\trtw_mi_linking_done_xmit\(dvobj\);/) ok = 1; exit } \
 	      p && /^}/ { exit } END { exit !ok }' $(CORE)/rtw_mi.c || \
-		{ echo "restart-sites: rtw_mi_update_iface_status() does not start the queued frames when the last linking station interface stops linking"; exit 1; }
+		{ echo "restart-sites: rtw_mi_update_iface_status() does not read, count and store the interfaces' state as one step under iface_state_lock, or does not start the queued frames when the last linking station interface stops linking"; exit 1; }
 
 # Source checks: the injected frames that wait in the driver are taken by the
 # xmit tasklet, which every return of a management buffer or frame starts,

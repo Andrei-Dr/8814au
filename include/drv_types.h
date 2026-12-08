@@ -1162,6 +1162,13 @@ struct dvobj_priv {
 	_adapter *padapters[CONFIG_IFACE_NUMBER];/*IFACE_ID_MAX*/
 	u8 iface_nums; /* total number of ifaces used runtime */
 	struct mi_state iface_state;
+	/*
+	 * Makes the read of what iface_state was, the count of what the
+	 * interfaces are and the store of that one step
+	 * (rtw_mi_update_iface_status()). Taken in any context, with
+	 * interrupts off; nothing is called under it that takes a lock.
+	 */
+	_lock iface_state_lock;
 
 #ifdef CONFIG_AP_MODE
 	#ifdef CONFIG_SUPPORT_MULTI_BCN
