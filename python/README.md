@@ -11,4 +11,4 @@ Install from a checkout or a git URL (the package carries the driver's
     pip install ./python
     pip install "git+https://github.com/Andrei-Dr/8814au.git#subdirectory=python"
 
-Requires Linux, Python 3.9 or newer and pyroute2 0.9. License: MIT.
+Requires Linux, Python 3.11 or newer and pyroute2 0.9. License: MIT (this package and the api/ manifest); the driver keeps GPL-2.0.

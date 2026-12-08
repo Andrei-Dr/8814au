@@ -1,4 +1,5 @@
-# SPDX-License-Identifier: GPL-2.0
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 """api/radiotap.json: the radiotap fields this driver writes on receive and reads on injection.
 
 RX, from rtw_rx_rtap_build() in include/rtw_rx_radiotap.h: each presence bit

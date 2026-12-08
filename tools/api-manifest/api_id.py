@@ -1,4 +1,5 @@
-# SPDX-License-Identifier: GPL-2.0
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 """The API id compiled into the module: RTW_API_ID = "MAJOR.MINOR+<12 hex>".
 
 MAJOR.MINOR is api/api.lock, bumped by hand: MINOR for additions, MAJOR for a

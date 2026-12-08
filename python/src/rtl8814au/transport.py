@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 """What the ops need from the kernel, as one interface.
 
 Values are already decoded: nl80211 messages are {'cmd': NAME, 'attrs':

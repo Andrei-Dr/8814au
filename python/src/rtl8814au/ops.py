@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 """The op registry and the one call path.
 
 Each op is a function registered with @op("name") under the name of its

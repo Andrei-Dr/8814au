@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 """Argument and result checks against the catalog's JSON Schemas (the subset the catalog uses).
 
 Keywords: type, enum, const, pattern, minimum, maximum, properties, required,

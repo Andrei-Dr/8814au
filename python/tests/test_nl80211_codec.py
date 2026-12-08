@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 """The nl80211 codec: numbers from the vendored uAPI names, types from the map.
 
 Independent oracles: pyroute2's own nl80211 message class for the attributes

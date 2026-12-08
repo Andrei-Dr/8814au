@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 """rtl8814au: the low-level control API of the rtl8814au Wi-Fi driver.
 
 Every operation goes through one path, call(op, args), which returns an
@@ -8,3 +9,5 @@ api/openrpc.json of the driver repository, which this package carries.
 """
 
 __version__ = '1.0.0.dev0'
+__author__ = 'Andrei'
+__url__ = 'https://github.com/Andrei-Dr/8814au'

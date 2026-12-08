@@ -1,4 +1,5 @@
-# SPDX-License-Identifier: GPL-2.0
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 """Reading driver C source as text, for the manifest generators.
 
 No preprocessor runs: the manifest describes every build the source can make,

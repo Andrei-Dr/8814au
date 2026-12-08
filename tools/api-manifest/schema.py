@@ -1,4 +1,5 @@
-# SPDX-License-Identifier: GPL-2.0
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 """A JSON Schema validator for the subset the manifest's schemas use (no pip dependency).
 
 The keywords are the common subset of draft-07 (OpenRPC 1.3's dialect) and

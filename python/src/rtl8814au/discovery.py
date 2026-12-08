@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 """L, the live module: what the loaded build reports about itself, read once per call.
 
 Identity from /sys/module/8814au, wiphys from a split GET_WIPHY dump merged

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 """The manifest the SDK carries: the packaged copy, else the checkout's api/."""
 import json
 import os

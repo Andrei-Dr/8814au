@@ -1,4 +1,5 @@
-# SPDX-License-Identifier: GPL-2.0
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 """api/counters.json: the ethtool -S names the source can build, in ethtool order.
 
 Source today: the names initializer rtw_ethtool_stat_names[] of

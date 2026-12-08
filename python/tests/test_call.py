@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 """The one call path: envelope, argument check, capability gate, privileges, dry run, strict mode, errors."""
 import errno
 

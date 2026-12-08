@@ -7,8 +7,10 @@ name = "rtl8814au"
 version = "1.0.0.dev0"
 description = "Low-level control API for the rtl8814au Wi-Fi driver: nl80211, ethtool, sysfs and monitor calls from Python, one manifest shared with the driver"
 readme = "README.md"
-license = {text = "MIT"}
-requires-python = ">=3.9"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{name = "Andrei"}]
+requires-python = ">=3.11"
 dependencies = ["pyroute2>=0.9.1,<0.10"]
 classifiers = [
     "License :: OSI Approved :: MIT License",
@@ -16,6 +18,11 @@ classifiers = [
     "Programming Language :: Python :: 3",
     "Topic :: System :: Networking",
 ]
+
+[project.urls]
+Homepage = "https://github.com/Andrei-Dr/8814au"
+Source = "https://github.com/Andrei-Dr/8814au"
+Issues = "https://github.com/Andrei-Dr/8814au/issues"
 
 [project.scripts]
 rtl8814au = "rtl8814au.cli:main"

@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 """The error of an op: one of ten codes, with the errno and extack when the kernel gave them."""
 import errno as _errno
 

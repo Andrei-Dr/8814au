@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 """A fake transport: a small in-memory kernel for the op tests (no netlink, no sysfs).
 
 World: one wiphy of this driver (phy0, interfaces wlan0 and, optionally, a

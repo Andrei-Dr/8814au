@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: GPL-2.0
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 """Generate the facts files of api/ from the driver source (standard library only).
 
   gen.py --write [--root DIR]   write every generated file: the four facts files

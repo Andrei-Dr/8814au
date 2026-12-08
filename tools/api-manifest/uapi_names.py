@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: GPL-2.0
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 """Enum names and values of a kernel uAPI header, for api/vendor/nl80211.names.json.
 
 The nl80211 uAPI is append-only, so the names and numbers of one pinned kernel

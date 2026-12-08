@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 """nl80211 messages, built from the manifest: numbers from the vendored uAPI names, types from api/nl80211.map.json.
 
 The message class is a fresh pyroute2 genlmsg subclass made at import time;

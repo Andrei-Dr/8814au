@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 """The manifest this package carries: api/ of the driver repository.
 
 A wheel has it as rtl8814au/_api (force-included at build time); a checkout

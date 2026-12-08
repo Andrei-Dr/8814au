@@ -1,4 +1,5 @@
-# SPDX-License-Identifier: GPL-2.0
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 """Rule C3: the hand-written files of api/ name only what exists.
 
 - api/nl80211.map.json has one row per cfg80211_ops member of api/nl80211.json
