@@ -1018,7 +1018,7 @@ site_mutant "sites: the transmit number continues from the call's number alone" 
 site_mutant "sites: the transmit number written twice" $C \
 	's/(\t+psta->dot11txpn\.val = rtw_tx_key_first_pn\([^\n]*\n)/$1$1/'
 site_mutant "sites: the transmit number written after the hand-over ended" $C \
-	's/(\t+psta->dot11txpn\.val = rtw_tx_key_first_pn\([^\n]*\n)(\t+rtw_tx_key_handover_end\(psta\);\n)/$2$1/'
+	's/(\t+psta->dot11txpn\.val = rtw_tx_key_first_pn\([^\n]*\n)(\t+rtw_tx_key_handover_end\(padapter, psta\);\n)/$2$1/'
 site_mutant "sites: the transmit number written before the hand-over began" $L \
 	's/(\t+\/\* a key the MAC holds[^\n]*\n\t+psta = rtw_tx_key_handover_begin\()/\t\t\t\t\tpsta->dot11txpn.val = rtw_tx_key_first_pn(RTW_GET_LE64(param->u.crypt.seq), psta->dot11txpn.val);\n$1/'
 site_mutant "sites: the receive number takes the transmit floor" $C \
