@@ -5650,28 +5650,32 @@ static int rtw_p2p_got_wpsinfo(struct net_device *dev,
 #endif /* CONFIG_P2P */
 
 /*
- * A "p2p_set" command is a string, "name=argument", in extra: the block of
- * RTW_P2P_SET_SIZE bytes private ioctl SIOCIWFIRSTPRIV + 0x10 declares, which
- * the kernel fills from user space to its end whatever length the caller
- * states, so nothing in it ends the string. The stated length does: it counts
- * the terminator, and the string is ended at its last byte. A length of 0, or
- * of more than the block, is no command.
+ * A "p2p_set" or "tdls" command is a string, "name=argument", in extra: the
+ * block of the size the private ioctl declares (RTW_P2P_SET_SIZE for
+ * SIOCIWFIRSTPRIV + 0x10, RTW_TDLS_SET_SIZE for + 0x14), which the kernel
+ * fills from user space to its end whatever length the caller states, so
+ * nothing in it ends the string. The stated length does: it counts the
+ * terminator, and the string is ended at its last byte. A length of 0, or of
+ * more than the block, is no command.
  *
  * The handlers get the argument with the length less the name (and, three of
- * them, less the terminator), and some write a terminator at that length.
- * With the string ended inside the stated length, a name that matched leaves
- * a length that is at least what is taken off, and that terminator is this
- * one.
+ * the p2p_set ones, less the terminator), and those three write a terminator
+ * at that length. With the string ended inside the stated length, a name
+ * that matched leaves a length that is at least what is taken off, and that
+ * terminator is this one.
  */
 #define RTW_P2P_SET_SIZE	1024
+#define RTW_TDLS_SET_SIZE	64
 
-static int rtw_p2p_set_str(char *extra, u16 length)
+#if defined(CONFIG_P2P) || defined(CONFIG_TDLS)
+static int rtw_priv_set_str(char *extra, u16 length, u16 size)
 {
-	if (length == 0 || length > RTW_P2P_SET_SIZE)
+	if (length == 0 || length > size)
 		return -EINVAL;
 	extra[length - 1] = '\0';
 	return 0;
 }
+#endif
 
 static int rtw_p2p_set(struct net_device *dev,
 		       struct iw_request_info *info,
@@ -5681,7 +5685,7 @@ static int rtw_p2p_set(struct net_device *dev,
 #ifdef CONFIG_P2P
 	_adapter *padapter = (_adapter *)rtw_netdev_priv(dev);
 
-	ret = rtw_p2p_set_str(extra, wrqu->data.length);
+	ret = rtw_priv_set_str(extra, wrqu->data.length, RTW_P2P_SET_SIZE);
 	if (ret)
 		return ret;
 
@@ -11027,7 +11031,7 @@ static int rtw_tdls_dump_ch(struct net_device *dev,
 
 	RTW_INFO("[%s] dump_stack:%s\n", __FUNCTION__, extra);
 
-	extra[wrqu->data.length] = 0x00;
+	/* extra is a string: rtw_tdls() ended it inside the stated length */
 	ptdlsinfo->chsw_info.dump_stack = rtw_atoi(extra);
 
 	return ret;
@@ -11051,7 +11055,7 @@ static int rtw_tdls_off_ch_num(struct net_device *dev,
 
 	RTW_INFO("[%s] off_ch_num:%s\n", __FUNCTION__, extra);
 
-	extra[wrqu->data.length] = 0x00;
+	/* extra is a string: rtw_tdls() ended it inside the stated length */
 	ptdlsinfo->chsw_info.off_ch_num = rtw_atoi(extra);
 
 	return ret;
@@ -11075,7 +11079,7 @@ static int rtw_tdls_ch_offset(struct net_device *dev,
 
 	RTW_INFO("[%s] ch_offset:%s\n", __FUNCTION__, extra);
 
-	extra[wrqu->data.length] = 0x00;
+	/* extra is a string: rtw_tdls() ended it inside the stated length */
 	switch (rtw_atoi(extra)) {
 	case SCA:
 		ptdlsinfo->chsw_info.ch_offset = HAL_PRIME_CHNL_OFFSET_LOWER;
@@ -11350,8 +11354,7 @@ static int rtw_tdls_getsta(struct net_device *dev,
 	char charmac[17];
 	struct sta_info *ptdls_sta = NULL;
 
-	RTW_INFO("[%s] %s %d\n", __FUNCTION__,
-		 (char *)wrqu->data.pointer, wrqu->data.length - 1);
+	RTW_INFO("[%s] %d\n", __FUNCTION__, wrqu->data.length - 1);
 
 	if (copy_from_user(charmac, wrqu->data.pointer + 9, 17)) {
 		ret = -EFAULT;
@@ -11458,6 +11461,10 @@ static int rtw_tdls(struct net_device *dev,
 
 	_adapter *padapter = (_adapter *)rtw_netdev_priv(dev);
 
+	ret = rtw_priv_set_str(extra, wrqu->data.length, RTW_TDLS_SET_SIZE);
+	if (ret)
+		return ret;
+
 	RTW_INFO("[%s] extra = %s\n", __FUNCTION__, extra);
 
 	if (hal_chk_wl_func(padapter, WL_FUNC_TDLS) == _FALSE) {
@@ -11545,21 +11552,33 @@ static int rtw_tdls_get(struct net_device *dev,
 	int ret = 0;
 
 #ifdef CONFIG_TDLS
+	/* the name of what to get; the longest one compared below has 9 characters */
+	char cmd[16] = "";
+	u32 len = wrqu->data.length;
 
-	RTW_INFO("[%s] extra = %s\n", __FUNCTION__, (char *) wrqu->data.pointer);
+	/*
+	 * A "get" private ioctl: extra is the block for the reply, and the
+	 * name is still in user space, at the caller's pointer.
+	 */
+	if (len > sizeof(cmd) - 1)
+		len = sizeof(cmd) - 1;
+	if (copy_from_user(cmd, wrqu->data.pointer, len))
+		return -EFAULT;
 
-	if (_rtw_memcmp(wrqu->data.pointer, "ip", 2))
+	RTW_INFO("[%s] extra = %s\n", __FUNCTION__, cmd);
+
+	if (_rtw_memcmp(cmd, "ip", 2))
 		rtw_tdls_getip(dev, info, wrqu, extra);
-	else if (_rtw_memcmp(wrqu->data.pointer, "port", 4))
+	else if (_rtw_memcmp(cmd, "port", 4))
 		rtw_tdls_getport(dev, info, wrqu, extra);
 	/* WFDTDLS, for sigma test */
-	else if (_rtw_memcmp(wrqu->data.pointer, "dis", 3))
+	else if (_rtw_memcmp(cmd, "dis", 3))
 		rtw_tdls_dis_result(dev, info, wrqu, extra);
-	else if (_rtw_memcmp(wrqu->data.pointer, "status", 6))
+	else if (_rtw_memcmp(cmd, "status", 6))
 		rtw_wfd_tdls_status(dev, info, wrqu, extra);
-	else if (_rtw_memcmp(wrqu->data.pointer, "tdls_sta=", 9))
+	else if (_rtw_memcmp(cmd, "tdls_sta=", 9))
 		rtw_tdls_getsta(dev, info, wrqu, extra);
-	else if (_rtw_memcmp(wrqu->data.pointer, "best_ch", 7))
+	else if (_rtw_memcmp(cmd, "best_ch", 7))
 		rtw_tdls_get_best_ch(dev, info, wrqu, extra);
 #endif /* CONFIG_TDLS */
 

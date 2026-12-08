@@ -7,3 +7,4 @@ efuse_cmd_extract.h
 p2p_set_test
 p2p_set_extract.h
 p2p_set_names.h
+tdls_names.h
