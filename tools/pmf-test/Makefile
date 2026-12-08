@@ -13,6 +13,7 @@
 CC ?= cc
 INC ?= ../../include
 CORE ?= ../../core
+OSDEP ?= ../../os_dep/linux
 
 SAN := -fsanitize=address,undefined -fno-sanitize-recover=all
 WARN := -Wall -Wextra -Werror -Wshadow
@@ -84,7 +85,7 @@ ft-sites: $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c
 # a new one begins, but not the pairwise key a fast transition has installed
 # for the new one already (CONFIG_RTW_80211R): bpairwise_key_installed is
 # what both directions of the protection go by.
-wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c
+wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c $(CORE)/rtw_sta_mgt.c $(OSDEP)/ioctl_cfg80211.c
 	@awk '/^void issue_action_SA_Query\(/ { p = 1 } \
 	     p && /^\t\treq_tid = pmlmeext->sa_query_seq\+\+;$$/ { c = 1; next } \
 	     p && c == 1 { c = /rtw_set_fixed_ie\(pframe, 2, \(unsigned char \*\)&req_tid, &pattrib->pktlen\);/ ? 2 : 0; next } \
@@ -133,7 +134,7 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c
 		{ echo "wiring: the SA Query procedure is not started once per cause and carried on by its retry timer (rtw_sa_query_begin(), rtw_sa_query_expired())"; exit 1; }
 	@awk '/^static struct sta_info \*rtw_joinbss_update_stainfo\(/ || /^rtw_joinbss_update_stainfo\(/ || /rtw_joinbss_update_stainfo\(_adapter \*padapter, struct wlan_network \*pnetwork\)$$/ { p = 1 } \
 	     p && /^#ifdef CONFIG_RTW_80211R$$/ { c = 1; next } \
-	     p && c == 1 { c = /^\t\tif \(psta->ft_pairwise_key_installed == _FALSE\)$$/ ? 2 : 0; next } \
+	     p && c == 1 { c = /^\t\tif \(!ft_key\)$$/ ? 2 : 0; next } \
 	     p && c == 2 { c = /^#endif$$/ ? 3 : 0; next } \
 	     p && c == 3 { c = /^\t\t\{$$/ ? 4 : 0; next } \
 	     p && c == 4 { c = /^\t\t\tpsta->bpairwise_key_installed = _FALSE;$$/ ? 5 : 0; next } \
@@ -142,6 +143,21 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c
 	     p && /^}/ { exit } \
 	     END { exit !(ok && n == 0) }' $(CORE)/rtw_mlme.c || \
 		{ echo "wiring: the join forgets the pairwise key of a station whose fast transition key is already in (CONFIG_RTW_80211R)"; exit 1; }
+	@awk '/rtw_joinbss_update_stainfo\(_adapter \*padapter, struct wlan_network \*pnetwork\)$$/ { p = 1 } \
+	     p && /^\t\tft_key = psta->ft_pairwise_key_installed == _TRUE && rtw_ft_roam\(padapter\);$$/ { c = 1; t++; next } \
+	     p && c == 1 { c = /^\t\tpsta->ft_pairwise_key_installed = _FALSE;$$/ ? 2 : 0; next } \
+	     p && c == 2 { if (/^\t\tif \(!ft_key\)$$/) ok = 1; c = 0 } \
+	     p && /ft_key = / && !/^\tu8 ft_key = _FALSE;$$/ { t++ } \
+	     p && /!ft_key/ { u++ } \
+	     p && /^}/ { exit } \
+	     END { exit !(ok && t == 1 && u == 3) }' $(CORE)/rtw_mlme.c && \
+	 [ "$$(grep -c 'ft_pairwise_key_installed' $(CORE)/rtw_mlme.c)" = 2 ] || \
+		{ echo "wiring: the join does not take the fast transition key flag for the roam's own join only and use it up (CONFIG_RTW_80211R)"; exit 1; }
+	@[ "$$(cat $(sort $(wildcard $(CORE)/*.c) $(wildcard $(OSDEP)/*.c)) | grep -c 'ft_pairwise_key_installed = ')" = 4 ] && \
+	 [ "$$(grep -c '^					psta->ft_pairwise_key_installed = rtw_ft_roam(padapter) ? _TRUE : _FALSE;$$' $(OSDEP)/ioctl_cfg80211.c)" = 1 ] && \
+	 ! cat $(sort $(wildcard $(CORE)/*.c) $(wildcard $(OSDEP)/*.c)) | grep -q 'ft_pairwise_key_installed = _TRUE' && \
+	 awk '/^void rtw_sta_session_restart\(/ { p = 1 } p && /^\tpsta->ft_pairwise_key_installed = _FALSE;$$/ { ok = 1 } p && /^}/ { exit } END { exit !ok }' $(CORE)/rtw_sta_mgt.c || \
+		{ echo "wiring: the fast transition key flag is set by a key that did not arrive during a fast transition, or outlives the association (CONFIG_RTW_80211R)"; exit 1; }
 	@awk '/^static sint validate_mgmt_protect\(/ { p = 1 } \
 	     p && /^\tif \(!rtw_pmf_rx_checked\(SEC_IS_BIP_KEY_INSTALLED\(sec\) != _FALSE,$$/ { c = 1; next } \
 	     p && c == 1 { c = /^\t\t\tpsta && \(psta->flags & WLAN_STA_MFP\),$$/ ? 2 : 0; next } \

@@ -1952,7 +1952,8 @@ static int rtw_cfg80211_set_encryption(struct net_device *dev, struct ieee_param
 					rtw_rx_key_install(padapter, &psta->rx_key, psta->dot118021XPrivacy, RTW_GET_LE64(param->u.crypt.seq), _TRUE);
 					psta->bpairwise_key_installed = _TRUE;
 					#ifdef CONFIG_RTW_80211R
-					psta->ft_pairwise_key_installed = _TRUE;
+					/* the key of a fast transition is one that arrives while the roam is under way */
+					psta->ft_pairwise_key_installed = rtw_ft_roam(padapter) ? _TRUE : _FALSE;
 					#endif
 					rtw_setstakey_cmd(padapter, psta, UNICAST_KEY, _TRUE);
 

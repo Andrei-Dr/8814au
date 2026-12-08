@@ -2001,17 +2001,29 @@ static struct sta_info *rtw_joinbss_update_stainfo(_adapter *padapter, struct wl
 	struct	mlme_priv	*pmlmepriv = &(padapter->mlmepriv);
 	struct wlan_network  *cur_network = &(pmlmepriv->cur_network);
 #endif/*CONFIG_RTS_FULL_BW*/
+#ifdef CONFIG_RTW_80211R
+	/* the entry holds the pairwise key a fast transition installed for this join */
+	u8 ft_key = _FALSE;
+#endif
 
 	psta = rtw_get_stainfo(pstapriv, pnetwork->network.MacAddress);
 	if (psta == NULL)
 		psta = rtw_alloc_stainfo(pstapriv, pnetwork->network.MacAddress);
-	else
+	else {
 #ifdef CONFIG_RTW_80211R
-	/* a fast transition installs this association's key before the join completes: that is of this session */
-	if (psta->ft_pairwise_key_installed == _FALSE)
+		/*
+		 * A fast transition installs this association's key before
+		 * the join completes: that is of this session. The entry's
+		 * flag counts for the join of that roam and for no other: it
+		 * is used up here, whatever this join is.
+		 */
+		ft_key = psta->ft_pairwise_key_installed == _TRUE && rtw_ft_roam(padapter);
+		psta->ft_pairwise_key_installed = _FALSE;
+		if (!ft_key)
 #endif
-		/* an entry from before this join: what it held is of an association that is over */
-		rtw_sta_session_restart(padapter, psta);
+			/* an entry from before this join: what it held is of an association that is over */
+			rtw_sta_session_restart(padapter, psta);
+	}
 
 	if (psta) { /* update ptarget_sta */
 		RTW_INFO("%s\n", __FUNCTION__);
@@ -2026,7 +2038,7 @@ static struct sta_info *rtw_joinbss_update_stainfo(_adapter *padapter, struct wl
 		 * unprotected both ways for as long as it lasts.
 		 */
 #ifdef CONFIG_RTW_80211R
-		if (psta->ft_pairwise_key_installed == _FALSE)
+		if (!ft_key)
 #endif
 		{
 			psta->bpairwise_key_installed = _FALSE;
@@ -2049,7 +2061,7 @@ static struct sta_info *rtw_joinbss_update_stainfo(_adapter *padapter, struct wl
 		/* security related */
 #ifdef CONFIG_RTW_80211R
 		if ((padapter->securitypriv.dot11AuthAlgrthm == dot11AuthAlgrthm_8021X)
-			&& (psta->ft_pairwise_key_installed == _FALSE)) {
+			&& !ft_key) {
 #else
 		if (padapter->securitypriv.dot11AuthAlgrthm == dot11AuthAlgrthm_8021X) {
 #endif

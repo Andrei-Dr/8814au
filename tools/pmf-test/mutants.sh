@@ -12,16 +12,17 @@ set -u
 cd "$(dirname "$0")" || exit 2
 inc=${INC:-../../include}
 core=${CORE:-../../core}
+osdep=${OSDEP:-../../os_dep/linux}
 tmp=mutant.tmp
 fail=0 total=0
 
 scratch() {
-	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtw_pmf.h "$core"/rtw_recv.c "$core"/rtw_mlme_ext.c "$core"/rtw_mlme.c "$tmp"/ || exit 2
+	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtw_pmf.h "$core"/rtw_recv.c "$core"/rtw_mlme_ext.c "$core"/rtw_mlme.c "$core"/rtw_sta_mgt.c "$osdep"/ioctl_cfg80211.c "$tmp"/ || exit 2
 }
 # a removed rule may leave a variable unused: warnings are not the point here
 passes() {
 	make -s OUT="$tmp/t" INC="$tmp" CORE="$tmp" WARN=-w "$tmp/t" >"$tmp/build.log" 2>&1 || return 2
-	make -s CORE="$tmp" wiring ft-sites >"$tmp/run.log" 2>&1 || return 1
+	make -s CORE="$tmp" OSDEP="$tmp" wiring ft-sites >"$tmp/run.log" 2>&1 || return 1
 	"$tmp/t" >>"$tmp/run.log" 2>&1 || return 1
 	return 0
 }
@@ -151,7 +152,17 @@ mutant "site: a request that could not be sent ends the procedure without a time
 	's/\t\tif \(missed\)\n\t\t\trtw_sta_set_timer\(padapter, psta, addr,\n[^\n]*\n//'
 
 mutant "site: the join forgets a pairwise key a fast transition installed" rtw_mlme.c \
-	's/#ifdef CONFIG_RTW_80211R\n\t\tif \(psta->ft_pairwise_key_installed == _FALSE\)\n#endif\n(\t\t\{\n\t\t\tpsta->bpairwise_key_installed = _FALSE;)/$1/'
+	's/#ifdef CONFIG_RTW_80211R\n\t\tif \(!ft_key\)\n#endif\n(\t\t\{\n\t\t\tpsta->bpairwise_key_installed = _FALSE;)/$1/'
+mutant "site: every pairwise key counts as a fast transition's" ioctl_cfg80211.c \
+	's/psta->ft_pairwise_key_installed = rtw_ft_roam\(padapter\) \? _TRUE : _FALSE;/psta->ft_pairwise_key_installed = _TRUE;/'
+mutant "site: the join keeps the fast transition flag for the next join" rtw_mlme.c \
+	's/(\t\tft_key = psta->ft_pairwise_key_installed == _TRUE && rtw_ft_roam\(padapter\);\n)\t\tpsta->ft_pairwise_key_installed = _FALSE;\n/$1/'
+mutant "site: the flag counts for a join that is no fast transition" rtw_mlme.c \
+	's/ft_key = psta->ft_pairwise_key_installed == _TRUE && rtw_ft_roam\(padapter\);/ft_key = psta->ft_pairwise_key_installed == _TRUE;/'
+mutant "site: the join's security reset goes by the entry's flag again" rtw_mlme.c \
+	's/\t\t\t&& !ft_key\) \{\n/\t\t\t\&\& (psta->ft_pairwise_key_installed == _FALSE)) {\n/'
+mutant "site: an association that is over leaves the flag in the entry" rtw_sta_mgt.c \
+	's/(\tpsta->cmn\.ra_info\.curr_tx_rate_valid = 0;\n#ifdef CONFIG_RTW_80211R\n[^\n]*\n)\tpsta->ft_pairwise_key_installed = _FALSE;\n/$1/'
 
 mutant "ft: the MDID read from an element too short to hold it" $M \
 	's/if \(ft_ie_len < 2 \|\| !_rtw_memcmp\(&pft_roam->mdid, pie\+2, 2\)\) \{/if (!_rtw_memcmp(\&pft_roam->mdid, pie+2, 2)) {/'
