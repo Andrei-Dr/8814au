@@ -4705,7 +4705,10 @@ static int rtw_p2p_get_device_name(struct net_device *dev,
 			if (wpsie) {
 				rtw_get_wps_attr_content(wpsie, wpsie_len, WPS_ATTR_DEVICE_NAME, dev_name, &dev_len);
 				if (dev_len) {
-					sprintf(dev_name_str, "\n\nN=%s", dev_name);
+					/* dev_name[] holds the bytes of the attribute, as many as fit, and no terminator */
+					if (dev_len > sizeof(dev_name))
+						dev_len = sizeof(dev_name);
+					sprintf(dev_name_str, "\n\nN=%.*s", (int)dev_len, dev_name);
 					blnMatch = 1;
 				}
 			}
