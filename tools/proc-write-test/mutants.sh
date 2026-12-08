@@ -112,6 +112,12 @@ mutant "read: the byte behind the caller's is whatever the block held" $L \
 	's/\tptmp = \(u8 \*\)rtw_zmalloc\(len \+ 1\);\n/\tptmp = (u8 *)rtw_malloc(len + 1);\n/'
 mutant "read: the caller's bytes copied over the terminator" $L \
 	's/\tif \(copy_from_user\(ptmp, p->pointer, len\)\) \{\n/\tif (copy_from_user(ptmp, p->pointer, len + 1)) {\n/'
+mutant "write: the block parsed with nothing ending the string" $L \
+	's/\tret = rtw_priv_set_str\(extra, wrqu->data\.length, RTW_WRITE_SET_SIZE\);\n\tif \(ret\)\n\t\treturn ret;\n//'
+mutant "write: a refused length parsed all the same" $L \
+	's/(\tret = rtw_priv_set_str\(extra, wrqu->data\.length, RTW_WRITE_SET_SIZE\);\n)\tif \(ret\)\n\t\treturn ret;\n/$1/'
+mutant "write: the rule goes by a larger block than the ioctl declares" $L \
+	's/#define RTW_WRITE_SET_SIZE\t0x7FF\n/#define RTW_WRITE_SET_SIZE\t0xFFF\n/'
 
 echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"

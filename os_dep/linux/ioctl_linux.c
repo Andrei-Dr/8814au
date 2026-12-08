@@ -3420,6 +3420,33 @@ exit:
 	return 0;
 }
 
+/*
+ * A "write", "p2p_set" or "tdls" command is a string in extra: the block of
+ * the size the private ioctl declares (RTW_WRITE_SET_SIZE for
+ * SIOCIWFIRSTPRIV + 0x0, RTW_P2P_SET_SIZE for + 0x10, RTW_TDLS_SET_SIZE for
+ * + 0x14), which the kernel fills from user space to its end whatever length
+ * the caller states, so nothing in it ends the string. The stated length
+ * does: it counts the terminator, and the string is ended at its last byte.
+ * A length of 0, or of more than the block, is no command.
+ *
+ * The p2p_set and tdls handlers ("name=argument") get the argument with the
+ * length less the name (and, three of the p2p_set ones, less the
+ * terminator), and those three write a terminator at that length. With the
+ * string ended inside the stated length, a name that matched leaves a length
+ * that is at least what is taken off, and that terminator is this one.
+ */
+#define RTW_WRITE_SET_SIZE	0x7FF
+#define RTW_P2P_SET_SIZE	1024
+#define RTW_TDLS_SET_SIZE	64
+
+static int rtw_priv_set_str(char *extra, u16 length, u16 size)
+{
+	if (length == 0 || length > size)
+		return -EINVAL;
+	extra[length - 1] = '\0';
+	return 0;
+}
+
 static int rtw_wx_write32(struct net_device *dev,
 			  struct iw_request_info *info,
 			  union iwreq_data *wrqu, char *extra)
@@ -3429,7 +3456,11 @@ static int rtw_wx_write32(struct net_device *dev,
 	u32 addr;
 	u32 data32;
 	u32 bytes;
+	int ret;
 
+	ret = rtw_priv_set_str(extra, wrqu->data.length, RTW_WRITE_SET_SIZE);
+	if (ret)
+		return ret;
 
 	bytes = 0;
 	addr = 0;
@@ -5650,34 +5681,6 @@ static int rtw_p2p_got_wpsinfo(struct net_device *dev,
 }
 
 #endif /* CONFIG_P2P */
-
-/*
- * A "p2p_set" or "tdls" command is a string, "name=argument", in extra: the
- * block of the size the private ioctl declares (RTW_P2P_SET_SIZE for
- * SIOCIWFIRSTPRIV + 0x10, RTW_TDLS_SET_SIZE for + 0x14), which the kernel
- * fills from user space to its end whatever length the caller states, so
- * nothing in it ends the string. The stated length does: it counts the
- * terminator, and the string is ended at its last byte. A length of 0, or of
- * more than the block, is no command.
- *
- * The handlers get the argument with the length less the name (and, three of
- * the p2p_set ones, less the terminator), and those three write a terminator
- * at that length. With the string ended inside the stated length, a name
- * that matched leaves a length that is at least what is taken off, and that
- * terminator is this one.
- */
-#define RTW_P2P_SET_SIZE	1024
-#define RTW_TDLS_SET_SIZE	64
-
-#if defined(CONFIG_P2P) || defined(CONFIG_TDLS)
-static int rtw_priv_set_str(char *extra, u16 length, u16 size)
-{
-	if (length == 0 || length > size)
-		return -EINVAL;
-	extra[length - 1] = '\0';
-	return 0;
-}
-#endif
 
 static int rtw_p2p_set(struct net_device *dev,
 		       struct iw_request_info *info,

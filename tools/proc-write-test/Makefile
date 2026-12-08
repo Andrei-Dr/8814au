@@ -154,6 +154,15 @@ p2p_set_extract.h: $(OSDEP)/ioctl_linux.c
 	     p && /^}/ { exit } \
 	     END { exit !(ended && copied && freed && !bad) }' $< || \
 		{ echo "p2p_set_extract.h: the read ioctl parses the bytes it copied from its caller as a string with no terminator behind them"; rm -f $@; exit 1; }
+	@grep -q '^#define RTW_WRITE_SET_SIZE[[:space:]]*0x7FF$$' $< && grep -q 'IW_PRIV_TYPE_CHAR | 0x7FF, 0, "write"' $< && \
+	awk '/^static int rtw_wx_write32\(/ { p = 1 } \
+	     p && /^\tret = rtw_priv_set_str\(extra, wrqu->data\.length, RTW_WRITE_SET_SIZE\);$$/ { c = 1; next } \
+	     p && c == 1 { c = /^\tif \(ret\)$$/ ? 2 : 0; next } \
+	     p && c == 2 { c = /^\t\treturn ret;$$/ ? 3 : 0; next } \
+	     p && /sscanf\(extra,/ { if (c == 3) ok = 1; else bad = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !(ok && !bad) }' $< || \
+		{ echo "p2p_set_extract.h: the write ioctl parses its block as a string before the stated length has ended it, or the block is not the size the ioctl declares"; rm -f $@; exit 1; }
 	@grep -q 'if (len > sizeof(pwdinfo->nego_ssid))' $< && \
 	grep -q 'wrqu->data.length - 36 > sizeof(pinvite_req_info->go_ssid)' $< || \
 		{ echo "p2p_set_extract.h: an SSID of a p2p_set command in $< is copied without the size of its field"; rm -f $@; exit 1; }
