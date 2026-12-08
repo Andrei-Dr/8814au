@@ -5182,8 +5182,14 @@ void rtw_cfg80211_indicate_sta_disassoc(_adapter *padapter, const u8 *da, unsign
 static int rtw_cfg80211_monitor_if_open(struct net_device *ndev)
 {
 	int ret = 0;
+	_adapter *padapter = (_adapter *)rtw_netdev_priv(ndev);
 
 	RTW_INFO("%s\n", __func__);
+
+	/* said once per open: a capture tool on this vif would wait in silence (rtw_mon_vif_rx()) */
+	if (!MLME_IS_MONITOR(padapter))
+		RTW_PRINT(NDEV_FMT" transmits only: it receives while "NDEV_FMT" is in monitor mode\n",
+			  NDEV_ARG(ndev), NDEV_ARG(padapter->pnetdev));
 
 	rtw_netif_start_queue(ndev);
 
@@ -5520,13 +5526,18 @@ static int cfg80211_rtw_del_virtual_intf(struct wiphy *wiphy,
 		pwdev_priv = adapter_wdev_data(adapter);
 
 		if (ndev == pwdev_priv->pmon_ndev) {
+			/*
+			 * Cleared before the netdev is unregistered: the receive
+			 * path reads it under RCU (rtw_mon_vif_rx()), and
+			 * unregistering waits for those readers.
+			 */
+			WRITE_ONCE(pwdev_priv->pmon_ndev, NULL);
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 12, 0))
 			/* wiphy mutex held, see rtw_cfg80211_add_monitor_if() */
 			cfg80211_unregister_netdevice(ndev);
 #else
 			unregister_netdevice(ndev);
 #endif
-			WRITE_ONCE(pwdev_priv->pmon_ndev, NULL);
 			pwdev_priv->ifname_mon[0] = '\0';
 			RTW_INFO(FUNC_NDEV_FMT" remove monitor ndev\n", FUNC_NDEV_ARG(ndev));
 		} else {
@@ -11332,19 +11343,21 @@ void rtw_wdev_unregister(struct wireless_dev *wdev)
 
 	if (pwdev_priv->pmon_ndev) {
 		struct dvobj_priv *dvobj = adapter_to_dvobj(adapter);
+		struct net_device *mon_ndev = pwdev_priv->pmon_ndev;
 
 		RTW_INFO("%s, unregister monitor interface\n", __func__);
+		/* cleared first: rtw_mon_vif_rx() reads it under RCU, unregistering waits for it */
+		WRITE_ONCE(pwdev_priv->pmon_ndev, NULL);
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 12, 0))
 		if (dvobj->rtnl_holder_has_wiphy)
-			cfg80211_unregister_netdevice(pwdev_priv->pmon_ndev);
+			cfg80211_unregister_netdevice(mon_ndev);
 		else
 #endif
 		if (!rtw_rtnl_lock_needed(dvobj))
-			unregister_netdevice(pwdev_priv->pmon_ndev);
+			unregister_netdevice(mon_ndev);
 		else
-			unregister_netdev(pwdev_priv->pmon_ndev);
+			unregister_netdev(mon_ndev);
 		/* its destructor freed the ndev and wdev */
-		WRITE_ONCE(pwdev_priv->pmon_ndev, NULL);
 		pwdev_priv->ifname_mon[0] = '\0';
 	}
 }

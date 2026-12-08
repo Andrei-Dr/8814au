@@ -752,6 +752,44 @@ void rtw_hostapd_mlme_rx(_adapter *padapter, union recv_frame *precv_frame)
 }
 #endif /* CONFIG_HOSTAPD_MLME */
 
+#ifdef CONFIG_IOCTL_CFG80211
+/*
+ * The monitor vif of this adapter (iw phy ... interface add ... type monitor)
+ * has no receiver of its own: it gets a clone of each frame the interface
+ * receives in monitor mode, radiotap header included. In any other mode of
+ * the interface the MAC filters for that mode, nothing comes through here,
+ * and the vif only transmits.
+ *
+ * The vif's netdev is read under RCU: both teardown paths clear pmon_ndev
+ * before they unregister it, and unregistering waits for the readers
+ * (synchronize_net()) before the netdev goes. Its statistics are written
+ * here only, in the one receive context of the adapter.
+ */
+static void rtw_mon_vif_rx(_adapter *padapter, struct sk_buff *skb)
+{
+	struct net_device *mon;
+	struct sk_buff *clone;
+	unsigned int len = skb->len;
+
+	rcu_read_lock();
+	mon = READ_ONCE(adapter_wdev_data(padapter)->pmon_ndev);
+	if (mon && netif_running(mon)) {
+		clone = rtw_skb_clone(skb);
+		if (!clone) {
+			mon->stats.rx_dropped++;
+		} else if (rtw_netif_rx(mon, clone) == NET_RX_SUCCESS) {
+			mon->stats.rx_packets++;
+			mon->stats.rx_bytes += len;
+		}
+	}
+	rcu_read_unlock();
+}
+#else
+static inline void rtw_mon_vif_rx(_adapter *padapter, struct sk_buff *skb)
+{
+}
+#endif
+
 /*
  * Delivers a monitor frame to the stack. Always consumes precv_frame. A frame
  * it cannot hand to the stack counts as a drop; one the stack refuses is
@@ -790,6 +828,9 @@ int rtw_recv_monitor(_adapter *padapter, union recv_frame *precv_frame)
 
 	/* pointers to NULL before rtw_free_recvframe(): the stack owns the skb now */
 	precv_frame->u.hdr.pkt = NULL;
+
+	/* before the skb is handed over: it may be freed by then */
+	rtw_mon_vif_rx(padapter, skb);
 
 	/*
 	 * A full backlog drops (and frees) the skb and the core already counts
