@@ -20,12 +20,37 @@ iters=${MUTANT_ITERS:-3000}
 only=${MUTANT_ONLY:-}
 fail=0 total=0
 
+# The scratch copy: every header the tests include and every source file the
+# build or the source checks ("make wiring") read.
+scratch() {
+	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtl8814a_rxparse.h "$inc"/rtw_rx_frame.h "$inc"/rtw_rx_radiotap.h "$inc"/rtw_rx_pn.h "$inc"/rtw_tx_key.h "$inc"/rtw_rx_msdu.h "$inc"/rtw_rx_ie.h "$inc"/rtl8814a_recv.h "$inc"/rtw_rx_agg.h "$inc"/rtw_pppoe_tag.h "$inc"/rtw_br_frame.h "$inc"/wlan_bssdef.h "$inc"/rtw_security.h "$inc"/wifi.h "$inc"/ieee80211.h "$inc"/basic_types.h "$inc"/rtw_ht.h "$inc"/rtw_vht.h "$inc"/rtw_rf.h "$inc"/osdep_service.h "$core"/rtw_security.c "$core"/rtw_ieee80211.c "$core"/rtw_recv.c "$core"/rtw_br_ext.c test_txkey.c "$tmp"/ || exit 2
+	mkdir "$tmp"/cmn_info && cp "$inc"/cmn_info/rtw_sta_info.h "$tmp"/cmn_info/ || exit 2
+}
+# a removed guard may leave a variable unused: warnings are not the point here
+build() {
+	rm -f ccmp_extract.h getters_extract.h wep_extract.h keys_extract.h
+	make -s OUT="$tmp/t" PARSER_INC="$tmp" CORE="$tmp" TXKEY_SRC="$tmp/test_txkey.c" WARN=-w "$tmp/t" >"$tmp/build.log" 2>&1
+}
+# the source checks of "make check" count as part of the run
+passes() {
+	make -s CORE="$tmp" wiring >"$tmp/run.log" 2>&1 &&
+	sh -c '"$0" "$1" >>"$2" 2>&1' "$tmp/t" "$iters" "$tmp/run.log" 2>/dev/null
+}
+
+# The copy as it stands has to pass before anything is removed from it: a
+# copy that fails by itself (a file the checks read and the copy lacks) would
+# count every mutant as killed.
+scratch
+if ! build || ! passes; then
+	echo "the scratch copy fails without a mutation (see $tmp/build.log and $tmp/run.log): no mutant below would prove anything"
+	exit 2
+fi
+
 mutant() {
 	name=$1 file=$2 subst=$3
 	case $name in *"$only"*) ;; *) return ;; esac
 	total=$((total + 1))
-	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtl8814a_rxparse.h "$inc"/rtw_rx_frame.h "$inc"/rtw_rx_radiotap.h "$inc"/rtw_rx_pn.h "$inc"/rtw_tx_key.h "$inc"/rtw_rx_msdu.h "$inc"/rtw_rx_ie.h "$inc"/rtl8814a_recv.h "$inc"/rtw_rx_agg.h "$inc"/rtw_pppoe_tag.h "$inc"/rtw_br_frame.h "$inc"/wlan_bssdef.h "$inc"/rtw_security.h "$inc"/wifi.h "$inc"/ieee80211.h "$inc"/basic_types.h "$inc"/rtw_ht.h "$inc"/rtw_vht.h "$inc"/rtw_rf.h "$inc"/osdep_service.h "$core"/rtw_security.c "$core"/rtw_ieee80211.c "$core"/rtw_recv.c test_txkey.c "$tmp"/ || exit 2
-	mkdir "$tmp"/cmn_info && cp "$inc"/cmn_info/rtw_sta_info.h "$tmp"/cmn_info/ || exit 2
+	scratch
 	perl -0pi -e "$subst" "$tmp/$file"
 	orig=$inc/$file
 	case $file in test_*.c) orig=$file ;; *.c) orig=$core/$file ;; esac
@@ -34,16 +59,12 @@ mutant() {
 		fail=$((fail + 1))
 		return
 	fi
-	# a removed guard may leave a variable unused: warnings are not the point here
-	rm -f ccmp_extract.h getters_extract.h wep_extract.h keys_extract.h
-	if ! make -s OUT="$tmp/t" PARSER_INC="$tmp" CORE="$tmp" TXKEY_SRC="$tmp/test_txkey.c" WARN=-w "$tmp/t" >"$tmp/build.log" 2>&1; then
+	if ! build; then
 		echo "NOBUILD  $name (see $tmp/build.log)"
 		fail=$((fail + 1))
 		return
 	fi
-	# the source checks of "make check" count as part of the run
-	if make -s CORE="$tmp" wiring >"$tmp/run.log" 2>&1 &&
-	   sh -c '"$0" "$1" >>"$2" 2>&1' "$tmp/t" "$iters" "$tmp/run.log" 2>/dev/null; then
+	if passes; then
 		echo "SURVIVED $name"
 		fail=$((fail + 1))
 	else
@@ -122,11 +143,19 @@ mutant "trace: next message past the report" $P \
 # The same for the source checks of the set-key handlers (make pn-sites
 # key-sites), which no host test compiles: one step of a key install changed
 # in a scratch copy, and the checks must fail.
+site_scratch() {
+	rm -rf "$tmp" && mkdir "$tmp" && cp "$osdep"/ioctl_cfg80211.c "$osdep"/ioctl_linux.c "$tmp"/ || exit 2
+}
+site_scratch
+if ! make -s OSDEP="$tmp" pn-sites key-sites >"$tmp/run.log" 2>&1; then
+	echo "the scratch copy of the set-key handlers fails without a mutation (see $tmp/run.log)"
+	exit 2
+fi
 site_mutant() {
 	name=$1 file=$2 subst=$3
 	case $name in *"$only"*) ;; *) return ;; esac
 	total=$((total + 1))
-	rm -rf "$tmp" && mkdir "$tmp" && cp "$osdep"/ioctl_cfg80211.c "$osdep"/ioctl_linux.c "$tmp"/ || exit 2
+	site_scratch
 	perl -0pi -e "$subst" "$tmp/$file"
 	if cmp -s "$osdep/$file" "$tmp/$file"; then
 		echo "STALE    $name: the pattern does not match $file"
