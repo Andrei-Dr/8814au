@@ -6983,7 +6983,8 @@ unsigned int OnAction_ft(_adapter *padapter, union recv_frame *precv_frame)
 		pie = rtw_get_ie(pframe_body + 16, _MDIE_, &ft_ie_len,
 				 frame_len - sizeof(struct rtw_ieee80211_hdr_3addr) - 16);
 		if (pie) {
-			if (!_rtw_memcmp(&pft_roam->mdid, pie+2, 2)) {
+			/* the MDID is the first two bytes of the element's body */
+			if (ft_ie_len < 2 || !_rtw_memcmp(&pft_roam->mdid, pie+2, 2)) {
 				RTW_ERR("FT: Invalid MDID\n");
 				goto exit;
 			}
@@ -6995,8 +6996,9 @@ unsigned int OnAction_ft(_adapter *padapter, union recv_frame *precv_frame)
 		/*Disconnect current AP*/
 		receive_disconnect(padapter, pmlmepriv->cur_network.network.MacAddress, WLAN_REASON_ACTIVE_ROAM, _FALSE);
 
-		pft_roam->ft_action_len = frame_len;
-		_rtw_memcpy(pft_roam->ft_action, pframe, rtw_min(frame_len, RTW_FT_MAX_IE_SZ));
+		/* the length kept is the length of what is kept: ft_action[] takes the first RTW_FT_MAX_IE_SZ bytes */
+		pft_roam->ft_action_len = rtw_min(frame_len, RTW_FT_MAX_IE_SZ);
+		_rtw_memcpy(pft_roam->ft_action, pframe, pft_roam->ft_action_len);
 		ret = _SUCCESS;
 		break;
 	case RTW_WLAN_ACTION_FT_REQ:
@@ -13524,10 +13526,17 @@ void rtw_ft_start_clnt_join(_adapter *padapter)
 
 	if (rtw_ft_otd_roam(padapter)) {
 		pmlmeinfo->state = WIFI_FW_AUTH_SUCCESS | WIFI_FW_STATION_STATE;
+		/*
+		 * The elements of the FT response kept in ft_action[]: behind
+		 * the header and the 16 bytes of category, action, the two
+		 * addresses and the status, to the end of what was kept.
+		 */
 		pft_roam->ft_event.ies =
 			(pft_roam->ft_action + sizeof(struct rtw_ieee80211_hdr_3addr) + 16);
-		pft_roam->ft_event.ies_len =
-			(pft_roam->ft_action_len - sizeof(struct rtw_ieee80211_hdr_3addr));
+		pft_roam->ft_event.ies_len = 0;
+		if (pft_roam->ft_action_len > sizeof(struct rtw_ieee80211_hdr_3addr) + 16)
+			pft_roam->ft_event.ies_len =
+				(pft_roam->ft_action_len - sizeof(struct rtw_ieee80211_hdr_3addr) - 16);
 
 		/*Not support RIC*/
 		pft_roam->ft_event.ric_ies =  NULL;
