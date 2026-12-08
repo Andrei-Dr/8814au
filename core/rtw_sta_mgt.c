@@ -17,6 +17,7 @@
 #include <drv_types.h>
 #include <rtw_zero_keep.h>
 #include <rtw_tx_key.h>
+#include <rtw_rx_body.h>
 
 bool test_st_match_rule(_adapter *adapter, u8 *local_naddr, u8 *local_port, u8 *remote_naddr, u8 *remote_port)
 {
@@ -128,40 +129,34 @@ inline bool rtw_st_ctl_chk_reg_rule(struct st_ctl_t *st_ctl, _adapter *adapter, 
 void rtw_st_ctl_rx(struct sta_info *sta, u8 *ehdr_pos, u32 pkt_len)
 {
 	_adapter *adapter = sta->padapter;
-	struct ethhdr *etherhdr = (struct ethhdr *)ehdr_pos;
+	u32 tcp_off = rtw_rx_ipv4_tcp_off(ehdr_pos, pkt_len);
+	u8 *ip, *tcp;
 
-	if (pkt_len >= ETH_HLEN + 20 && ntohs(etherhdr->h_proto) == ETH_P_IP) {
-		u8 *ip = ehdr_pos + ETH_HLEN;
+	if (!tcp_off || rtw_st_ctl_chk_reg_s_proto(&sta->st_ctl, 0x06) != _TRUE)
+		return;
+	ip = ehdr_pos + ETH_HLEN;
+	tcp = ehdr_pos + tcp_off;
 
-		if (GET_IPV4_PROTOCOL(ip) == 0x06  /* TCP */
-			&& rtw_st_ctl_chk_reg_s_proto(&sta->st_ctl, 0x06) == _TRUE
-			&& pkt_len >= ETH_HLEN + GET_IPV4_IHL(ip) * 4 + 20
-		) {
-			u8 *tcp = ip + GET_IPV4_IHL(ip) * 4;
-
-			if (rtw_st_ctl_chk_reg_rule(&sta->st_ctl, adapter, IPV4_DST(ip), TCP_DST(tcp), IPV4_SRC(ip), TCP_SRC(tcp)) == _TRUE) {
-				if (GET_TCP_SYN(tcp) && GET_TCP_ACK(tcp)) {
-					session_tracker_add_cmd(adapter, sta
-						, IPV4_DST(ip), TCP_DST(tcp)
-						, IPV4_SRC(ip), TCP_SRC(tcp));
-					if (DBG_SESSION_TRACKER)
-						RTW_INFO(FUNC_ADPT_FMT" local:"IP_FMT":"PORT_FMT", remote:"IP_FMT":"PORT_FMT" SYN-ACK\n"
-							, FUNC_ADPT_ARG(adapter)
-							, IP_ARG(IPV4_DST(ip)), PORT_ARG(TCP_DST(tcp))
-							, IP_ARG(IPV4_SRC(ip)), PORT_ARG(TCP_SRC(tcp)));
-				}
-				if (GET_TCP_FIN(tcp)) {
-					session_tracker_del_cmd(adapter, sta
-						, IPV4_DST(ip), TCP_DST(tcp)
-						, IPV4_SRC(ip), TCP_SRC(tcp));
-					if (DBG_SESSION_TRACKER)
-						RTW_INFO(FUNC_ADPT_FMT" local:"IP_FMT":"PORT_FMT", remote:"IP_FMT":"PORT_FMT" FIN\n"
-							, FUNC_ADPT_ARG(adapter)
-							, IP_ARG(IPV4_DST(ip)), PORT_ARG(TCP_DST(tcp))
-							, IP_ARG(IPV4_SRC(ip)), PORT_ARG(TCP_SRC(tcp)));
-				}
-			}
-
+	if (rtw_st_ctl_chk_reg_rule(&sta->st_ctl, adapter, IPV4_DST(ip), TCP_DST(tcp), IPV4_SRC(ip), TCP_SRC(tcp)) == _TRUE) {
+		if (GET_TCP_SYN(tcp) && GET_TCP_ACK(tcp)) {
+			session_tracker_add_cmd(adapter, sta
+				, IPV4_DST(ip), TCP_DST(tcp)
+				, IPV4_SRC(ip), TCP_SRC(tcp));
+			if (DBG_SESSION_TRACKER)
+				RTW_INFO(FUNC_ADPT_FMT" local:"IP_FMT":"PORT_FMT", remote:"IP_FMT":"PORT_FMT" SYN-ACK\n"
+					, FUNC_ADPT_ARG(adapter)
+					, IP_ARG(IPV4_DST(ip)), PORT_ARG(TCP_DST(tcp))
+					, IP_ARG(IPV4_SRC(ip)), PORT_ARG(TCP_SRC(tcp)));
+		}
+		if (GET_TCP_FIN(tcp)) {
+			session_tracker_del_cmd(adapter, sta
+				, IPV4_DST(ip), TCP_DST(tcp)
+				, IPV4_SRC(ip), TCP_SRC(tcp));
+			if (DBG_SESSION_TRACKER)
+				RTW_INFO(FUNC_ADPT_FMT" local:"IP_FMT":"PORT_FMT", remote:"IP_FMT":"PORT_FMT" FIN\n"
+					, FUNC_ADPT_ARG(adapter)
+					, IP_ARG(IPV4_DST(ip)), PORT_ARG(TCP_DST(tcp))
+					, IP_ARG(IPV4_SRC(ip)), PORT_ARG(TCP_SRC(tcp)));
 		}
 	}
 }

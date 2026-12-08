@@ -75,4 +75,31 @@ static inline enum rtw_eapol_kind rtw_eapol_kind(const u8 *p, u32 len)
 	return RTW_EAPOL_4WAY_1;
 }
 
+/* --- IPv4 and TCP headers of an Ethernet frame (rtw_st_ctl_rx()) --- */
+
+#define RTW_BODY_ETH_HLEN	14
+#define RTW_BODY_IPV4_HLEN	20	/* without options */
+#define RTW_BODY_TCP_HLEN	20	/* without options */
+
+/*
+ * Where the TCP header of the Ethernet frame of len bytes at eth starts:
+ * the frame carries IPv4 and TCP, and holds the IP header as long as its
+ * IHL says and the fixed TCP header behind that. 0 when it is not such a
+ * frame or does not hold both headers.
+ */
+static inline u32 rtw_rx_ipv4_tcp_off(const u8 *eth, u32 len)
+{
+	const u8 *ip = eth + RTW_BODY_ETH_HLEN;
+	u32 ihl;
+
+	if (len < RTW_BODY_ETH_HLEN + RTW_BODY_IPV4_HLEN || eth[12] != 0x08 || eth[13] != 0x00)
+		return 0;
+	if (ip[9] != 6)
+		return 0;
+	ihl = (u32)(ip[0] & 0x0f) * 4;
+	if (len < RTW_BODY_ETH_HLEN + ihl + RTW_BODY_TCP_HLEN)
+		return 0;
+	return RTW_BODY_ETH_HLEN + ihl;
+}
+
 #endif /* __RTW_RX_BODY_H__ */
