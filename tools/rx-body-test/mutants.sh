@@ -111,6 +111,8 @@ mutant "mic: the ICV counted in what the MIC covers" $B \
 	's/\*data_len = len - hdrlen - iv_len - icv_len - RTW_BODY_TKIP_MIC_LEN;/*data_len = len - hdrlen - iv_len - RTW_BODY_TKIP_MIC_LEN;/'
 mutant "site: the MIC check goes on with a frame too short for it" $R \
 	's/(\t\t\t\trtw_rx_drop\(&adapter->recvpriv, RTW_RX_DROP_DATA_SHORT\);\n\t\t\t\tres = _FAIL;\n)\t\t\t\tgoto exit;\n/$1/'
+mutant "site: a TKIP frame whose station is gone taken without a MIC check" $R \
+	's/\t\tif \(stainfo == NULL\) \{\n\t\t\tres = _FAIL;\n\t\t\tgoto exit;\n\t\t\}\n//'
 mutant "site: the MIC length taken from a length the frame does not have" $R \
 	's/rtw_rx_tkip_mic_body\(precvframe->u\.hdr\.len, /rtw_rx_tkip_mic_body(precvframe->u.hdr.len + 8, /'
 

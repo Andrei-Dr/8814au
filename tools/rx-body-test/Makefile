@@ -91,6 +91,15 @@ wiring: $(CORE)/rtw_wlan_util.c $(CORE)/rtw_recv.c $(CORE)/rtw_sta_mgt.c defrag_
 	     p && /^}/ { exit } \
 	     END { exit !(ok && !bad) }' $(CORE)/rtw_recv.c || \
 		{ echo "wiring: recvframe_chkmic() does not take the MIC's length from rtw_rx_tkip_mic_body() and drop a short frame first"; exit 1; }
+	@awk '/^sint recvframe_chkmic\(_adapter \*adapter,  union recv_frame \*precvframe\)$$/ { p = 1 } \
+	     p && /^\t\tstainfo = rtw_get_stainfo\(/ { s = 1; next } \
+	     p && s == 1 && /^\t\tif \(stainfo == NULL\) \{$$/ { s = 2; next } \
+	     p && s == 2 { s = /^\t\t\tres = _FAIL;$$/ ? 3 : -1; next } \
+	     p && s == 3 { s = /^\t\t\tgoto exit;$$/ ? 4 : -1; next } \
+	     p && s == 1 && /mickey|rtw_seccalctkipmic|recvframe_pull_tail/ { s = -1 } \
+	     p && /^}/ { exit } \
+	     END { exit s != 4 }' $(CORE)/rtw_recv.c || \
+		{ echo "wiring: recvframe_chkmic() takes a TKIP frame whose station is gone without checking its MIC"; exit 1; }
 	@awk '/^sint wlanhdr_to_ethhdr\(union recv_frame \*precvframe\)$$/ { p = 1 } \
 	     p && /^\t\trecvframe_pull_tail\(precvframe, pattrib->icv_len\);$$/ { t = 1 } \
 	     p && t && /^\tllc = rtw_rx_llc_kind\(ptr, precvframe->u\.hdr\.len,$$/ { c = 1; next } \

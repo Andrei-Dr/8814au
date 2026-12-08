@@ -598,6 +598,16 @@ sint recvframe_chkmic(_adapter *adapter,  union recv_frame *precvframe)
 		/* Only TKIP needs the sta: skip the hash lookup for every CCMP frame */
 		stainfo = rtw_get_stainfo(&adapter->stapriv , &prxattrib->ta[0]);
 
+		/*
+		 * No station, no MIC key to verify the frame with: it is not
+		 * taken. (The frame was validated with its station, which can
+		 * have been freed since.)
+		 */
+		if (stainfo == NULL) {
+			res = _FAIL;
+			goto exit;
+		}
+
 		/* calculate mic code */
 		if (stainfo != NULL) {
 			if (IS_MCAST(prxattrib->ra)) {
