@@ -615,6 +615,16 @@ module_param(rtw_max_roaming_times, uint, 0644);
 MODULE_PARM_DESC(rtw_max_roaming_times, "The max roaming times to try");
 #endif /* CONFIG_LAYER2_ROAMING */
 
+/*
+ * A station that joins an AP by itself waits for the AP's first beacon
+ * 20 MHz wide, as a scan listens, and tunes the AP's width when that beacon
+ * is in (rtw_join_width.h). 0: tune the AP's width at once, as the driver
+ * did. Read at probe.
+ */
+static int rtw_join_narrow = 1;
+module_param(rtw_join_narrow, int, 0444);
+MODULE_PARM_DESC(rtw_join_narrow, "Wait for the first beacon of an AP 20 MHz wide before a join tunes the AP's width: 0:Disable, 1:Enable");
+
 #ifdef CONFIG_IOL
 int rtw_fw_iol = 1;
 module_param(rtw_fw_iol, int, 0644);
@@ -1333,6 +1343,7 @@ uint loadparam(_adapter *padapter)
 #ifdef CONFIG_LAYER2_ROAMING
 	registry_par->max_roaming_times = (u8)rtw_max_roaming_times;
 #endif
+	registry_par->join_narrow = rtw_join_narrow ? 1 : 0;
 
 #ifdef CONFIG_IOL
 	registry_par->fw_iol = rtw_fw_iol;
