@@ -117,10 +117,21 @@ void rtw_os_indicate_scan_done(_adapter *padapter, bool aborted)
  *   (rtw_joinbss_update_stainfo(), as it always has, without that lock),
  *   and the next key starts its entry over (rtw_rx_key_install()).
  *
+ * Not an association's at all, and kept for that reason: sw_encrypt and
+ * sw_decrypt, which are the module's software-crypto options, copied in
+ * when the interface gets its defaults (rtw_init_default_value()); zeroed
+ * here, the first 802.1X association that ended turned an option that was
+ * on off for the rest of the interface's life. And the software-crypto
+ * counters, which count since the interface came up and which the reset of
+ * any other association leaves alone (below).
+ *
  * So nothing that is kept is read and stored again: the state is zeroed
  * around those members (rtw_zero_keep.h).
  */
 #define RTW_SEC_KEEP(m) { offsetof(struct security_priv, m), sizeof(((struct security_priv *)0)->m) }
+/* the members from first to last, which follow each other in the struct */
+#define RTW_SEC_KEEP_RANGE(first, last) { offsetof(struct security_priv, first), \
+	offsetof(struct security_priv, last) + sizeof(((struct security_priv *)0)->last) - offsetof(struct security_priv, first) }
 
 static void rtw_sec_state_reset(_adapter *adapter)
 {
@@ -134,7 +145,19 @@ static void rtw_sec_state_reset(_adapter *adapter)
 			RTW_SEC_KEEP(btkip_countermeasure_time),
 			RTW_SEC_KEEP(PMKIDList),
 			RTW_SEC_KEEP(PMKIDIndex),
+			RTW_SEC_KEEP(sw_encrypt),
+			RTW_SEC_KEEP(sw_decrypt),
+#ifdef DBG_SW_SEC_CNT
+			RTW_SEC_KEEP_RANGE(wep_sw_enc_cnt_bc, aes_sw_dec_cnt_uc),
+#endif
 		};
+
+		BUILD_BUG_ON(offsetof(struct security_priv, sw_encrypt) > offsetof(struct security_priv, sw_decrypt));
+#ifdef DBG_SW_SEC_CNT
+		/* 18 counters, wep_sw_enc_cnt_bc first and aes_sw_dec_cnt_uc last, nothing else between them */
+		BUILD_BUG_ON(offsetof(struct security_priv, aes_sw_dec_cnt_uc)
+			     - offsetof(struct security_priv, wep_sw_enc_cnt_bc) != 17 * sizeof(u64));
+#endif
 
 		rtw_zero_keep(sec, sizeof(*sec), keep, ARRAY_SIZE(keep));
 
