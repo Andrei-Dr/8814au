@@ -221,6 +221,28 @@ static void test_amsdu_fixed(void)
 	memcpy(s[2].da, llc, 6);
 	len = build(buf, s, 3, 0);
 	CHECK(walk(buf, len, sf, 8, NULL) == -1, "a subframe addressed to the LLC/SNAP header accepted");
+
+	/*
+	 * Only the whole header is refused: a destination that differs from
+	 * it in any one byte is an address like any other, aa:aa:03:xx:xx:xx
+	 * (a locally administered unicast address) included, in the first
+	 * subframe and in a later one.
+	 */
+	memcpy(s[2].da, bcast, 6);
+	for (i = 0; i < 6; i++) {
+		unsigned int k;
+
+		for (k = 0; k < 2; k++) {
+			memcpy(s[2 * k].da, llc, 6);
+			s[2 * k].da[i] ^= i < 3 ? 0x40 : 0x01 << i;
+			len = build(buf, s, 3, 0);
+			n = walk(buf, len, sf, 8, &keep);
+			CHECK(n == 3 && !memcmp(sf[2 * k].da, s[2 * k].da, 6),
+			      "subframe %u to an address that differs from LLC/SNAP in byte %u refused", 2 * k, i);
+			t_exact_free(keep, len);
+			memcpy(s[2 * k].da, k ? bcast : own, 6);
+		}
+	}
 }
 
 static void test_amsdu_random(unsigned long iters, struct t_rng *r)
