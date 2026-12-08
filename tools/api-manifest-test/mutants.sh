@@ -204,6 +204,12 @@ mutant "a guide calls an op with a parameter the catalog does not have" docs/sdk
 mutant "AGENTS.md names an op the catalog does not have" AGENTS.md \
 	's/^(## Idempotency and dry runs\n)/$1\npython -m rtl8814au iface.set_txpower --args \x27{"ifname": "wlan1"}\x27\n/m' \
 	'iface.set_txpower is not an op of the catalog'
+mutant "a monitor-only op's refusal hint stops naming the op that fixes it" api/openrpc.json \
+	's/("x-error": \{"code": "unsupported", "hint": "wlan1 is a station interface and this op needs a monitor interface; nothing was sent\. Make it one with )iface\.set_type/${1}the type op/' \
+	'whose hint names iface.set_type (decision 30)'
+mutant "an example's result no longer fits the result schema" api/openrpc.json \
+	's/"value": \{"ifname": "wlan1", "freq": 5180, "width": 80, "center_freq1": 5210\}/"value": {"ifname": "wlan1", "freq": "5180", "width": 80, "center_freq1": 5210}/' \
+	"result: \$.freq: '5180' is not of type integer"
 mutant "the README installs from a form the package does not support" README.md \
 	's|pip install "git\+https://github\.com/Andrei-Dr/8814au\.git"|pip install "git+https://github.com/Andrei-Dr/8814au.git#subdirectory=python"|' \
 	'install line is not a supported form'
