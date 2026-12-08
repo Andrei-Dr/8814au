@@ -18,6 +18,7 @@
 
 #include <rtl8814a_hal.h>
 #include "hal_com_h2c.h"
+#include <rtw_rx_rearm.h>
 
 /*---------------------Define local function prototype-----------------------*/
 
@@ -2055,6 +2056,41 @@ HAL_HandleSwChnl8814A(/*  Call after initialization */
 }
 #endif
 
+/*
+ * Put the RF sections back into receive after the radio was retuned.
+ *
+ * Seen on the adapter: a retune that changes the band can leave the RF of
+ * paths A, B and D, at times C too, in standby (RF 0x00 reads mode 0). The
+ * false alarm and CCA counters of the baseband then stand still and no
+ * frame arrives. It ends at once with a transmit, a new value of the
+ * initial gain of path A or B, or the OFDM and CCK enables going off and
+ * on. Left alone it ended after 11 to 15 s in five runs and not within 10
+ * minutes in a sixth; what ended it there was not found. The reading of
+ * this, not shown: the baseband sends an RF section the command to receive
+ * when its own receive state changes, not when the RF is retuned. A station
+ * transmits. A monitor interface does not, and can stay deaf.
+ *
+ * So write another initial gain and the old one back, on every path: the
+ * gain of A or B brings A, B and D back, that of C or D only its own path,
+ * and writing the value the register already holds does nothing. The gain
+ * control may move the gain between the read and the last write here; it
+ * then corrects it at its next change, one step of the gain later.
+ */
+static void phy_rx_rearm_8814a(PADAPTER Adapter)
+{
+	static const u32 igi_reg[] = {
+		rA_IGI_Jaguar, rB_IGI_Jaguar, rC_IGI_Jaguar2, rD_IGI_Jaguar2
+	};
+	u32 igi;
+	u8 i;
+
+	for (i = 0; i < ARRAY_SIZE(igi_reg); i++) {
+		igi = phy_query_bb_reg(Adapter, igi_reg[i], RTW_RX_REARM_IGI_MASK);
+		phy_set_bb_reg(Adapter, igi_reg[i], RTW_RX_REARM_IGI_MASK, rtw_rx_rearm_igi(igi));
+		phy_set_bb_reg(Adapter, igi_reg[i], RTW_RX_REARM_IGI_MASK, igi);
+	}
+}
+
 void
 phy_SwChnlAndSetBwMode8814A(
 		PADAPTER		Adapter
@@ -2099,6 +2135,9 @@ phy_SwChnlAndSetBwMode8814A(
 	} else
 		halrf_iqk_trigger(&pHalData->odmpriv, _FALSE);
 		/*phy_iq_calibrate_8814a(pDM_Odm, _FALSE);*/
+
+	/* last: nothing after this retunes the RF or calibrates through it */
+	phy_rx_rearm_8814a(Adapter);
 #if 0 /* todo */
 #if (AUTO_CHNL_SEL_NHM == 1)
 	if (IS_AUTO_CHNL_SUPPORT(Adapter) &&

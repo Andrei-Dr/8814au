@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: GPL-2.0
+#
+# User-space test of the receiver re-arm that ends every retune of the 8814A. It
+# compiles the header the module itself is built from (../../include), not a
+# copy, and the functions of the module that hold it, cut out of
+# hal/rtl8814a/rtl8814a_phycfg.c whole.
+#
+#   make check          channel switches, the special cases, the gain rule over
+#                       its field, under ASan and UBSan
+#   make mutants        break the header and the module's functions one way at
+#                       a time in a scratch copy; every one must fail
+#
+CC ?= cc
+INC ?= ../../include
+HAL ?= ../../hal
+
+SAN := -fsanitize=address,undefined -fno-sanitize-recover=all
+WARN := -Wall -Wextra -Werror -Wshadow
+CFLAGS := -std=gnu11 -O1 -g -fno-omit-frame-pointer $(WARN) $(SAN) -iquote $(INC)
+OUT := rx_rearm_test
+SRC := $(HAL)/rtl8814a/rtl8814a_phycfg.c
+
+.PHONY: check mutants clean
+
+check: $(OUT)
+	./$(OUT)
+
+$(OUT): main.c shim.h extract.h $(INC)/rtw_rx_rearm.h
+	$(CC) $(CFLAGS) -o $@ main.c
+
+# The module's functions, cut out whole. The one in the vendor's style has its
+# return type on the line above the name, so it is written here. The registers
+# of shim.h are checked against the headers that define them.
+extract.h: $(SRC) shim.h $(INC)/Hal8814PhyReg.h $(INC)/rtl8814a_spec.h
+	@for c in 'rA_IGI_Jaguar[[:space:]]+0xc50' 'rB_IGI_Jaguar[[:space:]]+0xe50' 'rC_IGI_Jaguar2[[:space:]]+0x1850' \
+		'rD_IGI_Jaguar2[[:space:]]+0x1A50' 'RF_CHNLBW_Jaguar[[:space:]]+0x18'; do \
+		grep -Eq "^#define[[:space:]]+$$c([[:space:]]|$$)" $(INC)/Hal8814PhyReg.h || \
+			{ echo "shim.h: $$c differs from Hal8814PhyReg.h"; exit 1; }; done
+	@grep -Eq '^#define[[:space:]]+REG_CCK_CHECK_8814A[[:space:]]+0x0454([[:space:]]|$$)' $(INC)/rtl8814a_spec.h || \
+		{ echo "shim.h: REG_CCK_CHECK_8814A differs from rtl8814a_spec.h"; exit 1; }
+	awk '/^static void phy_rx_rearm_8814a\(/ { p = 1 } \
+	     /^phy_SwChnlAndSetBwMode8814A\($$/ { print "static void"; p = 1 } \
+	     p { print } p && /^}/ { p = 0; print "" }' $(SRC) > $@
+	@for f in 'static void phy_rx_rearm_8814a' 'phy_SwChnlAndSetBwMode8814A\($$'; do \
+		[ "$$(grep -Ec "^$$f" $@)" = 1 ] || { echo "extract.h: '$$f' not found once in $(SRC)"; rm -f $@; exit 1; }; done
+
+mutants:
+	sh ./mutants.sh
+
+clean:
+	rm -rf $(OUT) extract.h *.dSYM mutant.tmp

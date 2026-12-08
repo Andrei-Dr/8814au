@@ -1,0 +1,87 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
+#
+# Proof that the tests can fail: break the gain rule or the module's re-arm
+# one way at a time in a scratch copy, rebuild, and require the build's
+# source checks or the test run to fail. A mutant that survives means that
+# property is not tested; a pattern that no longer matches the source is an
+# error too, so this list cannot silently rot.
+#
+# Each entry: name | file | perl substitution applied to the whole file.
+set -u
+cd "$(dirname "$0")" || exit 2
+inc=${INC:-../../include}
+hal=${HAL:-../../hal}
+tmp=mutant.tmp
+fail=0 total=0
+
+# the scratch directory holds the test and the sources it reads, so nothing
+# built from a mutant is left where the real test would pick it up
+run() {
+	make -s -C "$tmp" INC=. HAL=. WARN=-w rx_rearm_test >"$tmp/build.log" 2>&1 &&
+		sh -c '"$0" >"$1" 2>&1' "$tmp/rx_rearm_test" "$tmp/run.log" 2>/dev/null
+}
+
+fresh() {
+	rm -rf "$tmp" && mkdir -p "$tmp/rtl8814a" && cp Makefile main.c shim.h "$inc"/rtw_rx_rearm.h \
+		"$inc"/Hal8814PhyReg.h "$inc"/rtl8814a_spec.h "$tmp"/ &&
+		cp "$hal"/rtl8814a/rtl8814a_phycfg.c "$tmp"/rtl8814a/ || exit 2
+}
+
+mutant() {
+	name=$1 file=$2 subst=$3
+	total=$((total + 1))
+	fresh
+	perl -0pi -e "$subst" "$tmp/$file"
+	orig=$inc/$file
+	case $file in rtl8814a/*) orig=$hal/$file ;; esac
+	if cmp -s "$orig" "$tmp/$file"; then
+		echo "STALE    $name: the pattern does not match $file"
+		fail=$((fail + 1))
+		return
+	fi
+	if run; then
+		echo "SURVIVED $name"
+		fail=$((fail + 1))
+	else
+		echo "killed   $name"
+	fi
+}
+
+# the scratch copy itself must pass, or every mutant would look killed
+fresh
+if ! run; then
+	echo "the unchanged scratch copy fails (see $tmp/build.log, $tmp/run.log)"
+	exit 2
+fi
+
+T=rtw_rx_rearm.h
+mutant "the gain written is the one the register holds" $T \
+	's/return igi >= RTW_RX_REARM_IGI_STEP \? igi - RTW_RX_REARM_IGI_STEP : igi \+ RTW_RX_REARM_IGI_STEP;/return igi;/'
+mutant "a gain below the step wraps under zero" $T \
+	's/return igi >= RTW_RX_REARM_IGI_STEP \? igi - RTW_RX_REARM_IGI_STEP : igi \+ RTW_RX_REARM_IGI_STEP;/return igi - RTW_RX_REARM_IGI_STEP;/'
+mutant "the step is not the gain control's" $T \
+	's/RTW_RX_REARM_IGI_STEP\t2/RTW_RX_REARM_IGI_STEP\t1/'
+
+P=rtl8814a/rtl8814a_phycfg.c
+# measured: 30 of 80 band changes deaf without it
+mutant "no re-arm at the end of a retune" $P \
+	's/\n\t\/\* last: nothing after this retunes the RF or calibrates through it \*\/\n\tphy_rx_rearm_8814a\(Adapter\);//'
+mutant "the re-arm before the transmit power and the IQK" $P \
+	's/(\n\tif \(Adapter->registrypriv\.mp_mode == 0\) \{\n\t\todm_clear_txpowertracking_state)/\n\tphy_rx_rearm_8814a(Adapter);$1/; s/\n\t\/\* last: nothing after this retunes the RF or calibrates through it \*\/\n\tphy_rx_rearm_8814a\(Adapter\);//'
+mutant "the re-arm skips path A" $P \
+	's/\t\trA_IGI_Jaguar, rB_IGI_Jaguar, rC_IGI_Jaguar2, rD_IGI_Jaguar2\n/\t\trB_IGI_Jaguar, rC_IGI_Jaguar2, rD_IGI_Jaguar2\n/'
+mutant "the re-arm skips path B" $P \
+	's/\t\trA_IGI_Jaguar, rB_IGI_Jaguar, rC_IGI_Jaguar2, rD_IGI_Jaguar2\n/\t\trA_IGI_Jaguar, rC_IGI_Jaguar2, rD_IGI_Jaguar2\n/'
+mutant "the re-arm on paths A and B only" $P \
+	's/\t\trA_IGI_Jaguar, rB_IGI_Jaguar, rC_IGI_Jaguar2, rD_IGI_Jaguar2\n/\t\trA_IGI_Jaguar, rB_IGI_Jaguar\n/'
+mutant "the old gain not written back" $P \
+	's/\t\tphy_set_bb_reg\(Adapter, igi_reg\[i\], RTW_RX_REARM_IGI_MASK, igi\);\n//'
+mutant "the re-arm writes the gain it read" $P \
+	's/RTW_RX_REARM_IGI_MASK, rtw_rx_rearm_igi\(igi\)\);/RTW_RX_REARM_IGI_MASK, igi);/'
+mutant "the re-arm writes the whole register" $P \
+	's/igi = phy_query_bb_reg\(Adapter, igi_reg\[i\], RTW_RX_REARM_IGI_MASK\);/igi = phy_query_bb_reg(Adapter, igi_reg[i], bMaskDWord);/'
+
+rm -rf "$tmp"
+echo "$((total - fail)) of $total mutants killed"
+[ "$fail" -eq 0 ]
