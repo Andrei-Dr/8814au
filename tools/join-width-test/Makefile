@@ -59,13 +59,15 @@ wiring: $(CORE)/rtw_mlme_ext.c
 		{ echo "wiring: OnBeacon() starts the authentication of a join other than through rtw_join_on_beacon()"; exit 1; }
 	@awk '/^static void rtw_join_widen_hdl\(void \*ctx\)$$/ { p = 1 } \
 	     p && /if \(!rtw_join_widen_due\(state, rtw_join_waits_for_beacon\(padapter\)\)\)/ { a = 1 } \
-	     p && /rtw_join_tune\(padapter, pmlmeext->join_wide_ch, pmlmeext->join_wide_offset, pmlmeext->join_wide_bw\);/ { if (a) b = 1; else bad = 1 } \
+	     p && /rtw_mi_get_ch_setting_union_no_self\(padapter, NULL, NULL, NULL\) != 0$$/ { if (a) u = NR } \
+	     p && u && NR == u + 1 && /&& rtw_chk_start_clnt_join\(padapter, &ch, &bw, &offset\) == _FAIL\) \{$$/ { v = 1 } \
+	     p && /rtw_join_tune\(padapter, ch, offset, bw\);/ { if (a && v) b = 1; else bad = 1 } \
 	     p && /if \(rtw_join_widened\(&state, rtw_join_waits_for_beacon\(padapter\)\)\)$$/ { if (b) c = 1 } \
 	     p && /start_clnt_auth\(padapter\);/ { if (c) d = 1; else bad = 1 } \
 	     p && /WRITE_ONCE\(pmlmeext->join_width, state\);/ { if (d) ok = 1; else bad = 1 } \
 	     p && /^}/ { exit } \
 	     END { exit !(ok && !bad) }' $(CORE)/rtw_mlme_ext.c || \
-		{ echo "wiring: rtw_join_widen_hdl() does not widen and authenticate by the rule (due, tune, widened, authenticate, and only then the state)"; exit 1; }
+		{ echo "wiring: rtw_join_widen_hdl() does not widen and authenticate by the rule (due, the union when another interface holds the channel, tune, widened, authenticate, and only then the state)"; exit 1; }
 
 $(OUT): main.c $(INC)/rtw_join_width.h
 	$(CC) $(CFLAGS) -o $@ main.c

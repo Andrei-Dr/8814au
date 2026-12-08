@@ -14334,11 +14334,31 @@ static void rtw_join_widen_hdl(void *ctx)
 	_adapter *padapter = ctx;
 	struct mlme_ext_priv *pmlmeext = &padapter->mlmeextpriv;
 	u8 state = READ_ONCE(pmlmeext->join_width);
+	u8 ch = pmlmeext->join_wide_ch, offset = pmlmeext->join_wide_offset, bw = pmlmeext->join_wide_bw;
 
 	if (!rtw_join_widen_due(state, rtw_join_waits_for_beacon(padapter)))
 		return;
 
-	rtw_join_tune(padapter, pmlmeext->join_wide_ch, pmlmeext->join_wide_offset, pmlmeext->join_wide_bw);
+	/*
+	 * The join began narrow because no other interface held the radio's
+	 * channel. One may hold it now (an AP started beside this station
+	 * while it waited: the start of an AP does not wait for a join in
+	 * progress). Then the channel and width to tune are not this link's
+	 * alone but what both can have, asked for again as the join asked at
+	 * its start (rtw_chk_start_clnt_join()); and a join that may not go
+	 * on beside the other interface ends here as it would have there.
+	 */
+	if (rtw_mi_get_ch_setting_union_no_self(padapter, NULL, NULL, NULL) != 0
+	    && rtw_chk_start_clnt_join(padapter, &ch, &bw, &offset) == _FAIL) {
+		WRITE_ONCE(pmlmeext->join_width, RTW_JOIN_WIDE);
+		_cancel_timer_ex(&pmlmeext->link_timer);
+		pmlmeext->mlmext_info.state = WIFI_FW_NULL_STATE;
+		report_join_res(padapter, -4, WLAN_STATUS_UNSPECIFIED_FAILURE);
+		return;
+	}
+
+	rtw_join_tune(padapter, ch, offset, bw);
+	rtw_mi_update_union_chan_inf(padapter, ch, offset, bw);
 
 	/*
 	 * The state is stored after the authentication has started, not
