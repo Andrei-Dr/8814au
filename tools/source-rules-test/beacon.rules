@@ -1,0 +1,48 @@
+# The elements of a beacon the driver stages or stores: every element goes in
+# through the tested helpers of include/rtw_rx_ie.h, within the room the
+# beacon has.
+
+rule the TIM goes into the staged beacon through rtw_bcn_ie_put(), within MAX_IE_SZ
+in core/rtw_ap.c update_BCNTIM
+need \|\| pnetwork_mlmeext->IELength > MAX_IE_SZ
+need len = rtw_bcn_ie_put\(pie \+ _FIXED_IE_LENGTH_, pnetwork_mlmeext->IELength - _FIXED_IE_LENGTH_
+need , MAX_IE_SZ - _FIXED_IE_LENGTH_, tim, len\);
+never _rtw_memcpy|_rtw_memmove
+
+rule an element set in the staged beacon goes in through rtw_bcn_ie_put(), within MAX_IE_SZ
+in core/rtw_ap.c rtw_add_bcn_ie
+need if \(pnetwork->IELength < _FIXED_IE_LENGTH_ \|\| pnetwork->IELength > MAX_IE_SZ\)
+need n = rtw_bcn_ie_put\(pnetwork->IEs \+ _FIXED_IE_LENGTH_, pnetwork->IELength - _FIXED_IE_LENGTH_
+need , MAX_IE_SZ - _FIXED_IE_LENGTH_, elem, 2 \+ len\);
+never _rtw_memmove|pnetwork->IEs \+ [^_]
+
+rule an element taken out of the staged beacon goes through rtw_bcn_ie_del()
+in core/rtw_ap.c rtw_remove_bcn_ie
+need if \(pnetwork->IELength < _FIXED_IE_LENGTH_ \|\| pnetwork->IELength > MAX_IE_SZ\)
+need pnetwork->IELength = _FIXED_IE_LENGTH_ \+ rtw_bcn_ie_del\(pnetwork->IEs \+ _FIXED_IE_LENGTH_
+never _rtw_memcpy|_rtw_memmove
+
+rule a beacon element without room is reported once per element and period, not per beacon
+in core/rtw_ap.c rtw_bcn_ie_no_room
+need && rtw_bcn_log_due\(&padapter->stapriv\.bcn_no_room, eid, \(u32\)jiffies, 60 \* HZ\)\)
+
+rule an AP whose beacon names no channel starts on the channel it was asked for, in a DS element that leaves the TIM its room
+in os_dep/linux/ioctl_cfg80211.c rtw_add_beacon
+need if \(ie_ch == 0\) \{
+need const u8 ds\[\] = \{ _DSSET_IE_, 1, ch \};
+order room = rtw_bcn_room_keep_tim\(pbuf \+ _BEACON_IE_OFFSET_, len - _BEACON_IE_OFFSET_, room\); => n = rtw_bcn_ie_put\(pbuf \+ _BEACON_IE_OFFSET_, len - _BEACON_IE_OFFSET_
+need , room, ds, sizeof\(ds\)\);
+
+rule the SSID heard from a hidden network replaces the stored one through rtw_bcn_ie_put(), within the stored elements
+in core/rtw_wlan_util.c rtw_absorb_ssid_ifneed
+need && bssid->Ssid\.SsidLength <= sizeof\(bssid->Ssid\.Ssid\)
+need len = rtw_bcn_ie_put\(snetwork->IEs \+ ie_offset, snetwork->IELength - ie_offset
+need , MAX_IE_SZ - ie_offset, ssid_ie, 2 \+ bssid->Ssid\.SsidLength\);
+
+rule the saved WPS element is copied into the beacon only when it is whole
+in core/rtw_ap.c update_bcn_wps_ie
+order if \(!rtw_ie_whole\(pwps_ie_src, pmlmepriv->wps_beacon_ie_len\)\) => _rtw_memcpy\(pwps_ie, pwps_ie_src, wps_ielen \+ 2\);
+
+rule filtering the supported rates of a beacon keeps no more rates than a rate set holds
+in core/rtw_ieee80211.c rtw_filter_suppport_rateie
+need for \(i = 0; i < ie_orilen && idx < NDIS_802_11_LENGTH_RATES_EX; i\+\+\)
