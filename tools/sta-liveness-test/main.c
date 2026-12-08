@@ -222,20 +222,32 @@ static void test_tim_floor(void)
 	CHECK(fired == 2000 * 5 / TW_GAP);
 
 	/*
-	 * always set, forged every 5 ms: at most one answer per gap. Exactly:
-	 * at 0 and at TW_GAP within the first 16 beacons, then one each time
-	 * the run wraps back to 16 (beacon 32, 48, ...), which is farther
-	 * apart than the gap. A beacon held back by the gap does not move the
-	 * time of the last answer, or the second answer would never come.
+	 * always set, forged every 5 ms: at most one answer per gap, and the
+	 * station keeps answering, at least every 16th beacon as documented
+	 * (16 beacons are farther apart than the gap here). A beacon held back
+	 * by the gap does not move the time of the last answer, or the second
+	 * answer would never come. Bounds, not a count: how the run counter
+	 * gets to every 16th beacon is its own business.
 	 */
 	tw_reset(&w);
 	fired = 0;
 	now = 0;
-	for (i = 0; i < 20000; i++, now += 5)
-		fired += rtw_tim_watch_beacon(&w, true, true, now, TW_GAP);
-	CHECK(fired <= 20000 * 5 / TW_GAP + 1);
+	{
+		unsigned long prev = 0;
+		bool any = false;
+
+		for (i = 0; i < 20000; i++, now += 5) {
+			if (rtw_tim_watch_beacon(&w, true, true, now, TW_GAP)) {
+				CHECK(!any || now - prev >= TW_GAP);
+				prev = now;
+				any = true;
+				fired++;
+			}
+		}
+	}
 	CHECK(TW_GAP / 5 < 16 && 16 * 5 >= TW_GAP);
-	CHECK(fired == 2 + (20000 - 32) / 16 + 1);
+	CHECK(fired <= 20000 * 5 / TW_GAP + 1);
+	CHECK(fired >= 20000 / 16 - 1);
 
 	/* two answers never closer than the gap, wherever the run stands */
 	tw_reset(&w);
