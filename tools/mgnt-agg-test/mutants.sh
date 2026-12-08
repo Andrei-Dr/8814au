@@ -104,11 +104,14 @@ mutant "frame waits for a netdev that is closing" \
 	's/static inline bool rtw_mgnt_agg_pend_wait\(bool running\)\n\{\n\treturn running;/static inline bool rtw_mgnt_agg_pend_wait(bool running)\n{\n\treturn true;/'
 mutant_model "frames of a closing netdev dropped while the tasklet holds one" M_MUTANT_PURGE_NOWAIT
 mutant "frames that wait are never taken" \
-	's/return active && \(take \|\| !can_tx\);/return false;/'
+	's/return active && !draining && \(take \|\| !can_tx\);/return false;/'
 mutant "frames wait for a device that stopped" \
-	's/return active && \(take \|\| !can_tx\);/return active \&\& take;/'
+	's/return active && !draining && \(take \|\| !can_tx\);/return active \&\& !draining \&\& take;/'
 mutant "frames that wait taken one buffer at a time" \
-	's/return active && \(take \|\| !can_tx\);/return active;/'
+	's/return active && !draining && \(take \|\| !can_tx\);/return active \&\& !draining;/'
+mutant "tasklet started for the frames it is placing" \
+	's/return active && !draining && \(take \|\| !can_tx\);/return active \&\& (take || !can_tx);/'
+mutant_model "tasklet returns without a last look at the frames that wait" M_MUTANT_NO_LAST_LOOK
 mutant "frames wait past their bound" \
 	's/static inline bool rtw_mgnt_agg_pend_over\(u32 len, u32 max\)\n\{\n\treturn len >= max;/static inline bool rtw_mgnt_agg_pend_over(u32 len, u32 max)\n{\n\treturn len > max;/'
 mutant "netdev queue stopped at the bound never runs again" \

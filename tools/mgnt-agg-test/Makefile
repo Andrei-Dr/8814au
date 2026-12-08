@@ -62,8 +62,18 @@ pend-sites: $(CORE)/rtw_xmit.c
 	 d=$$(grep -c '^\trtw_mon_pend_drain(padapter);$$' $(HAL)/usb_ops_linux.c); \
 	 u=$$(cat $(CORE)/rtw_xmit.c $(OSDEP)/ioctl_cfg80211.c $(OSDEP)/os_intfs.c $(OSDEP)/usb_intf.c | \
 		grep -c '^\trtw_mon_pend_purge(padapter, \(NULL\|ndev\|pnetdev\));$$'); \
-	 [ "$$k" = 3 ] && [ "$$d" = 1 ] && [ "$$u" = 4 ] || \
-		{ echo "pend-sites: $$k of 3 starts of the tasklet (two frees, one arrival), $$d of 1 call from the xmit tasklet, $$u of 4 drops at a stop (vif close, netdev close, bus stop, free)"; exit 1; }
+	 [ "$$k" = 4 ] && [ "$$d" = 1 ] && [ "$$u" = 4 ] || \
+		{ echo "pend-sites: $$k of 4 starts of the tasklet (two frees, one arrival, the tasklet's last look), $$d of 1 call from the xmit tasklet, $$u of 4 drops at a stop (vif close, netdev close, bus stop, free)"; exit 1; }
+	@b=$$(awk '/^s32 rtw_free_xmitbuf_ext\(/ { p = 1 } p && /smp_mb\(\);/ { n++ } p && /^}/ { print n + 0; exit }' $<); \
+	 f=$$(awk '/^s32 rtw_free_xmitframe\(/ { p = 1 } p && /smp_mb\(\);/ { n++ } p && /^}/ { print n + 0; exit }' $<); \
+	 [ "$$b" = 1 ] && [ "$$f" = 1 ] || \
+		{ echo "pend-sites: $$b full barriers in rtw_free_xmitbuf_ext() and $$f in rtw_free_xmitframe(), one each wanted: every management frame of every mode pays them"; exit 1; }
+	@awk '/^void rtw_mon_pend_drain\(/ { p = 1 } \
+	      p && /^\tWRITE_ONCE\(pxmitpriv->mon_draining, 0\);/ { c = 1; next } \
+	      p && c == 1 { if (/^\tsmp_mb\(\);/) { c = 2; next } exit } \
+	      p && c == 2 { if (/^\trtw_mon_pend_kick\(pxmitpriv\);/) ok = 1; exit } \
+	      p && /^}/ { exit } END { exit !ok }' $< || \
+		{ echo "pend-sites: rtw_mon_pend_drain() does not look at the frames that wait once more, behind a barrier, after it clears mon_draining"; exit 1; }
 	@awk '/^void rtw_mon_pend_purge\(/ { p = 1 } \
 	      p && /^\ttasklet_disable\(&pxmitpriv->xmit_tasklet\);/ && !c { c = 1; next } \
 	      p && c == 1 && /^\tspin_lock_irqsave\(&q->lock, flags\);/ { c = 2; next } \

@@ -3693,18 +3693,23 @@ static void rtw_mon_txq_wake(struct xmit_priv *pxmitpriv)
  * A management buffer or frame came back, or a frame joined the ones that
  * wait: start the xmit tasklet for them (rtw_mon_pend_drain()) when the pool
  * has room for a batch (rtw_mon_txq_take()), or to drop them with
- * transmission off. One
- * byte read when no frame waits. The barrier pairs with the one in the other
- * caller: the free that makes room sees the frame, or the frame's entry sees
- * the room.
+ * transmission off. Not while the tasklet is at them: it takes what there
+ * is room for, and looks again before it returns. One byte read when no
+ * frame waits.
+ *
+ * The caller puts a full barrier between what it changed (a count of the
+ * pool, the frames that wait, mon_draining) and this call. The barriers
+ * pair: the free that makes room sees the frame, or the frame's entry sees
+ * the room; a caller that finds the tasklet at the frames is seen by the
+ * tasklet's last look.
  */
 static void rtw_mon_pend_kick(struct xmit_priv *pxmitpriv)
 {
 #ifdef PLATFORM_LINUX
-	smp_mb();
 	if (!READ_ONCE(pxmitpriv->mon_pend_active))
 		return;
-	if (rtw_mgnt_agg_pend_kick(_TRUE, rtw_mon_txq_take(pxmitpriv), !RTW_CANNOT_TX(pxmitpriv->adapter)))
+	if (rtw_mgnt_agg_pend_kick(_TRUE, READ_ONCE(pxmitpriv->mon_draining), rtw_mon_txq_take(pxmitpriv),
+				   !RTW_CANNOT_TX(pxmitpriv->adapter)))
 		tasklet_hi_schedule(&pxmitpriv->xmit_tasklet);
 #endif
 }
@@ -3736,17 +3741,19 @@ s32 rtw_free_xmitbuf_ext(struct xmit_priv *pxmitpriv, struct xmit_buf *pxmitbuf)
 
 	_exit_critical(&pfree_queue->lock, &irqL);
 
-	rtw_mon_pend_kick(pxmitpriv);
-
 #ifdef PLATFORM_LINUX
 	/*
-	 * Injected frames collected behind the transfer this buffer came back
-	 * from (hal_ops.mgnt_agg_*): the xmit tasklet sends them. The barrier
-	 * pairs with the one after mon_agg_open is set. Frames that are kept
-	 * for company (RTW_MON_AGG_HELD) wait for their timer instead
-	 * (rtw_mgnt_agg_return_sends()).
+	 * One barrier behind the count, for the two things a buffer that
+	 * comes back may start. The injected frames that wait in the driver
+	 * (rtw_mon_pend_kick()); it pairs with the barrier behind
+	 * mon_pend_active. And the injected frames collected behind the
+	 * transfer this buffer came back from (hal_ops.mgnt_agg_*), which the
+	 * xmit tasklet sends; it pairs with the barrier after mon_agg_open is
+	 * set. Frames that are kept for company (RTW_MON_AGG_HELD) wait for
+	 * their timer instead (rtw_mgnt_agg_return_sends()).
 	 */
 	smp_mb();
+	rtw_mon_pend_kick(pxmitpriv);
 	if (rtw_mgnt_agg_return_sends(READ_ONCE(pxmitpriv->mon_agg_open)))
 		tasklet_hi_schedule(&pxmitpriv->xmit_tasklet);
 #endif
@@ -4058,8 +4065,12 @@ s32 rtw_free_xmitframe(struct xmit_priv *pxmitpriv, struct xmit_frame *pxmitfram
 
 	_exit_critical_bh(&queue->lock, &irqL);
 
-	if (pxmitframe->ext_tag == 1)
+#ifdef PLATFORM_LINUX
+	if (pxmitframe->ext_tag == 1) {
+		smp_mb();
 		rtw_mon_pend_kick(pxmitpriv);
+	}
+#endif
 
 check_pkt_complete:
 
@@ -5442,6 +5453,7 @@ static netdev_tx_t rtw_mon_pend_add(_adapter *padapter, struct sk_buff *skb, str
 
 	if (!over) {
 		/* room may have come back before the frame could be seen waiting */
+		smp_mb();
 		rtw_mon_pend_kick(pxmitpriv);
 		return NETDEV_TX_OK;
 	}
@@ -5517,7 +5529,14 @@ void rtw_mon_pend_drain(_adapter *padapter)
 	 * when the pool has emptied meanwhile. Its netdev cannot go away in
 	 * between: the stop function of a netdev waits for this run before it
 	 * walks the queue (rtw_mon_pend_purge()).
+	 *
+	 * Each frame placed gives its xmit frame back at once, and each of
+	 * those frees would start the tasklet again for the frames that still
+	 * wait: one more run for every run, through the data queues, to find
+	 * what this loop has just seen. While mon_draining is set no free and
+	 * no arrival starts the tasklet (rtw_mon_pend_kick()).
 	 */
+	WRITE_ONCE(pxmitpriv->mon_draining, 1);
 	for (;;) {
 		can_tx = !RTW_CANNOT_TX(padapter) && padapter->bup && rtw_is_hw_init_completed(padapter);
 		if (can_tx && !skb_queue_empty(q)) {
@@ -5550,6 +5569,16 @@ void rtw_mon_pend_drain(_adapter *padapter)
 			break;
 		}
 	}
+
+	/*
+	 * The last look: for the buffers that came back and the frames that
+	 * arrived while the flag kept them from starting the tasklet. They
+	 * read the flag behind a barrier of their own, so each of them either
+	 * saw it clear or is seen here.
+	 */
+	WRITE_ONCE(pxmitpriv->mon_draining, 0);
+	smp_mb();
+	rtw_mon_pend_kick(pxmitpriv);
 
 	rtw_mon_txq_wake(pxmitpriv);
 }

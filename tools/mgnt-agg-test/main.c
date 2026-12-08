@@ -178,11 +178,14 @@ static void test_backlog(void)
 	CHECK(rtw_mgnt_agg_pend(true, false));
 	CHECK(rtw_mgnt_agg_pend(false, true));
 	/* the tasklet takes them when a stopped queue would take frames, or drops them with transmission off */
-	CHECK(!rtw_mgnt_agg_pend_kick(false, true, true));
-	CHECK(!rtw_mgnt_agg_pend_kick(false, false, false));
-	CHECK(rtw_mgnt_agg_pend_kick(true, true, true));
-	CHECK(!rtw_mgnt_agg_pend_kick(true, false, true));
-	CHECK(rtw_mgnt_agg_pend_kick(true, false, false));
+	CHECK(!rtw_mgnt_agg_pend_kick(false, false, true, true));
+	CHECK(!rtw_mgnt_agg_pend_kick(false, false, false, false));
+	CHECK(rtw_mgnt_agg_pend_kick(true, false, true, true));
+	CHECK(!rtw_mgnt_agg_pend_kick(true, false, false, true));
+	CHECK(rtw_mgnt_agg_pend_kick(true, false, false, false));
+	/* and is not started for them while it is at them */
+	CHECK(!rtw_mgnt_agg_pend_kick(true, true, true, true));
+	CHECK(!rtw_mgnt_agg_pend_kick(true, true, false, false));
 	/* their bound, and where a netdev queue that stopped at it runs again */
 	CHECK(!rtw_mgnt_agg_pend_over(2047, 2048));
 	CHECK(rtw_mgnt_agg_pend_over(2048, 2048));
@@ -406,6 +409,9 @@ static struct {
 	bool active;			/* mon_pend_active */
 	bool draining;			/* the tasklet is in rtw_mon_pend_drain() */
 	bool took;			/* and holds a frame it took off the queue */
+	bool ending;			/* or is through its loop, on its way out */
+	bool placing;			/* the event under way is the tasklet placing that frame */
+	bool self;			/* a free made while placing started the tasklet for the frames that wait */
 	struct m_frame took_f;
 	u32 budget;
 	bool closed[M_DEVS];		/* the netdev is closing or closed (not netif_running()) */
@@ -434,6 +440,16 @@ static bool m_take(void)
 	return rtw_mgnt_agg_backlog_take(m_room(), m_full(), m.fl_n);
 }
 
+/* rtw_mon_pend_kick() */
+static void m_kick(void)
+{
+	if (!rtw_mgnt_agg_pend_kick(m.active, m.draining, m_take(), m.up))
+		return;
+	m.tasklet = true;
+	if (m.placing)
+		m.self = true;
+}
+
 /* rtw_free_xmitbuf_ext() */
 static void m_free(int i)
 {
@@ -443,9 +459,7 @@ static void m_free(int i)
 	m.buf[i].over = 0;
 	m.buf[i].out = false;
 	m.free++;
-	/* rtw_mon_pend_kick() */
-	if (rtw_mgnt_agg_pend_kick(m.active, m_take(), m.up))
-		m.tasklet = true;
+	m_kick();
 	if (rtw_mgnt_agg_return_sends(m.open))
 		m.tasklet = true;
 }
@@ -463,6 +477,8 @@ static void m_submit(int i)
 	m.sent += m.buf[i].n;
 	CHECK(m.fl_n < M_NR);
 	m.flight[(m.fl_head + m.fl_n++) % M_NR] = i;
+	/* the xmit frame of the buffer's first frame is given back at once: rtw_free_xmitframe() */
+	m_kick();
 }
 
 /* rtl8814au_mgnt_agg_xmit() */
@@ -695,8 +711,7 @@ static bool m_pend_add(u32 seq, u32 len, u32 dev)
 	f->dev = dev;
 	m.pend_n++;
 	m.active = true;
-	if (rtw_mgnt_agg_pend_kick(m.active, m_take(), m.up))
-		m.tasklet = true;
+	m_kick();
 	return true;
 }
 
@@ -716,10 +731,14 @@ static void m_arrive(u32 dev, u32 len, bool race)
 	m.accepted++;
 }
 
-/* rtw_mon_pend_drain() returns */
+/* rtw_mon_pend_drain() returns: its last look, for what the flag kept from starting the tasklet */
 static void m_drain_end(void)
 {
+	m.ending = false;
 	m.draining = false;
+#ifndef M_MUTANT_NO_LAST_LOOK
+	m_kick();
+#endif
 	/* rtw_mon_txq_wake() */
 	if (m.stopped && rtw_mgnt_agg_pend_wake(m.pend_n, M_PEND))
 		m.stopped = false;
@@ -730,18 +749,18 @@ static void m_drain_take(void)
 {
 	if (m.up && m.pend_n) {
 		if (m_full()) {
-			m_drain_end();
+			m.ending = true;
 			return;
 		}
 		if (!m.budget--) {
 			m.tasklet = true;
-			m_drain_end();
+			m.ending = true;
 			return;
 		}
 	}
 	if (!m.pend_n) {
 		m.active = false;
-		m_drain_end();
+		m.ending = true;
 		return;
 	}
 	m.took_f = m.pend[m.pend_head];
@@ -753,24 +772,32 @@ static void m_drain_take(void)
 /* and from there to the end of the loop: the frame is dropped, placed, or put back */
 static void m_drain_place(void)
 {
+	bool placed;
+
 	m.took = false;
 	if (!m.up) {
 		/* transmission is off: nothing waits for it to come back */
 		m.dropped++;
 		return;
 	}
-	if (m_one(m.took_f.seq, m.took_f.len, false))
+	m.placing = true;
+	placed = m_one(m.took_f.seq, m.took_f.len, false);
+	m.placing = false;
+	if (placed)
 		return;
 	/* the pool emptied under the test: the frame stays the oldest */
 	m.pend_head = (m.pend_head + M_PEND_SLOTS - 1) % M_PEND_SLOTS;
 	m.pend[m.pend_head] = m.took_f;
 	m.pend_n++;
-	m_drain_end();
+	m.ending = true;
 }
 
+/* the tasklet gets on by one step; between two of them anything else may happen */
 static void m_drain_step(void)
 {
-	if (m.took)
+	if (m.ending)
+		m_drain_end();
+	else if (m.took)
 		m_drain_place();
 	else
 		m_drain_take();
@@ -855,6 +882,9 @@ static void m_check(void)
 	 */
 	CHECK((!m.pend_n && !m.took) || m.active);
 	CHECK(!m.took || m.draining);
+	CHECK(!m.ending || (m.draining && !m.took));
+	/* the tasklet does not start itself for the frames that wait by placing one of them */
+	CHECK(!m.self);
 	CHECK(!m.pend_n || m.tasklet || m.draining || m.fl_n || m_full());
 	/* their bound, and the one the tasklet may put back on top of it */
 	CHECK(m.pend_n + m.took <= M_PEND + 1);

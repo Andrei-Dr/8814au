@@ -211,15 +211,22 @@ static inline bool rtw_mgnt_agg_pend_wait(bool running)
 
 /*
  * rtw_mgnt_agg_pend_kick - start the tasklet for the frames that wait?
+ * @draining: the tasklet is at them now
  * @take: rtw_mgnt_agg_backlog_take()
  * @can_tx: transmission is on
  *
  * With transmission off it drops them: a frame that waited for a device that
  * stopped would keep its sender blocked.
+ *
+ * Not while the tasklet is at them. Every frame it places frees something
+ * (the frame's xmit frame at once, a buffer when the device refuses the
+ * transfer), and a start from there is a run that finds what the run under
+ * way has just left. The tasklet asks once more when it is through, with
+ * @draining false, for what came back or arrived on other CPUs meanwhile.
  */
-static inline bool rtw_mgnt_agg_pend_kick(bool active, bool take, bool can_tx)
+static inline bool rtw_mgnt_agg_pend_kick(bool active, bool draining, bool take, bool can_tx)
 {
-	return active && (take || !can_tx);
+	return active && !draining && (take || !can_tx);
 }
 
 /*
