@@ -185,6 +185,8 @@ mutant "defrag: transmitter compared in 5 bytes" $D \
 	's/memcmp\(f->ta, tail->ta, 6\)/memcmp(f->ta, tail->ta, 5)/'
 mutant "defrag: no timeout" $D \
 	's/\n\t\t&& ms <= RTW_RX_DEFRAG_TIMEOUT_MS;/;/'
+mutant "defrag: a negative elapsed time taken for a short one" $D \
+	's/const struct rtw_rx_frag \*f, u32 ms\)/const struct rtw_rx_frag *f, s32 ms)/'
 mutant "defrag: the timeout one millisecond short" $D \
 	's/ms <= RTW_RX_DEFRAG_TIMEOUT_MS/ms < RTW_RX_DEFRAG_TIMEOUT_MS/'
 mutant "defrag: the join takes any fragment number" $D \

@@ -54,8 +54,13 @@ struct rtw_rx_frag {
 /*
  * Whether fragment f is the next one of the MSDU whose last queued
  * fragment is tail, ms milliseconds after its first fragment arrived.
+ *
+ * ms is unsigned: rtw_get_passing_time_ms() is s32 in one build and u32 in
+ * the other (DBG_SYSTIME), and an elapsed time that came out negative, a
+ * clock that went back or a difference past 2^31 ms, is no time within the
+ * timeout in either.
  */
-static inline int rtw_rx_frag_follows(const struct rtw_rx_frag *tail, const struct rtw_rx_frag *f, s32 ms)
+static inline int rtw_rx_frag_follows(const struct rtw_rx_frag *tail, const struct rtw_rx_frag *f, u32 ms)
 {
 	return f->frag == tail->frag + 1
 		&& f->seq == tail->seq

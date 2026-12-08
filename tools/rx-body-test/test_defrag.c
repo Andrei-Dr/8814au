@@ -13,7 +13,7 @@ static const u8 ta_c[6] = { 0x03, 0x11, 0x22, 0x33, 0x44, 0x55 };
 static int key1, key2;		/* two RX key states: only their addresses count */
 
 /* follows(), with each transmitter address in a heap buffer of exactly 6 bytes */
-static int follows(const struct rtw_rx_frag *tail, const struct rtw_rx_frag *f, s32 ms)
+static int follows(const struct rtw_rx_frag *tail, const struct rtw_rx_frag *f, u32 ms)
 {
 	struct rtw_rx_frag t = *tail, n = *f;
 	u8 *a = t_exact(tail->ta, 6), *b = t_exact(f->ta, 6);
@@ -37,6 +37,8 @@ static void test_follows_fixed(void)
 	CHECK(follows(&tail, &f, 0), "the next CCMP fragment refused");
 	CHECK(follows(&tail, &f, RTW_RX_DEFRAG_TIMEOUT_MS), "the next fragment refused at the timeout");
 	CHECK(!follows(&tail, &f, RTW_RX_DEFRAG_TIMEOUT_MS + 1), "a fragment taken after the timeout");
+	CHECK(!follows(&tail, &f, (u32)-1), "a fragment taken 1 ms before its first one");
+	CHECK(!follows(&tail, &f, 0x80000000u), "a fragment taken 2^31 ms after its first one");
 
 #define NOT(field, value, what) do {				\
 		struct rtw_rx_frag g = f;				\
@@ -84,7 +86,7 @@ static void test_follows_fixed(void)
 }
 
 /* the rule written out once more */
-static int ref_follows(const struct rtw_rx_frag *t, const struct rtw_rx_frag *f, s32 ms)
+static int ref_follows(const struct rtw_rx_frag *t, const struct rtw_rx_frag *f, u32 ms)
 {
 	if (f->frag != t->frag + 1 || f->seq != t->seq || f->privacy != t->privacy || f->encrypt != t->encrypt)
 		return 0;
@@ -101,7 +103,7 @@ static void test_follows_random(unsigned long iters, struct t_rng *r)
 	static const void *const keys[3] = { NULL, &key1, &key2 };
 	struct rtw_rx_frag t, f;
 	unsigned long it;
-	s32 ms;
+	u32 ms;
 
 	for (it = 0; it < iters; it++) {
 		t.ta = tas[t_below(r, 3)];
@@ -128,7 +130,8 @@ static void test_follows_random(unsigned long iters, struct t_rng *r)
 		case 7: f.ta = tas[t_below(r, 3)]; break;
 		default: break;
 		}
-		ms = (s32)t_below(r, 4000) - 100;
+		/* now and then a time that came out negative: never within the timeout */
+		ms = (u32)((s32)t_below(r, 4000) - 100);
 		CHECK(follows(&t, &f, ms) == ref_follows(&t, &f, ms), "random fragment pair decided wrong");
 	}
 }
