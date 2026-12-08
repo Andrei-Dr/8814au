@@ -33,6 +33,17 @@ class Rtl8814auError(Exception):
         }
 
 
+class CaptureError(Rtl8814auError):
+    """A capture that could not start (rtl8814au._capture raises it; monitor.sample returns its envelope).
+
+    Same codes and fields as any op error; the transport defaults to {"kind": "packet"} (AF_PACKET).
+    """
+
+    def __init__(self, code, message, errno=None, hint=None, retryable=False, transport=None):
+        Rtl8814auError.__init__(self, code, message, errno=errno, hint=hint, retryable=retryable,
+                                transport=transport if transport is not None else {'kind': 'packet'})
+
+
 _BY_ERRNO = {
     _errno.EPERM: ('permission', 'run with the capability the op names (x-privilege), or as root', False),
     _errno.EACCES: ('permission', 'run with the capability the op names (x-privilege), or as root', False),
