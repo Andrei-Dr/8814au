@@ -1,0 +1,69 @@
+# set-key requests
+
+mutant key ID of a legacy set-key request not checked (wpa_supplicant ioctl)
+file os_dep/linux/ioctl_linux.c
+perl s/(static int wpa_set_encryption\(.*?)if \(!rtw_key_idx_ok\(param->u\.crypt\.alg, param->u\.crypt\.idx\)\)/$1if (0)/s
+
+mutant key ID of a legacy set-key request not checked (hostapd ioctl)
+file os_dep/linux/ioctl_linux.c
+perl s/(static int rtw_set_encryption\(.*?)if \(!rtw_key_idx_ok\(param->u\.crypt\.alg, param->u\.crypt\.idx\)\)/$1if (0)/s
+
+mutant key command with key ID 4 or 5 taken
+file core/rtw_mlme.c
+perl s/if \(keyid < 0 \|\| keyid > 3\)/if (keyid < 0 || keyid > 5)/
+
+mutant key command handler takes any key ID
+file core/rtw_mlme_ext.c
+perl s/if \(pparm->keyid > 3\)/if (pparm->keyid > 5)/
+
+mutant TKIP key without MIC keys taken (wpa_supplicant ioctl)
+file os_dep/linux/ioctl_linux.c
+perl s/(static int wpa_set_encryption\(.*?)if \(!rtw_key_len_covers\([^)]*\)\)/$1if (0)/s
+
+mutant TKIP key without MIC keys taken (hostapd ioctl)
+file os_dep/linux/ioctl_linux.c
+perl s/(static int rtw_set_encryption\(.*?)if \(!rtw_key_len_covers\([^)]*\)\)/$1if (0)/s
+
+mutant WEP key stored with the length the request names (WEXT set-encode)
+file os_dep/linux/ioctl_linux.c
+perl s/wep\.KeyLength = rtw_wep_key_len\(erq->length\);/wep.KeyLength = erq->length;/
+
+mutant WEP key stored with the length the request names (cfg80211 connect)
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(static int cfg80211_rtw_connect\(.*?)wep_key_len = rtw_wep_key_len\(wep_key_len\);/$1/s
+
+mutant WEP key longer than its slot stored
+file core/rtw_ioctl_set.c
+perl s/if \(wep->KeyLength > sizeof\(psecuritypriv->dot11DefKey\[keyid\]\.skey\)\)/if (0)/
+
+mutant WEP frame sent from an empty default key slot
+file core/rtw_xmit.c
+perl s/\n\t* *&& !rtw_wep_keylen_ok\(psecuritypriv->dot11DefKeylen\[pattrib->key_idx\]\)/ && 0/
+
+mutant shared-key authentication answered from an empty default key slot
+file core/rtw_mlme_ext.c
+perl s/if \(!rtw_wep_keylen_ok\(padapter->securitypriv\.dot11DefKeylen\[padapter->securitypriv\.dot11PrivacyKeyIndex\]\)\)/if (0)/
+
+mutant WEP frame decrypted with an empty key slot
+file core/rtw_security.c
+perl s/if \(!rtw_wep_keylen_ok\(keylength\)\)/if (0)/
+
+mutant software WEP encryption copies the whole stored key length
+file core/rtw_security.c
+perl s/\tif \(keylength > sizeof\(wepkey\) - 3\)\n\t*keylength = sizeof\(wepkey\) - 3;\n//
+
+mutant WEXT extended set-key key length not compared with the request
+file os_dep/linux/ioctl_linux.c
+perl s/if \(pencoding->length < sizeof\(\*pext\) \|\| pext->key_len > pencoding->length - sizeof\(\*pext\)\)/if (pencoding->length < sizeof(*pext))/
+
+mutant WEXT extended set-key copies 16 bytes of receive sequence
+file os_dep/linux/ioctl_linux.c
+perl s/_rtw_memcpy\(param->u\.crypt\.seq, pext->rx_seq, sizeof\(param->u\.crypt\.seq\)\);/_rtw_memcpy(param->u.crypt.seq, pext->rx_seq, 16);/
+
+mutant TDLS peer key of any length taken
+file os_dep/linux/ioctl_cfg80211.c
+perl s/if \(params->key_len > sizeof\(ptdls_sta->tpk\.tk\)\)/if (0)/
+
+mutant SMS4 key without its MIC key taken
+file core/rtw_wapi.c
+perl s/if \(param->u\.crypt\.key_len < 32\)/if (0)/

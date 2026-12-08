@@ -1,0 +1,66 @@
+# Set-key requests from user space: the key ID, the key length and the
+# receive sequence a request names are checked against the slots they fill.
+
+rule the legacy set-key ioctls refuse a key ID their cipher does not use (4 and 5 are BIP's)
+in os_dep/linux/ioctl_linux.c wpa_set_encryption
+need if \(!rtw_key_idx_ok\(param->u\.crypt\.alg, param->u\.crypt\.idx\)\)
+in os_dep/linux/ioctl_linux.c rtw_set_encryption
+need if \(!rtw_key_idx_ok\(param->u\.crypt\.alg, param->u\.crypt\.idx\)\)
+
+rule a key command names one of the four group key slots
+in core/rtw_mlme.c rtw_set_key
+need if \(keyid < 0 \|\| keyid > 3\)
+in core/rtw_mlme_ext.c setkey_hdl
+need if \(pparm->keyid > 3\)
+
+rule the legacy set-key ioctls take a TKIP key only with its two MIC keys
+in os_dep/linux/ioctl_linux.c wpa_set_encryption
+need if \(!rtw_key_len_covers\(param->u\.crypt\.alg, param->u\.crypt\.key_len\)\)
+in os_dep/linux/ioctl_linux.c rtw_set_encryption
+need if \(!rtw_key_len_covers\(param->u\.crypt\.alg, param->u\.crypt\.key_len\)\)
+
+rule a WEP key is stored with 5 or 13 bytes, whichever length the request names
+in os_dep/linux/ioctl_linux.c wpa_set_encryption
+need wep_key_len = rtw_wep_key_len\(wep_key_len\);
+in os_dep/linux/ioctl_linux.c rtw_set_encryption
+need wep_key_len = rtw_wep_key_len\(wep_key_len\);
+in os_dep/linux/ioctl_linux.c rtw_wx_set_enc
+need wep\.KeyLength = rtw_wep_key_len\(erq->length\);
+in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_ap_set_encryption
+need wep_key_len = rtw_wep_key_len\(wep_key_len\);
+in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_set_encryption
+need wep_key_len = rtw_wep_key_len\(wep_key_len\);
+in os_dep/linux/ioctl_cfg80211.c cfg80211_rtw_connect
+need wep_key_len = rtw_wep_key_len\(wep_key_len\);
+in core/rtw_ioctl_set.c rtw_set_802_11_add_wep
+need if \(wep->KeyLength > sizeof\(psecuritypriv->dot11DefKey\[keyid\]\.skey\)\)
+
+rule a WEP frame is neither sent nor answered from a default key slot that holds no key
+in core/rtw_xmit.c update_attrib_sec_info
+need !rtw_wep_keylen_ok\(psecuritypriv->dot11DefKeylen\[pattrib->key_idx\]\)
+in core/rtw_mlme_ext.c issue_auth
+need if \(!rtw_wep_keylen_ok\(padapter->securitypriv\.dot11DefKeylen\[padapter->securitypriv\.dot11PrivacyKeyIndex\]\)\)
+in core/rtw_security.c rtw_wep_decrypt
+need if \(!rtw_wep_keylen_ok\(keylength\)\)
+
+rule software WEP encryption copies no more of a stored key than its key buffer holds
+in core/rtw_security.c rtw_wep_encrypt
+need if \(keylength > sizeof\(wepkey\) - 3\)
+need keylength = sizeof\(wepkey\) - 3;
+
+rule the WEXT extended set-key request carries the key it names, before anything is allocated for it
+in os_dep/linux/ioctl_linux.c rtw_wx_set_enc_ext
+order if \(pencoding->length < sizeof\(\*pext\) \|\| pext->key_len > pencoding->length - sizeof\(\*pext\)\) => rtw_malloc\(
+
+rule the WEXT extended set-key request copies no more receive sequence than its 8-byte field holds
+in os_dep/linux/ioctl_linux.c rtw_wx_set_enc_ext
+need _rtw_memcpy\(param->u\.crypt\.seq, pext->rx_seq, sizeof\(param->u\.crypt\.seq\)\);
+never _rtw_memcpy\(param->u\.crypt\.seq, pext->rx_seq, (16|pext->|[a-z_]*len)
+
+rule a TDLS peer key longer than the TPK-TK slot is refused
+in os_dep/linux/ioctl_cfg80211.c cfg80211_rtw_add_key
+need if \(params->key_len > sizeof\(ptdls_sta->tpk\.tk\)\)
+
+rule an SMS4 key is taken only with its data key and its MIC key
+in core/rtw_wapi.c rtw_wapi_set_set_encryption
+need if \(param->u\.crypt\.key_len < 32\)
