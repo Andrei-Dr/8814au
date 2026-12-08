@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 #
-# Licensing of the files that cannot carry their own SPDX header (https://reuse.software). The Python SDK and
+# Licensing of the files that cannot carry their own SPDX header (Markdown files carry theirs as an HTML comment) (https://reuse.software). The Python SDK and
 # its manifest are MIT (python/, api/, tools/api-manifest/, docs/sdk/, docs/API.md, AGENTS.md); the driver is
 # GPL-2.0 (LICENSE). License texts: LICENSES/.
 version = 1
@@ -33,7 +33,7 @@ SPDX-FileCopyrightText = [
 SPDX-License-Identifier = "ISC"
 
 [[annotations]]
-path = ["python/README.md", "docs/sdk/**", "docs/API.md", "AGENTS.md", "python/tests/**/*.txt", "python/tests/**/*.json"]
+path = ["python/README.md", "docs/API.md", "python/tests/**/*.txt", "python/tests/**/*.json"]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 Andrei (https://github.com/Andrei-Dr) and contributors"
 SPDX-License-Identifier = "MIT"

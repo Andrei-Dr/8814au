@@ -519,6 +519,28 @@ See `supported-device-IDs` for full list.
 
 ---
 
+## Python SDK
+
+`python/` holds `rtl8814au`, a Python client for this driver: one call per operation, JSON in and out, no `iw`,
+`ethtool` or other program behind it. It reads and sets what scripts used to get from `iw` and `ethtool -S`
+(adapters, interfaces, types, channels, monitor flags, counters, module parameters), says what the loaded build
+supports before anything is sent, and reads monitor-mode frames with their radiotap fields. It needs Python 3.11
+or newer and pyroute2.
+
+```sh
+pip install "rtl8814au @ git+https://github.com/Andrei-Dr/8814au#subdirectory=python"
+python -m rtl8814au driver.identity
+python -m rtl8814au iface.info --args '{"ifname": "wlan1"}'
+```
+
+- [AGENTS.md](AGENTS.md): the contract for LLM agents and scripts (discovery, errors, safety classes, who owns the
+  radio, tool export for LLM harnesses).
+- [docs/sdk/quickstart.md](docs/sdk/quickstart.md), [privileges.md](docs/sdk/privileges.md),
+  [monitor.md](docs/sdk/monitor.md): the guides.
+- [docs/API.md](docs/API.md): every operation, generated from the catalog `api/openrpc.json`.
+
+---
+
 ## Installation
 
 <details>
@@ -870,6 +892,18 @@ KVM guests on mainline 6.18 and 7.3, and on x86 bare metal with Ubuntu 24.04's 6
 | Void Linux | 5.18 |
 
 </details>
+
+---
+
+## License and credits
+
+- **The driver** (everything outside `python/` and the SDK documentation below) is licensed under the GNU
+  General Public License, version 2; see [LICENSE](LICENSE). It is Realtek's driver, carried by
+  [@morrownr](https://github.com/morrownr)'s [8814au](https://github.com/morrownr/8814au), with earlier fork work
+  by [@joseguzman1337](https://github.com/joseguzman1337).
+- **The Python SDK** (`python/`, AGENTS.md, docs/API.md and docs/sdk/) is licensed under the MIT License,
+  Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors; see
+  [python/LICENSE](python/LICENSE). Each of its files carries an `SPDX-License-Identifier: MIT` header.
 
 ---
 

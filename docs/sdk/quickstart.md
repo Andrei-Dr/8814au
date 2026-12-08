@@ -1,0 +1,78 @@
+<!-- SPDX-License-Identifier: MIT -->
+<!-- Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors -->
+
+# Quickstart: the rtl8814au Python client
+
+The package `rtl8814au` manages an adapter driven by this repository's `8814au` module without `iw`, `ethtool`
+or any other program: every call is one op of the catalog, and every op returns one JSON envelope. The op
+reference is [docs/API.md](../API.md); the agent contract is [AGENTS.md](../../AGENTS.md).
+
+## Install
+
+Python 3.11 or newer, in a virtual environment. The only dependency is pyroute2.
+
+```sh
+python3 -m venv ~/.venvs/rtl8814au
+~/.venvs/rtl8814au/bin/pip install "rtl8814au @ git+https://github.com/Andrei-Dr/8814au#subdirectory=python"
+```
+
+From a checkout of this repository: `pip install -e python`. The package is not on PyPI while it lives in the
+driver's repository.
+
+On a distribution whose system Python is older than 3.11 (Raspberry Pi OS bullseye ships 3.9), install a newer
+Python beside it and make the venv from that one; leave the system Python alone.
+
+## First calls
+
+Each line prints one envelope; `ok` says whether it worked.
+
+```sh
+python -m rtl8814au driver.identity       # is 8814au loaded, which build, does its rtw_api match the SDK
+python -m rtl8814au driver.doctor         # what this process may do here
+python -m rtl8814au ops --available       # the ops available now, and why the others are not
+python -m rtl8814au iface.list            # this driver's interfaces
+python -m rtl8814au monitor.profile --args '{"ifname": "wlan1"}'
+```
+
+The same from Python:
+
+```python
+import rtl8814au
+
+r = rtl8814au.call("iface.info", {"ifname": "wlan1"})
+if r["ok"]:
+    print(r["result"])
+else:
+    print(r["error"]["code"], r["error"]["hint"])
+```
+
+## Put an interface in monitor mode and look at a few frames
+
+Writes need `CAP_NET_ADMIN`, the sample needs `CAP_NET_RAW` ([privileges.md](privileges.md)). Make sure no
+other program controls the adapter (NetworkManager, wpa_supplicant, Kismet): see "Who owns the radio" in
+AGENTS.md.
+
+```sh
+python -m rtl8814au link.set_state --args '{"ifname": "wlan1", "up": false}'
+python -m rtl8814au iface.set_type --args '{"ifname": "wlan1", "iftype": "monitor"}'
+python -m rtl8814au link.set_state --args '{"ifname": "wlan1", "up": true}'
+python -m rtl8814au iface.set_channel --dry-run --args '{"ifname": "wlan1", "freq": 5180, "width": 80}'
+python -m rtl8814au iface.set_channel --args '{"ifname": "wlan1", "freq": 5180, "width": 80}'
+python -m rtl8814au iface.set_monitor_flags --args '{"ifname": "wlan1", "flags": ["fcsfail"]}'
+python -m rtl8814au monitor.sample --args '{"ifname": "wlan1", "max_frames": 20, "timeout_ms": 2000}'
+```
+
+Every write returns `changed` and `previous`; running the same line twice returns `changed: false` the second
+time. The `--dry-run` line shows the request and the capability verdict and sends nothing.
+
+To undo: set the type back to `station` the same way, or keep `previous` from each write and set it back.
+
+## When something fails
+
+Read `error.code` and `error.hint`. The codes and what to do about each are in AGENTS.md ("Error codes"). The
+common ones at the start:
+
+- `permission`: the process lacks the capability the error names; run it with that capability.
+- `not_our_driver`: the interface belongs to another driver.
+- `unsupported`: the loaded module does not offer what the op needs (the error names the requirement); nothing
+  was sent. `ops.list` shows the same reason before you call.
