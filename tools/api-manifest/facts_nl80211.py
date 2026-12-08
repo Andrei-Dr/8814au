@@ -60,31 +60,11 @@ def _initializer(text, decl, name):
     return m.end(), end
 
 
-_COND = re.compile(r'(?:\}\s*)?((?:else\s+)?if\s*\(.*\)|else)\s*\{?')
-
-
 def _runtime(text, start):
-    """The runtime if/else the statement at START sits under (braced block or one-line body), or None."""
-    before = text[:start].split('\n')[:-1]
-    for line in reversed(before):
-        s = line.strip()
-        if not s or s.startswith('#'):
-            continue
-        m = _COND.fullmatch(s)
-        if m and not s.endswith('{'):
-            return ' '.join(m.group(1).split())
-        break
-    depth = 0
-    for i in range(start - 1, -1, -1):
-        c = text[i]
-        if c == '}':
-            depth += 1
-        elif c == '{':
-            if depth == 0:
-                ls = text.rfind('\n', 0, i) + 1
-                m = _COND.fullmatch(text[ls:i + 1].strip())
-                return ' '.join(m.group(1).split()) if m else None
-            depth -= 1
+    """The innermost runtime if/else around the statement at START, or None."""
+    for ctrl in ctext.enclosing(text, start):
+        if ctrl == 'else' or ctrl.startswith(('if', 'else if')):
+            return ctrl
     return None
 
 

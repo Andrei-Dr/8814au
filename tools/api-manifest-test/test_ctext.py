@@ -60,6 +60,29 @@ class Guards(unittest.TestCase):
             self.guards('#ifdef A\n')
 
 
+class Enclosing(unittest.TestCase):
+    SRC = ('void f(void)\n{\n\tx = 1;\n\tif (a)\n\t\tb = 1;\n\telse\n\t\tb = 2;\n'
+           '\tfor (i = 1; i < n; i++) {\n\t\tc = 1;\n\t\tif (--left)\n\t\t\td = 1;\n\t}\n'
+           '\tif (p) {\n\t\te = 1;\n\t} else {\n\t\te = 2;\n\t}\n}\n')
+
+    def at(self, needle):
+        return ctext.enclosing(self.SRC, self.SRC.index(needle))
+
+    def test_chains(self):
+        self.assertEqual(self.at('x = 1'), [])
+        self.assertEqual(self.at('b = 1'), ['if (a)'])
+        self.assertEqual(self.at('b = 2'), ['else'])
+        self.assertEqual(self.at('c = 1'), ['for (i = 1; i < n; i++)'])
+        self.assertEqual(self.at('d = 1'), ['if (--left)', 'for (i = 1; i < n; i++)'])
+        self.assertEqual(self.at('e = 1'), ['if (p)'])
+        self.assertEqual(self.at('e = 2'), ['else'])
+
+    def test_condition(self):
+        self.assertEqual(ctext.condition('if (a && b)'), 'a && b')
+        self.assertEqual(ctext.condition('else if (x)'), 'x')
+        self.assertEqual(ctext.condition('else'), 'else')
+
+
 class Functions(unittest.TestCase):
     def test_body_span(self):
         src = 'int f(void)\n{\n\tif (x) {\n\t\ty();\n\t}\n}\nint g;\n'

@@ -135,6 +135,57 @@ def function_span(text, name):
     raise CError('function %s has no end' % name)
 
 
+_CTRL = re.compile(r'(?:\}\s*)?((?:else\s+)?if\s*\(.*\)|else|for\s*\(.*\)|while\s*\(.*\))\s*(\{?)')
+
+
+def enclosing(text, start):
+    """The control lines (if, else if, else, for, while) around offset START of comment-free TEXT,
+    innermost first, up to the function body; braced blocks and one-statement bodies alike."""
+    chain = []
+    pos = start
+    for _ in range(1000):
+        ls = text.rfind('\n', 0, pos) + 1
+        prev = None
+        for line in reversed(text[:ls].split('\n')[:-1]):
+            s = line.strip()
+            if s and not s.startswith('#'):
+                prev = s
+                break
+        m = _CTRL.fullmatch(prev) if prev else None
+        if m and not m.group(2):
+            chain.append(' '.join(m.group(1).split()))
+            pos = text.rfind(prev, 0, ls)
+            continue
+        depth = 0
+        opener = None
+        for i in range(pos - 1, -1, -1):
+            c = text[i]
+            if c == '}':
+                depth += 1
+            elif c == '{':
+                if depth == 0:
+                    opener = i
+                    break
+                depth -= 1
+        if opener is None:
+            return chain
+        ols = text.rfind('\n', 0, opener) + 1
+        m = _CTRL.fullmatch(text[ols:opener + 1].strip())
+        if not m:
+            return chain
+        chain.append(' '.join(m.group(1).split()))
+        # "} else {": the scan goes on from that "}", which skips the block it closes
+        line = text[ols:opener]
+        pos = ols + line.index('}') + 1 if line.lstrip().startswith('}') else ols
+    raise CError('enclosing(): no end')
+
+
+def condition(ctrl):
+    """'if (X)' -> 'X'; 'else if (X)' -> 'X'; anything else unchanged."""
+    m = re.fullmatch(r'(?:else\s+)?if\s*\((.*)\)', ctrl)
+    return m.group(1).strip() if m else ctrl
+
+
 def source_files(root):
     """Every .c and .h under ROOT outside tools/ and .git, relative, sorted."""
     out = []
