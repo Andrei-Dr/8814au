@@ -28,8 +28,10 @@ python -m rtl8814au monitor.profile --args '{"ifname": "wlan1"}'
   back, so the SDK reads them from the driver's own state gauges (`mon_fcsfail_if` for the adapter's interface,
   `mon_fcsfail_vif` for its monitor vif, both in the adapter interface's ethtool statistics, because the vif has
   none of its own). Where the module has no such gauge, the value is `unknown`, never a guess.
-- `radiotap_rx`: the radiotap fields this build writes on received frames, each `always`, conditional (with the
-  condition, for example "when the frame's PHY status was received") or `never`.
+- `radiotap_rx`: the keys of a sampled frame's `rtap` (`freq`, `signal_dbm`, `chains`, `mcs`, `vht`, `ampdu_ref`,
+  `rate_kbps`, ...) that this build fills `always`, under a `conditional` (each with the driver's condition for
+  writing the radiotap field behind it) or `never`. They are the same names a sample uses, so a profile can be
+  checked against frames key by key.
 - `radiotap_tx`: the radiotap fields the driver reads on injected frames; any other field is ignored by the
   driver. The SDK does not inject in v1.
 - `tx_status` and `tsft`: `absent`. The driver reports no per-frame transmit status and writes no TSF timestamp.

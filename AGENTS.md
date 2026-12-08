@@ -374,22 +374,21 @@ Its `result`:
   "radiotap_rx": {
     "always": [
       "flags",
-      "channel",
+      "freq",
+      "band",
       "rx_flags"
     ],
     "conditional": [
       {
         "condition": "in->have_signal",
-        "field": "dbm_antsignal"
+        "field": "signal_dbm"
       },
       {
         "condition": "in->in_ampdu",
-        "field": "ampdu_status"
+        "field": "ampdu_ref"
       }
     ],
-    "never": [
-      "tsft"
-    ]
+    "never": []
   },
   "radiotap_tx": {
     "fields": [
