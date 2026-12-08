@@ -50,11 +50,11 @@ not read the flag, so the call never succeeds without effect.
 ## monitor.sample
 
 ```sh
-python -m rtl8814au monitor.sample --args '{"ifname": "wlan1", "max_frames": 50, "timeout_ms": 3000}'
+python -m rtl8814au monitor.sample --args '{"ifname": "wlan1", "max_frames": 50, "wait_ms": 3000}'
 ```
 
 A bounded read from an AF_PACKET socket opened in the calling process (no `tcpdump`, `tshark` or Kismet
-behind it). It returns when `max_frames` frames have arrived or `timeout_ms` has passed, and says which. Each
+behind it). It returns when `max_frames` frames have arrived or `wait_ms` has passed, and says which. Each
 frame has:
 
 - `ts_ns` and `ts_source: "kernel-rx"`: the kernel's receive time in nanoseconds. This is host time, not the

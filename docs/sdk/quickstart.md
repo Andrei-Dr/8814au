@@ -59,7 +59,7 @@ python -m rtl8814au link.set_state --args '{"ifname": "wlan1", "up": true}'
 python -m rtl8814au iface.set_channel --dry-run --args '{"ifname": "wlan1", "freq": 5180, "width": 80}'
 python -m rtl8814au iface.set_channel --args '{"ifname": "wlan1", "freq": 5180, "width": 80}'
 python -m rtl8814au iface.set_monitor_flags --args '{"ifname": "wlan1", "flags": ["fcsfail"]}'
-python -m rtl8814au monitor.sample --args '{"ifname": "wlan1", "max_frames": 20, "timeout_ms": 2000}'
+python -m rtl8814au monitor.sample --args '{"ifname": "wlan1", "max_frames": 20, "wait_ms": 2000}'
 ```
 
 Every write returns `changed` and `previous`; running the same line twice returns `changed: false` the second

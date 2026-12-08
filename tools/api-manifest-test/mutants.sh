@@ -18,12 +18,15 @@ PYTHON=${PYTHON:-python3}
 fail=0 total=0
 
 rm -rf "$tmp" && mkdir -p "$tmp/tree/tools" || exit 2
-for d in core hal include os_dep platform api; do
+for d in core hal include os_dep platform api docs; do
 	cp -R "$root/$d" "$tmp/tree/$d" || exit 2
 done
-cp "$root/8814au.conf" "$root/Makefile" "$tmp/tree/" || exit 2
+cp "$root/Makefile" "$tmp/tree/" || exit 2
 mkdir -p "$tmp/tree/python" && cp -R "$root/python/src" "$tmp/tree/python/src" || exit 2
 find "$tmp/tree/python" -name __pycache__ -type d -prune -exec rm -rf {} +
+for f in 8814au.conf AGENTS.md README.md; do
+	cp "$root/$f" "$tmp/tree/" || exit 2
+done
 for d in api-manifest api-manifest-test param-docs-test; do
 	mkdir -p "$tmp/tree/tools/$d" && cp "$root/tools/$d"/*.* "$tmp/tree/tools/$d/" 2>/dev/null
 done
@@ -179,6 +182,28 @@ mutant311 "pyroute2 imported outside its socket modules" python/src/rtl8814au/op
 mutant "a radiotap field no Rtap key reads" api/openrpc.json \
 	's/"rx_flags": "rx_flags"/"rx_flags": "flags"/' \
 	'the driver writes rx_flags and no Rtap key reads it'
+# C6: docs that say something else than the catalog
+mutant "docs/API.md is edited by hand" docs/API.md \
+	's/^### iface\.info$/### iface.inf0/m' \
+	'drift: docs/API.md'
+mutant "the op table of AGENTS.md is edited by hand" AGENTS.md \
+	's/^\| `iface\.info` \| read \|/| `iface.info` | reversible |/m' \
+	'drift: AGENTS.md'
+mutant "an op's summary changes and the docs are not regenerated" api/openrpc.json \
+	's/"summary": "One interface: /"summary": "One network interface: /' \
+	'drift: docs/API.md'
+mutant "an error code's hint changes and AGENTS.md is not regenerated" api/openrpc.json \
+	's/("busy": \{"meaning": "[^"]*", "hint": ")Something else/${1}Another program/' \
+	'drift: AGENTS.md'
+mutant "a generated block loses its end marker" AGENTS.md \
+	's/^<!-- errors:end -->\n//m' \
+	'the block errors needs one'
+mutant "a guide calls an op with a parameter the catalog does not have" docs/sdk/quickstart.md \
+	's/"iftype": "monitor"/"type": "monitor"/' \
+	'iface.set_type: unknown parameter type'
+mutant "AGENTS.md names an op the catalog does not have" AGENTS.md \
+	's/^(## Idempotency and dry runs\n)/$1\npython -m rtl8814au iface.set_txpower --args \x27{"ifname": "wlan1"}\x27\n/m' \
+	'iface.set_txpower is not an op of the catalog'
 
 mutant "an any-of group names a param the method does not have" api/openrpc.json \
 	's/\[\["duration_ms", "max_frames", "max_bytes"\]\]/[["duration_ms", "max_frames", "max_octets"]]/' \
