@@ -164,6 +164,11 @@ mutant "site: the join's security reset goes by the entry's flag again" rtw_mlme
 mutant "site: an association that is over leaves the flag in the entry" rtw_sta_mgt.c \
 	's/(\tpsta->cmn\.ra_info\.curr_tx_rate_valid = 0;\n#ifdef CONFIG_RTW_80211R\n[^\n]*\n)\tpsta->ft_pairwise_key_installed = _FALSE;\n/$1/'
 
+mutant "site: an SA Query frame is read without its length" $M \
+	's/\tif \(precv_frame->u\.hdr\.len < WLAN_HDR_A3_LEN \+ 4\)\n\t\treturn _SUCCESS;\n//'
+mutant "site: an SA Query frame one byte short of its identifier is read" $M \
+	's/precv_frame->u\.hdr\.len < WLAN_HDR_A3_LEN \+ 4\)/precv_frame->u.hdr.len < WLAN_HDR_A3_LEN + 3)/'
+
 mutant "ft: the MDID read from an element too short to hold it" $M \
 	's/if \(ft_ie_len < 2 \|\| !_rtw_memcmp\(&pft_roam->mdid, pie\+2, 2\)\) \{/if (!_rtw_memcmp(\&pft_roam->mdid, pie+2, 2)) {/'
 mutant "ft: the response's full length kept for the bytes that fit" $M \

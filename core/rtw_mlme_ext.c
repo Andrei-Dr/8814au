@@ -7301,6 +7301,10 @@ unsigned int OnAction_sa_query(_adapter *padapter, union recv_frame *precv_frame
 
 	RTW_INFO("OnAction_sa_query\n");
 
+	/* the action and the transaction identifier are read below: a frame that ends before them is dropped */
+	if (precv_frame->u.hdr.len < WLAN_HDR_A3_LEN + 4)
+		return _SUCCESS;
+
 	switch (pframe[WLAN_HDR_A3_LEN + 1]) {
 	case 0: /* SA Query req */
 		_rtw_memcpy(&tid, &pframe[WLAN_HDR_A3_LEN + 2], sizeof(u16));

@@ -158,6 +158,13 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c $(CORE)/rtw
 	 ! cat $(sort $(wildcard $(CORE)/*.c) $(wildcard $(OSDEP)/*.c)) | grep -q 'ft_pairwise_key_installed = _TRUE' && \
 	 awk '/^void rtw_sta_session_restart\(/ { p = 1 } p && /^\tpsta->ft_pairwise_key_installed = _FALSE;$$/ { ok = 1 } p && /^}/ { exit } END { exit !ok }' $(CORE)/rtw_sta_mgt.c || \
 		{ echo "wiring: the fast transition key flag is set by a key that did not arrive during a fast transition, or outlives the association (CONFIG_RTW_80211R)"; exit 1; }
+	@awk '/^unsigned int OnAction_sa_query\(/ { p = 1 } \
+	     p && /^\tif \(precv_frame->u\.hdr\.len < WLAN_HDR_A3_LEN \+ 4\)$$/ { c = 1; next } \
+	     p && c == 1 { c = /^\t\treturn _SUCCESS;$$/ ? 2 : 0; next } \
+	     p && /pframe\[/ { if (c != 2) bad = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !(c == 2 && !bad) }' $(CORE)/rtw_mlme_ext.c || \
+		{ echo "wiring: OnAction_sa_query() reads the action or the identifier of a frame it has not measured"; exit 1; }
 	@awk '/^static sint validate_mgmt_protect\(/ { p = 1 } \
 	     p && /^\tif \(!rtw_pmf_rx_checked\(SEC_IS_BIP_KEY_INSTALLED\(sec\) != _FALSE,$$/ { c = 1; next } \
 	     p && c == 1 { c = /^\t\t\tpsta && \(psta->flags & WLAN_STA_MFP\),$$/ ? 2 : 0; next } \
