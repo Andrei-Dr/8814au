@@ -5,3 +5,4 @@ pqs_extract.h
 trk_extract.h
 dec_extract.h
 efr_extract.h
+swg_extract.h

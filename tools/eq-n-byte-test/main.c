@@ -66,6 +66,9 @@ static void *rtw_zmalloc(u32 sz)
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-parameter"
 #include "efr_extract.h"
+
+/* phy_StoreSwingTable() (hal/hal_com_phycfg.c): the values of a TX power tracking line into their table */
+#include "swg_extract.h"
 #pragma GCC diagnostic pop
 
 /* the literals of the driver's calls: each is passed with its own length */
@@ -404,10 +407,68 @@ static void pair(const char *str, const char *l)
 	free(t);
 }
 
+/*
+ * nval values "0, 1, 2, ..." stored into a table of size entries: the table
+ * and the line are heap blocks of their exact size, and a table that gets
+ * fewer values than it has entries keeps the rest as they were.
+ */
+static void swg(u32 size, u32 nval)
+{
+	u8 *table = malloc(size ? size : 1);
+	char *line = malloc(nval * 5 + 1);
+	char *p = line;
+	/* an empty line is one value that is no number: it is stored as 0 */
+	u32 i, kept = (nval ? nval : 1) < size ? (nval ? nval : 1) : size;
+
+	*p = '\0';
+	for (i = 0; i < nval; i++)
+		p += snprintf(p, 6, i ? ",%3u" : "%3u", i);
+	line = realloc(line, strlen(line) + 1);
+	memset(table, 0xee, size ? size : 1);
+	phy_StoreSwingTable(table, size, line);
+	cases++;
+	for (i = 0; i < size; i++) {
+		if (table[i] != (i < kept ? (u8)i : 0xee)) {
+			fails++;
+			printf("FAIL swing table of %u entries, %u values: entry %u is %u\n", size, nval, i, table[i]);
+			break;
+		}
+	}
+	free(table);
+	free(line);
+}
+
+static void test_swg(void)
+{
+	static const u32 sizes[] = { 1, 30, 61 };
+	static const u32 nvals[] = { 0, 1, 2, 29, 30, 31, 60, 61, 62, 150, 300 };
+	char line[] = "7,x,,9,300,-1";
+	u8 table[8];
+	size_t i, j;
+
+	for (i = 0; i < sizeof(sizes) / sizeof(sizes[0]); i++)
+		for (j = 0; j < sizeof(nvals) / sizeof(nvals[0]); j++)
+			swg(sizes[i], nvals[j]);
+	/* a table of no entries takes nothing */
+	swg(0, 5);
+
+	/* a value that is no number repeats the one before it; a value is stored in one byte */
+	memset(table, 0xee, sizeof(table));
+	phy_StoreSwingTable(table, sizeof(table), line);
+	cases++;
+	if (table[0] != 7 || table[1] != 7 || table[2] != 7 || table[3] != 9 || table[4] != (u8)300
+	    || table[5] != 0xff || table[6] != 0xee || table[7] != 0xee) {
+		fails++;
+		printf("FAIL swing table: values that are no numbers\n");
+	}
+}
+
 int main(void)
 {
 	size_t i, j;
 	u8 *a, *b;
+
+	test_swg();
 
 	for (i = 0; i < NLIT; i++) {
 		for (j = 0; j < NLIT; j++)
