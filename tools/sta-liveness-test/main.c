@@ -114,7 +114,8 @@ static void test_tim_random(unsigned long iters)
 
 		/* one AID that is set (if any), a few random ones, both edges */
 		for (i = 0; i < 12; i++) {
-			aid = i < 10 ? 1 + rnd() % 2007 : (i == 10 ? n1 * 8 + (n1 == 0) : n2 * 8 + 7);
+			/* n1 and n2 are octet indexes, 0 to 250: the cast changes no value */
+			aid = i < 10 ? 1 + rnd() % 2007 : (u32)(i == 10 ? n1 * 8 + (n1 == 0) : n2 * 8 + 7);
 			if (aid > 2007)
 				aid = 2007;
 			CHECK(rtw_tim_aid_is_set(tim, len, aid) == !!(full[aid / 8] & (1 << (aid % 8))));

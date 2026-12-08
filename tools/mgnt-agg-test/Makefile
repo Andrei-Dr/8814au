@@ -18,6 +18,9 @@ INC ?= ../../include
 CORE ?= ../../core
 OSDEP ?= ../../os_dep/linux
 HAL ?= ../../hal/rtl8814a/usb
+# a tab for the patterns of the source checks: grep takes "\t" for a tab on
+# BSD and for a "t" on GNU
+TAB := $(shell printf '\t')
 
 SAN := -fsanitize=address,undefined -fno-sanitize-recover=all
 WARN := -Wall -Wextra -Werror -Wshadow
@@ -62,10 +65,10 @@ restart-sites: $(CORE)/rtw_cmd.c $(CORE)/rtw_mi.c
 # drops them keeps the tasklet out, and a frame is tested for a closing netdev
 # under the lock that walk takes.
 pend-sites: $(CORE)/rtw_xmit.c
-	@k=$$(grep -c '^\t\{1,2\}rtw_mon_pend_kick(pxmitpriv);$$' $<); \
-	 d=$$(grep -c '^\trtw_mon_pend_drain(padapter);$$' $(HAL)/usb_ops_linux.c); \
+	@k=$$(grep -c '^$(TAB)\{1,2\}rtw_mon_pend_kick(pxmitpriv);$$' $<); \
+	 d=$$(grep -c '^$(TAB)rtw_mon_pend_drain(padapter);$$' $(HAL)/usb_ops_linux.c); \
 	 u=$$(cat $(CORE)/rtw_xmit.c $(OSDEP)/ioctl_cfg80211.c $(OSDEP)/os_intfs.c $(OSDEP)/usb_intf.c | \
-		grep -c '^\trtw_mon_pend_purge(padapter, \(NULL\|ndev\|pnetdev\));$$'); \
+		grep -cE '^$(TAB)rtw_mon_pend_purge\(padapter, (NULL|ndev|pnetdev)\);$$'); \
 	 [ "$$k" = 4 ] && [ "$$d" = 1 ] && [ "$$u" = 4 ] || \
 		{ echo "pend-sites: $$k of 4 starts of the tasklet (two frees, one arrival, the tasklet's last look), $$d of 1 call from the xmit tasklet, $$u of 4 drops at a stop (vif close, netdev close, bus stop, free)"; exit 1; }
 	@b=$$(awk '/^s32 rtw_free_xmitbuf_ext\(/ { p = 1 } p && /smp_mb\(\);/ { n++ } p && /^}/ { print n + 0; exit }' $<); \
@@ -95,8 +98,8 @@ pend-sites: $(CORE)/rtw_xmit.c
 # three contexts that share no lock, so none of them may count it in the
 # netdev's own statistics.
 vif-stats: $(CORE)/rtw_xmit.c $(OSDEP)/ioctl_cfg80211.c
-	@n=$$(cat $^ | grep -c 'stats\.tx_dropped *\(++\|+=\)'); \
-	 c=$$(cat $^ | grep -c '^\t\+rtw_mon_vif_tx_drop_inc(&padapter->xmitpriv);$$'); \
+	@n=$$(cat $^ | grep -cE 'stats\.tx_dropped *(\+\+|\+=)'); \
+	 c=$$(cat $^ | grep -cE '^$(TAB)+rtw_mon_vif_tx_drop_inc\(&padapter->xmitpriv\);$$'); \
 	 [ "$$n" = 0 ] && [ "$$c" = 2 ] || \
 		{ echo "vif-stats: $$n increments of a netdev's own tx_dropped (0 wanted), $$c of 2 counts through rtw_mon_vif_tx_drop_inc()"; exit 1; }
 
