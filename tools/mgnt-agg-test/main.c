@@ -349,7 +349,12 @@ static void test_kinds(void)
  * they were taken, also the ones that waited in the driver; a transfer that
  * collects and a frame that waits always have something left to send them;
  * the backlog keeps its bound; the frames that wait keep theirs, and a
- * netdev queue that stopped at it is woken; and every buffer comes back.
+ * netdev queue that stopped at it is woken; no frame waits for a netdev that
+ * closed; and every buffer comes back.
+ *
+ * The xmit tasklet runs beside everything else, on another CPU: its run is a
+ * series of steps here (a frame is taken off the ones that wait; the frame is
+ * placed or put back), and any other event may come between two of them.
  */
 #define M_NR		32	/* NR_XMIT_EXTBUFF */
 #define M_ONE		2048	/* XMIT_EXTBUF_ALLOC_SZ */
@@ -374,6 +379,15 @@ struct m_buf {
 	u32 last;	/* and of the last: a frame dropped on its way leaves a gap */
 };
 
+/* the netdevs that inject: the primary one has a qdisc to hand a frame back to, the monitor vif has none */
+enum { M_PRIMARY, M_VIF, M_DEVS };
+
+/* an injected frame that waits */
+struct m_frame {
+	u32 seq, len;
+	u32 dev;
+};
+
 static struct {
 	struct m_buf buf[M_NR];
 	u32 free, over;			/* free_xmit_extbuf_cnt, mon_agg_over */
@@ -386,11 +400,17 @@ static struct {
 	u32 fl_head, fl_n;
 	u32 held;			/* buffers out that are neither collecting nor on the bus */
 	bool holders;			/* this run has such users of the pool */
-	struct { u32 seq, len; } pend[M_PEND];	/* xmit_priv.mon_pend, oldest first */
+	/* xmit_priv.mon_pend, oldest first; one more than the bound: the tasklet puts a frame back */
+	struct m_frame pend[M_PEND + 1];
 	u32 pend_head, pend_n;
 	bool active;			/* mon_pend_active */
-	bool noq;			/* the netdev has no qdisc to hand a frame back to (the monitor vif) */
-	u64 refused;			/* frames such a netdev dropped at the bound, the sender told */
+	bool draining;			/* the tasklet is in rtw_mon_pend_drain() */
+	bool took;			/* and holds a frame it took off the queue */
+	struct m_frame took_f;
+	u32 budget;
+	bool closed[M_DEVS];		/* the netdev is closing or closed (not netif_running()) */
+	bool late;			/* the stack lets a transmit overlap the close (older kernels, on unregister) */
+	u64 refused;			/* frames the monitor vif dropped at the bound, the sender told */
 	bool tasklet, timer, stopped, up;
 	u64 expiry, now, last;
 	u32 hold_ns;
@@ -482,15 +502,17 @@ static void m_complete(void)
 	m_free(i);
 }
 
-static void m_drain(void);
-
-/* the xmit tasklet: rtl8814au_mgnt_agg_flush(), then rtw_mon_pend_drain() */
+/* the xmit tasklet starts: rtl8814au_mgnt_agg_flush(), then rtw_mon_pend_drain() as far as its loop */
 static void m_tasklet(void)
 {
+	CHECK(!m.draining);
 	m.tasklet = false;
 	if (rtw_mgnt_agg_return_sends(m.open))
 		m_xmit(M_RETURN);
-	m_drain();
+	if (!m.active)
+		return;
+	m.draining = true;
+	m.budget = M_BUDGET;
 }
 
 /* rtw_mon_agg_hold_timeout() */
@@ -643,11 +665,20 @@ static bool m_one(u32 seq, u32 len, bool race)
 	return true;
 }
 
+#define M_PEND_SLOTS	(M_PEND + 1)
+
 /* rtw_mon_pend_add(): false when the frame is not taken */
-static bool m_pend_add(u32 seq, u32 len)
+static bool m_pend_add(u32 seq, u32 len, u32 dev)
 {
+	struct m_frame *f;
+
+	if (!rtw_mgnt_agg_pend_wait(!m.closed[dev])) {
+		/* dropped and counted: the frame was taken, and is gone */
+		m.dropped++;
+		return true;
+	}
 	if (rtw_mgnt_agg_pend_over(m.pend_n, M_PEND)) {
-		if (m.noq) {
+		if (dev == M_VIF) {
 			/* NET_XMIT_DROP: the sender is told */
 			m.refused++;
 			return false;
@@ -658,8 +689,10 @@ static bool m_pend_add(u32 seq, u32 len)
 			m.stopped = false;
 		return false;
 	}
-	m.pend[(m.pend_head + m.pend_n) % M_PEND].seq = seq;
-	m.pend[(m.pend_head + m.pend_n) % M_PEND].len = len;
+	f = &m.pend[(m.pend_head + m.pend_n) % M_PEND_SLOTS];
+	f->seq = seq;
+	f->len = len;
+	f->dev = dev;
 	m.pend_n++;
 	m.active = true;
 	if (rtw_mgnt_agg_pend_kick(m.active, m_take(), m.up))
@@ -668,46 +701,110 @@ static bool m_pend_add(u32 seq, u32 len)
 }
 
 /* rtw_monitor_xmit_entry() */
-static void m_arrive(u32 len, bool race)
+static void m_arrive(u32 dev, u32 len, bool race)
 {
-	if (m.stopped)
+	/* the stack calls neither a queue that is stopped nor, as a rule, a netdev that is closing */
+	if (dev == M_PRIMARY && m.stopped)
+		return;
+	if (m.closed[dev] && !m.late)
 		return;
 	if (rtw_mgnt_agg_pend(m.active, m_full()) || !m_one(m.seq, len, race)) {
-		if (!m_pend_add(m.seq, len))
+		if (!m_pend_add(m.seq, len, dev))
 			return;
 	}
 	m.seq++;
 	m.accepted++;
 }
 
-/* rtw_mon_pend_drain() */
-static void m_drain(void)
+/* rtw_mon_pend_drain() returns */
+static void m_drain_end(void)
 {
-	u32 budget = M_BUDGET, seq, len;
+	m.draining = false;
+	/* rtw_mon_txq_wake() */
+	if (m.stopped && rtw_mgnt_agg_pend_wake(m.pend_n, M_PEND))
+		m.stopped = false;
+}
 
-	while (m.active) {
-		if (!m.up) {
-			/* transmission is off: nothing waits for it to come back */
-			m.dropped += m.pend_n;
-			m.pend_n = 0;
+/* rtw_mon_pend_drain(), from the top of its loop to the frame in the tasklet's hands */
+static void m_drain_take(void)
+{
+	if (m.up && m.pend_n) {
+		if (m_full()) {
+			m_drain_end();
+			return;
 		}
-		if (!m.pend_n) {
-			m.active = false;
-			break;
-		}
-		if (m_full())
-			break;
-		if (!budget--) {
+		if (!m.budget--) {
 			m.tasklet = true;
-			break;
+			m_drain_end();
+			return;
 		}
-		seq = m.pend[m.pend_head].seq;
-		len = m.pend[m.pend_head].len;
-		if (!m_one(seq, len, false))
-			break;
-		m.pend_head = (m.pend_head + 1) % M_PEND;
-		m.pend_n--;
 	}
+	if (!m.pend_n) {
+		m.active = false;
+		m_drain_end();
+		return;
+	}
+	m.took_f = m.pend[m.pend_head];
+	m.pend_head = (m.pend_head + 1) % M_PEND_SLOTS;
+	m.pend_n--;
+	m.took = true;
+}
+
+/* and from there to the end of the loop: the frame is dropped, placed, or put back */
+static void m_drain_place(void)
+{
+	m.took = false;
+	if (!m.up) {
+		/* transmission is off: nothing waits for it to come back */
+		m.dropped++;
+		return;
+	}
+	if (m_one(m.took_f.seq, m.took_f.len, false))
+		return;
+	/* the pool emptied under the test: the frame stays the oldest */
+	m.pend_head = (m.pend_head + M_PEND_SLOTS - 1) % M_PEND_SLOTS;
+	m.pend[m.pend_head] = m.took_f;
+	m.pend_n++;
+	m_drain_end();
+}
+
+static void m_drain_step(void)
+{
+	if (m.took)
+		m_drain_place();
+	else
+		m_drain_take();
+}
+
+/*
+ * rtw_mon_pend_purge(): netdev @dev closes and its frames are dropped; all
+ * of them with M_DEVS (the bus side stops). netif_running() is false before
+ * the netdev's stop function is called.
+ */
+static void m_purge(u32 dev)
+{
+	u32 i, n;
+
+	if (dev < M_DEVS)
+		m.closed[dev] = true;
+#ifndef M_MUTANT_PURGE_NOWAIT
+	/* tasklet_disable(): a run of the tasklet that is under way is waited for */
+	while (m.draining)
+		m_drain_step();
+#endif
+	n = m.pend_n;
+	m.pend_n = 0;
+	for (i = 0; i < n; i++) {
+		struct m_frame f = m.pend[(m.pend_head + i) % M_PEND_SLOTS];
+
+		if (dev < M_DEVS && f.dev != dev)
+			m.pend[(m.pend_head + m.pend_n++) % M_PEND_SLOTS] = f;
+		else
+			m.dropped++;
+	}
+	/* the tasklet holds none: with none on the queue, none waits */
+	if (!m.pend_n)
+		m.active = false;
 	/* rtw_mon_txq_wake() */
 	if (m.stopped && rtw_mgnt_agg_pend_wake(m.pend_n, M_PEND))
 		m.stopped = false;
@@ -737,7 +834,8 @@ static void m_check(void)
 	CHECK(out == M_NR - m.free);
 	CHECK(over == m.over);
 	CHECK((m.open == RTW_MON_AGG_CLOSED) == (m.first < 0));
-	CHECK(m.accepted == m.sent + m.dropped + (m.open != RTW_MON_AGG_CLOSED ? m.frames : 0) + m.pend_n);
+	CHECK(m.accepted == m.sent + m.dropped + (m.open != RTW_MON_AGG_CLOSED ? m.frames : 0) + m.pend_n +
+			    m.took);
 
 	/* a transfer that collects has something left to send it */
 	if (m.open == RTW_MON_AGG_HELD)
@@ -755,11 +853,21 @@ static void m_check(void)
 	 * with neither, the backlog is full of buffers somebody keeps, and
 	 * the one that comes back starts it.
 	 */
-	CHECK(!m.pend_n || m.active);
-	CHECK(!m.pend_n || m.tasklet || m.fl_n || m_full());
-	CHECK(m.pend_n <= M_PEND);
-	/* a netdev queue stops only at their bound, and never one that cannot hold the frame */
-	CHECK(!m.stopped || (!m.noq && m.pend_n > M_PEND / 2));
+	CHECK((!m.pend_n && !m.took) || m.active);
+	CHECK(!m.took || m.draining);
+	CHECK(!m.pend_n || m.tasklet || m.draining || m.fl_n || m_full());
+	/* their bound, and the one the tasklet may put back on top of it */
+	CHECK(m.pend_n + m.took <= M_PEND + 1);
+	/* a netdev queue stops only at their bound */
+	CHECK(!m.stopped || m.draining || m.pend_n > M_PEND / 2);
+	/*
+	 * None waits for a netdev that closed, on the queue or in the
+	 * tasklet's hands: such a netdev may be freed, and the frame points
+	 * to it.
+	 */
+	for (i = 0; i < m.pend_n; i++)
+		CHECK(!m.closed[m.pend[(m.pend_head + i) % M_PEND_SLOTS].dev]);
+	CHECK(!m.took || !m.closed[m.took_f.dev]);
 	/* what the driver holds: never more than the pool held before transfers were shared, plus one frame */
 	CHECK(bytes < (M_NR + 1) * M_ONE || m.holders);
 }
@@ -769,41 +877,54 @@ static void test_machine(void)
 {
 	u32 steps = 200 + rnd() % 2000, arrive = 1 + rnd() % 8, complete = 1 + rnd() % 8;
 	u32 lens = rnd() % 3, step = 100 + rnd() % 400, guard = 0;
-	bool flap = !(rnd() % 4), race = rnd() & 1;
+	/* which netdevs inject, and whether they close and open under the load */
+	u32 devs = rnd() % 3, dev;
+	bool flap = !(rnd() % 4), race = rnd() & 1, closes = !(rnd() % 3);
 
 	memset(&m, 0, sizeof(m));
 	m.free = M_NR;
 	m.first = -1;
 	m.up = true;
 	m.holders = !(rnd() % 3);
-	m.noq = rnd() & 1;
+	m.late = rnd() & 1;
 	m.hold_ns = (rnd() & 1) ? 0 : 100000 + rnd() % 400000;
 	m.now = 1000000000;
 
 	while (steps--) {
-		u32 e = rnd() % (arrive + complete + 4);
+		u32 e = rnd() % (arrive + complete + 6);
 
+		dev = devs < M_DEVS ? devs : rnd() % M_DEVS;
 		if (e < arrive)
-			m_arrive(lens == 0 ? 100 : lens == 1 ? 1480 : 10 + rnd() % 1991, race);
+			m_arrive(dev, lens == 0 ? 100 : lens == 1 ? 1480 : 10 + rnd() % 1991, race);
 		else if (e < arrive + complete)
 			m_complete();
 		else if (e < arrive + complete + 2)
 			m_advance(rnd() % (step * 1000));
+		else if (e < arrive + complete + 5 && m.draining)
+			m_drain_step();
 		else if (e == arrive + complete + 2 && m.tasklet)
 			m_tasklet();
 		else if (flap && !(rnd() % 16))
 			m.up = !m.up;
 		else if (m.holders && !(rnd() % 3))
 			(rnd() % 3) ? m_hold() : m_unhold(rnd() & 1);
+		else if (closes && !(rnd() % 8)) {
+			if (m.closed[dev])
+				m.closed[dev] = false;
+			else
+				m_purge(rnd() % 8 ? dev : M_DEVS);
+		}
 		m_check();
 	}
 	while (m.held)
 		m_unhold(false);
 
 	/* the sender stops: everything drains */
-	while ((m.fl_n || m.tasklet || m.timer || m.open != RTW_MON_AGG_CLOSED || m.pend_n) &&
-	       guard++ < 8 * (M_NR + M_PEND)) {
-		if (m.fl_n)
+	while ((m.fl_n || m.tasklet || m.draining || m.timer || m.open != RTW_MON_AGG_CLOSED || m.pend_n) &&
+	       guard++ < 16 * (M_NR + M_PEND)) {
+		if (m.draining)
+			m_drain_step();
+		else if (m.fl_n)
 			m_complete();
 		else if (m.tasklet)
 			m_tasklet();
@@ -812,8 +933,8 @@ static void test_machine(void)
 		m_check();
 	}
 	CHECK(m.free == M_NR && !m.over);
-	CHECK(m.open == RTW_MON_AGG_CLOSED && !m.timer && !m.tasklet && !m.stopped);
-	CHECK(!m.pend_n && !m.active);
+	CHECK(m.open == RTW_MON_AGG_CLOSED && !m.timer && !m.tasklet && !m.draining && !m.stopped);
+	CHECK(!m.pend_n && !m.took && !m.active);
 	CHECK(m.accepted == m.sent + m.dropped);
 	CHECK(m.bus_seq <= m.seq);
 }

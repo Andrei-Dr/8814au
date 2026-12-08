@@ -40,6 +40,26 @@ mutant() {
 	fi
 }
 
+# A change to the model instead of the header: one of the things the model
+# takes from the driver (see the source checks in the Makefile) is left out,
+# and the run must fail. Each entry: name | the macro that leaves it out.
+mutant_model() {
+	name=$1 def=$2
+	total=$((total + 1))
+	rm -rf "$tmp" && mkdir "$tmp" || exit 2
+	if ! make -s OUT="$tmp/t" WARN="-w -D$def" "$tmp/t" >"$tmp/build.log" 2>&1; then
+		echo "NOBUILD  $name (see $tmp/build.log)"
+		fail=$((fail + 1))
+		return
+	fi
+	if sh -c '"$0" "$1" >"$2" 2>&1' "$tmp/t" "$iters" "$tmp/run.log" 2>/dev/null; then
+		echo "SURVIVED $name"
+		fail=$((fail + 1))
+	else
+		echo "killed   $name"
+	fi
+}
+
 mutant "offsets not rounded to 8 bytes" \
 	's/return \(v \+ 7\) & ~\(u32\)7;/return v;/'
 mutant "second frame counted without its descriptor" \
@@ -80,6 +100,9 @@ mutant "frame passes the frames that wait" \
 	's/static inline bool rtw_mgnt_agg_pend\(bool active, bool full\)\n\{\n\treturn active \|\| full;/static inline bool rtw_mgnt_agg_pend(bool active, bool full)\n{\n\treturn full;/'
 mutant "frame placed in a full backlog" \
 	's/static inline bool rtw_mgnt_agg_pend\(bool active, bool full\)\n\{\n\treturn active \|\| full;/static inline bool rtw_mgnt_agg_pend(bool active, bool full)\n{\n\treturn active;/'
+mutant "frame waits for a netdev that is closing" \
+	's/static inline bool rtw_mgnt_agg_pend_wait\(bool running\)\n\{\n\treturn running;/static inline bool rtw_mgnt_agg_pend_wait(bool running)\n{\n\treturn true;/'
+mutant_model "frames of a closing netdev dropped while the tasklet holds one" M_MUTANT_PURGE_NOWAIT
 mutant "frames that wait are never taken" \
 	's/return active && \(take \|\| !can_tx\);/return false;/'
 mutant "frames wait for a device that stopped" \

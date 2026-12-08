@@ -5186,9 +5186,11 @@ static int rtw_cfg80211_monitor_if_close(struct net_device *ndev)
 	RTW_INFO("%s\n", __func__);
 
 	/*
-	 * No transmit runs past this point. Taking its frames off the ones
-	 * that wait keeps the xmit tasklet off this netdev once it is
-	 * unregistered (rtw_mon_pend_drain()).
+	 * This netdev may be unregistered and freed next: none of the frames
+	 * that wait may point to it then. The ones on the queue are dropped
+	 * here, with the xmit tasklet kept out; a transmit that is still under
+	 * way finds the netdev closing and leaves none
+	 * (rtw_mon_pend_add()).
 	 */
 	rtw_mon_pend_purge(padapter, ndev);
 

@@ -53,7 +53,10 @@ restart-sites: $(CORE)/rtw_cmd.c $(CORE)/rtw_mi.c
 
 # Source checks: the injected frames that wait in the driver are taken by the
 # xmit tasklet, which every return of a management buffer or frame starts,
-# and dropped at every stop after which they would not be sent.
+# and dropped at every stop after which they would not be sent. The model
+# takes two things from the driver that it cannot test there: the walk that
+# drops them keeps the tasklet out, and a frame is tested for a closing netdev
+# under the lock that walk takes.
 pend-sites: $(CORE)/rtw_xmit.c
 	@k=$$(grep -c '^\t\{1,2\}rtw_mon_pend_kick(pxmitpriv);$$' $<); \
 	 d=$$(grep -c '^\trtw_mon_pend_drain(padapter);$$' $(HAL)/usb_ops_linux.c); \
@@ -61,6 +64,18 @@ pend-sites: $(CORE)/rtw_xmit.c
 		grep -c '^\trtw_mon_pend_purge(padapter, \(NULL\|ndev\|pnetdev\));$$'); \
 	 [ "$$k" = 3 ] && [ "$$d" = 1 ] && [ "$$u" = 4 ] || \
 		{ echo "pend-sites: $$k of 3 starts of the tasklet (two frees, one arrival), $$d of 1 call from the xmit tasklet, $$u of 4 drops at a stop (vif close, netdev close, bus stop, free)"; exit 1; }
+	@awk '/^void rtw_mon_pend_purge\(/ { p = 1 } \
+	      p && /^\ttasklet_disable\(&pxmitpriv->xmit_tasklet\);/ && !c { c = 1; next } \
+	      p && c == 1 && /^\tspin_lock_irqsave\(&q->lock, flags\);/ { c = 2; next } \
+	      p && c == 2 && /^\tspin_unlock_irqrestore\(&q->lock, flags\);/ { c = 3; next } \
+	      p && c == 3 { if (/^\ttasklet_enable\(&pxmitpriv->xmit_tasklet\);/) ok = 1; exit } \
+	      p && /^}/ { exit } END { exit !ok }' $< || \
+		{ echo "pend-sites: rtw_mon_pend_purge() walks the queue without keeping the xmit tasklet out (the model's m_purge() waits for the run that holds a frame)"; exit 1; }
+	@awk '/^static netdev_tx_t rtw_mon_pend_add\(/ { p = 1 } \
+	      p && /^\tspin_lock_irqsave\(&q->lock, flags\);/ { c = 1; next } \
+	      p && c == 1 { if (/^\twait = rtw_mgnt_agg_pend_wait\(netif_running\(ndev\)\);/) ok = 1; exit } \
+	      p && /^}/ { exit } END { exit !ok }' $< || \
+		{ echo "pend-sites: rtw_mon_pend_add() does not test under the queue's lock whether the frame's netdev is closing"; exit 1; }
 
 $(OUT): main.c $(INC)/rtw_mgnt_agg.h
 	$(CC) $(CFLAGS) -o $@ main.c

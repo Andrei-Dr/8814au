@@ -1031,8 +1031,9 @@ struct	xmit_priv	{
 	 * Injected frames the pool had no room for, oldest first, each still
 	 * charged to its sender's socket (rtw_mgnt_agg.h). Added by the
 	 * transmit entries, taken by the xmit tasklet (rtw_mon_pend_drain()),
-	 * which alone clears mon_pend_active, under the queue's lock, when it
-	 * finds the queue empty.
+	 * which clears mon_pend_active, under the queue's lock, when it finds
+	 * the queue empty; so does a stop that empties it with the tasklet kept
+	 * out (rtw_mon_pend_purge()).
 	 */
 	struct sk_buff_head mon_pend;
 #endif

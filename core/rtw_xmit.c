@@ -5409,21 +5409,36 @@ fail:
  * back makes the stack drop the frame with ENETDOWN and log an error): its
  * frame is dropped here and the sender told, NET_XMIT_DROP being ENOBUFS to
  * it.
+ *
+ * No frame waits for a netdev that is closing (rtw_mgnt_agg_pend_wait()):
+ * the stop function has dropped the netdev's frames, or is about to, and the
+ * netdev may be freed after it. The stack is not relied on to keep a
+ * transmit from overlapping the stop function: older kernels skip that wait
+ * for a netdev they close in order to unregister it. Under the queue's lock,
+ * which the stop function's walk takes, the frame is either on the queue for
+ * the walk or sees the netdev closing.
  */
 static netdev_tx_t rtw_mon_pend_add(_adapter *padapter, struct sk_buff *skb, struct net_device *ndev)
 {
 	struct xmit_priv *pxmitpriv = &padapter->xmitpriv;
 	struct sk_buff_head *q = &pxmitpriv->mon_pend;
 	unsigned long flags;
-	bool over;
+	bool wait, over = false;
 
 	spin_lock_irqsave(&q->lock, flags);
-	over = rtw_mgnt_agg_pend_over(skb_queue_len(q), RTW_MON_PEND_MAX);
-	if (!over) {
+	wait = rtw_mgnt_agg_pend_wait(netif_running(ndev));
+	if (wait)
+		over = rtw_mgnt_agg_pend_over(skb_queue_len(q), RTW_MON_PEND_MAX);
+	if (wait && !over) {
 		__skb_queue_tail(q, skb);
 		WRITE_ONCE(pxmitpriv->mon_pend_active, 1);
 	}
 	spin_unlock_irqrestore(&q->lock, flags);
+
+	if (!wait) {
+		rtw_mon_xmit_drop(padapter, skb, ndev);
+		return NETDEV_TX_OK;
+	}
 
 	if (!over) {
 		/* room may have come back before the frame could be seen waiting */
@@ -5498,12 +5513,11 @@ void rtw_mon_pend_drain(_adapter *padapter)
 		return;
 
 	/*
-	 * A monitor vif's ndo_stop takes its frames off the queue
-	 * (rtw_mon_pend_purge()), and unregister_netdevice() waits for an RCU
-	 * grace period after ndo_stop: the netdev of a frame taken off inside
-	 * this read-side section is not freed before the section ends.
+	 * A frame is off the queue while it is placed, and goes back to it
+	 * when the pool has emptied meanwhile. Its netdev cannot go away in
+	 * between: the stop function of a netdev waits for this run before it
+	 * walks the queue (rtw_mon_pend_purge()).
 	 */
-	rcu_read_lock();
 	for (;;) {
 		can_tx = !RTW_CANNOT_TX(padapter) && padapter->bup && rtw_is_hw_init_completed(padapter);
 		if (can_tx && !skb_queue_empty(q)) {
@@ -5536,7 +5550,6 @@ void rtw_mon_pend_drain(_adapter *padapter)
 			break;
 		}
 	}
-	rcu_read_unlock();
 
 	rtw_mon_txq_wake(pxmitpriv);
 }
@@ -5544,7 +5557,19 @@ void rtw_mon_pend_drain(_adapter *padapter)
 /*
  * Drop the injected frames that wait: those of @ndev, or all of them with
  * NULL. For every stop after which they would not be sent: the netdev
- * closes, the bus side stops, the xmit_priv is freed. Process context.
+ * closes, the bus side stops, the xmit_priv is freed.
+ *
+ * The xmit tasklet takes a frame off the queue to place it and puts it back
+ * when the pool has emptied meanwhile (rtw_mon_pend_drain()). A walk during
+ * that would not see the frame: it would be back on the queue behind the
+ * stop, and for a monitor vif that is being deleted it would point to a
+ * netdev that is freed. So the tasklet is kept out of the walk: a run that
+ * is under way is waited for, one that is due starts afterwards. With no
+ * frame in its hands, an empty queue means that none waits.
+ *
+ * Sleeps while it waits for the tasklet: process context, no spinlock held,
+ * never from the tasklet itself. A tasklet that was killed, or never set up
+ * in an adapter that was allocated zeroed, is not waited for.
  */
 void rtw_mon_pend_purge(_adapter *padapter, struct net_device *ndev)
 {
@@ -5554,7 +5579,9 @@ void rtw_mon_pend_purge(_adapter *padapter, struct net_device *ndev)
 	struct sk_buff *skb, *tmp;
 	unsigned long flags;
 
+	might_sleep();
 	__skb_queue_head_init(&drop);
+	tasklet_disable(&pxmitpriv->xmit_tasklet);
 	spin_lock_irqsave(&q->lock, flags);
 	skb_queue_walk_safe(q, skb, tmp) {
 		if (ndev && skb->dev != ndev)
@@ -5562,7 +5589,10 @@ void rtw_mon_pend_purge(_adapter *padapter, struct net_device *ndev)
 		__skb_unlink(skb, q);
 		__skb_queue_tail(&drop, skb);
 	}
+	if (skb_queue_empty(q))
+		WRITE_ONCE(pxmitpriv->mon_pend_active, 0);
 	spin_unlock_irqrestore(&q->lock, flags);
+	tasklet_enable(&pxmitpriv->xmit_tasklet);
 
 	while ((skb = __skb_dequeue(&drop)) != NULL)
 		rtw_mon_xmit_drop(padapter, skb, skb->dev);

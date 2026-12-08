@@ -194,6 +194,22 @@ static inline bool rtw_mgnt_agg_pend(bool active, bool full)
 }
 
 /*
+ * rtw_mgnt_agg_pend_wait - may an injected frame wait in the driver at all?
+ * @running: its netdev is running (netif_running())
+ *
+ * A netdev that closes drops the frames that wait for it and may then be
+ * freed (a monitor vif that is deleted). A frame of its that waited from
+ * then on would point to it for as long as it waits. The stack clears
+ * "running" before it calls the netdev's stop function, so a frame that is
+ * tested under the lock of the queue is either seen there by the stop
+ * function or sees that the netdev is closing.
+ */
+static inline bool rtw_mgnt_agg_pend_wait(bool running)
+{
+	return running;
+}
+
+/*
  * rtw_mgnt_agg_pend_kick - start the tasklet for the frames that wait?
  * @take: rtw_mgnt_agg_backlog_take()
  * @can_tx: transmission is on
