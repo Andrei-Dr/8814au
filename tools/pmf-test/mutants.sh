@@ -21,7 +21,7 @@ scratch() {
 # a removed rule may leave a variable unused: warnings are not the point here
 passes() {
 	make -s OUT="$tmp/t" INC="$tmp" CORE="$tmp" WARN=-w "$tmp/t" >"$tmp/build.log" 2>&1 || return 2
-	make -s CORE="$tmp" wiring >"$tmp/run.log" 2>&1 || return 1
+	make -s CORE="$tmp" wiring ft-sites >"$tmp/run.log" 2>&1 || return 1
 	"$tmp/t" >>"$tmp/run.log" 2>&1 || return 1
 	return 0
 }
@@ -152,6 +152,19 @@ mutant "site: a request that could not be sent ends the procedure without a time
 
 mutant "site: the join forgets a pairwise key a fast transition installed" rtw_mlme.c \
 	's/#ifdef CONFIG_RTW_80211R\n\t\tif \(psta->ft_pairwise_key_installed == _FALSE\)\n#endif\n(\t\t\{\n\t\t\tpsta->bpairwise_key_installed = _FALSE;)/$1/'
+
+mutant "ft: the MDID read from an element too short to hold it" $M \
+	's/if \(ft_ie_len < 2 \|\| !_rtw_memcmp\(&pft_roam->mdid, pie\+2, 2\)\) \{/if (!_rtw_memcmp(\&pft_roam->mdid, pie+2, 2)) {/'
+mutant "ft: the response's full length kept for the bytes that fit" $M \
+	's/pft_roam->ft_action_len = rtw_min\(frame_len, RTW_FT_MAX_IE_SZ\);\n\t\t_rtw_memcpy\(pft_roam->ft_action, pframe, pft_roam->ft_action_len\);/pft_roam->ft_action_len = frame_len;\n\t\t_rtw_memcpy(pft_roam->ft_action, pframe, rtw_min(frame_len, RTW_FT_MAX_IE_SZ));/'
+mutant "ft: the elements counted from the header, not from behind the fixed bytes" $M \
+	's/\(pft_roam->ft_action_len - sizeof\(struct rtw_ieee80211_hdr_3addr\) - 16\);/(pft_roam->ft_action_len - sizeof(struct rtw_ieee80211_hdr_3addr));/'
+mutant "ft: the element count taken off a kept length that does not reach the elements" $M \
+	's/\t\tpft_roam->ft_event\.ies_len = 0;\n\t\tif \(pft_roam->ft_action_len > sizeof\(struct rtw_ieee80211_hdr_3addr\) \+ 16\)\n\t\t\tpft_roam->ft_event\.ies_len =\n\t\t\t\t/\t\tpft_roam->ft_event.ies_len =\n\t\t\t/'
+mutant "ft: the event of an FT response frees a pointer nothing sets" $M \
+	's/rtw_mfree\(\(u8 \*\)ft_evt_parms\.target_ap, ETH_ALEN\);/rtw_mfree((u8 *)pft_roam->ft_event.target_ap, ETH_ALEN);/'
+mutant "ft: the event of an FT reassociation frees a pointer nothing sets" rtw_mlme.c \
+	's/rtw_mfree\(\(u8 \*\)ft_evt_parms\.target_ap, ETH_ALEN\);/rtw_mfree((u8 *)pft_roam->ft_event.target_ap, ETH_ALEN);/'
 
 echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"

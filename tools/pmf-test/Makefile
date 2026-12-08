@@ -19,13 +19,55 @@ WARN := -Wall -Wextra -Werror -Wshadow
 CFLAGS := -std=gnu11 -O1 -g -fno-omit-frame-pointer $(WARN) $(SAN) -iquote $(INC)
 OUT := pmf_test
 
-.PHONY: check wiring mutants clean
+.PHONY: check wiring ft-sites mutants clean
 
-check: wiring $(OUT)
+check: wiring ft-sites $(OUT)
 	./$(OUT)
 
 $(OUT): main.c $(INC)/rtw_pmf.h
 	$(CC) $(CFLAGS) -o $@ main.c
+
+# The fast transition code (CONFIG_RTW_80211R), which no build of this tree
+# compiles and no host test reaches: the lengths of an FT Action response and
+# the block an FT event allocates. A merge that drops one of these lines
+# changes nothing any other check sees.
+#
+# OnAction_ft() takes a mobility domain element only with the two bytes of its
+# MDID, and keeps as the response's length the length of what it kept.
+# rtw_ft_start_clnt_join() reports the elements behind the header and the 16
+# fixed bytes, none when the kept length does not reach there.
+# rtw_ft_report_evt() and rtw_ft_reassoc_event_callback() free the address
+# block they allocated for the event, not a pointer nothing sets.
+ft-sites: $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c
+	@awk '/^unsigned int OnAction_ft\(/ { p = 1 } \
+	     p && /^\t\t\tif \(ft_ie_len < 2 \|\| !_rtw_memcmp\(&pft_roam->mdid, pie\+2, 2\)\) \{$$/ { mdid = 1 } \
+	     p && /_rtw_memcmp\(&pft_roam->mdid,/ { m++ } \
+	     p && /^\t\tpft_roam->ft_action_len = rtw_min\(frame_len, RTW_FT_MAX_IE_SZ\);$$/ { c = 1; next } \
+	     p && c == 1 { if (/^\t\t_rtw_memcpy\(pft_roam->ft_action, pframe, pft_roam->ft_action_len\);$$/) kept = 1; c = 0 } \
+	     p && /ft_action_len = / { bad = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !(mdid && m == 1 && kept && !bad) }' $(CORE)/rtw_mlme_ext.c || \
+		{ echo "ft-sites: OnAction_ft() reads the MDID of a mobility domain element without its length, or keeps another length for the response than the one it copied"; exit 1; }
+	@awk '/^void rtw_ft_start_clnt_join\(/ { p = 1 } \
+	     p && /^\t\tpft_roam->ft_event\.ies_len = 0;$$/ { c = 1; next } \
+	     p && c == 1 { c = /^\t\tif \(pft_roam->ft_action_len > sizeof\(struct rtw_ieee80211_hdr_3addr\) \+ 16\)$$/ ? 2 : 0; next } \
+	     p && c == 2 { c = /^\t\t\tpft_roam->ft_event\.ies_len =$$/ ? 3 : 0; next } \
+	     p && c == 3 { if (/^\t\t\t\t\(pft_roam->ft_action_len - sizeof\(struct rtw_ieee80211_hdr_3addr\) - 16\);$$/) ok = 1; c = 0 } \
+	     p && /ft_event\.ies_len =/ { n++ } \
+	     p && /^}/ { exit } \
+	     END { exit !(ok && n == 0) }' $(CORE)/rtw_mlme_ext.c || \
+		{ echo "ft-sites: rtw_ft_start_clnt_join() reports elements of the FT response that the kept bytes do not hold"; exit 1; }
+	@awk '/^void rtw_ft_report_evt\(/ { p = 1 } \
+	     p && /rtw_mfree\(\(u8 \*\)ft_evt_parms\.target_ap, ETH_ALEN\);/ { ok = 1 } \
+	     p && /rtw_mfree\(\(u8 \*\)pft_roam->ft_event\.target_ap/ { bad = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !(ok && !bad) }' $(CORE)/rtw_mlme_ext.c && \
+	 awk '/^void rtw_ft_reassoc_event_callback\(/ { p = 1 } \
+	     p && /rtw_mfree\(\(u8 \*\)ft_evt_parms\.target_ap, ETH_ALEN\);/ { ok = 1 } \
+	     p && /rtw_mfree\(\(u8 \*\)pft_roam->ft_event\.target_ap/ { bad = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !(ok && !bad) }' $(CORE)/rtw_mlme.c || \
+		{ echo "ft-sites: an FT event does not free the address block it allocated"; exit 1; }
 
 # validate_mgmt_protect() decides by rtw_pmf_rx_checked() whether a received
 # management frame is held to the protection rules, from the BIP key, the
