@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: GPL-2.0
 #
-# User-space test of the receiver re-arm that ends every retune of the 8814A. It
+# User-space test of how the 8814A is retuned: the RF before the baseband
+# when the band changes, and the receiver re-arm that ends every retune. It
 # compiles the header the module itself is built from (../../include), not a
-# copy, and the functions of the module that hold it, cut out of
+# copy, and the functions of the module that hold the order, cut out of
 # hal/rtl8814a/rtl8814a_phycfg.c whole.
 #
-#   make check          channel switches, the special cases, the gain rule over
-#                       its field, under ASan and UBSan
+#   make check          every band change and move inside a band, the special
+#                       cases, the gain rule over its field, under ASan and UBSan
 #   make mutants        break the header and the module's functions one way at
 #                       a time in a scratch copy; every one must fail
 #
@@ -28,9 +29,10 @@ check: $(OUT)
 $(OUT): main.c shim.h extract.h $(INC)/rtw_rx_rearm.h
 	$(CC) $(CFLAGS) -o $@ main.c
 
-# The module's functions, cut out whole. The one in the vendor's style has its
-# return type on the line above the name, so it is written here. The registers
-# of shim.h are checked against the headers that define them.
+# The module's functions, cut out whole, in the order of the source file. The
+# three in the vendor's style have their return type on the line above the
+# name, so it is written here. The registers of shim.h are checked against
+# the headers that define them.
 extract.h: $(SRC) shim.h $(INC)/Hal8814PhyReg.h $(INC)/rtl8814a_spec.h
 	@for c in 'rA_IGI_Jaguar[[:space:]]+0xc50' 'rB_IGI_Jaguar[[:space:]]+0xe50' 'rC_IGI_Jaguar2[[:space:]]+0x1850' \
 		'rD_IGI_Jaguar2[[:space:]]+0x1A50' 'RF_CHNLBW_Jaguar[[:space:]]+0x18'; do \
@@ -38,10 +40,13 @@ extract.h: $(SRC) shim.h $(INC)/Hal8814PhyReg.h $(INC)/rtl8814a_spec.h
 			{ echo "shim.h: $$c differs from Hal8814PhyReg.h"; exit 1; }; done
 	@grep -Eq '^#define[[:space:]]+REG_CCK_CHECK_8814A[[:space:]]+0x0454([[:space:]]|$$)' $(INC)/rtl8814a_spec.h || \
 		{ echo "shim.h: REG_CCK_CHECK_8814A differs from rtl8814a_spec.h"; exit 1; }
-	awk '/^static void phy_rx_rearm_8814a\(/ { p = 1 } \
-	     /^phy_SwChnlAndSetBwMode8814A\($$/ { print "static void"; p = 1 } \
+	awk '/^static u8 phy_bb_band_8814a\(/ || /^static u8 phy_ch_band_8814a\(/ || \
+	     /^static void phy_rf_set_channel_8814a\(/ || /^static void phy_rx_rearm_8814a\(/ { p = 1 } \
+	     /^phy_SwBand8814A\($$/ { print "static BOOLEAN"; p = 1 } \
+	     /^phy_SwChnl8814A\($$/ || /^phy_SwChnlAndSetBwMode8814A\($$/ { print "static void"; p = 1 } \
 	     p { print } p && /^}/ { p = 0; print "" }' $(SRC) > $@
-	@for f in 'static void phy_rx_rearm_8814a' 'phy_SwChnlAndSetBwMode8814A\($$'; do \
+	@for f in 'static u8 phy_bb_band_8814a' 'static u8 phy_ch_band_8814a' 'static void phy_rf_set_channel_8814a' \
+		'static void phy_rx_rearm_8814a' 'phy_SwBand8814A\($$' 'phy_SwChnl8814A\($$' 'phy_SwChnlAndSetBwMode8814A\($$'; do \
 		[ "$$(grep -Ec "^$$f" $@)" = 1 ] || { echo "extract.h: '$$f' not found once in $(SRC)"; rm -f $@; exit 1; }; done
 
 mutants:

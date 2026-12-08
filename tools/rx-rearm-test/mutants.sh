@@ -1,8 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0
 #
-# Proof that the tests can fail: break the gain rule or the module's re-arm
-# one way at a time in a scratch copy, rebuild, and require the build's
+# Proof that the tests can fail: break the gain rule or the module's retune
+# order one way at a time in a scratch copy, rebuild, and require the build's
 # source checks or the test run to fail. A mutant that survives means that
 # property is not tested; a pattern that no longer matches the source is an
 # error too, so this list cannot silently rot.
@@ -64,7 +64,25 @@ mutant "the step is not the gain control's" $T \
 	's/RTW_RX_REARM_IGI_STEP\t2/RTW_RX_REARM_IGI_STEP\t1/'
 
 P=rtl8814a/rtl8814a_phycfg.c
-# measured: 30 of 80 band changes deaf without it
+# measured: 28 of 30 arrivals deaf
+mutant "RF 0x18 written twice on a band change" $P \
+	's/\t\tif \(!rf_first\)\n\t\t\tphy_rf_set_channel_8814a/\t\tphy_rf_set_channel_8814a/'
+# measured: the order of the vendor, one arrival of five deaf
+mutant "the RF band written after the baseband changed band" $P \
+	's/phy_bb_band_8814a\(pAdapter\) != phy_ch_band_8814a\(channelToSW\)\n/0\n/'
+mutant "the RF written first inside a band too" $P \
+	's/phy_bb_band_8814a\(pAdapter\) != phy_ch_band_8814a\(channelToSW\)\n/1\n/'
+mutant "RF 0x18 not written at all on a band change" $P \
+	's/\tif \(rf_first\)\n\t\tphy_rf_set_channel_8814a\(pAdapter, channelToSW\);\n//'
+mutant "the driver writes the RF under a firmware channel switch" $P \
+	's/\n\t\t\t\t\t   && pHalData->RegFWOffload != 2;/;/'
+mutant "a pseudo RF is written" $P \
+	's/\n\t\t\t\t\t   && pHalData->rf_chip != RF_PSEUDO_11N//'
+mutant "the band taken from the channel wrongly" $P \
+	's/return channel > 14 \? BAND_ON_5G : BAND_ON_2_4G;/return channel > 13 ? BAND_ON_5G : BAND_ON_2_4G;/'
+mutant "the baseband's band read inverted" $P \
+	's/& BIT7\) \? BAND_ON_5G : BAND_ON_2_4G;/& BIT7) ? BAND_ON_2_4G : BAND_ON_5G;/'
+# measured: 30 of 80 band changes deaf without it, 12 and 19 of 40 with the RF first
 mutant "no re-arm at the end of a retune" $P \
 	's/\n\t\/\* last: nothing after this retunes the RF or calibrates through it \*\/\n\tphy_rx_rearm_8814a\(Adapter\);//'
 mutant "the re-arm before the transmit power and the IQK" $P \

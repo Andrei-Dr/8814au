@@ -1,31 +1,27 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * Host test of the receiver re-arm that ends every retune of the 8814A. The
- * functions under test are the module's own (extract.h, cut out of
- * hal/rtl8814a/rtl8814a_phycfg.c), run against register access that records
- * each operation (shim.h).
+ * Host test of the order in which the 8814A is retuned, and of the receiver
+ * re-arm that ends every retune. The functions under test are the module's
+ * own (extract.h, cut out of hal/rtl8814a/rtl8814a_phycfg.c), run against
+ * register access that records each operation (shim.h).
  *
- * What it holds, from measurements on the adapter: every retune ends with
- * the initial gain of all four paths written to another value and back,
- * after the last thing that touches the RF.
+ * What it holds, each from a measurement on the adapter:
+ *   - a band change writes the RF (0x18, every path, once) before the
+ *     baseband changes band; inside a band the vendor's order stays;
+ *   - every retune ends with the initial gain of all four paths written to
+ *     another value and back, after the last thing that touches the RF.
  */
 #include <stdio.h>
 #include <stdlib.h>
+
+#include "shim.h"
+#include "rtw_rx_rearm.h"
 
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-variable"
 #pragma GCC diagnostic ignored "-Wunused-parameter"
 #pragma GCC diagnostic ignored "-Wunused-function"
 #pragma GCC diagnostic ignored "-Wsign-compare"
-#include "shim.h"
-#include "rtw_rx_rearm.h"
-
-/* the channel half of a retune is not under test here: it writes the RF */
-static void phy_SwChnl8814A(PADAPTER a)
-{
-	ev_add(EV_RF_W, RF_PATH_A, RF_CHNLBW_Jaguar, bMaskByte0, a->hal.current_channel);
-}
-
 #include "extract.h"
 #pragma GCC diagnostic pop
 
@@ -61,6 +57,23 @@ static void setup(u8 from, u8 to)
 		bb_reg[igi_regs[i] / 4] = igi[i] | 0xabcd00; /* other bits of the register stay */
 }
 
+static u32 rf18_want(u8 ch)
+{
+	u32 ag = ch <= 14 ? 0 : ch <= 64 ? 0x101 : ch <= 140 ? 0x301 : 0x501;
+
+	return ch | (ag << 8);
+}
+
+static int first(enum ev_type type)
+{
+	unsigned int i;
+
+	for (i = 0; i < nev; i++)
+		if (evlog[i].type == type)
+			return (int)i;
+	return -1;
+}
+
 static int last(enum ev_type type)
 {
 	int i;
@@ -78,6 +91,23 @@ static unsigned int count(enum ev_type type)
 	for (i = 0; i < nev; i++)
 		n += evlog[i].type == type;
 	return n;
+}
+
+/* RF 0x18: each path once, in path order, with the band and channel bits of @ch */
+static void check_rf18(u8 ch, const char *what)
+{
+	unsigned int i, seen = 0;
+
+	for (i = 0; i < nev; i++) {
+		if (evlog[i].type != EV_RF_W)
+			continue;
+		CHECK(evlog[i].a == seen, "%s: RF write %u is for path %u", what, seen, evlog[i].a);
+		CHECK(evlog[i].b == RF_CHNLBW_Jaguar, "%s: RF register 0x%x", what, evlog[i].b);
+		CHECK(evlog[i].c == (BIT18 | BIT17 | BIT16 | BIT9 | BIT8 | bMaskByte0), "%s: RF mask 0x%x", what, evlog[i].c);
+		CHECK(evlog[i].d == rf18_want(ch), "%s: RF 0x18 = 0x%x, want 0x%x", what, evlog[i].d, rf18_want(ch));
+		seen++;
+	}
+	CHECK(seen == 4, "%s: RF 0x18 written %u times, want once per path", what, seen);
 }
 
 /*
@@ -128,7 +158,7 @@ static void test_rule(void)
 	CHECK(rtw_rx_rearm_igi(0x1c) == 0x1a, "the step goes down where it can");
 }
 
-static void test_channel_switch(u8 from, u8 to)
+static void test_band_change(u8 from, u8 to)
 {
 	char what[32];
 	u32 igi[4];
@@ -138,10 +168,62 @@ static void test_channel_switch(u8 from, u8 to)
 	snapshot_igi(igi);
 	phy_SwChnlAndSetBwMode8814A(&ad);
 
-	CHECK(count(EV_RF_W) == 1, "%s: the channel was not switched", what);
+	CHECK(count(EV_BAND) == 1, "%s: %u baseband band switches", what, count(EV_BAND));
+	CHECK(evlog[first(EV_BAND)].a == (to > 14 ? BAND_ON_5G : BAND_ON_2_4G), "%s: wrong band", what);
+	check_rf18(to, what);
+	CHECK(last(EV_RF_W) < first(EV_BAND), "%s: RF 0x18 written after the baseband changed band", what);
 	CHECK(count(EV_TXPWR) == 1 && last(EV_TXPWR) < (int)nev - 8, "%s: transmit power set after the re-arm", what);
 	check_rearm_last(igi, what);
 	CHECK(!ad.hal.bSwChnl && !ad.hal.bSwChnlAndSetBWInProgress, "%s: switch left pending", what);
+}
+
+static void test_same_band(u8 from, u8 to)
+{
+	char what[32];
+	u32 igi[4];
+	int fc = -1, agc = -1;
+	unsigned int i;
+
+	snprintf(what, sizeof(what), "%u -> %u", from, to);
+	setup(from, to);
+	snapshot_igi(igi);
+	phy_SwChnlAndSetBwMode8814A(&ad);
+
+	CHECK(count(EV_BAND) == 0, "%s: baseband band switch inside a band", what);
+	check_rf18(to, what);
+	for (i = 0; i < nev; i++) {
+		if (evlog[i].type == EV_BB_W && evlog[i].a == rFc_area_Jaguar)
+			fc = (int)i;
+		if (evlog[i].type == EV_BB_W && evlog[i].a == rAGC_table_Jaguar2)
+			agc = (int)i;
+	}
+	/* the vendor's order inside a band: it never left the receiver deaf */
+	CHECK(fc >= 0 && fc < first(EV_RF_W), "%s: RF 0x18 written before the fc area", what);
+	if (to > 14)
+		CHECK(agc > last(EV_RF_W), "%s: AGC table set before RF 0x18", what);
+	check_rearm_last(igi, what);
+}
+
+static void test_fw_offload(void)
+{
+	u32 igi[4];
+
+	setup(6, 104);
+	ad.hal.RegFWOffload = 2;
+	snapshot_igi(igi);
+	phy_SwChnlAndSetBwMode8814A(&ad);
+	CHECK(count(EV_RF_W) == 0, "firmware channel switch: the driver wrote the RF too");
+	CHECK(count(EV_H2C) == 1 && count(EV_BAND) == 1 && first(EV_BAND) < first(EV_H2C), "firmware channel switch: order changed");
+	check_rearm_last(igi, "firmware channel switch");
+}
+
+static void test_pseudo_rf(void)
+{
+	setup(6, 104);
+	ad.hal.rf_chip = RF_PSEUDO_11N;
+	phy_SwChnlAndSetBwMode8814A(&ad);
+	CHECK(count(EV_RF_W) == 0, "pseudo RF: RF 0x18 written");
+	CHECK(count(EV_BAND) == 1, "pseudo RF: no baseband band switch");
 }
 
 static void test_bw_only_and_iqk(void)
@@ -153,7 +235,7 @@ static void test_bw_only_and_iqk(void)
 	ad.hal.bNeedIQK = 1;
 	snapshot_igi(igi);
 	phy_SwChnlAndSetBwMode8814A(&ad);
-	CHECK(count(EV_RF_W) == 0, "bandwidth only: the channel was written");
+	CHECK(count(EV_RF_W) == 0 && count(EV_BAND) == 0, "bandwidth only: the channel was written");
 	CHECK(count(EV_BW) == 1 && count(EV_IQK) == 1, "bandwidth only: bandwidth or IQK missing");
 	CHECK(last(EV_IQK) < (int)nev - 8, "the IQK runs after the re-arm");
 	check_rearm_last(igi, "bandwidth only, with IQK");
@@ -182,12 +264,22 @@ static void test_cannot_run(void)
 
 int main(void)
 {
-	static const u8 sw[][2] = { { 6, 36 }, { 6, 104 }, { 36, 6 }, { 104, 6 }, { 1, 6 }, { 36, 40 }, { 40, 149 } };
+	static const u8 cross[][2] = {
+		{ 6, 36 }, { 6, 104 }, { 1, 140 }, { 11, 149 }, { 14, 165 },
+		{ 36, 6 }, { 104, 6 }, { 140, 1 }, { 161, 11 }, { 64, 13 },
+	};
+	static const u8 inside[][2] = {
+		{ 1, 6 }, { 6, 11 }, { 13, 14 }, { 36, 40 }, { 40, 104 }, { 104, 100 }, { 100, 140 }, { 140, 149 }, { 165, 36 },
+	};
 	unsigned int i;
 
 	test_rule();
-	for (i = 0; i < ARRAY_SIZE(sw); i++)
-		test_channel_switch(sw[i][0], sw[i][1]);
+	for (i = 0; i < ARRAY_SIZE(cross); i++)
+		test_band_change(cross[i][0], cross[i][1]);
+	for (i = 0; i < ARRAY_SIZE(inside); i++)
+		test_same_band(inside[i][0], inside[i][1]);
+	test_fw_offload();
+	test_pseudo_rf();
 	test_bw_only_and_iqk();
 	test_mp_mode();
 	test_cannot_run();
@@ -196,6 +288,7 @@ int main(void)
 		printf("rx-rearm-test: %d checks failed\n", failures);
 		return 1;
 	}
-	printf("rx-rearm-test: %zu channel switches, 3 special cases, the gain rule over its whole field: ok\n", ARRAY_SIZE(sw));
+	printf("rx-rearm-test: %zu band changes, %zu moves inside a band, 5 special cases, the gain rule over its whole field: ok\n",
+	       ARRAY_SIZE(cross), ARRAY_SIZE(inside));
 	return 0;
 }

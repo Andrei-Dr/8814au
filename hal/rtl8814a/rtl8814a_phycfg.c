@@ -967,26 +967,26 @@ phy_SetBwRegAgc_8814A(
 }
 
 
+/* The band the baseband is set for, as the MAC holds it. */
+static u8 phy_bb_band_8814a(PADAPTER pAdapter)
+{
+	return (rtw_read8(pAdapter, REG_CCK_CHECK_8814A) & BIT7) ? BAND_ON_5G : BAND_ON_2_4G;
+}
+
+static u8 phy_ch_band_8814a(u8 channel)
+{
+	return channel > 14 ? BAND_ON_5G : BAND_ON_2_4G;
+}
+
 BOOLEAN
 phy_SwBand8814A(
 		PADAPTER	pAdapter,
 		u8			channelToSW)
 {
-	u8			u1Btmp;
 	BOOLEAN		ret_value = _TRUE;
-	u8			Band = BAND_ON_5G, BandToSW;
-
-	u1Btmp = rtw_read8(pAdapter, REG_CCK_CHECK_8814A);
-	if (u1Btmp & BIT7)
-		Band = BAND_ON_5G;
-	else
-		Band = BAND_ON_2_4G;
-
+	u8			Band = phy_bb_band_8814a(pAdapter);
 	/* Use current channel to judge Band Type and switch Band if need. */
-	if (channelToSW > 14)
-		BandToSW = BAND_ON_5G;
-	else
-		BandToSW = BAND_ON_2_4G;
+	u8			BandToSW = phy_ch_band_8814a(channelToSW);
 
 	if (BandToSW != Band)
 		PHY_SwitchWirelessBand8814A(pAdapter, BandToSW);
@@ -1861,20 +1861,67 @@ phy_ConfigKFree8814A(
 	}
 }
 
+/* The band and the channel of every RF path: RF 0x18. */
+static void phy_rf_set_channel_8814a(PADAPTER pAdapter, u8 channelToSW)
+{
+	HAL_DATA_TYPE	*pHalData = GET_HAL_DATA(pAdapter);
+	enum rf_path	eRFPath;
+	u32		RFValToWR, RFTmpVal, BitShift, BitMask;
+
+	for (eRFPath = 0; eRFPath < pHalData->NumTotalRFPath; eRFPath++) {
+		/* RF_MOD_AG */
+		if (36 <= channelToSW && channelToSW <= 64)
+			RFValToWR = 0x101;	 /* 5'b00101 */
+		else if (100 <= channelToSW && channelToSW <= 140)
+			RFValToWR = 0x301;	/* 5'b01101 */
+		else if (140 < channelToSW)
+			RFValToWR = 0x501;	/* 5'b10101 */
+		else
+			RFValToWR = 0x000;	/* 5'b00000 */
+
+		/* Channel to switch */
+		BitMask = BIT18 | BIT17 | BIT16 | BIT9 | BIT8;
+		BitShift =  PHY_CalculateBitShift(BitMask);
+		RFTmpVal = channelToSW | (RFValToWR << BitShift);
+
+		BitMask = BIT18 | BIT17 | BIT16 | BIT9 | BIT8 | bMaskByte0;
+
+		phy_set_rf_reg(pAdapter, eRFPath, RF_CHNLBW_Jaguar, BitMask, RFTmpVal);
+	}
+}
+
 void
 phy_SwChnl8814A(
 		PADAPTER					pAdapter
 )
 {
-	enum rf_path		eRFPath = RF_PATH_A, channelIdx = 0;
+	enum rf_path		channelIdx = 0;
 	HAL_DATA_TYPE	*pHalData = GET_HAL_DATA(pAdapter);
 #ifdef CONFIG_RF_POWER_TRIM
 	struct kfree_data_t *kfree_data = &pHalData->kfree_data;
 #endif
 	u8			channelToSW = pHalData->current_channel;
-	u32			RFValToWR , RFTmpVal, BitShift, BitMask;
+	/*
+	 * When the band changes, the RF goes to the new band first and the
+	 * baseband follows. In the vendor's order the RF band is written to a
+	 * baseband that already receives on the new band, and how soon after
+	 * its reset decides: from 2.4 GHz to channel 104 the receiver stayed
+	 * deaf, with its RF in receive mode, in about one switch of five,
+	 * until the next retune inside the band; in 30 of 30 with 5 ms
+	 * between the two steps, in 28 of 30 with RF 0x18 written a second
+	 * time. A baseband reset or a new initial gain did not end it. With
+	 * the RF first and the re-arm that ends the retune: 0 of 235. The RF
+	 * first needs that re-arm: 12 of 40 without it. The firmware's
+	 * channel switch keeps the vendor's order, it writes the RF itself.
+	 */
+	bool			rf_first = phy_bb_band_8814a(pAdapter) != phy_ch_band_8814a(channelToSW)
+					   && pHalData->rf_chip != RF_PSEUDO_11N
+					   && pHalData->RegFWOffload != 2;
 
 	/* RTW_INFO("[BW:CHNL], phy_SwChnl8814A(), switch to channel %d !!\n", channelToSW); */
+
+	if (rf_first)
+		phy_rf_set_channel_8814a(pAdapter, channelToSW);
 
 	if (phy_SwBand8814A(pAdapter, channelToSW) == FALSE)
 		RTW_INFO("error Chnl %d", channelToSW);
@@ -1916,26 +1963,8 @@ phy_SwChnl8814A(
 		else
 			phy_set_bb_reg(pAdapter, rFc_area_Jaguar, 0x1ffe0000, 0x96a);
 
-		for (eRFPath = 0; eRFPath < pHalData->NumTotalRFPath; eRFPath++) {
-			/* RF_MOD_AG */
-			if (36 <= channelToSW && channelToSW <= 64)
-				RFValToWR = 0x101;	 /* 5'b00101 */
-			else if (100 <= channelToSW && channelToSW <= 140)
-				RFValToWR = 0x301;	/* 5'b01101 */
-			else if (140 < channelToSW)
-				RFValToWR = 0x501;	/* 5'b10101 */
-			else
-				RFValToWR = 0x000;	/* 5'b00000 */
-
-			/* Channel to switch */
-			BitMask = BIT18 | BIT17 | BIT16 | BIT9 | BIT8;
-			BitShift =  PHY_CalculateBitShift(BitMask);
-			RFTmpVal = channelToSW | (RFValToWR << BitShift);
-
-			BitMask = BIT18 | BIT17 | BIT16 | BIT9 | BIT8 | bMaskByte0;
-
-			phy_set_rf_reg(pAdapter, eRFPath, RF_CHNLBW_Jaguar, BitMask, RFTmpVal);
-		}
+		if (!rf_first)
+			phy_rf_set_channel_8814a(pAdapter, channelToSW);
 
 		if (36 <= channelToSW && channelToSW <= 64)				/* Band 1 & Band 2 */
 			phy_set_bb_reg(pAdapter, rAGC_table_Jaguar2, 0x1F, 1);	/* 0x958[4:0] = 0x1 */
