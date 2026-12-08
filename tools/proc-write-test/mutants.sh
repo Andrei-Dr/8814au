@@ -102,6 +102,10 @@ mutant "tdls_get: the address of tdls_sta= in an array with no room for a termin
 	's/\tchar charmac\[17 \+ 1\] = "";\n/\tchar charmac[17];\n/'
 mutant "tdls_get: the address of tdls_sta= copied over its terminator" $L \
 	's/copy_from_user\(charmac, wrqu->data\.pointer \+ 9, sizeof\(charmac\) - 1\)/copy_from_user(charmac, wrqu->data.pointer + 9, sizeof(charmac))/'
+mutant "apinfo: the caller's bytes in an array with no room for a terminator" $L \
+	's/\tchar data\[32 \+ 1\] = "";\n/\tchar data[32];\n/'
+mutant "apinfo: the caller's bytes copied over the terminator" $L \
+	's/copy_from_user\(data, pdata->pointer, 32\)/copy_from_user(data, pdata->pointer, sizeof(data))/'
 
 echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"

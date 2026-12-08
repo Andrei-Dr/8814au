@@ -3798,7 +3798,8 @@ static int rtw_get_ap_info(struct net_device *dev,
 	_list	*plist, *phead;
 	unsigned char *pbuf;
 	u8 bssid[ETH_ALEN];
-	char data[32];
+	/* the 32 bytes taken from the caller and the terminator the print goes by */
+	char data[32 + 1] = "";
 	struct wlan_network *pnetwork = NULL;
 	_adapter *padapter = (_adapter *)rtw_netdev_priv(dev);
 	struct mlme_priv *pmlmepriv = &(padapter->mlmepriv);

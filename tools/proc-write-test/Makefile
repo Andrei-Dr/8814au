@@ -139,6 +139,13 @@ p2p_set_extract.h: $(OSDEP)/ioctl_linux.c
 	     p && /^}/ { exit } \
 	     END { exit !(ended && copied && !bad) }' $< || \
 		{ echo "p2p_set_extract.h: tdls_get tdls_sta= prints the address it copied from its caller as a string with no terminator behind it"; rm -f $@; exit 1; }
+	@awk '/^static int rtw_get_ap_info\(/ { p = 1 } \
+	     p && /^\tchar data\[32 \+ 1\] = "";$$/ { ended = 1; next } \
+	     p && /copy_from_user\(data, / { n++; if (/copy_from_user\(data, pdata->pointer, 32\)/) copied = 1; next } \
+	     p && /[^a-z_>.]data\[|\(data, [^b]|[^a-z_>.]data = / { bad = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !(ended && copied && n == 1 && !bad) }' $< || \
+		{ echo "p2p_set_extract.h: apinfo prints the bytes it copied from its caller as a string with no terminator behind them"; rm -f $@; exit 1; }
 	@grep -q 'if (len > sizeof(pwdinfo->nego_ssid))' $< && \
 	grep -q 'wrqu->data.length - 36 > sizeof(pinvite_req_info->go_ssid)' $< || \
 		{ echo "p2p_set_extract.h: an SSID of a p2p_set command in $< is copied without the size of its field"; rm -f $@; exit 1; }
