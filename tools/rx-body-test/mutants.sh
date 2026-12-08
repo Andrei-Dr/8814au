@@ -20,7 +20,7 @@ fail=0 total=0
 
 # every header the tests include and every source file "make wiring" reads
 scratch() {
-	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtw_rx_body.h "$core"/rtw_wlan_util.c "$core"/rtw_recv.c "$core"/rtw_sta_mgt.c "$tmp"/ || exit 2
+	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtw_rx_body.h "$inc"/rtw_rx_frame.h "$core"/rtw_wlan_util.c "$core"/rtw_recv.c "$core"/rtw_sta_mgt.c "$tmp"/ || exit 2
 }
 # a removed rule may leave a variable unused: warnings are not the point here
 passes() {
@@ -132,6 +132,17 @@ mutant "site: a body too short for an LLC/SNAP header converted" $R \
 	's/(\tif \(llc == RTW_RX_LLC_SHORT\) \{\n\t\trtw_rx_drop\([^\n]*\n)\t\treturn _FAIL;\n/$1/'
 mutant "site: every body taken for RFC 1042" $R \
 	's/\tbsnaphdr = llc == RTW_RX_LLC_STRIP;/\tbsnaphdr = _TRUE;/'
+
+mutant "mgmt: no length check" $B \
+	's/\tif \(len < hdrlen \+ iv_len \+ icv_len \+ rtw_rx_mgmt_fixed_len\(stype\)\)\n\t\treturn 0;\n//'
+mutant "mgmt: the fixed fields not counted" $B \
+	's/if \(len < hdrlen \+ iv_len \+ icv_len \+ rtw_rx_mgmt_fixed_len\(stype\)\)/if (len < hdrlen + iv_len + icv_len)/'
+mutant "mgmt: the MIC counted in the body" $B \
+	's/\*data_len = len - hdrlen - iv_len - icv_len;/*data_len = len - hdrlen - iv_len;/'
+mutant "site: a protected management frame too short for its subtype decrypted" $R \
+	's/(\t\trtw_rx_drop\(&adapter->recvpriv, RTW_RX_DROP_MGMT_SHORT\);\n)\t\tgoto fail;\n/$1/'
+mutant "site: the body of a protected management frame taken by the wrong subtype" $R \
+	's/(pattrib->icv_len,\n\t\t\t\t   )subtype, &data_len\)\)/${1}WIFI_ACTION, \&data_len))/'
 
 echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"

@@ -21,8 +21,8 @@ WARN := -Wall -Wextra -Werror -Wshadow -Wno-missing-field-initializers
 # rxparse_host.h: the kernel types the RX parser headers use, in user space
 CFLAGS := -std=gnu11 -O1 -g -fno-omit-frame-pointer $(WARN) $(SAN) -iquote . -iquote $(INC) -iquote ../rx-parser-test
 
-SRCS := test_eapol.c test_tcp.c test_mic.c test_llc.c
-HDRS := t.h $(INC)/rtw_rx_body.h
+SRCS := test_eapol.c test_tcp.c test_mic.c test_llc.c test_mgmt.c
+HDRS := t.h $(INC)/rtw_rx_body.h $(INC)/rtw_rx_frame.h
 OUT ?= rxbody_test
 
 .PHONY: check wiring mutants clean
@@ -50,6 +50,10 @@ $(OUT): main.c $(SRCS) $(HDRS)
 # wlanhdr_to_ethhdr() asks rtw_rx_llc_kind() about the body behind the
 # header, IV and mesh control, once the ICV is off, drops what it refuses,
 # and strips the LLC/SNAP header exactly when the rule says so.
+#
+# validate_mgmt_protect() takes the body of a protected management frame
+# from rtw_rx_mgmt_prot_body() over the frame's own length and subtype, and
+# drops a frame it refuses before it reads the key index or decrypts.
 wiring: $(CORE)/rtw_wlan_util.c $(CORE)/rtw_recv.c $(CORE)/rtw_sta_mgt.c
 	@awk '/^void parsing_eapol_packet\(/ { p = 1 } \
 	     p && /^\tswitch \(rtw_eapol_kind\(key_payload, len\)\) \{$$/ { s = 1 } \
@@ -96,6 +100,17 @@ wiring: $(CORE)/rtw_wlan_util.c $(CORE)/rtw_recv.c $(CORE)/rtw_sta_mgt.c
 	     p && /^}/ { exit } \
 	     END { exit !(ok && !bad) }' $(CORE)/rtw_recv.c || \
 		{ echo "wiring: wlanhdr_to_ethhdr() does not go by rtw_rx_llc_kind() for the body behind the header, IV and mesh control"; exit 1; }
+	@awk '/^static sint validate_mgmt_protect\(/ { p = 1 } \
+	     p && /^\tSET_ICE_IV_LEN\(pattrib->iv_len, pattrib->icv_len, pattrib->encrypt\);$$/ { s = 1 } \
+	     p && s && /^\tif \(!rtw_rx_mgmt_prot_body\(precv_frame->u\.hdr\.len, pattrib->hdrlen, pattrib->iv_len, pattrib->icv_len,$$/ { c = 1; next } \
+	     p && c == 1 { c = /^\t\t\t\t   subtype, &data_len\)\) \{$$/ ? 2 : 0; next } \
+	     p && c == 2 { c = /^\t\trtw_rx_drop\(&adapter->recvpriv, RTW_RX_DROP_MGMT_SHORT\);$$/ ? 3 : 0; next } \
+	     p && c == 3 { if (/^\t\tgoto fail;$$/) ok = 1; c = 0 } \
+	     p && /data_len = / && !/^\tu32 data_len = 0;$$/ { bad = 1 } \
+	     p && /pattrib->key_index = |rtw_aes_decrypt\(/ && !ok { bad = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !(ok && !bad) }' $(CORE)/rtw_recv.c || \
+		{ echo "wiring: validate_mgmt_protect() does not take the body from rtw_rx_mgmt_prot_body() and drop a short frame before it decrypts"; exit 1; }
 
 mutants:
 	sh ./mutants.sh
