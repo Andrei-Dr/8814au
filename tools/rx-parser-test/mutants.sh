@@ -23,7 +23,7 @@ fail=0 total=0
 # The scratch copy: every header the tests include and every source file the
 # build or the source checks ("make wiring") read.
 scratch() {
-	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtl8814a_rxparse.h "$inc"/rtw_rx_frame.h "$inc"/rtw_rx_radiotap.h "$inc"/rtw_rx_pn.h "$inc"/rtw_tx_key.h "$inc"/rtw_rx_msdu.h "$inc"/rtw_rx_ie.h "$inc"/rtl8814a_recv.h "$inc"/rtw_rx_agg.h "$inc"/rtw_pppoe_tag.h "$inc"/rtw_br_frame.h "$inc"/wlan_bssdef.h "$inc"/rtw_security.h "$inc"/wifi.h "$inc"/ieee80211.h "$inc"/basic_types.h "$inc"/rtw_ht.h "$inc"/rtw_vht.h "$inc"/rtw_rf.h "$inc"/osdep_service.h "$core"/rtw_security.c "$core"/rtw_ieee80211.c "$core"/rtw_recv.c "$core"/rtw_br_ext.c test_txkey.c "$tmp"/ || exit 2
+	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtl8814a_rxparse.h "$inc"/rtw_rx_frame.h "$inc"/rtw_rx_radiotap.h "$inc"/rtw_rx_pn.h "$inc"/rtw_tx_key.h "$inc"/rtw_rx_msdu.h "$inc"/rtw_rx_ie.h "$inc"/rtl8814a_recv.h "$inc"/rtw_rx_agg.h "$inc"/rtw_pppoe_tag.h "$inc"/rtw_br_frame.h "$inc"/wlan_bssdef.h "$inc"/rtw_security.h "$inc"/wifi.h "$inc"/ieee80211.h "$inc"/basic_types.h "$inc"/rtw_ht.h "$inc"/rtw_vht.h "$inc"/rtw_rf.h "$inc"/osdep_service.h "$core"/rtw_security.c "$core"/rtw_ieee80211.c "$core"/rtw_recv.c "$core"/rtw_br_ext.c "$core"/rtw_mlme_ext.c test_txkey.c "$tmp"/ || exit 2
 	mkdir "$tmp"/cmn_info && cp "$inc"/cmn_info/rtw_sta_info.h "$tmp"/cmn_info/ || exit 2
 }
 # a removed guard may leave a variable unused: warnings are not the point here
@@ -710,6 +710,34 @@ mutant "RSN parser: PMKID list not checked against the element" $G \
 	's/if \(ie \+ ie_len < pos \+ 16 \* cnt\) \{/if (0) {/'
 mutant "RSN parser: group management suite taken from an element that ends before it" $G \
 	's/(\/\* Group Mgmt CS \*\/\n\t)if \(ie \+ ie_len < pos \+ 4\) \{/$1if (0) {/'
+mutant "PMKID rewrite: an element that does not parse rewritten" $G \
+	's/\tif \(rtw_rsne_info_parse\(ie, ie_len, &info\) != _SUCCESS\)\n\t\treturn 0;\n/\trtw_rsne_info_parse(ie, ie_len, \&info);\n/'
+mutant "PMKID rewrite: a count written into an element that ends before its capabilities" $G \
+	's/\tif \(!info\.cap\)\n\t\treturn ie_len;\n//'
+mutant "PMKID rewrite: the count looked for behind a list that is not there" $G \
+	's/\tpos = info\.cap \+ 2;/\tpos = info.pmkid_list ? info.pmkid_list - 2 : ie + ie_len;/'
+mutant "PMKID rewrite: the rest of the element taken from the first PMKID" $G \
+	's/rest = info\.pmkid_list \? info\.pmkid_list \+ 16 \* info\.pmkid_cnt : ie \+ ie_len;/rest = info.pmkid_list ? info.pmkid_list : ie + ie_len;/'
+mutant "PMKID rewrite: an element grown past its buffer" $G \
+	's/if \(len > ie_max \|\| len > 2 \+ 255\)/if (len > 2 + 255)/'
+mutant "PMKID rewrite: a buffer that the element fills refused" $G \
+	's/if \(len > ie_max \|\| len > 2 \+ 255\)/if (len >= ie_max || len > 2 + 255)/'
+mutant "PMKID rewrite: an element grown past its length byte" $G \
+	's/if \(len > ie_max \|\| len > 2 \+ 255\)/if (len > ie_max)/'
+mutant "PMKID rewrite: an element of 257 bytes refused" $G \
+	's/if \(len > ie_max \|\| len > 2 \+ 255\)/if (len > ie_max || len >= 2 + 255)/'
+mutant "PMKID rewrite: what follows the list left where it was" $G \
+	's/\t_rtw_memmove\(pos \+ 2 \+ 16 \* cnt, rest, rest_len\);\n//'
+mutant "PMKID rewrite: what follows the list moved by a copy that may not overlap" $G \
+	's/_rtw_memmove\(pos \+ 2 \+ 16 \* cnt, rest, rest_len\);/_rtw_memcpy(pos + 2 + 16 * cnt, rest, rest_len);/'
+mutant "PMKID rewrite: the length byte left as it was" $G \
+	's/(RTW_PUT_LE16\(pos, cnt\);[\s\S]*?)\tie\[1\] = \(u8\)\(len - 2\);\n/$1/'
+mutant "association request: the cached PMKID written into the elements of the join" rtw_mlme_ext.c \
+	's/rtw_rsn_sync_pmkid\(padapter, rsne_buf, pIE->Length \+ 2, sizeof\(rsne_buf\), entry\)/rtw_rsn_sync_pmkid(padapter, (u8 *)pIE, pIE->Length + 2, sizeof(rsne_buf), entry)/'
+mutant "association request: the cached PMKID written into a copy shorter than an element" rtw_mlme_ext.c \
+	's/u8 rsne_buf\[2 \+ 255\];/u8 rsne_buf[255];/'
+mutant "association request: the RSN element sent as the join has it, not as rewritten" rtw_mlme_ext.c \
+	's/rtw_set_ie\(pframe, EID_WPA2, rsne\[1\], rsne \+ 2, /rtw_set_ie(pframe, EID_WPA2, pIE->Length, pIE->data, /'
 mutant "width: taken from an HT operation element of one byte" $G \
 	's/if \(ht_op_ie && ht_op_ielen >= 2\) \{/if (ht_op_ie \&\& ht_op_ielen) {/'
 mutant "width: primary channel taken from an empty HT operation element" $G \

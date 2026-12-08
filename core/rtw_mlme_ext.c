@@ -9265,16 +9265,26 @@ void _issue_assocreq(_adapter *padapter, u8 is_reassoc)
 			} else
 #endif
 			{
+				u8 *rsne = (u8 *)pIE;
 #ifdef CONFIG_IOCTL_CFG80211
+				/*
+				 * The cached PMKID goes into a copy that has room for
+				 * the longest element: the elements of the join stay
+				 * as they are, the one behind this one too.
+				 */
+				u8 rsne_buf[2 + 255];
+
 				if (rtw_sec_chk_auth_alg(padapter, WLAN_AUTH_OPEN) &&
 					rtw_sec_chk_auth_type(padapter, NL80211_AUTHTYPE_SAE)) {
 					s32 entry = rtw_cached_pmkid(padapter, pmlmepriv->assoc_bssid);
 
-					rtw_rsn_sync_pmkid(padapter, (u8 *)pIE, (pIE->Length + 2), entry);
+					_rtw_memcpy(rsne_buf, pIE, pIE->Length + 2);
+					if (rtw_rsn_sync_pmkid(padapter, rsne_buf, pIE->Length + 2, sizeof(rsne_buf), entry))
+						rsne = rsne_buf;
 				}
 #endif /* CONFIG_IOCTL_CFG80211 */
 
-				pframe = rtw_set_ie(pframe, EID_WPA2, pIE->Length, pIE->data, &(pattrib->pktlen));
+				pframe = rtw_set_ie(pframe, EID_WPA2, rsne[1], rsne + 2, &(pattrib->pktlen));
 			}
 			break;
 #ifdef CONFIG_80211N_HT

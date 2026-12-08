@@ -28,6 +28,7 @@ typedef unsigned int uint;
 /* the driver's compare answers _TRUE for equal bytes */
 #define _rtw_memcmp(a, b, n)	(memcmp((a), (b), (n)) == 0 ? _TRUE : _FALSE)
 #define _rtw_memcpy(d, s, n)	memcpy((d), (s), (n))
+#define _rtw_memmove(d, s, n)	memmove((d), (s), (n))
 
 #define RTW_GET_LE16(p)	((u16)(((const u8 *)(p))[0] | ((const u8 *)(p))[1] << 8))
 #define RTW_PUT_LE16(p, v)	do { (p)[0] = (u8)((u16)(v) & 0xff); (p)[1] = (u8)((u16)(v) >> 8); } while (0)

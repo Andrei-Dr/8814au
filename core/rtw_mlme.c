@@ -4328,13 +4328,14 @@ int rtw_cached_pmkid(_adapter *Adapter, u8 *bssid)
 	return SecIsInPMKIDList(Adapter, bssid);
 }
 
-int rtw_rsn_sync_pmkid(_adapter *adapter, u8 *ie, uint ie_len, int i_ent)
+/* ie is an RSN element of ie_len bytes in a buffer of ie_max bytes; see rtw_rsne_set_pmkid() */
+int rtw_rsn_sync_pmkid(_adapter *adapter, u8 *ie, uint ie_len, uint ie_max, int i_ent)
 {
 	struct security_priv *sec = &adapter->securitypriv;
 	const u8 *pmkid = i_ent >= 0 ? sec->PMKIDList[i_ent].PMKID : NULL;
 	uint len;
 
-	len = rtw_rsne_set_pmkid(ie, ie_len, pmkid);
+	len = rtw_rsne_set_pmkid(ie, ie_len, ie_max, pmkid);
 	if (!len) {
 		RTW_WARN(FUNC_ADPT_FMT" rtw_rsne_info_parse error\n"
 			, FUNC_ADPT_ARG(adapter));
@@ -4351,7 +4352,8 @@ int rtw_rsn_sync_pmkid(_adapter *adapter, u8 *ie, uint ie_len, int i_ent)
 	return len;
 }
 
-sint rtw_restruct_sec_ie(_adapter *adapter, u8 *out_ie)
+/* out_ie has room for out_max bytes; what does not fit is left out, and 0 is the answer */
+sint rtw_restruct_sec_ie(_adapter *adapter, u8 *out_ie, uint out_max)
 {
 	u8 authmode = 0x0;
 	uint	ielength = 0;
@@ -4367,11 +4369,15 @@ sint rtw_restruct_sec_ie(_adapter *adapter, u8 *out_ie)
 		authmode = _WPA2_IE_ID_;
 
 	if (check_fwstate(pmlmepriv, WIFI_UNDER_WPS)) {
+		if (psecuritypriv->wps_ie_len > out_max)
+			return 0;
 		_rtw_memcpy(out_ie, psecuritypriv->wps_ie, psecuritypriv->wps_ie_len);
 		ielength = psecuritypriv->wps_ie_len;
 
 	} else if ((authmode == _WPA_IE_ID_) || (authmode == _WPA2_IE_ID_)) {
 		/* copy RSN or SSN		 */
+		if (psecuritypriv->supplicant_ie[1] + 2u > out_max)
+			return 0;
 		_rtw_memcpy(out_ie, psecuritypriv->supplicant_ie, psecuritypriv->supplicant_ie[1] + 2);
 		/* debug for CONFIG_IEEE80211W
 		{
@@ -4387,7 +4393,7 @@ sint rtw_restruct_sec_ie(_adapter *adapter, u8 *out_ie)
 
 	if (authmode == WLAN_EID_RSN) {
 		iEntry = SecIsInPMKIDList(adapter, pmlmepriv->assoc_bssid);
-		ielength = rtw_rsn_sync_pmkid(adapter, out_ie, ielength, iEntry);
+		ielength = rtw_rsn_sync_pmkid(adapter, out_ie, ielength, out_max, iEntry);
 	}
 
 	return ielength;

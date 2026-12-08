@@ -644,7 +644,8 @@ static uint t_rsne(u8 *b, int akms, int cnt, const char *ids, int gm, int tail)
 
 /*
  * One rewrite in a buffer of exactly room bytes: the answer is want_len, and
- * the element is want (NULL: the bytes it was given).
+ * the element is want (NULL: the bytes it was given). A write or a read
+ * behind the buffer is the sanitizer's to report.
  */
 static void t_set_pmkid(const char *what, const u8 *in, uint in_len, uint room, const u8 *pmkid,
 			const u8 *want, uint want_len)
@@ -656,7 +657,7 @@ static void t_set_pmkid(const char *what, const u8 *in, uint in_len, uint room, 
 	memset(tmp, 0xa5, sizeof(tmp));
 	memcpy(tmp, in, in_len);
 	b = t_exact(tmp, room);
-	got = rtw_rsne_set_pmkid(b, in_len, pmkid);
+	got = rtw_rsne_set_pmkid(b, in_len, room, pmkid);
 	CHECK(got == want_len, "%s: length %u, not %u", what, got, want_len);
 	CHECK(memcmp(b, want ? want : in, cmp_len) == 0, "%s: bytes of the element", what);
 	CHECK(room <= in_len || room <= want_len || b[room - 1] == 0xa5, "%s: byte behind the element", what);
@@ -705,6 +706,61 @@ static void test_rsne_set_pmkid(void)
 	t_set_pmkid("no PMKID in an element without a count", in, n, n, NULL, NULL, n);
 	n = t_rsne(in, 1, 1, "", 0, 0);
 	t_set_pmkid("no PMKID in an element that ends behind its count", in, n, n, NULL, NULL, n);
+
+	/* an element that ends with its capabilities gets a count and the PMKID, 18 bytes, where the buffer has them */
+	n = t_rsne(in, 1, -1, "", 0, 0);
+	w = t_rsne(want, 1, 1, "B", 0, 0);
+	CHECK(w == n + 18, "a count and a PMKID are 18 bytes: %u %u", n, w);
+	t_set_pmkid("a PMKID into an element without a count", in, n, n + 18, b, want, w);
+	t_set_pmkid("a PMKID into an element without a count, in the longest buffer", in, n, T_RSNE_MAX, b, want, w);
+	t_set_pmkid("a PMKID into an element without a count, one byte short", in, n, n + 17, b, NULL, n);
+	t_set_pmkid("a PMKID into an element without a count, no room", in, n, n, b, NULL, n);
+
+	/* a count with no list behind it is the count: the PMKID follows it */
+	n = t_rsne(in, 1, 1, "", 0, 0);
+	t_set_pmkid("a PMKID into an element that ends behind its count", in, n, n + 16, b, want, w);
+	t_set_pmkid("a PMKID into an element that ends behind its count, one byte short", in, n, n + 15, b, NULL, n);
+
+	/* an empty list in a buffer without the 16 bytes stays empty */
+	for (gm = 0; gm <= 1; gm++) {
+		n = t_rsne(in, 1, 0, "", gm, 0);
+		t_set_pmkid("a PMKID into an empty list, one byte short", in, n, n + 15, b, NULL, n);
+		t_set_pmkid("a PMKID into an empty list, no room", in, n, n, b, NULL, n);
+	}
+
+	/* an element that ends before its capabilities has no place for a count */
+	n = t_rsne(in, 1, -1, "", 0, 0);
+	for (w = 4; w < n; w++) {
+		static const u8 cut_ok[22] = { [4] = 1, [8] = 1, [10] = 1, [14] = 1, [16] = 1, [20] = 1 };
+
+		memcpy(want, in, w);
+		want[1] = (u8)(w - 2);
+		t_set_pmkid("a PMKID into an element cut before its capabilities", want, w, T_RSNE_MAX, b, NULL,
+			    cut_ok[w] ? w : 0);
+		t_set_pmkid("no PMKID in an element cut before its capabilities", want, w, w, NULL, NULL,
+			    cut_ok[w] ? w : 0);
+	}
+
+	/* what follows the list moves with its end, whatever it is: up over itself, and down */
+	n = t_rsne(in, 1, 0, "", 1, 20);
+	w = t_rsne(want, 1, 1, "B", 1, 20);
+	t_set_pmkid("a PMKID in front of 24 more bytes", in, n, w, b, want, w);
+	n = t_rsne(in, 1, 3, "ABC", 1, 20);
+	t_set_pmkid("one PMKID in place of three in front of 24 more bytes", in, n, n, b, want, w);
+	w = t_rsne(want, 1, 0, "", 1, 20);
+	t_set_pmkid("three PMKIDs taken out in front of 24 more bytes", in, n, n, NULL, want, w);
+
+	/* no element is longer than its length byte says: 257 bytes are the last that take the PMKID */
+	n = t_rsne(in, 54, 0, "", 1, 1);
+	w = t_rsne(want, 54, 1, "B", 1, 1);
+	CHECK(n == T_RSNE_MAX - 16 && w == T_RSNE_MAX, "241 and 257 bytes: %u %u", n, w);
+	t_set_pmkid("a PMKID that makes 257 bytes", in, n, 2 * T_RSNE_MAX, b, want, w);
+	t_set_pmkid("a PMKID that makes 257 bytes in 256", in, n, T_RSNE_MAX - 1, b, NULL, n);
+	n = t_rsne(in, 54, 0, "", 1, 2);
+	t_set_pmkid("a PMKID that would make 258 bytes", in, n, 2 * T_RSNE_MAX, b, NULL, n);
+	n = t_rsne(in, 59, -1, "", 0, 0);
+	CHECK(n == T_RSNE_MAX - 3, "254 bytes: %u", n);
+	t_set_pmkid("a count and a PMKID that would make 272 bytes", in, n, 2 * T_RSNE_MAX, b, NULL, n);
 
 	/* an element that does not parse is left alone */
 	n = t_rsne(in, 1, 1, "A", 0, 0);
