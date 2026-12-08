@@ -594,7 +594,8 @@ sint recvframe_chkmic(_adapter *adapter,  union recv_frame *precvframe)
 					goto exit;
 				}
 			} else {
-				mickey = &stainfo->dot11tkiprxmickey.skey[0];
+				/* the MIC key of the pairwise key software decrypted this frame with */
+				mickey = &stainfo->rx_key.sw_mic[0];
 			}
 
 			/* the MIC is 8 bytes of the body: without them datalen wraps */
@@ -4174,8 +4175,18 @@ static DEFINE_MUTEX(rtw_rx_key_mutex);
  * Where the driver decrypts in software, the new key decrypts from the
  * hand-over on: a first fragment of the old key still queued then could be
  * completed by a fragment of the new key that carries the next packet
- * number. A pairwise key is always the rx_key of its station entry.
+ * number. So the hand-over is also where software decryption changes keys,
+ * in the same step as the flush and with the RX walk held
+ * (rtw_rx_key_sw_take()): the caller has written the station's key before
+ * this call, where TX takes it from, and RX goes on with the old one until
+ * here. A pairwise key is always the rx_key of its station entry.
  */
+static void rtw_rx_key_sw_take(struct rtw_rx_key *key, const struct sta_info *sta)
+{
+	_rtw_memcpy(key->sw_key, sta->dot118021x_UncstKey.skey, sizeof(key->sw_key));
+	_rtw_memcpy(key->sw_mic, sta->dot11tkiprxmickey.skey, sizeof(key->sw_mic));
+}
+
 void rtw_rx_key_install(_adapter *adapter, struct rtw_rx_key *key, u8 cipher, u64 rsc, bool pairwise)
 {
 	mutex_lock(&rtw_rx_key_mutex);
@@ -4183,6 +4194,8 @@ void rtw_rx_key_install(_adapter *adapter, struct rtw_rx_key *key, u8 cipher, u6
 	if (pairwise && key->installed)
 		rtw_rx_defrag_flush(adapter, container_of(key, struct sta_info, rx_key));
 	rtw_rx_key_set(key, cipher == _AES_ || cipher == _TKIP_, cipher == _TKIP_, rsc & 0xffffffffffffULL);
+	if (pairwise)
+		rtw_rx_key_sw_take(key, container_of(key, struct sta_info, rx_key));
 	if (pairwise)
 		rtw_rx_key_guard_arm(key, get_jiffies_64() + HZ);
 	rtw_rx_walker_release(adapter);

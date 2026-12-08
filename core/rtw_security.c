@@ -895,7 +895,8 @@ u32 rtw_tkip_decrypt(_adapter *padapter, u8 *precvframe)
 				prwskey = psecuritypriv->dot118021XGrpKey[prxattrib->key_index].skey;
 				prwskeylen = 16;
 			} else {
-				prwskey = &stainfo->dot118021x_UncstKey.skey[0];
+				/* the pairwise key as RX took it over (rtw_rx_key_install()) */
+				prwskey = &stainfo->rx_key.sw_key[0];
 				prwskeylen = 16;
 			}
 
@@ -1970,8 +1971,10 @@ u32	rtw_aes_decrypt(_adapter *padapter, u8 *precvframe)
 						goto exit;
 					}
 				}
-			} else
-				prwskey = &stainfo->dot118021x_UncstKey.skey[0];
+			} else {
+				/* the pairwise key as RX took it over (rtw_rx_key_install()) */
+				prwskey = &stainfo->rx_key.sw_key[0];
+			}
 
 			length = ((union recv_frame *)precvframe)->u.hdr.len - prxattrib->hdrlen - prxattrib->iv_len;
 #if 0

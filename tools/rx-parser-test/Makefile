@@ -64,6 +64,11 @@ key-sites:
 # rtw_rx_key_install() drops the fragments a station has queued when its
 # pairwise key is replaced, and tells a replacement by the key state as it is
 # before the hand-over changes it: fragments of two keys are never joined.
+# The same step is where software decryption changes keys: the install takes
+# the station's key and TKIP MIC key over into the RX key state behind the
+# flush and before the walk is let in again, and the two software ciphers and
+# the MIC check read them there and not in the station entry, where the key
+# is written before the hand-over.
 # rtw_cfg80211_sae_assoc_when_done() starts the association of an SAE join by
 # rtw_sae_assoc_due() and by nothing else: a join that also waited for a
 # PMKSA never associated with a supplicant that sets none.
@@ -95,6 +100,20 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_mlme_ext.c br_sites.
 	     p && /rtw_rx_key_set\(/ { if (c == 2) ok = 1; exit } \
 	     END { exit !ok }' $< || \
 		{ echo "wiring: rtw_rx_key_install() does not drop the queued fragments of a pairwise key that is replaced, before its state changes"; exit 1; }
+	@awk '/^void rtw_rx_key_install\(/ { p = 1 } \
+	     p && /^\trtw_rx_walker_hold\(adapter\);$$/ { c = 1; next } \
+	     p && c == 1 && /^\t\trtw_rx_defrag_flush\(/ { c = 2; next } \
+	     p && c == 2 && /^\tif \(pairwise\)$$/ { c = 3; next } \
+	     p && c == 3 { c = /^\t\trtw_rx_key_sw_take\(key, container_of\(key, struct sta_info, rx_key\)\);$$/ ? 4 : 2; next } \
+	     p && /^\trtw_rx_walker_release\(adapter\);$$/ { if (c == 4) ok = 1; exit } \
+	     END { exit !ok }' $< && \
+	 grep -q '^	_rtw_memcpy(key->sw_key, sta->dot118021x_UncstKey.skey, sizeof(key->sw_key));$$' $< && \
+	 grep -q '^	_rtw_memcpy(key->sw_mic, sta->dot11tkiprxmickey.skey, sizeof(key->sw_mic));$$' $< || \
+		{ echo "wiring: rtw_rx_key_install() does not take the pairwise key over for software decryption behind the flush, with the walk held"; exit 1; }
+	@[ "$$(grep -c 'prwskey = &stainfo->rx_key.sw_key\[0\];' $(CORE)/rtw_security.c)" = 2 ] && \
+	 ! grep -q 'prwskey = &stainfo->dot118021x_UncstKey' $(CORE)/rtw_security.c && \
+	 grep -q 'mickey = &stainfo->rx_key.sw_mic\[0\];' $< && ! grep -q 'mickey = &stainfo->dot11tkiprxmickey' $< || \
+		{ echo "wiring: software decryption or the MIC check reads the pairwise key in the station entry, not the one RX took over"; exit 1; }
 
 	@awk '/^static void rtw_cfg80211_sae_assoc_when_done\(/ { p = 1 } \
 	     p && /rtw_sae_assoc_due\(/ { h = 1 } \

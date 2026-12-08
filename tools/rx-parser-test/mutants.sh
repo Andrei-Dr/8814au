@@ -768,8 +768,24 @@ mutant "defrag: fragments dropped after the key state changed" $R \
 	's/(\tif \(pairwise && key->installed\)\n\t\trtw_rx_defrag_flush\(adapter, container_of\(key, struct sta_info, rx_key\)\);\n)(\trtw_rx_key_set\([^\n]*\n)/$2$1/'
 mutant "defrag: fragments dropped at a first key too" $R \
 	's/\tif \(pairwise && key->installed\)\n\t\trtw_rx_defrag_flush/\tif (pairwise)\n\t\trtw_rx_defrag_flush/'
+mutant "defrag: software decryption does not change keys at the hand-over" $R \
+	's/\tif \(pairwise\)\n\t\trtw_rx_key_sw_take\(key, container_of\(key, struct sta_info, rx_key\)\);\n//'
+mutant "defrag: software decryption changes keys before the fragments are dropped" $R \
+	's/(\tif \(pairwise && key->installed\)\n\t\trtw_rx_defrag_flush\([^\n]*\n)(\trtw_rx_key_set\([^\n]*\n)(\tif \(pairwise\)\n\t\trtw_rx_key_sw_take\([^\n]*\n)/$3$1$2/'
+mutant "defrag: software decryption changes keys after the walk is let in" $R \
+	's/(\tif \(pairwise\)\n\t\trtw_rx_key_sw_take\([^\n]*\n)(\tif \(pairwise\)\n\t\trtw_rx_key_guard_arm\([^\n]*\n\trtw_rx_walker_release\(adapter\);\n)/$2$1/'
+mutant "defrag: the key RX takes over is not the station's" $R \
+	's/_rtw_memcpy\(key->sw_key, sta->dot118021x_UncstKey\.skey, sizeof\(key->sw_key\)\);\n//'
+mutant "defrag: the MIC key RX takes over is not the station's" $R \
+	's/_rtw_memcpy\(key->sw_mic, sta->dot11tkiprxmickey\.skey, sizeof\(key->sw_mic\)\);\n//'
+mutant "defrag: the MIC check reads the key in the station entry" $R \
+	's/mickey = &stainfo->rx_key\.sw_mic\[0\];/mickey = &stainfo->dot11tkiprxmickey.skey[0];/'
 
 W=rtw_security.c
+mutant "defrag: TKIP decrypts with the key in the station entry" $W \
+	's/(prwskey = psecuritypriv->dot118021XGrpKey\[prxattrib->key_index\]\.skey;\n\t+prwskeylen = 16;\n\t+\} else \{\n[^\n]*\n\t+)prwskey = &stainfo->rx_key\.sw_key\[0\];/$1prwskey = &stainfo->dot118021x_UncstKey.skey[0];/'
+mutant "defrag: CCMP decrypts with the key in the station entry" $W \
+	's/(\} else \{\n[^\n]*\n\t+)prwskey = &stainfo->rx_key\.sw_key\[0\];(\n\t+\}\n\n\t+length = )/$1prwskey = &stainfo->dot118021x_UncstKey.skey[0];$2/'
 mutant "WEP: ICV not compared" $W \
 	's/\treturn payload\[length - 4\] == \(u8\)crc && /\treturn 1 || payload[length - 4] == (u8)crc \&\& /'
 mutant "WEP: first ICV byte not compared" $W \

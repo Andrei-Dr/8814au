@@ -251,6 +251,15 @@ struct rtw_rx_key {
 	u8 pending_tkip;
 	u8 rekeying;		/* the hardware key is being replaced */
 	u8 guard;		/* leftovers of the replaced key may still arrive */
+	/*
+	 * A pairwise key only: the key and the TKIP MIC key software decrypts
+	 * and verifies with, as of the last hand-over. Written with the walk
+	 * held, in the step that drops the station's queued fragments, so a
+	 * fragment in the queue and the next one to arrive were decrypted
+	 * with the same key.
+	 */
+	u8 sw_key[16];
+	u8 sw_mic[8];
 };
 
 /*
