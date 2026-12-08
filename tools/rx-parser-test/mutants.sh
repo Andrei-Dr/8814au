@@ -25,6 +25,7 @@ fail=0 total=0
 scratch() {
 	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtl8814a_rxparse.h "$inc"/rtw_rx_frame.h "$inc"/rtw_rx_radiotap.h "$inc"/rtw_rx_pn.h "$inc"/rtw_tx_key.h "$inc"/rtw_rx_msdu.h "$inc"/rtw_rx_ie.h "$inc"/rtl8814a_recv.h "$inc"/rtw_rx_agg.h "$inc"/rtw_pppoe_tag.h "$inc"/rtw_br_frame.h "$inc"/wlan_bssdef.h "$inc"/rtw_security.h "$inc"/wifi.h "$inc"/ieee80211.h "$inc"/basic_types.h "$inc"/rtw_ht.h "$inc"/rtw_vht.h "$inc"/rtw_rf.h "$inc"/osdep_service.h "$core"/rtw_security.c "$core"/rtw_ieee80211.c "$core"/rtw_recv.c "$core"/rtw_br_ext.c "$core"/rtw_mlme_ext.c "$core"/rtw_xmit.c "$core"/rtw_sta_mgt.c "$core"/rtw_debug.c "$core"/rtw_mlme.c "$core"/rtw_cmd.c "$core"/rtw_ap.c "$osdep"/ioctl_cfg80211.c "$osdep"/mlme_linux.c "$osdep"/usb_ops_linux.c test_txkey.c "$tmp"/ || exit 2
 	mkdir "$tmp"/cmn_info && cp "$inc"/cmn_info/rtw_sta_info.h "$tmp"/cmn_info/ || exit 2
+	cp "$osdep"/recv_linux.c "$tmp"/ || exit 2
 }
 # a removed guard may leave a variable unused: warnings are not the point here
 build() {
@@ -53,7 +54,7 @@ mutant() {
 	scratch
 	perl -0pi -e "$subst" "$tmp/$file"
 	orig=$inc/$file
-	case $file in test_*.c) orig=$file ;; ioctl_cfg80211.c|mlme_linux.c) orig=$osdep/$file ;; *.c) orig=$core/$file ;; esac
+	case $file in test_*.c) orig=$file ;; ioctl_cfg80211.c|mlme_linux.c|recv_linux.c) orig=$osdep/$file ;; *.c) orig=$core/$file ;; esac
 	if cmp -s "$orig" "$tmp/$file"; then
 		echo "STALE    $name: the pattern does not match $file"
 		fail=$((fail + 1))
@@ -1474,6 +1475,23 @@ mutant "agg: no transfer counted as full without a threshold" $A \
 	's/\(u32\)\(reg & 0x00ff\) \* RTW_RX_AGG_PAGE : ~\(u32\)0;/(u32)(reg \& 0x00ff) * RTW_RX_AGG_PAGE : 0;/'
 mutant "rest of a cut packet not told from a descriptor" $P \
 	's/return res == RTL8814A_RX_BAD_CHAIN \|\| res == RTL8814A_RX_BAD_DRVINFO \|\|/return res == RTL8814A_RX_BAD_DRVINFO ||/'
+
+mutant "msdu: a destination compared with LLC/SNAP in its first three bytes" rtw_rx_msdu.h \
+	's/\tif \(rtw_rx_addr_equal\(it->pos, llc_snap\)\)/\tif (!memcmp(it->pos, llc_snap, 3))/'
+mutant "site: WEP decrypts with a key slot that holds no key" rtw_security.c \
+	's/\t\tif \(!rtw_wep_keylen_ok\(keylength\)\)\n\t\t\treturn _FAIL;\n//'
+mutant "site: WEP checks the default key slot, not the one the frame names" rtw_security.c \
+	's/rtw_wep_keylen_ok\(keylength\)/rtw_wep_keylen_ok(psecuritypriv->dot11DefKeylen[psecuritypriv->dot11PrivacyKeyIndex])/'
+mutant "site: an answer to a shared key challenge taken as decrypted" rtw_mlme_ext.c \
+	's/rtw_auth_challenge_answered\(offset != 0, /rtw_auth_challenge_answered(1, /'
+mutant "site: a frame netif_rx() took not counted" recv_linux.c \
+	's/(\t\tif \(ret == NET_RX_SUCCESS\) \{\n)\t\t\trtw_rx_stack_add\(precvpriv, 1, len\);\n/$1/'
+mutant "site: a frame an AP forwards not counted" recv_linux.c \
+	's/\t\t\t\t\t\trtw_rx_stack_add\(precvpriv, 1, len\);\n(\t\t\t\t\t\tDBG_COUNTER\(padapter->rx_logs\.os_indicate_ap_forward\);)/$1/'
+mutant "site: a NAPI batch not counted" recv_linux.c \
+	's/\tif \(pkts\)\n\t\trtw_rx_stack_add\(precvpriv, pkts, bytes\);\n//'
+mutant "site: a monitor frame counted whether netif_rx() took it or not" recv_linux.c \
+	's/\t\} else if \(rtw_netif_rx\(padapter->pnetdev, skb\) == NET_RX_SUCCESS\) \{\n\t\trtw_rx_stack_add\(precvpriv, 1, len\);\n/\t} else if (rtw_rx_stack_add(precvpriv, 1, len), rtw_netif_rx(padapter->pnetdev, skb) == NET_RX_SUCCESS) {\n/'
 
 rm -f ccmp_extract.h getters_extract.h wep_extract.h keys_extract.h
 rm -rf "$tmp"

@@ -594,6 +594,14 @@ keys_extract.h: $(PARSER_INC)/rtw_security.h $(CORE)/rtw_security.c keys_shim.h
 	     END { for (k in want) if (!(k in got)) { print "keys_extract.h: " k " not found" > "/dev/stderr"; bad = 1 } \
 	           exit bad }' $(PARSER_INC)/rtw_security.h $(CORE)/rtw_security.c > $@ || { rm -f $@; exit 1; }
 
+# Places no host test compiles that must go by a rule the tests check alone:
+# the WEP key slot check, the shared key challenge answer, and where
+# recv_linux.c counts what it hands to the stack (call_sites.awk).
+.PHONY: call-sites
+wiring: call-sites
+call-sites: $(CORE)/rtw_security.c $(CORE)/rtw_mlme_ext.c $(OSDEP)/recv_linux.c call_sites.awk
+	@awk -f call_sites.awk $(CORE)/rtw_security.c $(CORE)/rtw_mlme_ext.c $(OSDEP)/recv_linux.c
+
 mutants:
 	sh ./mutants.sh
 
