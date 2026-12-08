@@ -48,6 +48,22 @@ extract.h: $(SRC) $(DIG) shim.h $(INC)/Hal8814PhyReg.h $(INC)/rtl8814a_spec.h
 	     /^PHY_HandleSwChnlAndSetBW8814A\($$/ || /^PHY_SetSwChnlBWMode8814\($$/ { print "static void"; p = 1 } \
 	     p { print } p && /^}/ { p = 0; print "" }' $(SRC) > $@
 	awk '/^void phydm_write_dig_reg\(/ { print "static"; p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(DIG) >> $@
+	@# The gain control's record of the initial gain has five writers in phydm_dig.c. phydm_write_dig_reg() is
+	@# compiled into the test. phydm_dig() refreshes the record from the register on every tick while the gain
+	@# control stands still (no support, paused, a scan): a rule on the text, here. The other three need no lock:
+	@# odm_write_dig() moves the record twice ahead of the register write that follows in the same call, under
+	@# the lock, and phydm_dig_init() runs in the thread that brings the chip up, before any other.
+	@awk '/^void phydm_dig\(/ { p = 1 } \
+	     p && /^\tif \(phydm_dig_abort\(dm\)\) \{$$/ { a = NR } \
+	     a && !l && /^\t\trtw_hal_igi_lock\(dm->adapter\);$$/ { l = NR } \
+	     a && !r && /^\t\tdig_t->cur_ig_value = phydm_get_igi\(dm, BB_PATH_A\);$$/ { r = NR } \
+	     a && !u && /^\t\trtw_hal_igi_unlock\(dm->adapter\);$$/ { u = NR } \
+	     a && !t && /^\t\treturn;$$/ { t = NR } \
+	     p && /^}/ { exit } \
+	     END { exit !(a && l > a && r > l && u > r && t > u && t <= a + 9) }' $(DIG) || \
+		{ echo "phydm_dig.c: phydm_dig() must refresh the gain control's record under rtw_hal_igi_lock() while it stands still"; rm -f $@; exit 1; }
+	@[ "$$(grep -Ec 'dig_t->cur_ig_value[[:space:]]*=[^=]' $(DIG))" = 5 ] || \
+		{ echo "phydm_dig.c: the gain control's record has a writer this test does not know (5 known)"; rm -f $@; exit 1; }
 	@for f in 'static u8 phy_bb_band_8814a' 'static u8 phy_ch_band_8814a' 'static void phy_rf_set_channel_8814a' \
 		'static void phy_rx_rearm_8814a' 'phy_SwBand8814A\($$' 'phy_SwChnl8814A\($$' 'phy_SwChnlAndSetBwMode8814A\($$' \
 		'PHY_HandleSwChnlAndSetBW8814A\($$' 'PHY_SetSwChnlBWMode8814\($$' 'void phydm_write_dig_reg\('; do \

@@ -1129,7 +1129,14 @@ void phydm_dig(void *dm_void)
 #endif
 
 	if (phydm_dig_abort(dm)) {
+		/* the record follows the register: read and stored under rtw_hal_igi_lock() */
+		#if (DM_ODM_SUPPORT_TYPE == ODM_CE)
+		rtw_hal_igi_lock(dm->adapter);
+		#endif
 		dig_t->cur_ig_value = phydm_get_igi(dm, BB_PATH_A);
+		#if (DM_ODM_SUPPORT_TYPE == ODM_CE)
+		rtw_hal_igi_unlock(dm->adapter);
+		#endif
 		return;
 	}
 

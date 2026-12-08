@@ -121,6 +121,15 @@ mutant "the gain control's record written after the lock is released" $D \
 	's/(\tdig_t->cur_ig_value = igi;\n)\n(\t#if \(DM_ODM_SUPPORT_TYPE == ODM_CE\)\n\trtw_hal_igi_unlock\(dm->adapter\);\n\t#endif\n)/$2\n$1/'
 mutant "the gain control takes the lock after its registers are written" $D \
 	's/(\t#if \(DM_ODM_SUPPORT_TYPE == ODM_CE\)\n\trtw_hal_igi_lock\(dm->adapter\);\n\t#endif\n)(.*?\t\tphydm_write_dig_reg_c50\(dm, igi\);\n)/$2$1/s'
+# while the gain control stands still it copies the register into its record on every tick: a text rule (Makefile)
+mutant "the record refreshed from the register without the lock" $D \
+	's/\t\t#if \(DM_ODM_SUPPORT_TYPE == ODM_CE\)\n\t\trtw_hal_igi_lock\(dm->adapter\);\n\t\t#endif\n//; s/\t\t#if \(DM_ODM_SUPPORT_TYPE == ODM_CE\)\n\t\trtw_hal_igi_unlock\(dm->adapter\);\n\t\t#endif\n//'
+mutant "the lock released before the register is copied into the record" $D \
+	's/(\t\tdig_t->cur_ig_value = phydm_get_igi\(dm, BB_PATH_A\);\n)(\t\t#if \(DM_ODM_SUPPORT_TYPE == ODM_CE\)\n\t\trtw_hal_igi_unlock\(dm->adapter\);\n\t\t#endif\n)/$2$1/'
+mutant "the lock taken after the register is copied into the record" $D \
+	's/(\t\t#if \(DM_ODM_SUPPORT_TYPE == ODM_CE\)\n\t\trtw_hal_igi_lock\(dm->adapter\);\n\t\t#endif\n)(\t\tdig_t->cur_ig_value = phydm_get_igi\(dm, BB_PATH_A\);\n)/$2$1/'
+mutant "a writer of the record that the test does not know" $D \
+	's/(\tif \(phydm_dig_abort\(dm\)\) \{\n)/\tdig_t->cur_ig_value = igi;\n$1/'
 
 rm -rf "$tmp"
 echo "$((total - fail)) of $total mutants killed"
