@@ -44,12 +44,13 @@ extract.h: $(SRC) $(DIG) shim.h $(INC)/Hal8814PhyReg.h $(INC)/rtl8814a_spec.h
 	awk '/^static u8 phy_bb_band_8814a\(/ || /^static u8 phy_ch_band_8814a\(/ || \
 	     /^static void phy_rf_set_channel_8814a\(/ || /^static void phy_rx_rearm_8814a\(/ { p = 1 } \
 	     /^phy_SwBand8814A\($$/ { print "static BOOLEAN"; p = 1 } \
-	     /^phy_SwChnl8814A\($$/ || /^phy_SwChnlAndSetBwMode8814A\($$/ { print "static void"; p = 1 } \
+	     /^phy_SwChnl8814A\($$/ || /^phy_SwChnlAndSetBwMode8814A\($$/ || \
+	     /^PHY_HandleSwChnlAndSetBW8814A\($$/ || /^PHY_SetSwChnlBWMode8814\($$/ { print "static void"; p = 1 } \
 	     p { print } p && /^}/ { p = 0; print "" }' $(SRC) > $@
 	awk '/^void phydm_write_dig_reg\(/ { print "static"; p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(DIG) >> $@
 	@for f in 'static u8 phy_bb_band_8814a' 'static u8 phy_ch_band_8814a' 'static void phy_rf_set_channel_8814a' \
 		'static void phy_rx_rearm_8814a' 'phy_SwBand8814A\($$' 'phy_SwChnl8814A\($$' 'phy_SwChnlAndSetBwMode8814A\($$' \
-		'void phydm_write_dig_reg\('; do \
+		'PHY_HandleSwChnlAndSetBW8814A\($$' 'PHY_SetSwChnlBWMode8814\($$' 'void phydm_write_dig_reg\('; do \
 		[ "$$(grep -Ec "^$$f" $@)" = 1 ] || { echo "extract.h: '$$f' not found once in $(SRC) and $(DIG)"; rm -f $@; exit 1; }; done
 
 mutants:

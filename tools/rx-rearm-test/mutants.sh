@@ -100,6 +100,11 @@ mutant "the re-arm writes the gain it read" $P \
 	's/RTW_RX_REARM_IGI_MASK, rtw_rx_rearm_igi\(igi\)\);/RTW_RX_REARM_IGI_MASK, igi);/'
 mutant "the re-arm writes the whole register" $P \
 	's/igi = phy_query_bb_reg\(Adapter, igi_reg\[i\], RTW_RX_REARM_IGI_MASK\);/igi = phy_query_bb_reg(Adapter, igi_reg[i], bMaskDWord);/'
+# every measured switch set the bandwidth (its own RF 0x18 write) after the baseband had changed band
+mutant "the bandwidth set before the channel" $P \
+	's/(\tif \(pHalData->bSwChnl\) \{\n\t\tphy_SwChnl8814A\(Adapter\);\n\t\tpHalData->bSwChnl = FALSE;\n\t\}\n)\n(\tif \(pHalData->bSetChnlBW\) \{\n\t\tphy_SetBwMode8814A\(Adapter\);\n\t\tpHalData->bSetChnlBW = FALSE;\n\t\}\n)/$2\n$1/'
+mutant "a request for another channel no longer sets the bandwidth" $P \
+	's/\t\tpHalData->CurrentCenterFrequencyIndex1 = ChannelNum;\n\t\}\n\n\n\tif \(pHalData->bSetChnlBW\) \{/\t\tpHalData->CurrentCenterFrequencyIndex1 = ChannelNum;\n\t\tpHalData->bSetChnlBW = _FALSE;\n\t}\n\n\n\tif (pHalData->bSetChnlBW) {/'
 # the gain control writes in the middle of a re-arm: the registers must end with its value
 mutant "the re-arm without the lock of the gain registers" $P \
 	's/\trtw_hal_igi_lock\(Adapter\);\n//; s/\trtw_hal_igi_unlock\(Adapter\);\n//'

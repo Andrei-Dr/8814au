@@ -69,21 +69,27 @@ struct dm_struct {
 typedef struct {
 	u8 current_channel;
 	enum channel_width current_channel_bw;
+	u8 nCur40MhzPrimeSC, nCur80MhzPrimeSC, CurrentCenterFrequencyIndex1;
 	u8 rf_chip;
 	u8 RegFWOffload;
 	u8 NumTotalRFPath;
-	u8 bSwChnl, bSetChnlBW, bNeedIQK, bSwChnlAndSetBWInProgress;
+	u8 bSwChnl, bSetChnlBW, bNeedIQK, bSwChnlAndSetBWInProgress, bChnlBWInitialized;
 	struct dm_struct odmpriv;
-} HAL_DATA_TYPE;
+} HAL_DATA_TYPE, *PHAL_DATA_TYPE;
+
+struct mlme_ext_priv { int unused; };
 
 typedef struct adapter {
 	HAL_DATA_TYPE hal;
 	struct { u8 mp_mode; } registrypriv;
+	struct mlme_ext_priv mlmeextpriv;
 	u8 bNotifyChannelChange;
 	bool cannot_run;
 } *PADAPTER;
 
 #define GET_HAL_DATA(a) (&(a)->hal)
+#define GetDefaultAdapter(a) (a)
+#define HAL_IsLegalChannel(a, ch) ((void)(a), (ch) != 0)
 #define RTW_CANNOT_RUN(a) ((a)->cannot_run)
 #define RTW_INFO(...) do { } while (0)
 

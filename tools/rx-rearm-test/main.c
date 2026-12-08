@@ -44,25 +44,52 @@ static const u32 igi_regs[4] = { rA_IGI_Jaguar, rB_IGI_Jaguar, rC_IGI_Jaguar2, r
 
 static struct adapter ad;
 
-/* a device on @from, asked to go to @to; the gains differ per path */
-static void setup(u8 from, u8 to)
+static void reset(void)
+{
+	memset(&ad, 0, sizeof(ad));
+	memset(bb_reg, 0, sizeof(bb_reg));
+	bb_band_reg = 0;
+	ad.hal.odmpriv.adapter = &ad;
+	ad.hal.NumTotalRFPath = 4;
+}
+
+/* the log starts here; the gains differ per path */
+static void start_log(void)
 {
 	static const u32 igi[4] = { 0x1c, 0x20, 0x00, 0x7f };
 	unsigned int i;
 
-	memset(&ad, 0, sizeof(ad));
-	memset(bb_reg, 0, sizeof(bb_reg));
 	nev = 0;
 	igi_depth = igi_lock_errors = igi_unlocked = 0;
 	igi_waiter = NULL;
 	bb_w_hook = NULL;
-	ad.hal.odmpriv.adapter = &ad;
-	bb_band_reg = from > 14 ? BIT7 : 0;
-	ad.hal.NumTotalRFPath = 4;
-	ad.hal.current_channel = to;
-	ad.hal.bSwChnl = from != to;
 	for (i = 0; i < 4; i++)
 		bb_reg[igi_regs[i] / 4] = igi[i] | 0xabcd00; /* other bits of the register stay */
+}
+
+/*
+ * A device on @from with a change to @to pending, the flags set by hand: for
+ * the cases the driver's entry does not produce in one request.
+ */
+static void setup(u8 from, u8 to)
+{
+	reset();
+	bb_band_reg = from > 14 ? BIT7 : 0;
+	ad.hal.current_channel = to;
+	ad.hal.bSwChnl = from != to;
+	start_log();
+}
+
+/*
+ * A device brought to @from, 20 MHz, through the driver's own entry
+ * (PHY_SetSwChnlBWMode8814()): its record of the channel, the center and the
+ * width, and so the flags of the next request, are the module's.
+ */
+static void arrive(u8 from)
+{
+	reset();
+	PHY_SetSwChnlBWMode8814(&ad, from, CHANNEL_WIDTH_20, 0, 0);
+	start_log();
 }
 
 static u32 rf18_want(u8 ch)
@@ -178,23 +205,40 @@ static void test_rule(void)
 	CHECK(rtw_rx_rearm_igi(0x1c) == 0x1a, "the step goes down where it can");
 }
 
-static void test_band_change(u8 from, u8 to)
+/*
+ * What the driver's own flags make of a request for another channel: the HAL
+ * keeps the old channel as the center, so the bandwidth is set too, in the
+ * same retune, after the channel. EV_BW stands for that step, which writes RF
+ * 0x18 once more on every path (its width bits, read and written back) under
+ * a baseband that has changed band already: every measured switch had it.
+ */
+static void check_bw_follows(enum channel_width bw, const char *what)
+{
+	CHECK(count(EV_BW) == 1 && evlog[first(EV_BW)].a == (u32)bw, "%s: the bandwidth is set %u times", what, count(EV_BW));
+	CHECK(first(EV_BW) > last(EV_RF_W) && first(EV_BW) > last(EV_BAND) && first(EV_BW) < rearm_at(),
+	      "%s: the bandwidth is set at %d: not after the channel and before the re-arm", what, first(EV_BW));
+	CHECK(!ad.hal.bSwChnl && !ad.hal.bSetChnlBW && !ad.hal.bSwChnlAndSetBWInProgress, "%s: switch left pending", what);
+}
+
+/* @to is the center channel the HAL is given for @bw */
+static void test_band_change(u8 from, u8 to, enum channel_width bw)
 {
 	char what[32];
 	u32 igi[4];
 
 	snprintf(what, sizeof(what), "%u -> %u", from, to);
-	setup(from, to);
+	arrive(from);
 	snapshot_igi(igi);
-	phy_SwChnlAndSetBwMode8814A(&ad);
+	PHY_SetSwChnlBWMode8814(&ad, to, bw, 0, 0);
 
+	CHECK(ad.hal.current_channel == to && ad.hal.current_channel_bw == bw, "%s: on %u", what, ad.hal.current_channel);
 	CHECK(count(EV_BAND) == 1, "%s: %u baseband band switches", what, count(EV_BAND));
 	CHECK(evlog[first(EV_BAND)].a == (to > 14 ? BAND_ON_5G : BAND_ON_2_4G), "%s: wrong band", what);
 	check_rf18(to, what);
 	CHECK(last(EV_RF_W) < first(EV_BAND), "%s: RF 0x18 written after the baseband changed band", what);
+	check_bw_follows(bw, what);
 	CHECK(count(EV_TXPWR) == 1 && last(EV_TXPWR) < rearm_at(), "%s: transmit power set after the re-arm", what);
 	check_rearm_last(igi, what);
-	CHECK(!ad.hal.bSwChnl && !ad.hal.bSwChnlAndSetBWInProgress, "%s: switch left pending", what);
 }
 
 static void test_same_band(u8 from, u8 to)
@@ -205,12 +249,13 @@ static void test_same_band(u8 from, u8 to)
 	unsigned int i;
 
 	snprintf(what, sizeof(what), "%u -> %u", from, to);
-	setup(from, to);
+	arrive(from);
 	snapshot_igi(igi);
-	phy_SwChnlAndSetBwMode8814A(&ad);
+	PHY_SetSwChnlBWMode8814(&ad, to, CHANNEL_WIDTH_20, 0, 0);
 
 	CHECK(count(EV_BAND) == 0, "%s: baseband band switch inside a band", what);
 	check_rf18(to, what);
+	check_bw_follows(CHANNEL_WIDTH_20, what);
 	for (i = 0; i < nev; i++) {
 		if (evlog[i].type == EV_BB_W && evlog[i].a == rFc_area_Jaguar)
 			fc = (int)i;
@@ -280,6 +325,19 @@ static void test_cannot_run(void)
 	ad.cannot_run = true;
 	phy_SwChnlAndSetBwMode8814A(&ad);
 	CHECK(nev == 0, "a device that cannot run: %u operations", nev);
+
+	arrive(6);
+	ad.cannot_run = true;
+	PHY_SetSwChnlBWMode8814(&ad, 104, CHANNEL_WIDTH_20, 0, 0);
+	CHECK(nev == 0 && ad.hal.current_channel == 6, "a device that cannot run, asked for 104: %u operations, on %u", nev, ad.hal.current_channel);
+}
+
+/* the channel and width the device is on, asked for again: nothing is written, the receiver is left as it is */
+static void test_same_request(void)
+{
+	arrive(6);
+	PHY_SetSwChnlBWMode8814(&ad, 6, CHANNEL_WIDTH_20, 0, 0);
+	CHECK(nev == 0, "the same channel again: %u operations", nev);
 }
 
 /* the gain control's write: the registers and its record of them inside one hold of the lock */
@@ -356,11 +414,18 @@ int main(void)
 	static const u8 inside[][2] = {
 		{ 1, 6 }, { 6, 11 }, { 13, 14 }, { 36, 40 }, { 40, 104 }, { 104, 100 }, { 100, 140 }, { 140, 149 }, { 165, 36 },
 	};
+	/* a band change that also changes the width: from, the center the HAL is given, the width */
+	static const u8 wide[][3] = {
+		{ 6, 42, CHANNEL_WIDTH_80 }, { 6, 38, CHANNEL_WIDTH_40 }, { 11, 106, CHANNEL_WIDTH_80 },
+		{ 1, 155, CHANNEL_WIDTH_80 }, { 161, 3, CHANNEL_WIDTH_40 },
+	};
 	unsigned int i;
 
 	test_rule();
 	for (i = 0; i < ARRAY_SIZE(cross); i++)
-		test_band_change(cross[i][0], cross[i][1]);
+		test_band_change(cross[i][0], cross[i][1], CHANNEL_WIDTH_20);
+	for (i = 0; i < ARRAY_SIZE(wide); i++)
+		test_band_change(wide[i][0], wide[i][1], (enum channel_width)wide[i][2]);
 	for (i = 0; i < ARRAY_SIZE(inside); i++)
 		test_same_band(inside[i][0], inside[i][1]);
 	test_fw_offload();
@@ -368,6 +433,7 @@ int main(void)
 	test_bw_only_and_iqk();
 	test_mp_mode();
 	test_cannot_run();
+	test_same_request();
 	test_gain_control_write();
 	test_rearm_against_gain_control();
 
@@ -375,7 +441,7 @@ int main(void)
 		printf("rx-rearm-test: %d checks failed\n", failures);
 		return 1;
 	}
-	printf("rx-rearm-test: %zu band changes, %zu moves inside a band, 5 special cases, the gain rule over its whole field, the gain control writing at each of the 8 writes of a re-arm: ok\n",
-	       ARRAY_SIZE(cross), ARRAY_SIZE(inside));
+	printf("rx-rearm-test: %zu band changes, %zu moves inside a band, 6 special cases, the gain rule over its whole field, the gain control writing at each of the 8 writes of a re-arm: ok\n",
+	       ARRAY_SIZE(cross) + ARRAY_SIZE(wide), ARRAY_SIZE(inside));
 	return 0;
 }
