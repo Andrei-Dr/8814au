@@ -28,7 +28,7 @@ for d in api-manifest api-manifest-test param-docs-test; do
 	mkdir -p "$tmp/tree/tools/$d" && cp "$root/tools/$d"/*.* "$tmp/tree/tools/$d/" 2>/dev/null
 done
 rm -rf "$tmp/tree/tools/api-manifest-test/mutant.tmp"
-for d in python/tests/fixtures python/tests/golden; do
+for d in python/tests/fixtures python/tests/golden python/src/rtl8814au/conformance/cases; do
 	[ -d "$root/$d" ] || continue
 	mkdir -p "$tmp/tree/$d" && cp -R "$root/$d/." "$tmp/tree/$d/" || exit 2
 done
@@ -183,6 +183,13 @@ mutant311 "pyroute2 imported outside its socket modules" python/src/rtl8814au/op
 mutant "a radiotap field no Rtap key reads" api/openrpc.json \
 	's/"rx_flags": "rx_flags"/"rx_flags": "flags"/' \
 	'the driver writes rx_flags and no Rtap key reads it'
+# C5: a catalog method without its conformance cases, and the reverse
+mutant "an op's conformance case module is emptied" python/src/rtl8814au/conformance/cases/iface_del.py \
+	's/.*//s' \
+	'iface_del.py declares OP None'
+mutant "a case module claims another op" python/src/rtl8814au/conformance/cases/iface_info.py \
+	"s/^OP = 'iface.info'/OP = 'iface.list'/m" \
+	"iface_info.py declares OP 'iface.list'"
 # C7: rig data in the public repo
 mutant "a globally administered MAC in a fixture" python/tests/fixtures/nl80211/get_interface_monitor.json \
 	's/0a000600020000000001/0a000600001122000001/' \
