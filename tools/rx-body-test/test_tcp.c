@@ -65,6 +65,13 @@ static void test_tcp_fixed(void)
 	len = tcp_frame(f, 0x0800, 1, 5, 8);
 	CHECK(off_of(f, len) == 0, "an ICMP packet read as TCP");
 
+	/* an IHL below 5 is no IPv4 header: its "TCP header" would be the IP header itself */
+	for (ihl = 0; ihl < 5; ihl++) {
+		len = tcp_frame(f, 0x0800, 6, 5, 8);
+		f[14] = (u8)(0x40 | ihl);
+		CHECK(off_of(f, len) == 0, "IHL %u taken for an IP header", ihl);
+	}
+
 	/* an IHL of 15 in a frame that only holds a header of 20: not read past */
 	len = tcp_frame(f, 0x0800, 6, 5, 0);
 	f[14] = 0x4f;
@@ -79,7 +86,7 @@ static u32 ref_off(const u8 *f, u32 len)
 	if (len < 34 || ((f[12] << 8) | f[13]) != 0x0800 || f[23] != 6)
 		return 0;
 	ihl = (f[14] & 15) * 4u;
-	return len >= 14 + ihl + 20 ? 14 + ihl : 0;
+	return ihl >= 20 && len >= 14 + ihl + 20 ? 14 + ihl : 0;
 }
 
 static void test_tcp_random(unsigned long iters, struct t_rng *r)

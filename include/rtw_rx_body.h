@@ -85,7 +85,8 @@ static inline enum rtw_eapol_kind rtw_eapol_kind(const u8 *p, u32 len)
  * Where the TCP header of the Ethernet frame of len bytes at eth starts:
  * the frame carries IPv4 and TCP, and holds the IP header as long as its
  * IHL says and the fixed TCP header behind that. 0 when it is not such a
- * frame or does not hold both headers.
+ * frame or does not hold both headers. An IHL below 5 (20 bytes) is no
+ * IPv4 header: what it would put the TCP header on is the IP header.
  */
 static inline u32 rtw_rx_ipv4_tcp_off(const u8 *eth, u32 len)
 {
@@ -97,6 +98,8 @@ static inline u32 rtw_rx_ipv4_tcp_off(const u8 *eth, u32 len)
 	if (ip[9] != 6)
 		return 0;
 	ihl = (u32)(ip[0] & 0x0f) * 4;
+	if (ihl < RTW_BODY_IPV4_HLEN)
+		return 0;
 	if (len < RTW_BODY_ETH_HLEN + ihl + RTW_BODY_TCP_HLEN)
 		return 0;
 	return RTW_BODY_ETH_HLEN + ihl;

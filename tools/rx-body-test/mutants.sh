@@ -94,6 +94,8 @@ mutant "tcp: any IP protocol taken for TCP" $B \
 	's/\tif \(ip\[9\] != 6\)\n\t\treturn 0;\n//'
 mutant "tcp: no length check for the TCP header" $B \
 	's/\tif \(len < RTW_BODY_ETH_HLEN \+ ihl \+ RTW_BODY_TCP_HLEN\)\n\t\treturn 0;\n//'
+mutant "tcp: an IHL below 5 taken for an IP header" $B \
+	's/\tif \(ihl < RTW_BODY_IPV4_HLEN\)\n\t\treturn 0;\n//'
 mutant "tcp: the IP header length counted in bytes" $B \
 	's/ihl = \(u32\)\(ip\[0\] & 0x0f\) \* 4;/ihl = (u32)(ip[0] \& 0x0f);/'
 mutant "site: the session tracker reads TCP behind an IP header it did not check" $S \
