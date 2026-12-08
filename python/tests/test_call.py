@@ -1,0 +1,150 @@
+"""The one call path: envelope, argument check, capability gate, privileges, dry run, strict mode, errors."""
+import errno
+
+import fake
+from rtl8814au import ops
+from rtl8814au.errors import Rtl8814auError
+from rtl8814au.manifest import load
+from rtl8814au.transport import TransportError
+
+M = load()
+
+
+def registry():
+    reg = ops.Registry()
+
+    @reg.op('iface.info')
+    def info(ctx, ifname):
+        return {'ifname': ifname, 'seen': ctx.live.iface(ifname)['ifindex']}
+
+    @reg.op('iface.set_monitor_flags')
+    def setflags(ctx, ifname, flags):
+        i = ctx.live.iface(ifname)
+        ctx.nl80211('NL80211_CMD_SET_INTERFACE', {'NL80211_ATTR_IFINDEX': i['ifindex'], 'NL80211_ATTR_IFTYPE': 6,
+                                                  'NL80211_ATTR_MNTR_FLAGS': ['NL80211_MNTR_FLAG_' + f.upper()
+                                                                              for f in flags]})
+        return ops.Result({'ifname': ifname, 'flags': flags, 'active': {}}, changed=True, previous={'flags': None})
+
+    @reg.op('link.set_state')
+    def link(ctx, ifname, up):
+        i = ctx.live.iface(ifname)
+        if ctx.transport.link(ifname)['up'] == up:
+            return ops.Result({'ifname': ifname, 'up': up}, changed=False, previous={'up': up})
+        ctx.write('rtnetlink', {'msg': 'RTM_NEWLINK', 'ifindex': i['ifindex'], 'up': up},
+                  lambda: ctx.transport.set_link(i['ifindex'], up))
+        return ops.Result({'ifname': ifname, 'up': up}, changed=True, previous={'up': not up})
+
+    @reg.op('iface.del')
+    def boom(ctx, ifname):
+        raise TransportError(errno.EBUSY, 'Device or resource busy', extack='vif in use')
+    return reg
+
+
+def call(op, args, w=None, **kw):
+    t = fake.FakeTransport(w)
+    return ops.Caller(M, registry(), t).call(op, args, **kw), t
+
+
+def test_ok_envelope():
+    env, _ = call('iface.info', {'ifname': 'wlan0'})
+    assert env['ok'] is True
+    assert env['op'] == 'iface.info'
+    assert env['api'] == {'sdk': M.rtw_api, 'driver': M.rtw_api, 'match': 'exact'}
+    assert env['result'] == {'ifname': 'wlan0', 'seen': 5}
+    assert env['warnings'] == []
+    assert 'changed' not in env
+
+
+def test_set_op_reports_changed_and_previous():
+    env, t = call('link.set_state', {'ifname': 'wlan0', 'up': False})
+    assert env['ok'] and env['changed'] is True and env['previous'] == {'up': True}
+    env2 = ops.Caller(M, registry(), t).call('link.set_state', {'ifname': 'wlan0', 'up': False})
+    assert env2['changed'] is False
+
+
+def test_unknown_op_and_bad_args():
+    env, _ = call('iface.nope', {})
+    assert env['ok'] is False and env['error']['code'] == 'invalid_argument'
+    env, t = call('iface.info', {'ifname': 'wlan0', 'bogus': 1})
+    assert env['error']['code'] == 'invalid_argument' and '$.bogus' in env['error']['message']
+
+
+def test_missing_interface_and_other_driver():
+    env, _ = call('iface.info', {'ifname': 'nope0'})
+    assert env['error']['code'] == 'not_found'
+    env, _ = call('iface.info', {'ifname': 'wlan9'})
+    assert env['error']['code'] == 'not_our_driver'
+
+
+def test_fcsfail_refused_without_sending_when_the_module_does_not_read_it():
+    # the manifest of this tree: monitor_flags_read is [] (pending), so fcsfail is refused
+    env, t = call('iface.set_monitor_flags', {'ifname': 'wlan0', 'flags': ['fcsfail']})
+    assert env['ok'] is False
+    assert env['error']['code'] == 'unsupported'
+    assert 'FCSFAIL' in env['error']['message']
+    assert t.sent == []
+
+
+def test_no_flags_is_not_gated_by_fcsfail():
+    env, t = call('iface.set_monitor_flags', {'ifname': 'wlan0', 'flags': []})
+    assert env['ok'] is True
+    assert t.sent[0]['attrs']['NL80211_ATTR_MNTR_FLAGS'] == []
+
+
+def test_fcsfail_allowed_when_the_manifest_has_the_flag_and_the_module_matches(monkeypatch):
+    monkeypatch.setattr(M, 'nl80211', dict(M.nl80211, monitor_flags_read=['FCSFAIL']))
+    env, t = call('iface.set_monitor_flags', {'ifname': 'wlan0', 'flags': ['fcsfail']})
+    assert env['ok'] is True, env
+    env, t = call('iface.set_monitor_flags', {'ifname': 'wlan0', 'flags': ['fcsfail']}, w=fake.world(rtw_api=None))
+    assert env['error']['code'] == 'unsupported' and 'rtw_api' in env['error']['message']
+    assert t.sent == []
+
+
+def test_permission_checked_before_sending():
+    env, t = call('link.set_state', {'ifname': 'wlan0', 'up': False}, w=fake.world(caps=()))
+    assert env['error']['code'] == 'permission'
+    assert 'CAP_NET_ADMIN' in env['error']['message']
+    assert t.sent == []
+
+
+def test_dry_run_sends_nothing_and_shows_the_request():
+    env, t = call('link.set_state', {'ifname': 'wlan0', 'up': False}, dry_run=True)
+    assert env['ok'] is True and env['dry_run'] is True
+    assert env['would_send'] == [{'kind': 'rtnetlink', 'msg': 'RTM_NEWLINK', 'ifindex': 5, 'up': False}]
+    assert t.sent == []
+    env, t = call('iface.set_monitor_flags', {'ifname': 'wlan0', 'flags': []}, dry_run=True)
+    assert env['would_send'][0]['cmd'] == 'NL80211_CMD_SET_INTERFACE'
+    assert t.sent == []
+
+
+def test_dry_run_still_reports_the_gate():
+    env, t = call('iface.set_monitor_flags', {'ifname': 'wlan0', 'flags': ['fcsfail']}, dry_run=True)
+    assert env['ok'] is False and env['error']['code'] == 'unsupported'
+
+
+def test_strict_mode_refuses_writes_across_majors_reads_still_work():
+    w = fake.world(rtw_api='2.0+000000000000')
+    env, t = call('link.set_state', {'ifname': 'wlan0', 'up': False}, w=w)
+    assert env['error']['code'] == 'drift' and t.sent == []
+    env, t = call('link.set_state', {'ifname': 'wlan0', 'up': False}, w=fake.world(rtw_api='2.0+000000000000'),
+                  strict=False)
+    assert env['ok'] is True and any('MAJOR' in x for x in env['warnings'])
+    env, _ = call('iface.info', {'ifname': 'wlan0'}, w=fake.world(rtw_api='2.0+000000000000'))
+    assert env['ok'] is True
+
+
+def test_no_rtw_api_warns_on_reads():
+    env, _ = call('iface.info', {'ifname': 'wlan0'}, w=fake.world(rtw_api=None))
+    assert env['ok'] and env['api']['match'] == 'absent'
+    assert any('rtw_api' in x for x in env['warnings'])
+
+
+def test_kernel_error_maps_errno_and_extack():
+    env, _ = call('iface.del', {'ifname': 'wlan0'})
+    e = env['error']
+    assert e['code'] == 'busy' and e['errno'] == errno.EBUSY and e['errno_name'] == 'EBUSY'
+    assert e['extack'] == 'vif in use'
+
+
+def test_errors_are_values_not_exceptions_and_codes_are_the_catalogs():
+    assert set(Rtl8814auError.CODES) == set(M.catalog['x-error-codes'])
