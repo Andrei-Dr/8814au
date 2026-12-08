@@ -163,6 +163,18 @@ class Runner(unittest.TestCase):
         self.assertEqual(lines[0]['verdict'], 'error')
         self.assertIn('cleanup', lines[0]['detail'])
 
+    def test_the_catalog_comes_from_the_installed_manifest(self):
+        root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..')
+        with open(os.path.join(root, 'api', 'openrpc.json'), encoding='utf-8') as f:
+            want = sorted(m['name'] for m in json.load(f)['methods'])
+        self.assertEqual(runner.catalog_ops(), want)
+
+    def test_shipped_case_modules_are_catalog_ops(self):
+        ops = runner.catalog_ops()
+        for m in runner.discover():
+            self.assertIn(m.OP, ops, m.__name__)
+            self.assertEqual(m.__name__.rsplit('.', 1)[1], m.OP.replace('.', '_'))
+
     def test_capabilities_come_from_capeff(self):
         tree(self.root, capeff='0000000000000000')
         got = {}

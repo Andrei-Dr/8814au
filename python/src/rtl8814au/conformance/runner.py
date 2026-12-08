@@ -66,14 +66,9 @@ def case_functions(mod):
 
 
 def catalog_ops():
-    """The method names of the catalog the SDK was installed with, or None when it cannot be found."""
-    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    for p in (os.path.join(here, '_api', 'openrpc.json'),
-              os.path.join(here, '..', '..', '..', 'api', 'openrpc.json')):
-        if os.path.exists(p):
-            with open(p, encoding='utf-8') as f:
-                return [m['name'] for m in json.load(f).get('methods', [])]
-    return None
+    """The method names of the catalog the SDK was installed with."""
+    from ..manifest import load
+    return sorted(load().methods)
 
 
 def default_call():
@@ -130,8 +125,6 @@ def main(argv=None, call=None, root='/', modules=None, stdout=None, stderr=None,
         modules = discover()
     if ops is False:
         ops = catalog_ops()
-        if ops is None:
-            print('warning: no catalog found; case modules are not checked against it', file=err)
     if ops is not None:
         stray = sorted(m.OP for m in modules if m.OP not in ops)
         if stray:
