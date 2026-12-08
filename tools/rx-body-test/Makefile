@@ -22,7 +22,7 @@ WARN := -Wall -Wextra -Werror -Wshadow -Wno-missing-field-initializers
 CFLAGS := -std=gnu11 -O1 -g -fno-omit-frame-pointer $(WARN) $(SAN) -iquote . -iquote $(INC) -iquote ../rx-parser-test
 
 SRCS := test_eapol.c test_tcp.c test_mic.c test_llc.c test_mgmt.c test_defrag.c
-HDRS := t.h $(INC)/rtw_rx_body.h $(INC)/rtw_rx_frame.h $(INC)/rtw_rx_defrag.h $(INC)/rtw_rx_pn.h
+HDRS := t.h $(INC)/rtw_rx_body.h $(INC)/rtw_sta_session.h $(INC)/rtw_rx_frame.h $(INC)/rtw_rx_defrag.h $(INC)/rtw_rx_pn.h
 OUT ?= rxbody_test
 
 .PHONY: check wiring mutants clean

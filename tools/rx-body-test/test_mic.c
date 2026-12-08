@@ -73,10 +73,54 @@ static void test_mic_random(unsigned long iters, struct t_rng *r)
 	}
 }
 
+/*
+ * The verdict once the MIC is computed (rtw_rx_tkip_mic_verdict()): a frame
+ * whose association is over is dropped and never reported, whatever its MIC
+ * says; a wrong MIC is reported only for a frame the MAC decrypted under
+ * the key in use.
+ */
+static void test_mic_verdict(void)
+{
+	/* sessions: odd while the entry is a station's, even while it is free */
+	static const u32 sess[] = { 0, 1, 2, 3, 5, 0x7fffffff, 0x80000000u, 0xfffffffdu, 0xfffffffeu, 0xffffffffu };
+	unsigned int a, b, ok, dec, cur;
+
+	for (a = 0; a < sizeof(sess) / sizeof(sess[0]); a++)
+		for (b = 0; b < sizeof(sess) / sizeof(sess[0]); b++)
+			for (ok = 0; ok < 2; ok++)
+				for (dec = 0; dec < 2; dec++)
+					for (cur = 0; cur < 2; cur++) {
+						u32 now = sess[a], then = sess[b];
+						enum rtw_rx_mic_verdict v = rtw_rx_tkip_mic_verdict(ok, now, then, dec, cur);
+						enum rtw_rx_mic_verdict want;
+
+						if (now != then || !(then & 1))
+							want = RTW_RX_MIC_GONE;
+						else if (ok)
+							want = RTW_RX_MIC_TAKE;
+						else
+							want = dec && cur ? RTW_RX_MIC_REPORT : RTW_RX_MIC_BAD;
+						CHECK(v == want, "session %#x then %#x, MIC %s, decrypted %u, key in use %u: verdict %d, not %d",
+						      now, then, ok ? "right" : "wrong", dec, cur, v, want);
+					}
+
+	/* the cases the RX path meets */
+	CHECK(rtw_rx_tkip_mic_verdict(1, 3, 3, 1, 1) == RTW_RX_MIC_TAKE, "a right MIC in its association refused");
+	CHECK(rtw_rx_tkip_mic_verdict(0, 3, 3, 1, 1) == RTW_RX_MIC_REPORT, "a wrong MIC in its association not reported");
+	CHECK(rtw_rx_tkip_mic_verdict(0, 4, 3, 1, 1) == RTW_RX_MIC_GONE, "a MIC failure reported for a station that left");
+	CHECK(rtw_rx_tkip_mic_verdict(0, 5, 3, 1, 1) == RTW_RX_MIC_GONE,
+	      "a MIC failure reported for an entry handed out again, or a station that associated again");
+	CHECK(rtw_rx_tkip_mic_verdict(1, 5, 3, 1, 1) == RTW_RX_MIC_GONE, "a frame of an association that is over taken");
+	CHECK(rtw_rx_tkip_mic_verdict(1, 0, 0, 1, 1) == RTW_RX_MIC_GONE, "a frame bound to a free entry taken");
+	CHECK(rtw_rx_tkip_mic_verdict(0, 3, 3, 0, 1) == RTW_RX_MIC_BAD, "a MIC failure reported for a frame the MAC left encrypted");
+	CHECK(rtw_rx_tkip_mic_verdict(0, 3, 3, 1, 0) == RTW_RX_MIC_BAD, "a MIC failure reported under a group key index not in use");
+}
+
 void test_mic(unsigned long iters, u64 seed)
 {
 	struct t_rng r = { seed ? seed ^ 0x3c1c : 0xd1b54a32d192ed03ULL };
 
 	test_mic_fixed();
+	test_mic_verdict();
 	test_mic_random(iters, &r);
 }

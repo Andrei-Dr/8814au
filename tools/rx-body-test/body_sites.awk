@@ -13,8 +13,10 @@
 #   session tracker only where rtw_rx_ipv4_tcp_off() found them;
 # - recvframe_chkmic() takes the length the MIC covers from
 #   rtw_rx_tkip_mic_body() over the frame's own length, and drops the frame
-#   when it is too short, before it reads anything of the body; and a TKIP
-#   frame without a station is not taken without its MIC;
+#   when it is too short, before it reads anything of the body. It checks a
+#   TKIP frame with the station it was validated with (no lookup), and takes
+#   or reports it only by rtw_rx_tkip_mic_verdict() over the session
+#   validate_recv_data_frame() recorded, after the last read of the MIC key;
 # - wlanhdr_to_ethhdr() asks rtw_rx_llc_kind() about the body behind the
 #   header, IV and mesh control, once the ICV is off, drops what it refuses,
 #   and strips the LLC/SNAP header exactly when the rule says so;
@@ -30,6 +32,7 @@ BEGIN {
 	want["recvframe_chkmic"] = 1
 	want["wlanhdr_to_ethhdr"] = 1
 	want["validate_mgmt_protect"] = 1
+	want["validate_recv_data_frame"] = 1
 }
 
 END {
@@ -68,10 +71,25 @@ END {
 	p = pos_tok(b, "payload=", 1)
 	if (!ok || assigns(b, "datalen") || (p && p < ok))
 		fail("recvframe_chkmic() does not take the MIC's length from rtw_rx_tkip_mic_body() and drop a short frame first")
-	l = pos_tok(b, "stainfo=rtw_get_stainfo(", 1)
-	i = l ? pos_from(b, "if(stainfo==NULL){res=_FAIL;goto exit;}", l) : 0
-	if (!i || substr(b, l, i - l) ~ /mickey|rtw_seccalctkipmic\(|recvframe_pull_tail\(/)
-		fail("recvframe_chkmic() takes a TKIP frame whose station is gone without checking its MIC")
+	l = pos_tok(b, "stainfo=precvframe->u.hdr.psta;if(stainfo==NULL){res=_FAIL;goto exit;}", 1)
+	if (!l || assigns(b, "stainfo") != 1 || b ~ /rtw_get_stainfo/ || l > pos_tok(b, "mickey=", 1))
+		fail("recvframe_chkmic() does not check a TKIP frame with the station it was validated with, or takes one without")
+	c = pos_tok(b, "rtw_seccalctkipmic(mickey,", 1)
+	v = pos_tok(b, "smp_rmb();verdict=rtw_rx_tkip_mic_verdict(bmic_err==_FALSE,READ_ONCE(stainfo->session),precvframe->u.hdr.sta_session,prxattrib->bdecrypted==_TRUE,!IS_MCAST(prxattrib->ra)||prxattrib->key_index==pmlmeinfo->key_index);", 1)
+	gt = "if(verdict==RTW_RX_MIC_GONE){res=_FAIL;goto exit;}if(verdict!=RTW_RX_MIC_TAKE){if(verdict==RTW_RX_MIC_REPORT)rtw_handle_tkip_mic_err(adapter,stainfo,(u8)IS_MCAST(prxattrib->ra));"
+	g = v ? pos_tok(b, gt, v) : 0
+	e = g ? pos_from(b, "res=_FAIL;goto exit;}", g + length(gt)) : 0
+	k = pos_tok(b, "psecuritypriv->bcheck_grpkey=_TRUE;", 1)
+	p = pos_tok(b, "recvframe_pull_tail(precvframe,8);", 1)
+	if (!c || !v || c > v || !g || !e || substr(b, g + length(gt), e - g - length(gt)) ~ /}/ \
+	    || count(b, "rtw_handle_tkip_mic_err(") != 1 || assigns(b, "verdict") != 1 \
+	    || b ~ /mickey/ && pos_last(b, "mickey", length(b) + 1) > v || !k || k < e || !p || p < e)
+		fail("recvframe_chkmic() takes, or reports, a TKIP frame by its MIC without the verdict over the session it was validated in")
+
+	b = body["validate_recv_data_frame"]
+	if (!pos_tok(b, "precv_frame->u.hdr.psta=psta;precv_frame->u.hdr.sta_session=READ_ONCE(psta->session);", 1) \
+	    || count(b, "sta_session=") != 1)
+		fail("validate_recv_data_frame() does not record the session of the station it binds a frame to")
 
 	b = body["wlanhdr_to_ethhdr"]
 	t = pos_tok(b, "recvframe_pull_tail(precvframe,pattrib->icv_len);", 1)

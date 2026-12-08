@@ -21,6 +21,7 @@
 #include "rxparse_host.h"
 #endif
 #include "rtw_rx_frame.h"	/* rtw_rx_mgmt_fixed_len() */
+#include "rtw_sta_session.h"	/* rtw_sta_session_same() */
 
 /* --- EAPOL (parsing_eapol_packet()) --- */
 
@@ -132,6 +133,43 @@ static inline int rtw_rx_tkip_mic_body(u32 len, u32 hdrlen, u32 iv_len, u32 icv_
 		return 0;
 	*data_len = len - hdrlen - iv_len - icv_len - RTW_BODY_TKIP_MIC_LEN;
 	return 1;
+}
+
+/* what becomes of a TKIP frame once its MIC is computed */
+enum rtw_rx_mic_verdict {
+	RTW_RX_MIC_TAKE,	/* the MIC is right: the frame goes on */
+	RTW_RX_MIC_GONE,	/* its association ended on the way: dropped, nothing reported */
+	RTW_RX_MIC_BAD,		/* wrong MIC: dropped */
+	RTW_RX_MIC_REPORT,	/* wrong MIC, a failure for TKIP countermeasures: dropped and reported */
+};
+
+/*
+ * The verdict on a TKIP frame whose MIC was computed with the key of the
+ * station it was validated with. mic_ok: the MIC is right. now: that
+ * station's session, read after the last read of its MIC key; then: the
+ * session recorded when the frame was bound to the station
+ * (recv_frame_hdr.sta_session). decrypted: the MAC decrypted the frame.
+ * key_current: not a group-addressed frame under a key index other than
+ * the one in use.
+ *
+ * The pool entry of a station that left is zeroed and handed out again,
+ * MIC key and all, and a station that associates again in place gets a new
+ * key; neither keeps the RX path out. A frame of an association that is
+ * over is checked with another association's key, or a half-zeroed one: it
+ * is dropped whatever its MIC says, and its MIC failure, which would count
+ * toward TKIP countermeasures (two in 60 s close the link), is never
+ * reported. The session moves before the entry is zeroed or handed out
+ * again, so a read of the key that saw either is followed by a read of the
+ * session that sees it moved.
+ */
+static inline enum rtw_rx_mic_verdict rtw_rx_tkip_mic_verdict(int mic_ok, u32 now, u32 then,
+							      int decrypted, int key_current)
+{
+	if (!rtw_sta_session_same(now, then))
+		return RTW_RX_MIC_GONE;
+	if (mic_ok)
+		return RTW_RX_MIC_TAKE;
+	return decrypted && key_current ? RTW_RX_MIC_REPORT : RTW_RX_MIC_BAD;
 }
 
 /* --- 802.11 to Ethernet (wlanhdr_to_ethhdr()) --- */

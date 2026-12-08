@@ -576,6 +576,9 @@ struct recv_buf *rtw_dequeue_recvbuf(_queue *queue)
 
 }
 
+/*
+ * The Michael MIC of a TKIP frame, decrypted and reassembled.
+ */
 sint recvframe_chkmic(_adapter *adapter,  union recv_frame *precvframe);
 sint recvframe_chkmic(_adapter *adapter,  union recv_frame *precvframe)
 {
@@ -583,10 +586,10 @@ sint recvframe_chkmic(_adapter *adapter,  union recv_frame *precvframe)
 	sint	i, res = _SUCCESS;
 	u32	datalen;
 	u8	miccode[8];
-	u8	bmic_err = _FALSE, brpt_micerror = _TRUE;
+	u8	bmic_err = _FALSE;
 	u8	*pframe, *payload, *pframemic;
 	u8	*mickey;
-	/* u8	*iv,rxdata_key_idx=0; */
+	enum rtw_rx_mic_verdict verdict;
 	struct	sta_info		*stainfo;
 	struct	rx_pkt_attrib	*prxattrib = &precvframe->u.hdr.attrib;
 	struct	security_priv	*psecuritypriv = &adapter->securitypriv;
@@ -595,103 +598,82 @@ sint recvframe_chkmic(_adapter *adapter,  union recv_frame *precvframe)
 	struct mlme_ext_info	*pmlmeinfo = &(pmlmeext->mlmext_info);
 
 	if (prxattrib->encrypt == _TKIP_) {
-		/* Only TKIP needs the sta: skip the hash lookup for every CCMP frame */
-		stainfo = rtw_get_stainfo(&adapter->stapriv , &prxattrib->ta[0]);
-
 		/*
-		 * No station, no MIC key to verify the frame with: it is not
-		 * taken. (The frame was validated with its station, which can
-		 * have been freed since.)
+		 * The station the frame was validated with, not one looked up
+		 * again: the session recorded with it says whether its entry is
+		 * still that association (rtw_rx_tkip_mic_verdict()). Every data
+		 * frame has one by here; none, and the frame is not taken.
 		 */
+		stainfo = precvframe->u.hdr.psta;
 		if (stainfo == NULL) {
 			res = _FAIL;
 			goto exit;
 		}
 
-		/* calculate mic code */
-		if (stainfo != NULL) {
-			if (IS_MCAST(prxattrib->ra)) {
-				/* mickey=&psecuritypriv->dot118021XGrprxmickey.skey[0]; */
-				/* iv = precvframe->u.hdr.rx_data+prxattrib->hdrlen; */
-				/* rxdata_key_idx =( ((iv[3])>>6)&0x3) ; */
-				mickey = &psecuritypriv->dot118021XGrprxmickey[prxattrib->key_index].skey[0];
+		if (IS_MCAST(prxattrib->ra)) {
+			mickey = &psecuritypriv->dot118021XGrprxmickey[prxattrib->key_index].skey[0];
 
-				/* RTW_INFO("\n recvframe_chkmic: bcmc key psecuritypriv->dot118021XGrpKeyid(%d),pmlmeinfo->key_index(%d) ,recv key_id(%d)\n", */
-				/*								psecuritypriv->dot118021XGrpKeyid,pmlmeinfo->key_index,rxdata_key_idx); */
-
-				/* the MIC key of a key ID that holds no group key is zeroes */
-				if (!rtw_group_key_slot_ready(psecuritypriv, prxattrib->key_index)) {
-					res = _FAIL;
-					RTW_INFO("\n recvframe_chkmic:didn't install group key!!!!!!!!!!\n");
-					goto exit;
-				}
-			} else {
-				/* the MIC key of the pairwise key software decrypted this frame with */
-				mickey = &stainfo->rx_key.sw_mic[0];
-			}
-
-			/* the MIC is 8 bytes of the body: without them datalen wraps */
-			if (!rtw_rx_tkip_mic_body(precvframe->u.hdr.len, prxattrib->hdrlen, prxattrib->iv_len,
-						  prxattrib->icv_len, &datalen)) {
-				rtw_rx_drop(&adapter->recvpriv, RTW_RX_DROP_DATA_SHORT);
+			/* the MIC key of a key ID that holds no group key is zeroes */
+			if (!rtw_group_key_slot_ready(psecuritypriv, prxattrib->key_index)) {
 				res = _FAIL;
+				RTW_INFO("\n recvframe_chkmic:didn't install group key!!!!!!!!!!\n");
 				goto exit;
 			}
-			pframe = precvframe->u.hdr.rx_data;
-			payload = pframe + prxattrib->hdrlen + prxattrib->iv_len;
-
-
-			/* rtw_seccalctkipmic(&stainfo->dot11tkiprxmickey.skey[0],pframe,payload, datalen ,&miccode[0],(unsigned char)prxattrib->priority); */ /* care the length of the data */
-
-			rtw_seccalctkipmic(mickey, pframe, payload, datalen , &miccode[0], (unsigned char)prxattrib->priority); /* care the length of the data */
-
-			pframemic = payload + datalen;
-
-			bmic_err = _FALSE;
-
-			for (i = 0; i < 8; i++) {
-				if (miccode[i] != *(pframemic + i)) {
-					bmic_err = _TRUE;
-				}
-			}
-
-
-			if (bmic_err == _TRUE) {
-
-
-
-				/* double check key_index for some timing issue , */
-				/* cannot compare with psecuritypriv->dot118021XGrpKeyid also cause timing issue */
-				if ((IS_MCAST(prxattrib->ra) == _TRUE)  && (prxattrib->key_index != pmlmeinfo->key_index))
-					brpt_micerror = _FALSE;
-
-				if ((prxattrib->bdecrypted == _TRUE) && (brpt_micerror == _TRUE)) {
-					rtw_handle_tkip_mic_err(adapter, stainfo, (u8)IS_MCAST(prxattrib->ra));
-					RTW_INFO(" mic error :prxattrib->bdecrypted=%d\n", prxattrib->bdecrypted);
-				} else {
-					RTW_INFO(" mic error :prxattrib->bdecrypted=%d\n", prxattrib->bdecrypted);
-				}
-
-				res = _FAIL;
-
-			} else {
-				/* mic checked ok */
-				if ((psecuritypriv->bcheck_grpkey == _FALSE) && (IS_MCAST(prxattrib->ra) == _TRUE)) {
-					psecuritypriv->bcheck_grpkey = _TRUE;
-				}
-			}
-
+		} else {
+			/* the MIC key of the pairwise key software decrypted this frame with */
+			mickey = &stainfo->rx_key.sw_mic[0];
 		}
 
-		recvframe_pull_tail(precvframe, 8);
+		/* the MIC is 8 bytes of the body: without them datalen wraps */
+		if (!rtw_rx_tkip_mic_body(precvframe->u.hdr.len, prxattrib->hdrlen, prxattrib->iv_len,
+					  prxattrib->icv_len, &datalen)) {
+			rtw_rx_drop(&adapter->recvpriv, RTW_RX_DROP_DATA_SHORT);
+			res = _FAIL;
+			goto exit;
+		}
+		pframe = precvframe->u.hdr.rx_data;
+		payload = pframe + prxattrib->hdrlen + prxattrib->iv_len;
 
+		rtw_seccalctkipmic(mickey, pframe, payload, datalen, &miccode[0], (unsigned char)prxattrib->priority);
+
+		pframemic = payload + datalen;
+
+		for (i = 0; i < 8; i++) {
+			if (miccode[i] != *(pframemic + i))
+				bmic_err = _TRUE;
+		}
+
+		/* after the last read of the MIC key: see rtw_rx_tkip_mic_verdict() */
+		smp_rmb();
+		/*
+		 * A group key index other than the one in use: a timing issue of
+		 * the group key handshake, not reported (and not compared with
+		 * psecuritypriv->dot118021XGrpKeyid, which has one too).
+		 */
+		verdict = rtw_rx_tkip_mic_verdict(bmic_err == _FALSE, READ_ONCE(stainfo->session),
+						  precvframe->u.hdr.sta_session, prxattrib->bdecrypted == _TRUE,
+						  !IS_MCAST(prxattrib->ra) || prxattrib->key_index == pmlmeinfo->key_index);
+		if (verdict == RTW_RX_MIC_GONE) {
+			res = _FAIL;
+			goto exit;
+		}
+		if (verdict != RTW_RX_MIC_TAKE) {
+			if (verdict == RTW_RX_MIC_REPORT)
+				rtw_handle_tkip_mic_err(adapter, stainfo, (u8)IS_MCAST(prxattrib->ra));
+			RTW_INFO(" mic error :prxattrib->bdecrypted=%d\n", prxattrib->bdecrypted);
+			res = _FAIL;
+			goto exit;
+		}
+
+		/* mic checked ok */
+		if ((psecuritypriv->bcheck_grpkey == _FALSE) && (IS_MCAST(prxattrib->ra) == _TRUE))
+			psecuritypriv->bcheck_grpkey = _TRUE;
+
+		recvframe_pull_tail(precvframe, 8);
 	}
 
 exit:
-
-
 	return res;
-
 }
 
 /*#define DBG_RX_SW_DECRYPTOR*/
@@ -2272,6 +2254,16 @@ pre_validate_status_chk:
 	}
 
 	precv_frame->u.hdr.psta = psta;
+	/*
+	 * The association the frame is taken for (see recvframe_chkmic()).
+	 * Read after the lookup, not under its lock. In between, the entry can
+	 * only have been handed out again, and then it is zeroed: no cipher,
+	 * so a protected frame is dropped below (GET_ENCRY_ALGO()); or its
+	 * station associated again in place (rtw_sta_session_restart()), and
+	 * the frame is taken for the new association, as it would have been a
+	 * moment later.
+	 */
+	precv_frame->u.hdr.sta_session = READ_ONCE(psta->session);
 	precv_frame->u.hdr.preorder_ctrl = NULL;
 	precv_frame->u.hdr.rx_key = NULL;
 	pattrib->ack_policy = 0;

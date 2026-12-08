@@ -20,7 +20,7 @@ fail=0 total=0
 
 # every header the tests include and every source file "make wiring" reads
 scratch() {
-	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtw_rx_body.h "$inc"/rtw_rx_frame.h "$inc"/rtw_rx_defrag.h "$inc"/rtw_rx_pn.h "$core"/rtw_wlan_util.c "$core"/rtw_recv.c "$core"/rtw_sta_mgt.c "$tmp"/ || exit 2
+	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtw_rx_body.h "$inc"/rtw_sta_session.h "$inc"/rtw_rx_frame.h "$inc"/rtw_rx_defrag.h "$inc"/rtw_rx_pn.h "$core"/rtw_wlan_util.c "$core"/rtw_recv.c "$core"/rtw_sta_mgt.c "$tmp"/ || exit 2
 }
 # a removed rule may leave a variable unused: warnings are not the point here
 passes() {
@@ -124,11 +124,33 @@ mutant "mic: the MIC not counted in the length check" $B \
 mutant "mic: the ICV counted in what the MIC covers" $B \
 	's/\*data_len = len - hdrlen - iv_len - icv_len - RTW_BODY_TKIP_MIC_LEN;/*data_len = len - hdrlen - iv_len - RTW_BODY_TKIP_MIC_LEN;/'
 mutant "site: the MIC check goes on with a frame too short for it" $R \
-	's/(\t\t\t\trtw_rx_drop\(&adapter->recvpriv, RTW_RX_DROP_DATA_SHORT\);\n\t\t\t\tres = _FAIL;\n)\t\t\t\tgoto exit;\n/$1/'
+	's/(\t\t\trtw_rx_drop\(&adapter->recvpriv, RTW_RX_DROP_DATA_SHORT\);\n\t\t\tres = _FAIL;\n)\t\t\tgoto exit;\n/$1/'
 mutant "site: a TKIP frame whose station is gone taken without a MIC check" $R \
 	's/\t\tif \(stainfo == NULL\) \{\n\t\t\tres = _FAIL;\n\t\t\tgoto exit;\n\t\t\}\n//'
 mutant "site: the MIC length taken from a length the frame does not have" $R \
 	's/rtw_rx_tkip_mic_body\(precvframe->u\.hdr\.len, /rtw_rx_tkip_mic_body(precvframe->u.hdr.len + 8, /'
+mutant "mic: a frame of an association that is over taken by its MIC" $B \
+	's/(\tif \(!rtw_sta_session_same\(now, then\)\)\n\t\treturn RTW_RX_MIC_GONE;\n)(\tif \(mic_ok\)\n\t\treturn RTW_RX_MIC_TAKE;\n)/$2$1/'
+mutant "mic: the session not compared" $B \
+	's/\tif \(!rtw_sta_session_same\(now, then\)\)\n\t\treturn RTW_RX_MIC_GONE;\n//'
+mutant "mic: the session of a free entry taken for a station's" $B \
+	's/if \(!rtw_sta_session_same\(now, then\)\)/if (now != then)/'
+mutant "mic: a failure reported for a frame the MAC left encrypted" $B \
+	's/return decrypted && key_current \? RTW_RX_MIC_REPORT/return key_current ? RTW_RX_MIC_REPORT/'
+mutant "mic: a failure reported under a group key index not in use" $B \
+	's/return decrypted && key_current \? RTW_RX_MIC_REPORT/return decrypted ? RTW_RX_MIC_REPORT/'
+mutant "site: the MIC checked with the station looked up again by address" $R \
+	's/\t\tstainfo = precvframe->u\.hdr\.psta;\n/\t\tstainfo = rtw_get_stainfo(&adapter->stapriv, &prxattrib->ta[0]);\n/'
+mutant "site: the session read before the MIC key is" $R \
+	's/\t\tsmp_rmb\(\);\n//'
+mutant "site: the session compared with itself, not with the one validated in" $R \
+	's/READ_ONCE\(stainfo->session\),\n([ \t]+)precvframe->u\.hdr\.sta_session,/READ_ONCE(stainfo->session),\n$1READ_ONCE(stainfo->session),/'
+mutant "site: every wrong MIC reported" $R \
+	's/\t\t\tif \(verdict == RTW_RX_MIC_REPORT\)\n\t\t\t\trtw_handle_tkip_mic_err/\t\t\trtw_handle_tkip_mic_err/'
+mutant "site: a frame of an association that is over goes on" $R \
+	's/\t\tif \(verdict == RTW_RX_MIC_GONE\) {\n(\t\t\t[^\n]*\n)*?\t\t}\n//'
+mutant "site: a frame bound without the session of its station" $R \
+	's/\tprecv_frame->u\.hdr\.sta_session = READ_ONCE\(psta->session\);\n//'
 
 mutant "llc: no length check" $B \
 	's/\tif \(len < body_off \+ RTW_BODY_SNAP_LEN \+ 2\)\n\t\treturn RTW_RX_LLC_SHORT;\n//'

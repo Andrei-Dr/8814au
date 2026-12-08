@@ -817,6 +817,11 @@ struct recv_frame_hdr {
 
 	/*  */
 	struct sta_info *psta;
+	/*
+	 * A data frame: psta->session when the frame was bound to psta
+	 * (validate_recv_data_frame()), the association it was taken for.
+	 */
+	u32 sta_session;
 
 	/* for A-MPDU Rx reordering buffer control */
 	struct recv_reorder_ctrl *preorder_ctrl;

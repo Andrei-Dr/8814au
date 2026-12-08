@@ -1373,7 +1373,7 @@ mutant "group slot: TKIP asks for the current key ID, not the frame's" rtw_secur
 mutant "group slot: CCMP decrypts a group frame by the installed flag alone" rtw_security.c \
 	's/&& !rtw_group_key_slot_ready\(psecuritypriv, prxattrib->key_index\)\)/\&\& psecuritypriv->binstallGrpkey == _FALSE)/'
 mutant "group slot: the Michael MIC of a group frame is checked by the installed flag alone" rtw_recv.c \
-	's/\t\t\t\tif \(!rtw_group_key_slot_ready\(psecuritypriv, prxattrib->key_index\)\) \{/\t\t\t\tif (psecuritypriv->binstallGrpkey == _FALSE) {/'
+	's/\t\t\tif \(!rtw_group_key_slot_ready\(psecuritypriv, prxattrib->key_index\)\) \{/\t\t\tif (psecuritypriv->binstallGrpkey == _FALSE) {/'
 # a robust management frame and the pairwise key it is protected with (rtw_mgmt_xmitframe_coalesce())
 mutant "mgmt key: a frame is encrypted under a key that was taken away after the mark was read" rtw_xmit.c \
 	's/\t\tif \(pn_uc && pn_sta->bpairwise_key_installed != _TRUE\) \{\n\t\t\tspin_unlock_bh\(&pn_sta->sta_xmitpriv\.tx_key_lock\);\n\t\t\tgoto xmitframe_coalesce_fail;\n\t\t\}\n//'
