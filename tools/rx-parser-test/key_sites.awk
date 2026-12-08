@@ -21,6 +21,11 @@
 # the zeroes that stand where no key is in place yet. The group station's
 # port (pbcmc_sta) is not a peer's.
 #
+# The station side hands RX the BSS's cipher, not the call's: its two
+# receive replay states are installed with _NO_PRIVACY_ for "none", which
+# copies no key in, so that software decryption never takes the bytes in
+# place for a key (rx_key.installed).
+#
 # A management group key (four places): its packet number is written only
 # behind its same-key guard. A group key (four places): the guard leaves.
 
@@ -103,6 +108,8 @@ FNR == 1 {
 			st = 1
 		} else if (tok == 6) {
 			pairs++
+			if (index($0, "strcmp(param->u.crypt.alg, \"none\") == 0 ? _NO_PRIVACY_ : psta->dot118021XPrivacy,"))
+				nones++
 			st = 0
 		} else {
 			if (tok == 2)
@@ -162,9 +169,9 @@ FNR == 1 {
 END {
 	if (st)
 		bad("the file ends inside a pairwise install, before " name[st])
-	if (pairs != 4 || ports != 4 || bips != 4 || grps != 4) {
-		printf "FAIL key-sites: %d of 4 pairwise installs, %d of 4 opening the port with the key, %d of 4 management group, %d of 4 group key installs found\n", \
-			pairs, ports, bips, grps > "/dev/stderr"
+	if (pairs != 4 || ports != 4 || nones != 2 || bips != 4 || grps != 4) {
+		printf "FAIL key-sites: %d of 4 pairwise installs, %d of 4 opening the port with the key, %d of 2 station installs whose \"none\" leaves RX without a key, %d of 4 management group, %d of 4 group key installs found\n", \
+			pairs, ports, nones, bips, grps > "/dev/stderr"
 		failed = 1
 	}
 	exit failed

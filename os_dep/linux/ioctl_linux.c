@@ -1014,7 +1014,8 @@ static int wpa_set_encryption(struct net_device *dev, struct ieee_param *param, 
 					psta->dot11txpn.val = rtw_tx_key_first_pn(RTW_GET_LE64(param->u.crypt.seq), psta->dot11txpn.val);
 					rtw_tx_key_handover_end(psta);
 					psta->dot11rxpn.val = RTW_GET_LE64(param->u.crypt.seq);
-					rtw_rx_key_install(padapter, &psta->rx_key, psta->dot118021XPrivacy, RTW_GET_LE64(param->u.crypt.seq), _TRUE);
+					/* "none" leaves RX with no key in place: see rtw_cfg80211_set_encryption() */
+					rtw_rx_key_install(padapter, &psta->rx_key, strcmp(param->u.crypt.alg, "none") == 0 ? _NO_PRIVACY_ : psta->dot118021XPrivacy, RTW_GET_LE64(param->u.crypt.seq), _TRUE);
 					psta->bpairwise_key_installed = _TRUE;
 					rtw_setstakey_cmd(padapter, psta, UNICAST_KEY, _TRUE);
 

@@ -23,7 +23,7 @@ fail=0 total=0
 # The scratch copy: every header the tests include and every source file the
 # build or the source checks ("make wiring") read.
 scratch() {
-	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtl8814a_rxparse.h "$inc"/rtw_rx_frame.h "$inc"/rtw_rx_radiotap.h "$inc"/rtw_rx_pn.h "$inc"/rtw_tx_key.h "$inc"/rtw_rx_msdu.h "$inc"/rtw_rx_ie.h "$inc"/rtl8814a_recv.h "$inc"/rtw_rx_agg.h "$inc"/rtw_pppoe_tag.h "$inc"/rtw_br_frame.h "$inc"/wlan_bssdef.h "$inc"/rtw_security.h "$inc"/wifi.h "$inc"/ieee80211.h "$inc"/basic_types.h "$inc"/rtw_ht.h "$inc"/rtw_vht.h "$inc"/rtw_rf.h "$inc"/osdep_service.h "$core"/rtw_security.c "$core"/rtw_ieee80211.c "$core"/rtw_recv.c "$core"/rtw_br_ext.c "$core"/rtw_debug.c test_txkey.c "$tmp"/ || exit 2
+	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtl8814a_rxparse.h "$inc"/rtw_rx_frame.h "$inc"/rtw_rx_radiotap.h "$inc"/rtw_rx_pn.h "$inc"/rtw_tx_key.h "$inc"/rtw_rx_msdu.h "$inc"/rtw_rx_ie.h "$inc"/rtl8814a_recv.h "$inc"/rtw_rx_agg.h "$inc"/rtw_pppoe_tag.h "$inc"/rtw_br_frame.h "$inc"/wlan_bssdef.h "$inc"/rtw_security.h "$inc"/wifi.h "$inc"/ieee80211.h "$inc"/basic_types.h "$inc"/rtw_ht.h "$inc"/rtw_vht.h "$inc"/rtw_rf.h "$inc"/osdep_service.h "$core"/rtw_security.c "$core"/rtw_ieee80211.c "$core"/rtw_recv.c "$core"/rtw_br_ext.c "$core"/rtw_debug.c "$core"/rtw_mlme.c test_txkey.c "$tmp"/ || exit 2
 	mkdir "$tmp"/cmn_info && cp "$inc"/cmn_info/rtw_sta_info.h "$tmp"/cmn_info/ || exit 2
 }
 # a removed guard may leave a variable unused: warnings are not the point here
@@ -948,6 +948,33 @@ site_mutant "sites: the AP port set after the hand-over ended" $C \
 site_mutant "sites: the AP port written twice in one install" $L \
 	's/(\t+psta->ieee8021x_blocked = rtw_tx_key_ap_blocked\([^\n]*\n[^\n]*\n)/$1$1/'
 
+# software decryption of a unicast frame, while no pairwise key is in place (nokey_sites.awk)
+mutant "no key: a unicast TKIP frame decrypted with no pairwise key in place" rtw_security.c \
+	's/\t+\/\* no pairwise key in place: nothing to decrypt with \*\/\n\t+if \(!rtw_rx_pairwise_key_ready\(stainfo\)\) \{\n\t+res = _FAIL;\n\t+goto exit;\n\t+\}\n(\t+prwskey = &stainfo->dot118021x_UncstKey\.skey\[0\];\n\t+prwskeylen = 16;)/$1/'
+mutant "no key: a unicast CCMP frame decrypted with no pairwise key in place" rtw_security.c \
+	's/\t+\/\* no pairwise key in place: nothing to decrypt with \*\/\n\t+if \(!rtw_rx_pairwise_key_ready\(stainfo\)\) \{\n\t+res = _FAIL;\n\t+goto exit;\n\t+\}\n(\t+prwskey = &stainfo->dot118021x_UncstKey\.skey\[0\];\n\t+\})/$1/'
+mutant "no key: no key in place found and the frame decrypted anyway" rtw_security.c \
+	's/(if \(!rtw_rx_pairwise_key_ready\(stainfo\)\) \{\n\t+)res = _FAIL;\n\t+goto exit;/$1;/'
+mutant "no key: a TKIP key zeroed while it was read goes unnoticed" rtw_security.c \
+	's/\t+\/\* the key was not zeroed while it was read \*\/\n\t+if \(!IS_MCAST\(prxattrib->ra\) && !rtw_rx_pairwise_key_kept\(stainfo\)\)\n\t+res = _FAIL;\n(\n\t+TKIP_SW_DEC_CNT_INC)/$1/'
+mutant "no key: a CCMP key zeroed while it was read goes unnoticed" rtw_security.c \
+	's/\t+\/\* the key was not zeroed while it was read \*\/\n\t+if \(!IS_MCAST\(prxattrib->ra\) && !rtw_rx_pairwise_key_kept\(stainfo\)\)\n\t+res = _FAIL;\n(\n\t+AES_SW_DEC_CNT_INC)/$1/'
+mutant "no key: the check after the key made before the CCMP frame is decrypted" rtw_security.c \
+	's/(\t+res = aes_decipher\(prwskey[^\n]*\n)(\t+\/\* the key was not zeroed[^\n]*\n[^\n]*\n[^\n]*\n)/$2$1/'
+mutant "no key: the CCMP check after the key not heeded" rtw_security.c \
+	's/(\t+if \(!IS_MCAST\(prxattrib->ra\) && !rtw_rx_pairwise_key_kept\(stainfo\)\)\n\t+)res = _FAIL;(\n\n\t+AES_SW_DEC_CNT_INC)/$1;$2/'
+mutant "no key: the key read before the flag that says it is in place" rtw_security.c \
+	's/(\t\treturn 0;\n)\tsmp_rmb\(\);\n(\treturn 1;)/$1$2/'
+mutant "no key: the flag read before the key bytes it vouches for" rtw_security.c \
+	's/(rtw_rx_pairwise_key_kept\(struct sta_info \*sta\)\n\{\n)\tsmp_rmb\(\);\n/$1/'
+mutant "no key: a join zeroes the key with no barrier behind rx_key" rtw_mlme.c \
+	's/\t+\/\* no key in place \(rx_key above\)[^\n]*\n\t+smp_wmb\(\);\n//'
+mutant "no key: a fast transition zeroes the key with no barrier behind rx_key" rtw_mlme.c \
+	's/\n\t\t\/\* no key in place \(rx_key above\)[^\n]*\n\t\tsmp_wmb\(\);\n/\n/'
+site_mutant "no key: a station's none hands RX the BSS cipher over the bytes in place" $C \
+	's/strcmp\(param->u\.crypt\.alg, "none"\) == 0 \? _NO_PRIVACY_ : psta->dot118021XPrivacy, /psta->dot118021XPrivacy, /'
+site_mutant "no key: a WEXT station's none hands RX the BSS cipher over the bytes in place" $L \
+	's/strcmp\(param->u\.crypt\.alg, "none"\) == 0 \? _NO_PRIVACY_ : psta->dot118021XPrivacy, /psta->dot118021XPrivacy, /'
 
 mutant "floor: an entry given back leaves the floor where it was" rtw_tx_key.h \
 	's/return pn > floor \? pn : floor;/return floor;/'

@@ -65,7 +65,11 @@ key-sites:
 # rtw_rx_key_install() drops the fragments a station has queued when its
 # pairwise key is replaced, and tells a replacement by the key state as it is
 # before the hand-over changes it: fragments of two keys are never joined.
-wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_debug.c br_sites.awk
+# Software decryption takes a unicast frame's pairwise key only while one is
+# in place, read before and after the key's bytes, and a join zeroes the RX
+# key state before the key (nokey_sites.awk).
+wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_debug.c $(CORE)/rtw_security.c $(CORE)/rtw_mlme.c br_sites.awk nokey_sites.awk
+	@awk -f nokey_sites.awk $(CORE)/rtw_security.c $(CORE)/rtw_mlme.c
 	@n=$$(grep -c 'goes_on = rtl8814a_rx_xfer_goes_on(&precvpriv->rx_urb_prev_full, purb->actual_length,' $(OSDEP)/usb_ops_linux.c); \
 	 c=$$(grep -c '^void usb_read_port_complete(struct urb \*purb, struct pt_regs \*regs)$$' $(OSDEP)/usb_ops_linux.c); \
 	 w=$$(grep -c 'if (goes_on) {$$' $(OSDEP)/usb_ops_linux.c); \

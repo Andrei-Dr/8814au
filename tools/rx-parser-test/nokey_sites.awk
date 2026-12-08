@@ -1,0 +1,130 @@
+# SPDX-License-Identifier: GPL-2.0
+#
+# Software decryption of a unicast frame, the pairwise key it reads
+# (core/rtw_security.c), and the joins that zero that key (core/rtw_mlme.c).
+# No host test compiles them. Run over both files by "make wiring".
+#
+# rtw_tkip_decrypt() and rtw_aes_decrypt(): the unicast branch takes the key
+# of the transmitter's entry only behind rtw_rx_pairwise_key_ready(), which
+# leaves the function failed while no key is in place; after decryption the
+# frame fails when rtw_rx_pairwise_key_kept() says the key went while it was
+# read. rtw_rx_pairwise_key_ready() reads installed, then smp_rmb();
+# rtw_rx_pairwise_key_kept() runs smp_rmb(), then reads installed.
+#
+# rtw_joinbss_update_stainfo() and rtw_ft_update_stainfo(): rx_key, and with
+# it installed, is zeroed, then smp_wmb(), then the key.
+
+function bad(msg)
+{
+	printf "FAIL nokey-sites: %s:%d: %s\n", FILENAME, FNR, msg > "/dev/stderr"
+	failed = 1
+}
+
+function trim(s)
+{
+	sub(/^[ \t]+/, "", s)
+	sub(/[ \t]+$/, "", s)
+	return s
+}
+
+BEGIN {
+	want["ready"] = "{|if (!READ_ONCE(sta->rx_key.installed))|return 0;|smp_rmb();|return 1;|}"
+	want["kept"] = "{|smp_rmb();|return READ_ONCE(sta->rx_key.installed);|}"
+}
+
+FNR == 1 {
+	fn = ""
+}
+
+/^static int rtw_rx_pairwise_key_ready\(struct sta_info \*sta\)$/ {
+	fn = "ready"; body = ""; next
+}
+/^static int rtw_rx_pairwise_key_kept\(struct sta_info \*sta\)$/ {
+	fn = "kept"; body = ""; next
+}
+/^u32[ \t]+rtw_(tkip|aes)_decrypt\(/ {
+	fn = "dec"; r = 0; taken = 0; dec = 0; k = 0; next
+}
+/^static struct sta_info \*rtw_joinbss_update_stainfo\(/ || /^void rtw_ft_update_stainfo\(/ {
+	fn = "join"; z = 0; w = 0; zeroed = 0; next
+}
+
+fn == "ready" || fn == "kept" {
+	body = body (body == "" ? "" : "|") trim($0)
+	if ($0 == "}") {
+		if (body != want[fn])
+			bad("rtw_rx_pairwise_key_" fn "() is not: " want[fn])
+		else
+			helpers[fn] = 1
+		fn = ""
+	}
+	next
+}
+
+fn == "dec" {
+	t = trim($0)
+	if (t == "if (!rtw_rx_pairwise_key_ready(stainfo)) {")
+		r = 1
+	else if (r == 1 && t == "res = _FAIL;")
+		r = 2
+	else if (r == 2 && t == "goto exit;")
+		r = 3
+	else if (r == 3 && t == "}")
+		r = 4
+	else if (t == "prwskey = &stainfo->dot118021x_UncstKey.skey[0];") {
+		if (r != 4)
+			bad("the pairwise key taken without rtw_rx_pairwise_key_ready() leaving first")
+		taken = 1
+		r = 0
+	} else if (index(t, "arcfour_encrypt(&mycontext, payload, payload, length);") || index(t, "res = aes_decipher(prwskey,")) {
+		if (taken)
+			dec = 1
+	} else if (t == "if (!IS_MCAST(prxattrib->ra) && !rtw_rx_pairwise_key_kept(stainfo))") {
+		if (!dec)
+			bad("rtw_rx_pairwise_key_kept() asked before the frame is decrypted")
+		k = 1
+	} else if (k == 1) {
+		if (t == "res = _FAIL;")
+			k = 2
+		else
+			bad("rtw_rx_pairwise_key_kept() asked and not heeded")
+	} else if (r)
+		r = 0
+	if ($0 == "}") {
+		if (!taken || k != 2)
+			bad("a software decryption that does not take the pairwise key between rtw_rx_pairwise_key_ready() and rtw_rx_pairwise_key_kept()")
+		else
+			decs++
+		fn = ""
+	}
+	next
+}
+
+fn == "join" {
+	t = trim($0)
+	if (t == "_rtw_memset(&psta->rx_key, 0, sizeof(psta->rx_key));")
+		z = 1
+	else if (t == "smp_wmb();")
+		w = FNR
+	else if (index(t, "_rtw_memset((u8 *)&psta->dot118021x_UncstKey, 0,")) {
+		if (!z || w != FNR - 1)
+			bad("a join zeroes the pairwise key without zeroing rx_key, then smp_wmb(), first")
+		else
+			zeroed = 1
+	}
+	if ($0 == "}") {
+		if (zeroed)
+			joins++
+		fn = ""
+	}
+	next
+}
+
+END {
+	if (!helpers["ready"] || !helpers["kept"] || decs != 2 || joins != 2) {
+		printf "FAIL nokey-sites: %d of 2 helpers, %d of 2 software decryptions of a unicast frame, %d of 2 joins that zero the key found as they should be\n", \
+			helpers["ready"] + helpers["kept"], decs, joins > "/dev/stderr"
+		failed = 1
+	}
+	exit failed
+}
