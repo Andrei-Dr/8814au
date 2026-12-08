@@ -28,6 +28,11 @@
 #                       the most bytes a read command prints fill the block
 #                       and no more, and each of the four read commands that
 #                       print a caller's count of bytes has that bound
+#                       and rtw_p2p_set_str(), cut out of its source file, on
+#                       every stated length and every command name of the
+#                       dispatcher (read out of the source with what it takes
+#                       off the length), in a heap block of the size the
+#                       ioctl declares that holds no terminator
 #
 CC ?= cc
 INC ?= ../../include
@@ -40,15 +45,17 @@ CFLAGS := -std=gnu11 -O1 -g -fno-omit-frame-pointer $(WARN) $(SAN) -iquote . -iq
 OUT := proc_write_test
 WOW := wow_pattern_test
 EFUSE := efuse_cmd_test
+P2P := p2p_set_test
 CORE ?= ../../core
 OSDEP ?= ../../os_dep/linux
 
 .PHONY: check reject sources clean
 
-check: $(OUT) $(WOW) $(EFUSE) reject sources
+check: $(OUT) $(WOW) $(EFUSE) $(P2P) reject sources
 	./$(OUT)
 	./$(WOW)
 	./$(EFUSE)
+	./$(P2P)
 
 $(OUT): main.c shim.h $(INC)/rtw_proc_write.h
 	$(CC) $(CFLAGS) -o $@ main.c
@@ -86,6 +93,34 @@ efuse_cmd_extract.h: $(OSDEP)/ioctl_linux.c
 	grep -q '{SIOCIWFIRSTPRIV + 0x1B, IW_PRIV_TYPE_CHAR | 128, IW_PRIV_TYPE_CHAR | IW_PRIV_SIZE_MASK, "efuse_get"}' $< || \
 		{ echo "efuse_cmd_extract.h: the reply size of the efuse ioctls in $< is not IW_PRIV_SIZE_MASK"; rm -f $@; exit 1; }
 
+$(P2P): p2p_set_test.c p2p_set_extract.h p2p_set_names.h
+	$(CC) $(CFLAGS) -o $@ p2p_set_test.c
+
+# The rule that makes a "p2p_set" command a string inside its stated length,
+# cut out of its source file whole, and the dispatcher's table: each command
+# name it compares with and what it takes off the length for that name.
+p2p_set_extract.h: $(OSDEP)/ioctl_linux.c
+	awk '/^#define RTW_P2P_SET_SIZE/ { print } /^static int rtw_p2p_set_str\(/ { p = 1 } p { print } p && /^}/ { p = 0 }' $< > $@
+	@grep -q '^#define RTW_P2P_SET_SIZE[[:space:]]*1024$$' $@ && grep -q '^static int rtw_p2p_set_str(' $@ && grep -q '^}' $@ || \
+		{ echo "p2p_set_extract.h: the rule not found in $<"; rm -f $@; exit 1; }
+	@grep -q 'IW_PRIV_TYPE_CHAR | 1024, 0, "p2p_set"' $< || \
+		{ echo "p2p_set_extract.h: the block of p2p_set in $< is not 1024 bytes"; rm -f $@; exit 1; }
+
+p2p_set_names.h: $(OSDEP)/ioctl_linux.c
+	awk '/^static int rtw_p2p_set\(/ { p = 1 } \
+		p && /ret = rtw_p2p_set_str\(extra, wrqu->data.length\);/ { ruled = 1 } \
+		p && /_rtw_memcmp\(extra, "/ { \
+			if (!ruled) { print "#error a name compared before the rule"; } \
+			if (name != "") printf "\t{ %s, %s, 0 },\n", name, n; \
+			name = $$0; sub(/^.*_rtw_memcmp\(extra, /, "", name); n = name; \
+			sub(/,.*$$/, "", name); sub(/^[^,]*, /, "", n); sub(/\).*$$/, "", n) } \
+		p && /wrqu->data.length -= [0-9]+;/ { \
+			off = $$0; sub(/^.*-= /, "", off); sub(/;.*$$/, "", off); \
+			printf "\t{ %s, %s, %s },\n", name, n, off; name = "" } \
+		p && /^}/ { if (name != "") printf "\t{ %s, %s, 0 },\n", name, n; p = 0 }' $< > $@
+	@[ "$$(grep -c '^	{ "' $@)" -ge 14 ] && ! grep -q '#error' $@ || \
+		{ echo "p2p_set_names.h: the dispatcher of p2p_set in $< is not as expected"; cat $@; rm -f $@; exit 1; }
+
 # The control must compile and each misuse must not.
 reject: reject.c shim.h $(INC)/rtw_proc_write.h
 	@$(CC) $(CFLAGS) -fsyntax-only -DREJECT=0 reject.c || \
@@ -116,4 +151,5 @@ sources:
 	@echo "sources: every proc write handler copies through rtw_proc_write_str()"
 
 clean:
-	rm -rf $(OUT) $(OUT).dSYM $(WOW) $(WOW).dSYM wow_extract.h $(EFUSE) $(EFUSE).dSYM efuse_cmd_extract.h
+	rm -rf $(OUT) $(OUT).dSYM $(WOW) $(WOW).dSYM wow_extract.h $(EFUSE) $(EFUSE).dSYM efuse_cmd_extract.h \
+		$(P2P) $(P2P).dSYM p2p_set_extract.h p2p_set_names.h

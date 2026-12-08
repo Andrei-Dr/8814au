@@ -5640,6 +5640,30 @@ static int rtw_p2p_got_wpsinfo(struct net_device *dev,
 
 #endif /* CONFIG_P2P */
 
+/*
+ * A "p2p_set" command is a string, "name=argument", in extra: the block of
+ * RTW_P2P_SET_SIZE bytes private ioctl SIOCIWFIRSTPRIV + 0x10 declares, which
+ * the kernel fills from user space to its end whatever length the caller
+ * states, so nothing in it ends the string. The stated length does: it counts
+ * the terminator, and the string is ended at its last byte. A length of 0, or
+ * of more than the block, is no command.
+ *
+ * The handlers get the argument with the length less the name (and, three of
+ * them, less the terminator), and some write a terminator at that length.
+ * With the string ended inside the stated length, a name that matched leaves
+ * a length that is at least what is taken off, and that terminator is this
+ * one.
+ */
+#define RTW_P2P_SET_SIZE	1024
+
+static int rtw_p2p_set_str(char *extra, u16 length)
+{
+	if (length == 0 || length > RTW_P2P_SET_SIZE)
+		return -EINVAL;
+	extra[length - 1] = '\0';
+	return 0;
+}
+
 static int rtw_p2p_set(struct net_device *dev,
 		       struct iw_request_info *info,
 		       union iwreq_data *wrqu, char *extra)
@@ -5647,6 +5671,10 @@ static int rtw_p2p_set(struct net_device *dev,
 	int ret = 0;
 #ifdef CONFIG_P2P
 	_adapter *padapter = (_adapter *)rtw_netdev_priv(dev);
+
+	ret = rtw_p2p_set_str(extra, wrqu->data.length);
+	if (ret)
+		return ret;
 
 	RTW_INFO("[%s] extra = %s\n", __FUNCTION__, extra);
 

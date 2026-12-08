@@ -4,3 +4,6 @@ wow_pattern_test
 wow_extract.h
 efuse_cmd_test
 efuse_cmd_extract.h
+p2p_set_test
+p2p_set_extract.h
+p2p_set_names.h
