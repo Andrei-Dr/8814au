@@ -1044,6 +1044,15 @@ struct	xmit_priv	{
 	 */
 	struct sk_buff_head mon_pend;
 	u32 mon_pend_bytes;
+	/*
+	 * Injected frames of the monitor vif that were not sent. They are
+	 * counted from its transmit entry (under the vif's transmit lock),
+	 * from the xmit tasklet and from the stops that drop the frames that
+	 * wait, which share no lock: an increment of the netdev's own
+	 * tx_dropped from all three loses counts. The vif's statistics hook
+	 * reports this one as tx_dropped.
+	 */
+	atomic_long_t mon_vif_tx_drop;
 #endif
 	/*
 	 * Management transfers on the bus: counted up before a management
@@ -1167,6 +1176,11 @@ void rtw_alloc_hwxmits(_adapter *padapter);
 void rtw_free_hwxmits(_adapter *padapter);
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 24))
 netdev_tx_t rtw_monitor_xmit_entry(struct sk_buff *skb, struct net_device *ndev);
+/* an injected frame of the monitor vif is not sent: every context counts it here */
+static inline void rtw_mon_vif_tx_drop_inc(struct xmit_priv *pxmitpriv)
+{
+	atomic_long_inc(&pxmitpriv->mon_vif_tx_drop);
+}
 void rtw_mon_pend_drain(_adapter *padapter);
 void rtw_mon_pend_purge(_adapter *padapter, struct net_device *ndev);
 #endif

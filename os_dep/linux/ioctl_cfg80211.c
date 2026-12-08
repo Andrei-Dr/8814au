@@ -5211,13 +5211,26 @@ static netdev_tx_t rtw_cfg80211_monitor_if_xmit_entry(struct sk_buff *skb, struc
 
 	/* nothing goes out on a channel still in its radar availability check */
 	if (IS_CH_WAITING(rfctl) && rtw_rfctl_overlap_radar_detect_ch(rfctl)) {
-		ndev->stats.tx_dropped++;
+		rtw_mon_vif_tx_drop_inc(&padapter->xmitpriv);
 		dev_kfree_skb_any(skb);
 		return NETDEV_TX_OK;
 	}
 #endif
 
 	return rtw_monitor_xmit_entry(skb, ndev);
+}
+
+/*
+ * The vif counts in its netdev's own statistics, except the frames that
+ * were not sent: those are counted in more than one context at a time
+ * (xmit_priv.mon_vif_tx_drop).
+ */
+static struct net_device_stats *rtw_cfg80211_monitor_if_get_stats(struct net_device *ndev)
+{
+	_adapter *padapter = (_adapter *)rtw_netdev_priv(ndev);
+
+	ndev->stats.tx_dropped = atomic_long_read(&padapter->xmitpriv.mon_vif_tx_drop);
+	return &ndev->stats;
 }
 
 #if (LINUX_VERSION_CODE < KERNEL_VERSION(3, 2, 0))
@@ -5240,6 +5253,7 @@ static const struct net_device_ops rtw_cfg80211_monitor_if_ops = {
 	.ndo_open = rtw_cfg80211_monitor_if_open,
 	.ndo_stop = rtw_cfg80211_monitor_if_close,
 	.ndo_start_xmit = rtw_cfg80211_monitor_if_xmit_entry,
+	.ndo_get_stats = rtw_cfg80211_monitor_if_get_stats,
 	#if (LINUX_VERSION_CODE < KERNEL_VERSION(3, 2, 0))
 	.ndo_set_multicast_list = rtw_cfg80211_monitor_if_set_multicast_list,
 	#endif
@@ -5297,12 +5311,15 @@ static int rtw_cfg80211_add_monitor_if(_adapter *padapter, char *name, struct ne
 	mon_ndev->open = rtw_cfg80211_monitor_if_open;
 	mon_ndev->stop = rtw_cfg80211_monitor_if_close;
 	mon_ndev->hard_start_xmit = rtw_cfg80211_monitor_if_xmit_entry;
+	mon_ndev->get_stats = rtw_cfg80211_monitor_if_get_stats;
 	mon_ndev->set_mac_address = rtw_cfg80211_monitor_if_set_mac_address;
 #endif
 
 	pnpi = netdev_priv(mon_ndev);
 	pnpi->priv = padapter;
 	pnpi->sizeof_priv = sizeof(_adapter);
+	/* a new netdev starts at zero; the vif before it is gone, with whatever counted for it */
+	atomic_long_set(&padapter->xmitpriv.mon_vif_tx_drop, 0);
 
 	/*  wdev */
 	mon_wdev = (struct wireless_dev *)rtw_zmalloc(sizeof(struct wireless_dev));

@@ -5263,9 +5263,9 @@ static s32 rtw_mon_agg_first(_adapter *padapter, struct xmit_frame *pmgntframe, 
 /* an injected frame that is not sent: it shows up in the netdev's tx_dropped counter */
 static void rtw_mon_xmit_drop(_adapter *padapter, struct sk_buff *skb, struct net_device *ndev)
 {
-	/* the vif has no stats hook: its own counters are the netdev's */
+	/* called from the transmit entry, the xmit tasklet and the stops: the vif's count is atomic */
 	if (ndev != padapter->pnetdev)
-		ndev->stats.tx_dropped++;
+		rtw_mon_vif_tx_drop_inc(&padapter->xmitpriv);
 	else
 		padapter->xmitpriv.tx_drop++;
 	rtw_skb_free(skb);
@@ -5425,7 +5425,12 @@ static int rtw_monitor_xmit_one(struct sk_buff *skb, struct net_device *ndev)
 sent:
 	/* injected frames bypass rtw_count_tx_stats(): count them for the netdev */
 	if (vif) {
-		/* the vif has no stats hook: its own counters are the netdev's */
+		/*
+		 * The vif's own counters are the netdev's. The transmit entry
+		 * and the xmit tasklet both get here, never at once for one
+		 * netdev: the entry places a frame only while no frame waits
+		 * and the tasklet holds none (rtw_monitor_xmit_entry()).
+		 */
 		ndev->stats.tx_packets++;
 		ndev->stats.tx_bytes += len;
 	} else {

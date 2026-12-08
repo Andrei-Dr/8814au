@@ -6,7 +6,7 @@
 # They compile the header the module itself is built from (../../include), not
 # a copy.
 #
-#   make check          the source checks (restart-sites, pend-sites), then fixed cases, ITERS random
+#   make check          the source checks (restart-sites, pend-sites, vif-stats), then fixed cases, ITERS random
 #                       transfers and ITERS / 20 runs of the driver model, under ASan and UBSan
 #   make mutants        proof that the tests can fail: every change mutants.sh
 #                       makes to the header must fail the run
@@ -24,9 +24,9 @@ WARN := -Wall -Wextra -Werror -Wshadow
 CFLAGS := -std=gnu11 -O1 -g -fno-omit-frame-pointer $(WARN) $(SAN) -iquote $(INC)
 OUT := mgnt_agg_test
 
-.PHONY: check restart-sites pend-sites mutants clean
+.PHONY: check restart-sites pend-sites vif-stats mutants clean
 
-check: restart-sites pend-sites $(OUT)
+check: restart-sites pend-sites vif-stats $(OUT)
 	./$(OUT) $(ITERS) $(SEED)
 
 # Source checks: where a hold on the data queues ends (rtw_xmit_ac_blocked(),
@@ -86,6 +86,15 @@ pend-sites: $(CORE)/rtw_xmit.c
 	      p && c == 1 { if (/^\twait = rtw_mgnt_agg_pend_wait\(netif_running\(ndev\)\);/) ok = 1; exit } \
 	      p && /^}/ { exit } END { exit !ok }' $< || \
 		{ echo "pend-sites: rtw_mon_pend_add() does not test under the queue's lock whether the frame's netdev is closing"; exit 1; }
+
+# Source check: a frame of the monitor vif that is not sent is counted from
+# three contexts that share no lock, so none of them may count it in the
+# netdev's own statistics.
+vif-stats: $(CORE)/rtw_xmit.c $(OSDEP)/ioctl_cfg80211.c
+	@n=$$(cat $^ | grep -c 'stats\.tx_dropped *\(++\|+=\)'); \
+	 c=$$(cat $^ | grep -c '^\t\+rtw_mon_vif_tx_drop_inc(&padapter->xmitpriv);$$'); \
+	 [ "$$n" = 0 ] && [ "$$c" = 2 ] || \
+		{ echo "vif-stats: $$n increments of a netdev's own tx_dropped (0 wanted), $$c of 2 counts through rtw_mon_vif_tx_drop_inc()"; exit 1; }
 
 $(OUT): main.c $(INC)/rtw_mgnt_agg.h
 	$(CC) $(CFLAGS) -o $@ main.c
