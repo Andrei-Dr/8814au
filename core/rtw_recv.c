@@ -145,7 +145,13 @@ sint _rtw_init_recv_priv(struct recv_priv *precvpriv, _adapter *padapter)
 	precvpriv->signal_stat_sampling_interval = 2000; /* ms */
 	/* precvpriv->signal_stat_converging_constant = 5000; */ /* ms */
 
-	rtw_set_signal_stat_timer(precvpriv);
+	/*
+	 * Armed only when the init succeeded: who gets _FAIL from here frees
+	 * the adapter and has no armed timer of it to stop first
+	 * (rtw_init_drv_sw()).
+	 */
+	if (res != _FAIL)
+		rtw_set_signal_stat_timer(precvpriv);
 #endif /* CONFIG_NEW_SIGNAL_STAT_PROCESS */
 
 exit:
