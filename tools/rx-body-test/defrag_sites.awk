@@ -9,7 +9,8 @@
 #   queued fragment and the new one, with the time since the first;
 # - recvframe_chk_defrag() drops a group-addressed fragment before it looks
 #   for a station, starts the clock at a first fragment, and queues any other
-#   only when it continues the MSDU;
+#   only when it continues the MSDU; a fragment whose station left, or whose
+#   association ended, is counted under rx_drop_assoc_end;
 # - recvframe_defrag() joins only the run of fragment numbers of one MSDU,
 #   copies only through rtw_rx_defrag_append() within the cap of
 #   rtw_rx_defrag_max_len(), and drops an MSDU whose packet numbers lie too
@@ -69,6 +70,9 @@ END {
 		fail("recvframe_chk_defrag() sets the clock of an MSDU elsewhere")
 	if (!pos_tok(b, "}else if(!recvframe_defrag_continues(pdefrag_q,pfhdr,psta->sta_recvpriv.defrag_start)){", 1))
 		fail("recvframe_chk_defrag() queues a fragment without recvframe_defrag_continues()")
+	if (!pos_tok(b, "if(psta==NULL){rtw_rx_drop(&padapter->recvpriv,RTW_RX_DROP_ASSOC_END);rtw_free_recvframe(precv_frame,pfree_recv_queue);return NULL;}", 1) \
+	    || !pos_tok(b, "if(!rtw_sta_session_same(READ_ONCE(psta->session),session)){_exit_critical_bh(&pdefrag_q->lock,&irqL);rtw_rx_drop(&padapter->recvpriv,RTW_RX_DROP_ASSOC_END);rtw_free_recvframe(precv_frame,pfree_recv_queue);return NULL;}", 1))
+		fail("recvframe_chk_defrag() drops a fragment whose station left, or whose association ended, without counting it")
 
 	b = body["recvframe_defrag"]
 	if (!pos_tok(b, "if(!rtw_rx_defrag_in_order(curfragnum,pfhdr->attrib.seq_num,pfhdr->attrib.frag_num,pfhdr->attrib.seq_num))goto drop;", 1) \

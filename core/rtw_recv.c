@@ -2986,7 +2986,8 @@ union recv_frame *recvframe_chk_defrag(PADAPTER padapter, union recv_frame *prec
 	psta_addr = pfhdr->attrib.ta;
 	psta = rtw_get_stainfo_session(pstapriv, psta_addr, &session);
 	if (psta == NULL) {
-		/* no station, no defrag queue: free this recv_frame */
+		/* no station, no defrag queue: the station left after the fragment was validated */
+		rtw_rx_drop(&padapter->recvpriv, RTW_RX_DROP_ASSOC_END);
 		rtw_free_recvframe(precv_frame, pfree_recv_queue);
 		return NULL;
 	}
@@ -3006,6 +3007,7 @@ union recv_frame *recvframe_chk_defrag(PADAPTER padapter, union recv_frame *prec
 	 */
 	if (!rtw_sta_session_same(READ_ONCE(psta->session), session)) {
 		_exit_critical_bh(&pdefrag_q->lock, &irqL);
+		rtw_rx_drop(&padapter->recvpriv, RTW_RX_DROP_ASSOC_END);
 		rtw_free_recvframe(precv_frame, pfree_recv_queue);
 		return NULL;
 	}

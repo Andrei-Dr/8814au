@@ -317,6 +317,10 @@ mutant "site: the MSDU cap left out" $R \
 	's/\tmax_len = rtw_rx_defrag_max_len\(pfhdr->attrib\.hdrlen, pfhdr->attrib\.iv_len\);/\tmax_len = 0xffff;/'
 mutant "site: the packet number span not checked" $R \
 	's/\tif \(pfhdr->rx_key && !rtw_rx_defrag_pn_span\(pfhdr->attrib\.pn, last_pn, &pfhdr->attrib\.pn_span\)\)\n\t\tgoto drop;\n/\tpfhdr->attrib.pn_span = (u16)(last_pn - pfhdr->attrib.pn);\n/'
+mutant "site: a fragment whose station left dropped uncounted" $R \
+	's/(\t\t\/\* no station, no defrag queue: [^\n]*\n)\t\trtw_rx_drop\([^\n]*\n/$1/'
+mutant "site: a fragment whose association ended dropped uncounted" $R \
+	's/(\tif \(!rtw_sta_session_same\(READ_ONCE\(psta->session\), session\)\) \{\n\t\t_exit_critical_bh\(&pdefrag_q->lock, &irqL\);\n)\t\trtw_rx_drop\([^\n]*\n/$1/'
 
 echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"
