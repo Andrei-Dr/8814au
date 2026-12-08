@@ -251,6 +251,8 @@ mutant "join: a session begun that the call did not end" $S \
 	's/if \(ended && !rtw_sta_session_live\(psta->session\)/if (!rtw_sta_session_live(psta->session)/'
 mutant "join: the key zeroed with the port left open" $S \
 	's/(\tspin_lock\(&psta->sta_xmitpriv\.tx_key_lock\);\n)\tpsta->ieee8021x_blocked = _TRUE;\n/$1/'
+mutant "join: the zeroed key left marked installed" $S \
+	's/(\tpsta->ieee8021x_blocked = _TRUE;\n)\tpsta->bpairwise_key_installed = _FALSE;\n/$1/'
 mutant "join: the port closed outside tx_key_lock" $S \
 	's/(\tspin_lock\(&psta->sta_xmitpriv\.tx_key_lock\);\n)(\tpsta->ieee8021x_blocked = _TRUE;\n)/$2$1/'
 mutant "join: the TX key zeroed outside tx_key_lock" $S \

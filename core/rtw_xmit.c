@@ -3406,7 +3406,7 @@ enum rtw_mgmt_protect rtw_mgmt_xmitframe_coalesce(_adapter *padapter, _pkt *pkt,
 		/*
 		 * The mark was read before this lock was taken. A join, or
 		 * the key's removal, clears it and zeroes the key under this
-		 * lock (rtw_joinbss_update_stainfo(),
+		 * lock (rtw_sta_pairwise_key_forget(),
 		 * rtw_pairwise_key_remove()): a frame that saw the key
 		 * installed before that is not sent under zeroes.
 		 */

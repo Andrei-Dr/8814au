@@ -690,11 +690,13 @@ void rtw_sta_session_restart(_adapter *padapter, struct sta_info *psta)
  * rtw_ft_update_stainfo()), until the handshake hands the new key over and
  * opens the port again.
  *
- * TX: the port is closed and the key and the TX MIC key are zeroed in one
- * hold of the station's tx_key_lock, the lock under which a data frame's
- * port is decided and its key copied (update_attrib_sec_info()). A frame is
- * bound with the port open and the whole key of before, or not at all. The
- * lock is taken inside sta_hash_lock, as rtw_sta_port_open() takes it.
+ * TX: the port is closed, the key marked not installed, and the key and the
+ * TX MIC key are zeroed in one hold of the station's tx_key_lock, the lock
+ * under which a data frame's port is decided and its key copied
+ * (update_attrib_sec_info()), and a protected management frame's key
+ * (rtw_mgmt_xmitframe_coalesce()). A frame is bound with the port open, or
+ * the key installed, and the whole key of before, or not at all. The lock
+ * is taken inside sta_hash_lock, as rtw_sta_port_open() takes it.
  *
  * RX: the RX key state and the RX MIC key are zeroed outside both locks. The
  * RX walk is not kept out (the join runs under a spinlock, and the walk hold
@@ -723,6 +725,7 @@ void rtw_sta_pairwise_key_forget(_adapter *padapter, struct sta_info *psta)
 		WRITE_ONCE(psta->session, rtw_sta_session_end(psta->session));
 	spin_lock(&psta->sta_xmitpriv.tx_key_lock);
 	psta->ieee8021x_blocked = _TRUE;
+	psta->bpairwise_key_installed = _FALSE;
 	_rtw_memset(&psta->dot118021x_UncstKey, 0, sizeof(psta->dot118021x_UncstKey));
 	_rtw_memset(&psta->dot11tkiptxmickey, 0, sizeof(psta->dot11tkiptxmickey));
 	spin_unlock(&psta->sta_xmitpriv.tx_key_lock);

@@ -70,3 +70,7 @@ each _rtw_memcpy\(ptdls_sta->tpk\.tk => if \(params->key_len > sizeof\(ptdls_sta
 rule an SMS4 key is taken only with its data key and its MIC key
 in core/rtw_wapi.c rtw_wapi_set_set_encryption
 guard if \(param->u\.crypt\.key_len < 32\) => return; before _rtw_memcpy\(pWapiSta->wapiUsk\.(dataKey|micKey), param->u\.crypt\.key
+
+rule a protected management frame is not encrypted under a pairwise key that a join zeroed
+in core/rtw_xmit.c rtw_mgmt_xmitframe_coalesce
+guard if \(pn_uc && pn_sta->bpairwise_key_installed != _TRUE\) \{ => spin_unlock_bh\(&pn_sta->sta_xmitpriv\.tx_key_lock\); => goto xmitframe_coalesce_fail; before _rtw_memcpy\(pattrib->dot118021x_UncstKey\.skey, pn_sta->dot118021x_UncstKey\.skey, 16\);
