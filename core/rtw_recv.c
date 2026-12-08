@@ -2262,11 +2262,12 @@ pre_validate_status_chk:
 	/*
 	 * The association the frame is taken for (see recvframe_chkmic()).
 	 * Read after the lookup, not under its lock. In between, the entry can
-	 * only have been handed out again, and then it is zeroed: no cipher,
-	 * so a protected frame is dropped below (GET_ENCRY_ALGO()); or its
-	 * station associated again in place (rtw_sta_session_restart()), and
-	 * the frame is taken for the new association, as it would have been a
-	 * moment later.
+	 * only have been handed out again, and then it is zeroed: no pairwise
+	 * cipher, so a protected unicast frame is dropped below
+	 * (GET_ENCRY_ALGO()), and a group frame's cipher and MIC key are the
+	 * adapter's, not the entry's; or its station associated again in place
+	 * (rtw_sta_session_restart()), and the frame is taken for the new
+	 * association, as it would have been a moment later.
 	 */
 	precv_frame->u.hdr.sta_session = READ_ONCE(psta->session);
 	precv_frame->u.hdr.preorder_ctrl = NULL;
