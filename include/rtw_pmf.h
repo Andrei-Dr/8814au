@@ -117,6 +117,14 @@ static inline void rtw_sa_query_missed(struct rtw_sa_query *q)
  * would hold off every later procedure of the association
  * (rtw_sa_query_begin()). The procedure is answered and over: nothing is
  * asked, whatever was put on record meanwhile.
+ *
+ * What is on record then is the answered procedure's, never a new one's: a
+ * cause is a received frame (validate_mgmt_protect(), OnAssocReq()), as the
+ * answer is (OnAction_sa_query()), and the receive path handles its frames
+ * one at a time, so no cause starts a procedure between the answer and
+ * this step. tools/pmf-test holds the callers to that; a cause handled
+ * anywhere else needs more than this step (a count of the causes, taken
+ * with the answer).
  */
 static inline void rtw_sa_query_settled(struct rtw_sa_query *q)
 {

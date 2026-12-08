@@ -103,6 +103,12 @@ mutant "answer: a request sent while the answer was taken stays on record" $H \
 	's/(rtw_sa_query_settled\(struct rtw_sa_query \*q\)\n\{\n)\tq->sent = 0;\n/$1/'
 mutant "site: a request sent while the answer was taken stays on record" $M \
 	's/\t\t\t\trtw_sa_query_settled\(&psta->sa_query\);\n//'
+mutant "site: a cause of an SA Query handled by the retry timer, outside the receive path" $M \
+	's/(\tif \(due == RTW_SA_QUERY_IDLE\)\n\t\treturn;\n)/$1\trtw_sa_query_start(padapter, psta);\n/'
+mutant "site: an SA Query answer taken by a second caller" $M \
+	's/(\nvoid sa_query_timer_hdl\(void \*ctx\)\n\{\n)/$1\tOnAction_sa_query(NULL, NULL);\n/'
+mutant "site: the cause of the AP side moved out of the association request" $M \
+	's/\t\t\trtw_sa_query_start\(padapter, pstat\);\n//; s/(\nvoid clnt_sa_query_timeout\(_adapter \*padapter\)\n\{\n)/$1\trtw_sa_query_start(padapter, NULL);\n/'
 mutant "site: the retry timer acts for whoever has the entry now" $M \
 	's/due = rtw_sa_query_expired\(&psta->sa_query, rtw_sta_timer_due\(psta, psta->sa_query_session\)\);/due = rtw_sa_query_expired(\&psta->sa_query, 1);/'
 mutant "site: the identifier of a request is not kept" $M \
