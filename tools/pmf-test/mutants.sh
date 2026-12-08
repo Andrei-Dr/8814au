@@ -77,6 +77,32 @@ mutant "site: the gate does not look at the peer's pairwise key" $R \
 mutant "site: a group-addressed robust frame verified with the empty key slot" $R \
 	's/\t\t\tif \(!rtw_pmf_bip_verifiable\(SEC_IS_BIP_KEY_INSTALLED\(sec\) != _FALSE\)\)\n\t\t\t\tgoto fail;\n//'
 
+M=rtw_mlme_ext.c
+mutant "SA Query: any response answers while a request is out" $H \
+	's/\t\tif \(q->tid\[i\] == tid\) \{/\t\tif (1) {/'
+mutant "SA Query: the identifier compared in its low byte" $H \
+	's/\t\tif \(q->tid\[i\] == tid\) \{/\t\tif ((u8)q->tid[i] == (u8)tid) {/'
+mutant "SA Query: only the first request can be answered" $H \
+	's/\tfor \(i = 0; i < q->sent; i\+\+\) \{\n\t\tif \(q->tid\[i\] == tid\)/\tfor (i = 0; i < q->sent \&\& i < 1; i++) {\n\t\tif (q->tid[i] == tid)/'
+mutant "SA Query: the last request cannot be answered" $H \
+	's/\tfor \(i = 0; i < q->sent; i\+\+\) \{\n\t\tif \(q->tid\[i\] == tid\)/\tfor (i = 0; i + 1 < q->sent; i++) {\n\t\tif (q->tid[i] == tid)/'
+mutant "SA Query: an answer leaves the requests out" $H \
+	's/(\t\tif \(q->tid\[i\] == tid\) \{\n)\t\t\tq->sent = 0;\n/$1/'
+mutant "SA Query: a request of an earlier association is answered" $H \
+	's/(rtw_sa_query_answer\(struct rtw_sa_query \*q, int live, u16 tid\)\n\{\n\tu8 i;\n\n)\tif \(!live\)\n\t\tq->sent = 0;\n/$1/'
+mutant "SA Query: the requests of an earlier association kept with a new one" $H \
+	's/(rtw_sa_query_sent\(struct rtw_sa_query \*q, int live, u16 tid\)\n\{\n\tu8 i;\n\n)\tif \(!live\)\n\t\tq->sent = 0;\n/$1/'
+mutant "SA Query: a request is not kept" $H \
+	's/\tq->tid\[q->sent\+\+\] = tid;/\tq->sent++;/'
+mutant "SA Query: a full table forgets the newest request" $H \
+	's/\t\tfor \(i = 1; i < RTW_SA_QUERY_TRIES; i\+\+\)\n\t\t\tq->tid\[i - 1\] = q->tid\[i\];\n//'
+mutant "site: any SA Query response stops the timeout" $M \
+	's/\t\t\tif \(answered\)\n(\t\t\t\t_cancel_timer_ex\(&psta->dot11w_expire_timer\);)/$1/'
+mutant "site: the identifier of a request is not kept" $M \
+	's/\t\t\t\trtw_sa_query_sent\(&psta->sa_query\n[^\n]*\n//'
+mutant "site: the request carries another identifier than the one kept" $M \
+	's/rtw_set_fixed_ie\(pframe, 2, \(unsigned char \*\)&req_tid, &pattrib->pktlen\);/rtw_set_fixed_ie(pframe, 2, (unsigned char *)\&pmlmeext->sa_query_seq, \&pattrib->pktlen);/'
+
 echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"
 [ "$fail" -eq 0 ]

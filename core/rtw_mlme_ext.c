@@ -7310,12 +7310,22 @@ unsigned int OnAction_sa_query(_adapter *padapter, union recv_frame *precv_frame
 		break;
 
 	case 1: /* SA Query rsp */
-		psta = rtw_get_stainfo(pstapriv, get_addr2_ptr(pframe));
-		if (psta != NULL)
-			_cancel_timer_ex(&psta->dot11w_expire_timer);
-
 		_rtw_memcpy(&tid, &pframe[WLAN_HDR_A3_LEN + 2], sizeof(u16));
-		RTW_INFO("OnAction_sa_query response,action=%d, tid=%04x, cancel timer\n", pframe[WLAN_HDR_A3_LEN + 1], tid);
+		psta = rtw_get_stainfo(pstapriv, get_addr2_ptr(pframe));
+		if (psta != NULL) {
+			_irqL irqL;
+			int answered;
+
+			/* the answer to a request sent to this station, or nothing: only that stops the timeout */
+			_enter_critical_bh(&psta->lock, &irqL);
+			answered = rtw_sa_query_answer(&psta->sa_query
+				, rtw_sta_timer_due(psta, psta->sa_query_session), tid);
+			_exit_critical_bh(&psta->lock, &irqL);
+			if (answered)
+				_cancel_timer_ex(&psta->dot11w_expire_timer);
+			RTW_INFO("OnAction_sa_query response,action=%d, tid=%04x, %s\n", pframe[WLAN_HDR_A3_LEN + 1], tid
+				, answered ? "cancel timer" : "no request with it: ignored");
+		}
 		break;
 	default:
 		break;
@@ -10051,6 +10061,7 @@ void issue_action_SA_Query(_adapter *padapter, unsigned char *raddr, unsigned ch
 {
 	u8	category = RTW_WLAN_CATEGORY_SA_QUERY;
 	u16	reason_code;
+	u16	req_tid;
 	struct xmit_frame		*pmgntframe;
 	struct pkt_attrib		*pattrib;
 	u8					*pframe;
@@ -10106,12 +10117,19 @@ void issue_action_SA_Query(_adapter *padapter, unsigned char *raddr, unsigned ch
 
 	switch (action) {
 	case 0: /* SA Query req */
-		pframe = rtw_set_fixed_ie(pframe, 2, (unsigned char *)&pmlmeext->sa_query_seq, &pattrib->pktlen);
-		pmlmeext->sa_query_seq++;
+		req_tid = pmlmeext->sa_query_seq++;
+		pframe = rtw_set_fixed_ie(pframe, 2, (unsigned char *)&req_tid, &pattrib->pktlen);
 		/* send sa query request to AP, AP should reply sa query response in 1 second */
 		if (pattrib->key_type == IEEE80211W_RIGHT_KEY) {
 			psta = rtw_get_stainfo(pstapriv, pwlanhdr->addr1);
 			if (psta != NULL) {
+				_irqL irqL;
+
+				/* the answer is known by this identifier (OnAction_sa_query()) */
+				_enter_critical_bh(&psta->lock, &irqL);
+				rtw_sa_query_sent(&psta->sa_query
+					, rtw_sta_timer_due(psta, psta->sa_query_session), req_tid);
+				_exit_critical_bh(&psta->lock, &irqL);
 				/* RTW_INFO("%s, %d, set dot11w_expire_timer\n", __func__, __LINE__); */
 				rtw_sta_set_timer(padapter, psta, pwlanhdr->addr1,
 					&psta->dot11w_expire_timer, &psta->sa_query_session, 1000);

@@ -44,4 +44,61 @@ static inline int rtw_pmf_bip_verifiable(int bip_key)
 	return bip_key != 0;
 }
 
+/*
+ * The SA Query procedure with one station (802.11-2020 11.13): asked "are
+ * you still associated with me" in a protected request, the peer answers
+ * with the transaction identifier of the request. It runs when something
+ * unprotected claims the association is over (a station that receives an
+ * unprotected deauthentication or disassociation with a "not associated"
+ * reason; an AP that gets an association request from a station it has keys
+ * with). An answer proves the claim wrong and stops the timer that would
+ * end the association.
+ *
+ * The identifiers of the requests are kept as they went out, and a response
+ * is the answer only if it carries one of them: any SA Query response used
+ * to stop the timer, whatever it answered.
+ *
+ * The caller serializes these (the station entry's lock) and tells whether
+ * the requests are of the association the station has now (live): the
+ * entry outlives associations, and the requests of an earlier one are
+ * forgotten without a word.
+ */
+#define RTW_SA_QUERY_TRIES	5
+
+struct rtw_sa_query {
+	u16 tid[RTW_SA_QUERY_TRIES];	/* of the requests out, in the frame's byte order */
+	u8 sent;			/* how many of them; 0: nothing is asked */
+};
+
+/* a request went out with this identifier; more than the table holds, and the oldest is forgotten */
+static inline void rtw_sa_query_sent(struct rtw_sa_query *q, int live, u16 tid)
+{
+	u8 i;
+
+	if (!live)
+		q->sent = 0;
+	if (q->sent == RTW_SA_QUERY_TRIES) {
+		for (i = 1; i < RTW_SA_QUERY_TRIES; i++)
+			q->tid[i - 1] = q->tid[i];
+		q->sent--;
+	}
+	q->tid[q->sent++] = tid;
+}
+
+/* a response arrived: 1 if it answers one of the requests, and then nothing is asked any more */
+static inline int rtw_sa_query_answer(struct rtw_sa_query *q, int live, u16 tid)
+{
+	u8 i;
+
+	if (!live)
+		q->sent = 0;
+	for (i = 0; i < q->sent; i++) {
+		if (q->tid[i] == tid) {
+			q->sent = 0;
+			return 1;
+		}
+	}
+	return 0;
+}
+
 #endif /* __RTW_PMF_H__ */
