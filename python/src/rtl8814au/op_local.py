@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
-"""Ops answered from the manifest and the module's sysfs files: manifest.get, params.read."""
+"""Ops answered from the manifest, the module's sysfs files and its wiphy: manifest.get, params.read, ops.list."""
 from . import __version__
 from .discovery import SYS_MODULE
 from .errors import Rtl8814auError
-from .ops import op
+from .ops import CAPS, op
 
 PARAMS_DIR = SYS_MODULE + '/parameters'
 
@@ -45,3 +45,44 @@ def params_read(ctx, names=None):
                                 % name)
         out.append(entry)
     return {'labeled': labeled, 'params': out}
+
+
+def _unconditional(method):
+    """The method's x-requires that hold for every call: not those that depend on an argument."""
+    out = []
+    for r in method.get('x-requires', []):
+        if 'when' in r or any(isinstance(v, str) and v.startswith('$param:') for v in r.values()):
+            continue
+        out.append(r)
+    return out
+
+
+@op('ops.list')
+def ops_list(ctx, available_only=False, safety=None):
+    live = ctx.live
+    caps = set(ctx.transport.caps())
+    match = live.match()
+    ours = sorted(i for i in live.wiphys() if live.ours(i))
+    out = []
+    for m in ctx.manifest.catalog['methods']:
+        if safety is not None and m['x-safety'] != safety:
+            continue
+        need = m['x-privilege']
+        reason = None
+        if need in CAPS and need not in caps:
+            reason = 'this process lacks %s' % need
+        elif match == 'other_major' and m['x-safety'] != 'read':
+            reason = ('the module was built from API %s, another MAJOR than this SDK\'s %s: writes are refused in '
+                      'strict mode' % (live.module()['rtw_api'], ctx.manifest.rtw_api))
+        elif m.get('x-requires'):
+            if not ours:
+                reason = 'no adapter of module 8814au is present'
+            else:
+                held = dict(m, **{'x-requires': _unconditional(m)})
+                ok, why = live.evaluate(held, {}, ours[0])
+                reason = None if ok else why
+        if available_only and reason is not None:
+            continue
+        out.append({'name': m['name'], 'summary': m['summary'], 'safety': m['x-safety'], 'privilege': need,
+                    'available': reason is None, 'reason': reason})
+    return {'ops': out}
