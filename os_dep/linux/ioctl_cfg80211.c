@@ -4321,6 +4321,8 @@ static int cfg80211_rtw_join_ibss(struct wiphy *wiphy, struct net_device *ndev,
 	pmlmeext->cur_channel = rtw_freq2ch(pch->center_freq);
 
 	if (rtw_set_802_11_ssid(padapter, &ndis_ssid) == _FALSE) {
+		/* no join will follow the settings written above: rtw_sec_epoch.h */
+		rtw_sec_assoc_abandoned(padapter);
 		ret = -1;
 		goto cancel_ps_deny;
 	}
@@ -4463,6 +4465,7 @@ static int cfg80211_rtw_connect(struct wiphy *wiphy, struct net_device *ndev,
 	struct rtw_wdev_priv *pwdev_priv = adapter_wdev_data(padapter);
 	struct mlme_priv *pmlmepriv = &(padapter->mlmepriv);
 	bool link_ended = false;
+	bool sec_begun = false;
 	_irqL irqL;
 
 #if (RTW_CFG80211_BLOCK_STA_DISCON_EVENT & RTW_CFG80211_BLOCK_DISCON_WHEN_CONNECT)
@@ -4553,6 +4556,7 @@ static int cfg80211_rtw_connect(struct wiphy *wiphy, struct net_device *ndev,
 	 * association. It runs now instead: rtw_sec_epoch.h.
 	 */
 	rtw_sec_next_assoc(padapter);
+	sec_begun = true;
 
 	psecuritypriv->ndisencryptstatus = Ndis802_11EncryptionDisabled;
 	psecuritypriv->dot11PrivacyAlgrthm = _NO_PRIVACY_;
@@ -4728,6 +4732,14 @@ exit:
 		_exit_critical_bh(&pwdev_priv->connect_req_lock, &irqL);
 	}
 
+	/*
+	 * And the settings written above wait for a join that will not come:
+	 * they go now (rtw_sec_epoch.h), instead of staying in place, with
+	 * every later reset void, until the next connect.
+	 */
+	if (ret < 0 && sec_begun)
+		rtw_sec_assoc_abandoned(padapter);
+
 	return ret;
 }
 
@@ -4751,6 +4763,14 @@ static int cfg80211_rtw_disconnect(struct wiphy *wiphy, struct net_device *ndev,
 	{
 		_rtw_disconnect(wiphy, ndev);
 	}
+
+	/*
+	 * A connect that had not got to its join yet ends here too (its scan
+	 * and its join were aborted above): its settings do not stay in
+	 * place waiting for a join (rtw_sec_epoch.h). A link that was up has
+	 * no settings waiting, and its reset is queued as always.
+	 */
+	rtw_sec_assoc_abandoned(padapter);
 
 #if (RTW_CFG80211_BLOCK_STA_DISCON_EVENT & RTW_CFG80211_BLOCK_DISCON_WHEN_DISCONNECT)
 	rtw_wdev_set_not_indic_disco(adapter_wdev_data(padapter), 0);
@@ -5710,6 +5730,9 @@ static int cfg80211_rtw_add_beacon(struct wiphy *wiphy, struct net_device *ndev,
 #else
 	ret = rtw_add_beacon(adapter, info->head, info->head_len, info->tail, info->tail_len, 0);
 #endif
+	/* the BSS did not start: its settings do not stay in place (rtw_sec_epoch.h) */
+	if (ret)
+		rtw_sec_assoc_abandoned(adapter);
 
 exit:
 	return ret;
@@ -5781,6 +5804,9 @@ static int cfg80211_rtw_start_ap(struct wiphy *wiphy, struct net_device *ndev,
 	adapter->mlmeextpriv.mlmext_info.hidden_ssid_mode = settings->hidden_ssid;
 	ret = rtw_add_beacon(adapter, settings->beacon.head, settings->beacon.head_len,
 		settings->beacon.tail, settings->beacon.tail_len, ch);
+	/* the BSS did not start: its settings do not stay in place (rtw_sec_epoch.h) */
+	if (ret)
+		rtw_sec_assoc_abandoned(adapter);
 
 	// In cases like WPS, the proberesp and assocresp IEs vary from the beacon, and need to be explicitly set
 	if(ret == 0) {

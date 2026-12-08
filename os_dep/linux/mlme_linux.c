@@ -286,6 +286,39 @@ void rtw_sec_join_by_user(_adapter *adapter)
 	_exit_critical_bh(&adapter->security_key_mutex, &irqL);
 }
 
+/*
+ * The request whose settings wait for their join (a connect, an IBSS join,
+ * an AP start) returns an error after it began to write, or the user takes
+ * a connect back before its join: no join will follow. What it wrote goes
+ * now, and a join asked for later with nothing written does not go out on
+ * it. Nothing happens when no such settings wait. Any context.
+ */
+void rtw_sec_assoc_abandoned(_adapter *adapter)
+{
+	_irqL irqL;
+
+	_enter_critical_bh(&adapter->security_key_mutex, &irqL);
+	if (rtw_sec_connect_abandoned(&adapter->sec_epoch))
+		rtw_sec_state_reset(adapter);
+	_exit_critical_bh(&adapter->security_key_mutex, &irqL);
+}
+
+/*
+ * The join that was asked for found no BSS and will not be issued. If the
+ * settings in place waited for it, their connect is over and they go; the
+ * disconnect the caller reports next queues a reset that is due again. If a
+ * newer connect is writing, nothing is touched. Any context.
+ */
+void rtw_sec_join_no_bss(_adapter *adapter)
+{
+	_irqL irqL;
+
+	_enter_critical_bh(&adapter->security_key_mutex, &irqL);
+	if (rtw_sec_join_dropped(&adapter->sec_epoch))
+		rtw_sec_state_reset(adapter);
+	_exit_critical_bh(&adapter->security_key_mutex, &irqL);
+}
+
 /* the join that was issued could not start: its settings go, unless newer ones are in place */
 void rtw_sec_join_failed(_adapter *adapter)
 {

@@ -39,8 +39,14 @@
  * - A reset queued in that time ends an older link or join, not this one
  *   (a join that outlived the wait for its abort, and timed out since). It
  *   is stamped with a number that is already past, so it clears nothing
- *   whenever its turn comes. It stays owed: if the connect never gets to
- *   its join, the next connect begins with it.
+ *   whenever its turn comes. It stays owed for the next connect to begin
+ *   with.
+ * - A connect that never gets to its join does not leave its settings
+ *   waiting: where it gives up, they are cleared and the wait ends
+ *   (rtw_sec_connect_abandoned(), and rtw_sec_join_dropped() when the join
+ *   it asked for finds no BSS). Left open, the wait made every later reset
+ *   void, and a join the user then asked for with nothing written went out
+ *   on what that connect had got to write.
  * - A reset owed when the user asks for a join outside that time (a
  *   set-SSID or set-BSSID request with no connect before it) is of a link
  *   that ended with nothing written since: the settings in place are the
@@ -56,6 +62,7 @@
 struct rtw_sec_epoch {
 	u32 gen;	/* moves when the settings change hands */
 	u32 join_gen;	/* gen when the last join was issued */
+	u32 ask_gen;	/* gen when the last join was asked for */
 	u8 reset_owed;	/* a reset was queued and has not run */
 	u8 writes_open;	/* a connect has begun to write and its join is not issued yet */
 };
@@ -115,6 +122,7 @@ static inline int rtw_sec_join_asked(struct rtw_sec_epoch *e, int by_user)
 
 	e->reset_owed = 0;
 	e->gen++;
+	e->ask_gen = e->gen;
 	return clear;
 }
 
@@ -137,6 +145,38 @@ static inline int rtw_sec_join_failed_due(struct rtw_sec_epoch *e)
 		return 0;
 	e->reset_owed = 0;
 	return 1;
+}
+
+/*
+ * The connect whose settings wait for their join gives up: a setting was
+ * refused, the join could not be started, or the user took the request
+ * back. No join will follow, so its writes are over, and what it wrote is
+ * nobody's. Returns whether the state is cleared, there and then: no reset
+ * is queued for a connect that never had a link, and one queued for an
+ * older link meanwhile was stamped past.
+ */
+static inline int rtw_sec_connect_abandoned(struct rtw_sec_epoch *e)
+{
+	if (!e->writes_open)
+		return 0;
+	e->writes_open = 0;
+	e->reset_owed = 0;
+	return 1;
+}
+
+/*
+ * The join that was asked for ends before it is issued: there is no BSS to
+ * join. When it is the join the settings in place wait for, their connect
+ * is over like one that gave up. When a newer connect has begun to write
+ * since this join was asked for (the old join's scan outlived the wait for
+ * its abort), the settings are the newer one's, and they stay and go on
+ * waiting. Returns whether the state is cleared.
+ */
+static inline int rtw_sec_join_dropped(struct rtw_sec_epoch *e)
+{
+	if (e->ask_gen != e->gen)
+		return 0;
+	return rtw_sec_connect_abandoned(e);
 }
 
 #endif /* __RTW_SEC_EPOCH_H__ */

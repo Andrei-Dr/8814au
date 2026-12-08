@@ -242,6 +242,85 @@ static void test_fixed(void)
 	s = rtw_sec_reset_queued(&e);
 	CHECK(rtw_sec_join_asked(&e, 1));
 
+	/*
+	 * A connect that gives up before its join (a setting is refused, the
+	 * join cannot be started): no join will follow. Its writes are over
+	 * and what it wrote goes, there and then.
+	 */
+	memset(&e, 0, sizeof(e));
+	CHECK(!rtw_sec_connect_begin(&e));
+	CHECK(rtw_sec_connect_abandoned(&e));
+	CHECK(!e.writes_open && !e.reset_owed);
+	/* once only, and not when no connect was writing */
+	CHECK(!rtw_sec_connect_abandoned(&e));
+	memset(&e, 0, sizeof(e));
+	CHECK(!rtw_sec_connect_abandoned(&e));
+	rtw_sec_join_issued(&e);
+	CHECK(!rtw_sec_connect_abandoned(&e));
+	/* a join the user asks for after it, with nothing written since, finds nothing of that connect to join on */
+	memset(&e, 0, sizeof(e));
+	CHECK(!rtw_sec_connect_begin(&e));
+	s = rtw_sec_reset_queued(&e);		/* an older join's failure, inside the writes: void, owed */
+	CHECK(rtw_sec_connect_abandoned(&e));
+	CHECK(!e.reset_owed);
+	CHECK(!rtw_sec_reset_due(&e, s));
+	CHECK(!rtw_sec_join_asked(&e, 1));	/* cleared already */
+	/* a reset queued after it is of nothing newer: it clears */
+	memset(&e, 0, sizeof(e));
+	CHECK(!rtw_sec_connect_begin(&e));
+	CHECK(rtw_sec_connect_abandoned(&e));
+	s = rtw_sec_reset_queued(&e);
+	CHECK(rtw_sec_reset_due(&e, s));
+	/* a setting written after it begins the next connect */
+	CHECK(!rtw_sec_setting_begin(&e));
+	CHECK(e.writes_open);
+
+	/*
+	 * The join that was asked for finds no BSS and is never issued. It
+	 * is the join the connect's settings waited for: the connect is over,
+	 * and the reset its failure queues next is due.
+	 */
+	memset(&e, 0, sizeof(e));
+	CHECK(!rtw_sec_connect_begin(&e));
+	CHECK(!rtw_sec_join_asked(&e, 1));
+	CHECK(!rtw_sec_join_asked(&e, 0));
+	CHECK(rtw_sec_join_dropped(&e));
+	CHECK(!e.writes_open);
+	s = rtw_sec_reset_queued(&e);
+	CHECK(rtw_sec_reset_due(&e, s));
+	/* without it (as before) that reset was void and the settings stayed for a join with nothing written */
+	memset(&e, 0, sizeof(e));
+	CHECK(!rtw_sec_connect_begin(&e));
+	CHECK(!rtw_sec_join_asked(&e, 1));
+	s = rtw_sec_reset_queued(&e);
+	CHECK(!rtw_sec_reset_due(&e, s));
+	CHECK(!rtw_sec_join_asked(&e, 1));
+	/*
+	 * A newer connect has begun to write since the join was asked for
+	 * (the old join's scan outlived the wait for its abort): the
+	 * settings in place are the newer connect's and stay, open.
+	 */
+	memset(&e, 0, sizeof(e));
+	CHECK(!rtw_sec_connect_begin(&e));
+	CHECK(!rtw_sec_join_asked(&e, 1));
+	CHECK(!rtw_sec_connect_begin(&e));
+	CHECK(!rtw_sec_join_dropped(&e));
+	CHECK(e.writes_open);
+	/* and that connect's own join, once asked for, is the one that may be dropped */
+	CHECK(!rtw_sec_join_asked(&e, 1));
+	CHECK(rtw_sec_join_dropped(&e));
+	/* a join asked for on a link's own settings (a roam, a join with nothing written) has no connect to end */
+	memset(&e, 0, sizeof(e));
+	rtw_sec_join_issued(&e);
+	CHECK(!rtw_sec_join_asked(&e, 0));
+	CHECK(!rtw_sec_join_dropped(&e));
+	/* nor has a join that was issued */
+	memset(&e, 0, sizeof(e));
+	CHECK(!rtw_sec_connect_begin(&e));
+	CHECK(!rtw_sec_join_asked(&e, 1));
+	rtw_sec_join_issued(&e);
+	CHECK(!rtw_sec_join_dropped(&e));
+
 	/* the number wraps without losing its meaning */
 	memset(&e, 0, sizeof(e));
 	e.gen = 0xffffffffu;
@@ -280,7 +359,7 @@ static void test_random(unsigned long rounds)
 {
 	struct rtw_sec_epoch e;
 	u32 stamp[MAX_PENDING];
-	unsigned long hands_at[MAX_PENDING], hands = 0, join_hands = 0;
+	unsigned long hands_at[MAX_PENDING], hands = 0, join_hands = 0, ask_hands = 0;
 	int void_at[MAX_PENDING];	/* queued while a connect's settings waited for their join */
 	int pending = 0, owed = 0, writes = 0, by_user;
 	unsigned long r;
@@ -288,9 +367,10 @@ static void test_random(unsigned long rounds)
 	memset(&e, 0, sizeof(e));
 	e.gen = rnd();
 	e.join_gen = e.gen;
+	e.ask_gen = e.gen;
 
 	for (r = 0; r < rounds; r++) {
-		switch (rnd() % 8) {
+		switch (rnd() % 10) {
 		case 0: /* a disconnect queues a reset */
 			if (pending == MAX_PENDING)
 				break;
@@ -326,6 +406,21 @@ static void test_random(unsigned long rounds)
 			CHECK(rtw_sec_join_asked(&e, by_user) == (by_user && owed && !writes));
 			owed = 0;
 			hands++;
+			ask_hands = hands;
+			break;
+		case 8: /* the connect gives up before its join */
+			CHECK(rtw_sec_connect_abandoned(&e) == writes);
+			if (writes) {
+				owed = 0;
+				writes = 0;
+			}
+			break;
+		case 9: /* the join that was asked for finds no BSS */
+			CHECK(rtw_sec_join_dropped(&e) == (writes && ask_hands == hands));
+			if (writes && ask_hands == hands) {
+				owed = 0;
+				writes = 0;
+			}
 			break;
 		case 4: /* a join is issued */
 			rtw_sec_join_issued(&e);
@@ -352,6 +447,7 @@ static void test_random(unsigned long rounds)
 			break;
 		}
 		CHECK(e.reset_owed == owed);
+		CHECK(e.writes_open == writes);
 	}
 }
 
