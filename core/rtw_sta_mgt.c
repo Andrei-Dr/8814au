@@ -710,6 +710,18 @@ struct sta_info *rtw_get_stainfo_session(struct sta_priv *pstapriv, const u8 *hw
 }
 
 /*
+ * Under sta_hash_lock: whether the pool entry is still hashed as the station
+ * of the session a lookup returned (rtw_get_stainfo_session()). A session
+ * begins and ends under that lock, so what the caller reads from or stores
+ * into the entry before it lets the lock go is that association's.
+ */
+bool rtw_sta_session_is_locked(struct sta_priv *pstapriv, struct sta_info *psta, u32 session)
+{
+	return rtw_get_stainfo_locked(pstapriv, psta->cmn.mac_addr) == psta
+	       && rtw_sta_session_same(psta->session, session);
+}
+
+/*
  * For a set-key request of the station side that looked the AP's entry up a
  * moment ago (rtw_get_stainfo_session()): open the 802.1X port of that
  * association (open) and give it the cipher of its data frames (cipher, or

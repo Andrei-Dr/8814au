@@ -6846,11 +6846,15 @@ static struct sta_info *rtw_tx_key_lock_sta(_adapter *adapter, struct sta_info *
  * no lock.
  *
  * The last look and the caller's writes are one hold of sta_hash_lock
- * (rtw_tx_key_lock_sta()): the association cannot end between them. It can
- * still end after rtw_tx_key_handover_end(), while the caller goes on to
- * the receive number, the receive replay state and the key command. Those
- * are not under these locks (the replay state takes a mutex), and they do
- * not look at the session again.
+ * (rtw_tx_key_lock_sta()): the association cannot end between them, so
+ * everything the caller stores into the entry it stores there (the key,
+ * the two numbers, the port, the mark that the key is installed). It can
+ * end after rtw_tx_key_handover_end(). What the caller still has to do
+ * then sleeps and cannot be under these locks, so it takes the session
+ * and looks again where it acts: the receive replay state
+ * (rtw_rx_key_install_sta()) and the set-key command
+ * (rtw_setstakey_cmd_session(), rtw_ap_set_pairwise_key_session(), and
+ * the command's handler through rtw_tx_key_in_hw()).
  */
 struct sta_info *rtw_tx_key_handover_begin(_adapter *adapter, struct sta_info *sta, u32 session, bool has_key)
 {
@@ -7000,16 +7004,24 @@ u8 rtw_tx_key_cmd_gen(struct sta_info *sta)
 /*
  * A set-key command wrote the station's pairwise key to the CAM. The MAC
  * gets it for TX only if no hand-over started since the command was made:
- * otherwise the CAM holds a key the software side has left.
+ * otherwise the CAM holds a key the software side has left. And, for a
+ * command that says which association it was made for, only if the entry is
+ * still in that association: the entry's count starts over with each one,
+ * so a command of the association before can find its own count again
+ * (rtw_tx_key_cmd_takes()). Under sta_hash_lock, where a session ends, and
+ * tx_key_lock inside it.
  */
-void rtw_tx_key_in_hw(struct sta_info *sta, u8 cmd_gen)
+void rtw_tx_key_in_hw(_adapter *adapter, struct sta_info *sta, u8 cmd_gen, bool has_session, u32 session)
 {
+	struct sta_priv *stapriv = &adapter->stapriv;
 	struct sta_xmit_priv *sx = &sta->sta_xmitpriv;
 
-	spin_lock_bh(&sx->tx_key_lock);
-	if (rtw_tx_key_cmd_current(sx->tx_key_gen, cmd_gen))
+	spin_lock_bh(&stapriv->sta_hash_lock);
+	spin_lock(&sx->tx_key_lock);
+	if (rtw_tx_key_cmd_takes(sx->tx_key_gen, cmd_gen, has_session, rtw_sta_session_same(sta->session, session)))
 		sta->pairwise_key_in_hw = _TRUE;
-	spin_unlock_bh(&sx->tx_key_lock);
+	spin_unlock(&sx->tx_key_lock);
+	spin_unlock_bh(&stapriv->sta_hash_lock);
 }
 
 bool rtw_xmit_ac_blocked(_adapter *adapter)

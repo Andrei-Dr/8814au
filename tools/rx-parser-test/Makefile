@@ -124,6 +124,24 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_mlme_ext.c $(CORE)/r
 	     p && /^}/ { exit } \
 	     END { exit !ok }' $(CORE)/rtw_xmit.c || \
 		{ echo "wiring: rtw_xmit_tdls_coalesce() draws a packet number of its own, or builds a frame update_tdls_attrib() bound nothing for"; exit 1; }
+	@awk '/^void rtw_tx_key_in_hw\(/ { p = 1 } \
+	     p && /spin_lock_bh\(&stapriv->sta_hash_lock\);/ { h = 1 } \
+	     p && /spin_lock\(&sx->tx_key_lock\);/ { if (h) k = 1 } \
+	     p && /rtw_tx_key_cmd_takes\(sx->tx_key_gen, cmd_gen, has_session, rtw_sta_session_same\(sta->session, session\)\)/ { if (k) ok = 1 } \
+	     p && /rtw_tx_key_cmd_current\(/ { bad = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !(ok && !bad) }' $(CORE)/rtw_xmit.c || \
+		{ echo "wiring: rtw_tx_key_in_hw() hands a command's key to the MAC without asking whether the entry is still the association the command was made for (rtw_tx_key_cmd_takes(), under sta_hash_lock)"; exit 1; }
+	@awk '/^bool rtw_rx_key_install_sta\(/ { p = 1 } \
+	     p && /rtw_sta_session_is_locked\(pstapriv, sta, session\)/ { n++ } \
+	     p && /rtw_rx_defrag_flush\(adapter, sta\);/ { fl = 1 } \
+	     p && /rtw_rx_key_set\(/ { if (n == 2 && fl) s = 1; else bad = 1 } \
+	     p && /rtw_rx_key_sw_take\(key, sta\);/ { if (s) t = 1; else bad = 1 } \
+	     p && /_exit_critical_bh\(&pstapriv->sta_hash_lock, &irqL\);/ { if (s && t) ok = 1 } \
+	     p && /rtw_rx_walker_release\(adapter\);/ { if (!ok) bad = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !(ok && !bad) }' $(CORE)/rtw_recv.c || \
+		{ echo "wiring: rtw_rx_key_install_sta() does not write the replay state and take the software key over under the lock a session ends under, after looking at the session there, behind the flush and with the walk held"; exit 1; }
 	@awk '/^bool rtw_sta_port_open\(/ { p = 1 } \
 	     p && /_enter_critical_bh\(&pstapriv->sta_hash_lock, &irqL\);/ { h = 1 } \
 	     p && /spin_lock\(&psta->sta_xmitpriv\.tx_key_lock\);/ { if (h) k = 1 } \

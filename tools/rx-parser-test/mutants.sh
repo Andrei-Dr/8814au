@@ -149,6 +149,24 @@ mutant "key hand-over: the look under the locks goes by the address alone" $X \
 mutant "key hand-over: the key lock is taken after the hash lock is let go" $X \
 	's/(\t\tspin_unlock_bh\(&stapriv->sta_hash_lock\);\n\t\treturn NULL;\n\t\}\n)\tspin_lock\(&sta->sta_xmitpriv\.tx_key_lock\);/$1\tspin_unlock_bh(\&stapriv->sta_hash_lock);\n\tspin_lock_bh(\&sta->sta_xmitpriv.tx_key_lock);/'
 
+mutant "key hand-over: a command's key goes to the MAC without a look at its association" $X \
+	's/rtw_tx_key_cmd_takes\(sx->tx_key_gen, cmd_gen, has_session, rtw_sta_session_same\(sta->session, session\)\)/rtw_tx_key_cmd_current(sx->tx_key_gen, cmd_gen)/'
+mutant "key hand-over: the look at the command's association is made outside the hash lock" $X \
+	's/(void rtw_tx_key_in_hw\(.*?)\tspin_lock_bh\(&stapriv->sta_hash_lock\);\n\tspin_lock\(&sx->tx_key_lock\);/$1\tspin_lock_bh(\&sx->tx_key_lock);/s'
+
+# rtw_recv.c, for "make wiring": the receive replay state of a pairwise key
+RV=rtw_recv.c
+mutant "replay install: the state is written at the first look, before the fragments are dropped" $RV \
+	's/(\treplaced = rtw_sta_session_is_locked\(pstapriv, sta, session\) && key->installed;\n)/$1\trtw_rx_key_set(key, 0, 0, rsc);\n/'
+mutant "replay install: software decryption does not take the new pairwise key over" $RV \
+	's/\t\trtw_rx_key_sw_take\(key, sta\);\n//'
+mutant "replay install: software decryption takes the key over after the hash lock is let go" $RV \
+	's/(\t\trtw_rx_key_sw_take\(key, sta\);\n)(\t\trtw_rx_key_guard_arm\([^\n]*\n\t\}\n\t_exit_critical_bh\(&pstapriv->sta_hash_lock, &irqL\);\n)/$2\trtw_rx_key_sw_take(key, sta);\n/'
+mutant "replay install: software decryption takes the key over before the fragments are dropped" $RV \
+	's/(\treplaced = rtw_sta_session_is_locked\(pstapriv, sta, session\) && key->installed;\n)/$1\trtw_rx_key_sw_take(key, sta);\n/'
+mutant "replay install: the state is written without the second look" $RV \
+	's/\tthere = rtw_sta_session_is_locked\(pstapriv, sta, session\);\n\tif \(there\) \{\n\t\tcipher = sta->dot118021XPrivacy;/\tthere = _TRUE;\n\tif (there) {\n\t\tcipher = sta->dot118021XPrivacy;/'
+
 # rtw_sta_mgt.c is read by "make wiring" only: the port a set-key request opens
 S=rtw_sta_mgt.c
 mutant "port open: the port and the cipher are stored outside the key lock" $S \
@@ -898,6 +916,12 @@ mutant "alg: a name it does not know taken as CCMP" $H \
 	's/(return key_len == 13 \? _WEP104_ : _WEP40_;\n)\treturn _NO_PRIVACY_;/$1\treturn _AES_;/'
 
 K=rtw_tx_key.h
+mutant "tx key: a command of an association that is over hands its key to the MAC" $K \
+	's/\tif \(has_session && !same_session\)\n\t\treturn 0;\n//'
+mutant "tx key: a command that names no association never hands its key to the MAC" $K \
+	's/if \(has_session && !same_session\)/if (!same_session)/'
+mutant "tx key: a command in its own association skips the count" $K \
+	's/(\tif \(has_session && !same_session\)\n\t\treturn 0;\n)/$1\tif (has_session)\n\t\treturn 1;\n/'
 mutant "tx key: the hold does not hold" $K \
 	's/return gen \| RTW_TX_KEY_HOLD;/return gen;/'
 mutant "tx key: a held station is not seen as held" $K \
@@ -1018,7 +1042,7 @@ site_mutant "sites: the transmit number continues from the call's number alone" 
 site_mutant "sites: the transmit number written twice" $C \
 	's/(\t+psta->dot11txpn\.val = rtw_tx_key_first_pn\([^\n]*\n)/$1$1/'
 site_mutant "sites: the transmit number written after the hand-over ended" $C \
-	's/(\t+psta->dot11txpn\.val = rtw_tx_key_first_pn\([^\n]*\n)(\t+rtw_tx_key_handover_end\(padapter, psta\);\n)/$2$1/'
+	's/(\t+psta->dot11txpn\.val = rtw_tx_key_first_pn\([^\n]*\n)(.*?)(\t+rtw_tx_key_handover_end\(padapter, psta\);\n)/$2$3$1/s'
 site_mutant "sites: the transmit number written before the hand-over began" $L \
 	's/(\t+\/\* a key the MAC holds[^\n]*\n\t+psta = rtw_tx_key_handover_begin\()/\t\t\t\t\tpsta->dot11txpn.val = rtw_tx_key_first_pn(RTW_GET_LE64(param->u.crypt.seq), psta->dot11txpn.val);\n$1/'
 site_mutant "sites: the receive number takes the transmit floor" $C \
@@ -1028,7 +1052,21 @@ site_mutant "sites: the receive number not written" $L \
 site_mutant "sites: the receive number written before the guard" $L \
 	's/(\t+\/\* the key the station already has[^\n]*\n\t+if \(rtw_pairwise_key_reinstall\()/\t\t\t\t\tpsta->dot11rxpn.val = RTW_GET_LE64(param->u.crypt.seq);\n$1/'
 site_mutant "sites: the receive replay state not installed" $C \
-	's/\t+rtw_rx_key_install\(padapter, &psta->rx_key, [^\n]*\n//'
+	's/\t+if \(rtw_rx_key_install_sta\([^\n]*\n(\t+)\t(rtw_[a-z_]*_session\([^\n]*\n)/$1$2/'
+site_mutant "sites: the receive number written after the hand-over ended" $L \
+	's/(\t+psta->dot11rxpn\.val = RTW_GET_LE64\(param->u\.crypt\.seq\);\n)(.*?)(\t+rtw_tx_key_handover_end\(padapter, psta\);\n)/$2$3$1/s'
+site_mutant "sites: a station marked as having its key after the hand-over ended" $C \
+	's/(\t+psta->bpairwise_key_installed = _TRUE;\n)(.*?)(\t+rtw_tx_key_handover_end\(padapter, psta\);\n)/$2$3$1/s'
+site_mutant "sites: the receive replay state installed without the session of the lookup" $C \
+	's/if \(rtw_rx_key_install_sta\(padapter, psta, sta_session, /if (rtw_rx_key_install_sta(padapter, psta, 0, /'
+site_mutant "sites: the set-key command made whatever the replay state found" $L \
+	's/\t+if \(rtw_rx_key_install_sta\(([^\n]*)\)\)\n(\t+)\t(rtw_[a-z_]*_session\()/$2rtw_rx_key_install_sta($1);\n$2$3/'
+site_mutant "sites: the station set-key command made without the session" $C \
+	's/rtw_setstakey_cmd_session\(padapter, psta, sta_session\);/rtw_setstakey_cmd(padapter, psta, UNICAST_KEY, _TRUE);/'
+site_mutant "sites: the AP set-key command made for no session" $L \
+	's/rtw_ap_set_pairwise_key_session\(padapter, psta, sta_session\);/rtw_ap_set_pairwise_key_session(padapter, psta, 0);/'
+site_mutant "sites: a second set-key command beside the one that hangs on the replay state" $C \
+	's/(\t+)(rtw_tx_key_handover_end\(padapter, psta\);\n)/$1$2$1rtw_setstakey_cmd_session(padapter, psta, sta_session);\n/'
 site_mutant "sites: an AP management group key without the same-key guard" $C \
 	's/\t+if \(rtw_bip_key_reinstall\([^\n]*\n[^\n]*\)\)\n\t+goto exit;\n//'
 site_mutant "sites: an AP management group key whose guard does not leave" $L \
@@ -1054,7 +1092,7 @@ site_mutant "sites: a station's 802.1X port opened before the hand-over of its k
 site_mutant "sites: a station's 802.1X port not opened with its pairwise key" $C \
 	's/\t\t\t\t\tif \(sta_open\)\n\t\t\t\t\t\tpsta->ieee8021x_blocked = _FALSE;\n//'
 site_mutant "sites: an AP's station port set after the hand-over ended" $C \
-	's/(\t\t\tpsta->ieee8021x_blocked = rtw_tx_key_ap_blocked\(.*?\? _TRUE : _FALSE;\n)(\t\t\trtw_tx_key_handover_end\(padapter, psta\);\n)/$2$1/s'
+	's/(\t\t\tpsta->ieee8021x_blocked = rtw_tx_key_ap_blocked\(.*?\? _TRUE : _FALSE;\n)(.*?)(\t\t\trtw_tx_key_handover_end\(padapter, psta\);\n)/$2$3$1/s'
 
 mutant "floor: an entry given back leaves the floor where it was" rtw_tx_key.h \
 	's/return pn > floor \? pn : floor;/return floor;/'

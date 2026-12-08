@@ -1114,6 +1114,7 @@ void rtw_rx_defrag_flush(_adapter *adapter, struct sta_info *psta);
 void rtw_rx_reorder_end_drop(_adapter *adapter, struct recv_reorder_ctrl *preorder_ctrl);
 void rtw_rx_reorder_bar(_adapter *adapter, struct recv_reorder_ctrl *preorder_ctrl, u16 start_seq);
 void rtw_rx_key_install(_adapter *adapter, struct rtw_rx_key *key, u8 cipher, u64 rsc, bool pairwise);
+bool rtw_rx_key_install_sta(_adapter *adapter, struct sta_info *sta, u32 session, u64 rsc);
 void rtw_rx_reorder_release(_adapter *adapter, struct recv_reorder_ctrl *preorder_ctrl);
 void rtw_rx_reorder_stop(_adapter *adapter, struct recv_reorder_ctrl *preorder_ctrl);
 void rtw_rx_key_switch_begin(_adapter *adapter, struct rtw_rx_key *key, u8 gen);

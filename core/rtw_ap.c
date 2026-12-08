@@ -2611,7 +2611,8 @@ exit:
 }
 #endif /* CONFIG_RTW_MACADDR_ACL */
 
-static u8 ap_set_sta_key(_adapter *adapter, const u8 *addr, u8 alg, const u8 *key, u8 keyid, u8 gk, u8 rx_key_gen, u8 tx_key_gen)
+static u8 ap_set_sta_key(_adapter *adapter, const u8 *addr, u8 alg, const u8 *key, u8 keyid, u8 gk, u8 rx_key_gen, u8 tx_key_gen
+			 , u8 has_session, u32 session)
 {
 	struct cmd_priv *cmdpriv = &adapter->cmdpriv;
 	struct cmd_obj *cmd;
@@ -2640,6 +2641,8 @@ static u8 ap_set_sta_key(_adapter *adapter, const u8 *addr, u8 alg, const u8 *ke
 	param->gk = gk;
 	param->rx_key_gen = rx_key_gen;
 	param->tx_key_gen = tx_key_gen;
+	param->has_session = has_session;
+	param->session = session;
 
 	res = rtw_enqueue_cmd(cmdpriv, cmd);
 
@@ -2649,26 +2652,55 @@ exit:
 
 u8 rtw_ap_set_sta_key(_adapter *adapter, const u8 *addr, u8 alg, const u8 *key, u8 keyid, u8 gk)
 {
-	return ap_set_sta_key(adapter, addr, alg, key, keyid, gk, 0, 0);
+	return ap_set_sta_key(adapter, addr, alg, key, keyid, gk, 0, 0, 0, 0);
 }
 
-u8 rtw_ap_set_pairwise_key(_adapter *padapter, struct sta_info *psta)
+/*
+ * The set-key command of a station's pairwise key, for a set-key request
+ * that looked the station up with its session (rtw_get_stainfo_session())
+ * and has slept since: the station's pool entry may be another
+ * association's by now. What the command carries is read under
+ * sta_hash_lock, where a session ends, and only while the entry is still
+ * that association; and the command carries the session, so that the
+ * handler acts only for it (set_stakey_hdl(), rtw_tx_key_in_hw()). No
+ * command is made for an association that is over.
+ */
+u8 rtw_ap_set_pairwise_key_session(_adapter *padapter, struct sta_info *psta, u32 session)
 {
-	/* a pairwise key that replaces one (rtw_rx_key_install()): this command carries the replacement */
-	u8 rx_key_gen = rtw_rx_key_cmd_gen(&psta->rx_key);
-	/* before the key bytes are copied (rtw_tx_key_in_hw()) */
-	u8 tx_key_gen = rtw_tx_key_cmd_gen(psta);
+	struct sta_priv *pstapriv = &padapter->stapriv;
+	u8 addr[ETH_ALEN], key[16];
+	u8 alg = _NO_PRIVACY_, rx_key_gen = 0, tx_key_gen = 0;
+	bool there;
+	_irqL irqL;
 	u8 res;
 
+	_enter_critical_bh(&pstapriv->sta_hash_lock, &irqL);
+	there = rtw_sta_session_is_locked(pstapriv, psta, session);
+	if (there) {
+		/* a pairwise key that replaces one (rtw_rx_key_install_sta()): this command carries the replacement */
+		rx_key_gen = rtw_rx_key_cmd_gen(&psta->rx_key);
+		/* before the key bytes are copied (rtw_tx_key_in_hw()) */
+		tx_key_gen = rtw_tx_key_cmd_gen(psta);
+		_rtw_memcpy(addr, psta->cmn.mac_addr, ETH_ALEN);
+		alg = psta->dot118021XPrivacy;
+		_rtw_memcpy(key, psta->dot118021x_UncstKey.skey, 16);
+	}
+	_exit_critical_bh(&pstapriv->sta_hash_lock, &irqL);
+	if (!there)
+		return _FAIL;
+
 	res = ap_set_sta_key(padapter
-		, psta->cmn.mac_addr
-		, psta->dot118021XPrivacy
-		, psta->dot118021x_UncstKey.skey
+		, addr
+		, alg
+		, key
 		, 0
 		, 0
 		, rx_key_gen
 		, tx_key_gen
+		, 1
+		, session
 	);
+	_rtw_memset(key, 0, sizeof(key));
 	/* no command will write the key: the software paths use it already, so does its replay state */
 	if (res != _SUCCESS)
 		rtw_rx_key_switch_end(padapter, psta, &psta->rx_key, rx_key_gen);

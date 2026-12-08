@@ -1900,6 +1900,80 @@ exit:
 	return res;
 }
 
+/*
+ * The queued set-key command of a station's pairwise key, for a set-key
+ * request that looked the station up with its session
+ * (rtw_get_stainfo_session()) and has slept since: the station's pool entry
+ * may be another association's by now. What the command carries (the
+ * address, the key bytes, the two counts) is read under sta_hash_lock,
+ * where a session ends, and only while the entry is still that
+ * association; and the command carries the session, so that the handler
+ * acts only for it (set_stakey_hdl(), rtw_tx_key_in_hw()). No command is
+ * made for an association that is over. May sleep (the allocations).
+ */
+u8 rtw_setstakey_cmd_session(_adapter *padapter, struct sta_info *sta, u32 session)
+{
+	struct cmd_obj *ph2c;
+	struct set_stakey_parm *psetstakey_para;
+	struct set_stakey_rsp *psetstakey_rsp;
+	struct cmd_priv *pcmdpriv = &padapter->cmdpriv;
+	struct mlme_priv *pmlmepriv = &padapter->mlmepriv;
+	struct security_priv *psecuritypriv = &padapter->securitypriv;
+	struct sta_priv *pstapriv = &padapter->stapriv;
+	u8 rx_key_gen = 0;
+	bool there;
+	_irqL irqL;
+	u8 res;
+
+	psetstakey_para = (struct set_stakey_parm *)rtw_zmalloc(sizeof(struct set_stakey_parm));
+	ph2c = (struct cmd_obj *)rtw_zmalloc(sizeof(struct cmd_obj));
+	psetstakey_rsp = (struct set_stakey_rsp *)rtw_zmalloc(sizeof(struct set_stakey_rsp));
+	if (!psetstakey_para || !ph2c || !psetstakey_rsp)
+		goto no_cmd;
+
+	_enter_critical_bh(&pstapriv->sta_hash_lock, &irqL);
+	there = rtw_sta_session_is_locked(pstapriv, sta, session);
+	if (there) {
+		/* a pairwise key that replaces one (rtw_rx_key_install_sta()): this command carries the replacement */
+		rx_key_gen = rtw_rx_key_cmd_gen(&sta->rx_key);
+		/* before the key bytes are copied: a hand-over in between leaves the command behind (rtw_tx_key_in_hw()) */
+		psetstakey_para->tx_key_gen = rtw_tx_key_cmd_gen(sta);
+		_rtw_memcpy(psetstakey_para->addr, sta->cmn.mac_addr, ETH_ALEN);
+		if (check_fwstate(pmlmepriv, WIFI_STATION_STATE))
+			psetstakey_para->algorithm = (unsigned char) psecuritypriv->dot11PrivacyAlgrthm;
+		else
+			GET_ENCRY_ALGO(psecuritypriv, sta, psetstakey_para->algorithm, _FALSE);
+		_rtw_memcpy(&psetstakey_para->key, &sta->dot118021x_UncstKey, 16);
+		psetstakey_para->rx_key_gen = rx_key_gen;
+		psetstakey_para->has_session = 1;
+		psetstakey_para->session = session;
+	}
+	_exit_critical_bh(&pstapriv->sta_hash_lock, &irqL);
+	if (!there)
+		goto no_cmd;
+
+	/* jeff: set this becasue at least sw key is ready */
+	padapter->securitypriv.busetkipkey = _TRUE;
+
+	init_h2fwcmd_w_parm_no_rsp(ph2c, psetstakey_para, _SetStaKey_CMD_);
+	ph2c->rsp = (u8 *) psetstakey_rsp;
+	ph2c->rspsz = sizeof(struct set_stakey_rsp);
+	res = rtw_enqueue_cmd(pcmdpriv, ph2c);
+	/* no command will write the key: the software paths use it already, so does its replay state */
+	if (res != _SUCCESS)
+		rtw_rx_key_switch_end(padapter, sta, &sta->rx_key, rx_key_gen);
+	return res;
+
+no_cmd:
+	if (psetstakey_rsp)
+		rtw_mfree((u8 *) psetstakey_rsp, sizeof(struct set_stakey_rsp));
+	if (ph2c)
+		rtw_mfree((u8 *) ph2c, sizeof(struct cmd_obj));
+	if (psetstakey_para)
+		rtw_mfree((u8 *) psetstakey_para, sizeof(struct set_stakey_parm));
+	return _FAIL;
+}
+
 u8 rtw_clearstakey_cmd(_adapter *padapter, struct sta_info *sta, u8 enqueue)
 {
 	struct cmd_obj			*ph2c;

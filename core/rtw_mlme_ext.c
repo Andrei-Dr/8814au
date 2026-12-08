@@ -16116,6 +16116,8 @@ void rtw_ap_wep_pk_setting(_adapter *adapter, struct sta_info *psta)
 			sta_pparm.keyid = keyid;
 			sta_pparm.gk = 0;
 			sta_pparm.rx_key_gen = 0;
+			sta_pparm.has_session = 0;
+			sta_pparm.session = 0;
 			/* before the key bytes are copied (rtw_tx_key_in_hw()) */
 			sta_pparm.tx_key_gen = rtw_tx_key_cmd_gen(psta);
 			_rtw_memcpy(sta_pparm.key, &(psecuritypriv->dot11DefKey[keyid].skey[0]), 16);
@@ -16141,10 +16143,34 @@ u8 set_stakey_hdl(_adapter *padapter, u8 *pbuf)
 	struct sta_priv *pstapriv = &padapter->stapriv;
 	struct sta_info *psta = NULL;
 
-	if (pparm->algorithm == _NO_PRIVACY_)
-		goto write_to_cam;
+	if (pparm->has_session) {
+		u32 now = 0;
 
-	psta = rtw_get_stainfo(pstapriv, pparm->addr);
+		/*
+		 * The command was made for one association of this address.
+		 * The station may have left since, and be back in the same
+		 * pool entry as another: that one has no key yet, or its own,
+		 * and this command's is not it, nor is its key this command's
+		 * to clear. Nothing of the entry or of the key table is
+		 * touched then.
+		 */
+		psta = rtw_get_stainfo_session(pstapriv, pparm->addr, &now);
+		if (psta && !rtw_sta_session_same(now, pparm->session)) {
+			RTW_PRINT("%s sta:"MAC_FMT" is in another association than the key's\n", __func__, MAC_ARG(pparm->addr));
+			psta = NULL;
+			ret = H2C_REJECTED;
+			goto exit;
+		}
+	}
+
+	if (pparm->algorithm == _NO_PRIVACY_) {
+		/* a removal goes by the address, whether or not the station is still there */
+		psta = NULL;
+		goto write_to_cam;
+	}
+
+	if (!pparm->has_session)
+		psta = rtw_get_stainfo(pstapriv, pparm->addr);
 	if (!psta) {
 		RTW_PRINT("%s sta:"MAC_FMT" not found\n", __func__, MAC_ARG(pparm->addr));
 		ret = H2C_REJECTED;
@@ -16209,7 +16235,7 @@ write_to_cam:
 			ctrl |= BIT(6);
 		write_cam(padapter, cam_id, ctrl, pparm->addr, pparm->key);
 		if (!pparm->gk)
-			rtw_tx_key_in_hw(psta, pparm->tx_key_gen);
+			rtw_tx_key_in_hw(padapter, psta, pparm->tx_key_gen, pparm->has_session, pparm->session);
 	}
 	ret = H2C_SUCCESS_RSP;
 

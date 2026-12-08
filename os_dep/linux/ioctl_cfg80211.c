@@ -1751,10 +1751,12 @@ static int rtw_cfg80211_ap_set_encryption(struct net_device *dev, struct ieee_pa
 			/* in the same step as the key: a station of an 802.1X BSS left without a key is sent nothing in the clear */
 			psta->ieee8021x_blocked = rtw_tx_key_ap_blocked(psta->dot118021XPrivacy != _NO_PRIVACY_
 				, !MLME_IS_MESH(padapter) && psecuritypriv->dot11AuthAlgrthm == dot11AuthAlgrthm_8021X) ? _TRUE : _FALSE;
-			rtw_tx_key_handover_end(padapter, psta);
+			/*
+			 * Everything else that is stored into the station's entry for
+			 * this key, before the hand-over ends: after it the entry may be
+			 * another association's.
+			 */
 			psta->dot11rxpn.val = RTW_GET_LE64(param->u.crypt.seq);
-			rtw_rx_key_install(padapter, &psta->rx_key, psta->dot118021XPrivacy, RTW_GET_LE64(param->u.crypt.seq), _TRUE);
-
 			if (psta->dot118021XPrivacy != _NO_PRIVACY_) {
 				psta->bpairwise_key_installed = _TRUE;
 
@@ -1762,8 +1764,10 @@ static int rtw_cfg80211_ap_set_encryption(struct net_device *dev, struct ieee_pa
 				if (psecuritypriv->ndisauthtype == Ndis802_11AuthModeWPA2PSK)
 					psta->state &= (~WIFI_UNDER_KEY_HANDSHAKE);
 			}
-
-			rtw_ap_set_pairwise_key(padapter, psta);
+			rtw_tx_key_handover_end(padapter, psta);
+			/* the two steps that sleep: for the association that was looked up, or not at all */
+			if (rtw_rx_key_install_sta(padapter, psta, sta_session, RTW_GET_LE64(param->u.crypt.seq)))
+				rtw_ap_set_pairwise_key_session(padapter, psta, sta_session);
 		} else {
 			/* peer's group key, RX only */
 			#ifdef CONFIG_RTW_MESH
@@ -1963,15 +1967,21 @@ static int rtw_cfg80211_set_encryption(struct net_device *dev, struct ieee_param
 						padapter->securitypriv.busetkipkey = _FALSE;
 					}
 					psta->dot11txpn.val = rtw_tx_key_first_pn(RTW_GET_LE64(param->u.crypt.seq), psta->dot11txpn.val);
-					rtw_tx_key_handover_end(padapter, psta);
+					/*
+					 * Everything else that is stored into the station's entry
+					 * for this key, before the hand-over ends: after it the
+					 * entry may be another association's.
+					 */
 					psta->dot11rxpn.val = RTW_GET_LE64(param->u.crypt.seq);
-					rtw_rx_key_install(padapter, &psta->rx_key, psta->dot118021XPrivacy, RTW_GET_LE64(param->u.crypt.seq), _TRUE);
 					psta->bpairwise_key_installed = _TRUE;
 					#ifdef CONFIG_RTW_80211R
 					/* the key of a fast transition is one that arrives while the roam is under way */
 					psta->ft_pairwise_key_installed = rtw_ft_roam(padapter) ? _TRUE : _FALSE;
 					#endif
-					rtw_setstakey_cmd(padapter, psta, UNICAST_KEY, _TRUE);
+					rtw_tx_key_handover_end(padapter, psta);
+					/* the two steps that sleep: for the association that was looked up, or not at all */
+					if (rtw_rx_key_install_sta(padapter, psta, sta_session, RTW_GET_LE64(param->u.crypt.seq)))
+						rtw_setstakey_cmd_session(padapter, psta, sta_session);
 
 				} else { /* group key */
 					if (strcmp(param->u.crypt.alg, "TKIP") == 0 || strcmp(param->u.crypt.alg, "CCMP") == 0) {
