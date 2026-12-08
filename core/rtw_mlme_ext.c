@@ -14284,6 +14284,21 @@ exit:
 	return ret;
 }
 
+/*
+ * Whether the join authenticates at once instead of waiting for a beacon of
+ * its AP: a fast-transition roam does (rtw_ft_start_clnt_join(), in a build
+ * that has it). Such a join has no first beacon to widen at, so it is tuned
+ * to the link's width from the start (rtw_join_width.h).
+ */
+static bool rtw_join_skips_beacon(_adapter *padapter)
+{
+#ifdef CONFIG_RTW_80211R
+	return rtw_ft_roam(padapter);
+#else
+	return _FALSE;
+#endif
+}
+
 /* tunes the channel and width of a link, with the calibration a join does there */
 static void rtw_join_tune(_adapter *padapter, u8 ch, u8 offset, u8 bw)
 {
@@ -14517,7 +14532,7 @@ u8 join_cmd_hdl(_adapter *padapter, u8 *pbuf)
 	 * which the association request is built from.
 	 */
 	narrow = rtw_join_starts_narrow(adapter_to_regsty(padapter)->join_narrow
-		, MLME_IS_STA(padapter) && (rtw_get_capability(pnetwork) & cap_ESS)
+		, MLME_IS_STA(padapter) && (rtw_get_capability(pnetwork) & cap_ESS) && !rtw_join_skips_beacon(padapter)
 		, rtw_mi_get_ch_setting_union_no_self(padapter, NULL, NULL, NULL) == 0
 		, u_bw);
 	pmlmeext->join_wide_ch = u_ch;

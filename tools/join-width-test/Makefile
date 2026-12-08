@@ -33,15 +33,22 @@ check: wiring $(OUT)
 # asks again before it starts the authentication.
 wiring: $(CORE)/rtw_mlme_ext.c
 	@awk '/^u8 join_cmd_hdl\(/ { p = 1 } \
-	     p && /narrow = rtw_join_starts_narrow\(/ { a = 1 } \
+	     p && /narrow = rtw_join_starts_narrow\(/ { a = 1; an = NR } \
+	     p && an && NR == an + 1 { f = ($$0 ~ /&& !rtw_join_skips_beacon\(padapter\)$$/) } \
 	     p && /WRITE_ONCE\(pmlmeext->join_width, rtw_join_begin\(narrow\)\);/ { if (a) b = 1 } \
 	     p && /^\tif \(narrow\)$$/ { if (b) c = NR } \
 	     p && c && NR == c + 1 { n = ($$0 ~ /^\t\tset_channel_bwmode\(padapter, pmlmeext->cur_channel, HAL_PRIME_CHNL_OFFSET_DONT_CARE, CHANNEL_WIDTH_20\);$$/) } \
 	     p && c && NR == c + 3 { w = ($$0 ~ /^\t\trtw_join_tune\(padapter, u_ch, u_offset, u_bw\);$$/) } \
 	     p && /HW_VAR_DO_IQK/ { bad = 1 } \
 	     p && /^}/ { exit } \
-	     END { exit !(n && w && !bad) }' $(CORE)/rtw_mlme_ext.c || \
-		{ echo "wiring: join_cmd_hdl() does not tune by rtw_join_starts_narrow(): 20 MHz without the calibration, or the link's width with it"; exit 1; }
+	     END { exit !(n && w && f && !bad) }' $(CORE)/rtw_mlme_ext.c || \
+		{ echo "wiring: join_cmd_hdl() does not tune by rtw_join_starts_narrow(): 20 MHz without the calibration and only for a join that waits for a beacon, or the link's width with it"; exit 1; }
+	@awk '/^static bool rtw_join_skips_beacon\(/ { p = 1 } \
+	     p && /^#ifdef CONFIG_RTW_80211R$$/ { i = NR } \
+	     p && i && NR == i + 1 && /^\treturn rtw_ft_roam\(padapter\);$$/ { ok = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !ok }' $(CORE)/rtw_mlme_ext.c || \
+		{ echo "wiring: a fast-transition roam, which authenticates without waiting for a beacon, is not kept out of the narrow wait"; exit 1; }
 	@awk '/^unsigned int OnBeacon\(/ { p = 1 } \
 	     p && /switch \(rtw_join_on_beacon\(&join_width\)\) \{/ { s = 1 } \
 	     p && /rtw_run_in_thread_cmd\(padapter, rtw_join_widen_hdl, padapter\)/ { if (s) q = 1 } \

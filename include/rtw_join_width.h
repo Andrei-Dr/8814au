@@ -24,7 +24,9 @@
  * link uses; the narrow wait is not calibrated, like a scan's channels.
  *
  * Only a station that joins an AP by itself does this. An ad hoc join does
- * not wait for a beacon. With another interface on the radio (an AP, a
+ * not wait for a beacon, and neither does a fast-transition roam, which
+ * authenticates at once: with no first beacon to widen at, it would stay
+ * narrow and uncalibrated through the whole join. With another interface on the radio (an AP, a
  * second link) the channel and width are that interface's too and stay as
  * they are. An AP that is 20 MHz wide has nothing to widen to.
  *
@@ -63,7 +65,8 @@ enum {
 
 /*
  * Whether a join waits for its first beacon 20 MHz wide. option: the module
- * option. ess_sta: a station joining an AP (not an ad hoc network). alone:
+ * option. ess_sta: a station joining an AP in a join that waits for the
+ * AP's beacon (not an ad hoc network, not a fast-transition roam). alone:
  * no other interface holds the radio's channel. bw: the width the link will
  * have.
  */
