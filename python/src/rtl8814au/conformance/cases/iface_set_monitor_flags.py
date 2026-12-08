@@ -2,9 +2,40 @@
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 """iface.set_monitor_flags: fcsfail on and off moves the adapter's own gauge and not the vif's; a module whose
 manifest does not read the flag refuses it before anything is sent."""
-from ._setup import fcsfail_honored, gauges, monitor
+from ..kernel import net_iface, our_ifaces
+from ._setup import VIF, fcsfail_honored, gauges, monitor
 
 OP = 'iface.set_monitor_flags'
+SAMPLE = {'max_frames': 200, 'timeout_ms': 5000}
+
+
+def _bad_fcs(ctx, ifname):
+    """How many sampled frames on IFNAME carry a bad FCS, of how many."""
+    frames = ctx.result('monitor.sample', dict(SAMPLE, ifname=ifname))['frames']
+    return sum(1 for f in frames if f['rtap'].get('fcs_ok') is False), len(frames)
+
+
+def case_bad_fcs_frames_only_where_asked(ctx):
+    """With fcsfail off on the adapter's interface and on for its vif, no CRC-bad frame reaches the interface
+    while the vif asks for them, and the two gauges say so. (A module that does not honor the flag makes no
+    claim about CRC-bad frames; the case needs one that does.)"""
+    monitor(ctx)
+    ifname = ctx.ifname
+    ctx.require(ctx.cap_net_raw, 'needs CAP_NET_RAW')
+    ctx.require(fcsfail_honored(ctx), 'the module does not honor fcsfail')
+    ctx.ok('iface.set_channel', {'ifname': ifname, 'freq': 2437, 'width': 20})
+    ctx.ok(OP, {'ifname': ifname, 'flags': []})
+    phy = net_iface(ctx, ifname)['phy']
+    ctx.require(not [n for n, i in our_ifaces(ctx).items() if i['phy'] == phy and n != ifname],
+                'the adapter has a second interface already')
+    ctx.defer(lambda: ctx.ok('iface.del', {'ifname': VIF}))
+    ctx.ok('iface.add_monitor', {'adapter': phy, 'name': VIF, 'flags': ['fcsfail']})
+    ctx.ok('link.set_state', {'ifname': VIF, 'up': True})
+    g = gauges(ctx, ifname)
+    ctx.expect(g == {'mon_fcsfail_if': 0, 'mon_fcsfail_vif': 1}, 'gauges %s' % g)
+    bad, n = _bad_fcs(ctx, ifname)
+    ctx.require(n, 'no frames heard on %s' % ifname)
+    ctx.expect(bad == 0, '%d of %d frames on %s carry a bad FCS, which it did not ask for' % (bad, n, ifname))
 
 
 def case_fcsfail_on_then_off(ctx):
