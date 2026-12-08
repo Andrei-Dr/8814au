@@ -748,8 +748,8 @@ mutant "PMKID rewrite: an element that does not parse rewritten" $G \
 	's/\tif \(rtw_rsne_info_parse\(ie, ie_len, &info\) != _SUCCESS\)\n\t\treturn 0;\n/\trtw_rsne_info_parse(ie, ie_len, \&info);\n/'
 mutant "PMKID rewrite: a count written into an element that ends before its capabilities" $G \
 	's/\tif \(!info\.cap\)\n\t\treturn ie_len;\n//'
-mutant "PMKID rewrite: the count looked for behind a list that is not there" $G \
-	's/\tpos = info\.cap \+ 2;/\tpos = info.pmkid_list ? info.pmkid_list - 2 : ie + ie_len;/'
+mutant "RSN parser: a count of PMKIDs with no list behind it taken for an element without a list" $G \
+	's/\tif \(ie \+ ie_len < pos \+ 16 \* cnt\) \{\n\t\tgoto err;\n\t\}/\tif (ie + ie_len < pos + 16 * cnt) {\n\t\tif (ie + ie_len != pos)\n\t\t\tgoto err;\n\t\tgoto exit;\n\t}/'
 mutant "PMKID rewrite: the rest of the element taken from the first PMKID" $G \
 	's/rest = info\.pmkid_list \? info\.pmkid_list \+ 16 \* info\.pmkid_cnt : ie \+ ie_len;/rest = info.pmkid_list ? info.pmkid_list : ie + ie_len;/'
 mutant "PMKID rewrite: an element grown past its buffer" $G \

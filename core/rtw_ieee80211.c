@@ -838,10 +838,14 @@ int rtw_rsne_info_parse(const u8 *ie, uint ie_len, struct rsne_info *info)
 	}
 	cnt = RTW_GET_LE16(pos);
 	pos += 2;
+	/*
+	 * The list the count states is there in full, or this is no RSN
+	 * element: one that ends behind a count of PMKIDs it does not hold
+	 * is refused too, not taken as one without a list. It would go out
+	 * as it is, in an association request that names no PMKID.
+	 */
 	if (ie + ie_len < pos + 16 * cnt) {
-		if (ie + ie_len != pos)
-			goto err;
-		goto exit;
+		goto err;
 	}
 	info->pmkid_cnt = cnt;
 	info->pmkid_list = (u8 *)pos;

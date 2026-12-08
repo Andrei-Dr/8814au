@@ -508,11 +508,13 @@ static void test_parse_rsn(void)
 		0x00, 0x0f, 0xac, 0x06,				/* group management suite */
 	};
 	/*
-	 * A cut is taken where a field ends, and right behind a count whose
-	 * list is not there at all; anywhere else the element is refused.
+	 * A cut is taken where a field ends, and right behind a count of
+	 * suites whose list is not there at all; anywhere else the element is
+	 * refused. A count of PMKIDs is not such a count: behind it the list
+	 * is there in full (24 is refused, the count here is 1).
 	 */
 	static const u8 cut_ok[sizeof(full) + 1] = {
-		[4] = 1, [8] = 1, [10] = 1, [14] = 1, [16] = 1, [20] = 1, [22] = 1, [24] = 1, [40] = 1, [44] = 1,
+		[4] = 1, [8] = 1, [10] = 1, [14] = 1, [16] = 1, [20] = 1, [22] = 1, [40] = 1, [44] = 1,
 	};
 	u8 tmp[sizeof(full)];
 	struct rsne_info info;
@@ -592,6 +594,37 @@ static void test_parse_rsn(void)
 	b = t_exact(tmp, 40);
 	CHECK(rtw_rsne_info_parse(b, 40, &info) == _FAIL, "PMKID count 65535 with one PMKID");
 	t_exact_free(b, 40);
+
+	/*
+	 * An element that ends behind its PMKID count: a count of 0 is an
+	 * empty list, any other count states PMKIDs the element does not hold.
+	 */
+	{
+		static const u16 counts[] = { 0, 1, 2, 16, 255, 256, 0xffff };
+		unsigned int i;
+
+		for (i = 0; i < sizeof(counts) / sizeof(counts[0]); i++) {
+			int want = counts[i] == 0 ? _SUCCESS : _FAIL;
+
+			memcpy(tmp, full, sizeof(full));
+			tmp[22] = (u8)counts[i];
+			tmp[23] = (u8)(counts[i] >> 8);
+			tmp[1] = 22;
+			b = t_exact(tmp, 24);
+			CHECK(rtw_rsne_info_parse(b, 24, &info) == want && info.err == (want == _FAIL),
+			      "PMKID count %u with no list behind it", counts[i]);
+			if (want == _SUCCESS)
+				CHECK(info.pmkid_cnt == 0 && info.pmkid_list == b + 24 && info.gmcs == NULL,
+				      "an empty PMKID list at the end of the element");
+			else
+				CHECK(info.pmkid_cnt == 0 && info.pmkid_list == NULL,
+				      "no list handed out for a count of %u the element does not hold", counts[i]);
+			mfp = 77;
+			CHECK(rtw_parse_wpa2_ie(b, 24, &group, &pairwise, &akm, &mfp) == want,
+			      "PMKID count %u with no list behind it, through rtw_parse_wpa2_ie()", counts[i]);
+			t_exact_free(b, 24);
+		}
+	}
 }
 
 /*
@@ -701,11 +734,9 @@ static void test_rsne_set_pmkid(void)
 		t_set_pmkid("a PMKID into an empty list", in, n, n + 16, b, want, w);
 	}
 
-	/* an element without a count, or with a count and no list behind it, and no PMKID to set */
+	/* an element without a count, and no PMKID to set */
 	n = t_rsne(in, 1, -1, "", 0, 0);
 	t_set_pmkid("no PMKID in an element without a count", in, n, n, NULL, NULL, n);
-	n = t_rsne(in, 1, 1, "", 0, 0);
-	t_set_pmkid("no PMKID in an element that ends behind its count", in, n, n, NULL, NULL, n);
 
 	/* an element that ends with its capabilities gets a count and the PMKID, 18 bytes, where the buffer has them */
 	n = t_rsne(in, 1, -1, "", 0, 0);
@@ -716,10 +747,18 @@ static void test_rsne_set_pmkid(void)
 	t_set_pmkid("a PMKID into an element without a count, one byte short", in, n, n + 17, b, NULL, n);
 	t_set_pmkid("a PMKID into an element without a count, no room", in, n, n, b, NULL, n);
 
-	/* a count with no list behind it is the count: the PMKID follows it */
+	/*
+	 * A count of PMKIDs with no list behind it is no element: it does not
+	 * parse, with a PMKID to set or without, and its bytes stay. Left to
+	 * pass as an element without a list, it went out unchanged where no
+	 * PMKID was to be named: a count of PMKIDs and none behind it.
+	 */
 	n = t_rsne(in, 1, 1, "", 0, 0);
-	t_set_pmkid("a PMKID into an element that ends behind its count", in, n, n + 16, b, want, w);
-	t_set_pmkid("a PMKID into an element that ends behind its count, one byte short", in, n, n + 15, b, NULL, n);
+	t_set_pmkid("no PMKID in an element that ends behind a count of 1", in, n, n, NULL, NULL, 0);
+	t_set_pmkid("a PMKID into an element that ends behind a count of 1", in, n, n + 16, b, NULL, 0);
+	n = t_rsne(in, 1, 3, "", 0, 0);
+	t_set_pmkid("no PMKID in an element that ends behind a count of 3", in, n, n, NULL, NULL, 0);
+	t_set_pmkid("a PMKID into an element that ends behind a count of 3", in, n, T_RSNE_MAX, b, NULL, 0);
 
 	/* an empty list in a buffer without the 16 bytes stays empty */
 	for (gm = 0; gm <= 1; gm++) {
