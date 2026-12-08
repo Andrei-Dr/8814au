@@ -7028,6 +7028,17 @@ static int rtw_set_encryption(struct net_device *dev, struct ieee_param *param, 
 		}
 	}
 
+	/*
+	 * A default key, or its removal, for a BSS that is not up yet is a
+	 * setting of the BSS about to start (rtw_sec_epoch.h): the reset
+	 * still queued for the station link before it runs here, before the
+	 * key is written, and the beacon that follows is the same start's
+	 * (rtw_set_beacon()). For a BSS that is up it is that BSS's key.
+	 */
+	if (!psta && !padapter->mlmeextpriv.bstart_bss
+	    && (strcmp(param->u.crypt.alg, "none") == 0 || strcmp(param->u.crypt.alg, "WEP") == 0))
+		rtw_sec_next_setting(padapter);
+
 	if (strcmp(param->u.crypt.alg, "none") == 0 && (psta == NULL)) {
 		/* todo:clear default encryption keys */
 
@@ -7297,18 +7308,31 @@ static int rtw_set_beacon(struct net_device *dev, struct ieee_param *param, int 
 		pstapriv->max_num_sta = NUM_STA;
 
 	/*
-	 * The BSS's security settings are written from here, as in
-	 * cfg80211_rtw_start_ap(): the reset still queued for a station link
-	 * that the change to AP mode ended runs now, not after them
-	 * (rtw_sec_epoch.h). A beacon set again for a BSS that is up finds
-	 * no reset owed and clears nothing.
+	 * The security settings of a BSS that is about to start are written
+	 * from here: the reset still queued for a station link that the
+	 * change to AP mode ended runs before them, not after
+	 * (rtw_sec_epoch.h). This interface hands a BSS's settings over one
+	 * request at a time, the default keys first (rtw_set_encryption())
+	 * and the beacon after them: the beacon is one more setting of the
+	 * same start, not a start of its own, which would run that reset
+	 * over the keys just written. A beacon set again for a BSS that is
+	 * up is that BSS's and begins nothing.
 	 */
-	rtw_sec_next_assoc(padapter);
+	if (!padapter->mlmeextpriv.bstart_bss)
+		rtw_sec_next_setting(padapter);
 
-	if (rtw_check_beacon_data(padapter, pbuf, (len - 12 - 2)) == _SUCCESS) /* 12 = param header, 2:no packed */
+	if (rtw_check_beacon_data(padapter, pbuf, (len - 12 - 2)) == _SUCCESS) { /* 12 = param header, 2:no packed */
 		ret = 0;
-	else
+	} else {
+		/*
+		 * The first beacon was refused: the BSS does not start, and
+		 * what was written for it does not stay in place waiting. A
+		 * BSS that is up keeps what it has.
+		 */
+		if (!padapter->mlmeextpriv.bstart_bss)
+			rtw_sec_assoc_abandoned(padapter);
 		ret = -EINVAL;
+	}
 
 
 	return ret;

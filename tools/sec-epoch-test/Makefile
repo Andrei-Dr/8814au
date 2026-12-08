@@ -86,18 +86,33 @@ giveup-sites: $(OSDEP)/ioctl_cfg80211.c $(CORE)/rtw_mlme.c
 		{ echo "giveup-sites: rtw_surveydone_event_callback() does not end the connect of a join without a BSS before it reports the disconnect"; exit 1; }
 
 # Every request that starts a BSS writes that BSS's security settings, and
-# says so before the first of them (rtw_sec_next_assoc()), or the reset
-# still queued for the station link the interface had before runs after
-# them and the BSS starts without its settings. The start through the
-# legacy hostapd request (CONFIG_RTW_LEGACY_IOCTL) is one of them; no host
-# test reaches it.
+# says so before the first of them, or the reset still queued for the
+# station link the interface had before runs after them and the BSS starts
+# without its settings. cfg80211's start hands them over in one request
+# (rtw_sec_next_assoc()). The legacy hostapd interface
+# (CONFIG_RTW_LEGACY_IOCTL) hands them over one request at a time, the
+# default keys first and the beacon after them, so each of those requests
+# is a setting of the same start (rtw_sec_next_setting()): a beacon that
+# began a new start by itself would run the owed reset over the keys just
+# written. A key or a beacon for a BSS that is up is that BSS's and begins
+# nothing; a first beacon that is refused gives its settings up. No host
+# test reaches these handlers.
 begin-sites: $(OSDEP)/ioctl_linux.c
 	@awk '/^static int rtw_set_beacon\(/ { p = 1 } \
-	     p && /^\trtw_sec_next_assoc\(padapter\);$$/ { b = 1 } \
+	     p && /^\tif \(!padapter->mlmeextpriv\.bstart_bss\)$$/ { g = NR } \
+	     p && g && NR == g + 1 && /^\t\trtw_sec_next_setting\(padapter\);$$/ { b = 1 } \
+	     p && /rtw_sec_next_assoc\(/ { bad = 1 } \
 	     p && /rtw_check_beacon_data\(/ { if (b) ok = 1; else bad = 1 } \
+	     p && /rtw_sec_assoc_abandoned\(padapter\);/ { if (ok) ab = 1; else bad = 1 } \
 	     p && /^}/ { exit } \
-	     END { exit !(ok && !bad) }' $(OSDEP)/ioctl_linux.c || \
-		{ echo "begin-sites: rtw_set_beacon() writes a BSS's security settings without rtw_sec_next_assoc() before them"; exit 1; }
+	     END { exit !(ok && ab && !bad) }' $(OSDEP)/ioctl_linux.c || \
+		{ echo "begin-sites: rtw_set_beacon() does not write a new BSS's security settings as one more setting of its start (rtw_sec_next_setting() before them, given up when the first beacon is refused)"; exit 1; }
+	@awk '/^static int rtw_set_encryption\(/ { p = 1 } \
+	     p && /rtw_sec_next_setting\(padapter\);/ { b = 1 } \
+	     p && /psecuritypriv->dot11AuthAlgrthm = / { if (!b) bad = 1; n++ } \
+	     p && /^}/ { exit } \
+	     END { exit !(b && n >= 2 && !bad) }' $(OSDEP)/ioctl_linux.c || \
+		{ echo "begin-sites: rtw_set_encryption() writes an AP's default key settings without rtw_sec_next_setting() before them"; exit 1; }
 
 $(OUT): main.c $(INC)/rtw_sec_epoch.h
 	$(CC) $(CFLAGS) -o $@ main.c
