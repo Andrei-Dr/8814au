@@ -24,24 +24,34 @@ OUT := sec_epoch_test
 check: wiring $(OUT)
 	./$(OUT)
 
-# The reset of an 802.1X association's security state zeroes the whole state
-# around a list of members (rtw_sec_state_reset()). What the state holds of
-# the module's options is not an association's: every member marked "from
-# registry_priv" in struct security_priv is on that list, and so are the
-# software-crypto counters, which the reset of any other association leaves
-# alone. No host test reaches that function, so a member that drops off the
-# list, or a new option copied into the state without it, fails here.
-wiring: $(OSDEP)/mlme_linux.c $(INC)/rtw_security.h giveup-sites begin-sites
+# The security state of an interface is cleared whole in two places: when an
+# 802.1X association ends (rtw_sec_state_reset()) and when an AP stops
+# (stop_ap_mode()). What the state holds of the module's options is no
+# association's and no BSS's: every member marked "from registry_priv" in
+# struct security_priv is on the one list both places zero around
+# (RTW_SEC_KEEP_ALWAYS, with and without the counters), and so are the
+# software-crypto counters, which count since the interface came up. No host
+# test reaches those functions, so a member that drops off the list, a new
+# option copied into the state without it, or a clear that does not use the
+# list fails here.
+wiring: $(OSDEP)/mlme_linux.c $(CORE)/rtw_ap.c $(INC)/rtw_security.h giveup-sites begin-sites
 	@n=0; for m in $$(awk '/^struct security_priv \{/ { p = 1 } \
 			p && /from registry_priv/ { sub(/;.*/, "", $$2); print $$2 } \
 			p && /^\};/ { exit }' $(INC)/rtw_security.h); do \
 		n=$$((n + 1)); \
-		grep -q "^[[:space:]]*RTW_SEC_KEEP($$m),$$" $(OSDEP)/mlme_linux.c || \
-			{ echo "wiring: rtw_sec_state_reset() zeroes $$m, which is the module option's value and no association's"; exit 1; }; \
+		[ "$$(awk '/^#define RTW_SEC_KEEP_ALWAYS/ { p = 1; next } p { print } p && !/\\$$/ { p = 0 }' $(INC)/rtw_security.h | \
+			grep -c "^[[:space:]]*RTW_SEC_KEEP($$m)")" = 2 ] || \
+			{ echo "wiring: a clear of the security state zeroes $$m, which is the module option's value and no association's"; exit 1; }; \
 	done; \
 	[ "$$n" -ge 2 ] || { echo "wiring: $$n members of struct security_priv are marked 'from registry_priv' (2 or more expected)"; exit 1; }
-	@grep -q '^[[:space:]]*RTW_SEC_KEEP_RANGE(wep_sw_enc_cnt_bc, aes_sw_dec_cnt_uc),$$' $(OSDEP)/mlme_linux.c || \
-		{ echo "wiring: rtw_sec_state_reset() zeroes the software-crypto counters of an 802.1X association only"; exit 1; }
+	@[ "$$(grep -c '^[[:space:]]*RTW_SEC_KEEP_RANGE(wep_sw_enc_cnt_bc, aes_sw_dec_cnt_uc)$$' $(INC)/rtw_security.h)" = 1 ] || \
+		{ echo "wiring: a clear of the security state zeroes the software-crypto counters"; exit 1; }
+	@for f in $(OSDEP)/mlme_linux.c $(CORE)/rtw_ap.c; do \
+		grep -q '^[[:space:]]*RTW_SEC_KEEP_ALWAYS' $$f || \
+			{ echo "wiring: $$f clears the security state without the list of what is no association's (RTW_SEC_KEEP_ALWAYS)"; exit 1; }; \
+	done
+	@! grep -n '^[^/]*_rtw_memset(.*securitypriv, 0, sizeof' $(CORE)/*.c $(OSDEP)/*.c || \
+		{ echo "wiring: the security state is zeroed whole, the module's options and the counters with it"; exit 1; }
 
 # A request that began to write the next association's settings and returns
 # an error leaves no join to wait for (rtw_sec_connect_abandoned()), and a

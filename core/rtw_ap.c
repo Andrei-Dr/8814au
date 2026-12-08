@@ -16,6 +16,7 @@
 
 #include <drv_types.h>
 #include <hal_data.h>
+#include <rtw_zero_keep.h>
 
 #ifdef CONFIG_AP_MODE
 
@@ -4186,8 +4187,19 @@ void stop_ap_mode(_adapter *padapter)
 	 */
 	rtw_ap_close_all_ports(padapter);
 
-	/* reset and init security priv , this can refine with rtw_reset_securitypriv */
-	_rtw_memset((unsigned char *)&padapter->securitypriv, 0, sizeof(struct security_priv));
+	/*
+	 * Reset and init the security state. Everything of the BSS goes; what
+	 * the state holds that is no BSS's stays (RTW_SEC_KEEP_ALWAYS: the
+	 * software-crypto options and counters), as it does when an 802.1X
+	 * association ends (rtw_sec_state_reset()).
+	 */
+	{
+		struct rtw_zero_keep keep[] = {
+			RTW_SEC_KEEP_ALWAYS
+		};
+
+		rtw_zero_keep(&padapter->securitypriv, sizeof(struct security_priv), keep, ARRAY_SIZE(keep));
+	}
 	padapter->securitypriv.ndisauthtype = Ndis802_11AuthModeOpen;
 	padapter->securitypriv.ndisencryptstatus = Ndis802_11WEPDisabled;
 
