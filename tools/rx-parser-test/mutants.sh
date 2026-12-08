@@ -23,7 +23,7 @@ fail=0 total=0
 # The scratch copy: every header the tests include and every source file the
 # build or the source checks ("make wiring") read.
 scratch() {
-	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtl8814a_rxparse.h "$inc"/rtw_rx_frame.h "$inc"/rtw_rx_radiotap.h "$inc"/rtw_rx_pn.h "$inc"/rtw_tx_key.h "$inc"/rtw_rx_msdu.h "$inc"/rtw_rx_ie.h "$inc"/rtl8814a_recv.h "$inc"/rtw_rx_agg.h "$inc"/rtw_pppoe_tag.h "$inc"/rtw_br_frame.h "$inc"/wlan_bssdef.h "$inc"/rtw_security.h "$inc"/wifi.h "$inc"/ieee80211.h "$inc"/basic_types.h "$inc"/rtw_ht.h "$inc"/rtw_vht.h "$inc"/rtw_rf.h "$inc"/osdep_service.h "$core"/rtw_security.c "$core"/rtw_ieee80211.c "$core"/rtw_recv.c "$core"/rtw_br_ext.c "$core"/rtw_mlme_ext.c "$osdep"/ioctl_cfg80211.c "$osdep"/mlme_linux.c test_txkey.c "$tmp"/ || exit 2
+	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtl8814a_rxparse.h "$inc"/rtw_rx_frame.h "$inc"/rtw_rx_radiotap.h "$inc"/rtw_rx_pn.h "$inc"/rtw_tx_key.h "$inc"/rtw_rx_msdu.h "$inc"/rtw_rx_ie.h "$inc"/rtl8814a_recv.h "$inc"/rtw_rx_agg.h "$inc"/rtw_pppoe_tag.h "$inc"/rtw_br_frame.h "$inc"/wlan_bssdef.h "$inc"/rtw_security.h "$inc"/wifi.h "$inc"/ieee80211.h "$inc"/basic_types.h "$inc"/rtw_ht.h "$inc"/rtw_vht.h "$inc"/rtw_rf.h "$inc"/osdep_service.h "$core"/rtw_security.c "$core"/rtw_ieee80211.c "$core"/rtw_recv.c "$core"/rtw_br_ext.c "$core"/rtw_mlme_ext.c "$core"/rtw_xmit.c "$osdep"/ioctl_cfg80211.c "$osdep"/mlme_linux.c test_txkey.c "$tmp"/ || exit 2
 	mkdir "$tmp"/cmn_info && cp "$inc"/cmn_info/rtw_sta_info.h "$tmp"/cmn_info/ || exit 2
 }
 # a removed guard may leave a variable unused: warnings are not the point here
@@ -960,6 +960,12 @@ mutant "tx key: a station of an open BSS is refused data" $K \
 	's/return !has_key && uses_8021x;/return !has_key;/'
 mutant "tx key: a station with a key is refused data" $K \
 	's/return !has_key && uses_8021x;/return uses_8021x;/'
+mutant "tx key: a TDLS frame draws a second packet number without the lock" rtw_xmit.c \
+	's/(\tif \(pattrib->iv_len\) \{\n)(\t\t_rtw_memcpy\(pframe, pattrib->iv, pattrib->iv_len\);\n\t\tpframe \+= pattrib->iv_len;\n\n\t\}\n\n\tllc_sz = rtw_put_snap)/$1\t\tAES_IV(pattrib->iv, psta->dot11txpn, 0);\n$2/'
+mutant "tx key: a TDLS frame built for a station nothing was bound for" rtw_xmit.c \
+	's/\tpsta = pattrib->psta;\n\tif \(psta == NULL\) \{\n\t\tres = _FAIL;\n\t\tgoto exit;\n\t\}/\tpsta = pattrib->psta ? pattrib->psta : rtw_get_stainfo(\&padapter->stapriv, pattrib->ra);/'
+mutant "tx key: a TDLS frame goes on after its key could not be bound" rtw_xmit.c \
+	's/\tif \(res == _FAIL\)\n\t\tpattrib->psta = NULL;\n//'
 
 # the model, where it stands for driver behavior or checks itself
 T=test_txkey.c

@@ -1438,8 +1438,8 @@ s32 update_tdls_attrib(_adapter *padapter, struct pkt_attrib *pattrib)
 	 * right for the data path (softirq or BH off). TDLS frames are built from
 	 * process context (cfg80211 tdls_mgmt, the command thread): BH off around
 	 * the binding, so the transmit softirq cannot run into the lock, or draw
-	 * a number, under its holder. rtw_xmit_tdls_coalesce() then draws a
-	 * second number for the frame without the lock; that is not changed.
+	 * a number, under its holder. The number drawn here is the frame's:
+	 * rtw_xmit_tdls_coalesce() writes it out and draws none of its own.
 	 */
 	local_bh_disable();
 	res = update_attrib_sec_info(padapter, pattrib, psta);
@@ -1451,6 +1451,13 @@ s32 update_tdls_attrib(_adapter *padapter, struct pkt_attrib *pattrib)
 
 
 exit:
+	/*
+	 * No station, or no key and number bound: the callers go on to
+	 * rtw_xmit_tdls_coalesce() without a look at this result, and it
+	 * builds no frame for an attribute without its station.
+	 */
+	if (res == _FAIL)
+		pattrib->psta = NULL;
 
 	return res;
 }
@@ -2394,19 +2401,15 @@ s32 rtw_xmit_tdls_coalesce(_adapter *padapter, struct xmit_frame *pxmitframe, st
 	struct mlme_priv	*pmlmepriv = &padapter->mlmepriv;
 	struct pkt_attrib	*pattrib = &pxmitframe->attrib;
 	u8 *pbuf_start;
-	s32 bmcst = IS_MCAST(pattrib->ra);
 	s32 res = _SUCCESS;
 
 
-	if (pattrib->psta)
-		psta = pattrib->psta;
-	else {
-		if (bmcst)
-			psta = rtw_get_bcmc_stainfo(padapter);
-		else
-			psta = rtw_get_stainfo(&padapter->stapriv, pattrib->ra);
-	}
-
+	/*
+	 * The station update_tdls_attrib() bound the frame's key and packet
+	 * number for. Without it (no such station, or nothing bound) there is
+	 * no frame: a station looked up again here would have no number.
+	 */
+	psta = pattrib->psta;
 	if (psta == NULL) {
 		res = _FAIL;
 		goto exit;
@@ -2428,29 +2431,13 @@ s32 rtw_xmit_tdls_coalesce(_adapter *padapter, struct xmit_frame *pxmitframe, st
 	pframe = mem_start;
 	pframe += pattrib->hdrlen;
 
-	/* adding icv, if necessary... */
+	/*
+	 * The IV is the one update_tdls_attrib() drew for this frame under the
+	 * station's tx_key_lock, as the data path's is (rtw_xmitframe_coalesce()).
+	 * A second number drawn here, without the lock and from process
+	 * context, raced the data path's draws of the same counter.
+	 */
 	if (pattrib->iv_len) {
-		if (psta != NULL) {
-			switch (pattrib->encrypt) {
-			case _WEP40_:
-			case _WEP104_:
-				WEP_IV(pattrib->iv, psta->dot11txpn, pattrib->key_idx);
-				break;
-			case _TKIP_:
-				if (bmcst)
-					TKIP_IV(pattrib->iv, psta->dot11txpn, pattrib->key_idx);
-				else
-					TKIP_IV(pattrib->iv, psta->dot11txpn, 0);
-				break;
-			case _AES_:
-				if (bmcst)
-					AES_IV(pattrib->iv, psta->dot11txpn, pattrib->key_idx);
-				else
-					AES_IV(pattrib->iv, psta->dot11txpn, 0);
-				break;
-			}
-		}
-
 		_rtw_memcpy(pframe, pattrib->iv, pattrib->iv_len);
 		pframe += pattrib->iv_len;
 

@@ -85,7 +85,27 @@ key-sites:
 # rtw_report_sec_ie() writes an element in hex into an event string of fixed
 # size: it compares the string with that size before it allocates, and counts
 # the bytes in a type that can reach the count.
-wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_mlme_ext.c br_sites.awk
+# rtw_xmit_tdls_coalesce() (CONFIG_TDLS) draws no packet number: a TDLS frame
+# goes out with the one update_tdls_attrib() drew under the station's
+# tx_key_lock, for the station that function found, and not at all when it
+# found none or bound nothing.
+wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_xmit.c br_sites.awk
+	@awk '/^s32 rtw_xmit_tdls_coalesce\(/ { p = 1 } \
+	     p && /_IV\(pattrib->iv,/ { bad = 1 } \
+	     p && /rtw_get_stainfo\(|rtw_get_bcmc_stainfo\(/ { bad = 1 } \
+	     p && /^\tpsta = pattrib->psta;$$/ { c = 1; next } \
+	     p && c == 1 { c = /^\tif \(psta == NULL\) \{$$/ ? 2 : 0; next } \
+	     p && c == 2 { c = /^\t\tres = _FAIL;$$/ ? 3 : 0; next } \
+	     p && c == 3 { if (/^\t\tgoto exit;$$/) sta = 1; c = 0 } \
+	     p && /_rtw_memcpy\(pframe, pattrib->iv, pattrib->iv_len\);/ { iv = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !(sta && iv && !bad) }' $(CORE)/rtw_xmit.c && \
+	 awk '/^s32 update_tdls_attrib\(/ { p = 1 } \
+	     p && /^\tif \(res == _FAIL\)$$/ { c = 1; next } \
+	     p && c == 1 { if (/^\t\tpattrib->psta = NULL;$$/) ok = 1; c = 0 } \
+	     p && /^}/ { exit } \
+	     END { exit !ok }' $(CORE)/rtw_xmit.c || \
+		{ echo "wiring: rtw_xmit_tdls_coalesce() draws a packet number of its own, or builds a frame update_tdls_attrib() bound nothing for"; exit 1; }
 	@awk -v want=3 -f br_sites.awk $(CORE)/rtw_br_ext.c
 	@grep -q 'rtw_dhcp_request_udp_off((unsigned char \*)iph, skb_headlen(skb) - ETH_HLEN)' $(CORE)/rtw_br_ext.c && \
 	 ! grep -q 'iph->ihl' $(CORE)/rtw_br_ext.c || \
