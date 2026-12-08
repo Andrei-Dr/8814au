@@ -18,9 +18,9 @@
  * zeroes the station's pairwise key (rtw_sta_pairwise_key_forget(): the
  * entry stays hashed, its session is over until the key is gone). It moves
  * on when the entry is handed out, when it is given back, and when a
- * station associates again without leaving its entry. Whoever acts on a station later records the number while it knows
- * the station is the one it means, and acts only if rtw_sta_session_same()
- * says it still is.
+ * station associates again without leaving its entry. Whoever acts on a
+ * station later records the number while it knows the station is the one it
+ * means, and acts only if rtw_sta_session_same() says it still is.
  *
  * Writers hold sta_hash_lock: the lock under which a station leaves the hash
  * and an entry is handed out. A reader under that lock compares exactly; a
