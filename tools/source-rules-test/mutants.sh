@@ -27,6 +27,11 @@ tmp=mutant.tmp
 fail=0 total=0
 tab=$(printf '\t')
 
+# the configuration symbols of the unmutated tree, once for every run
+sh known.sh "$src" >"$tmp.known" || exit 2
+KNOWN=$(pwd)/$tmp.known
+export KNOWN
+
 if ! SRC="$src" awk -f rules.awk ./*.rules >"$tmp.log" 2>&1; then
 	echo "the tree fails the rules without a mutation:"
 	cat "$tmp.log"
@@ -90,6 +95,6 @@ for m in ./*.mutants; do
 	done <"$m"
 done
 
-rm -rf "$tmp" "$tmp.log" "$tmp.gen"
+rm -rf "$tmp" "$tmp.log" "$tmp.gen" "$tmp.known"
 echo "$((total - fail)) of $total mutants killed"
 [ "$fail" -eq 0 ] && [ "$total" -gt 0 ]

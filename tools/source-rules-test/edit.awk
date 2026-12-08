@@ -1,21 +1,34 @@
 # SPDX-License-Identifier: GPL-2.0
 #
-# One line edit of a source file, for mutants.sh:
+# One edit of a source file, for mutants.sh:
 #   awk -v op=<op> -v a=<n> -v b=<arg> -v c=<arg> -f edit.awk <file>
 #   del  a b     drop lines a to b
 #   repl a b c   put the text c (with line a's indentation) in place of lines a to b
 #   ins  a b     put the line b (with line a's indentation) before line a
 #   sub  a b c   in line a, the first b becomes c (literal text)
 #   move a b c   lines a to b go behind line c (c > b)
+#   dup  a b c   a copy of lines a to b goes before line c
+#   wrap a b c   c is "<before>~~<after>": the line <before> goes before line
+#                a, the line <after> behind line b (with line a's indentation;
+#                a line that starts with "#" goes at column 0)
 
 function indent(s) {
 	match(s, /^[ \t]*/)
 	return substr(s, 1, RLENGTH)
 }
 
+function put(text, ind) {
+	print (text ~ /^#/ ? "" : ind) text
+}
+
 { line[NR] = $0 }
 
 END {
+	if (op == "wrap") {
+		p = index(c, "~~")
+		w1 = substr(c, 1, p - 1)
+		w2 = substr(c, p + 2)
+	}
 	for (i = 1; i <= NR; i++) {
 		if (op == "del" && i >= a && i <= b)
 			continue
@@ -39,6 +52,16 @@ END {
 					print line[j]
 			continue
 		}
+		if (op == "dup" && i == c)
+			for (j = a; j <= b; j++)
+				print line[j]
+		if (op == "wrap" && i == a)
+			put(w1, indent(line[a]))
 		print line[i]
+		if (op == "wrap" && i == b)
+			put(w2, indent(line[a]))
 	}
+	if (op == "dup" && c > NR)
+		for (j = a; j <= b; j++)
+			print line[j]
 }

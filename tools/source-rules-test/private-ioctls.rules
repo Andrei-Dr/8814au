@@ -7,41 +7,57 @@ in os_dep/linux/ioctl_mp.c
 need ^#define RTW_MP_SET_STR_MAX 1024$
 in os_dep/linux/ioctl_mp.c rtw_mp_ctx
 guard if \(wrqu->length >= RTW_MP_SET_STR_MAX\) => return -E2BIG; before copy_from_user\(
+count 1 copy_from_user\(
 in os_dep/linux/ioctl_mp.c rtw_mp_thermal
 guard if \(wrqu->length >= RTW_MP_SET_STR_MAX\) => return -E2BIG; before copy_from_user\(
+count 1 copy_from_user\(
 in os_dep/linux/ioctl_mp.c rtw_mp_dpk
 guard if \(wrqu->data\.length >= RTW_MP_SET_STR_MAX\) => return -E2BIG; before copy_from_user\(
+count 1 copy_from_user\(
 in os_dep/linux/ioctl_mp.c rtw_mp_getver
 guard if \(wrqu->data\.length >= RTW_MP_SET_STR_MAX\) => return -E2BIG; before copy_from_user\(
+count 1 copy_from_user\(
 in os_dep/linux/ioctl_mp.c rtw_mp_mon
 guard if \(wrqu->data\.length >= RTW_MP_SET_STR_MAX\) => return -E2BIG; before copy_from_user\(
+count 1 copy_from_user\(
 in os_dep/linux/ioctl_mp.c rtw_mp_tx
 guard if \(wrqu->data\.length >= RTW_MP_SET_STR_MAX\) => return -E2BIG; before copy_from_user\(
+count 1 copy_from_user\(
 in os_dep/linux/ioctl_mp.c rtw_mp_rx
 guard if \(wrqu->data\.length >= RTW_MP_SET_STR_MAX\) => return -E2BIG; before copy_from_user\(
+count 1 copy_from_user\(
 in os_dep/linux/ioctl_mp.c rtw_mp_hwtx
 guard if \(wrqu->data\.length >= RTW_MP_SET_STR_MAX\) => return -E2BIG; before copy_from_user\(
+count 1 copy_from_user\(
 in os_dep/linux/ioctl_mp.c rtw_mp_pwrlmt
 guard if \(wrqu->data\.length >= RTW_MP_SET_STR_MAX\) => return -E2BIG; before copy_from_user\(
+count 1 copy_from_user\(
 in os_dep/linux/ioctl_mp.c rtw_mp_pwrbyrate
 guard if \(wrqu->data\.length >= RTW_MP_SET_STR_MAX\) => return -E2BIG; before copy_from_user\(
+count 1 copy_from_user\(
 in os_dep/linux/ioctl_mp.c rtw_mp_dpk_track
 guard if \(wrqu->data\.length >= RTW_MP_SET_STR_MAX\) => return -E2BIG; before copy_from_user\(
+count 1 copy_from_user\(
 in os_dep/linux/ioctl_mp.c rtw_mp_SetBT
 guard if \(wrqu->data\.length >= RTW_MP_SET_STR_MAX\) => return -E2BIG; before copy_from_user\(
+count 1 copy_from_user\(
 
 rule the MP efuse mask and map handlers refuse an over-long path and keep the one they take terminated
 in os_dep/linux/ioctl_mp.c rtw_efuse_mask_file
 guard if \(wrqu->data\.length >= RTW_MP_SET_STR_MAX\) => return -E2BIG; before copy_from_user\(
+count 1 copy_from_user\(
 order if \(copy_from_user\(extra, wrqu->data\.pointer, wrqu->data\.length\)\) => \*\(extra \+ wrqu->data\.length\) = '\\0';
 in os_dep/linux/ioctl_mp.c rtw_bt_efuse_mask_file
 guard if \(wrqu->data\.length >= RTW_MP_SET_STR_MAX\) => return -E2BIG; before copy_from_user\(
+count 1 copy_from_user\(
 order if \(copy_from_user\(extra, wrqu->data\.pointer, wrqu->data\.length\)\) => \*\(extra \+ wrqu->data\.length\) = '\\0';
 in os_dep/linux/ioctl_mp.c rtw_efuse_file_map
 guard if \(wrqu->data\.length >= RTW_MP_SET_STR_MAX\) => return -E2BIG; before copy_from_user\(
+count 1 copy_from_user\(
 order if \(copy_from_user\(extra, wrqu->data\.pointer, wrqu->data\.length\)\) => \*\(extra \+ wrqu->data\.length\) = '\\0';
 in os_dep/linux/ioctl_mp.c rtw_bt_efuse_file_map
 guard if \(wrqu->data\.length >= RTW_MP_SET_STR_MAX\) => return -E2BIG; before copy_from_user\(
+count 1 copy_from_user\(
 order if \(copy_from_user\(extra, wrqu->data\.pointer, wrqu->data\.length\)\) => \*\(extra \+ wrqu->data\.length\) = '\\0';
 
 rule no MP handler sizes a stack array by the caller's length: they parse a bounded heap copy

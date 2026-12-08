@@ -14,24 +14,39 @@ never , 0[0-7][0-7][2367][,)]|, 0[0-7][2367][0-7][,)]
 rule a string scanned out of a debug write is cut to the buffer it goes into (every %s and %[ has a width)
 in core/efuse/rtw_efuse.c
 never sscanf\(.*%(s|\[)
+only sscanf\([^,]+, *[A-Z_] => sscanf\([^,]+, *(SCAN_PARAM_INPUT_FMT|MAC_SFMT)
 in core/rtw_debug.c
 never sscanf\(.*%(s|\[)
+only sscanf\([^,]+, *[A-Z_] => sscanf\([^,]+, *(SCAN_PARAM_INPUT_FMT|MAC_SFMT)
+never ^#define SCAN_PARAM_INPUT_FMT[A-Z_]* .*%(s|\[)
 in core/rtw_mp.c
 never sscanf\(.*%(s|\[)
+only sscanf\([^,]+, *[A-Z_] => sscanf\([^,]+, *(SCAN_PARAM_INPUT_FMT|MAC_SFMT)
 in core/rtw_rm.c
 never sscanf\(.*%(s|\[)
+only sscanf\([^,]+, *[A-Z_] => sscanf\([^,]+, *(SCAN_PARAM_INPUT_FMT|MAC_SFMT)
 in core/rtw_rson.c
 never sscanf\(.*%(s|\[)
+only sscanf\([^,]+, *[A-Z_] => sscanf\([^,]+, *(SCAN_PARAM_INPUT_FMT|MAC_SFMT)
 in hal/hal_com_phycfg.c
 never sscanf\(.*%(s|\[)
+only sscanf\([^,]+, *[A-Z_] => sscanf\([^,]+, *(SCAN_PARAM_INPUT_FMT|MAC_SFMT)
 in os_dep/linux/ioctl_linux.c
 never sscanf\(.*%(s|\[)
+only sscanf\([^,]+, *[A-Z_] => sscanf\([^,]+, *(SCAN_PARAM_INPUT_FMT|MAC_SFMT)
 in os_dep/linux/ioctl_mp.c
 never sscanf\(.*%(s|\[)
+only sscanf\([^,]+, *[A-Z_] => sscanf\([^,]+, *(SCAN_PARAM_INPUT_FMT|MAC_SFMT)
 in os_dep/linux/rtw_android.c
 never sscanf\(.*%(s|\[)
+only sscanf\([^,]+, *[A-Z_] => sscanf\([^,]+, *(SCAN_PARAM_INPUT_FMT|MAC_SFMT)
 in os_dep/linux/rtw_proc.c
 never sscanf\(.*%(s|\[)
+only sscanf\([^,]+, *[A-Z_] => sscanf\([^,]+, *(SCAN_PARAM_INPUT_FMT|MAC_SFMT)
+
+in include/ieee80211.h
+never ^#define MAC_SFMT .*%(s|\[)
+need ^#define MAC_SFMT "%02hhx:%02hhx:%02hhx:%02hhx:%02hhx:%02hhx"$
 
 rule the WoWLAN pattern ioctl takes a command that fits its buffer, as a string
 in os_dep/linux/ioctl_linux.c rtw_wowlan_set_pattern
@@ -52,5 +67,7 @@ rule a write to the phydm cmd file keeps its terminator and each word inside the
 in os_dep/linux/rtw_proc.c proc_set_phydm_cmd
 guard if \(count (>= sizeof\(tmp\)|> sizeof\(tmp\) - 1)\) => return -EFAULT; before (rtw_proc_write_str|copy_from_user)\(tmp, buffer, count\)
 in hal/phydm/phydm_debug.c phydm_cmd
+need ^char argv\[MAX_ARGC\]\[MAX_ARGV\];$
 guard if \(strlen\(token\) < MAX_ARGV\) => strcpy\(argv\[argc\], token\);
 count 1 strcpy\(
+call \} while \(argc < MAX_ARGC\);

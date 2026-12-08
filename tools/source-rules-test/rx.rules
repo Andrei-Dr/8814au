@@ -20,6 +20,9 @@ in core/rtw_recv.c rtw_rx_park_release
 guard if \(!rtw_rx_park_release_ok\(rframe->u\.hdr\.psta, psta\)\) => return _FAIL; before rtw_rx_pn_note\(
 
 rule fragment reassembly copies a fragment only into the room of the first fragment's buffer
+in core/rtw_recv.c
+need ^#define RTW_DEFRAG_MAX_BODY \(2304 \+ 8\)$
 in core/rtw_recv.c recvframe_defrag
+count 1 _rtw_memcpy\(pfhdr->rx_tail
 call max_len = pfhdr->attrib\.hdrlen \+ pfhdr->attrib\.iv_len \+ RTW_DEFRAG_MAX_BODY; before pfhdr->len \+ pnfhdr->len > max_len
 guard if \(pnfhdr->len > \(uint\)\(pfhdr->rx_end - pfhdr->rx_tail\) \|\| pfhdr->len \+ pnfhdr->len > max_len\) => goto drop; before _rtw_memcpy\(pfhdr->rx_tail, pnfhdr->rx_data, pnfhdr->len\);

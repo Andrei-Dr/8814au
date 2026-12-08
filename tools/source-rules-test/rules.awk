@@ -1,23 +1,28 @@
 # SPDX-License-Identifier: GPL-2.0
 #
-# Checks rules about the driver source that no host test can compile: a
-# handler of an ioctl, a proc file, a parameter file or the teardown, whose
-# behavior rests on a check the module must keep, with what the check does
-# when it trips, ahead of what it protects.
+# Tripwires on driver source that no host test can compile: a handler of an
+# ioctl, a proc file, a parameter file or the teardown, whose behavior rests
+# on a check the module must keep, with what the check does when it trips,
+# ahead of what it protects. They catch accidental regressions; they are not
+# proofs (see the Makefile for the classes they must catch).
 #
 #   awk -f rules.awk <file>.rules...         check the rules (SRC: the tree,
 #                                            default ../..; OVERLAY: a
 #                                            directory whose files replace
-#                                            the tree's)
+#                                            the tree's; ONLY: check only the
+#                                            rules on that file)
 #   GEN=1 awk -f rules.awk <file>.rules...   print the mutants that prove the
 #                                            rules (mutants.sh applies them)
 #
-# The source is read as statements: lines joined up to ";", "{" or "}" and
-# comments dropped; an if/while/for/switch header is a statement of its own
-# (up to its closing parenthesis), so "if (x) return;" is two. Patterns
-# match the statement text with its whitespace squeezed to single spaces;
-# patterns marked ^$ below are anchored at both ends, the others match
-# anywhere in a statement.
+# The source is read as statements: lines joined up to ";", "{" or "}",
+# comments dropped (outside string literals); an if/while/for/switch header
+# is a statement of its own (up to its closing parenthesis), so "if (x)
+# return;" is two. Preprocessor lines: "#if 0" regions (and the dead branch
+# of "#if 1") are dropped; a statement under "#if X" or "#ifdef X" carries
+# that condition; a directive inside a statement is left out of it; braces
+# count from one branch of an #if/#else. Patterns match the statement text
+# with its whitespace squeezed to single spaces; patterns marked ^$ below are
+# anchored at both ends, the others match anywhere in a statement.
 #
 # A rule file holds records; a record starts at "rule" and its checks follow:
 #
@@ -30,29 +35,43 @@
 #                            least; "\{" at its end tells one with braces) is
 #                            live (not the body of another header), has the
 #                            statements ^<R>$, ^<R2>$... of its own in its
-#                            body (not under a nested if or else), holds no
-#                            if (0) there, and comes before the first
-#                            statement matching <O>
+#                            body (not under a nested if or else) and no
+#                            if (0) there; with "before", EVERY statement
+#                            matching <O> comes after it, inside the block it
+#                            sits in and under the same #if conditions ("ahead"
+#                            instead of "before": after it, wherever); and it
+#                            sits under no CONFIG_ symbol that no build sets
 #   then <C> => <S1> [=> <S2>]
 #                            the statements right behind the body of the
 #                            header ^<C>$ are ^<S1>$ (then ^<S2>$)
-#   call <S> [before <O>]    a statement ^<S>$ is there, before the first
-#                            statement matching <O>
+#   call <S> [before <O>]    a statement ^<S>$ is there, under no #if
+#                            condition its block does not have; with
+#                            "before", every statement matching <O> comes
+#                            after it, inside its block, under its conditions
 #   order <S1> => <S2> [=> <S3>...]
-#                            statements ^<S1>$, ^<S2>$... in that order
+#                            statements ^<S1>$, ^<S2>$... in that order, the
+#                            later ones inside the block of the first and
+#                            under its conditions, and no statement matching
+#                            another of them between two neighbors (a lock
+#                            pair that is let go and taken again around the
+#                            middle one breaks the order)
 #   need <P>                 some statement matches <P>
 #   never <P>                no statement matches <P>
 #   count <n> <P>            exactly n statements match <P>
+#   only <P> => <Q>          every statement matching <P> also matches <Q>
 #
 # A function or file that is not found fails its rule, and so does a rule
 # without checks: a rule cannot pass because what it names was renamed.
 #
 # The mutants (GEN=1), one or more per check, each of which must fail the
-# rules: a guard's condition made false (if (0 && (...))), its consequence
-# replaced by an empty statement, its consequence put under an if (0), the
-# guard moved behind what it protects, the guard taken out; a call or an
-# ordered statement taken out or moved past its neighbor; the statement a
-# then, need or count check stands on taken out.
+# rules: a guard's condition made false or the guard put under if (0), its
+# bound changed by one, each consequence emptied or put under if (0), the
+# guard or call wrapped in #if 0 or in an #ifdef the build never sets, put
+# inside an unrelated block, moved behind what it protects, or taken out,
+# and what it protects copied ahead of it; an ordered statement taken out or
+# moved past its neighbor, and the first one let go and taken again around
+# the middle one; the statement a then, need or count check stands on taken
+# out, its constant changed by one, a counted statement doubled.
 
 function slurp(file,    n, line, path) {
 	if (file in nlines)
@@ -97,7 +116,7 @@ function select(file, fn,    i, n, in_fn, l, start) {
 
 # code with the insides of string and character literals blanked out, at
 # the same length (for counting brackets and finding the ";" of a statement)
-function bare(s,    out, lit, k) {
+function bare(s,    out, lit) {
 	if (s !~ /["']/)
 		return s
 	out = ""
@@ -134,7 +153,56 @@ function closing(s,    b, t, p, off, pre, a, c) {
 	return 0
 }
 
-function emit(s, first, last,    t) {
+# the block stack: a list of block ids, the innermost last
+function btop(    n, f) {
+	n = split(bstack, f, " ")
+	return f[n]
+}
+
+function bpush(k) {
+	nblk++
+	bparent[nblk] = btop()
+	bopen[nblk] = k
+	bstack = bstack " " nblk
+}
+
+function bpop() {
+	if (bstack ~ / /)
+		sub(/ [0-9]+$/, "", bstack)
+}
+
+# does block a enclose block b (or is it b)
+function encloses(a, b) {
+	while (b) {
+		if (b == a)
+			return 1
+		b = bparent[b]
+	}
+	return 0
+}
+
+# the #if conditions in force, outermost first, joined by "&"
+function curcond(    i, c) {
+	c = ""
+	for (i = 1; i <= nif; i++)
+		if (ftype[i] == "cond")
+			c = c (c == "" ? "" : "&") fcond[i]
+	return c
+}
+
+# is a in force wherever b is (a is a leading part of b)
+function condin(a, b) {
+	return a == "" || a == b || index(b, a "&") == 1
+}
+
+function dead(    i) {
+	for (i = 1; i <= nif; i++)
+		if (fdead[i])
+			return 1
+	return 0
+}
+
+function emit(s, first, last,    t, lead, opens, closes) {
 	gsub(/[ \t]+/, " ", s)
 	sub(/^ /, "", s)
 	sub(/ $/, "", s)
@@ -145,14 +213,38 @@ function emit(s, first, last,    t) {
 	sfirst[nst] = first
 	slast[nst] = last
 	sdepth[nst] = depth
+	scond[nst] = curcond()
 	t = bare(s)
-	depth += gsub(/\{/, "", t) - gsub(/\}/, "", t)
+	lead = 0
+	while (substr(t, lead + 1, 1) == "}")
+		lead++
+	opens = gsub(/\{/, "", t)
+	closes = gsub(/\}/, "", t) - lead
+	for (i_ = 0; i_ < lead; i_++)
+		bpop()
+	sblk[nst] = btop()
+	if (opens > closes)
+		for (i_ = 0; i_ < opens - closes; i_++)
+			bpush(nst)
+	else
+		for (i_ = 0; i_ < closes - opens; i_++)
+			bpop()
+	depth += opens - closes - lead
 }
 
 # cut acc into statements; a header ends at its closing parenthesis
 function flush(first, last,    p, rest, t) {
 	while (acc != "") {
 		sub(/^[ \t]+/, "", acc)
+		# the end of a do-while: one statement, up to its ";"
+		if (acc ~ /^\} *while *\(/) {
+			p = topsemi(bare(acc))
+			if (!p)
+				return 0
+			emit(substr(acc, 1, p), first, last)
+			acc = substr(acc, p + 1)
+			continue
+		}
 		if (acc ~ /^(\} )?(else )?(if|while|for|switch) ?\(/) {
 			p = closing(acc)
 			if (!p)
@@ -177,7 +269,7 @@ function flush(first, last,    p, rest, t) {
 			sub(/^ ?\{/, "", acc)
 			continue
 		}
-		if (acc ~ /^#/ || acc ~ /^[A-Za-z_][A-Za-z0-9_]*:$/ || acc ~ /^(case .*|default):$/ || acc ~ /^[{}]/) {
+		if (acc ~ /^[A-Za-z_][A-Za-z0-9_]*:$/ || acc ~ /^(case .*|default):$/ || acc ~ /^[{}]/) {
 			if (acc ~ /^[{}]/ && length(acc) > 1 && acc !~ /^\}[ \t]*(;|while|else)/) {
 				emit(substr(acc, 1, 1), first, last)
 				acc = substr(acc, 2)
@@ -221,51 +313,132 @@ function topsemi(t,    u, p, off, pre, a, c) {
 	return 0
 }
 
+# l without its comments; incom carries an open /* */ to the next line
+function uncomment(l,    b, p, q, r, out) {
+	out = ""
+	while (l != "") {
+		if (incom) {
+			p = index(l, "*/")
+			if (!p)
+				return out
+			l = substr(l, p + 2)
+			incom = 0
+			out = out " "
+			continue
+		}
+		b = bare(l)
+		p = index(b, "/*")
+		q = index(b, "//")
+		if (q && (!p || q < p))
+			return out substr(l, 1, q - 1)
+		if (!p)
+			return out l
+		out = out substr(l, 1, p - 1)
+		l = substr(l, p + 2)
+		incom = 1
+	}
+	return out
+}
+
+# one preprocessor directive d (its line, comments dropped)
+function directive(d, first,    w, e) {
+	sub(/^[ \t]*#[ \t]*/, "", d)
+	w = d
+	sub(/[ \t(].*$/, "", w)
+	e = substr(d, length(w) + 1)
+	gsub(/^[ \t]+|[ \t]+$/, "", e)
+	gsub(/[ \t]+/, " ", e)
+	if (w == "if" || w == "ifdef" || w == "ifndef") {
+		was_dead = dead()
+		nif++
+		felse[nif] = 0
+		fdepth[nif] = depth
+		fstack[nif] = bstack
+		if (was_dead) {
+			ftype[nif] = "skip"
+			fdead[nif] = 1
+		} else if (w == "if" && e ~ /^\(? *0 *\)?$/) {
+			ftype[nif] = "zero"
+			fdead[nif] = 1
+		} else if (w == "if" && e ~ /^\(? *1 *\)?$/) {
+			ftype[nif] = "one"
+			fdead[nif] = 0
+		} else {
+			ftype[nif] = "cond"
+			fdead[nif] = 0
+			fcond[nif] = w == "ifdef" ? e : w == "ifndef" ? "!" e : e
+		}
+		return
+	}
+	if (!nif && (w == "else" || w == "elif" || w == "endif"))
+		return
+	if (w == "else" || w == "elif") {
+		if (ftype[nif] == "skip")
+			return
+		if (!felse[nif]) {
+			fdepth1[nif] = depth
+			fstack1[nif] = bstack
+		}
+		felse[nif] = 1
+		depth = fdepth[nif]
+		bstack = fstack[nif]
+		if (ftype[nif] == "zero") {
+			fdead[nif] = 0
+			if (w == "elif") {
+				ftype[nif] = "cond"
+				fcond[nif] = e
+			}
+		} else if (ftype[nif] == "one")
+			fdead[nif] = 1
+		else
+			fcond[nif] = w == "elif" ? e : "!(" fcond[nif] ")"
+		return
+	}
+	if (w == "endif") {
+		if (ftype[nif] == "cond" && felse[nif]) {
+			depth = fdepth1[nif]
+			bstack = fstack1[nif]
+		}
+		nif--
+		return
+	}
+	# #define and the others: a statement of their own when they stand alone
+	if (!dead() && acc ~ /^[ \t]*$/)
+		emit("#" w (e != "" ? " " e : ""), first, first)
+}
+
 # body[] -> statements st[1..nst]
-function parse(    i, l, incom, p, first) {
+function parse(    i, l, d, first) {
 	nst = 0
 	depth = 0
 	acc = ""
 	incom = 0
 	first = 0
+	nif = 0
+	nblk++
+	bparent[nblk] = 0
+	bopen[nblk] = 0
+	bstack = nblk ""
 	for (i = 1; i <= nbody; i++) {
-		l = body[i]
-		if (incom) {
-			p = index(l, "*/")
-			if (!p)
-				continue
-			l = substr(l, p + 2)
-			incom = 0
-		}
-		while ((p = index(l, "/*"))) {
-			rest = substr(l, p + 2)
-			q = index(rest, "*/")
-			if (q)
-				l = substr(l, 1, p - 1) " " substr(rest, q + 2)
-			else {
-				l = substr(l, 1, p - 1)
-				incom = 1
+		l = uncomment(body[i])
+		if (l ~ /^[ \t]*#/) {
+			d = l
+			while (d ~ /\\[ \t]*$/ && i < nbody) {
+				sub(/\\[ \t]*$/, " ", d)
+				d = d uncomment(body[++i])
 			}
-		}
-		if (l !~ /"/)
-			sub(/\/\/.*$/, "", l)
-		if (l ~ /^[ \t]*#/ && acc == "") {
-			emit(l, bline[i], bline[i])
-			while (l ~ /\\[ \t]*$/ && i < nbody)
-				l = body[++i]
+			directive(d, bline[i])
 			continue
 		}
-		if (l ~ /^[ \t]*$/)
+		if (dead() || l ~ /^[ \t]*$/)
 			continue
-		if (acc == "")
+		if (acc ~ /^[ \t]*$/)
 			first = bline[i]
 		acc = acc " " l
 		if (flush(first, bline[i]))
 			first = 0
-		else if (first == 0)
-			first = bline[i]
 	}
-	if (acc != "")
+	if (acc !~ /^[ \t]*$/)
 		emit(acc, first, bline[nbody])
 }
 
@@ -283,13 +456,13 @@ function header_text(s, re) {
 	return s
 }
 
-# the statements of the body of header h: from bfirst to blast; bclose is
-# the closing "}" statement (0 for a body without braces)
 # the depth outside a header ("} else if (x) {" starts inside the block it closes)
 function hdepth(h) {
 	return sdepth[h] - (st[h] ~ /^\}/ ? 1 : 0)
 }
 
+# the statements of the body of header h: from bfirst to blast; bclose is
+# the closing "}" statement (0 for a body without braces)
 function block(h,    k, d) {
 	bclose = 0
 	if (st[h] ~ /\{$/) {
@@ -322,11 +495,101 @@ function direct(h, k,    p) {
 	return 1
 }
 
+function braceless(k) {
+	return st[k] ~ /^((\} )?(else )?(if|while|for) ?\(.*\)|(\} )?else)$/
+}
+
 function first_match(re,    k) {
 	for (k = 1; k <= nst; k++)
 		if (st[k] ~ re)
 			return k
 	return 0
+}
+
+# the configuration symbols some build sets: every CONFIG_ symbol that the
+# tree names on two lines or more, or defines (KNOWN: a file of them, one per
+# line; else the tree is read for them, which takes seconds)
+function load_known(    f, l, cmd, n, s, t) {
+	known_loaded = 1
+	if (ENVIRON["KNOWN"] != "") {
+		while ((getline l < ENVIRON["KNOWN"]) > 0)
+			known[l] = 1
+		close(ENVIRON["KNOWN"])
+		return
+	}
+	cmd = "sh known.sh " src
+	while ((cmd | getline l) > 0)
+		known[l] = 1
+	close(cmd)
+}
+
+# a CONFIG_ symbol of k's #if conditions that no build sets ("" when none)
+function unknown_cond(k,    t, s) {
+	if (scond[k] !~ /CONFIG_/)
+		return ""
+	if (!known_loaded)
+		load_known()
+	t = scond[k]
+	while (match(t, /CONFIG_[A-Za-z0-9_]+/)) {
+		s = substr(t, RSTART, RLENGTH)
+		if (!(s in known))
+			return s
+		t = substr(t, RSTART + RLENGTH)
+	}
+	return ""
+}
+
+# every statement matching o comes after statement k, inside k's block and
+# under k's conditions; "" or why not
+function protects(k, o,    j, n) {
+	n = 0
+	for (j = 1; j <= nst; j++) {
+		if (st[j] !~ o)
+			continue
+		n++
+		if (j <= k)
+			return "\"" st[j] "\" comes before \"" st[k] "\""
+		if (before_mode == "before" && !encloses(sblk[k], sblk[j]))
+			return "\"" st[j] "\" is outside the block of \"" st[k] "\""
+		if (!condin(scond[k], scond[j]))
+			return "\"" st[k] "\" is under #if " scond[k] ", \"" st[j] "\" is not"
+	}
+	return n ? "" : "no statement matching /" o "/"
+}
+
+# a comparison of the line, changed by one: the edit as "old~~new", or ""
+function by_one(l) {
+	if (index(l, " >= "))
+		return " >= ~~ > "
+	if (index(l, " <= "))
+		return " <= ~~ < "
+	if (index(l, " > "))
+		return " > ~~ >= "
+	if (index(l, " < "))
+		return " < ~~ <= "
+	return ""
+}
+
+# the last number of line l that stands alone, changed by one: "old~~new" or ""
+function const_by_one(l,    off, s, pc, nc, num, best, bpc, bnc) {
+	best = ""
+	s = l
+	off = 0
+	while (match(s, /[0-9]+/)) {
+		num = substr(s, RSTART, RLENGTH)
+		pc = off + RSTART > 1 ? substr(l, off + RSTART - 1, 1) : ""
+		nc = substr(l, off + RSTART + RLENGTH, 1)
+		if (pc !~ /[A-Za-z0-9_.x]/ && nc !~ /[A-Za-z0-9_.x]/) {
+			best = num
+			bpc = pc
+			bnc = nc
+		}
+		off += RSTART + RLENGTH - 1
+		s = substr(s, RSTART + RLENGTH)
+	}
+	if (best == "")
+		return ""
+	return bpc best bnc "~~" bpc (best + 1) bnc
 }
 
 function bad(why) {
@@ -351,8 +614,30 @@ function mut(kind, op, a, b, c) {
 		printf "%s:%d: %s\t%s\t%s\t%s\t%s\t%s\n", FILENAME, FNR, kind, cur_file, op, a, b, c
 }
 
-function split_arrows(s, parts,    n) {
+# the mutants that wrap lines a..b
+function wraps(a, b, inblock) {
+	mut("wrapped in #if 0", "wrap", a, b, "#if 0~~#endif")
+	mut("wrapped in an #ifdef the build never sets", "wrap", a, b, "#ifdef CONFIG_RTW_NEVER_SET~~#endif")
+	if (inblock)
+		mut("put inside an unrelated block", "wrap", a, b, "if (rtw_unrelated_flag) {~~}")
+}
+
+function split_arrows(s, parts) {
 	return split(s, parts, /[ \t]+=>[ \t]+/)
+}
+
+# "before <O>" (O inside the check's block too) or "ahead <O>" (position only,
+# for a check whose block is a condition O does not need)
+function split_before(s) {
+	before_o = ""
+	before_mode = "before"
+	if (match(s, /[ \t]+(before|ahead)[ \t]+/)) {
+		before_o = substr(s, RSTART + RLENGTH)
+		before_mode = substr(s, RSTART, RLENGTH)
+		gsub(/[ \t]/, "", before_mode)
+		s = substr(s, 1, RSTART - 1)
+	}
+	return s
 }
 
 BEGIN {
@@ -360,6 +645,7 @@ BEGIN {
 	overlay = ENVIRON["OVERLAY"]
 	only = ENVIRON["ONLY"]
 	gen = ENVIRON["GEN"] != ""
+	nblk = 0
 }
 
 /^[ \t]*(#|$)/ { next }
@@ -396,6 +682,8 @@ op == "in" {
 			sfirst[k] = cfirst[key, k]
 			slast[k] = clast[key, k]
 			sdepth[k] = cdepth[key, k]
+			scond[k] = ccond[key, k]
+			sblk[k] = cblk[key, k]
 		}
 		next
 	}
@@ -411,10 +699,12 @@ op == "in" {
 		cfirst[key, k] = sfirst[k]
 		clast[key, k] = slast[k]
 		cdepth[key, k] = sdepth[k]
+		ccond[key, k] = scond[k]
+		cblk[key, k] = sblk[k]
 	}
 	if (ENVIRON["DUMP"] != "")
 		for (k = 1; k <= nst; k++)
-			printf "%s %d-%d d%d: %s\n", where, sfirst[k], slast[k], sdepth[k], st[k]
+			printf "%s %d-%d d%d b%d [%s]: %s\n", where, sfirst[k], slast[k], sdepth[k], sblk[k], scond[k], st[k]
 	next
 }
 
@@ -423,23 +713,17 @@ rule == "" || where == "" { printf "%s:%d: a check outside a rule or before its 
 { checks++ }
 
 op == "guard" {
-	o = ""
-	g = arg
-	if (match(g, /[ \t]+before[ \t]+/)) {
-		o = substr(g, RSTART + RLENGTH)
-		g = substr(g, 1, RSTART - 1)
-	}
+	g = split_before(arg)
+	o = before_o
 	np = split_arrows(g, p)
 	cre = anchored(p[1])
 	ok = 0
 	oi = o != "" ? first_match(o) : 0
-	if (nst && o != "" && !oi)
-		bad(where " has no statement matching /" o "/")
 	for (h = 1; h <= nst; h++) {
 		if (st[h] !~ /^(\} )?(else )?if ?\(/ || header_text(st[h], cre) !~ cre)
 			continue
 		ok++
-		if (h > 1 && st[h - 1] ~ /^((\} )?(else )?(if|while|for) ?\(.*\)|(\} )?else)$/)
+		if (h > 1 && braceless(h - 1))
 			bad(where ": \"" header_text(st[h]) "\" is the body of \"" st[h - 1] "\"")
 		block(h)
 		# every consequence named is a statement of the body of its own
@@ -455,24 +739,38 @@ op == "guard" {
 		}
 		# no part of the body is made dead
 		for (k = bfirst; k <= blast; k++)
-			if (st[k] ~ /^(\} )?(else )?(if|while) ?\( *(0|false|FALSE|_FALSE) *\)/ || st[k] ~ /^#if 0/)
+			if (st[k] ~ /^(\} )?(else )?(if|while) ?\( *(0|false|FALSE|_FALSE) *\)/)
 				bad(where ": the body of \"" header_text(st[h]) "\" holds \"" st[k] "\"")
-		if (oi && h > oi)
-			bad(where ": \"" header_text(st[h]) "\" comes after \"" st[oi] "\"")
+		if (o != "" && (why = protects(h, o)) != "")
+			bad(where ": " why)
+		if ((c = unknown_cond(h)) != "")
+			bad(where ": \"" header_text(st[h]) "\" is under " c ", which no build sets")
 		# the mutants of this guard
 		hl = sfirst[h]
 		ll = slast[h]
+		e = (bclose ? slast[bclose] : slast[blast])
 		mut("check put under if (0)", "sub", hl, "if (", "if (0) if (")
 		f = (st[h] ~ /^\} else/ ? "} else " : "") "if (0)" (st[h] ~ /\{$/ ? " {" : "")
 		mut("condition made false", "repl", hl, ll, f)
+		if ((x = by_one(lines[cur_file, ll])) != "")
+			mut("bound changed by one", "sub", ll, substr(x, 1, index(x, "~~") - 1), substr(x, index(x, "~~") + 2))
 		for (j = 2; j <= np; j++)
 			if (r[j]) {
 				mut("consequence emptied", "repl", sfirst[r[j]], slast[r[j]], ";")
 				mut("consequence put under if (0)", "ins", sfirst[r[j]], "if (0)", "")
 			}
-		e = bclose ? slast[bclose] : slast[blast]
-		if (oi)
-			mut("check moved behind what it protects", "move", hl, e, slast[oi])
+		if (st[h] !~ /^\}/)
+			wraps(hl, e, oi != 0 && before_mode == "before")
+		if (oi) {
+			last_o = 0
+			for (j = nst; j >= 1; j--)
+				if (st[j] ~ o) {
+					last_o = j
+					break
+				}
+			mut("check moved behind what it protects", "move", hl, e, slast[last_o])
+			mut("what it protects copied ahead of it", "dup", sfirst[oi], slast[oi], hl)
+		}
 		mut("check taken out", "del", hl, e, "")
 	}
 	if (nst && !ok)
@@ -498,6 +796,7 @@ op == "then" {
 				break
 			}
 			mut("statement behind the check taken out", "del", sfirst[k], slast[k], "")
+			mut("statement behind the check put under if (0)", "ins", sfirst[k], "if (0)", "")
 			k++
 		}
 	}
@@ -507,24 +806,34 @@ op == "then" {
 }
 
 op == "call" {
-	o = ""
-	g = arg
-	if (match(g, /[ \t]+before[ \t]+/)) {
-		o = substr(g, RSTART + RLENGTH)
-		g = substr(g, 1, RSTART - 1)
-	}
+	g = split_before(arg)
+	o = before_o
 	k = first_match(anchored(g))
-	oi = o != "" ? first_match(o) : 0
 	if (nst && !k)
 		bad(where " has no statement matching /" anchored(g) "/")
-	else if (nst && o != "" && !oi)
-		bad(where " has no statement matching /" o "/")
-	else if (nst && oi && k > oi)
-		bad(where ": \"" st[k] "\" comes after \"" st[oi] "\"")
+	else if (k && o != "" && (why = protects(k, o)) != "")
+		bad(where ": " why)
+	else if (k && (c = unknown_cond(k)) != "")
+		bad(where ": \"" st[k] "\" is under " c ", which no build sets")
 	if (k) {
 		mut("statement taken out", "del", sfirst[k], slast[k], "")
-		if (oi && oi > k)
-			mut("statement moved behind what it protects", "move", sfirst[k], slast[k], slast[oi])
+		if ((x = by_one(lines[cur_file, slast[k]])) != "")
+			mut("bound changed by one", "sub", slast[k], substr(x, 1, index(x, "~~") - 1), substr(x, index(x, "~~") + 2))
+		if (st[k] !~ /\{$/ && st[k] !~ /^return /)
+			wraps(sfirst[k], slast[k], o != "" && before_mode == "before")
+		if (o != "") {
+			oi = first_match(o)
+			last_o = 0
+			for (j = nst; j >= 1; j--)
+				if (st[j] ~ o) {
+					last_o = j
+					break
+				}
+			if (oi > k) {
+				mut("statement moved behind what it protects", "move", sfirst[k], slast[k], slast[last_o])
+				mut("what it protects copied ahead of it", "dup", sfirst[oi], slast[oi], sfirst[k])
+			}
+		}
 	}
 	next
 }
@@ -545,12 +854,32 @@ op == "order" {
 		}
 		from = idx[i] + 1
 	}
+	if (nst && idx[n]) {
+		for (i = 2; i <= n; i++) {
+			if (!encloses(sblk[idx[1]], sblk[idx[i]]))
+				bad(where ": \"" st[idx[i]] "\" is outside the block of \"" st[idx[1]] "\"")
+			if (!condin(scond[idx[1]], scond[idx[i]]))
+				bad(where ": \"" st[idx[1]] "\" is under #if " scond[idx[1]] ", \"" st[idx[i]] "\" is not")
+		}
+		# no statement of the chain between two neighbors
+		for (i = 1; i < n; i++)
+			for (k = idx[i] + 1; k < idx[i + 1]; k++)
+				for (j = 1; j <= n; j++)
+					if (j != i && j != i + 1 && st[k] ~ anchored(p[j]))
+						bad(where ": \"" st[k] "\" between \"" st[idx[i]] "\" and \"" st[idx[i + 1]] "\"")
+		if ((c = unknown_cond(idx[1])) != "")
+			bad(where ": \"" st[idx[1]] "\" is under " c ", which no build sets")
+	}
 	for (i = 1; i <= n; i++) {
 		if (!idx[i])
 			break
 		mut("ordered statement taken out", "del", sfirst[idx[i]], slast[idx[i]], "")
 		if (i < n && idx[i + 1])
 			mut("ordered statement moved past the next", "move", sfirst[idx[i]], slast[idx[i]], slast[idx[i + 1]])
+	}
+	if (n >= 3 && idx[n]) {
+		mut("first let go and taken again around the middle", "wrap", sfirst[idx[2]], slast[idx[2]], st[idx[n]] "~~" st[idx[1]])
+		wraps(sfirst[idx[1]], slast[idx[1]], 0)
 	}
 	next
 }
@@ -559,8 +888,11 @@ op == "need" {
 	k = first_match(arg)
 	if (nst && !k)
 		bad(where " has no statement matching /" arg "/")
-	if (k)
+	if (k) {
 		mut("statement taken out", "del", sfirst[k], slast[k], "")
+		if ((x = const_by_one(lines[cur_file, slast[k]])) != "")
+			mut("constant changed by one", "sub", slast[k], substr(x, 1, index(x, "~~") - 1), substr(x, index(x, "~~") + 2))
+	}
 	next
 }
 
@@ -568,6 +900,16 @@ op == "never" {
 	k = first_match(arg)
 	if (nst && k)
 		bad(where " has the statement \"" st[k] "\"")
+	next
+}
+
+op == "only" {
+	split_arrows(arg, p)
+	for (k = 1; k <= nst; k++)
+		if (st[k] ~ p[1] && st[k] !~ p[2]) {
+			bad(where ": \"" st[k] "\" matches /" p[1] "/ but not /" p[2] "/")
+			break
+		}
 	next
 }
 
@@ -585,8 +927,11 @@ op == "count" {
 		}
 	if (nst && c != want)
 		bad(where " has " c " statements matching /" re "/, not " want)
-	if (k1)
+	if (k1) {
 		mut("counted statement taken out", "del", sfirst[k1], slast[k1], "")
+		if (st[k1] !~ /\{$/)
+			mut("counted statement doubled", "dup", sfirst[k1], slast[k1], slast[k1] + 1)
+	}
 	next
 }
 

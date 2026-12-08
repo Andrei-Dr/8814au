@@ -1,7 +1,10 @@
-# Broken checks written by hand; each must fail the rules. They cover what the
-# generated mutants cannot make: code added where a rule says never, a
-# statement moved within its block, a check whose consequence goes on in
-# another form.
+# Broken checks written by hand; each must fail the rules. This is a fixed
+# list: an entry is never dropped or loosened to make it pass, only added to.
+# It holds what the generated mutants cannot make: code added where a rule
+# says never, a second unchecked copy or call site, a check under a
+# condition or a block that does not enclose what it protects, the lock let
+# go and taken again inside the critical section, a bound or a constant
+# moved by one, the right check with the wrong length at the copy.
 
 mutant regression 01 (keys.rules)
 file os_dep/linux/ioctl_cfg80211.c
@@ -142,3 +145,59 @@ perl s/MAX_PARA_FILE_BUF_LEN - 1\);/MAX_PARA_FILE_BUF_LEN);/
 mutant regression 33 (keys.rules)
 file os_dep/linux/ioctl_linux.c
 perl s/_rtw_memcpy\(param->u\.crypt\.seq, pext->rx_seq, sizeof\(param->u\.crypt\.seq\)\);/_rtw_memcpy(param->u.crypt.seq, pext->rx_seq, 16);/
+
+mutant regression 36 (keys.rules)
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(\t+)(if \(params->key_len > sizeof\(ptdls_sta->tpk\.tk\)\) \{\n[^\n]*\n[^\n]*\n\t+\}\n)/#if 0\n$1$2#endif\n/
+
+mutant regression 37 (keys.rules)
+file core/rtw_mlme.c
+perl s/(\tif \(keyid < 0 \|\| keyid > 3\)\n\t+return _FAIL;\n)/#ifdef CONFIG_RTW_NOT_SET\n$1#endif\n/
+
+mutant regression 38 (keys.rules)
+file core/rtw_wapi.c
+perl s/(\tif \(param->u\.crypt\.key_len < 32\)\n\t+return;\n)/\tif (param->u.crypt.set_tx == 7) {\n$1\t}\n/
+
+mutant regression 39 (keys.rules)
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(#endif \/\* CONFIG_TDLS \*\/\n)(\t\tret = rtw_cfg80211_set_encryption\(ndev, param\);)/$1#ifdef CONFIG_TDLS\n\t\tif (ptdls_sta)\n\t\t\t_rtw_memcpy(ptdls_sta->tpk.tk, params->key, params->key_len);\n#endif\n$2/
+
+mutant regression 40 (debug-writes.rules)
+file hal/phydm/phydm_debug.c
+perl s/\} while \(argc < MAX_ARGC\);/} while (argc <= MAX_ARGC);/
+
+mutant regression 41 (rx.rules)
+file core/rtw_recv.c
+perl s/#define RTW_DEFRAG_MAX_BODY\t\(2304 \+ 8\)/#define RTW_DEFRAG_MAX_BODY\t(2304 + 8 + 1)/
+
+mutant regression 42 (keys.rules)
+file core/rtw_ioctl_set.c
+perl s/(_rtw_memcpy\(&\(psecuritypriv->dot11DefKey\[keyid\]\.skey\[0\]\), &\(wep->KeyMaterial\), )wep->KeyLength\);/$1wep->Length);/
+
+mutant regression 43 (keys.rules)
+file core/rtw_security.c
+perl s/(\t_rtw_memcpy\(&wepkey\[3\], &psecuritypriv->dot11DefKey\[keyindex\]\.skey\[0\], )keylength\);/$1psecuritypriv->dot11DefKeylen[keyindex]);/
+
+mutant regression 44 (security-state.rules)
+file os_dep/linux/mlme_linux.c
+perl s/(void rtw_sec_next_setting\(.*?)\tif \(rtw_sec_setting_begin\(&adapter->sec_epoch\)\)\n\t\trtw_sec_state_reset\(adapter\);\n/$1\tif (rtw_sec_setting_begin(&adapter->sec_epoch)) {\n\t\t_exit_critical_bh(&adapter->security_key_mutex, &irqL);\n\t\trtw_sec_state_reset(adapter);\n\t\t_enter_critical_bh(&adapter->security_key_mutex, &irqL);\n\t}\n/s
+
+mutant regression 45 (security-state.rules)
+file os_dep/linux/mlme_linux.c
+perl s/(void rtw_sec_next_assoc\(.*?)_enter_critical_bh\(&adapter->security_key_mutex/$1_enter_critical_bh(&adapter->sec_epoch_lock/s
+
+mutant regression 46 (security-state.rules)
+file os_dep/linux/mlme_linux.c
+perl s/(\nvoid rtw_os_indicate_disconnect\()/\nvoid rtw_sec_reset_now(_adapter *padapter)\n{\n\trtw_sec_state_reset(padapter);\n}\n$1/
+
+mutant regression 47 (debug-writes.rules)
+file core/rtw_debug.c
+perl s/(\n)(ssize_t proc_set_pathb_phase\()/$1#define RTW_WORD_FMT "%s"\nstatic void sx(const char *b, char *o)\n{\n\tsscanf(b, RTW_WORD_FMT, o);\n}\n$2/
+
+mutant regression 48 (keys.rules)
+file core/rtw_mlme_ext.c
+perl s/(\t\t\tif \(!rtw_wep_keylen_ok\(padapter->securitypriv\.dot11DefKeylen\[[^\n]*\n(?:[^\n]*\n){4}\t\t\t\}\n)(.*?\tdump_mgntframe\(padapter, pmgntframe\);\n)/$2$1/s
+
+mutant regression 49 (private-ioctls.rules)
+file os_dep/linux/ioctl_mp.c
+perl s/(int rtw_mp_tx\(.*?\*\(extra \+ wrqu->data\.length\) = .\\0.;\n)/$1\tif (copy_from_user(extra, wrqu->data.pointer, wrqu->data.length + 4096))\n\t\treturn -EFAULT;\n/s
