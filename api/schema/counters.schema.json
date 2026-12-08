@@ -1,0 +1,32 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "rtl8814au/api/counters.schema.json",
+  "title": "api/counters.json: the ethtool -S names the driver source can build, in ethtool order (generated)",
+  "type": "object",
+  "required": ["source", "count", "counters"],
+  "additionalProperties": false,
+  "properties": {
+    "source": {
+      "description": "names-initializer: names and docs only, kind/scope/unit/domain null; stat-table: all columns.",
+      "enum": ["names-initializer", "stat-table"]
+    },
+    "count": {"type": "integer", "minimum": 1},
+    "counters": {"type": "array", "items": {"$ref": "#/definitions/counter"}}
+  },
+  "definitions": {
+    "counter": {
+      "type": "object",
+      "required": ["name", "guard", "kind", "scope", "unit", "domain", "doc"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {"type": "string", "pattern": "^[a-z0-9_]{1,31}$"},
+        "guard": {"type": "array", "items": {"type": "string"}},
+        "kind": {"enum": ["counter", "gauge", "threshold", null]},
+        "scope": {"enum": ["interface", "device", null]},
+        "unit": {"enum": ["frames", "MPDUs", "PPDUs", "events", "flag", "bytes", "transfers", null]},
+        "domain": {"enum": ["air", "usb", "host", "firmware", "policy", null]},
+        "doc": {"type": "string"}
+      }
+    }
+  }
+}

@@ -1,0 +1,55 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "rtl8814au/api/radiotap.schema.json",
+  "title": "api/radiotap.json: radiotap fields the driver writes on receive and reads on injection (generated)",
+  "type": "object",
+  "required": ["rx", "tx"],
+  "additionalProperties": false,
+  "properties": {
+    "rx": {
+      "type": "object",
+      "required": ["max_len", "chains", "bits", "fields", "flags"],
+      "additionalProperties": false,
+      "properties": {
+        "max_len": {"type": "integer", "minimum": 8},
+        "chains": {"type": "integer", "minimum": 1},
+        "bits": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0, "maximum": 31}},
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["field", "bit", "word", "when"],
+            "additionalProperties": false,
+            "properties": {
+              "field": {"type": "string", "pattern": "^[a-z_]+$"},
+              "bit": {"type": "integer", "minimum": 0, "maximum": 31},
+              "word": {"enum": ["common", "per_chain"]},
+              "when": {"type": "string", "description": "always, or the C condition the bit is set under"}
+            }
+          }
+        },
+        "flags": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["flag", "when"],
+            "additionalProperties": false,
+            "properties": {
+              "flag": {"type": "string", "pattern": "^[A-Z_]+$"},
+              "when": {"type": "string"}
+            }
+          }
+        }
+      }
+    },
+    "tx": {
+      "type": "object",
+      "required": ["fields", "bits"],
+      "additionalProperties": false,
+      "properties": {
+        "fields": {"type": "array", "items": {"type": "string", "pattern": "^[a-z_]+$"}},
+        "bits": {"type": "array", "items": {"type": "string", "pattern": "^[A-Z0-9_]+$"}}
+      }
+    }
+  }
+}

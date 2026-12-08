@@ -1,0 +1,11 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "rtl8814au/api/api.lock.schema.json",
+  "title": "api/api.lock: MAJOR.MINOR of the API (hand-edited: MINOR for additions, MAJOR for a removal, rename or changed meaning)",
+  "type": "object",
+  "required": ["api"],
+  "additionalProperties": false,
+  "properties": {
+    "api": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+$"}
+  }
+}

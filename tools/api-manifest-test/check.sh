@@ -8,6 +8,9 @@
 #   C1  tools/api-manifest/gen.py --check: every generated file equals what the
 #       source makes now; the generator's parameter count equals the one
 #       tools/param-docs-test counts from the same source
+#   C2  every file of api/ matches its schema in api/schema/ (a validator of the
+#       JSON Schema subset in use: tools/api-manifest/schema.py); a file without a
+#       schema, a schema without a file or an unchecked keyword fails
 #
 # Environment: ROOT (the tree, default ../..) and PYTHON, so that mutants.sh can
 # run it on scratch copies.
@@ -41,5 +44,6 @@ count() {
 
 rule C1 $GEN --check
 rule C1-count count
+rule C2 $PYTHON -B -I $here/../api-manifest/schema.py $ROOT
 [ "$fail" -eq 0 ] || { echo "api-manifest-test: FAILED"; exit 1; }
 echo "api-manifest-test: all rules pass"

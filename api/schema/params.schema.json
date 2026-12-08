@@ -1,0 +1,47 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "rtl8814au/api/params.schema.json",
+  "title": "api/params.json: the module parameters the driver source can build (generated)",
+  "type": "object",
+  "required": ["count", "params"],
+  "additionalProperties": false,
+  "properties": {
+    "count": {"type": "integer", "minimum": 1},
+    "params": {"type": "array", "items": {"$ref": "#/definitions/param"}}
+  },
+  "definitions": {
+    "guard": {
+      "description": "The #if conditions the item is compiled under, outermost first; [] = always.",
+      "type": "array",
+      "items": {"type": "string"}
+    },
+    "param": {
+      "type": "object",
+      "required": ["name", "type", "perm", "array", "file", "guard", "default", "build_option", "live",
+                   "read_after_load", "doc"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"},
+        "type": {"enum": ["int", "uint", "charp", "bool", "invbool", "short", "ushort", "long", "ulong", "byte",
+                          "hexint"]},
+        "perm": {"type": "string", "pattern": "^0[0-7]{3}$"},
+        "array": {
+          "anyOf": [
+            {"type": "null"},
+            {"type": "object", "required": ["count_var"], "additionalProperties": false,
+             "properties": {"count_var": {"type": ["string", "null"]}}}
+          ]
+        },
+        "file": {"type": "string", "pattern": "^[A-Za-z0-9_./-]+\\.[ch]$"},
+        "guard": {"$ref": "#/definitions/guard"},
+        "default": {"type": "string", "pattern": "^\\S+$",
+                    "description": "The default as 8814au.conf documents it, text."},
+        "build_option": {"type": ["string", "null"], "pattern": "^CONFIG_[A-Z0-9_]+$"},
+        "live": {"type": "boolean", "description": "8814au.conf marks it (live): a write after load takes effect."},
+        "read_after_load": {"type": "boolean",
+                            "description": "The variable is read outside loadparam() and its declarations."},
+        "doc": {"type": "string"}
+      }
+    }
+  }
+}
