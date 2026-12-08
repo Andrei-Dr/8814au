@@ -2024,14 +2024,11 @@ bip_verify:
 	 * fixed fields of its subtype: validate_recv_frame() checked those on
 	 * the encrypted length, the handlers read them from the decrypted one.
 	 */
-	if (precv_frame->u.hdr.len < pattrib->hdrlen + pattrib->iv_len + pattrib->icv_len
-		+ rtw_rx_mgmt_fixed_len(subtype)) {
+	if (!rtw_rx_mgmt_prot_body(precv_frame->u.hdr.len, pattrib->hdrlen, pattrib->iv_len, pattrib->icv_len,
+				   subtype, &data_len)) {
 		rtw_rx_drop(&adapter->recvpriv, RTW_RX_DROP_MGMT_SHORT);
 		goto fail;
 	}
-
-	/* actual management data frame body */
-	data_len = precv_frame->u.hdr.len - pattrib->hdrlen - pattrib->iv_len - pattrib->icv_len;
 
 #if DBG_VALIDATE_MGMT_DEC
 	/* dump the packet content before decrypt */

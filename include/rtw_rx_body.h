@@ -20,6 +20,7 @@
 #else
 #include "rxparse_host.h"
 #endif
+#include "rtw_rx_frame.h"	/* rtw_rx_mgmt_fixed_len() */
 
 /* --- EAPOL (parsing_eapol_packet()) --- */
 
@@ -160,6 +161,24 @@ static inline enum rtw_rx_llc rtw_rx_llc_kind(const u8 *frame, u32 len, u32 body
 	    || !memcmp(llc, bridge_tunnel, RTW_BODY_SNAP_LEN))
 		return RTW_RX_LLC_STRIP;
 	return RTW_RX_LLC_KEEP;
+}
+
+/* --- protected management frames (validate_mgmt_protect()) --- */
+
+/*
+ * The body of a protected management frame of len bytes of subtype stype
+ * (subtype bits in place), once its CCMP header (iv_len) and MIC (icv_len)
+ * are off: 0 when the frame does not hold them and the fixed fields of its
+ * subtype behind them, else 1 with *data_len set. The parser checked the
+ * fixed fields against the encrypted length; the handlers read them from
+ * the decrypted one.
+ */
+static inline int rtw_rx_mgmt_prot_body(u32 len, u32 hdrlen, u32 iv_len, u32 icv_len, u8 stype, u32 *data_len)
+{
+	if (len < hdrlen + iv_len + icv_len + rtw_rx_mgmt_fixed_len(stype))
+		return 0;
+	*data_len = len - hdrlen - iv_len - icv_len;
+	return 1;
 }
 
 #endif /* __RTW_RX_BODY_H__ */
