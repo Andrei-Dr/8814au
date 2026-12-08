@@ -32,9 +32,9 @@ SRCS := test_agg.c test_desc.c test_hdr.c test_c2h.c test_rtap.c test_ccmp.c tes
 HDRS := t.h rxparse_host.h $(PARSER_INC)/rtl8814a_rxparse.h $(PARSER_INC)/rtw_rx_frame.h $(PARSER_INC)/rtw_rx_radiotap.h $(PARSER_INC)/rtw_rx_pn.h $(PARSER_INC)/rtw_tx_key.h $(PARSER_INC)/rtw_rx_msdu.h $(PARSER_INC)/rtw_rx_ie.h $(PARSER_INC)/rtl8814a_recv.h $(PARSER_INC)/rtw_rx_agg.h $(PARSER_INC)/rtw_pppoe_tag.h $(PARSER_INC)/rtw_br_frame.h
 OUT ?= rxparse_test
 
-.PHONY: check pn-sites key-sites wiring mutants fuzz pcap corpus vectors clean
+.PHONY: check pn-sites key-sites mode-sites wiring mutants fuzz pcap corpus vectors clean
 
-check: pn-sites key-sites wiring $(OUT)
+check: pn-sites key-sites mode-sites wiring $(OUT)
 	./$(OUT) $(ITERS) $(SEED)
 
 # The four places that install a pairwise key from user space (cfg80211 and
@@ -56,6 +56,20 @@ pn-sites:
 # order on the guard and the number rule themselves.
 key-sites:
 	@awk -f key_sites.awk $(OSDEP)/ioctl_cfg80211.c $(OSDEP)/ioctl_linux.c
+
+# Leaving AP mode wipes the key table (stop_ap_mode()), and that has one
+# place: the command thread, through the AP stop command. A request of the
+# wireless extensions that changes the mode from its own context does not
+# take an AP out of AP mode: the set-BSSID request refuses for an AP before
+# the mode change it makes for the BSS it found, as the set-SSID request
+# always did. No host test compiles these handlers.
+mode-sites:
+	@awk '/^static int rtw_wx_set_wap\(/ { p = 1 } \
+	     p && /check_fwstate\(pmlmepriv, WIFI_AP_STATE\) == _TRUE/ { g = 1 } \
+	     p && /rtw_set_802_11_infrastructure_mode\(/ { if (g) ok = 1; else bad = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !(ok && !bad) }' $(OSDEP)/ioctl_linux.c || \
+		{ echo "FAIL mode-sites: rtw_wx_set_wap() changes the mode of an interface that is an AP"; exit 1; }
 
 # Helpers of the tested headers that the tests can only check alone: the
 # module must call them where it matters. validate_recv_ctrl_frame() looks the

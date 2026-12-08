@@ -1859,6 +1859,19 @@ static int rtw_wx_set_wap(struct net_device *dev,
 		goto cancel_ps_deny;
 	}
 
+	/*
+	 * An AP joins no BSS, as rtw_wx_set_essid() says too. The mode
+	 * change below, for the kind of network the BSSID was last seen as,
+	 * would otherwise take the interface out of AP mode from here: with
+	 * the scan queue's spinlock held, and with stop_ap_mode() wiping the
+	 * key table beside the command thread, which is the one place that
+	 * writes it (the AP stop command; rtw_wx_set_mode() goes through it).
+	 */
+	if (check_fwstate(pmlmepriv, WIFI_AP_STATE) == _TRUE) {
+		ret = -1;
+		goto cancel_ps_deny;
+	}
+
 	authmode = padapter->securitypriv.ndisauthtype;
 	_enter_critical_bh(&queue->lock, &irqL);
 	phead = get_list_head(queue);
