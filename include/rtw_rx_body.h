@@ -123,4 +123,43 @@ static inline int rtw_rx_tkip_mic_body(u32 len, u32 hdrlen, u32 iv_len, u32 icv_
 	return 1;
 }
 
+/* --- 802.11 to Ethernet (wlanhdr_to_ethhdr()) --- */
+
+#define RTW_BODY_SNAP_LEN	6	/* LLC (3 bytes) and SNAP OUI (3 bytes) */
+#define RTW_BODY_ETH_P_AARP	0x80f3
+#define RTW_BODY_ETH_P_IPX	0x8137
+
+enum rtw_rx_llc {
+	RTW_RX_LLC_SHORT = -1,	/* no room for an LLC/SNAP header and an EtherType */
+	RTW_RX_LLC_KEEP = 0,	/* not translated: the whole body follows an 802.3 length */
+	RTW_RX_LLC_STRIP = 1,	/* RFC 1042 or bridge tunnel: replaced by an Ethernet header */
+};
+
+/*
+ * How the MSDU at body_off of a data frame of len bytes (behind the
+ * header, IV and mesh control; the ICV already off) becomes an Ethernet
+ * frame. Its first 8 bytes are read, an LLC/SNAP header and an EtherType,
+ * as mac80211 asks for them too: a shorter body is RTW_RX_LLC_SHORT and
+ * nothing of it is read. RFC 1042 encapsulation is stripped except for
+ * IPX and AppleTalk ARP (which bridge tunnel encapsulation carries, also
+ * stripped), as in IEEE 802.1H.
+ */
+static inline enum rtw_rx_llc rtw_rx_llc_kind(const u8 *frame, u32 len, u32 body_off)
+{
+	static const u8 rfc1042[RTW_BODY_SNAP_LEN] = { 0xaa, 0xaa, 0x03, 0x00, 0x00, 0x00 };
+	static const u8 bridge_tunnel[RTW_BODY_SNAP_LEN] = { 0xaa, 0xaa, 0x03, 0x00, 0x00, 0xf8 };
+	const u8 *llc;
+	u16 type;
+
+	if (len < body_off + RTW_BODY_SNAP_LEN + 2)
+		return RTW_RX_LLC_SHORT;
+
+	llc = frame + body_off;
+	type = ((u16)llc[RTW_BODY_SNAP_LEN] << 8) | llc[RTW_BODY_SNAP_LEN + 1];
+	if ((!memcmp(llc, rfc1042, RTW_BODY_SNAP_LEN) && type != RTW_BODY_ETH_P_IPX && type != RTW_BODY_ETH_P_AARP)
+	    || !memcmp(llc, bridge_tunnel, RTW_BODY_SNAP_LEN))
+		return RTW_RX_LLC_STRIP;
+	return RTW_RX_LLC_KEEP;
+}
+
 #endif /* __RTW_RX_BODY_H__ */

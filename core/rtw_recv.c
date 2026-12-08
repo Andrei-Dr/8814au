@@ -2595,8 +2595,7 @@ sint wlanhdr_to_ethhdr(union recv_frame *precvframe)
 	sint	rmv_len;
 	u16	eth_type, len;
 	u8	bsnaphdr;
-	u8	*psnap_type;
-	struct ieee80211_snap_hdr	*psnap;
+	enum rtw_rx_llc llc;
 
 	sint ret = _SUCCESS;
 	_adapter			*adapter = precvframe->u.hdr.adapter;
@@ -2609,32 +2608,28 @@ sint wlanhdr_to_ethhdr(union recv_frame *precvframe)
 	if (pattrib->encrypt)
 		recvframe_pull_tail(precvframe, pattrib->icv_len);
 
+	/* rtw_rx_llc_kind() reads the LLC/SNAP header by these */
+	BUILD_BUG_ON(SNAP_SIZE != RTW_BODY_SNAP_LEN);
+	BUILD_BUG_ON(ETH_P_IPX != RTW_BODY_ETH_P_IPX || ETH_P_AARP != RTW_BODY_ETH_P_AARP);
+
 	/*
 	 * The body must hold an LLC/SNAP header and an EtherType (8 bytes,
 	 * the minimum mac80211 asks for too): they are read below, and less
 	 * would become an Ethernet frame without a payload.
 	 */
-	if (precvframe->u.hdr.len < pattrib->hdrlen + pattrib->iv_len
-		+ RATTRIB_GET_MCTRL_LEN(pattrib) + SNAP_SIZE + 2) {
+	llc = rtw_rx_llc_kind(ptr, precvframe->u.hdr.len,
+			      pattrib->hdrlen + pattrib->iv_len + RATTRIB_GET_MCTRL_LEN(pattrib));
+	if (llc == RTW_RX_LLC_SHORT) {
 		rtw_rx_drop(&adapter->recvpriv, RTW_RX_DROP_DATA_SHORT);
 		return _FAIL;
 	}
 
-	psnap = (struct ieee80211_snap_hdr *)(ptr + pattrib->hdrlen + pattrib->iv_len + RATTRIB_GET_MCTRL_LEN(pattrib));
-	psnap_type = ptr + pattrib->hdrlen + pattrib->iv_len + RATTRIB_GET_MCTRL_LEN(pattrib) + SNAP_SIZE;
-	/* convert hdr + possible LLC headers into Ethernet header */
-	/* eth_type = (psnap_type[0] << 8) | psnap_type[1]; */
-	if ((_rtw_memcmp(psnap, rtw_rfc1042_header, SNAP_SIZE) &&
-	     RTW_GET_BE16(psnap_type) != ETH_P_IPX &&
-	     RTW_GET_BE16(psnap_type) != ETH_P_AARP) ||
-	    /* eth_type != ETH_P_AARP && eth_type != ETH_P_IPX) || */
-	    _rtw_memcmp(psnap, rtw_bridge_tunnel_header, SNAP_SIZE)) {
-		/* remove RFC1042 or Bridge-Tunnel encapsulation and replace EtherType */
-		bsnaphdr = _TRUE;
-	} else {
-		/* Leave Ethernet header part of hdr and full payload */
-		bsnaphdr = _FALSE;
-	}
+	/*
+	 * Convert the header and an RFC 1042 or bridge tunnel LLC/SNAP header
+	 * into an Ethernet header that keeps the EtherType; any other body is
+	 * kept whole behind an Ethernet header with its length.
+	 */
+	bsnaphdr = llc == RTW_RX_LLC_STRIP;
 
 	rmv_len = pattrib->hdrlen + pattrib->iv_len + RATTRIB_GET_MCTRL_LEN(pattrib) + (bsnaphdr ? SNAP_SIZE : 0);
 	len = precvframe->u.hdr.len - rmv_len;
