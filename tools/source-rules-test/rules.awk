@@ -19,6 +19,8 @@
 #   order <ERE> => <ERE>        the first line matching the left one comes
 #                               before the first line matching the right one,
 #                               and both are there
+#   near <n> <ERE> => <ERE>     some line matching the left one has a line
+#                               matching the right one within n lines after it
 #
 # A function or file that is not found fails its rule: a rule cannot pass
 # because what it names was renamed.
@@ -151,6 +153,24 @@ op == "order" {
 	b = first(p[2])
 	if (ntext && (!a || !b || a >= b))
 		bad(where ": /" p[1] "/ " (a ? "at line " a : "missing") " is not before /" p[2] "/ " (b ? "at line " b : "missing"))
+	next
+}
+
+op == "near" {
+	n = $2
+	re = arg
+	sub(/^[0-9]+[ \t]+/, "", re)
+	split(re, p, /[ \t]+=>[ \t]+/)
+	ok = 0
+	for (i = 1; i <= ntext && !ok; i++)
+		if (text[i] ~ p[1])
+			for (j = i + 1; j <= i + n && j <= ntext; j++)
+				if (text[j] ~ p[2]) {
+					ok = 1
+					break
+				}
+	if (ntext && !ok)
+		bad(where ": no line matching /" p[2] "/ within " n " lines after one matching /" p[1] "/")
 	next
 }
 

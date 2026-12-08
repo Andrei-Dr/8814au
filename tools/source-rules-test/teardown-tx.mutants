@@ -1,0 +1,49 @@
+# transmit path and teardown
+
+mutant xmit tasklet not waited out before the bulk-out transfers are killed
+file hal/rtl8814a/usb/rtl8814au_xmit.c
+perl s/(void\trtl8814au_free_xmit_priv\(_adapter \*padapter\)\n\{\n#ifdef PLATFORM_LINUX\n\tstruct xmit_priv\t\*pxmitpriv = &padapter->xmitpriv;\n\n)\ttasklet_kill\(&pxmitpriv->xmit_tasklet\);\n/$1/
+
+mutant xmit tasklet left pending behind the killed transfers
+file hal/rtl8814a/usb/rtl8814au_xmit.c
+perl s/(\tusb_write_port_kill\(padapter, true\);\n)\ttasklet_kill\(&pxmitpriv->xmit_tasklet\);\n/$1/
+
+mutant bulk-out transfers left running at the free
+file hal/rtl8814a/usb/rtl8814au_xmit.c
+perl s/\tusb_write_port_kill\(padapter, true\);\n//
+
+mutant xmit state freed before the bus side stops
+file core/rtw_xmit.c
+perl s/(\trtw_hal_free_xmit_priv\(padapter\);\n\n)(\trtw_mfree_xmit_priv_lock\(pxmitpriv\);\n)/$2$1/
+
+mutant reorder timers left running at the station pool free
+file core/rtw_sta_mgt.c
+perl s/\t\tfor \(tid = 0; tid < TID_NUM; tid\+\+\)\n\t\t\t_shutdown_timer\(&psta->recvreorder_ctrl\[tid\]\.reordering_ctrl_timer\);\n//
+
+mutant station timers stopped under the station hash lock
+file core/rtw_sta_mgt.c
+perl s/(void rtw_stainfo_shutdown_all\(struct sta_priv \*pstapriv\)\n\{\n)/$1\t_irqL irqL;\n\n\t_enter_critical_bh(\&pstapriv->sta_hash_lock, \&irqL);\n/
+
+mutant station pool locks freed before the stations stop
+file core/rtw_sta_mgt.c
+perl s/(\t\trtw_stainfo_shutdown_all\(pstapriv\);\n\n)(\t\trtw_mfree_sta_priv_lock\(pstapriv\);\n)/$2$1/
+
+mutant frame that needs a second fragment built into fragments
+file core/rtw_xmit.c
+perl s/(\t\t \*\/\n)\t\tres = _FAIL;\n\t\tgoto exit;\n(\t\}\n\n\tif \(xmitframe_addmic)/$1$2/
+
+mutant fragmented frame handed to one USB transfer
+file hal/rtl8814a/usb/rtl8814au_xmit.c
+perl s/if \(pattrib->nr_frags != 1\) \{\n\t\trtw_warn_on\(1\);/if (0) {\n\t\trtw_warn_on(1);/
+
+mutant monitor vif injection sent around the bounded entry
+file os_dep/linux/ioctl_cfg80211.c
+perl s/\treturn rtw_monitor_xmit_entry\(skb, ndev\);\n\}/\treturn rtw_xmit_entry(skb, ndev);\n}/
+
+mutant wiphy kept in its first network namespace
+file os_dep/linux/ioctl_cfg80211.c
+perl s/\twiphy->flags \|= WIPHY_FLAG_NETNS_OK;\n//
+
+mutant TSSI trim table sized for fewer groups
+file hal/phydm/halrf/halrf_kfree.h
+perl s/s8 tssi_trim\[TSSI_TRIM_GROUP_NUM\]\[MAX_RF_PATH\];/s8 tssi_trim[8][MAX_RF_PATH];/
