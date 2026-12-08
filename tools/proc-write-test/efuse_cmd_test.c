@@ -70,6 +70,25 @@ static void one(unsigned int length)
 	free(extra);
 }
 
+/* the most bytes a read command prints, n characters each, fill the block and no more */
+static void reply(unsigned int n, const char *fmt)
+{
+	char *extra = malloc(IW_PRIV_SIZE_MASK);
+	char *p = extra;
+	unsigned int i;
+
+	if (RTW_EFUSE_REPLY_BYTES(n) * n + 1 > IW_PRIV_SIZE_MASK
+	    || (RTW_EFUSE_REPLY_BYTES(n) + 1) * n + 1 <= IW_PRIV_SIZE_MASK)
+		fail(n, "the count of bytes a reply holds is not the most that fit");
+	*p = 0;
+	for (i = 0; i < RTW_EFUSE_REPLY_BYTES(n); i++)
+		p += snprintf(p, (size_t)(IW_PRIV_SIZE_MASK - (p - extra)), fmt, 0xa5);
+	if (strlen(extra) != RTW_EFUSE_REPLY_BYTES(n) * n)
+		fail(n, "a byte is not printed in the characters the bound counts");
+	checks++;
+	free(extra);
+}
+
 int main(void)
 {
 	static const unsigned int lengths[] = {
@@ -95,6 +114,10 @@ int main(void)
 	cfu_fail = false;
 	checks += 2;
 	free(extra);
+
+	/* the formats of the read commands */
+	reply(5, "0x%02X ");
+	reply(6, " 0x%02X ");
 
 	printf("efuse-cmd-test: %d checks, 0 failures\n", checks);
 	return 0;

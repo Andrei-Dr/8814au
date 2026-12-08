@@ -8556,6 +8556,12 @@ _clear_path:
  */
 #define RTW_EFUSE_EXTRA_SIZE	IW_PRIV_SIZE_MASK
 
+/*
+ * How many bytes a reply that prints each of them in n characters can show:
+ * the reply is written into the same block, with a terminator.
+ */
+#define RTW_EFUSE_REPLY_BYTES(n)	((RTW_EFUSE_EXTRA_SIZE - 1) / (n))
+
 static int rtw_efuse_cmd_from_user(char *extra, const struct iw_point *wrqu)
 {
 	if (wrqu->length >= RTW_EFUSE_EXTRA_SIZE)
@@ -8747,6 +8753,11 @@ static int rtw_mp_efuse_get(struct net_device *dev,
 		if ((addr + cnts) > max_available_len) {
 			RTW_INFO("%s: addr(0x%X)+cnts(%d) parameter error!\n", __FUNCTION__, addr, cnts);
 			err = -EINVAL;
+			goto exit;
+		}
+		/* "0xNN " for each byte */
+		if (cnts > RTW_EFUSE_REPLY_BYTES(5)) {
+			err = -E2BIG;
 			goto exit;
 		}
 
@@ -9065,6 +9076,11 @@ static int rtw_mp_efuse_get(struct net_device *dev,
 			goto exit;
 		}
 #endif
+		/* " 0xNN " for each byte, read into data */
+		if (cnts > RTW_EFUSE_REPLY_BYTES(6) || addr + cnts > EFUSE_BT_MAX_MAP_LEN) {
+			err = -E2BIG;
+			goto exit;
+		}
 		if (rtw_BT_efuse_map_read(padapter, addr, cnts, data) == _FAIL) {
 			RTW_INFO("%s: rtw_BT_efuse_map_read error!!\n", __FUNCTION__);
 			err = -EFAULT;
@@ -9172,6 +9188,12 @@ static int rtw_mp_efuse_get(struct net_device *dev,
 		}
 		RTW_INFO("%s: cnts=%d\n", __FUNCTION__, cnts);
 
+		/* "0xNN " for each byte, all of them inside the map */
+		if (cnts > RTW_EFUSE_REPLY_BYTES(5) || addr + cnts > sizeof(pEfuseHal->fakeEfuseModifiedMap)) {
+			err = -EINVAL;
+			goto exit;
+		}
+
 		/*		RTW_INFO("%s: data={", __FUNCTION__); */
 		*extra = 0;
 		pextra = extra;
@@ -9196,6 +9218,12 @@ static int rtw_mp_efuse_get(struct net_device *dev,
 			goto exit;
 		}
 		RTW_INFO("%s: cnts=%d\n", __FUNCTION__, cnts);
+
+		/* "0xNN " for each byte, all of them inside the map */
+		if (cnts > RTW_EFUSE_REPLY_BYTES(5) || addr + cnts > sizeof(pEfuseHal->fakeBTEfuseModifiedMap)) {
+			err = -EINVAL;
+			goto exit;
+		}
 
 		/*		RTW_INFO("%s: data={", __FUNCTION__); */
 		*extra = 0;

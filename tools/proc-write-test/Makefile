@@ -24,7 +24,10 @@
 #                       block of the efuse private ioctls, a heap block of
 #                       its exact size; the two efuse handlers have no copy
 #                       from user space left outside it, and the ioctls they
-#                       are called through declare a reply of that size
+#                       are called through declare a reply of that size;
+#                       the most bytes a read command prints fill the block
+#                       and no more, and each of the four read commands that
+#                       print a caller's count of bytes has that bound
 #
 CC ?= cc
 INC ?= ../../include
@@ -70,13 +73,15 @@ $(EFUSE): efuse_cmd_test.c efuse_cmd_extract.h shim.h $(INC)/rtw_proc_write.h
 # they are called through (SIOCIWFIRSTPRIV + 0x0F, and + 0x1B outside MP
 # builds) must declare the reply size the bound is.
 efuse_cmd_extract.h: $(OSDEP)/ioctl_linux.c
-	awk '/^#define RTW_EFUSE_EXTRA_SIZE/ { print } /^static int rtw_efuse_cmd_from_user\(/ { p = 1 } p { print } p && /^}/ { p = 0 }' $< > $@
+	awk '/^#define RTW_EFUSE_(EXTRA_SIZE|REPLY_BYTES)/ { print } /^static int rtw_efuse_cmd_from_user\(/ { p = 1 } p { print } p && /^}/ { p = 0 }' $< > $@
 	@grep -q '^#define RTW_EFUSE_EXTRA_SIZE[[:space:]]*IW_PRIV_SIZE_MASK$$' $@ && grep -q '^static int rtw_efuse_cmd_from_user(' $@ && grep -q '^}' $@ || \
 		{ echo "efuse_cmd_extract.h: the copy not found in $<"; rm -f $@; exit 1; }
 	@if grep -n 'copy_from_user(extra' $<; then \
 		echo "efuse_cmd_extract.h: a copy into the reply block outside rtw_efuse_cmd_from_user()"; rm -f $@; exit 1; fi
 	@n=$$(grep -c 'rtw_efuse_cmd_from_user(extra, wrqu)' $<); [ "$$n" = 2 ] || \
 		{ echo "efuse_cmd_extract.h: $$n efuse handlers copy through rtw_efuse_cmd_from_user(), not 2"; rm -f $@; exit 1; }
+	@n=$$(grep -c 'if (cnts > RTW_EFUSE_REPLY_BYTES(' $<); [ "$$n" = 4 ] || \
+		{ echo "efuse_cmd_extract.h: $$n of the 4 efuse read commands that print a caller's count of bytes bound it by the reply block"; rm -f $@; exit 1; }
 	@grep -q '{ SIOCIWFIRSTPRIV + 0x0F, IW_PRIV_TYPE_CHAR | 1024, IW_PRIV_TYPE_CHAR | IW_PRIV_SIZE_MASK , ""}' $< && \
 	grep -q '{SIOCIWFIRSTPRIV + 0x1B, IW_PRIV_TYPE_CHAR | 128, IW_PRIV_TYPE_CHAR | IW_PRIV_SIZE_MASK, "efuse_get"}' $< || \
 		{ echo "efuse_cmd_extract.h: the reply size of the efuse ioctls in $< is not IW_PRIV_SIZE_MASK"; rm -f $@; exit 1; }
