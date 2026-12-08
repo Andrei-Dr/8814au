@@ -225,19 +225,49 @@ static inline void rtl8814a_rx_physt_count(struct rtl8814a_rx_physt_stat *st,
  * A result that says the 24 bytes read were not an RX descriptor of this
  * parser's format: its lengths do not fit the transfer, or it has a field
  * value no descriptor carries. For the first packet of a transfer that
- * means the transfer does not start with a packet. The one known cause is a
- * transfer the chip made longer than the RX buffer: the host fills the
- * buffer, reports no error, and delivers the rest as the next transfer,
- * which then starts in the middle of a packet.
+ * means the transfer does not start with a packet.
  *
  * It is a sign, not a test: the middle of a packet can hold bytes that pass
- * for a descriptor.
+ * for a descriptor. The one cause that is known beforehand is therefore not
+ * left to it (rtl8814a_rx_xfer_goes_on()).
  */
 static inline int rtl8814a_rx_res_not_desc(enum rtl8814a_rx_res res)
 {
 	return res == RTL8814A_RX_BAD_CHAIN || res == RTL8814A_RX_BAD_DRVINFO ||
 		res == RTL8814A_RX_BAD_LEN || res == RTL8814A_RX_BAD_RATE ||
 		res == RTL8814A_RX_BAD_PHYST;
+}
+
+/*
+ * rtl8814a_rx_xfer_goes_on - does this bulk-in transfer go on from the one before?
+ * @prev_full: the pipe's state: the transfer before filled its buffer; zero
+ *	before the first transfer
+ * @len: bytes this transfer delivered
+ * @buf_len: bytes its buffer holds, a multiple of the bus packet size
+ *
+ * A transfer the chip makes longer than the RX buffer fills the buffer, the
+ * host reports no error, and the rest comes as the next transfer of the
+ * pipe. That one starts in the middle of a packet, and nothing in it says
+ * where the next packet begins: its bytes are the payload of a frame, which
+ * its sender chose. It is not walked. Neither is a transfer of which only
+ * "full" is known: one that fits the buffer exactly is ended by a transfer
+ * of no bytes, which is the one skipped then; where the chip sends none, the
+ * transfer skipped is a whole one, and its frames are lost rather than
+ * guessed at. A transfer of frames no longer than RTL8814A_RX_MAX_PKT_LEN
+ * ends short of the buffer (rtw_rx_agg.h), so none of this costs a frame of
+ * a sender that keeps to the standard.
+ *
+ * To be called for every transfer that completes without an error, in the
+ * order of completion, whatever is done with it afterwards. A transfer that
+ * completes with an error leaves the state alone: what follows it may still
+ * be the rest.
+ */
+static inline int rtl8814a_rx_xfer_goes_on(u8 *prev_full, u32 len, u32 buf_len)
+{
+	int goes_on = *prev_full;
+
+	*prev_full = len >= buf_len;
+	return goes_on;
 }
 
 /*

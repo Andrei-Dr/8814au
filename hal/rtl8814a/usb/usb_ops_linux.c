@@ -199,8 +199,9 @@ int recvbuf2recvframe(PADAPTER padapter, void *ptr)
 
 	while ((res = rtl8814a_rx_agg_next(&agg, &pkt)) != RTL8814A_RX_END) {
 		/*
-		 * A transfer that does not start with a packet (it goes on
-		 * from one that filled its buffer, rx_urb_buf_full). Its
+		 * A transfer that does not start with a packet. One that goes
+		 * on from a transfer that filled its buffer never gets here
+		 * (rx_urb_after_full), so this is a cause not known yet. Its
 		 * packets are still counted by their reasons below.
 		 */
 		if (head && rtl8814a_rx_res_not_desc(res))

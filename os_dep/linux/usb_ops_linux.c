@@ -830,10 +830,16 @@ void usb_read_port_complete(struct urb *purb, struct pt_regs *regs)
 	}
 
 	if (purb->status == 0) {
+		int goes_on = rtl8814a_rx_xfer_goes_on(&precvpriv->rx_urb_prev_full, purb->actual_length,
+						       purb->transfer_buffer_length);
 
 		if ((purb->actual_length > MAX_RECVBUF_SZ) || (purb->actual_length < RXDESC_SIZE)) {
 			RTW_INFO("%s()-%d: urb->actual_length:%u, MAX_RECVBUF_SZ:%u, RXDESC_SIZE:%u\n"
 				, __FUNCTION__, __LINE__, purb->actual_length, MAX_RECVBUF_SZ, RXDESC_SIZE);
+			rtw_read_port(padapter, precvpriv->ff_hwaddr, 0, (unsigned char *)precvbuf);
+		} else if (goes_on) {
+			/* the rest of a transfer that was longer than the buffer: not walked */
+			rtw_reset_continual_io_error(adapter_to_dvobj(padapter));
 			rtw_read_port(padapter, precvpriv->ff_hwaddr, 0, (unsigned char *)precvbuf);
 		} else {
 			rtw_reset_continual_io_error(adapter_to_dvobj(padapter));
@@ -1574,6 +1580,12 @@ void usb_read_port_complete(struct urb *purb, struct pt_regs *regs)
 	}
 
 	if (purb->status == 0) {
+		/* the rest of a transfer that was longer than the buffer: not walked */
+		int goes_on = rtl8814a_rx_xfer_goes_on(&precvpriv->rx_urb_prev_full, purb->actual_length,
+						       purb->transfer_buffer_length);
+
+		if (goes_on)
+			ATOMIC_INC(&precvpriv->rx_urb_stats.after_full);
 
 		if ((purb->actual_length > MAX_RECVBUF_SZ) || (purb->actual_length < RXDESC_SIZE)) {
 			RTW_INFO("%s()-%d: urb->actual_length:%u, MAX_RECVBUF_SZ:%u, RXDESC_SIZE:%u\n"
@@ -1600,8 +1612,8 @@ void usb_read_port_complete(struct urb *purb, struct pt_regs *regs)
 			 * aggregation threshold leaves room for one more packet).
 			 * One that fills it was longer: the host reports no
 			 * overflow when the buffer is a multiple of the packet
-			 * size, the rest comes as the next transfer and the walk
-			 * starts that one in the middle of a packet.
+			 * size, and the rest comes as the next transfer, which
+			 * starts in the middle of a packet (goes_on).
 			 */
 			if (purb->actual_length == purb->transfer_buffer_length)
 				ATOMIC_INC(&precvpriv->rx_urb_stats.buf_full);
@@ -1609,7 +1621,10 @@ void usb_read_port_complete(struct urb *purb, struct pt_regs *regs)
 			usb_rx_agg_account(precvpriv, purb->actual_length);
 #endif
 
-			if (qlen >= RTW_RX_SKBQ_MAX) {
+			if (goes_on) {
+				/* resubmitted with the same buffer, like an aggregate the queue has no room for */
+				usb_rx_urb_log(padapter, "transfer behind a full one, not walked", purb->actual_length);
+			} else if (qlen >= RTW_RX_SKBQ_MAX) {
 				/*
 				 * The RX walk lags this far behind: drop the aggregate and
 				 * resubmit with the same buffer, so the queue cannot pin an

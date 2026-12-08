@@ -343,6 +343,21 @@ static void walk_truncated(const struct aggbuf *a)
 			walk(a->b, n, &cfgs[i], NULL, a);
 }
 
+/*
+ * One completed bulk-in transfer, as the completion handler treats it: the
+ * rule decides whether it is walked at all. Returns 1 when it was.
+ */
+static int pipe_xfer(u8 *prev_full, const u8 *src, size_t len, size_t bufsz, struct walk_stats *st,
+	const struct aggbuf *spec)
+{
+	if (rtl8814a_rx_xfer_goes_on(prev_full, (u32)len, (u32)bufsz))
+		return 0;
+	/* shorter than a descriptor: the handler counts it and walks nothing */
+	if (len >= RTL8814A_RXD_SIZE)
+		walk(src, len, &cfgs[0], st, spec);
+	return 1;
+}
+
 /* ---- deterministic cases ---- */
 
 static const struct pktspec good = { .pkt_len = 60, .drvinfo = 4, .physt = 1, .rate = 0x0b };
@@ -572,6 +587,69 @@ static void test_boundaries(void)
 			t_exact_free(rest, a.len - bufsz);
 			free(in.b);
 			free(in.meta);
+		}
+
+		/*
+		 * So the transfer that completes behind a full one is not
+		 * walked: neither the rest of the cut packet nor a packet a
+		 * sender put inside it is handed on. The transfer after it
+		 * starts with a packet again.
+		 */
+		{
+			struct walk_stats s3 = { { 0 } };
+			struct aggbuf nx = { 0 };
+			u8 prev_full = 0;
+
+			agg_add(&nx, &good);
+			agg_add(&nx, &good);
+			CHECK(pipe_xfer(&prev_full, a.b, bufsz, bufsz, &s3, NULL), "full transfer: not walked");
+			CHECK(!pipe_xfer(&prev_full, a.b + bufsz, a.len - bufsz, bufsz, &s3, NULL),
+				"rest of a full transfer: walked");
+			CHECK(s3.frames == whole && s3.c2h == 0 && s3.n[RTL8814A_RX_BAD_CHAIN] == 1,
+				"full transfer and its rest: %lu of %lu frames, %lu reports, %lu chain breaks",
+				s3.frames, whole, s3.c2h, s3.n[RTL8814A_RX_BAD_CHAIN]);
+			CHECK(pipe_xfer(&prev_full, nx.b, nx.len, bufsz, &s3, &nx), "transfer behind the rest: not walked");
+			CHECK(s3.frames == whole + 2, "transfer behind the rest: %lu frames, want %lu", s3.frames, whole + 2);
+			free(nx.b);
+			free(nx.meta);
+		}
+		a.len = 0;
+	}
+
+	/*
+	 * Which transfers of a pipe are walked: all but the ones that complete
+	 * behind a full one. A full one behind a full one goes on in the next
+	 * as well; one of no bytes ends a transfer that was exactly as long as
+	 * the buffer, and is the rest that is skipped.
+	 */
+	{
+		static const struct {
+			size_t bufsz;
+			size_t len[5];
+			u8 walked[5];
+			unsigned int n;
+		} seq[] = {
+			{ 61440, { 100, 200, 300 }, { 1, 1, 1 }, 3 },
+			{ 61440, { 61440, 72, 300 }, { 1, 0, 1 }, 3 },
+			{ 61440, { 61440, 0, 300, 61440, 8 }, { 1, 0, 1, 1, 0 }, 5 },
+			{ 61440, { 61440, 61440, 61440, 16, 40 }, { 1, 0, 0, 0, 1 }, 5 },
+			{ 61440, { 61439, 300, 61432, 40 }, { 1, 1, 1, 1 }, 4 },
+			{ 40960, { 40960, 300, 40952, 40 }, { 1, 0, 1, 1 }, 4 },
+			{ 40960, { 300, 40960, 40960, 40 }, { 1, 1, 0, 0 }, 4 },
+		};
+		struct pktspec p = { .pkt_len = 14, .rate = 4 };
+		size_t n;
+
+		/* any bytes do: only the lengths decide */
+		while (a.len < 61440)
+			agg_add(&a, &p);
+		for (n = 0; n < ARRAY_SIZE(seq); n++) {
+			u8 prev_full = 0;
+
+			for (i = 0; i < seq[n].n; i++)
+				CHECK(pipe_xfer(&prev_full, a.b, seq[n].len[i], seq[n].bufsz, NULL, NULL)
+					== seq[n].walked[i], "pipe %zu, transfer %u of %zu bytes: want walked %d",
+					n, i, seq[n].len[i], seq[n].walked[i]);
 		}
 		a.len = 0;
 	}

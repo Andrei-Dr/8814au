@@ -394,6 +394,7 @@ struct rtw_rx_agg {
 	X(err_backoff)		/* error past the budget: slot parked with backoff */ \
 	X(bad_len)		/* completed with an impossible length */ \
 	X(buf_full)		/* completed with the buffer full: a longer transfer goes on in the next one */ \
+	X(after_full)		/* completed behind a full one: starts in the middle of a packet, not walked */ \
 	X(bad_head)		/* walked, and the first RX descriptor is none: not the start of a packet */ \
 	X(halt)			/* -EPIPE: endpoint stalled, halt cleared */ \
 	X(halt_clear_err)	/* usb_clear_halt failed */ \
@@ -572,6 +573,14 @@ struct recv_priv {
 	_sema allrxreturnevt;
 	uint	ff_hwaddr;
 	ATOMIC_T	rx_pending_cnt;
+	/*
+	 * The bulk-in transfer that completed last filled its buffer
+	 * (rtl8814a_rx_xfer_goes_on()). Only the completion handler writes
+	 * it, and completions of one pipe do not overlap. A stop of the pipe
+	 * leaves it alone: what the chip had left to send may come first
+	 * when the pipe starts again.
+	 */
+	u8	rx_urb_prev_full;
 #ifdef CONFIG_RTW_RX_URB_RECOVERY
 	struct rtw_rx_urb_stats rx_urb_stats;
 	/* resubmits slots parked on recv_buf_pending_queue (usb_ops_linux.c) */

@@ -78,6 +78,14 @@ mutant "corrupt firmware reports handed on" $P \
 	's/if \(!agg->pass_errors \|\| pkt->is_c2h \|\| pkt_len < min_len\)/if (!agg->pass_errors || pkt_len < min_len)/'
 mutant "runt not dropped" $P \
 	's/if \(pkt_len < min_len\)\n\t\t\treturn RTL8814A_RX_RUNT;\n//'
+mutant "transfer behind a full one walked" $P \
+	's/\tint goes_on = \*prev_full;\n/\tint goes_on = 0;\n/'
+mutant "full transfer not noted" $P \
+	's/\*prev_full = len >= buf_len;/*prev_full = 0;/'
+mutant "transfer behind a short one skipped" $P \
+	's/\*prev_full = len >= buf_len;/*prev_full = 1;/'
+mutant "transfer one byte short of the buffer taken for full" $P \
+	's/\*prev_full = len >= buf_len;/*prev_full = len + 1 >= buf_len;/'
 mutant "runt minimum ignores the FCS" $P \
 	's/min_len = RTL8814A_RX_MIN_FRAME_LEN \+ agg->fcs_len;/min_len = RTL8814A_RX_MIN_FRAME_LEN;/'
 mutant "runt minimum assumes an FCS" $P \

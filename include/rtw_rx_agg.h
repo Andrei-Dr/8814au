@@ -77,9 +77,10 @@ enum rtw_rx_agg_state {
  * closes a transfer once it has reached the threshold, so the packet that
  * takes it there comes on top. A transfer longer than the buffer is not an
  * error to the host. The buffer fills, the rest arrives as the next
- * transfer, and the RX walk would start that one in the middle of a packet.
- * So a buffer too small for the tier's threshold gets the pages it has room
- * for, and one with room for none gets no aggregation.
+ * transfer, which starts in the middle of a packet and is dropped whole
+ * (rtl8814a_rx_xfer_goes_on()). So a buffer too small for the tier's
+ * threshold gets the pages it has room for, and one with room for none gets
+ * no aggregation.
  */
 static inline u16 rtw_rx_agg_reg_fixed(int usb3, u32 bufsz)
 {

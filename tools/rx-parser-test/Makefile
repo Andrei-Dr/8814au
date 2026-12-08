@@ -65,6 +65,11 @@ key-sites:
 # pairwise key is replaced, and tells a replacement by the key state as it is
 # before the hand-over changes it: fragments of two keys are never joined.
 wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c br_sites.awk
+	@n=$$(grep -c 'goes_on = rtl8814a_rx_xfer_goes_on(&precvpriv->rx_urb_prev_full, purb->actual_length,' $(OSDEP)/usb_ops_linux.c); \
+	 c=$$(grep -c '^void usb_read_port_complete(struct urb \*purb, struct pt_regs \*regs)$$' $(OSDEP)/usb_ops_linux.c); \
+	 w=$$(grep -c 'if (goes_on) {$$' $(OSDEP)/usb_ops_linux.c); \
+	 [ "$$c" = 2 ] && [ "$$n" = 2 ] && [ "$$w" = 2 ] || \
+		{ echo "wiring: $$n of $$c bulk-in completion handlers apply rtl8814a_rx_xfer_goes_on() to every transfer, $$w leave the one it names unwalked"; exit 1; }
 	@awk -v want=3 -f br_sites.awk $(CORE)/rtw_br_ext.c
 	@grep -q 'rtw_dhcp_request_udp_off((unsigned char \*)iph, skb_headlen(skb) - ETH_HLEN)' $(CORE)/rtw_br_ext.c && \
 	 ! grep -q 'iph->ihl' $(CORE)/rtw_br_ext.c || \
