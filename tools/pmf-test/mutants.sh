@@ -16,7 +16,7 @@ tmp=mutant.tmp
 fail=0 total=0
 
 scratch() {
-	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtw_pmf.h "$core"/rtw_recv.c "$core"/rtw_mlme_ext.c "$tmp"/ || exit 2
+	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtw_pmf.h "$core"/rtw_recv.c "$core"/rtw_mlme_ext.c "$core"/rtw_mlme.c "$tmp"/ || exit 2
 }
 # a removed rule may leave a variable unused: warnings are not the point here
 passes() {
@@ -143,6 +143,9 @@ mutant "site: a second between the requests" $M \
 	's/(rtw_sta_set_timer\(padapter, psta, pwlanhdr->addr1,\n[^\n]*)RTW_SA_QUERY_RETRY_MS\);/${1}1000);/'
 mutant "site: a request that could not be sent ends the procedure without a timeout" $M \
 	's/\t\tif \(missed\)\n\t\t\trtw_sta_set_timer\(padapter, psta, addr,\n[^\n]*\n//'
+
+mutant "site: the join forgets a pairwise key a fast transition installed" rtw_mlme.c \
+	's/#ifdef CONFIG_RTW_80211R\n\t\tif \(psta->ft_pairwise_key_installed == _FALSE\)\n#endif\n(\t\t\{\n\t\t\tpsta->bpairwise_key_installed = _FALSE;)/$1/'
 
 echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"

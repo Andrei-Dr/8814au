@@ -2018,9 +2018,20 @@ static struct sta_info *rtw_joinbss_update_stainfo(_adapter *padapter, struct wl
 
 		psta->cmn.aid  = pnetwork->join_res;
 
-		/* a new association: no key of the last one is in place */
-		psta->bpairwise_key_installed = _FALSE;
-		padapter->securitypriv.grp_key_in_place = 0;
+		/*
+		 * A new association: no key of the last one is in place. Unless
+		 * a fast transition handed this association's keys over before
+		 * the join came this far: those are in place, and forgetting
+		 * them here would leave the link's management frames
+		 * unprotected both ways for as long as it lasts.
+		 */
+#ifdef CONFIG_RTW_80211R
+		if (psta->ft_pairwise_key_installed == _FALSE)
+#endif
+		{
+			psta->bpairwise_key_installed = _FALSE;
+			padapter->securitypriv.grp_key_in_place = 0;
+		}
 
 		update_sta_info(padapter, psta);
 

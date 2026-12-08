@@ -37,7 +37,12 @@ $(OUT): main.c $(INC)/rtw_pmf.h
 # only for a response that rtw_sa_query_answer() takes. A cause starts the
 # procedure through rtw_sa_query_start(), once; sa_query_timer_hdl() sends the
 # further requests and ends the association by rtw_sa_query_expired().
-wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_mlme_ext.c
+#
+# rtw_joinbss_update_stainfo() forgets the keys of the last association when
+# a new one begins, but not the pairwise key a fast transition has installed
+# for the new one already (CONFIG_RTW_80211R): bpairwise_key_installed is
+# what both directions of the protection go by.
+wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c
 	@awk '/^void issue_action_SA_Query\(/ { p = 1 } \
 	     p && /^\t\treq_tid = pmlmeext->sa_query_seq\+\+;$$/ { c = 1; next } \
 	     p && c == 1 { c = /rtw_set_fixed_ie\(pframe, 2, \(unsigned char \*\)&req_tid, &pattrib->pktlen\);/ ? 2 : 0; next } \
@@ -82,6 +87,17 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_mlme_ext.c
 	 ! grep -q 'issue_action_SA_Query(' $(CORE)/rtw_recv.c && grep -q 'rtw_sa_query_start(adapter, psta);' $(CORE)/rtw_recv.c && \
 	 grep -q 'rtw_sa_query_start(padapter, pstat);' $(CORE)/rtw_mlme_ext.c || \
 		{ echo "wiring: the SA Query procedure is not started once per cause and carried on by its retry timer (rtw_sa_query_begin(), rtw_sa_query_expired())"; exit 1; }
+	@awk '/^static struct sta_info \*rtw_joinbss_update_stainfo\(/ || /^rtw_joinbss_update_stainfo\(/ || /rtw_joinbss_update_stainfo\(_adapter \*padapter, struct wlan_network \*pnetwork\)$$/ { p = 1 } \
+	     p && /^#ifdef CONFIG_RTW_80211R$$/ { c = 1; next } \
+	     p && c == 1 { c = /^\t\tif \(psta->ft_pairwise_key_installed == _FALSE\)$$/ ? 2 : 0; next } \
+	     p && c == 2 { c = /^#endif$$/ ? 3 : 0; next } \
+	     p && c == 3 { c = /^\t\t\{$$/ ? 4 : 0; next } \
+	     p && c == 4 { c = /^\t\t\tpsta->bpairwise_key_installed = _FALSE;$$/ ? 5 : 0; next } \
+	     p && c == 5 { if (/^\t\t\tpadapter->securitypriv.grp_key_in_place = 0;$$/) ok = 1; c = 0 } \
+	     p && /psta->bpairwise_key_installed = _FALSE;/ { n++ } \
+	     p && /^}/ { exit } \
+	     END { exit !(ok && n == 0) }' $(CORE)/rtw_mlme.c || \
+		{ echo "wiring: the join forgets the pairwise key of a station whose fast transition key is already in (CONFIG_RTW_80211R)"; exit 1; }
 	@awk '/^static sint validate_mgmt_protect\(/ { p = 1 } \
 	     p && /^\tif \(!rtw_pmf_rx_checked\(SEC_IS_BIP_KEY_INSTALLED\(sec\) != _FALSE,$$/ { c = 1; next } \
 	     p && c == 1 { c = /^\t\t\tpsta && \(psta->flags & WLAN_STA_MFP\),$$/ ? 2 : 0; next } \
