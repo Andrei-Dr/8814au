@@ -6,7 +6,8 @@ Each op is a function registered with @op("name") under the name of its
 method in api/openrpc.json (rule C4 keeps the two sets equal). call() runs,
 in order: argument check against the catalog's params, the privilege the
 method names, strict mode across API majors, the method's x-requires against
-the live module, then the op; nothing is sent before every check passed. With
+the live module, then the op; nothing is sent before every check passed. A
+disruptive, transmit or persistent op runs only when its class is in `allow`. With
 dry_run a write op records the requests it would send and sends none. The
 answer is always an envelope dict, never an exception.
 """
@@ -19,6 +20,8 @@ from .transport import TransportError
 
 CAPS = ('CAP_NET_ADMIN', 'CAP_NET_RAW')
 DEFAULT_TIMEOUT_MS = 5000
+# safety classes a caller must allow by name before the op runs (a dry run needs no allow)
+GUARDED = ('disruptive', 'transmit', 'persistent')
 
 
 class Result(object):
@@ -95,7 +98,7 @@ class Caller(object):
         self.reg = registry
         self.t = transport
 
-    def call(self, op, args=None, dry_run=False, strict=True, timeout_ms=DEFAULT_TIMEOUT_MS):
+    def call(self, op, args=None, *, dry_run=False, strict=True, timeout_ms=DEFAULT_TIMEOUT_MS, allow=()):
         ctx = None
         method = self.m.methods.get(op)
         try:
@@ -105,8 +108,17 @@ class Caller(object):
             if errs:
                 raise Rtl8814auError('invalid_argument', '; '.join(errs),
                                      hint='describe %s shows its parameters' % op)
+            bad = [a for a in allow if a not in GUARDED]
+            if bad:
+                raise Rtl8814auError('invalid_argument', 'allow names no safety class that needs it: %s' % ', '.join(bad),
+                                     hint='allow takes %s' % ', '.join(GUARDED))
+            safety = method['x-safety']
+            if safety in GUARDED and safety not in allow and not dry_run:
+                raise Rtl8814auError('invalid_argument',
+                                     '%s is %s: pass allow=[%r] to run it (nothing was sent)' % (op, safety, safety),
+                                     hint='on the command line: --allow %s; or try it first with --dry-run' % safety)
             ctx = Context(self.m, self.t, dry_run, timeout_ms)
-            writes = method['x-safety'] != 'read'
+            writes = safety != 'read'
             need = method['x-privilege']
             if need in CAPS and need not in self.t.caps():
                 raise Rtl8814auError('permission', '%s needs %s' % (op, need),

@@ -58,9 +58,9 @@ def test_ok_envelope():
 
 
 def test_set_op_reports_changed_and_previous():
-    env, t = call('link.set_state', {'ifname': 'wlan0', 'up': False})
+    env, t = call('link.set_state', {'ifname': 'wlan0', 'up': False}, allow=['disruptive'])
     assert env['ok'] and env['changed'] is True and env['previous'] == {'up': True}
-    env2 = ops.Caller(M, registry(), t).call('link.set_state', {'ifname': 'wlan0', 'up': False})
+    env2 = ops.Caller(M, registry(), t).call('link.set_state', {'ifname': 'wlan0', 'up': False}, allow=['disruptive'])
     assert env2['changed'] is False
 
 
@@ -103,7 +103,7 @@ def test_fcsfail_allowed_when_the_manifest_has_the_flag_and_the_module_matches(m
 
 
 def test_permission_checked_before_sending():
-    env, t = call('link.set_state', {'ifname': 'wlan0', 'up': False}, w=fake.world(caps=()))
+    env, t = call('link.set_state', {'ifname': 'wlan0', 'up': False}, w=fake.world(caps=()), allow=['disruptive'])
     assert env['error']['code'] == 'permission'
     assert 'CAP_NET_ADMIN' in env['error']['message']
     assert t.sent == []
@@ -126,9 +126,9 @@ def test_dry_run_still_reports_the_gate():
 
 def test_strict_mode_refuses_writes_across_majors_reads_still_work():
     w = fake.world(rtw_api='2.0+000000000000')
-    env, t = call('link.set_state', {'ifname': 'wlan0', 'up': False}, w=w)
+    env, t = call('link.set_state', {'ifname': 'wlan0', 'up': False}, w=w, allow=['disruptive'])
     assert env['error']['code'] == 'drift' and t.sent == []
-    env, t = call('link.set_state', {'ifname': 'wlan0', 'up': False}, w=fake.world(rtw_api='2.0+000000000000'),
+    env, t = call('link.set_state', {'ifname': 'wlan0', 'up': False}, w=fake.world(rtw_api='2.0+000000000000'), allow=['disruptive'],
                   strict=False)
     assert env['ok'] is True and any('MAJOR' in x for x in env['warnings'])
     env, _ = call('iface.info', {'ifname': 'wlan0'}, w=fake.world(rtw_api='2.0+000000000000'))
@@ -142,7 +142,7 @@ def test_no_rtw_api_warns_on_reads():
 
 
 def test_kernel_error_maps_errno_and_extack():
-    env, _ = call('iface.del', {'ifname': 'wlan0'})
+    env, _ = call('iface.del', {'ifname': 'wlan0'}, allow=['disruptive'])
     e = env['error']
     assert e['code'] == 'busy' and e['errno'] == errno.EBUSY and e['errno_name'] == 'EBUSY'
     assert e['extack'] == 'vif in use'
@@ -150,3 +150,36 @@ def test_kernel_error_maps_errno_and_extack():
 
 def test_errors_are_values_not_exceptions_and_codes_are_the_catalogs():
     assert set(Rtl8814auError.CODES) == set(M.catalog['x-error-codes'])
+
+
+def test_a_disruptive_op_needs_its_class_allowed():
+    env, t = call('link.set_state', {'ifname': 'wlan0', 'up': False})
+    assert env['ok'] is False and env['error']['code'] == 'invalid_argument'
+    assert "allow=['disruptive']" in env['error']['message'] and '--allow disruptive' in env['error']['hint']
+    assert t.sent == []
+
+
+def test_allowing_the_class_runs_it():
+    env, t = call('link.set_state', {'ifname': 'wlan0', 'up': False}, allow=['disruptive'])
+    assert env['ok'] is True and env['changed'] is True
+
+
+def test_a_dry_run_needs_no_allow():
+    env, t = call('link.set_state', {'ifname': 'wlan0', 'up': False}, dry_run=True)
+    assert env['ok'] is True and env['dry_run'] is True and t.sent == []
+
+
+def test_a_reversible_op_needs_no_allow():
+    env, _ = call('iface.set_monitor_flags', {'ifname': 'wlan0', 'flags': []})
+    assert not (env['ok'] is False and env['error']['code'] == 'invalid_argument'), env
+
+
+def test_an_unknown_allow_class_is_refused():
+    env, t = call('iface.info', {'ifname': 'wlan0'}, allow=['everything'])
+    assert env['ok'] is False and env['error']['code'] == 'invalid_argument' and 'everything' in env['error']['message']
+
+
+def test_call_options_are_keyword_only():
+    import pytest
+    with pytest.raises(TypeError):
+        ops.Caller(M, registry(), fake.FakeTransport(None)).call('iface.info', {'ifname': 'wlan0'}, True)
