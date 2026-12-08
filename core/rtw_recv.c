@@ -591,6 +591,7 @@ sint recvframe_chkmic(_adapter *adapter,  union recv_frame *precvframe)
 	u8	*pframe, *payload, *pframemic;
 	u8	*mickey;
 	u8	keyed = 1;	/* a group frame without its group key is refused before its MIC */
+	u8	replacing = 0;	/* a group frame's key index tells its key (key_current below) */
 	enum rtw_rx_mic_verdict verdict;
 	struct	sta_info		*stainfo;
 	struct	rx_pkt_attrib	*prxattrib = &precvframe->u.hdr.attrib;
@@ -626,8 +627,15 @@ sint recvframe_chkmic(_adapter *adapter,  union recv_frame *precvframe)
 				goto exit;
 			}
 		} else {
-			/* the MIC key of the pairwise key software decrypted this frame with, if one is in place */
+			/*
+			 * The MIC key of the pairwise key software decrypted this
+			 * frame with, if one is in place, and whether a replacement
+			 * of it waits for its set-key command: one read of each,
+			 * from the state the hand-over and the switch write with
+			 * the RX walk (this frame's) held (struct rtw_rx_key).
+			 */
 			keyed = READ_ONCE(stainfo->rx_key.installed);
+			replacing = READ_ONCE(stainfo->rx_key.pending);
 			mickey = &stainfo->rx_key.sw_mic[0];
 		}
 
@@ -658,10 +666,16 @@ sint recvframe_chkmic(_adapter *adapter,  union recv_frame *precvframe)
 		 * psecuritypriv->dot118021XGrpKeyid, which has one too).
 		 */
 		verdict = rtw_rx_tkip_mic_verdict(bmic_err == _FALSE, READ_ONCE(stainfo->session),
-						  precvframe->u.hdr.sta_session, keyed, prxattrib->bdecrypted == _TRUE,
+						  precvframe->u.hdr.sta_session, keyed, replacing, prxattrib->bdecrypted == _TRUE,
 						  !IS_MCAST(prxattrib->ra) || prxattrib->key_index == pmlmeinfo->key_index);
 		if (verdict == RTW_RX_MIC_GONE) {
 			rtw_rx_drop(&adapter->recvpriv, RTW_RX_DROP_ASSOC_END);
+			res = _FAIL;
+			goto exit;
+		}
+		/* its key is being replaced: which key the MAC decrypted it with is not known */
+		if (verdict == RTW_RX_MIC_REKEY) {
+			rtw_rx_drop(&adapter->recvpriv, RTW_RX_DROP_REKEY);
 			res = _FAIL;
 			goto exit;
 		}

@@ -148,6 +148,7 @@ enum rtw_rx_mic_verdict {
 	RTW_RX_MIC_GONE,	/* its association ended on the way: dropped, nothing reported */
 	RTW_RX_MIC_BAD,		/* wrong MIC, or its key not in place: dropped */
 	RTW_RX_MIC_REPORT,	/* wrong MIC, a failure for TKIP countermeasures: dropped and reported */
+	RTW_RX_MIC_REKEY,	/* wrong MIC while a replacement key waits for the hardware: dropped, not reported */
 };
 
 /*
@@ -157,7 +158,10 @@ enum rtw_rx_mic_verdict {
  * session recorded when the frame was bound to the station
  * (recv_frame_hdr.sta_session). keyed: the key the MIC was computed with
  * is in place, read with the MIC key (a group frame without its group key
- * is refused before). decrypted: the MAC decrypted the frame.
+ * is refused before). replacing: a pairwise key that replaces the one in
+ * place waits for its set-key command (struct rtw_rx_key pending), read
+ * with the MIC key; 0 for a group frame. decrypted: the MAC decrypted the
+ * frame.
  * key_current: not a group-addressed frame under a key index other than
  * the one in use.
  *
@@ -178,9 +182,17 @@ enum rtw_rx_mic_verdict {
  * again, and a join that keeps the entry ends it while it zeroes the
  * pairwise key (rtw_sta_pairwise_key_forget()), so a read of the key that
  * saw either is followed by a read of the session that sees it moved.
+ *
+ * A pairwise key that replaces one reaches the MIC key at its hand-over,
+ * and the MAC only with its set-key command, later. In between, a frame the
+ * MAC decrypted under the key before has its MIC computed with the new MIC
+ * key and fails. Software cannot tell such a frame from a forged one (a
+ * frame software decrypted is marked decrypted as well), so while the
+ * replacement waits a wrong MIC is a rekey drop and is never reported. A
+ * right MIC is a frame of the new key, and is taken.
  */
 static inline enum rtw_rx_mic_verdict rtw_rx_tkip_mic_verdict(int mic_ok, u32 now, u32 then, int keyed,
-							      int decrypted, int key_current)
+							      int replacing, int decrypted, int key_current)
 {
 	if (!rtw_sta_session_same(now, then))
 		return RTW_RX_MIC_GONE;
@@ -188,6 +200,8 @@ static inline enum rtw_rx_mic_verdict rtw_rx_tkip_mic_verdict(int mic_ok, u32 no
 		return RTW_RX_MIC_BAD;
 	if (mic_ok)
 		return RTW_RX_MIC_TAKE;
+	if (replacing)
+		return RTW_RX_MIC_REKEY;
 	return decrypted && key_current ? RTW_RX_MIC_REPORT : RTW_RX_MIC_BAD;
 }
 

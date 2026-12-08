@@ -149,6 +149,20 @@ mutant "site: the pairwise key in place not asked" $R \
 	's/\t\t\tkeyed = READ_ONCE\(stainfo->rx_key\.installed\);\n//'
 mutant "site: the verdict told every key is in place" $R \
 	's/precvframe->u\.hdr\.sta_session, keyed, /precvframe->u.hdr.sta_session, 1, /'
+mutant "mic: a wrong MIC reported while a replacement key waits" $B \
+	's/\tif \(replacing\)\n\t\treturn RTW_RX_MIC_REKEY;\n//'
+mutant "mic: a rekey drop swapped for a report" $B \
+	's/\t\treturn RTW_RX_MIC_REKEY;/\t\treturn RTW_RX_MIC_REPORT;/'
+mutant "mic: a frame of the new key refused while its replacement waits" $B \
+	's/(\tif \(mic_ok\)\n\t\treturn RTW_RX_MIC_TAKE;\n)(\tif \(replacing\)\n\t\treturn RTW_RX_MIC_REKEY;\n)/$2$1/'
+mutant "site: whether a replacement key waits not asked" $R \
+	's/\t\t\treplacing = READ_ONCE\(stainfo->rx_key\.pending\);\n//'
+mutant "site: the verdict told no replacement key waits" $R \
+	's/precvframe->u\.hdr\.sta_session, keyed, replacing, /precvframe->u.hdr.sta_session, keyed, 0, /'
+mutant "site: a rekey drop counted as a MIC failure" $R \
+	's/(\t\tif \(verdict == RTW_RX_MIC_REKEY\) \{\n\t\t\trtw_rx_drop\(&adapter->recvpriv, )RTW_RX_DROP_REKEY/${1}RTW_RX_SKIP_DECRYPT/'
+mutant "site: the rekey verdict not acted on" $R \
+	's/\t\tif \(verdict == RTW_RX_MIC_REKEY\) \{\n(\t\t\t[^\n]*\n)*?\t\t\}\n//'
 mutant "mic: the session not compared" $B \
 	's/\tif \(!rtw_sta_session_same\(now, then\)\)\n\t\treturn RTW_RX_MIC_GONE;\n//'
 mutant "mic: the session of a free entry taken for a station's" $B \

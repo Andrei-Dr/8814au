@@ -133,7 +133,7 @@ RTW_STAT_RX_DROP(PORT, port, interface, frames, policy)	/* not EAPOL, and the 80
 RTW_STAT_RX_DROP(PLAINTEXT, plaintext, interface, frames, policy)	/* unprotected data on a link with a key */
 RTW_STAT_RX_DROP(EAPOL_DA, eapol_da, interface, frames, policy)	/* EAPOL addressed to someone else */
 RTW_STAT_RX_DROP(REPLAY, replay, interface, frames, policy)	/* packet number not above the last one its key accepted */
-RTW_STAT_RX_DROP(REKEY, rekey, interface, frames, policy)	/* arrived while its key was being replaced */
+RTW_STAT_RX_DROP(REKEY, rekey, interface, frames, policy)	/* arrived while its key was being replaced, or a TKIP frame with a wrong MIC while a replacement of its key waits */
 RTW_STAT_RX_DROP(ASSOC_END, assoc_end, interface, frames, policy)	/* its association ended on the way: waited in a reorder queue, a fragment to be queued, its TKIP MIC was to be checked, or software decrypted it */
 RTW_STAT_RX_DROP(MON_RADIOTAP, mon_radiotap, interface, frames, host)	/* monitor: no room for the radiotap header */
 RTW_STAT_RX_DROP(MON_STOPPED, mon_stopped, interface, frames, host)	/* monitor: driver stopping */

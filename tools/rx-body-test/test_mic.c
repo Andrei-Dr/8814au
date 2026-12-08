@@ -77,51 +77,76 @@ static void test_mic_random(unsigned long iters, struct t_rng *r)
  * The verdict once the MIC is computed (rtw_rx_tkip_mic_verdict()): a frame
  * whose association is over is dropped and never reported, whatever its MIC
  * says; so is a frame whose key is not in place; a wrong MIC is reported
- * only for a frame the MAC decrypted under the key in use.
+ * only for a frame the MAC decrypted under the key in use, and never while
+ * a replacement pairwise key waits for its set-key command: a rekey drop.
  */
 static void test_mic_verdict(void)
 {
 	/* sessions: odd while the entry is a station's, even while it is free */
 	static const u32 sess[] = { 0, 1, 2, 3, 5, 0x7fffffff, 0x80000000u, 0xfffffffdu, 0xfffffffeu, 0xffffffffu };
-	unsigned int a, b, ok, key, dec, cur;
+	unsigned int a, b, ok, key, rep, dec, cur;
 
 	for (a = 0; a < sizeof(sess) / sizeof(sess[0]); a++)
 		for (b = 0; b < sizeof(sess) / sizeof(sess[0]); b++)
 			for (ok = 0; ok < 2; ok++)
 				for (key = 0; key < 2; key++)
-					for (dec = 0; dec < 2; dec++)
-						for (cur = 0; cur < 2; cur++) {
-							u32 now = sess[a], then = sess[b];
-							enum rtw_rx_mic_verdict v = rtw_rx_tkip_mic_verdict(ok, now, then, key, dec, cur);
-							enum rtw_rx_mic_verdict want;
+					for (rep = 0; rep < 2; rep++)
+						for (dec = 0; dec < 2; dec++)
+							for (cur = 0; cur < 2; cur++) {
+								u32 now = sess[a], then = sess[b];
+								enum rtw_rx_mic_verdict v = rtw_rx_tkip_mic_verdict(ok, now, then, key, rep, dec, cur);
+								enum rtw_rx_mic_verdict want;
 
-							if (now != then || !(then & 1))
-								want = RTW_RX_MIC_GONE;
-							else if (!key)
-								want = RTW_RX_MIC_BAD;
-							else if (ok)
-								want = RTW_RX_MIC_TAKE;
-							else
-								want = dec && cur ? RTW_RX_MIC_REPORT : RTW_RX_MIC_BAD;
-							CHECK(v == want, "session %#x then %#x, MIC %s, key in place %u, decrypted %u, key in use %u: verdict %d, not %d",
-							      now, then, ok ? "right" : "wrong", key, dec, cur, v, want);
-						}
+								if (now != then || !(then & 1))
+									want = RTW_RX_MIC_GONE;
+								else if (!key)
+									want = RTW_RX_MIC_BAD;
+								else if (ok)
+									want = RTW_RX_MIC_TAKE;
+								else if (rep)
+									want = RTW_RX_MIC_REKEY;
+								else
+									want = dec && cur ? RTW_RX_MIC_REPORT : RTW_RX_MIC_BAD;
+								CHECK(v == want, "session %#x then %#x, MIC %s, key in place %u, replacement waits %u, decrypted %u, key in use %u: verdict %d, not %d",
+								      now, then, ok ? "right" : "wrong", key, rep, dec, cur, v, want);
+							}
 
 	/* the cases the RX path meets */
-	CHECK(rtw_rx_tkip_mic_verdict(1, 3, 3, 1, 1, 1) == RTW_RX_MIC_TAKE, "a right MIC in its association refused");
-	CHECK(rtw_rx_tkip_mic_verdict(0, 3, 3, 1, 1, 1) == RTW_RX_MIC_REPORT, "a wrong MIC in its association not reported");
-	CHECK(rtw_rx_tkip_mic_verdict(0, 4, 3, 1, 1, 1) == RTW_RX_MIC_GONE, "a MIC failure reported for a station that left");
-	CHECK(rtw_rx_tkip_mic_verdict(0, 5, 3, 1, 1, 1) == RTW_RX_MIC_GONE,
+	CHECK(rtw_rx_tkip_mic_verdict(1, 3, 3, 1, 0, 1, 1) == RTW_RX_MIC_TAKE, "a right MIC in its association refused");
+	CHECK(rtw_rx_tkip_mic_verdict(0, 3, 3, 1, 0, 1, 1) == RTW_RX_MIC_REPORT, "a wrong MIC in its association not reported");
+	CHECK(rtw_rx_tkip_mic_verdict(0, 4, 3, 1, 0, 1, 1) == RTW_RX_MIC_GONE, "a MIC failure reported for a station that left");
+	CHECK(rtw_rx_tkip_mic_verdict(0, 5, 3, 1, 0, 1, 1) == RTW_RX_MIC_GONE,
 	      "a MIC failure reported for an entry handed out again, or a station that associated again");
-	CHECK(rtw_rx_tkip_mic_verdict(1, 5, 3, 1, 1, 1) == RTW_RX_MIC_GONE, "a frame of an association that is over taken");
-	CHECK(rtw_rx_tkip_mic_verdict(1, 0, 0, 1, 1, 1) == RTW_RX_MIC_GONE, "a frame bound to a free entry taken");
-	CHECK(rtw_rx_tkip_mic_verdict(0, 3, 3, 1, 0, 1) == RTW_RX_MIC_BAD, "a MIC failure reported for a frame the MAC left encrypted");
-	CHECK(rtw_rx_tkip_mic_verdict(0, 3, 3, 1, 1, 0) == RTW_RX_MIC_BAD, "a MIC failure reported under a group key index not in use");
+	CHECK(rtw_rx_tkip_mic_verdict(1, 5, 3, 1, 0, 1, 1) == RTW_RX_MIC_GONE, "a frame of an association that is over taken");
+	CHECK(rtw_rx_tkip_mic_verdict(1, 0, 0, 1, 0, 1, 1) == RTW_RX_MIC_GONE, "a frame bound to a free entry taken");
+	CHECK(rtw_rx_tkip_mic_verdict(0, 3, 3, 1, 0, 0, 1) == RTW_RX_MIC_BAD, "a MIC failure reported for a frame the MAC left encrypted");
+	CHECK(rtw_rx_tkip_mic_verdict(0, 3, 3, 1, 0, 1, 0) == RTW_RX_MIC_BAD, "a MIC failure reported under a group key index not in use");
 	/* joined again in place, before the handshake's key: the MAC decrypted a frame with the key of before */
-	CHECK(rtw_rx_tkip_mic_verdict(0, 5, 5, 0, 1, 1) == RTW_RX_MIC_BAD,
+	CHECK(rtw_rx_tkip_mic_verdict(0, 5, 5, 0, 0, 1, 1) == RTW_RX_MIC_BAD,
 	      "a MIC failure reported for a frame checked with a pairwise key that is not in place");
-	CHECK(rtw_rx_tkip_mic_verdict(1, 5, 5, 0, 1, 1) == RTW_RX_MIC_BAD,
+	CHECK(rtw_rx_tkip_mic_verdict(1, 5, 5, 0, 0, 1, 1) == RTW_RX_MIC_BAD,
 	      "a frame taken by a MIC computed with a pairwise key that is not in place");
+	/*
+	 * A 4-way rekey: the new key is handed over, its set-key command has
+	 * not run, and the MAC decrypted a frame the peer sent under the key
+	 * before, whose MIC fails against the new MIC key.
+	 */
+	CHECK(rtw_rx_tkip_mic_verdict(0, 3, 3, 1, 1, 1, 1) == RTW_RX_MIC_REKEY,
+	      "a MIC failure reported while a replacement key waits for its set-key command");
+	CHECK(rtw_rx_tkip_mic_verdict(1, 3, 3, 1, 1, 1, 1) == RTW_RX_MIC_TAKE,
+	      "a frame of the new key refused while its set-key command waits");
+	/* the replacement switched (set-key command done): a wrong MIC is a failure again */
+	CHECK(rtw_rx_tkip_mic_verdict(0, 3, 3, 1, 0, 1, 1) == RTW_RX_MIC_REPORT,
+	      "a MIC failure not reported once the replacement is in the hardware");
+	/*
+	 * The AP re-adds a station in place (rtw_ap.c update_sta_info_apmode():
+	 * the session restarts, 3 -> 5, and the key before stays in place) and
+	 * hostapd hands the new PTK over: a replacement that waits.
+	 */
+	CHECK(rtw_rx_tkip_mic_verdict(0, 5, 5, 1, 1, 1, 1) == RTW_RX_MIC_REKEY,
+	      "a MIC failure reported after an in-place re-add while the new PTK waits for its set-key command");
+	CHECK(rtw_rx_tkip_mic_verdict(0, 5, 3, 1, 1, 1, 1) == RTW_RX_MIC_GONE,
+	      "a frame bound before an in-place re-add not dropped as of the association that ended");
 }
 
 /*
@@ -213,7 +238,7 @@ static unsigned long rejoin_bad(const int *steps, int n, int report, int ask_key
 						struct rejoin key = rejoin_at(steps, m);
 						u32 now = rejoin_at(steps, s).session;
 						int ok = !memcmp(key.mic, forged ? zero : sent, 8);
-						enum rtw_rx_mic_verdict v = rtw_rx_tkip_mic_verdict(ok, now, then, keyed, 1, 1);
+						enum rtw_rx_mic_verdict v = rtw_rx_tkip_mic_verdict(ok, now, then, keyed, 0, 1, 1);
 						/* a failure is real only against the whole key of the association the frame is in */
 						int before = rejoin_key_before(steps, n, then);
 							int wrong = (v == RTW_RX_MIC_REPORT && (memcmp(key.mic, sent, 8) || !before))
