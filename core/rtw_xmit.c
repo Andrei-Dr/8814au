@@ -3698,9 +3698,15 @@ static bool rtw_mon_pend_low(struct xmit_priv *pxmitpriv)
 /*
  * The primary netdev queue, stopped because the injected frames that wait
  * were at a bound (rtw_mon_pend_add()), runs again when they are down to
- * half of both. Called when frames leave mon_pend. Outside monitor mode the data
- * path owns the queue state (rtw_check_xmit_resource), so only drop the flag
- * there. The monitor vif has no qdisc and is never stopped.
+ * half of both. Called when frames leave mon_pend. The monitor vif has no
+ * qdisc and is never stopped.
+ *
+ * When the interface has left monitor mode meanwhile, the queue runs again
+ * at once. The frames that waited are dropped then (rtw_mon_pend_drain()),
+ * and nothing else would undo the stop: the data path wakes a queue only
+ * for a data frame of its own that completes (rtw_os_pkt_complete()), and a
+ * stopped queue sends none. If the data path is short of xmit frames it
+ * stops the queue again with the next frame (rtw_check_xmit_resource()).
  */
 static void rtw_mon_txq_wake(struct xmit_priv *pxmitpriv)
 {
@@ -3711,9 +3717,7 @@ static void rtw_mon_txq_wake(struct xmit_priv *pxmitpriv)
 	if (!pxmitpriv->mon_txq_stopped || !adapter || !adapter->pnetdev)
 		return;
 
-	if (!MLME_IS_MONITOR(adapter))
-		pxmitpriv->mon_txq_stopped = 0;
-	else if (rtw_mon_pend_low(pxmitpriv)) {
+	if (!MLME_IS_MONITOR(adapter) || rtw_mon_pend_low(pxmitpriv)) {
 		pxmitpriv->mon_txq_stopped = 0;
 		rtw_netif_wake_queue(adapter->pnetdev);
 	}
