@@ -2871,6 +2871,17 @@ static int cfg80211_rtw_change_iface(struct wiphy *wiphy,
 		goto exit;
 	}
 
+	/*
+	 * A request on the monitor vif. The private data of its netdev is the
+	 * adapter of the interface it was added to, so everything below would
+	 * open and retype that interface instead. The vif is a monitor
+	 * interface and nothing else.
+	 */
+	if (ndev == rcu_access_pointer(adapter_wdev_data(padapter)->pmon_ndev)) {
+		if (type != NL80211_IFTYPE_MONITOR)
+			ret = -EOPNOTSUPP;
+		goto exit;
+	}
 
 	RTW_INFO(FUNC_NDEV_FMT" call netdev_open\n", FUNC_NDEV_ARG(ndev));
 	if (netdev_open(ndev) != 0) {

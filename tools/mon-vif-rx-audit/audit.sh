@@ -33,6 +33,11 @@
 #      up, followed under RCU;
 #   6. the lines are rate-limited (rtw_mon_vif_say()).
 #
+# The private data of the vif's netdev is the adapter of the interface it was
+# added to:
+#   7. cfg80211_rtw_change_iface() answers a request on the vif before it
+#      opens or retypes anything, and accepts no type but monitor for it.
+#
 # Environment: ROOT (the driver source tree, default ../..), so that the
 # negative tests can run the audit on scratch trees.
 set -u
@@ -152,6 +157,19 @@ audit() {
 		echo "ioctl_cfg80211.c: rtw_mon_vif_say() must print both lines, rate-limited"
 		bad=1
 	}
+
+	# 7. a request on the vif's netdev ends before the interface is opened and retyped
+	awk '/^static int cfg80211_rtw_change_iface\(/ { p = 1 }
+	     p && !v && /if \(ndev == rcu_access_pointer\(adapter_wdev_data\(padapter\)->pmon_ndev\)\) \{/ { v = NR }
+	     p && v && !t && /if \(type != NL80211_IFTYPE_MONITOR\)$/ { t = NR }
+	     p && t && !e && /ret = -EOPNOTSUPP;/ { e = NR }
+	     p && v && !g && /goto exit;/ { g = NR }
+	     p && !o && /netdev_open\(ndev\)/ { o = NR }
+	     p && /^}/ { exit }
+	     END { exit !(v && t == v + 1 && e == t + 1 && g == e + 1 && o > g) }' "$cfg" || {
+		echo "ioctl_cfg80211.c: cfg80211_rtw_change_iface() must answer a request on the monitor vif before it opens or retypes the interface"
+		bad=1
+	}
 	return $bad
 }
 
@@ -196,6 +214,9 @@ selftest() {
 	neg "the vif followed without RCU for the notice" $C 's/\trcu_read_lock\(\);\n(\tmon = rcu_dereference\(adapter_wdev_data\(padapter\)->pmon_ndev\);\n\tif \(mon && netif_running\(mon\)\)\n)/$1/'
 	neg "the notices are not rate-limited" $C 's/if \(rtw_drv_log_level < _DRV_ALWAYS_ \|\| !__ratelimit\(&rs\)\)/if (rtw_drv_log_level < _DRV_ALWAYS_)/'
 	neg "the interface coming back to monitor mode says nothing" $C 's/\tif \(receives\)\n\t\tRTW_PRINT\(NDEV_FMT" receives again: "NDEV_FMT" is in monitor mode\\n",\n\t\t\t  NDEV_ARG\(mon\), NDEV_ARG\(padapter->pnetdev\)\);\n\telse\n//'
+	neg "a request on the vif opens and retypes the interface" $C 's/\tif \(ndev == rcu_access_pointer\(adapter_wdev_data\(padapter\)->pmon_ndev\)\) \{\n\t\tif \(type != NL80211_IFTYPE_MONITOR\)\n\t\t\tret = -EOPNOTSUPP;\n\t\tgoto exit;\n\t\}\n//'
+	neg "the vif takes any type" $C 's/(\tif \(ndev == rcu_access_pointer\(adapter_wdev_data\(padapter\)->pmon_ndev\)\) \{\n)\t\tif \(type != NL80211_IFTYPE_MONITOR\)\n\t\t\tret = -EOPNOTSUPP;\n/$1/'
+	neg "a request on the vif is answered after the interface was opened" $C 's/(\tif \(ndev == rcu_access_pointer\(adapter_wdev_data\(padapter\)->pmon_ndev\)\) \{\n\t\tif \(type != NL80211_IFTYPE_MONITOR\)\n\t\t\tret = -EOPNOTSUPP;\n\t\tgoto exit;\n\t\}\n)(.*?netdev_open\(ndev\) != 0\) \{\n.*?\n\t\}\n)/$2$1/s'
 	S=core/rtw_ioctl_set.c
 	neg "the interface leaving monitor mode is not told to the vif" $S 's/\t\tif \(was_monitor != is_monitor\)\n\t\t\trtw_cfg80211_mon_vif_primary_mode\(padapter, is_monitor\);\n//'
 	neg "the vif is told on every change of the mode" $S 's/\t\tif \(was_monitor != is_monitor\)\n(\t\t\trtw_cfg80211_mon_vif_primary_mode\(padapter, is_monitor\);\n)/$1/'
