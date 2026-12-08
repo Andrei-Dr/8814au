@@ -1040,6 +1040,14 @@ site_mutant "sites: the MIC keys of a cfg80211 station group key read for every 
 	's/\t+if \(strcmp\(param->u\.crypt\.alg, "TKIP"\) == 0\) \{\n(\t+_rtw_memcpy\(padapter->securitypriv\.dot118021XGrptxmickey[^\n]*\n[^\n]*\n)\t+\}\n/$1/'
 site_mutant "sites: the MIC keys of a WEXT pairwise key read for every cipher" $L \
 	's/if \(strcmp\(param->u\.crypt\.alg, "TKIP"\) == 0\) \{ \/\* set mic key \*\//if (1) { \/* set mic key *\//'
+site_mutant "sites: a station's 802.1X port opened before the hand-over of its key (cfg80211)" $C \
+	's/(\t\t\t\tsta_open = strcmp\(param->u\.crypt\.alg, "none"\) != 0;\n)/$1\t\t\t\tif (sta_open)\n\t\t\t\t\tpsta->ieee8021x_blocked = _FALSE;\n/'
+site_mutant "sites: a station's 802.1X port opened before the hand-over of its key (WEXT)" $L \
+	's/(\t\t\t\tsta_open = strcmp\(param->u\.crypt\.alg, "none"\) != 0;\n)/$1\t\t\t\tif (sta_open)\n\t\t\t\t\tpsta->ieee8021x_blocked = _FALSE;\n/'
+site_mutant "sites: a station's 802.1X port not opened with its pairwise key" $C \
+	's/\t\t\t\t\tif \(sta_open\)\n\t\t\t\t\t\tpsta->ieee8021x_blocked = _FALSE;\n//'
+site_mutant "sites: an AP's station port set after the hand-over ended" $C \
+	's/(\t\t\tpsta->ieee8021x_blocked = rtw_tx_key_ap_blocked\(.*?\? _TRUE : _FALSE;\n)(\t\t\trtw_tx_key_handover_end\(padapter, psta\);\n)/$2$1/s'
 
 mutant "floor: an entry given back leaves the floor where it was" rtw_tx_key.h \
 	's/return pn > floor \? pn : floor;/return floor;/'

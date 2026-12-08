@@ -15,6 +15,13 @@
 # Each step once, in this order, and none of them anywhere else: the guard
 # covers both numbers, and the two numbers are written apart.
 #
+# The 802.1X port of the station the key is for is set in the same four
+# places, and only between steps 2 and 4: the hand-over's last look and its
+# end are one hold of the lock a session ends under, so the store is made
+# for the association that was looked up. Before step 2 the entry may have
+# changed hands, and the port of a new association would open ahead of its
+# handshake. (The group station's port, pbcmc_sta, is the interface's own.)
+#
 # A management group key (four places): its packet number is written only
 # behind its same-key guard. A group key (four places): the guard leaves.
 #
@@ -90,6 +97,14 @@ FNR == 1 {
 			st++
 	}
 
+	# the station's 802.1X port: st is the step that comes next
+	if ($0 ~ /psta->ieee8021x_blocked[ \t]*=[^=]/ && $0 !~ /pbcmc_sta->/) {
+		if (st != 3 && st != 4)
+			bad("a station's 802.1X port set outside the transmit hand-over of its pairwise key")
+		else
+			ports++
+	}
+
 	# management group key
 	if (index($0, "rtw_bip_key_reinstall(")) {
 		if ($0 ~ /if \(!rtw_bip_key_reinstall\(/) {
@@ -154,6 +169,11 @@ END {
 	}
 	if (mics != 16) {
 		printf "FAIL key-sites: %d of 16 MIC key copies found\n", mics > "/dev/stderr"
+		failed = 1
+	}
+	if (ports != 4) {
+		printf "FAIL key-sites: %d of 4 pairwise installs set the station's 802.1X port inside the hand-over\n", \
+			ports > "/dev/stderr"
 		failed = 1
 	}
 	exit failed

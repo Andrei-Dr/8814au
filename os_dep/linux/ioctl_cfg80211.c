@@ -1892,6 +1892,7 @@ static int rtw_cfg80211_set_encryption(struct net_device *dev, struct ieee_param
 		struct sta_info *psta, *pbcmc_sta;
 		/* the session of the association the station is looked up in: a key is handed over to that one only */
 		u32 sta_session = 0;
+		bool sta_open, sta_cipher;
 		struct sta_priv *pstapriv = &padapter->stapriv;
 
 		/* RTW_INFO("%s, : dot11AuthAlgrthm == dot11AuthAlgrthm_8021X\n", __func__); */
@@ -1920,13 +1921,24 @@ static int rtw_cfg80211_set_encryption(struct net_device *dev, struct ieee_param
 					goto exit;
 				}
 
-				/* Jeff: don't disable ieee8021x_blocked while clearing key */
-				if (strcmp(param->u.crypt.alg, "none") != 0)
-					psta->ieee8021x_blocked = _FALSE;
+				/*
+				 * The key opens the 802.1X port of the association and
+				 * gives it the cipher of its data frames (not while a
+				 * key is cleared). Both are stores into the station's
+				 * pool entry, which may have changed hands since the
+				 * lookup above: they are made for the association that
+				 * was looked up and for no other. With a pairwise key,
+				 * under the hand-over's last look, in the same step as
+				 * the key (below); with any other key, under the lock
+				 * a session ends under (rtw_sta_port_open()).
+				 */
+				sta_open = strcmp(param->u.crypt.alg, "none") != 0;
+				sta_cipher = (padapter->securitypriv.ndisencryptstatus == Ndis802_11Encryption2Enabled) ||
+					     (padapter->securitypriv.ndisencryptstatus == Ndis802_11Encryption3Enabled);
 
-				if ((padapter->securitypriv.ndisencryptstatus == Ndis802_11Encryption2Enabled) ||
-				    (padapter->securitypriv.ndisencryptstatus ==  Ndis802_11Encryption3Enabled))
-					psta->dot118021XPrivacy = padapter->securitypriv.dot11PrivacyAlgrthm;
+				if (param->u.crypt.set_tx != 1)
+					rtw_sta_port_open(pstapriv, psta, sta_session, sta_open
+						, sta_cipher ? &padapter->securitypriv.dot11PrivacyAlgrthm : NULL);
 
 				if (param->u.crypt.set_tx == 1) { /* pairwise key */
 					RTW_INFO(FUNC_ADPT_FMT" set %s PTK idx:%u, len:%u\n"
@@ -1940,6 +1952,10 @@ static int rtw_cfg80211_set_encryption(struct net_device *dev, struct ieee_param
 						, rtw_key_alg_cipher(param->u.crypt.alg, param->u.crypt.key_len) != _NO_PRIVACY_);
 					if (!psta)
 						goto exit;
+					if (sta_open)
+						psta->ieee8021x_blocked = _FALSE;
+					if (sta_cipher)
+						psta->dot118021XPrivacy = padapter->securitypriv.dot11PrivacyAlgrthm;
 					_rtw_memcpy(psta->dot118021x_UncstKey.skey,  param->u.crypt.key, (param->u.crypt.key_len > 16 ? 16 : param->u.crypt.key_len));
 					if (strcmp(param->u.crypt.alg, "TKIP") == 0) { /* set mic key */
 						_rtw_memcpy(psta->dot11tkiptxmickey.skey, &(param->u.crypt.key[16]), 8);
