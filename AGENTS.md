@@ -91,7 +91,7 @@ Whether repeating the same call can succeed depends on the cause, so each error 
 | `wrong_state` | the interface's live state does not meet the op's x-preconditions; nothing was sent; the hint names the op that fixes it | Nothing was sent. Run the op this error's own hint names (the fixed_by of the op's x-preconditions, such as iface.set_type), then repeat the call. | no |
 <!-- errors:end -->
 
-## Monitor flags: honored, accepted and ignored, refused
+## Monitor flags: honored, accepted and ignored, refused, unknown
 
 cfg80211 lets a program set six monitor flags on a monitor interface (`fcsfail`, `plcpfail`, `control`,
 `otherbss`, `cook`, `active`) and does not ask the driver whether it reads them. A flag the driver does not
@@ -101,22 +101,35 @@ back, so a program cannot see this happen. `monitor.profile` says, per flag:
 - `honored`: the driver reads it (in v1, `fcsfail` on a build that has it);
 - `accepted_ignored`: cfg80211 takes it and this driver does not read it (`control`, `otherbss`, `plcpfail`,
   `cook`);
-- `refused`: the kernel rejects it (`active`, which needs a feature bit this driver does not set).
+- `refused`: the kernel rejects it (`active`, which needs a feature bit this driver does not set);
+- `unknown`: the module does not report `rtw_api`, so the SDK cannot tell which build it is.
 
-The case to know: **`fcsfail` on a module without fcsfail support** (the stock driver, or a build of this fork
-from before fcsfail support was added). The kernel passes the flag down, the module ignores it, `iw` reports
-success, and no frame with a bad FCS is ever delivered. The SDK does not let this happen silently:
-`iface.set_monitor_flags` with `fcsfail` is refused with `unsupported` and nothing is sent, and `monitor.profile`
-shows `fcsfail` as `accepted_ignored`. On a build with fcsfail support, `monitor.profile` reports in `active`
-whether the interface and its monitor vif each asked for it (read back from the driver's own counters, since
-nl80211 cannot), and `unknown` where the module cannot say. See [docs/sdk/monitor.md](docs/sdk/monitor.md).
+The case to know: **`fcsfail` on a module that does not read it.** The kernel passes the flag down, the module
+ignores it, `iw` reports success, and no frame with a bad FCS is ever delivered. The SDK does not let this
+happen silently. `iface.set_monitor_flags` with `fcsfail` is refused with `unsupported` and nothing is sent, in
+two cases, and `monitor.profile` says which one holds:
 
-## The capture engine: `c_extension` and `parser`
+- the module reports an `rtw_api` whose manifest says the driver does not read `fcsfail`: the flag is
+  `accepted_ignored` (a request would be accepted and change nothing);
+- the module reports no `rtw_api` (the stock driver, or a build of this fork from before the id existed): the
+  flag is `unknown`, because nothing the kernel offers tells whether this build reads it.
+
+Clearing the flags (`"flags": []`) is never refused. On a build that reads `fcsfail`, `monitor.profile` reports
+in `active` whether the interface and its monitor vif each asked for it (read back from the driver's own
+counters, since nl80211 cannot), and `unknown` where the module cannot say. See
+[docs/sdk/monitor.md](docs/sdk/monitor.md).
+
+## The capture engine: `capture_engine`, `c_extension` and `parser`
 
 Frames are parsed by the SDK's own radiotap parser, written for exactly the fields this driver writes. It
 exists twice: in pure Python (always there) and as an optional compiled helper (built for the CPython stable
-ABI, used when its wheel or a compiler was available at install time). Results that touch captured frames say
-which one served: `c_extension` is `present` or `absent`, and `parser` names the parser that ran.
+ABI, used when its wheel or a compiler was available at install time). The results of `driver.identity` and
+`monitor.profile` carry `capture_engine`, and `monitor.sample`'s capture report carries the same object as
+`capture.engine`:
+
+- `c_extension`: `present`, `absent`, or `present-but-disabled` (installed, and turned off);
+- `parser`: `c` or `python`, the radiotap parser that served;
+- `harvest` and `writer`: `c` or `python`, the code that read the capture ring and the code that wrote output.
 
 When it matters to you:
 - **Never for correctness.** Both parsers return the same fields for the same bytes; the SDK's own tests hold
@@ -125,7 +138,7 @@ When it matters to you:
 - **For cost.** The compiled helper is the fast path for high frame rates on slow hosts. With `c_extension:
   absent` the SDK still works and parses every frame, at a higher CPU cost per frame. If a capture reports
   kernel drops, say which parser served when you report them.
-- **In bug reports.** Include `c_extension` and `parser` with any report about captured data.
+- **In bug reports.** Include the whole `capture_engine` object with any report about captured data.
 
 The fallback is always the SDK's pure-Python parser. Third-party libraries (scapy, dpkt) are never the
 fallback and never sit inside the core. Adapters for them are planned as optional extras; until then, sample

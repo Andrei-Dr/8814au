@@ -21,8 +21,10 @@ python -m rtl8814au monitor.profile --args '{"ifname": "wlan1"}'
 ```
 
 - `flags`: per monitor flag, `honored` (the driver reads it), `accepted_ignored` (cfg80211 accepts it, the
-  driver does not read it: setting it does nothing) or `refused` (the kernel rejects it). AGENTS.md explains why
-  the middle state exists and what it means for `fcsfail` on a module without fcsfail support.
+  driver does not read it: setting it does nothing), `refused` (the kernel rejects it) or `unknown` (the module
+  reports no `rtw_api`, so the SDK cannot tell). AGENTS.md explains why `accepted_ignored` exists and what it
+  means for `fcsfail`.
+- `capture_engine`: which capture code this process runs (see "Which parser served" below).
 - `active`: which honored flags are in effect right now, per interface. nl80211 never reports monitor flags
   back, so the SDK reads them from the driver's own state gauges (`mon_fcsfail_if` for the adapter's interface,
   `mon_fcsfail_vif` for its monitor vif, both in the adapter interface's ethtool statistics, because the vif has
@@ -44,8 +46,9 @@ The rules the driver follows, the same as mainline drivers:
 - the adapter's interface and its monitor vif each keep their own `fcsfail`: setting it on one does not change
   what the other delivers.
 
-`iface.set_monitor_flags` with `fcsfail` is refused with `unsupported` (nothing is sent) on a module that does
-not read the flag, so the call never succeeds without effect.
+`iface.set_monitor_flags` with `fcsfail` is refused with `unsupported` (nothing is sent) when the flag is
+`accepted_ignored` or `unknown` in the profile, so the call never succeeds without effect. Clearing the flags
+with `[]` is always allowed.
 
 ## monitor.sample
 
@@ -66,8 +69,7 @@ frame has:
   in hex) and `fcs_len` (0 or 4), to hand to any other parser.
 
 The sample also reports how many frames the kernel dropped while it ran (the socket's own counters), so a
-short sample can be told apart from a lossy one, and which parser served (`c_extension` present or absent,
-and `parser`).
+short sample can be told apart from a lossy one, and which capture code served (`capture.engine`).
 
 ## Which parser served
 
@@ -75,8 +77,11 @@ The radiotap parser exists in pure Python and as an optional compiled helper bui
 (one wheel per architecture serves every Python from 3.11 on). Installing from source builds the helper only
 when a compiler is there; without one the install still succeeds and the pure-Python parser serves. Both
 return the same fields for the same bytes (the SDK's tests compare them on the driver's reference headers and a
-fuzz corpus), so the choice changes CPU cost, never the data. On a slow host at a high frame rate, `c_extension:
-absent` is the first thing to check when the kernel reports drops.
+fuzz corpus), so the choice changes CPU cost, never the data. The `capture_engine` object (in
+`driver.identity` and `monitor.profile`; `capture.engine` in a sample) says what this process runs:
+`c_extension` is `present`, `absent` or `present-but-disabled`; `parser`, `harvest` (reading the capture ring)
+and `writer` are each `c` or `python`. On a slow host at a high frame rate, `c_extension` other than `present`
+is the first thing to check when the kernel reports drops.
 
 The fallback is the SDK's own pure-Python parser. scapy and dpkt are not fallbacks: they are optional adapters
 for decoding frame bodies, outside the core.
