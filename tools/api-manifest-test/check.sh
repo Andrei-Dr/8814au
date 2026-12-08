@@ -11,6 +11,10 @@
 #   C2  every file of api/ matches its schema in api/schema/ (a validator of the
 #       JSON Schema subset in use: tools/api-manifest/schema.py); a file without a
 #       schema, a schema without a file or an unchecked keyword fails
+#   C3  the catalog (api/openrpc.json) and the nl80211 map name only what the
+#       facts and the vendored uAPI names have; requirements the driver does
+#       not have yet are listed in api/pending.json and printed; a stale entry
+#       fails (tools/api-manifest/closure.py)
 #
 # Environment: ROOT (the tree, default ../..) and PYTHON, so that mutants.sh can
 # run it on scratch copies.
@@ -45,5 +49,6 @@ count() {
 rule C1 $GEN --check
 rule C1-count count
 rule C2 $PYTHON -B -I $here/../api-manifest/schema.py $ROOT
+rule C3 $PYTHON -B -I $here/../api-manifest/closure.py $ROOT
 [ "$fail" -eq 0 ] || { echo "api-manifest-test: FAILED"; exit 1; }
 echo "api-manifest-test: all rules pass"

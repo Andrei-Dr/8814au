@@ -1,0 +1,7 @@
+{
+  "$comment": "Hand-written. Requirements the catalog (api/openrpc.json) names before the driver source has them; rule C3 lists them on every run and fails an entry once the generated facts carry it, so this file empties as the driver work lands.",
+  "pending": [
+    {"requires": {"monitor_flag": "FCSFAIL"},
+     "until": "the driver reads the fcsfail monitor flag (api/nl80211.json monitor_flags_read)"}
+  ]
+}

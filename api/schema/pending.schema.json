@@ -1,0 +1,36 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "rtl8814au/api/pending.schema.json",
+  "title": "api/pending.json: catalog requirements the driver source does not have yet (hand-written; rule C3 fails a stale entry)",
+  "type": "object",
+  "required": ["pending"],
+  "additionalProperties": false,
+  "properties": {
+    "$comment": {"type": "string"},
+    "pending": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["requires", "until"],
+        "additionalProperties": false,
+        "properties": {
+          "requires": {
+            "anyOf": [
+              {"type": "object", "required": ["monitor_flag"], "additionalProperties": false,
+               "properties": {"monitor_flag": {"type": "string", "pattern": "^[A-Z_]+$"}}},
+              {"type": "object", "required": ["counter"], "additionalProperties": false,
+               "properties": {"counter": {"type": "string", "pattern": "^[a-z0-9_]+$"}}},
+              {"type": "object", "required": ["param"], "additionalProperties": false,
+               "properties": {"param": {"type": "string", "pattern": "^[A-Za-z0-9_]+$"}}},
+              {"type": "object", "required": ["cmd"], "additionalProperties": false,
+               "properties": {"cmd": {"type": "string", "pattern": "^NL80211_CMD_[A-Z0-9_]+$"}}},
+              {"type": "object", "required": ["iftype"], "additionalProperties": false,
+               "properties": {"iftype": {"type": "string", "pattern": "^[a-z_0-9]+$"}}}
+            ]
+          },
+          "until": {"type": "string"}
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "rtl8814au/api/nl80211.map.schema.json",
+  "title": "api/nl80211.map.json: cfg80211 op -> nl80211 commands, and the types of the attributes the SDK encodes or decodes (hand-written)",
+  "type": "object",
+  "required": ["ops", "sets"],
+  "additionalProperties": false,
+  "properties": {
+    "$comment": {"type": "string"},
+    "ops": {
+      "type": "object",
+      "additionalProperties": {"type": "array", "items": {"type": "string", "pattern": "^NL80211_CMD_[A-Z0-9_]+$"}}
+    },
+    "sets": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "string",
+          "pattern": "^(u8|u16|u32|u64|s32|flag|string|binary|mac|u32-list|u32-items|(nested|list|indexed|flags|bitmask):[a-z0-9_]+)$"
+        }
+      }
+    }
+  }
+}

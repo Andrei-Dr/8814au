@@ -1,0 +1,196 @@
+# SPDX-License-Identifier: GPL-2.0
+"""Rule C3: the hand-written files of api/ name only what exists.
+
+- api/nl80211.map.json has one row per cfg80211_ops member of api/nl80211.json
+  and no other; every command it names, every attribute set (keyed by its
+  uAPI enum) and every attribute is in api/vendor/nl80211.names.json; every
+  type is one of the map's grammar and every set it refers to exists.
+- api/openrpc.json: every method has every x- field; an nl80211 x-transport
+  names a uAPI command and attributes the map types; x-since is not past
+  api/api.lock; every x-requires predicate names something the generated
+  facts have (a command some cfg80211 op is reached by, an interface type the
+  driver sets, a monitor flag the driver reads, a counter, a parameter), or is
+  listed in api/pending.json. A pending entry the facts now carry is stale and
+  fails, so that file empties as the driver work lands.
+
+Returns (errors, pending entries in use) so the caller can print the latter.
+"""
+import json
+import os
+import re
+import sys
+
+X_FIELDS = ('x-transport', 'x-privilege', 'x-safety', 'x-idempotent', 'x-requires', 'x-since', 'x-conformance')
+SCALARS = ('u8', 'u16', 'u32', 'u64', 's32', 'flag', 'string', 'binary', 'mac', 'u32-list', 'u32-items')
+REQ_KEYS = ('cmd', 'iftype', 'monitor_flag', 'counter', 'param', 'api')
+
+
+def _names(names, enum):
+    return set(n for n, _ in names.get(enum, []))
+
+
+def _check_map(mp, facts, names, errs):
+    members = [o['member'] for o in facts['nl80211']['ops']]
+    cmds = _names(names, 'nl80211_commands')
+    for m in members:
+        if m not in mp.get('ops', {}):
+            errs.append('nl80211.map.json: cfg80211 op %s: no row' % m)
+    for m, rows in sorted(mp.get('ops', {}).items()):
+        if m not in members:
+            errs.append('nl80211.map.json: %s is not a member of rtw_cfg80211_ops (api/nl80211.json)' % m)
+        for c in rows:
+            if c not in cmds:
+                errs.append('nl80211.map.json: ops.%s: %s is not a uAPI command' % (m, c))
+    sets = mp.get('sets', {})
+    for sname, attrs in sorted(sets.items()):
+        if sname not in names:
+            errs.append('nl80211.map.json: set %s is not a uAPI enum' % sname)
+            continue
+        known = _names(names, sname)
+        for a, t in sorted(attrs.items()):
+            if a not in known:
+                errs.append('nl80211.map.json: %s: %s is not in enum %s' % (sname, a, sname))
+            if t in SCALARS:
+                continue
+            m = re.fullmatch(r'(nested|list|indexed):(\w+)', t)
+            if m:
+                if m.group(2) not in sets:
+                    errs.append('nl80211.map.json: %s.%s: type %s names set %s, which the map does not type'
+                                % (sname, a, t, m.group(2)))
+                continue
+            m = re.fullmatch(r'(flags|bitmask):(\w+)', t)
+            if m:
+                if m.group(2) not in names:
+                    errs.append('nl80211.map.json: %s.%s: type %s names no uAPI enum' % (sname, a, t))
+                continue
+            errs.append('nl80211.map.json: %s.%s: type %r is not one of the map grammar' % (sname, a, t))
+
+
+def _present(kind, value, facts, names, mp):
+    """Does the predicate kind=value hold in the facts? (None: the name is not even in the uAPI)."""
+    if kind == 'cmd':
+        if value not in _names(names, 'nl80211_commands'):
+            return None
+        return any(value in rows for m, rows in mp.get('ops', {}).items()
+                   if m in [o['member'] for o in facts['nl80211']['ops']])
+    if kind == 'iftype':
+        n = 'NL80211_IFTYPE_' + value.upper()
+        if n not in _names(names, 'nl80211_iftype'):
+            return None
+        sets = [x['name'] for x in facts['nl80211']['interface_modes'] + facts['nl80211']['software_iftypes']
+                if x['op'] == 'set']
+        return n in sets
+    if kind == 'monitor_flag':
+        if 'NL80211_MNTR_FLAG_' + value not in _names(names, 'nl80211_mntr_flags'):
+            return None
+        return value in facts['nl80211']['monitor_flags_read']
+    if kind == 'counter':
+        return value in [c['name'] for c in facts['counters']['counters']]
+    if kind == 'param':
+        return value in [p['name'] for p in facts['params']['params']]
+    raise KeyError(kind)
+
+
+def _ver(s):
+    return tuple(int(x) for x in s.split('.'))
+
+
+def check(cat, mp, facts, names, pending, lock):
+    errs = []
+    _check_map(mp, facts, names, errs)
+    pend = {}
+    for p in pending.get('pending', []):
+        (k, v), = [(k, v) for k, v in p['requires'].items()]
+        pend[(k, v)] = False
+    attrs = set(mp.get('sets', {}).get('nl80211_attrs', {}))
+    cmds = _names(names, 'nl80211_commands')
+    seen = set()
+    if not str(cat.get('openrpc', '')).startswith('1.3.'):
+        errs.append('openrpc.json: openrpc must be 1.3.x')
+    for m in cat.get('methods', []):
+        name = m.get('name')
+        where = 'openrpc.json: %s' % name
+        if name in seen:
+            errs.append('%s: defined twice' % where)
+        seen.add(name)
+        for x in X_FIELDS:
+            if x not in m:
+                errs.append('%s: no %s' % (where, x))
+        for t in m.get('x-transport', []):
+            if t.get('kind') != 'nl80211':
+                continue
+            if t.get('cmd') not in cmds:
+                errs.append('%s: x-transport %s is not a uAPI command' % (where, t.get('cmd')))
+            for a in t.get('attrs', []):
+                if a not in attrs:
+                    errs.append('%s: x-transport attribute %s is not typed in nl80211.map.json' % (where, a))
+        if 'x-since' in m and _ver(m['x-since']) > _ver(lock):
+            errs.append('%s: x-since %s is past api.lock %s' % (where, m['x-since'], lock))
+        params = {p['name']: p for p in m.get('params', [])}
+        for r in m.get('x-requires', []):
+            keys = [k for k in r if k != 'when']
+            if len(keys) != 1 or keys[0] not in REQ_KEYS:
+                errs.append('%s: x-requires %r: one of %s (and an optional when)' % (where, r, ', '.join(REQ_KEYS)))
+                continue
+            kind, value = keys[0], r[keys[0]]
+            if 'when' in r:
+                w = r['when']
+                if w.get('param') not in params:
+                    errs.append("%s: x-requires when names param %r, which the method does not have" % (where, w.get('param')))
+            if kind == 'api':
+                if not re.fullmatch(r'>=\d+\.\d+', value):
+                    errs.append('%s: x-requires api %r is not >=MAJOR.MINOR' % (where, value))
+                continue
+            values = [value]
+            if isinstance(value, str) and value.startswith('$param:'):
+                p = params.get(value[len('$param:'):])
+                en = p and p.get('schema', {}).get('enum')
+                if not en:
+                    errs.append('%s: x-requires %s %s: no such param with an enum' % (where, kind, value))
+                    continue
+                values = en
+            for v in values:
+                have = _present(kind, v, facts, names, mp)
+                if have:
+                    continue
+                if (kind, v) in pend:
+                    pend[(kind, v)] = True
+                    continue
+                if have is None:
+                    errs.append("%s: x-requires %s %r is not a uAPI name" % (where, kind, v))
+                elif kind == 'cmd':
+                    errs.append("%s: x-requires cmd %s reaches no cfg80211 op of the driver" % (where, v))
+                else:
+                    errs.append("%s: x-requires %s %r: not in the facts and not in api/pending.json" % (where, kind, v))
+    for (k, v), used in sorted(pend.items()):
+        if _present(k, v, facts, names, mp):
+            errs.append('pending.json: %s %s is stale: the facts carry it now; remove the entry' % (k, v))
+        elif not used:
+            errs.append('pending.json: %s %s is pending but no method requires it' % (k, v))
+    listed = ['%s %s' % kv for kv, used in sorted(pend.items()) if used]
+    return errs, listed
+
+
+def _load(root, rel):
+    with open(os.path.join(root, rel), encoding='utf-8') as f:
+        return json.load(f)
+
+
+def main(argv=None):
+    root = (argv or sys.argv[1:] or ['.'])[0]
+    facts = {'nl80211': _load(root, 'api/nl80211.json'), 'counters': _load(root, 'api/counters.json'),
+             'params': _load(root, 'api/params.json')}
+    errs, listed = check(_load(root, 'api/openrpc.json'), _load(root, 'api/nl80211.map.json'), facts,
+                         _load(root, 'api/vendor/nl80211.names.json')['enums'], _load(root, 'api/pending.json'),
+                         _load(root, 'api/api.lock')['api'])
+    for e in errs:
+        print(e)
+    if errs:
+        return 1
+    print('api-manifest: catalog and map closed over the facts%s'
+          % ('; pending: ' + ', '.join(listed) if listed else ''))
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

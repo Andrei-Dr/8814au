@@ -1,0 +1,123 @@
+# SPDX-License-Identifier: GPL-2.0
+"""closure.py, rule C3: the catalog and the nl80211 map name only what the facts and the uAPI names have."""
+import copy
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'api-manifest'))
+import closure  # noqa: E402
+
+NAMES = {
+    'nl80211_commands': [['NL80211_CMD_UNSPEC', 0], ['NL80211_CMD_GET_WIPHY', 1], ['NL80211_CMD_SET_INTERFACE', 6],
+                         ['NL80211_CMD_NEW_INTERFACE', 7]],
+    'nl80211_attrs': [['NL80211_ATTR_UNSPEC', 0], ['NL80211_ATTR_WIPHY', 1], ['NL80211_ATTR_IFINDEX', 3],
+                      ['NL80211_ATTR_IFTYPE', 5], ['NL80211_ATTR_MNTR_FLAGS', 23]],
+    'nl80211_iftype': [['NL80211_IFTYPE_UNSPECIFIED', 0], ['NL80211_IFTYPE_STATION', 2], ['NL80211_IFTYPE_MONITOR', 6]],
+    'nl80211_mntr_flags': [['__NL80211_MNTR_FLAG_INVALID', 0], ['NL80211_MNTR_FLAG_FCSFAIL', 1]],
+}
+FACTS = {
+    'nl80211': {'ops': [{'member': 'change_virtual_intf'}, {'member': 'add_virtual_intf'}, {'member': 'suspend'}],
+                'interface_modes': [{'name': 'NL80211_IFTYPE_STATION', 'op': 'set'}],
+                'software_iftypes': [{'name': 'NL80211_IFTYPE_MONITOR', 'op': 'set'}],
+                'monitor_flags_read': []},
+    'counters': {'counters': [{'name': 'rx_x'}]},
+    'params': {'params': [{'name': 'rtw_a'}]},
+}
+MAP = {
+    'ops': {'change_virtual_intf': ['NL80211_CMD_SET_INTERFACE'], 'add_virtual_intf': ['NL80211_CMD_NEW_INTERFACE'],
+            'suspend': []},
+    'sets': {'nl80211_attrs': {'NL80211_ATTR_IFINDEX': 'u32', 'NL80211_ATTR_IFTYPE': 'u32',
+                               'NL80211_ATTR_MNTR_FLAGS': 'flags:nl80211_mntr_flags'}},
+}
+
+
+def method(name, **kw):
+    m = {'name': name, 'params': [{'name': 'ifname', 'required': True, 'schema': {'type': 'string'}},
+                                  {'name': 'flags', 'required': False, 'schema': {'type': 'array'}},
+                                  {'name': 'iftype', 'required': False, 'schema': {'enum': ['station', 'monitor']}}],
+         'x-transport': [{'kind': 'nl80211', 'cmd': 'NL80211_CMD_SET_INTERFACE', 'attrs': ['NL80211_ATTR_IFINDEX']}],
+         'x-privilege': 'CAP_NET_ADMIN', 'x-safety': 'reversible', 'x-idempotent': True,
+         'x-requires': [{'cmd': 'NL80211_CMD_SET_INTERFACE'}, {'iftype': 'monitor'}], 'x-since': '1.0',
+         'x-conformance': name.replace('.', '_')}
+    m.update(kw)
+    return m
+
+
+CAT = {'openrpc': '1.3.2', 'methods': [method('iface.set_type')]}
+PENDING = {'pending': []}
+
+
+class Closure(unittest.TestCase):
+    def errs(self, cat=CAT, mp=MAP, facts=FACTS, pending=PENDING, lock='1.0'):
+        return closure.check(cat, mp, facts, NAMES, pending, lock)[0]
+
+    def test_clean(self):
+        self.assertEqual(self.errs(), [])
+
+    def test_map_row_missing_and_extra(self):
+        mp = copy.deepcopy(MAP)
+        del mp['ops']['suspend']
+        mp['ops']['no_such_member'] = []
+        e = self.errs(mp=mp)
+        self.assertTrue(any('suspend: no row' in x for x in e), e)
+        self.assertTrue(any('no_such_member' in x and 'not a member' in x for x in e), e)
+
+    def test_map_names_must_be_uapi(self):
+        mp = copy.deepcopy(MAP)
+        mp['ops']['suspend'] = ['NL80211_CMD_NOPE']
+        mp['sets']['nl80211_attrs']['NL80211_ATTR_NOPE'] = 'u32'
+        mp['sets']['nl80211_attrs']['NL80211_ATTR_IFINDEX'] = 'nested:no_set'
+        e = self.errs(mp=mp)
+        for want in ('NL80211_CMD_NOPE', 'NL80211_ATTR_NOPE', 'no_set'):
+            self.assertTrue(any(want in x for x in e), (want, e))
+
+    def test_requires_must_exist(self):
+        cat = {'openrpc': '1.3.2', 'methods': [method('a.b', **{'x-requires': [
+            {'cmd': 'NL80211_CMD_GET_WIPHY'}, {'iftype': 'ap'}, {'counter': 'rx_nope'}, {'param': 'rtw_nope'},
+            {'monitor_flag': 'FCSFAIL'}]})]}
+        e = self.errs(cat=cat)
+        for want in ('NL80211_CMD_GET_WIPHY', "iftype 'ap'", 'rx_nope', 'rtw_nope', 'FCSFAIL'):
+            self.assertTrue(any(want in x for x in e), (want, e))
+
+    def test_pending_admits_and_is_listed(self):
+        cat = {'openrpc': '1.3.2', 'methods': [method('a.b', **{'x-requires': [{'monitor_flag': 'FCSFAIL'}]})]}
+        pend = {'pending': [{'requires': {'monitor_flag': 'FCSFAIL'}, 'until': 'x'}]}
+        errs, listed = closure.check(cat, MAP, FACTS, NAMES, pend, '1.0')
+        self.assertEqual(errs, [])
+        self.assertEqual(listed, ['monitor_flag FCSFAIL'])
+
+    def test_pending_goes_stale(self):
+        facts = copy.deepcopy(FACTS)
+        facts['nl80211']['monitor_flags_read'] = ['FCSFAIL']
+        pend = {'pending': [{'requires': {'monitor_flag': 'FCSFAIL'}, 'until': 'x'}]}
+        e = self.errs(facts=facts, pending=pend)
+        self.assertTrue(any('stale' in x for x in e), e)
+
+    def test_param_forms(self):
+        ok = {'openrpc': '1.3.2', 'methods': [method('a.b', **{'x-requires': [
+            {'iftype': '$param:iftype'}, {'monitor_flag': 'FCSFAIL', 'when': {'param': 'flags', 'contains': 'fcsfail'}}]})]}
+        pend = {'pending': [{'requires': {'monitor_flag': 'FCSFAIL'}, 'until': 'x'}]}
+        self.assertEqual(closure.check(ok, MAP, FACTS, NAMES, pend, '1.0')[0], [])
+        bad = copy.deepcopy(ok)
+        bad['methods'][0]['params'][2]['schema']['enum'].append('ap')
+        bad['methods'][0]['x-requires'][1]['when']['param'] = 'nope'
+        e = closure.check(bad, MAP, FACTS, NAMES, pend, '1.0')[0]
+        self.assertTrue(any("iftype 'ap'" in x for x in e), e)
+        self.assertTrue(any("'nope'" in x for x in e), e)
+
+    def test_x_fields_transport_and_since(self):
+        m = method('a.b', **{'x-since': '1.1'})
+        del m['x-safety']
+        m['x-transport'][0]['attrs'] = ['NL80211_ATTR_WIPHY']
+        e = self.errs(cat={'openrpc': '1.3.2', 'methods': [m]})
+        for want in ('x-safety', 'NL80211_ATTR_WIPHY', 'x-since 1.1'):
+            self.assertTrue(any(want in x for x in e), (want, e))
+
+    def test_duplicate_method(self):
+        e = self.errs(cat={'openrpc': '1.3.2', 'methods': [method('a.b'), method('a.b')]})
+        self.assertTrue(any('twice' in x for x in e), e)
+
+
+if __name__ == '__main__':
+    unittest.main()
