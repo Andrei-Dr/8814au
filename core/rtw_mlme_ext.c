@@ -7321,8 +7321,17 @@ unsigned int OnAction_sa_query(_adapter *padapter, union recv_frame *precv_frame
 			answered = rtw_sa_query_answer(&psta->sa_query
 				, rtw_sta_timer_due(psta, psta->sa_query_session), tid);
 			_exit_critical_bh(&psta->lock, &irqL);
-			if (answered)
+			if (answered) {
 				_cancel_timer_ex(&psta->dot11w_expire_timer);
+				/*
+				 * The handler the stop waited for may have sent one more
+				 * request and lost its timer to this stop: nothing is
+				 * asked any more.
+				 */
+				_enter_critical_bh(&psta->lock, &irqL);
+				rtw_sa_query_settled(&psta->sa_query);
+				_exit_critical_bh(&psta->lock, &irqL);
+			}
 			RTW_INFO("OnAction_sa_query response,action=%d, tid=%04x, %s\n", pframe[WLAN_HDR_A3_LEN + 1], tid
 				, answered ? "cancel timer" : "no request with it: ignored");
 		}
@@ -13506,7 +13515,8 @@ void sa_query_timer_hdl(void *ctx)
 	 * left, the end of the association once all of them went unanswered.
 	 */
 	_enter_critical_bh(&psta->lock, &irqL);
-	due = rtw_sa_query_expired(&psta->sa_query, 1);
+	/* asked again under the lock: the entry may have changed hands since the look above */
+	due = rtw_sa_query_expired(&psta->sa_query, rtw_sta_timer_due(psta, psta->sa_query_session));
 	sent = psta->sa_query.sent;
 	_exit_critical_bh(&psta->lock, &irqL);
 

@@ -54,11 +54,13 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c
 	 awk '/^unsigned int OnAction_sa_query\(/ { p = 1 } \
 	     p && /^\t\t\tanswered = rtw_sa_query_answer\(&psta->sa_query$$/ { c = 1; next } \
 	     p && c == 1 { c = /^\t\t\t\t, rtw_sta_timer_due\(psta, psta->sa_query_session\), tid\);$$/ ? 2 : 0; next } \
-	     p && /^\t\t\tif \(answered\)$$/ { if (c == 2) c = 3; next } \
-	     p && /_cancel_timer_ex\(&psta->dot11w_expire_timer\);/ { n++; if (c != 3) bad = 1; c = 0 } \
+	     p && /^\t\t\tif \(answered\) \{$$/ { if (c == 2) c = 3; next } \
+	     p && /_cancel_timer_ex\(&psta->dot11w_expire_timer\);/ { n++; if (c != 3) bad = 1; c = 4; next } \
+	     p && c == 4 && /^\t\t\t\t_enter_critical_bh\(&psta->lock, &irqL\);$$/ { c = 5; next } \
+	     p && c == 5 { if (/^\t\t\t\trtw_sa_query_settled\(&psta->sa_query\);$$/) settled = 1; c = 0 } \
 	     p && /^}/ { exit } \
-	     END { exit !(n == 1 && !bad) }' $(CORE)/rtw_mlme_ext.c || \
-		{ echo "wiring: an SA Query response stops the timeout without being matched to a request of that station"; exit 1; }
+	     END { exit !(n == 1 && !bad && settled) }' $(CORE)/rtw_mlme_ext.c || \
+		{ echo "wiring: an SA Query response stops the timeout without being matched to a request of that station, or leaves a request on record behind the stopped timer"; exit 1; }
 	@awk '/^void issue_action_SA_Query\(/ { p = 1 } \
 	     p && /rtw_sta_set_timer\(padapter, psta, pwlanhdr->addr1,/ { c = 1; next } \
 	     p && c == 1 { ok = /&psta->dot11w_expire_timer, &psta->sa_query_session, RTW_SA_QUERY_RETRY_MS\);/; c = 0 } \
@@ -71,7 +73,7 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c
 	     p && /^}/ { exit } \
 	     END { exit !(n == 1 && !bad) }' $(CORE)/rtw_mlme_ext.c && \
 	 awk '/^void sa_query_timer_hdl\(/ { p = 1 } \
-	     p && /^\tdue = rtw_sa_query_expired\(&psta->sa_query, 1\);$$/ { e = 1 } \
+	     p && /^\tdue = rtw_sa_query_expired\(&psta->sa_query, rtw_sta_timer_due\(psta, psta->sa_query_session\)\);$$/ { e = 1 } \
 	     p && /^\tif \(due == RTW_SA_QUERY_IDLE\)$$/ { c = 1; next } \
 	     p && c == 1 { idle = /^\t\treturn;$$/; c = 0 } \
 	     p && /^\tif \(due == RTW_SA_QUERY_RESEND\) \{$$/ { r = 1 } \

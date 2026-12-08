@@ -213,11 +213,52 @@ static void test_sa_query_retry(void)
 	CHECK(tick(&q, 0, 1) == RTW_SA_QUERY_IDLE && q.sent == 0, "the timer acts for an earlier association");
 }
 
+/*
+ * An answer arrives on one CPU while the retry timer's handler, on another,
+ * is about to send the next request. The handler has decided to send; the
+ * answer ends the procedure and stops the timer, waiting for the handler;
+ * the handler's request puts itself on record and arms the timer, which the
+ * waiting stop then takes away. What is on record then has no timer behind
+ * it. The answer path settles it once the stop has returned: nothing is
+ * asked, and the next cause starts a procedure.
+ */
+static void test_sa_query_answer_meets_retry(void)
+{
+	struct rtw_sa_query q;
+	unsigned int before, t;
+
+	for (t = 1; t < RTW_SA_QUERY_TRIES; t++) {
+		memset(&q, 0, sizeof(q));
+		next_tid = 0x900;
+		rtw_sa_query_begin(&q, 1);
+		rtw_sa_query_sent(&q, 1, next_tid++);
+		for (before = 1; before < t; before++)
+			tick(&q, 1, 1);
+
+		/* the handler: the timer fired, another request is due; it lets the lock go to send it */
+		CHECK(rtw_sa_query_expired(&q, 1) == RTW_SA_QUERY_RESEND, "try %u: no request due", t);
+		before = q.sent;
+		/* the other CPU: the answer to the first request; the stop of the timer waits for the handler */
+		CHECK(rtw_sa_query_answer(&q, 1, 0x900), "try %u: the answer is not taken", t);
+		/* the handler goes on: its request is on record, its timer armed; the same count reads as a missed try */
+		rtw_sa_query_sent(&q, 1, next_tid++);
+		if (q.sent == before)
+			rtw_sa_query_missed(&q);
+		CHECK(q.sent > 0, "try %u: the model lost the request the handler sent", t);
+		/* the stop returns, having taken the timer the handler armed: the answer path settles */
+		rtw_sa_query_settled(&q);
+		CHECK(q.sent == 0, "try %u: a request is on record with no timer behind it", t);
+		CHECK(rtw_sa_query_begin(&q, 1), "try %u: the next cause starts no procedure", t);
+		CHECK(rtw_sa_query_expired(&q, 1) == RTW_SA_QUERY_IDLE, "try %u: a timer that survived acts", t);
+	}
+}
+
 int main(void)
 {
 	test_rx_checked();
 	test_sa_query_answer();
 	test_sa_query_retry();
+	test_sa_query_answer_meets_retry();
 
 	printf("pmf-test: %lu checks, %lu failures\n", t_checks, t_failures);
 	return t_failures ? 1 : 0;

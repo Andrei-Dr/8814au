@@ -97,7 +97,13 @@ mutant "SA Query: a request is not kept" $H \
 mutant "SA Query: a full table forgets the newest request" $H \
 	's/\t\tfor \(i = 1; i < RTW_SA_QUERY_TRIES; i\+\+\)\n\t\t\tq->tid\[i - 1\] = q->tid\[i\];\n//'
 mutant "site: any SA Query response stops the timeout" $M \
-	's/\t\t\tif \(answered\)\n(\t\t\t\t_cancel_timer_ex\(&psta->dot11w_expire_timer\);)/$1/'
+	's/\t\t\tif \(answered\) \{\n(\t\t\t\t_cancel_timer_ex\(&psta->dot11w_expire_timer\);)/\t\t\t{\n$1/'
+mutant "answer: a request sent while the answer was taken stays on record" $H \
+	's/(rtw_sa_query_settled\(struct rtw_sa_query \*q\)\n\{\n)\tq->sent = 0;\n/$1/'
+mutant "site: a request sent while the answer was taken stays on record" $M \
+	's/\t\t\t\trtw_sa_query_settled\(&psta->sa_query\);\n//'
+mutant "site: the retry timer acts for whoever has the entry now" $M \
+	's/due = rtw_sa_query_expired\(&psta->sa_query, rtw_sta_timer_due\(psta, psta->sa_query_session\)\);/due = rtw_sa_query_expired(\&psta->sa_query, 1);/'
 mutant "site: the identifier of a request is not kept" $M \
 	's/\t\t\t\trtw_sa_query_sent\(&psta->sa_query\n[^\n]*\n//'
 mutant "site: the request carries another identifier than the one kept" $M \

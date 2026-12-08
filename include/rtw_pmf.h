@@ -108,6 +108,21 @@ static inline void rtw_sa_query_missed(struct rtw_sa_query *q)
 	}
 }
 
+/*
+ * The retry timer has been stopped for an answer, and its handler waited
+ * for. While the response was being taken, that handler may have been
+ * sending the next request on another CPU: the request puts itself on
+ * record and arms the timer again, and the stop that waits for the handler
+ * then takes that timer away. A request on record with no timer behind it
+ * would hold off every later procedure of the association
+ * (rtw_sa_query_begin()). The procedure is answered and over: nothing is
+ * asked, whatever was put on record meanwhile.
+ */
+static inline void rtw_sa_query_settled(struct rtw_sa_query *q)
+{
+	q->sent = 0;
+}
+
 /* the retry timer fired; a timeout ends the procedure */
 static inline enum rtw_sa_query_due rtw_sa_query_expired(struct rtw_sa_query *q, int live)
 {
