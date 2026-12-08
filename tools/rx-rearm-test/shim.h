@@ -53,7 +53,18 @@ typedef enum { BAND_ON_2_4G = 0, BAND_ON_5G = 1 } BAND_TYPE;
 enum rf_path { RF_PATH_A, RF_PATH_B, RF_PATH_C, RF_PATH_D };
 enum channel_width { CHANNEL_WIDTH_20, CHANNEL_WIDTH_40, CHANNEL_WIDTH_80 };
 
-struct dm_struct { int unused; };
+/* phydm_write_dig_reg() is cut out of hal/phydm/phydm_dig.c: what it needs */
+#define ODM_CE 0x04
+#define DM_ODM_SUPPORT_TYPE ODM_CE
+#define RTL8721D_SUPPORT 0
+#define DBG_DIG 0
+#define PHYDM_DBG(...) do { } while (0)
+
+struct phydm_dig_struct { u8 cur_ig_value; };
+struct dm_struct {
+	struct phydm_dig_struct dm_dig_table;
+	void *adapter;
+};
 
 typedef struct {
 	u8 current_channel;
@@ -77,7 +88,10 @@ typedef struct adapter {
 #define RTW_INFO(...) do { } while (0)
 
 /* every operation on the device, in order */
-enum ev_type { EV_RF_W, EV_BB_W, EV_BAND, EV_BW, EV_TXPWR, EV_IQK, EV_H2C };
+enum ev_type {
+	EV_RF_W, EV_BB_W, EV_BB_R, EV_BAND, EV_BW, EV_TXPWR, EV_IQK, EV_H2C,
+	EV_LOCK, EV_UNLOCK, EV_DIG_W
+};
 struct ev { enum ev_type type; u32 a, b, c, d; };
 
 static struct ev evlog[512];
@@ -90,6 +104,28 @@ static void ev_add(enum ev_type type, u32 a, u32 b, u32 c, u32 d)
 	if (nev < ARRAY_SIZE(evlog))
 		evlog[nev] = (struct ev){ type, a, b, c, d };
 	nev++;
+}
+
+/*
+ * The lock of the initial gain registers (rtw_hal_igi_lock()), as one
+ * thread sees it: how deep it is held, every access to an initial gain
+ * register without it, every unlock without a lock and lock inside a lock.
+ * A second thread that wants the lock while it is held waits in igi_waiter
+ * and runs when it is released.
+ */
+static unsigned int igi_depth, igi_lock_errors, igi_unlocked;
+static void (*igi_waiter)(void);
+static void (*bb_w_hook)(u32 reg); /* after every baseband write of the code under test */
+
+static bool is_igi_reg(u32 reg)
+{
+	return reg == rA_IGI_Jaguar || reg == rB_IGI_Jaguar || reg == rC_IGI_Jaguar2 || reg == rD_IGI_Jaguar2;
+}
+
+static void igi_access(u32 reg)
+{
+	if (is_igi_reg(reg) && !igi_depth)
+		igi_unlocked++;
 }
 
 static u32 mask_shift(u32 mask)
@@ -109,14 +145,58 @@ static u32 PHY_CalculateBitShift(u32 mask)
 static u32 phy_query_bb_reg(PADAPTER a, u32 reg, u32 mask)
 {
 	(void)a;
+	igi_access(reg);
+	ev_add(EV_BB_R, reg, mask, 0, 0);
 	return (bb_reg[reg / 4] & mask) >> mask_shift(mask);
 }
 
 static void phy_set_bb_reg(PADAPTER a, u32 reg, u32 mask, u32 val)
 {
 	(void)a;
+	igi_access(reg);
 	bb_reg[reg / 4] = (bb_reg[reg / 4] & ~mask) | ((val << mask_shift(mask)) & mask);
 	ev_add(EV_BB_W, reg, mask, val, 0);
+	if (bb_w_hook)
+		bb_w_hook(reg);
+}
+
+static void rtw_hal_igi_lock(PADAPTER a)
+{
+	(void)a;
+	if (igi_depth++)
+		igi_lock_errors++;
+	ev_add(EV_LOCK, 0, 0, 0, 0);
+}
+
+/* the event keeps the gain control's record as it is when the lock goes */
+static void rtw_hal_igi_unlock(PADAPTER a)
+{
+	void (*waiter)(void) = igi_waiter;
+
+	if (!igi_depth) {
+		igi_lock_errors++;
+		return;
+	}
+	igi_depth--;
+	ev_add(EV_UNLOCK, a->hal.odmpriv.dm_dig_table.cur_ig_value, 0, 0, 0);
+	if (!igi_depth && waiter) {
+		igi_waiter = NULL;
+		waiter();
+	}
+}
+
+/* the gain control's registers: one initial gain on all four paths */
+static void phydm_write_dig_reg_c50(void *dm_void, u8 igi)
+{
+	static const u32 reg[] = { rA_IGI_Jaguar, rB_IGI_Jaguar, rC_IGI_Jaguar2, rD_IGI_Jaguar2 };
+	unsigned int i;
+
+	(void)dm_void;
+	for (i = 0; i < ARRAY_SIZE(reg); i++) {
+		igi_access(reg[i]);
+		bb_reg[reg[i] / 4] = (bb_reg[reg[i] / 4] & ~0x7fu) | (igi & 0x7f);
+	}
+	ev_add(EV_DIG_W, igi, 0, 0, 0);
 }
 
 static void phy_set_rf_reg(PADAPTER a, enum rf_path path, u32 reg, u32 mask, u32 val)

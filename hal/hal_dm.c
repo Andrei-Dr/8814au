@@ -129,6 +129,34 @@ void rtw_hal_iqk_trigger_offch(_adapter *adapter, bool recovery)
 	_exit_critical_mutex(&dvobj->setch_mutex, NULL);
 }
 
+/*
+ * The initial gain registers of the four paths, and the gain control's
+ * record of what it wrote there (dm_dig_table.cur_ig_value).
+ *
+ * The gain control writes the registers when its target differs from that
+ * record (phydm_write_dig_reg()). The receiver re-arm that ends a retune
+ * (phy_rx_rearm_8814a()) reads each register, writes another value and the
+ * one it read back. The gain control runs in the command thread, from the
+ * watchdog and from a scan. A retune runs there too, and in the thread of an
+ * open, a resume or an nl80211 management transmit. Interleaved, the re-arm
+ * writes back a value the gain control has just replaced, and the gain
+ * control, whose record says the new one, does not write again before its
+ * target moves. Both hold this lock from their first access to their last.
+ *
+ * A leaf: taken with setch_mutex held (a retune) and without (the
+ * watchdog), and nothing is taken under it but the lock of the register
+ * I/O. Not interruptible: neither section may be skipped.
+ */
+void rtw_hal_igi_lock(_adapter *adapter)
+{
+	_enter_critical_mutex_lock(&adapter_to_dvobj(adapter)->igi_mutex, NULL);
+}
+
+void rtw_hal_igi_unlock(_adapter *adapter)
+{
+	_exit_critical_mutex(&adapter_to_dvobj(adapter)->igi_mutex, NULL);
+}
+
 void rtw_hal_update_iqk_fw_offload_cap(_adapter *adapter)
 {
 	PHAL_DATA_TYPE hal = GET_HAL_DATA(adapter);

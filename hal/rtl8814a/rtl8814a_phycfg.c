@@ -2101,9 +2101,11 @@ HAL_HandleSwChnl8814A(/*  Call after initialization */
  *
  * So write another initial gain and the old one back, on every path: the
  * gain of A or B brings A, B and D back, that of C or D only its own path,
- * and writing the value the register already holds does nothing. The gain
- * control may move the gain between the read and the last write here; it
- * then corrects it at its next change, one step of the gain later.
+ * and writing the value the register already holds does nothing.
+ *
+ * The gain control writes these registers from another thread
+ * (rtw_hal_igi_lock()). Under its lock the value read here and written back
+ * is the one it wrote last, or its next write comes after the last one here.
  */
 static void phy_rx_rearm_8814a(PADAPTER Adapter)
 {
@@ -2113,11 +2115,13 @@ static void phy_rx_rearm_8814a(PADAPTER Adapter)
 	u32 igi;
 	u8 i;
 
+	rtw_hal_igi_lock(Adapter);
 	for (i = 0; i < ARRAY_SIZE(igi_reg); i++) {
 		igi = phy_query_bb_reg(Adapter, igi_reg[i], RTW_RX_REARM_IGI_MASK);
 		phy_set_bb_reg(Adapter, igi_reg[i], RTW_RX_REARM_IGI_MASK, rtw_rx_rearm_igi(igi));
 		phy_set_bb_reg(Adapter, igi_reg[i], RTW_RX_REARM_IGI_MASK, igi);
 	}
+	rtw_hal_igi_unlock(Adapter);
 }
 
 void

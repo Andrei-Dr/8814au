@@ -9,7 +9,11 @@
  *   - a band change writes the RF (0x18, every path, once) before the
  *     baseband changes band; inside a band the vendor's order stays;
  *   - every retune ends with the initial gain of all four paths written to
- *     another value and back, after the last thing that touches the RF.
+ *     another value and back, after the last thing that touches the RF;
+ *   - the re-arm and the gain control's own write of those registers
+ *     (phydm_write_dig_reg(), cut out of hal/phydm/phydm_dig.c) exclude each
+ *     other: with the gain control writing in the middle of a re-arm, the
+ *     registers end up with what the gain control wrote.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -49,6 +53,10 @@ static void setup(u8 from, u8 to)
 	memset(&ad, 0, sizeof(ad));
 	memset(bb_reg, 0, sizeof(bb_reg));
 	nev = 0;
+	igi_depth = igi_lock_errors = igi_unlocked = 0;
+	igi_waiter = NULL;
+	bb_w_hook = NULL;
+	ad.hal.odmpriv.adapter = &ad;
 	bb_band_reg = from > 14 ? BIT7 : 0;
 	ad.hal.NumTotalRFPath = 4;
 	ad.hal.current_channel = to;
@@ -110,21 +118,33 @@ static void check_rf18(u8 ch, const char *what)
 	CHECK(seen == 4, "%s: RF 0x18 written %u times, want once per path", what, seen);
 }
 
+/* where the re-arm starts: everything else of a retune comes before it */
+static int rearm_at(void)
+{
+	return last(EV_LOCK);
+}
+
 /*
- * The re-arm: the last eight operations are, for A, B, C and D in turn, the
- * initial gain written to another value, then to the value it had.
+ * The re-arm: the last operations are the lock of the initial gain
+ * registers, for A, B, C and D in turn the initial gain read, written to
+ * another value, then to the value it had, and the unlock.
  */
 static void check_rearm_last(const u32 *igi_before, const char *what)
 {
 	unsigned int p;
+	int l = rearm_at();
 
-	CHECK(nev >= 8, "%s: %u operations", what, nev);
-	if (nev < 8)
+	CHECK(nev >= 14 && l == (int)nev - 14 && evlog[nev - 1].type == EV_UNLOCK,
+	      "%s: the retune does not end with the re-arm under the lock of the gain registers (%u operations, lock at %d)", what, nev, l);
+	CHECK(!igi_unlocked && !igi_lock_errors && !igi_depth, "%s: %u accesses to an initial gain without the lock, %u lock errors, depth %u",
+	      what, igi_unlocked, igi_lock_errors, igi_depth);
+	if (nev < 14 || l != (int)nev - 14)
 		return;
 	for (p = 0; p < 4; p++) {
-		const struct ev *w1 = &evlog[nev - 8 + 2 * p], *w2 = w1 + 1;
+		const struct ev *r = &evlog[l + 1 + 3 * p], *w1 = r + 1, *w2 = r + 2;
 		u32 old = igi_before[p] & RTW_RX_REARM_IGI_MASK;
 
+		CHECK(r->type == EV_BB_R && r->a == igi_regs[p] && r->b == RTW_RX_REARM_IGI_MASK, "%s: path %u: the gain is not read first", what, p);
 		CHECK(w1->type == EV_BB_W && w2->type == EV_BB_W, "%s: path %u: the retune does not end with the re-arm", what, p);
 		CHECK(w1->a == igi_regs[p] && w2->a == igi_regs[p], "%s: path %u: registers 0x%x 0x%x", what, p, w1->a, w2->a);
 		CHECK(w1->b == RTW_RX_REARM_IGI_MASK && w2->b == RTW_RX_REARM_IGI_MASK, "%s: path %u: mask", what, p);
@@ -172,7 +192,7 @@ static void test_band_change(u8 from, u8 to)
 	CHECK(evlog[first(EV_BAND)].a == (to > 14 ? BAND_ON_5G : BAND_ON_2_4G), "%s: wrong band", what);
 	check_rf18(to, what);
 	CHECK(last(EV_RF_W) < first(EV_BAND), "%s: RF 0x18 written after the baseband changed band", what);
-	CHECK(count(EV_TXPWR) == 1 && last(EV_TXPWR) < (int)nev - 8, "%s: transmit power set after the re-arm", what);
+	CHECK(count(EV_TXPWR) == 1 && last(EV_TXPWR) < rearm_at(), "%s: transmit power set after the re-arm", what);
 	check_rearm_last(igi, what);
 	CHECK(!ad.hal.bSwChnl && !ad.hal.bSwChnlAndSetBWInProgress, "%s: switch left pending", what);
 }
@@ -237,7 +257,7 @@ static void test_bw_only_and_iqk(void)
 	phy_SwChnlAndSetBwMode8814A(&ad);
 	CHECK(count(EV_RF_W) == 0 && count(EV_BAND) == 0, "bandwidth only: the channel was written");
 	CHECK(count(EV_BW) == 1 && count(EV_IQK) == 1, "bandwidth only: bandwidth or IQK missing");
-	CHECK(last(EV_IQK) < (int)nev - 8, "the IQK runs after the re-arm");
+	CHECK(last(EV_IQK) < rearm_at(), "the IQK runs after the re-arm");
 	check_rearm_last(igi, "bandwidth only, with IQK");
 	CHECK(!ad.hal.bNeedIQK && !ad.hal.bSetChnlBW, "bandwidth only: left pending");
 }
@@ -262,6 +282,71 @@ static void test_cannot_run(void)
 	CHECK(nev == 0, "a device that cannot run: %u operations", nev);
 }
 
+/* the gain control's write: the registers and its record of them inside one hold of the lock */
+static void test_gain_control_write(void)
+{
+	setup(6, 6);
+	ad.hal.odmpriv.dm_dig_table.cur_ig_value = 0x20;
+	phydm_write_dig_reg(&ad.hal.odmpriv, 0x2a);
+	CHECK(nev == 3 && evlog[0].type == EV_LOCK && evlog[1].type == EV_DIG_W && evlog[2].type == EV_UNLOCK,
+	      "the gain control: not lock, registers, unlock (%u operations)", nev);
+	CHECK(nev == 3 && evlog[1].a == 0x2a && evlog[2].a == 0x2a, "the gain control: its record changes after the lock is released");
+	CHECK(ad.hal.odmpriv.dm_dig_table.cur_ig_value == 0x2a, "the gain control: record 0x%x", ad.hal.odmpriv.dm_dig_table.cur_ig_value);
+	CHECK(!igi_unlocked && !igi_lock_errors && !igi_depth, "the gain control: %u accesses without the lock, %u lock errors, depth %u",
+	      igi_unlocked, igi_lock_errors, igi_depth);
+}
+
+/*
+ * The gain control, in another thread, wants to write a new gain right after
+ * the @race_at-th write of the re-arm. A thread that finds the lock held
+ * waits and runs when it is released; one that finds it free runs at once,
+ * in the middle of the re-arm.
+ */
+#define RACE_OLD 0x20
+#define RACE_NEW 0x22
+static unsigned int race_at, race_seen;
+
+static void race_gain_control(void)
+{
+	phydm_write_dig_reg(&ad.hal.odmpriv, RACE_NEW);
+}
+
+static void race_hook(u32 reg)
+{
+	if (!is_igi_reg(reg) || ++race_seen != race_at)
+		return;
+	if (igi_depth)
+		igi_waiter = race_gain_control;
+	else
+		race_gain_control();
+}
+
+static void test_rearm_against_gain_control(void)
+{
+	unsigned int n, p;
+
+	for (n = 1; n <= 8; n++) {
+		setup(6, 104);
+		for (p = 0; p < 4; p++)
+			bb_reg[igi_regs[p] / 4] = RACE_OLD | 0xabcd00;
+		ad.hal.odmpriv.dm_dig_table.cur_ig_value = RACE_OLD;
+		race_at = n;
+		race_seen = 0;
+		bb_w_hook = race_hook;
+		phy_SwChnlAndSetBwMode8814A(&ad);
+		bb_w_hook = NULL;
+
+		CHECK(race_seen == 8, "write %u: the re-arm made %u writes", n, race_seen);
+		CHECK(count(EV_DIG_W) == 1 && ad.hal.odmpriv.dm_dig_table.cur_ig_value == RACE_NEW, "write %u: the gain control did not write", n);
+		for (p = 0; p < 4; p++)
+			CHECK(bb_reg[igi_regs[p] / 4] == (RACE_NEW | 0xabcd00),
+			      "the gain control writing after write %u of the re-arm: path %u holds 0x%x, the gain control's record says 0x%x",
+			      n, p, bb_reg[igi_regs[p] / 4] & RTW_RX_REARM_IGI_MASK, RACE_NEW);
+		CHECK(!igi_unlocked && !igi_lock_errors && !igi_depth, "write %u: %u accesses without the lock, %u lock errors, depth %u",
+		      n, igi_unlocked, igi_lock_errors, igi_depth);
+	}
+}
+
 int main(void)
 {
 	static const u8 cross[][2] = {
@@ -283,12 +368,14 @@ int main(void)
 	test_bw_only_and_iqk();
 	test_mp_mode();
 	test_cannot_run();
+	test_gain_control_write();
+	test_rearm_against_gain_control();
 
 	if (failures) {
 		printf("rx-rearm-test: %d checks failed\n", failures);
 		return 1;
 	}
-	printf("rx-rearm-test: %zu band changes, %zu moves inside a band, 5 special cases, the gain rule over its whole field: ok\n",
+	printf("rx-rearm-test: %zu band changes, %zu moves inside a band, 5 special cases, the gain rule over its whole field, the gain control writing at each of the 8 writes of a re-arm: ok\n",
 	       ARRAY_SIZE(cross), ARRAY_SIZE(inside));
 	return 0;
 }

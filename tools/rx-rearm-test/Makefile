@@ -20,6 +20,7 @@ WARN := -Wall -Wextra -Werror -Wshadow
 CFLAGS := -std=gnu11 -O1 -g -fno-omit-frame-pointer $(WARN) $(SAN) -iquote $(INC)
 OUT := rx_rearm_test
 SRC := $(HAL)/rtl8814a/rtl8814a_phycfg.c
+DIG := $(HAL)/phydm/phydm_dig.c
 
 .PHONY: check mutants clean
 
@@ -33,7 +34,7 @@ $(OUT): main.c shim.h extract.h $(INC)/rtw_rx_rearm.h
 # three in the vendor's style have their return type on the line above the
 # name, so it is written here. The registers of shim.h are checked against
 # the headers that define them.
-extract.h: $(SRC) shim.h $(INC)/Hal8814PhyReg.h $(INC)/rtl8814a_spec.h
+extract.h: $(SRC) $(DIG) shim.h $(INC)/Hal8814PhyReg.h $(INC)/rtl8814a_spec.h
 	@for c in 'rA_IGI_Jaguar[[:space:]]+0xc50' 'rB_IGI_Jaguar[[:space:]]+0xe50' 'rC_IGI_Jaguar2[[:space:]]+0x1850' \
 		'rD_IGI_Jaguar2[[:space:]]+0x1A50' 'RF_CHNLBW_Jaguar[[:space:]]+0x18'; do \
 		grep -Eq "^#define[[:space:]]+$$c([[:space:]]|$$)" $(INC)/Hal8814PhyReg.h || \
@@ -45,9 +46,11 @@ extract.h: $(SRC) shim.h $(INC)/Hal8814PhyReg.h $(INC)/rtl8814a_spec.h
 	     /^phy_SwBand8814A\($$/ { print "static BOOLEAN"; p = 1 } \
 	     /^phy_SwChnl8814A\($$/ || /^phy_SwChnlAndSetBwMode8814A\($$/ { print "static void"; p = 1 } \
 	     p { print } p && /^}/ { p = 0; print "" }' $(SRC) > $@
+	awk '/^void phydm_write_dig_reg\(/ { print "static"; p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(DIG) >> $@
 	@for f in 'static u8 phy_bb_band_8814a' 'static u8 phy_ch_band_8814a' 'static void phy_rf_set_channel_8814a' \
-		'static void phy_rx_rearm_8814a' 'phy_SwBand8814A\($$' 'phy_SwChnl8814A\($$' 'phy_SwChnlAndSetBwMode8814A\($$'; do \
-		[ "$$(grep -Ec "^$$f" $@)" = 1 ] || { echo "extract.h: '$$f' not found once in $(SRC)"; rm -f $@; exit 1; }; done
+		'static void phy_rx_rearm_8814a' 'phy_SwBand8814A\($$' 'phy_SwChnl8814A\($$' 'phy_SwChnlAndSetBwMode8814A\($$' \
+		'void phydm_write_dig_reg\('; do \
+		[ "$$(grep -Ec "^$$f" $@)" = 1 ] || { echo "extract.h: '$$f' not found once in $(SRC) and $(DIG)"; rm -f $@; exit 1; }; done
 
 mutants:
 	sh ./mutants.sh

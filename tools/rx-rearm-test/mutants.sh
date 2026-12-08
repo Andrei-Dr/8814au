@@ -23,9 +23,10 @@ run() {
 }
 
 fresh() {
-	rm -rf "$tmp" && mkdir -p "$tmp/rtl8814a" && cp Makefile main.c shim.h "$inc"/rtw_rx_rearm.h \
+	rm -rf "$tmp" && mkdir -p "$tmp/rtl8814a" "$tmp/phydm" && cp Makefile main.c shim.h "$inc"/rtw_rx_rearm.h \
 		"$inc"/Hal8814PhyReg.h "$inc"/rtl8814a_spec.h "$tmp"/ &&
-		cp "$hal"/rtl8814a/rtl8814a_phycfg.c "$tmp"/rtl8814a/ || exit 2
+		cp "$hal"/rtl8814a/rtl8814a_phycfg.c "$tmp"/rtl8814a/ &&
+		cp "$hal"/phydm/phydm_dig.c "$tmp"/phydm/ || exit 2
 }
 
 mutant() {
@@ -34,7 +35,7 @@ mutant() {
 	fresh
 	perl -0pi -e "$subst" "$tmp/$file"
 	orig=$inc/$file
-	case $file in rtl8814a/*) orig=$hal/$file ;; esac
+	case $file in rtl8814a/* | phydm/*) orig=$hal/$file ;; esac
 	if cmp -s "$orig" "$tmp/$file"; then
 		echo "STALE    $name: the pattern does not match $file"
 		fail=$((fail + 1))
@@ -99,6 +100,21 @@ mutant "the re-arm writes the gain it read" $P \
 	's/RTW_RX_REARM_IGI_MASK, rtw_rx_rearm_igi\(igi\)\);/RTW_RX_REARM_IGI_MASK, igi);/'
 mutant "the re-arm writes the whole register" $P \
 	's/igi = phy_query_bb_reg\(Adapter, igi_reg\[i\], RTW_RX_REARM_IGI_MASK\);/igi = phy_query_bb_reg(Adapter, igi_reg[i], bMaskDWord);/'
+# the gain control writes in the middle of a re-arm: the registers must end with its value
+mutant "the re-arm without the lock of the gain registers" $P \
+	's/\trtw_hal_igi_lock\(Adapter\);\n//; s/\trtw_hal_igi_unlock\(Adapter\);\n//'
+mutant "the lock released before the old gain is written back" $P \
+	's/(\t\tphy_set_bb_reg\(Adapter, igi_reg\[i\], RTW_RX_REARM_IGI_MASK, igi\);\n)\t\}\n\trtw_hal_igi_unlock\(Adapter\);\n/\t\trtw_hal_igi_unlock(Adapter);\n$1\t}\n/'
+mutant "the lock taken after the gain is read" $P \
+	's/\trtw_hal_igi_lock\(Adapter\);\n(\tfor \(i = 0; i < ARRAY_SIZE\(igi_reg\); i\+\+\) \{\n\t\tigi = phy_query_bb_reg\(Adapter, igi_reg\[i\], RTW_RX_REARM_IGI_MASK\);\n)/$1\t\tif (!i)\n\t\t\trtw_hal_igi_lock(Adapter);\n/'
+
+D=phydm/phydm_dig.c
+mutant "the gain control writes its registers without the lock" $D \
+	's/\t#if \(DM_ODM_SUPPORT_TYPE == ODM_CE\)\n\trtw_hal_igi_lock\(dm->adapter\);\n\t#endif\n//; s/\t#if \(DM_ODM_SUPPORT_TYPE == ODM_CE\)\n\trtw_hal_igi_unlock\(dm->adapter\);\n\t#endif\n//'
+mutant "the gain control's record written after the lock is released" $D \
+	's/(\tdig_t->cur_ig_value = igi;\n)\n(\t#if \(DM_ODM_SUPPORT_TYPE == ODM_CE\)\n\trtw_hal_igi_unlock\(dm->adapter\);\n\t#endif\n)/$2\n$1/'
+mutant "the gain control takes the lock after its registers are written" $D \
+	's/(\t#if \(DM_ODM_SUPPORT_TYPE == ODM_CE\)\n\trtw_hal_igi_lock\(dm->adapter\);\n\t#endif\n)(.*?\t\tphydm_write_dig_reg_c50\(dm, igi\);\n)/$2$1/s'
 
 rm -rf "$tmp"
 echo "$((total - fail)) of $total mutants killed"

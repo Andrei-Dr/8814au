@@ -1145,6 +1145,8 @@ struct dvobj_priv {
 
 	_mutex setch_mutex;
 	_mutex setbw_mutex;
+	/* the initial gain registers and the gain control's record of them: rtw_hal_igi_lock() */
+	_mutex igi_mutex;
 	_mutex rf_read_reg_mutex;
 #ifdef CONFIG_SDIO_INDIRECT_ACCESS
 	_mutex sd_indirect_access_mutex;

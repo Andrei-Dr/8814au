@@ -530,6 +530,11 @@ void phydm_write_dig_reg(void *dm_void, u8 igi)
 
 	PHYDM_DBG(dm, DBG_DIG, "%s===>\n", __func__);
 
+	/* the registers and the record of them change together: rtw_hal_igi_lock() */
+	#if (DM_ODM_SUPPORT_TYPE == ODM_CE)
+	rtw_hal_igi_lock(dm->adapter);
+	#endif
+
 	#ifdef PHYDM_IC_JGR3_SERIES_SUPPORT
 	if (dm->support_ic_type & ODM_IC_JGR3_SERIES)
 		phydm_write_dig_reg_jgr3(dm, igi);
@@ -556,6 +561,10 @@ void phydm_write_dig_reg(void *dm_void, u8 igi)
 	#endif
 
 	dig_t->cur_ig_value = igi;
+
+	#if (DM_ODM_SUPPORT_TYPE == ODM_CE)
+	rtw_hal_igi_unlock(dm->adapter);
+	#endif
 }
 
 void odm_write_dig(void *dm_void, u8 new_igi)
