@@ -103,6 +103,47 @@ mutant "site: the identifier of a request is not kept" $M \
 mutant "site: the request carries another identifier than the one kept" $M \
 	's/rtw_set_fixed_ie\(pframe, 2, \(unsigned char \*\)&req_tid, &pattrib->pktlen\);/rtw_set_fixed_ie(pframe, 2, (unsigned char *)\&pmlmeext->sa_query_seq, \&pattrib->pktlen);/'
 
+mutant "retry: a cause starts a second procedure" $H \
+	's/\tif \(live && q->sent\)\n\t\treturn 0;\n//'
+mutant "retry: a procedure of an earlier association holds a new one off" $H \
+	's/\tif \(live && q->sent\)\n\t\treturn 0;/\tif (q->sent)\n\t\treturn 0;/'
+mutant "retry: a new procedure keeps the requests of the last" $H \
+	's/(\t\treturn 0;\n)\tq->sent = 0;\n(\treturn 1;)/$1$2/'
+mutant "retry: no cause ever starts a procedure" $H \
+	's/(\t\treturn 0;\n\tq->sent = 0;\n)\treturn 1;/$1\treturn 0;/'
+mutant "retry: one request, then the timeout" $H \
+	's/\tif \(q->sent < RTW_SA_QUERY_TRIES\)\n\t\treturn RTW_SA_QUERY_RESEND;\n//'
+mutant "retry: requests without end" $H \
+	's/\tif \(q->sent < RTW_SA_QUERY_TRIES\)\n\t\treturn RTW_SA_QUERY_RESEND;/\tif (q->sent)\n\t\treturn RTW_SA_QUERY_RESEND;/'
+mutant "retry: the timer acts with no procedure" $H \
+	's/\tif \(!q->sent\)\n\t\treturn RTW_SA_QUERY_IDLE;\n//'
+mutant "retry: the timer acts for an earlier association" $H \
+	's/(rtw_sa_query_expired\(struct rtw_sa_query \*q, int live\)\n\{\n)\tif \(!live\)\n\t\tq->sent = 0;\n/$1/'
+mutant "retry: the procedure goes on behind its timeout" $H \
+	's/\tq->sent = 0;\n(\treturn RTW_SA_QUERY_TIMEOUT;)/$1/'
+mutant "retry: a missed try is not counted" $H \
+	's/\t\tq->tid\[q->sent\] = q->tid\[q->sent - 1\];\n\t\tq->sent\+\+;/\t\tq->tid[q->sent] = q->tid[q->sent - 1];/'
+mutant "retry: a missed try starts a procedure" $H \
+	's/\tif \(q->sent && q->sent < RTW_SA_QUERY_TRIES\) \{/\tif (q->sent < RTW_SA_QUERY_TRIES) {/'
+mutant "retry: four tries" $H \
+	's/#define RTW_SA_QUERY_TRIES\t5/#define RTW_SA_QUERY_TRIES\t4/'
+mutant "retry: a second between tries" $H \
+	's/#define RTW_SA_QUERY_RETRY_MS\t201/#define RTW_SA_QUERY_RETRY_MS\t1000/'
+mutant "site: every cause sends a request of its own" $M \
+	's/\tif \(start\)\n(\t\tissue_action_SA_Query\(padapter, psta->cmn\.mac_addr, 0, 0, IEEE80211W_RIGHT_KEY\);)/$1/'
+mutant "site: the station's cause bypasses the procedure" $R \
+	's/rtw_sa_query_start\(adapter, psta\);/issue_action_SA_Query(adapter, psta->cmn.mac_addr, 0, 0, IEEE80211W_RIGHT_KEY);/'
+mutant "site: the retry timer sends nothing" $M \
+	's/\t\tissue_action_SA_Query\(padapter, addr, 0, 0, IEEE80211W_RIGHT_KEY\);\n//'
+mutant "site: the retry timer ends the association at its first tick" $M \
+	's/\tif \(due == RTW_SA_QUERY_RESEND\) \{/\tif (0) {/'
+mutant "site: the retry timer acts with no procedure" $M \
+	's/\tif \(due == RTW_SA_QUERY_IDLE\)\n\t\treturn;\n//'
+mutant "site: a second between the requests" $M \
+	's/(rtw_sta_set_timer\(padapter, psta, pwlanhdr->addr1,\n[^\n]*)RTW_SA_QUERY_RETRY_MS\);/${1}1000);/'
+mutant "site: a request that could not be sent ends the procedure without a timeout" $M \
+	's/\t\tif \(missed\)\n\t\t\trtw_sta_set_timer\(padapter, psta, addr,\n[^\n]*\n//'
+
 echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"
 [ "$fail" -eq 0 ]

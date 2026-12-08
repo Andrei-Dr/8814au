@@ -34,7 +34,9 @@ $(OUT): main.c $(INC)/rtw_pmf.h
 #
 # issue_action_SA_Query() keeps the identifier it puts into a request with the
 # station, before it arms the timeout; OnAction_sa_query() stops that timeout
-# only for a response that rtw_sa_query_answer() takes.
+# only for a response that rtw_sa_query_answer() takes. A cause starts the
+# procedure through rtw_sa_query_start(), once; sa_query_timer_hdl() sends the
+# further requests and ends the association by rtw_sa_query_expired().
 wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_mlme_ext.c
 	@awk '/^void issue_action_SA_Query\(/ { p = 1 } \
 	     p && /^\t\treq_tid = pmlmeext->sa_query_seq\+\+;$$/ { c = 1; next } \
@@ -52,6 +54,34 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_mlme_ext.c
 	     p && /^}/ { exit } \
 	     END { exit !(n == 1 && !bad) }' $(CORE)/rtw_mlme_ext.c || \
 		{ echo "wiring: an SA Query response stops the timeout without being matched to a request of that station"; exit 1; }
+	@awk '/^void issue_action_SA_Query\(/ { p = 1 } \
+	     p && /rtw_sta_set_timer\(padapter, psta, pwlanhdr->addr1,/ { c = 1; next } \
+	     p && c == 1 { ok = /&psta->dot11w_expire_timer, &psta->sa_query_session, RTW_SA_QUERY_RETRY_MS\);/; c = 0 } \
+	     p && /^}/ { exit } \
+	     END { exit !ok }' $(CORE)/rtw_mlme_ext.c && \
+	 awk '/^void rtw_sa_query_start\(/ { p = 1 } \
+	     p && /^\tstart = rtw_sa_query_begin\(&psta->sa_query, rtw_sta_timer_due\(psta, psta->sa_query_session\)\);$$/ { c = 1 } \
+	     p && /^\tif \(start\)$$/ { if (c == 1) c = 2; next } \
+	     p && /issue_action_SA_Query\(/ { n++; if (c != 2) bad = 1; c = 0 } \
+	     p && /^}/ { exit } \
+	     END { exit !(n == 1 && !bad) }' $(CORE)/rtw_mlme_ext.c && \
+	 awk '/^void sa_query_timer_hdl\(/ { p = 1 } \
+	     p && /^\tdue = rtw_sa_query_expired\(&psta->sa_query, 1\);$$/ { e = 1 } \
+	     p && /^\tif \(due == RTW_SA_QUERY_IDLE\)$$/ { c = 1; next } \
+	     p && c == 1 { idle = /^\t\treturn;$$/; c = 0 } \
+	     p && /^\tif \(due == RTW_SA_QUERY_RESEND\) \{$$/ { r = 1 } \
+	     p && r == 1 && /^\t\tissue_action_SA_Query\(padapter, addr, 0, 0, IEEE80211W_RIGHT_KEY\);$$/ { r = 2 } \
+	     p && r == 2 && /^\t\tmissed = psta->sa_query.sent == sent;$$/ { r = 3 } \
+	     p && r == 3 && /^\t\t\trtw_sa_query_missed\(&psta->sa_query\);$$/ { r = 4 } \
+	     p && r == 4 && /&psta->dot11w_expire_timer, &psta->sa_query_session, RTW_SA_QUERY_RETRY_MS\);/ { r = 5 } \
+	     p && r == 5 && /^\t\treturn;$$/ { r = 6 } \
+	     p && /clnt_sa_query_timeout\(padapter\);/ { if (e && idle && r == 6) ok = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !ok }' $(CORE)/rtw_mlme_ext.c && \
+	 [ "$$(grep -c 'issue_action_SA_Query(.*, 0, 0, IEEE80211W_RIGHT_KEY);' $(CORE)/rtw_mlme_ext.c)" = 2 ] && \
+	 ! grep -q 'issue_action_SA_Query(' $(CORE)/rtw_recv.c && grep -q 'rtw_sa_query_start(adapter, psta);' $(CORE)/rtw_recv.c && \
+	 grep -q 'rtw_sa_query_start(padapter, pstat);' $(CORE)/rtw_mlme_ext.c || \
+		{ echo "wiring: the SA Query procedure is not started once per cause and carried on by its retry timer (rtw_sa_query_begin(), rtw_sa_query_expired())"; exit 1; }
 	@awk '/^static sint validate_mgmt_protect\(/ { p = 1 } \
 	     p && /^\tif \(!rtw_pmf_rx_checked\(SEC_IS_BIP_KEY_INSTALLED\(sec\) != _FALSE,$$/ { c = 1; next } \
 	     p && c == 1 { c = /^\t\t\tpsta && \(psta->flags & WLAN_STA_MFP\),$$/ ? 2 : 0; next } \

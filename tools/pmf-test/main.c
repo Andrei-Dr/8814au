@@ -128,10 +128,96 @@ static void test_sa_query_answer(void)
 	CHECK(!rtw_sa_query_answer(&q, 1, 0x300) && rtw_sa_query_answer(&q, 1, 0x400), "the new association's request");
 }
 
+/*
+ * The procedure in time, as the driver runs it: a cause starts it with a
+ * request, the retry timer sends the next ones, an answer to any of them
+ * ends it, and the timer that finds every try spent ends the association.
+ * tick() is the timer firing; it answers what the driver does then.
+ */
+static u16 next_tid;
+
+static enum rtw_sa_query_due tick(struct rtw_sa_query *q, int live, int can_send)
+{
+	enum rtw_sa_query_due due = rtw_sa_query_expired(q, live);
+
+	if (due == RTW_SA_QUERY_RESEND) {
+		if (can_send)
+			rtw_sa_query_sent(q, live, next_tid++);
+		else
+			rtw_sa_query_missed(q);
+	}
+	return due;
+}
+
+static void test_sa_query_retry(void)
+{
+	struct rtw_sa_query q;
+	unsigned int answer_at, i, t;
+	u16 first;
+
+	CHECK(RTW_SA_QUERY_TRIES * RTW_SA_QUERY_RETRY_MS >= 1000 && (RTW_SA_QUERY_TRIES - 1) * RTW_SA_QUERY_RETRY_MS < 1000,
+	      "%d tries %d ms apart are not the tries of one second", RTW_SA_QUERY_TRIES, RTW_SA_QUERY_RETRY_MS);
+
+	/* no answer: a request at the start and at every tick but the last, which is the timeout */
+	memset(&q, 0, sizeof(q));
+	next_tid = 0x500;
+	CHECK(rtw_sa_query_begin(&q, 0), "a first cause starts nothing");
+	rtw_sa_query_sent(&q, 0, next_tid++);
+	for (t = 1; t < RTW_SA_QUERY_TRIES; t++) {
+		CHECK(!rtw_sa_query_begin(&q, 1), "a cause starts a second procedure at tick %u", t);
+		CHECK(tick(&q, 1, 1) == RTW_SA_QUERY_RESEND && q.sent == t + 1, "tick %u: no request %u", t, t + 1);
+	}
+	CHECK(tick(&q, 1, 1) == RTW_SA_QUERY_TIMEOUT, "every try spent is no timeout");
+	CHECK(q.sent == 0 && tick(&q, 1, 1) == RTW_SA_QUERY_IDLE, "the procedure goes on behind its timeout");
+	CHECK(rtw_sa_query_begin(&q, 1), "no new procedure after a timeout");
+
+	/* an answer to the request of any try ends it at any tick: no more requests, no timeout */
+	for (answer_at = 0; answer_at < RTW_SA_QUERY_TRIES; answer_at++) {
+		for (i = 0; i <= answer_at; i++) {
+			memset(&q, 0, sizeof(q));
+			next_tid = first = 0x600;
+			CHECK(rtw_sa_query_begin(&q, 1), "a cause with nothing running starts nothing");
+			rtw_sa_query_sent(&q, 1, next_tid++);
+			for (t = 0; t < answer_at; t++)
+				tick(&q, 1, 1);
+			CHECK(rtw_sa_query_answer(&q, 1, (u16)(first + i)), "request %u of %u is not answered", i, answer_at + 1);
+			CHECK(tick(&q, 1, 1) == RTW_SA_QUERY_IDLE, "the timer acts after the answer");
+			CHECK(rtw_sa_query_begin(&q, 1), "no new procedure after an answer");
+		}
+	}
+
+	/* requests that could not be sent are tries all the same: the timeout comes at the same tick */
+	memset(&q, 0, sizeof(q));
+	next_tid = 0x700;
+	rtw_sa_query_begin(&q, 1);
+	rtw_sa_query_sent(&q, 1, next_tid++);
+	for (t = 1; t < RTW_SA_QUERY_TRIES; t++)
+		CHECK(tick(&q, 1, 0) == RTW_SA_QUERY_RESEND && q.sent == t + 1, "a missed try %u is not counted", t);
+	CHECK(rtw_sa_query_answer(&q, 1, 0x700), "the one request that went out is not answered behind missed tries");
+	rtw_sa_query_begin(&q, 1);
+	rtw_sa_query_sent(&q, 1, next_tid++);
+	for (t = 1; t < RTW_SA_QUERY_TRIES; t++)
+		tick(&q, 1, 0);
+	CHECK(tick(&q, 1, 0) == RTW_SA_QUERY_TIMEOUT, "missed tries put the timeout off");
+	/* nothing was ever sent: nothing to miss */
+	memset(&q, 0, sizeof(q));
+	rtw_sa_query_missed(&q);
+	CHECK(q.sent == 0, "a missed try with no procedure starts one");
+
+	/* the procedure of an earlier association: its timer finds nothing, and a cause starts a new one */
+	memset(&q, 0, sizeof(q));
+	rtw_sa_query_begin(&q, 1);
+	rtw_sa_query_sent(&q, 1, 0x800);
+	CHECK(rtw_sa_query_begin(&q, 0) && q.sent == 0, "a procedure of an earlier association holds a new one off");
+	rtw_sa_query_sent(&q, 1, 0x800);
+	CHECK(tick(&q, 0, 1) == RTW_SA_QUERY_IDLE && q.sent == 0, "the timer acts for an earlier association");
+}
+
 int main(void)
 {
 	test_rx_checked();
 	test_sa_query_answer();
+	test_sa_query_retry();
 
 	printf("pmf-test: %lu checks, %lu failures\n", t_checks, t_failures);
 	return t_failures ? 1 : 0;

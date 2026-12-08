@@ -58,17 +58,68 @@ static inline int rtw_pmf_bip_verifiable(int bip_key)
  * is the answer only if it carries one of them: any SA Query response used
  * to stop the timer, whatever it answered.
  *
+ * A request is sent every RTW_SA_QUERY_RETRY_MS until an answer to any of
+ * them arrives, RTW_SA_QUERY_TRIES of them in all: the retry timeout (201
+ * TU) within the maximum timeout (1000 TU) of 802.11, a TU taken as a
+ * millisecond. One request and a second of waiting, as it was, ended the
+ * association over one exchange that did not get through. A cause that
+ * comes while a procedure runs starts no second one: each used to send its
+ * own request and push the timeout out again.
+ *
  * The caller serializes these (the station entry's lock) and tells whether
  * the requests are of the association the station has now (live): the
  * entry outlives associations, and the requests of an earlier one are
  * forgotten without a word.
  */
+#define RTW_SA_QUERY_RETRY_MS	201
 #define RTW_SA_QUERY_TRIES	5
 
 struct rtw_sa_query {
 	u16 tid[RTW_SA_QUERY_TRIES];	/* of the requests out, in the frame's byte order */
-	u8 sent;			/* how many of them; 0: nothing is asked */
+	u8 sent;			/* how many of them; 0: no procedure runs */
 };
+
+/* what the retry timer finds when it fires */
+enum rtw_sa_query_due {
+	RTW_SA_QUERY_IDLE,	/* no procedure: answered meanwhile, or one of an earlier association */
+	RTW_SA_QUERY_RESEND,	/* another request is due */
+	RTW_SA_QUERY_TIMEOUT,	/* every request went unanswered: the association is over */
+};
+
+/* a cause for a query: 1 if a procedure starts with it, 0 if one runs already */
+static inline int rtw_sa_query_begin(struct rtw_sa_query *q, int live)
+{
+	if (live && q->sent)
+		return 0;
+	q->sent = 0;
+	return 1;
+}
+
+/*
+ * A request was due and could not be sent: it counts as one of the tries,
+ * so that the procedure still comes to its end, and has no identifier of
+ * its own.
+ */
+static inline void rtw_sa_query_missed(struct rtw_sa_query *q)
+{
+	if (q->sent && q->sent < RTW_SA_QUERY_TRIES) {
+		q->tid[q->sent] = q->tid[q->sent - 1];
+		q->sent++;
+	}
+}
+
+/* the retry timer fired; a timeout ends the procedure */
+static inline enum rtw_sa_query_due rtw_sa_query_expired(struct rtw_sa_query *q, int live)
+{
+	if (!live)
+		q->sent = 0;
+	if (!q->sent)
+		return RTW_SA_QUERY_IDLE;
+	if (q->sent < RTW_SA_QUERY_TRIES)
+		return RTW_SA_QUERY_RESEND;
+	q->sent = 0;
+	return RTW_SA_QUERY_TIMEOUT;
+}
 
 /* a request went out with this identifier; more than the table holds, and the oldest is forgotten */
 static inline void rtw_sa_query_sent(struct rtw_sa_query *q, int live, u16 tid)

@@ -1923,7 +1923,7 @@ static sint validate_mgmt_protect(_adapter *adapter, union recv_frame *precv_fra
 					#endif
 					if (reason == 6 || reason == 7) {
 						/* issue sa query request */
-						issue_action_SA_Query(adapter, psta->cmn.mac_addr, 0, 0, IEEE80211W_RIGHT_KEY);
+						rtw_sa_query_start(adapter, psta);
 					}
 				}
 				goto fail;

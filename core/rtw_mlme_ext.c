@@ -2790,7 +2790,7 @@ unsigned int OnAssocReq(_adapter *padapter, union recv_frame *precv_frame)
 #ifdef CONFIG_IEEE80211W
 		if (pstat->bpairwise_key_installed == _TRUE && (pstat->flags & WLAN_STA_MFP)) {
 			RTW_INFO(MAC_FMT"\n", MAC_ARG(pstat->cmn.mac_addr));
-			issue_action_SA_Query(padapter, pstat->cmn.mac_addr, 0, 0, IEEE80211W_RIGHT_KEY);
+			rtw_sa_query_start(padapter, pstat);
 		}
 #endif /* CONFIG_IEEE80211W */
 #endif /* CONFIG_NATIVEAP_MLME */
@@ -10130,9 +10130,9 @@ void issue_action_SA_Query(_adapter *padapter, unsigned char *raddr, unsigned ch
 				rtw_sa_query_sent(&psta->sa_query
 					, rtw_sta_timer_due(psta, psta->sa_query_session), req_tid);
 				_exit_critical_bh(&psta->lock, &irqL);
-				/* RTW_INFO("%s, %d, set dot11w_expire_timer\n", __func__, __LINE__); */
+				/* the next request is due then, or the timeout (sa_query_timer_hdl()) */
 				rtw_sta_set_timer(padapter, psta, pwlanhdr->addr1,
-					&psta->dot11w_expire_timer, &psta->sa_query_session, 1000);
+					&psta->dot11w_expire_timer, &psta->sa_query_session, RTW_SA_QUERY_RETRY_MS);
 			}
 		}
 		break;
@@ -10149,6 +10149,23 @@ void issue_action_SA_Query(_adapter *padapter, unsigned char *raddr, unsigned ch
 	pattrib->last_txcmdsz = pattrib->pktlen;
 
 	dump_mgntframe(padapter, pmgntframe);
+}
+
+/*
+ * Something unprotected claims the association with this station is over:
+ * the SA Query procedure starts with a first request, unless one runs with
+ * the station already (rtw_pmf.h). The retry timer sends the others.
+ */
+void rtw_sa_query_start(_adapter *padapter, struct sta_info *psta)
+{
+	_irqL irqL;
+	int start;
+
+	_enter_critical_bh(&psta->lock, &irqL);
+	start = rtw_sa_query_begin(&psta->sa_query, rtw_sta_timer_due(psta, psta->sa_query_session));
+	_exit_critical_bh(&psta->lock, &irqL);
+	if (start)
+		issue_action_SA_Query(padapter, psta->cmn.mac_addr, 0, 0, IEEE80211W_RIGHT_KEY);
 }
 #endif /* CONFIG_IEEE80211W */
 
@@ -13465,6 +13482,8 @@ void sa_query_timer_hdl(void *ctx)
 	struct sta_priv *pstapriv = &padapter->stapriv;
 	struct mlme_priv *pmlmepriv = &padapter->mlmepriv;
 	u8 addr[ETH_ALEN];
+	enum rtw_sa_query_due due;
+	u8 sent;
 
 	/*
 	 * rtw_free_stainfo() does not wait for this callback, so the entry may
@@ -13481,6 +13500,36 @@ void sa_query_timer_hdl(void *ctx)
 	 */
 	if (!rtw_sta_timer_due(psta, psta->sa_query_session))
 		return;
+
+	/*
+	 * The retry timeout: another request while the procedure has tries
+	 * left, the end of the association once all of them went unanswered.
+	 */
+	_enter_critical_bh(&psta->lock, &irqL);
+	due = rtw_sa_query_expired(&psta->sa_query, 1);
+	sent = psta->sa_query.sent;
+	_exit_critical_bh(&psta->lock, &irqL);
+
+	if (due == RTW_SA_QUERY_IDLE)
+		return;
+
+	if (due == RTW_SA_QUERY_RESEND) {
+		bool missed;
+
+		/* it keeps its identifier with the station and arms this timer again */
+		issue_action_SA_Query(padapter, addr, 0, 0, IEEE80211W_RIGHT_KEY);
+
+		/* not sent (no frame to be had, the channel not ours yet): the try is spent all the same */
+		_enter_critical_bh(&psta->lock, &irqL);
+		missed = psta->sa_query.sent == sent;
+		if (missed)
+			rtw_sa_query_missed(&psta->sa_query);
+		_exit_critical_bh(&psta->lock, &irqL);
+		if (missed)
+			rtw_sta_set_timer(padapter, psta, addr,
+				&psta->dot11w_expire_timer, &psta->sa_query_session, RTW_SA_QUERY_RETRY_MS);
+		return;
+	}
 
 	if (check_fwstate(pmlmepriv, WIFI_STATION_STATE) == _TRUE &&
 	    check_fwstate(pmlmepriv, _FW_LINKED) == _TRUE)
