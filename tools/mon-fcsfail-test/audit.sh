@@ -186,12 +186,20 @@ audit() {
 		echo "rtl8814a_hal_init.c: hw_var_set_monitor() must take RCR_ACRC32 only from rtw_hal_mon_want_crc_err()"
 		bad=1
 	}
-	# the tab as a character: GNU grep reads \t in a pattern as the letter t
-	tab=$(printf '\t')
-	n=$(grep -rhE 'RCR_ACRC32' "$root/core" "$root/os_dep" "$halc" "$root/hal/rtl8814a" 2>/dev/null | grep -Ev '^[[:space:]]*(/\*|\*)' |
-		grep -Evc "^$tab$tab${tab}rcr_bits \|= RCR_ACRC32;\$|^$tab${tab}rtw_hal_rcr_add\(adapter, RCR_ACRC32\);\$|^$tab${tab}rtw_hal_rcr_clear\(adapter, RCR_ACRC32\);\$|^$tab${tab}pHalData->ReceiveConfig \|= RCR_ACRC32;\$")
-	[ "$n" = 0 ] || {
-		echo "RCR_ACRC32 is used in $n place(s) the audit does not know (a station's or an AP's receive filter must never get it)"
+	# Nowhere else, by place: every line of code that names RCR_ACRC32 in core/, os_dep/, hal/ and include/,
+	# with its file and the function it is in (the two definitions of the bit and comment lines aside). The
+	# known ones: the update adds and clears it, the monitor filter takes it, and the MP mode's SetPacketRx()
+	# (core/rtw_mp.c, not built by default) sets it for its own receive test. The same text anywhere else,
+	# or once more in one of these functions, is a place the audit does not know.
+	want="core/rtw_mp.c:SetPacketRx hal/hal_com.c:rtw_hal_mon_crc_err_update hal/hal_com.c:rtw_hal_mon_crc_err_update hal/rtl8814a/rtl8814a_hal_init.c:hw_var_set_monitor "
+	got=$(grep -rl 'RCR_ACRC32' "$root/core" "$root/os_dep" "$root/hal" "$root/include" 2>/dev/null | sort | while read -r f; do
+		awk -v f="${f#"$root"/}" '
+		     /^[A-Za-z_][A-Za-z0-9_ \t*]*\(/ && !/;[ \t]*$/ { s = $0; sub(/\(.*/, "", s); n = split(s, w, /[ \t*]+/); fn = w[n] }
+		     /^}/ { fn = "" }
+		     /RCR_ACRC32/ && !/^[ \t]*(\/\*|\*)/ && !/^#define[ \t]+RCR_ACRC32[ \t]/ { print f ":" (fn == "" ? "-" : fn) }' "$f"
+	done | tr '\n' ' ')
+	[ "$got" = "$want" ] || {
+		echo "RCR_ACRC32 is used in a place the audit does not know (a station's or an AP's receive filter must never get it): $got"
 		bad=1
 	}
 
@@ -219,7 +227,7 @@ selftest() {
 	trap 'rm -rf "$t"' EXIT
 	fail=0 total=0
 	src=$here/../..
-	files="hal/rtl8814a/usb/usb_ops_linux.c os_dep/linux/recv_linux.c core/rtw_recv.c os_dep/linux/ioctl_cfg80211.c hal/hal_com.c hal/rtl8814a/rtl8814a_hal_init.c"
+	files="hal/rtl8814a/usb/usb_ops_linux.c os_dep/linux/recv_linux.c core/rtw_recv.c os_dep/linux/ioctl_cfg80211.c hal/hal_com.c hal/rtl8814a/rtl8814a_hal_init.c core/rtw_mp.c hal/hal_intf.c"
 	neg() { # neg <name> <file> <perl substitution>: the audit must fail on the changed tree
 		total=$((total + 1))
 		rm -rf "$t/hal" "$t/os_dep" "$t/core"
@@ -273,6 +281,11 @@ selftest() {
 	neg "monitor mode never asks the MAC for FCS-error frames" $I 's/\t\tif \(rtw_hal_mon_want_crc_err\(Adapter\)\)\n\t\t\trcr_bits \|= RCR_ACRC32;\n//'
 	neg "monitor mode stops asking for ICV-error frames" $I 's/\t\trcr_bits \|= RCR_AICV;\n//'
 	neg "a station's receive filter gets the bit" $I 's/(\t\trtw_hal_set_hwreg\(Adapter, HW_VAR_RCR, \(u8 \*\)&pHalData->rcr_backup\);\n)/\t\tpHalData->rcr_backup |= RCR_ACRC32;\n$1/'
+	# the place, not the text: lines the audit knows, word for word, where it does not know them
+	neg "the update's own line in another function of hal_com.c" $H 's/(\t\t\treturn true;\n\t\}\n)(\treturn false;\n\}\n\n\/\*\n \* The monitor flags changed)/$1\t\trtw_hal_rcr_add(adapter, RCR_ACRC32);\n$2/'
+	neg "the MP mode's line in a function of the chip's code" $I 's/(static void hw_var_set_monitor\()/static void a_station_path(PADAPTER Adapter)\n{\n\t\tpHalData->ReceiveConfig |= RCR_ACRC32;\n}\n\n$1/'
+	neg "the bit added in a file that holds none today" hal/hal_intf.c 's/\A/static void a_station_path(_adapter *adapter)\n{\n\t\trtw_hal_rcr_add(adapter, RCR_ACRC32);\n}\n\n/'
+	neg "the MP mode's line outside SetPacketRx()" core/rtw_mp.c 's/(void SetPacketRx\()/static void a_station_path(PADAPTER pAdapter)\n{\n\t\tpHalData->ReceiveConfig |= RCR_ACRC32;\n}\n\n$1/'
 	echo "mon-fcsfail-test: $((total - fail)) of $total negative tests fail the audit"
 	[ "$fail" -eq 0 ]
 }
