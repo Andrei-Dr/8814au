@@ -20,10 +20,12 @@ import ctext  # noqa: E402
 import facts_counters  # noqa: E402
 import facts_nl80211  # noqa: E402
 import facts_params  # noqa: E402
+import facts_radiotap  # noqa: E402
 import jsonout  # noqa: E402
 
 NAMES = 'api/vendor/nl80211.names.json'
-ERRORS = (facts_params.FactsError, facts_counters.FactsError, facts_nl80211.FactsError, ctext.CError)
+ERRORS = (facts_params.FactsError, facts_counters.FactsError, facts_nl80211.FactsError, facts_radiotap.FactsError,
+          ctext.CError)
 
 
 def vendored_names(root):
@@ -37,6 +39,7 @@ def facts(root):
         'api/params.json': facts_params.generate(root),
         'api/counters.json': facts_counters.generate(root),
         'api/nl80211.json': facts_nl80211.generate(root, vendored_names(root)),
+        'api/radiotap.json': facts_radiotap.generate(root),
     }
 
 

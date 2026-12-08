@@ -1,0 +1,153 @@
+{
+  "rx": {
+    "max_len": 64,
+    "chains": 4,
+    "bits": {
+      "flags": 1,
+      "rate": 2,
+      "channel": 3,
+      "dbm_antsignal": 5,
+      "antenna": 11,
+      "rx_flags": 14,
+      "mcs": 19,
+      "ampdu_status": 20,
+      "vht": 21,
+      "namespace": 29,
+      "ext": 31
+    },
+    "fields": [
+      {
+        "field": "flags",
+        "bit": 1,
+        "word": "common",
+        "when": "always"
+      },
+      {
+        "field": "channel",
+        "bit": 3,
+        "word": "common",
+        "when": "always"
+      },
+      {
+        "field": "rx_flags",
+        "bit": 14,
+        "word": "common",
+        "when": "always"
+      },
+      {
+        "field": "rate",
+        "bit": 2,
+        "word": "common",
+        "when": "in->rate <= RTW_RTAP_RATE_OFDM_LAST"
+      },
+      {
+        "field": "dbm_antsignal",
+        "bit": 5,
+        "word": "common",
+        "when": "in->have_signal"
+      },
+      {
+        "field": "antenna",
+        "bit": 11,
+        "word": "common",
+        "when": "!chains"
+      },
+      {
+        "field": "mcs",
+        "bit": 19,
+        "word": "common",
+        "when": "in->rate >= RTW_RTAP_RATE_HT_FIRST && in->rate <= RTW_RTAP_RATE_HT_LAST"
+      },
+      {
+        "field": "ampdu_status",
+        "bit": 20,
+        "word": "common",
+        "when": "in->in_ampdu"
+      },
+      {
+        "field": "vht",
+        "bit": 21,
+        "word": "common",
+        "when": "in->rate >= RTW_RTAP_RATE_VHT_FIRST && in->rate <= RTW_RTAP_RATE_VHT_LAST"
+      },
+      {
+        "field": "ext",
+        "bit": 31,
+        "word": "common",
+        "when": "left"
+      },
+      {
+        "field": "namespace",
+        "bit": 29,
+        "word": "common",
+        "when": "left"
+      },
+      {
+        "field": "dbm_antsignal",
+        "bit": 5,
+        "word": "per_chain",
+        "when": "always"
+      },
+      {
+        "field": "antenna",
+        "bit": 11,
+        "word": "per_chain",
+        "when": "always"
+      },
+      {
+        "field": "ext",
+        "bit": 31,
+        "word": "per_chain",
+        "when": "--left"
+      },
+      {
+        "field": "namespace",
+        "bit": 29,
+        "word": "per_chain",
+        "when": "--left"
+      }
+    ],
+    "flags": [
+      {
+        "flag": "WEP",
+        "when": "(pattrib->encrypt == 1) || (pattrib->encrypt == 5)"
+      },
+      {
+        "flag": "FRAG",
+        "when": "pattrib->mfrag"
+      },
+      {
+        "flag": "FCS",
+        "when": "MLME_IS_MONITOR(padapter) && rtw_hal_rcr_check(padapter, RCR_APPFCS)"
+      },
+      {
+        "flag": "BADFCS",
+        "when": "pattrib->crc_err"
+      }
+    ]
+  },
+  "tx": {
+    "fields": ["flags", "tx_flags", "data_retries", "rate", "mcs", "vht"],
+    "bits": [
+      "CODING_LDPC_USER0",
+      "F_FCS",
+      "F_TX_NOACK",
+      "MCS_BW_40",
+      "MCS_BW_MASK",
+      "MCS_FEC_LDPC",
+      "MCS_HAVE_BW",
+      "MCS_HAVE_FEC",
+      "MCS_HAVE_GI",
+      "MCS_HAVE_MCS",
+      "MCS_HAVE_STBC",
+      "MCS_SGI",
+      "MCS_STBC_MASK",
+      "MCS_STBC_SHIFT",
+      "VHT_FLAG_SGI",
+      "VHT_FLAG_STBC",
+      "VHT_KNOWN_BANDWIDTH",
+      "VHT_KNOWN_GI",
+      "VHT_KNOWN_STBC"
+    ]
+  }
+}
