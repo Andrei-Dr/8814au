@@ -21,6 +21,7 @@ FUZZ_SECS ?= 60
 PARSER_INC ?= ../../include
 CORE ?= ../../core
 OSDEP ?= ../../os_dep/linux
+HAL ?= ../../hal/rtl8814a/usb
 
 SAN := -fsanitize=address,undefined -fno-sanitize-recover=all
 WARN := -Wall -Wextra -Werror -Wshadow -Wno-missing-field-initializers
@@ -75,6 +76,11 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c br_sites.awk
 		grep -c 'if (rtl8814a_rx_xfer_lost(goes_on, purb->actual_length))$$'); \
 	 [ "$$n" = 1 ] && [ "$$l" = 1 ] || \
 		{ echo "wiring: rx_urb_after_full is counted $$n times in the completion handlers, $$l of them by rtl8814a_rx_xfer_lost()"; exit 1; }
+	@awk '/^u32 rtl8814au_hal_init\(/ { p = 1 } \
+	      p && /^\tstatus = rtw_hal_power_on\(Adapter\);/ { c = 1 } \
+	      p && c && /^\trtl8814a_rx_xfer_restart\(&GET_PRIMARY_ADAPTER\(Adapter\)->recvpriv.rx_urb_prev_full\);/ { ok = 1 } \
+	      p && /^}/ { exit } END { exit !ok }' $(HAL)/usb_halinit.c || \
+		{ echo "wiring: rtl8814au_hal_init() does not clear the bulk-in pipe's state (rtl8814a_rx_xfer_restart()) once the chip is powered on"; exit 1; }
 	@awk -v want=3 -f br_sites.awk $(CORE)/rtw_br_ext.c
 	@grep -q 'rtw_dhcp_request_udp_off((unsigned char \*)iph, skb_headlen(skb) - ETH_HLEN)' $(CORE)/rtw_br_ext.c && \
 	 ! grep -q 'iph->ihl' $(CORE)/rtw_br_ext.c || \

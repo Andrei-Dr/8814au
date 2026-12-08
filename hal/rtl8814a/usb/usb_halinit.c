@@ -1239,6 +1239,9 @@ u32 rtl8814au_hal_init(PADAPTER Adapter)
 		goto exit;
 	}
 
+	/* the chip starts over: the bulk-in pipe has nothing left of a transfer from before */
+	rtl8814a_rx_xfer_restart(&GET_PRIMARY_ADAPTER(Adapter)->recvpriv.rx_urb_prev_full);
+
 	HAL_INIT_PROFILE_TAG(HAL_INIT_STAGES_INIT_LLTT);
 
 	status =  InitLLTTable8814A(Adapter);

@@ -86,6 +86,10 @@ mutant "transfer behind a short one skipped" $P \
 	's/\*prev_full = len >= buf_len;/*prev_full = 1;/'
 mutant "transfer one byte short of the buffer taken for full" $P \
 	's/\*prev_full = len >= buf_len;/*prev_full = len + 1 >= buf_len;/'
+mutant "pipe state kept across an initialization of the chip" $P \
+	's/static inline void rtl8814a_rx_xfer_restart\(u8 \*prev_full\)\n\{\n\t\*prev_full = 0;/static inline void rtl8814a_rx_xfer_restart(u8 *prev_full)\n{\n\t(void)prev_full;/'
+mutant "initialization of the chip marks the pipe full" $P \
+	's/static inline void rtl8814a_rx_xfer_restart\(u8 \*prev_full\)\n\{\n\t\*prev_full = 0;/static inline void rtl8814a_rx_xfer_restart(u8 *prev_full)\n{\n\t*prev_full = 1;/'
 mutant "end of an exact fit counted as a lost transfer" $P \
 	's/return goes_on && len >= RTL8814A_RXD_SIZE;/return goes_on;/'
 mutant "lost transfer not counted" $P \

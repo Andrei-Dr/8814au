@@ -271,6 +271,20 @@ static inline int rtl8814a_rx_xfer_goes_on(u8 *prev_full, u32 len, u32 buf_len)
 }
 
 /*
+ * rtl8814a_rx_xfer_restart - the chip was initialized again
+ *
+ * Nothing is left of a transfer from before: what the chip still had to send
+ * went with its power. The state would otherwise cost the whole first
+ * transfer after a suspend or a power save that began just behind a transfer
+ * which filled the buffer. A stop of the pipe with the chip up keeps the
+ * state: the rest may come first when the pipe starts again.
+ */
+static inline void rtl8814a_rx_xfer_restart(u8 *prev_full)
+{
+	*prev_full = 0;
+}
+
+/*
  * rtl8814a_rx_xfer_lost - did a transfer that is not walked hold anything?
  * @goes_on: rtl8814a_rx_xfer_goes_on() of it
  * @len: bytes it delivered

@@ -667,6 +667,26 @@ static void test_boundaries(void)
 			CHECK(pipe_lost == seq[n].lost, "pipe %zu: %u transfers counted as lost, want %u",
 				n, pipe_lost, seq[n].lost);
 		}
+
+		/*
+		 * The chip is initialized again behind a full transfer (a
+		 * suspend, a power save): the first transfer after that is a
+		 * whole one and is walked. A stop of the pipe alone is no
+		 * event here: the transfer behind it is still skipped.
+		 */
+		{
+			u8 prev_full = 0;
+
+			pipe_lost = 0;
+			CHECK(pipe_xfer(&prev_full, a.b, 61440, 61440, NULL, NULL), "full transfer: not walked");
+			rtl8814a_rx_xfer_restart(&prev_full);
+			CHECK(pipe_xfer(&prev_full, a.b, 300, 61440, NULL, NULL),
+				"first transfer after the chip was initialized again: not walked");
+			CHECK(pipe_xfer(&prev_full, a.b, 61440, 61440, NULL, NULL), "full transfer: not walked");
+			CHECK(!pipe_xfer(&prev_full, a.b, 300, 61440, NULL, NULL),
+				"transfer behind a full one, the chip not initialized again: walked");
+			CHECK(pipe_lost == 1, "%u transfers counted as lost, want 1", pipe_lost);
+		}
 		a.len = 0;
 	}
 
