@@ -31,3 +31,5 @@ packages = ["src/rtl8814au"]
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 testpaths = ["tests"]
+# pyroute2 0.9 defines ctypes structures newer Pythons warn about; not ours to fix
+filterwarnings = ["ignore::DeprecationWarning:pyroute2.*"]

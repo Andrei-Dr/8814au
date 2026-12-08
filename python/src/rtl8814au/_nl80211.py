@@ -1,0 +1,167 @@
+# SPDX-License-Identifier: MIT
+"""nl80211 messages, built from the manifest: numbers from the vendored uAPI names, types from api/nl80211.map.json.
+
+The message class is a fresh pyroute2 genlmsg subclass made at import time;
+it does not use pyroute2's own nl80211 tables, so a pyroute2 release that
+retypes an attribute cannot change what this package encodes or decodes, and
+commands past pyroute2's table are reachable. Top-level scalars are typed for
+pyroute2; every nested attribute of the map (nested, list, indexed, u32
+items and lists) travels as raw bytes and is decoded here by the map, so the
+nesting grammar is this file's and nothing else's. Attributes the map does
+not type are ignored, never guessed.
+"""
+import struct
+
+from pyroute2.netlink import genlmsg, nla
+
+NLA_TYPE_MASK = 0x3fff
+_PR = {'u8': 'uint8', 'u16': 'uint16', 'u32': 'uint32', 'u64': 'uint64', 's32': 'int32', 'flag': 'flag',
+       'string': 'asciiz', 'mac': 'l2addr', 'binary': 'cdata', 'u32-list': 'cdata', 'u32-items': 'cdata',
+       'bitmask': 'uint32'}
+_FMT = {'u8': '=B', 'u16': '=H', 'u32': '=I', 'u64': '=Q', 's32': '=i'}
+
+
+class CodecError(Exception):
+    pass
+
+
+def tlvs(payload):
+    """(type, value bytes) of each netlink attribute in PAYLOAD."""
+    i = 0
+    n = len(payload)
+    while i + 4 <= n:
+        ln, t = struct.unpack_from('=HH', payload, i)
+        if ln < 4 or i + ln > n:
+            raise CodecError('attribute at offset %d: length %d past the end (%d)' % (i, ln, n))
+        yield t & NLA_TYPE_MASK, payload[i + 4:i + ln]
+        i += (ln + 3) & ~3
+
+
+class Codec(object):
+    def __init__(self, manifest):
+        self.m = manifest
+        self.sets = manifest.map['sets']
+        top = self.sets['nl80211_attrs']
+        nla_map = []
+        ns = {'prefix': 'NL80211_ATTR_'}
+        for name, typ in sorted(top.items(), key=lambda kv: manifest.value('nl80211_attrs', kv[0])):
+            num = manifest.value('nl80211_attrs', name)
+            kind, arg = self.kind(typ)
+            if kind == 'flags':
+                cls = self._flag_class(arg)
+                ns[cls.__name__] = cls
+                nla_map.append((num, name, cls.__name__))
+            else:
+                nla_map.append((num, name, _PR.get(kind, 'cdata')))
+        ns['nla_map'] = tuple(nla_map)
+        self.msg = type('rtw_nl80211_msg', (genlmsg,), ns)
+
+    @staticmethod
+    def kind(typ):
+        """(kind, argument) of a map type, or None."""
+        if typ in _PR and typ != 'bitmask':
+            return typ, None
+        k, _, arg = typ.partition(':')
+        if k in ('nested', 'list', 'indexed', 'flags', 'bitmask') and arg:
+            return k, arg
+        return None
+
+    def _flag_class(self, enum):
+        fields = tuple((v, n, 'flag') for n, v in self.m.enums[enum] if not n.startswith(('__', 'NUM_')))
+        return type('flags_' + enum, (nla,), {'nla_map': fields})
+
+    # encode
+    def encode(self, cmd, attrs, seq=0, flags=0x1):
+        msg = self.msg()
+        msg['cmd'] = self.m.value('nl80211_commands', cmd)
+        msg['version'] = 0
+        msg['header']['flags'] = flags
+        msg['header']['sequence_number'] = seq
+        out = []
+        top = self.sets['nl80211_attrs']
+        for name, value in attrs.items():
+            typ = top.get(name)
+            if typ is None:
+                raise CodecError('%s is not typed in api/nl80211.map.json' % name)
+            kind, arg = self.kind(typ)
+            if kind == 'flags':
+                value = {'attrs': [[f, True] for f in value]}
+            elif kind == 'flag':
+                if not value:
+                    continue
+                value = True
+            elif kind in ('nested', 'list', 'indexed', 'u32-items', 'u32-list'):
+                raise CodecError('%s: encoding a %s attribute is not needed by any op' % (name, kind))
+            out.append([name, value])
+        msg['attrs'] = out
+        msg.encode()
+        return bytes(msg.data)
+
+    # decode
+    def decode(self, raw):
+        msg = self.msg(raw)
+        msg.decode()
+        attrs = {}
+        top = self.sets['nl80211_attrs']
+        for name, value in msg['attrs']:
+            typ = top.get(name)
+            if typ is None:
+                continue
+            attrs[name] = self._finish(name, typ, value)
+        cmd = self.m.name('nl80211_commands', msg['cmd'])
+        return {'cmd': cmd, 'attrs': attrs}
+
+    def _finish(self, name, typ, value):
+        kind, arg = self.kind(typ)
+        if kind == 'flags':
+            return [n for n, _ in value.get('attrs', [])]
+        if kind in ('nested', 'list', 'indexed', 'u32-items', 'u32-list'):
+            return self._value(name, typ, bytes(value))
+        if kind == 'binary':
+            return bytes(value)
+        return value
+
+    def _scalar(self, name, kind, raw):
+        if kind == 'flag':
+            return True
+        if kind == 'string':
+            return raw.split(b'\0', 1)[0].decode('utf-8', 'replace')
+        if kind == 'mac':
+            if len(raw) != 6:
+                raise CodecError('%s: a MAC of %d bytes' % (name, len(raw)))
+            return ':'.join('%02x' % b for b in raw)
+        if kind == 'binary':
+            return raw
+        fmt = _FMT[kind]
+        if len(raw) < struct.calcsize(fmt):
+            raise CodecError('%s: %d bytes for a %s' % (name, len(raw), kind))
+        return struct.unpack_from(fmt, raw)[0]
+
+    def _value(self, name, typ, raw):
+        kind, arg = self.kind(typ)
+        if kind == 'u32-list':
+            if len(raw) % 4:
+                raise CodecError('%s: %d bytes are no list of u32' % (name, len(raw)))
+            return list(struct.unpack('=%dI' % (len(raw) // 4), raw))
+        if kind == 'u32-items':
+            return [self._scalar(name, 'u32', v) for _, v in tlvs(raw)]
+        if kind == 'flags':
+            return [self.m.name(arg, t) for t, _ in tlvs(raw)]
+        if kind == 'nested':
+            return self._set(arg, raw)
+        if kind == 'list':
+            return [self._set(arg, v) for _, v in tlvs(raw)]
+        if kind == 'indexed':
+            return dict((t, self._set(arg, v)) for t, v in tlvs(raw))
+        if kind == 'bitmask':
+            return self._scalar(name, 'u32', raw)
+        return self._scalar(name, kind, raw)
+
+    def _set(self, set_name, raw):
+        typed = self.sets[set_name]
+        out = {}
+        for t, v in tlvs(raw):
+            n = self.m.name(set_name, t)
+            if n in typed:
+                out[n] = self._value(n, typed[n], v)
+        return out
