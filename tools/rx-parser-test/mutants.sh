@@ -140,6 +140,15 @@ mutant "trace: report without text walked" $P \
 mutant "trace: next message past the report" $P \
 	's/ && left - n >= 2 && text\[n\] != /  \&\& text[n] != /'
 
+# rtw_xmit.c is read by "make wiring" only: the last look of a key hand-over
+X=rtw_xmit.c
+mutant "key hand-over: the station returned after the wait is not looked up under the locks" $X \
+	's/\treturn rtw_tx_key_lock_sta\(adapter, sta, addr, session\);/\tspin_lock_bh(\&adapter->stapriv.sta_hash_lock);\n\tspin_lock(\&sx->tx_key_lock);\n\treturn sta;/'
+mutant "key hand-over: the look under the locks goes by the address alone" $X \
+	's/\tif \(rtw_get_stainfo_locked\(stapriv, addr\) != sta\n\t    \|\| !rtw_sta_session_same\(sta->session, session\)\) \{/\tif (rtw_get_stainfo_locked(stapriv, addr) != sta) {/'
+mutant "key hand-over: the key lock is taken after the hash lock is let go" $X \
+	's/(\t\tspin_unlock_bh\(&stapriv->sta_hash_lock\);\n\t\treturn NULL;\n\t\}\n)\tspin_lock\(&sta->sta_xmitpriv\.tx_key_lock\);/$1\tspin_unlock_bh(\&stapriv->sta_hash_lock);\n\tspin_lock_bh(\&sta->sta_xmitpriv.tx_key_lock);/'
+
 # The same for the source checks of the set-key handlers (make pn-sites
 # key-sites), which no host test compiles: one step of a key install changed
 # in a scratch copy, and the checks must fail.

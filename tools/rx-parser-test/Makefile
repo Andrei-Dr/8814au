@@ -108,6 +108,19 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_mlme_ext.c $(CORE)/r
 	     p && /^}/ { exit } \
 	     END { exit !ok }' $(CORE)/rtw_xmit.c || \
 		{ echo "wiring: rtw_xmit_tdls_coalesce() draws a packet number of its own, or builds a frame update_tdls_attrib() bound nothing for"; exit 1; }
+	@awk '/^struct sta_info \*rtw_tx_key_handover_begin\(/ { p = 1 } \
+	     p && /rtw_tx_key_lock_sta\(adapter, sta, addr, session\)/ { n++ } \
+	     p && /spin_lock(_bh)?\(/ { bad = 1 } \
+	     p && /^\t\treturn sta;$$/ { r++ } \
+	     p && /^}/ { exit } \
+	     END { exit !(n == 2 && r == 1 && !bad) }' $(CORE)/rtw_xmit.c && \
+	 awk '/^static struct sta_info \*rtw_tx_key_lock_sta\(/ { p = 1 } \
+	     p && /spin_lock_bh\(&stapriv->sta_hash_lock\);/ { h = NR } \
+	     p && /rtw_sta_session_same\(sta->session, session\)/ { if (h) c = NR } \
+	     p && /spin_lock\(&sta->sta_xmitpriv.tx_key_lock\);/ { if (c) ok = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !ok }' $(CORE)/rtw_xmit.c || \
+		{ echo "wiring: rtw_tx_key_handover_begin() does not return its station from the look under sta_hash_lock that also takes tx_key_lock (rtw_tx_key_lock_sta())"; exit 1; }
 	@awk -v want=3 -f br_sites.awk $(CORE)/rtw_br_ext.c
 	@grep -q 'rtw_dhcp_request_udp_off((unsigned char \*)iph, skb_headlen(skb) - ETH_HLEN)' $(CORE)/rtw_br_ext.c && \
 	 ! grep -q 'iph->ihl' $(CORE)/rtw_br_ext.c || \
