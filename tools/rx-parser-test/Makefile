@@ -72,6 +72,10 @@ key-sites:
 # rtw_cfg80211_sae_assoc_when_done() starts the association of an SAE join by
 # rtw_sae_assoc_due() and by nothing else: a join that also waited for a
 # PMKSA never associated with a supplicant that sets none.
+# rtw_cfg80211_external_auth_status() takes a station's status only when it
+# names the BSS being joined (rtw_sae_status_for_request()), and keeps that
+# BSSID; rtw_cfg80211_sae_start_assoc() asks again on the command thread: the
+# late status of a join that timed out does not associate the next one.
 # _issue_assocreq() puts the cached PMKID into its own copy of the RSN
 # element, one with room for the longest element, and sends that copy: the
 # elements of the join are read there and never written.
@@ -121,6 +125,24 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_mlme_ext.c br_sites.
 	     p && /^}/ { exit } \
 	     END { exit !(h && !bad) }' $(OSDEP)/ioctl_cfg80211.c || \
 		{ echo "wiring: rtw_cfg80211_sae_assoc_when_done() does not decide by rtw_sae_assoc_due() alone (an SAE join associates on the status of its external authentication, with or without a PMKSA)"; exit 1; }
+	@awk '/^void rtw_cfg80211_external_auth_status\(/ { p = 1 } \
+	     p && /^\t\tif \(!rtw_sae_status_for_request\(params->bssid, get_my_bssid\(&pmlmeinfo->network\)\)\) \{$$/ { c = 1; next } \
+	     p && c == 1 && /^\t\t\treturn;$$/ { c = 2; next } \
+	     p && c == 2 && /^\t\t_rtw_memcpy\(psecuritypriv->extauth_bssid, params->bssid, ETH_ALEN\);$$/ { c = 3; next } \
+	     p && /psecuritypriv->extauth_status = params->status;/ { n++; if (c != 3) bad = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !(n == 1 && !bad) }' $(OSDEP)/ioctl_cfg80211.c && \
+	 awk '/^static void rtw_cfg80211_sae_start_assoc\(/ { p = 1 } \
+	     p && /\|\| !rtw_sae_status_for_request\(padapter->securitypriv.extauth_bssid, get_my_bssid\(&pmlmeinfo->network\)\)\) \{$$/ { h = 1 } \
+	     p && /start_clnt_assoc\(/ { if (h) ok = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !ok }' $(OSDEP)/ioctl_cfg80211.c && \
+	 awk '/^void start_clnt_auth\(/ { p = 1 } \
+	     p && /^\t\t_rtw_memset\(padapter->securitypriv.extauth_bssid, 0, ETH_ALEN\);$$/ { h = 1 } \
+	     p && /rtw_cfg80211_external_auth_request\(padapter, NULL\);/ { if (h) ok = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !ok }' $(CORE)/rtw_mlme_ext.c || \
+		{ echo "wiring: the status of an SAE external authentication moves the join without being matched to the BSS being joined, where it arrives or on the command thread, or a new request leaves an earlier status standing"; exit 1; }
 	@awk '/^void _issue_assocreq\(/ { p = 1 } \
 	     p && /u8 rsne_buf\[2 \+ 255\];/ { b = 1 } \
 	     p && /rtw_rsn_sync_pmkid\(/ { n++; \

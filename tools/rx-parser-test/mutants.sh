@@ -607,6 +607,22 @@ mutant "SAE association: started with no join running" $I \
 	's/status == 0 && linking && auth_stage;/status == 0 \&\& auth_stage;/'
 mutant "SAE association: started for a join that does not authenticate with SAE" $I \
 	's/return sae_join && status == 0/return status == 0/'
+mutant "SAE status: one for any BSS answers the request" $I \
+	's/return memcmp\(status_bssid, request_bssid, 6\) == 0;/return 1;/'
+mutant "SAE status: half of the BSSID compared" $I \
+	's/return memcmp\(status_bssid, request_bssid, 6\) == 0;/return memcmp(status_bssid, request_bssid, 3) == 0;/'
+mutant "SAE status: the one for the BSS being joined dropped" $I \
+	's/return memcmp\(status_bssid, request_bssid, 6\) == 0;/return memcmp(status_bssid, request_bssid, 6) != 0;/'
+mutant "SAE status: taken without a look at its BSSID" ioctl_cfg80211.c \
+	's/\t\tif \(!rtw_sae_status_for_request\(params->bssid, get_my_bssid\(&pmlmeinfo->network\)\)\) \{\n[^\n]*\n[^\n]*\n\t\t\treturn;\n\t\t\}\n//'
+mutant "SAE status: one for another BSS logged and taken" ioctl_cfg80211.c \
+	's/(, FUNC_NDEV_ARG\(dev\), params->status, MAC_ARG\(params->bssid\)\);\n)\t\t\treturn;\n/$1/'
+mutant "SAE status: the BSS it was reported for not kept" ioctl_cfg80211.c \
+	's/\t\t_rtw_memcpy\(psecuritypriv->extauth_bssid, params->bssid, ETH_ALEN\);\n//'
+mutant "SAE status: one taken before a new request still stands after it" rtw_mlme_ext.c \
+	's/\t\t_rtw_memset\(padapter->securitypriv\.extauth_bssid, 0, ETH_ALEN\);\n//'
+mutant "SAE status: acted on for whatever join runs on the command thread" ioctl_cfg80211.c \
+	's/\n\t\t\|\| !rtw_sae_status_for_request\(padapter->securitypriv\.extauth_bssid, get_my_bssid\(&pmlmeinfo->network\)\)\) \{/) {/'
 
 S=rtw_security.c
 mutant "CCMP: MIC mismatch not reported" $S \

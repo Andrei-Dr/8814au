@@ -11494,8 +11494,12 @@ void start_clnt_auth(_adapter *padapter)
 		}
 
 		RTW_PRINT("SAE: start external auth\n");
-		/* the status that starts the association is this authentication's */
+		/*
+		 * The status that starts the association is this authentication's:
+		 * one taken before, for any BSS, is not acted on from here on.
+		 */
 		padapter->securitypriv.extauth_status = WLAN_STATUS_UNSPECIFIED_FAILURE;
+		_rtw_memset(padapter->securitypriv.extauth_bssid, 0, ETH_ALEN);
 		rtw_cfg80211_external_auth_request(padapter, NULL);
 		return;
 	}

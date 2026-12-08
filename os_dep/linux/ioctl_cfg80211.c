@@ -4906,15 +4906,20 @@ static void _rtw_set_pmksa(struct net_device *ndev,
 /*
  * The association of an SAE join, on the command thread, where the join's
  * end on a timeout runs too (rtw_mlmeext_end_timed_out_join()): it starts
- * only if the join is still in the authentication stage there.
+ * only if the join is still in the authentication stage there, and is still
+ * the join to the BSS the status was reported for: a join to another BSS
+ * that was queued ahead of this command is in its own authentication stage
+ * by now.
  */
 static void rtw_cfg80211_sae_start_assoc(void *ctx)
 {
 	_adapter *padapter = (_adapter *)ctx;
+	struct mlme_ext_info *pmlmeinfo = &padapter->mlmeextpriv.mlmext_info;
 
 	if (!rtw_sec_chk_auth_type(padapter, NL80211_AUTHTYPE_SAE)
 		|| !check_fwstate(&padapter->mlmepriv, WIFI_UNDER_LINKING)
-		|| !(padapter->mlmeextpriv.mlmext_info.state & WIFI_FW_AUTH_STATE)) {
+		|| !(pmlmeinfo->state & WIFI_FW_AUTH_STATE)
+		|| !rtw_sae_status_for_request(padapter->securitypriv.extauth_bssid, get_my_bssid(&pmlmeinfo->network))) {
 		RTW_INFO(FUNC_ADPT_FMT" SAE join no longer authenticating, no assoc\n", FUNC_ADPT_ARG(padapter));
 		return;
 	}
@@ -10729,6 +10734,15 @@ void rtw_cfg80211_external_auth_status(struct wiphy *wiphy, struct net_device *d
 		}
 	} else {
 		/* STA mode */
+		struct mlme_ext_info *pmlmeinfo = &padapter->mlmeextpriv.mlmext_info;
+
+		/* the answer to an earlier request, of a join that is over */
+		if (!rtw_sae_status_for_request(params->bssid, get_my_bssid(&pmlmeinfo->network))) {
+			RTW_INFO(FUNC_NDEV_FMT" SAE status %u for "MAC_FMT", not the BSS being joined: dropped\n"
+				, FUNC_NDEV_ARG(dev), params->status, MAC_ARG(params->bssid));
+			return;
+		}
+		_rtw_memcpy(psecuritypriv->extauth_bssid, params->bssid, ETH_ALEN);
 		psecuritypriv->extauth_status = params->status;
 		rtw_cfg80211_sae_assoc_when_done(padapter);
 	}

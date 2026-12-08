@@ -1154,11 +1154,41 @@ static void test_sae_assoc_due(void)
 	}
 }
 
+/*
+ * rtw_sae_status_for_request(): the status of an external authentication
+ * answers the request that is out only if it names that request's BSSID,
+ * all six bytes of it. One that names another BSS is the late answer to a
+ * join that is over.
+ */
+static void test_sae_status_for_request(void)
+{
+	static const u8 req[6] = { 0x02, 0x00, 0x5e, 0x10, 0x20, 0x30 };
+	static const u8 zero[6], bcast[6] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff };
+	u8 other[6];
+	unsigned int i, bit;
+
+	CHECK(rtw_sae_status_for_request(req, req), "sae status: the BSSID of the request");
+	memcpy(other, req, 6);
+	CHECK(rtw_sae_status_for_request(other, req), "sae status: the same BSSID in another buffer");
+	CHECK(!rtw_sae_status_for_request(zero, req), "sae status: no BSSID");
+	CHECK(!rtw_sae_status_for_request(bcast, req), "sae status: the broadcast address");
+	CHECK(!rtw_sae_status_for_request(req, zero), "sae status: no request out");
+	for (i = 0; i < 6; i++) {
+		for (bit = 0; bit < 8; bit++) {
+			memcpy(other, req, 6);
+			other[i] ^= (u8)(1u << bit);
+			CHECK(!rtw_sae_status_for_request(other, req), "sae status: another BSS, byte %u bit %u", i, bit);
+			CHECK(!rtw_sae_status_for_request(req, other), "sae status: another request, byte %u bit %u", i, bit);
+		}
+	}
+}
+
 void test_ie(unsigned long iters, u64 seed)
 {
 	struct t_rng r = { seed ? seed : 0x243f6a8885a308d3ULL };
 
 	test_sae_assoc_due();
+	test_sae_status_for_request();
 	test_assoc_req_user_ies();
 	test_ie_fixed();
 	test_attr_fixed();

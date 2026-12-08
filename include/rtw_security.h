@@ -186,6 +186,7 @@ struct security_priv {
 	u8	auth_alg;
 	u8	auth_type;
 	u16	extauth_status;	/* as nl80211 hands it over: 16 bits */
+	u8	extauth_bssid[ETH_ALEN];	/* the BSS that status was reported for */
 	/* u8	packet_cnt; */ /* unused, removed */
 
 	s32	sw_encrypt;/* from registry_priv */

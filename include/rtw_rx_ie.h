@@ -508,6 +508,21 @@ static inline int rtw_sae_assoc_due(int sae_join, u16 status, int linking, int a
 }
 
 /*
+ * User space reports the status of an external authentication with the
+ * BSSID of the request it answers: the one the driver named when it asked.
+ * A status that names another BSSID answers an earlier request, of a join
+ * that has ended since (it timed out while user space was still at it). It
+ * says nothing about the join that runs now, for which no authentication
+ * was made, and must not move it. Asked where the status arrives and again
+ * where it is acted on, on the command thread: a join to another BSS may
+ * have started in between.
+ */
+static inline int rtw_sae_status_for_request(const u8 *status_bssid, const u8 *request_bssid)
+{
+	return memcmp(status_bssid, request_bssid, 6) == 0;
+}
+
+/*
  * The elements of a connect request that go into the association request
  * as user space wrote them, because the driver builds none of their kind:
  * the RSN extension element (it announces SAE hash-to-element, and the AP
