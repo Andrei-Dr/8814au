@@ -2860,7 +2860,10 @@ int proc_get_rx_signal(struct seq_file *m, void *v)
  * into. What lies behind the transfer in that buffer is filled with a
  * marker, so a frame that reaches a capture with marker bytes in it was read
  * past its transfer. tools/rx-parser-test writes the transfers to feed.
- * The proc nodes are world-writable, so the write asks for CAP_NET_ADMIN.
+ * The proc nodes are writable by root only (0644, rtw_proc.c); the write
+ * asks for CAP_NET_ADMIN as well, which the writer needs itself: a process
+ * that was handed the open file, or a root that has dropped the capability,
+ * is refused.
  */
 static const u8 rx_selftest_marker[8] = { 0xd6, 0x9b, 0x5a, 0xc3, 0x11, 0x7e, 0xe2, 0x4d };
 static DEFINE_MUTEX(rx_selftest_mutex);
