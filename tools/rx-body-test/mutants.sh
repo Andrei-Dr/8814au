@@ -96,6 +96,20 @@ mutant "tcp: no length check for the TCP header" $B \
 	's/\tif \(len < RTW_BODY_ETH_HLEN \+ ihl \+ RTW_BODY_TCP_HLEN\)\n\t\treturn 0;\n//'
 mutant "tcp: an IHL below 5 taken for an IP header" $B \
 	's/\tif \(ihl < RTW_BODY_IPV4_HLEN\)\n\t\treturn 0;\n//'
+mutant "tcp: any IP version taken for 4" $B \
+	's/\tif \(\(ip\[0\] >> 4\) != 4\)\n\t\treturn 0;\n//'
+mutant "tcp: a later fragment taken for the first" $B \
+	's/\tif \(\(ip\[6\] & 0x1f\) != 0 \|\| ip\[7\] != 0\)\n\t\treturn 0;\n//'
+mutant "tcp: the fragment offset's low byte not read" $B \
+	's/\(ip\[6\] & 0x1f\) != 0 \|\| ip\[7\] != 0/(ip[6] \& 0x1f) != 0/'
+mutant "tcp: the fragment offset's high bits not read" $B \
+	's/\(ip\[6\] & 0x1f\) != 0 \|\| ip\[7\] != 0/ip[7] != 0/'
+mutant "tcp: the fragment offset read with MF" $B \
+	's/\(ip\[6\] & 0x1f\) != 0/(ip[6] \& 0x3f) != 0/'
+mutant "tcp: the fragment offset read with DF" $B \
+	's/\(ip\[6\] & 0x1f\) != 0/(ip[6] \& 0x5f) != 0/'
+mutant "tcp: the fragment offset read without its top bit" $B \
+	's/\(ip\[6\] & 0x1f\) != 0/(ip[6] \& 0x0f) != 0/'
 mutant "tcp: the IP header length counted in bytes" $B \
 	's/ihl = \(u32\)\(ip\[0\] & 0x0f\) \* 4;/ihl = (u32)(ip[0] \& 0x0f);/'
 mutant "site: the session tracker reads TCP behind an IP header it did not check" $S \

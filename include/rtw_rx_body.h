@@ -88,6 +88,11 @@ static inline enum rtw_eapol_kind rtw_eapol_kind(const u8 *p, u32 len)
  * IHL says and the fixed TCP header behind that. 0 when it is not such a
  * frame or does not hold both headers. An IHL below 5 (20 bytes) is no
  * IPv4 header: what it would put the TCP header on is the IP header.
+ *
+ * Only a packet whose version is 4, and only the first fragment of a
+ * datagram (fragment offset 0; More Fragments may be set): behind the IP
+ * header of any later fragment is the middle of the TCP segment, not its
+ * header.
  */
 static inline u32 rtw_rx_ipv4_tcp_off(const u8 *eth, u32 len)
 {
@@ -95,6 +100,11 @@ static inline u32 rtw_rx_ipv4_tcp_off(const u8 *eth, u32 len)
 	u32 ihl;
 
 	if (len < RTW_BODY_ETH_HLEN + RTW_BODY_IPV4_HLEN || eth[12] != 0x08 || eth[13] != 0x00)
+		return 0;
+	if ((ip[0] >> 4) != 4)
+		return 0;
+	/* fragment offset: the low 5 bits of byte 6 and byte 7 (DF and MF are the bits above) */
+	if ((ip[6] & 0x1f) != 0 || ip[7] != 0)
 		return 0;
 	if (ip[9] != 6)
 		return 0;

@@ -3,12 +3,16 @@
  * Where the TCP header of a received Ethernet frame starts
  * (include/rtw_rx_body.h, rtw_rx_ipv4_tcp_off()), for the session tracker:
  * only in a frame that holds the IP header its IHL gives and the TCP header
- * behind it, run on buffers of exactly the frame's length.
+ * behind it, of IP version 4 and not a later fragment of a datagram; run on
+ * buffers of exactly the frame's length.
  */
 #include "t.h"
 #include "rtw_rx_body.h"
 
-/* Ethernet, IPv4 with ihl words of header, TCP with 20 bytes of header and pay bytes of payload */
+/*
+ * Ethernet, IPv4 with ihl words of header, TCP with 20 bytes of header and
+ * pay bytes of payload; an unfragmented datagram (Don't Fragment set)
+ */
 static u32 tcp_frame(u8 *f, u16 ethertype, u8 proto, u8 ihl, u32 pay)
 {
 	u32 iplen = ihl * 4u, len = 14 + iplen + 20 + pay, i;
@@ -18,6 +22,8 @@ static u32 tcp_frame(u8 *f, u16 ethertype, u8 proto, u8 ihl, u32 pay)
 	f[12] = (u8)(ethertype >> 8);
 	f[13] = (u8)ethertype;
 	f[14] = (u8)(0x40 | ihl);
+	f[14 + 6] = 0x40;
+	f[14 + 7] = 0;
 	f[14 + 9] = proto;
 	return len;
 }
@@ -39,7 +45,7 @@ static u32 off_of(const u8 *f, u32 len)
 static void test_tcp_fixed(void)
 {
 	u8 f[14 + 60 + 20 + 8];
-	u32 len, cut;
+	u32 len, cut, v;
 	u8 ihl;
 
 	/* every header length, cut to every length: found from the length that holds both headers on */
@@ -76,6 +82,37 @@ static void test_tcp_fixed(void)
 	len = tcp_frame(f, 0x0800, 6, 5, 0);
 	f[14] = 0x4f;
 	CHECK(off_of(f, len) == 0, "IHL 15 taken in a frame with a 20-byte IP header and no room for it");
+
+	/* an IP version other than 4 behind the IPv4 EtherType: not IPv4 */
+	for (v = 0; v < 16; v++) {
+		len = tcp_frame(f, 0x0800, 6, 5, 8);
+		f[14] = (u8)(v << 4 | 5);
+		CHECK(off_of(f, len) == (v == 4 ? 14 + 20u : 0), "IP version %u: TCP header found wrong", v);
+	}
+
+	/*
+	 * every value of the flags and fragment offset: only the first fragment
+	 * (offset 0) holds the TCP header, whatever DF, MF and the reserved bit say
+	 */
+	for (v = 0; v < 0x10000; v++) {
+		len = tcp_frame(f, 0x0800, 6, 5, 8);
+		f[14 + 6] = (u8)(v >> 8);
+		f[14 + 7] = (u8)v;
+		CHECK(off_of(f, len) == ((v & 0x1fff) == 0 ? 14 + 20u : 0),
+		      "flags and fragment offset 0x%04x: TCP header found wrong", v);
+	}
+	len = tcp_frame(f, 0x0800, 6, 5, 8);
+	f[14 + 6] = 0x20;
+	CHECK(off_of(f, len) == 14 + 20, "the first fragment (MF set, offset 0) refused");
+	f[14 + 6] = 0x00;
+	CHECK(off_of(f, len) == 14 + 20, "a datagram without DF refused");
+	f[14 + 7] = 0x01;
+	CHECK(off_of(f, len) == 0, "a fragment at offset 8 (low byte) read as TCP");
+	f[14 + 6] = 0x10;
+	f[14 + 7] = 0x00;
+	CHECK(off_of(f, len) == 0, "a fragment with the highest offset bit read as TCP");
+	f[14 + 6] = 0x01;
+	CHECK(off_of(f, len) == 0, "a fragment at offset 2048 read as TCP");
 }
 
 /* the rule written out once more */
@@ -84,6 +121,8 @@ static u32 ref_off(const u8 *f, u32 len)
 	u32 ihl;
 
 	if (len < 34 || ((f[12] << 8) | f[13]) != 0x0800 || f[23] != 6)
+		return 0;
+	if (f[14] >> 4 != 4 || (((f[20] << 8) | f[21]) & 0x1fff) != 0)
 		return 0;
 	ihl = (f[14] & 15) * 4u;
 	return ihl >= 20 && len >= 14 + ihl + 20 ? 14 + ihl : 0;
@@ -105,6 +144,12 @@ static void test_tcp_random(unsigned long iters, struct t_rng *r)
 			f[23] = 6;
 			if (t_below(r, 2))
 				f[14] = (u8)(0x40 | (5 + t_below(r, 11)));
+			/* mostly not a later fragment, so that the rest of the rule is reached */
+			if (t_below(r, 4)) {
+				f[20] &= 0xe0;
+				if (t_below(r, 4))
+					f[21] = 0;
+			}
 		}
 		CHECK(off_of(f, len) == ref_off(f, len), "random frame of %u bytes: TCP header found wrong", len);
 	}
