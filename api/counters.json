@@ -1,0 +1,708 @@
+{
+  "source": "names-initializer",
+  "count": 78,
+  "counters": [
+    {
+      "name": "rx_drop_agg_chain",
+      "guard": [],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "USB aggregate: lengths do not add up, rest of the transfer lost"
+    },
+    {
+      "name": "rx_drop_desc_drvinfo",
+      "guard": [],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "RX descriptor: driver info neither absent nor a PHY status"
+    },
+    {
+      "name": "rx_drop_desc_len",
+      "guard": [],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "RX descriptor: longer than any MPDU"
+    },
+    {
+      "name": "rx_drop_desc_rate",
+      "guard": [],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "RX descriptor: unknown rate code"
+    },
+    {
+      "name": "rx_drop_desc_physt",
+      "guard": [],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "RX descriptor: PHY status flagged without driver info"
+    },
+    {
+      "name": "rx_drop_runt",
+      "guard": [],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "shorter than an ACK"
+    },
+    {
+      "name": "rx_drop_no_recvframe",
+      "guard": [],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "recv_frame pool empty"
+    },
+    {
+      "name": "rx_drop_no_skb",
+      "guard": [],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "no skb for the frame"
+    },
+    {
+      "name": "rx_drop_hdr_short",
+      "guard": [],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "shorter than the 802.11 header of its type"
+    },
+    {
+      "name": "rx_drop_mgmt_frag",
+      "guard": [],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "fragmented management frame"
+    },
+    {
+      "name": "rx_drop_mgmt_short",
+      "guard": [],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "management frame shorter than its fixed fields"
+    },
+    {
+      "name": "rx_drop_data_short",
+      "guard": [],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "data frame shorter than its header, IV and ICV"
+    },
+    {
+      "name": "rx_drop_defrag",
+      "guard": [],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "MSDU lost in reassembly"
+    },
+    {
+      "name": "rx_drop_amsdu",
+      "guard": [],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "A-MSDU that cannot be one: group address, WEP or TKIP, subframes that do not add up or are addressed to an LLC header"
+    },
+    {
+      "name": "rx_drop_no_key",
+      "guard": [],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "protected, on a link without a cipher"
+    },
+    {
+      "name": "rx_drop_port",
+      "guard": [],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "not EAPOL, and the 802.1X port of its transmitter is closed"
+    },
+    {
+      "name": "rx_drop_plaintext",
+      "guard": [],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "unprotected data on a link with a key"
+    },
+    {
+      "name": "rx_drop_eapol_da",
+      "guard": [],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "EAPOL addressed to someone else"
+    },
+    {
+      "name": "rx_drop_replay",
+      "guard": [],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "packet number not above the last one its key accepted"
+    },
+    {
+      "name": "rx_drop_rekey",
+      "guard": [],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "arrived while its key was being replaced"
+    },
+    {
+      "name": "rx_drop_assoc_end",
+      "guard": [],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "waited in a reorder queue when its association ended"
+    },
+    {
+      "name": "rx_drop_mon_radiotap",
+      "guard": [],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "monitor: no room for the radiotap header"
+    },
+    {
+      "name": "rx_drop_mon_stopped",
+      "guard": [],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "monitor: driver stopping"
+    },
+    {
+      "name": "rx_skip_seq_gap",
+      "guard": [],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "sequence numbers skipped by the reorder window"
+    },
+    {
+      "name": "rx_skip_crc_err",
+      "guard": [],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "FCS error, not asked for"
+    },
+    {
+      "name": "rx_skip_icv_err",
+      "guard": [],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "ICV error, not asked for"
+    },
+    {
+      "name": "rx_skip_decrypt",
+      "guard": [],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "software decryption failed: integrity check, or no key for the frame"
+    },
+    {
+      "name": "rx_skip_c2h_desc",
+      "guard": [],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "firmware report with a bad descriptor"
+    },
+    {
+      "name": "rx_skip_c2h_len",
+      "guard": [],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "firmware report shorter than the fields of its ID"
+    },
+    {
+      "name": "rx_skip_c2h_queue",
+      "guard": [],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "firmware report dropped: too many wait for the command thread, or no memory"
+    },
+    {
+      "name": "rx_urb_submit_err",
+      "guard": ["CONFIG_RTW_RX_URB_RECOVERY"],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "usb_submit_urb failed: slot parked for retry"
+    },
+    {
+      "name": "rx_urb_alloc_err",
+      "guard": ["CONFIG_RTW_RX_URB_RECOVERY"],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "no RX buffer: slot parked for retry"
+    },
+    {
+      "name": "rx_urb_retried",
+      "guard": ["CONFIG_RTW_RX_URB_RECOVERY"],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "parked slot resubmitted by the retry work"
+    },
+    {
+      "name": "rx_urb_err_transient",
+      "guard": ["CONFIG_RTW_RX_URB_RECOVERY"],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "completion error, slot resubmitted"
+    },
+    {
+      "name": "rx_urb_err_overflow",
+      "guard": ["CONFIG_RTW_RX_URB_RECOVERY"],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "-EOVERFLOW completion, slot resubmitted"
+    },
+    {
+      "name": "rx_urb_err_backoff",
+      "guard": ["CONFIG_RTW_RX_URB_RECOVERY"],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "error past the budget: slot parked with backoff"
+    },
+    {
+      "name": "rx_urb_bad_len",
+      "guard": ["CONFIG_RTW_RX_URB_RECOVERY"],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "completed with an impossible length"
+    },
+    {
+      "name": "rx_urb_buf_full",
+      "guard": ["CONFIG_RTW_RX_URB_RECOVERY"],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "completed with the buffer full: a longer transfer goes on in the next one"
+    },
+    {
+      "name": "rx_urb_after_full",
+      "guard": ["CONFIG_RTW_RX_URB_RECOVERY"],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "completed behind a full one with bytes of packets in it: not walked, they are lost"
+    },
+    {
+      "name": "rx_urb_bad_head",
+      "guard": ["CONFIG_RTW_RX_URB_RECOVERY"],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "walked, and the first RX descriptor is none: not the start of a packet"
+    },
+    {
+      "name": "rx_urb_halt",
+      "guard": ["CONFIG_RTW_RX_URB_RECOVERY"],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "-EPIPE: endpoint stalled, halt cleared"
+    },
+    {
+      "name": "rx_urb_halt_clear_err",
+      "guard": ["CONFIG_RTW_RX_URB_RECOVERY"],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "usb_clear_halt failed"
+    },
+    {
+      "name": "rx_urb_unlinked",
+      "guard": ["CONFIG_RTW_RX_URB_RECOVERY"],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "unlink or device gone: parked at the slowest retry"
+    },
+    {
+      "name": "rx_urb_busy",
+      "guard": ["CONFIG_RTW_RX_URB_RECOVERY"],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "submit found the URB still in flight"
+    },
+    {
+      "name": "rx_urb_cannot_rx",
+      "guard": ["CONFIG_RTW_RX_URB_RECOVERY"],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "completion or submit while RX is stopped: slot idle"
+    },
+    {
+      "name": "rx_urb_skbq_drop",
+      "guard": ["CONFIG_RTW_RX_URB_RECOVERY"],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "aggregate dropped: rx_skb_queue at its bound"
+    },
+    {
+      "name": "rx_urb_in_flight",
+      "guard": ["CONFIG_RTW_RX_URB_RECOVERY"],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "bulk-in URBs submitted and not yet completed"
+    },
+    {
+      "name": "rx_urb_parked",
+      "guard": ["CONFIG_RTW_RX_URB_RECOVERY"],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "slots waiting to be resubmitted"
+    },
+    {
+      "name": "rx_skbq_len",
+      "guard": ["CONFIG_RTW_RX_URB_RECOVERY"],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "filled buffers waiting for the RX walk"
+    },
+    {
+      "name": "rx_skbq_hwm",
+      "guard": ["CONFIG_RTW_RX_URB_RECOVERY"],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": ""
+    },
+    {
+      "name": "rx_physt",
+      "guard": ["CONFIG_PROC_DEBUG"],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "frames with a PHY status"
+    },
+    {
+      "name": "rx_shift",
+      "guard": ["CONFIG_PROC_DEBUG"],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "frames with a nonzero shift"
+    },
+    {
+      "name": "rx_physt_shift",
+      "guard": ["CONFIG_PROC_DEBUG"],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "frames with both: where their PHY status lies is the open question"
+    },
+    {
+      "name": "sta_tim_wake",
+      "guard": [],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "TIM answers due: the AP held frames for us while awake"
+    },
+    {
+      "name": "sta_flow_wake",
+      "guard": [],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "keep-alives due because a flow toward us went silent"
+    },
+    {
+      "name": "rfk_away",
+      "guard": [],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "RF calibrations while linked with an away/back due to the AP"
+    },
+    {
+      "name": "sec_reset_stale",
+      "guard": [],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "security-state resets, queued by a disconnect, that found a newer connect's settings in place and left them"
+    },
+    {
+      "name": "tx_acked",
+      "guard": [],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "frames a peer acknowledged"
+    },
+    {
+      "name": "tx_retries",
+      "guard": [],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "retransmissions"
+    },
+    {
+      "name": "tx_failed",
+      "guard": [],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "frames given up on"
+    },
+    {
+      "name": "tx_report_requests",
+      "guard": [],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "requests handed to the firmware of the device"
+    },
+    {
+      "name": "tx_report_timeouts",
+      "guard": [],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "of those, the ones whose reports did not all come"
+    },
+    {
+      "name": "rx_agg_xfers",
+      "guard": ["CONFIG_RTW_RX_AGG_ADAPTIVE"],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "bulk-in transfers that carried data"
+    },
+    {
+      "name": "rx_agg_full",
+      "guard": ["CONFIG_RTW_RX_AGG_ADAPTIVE"],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "of those, closed by the aggregation size threshold"
+    },
+    {
+      "name": "rx_agg_state",
+      "guard": ["CONFIG_RTW_RX_AGG_ADAPTIVE"],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "enum rtw_rx_agg_state: 0 fixed setting, 1 idle"
+    },
+    {
+      "name": "rx_agg_switches",
+      "guard": ["CONFIG_RTW_RX_AGG_ADAPTIVE"],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "changes of the aggregation setting at run time"
+    },
+    {
+      "name": "tx_drop_rekey",
+      "guard": [],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "data frames refused while the frames of a key being replaced or removed left"
+    },
+    {
+      "name": "tx_drop_key_stale",
+      "guard": [],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "frames marked for the MAC whose key had left the security CAM"
+    },
+    {
+      "name": "tx_key_drain_timeout",
+      "guard": [],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "hand-overs, clears and table wipes that went on with frames of the old key still on their way"
+    },
+    {
+      "name": "tx_drop_port",
+      "guard": [],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "data frames, not EAPOL, refused to a station whose 802.1X port is closed (no key yet, or its key was removed)"
+    },
+    {
+      "name": "bf_su_bfee",
+      "guard": [],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "beamformer peers that have an entry (we are their beamformee)"
+    },
+    {
+      "name": "bf_ndpa_rx",
+      "guard": [],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "sounding announcements linked stations addressed to us"
+    },
+    {
+      "name": "dig_igi",
+      "guard": [],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "initial gain index in force"
+    },
+    {
+      "name": "dig_fa",
+      "guard": [],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "false alarms"
+    },
+    {
+      "name": "dig_cca",
+      "guard": [],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "carrier detections"
+    },
+    {
+      "name": "dig_bcn",
+      "guard": [],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "beacons of our AP"
+    },
+    {
+      "name": "dig_bcn_loss_th",
+      "guard": [],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "fewer beacons than this count as losing them (rtw_dig_bcn_loss_pct)"
+    },
+    {
+      "name": "dig_bcn_loss",
+      "guard": [],
+      "kind": null,
+      "scope": null,
+      "unit": null,
+      "domain": null,
+      "doc": "periods the gain was dropped to its floor for that, since the device was probed"
+    }
+  ]
+}

@@ -16,11 +16,13 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ctext  # noqa: E402
+import facts_counters  # noqa: E402
 import facts_params  # noqa: E402
 import jsonout  # noqa: E402
 
 GENERATED = (
     ('api/params.json', lambda root: jsonout.dumps(facts_params.generate(root))),
+    ('api/counters.json', lambda root: jsonout.dumps(facts_counters.generate(root))),
 )
 
 
@@ -38,7 +40,7 @@ def main(argv=None):
     root = os.path.abspath(a.root)
     try:
         outs = outputs(root)
-    except (facts_params.FactsError, ctext.CError) as e:
+    except (facts_params.FactsError, facts_counters.FactsError, ctext.CError) as e:
         print('api-manifest: %s' % e)
         return 1
     bad = 0

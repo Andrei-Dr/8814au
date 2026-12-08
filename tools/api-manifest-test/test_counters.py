@@ -1,0 +1,92 @@
+# SPDX-License-Identifier: GPL-2.0
+"""facts_counters.py: api/counters.json from the ethtool -S names initializer."""
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'api-manifest'))
+import facts_counters  # noqa: E402
+from test_params import tree  # noqa: E402
+
+RECV_H = r"""
+#define RTW_RX_URB_STATS(X) \
+	X(submit_err)		/* usb_submit_urb failed */ \
+	X(skbq_drop)		/* aggregate dropped */
+
+#define RTW_RX_DROP_REASONS(DROP, SKIP) \
+	DROP(AGG_CHAIN, agg_chain)	/* USB aggregate: lengths */ \
+	DROP(RUNT, runt)		/* shorter than an ACK */ \
+	SKIP(CRC_ERR, crc_err)		/* FCS error, not asked for */
+"""
+
+INTFS = r"""
+static const char rtw_ethtool_stat_names[][ETH_GSTRING_LEN] = {
+	/* in the order of enum rtw_rx_drop_reason */
+#define RTW_RX_DROP_NAME(id, name) "rx_drop_" #name,
+#define RTW_RX_SKIP_NAME(id, name) "rx_skip_" #name,
+#define RTW_RX_NO_NAME(id, name)
+	RTW_RX_DROP_REASONS(RTW_RX_DROP_NAME, RTW_RX_NO_NAME)
+	RTW_RX_DROP_REASONS(RTW_RX_NO_NAME, RTW_RX_SKIP_NAME)
+#undef RTW_RX_DROP_NAME
+#undef RTW_RX_SKIP_NAME
+#undef RTW_RX_NO_NAME
+#ifdef CONFIG_RTW_RX_URB_RECOVERY
+#define RTW_RX_URB_STAT_NAME(name) "rx_urb_" #name,
+	RTW_RX_URB_STATS(RTW_RX_URB_STAT_NAME)
+#undef RTW_RX_URB_STAT_NAME
+	"rx_urb_in_flight",	/* bulk-in URBs submitted */
+	"rx_skbq_hwm",
+#endif
+	"tx_acked",		/* frames a peer acknowledged */
+};
+"""
+
+
+class Counters(unittest.TestCase):
+    def setUp(self):
+        root = tree({'include/rtw_recv.h': RECV_H, 'os_dep/linux/os_intfs.c': INTFS})
+        self.facts = facts_counters.generate(root)
+        self.names = [c['name'] for c in self.facts['counters']]
+        self.by = {c['name']: c for c in self.facts['counters']}
+
+    def test_order_is_ethtool_order(self):
+        self.assertEqual(self.names, ['rx_drop_agg_chain', 'rx_drop_runt', 'rx_skip_crc_err', 'rx_urb_submit_err',
+                                      'rx_urb_skbq_drop', 'rx_urb_in_flight', 'rx_skbq_hwm', 'tx_acked'])
+
+    def test_docs_from_the_comments(self):
+        self.assertEqual(self.by['rx_skip_crc_err']['doc'], 'FCS error, not asked for')
+        self.assertEqual(self.by['tx_acked']['doc'], 'frames a peer acknowledged')
+        self.assertEqual(self.by['rx_skbq_hwm']['doc'], '')
+
+    def test_guards(self):
+        self.assertEqual(self.by['rx_urb_submit_err']['guard'], ['CONFIG_RTW_RX_URB_RECOVERY'])
+        self.assertEqual(self.by['rx_skbq_hwm']['guard'], ['CONFIG_RTW_RX_URB_RECOVERY'])
+        self.assertEqual(self.by['tx_acked']['guard'], [])
+
+    def test_meaning_pending_until_the_stat_table(self):
+        self.assertEqual(self.facts['source'], 'names-initializer')
+        for c in self.facts['counters']:
+            self.assertIsNone(c['kind'])
+            self.assertIsNone(c['domain'])
+
+    def test_unknown_line_fails_closed(self):
+        bad = INTFS.replace('"tx_acked",', 'SOMETHING_ELSE(tx_acked),')
+        root = tree({'include/rtw_recv.h': RECV_H, 'os_dep/linux/os_intfs.c': bad})
+        with self.assertRaises(facts_counters.FactsError):
+            facts_counters.generate(root)
+
+    def test_unknown_table_fails_closed(self):
+        bad = INTFS.replace('RTW_RX_URB_STATS(RTW_RX_URB_STAT_NAME)', 'RTW_NO_TABLE(RTW_RX_URB_STAT_NAME)')
+        root = tree({'include/rtw_recv.h': RECV_H, 'os_dep/linux/os_intfs.c': bad})
+        with self.assertRaises(facts_counters.FactsError):
+            facts_counters.generate(root)
+
+    def test_duplicate_name_fails_closed(self):
+        bad = INTFS.replace('"tx_acked",', '"tx_acked",\n\t"tx_acked",')
+        root = tree({'include/rtw_recv.h': RECV_H, 'os_dep/linux/os_intfs.c': bad})
+        with self.assertRaises(facts_counters.FactsError):
+            facts_counters.generate(root)
+
+
+if __name__ == '__main__':
+    unittest.main()
