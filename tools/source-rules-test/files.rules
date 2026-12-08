@@ -1,0 +1,34 @@
+# Files the driver reads at run time: the parameter files of the PHY, the
+# firmware image and the readability tests in front of them. eq-n-byte-test
+# tests the line parsers it can cut out; these rules hold the rest.
+
+rule a parameter file that would fill the read buffer to its last byte is not loaded
+in os_dep/osdep_service.c rtw_readable_file_sz_chk
+need if \(fsz > sz\) \{
+
+rule a file whose first byte cannot be read is not reported readable
+in os_dep/osdep_service.c isFileReadable
+order if \(1 != readFile\(fp, &buf, 1\)\) => ret = -EIO;
+
+rule the directory test puts the path reference it takes
+in os_dep/osdep_service.c isDirReadable
+order error = kern_path\(pathname, LOOKUP_FOLLOW, &path\); => path_put\(&path\);
+
+rule the 8814A firmware header's section sizes are bounded by the image before they are added
+in hal/rtl8814a/rtl8814a_hal_init.c HalROMDownloadFWRSVDPage8814A
+need if \(dmem_pkt_size > Len \|\| iram_pkt_size > Len\) \{
+
+rule a TXPWR_LMT.txt row stays inside the limit table: a 2.4G channel 1 to 14, no CCK row at 5G, a channel of at most 9 digits, a name per column
+in hal/hal_com_phycfg.c phy_GetChannelIndexOfTxPowerLimit
+need if \(Channel >= 1 && Channel <= CENTER_CH_2G_NUM\)
+in hal/hal_com_phycfg.c phy_set_tx_power_limit
+need /\* the 5G table starts with the OFDM rates: there is no row for CCK \*/
+order /\* the 5G table starts with the OFDM rates => if \(tlrs == TXPWR_LMT_RS_CCK\) \{
+in hal/hal_com_phycfg.c phy_ParsePowerLimitTableFile
+need if \(i == i_ns\) \{
+need if \(cnt >= sizeof\(channel\) - 1\) \{
+
+rule a PHY_REG_PG.txt label without an RF path or a row without its closing bracket is refused
+in hal/hal_com_phycfg.c phy_ParseBBPgParaFile
+need if \(szLine\[index - 1\] == '\\0' \|\| szLine\[index\] == '\\0'\) \{
+order while \(szLine\[index\] != '\]'\) \{ => if \(szLine\[index\] == '\\0'\) \{
