@@ -9,7 +9,7 @@ import types
 import unittest
 
 from rtl8814au.conformance import runner
-from rtl8814au.conformance.check import Fail, Skip
+from rtl8814au.conformance.check import Fail, NotApplicable, Skip
 
 SRCV = '0123456789ABCDEF01234567'
 
@@ -122,6 +122,13 @@ class Runner(unittest.TestCase):
         self.assertIn('2412 != 2437', lines[1]['detail'])
         self.assertIn('CAP_NET_ADMIN', lines[2]['detail'])
         self.assertIn('KeyError', lines[3]['detail'])
+
+    def test_not_applicable_is_its_own_verdict_and_does_not_fail_the_run(self):
+        def na(ctx):
+            raise NotApplicable('runs without CAP_NET_ADMIN only')
+
+        rc, lines, _ = self.run_main(['--json', '--srcversion', SRCV], [module('iface.del', a=na, b=ok)])
+        self.assertEqual((rc, [x['verdict'] for x in lines]), (0, ['n/a', 'pass']))
 
     def test_skips_alone_do_not_fail_the_run(self):
         rc, _, _ = self.run_main(['--json', '--srcversion', SRCV], [module('iface.del', a=skips)])

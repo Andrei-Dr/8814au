@@ -32,5 +32,5 @@ def case_missing_adapter(ctx):
 
 def case_other_driver_is_refused(ctx):
     others = other_phys(ctx)
-    ctx.require(others, 'no wiphy of another driver on this machine')
+    ctx.only_when(others, 'no wiphy of another driver on this machine')
     ctx.error(OP, {'adapter': others[0]}, 'not_our_driver')

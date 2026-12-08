@@ -4,7 +4,10 @@
 
 A case is a function `case_<name>(ctx)` in a module of conformance/cases/ that
 declares `OP`. It returns to pass, raises Fail when the SDK and the kernel
-disagree, and Skip when a precondition is missing (the reason says which).
+disagree, Skip when a precondition is missing so the op stays unproven (the
+reason says which), and NotApplicable when the case does not belong to this
+run at all (a refusal case in a root run, a privileged case in the
+unprivileged pass, a case about another driver's wiphy where there is none).
 Any other exception is an error of the case itself. State a case changes is
 put back by the cleanups it registers with ctx.defer(), which run after the
 case in reverse order, whatever its verdict.
@@ -17,7 +20,11 @@ class Fail(AssertionError):
 
 
 class Skip(Exception):
-    """A precondition is missing; the reason names it."""
+    """A precondition is missing; the reason names it. The op is not proven by this case."""
+
+
+class NotApplicable(Exception):
+    """The case does not belong to this run (its privileges, the machine); it proves and costs nothing."""
 
 
 CAP_NET_ADMIN = 12
@@ -108,7 +115,7 @@ class Ctx:
 
     def need_admin(self):
         """Skip unless this process holds CAP_NET_ADMIN (the unprivileged pass checks `permission` instead)."""
-        self.require(self.cap_net_admin, 'needs CAP_NET_ADMIN (the unprivileged case checks the refusal)')
+        self.only_when(self.cap_net_admin, 'needs CAP_NET_ADMIN (the unprivileged case checks the refusal)')
 
     def need_iface(self):
         self.require(self.ifname, 'no interface of an 8814au adapter (--ifname)')
@@ -123,6 +130,10 @@ class Ctx:
         if got != code:
             raise Fail('%s %s: expected error %s, got %s' % (op, args, code, _brief(env)))
         return env
+
+    def only_when(self, cond, why):
+        if not cond:
+            raise NotApplicable(why)
 
     def require(self, cond, why):
         if not cond:

@@ -3,7 +3,7 @@
 """iface.set_monitor_flags: fcsfail on and off moves the adapter's own gauge and not the vif's; a module whose
 manifest does not read the flag refuses it before anything is sent."""
 from ..kernel import net_iface, our_ifaces
-from ._setup import VIF, fcsfail_honored, gauges, monitor
+from ._setup import VIF, fcsfail_honored, gauges, monitor, station
 
 OP = 'iface.set_monitor_flags'
 SAMPLE = {'max_frames': 200, 'timeout_ms': 5000}
@@ -21,8 +21,8 @@ def case_bad_fcs_frames_only_where_asked(ctx):
     claim about CRC-bad frames; the case needs one that does.)"""
     monitor(ctx)
     ifname = ctx.ifname
-    ctx.require(ctx.cap_net_raw, 'needs CAP_NET_RAW')
-    ctx.require(fcsfail_honored(ctx), 'the module does not honor fcsfail')
+    ctx.only_when(ctx.cap_net_raw, 'needs CAP_NET_RAW')
+    ctx.only_when(fcsfail_honored(ctx), 'the module does not honor fcsfail')
     ctx.ok('iface.set_channel', {'ifname': ifname, 'freq': 2437, 'width': 20})
     ctx.ok(OP, {'ifname': ifname, 'flags': []})
     phy = net_iface(ctx, ifname)['phy']
@@ -62,12 +62,10 @@ def case_unknown_flag_is_refused(ctx):
 
 
 def case_not_monitor_is_refused(ctx):
-    ifname = ctx.need_iface()
-    ctx.need_admin()
-    ctx.require(ctx.result('iface.info', {'ifname': ifname})['iftype'] != 'monitor', 'the interface is a monitor')
-    ctx.error(OP, {'ifname': ifname, 'flags': []}, 'unsupported')
+    station(ctx)
+    ctx.error(OP, {'ifname': ctx.ifname, 'flags': []}, 'unsupported')
 
 
 def case_unprivileged_is_refused(ctx):
-    ctx.require(not ctx.cap_net_admin, 'runs without CAP_NET_ADMIN only')
+    ctx.only_when(not ctx.cap_net_admin, 'runs without CAP_NET_ADMIN only')
     ctx.error(OP, {'ifname': ctx.need_iface(), 'flags': []}, 'permission')

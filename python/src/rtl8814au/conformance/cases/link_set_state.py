@@ -34,7 +34,7 @@ def case_dry_run_sends_nothing(ctx):
 
 def case_unprivileged_is_refused(ctx):
     ifname = ctx.need_iface()
-    ctx.require(not ctx.cap_net_admin, 'runs without CAP_NET_ADMIN only')
+    ctx.only_when(not ctx.cap_net_admin, 'runs without CAP_NET_ADMIN only')
     before = net_iface(ctx, ifname)['up']
     ctx.error(OP, {'ifname': ifname, 'up': not before}, 'permission')
     ctx.expect(net_iface(ctx, ifname)['up'] is before, 'a refused call changed the link')

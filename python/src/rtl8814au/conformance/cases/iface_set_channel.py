@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 """iface.set_channel: a monitor interface reads back the channel it was given; bad requests are refused."""
-from ._setup import monitor
+from ._setup import monitor, station
 
 OP = 'iface.set_channel'
 
@@ -44,13 +44,10 @@ def case_frequency_without_a_channel_is_refused(ctx):
 
 
 def case_not_monitor_is_refused(ctx):
-    ifname = ctx.need_iface()
-    ctx.need_admin()
-    info = ctx.result('iface.info', {'ifname': ifname})
-    ctx.require(info['iftype'] != 'monitor', 'the interface is a monitor already')
-    ctx.error(OP, {'ifname': ifname, 'freq': 2437}, 'unsupported')
+    station(ctx)
+    ctx.error(OP, {'ifname': ctx.ifname, 'freq': 2437}, 'unsupported')
 
 
 def case_unprivileged_is_refused(ctx):
-    ctx.require(not ctx.cap_net_admin, 'runs without CAP_NET_ADMIN only')
+    ctx.only_when(not ctx.cap_net_admin, 'runs without CAP_NET_ADMIN only')
     ctx.error(OP, {'ifname': ctx.need_iface(), 'freq': 2437}, 'permission')

@@ -17,10 +17,9 @@ def fcsfail_honored(ctx):
         and mod.split('.')[0] == m.rtw_api.split('.')[0]
 
 
-def monitor(ctx):
-    """Put the adapter's interface in monitor mode with its link up; the state found is restored afterwards.
-
-    Returns that state (iface.info's result)."""
+def mode(ctx, iftype):
+    """Put the adapter's interface in IFTYPE with its link up; the type, link and (for a monitor) the channel
+    found are restored afterwards. Returns that state (iface.info's result)."""
     ifname = ctx.need_iface()
     ctx.need_admin()
     orig = ctx.result('iface.info', {'ifname': ifname})
@@ -32,14 +31,28 @@ def monitor(ctx):
                 ctx.ok('link.set_state', {'ifname': ifname, 'up': False})
             ctx.ok('iface.set_type', {'ifname': ifname, 'iftype': orig['iftype']})
         ctx.ok('link.set_state', {'ifname': ifname, 'up': orig['up']})
+        if orig['iftype'] == 'monitor' and orig.get('freq') and orig.get('width') in (20, 40, 80, 160) \
+                and ctx.result('iface.info', {'ifname': ifname}).get('freq') != orig['freq']:
+            args = {'ifname': ifname, 'freq': orig['freq'], 'width': orig['width']}
+            if orig.get('center_freq1'):
+                args['center_freq1'] = orig['center_freq1']
+            ctx.ok('iface.set_channel', args)
 
     ctx.defer(restore)
-    if orig['iftype'] != 'monitor':
+    if orig['iftype'] != iftype:
         if orig['up']:
             ctx.ok('link.set_state', {'ifname': ifname, 'up': False})
-        ctx.ok('iface.set_type', {'ifname': ifname, 'iftype': 'monitor'})
+        ctx.ok('iface.set_type', {'ifname': ifname, 'iftype': iftype})
     ctx.ok('link.set_state', {'ifname': ifname, 'up': True})
     return orig
+
+
+def monitor(ctx):
+    return mode(ctx, 'monitor')
+
+
+def station(ctx):
+    return mode(ctx, 'station')
 
 
 def alone_in_monitor(ctx):

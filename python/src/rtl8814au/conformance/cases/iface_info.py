@@ -29,5 +29,5 @@ def case_missing_interface(ctx):
 def case_other_driver_interface(ctx):
     others = set(other_phys(ctx))
     names = [n for n in ctx.listdir('sys/class/net') if (net_iface(ctx, n) or {}).get('phy') in others]
-    ctx.require(names, 'no interface of another driver on this machine')
+    ctx.only_when(names, 'no interface of another driver on this machine')
     ctx.error(OP, {'ifname': names[0]}, 'not_our_driver')

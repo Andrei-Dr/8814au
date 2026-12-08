@@ -26,6 +26,6 @@ def case_delete_a_vif_twice(ctx):
 
 def case_unprivileged_is_refused(ctx):
     ifname = ctx.need_iface()
-    ctx.require(not ctx.cap_net_admin, 'runs without CAP_NET_ADMIN only')
+    ctx.only_when(not ctx.cap_net_admin, 'runs without CAP_NET_ADMIN only')
     ctx.error(OP, {'ifname': ifname}, 'permission')
     ctx.expect(net_iface(ctx, ifname) is not None, 'a refused delete removed the interface')

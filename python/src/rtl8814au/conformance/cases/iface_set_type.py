@@ -38,7 +38,7 @@ def case_unknown_type_is_refused(ctx):
 
 def case_unprivileged_is_refused(ctx):
     ifname = ctx.need_iface()
-    ctx.require(not ctx.cap_net_admin, 'runs without CAP_NET_ADMIN only')
+    ctx.only_when(not ctx.cap_net_admin, 'runs without CAP_NET_ADMIN only')
     before = net_iface(ctx, ifname)['type']
     ctx.error(OP, {'ifname': ifname, 'iftype': 'monitor'}, 'permission')
     ctx.expect(net_iface(ctx, ifname)['type'] == before, 'a refused call changed the type')

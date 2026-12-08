@@ -9,9 +9,9 @@ no module loaded, nothing is run, nothing is printed on stdout, and the exit
 code is 3. A row from another module would be evidence about the wrong build.
 
 Each case then runs through the SDK's call() and is checked against the
-kernel's own files. A row: op, case, verdict (pass, fail, skip, error),
+kernel's own files. A row: op, case, verdict (pass, fail, skip, n/a, error),
 detail, module_sha, srcversion, rtw_api, kernel, duration_ms. Exit codes:
-0 every case passed or was skipped, 1 a case failed or erred, 2 usage, 3 step
+0 no case failed or erred, 1 a case failed or erred, 2 usage, 3 step
 zero. No external binary is called.
 """
 import argparse
@@ -22,7 +22,7 @@ import pkgutil
 import sys
 import time
 
-from .check import Ctx, Fail, RealFS, Skip
+from .check import Ctx, Fail, NotApplicable, RealFS, Skip
 from .kernel import adapter_ifname
 
 COLUMNS = ('op', 'case', 'verdict', 'detail', 'module_sha', 'srcversion', 'rtw_api', 'kernel', 'duration_ms')
@@ -148,6 +148,8 @@ def main(argv=None, call=None, root='/', modules=None, stdout=None, stderr=None,
                 verdict, detail = 'pass', ''
             except Fail as e:
                 verdict, detail = 'fail', str(e)
+            except NotApplicable as e:
+                verdict, detail = 'n/a', str(e)
             except Skip as e:
                 verdict, detail = 'skip', str(e)
             except Exception as e:  # noqa: BLE001 - a crashing case is a row, not a crashed run
@@ -155,7 +157,7 @@ def main(argv=None, call=None, root='/', modules=None, stdout=None, stderr=None,
             cleanup = ctx.run_cleanups()
             if cleanup:
                 detail = (detail + '; ' if detail else '') + 'cleanup failed: ' + '; '.join(cleanup)
-                verdict = 'error' if verdict in ('pass', 'skip') else verdict
+                verdict = 'error' if verdict in ('pass', 'skip', 'n/a') else verdict
             row = dict(common, op=mod.OP, case=name, verdict=verdict, detail=detail,
                        duration_ms=round((time.monotonic() - t0) * 1000.0, 3))
             bad += verdict in ('fail', 'error')

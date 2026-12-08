@@ -19,7 +19,7 @@ def case_values_are_the_files(ctx):
 
 
 def case_unlabeled_without_rtw_api(ctx):
-    ctx.require(ctx.read(DIR + '/rtw_api') is None, 'the module reports rtw_api')
+    ctx.only_when(ctx.read(DIR + '/rtw_api') is None, 'the module reports rtw_api')
     ctx.expect(ctx.result(OP)['labeled'] is False, 'parameters labeled for a module without rtw_api')
 
 

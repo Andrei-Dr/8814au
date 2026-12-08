@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 """monitor.sample: real frames have the v1 frame shape, the channel they were heard on, and exactly the
 radiotap fields monitor.profile declares."""
-from ._setup import alone_in_monitor, monitor
+from ._setup import alone_in_monitor, monitor, station
 
 OP = 'monitor.sample'
 ARGS = {'max_frames': 64, 'timeout_ms': 3000}
@@ -16,7 +16,7 @@ def _frames(ctx, ifname, **kw):
 
 def _sampling(ctx):
     monitor(ctx)
-    ctx.require(ctx.cap_net_raw, 'needs CAP_NET_RAW')
+    ctx.only_when(ctx.cap_net_raw, 'needs CAP_NET_RAW')
     ctx.ok('iface.set_channel', {'ifname': ctx.ifname, 'freq': 2437, 'width': 20})
     return ctx.ifname
 
@@ -59,12 +59,11 @@ def case_declared_fields_and_only_those(ctx):
 
 
 def case_not_monitor_is_refused(ctx):
-    ifname = ctx.need_iface()
-    ctx.require(ctx.result('iface.info', {'ifname': ifname})['iftype'] != 'monitor', 'the interface is a monitor')
-    ctx.require(ctx.cap_net_raw, 'needs CAP_NET_RAW')
-    ctx.error(OP, dict(ARGS, ifname=ifname), 'unsupported')
+    ctx.only_when(ctx.cap_net_raw, 'needs CAP_NET_RAW')
+    station(ctx)
+    ctx.error(OP, dict(ARGS, ifname=ctx.ifname), 'unsupported')
 
 
 def case_unprivileged_is_refused(ctx):
-    ctx.require(not ctx.cap_net_raw, 'runs without CAP_NET_RAW only')
+    ctx.only_when(not ctx.cap_net_raw, 'runs without CAP_NET_RAW only')
     ctx.error(OP, dict(ARGS, ifname=ctx.need_iface()), 'permission')

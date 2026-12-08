@@ -54,7 +54,7 @@ def case_missing_adapter(ctx):
 
 
 def case_unprivileged_is_refused(ctx):
-    ctx.require(not ctx.cap_net_admin, 'runs without CAP_NET_ADMIN only')
+    ctx.only_when(not ctx.cap_net_admin, 'runs without CAP_NET_ADMIN only')
     phy = net_iface(ctx, ctx.need_iface())['phy']
     ctx.error(OP, {'adapter': phy, 'name': VIF}, 'permission')
     ctx.expect(net_iface(ctx, VIF) is None, 'a refused add created the vif')
