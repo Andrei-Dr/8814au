@@ -107,7 +107,7 @@ mode-sites:
 # goes out with the one update_tdls_attrib() drew under the station's
 # tx_key_lock, for the station that function found, and not at all when it
 # found none or bound nothing.
-wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_xmit.c br_sites.awk
+wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_xmit.c $(CORE)/rtw_sta_mgt.c br_sites.awk
 	@awk '/^s32 rtw_xmit_tdls_coalesce\(/ { p = 1 } \
 	     p && /_IV\(pattrib->iv,/ { bad = 1 } \
 	     p && /rtw_get_stainfo\(|rtw_get_bcmc_stainfo\(/ { bad = 1 } \
@@ -124,6 +124,15 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_mlme_ext.c $(CORE)/r
 	     p && /^}/ { exit } \
 	     END { exit !ok }' $(CORE)/rtw_xmit.c || \
 		{ echo "wiring: rtw_xmit_tdls_coalesce() draws a packet number of its own, or builds a frame update_tdls_attrib() bound nothing for"; exit 1; }
+	@awk '/^bool rtw_sta_port_open\(/ { p = 1 } \
+	     p && /_enter_critical_bh\(&pstapriv->sta_hash_lock, &irqL\);/ { h = 1 } \
+	     p && /spin_lock\(&psta->sta_xmitpriv\.tx_key_lock\);/ { if (h) k = 1 } \
+	     p && /psta->ieee8021x_blocked = _FALSE;/ { if (k) a = 1; else bad = 1 } \
+	     p && /psta->dot118021XPrivacy = \*cipher;/ { if (k) b = 1; else bad = 1 } \
+	     p && /spin_unlock\(&psta->sta_xmitpriv\.tx_key_lock\);/ { if (a && b) ok = 1; k = 0 } \
+	     p && /^}/ { exit } \
+	     END { exit !(ok && !bad) }' $(CORE)/rtw_sta_mgt.c || \
+		{ echo "wiring: rtw_sta_port_open() opens a station's port and sets its cipher outside tx_key_lock, the lock a frame's cipher and port are decided under"; exit 1; }
 	@awk '/^struct sta_info \*rtw_tx_key_handover_begin\(/ { p = 1 } \
 	     p && /rtw_tx_key_lock_sta\(adapter, sta, addr, session\)/ { n++ } \
 	     p && /spin_lock(_bh)?\(/ { bad = 1 } \

@@ -716,7 +716,10 @@ struct sta_info *rtw_get_stainfo_session(struct sta_priv *pstapriv, const u8 *hw
  * NULL). Under sta_hash_lock and only while the entry is still hashed in
  * that session: a session ends under that lock, so neither store lands on
  * an association that began since, whose port its own handshake has to
- * open. Returns whether the entry was still that association.
+ * open. And under the station's tx_key_lock, inside it: that is the lock a
+ * frame's cipher and port are decided under (update_attrib_sec_info()), so
+ * no frame is bound with the port open and the cipher of before. Returns
+ * whether the entry was still that association.
  */
 bool rtw_sta_port_open(struct sta_priv *pstapriv, struct sta_info *psta, u32 session, bool open, const u32 *cipher)
 {
@@ -731,10 +734,12 @@ bool rtw_sta_port_open(struct sta_priv *pstapriv, struct sta_info *psta, u32 ses
 	there = rtw_get_stainfo_locked(pstapriv, addr) == psta
 		&& rtw_sta_session_same(psta->session, session);
 	if (there) {
+		spin_lock(&psta->sta_xmitpriv.tx_key_lock);
 		if (open)
 			psta->ieee8021x_blocked = _FALSE;
 		if (cipher)
 			psta->dot118021XPrivacy = *cipher;
+		spin_unlock(&psta->sta_xmitpriv.tx_key_lock);
 	}
 	_exit_critical_bh(&pstapriv->sta_hash_lock, &irqL);
 
