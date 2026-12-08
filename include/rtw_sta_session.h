@@ -14,9 +14,11 @@
  *
  * So every entry carries a number that the zeroing leaves alone
  * (rtw_stainfo_zero()). It is odd while the entry is a station's and even
- * while the entry is free, and it moves on when the entry is handed out, when
- * it is given back, and when a station associates again without leaving its
- * entry. Whoever acts on a station later records the number while it knows
+ * while the entry is free, and for the moment a join that keeps the entry
+ * zeroes the station's pairwise key (rtw_sta_pairwise_key_forget(): the
+ * entry stays hashed, its session is over until the key is gone). It moves
+ * on when the entry is handed out, when it is given back, and when a
+ * station associates again without leaving its entry. Whoever acts on a station later records the number while it knows
  * the station is the one it means, and acts only if rtw_sta_session_same()
  * says it still is.
  *
