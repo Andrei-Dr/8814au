@@ -28,8 +28,19 @@ OUT := wx_frag_test
 check: $(OUT) sources
 	./$(OUT)
 
-$(OUT): main.c frag_extract.h
+$(OUT): main.c frag_extract.h range_extract.h
 	$(CC) $(CFLAGS) -o $@ main.c
+
+# The fragmentation range rtw_wx_get_range() advertises, cut out of the same
+# source file: its one assignment of each bound, as RANGE_MIN_FRAG and
+# RANGE_MAX_FRAG.
+range_extract.h: $(OSDEP)/ioctl_linux.c
+	awk '/^static int rtw_wx_get_range\(/ { p = 1 } \
+	     p && /^\trange->(min|max)_frag = [A-Z_0-9]+;$$/ { v = $$3; sub(/;$$/, "", v); \
+	                                                       n = $$1; sub(/^range->/, "", n); print "#define RANGE_" toupper(n) " " v } \
+	     p && /^}/ { exit }' $< > $@
+	@[ "$$(grep -c '^#define RANGE_MIN_FRAG ' $@)" = 1 ] && [ "$$(grep -c '^#define RANGE_MAX_FRAG ' $@)" = 1 ] || \
+		{ echo "range_extract.h: rtw_wx_get_range() does not set min_frag and max_frag once each in $<"; rm -f $@; exit 1; }
 
 # The two handlers, cut out of their source file whole. The thresholds main.c
 # defines are checked against the header that defines them.
@@ -66,4 +77,4 @@ mutants:
 	sh ./mutants.sh
 
 clean:
-	rm -rf $(OUT) frag_extract.h *.dSYM mutant.tmp
+	rm -rf $(OUT) frag_extract.h range_extract.h *.dSYM mutant.tmp

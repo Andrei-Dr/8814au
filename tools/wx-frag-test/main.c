@@ -43,6 +43,7 @@ struct net_device {
 #define RTW_INFO(...)		do { } while (0)
 
 #include "frag_extract.h"
+#include "range_extract.h"
 
 static unsigned long t_checks, t_failures;
 
@@ -104,6 +105,22 @@ int main(void)
 			dev.priv.xmitpriv.frag_len = MAX_FRAG_THRESHOLD;
 			if (t_failures > 8)
 				break;
+		}
+		t_checks++;
+	}
+
+	/*
+	 * The range rtw_wx_get_range() advertises (range_extract.h, cut from
+	 * the driver's source): every threshold in it is one the set handler
+	 * takes, so a tool that picks one from the range is not refused.
+	 */
+	CHECK(RANGE_MIN_FRAG <= RANGE_MAX_FRAG);
+	for (v = (s32)RANGE_MIN_FRAG; v <= (s32)RANGE_MAX_FRAG; v++) {
+		if (set_frag(&dev, v, 0) != 0) {
+			t_failures++;
+			fprintf(stderr, "frag %d: in the advertised range %u-%u, refused\n", v,
+				RANGE_MIN_FRAG, RANGE_MAX_FRAG);
+			break;
 		}
 		t_checks++;
 	}
