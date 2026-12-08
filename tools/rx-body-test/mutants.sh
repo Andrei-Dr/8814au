@@ -161,8 +161,18 @@ mutant "site: a MIC failure names the address in the station entry, not the tran
 	's/rtw_handle_tkip_mic_err\(adapter, prxattrib->ta, /rtw_handle_tkip_mic_err(adapter, stainfo->cmn.mac_addr, /'
 mutant "site: a frame of an association that is over goes on" $R \
 	's/\t\tif \(verdict == RTW_RX_MIC_GONE\) {\n(\t\t\t[^\n]*\n)*?\t\t}\n//'
-mutant "site: a frame bound without the session of its station" $R \
-	's/\tprecv_frame->u\.hdr\.sta_session = READ_ONCE\(psta->session\);\n//'
+mutant "site: a frame bound in a session read again after the lookup" $R \
+	's/(\tprecv_frame->u\.hdr\.psta = psta;\n)/$1\tprecv_frame->u.hdr.sta_session = READ_ONCE(psta->session);\n/'
+mutant "site: a validator looks a station up without its session" $R \
+	's/\*psta = rtw_get_stainfo_session\(pstapriv, pattrib->ta, &precv_frame->u\.hdr\.sta_session\);/*psta = rtw_get_stainfo(pstapriv, pattrib->ta);/'
+mutant "site: the station mode lookup hands no session over" $R \
+	's/\*psta = recv_get_stainfo\(adapter, pattrib->ta, &precv_frame->u\.hdr\.sta_session\);/*psta = recv_get_stainfo(adapter, pattrib->ta, \&unused);/'
+mutant "site: a reused lookup takes the session without the generation checked" $R \
+	's/\t\t\tif \(READ_ONCE\(pstapriv->sta_hash_gen\) == gen\) \{/\t\t\tif (1) {/'
+mutant "site: a reused lookup reads the generation before the session" $R \
+	's/(\t\t\t\/\* the session before the generation it is checked against \*\/\n)\t\t\tsmp_rmb\(\);\n/$1/'
+mutant "site: a lookup missed in the walk hands no session over" $R \
+	's/\t\tpsta = rtw_get_stainfo_session\(pstapriv, ta, session\);\n/\t\tpsta = rtw_get_stainfo(pstapriv, ta);\n/'
 mutant "site: a refused TKIP frame counted again by the caller" $R \
 	's/(\t\tif \(recvframe_chkmic\(padapter,  prtnframe\) == _FAIL\) \{\n)/$1\t\t\trtw_rx_drop(\&padapter->recvpriv, RTW_RX_SKIP_DECRYPT);\n/'
 mutant "site: a frame of an association that is over counted as a MIC failure" $R \

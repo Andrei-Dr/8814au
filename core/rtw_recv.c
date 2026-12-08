@@ -1260,7 +1260,7 @@ sint sta2sta_data_frame(
 
 		/* direct link data transfer */
 		if (ptdlsinfo->link_established == _TRUE) {
-			*psta = ptdls_sta = rtw_get_stainfo(pstapriv, pattrib->ta);
+			*psta = ptdls_sta = rtw_get_stainfo_session(pstapriv, pattrib->ta, &precv_frame->u.hdr.sta_session);
 			if (ptdls_sta == NULL) {
 				ret = _FAIL;
 				goto exit;
@@ -1366,7 +1366,7 @@ sint sta2sta_data_frame(
 #ifdef CONFIG_TDLS
 	if (ptdls_sta == NULL)
 #endif
-		*psta = rtw_get_stainfo(pstapriv, sta_addr);
+		*psta = rtw_get_stainfo_session(pstapriv, sta_addr, &precv_frame->u.hdr.sta_session);
 
 	if (*psta == NULL) {
 #ifdef CONFIG_MP_INCLUDED
@@ -1425,9 +1425,17 @@ static void recv_sta_cache_check(struct sta_priv *pstapriv, struct sta_info *pst
  * walk has the same transmitter, so inside the walk the last lookup is
  * reused while it names that address and no station has left the hash since
  * (sta_hash_gen); the hash and its lock are left alone. Anywhere else this
- * is rtw_get_stainfo().
+ * is rtw_get_stainfo_session().
+ *
+ * The station comes with its session (*session), as from
+ * rtw_get_stainfo_session(). On a reuse it is read from the entry, and
+ * taken only if sta_hash_gen, read behind it, has not moved: an entry left
+ * the hash, before it could be handed to another station, in a section of
+ * sta_hash_lock that moved the generation, so a session that new station
+ * began is read only with the generation moved. A session read as ended
+ * (that section's own store) is never taken for a live one.
  */
-static struct sta_info *recv_get_stainfo(_adapter *adapter, const u8 *ta)
+static struct sta_info *recv_get_stainfo(_adapter *adapter, const u8 *ta, u32 *session)
 {
 	struct sta_priv *pstapriv = &adapter->stapriv;
 #ifdef CONFIG_RTW_NAPI
@@ -1440,17 +1448,23 @@ static struct sta_info *recv_get_stainfo(_adapter *adapter, const u8 *ta)
 
 		if (psta != NULL && precvpriv->rx_poll_sta_gen == gen
 		    && _rtw_memcmp(psta->cmn.mac_addr, ta, ETH_ALEN)) {
-			recv_sta_cache_check(pstapriv, psta, gen);
-			return psta;
+			*session = READ_ONCE(psta->session);
+			/* the session before the generation it is checked against */
+			smp_rmb();
+			if (READ_ONCE(pstapriv->sta_hash_gen) == gen) {
+				recv_sta_cache_check(pstapriv, psta, gen);
+				return psta;
+			}
+			gen = READ_ONCE(pstapriv->sta_hash_gen);
 		}
 
-		psta = rtw_get_stainfo(pstapriv, ta);
+		psta = rtw_get_stainfo_session(pstapriv, ta, session);
 		precvpriv->rx_poll_sta = psta;
 		precvpriv->rx_poll_sta_gen = gen;
 		return psta;
 	}
 #endif
-	return rtw_get_stainfo(pstapriv, ta);
+	return rtw_get_stainfo_session(pstapriv, ta, session);
 }
 
 sint ap2sta_data_frame(
@@ -1514,7 +1528,7 @@ sint ap2sta_data_frame(
 			goto exit;
 		}
 
-		*psta = recv_get_stainfo(adapter, pattrib->ta);
+		*psta = recv_get_stainfo(adapter, pattrib->ta, &precv_frame->u.hdr.sta_session);
 		if (*psta == NULL) {
 			#ifdef DBG_RX_DROP_FRAME
 			RTW_INFO("DBG_RX_DROP_FRAME "FUNC_ADPT_FMT" can't get psta under STATION_MODE ; drop pkt\n"
@@ -1544,7 +1558,7 @@ sint ap2sta_data_frame(
 		_rtw_memcpy(pattrib->ta, pattrib->src, ETH_ALEN);
 
 
-		*psta = rtw_get_stainfo(pstapriv, pattrib->bssid); /* get sta_info */
+		*psta = rtw_get_stainfo_session(pstapriv, pattrib->bssid, &precv_frame->u.hdr.sta_session);
 		if (*psta == NULL) {
 			#ifdef DBG_RX_DROP_FRAME
 			RTW_INFO("DBG_RX_DROP_FRAME "FUNC_ADPT_FMT" can't get psta under WIFI_MP_STATE ; drop pkt\n"
@@ -1561,7 +1575,7 @@ sint ap2sta_data_frame(
 		goto exit;
 	} else {
 		if (_rtw_memcmp(myhwaddr, pattrib->dst, ETH_ALEN) && (!bmcast)) {
-			*psta = rtw_get_stainfo(pstapriv, pattrib->ta);
+			*psta = rtw_get_stainfo_session(pstapriv, pattrib->ta, &precv_frame->u.hdr.sta_session);
 			if (*psta == NULL) {
 
 				/* for AP multicast issue , modify by yiwei */
@@ -1613,7 +1627,7 @@ sint sta2ap_data_frame(
 			goto exit;
 		}
 
-		*psta = rtw_get_stainfo(pstapriv, pattrib->ta);
+		*psta = rtw_get_stainfo_session(pstapriv, pattrib->ta, &precv_frame->u.hdr.sta_session);
 		if (*psta == NULL) {
 			if (!IS_RADAR_DETECTED(adapter_to_rfctl(adapter))) {
 #ifndef CONFIG_CUSTOMER_ALIBABA_GENERAL
@@ -1647,7 +1661,7 @@ sint sta2ap_data_frame(
 		_rtw_memcpy(pattrib->ta, pattrib->src, ETH_ALEN);
 
 
-		*psta = rtw_get_stainfo(pstapriv, pattrib->bssid); /* get sta_info */
+		*psta = rtw_get_stainfo_session(pstapriv, pattrib->bssid, &precv_frame->u.hdr.sta_session);
 		if (*psta == NULL) {
 			#ifdef DBG_RX_DROP_FRAME
 			RTW_INFO("DBG_RX_DROP_FRAME "FUNC_ADPT_FMT" can't get psta under WIFI_MP_STATE ; drop pkt\n"
@@ -2262,18 +2276,14 @@ pre_validate_status_chk:
 		goto exit;
 	}
 
-	precv_frame->u.hdr.psta = psta;
 	/*
-	 * The association the frame is taken for (see recvframe_chkmic()).
-	 * Read after the lookup, not under its lock. In between, the entry can
-	 * only have been handed out again, and then it is zeroed: no pairwise
-	 * cipher, so a protected unicast frame is dropped below
-	 * (GET_ENCRY_ALGO()), and a group frame's cipher and MIC key are the
-	 * adapter's, not the entry's; or its station associated again in place
-	 * (rtw_sta_session_restart()), and the frame is taken for the new
-	 * association, as it would have been a moment later.
+	 * The association the frame is taken for (see recvframe_chkmic()):
+	 * recv_frame_hdr.sta_session, recorded by the lookup that found psta,
+	 * under its lock (rtw_get_stainfo_session(), recv_get_stainfo()), so it
+	 * is the session of the station the address named, not of whoever
+	 * the entry was handed to since.
 	 */
-	precv_frame->u.hdr.sta_session = READ_ONCE(psta->session);
+	precv_frame->u.hdr.psta = psta;
 	precv_frame->u.hdr.preorder_ctrl = NULL;
 	precv_frame->u.hdr.rx_key = NULL;
 	pattrib->ack_policy = 0;

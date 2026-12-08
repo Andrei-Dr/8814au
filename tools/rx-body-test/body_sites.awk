@@ -20,6 +20,10 @@
 #   it counts every frame it refuses, once, under its reason, and its caller
 #   (recvframe_chk_defrag()) does not count them again. It asks whether a
 #   unicast frame's pairwise key is in place, with the MIC key;
+# - the session a data frame is bound in is the one the lookup of its
+#   station read under its lock (rtw_get_stainfo_session()), or, for a
+#   lookup reused within a NAPI poll (recv_get_stainfo()), one read before
+#   a check that the hash generation has not moved;
 # - a join that keeps a station's entry zeroes its pairwise key only through
 #   rtw_sta_pairwise_key_forget(), which closes the station's 802.1X port
 #   with the TX key zeroed in one hold of its tx_key_lock, and ends the
@@ -43,6 +47,10 @@ BEGIN {
 	want["validate_recv_data_frame"] = 1
 	want["recvframe_chk_defrag"] = 1
 	want["rtw_sta_pairwise_key_forget"] = 1
+	want["sta2sta_data_frame"] = 1
+	want["ap2sta_data_frame"] = 1
+	want["sta2ap_data_frame"] = 1
+	want["recv_get_stainfo"] = 1
 }
 
 # rtw_mlme.c is read by line (its join has #ifdef branches that each open a
@@ -113,10 +121,22 @@ END {
 	    || count(body["recvframe_chk_defrag"], "recvframe_chkmic(") != 1)
 		fail("recvframe_chkmic() does not count each frame it refuses once, under its reason")
 
+	# the session a frame is bound in is the one its station's lookup read, under the lookup's lock
 	b = body["validate_recv_data_frame"]
-	if (!pos_tok(b, "precv_frame->u.hdr.psta=psta;precv_frame->u.hdr.sta_session=READ_ONCE(psta->session);", 1) \
-	    || count(b, "sta_session=") != 1)
-		fail("validate_recv_data_frame() does not record the session of the station it binds a frame to")
+	if (!pos_tok(b, "precv_frame->u.hdr.psta=psta;", 1) || count(b, "sta_session") != 0)
+		fail("validate_recv_data_frame() binds a frame to a session other than the one its station's lookup read")
+	split("sta2sta_data_frame ap2sta_data_frame sta2ap_data_frame", vf, " ")
+	for (i = 1; i <= 3; i++) {
+		b = body[vf[i]]
+		n = count(b, "*psta=") - count(b, "*psta==")
+		if (!n || count(b, "rtw_get_stainfo(") || n != count(b, ",&precv_frame->u.hdr.sta_session);"))
+			fail(vf[i] "() looks a station up without the session it binds the frame in")
+	}
+	b = body["recv_get_stainfo"]
+	r = pos_tok(b, "if(psta!=NULL&&precvpriv->rx_poll_sta_gen==gen&&_rtw_memcmp(psta->cmn.mac_addr,ta,ETH_ALEN)){*session=READ_ONCE(psta->session);smp_rmb();if(READ_ONCE(pstapriv->sta_hash_gen)==gen){recv_sta_cache_check(pstapriv,psta,gen);return psta;}gen=READ_ONCE(pstapriv->sta_hash_gen);}psta=rtw_get_stainfo_session(pstapriv,ta,session);", 1)
+	if (!r || count(b, "return psta;") != 2 || !pos_tok(b, "return rtw_get_stainfo_session(pstapriv,ta,session);", r) \
+	    || count(b, "rtw_get_stainfo(") || assigns(b, "*session") != 1)
+		fail("recv_get_stainfo() hands a station over without its session, or a reused one without the generation checked after it")
 
 	# a join that keeps the entry zeroes its pairwise key with the session ended, and begins it after
 	b = body["rtw_sta_pairwise_key_forget"]

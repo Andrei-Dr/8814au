@@ -3577,7 +3577,7 @@ int rtw_mesh_rx_data_validate_hdr(_adapter *adapter, union recv_frame *rframe, s
 	case 1:
 		if (!IS_MCAST(GetAddr1Ptr(whdr)))
 			goto exit;
-		*sta = rtw_get_stainfo(stapriv, get_addr2_ptr(whdr));
+		*sta = rtw_get_stainfo_session(stapriv, get_addr2_ptr(whdr), &rframe->u.hdr.sta_session);
 		if (*sta == NULL) {
 			ret = _SUCCESS; /* return _SUCCESS to drop at sta checking */
 			goto exit;
@@ -3594,7 +3594,7 @@ int rtw_mesh_rx_data_validate_hdr(_adapter *adapter, union recv_frame *rframe, s
 	case 3:
 		if (IS_MCAST(GetAddr1Ptr(whdr)))
 			goto exit;
-		*sta = rtw_get_stainfo(stapriv, get_addr2_ptr(whdr));
+		*sta = rtw_get_stainfo_session(stapriv, get_addr2_ptr(whdr), &rframe->u.hdr.sta_session);
 		if (*sta == NULL) {
 			ret = _SUCCESS; /* return _SUCCESS to drop at sta checking */
 			goto exit;
