@@ -59,6 +59,21 @@
 #   never <P>                no statement matches <P>
 #   count <n> <P>            exactly n statements match <P>
 #   only <P> => <Q>          every statement matching <P> also matches <Q>
+#   each <P> => <Q>          every statement matching <P>, in any function (a
+#                            new one included), has a live ^<Q>$ ahead of it
+#                            in its function whose block and #if conditions
+#                            enclose it
+#   held <S> => <L> => <U>   every statement ^<S>$ has, in its function, a
+#                            live ^<L>$ (not the body of an if) before it and
+#                            a ^<U>$ after it with neither between, the lock's
+#                            block enclosing both (a lock pair around each
+#                            site, however many sites there are)
+#
+# "in <file> [<function>] under CONFIG_X !CONFIG_Y" says the checks hold code
+# of a build that sets X and not Y: an optional feature the module's build
+# (known.sh) leaves out. Otherwise a checked statement under an #if the
+# module's build does not set fails, and so does a guard whose consequence
+# is not under every #if of its header.
 #
 # A function or file that is not found fails its rule, and so does a rule
 # without checks: a rule cannot pass because what it names was renamed.
@@ -82,9 +97,12 @@ function slurp(file,    n, line, path) {
 		path = overlay "/" file
 	}
 	n = 0
-	while ((getline line < path) > 0)
+	# read as plain ASCII (a byte outside it becomes "?"): awk in a UTF-8
+	# locale stops on the odd Latin-1 byte of a vendor comment
+	cmd = "LC_ALL=C tr -c '\\11\\12\\40-\\176' '?' < '" path "' 2>/dev/null"
+	while ((cmd | getline line) > 0)
 		lines[file, ++n] = line
-	close(path)
+	close(cmd)
 	nlines[file] = n ? n : -1
 	return n > 0
 }
@@ -181,18 +199,75 @@ function encloses(a, b) {
 	return 0
 }
 
-# the #if conditions in force, outermost first, joined by "&"
+# the #if conditions in force, outermost first, joined by " @@ "
 function curcond(    i, c) {
 	c = ""
 	for (i = 1; i <= nif; i++)
 		if (ftype[i] == "cond")
-			c = c (c == "" ? "" : "&") fcond[i]
+			c = c (c == "" ? "" : " @@ ") fcond[i]
 	return c
 }
 
 # is a in force wherever b is (a is a leading part of b)
 function condin(a, b) {
-	return a == "" || a == b || index(b, a "&") == 1
+	return a == "" || a == b || index(b, a " @@ ") == 1
+}
+
+# 1 when the #if condition e is false in the module's build (the CONFIG_
+# symbols of known.sh), 0 when it is true or cannot be told
+function cond_false(e,    t, s, v, p) {
+	if (!known_loaded)
+		load_known()
+	t = e
+	while (match(t, /defined *\( *CONFIG_[A-Za-z0-9_]+ *\)|defined +CONFIG_[A-Za-z0-9_]+|CONFIG_[A-Za-z0-9_]+/)) {
+		s = substr(t, RSTART, RLENGTH)
+		sub(/^defined *\(? */, "", s)
+		sub(/ *\)$/, "", s)
+		v = (s in under) ? under[s] : (s in known) ? "1" : "0"
+		t = substr(t, 1, RSTART - 1) v substr(t, RSTART + RLENGTH)
+	}
+	gsub(/[ \t]/, "", t)
+	if (t ~ /[A-Za-z_]/ || t == "")
+		return 0
+	for (p = 0; p < 100; p++) {
+		if (t ~ /^[01]$/)
+			return t == "0"
+		if (sub(/!0/, "1", t) || sub(/!1/, "0", t) || sub(/\(0\)/, "0", t) || sub(/\(1\)/, "1", t))
+			continue
+		if (sub(/1&&1/, "1", t) || sub(/[01]&&0|0&&[01]/, "0", t))
+			continue
+		if (match(t, /(^|[^&])1\|\|[01]([^&]|$)|(^|[^&])[01]\|\|1([^&]|$)/)) {
+			t = substr(t, 1, RSTART - 1) gensub_or(substr(t, RSTART, RLENGTH), "1") substr(t, RSTART + RLENGTH)
+			continue
+		}
+		if (match(t, /(^|[^&])0\|\|0([^&]|$)/)) {
+			t = substr(t, 1, RSTART - 1) gensub_or(substr(t, RSTART, RLENGTH), "0") substr(t, RSTART + RLENGTH)
+			continue
+		}
+		return 0
+	}
+	return 0
+}
+
+# the matched "x||y" with its delimiters, its x||y part replaced by v
+function gensub_or(m, v) {
+	sub(/[01]\|\|[01]/, v, m)
+	return m
+}
+
+# the first #if condition of k, beyond those of statement b (0: of k's
+# function), that is false in the module's build ("" when none)
+function dead_cond(k, b,    n, m, i, e, be, inb) {
+	if (b == 0)
+		b = fnopen(k)
+	m = b ? split(scond[b], be, / @@ /) : 0
+	for (i = 1; i <= m; i++)
+		inb[be[i]] = 1
+	n = split(scond[k], e, / @@ /)
+	for (i = 1; i <= n; i++)
+		if (e[i] != "" && !(e[i] in inb) && cond_false(e[i]))
+			return e[i]
+	return ""
 }
 
 function dead(    i) {
@@ -306,7 +381,9 @@ function topsemi(t,    u, p, off, pre, a, c) {
 		pre = substr(t, 1, off)
 		a = gsub(/\(/, "", pre)
 		c = gsub(/\)/, "", pre)
-		if (a == c)
+		# a ";" with every parenthesis closed (or more closed than opened:
+		# the tail of a statement whose head is in another #if branch)
+		if (a <= c)
 			return off
 		u = substr(u, p + 1)
 	}
@@ -354,6 +431,7 @@ function directive(d, first,    w, e) {
 		felse[nif] = 0
 		fdepth[nif] = depth
 		fstack[nif] = bstack
+		facc[nif] = acc
 		if (was_dead) {
 			ftype[nif] = "skip"
 			fdead[nif] = 1
@@ -378,10 +456,14 @@ function directive(d, first,    w, e) {
 		if (!felse[nif]) {
 			fdepth1[nif] = depth
 			fstack1[nif] = bstack
+			facc1[nif] = acc
 		}
 		felse[nif] = 1
 		depth = fdepth[nif]
 		bstack = fstack[nif]
+		# the other branch goes on from the statement the #if cut into
+		if (ftype[nif] == "cond")
+			acc = facc[nif]
 		if (ftype[nif] == "zero") {
 			fdead[nif] = 0
 			if (w == "elif") {
@@ -398,6 +480,7 @@ function directive(d, first,    w, e) {
 		if (ftype[nif] == "cond" && felse[nif]) {
 			depth = fdepth1[nif]
 			bstack = fstack1[nif]
+			acc = facc1[nif]
 		}
 		nif--
 		return
@@ -419,6 +502,7 @@ function parse(    i, l, d, first) {
 	bparent[nblk] = 0
 	bopen[nblk] = 0
 	bstack = nblk ""
+	rootb = nblk
 	for (i = 1; i <= nbody; i++) {
 		l = uncomment(body[i])
 		if (l ~ /^[ \t]*#/) {
@@ -440,6 +524,23 @@ function parse(    i, l, d, first) {
 	}
 	if (acc !~ /^[ \t]*$/)
 		emit(acc, first, bline[nbody])
+	# the function of every statement: the outermost block below the root
+	for (i = 1; i <= nst; i++) {
+		b = sblk[i]
+		while (b && bparent[b] && bparent[b] != rootb)
+			b = bparent[b]
+		fnb[i] = b
+	}
+}
+
+# the statement that opens k's function, 0 for one outside any
+function fnopen(k) {
+	return fnb[k] == rootb ? 0 : bopen[fnb[k]]
+}
+
+# is statement k the body of the braceless header before it
+function underheader(k) {
+	return k > 1 && braceless(k - 1)
 }
 
 function anchored(re) {
@@ -506,37 +607,32 @@ function first_match(re,    k) {
 	return 0
 }
 
-# the configuration symbols some build sets: every CONFIG_ symbol that the
-# tree names on two lines or more, or defines (KNOWN: a file of them, one per
-# line; else the tree is read for them, which takes seconds)
-function load_known(    f, l, cmd, n, s, t) {
+# the CONFIG_ symbols the module's build sets (known.sh; KNOWN: a file of
+# them, one per line, made once by mutants.sh). No list fails the run: a
+# short or empty one would let a check under a configured-off symbol pass.
+function load_known(    l, cmd, n, f) {
 	known_loaded = 1
+	n = 0
 	if (ENVIRON["KNOWN"] != "") {
-		while ((getline l < ENVIRON["KNOWN"]) > 0)
+		f = ENVIRON["KNOWN"]
+		while ((getline l < f) > 0) {
 			known[l] = 1
-		close(ENVIRON["KNOWN"])
-		return
+			n++
+		}
+		close(f)
+	} else {
+		cmd = "sh known.sh " src
+		while ((cmd | getline l) > 0) {
+			known[l] = 1
+			n++
+		}
+		close(cmd)
 	}
-	cmd = "sh known.sh " src
-	while ((cmd | getline l) > 0)
-		known[l] = 1
-	close(cmd)
-}
-
-# a CONFIG_ symbol of k's #if conditions that no build sets ("" when none)
-function unknown_cond(k,    t, s) {
-	if (scond[k] !~ /CONFIG_/)
-		return ""
-	if (!known_loaded)
-		load_known()
-	t = scond[k]
-	while (match(t, /CONFIG_[A-Za-z0-9_]+/)) {
-		s = substr(t, RSTART, RLENGTH)
-		if (!(s in known))
-			return s
-		t = substr(t, RSTART + RLENGTH)
+	if (!n) {
+		print "rules.awk: no configuration symbols for " src " (known.sh needs the driver's tree; or set KNOWN)" > "/dev/stderr"
+		known_failed = 1
+		exit 2
 	}
-	return ""
 }
 
 # every statement matching o comes after statement k, inside k's block and
@@ -668,7 +764,18 @@ op == "rule" {
 
 op == "in" {
 	cur_file = $2
-	fn = NF >= 3 ? $3 : ""
+	fn = NF >= 3 && $3 != "under" ? $3 : ""
+	# "under CONFIG_X !CONFIG_Y ...": the checks hold code of a build that
+	# sets X and not Y (an optional feature the default build leaves out)
+	for (s in under)
+		delete under[s]
+	for (i = 3; i <= NF; i++)
+		if ($i == "under")
+			for (j = i + 1; j <= NF; j++)
+				if ($j ~ /^!/)
+					under[substr($j, 2)] = "0"
+				else
+					under[$j] = "1"
 	where = cur_file (fn != "" ? " " fn "()" : "")
 	nst = 0
 	# ONLY=<file>: the other files are as they were when the rules held
@@ -677,6 +784,7 @@ op == "in" {
 	key = cur_file SUBSEP fn
 	if (key in cn) {
 		nst = cn[key]
+		rootb = crootb[key]
 		for (k = 1; k <= nst; k++) {
 			st[k] = cst[key, k]
 			sfirst[k] = cfirst[key, k]
@@ -684,6 +792,7 @@ op == "in" {
 			sdepth[k] = cdepth[key, k]
 			scond[k] = ccond[key, k]
 			sblk[k] = cblk[key, k]
+			fnb[k] = cfnb[key, k]
 		}
 		next
 	}
@@ -694,6 +803,7 @@ op == "in" {
 	}
 	parse()
 	cn[key] = nst
+	crootb[key] = rootb
 	for (k = 1; k <= nst; k++) {
 		cst[key, k] = st[k]
 		cfirst[key, k] = sfirst[k]
@@ -701,6 +811,7 @@ op == "in" {
 		cdepth[key, k] = sdepth[k]
 		ccond[key, k] = scond[k]
 		cblk[key, k] = sblk[k]
+		cfnb[key, k] = fnb[k]
 	}
 	if (ENVIRON["DUMP"] != "")
 		for (k = 1; k <= nst; k++)
@@ -723,10 +834,11 @@ op == "guard" {
 		if (st[h] !~ /^(\} )?(else )?if ?\(/ || header_text(st[h], cre) !~ cre)
 			continue
 		ok++
-		if (h > 1 && braceless(h - 1))
+		if (underheader(h))
 			bad(where ": \"" header_text(st[h]) "\" is the body of \"" st[h - 1] "\"")
 		block(h)
-		# every consequence named is a statement of the body of its own
+		# every consequence named is a statement of the body of its own, under
+		# every #if condition of the header
 		for (j = 2; j <= np; j++) {
 			r[j] = 0
 			for (k = bfirst; k <= blast; k++)
@@ -736,6 +848,8 @@ op == "guard" {
 				}
 			if (!r[j])
 				bad(where ": \"" header_text(st[h]) "\" does not end in /" p[j] "/")
+			else if (!condin(scond[h], scond[r[j]]))
+				bad(where ": \"" header_text(st[h]) "\" is under #if " scond[h] ", its \"" st[r[j]] "\" is not")
 		}
 		# no part of the body is made dead
 		for (k = bfirst; k <= blast; k++)
@@ -743,8 +857,8 @@ op == "guard" {
 				bad(where ": the body of \"" header_text(st[h]) "\" holds \"" st[k] "\"")
 		if (o != "" && (why = protects(h, o)) != "")
 			bad(where ": " why)
-		if ((c = unknown_cond(h)) != "")
-			bad(where ": \"" header_text(st[h]) "\" is under " c ", which no build sets")
+		if ((c = dead_cond(h, oi)) != "")
+			bad(where ": \"" header_text(st[h]) "\" is under #if " c ", which the module's build does not set")
 		# the mutants of this guard
 		hl = sfirst[h]
 		ll = slast[h]
@@ -759,8 +873,10 @@ op == "guard" {
 				mut("consequence emptied", "repl", sfirst[r[j]], slast[r[j]], ";")
 				mut("consequence put under if (0)", "ins", sfirst[r[j]], "if (0)", "")
 			}
-		if (st[h] !~ /^\}/)
+		if (st[h] !~ /^\}/) {
 			wraps(hl, e, oi != 0 && before_mode == "before")
+			mut("header alone under an #ifdef the build does not set", "wrap", hl, ll, "#ifdef CONFIG_RTW_NEVER_SET~~#endif")
+		}
 		if (oi) {
 			last_o = 0
 			for (j = nst; j >= 1; j--)
@@ -809,30 +925,28 @@ op == "call" {
 	g = split_before(arg)
 	o = before_o
 	k = first_match(anchored(g))
+	oi = o != "" ? first_match(o) : 0
 	if (nst && !k)
 		bad(where " has no statement matching /" anchored(g) "/")
 	else if (k && o != "" && (why = protects(k, o)) != "")
 		bad(where ": " why)
-	else if (k && (c = unknown_cond(k)) != "")
-		bad(where ": \"" st[k] "\" is under " c ", which no build sets")
+	else if (k && (c = dead_cond(k, oi)) != "")
+		bad(where ": \"" st[k] "\" is under #if " c ", which the module's build does not set")
 	if (k) {
 		mut("statement taken out", "del", sfirst[k], slast[k], "")
 		if ((x = by_one(lines[cur_file, slast[k]])) != "")
 			mut("bound changed by one", "sub", slast[k], substr(x, 1, index(x, "~~") - 1), substr(x, index(x, "~~") + 2))
 		if (st[k] !~ /\{$/ && st[k] !~ /^return /)
 			wraps(sfirst[k], slast[k], o != "" && before_mode == "before")
-		if (o != "") {
-			oi = first_match(o)
+		if (oi > k) {
 			last_o = 0
 			for (j = nst; j >= 1; j--)
 				if (st[j] ~ o) {
 					last_o = j
 					break
 				}
-			if (oi > k) {
-				mut("statement moved behind what it protects", "move", sfirst[k], slast[k], slast[last_o])
-				mut("what it protects copied ahead of it", "dup", sfirst[oi], slast[oi], sfirst[k])
-			}
+			mut("statement moved behind what it protects", "move", sfirst[k], slast[k], slast[last_o])
+			mut("what it protects copied ahead of it", "dup", sfirst[oi], slast[oi], sfirst[k])
 		}
 	}
 	next
@@ -855,6 +969,9 @@ op == "order" {
 		from = idx[i] + 1
 	}
 	if (nst && idx[n]) {
+		# the first (a lock, say) is taken whenever the others run
+		if (underheader(idx[1]))
+			bad(where ": \"" st[idx[1]] "\" is the body of \"" st[idx[1] - 1] "\"")
 		for (i = 2; i <= n; i++) {
 			if (!encloses(sblk[idx[1]], sblk[idx[i]]))
 				bad(where ": \"" st[idx[i]] "\" is outside the block of \"" st[idx[1]] "\"")
@@ -867,8 +984,8 @@ op == "order" {
 				for (j = 1; j <= n; j++)
 					if (j != i && j != i + 1 && st[k] ~ anchored(p[j]))
 						bad(where ": \"" st[k] "\" between \"" st[idx[i]] "\" and \"" st[idx[i + 1]] "\"")
-		if ((c = unknown_cond(idx[1])) != "")
-			bad(where ": \"" st[idx[1]] "\" is under " c ", which no build sets")
+		if ((c = dead_cond(idx[1], 0)) != "")
+			bad(where ": \"" st[idx[1]] "\" is under #if " c ", which the module's build does not set")
 	}
 	for (i = 1; i <= n; i++) {
 		if (!idx[i])
@@ -877,10 +994,88 @@ op == "order" {
 		if (i < n && idx[i + 1])
 			mut("ordered statement moved past the next", "move", sfirst[idx[i]], slast[idx[i]], slast[idx[i + 1]])
 	}
+	if (idx[1])
+		mut("first taken only under an unrelated if", "ins", sfirst[idx[1]], "if (rtw_unrelated_flag)", "")
 	if (n >= 3 && idx[n]) {
 		mut("first let go and taken again around the middle", "wrap", sfirst[idx[2]], slast[idx[2]], st[idx[n]] "~~" st[idx[1]])
 		wraps(sfirst[idx[1]], slast[idx[1]], 0)
 	}
+	next
+}
+
+# each <P> => <Q>: every statement matching P (wherever it is, a new
+# function included) has before it, in its function, a live statement
+# ^Q$ whose block and #if conditions enclose it
+op == "each" {
+	split_arrows(arg, p)
+	qre = anchored(p[2])
+	n = 0
+	for (k = 1; k <= nst; k++) {
+		if (st[k] !~ p[1])
+			continue
+		n++
+		ok = 0
+		for (j = k - 1; j >= 1 && fnb[j] == fnb[k]; j--)
+			if (st[j] ~ qre && !underheader(j) && encloses(sblk[j], sblk[k]) && condin(scond[j], scond[k])) {
+				ok = 1
+				break
+			}
+		if (!ok)
+			bad(where ": \"" st[k] "\" has no /" qre "/ ahead of it in its function")
+		if (n == 1) {
+			mut("copied into a new function", "app", sfirst[k], slast[k], "")
+			if (j >= 1 && ok)
+				mut("check of the first put under an unrelated if", "ins", sfirst[j], "if (rtw_unrelated_flag)", "")
+		}
+	}
+	if (nst && !n)
+		bad(where " has no statement matching /" p[1] "/")
+	next
+}
+
+# held <S> => <L> => <U>: every statement ^S$ sits between a live ^L$ before
+# it and a ^U$ after it, in its function, with no ^L$ or ^U$ between: the
+# lock is held, from a block that encloses S, across S
+op == "held" {
+	split_arrows(arg, p)
+	sre = anchored(p[1])
+	lre = anchored(p[2])
+	ure = anchored(p[3])
+	n = 0
+	for (k = 1; k <= nst; k++) {
+		if (st[k] !~ sre)
+			continue
+		n++
+		lk = 0
+		for (j = k - 1; j >= 1 && fnb[j] == fnb[k]; j--)
+			if (st[j] ~ lre || st[j] ~ ure) {
+				lk = j
+				break
+			}
+		uk = 0
+		for (j = k + 1; j <= nst && fnb[j] == fnb[k]; j++)
+			if (st[j] ~ lre || st[j] ~ ure) {
+				uk = j
+				break
+			}
+		if (!lk || st[lk] !~ lre)
+			bad(where ": \"" st[k] "\" at line " sfirst[k] " is not after a /" lre "/ in its function")
+		else if (underheader(lk))
+			bad(where ": \"" st[lk] "\" before line " sfirst[k] " is the body of \"" st[lk - 1] "\"")
+		else if (!encloses(sblk[lk], sblk[k]) || !condin(scond[lk], scond[k]))
+			bad(where ": \"" st[lk] "\" does not enclose line " sfirst[k])
+		else if (!uk || st[uk] !~ ure || !encloses(sblk[lk], sblk[uk]))
+			bad(where ": \"" st[k] "\" at line " sfirst[k] " is not followed by /" ure "/ in the lock's block")
+		if (n == 1) {
+			mut("copied into a new function", "app", sfirst[k], slast[k], "")
+			if (lk)
+				mut("lock taken only under an unrelated if", "ins", sfirst[lk], "if (rtw_unrelated_flag)", "")
+			if (lk && uk)
+				mut("lock let go and taken again around it", "wrap", sfirst[k], slast[k], st[uk] "~~" st[lk])
+		}
+	}
+	if (nst && !n)
+		bad(where " has no statement matching /" sre "/")
 	next
 }
 
@@ -938,6 +1133,8 @@ op == "count" {
 { printf "%s:%d: unknown check \"%s\"\n", FILENAME, FNR, op; nfail++; nrules++ }
 
 END {
+	if (known_failed)
+		exit 2
 	done_rule()
 	if (gen)
 		exit nfail ? 1 : 0

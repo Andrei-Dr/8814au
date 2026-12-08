@@ -11,6 +11,7 @@
 #   wrap a b c   c is "<before>~~<after>": the line <before> goes before line
 #                a, the line <after> behind line b (with line a's indentation;
 #                a line that starts with "#" goes at column 0)
+#   app  a b     a new function at the end of the file holds a copy of lines a to b
 
 function indent(s) {
 	match(s, /^[ \t]*/)
@@ -64,4 +65,12 @@ END {
 	if (op == "dup" && c > NR)
 		for (j = a; j <= b; j++)
 			print line[j]
+	if (op == "app") {
+		print ""
+		print "static void rtw_rules_new_site(void)"
+		print "{"
+		for (j = a; j <= b; j++)
+			print line[j]
+		print "}"
+	}
 }

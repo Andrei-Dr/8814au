@@ -56,7 +56,7 @@ in os_dep/linux/ioctl_linux.c rtw_wx_set_enc_ext
 guard if \(pencoding->length < sizeof\(\*pext\) \|\| pext->key_len > pencoding->length - sizeof\(\*pext\)\) => return -EINVAL; before ^param_len = sizeof\(struct ieee_param\) \+ pext->key_len;$
 
 rule the WEXT extended set-key request copies no more receive sequence than its 8-byte field holds
-in os_dep/linux/ioctl_linux.c rtw_wx_set_enc_ext
+in os_dep/linux/ioctl_linux.c rtw_wx_set_enc_ext under CONFIG_WAPI_SUPPORT !CONFIG_IOCTL_CFG80211
 call _rtw_memcpy\(param->u\.crypt\.seq, pext->rx_seq, sizeof\(param->u\.crypt\.seq\)\);
 never _rtw_memcpy\(param->u\.crypt\.seq, pext->rx_seq, (1[0-9]|[2-9][0-9]|pext|[a-z_]*len)
 
@@ -64,6 +64,8 @@ rule a TDLS peer key longer than the TPK-TK slot is refused before it is copied
 in os_dep/linux/ioctl_cfg80211.c cfg80211_rtw_add_key
 guard if \(params->key_len > sizeof\(ptdls_sta->tpk\.tk\)\) => ret = -EINVAL; => goto addkey_end; before ^_rtw_memcpy\(ptdls_sta->tpk\.tk, params->key, params->key_len\);$
 count 1 _rtw_memcpy\(ptdls_sta->tpk\.tk
+in os_dep/linux/ioctl_cfg80211.c
+each _rtw_memcpy\(ptdls_sta->tpk\.tk => if \(params->key_len > sizeof\(ptdls_sta->tpk\.tk\)\) \{
 
 rule an SMS4 key is taken only with its data key and its MIC key
 in core/rtw_wapi.c rtw_wapi_set_set_encryption

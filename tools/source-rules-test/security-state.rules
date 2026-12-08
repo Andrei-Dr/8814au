@@ -44,7 +44,7 @@ call rtw_sec_join_by_user\(padapter\);
 
 rule every reset of the security state runs inside security_key_mutex, where the epoch decides it
 in os_dep/linux/mlme_linux.c
-count 5 ^rtw_sec_state_reset\([A-Za-z_][A-Za-z0-9_]*\);$
+held rtw_sec_state_reset\([A-Za-z_][A-Za-z0-9_]*\); => _enter_critical_bh\(&[a-z_]*adapter->security_key_mutex, &irqL\); => _exit_critical_bh\(&[a-z_]*adapter->security_key_mutex, &irqL\);
 in os_dep/linux/mlme_linux.c rtw_reset_securitypriv
 order _enter_critical_bh\(&adapter->security_key_mutex, &irqL\); => due = rtw_sec_reset_due\(&adapter->sec_epoch, stamp\); => rtw_sec_state_reset\(adapter\); => _exit_critical_bh\(&adapter->security_key_mutex, &irqL\);
 guard if \(due\) => rtw_sec_state_reset\(adapter\);

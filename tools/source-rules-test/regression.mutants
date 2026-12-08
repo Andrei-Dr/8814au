@@ -201,3 +201,43 @@ perl s/(\t\t\tif \(!rtw_wep_keylen_ok\(padapter->securitypriv\.dot11DefKeylen\[[
 mutant regression 49 (private-ioctls.rules)
 file os_dep/linux/ioctl_mp.c
 perl s/(int rtw_mp_tx\(.*?\*\(extra \+ wrqu->data\.length\) = .\\0.;\n)/$1\tif (copy_from_user(extra, wrqu->data.pointer, wrqu->data.length + 4096))\n\t\treturn -EFAULT;\n/s
+
+mutant regression 50 (debug-writes.rules)
+file hal/phydm/phydm_debug.c
+perl s/(\t\t\tif \(strlen\(token\) < MAX_ARGV\)\n)(\t\t\t\tstrcpy\(argv\[argc\], token\);\n)\t\t\telse\n\t\t\t\targv\[argc\]\[0\] = .\\0.;\n/#ifdef CONFIG_SDIO_HCI\n$1#endif\n$2/
+
+mutant regression 51 (security-state.rules)
+file os_dep/linux/mlme_linux.c
+perl s/(void rtw_reset_securitypriv\(.*?)(\tif \(due\)\n)(\t\trtw_sec_state_reset\(adapter\);\n)\telse\n\t\tadapter->sec_reset_stale\+\+;\n/$1#ifdef CONFIG_PCI_HCI\n$2#endif\n$3/s
+
+mutant regression 52 (bridge.rules)
+file core/rtw_br_ext.c
+perl s/(\tif \(priv->nethash_num >= NAT25_DB_MAX\) \{\n[^\n]*\n[^\n]*\n\t\}\n)/#ifdef CONFIG_SDIO_HCI\n$1#endif\n/
+
+mutant regression 53 (keys.rules)
+file core/rtw_mlme.c
+perl s/(\tif \(keyid < 0 \|\| keyid > 3\)\n\t+return _FAIL;\n)/#ifndef CONFIG_RTL8814A\n$1#endif\n/
+
+mutant regression 54 (keys.rules)
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(\t+)(if \(params->key_len > sizeof\(ptdls_sta->tpk\.tk\)\) \{\n[^\n]*\n[^\n]*\n\t+\}\n)/#if (0)\n$1$2#endif\n/
+
+mutant regression 55 (keys.rules)
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(\nstatic int cfg80211_rtw_add_key\()/\nstatic void rtw_tdls_tk_set(struct sta_info *ptdls_sta, struct key_params *params)\n{\n\t_rtw_memcpy(ptdls_sta->tpk.tk, params->key, params->key_len);\n}\n$1/
+
+mutant regression 56 (private-ioctls.rules)
+file os_dep/linux/ioctl_mp.c
+perl s/(\nint rtw_mp_hwtx\()/\nint rtw_mp_hwtx2(struct net_device *dev, struct iw_request_info *info, union iwreq_data *wrqu, char *extra)\n{\n\tif (copy_from_user(extra, wrqu->data.pointer, wrqu->data.length))\n\t\treturn -EFAULT;\n\treturn 0;\n}\n$1/
+
+mutant regression 57 (security-state.rules)
+file os_dep/linux/mlme_linux.c
+perl s/(void rtw_sec_next_assoc\(.*?)(\t_enter_critical_bh\(&adapter->security_key_mutex, &irqL\);\n)/$1\tif (adapter->sec_reset_stale)\n\t$2/s
+
+mutant regression 58 (bridge.rules)
+file core/rtw_br_ext.c
+perl s/#define TAG_HDR_LEN\t\t4/#define TAG_HDR_LEN\t\t5/
+
+mutant regression 59 (private-ioctls.rules)
+file include/rtw_mlme.h
+perl s/u8(\s+)device_name\[WPS_MAX_DEVICE_NAME_LEN\];/u8$1device_name[WPS_MAX_DEVICE_NAME_LEN - 1];/
