@@ -4375,7 +4375,8 @@ sint rtw_restruct_sec_ie(_adapter *adapter, u8 *out_ie, uint out_max)
 		ielength = psecuritypriv->wps_ie_len;
 
 	} else if ((authmode == _WPA_IE_ID_) || (authmode == _WPA2_IE_ID_)) {
-		/* copy RSN or SSN		 */
+		/* copy RSN or SSN: as many bytes as its length byte states, all of them kept */
+		BUILD_BUG_ON(sizeof(psecuritypriv->supplicant_ie) < 2 + 255);
 		if (psecuritypriv->supplicant_ie[1] + 2u > out_max)
 			return 0;
 		_rtw_memcpy(out_ie, psecuritypriv->supplicant_ie, psecuritypriv->supplicant_ie[1] + 2);

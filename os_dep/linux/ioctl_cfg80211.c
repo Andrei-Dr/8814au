@@ -4086,6 +4086,9 @@ static int rtw_cfg80211_set_wpa_ie(_adapter *padapter, u8 *pie, size_t ielen)
 		goto exit;
 	}
 
+	/* either element is kept whole, whatever its length byte states */
+	BUILD_BUG_ON(sizeof(padapter->securitypriv.supplicant_ie) < 2 + 255);
+
 	pwpa = rtw_get_wpa_ie(buf, &wpa_ielen, ielen);
 	if (pwpa && wpa_ielen > 0) {
 		if (rtw_parse_wpa_ie(pwpa, wpa_ielen + 2, &group_cipher, &pairwise_cipher, NULL) == _SUCCESS) {
