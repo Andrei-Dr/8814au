@@ -23,7 +23,7 @@ fail=0 total=0
 # The scratch copy: every header the tests include and every source file the
 # build or the source checks ("make wiring") read.
 scratch() {
-	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtl8814a_rxparse.h "$inc"/rtw_rx_frame.h "$inc"/rtw_rx_radiotap.h "$inc"/rtw_rx_pn.h "$inc"/rtw_tx_key.h "$inc"/rtw_rx_msdu.h "$inc"/rtw_rx_ie.h "$inc"/rtl8814a_recv.h "$inc"/rtw_rx_agg.h "$inc"/rtw_pppoe_tag.h "$inc"/rtw_br_frame.h "$inc"/wlan_bssdef.h "$inc"/rtw_security.h "$inc"/wifi.h "$inc"/ieee80211.h "$inc"/basic_types.h "$inc"/rtw_ht.h "$inc"/rtw_vht.h "$inc"/rtw_rf.h "$inc"/osdep_service.h "$core"/rtw_security.c "$core"/rtw_ieee80211.c "$core"/rtw_recv.c "$core"/rtw_br_ext.c "$core"/rtw_mlme_ext.c test_txkey.c "$tmp"/ || exit 2
+	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtl8814a_rxparse.h "$inc"/rtw_rx_frame.h "$inc"/rtw_rx_radiotap.h "$inc"/rtw_rx_pn.h "$inc"/rtw_tx_key.h "$inc"/rtw_rx_msdu.h "$inc"/rtw_rx_ie.h "$inc"/rtl8814a_recv.h "$inc"/rtw_rx_agg.h "$inc"/rtw_pppoe_tag.h "$inc"/rtw_br_frame.h "$inc"/wlan_bssdef.h "$inc"/rtw_security.h "$inc"/wifi.h "$inc"/ieee80211.h "$inc"/basic_types.h "$inc"/rtw_ht.h "$inc"/rtw_vht.h "$inc"/rtw_rf.h "$inc"/osdep_service.h "$core"/rtw_security.c "$core"/rtw_ieee80211.c "$core"/rtw_recv.c "$core"/rtw_br_ext.c "$core"/rtw_mlme_ext.c "$osdep"/ioctl_cfg80211.c "$osdep"/mlme_linux.c test_txkey.c "$tmp"/ || exit 2
 	mkdir "$tmp"/cmn_info && cp "$inc"/cmn_info/rtw_sta_info.h "$tmp"/cmn_info/ || exit 2
 }
 # a removed guard may leave a variable unused: warnings are not the point here
@@ -33,7 +33,7 @@ build() {
 }
 # the source checks of "make check" count as part of the run
 passes() {
-	make -s CORE="$tmp" wiring >"$tmp/run.log" 2>&1 &&
+	make -s CORE="$tmp" OSDEP="$tmp" wiring >"$tmp/run.log" 2>&1 &&
 	sh -c '"$0" "$1" >>"$2" 2>&1' "$tmp/t" "$iters" "$tmp/run.log" 2>/dev/null
 }
 
@@ -53,7 +53,7 @@ mutant() {
 	scratch
 	perl -0pi -e "$subst" "$tmp/$file"
 	orig=$inc/$file
-	case $file in test_*.c) orig=$file ;; *.c) orig=$core/$file ;; esac
+	case $file in test_*.c) orig=$file ;; ioctl_cfg80211.c|mlme_linux.c) orig=$osdep/$file ;; *.c) orig=$core/$file ;; esac
 	if cmp -s "$orig" "$tmp/$file"; then
 		echo "STALE    $name: the pattern does not match $file"
 		fail=$((fail + 1))
@@ -738,6 +738,12 @@ mutant "association request: the cached PMKID written into a copy shorter than a
 	's/u8 rsne_buf\[2 \+ 255\];/u8 rsne_buf[255];/'
 mutant "association request: the RSN element sent as the join has it, not as rewritten" rtw_mlme_ext.c \
 	's/rtw_set_ie\(pframe, EID_WPA2, rsne\[1\], rsne \+ 2, /rtw_set_ie(pframe, EID_WPA2, pIE->Length, pIE->data, /'
+mutant "association event: a string longer than the event written" mlme_linux.c \
+	's/\t\tif \(sizeof\(head\) \+ 2 \* len \+ 1 > IW_CUSTOM_MAX\)\n\t\t\treturn;\n//'
+mutant "association event: the string compared with its size after it is written" mlme_linux.c \
+	's/(\t\tif \(sizeof\(head\) \+ 2 \* len \+ 1 > IW_CUSTOM_MAX\)\n\t\t\treturn;\n)([\s\S]*?\t\tbuff = rtw_zmalloc\(IW_CUSTOM_MAX\);\n)/$2$1/'
+mutant "association event: the bytes of the element counted in eight bits" mlme_linux.c \
+	's/\tuint\tlen, i;\n\tu8\t\*buff, \*p;/\tuint\tlen;\n\tu8\t*buff, *p, i;/'
 mutant "width: taken from an HT operation element of one byte" $G \
 	's/if \(ht_op_ie && ht_op_ielen >= 2\) \{/if (ht_op_ie \&\& ht_op_ielen) {/'
 mutant "width: primary channel taken from an empty HT operation element" $G \

@@ -300,14 +300,23 @@ void rtw_os_indicate_disconnect(_adapter *adapter,  u16 reason, u8 locally_gener
 
 void rtw_report_sec_ie(_adapter *adapter, u8 authmode, u8 *sec_ie)
 {
-	uint	len;
-	u8	*buff, *p, i;
+	static const char head[] = "ASSOCINFO(ReqIEs=";
+	uint	len, i;
+	u8	*buff, *p;
 	union iwreq_data wrqu;
 
 
 
 	buff = NULL;
 	if (authmode == _WPA_IE_ID_) {
+		/*
+		 * The event is the head, two hex digits for each byte of the
+		 * element, ")" and the end of the string. An element that does
+		 * not fit whole is not reported in part.
+		 */
+		len = sec_ie[1] + 2;
+		if (sizeof(head) + 2 * len + 1 > IW_CUSTOM_MAX)
+			return;
 
 		buff = rtw_zmalloc(IW_CUSTOM_MAX);
 		if (NULL == buff) {
@@ -317,10 +326,7 @@ void rtw_report_sec_ie(_adapter *adapter, u8 authmode, u8 *sec_ie)
 		}
 		p = buff;
 
-		p += sprintf(p, "ASSOCINFO(ReqIEs=");
-
-		len = sec_ie[1] + 2;
-		len = (len < IW_CUSTOM_MAX) ? len : IW_CUSTOM_MAX;
+		p += sprintf(p, "%s", head);
 
 		for (i = 0; i < len; i++)
 			p += sprintf(p, "%02x", sec_ie[i]);

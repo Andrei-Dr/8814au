@@ -70,6 +70,9 @@ key-sites:
 # _issue_assocreq() puts the cached PMKID into its own copy of the RSN
 # element, one with room for the longest element, and sends that copy: the
 # elements of the join are read there and never written.
+# rtw_report_sec_ie() writes an element in hex into an event string of fixed
+# size: it compares the string with that size before it allocates, and counts
+# the bytes in a type that can reach the count.
 wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_mlme_ext.c br_sites.awk
 	@awk -v want=3 -f br_sites.awk $(CORE)/rtw_br_ext.c
 	@grep -q 'rtw_dhcp_request_udp_off((unsigned char \*)iph, skb_headlen(skb) - ETH_HLEN)' $(CORE)/rtw_br_ext.c && \
@@ -108,6 +111,13 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_mlme_ext.c br_sites.
 	     p && /^}/ { exit } \
 	     END { exit !(b && n == 1 && c && m == 1 && s) }' $(CORE)/rtw_mlme_ext.c || \
 		{ echo "wiring: _issue_assocreq() does not put the cached PMKID into its own copy of the RSN element (room for the longest element) and send that copy"; exit 1; }
+	@awk '/^void rtw_report_sec_ie\(/ { p = 1 } \
+	     p && index($$0, "if (sizeof(head) + 2 * len + 1 > IW_CUSTOM_MAX)") { g = 1 } \
+	     p && /rtw_zmalloc\(IW_CUSTOM_MAX\)/ { if (g) ok = 1 } \
+	     p && /^\tu8[^;]*[ \t,*]i[,;]/ { bad = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !(ok && !bad) }' $(OSDEP)/mlme_linux.c || \
+		{ echo "wiring: rtw_report_sec_ie() does not compare the event string with IW_CUSTOM_MAX before it allocates, or counts the element's bytes in a u8"; exit 1; }
 
 $(OUT): main.c $(SRCS) $(HDRS) ccmp_extract.h ccmp_vectors.h getters_shim.h getters_extract.h wep_extract.h keys_shim.h keys_extract.h
 	$(CC) $(CFLAGS) -o $@ main.c $(SRCS)
