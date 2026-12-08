@@ -7267,6 +7267,14 @@ static int rtw_set_beacon(struct net_device *dev, struct ieee_param *param, int 
 	if ((pstapriv->max_num_sta > NUM_STA) || (pstapriv->max_num_sta <= 0))
 		pstapriv->max_num_sta = NUM_STA;
 
+	/*
+	 * The BSS's security settings are written from here, as in
+	 * cfg80211_rtw_start_ap(): the reset still queued for a station link
+	 * that the change to AP mode ended runs now, not after them
+	 * (rtw_sec_epoch.h). A beacon set again for a BSS that is up finds
+	 * no reset owed and clears nothing.
+	 */
+	rtw_sec_next_assoc(padapter);
 
 	if (rtw_check_beacon_data(padapter, pbuf, (len - 12 - 2)) == _SUCCESS) /* 12 = param header, 2:no packed */
 		ret = 0;

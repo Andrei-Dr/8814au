@@ -19,7 +19,7 @@ WARN := -Wall -Wextra -Werror -Wshadow
 CFLAGS := -std=gnu11 -O1 -g -fno-omit-frame-pointer $(WARN) $(SAN) -iquote $(INC)
 OUT := sec_epoch_test
 
-.PHONY: check wiring giveup-sites mutants clean
+.PHONY: check wiring giveup-sites begin-sites mutants clean
 
 check: wiring $(OUT)
 	./$(OUT)
@@ -31,7 +31,7 @@ check: wiring $(OUT)
 # software-crypto counters, which the reset of any other association leaves
 # alone. No host test reaches that function, so a member that drops off the
 # list, or a new option copied into the state without it, fails here.
-wiring: $(OSDEP)/mlme_linux.c $(INC)/rtw_security.h giveup-sites
+wiring: $(OSDEP)/mlme_linux.c $(INC)/rtw_security.h giveup-sites begin-sites
 	@n=0; for m in $$(awk '/^struct security_priv \{/ { p = 1 } \
 			p && /from registry_priv/ { sub(/;.*/, "", $$2); print $$2 } \
 			p && /^\};/ { exit }' $(INC)/rtw_security.h); do \
@@ -74,6 +74,20 @@ giveup-sites: $(OSDEP)/ioctl_cfg80211.c $(CORE)/rtw_mlme.c
 	     p && /^}/ { exit } \
 	     END { exit !(n == 1 && ok) }' $(CORE)/rtw_mlme.c || \
 		{ echo "giveup-sites: rtw_surveydone_event_callback() does not end the connect of a join without a BSS before it reports the disconnect"; exit 1; }
+
+# Every request that starts a BSS writes that BSS's security settings, and
+# says so before the first of them (rtw_sec_next_assoc()), or the reset
+# still queued for the station link the interface had before runs after
+# them and the BSS starts without its settings. The start through the
+# legacy hostapd request (CONFIG_RTW_LEGACY_IOCTL) is one of them; no host
+# test reaches it.
+begin-sites: $(OSDEP)/ioctl_linux.c
+	@awk '/^static int rtw_set_beacon\(/ { p = 1 } \
+	     p && /^\trtw_sec_next_assoc\(padapter\);$$/ { b = 1 } \
+	     p && /rtw_check_beacon_data\(/ { if (b) ok = 1; else bad = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !(ok && !bad) }' $(OSDEP)/ioctl_linux.c || \
+		{ echo "begin-sites: rtw_set_beacon() writes a BSS's security settings without rtw_sec_next_assoc() before them"; exit 1; }
 
 $(OUT): main.c $(INC)/rtw_sec_epoch.h
 	$(CC) $(CFLAGS) -o $@ main.c
