@@ -364,13 +364,28 @@ void dump_dvobj_mi_status(void *sel, const char *fun_name, _adapter *adapter)
 /*
  * No station interface is linking any more. While one was, every interface
  * queued its data frames instead of sending them (pre_xmitframe()). A join
- * that ends in its event starts them (rtw_joinbss_event_callback()); one
  * that times out, is given up or is cut short by a disconnect or a mode
  * change ends here alone, and its frames waited for the next transfer that
- * happened to complete. The tasklet is started without the xmit lock, since
- * the state changes in any context and under the locks of its callers; it
- * takes that lock to dequeue, as pre_xmitframe() does to read the state and
- * queue, so it sees every frame that was queued for this.
+ * happened to complete.
+ *
+ * A join that succeeds ends here too, ahead of its event: the state leaves
+ * "linking" when the result is taken in (rtw_joinbss_update_network()),
+ * before rtw_indicate_connect() marks the interface linked and before the
+ * event sets up the new AP's rate and tells the firmware
+ * (mlmeext_joinbss_event_callback()). So nothing at this point tells a join
+ * that succeeds from one that fails, and the tasklet is started for both.
+ * For the one that succeeds that is a run the event would have started
+ * anyway (rtw_joinbss_event_callback()), a little early: the frames for the
+ * AP being joined are not in the queues the tasklet walks, they are held on
+ * the station's own queue from the result until the event lets them go
+ * (rtw_xmit_queue_set(), xmit_enqueue()); what the run sends is what the
+ * other interfaces queued. The event is not left to do it alone because it
+ * is a command that may fail to be queued.
+ *
+ * The tasklet is started without the xmit lock, since the state changes in
+ * any context and under the locks of its callers; it takes that lock to
+ * dequeue, as pre_xmitframe() does to read the state and queue, so it sees
+ * every frame that was queued for this.
  */
 static void rtw_mi_linking_done_xmit(struct dvobj_priv *dvobj)
 {
