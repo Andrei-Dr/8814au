@@ -1,0 +1,192 @@
+# SPDX-License-Identifier: GPL-2.0
+#
+# User-space test of the management frame protection rules that are plain
+# logic (../../include/rtw_pmf.h). It compiles the header the module itself is
+# built from, not a copy.
+#
+#   make check          the rules over every combination of their inputs;
+#                       ASan and UBSan; and in the source, the places that
+#                       must go by them do (make wiring)
+#   make mutants        remove each rule from a scratch copy of the header
+#                       or of the source in turn; every such run must fail
+#
+CC ?= cc
+INC ?= ../../include
+CORE ?= ../../core
+OSDEP ?= ../../os_dep/linux
+
+SAN := -fsanitize=address,undefined -fno-sanitize-recover=all
+WARN := -Wall -Wextra -Werror -Wshadow
+CFLAGS := -std=gnu11 -O1 -g -fno-omit-frame-pointer $(WARN) $(SAN) -iquote $(INC)
+OUT := pmf_test
+
+.PHONY: check wiring ft-sites mutants clean
+
+check: wiring ft-sites $(OUT)
+	./$(OUT)
+
+$(OUT): main.c $(INC)/rtw_pmf.h
+	$(CC) $(CFLAGS) -o $@ main.c
+
+# The fast transition code (CONFIG_RTW_80211R), which no build of this tree
+# compiles and no host test reaches: the lengths of an FT Action response and
+# the block an FT event allocates. A merge that drops one of these lines
+# changes nothing any other check sees.
+#
+# OnAction_ft() takes a mobility domain element only with the two bytes of its
+# MDID, and keeps as the response's length the length of what it kept.
+# rtw_ft_start_clnt_join() reports the elements behind the header and the 16
+# fixed bytes, none when the kept length does not reach there.
+# rtw_ft_report_evt() and rtw_ft_reassoc_event_callback() free the address
+# block they allocated for the event, not a pointer nothing sets.
+ft-sites: $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c
+	@awk '/^unsigned int OnAction_ft\(/ { p = 1 } \
+	     p && /^\t\t\tif \(ft_ie_len < 2 \|\| !_rtw_memcmp\(&pft_roam->mdid, pie\+2, 2\)\) \{$$/ { mdid = 1 } \
+	     p && /_rtw_memcmp\(&pft_roam->mdid,/ { m++ } \
+	     p && /^\t\tpft_roam->ft_action_len = rtw_min\(frame_len, RTW_FT_MAX_IE_SZ\);$$/ { c = 1; next } \
+	     p && c == 1 { if (/^\t\t_rtw_memcpy\(pft_roam->ft_action, pframe, pft_roam->ft_action_len\);$$/) kept = 1; c = 0 } \
+	     p && /ft_action_len = / { bad = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !(mdid && m == 1 && kept && !bad) }' $(CORE)/rtw_mlme_ext.c || \
+		{ echo "ft-sites: OnAction_ft() reads the MDID of a mobility domain element without its length, or keeps another length for the response than the one it copied"; exit 1; }
+	@awk '/^void rtw_ft_start_clnt_join\(/ { p = 1 } \
+	     p && /^\t\tpft_roam->ft_event\.ies_len = 0;$$/ { c = 1; next } \
+	     p && c == 1 { c = /^\t\tif \(pft_roam->ft_action_len > sizeof\(struct rtw_ieee80211_hdr_3addr\) \+ 16\)$$/ ? 2 : 0; next } \
+	     p && c == 2 { c = /^\t\t\tpft_roam->ft_event\.ies_len =$$/ ? 3 : 0; next } \
+	     p && c == 3 { if (/^\t\t\t\t\(pft_roam->ft_action_len - sizeof\(struct rtw_ieee80211_hdr_3addr\) - 16\);$$/) ok = 1; c = 0 } \
+	     p && /ft_event\.ies_len =/ { n++ } \
+	     p && /^}/ { exit } \
+	     END { exit !(ok && n == 0) }' $(CORE)/rtw_mlme_ext.c || \
+		{ echo "ft-sites: rtw_ft_start_clnt_join() reports elements of the FT response that the kept bytes do not hold"; exit 1; }
+	@awk '/^void rtw_ft_report_evt\(/ { p = 1 } \
+	     p && /rtw_mfree\(\(u8 \*\)ft_evt_parms\.target_ap, ETH_ALEN\);/ { ok = 1 } \
+	     p && /rtw_mfree\(\(u8 \*\)pft_roam->ft_event\.target_ap/ { bad = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !(ok && !bad) }' $(CORE)/rtw_mlme_ext.c && \
+	 awk '/^void rtw_ft_reassoc_event_callback\(/ { p = 1 } \
+	     p && /rtw_mfree\(\(u8 \*\)ft_evt_parms\.target_ap, ETH_ALEN\);/ { ok = 1 } \
+	     p && /rtw_mfree\(\(u8 \*\)pft_roam->ft_event\.target_ap/ { bad = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !(ok && !bad) }' $(CORE)/rtw_mlme.c || \
+		{ echo "ft-sites: an FT event does not free the address block it allocated"; exit 1; }
+
+# validate_mgmt_protect() decides by rtw_pmf_rx_checked() whether a received
+# management frame is held to the protection rules, from the BIP key, the
+# peer's protection flag and its pairwise key, and refuses a group-addressed
+# robust frame it has no BIP key to verify with.
+#
+# issue_action_SA_Query() keeps the identifier it puts into a request with the
+# station, before it arms the timeout; OnAction_sa_query() stops that timeout
+# only for a response that rtw_sa_query_answer() takes. A cause starts the
+# procedure through rtw_sa_query_start(), once; sa_query_timer_hdl() sends the
+# further requests and ends the association by rtw_sa_query_expired().
+#
+# rtw_joinbss_update_stainfo() forgets the keys of the last association when
+# a new one begins, but not the pairwise key a fast transition has installed
+# for the new one already (CONFIG_RTW_80211R): bpairwise_key_installed is
+# what both directions of the protection go by.
+wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c $(CORE)/rtw_sta_mgt.c $(OSDEP)/ioctl_cfg80211.c
+	@awk '/^void issue_action_SA_Query\(/ { p = 1 } \
+	     p && /^\t\treq_tid = pmlmeext->sa_query_seq\+\+;$$/ { c = 1; next } \
+	     p && c == 1 { c = /rtw_set_fixed_ie\(pframe, 2, \(unsigned char \*\)&req_tid, &pattrib->pktlen\);/ ? 2 : 0; next } \
+	     p && c == 2 && /^\t\t\t\trtw_sa_query_sent\(&psta->sa_query$$/ { c = 3; next } \
+	     p && c == 3 { c = /^\t\t\t\t\t, rtw_sta_timer_due\(psta, psta->sa_query_session\), req_tid\);$$/ ? 4 : 0; next } \
+	     p && /rtw_sta_set_timer\(padapter, psta, pwlanhdr->addr1,/ { if (c == 4) ok = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !ok }' $(CORE)/rtw_mlme_ext.c && \
+	 awk '/^unsigned int OnAction_sa_query\(/ { p = 1 } \
+	     p && /^\t\t\tanswered = rtw_sa_query_answer\(&psta->sa_query$$/ { c = 1; next } \
+	     p && c == 1 { c = /^\t\t\t\t, rtw_sta_timer_due\(psta, psta->sa_query_session\), tid\);$$/ ? 2 : 0; next } \
+	     p && /^\t\t\tif \(answered\) \{$$/ { if (c == 2) c = 3; next } \
+	     p && /_cancel_timer_ex\(&psta->dot11w_expire_timer\);/ { n++; if (c != 3) bad = 1; c = 4; next } \
+	     p && c == 4 && /^\t\t\t\t_enter_critical_bh\(&psta->lock, &irqL\);$$/ { c = 5; next } \
+	     p && c == 5 { if (/^\t\t\t\trtw_sa_query_settled\(&psta->sa_query\);$$/) settled = 1; c = 0 } \
+	     p && /^}/ { exit } \
+	     END { exit !(n == 1 && !bad && settled) }' $(CORE)/rtw_mlme_ext.c || \
+		{ echo "wiring: an SA Query response stops the timeout without being matched to a request of that station, or leaves a request on record behind the stopped timer"; exit 1; }
+	@awk '/^void issue_action_SA_Query\(/ { p = 1 } \
+	     p && /rtw_sta_set_timer\(padapter, psta, pwlanhdr->addr1,/ { c = 1; next } \
+	     p && c == 1 { ok = /&psta->dot11w_expire_timer, &psta->sa_query_session, RTW_SA_QUERY_RETRY_MS\);/; c = 0 } \
+	     p && /^}/ { exit } \
+	     END { exit !ok }' $(CORE)/rtw_mlme_ext.c && \
+	 awk '/^void rtw_sa_query_start\(/ { p = 1 } \
+	     p && /^\tstart = rtw_sa_query_begin\(&psta->sa_query, rtw_sta_timer_due\(psta, psta->sa_query_session\)\);$$/ { c = 1 } \
+	     p && /^\tif \(start\)$$/ { if (c == 1) c = 2; next } \
+	     p && /issue_action_SA_Query\(/ { n++; if (c != 2) bad = 1; c = 0 } \
+	     p && /^}/ { exit } \
+	     END { exit !(n == 1 && !bad) }' $(CORE)/rtw_mlme_ext.c && \
+	 awk '/^void sa_query_timer_hdl\(/ { p = 1 } \
+	     p && /^\tdue = rtw_sa_query_expired\(&psta->sa_query, rtw_sta_timer_due\(psta, psta->sa_query_session\)\);$$/ { e = 1 } \
+	     p && /^\tif \(due == RTW_SA_QUERY_IDLE\)$$/ { c = 1; next } \
+	     p && c == 1 { idle = /^\t\treturn;$$/; c = 0 } \
+	     p && /^\tif \(due == RTW_SA_QUERY_RESEND\) \{$$/ { r = 1 } \
+	     p && r == 1 && /^\t\tissue_action_SA_Query\(padapter, addr, 0, 0, IEEE80211W_RIGHT_KEY\);$$/ { r = 2 } \
+	     p && r == 2 && /^\t\tmissed = psta->sa_query.sent == sent;$$/ { r = 3 } \
+	     p && r == 3 && /^\t\t\trtw_sa_query_missed\(&psta->sa_query\);$$/ { r = 4 } \
+	     p && r == 4 && /&psta->dot11w_expire_timer, &psta->sa_query_session, RTW_SA_QUERY_RETRY_MS\);/ { r = 5 } \
+	     p && r == 5 && /^\t\treturn;$$/ { r = 6 } \
+	     p && /clnt_sa_query_timeout\(padapter\);/ { if (e && idle && r == 6) ok = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !ok }' $(CORE)/rtw_mlme_ext.c && \
+	 [ "$$(grep -c 'issue_action_SA_Query(.*, 0, 0, IEEE80211W_RIGHT_KEY);' $(CORE)/rtw_mlme_ext.c)" = 2 ] && \
+	 ! grep -q 'issue_action_SA_Query(' $(CORE)/rtw_recv.c && grep -q 'rtw_sa_query_start(adapter, psta);' $(CORE)/rtw_recv.c && \
+	 grep -q 'rtw_sa_query_start(padapter, pstat);' $(CORE)/rtw_mlme_ext.c || \
+		{ echo "wiring: the SA Query procedure is not started once per cause and carried on by its retry timer (rtw_sa_query_begin(), rtw_sa_query_expired())"; exit 1; }
+	@awk '/^static sint validate_mgmt_protect\(/ { p = 1 } p && /rtw_sa_query_start\(/ { n++ } p && /^}/ { exit } END { exit !(n == 1) }' $(CORE)/rtw_recv.c && \
+	 awk '/^unsigned int OnAssocReq\(/ { p = 1 } p && /rtw_sa_query_start\(/ { n++ } p && /^}/ { exit } END { exit !(n == 1) }' $(CORE)/rtw_mlme_ext.c && \
+	 [ "$$(cat $(sort $(wildcard $(CORE)/*.c) $(wildcard $(OSDEP)/*.c)) | grep -c 'rtw_sa_query_start(')" = 3 ] && \
+	 [ "$$(cat $(sort $(wildcard $(CORE)/*.c) $(wildcard $(OSDEP)/*.c)) | grep -v '(OnAction_sa_query())' | grep -c 'OnAction_sa_query(')" = 1 ] && \
+	 [ "$$(cat $(sort $(wildcard $(CORE)/*.c) $(wildcard $(OSDEP)/*.c)) | grep -v 'RTW_INFO(' | grep -c 'OnAction_sa_query[^(]')" = 1 ] && \
+	 grep -q '^	{RTW_WLAN_CATEGORY_SA_QUERY, "ACTION_SA_QUERY", &OnAction_sa_query},$$' $(CORE)/rtw_mlme_ext.c || \
+		{ echo "wiring: a cause of an SA Query procedure, or the answer to one, is handled outside the frames the receive path hands over one at a time: the settle step behind an answer counts on no cause being handled while it runs (rtw_sa_query_settled())"; exit 1; }
+	@awk '/^static struct sta_info \*rtw_joinbss_update_stainfo\(/ || /^rtw_joinbss_update_stainfo\(/ || /rtw_joinbss_update_stainfo\(_adapter \*padapter, struct wlan_network \*pnetwork\)$$/ { p = 1 } \
+	     p && /^#ifdef CONFIG_RTW_80211R$$/ { c = 1; next } \
+	     p && c == 1 { c = /^\t\tif \(!ft_key\)$$/ ? 2 : 0; next } \
+	     p && c == 2 { c = /^#endif$$/ ? 3 : 0; next } \
+	     p && c == 3 { c = /^\t\t\{$$/ ? 4 : 0; next } \
+	     p && c == 4 { c = /^\t\t\tpsta->bpairwise_key_installed = _FALSE;$$/ ? 5 : 0; next } \
+	     p && c == 5 { if (/^\t\t\tpadapter->securitypriv.grp_key_in_place = 0;$$/) ok = 1; c = 0 } \
+	     p && /psta->bpairwise_key_installed = _FALSE;/ { n++ } \
+	     p && /^}/ { exit } \
+	     END { exit !(ok && n == 0) }' $(CORE)/rtw_mlme.c || \
+		{ echo "wiring: the join forgets the pairwise key of a station whose fast transition key is already in (CONFIG_RTW_80211R)"; exit 1; }
+	@awk '/rtw_joinbss_update_stainfo\(_adapter \*padapter, struct wlan_network \*pnetwork\)$$/ { p = 1 } \
+	     p && /^\t\tft_key = psta->ft_pairwise_key_installed == _TRUE && rtw_ft_roam\(padapter\);$$/ { c = 1; t++; next } \
+	     p && c == 1 { c = /^\t\tpsta->ft_pairwise_key_installed = _FALSE;$$/ ? 2 : 0; next } \
+	     p && c == 2 { if (/^\t\tif \(!ft_key\)$$/) ok = 1; c = 0 } \
+	     p && /ft_key = / && !/^\tu8 ft_key = _FALSE;$$/ { t++ } \
+	     p && /!ft_key/ { u++ } \
+	     p && /^}/ { exit } \
+	     END { exit !(ok && t == 1 && u == 3) }' $(CORE)/rtw_mlme.c && \
+	 [ "$$(grep -c 'ft_pairwise_key_installed' $(CORE)/rtw_mlme.c)" = 2 ] || \
+		{ echo "wiring: the join does not take the fast transition key flag for the roam's own join only and use it up (CONFIG_RTW_80211R)"; exit 1; }
+	@[ "$$(cat $(sort $(wildcard $(CORE)/*.c) $(wildcard $(OSDEP)/*.c)) | grep -c 'ft_pairwise_key_installed = ')" = 4 ] && \
+	 [ "$$(grep -c '^					psta->ft_pairwise_key_installed = rtw_ft_roam(padapter) ? _TRUE : _FALSE;$$' $(OSDEP)/ioctl_cfg80211.c)" = 1 ] && \
+	 ! cat $(sort $(wildcard $(CORE)/*.c) $(wildcard $(OSDEP)/*.c)) | grep -q 'ft_pairwise_key_installed = _TRUE' && \
+	 awk '/^void rtw_sta_session_restart\(/ { p = 1 } p && /^\tpsta->ft_pairwise_key_installed = _FALSE;$$/ { ok = 1 } p && /^}/ { exit } END { exit !ok }' $(CORE)/rtw_sta_mgt.c || \
+		{ echo "wiring: the fast transition key flag is set by a key that did not arrive during a fast transition, or outlives the association (CONFIG_RTW_80211R)"; exit 1; }
+	@awk '/^unsigned int OnAction_sa_query\(/ { p = 1 } \
+	     p && /^\tif \(precv_frame->u\.hdr\.len < WLAN_HDR_A3_LEN \+ 4\)$$/ { c = 1; next } \
+	     p && c == 1 { c = /^\t\treturn _SUCCESS;$$/ ? 2 : 0; next } \
+	     p && /pframe\[/ { if (c != 2) bad = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !(c == 2 && !bad) }' $(CORE)/rtw_mlme_ext.c || \
+		{ echo "wiring: OnAction_sa_query() reads the action or the identifier of a frame it has not measured"; exit 1; }
+	@awk '/^static sint validate_mgmt_protect\(/ { p = 1 } \
+	     p && /^\tif \(!rtw_pmf_rx_checked\(SEC_IS_BIP_KEY_INSTALLED\(sec\) != _FALSE,$$/ { c = 1; next } \
+	     p && c == 1 { c = /^\t\t\tpsta && \(psta->flags & WLAN_STA_MFP\),$$/ ? 2 : 0; next } \
+	     p && c == 2 { c = /^\t\t\tpsta && psta->bpairwise_key_installed == _TRUE\)\)$$/ ? 3 : 0; next } \
+	     p && c == 3 { if (/^\t\treturn _SUCCESS;$$/) gate = 1; c = 0 } \
+	     p && /SEC_IS_BIP_KEY_INSTALLED\(sec\) == _FALSE/ { bad = 1 } \
+	     p && /^\t\t\tif \(!rtw_pmf_bip_verifiable\(SEC_IS_BIP_KEY_INSTALLED\(sec\) != _FALSE\)\)$$/ { v = 1; next } \
+	     p && v == 1 { v = /^\t\t\t\tgoto fail;$$/ ? 2 : 0 } \
+	     p && /igtk = sec->dot11wBIPKey\[sec->dot11wBIPKeyid\]\.skey;/ { if (v == 2) bip = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !(gate && bip && !bad) }' $< || \
+		{ echo "wiring: validate_mgmt_protect() does not go by rtw_pmf_rx_checked() and rtw_pmf_bip_verifiable()"; exit 1; }
+
+mutants:
+	sh ./mutants.sh
+
+clean:
+	rm -rf $(OUT) *.dSYM mutant.tmp

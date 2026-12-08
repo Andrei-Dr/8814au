@@ -16,6 +16,7 @@
 
 #include <drv_types.h>
 #include <rtw_tx_key.h>
+#include <rtw_proc_write.h>
 #include <rtw_mp.h>
 #include "../../hal/phydm/phydm_precomp.h"
 #ifdef RTW_HALMAC
@@ -1030,8 +1031,8 @@ static int wpa_set_encryption(struct net_device *dev, struct ieee_param *param, 
 							goto exit;
 						_rtw_memcpy(padapter->securitypriv.dot118021XGrpKey[param->u.crypt.idx].skey,  param->u.crypt.key,
 							(param->u.crypt.key_len > 16 ? 16 : param->u.crypt.key_len));
-						/* only TKIP group key need to install this */
-						if (param->u.crypt.key_len > 16) {
+						/* the MIC keys of a TKIP key: its length is checked to cover them, on entry */
+						if (strcmp(param->u.crypt.alg, "TKIP") == 0) {
 							_rtw_memcpy(padapter->securitypriv.dot118021XGrptxmickey[param->u.crypt.idx].skey, &(param->u.crypt.key[16]), 8);
 							_rtw_memcpy(padapter->securitypriv.dot118021XGrprxmickey[param->u.crypt.idx].skey, &(param->u.crypt.key[24]), 8);
 						}
@@ -1555,7 +1556,7 @@ static int rtw_wx_set_pmkid(struct net_device *dev,
 			    union iwreq_data *wrqu, char *extra)
 {
 	_adapter *padapter = (_adapter *)rtw_netdev_priv(dev);
-	u8          j, blInserted = _FALSE;
+	u8          j;
 	int         intReturn = _FALSE;
 	struct security_priv *psecuritypriv = &padapter->securitypriv;
 	struct iw_pmksa  *pPMK = (struct iw_pmksa *) extra;
@@ -1581,36 +1582,7 @@ static int rtw_wx_set_pmkid(struct net_device *dev,
 			return intReturn ;
 		else
 			intReturn = _TRUE;
-		blInserted = _FALSE;
-
-		/* overwrite PMKID */
-		for (j = 0 ; j < NUM_PMKID_CACHE; j++) {
-			if (_rtw_memcmp(psecuritypriv->PMKIDList[j].Bssid, strIssueBssid, ETH_ALEN) == _TRUE) {
-				/* BSSID is matched, the same AP => rewrite with new PMKID. */
-
-				RTW_INFO("[rtw_wx_set_pmkid] BSSID exists in the PMKList.\n");
-
-				_rtw_memcpy(psecuritypriv->PMKIDList[j].PMKID, pPMK->pmkid, IW_PMKID_LEN);
-				psecuritypriv->PMKIDList[j].bUsed = _TRUE;
-				psecuritypriv->PMKIDIndex = j + 1;
-				blInserted = _TRUE;
-				break;
-			}
-		}
-
-		if (!blInserted) {
-			/* Find a new entry */
-			RTW_INFO("[rtw_wx_set_pmkid] Use the new entry index = %d for this PMKID.\n",
-				 psecuritypriv->PMKIDIndex);
-
-			_rtw_memcpy(psecuritypriv->PMKIDList[psecuritypriv->PMKIDIndex].Bssid, strIssueBssid, ETH_ALEN);
-			_rtw_memcpy(psecuritypriv->PMKIDList[psecuritypriv->PMKIDIndex].PMKID, pPMK->pmkid, IW_PMKID_LEN);
-
-			psecuritypriv->PMKIDList[psecuritypriv->PMKIDIndex].bUsed = _TRUE;
-			psecuritypriv->PMKIDIndex++ ;
-			if (psecuritypriv->PMKIDIndex == 16)
-				psecuritypriv->PMKIDIndex = 0;
-		}
+		rtw_pmksa_store(psecuritypriv->PMKIDList, &psecuritypriv->PMKIDIndex, strIssueBssid, pPMK->pmkid);
 	} else if (pPMK->cmd == IW_PMKSA_REMOVE) {
 		RTW_INFO("[rtw_wx_set_pmkid] IW_PMKSA_REMOVE!\n");
 		intReturn = _TRUE;
@@ -3393,7 +3365,8 @@ static int rtw_wx_read32(struct net_device *dev,
 	if (0 == len)
 		return -EINVAL;
 
-	ptmp = (u8 *)rtw_malloc(len);
+	/* one zeroed byte behind the caller's: sscanf() needs a string */
+	ptmp = (u8 *)rtw_zmalloc(len + 1);
 	if (NULL == ptmp)
 		return -ENOMEM;
 
@@ -3442,8 +3415,35 @@ static int rtw_wx_read32(struct net_device *dev,
 	RTW_INFO("%s: addr=0x%08X data=%s\n", __func__, addr, extra);
 
 exit:
-	rtw_mfree(ptmp, len);
+	rtw_mfree(ptmp, len + 1);
 
+	return 0;
+}
+
+/*
+ * A "write", "p2p_set" or "tdls" command is a string in extra: the block of
+ * the size the private ioctl declares (RTW_WRITE_SET_SIZE for
+ * SIOCIWFIRSTPRIV + 0x0, RTW_P2P_SET_SIZE for + 0x10, RTW_TDLS_SET_SIZE for
+ * + 0x14), which the kernel fills from user space to its end whatever length
+ * the caller states, so nothing in it ends the string. The stated length
+ * does: it counts the terminator, and the string is ended at its last byte.
+ * A length of 0, or of more than the block, is no command.
+ *
+ * The p2p_set and tdls handlers ("name=argument") get the argument with the
+ * length less the name (and, three of the p2p_set ones, less the
+ * terminator), and those three write a terminator at that length. With the
+ * string ended inside the stated length, a name that matched leaves a length
+ * that is at least what is taken off, and that terminator is this one.
+ */
+#define RTW_WRITE_SET_SIZE	0x7FF
+#define RTW_P2P_SET_SIZE	1024
+#define RTW_TDLS_SET_SIZE	64
+
+static int rtw_priv_set_str(char *extra, u16 length, u16 size)
+{
+	if (length == 0 || length > size)
+		return -EINVAL;
+	extra[length - 1] = '\0';
 	return 0;
 }
 
@@ -3456,7 +3456,11 @@ static int rtw_wx_write32(struct net_device *dev,
 	u32 addr;
 	u32 data32;
 	u32 bytes;
+	int ret;
 
+	ret = rtw_priv_set_str(extra, wrqu->data.length, RTW_WRITE_SET_SIZE);
+	if (ret)
+		return ret;
 
 	bytes = 0;
 	addr = 0;
@@ -3826,7 +3830,8 @@ static int rtw_get_ap_info(struct net_device *dev,
 	_list	*plist, *phead;
 	unsigned char *pbuf;
 	u8 bssid[ETH_ALEN];
-	char data[32];
+	/* the 32 bytes taken from the caller and the terminator the print goes by */
+	char data[32 + 1] = "";
 	struct wlan_network *pnetwork = NULL;
 	_adapter *padapter = (_adapter *)rtw_netdev_priv(dev);
 	struct mlme_priv *pmlmepriv = &(padapter->mlmepriv);
@@ -4057,9 +4062,14 @@ static int rtw_p2p_set_go_nego_ssid(struct net_device *dev,
 	_adapter *padapter = (_adapter *)rtw_netdev_priv(dev);
 	struct wifidirect_info *pwdinfo = &(padapter->wdinfo);
 
-	RTW_INFO("[%s] ssid = %s, len = %zu\n", __FUNCTION__, extra, strlen(extra));
-	_rtw_memcpy(pwdinfo->nego_ssid, extra, strlen(extra));
-	pwdinfo->nego_ssidlen = strlen(extra);
+	size_t len = strlen(extra);
+
+	RTW_INFO("[%s] ssid = %s, len = %zu\n", __FUNCTION__, extra, len);
+	/* an SSID is at most the 32 bytes nego_ssid[] has */
+	if (len > sizeof(pwdinfo->nego_ssid))
+		return -EINVAL;
+	_rtw_memcpy(pwdinfo->nego_ssid, extra, len);
+	pwdinfo->nego_ssidlen = len;
 
 	return ret;
 
@@ -4728,7 +4738,10 @@ static int rtw_p2p_get_device_name(struct net_device *dev,
 			if (wpsie) {
 				rtw_get_wps_attr_content(wpsie, wpsie_len, WPS_ATTR_DEVICE_NAME, dev_name, &dev_len);
 				if (dev_len) {
-					sprintf(dev_name_str, "\n\nN=%s", dev_name);
+					/* dev_name[] holds the bytes of the attribute, as many as fit, and no terminator */
+					if (dev_len > sizeof(dev_name))
+						dev_len = sizeof(dev_name);
+					sprintf(dev_name_str, "\n\nN=%.*s", (int)dev_len, dev_name);
 					blnMatch = 1;
 				}
 			}
@@ -4979,7 +4992,8 @@ static int rtw_p2p_invite_req(struct net_device *dev,
 
 	RTW_INFO("[%s] data = %s\n", __FUNCTION__, extra);
 
-	if (wrqu->data.length <=  37) {
+	/* two addresses of 17 characters, a space behind each, and an SSID of at most the 32 bytes go_ssid[] has */
+	if (wrqu->data.length <=  37 || wrqu->data.length - 36 > sizeof(pinvite_req_info->go_ssid)) {
 		RTW_INFO("[%s] Wrong format!\n", __FUNCTION__);
 		return ret;
 	}
@@ -5676,6 +5690,10 @@ static int rtw_p2p_set(struct net_device *dev,
 #ifdef CONFIG_P2P
 	_adapter *padapter = (_adapter *)rtw_netdev_priv(dev);
 
+	ret = rtw_priv_set_str(extra, wrqu->data.length, RTW_P2P_SET_SIZE);
+	if (ret)
+		return ret;
+
 	RTW_INFO("[%s] extra = %s\n", __FUNCTION__, extra);
 
 	if (_rtw_memcmp(extra, "enable=", 7))
@@ -5700,7 +5718,7 @@ static int rtw_p2p_set(struct net_device *dev,
 		rtw_p2p_set_intent(dev, info, wrqu, &extra[7]);
 	} else if (_rtw_memcmp(extra, "ssid=", 5)) {
 		wrqu->data.length -= 5;
-		rtw_p2p_set_go_nego_ssid(dev, info, wrqu, &extra[5]);
+		ret = rtw_p2p_set_go_nego_ssid(dev, info, wrqu, &extra[5]);
 	} else if (_rtw_memcmp(extra, "got_wpsinfo=", 12)) {
 		wrqu->data.length -= 12;
 		rtw_p2p_got_wpsinfo(dev, info, wrqu, &extra[12]);
@@ -5763,36 +5781,48 @@ static int rtw_p2p_get(struct net_device *dev,
 	int ret = 0;
 #ifdef CONFIG_P2P
 	_adapter *padapter = (_adapter *)rtw_netdev_priv(dev);
+	/* the name of what to get; the longest one compared below has 13 characters */
+	char cmd[16] = "";
+	u32 len = wrqu->data.length;
+
+	/*
+	 * A "get" private ioctl: extra is the block for the reply, and the
+	 * name is still in user space, at the caller's pointer.
+	 */
+	if (len > sizeof(cmd) - 1)
+		len = sizeof(cmd) - 1;
+	if (copy_from_user(cmd, wrqu->data.pointer, len))
+		return -EFAULT;
 
 	if (padapter->bShowGetP2PState)
-		RTW_INFO("[%s] extra = %s\n", __FUNCTION__, (char *) wrqu->data.pointer);
+		RTW_INFO("[%s] extra = %s\n", __FUNCTION__, cmd);
 
-	if (_rtw_memcmp(wrqu->data.pointer, "status", 6))
+	if (_rtw_memcmp(cmd, "status", 6))
 		rtw_p2p_get_status(dev, info, wrqu, extra);
-	else if (_rtw_memcmp(wrqu->data.pointer, "role", 4))
+	else if (_rtw_memcmp(cmd, "role", 4))
 		rtw_p2p_get_role(dev, info, wrqu, extra);
-	else if (_rtw_memcmp(wrqu->data.pointer, "peer_ifa", 8))
+	else if (_rtw_memcmp(cmd, "peer_ifa", 8))
 		rtw_p2p_get_peer_ifaddr(dev, info, wrqu, extra);
-	else if (_rtw_memcmp(wrqu->data.pointer, "req_cm", 6))
+	else if (_rtw_memcmp(cmd, "req_cm", 6))
 		rtw_p2p_get_req_cm(dev, info, wrqu, extra);
-	else if (_rtw_memcmp(wrqu->data.pointer, "peer_deva", 9)) {
+	else if (_rtw_memcmp(cmd, "peer_deva", 9)) {
 		/*	Get the P2P device address when receiving the provision discovery request frame. */
 		rtw_p2p_get_peer_devaddr(dev, info, wrqu, extra);
-	} else if (_rtw_memcmp(wrqu->data.pointer, "group_id", 8))
+	} else if (_rtw_memcmp(cmd, "group_id", 8))
 		rtw_p2p_get_groupid(dev, info, wrqu, extra);
-	else if (_rtw_memcmp(wrqu->data.pointer, "inv_peer_deva", 13)) {
+	else if (_rtw_memcmp(cmd, "inv_peer_deva", 13)) {
 		/*	Get the P2P device address when receiving the P2P Invitation request frame. */
 		rtw_p2p_get_peer_devaddr_by_invitation(dev, info, wrqu, extra);
-	} else if (_rtw_memcmp(wrqu->data.pointer, "op_ch", 5))
+	} else if (_rtw_memcmp(cmd, "op_ch", 5))
 		rtw_p2p_get_op_ch(dev, info, wrqu, extra);
 
 #ifdef CONFIG_WFD
 	if (hal_chk_wl_func(padapter, WL_FUNC_MIRACAST)) {
-		if (_rtw_memcmp(wrqu->data.pointer, "peer_port", 9))
+		if (_rtw_memcmp(cmd, "peer_port", 9))
 			rtw_p2p_get_peer_wfd_port(dev, info, wrqu, extra);
-		else if (_rtw_memcmp(wrqu->data.pointer, "wfd_sa", 6))
+		else if (_rtw_memcmp(cmd, "wfd_sa", 6))
 			rtw_p2p_get_peer_wfd_session_available(dev, info, wrqu, extra);
-		else if (_rtw_memcmp(wrqu->data.pointer, "wfd_pc", 6))
+		else if (_rtw_memcmp(cmd, "wfd_pc", 6))
 			rtw_p2p_get_peer_wfd_preferred_connection(dev, info, wrqu, extra);
 	}
 #endif /* CONFIG_WFD */
@@ -5812,18 +5842,19 @@ static int rtw_p2p_get2(struct net_device *dev,
 
 #ifdef CONFIG_P2P
 
-	int length = wrqu->data.length;
-	char *buffer = (u8 *)rtw_malloc(length);
+	/*
+	 * The command, "name=xx:xx:xx:xx:xx:xx": 64 bytes is what the private
+	 * ioctl declares for it. The array is zeroed, so that the names
+	 * compared below (10 characters at most) and the 17 characters of
+	 * the address the handlers read behind the name lie inside it
+	 * however short the caller's string is.
+	 */
+	char buffer[64] = "";
 
-	if (buffer == NULL) {
-		ret = -ENOMEM;
-		goto bad;
-	}
-
-	if (copy_from_user(buffer, wrqu->data.pointer, wrqu->data.length)) {
-		ret = -EFAULT;
-		goto bad;
-	}
+	if (wrqu->data.length >= sizeof(buffer))
+		return -E2BIG;
+	if (!rtw_proc_write_str(buffer, wrqu->data.pointer, wrqu->data.length))
+		return -EFAULT;
 
 	RTW_INFO("[%s] buffer = %s\n", __FUNCTION__, buffer);
 
@@ -5841,10 +5872,6 @@ static int rtw_p2p_get2(struct net_device *dev,
 		snprintf(extra, sizeof("Command not found."), "Command not found.");
 		wrqu->data.length = strlen(extra);
 	}
-
-bad:
-	if (buffer)
-		rtw_mfree(buffer, length);
 
 #endif /* CONFIG_P2P */
 
@@ -8571,6 +8598,34 @@ _clear_path:
 #endif
 #ifdef CONFIG_RTW_LEGACY_IOCTL
 
+/*
+ * rtw_mp_efuse_get() and rtw_mp_efuse_set() are called for "get" private
+ * ioctls. The kernel hands such a handler no input and does not look at the
+ * length the caller states, so the two read their command string from user
+ * space themselves, into extra, the block for the reply. That block is as
+ * large as the reply size rtw_private_args declares for the ioctls they are
+ * called through, SIOCIWFIRSTPRIV + 0x0F and + 0x1B: IW_PRIV_TYPE_CHAR |
+ * IW_PRIV_SIZE_MASK, so IW_PRIV_SIZE_MASK bytes (the driver's own dispatcher,
+ * _rtw_ioctl_wext_private(), hands a larger one). A string that does not fit
+ * there with its terminator is refused.
+ */
+#define RTW_EFUSE_EXTRA_SIZE	IW_PRIV_SIZE_MASK
+
+/*
+ * How many bytes a reply that prints each of them in n characters can show:
+ * the reply is written into the same block, with a terminator.
+ */
+#define RTW_EFUSE_REPLY_BYTES(n)	((RTW_EFUSE_EXTRA_SIZE - 1) / (n))
+
+static int rtw_efuse_cmd_from_user(char *extra, const struct iw_point *wrqu)
+{
+	if (wrqu->length >= RTW_EFUSE_EXTRA_SIZE)
+		return -E2BIG;
+	if (!_rtw_proc_write_str(extra, RTW_EFUSE_EXTRA_SIZE, wrqu->pointer, wrqu->length))
+		return -EFAULT;
+	return 0;
+}
+
 static int rtw_mp_efuse_get(struct net_device *dev,
 			    struct iw_request_info *info,
 			    union iwreq_data *wdata, char *extra)
@@ -8601,7 +8656,10 @@ static int rtw_mp_efuse_get(struct net_device *dev,
 	pwrctrlpriv = adapter_to_pwrctl(padapter);
 	pEfuseHal = &pHalData->EfuseHal;
 
-	err = 0;
+	err = rtw_efuse_cmd_from_user(extra, wrqu);
+	if (err)
+		return err;
+
 	data = rtw_zmalloc(EFUSE_BT_MAX_MAP_LEN);
 	if (data == NULL) {
 		err = -ENOMEM;
@@ -8612,13 +8670,6 @@ static int rtw_mp_efuse_get(struct net_device *dev,
 		err = -ENOMEM;
 		goto exit;
 	}
-
-	if (copy_from_user(extra, wrqu->pointer, wrqu->length)) {
-		err = -EFAULT;
-		goto exit;
-	}
-
-	*(extra + wrqu->length) = '\0';
 
 #ifdef CONFIG_LPS
 	lps_mode = pwrctrlpriv->power_mgnt;/* keep org value */
@@ -8757,6 +8808,11 @@ static int rtw_mp_efuse_get(struct net_device *dev,
 		if ((addr + cnts) > max_available_len) {
 			RTW_INFO("%s: addr(0x%X)+cnts(%d) parameter error!\n", __FUNCTION__, addr, cnts);
 			err = -EINVAL;
+			goto exit;
+		}
+		/* "0xNN " for each byte */
+		if (cnts > RTW_EFUSE_REPLY_BYTES(5)) {
+			err = -E2BIG;
 			goto exit;
 		}
 
@@ -9075,6 +9131,11 @@ static int rtw_mp_efuse_get(struct net_device *dev,
 			goto exit;
 		}
 #endif
+		/* " 0xNN " for each byte, read into data */
+		if (cnts > RTW_EFUSE_REPLY_BYTES(6) || addr + cnts > EFUSE_BT_MAX_MAP_LEN) {
+			err = -E2BIG;
+			goto exit;
+		}
 		if (rtw_BT_efuse_map_read(padapter, addr, cnts, data) == _FAIL) {
 			RTW_INFO("%s: rtw_BT_efuse_map_read error!!\n", __FUNCTION__);
 			err = -EFAULT;
@@ -9182,6 +9243,12 @@ static int rtw_mp_efuse_get(struct net_device *dev,
 		}
 		RTW_INFO("%s: cnts=%d\n", __FUNCTION__, cnts);
 
+		/* "0xNN " for each byte, all of them inside the map */
+		if (cnts > RTW_EFUSE_REPLY_BYTES(5) || addr + cnts > sizeof(pEfuseHal->fakeEfuseModifiedMap)) {
+			err = -EINVAL;
+			goto exit;
+		}
+
 		/*		RTW_INFO("%s: data={", __FUNCTION__); */
 		*extra = 0;
 		pextra = extra;
@@ -9206,6 +9273,12 @@ static int rtw_mp_efuse_get(struct net_device *dev,
 			goto exit;
 		}
 		RTW_INFO("%s: cnts=%d\n", __FUNCTION__, cnts);
+
+		/* "0xNN " for each byte, all of them inside the map */
+		if (cnts > RTW_EFUSE_REPLY_BYTES(5) || addr + cnts > sizeof(pEfuseHal->fakeBTEfuseModifiedMap)) {
+			err = -EINVAL;
+			goto exit;
+		}
 
 		/*		RTW_INFO("%s: data={", __FUNCTION__); */
 		*extra = 0;
@@ -9303,12 +9376,9 @@ static int rtw_mp_efuse_set(struct net_device *dev,
 	pHalFunc = &padapter->hal_func;
 	pmp_priv = &padapter->mppriv;
 
-	err = 0;
-
-	if (copy_from_user(extra, wrqu->pointer, wrqu->length))
-		return -EFAULT;
-
-	*(extra + wrqu->length) = '\0';
+	err = rtw_efuse_cmd_from_user(extra, wrqu);
+	if (err)
+		return err;
 
 	EFUSE_GetEfuseDefinition(padapter, EFUSE_WIFI, TYPE_EFUSE_MAP_LEN , (void *)&wifimaplen, _FALSE);
 
@@ -9741,6 +9811,12 @@ static int rtw_mp_efuse_set(struct net_device *dev,
 		RTW_INFO("%s: cnts=%d\n", __FUNCTION__, cnts);
 		RTW_INFO("%s: BT tmp data=%s\n", __FUNCTION__, tmp[2]);
 
+		/* the bytes go into the map from addr on: all of them inside it */
+		if (addr + cnts > sizeof(pEfuseHal->fakeBTEfuseModifiedMap)) {
+			err = -EINVAL;
+			goto exit;
+		}
+
 		for (jj = 0, kk = 0; jj < cnts; jj++, kk += 2)
 			pEfuseHal->fakeBTEfuseModifiedMap[addr + jj] = key_2char2num(tmp[2][kk], tmp[2][kk + 1]);
 	} else if (strcmp(tmp[0], "btdumpfake") == 0) {
@@ -9931,6 +10007,12 @@ static int rtw_mp_efuse_set(struct net_device *dev,
 		RTW_INFO("%s: addr=0x%X\n", __FUNCTION__, addr);
 		RTW_INFO("%s: cnts=%d\n", __FUNCTION__, cnts);
 		RTW_INFO("%s: map tmp data=%s\n", __FUNCTION__, tmp[2]);
+
+		/* the bytes go into the map from addr on: all of them inside it */
+		if (addr + cnts > sizeof(pEfuseHal->fakeEfuseModifiedMap)) {
+			err = -EINVAL;
+			goto exit;
+		}
 
 		for (jj = 0, kk = 0; jj < cnts; jj++, kk += 2)
 			pEfuseHal->fakeEfuseModifiedMap[addr + jj] = key_2char2num(tmp[2][kk], tmp[2][kk + 1]);
@@ -10954,7 +11036,7 @@ static int rtw_tdls_dump_ch(struct net_device *dev,
 
 	RTW_INFO("[%s] dump_stack:%s\n", __FUNCTION__, extra);
 
-	extra[wrqu->data.length] = 0x00;
+	/* extra is a string: rtw_tdls() ended it inside the stated length */
 	ptdlsinfo->chsw_info.dump_stack = rtw_atoi(extra);
 
 	return ret;
@@ -10978,7 +11060,7 @@ static int rtw_tdls_off_ch_num(struct net_device *dev,
 
 	RTW_INFO("[%s] off_ch_num:%s\n", __FUNCTION__, extra);
 
-	extra[wrqu->data.length] = 0x00;
+	/* extra is a string: rtw_tdls() ended it inside the stated length */
 	ptdlsinfo->chsw_info.off_ch_num = rtw_atoi(extra);
 
 	return ret;
@@ -11002,7 +11084,7 @@ static int rtw_tdls_ch_offset(struct net_device *dev,
 
 	RTW_INFO("[%s] ch_offset:%s\n", __FUNCTION__, extra);
 
-	extra[wrqu->data.length] = 0x00;
+	/* extra is a string: rtw_tdls() ended it inside the stated length */
 	switch (rtw_atoi(extra)) {
 	case SCA:
 		ptdlsinfo->chsw_info.ch_offset = HAL_PRIME_CHNL_OFFSET_LOWER;
@@ -11274,13 +11356,13 @@ static int rtw_tdls_getsta(struct net_device *dev,
 	u8 i, j;
 	_adapter *padapter = (_adapter *)rtw_netdev_priv(dev);
 	u8 addr[ETH_ALEN] = {0};
-	char charmac[17];
+	/* the 17 characters of an address and the terminator the prints go by */
+	char charmac[17 + 1] = "";
 	struct sta_info *ptdls_sta = NULL;
 
-	RTW_INFO("[%s] %s %d\n", __FUNCTION__,
-		 (char *)wrqu->data.pointer, wrqu->data.length - 1);
+	RTW_INFO("[%s] %d\n", __FUNCTION__, wrqu->data.length - 1);
 
-	if (copy_from_user(charmac, wrqu->data.pointer + 9, 17)) {
+	if (copy_from_user(charmac, wrqu->data.pointer + 9, sizeof(charmac) - 1)) {
 		ret = -EFAULT;
 		goto exit;
 	}
@@ -11385,6 +11467,10 @@ static int rtw_tdls(struct net_device *dev,
 
 	_adapter *padapter = (_adapter *)rtw_netdev_priv(dev);
 
+	ret = rtw_priv_set_str(extra, wrqu->data.length, RTW_TDLS_SET_SIZE);
+	if (ret)
+		return ret;
+
 	RTW_INFO("[%s] extra = %s\n", __FUNCTION__, extra);
 
 	if (hal_chk_wl_func(padapter, WL_FUNC_TDLS) == _FALSE) {
@@ -11472,21 +11558,33 @@ static int rtw_tdls_get(struct net_device *dev,
 	int ret = 0;
 
 #ifdef CONFIG_TDLS
+	/* the name of what to get; the longest one compared below has 9 characters */
+	char cmd[16] = "";
+	u32 len = wrqu->data.length;
 
-	RTW_INFO("[%s] extra = %s\n", __FUNCTION__, (char *) wrqu->data.pointer);
+	/*
+	 * A "get" private ioctl: extra is the block for the reply, and the
+	 * name is still in user space, at the caller's pointer.
+	 */
+	if (len > sizeof(cmd) - 1)
+		len = sizeof(cmd) - 1;
+	if (copy_from_user(cmd, wrqu->data.pointer, len))
+		return -EFAULT;
 
-	if (_rtw_memcmp(wrqu->data.pointer, "ip", 2))
+	RTW_INFO("[%s] extra = %s\n", __FUNCTION__, cmd);
+
+	if (_rtw_memcmp(cmd, "ip", 2))
 		rtw_tdls_getip(dev, info, wrqu, extra);
-	else if (_rtw_memcmp(wrqu->data.pointer, "port", 4))
+	else if (_rtw_memcmp(cmd, "port", 4))
 		rtw_tdls_getport(dev, info, wrqu, extra);
 	/* WFDTDLS, for sigma test */
-	else if (_rtw_memcmp(wrqu->data.pointer, "dis", 3))
+	else if (_rtw_memcmp(cmd, "dis", 3))
 		rtw_tdls_dis_result(dev, info, wrqu, extra);
-	else if (_rtw_memcmp(wrqu->data.pointer, "status", 6))
+	else if (_rtw_memcmp(cmd, "status", 6))
 		rtw_wfd_tdls_status(dev, info, wrqu, extra);
-	else if (_rtw_memcmp(wrqu->data.pointer, "tdls_sta=", 9))
+	else if (_rtw_memcmp(cmd, "tdls_sta=", 9))
 		rtw_tdls_getsta(dev, info, wrqu, extra);
-	else if (_rtw_memcmp(wrqu->data.pointer, "best_ch", 7))
+	else if (_rtw_memcmp(cmd, "best_ch", 7))
 		rtw_tdls_get_best_ch(dev, info, wrqu, extra);
 #endif /* CONFIG_TDLS */
 
@@ -12444,7 +12542,8 @@ static const struct iw_priv_args rtw_mp_private_args[] = {
 #endif /* CONFIG_MP_INCLUDED */
 };
 
-static iw_handler rtw_private_handler[] = {
+/* The handlers of the private ioctls. They are called by rtw_private_call() only. */
+static iw_handler rtw_private_impl[] = {
 	rtw_wx_write32,					/* 0x00 */
 	rtw_wx_read32,					/* 0x01 */
 	NULL,					/* 0x02 */
@@ -12501,6 +12600,58 @@ static iw_handler rtw_private_handler[] = {
 	NULL,							/* 0x1C is reserved for hostapd */
 	rtw_test,						/* 0x1D */
 };
+
+static int rtw_private_gate(struct net_device *dev, struct iw_request_info *info,
+			    union iwreq_data *wrqu, char *extra);
+
+/*
+ * The table the kernel calls through. A number that has no handler stays
+ * empty here as well: the kernel answers it by itself, and 0x1C is hostapd's.
+ */
+static iw_handler rtw_private_handler[] = {
+	[0x00 ... 0x01] = rtw_private_gate,
+	[0x03 ... 0x11] = rtw_private_gate,
+	[0x13 ... 0x17] = rtw_private_gate,
+	[0x19 ... 0x1B] = rtw_private_gate,
+	[0x1D] = rtw_private_gate,
+};
+
+/*
+ * Every private ioctl asks for CAP_NET_ADMIN, in this one place.
+ *
+ * The kernel asks for it on the even numbers only, and the handlers with odd
+ * numbers do not just read: they write MAC, baseband and RF registers, send
+ * commands to the firmware, store the process that is signaled at resume
+ * and, in an MP build, run every MP command. The driver's own dispatch of a
+ * command given by name (rtw_ioctl() with SIOCDEVPRIVATE) reaches every
+ * number and is checked by nobody. Both ways in end here: the table the
+ * kernel calls through holds rtw_private_gate() for each number that has a
+ * handler, and _rtw_ioctl_wext_private() calls this function. A number with
+ * no handler is refused; a name can map to one.
+ */
+static int rtw_private_call(struct net_device *dev, struct iw_request_info *info,
+			    unsigned int cmd, union iwreq_data *wrqu, char *extra)
+{
+	iw_handler handler;
+
+	BUILD_BUG_ON(ARRAY_SIZE(rtw_private_handler) != ARRAY_SIZE(rtw_private_impl));
+
+	if (cmd < SIOCIWFIRSTPRIV || cmd - SIOCIWFIRSTPRIV >= ARRAY_SIZE(rtw_private_impl))
+		return -EOPNOTSUPP;
+	handler = rtw_private_impl[cmd - SIOCIWFIRSTPRIV];
+	if (handler == NULL)
+		return -EOPNOTSUPP;
+	if (!capable(CAP_NET_ADMIN))
+		return -EPERM;
+
+	return handler(dev, info, wrqu, extra);
+}
+
+static int rtw_private_gate(struct net_device *dev, struct iw_request_info *info,
+			    union iwreq_data *wrqu, char *extra)
+{
+	return rtw_private_call(dev, info, info->cmd, wrqu, extra);
+}
 
 #if WIRELESS_EXT >= 17
 static struct iw_statistics *rtw_get_wireless_stats(struct net_device *dev)
@@ -12620,15 +12771,12 @@ static int _rtw_ioctl_wext_private(struct net_device *dev, union iwreq_data *wrq
 	u32 extra_size = 0;
 
 	s32 k;
-	const iw_handler *priv;		/* Private ioctl */
 	const struct iw_priv_args *priv_args;	/* Private ioctl description */
 	const struct iw_priv_args *mp_priv_args;	/*MP Private ioctl description */
 	const struct iw_priv_args *sel_priv_args;	/*Selected Private ioctl description */
-	u32 num_priv;				/* Number of ioctl */
 	u32 num_priv_args;			/* Number of descriptions */
 	u32 num_mp_priv_args;			/*Number of MP descriptions */
 	u32 num_sel_priv_args;			/*Number of Selected descriptions */
-	iw_handler handler;
 	int temp;
 	int subcmd = 0;				/* sub-ioctl index */
 	int offset = 0;				/* Space for sub-ioctl index */
@@ -12666,10 +12814,8 @@ static int _rtw_ioctl_wext_private(struct net_device *dev, union iwreq_data *wrq
 	len -= cmdlen;
 	RTW_DBG("%s: parameters=%s\n", __func__, ptr);
 
-	priv = rtw_private_handler;
 	priv_args = rtw_private_args;
 	mp_priv_args = rtw_mp_private_args;
-	num_priv = sizeof(rtw_private_handler) / sizeof(iw_handler);
 	num_priv_args = sizeof(rtw_private_args) / sizeof(struct iw_priv_args);
 	num_mp_priv_args = sizeof(rtw_mp_private_args) / sizeof(struct iw_priv_args);
 
@@ -12867,8 +13013,7 @@ static int _rtw_ioctl_wext_private(struct net_device *dev, union iwreq_data *wrq
 	} else
 		extra = buffer;
 
-	handler = priv[priv_args[k].cmd - SIOCIWFIRSTPRIV];
-	err = handler(dev, NULL, &wdata, extra);
+	err = rtw_private_call(dev, NULL, priv_args[k].cmd, &wdata, extra);
 
 	/* If we have to get some data */
 	if ((priv_args[k].get_args & IW_PRIV_TYPE_MASK) &&
@@ -13013,6 +13158,16 @@ int rtw_ioctl(struct net_device *dev, struct ifreq *rq, int cmd)
 {
 	struct iwreq *wrq = (struct iwreq *)rq;
 	int ret = 0;
+
+	/*
+	 * Nothing here is for a caller without CAP_NET_ADMIN. The kernel
+	 * asks for no capability on SIOCDEVPRIVATE and SIOCDEVPRIVATE + 1:
+	 * where it still hands them to this function, the check is this one.
+	 * The other numbers are even-numbered wireless ioctls, which the
+	 * kernel has checked by the same rule.
+	 */
+	if (!capable(CAP_NET_ADMIN))
+		return -EPERM;
 
 	switch (cmd) {
 	case RTL_IOCTL_WPA_SUPPLICANT:

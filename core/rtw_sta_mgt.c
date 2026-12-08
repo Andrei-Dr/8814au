@@ -683,6 +683,10 @@ void rtw_sta_session_restart(_adapter *padapter, struct sta_info *psta)
 		rtw_rx_reorder_end_drop(padapter, &psta->recvreorder_ctrl[tid]);
 	rtw_rx_defrag_flush(padapter, psta);
 	psta->cmn.ra_info.curr_tx_rate_valid = 0;
+#ifdef CONFIG_RTW_80211R
+	/* nor is a key of the association that is over a fast transition's for the next */
+	psta->ft_pairwise_key_installed = _FALSE;
+#endif
 }
 
 /*

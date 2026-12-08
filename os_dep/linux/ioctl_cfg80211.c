@@ -1964,7 +1964,8 @@ static int rtw_cfg80211_set_encryption(struct net_device *dev, struct ieee_param
 					rtw_rx_key_install(padapter, &psta->rx_key, strcmp(param->u.crypt.alg, "none") == 0 ? _NO_PRIVACY_ : psta->dot118021XPrivacy, RTW_GET_LE64(param->u.crypt.seq), _TRUE);
 					psta->bpairwise_key_installed = _TRUE;
 					#ifdef CONFIG_RTW_80211R
-					psta->ft_pairwise_key_installed = _TRUE;
+					/* the key of a fast transition is one that arrives while the roam is under way */
+					psta->ft_pairwise_key_installed = rtw_ft_roam(padapter) ? _TRUE : _FALSE;
 					#endif
 					rtw_setstakey_cmd(padapter, psta, UNICAST_KEY, _TRUE);
 
@@ -1979,8 +1980,11 @@ static int rtw_cfg80211_set_encryption(struct net_device *dev, struct ieee_param
 							goto exit;
 						_rtw_memcpy(padapter->securitypriv.dot118021XGrpKey[param->u.crypt.idx].skey,  param->u.crypt.key,
 							(param->u.crypt.key_len > 16 ? 16 : param->u.crypt.key_len));
-						_rtw_memcpy(padapter->securitypriv.dot118021XGrptxmickey[param->u.crypt.idx].skey, &(param->u.crypt.key[16]), 8);
-						_rtw_memcpy(padapter->securitypriv.dot118021XGrprxmickey[param->u.crypt.idx].skey, &(param->u.crypt.key[24]), 8);
+						/* the MIC keys of a TKIP key, which nl80211 hands over 32 bytes long */
+						if (strcmp(param->u.crypt.alg, "TKIP") == 0) {
+							_rtw_memcpy(padapter->securitypriv.dot118021XGrptxmickey[param->u.crypt.idx].skey, &(param->u.crypt.key[16]), 8);
+							_rtw_memcpy(padapter->securitypriv.dot118021XGrprxmickey[param->u.crypt.idx].skey, &(param->u.crypt.key[24]), 8);
+						}
 						padapter->securitypriv.binstallGrpkey = _TRUE;
 						if (param->u.crypt.idx < 4)
 							rtw_rx_key_install(padapter, &padapter->securitypriv.grp_rx_key[param->u.crypt.idx]
@@ -4175,6 +4179,9 @@ static int rtw_cfg80211_set_wpa_ie(_adapter *padapter, u8 *pie, size_t ielen)
 		goto exit;
 	}
 
+	/* either element is kept whole, whatever its length byte states */
+	BUILD_BUG_ON(sizeof(padapter->securitypriv.supplicant_ie) < 2 + 255);
+
 	pwpa = rtw_get_wpa_ie(buf, &wpa_ielen, ielen);
 	if (pwpa && wpa_ielen > 0) {
 		if (rtw_parse_wpa_ie(pwpa, wpa_ielen + 2, &group_cipher, &pairwise_cipher, NULL) == _SUCCESS) {
@@ -4982,49 +4989,27 @@ static void _rtw_set_pmksa(struct net_device *ndev,
 {
 	_adapter *padapter = (_adapter *)rtw_netdev_priv(ndev);
 	struct security_priv *psecuritypriv = &padapter->securitypriv;
-	u8 index, blInserted = _FALSE;
 
-	/* overwrite PMKID */
-	for (index = 0 ; index < NUM_PMKID_CACHE; index++) {
-		if (_rtw_memcmp(psecuritypriv->PMKIDList[index].Bssid, bssid, ETH_ALEN) == _TRUE) {
-			/* BSSID is matched, the same AP => rewrite with new PMKID. */
-			RTW_INFO("BSSID("MAC_FMT") exists in the PMKList.\n", MAC_ARG(bssid));
-
-			_rtw_memcpy(psecuritypriv->PMKIDList[index].PMKID, pmkid, WLAN_PMKID_LEN);
-			psecuritypriv->PMKIDList[index].bUsed = _TRUE;
-			psecuritypriv->PMKIDIndex = index + 1;
-			blInserted = _TRUE;
-			break;
-		}
-	}
-
-	if (!blInserted) {
-		/* Find a new entry */
-		RTW_INFO("Use the new entry index = %d for this PMKID.\n",
-			psecuritypriv->PMKIDIndex);
-
-		_rtw_memcpy(psecuritypriv->PMKIDList[psecuritypriv->PMKIDIndex].Bssid, bssid, ETH_ALEN);
-		_rtw_memcpy(psecuritypriv->PMKIDList[psecuritypriv->PMKIDIndex].PMKID, pmkid, WLAN_PMKID_LEN);
-
-		psecuritypriv->PMKIDList[psecuritypriv->PMKIDIndex].bUsed = _TRUE;
-		psecuritypriv->PMKIDIndex++ ;
-		if (psecuritypriv->PMKIDIndex == 16)
-			psecuritypriv->PMKIDIndex = 0;
-	}
+	rtw_pmksa_store(psecuritypriv->PMKIDList, &psecuritypriv->PMKIDIndex, bssid, pmkid);
 }
 
 /*
  * The association of an SAE join, on the command thread, where the join's
  * end on a timeout runs too (rtw_mlmeext_end_timed_out_join()): it starts
- * only if the join is still in the authentication stage there.
+ * only if the join is still in the authentication stage there, and is still
+ * the join to the BSS the status was reported for: a join to another BSS
+ * that was queued ahead of this command is in its own authentication stage
+ * by now.
  */
 static void rtw_cfg80211_sae_start_assoc(void *ctx)
 {
 	_adapter *padapter = (_adapter *)ctx;
+	struct mlme_ext_info *pmlmeinfo = &padapter->mlmeextpriv.mlmext_info;
 
 	if (!rtw_sec_chk_auth_type(padapter, NL80211_AUTHTYPE_SAE)
 		|| !check_fwstate(&padapter->mlmepriv, WIFI_UNDER_LINKING)
-		|| !(padapter->mlmeextpriv.mlmext_info.state & WIFI_FW_AUTH_STATE)) {
+		|| !(pmlmeinfo->state & WIFI_FW_AUTH_STATE)
+		|| !rtw_sae_status_for_request(padapter->securitypriv.extauth_bssid, get_my_bssid(&pmlmeinfo->network))) {
 		RTW_INFO(FUNC_ADPT_FMT" SAE join no longer authenticating, no assoc\n", FUNC_ADPT_ARG(padapter));
 		return;
 	}
@@ -5034,36 +5019,81 @@ static void rtw_cfg80211_sae_start_assoc(void *ctx)
 }
 
 /*
- * After a successful SAE external authentication the join stays in the
- * authentication stage until user space has both reported the success and
- * set the PMKSA it derived, and associates on the second of the two, in
- * either order: queued to the command thread (rtw_cfg80211_sae_start_assoc()).
- * pmksa_set: called for the PMKSA just set; otherwise for the status, and a
- * PMKSA for the BSS joined must be cached already (the join only
- * authenticates with SAE when none was). The PMKSA's BSSID is not compared
- * on the first path: wpa_supplicant 2.9 names the BSS it asked for, which
- * is not the one a roam of the driver's own authenticates with. Outside the
- * authentication stage a PMKSA is only kept, and the status is used once.
+ * An SAE join stays in the authentication stage while user space runs the
+ * external authentication, and associates once user space reports it a
+ * success (rtw_sae_assoc_due()), as nl80211 defines the hand-over: queued
+ * to the command thread (rtw_cfg80211_sae_start_assoc()). The PMKSA user
+ * space derived is not waited for: it is set after the status or never,
+ * and it is only kept, for the next join to this BSS. The status is used
+ * once. Called for the status, and for a PMKSA set while a success is
+ * still unused, which is the case only if the association could not be
+ * queued for the status.
  */
-static void rtw_cfg80211_sae_assoc_when_done(_adapter *padapter, bool pmksa_set)
+static void rtw_cfg80211_sae_assoc_when_done(_adapter *padapter)
 {
 	struct security_priv *psecuritypriv = &padapter->securitypriv;
 	struct mlme_ext_info *pmlmeinfo = &padapter->mlmeextpriv.mlmext_info;
 
-	if (!rtw_sec_chk_auth_type(padapter, NL80211_AUTHTYPE_SAE)
-		|| psecuritypriv->extauth_status != WLAN_STATUS_SUCCESS
-		|| !check_fwstate(&padapter->mlmepriv, WIFI_UNDER_LINKING)
-		|| !(pmlmeinfo->state & WIFI_FW_AUTH_STATE))
-		return;
-	if (!pmksa_set && rtw_cached_pmkid(padapter, get_my_bssid(&pmlmeinfo->network)) == -1)
+	if (!rtw_sae_assoc_due(rtw_sec_chk_auth_type(padapter, NL80211_AUTHTYPE_SAE),
+			psecuritypriv->extauth_status,
+			check_fwstate(&padapter->mlmepriv, WIFI_UNDER_LINKING),
+			(pmlmeinfo->state & WIFI_FW_AUTH_STATE) != 0))
 		return;
 
 	psecuritypriv->extauth_status = WLAN_STATUS_UNSPECIFIED_FAILURE;
 	if (rtw_run_in_thread_cmd(padapter, rtw_cfg80211_sae_start_assoc, padapter) != _SUCCESS) {
-		/* left for the other of the two, or for the join timeout */
+		/* left for a PMKSA set after it, or for the join timeout */
 		psecuritypriv->extauth_status = WLAN_STATUS_SUCCESS;
 		RTW_WARN(FUNC_ADPT_FMT" could not queue the SAE association\n", FUNC_ADPT_ARG(padapter));
 	}
+}
+
+/*
+ * The end of an SAE join whose external authentication user space reported
+ * failed, on the command thread, as its association is
+ * (rtw_cfg80211_sae_start_assoc()): the join ends with the reported status
+ * as its result, as one whose authentication the AP refused does, if it is
+ * still in the authentication stage and still the join to the BSS the
+ * status was reported for. If the result cannot be queued the stage stays,
+ * for the join timer to end (rtw_mlmeext_end_timed_out_join()).
+ */
+static void rtw_cfg80211_sae_end_join(void *ctx)
+{
+	_adapter *padapter = (_adapter *)ctx;
+	struct security_priv *psecuritypriv = &padapter->securitypriv;
+	struct mlme_ext_info *pmlmeinfo = &padapter->mlmeextpriv.mlmext_info;
+	u16 status = psecuritypriv->extauth_status;
+
+	if (!rtw_sae_join_failed(rtw_sec_chk_auth_type(padapter, NL80211_AUTHTYPE_SAE),
+			status,
+			check_fwstate(&padapter->mlmepriv, WIFI_UNDER_LINKING),
+			(pmlmeinfo->state & WIFI_FW_AUTH_STATE) != 0)
+		|| !rtw_sae_status_for_request(psecuritypriv->extauth_bssid, get_my_bssid(&pmlmeinfo->network)))
+		return;
+
+	RTW_PRINT("SAE: auth failed, status %u: end the join\n", status);
+	if (report_join_res(padapter, -1, status) != _FAIL)
+		pmlmeinfo->state = WIFI_FW_NULL_STATE;
+}
+
+/*
+ * A status that is no success ends the join (rtw_sae_join_failed()): queued
+ * to the command thread, where the stage is looked at again. status is the
+ * one user space reported just now: the stored one also reads as a failure
+ * once a success has been used.
+ */
+static void rtw_cfg80211_sae_fail_when_done(_adapter *padapter, u16 status)
+{
+	struct mlme_ext_info *pmlmeinfo = &padapter->mlmeextpriv.mlmext_info;
+
+	if (!rtw_sae_join_failed(rtw_sec_chk_auth_type(padapter, NL80211_AUTHTYPE_SAE),
+			status,
+			check_fwstate(&padapter->mlmepriv, WIFI_UNDER_LINKING),
+			(pmlmeinfo->state & WIFI_FW_AUTH_STATE) != 0))
+		return;
+
+	if (rtw_run_in_thread_cmd(padapter, rtw_cfg80211_sae_end_join, padapter) != _SUCCESS)
+		RTW_WARN(FUNC_ADPT_FMT" could not queue the end of the SAE join\n", FUNC_ADPT_ARG(padapter));
 }
 
 static int cfg80211_rtw_set_pmksa(struct wiphy *wiphy,
@@ -5093,7 +5123,7 @@ static int cfg80211_rtw_set_pmksa(struct wiphy *wiphy,
 
 	_rtw_set_pmksa(ndev, (u8 *)pmksa->bssid, (u8 *)pmksa->pmkid);
 
-	rtw_cfg80211_sae_assoc_when_done(padapter, _TRUE);
+	rtw_cfg80211_sae_assoc_when_done(padapter);
 
 	return 0;
 }
@@ -10891,8 +10921,8 @@ void rtw_cfg80211_external_auth_status(struct wiphy *wiphy, struct net_device *d
 	RTW_INFO("SAE: action: %u, status: %u\n", params->action, params->status);
 	if (params->status == WLAN_STATUS_SUCCESS) {
 		RTW_INFO("bssid: "MAC_FMT"\n", MAC_ARG(params->bssid));
-		RTW_INFO("SSID: [%s]\n",
-			((params->ssid.ssid_len == 0) ? "" : (char *)params->ssid.ssid));
+		/* by its length: an SSID that fills the field has no terminator */
+		RTW_INFO("SSID: [%.*s]\n", (int)params->ssid.ssid_len, (char *)params->ssid.ssid);
 		RTW_INFO("suite: 0x%08x\n", params->key_mgmt_suite);
 	}
 
@@ -10943,8 +10973,34 @@ void rtw_cfg80211_external_auth_status(struct wiphy *wiphy, struct net_device *d
 		}
 	} else {
 		/* STA mode */
-		psecuritypriv->extauth_status = params->status;
-		rtw_cfg80211_sae_assoc_when_done(padapter, _FALSE);
+		struct mlme_ext_info *pmlmeinfo = &padapter->mlmeextpriv.mlmext_info;
+		_irqL irqL;
+		int for_request;
+
+		/*
+		 * The answer to an earlier request, of a join that is over, is
+		 * dropped. The look and the two stores are one step against
+		 * start_clnt_auth(), which forgets the status of the request
+		 * before its own under the same lock: a status found to be for
+		 * the join that was running is not stored behind the next
+		 * request's clearing. One that arrives late for a new join to
+		 * the same BSS still passes the look: nl80211 names the request
+		 * a status answers by its BSS alone.
+		 */
+		_enter_critical_bh(&padapter->security_key_mutex, &irqL);
+		for_request = rtw_sae_status_for_request(params->bssid, get_my_bssid(&pmlmeinfo->network));
+		if (for_request) {
+			_rtw_memcpy(psecuritypriv->extauth_bssid, params->bssid, ETH_ALEN);
+			psecuritypriv->extauth_status = params->status;
+		}
+		_exit_critical_bh(&padapter->security_key_mutex, &irqL);
+		if (!for_request) {
+			RTW_INFO(FUNC_NDEV_FMT" SAE status %u for "MAC_FMT", not the BSS being joined: dropped\n"
+				, FUNC_NDEV_ARG(dev), params->status, MAC_ARG(params->bssid));
+			return;
+		}
+		rtw_cfg80211_sae_assoc_when_done(padapter);
+		rtw_cfg80211_sae_fail_when_done(padapter, params->status);
 	}
 }
 

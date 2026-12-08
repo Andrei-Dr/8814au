@@ -65,10 +65,37 @@ key-sites:
 # rtw_rx_key_install() drops the fragments a station has queued when its
 # pairwise key is replaced, and tells a replacement by the key state as it is
 # before the hand-over changes it: fragments of two keys are never joined.
-# Software decryption takes a unicast frame's pairwise key only while one is
-# in place, read before and after the key's bytes, and a join zeroes the RX
-# key state before the key (nokey_sites.awk).
-wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_debug.c $(CORE)/rtw_security.c $(CORE)/rtw_mlme.c br_sites.awk nokey_sites.awk
+# The same step is where software decryption changes keys: the install takes
+# the station's key and TKIP MIC key over into the RX key state behind the
+# flush and before the walk is let in again, and the two software ciphers and
+# the MIC check read them there and not in the station entry, where the key
+# is written before the hand-over.
+# Software decryption takes that key only while one is in place, read before
+# and after the key's bytes, and a join stores that none is in place before
+# it zeroes the RX key state, the key in it (nokey_sites.awk).
+# rtw_cfg80211_sae_assoc_when_done() starts the association of an SAE join by
+# rtw_sae_assoc_due() and by nothing else: a join that also waited for a
+# PMKSA never associated with a supplicant that sets none.
+# rtw_cfg80211_external_auth_status() takes a station's status only when it
+# names the BSS being joined (rtw_sae_status_for_request()), and keeps that
+# BSSID; rtw_cfg80211_sae_start_assoc() asks again on the command thread: the
+# late status of a join that timed out does not associate the next one. That
+# look and the stores are one step under security_key_mutex, the lock under
+# which start_clnt_auth() forgets an earlier status for its own request.
+# A status that is no success ends the join (rtw_sae_join_failed()), on the
+# command thread and with that status as the result, instead of leaving it to
+# the join timer.
+# _issue_assocreq() puts the cached PMKID into its own copy of the RSN
+# element, one with room for the longest element, and sends that copy: the
+# elements of the join are read there and never written.
+# rtw_report_sec_ie() writes an element in hex into an event string of fixed
+# size: it compares the string with that size before it allocates, and counts
+# the bytes in a type that can reach the count.
+# rtw_xmit_tdls_coalesce() (CONFIG_TDLS) draws no packet number: a TDLS frame
+# goes out with the one update_tdls_attrib() drew under the station's
+# tx_key_lock, for the station that function found, and not at all when it
+# found none or bound nothing.
+wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_debug.c $(CORE)/rtw_security.c $(CORE)/rtw_mlme.c $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_xmit.c br_sites.awk nokey_sites.awk
 	@awk -f nokey_sites.awk $(CORE)/rtw_security.c $(CORE)/rtw_mlme.c
 	@n=$$(grep -c 'goes_on = rtl8814a_rx_xfer_goes_on(&precvpriv->rx_urb_prev_full, purb->actual_length,' $(OSDEP)/usb_ops_linux.c); \
 	 c=$$(grep -c '^void usb_read_port_complete(struct urb \*purb, struct pt_regs \*regs)$$' $(OSDEP)/usb_ops_linux.c); \
@@ -89,6 +116,22 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_debug.c $(CORE)/rtw_
 	 l=$$(grep -c 'if (rtl8814a_rx_xfer_lost(1, count))$$' $(CORE)/rtw_debug.c); \
 	 [ "$$n" = 1 ] && [ "$$l" = 1 ] || \
 		{ echo "wiring: the RX self-test does not treat its writes as the transfers of a pipe ($$n of 1 rtl8814a_rx_xfer_goes_on(), $$l of 1 rtl8814a_rx_xfer_lost())"; exit 1; }
+	@awk '/^s32 rtw_xmit_tdls_coalesce\(/ { p = 1 } \
+	     p && /_IV\(pattrib->iv,/ { bad = 1 } \
+	     p && /rtw_get_stainfo\(|rtw_get_bcmc_stainfo\(/ { bad = 1 } \
+	     p && /^\tpsta = pattrib->psta;$$/ { c = 1; next } \
+	     p && c == 1 { c = /^\tif \(psta == NULL\) \{$$/ ? 2 : 0; next } \
+	     p && c == 2 { c = /^\t\tres = _FAIL;$$/ ? 3 : 0; next } \
+	     p && c == 3 { if (/^\t\tgoto exit;$$/) sta = 1; c = 0 } \
+	     p && /_rtw_memcpy\(pframe, pattrib->iv, pattrib->iv_len\);/ { iv = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !(sta && iv && !bad) }' $(CORE)/rtw_xmit.c && \
+	 awk '/^s32 update_tdls_attrib\(/ { p = 1 } \
+	     p && /^\tif \(res == _FAIL\)$$/ { c = 1; next } \
+	     p && c == 1 { if (/^\t\tpattrib->psta = NULL;$$/) ok = 1; c = 0 } \
+	     p && /^}/ { exit } \
+	     END { exit !ok }' $(CORE)/rtw_xmit.c || \
+		{ echo "wiring: rtw_xmit_tdls_coalesce() draws a packet number of its own, or builds a frame update_tdls_attrib() bound nothing for"; exit 1; }
 	@awk -v want=3 -f br_sites.awk $(CORE)/rtw_br_ext.c
 	@grep -q 'rtw_dhcp_request_udp_off((unsigned char \*)iph, skb_headlen(skb) - ETH_HLEN)' $(CORE)/rtw_br_ext.c && \
 	 ! grep -q 'iph->ihl' $(CORE)/rtw_br_ext.c || \
@@ -110,6 +153,102 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_debug.c $(CORE)/rtw_
 	     p && /rtw_rx_key_set\(/ { if (c == 2) ok = 1; exit } \
 	     END { exit !ok }' $< || \
 		{ echo "wiring: rtw_rx_key_install() does not drop the queued fragments of a pairwise key that is replaced, before its state changes"; exit 1; }
+	@awk '/^void rtw_rx_key_install\(/ { p = 1 } \
+	     p && /^\trtw_rx_walker_hold\(adapter\);$$/ { c = 1; next } \
+	     p && c == 1 && /^\t\trtw_rx_defrag_flush\(/ { c = 2; next } \
+	     p && c == 2 && /^\tif \(pairwise\)$$/ { c = 3; next } \
+	     p && c == 3 { c = /^\t\trtw_rx_key_sw_take\(key, container_of\(key, struct sta_info, rx_key\)\);$$/ ? 4 : 2; next } \
+	     p && /^\trtw_rx_walker_release\(adapter\);$$/ { if (c == 4) ok = 1; exit } \
+	     END { exit !ok }' $< && \
+	 grep -q '^	_rtw_memcpy(key->sw_key, sta->dot118021x_UncstKey.skey, sizeof(key->sw_key));$$' $< && \
+	 grep -q '^	_rtw_memcpy(key->sw_mic, sta->dot11tkiprxmickey.skey, sizeof(key->sw_mic));$$' $< || \
+		{ echo "wiring: rtw_rx_key_install() does not take the pairwise key over for software decryption behind the flush, with the walk held"; exit 1; }
+	@[ "$$(grep -c 'prwskey = &stainfo->rx_key.sw_key\[0\];' $(CORE)/rtw_security.c)" = 2 ] && \
+	 ! grep -q 'prwskey = &stainfo->dot118021x_UncstKey' $(CORE)/rtw_security.c && \
+	 grep -q 'mickey = &stainfo->rx_key.sw_mic\[0\];' $< && ! grep -q 'mickey = &stainfo->dot11tkiprxmickey' $< || \
+		{ echo "wiring: software decryption or the MIC check reads the pairwise key in the station entry, not the one RX took over"; exit 1; }
+
+	@awk '/^static void rtw_cfg80211_sae_assoc_when_done\(/ { p = 1 } \
+	     p && /rtw_sae_assoc_due\(/ { h = 1 } \
+	     p && /rtw_cached_pmkid\(/ { bad = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !(h && !bad) }' $(OSDEP)/ioctl_cfg80211.c || \
+		{ echo "wiring: rtw_cfg80211_sae_assoc_when_done() does not decide by rtw_sae_assoc_due() alone (an SAE join associates on the status of its external authentication, with or without a PMKSA)"; exit 1; }
+	@awk '/^void rtw_cfg80211_external_auth_status\(/ { p = 1 } \
+	     p && /psecuritypriv->extauth_status = params->status;/ { n++; if (c != 3) bad = 1 } \
+	     p && /^\t\tfor_request = rtw_sae_status_for_request\(params->bssid, get_my_bssid\(&pmlmeinfo->network\)\);$$/ { c = 1; next } \
+	     p && c == 1 { c = /^\t\tif \(for_request\) \{$$/ ? 2 : 0; next } \
+	     p && c == 2 { c = /^\t\t\t_rtw_memcpy\(psecuritypriv->extauth_bssid, params->bssid, ETH_ALEN\);$$/ ? 3 : 0; next } \
+	     p && /^\t\tif \(!for_request\) \{$$/ { r = 1; next } \
+	     p && r == 1 && /^\t\t\treturn;$$/ { r = 2 } \
+	     p && r == 1 && /^\t\t\}$$/ { r = 0 } \
+	     p && /^}/ { exit } \
+	     END { exit !(n == 1 && !bad && r == 2) }' $(OSDEP)/ioctl_cfg80211.c && \
+	 awk '/^static void rtw_cfg80211_sae_start_assoc\(/ { p = 1 } \
+	     p && /\|\| !rtw_sae_status_for_request\(padapter->securitypriv.extauth_bssid, get_my_bssid\(&pmlmeinfo->network\)\)\) \{$$/ { h = 1 } \
+	     p && /start_clnt_assoc\(/ { if (h) ok = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !ok }' $(OSDEP)/ioctl_cfg80211.c && \
+	 awk '/^void start_clnt_auth\(/ { p = 1 } \
+	     p && /^\t\t_rtw_memset\(padapter->securitypriv.extauth_bssid, 0, ETH_ALEN\);$$/ { h = 1 } \
+	     p && /rtw_cfg80211_external_auth_request\(padapter, NULL\);/ { if (h) ok = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !ok }' $(CORE)/rtw_mlme_ext.c || \
+		{ echo "wiring: the status of an SAE external authentication moves the join without being matched to the BSS being joined, where it arrives or on the command thread, or a new request leaves an earlier status standing"; exit 1; }
+	@awk '/^void rtw_cfg80211_external_auth_status\(/ { p = 1 } \
+	     p && /^\t\t_enter_critical_bh\(&padapter->security_key_mutex, &irqL\);$$/ { c = 1; next } \
+	     p && c == 1 { c = /^\t\tfor_request = rtw_sae_status_for_request\(/ ? 2 : 0; next } \
+	     p && c == 2 { c = /^\t\tif \(for_request\) \{$$/ ? 3 : 0; next } \
+	     p && c == 3 { c = /^\t\t\t_rtw_memcpy\(psecuritypriv->extauth_bssid, / ? 4 : 0; next } \
+	     p && c == 4 { c = /^\t\t\tpsecuritypriv->extauth_status = params->status;$$/ ? 5 : 0; next } \
+	     p && c == 5 { c = /^\t\t\}$$/ ? 6 : 0; next } \
+	     p && c == 6 { if (/^\t\t_exit_critical_bh\(&padapter->security_key_mutex, &irqL\);$$/) ok = 1; c = 0 } \
+	     p && /^}/ { exit } \
+	     END { exit !ok }' $(OSDEP)/ioctl_cfg80211.c && \
+	 awk '/^void start_clnt_auth\(/ { p = 1 } \
+	     p && /extauth_status = / { n++ } \
+	     p && /^\t\t_enter_critical_bh\(&padapter->security_key_mutex, &irqL\);$$/ { c = 1; next } \
+	     p && c == 1 { c = /^\t\tpadapter->securitypriv\.extauth_status = WLAN_STATUS_UNSPECIFIED_FAILURE;$$/ ? 2 : 0; next } \
+	     p && c == 2 { c = /^\t\t_rtw_memset\(padapter->securitypriv\.extauth_bssid, 0, ETH_ALEN\);$$/ ? 3 : 0; next } \
+	     p && c == 3 { c = /^\t\t_exit_critical_bh\(&padapter->security_key_mutex, &irqL\);$$/ ? 4 : 0; next } \
+	     p && c == 4 { if (/^\t\trtw_cfg80211_external_auth_request\(padapter, NULL\);$$/) ok = 1; c = 0 } \
+	     p && /^}/ { exit } \
+	     END { exit !(ok && n == 1) }' $(CORE)/rtw_mlme_ext.c || \
+		{ echo "wiring: the look at the BSS of an SAE status and its stores, or the clearing a new request does, are not one step under security_key_mutex: a status found to be for one join can be stored behind the next request's clearing"; exit 1; }
+	@awk '/^void rtw_cfg80211_external_auth_status\(/ { p = 1 } \
+	     p && /psecuritypriv->extauth_status = params->status;/ { s = 1 } \
+	     p && /^\t\trtw_cfg80211_sae_fail_when_done\(padapter, params->status\);$$/ { if (s) ok = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !ok }' $(OSDEP)/ioctl_cfg80211.c && \
+	 awk '/^static void rtw_cfg80211_sae_fail_when_done\(/ { p = 1 } \
+	     p && /if \(!rtw_sae_join_failed\(/ { h = 1 } \
+	     p && /rtw_run_in_thread_cmd\(padapter, rtw_cfg80211_sae_end_join, padapter\)/ { if (h) ok = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !ok }' $(OSDEP)/ioctl_cfg80211.c && \
+	 awk '/^static void rtw_cfg80211_sae_end_join\(/ { p = 1 } \
+	     p && /if \(!rtw_sae_join_failed\(/ { h = 1 } \
+	     p && /\|\| !rtw_sae_status_for_request\(psecuritypriv->extauth_bssid, get_my_bssid\(&pmlmeinfo->network\)\)\)$$/ { if (h) h = 2 } \
+	     p && /^\tif \(report_join_res\(padapter, -1, status\) != _FAIL\)$$/ { if (h == 2) c = 1; next } \
+	     p && c == 1 { ok = /^\t\tpmlmeinfo->state = WIFI_FW_NULL_STATE;$$/; c = 2 } \
+	     p && /^}/ { exit } \
+	     END { exit !ok }' $(OSDEP)/ioctl_cfg80211.c || \
+		{ echo "wiring: a failure status of an SAE external authentication does not end the join by rtw_sae_join_failed(), on the command thread, for the BSS it was reported for"; exit 1; }
+	@awk '/^void _issue_assocreq\(/ { p = 1 } \
+	     p && /u8 rsne_buf\[2 \+ 255\];/ { b = 1 } \
+	     p && /rtw_rsn_sync_pmkid\(/ { n++; \
+	          if (index($$0, "rtw_rsn_sync_pmkid(padapter, rsne_buf, pIE->Length + 2, sizeof(rsne_buf), entry)")) c = 1 } \
+	     p && /rtw_set_ie\(pframe, EID_WPA2, / { m++; \
+	          if (index($$0, "rtw_set_ie(pframe, EID_WPA2, rsne[1], rsne + 2, ")) s = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !(b && n == 1 && c && m == 1 && s) }' $(CORE)/rtw_mlme_ext.c || \
+		{ echo "wiring: _issue_assocreq() does not put the cached PMKID into its own copy of the RSN element (room for the longest element) and send that copy"; exit 1; }
+	@awk '/^void rtw_report_sec_ie\(/ { p = 1 } \
+	     p && index($$0, "if (sizeof(head) + 2 * len + 1 > IW_CUSTOM_MAX)") { g = 1 } \
+	     p && /rtw_zmalloc\(IW_CUSTOM_MAX\)/ { if (g) ok = 1 } \
+	     p && /^\tu8[^;]*[ \t,*]i[,;]/ { bad = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !(ok && !bad) }' $(OSDEP)/mlme_linux.c || \
+		{ echo "wiring: rtw_report_sec_ie() does not compare the event string with IW_CUSTOM_MAX before it allocates, or counts the element's bytes in a u8"; exit 1; }
 
 $(OUT): main.c $(SRCS) $(HDRS) ccmp_extract.h ccmp_vectors.h getters_shim.h getters_extract.h wep_extract.h keys_shim.h keys_extract.h
 	$(CC) $(CFLAGS) -o $@ main.c $(SRCS)
@@ -131,8 +270,9 @@ wep_extract.h: $(CORE)/rtw_security.c
 # The element and attribute getters of the driver, cut out of their source
 # file whole, in source order, with the OUIs they search for; behind them the
 # two parsers of the same file that take a width and an action code from a
-# length somebody else chose, and the WPA and RSN element parsers with the
-# suite selectors they compare against. The constants of getters_shim.h are checked
+# length somebody else chose, the WPA and RSN element parsers with the
+# suite selectors they compare against, and the rewrite of an RSN element's
+# PMKID list. The constants of getters_shim.h are checked
 # against the headers that define them, and the field macros those two use
 # are cut out of the driver's headers (GETTER_MACROS), not copied.
 GETTERS := rtw_get_ie rtw_get_ie_ex_n rtw_get_wpa_ie rtw_get_wpa2_ie rtw_get_wapi_ie_n \
@@ -142,7 +282,7 @@ GETTERS := rtw_get_ie rtw_get_ie_ex_n rtw_get_wpa_ie rtw_get_wpa2_ie rtw_get_wap
 	rtw_get_p2p_attr_content_from_attrs_n rtw_get_wfd_ie_n rtw_get_wfd_attr_n rtw_get_wfd_attr_content_n \
 	rtw_ies_get_chbw rtw_action_frame_parse \
 	rtw_get_wpa_cipher_suite rtw_get_wpa2_cipher_suite rtw_get_akm_suite_bitmap \
-	rtw_parse_wpa_ie rtw_rsne_info_parse rtw_parse_wpa2_ie
+	rtw_parse_wpa_ie rtw_rsne_info_parse rtw_parse_wpa2_ie rtw_rsne_set_pmkid
 GETTER_MACROS := BIT_LEN_MASK_8 LE_P1BYTE_TO_HOST_1BYTE LE_BITS_TO_1BYTE GET_HT_CAP_ELE_CHL_WIDTH \
 	GET_HT_OP_ELE_PRI_CHL GET_HT_OP_ELE_2ND_CHL_OFFSET GET_HT_OP_ELE_STA_CHL_WIDTH \
 	GET_VHT_OPERATION_ELE_CHL_WIDTH HAL_PRIME_CHNL_OFFSET_DONT_CARE HAL_PRIME_CHNL_OFFSET_LOWER \

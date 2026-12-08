@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0
 #
-# Software decryption of a unicast frame, the pairwise key it reads
-# (core/rtw_security.c), and the joins that zero that key (core/rtw_mlme.c).
+# Software decryption of a unicast frame, the pairwise key it reads: the one
+# RX took over, rx_key.sw_key (core/rtw_security.c), and the joins that zero
+# that key (core/rtw_mlme.c).
 # No host test compiles them. Run over both files by "make wiring".
 #
 # rtw_tkip_decrypt() and rtw_aes_decrypt(): the unicast branch takes the key
@@ -11,8 +12,9 @@
 # read. rtw_rx_pairwise_key_ready() reads installed, then smp_rmb();
 # rtw_rx_pairwise_key_kept() runs smp_rmb(), then reads installed.
 #
-# rtw_joinbss_update_stainfo() and rtw_ft_update_stainfo(): rx_key, and with
-# it installed, is zeroed, then smp_wmb(), then the key.
+# rtw_joinbss_update_stainfo() and rtw_ft_update_stainfo(): installed is
+# stored 0, then smp_wmb(), then rx_key is zeroed, and the key with it. One
+# memset of rx_key does not order the two.
 
 function bad(msg)
 {
@@ -71,7 +73,9 @@ fn == "dec" {
 		r = 3
 	else if (r == 3 && t == "}")
 		r = 4
-	else if (t == "prwskey = &stainfo->dot118021x_UncstKey.skey[0];") {
+	else if (r == 4 && t == "/* the pairwise key as RX took it over (rtw_rx_key_install()) */")
+		;
+	else if (t == "prwskey = &stainfo->rx_key.sw_key[0];") {
 		if (r != 4)
 			bad("the pairwise key taken without rtw_rx_pairwise_key_ready() leaving first")
 		taken = 1
@@ -102,13 +106,13 @@ fn == "dec" {
 
 fn == "join" {
 	t = trim($0)
-	if (t == "_rtw_memset(&psta->rx_key, 0, sizeof(psta->rx_key));")
-		z = 1
+	if (t == "WRITE_ONCE(psta->rx_key.installed, 0);")
+		z = FNR
 	else if (t == "smp_wmb();")
 		w = FNR
-	else if (index(t, "_rtw_memset((u8 *)&psta->dot118021x_UncstKey, 0,")) {
-		if (!z || w != FNR - 1)
-			bad("a join zeroes the pairwise key without zeroing rx_key, then smp_wmb(), first")
+	else if (t == "_rtw_memset(&psta->rx_key, 0, sizeof(psta->rx_key));") {
+		if (z != FNR - 2 || w != FNR - 1)
+			bad("a join zeroes rx_key, and the pairwise key in it, without storing installed = 0, then smp_wmb(), first")
 		else
 			zeroed = 1
 	}

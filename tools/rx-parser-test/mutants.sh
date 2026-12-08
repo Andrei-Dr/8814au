@@ -23,7 +23,7 @@ fail=0 total=0
 # The scratch copy: every header the tests include and every source file the
 # build or the source checks ("make wiring") read.
 scratch() {
-	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtl8814a_rxparse.h "$inc"/rtw_rx_frame.h "$inc"/rtw_rx_radiotap.h "$inc"/rtw_rx_pn.h "$inc"/rtw_tx_key.h "$inc"/rtw_rx_msdu.h "$inc"/rtw_rx_ie.h "$inc"/rtl8814a_recv.h "$inc"/rtw_rx_agg.h "$inc"/rtw_pppoe_tag.h "$inc"/rtw_br_frame.h "$inc"/wlan_bssdef.h "$inc"/rtw_security.h "$inc"/wifi.h "$inc"/ieee80211.h "$inc"/basic_types.h "$inc"/rtw_ht.h "$inc"/rtw_vht.h "$inc"/rtw_rf.h "$inc"/osdep_service.h "$core"/rtw_security.c "$core"/rtw_ieee80211.c "$core"/rtw_recv.c "$core"/rtw_br_ext.c "$core"/rtw_debug.c "$core"/rtw_mlme.c test_txkey.c "$tmp"/ || exit 2
+	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtl8814a_rxparse.h "$inc"/rtw_rx_frame.h "$inc"/rtw_rx_radiotap.h "$inc"/rtw_rx_pn.h "$inc"/rtw_tx_key.h "$inc"/rtw_rx_msdu.h "$inc"/rtw_rx_ie.h "$inc"/rtl8814a_recv.h "$inc"/rtw_rx_agg.h "$inc"/rtw_pppoe_tag.h "$inc"/rtw_br_frame.h "$inc"/wlan_bssdef.h "$inc"/rtw_security.h "$inc"/wifi.h "$inc"/ieee80211.h "$inc"/basic_types.h "$inc"/rtw_ht.h "$inc"/rtw_vht.h "$inc"/rtw_rf.h "$inc"/osdep_service.h "$core"/rtw_security.c "$core"/rtw_ieee80211.c "$core"/rtw_recv.c "$core"/rtw_br_ext.c "$core"/rtw_mlme_ext.c "$core"/rtw_xmit.c "$core"/rtw_debug.c "$core"/rtw_mlme.c "$osdep"/ioctl_cfg80211.c "$osdep"/mlme_linux.c "$osdep"/usb_ops_linux.c test_txkey.c "$tmp"/ || exit 2
 	mkdir "$tmp"/cmn_info && cp "$inc"/cmn_info/rtw_sta_info.h "$tmp"/cmn_info/ || exit 2
 }
 # a removed guard may leave a variable unused: warnings are not the point here
@@ -33,7 +33,7 @@ build() {
 }
 # the source checks of "make check" count as part of the run
 passes() {
-	make -s CORE="$tmp" wiring >"$tmp/run.log" 2>&1 &&
+	make -s CORE="$tmp" OSDEP="$tmp" wiring >"$tmp/run.log" 2>&1 &&
 	sh -c '"$0" "$1" >>"$2" 2>&1' "$tmp/t" "$iters" "$tmp/run.log" 2>/dev/null
 }
 
@@ -53,7 +53,7 @@ mutant() {
 	scratch
 	perl -0pi -e "$subst" "$tmp/$file"
 	orig=$inc/$file
-	case $file in test_*.c) orig=$file ;; *.c) orig=$core/$file ;; esac
+	case $file in test_*.c) orig=$file ;; ioctl_cfg80211.c|mlme_linux.c) orig=$osdep/$file ;; *.c) orig=$core/$file ;; esac
 	if cmp -s "$orig" "$tmp/$file"; then
 		echo "STALE    $name: the pattern does not match $file"
 		fail=$((fail + 1))
@@ -617,6 +617,60 @@ mutant "association request: other elements taken too" $I \
 	's/\t\tif \(!rtw_ie_is_assoc_req_user_ie\(&ie\)\)\n\t\t\tcontinue;\n//'
 mutant "association request: what does not fit is cut, not refused" $I \
 	's/ie\.start, 2 \+ \(u32\)ie\.len\)\)\n\t\t\treturn -1;/ie.start, 2 + (u32)ie.len))\n\t\t\tbreak;/'
+mutant "SAE association: started on a failure status" $I \
+	's/return sae_join && status == 0 && linking && auth_stage;/return sae_join \&\& linking \&\& auth_stage;/'
+mutant "SAE association: status compared in 8 bits" $I \
+	's/return sae_join && status == 0 && linking/return sae_join \&\& (u8)status == 0 \&\& linking/'
+mutant "SAE association: started outside the authentication stage" $I \
+	's/status == 0 && linking && auth_stage;/status == 0 \&\& linking;/'
+mutant "SAE association: started with no join running" $I \
+	's/status == 0 && linking && auth_stage;/status == 0 \&\& auth_stage;/'
+mutant "SAE association: started for a join that does not authenticate with SAE" $I \
+	's/return sae_join && status == 0/return status == 0/'
+mutant "SAE status: one for any BSS answers the request" $I \
+	's/return memcmp\(status_bssid, request_bssid, 6\) == 0;/return 1;/'
+mutant "SAE status: half of the BSSID compared" $I \
+	's/return memcmp\(status_bssid, request_bssid, 6\) == 0;/return memcmp(status_bssid, request_bssid, 3) == 0;/'
+mutant "SAE status: the one for the BSS being joined dropped" $I \
+	's/return memcmp\(status_bssid, request_bssid, 6\) == 0;/return memcmp(status_bssid, request_bssid, 6) != 0;/'
+mutant "SAE status: taken without a look at its BSSID" ioctl_cfg80211.c \
+	's/\t\tfor_request = rtw_sae_status_for_request\(params->bssid, get_my_bssid\(&pmlmeinfo->network\)\);\n/\t\tfor_request = 1;\n/'
+mutant "SAE status: one for another BSS logged and taken" ioctl_cfg80211.c \
+	's/(, FUNC_NDEV_ARG\(dev\), params->status, MAC_ARG\(params->bssid\)\);\n)\t\t\treturn;\n/$1/'
+mutant "SAE status: the BSS it was reported for not kept" ioctl_cfg80211.c \
+	's/\t\t\t_rtw_memcpy\(psecuritypriv->extauth_bssid, params->bssid, ETH_ALEN\);\n//'
+mutant "SAE status lock: the look at the BSS ahead of the lock" ioctl_cfg80211.c \
+	's/(\t\t_enter_critical_bh\(&padapter->security_key_mutex, &irqL\);\n)(\t\tfor_request = [^\n]*\n)/$2$1/'
+mutant "SAE status lock: the stores behind the lock" ioctl_cfg80211.c \
+	's/(\t\tif \(for_request\) \{\n[^\n]*\n[^\n]*\n\t\t\}\n)(\t\t_exit_critical_bh\(&padapter->security_key_mutex, &irqL\);\n)/$2$1/'
+mutant "SAE status lock: look and stores with no lock" ioctl_cfg80211.c \
+	's/\t\t_enter_critical_bh\(&padapter->security_key_mutex, &irqL\);\n(\t\tfor_request = )/$1/; s/(\t\t\tpsecuritypriv->extauth_status = params->status;\n\t\t\}\n)\t\t_exit_critical_bh\(&padapter->security_key_mutex, &irqL\);\n/$1/'
+mutant "SAE status lock: a new request clears with no lock" rtw_mlme_ext.c \
+	's/\t\t_enter_critical_bh\(&padapter->security_key_mutex, &irqL\);\n(\t\tpadapter->securitypriv\.extauth_status = WLAN_STATUS_UNSPECIFIED_FAILURE;\n[^\n]*\n)\t\t_exit_critical_bh\(&padapter->security_key_mutex, &irqL\);\n/$1/'
+mutant "SAE status lock: a new request lets the lock go before the BSS is cleared" rtw_mlme_ext.c \
+	's/(\t\t_rtw_memset\(padapter->securitypriv\.extauth_bssid, 0, ETH_ALEN\);\n)(\t\t_exit_critical_bh\(&padapter->security_key_mutex, &irqL\);\n)/$2$1/'
+mutant "SAE failure: a success status ends the join" $I \
+	's/return sae_join && status != 0 && linking && auth_stage;/return sae_join \&\& linking \&\& auth_stage;/'
+mutant "SAE failure: status compared in 8 bits" $I \
+	's/return sae_join && status != 0 && linking/return sae_join \&\& (u8)status != 0 \&\& linking/'
+mutant "SAE failure: the join ended outside the authentication stage" $I \
+	's/status != 0 && linking && auth_stage;/status != 0 \&\& linking;/'
+mutant "SAE failure: ended with no join running" $I \
+	's/status != 0 && linking && auth_stage;/status != 0 \&\& auth_stage;/'
+mutant "SAE failure: ended for a join that does not authenticate with SAE" $I \
+	's/return sae_join && status != 0/return status != 0/'
+mutant "SAE failure: the status left to the join timer" ioctl_cfg80211.c \
+	's/\t\trtw_cfg80211_sae_fail_when_done\(padapter, params->status\);\n//'
+mutant "SAE failure: the end not queued to the command thread" ioctl_cfg80211.c \
+	's/if \(rtw_run_in_thread_cmd\(padapter, rtw_cfg80211_sae_end_join, padapter\) != _SUCCESS\)\n[^\n]*\n/rtw_cfg80211_sae_end_join(padapter);\n/'
+mutant "SAE failure: ended for whatever join runs on the command thread" ioctl_cfg80211.c \
+	's/\n\t\t\|\| !rtw_sae_status_for_request\(psecuritypriv->extauth_bssid, get_my_bssid\(&pmlmeinfo->network\)\)\)\n\t\treturn;/)\n\t\treturn;/'
+mutant "SAE failure: the stage left though the result could not be queued" ioctl_cfg80211.c \
+	's/\tif \(report_join_res\(padapter, -1, status\) != _FAIL\)\n\t\tpmlmeinfo->state = WIFI_FW_NULL_STATE;/\tpmlmeinfo->state = WIFI_FW_NULL_STATE;\n\treport_join_res(padapter, -1, status);/'
+mutant "SAE status: one taken before a new request still stands after it" rtw_mlme_ext.c \
+	's/\t\t_rtw_memset\(padapter->securitypriv\.extauth_bssid, 0, ETH_ALEN\);\n//'
+mutant "SAE status: acted on for whatever join runs on the command thread" ioctl_cfg80211.c \
+	's/\n\t\t\|\| !rtw_sae_status_for_request\(padapter->securitypriv\.extauth_bssid, get_my_bssid\(&pmlmeinfo->network\)\)\) \{/) {/'
 
 S=rtw_security.c
 mutant "CCMP: MIC mismatch not reported" $S \
@@ -720,6 +774,40 @@ mutant "RSN parser: PMKID list not checked against the element" $G \
 	's/if \(ie \+ ie_len < pos \+ 16 \* cnt\) \{/if (0) {/'
 mutant "RSN parser: group management suite taken from an element that ends before it" $G \
 	's/(\/\* Group Mgmt CS \*\/\n\t)if \(ie \+ ie_len < pos \+ 4\) \{/$1if (0) {/'
+mutant "PMKID rewrite: an element that does not parse rewritten" $G \
+	's/\tif \(rtw_rsne_info_parse\(ie, ie_len, &info\) != _SUCCESS\)\n\t\treturn 0;\n/\trtw_rsne_info_parse(ie, ie_len, \&info);\n/'
+mutant "PMKID rewrite: a count written into an element that ends before its capabilities" $G \
+	's/\tif \(!info\.cap\)\n\t\treturn ie_len;\n//'
+mutant "RSN parser: a count of PMKIDs with no list behind it taken for an element without a list" $G \
+	's/\tif \(ie \+ ie_len < pos \+ 16 \* cnt\) \{\n\t\tgoto err;\n\t\}/\tif (ie + ie_len < pos + 16 * cnt) {\n\t\tif (ie + ie_len != pos)\n\t\t\tgoto err;\n\t\tgoto exit;\n\t}/'
+mutant "PMKID rewrite: the rest of the element taken from the first PMKID" $G \
+	's/rest = info\.pmkid_list \? info\.pmkid_list \+ 16 \* info\.pmkid_cnt : ie \+ ie_len;/rest = info.pmkid_list ? info.pmkid_list : ie + ie_len;/'
+mutant "PMKID rewrite: an element grown past its buffer" $G \
+	's/if \(len > ie_max \|\| len > 2 \+ 255\)/if (len > 2 + 255)/'
+mutant "PMKID rewrite: a buffer that the element fills refused" $G \
+	's/if \(len > ie_max \|\| len > 2 \+ 255\)/if (len >= ie_max || len > 2 + 255)/'
+mutant "PMKID rewrite: an element grown past its length byte" $G \
+	's/if \(len > ie_max \|\| len > 2 \+ 255\)/if (len > ie_max)/'
+mutant "PMKID rewrite: an element of 257 bytes refused" $G \
+	's/if \(len > ie_max \|\| len > 2 \+ 255\)/if (len > ie_max || len >= 2 + 255)/'
+mutant "PMKID rewrite: what follows the list left where it was" $G \
+	's/\t_rtw_memmove\(pos \+ 2 \+ 16 \* cnt, rest, rest_len\);\n//'
+mutant "PMKID rewrite: what follows the list moved by a copy that may not overlap" $G \
+	's/_rtw_memmove\(pos \+ 2 \+ 16 \* cnt, rest, rest_len\);/_rtw_memcpy(pos + 2 + 16 * cnt, rest, rest_len);/'
+mutant "PMKID rewrite: the length byte left as it was" $G \
+	's/(RTW_PUT_LE16\(pos, cnt\);[\s\S]*?)\tie\[1\] = \(u8\)\(len - 2\);\n/$1/'
+mutant "association request: the cached PMKID written into the elements of the join" rtw_mlme_ext.c \
+	's/rtw_rsn_sync_pmkid\(padapter, rsne_buf, pIE->Length \+ 2, sizeof\(rsne_buf\), entry\)/rtw_rsn_sync_pmkid(padapter, (u8 *)pIE, pIE->Length + 2, sizeof(rsne_buf), entry)/'
+mutant "association request: the cached PMKID written into a copy shorter than an element" rtw_mlme_ext.c \
+	's/u8 rsne_buf\[2 \+ 255\];/u8 rsne_buf[255];/'
+mutant "association request: the RSN element sent as the join has it, not as rewritten" rtw_mlme_ext.c \
+	's/rtw_set_ie\(pframe, EID_WPA2, rsne\[1\], rsne \+ 2, /rtw_set_ie(pframe, EID_WPA2, pIE->Length, pIE->data, /'
+mutant "association event: a string longer than the event written" mlme_linux.c \
+	's/\t\tif \(sizeof\(head\) \+ 2 \* len \+ 1 > IW_CUSTOM_MAX\)\n\t\t\treturn;\n//'
+mutant "association event: the string compared with its size after it is written" mlme_linux.c \
+	's/(\t\tif \(sizeof\(head\) \+ 2 \* len \+ 1 > IW_CUSTOM_MAX\)\n\t\t\treturn;\n)([\s\S]*?\t\tbuff = rtw_zmalloc\(IW_CUSTOM_MAX\);\n)/$2$1/'
+mutant "association event: the bytes of the element counted in eight bits" mlme_linux.c \
+	's/\tuint\tlen, i;\n\tu8\t\*buff, \*p;/\tuint\tlen;\n\tu8\t*buff, *p, i;/'
 mutant "width: taken from an HT operation element of one byte" $G \
 	's/if \(ht_op_ie && ht_op_ielen >= 2\) \{/if (ht_op_ie \&\& ht_op_ielen) {/'
 mutant "width: primary channel taken from an empty HT operation element" $G \
@@ -744,8 +832,24 @@ mutant "defrag: fragments dropped after the key state changed" $R \
 	's/(\tif \(pairwise && key->installed\)\n\t\trtw_rx_defrag_flush\(adapter, container_of\(key, struct sta_info, rx_key\)\);\n)(\trtw_rx_key_set\([^\n]*\n)/$2$1/'
 mutant "defrag: fragments dropped at a first key too" $R \
 	's/\tif \(pairwise && key->installed\)\n\t\trtw_rx_defrag_flush/\tif (pairwise)\n\t\trtw_rx_defrag_flush/'
+mutant "defrag: software decryption does not change keys at the hand-over" $R \
+	's/\tif \(pairwise\)\n\t\trtw_rx_key_sw_take\(key, container_of\(key, struct sta_info, rx_key\)\);\n//'
+mutant "defrag: software decryption changes keys before the fragments are dropped" $R \
+	's/(\tif \(pairwise && key->installed\)\n\t\trtw_rx_defrag_flush\([^\n]*\n)(\trtw_rx_key_set\([^\n]*\n)(\tif \(pairwise\)\n\t\trtw_rx_key_sw_take\([^\n]*\n)/$3$1$2/'
+mutant "defrag: software decryption changes keys after the walk is let in" $R \
+	's/(\tif \(pairwise\)\n\t\trtw_rx_key_sw_take\([^\n]*\n)(\tif \(pairwise\)\n\t\trtw_rx_key_guard_arm\([^\n]*\n\trtw_rx_walker_release\(adapter\);\n)/$2$1/'
+mutant "defrag: the key RX takes over is not the station's" $R \
+	's/_rtw_memcpy\(key->sw_key, sta->dot118021x_UncstKey\.skey, sizeof\(key->sw_key\)\);\n//'
+mutant "defrag: the MIC key RX takes over is not the station's" $R \
+	's/_rtw_memcpy\(key->sw_mic, sta->dot11tkiprxmickey\.skey, sizeof\(key->sw_mic\)\);\n//'
+mutant "defrag: the MIC check reads the key in the station entry" $R \
+	's/mickey = &stainfo->rx_key\.sw_mic\[0\];/mickey = &stainfo->dot11tkiprxmickey.skey[0];/'
 
 W=rtw_security.c
+mutant "defrag: TKIP decrypts with the key in the station entry" $W \
+	's/(prwskey = psecuritypriv->dot118021XGrpKey\[prxattrib->key_index\]\.skey;\n\t+prwskeylen = 16;\n\t+\} else \{\n(?:[^\n]*\n){6}\t+)prwskey = &stainfo->rx_key\.sw_key\[0\];/$1prwskey = &stainfo->dot118021x_UncstKey.skey[0];/'
+mutant "defrag: CCMP decrypts with the key in the station entry" $W \
+	's/(\} else \{\n(?:[^\n]*\n){6}\t+)prwskey = &stainfo->rx_key\.sw_key\[0\];(\n\t+\}\n\n\t+length = )/$1prwskey = &stainfo->dot118021x_UncstKey.skey[0];$2/'
 mutant "WEP: ICV not compared" $W \
 	's/\treturn payload\[length - 4\] == \(u8\)crc && /\treturn 1 || payload[length - 4] == (u8)crc \&\& /'
 mutant "WEP: first ICV byte not compared" $W \
@@ -886,6 +990,12 @@ mutant "tx key: a station of an open BSS is refused data" $K \
 	's/return !has_key && uses_8021x;/return !has_key;/'
 mutant "tx key: a station with a key is refused data" $K \
 	's/return !has_key && uses_8021x;/return uses_8021x;/'
+mutant "tx key: a TDLS frame draws a second packet number without the lock" rtw_xmit.c \
+	's/(\tif \(pattrib->iv_len\) \{\n)(\t\t_rtw_memcpy\(pframe, pattrib->iv, pattrib->iv_len\);\n\t\tpframe \+= pattrib->iv_len;\n\n\t\}\n\n\tllc_sz = rtw_put_snap)/$1\t\tAES_IV(pattrib->iv, psta->dot11txpn, 0);\n$2/'
+mutant "tx key: a TDLS frame built for a station nothing was bound for" rtw_xmit.c \
+	's/\tpsta = pattrib->psta;\n\tif \(psta == NULL\) \{\n\t\tres = _FAIL;\n\t\tgoto exit;\n\t\}/\tpsta = pattrib->psta ? pattrib->psta : rtw_get_stainfo(\&padapter->stapriv, pattrib->ra);/'
+mutant "tx key: a TDLS frame goes on after its key could not be bound" rtw_xmit.c \
+	's/\tif \(res == _FAIL\)\n\t\tpattrib->psta = NULL;\n//'
 
 # the model, where it stands for driver behavior or checks itself
 T=test_txkey.c
@@ -950,9 +1060,9 @@ site_mutant "sites: the AP port written twice in one install" $L \
 
 # software decryption of a unicast frame, while no pairwise key is in place (nokey_sites.awk)
 mutant "no key: a unicast TKIP frame decrypted with no pairwise key in place" rtw_security.c \
-	's/\t+\/\* no pairwise key in place: nothing to decrypt with \*\/\n\t+if \(!rtw_rx_pairwise_key_ready\(stainfo\)\) \{\n\t+res = _FAIL;\n\t+goto exit;\n\t+\}\n(\t+prwskey = &stainfo->dot118021x_UncstKey\.skey\[0\];\n\t+prwskeylen = 16;)/$1/'
+	's/\t+\/\* no pairwise key in place: nothing to decrypt with \*\/\n\t+if \(!rtw_rx_pairwise_key_ready\(stainfo\)\) \{\n\t+res = _FAIL;\n\t+goto exit;\n\t+\}\n(\t+\/\* the pairwise key as RX took it over[^\n]*\n\t+prwskey = &stainfo->rx_key\.sw_key\[0\];\n\t+prwskeylen = 16;)/$1/'
 mutant "no key: a unicast CCMP frame decrypted with no pairwise key in place" rtw_security.c \
-	's/\t+\/\* no pairwise key in place: nothing to decrypt with \*\/\n\t+if \(!rtw_rx_pairwise_key_ready\(stainfo\)\) \{\n\t+res = _FAIL;\n\t+goto exit;\n\t+\}\n(\t+prwskey = &stainfo->dot118021x_UncstKey\.skey\[0\];\n\t+\})/$1/'
+	's/\t+\/\* no pairwise key in place: nothing to decrypt with \*\/\n\t+if \(!rtw_rx_pairwise_key_ready\(stainfo\)\) \{\n\t+res = _FAIL;\n\t+goto exit;\n\t+\}\n(\t+\/\* the pairwise key as RX took it over[^\n]*\n\t+prwskey = &stainfo->rx_key\.sw_key\[0\];\n\t+\})/$1/'
 mutant "no key: no key in place found and the frame decrypted anyway" rtw_security.c \
 	's/(if \(!rtw_rx_pairwise_key_ready\(stainfo\)\) \{\n\t+)res = _FAIL;\n\t+goto exit;/$1;/'
 mutant "no key: a TKIP key zeroed while it was read goes unnoticed" rtw_security.c \
@@ -967,14 +1077,26 @@ mutant "no key: the key read before the flag that says it is in place" rtw_secur
 	's/(\t\treturn 0;\n)\tsmp_rmb\(\);\n(\treturn 1;)/$1$2/'
 mutant "no key: the flag read before the key bytes it vouches for" rtw_security.c \
 	's/(rtw_rx_pairwise_key_kept\(struct sta_info \*sta\)\n\{\n)\tsmp_rmb\(\);\n/$1/'
-mutant "no key: a join zeroes the key with no barrier behind rx_key" rtw_mlme.c \
-	's/\t+\/\* no key in place \(rx_key above\)[^\n]*\n\t+smp_wmb\(\);\n//'
-mutant "no key: a fast transition zeroes the key with no barrier behind rx_key" rtw_mlme.c \
-	's/\n\t\t\/\* no key in place \(rx_key above\)[^\n]*\n\t\tsmp_wmb\(\);\n/\n/'
+mutant "no key: a join zeroes rx_key with no barrier behind installed" rtw_mlme.c \
+	's/(\n\t\t\tWRITE_ONCE\(psta->rx_key\.installed, 0\);\n)\t\t\tsmp_wmb\(\);\n/$1/'
+mutant "no key: a fast transition zeroes rx_key with no barrier behind installed" rtw_mlme.c \
+	's/(\n\t\tWRITE_ONCE\(psta->rx_key\.installed, 0\);\n)\t\tsmp_wmb\(\);\n/$1/'
+mutant "no key: a join zeroes rx_key, installed and the key in one memset" rtw_mlme.c \
+	's/\n\t\t\t\/\* no key in place before its bytes go[^\n]*\n\t\t\tWRITE_ONCE\(psta->rx_key\.installed, 0\);\n\t\t\tsmp_wmb\(\);\n/\n/'
+mutant "no key: a fast transition zeroes rx_key, installed and the key in one memset" rtw_mlme.c \
+	's/\n\t\t\/\* no key in place before its bytes go[^\n]*\n\t\tWRITE_ONCE\(psta->rx_key\.installed, 0\);\n\t\tsmp_wmb\(\);\n/\n/'
+mutant "no key: a join stores installed behind the memset that zeroes the key" rtw_mlme.c \
+	's/(\n\t\t\tWRITE_ONCE\(psta->rx_key\.installed, 0\);\n\t\t\tsmp_wmb\(\);\n)(\t\t\t_rtw_memset\(&psta->rx_key, 0, sizeof\(psta->rx_key\)\);\n)/\n$2$1/'
 site_mutant "no key: a station's none hands RX the BSS cipher over the bytes in place" $C \
 	's/strcmp\(param->u\.crypt\.alg, "none"\) == 0 \? _NO_PRIVACY_ : psta->dot118021XPrivacy, /psta->dot118021XPrivacy, /'
 site_mutant "no key: a WEXT station's none hands RX the BSS cipher over the bytes in place" $L \
 	's/strcmp\(param->u\.crypt\.alg, "none"\) == 0 \? _NO_PRIVACY_ : psta->dot118021XPrivacy, /psta->dot118021XPrivacy, /'
+site_mutant "sites: the MIC keys of a WEXT station group key read for any key over 16 bytes" $L \
+	's/if \(strcmp\(param->u\.crypt\.alg, "TKIP"\) == 0\) \{\n(\t+_rtw_memcpy\(padapter->securitypriv\.dot118021XGrptxmickey)/if (param->u.crypt.key_len > 16) {\n$1/'
+site_mutant "sites: the MIC keys of a cfg80211 station group key read for every cipher" $C \
+	's/\t+if \(strcmp\(param->u\.crypt\.alg, "TKIP"\) == 0\) \{\n(\t+_rtw_memcpy\(padapter->securitypriv\.dot118021XGrptxmickey[^\n]*\n[^\n]*\n)\t+\}\n/$1/'
+site_mutant "sites: the MIC keys of a WEXT pairwise key read for every cipher" $L \
+	's/if \(strcmp\(param->u\.crypt\.alg, "TKIP"\) == 0\) \{ \/\* set mic key \*\//if (1) { \/* set mic key *\//'
 
 mutant "floor: an entry given back leaves the floor where it was" rtw_tx_key.h \
 	's/return pn > floor \? pn : floor;/return floor;/'

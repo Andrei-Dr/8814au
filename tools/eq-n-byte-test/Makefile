@@ -15,7 +15,9 @@
 #                       decoder of the encrypted parameter files on files it
 #                       decodes and on bytes it refuses; and the reader of
 #                       the MP efuse map and mask files on files that fit its
-#                       buffer and files that do not
+#                       buffer and files that do not; and the store of a TX
+#                       power tracking line's values on lines with fewer and
+#                       more values than a table of exact size has entries
 #
 CC ?= cc
 HAL ?= ../../hal
@@ -31,7 +33,7 @@ OUT := eq_n_byte_test
 check: $(OUT)
 	./$(OUT)
 
-$(OUT): main.c eq_extract.h pqs_extract.h trk_extract.h dec_extract.h efr_extract.h
+$(OUT): main.c eq_extract.h pqs_extract.h trk_extract.h dec_extract.h efr_extract.h swg_extract.h
 	$(CC) $(CFLAGS) -o $@ main.c
 
 # The function, cut out of its source file whole.
@@ -68,5 +70,16 @@ efr_extract.h: $(CORE)/efuse/rtw_efuse.c
 	@grep -q '^static u8 rtw_efuse_file_read(' $@ && grep -q '^}' $@ || \
 		{ echo "efr_extract.h: rtw_efuse_file_read() not found in $<"; rm -f $@; exit 1; }
 
+# phy_StoreSwingTable(), which stores the values of a line of the TX power
+# tracking file in the table the line names. Every store must take its bound
+# from the table it is given.
+swg_extract.h: $(HAL)/hal_com_phycfg.c
+	awk '/^phy_StoreSwingTable\($$/ { p = 1; print "static void" } p { print } p && /^}/ { p = 0 }' $< > $@
+	@grep -q '^phy_StoreSwingTable($$' $@ && grep -q '^}' $@ || \
+		{ echo "swg_extract.h: phy_StoreSwingTable() not found in $<"; rm -f $@; exit 1; }
+	@grep -q 'phy_StoreSwingTable(_array, ARRAY_SIZE(_array) + BUILD_BUG_ON_ZERO(sizeof((_array)\[0\]) != 1), Data)' $< && \
+	[ "$$(grep -c 'phy_StoreSwingTable(' $<)" = 2 ] && [ "$$(grep -c 'STORE_SWING_TABLE(pRFCalibrateInfo->' $<)" = 24 ] || \
+		{ echo "swg_extract.h: a store in $< that does not take its bound from its table"; rm -f $@; exit 1; }
+
 clean:
-	rm -rf $(OUT) eq_extract.h pqs_extract.h trk_extract.h dec_extract.h efr_extract.h *.dSYM
+	rm -rf $(OUT) eq_extract.h pqs_extract.h trk_extract.h dec_extract.h efr_extract.h swg_extract.h *.dSYM

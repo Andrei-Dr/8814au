@@ -2001,26 +2001,49 @@ static struct sta_info *rtw_joinbss_update_stainfo(_adapter *padapter, struct wl
 	struct	mlme_priv	*pmlmepriv = &(padapter->mlmepriv);
 	struct wlan_network  *cur_network = &(pmlmepriv->cur_network);
 #endif/*CONFIG_RTS_FULL_BW*/
+#ifdef CONFIG_RTW_80211R
+	/* the entry holds the pairwise key a fast transition installed for this join */
+	u8 ft_key = _FALSE;
+#endif
 
 	psta = rtw_get_stainfo(pstapriv, pnetwork->network.MacAddress);
 	if (psta == NULL)
 		psta = rtw_alloc_stainfo(pstapriv, pnetwork->network.MacAddress);
-	else
+	else {
 #ifdef CONFIG_RTW_80211R
-	/* a fast transition installs this association's key before the join completes: that is of this session */
-	if (psta->ft_pairwise_key_installed == _FALSE)
+		/*
+		 * A fast transition installs this association's key before
+		 * the join completes: that is of this session. The entry's
+		 * flag counts for the join of that roam and for no other: it
+		 * is used up here, whatever this join is.
+		 */
+		ft_key = psta->ft_pairwise_key_installed == _TRUE && rtw_ft_roam(padapter);
+		psta->ft_pairwise_key_installed = _FALSE;
+		if (!ft_key)
 #endif
-		/* an entry from before this join: what it held is of an association that is over */
-		rtw_sta_session_restart(padapter, psta);
+			/* an entry from before this join: what it held is of an association that is over */
+			rtw_sta_session_restart(padapter, psta);
+	}
 
 	if (psta) { /* update ptarget_sta */
 		RTW_INFO("%s\n", __FUNCTION__);
 
 		psta->cmn.aid  = pnetwork->join_res;
 
-		/* a new association: no key of the last one is in place */
-		psta->bpairwise_key_installed = _FALSE;
-		padapter->securitypriv.grp_key_in_place = 0;
+		/*
+		 * A new association: no key of the last one is in place. Unless
+		 * a fast transition handed this association's keys over before
+		 * the join came this far: those are in place, and forgetting
+		 * them here would leave the link's management frames
+		 * unprotected both ways for as long as it lasts.
+		 */
+#ifdef CONFIG_RTW_80211R
+		if (!ft_key)
+#endif
+		{
+			psta->bpairwise_key_installed = _FALSE;
+			padapter->securitypriv.grp_key_in_place = 0;
+		}
 
 		update_sta_info(padapter, psta);
 
@@ -2038,7 +2061,7 @@ static struct sta_info *rtw_joinbss_update_stainfo(_adapter *padapter, struct wl
 		/* security related */
 #ifdef CONFIG_RTW_80211R
 		if ((padapter->securitypriv.dot11AuthAlgrthm == dot11AuthAlgrthm_8021X)
-			&& (psta->ft_pairwise_key_installed == _FALSE)) {
+			&& !ft_key) {
 #else
 		if (padapter->securitypriv.dot11AuthAlgrthm == dot11AuthAlgrthm_8021X) {
 #endif
@@ -2053,6 +2076,9 @@ static struct sta_info *rtw_joinbss_update_stainfo(_adapter *padapter, struct wl
 			rtw_tx_key_leave_hw(psta);
 			rtw_rx_defrag_flush(padapter, psta);
 			rtw_free_uc_swdec_pending_queue(padapter);
+			/* no key in place before its bytes go (rx_key.sw_key): rtw_rx_pairwise_key_kept() */
+			WRITE_ONCE(psta->rx_key.installed, 0);
+			smp_wmb();
 			_rtw_memset(&psta->rx_key, 0, sizeof(psta->rx_key));
 			_rtw_memset(padapter->securitypriv.grp_rx_key, 0, sizeof(padapter->securitypriv.grp_rx_key));
 
@@ -2068,8 +2094,6 @@ static struct sta_info *rtw_joinbss_update_stainfo(_adapter *padapter, struct wl
 			psta->ieee8021x_blocked = _TRUE;
 			psta->dot118021XPrivacy = padapter->securitypriv.dot11PrivacyAlgrthm;
 
-			/* no key in place (rx_key above) before its bytes go: rtw_rx_pairwise_key_kept() */
-			smp_wmb();
 			_rtw_memset((u8 *)&psta->dot118021x_UncstKey, 0, sizeof(union Keytype));
 			_rtw_memset((u8 *)&psta->dot11tkiprxmickey, 0, sizeof(union Keytype));
 			_rtw_memset((u8 *)&psta->dot11tkiptxmickey, 0, sizeof(union Keytype));
@@ -2697,14 +2721,15 @@ void rtw_ft_update_stainfo(_adapter *padapter, WLAN_BSSID_EX *pnetwork)
 		/* a new association: no key of the last one is in place, nor its replay state */
 		rtw_rx_defrag_flush(padapter, psta);
 		rtw_free_uc_swdec_pending_queue(padapter);
+		/* no key in place before its bytes go (rx_key.sw_key): rtw_rx_pairwise_key_kept() */
+		WRITE_ONCE(psta->rx_key.installed, 0);
+		smp_wmb();
 		_rtw_memset(&psta->rx_key, 0, sizeof(psta->rx_key));
 		_rtw_memset(padapter->securitypriv.grp_rx_key, 0, sizeof(padapter->securitypriv.grp_rx_key));
 
 		psta->ieee8021x_blocked = _TRUE;
 		psta->dot118021XPrivacy = padapter->securitypriv.dot11PrivacyAlgrthm;
 
-		/* no key in place (rx_key above) before its bytes go: rtw_rx_pairwise_key_kept() */
-		smp_wmb();
 		_rtw_memset((u8 *)&psta->dot118021x_UncstKey, 0, sizeof(union Keytype));
 		_rtw_memset((u8 *)&psta->dot11tkiprxmickey, 0, sizeof(union Keytype));
 		_rtw_memset((u8 *)&psta->dot11tkiptxmickey, 0, sizeof(union Keytype));
@@ -2745,7 +2770,7 @@ void rtw_ft_reassoc_event_callback(_adapter *padapter, u8 *pbuf)
 	rtw_cfg80211_ft_event(padapter, &ft_evt_parms);
 	RTW_INFO("%s: to "MAC_FMT"\n", __func__, MAC_ARG(ft_evt_parms.target_ap));
 
-	rtw_mfree((u8 *)pft_roam->ft_event.target_ap, ETH_ALEN);
+	rtw_mfree((u8 *)ft_evt_parms.target_ap, ETH_ALEN);
 err_1:
 	rtw_mfree((u8 *)ft_evt_parms.ies, ft_evt_parms.ies_len);
 err_2:
@@ -4332,69 +4357,32 @@ int rtw_cached_pmkid(_adapter *Adapter, u8 *bssid)
 	return SecIsInPMKIDList(Adapter, bssid);
 }
 
-int rtw_rsn_sync_pmkid(_adapter *adapter, u8 *ie, uint ie_len, int i_ent)
+/* ie is an RSN element of ie_len bytes in a buffer of ie_max bytes; see rtw_rsne_set_pmkid() */
+int rtw_rsn_sync_pmkid(_adapter *adapter, u8 *ie, uint ie_len, uint ie_max, int i_ent)
 {
 	struct security_priv *sec = &adapter->securitypriv;
-	struct rsne_info info;
-	u8 gm_cs[4];
-	int i;
+	const u8 *pmkid = i_ent >= 0 ? sec->PMKIDList[i_ent].PMKID : NULL;
+	uint len;
 
-	rtw_rsne_info_parse(ie, ie_len, &info);
-
-	if (info.err) {
+	len = rtw_rsne_set_pmkid(ie, ie_len, ie_max, pmkid);
+	if (!len) {
 		RTW_WARN(FUNC_ADPT_FMT" rtw_rsne_info_parse error\n"
 			, FUNC_ADPT_ARG(adapter));
 		return 0;
 	}
 
-	if (i_ent < 0 && info.pmkid_cnt == 0)
-		goto exit;
+	if (pmkid)
+		RTW_INFO(FUNC_ADPT_FMT" PMKID:"KEY_FMT", element of %u bytes, was %u\n"
+			, FUNC_ADPT_ARG(adapter), KEY_ARG(pmkid), len, ie_len);
+	else if (len != ie_len)
+		RTW_INFO(FUNC_ADPT_FMT" no PMKID, element of %u bytes, was %u\n"
+			, FUNC_ADPT_ARG(adapter), len, ie_len);
 
-	if (i_ent >= 0 && info.pmkid_cnt == 1 && _rtw_memcmp(info.pmkid_list, sec->PMKIDList[i_ent].PMKID, 16)) {
-		RTW_INFO(FUNC_ADPT_FMT" has carried the same PMKID:"KEY_FMT"\n"
-			, FUNC_ADPT_ARG(adapter), KEY_ARG(&sec->PMKIDList[i_ent].PMKID));
-		goto exit;
-	}
-
-	/* bakcup group mgmt cs */
-	if (info.gmcs)
-		_rtw_memcpy(gm_cs, info.gmcs, 4);
-
-	if (info.pmkid_cnt) {
-		RTW_INFO(FUNC_ADPT_FMT" remove original PMKID, count:%u\n"
-			 , FUNC_ADPT_ARG(adapter), info.pmkid_cnt);
-		for (i = 0; i < info.pmkid_cnt; i++)
-			RTW_INFO("    "KEY_FMT"\n", KEY_ARG(info.pmkid_list + i * 16));
-	}
-
-	if (i_ent >= 0) {
-		RTW_INFO(FUNC_ADPT_FMT" append PMKID:"KEY_FMT"\n"
-			, FUNC_ADPT_ARG(adapter), KEY_ARG(sec->PMKIDList[i_ent].PMKID));
-
-		info.pmkid_cnt = 1; /* update new pmkid_cnt */
-		_rtw_memcpy(info.pmkid_list, sec->PMKIDList[i_ent].PMKID, 16);
-	} else
-		info.pmkid_cnt = 0; /* update new pmkid_cnt */
-
-	RTW_PUT_LE16(info.pmkid_list - 2, info.pmkid_cnt);
-	if (info.gmcs)
-		_rtw_memcpy(info.pmkid_list + 16 * info.pmkid_cnt, gm_cs, 4);
-
-	ie_len = 1 + 1 + 2 + 4
-		+ 2 + 4 * info.pcs_cnt
-		+ 2 + 4 * info.akm_cnt
-		+ 2
-		+ 2 + 16 * info.pmkid_cnt
-		+ (info.gmcs ? 4 : 0)
-		;
-	
-	ie[1] = (u8)(ie_len - 2);
-
-exit:
-	return ie_len;
+	return len;
 }
 
-sint rtw_restruct_sec_ie(_adapter *adapter, u8 *out_ie)
+/* out_ie has room for out_max bytes; what does not fit is left out, and 0 is the answer */
+sint rtw_restruct_sec_ie(_adapter *adapter, u8 *out_ie, uint out_max)
 {
 	u8 authmode = 0x0;
 	uint	ielength = 0;
@@ -4410,11 +4398,16 @@ sint rtw_restruct_sec_ie(_adapter *adapter, u8 *out_ie)
 		authmode = _WPA2_IE_ID_;
 
 	if (check_fwstate(pmlmepriv, WIFI_UNDER_WPS)) {
+		if (psecuritypriv->wps_ie_len > out_max)
+			return 0;
 		_rtw_memcpy(out_ie, psecuritypriv->wps_ie, psecuritypriv->wps_ie_len);
 		ielength = psecuritypriv->wps_ie_len;
 
 	} else if ((authmode == _WPA_IE_ID_) || (authmode == _WPA2_IE_ID_)) {
-		/* copy RSN or SSN		 */
+		/* copy RSN or SSN: as many bytes as its length byte states, all of them kept */
+		BUILD_BUG_ON(sizeof(psecuritypriv->supplicant_ie) < 2 + 255);
+		if (psecuritypriv->supplicant_ie[1] + 2u > out_max)
+			return 0;
 		_rtw_memcpy(out_ie, psecuritypriv->supplicant_ie, psecuritypriv->supplicant_ie[1] + 2);
 		/* debug for CONFIG_IEEE80211W
 		{
@@ -4430,7 +4423,7 @@ sint rtw_restruct_sec_ie(_adapter *adapter, u8 *out_ie)
 
 	if (authmode == WLAN_EID_RSN) {
 		iEntry = SecIsInPMKIDList(adapter, pmlmepriv->assoc_bssid);
-		ielength = rtw_rsn_sync_pmkid(adapter, out_ie, ielength, iEntry);
+		ielength = rtw_rsn_sync_pmkid(adapter, out_ie, ielength, out_max, iEntry);
 	}
 
 	return ielength;

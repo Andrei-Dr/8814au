@@ -2790,7 +2790,7 @@ unsigned int OnAssocReq(_adapter *padapter, union recv_frame *precv_frame)
 #ifdef CONFIG_IEEE80211W
 		if (pstat->bpairwise_key_installed == _TRUE && (pstat->flags & WLAN_STA_MFP)) {
 			RTW_INFO(MAC_FMT"\n", MAC_ARG(pstat->cmn.mac_addr));
-			issue_action_SA_Query(padapter, pstat->cmn.mac_addr, 0, 0, IEEE80211W_RIGHT_KEY);
+			rtw_sa_query_start(padapter, pstat);
 		}
 #endif /* CONFIG_IEEE80211W */
 #endif /* CONFIG_NATIVEAP_MLME */
@@ -6983,7 +6983,8 @@ unsigned int OnAction_ft(_adapter *padapter, union recv_frame *precv_frame)
 		pie = rtw_get_ie(pframe_body + 16, _MDIE_, &ft_ie_len,
 				 frame_len - sizeof(struct rtw_ieee80211_hdr_3addr) - 16);
 		if (pie) {
-			if (!_rtw_memcmp(&pft_roam->mdid, pie+2, 2)) {
+			/* the MDID is the first two bytes of the element's body */
+			if (ft_ie_len < 2 || !_rtw_memcmp(&pft_roam->mdid, pie+2, 2)) {
 				RTW_ERR("FT: Invalid MDID\n");
 				goto exit;
 			}
@@ -6995,8 +6996,9 @@ unsigned int OnAction_ft(_adapter *padapter, union recv_frame *precv_frame)
 		/*Disconnect current AP*/
 		receive_disconnect(padapter, pmlmepriv->cur_network.network.MacAddress, WLAN_REASON_ACTIVE_ROAM, _FALSE);
 
-		pft_roam->ft_action_len = frame_len;
-		_rtw_memcpy(pft_roam->ft_action, pframe, rtw_min(frame_len, RTW_FT_MAX_IE_SZ));
+		/* the length kept is the length of what is kept: ft_action[] takes the first RTW_FT_MAX_IE_SZ bytes */
+		pft_roam->ft_action_len = rtw_min(frame_len, RTW_FT_MAX_IE_SZ);
+		_rtw_memcpy(pft_roam->ft_action, pframe, pft_roam->ft_action_len);
 		ret = _SUCCESS;
 		break;
 	case RTW_WLAN_ACTION_FT_REQ:
@@ -7299,6 +7301,10 @@ unsigned int OnAction_sa_query(_adapter *padapter, union recv_frame *precv_frame
 
 	RTW_INFO("OnAction_sa_query\n");
 
+	/* the action and the transaction identifier are read below: a frame that ends before them is dropped */
+	if (precv_frame->u.hdr.len < WLAN_HDR_A3_LEN + 4)
+		return _SUCCESS;
+
 	switch (pframe[WLAN_HDR_A3_LEN + 1]) {
 	case 0: /* SA Query req */
 		_rtw_memcpy(&tid, &pframe[WLAN_HDR_A3_LEN + 2], sizeof(u16));
@@ -7308,12 +7314,31 @@ unsigned int OnAction_sa_query(_adapter *padapter, union recv_frame *precv_frame
 		break;
 
 	case 1: /* SA Query rsp */
-		psta = rtw_get_stainfo(pstapriv, get_addr2_ptr(pframe));
-		if (psta != NULL)
-			_cancel_timer_ex(&psta->dot11w_expire_timer);
-
 		_rtw_memcpy(&tid, &pframe[WLAN_HDR_A3_LEN + 2], sizeof(u16));
-		RTW_INFO("OnAction_sa_query response,action=%d, tid=%04x, cancel timer\n", pframe[WLAN_HDR_A3_LEN + 1], tid);
+		psta = rtw_get_stainfo(pstapriv, get_addr2_ptr(pframe));
+		if (psta != NULL) {
+			_irqL irqL;
+			int answered;
+
+			/* the answer to a request sent to this station, or nothing: only that stops the timeout */
+			_enter_critical_bh(&psta->lock, &irqL);
+			answered = rtw_sa_query_answer(&psta->sa_query
+				, rtw_sta_timer_due(psta, psta->sa_query_session), tid);
+			_exit_critical_bh(&psta->lock, &irqL);
+			if (answered) {
+				_cancel_timer_ex(&psta->dot11w_expire_timer);
+				/*
+				 * The handler the stop waited for may have sent one more
+				 * request and lost its timer to this stop: nothing is
+				 * asked any more.
+				 */
+				_enter_critical_bh(&psta->lock, &irqL);
+				rtw_sa_query_settled(&psta->sa_query);
+				_exit_critical_bh(&psta->lock, &irqL);
+			}
+			RTW_INFO("OnAction_sa_query response,action=%d, tid=%04x, %s\n", pframe[WLAN_HDR_A3_LEN + 1], tid
+				, answered ? "cancel timer" : "no request with it: ignored");
+		}
 		break;
 	default:
 		break;
@@ -9265,16 +9290,26 @@ void _issue_assocreq(_adapter *padapter, u8 is_reassoc)
 			} else
 #endif
 			{
+				u8 *rsne = (u8 *)pIE;
 #ifdef CONFIG_IOCTL_CFG80211
+				/*
+				 * The cached PMKID goes into a copy that has room for
+				 * the longest element: the elements of the join stay
+				 * as they are, the one behind this one too.
+				 */
+				u8 rsne_buf[2 + 255];
+
 				if (rtw_sec_chk_auth_alg(padapter, WLAN_AUTH_OPEN) &&
 					rtw_sec_chk_auth_type(padapter, NL80211_AUTHTYPE_SAE)) {
 					s32 entry = rtw_cached_pmkid(padapter, pmlmepriv->assoc_bssid);
 
-					rtw_rsn_sync_pmkid(padapter, (u8 *)pIE, (pIE->Length + 2), entry);
+					_rtw_memcpy(rsne_buf, pIE, pIE->Length + 2);
+					if (rtw_rsn_sync_pmkid(padapter, rsne_buf, pIE->Length + 2, sizeof(rsne_buf), entry))
+						rsne = rsne_buf;
 				}
 #endif /* CONFIG_IOCTL_CFG80211 */
 
-				pframe = rtw_set_ie(pframe, EID_WPA2, pIE->Length, pIE->data, &(pattrib->pktlen));
+				pframe = rtw_set_ie(pframe, EID_WPA2, rsne[1], rsne + 2, &(pattrib->pktlen));
 			}
 			break;
 #ifdef CONFIG_80211N_HT
@@ -10039,6 +10074,7 @@ void issue_action_SA_Query(_adapter *padapter, unsigned char *raddr, unsigned ch
 {
 	u8	category = RTW_WLAN_CATEGORY_SA_QUERY;
 	u16	reason_code;
+	u16	req_tid;
 	struct xmit_frame		*pmgntframe;
 	struct pkt_attrib		*pattrib;
 	u8					*pframe;
@@ -10094,15 +10130,22 @@ void issue_action_SA_Query(_adapter *padapter, unsigned char *raddr, unsigned ch
 
 	switch (action) {
 	case 0: /* SA Query req */
-		pframe = rtw_set_fixed_ie(pframe, 2, (unsigned char *)&pmlmeext->sa_query_seq, &pattrib->pktlen);
-		pmlmeext->sa_query_seq++;
+		req_tid = pmlmeext->sa_query_seq++;
+		pframe = rtw_set_fixed_ie(pframe, 2, (unsigned char *)&req_tid, &pattrib->pktlen);
 		/* send sa query request to AP, AP should reply sa query response in 1 second */
 		if (pattrib->key_type == IEEE80211W_RIGHT_KEY) {
 			psta = rtw_get_stainfo(pstapriv, pwlanhdr->addr1);
 			if (psta != NULL) {
-				/* RTW_INFO("%s, %d, set dot11w_expire_timer\n", __func__, __LINE__); */
+				_irqL irqL;
+
+				/* the answer is known by this identifier (OnAction_sa_query()) */
+				_enter_critical_bh(&psta->lock, &irqL);
+				rtw_sa_query_sent(&psta->sa_query
+					, rtw_sta_timer_due(psta, psta->sa_query_session), req_tid);
+				_exit_critical_bh(&psta->lock, &irqL);
+				/* the next request is due then, or the timeout (sa_query_timer_hdl()) */
 				rtw_sta_set_timer(padapter, psta, pwlanhdr->addr1,
-					&psta->dot11w_expire_timer, &psta->sa_query_session, 1000);
+					&psta->dot11w_expire_timer, &psta->sa_query_session, RTW_SA_QUERY_RETRY_MS);
 			}
 		}
 		break;
@@ -10119,6 +10162,23 @@ void issue_action_SA_Query(_adapter *padapter, unsigned char *raddr, unsigned ch
 	pattrib->last_txcmdsz = pattrib->pktlen;
 
 	dump_mgntframe(padapter, pmgntframe);
+}
+
+/*
+ * Something unprotected claims the association with this station is over:
+ * the SA Query procedure starts with a first request, unless one runs with
+ * the station already (rtw_pmf.h). The retry timer sends the others.
+ */
+void rtw_sa_query_start(_adapter *padapter, struct sta_info *psta)
+{
+	_irqL irqL;
+	int start;
+
+	_enter_critical_bh(&psta->lock, &irqL);
+	start = rtw_sa_query_begin(&psta->sa_query, rtw_sta_timer_due(psta, psta->sa_query_session));
+	_exit_critical_bh(&psta->lock, &irqL);
+	if (start)
+		issue_action_SA_Query(padapter, psta->cmn.mac_addr, 0, 0, IEEE80211W_RIGHT_KEY);
 }
 #endif /* CONFIG_IEEE80211W */
 
@@ -11475,6 +11535,8 @@ void start_clnt_auth(_adapter *padapter)
 
 #ifdef CONFIG_IOCTL_CFG80211
 	if (rtw_sec_chk_auth_type(padapter, NL80211_AUTHTYPE_SAE)) {
+		_irqL irqL;
+
 		if (rtw_cached_pmkid(padapter, get_my_bssid(&pmlmeinfo->network)) != -1) {
 			RTW_INFO("SAE: PMKSA cache entry found\n");
 			padapter->securitypriv.auth_alg = WLAN_AUTH_OPEN;
@@ -11482,6 +11544,17 @@ void start_clnt_auth(_adapter *padapter)
 		}
 
 		RTW_PRINT("SAE: start external auth\n");
+		/*
+		 * The status that starts the association is this authentication's:
+		 * one taken before, for any BSS, is not acted on from here on.
+		 * Under the lock rtw_cfg80211_external_auth_status() looks at the
+		 * BSS and stores under: a status it has found to be for the join
+		 * before this one is in before the clearing, not behind it.
+		 */
+		_enter_critical_bh(&padapter->security_key_mutex, &irqL);
+		padapter->securitypriv.extauth_status = WLAN_STATUS_UNSPECIFIED_FAILURE;
+		_rtw_memset(padapter->securitypriv.extauth_bssid, 0, ETH_ALEN);
+		_exit_critical_bh(&padapter->security_key_mutex, &irqL);
 		rtw_cfg80211_external_auth_request(padapter, NULL);
 		return;
 	}
@@ -13429,6 +13502,8 @@ void sa_query_timer_hdl(void *ctx)
 	struct sta_priv *pstapriv = &padapter->stapriv;
 	struct mlme_priv *pmlmepriv = &padapter->mlmepriv;
 	u8 addr[ETH_ALEN];
+	enum rtw_sa_query_due due;
+	u8 sent;
 
 	/*
 	 * rtw_free_stainfo() does not wait for this callback, so the entry may
@@ -13445,6 +13520,37 @@ void sa_query_timer_hdl(void *ctx)
 	 */
 	if (!rtw_sta_timer_due(psta, psta->sa_query_session))
 		return;
+
+	/*
+	 * The retry timeout: another request while the procedure has tries
+	 * left, the end of the association once all of them went unanswered.
+	 */
+	_enter_critical_bh(&psta->lock, &irqL);
+	/* asked again under the lock: the entry may have changed hands since the look above */
+	due = rtw_sa_query_expired(&psta->sa_query, rtw_sta_timer_due(psta, psta->sa_query_session));
+	sent = psta->sa_query.sent;
+	_exit_critical_bh(&psta->lock, &irqL);
+
+	if (due == RTW_SA_QUERY_IDLE)
+		return;
+
+	if (due == RTW_SA_QUERY_RESEND) {
+		bool missed;
+
+		/* it keeps its identifier with the station and arms this timer again */
+		issue_action_SA_Query(padapter, addr, 0, 0, IEEE80211W_RIGHT_KEY);
+
+		/* not sent (no frame to be had, the channel not ours yet): the try is spent all the same */
+		_enter_critical_bh(&psta->lock, &irqL);
+		missed = psta->sa_query.sent == sent;
+		if (missed)
+			rtw_sa_query_missed(&psta->sa_query);
+		_exit_critical_bh(&psta->lock, &irqL);
+		if (missed)
+			rtw_sta_set_timer(padapter, psta, addr,
+				&psta->dot11w_expire_timer, &psta->sa_query_session, RTW_SA_QUERY_RETRY_MS);
+		return;
+	}
 
 	if (check_fwstate(pmlmepriv, WIFI_STATION_STATE) == _TRUE &&
 	    check_fwstate(pmlmepriv, _FW_LINKED) == _TRUE)
@@ -13512,10 +13618,17 @@ void rtw_ft_start_clnt_join(_adapter *padapter)
 
 	if (rtw_ft_otd_roam(padapter)) {
 		pmlmeinfo->state = WIFI_FW_AUTH_SUCCESS | WIFI_FW_STATION_STATE;
+		/*
+		 * The elements of the FT response kept in ft_action[]: behind
+		 * the header and the 16 bytes of category, action, the two
+		 * addresses and the status, to the end of what was kept.
+		 */
 		pft_roam->ft_event.ies =
 			(pft_roam->ft_action + sizeof(struct rtw_ieee80211_hdr_3addr) + 16);
-		pft_roam->ft_event.ies_len =
-			(pft_roam->ft_action_len - sizeof(struct rtw_ieee80211_hdr_3addr));
+		pft_roam->ft_event.ies_len = 0;
+		if (pft_roam->ft_action_len > sizeof(struct rtw_ieee80211_hdr_3addr) + 16)
+			pft_roam->ft_event.ies_len =
+				(pft_roam->ft_action_len - sizeof(struct rtw_ieee80211_hdr_3addr) - 16);
 
 		/*Not support RIC*/
 		pft_roam->ft_event.ric_ies =  NULL;
@@ -13769,7 +13882,7 @@ void rtw_ft_report_evt(_adapter *padapter)
 	rtw_ft_lock_set_status(padapter, RTW_FT_AUTHENTICATED_STA, &irqL);
 	rtw_cfg80211_ft_event(padapter, &ft_evt_parms);
 	RTW_INFO("FT: rtw_ft_report_evt\n");
-	rtw_mfree((u8 *)pft_roam->ft_event.target_ap, ETH_ALEN);
+	rtw_mfree((u8 *)ft_evt_parms.target_ap, ETH_ALEN);
 err_1:
 	rtw_mfree((u8 *)ft_evt_parms.ies, ft_evt_parms.ies_len);
 err_2:
@@ -16705,6 +16818,13 @@ exit:
 	return connect_allow == _TRUE ? _SUCCESS : _FAIL;
 }
 
+/*
+ * The fields of the private command lie at fixed offsets: action at 0,
+ * BSSID at 4, SSID at 10 (32 bytes), SSID length at 42 (8 bytes), AKM
+ * suite at 58, status at 62, and last the PMKID at 64.
+ */
+#define RTW_EXT_AUTH_STATUS_CMD_LEN	(64 + PMKID_LEN)
+
 void rtw_set_external_auth_status(_adapter *padapter,
 	const void *data, int len)
 {
@@ -16712,12 +16832,21 @@ void rtw_set_external_auth_status(_adapter *padapter,
 	struct net_device *dev = padapter->pnetdev;
 	struct wiphy *wiphy = adapter_to_wiphy(padapter);
 	struct rtw_external_auth_params params;
+	u64 ssid_len;
+
+	/* all of the fields have to be there, and the SSID has to fit its field */
+	if (!data || len < RTW_EXT_AUTH_STATUS_CMD_LEN)
+		return;
+	ssid_len = RTW_GET_BE64((u8 *)data + 42);
+	if (ssid_len > WLAN_SSID_MAXLEN)
+		return;
 
 	/* convert data to external_auth_params */
+	_rtw_memset(&params, 0, sizeof(params));
 	params.action = RTW_GET_BE32((u8 *)data);
 	_rtw_memcpy(&params.bssid, (u8 *)data + 4, ETH_ALEN);
 	_rtw_memcpy(&params.ssid.ssid, (u8 *)data + 10, WLAN_SSID_MAXLEN);
-	params.ssid.ssid_len = RTW_GET_BE64((u8 *)data + 42);
+	params.ssid.ssid_len = (u8)ssid_len;
 	params.key_mgmt_suite = RTW_GET_BE32((u8 *)data + 58);
 	params.status = RTW_GET_BE16((u8 *)data + 62);
 	_rtw_memcpy(&params.pmkid, (u8 *)data + 64, PMKID_LEN);

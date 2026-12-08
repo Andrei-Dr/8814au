@@ -2913,36 +2913,30 @@ u8 rtw_init_drv_sw(_adapter *padapter)
 
 	ret8 = rtw_init_default_value(padapter);
 
-	if ((rtw_init_cmd_priv(&padapter->cmdpriv)) == _FAIL) {
-		ret8 = _FAIL;
-		goto exit;
-	}
+	/*
+	 * From here a step that fails takes back the steps before it, in
+	 * reverse, at the labels at the end: see there.
+	 */
+	if ((rtw_init_cmd_priv(&padapter->cmdpriv)) == _FAIL)
+		goto fail;
 
 	padapter->cmdpriv.padapter = padapter;
 
-	if ((rtw_init_evt_priv(&padapter->evtpriv)) == _FAIL) {
-		ret8 = _FAIL;
-		goto exit;
-	}
+	if ((rtw_init_evt_priv(&padapter->evtpriv)) == _FAIL)
+		goto free_cmd;
 
 	if (is_primary_adapter(padapter))
 		rtw_rfctl_init(padapter);
 
 	if (is_primary_adapter(padapter)) {
-		if (rtw_hal_rfpath_init(padapter) == _FAIL) {
-			ret8 = _FAIL;
-			goto exit;
-		}
-		if (rtw_hal_trxnss_init(padapter) == _FAIL) {
-			ret8 = _FAIL;
-			goto exit;
-		}
+		if (rtw_hal_rfpath_init(padapter) == _FAIL)
+			goto free_evt;
+		if (rtw_hal_trxnss_init(padapter) == _FAIL)
+			goto free_evt;
 	}
 
-	if (rtw_init_mlme_priv(padapter) == _FAIL) {
-		ret8 = _FAIL;
-		goto exit;
-	}
+	if (rtw_init_mlme_priv(padapter) == _FAIL)
+		goto free_evt;
 
 #ifdef CONFIG_P2P
 	rtw_init_wifidirect_timers(padapter);
@@ -2957,16 +2951,13 @@ u8 rtw_init_drv_sw(_adapter *padapter)
 #endif
 #endif /* CONFIG_P2P */
 
-	if (init_mlme_ext_priv(padapter) == _FAIL) {
-		ret8 = _FAIL;
-		goto exit;
-	}
+	if (init_mlme_ext_priv(padapter) == _FAIL)
+		goto free_mlme;
 
 #ifdef CONFIG_TDLS
 	if (rtw_init_tdls_info(padapter) == _FAIL) {
 		RTW_INFO("Can't rtw_init_tdls_info\n");
-		ret8 = _FAIL;
-		goto exit;
+		goto free_mlme_ext;
 	}
 #endif /* CONFIG_TDLS */
 
@@ -2976,14 +2967,12 @@ u8 rtw_init_drv_sw(_adapter *padapter)
 
 	if (_rtw_init_xmit_priv(&padapter->xmitpriv, padapter) == _FAIL) {
 		RTW_INFO("Can't _rtw_init_xmit_priv\n");
-		ret8 = _FAIL;
-		goto exit;
+		goto free_mlme_ext;
 	}
 
 	if (_rtw_init_recv_priv(&padapter->recvpriv, padapter) == _FAIL) {
 		RTW_INFO("Can't _rtw_init_recv_priv\n");
-		ret8 = _FAIL;
-		goto exit;
+		goto free_xmit;
 	}
 	/* add for CONFIG_IEEE80211W, none 11w also can use */
 	_rtw_spinlock_init(&padapter->security_key_mutex);
@@ -2993,8 +2982,7 @@ u8 rtw_init_drv_sw(_adapter *padapter)
 
 	if (_rtw_init_sta_priv(&padapter->stapriv) == _FAIL) {
 		RTW_INFO("Can't _rtw_init_sta_priv\n");
-		ret8 = _FAIL;
-		goto exit;
+		goto free_recv;
 	}
 
 	padapter->setband = WIFI_FREQUENCY_BAND_AUTO;
@@ -3058,19 +3046,44 @@ u8 rtw_init_drv_sw(_adapter *padapter)
 	memset(pwdev_priv->pno_mac_addr, 0xFF, ETH_ALEN);
 #endif
 
-exit:
-#ifdef CONFIG_NEW_SIGNAL_STAT_PROCESS
-	/*
-	 * The caller frees the adapter on a failure: the signal timer that
-	 * _rtw_init_recv_priv() armed, the one timer armed here, must not
-	 * outlive it.
-	 */
-	if (ret8 == _FAIL)
-		_shutdown_timer(&padapter->recvpriv.signal_stat_timer);
-#endif
-
 	return ret8;
 
+	/*
+	 * A step failed: the caller frees the adapter and must not call
+	 * rtw_free_drv_sw(). Taken back here is what the steps before the
+	 * failed one set up, each by the function rtw_free_drv_sw() frees it
+	 * with, and nothing else. The adapter of a virtual interface begins as
+	 * a byte copy of the primary's (rtw_drv_add_vir_if()): every structure
+	 * a step has not reached still holds the primary's buffers, its
+	 * recv_priv.adapter and its armed signal timer, and freeing or
+	 * stopping those through the copy takes them from the running primary.
+	 * The step that failed keeps what it had allocated up to there: none of
+	 * the init functions takes back half of itself, and on a copy the rest
+	 * of that structure is the primary's too.
+	 *
+	 * The one timer a step arms is the signal timer, armed by
+	 * _rtw_init_recv_priv() only when it succeeds: it is stopped where that
+	 * step is taken back, and nowhere before.
+	 */
+free_recv:
+#ifdef CONFIG_NEW_SIGNAL_STAT_PROCESS
+	_shutdown_timer(&padapter->recvpriv.signal_stat_timer);
+#endif
+	_rtw_free_recv_priv(&padapter->recvpriv);
+free_xmit:
+	_rtw_free_xmit_priv(&padapter->xmitpriv);
+free_mlme_ext:
+	free_mlme_ext_priv(&padapter->mlmeextpriv);
+free_mlme:
+	rtw_free_mlme_priv(&padapter->mlmepriv);
+free_evt:
+	if (is_primary_adapter(padapter))
+		rtw_rfctl_deinit(padapter);
+	rtw_free_evt_priv(&padapter->evtpriv);
+free_cmd:
+	rtw_free_cmd_priv(&padapter->cmdpriv);
+fail:
+	return _FAIL;
 }
 
 #ifdef CONFIG_WOWLAN
@@ -3589,12 +3602,17 @@ _adapter *rtw_drv_add_vir_if(_adapter *primary_padapter,
 
 	/* step init_io_priv */
 	if ((rtw_init_io_priv(padapter, set_intf_ops)) == _FAIL) {
-		goto free_adapter;
+		goto unhook;
 	}
 
-	/*init drv data*/
+	/*
+	 * init drv data. On a failure it has taken back what it set up, and
+	 * rtw_free_drv_sw() is not for this adapter: everything else in it is
+	 * still the copy of the primary made above, and that function would
+	 * free the primary's buffers and stop the primary's timers through it.
+	 */
 	if (rtw_init_drv_sw(padapter) != _SUCCESS)
-		goto free_drv_sw;
+		goto unhook;
 
 
 	/*get mac address from primary_padapter*/
@@ -3623,9 +3641,14 @@ _adapter *rtw_drv_add_vir_if(_adapter *primary_padapter,
 
 	res = _SUCCESS;
 
-free_drv_sw:
-	if (res != _SUCCESS && padapter)
-		rtw_free_drv_sw(padapter);
+unhook:
+	/*
+	 * The device object lists no adapter that is about to be freed: the
+	 * caller's clean-up walks that list (rtw_drv_stop_vir_ifaces(),
+	 * rtw_drv_free_vir_ifaces()) and would stop and free this one again.
+	 */
+	if (res != _SUCCESS)
+		pdvobjpriv->padapters[--pdvobjpriv->iface_nums] = NULL;
 free_adapter:
 	if (res != _SUCCESS && padapter) {
 		rtw_vmfree((u8 *)padapter, sizeof(*padapter));

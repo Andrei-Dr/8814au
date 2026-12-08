@@ -1,0 +1,265 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * Tests of include/rtw_pmf.h: the management frame protection rules that are
+ * plain logic. See the Makefile.
+ */
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef uint8_t u8;
+typedef uint16_t u16;
+typedef uint32_t u32;
+
+#include "rtw_pmf.h"
+
+static unsigned long t_checks, t_failures;
+
+#define CHECK(cond, ...) \
+	do { \
+		t_checks++; \
+		if (!(cond)) { \
+			t_failures++; \
+			if (t_failures <= 20) { \
+				fprintf(stderr, "FAIL %s:%d: ", __FILE__, __LINE__); \
+				fprintf(stderr, __VA_ARGS__); \
+				fprintf(stderr, "\n"); \
+			} \
+		} \
+	} while (0)
+
+/*
+ * rtw_pmf_rx_checked(): the protection rules hold from the BIP key on, and
+ * from the pairwise key of a protecting peer on; with neither, nothing is
+ * checked. rtw_pmf_bip_verifiable(): only with a BIP key.
+ */
+static void test_rx_checked(void)
+{
+	int bip, mfp, keyed;
+
+	/* the link the rule was missing for: a protecting peer, its pairwise key in, no BIP key (yet, or ever) */
+	CHECK(rtw_pmf_rx_checked(0, 1, 1), "a protecting peer with its pairwise key, no BIP key");
+	/* a network without protection: a frame with the Protected bit is its handler's (shared-key authentication) */
+	CHECK(!rtw_pmf_rx_checked(0, 0, 0), "no protection at all");
+	CHECK(!rtw_pmf_rx_checked(0, 0, 1), "a peer with a pairwise key and no protection");
+	/* the handshake is still on: the peer can protect nothing yet */
+	CHECK(!rtw_pmf_rx_checked(0, 1, 0), "a protecting peer without its pairwise key");
+	/* the callers hand over bits of flag words */
+	CHECK(rtw_pmf_rx_checked(0, 0x400, 0x80), "flags given as bits");
+
+	for (bip = 0; bip <= 1; bip++) {
+		for (mfp = 0; mfp <= 1; mfp++) {
+			for (keyed = 0; keyed <= 1; keyed++) {
+				CHECK(!!rtw_pmf_rx_checked(bip, mfp, keyed) == (bip || (mfp && keyed)),
+				      "checked: bip %d mfp %d keyed %d", bip, mfp, keyed);
+				/* what is verified with the BIP key is checked at all */
+				CHECK(!rtw_pmf_bip_verifiable(bip) || rtw_pmf_rx_checked(bip, mfp, keyed),
+				      "verifiable and not checked: bip %d mfp %d keyed %d", bip, mfp, keyed);
+			}
+		}
+	}
+	CHECK(rtw_pmf_bip_verifiable(1) && rtw_pmf_bip_verifiable(0x10), "a BIP key verifies");
+	CHECK(!rtw_pmf_bip_verifiable(0), "no BIP key verifies nothing");
+}
+
+/*
+ * rtw_sa_query_sent() and rtw_sa_query_answer(): a response is the answer
+ * only if it carries the identifier of a request that is out, of the
+ * association the station has now.
+ */
+static void test_sa_query_answer(void)
+{
+	static const u16 ids[] = { 0, 1, 2, 0x00ff, 0x0100, 0x1234, 0x3412, 0x7fff, 0x8000, 0xfffe, 0xffff };
+	struct rtw_sa_query q;
+	unsigned int i, j, n;
+
+	/* nothing is asked: nothing is an answer */
+	memset(&q, 0, sizeof(q));
+	for (i = 0; i < sizeof(ids) / sizeof(ids[0]); i++)
+		CHECK(!rtw_sa_query_answer(&q, 1, ids[i]), "an answer to no request (%04x)", ids[i]);
+
+	/* one request: its identifier answers, once; every other one does not, and leaves the request out */
+	for (i = 0; i < sizeof(ids) / sizeof(ids[0]); i++) {
+		memset(&q, 0, sizeof(q));
+		rtw_sa_query_sent(&q, 1, ids[i]);
+		for (j = 0; j < sizeof(ids) / sizeof(ids[0]); j++)
+			if (j != i)
+				CHECK(!rtw_sa_query_answer(&q, 1, ids[j]), "%04x answers a request with %04x", ids[j], ids[i]);
+		CHECK(q.sent == 1, "a response that is no answer took the request away");
+		CHECK(rtw_sa_query_answer(&q, 1, ids[i]), "the identifier %04x of the request is no answer", ids[i]);
+		CHECK(q.sent == 0, "an answered request is still out");
+		CHECK(!rtw_sa_query_answer(&q, 1, ids[i]), "the answer %04x counts twice", ids[i]);
+	}
+
+	/* several requests: the identifier of any of them answers, and then all of them are over */
+	for (n = 2; n <= RTW_SA_QUERY_TRIES; n++) {
+		for (i = 0; i < n; i++) {
+			memset(&q, 0, sizeof(q));
+			for (j = 0; j < n; j++)
+				rtw_sa_query_sent(&q, 1, (u16)(0x100 + j));
+			CHECK(q.sent == n, "%u requests are %u", n, q.sent);
+			CHECK(!rtw_sa_query_answer(&q, 1, (u16)(0x100 + n)), "the next identifier answers");
+			CHECK(!rtw_sa_query_answer(&q, 1, 0x00ff), "the identifier before the first answers");
+			CHECK(rtw_sa_query_answer(&q, 1, (u16)(0x100 + i)), "request %u of %u is not answered by its identifier", i, n);
+			for (j = 0; j < n; j++)
+				CHECK(!rtw_sa_query_answer(&q, 1, (u16)(0x100 + j)), "request %u still out after the answer", j);
+		}
+	}
+
+	/* more requests than the table holds: the oldest are forgotten, the newest answer */
+	for (i = 0; i < RTW_SA_QUERY_TRIES + 2; i++) {
+		memset(&q, 0, sizeof(q));
+		for (j = 0; j < RTW_SA_QUERY_TRIES + 2; j++)
+			rtw_sa_query_sent(&q, 1, (u16)(0x200 + j));
+		CHECK(q.sent == RTW_SA_QUERY_TRIES, "the table holds %u", q.sent);
+		CHECK(!!rtw_sa_query_answer(&q, 1, (u16)(0x200 + i)) == (i >= 2), "request %u of %u", i, RTW_SA_QUERY_TRIES + 2);
+	}
+
+	/* the requests of an earlier association: its answers are none, and a new request starts over */
+	memset(&q, 0, sizeof(q));
+	rtw_sa_query_sent(&q, 1, 0x300);
+	rtw_sa_query_sent(&q, 1, 0x301);
+	CHECK(!rtw_sa_query_answer(&q, 0, 0x300), "an answer to a request of an earlier association");
+	CHECK(q.sent == 0 && !rtw_sa_query_answer(&q, 1, 0x301), "a request of an earlier association is still out");
+	rtw_sa_query_sent(&q, 1, 0x300);
+	rtw_sa_query_sent(&q, 0, 0x400);
+	CHECK(q.sent == 1, "a request of an earlier association kept with the new one");
+	CHECK(!rtw_sa_query_answer(&q, 1, 0x300) && rtw_sa_query_answer(&q, 1, 0x400), "the new association's request");
+}
+
+/*
+ * The procedure in time, as the driver runs it: a cause starts it with a
+ * request, the retry timer sends the next ones, an answer to any of them
+ * ends it, and the timer that finds every try spent ends the association.
+ * tick() is the timer firing; it answers what the driver does then.
+ */
+static u16 next_tid;
+
+static enum rtw_sa_query_due tick(struct rtw_sa_query *q, int live, int can_send)
+{
+	enum rtw_sa_query_due due = rtw_sa_query_expired(q, live);
+
+	if (due == RTW_SA_QUERY_RESEND) {
+		if (can_send)
+			rtw_sa_query_sent(q, live, next_tid++);
+		else
+			rtw_sa_query_missed(q);
+	}
+	return due;
+}
+
+static void test_sa_query_retry(void)
+{
+	struct rtw_sa_query q;
+	unsigned int answer_at, i, t;
+	u16 first;
+
+	CHECK(RTW_SA_QUERY_TRIES * RTW_SA_QUERY_RETRY_MS >= 1000 && (RTW_SA_QUERY_TRIES - 1) * RTW_SA_QUERY_RETRY_MS < 1000,
+	      "%d tries %d ms apart are not the tries of one second", RTW_SA_QUERY_TRIES, RTW_SA_QUERY_RETRY_MS);
+
+	/* no answer: a request at the start and at every tick but the last, which is the timeout */
+	memset(&q, 0, sizeof(q));
+	next_tid = 0x500;
+	CHECK(rtw_sa_query_begin(&q, 0), "a first cause starts nothing");
+	rtw_sa_query_sent(&q, 0, next_tid++);
+	for (t = 1; t < RTW_SA_QUERY_TRIES; t++) {
+		CHECK(!rtw_sa_query_begin(&q, 1), "a cause starts a second procedure at tick %u", t);
+		CHECK(tick(&q, 1, 1) == RTW_SA_QUERY_RESEND && q.sent == t + 1, "tick %u: no request %u", t, t + 1);
+	}
+	CHECK(tick(&q, 1, 1) == RTW_SA_QUERY_TIMEOUT, "every try spent is no timeout");
+	CHECK(q.sent == 0 && tick(&q, 1, 1) == RTW_SA_QUERY_IDLE, "the procedure goes on behind its timeout");
+	CHECK(rtw_sa_query_begin(&q, 1), "no new procedure after a timeout");
+
+	/* an answer to the request of any try ends it at any tick: no more requests, no timeout */
+	for (answer_at = 0; answer_at < RTW_SA_QUERY_TRIES; answer_at++) {
+		for (i = 0; i <= answer_at; i++) {
+			memset(&q, 0, sizeof(q));
+			next_tid = first = 0x600;
+			CHECK(rtw_sa_query_begin(&q, 1), "a cause with nothing running starts nothing");
+			rtw_sa_query_sent(&q, 1, next_tid++);
+			for (t = 0; t < answer_at; t++)
+				tick(&q, 1, 1);
+			CHECK(rtw_sa_query_answer(&q, 1, (u16)(first + i)), "request %u of %u is not answered", i, answer_at + 1);
+			CHECK(tick(&q, 1, 1) == RTW_SA_QUERY_IDLE, "the timer acts after the answer");
+			CHECK(rtw_sa_query_begin(&q, 1), "no new procedure after an answer");
+		}
+	}
+
+	/* requests that could not be sent are tries all the same: the timeout comes at the same tick */
+	memset(&q, 0, sizeof(q));
+	next_tid = 0x700;
+	rtw_sa_query_begin(&q, 1);
+	rtw_sa_query_sent(&q, 1, next_tid++);
+	for (t = 1; t < RTW_SA_QUERY_TRIES; t++)
+		CHECK(tick(&q, 1, 0) == RTW_SA_QUERY_RESEND && q.sent == t + 1, "a missed try %u is not counted", t);
+	CHECK(rtw_sa_query_answer(&q, 1, 0x700), "the one request that went out is not answered behind missed tries");
+	rtw_sa_query_begin(&q, 1);
+	rtw_sa_query_sent(&q, 1, next_tid++);
+	for (t = 1; t < RTW_SA_QUERY_TRIES; t++)
+		tick(&q, 1, 0);
+	CHECK(tick(&q, 1, 0) == RTW_SA_QUERY_TIMEOUT, "missed tries put the timeout off");
+	/* nothing was ever sent: nothing to miss */
+	memset(&q, 0, sizeof(q));
+	rtw_sa_query_missed(&q);
+	CHECK(q.sent == 0, "a missed try with no procedure starts one");
+
+	/* the procedure of an earlier association: its timer finds nothing, and a cause starts a new one */
+	memset(&q, 0, sizeof(q));
+	rtw_sa_query_begin(&q, 1);
+	rtw_sa_query_sent(&q, 1, 0x800);
+	CHECK(rtw_sa_query_begin(&q, 0) && q.sent == 0, "a procedure of an earlier association holds a new one off");
+	rtw_sa_query_sent(&q, 1, 0x800);
+	CHECK(tick(&q, 0, 1) == RTW_SA_QUERY_IDLE && q.sent == 0, "the timer acts for an earlier association");
+}
+
+/*
+ * An answer arrives on one CPU while the retry timer's handler, on another,
+ * is about to send the next request. The handler has decided to send; the
+ * answer ends the procedure and stops the timer, waiting for the handler;
+ * the handler's request puts itself on record and arms the timer, which the
+ * waiting stop then takes away. What is on record then has no timer behind
+ * it. The answer path settles it once the stop has returned: nothing is
+ * asked, and the next cause starts a procedure.
+ */
+static void test_sa_query_answer_meets_retry(void)
+{
+	struct rtw_sa_query q;
+	unsigned int before, t;
+
+	for (t = 1; t < RTW_SA_QUERY_TRIES; t++) {
+		memset(&q, 0, sizeof(q));
+		next_tid = 0x900;
+		rtw_sa_query_begin(&q, 1);
+		rtw_sa_query_sent(&q, 1, next_tid++);
+		for (before = 1; before < t; before++)
+			tick(&q, 1, 1);
+
+		/* the handler: the timer fired, another request is due; it lets the lock go to send it */
+		CHECK(rtw_sa_query_expired(&q, 1) == RTW_SA_QUERY_RESEND, "try %u: no request due", t);
+		before = q.sent;
+		/* the other CPU: the answer to the first request; the stop of the timer waits for the handler */
+		CHECK(rtw_sa_query_answer(&q, 1, 0x900), "try %u: the answer is not taken", t);
+		/* the handler goes on: its request is on record, its timer armed; the same count reads as a missed try */
+		rtw_sa_query_sent(&q, 1, next_tid++);
+		if (q.sent == before)
+			rtw_sa_query_missed(&q);
+		CHECK(q.sent > 0, "try %u: the model lost the request the handler sent", t);
+		/* the stop returns, having taken the timer the handler armed: the answer path settles */
+		rtw_sa_query_settled(&q);
+		CHECK(q.sent == 0, "try %u: a request is on record with no timer behind it", t);
+		CHECK(rtw_sa_query_begin(&q, 1), "try %u: the next cause starts no procedure", t);
+		CHECK(rtw_sa_query_expired(&q, 1) == RTW_SA_QUERY_IDLE, "try %u: a timer that survived acts", t);
+	}
+}
+
+int main(void)
+{
+	test_rx_checked();
+	test_sa_query_answer();
+	test_sa_query_retry();
+	test_sa_query_answer_meets_retry();
+
+	printf("pmf-test: %lu checks, %lu failures\n", t_checks, t_failures);
+	return t_failures ? 1 : 0;
+}

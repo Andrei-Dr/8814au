@@ -1,3 +1,4 @@
 *.dSYM/
 wx_frag_test
 frag_extract.h
+mutant.tmp

@@ -1,0 +1,193 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
+#
+# Proof that the tests can fail: remove one rule at a time from a scratch
+# copy of the header or of the source file, rebuild, and require the run
+# (the tests and "make wiring") to fail. A mutant that survives means that
+# rule is not tested; a pattern that no longer matches the source is an error
+# too, so this list cannot silently rot.
+#
+# Each entry: name | file | perl substitution applied to the whole file.
+set -u
+cd "$(dirname "$0")" || exit 2
+inc=${INC:-../../include}
+core=${CORE:-../../core}
+osdep=${OSDEP:-../../os_dep/linux}
+tmp=mutant.tmp
+fail=0 total=0
+
+scratch() {
+	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtw_pmf.h "$core"/rtw_recv.c "$core"/rtw_mlme_ext.c "$core"/rtw_mlme.c "$core"/rtw_sta_mgt.c "$osdep"/ioctl_cfg80211.c "$tmp"/ || exit 2
+}
+# a removed rule may leave a variable unused: warnings are not the point here
+passes() {
+	make -s OUT="$tmp/t" INC="$tmp" CORE="$tmp" WARN=-w "$tmp/t" >"$tmp/build.log" 2>&1 || return 2
+	make -s CORE="$tmp" OSDEP="$tmp" wiring ft-sites >"$tmp/run.log" 2>&1 || return 1
+	"$tmp/t" >>"$tmp/run.log" 2>&1 || return 1
+	return 0
+}
+
+# The scratch copy must pass before any rule is removed: a harness that
+# fails by itself would report every mutant killed.
+scratch
+if ! passes; then
+	echo "the scratch copy fails with no rule removed (see $tmp/build.log, $tmp/run.log)"
+	exit 2
+fi
+
+mutant() {
+	name=$1 file=$2 subst=$3
+	total=$((total + 1))
+	scratch
+	perl -0pi -e "$subst" "$tmp/$file"
+	orig=$inc/$file
+	case $file in *.c) orig=$core/$file ;; esac
+	if cmp -s "$orig" "$tmp/$file"; then
+		echo "STALE    $name: the pattern does not match $file"
+		fail=$((fail + 1))
+		return
+	fi
+	passes
+	case $? in
+	0) echo "SURVIVED $name"; fail=$((fail + 1)) ;;
+	2) echo "NOBUILD  $name (see $tmp/build.log)"; fail=$((fail + 1)) ;;
+	*) echo "killed   $name" ;;
+	esac
+}
+
+H=rtw_pmf.h
+R=rtw_recv.c
+mutant "gate: only from the BIP key on" $H \
+	's/return bip_key \|\| \(mfp_peer && peer_keyed\);/return bip_key;/'
+mutant "gate: every frame of a protecting peer, keyed or not" $H \
+	's/return bip_key \|\| \(mfp_peer && peer_keyed\);/return bip_key || mfp_peer;/'
+mutant "gate: every peer with a pairwise key, protecting or not" $H \
+	's/return bip_key \|\| \(mfp_peer && peer_keyed\);/return bip_key || peer_keyed;/'
+mutant "gate: not from the BIP key" $H \
+	's/return bip_key \|\| \(mfp_peer && peer_keyed\);/return mfp_peer \&\& peer_keyed;/'
+mutant "gate: always" $H \
+	's/return bip_key \|\| \(mfp_peer && peer_keyed\);/return 1;/'
+mutant "BIP: verified without a key" $H \
+	's/return bip_key != 0;/return 1;/'
+mutant "BIP: never verified" $H \
+	's/return bip_key != 0;/return 0;/'
+mutant "site: the gate asks for the BIP key alone" $R \
+	's/\tif \(!rtw_pmf_rx_checked\(SEC_IS_BIP_KEY_INSTALLED\(sec\) != _FALSE,\n[^\n]*\n[^\n]*\n/\tif (SEC_IS_BIP_KEY_INSTALLED(sec) == _FALSE)\n/'
+mutant "site: the gate does not look at the peer's pairwise key" $R \
+	's/\t\t\tpsta && psta->bpairwise_key_installed == _TRUE\)\)\n\t\treturn _SUCCESS;/\t\t\t1))\n\t\treturn _SUCCESS;/'
+mutant "site: a group-addressed robust frame verified with the empty key slot" $R \
+	's/\t\t\tif \(!rtw_pmf_bip_verifiable\(SEC_IS_BIP_KEY_INSTALLED\(sec\) != _FALSE\)\)\n\t\t\t\tgoto fail;\n//'
+
+M=rtw_mlme_ext.c
+mutant "SA Query: any response answers while a request is out" $H \
+	's/\t\tif \(q->tid\[i\] == tid\) \{/\t\tif (1) {/'
+mutant "SA Query: the identifier compared in its low byte" $H \
+	's/\t\tif \(q->tid\[i\] == tid\) \{/\t\tif ((u8)q->tid[i] == (u8)tid) {/'
+mutant "SA Query: only the first request can be answered" $H \
+	's/\tfor \(i = 0; i < q->sent; i\+\+\) \{\n\t\tif \(q->tid\[i\] == tid\)/\tfor (i = 0; i < q->sent \&\& i < 1; i++) {\n\t\tif (q->tid[i] == tid)/'
+mutant "SA Query: the last request cannot be answered" $H \
+	's/\tfor \(i = 0; i < q->sent; i\+\+\) \{\n\t\tif \(q->tid\[i\] == tid\)/\tfor (i = 0; i + 1 < q->sent; i++) {\n\t\tif (q->tid[i] == tid)/'
+mutant "SA Query: an answer leaves the requests out" $H \
+	's/(\t\tif \(q->tid\[i\] == tid\) \{\n)\t\t\tq->sent = 0;\n/$1/'
+mutant "SA Query: a request of an earlier association is answered" $H \
+	's/(rtw_sa_query_answer\(struct rtw_sa_query \*q, int live, u16 tid\)\n\{\n\tu8 i;\n\n)\tif \(!live\)\n\t\tq->sent = 0;\n/$1/'
+mutant "SA Query: the requests of an earlier association kept with a new one" $H \
+	's/(rtw_sa_query_sent\(struct rtw_sa_query \*q, int live, u16 tid\)\n\{\n\tu8 i;\n\n)\tif \(!live\)\n\t\tq->sent = 0;\n/$1/'
+mutant "SA Query: a request is not kept" $H \
+	's/\tq->tid\[q->sent\+\+\] = tid;/\tq->sent++;/'
+mutant "SA Query: a full table forgets the newest request" $H \
+	's/\t\tfor \(i = 1; i < RTW_SA_QUERY_TRIES; i\+\+\)\n\t\t\tq->tid\[i - 1\] = q->tid\[i\];\n//'
+mutant "site: any SA Query response stops the timeout" $M \
+	's/\t\t\tif \(answered\) \{\n(\t\t\t\t_cancel_timer_ex\(&psta->dot11w_expire_timer\);)/\t\t\t{\n$1/'
+mutant "answer: a request sent while the answer was taken stays on record" $H \
+	's/(rtw_sa_query_settled\(struct rtw_sa_query \*q\)\n\{\n)\tq->sent = 0;\n/$1/'
+mutant "site: a request sent while the answer was taken stays on record" $M \
+	's/\t\t\t\trtw_sa_query_settled\(&psta->sa_query\);\n//'
+mutant "site: a cause of an SA Query handled by the retry timer, outside the receive path" $M \
+	's/(\tif \(due == RTW_SA_QUERY_IDLE\)\n\t\treturn;\n)/$1\trtw_sa_query_start(padapter, psta);\n/'
+mutant "site: an SA Query answer taken by a second caller" $M \
+	's/(\nvoid sa_query_timer_hdl\(void \*ctx\)\n\{\n)/$1\tOnAction_sa_query(NULL, NULL);\n/'
+mutant "site: the cause of the AP side moved out of the association request" $M \
+	's/\t\t\trtw_sa_query_start\(padapter, pstat\);\n//; s/(\nvoid clnt_sa_query_timeout\(_adapter \*padapter\)\n\{\n)/$1\trtw_sa_query_start(padapter, NULL);\n/'
+mutant "site: the retry timer acts for whoever has the entry now" $M \
+	's/due = rtw_sa_query_expired\(&psta->sa_query, rtw_sta_timer_due\(psta, psta->sa_query_session\)\);/due = rtw_sa_query_expired(\&psta->sa_query, 1);/'
+mutant "site: the identifier of a request is not kept" $M \
+	's/\t\t\t\trtw_sa_query_sent\(&psta->sa_query\n[^\n]*\n//'
+mutant "site: the request carries another identifier than the one kept" $M \
+	's/rtw_set_fixed_ie\(pframe, 2, \(unsigned char \*\)&req_tid, &pattrib->pktlen\);/rtw_set_fixed_ie(pframe, 2, (unsigned char *)\&pmlmeext->sa_query_seq, \&pattrib->pktlen);/'
+
+mutant "retry: a cause starts a second procedure" $H \
+	's/\tif \(live && q->sent\)\n\t\treturn 0;\n//'
+mutant "retry: a procedure of an earlier association holds a new one off" $H \
+	's/\tif \(live && q->sent\)\n\t\treturn 0;/\tif (q->sent)\n\t\treturn 0;/'
+mutant "retry: a new procedure keeps the requests of the last" $H \
+	's/(\t\treturn 0;\n)\tq->sent = 0;\n(\treturn 1;)/$1$2/'
+mutant "retry: no cause ever starts a procedure" $H \
+	's/(\t\treturn 0;\n\tq->sent = 0;\n)\treturn 1;/$1\treturn 0;/'
+mutant "retry: one request, then the timeout" $H \
+	's/\tif \(q->sent < RTW_SA_QUERY_TRIES\)\n\t\treturn RTW_SA_QUERY_RESEND;\n//'
+mutant "retry: requests without end" $H \
+	's/\tif \(q->sent < RTW_SA_QUERY_TRIES\)\n\t\treturn RTW_SA_QUERY_RESEND;/\tif (q->sent)\n\t\treturn RTW_SA_QUERY_RESEND;/'
+mutant "retry: the timer acts with no procedure" $H \
+	's/\tif \(!q->sent\)\n\t\treturn RTW_SA_QUERY_IDLE;\n//'
+mutant "retry: the timer acts for an earlier association" $H \
+	's/(rtw_sa_query_expired\(struct rtw_sa_query \*q, int live\)\n\{\n)\tif \(!live\)\n\t\tq->sent = 0;\n/$1/'
+mutant "retry: the procedure goes on behind its timeout" $H \
+	's/\tq->sent = 0;\n(\treturn RTW_SA_QUERY_TIMEOUT;)/$1/'
+mutant "retry: a missed try is not counted" $H \
+	's/\t\tq->tid\[q->sent\] = q->tid\[q->sent - 1\];\n\t\tq->sent\+\+;/\t\tq->tid[q->sent] = q->tid[q->sent - 1];/'
+mutant "retry: a missed try starts a procedure" $H \
+	's/\tif \(q->sent && q->sent < RTW_SA_QUERY_TRIES\) \{/\tif (q->sent < RTW_SA_QUERY_TRIES) {/'
+mutant "retry: four tries" $H \
+	's/#define RTW_SA_QUERY_TRIES\t5/#define RTW_SA_QUERY_TRIES\t4/'
+mutant "retry: a second between tries" $H \
+	's/#define RTW_SA_QUERY_RETRY_MS\t201/#define RTW_SA_QUERY_RETRY_MS\t1000/'
+mutant "site: every cause sends a request of its own" $M \
+	's/\tif \(start\)\n(\t\tissue_action_SA_Query\(padapter, psta->cmn\.mac_addr, 0, 0, IEEE80211W_RIGHT_KEY\);)/$1/'
+mutant "site: the station's cause bypasses the procedure" $R \
+	's/rtw_sa_query_start\(adapter, psta\);/issue_action_SA_Query(adapter, psta->cmn.mac_addr, 0, 0, IEEE80211W_RIGHT_KEY);/'
+mutant "site: the retry timer sends nothing" $M \
+	's/\t\tissue_action_SA_Query\(padapter, addr, 0, 0, IEEE80211W_RIGHT_KEY\);\n//'
+mutant "site: the retry timer ends the association at its first tick" $M \
+	's/\tif \(due == RTW_SA_QUERY_RESEND\) \{/\tif (0) {/'
+mutant "site: the retry timer acts with no procedure" $M \
+	's/\tif \(due == RTW_SA_QUERY_IDLE\)\n\t\treturn;\n//'
+mutant "site: a second between the requests" $M \
+	's/(rtw_sta_set_timer\(padapter, psta, pwlanhdr->addr1,\n[^\n]*)RTW_SA_QUERY_RETRY_MS\);/${1}1000);/'
+mutant "site: a request that could not be sent ends the procedure without a timeout" $M \
+	's/\t\tif \(missed\)\n\t\t\trtw_sta_set_timer\(padapter, psta, addr,\n[^\n]*\n//'
+
+mutant "site: the join forgets a pairwise key a fast transition installed" rtw_mlme.c \
+	's/#ifdef CONFIG_RTW_80211R\n\t\tif \(!ft_key\)\n#endif\n(\t\t\{\n\t\t\tpsta->bpairwise_key_installed = _FALSE;)/$1/'
+mutant "site: every pairwise key counts as a fast transition's" ioctl_cfg80211.c \
+	's/psta->ft_pairwise_key_installed = rtw_ft_roam\(padapter\) \? _TRUE : _FALSE;/psta->ft_pairwise_key_installed = _TRUE;/'
+mutant "site: the join keeps the fast transition flag for the next join" rtw_mlme.c \
+	's/(\t\tft_key = psta->ft_pairwise_key_installed == _TRUE && rtw_ft_roam\(padapter\);\n)\t\tpsta->ft_pairwise_key_installed = _FALSE;\n/$1/'
+mutant "site: the flag counts for a join that is no fast transition" rtw_mlme.c \
+	's/ft_key = psta->ft_pairwise_key_installed == _TRUE && rtw_ft_roam\(padapter\);/ft_key = psta->ft_pairwise_key_installed == _TRUE;/'
+mutant "site: the join's security reset goes by the entry's flag again" rtw_mlme.c \
+	's/\t\t\t&& !ft_key\) \{\n/\t\t\t\&\& (psta->ft_pairwise_key_installed == _FALSE)) {\n/'
+mutant "site: an association that is over leaves the flag in the entry" rtw_sta_mgt.c \
+	's/(\tpsta->cmn\.ra_info\.curr_tx_rate_valid = 0;\n#ifdef CONFIG_RTW_80211R\n[^\n]*\n)\tpsta->ft_pairwise_key_installed = _FALSE;\n/$1/'
+
+mutant "site: an SA Query frame is read without its length" $M \
+	's/\tif \(precv_frame->u\.hdr\.len < WLAN_HDR_A3_LEN \+ 4\)\n\t\treturn _SUCCESS;\n//'
+mutant "site: an SA Query frame one byte short of its identifier is read" $M \
+	's/precv_frame->u\.hdr\.len < WLAN_HDR_A3_LEN \+ 4\)/precv_frame->u.hdr.len < WLAN_HDR_A3_LEN + 3)/'
+
+mutant "ft: the MDID read from an element too short to hold it" $M \
+	's/if \(ft_ie_len < 2 \|\| !_rtw_memcmp\(&pft_roam->mdid, pie\+2, 2\)\) \{/if (!_rtw_memcmp(\&pft_roam->mdid, pie+2, 2)) {/'
+mutant "ft: the response's full length kept for the bytes that fit" $M \
+	's/pft_roam->ft_action_len = rtw_min\(frame_len, RTW_FT_MAX_IE_SZ\);\n\t\t_rtw_memcpy\(pft_roam->ft_action, pframe, pft_roam->ft_action_len\);/pft_roam->ft_action_len = frame_len;\n\t\t_rtw_memcpy(pft_roam->ft_action, pframe, rtw_min(frame_len, RTW_FT_MAX_IE_SZ));/'
+mutant "ft: the elements counted from the header, not from behind the fixed bytes" $M \
+	's/\(pft_roam->ft_action_len - sizeof\(struct rtw_ieee80211_hdr_3addr\) - 16\);/(pft_roam->ft_action_len - sizeof(struct rtw_ieee80211_hdr_3addr));/'
+mutant "ft: the element count taken off a kept length that does not reach the elements" $M \
+	's/\t\tpft_roam->ft_event\.ies_len = 0;\n\t\tif \(pft_roam->ft_action_len > sizeof\(struct rtw_ieee80211_hdr_3addr\) \+ 16\)\n\t\t\tpft_roam->ft_event\.ies_len =\n\t\t\t\t/\t\tpft_roam->ft_event.ies_len =\n\t\t\t/'
+mutant "ft: the event of an FT response frees a pointer nothing sets" $M \
+	's/rtw_mfree\(\(u8 \*\)ft_evt_parms\.target_ap, ETH_ALEN\);/rtw_mfree((u8 *)pft_roam->ft_event.target_ap, ETH_ALEN);/'
+mutant "ft: the event of an FT reassociation frees a pointer nothing sets" rtw_mlme.c \
+	's/rtw_mfree\(\(u8 \*\)ft_evt_parms\.target_ap, ETH_ALEN\);/rtw_mfree((u8 *)pft_roam->ft_event.target_ap, ETH_ALEN);/'
+
+echo "$((total - fail)) of $total mutants killed"
+rm -rf "$tmp"
+[ "$fail" -eq 0 ]

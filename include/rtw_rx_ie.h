@@ -489,6 +489,52 @@ static inline int rtw_auth_challenge_answered(int decrypted, const u8 *body, u32
 }
 
 /*
+ * An SAE join authenticates in user space (an external authentication): the
+ * driver asks for it, hands the SAE frames both ways and is told the outcome
+ * as a status. nl80211 has the driver go on to associate once that status
+ * is a success, and nothing else is waited for. User space may set the
+ * PMKSA it derived afterwards or not at all (a supplicant built without a
+ * PMKSA cache never does), and the association request that follows an SAE
+ * authentication does not carry its PMKID either way.
+ *
+ * sae_join: the connect authenticates with SAE. status: the status user
+ * space reported for the external authentication, not used yet (all 16
+ * bits of it). linking: a join is running. auth_stage: that join is in its
+ * authentication stage.
+ */
+static inline int rtw_sae_assoc_due(int sae_join, u16 status, int linking, int auth_stage)
+{
+	return sae_join && status == 0 && linking && auth_stage;
+}
+
+/*
+ * User space reports the status of an external authentication with the
+ * BSSID of the request it answers: the one the driver named when it asked.
+ * A status that names another BSSID answers an earlier request, of a join
+ * that has ended since (it timed out while user space was still at it). It
+ * says nothing about the join that runs now, for which no authentication
+ * was made, and must not move it. Asked where the status arrives and again
+ * where it is acted on, on the command thread: a join to another BSS may
+ * have started in between.
+ */
+static inline int rtw_sae_status_for_request(const u8 *status_bssid, const u8 *request_bssid)
+{
+	return memcmp(status_bssid, request_bssid, 6) == 0;
+}
+
+/*
+ * The other outcome: user space reports a status that is no success (a
+ * wrong password, a commit the AP refused). nl80211 has the driver end the
+ * connect then. The join is over at once, with that status as its result,
+ * and does not sit in its authentication stage until the join timer gives
+ * up on it. Same inputs as rtw_sae_assoc_due(); the two never both hold.
+ */
+static inline int rtw_sae_join_failed(int sae_join, u16 status, int linking, int auth_stage)
+{
+	return sae_join && status != 0 && linking && auth_stage;
+}
+
+/*
  * The elements of a connect request that go into the association request
  * as user space wrote them, because the driver builds none of their kind:
  * the RSN extension element (it announces SAE hash-to-element, and the AP

@@ -117,6 +117,7 @@ static enum hrtimer_restart rtw_mon_agg_hold_timeout(struct hrtimer *timer)
 s32	_rtw_init_xmit_priv(struct xmit_priv *pxmitpriv, _adapter *padapter)
 {
 	int i;
+	int nbuf = 0, next = 0, ncmd = 0;	/* transmit buffers this call has allocated whole */
 	struct xmit_buf *pxmitbuf;
 	struct xmit_frame *pxframe;
 	sint	res = _SUCCESS;
@@ -143,6 +144,16 @@ s32	_rtw_init_xmit_priv(struct xmit_priv *pxmitpriv, _adapter *padapter)
 	*/
 
 	pxmitpriv->adapter = padapter;
+
+	/*
+	 * The blocks this call allocates. On the adapter of a virtual interface
+	 * they start as the primary's pointers (the adapter is a copy of it):
+	 * from here on what is not NULL is this call's own to take back.
+	 */
+	pxmitpriv->pallocated_frame_buf = NULL;
+	pxmitpriv->pallocated_xmitbuf = NULL;
+	pxmitpriv->xframe_ext_alloc_addr = NULL;
+	pxmitpriv->pallocated_xmit_extbuf = NULL;
 
 #ifdef RTW_MON_AGG_HOLD
 #if RTW_HRTIMER_HAS_SETUP
@@ -249,6 +260,7 @@ s32	_rtw_init_xmit_priv(struct xmit_priv *pxmitpriv, _adapter *padapter)
 		pxmitbuf->pdata = pxmitbuf->ptail = pxmitbuf->phead;
 #endif
 
+		nbuf++;
 		pxmitbuf->flags = XMIT_VO_QUEUE;
 
 		rtw_list_insert_tail(&pxmitbuf->list, &(pxmitpriv->free_xmitbuf_queue.queue));
@@ -320,6 +332,7 @@ s32	_rtw_init_xmit_priv(struct xmit_priv *pxmitpriv, _adapter *padapter)
 			res = _FAIL;
 			goto exit;
 		}
+		next++;
 
 #if defined(CONFIG_SDIO_HCI) || defined(CONFIG_GSPI_HCI)
 		pxmitbuf->phead = pxmitbuf->pbuf;
@@ -352,6 +365,7 @@ s32	_rtw_init_xmit_priv(struct xmit_priv *pxmitpriv, _adapter *padapter)
 				res = _FAIL;
 				goto exit;
 			}
+			ncmd++;
 
 #if defined(CONFIG_SDIO_HCI) || defined(CONFIG_GSPI_HCI)
 			pxmitbuf->phead = pxmitbuf->pbuf;
@@ -364,6 +378,11 @@ s32	_rtw_init_xmit_priv(struct xmit_priv *pxmitpriv, _adapter *padapter)
 	}
 
 	rtw_alloc_hwxmits(padapter);
+	/* it allocates the table the next line writes */
+	if (pxmitpriv->hwxmits == NULL) {
+		res = _FAIL;
+		goto exit;
+	}
 	rtw_init_hwxmits(pxmitpriv->hwxmits, pxmitpriv->hwxmit_entry);
 
 	for (i = 0; i < 4; i++)
@@ -417,7 +436,51 @@ s32	_rtw_init_xmit_priv(struct xmit_priv *pxmitpriv, _adapter *padapter)
 	rtw_hal_init_xmit_priv(padapter);
 
 exit:
+	/*
+	 * The step takes back what it allocated and nothing else: who gets
+	 * _FAIL from here frees the adapter without _rtw_free_xmit_priv()
+	 * (rtw_init_drv_sw()). The transmit buffers counted are whole; the one
+	 * that failed has taken itself back (rtw_os_xmit_resource_alloc()). The
+	 * queues that listed the freed frames and buffers are empty again.
+	 */
+	if (res == _FAIL) {
+		for (i = 0; i < ncmd; i++)
+			rtw_os_xmit_resource_free(padapter, &pxmitpriv->pcmd_xmitbuf[i], MAX_CMDBUF_SZ + XMITBUF_ALIGN_SZ, _TRUE);
 
+		if (pxmitpriv->pallocated_xmit_extbuf) {
+			pxmitbuf = (struct xmit_buf *)pxmitpriv->pxmit_extbuf;
+			for (i = 0; i < next; i++)
+				rtw_os_xmit_resource_free(padapter, &pxmitbuf[i], XMIT_EXTBUF_SHARE_SZ + XMITBUF_ALIGN_SZ, _TRUE);
+			rtw_vmfree(pxmitpriv->pallocated_xmit_extbuf, NR_XMIT_EXTBUFF * sizeof(struct xmit_buf) + 4);
+			pxmitpriv->pallocated_xmit_extbuf = NULL;
+			pxmitpriv->pxmit_extbuf = NULL;
+			_rtw_init_listhead(&pxmitpriv->free_xmit_extbuf_queue.queue);
+		}
+
+		if (pxmitpriv->xframe_ext_alloc_addr) {
+			rtw_vmfree(pxmitpriv->xframe_ext_alloc_addr, NR_XMIT_EXTBUFF * sizeof(struct xmit_frame) + 4);
+			pxmitpriv->xframe_ext_alloc_addr = NULL;
+			pxmitpriv->xframe_ext = NULL;
+			_rtw_init_listhead(&pxmitpriv->free_xframe_ext_queue.queue);
+		}
+
+		if (pxmitpriv->pallocated_xmitbuf) {
+			pxmitbuf = (struct xmit_buf *)pxmitpriv->pxmitbuf;
+			for (i = 0; i < nbuf; i++)
+				rtw_os_xmit_resource_free(padapter, &pxmitbuf[i], MAX_XMITBUF_SZ + XMITBUF_ALIGN_SZ, _TRUE);
+			rtw_vmfree(pxmitpriv->pallocated_xmitbuf, NR_XMITBUFF * sizeof(struct xmit_buf) + 4);
+			pxmitpriv->pallocated_xmitbuf = NULL;
+			pxmitpriv->pxmitbuf = NULL;
+			_rtw_init_listhead(&pxmitpriv->free_xmitbuf_queue.queue);
+		}
+
+		if (pxmitpriv->pallocated_frame_buf) {
+			rtw_vmfree(pxmitpriv->pallocated_frame_buf, NR_XMITFRAME * sizeof(struct xmit_frame) + 4);
+			pxmitpriv->pallocated_frame_buf = NULL;
+			pxmitpriv->pxmit_frame_buf = NULL;
+			_rtw_init_listhead(&pxmitpriv->free_xmit_queue.queue);
+		}
+	}
 
 	return res;
 }
@@ -1454,8 +1517,8 @@ s32 update_tdls_attrib(_adapter *padapter, struct pkt_attrib *pattrib)
 	 * right for the data path (softirq or BH off). TDLS frames are built from
 	 * process context (cfg80211 tdls_mgmt, the command thread): BH off around
 	 * the binding, so the transmit softirq cannot run into the lock, or draw
-	 * a number, under its holder. rtw_xmit_tdls_coalesce() then draws a
-	 * second number for the frame without the lock; that is not changed.
+	 * a number, under its holder. The number drawn here is the frame's:
+	 * rtw_xmit_tdls_coalesce() writes it out and draws none of its own.
 	 */
 	local_bh_disable();
 	res = update_attrib_sec_info(padapter, pattrib, psta);
@@ -1467,6 +1530,13 @@ s32 update_tdls_attrib(_adapter *padapter, struct pkt_attrib *pattrib)
 
 
 exit:
+	/*
+	 * No station, or no key and number bound: the callers go on to
+	 * rtw_xmit_tdls_coalesce() without a look at this result, and it
+	 * builds no frame for an attribute without its station.
+	 */
+	if (res == _FAIL)
+		pattrib->psta = NULL;
 
 	return res;
 }
@@ -2410,19 +2480,15 @@ s32 rtw_xmit_tdls_coalesce(_adapter *padapter, struct xmit_frame *pxmitframe, st
 	struct mlme_priv	*pmlmepriv = &padapter->mlmepriv;
 	struct pkt_attrib	*pattrib = &pxmitframe->attrib;
 	u8 *pbuf_start;
-	s32 bmcst = IS_MCAST(pattrib->ra);
 	s32 res = _SUCCESS;
 
 
-	if (pattrib->psta)
-		psta = pattrib->psta;
-	else {
-		if (bmcst)
-			psta = rtw_get_bcmc_stainfo(padapter);
-		else
-			psta = rtw_get_stainfo(&padapter->stapriv, pattrib->ra);
-	}
-
+	/*
+	 * The station update_tdls_attrib() bound the frame's key and packet
+	 * number for. Without it (no such station, or nothing bound) there is
+	 * no frame: a station looked up again here would have no number.
+	 */
+	psta = pattrib->psta;
 	if (psta == NULL) {
 		res = _FAIL;
 		goto exit;
@@ -2444,29 +2510,13 @@ s32 rtw_xmit_tdls_coalesce(_adapter *padapter, struct xmit_frame *pxmitframe, st
 	pframe = mem_start;
 	pframe += pattrib->hdrlen;
 
-	/* adding icv, if necessary... */
+	/*
+	 * The IV is the one update_tdls_attrib() drew for this frame under the
+	 * station's tx_key_lock, as the data path's is (rtw_xmitframe_coalesce()).
+	 * A second number drawn here, without the lock and from process
+	 * context, raced the data path's draws of the same counter.
+	 */
 	if (pattrib->iv_len) {
-		if (psta != NULL) {
-			switch (pattrib->encrypt) {
-			case _WEP40_:
-			case _WEP104_:
-				WEP_IV(pattrib->iv, psta->dot11txpn, pattrib->key_idx);
-				break;
-			case _TKIP_:
-				if (bmcst)
-					TKIP_IV(pattrib->iv, psta->dot11txpn, pattrib->key_idx);
-				else
-					TKIP_IV(pattrib->iv, psta->dot11txpn, 0);
-				break;
-			case _AES_:
-				if (bmcst)
-					AES_IV(pattrib->iv, psta->dot11txpn, pattrib->key_idx);
-				else
-					AES_IV(pattrib->iv, psta->dot11txpn, 0);
-				break;
-			}
-		}
-
 		_rtw_memcpy(pframe, pattrib->iv, pattrib->iv_len);
 		pframe += pattrib->iv_len;
 

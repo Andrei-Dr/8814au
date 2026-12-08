@@ -1948,6 +1948,7 @@ struct rsne_info {
 	u8 err;
 };
 int rtw_rsne_info_parse(const u8 *ie, uint ie_len, struct rsne_info *info);
+uint rtw_rsne_set_pmkid(u8 *ie, uint ie_len, uint ie_max, const u8 *pmkid);
 
 unsigned char *rtw_get_wpa_ie(unsigned char *pie, int *wpa_ie_len, int limit);
 unsigned char *rtw_get_wpa2_ie(unsigned char *pie, int *rsn_ie_len, int limit);

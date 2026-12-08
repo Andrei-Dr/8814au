@@ -1,0 +1,178 @@
+/* SPDX-License-Identifier: GPL-2.0 */
+#ifndef __RTW_PMF_H__
+#define __RTW_PMF_H__
+
+/*
+ * Management frame protection (802.11w): the rules that are plain logic,
+ * apart from the frames and the timers, so that a user-space test can run
+ * them as the module has them (tools/pmf-test).
+ */
+
+/*
+ * Whether a received management frame is held to the protection rules at
+ * all: an unprotected deauthentication, disassociation or robust action
+ * frame of a peer is then refused, a protected one decrypted, a
+ * group-addressed one verified with the BIP key.
+ *
+ * bip_key: a BIP key (IGTK) is installed. mfp_peer: the frame comes from a
+ * station entry that negotiated management frame protection. peer_keyed:
+ * that entry's pairwise key is installed.
+ *
+ * The rules hold from the BIP key on, and also from the pairwise key of a
+ * protecting peer on: the BIP key is the last key of a handshake to arrive,
+ * and one the driver cannot take (a cipher it does not have) never does.
+ * Asking for the BIP key alone left such a link without any of the rules,
+ * its unicast frames included, which the pairwise key protects.
+ *
+ * With neither, nothing is checked, as before: a frame with the Protected
+ * bit can be a shared-key authentication frame of a network without
+ * protection, and its handler decrypts it.
+ */
+static inline int rtw_pmf_rx_checked(int bip_key, int mfp_peer, int peer_keyed)
+{
+	return bip_key || (mfp_peer && peer_keyed);
+}
+
+/*
+ * A group-addressed robust frame of a protecting peer is verified with the
+ * BIP key and its packet number. Where the rules hold without a BIP key
+ * there is nothing to verify it with: it is refused, not checked against
+ * the empty key slot.
+ */
+static inline int rtw_pmf_bip_verifiable(int bip_key)
+{
+	return bip_key != 0;
+}
+
+/*
+ * The SA Query procedure with one station (802.11-2020 11.13): asked "are
+ * you still associated with me" in a protected request, the peer answers
+ * with the transaction identifier of the request. It runs when something
+ * unprotected claims the association is over (a station that receives an
+ * unprotected deauthentication or disassociation with a "not associated"
+ * reason; an AP that gets an association request from a station it has keys
+ * with). An answer proves the claim wrong and stops the timer that would
+ * end the association.
+ *
+ * The identifiers of the requests are kept as they went out, and a response
+ * is the answer only if it carries one of them: any SA Query response used
+ * to stop the timer, whatever it answered.
+ *
+ * A request is sent every RTW_SA_QUERY_RETRY_MS until an answer to any of
+ * them arrives, RTW_SA_QUERY_TRIES of them in all: the retry timeout (201
+ * TU) within the maximum timeout (1000 TU) of 802.11, a TU taken as a
+ * millisecond. One request and a second of waiting, as it was, ended the
+ * association over one exchange that did not get through. A cause that
+ * comes while a procedure runs starts no second one: each used to send its
+ * own request and push the timeout out again.
+ *
+ * The caller serializes these (the station entry's lock) and tells whether
+ * the requests are of the association the station has now (live): the
+ * entry outlives associations, and the requests of an earlier one are
+ * forgotten without a word.
+ */
+#define RTW_SA_QUERY_RETRY_MS	201
+#define RTW_SA_QUERY_TRIES	5
+
+struct rtw_sa_query {
+	u16 tid[RTW_SA_QUERY_TRIES];	/* of the requests out, in the frame's byte order */
+	u8 sent;			/* how many of them; 0: no procedure runs */
+};
+
+/* what the retry timer finds when it fires */
+enum rtw_sa_query_due {
+	RTW_SA_QUERY_IDLE,	/* no procedure: answered meanwhile, or one of an earlier association */
+	RTW_SA_QUERY_RESEND,	/* another request is due */
+	RTW_SA_QUERY_TIMEOUT,	/* every request went unanswered: the association is over */
+};
+
+/* a cause for a query: 1 if a procedure starts with it, 0 if one runs already */
+static inline int rtw_sa_query_begin(struct rtw_sa_query *q, int live)
+{
+	if (live && q->sent)
+		return 0;
+	q->sent = 0;
+	return 1;
+}
+
+/*
+ * A request was due and could not be sent: it counts as one of the tries,
+ * so that the procedure still comes to its end, and has no identifier of
+ * its own.
+ */
+static inline void rtw_sa_query_missed(struct rtw_sa_query *q)
+{
+	if (q->sent && q->sent < RTW_SA_QUERY_TRIES) {
+		q->tid[q->sent] = q->tid[q->sent - 1];
+		q->sent++;
+	}
+}
+
+/*
+ * The retry timer has been stopped for an answer, and its handler waited
+ * for. While the response was being taken, that handler may have been
+ * sending the next request on another CPU: the request puts itself on
+ * record and arms the timer again, and the stop that waits for the handler
+ * then takes that timer away. A request on record with no timer behind it
+ * would hold off every later procedure of the association
+ * (rtw_sa_query_begin()). The procedure is answered and over: nothing is
+ * asked, whatever was put on record meanwhile.
+ *
+ * What is on record then is the answered procedure's, never a new one's: a
+ * cause is a received frame (validate_mgmt_protect(), OnAssocReq()), as the
+ * answer is (OnAction_sa_query()), and the receive path handles its frames
+ * one at a time, so no cause starts a procedure between the answer and
+ * this step. tools/pmf-test holds the callers to that; a cause handled
+ * anywhere else needs more than this step (a count of the causes, taken
+ * with the answer).
+ */
+static inline void rtw_sa_query_settled(struct rtw_sa_query *q)
+{
+	q->sent = 0;
+}
+
+/* the retry timer fired; a timeout ends the procedure */
+static inline enum rtw_sa_query_due rtw_sa_query_expired(struct rtw_sa_query *q, int live)
+{
+	if (!live)
+		q->sent = 0;
+	if (!q->sent)
+		return RTW_SA_QUERY_IDLE;
+	if (q->sent < RTW_SA_QUERY_TRIES)
+		return RTW_SA_QUERY_RESEND;
+	q->sent = 0;
+	return RTW_SA_QUERY_TIMEOUT;
+}
+
+/* a request went out with this identifier; more than the table holds, and the oldest is forgotten */
+static inline void rtw_sa_query_sent(struct rtw_sa_query *q, int live, u16 tid)
+{
+	u8 i;
+
+	if (!live)
+		q->sent = 0;
+	if (q->sent == RTW_SA_QUERY_TRIES) {
+		for (i = 1; i < RTW_SA_QUERY_TRIES; i++)
+			q->tid[i - 1] = q->tid[i];
+		q->sent--;
+	}
+	q->tid[q->sent++] = tid;
+}
+
+/* a response arrived: 1 if it answers one of the requests, and then nothing is asked any more */
+static inline int rtw_sa_query_answer(struct rtw_sa_query *q, int live, u16 tid)
+{
+	u8 i;
+
+	if (!live)
+		q->sent = 0;
+	for (i = 0; i < q->sent; i++) {
+		if (q->tid[i] == tid) {
+			q->sent = 0;
+			return 1;
+		}
+	}
+	return 0;
+}
+
+#endif /* __RTW_PMF_H__ */

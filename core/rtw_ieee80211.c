@@ -838,10 +838,14 @@ int rtw_rsne_info_parse(const u8 *ie, uint ie_len, struct rsne_info *info)
 	}
 	cnt = RTW_GET_LE16(pos);
 	pos += 2;
+	/*
+	 * The list the count states is there in full, or this is no RSN
+	 * element: one that ends behind a count of PMKIDs it does not hold
+	 * is refused too, not taken as one without a list. It would go out
+	 * as it is, in an association request that names no PMKID.
+	 */
 	if (ie + ie_len < pos + 16 * cnt) {
-		if (ie + ie_len != pos)
-			goto err;
-		goto exit;
+		goto err;
 	}
 	info->pmkid_cnt = cnt;
 	info->pmkid_list = (u8 *)pos;
@@ -900,6 +904,59 @@ int rtw_parse_wpa2_ie(u8 *rsn_ie, int rsn_ie_len, int *group_cipher,
 
 exit:
 	return ret;
+}
+
+/*
+ * The PMKID list of the RSN element at ie, in a buffer of ie_max bytes, is
+ * made to hold pmkid alone, or nothing when pmkid is NULL. What follows the
+ * list moves with its end, and an element that ends with its capabilities
+ * gets the count it lacks.
+ *
+ * Answers the length of the element afterwards. That is ie_len, with every
+ * byte as it was, when there is nothing to change, when the element ends
+ * before its capabilities (a count has no place in it), and when the longer
+ * element would not fit the buffer or the length byte. 0 for an element
+ * that does not parse.
+ */
+uint rtw_rsne_set_pmkid(u8 *ie, uint ie_len, uint ie_max, const u8 *pmkid)
+{
+	struct rsne_info info;
+	uint cnt = pmkid ? 1 : 0;
+	uint rest_len, len;
+	u8 *pos, *rest;
+
+	if (rtw_rsne_info_parse(ie, ie_len, &info) != _SUCCESS)
+		return 0;
+
+	if (!cnt && info.pmkid_cnt == 0)
+		return ie_len;
+
+	if (cnt && info.pmkid_cnt == 1 && _rtw_memcmp(info.pmkid_list, pmkid, 16))
+		return ie_len;
+
+	if (!info.cap)
+		return ie_len;
+
+	/*
+	 * The count is the field behind the capabilities, whether the element
+	 * has one or ends there. The parser hands out a list only with a
+	 * count that the element holds in full: without one, nothing follows.
+	 */
+	pos = info.cap + 2;
+	rest = info.pmkid_list ? info.pmkid_list + 16 * info.pmkid_cnt : ie + ie_len;
+	rest_len = (uint)(ie + ie_len - rest);
+
+	len = (uint)(pos - ie) + 2 + 16 * cnt + rest_len;
+	if (len > ie_max || len > 2 + 255)
+		return ie_len;
+
+	_rtw_memmove(pos + 2 + 16 * cnt, rest, rest_len);
+	RTW_PUT_LE16(pos, cnt);
+	if (cnt)
+		_rtw_memcpy(pos + 2, pmkid, 16);
+	ie[1] = (u8)(len - 2);
+
+	return len;
 }
 
 /* #ifdef CONFIG_WAPI_SUPPORT */

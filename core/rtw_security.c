@@ -825,18 +825,20 @@ u32	rtw_tkip_encrypt(_adapter *padapter, u8 *pxmitframe)
 
 /*
  * Software decrypts a unicast frame with the pairwise key of its
- * transmitter's entry (dot118021x_UncstKey). Until a pairwise key is in
- * place those bytes are zeroes: in a new entry, and from the moment a join
- * zeroes them for the handshake to come. A frame encrypted under an all-zero
- * key would decrypt, and the 802.1X port, which RX reads only after
- * decryption, can be open by then. So a unicast frame is decrypted, and
- * taken, only while the entry's RX key is installed (rx_key.installed):
- * read before the key's bytes and again after them.
+ * transmitter's entry as RX took it over (rx_key.sw_key). Until a key is
+ * taken over those bytes are zeroes: in a new entry, and from the moment a
+ * join zeroes rx_key for the handshake to come until that handshake's key
+ * is installed. A frame encrypted under an all-zero key would decrypt, and
+ * the 802.1X port, which RX reads only after decryption, can be open by
+ * then. So a unicast frame is decrypted, and taken, only while the entry's
+ * RX key is installed (rx_key.installed): read before the key's bytes and
+ * again after them.
  *
- * Before: installed goes from 0 to 1 only in rtw_rx_key_install(), after
- * the set-key handler copied the key in, behind the fully ordered
- * test_and_set_bit() of the RX walk hold. The smp_rmb() here pairs with it:
- * a frame that reads 1 reads the whole key.
+ * Before: installed goes from 0 to 1 only in the install
+ * (rtw_rx_key_install()), which takes the key over in the same step, with
+ * the RX walk held: behind the fully ordered test_and_set_bit() of the
+ * hold, and no frame is in here until the release. The smp_rmb() here
+ * pairs with it: a frame that reads 1 reads the whole key.
  */
 static int rtw_rx_pairwise_key_ready(struct sta_info *sta)
 {
@@ -847,7 +849,8 @@ static int rtw_rx_pairwise_key_ready(struct sta_info *sta)
 }
 
 /*
- * After: a join zeroes rx_key (installed 0), then smp_wmb(), then the key
+ * After: a join, which does not hold the walk, stores installed = 0, then
+ * smp_wmb(), then zeroes rx_key and the key in it
  * (rtw_joinbss_update_stainfo(), rtw_ft_update_stainfo()). The smp_rmb()
  * here pairs with it: a frame that read a zeroed byte of the key reads 0.
  */
@@ -933,7 +936,8 @@ u32 rtw_tkip_decrypt(_adapter *padapter, u8 *precvframe)
 					res = _FAIL;
 					goto exit;
 				}
-				prwskey = &stainfo->dot118021x_UncstKey.skey[0];
+				/* the pairwise key as RX took it over (rtw_rx_key_install()) */
+				prwskey = &stainfo->rx_key.sw_key[0];
 				prwskeylen = 16;
 			}
 
@@ -2017,7 +2021,8 @@ u32	rtw_aes_decrypt(_adapter *padapter, u8 *precvframe)
 					res = _FAIL;
 					goto exit;
 				}
-				prwskey = &stainfo->dot118021x_UncstKey.skey[0];
+				/* the pairwise key as RX took it over (rtw_rx_key_install()) */
+				prwskey = &stainfo->rx_key.sw_key[0];
 			}
 
 			length = ((union recv_frame *)precvframe)->u.hdr.len - prxattrib->hdrlen - prxattrib->iv_len;

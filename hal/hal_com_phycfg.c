@@ -5173,6 +5173,28 @@ PHY_ConfigRFWithParaFile(
 	return rtStatus;
 }
 
+/*
+ * The values of one line of the TX power tracking file, "a, b, c, ...", into
+ * the table the line names: one byte a value, and no more values than the
+ * table has entries. A value that is no number repeats the one before it.
+ */
+static void
+phy_StoreSwingTable(
+	u8	*table,
+	u32	size,
+	char	*data
+)
+{
+	char	*token;
+	u32	n = 0;
+	int	value = 0;
+
+	for (token = strsep(&data, ","); token != NULL && n < size; token = strsep(&data, ",")) {
+		sscanf(token, "%d", &value);
+		table[n++] = (u8)value;
+	}
+}
+
 void
 initDeltaSwingIndexTables(
 	PADAPTER	Adapter,
@@ -5193,72 +5215,65 @@ initDeltaSwingIndexTables(
 	 (strcmp(Rate, _rate) == 0)\
 	)
 
-#define STORE_SWING_TABLE(_array, _iteratedIdx) \
-	do {	\
-	for (token = strsep(&Data, delim); token != NULL; token = strsep(&Data, delim)) {\
-		sscanf(token, "%d", &idx);\
-		_array[_iteratedIdx++] = (u8)idx;\
-	} } while (0)\
+/* _array is one of the tables themselves, so that its size is the bound */
+#define STORE_SWING_TABLE(_array) \
+	phy_StoreSwingTable(_array, ARRAY_SIZE(_array) + BUILD_BUG_ON_ZERO(sizeof((_array)[0]) != 1), Data)
 
 	HAL_DATA_TYPE	*pHalData = GET_HAL_DATA(Adapter);
 	struct dm_struct		*pDM_Odm = &pHalData->odmpriv;
 	struct dm_rf_calibration_struct	*pRFCalibrateInfo = &(pDM_Odm->rf_calibrate_info);
-	u32	j = 0;
-	char	*token;
-	char	delim[] = ",";
-	u32	idx = 0;
 
 	/* RTW_INFO("===>initDeltaSwingIndexTables(): Band: %s;\nPath: %s;\nSign: %s;\nChannel: %s;\nRate: %s;\n, Data: %s;\n",  */
 	/*	Band, Path, Sign, Channel, Rate, Data); */
 
 	if (STR_EQUAL_2G("2G", "A", "+", "CCK"))
-		STORE_SWING_TABLE(pRFCalibrateInfo->delta_swing_table_idx_2g_cck_a_p, j);
+		STORE_SWING_TABLE(pRFCalibrateInfo->delta_swing_table_idx_2g_cck_a_p);
 	else if (STR_EQUAL_2G("2G", "A", "-", "CCK"))
-		STORE_SWING_TABLE(pRFCalibrateInfo->delta_swing_table_idx_2g_cck_a_n, j);
+		STORE_SWING_TABLE(pRFCalibrateInfo->delta_swing_table_idx_2g_cck_a_n);
 	else if (STR_EQUAL_2G("2G", "B", "+", "CCK"))
-		STORE_SWING_TABLE(pRFCalibrateInfo->delta_swing_table_idx_2g_cck_b_p, j);
+		STORE_SWING_TABLE(pRFCalibrateInfo->delta_swing_table_idx_2g_cck_b_p);
 	else if (STR_EQUAL_2G("2G", "B", "-", "CCK"))
-		STORE_SWING_TABLE(pRFCalibrateInfo->delta_swing_table_idx_2g_cck_b_n, j);
+		STORE_SWING_TABLE(pRFCalibrateInfo->delta_swing_table_idx_2g_cck_b_n);
 	else if (STR_EQUAL_2G("2G", "A", "+", "ALL"))
-		STORE_SWING_TABLE(pRFCalibrateInfo->delta_swing_table_idx_2ga_p, j);
+		STORE_SWING_TABLE(pRFCalibrateInfo->delta_swing_table_idx_2ga_p);
 	else if (STR_EQUAL_2G("2G", "A", "-", "ALL"))
-		STORE_SWING_TABLE(pRFCalibrateInfo->delta_swing_table_idx_2ga_n, j);
+		STORE_SWING_TABLE(pRFCalibrateInfo->delta_swing_table_idx_2ga_n);
 	else if (STR_EQUAL_2G("2G", "B", "+", "ALL"))
-		STORE_SWING_TABLE(pRFCalibrateInfo->delta_swing_table_idx_2gb_p, j);
+		STORE_SWING_TABLE(pRFCalibrateInfo->delta_swing_table_idx_2gb_p);
 	else if (STR_EQUAL_2G("2G", "B", "-", "ALL"))
-		STORE_SWING_TABLE(pRFCalibrateInfo->delta_swing_table_idx_2gb_n, j);
+		STORE_SWING_TABLE(pRFCalibrateInfo->delta_swing_table_idx_2gb_n);
 	else if (STR_EQUAL_5G("5G", "A", "+", "ALL", "0"))
-		STORE_SWING_TABLE(pRFCalibrateInfo->delta_swing_table_idx_5ga_p[0], j);
+		STORE_SWING_TABLE(pRFCalibrateInfo->delta_swing_table_idx_5ga_p[0]);
 	else if (STR_EQUAL_5G("5G", "A", "-", "ALL", "0"))
-		STORE_SWING_TABLE(pRFCalibrateInfo->delta_swing_table_idx_5ga_n[0], j);
+		STORE_SWING_TABLE(pRFCalibrateInfo->delta_swing_table_idx_5ga_n[0]);
 	else if (STR_EQUAL_5G("5G", "B", "+", "ALL", "0"))
-		STORE_SWING_TABLE(pRFCalibrateInfo->delta_swing_table_idx_5gb_p[0], j);
+		STORE_SWING_TABLE(pRFCalibrateInfo->delta_swing_table_idx_5gb_p[0]);
 	else if (STR_EQUAL_5G("5G", "B", "-", "ALL", "0"))
-		STORE_SWING_TABLE(pRFCalibrateInfo->delta_swing_table_idx_5gb_n[0], j);
+		STORE_SWING_TABLE(pRFCalibrateInfo->delta_swing_table_idx_5gb_n[0]);
 	else if (STR_EQUAL_5G("5G", "A", "+", "ALL", "1"))
-		STORE_SWING_TABLE(pRFCalibrateInfo->delta_swing_table_idx_5ga_p[1], j);
+		STORE_SWING_TABLE(pRFCalibrateInfo->delta_swing_table_idx_5ga_p[1]);
 	else if (STR_EQUAL_5G("5G", "A", "-", "ALL", "1"))
-		STORE_SWING_TABLE(pRFCalibrateInfo->delta_swing_table_idx_5ga_n[1], j);
+		STORE_SWING_TABLE(pRFCalibrateInfo->delta_swing_table_idx_5ga_n[1]);
 	else if (STR_EQUAL_5G("5G", "B", "+", "ALL", "1"))
-		STORE_SWING_TABLE(pRFCalibrateInfo->delta_swing_table_idx_5gb_p[1], j);
+		STORE_SWING_TABLE(pRFCalibrateInfo->delta_swing_table_idx_5gb_p[1]);
 	else if (STR_EQUAL_5G("5G", "B", "-", "ALL", "1"))
-		STORE_SWING_TABLE(pRFCalibrateInfo->delta_swing_table_idx_5gb_n[1], j);
+		STORE_SWING_TABLE(pRFCalibrateInfo->delta_swing_table_idx_5gb_n[1]);
 	else if (STR_EQUAL_5G("5G", "A", "+", "ALL", "2"))
-		STORE_SWING_TABLE(pRFCalibrateInfo->delta_swing_table_idx_5ga_p[2], j);
+		STORE_SWING_TABLE(pRFCalibrateInfo->delta_swing_table_idx_5ga_p[2]);
 	else if (STR_EQUAL_5G("5G", "A", "-", "ALL", "2"))
-		STORE_SWING_TABLE(pRFCalibrateInfo->delta_swing_table_idx_5ga_n[2], j);
+		STORE_SWING_TABLE(pRFCalibrateInfo->delta_swing_table_idx_5ga_n[2]);
 	else if (STR_EQUAL_5G("5G", "B", "+", "ALL", "2"))
-		STORE_SWING_TABLE(pRFCalibrateInfo->delta_swing_table_idx_5gb_p[2], j);
+		STORE_SWING_TABLE(pRFCalibrateInfo->delta_swing_table_idx_5gb_p[2]);
 	else if (STR_EQUAL_5G("5G", "B", "-", "ALL", "2"))
-		STORE_SWING_TABLE(pRFCalibrateInfo->delta_swing_table_idx_5gb_n[2], j);
+		STORE_SWING_TABLE(pRFCalibrateInfo->delta_swing_table_idx_5gb_n[2]);
 	else if (STR_EQUAL_5G("5G", "A", "+", "ALL", "3"))
-		STORE_SWING_TABLE(pRFCalibrateInfo->delta_swing_table_idx_5ga_p[3], j);
+		STORE_SWING_TABLE(pRFCalibrateInfo->delta_swing_table_idx_5ga_p[3]);
 	else if (STR_EQUAL_5G("5G", "A", "-", "ALL", "3"))
-		STORE_SWING_TABLE(pRFCalibrateInfo->delta_swing_table_idx_5ga_n[3], j);
+		STORE_SWING_TABLE(pRFCalibrateInfo->delta_swing_table_idx_5ga_n[3]);
 	else if (STR_EQUAL_5G("5G", "B", "+", "ALL", "3"))
-		STORE_SWING_TABLE(pRFCalibrateInfo->delta_swing_table_idx_5gb_p[3], j);
+		STORE_SWING_TABLE(pRFCalibrateInfo->delta_swing_table_idx_5gb_p[3]);
 	else if (STR_EQUAL_5G("5G", "B", "-", "ALL", "3"))
-		STORE_SWING_TABLE(pRFCalibrateInfo->delta_swing_table_idx_5gb_n[3], j);
+		STORE_SWING_TABLE(pRFCalibrateInfo->delta_swing_table_idx_5gb_n[3]);
 	else
 		RTW_INFO("===>initDeltaSwingIndexTables(): The input is invalid!!\n");
 }

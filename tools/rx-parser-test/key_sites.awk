@@ -28,6 +28,11 @@
 #
 # A management group key (four places): its packet number is written only
 # behind its same-key guard. A group key (four places): the guard leaves.
+#
+# The two TKIP MIC keys (eight places) are bytes 16 to 31 of the key handed
+# over. They are read only where the condition right above says the cipher is
+# TKIP: the length of a TKIP key is checked to cover them, the length of any
+# other key is not.
 
 function bad(msg)
 {
@@ -51,6 +56,7 @@ FNR == 1 {
 	st = 0
 	bip_open = 0
 	grp_open = 0
+	last_if = ""
 }
 
 {
@@ -151,6 +157,16 @@ FNR == 1 {
 		bip_open = 0
 	}
 
+	# TKIP MIC keys
+	if ($0 ~ /if \(/)
+		last_if = $0
+	if (index($0, "crypt.key[16]") || index($0, "crypt.key[24]")) {
+		if (last_if !~ /if \(strcmp\(param->u\.crypt\.alg, "TKIP"\) == 0\) \{/)
+			bad("bytes behind the 16 key bytes are read where the cipher is not known to be TKIP")
+		else
+			mics++
+	}
+
 	# group key
 	if (index($0, "rtw_group_key_reinstall(")) {
 		if ($0 !~ /if \(rtw_group_key_reinstall\(/)
@@ -172,6 +188,10 @@ END {
 	if (pairs != 4 || ports != 4 || nones != 2 || bips != 4 || grps != 4) {
 		printf "FAIL key-sites: %d of 4 pairwise installs, %d of 4 opening the port with the key, %d of 2 station installs whose \"none\" leaves RX without a key, %d of 4 management group, %d of 4 group key installs found\n", \
 			pairs, ports, nones, bips, grps > "/dev/stderr"
+		failed = 1
+	}
+	if (mics != 16) {
+		printf "FAIL key-sites: %d of 16 MIC key copies found\n", mics > "/dev/stderr"
 		failed = 1
 	}
 	exit failed

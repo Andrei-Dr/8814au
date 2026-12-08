@@ -1129,10 +1129,94 @@ static void test_bcn_room_keep_tim(void)
 	}
 }
 
+/*
+ * rtw_sae_assoc_due(): an SAE join associates on the success status of its
+ * external authentication while it is in the authentication stage, and on
+ * nothing else. No PMKSA is asked for: the rule has no input for one.
+ */
+static void test_sae_assoc_due(void)
+{
+	static const u16 statuses[] = { 0, 1, 15, 53, 77, 255, 256, 0x8000, 0xffff };
+	unsigned int i, m;
+
+	CHECK(rtw_sae_assoc_due(1, 0, 1, 1) == 1, "sae assoc: a success status in the authentication stage");
+	/* the callers hand over bits of their state words, not 0 or 1 */
+	CHECK(rtw_sae_assoc_due(4, 0, 0x80, 0x100) == 1, "sae assoc: flags given as state bits");
+
+	for (i = 0; i < sizeof(statuses) / sizeof(statuses[0]); i++) {
+		for (m = 0; m < 8; m++) {
+			int sae = m & 1, linking = (m >> 1) & 1, auth = (m >> 2) & 1;
+			int want = sae && linking && auth && statuses[i] == 0;
+
+			CHECK(!!rtw_sae_assoc_due(sae, statuses[i], linking, auth) == want,
+			      "sae assoc: sae %d status %u linking %d auth %d", sae, statuses[i], linking, auth);
+		}
+	}
+}
+
+/*
+ * rtw_sae_status_for_request(): the status of an external authentication
+ * answers the request that is out only if it names that request's BSSID,
+ * all six bytes of it. One that names another BSS is the late answer to a
+ * join that is over.
+ */
+static void test_sae_status_for_request(void)
+{
+	static const u8 req[6] = { 0x02, 0x00, 0x5e, 0x10, 0x20, 0x30 };
+	static const u8 zero[6], bcast[6] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff };
+	u8 other[6];
+	unsigned int i, bit;
+
+	CHECK(rtw_sae_status_for_request(req, req), "sae status: the BSSID of the request");
+	memcpy(other, req, 6);
+	CHECK(rtw_sae_status_for_request(other, req), "sae status: the same BSSID in another buffer");
+	CHECK(!rtw_sae_status_for_request(zero, req), "sae status: no BSSID");
+	CHECK(!rtw_sae_status_for_request(bcast, req), "sae status: the broadcast address");
+	CHECK(!rtw_sae_status_for_request(req, zero), "sae status: no request out");
+	for (i = 0; i < 6; i++) {
+		for (bit = 0; bit < 8; bit++) {
+			memcpy(other, req, 6);
+			other[i] ^= (u8)(1u << bit);
+			CHECK(!rtw_sae_status_for_request(other, req), "sae status: another BSS, byte %u bit %u", i, bit);
+			CHECK(!rtw_sae_status_for_request(req, other), "sae status: another request, byte %u bit %u", i, bit);
+		}
+	}
+}
+
+/*
+ * rtw_sae_join_failed(): an SAE join ends on a status of its external
+ * authentication that is no success, while it is in the authentication
+ * stage, and on nothing else. No status both ends a join and associates it.
+ */
+static void test_sae_join_failed(void)
+{
+	static const u16 statuses[] = { 0, 1, 15, 53, 77, 255, 256, 0x8000, 0xffff };
+	unsigned int i, m;
+
+	CHECK(rtw_sae_join_failed(1, 1, 1, 1) == 1, "sae fail: a failure status in the authentication stage");
+	CHECK(rtw_sae_join_failed(4, 0x100, 0x80, 0x100) == 1, "sae fail: flags given as state bits, a status above 8 bits");
+
+	for (i = 0; i < sizeof(statuses) / sizeof(statuses[0]); i++) {
+		for (m = 0; m < 8; m++) {
+			int sae = m & 1, linking = (m >> 1) & 1, auth = (m >> 2) & 1;
+			int want = sae && linking && auth && statuses[i] != 0;
+
+			CHECK(!!rtw_sae_join_failed(sae, statuses[i], linking, auth) == want,
+			      "sae fail: sae %d status %u linking %d auth %d", sae, statuses[i], linking, auth);
+			CHECK(!(rtw_sae_join_failed(sae, statuses[i], linking, auth)
+				&& rtw_sae_assoc_due(sae, statuses[i], linking, auth)),
+			      "sae fail: status %u both ends and associates the join", statuses[i]);
+		}
+	}
+}
+
 void test_ie(unsigned long iters, u64 seed)
 {
 	struct t_rng r = { seed ? seed : 0x243f6a8885a308d3ULL };
 
+	test_sae_assoc_due();
+	test_sae_status_for_request();
+	test_sae_join_failed();
 	test_assoc_req_user_ies();
 	test_ie_fixed();
 	test_attr_fixed();

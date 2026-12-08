@@ -139,13 +139,32 @@ sint _rtw_init_recv_priv(struct recv_priv *precvpriv, _adapter *padapter)
 
 	res = rtw_hal_init_recv_priv(padapter);
 
+	/*
+	 * The step takes back the frame block it allocated (the frames hold
+	 * nothing yet), as the bus side has taken back its own
+	 * (usb_init_recv_priv()): who gets _FAIL from here frees the adapter
+	 * and nothing of this step (rtw_init_drv_sw()).
+	 */
+	if (res == _FAIL) {
+		rtw_vmfree(precvpriv->pallocated_frame_buf, NR_RECVFRAME * sizeof(union recv_frame) + RXFRAME_ALIGN_SZ);
+		precvpriv->pallocated_frame_buf = NULL;
+		precvpriv->precv_frame_buf = NULL;
+		_rtw_init_listhead(&precvpriv->free_recv_queue.queue);
+	}
+
 #ifdef CONFIG_NEW_SIGNAL_STAT_PROCESS
 	rtw_init_timer(&precvpriv->signal_stat_timer, padapter, rtw_signal_stat_timer_hdl, padapter);
 
 	precvpriv->signal_stat_sampling_interval = 2000; /* ms */
 	/* precvpriv->signal_stat_converging_constant = 5000; */ /* ms */
 
-	rtw_set_signal_stat_timer(precvpriv);
+	/*
+	 * Armed only when the init succeeded: who gets _FAIL from here frees
+	 * the adapter and has no armed timer of it to stop first
+	 * (rtw_init_drv_sw()).
+	 */
+	if (res != _FAIL)
+		rtw_set_signal_stat_timer(precvpriv);
 #endif /* CONFIG_NEW_SIGNAL_STAT_PROCESS */
 
 exit:
@@ -594,7 +613,8 @@ sint recvframe_chkmic(_adapter *adapter,  union recv_frame *precvframe)
 					goto exit;
 				}
 			} else {
-				mickey = &stainfo->dot11tkiprxmickey.skey[0];
+				/* the MIC key of the pairwise key software decrypted this frame with */
+				mickey = &stainfo->rx_key.sw_mic[0];
 			}
 
 			/* the MIC is 8 bytes of the body: without them datalen wraps */
@@ -1839,7 +1859,9 @@ static sint validate_mgmt_protect(_adapter *adapter, union recv_frame *precv_fra
 			return pattrib->privacy ? _FAIL : _SUCCESS;
 	} else
 #endif
-	if (SEC_IS_BIP_KEY_INSTALLED(sec) == _FALSE)
+	if (!rtw_pmf_rx_checked(SEC_IS_BIP_KEY_INSTALLED(sec) != _FALSE,
+			psta && (psta->flags & WLAN_STA_MFP),
+			psta && psta->bpairwise_key_installed == _TRUE))
 		return _SUCCESS;
 
 	ptr = precv_frame->u.hdr.rx_data;
@@ -1914,7 +1936,7 @@ static sint validate_mgmt_protect(_adapter *adapter, union recv_frame *precv_fra
 					#endif
 					if (reason == 6 || reason == 7) {
 						/* issue sa query request */
-						issue_action_SA_Query(adapter, psta->cmn.mac_addr, 0, 0, IEEE80211W_RIGHT_KEY);
+						rtw_sa_query_start(adapter, psta);
 					}
 				}
 				goto fail;
@@ -1948,6 +1970,9 @@ bip_verify:
 		} else
 		#endif
 		{
+			/* no key to verify it with: it cannot be told from a forged one */
+			if (!rtw_pmf_bip_verifiable(SEC_IS_BIP_KEY_INSTALLED(sec) != _FALSE))
+				goto fail;
 			igtk = sec->dot11wBIPKey[sec->dot11wBIPKeyid].skey;
 			igtk_id = sec->dot11wBIPKeyid;
 			ipn = &sec->dot11wBIPrxpn.val;
@@ -4174,8 +4199,18 @@ static DEFINE_MUTEX(rtw_rx_key_mutex);
  * Where the driver decrypts in software, the new key decrypts from the
  * hand-over on: a first fragment of the old key still queued then could be
  * completed by a fragment of the new key that carries the next packet
- * number. A pairwise key is always the rx_key of its station entry.
+ * number. So the hand-over is also where software decryption changes keys,
+ * in the same step as the flush and with the RX walk held
+ * (rtw_rx_key_sw_take()): the caller has written the station's key before
+ * this call, where TX takes it from, and RX goes on with the old one until
+ * here. A pairwise key is always the rx_key of its station entry.
  */
+static void rtw_rx_key_sw_take(struct rtw_rx_key *key, const struct sta_info *sta)
+{
+	_rtw_memcpy(key->sw_key, sta->dot118021x_UncstKey.skey, sizeof(key->sw_key));
+	_rtw_memcpy(key->sw_mic, sta->dot11tkiprxmickey.skey, sizeof(key->sw_mic));
+}
+
 void rtw_rx_key_install(_adapter *adapter, struct rtw_rx_key *key, u8 cipher, u64 rsc, bool pairwise)
 {
 	mutex_lock(&rtw_rx_key_mutex);
@@ -4183,6 +4218,8 @@ void rtw_rx_key_install(_adapter *adapter, struct rtw_rx_key *key, u8 cipher, u6
 	if (pairwise && key->installed)
 		rtw_rx_defrag_flush(adapter, container_of(key, struct sta_info, rx_key));
 	rtw_rx_key_set(key, cipher == _AES_ || cipher == _TKIP_, cipher == _TKIP_, rsc & 0xffffffffffffULL);
+	if (pairwise)
+		rtw_rx_key_sw_take(key, container_of(key, struct sta_info, rx_key));
 	if (pairwise)
 		rtw_rx_key_guard_arm(key, get_jiffies_64() + HZ);
 	rtw_rx_walker_release(adapter);
