@@ -53,11 +53,11 @@ def _load_time_hint(module, name, value):
             'of this driver goes away until it loads again' % (module, name, v, module, name, v, module, module))
 
 
-def _closest_hint(name, known):
-    """The hint of an unknown NAME: the manifest's closest parameter names, and where the whole list is."""
-    close = difflib.get_close_matches(name, known, n=3, cutoff=0)  # the three closest, however far
-    return ('the closest names in this SDK\'s manifest: %s; params.read lists every parameter the module has and '
-            'which are live' % ', '.join(close))
+def _closest_hint(name, names, where):
+    """The hint of an unknown NAME: the closest names of WHERE's list NAMES, and where the whole list is."""
+    close = difflib.get_close_matches(name, names, n=3, cutoff=0)  # the three closest, however far
+    return ('the closest names in %s: %s; params.read lists every parameter the module has and which are live'
+            % (where, ', '.join(close)))
 
 
 @op('params.set')
@@ -71,8 +71,12 @@ def params_set(ctx, name, value):
                              hint='load the module; driver.identity shows what is loaded')
     known = [x['name'] for x in ctx.manifest.params['params']]
     if name not in have and name not in known:
+        # this SDK's manifest names the parameters only of a module built from it; any other module's own list does
+        exact = ctx.live.match() == 'exact'
         raise Rtl8814auError('invalid_argument', 'neither the loaded module nor this SDK\'s manifest has a parameter '
-                             '%s; nothing was written' % name, hint=_closest_hint(name, known))
+                             '%s; nothing was written' % name,
+                             hint=_closest_hint(name, known, 'this SDK\'s manifest') if exact else
+                             _closest_hint(name, [n for n in have if n != 'rtw_api'], 'the loaded module'))
     if name not in have:
         raise Rtl8814auError('not_found', 'the loaded module has no parameter %s' % name,
                              hint='params.read lists every parameter it has and which are live')
@@ -88,7 +92,7 @@ def params_set(ctx, name, value):
     if p is None:
         raise Rtl8814auError('invalid_argument', 'the module has a parameter %s that this SDK\'s manifest does not '
                              'know, so whether it is read after load cannot be known; nothing was written' % name,
-                             hint=_closest_hint(name, known))
+                             hint=_closest_hint(name, known, 'this SDK\'s manifest'))
     # the module is loaded, and a loaded module no longer reads these: the state (loaded) is what refuses them
     if not p['live']:
         raise Rtl8814auError('wrong_state', '%s is read at load only and the module is loaded: a write would change '

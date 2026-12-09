@@ -47,6 +47,8 @@ import sys
 X_FIELDS = ('x-transport', 'x-privilege', 'x-safety', 'x-idempotent', 'x-requires', 'x-since', 'x-conformance')
 SCALARS = ('u8', 'u16', 'u32', 'u64', 's8', 's32', 'flag', 'string', 'binary', 'mac', 'u32-list', 'u32-items')
 REQ_KEYS = ('cmd', 'iftype', 'monitor_flag', 'counter', 'param', 'api')
+# the requirements a method with no ifname or adapter param can have: facts of the loaded module itself
+MODULE_REQ_KEYS = ('api', 'param')
 # the twelve error codes (a frozen set), in the order of their numbers (api/openrpc.json x-error-codes)
 CODES = ('not_found', 'not_our_driver', 'permission', 'unsupported', 'invalid_argument', 'busy', 'no_device', 'timeout',
          'drift', 'kernel', 'wrong_state', 'unavailable')
@@ -56,9 +58,9 @@ CAPS = ('CAP_NET_ADMIN', 'CAP_NET_RAW')
 def returnable(m):
     """The codes the call path itself can answer for method M, from its own fields: every call checks its
     arguments and its deadline; a capability is checked; a write meets strict mode; an interface or adapter
-    argument is resolved; a precondition is checked; a module requirement can be unsupported; a call outside the
-    files (on a host that is not Linux) can be unavailable; any kernel call can fail, and one over a socket can
-    find the device gone."""
+    argument is resolved; a precondition is checked; a module requirement can be unsupported; any read of the
+    kernel (a socket, /proc or /sys) on a host that is not Linux is unavailable; any kernel call can fail, and one
+    over a socket can find the device gone."""
     kinds = set(t.get('kind') for t in m.get('x-transport', []))
     params = set(p['name'] for p in m.get('params', []))
     out = {'invalid_argument', 'timeout'}
@@ -72,8 +74,8 @@ def returnable(m):
         out.add('wrong_state')
     if m.get('x-requires'):
         out.add('unsupported')  # only Live.evaluate answers it: a requirement of the loaded module
-    if kinds & {'nl80211', 'rtnetlink', 'ethtool', 'packet', 'procfs'}:
-        out.add('unavailable')  # off Linux a socket or procfs read cannot run (and an op not built here)
+    if kinds & {'nl80211', 'rtnetlink', 'ethtool', 'packet', 'procfs', 'sysfs'}:
+        out.add('unavailable')  # off Linux a socket, procfs or sysfs read cannot run (and an op not built here)
     if kinds - {'local'}:
         out.add('kernel')
     if kinds & {'nl80211', 'rtnetlink', 'ethtool', 'packet'}:
@@ -236,6 +238,15 @@ def check(cat, mp, facts, names, pending, lock):
                                     "takes an ifname" % (where, w))
                 elif w.get('param') not in params:
                     errs.append("%s: x-requires when names param %r, which the method does not have" % (where, w.get('param')))
+                elif set(w) != {'param', 'contains'}:
+                    # discovery applies a param `when` through its contains alone (Live.evaluate); without one the
+                    # requirement would never be judged
+                    errs.append("%s: x-requires when %r: a param when is param and contains, nothing else"
+                                % (where, w))
+            if kind not in MODULE_REQ_KEYS and not set(params) & {'ifname', 'adapter'}:
+                # ops.on_module: such an op is judged with no wiphy, where only the module's own facts can be read
+                errs.append("%s: x-requires %s: the method acts on no interface or adapter, so only %s requirements "
+                            "can be judged for it" % (where, kind, ' and '.join(MODULE_REQ_KEYS)))
             if kind == 'api':
                 if not re.fullmatch(r'>=\d+\.\d+', value):
                     errs.append('%s: x-requires api %r is not >=MAJOR.MINOR' % (where, value))
@@ -280,6 +291,7 @@ def check(cat, mp, facts, names, pending, lock):
             errs.append('openrpc.json: %s names x-uapi-enum %s, which the vendored names do not have' % (key, enum))
         elif sch.get('enum') != uapi_words(names, enum):
             errs.append('openrpc.json: %s is not the vendored %s (%s)' % (key, enum, ', '.join(uapi_words(names, enum))))
+    errs.extend(_result_twins(cat))
     for (k, v), used in sorted(pend.items()):
         if _present(k, v, facts, names, mp):
             errs.append('pending.json: %s %s is stale: the facts carry it now; remove the entry' % (k, v))
@@ -287,6 +299,87 @@ def check(cat, mp, facts, names, pending, lock):
             errs.append('pending.json: %s %s is pending but no method requires it' % (k, v))
     listed = ['%s %s' % kv for kv, used in sorted(pend.items()) if used]
     return errs, listed
+
+
+UNKNOWN_WORD = {'type': 'string', 'pattern': '^unknown:[0-9]+$'}
+_REF = '#/components/schemas/'
+
+
+def _refs(schema, comps, seen, inline):
+    """Collect into SEEN the component names SCHEMA reaches through $ref (transitively, each once) and into INLINE
+    the uAPI enums written inline (not as a component's own body) by SCHEMA or by a component it reaches."""
+    if isinstance(schema, dict):
+        ref = schema.get('$ref', '')
+        if ref.startswith(_REF) and ref[len(_REF):] not in seen:
+            key = ref[len(_REF):]
+            seen.add(key)
+            body = comps.get(key)
+            if isinstance(body, dict):
+                for v in body.values():
+                    _refs(v, comps, seen, inline)
+        if 'x-uapi-enum' in schema:
+            inline.add(schema['x-uapi-enum'])
+        for k, v in schema.items():
+            if k != '$ref':
+                _refs(v, comps, seen, inline)
+    elif isinstance(schema, list):
+        for v in schema:
+            _refs(v, comps, seen, inline)
+
+
+def _result_twins(cat):
+    """Rule C3, the result side of a closed uAPI enum: the kernel may send a value newer than the vendored names, so
+    every x-uapi-enum component X has a twin XResult = anyOf [X, unknown:<N>], a result (and x-previous) reaches X
+    only through that twin, and no param takes a twin (a caller names only the words the enum has)."""
+    comps = cat.get('components', {}).get('schemas', {})
+    enums = sorted(k for k, v in comps.items() if isinstance(v, dict) and 'x-uapi-enum' in v)
+    twins = dict(('%sResult' % k, k) for k in enums)
+    errs = []
+    for x in enums:
+        t = comps.get(x + 'Result')
+        if t is None:
+            errs.append('openrpc.json: %s has no result twin %sResult (anyOf [%s, unknown:<N>])' % (x, x, x))
+        elif not isinstance(t, dict) or t.get('anyOf') != [{'$ref': _REF + x}, UNKNOWN_WORD] or \
+                set(t) - {'anyOf', 'description'}:
+            errs.append('openrpc.json: %sResult is not the result twin of %s: anyOf [{"$ref": %s}, %s] (and a '
+                        'description) only' % (x, x, x, UNKNOWN_WORD))
+    # what a twin itself reaches is the closed enum, by design: walk through twins without entering them
+    walk = dict((k, v) for k, v in comps.items() if k not in twins)
+    for m in cat.get('methods', []):
+        name = m.get('name')
+        for where, sch in (('the result', (m.get('result') or {}).get('schema')), ('x-previous', m.get('x-previous'))):
+            if sch is None:
+                continue
+            seen, inline = set(), set()
+            _refs(sch, walk, seen, inline)
+            of = dict((comps[k]['x-uapi-enum'], k) for k in enums)
+            for d in sorted((seen & set(enums)) | set(of[e] for e in inline if e in of)):
+                errs.append('%s: %s reads the uAPI enum %s directly: reference %sResult, so a value newer than the '
+                            'vendored names reads unknown:<N>' % (name, where, d, d))
+            for e in sorted(inline - set(of)):
+                errs.append('%s: %s writes the uAPI enum %s inline: make it a component with its Result twin'
+                            % (name, where, e))
+        for p in m.get('params', []):
+            seen = set()
+            _refs(p.get('schema'), comps, seen, set())
+            for t in sorted(seen & set(twins)):
+                errs.append('%s: param %s takes %s: a param names a word of %s, never unknown:<N>'
+                            % (name, p.get('name'), t, twins[t]))
+    return errs
+
+
+def advertised_source(mp, names_source):
+    """advertised_commands is read from the kernel's nl80211.c by advertised.py, of the tag the vendored uAPI names
+    are from (NAMES_SOURCE, api/vendor/nl80211.names.json source); advertised_source says which file."""
+    src = mp.get('advertised_source')
+    if not isinstance(src, dict) or set(src) != {'file', 'tag', 'sha256'} or src['file'] != 'net/wireless/nl80211.c' \
+            or not re.fullmatch(r'[0-9a-f]{64}', str(src['sha256'])):
+        return ['nl80211.map.json: advertised_commands has no advertised_source {file: net/wireless/nl80211.c, tag, '
+                'sha256}: write both with tools/api-manifest/advertised.py']
+    if src['tag'] != names_source.get('tag'):
+        return ['nl80211.map.json: advertised_source is %s, the vendored uAPI names are %s: read both from one kernel'
+                % (src['tag'], names_source.get('tag'))]
+    return []
 
 
 def uapi_words(names, enum):
@@ -414,9 +507,10 @@ def main(argv=None):
     facts = {'nl80211': _load(root, 'api/nl80211.json'), 'counters': _load(root, 'api/counters.json'),
              'params': _load(root, 'api/params.json')}
     cat = _load(root, 'api/openrpc.json')
-    errs, listed = check(cat, _load(root, 'api/nl80211.map.json'), facts,
-                         _load(root, 'api/vendor/nl80211.names.json')['enums'], _load(root, 'api/pending.json'),
+    mp, names = _load(root, 'api/nl80211.map.json'), _load(root, 'api/vendor/nl80211.names.json')
+    errs, listed = check(cat, mp, facts, names['enums'], _load(root, 'api/pending.json'),
                          _load(root, 'api/api.lock')['api'])
+    errs += advertised_source(mp, names['source'])
     errs += check_rtap(cat, _load(root, 'api/radiotap.json'))
     for e in errs:
         print(e)

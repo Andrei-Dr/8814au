@@ -60,12 +60,19 @@ def _strip(s):
 
 
 class Live(object):
-    def __init__(self, transport, manifest):
+    def __init__(self, transport, manifest, warnings=None):
         self.t = transport
         self.m = manifest
+        self.warnings = warnings if warnings is not None else []  # the op's: a decoded unknown value names itself
         self._module = None
         self._wiphys = None
         self._ifaces = None
+        self._channels = {}     # wiphy -> its decoded channels, from the _wiphys dump this Live holds
+        self._fresh = {}        # ifname -> its view from one GET_INTERFACE, until a write (forget)
+
+    def forget(self):
+        """Drop the per-interface reads: a write may have changed what the kernel would answer now."""
+        self._fresh = {}
 
     # identity
     def module(self):
@@ -130,10 +137,13 @@ class Live(object):
         return self._ifaces
 
     def _iface_view(self, a):
-        t = self.m.name('nl80211_iftype', a.get('NL80211_ATTR_IFTYPE'))
-        return {'ifname': a.get('NL80211_ATTR_IFNAME'), 'ifindex': a.get('NL80211_ATTR_IFINDEX'),
-                'wiphy': a.get('NL80211_ATTR_WIPHY'),
-                'iftype': t[len('NL80211_IFTYPE_'):].lower() if t else None,
+        ifname, wiphy, raw = a.get('NL80211_ATTR_IFNAME'), a.get('NL80211_ATTR_WIPHY'), a.get('NL80211_ATTR_IFTYPE')
+        unknown = []
+        t = self.m.uapi_word('nl80211_iftype', raw, unknown, 'iftype of %s' % ifname) if raw is not None else None
+        # only an interface of this driver reaches a result: another driver's type is none of the op's business
+        if unknown and self.ours(wiphy):
+            self.warnings.extend(x for x in unknown if x not in self.warnings)
+        return {'ifname': ifname, 'ifindex': a.get('NL80211_ATTR_IFINDEX'), 'wiphy': wiphy, 'iftype': t,
                 'mac': a.get('NL80211_ATTR_MAC'), 'attrs': a}
 
     def iface(self, ifname):
@@ -159,12 +169,16 @@ class Live(object):
         return 'adapter' if mine == min(x & 0xffffffff for x in ids) else 'vif'
 
     def refresh_iface(self, ifname):
-        """IFNAME as the kernel has it now (one GET_INTERFACE), or None."""
+        """IFNAME as the kernel has it now, or None: one GET_INTERFACE, shared by every check of the call until a
+        write (forget), after which the next ask reads it again."""
+        if ifname in self._fresh:
+            return self._fresh[ifname]
         i = self.ifaces().get(ifname)
         if i is None:
             return None
         msgs = self.t.nl80211('NL80211_CMD_GET_INTERFACE', {'NL80211_ATTR_IFINDEX': i['ifindex']})
-        return self._iface_view(msgs[0]['attrs']) if msgs else None
+        self._fresh[ifname] = self._iface_view(msgs[0]['attrs']) if msgs else None
+        return self._fresh[ifname]
 
     def adapter(self, ref):
         """The wiphy index of a phy name or of an interface on it; not_found / not_our_driver."""
@@ -182,7 +196,12 @@ class Live(object):
         lowercase, in uAPI order; dfs_state is the nl80211_dfs_state word (usable, unavailable, available) or None;
         widths come from the band's capabilities as cfg80211_chandef_usable reads them (IEEE 802.11-2020: HT
         Capability Information B1 = 40 MHz unless B14, 40 MHz intolerant; a VHT Capabilities element = 80 MHz,
-        its Supported Channel Width Set B2-B3 = 160 MHz)."""
+        its Supported Channel Width Set B2-B3 = 160 MHz). Decoded once per wiphy for the dump this Live holds."""
+        if wiphy not in self._channels:
+            self._channels[wiphy] = self._decode_channels(wiphy)
+        return self._channels[wiphy]
+
+    def _decode_channels(self, wiphy):
         m = self.m
         typed = m.map['sets']['nl80211_frequency_attr']
         order = [n for n, _ in m.enums['nl80211_frequency_attr']]
@@ -197,12 +216,13 @@ class Live(object):
                     continue
                 mw = f.get('NL80211_FREQUENCY_ATTR_MAX_TX_POWER')
                 state = f.get('NL80211_FREQUENCY_ATTR_DFS_STATE')
-                sname = m.name('nl80211_dfs_state', state) if state is not None else None
-                freqs[f['NL80211_FREQUENCY_ATTR_FREQ']] = {
+                fq = f['NL80211_FREQUENCY_ATTR_FREQ']
+                freqs[fq] = {
                     'disabled': bool(f.get('NL80211_FREQUENCY_ATTR_DISABLED')),
                     'flags': [n[len('NL80211_FREQUENCY_ATTR_'):].lower() for n in flag_names if f.get(n)],
                     'max_tx_power_mbm': mw,
-                    'dfs_state': sname[len('NL80211_DFS_'):].lower() if sname else None,
+                    'dfs_state': m.uapi_word('nl80211_dfs_state', state, self.warnings, 'dfs_state of %d MHz' % fq)
+                    if state is not None else None,
                     'dfs_cac_ms': f.get('NL80211_FREQUENCY_ATTR_DFS_CAC_TIME')}
             ht, vht = b.get('NL80211_BAND_ATTR_HT_CAPA'), b.get('NL80211_BAND_ATTR_VHT_CAPA')
             out[key] = {'freqs': freqs, 'widths': _widths(key, ht, vht, b.get('NL80211_BAND_ATTR_VHT_MCS_SET')),
@@ -216,7 +236,9 @@ class Live(object):
     def iftypes(self, wiphy):
         w = self.wiphys().get(wiphy, {})
         names = w.get('NL80211_ATTR_SUPPORTED_IFTYPES', []) + w.get('NL80211_ATTR_SOFTWARE_IFTYPES', [])
-        return set(n[len('NL80211_IFTYPE_'):].lower() for n in names if n)
+        # the codec keeps the number of a type the vendored names lack: it reads unknown:<N>, which no request names
+        return set(self.m.uapi_word('nl80211_iftype', n if isinstance(n, int) else self.m.value('nl80211_iftype', n))
+                   for n in names)
 
     def stat_names(self, ifname):
         return set(self.t.ethtool_stats(ifname)[0])

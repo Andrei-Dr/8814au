@@ -35,7 +35,10 @@ PINNED = {'get_interface_enodev', 'get_interface_channel', 'get_interface_no_cha
           'reg_plan_rows',
           # added in review: the second session's interface reply carries no TX power level, so the set_txpower tests
           # model a driver that knows a base power (fake.MODELED_BASE_MBM) until a reply carrying one is recorded
-          'base_tx_power'}
+          'base_tx_power',
+          # added in review: no two adapters of this driver were ever present to record, so the ops that choose an
+          # adapter are tested over a second one derived from the recorded one (fake.with_second_adapter)
+          'second_adapter'}
 
 
 def owed():

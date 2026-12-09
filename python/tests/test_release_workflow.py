@@ -156,3 +156,12 @@ def test_nothing_is_built_or_published_before_the_checks_pass():
     assert 'make -C tools/api-manifest-test check' in check and 'python/tests' in check
     for name in ('sdist', 'wheel-pure'):
         assert re.search(r'needs:\s*\[?\s*check', j[name]), name
+
+
+def test_the_checks_run_the_tshark_oracle_and_the_mutants():
+    # without tshark the radiotap oracle skips, and the drift rules' mutants prove the rules still bite: the
+    # publish path runs both, and a missing tshark fails instead of skipping
+    check = jobs(text())['check']
+    assert re.search(r'apt-get install[^\n]*\btshark\b', check), check
+    assert re.search(r'RTL8814AU_REQUIRE_TSHARK=1[^\n]*python -m pytest[^\n]*python/tests', check), check
+    assert 'make -C tools/api-manifest-test mutants' in check, check

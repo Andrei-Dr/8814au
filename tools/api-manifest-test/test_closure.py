@@ -47,6 +47,14 @@ def method(name, **kw):
     return m
 
 
+REF = '#/components/schemas/'
+
+
+def twin(x):
+    return {'anyOf': [{'$ref': REF + x}, {'type': 'string', 'pattern': '^unknown:[0-9]+$'}],
+            'description': 'what a result reports'}
+
+
 CAT = {'openrpc': '1.3.2', 'methods': [method('iface.set_type')]}
 PENDING = {'pending': []}
 
@@ -120,6 +128,43 @@ class Closure(unittest.TestCase):
             e = closure.check(cat, MAP, FACTS, NAMES, pend, '1.0')[0]
             self.assertTrue(any('iface_role is adapter or vif' in x for x in e), (bad, e))
 
+    def test_advertised_commands_come_from_the_vendored_kernel(self):
+        src = {'file': 'net/wireless/nl80211.c', 'tag': 'v6.12', 'sha256': '0' * 64}
+        names = {'file': 'include/uapi/linux/nl80211.h', 'tag': 'v6.12', 'sha256': '1' * 64}
+        self.assertEqual(closure.advertised_source(dict(MAP, advertised_source=src), names), [])
+        e = closure.advertised_source(MAP, names)
+        self.assertTrue(any('no advertised_source' in x for x in e), e)
+        for bad in (dict(src, file='nl80211.c'), dict(src, sha256='abc'), dict(src, extra=1)):
+            e = closure.advertised_source(dict(MAP, advertised_source=bad), names)
+            self.assertTrue(any('no advertised_source' in x for x in e), (bad, e))
+        e = closure.advertised_source(dict(MAP, advertised_source=dict(src, tag='v6.1')), names)
+        self.assertTrue(any('read both from one kernel' in x for x in e), e)
+
+    def test_when_param_needs_contains(self):
+        # Live.evaluate applies a param `when` only through its contains: without one the requirement is never
+        # judged, so C3 refuses it (as it refuses any other key beside param)
+        pend = {'pending': [{'requires': {'monitor_flag': 'FCSFAIL'}, 'until': 'x'}]}
+        ok = {'openrpc': '1.3.2', 'methods': [method('a.b', **{'x-requires': [
+            {'monitor_flag': 'FCSFAIL', 'when': {'param': 'flags', 'contains': 'fcsfail'}}]})]}
+        self.assertEqual(closure.check(ok, MAP, FACTS, NAMES, pend, '1.0')[0], [])
+        for bad in ({'param': 'flags'}, {'param': 'flags', 'equals': 'fcsfail'},
+                    {'param': 'flags', 'contains': 'fcsfail', 'iface_role': 'vif'}):
+            cat = {'openrpc': '1.3.2', 'methods': [method('a.b', **{'x-requires': [
+                {'monitor_flag': 'FCSFAIL', 'when': bad}]})]}
+            e = closure.check(cat, MAP, FACTS, NAMES, pend, '1.0')[0]
+            self.assertTrue(any('when' in x and 'contains' in x for x in e), (bad, e))
+
+    def test_an_op_on_the_module_requires_only_what_the_module_has(self):
+        # an op without ifname or adapter (on_module) is judged with no wiphy: only api and param requirements
+        # can be decided there; a cmd, iftype, monitor_flag or counter needs an adapter
+        params = [{'name': 'name', 'required': True, 'schema': {'type': 'string'}}]
+        for req, good in (({'api': '>=1.0'}, True), ({'param': '$param:name'}, True),
+                          ({'cmd': 'NL80211_CMD_SET_INTERFACE'}, False), ({'iftype': 'monitor'}, False)):
+            m = method('a.b', params=params, **{'x-requires': [req]})
+            e = self.errs(cat={'openrpc': '1.3.2', 'methods': [m]})
+            hit = [x for x in e if 'acts on no interface or adapter' in x]
+            self.assertEqual(bool(hit), not good, (req, e))
+
     def test_x_fields_transport_and_since(self):
         m = method('a.b', **{'x-since': '1.1'})
         del m['x-safety']
@@ -188,11 +233,56 @@ class Closure(unittest.TestCase):
 
     def test_a_uapi_enum_equals_the_vendored_names(self):
         cat = {'openrpc': '1.3.2', 'methods': [method('a.b')], 'components': {'schemas': {
-            'Iftype': {'enum': ['unspecified', 'station', 'monitor'], 'x-uapi-enum': 'nl80211_iftype'}}}}
+            'Iftype': {'enum': ['unspecified', 'station', 'monitor'], 'x-uapi-enum': 'nl80211_iftype'},
+            'IftypeResult': twin('Iftype')}}}
         self.assertEqual(self.errs(cat=cat), [])
         cat['components']['schemas']['Iftype']['enum'] = ['station', 'monitor']
         e = self.errs(cat=cat)
         self.assertTrue(any('Iftype is not the vendored nl80211_iftype' in x for x in e), e)
+
+    def uapi_cat(self, result, params=None, previous=None, twin_schema=None):
+        m = method('a.b', result={'name': 'r', 'schema': result})
+        if params is not None:
+            m['params'] = params
+        if previous is not None:
+            m['x-previous'] = previous
+        schemas = {'Iftype': {'enum': ['unspecified', 'station', 'monitor'], 'x-uapi-enum': 'nl80211_iftype'},
+                   'View': {'type': 'object', 'properties': {'iftype': {'$ref': REF + 'Iftype'}}},
+                   'ViewResult': {'type': 'object', 'properties': {'iftype': {'$ref': REF + 'IftypeResult'}}}}
+        if twin_schema is not False:
+            schemas['IftypeResult'] = twin_schema or twin('Iftype')
+        return {'openrpc': '1.3.2', 'methods': [m], 'components': {'schemas': schemas}}
+
+    def test_a_uapi_enum_has_its_result_twin(self):
+        ok = {'$ref': REF + 'ViewResult'}
+        self.assertEqual(self.errs(cat=self.uapi_cat(ok)), [])
+        e = self.errs(cat=self.uapi_cat(ok, twin_schema=False))
+        self.assertTrue(any('Iftype has no result twin IftypeResult' in x for x in e), e)
+        bad = twin('Iftype')
+        bad['anyOf'][1]['pattern'] = '^unknown:.*$'
+        e = self.errs(cat=self.uapi_cat(ok, twin_schema=bad))
+        self.assertTrue(any('IftypeResult is not the result twin of Iftype' in x for x in e), e)
+        e = self.errs(cat=self.uapi_cat(ok, twin_schema={'anyOf': [{'$ref': REF + 'Iftype'}]}))
+        self.assertTrue(any('IftypeResult is not the result twin of Iftype' in x for x in e), e)
+
+    def test_a_result_reads_a_uapi_enum_through_its_twin(self):
+        for res in ({'$ref': REF + 'Iftype'}, {'$ref': REF + 'View'},
+                    {'type': 'array', 'items': {'$ref': REF + 'Iftype'}},
+                    {'enum': ['station'], 'x-uapi-enum': 'nl80211_iftype'}):
+            e = self.errs(cat=self.uapi_cat(res))
+            self.assertTrue(any('a.b: the result reads the uAPI enum' in x and 'IftypeResult' in x for x in e),
+                            (res, e))
+        e = self.errs(cat=self.uapi_cat({'$ref': REF + 'ViewResult'},
+                                        previous={'type': 'object', 'properties': {'t': {'$ref': REF + 'Iftype'}}}))
+        self.assertTrue(any('a.b: x-previous reads the uAPI enum' in x for x in e), e)
+
+    def test_a_param_never_takes_a_result_twin(self):
+        params = [{'name': 'iftype', 'required': False, 'schema': {'$ref': REF + 'IftypeResult'}}]
+        e = self.errs(cat=self.uapi_cat({'$ref': REF + 'ViewResult'}, params=params))
+        self.assertTrue(any('a.b: param iftype takes IftypeResult' in x for x in e), e)
+        params = [{'name': 'v', 'required': False, 'schema': {'$ref': REF + 'ViewResult'}}]
+        e = self.errs(cat=self.uapi_cat({'$ref': REF + 'ViewResult'}, params=params))
+        self.assertTrue(any('a.b: param v takes IftypeResult' in x for x in e), e)
 
     def test_gauge_names_are_counters_of_the_facts_or_pending(self):
         cat = {'openrpc': '1.3.2', 'methods': [method('a.b')], 'x-gauges': {'fcsfail_if': 'rx_x'}}

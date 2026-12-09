@@ -105,6 +105,11 @@
       "id": "base_tx_power",
       "models": "a driver that knows a base TX power (world(base_mbm=fake.MODELED_BASE_MBM), a model parameter): the recorded interface reply carries no NL80211_ATTR_WIPHY_TX_POWER_LEVEL, so the tests that need a power in force model one",
       "record": "GET_INTERFACE of the adapter's interface carrying NL80211_ATTR_WIPHY_TX_POWER_LEVEL, from a module with the driver's TX power read-back fix (record.py --txpower-up --level MBM, on an up interface: a down chip reports none); once it is in the set, world() refuses base_mbm and this entry goes"
+    },
+    {
+      "id": "second_adapter",
+      "models": "a second adapter of this driver (fake.with_second_adapter): the recorded split wiphy dump and interface message again, derived under a wiphy index, phy name, ifindex and ifname of their own and a locally administered MAC",
+      "record": "the split wiphy dump and the interface dump with two adapters of this driver plugged in; none was present when the fixtures were recorded"
     }
   ]
 }

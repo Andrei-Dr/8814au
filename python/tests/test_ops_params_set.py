@@ -99,6 +99,18 @@ def test_an_unknown_name_names_the_closest_parameters_of_the_manifest():
     assert LIVE in env['error']['hint'], env['error']
 
 
+def test_an_unknown_name_on_a_module_of_another_manifest_names_the_module_s_own_closest_parameters():
+    # this SDK's manifest is not the module's: the module's own parameter list is the one that knows its names
+    c, t = caller(world(rtw_api='1.7+000000000000'))
+    env = c.call('params.set', {'name': 'rtw_unknown_on', 'value': 1})
+    e = env['error']
+    assert e['code'] == 'invalid_argument' and t.sent == [], e
+    assert 'the loaded module' in e['hint'] and 'rtw_unknown_one' in e['hint'], e
+    c, t = caller(world())
+    e = c.call('params.set', {'name': 'rtw_inject_hold', 'value': 1})['error']
+    assert 'this SDK\'s manifest' in e['hint'] and LIVE in e['hint'], e
+
+
 def test_a_parameter_of_the_manifest_the_module_does_not_have_is_not_found():
     w = world()
     del w['files'][P + 'rtw_country_code']

@@ -11,6 +11,11 @@ def case_tsft_and_tx_status_follow_the_radiotap_facts(ctx):
     """tsft is present only when the driver's radiotap builder fills TSFT, tx_status only when the driver sends
     per-frame TX status reports (api/radiotap.json rx.fields and tx.status_reports, generated from its source)."""
     r = ctx.result(OP, {'ifname': ctx.need_iface()})
+    if not _proven(ctx, load()):
+        # this SDK's radiotap facts do not describe a module of no rtw_api or another MAJOR
+        ctx.expect((r['tsft'], r['tx_status'], r['radiotap_rx'], r['radiotap_tx']) == ('unknown', 'unknown', None, None),
+                   'the module proves no manifest of this MAJOR, yet tsft %r, tx_status %r' % (r['tsft'], r['tx_status']))
+        return
     rt = load().radiotap
     fills = any(x['field'] == 'tsft' for x in rt['rx']['fields'])
     ctx.expect(r['tsft'] == ('present' if fills else 'absent'), 'tsft %r, the radiotap facts %s it'
@@ -63,6 +68,9 @@ def case_active_is_never_a_guess(ctx):
 
 def case_radiotap_fields_are_declared_once(ctx):
     rx = ctx.result(OP, {'ifname': ctx.need_iface()})['radiotap_rx']
+    if not _proven(ctx, load()):
+        ctx.expect(rx is None, 'the module proves no manifest of this MAJOR, yet radiotap_rx %r' % (rx,))
+        return
     always, never = rx.get('always', []), rx.get('never', [])
     cond = [c['field'] for c in rx.get('conditional', [])]
     every = always + never + cond

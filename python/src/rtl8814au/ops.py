@@ -102,10 +102,10 @@ class Context(object):
         self.sent = []          # the writes sent so far (a timeout names them)
         self.in_flight = None   # the write being sent (a kernel error names it as its transport)
         self.transport = _Deadline(transport, self.deadline, timeout_ms, self.sent)
-        self.live = Live(self.transport, manifest)
+        self.warnings = []
+        self.live = Live(self.transport, manifest, self.warnings)
         self.dry_run = dry_run
         self.would_send = []
-        self.warnings = []
 
     def write(self, kind, request, thunk):
         """Run the write THUNK, or under dry_run only record REQUEST (a JSON description of it)."""
@@ -115,7 +115,11 @@ class Context(object):
             self.would_send.append(req)
             return None
         self.in_flight = req
-        out = thunk()
+        try:
+            out = thunk()
+        finally:
+            # sent or failed half way, the kernel's state may have moved: the next read of an interface is fresh
+            self.live.forget()
         self.sent.append(req)
         self.in_flight = None
         return out
@@ -166,6 +170,12 @@ class Caller(object):
             if isinstance(timeout_ms, bool) or not isinstance(timeout_ms, int) or timeout_ms < 1:
                 raise Rtl8814auError('invalid_argument', 'timeout_ms must be an integer of 1 or more, not %r'
                                      % (timeout_ms,), hint='the default is %d' % DEFAULT_TIMEOUT_MS)
+            if not isinstance(dry_run, bool):
+                raise Rtl8814auError('invalid_argument', 'dry_run must be True or False, not %r' % (dry_run,),
+                                     hint='dry_run=True records the requests and sends none')
+            if not isinstance(allow, (list, tuple)) or not all(isinstance(a, str) for a in allow):
+                raise Rtl8814auError('invalid_argument', 'allow must be a list of safety class names, not %r'
+                                     % (allow,), hint='allow takes %s' % ', '.join(GUARDED))
             bad = [a for a in allow if a not in GUARDED]
             if bad:
                 raise Rtl8814auError('invalid_argument', 'allow names no safety class that needs it: %s' % ', '.join(bad),
@@ -184,7 +194,9 @@ class Caller(object):
             if need == 'root' and self.t.euid() != 0:
                 raise Rtl8814auError('permission', '%s needs root (effective uid 0); nothing was sent' % op,
                                      hint='run it as root')
-            match = ctx.live.match()
+            # an op on the SDK alone (manifest.get) reads nothing of the kernel: it answers on any host
+            local = all(t.get('kind') == 'local' for t in method.get('x-transport', []))
+            match = None if local else ctx.live.match()
             if match == 'other_major' and writes:
                 msg = ('the module was built from API %s, another MAJOR than this SDK\'s %s'
                        % (ctx.live.module()['rtw_api'], self.m.rtw_api))
@@ -195,9 +207,10 @@ class Caller(object):
             if match == 'absent':
                 ctx.warnings.append('the module reports no rtw_api: it is not a build of this tree, so counters '
                                     'and parameters come unlabeled and ops whose needs it cannot prove are refused')
-            wiphy, ifname = _target(ctx.live, bound)
+            wiphy, ifname = (None, None) if local else _target(ctx.live, bound)
             # a module that is not loaded has nothing to judge: the op itself answers not_found
-            if wiphy is not None or (on_module(method) and method.get('x-requires') and match != 'not_loaded'):
+            if wiphy is not None or (on_module(method) and method.get('x-requires')
+                                     and match not in (None, 'not_loaded')):
                 ok, why = ctx.live.evaluate(method, bound, wiphy, ifname)
                 if not ok:
                     raise Rtl8814auError('unsupported', why, hint='monitor.profile and ops.list show what holds')
@@ -255,7 +268,7 @@ class Caller(object):
             ifname = args['ifname']
             ctx.live.iface(ifname)
             if 'up_ifaces' in pre:
-                self._monitors_only(op, pre, ifname, ctx)
+                self._monitors_only(op, method, pre, ifname, ctx)
                 continue
             if 'link' in pre:
                 self._link_up(op, pre, ifname, ctx)
@@ -267,11 +280,9 @@ class Caller(object):
             want = pre['iface_type']
             if now['iftype'] == want:
                 continue
-            fix = self.m.methods[pre['fixed_by']]
-            hint = 'make it a %s interface first with %s {"ifname": "%s", "iftype": "%s"}' % (
-                want, fix['name'], ifname, want)
-            if fix['x-safety'] in GUARDED:
-                hint += ", which is %s: allow=['%s'] (--allow %s)" % (fix['x-safety'], fix['x-safety'], fix['x-safety'])
+            name, guard = self._guard(pre)
+            hint = 'make it a %s interface first with %s {"ifname": "%s", "iftype": "%s"}%s' % (
+                want, name, ifname, want, guard)
             raise Rtl8814auError('wrong_state', '%s is a %s interface and %s needs a %s interface; nothing was sent'
                                  % (ifname, now['iftype'], op, want), hint=hint)
 
@@ -289,28 +300,31 @@ class Caller(object):
         raise Rtl8814auError('wrong_state', '%s is down, and %s needs it up; nothing was sent' % (ifname, op),
                              hint='bring it up first with %s {"ifname": "%s", "up": true}%s' % (name, ifname, guard))
 
-    def _monitors_only(self, op, pre, ifname, ctx):
+    def _monitors_only(self, op, method, pre, ifname, ctx):
         """up_ifaces monitors_only: at least one interface of IFNAME's adapter is up and every up one is a monitor
-        (cfg80211_has_monitors_only; otherwise the kernel answers EBUSY)."""
+        (cfg80211_has_monitors_only; otherwise the kernel answers EBUSY). The second way out of an up non-monitor
+        (make it a monitor) is the op the method's own iface_type monitor precondition names, when it has one."""
         live = ctx.live
         wiphy = live.iface(ifname)['wiphy']
         mine = sorted(n for n, x in live.ifaces().items() if x['wiphy'] == wiphy)
         up = [n for n in mine if (ctx.transport.link(n) or {}).get('up')]
         others = [n for n in up if live.refresh_iface(n)['iftype'] != 'monitor']
-        fix = self.m.methods[pre['fixed_by']]
-        guard = (", which is %s: allow=['%s'] (--allow %s)" % ((fix['x-safety'],) * 3)
-                 if fix['x-safety'] in GUARDED else '')
+        name, guard = self._guard(pre)
         if not up:
             raise Rtl8814auError('wrong_state', 'no interface of %s\'s adapter is up (%s), and %s needs a monitor '
                                  'interface of the adapter up; nothing was sent' % (ifname, ', '.join(mine), op),
                                  hint='bring %s up first with %s {"ifname": "%s", "up": true}%s'
-                                 % (ifname, fix['name'], ifname, guard))
+                                 % (ifname, name, ifname, guard))
         if others:
+            hint = 'take %s down with %s {"ifname": "%s", "up": false}%s' % (others[0], name, others[0], guard)
+            typed = [p for p in method.get('x-preconditions', []) if p.get('iface_type') == 'monitor']
+            if typed:
+                tname, tguard = self._guard(typed[0])
+                hint += ', or make it a monitor with %s {"ifname": "%s", "iftype": "monitor"}%s' % (
+                    tname, others[0], tguard)
             raise Rtl8814auError('wrong_state', '%s of %s\'s adapter %s up and not a monitor, and %s needs every up '
                                  'interface of the adapter to be a monitor; nothing was sent'
-                                 % (', '.join(others), ifname, 'is' if len(others) == 1 else 'are', op),
-                                 hint='take %s down with %s {"ifname": "%s", "up": false}%s, or make it a monitor with '
-                                 'iface.set_type' % (others[0], fix['name'], others[0], guard))
+                                 % (', '.join(others), ifname, 'is' if len(others) == 1 else 'are', op), hint=hint)
 
     def _api(self, ctx):
         if ctx is None:

@@ -138,9 +138,18 @@ mutant "a cfg80211 op loses its map row" api/nl80211.map.json \
 mutant "the map names a command the uAPI does not have" api/nl80211.map.json \
 	's/"NL80211_CMD_TRIGGER_SCAN"/"NL80211_CMD_TRIGGER_SCANS"/' \
 	'NL80211_CMD_TRIGGER_SCANS is not a uAPI command'
+mutant "the map's advertised commands lose their kernel source" api/nl80211.map.json \
+	's/  "advertised_source": \{[^\n]*\},\n//' \
+	'advertised_commands has no advertised_source'
 mutant "the map types an attribute set it does not define" api/nl80211.map.json \
 	's/"list:nl80211_frequency_attr"/"list:nl80211_freq_attrs"/' \
 	'names set nl80211_freq_attrs'
+mutant "a param when without contains, which discovery never applies" api/openrpc.json \
+	's/"when": \{"iface_role": "vif"\}/"when": {"param": "flags"}/' \
+	'a param when is param and contains, nothing else'
+mutant "an op on the module requires an adapter's command" api/openrpc.json \
+	's/("name": "params\.set".*?"x-requires": \[\{"api": ">=1\.0"\})/$1, {"cmd": "NL80211_CMD_SET_INTERFACE"}/s' \
+	'acts on no interface or adapter, so only api and param requirements'
 mutant "a method requires a counter the driver does not have" api/openrpc.json \
 	's/"x-requires": \[\{"iftype": "monitor"\}\]/"x-requires": [{"iftype": "monitor"}, {"counter": "rx_no_such"}]/' \
 	"x-requires counter 'rx_no_such': not in the facts"
@@ -156,6 +165,15 @@ mutant "a pending requirement the facts have caught up with" api/nl80211.json \
 mutant "an Rtap key reads a radiotap field the driver does not write" api/openrpc.json \
 	's/"ampdu_ref": "ampdu_status"/"ampdu_ref": "tsft"/' \
 	'x-rtap ampdu_ref reads'
+mutant "a result reads a closed uAPI enum without its unknown twin" api/openrpc.json \
+	's/"mode": \{"\$ref": "#\/components\/schemas\/TxPowerModeResult"\}/"mode": {"\$ref": "#\/components\/schemas\/TxPowerMode"}/' \
+	'iface.set_txpower: the result reads the uAPI enum TxPowerMode directly'
+mutant "a result twin loses its unknown form" api/openrpc.json \
+	's/("DfsStateResult": \{"anyOf": \[\{"\$ref": "#\/components\/schemas\/DfsState"\}), \{"type": "string", "pattern": "\^unknown:\[0-9\]\+\$"\}\]/$1]/' \
+	'DfsStateResult is not the result twin of DfsState'
+mutant "a param takes a result twin" api/openrpc.json \
+	's/"items": \{"\$ref": "#\/components\/schemas\/MonitorFlag"\}, "default": \[\]/"items": {"\$ref": "#\/components\/schemas\/MonitorFlagResult"}, "default": []/' \
+	'param flags takes MonitorFlagResult'
 mutant "a precondition is fixed by an op that cannot set the type" api/openrpc.json \
 	's/"fixed_by": "iface.set_type"/"fixed_by": "iface.set_channel"/' \
 	'fixed_by iface.set_channel cannot set iftype monitor'
