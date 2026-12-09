@@ -18,6 +18,7 @@
 #ifdef CONFIG_IOCTL_CFG80211
 
 #include <rtw_wifi_regd.h>
+#include <rtw_chplan_rules.h>
 
 /*
  *Only these channels all allow active
@@ -254,70 +255,129 @@ static void _rtw_reg_apply_active_scan_flags(struct wiphy *wiphy,
 }
 #endif
 
+/*
+ * The wiphy's channel flags say what the driver's channel set says, and they
+ * are cfg80211's data. cfg80211 rewrites them under RTNL (for a hint of the
+ * user: handle_band() in net/wireless/reg.c, just before it calls the
+ * notifier below) and reads them in its request paths one word at a time,
+ * under the wiphy mutex and without RTNL. So:
+ *
+ *   - they are written under RTNL only: by the notifier, and by the work
+ *     below for a plan the driver changed by itself (the command thread, which
+ *     never takes RTNL). Before the wiphy is registered nobody else sees them;
+ *   - each channel's word is written once, with its final value. A request
+ *     reads the flags a channel had or the ones it has, never a channel that
+ *     is disabled in between.
+ *
+ * Until the work has run, the wiphy still shows the plan before. A request
+ * that names a channel the new set does not have is then refused by the
+ * driver against its own set: a scan (rtw_scan_ch_decision()), a remain on
+ * channel, a monitor channel, a frame to send on a channel, an IBSS
+ * (ioctl_cfg80211.c), the BSS to join (rtw_check_join_candidate()), the
+ * channel of an AP (rtw_ap_ch_specific_chk()).
+ */
+static u32 rtw_regd_ch_flags(unsigned int rule)
+{
+	u32 flags = 0;
+
+	if (rule & RTW_REGD_CH_DISABLED)
+		flags |= IEEE80211_CHAN_DISABLED;
+	if (rule & RTW_REGD_CH_NO_IR) {
+		#if (LINUX_VERSION_CODE < KERNEL_VERSION(3, 14, 0))
+		flags |= IEEE80211_CHAN_NO_IBSS | IEEE80211_CHAN_PASSIVE_SCAN;
+		#else
+		flags |= IEEE80211_CHAN_NO_IR;
+		#endif
+	}
+	if (rule & RTW_REGD_CH_RADAR)
+		flags |= IEEE80211_CHAN_RADAR;
+
+	return flags;
+}
+
+/* The caller holds RTNL, or the wiphy is not registered yet. */
 void rtw_regd_apply_flags(struct wiphy *wiphy)
 {
 	struct dvobj_priv *dvobj = wiphy_to_dvobj(wiphy);
 	struct rf_ctl_t *rfctl = dvobj_to_rfctl(dvobj);
-	RT_CHANNEL_INFO *channel_set = rfctl->channel_set;
-	u8 max_chan_nums = rfctl->max_chan_nums;
-
+	/* the copy the flags are computed from: the callers run one at a time */
+	RT_CHANNEL_INFO *set = rfctl->regd_set;
 	struct ieee80211_supported_band *sband;
 	struct ieee80211_channel *ch;
-	unsigned int i, j;
-	u16 channel;
-	u32 freq;
+	unsigned int i, j, k;
+	bool in_set, passive, dfs;
+	u32 flags;
+	u8 num;
 
-	/* all channels disable */
+	num = rfctl->max_chan_nums;
+	_rtw_memcpy(set, rfctl->channel_set, sizeof(rfctl->regd_set));
+
 	for (i = 0; i < NUM_NL80211_BANDS; i++) {
 		sband = wiphy->bands[i];
-
-		if (sband) {
-			for (j = 0; j < sband->n_channels; j++) {
-				ch = &sband->channels[j];
-
-				if (ch)
-					ch->flags = IEEE80211_CHAN_DISABLED;
-			}
-		}
-	}
-
-	/* channels apply by channel plans. */
-	for (i = 0; i < max_chan_nums; i++) {
-		channel = channel_set[i].ChannelNum;
-		freq = rtw_ch2freq(channel);
-
-		ch = ieee80211_get_channel(wiphy, freq);
-		if (!ch)
+		if (!sband)
 			continue;
 
-		if (channel_set[i].ScanType == SCAN_PASSIVE
-			#if defined(CONFIG_DFS_MASTER)
-			&& rtw_odm_dfs_domain_unknown(dvobj)
-			#endif
-		) {
-			#if (LINUX_VERSION_CODE < KERNEL_VERSION(3, 14, 0))
-			ch->flags = (IEEE80211_CHAN_NO_IBSS | IEEE80211_CHAN_PASSIVE_SCAN);
-			#else
-			ch->flags = IEEE80211_CHAN_NO_IR;
-			#endif
-		} else
-			ch->flags = 0;
+		for (j = 0; j < sband->n_channels; j++) {
+			ch = &sband->channels[j];
 
-		#ifdef CONFIG_DFS
-		if (rtw_is_dfs_ch(ch->hw_value)
+			in_set = passive = dfs = false;
+			for (k = 0; k < num; k++) {
+				if (rtw_ch2freq(set[k].ChannelNum) != ch->center_freq)
+					continue;
+				in_set = true;
+				passive = set[k].ScanType == SCAN_PASSIVE;
+			}
+			#ifdef CONFIG_DFS
+			dfs = rtw_is_dfs_ch(ch->hw_value);
+			#endif
 			#if defined(CONFIG_DFS_MASTER)
-			&& rtw_odm_dfs_domain_unknown(dvobj)
+			if (!rtw_odm_dfs_domain_unknown(dvobj))
+				passive = dfs = false;
 			#endif
-		) {
-			ch->flags |= IEEE80211_CHAN_RADAR;
-			#if (LINUX_VERSION_CODE < KERNEL_VERSION(3, 14, 0))
-			ch->flags |= (IEEE80211_CHAN_NO_IBSS | IEEE80211_CHAN_PASSIVE_SCAN);
-			#else
-			ch->flags |= IEEE80211_CHAN_NO_IR;
-			#endif
+
+			/* one store per channel, and none for a channel that stays as it is */
+			flags = rtw_regd_ch_flags(rtw_regd_ch_rule(in_set, passive, dfs));
+			if (ch->flags != flags)
+				ch->flags = flags;
 		}
-		#endif /* CONFIG_DFS */
 	}
+}
+
+/*
+ * The driver changed its channel set by itself (set_chplan_hdl()): the
+ * wiphy's flags follow from here, under RTNL. Scheduled, never waited for.
+ */
+static void rtw_regd_flags_work(struct work_struct *work)
+{
+	struct rf_ctl_t *rfctl = container_of(work, struct rf_ctl_t, regd_flags_work);
+	struct wiphy *wiphy = adapter_to_wiphy(dvobj_get_primary_adapter(rfctl_to_dvobj(rfctl)));
+
+	rtnl_lock();
+	if (rtw_regd_flags_may_follow(READ_ONCE(rfctl->regd_flags_off) != 0, wiphy->registered))
+		rtw_regd_apply_flags(wiphy);
+	rtnl_unlock();
+}
+
+void rtw_regd_flags_init(struct rf_ctl_t *rfctl)
+{
+	INIT_WORK(&rfctl->regd_flags_work, rtw_regd_flags_work);
+}
+
+void rtw_regd_flags_follow(struct rf_ctl_t *rfctl)
+{
+	schedule_work(&rfctl->regd_flags_work);
+}
+
+/*
+ * The wiphy is going away, or the adapter is: the work leaves the wiphy
+ * alone from now on, and is not running when this returns. Called before
+ * wiphy_unregister() and again when nothing can schedule it any more (the
+ * command thread has stopped), never with RTNL held: the work takes it.
+ */
+void rtw_regd_flags_stop(struct rf_ctl_t *rfctl)
+{
+	WRITE_ONCE(rfctl->regd_flags_off, 1);
+	cancel_work_sync(&rfctl->regd_flags_work);
 }
 
 static const struct ieee80211_regdomain *_rtw_regdomain_select(struct

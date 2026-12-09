@@ -29,6 +29,10 @@ enum country_code_type_t {
 };
 
 void rtw_regd_apply_flags(struct wiphy *wiphy);
+/* the wiphy's channel flags follow a channel set the driver changed by itself (wifi_regd.c) */
+void rtw_regd_flags_init(struct rf_ctl_t *rfctl);
+void rtw_regd_flags_follow(struct rf_ctl_t *rfctl);
+void rtw_regd_flags_stop(struct rf_ctl_t *rfctl);
 int rtw_regd_init(struct wiphy *wiphy);
 
 #endif /* __RTW_WIFI_REGD_H__ */

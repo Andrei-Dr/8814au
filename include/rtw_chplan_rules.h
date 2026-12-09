@@ -1,0 +1,37 @@
+/* SPDX-License-Identifier: GPL-2.0 */
+/*
+ * What a change of the channel plan must hold, as rules the module is built
+ * from and the host test in tools/chplan-change-test compiles.
+ */
+#ifndef __RTW_CHPLAN_RULES_H__
+#define __RTW_CHPLAN_RULES_H__
+
+/* what the driver's channel set says of one channel of the wiphy */
+#define RTW_REGD_CH_DISABLED	0x1	/* the set does not have it */
+#define RTW_REGD_CH_NO_IR	0x2	/* no transmission before something was heard there */
+#define RTW_REGD_CH_RADAR	0x4	/* radar detection is required */
+
+/*
+ * @in_set: the channel set in force has the channel. @passive: the set scans
+ * it passively. @dfs: it is a DFS channel. (A build with DFS master support
+ * passes @passive and @dfs as false once it knows its DFS region.)
+ */
+static inline unsigned int rtw_regd_ch_rule(bool in_set, bool passive, bool dfs)
+{
+	if (!in_set)
+		return RTW_REGD_CH_DISABLED;
+	return (passive || dfs ? RTW_REGD_CH_NO_IR : 0) | (dfs ? RTW_REGD_CH_RADAR : 0);
+}
+
+/*
+ * May the work that makes the wiphy's flags follow the channel set write
+ * them? @off: the wiphy is going away (set before it is unregistered).
+ * @registered: cfg80211 has the wiphy. Asked under RTNL, which both
+ * wiphy_register() and wiphy_unregister() take.
+ */
+static inline bool rtw_regd_flags_may_follow(bool off, bool registered)
+{
+	return !off && registered;
+}
+
+#endif /* __RTW_CHPLAN_RULES_H__ */

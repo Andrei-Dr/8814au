@@ -4744,6 +4744,11 @@ static int cfg80211_rtw_join_ibss(struct wiphy *wiphy, struct net_device *ndev,
 	}
 
 	RTW_INFO("%s: center_freq = %d\n", __func__, pch->center_freq);
+	/* the wiphy's flags can still be those of the plan before (wifi_regd.c): the driver's channel set decides */
+	if (rtw_chset_search_ch(adapter_to_chset(padapter), rtw_freq2ch(pch->center_freq)) < 0) {
+		ret = -EINVAL;
+		goto cancel_ps_deny;
+	}
 	pmlmeext->cur_channel = rtw_freq2ch(pch->center_freq);
 
 	if (rtw_set_802_11_ssid(padapter, &ndis_ssid) == _FALSE) {
@@ -7328,6 +7333,10 @@ static int	cfg80211_rtw_set_channel(struct wiphy *wiphy
 	RTW_INFO(FUNC_ADPT_FMT" ch:%d bw:%d, offset:%d\n"
 		, FUNC_ADPT_ARG(padapter), chan_target, chan_width, chan_offset);
 
+	/* the wiphy's flags can still be those of the plan before (wifi_regd.c): the driver's channel set decides */
+	if (rtw_chset_search_ch(adapter_to_chset(padapter), chan_target) < 0)
+		return -EINVAL;
+
 	rtw_set_chbw_cmd(padapter, chan_target, chan_width, chan_offset, RTW_CMDF_WAIT_ACK);
 
 	return 0;
@@ -7444,6 +7453,10 @@ static int cfg80211_rtw_set_monitor_channel(struct wiphy *wiphy
 #endif
 	RTW_INFO(FUNC_ADPT_FMT" ch:%d bw:%d, offset:%d\n"
 		, FUNC_ADPT_ARG(padapter), target_channal, target_width, target_offset);
+
+	/* the wiphy's flags can still be those of the plan before (wifi_regd.c): the driver's channel set decides */
+	if (rtw_chset_search_ch(adapter_to_chset(padapter), target_channal) < 0)
+		return -EINVAL;
 
 	rtw_set_chbw_cmd(padapter, target_channal, target_width, target_offset, RTW_CMDF_WAIT_ACK);
 
@@ -8809,6 +8822,11 @@ static int cfg80211_rtw_mgmt_tx(struct wiphy *wiphy,
 	 */
 	if (chan) {
 		tx_ch = (u8)ieee80211_frequency_to_channel(chan->center_freq);
+		/* the wiphy's flags can still be those of the plan before (wifi_regd.c): the driver's channel set decides */
+		if (rtw_chset_search_ch(adapter_to_chset(padapter), tx_ch) < 0) {
+			ret = -EINVAL;
+			goto exit;
+		}
 	} else if (check_fwstate(&padapter->mlmepriv, WIFI_ASOC_STATE)
 		|| (check_fwstate(&padapter->mlmepriv, WIFI_UNDER_LINKING)
 			&& (padapter->mlmeextpriv.mlmext_info.state & (WIFI_FW_AUTH_STATE | WIFI_FW_AUTH_SUCCESS
@@ -11818,6 +11836,9 @@ void rtw_wiphy_unregister(struct wiphy *wiphy)
 	#if defined(RTW_DEDICATED_P2P_DEVICE)
 	rtw_pd_iface_free(wiphy);
 	#endif
+
+	/* before the wiphy goes: the work that writes its channel flags stops, and no caller of this holds RTNL */
+	rtw_regd_flags_stop(dvobj_to_rfctl(wiphy_to_dvobj(wiphy)));
 
 	return wiphy_unregister(wiphy);
 }

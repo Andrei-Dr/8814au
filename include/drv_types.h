@@ -925,6 +925,17 @@ struct rf_ctl_t {
 	u8 max_chan_nums;
 	RT_CHANNEL_INFO channel_set[MAX_CHANNEL_NUM];
 	struct p2p_channels channel_list;
+#ifdef CONFIG_IOCTL_CFG80211
+	/*
+	 * The wiphy's channel flags follow the channel set from a work under
+	 * RTNL (os_dep/linux/wifi_regd.c). regd_flags_off: the wiphy is going
+	 * away, the work leaves it alone. regd_set: the copy of the set the
+	 * flags are computed from; the flag writers run one at a time.
+	 */
+	struct work_struct regd_flags_work;
+	u8 regd_flags_off;
+	RT_CHANNEL_INFO regd_set[MAX_CHANNEL_NUM];
+#endif
 
 	_mutex offch_mutex;
 	u8 offch_state;

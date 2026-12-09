@@ -279,6 +279,9 @@ void rtw_rfctl_init(_adapter *adapter)
 	init_channel_list(adapter, rfctl->channel_set, &rfctl->channel_list);
 
 	_rtw_mutex_init(&rfctl->offch_mutex);
+#ifdef CONFIG_IOCTL_CFG80211
+	rtw_regd_flags_init(rfctl);
+#endif
 
 #if CONFIG_TXPWR_LIMIT
 	_rtw_mutex_init(&rfctl->txpwr_lmt_mutex);
@@ -301,6 +304,10 @@ void rtw_rfctl_deinit(_adapter *adapter)
 {
 	struct rf_ctl_t *rfctl = adapter_to_rfctl(adapter);
 
+#ifdef CONFIG_IOCTL_CFG80211
+	/* nothing schedules the work any more: the command thread has stopped */
+	rtw_regd_flags_stop(rfctl);
+#endif
 	_rtw_mutex_free(&rfctl->offch_mutex);
 
 #if CONFIG_TXPWR_LIMIT
@@ -17151,7 +17158,12 @@ u8 set_chplan_hdl(_adapter *padapter, unsigned char *pbuf)
 	rtw_hal_set_odm_var(padapter, HAL_ODM_REGULATION, NULL, _TRUE);
 
 #ifdef CONFIG_IOCTL_CFG80211
-	rtw_regd_apply_flags(adapter_to_wiphy(padapter));
+	/*
+	 * The wiphy's channel flags are cfg80211's, written under RTNL, and
+	 * this is the command thread, which never takes it (cfg80211 ops
+	 * wait for this thread under it): they follow from a work.
+	 */
+	rtw_regd_flags_follow(rfctl);
 #endif
 
 	return	H2C_SUCCESS;
