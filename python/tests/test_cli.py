@@ -1,0 +1,95 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
+"""The JSON command line and the tool export: thin layers over call(), the catalog the only source."""
+import io
+import json
+
+import fake
+import pytest
+
+import rtl8814au
+from rtl8814au import cli, export, ops
+from rtl8814au.manifest import load
+
+M = load()
+
+
+def run(argv, w=None):
+    out = io.StringIO()
+    t = fake.FakeTransport(w)
+    rc = cli.main(argv, caller=ops.Caller(M, ops.REGISTRY, t), stdout=out)
+    text = out.getvalue()
+    assert text.endswith('\n') and text.count('\n') == 1, text
+    return rc, json.loads(text), t, text
+
+
+def test_an_op_with_args_json():
+    rc, env, _, text = run(['iface.info', '--args', '{"ifname": "wlan0"}'])
+    assert rc == 0 and env['ok'] is True and env['result']['ifname'] == 'wlan0'
+    assert text == json.dumps(env, sort_keys=True) + '\n'
+
+
+def test_an_op_with_flags_typed_by_the_catalog():
+    rc, env, _, _ = run(['params.read', '--names', 'rtw_led_ctrl'])
+    assert rc == 0 and [p['name'] for p in env['result']['params']] == ['rtw_led_ctrl']
+    rc, env, t, _ = run(['link.set_state', '--ifname', 'wlan0', '--up', 'false', '--allow', 'disruptive'])
+    assert rc == 0 and env['result'] == {'ifname': 'wlan0', 'up': False}
+
+
+def test_an_op_error_exits_1_with_the_envelope():
+    rc, env, t, _ = run(['link.set_state', '--ifname', 'wlan0', '--up', 'false'])
+    assert rc == 1 and env['ok'] is False and env['error']['code'] == 'invalid_argument' and t.sent == []
+
+
+def test_dry_run_and_timeout_and_no_strict():
+    rc, env, t, _ = run(['iface.set_type', '--dry-run', '--timeout-ms', '100', '--no-strict',
+                         '--args', '{"ifname": "wlan0", "iftype": "monitor"}'])
+    assert rc == 0 and env['dry_run'] is True and t.sent == []
+
+
+@pytest.mark.parametrize('argv', [[], ['no.such_op'], ['iface.info', '--args', '{bad json'],
+                                   ['iface.info', '--ifname'], ['iface.info', '--args', '{}', '--ifname', 'x'],
+                                   ['iface.info', '--nope', 'x'], ['describe'], ['tools', '--format', 'xml']])
+def test_usage_errors_exit_2_with_json(argv):
+    rc, doc, _, _ = run(argv)
+    assert rc == 2 and doc['ok'] is False and doc['error']['code'] == 'usage'
+
+
+def test_ops_and_describe():
+    rc, env, _, _ = run(['ops', '--available', '--safety', 'disruptive'], w=fake.world(caps=()))
+    assert rc == 0 and env['result']['ops'] == []
+    rc, doc, _, _ = run(['describe', 'iface.set_channel'])
+    assert rc == 0 and doc['name'] == 'iface.set_channel' and doc['x-preconditions']
+    assert doc['params'][0]['schema'] == {'type': 'string', 'pattern': '^[A-Za-z0-9_.:-]{1,15}$'}
+
+
+def test_version():
+    rc, doc, _, _ = run(['--version'])
+    assert rc == 0 and doc == {'package': rtl8814au.__version__, 'rtw_api': M.rtw_api, 'url': rtl8814au.__url__}
+
+
+@pytest.mark.parametrize('fmt', ['anthropic', 'openai', 'mcp'])
+def test_tools_export_every_op(fmt):
+    rc, tools, _, _ = run(['tools', '--format', fmt])
+    assert rc == 0 and len(tools) == len(M.methods)
+    for t in tools:
+        spec = {'anthropic': lambda x: (x['name'], x['description'], x['input_schema']),
+                'openai': lambda x: (x['function']['name'], x['function']['description'], x['function']['parameters']),
+                'mcp': lambda x: (x['name'], x['description'], x['inputSchema'])}[fmt](t)
+        name, desc, schema = spec
+        assert name.startswith('rtl8814au_') and '.' not in name
+        assert schema['type'] == 'object' and schema['additionalProperties'] is False
+        assert '$ref' not in json.dumps(schema)
+        assert 'Safety:' in desc and 'Privilege:' in desc
+
+
+def test_tools_export_by_safety_and_its_text():
+    tools = export.tools(M, 'anthropic', safety='read')
+    assert {t['name'] for t in tools} == {'rtl8814au_' + m['name'].replace('.', '_')
+                                          for m in M.catalog['methods'] if m['x-safety'] == 'read'}
+    t = [x for x in export.tools(M, 'anthropic') if x['name'] == 'rtl8814au_iface_set_type'][0]
+    assert t['input_schema']['required'] == ['ifname', 'iftype']
+    assert "allow=['disruptive']" in t['description']
+    assert t['input_schema']['properties']['iftype'] == {'enum': ['station', 'monitor', 'ap', 'adhoc']}
+    c = [x for x in export.tools(M, 'anthropic') if x['name'] == 'rtl8814au_iface_set_channel'][0]
+    assert 'wrong_state' in c['description'] and 'iface.set_type' in c['description']

@@ -12,9 +12,27 @@ __version__ = '1.0.0.dev0'
 __author__ = 'Andrei'
 __url__ = 'https://github.com/Andrei-Dr/8814au'
 
-from . import op_local  # noqa: E402,F401  (registers its ops)
-from . import op_driver  # noqa: E402,F401  (registers its ops)
-from . import op_iface  # noqa: E402,F401  (registers its ops)
-from . import op_counters  # noqa: E402,F401  (registers its ops)
-from . import op_write  # noqa: E402,F401  (registers its ops)
-from . import op_monitor  # noqa: E402,F401  (registers its ops)
+# importing the op modules registers their ops with ops.REGISTRY
+from . import op_counters, op_driver, op_iface, op_local, op_monitor, op_write  # noqa: E402,F401
+from .errors import CaptureError, Rtl8814auError  # noqa: E402
+from .ops import DEFAULT_TIMEOUT_MS  # noqa: E402
+
+__all__ = ['call', 'default_caller', 'Rtl8814auError', 'CaptureError', '__version__']
+
+_caller = None
+
+
+def default_caller():
+    """The process's Caller: the manifest this package carries, every op, the kernel of this machine."""
+    global _caller
+    if _caller is None:
+        from .manifest import load
+        from .ops import REGISTRY, Caller
+        from .transport_linux import LinuxTransport
+        _caller = Caller(load(), REGISTRY, LinuxTransport())
+    return _caller
+
+
+def call(op, args=None, *, dry_run=False, strict=True, timeout_ms=DEFAULT_TIMEOUT_MS, allow=()):
+    """Run catalog op OP with ARGS; the envelope dict, never an exception (see api/openrpc.json, x-envelope)."""
+    return default_caller().call(op, args, dry_run=dry_run, strict=strict, timeout_ms=timeout_ms, allow=allow)
