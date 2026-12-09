@@ -128,6 +128,18 @@ class Closure(unittest.TestCase):
             e = closure.check(cat, MAP, FACTS, NAMES, pend, '1.0')[0]
             self.assertTrue(any('iface_role is adapter or vif' in x for x in e), (bad, e))
 
+    def test_advertised_commands_come_from_the_vendored_kernel(self):
+        src = {'file': 'net/wireless/nl80211.c', 'tag': 'v6.12', 'sha256': '0' * 64}
+        names = {'file': 'include/uapi/linux/nl80211.h', 'tag': 'v6.12', 'sha256': '1' * 64}
+        self.assertEqual(closure.advertised_source(dict(MAP, advertised_source=src), names), [])
+        e = closure.advertised_source(MAP, names)
+        self.assertTrue(any('no advertised_source' in x for x in e), e)
+        for bad in (dict(src, file='nl80211.c'), dict(src, sha256='abc'), dict(src, extra=1)):
+            e = closure.advertised_source(dict(MAP, advertised_source=bad), names)
+            self.assertTrue(any('no advertised_source' in x for x in e), (bad, e))
+        e = closure.advertised_source(dict(MAP, advertised_source=dict(src, tag='v6.1')), names)
+        self.assertTrue(any('read both from one kernel' in x for x in e), e)
+
     def test_when_param_needs_contains(self):
         # Live.evaluate applies a param `when` only through its contains: without one the requirement is never
         # judged, so C3 refuses it (as it refuses any other key beside param)

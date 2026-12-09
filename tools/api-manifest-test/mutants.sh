@@ -138,6 +138,9 @@ mutant "a cfg80211 op loses its map row" api/nl80211.map.json \
 mutant "the map names a command the uAPI does not have" api/nl80211.map.json \
 	's/"NL80211_CMD_TRIGGER_SCAN"/"NL80211_CMD_TRIGGER_SCANS"/' \
 	'NL80211_CMD_TRIGGER_SCANS is not a uAPI command'
+mutant "the map's advertised commands lose their kernel source" api/nl80211.map.json \
+	's/  "advertised_source": \{[^\n]*\},\n//' \
+	'advertised_commands has no advertised_source'
 mutant "the map types an attribute set it does not define" api/nl80211.map.json \
 	's/"list:nl80211_frequency_attr"/"list:nl80211_freq_attrs"/' \
 	'names set nl80211_freq_attrs'

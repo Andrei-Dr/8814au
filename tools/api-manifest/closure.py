@@ -368,6 +368,20 @@ def _result_twins(cat):
     return errs
 
 
+def advertised_source(mp, names_source):
+    """advertised_commands is read from the kernel's nl80211.c by advertised.py, of the tag the vendored uAPI names
+    are from (NAMES_SOURCE, api/vendor/nl80211.names.json source); advertised_source says which file."""
+    src = mp.get('advertised_source')
+    if not isinstance(src, dict) or set(src) != {'file', 'tag', 'sha256'} or src['file'] != 'net/wireless/nl80211.c' \
+            or not re.fullmatch(r'[0-9a-f]{64}', str(src['sha256'])):
+        return ['nl80211.map.json: advertised_commands has no advertised_source {file: net/wireless/nl80211.c, tag, '
+                'sha256}: write both with tools/api-manifest/advertised.py']
+    if src['tag'] != names_source.get('tag'):
+        return ['nl80211.map.json: advertised_source is %s, the vendored uAPI names are %s: read both from one kernel'
+                % (src['tag'], names_source.get('tag'))]
+    return []
+
+
 def uapi_words(names, enum):
     """The values of uAPI ENUM as the catalog writes them: lowercase, the enum's common prefix stripped, its
     sentinels (__*, NUM_*, *_MAX, *_AFTER_LAST) left out."""
@@ -493,9 +507,10 @@ def main(argv=None):
     facts = {'nl80211': _load(root, 'api/nl80211.json'), 'counters': _load(root, 'api/counters.json'),
              'params': _load(root, 'api/params.json')}
     cat = _load(root, 'api/openrpc.json')
-    errs, listed = check(cat, _load(root, 'api/nl80211.map.json'), facts,
-                         _load(root, 'api/vendor/nl80211.names.json')['enums'], _load(root, 'api/pending.json'),
+    mp, names = _load(root, 'api/nl80211.map.json'), _load(root, 'api/vendor/nl80211.names.json')
+    errs, listed = check(cat, mp, facts, names['enums'], _load(root, 'api/pending.json'),
                          _load(root, 'api/api.lock')['api'])
+    errs += advertised_source(mp, names['source'])
     errs += check_rtap(cat, _load(root, 'api/radiotap.json'))
     for e in errs:
         print(e)
