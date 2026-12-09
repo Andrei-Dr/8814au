@@ -4227,6 +4227,15 @@ void stop_ap_mode(_adapter *padapter)
 	rtw_ap_close_all_ports(padapter);
 
 	/*
+	 * The replay state of the group keys is written by a key install and
+	 * read by the RX walk under the RX key mutex with the walk held, a
+	 * sleeping lock that cannot be taken inside security_key_mutex below:
+	 * it starts over here, under that lock, and the clear below keeps it,
+	 * as an association's reset does (rtw_sec_state_reset()).
+	 */
+	rtw_rx_group_keys_reset(padapter);
+
+	/*
 	 * Reset and init the security state. Everything of the BSS goes; what
 	 * the state holds that is no BSS's stays (RTW_SEC_KEEP_ALWAYS: the
 	 * software-crypto options and counters), as it does when an 802.1X
@@ -4266,6 +4275,7 @@ void stop_ap_mode(_adapter *padapter)
 		 * clears it itself (rtw_sec_hw_keys_all_gone()).
 		 */
 		struct rtw_zero_keep keep[] = {
+			RTW_SEC_KEEP(grp_rx_key),
 			RTW_SEC_KEEP(group_key_in_hw),
 			RTW_SEC_KEEP_ALWAYS
 		};

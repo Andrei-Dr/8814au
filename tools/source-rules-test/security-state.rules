@@ -68,6 +68,14 @@ need RTW_SEC_KEEP\(group_key_in_hw\),
 call rtw_zero_keep\(sec, sizeof\(\*sec\), keep, ARRAY_SIZE\(keep\)\);
 never group_key_in_hw *=[^=]|grp_rx_key[^,)]* =[^=]|(_rtw_memset|memset|memcpy)\((sec,|&?sec->(grp_rx_key|group_key_in_hw))
 
+rule an AP or mesh stop starts the group replay state over under the RX key lock, before the clear inside security_key_mutex, which keeps it
+in core/rtw_ap.c stop_ap_mode
+need RTW_SEC_KEEP\(grp_rx_key\),
+call rtw_rx_group_keys_reset\(padapter\); before _enter_critical_bh\(&padapter->security_key_mutex, &irqL\);
+never grp_rx_key[^,)]* =[^=]|(_rtw_memset|memset|memcpy)\(&?padapter->securitypriv\.grp_rx_key
+in core/rtw_recv.c rtw_rx_group_keys_reset
+order mutex_lock\(&rtw_rx_key_mutex\); => rtw_rx_walker_hold\(adapter\); => rtw_rx_key_set\(&sec->grp_rx_key\[i\], 0, 0, 0\); => rtw_rx_walker_release\(adapter\); => mutex_unlock\(&rtw_rx_key_mutex\);
+
 rule an AP or mesh stop clears its settings inside security_key_mutex and ends the wait of settings begun for a start that never came
 in core/rtw_ap.c stop_ap_mode
 order _enter_critical_bh\(&padapter->security_key_mutex, &irqL\); => padapter->securitypriv\.binstallGrpkey = _FALSE; => rtw_zero_keep\(&padapter->securitypriv, sizeof\(struct security_priv\), keep, ARRAY_SIZE\(keep\)\); => rtw_sec_connect_abandoned\(&padapter->sec_epoch\); => _exit_critical_bh\(&padapter->security_key_mutex, &irqL\);

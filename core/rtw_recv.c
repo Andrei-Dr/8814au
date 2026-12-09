@@ -4380,6 +4380,28 @@ void rtw_rx_group_key_install(_adapter *adapter, u8 idx, u8 cipher, u64 rsc, con
 }
 
 /*
+ * The replay state of every group key ID starts over without a key: a BSS
+ * of our own or a mesh point stops (stop_ap_mode()). It is written as a key
+ * install writes it (rtw_rx_key_install()), under the key mutex with the RX
+ * walk held, so neither an install nor a walk finds half of it zeroed. The
+ * clear of the rest of the security state runs inside a spinlock, where
+ * the mutex cannot be taken: it keeps this state, and this runs before it.
+ * Process context.
+ */
+void rtw_rx_group_keys_reset(_adapter *adapter)
+{
+	struct security_priv *sec = &adapter->securitypriv;
+	u32 i;
+
+	mutex_lock(&rtw_rx_key_mutex);
+	rtw_rx_walker_hold(adapter);
+	for (i = 0; i < ARRAY_SIZE(sec->grp_rx_key); i++)
+		rtw_rx_key_set(&sec->grp_rx_key[i], 0, 0, 0);
+	rtw_rx_walker_release(adapter);
+	mutex_unlock(&rtw_rx_key_mutex);
+}
+
+/*
  * rtw_rx_key_install() of a station's pairwise key, for a set-key request
  * that looked the station up with its session (rtw_get_stainfo_session())
  * and has slept since (the transmit hand-over): the station's pool entry
