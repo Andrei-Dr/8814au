@@ -358,3 +358,11 @@ perl s/(\t    && \(!_rtw_memcmp\(pstadel->macaddr, )get_my_bssid\(&pmlmeinfo->ne
 mutant regression 85 (commands.rules)
 file core/rtw_mlme.c
 perl s/(get_my_bssid\(&pmlmeinfo->network\), ETH_ALEN\)\n\t\t)\|\| !check_fwstate\(pmlmepriv, _FW_LINKED\) (\|\| psta == NULL\)\) \{)/$1$2/
+
+mutant regression 86 (security-state.rules)
+file os_dep/linux/mlme_linux.c
+perl s/(rtw_zero_keep\(sec, sizeof\(\*sec\), keep, ARRAY_SIZE\(keep\)\);\n)/$1\t\t_rtw_memset((u8 *)sec, 0, sizeof(*sec));\n/
+
+mutant regression 87 (security-state.rules)
+file os_dep/linux/mlme_linux.c
+perl s/(rtw_zero_keep\(sec, sizeof\(\*sec\), keep, ARRAY_SIZE\(keep\)\);\n)/$1\t\tmemset((void *)\&sec->group_key_in_hw, 0, sizeof(sec->group_key_in_hw));\n/

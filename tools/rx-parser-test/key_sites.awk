@@ -117,7 +117,14 @@ FNR == 1 {
 			bad("a pairwise key copied in outside its hand-over")
 		else
 			key_in = 1
+		# what test_keys.c's model of the two handlers (site_install_sta()) copies: at most 16 bytes
+		if ($0 !~ /^\t+_rtw_memcpy\(psta->dot118021x_UncstKey\.skey,  param->u\.crypt\.key, \(param->u\.crypt\.key_len > 16 \? 16 : param->u\.crypt\.key_len\)\);$/)
+			bad("a pairwise key copied in other than the first 16 bytes of the key handed over (the model of test_keys.c copies those)")
 	}
+	# the cipher a station-side install stores is the BSS's, which the model of test_keys.c stores; the AP side stores a constant
+	if ($0 ~ /(^|[^A-Za-z0-9_])psta->dot118021XPrivacy[ \t]*=[^=]/ && $0 !~ /psta->dot118021XPrivacy = _[A-Z0-9_]+_;/ &&
+	    $0 !~ /^\t+psta->dot118021XPrivacy = padapter->securitypriv\.dot11PrivacyAlgrthm;$/)
+		bad("a station's cipher stored from other than the BSS's (padapter->securitypriv.dot11PrivacyAlgrthm), which the model of test_keys.c stores")
 	if ($0 ~ /(^|[^A-Za-z0-9_])psta->ieee8021x_blocked[ \t]*=[^=]/) {
 		if (st < 3 || st > 5)
 			bad("a station's 802.1X port set outside the transmit hand-over of its pairwise key")
@@ -269,6 +276,12 @@ FNR == 1 {
 		else
 			mics++
 	}
+
+	# the model of test_keys.c takes the transmit MIC key from bytes 16..23 and the receive one from 24..31
+	if (index($0, "psta->dot11tkiptxmickey") && $0 !~ /^\t+_rtw_memcpy\(psta->dot11tkiptxmickey\.skey, &\(param->u\.crypt\.key\[16\]\), 8\);$/)
+		bad("a station's transmit MIC key is not bytes 16 to 23 of the key handed over")
+	if (index($0, "psta->dot11tkiprxmickey") && $0 !~ /^\t+_rtw_memcpy\(psta->dot11tkiprxmickey\.skey, &\(param->u\.crypt\.key\[24\]\), 8\);$/)
+		bad("a station's receive MIC key is not bytes 24 to 31 of the key handed over")
 
 	# group key
 	if (index($0, "rtw_group_key_reinstall(")) {

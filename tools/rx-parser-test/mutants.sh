@@ -1746,6 +1746,19 @@ mutant "site: a NAPI batch not counted" recv_linux.c \
 mutant "site: a monitor frame counted whether netif_rx() took it or not" recv_linux.c \
 	's/\t\} else if \(rtw_netif_rx\(padapter->pnetdev, skb\) == NET_RX_SUCCESS\) \{\n\t\trtw_rx_stack_add\(precvpriv, 1, len\);\n/\t} else if (rtw_rx_stack_add(precvpriv, 1, len), rtw_netif_rx(padapter->pnetdev, skb) == NET_RX_SUCCESS) {\n/'
 
+# The model of the two station-side handlers in test_keys.c (site_install_sta()) copies at most 16 bytes of the
+# key, stores the BSS's cipher and takes the MIC keys from bytes 16..23 and 24..31: the sources must say the same.
+for f in $C $L; do
+	site_mutant "model: a station's pairwise key copied in with a different bound ($f)" $f \
+		's/(if \(sta_cipher\)\n[^\n]*\n[^\n]*key_len > )16( \? )16/${1}15${2}15/'
+	site_mutant "model: a station's cipher is the call's, not the BSS's ($f)" $f \
+		's/(if \(sta_cipher\)\n\t+psta->dot118021XPrivacy = )padapter->securitypriv\.dot11PrivacyAlgrthm;/$1rtw_key_alg_cipher(param->u.crypt.alg, param->u.crypt.key_len);/'
+	site_mutant "model: a station's transmit MIC key is taken from the other half of the key ($f)" $f \
+		's/(if \(sta_cipher\)\n(?:[^\n]*\n){3}[^\n]*dot11tkiptxmickey\.skey, &\(param->u\.crypt\.key\[)16/${1}24/'
+	site_mutant "model: a station's receive MIC key is four bytes ($f)" $f \
+		's/(if \(sta_cipher\)\n(?:[^\n]*\n){4}[^\n]*dot11tkiprxmickey\.skey, &\(param->u\.crypt\.key\[24\]\), )8/${1}4/'
+done
+
 rm -f ccmp_extract.h getters_extract.h wep_extract.h keys_extract.h
 rm -rf "$tmp"
 echo "$((total - fail)) of $total mutants killed"
