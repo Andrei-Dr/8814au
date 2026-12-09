@@ -10,6 +10,12 @@
  * the run on a byte read past the one or written past the other. A command
  * takes as many numbers as it declares and no more than the block holds;
  * one more, or a token that is not a number, refuses it.
+ *
+ * The get side, cut out the same way: the arguments the handler returned
+ * are printed only when their count is no more than the command declares
+ * and they lie inside the block they were written to, and the reply goes
+ * back only when it fits in the length the caller states; anything else is
+ * refused with -E2BIG and nothing is copied.
  */
 #include <errno.h>
 #include <limits.h>
@@ -23,6 +29,7 @@ typedef uint8_t u8;
 typedef uint16_t u16;
 typedef uint32_t u32;
 typedef int32_t s32;
+typedef int32_t __s32;
 typedef uint16_t __u16;
 typedef uint32_t __u32;
 
@@ -83,6 +90,17 @@ static void rtw_log(const char *fmt, ...)
 #define RTW_INFO(...)		rtw_log(__VA_ARGS__)
 #define _rtw_memcpy(d, s, n)	memcpy(d, s, n)
 
+static void *rtw_zmalloc(u32 n)
+{
+	return calloc(1, n);
+}
+
+static void rtw_mfree(void *p, u32 n)
+{
+	(void)n;
+	free(p);
+}
+
 /* lib/kstrtox.c: base 0, the whole string, a trailing newline allowed */
 static int __attribute__((unused)) kstrtoint(const char *s, unsigned int base, int *res)
 {
@@ -102,6 +120,8 @@ static int __attribute__((unused)) kstrtoint(const char *s, unsigned int base, i
 }
 
 #pragma GCC diagnostic ignored "-Wpointer-sign"
+/* the reply prints each number with sprintf() into a 20-byte buffer */
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
 #include "wext_args_extract.h"
 
 #ifndef RTW_WEXT_PRIV_BUF_SIZE
@@ -201,6 +221,106 @@ static void expect_err(const char *what, struct result r, int err)
 #define INT_UPTO(n)	(IW_PRIV_TYPE_INT | (n))
 #define BYTE_UPTO(n)	(IW_PRIV_TYPE_BYTE | (n))
 
+/*
+ * The get side: the handler wrote ret_len arguments of the type in get_args
+ * into the block it was handed (the request itself when extra_size is 0,
+ * else the argument block), each byte of them fill. The block is a heap
+ * block of exactly its size, and the caller's buffer one of exactly the
+ * input_len bytes the caller states, holding 'u'. Returns the error; the
+ * reply the caller's buffer holds is left in got, its stated length in
+ * got_len.
+ */
+static char got[RTW_WEXT_PRIV_BUF_SIZE + 1];
+static u32 got_len;
+
+static int run_get(u16 get_args, u32 extra_size, u16 ret_len, u8 fill, u32 input_len)
+{
+	struct iw_priv_args args = { .cmd = 1, .get_args = get_args };
+	u32 block = extra_size ? RTW_WEXT_PRIV_BUF_SIZE : sizeof(union iwreq_data);
+	u8 *extra = malloc(block), *user = malloc(input_len);
+	union iwreq_data wdata, wrq;
+	int err;
+
+	if (!extra || !user)
+		fail("get", "out of memory");
+	memset(extra, fill, block);
+	memset(user, 'u', input_len);
+	memset(&wdata, 0, sizeof(wdata));
+	wdata.data.length = ret_len;
+	memset(&wrq, 0, sizeof(wrq));
+	wrq.data.pointer = user;
+	wrq.data.length = (__u16)input_len;
+	err = wext_get_args(&args, wdata, extra, extra_size, input_len, &wrq);
+	memset(got, 0, sizeof(got));
+	memcpy(got, user, input_len < sizeof(got) - 1 ? input_len : sizeof(got) - 1);
+	got_len = wrq.data.length;
+	free(user);
+	free(extra);
+	checks++;
+	return err;
+}
+
+static void expect_get(const char *what, int err, int want)
+{
+	char detail[64];
+
+	if (err != want) {
+		snprintf(detail, sizeof(detail), "error %d, expected %d", err, want);
+		fail(what, detail);
+	}
+}
+
+static int untouched(u32 n)
+{
+	u32 i;
+
+	for (i = 0; i < n; i++)
+		if (got[i] != 'u')
+			return 0;
+	return 1;
+}
+
+static void test_get(void)
+{
+	char want[64];
+
+	/* a string reply inside the count the command declares and the caller's buffer */
+	expect_get("a 5-byte string", run_get(IW_PRIV_TYPE_CHAR | 128, 128, 5, 'a', 32), 0);
+	if (strcmp(got, "aaaaa") || got_len != 6)
+		fail("a 5-byte string", "the caller's buffer does not hold the reply");
+
+	/* more arguments than the command declares: refused, nothing copied */
+	expect_get("129 bytes of a 128-byte string", run_get(IW_PRIV_TYPE_CHAR | 128, 128, 129, 'a', 200), -E2BIG);
+	if (!untouched(200) || got_len != 200)
+		fail("129 bytes of a 128-byte string", "the caller's buffer was written");
+
+	/* numbers that lie past the argument block */
+	expect_get("1024 numbers", run_get(IW_PRIV_TYPE_INT | IW_PRIV_SIZE_MASK, 4 * IW_PRIV_SIZE_MASK, 1024, 0, 4096), 0);
+	expect_get("1025 numbers", run_get(IW_PRIV_TYPE_INT | IW_PRIV_SIZE_MASK, 4 * IW_PRIV_SIZE_MASK, 1025, 0, 4096),
+		   -E2BIG);
+	if (!untouched(4096))
+		fail("1025 numbers", "the caller's buffer was written");
+
+	/* bytes returned in the request itself: no more than it holds */
+	expect_get("16 bytes in the request", run_get(IW_PRIV_TYPE_BYTE | 100, 0, 16, 1, 64), 0);
+	if (strncmp(got, "1  1  1  ", 9))
+		fail("16 bytes in the request", "the caller's buffer does not hold the reply");
+	expect_get("17 bytes in the request", run_get(IW_PRIV_TYPE_BYTE | 100, 0, 17, 1, 64), -E2BIG);
+	expect_get("a fixed count in the request", run_get(IW_PRIV_TYPE_BYTE | IW_PRIV_SIZE_FIXED | 4, 0, 0, 2, 64), 0);
+	if (strcmp(got, "2  2  2  2  "))
+		fail("a fixed count in the request", "the caller's buffer does not hold the reply");
+
+	/* a reply longer than the caller's buffer: refused, nothing copied */
+	expect_get("a reply of 41 bytes into 41", run_get(IW_PRIV_TYPE_CHAR | 128, 128, 40, 'b', 41), 0);
+	memset(want, 'b', 40);
+	want[40] = '\0';
+	if (strcmp(got, want) || got_len != 41)
+		fail("a reply of 41 bytes into 41", "the caller's buffer does not hold the reply");
+	expect_get("a reply of 41 bytes into 40", run_get(IW_PRIV_TYPE_CHAR | 128, 128, 40, 'b', 40), -E2BIG);
+	if (!untouched(40) || got_len != 40)
+		fail("a reply of 41 bytes into 40", "the caller's buffer was written");
+}
+
 int main(void)
 {
 	static const u32 ints = RTW_WEXT_PRIV_BUF_SIZE / sizeof(s32);
@@ -275,6 +395,8 @@ int main(void)
 	expect_err("dbg 1 2x", run("dbg 1 2x", INT_ARGS(2)), -EINVAL);
 	expect_err("dbg 1 0x", run("dbg 1 0x", INT_ARGS(2)), -EINVAL);
 	expect_err("dbg 1 99999999999", run("dbg 1 99999999999", INT_ARGS(2)), -ERANGE);
+
+	test_get();
 
 	printf("wext-args-test: %d checks, 0 failures\n", checks);
 	return 0;

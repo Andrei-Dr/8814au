@@ -5,7 +5,9 @@
 #     SIOCDEVPRIVATE way in) the parse of the command: its name split off the
 #     caller's string, and its set arguments parsed into the block the
 #     handler gets and handed on (in the request, or copied back to the
-#     caller's buffer), both whole, as one function wext_set_args(); and the
+#     caller's buffer), both whole, as one function wext_set_args(); the
+#     get side, the arguments the handler returned printed into the reply
+#     and copied to the caller's buffer, whole, as wext_get_args(); and the
 #     helpers of the parse (rtw_priv_parse_nums(), RTW_WEXT_PRIV_BUF_SIZE,
 #     get_priv_size())
 # awk -v check=1 -f wext_args.awk ioctl_linux.c
@@ -59,6 +61,31 @@
 }
 !check && f && sw { print; next }
 
+!check && f && /^\t\/\* If we have to get some data \*\/$/ {
+	print ""
+	print "static int wext_get_args(const struct iw_priv_args *priv_args, union iwreq_data wdata, u8 *extra,"
+	print "\t\t\t u32 extra_size, u32 input_len, union iwreq_data *wrq_data)"
+	print "{"
+	print "\tint err = 0;"
+	print "\ts32 k = 0;"
+	print "\tu8 *output = NULL;"
+	print "\tu32 output_len = 0;"
+	print "\ts32 len;"
+	print ""
+	print "\t(void)extra_size; (void)input_len;"
+	get = 1
+}
+!check && f && get && /^exit:$/ {
+	get = 0; gets++
+	print "exit:"
+	print "\tif (output)"
+	print "\t\trtw_mfree(output, 4096);"
+	print "\treturn err;"
+	print "}"
+	next
+}
+!check && f && get { print; next }
+
 check && /^#define RTW_WEXT_PRIV_BUF_SIZE\t4096$/ { defd++ }
 check && f && /rtw_zmalloc\(4096\)|rtw_mfree\(buffer, 4096\)/ && !/output/ { raw = raw "\n" $0 }
 check && f && /^\tbuffer = rtw_zmalloc\(RTW_WEXT_PRIV_BUF_SIZE\);$/ { allocs++ }
@@ -81,8 +108,8 @@ END {
 		print "wext_args: the argument block is allocated, freed and bounded at RTW_WEXT_PRIV_BUF_SIZE; a refused parse ends the command"
 		exit 0
 	}
-	if (heads != 1 || sws != 1) {
-		print "#error the parse of a private command by name not found (" heads + 0 " " sws + 0 ")"
+	if (heads != 1 || sws != 1 || gets != 1) {
+		print "#error the parse of a private command by name not found (" heads + 0 " " sws + 0 " " gets + 0 ")"
 		exit 1
 	}
 }

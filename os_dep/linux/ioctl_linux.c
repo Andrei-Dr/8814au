@@ -13125,6 +13125,18 @@ static int _rtw_ioctl_wext_private(struct net_device *dev, union iwreq_data *wrq
 		else
 			n = wdata.data.length;
 
+		/*
+		 * The handler states the count: no more than the command
+		 * declares, and inside the block it wrote them to (the request
+		 * when the arguments fit there, else the argument block).
+		 */
+		if (n > (priv_args[k].get_args & IW_PRIV_SIZE_MASK)
+		    || (u32)n * iw_priv_type_size[(priv_args[k].get_args & IW_PRIV_TYPE_MASK) >> 12] >
+		       (extra_size ? RTW_WEXT_PRIV_BUF_SIZE : sizeof(wdata))) {
+			err = -E2BIG;
+			goto exit;
+		}
+
 		output = rtw_zmalloc(4096);
 		if (NULL == output) {
 			err =  -ENOMEM;
@@ -13172,6 +13184,11 @@ static int _rtw_ioctl_wext_private(struct net_device *dev, union iwreq_data *wrq
 		}
 
 		output_len = strlen(output) + 1;
+		/* the reply goes back into the caller's buffer, as long as the caller states */
+		if (output_len > input_len) {
+			err = -E2BIG;
+			goto exit;
+		}
 		wrq_data->data.length = output_len;
 		if (copy_to_user(wrq_data->data.pointer, output, output_len)) {
 			err = -EFAULT;

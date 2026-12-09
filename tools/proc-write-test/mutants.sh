@@ -200,6 +200,18 @@ mutant "wext args: arguments past the caller's length copied back after the refu
 	's/(\t\t\tif \(buffer_len > input_len\) \{\n\t\t\t\terr = -E2BIG;\n)\t\t\t\tgoto exit;\n/$1/'
 mutant "wext args: the block allocated smaller than the bound" $L \
 	's/\tbuffer = rtw_zmalloc\(RTW_WEXT_PRIV_BUF_SIZE\);\n/\tbuffer = rtw_zmalloc(2048);\n/'
+mutant "wext get: more arguments than the command declares printed" $L \
+	's/\t\tif \(n > \(priv_args\[k\]\.get_args & IW_PRIV_SIZE_MASK\)\n\t\t    \|\| /\t\tif (/'
+mutant "wext get: arguments past the block printed" $L \
+	's/\n\t\t    \|\| \(u32\)n \* iw_priv_type_size\[\(priv_args\[k\]\.get_args & IW_PRIV_TYPE_MASK\) >> 12\] >\n\t\t       \(extra_size \? RTW_WEXT_PRIV_BUF_SIZE : sizeof\(wdata\)\)\) \{/) {/'
+mutant "wext get: arguments in the request bounded by the argument block" $L \
+	's/\(extra_size \? RTW_WEXT_PRIV_BUF_SIZE : sizeof\(wdata\)\)/(RTW_WEXT_PRIV_BUF_SIZE)/'
+mutant "wext get: arguments counted as bytes" $L \
+	's/\(u32\)n \* iw_priv_type_size\[\(priv_args\[k\]\.get_args & IW_PRIV_TYPE_MASK\) >> 12\] >/(u32)n >/'
+mutant "wext get: a reply copied past the caller's length" $L \
+	's/\t\tif \(output_len > input_len\) \{\n\t\t\terr = -E2BIG;\n\t\t\tgoto exit;\n\t\t\}\n//'
+mutant "wext get: the caller's length bound one byte too far" $L \
+	's/\t\tif \(output_len > input_len\) \{/\t\tif (output_len > input_len + 1) {/'
 
 # pm_set parses its block as a string the stated length ends
 mutant "pm_set: the string not ended" $L \
