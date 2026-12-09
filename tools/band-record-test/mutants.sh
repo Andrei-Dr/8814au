@@ -23,7 +23,8 @@ fail=0 total=0
 # built from a mutant is left where the real test would pick it up
 run() {
 	make -s -C "$tmp" INC=. CORE=. HAL=. PTCE=halrf_powertracking_ce.c WARN=-w band_record_test >"$tmp/build.log" 2>&1 &&
-		sh -c '"$0" >"$1" 2>&1' "$tmp/band_record_test" "$tmp/run.log" 2>/dev/null
+		sh -c '"$0" >"$1" 2>&1' "$tmp/band_record_test" "$tmp/run.log" 2>/dev/null &&
+		! grep -qE 'current_band_type[[:space:]]*=[^=]' "$tmp/rtw_mlme_ext.c"	# the writer rule of "make check"
 }
 
 fresh() {

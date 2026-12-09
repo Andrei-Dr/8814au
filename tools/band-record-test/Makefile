@@ -39,10 +39,13 @@ INIT := $(HAL)/rtl8814a/usb/usb_halinit.c
 
 check: $(OUT)
 	./$(OUT)
-	@# Every writer of the record in the module: the band switch, once (hal_mcc.c is CONFIG_MCC_MODE, not
+	@# Every writer of the record in the module: the band switch, once, and the band check of a channel set
+	@# when the baseband does not move (phy_SwBand8814A()), once, both in rtl8814a_phycfg.c (hal_mcc.c is CONFIG_MCC_MODE, not
 	@# built for the 8814A). A record of "no band" is wrong for each of its readers.
 	@w=$$(grep -rlE 'current_band_type[[:space:]]*=[^=]' $(CORE) $(HAL) $(OSDEP) | grep -v '/hal_mcc\.c$$' | tr '\n' ' '); \
-	 [ "$$w" = "$(PHY) " ] && [ "$$(grep -cE 'current_band_type[[:space:]]*=[^=]' $(PHY))" = 1 ] || \
+	 [ "$$w" = "$(PHY) " ] && [ "$$(grep -cE 'current_band_type[[:space:]]*=[^=]' $(PHY))" = 2 ] && \
+	 awk '/^[A-Za-z].*\($$/ || /^[A-Za-z].*\([^;]*$$/ { fn = $$0 } /current_band_type[[:space:]]*=[^=]/ { if (fn ~ /^PHY_SwitchWirelessBand8814A\(/) a++; else if (fn ~ /phy_SwBand8814A\(/) b++; else x++ } \
+	     END { exit !(a == 1 && b == 1 && !x) }' $(PHY) || \
 		{ echo "the HAL's record of the band has a writer other than the band switch: $$w"; exit 1; }
 
 $(OUT): main.c shim.h extract.h

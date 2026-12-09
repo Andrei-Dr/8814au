@@ -992,10 +992,10 @@ phy_SwBand8814A(
 		PHY_SwitchWirelessBand8814A(pAdapter, BandToSW);
 	else
 		/*
-		 * The baseband is on the channel's band already, but the driver
-		 * may not name it: init_hw_mlme_ext() names no band (BAND_MAX)
-		 * after the chip's init has put the baseband on the band of its
-		 * first channel. Unnamed, the band stays so until a change of
+		 * The baseband is on the channel's band already. The record
+		 * is named all the same: it is the chip's band after a band
+		 * switch, and init_hw_mlme_ext() keeps it, but a record that
+		 * names another band, or none, would stay so until a change of
 		 * band, and what reads it takes 2.4 GHz for another band: the
 		 * TX power in force cannot be read, CCK powers are not set.
 		 */
