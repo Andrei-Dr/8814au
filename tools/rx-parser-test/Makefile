@@ -150,12 +150,20 @@ mode-sites:
 # rtw_report_sec_ie() writes an element in hex into an event string of fixed
 # size: it compares the string with that size before it allocates, and counts
 # the bytes in a type that can reach the count.
+# The RX walk (the walker bit of rx_urb_flags) is given up with
+# clear_bit_unlock() at its three places, the holder's release, the NAPI
+# poll and the tasklet: what was written during a walk or a hold is ordered
+# before the next one sees the bit clear.
 # rtw_xmit_tdls_coalesce() (CONFIG_TDLS) draws no packet number: a TDLS frame
 # goes out with the one update_tdls_attrib() drew under the station's
 # tx_key_lock, for the station that function found, and not at all when it
 # found none or bound nothing.
 wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_debug.c $(CORE)/rtw_security.c $(CORE)/rtw_mlme.c $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_xmit.c $(CORE)/rtw_sta_mgt.c $(CORE)/rtw_ieee80211.c $(CORE)/rtw_cmd.c $(CORE)/rtw_ap.c br_sites.awk nokey_sites.awk
 	@awk -f nokey_sites.awk $(CORE)/rtw_mlme.c $(CORE)/rtw_sta_mgt.c $(CORE)/rtw_recv.c
+	@n=$$(grep -c 'clear_bit_unlock(RTW_RX_URB_WALKING, &precvpriv->rx_urb_flags);$$' $(OSDEP)/usb_ops_linux.c); \
+	 b=$$(grep -c 'clear_bit(RTW_RX_URB_WALKING' $(OSDEP)/usb_ops_linux.c); \
+	 [ "$$n" = 3 ] && [ "$$b" = 0 ] || \
+		{ echo "wiring: the RX walk is given up $$n times with clear_bit_unlock() (3 expected: the holder, the poll, the tasklet) and $$b times with a clear_bit() that orders nothing"; exit 1; }
 	@n=$$(grep -c 'goes_on = rtl8814a_rx_xfer_goes_on(&precvpriv->rx_urb_prev_full, purb->actual_length,' $(OSDEP)/usb_ops_linux.c); \
 	 c=$$(grep -c '^void usb_read_port_complete(struct urb \*purb, struct pt_regs \*regs)$$' $(OSDEP)/usb_ops_linux.c); \
 	 w=$$(grep -c 'if (goes_on) {$$' $(OSDEP)/usb_ops_linux.c); \

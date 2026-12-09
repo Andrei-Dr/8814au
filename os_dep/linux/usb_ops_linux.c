@@ -976,6 +976,14 @@ static void usb_rx_kick(_adapter *padapter);
  * clears the hold bit for all, so a holder that waits sets it again on every
  * try and once more when it has the walk: it waits for the other holder and
  * then for at most one walk that slipped in between.
+ *
+ * The walker bit is a lock, and what is written under it is read under it
+ * by the next one to take it: the RX key state a holder writes (a key in
+ * place and its bytes, struct rtw_rx_key) by the walk after it, the state
+ * a walk leaves by a holder. So the bit is given up with
+ * clear_bit_unlock(), here and where a walk ends: those writes are ordered
+ * before the bit is seen clear on every architecture. clear_bit() alone
+ * orders nothing; the taking side, test_and_set_bit(), is fully ordered.
  */
 void usb_rx_walk_hold(_adapter *padapter)
 {
@@ -998,7 +1006,7 @@ void usb_rx_walk_release(_adapter *padapter)
 {
 	struct recv_priv *precvpriv = &padapter->recvpriv;
 
-	clear_bit(RTW_RX_URB_WALKING, &precvpriv->rx_urb_flags);
+	clear_bit_unlock(RTW_RX_URB_WALKING, &precvpriv->rx_urb_flags);
 	clear_bit(RTW_RX_URB_HOLD, &precvpriv->rx_urb_flags);
 	/* walkers that stepped aside left their buffers on the queue */
 	if (!RTW_CANNOT_RX(padapter) && !skb_queue_empty(&precvpriv->rx_skb_queue))
@@ -1507,7 +1515,7 @@ int usb_recv_poll(_adapter *padapter, int budget)
 	rtw_recv_poll_deliver(padapter);
 	WRITE_ONCE(precvpriv->rx_poll_task, NULL);
 	rtw_recv_poll_frame_flush(precvpriv);
-	clear_bit(RTW_RX_URB_WALKING, &precvpriv->rx_urb_flags);
+	clear_bit_unlock(RTW_RX_URB_WALKING, &precvpriv->rx_urb_flags);
 
 	return done;
 }
@@ -1551,7 +1559,7 @@ void usb_recv_tasklet(unsigned long priv)
 		}
 #endif
 	}
-	clear_bit(RTW_RX_URB_WALKING, &precvpriv->rx_urb_flags);
+	clear_bit_unlock(RTW_RX_URB_WALKING, &precvpriv->rx_urb_flags);
 }
 
 #ifdef CONFIG_RTW_RX_AGG_ADAPTIVE

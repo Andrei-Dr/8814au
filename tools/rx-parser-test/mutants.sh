@@ -1148,6 +1148,13 @@ mutant "join: the port is shut before the key lock is taken" rtw_sta_mgt.c \
 	's/(\tspin_lock\(&psta->sta_xmitpriv\.tx_key_lock\);\n)(\tpsta->ieee8021x_blocked = _TRUE;\n)/$2$1/'
 mutant "join: the entry is marked as linked before the port of the new association is shut" rtw_mlme.c \
 	's/(\t\tpsta->cmn\.aid  = pnetwork->join_res;\n)(.*?)(\t\tupdate_sta_info\(padapter, psta\);\n\n)/$1$3$2/s'
+# the RX walk is given up with the ordering of an unlock (make wiring)
+mutant "walk: a holder gives the walk up without ordering what it wrote" usb_ops_linux.c \
+	's/\tclear_bit_unlock\((RTW_RX_URB_WALKING, &precvpriv->rx_urb_flags\);\n\tclear_bit\(RTW_RX_URB_HOLD)/\tclear_bit($1/'
+mutant "walk: the poll gives the walk up without ordering what it wrote" usb_ops_linux.c \
+	's/(\trtw_recv_poll_frame_flush\(precvpriv\);\n\tclear_bit)_unlock\(/$1(/'
+mutant "walk: the tasklet gives the walk up without ordering what it wrote" usb_ops_linux.c \
+	's/(#endif\n\t\}\n\tclear_bit)_unlock\((RTW_RX_URB_WALKING)/$1($2/'
 # the install of a station's pairwise key for a call that brings none (nokey_sites.awk)
 site_mutant "no key: a station's none hands RX the BSS cipher over the bytes in place" $C \
 	's/(rtw_rx_key_install_sta\(padapter, psta, sta_session, )sta_open, /$1_TRUE, /'
