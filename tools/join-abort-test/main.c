@@ -237,45 +237,48 @@ static void random_histories(void)
 }
 
 /*
- * The abort's wait and the connect request (rtw_join_wait_over()). The
- * driver as far as the wait sees it: requests numbered from 1, the one in
- * place (0: none), the join a request asked for, before its scan ends
- * (to_join) and under way (linking), and the answer the join's timer owes
- * after the join ended. The asynchronous parts (the scan's end, the join's
- * end, the timer) run between the steps of a disconnect or a connect, and in
- * a wait as long as one of them is due.
+ * The abort's wait and the answers of joins (rtw_join_wait_over()). The
+ * driver as far as the wait sees it: requests of cfg80211 numbered from 1,
+ * the one in place (0: none); the join asked for, before its scan ends
+ * (to_join) and under way (linking); and assoc_timer, armed by a join that
+ * starts (its timeout) and again by a join that ended without a link (its
+ * answer, 1 ms later). When it fires it ends the join and answers it:
+ * rtw_indicate_disconnect() fails whatever request is in place. A join
+ * without a request of its own (a driver roam, a request of wireless
+ * extensions) is answered the same way. The asynchronous parts (the scan's
+ * end, the join's end, the timer) run between the steps of a disconnect or
+ * a connect, and in a wait as long as one of them is due.
  */
+#define REQ_NONE (-1)	/* the owner of a join with no request of cfg80211 */
+
 struct req_world {
-	u8 called_off;
+	u8 owed;		/* mlme_priv.join_answer_owed */
 	int next_id;
 	int requested;		/* the request in place */
-	int to_join;		/* its join is asked for, the scan still runs */
+	int to_join;		/* a join is asked for, the scan still runs */
 	int scan_owner;		/* the request whose scan runs, 0: none */
 	int linking;		/* a join is under way */
-	int join_owner;		/* the request the join under way or owed an answer is of */
-	int answer_due;		/* the join ended, the timer answers it */
+	int join_owner;		/* the request of the join the timer is armed for */
+	int timer_armed;	/* assoc_timer is armed */
 	int spins;		/* waits that ran to their limit */
 	int wrong_answers;	/* answers to a request of another join */
 	int answers;		/* answers to the request in place */
 };
 
-/* the owner of a join with no request in place (a driver roam, wireless extensions) */
-#define REQ_NONE (-1)
-
 static void req_answer(struct req_world *w, int owner)
 {
 	if (!w->requested)
 		return;		/* nothing in place: cfg80211 is told no connect result */
-	/*
-	 * The failure of a join with no request lands on a request put in
-	 * place after the join ended: its timer is not one the wait can see
-	 * (the wait looks at the request in place, and there is none). Not
-	 * what this rule is about: the wait does wait for the join itself.
-	 */
-	if (owner != w->requested && owner != REQ_NONE)
+	if (owner != w->requested)
 		w->wrong_answers++;
 	w->answers++;
 	w->requested = 0;
+}
+
+static void req_timer_set(struct req_world *w)
+{
+	w->timer_armed = 1;
+	rtw_join_answer_armed(&w->owed);
 }
 
 /* rtw_surveydone_event_callback(): with a BSS, the join goes; without, the request fails */
@@ -290,31 +293,35 @@ static void req_scan_end(struct req_world *w, int bss)
 	if (bss) {
 		w->linking = 1;
 		w->join_owner = owner;
+		req_timer_set(w);	/* MAX_JOIN_TIMEOUT */
 	} else
 		req_answer(w, owner);
 }
 
-/* the join ends with no link (the abort's -4, or the AP's refusal) */
+/* the join ends with no link (the abort's -4, or the AP's refusal): its answer goes on the timer */
 static void req_join_end(struct req_world *w)
 {
 	w->linking = 0;
-	w->answer_due = 1;
+	req_timer_set(w);	/* 1 ms */
 }
 
-/* the join's timer, 1 ms after the join ended: rtw_indicate_disconnect() */
+/* rtw_join_timeout_handler(): the join is over, rtw_indicate_disconnect() answers it */
 static void req_timer(struct req_world *w)
 {
-	w->answer_due = 0;
+	w->timer_armed = 0;
+	rtw_join_answer_given(&w->owed);
+	w->linking = 0;
 	req_answer(w, w->join_owner);
 }
 
 /*
  * One asynchronous step that is due, in its order; whether there was one.
- * The timer runs 1 ms after the join ended, before anything else ends.
+ * The answer's timer runs 1 ms after the join ended, before anything else
+ * ends; an aborted join ends before its timeout.
  */
 static int req_async(struct req_world *w, int pick)
 {
-	if (w->answer_due) {
+	if (w->timer_armed && !w->linking) {
 		req_timer(w);
 		return 1;
 	}
@@ -333,9 +340,9 @@ static int req_async(struct req_world *w, int pick)
 	return 0;
 }
 
+/* rtw_join_call_off() */
 static void req_call_off(struct req_world *w)
 {
-	rtw_join_called_off(&w->called_off, w->to_join);
 	w->to_join = 0;
 }
 
@@ -346,7 +353,7 @@ static void req_call_off(struct req_world *w)
  */
 static void req_wait(struct req_world *w, int pick)
 {
-	while (!rtw_join_wait_over(w->linking, w->requested != 0, w->called_off)) {
+	while (!rtw_join_wait_over(w->linking, w->owed)) {
 		if (!req_async(w, pick++)) {
 			w->spins++;
 			return;
@@ -355,11 +362,10 @@ static void req_wait(struct req_world *w, int pick)
 }
 
 /* the MLME takes a request on (rtw_set_802_11_*()): a scan first */
-static void req_take_on(struct req_world *w, int id)
+static void req_take_on(struct req_world *w, int owner)
 {
-	rtw_join_taken_on(&w->called_off);
 	w->to_join = 1;
-	w->scan_owner = id;
+	w->scan_owner = owner;
 }
 
 /* cfg80211_rtw_connect(): call-off, the old link's end, the wait, the take-on, the request put in place */
@@ -369,9 +375,8 @@ static void req_connect(struct req_world *w, int pick)
 
 	req_call_off(w);
 	req_wait(w, pick);
-	/* no join goes on, and nothing owed to an earlier request may still come: it would land on this one */
-	CHECK(!w->linking);
-	CHECK(!w->answer_due || w->join_owner == REQ_NONE);
+	/* no join goes on, and no answer may still come: it would land on this request */
+	CHECK(!w->linking && !w->timer_armed);
 	req_take_on(w, id);
 	w->requested = id;	/* an earlier request still in place is dropped: cfg80211 forgot it */
 }
@@ -383,18 +388,38 @@ static void req_disconnect(struct req_world *w, int pick)
 
 	req_call_off(w);
 	req_wait(w, pick);
-	CHECK(!w->linking);
+	CHECK(!w->linking && !w->timer_armed);
 	if (w->requested)
 		req_answer(w, owner);
 }
 
-/* a join with no request in place: issued while nothing else is going on */
-static void req_join_unrequested(struct req_world *w)
+/*
+ * A request of wireless extensions while nothing else goes on and no request
+ * of cfg80211 waits (one that takes over the join of such a request is not
+ * about the wait): taken on, nothing put in place.
+ */
+static void req_wext(struct req_world *w)
 {
-	if (w->scan_owner || w->linking || w->answer_due)
+	if (w->requested || w->scan_owner || w->linking || w->timer_armed)
+		return;
+	req_take_on(w, REQ_NONE);
+}
+
+/* a driver roam: a join with no request in place (a link is up), while nothing else goes on */
+static void req_roam(struct req_world *w)
+{
+	if (w->requested || w->scan_owner || w->linking || w->timer_armed)
 		return;
 	w->linking = 1;
 	w->join_owner = REQ_NONE;
+	req_timer_set(w);
+}
+
+/* a stop of the adapter (rtw_join_timer_stop()): the timer goes, a join under way stays */
+static void req_stop(struct req_world *w)
+{
+	w->timer_armed = 0;
+	rtw_join_answer_given(&w->owed);
 }
 
 static void request_cases(void)
@@ -427,21 +452,46 @@ static void request_cases(void)
 	req_timer(&w);
 	CHECK(w.answers == 2 && w.wrong_answers == 0 && !w.requested);
 
-	/* a mark left by a disconnect does not cover the join of a later request */
+	/* a request of wireless extensions failed (-4): a connect in its timer's 1 ms waits for that answer */
 	w = (struct req_world){ 0 };
-	req_connect(&w, 0);
-	req_disconnect(&w, 0);
-	req_connect(&w, 0);
+	req_wext(&w);
 	req_scan_end(&w, 1);
 	req_join_end(&w);
 	req_connect(&w, 0);
-	CHECK(w.answers == 2 && w.wrong_answers == 0 && w.requested == 3);
+	if (w.timer_armed)
+		req_timer(&w);
+	CHECK(w.spins == 0 && w.wrong_answers == 0 && w.requested == 1);
 
-	/* a join with no request in place (a driver roam) is waited for to its end */
+	/*
+	 * The cascade: a roam's failure would answer the connect that did not
+	 * wait for it, and that connect's own failure the next one.
+	 */
 	w = (struct req_world){ 0 };
-	req_join_unrequested(&w);
+	req_roam(&w);
+	req_join_end(&w);
 	req_connect(&w, 0);
-	CHECK(w.spins == 0 && !w.linking && w.requested == 1);
+	if (w.timer_armed)
+		req_timer(&w);
+	req_scan_end(&w, 1);
+	req_join_end(&w);
+	req_connect(&w, 0);
+	if (w.timer_armed)
+		req_timer(&w);
+	CHECK(w.spins == 0 && w.wrong_answers == 0);
+
+	/* a join under way with no request in place is waited for to its end and its answer */
+	w = (struct req_world){ 0 };
+	req_roam(&w);
+	req_connect(&w, 0);
+	CHECK(w.spins == 0 && !w.linking && !w.timer_armed && w.requested == 1);
+
+	/* a join under way whose timer a stop took: waited for to its end and its answer */
+	w = (struct req_world){ 0 };
+	req_connect(&w, 0);
+	req_scan_end(&w, 1);
+	req_stop(&w);
+	req_connect(&w, 0);
+	CHECK(w.spins == 0 && w.wrong_answers == 0 && w.answers == 1 && w.requested == 2);
 }
 
 static void request_histories(void)
@@ -453,7 +503,7 @@ static void request_histories(void)
 		for (int ev = 0; ev < 30; ev++) {
 			int pick = rand();
 
-			switch (pick % 5) {
+			switch (pick % 8) {
 			case 0:
 				req_connect(&w, pick >> 3);
 				break;
@@ -461,12 +511,22 @@ static void request_histories(void)
 				req_disconnect(&w, pick >> 3);
 				CHECK(!w.requested);
 				break;
+			case 2:
+				req_wext(&w);
+				break;
+			case 3:
+				req_roam(&w);
+				break;
+			case 4:
+				req_stop(&w);
+				break;
 			default:
 				req_async(&w, pick >> 3);
 				break;
 			}
 			CHECK(w.spins == 0);
 			CHECK(w.wrong_answers == 0);
+			CHECK(w.owed == w.timer_armed);
 		}
 	}
 }

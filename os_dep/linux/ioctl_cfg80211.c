@@ -4851,19 +4851,6 @@ leave_ibss:
 	return 0;
 }
 
-bool rtw_cfg80211_is_connect_requested(_adapter *adapter)
-{
-	struct rtw_wdev_priv *pwdev_priv = adapter_wdev_data(adapter);
-	_irqL irqL;
-	bool requested;
-
-	_enter_critical_bh(&pwdev_priv->connect_req_lock, &irqL);
-	requested = pwdev_priv->connect_req ? 1 : 0;
-	_exit_critical_bh(&pwdev_priv->connect_req_lock, &irqL);
-
-	return requested;
-}
-
 static int _rtw_disconnect(struct wiphy *wiphy, struct net_device *ndev)
 {
 	_adapter *padapter = (_adapter *)rtw_netdev_priv(ndev);

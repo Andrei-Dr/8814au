@@ -140,7 +140,7 @@ u8 rtw_do_join(_adapter *padapter)
 		select_ret = rtw_select_and_join_from_scanned_queue(pmlmepriv);
 		if (select_ret == _SUCCESS) {
 			pmlmepriv->to_join = _FALSE;
-			_set_timer(&pmlmepriv->assoc_timer, MAX_JOIN_TIMEOUT);
+			rtw_join_timer_set(padapter, MAX_JOIN_TIMEOUT);
 		} else {
 			if (check_fwstate(pmlmepriv, WIFI_ADHOC_STATE) == _TRUE) {
 				/* submit createbss_cmd to change to a ADHOC_MASTER */
@@ -292,9 +292,6 @@ handle_tkip_countermeasure:
 	/* a reset still owed for a link that ended before this request: rtw_sec_epoch.h */
 	rtw_sec_join_by_user(padapter);
 
-	/* its join is this request's, not one called off before (rtw_join_abort.h) */
-	rtw_join_taken_on(&pmlmepriv->join_called_off);
-
 	if (check_fwstate(pmlmepriv, _FW_UNDER_SURVEY) == _TRUE)
 		pmlmepriv->to_join = _TRUE;
 	else
@@ -399,9 +396,6 @@ handle_tkip_countermeasure:
 	/* a reset still owed for a link that ended before this request: rtw_sec_epoch.h */
 	rtw_sec_join_by_user(padapter);
 
-	/* its join is this request's, not one called off before (rtw_join_abort.h) */
-	rtw_join_taken_on(&pmlmepriv->join_called_off);
-
 	if (check_fwstate(pmlmepriv, _FW_UNDER_SURVEY) == _TRUE)
 		pmlmepriv->to_join = _TRUE;
 	else
@@ -473,9 +467,6 @@ handle_tkip_countermeasure:
 
 	/* a reset still owed for a link that ended before this request: rtw_sec_epoch.h */
 	rtw_sec_join_by_user(padapter);
-
-	/* its join is this request's, not one called off before (rtw_join_abort.h) */
-	rtw_join_taken_on(&pmlmepriv->join_called_off);
 
 	if (check_fwstate(pmlmepriv, _FW_UNDER_SURVEY) == _TRUE)
 		pmlmepriv->to_join = _TRUE;

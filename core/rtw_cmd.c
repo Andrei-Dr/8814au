@@ -6104,10 +6104,10 @@ void rtw_joinbss_cmd_callback(_adapter	*padapter,  struct cmd_obj *pcmd)
 		/* need to make timeout handlerOS independent */
 		/* the driver dropped the join: not a timeout of the AP */
 		pmlmepriv->join_status = WLAN_STATUS_UNSPECIFIED_FAILURE;
-		_set_timer(&pmlmepriv->assoc_timer, 1);
+		rtw_join_timer_set_locking(padapter, 1);
 	} else if (pcmd->res != H2C_SUCCESS) {
 		pmlmepriv->join_status = WLAN_STATUS_UNSPECIFIED_FAILURE;
-		_set_timer(&pmlmepriv->assoc_timer, 1);
+		rtw_join_timer_set_locking(padapter, 1);
 	}
 
 	rtw_free_cmd_obj(pcmd);
@@ -6123,7 +6123,7 @@ void rtw_create_ibss_post_hdl(_adapter *padapter, int status)
 	struct wlan_network *mlme_cur_network = &(pmlmepriv->cur_network);
 
 	/* the join timer that covered the create: over either way */
-	_cancel_timer_ex(&pmlmepriv->assoc_timer);
+	rtw_join_timer_cancel(padapter, rtw_join_timer_seq(padapter));
 
 	if (status != H2C_SUCCESS) {
 		/*
@@ -6133,7 +6133,7 @@ void rtw_create_ibss_post_hdl(_adapter *padapter, int status)
 		 * was, it never fired.
 		 */
 		pmlmepriv->join_status = WLAN_STATUS_UNSPECIFIED_FAILURE;
-		_set_timer(&pmlmepriv->assoc_timer, 1);
+		rtw_join_timer_set_locking(padapter, 1);
 		return;
 	}
 

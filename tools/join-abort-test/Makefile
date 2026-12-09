@@ -40,13 +40,16 @@ check: wiring $(OUT)
 #   at the mark after they move the join's state, and send nothing when it
 #   is set;
 # - an SAE status queued to the command thread moves no aborted join;
-# - the call-off marks a request whose join it takes back before it was
-#   issued, reading to_join under the lock before it clears it;
-# - the abort's wait goes by rtw_join_wait_over() with that mark, in its
-#   loop and in its last look, and by nothing else;
-# - each request the MLME takes on clears the mark before its scan or its
-#   join, and nothing else writes the mark but the header's functions.
-wiring: $(INC)/rtw_mlme_ext.h $(CORE)/rtw_mlme.c $(CORE)/rtw_cmd.c $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_ioctl_set.c $(OSDEP)/ioctl_cfg80211.c
+# - assoc_timer is armed only through rtw_join_timer_set(), which marks the
+#   answer owed, and canceled only through rtw_join_timer_cancel() (which
+#   clears it when no arm came since, and makes such an arm again) and
+#   rtw_join_timer_stop(), all under pmlmepriv->lock; a successful join
+#   cancels up to the arms it saw; the timer's run clears it after its stale
+#   check and before it answers; nothing else writes it;
+# - the abort's wait goes by rtw_join_wait_over() with the join and the owed
+#   answer, read under the lock, in its loop and in its last look, and by
+#   nothing else (not the connect request).
+wiring: $(INC)/rtw_mlme_ext.h $(CORE)/rtw_mlme.c $(CORE)/rtw_cmd.c $(CORE)/rtw_mlme_ext.c $(OSDEP)/ioctl_cfg80211.c
 	@grep -q '^#include <rtw_join_abort.h>$$' $(INC)/rtw_mlme_ext.h || \
 		{ echo "wiring: rtw_mlme_ext.h does not include rtw_join_abort.h"; exit 1; }
 	@awk '/^#define set_link_timer\(mlmeext, ms\)/ { p = 1 } \
@@ -95,38 +98,82 @@ wiring: $(INC)/rtw_mlme_ext.h $(CORE)/rtw_mlme.c $(CORE)/rtw_cmd.c $(CORE)/rtw_m
 		     END { exit !ok }' $(OSDEP)/ioctl_cfg80211.c || \
 			{ echo "wiring: $$fn() moves a join that is aborted"; exit 1; }; \
 	done
-	@awk '/^bool rtw_join_call_off\(/ { p = 1 } \
+	@awk '/^void rtw_join_timer_set\(/ { p = 1 } \
+	     p && /^\trtw_join_answer_armed\(&pmlmepriv->join_answer_owed\);$$/ { a = 1 } \
+	     p && /^\tpmlmepriv->assoc_timer_seq\+\+;$$/ { s = a } \
+	     p && /^\tpmlmepriv->assoc_timer_ms = ms;$$/ { m = s } \
+	     p && /^\t_set_timer\(&pmlmepriv->assoc_timer, ms\);$$/ { ok = m } \
+	     p && /^}/ { exit } \
+	     END { exit !ok }' $(CORE)/rtw_mlme.c || \
+		{ echo "wiring: rtw_join_timer_set() does not mark the answer owed, count the arm and keep its delay before it arms"; exit 1; }
+	@for fn in rtw_join_timer_set_locking rtw_join_timer_seq; do \
+		awk -v fn="$$fn" 'index($$0, fn "(_adapter *adapter") && /^(void|u32) / { p = 1 } \
+		     p && /_enter_critical_bh\(&pmlmepriv->lock, &irqL\);/ { h = 1 } \
+		     p && h && /rtw_join_timer_set\(adapter, ms\);|seq = pmlmepriv->assoc_timer_seq;/ { b = 1 } \
+		     p && b && /_exit_critical_bh\(&pmlmepriv->lock, &irqL\);/ { ok = 1 } \
+		     p && /^}/ { exit } \
+		     END { exit !ok }' $(CORE)/rtw_mlme.c || \
+			{ echo "wiring: $$fn() does not hold pmlmepriv->lock"; exit 1; }; \
+	done
+	@awk '/^void rtw_join_timer_cancel\(/ { p = 1 } \
+	     p && /^\t_cancel_timer_ex\(&pmlmepriv->assoc_timer\);$$/ { c = !h } \
+	     p && /_enter_critical_bh\(&pmlmepriv->lock, &irqL\);/ { h = 1; l = c } \
+	     p && /_exit_critical_bh\(&pmlmepriv->lock, &irqL\);/ { h = 0 } \
+	     p && h && /^\tpmlmepriv->assoc_timer_canceling = _FALSE;$$/ { f = l } \
+	     p && h && /^\tif \(pmlmepriv->assoc_timer_seq == seq\)$$/ { q = NR } \
+	     p && h && q && NR == q + 1 && /^\t\trtw_join_answer_given\(&pmlmepriv->join_answer_owed\);$$/ { g = 1 } \
+	     p && h && g && /^\telse$$/ { e = NR } \
+	     p && h && e && NR == e + 1 && /^\t\t_set_timer\(&pmlmepriv->assoc_timer, pmlmepriv->assoc_timer_ms\);$$/ { r = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !(f && g && r) }' $(CORE)/rtw_mlme.c || \
+		{ echo "wiring: rtw_join_timer_cancel() does not cancel with no lock held, then under the lock end the cancel, clear the owed answer only with no arm since, and make an arm since again"; exit 1; }
+	@awk '/^void rtw_join_timer_stop\(/ { p = 1 } \
+	     p && /^\t_cancel_timer_ex\(&pmlmepriv->assoc_timer\);$$/ { c = 1 } \
+	     p && c && /_enter_critical_bh\(&pmlmepriv->lock, &irqL\);/ { h = 1 } \
+	     p && h && /^\trtw_join_answer_given\(&pmlmepriv->join_answer_owed\);$$/ { ok = 1 } \
+	     p && /_set_timer\(/ { bad = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !(ok && !bad) }' $(CORE)/rtw_mlme.c || \
+		{ echo "wiring: rtw_join_timer_stop() does not cancel for good and clear the owed answer under the lock"; exit 1; }
+	@awk 'FNR == 1 { inh = 0 } \
+	     /^(void|u32) rtw_join_timer_(set|cancel|stop)\(/ { inh = 1 } \
+	     inh && /^}/ { inh = 0; next } \
+	     !inh && /assoc_timer[,)]/ && /_set_timer\(|_cancel_timer_ex\(|_cancel_timer\(/ { print FILENAME ":" FNR ": " $$0; bad = 1 } \
+	     END { exit bad }' $(CORE)/*.c $(OSDEP)/*.c || \
+		{ echo "wiring: assoc_timer is armed or canceled outside rtw_join_timer_set(), rtw_join_timer_cancel() and rtw_join_timer_stop()"; exit 1; }
+	@awk '/^void rtw_join_timeout_handler\(/ { p = 1 } \
+	     p && /_enter_critical_bh\(&pmlmepriv->lock, &irqL\);/ { h = 1 } \
+	     p && /if \(pmlmepriv->assoc_timer_canceling\) \{/ { s = 1 } \
+	     p && /^\t\treturn;$$/ { r = s } \
+	     p && h && r && /^\trtw_join_answer_given\(&pmlmepriv->join_answer_owed\);$$/ { g = 1 } \
+	     p && !/^[ \t]*(\/\*|\*)/ && /rtw_indicate_disconnect\(|rtw_do_join\(|rtw_run_in_thread_cmd\(/ { if (!g) bad = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !(g && !bad) }' $(CORE)/rtw_mlme.c || \
+		{ echo "wiring: rtw_join_timeout_handler() does not clear the owed answer under the lock, after its stale check and before it answers"; exit 1; }
+	@awk '/^void rtw_joinbss_event_prehandle\(/ { p = 1 } \
+	     p && /^\t\t\tpmlmepriv->assoc_timer_canceling = _TRUE;$$/ { c = NR } \
+	     p && c && NR == c + 1 && /^\t\t\tcancel_seq = pmlmepriv->assoc_timer_seq;$$/ { s = 1 } \
+	     p && /^\t\trtw_join_timer_cancel\(adapter, cancel_seq\);$$/ { k = s } \
+	     p && /^}/ { exit } \
+	     END { exit !k }' $(CORE)/rtw_mlme.c || \
+		{ echo "wiring: rtw_joinbss_event_prehandle() does not cancel the timer of a successful join up to the arms it saw (rtw_join_timer_cancel())"; exit 1; }
+	@awk '/^static bool rtw_join_pending\(/ { p = 1 } \
 	     p && /_enter_critical_bh\(&pmlmepriv->lock, &irqL\);/ { h = 1 } \
 	     p && /_exit_critical_bh\(&pmlmepriv->lock, &irqL\);/ { h = 0 } \
-	     p && /^\trtw_join_called_off\(&pmlmepriv->join_called_off, pmlmepriv->to_join\);$$/ { if (h && !c) m = 1 } \
-	     p && /pmlmepriv->to_join = _FALSE;/ { c = 1 } \
+	     p && h && /pending = !rtw_join_wait_over\(check_fwstate\(pmlmepriv, _FW_UNDER_LINKING\),$$/ { w = NR } \
+	     p && h && w && NR == w + 1 && /^\t\tpmlmepriv->join_answer_owed\);$$/ { ok = 1 } \
 	     p && /^}/ { exit } \
-	     END { exit !(m && c) }' $(CORE)/rtw_mlme.c || \
-		{ echo "wiring: rtw_join_call_off() does not mark a join it takes back before it was issued, under the lock and before it clears to_join"; exit 1; }
-	@awk '/^static bool rtw_join_pending\(/ { p = 1 } \
-	     p && /requested = rtw_cfg80211_is_connect_requested\(adapter\);/ { r = 1 } \
-	     p && /return !rtw_join_wait_over\(check_fwstate\(pmlmepriv, _FW_UNDER_LINKING\),/ { w = NR } \
-	     p && w && NR == w + 1 && /^\t\trequested, pmlmepriv->join_called_off\);$$/ { ok = 1 } \
-	     p && /^}/ { exit } \
-	     END { exit !(r && ok) }' $(CORE)/rtw_mlme.c || \
-		{ echo "wiring: rtw_join_pending() does not go by rtw_join_wait_over() with the join, the request and the call-off mark"; exit 1; }
+	     END { exit !ok }' $(CORE)/rtw_mlme.c || \
+		{ echo "wiring: rtw_join_pending() does not go by rtw_join_wait_over() with the join and the owed answer, under the lock"; exit 1; }
 	@awk '/^static u32 _rtw_wait_join_done\(/ { p = 1 } \
 	     p && /^\t\t&& rtw_join_pending\(adapter\)$$/ { l = 1 } \
 	     p && /^\t\tif \(rtw_join_pending\(adapter\)\) \{$$/ { e = 1 } \
-	     p && /_FW_UNDER_LINKING|rtw_cfg80211_is_connect_requested|join_called_off/ { bad = 1 } \
+	     p && /_FW_UNDER_LINKING|connect_req|join_answer_owed/ { bad = 1 } \
 	     p && /^}/ { exit } \
 	     END { exit !(l && e && !bad) }' $(CORE)/rtw_mlme.c || \
 		{ echo "wiring: _rtw_wait_join_done() does not wait, and look last, by rtw_join_pending() alone"; exit 1; }
-	@for fn in rtw_set_802_11_bssid rtw_set_802_11_ssid rtw_set_802_11_connect; do \
-		awk -v fn="$$fn" 'index($$0, "u8 " fn "(") == 1 { p = 1 } \
-		     p && /^\trtw_join_taken_on\(&pmlmepriv->join_called_off\);$$/ { t = 1 } \
-		     p && /pmlmepriv->to_join = _TRUE;|status = rtw_do_join\(padapter\);/ { n++; if (!t) bad = 1 } \
-		     p && /^}/ { exit } \
-		     END { exit !(t && n == 2 && !bad) }' $(CORE)/rtw_ioctl_set.c || \
-			{ echo "wiring: $$fn() takes a request on without clearing the call-off mark first"; exit 1; }; \
-	done
-	@! grep -n 'join_called_off[[:space:]]*=[^=]' $(CORE)/*.c $(OSDEP)/*.c || \
-		{ echo "wiring: the call-off mark is written outside rtw_join_abort.h"; exit 1; }
+	@! grep -n 'join_answer_owed[[:space:]]*=[^=]' $(CORE)/*.c $(OSDEP)/*.c || \
+		{ echo "wiring: the owed answer is written outside rtw_join_abort.h"; exit 1; }
 
 $(OUT): main.c $(INC)/rtw_join_abort.h
 	$(CC) $(CFLAGS) -o $@ main.c

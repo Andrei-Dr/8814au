@@ -761,8 +761,6 @@ struct mlme_priv {
 	_lock	lock;
 	sint	fw_state;	/* shall we protect this variable? maybe not necessarily... */
 	u8	to_join; /* flag */
-	/* the request's join was called off before it was issued: rtw_join_abort.h */
-	u8	join_called_off;
 	u16 join_status;
 	/*
 	 * Why the last join failed when the AP never answered (enum
@@ -826,6 +824,14 @@ struct mlme_priv {
 	u32	auto_scan_int_ms;
 
 	_timer assoc_timer;
+	/*
+	 * assoc_timer is armed and has not run (rtw_join_abort.h): the arm
+	 * counted, and its delay, for an arm a cancel takes by accident
+	 * (rtw_join_timer_cancel()). Under lock.
+	 */
+	u8 join_answer_owed;
+	u32 assoc_timer_seq;
+	u32 assoc_timer_ms;
 	/*
 	 * Set under lock by a successful join while it cancels assoc_timer
 	 * outside the lock; rtw_join_timeout_handler() returns without
@@ -1236,6 +1242,11 @@ extern void rtw_update_registrypriv_dev_network(_adapter *adapter);
 extern void rtw_get_encrypt_decrypt_from_registrypriv(_adapter *adapter);
 
 extern void rtw_join_timeout_handler(void *ctx);
+void rtw_join_timer_set(_adapter *adapter, u32 ms);
+void rtw_join_timer_set_locking(_adapter *adapter, u32 ms);
+u32 rtw_join_timer_seq(_adapter *adapter);
+void rtw_join_timer_cancel(_adapter *adapter, u32 seq);
+void rtw_join_timer_stop(_adapter *adapter);
 extern void rtw_scan_timeout_handler(void *ctx);
 
 extern void rtw_dynamic_check_timer_handlder(void *ctx);

@@ -75,42 +75,36 @@ static inline int rtw_join_abort_report(u8 *mark)
 
 /*
  * What the abort's wait waits for (_rtw_wait_join_done()): the join under
- * way to end (_FW_UNDER_LINKING), and with cfg80211 the connect request to
- * be answered. A join that ended is answered a moment later, on the join's
- * timer (rtw_join_timeout_handler()): a request put in place before that
- * would take the old join's failure, so the wait waits for the answer.
+ * way to end (_FW_UNDER_LINKING), and its answer to go out. A join's
+ * failure is answered on assoc_timer (rtw_join_timeout_handler() calls
+ * rtw_indicate_disconnect()), which fails whatever connect request is in
+ * place: the timeout a join arms when it starts, and the 1 ms a join that
+ * ended without a link arms for its answer. A request put in place before
+ * that timer ran would take the old join's failure, whether that join had a
+ * request of its own (cfg80211), or none (a driver roam, a request of
+ * wireless extensions). So the wait waits for the timer itself, not for the
+ * connect request to go: a request whose join was called off before it was
+ * issued owes no answer, and one with no join of its own is nothing to wait
+ * for.
  *
- * A request whose join was called off before it was issued (its scan still
- * running, to_join set: rtw_join_call_off()) gets no answer from the MLME at
- * all: the scan's end finds nothing to join and says nothing. Its caller
- * answers it after the wait (a disconnect reports the failure, a connect
- * that takes its place drops it). Waiting for that answer ran the wait out
- * to its limit, every time.
- *
- * So (mlme_priv.join_called_off, under pmlmepriv->lock):
- * - the call-off marks the request when it takes back a join not issued yet,
- *   and leaves the mark as it is otherwise: a join already issued is
- *   answered on its own;
- * - the wait does not wait for the answer of a marked request;
- * - the mark goes when the MLME takes on a request (rtw_set_802_11_bssid(),
- *   rtw_set_802_11_ssid(), rtw_set_802_11_connect()): its join is that
- *   request's, and a connect puts its request in place only after that.
+ * mlme_priv.join_answer_owed, under pmlmepriv->lock: set with every arm of
+ * assoc_timer (rtw_join_timer_set()); cleared when the timer runs and
+ * answers, or is canceled with no arm made since (rtw_join_timer_cancel()).
  */
-static inline void rtw_join_called_off(u8 *called_off, int to_join)
+static inline void rtw_join_answer_armed(u8 *owed)
 {
-	if (to_join)
-		*called_off = 1;
+	*owed = 1;
 }
 
-static inline void rtw_join_taken_on(u8 *called_off)
+static inline void rtw_join_answer_given(u8 *owed)
 {
-	*called_off = 0;
+	*owed = 0;
 }
 
 /* Whether the wait is over: no join under way, no answer still to come. */
-static inline int rtw_join_wait_over(int linking, int requested, u8 called_off)
+static inline int rtw_join_wait_over(int linking, u8 owed)
 {
-	return !linking && (!requested || called_off);
+	return !linking && !owed;
 }
 
 #endif /* __RTW_JOIN_ABORT_H__ */

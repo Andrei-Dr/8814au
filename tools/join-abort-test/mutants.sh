@@ -96,18 +96,14 @@ mutant "no end is reported" \
 	's/\t\*mark = RTW_JOIN_ABORT_DONE;\n\treturn 1;/\t*mark = RTW_JOIN_ABORT_DONE;\n\treturn 0;/'
 mutant "a reported end is not remembered" \
 	's/\t\*mark = RTW_JOIN_ABORT_DONE;\n\treturn 1;/\treturn 1;/'
-mutant "a call-off does not mark a join it takes back" \
-	's/\tif \(to_join\)\n\t\t\*called_off = 1;\n//'
-mutant "a call-off marks a join already issued" \
-	's/\tif \(to_join\)\n\t\t(\*called_off = 1;)/\t$1/'
-mutant "a request taken on keeps the mark" \
-	's/(rtw_join_taken_on\(u8 \*called_off\)\n\{\n)\t\*called_off = 0;\n/$1/'
-mutant "the wait waits for the answer of a request called off" \
-	's/return !linking && \(!requested \|\| called_off\);/return !linking && !requested;/'
-mutant "the wait does not wait for an answer" \
-	's/return !linking && \(!requested \|\| called_off\);/return !linking;/'
+mutant "an arm of the timer owes no answer" \
+	's/(rtw_join_answer_armed\(u8 \*owed\)\n\{\n)\t\*owed = 1;\n/$1/'
+mutant "the timer's run leaves the answer owed" \
+	's/(rtw_join_answer_given\(u8 \*owed\)\n\{\n)\t\*owed = 0;\n/$1/'
+mutant "the wait does not wait for the answer" \
+	's/return !linking && !owed;/return !linking;/'
 mutant "the wait does not wait for the join" \
-	's/return !linking && \(!requested \|\| called_off\);/return !requested || called_off;/'
+	's/return !linking && !owed;/return !owed;/'
 
 # The driver source.
 src_tree
@@ -146,30 +142,50 @@ smutant "an SAE success moves an aborted join" os_dep/linux/ioctl_cfg80211.c \
 	's/(static void rtw_cfg80211_sae_start_assoc\([\s\S]*?)\tif \(rtw_join_aborted\(padapter->mlmeextpriv\.join_abort\)\n\t\t\|\| /$1\tif (/'
 smutant "an SAE failure ends an aborted join" os_dep/linux/ioctl_cfg80211.c \
 	's/(static void rtw_cfg80211_sae_end_join\([\s\S]*?)\tif \(rtw_join_aborted\(padapter->mlmeextpriv\.join_abort\)\n\t\t\|\| /$1\tif (/'
-smutant "the call-off does not mark a join it takes back" core/rtw_mlme.c \
-	's/\trtw_join_called_off\(&pmlmepriv->join_called_off, pmlmepriv->to_join\);\n//'
-smutant "the call-off marks after it cleared to_join" core/rtw_mlme.c \
-	's/(\trtw_join_called_off\(&pmlmepriv->join_called_off, pmlmepriv->to_join\);\n)(\tpmlmepriv->to_join = _FALSE;\n)/$2$1/'
-smutant "the call-off marks outside the lock" core/rtw_mlme.c \
-	's/(\t_enter_critical_bh\(&pmlmepriv->lock, &irqL\);\n)(\t\/\*[^\n]*\n)?(\trtw_join_called_off\(&pmlmepriv->join_called_off, pmlmepriv->to_join\);\n)/$3$1/'
-smutant "the wait ignores the call-off mark" core/rtw_mlme.c \
-	's/\t\trequested, pmlmepriv->join_called_off\);/\t\trequested, 0);/'
-smutant "the wait does not wait for the request" core/rtw_mlme.c \
-	's/\trequested = rtw_cfg80211_is_connect_requested\(adapter\);\n//'
-smutant "the wait loops on the join and the request alone" core/rtw_mlme.c \
-	's/\t\t&& rtw_join_pending\(adapter\)\n/\t\t&& (check_fwstate(\&adapter->mlmepriv, _FW_UNDER_LINKING)\n\t\t\t|| rtw_cfg80211_is_connect_requested(adapter))\n/'
-smutant "the wait's last look ignores the call-off mark" core/rtw_mlme.c \
-	's/\t\tif \(rtw_join_pending\(adapter\)\) \{/\t\tif (rtw_cfg80211_is_connect_requested(adapter)) {/'
-smutant "rtw_set_802_11_bssid() keeps the mark" core/rtw_ioctl_set.c \
-	's/(u8 rtw_set_802_11_bssid\([\s\S]*?)\trtw_join_taken_on\(&pmlmepriv->join_called_off\);\n/$1/'
-smutant "rtw_set_802_11_ssid() keeps the mark" core/rtw_ioctl_set.c \
-	's/(u8 rtw_set_802_11_ssid\([\s\S]*?)\trtw_join_taken_on\(&pmlmepriv->join_called_off\);\n/$1/'
-smutant "rtw_set_802_11_connect() keeps the mark" core/rtw_ioctl_set.c \
-	's/(u8 rtw_set_802_11_connect\([\s\S]*?)\trtw_join_taken_on\(&pmlmepriv->join_called_off\);\n/$1/'
-smutant "rtw_set_802_11_connect() clears the mark after its join" core/rtw_ioctl_set.c \
-	's/(u8 rtw_set_802_11_connect\([\s\S]*?)(\trtw_join_taken_on\(&pmlmepriv->join_called_off\);\n\n)([\s\S]*?\t\tstatus = rtw_do_join\(padapter\);\n)/$1$3$2/'
-smutant "the mark is written outside the header" core/rtw_mlme.c \
-	's/(\tpmlmepriv->to_join = _FALSE;\n\tif \(end_roam\))/\tpmlmepriv->join_called_off = 1;\n$1/'
+smutant "an arm owes no answer" core/rtw_mlme.c \
+	's/(void rtw_join_timer_set\([\s\S]*?)\trtw_join_answer_armed\(&pmlmepriv->join_answer_owed\);\n/$1/'
+smutant "an arm is not counted" core/rtw_mlme.c \
+	's/\tpmlmepriv->assoc_timer_seq\+\+;\n//'
+smutant "an arm does not keep its delay" core/rtw_mlme.c \
+	's/\tpmlmepriv->assoc_timer_ms = ms;\n//'
+smutant "an arm from a context without the lock does not take it" core/rtw_mlme.c \
+	's/(void rtw_join_timer_set_locking\([\s\S]*?)\t_enter_critical_bh\(&pmlmepriv->lock, &irqL\);\n/$1/'
+smutant "the arms are counted without the lock" core/rtw_mlme.c \
+	's/(u32 rtw_join_timer_seq\([\s\S]*?)\t_enter_critical_bh\(&pmlmepriv->lock, &irqL\);\n/$1/'
+smutant "a cancel clears the answer of an arm made since" core/rtw_mlme.c \
+	's/\tif \(pmlmepriv->assoc_timer_seq == seq\)\n\t\trtw_join_answer_given\(&pmlmepriv->join_answer_owed\);\n\telse\n\t\t_set_timer\(&pmlmepriv->assoc_timer, pmlmepriv->assoc_timer_ms\);\n/\trtw_join_answer_given(\&pmlmepriv->join_answer_owed);\n/'
+smutant "a cancel loses an arm made since" core/rtw_mlme.c \
+	's/(\t\trtw_join_answer_given\(&pmlmepriv->join_answer_owed\);\n)\telse\n\t\t_set_timer\(&pmlmepriv->assoc_timer, pmlmepriv->assoc_timer_ms\);\n/$1/'
+smutant "a cancel waits for the timer's run under the lock that run takes" core/rtw_mlme.c \
+	's/(void rtw_join_timer_cancel\([\s\S]*?)\t_cancel_timer_ex\(&pmlmepriv->assoc_timer\);\n\n(\t_enter_critical_bh\(&pmlmepriv->lock, &irqL\);\n)/$1$2\t_cancel_timer_ex(\&pmlmepriv->assoc_timer);\n/'
+smutant "a cancel leaves a success's cancel going" core/rtw_mlme.c \
+	's/(void rtw_join_timer_cancel\([\s\S]*?)\tpmlmepriv->assoc_timer_canceling = _FALSE;\n/$1/'
+smutant "a stop leaves the answer owed" core/rtw_mlme.c \
+	's/(void rtw_join_timer_stop\([\s\S]*?)\trtw_join_answer_given\(&pmlmepriv->join_answer_owed\);\n/$1/'
+smutant "a join's command failure arms the timer itself" core/rtw_cmd.c \
+	's/\t\trtw_join_timer_set_locking\(padapter, 1\);\n/\t\t_set_timer(\&pmlmepriv->assoc_timer, 1);\n/'
+smutant "a stop of the adapter cancels the timer itself" os_dep/linux/os_intfs.c \
+	's/\trtw_join_timer_stop\(padapter\);\n/\t_cancel_timer_ex(\&padapter->mlmepriv.assoc_timer);\n/'
+smutant "the start of a join arms the timer itself" core/rtw_mlme_ext.c \
+	's/\t\trtw_join_timer_set_locking\(padapter,\n/\t\t_set_timer(\&padapter->mlmepriv.assoc_timer,\n/'
+smutant "the timer's run leaves the answer owed" core/rtw_mlme.c \
+	's/(void rtw_join_timeout_handler\([\s\S]*?)\trtw_join_answer_given\(&pmlmepriv->join_answer_owed\);\n/$1/'
+smutant "a stale run of the timer clears the answer" core/rtw_mlme.c \
+	's/(void rtw_join_timeout_handler\([\s\S]*?)(\tif \(pmlmepriv->assoc_timer_canceling\) \{\n)([\s\S]*?)(\t\/\*[^\n]*\n)?\trtw_join_answer_given\(&pmlmepriv->join_answer_owed\);\n/$1\trtw_join_answer_given(\&pmlmepriv->join_answer_owed);\n$2$3/'
+smutant "a successful join does not record the arms it cancels" core/rtw_mlme.c \
+	's/\t\t\tcancel_seq = pmlmepriv->assoc_timer_seq;\n//'
+smutant "a successful join cancels the arms made after it" core/rtw_mlme.c \
+	's/\t\trtw_join_timer_cancel\(adapter, cancel_seq\);/\t\trtw_join_timer_cancel(adapter, rtw_join_timer_seq(adapter));/'
+smutant "the wait ignores the owed answer" core/rtw_mlme.c \
+	's/\t\tpmlmepriv->join_answer_owed\);/\t\t0);/'
+smutant "the wait reads the owed answer without the lock" core/rtw_mlme.c \
+	's/(static bool rtw_join_pending\([\s\S]*?)\t_enter_critical_bh\(&pmlmepriv->lock, &irqL\);\n/$1/'
+smutant "the wait loops on the join alone" core/rtw_mlme.c \
+	's/\t\t&& rtw_join_pending\(adapter\)\n/\t\t&& check_fwstate(\&adapter->mlmepriv, _FW_UNDER_LINKING)\n/'
+smutant "the wait's last look ignores the owed answer" core/rtw_mlme.c \
+	's/\t\tif \(rtw_join_pending\(adapter\)\) \{/\t\tif (check_fwstate(\&adapter->mlmepriv, _FW_UNDER_LINKING)) {/'
+smutant "the owed answer is written outside the header" core/rtw_mlme.c \
+	's/(\tpmlmepriv->to_join = _FALSE;\n\tif \(end_roam\))/\tpmlmepriv->join_answer_owed = 0;\n$1/'
 
 echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"
