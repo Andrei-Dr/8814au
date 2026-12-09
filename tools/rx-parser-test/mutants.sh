@@ -1208,6 +1208,17 @@ mutant "none: a key taken away leaves its RX MIC key" rtw_security.c \
 	's/\t_rtw_memset\(&psta->dot11tkiprxmickey, 0, sizeof\(psta->dot11tkiprxmickey\)\);\n//'
 mutant "none: only 15 bytes of a key taken away are zeroed" rtw_security.c \
 	's/_rtw_memset\(&psta->dot118021x_UncstKey, 0, sizeof\(psta->dot118021x_UncstKey\)\);/_rtw_memset(\&psta->dot118021x_UncstKey, 0, 15);/'
+# the same key deleted through cfg80211 (cfg80211_rtw_del_key())
+mutant "delete key: a station's pairwise key deleted by user space stays in use" $C \
+	's/\tif \(pairwise && mac_addr && check_fwstate\(pmlmepriv, WIFI_STATION_STATE\) == _TRUE\n/\tif (0 \&\& pairwise \&\& mac_addr \&\& check_fwstate(pmlmepriv, WIFI_STATION_STATE) == _TRUE\n/'
+mutant "delete key: a key of another address takes the AP's pairwise key away" $C \
+	's/ == _TRUE\n\t    && _rtw_memcmp\(mac_addr, get_bssid\(pmlmepriv\), ETH_ALEN\) == _TRUE\) \{/ == _TRUE) {/'
+mutant "delete key: a group key's deletion takes the pairwise key away" $C \
+	's/\tif \(pairwise && mac_addr && check_fwstate/\tif (mac_addr \&\& check_fwstate/'
+mutant "delete key: the removal is asked as a group key's" $C \
+	's/\t\tparam->u\.crypt\.set_tx = 1;\n(\t\tparam->u\.crypt\.idx = key_index;\n\t\tret = )/$1/'
+mutant "delete key: user space is told 0 whatever the removal answers" $C \
+	's/\t\tret = rtw_cfg80211_set_encryption\(ndev, param\);\n(\t\trtw_mfree\(param, sizeof\(\*param\)\);\n)\t\treturn ret;/\t\trtw_cfg80211_set_encryption(ndev, param);\n$1\t\treturn 0;/'
 site_mutant "sites: the MIC keys of a WEXT station group key read for any key over 16 bytes" $L \
 	's/if \(strcmp\(param->u\.crypt\.alg, "TKIP"\) == 0\) \{\n(\t+_rtw_memcpy\(padapter->securitypriv\.dot118021XGrptxmickey)/if (param->u.crypt.key_len > 16) {\n$1/'
 site_mutant "sites: the MIC keys of a cfg80211 station group key read for every cipher" $C \

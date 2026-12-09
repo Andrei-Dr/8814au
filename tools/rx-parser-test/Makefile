@@ -112,6 +112,10 @@ mode-sites:
 # command would write the entry's key back), and set_stakey_hdl() clears for
 # it the pairwise entry of the address alone, not the AP's group key under
 # the same address.
+# cfg80211_rtw_del_key() takes a station's pairwise key away the same way
+# (a set-key of "none" for the AP the station is associated with) and answers
+# what that returned, instead of 0 with the key left in use; a key of another
+# address, or one that is not a pairwise key, is not that key.
 # rtw_rsne_set_pmkid() takes the place of the PMKID count from the element's
 # capabilities, and an element that ends before them has none: the function
 # leaves before it reads them. The tests have such elements, but without the
@@ -330,6 +334,16 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_debug.c $(CORE)/rtw_
 	     p && /^}/ { exit } \
 	     END { exit !(n == 1 && !bad) }' $(CORE)/rtw_mlme_ext.c || \
 		{ echo "wiring: set_stakey_hdl() does not clear the pairwise entry alone for a removal that says so, and every entry under the address for one that does not"; exit 1; }
+	@awk '/^static int cfg80211_rtw_del_key\(/ { p = 1 } \
+	     p && /^\tif \(pairwise && mac_addr && check_fwstate\(pmlmepriv, WIFI_STATION_STATE\) == _TRUE$$/ { c = 1; next } \
+	     p && c == 1 { c = /^\t    && _rtw_memcmp\(mac_addr, get_bssid\(pmlmepriv\), ETH_ALEN\) == _TRUE\) \{$$/ ? 2 : 0; next } \
+	     p && c == 2 && index($$0, "strscpy((char *)param->u.crypt.alg, \"none\", sizeof(param->u.crypt.alg));") { a = 1 } \
+	     p && c == 2 && /^\t\tparam->u\.crypt\.set_tx = 1;$$/ { t = 1 } \
+	     p && c == 2 && /^\t\tret = rtw_cfg80211_set_encryption\(ndev, param\);$$/ { if (a && t) s = 1 } \
+	     p && c == 2 && /^\t\treturn ret;$$/ { if (s) ok = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !ok }' $(OSDEP)/ioctl_cfg80211.c || \
+		{ echo "wiring: cfg80211_rtw_del_key() does not take a station's pairwise key away (a set-key of none for the AP it is associated with, and for no other address or key) and answer what that returned"; exit 1; }
 	@awk '/^uint rtw_rsne_set_pmkid\(/ { p = 1 } \
 	     p && /^\tif \(!info\.cap\)$$/ { c = 1; next } \
 	     p && c == 1 { if (/^\t\treturn ie_len;$$/) g = 1; c = 0 } \

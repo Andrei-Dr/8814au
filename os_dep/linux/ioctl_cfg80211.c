@@ -2425,6 +2425,11 @@ static int cfg80211_rtw_del_key(struct wiphy *wiphy, struct net_device *ndev,
 {
 	_adapter *padapter = (_adapter *)rtw_netdev_priv(ndev);
 	struct security_priv *psecuritypriv = &padapter->securitypriv;
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 37)) || defined(COMPAT_KERNEL_RELEASE)
+	struct mlme_priv *pmlmepriv = &padapter->mlmepriv;
+	struct ieee_param *param;
+	int ret;
+#endif
 
 	RTW_INFO(FUNC_NDEV_FMT" key_index=%d, addr=%pM\n", FUNC_NDEV_ARG(ndev), key_index, mac_addr);
 
@@ -2432,6 +2437,32 @@ static int cfg80211_rtw_del_key(struct wiphy *wiphy, struct net_device *ndev,
 		/* clear the flag of wep default key set. */
 		psecuritypriv->bWepDefaultKeyIdxSet = 0;
 	}
+
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 37)) || defined(COMPAT_KERNEL_RELEASE)
+	/*
+	 * A station's pairwise key, deleted while its association stands: it
+	 * is taken away as a set-key call of "none" takes it (the port shuts,
+	 * and nothing of the key stays in the entry, with RX or in the CAM).
+	 * Answering 0 with the key left in use told user space it was gone.
+	 * For the AP the station is associated with, and for no other address:
+	 * the removal looks the station up by the BSSID. Every other key is
+	 * left to the disconnect, as before.
+	 */
+	if (pairwise && mac_addr && check_fwstate(pmlmepriv, WIFI_STATION_STATE) == _TRUE
+	    && _rtw_memcmp(mac_addr, get_bssid(pmlmepriv), ETH_ALEN) == _TRUE) {
+		param = rtw_zmalloc(sizeof(*param));
+		if (param == NULL)
+			return -ENOMEM;
+		param->cmd = IEEE_CMD_SET_ENCRYPTION;
+		_rtw_memset(param->sta_addr, 0xff, ETH_ALEN);
+		strscpy((char *)param->u.crypt.alg, "none", sizeof(param->u.crypt.alg));
+		param->u.crypt.set_tx = 1;
+		param->u.crypt.idx = key_index;
+		ret = rtw_cfg80211_set_encryption(ndev, param);
+		rtw_mfree(param, sizeof(*param));
+		return ret;
+	}
+#endif
 
 	return 0;
 }
