@@ -181,6 +181,10 @@ class Caller(object):
                 if not ok:
                     raise Rtl8814auError('unsupported', why, hint='monitor.profile and ops.list show what holds')
             self._preconditions(op, method, bound, ctx)
+            if dry_run and 'file' in method.get('x-effects', []):
+                # a read for the radio that creates a file: the dry run names the file and runs nothing
+                return {'ok': True, 'op': op, 'api': self._api(ctx), 'result': None, 'warnings': ctx.warnings,
+                        'dry_run': True, 'would_send': [{'kind': 'file', 'path': bound['path']}]}
             res = self.reg.ops[op](ctx, **bound)
             if not isinstance(res, Result):
                 res = Result(res)

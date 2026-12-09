@@ -132,6 +132,14 @@ class Closure(unittest.TestCase):
             e = self.errs(cat={'openrpc': '1.3.2', 'methods': [m]})
             self.assertTrue(any('param %s is a call option' % name in x for x in e), (name, e))
 
+    def test_a_file_effect_needs_a_path_param(self):
+        m = method('a.b')
+        m['x-effects'] = ['file']
+        e = self.errs(cat={'openrpc': '1.3.2', 'methods': [m]})
+        self.assertTrue(any('x-effects file needs a path param' in x for x in e), e)
+        m['params'].append({'name': 'path', 'required': True, 'schema': {'type': 'string'}})
+        self.assertEqual(self.errs(cat={'openrpc': '1.3.2', 'methods': [m]}), [])
+
     def test_duplicate_method(self):
         e = self.errs(cat={'openrpc': '1.3.2', 'methods': [method('a.b'), method('a.b')]})
         self.assertTrue(any('twice' in x for x in e), e)

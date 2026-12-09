@@ -310,3 +310,17 @@ def test_eperm_after_the_privilege_gate_is_the_drivers_refusal():
     e = env['error']
     assert e['code'] == 'kernel' and e['errno_name'] == 'EPERM'
     assert 'CAP_NET_ADMIN' in e['hint'] and 'driver' in e['hint']
+
+
+def test_a_dry_run_of_an_op_that_writes_a_file_creates_none():
+    # monitor.capture is a read for the radio but creates its file: x-effects ["file"] makes a dry run of it
+    # answer the file it would write, without running it
+    assert M.methods['monitor.capture']['x-effects'] == ['file']
+    reg = registry()
+    ran = []
+    reg.ops['monitor.capture'] = lambda ctx, **kw: ran.append(kw) or {}
+    t = fake.FakeTransport(monitor_world())
+    env = ops.Caller(M, reg, t).call('monitor.capture', {'ifname': 'wlan0', 'path': '/tmp/x.pcapng',
+                                                         'max_frames': 1}, dry_run=True)
+    assert env['ok'] is True and env['dry_run'] is True and env['result'] is None and ran == []
+    assert env['would_send'] == [{'kind': 'file', 'path': '/tmp/x.pcapng'}]

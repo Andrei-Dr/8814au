@@ -111,6 +111,8 @@ def test_tool_schemas_carry_the_call_options():
     assert s['properties']['dry_run']['type'] == 'boolean'
     assert s['properties']['timeout_ms']['minimum'] == 1
     assert 'allow' not in s['required'] and 'dry_run' not in s['required']
+    capture = export.input_schema(M.methods['monitor.capture'], M.schemas)
+    assert 'dry_run' in capture['properties'] and 'allow' not in capture['properties']
     r = by['rtl8814au_iface_info']
     assert 'allow' not in r['properties'] and 'dry_run' not in r['properties'] and 'timeout_ms' in r['properties']
 

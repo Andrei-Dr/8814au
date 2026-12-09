@@ -80,6 +80,10 @@
                                    "up_ifaces": {"enum": ["monitors_only"]},
                                    "fixed_by": {"type": "string", "pattern": "^[a-z]+\\.[a-z_]+$"}}}
         },
+        "x-effects": {
+          "description": "what the op changes besides the radio and the kernel: file = it creates the file its path param names. A dry run of such an op answers what it would write and runs nothing",
+          "type": "array", "minItems": 1, "items": {"enum": ["file"]}
+        },
         "x-params-any-of": {
           "description": "groups of optional params: a call gives at least one param of each group, else invalid_argument with nothing sent",
           "type": "array", "minItems": 1,

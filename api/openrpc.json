@@ -266,6 +266,7 @@
       "x-idempotent": false,
       "x-preconditions": [{"iface_type": "monitor", "fixed_by": "iface.set_type"}],
       "x-params-any-of": [["duration_ms", "max_frames", "max_bytes"]],
+      "x-effects": ["file"],
       "x-requires": [{"iftype": "monitor"}],
       "x-since": "1.0",
       "x-conformance": "monitor_capture"

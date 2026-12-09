@@ -52,7 +52,8 @@ OPTION_TEXT = {
 
 
 def input_schema(m, components):
-    """The op's params, plus the call options that apply to it: timeout_ms always, dry_run for a write, allow
+    """The op's params, plus the call options that apply to it: timeout_ms always, dry_run for a write (or an op
+    with x-effects, such as a capture into a file), allow
     (its one safety class) for an op that needs it. Rule C3 keeps param names off those three."""
     props = {}
     for p in m['params']:
@@ -62,7 +63,7 @@ def input_schema(m, components):
         props[p['name']] = s
     if m['x-safety'] in GUARDED:
         props['allow'] = {'type': 'array', 'items': {'enum': [m['x-safety']]}, 'description': OPTION_TEXT['allow']}
-    if m['x-safety'] != 'read':
+    if m['x-safety'] != 'read' or m.get('x-effects'):
         props['dry_run'] = {'type': 'boolean', 'description': OPTION_TEXT['dry_run']}
     props['timeout_ms'] = {'type': 'integer', 'minimum': 1, 'description': OPTION_TEXT['timeout_ms']}
     return {'type': 'object', 'properties': props, 'required': [p['name'] for p in m['params'] if p['required']],

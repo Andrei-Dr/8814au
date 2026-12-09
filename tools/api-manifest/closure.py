@@ -155,6 +155,8 @@ def check(cat, mp, facts, names, pending, lock):
             errs.append('%s: x-preconditions need an ifname parameter (the interface whose state is checked)' % where)
         for pre in m.get('x-preconditions', []):
             _check_precondition(where, pre, cat, facts, names, mp, errs)
+        if 'file' in m.get('x-effects', []) and 'path' not in params:
+            errs.append('%s: x-effects file needs a path param (the file it creates)' % where)
         for group in m.get('x-params-any-of', []):
             _check_any_of(where, group, params, errs)
         for r in m.get('x-requires', []):
