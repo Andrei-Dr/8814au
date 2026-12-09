@@ -25,7 +25,9 @@ PINNED = {'get_interface_by_ifindex', 'get_interface_enodev', 'get_interface_sta
           # the regulatory ops (reg.get, reg.set): no GET_REG recording yet; the recorder is asked for one
           'get_reg', 'req_set_reg',
           # iface.set_txpower: a write; recorded only by its conformance case, which needs a module with rtw_api
-          'set_wiphy_txpower'}
+          'set_wiphy_txpower',
+          # params.set: a sysfs write; recorded only by its conformance case, which needs a module with rtw_api
+          'sysfs_param_write'}
 
 
 def owed():

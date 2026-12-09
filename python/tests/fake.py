@@ -506,6 +506,29 @@ class FakeTransport(Transport):
                     if flags_by_freq and f in flags_by_freq:
                         e['flags'] = flags_by_freq[f]
 
+    def write(self, path, text):
+        """A module parameter's store (owed: sysfs_param_write): ENOENT for a file that is not there (never
+        created), EACCES unless the process is root (the parameter files are 0644 root files), then the parameter's
+        own parse as param_set_int/_uint do it (kstrtoint/kstrtouint, base 0, one trailing newline allowed):
+        EINVAL for text that does not parse, ERANGE past the type."""
+        self.model('sysfs_param_write')
+        self.sent.append({'sysfs': path, 'value': text})
+        if path not in self.w['files']:
+            raise TransportError(errno.ENOENT, 'No such file or directory')
+        if not self.w.get('root', True):
+            raise TransportError(errno.EACCES, 'Permission denied')
+        kind = dict((p['name'], p['type']) for p in _M.params['params']).get(path.rsplit('/', 1)[-1])
+        if kind in ('int', 'uint'):
+            try:
+                v = int(text[:-1] if text.endswith('\n') else text, 0)
+            except ValueError:
+                raise TransportError(errno.EINVAL, 'Invalid argument')
+            lo, hi = (-2 ** 31, 2 ** 31 - 1) if kind == 'int' else (0, 2 ** 32 - 1)
+            if not lo <= v <= hi:
+                raise TransportError(errno.ERANGE, 'Numerical result out of range')
+            text = '%d' % v
+        self.w['files'][path] = text.rstrip('\n') + '\n'
+
     # rtnetlink
     def link(self, ifname):
         self.calls.append(('rtnetlink', 'RTM_GETLINK'))

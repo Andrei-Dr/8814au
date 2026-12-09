@@ -105,6 +105,11 @@
       "id": "set_wiphy_txpower",
       "models": "SET_WIPHY with a TX power setting answers an empty ACK (EINVAL past -10000..10000 mBm or without a level, EOPNOTSUPP without a base power, cfg80211_rtw_set_txpower), and the interface messages then carry the power in force as phy_get_tx_power_mbm and cfg80211_rtw_get_txpower work it out",
       "record": "iface.set_txpower fixed, limit and auto with GET_INTERFACE read back after each, and fixed with mbm 10001 (conformance with transmit allowed, on a module with rtw_api, auto restored after)"
+    },
+    {
+      "id": "sysfs_param_write",
+      "models": "a write to /sys/module/8814au/parameters/NAME: ENOENT for no such file, EACCES unless root, then param_set_int/_uint's parse (EINVAL, ERANGE) and the stored value read back",
+      "record": "params.set of a live parameter as root (a change and its restore) and as an unprivileged user, and a value that does not parse (conformance, on a module with rtw_api)"
     }
   ]
 }
