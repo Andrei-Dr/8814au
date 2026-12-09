@@ -41,11 +41,12 @@ CATALOG = {
         'not_found': {'meaning': 'the interface does not exist', 'hint': 'run iface.list', 'retryable': False},
         'busy': {'meaning': 'the kernel answered EBUSY', 'hint': 'delete the other monitor vif', 'retryable': True},
         'timeout': {'meaning': 'the op did not finish', 'hint': 'raise timeout_ms', 'retryable': True},
+        'wrong_state': {'meaning': 'a precondition does not hold', 'hint': 'run the op it names', 'retryable': False},
     },
     'methods': [
         method('iface.info', errors=[(1, 'not_found')]),
         method('iface.set_channel', safety='reversible', privilege='CAP_NET_ADMIN',
-               errors=[(1, 'not_found'), (6, 'busy')],
+               errors=[(1, 'not_found'), (6, 'busy'), (11, 'wrong_state')],
                params=[{'name': 'ifname', 'required': True, 'schema': {'$ref': '#/components/schemas/Ifname'}},
                        {'name': 'freq', 'required': True, 'schema': {'type': 'integer'}}],
                examples=[{'name': 'channel 36',
@@ -53,8 +54,9 @@ CATALOG = {
                           'result': {'name': 'channel', 'value': {'freq': 5180}}},
                          {'name': 'on a station interface',
                           'params': [{'name': 'ifname', 'value': 'wlan1'}, {'name': 'freq', 'value': 5180}],
-                          'x-error': {'code': 'not_found', 'hint': 'make it a monitor with iface.set_type'}}],
-               **{'x-requires': [{'iftype': 'monitor'}]}),
+                          'x-error': {'code': 'wrong_state', 'hint': 'make it a monitor with iface.set_type'}}],
+               **{'x-preconditions': [{'iface_type': 'monitor', 'fixed_by': 'iface.set_type'}]}),
+        method('iface.set_type', safety='disruptive', privilege='CAP_NET_ADMIN'),
         method('iface.del', safety='disruptive', privilege='CAP_NET_ADMIN',
                examples=[{'name': 'gone', 'params': [{'name': 'ifname', 'value': 'mon0'}],
                           'result': {'name': 'out', 'value': {}}}]),
@@ -79,13 +81,13 @@ class Render(unittest.TestCase):
 
     def test_op_table_has_one_row_per_method_in_catalog_order(self):
         rows = [l for l in docs.op_table(CATALOG).splitlines() if l.startswith('| `')]
-        self.assertEqual([r.split('`')[1] for r in rows], ['iface.info', 'iface.set_channel', 'iface.del'])
+        self.assertEqual([r.split('`')[1] for r in rows], ['iface.info', 'iface.set_channel', 'iface.set_type', 'iface.del'])
         self.assertIn('reversible', rows[1])
         self.assertIn('CAP_NET_ADMIN', rows[1])
 
     def test_error_table_lists_every_code_even_those_no_method_names(self):
         rows = [l for l in docs.error_table(CATALOG).splitlines() if l.startswith('| `')]
-        self.assertEqual([r.split('`')[1] for r in rows], ['not_found', 'busy', 'timeout'])
+        self.assertEqual([r.split('`')[1] for r in rows], ['not_found', 'busy', 'timeout', 'wrong_state'])
         self.assertIn('raise timeout_ms', rows[2])
         self.assertTrue(rows[1].rstrip().endswith('| yes |'))
         self.assertTrue(rows[0].rstrip().endswith('| no |'))
@@ -123,7 +125,7 @@ class Examples(unittest.TestCase):
 
     def test_refusal_example_renders_its_code_and_hint(self):
         text = docs.api_md(CATALOG)
-        self.assertIn('"code": "not_found"', text)
+        self.assertIn('"code": "wrong_state"', text)
         self.assertIn('make it a monitor with iface.set_type', text)
 
     def test_cli_line_of_a_disruptive_op_carries_allow(self):
@@ -187,6 +189,26 @@ class FailClosed(unittest.TestCase):
     def test_example_error_code_the_method_does_not_declare(self):
         self.bad(lambda c: c['methods'][1]['examples'][1]['x-error'].__setitem__('code', 'timeout'),
                  'does not declare timeout')
+
+    def test_precondition_refusal_the_method_does_not_declare(self):
+        def m(c):
+            c['methods'][1]['errors'] = [e for e in c['methods'][1]['errors'] if e['message'] != 'wrong_state']
+        self.bad(m, 'wrong_state')
+
+    def test_precondition_refusal_with_another_code(self):
+        def m(c):
+            c['methods'][1]['examples'][1]['x-error']['code'] = 'not_found'
+        self.bad(m, 'wrong_state')
+
+    def test_precondition_without_fixed_by(self):
+        self.bad(lambda c: c['methods'][1]['x-preconditions'][0].pop('fixed_by'), 'fixed_by')
+
+    def test_fixed_by_names_no_op(self):
+        self.bad(lambda c: c['methods'][1]['x-preconditions'][0].__setitem__('fixed_by', 'iface.set_tpye'),
+                 'iface.set_tpye')
+
+    def test_precondition_shown_in_api_md(self):
+        self.assertIn('| Precondition | `{"fixed_by": "iface.set_type", "iface_type": "monitor"}` |', docs.api_md(CATALOG))
 
     def test_monitor_only_op_without_a_refusal_example(self):
         self.bad(lambda c: c['methods'][1]['examples'].pop(1), 'iface.set_type')

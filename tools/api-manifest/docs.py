@@ -45,11 +45,9 @@ EXAMPLE_KEYS = frozenset(('name', 'summary', 'description', 'params', 'result', 
 # The ops whose examples AGENTS.md shows as its worked examples, in this order.
 WORKED = ('driver.identity', 'ops.list', 'iface.info', 'counters.read', 'monitor.profile', 'iface.set_type',
           'iface.set_channel', 'iface.set_monitor_flags', 'monitor.sample', 'iface.del')
-# Decision 30: an op that needs a monitor interface refuses any other with nothing sent, and its hint names the
-# op that fixes the precondition. Each such op documents that refusal as an example. (The catalog's
-# {"iftype": "monitor"} requirement says the adapter supports monitor interfaces, not that this one is one.)
-MONITOR_ONLY = ('iface.set_channel', 'iface.set_monitor_flags', 'monitor.sample')
-FIXER = 'iface.set_type'
+# Decisions 30 and 31: an op whose x-preconditions do not hold refuses with wrong_state, nothing sent, and its hint
+# names the op that fixes it (the precondition's fixed_by). Each such op documents that refusal as an example.
+REFUSAL = 'wrong_state'
 REF = '#/components/schemas/'
 CLI = 'python -m rtl8814au'
 NOTE = '<!-- Generated from %s by tools/api-manifest/docs.py --write; rule C6 of make check compares it. -->' % CATALOG
@@ -142,10 +140,17 @@ def validate(cat):
                     bad.append('x-error: no hint')
             if bad:
                 raise DocsError('%s: %s' % (where, '; '.join(bad)))
-        if m['name'] in MONITOR_ONLY and not any(
-                FIXER in ex.get('x-error', {}).get('hint', '') for ex in m.get('examples', [])):
-            raise DocsError('%s: needs a monitor interface, so it needs an example of its refusal on another '
-                            'whose hint names %s (decision 30)' % (m['name'], FIXER))
+        names = set(x.get('name') for x in cat.get('methods', []))
+        for pre in m.get('x-preconditions', []):
+            fixer = pre.get('fixed_by')
+            if fixer not in names:
+                raise DocsError('%s: precondition %s: fixed_by must name an op of the catalog' % (m['name'], compact(pre)))
+            if REFUSAL not in declared:
+                raise DocsError('%s: has x-preconditions but does not declare the error %s' % (m['name'], REFUSAL))
+            if not any(ex.get('x-error', {}).get('code') == REFUSAL and fixer in ex['x-error'].get('hint', '')
+                       for ex in m.get('examples', [])):
+                raise DocsError('%s: precondition %s needs an example of its refusal (%s, nothing sent) whose hint '
+                                'names %s (decision 30)' % (m['name'], compact(pre), REFUSAL, fixer))
 
 
 def schema_text(s):
@@ -198,6 +203,8 @@ def method_md(m):
         out.append('| Transport | %s%s |' % (t.get('kind'), (' `%s`' % cell(compact(rest))) if rest else ''))
     for r in m['x-requires']:
         out.append('| Requires | `%s` |' % cell(compact(r)))
+    for r in m.get('x-preconditions', []):
+        out.append('| Precondition | `%s` |' % cell(compact(r)))
     for e in m.get('x-effects', []):
         out.append('| Effects | `%s` |' % e)
     out.append('| Errors | %s |' % (', '.join('`%s`' % e['message'] for e in m['errors']) or 'none declared'))

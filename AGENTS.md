@@ -31,6 +31,11 @@ works by. The full reference of every op is [docs/API.md](docs/API.md), generate
    surfaces that the default build does not even compile.
 7. **Ask for the privilege the op names.** Reads need none; `monitor.sample` needs `CAP_NET_RAW`; writes need
    `CAP_NET_ADMIN`. `driver.doctor` says what this process has. See [docs/sdk/privileges.md](docs/sdk/privileges.md).
+8. **No op works on the side.** An op does what its name says and never changes another state to make itself
+   possible. When the interface is not in the state an op needs (its `x-preconditions`, for example a monitor
+   interface for `iface.set_channel`, `iface.set_monitor_flags` and `monitor.sample`), the op is refused with
+   `wrong_state`, nothing is sent, and the hint names the op that fixes it (`iface.set_type`). Run that op
+   yourself, then repeat the call. `unsupported` is different: the loaded module cannot do it at all.
 
 ## Discovery
 
@@ -493,8 +498,8 @@ Refused, nothing sent; the error envelope (abridged):
 ```json
 {
   "error": {
-    "code": "unsupported",
-    "hint": "wlan1 is a station interface and this op needs a monitor interface; nothing was sent. Make it one with iface.set_type (iftype monitor; take the link down first with link.set_state, which needs --allow disruptive)."
+    "code": "wrong_state",
+    "hint": "make it a monitor interface first with iface.set_type {\"ifname\": \"wlan1\", \"iftype\": \"monitor\"}, which is disruptive: allow=['disruptive'] (--allow disruptive)"
   },
   "ok": false,
   "op": "iface.set_channel"
@@ -552,8 +557,8 @@ Refused, nothing sent; the error envelope (abridged):
 ```json
 {
   "error": {
-    "code": "unsupported",
-    "hint": "wlan1 is a station interface and this op needs a monitor interface; nothing was sent. Make it one with iface.set_type (iftype monitor; take the link down first with link.set_state, which needs --allow disruptive)."
+    "code": "wrong_state",
+    "hint": "make it a monitor interface first with iface.set_type {\"ifname\": \"wlan1\", \"iftype\": \"monitor\"}, which is disruptive: allow=['disruptive'] (--allow disruptive)"
   },
   "ok": false,
   "op": "iface.set_monitor_flags"
@@ -651,8 +656,8 @@ Refused, nothing sent; the error envelope (abridged):
 ```json
 {
   "error": {
-    "code": "unsupported",
-    "hint": "wlan1 is a station interface and this op needs a monitor interface; nothing was sent. Make it one with iface.set_type (iftype monitor; take the link down first with link.set_state, which needs --allow disruptive)."
+    "code": "wrong_state",
+    "hint": "make it a monitor interface first with iface.set_type {\"ifname\": \"wlan1\", \"iftype\": \"monitor\"}, which is disruptive: allow=['disruptive'] (--allow disruptive)"
   },
   "ok": false,
   "op": "monitor.sample"

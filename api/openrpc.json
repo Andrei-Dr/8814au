@@ -101,7 +101,7 @@
       "x-since": "1.0",
       "x-conformance": "manifest_get",
       "examples": [
-        {"name": "the versions", "params": [], "result": {"name": "manifest", "value": {"api": "1.0", "rtw_api": "1.0+6145f1643d3b", "sdk": "1.0.0"}}}
+        {"name": "the versions", "params": [], "result": {"name": "manifest", "value": {"rtw_api": "1.0+6145f1643d3b", "major": 1, "minor": 0, "catalog": "1.0", "package": "1.0.0"}}}
       ]
     },
     {
@@ -263,7 +263,7 @@
       "x-conformance": "monitor_sample",
       "examples": [
         {"name": "one frame with a bad FCS on a monitor interface", "params": [{"name": "ifname", "value": "wlan1"}, {"name": "max_frames", "value": 1}, {"name": "wait_ms", "value": 1000}], "result": {"name": "sample", "value": {"frames": [{"ts_ns": 1765238400123456789, "ts_source": "kernel-rx", "len": 1586, "cap_len": 36, "rtap": {"it_len": 36, "flags": 80, "fcs_included": true, "fcs_ok": false, "wep": false, "frag": false, "freq": 5180, "band": "5ghz", "modulation": "dyn", "rate_kbps": null, "mcs": null, "vht": {"mcs": 9, "nss": 2, "bw": 80, "sgi": false}, "signal_dbm": -48, "antenna": null, "chains": [{"antenna": 0, "signal_dbm": -50}, {"antenna": 1, "signal_dbm": -52}], "ampdu_ref": 7, "rx_flags": 0}}], "capture": {"ended": "max_frames", "duration_ms": 38, "frames_returned": 1, "frames_unread": 0, "kernel_stored": 1, "kernel_dropped": 0, "ring_freezes": 0, "cut": 1, "malformed": 0, "accounting": "exact", "filter": null, "snaplen": "radiotap", "ring": {"block_bytes": 65536, "blocks": 4, "retire_ms": 25}, "engine": {"c_extension": "absent", "c_extension_version": null, "parser": "python", "harvest": "python", "writer": "python"}}}}},
-        {"name": "on a station interface: refused, nothing sent", "params": [{"name": "ifname", "value": "wlan1"}], "x-error": {"code": "unsupported", "hint": "wlan1 is a station interface and this op needs a monitor interface; nothing was sent. Make it one with iface.set_type (iftype monitor; take the link down first with link.set_state, which needs --allow disruptive)."}}
+        {"name": "on a station interface: refused, nothing sent", "params": [{"name": "ifname", "value": "wlan1"}], "x-error": {"code": "wrong_state", "hint": "make it a monitor interface first with iface.set_type {\"ifname\": \"wlan1\", \"iftype\": \"monitor\"}, which is disruptive: allow=['disruptive'] (--allow disruptive)"}}
       ]
     },
     {
@@ -364,7 +364,7 @@
       "x-conformance": "iface_set_monitor_flags",
       "examples": [
         {"name": "ask for frames with a bad FCS", "params": [{"name": "ifname", "value": "wlan1"}, {"name": "flags", "value": ["fcsfail"]}], "result": {"name": "monitor", "value": {"ifname": "wlan1", "flags": ["fcsfail"], "active": {"fcsfail_if": true, "fcsfail_vif": false}}}},
-        {"name": "on a station interface: refused, nothing sent", "params": [{"name": "ifname", "value": "wlan1"}, {"name": "flags", "value": ["fcsfail"]}], "x-error": {"code": "unsupported", "hint": "wlan1 is a station interface and this op needs a monitor interface; nothing was sent. Make it one with iface.set_type (iftype monitor; take the link down first with link.set_state, which needs --allow disruptive)."}}
+        {"name": "on a station interface: refused, nothing sent", "params": [{"name": "ifname", "value": "wlan1"}, {"name": "flags", "value": ["fcsfail"]}], "x-error": {"code": "wrong_state", "hint": "make it a monitor interface first with iface.set_type {\"ifname\": \"wlan1\", \"iftype\": \"monitor\"}, which is disruptive: allow=['disruptive'] (--allow disruptive)"}}
       ]
     },
     {
@@ -391,7 +391,7 @@
       "x-conformance": "iface_set_channel",
       "examples": [
         {"name": "channel 36 at 80 MHz", "params": [{"name": "ifname", "value": "wlan1"}, {"name": "freq", "value": 5180}, {"name": "width", "value": 80}], "result": {"name": "channel", "value": {"ifname": "wlan1", "freq": 5180, "width": 80, "center_freq1": 5210}}},
-        {"name": "on a station interface: refused, nothing sent", "params": [{"name": "ifname", "value": "wlan1"}, {"name": "freq", "value": 5180}, {"name": "width", "value": 80}], "x-error": {"code": "unsupported", "hint": "wlan1 is a station interface and this op needs a monitor interface; nothing was sent. Make it one with iface.set_type (iftype monitor; take the link down first with link.set_state, which needs --allow disruptive)."}},
+        {"name": "on a station interface: refused, nothing sent", "params": [{"name": "ifname", "value": "wlan1"}, {"name": "freq", "value": 5180}, {"name": "width", "value": 80}], "x-error": {"code": "wrong_state", "hint": "make it a monitor interface first with iface.set_type {\"ifname\": \"wlan1\", \"iftype\": \"monitor\"}, which is disruptive: allow=['disruptive'] (--allow disruptive)"}},
         {"name": "a monitor interface whose link is down: refused, nothing sent", "params": [{"name": "ifname", "value": "wlan1"}, {"name": "freq", "value": 5180}, {"name": "width", "value": 80}], "x-error": {"code": "wrong_state", "hint": "bring wlan1 up first with link.set_state {\"ifname\": \"wlan1\", \"up\": true}, which is disruptive: allow=['disruptive'] (--allow disruptive)"}}
       ]
     },

@@ -264,9 +264,11 @@ Its `result`:
 
 ```json
 {
-  "api": "1.0",
-  "rtw_api": "1.0+6145f1643d3b",
-  "sdk": "1.0.0"
+  "catalog": "1.0",
+  "major": 1,
+  "minor": 0,
+  "package": "1.0.0",
+  "rtw_api": "1.0+6145f1643d3b"
 }
 ```
 
@@ -878,6 +880,7 @@ Read a bounded number of frames from a monitor interface and return each one's r
 | Transport | nl80211 `{"attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"], "cmd": "NL80211_CMD_GET_WIPHY"}` |
 | Transport | sysfs `{"paths": ["/sys/class/ieee80211/*/device/driver/module"]}` |
 | Requires | `{"iftype": "monitor"}` |
+| Precondition | `{"fixed_by": "iface.set_type", "iface_type": "monitor"}` |
 | Errors | `not_found`, `not_our_driver`, `permission`, `unsupported`, `invalid_argument`, `no_device`, `timeout`, `kernel`, `wrong_state` |
 
 Parameters:
@@ -982,8 +985,8 @@ Refused, nothing sent; the error envelope (abridged):
 ```json
 {
   "error": {
-    "code": "unsupported",
-    "hint": "wlan1 is a station interface and this op needs a monitor interface; nothing was sent. Make it one with iface.set_type (iftype monitor; take the link down first with link.set_state, which needs --allow disruptive)."
+    "code": "wrong_state",
+    "hint": "make it a monitor interface first with iface.set_type {\"ifname\": \"wlan1\", \"iftype\": \"monitor\"}, which is disruptive: allow=['disruptive'] (--allow disruptive)"
   },
   "ok": false,
   "op": "monitor.sample"
@@ -1006,6 +1009,7 @@ Capture frames from a monitor interface into a new pcap or pcapng file until a b
 | Transport | nl80211 `{"attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"], "cmd": "NL80211_CMD_GET_WIPHY"}` |
 | Transport | sysfs `{"paths": ["/sys/class/ieee80211/*/device/driver/module"]}` |
 | Requires | `{"iftype": "monitor"}` |
+| Precondition | `{"fixed_by": "iface.set_type", "iface_type": "monitor"}` |
 | Effects | `file` |
 | Errors | `not_found`, `not_our_driver`, `permission`, `unsupported`, `invalid_argument`, `no_device`, `timeout`, `kernel`, `wrong_state` |
 
@@ -1196,6 +1200,7 @@ Set the monitor flags of a monitor interface, as iw dev IF set monitor FLAGS: th
 | Requires | `{"iftype": "monitor"}` |
 | Requires | `{"monitor_flag": "$param:flags"}` |
 | Requires | `{"monitor_flag": "FCSFAIL", "when": {"iface_role": "vif"}}` |
+| Precondition | `{"fixed_by": "iface.set_type", "iface_type": "monitor"}` |
 | Errors | `not_found`, `not_our_driver`, `permission`, `unsupported`, `invalid_argument`, `no_device`, `timeout`, `drift`, `kernel`, `wrong_state` |
 
 Parameters:
@@ -1241,8 +1246,8 @@ Refused, nothing sent; the error envelope (abridged):
 ```json
 {
   "error": {
-    "code": "unsupported",
-    "hint": "wlan1 is a station interface and this op needs a monitor interface; nothing was sent. Make it one with iface.set_type (iftype monitor; take the link down first with link.set_state, which needs --allow disruptive)."
+    "code": "wrong_state",
+    "hint": "make it a monitor interface first with iface.set_type {\"ifname\": \"wlan1\", \"iftype\": \"monitor\"}, which is disruptive: allow=['disruptive'] (--allow disruptive)"
   },
   "ok": false,
   "op": "iface.set_monitor_flags"
@@ -1267,6 +1272,8 @@ Tune a monitor interface: frequency in MHz, width in MHz and, where the frequenc
 | Transport | rtnetlink |
 | Requires | `{"cmd": "NL80211_CMD_SET_CHANNEL"}` |
 | Requires | `{"iftype": "monitor"}` |
+| Precondition | `{"fixed_by": "iface.set_type", "iface_type": "monitor"}` |
+| Precondition | `{"fixed_by": "link.set_state", "up_ifaces": "monitors_only"}` |
 | Errors | `not_found`, `not_our_driver`, `permission`, `unsupported`, `invalid_argument`, `busy`, `no_device`, `timeout`, `drift`, `kernel`, `wrong_state` |
 
 Parameters:
@@ -1310,8 +1317,8 @@ Refused, nothing sent; the error envelope (abridged):
 ```json
 {
   "error": {
-    "code": "unsupported",
-    "hint": "wlan1 is a station interface and this op needs a monitor interface; nothing was sent. Make it one with iface.set_type (iftype monitor; take the link down first with link.set_state, which needs --allow disruptive)."
+    "code": "wrong_state",
+    "hint": "make it a monitor interface first with iface.set_type {\"ifname\": \"wlan1\", \"iftype\": \"monitor\"}, which is disruptive: allow=['disruptive'] (--allow disruptive)"
   },
   "ok": false,
   "op": "iface.set_channel"
