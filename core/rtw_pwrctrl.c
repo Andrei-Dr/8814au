@@ -202,6 +202,23 @@ int ips_leave(_adapter *padapter)
 	int rtw_hw_resume(_adapter *padapter);
 #endif
 
+/*
+ * Is a monitor interface of @iface up: @iface itself in monitor mode, or its
+ * monitor vif (which receives while @iface is in monitor mode and transmits
+ * in any mode)? It takes or sends frames only while the radio is on, so
+ * power saving must not take the radio from it.
+ */
+static bool rtw_pwr_mon_up(_adapter *iface)
+{
+	if (MLME_IS_MONITOR(iface))
+		return _TRUE;
+#ifdef CONFIG_IOCTL_CFG80211
+	if (rtw_cfg80211_mon_vif_running(iface))
+		return _TRUE;
+#endif
+	return _FALSE;
+}
+
 bool rtw_pwr_unassociated_idle(_adapter *adapter)
 {
 	u8 i;
@@ -236,6 +253,7 @@ bool rtw_pwr_unassociated_idle(_adapter *adapter)
 				|| check_fwstate(pmlmepriv, WIFI_UNDER_LINKING | WIFI_UNDER_WPS)
 				|| MLME_IS_AP(iface)
 				|| MLME_IS_MESH(iface)
+				|| rtw_pwr_mon_up(iface)
 				|| check_fwstate(pmlmepriv, WIFI_ADHOC_MASTER_STATE | WIFI_ADHOC_STATE)
 				#if defined(CONFIG_P2P) && defined(CONFIG_IOCTL_CFG80211)
 				|| rtw_cfg80211_get_is_roch(iface) == _TRUE
@@ -716,7 +734,7 @@ u8 PS_RDY_CHECK(_adapter *padapter)
 		|| check_fwstate(pmlmepriv, WIFI_UNDER_LINKING | WIFI_UNDER_WPS)
 		|| MLME_IS_AP(padapter)
 		|| MLME_IS_MESH(padapter)
-		|| MLME_IS_MONITOR(padapter)
+		|| rtw_pwr_mon_up(padapter)
 		|| check_fwstate(pmlmepriv, WIFI_ADHOC_MASTER_STATE | WIFI_ADHOC_STATE)
 		#if defined(CONFIG_P2P) && defined(CONFIG_IOCTL_CFG80211)
 		|| rtw_cfg80211_get_is_roch(padapter) == _TRUE
