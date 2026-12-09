@@ -11,7 +11,8 @@ from rtl8814au.conformance.scrub import Scrubber, build
 from rtl8814au.manifest import load
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-FIXTURES = sorted(glob.glob(os.path.join(HERE, '..', 'fixtures', 'nl80211', '*.json')))
+# recursive: per world-state recordings live in fixtures/nl80211/<state>/
+FIXTURES = sorted(glob.glob(os.path.join(HERE, '..', 'fixtures', 'nl80211', '**', '*.json'), recursive=True))
 FMT = {'u8': '=B', 'u16': '=H', 'u32': '=I', 'u64': '=Q', 's32': '=i'}
 
 
