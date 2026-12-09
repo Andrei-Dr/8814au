@@ -182,7 +182,7 @@
         {"name": "names", "required": false, "schema": {"type": "array", "items": {"type": "string"}}}
       ],
       "result": {"name": "params", "schema": {"$ref": "#/components/schemas/Params"}},
-      "errors": [{"code": 1, "message": "not_found"}, {"code": 5, "message": "invalid_argument"}, {"code": 8, "message": "timeout"}, {"code": 10, "message": "kernel"}],
+      "errors": [{"code": 1, "message": "not_found"}, {"code": 5, "message": "invalid_argument"}, {"code": 8, "message": "timeout"}, {"code": 10, "message": "kernel"}, {"code": 12, "message": "unavailable"}],
       "x-transport": [{"kind": "sysfs", "paths": ["/sys/module/MODULE/parameters/*", "/sys/module/MODULE/parameters"]}],
       "x-privilege": "none",
       "x-safety": "read",

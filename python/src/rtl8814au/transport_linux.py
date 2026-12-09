@@ -88,6 +88,10 @@ class LinuxTransport(Transport):
             self._nl = None
 
     def _path(self, path):
+        # /sys and /proc are the Linux kernel's: off Linux they are absent, which is no answer about the driver (an
+        # "unloaded module"); the host cannot answer. A root other than / is a tree of plain files, read anywhere.
+        if self.root == '/' and not LINUX and path.lstrip('/').split('/', 1)[0] in ('sys', 'proc'):
+            raise _not_linux('reading %s' % path)
         return os.path.join(self.root, path.lstrip('/'))
 
     def read(self, path):

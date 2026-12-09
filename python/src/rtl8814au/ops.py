@@ -184,7 +184,9 @@ class Caller(object):
             if need == 'root' and self.t.euid() != 0:
                 raise Rtl8814auError('permission', '%s needs root (effective uid 0); nothing was sent' % op,
                                      hint='run it as root')
-            match = ctx.live.match()
+            # an op on the SDK alone (manifest.get) reads nothing of the kernel: it answers on any host
+            local = all(t.get('kind') == 'local' for t in method.get('x-transport', []))
+            match = None if local else ctx.live.match()
             if match == 'other_major' and writes:
                 msg = ('the module was built from API %s, another MAJOR than this SDK\'s %s'
                        % (ctx.live.module()['rtw_api'], self.m.rtw_api))
@@ -195,9 +197,10 @@ class Caller(object):
             if match == 'absent':
                 ctx.warnings.append('the module reports no rtw_api: it is not a build of this tree, so counters '
                                     'and parameters come unlabeled and ops whose needs it cannot prove are refused')
-            wiphy, ifname = _target(ctx.live, bound)
+            wiphy, ifname = (None, None) if local else _target(ctx.live, bound)
             # a module that is not loaded has nothing to judge: the op itself answers not_found
-            if wiphy is not None or (on_module(method) and method.get('x-requires') and match != 'not_loaded'):
+            if wiphy is not None or (on_module(method) and method.get('x-requires')
+                                     and match not in (None, 'not_loaded')):
                 ok, why = ctx.live.evaluate(method, bound, wiphy, ifname)
                 if not ok:
                     raise Rtl8814auError('unsupported', why, hint='monitor.profile and ops.list show what holds')
