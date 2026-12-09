@@ -34,7 +34,13 @@ struct want {
 	unsigned int need;	/* bytes the RX path reads when OK */
 };
 
-static void want_hdr(unsigned int fc0, unsigned int fc1, unsigned int len, struct want *w)
+/*
+ * a2_group: the group bit of address 2, when the frame holds it. No station
+ * sends a management or data frame from a group address, so such a frame is
+ * refused once it is whole; a control frame's bit there is bandwidth
+ * signaling, not a group address.
+ */
+static void want_hdr(unsigned int fc0, unsigned int fc1, unsigned int len, int a2_group, struct want *w)
 {
 	unsigned int type = (fc0 >> 2) & 3, st = fc0 >> 4;
 
@@ -61,7 +67,8 @@ static void want_hdr(unsigned int fc0, unsigned int fc1, unsigned int len, struc
 	case 0:	/* management */
 		w->hdrlen = (fc1 & 0x80) ? 28 : 24;	/* +HTC: HT Control behind the header */
 		w->need = w->hdrlen + want_mgmt_fixed(st);
-		w->res = len < 24 ? RTW_RX_HDR_SHORT : len < w->need ? RTW_RX_HDR_MGMT_SHORT : RTW_RX_HDR_OK;
+		w->res = len < 24 ? RTW_RX_HDR_SHORT : len < w->need ? RTW_RX_HDR_MGMT_SHORT
+			 : a2_group ? RTW_RX_HDR_GROUP_TA : RTW_RX_HDR_OK;
 		break;
 	case 2:	/* data */
 		w->hdrlen = 24;
@@ -73,7 +80,8 @@ static void want_hdr(unsigned int fc0, unsigned int fc1, unsigned int len, struc
 				w->hdrlen += 4;
 		}
 		w->need = w->hdrlen + ((fc1 & 0x40) ? 8 : 0);
-		w->res = len < 24 ? RTW_RX_HDR_SHORT : len < w->need ? RTW_RX_HDR_DATA_SHORT : RTW_RX_HDR_OK;
+		w->res = len < 24 ? RTW_RX_HDR_SHORT : len < w->need ? RTW_RX_HDR_DATA_SHORT
+			 : a2_group ? RTW_RX_HDR_GROUP_TA : RTW_RX_HDR_OK;
 		break;
 	default:
 		w->res = RTW_RX_HDR_TYPE;
@@ -99,7 +107,7 @@ static void one(unsigned int fc0, unsigned int fc1, unsigned int len, struct t_r
 	memset(&h, 0xa5, sizeof(h));
 	/* the driver never calls it on fewer than 2 bytes; the buffer still holds what len says */
 	res = len >= 2 ? rtw_rx_hdr_parse(f, len, &h) : RTW_RX_HDR_SHORT;
-	want_hdr(fc0, fc1, len, &w);
+	want_hdr(fc0, fc1, len, len >= 16 && (raw[10] & 1), &w);
 	CHECK(res == w.res, "fc %02x %02x len %u: result %d, want %d", fc0, fc1, len, res, w.res);
 	if (res == RTW_RX_HDR_OK) {
 		CHECK(h.hdrlen == w.hdrlen, "fc %02x %02x len %u: hdrlen %u, want %u", fc0, fc1, len, h.hdrlen, w.hdrlen);
@@ -279,9 +287,67 @@ static void test_mgmt_htc(void)
 	}
 }
 
+/*
+ * Frames that name a group address as their transmitter (review C3-4). The
+ * station table keeps the broadcast entry under such an address, so a lookup
+ * by one handed that entry to a handler as the sender: an authentication
+ * frame from 01:00:00:00:00:00 with sequence 2 made an AP free its broadcast
+ * entry, and an unprotected channel switch from a group address moved a
+ * station with management frame protection off its channel. Both are refused
+ * whole, as is any data frame from a group address; the same frames from an
+ * individual address, and a control frame with the bandwidth signaling bit in
+ * its transmitter address, are taken.
+ */
+static void test_group_ta(void)
+{
+	/* authentication: A1 the AP, A2 a group address, A3 the AP; open system, sequence 2, status 0 */
+	static const u8 auth[] = {
+		0xb0, 0x00, 0x00, 0x00, 2, 0, 0, 0, 0, 0xa1, 0x01, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0xa1, 0x00, 0x00,
+		0x00, 0x00, 0x02, 0x00, 0x00, 0x00,
+	};
+	/* spectrum management, channel switch: mode 1, channel 149, count 1, as its element */
+	static const u8 csa[] = {
+		0xd0, 0x00, 0x00, 0x00, 2, 0, 0, 0, 0, 0xb1, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 2, 0, 0, 0, 0, 0xa1, 0x10, 0x00,
+		0x00, 0x04, 0x25, 0x03, 0x01, 0x95, 0x01,
+	};
+	/* data to the AP (To DS) from a group address, an LLC header behind it */
+	static const u8 data[] = {
+		0x08, 0x01, 0x00, 0x00, 2, 0, 0, 0, 0, 0xa1, 0x33, 0x33, 0, 0, 0, 1, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x20, 0x00,
+		0xaa, 0xaa, 0x03, 0, 0, 0, 0x08, 0x00,
+	};
+	/* RTS with the bandwidth signaling bit in its transmitter address */
+	static const u8 rts[] = { 0xb4, 0x00, 0x00, 0x00, 2, 0, 0, 0, 0, 0xa1, 0x03, 0, 0, 0, 0, 0xc1 };
+	static const struct { const u8 *f; unsigned int len; const char *what; } v[] = {
+		{ auth, sizeof(auth), "authentication" }, { csa, sizeof(csa), "channel switch" },
+		{ data, sizeof(data), "data" },
+	};
+	struct rtw_rx_hdr h;
+	unsigned int i;
+	u8 raw[64];
+	u8 *f;
+
+	for (i = 0; i < sizeof(v) / sizeof(v[0]); i++) {
+		f = t_exact(v[i].f, v[i].len);
+		CHECK(rtw_rx_hdr_parse(f, v[i].len, &h) == RTW_RX_HDR_GROUP_TA, "%s frame from a group address taken", v[i].what);
+		t_exact_free(f, v[i].len);
+
+		/* the same frame from an individual address */
+		memcpy(raw, v[i].f, v[i].len);
+		raw[10] = 0x02;
+		f = t_exact(raw, v[i].len);
+		CHECK(rtw_rx_hdr_parse(f, v[i].len, &h) == RTW_RX_HDR_OK, "%s frame from an individual address refused", v[i].what);
+		t_exact_free(f, v[i].len);
+	}
+
+	f = t_exact(rts, sizeof(rts));
+	CHECK(rtw_rx_hdr_parse(f, sizeof(rts), &h) == RTW_RX_HDR_OK, "RTS with bandwidth signaling refused");
+	t_exact_free(f, sizeof(rts));
+}
+
 void test_hdr(u64 seed)
 {
 	test_mgmt_htc();
+	test_group_ta();
 	struct t_rng r = { seed ? seed : 0x243f6a8885a308d3ULL };
 	unsigned int fc0, fc1, len;
 

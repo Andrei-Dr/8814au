@@ -4,15 +4,19 @@
 # security_key_mutex, where the epoch decides it; and the reset spares what
 # is not the association's.
 
-rule a connect, an IBSS join and an AP start run a reset still owed before they write their settings
+rule a connect and an IBSS join run a reset still owed before they write their settings
 in os_dep/linux/ioctl_cfg80211.c cfg80211_rtw_connect
 call rtw_sec_next_assoc\(padapter\);
 in os_dep/linux/ioctl_cfg80211.c cfg80211_rtw_join_ibss
 call rtw_sec_next_assoc\(padapter\);
+
+rule an AP start and the static WEP keys hostapd sets before it are settings of one start
+in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_ap_set_encryption
+call rtw_sec_next_setting\(padapter\);
 in os_dep/linux/ioctl_cfg80211.c cfg80211_rtw_add_beacon
-call rtw_sec_next_assoc\(adapter\);
+call rtw_sec_next_setting\(adapter\);
 in os_dep/linux/ioctl_cfg80211.c cfg80211_rtw_start_ap
-call rtw_sec_next_assoc\(adapter\);
+call rtw_sec_next_setting\(adapter\);
 
 rule a WEXT request that writes one security setting begins the next association's settings
 in os_dep/linux/ioctl_linux.c wpa_set_auth_algs

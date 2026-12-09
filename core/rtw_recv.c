@@ -2533,6 +2533,10 @@ sint validate_recv_frame(_adapter *adapter, union recv_frame *precv_frame)
 		rtw_rx_drop(precvpriv, RTW_RX_DROP_DATA_SHORT);
 		retval = _FAIL;
 		goto exit;
+	case RTW_RX_HDR_GROUP_TA:
+		rtw_rx_drop(precvpriv, RTW_RX_DROP_GROUP_TA);
+		retval = _FAIL;
+		goto exit;
 	case RTW_RX_HDR_VERSION:
 		retval = _FAIL;
 		DBG_COUNTER(adapter->rx_logs.core_rx_pre_ver_err);

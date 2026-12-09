@@ -131,6 +131,7 @@ RTW_STAT_RX_DROP(HDR_SHORT, hdr_short, interface, frames, air)	/* shorter than t
 RTW_STAT_RX_DROP(MGMT_FRAG, mgmt_frag, interface, frames, policy)	/* fragmented management frame */
 RTW_STAT_RX_DROP(MGMT_SHORT, mgmt_short, interface, frames, air)	/* management frame shorter than its fixed fields */
 RTW_STAT_RX_DROP(DATA_SHORT, data_short, interface, frames, air)	/* data frame shorter than its header, IV and ICV */
+RTW_STAT_RX_DROP(GROUP_TA, group_ta, interface, frames, policy)	/* management or data frame from a group address, which no station sends from: forged */
 RTW_STAT_RX_DROP(DEFRAG, defrag, interface, frames, air)	/* MSDU lost in reassembly; also a fragment to a group address, which the receive rules refuse */
 RTW_STAT_RX_DROP(AMSDU, amsdu, interface, frames, policy)	/* A-MSDU that cannot be one: group address, WEP or TKIP, subframes that do not add up or are addressed to an LLC header */
 RTW_STAT_RX_DROP(NO_KEY, no_key, interface, frames, policy)	/* protected, on a link without a cipher, or unicast while its station's pairwise key is not in place */

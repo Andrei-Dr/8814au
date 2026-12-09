@@ -10,6 +10,10 @@ rule a received frame is classified by rtw_rx_hdr_parse() before its header is r
 in core/rtw_recv.c validate_recv_frame
 call switch \(rtw_rx_hdr_parse\(ptr, precv_frame->u\.hdr\.len, &hdr\)\) \{
 
+rule a management or data frame from a group address is dropped and counted, never handed on to a lookup of its sender
+in core/rtw_recv.c validate_recv_frame
+order case RTW_RX_HDR_GROUP_TA: => rtw_rx_drop\(precvpriv, RTW_RX_DROP_GROUP_TA\); => retval = _FAIL; => goto exit; => case RTW_RX_HDR_VERSION:
+
 rule a management frame with the Order bit loses its HT Control field before its body is read
 in core/rtw_recv.c validate_recv_mgnt_frame
 guard if \(pattrib->order\) \{ => rtw_rx_mgmt_strip_htc\(precv_frame->u\.hdr\.rx_data\);

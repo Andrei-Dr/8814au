@@ -110,6 +110,8 @@ mutant "site: an SA Query answer taken by a second caller" $M \
 	's/(\nvoid sa_query_timer_hdl\(void \*ctx\)\n\{\n)/$1\tOnAction_sa_query(NULL, NULL);\n/'
 mutant "site: the cause of the AP side moved out of the association request" $M \
 	's/\t\t\trtw_sa_query_start\(padapter, pstat\);\n//; s/(\nvoid clnt_sa_query_timeout\(_adapter \*padapter\)\n\{\n)/$1\trtw_sa_query_start(padapter, NULL);\n/'
+mutant "site: the cause of the AP side moved out of the authentication frame" $M \
+	's/\t\tkeep = _TRUE;\n\t\trtw_sa_query_start\(padapter, pstat\);\n/\t\tkeep = _TRUE;\n/; s/(\nvoid clnt_sa_query_timeout\(_adapter \*padapter\)\n\{\n)/$1\trtw_sa_query_start(padapter, NULL);\n/'
 mutant "site: the retry timer acts for whoever has the entry now" $M \
 	's/due = rtw_sa_query_expired\(&psta->sa_query, rtw_sta_timer_due\(psta, psta->sa_query_session\)\);/due = rtw_sa_query_expired(\&psta->sa_query, 1);/'
 mutant "site: the identifier of a request is not kept" $M \

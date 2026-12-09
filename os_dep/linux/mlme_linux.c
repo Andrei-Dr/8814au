@@ -222,9 +222,9 @@ u32 rtw_sec_reset_stamp(_adapter *adapter)
 
 /*
  * The caller is about to write the settings of a next association or BSS (a
- * connect, an IBSS join, an AP start). A reset still queued for the last one
- * would clear them: it runs here instead, before the first write, and the
- * queued one finds its number moved. Any context.
+ * connect, an IBSS join). A reset still queued for the last one would clear
+ * them: it runs here instead, before the first write, and the queued one
+ * finds its number moved. Any context.
  */
 void rtw_sec_next_assoc(_adapter *adapter)
 {
@@ -239,12 +239,13 @@ void rtw_sec_next_assoc(_adapter *adapter)
 /*
  * The caller is about to write one setting of a next association by a
  * request of its own (a WEXT handler: a key, an element, an authentication
- * mode). The first such write since the last join begins the connect, as
- * rtw_sec_next_assoc() does; the ones after it are the same connect's and
- * run no reset, or they would clear what the first ones wrote. On a live
- * link (a WEP key a dynamic WEP rekey or the user sets on it), a reset owed
- * is not that link's and is void: it would clear the keys the link is using.
- * Any context.
+ * mode), or of a BSS about to start (hostapd: its static WEP keys, then the
+ * start itself, by either interface). The first such write since the last
+ * join begins the connect, as rtw_sec_next_assoc() does; the ones after it
+ * are the same connect's and run no reset, or they would clear what the
+ * first ones wrote. On a live link (a WEP key a dynamic WEP rekey or the
+ * user sets on it), a reset owed is not that link's and is void: it would
+ * clear the keys the link is using. Any context.
  */
 void rtw_sec_next_setting(_adapter *adapter)
 {

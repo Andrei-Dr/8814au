@@ -1155,10 +1155,23 @@ u32	rtw_free_stainfo(_adapter *padapter , struct sta_info *psta)
 #ifdef CONFIG_AP_MODE
 
 	/*
-		_enter_critical_bh(&pstapriv->asoc_list_lock, &irqL0);
+	 * Off the association list as well. The callers that end an
+	 * association take the entry off it first and count it out
+	 * (ap_free_sta()'s), and this finds it unlinked. An entry freed while
+	 * still on it stayed linked: counted in asoc_list_cnt, read as alive
+	 * by the expiry walk (expire_to is 0 below), and when the pool handed
+	 * it out again _rtw_init_stainfo() pointed its node at itself while
+	 * the list still led to it, so a walk of the list never got back to
+	 * its head (expire_timeout_chk(), under asoc_list_lock with bottom
+	 * halves off).
+	 */
+	_enter_critical_bh(&pstapriv->asoc_list_lock, &irqL0);
+	if (!rtw_is_list_empty(&psta->asoc_list)) {
 		rtw_list_delete(&psta->asoc_list);
-		_exit_critical_bh(&pstapriv->asoc_list_lock, &irqL0);
-	*/
+		pstapriv->asoc_list_cnt--;
+	}
+	_exit_critical_bh(&pstapriv->asoc_list_lock, &irqL0);
+
 	_enter_critical_bh(&pstapriv->auth_list_lock, &irqL0);
 	if (!rtw_is_list_empty(&psta->auth_list)) {
 		rtw_list_delete(&psta->auth_list);

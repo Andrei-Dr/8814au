@@ -155,7 +155,8 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c $(CORE)/rtw
 		{ echo "wiring: the SA Query procedure is not started once per cause and carried on by its retry timer (rtw_sa_query_begin(), rtw_sa_query_expired())"; exit 1; }
 	@awk '/^static sint validate_mgmt_protect\(/ { p = 1 } p && /rtw_sa_query_start\(/ { n++ } p && /^}/ { exit } END { exit !(n == 1) }' $(CORE)/rtw_recv.c && \
 	 awk '/^unsigned int OnAssocReq\(/ { p = 1 } p && /rtw_sa_query_start\(/ { n++ } p && /^}/ { exit } END { exit !(n == 1) }' $(CORE)/rtw_mlme_ext.c && \
-	 [ "$$(cat $(sort $(wildcard $(CORE)/*.c) $(wildcard $(OSDEP)/*.c)) | grep -c 'rtw_sa_query_start(')" = 3 ] && \
+	 awk '/^unsigned int OnAuth\(/ { p = 1 } p && /rtw_sa_query_start\(/ { n++ } p && /^}/ { exit } END { exit !(n == 1) }' $(CORE)/rtw_mlme_ext.c && \
+	 [ "$$(cat $(sort $(wildcard $(CORE)/*.c) $(wildcard $(OSDEP)/*.c)) | grep -c 'rtw_sa_query_start(')" = 4 ] && \
 	 [ "$$(cat $(sort $(wildcard $(CORE)/*.c) $(wildcard $(OSDEP)/*.c)) | grep -v '(OnAction_sa_query())' | grep -c 'OnAction_sa_query(')" = 1 ] && \
 	 [ "$$(cat $(sort $(wildcard $(CORE)/*.c) $(wildcard $(OSDEP)/*.c)) | grep -v 'RTW_INFO(' | grep -c 'OnAction_sa_query[^(]')" = 1 ] && \
 	 grep -q '^	{RTW_WLAN_CATEGORY_SA_QUERY, "ACTION_SA_QUERY", &OnAction_sa_query},$$' $(CORE)/rtw_mlme_ext.c || \
