@@ -121,7 +121,9 @@ mode-sites:
 # not there is not in use, and a group, management group or WEP key in place
 # (rtw_shared_key_in_place()) is taken away: out of the table with the RX walk
 # held (rtw_rx_shared_key_remove(), rtw_shared_key_remove(): the flag a reader
-# asks first, then the bytes), and out of the CAM by a set-key command that
+# asks first, then the bytes; the replay state of a group key ID stays, so a
+# key given again for it takes over only at its own set-key command, behind
+# the removal), and out of the CAM by a set-key command that
 # removes (rtw_shared_key_cam_remove_cmd(), setkey_hdl(): the entries of that
 # key ID, a station's second WEP entry only for a WEP key). A command that was
 # not made is answered as an error. Only a key the interface itself encrypts
@@ -421,11 +423,11 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_debug.c $(CORE)/rtw_
 		{ echo "wiring: cfg80211_rtw_del_key() answers 0 for a key that stays in use: a pairwise key is taken away (the station's for its AP, the AP's for a station that is there, a set-key of none), and a group, management group or WEP key in place is taken away (table, then CAM command; -EAGAIN when the command was not made) unless the interface encrypts with it (-EOPNOTSUPP)"; exit 1; }
 	@awk '/^void rtw_rx_shared_key_remove\(/ { p = 1 } \
 	     p && /^\trtw_rx_walker_hold\(adapter\);$$/ { if (!n) n = 1 } \
-	     p && /^\t\trtw_rx_key_set\(&sec->grp_rx_key\[idx\], 0, 0, 0\);$$/ { if (n == 1) n = 2 } \
-	     p && /^\trtw_shared_key_remove\(sec, idx\);$$/ { if (n == 2) n = 3 } \
-	     p && /^\trtw_rx_walker_release\(adapter\);$$/ { if (n == 3) n = 4 } \
+	     p && /^\trtw_shared_key_remove\(sec, idx\);$$/ { if (n == 1) n = 2 } \
+	     p && /^\trtw_rx_walker_release\(adapter\);$$/ { if (n == 2) n = 3 } \
+	     p && !/^[ \t]*(\/\*|\*)/ && /grp_rx_key|rtw_rx_key_set\(|rtw_rx_pn_reset\(/ { bad = 1 } \
 	     p && /^}/ { exit } \
-	     END { exit !(n == 4) }' $(CORE)/rtw_recv.c && \
+	     END { exit !(n == 3 && !bad) }' $(CORE)/rtw_recv.c && \
 	 awk '/^void rtw_shared_key_remove\(/ { p = 1 } \
 	     p && /^\t\t\tsec->dot11DefKeylen\[idx\] = 0;$$/ { if (!w) w = 1 } \
 	     p && index($$0, "_rtw_memset(&sec->dot11DefKey[idx], 0, sizeof(sec->dot11DefKey[idx]));") { if (w == 1) w = 2 } \
@@ -455,7 +457,7 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_debug.c $(CORE)/rtw_
 	     p && index($$0, ", -1, ") { bad = 1 } \
 	     p && /^}/ { exit } \
 	     END { exit !(g && w == 2 && !bad) }' $(CORE)/rtw_mlme_ext.c || \
-		{ echo "wiring: a group, management group or WEP key that is deleted is taken away with the RX walk held, the flag a reader asks before the bytes; its command removes (setkey_parm.remove), and setkey_hdl() clears the group entries of that key ID alone, a station's second WEP entry only for a WEP key"; exit 1; }
+		{ echo "wiring: a group, management group or WEP key that is deleted is taken away with the RX walk held, the flag a reader asks before the bytes; the replay state of a group key ID stays (a key given again is a replacement); its command removes (setkey_parm.remove), and setkey_hdl() clears the group entries of that key ID alone, a station's second WEP entry only for a WEP key"; exit 1; }
 	@awk -v fn=rtw_cfg80211_ap_set_encryption -v lock='padapter->security_key_mutex' -f bip_lock.awk $(OSDEP)/ioctl_cfg80211.c && \
 	 awk -v fn=rtw_cfg80211_set_encryption -v lock='padapter->security_key_mutex' -f bip_lock.awk $(OSDEP)/ioctl_cfg80211.c && \
 	 awk -v fn=rtw_set_encryption -v lock='padapter->security_key_mutex' -f bip_lock.awk $(OSDEP)/ioctl_linux.c && \

@@ -3533,8 +3533,9 @@ bool rtw_bip_key_reinstall(struct security_priv *sec, u32 idx, const u8 *key, u3
  * group key, or a management group key, is installed, when the key ID is
  * the current one), then the mark of the same-key guard, then the bytes: a
  * reader finds no key, never zeroes for a key, and the same key handed over
- * again is a first key. The other key IDs keep what they hold. A key ID
- * that holds nothing is left alone.
+ * again is not taken for the one in place (its RX replay state is the
+ * caller's: rtw_rx_shared_key_remove()). The other key IDs keep what they
+ * hold. A key ID that holds nothing is left alone.
  *
  * RX reads these keys in its walk; the caller holds the walk
  * (rtw_rx_shared_key_remove()). Not for a key the interface encrypts with

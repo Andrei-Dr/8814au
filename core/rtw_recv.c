@@ -4316,9 +4316,22 @@ void rtw_rx_key_install(_adapter *adapter, struct rtw_rx_key *key, u8 cipher, u6
  * and verifies, in its walk: the walk is held while the key goes, so no
  * frame is halfway through RX with bytes that turn to zeroes under it, and
  * every frame walked afterwards finds no key (rtw_group_key_slot_ready(),
- * the flag of the management group key, a WEP key's length). The replay
- * state of a group key ID is left without a key, as the next first key
- * expects to find it. Process context.
+ * the flag of the management group key, a WEP key's length). Process
+ * context.
+ *
+ * The replay state of a group key ID (grp_rx_key[]) stays as it is. The key
+ * leaves the hardware only when the removal command runs, and a key given
+ * again for the key ID is written there after that, by its own set-key
+ * command. Until then the MAC still decrypts with the deleted key, and the
+ * frames it decrypts are checked against this state. So the key given
+ * again finds a key in place and is a replacement: its state takes over at
+ * its set-key command, with a guard time (rtw_rx_key_set(),
+ * rtw_rx_key_switch_finish()). Left without a key, the state would take
+ * the key given again as a first key, at once: a frame of the deleted key
+ * that the MAC decrypts meanwhile, replayed with a packet number the deleted
+ * key had already passed, would be delivered, and one late genuine frame of
+ * it would move the window past the new key's own numbers. The next
+ * association starts the state over (rtw_joinbss_update_stainfo()).
  *
  * The table is written under security_key_mutex too, nested in the RX key
  * mutex and held for no more than the writes: transmit signs with the
@@ -4331,8 +4344,6 @@ void rtw_rx_shared_key_remove(_adapter *adapter, u32 idx)
 
 	mutex_lock(&rtw_rx_key_mutex);
 	rtw_rx_walker_hold(adapter);
-	if (idx < 4)
-		rtw_rx_key_set(&sec->grp_rx_key[idx], 0, 0, 0);
 	_enter_critical_bh(&adapter->security_key_mutex, &irqL);
 	rtw_shared_key_remove(sec, idx);
 	_exit_critical_bh(&adapter->security_key_mutex, &irqL);

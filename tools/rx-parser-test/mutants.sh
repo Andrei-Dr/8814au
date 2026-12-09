@@ -1326,9 +1326,11 @@ mutant "delete key: a deleted group key stays in the CAM" $C \
 mutant "delete key: a CAM removal that was not made is answered 0" $C \
 	's/(\t\t    && rtw_shared_key_cam_remove_cmd\(padapter, key_index, alg\) != _SUCCESS\)\n)\t\t\treturn -EAGAIN;/$1\t\t\treturn 0;/'
 mutant "delete key: the table is emptied without the RX walk held" rtw_recv.c \
-	's/(\tmutex_lock\(&rtw_rx_key_mutex\);\n)\trtw_rx_walker_hold\(adapter\);\n(\tif \(idx < 4\)\n\t\trtw_rx_key_set\(&sec->grp_rx_key\[idx\], 0, 0, 0\);)/$1$2/'
-mutant "delete key: the replay state of a deleted group key stays installed" rtw_recv.c \
-	's/\tif \(idx < 4\)\n\t\trtw_rx_key_set\(&sec->grp_rx_key\[idx\], 0, 0, 0\);\n//'
+	's/(\tmutex_lock\(&rtw_rx_key_mutex\);\n)\trtw_rx_walker_hold\(adapter\);\n(\t_enter_critical_bh\(&adapter->security_key_mutex, &irqL\);\n\trtw_shared_key_remove)/$1$2/'
+mutant "delete key: the replay state of a deleted group key is reset (a key given again is a first key)" rtw_recv.c \
+	's/(\trtw_rx_walker_hold\(adapter\);\n)(\t_enter_critical_bh\(&adapter->security_key_mutex, &irqL\);\n\trtw_shared_key_remove)/$1\tif (idx < 4)\n\t\trtw_rx_key_set(&sec->grp_rx_key[idx], 0, 0, 0);\n$2/'
+mutant "delete key: the replay state of a deleted group key starts over" rtw_recv.c \
+	's/(\trtw_rx_walker_hold\(adapter\);\n)(\t_enter_critical_bh\(&adapter->security_key_mutex, &irqL\);\n\trtw_shared_key_remove)/$1\tif (idx < 4)\n\t\trtw_rx_pn_reset(&sec->grp_rx_key[idx].pn, 0, 0);\n$2/'
 mutant "delete key: the removal command writes the key back" rtw_mlme.c \
 	's/\tpsetkeyparm->remove = 1;\n//'
 mutant "delete key: the key handler writes a key for a removal" rtw_mlme_ext.c \

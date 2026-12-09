@@ -538,6 +538,66 @@ static void test_rekey(void)
 }
 
 /*
+ * A station's group key that user space deletes and then gives again for
+ * the same key ID, within one association. The deletion takes the key out
+ * of the table at once and out of the hardware later, with the CAM removal
+ * command; the key given again reaches the table at once and the hardware
+ * after that command, with its own set-key command. In between the MAC
+ * still decrypts with the deleted key, and the frames it decrypted are
+ * checked against the replay state of the key ID.
+ *
+ * Kept by the deletion, the state is the deleted key's, and the key given
+ * again is a replacement: its state waits for its set-key command, behind
+ * the removal, and then has the guard time of a replacement. Reset by the
+ * deletion, the key given again would be a first key whose state is in
+ * place at once: a frame the MAC still decrypts with the deleted key and
+ * that key had already delivered (a replay) would pass, and one genuine
+ * late frame of the deleted key would move the new key's window past the
+ * new key's own numbers. The second half shows that window on the state
+ * functions themselves.
+ */
+static void test_group_delete_readd(void)
+{
+	struct rtw_rx_key k;
+	u8 gen;
+
+	/* the deleted key: first key at 0, frames up to 1000 delivered */
+	memset(&k, 0, sizeof(k));
+	rtw_rx_key_set(&k, 1, 0, 0);
+	rtw_rx_pn_commit(&k.pn, 0, 1000);
+
+	/* deleted: the state stays (rtw_rx_shared_key_remove()); given again with a counter of 10 */
+	rtw_rx_key_set(&k, 1, 0, 10);
+	gen = rtw_rx_key_cmd_gen(&k);
+	CHECK(gen != 0, "a group key given again after its deletion is not a replacement");
+	/* frames the MAC still decrypts with the deleted key: checked against that key's numbers */
+	CHECK(!rtw_rx_pn_fresh(&k.pn, 0, 500) && !rtw_rx_pn_fresh(&k.pn, 0, 1000),
+	      "a replayed frame of the deleted key passes before the key given again reaches the hardware");
+	CHECK(rtw_rx_pn_fresh(&k.pn, 0, 1001), "a genuine late frame of the deleted key is a replay");
+	rtw_rx_pn_commit(&k.pn, 0, 5000);
+	/* the removal command (no generation), then the set-key command of the key given again */
+	rtw_rx_key_switch_start(&k, 0);
+	CHECK(!rtw_rx_key_blocked(&k), "the removal command blocks the key ID");
+	rtw_rx_key_switch_start(&k, gen);
+	CHECK(rtw_rx_key_blocked(&k), "not blocked while the key given again is written to the hardware");
+	rtw_rx_key_switch_finish(&k, 100);
+	CHECK(rtw_rx_pn_fresh(&k.pn, 0, 11) && !rtw_rx_pn_fresh(&k.pn, 0, 10),
+	      "a late frame of the deleted key moved the window of the key given again");
+	CHECK(rtw_rx_key_guarded(&k), "the key given again has no guard time");
+	CHECK(rtw_rx_key_leftover(&k, 1, 10 + RTW_RX_KEY_GUARD_PNS + 5, 50),
+	      "a frame the MAC decrypted far beyond the new key's numbers is taken for its own");
+
+	/* the window of a reset: the key given again as a first key, while the MAC decrypts with the old one */
+	memset(&k, 0, sizeof(k));
+	rtw_rx_key_set(&k, 1, 0, 0);
+	rtw_rx_pn_commit(&k.pn, 0, 1000);
+	rtw_rx_key_set(&k, 0, 0, 0);
+	rtw_rx_key_set(&k, 1, 0, 10);
+	CHECK(rtw_rx_key_cmd_gen(&k) == 0 && rtw_rx_pn_fresh(&k.pn, 0, 500) && !rtw_rx_key_guarded(&k),
+	      "model: a reset state does not let a replay of the deleted key through");
+}
+
+/*
  * Frames that wait for their key: which may be parked, and which of the
  * parked ones may go on when the key is there.
  */
@@ -590,6 +650,7 @@ void test_pn(unsigned long iters, u64 seed)
 	test_handover();
 	test_guard();
 	test_rekey();
+	test_group_delete_readd();
 	test_park();
 	test_model(iters * 4 + 20000, &r);
 }
