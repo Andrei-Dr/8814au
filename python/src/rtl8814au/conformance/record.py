@@ -78,7 +78,6 @@ import shutil
 import struct
 import subprocess
 import sys
-import tempfile
 import time
 
 from ..manifest import load
@@ -908,20 +907,55 @@ class Recorder(object):
         }
 
 
-def write_json(path, obj):
-    """PATH holds OBJ as JSON, whole or not at all, readable by its owner only (0600). The recorder runs as root in a
-    directory it may not own, so the temporary file is a new one (mkstemp: O_CREAT|O_EXCL, never a name planted
-    there, never through a link) and os.replace puts it at PATH without following a link at PATH either."""
+def _subdir(d, top, parts):
+    """An fd of the directory PARTS below the one open at D (whose path is TOP), each made when missing and opened
+    without following a link; one that is a link or not a directory stops the write (SystemExit). D is closed."""
+    for i, p in enumerate(parts):
+        try:
+            try:
+                os.mkdir(p, dir_fd=d)
+            except FileExistsError:
+                pass
+            n = os.open(p, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=d)
+        except OSError as e:
+            os.close(d)
+            raise SystemExit('%s is not a directory of its own (%s, a link?): nothing written there' % (
+                os.path.join(top, *parts[:i + 1]), e.strerror))
+        os.close(d)
+        d = n
+    return d
+
+
+def write_json(top, rel, obj):
+    """TOP/REL holds OBJ as JSON, whole or not at all, readable by its owner only (0600). The recorder runs as root in a
+    directory it may not own. TOP is the directory the user named (--out, or the golden's), taken as named; below
+    it nothing planted redirects a write: each directory of REL is made when missing and opened without following a
+    link (a link or a file there stops the write), the temporary file is a new one in it (O_CREAT|O_EXCL|O_NOFOLLOW,
+    never a name planted there), and os.replace puts it at its name without following a link there either: every
+    step is relative to the directory opened, so a link swapped in after the check is never taken."""
     text = json.dumps(obj, indent=1, sort_keys=True) + '\n'
-    d, base = os.path.split(path)
-    fd, tmp = tempfile.mkstemp(prefix='.%s.' % base, suffix='.tmp', dir=d or '.')
+    parts = rel.split('/')
+    base = parts.pop()
+    d = _subdir(os.open(top or '.', os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC), top or '.', parts)
     try:
-        with os.fdopen(fd, 'w', encoding='utf-8') as f:
-            f.write(text)
-        os.replace(tmp, path)
-    except BaseException:
-        os.unlink(tmp)
-        raise
+        for _ in range(100):
+            tmp = '.%s.%s.tmp' % (base, os.urandom(6).hex())
+            try:
+                fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=d)
+                break
+            except FileExistsError:
+                continue
+        else:
+            raise FileExistsError(_errno.EEXIST, 'no free temporary name', os.path.join(top, rel))
+        try:
+            with os.fdopen(fd, 'w', encoding='utf-8') as f:
+                f.write(text)
+            os.replace(tmp, base, src_dir_fd=d, dst_dir_fd=d)
+        except BaseException:
+            os.unlink(tmp, dir_fd=d)
+            raise
+    finally:
+        os.close(d)
 
 
 def iw_info(ifname):
@@ -1024,23 +1058,23 @@ def main(argv=None, genl=None, fs=None, ethtool=None, stdout=None, euid=None, rt
             '%s x%d' % kv for kv in sorted(r.frames_dropped.items())) or 'nothing'))
     else:
         fixtures = r.record(a.ifname or adapter_ifname(r.ctx))
+    # OUT as the user named it; everything below it goes through write_json
+    os.makedirs(a.out, exist_ok=True)
     for fx in fixtures:
         # an rtnetlink fixture (its request has a message type, not a command) goes to rtnetlink/ under OUT, the
         # frames to frames/
-        d = os.path.join(a.out, 'regulatory') if a.regulatory else \
-            os.path.join(a.out, txk) if txk else \
-            a.out if 'request' in fx and 'cmd' in fx['request'] else \
-            os.path.join(a.out, 'frames' if 'frames' in fx else 'rtnetlink')
-        os.makedirs(d, exist_ok=True)
-        write_json(os.path.join(d, fx['fixture'] + '.json'), fx)
+        d = 'regulatory/' if a.regulatory else \
+            txk + '/' if txk else \
+            '' if 'request' in fx and 'cmd' in fx['request'] else \
+            'frames/' if 'frames' in fx else 'rtnetlink/'
+        write_json(a.out, d + fx['fixture'] + '.json', fx)
     if a.regulatory or txk:
         # which module build recorded the fixtures beside it
-        write_json(os.path.join(a.out, 'regulatory' if a.regulatory else txk, 'provenance.json'), r.provenance())
+        write_json(a.out, ('regulatory' if a.regulatory else txk) + '/provenance.json', r.provenance())
     if txk:
-        d = os.path.join(a.out, txk)
         # iw's txpower line after each read, or null when iw is not installed
-        write_json(os.path.join(d, 'iw_txpower.json'), {'fixture': 'iw_txpower', 'source': 'recorded',
-                                                         'kernel': r.kernel, 'lines': r.iw_lines})
+        write_json(a.out, txk + '/iw_txpower.json', {'fixture': 'iw_txpower', 'source': 'recorded',
+                                                     'kernel': r.kernel, 'lines': r.iw_lines})
         t = r.txp
         out.write('set: %s; restore (automatic): %s\n' % (
             ', '.join('%s %s' % (tag, err['errno_name'] if err else 'ok') for tag, err in t['sets']),
@@ -1056,13 +1090,12 @@ def main(argv=None, genl=None, fs=None, ethtool=None, stdout=None, euid=None, rt
             raise SystemExit('no interface of an 8814au adapter for the ethtool names (--ifname)')
         # the snapshot first: the golden counts what it dropped
         files = r.files(ifname)
-        write_json(a.golden, r.golden(fixtures, ifname))
+        write_json(os.path.dirname(a.golden), os.path.basename(a.golden), r.golden(fixtures, ifname))
         for sub, fx in (('ethtool', r.ethtool_values), ('files', files)):
-            os.makedirs(os.path.join(a.out, sub), exist_ok=True)
-            write_json(os.path.join(a.out, sub, fx['fixture'] + '.json'), fx)
+            write_json(a.out, '%s/%s.json' % (sub, fx['fixture']), fx)
     if a.regulatory:
         # each hint's latency, times only (the domain found is named nowhere)
-        write_json(os.path.join(a.out, 'regulatory', 'reg_latency.json'), {
+        write_json(a.out, 'regulatory/reg_latency.json', {
             'fixture': 'reg_latency', 'source': 'recorded', 'kernel': r.kernel,
             'poll_ms': LAT_POLL_S * 1000.0, 'in_force_window_ms': REG_WAIT_S * 1000.0,
             'rows_window_ms': LAT_ROWS_WINDOW_S * 1000.0, 'hints': r.latency})

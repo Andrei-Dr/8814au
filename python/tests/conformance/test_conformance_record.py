@@ -1233,21 +1233,66 @@ class WriteJson(unittest.TestCase):
 
     def test_a_planted_link_at_the_old_temporary_name_is_never_written_through(self):
         os.symlink(self.victim, self.path + '.tmp')
-        record.write_json(self.path, {'x': 1})
+        record.write_json(self.d, 'get_wiphy.json', {'x': 1})
         self.victim_kept()
         os.unlink(self.path + '.tmp')
         self.written()
 
     def test_a_planted_link_at_the_fixture_s_name_is_replaced_not_followed(self):
         os.symlink(self.victim, self.path)
-        record.write_json(self.path, {'x': 1})
+        record.write_json(self.d, 'get_wiphy.json', {'x': 1})
         self.victim_kept()
         self.written()
 
     def test_a_write_that_fails_leaves_nothing_behind(self):
         with self.assertRaises(TypeError):
-            record.write_json(self.path, {'x': object()})
+            record.write_json(self.d, 'get_wiphy.json', {'x': object()})
         self.assertEqual(os.listdir(self.d), ['victim'])
+        # and one that fails once its temporary file is made (a directory holds the name): that file goes too
+        os.makedirs(os.path.join(self.path, 'in'))
+        with self.assertRaises(OSError):
+            record.write_json(self.d, 'get_wiphy.json', {'x': 1})
+        self.assertEqual(sorted(os.listdir(self.d)), ['get_wiphy.json', 'victim'])
+
+    def test_a_link_planted_for_a_directory_is_refused_never_written_through(self):
+        # the directories below the one the user named (ethtool/, files/, regulatory/ ...) are the recorder's: a
+        # link planted for one, to a directory or to a file, stops the write with nothing written anywhere
+        elsewhere = os.path.join(self.d, 'elsewhere')
+        os.mkdir(elsewhere)
+        for sub, to in (('ethtool', elsewhere), ('files', self.victim)):
+            os.symlink(to, os.path.join(self.d, sub))
+            with self.assertRaises(SystemExit) as e:
+                record.write_json(self.d, sub + '/x.json', {'x': 1})
+            self.assertIn(os.path.join(self.d, sub), str(e.exception.code))
+        self.assertEqual(os.listdir(elsewhere), [])
+        self.victim_kept()
+
+    def test_a_file_planted_for_a_directory_is_refused(self):
+        with open(os.path.join(self.d, 'regulatory'), 'w') as f:
+            f.write('x')
+        with self.assertRaises(SystemExit):
+            record.write_json(self.d, 'regulatory/get_reg_before.json', {'x': 1})
+
+    def test_the_directories_below_are_made_when_missing(self):
+        record.write_json(self.d, 'regulatory/deeper/get_reg_before.json', {'x': 1})
+        p = os.path.join(self.d, 'regulatory', 'deeper', 'get_reg_before.json')
+        self.assertFalse(os.path.islink(os.path.join(self.d, 'regulatory')))
+        with open(p) as f:
+            self.assertEqual(json.load(f), {'x': 1})
+        self.assertEqual(os.stat(p).st_mode & 0o777, 0o600)
+        self.assertEqual(os.listdir(os.path.dirname(p)), ['get_reg_before.json'])
+
+    def test_the_recorder_writes_nothing_through_a_link_planted_under_out(self):
+        root = os.path.join(self.d, 'root')
+        sysfs(root)
+        out, elsewhere = os.path.join(self.d, 'out'), os.path.join(self.d, 'elsewhere')
+        os.makedirs(out)
+        os.mkdir(elsewhere)
+        os.symlink(elsewhere, os.path.join(out, 'files'))
+        with self.assertRaises(SystemExit):
+            record.main(['--out', out, '--golden', os.path.join(self.d, 'g.json')], genl=FakeGenl(),
+                        fs=RealFS(root), stdout=io.StringIO(), ethtool=lambda ifname: (['tx_acked'], [1]))
+        self.assertEqual(os.listdir(elsewhere), [])
 
 
 if __name__ == '__main__':
