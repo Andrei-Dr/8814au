@@ -149,6 +149,15 @@ def _unmap(hold):
         hold.mm.close()
 
 
+def _release_views(views):
+    # End every view handed out, the last first. A view that cannot end yet (a slice of it is alive) raises
+    # BufferError and stays in the list, so a later call ends it. A function of its own because of its loop: the
+    # callers' blocks catch BufferError, and a loop is never put directly inside a block with a handler.
+    while views:
+        views[-1].release()
+        views.pop()
+
+
 def _summed(sums, packets, drops, freezes):
     # tp_packets includes the drops
     return sums[0] + packets - drops, sums[1] + drops, sums[2] + freezes
@@ -371,9 +380,7 @@ class Ring(object):
             self.held = None                                    # the block is the parent's to give back
             return
         try:
-            while hold.views:                                   # 1
-                hold.views[-1].release()
-                hold.views.pop()
+            _release_views(hold.views)                          # 1
             hold.lease.release()                                # 2
         except BufferError:
             raise ViewHeld(block.seq) from None
@@ -501,9 +508,7 @@ class Ring(object):
         hold = self._hold
         self.held = None
         try:
-            while hold.views:
-                hold.views[-1].release()
-                hold.views.pop()
+            _release_views(hold.views)
             if hold.lease is not None:
                 hold.lease.release()
                 hold.lease = None
