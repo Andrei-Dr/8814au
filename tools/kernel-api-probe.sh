@@ -14,9 +14,8 @@
 # function before its declaration does.
 # op-has reads the member only inside the ops structure the header defines for the driver (struct cfg80211_ops
 # in cfg80211.h, struct net_device_ops in netdevice.h), so a same-named function pointer of another structure,
-# placed ahead of it, cannot answer. Any other header gets a message on stderr, a 0 on stdout (so a Makefile
-# caller still defines its macro and keeps the fallback, rather than an empty -DRTW_X= that breaks "#if RTW_X")
-# and exit status 2: add its structure here first.
+# placed ahead of it, cannot answer. Any other header gets a message on stderr, nothing on stdout and exit status 2 (the Makefile
+# stops on it, see rtw_kapi there): add its structure here first.
 mode=$1 hdr=$2
 [ -f "$hdr" ] || { echo 0; exit 0; }
 case $mode in
@@ -24,7 +23,7 @@ op-has)
 	case ${hdr##*/} in
 	cfg80211.h) st=cfg80211_ops ;;
 	netdevice.h) st=net_device_ops ;;
-	*) echo "$0: op-has: no ops structure known for $hdr" >&2; echo 0; exit 2 ;;
+	*) echo "$0: op-has: no ops structure known for $hdr" >&2; exit 2 ;;
 	esac
 	awk -v st="$st" -v op="$3" '
 		!s && $0 ~ "^struct " st " \\{" { s = 1; next }

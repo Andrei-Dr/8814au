@@ -12,7 +12,10 @@ set -u
 cd "$(dirname "$0")" || exit 2
 inc=${INC:-../../include}
 core=${CORE:-../../core}
-tmp=mutant.tmp
+tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
+# MUTANT_KEEP=1 keeps the scratch directory, with the logs the messages name
+trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
+trap 'exit 130' HUP INT TERM
 iters=${MUTANT_ITERS:-3000}
 # MUTANT_ONLY=<text>: run only the entries whose name holds it
 only=${MUTANT_ONLY:-}

@@ -1,7 +1,7 @@
 *.dSYM/
 corpus/
 crash-*
-mutant.tmp/
+mutant.*/
 radiotap.pcap
 rxparse_fuzz
 rxparse_test
@@ -10,3 +10,4 @@ __pycache__/
 getters_extract.h
 wep_extract.h
 keys_extract.h
+reformat.*

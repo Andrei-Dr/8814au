@@ -1,4 +1,4 @@
 regd_user_test
 *.dSYM
-mutant.tmp
+mutant.*
 audit.tmp

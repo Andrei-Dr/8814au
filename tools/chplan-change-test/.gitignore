@@ -1,6 +1,6 @@
 chplan_change_test
 *.dSYM
-mutant.tmp
+mutant.*
 audit.tmp
 scan.tmp
 fence.tmp

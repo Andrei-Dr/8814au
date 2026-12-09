@@ -23,13 +23,17 @@ set -u
 cd "$(dirname "$0")" || exit 2
 src=${SRC:-../..}
 only=${MUTANT_ONLY:-}
-tmp=mutant.tmp
+work=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
+# MUTANT_KEEP=1 keeps the scratch directory, with the logs the messages name
+trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$work"' EXIT
+trap 'exit 130' HUP INT TERM
+tmp=$work/t
 fail=0 total=0
 tab=$(printf '\t')
 
 # the configuration symbols of the unmutated tree, once for every run
 sh known.sh "$src" >"$tmp.known" || exit 2
-KNOWN=$(pwd)/$tmp.known
+KNOWN=$tmp.known
 export KNOWN
 
 if ! SRC="$src" awk -f rules.awk ./*.rules >"$tmp.log" 2>&1; then

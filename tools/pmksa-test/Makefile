@@ -55,4 +55,4 @@ mutants:
 	sh ./mutants.sh
 
 clean:
-	rm -rf $(OUT) $(OPS) $(GEN) *.dSYM mutant.tmp
+	rm -rf $(OUT) $(OPS) $(GEN) *.dSYM mutant.*

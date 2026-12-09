@@ -20,4 +20,4 @@ mutants:
 	sh ./mutants.sh
 
 clean:
-	rm -rf mutant.tmp
+	rm -rf mutant.*
