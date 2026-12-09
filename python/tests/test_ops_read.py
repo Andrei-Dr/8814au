@@ -112,13 +112,17 @@ def test_adapter_capabilities():
 
 
 def test_adapter_capabilities_as_recorded():
-    """A golden of ONE recording (tests/fixtures/nl80211/get_wiphy_split.json: one adapter, one regulatory domain),
-    not the driver's truth: a re-recording on another adapter or domain changes these values, not the code."""
+    """A golden of ONE recording (tests/fixtures/nl80211/get_wiphy_split.json: one adapter), not the driver's truth:
+    a re-recording on another adapter changes these values, not the code. The recording keeps each channel's
+    frequency only (no flags, so nothing disabled); the disabled lists are read over fake.synthetic_channels."""
     r = valid(call('adapter.capabilities', {'adapter': 'phy0'}))
     assert r['ciphers'] == ['WEP40', 'WEP104', 'TKIP', 'CCMP', 'AES_CMAC']
     assert r['features'] == ['SAE', 'SCAN_FLUSH', 'ADVERTISE_CHAN_LIMITS']
     assert {'NL80211_CMD_NEW_INTERFACE', 'NL80211_CMD_SET_INTERFACE', 'NL80211_CMD_SET_CHANNEL'} <= set(r['commands'])
     two, five = r['bands']['2ghz'], r['bands']['5ghz']
-    assert two['freqs'] == list(range(2412, 2473, 5)) and two['disabled'] == [2484]
-    assert len(five['freqs']) == 24 and five['freqs'][0] == 5180 and five['freqs'][-1] == 5825
-    assert five['disabled'] == [5720, 5845, 5865, 5885]
+    assert two['freqs'] == list(range(2412, 2473, 5)) + [2484] and two['disabled'] == []
+    assert len(five['freqs']) == 28 and five['freqs'][0] == 5180 and five['freqs'][-1] == 5885
+    assert five['disabled'] == [] and five['flags'] == {}
+    r = valid(call('adapter.capabilities', {'adapter': 'phy0'}, fake.synthetic_channels()))
+    assert r['bands']['2ghz']['disabled'] == [2484] and r['bands']['5ghz']['disabled'] == [5560]
+    assert 5560 not in r['bands']['5ghz']['freqs'] and len(r['bands']['5ghz']['freqs']) == 27

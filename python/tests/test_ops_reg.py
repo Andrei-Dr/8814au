@@ -38,13 +38,18 @@ def test_reg_get_reads_the_global_domain_and_each_adapter():
     a = r['adapters'][0]
     assert a['self_managed'] is False
     assert a['regdomain']['alpha2'] == '99' and a['regdomain']['rules'][2]['flags'] == ['no_ir']
-    # the recorded channels, as the kernel had them on the recorded adapter
+    # the recorded channels carry their frequencies only (a recording keeps no channel state)
     ch = by_freq(a)
-    assert ch[5700] == {'freq': 5700, 'flags': ['no_ir', 'radar'], 'max_tx_power_mbm': 2600, 'dfs_state': 'usable',
-                        'dfs_cac_ms': None}
-    assert ch[5885]['flags'] == ['disabled'] and ch[5885]['max_tx_power_mbm'] == 3000
+    assert ch[5700] == {'freq': 5700, 'flags': [], 'max_tx_power_mbm': None, 'dfs_state': None, 'dfs_cac_ms': None}
     assert [c['freq'] for c in a['channels']] == sorted(ch)
     assert t.sent == []
+    # each channel's flags, maximum and DFS state, over the synthetic channel state
+    c, t = caller(fake.synthetic_channels())
+    ch = by_freq(valid(c.call('reg.get'))['adapters'][0])
+    assert ch[5260] == {'freq': 5260, 'flags': ['no_ir', 'radar'], 'max_tx_power_mbm': fake.SYNTHETIC_MAX_MBM,
+                        'dfs_state': 'usable', 'dfs_cac_ms': None}
+    assert ch[5560]['flags'] == ['disabled'] and ch[5560]['max_tx_power_mbm'] is None
+    assert ch[5180]['max_tx_power_mbm'] == 1500 and t.sent == []
 
 
 def test_reg_get_channels_come_from_the_one_channel_decoder(monkeypatch):

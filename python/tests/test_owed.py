@@ -38,7 +38,10 @@ PINNED = {'get_interface_enodev', 'get_interface_channel', 'get_interface_no_cha
           'base_tx_power',
           # added in review: no two adapters of this driver were ever present to record, so the ops that choose an
           # adapter are tested over a second one derived from the recorded one (fake.with_second_adapter)
-          'second_adapter'}
+          'second_adapter',
+          # added in review: a recording keeps no channel's flags, maximum power or DFS state (they name the region
+          # the recorder ran in, so the scrubber drops them); the tests that need them use fake.synthetic_channels
+          'channel_regulatory'}
 
 
 def owed():

@@ -13,6 +13,13 @@ uAPI names, and rebuilds it:
     itself (`alpha2`, given by the kind that sends the hints: its chosen
     country and 00); any other one, the box's own country, becomes ZZ;
     any other string attribute is dropped;
+  - the rules and DFS region of a domain (REG_RULES, DFS_REGION) stay
+    only when the same message's REG_ALPHA2 is a domain the recording set
+    itself; else they are dropped (they name the box's region as well as
+    its country letters do);
+  - a channel keeps its frequency (FREQ, OFFSET) and nothing else: its
+    flags, maximum power and DFS state follow the domain in force, so
+    they are dropped, whatever attributes a kernel adds there;
   - seed() numbers this driver's interfaces (name and MAC) first, by
     ascending ifindex, so the adapter is wlan0 and ...:01 in every fixture
     of a session whatever order a dump lists the interfaces in;
@@ -31,6 +38,10 @@ SSID_ATTRS = frozenset(('NL80211_ATTR_SSID',))
 NAME_ATTRS = {'NL80211_ATTR_IFNAME': 'wlan', 'NL80211_ATTR_WIPHY_NAME': 'phy'}
 KEEP_BINARY = {'nl80211_attrs': frozenset(('NL80211_ATTR_EXT_FEATURES', 'NL80211_ATTR_VENDOR_DATA'))}
 CONTAINERS = ('nested', 'list', 'indexed')
+# a channel's attributes the regulatory domain does not decide; every other one is the region's and dropped
+CHANNEL_KEEP = frozenset(('NL80211_FREQUENCY_ATTR_FREQ', 'NL80211_FREQUENCY_ATTR_OFFSET'))
+# a domain's own description: kept only beside a REG_ALPHA2 the recording set itself
+DOMAIN_ATTRS = frozenset(('NL80211_ATTR_REG_RULES', 'NL80211_ATTR_DFS_REGION'))
 
 
 def parse(data):
@@ -81,15 +92,27 @@ class Scrubber:
 
     def scrub(self, data, st='nl80211_attrs'):
         out = b''
-        for t, v in parse(data):
+        rows = parse(data)
+        own = self._own_domain(st, rows)
+        for t, v in rows:
             name = self.name(st, t)
             if name is None:
                 self._drop(st, '#%d' % (t & NLA_TYPE_MASK))
+                continue
+            if (st == 'nl80211_frequency_attr' and name not in CHANNEL_KEEP) or (name in DOMAIN_ATTRS and not own):
+                self._drop(st, name)
                 continue
             v = self._value(st, name, self.sets.get(st, {}).get(name), v)
             if v is not None:
                 out += build(t, v)
         return out
+
+    def _own_domain(self, st, rows):
+        """True when ROWS (one message's attributes) name, in REG_ALPHA2, a domain the recording set itself."""
+        if st != 'nl80211_attrs' or self.alpha2 is None:
+            return False
+        a2 = [v.rstrip(b'\0') for t, v in rows if self.name(st, t) == 'NL80211_ATTR_REG_ALPHA2']
+        return len(a2) == 1 and a2[0] in self.alpha2
 
     def _value(self, st, name, typ, v):
         if name in SSID_ATTRS:

@@ -2,9 +2,11 @@
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 """Channels, widths and their flags come from the live wiphy, never from the catalog.
 
-Every expectation below is a fact of the RECORDED adapter (tests/fixtures/nl80211/get_wiphy_split.json, one
-adapter in one regulatory domain): its frequencies, the flags the kernel sent with each, and the widths its HT and
-VHT capabilities offer. Another adapter or domain changes these numbers, not the code.
+The frequencies and widths below are facts of the RECORDED adapter (tests/fixtures/nl80211/get_wiphy_split.json):
+the channels it lists and the widths its HT and VHT capabilities offer. A recording keeps no channel's flags,
+maximum power or DFS state (they name the region it was made in, and the scrubber drops them), so the cases that
+need them run over fake.synthetic_channels, made-up values that match no real domain. Another adapter or domain
+changes these numbers, not the code.
 """
 import fake
 from rtl8814au import _schema, ops
@@ -23,24 +25,38 @@ def call(op, args, w=None, **kw):
     return ops.Caller(M, ops.REGISTRY, t).call(op, args, **kw), t
 
 
-def test_one_decoder_reads_channels_flags_and_widths():
+def test_one_decoder_reads_channels_and_widths_of_the_recording():
     ch = live().channels(fake.WIPHY)
     two, five = ch['2ghz'], ch['5ghz']
     assert sorted(two['freqs']) == list(range(2412, 2473, 5)) + [2484]
-    assert two['freqs'][2484]['disabled'] is True and two['freqs'][2412]['disabled'] is False
-    assert two['freqs'][2467]['flags'] == ['no_ir']
-    assert five['freqs'][5260]['flags'] == ['no_ir', 'radar'] and five['freqs'][5720]['disabled'] is True
-    assert five['freqs'][5180]['max_tx_power_mbm'] == 2300
+    # the recording keeps no channel state: nothing disabled or flagged, no maximum, no DFS state
+    for band in (two, five):
+        for f, c in band['freqs'].items():
+            assert (c['disabled'], c['flags'], c['max_tx_power_mbm'], c['dfs_state']) == (False, [], None, None), f
     # HT_CAPA 0x1863 has the 40 MHz bit; VHT_CAPA 0x03c051b2 is present (80) with no 160 support
     assert two['widths'] == [20, 40] and five['widths'] == [20, 40, 80]
 
 
+def test_one_decoder_reads_each_channels_flags_power_and_dfs_state():
+    ch = live(fake.synthetic_channels()).channels(fake.WIPHY)
+    two, five = ch['2ghz'], ch['5ghz']
+    assert two['freqs'][2484]['disabled'] is True and two['freqs'][2412]['disabled'] is False
+    assert two['freqs'][2422]['flags'] == ['no_ir'] and two['freqs'][2412]['flags'] == []
+    assert five['freqs'][5260]['flags'] == ['no_ir', 'radar'] and five['freqs'][5560]['disabled'] is True
+    assert five['freqs'][5260]['dfs_state'] == 'usable' and five['freqs'][5180]['dfs_state'] is None
+    assert five['freqs'][5180]['max_tx_power_mbm'] == 1500
+    assert five['freqs'][5200]['max_tx_power_mbm'] == fake.SYNTHETIC_MAX_MBM
+
+
 def test_capabilities_show_widths_and_flags():
-    env, _ = call('adapter.capabilities', {'adapter': 'phy0'})
+    env, _ = call('adapter.capabilities', {'adapter': 'phy0'}, fake.synthetic_channels())
     assert env['ok'] is True, env
     assert _schema.validate(env['result'], M.methods['adapter.capabilities']['result']['schema'], M.schemas) == []
     b = env['result']['bands']
     assert b['5ghz']['widths'] == [20, 40, 80] and b['5ghz']['flags']['5260'] == ['no_ir', 'radar']
+    assert b['5ghz']['disabled'] == [5560] and b['2ghz']['disabled'] == [2484]
+    env, _ = call('adapter.capabilities', {'adapter': 'phy0'})
+    assert env['result']['bands']['5ghz']['flags'] == {} and env['result']['bands']['5ghz']['disabled'] == []
 
 
 def test_a_frequency_the_adapter_does_not_list_is_refused_before_sending():
@@ -54,11 +70,15 @@ def test_a_frequency_the_adapter_does_not_list_is_refused_before_sending():
 def test_a_disabled_channel_is_an_invalid_argument_before_sending():
     # not interface state, and no op fixes it: the argument is not a channel this adapter may use now (the kernel's
     # own answer to such a channel is EINVAL), so the refusal is invalid_argument with the usable channels in the hint
-    env, t = call('iface.set_channel', {'ifname': 'wlan0', 'freq': 2484})
+    w = fake.synthetic_channels
+    env, t = call('iface.set_channel', {'ifname': 'wlan0', 'freq': 2484}, w())
     assert env['error']['code'] == 'invalid_argument' and t.sent == [] and 'disabled' in env['error']['message']
-    # a block one of whose channels is disabled: 5700 at 80 MHz spans 5680..5740, and 5720 is disabled
-    env, t = call('iface.set_channel', {'ifname': 'wlan0', 'freq': 5700, 'width': 80})
-    assert env['error']['code'] == 'invalid_argument' and '5720' in env['error']['message'] and t.sent == []
+    # a block one of whose channels is disabled: 5500 at 80 MHz spans 5490..5570, and 5560 is disabled
+    env, t = call('iface.set_channel', {'ifname': 'wlan0', 'freq': 5500, 'width': 80}, w())
+    assert env['error']['code'] == 'invalid_argument' and '5560' in env['error']['message'] and t.sent == []
+    # the same channel in the recording, which keeps no channel state, is tuned
+    env, t = call('iface.set_channel', {'ifname': 'wlan0', 'freq': 2484})
+    assert env['ok'] is True, env
 
 
 def test_a_width_the_adapter_does_not_offer_is_refused_before_sending():
@@ -71,7 +91,7 @@ def test_a_width_the_adapter_does_not_offer_is_refused_before_sending():
 
 def test_a_radar_channel_is_tuned_by_a_monitor():
     # a monitor listens; nl80211 refuses only a disabled channel there (cfg80211_chandef_usable)
-    env, t = call('iface.set_channel', {'ifname': 'wlan0', 'freq': 5260, 'width': 80})
+    env, t = call('iface.set_channel', {'ifname': 'wlan0', 'freq': 5260, 'width': 80}, fake.synthetic_channels())
     assert env['ok'] is True, env
     assert any('radar' in x for x in env['warnings'])
 

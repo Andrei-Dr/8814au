@@ -110,6 +110,11 @@
       "id": "second_adapter",
       "models": "a second adapter of this driver (fake.with_second_adapter): the recorded split wiphy dump and interface message again, derived under a wiphy index, phy name, ifindex and ifname of their own and a locally administered MAC",
       "record": "the split wiphy dump and the interface dump with two adapters of this driver plugged in; none was present when the fixtures were recorded"
+    },
+    {
+      "id": "channel_regulatory",
+      "models": "a channel's flags (disabled, no_ir, radar), maximum power and DFS state (fake.synthetic_channels, made-up values that match no real domain): the recorded wiphy dumps keep only each channel's frequency",
+      "record": "nothing: conformance/scrub.py drops a channel's regulatory state from every recording, since it names the region the recorder ran in; the cases that need one stay synthetic"
     }
   ]
 }
