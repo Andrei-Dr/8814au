@@ -544,6 +544,26 @@ mutant "the closing length of a pcapng block is not checked" pcap.py \
 	's/\Qdata, at + total - 4)[0] != total:\E/data, at + total - 4)[0] != total and False:/' \
 	test_a_pcapng_block_that_lies_about_its_length_is_refused test_pcap_read
 
+# ---- the stream: one reader, every frame handed out once or counted unread ----
+mutant "a block left in the middle is counted as handed out whole" _capture/session.py \
+	's/\Qtaken = cur[2] - length_hint(cur[1])\E/taken = None/' \
+	test_frames_left_in_a_block_are_counted_unread test_stream
+mutant "the next read does not take up what is left of the block" _capture/session.py \
+	's/\Qand length_hint(cur[1]) and not self._ring.stopped):\E/and False):/' \
+	test_the_next_call_takes_up_where_the_last_one_stopped test_stream
+mutant "a block leased and never handed out is skipped" _capture/session.py \
+	's/\Q            if cur is None or cur[0] != held.seq:\E\n\Q                return held\E\n/            if cur is None or cur[0] != held.seq:\n                pass\n/' \
+	test_an_interrupt_wherever_one_can_arrive test_stream
+mutant "a second reader is let in" _capture/session.py \
+	's/\Qif reader is not None and reader.gi_frame is not None:\E/if False:/' \
+	test_one_iterator_at_a_time test_stream
+mutant "stop is looked at only while the ring waits" _capture/session.py \
+	's/        if ring.stopped:\n            self.ended = .interrupted.\n            return None\n        held = ring.held/        held = ring.held/' \
+	test_stop_ends_the_stream_at_the_next_block test_stream
+mutant "a bound on the frames is counted per block" _capture/session.py \
+	's/\Qleft -= before - length_hint(it)\E/left -= before/' \
+	test_the_next_call_takes_up_where_the_last_one_stopped test_stream
+
 echo "capture mutants: $((total - fail)) of $total killed"
 [ "$fail" -eq 0 ] || exit 1
 rm -rf "$tmp"
