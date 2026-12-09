@@ -21,7 +21,9 @@
 # key are read under (update_attrib_sec_info()): no frame is bound to the
 # open port with the zeroes. And rtw_joinbss_update_stainfo() does it before
 # update_sta_info() marks the entry as linked, the mark a frame's binding
-# asks for first: an entry that was just allocated has its port open.
+# asks for first: an entry that was just allocated has its port open. The
+# port of a WPS association, which carries no data, is shut ahead of that
+# mark as well (one store).
 #
 # rtw_rx_key_install_sta() (core/rtw_recv.c): the cipher it read in the
 # entry counts for none when the caller brings no key, before the replay
@@ -164,6 +166,10 @@ fn == "join" {
 			pk++
 		else if (prev != "if (padapter->securitypriv.wps_ie_len != 0) {")
 			bad("a join shuts the port of a new 802.1X association outside tx_key_lock")
+		else if (ordered)
+			bad("a WPS join marks the entry as linked before its port is shut")
+		else
+			wps++
 	} else if (t == "psta->dot118021XPrivacy = padapter->securitypriv.dot11PrivacyAlgrthm;" \
 		   || t ~ /^_rtw_memset\(\(u8 \*\)&psta->(dot118021x_UncstKey|dot11tkiprxmickey|dot11tkiptxmickey), 0, sizeof\(union Keytype\)\);$/) {
 		if (lk)
@@ -188,6 +194,10 @@ fn == "join" {
 }
 
 END {
+	if (wps != 1) {
+		printf "FAIL nokey-sites: %d of 1 WPS shut of the port found ahead of the mark that the entry is linked\n", wps > "/dev/stderr"
+		failed = 1
+	}
 	if (locked != 2 || ordered != 1) {
 		printf "FAIL nokey-sites: %d of 2 joins shut the port and zero the key TX reads in one hold of tx_key_lock, %d of 1 does it before the entry is marked as linked\n", \
 			locked, ordered > "/dev/stderr"

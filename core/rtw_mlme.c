@@ -2112,6 +2112,17 @@ static struct sta_info *rtw_joinbss_update_stainfo(_adapter *padapter, struct wl
 			spin_unlock_irqrestore(&psta->sta_xmitpriv.tx_key_lock, flags);
 		}
 
+		/*
+		 * A WPS association carries no data frames (Albert, 2012/07/21: with
+		 * WPS the wps_ie_len is not 0). Its port is shut before the entry is
+		 * marked as linked too; one store, which a frame's binding reads
+		 * under tx_key_lock either before or after.
+		 */
+		if (padapter->securitypriv.wps_ie_len != 0) {
+			psta->ieee8021x_blocked = _TRUE;
+			padapter->securitypriv.wps_ie_len = 0;
+		}
+
 		update_sta_info(padapter, psta);
 
 		/* update station supportRate */
@@ -2124,14 +2135,6 @@ static struct sta_info *rtw_joinbss_update_stainfo(_adapter *padapter, struct wl
 
 		/* sta mode */
 		rtw_hal_set_odm_var(padapter, HAL_ODM_STA_INFO, psta, _TRUE);
-
-		/*	Commented by Albert 2012/07/21 */
-		/*	When doing the WPS, the wps_ie_len won't equal to 0 */
-		/*	And the Wi-Fi driver shouldn't allow the data packet to be tramsmitted. */
-		if (padapter->securitypriv.wps_ie_len != 0) {
-			psta->ieee8021x_blocked = _TRUE;
-			padapter->securitypriv.wps_ie_len = 0;
-		}
 
 
 		/*
