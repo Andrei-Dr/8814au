@@ -37,7 +37,9 @@ class Frame(object):
         try:
             self._rtap = radiotap.parse_rx(self.data)
         except RadiotapError as error:
-            self._rtap = error
+            # kept without its traceback: that leads back to this frame, and a frame held in such a cycle
+            # would live until the collector ran (for a frame the C helper made, for good)
+            self._rtap = error.with_traceback(None)
         return self._rtap
 
     @property
