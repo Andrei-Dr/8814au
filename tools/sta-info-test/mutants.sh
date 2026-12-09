@@ -322,8 +322,6 @@ mutant "station flags: associated not set" $F \
 	's/s \|= \(1u << RTW_STA_FLAG_ASSOCIATED\)\n\t\t\t     \| /s |= /'
 mutant "station flags: the mask without WME" $F \
 	's/\(1u << RTW_STA_FLAG_AUTHORIZED\) \| \(1u << RTW_STA_FLAG_WME\)/(1u << RTW_STA_FLAG_AUTHORIZED)/'
-mutant "station flags: a flag's bit is not nl80211's" $F \
-	's/#define RTW_STA_FLAG_ASSOCIATED\t\t7/#define RTW_STA_FLAG_ASSOCIATED\t\t6/'
 
 echo "$((total - fail)) of $total mutants killed"
 [ "$fail" -eq 0 ]

@@ -1023,15 +1023,25 @@ static bool sta_flags_are(const struct rtw_sta_flags_in *in, u32 mask, u32 set)
 	return m == mask && s == set;
 }
 
-/* the nl80211 values the flags stand for (include/uapi/linux/nl80211.h) */
+/*
+ * The flag numbers are nl80211's own: the host cannot include the kernel
+ * header, so the proof is the BUILD_BUG_ON set in rtw_cfg80211_fill_sta_flags()
+ * (pinned by tools/source-rules-test/station.rules). What the host can check
+ * is that no two flags share a number and each fits the mask word.
+ */
 static void test_sta_flags_values(void)
 {
-	CHECK(RTW_STA_FLAG_AUTHORIZED == 1);
-	CHECK(RTW_STA_FLAG_SHORT_PREAMBLE == 2);
-	CHECK(RTW_STA_FLAG_WME == 3);
-	CHECK(RTW_STA_FLAG_MFP == 4);
-	CHECK(RTW_STA_FLAG_AUTHENTICATED == 5);
-	CHECK(RTW_STA_FLAG_ASSOCIATED == 7);
+	const unsigned int v[] = {
+		RTW_STA_FLAG_AUTHORIZED, RTW_STA_FLAG_SHORT_PREAMBLE, RTW_STA_FLAG_WME,
+		RTW_STA_FLAG_MFP, RTW_STA_FLAG_AUTHENTICATED, RTW_STA_FLAG_ASSOCIATED,
+	};
+	unsigned int i, j;
+
+	for (i = 0; i < sizeof(v) / sizeof(v[0]); i++) {
+		CHECK(v[i] < 32);
+		for (j = i + 1; j < sizeof(v) / sizeof(v[0]); j++)
+			CHECK(v[i] != v[j]);
+	}
 }
 
 /*
