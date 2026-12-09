@@ -48,5 +48,29 @@ class Check(unittest.TestCase):
         self.assertEqual(provenance.parse_blame(out), {1: OURS, 2: UPSTREAM, 3: OURS})
 
 
+class CodeFacts(unittest.TestCase):
+    """Guard and condition fields copied from C are exempt only while they are code, not prose."""
+
+    def test_code_facts(self):
+        for s in ('CONFIG_80211D', '(CONFIG_IFACE_NUMBER > 2)', '!chains', 'in->have_signal',
+                  '(LINUX_VERSION_CODE < KERNEL_VERSION(3, 4, 0)) && !defined(COMPAT_KERNEL_RELEASE)',
+                  '(pattrib->encrypt == 1) || (pattrib->encrypt == 5)', 'defined CONFIG_X', '0x1f & MASK',
+                  'MLME_IS_MONITOR(padapter) && rtw_hal_rcr_check(padapter, RCR_APPFCS)', 'always', '--left'):
+            self.assertTrue(provenance.code_fact(s), s)
+
+    def test_prose_is_not(self):
+        for s in ('the upstream comment', 'Realtek: do not change', 'x y', 'CONFIG_A or CONFIG_B'):
+            self.assertFalse(provenance.code_fact(s), s)
+
+    def test_facts_files(self):
+        facts = {'api/params.json': {'params': [{'name': 'a', 'guard': ['CONFIG_X', 'not code at all']}]},
+                 'api/radiotap.json': {'rx': {'fields': [{'field': 'rate', 'when': 'in->rate <= 3'}],
+                                              'flags': [{'flag': 'WEP', 'when': 'set by the vendor'}]}}}
+        e = provenance.prose_in_code_fields(facts)
+        self.assertEqual(len(e), 2)
+        self.assertTrue(any('api/params.json' in x and 'not code at all' in x for x in e), e)
+        self.assertTrue(any('api/radiotap.json' in x and 'set by the vendor' in x for x in e), e)
+
+
 if __name__ == '__main__':
     unittest.main()

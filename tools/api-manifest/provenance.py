@@ -9,6 +9,12 @@ the names initializer or in an include/ X-macro table). Every such line must hav
 that is not the fork point and not one of its ancestors, so a line authored upstream can never reach the MIT
 files silently.
 
+Exempt: code facts. The generators also copy #if guard expressions (params.json, counters.json, nl80211.json)
+and the C conditions under which a radiotap field is written (radiotap.json "when"). Those are identifiers,
+version comparisons and short C conditions: facts about the interface, not expression, and many come from
+upstream lines unchanged. They are exempt only while they are code: prose_in_code_fields() (rule C10 of make
+check, no git needed) fails any such field that reads as prose, so prose cannot pass through the exemption.
+
   provenance.py --repo DIR --rev REV [--root TREE] [--fork SHA]
 
 reads the generator inputs from TREE (default: DIR, the checkout; pass an export of REV to gate a commit), blames
@@ -16,7 +22,9 @@ those files at REV in DIR, and prints one line per copied line that fails. Needs
 the gate on a repository, not in `make check` on an export. Standard library only, Python 3.9-compatible.
 """
 import argparse
+import json
 import os
+import re
 import subprocess
 import sys
 
@@ -27,6 +35,49 @@ import facts_params  # noqa: E402
 
 # The last upstream commit this fork starts from (the parent of its first own commit).
 FORK = '1840d7b2'
+
+
+def code_fact(text):
+    """Is TEXT a C or preprocessor expression (identifiers, numbers, operators, calls), not prose? Two words in
+    a row with no operator between them never occur in C except after `defined`."""
+    toks = re.findall(r'0[xX][0-9A-Fa-f]+|\d+|[A-Za-z_]\w*|->|&&|\|\||[=!<>]=|<<|>>|[-+*/%&|^~!<>?:.,()\[\]]|\s+|.',
+                      text)
+    prev = None
+    for tok in toks:
+        if tok.isspace():
+            continue
+        if not re.fullmatch(r'0[xX][0-9A-Fa-f]+|\d+|[A-Za-z_]\w*|->|&&|\|\||[=!<>]=|<<|>>|[-+*/%&|^~!<>?:.,()\[\]]',
+                            tok):
+            return False
+        word = re.fullmatch(r'[A-Za-z_]\w*', tok) is not None
+        if word and prev is not None and prev != 'defined' and re.fullmatch(r'[A-Za-z_]\w*|\d+', prev):
+            return False
+        prev = tok
+    return prev is not None
+
+
+# the fields generators fill with code copied from C: (file, how to reach the texts)
+CODE_FIELDS = (
+    ('api/params.json', lambda d: [g for p in d.get('params', []) for g in p.get('guard') or []]),
+    ('api/counters.json', lambda d: [g for c in d.get('counters', []) for g in c.get('guard') or []]),
+    ('api/nl80211.json', lambda d: [g for k, v in d.items() if isinstance(v, list)
+                                    for x in v if isinstance(x, dict) for g in x.get('guard') or []]),
+    ('api/radiotap.json', lambda d: [x['when'] for x in d.get('rx', {}).get('fields', []) + d.get('rx', {}).get('flags', [])
+                                     if 'when' in x]),
+)
+
+
+def prose_in_code_fields(facts):
+    """Problems: a guard or condition field in FACTS ({file: document}) that holds prose, not code."""
+    errs = []
+    for f, get in CODE_FIELDS:
+        if f not in facts:
+            continue
+        for text in get(facts[f]):
+            if not code_fact(text):
+                errs.append('%s: %r is prose in a field for code (guards, conditions); prose copied into the MIT '
+                            'manifest must come through the provenance gate, not a code field' % (f, text))
+    return errs
 
 
 def collect(root):
@@ -62,7 +113,25 @@ def check(sources, blame, upstream):
     return errs
 
 
+def main_code_fields(root):
+    """Rule C10: no prose in the manifest's code fields (no git needed: runs in make check)."""
+    facts = {}
+    for f, _ in CODE_FIELDS:
+        with open(os.path.join(root, f), encoding='utf-8') as fh:
+            facts[f] = json.load(fh)
+    errs = prose_in_code_fields(facts)
+    for e in errs:
+        print('api-manifest: C10: %s' % e)
+    if errs:
+        return 1
+    print('api-manifest: the guard and condition fields hold code facts only (exempt from the provenance gate)')
+    return 0
+
+
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] == '--code-fields':
+        return main_code_fields(argv[1] if len(argv) > 1 else '.')
     ap = argparse.ArgumentParser()
     ap.add_argument('--repo', required=True)
     ap.add_argument('--rev', default='HEAD')

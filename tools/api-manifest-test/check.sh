@@ -18,6 +18,9 @@
 #   C4  the SDK's @op functions are exactly the catalog's methods, each with the
 #       catalog's parameters and required-ness; a method not implemented yet is
 #       listed in api/pending.json (tools/api-manifest/opset.py)
+#   C10 the guard and condition fields the generators copy from C hold code
+#       facts, not prose: they are exempt from the provenance gate only while
+#       they are code (tools/api-manifest/provenance.py --code-fields)
 #   C9  the SDK's core imports the standard library and pyroute2 only, pyroute2
 #       from its three socket modules, and no adapter under ext/ is an @op
 #       (tools/api-manifest/imports.py, policy tools/api-manifest/imports.json)
@@ -57,6 +60,7 @@ rule C1-count count
 rule C2 $PYTHON -B -I $here/../api-manifest/schema.py $ROOT
 rule C3 $PYTHON -B -I $here/../api-manifest/closure.py $ROOT
 rule C4 $PYTHON -B -I $here/../api-manifest/opset.py $ROOT
+rule C10 $PYTHON -B -I $here/../api-manifest/provenance.py --code-fields $ROOT
 rule C9 $PYTHON -B -I $here/../api-manifest/imports.py $ROOT
 [ "$fail" -eq 0 ] || { echo "api-manifest-test: FAILED"; exit 1; }
 echo "api-manifest-test: all rules pass"

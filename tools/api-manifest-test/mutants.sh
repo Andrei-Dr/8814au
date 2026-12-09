@@ -141,6 +141,9 @@ mutant "an @op without a catalog method" python/src/rtl8814au/op_local.py \
 mutant "an @op whose parameter differs from the catalog's" python/src/rtl8814au/op_iface.py \
 	's/def iface_info\(ctx, ifname\):/def iface_info(ctx, name):/' \
 	'@op iface.info takes name'
+mutant "prose in a guard field" api/params.json \
+	's/"guard": \["0"\]/"guard": ["copied upstream prose here"]/' \
+	'is prose in a field for code'
 mutant "the core imports a third-party module" python/src/rtl8814au/ops.py \
 	's/^import time$/import time\nimport requests/m' \
 	'ops.py:16: imports requests'
