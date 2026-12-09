@@ -74,6 +74,9 @@
 #      of the interface and reported them as the vif's. The vif has neither:
 #      -ENOENT, which is what mac80211 answers for a monitor interface, and
 #      what ends a station dump as an empty list.
+#  12. every op in rtw_cfg80211_ops has a verdict in VIF_OPS below, and an op
+#      that has the vif's case itself tests for the vif. A new op fails the
+#      audit until it was read for a call on the vif.
 #
 # Environment: ROOT (the driver source tree, default ../..), so that the
 # negative tests can run the audit on scratch trees.
@@ -83,9 +86,55 @@ export LC_ALL
 
 here=$(cd "$(dirname "$0")" && pwd) || exit 2
 
-# The ops of rule 10 and of rule 11.
-VIF_REFUSED="remain_on_channel cancel_remain_on_channel external_auth set_power_mgmt"
-VIF_NOENT="get_key get_station dump_station"
+# Every op of rtw_cfg80211_ops, and what a call with the vif's netdev or
+# wireless device meets (rule 12). Read for each op in the driver and in
+# net/wireless of 6.1:
+#   refused   rule 10
+#   noent     rule 11
+#   own       the op has the vif's case itself and must test for the vif
+#             (change_virtual_intf: rule 7; del_virtual_intf takes the vif
+#             down; scan refuses it; the frame registrations of the vif are
+#             not the interface's)
+#   radio     the op takes no interface, or acts on the radio as a whole or
+#             reports it, and the vif is on that radio (cfg80211 refuses a
+#             monitor channel while another kind of interface is up)
+#   cfg80211  cfg80211 answers a monitor interface before the driver is
+#             called: the key commands -EINVAL (no key is allowed on a
+#             monitor interface), set_txq_params and del_station -EINVAL,
+#             the others -EOPNOTSUPP by the interface type
+#   unbuilt   not compiled in the default build (mesh, TDLS, scheduled scan,
+#             fast transition, the P2P device, GTK offload, ACS, rfkill
+#             polling, and the ops of kernels before 3.6); whoever builds
+#             one reads it for the vif first and gives it a verdict above
+VIF_OPS="
+change_virtual_intf:own add_key:cfg80211 get_key:noent del_key:cfg80211
+set_default_key:cfg80211 set_default_mgmt_key:cfg80211 set_rekey_data:unbuilt
+get_station:noent scan:own set_wiphy_params:radio connect:cfg80211
+disconnect:cfg80211 join_ibss:cfg80211 leave_ibss:cfg80211 set_tx_power:radio
+get_tx_power:radio set_power_mgmt:refused set_pmksa:cfg80211 del_pmksa:cfg80211
+flush_pmksa:cfg80211 add_virtual_intf:radio del_virtual_intf:own
+add_beacon:unbuilt set_beacon:unbuilt del_beacon:unbuilt start_ap:cfg80211
+change_beacon:cfg80211 stop_ap:cfg80211 set_mac_acl:cfg80211
+add_station:cfg80211 del_station:cfg80211 change_station:cfg80211
+dump_station:noent change_bss:cfg80211 set_txq_params:cfg80211
+set_channel:unbuilt get_mesh_config:unbuilt update_mesh_config:unbuilt
+join_mesh:unbuilt leave_mesh:unbuilt add_mpath:unbuilt del_mpath:unbuilt
+change_mpath:unbuilt get_mpath:unbuilt dump_mpath:unbuilt get_mpp:unbuilt
+dump_mpp:unbuilt set_monitor_channel:radio get_channel:radio
+remain_on_channel:refused cancel_remain_on_channel:refused
+start_p2p_device:unbuilt stop_p2p_device:unbuilt update_ft_ies:unbuilt
+mgmt_tx:cfg80211 update_mgmt_frame_registrations:own mgmt_frame_register:own
+action:unbuilt tdls_mgmt:unbuilt tdls_oper:unbuilt sched_scan_start:unbuilt
+sched_scan_stop:unbuilt suspend:unbuilt resume:unbuilt rfkill_poll:unbuilt
+dump_survey:unbuilt external_auth:refused
+"
+ops_with() { # ops_with <verdict>: the ops that have it
+	for o in $VIF_OPS; do
+		case $o in *:"$1") echo "${o%%:*}" ;; esac
+	done
+}
+VIF_REFUSED=$(ops_with refused | tr '\n' ' ')
+VIF_NOENT=$(ops_with noent | tr '\n' ' ')
 
 # vif_answered <function> <errno> <file>: the function answers the monitor vif
 # with -<errno>, and before that test nothing is called but the accessors
@@ -260,6 +309,35 @@ audit() {
 		}
 	done
 
+	# 12. every op has a verdict for a call on the vif, and no verdict is for an op that is gone
+	have=$(awk '/^static struct cfg80211_ops rtw_cfg80211_ops = \{$/ { p = 1; next }
+		    p && /^};/ { exit }
+		    p && /^[ \t]*\.[a-z_0-9]+ = / { sub(/^[ \t]*\./, ""); sub(/ = .*/, ""); print }' "$cfg" | sort | tr '\n' ' ')
+	want=$(for o in $VIF_OPS; do echo "${o%%:*}"; done | sort | tr '\n' ' ')
+	[ -n "$have" ] && [ "$have" = "$want" ] || {
+		echo "ioctl_cfg80211.c: the ops of rtw_cfg80211_ops and the audit's verdicts for a call on the monitor vif (VIF_OPS) differ:"
+		for x in $have; do case " $want" in *" $x "*) ;; *) echo "  no verdict for .$x" ;; esac; done
+		for x in $want; do case " $have" in *" $x "*) ;; *) echo "  a verdict for .$x, which rtw_cfg80211_ops does not have" ;; esac; done
+		bad=1
+	}
+	for o in $VIF_OPS; do
+		case ${o#*:} in refused | noent | own | radio | cfg80211 | unbuilt) ;;
+		*) echo "audit.sh: $o: no such verdict"; bad=1 ;;
+		esac
+	done
+	for op in $(ops_with own); do
+		fn=$(awk -v op="$op" '/^static struct cfg80211_ops rtw_cfg80211_ops = \{$/ { p = 1; next }
+			  p && /^};/ { exit }
+			  p && $1 == "." op && $2 == "=" { sub(/,$/, "", $3); print $3 }' "$cfg")
+		awk -v fn="$fn" 'fn != "" && $0 ~ ("^static (int|void) " fn "\\(") { p = 1 }
+		     p && /^}/ { exit }
+		     p && /rcu_access_pointer\(.*pmon_ndev\)|wdev != p?adapter->rtw_wdev|rtw_cfg80211_ndev_is_mon_vif\(/ { f = 1 }
+		     END { exit !f }' "$cfg" || {
+			echo "ioctl_cfg80211.c: .$op (${fn:-?}) must test for the monitor vif: it has the vif's case itself"
+			bad=1
+		}
+	done
+
 	# 4. the vif brought up beside an interface that is not in monitor mode
 	awk '/^static int rtw_cfg80211_monitor_if_open\(struct net_device \*ndev\)$/ { p = 1; next }
 	     p && /if \(!MLME_IS_MONITOR\(padapter\)\)$/ { c = NR }
@@ -403,6 +481,10 @@ selftest() {
 	neg "the interface's stations are listed as the vif's" $C 's/\tif \(rtw_cfg80211_ndev_is_mon_vif\(ndev\)\)\n\t\treturn -ENOENT;\n\n(\tif \(DBG_DUMP_STATION\)\n\t\tRTW_INFO\(FUNC_NDEV_FMT"\\n", FUNC_NDEV_ARG\(ndev\)\);\n\n\tif \(check_fwstate\(pmlmepriv, WIFI_STATION_STATE\)\) \{)/$1/'
 	neg "the list of the vif's stations fails where it should end" $C 's/(\tif \(rtw_cfg80211_ndev_is_mon_vif\(ndev\)\)\n\t\treturn )-ENOENT(;\n\n\tif \(DBG_DUMP_STATION\))/$1-EOPNOTSUPP$2/'
 	neg "the caller's station info is written before the vif is asked about" $C 's/(\tif \(rtw_cfg80211_ndev_is_mon_vif\(ndev\)\)\n\t\treturn -ENOENT;\n\n)(\tsinfo->filled = 0;\n\n)(\tif \(!mac\) \{)/$2$1$3/'
+	neg "an op is added to the driver with no verdict for a call on the vif" $C 's/(\t\.scan = cfg80211_rtw_scan,\n)/$1\t.set_bitrate_mask = cfg80211_rtw_set_bitrate_mask,\n/'
+	neg "a verdict is kept for an op the driver no longer has" $C 's/\t\.flush_pmksa = cfg80211_rtw_flush_pmksa,\n//'
+	neg "a scan request on the vif is kept in the interface's scan state" $C 's/\t\tif \(wdev != padapter->rtw_wdev\) \{\n\t\t\tret = -EOPNOTSUPP;\n\t\t\tgoto exit;\n\t\t\}\n//'
+	neg "the frame registrations of the vif become the interface's" $C 's/\tif \(wdev != adapter->rtw_wdev\)\n\t\tgoto exit;\n//'
 	S=core/rtw_ioctl_set.c
 	neg "the interface leaving monitor mode is not told to the vif" $S 's/\t\tif \(was_monitor != is_monitor\)\n\t\t\trtw_cfg80211_mon_vif_primary_mode\(padapter, is_monitor\);\n//'
 	neg "the vif is told on every change of the mode" $S 's/\t\tif \(was_monitor != is_monitor\)\n(\t\t\trtw_cfg80211_mon_vif_primary_mode\(padapter, is_monitor\);\n)/$1/'
