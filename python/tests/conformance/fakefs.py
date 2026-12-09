@@ -3,7 +3,7 @@
 """The kernel's files as the conformance cases read them, derived from the fake transport's world.
 
 The world's own files come first; /sys/class/net, /sys/class/ieee80211 and
-/proc/self/status are computed from its interfaces, wiphys and capabilities,
+/proc/self/status are computed from its interfaces, wiphys, capabilities and root flag,
 so a write through the SDK shows in the readback the way it does on a rig.
 """
 CAP_BITS = {'CAP_NET_ADMIN': 12, 'CAP_NET_RAW': 13}
@@ -24,7 +24,8 @@ class FakeFS(object):
         parts = path.strip('/').split('/')
         if parts == ['proc', 'self', 'status']:
             eff = sum(1 << CAP_BITS[c] for c in self.w['caps'] if c in CAP_BITS)
-            return 'Name:\tpython3\nCapEff:\t%016x\n' % eff
+            uid = 0 if self.w.get('root', True) else 1000
+            return 'Name:\tpython3\nUid:\t%d\t%d\t%d\t%d\nCapEff:\t%016x\n' % (uid, uid, uid, uid, eff)
         if parts[:3] == ['sys', 'class', 'ieee80211'] and len(parts) == 5 and parts[4] == 'index':
             for idx, p in self.w['wiphys'].items():
                 if p['name'] == parts[3]:

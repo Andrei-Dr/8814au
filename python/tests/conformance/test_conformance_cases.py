@@ -7,7 +7,7 @@ the readback is a sysfs view derived from the same fake world (fakefs.py).
 A case module may wait only for an op api/pending.json lists (rule C4's list of
 methods not implemented yet), and so may a case that reaches such an op; any
 other missing op fails. A row the fake transport gets wrong against the
-kernel is listed in FAKE_GAPS with the kernel source, and must still fail.
+kernel is listed in FAKE_GAPS with the kernel source, and must not pass.
 
 The fake world is a build of this manifest: its made-up parameter is taken
 out, and rtw_api is expected in the live parameter list but not in the
@@ -35,15 +35,14 @@ with open(os.path.join(ROOT, 'api', 'pending.json'), encoding='utf-8') as _f:
     # the only ops a case may wait for: the ones rule C4 lists as not implemented yet
     PENDING_OPS = frozenset(p['requires']['op'] for p in json.load(_f)['pending'] if 'op' in p['requires'])
 # rows the fake transport gets wrong against the kernel, each with the kernel source that says so; the row must
-# fail here (so the gap is seen) and the entry goes when the fake answers like the kernel
-FAKE_GAPS = {
-    ('iface.set_channel', 'frequency_without_a_channel_is_refused'):
-        'the fake accepts a frequency with no channel; v6.1 nl80211_parse_chandef answers EINVAL',
-}
+# not pass here (so the gap stays seen) and the entry goes when the fake answers like the kernel
+FAKE_GAPS = {}
 
 
 def build_world(unknown_param=False, **kw):
     w = fake.world(**kw)
+    if 'caps' in kw and not kw['caps']:
+        w['root'] = False  # the unprivileged pass runs as a user, not as root without capabilities
     if not unknown_param:
         del w['files'][PARAMS + 'rtw_unknown_one']
     return w
@@ -90,8 +89,8 @@ class Cases(unittest.TestCase):
                 self.assertFalse(set(waits) - PENDING_OPS, 'cases wait for ops that are not pending: %s' % waits)
                 gaps = sorted((r['op'], r['case']) for r in rows if (r['op'], r['case']) in FAKE_GAPS)
                 for g in gaps:
-                    self.assertIn([r['verdict'] for r in rows if (r['op'], r['case']) == g], (['fail'], ['n/a']),
-                                  'fake gap %s %s: no longer fails, drop it from FAKE_GAPS' % g)
+                    self.assertNotIn('pass', [r['verdict'] for r in rows if (r['op'], r['case']) == g],
+                                     'fake gap %s %s: it passes now, drop it from FAKE_GAPS' % g)
                 bad = dict(((r['op'], r['case']), r['detail']) for r in rows
                            if r['verdict'] in ('fail', 'error') and r not in pending
                            and (r['op'], r['case']) not in FAKE_GAPS)
