@@ -61,6 +61,11 @@ def _in_ring(ring, base, block_bytes):
         raise RingCorrupt('block_len', 'a block of %d bytes at %d in a ring of %d' % (block_bytes, base, len(ring)))
 
 
+def _at_least_zero(name, value):
+    if value < 0:
+        raise ValueError('%s must be 0 or more, not %d' % (name, value))
+
+
 def harvest(ring, base, block_bytes, table):
     """Fill table (an array of unsigned 32-bit words, WORDS per frame) for the block at ring[base:] and
     return the number of frames. Raises RingCorrupt for a block that is inconsistent, ValueError for a table
@@ -99,7 +104,9 @@ def harvest(ring, base, block_bytes, table):
 def frames(ring, base, block_bytes, start, limit, cls):
     """Frames start to start + limit of the block at ring[base:], as instances of cls. Each owns a copy of its
     stored bytes, so it stays valid when the block goes back to the kernel. Raises RingCorrupt as harvest()
-    does, and then makes no frame at all."""
+    does, and then makes no frame at all. Raises ValueError for a start or limit below zero."""
+    _at_least_zero('start', start)
+    _at_least_zero('limit', limit)
     _in_ring(ring, base, block_bytes)
     count = _BLOCK.unpack_from(ring, base)[3]
     if count > block_bytes // _FRAME_HDR:
@@ -167,11 +174,12 @@ def write_records(fd, ring, base, block_bytes, kind, limit, room):
     judged only where at least 4 bytes were stored.
 
     The frame bytes go from the ring to the file without a copy in between (writev); only the record headers
-    are laid out here. Raises RingCorrupt as harvest() does, before a byte is written, and OSError when a
-    write fails: how much of the block reached the file is then unknown, and the caller cuts the file back to
-    where it was. No view of the ring outlives the call, however it ends."""
+    are laid out here. Raises ValueError for a limit below zero, RingCorrupt as harvest() does, before a byte
+    is written, and OSError when a write fails: how much of the block reached the file is then unknown, and
+    the caller cuts the file back to where it was. No view of the ring outlives the call, however it ends."""
     if kind != PCAP and kind != PCAPNG:
         raise ValueError('kind must be PCAP or PCAPNG, not %r' % (kind,))
+    _at_least_zero('limit', limit)
     _in_ring(ring, base, block_bytes)
     count = _BLOCK.unpack_from(ring, base)[3]
     if count > block_bytes // _FRAME_HDR:

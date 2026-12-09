@@ -142,6 +142,15 @@ static int take_ring(PyObject *obj, Py_buffer *ring)
 	return 0;
 }
 
+/* A start or limit below zero, refused by its name as the twin refuses it. Returns 0, or -1 with ValueError set. */
+static int at_least_zero(const char *name, long long value)
+{
+	if (value >= 0)
+		return 0;
+	PyErr_Format(PyExc_ValueError, "%s must be 0 or more, not %lld", name, value);
+	return -1;
+}
+
 PyDoc_STRVAR(harvest_doc,
 "harvest(ring, base, block_bytes, table) -> frames\n\n"
 "Fill table (an array of unsigned 32-bit words, WORDS per frame) for the block at ring[base:] and return\n"
@@ -175,13 +184,9 @@ static PyObject *fast_harvest(PyObject *self, PyObject *args)
 	return PyLong_FromLongLong(count);
 }
 
-/* Python's slice bound for a sequence of count items: below zero counts from the end, and both ends clamp */
+/* a window end (never below zero) for a sequence of count items: past the end is the end */
 static int64_t bound(long long at, int64_t count)
 {
-	if (at < 0) {
-		at += count;
-		return at < 0 ? 0 : at;
-	}
 	return at > count ? count : at;
 }
 
@@ -189,7 +194,8 @@ PyDoc_STRVAR(frames_doc,
 "frames(ring, base, block_bytes, start, limit, cls) -> list\n\n"
 "Frames start to start + limit of the block at ring[base:], as instances of cls (a subclass of FrameBase).\n"
 "Each owns a copy of its stored bytes, so it stays valid when the block goes back to the kernel. Raises\n"
-"RingCorrupt as harvest() does, and then makes no frame at all.");
+"RingCorrupt as harvest() does, and then makes no frame at all. Raises ValueError for a start or limit below\n"
+"zero.");
 
 static PyObject *fast_frames(PyObject *self, PyObject *args)
 {
@@ -209,6 +215,8 @@ static PyObject *fast_frames(PyObject *self, PyObject *args)
 		return NULL;
 	if (!PyArg_ParseTuple(args, "OLLLLO:frames", &ring_obj, &base, &block_bytes, &start, &limit, &cls))
 		return NULL;
+	if (at_least_zero("start", start) < 0 || at_least_zero("limit", limit) < 0)
+		return NULL;
 	if (!PyType_Check(cls) || !PyType_IsSubtype((PyTypeObject *)cls, (PyTypeObject *)state->frame_base)) {
 		PyErr_SetString(PyExc_TypeError, "cls must be a subclass of FrameBase");
 		return NULL;
@@ -222,16 +230,9 @@ static PyObject *fast_frames(PyObject *self, PyObject *args)
 		goto done;
 	}
 	/* the window start..start + limit as a slice of the block's frames would take it */
-	if (limit > 0 && start > LLONG_MAX - limit)
-		end = LLONG_MAX;
-	else if (limit < 0 && start < LLONG_MIN - limit)
-		end = LLONG_MIN;
-	else
-		end = start + limit;
+	end = start > LLONG_MAX - limit ? LLONG_MAX : start + limit;
 	lo = bound(start, w.count);
-	hi = bound(end, w.count);
-	if (hi < lo)
-		hi = lo;
+	hi = bound(end, w.count);               /* end >= start, so hi >= lo */
 	out = PyList_New((Py_ssize_t)(hi - lo));
 	if (!out)
 		goto done;
@@ -274,9 +275,9 @@ PyDoc_STRVAR(write_records_doc,
 "Write the frames of the block at ring[base:] to the file descriptor fd as records of kind (0 pcap, 1\n"
 "pcapng), from the block's first frame on: at most limit frames, and at most room bytes, stopping before\n"
 "the record that would cross it. The frame bytes go from the ring to the file without a copy (writev),\n"
-"and the interpreter is not held while the file is written. Raises RingCorrupt as harvest() does, before\n"
-"a byte is written, and OSError when a write fails: how much of the block reached the file is then\n"
-"unknown.");
+"and the interpreter is not held while the file is written. Raises ValueError for a limit below zero,\n"
+"RingCorrupt as harvest() does, before a byte is written, and OSError when a write fails: how much of the\n"
+"block reached the file is then unknown.");
 
 #define BATCH_PIECES 1024
 #define BATCH_FRAMES (BATCH_PIECES / CAP_PIECES_PER_FRAME)
@@ -318,6 +319,8 @@ static PyObject *fast_write_records(PyObject *self, PyObject *args)
 		PyErr_Format(PyExc_ValueError, "kind must be PCAP or PCAPNG, not %R", kind_obj);
 		return NULL;
 	}
+	if (at_least_zero("limit", limit) < 0)
+		return NULL;
 	cap_records_begin(&r, kind, limit, room);
 	most = sysconf(_SC_IOV_MAX);
 	if (most >= CAP_PIECES_PER_FRAME && most < max_pieces)
@@ -334,11 +337,6 @@ static PyObject *fast_write_records(PyObject *self, PyObject *args)
 		;
 	if (got < 0) {
 		refused = 1;
-		goto done;
-	}
-	if (limit < 0) {
-		PyErr_SetString(PyExc_ValueError, "negative count");
-		failed = 1;
 		goto done;
 	}
 	cap_open(&w, ring.buf, (uint64_t)ring.len, base, block_bytes, &e);

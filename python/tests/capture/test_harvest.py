@@ -152,6 +152,15 @@ class Corrupt(unittest.TestCase):
             self.assertEqual((caught.exception.reason, str(caught.exception)), ('block_len', str(want.exception)))
             self.assertLess(peak, 1 << 20, count)
 
+    def test_a_window_below_zero_is_refused_by_name_before_the_ring_is_read(self):
+        for buf in (self.buf, self.buf[:40]):
+            for start, limit, said in ((0, -1, 'limit must be 0 or more, not -1'),
+                                       (-1, 1, 'start must be 0 or more, not -1'),
+                                       (-(1 << 62), -(1 << 62), 'start must be 0 or more, not %d' % -(1 << 62))):
+                with self.assertRaises(ValueError) as caught:
+                    _py.frames(buf, 0, BLOCK, start, limit, PyFrame)
+                self.assertEqual(str(caught.exception), said)
+
     def test_a_chain_that_ends_early(self):
         self.frame_field(48, 0, 0)
         self.refuse('chain')

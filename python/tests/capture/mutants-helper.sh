@@ -131,9 +131,27 @@ hmutant "Python: write_records() sizes its table before the whole block is found
 hmutant "C: frames() makes a window one frame short" $helper_src/module.c \
 	's/\Qhi = bound(end, w.count);\E/hi = bound(end, w.count);\n\tif (hi > 0)\n\t\thi--;/' \
 	test_a_window_of_the_block test_fast
-hmutant "C: frames() takes a window end below its start as one from the end" $helper_src/module.c \
-	's/\t\Qif (hi < lo)\E\n\t\t\Qhi = lo;\E\n/\tif (hi < lo)\n\t\thi = w.count;\n/' \
+hmutant "C: frames() takes a start below zero" $helper_src/module.c \
+	's/\Qat_least_zero("start", start) < 0 || \E//' \
+	test_a_window_below_zero_is_refused_by_name_before_the_ring_is_read test_fast
+hmutant "C: frames() takes a limit below zero" $helper_src/module.c \
+	's/\Q || at_least_zero("limit", limit) < 0\E//' \
+	test_a_window_below_zero_is_refused_by_name_before_the_ring_is_read test_fast
+hmutant "C: frames() lets a window end overflow" $helper_src/module.c \
+	's/\Qend = start > LLONG_MAX - limit ? LLONG_MAX : start + limit;\E/end = start > LLONG_MAX - limit ? 0 : start + limit;/' \
 	test_the_window_is_the_twins_for_any_start_and_limit test_fast
+hmutant "C: write_records() takes a limit below zero" $helper_src/module.c \
+	's/\t\Qif (at_least_zero("limit", limit) < 0)\E\n\t\treturn NULL;\n//' \
+	test_a_limit_below_zero_is_refused_by_name_before_the_ring_is_read test_fast
+hmutant "Python: frames() takes a start below zero" python/src/rtl8814au/_capture/_py.py \
+	's/\Q    _at_least_zero(\E.start.\Q, start)\E\n//' \
+	test_a_window_below_zero_is_refused_by_name_before_the_ring_is_read test_harvest
+hmutant "Python: write_records() takes a limit below zero" python/src/rtl8814au/_capture/_py.py \
+	's/(\Q(kind,))\E\n)\Q    _at_least_zero(\E.limit.\Q, limit)\E\n/$1/' \
+	test_a_limit_below_zero_is_refused_by_name_before_the_ring_is_read test_write_records
+hmutant "Python: a value below zero is taken" python/src/rtl8814au/_capture/_py.py \
+	's/\Q    if value < 0:\E/    if value < -1:/' \
+	test_a_window_below_zero_is_refused_by_name_before_the_ring_is_read test_harvest
 hmutant "C: frames() makes frames of any class" $helper_src/module.c \
 	's/\Q!PyType_IsSubtype((PyTypeObject *)cls, (PyTypeObject *)state->frame_base)\E/0/' \
 	test_only_its_own_frame_classes_can_be_made test_fast

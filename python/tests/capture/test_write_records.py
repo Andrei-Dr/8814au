@@ -169,6 +169,13 @@ class Writer(unittest.TestCase):
         with self.assertRaises(ValueError):
             _py.write_records(self.fd, self.block(), 0, BLOCK, 2, ALL, ALL)
 
+    def test_a_limit_below_zero_is_refused_by_name_before_the_ring_is_read(self):
+        for buf in (self.block(), self.block()[:40]):
+            with self.assertRaises(ValueError) as caught:
+                _py.write_records(self.fd, buf, 0, BLOCK, _py.PCAP, -1, ALL)
+            self.assertEqual(str(caught.exception), 'limit must be 0 or more, not -1')
+        self.assertEqual(self.written(), b'')
+
     def test_the_whole_block_is_checked_before_anything_is_sized_by_its_count(self):
         # a block of 48 MiB in a ring of one page, its header claiming as many frames as such a block could hold
         # or more than any could: refused with harvest()'s own reason and sentence, before a table of that

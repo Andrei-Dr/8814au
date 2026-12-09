@@ -428,9 +428,10 @@ class ItsOwn(unittest.TestCase):
         self.assertEqual((type(frame), frame.cap_len, frame.note), (Mine, 58, 'kept'))
 
     def test_the_window_is_the_twins_for_any_start_and_limit(self):
+        # (a start or limit below zero is refused by both: test_harvest.Corrupt, run here by Corrupt)
         want = [f[0] for f in test_frame.FRAMES]
-        for start in (-5, -3, -2, -1, 0, 1, 2, 3, 4, 1 << 62, -(1 << 62)):
-            for limit in (-(1 << 62), -4, -1, 0, 1, 2, 3, 4, 1 << 62):
+        for start in (0, 1, 2, 3, 4, 1 << 62):
+            for limit in (0, 1, 2, 3, 4, (1 << 63) - 5, 1 << 62):
                 pure = [f.data for f in _py.frames(self.buf, 0, BLOCK, start, limit, PyFrame)]
                 self.assertEqual([f.data for f in self.frames(start, limit)], pure, (start, limit))
                 self.assertLessEqual(len(pure), len(want))

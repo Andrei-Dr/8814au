@@ -10,7 +10,7 @@
  *   H <frames or -1> <reason> <crc32 of the table> | <sentence>
  *   W <frames or -1> <reason> <crc32 over every frame's values and stored bytes> | <sentence>
  *   R <frames> <bytes> <cut> <malformed> <crc32 of the records>     or  R -1 <reason> | <sentence>
- *                                                                   or  R ! kind   or   R ! negative
+ *                                                                   or  R ! kind   or   R ! limit
  *
  * A line `A table-as-hex offset avail buffer-as-hex` is a radiotap header instead: its values are read where
  * the layout table says, as the helper's apply() does, and printed in slot order (- for a slot without a
@@ -125,6 +125,10 @@ static void records(int64_t base, int64_t block_bytes, int64_t kind, int64_t mos
 		printf("R ! kind\n");
 		return;
 	}
+	if (most < 0) {
+		printf("R ! limit\n");
+		return;
+	}
 	memset(&e, 0, sizeof(e));
 	if (cap_peek(ring, ring_len, base, block_bytes, &count, &e) < 0 ||
 	    cap_open(&w, ring, ring_len, base, block_bytes, &e) < 0)
@@ -134,10 +138,6 @@ static void records(int64_t base, int64_t block_bytes, int64_t kind, int64_t mos
 			;
 	if (more < 0) {
 		printf("R -1 %s | %s\n", cap_reason_name(e.reason), cap_describe(&e, text, sizeof(text)));
-		return;
-	}
-	if (most < 0) {
-		printf("R ! negative\n");
 		return;
 	}
 	cap_open(&w, ring, ring_len, base, block_bytes, &e);
