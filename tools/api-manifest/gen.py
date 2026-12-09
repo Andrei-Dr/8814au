@@ -7,6 +7,11 @@
                                 and include/rtw_api_id.h
   gen.py --check [--root DIR]   exit 1 and name each generated file that differs
                                 from what the source makes now (rule C1)
+  gen.py --check-bump REF [--root DIR]
+                                at landing: exit 1 when the structure of the facts
+                                changed since git REF and api/api.lock did not
+                                (rule C8); a REF with no api/id.json is the
+                                manifest's first landing
 
 The source is read as text: no kernel tree, no build, no preprocessor. Each
 fact carries the #if text it sits under, so the files describe every build the
@@ -15,6 +20,7 @@ source can make; what one loaded module has is read at run time by the SDK.
 import argparse
 import json
 import os
+import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -64,14 +70,41 @@ def outputs(root):
     return out
 
 
+def check_bump(root, ref):
+    """Rule C8 against git REF: api/id.json there and here (C1 keeps this one current)."""
+    p = subprocess.run(['git', '-C', root, 'show', '%s:%s' % (ref, api_id.ID_FILE)],
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+    if p.returncode != 0:
+        q = subprocess.run(['git', '-C', root, 'rev-parse', '--verify', '--quiet', ref + '^{commit}'],
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        if q.returncode != 0:
+            print('api-manifest: C8: %s is not a commit' % ref)
+            return 2
+        base = None
+    else:
+        base = json.loads(p.stdout)
+    with open(os.path.join(root, api_id.ID_FILE), encoding='utf-8') as f:
+        now = json.load(f)
+    errs = api_id.bump_errors(base, now)
+    for e in errs:
+        print('api-manifest: %s' % e)
+    if not errs:
+        print('api-manifest: C8 ok against %s: %s' % (ref, 'the manifest lands for the first time' if base is None
+                                                      else '%s -> %s' % (base['rtw_api'], now['rtw_api'])))
+    return 1 if errs else 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     g = ap.add_mutually_exclusive_group(required=True)
     g.add_argument('--write', action='store_true')
     g.add_argument('--check', action='store_true')
+    g.add_argument('--check-bump', metavar='REF')
     ap.add_argument('--root', default=os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
     a = ap.parse_args(argv)
     root = os.path.abspath(a.root)
+    if a.check_bump:
+        return check_bump(root, a.check_bump)
     try:
         outs = outputs(root)
     except ERRORS as e:

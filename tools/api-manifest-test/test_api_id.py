@@ -56,5 +56,36 @@ class ApiId(unittest.TestCase):
         self.assertTrue(h.startswith('/* SPDX-License-Identifier: GPL-2.0 */'))
 
 
+
+def doc(api):
+    return api_id.id_document(api)
+
+
+class Bump(unittest.TestCase):
+    """Rule C8 (at landing): a changed structure since the base needs a new api.lock version."""
+
+    def test_same_structure_same_version(self):
+        self.assertEqual(api_id.bump_errors(doc('1.0+aaaaaaaaaaaa'), doc('1.0+aaaaaaaaaaaa')), [])
+
+    def test_changed_structure_needs_a_bump(self):
+        e = api_id.bump_errors(doc('1.0+aaaaaaaaaaaa'), doc('1.0+bbbbbbbbbbbb'))
+        self.assertTrue(any('api/api.lock is still 1.0' in x for x in e), e)
+        self.assertEqual(api_id.bump_errors(doc('1.0+aaaaaaaaaaaa'), doc('1.1+bbbbbbbbbbbb')), [])
+        self.assertEqual(api_id.bump_errors(doc('1.3+aaaaaaaaaaaa'), doc('2.0+bbbbbbbbbbbb')), [])
+
+    def test_a_hand_bump_without_a_structural_change_is_allowed(self):
+        # a changed meaning (what a counter counts) moves no structure: review asks for the bump
+        self.assertEqual(api_id.bump_errors(doc('1.0+aaaaaaaaaaaa'), doc('1.1+aaaaaaaaaaaa')), [])
+
+    def test_the_version_never_goes_back(self):
+        e = api_id.bump_errors(doc('1.2+aaaaaaaaaaaa'), doc('1.1+bbbbbbbbbbbb'))
+        self.assertTrue(any('goes back' in x for x in e), e)
+        e = api_id.bump_errors(doc('2.0+aaaaaaaaaaaa'), doc('1.9+aaaaaaaaaaaa'))
+        self.assertTrue(any('goes back' in x for x in e), e)
+
+    def test_no_manifest_at_the_base_is_its_first_landing(self):
+        self.assertEqual(api_id.bump_errors(None, doc('1.0+bbbbbbbbbbbb')), [])
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -65,6 +65,22 @@ def id_document(api):
     return {'rtw_api': api, 'major': int(m.group(1)), 'minor': int(m.group(2)), 'hash': m.group(3)}
 
 
+def bump_errors(base, now):
+    """Rule C8: BASE and NOW are api/id.json documents (BASE None when the base ref has no manifest yet). A
+    structure that changed since the base needs a new MAJOR.MINOR in api/api.lock; the version never goes back.
+    A bump with no structural change is allowed (a changed meaning moves no structure; review asks for it)."""
+    if base is None:
+        return []
+    old, new = (base['major'], base['minor']), (now['major'], now['minor'])
+    if new < old:
+        return ['C8: api/api.lock goes back from %d.%d to %d.%d' % (old + new)]
+    if base['hash'] != now['hash'] and new == old:
+        return ['C8: the structure of the facts changed since the base (%s -> %s) and api/api.lock is still %d.%d: '
+                'bump MINOR for an addition, MAJOR for a removal, a rename or a changed meaning'
+                % ((base['hash'], now['hash']) + old)]
+    return []
+
+
 def header(api):
     # The generated header is driver source (GPL-2.0): REUSE must not read the tag written out below as this
     # file's own license.
