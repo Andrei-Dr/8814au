@@ -888,9 +888,9 @@ mutant "defrag: the MIC check reads the key in the station entry" $R \
 
 W=rtw_security.c
 mutant "defrag: TKIP decrypts with the key in the station entry" $W \
-	's/(prwskey = psecuritypriv->dot118021XGrpKey\[prxattrib->key_index\]\.skey;\n\t+prwskeylen = 16;\n\t+\} else \{\n(?:[^\n]*\n){6}\t+)prwskey = &stainfo->rx_key\.sw_key\[0\];/$1prwskey = &stainfo->dot118021x_UncstKey.skey[0];/'
+	's/(prwskey = psecuritypriv->dot118021XGrpKey\[prxattrib->key_index\]\.skey;\n\t+prwskeylen = 16;\n\t+\} else \{\n\t+\/\* the pairwise key as RX took it over \(rtw_rx_key_install\(\)\) \*\/\n\t+)prwskey = &stainfo->rx_key\.sw_key\[0\];/$1prwskey = &stainfo->dot118021x_UncstKey.skey[0];/'
 mutant "defrag: CCMP decrypts with the key in the station entry" $W \
-	's/(\} else \{\n(?:[^\n]*\n){6}\t+)prwskey = &stainfo->rx_key\.sw_key\[0\];(\n\t+\}\n\n\t+length = )/$1prwskey = &stainfo->dot118021x_UncstKey.skey[0];$2/'
+	's/(\} else \{\n\t+\/\* the pairwise key as RX took it over \(rtw_rx_key_install\(\)\) \*\/\n\t+)prwskey = &stainfo->rx_key\.sw_key\[0\];(\n\t+\}\n\n\t+length = )/$1prwskey = &stainfo->dot118021x_UncstKey.skey[0];$2/'
 mutant "WEP: ICV not compared" $W \
 	's/\treturn payload\[length - 4\] == \(u8\)crc && /\treturn 1 || payload[length - 4] == (u8)crc \&\& /'
 mutant "WEP: first ICV byte not compared" $W \
