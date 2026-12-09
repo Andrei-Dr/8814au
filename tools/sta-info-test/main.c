@@ -23,6 +23,7 @@ typedef uint64_t u64;
 #include "rtw_chain_signal.h"
 #include "rtw_sta_session.h"
 #include "rtw_rx_bar.h"
+#include "rtw_sta_flags.h"
 
 static unsigned long t_checks, t_failures;
 
@@ -910,6 +911,118 @@ static void test_bar(void)
 		CHECK(!rtw_rx_bar_moves_window(1, 0xffff, (u16)ssn));
 }
 
+#define SF(f) (1u << RTW_STA_FLAG_##f)
+
+static bool sta_flags_are(const struct rtw_sta_flags_in *in, u32 mask, u32 set)
+{
+	u32 m = 0xa5a5a5a5, s = 0x5a5a5a5a;
+
+	rtw_sta_flags(in, &m, &s);
+	return m == mask && s == set;
+}
+
+/* the nl80211 values the flags stand for (include/uapi/linux/nl80211.h) */
+static void test_sta_flags_values(void)
+{
+	CHECK(RTW_STA_FLAG_AUTHORIZED == 1);
+	CHECK(RTW_STA_FLAG_SHORT_PREAMBLE == 2);
+	CHECK(RTW_STA_FLAG_WME == 3);
+	CHECK(RTW_STA_FLAG_MFP == 4);
+	CHECK(RTW_STA_FLAG_AUTHENTICATED == 5);
+	CHECK(RTW_STA_FLAG_ASSOCIATED == 7);
+}
+
+/*
+ * The flags of a station dump: the cases an AP and a station go through, one
+ * at a time.
+ */
+static void test_sta_flags_fixed(void)
+{
+	const u32 ap_mask = SF(AUTHORIZED) | SF(SHORT_PREAMBLE) | SF(WME) | SF(MFP)
+			    | SF(AUTHENTICATED) | SF(ASSOCIATED);
+	const u32 sta_mask = SF(AUTHORIZED) | SF(WME) | SF(MFP) | SF(AUTHENTICATED)
+			     | SF(ASSOCIATED);
+	struct rtw_sta_flags_in in;
+
+	/* no role this models (ad-hoc, mesh, a station not linked): no flag at all */
+	memset(&in, 0, sizeof(in));
+	CHECK(sta_flags_are(&in, 0, 0));
+	in.associated = in.authenticated = in.wme = in.mfp = in.short_preamble = true;
+	CHECK(sta_flags_are(&in, 0, 0));
+
+	/* AP: an entry that has only authenticated; its port is not shut yet, still not authorized */
+	memset(&in, 0, sizeof(in));
+	in.ap_role = true;
+	in.authenticated = true;
+	CHECK(sta_flags_are(&in, ap_mask, SF(AUTHENTICATED)));
+	/* AP, WPA2: associated, the port shut until the pairwise key is in place */
+	in.associated = true;
+	in.port_blocked = true;
+	in.wme = in.mfp = in.short_preamble = true;
+	CHECK(sta_flags_are(&in, ap_mask,
+			    SF(AUTHENTICATED) | SF(ASSOCIATED) | SF(WME) | SF(MFP) | SF(SHORT_PREAMBLE)));
+	/* the key in place: the port opens */
+	in.port_blocked = false;
+	CHECK(sta_flags_are(&in, ap_mask, ap_mask));
+	/* AP, open network: authorized at the association, no WME / MFP / short preamble */
+	memset(&in, 0, sizeof(in));
+	in.ap_role = in.associated = true;
+	CHECK(sta_flags_are(&in, ap_mask, SF(AUTHENTICATED) | SF(ASSOCIATED) | SF(AUTHORIZED)));
+
+	/* station role, linked to its AP: the AP's entry; short preamble is not known here */
+	memset(&in, 0, sizeof(in));
+	in.sta_linked = in.associated = in.port_blocked = in.wme = true;
+	in.short_preamble = true;
+	CHECK(sta_flags_are(&in, sta_mask, SF(AUTHENTICATED) | SF(ASSOCIATED) | SF(WME)));
+	in.port_blocked = false;
+	CHECK(sta_flags_are(&in, sta_mask, SF(AUTHENTICATED) | SF(ASSOCIATED) | SF(WME) | SF(AUTHORIZED)));
+	/* linked, but the AP's entry is not marked linked yet: nothing set */
+	in.associated = false;
+	CHECK(sta_flags_are(&in, sta_mask, 0));
+}
+
+/* Every input, against the rule stated once more in plain terms. */
+static void test_sta_flags_all(void)
+{
+	unsigned int v;
+
+	for (v = 0; v < 256; v++) {
+		struct rtw_sta_flags_in in;
+		bool ap = v & 1, linked = v & 2, auth = v & 4, assoc = v & 8;
+		bool blocked = v & 16, wme = v & 32, mfp = v & 64, sp = v & 128;
+		u32 mask = 0, set = 0;
+
+		in.ap_role = ap;
+		in.sta_linked = linked;
+		in.authenticated = auth;
+		in.associated = assoc;
+		in.port_blocked = blocked;
+		in.wme = wme;
+		in.mfp = mfp;
+		in.short_preamble = sp;
+		if (ap || linked) {
+			mask = SF(AUTHORIZED) | SF(WME) | SF(MFP) | SF(AUTHENTICATED) | SF(ASSOCIATED);
+			if (ap)
+				mask |= SF(SHORT_PREAMBLE);
+			if (assoc)
+				set |= SF(ASSOCIATED) | SF(AUTHENTICATED);
+			if (ap && auth)
+				set |= SF(AUTHENTICATED);
+			if (assoc && !blocked)
+				set |= SF(AUTHORIZED);
+			if (assoc && wme)
+				set |= SF(WME);
+			if (assoc && mfp)
+				set |= SF(MFP);
+			if (ap && assoc && sp)
+				set |= SF(SHORT_PREAMBLE);
+		}
+		CHECK(sta_flags_are(&in, mask, set));
+		/* set never names a flag the mask does not */
+		CHECK((set & ~mask) == 0);
+	}
+}
+
 int main(void)
 {
 	test_rate_fixed();
@@ -929,6 +1042,9 @@ int main(void)
 	test_session_fixed();
 	test_session_random(200000);
 	test_bar();
+	test_sta_flags_values();
+	test_sta_flags_fixed();
+	test_sta_flags_all();
 
 	printf("%lu checks, %lu failures\n", t_checks, t_failures);
 	return t_failures ? 1 : 0;

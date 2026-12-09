@@ -44,10 +44,12 @@
 #define STATION_INFO_PEER_PM		BIT(NL80211_STA_INFO_PEER_PM)
 #define STATION_INFO_NONPEER_PM		BIT(NL80211_STA_INFO_NONPEER_PM)
 #define STATION_INFO_ASSOC_REQ_IES	0
+#define STATION_INFO_STA_FLAGS		BIT(NL80211_STA_INFO_STA_FLAGS)
 #endif /* Linux kernel >= 4.0.0 */
 
 #include <rtw_wifi_regd.h>
 #include <rtw_tx_rate_info.h>
+#include <rtw_sta_flags.h>
 
 #define RTW_MAX_MGMT_TX_CNT (8)
 #define RTW_MAX_MGMT_TX_MS_GAS (500)
@@ -2878,6 +2880,39 @@ static void rtw_cfg80211_fill_chain_signal(struct sta_info *psta,
 }
 
 /*
+ * The peer's state as station flags (rtw_sta_flags.h says which, from what):
+ * authorized is the 802.1X port the data path keeps, so `iw station dump`
+ * shows whether this driver lets the peer's data through.
+ */
+static void rtw_cfg80211_fill_sta_flags(_adapter *padapter, struct sta_info *psta,
+	bool sta_linked, struct station_info *sinfo)
+{
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 0, 0))
+	struct rtw_sta_flags_in in;
+	u32 state = psta->state;
+
+	BUILD_BUG_ON(RTW_STA_FLAG_AUTHORIZED != NL80211_STA_FLAG_AUTHORIZED);
+	BUILD_BUG_ON(RTW_STA_FLAG_SHORT_PREAMBLE != NL80211_STA_FLAG_SHORT_PREAMBLE);
+	BUILD_BUG_ON(RTW_STA_FLAG_WME != NL80211_STA_FLAG_WME);
+	BUILD_BUG_ON(RTW_STA_FLAG_MFP != NL80211_STA_FLAG_MFP);
+	BUILD_BUG_ON(RTW_STA_FLAG_AUTHENTICATED != NL80211_STA_FLAG_AUTHENTICATED);
+	BUILD_BUG_ON(RTW_STA_FLAG_ASSOCIATED != NL80211_STA_FLAG_ASSOCIATED);
+
+	in.ap_role = MLME_IS_AP(padapter) ? true : false;
+	in.sta_linked = sta_linked;
+	in.authenticated = (state & (WIFI_FW_AUTH_SUCCESS | WIFI_FW_ASSOC_STATE | WIFI_FW_ASSOC_SUCCESS)) ? true : false;
+	in.associated = (state & _FW_LINKED) ? true : false;
+	in.port_blocked = READ_ONCE(psta->ieee8021x_blocked) ? true : false;
+	in.wme = psta->qos_option ? true : false;
+	in.mfp = (psta->flags & WLAN_STA_MFP) ? true : false;
+	in.short_preamble = (psta->flags & WLAN_STA_SHORT_PREAMBLE) ? true : false;
+	rtw_sta_flags(&in, &sinfo->sta_flags.mask, &sinfo->sta_flags.set);
+	if (sinfo->sta_flags.mask)
+		sinfo->filled |= STATION_INFO_STA_FLAGS;
+#endif
+}
+
+/*
  * What get_station and dump_station report about one peer: both go through
  * here, so a field is never in one answer and missing from the other.
  * psta is NULL for a mesh peer link that has no station entry yet.
@@ -2905,6 +2940,7 @@ static void rtw_cfg80211_fill_sta_info(_adapter *padapter, struct sta_info *psta
 		sinfo->filled |= STATION_INFO_SIGNAL;
 		sinfo->signal = translate_percentage_to_dbm(psta->cmn.rssi_stat.rssi);
 	}
+	rtw_cfg80211_fill_sta_flags(padapter, psta, sta_linked, sinfo);
 	rtw_cfg80211_fill_tx_rate(padapter, psta, sinfo);
 	rtw_cfg80211_fill_chain_signal(psta, sinfo);
 	sinfo->filled |= STATION_INFO_INACTIVE_TIME;

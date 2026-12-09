@@ -1,0 +1,10 @@
+# What a station dump says about a peer: the station flags come from the
+# entry's state through rtw_sta_flags() (include/rtw_sta_flags.h, whose rule
+# tools/sta-info-test checks), in the one place get_station and dump_station
+# both fill a peer's answer.
+
+rule a station dump reports the peer's flags (authorized, associated, ...) from its entry
+in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_fill_sta_info
+call rtw_cfg80211_fill_sta_flags\(padapter, psta, sta_linked, sinfo\); before rtw_cfg80211_fill_tx_rate\(padapter, psta, sinfo\);
+in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_fill_sta_flags
+call rtw_sta_flags\(&in, &sinfo->sta_flags\.mask, &sinfo->sta_flags\.set\); before sinfo->filled \|= STATION_INFO_STA_FLAGS;

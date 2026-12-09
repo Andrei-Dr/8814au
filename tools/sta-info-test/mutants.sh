@@ -18,7 +18,7 @@ mutant() {
 	name=$1 file=$2 subst=$3
 	total=$((total + 1))
 	rm -rf "$tmp" && mkdir "$tmp" || exit 2
-	for h in rtw_zero_keep.h rtw_tx_rate_info.h rtw_txrpt_req.h rtw_chain_signal.h rtw_sta_session.h rtw_rx_bar.h; do
+	for h in rtw_zero_keep.h rtw_tx_rate_info.h rtw_txrpt_req.h rtw_chain_signal.h rtw_sta_session.h rtw_rx_bar.h rtw_sta_flags.h; do
 		[ -f "$inc/$h" ] && cp "$inc/$h" "$tmp"/
 	done
 	perl -0pi -e "$subst" "$tmp/$file"
@@ -296,6 +296,34 @@ mutant "a number behind the start moves the window" $B \
 	's/return ahead != 0 && ahead < 0x800;/return ahead != 0;/'
 mutant "the distance is not taken modulo 4096" $B \
 	's/ahead = \(u16\)\(ssn - win_start\) & 0xfff;/ahead = (u16)(ssn - win_start);/'
+
+F=rtw_sta_flags.h
+mutant "station flags: a role nothing models reports flags" $F \
+	's/if \(in->ap_role \|\| in->sta_linked\) \{/if (1) {/'
+mutant "station flags: the station role reports nothing" $F \
+	's/if \(in->ap_role \|\| in->sta_linked\) \{/if (in->ap_role) {/'
+mutant "station flags: short preamble in the station role's mask" $F \
+	's/\t\tif \(in->ap_role\)\n\t\t\tm \|= 1u << RTW_STA_FLAG_SHORT_PREAMBLE;/\t\tm |= 1u << RTW_STA_FLAG_SHORT_PREAMBLE;/'
+mutant "station flags: authorized with the port blocked" $F \
+	's/\t\t\tif \(!in->port_blocked\)\n\t\t\t\ts \|= 1u << RTW_STA_FLAG_AUTHORIZED;/\t\t\ts |= 1u << RTW_STA_FLAG_AUTHORIZED;/'
+mutant "station flags: authorized before the association" $F \
+	's/(\} else if \(in->ap_role && in->authenticated\) \{\n\t\t\ts \|= 1u << RTW_STA_FLAG_AUTHENTICATED;)/$1\n\t\t\tif (!in->port_blocked)\n\t\t\t\ts |= 1u << RTW_STA_FLAG_AUTHORIZED;/'
+mutant "station flags: an authenticated client not reported as such" $F \
+	's/\} else if \(in->ap_role && in->authenticated\) \{\n\t\t\ts \|= 1u << RTW_STA_FLAG_AUTHENTICATED;\n\t\t\}/}/'
+mutant "station flags: authenticated in the station role from the AP role's input" $F \
+	's/\} else if \(in->ap_role && in->authenticated\) \{/} else if (in->authenticated) {/'
+mutant "station flags: WME before the association" $F \
+	's/\t\t\tif \(in->wme\)\n\t\t\t\ts \|= 1u << RTW_STA_FLAG_WME;\n//; s/(\t\}\n\t\*mask = m;)/\t\tif (in->wme)\n\t\t\ts |= 1u << RTW_STA_FLAG_WME;\n$1/'
+mutant "station flags: MFP not reported" $F \
+	's/\t\t\tif \(in->mfp\)\n\t\t\t\ts \|= 1u << RTW_STA_FLAG_MFP;\n//'
+mutant "station flags: short preamble set in the station role" $F \
+	's/if \(in->ap_role && in->short_preamble\)/if (in->short_preamble)/'
+mutant "station flags: associated not set" $F \
+	's/s \|= \(1u << RTW_STA_FLAG_ASSOCIATED\)\n\t\t\t     \| /s |= /'
+mutant "station flags: the mask without WME" $F \
+	's/\(1u << RTW_STA_FLAG_AUTHORIZED\) \| \(1u << RTW_STA_FLAG_WME\)/(1u << RTW_STA_FLAG_AUTHORIZED)/'
+mutant "station flags: a flag's bit is not nl80211's" $F \
+	's/#define RTW_STA_FLAG_ASSOCIATED\t\t7/#define RTW_STA_FLAG_ASSOCIATED\t\t6/'
 
 echo "$((total - fail)) of $total mutants killed"
 [ "$fail" -eq 0 ]
