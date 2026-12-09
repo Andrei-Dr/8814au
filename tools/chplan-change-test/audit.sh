@@ -433,6 +433,15 @@ audit() {
 		bad=1
 	}
 	grep -q '^fence CONFIG_MP_INCLUDED ' "$here/table" || { echo "table: CONFIG_MP_INCLUDED has no fence row"; bad=1; }
+	# the RX path takes no lock of the set and walks none for a frame: a scan step's frames are counted with one
+	# atomic increment and added to the set once per step, by the command thread (sitesurvey_rx_count_flush())
+	n=$(code <"$root/core/rtw_recv.c" | grep -Ec 'chset_lock|channel_set|rtw_chset_|max_chan_nums')
+	n2=$(code <"$root/core/rtw_recv.c" | grep -c '^		ATOMIC_INC(&pmlmeext->sitesurvey_res\.rx_count);$')
+	n3=$(code <"$root/core/rtw_mlme_ext.c" | grep -c '^	sitesurvey_rx_count_flush(padapter);$')
+	[ "$n" = 0 ] && [ "$n2" = 1 ] && [ "$n3" = 1 ] || {
+		echo "rtw_recv.c: a received frame must not take the lock of the channel set or walk it ($n uses): one atomic count per scan step ($n2 of 1), added by sitesurvey_cmd_hdl() ($n3 of 1)"
+		bad=1
+	}
 	# every symbol of a not-built row, and CONFIG_DFS_MASTER (scan.awk passes over the non-occupancy helpers), is fenced
 	for s in CONFIG_DFS_MASTER $(awk '$1 == "not-built" { n = split($4, a, ","); for (i = 1; i <= n; i++) print a[i] }' "$here/table" | sort -u); do
 		grep -Eq "^fence $s( |\$)" "$here/table" || { echo "table: $s has no fence row"; bad=1; }
@@ -555,9 +564,10 @@ selftest() {
 	neg "the chip info is read again while the adapter runs, and the plan of load time chosen again" $d 's/\z/\nvoid rtw_reread_chip_info(_adapter *padapter)\n{\n\trtw_hal_read_chip_info(padapter);\n}\n/'
 	neg "the re-read of the MP test mode is built into every module" $d 's/(#ifdef CONFIG_RF_POWER_TRIM\n)(\t\t\tif \(!IS_HARDWARE_TYPE_8814A\(padapter\)[^\n]*\n[^\n]*\n\t\t\t\trtw_hal_read_chip_info\(padapter\);\n\t\t\t\}\n)(#endif \/\*CONFIG_RF_POWER_TRIM\*\/\n)(.*)\z/$1$3$4\n#ifdef CONFIG_RF_POWER_TRIM\nvoid rtw_reread_chip_info(_adapter *padapter)\n{\n\t\t\t\trtw_hal_read_chip_info(padapter);\n}\n#endif\n/s'
 	neg "the plan of load time is chosen again by another caller" hal/hal_intf.c 's/\z/\nvoid rtw_hal_rechoose_plan(_adapter *adapter)\n{\n\thal_com_config_channel_plan(adapter, NULL, 0xff, 0xff, 0xff, _FALSE);\n}\n/'
+	neg "a received frame walks the channel set under its lock again" core/rtw_recv.c 's/(\t\tATOMIC_INC\(&pmlmeext->sitesurvey_res\.rx_count\);\n)/$1\t{\n\t\tstruct rf_ctl_t *rfctl = adapter_to_rfctl(adapter);\n\t\t_irqL irqL;\n\t\t_enter_critical_bh(\&rfctl->chset_lock, \&irqL);\n\t\trtw_chset_search_ch(rfctl->channel_set, 1);\n\t\t_exit_critical_bh(\&rfctl->chset_lock, \&irqL);\n\t}\n/'
+	neg "the scan's frames are never added to the set" core/rtw_mlme_ext.c 's/\tsitesurvey_rx_count_flush\(padapter\);\n//'
 	neg "the plan of load time is recorded again by another caller" hal/hal_intf.c 's/\z/\nvoid rtw_hal_rerecord_plan(_adapter *adapter)\n{\n\thal_com_record_channel_plan(adapter);\n}\n/'
 
-	neg "the receive path counts a frame outside the lock" core/rtw_recv.c 's/\t\t_enter_critical_bh\(&rfctl->chset_lock, &irqL\);\n(\t\tch_set_idx = rtw_chset_search_ch\(rfctl->channel_set, oper_ch\);\n)/$1\t\t_enter_critical_bh(&rfctl->chset_lock, &irqL);\n/'
 	neg "the P2P negotiation walks the set without the lock" core/rtw_p2p.c 's/\t_enter_critical_bh\(&rfctl->chset_lock, &irqL\);\n(\tfor \(i = 0; i < peer_ch_num; i\+\+\) \{\n)/$1/'
 	neg "a debug write clears the counts without the lock" core/rtw_debug.c 's/\t\t_enter_critical_bh\(&rfctl->chset_lock, &irqL\);\n(\t\tfor \(i = 0; i < rfctl->max_chan_nums && rfctl->channel_set\[i\]\.ChannelNum != 0; i\+\+\)\n\t\t\trfctl->channel_set\[i\]\.rx_count = 0;\n)\t\t_exit_critical_bh\(&rfctl->chset_lock, &irqL\);\n/$1/'
 

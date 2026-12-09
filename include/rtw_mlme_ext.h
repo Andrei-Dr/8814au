@@ -210,6 +210,15 @@ struct ss_res {
 	u8 rx_ampdu_size;
 	u8 igi_scan;
 	u8 igi_before_scan; /* used for restoring IGI value without enable DIG & FA_CNT */
+#ifdef CONFIG_FIND_BEST_CHANNEL
+	/*
+	 * The frames received in the scan step on rx_count_ch, counted by the
+	 * RX path; sitesurvey_rx_count_flush() adds them to that channel's
+	 * entry of the set (rx_count) at the next step.
+	 */
+	ATOMIC_T rx_count;
+	u8 rx_count_ch;
+#endif
 #ifdef CONFIG_SCAN_BACKOP
 	u8 backop_flags_sta; /* policy for station mode*/
 	#ifdef CONFIG_AP_MODE

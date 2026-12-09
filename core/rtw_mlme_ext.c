@@ -15633,6 +15633,10 @@ void site_survey(_adapter *padapter, u8 survey_channel, RT_SCAN_TYPE ScanType)
 #endif
 
 	if (survey_channel != 0) {
+#ifdef CONFIG_FIND_BEST_CHANNEL
+		/* the frames counted from here on are this channel's (sitesurvey_rx_count_flush()) */
+		ss->rx_count_ch = survey_channel;
+#endif
 		set_channel_bwmode(padapter, survey_channel, HAL_PRIME_CHNL_OFFSET_DONT_CARE, CHANNEL_WIDTH_20);
 
 #ifdef CONFIG_DFS
@@ -16017,6 +16021,32 @@ void sitesurvey_set_offch_state(_adapter *adapter, u8 scan_state)
 	_exit_critical_mutex(&rfctl->offch_mutex, NULL);
 }
 
+#ifdef CONFIG_FIND_BEST_CHANNEL
+/*
+ * The frames the RX path counted in the scan step that just ended
+ * (validate_recv_frame()), added to the entry of that step's channel once,
+ * by the command thread at the start of the next step, under the lock of the
+ * set (drv_types.h, chset_lock).
+ */
+static void sitesurvey_rx_count_flush(_adapter *adapter)
+{
+	struct rf_ctl_t *rfctl = adapter_to_rfctl(adapter);
+	struct ss_res *ss = &adapter->mlmeextpriv.sitesurvey_res;
+	int n = atomic_xchg(&ss->rx_count, 0);
+	int ch_set_idx;
+	_irqL irqL;
+
+	if (n <= 0 || !ss->rx_count_ch)
+		return;
+
+	_enter_critical_bh(&rfctl->chset_lock, &irqL);
+	ch_set_idx = rtw_chset_search_ch(rfctl->channel_set, ss->rx_count_ch);
+	if (ch_set_idx >= 0)
+		rfctl->channel_set[ch_set_idx].rx_count += n;
+	_exit_critical_bh(&rfctl->chset_lock, &irqL);
+}
+#endif
+
 u8 sitesurvey_cmd_hdl(_adapter *padapter, u8 *pbuf)
 {
 	struct sitesurvey_parm	*pparm = (struct sitesurvey_parm *)pbuf;
@@ -16041,6 +16071,11 @@ u8 sitesurvey_cmd_hdl(_adapter *padapter, u8 *pbuf)
 		pdbgpriv->dbg_scan_pwr_state_cnt++;
 	}
 #endif /* DBG_CHECK_FW_PS_STATE */
+
+#ifdef CONFIG_FIND_BEST_CHANNEL
+	/* the step before this one has ended: its frames go to its channel */
+	sitesurvey_rx_count_flush(padapter);
+#endif
 
 	/* increase channel idx */
 	if (mlmeext_chk_scan_state(pmlmeext, SCAN_PROCESS))

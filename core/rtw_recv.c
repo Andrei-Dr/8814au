@@ -2461,7 +2461,6 @@ sint validate_recv_frame(_adapter *adapter, union recv_frame *precv_frame)
 
 	u8 *ptr = precv_frame->u.hdr.rx_data;
 #ifdef CONFIG_FIND_BEST_CHANNEL
-	struct rf_ctl_t *rfctl = adapter_to_rfctl(adapter);
 	struct mlme_ext_priv *pmlmeext = &adapter->mlmeextpriv;
 #endif
 
@@ -2478,18 +2477,13 @@ sint validate_recv_frame(_adapter *adapter, union recv_frame *precv_frame)
 
 
 #ifdef CONFIG_FIND_BEST_CHANNEL
-	if (pmlmeext->sitesurvey_res.state == SCAN_PROCESS) {
-		u8 oper_ch = rtw_get_oper_ch(adapter);
-		int ch_set_idx;
-		_irqL irqL;
-
-		/* the search and the entry it finds are of one channel set only under its lock (drv_types.h) */
-		_enter_critical_bh(&rfctl->chset_lock, &irqL);
-		ch_set_idx = rtw_chset_search_ch(rfctl->channel_set, oper_ch);
-		if (ch_set_idx >= 0)
-			rfctl->channel_set[ch_set_idx].rx_count++;
-		_exit_critical_bh(&rfctl->chset_lock, &irqL);
-	}
+	/*
+	 * A frame of a scan step: counted here without a lock or a walk of the
+	 * channel set; the command thread adds the count to the step's channel
+	 * once per step (sitesurvey_rx_count_flush()).
+	 */
+	if (pmlmeext->sitesurvey_res.state == SCAN_PROCESS)
+		ATOMIC_INC(&pmlmeext->sitesurvey_res.rx_count);
 #endif
 
 #ifdef CONFIG_TDLS
