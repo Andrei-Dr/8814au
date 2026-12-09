@@ -837,6 +837,12 @@ mutant "MFP negotiation: the AP's capability not asked" $G \
 	's/\treturn ap_mfp_opt >= MFP_OPTIONAL;/\treturn _TRUE;/'
 mutant "MFP negotiation: MFPR alone taken for the AP's capability" $G \
 	's/\treturn ap_mfp_opt >= MFP_OPTIONAL;/\treturn ap_mfp_opt != MFP_NO;/'
+mutant "RSN parser: a byte behind the AKM list refused" $G \
+	's/(\/\* RSN cap \*\/\n\tif \(ie \+ ie_len < pos \+ 2\) \{\n)\t\tgoto exit;/$1\t\tif (ie + ie_len != pos)\n\t\t\tgoto err;\n\t\tgoto exit;/'
+mutant "RSN parser: a byte behind the capabilities refused" $G \
+	's/(\/\* PMKID \*\/\n\tif \(ie \+ ie_len < pos \+ 2\) \{\n)\t\tgoto exit;/$1\t\tif (ie + ie_len != pos)\n\t\t\tgoto err;\n\t\tgoto exit;/'
+mutant "RSN parser: 1-3 bytes behind the PMKID list refused" $G \
+	's/(\/\* Group Mgmt CS \*\/\n\tif \(ie \+ ie_len < pos \+ 4\) \{\n)\t\tgoto exit;/$1\t\tif (ie + ie_len != pos)\n\t\t\tgoto err;\n\t\tgoto exit;/'
 mutant "RSN parser: length byte not compared with the length" $G \
 	's/\*ie != WLAN_EID_RSN \|\| \*\(ie \+ 1\) != ie_len - 2/*ie != WLAN_EID_RSN/'
 mutant "RSN parser: group suite taken from an element that ends before it" $G \
@@ -862,7 +868,9 @@ mutant "PMKID rewrite: a count written into an element that ends before its capa
 mutant "RSN parser: a count of PMKIDs with no list behind it taken for an element without a list" $G \
 	's/\tif \(ie \+ ie_len < pos \+ 16 \* cnt\) \{\n\t\tgoto err;\n\t\}/\tif (ie + ie_len < pos + 16 * cnt) {\n\t\tif (ie + ie_len != pos)\n\t\t\tgoto err;\n\t\tgoto exit;\n\t}/'
 mutant "PMKID rewrite: the rest of the element taken from the first PMKID" $G \
-	's/rest = info\.pmkid_list \? info\.pmkid_list \+ 16 \* info\.pmkid_cnt : ie \+ ie_len;/rest = info.pmkid_list ? info.pmkid_list : ie + ie_len;/'
+	's/rest = info\.pmkid_list \? info\.pmkid_list \+ 16 \* info\.pmkid_cnt : pos;/rest = info.pmkid_list ? info.pmkid_list : pos;/'
+mutant "PMKID rewrite: a byte behind the capabilities dropped for the count" $G \
+	's/rest = info\.pmkid_list \? info\.pmkid_list \+ 16 \* info\.pmkid_cnt : pos;/rest = info.pmkid_list ? info.pmkid_list + 16 * info.pmkid_cnt : ie + ie_len;/'
 mutant "PMKID rewrite: an element grown past its buffer" $G \
 	's/if \(len > ie_max \|\| len > 2 \+ 255\)/if (len > 2 + 255)/'
 mutant "PMKID rewrite: a buffer that the element fills refused" $G \
