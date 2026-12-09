@@ -182,18 +182,27 @@ def main(argv=None, call=None, root='/', modules=None, stdout=None, stderr=None,
         for name, fn in case_functions(mod):
             ctx = Ctx(call, fs, a, mod.OP)
             t0 = time.monotonic()
+            stop = None
             try:
-                fn(ctx)
-                verdict, detail = 'pass', ''
-            except Fail as e:
-                verdict, detail = 'fail', str(e)
-            except NotApplicable as e:
-                verdict, detail = 'n/a', str(e)
-            except Skip as e:
-                verdict, detail = 'skip', str(e)
-            except Exception as e:  # noqa: BLE001 - a crashing case is a row, not a crashed run
-                verdict, detail = 'error', '%s: %s' % (type(e).__name__, e)
-            cleanup = ctx.run_cleanups()
+                try:
+                    fn(ctx)
+                    verdict, detail = 'pass', ''
+                except Fail as e:
+                    verdict, detail = 'fail', str(e)
+                except NotApplicable as e:
+                    verdict, detail = 'n/a', str(e)
+                except Skip as e:
+                    verdict, detail = 'skip', str(e)
+                except Exception as e:  # noqa: BLE001 - a crashing case is a row, not a crashed run
+                    verdict, detail = 'error', '%s: %s' % (type(e).__name__, e)
+                except BaseException as e:
+                    # an interrupt (Ctrl-C, SystemExit) stops the run, but only after the case's restores ran and
+                    # its row is written: the adapter is never left as the case made it
+                    stop = e
+                    verdict, detail = 'error', '%s: the run was stopped during this case' % type(e).__name__
+            finally:
+                # in a finally: an interrupt that lands in a handler above still restores
+                cleanup = ctx.run_cleanups()
             if cleanup:
                 detail = (detail + '; ' if detail else '') + 'cleanup failed: ' + '; '.join(cleanup)
                 verdict = 'error' if verdict in ('pass', 'skip', 'n/a') else verdict
@@ -205,4 +214,6 @@ def main(argv=None, call=None, root='/', modules=None, stdout=None, stderr=None,
             else:
                 out.write('%-5s %s %s%s\n' % (verdict.upper(), mod.OP, name, ' - ' + detail if detail else ''))
             out.flush()
+            if stop is not None:
+                raise stop
     return 1 if bad else 0

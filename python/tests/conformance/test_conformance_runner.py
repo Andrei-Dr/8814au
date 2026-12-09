@@ -168,6 +168,24 @@ class Runner(unittest.TestCase):
         self.assertEqual(seen, ['restored'])
         self.assertEqual(lines[0]['verdict'], 'fail')
 
+    def test_an_interrupt_still_runs_the_cleanups_reports_the_row_and_goes_on(self):
+        """A Ctrl-C during a case must not leave the adapter as the case made it: the deferred restores run, the
+        interrupted case is a row, and the interrupt reaches the caller (no later case runs)."""
+        seen = []
+
+        def interrupted(ctx):
+            ctx.defer(lambda: seen.append('restored'))
+            raise KeyboardInterrupt
+
+        out, err = io.StringIO(), io.StringIO()
+        with self.assertRaises(KeyboardInterrupt):
+            runner.main(['--json', '--srcversion', SRCV], call=lambda op, args, **kw: {'ok': True}, root=self.root,
+                        modules=[module('iface.set_type', a=interrupted, b=ok)], stdout=out, stderr=err, ops=None)
+        rows = [json.loads(x) for x in out.getvalue().splitlines() if x.strip()]
+        self.assertEqual(seen, ['restored'])
+        self.assertEqual([(r['case'], r['verdict']) for r in rows], [('a', 'error')])
+        self.assertIn('KeyboardInterrupt', rows[0]['detail'])
+
     def test_a_failing_cleanup_is_reported(self):
         def bad_cleanup(ctx):
             ctx.defer(lambda: (_ for _ in ()).throw(OSError('busy')))
