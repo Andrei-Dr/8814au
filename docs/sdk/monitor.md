@@ -24,6 +24,7 @@ python -m rtl8814au monitor.profile --args '{"ifname": "wlan1"}'
   driver does not read it: setting it does nothing), `refused` (the kernel rejects it) or `unknown` (the module
   reports no `rtw_api`, so the SDK cannot tell). AGENTS.md explains why `accepted_ignored` exists and what it
   means for `fcsfail`.
+- `capture_engine`: which capture code this process runs (see "Which parser served" below).
 - `active`: which honored flags are in effect right now, per interface. nl80211 never reports monitor flags
   back, so the SDK reads them from the driver's own state gauges (`mon_fcsfail_if` for the adapter's interface,
   `mon_fcsfail_vif` for its monitor vif, both in the adapter interface's ethtool statistics, because the vif has
@@ -86,7 +87,7 @@ The radiotap parser exists in pure Python and as an optional compiled helper bui
 when a compiler is there; without one the install still succeeds and the pure-Python parser serves. Both
 return the same fields for the same bytes (the SDK's tests compare them on the driver's reference headers and a
 fuzz corpus), so the choice changes CPU cost, never the data. The engine object (`capture_engine` in
-`driver.identity`, `capture.engine` in a sample) says what this process runs: `c_extension` is `present`,
+`driver.identity` and `monitor.profile`, `capture.engine` in a sample) says what this process runs: `c_extension` is `present`,
 `absent` or `present-but-disabled` (turned off with `RTL8814AU_FORCE_PY=1`), with `c_extension_version`;
 `parser`, `harvest` (reading the capture ring) and `writer` are each `c` or `python`. On a slow host at a high frame rate, `c_extension` other than `present`
 is the first thing to check when the kernel reports drops.

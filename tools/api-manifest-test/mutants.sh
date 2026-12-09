@@ -205,10 +205,10 @@ mutant "AGENTS.md names an op the catalog does not have" AGENTS.md \
 	's/^(## Idempotency and dry runs\n)/$1\npython -m rtl8814au iface.set_txpower --args \x27{"ifname": "wlan1"}\x27\n/m' \
 	'iface.set_txpower is not an op of the catalog'
 mutant "a monitor-only op's refusal hint stops naming the op that fixes it" api/openrpc.json \
-	's/("x-error": \{"code": "wrong_state", "hint": "wlan1 is a station interface and this op needs a monitor interface; nothing was sent\. Make it one with )iface\.set_type/${1}the type op/' \
+	's/("x-error": \{"code": "wrong_state", "hint": "make it a monitor interface first with )iface\.set_type/${1}the type op/' \
 	'whose hint names iface.set_type (decision 30)'
 mutant "a precondition refusal is shown as unsupported instead of wrong_state" api/openrpc.json \
-	's/"x-error": \{"code": "wrong_state", "hint": "wlan1 is a station/"x-error": {"code": "unsupported", "hint": "wlan1 is a station/' \
+	's/"x-error": \{"code": "wrong_state", "hint": "make it a monitor/"x-error": {"code": "unsupported", "hint": "make it a monitor/' \
 	'needs an example of its refusal (wrong_state, nothing sent)'
 mutant "an example's result no longer fits the result schema" api/openrpc.json \
 	's/"value": \{"ifname": "wlan1", "freq": 5180, "width": 80, "center_freq1": 5210\}/"value": {"ifname": "wlan1", "freq": "5180", "width": 80, "center_freq1": 5210}/' \
