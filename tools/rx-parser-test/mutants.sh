@@ -1329,11 +1329,11 @@ mutant "delete key: the AP side's removal is not the AP's set-key of none" $C \
 mutant "delete key: user space is told 0 whatever the removal answers" $C \
 	's/(\t\trtw_mfree\(param, sizeof\(\*param\)\);\n)\t\treturn ret;/$1\t\treturn 0;/'
 mutant "delete key: a group key that is deleted stays in place" $C \
-	's/\t\treturn rtw_shared_key_delete\(padapter, key_index, ap_mode, _TRUE\);/\t\treturn 0;/'
+	's/\tret = rtw_shared_key_delete\(padapter, key_index, ap_mode,\n\t\t\t\t    ap_mode \|\| check_fwstate\(pmlmepriv, _FW_LINKED \| _FW_UNDER_LINKING\) == _TRUE\);/\tret = 0;/'
 mutant "delete key: a station's key is deleted as an AP's" $C \
-	's/rtw_shared_key_delete\(padapter, key_index, ap_mode, _TRUE\)/rtw_shared_key_delete(padapter, key_index, _TRUE, _TRUE)/'
+	's/\tret = rtw_shared_key_delete\(padapter, key_index, ap_mode,/\tret = rtw_shared_key_delete(padapter, key_index, _TRUE,/'
 mutant "delete key: a key the interface encrypts with is taken away" $C \
-	's/rtw_shared_key_delete\(padapter, key_index, ap_mode, _TRUE\)/rtw_shared_key_delete(padapter, key_index, ap_mode, _FALSE)/'
+	's/\t\t\t\t    ap_mode \|\| check_fwstate\(pmlmepriv, _FW_LINKED \| _FW_UNDER_LINKING\) == _TRUE\);/\t\t\t\t    _FALSE);/'
 mutant "delete key: a group key that is deleted stays in the table" rtw_mlme.c \
 	's/\trtw_rx_shared_key_remove\(adapter, idx\);\n(\treturn 0;\n\}\n)/$1/'
 mutant "delete key: a key the interface encrypts with is zeroed under its frames" rtw_mlme.c \
@@ -1464,8 +1464,18 @@ mutant "tx key: every group key of an AP is in use" rtw_security.h \
 	's/\treturn ap && rtw_group_key_slot_ready\(sec, idx\) && idx == sec->dot118021XGrpKeyid;/\treturn ap \&\& rtw_group_key_slot_ready(sec, idx);/'
 mutant "tx key: an AP transmits with a key ID that holds no key" rtw_security.h \
 	's/\treturn ap && rtw_group_key_slot_ready\(sec, idx\) && idx == sec->dot118021XGrpKeyid;/\treturn ap \&\& idx == sec->dot118021XGrpKeyid;/'
-mutant "delete key: a station's group key is refused after its association ended" $C \
-	's/\(ap_mode \|\| \(sta_mode && check_fwstate\(pmlmepriv, _FW_LINKED\) == _TRUE\)\)/(ap_mode || sta_mode)/'
+mutant "delete key: a station's key is answered removed while it is not associated" $C \
+	's/\tret = rtw_shared_key_delete\(padapter, key_index, ap_mode,\n\t\t\t\t    ap_mode \|\| check_fwstate\(pmlmepriv, _FW_LINKED \| _FW_UNDER_LINKING\) == _TRUE\);/\tret = 0;\n\tif (ap_mode || (sta_mode \&\& check_fwstate(pmlmepriv, _FW_LINKED) == _TRUE))\n\t\tret = rtw_shared_key_delete(padapter, key_index, ap_mode, _TRUE);/'
+mutant "delete key: the WEP default key flag goes with a refused request" $C \
+	's/\tif \(ret == 0 && key_index == psecuritypriv->dot11PrivacyKeyIndex\)\n/\tif (key_index == psecuritypriv->dot11PrivacyKeyIndex)\n/'
+mutant "delete key: the WEP default key flag goes with any request for its key ID" $C \
+	's/\n(#if [^\n]*\n\t\/\*\n\t \* No key that stays in use is answered as removed\.)/\n\tif (key_index == psecuritypriv->dot11PrivacyKeyIndex)\n\t\tpsecuritypriv->bWepDefaultKeyIdxSet = 0;\n$1/'
+mutant "delete key: the WEP default key flag stays after its key went" $C \
+	's/\tif \(ret == 0 && key_index == psecuritypriv->dot11PrivacyKeyIndex\)\n\t\tpsecuritypriv->bWepDefaultKeyIdxSet = 0;\n//'
+mutant "delete key: a station's transmit key is taken away while it joins" $C \
+	's/ap_mode \|\| check_fwstate\(pmlmepriv, _FW_LINKED \| _FW_UNDER_LINKING\) == _TRUE\);/ap_mode || check_fwstate(pmlmepriv, _FW_LINKED) == _TRUE);/'
+mutant "delete key: a station's transmit key is refused while it is not associated" $C \
+	's/ap_mode \|\| check_fwstate\(pmlmepriv, _FW_LINKED \| _FW_UNDER_LINKING\) == _TRUE\);/_TRUE);/'
 mutant "slot: a group key in place is not found" rtw_security.h \
 	's/\tif \(sec->grp_key_in_place & BIT\(idx\)\)\n\t\treturn true;\n//'
 mutant "slot: a WEP slot counts only under a WEP cipher" rtw_security.h \

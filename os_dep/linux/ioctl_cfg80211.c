@@ -2541,11 +2541,6 @@ static int cfg80211_rtw_del_key(struct wiphy *wiphy, struct net_device *ndev,
 
 	RTW_INFO(FUNC_NDEV_FMT" key_index=%d, addr=%pM\n", FUNC_NDEV_ARG(ndev), key_index, mac_addr);
 
-	if (key_index == psecuritypriv->dot11PrivacyKeyIndex) {
-		/* clear the flag of wep default key set. */
-		psecuritypriv->bWepDefaultKeyIdxSet = 0;
-	}
-
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 37)) || defined(COMPAT_KERNEL_RELEASE)
 	/*
 	 * No key that stays in use is answered as removed.
@@ -2557,9 +2552,9 @@ static int cfg80211_rtw_del_key(struct wiphy *wiphy, struct net_device *ndev,
 	 * stations (the AP side's removal). A peer that is not there has no
 	 * key in use.
 	 *
-	 * A group key, a management group key or a WEP key in place, of a
-	 * station's association or of a BSS of our own, is taken away too
-	 * (rtw_shared_key_delete()): out of the CAM by a command of the key
+	 * A group key, a management group key or a WEP key in place is taken
+	 * away too, a station's whether or not it is associated, and a BSS's of
+	 * our own (rtw_shared_key_delete()): out of the CAM by a command of the key
 	 * handler, then out of the table, with RX held off it. A command that
 	 * could not be made takes nothing away: the caller is told to ask again.
 	 *
@@ -2597,12 +2592,27 @@ static int cfg80211_rtw_del_key(struct wiphy *wiphy, struct net_device *ndev,
 		rtw_mfree(param, sizeof(*param));
 		return ret;
 	}
-	/* the key this interface encrypts with is refused whether or not its BSS is up yet */
-	if (ap_mode || (sta_mode && check_fwstate(pmlmepriv, _FW_LINKED) == _TRUE))
-		return rtw_shared_key_delete(padapter, key_index, ap_mode, _TRUE);
-#endif
+	/*
+	 * The key this interface encrypts with is refused whether or not its
+	 * BSS is up yet. Any other interface's key is taken away in every
+	 * state: a station's that is not associated too (a WEP key set for the
+	 * next join, a key left of an association that ended), which nothing
+	 * transmits with until a join begins.
+	 */
+	ret = rtw_shared_key_delete(padapter, key_index, ap_mode,
+				    ap_mode || check_fwstate(pmlmepriv, _FW_LINKED | _FW_UNDER_LINKING) == _TRUE);
+	/* the flag of the WEP default key goes with that key, not with a request that was refused */
+	if (ret == 0 && key_index == psecuritypriv->dot11PrivacyKeyIndex)
+		psecuritypriv->bWepDefaultKeyIdxSet = 0;
+	return ret;
+#else
+	if (key_index == psecuritypriv->dot11PrivacyKeyIndex) {
+		/* clear the flag of wep default key set. */
+		psecuritypriv->bWepDefaultKeyIdxSet = 0;
+	}
 
 	return 0;
+#endif
 }
 
 static int cfg80211_rtw_set_default_key(struct wiphy *wiphy,

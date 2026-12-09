@@ -119,7 +119,9 @@ mode-sites:
 # is taken away (a station's for the AP it is associated with, an AP's for a
 # station that is there, both as a set-key of "none"), a key of a peer that is
 # not there is not in use, and a group, management group or WEP key in place
-# (rtw_shared_key_in_place()) is taken away (rtw_shared_key_delete()): out of
+# (rtw_shared_key_in_place()) is taken away (rtw_shared_key_delete()), in every
+# state (a station that is not associated too, where nothing transmits until a
+# join begins): out of
 # the CAM by a set-key command that removes (rtw_shared_key_cam_remove_cmd(),
 # setkey_hdl(); which entries go, ../key-cam-test runs), then out of the
 # table with the RX walk held
@@ -128,7 +130,9 @@ mode-sites:
 # given again for it takes over only at its own set-key command, behind the
 # removal). A command that was not made takes nothing away and is answered as
 # an error. Only a key the interface itself encrypts
-# with (rtw_shared_key_tx_in_use()) is refused instead.
+# with (rtw_shared_key_tx_in_use()) is refused instead. The WEP default key
+# flag (bWepDefaultKeyIdxSet) is cleared once its key went, never for a refused
+# request or a pairwise key's.
 # Software decrypts a group-addressed frame, and checks its Michael MIC, only
 # with a key ID that holds a group key (rtw_group_key_slot_ready()): the frame
 # names the key ID, and an empty one holds zeroes. rtw_tkip_decrypt(),
@@ -412,10 +416,16 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_debug.c $(CORE)/rtw_
 	     p && c == 5 && /^\t\t\tret = rtw_cfg80211_set_encryption\(ndev, param\);$$/ { if (a && t) s = 1 } \
 	     p && c == 5 && /^\t\t\tret = rtw_cfg80211_ap_del_pairwise\(ndev, param\);$$/ { if (a && t) ap = 1 } \
 	     p && c == 5 && /^\t\treturn ret;$$/ { if (s && ap) c = 6; next } \
-	     p && c == 6 && /^\tif \(ap_mode \|\| \(sta_mode && check_fwstate\(pmlmepriv, _FW_LINKED\) == _TRUE\)\)$$/ { c = 7; next } \
-	     p && c == 7 { if (/^\t\treturn rtw_shared_key_delete\(padapter, key_index, ap_mode, _TRUE\);$$/) ok = 1; c = 0 } \
+	     p && ok && /^#else/ { e = 1 } \
+	     p && !e && /bWepDefaultKeyIdxSet = 0;/ && c != 9 { bad = 1 } \
+	     p && c == 6 && /^\tret = rtw_shared_key_delete\(padapter, key_index, ap_mode,$$/ { c = 7; next } \
+	     p && c == 7 { c = /^\t\t\t\t    ap_mode \|\| check_fwstate\(pmlmepriv, _FW_LINKED \| _FW_UNDER_LINKING\) == _TRUE\);$$/ ? 8 : 0; next } \
+	     p && c == 8 && /^\t\/\*/ { next } \
+	     p && c == 8 { c = /^\tif \(ret == 0 && key_index == psecuritypriv->dot11PrivacyKeyIndex\)$$/ ? 9 : 0; next } \
+	     p && c == 9 { c = /^\t\tpsecuritypriv->bWepDefaultKeyIdxSet = 0;$$/ ? 10 : 0; next } \
+	     p && c == 10 { if (/^\treturn ret;$$/) ok = 1; c = 0 } \
 	     p && /^}/ { exit } \
-	     END { exit !ok }' $(OSDEP)/ioctl_cfg80211.c && \
+	     END { exit !(ok && !bad) }' $(OSDEP)/ioctl_cfg80211.c && \
 	 awk '/^int rtw_shared_key_delete\(/ { p = 1 } \
 	     p && /^\tif \(!rtw_shared_key_in_place\(sec, idx\)\)$$/ { if (!n) n = 1 } \
 	     p && /^\tif \(live && rtw_shared_key_tx_in_use\(sec, idx, ap\)\)$$/ { if (n == 1) n = 2 } \
@@ -429,7 +439,7 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_debug.c $(CORE)/rtw_
 	     p && /^\treturn rtw_cfg80211_ap_set_encryption\(ndev, param\);$$/ { ok = 1 } \
 	     p && /^}/ { exit } \
 	     END { exit !ok }' $(OSDEP)/ioctl_cfg80211.c || \
-		{ echo "wiring: cfg80211_rtw_del_key() answers 0 for a key that stays in use: a pairwise key is taken away (the station's for its AP, the AP's for a station that is there, a set-key of none), and a group, management group or WEP key in place is taken away by rtw_shared_key_delete() (CAM command, then table; -EAGAIN with nothing taken when the command was not made) unless the interface encrypts with it (-EOPNOTSUPP)"; exit 1; }
+		{ echo "wiring: cfg80211_rtw_del_key() answers 0 for a key that stays in use: a pairwise key is taken away (the station's for its AP, the AP's for a station that is there, a set-key of none), and a group, management group or WEP key in place is taken away by rtw_shared_key_delete() (CAM command, then table; -EAGAIN with nothing taken when the command was not made) unless the interface encrypts with it (-EOPNOTSUPP), in every state (live while linked or joining), and the WEP default key flag goes only with its key"; exit 1; }
 	@awk '/^void rtw_rx_shared_key_remove\(/ { p = 1 } \
 	     p && /^\trtw_rx_walker_hold\(adapter\);$$/ { if (!n) n = 1 } \
 	     p && /^\trtw_shared_key_remove\(sec, idx\);$$/ { if (n == 1) n = 2 } \
