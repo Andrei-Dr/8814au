@@ -77,3 +77,12 @@ def test_tsft_follows_the_radiotap_facts(monkeypatch):
         {'field': 'tsft', 'word': 'common', 'when': 'always'}]))
     monkeypatch.setattr(M, 'radiotap', rt)
     assert c.call('monitor.profile', {'ifname': 'wlan0'})['result']['tsft'] == 'present'
+
+
+def test_tx_status_follows_the_radiotap_facts(monkeypatch):
+    # tx_status is present exactly when the driver reports a frame's TX status (api/radiotap.json tx.status_reports)
+    c, _ = caller(monitor_world())
+    assert valid(c.call('monitor.profile', {'ifname': 'wlan0'}))['tx_status'] == 'absent'
+    rt = dict(M.radiotap, tx=dict(M.radiotap['tx'], status_reports=[{'file': 'hal/x.c', 'guard': []}]))
+    monkeypatch.setattr(M, 'radiotap', rt)
+    assert c.call('monitor.profile', {'ifname': 'wlan0'})['result']['tx_status'] == 'present'
