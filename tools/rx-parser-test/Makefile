@@ -368,7 +368,7 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_debug.c $(CORE)/rtw_
 	     p && /^}/ { exit } \
 	     END { exit !ok }' $(OSDEP)/ioctl_cfg80211.c && \
 	 awk '/^static void rtw_cfg80211_sae_end_join\(/ { p = 1 } \
-	     p && /if \(!rtw_sae_join_failed\(/ { h = 1 } \
+	     p && /^\t(if \(|\t\|\| )!rtw_sae_join_failed\(/ { h = 1 } \
 	     p && /\|\| !rtw_sae_status_for_request\(psecuritypriv->extauth_bssid, get_my_bssid\(&pmlmeinfo->network\)\)\)$$/ { if (h) h = 2 } \
 	     p && /^\tif \(report_join_res\(padapter, -1, status\) != _FAIL\)$$/ { if (h == 2) c = 1; next } \
 	     p && c == 1 { ok = /^\t\tpmlmeinfo->state = WIFI_FW_NULL_STATE;$$/; c = 2 } \

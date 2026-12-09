@@ -1600,6 +1600,8 @@ u8 rtw_joinbss_cmd(_adapter  *padapter, struct wlan_network *pnetwork)
 	pcmd->rsp = NULL;
 	pcmd->rspsz = 0;
 
+	/* an abort before this join was an earlier join's (rtw_join_abort.h) */
+	rtw_join_abort_issued(&pmlmeext->join_abort);
 	res = rtw_enqueue_cmd(pcmdpriv, pcmd);
 
 exit:

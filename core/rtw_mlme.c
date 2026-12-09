@@ -2071,9 +2071,15 @@ static u32 _rtw_wait_join_done(_adapter *adapter, u8 abort, u32 timeout_ms)
 
 	start = rtw_get_current_time();
 
-	pmlmeext->join_abort = abort;
-	if (abort)
+	/*
+	 * The mark stays after the wait, timed out or not: it ends the join
+	 * issued before it whenever that join's timer fires, and the next
+	 * join issued clears it (rtw_join_abort.h).
+	 */
+	if (abort) {
+		rtw_join_abort_begin(&pmlmeext->join_abort);
 		set_link_timer(pmlmeext, 1);
+	}
 
 	while (rtw_get_passing_time_ms(start) <= timeout_ms
 		&& (check_fwstate(pmlmepriv, _FW_UNDER_LINKING)
@@ -2100,7 +2106,6 @@ static u32 _rtw_wait_join_done(_adapter *adapter, u8 abort, u32 timeout_ms)
 		}
 	}
 
-	pmlmeext->join_abort = 0;
 	pass_ms = rtw_get_passing_time_ms(start);
 
 	return pass_ms;

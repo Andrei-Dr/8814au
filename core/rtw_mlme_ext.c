@@ -11818,6 +11818,14 @@ void start_clnt_join(_adapter *padapter)
 			rtw_sta_linking_test_set_start();
 			pmlmeinfo->state = WIFI_FW_AUTH_NULL | WIFI_FW_STATION_STATE;
 		}
+
+		/*
+		 * A join issued before an abort that came while it was queued:
+		 * the timer, armed above before the state was in place, ends it
+		 * now that it is (rtw_join_abort.h).
+		 */
+		if (rtw_join_aborted(pmlmeext->join_abort))
+			set_link_timer(pmlmeext, 1);
 	} else if (caps & cap_IBSS) { /* adhoc client */
 		Set_MSR(padapter, WIFI_FW_ADHOC_STATE);
 
@@ -11845,6 +11853,16 @@ void start_clnt_auth(_adapter *padapter)
 
 	pmlmeinfo->state &= (~WIFI_FW_AUTH_NULL);
 	pmlmeinfo->state |= WIFI_FW_AUTH_STATE;
+
+	/*
+	 * The cancel above may have taken an abort's timer, and an abort may
+	 * have come after the caller looked: the timer ends the join, and no
+	 * frame goes out for it (rtw_join_abort.h).
+	 */
+	if (rtw_join_aborted(pmlmeext->join_abort)) {
+		set_link_timer(pmlmeext, 1);
+		return;
+	}
 
 	pmlmeinfo->auth_seq = 1;
 	pmlmeinfo->reauth_count = 0;
@@ -11904,6 +11922,12 @@ void start_clnt_assoc(_adapter *padapter)
 
 	pmlmeinfo->state &= (~(WIFI_FW_AUTH_NULL | WIFI_FW_AUTH_STATE));
 	pmlmeinfo->state |= (WIFI_FW_AUTH_SUCCESS | WIFI_FW_ASSOC_STATE);
+
+	/* as in start_clnt_auth(): an aborted join sends no request (rtw_join_abort.h) */
+	if (rtw_join_aborted(pmlmeext->join_abort)) {
+		set_link_timer(pmlmeext, 1);
+		return;
+	}
 
 #ifdef CONFIG_RTW_80211R
 	if (rtw_ft_roam(padapter))
@@ -13666,10 +13690,18 @@ void link_timer_hdl(void *ctx)
 	if (rtw_sta_linking_test_force_fail())
 		RTW_INFO("rtw_sta_linking_test_force_fail\n");
 
-	if (pmlmeext->join_abort && pmlmeinfo->state != WIFI_FW_NULL_STATE) {
-		RTW_INFO(FUNC_ADPT_FMT" join abort\n", FUNC_ADPT_ARG(padapter));
-		pmlmeinfo->state = WIFI_FW_NULL_STATE;
-		report_join_res(padapter, -4, WLAN_STATUS_UNSPECIFIED_FAILURE);
+	/*
+	 * An aborted join goes no further: it ends here if it is under way, a
+	 * linked station or IBSS is no join, and the end is reported once
+	 * (rtw_join_abort.h).
+	 */
+	if (rtw_join_aborted(pmlmeext->join_abort)) {
+		if ((pmlmeinfo->state & WIFI_FW_LINKING_STATE) && !(pmlmeinfo->state & WIFI_FW_ASSOC_SUCCESS)) {
+			RTW_INFO(FUNC_ADPT_FMT" join abort\n", FUNC_ADPT_ARG(padapter));
+			pmlmeinfo->state = WIFI_FW_NULL_STATE;
+			if (rtw_join_abort_report(&pmlmeext->join_abort))
+				report_join_res(padapter, -4, WLAN_STATUS_UNSPECIFIED_FAILURE);
+		}
 		goto exit;
 	}
 
