@@ -3718,6 +3718,9 @@ u8 ap_free_sta(_adapter *padapter, struct sta_info *psta, bool active, u16 reaso
 {
 	_irqL irqL;
 	u8 beacon_updated = _FALSE;
+	u8 *held_auth = NULL;
+	u32 held_auth_len = 0;
+	u64 held_auth_cookie = 0;
 
 	if (!psta)
 		return beacon_updated;
@@ -3758,11 +3761,21 @@ u8 ap_free_sta(_adapter *padapter, struct sta_info *psta, bool active, u16 reaso
 	psta->state &= ~(_FW_LINKED | WIFI_UNDER_KEY_HANDSHAKE);
 
 	if ((psta->auth_len != 0) && (psta->pauth_frame != NULL)) {
-		rtw_mfree(psta->pauth_frame, psta->auth_len);
+		held_auth = psta->pauth_frame;
+		held_auth_len = psta->auth_len;
+		held_auth_cookie = psta->auth_cookie;
 		psta->pauth_frame = NULL;
 		psta->auth_len = 0;
 	}
 	_exit_critical_bh(&psta->lock, &irqL);
+
+	/* a held SAE confirm is never sent now: that is its TX status */
+	if (held_auth) {
+#ifdef CONFIG_IOCTL_CFG80211
+		rtw_cfg80211_mgmt_tx_verdict(padapter->rtw_wdev, held_auth_cookie, held_auth, held_auth_len, false, GFP_ATOMIC);
+#endif
+		rtw_mfree(held_auth, held_auth_len);
+	}
 
 	if (!MLME_IS_MESH(padapter)) {
 #ifdef CONFIG_IOCTL_CFG80211

@@ -18334,7 +18334,7 @@ u8 rtw_getmacreg_hdl(_adapter *padapter, u8 *pbuf)
 	return H2C_SUCCESS;
 }
 
-int rtw_sae_preprocess(_adapter *adapter, const u8 *buf, u32 len, u8 tx)
+int rtw_sae_preprocess(_adapter *adapter, const u8 *buf, u32 len, u8 tx, u64 cookie)
 {
 #ifdef CONFIG_IOCTL_CFG80211
 	const u8 *frame_body = buf + sizeof(struct rtw_ieee80211_hdr_3addr);
@@ -18373,26 +18373,41 @@ int rtw_sae_preprocess(_adapter *adapter, const u8 *buf, u32 len, u8 tx)
 #endif
 
 	if (tx && (seq == 2) && (status == 0)) {
-		/* quere commit frame until external auth statue update */
+		/*
+		 * The confirm is held until the external auth status
+		 * (rtw_cfg80211_external_auth_status()). Its TX status, and that
+		 * of one it replaces or cannot hold, is the verdict: reported
+		 * once it is sent or dropped, never before.
+		 */
 		struct sta_priv *pstapriv = &adapter->stapriv;
 		struct sta_info	*psta = NULL;
+		u8 *held;
+		u8 *replaced;
+		u32 replaced_len;
+		u64 replaced_cookie;
 		_irqL irqL;
 
 		psta = rtw_get_stainfo(pstapriv, GetAddr1Ptr(buf));
 		if (psta) {
-			_enter_critical_bh(&psta->lock, &irqL);
-			if (psta->pauth_frame) {
-				rtw_mfree(psta->pauth_frame, psta->auth_len);
-				psta->pauth_frame = NULL;
-				psta->auth_len = 0;
-			}
+			held = rtw_zmalloc(len);
+			if (held)
+				_rtw_memcpy(held, buf, len);
 
-			psta->pauth_frame =  rtw_zmalloc(len);
-			if (psta->pauth_frame) {
-				_rtw_memcpy(psta->pauth_frame, buf, len);
-				psta->auth_len = len;
-			}
+			_enter_critical_bh(&psta->lock, &irqL);
+			replaced = psta->pauth_frame;
+			replaced_len = psta->auth_len;
+			replaced_cookie = psta->auth_cookie;
+			psta->pauth_frame = held;
+			psta->auth_len = held ? len : 0;
+			psta->auth_cookie = cookie;
 			_exit_critical_bh(&psta->lock, &irqL);
+
+			if (replaced) {
+				rtw_cfg80211_mgmt_tx_verdict(adapter->rtw_wdev, replaced_cookie, replaced, replaced_len, false, GFP_KERNEL);
+				rtw_mfree(replaced, replaced_len);
+			}
+			if (!held)
+				rtw_cfg80211_mgmt_tx_verdict(adapter->rtw_wdev, cookie, buf, len, false, GFP_KERNEL);
 
 			ret = 2;
 		}

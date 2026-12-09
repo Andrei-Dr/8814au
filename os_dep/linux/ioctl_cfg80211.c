@@ -7859,7 +7859,7 @@ void rtw_cfg80211_rx_mframe(_adapter *adapter, union recv_frame *rframe, const c
 #endif
 
 	RTW_INFO("RTW_Rx:ch=%d(%d), ta="MAC_FMT"\n", ch, sch, MAC_ARG(get_addr2_ptr(frame)));
-	if (!rtw_sae_preprocess(adapter, frame, frame_len, _FALSE)) {
+	if (!rtw_sae_preprocess(adapter, frame, frame_len, _FALSE, 0)) {
 		if (msg)
 			RTW_INFO("RTW_Rx:%s\n", msg);
 		else
@@ -8836,6 +8836,28 @@ bool rtw_cfg80211_stop_iface(_adapter *adapter)
 	return false;
 }
 
+/*
+ * The TX status of a frame user space handed to cfg80211_rtw_mgmt_tx(), once
+ * per cookie and only with the verdict: after the frame went out (@ack: the
+ * peer acknowledged it where the chip reports that, CONFIG_XMIT_ACK, and
+ * otherwise that it was transmitted), or once it never will be. Never before
+ * the handler has decided: it can still refuse the frame (the channel set in
+ * force), and its caller acts on the status (wpa_supplicant roams after an
+ * accepting BSS transition response, ends a GAS or P2P exchange that waits).
+ * A response the peer sends before this status is fine: wpa_supplicant
+ * matches a status to its pending frame by content and drops a stale one.
+ */
+void rtw_cfg80211_mgmt_tx_verdict(struct wireless_dev *wdev, u64 cookie, const u8 *buf, size_t len, bool ack, gfp_t gfp)
+{
+	if (!wdev)
+		return;
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 37)) || defined(COMPAT_KERNEL_RELEASE)
+	rtw_cfg80211_mgmt_tx_status(wdev, cookie, buf, len, ack, gfp);
+#elif (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 34) && LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 36))
+	cfg80211_action_tx_status(wdev_to_ndev(wdev), cookie, buf, len, ack, gfp);
+#endif
+}
+
 u8 rtw_mgnt_tx_handler(_adapter *adapter, u8 *buf)
 {
 	u8 rst = H2C_CMD_FAIL;
@@ -8909,7 +8931,6 @@ static int cfg80211_rtw_mgmt_tx(struct wiphy *wiphy,
 	u32 dump_cnt = 0;
 	u32 sleep_ms = 0;
 	u32 retry_guarantee_ms = 0;
-	bool ack = _TRUE;
 	u8 tx_ch;
 	u8 category, action;
 	u8 frame_styp;
@@ -9018,13 +9039,10 @@ static int cfg80211_rtw_mgmt_tx(struct wiphy *wiphy,
 	);
 #endif /* CONFIG_DEBUG_CFG80211 */
 
-	/* indicate ack before issue frame to avoid racing with rsp frame */
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 37)) || defined(COMPAT_KERNEL_RELEASE)
-	rtw_cfg80211_mgmt_tx_status(wdev, *cookie, buf, len, ack, GFP_KERNEL);
-#elif (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 34) && LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 36))
-	cfg80211_action_tx_status(ndev, *cookie, buf, len, ack, GFP_KERNEL);
-#endif
-
+	/*
+	 * The TX status is the verdict, reported once the frame went out or
+	 * never will (rtw_cfg80211_mgmt_tx_verdict()); an error return has none.
+	 */
 	frame_styp = le16_to_cpu(((struct rtw_ieee80211_hdr_3addr *)buf)->frame_ctl) & IEEE80211_FCTL_STYPE;
 	if (IEEE80211_STYPE_PROBE_RESP == frame_styp) {
 #ifdef CONFIG_DEBUG_CFG80211
@@ -9038,7 +9056,8 @@ static int cfg80211_rtw_mgmt_tx(struct wiphy *wiphy,
 
 		RTW_INFO("RTW_Tx:tx_ch=%d, no_cck=%u, da="MAC_FMT"\n", tx_ch, no_cck, MAC_ARG(GetAddr1Ptr(buf)));
 
-		retval = rtw_sae_preprocess(padapter, buf, len, _TRUE);
+		retval = rtw_sae_preprocess(padapter, buf, len, _TRUE, *cookie);
+		/* held for the external auth status: its TX status comes when it is sent or dropped */
 		if (retval == 2)
 			goto exit;
 		if (retval == 0)
@@ -9050,6 +9069,8 @@ static int cfg80211_rtw_mgmt_tx(struct wiphy *wiphy,
 	if (rtw_action_frame_parse(buf, len, &category, &action) == _FALSE) {
 		RTW_INFO(FUNC_ADPT_FMT" frame_control:0x%02x\n", FUNC_ADPT_ARG(padapter),
 			le16_to_cpu(((struct rtw_ieee80211_hdr_3addr *)buf)->frame_ctl));
+		/* not a frame this path sends: refused, not reported as sent */
+		ret = -EINVAL;
 		goto exit;
 	}
 
@@ -9109,6 +9130,9 @@ dump:
 		if (sleep_ms > 0)
 			rtw_msleep_os(sleep_ms);
 	}
+
+	/* every try ran or never will (rtw_cmd_wait()): this is the verdict */
+	rtw_cfg80211_mgmt_tx_verdict(wdev, *cookie, buf, len, tx_ret == _SUCCESS, GFP_KERNEL);
 
 	if (tx_ret != _SUCCESS || dump_cnt > 1) {
 		RTW_INFO(FUNC_ADPT_FMT" %s (%d/%d) in %d ms\n", FUNC_ADPT_ARG(padapter),
@@ -11404,6 +11428,7 @@ void rtw_cfg80211_external_auth_status(struct wiphy *wiphy, struct net_device *d
 	struct sta_info	*psta = NULL;
 	u8 *buf = NULL;
 	u32 len = 0;
+	u64 cookie = 0;
 	_irqL irqL;
 
 	RTW_INFO(FUNC_NDEV_FMT"\n", FUNC_NDEV_ARG(dev));
@@ -11428,15 +11453,12 @@ void rtw_cfg80211_external_auth_status(struct wiphy *wiphy, struct net_device *d
 		if (params->has_pmkid)
 			_rtw_set_pmksa(dev, params->bssid, params->pmkid);
 
+		/* the held confirm (rtw_sae_preprocess()) is taken out: it is sent once, here */
 		_enter_critical_bh(&psta->lock, &irqL);
 		if ((psta->auth_len != 0) && (psta->pauth_frame != NULL)) {
-			buf =  rtw_zmalloc(psta->auth_len);
-			if (buf) {
-				_rtw_memcpy(buf, psta->pauth_frame, psta->auth_len);
-				len = psta->auth_len;
-			}
-
-			rtw_mfree(psta->pauth_frame, psta->auth_len);
+			buf = psta->pauth_frame;
+			len = psta->auth_len;
+			cookie = psta->auth_cookie;
 			psta->pauth_frame = NULL;
 			psta->auth_len = 0;
 		}
@@ -11444,6 +11466,7 @@ void rtw_cfg80211_external_auth_status(struct wiphy *wiphy, struct net_device *d
 
 		if (buf) {
 			struct mlme_ext_priv *pmlmeext = &(padapter->mlmeextpriv);
+			u8 tx_ret = _FAIL;
 			/* send the SAE auth Confirm */
 
 			rtw_ps_deny(padapter, PS_DENY_MGNT_TX);
@@ -11452,11 +11475,13 @@ void rtw_cfg80211_external_auth_status(struct wiphy *wiphy, struct net_device *d
 				rtw_mi_scan_abort(padapter, _TRUE);
 
 				RTW_INFO("SAE: Tx auth Confirm\n");
-				rtw_mgnt_tx_cmd(padapter, pmlmeext->cur_channel, 1, buf, len, 0, RTW_CMDF_DIRECTLY);
+				tx_ret = rtw_mgnt_tx_cmd(padapter, pmlmeext->cur_channel, 1, buf, len, 0, RTW_CMDF_DIRECTLY);
 
 			}
 			rtw_ps_deny_cancel(padapter, PS_DENY_MGNT_TX);
 
+			/* its TX status, held since cfg80211_rtw_mgmt_tx() took it: the verdict */
+			rtw_cfg80211_mgmt_tx_verdict(padapter->rtw_wdev, cookie, buf, len, tx_ret == _SUCCESS, GFP_KERNEL);
 			rtw_mfree(buf, len);
 			buf = NULL;
 			len = 0;

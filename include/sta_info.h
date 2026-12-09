@@ -535,6 +535,7 @@ struct sta_info {
 #ifdef CONFIG_IOCTL_CFG80211
 	u8 *pauth_frame;
 	u32 auth_len;
+	u64 auth_cookie;	/* of pauth_frame: its TX status is reported when it is sent or dropped */
 	u8 *passoc_req;
 	u32 assoc_req_len;
 #endif
