@@ -108,7 +108,15 @@ def sysfs(root):
     put('proc/sys/kernel/osrelease', '6.1.21+\n')
     put('sys/module/8814au/srcversion', '0123456789ABCDEF01234567\n')
     put('sys/module/8814au/parameters/rtw_led_ctrl', '1\n')
+    put('sys/module/8814au/parameters/rtw_country_code', 'DE\n')
+    put('sys/module/8814au/parameters/rtw_hold', '0\n')
+    os.chmod(os.path.join(root, 'sys/module/8814au/parameters/rtw_hold'), 0o200)  # write-only: not readable
     put('sys/module/8814au/parameters/rtw_initmac', ':'.join(['00', '11', '22', '33', '44', '55']) + '\n')
+    put('sys/module/8814au/version', 'v5.8.5.1_test\n')
+    put('proc/sys/kernel/hostname', 'riggy\n')
+    for k, v in (('idVendor', '0bda'), ('idProduct', '8813'), ('bcdDevice', '0000'), ('speed', '5000'),
+                 ('serial', 'SERIAL123'), ('devpath', '1-1.2')):
+        put('sys/class/ieee80211/phy3/%s' % k, v + '\n')  # phy3/device/.. in this tree is phy3
     os.makedirs(os.path.join(root, 'sys/module/other'))
     for phy, idx, mod in (('phy3', 0, '8814au'), ('phy1', 1, 'other')):
         put('sys/class/ieee80211/%s/index' % phy, '%d\n' % idx)
@@ -141,8 +149,9 @@ class Record(unittest.TestCase):
 
     def test_seven_fixtures_and_only_reads_were_sent(self):
         self.assertEqual(sorted(os.listdir(self.out)), sorted(
-            n + '.json' for n in ('get_wiphy_split', 'get_wiphy', 'get_interface', 'get_protocol_features',
-                                  'error_get_interface_enodev', 'error_get_wiphy_enodev', 'get_interface_ifindex')))
+            [n + '.json' for n in ('get_wiphy_split', 'get_wiphy', 'get_interface', 'get_protocol_features',
+                                   'error_get_interface_enodev', 'error_get_wiphy_enodev', 'get_interface_ifindex')]
+            + ['ethtool', 'files']))
         self.assertEqual(len(self.load('get_interface_ifindex')['replies']), 1)
         gets = set(v for n, v in CMD.items() if n.startswith('NL80211_CMD_GET_'))
         self.assertTrue(all(c in gets for c, _, _ in self.genl.sent))
@@ -154,9 +163,10 @@ class Record(unittest.TestCase):
 
     def test_nothing_identifying_reaches_a_file(self):
         blob = ''
-        for n in os.listdir(self.out):
-            with open(os.path.join(self.out, n)) as f:
-                blob += f.read()
+        for d, _, names in os.walk(self.out):
+            for n in names:
+                with open(os.path.join(d, n)) as f:
+                    blob += f.read()
         with open(self.golden) as f:
             blob += f.read()
         for bad in ('001122334455', '00:11:22', 'HomeNet'.encode().hex(), 'wlx', 'phy3'.encode().hex()):
@@ -171,10 +181,31 @@ class Record(unittest.TestCase):
         self.assertEqual((e['replies'], e['error']['errno'], e['error']['errno_name']), ([], 19, 'ENODEV'))
         self.assertEqual(e['error']['extack']['msg'], 'no such wiphy')
 
+    def test_ethtool_values_come_from_the_same_read_as_the_names(self):
+        with open(os.path.join(self.out, 'ethtool', 'ethtool_stats.json')) as f:
+            fx = json.load(f)
+        self.assertEqual((fx['fixture'], fx['source'], fx['kernel'], fx['names'], fx['values']),
+                         ('ethtool_stats', 'recorded', '6.1', ['rx_drop_runt', 'tx_acked'], [1, 2]))
+
+    def test_the_sysfs_snapshot_keeps_what_the_fake_reads_and_nothing_that_identifies_the_rig(self):
+        with open(os.path.join(self.out, 'files', 'sysfs_files.json')) as f:
+            fx = json.load(f)
+        self.assertEqual(sorted(fx), ['fixture', 'kernel', 'module', 'osrelease', 'parameters', 'source', 'usb'])
+        self.assertEqual(fx['module'], {'name': '8814au', 'version': 'v5.8.5.1_test',
+                                        'srcversion': '0123456789ABCDEF01234567'})
+        # rtw_initmac is the adapter's address: the same pseudonym as in the netlink fixtures; a country is ZZ
+        self.assertEqual(fx['parameters'], {'rtw_initmac': '02:00:00:00:00:01', 'rtw_led_ctrl': '1',
+                                            'rtw_country_code': 'ZZ', 'rtw_hold': None})
+        self.assertEqual(fx['usb'], {'idVendor': '0bda', 'idProduct': '8813', 'bcdDevice': '0000', 'speed': '5000'})
+        self.assertEqual(fx['osrelease'], '6.1.21+')
+        blob = json.dumps(fx)
+        for bad in ('SERIAL123', '1-1.2', 'riggy', '"DE"'):
+            self.assertNotIn(bad, blob)
+
     def test_golden_has_names_never_values(self):
         with open(self.golden) as f:
             g = json.load(f)
-        self.assertEqual(g['params'], ['rtw_initmac', 'rtw_led_ctrl'])
+        self.assertEqual(g['params'], ['rtw_country_code', 'rtw_hold', 'rtw_initmac', 'rtw_led_ctrl'])
         self.assertEqual(g['ethtool_stats'], ['rx_drop_runt', 'tx_acked'])
         self.assertEqual(g['kernel'], '6.1')
         self.assertEqual(g['recorded_from']['srcversion'], '0123456789ABCDEF01234567')

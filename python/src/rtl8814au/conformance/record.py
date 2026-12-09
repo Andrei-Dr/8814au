@@ -48,6 +48,10 @@ from .linux import attrs_of, nla
 from .scrub import Scrubber
 
 NOBODY = 0x7ffffff0
+# the USB device's attributes the SDK reads (driver.identity); the serial, the bus path and the rest are never read
+USB_ATTRS = ('idVendor', 'idProduct', 'bcdDevice', 'speed')
+MAC_TEXT = re.compile(r'^(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$')
+COUNTRY_TEXT = re.compile(r'^[A-Za-z]{2}$')
 # what must read the same before and after the refusal recordings
 WATCHED = ('NL80211_ATTR_IFTYPE', 'NL80211_ATTR_IFNAME', 'NL80211_ATTR_MAC', 'NL80211_ATTR_WIPHY',
            'NL80211_ATTR_WIPHY_FREQ', 'NL80211_ATTR_CHANNEL_WIDTH', 'NL80211_ATTR_CENTER_FREQ1',
@@ -428,10 +432,47 @@ class Recorder(object):
                  'frames': [{'data': d.hex(), 'wire': w, 'sec': (t - t0) // 10 ** 9, 'nsec': (t - t0) % 10 ** 9}
                             for d, w, t in kept]}]
 
+    def _param(self, name):
+        """A module parameter's value for the snapshot: None when it cannot be read (a write-only parameter); an
+        address becomes its scrubber pseudonym (rtw_initmac is the adapter's: the netlink fixtures' 02:..:01); a
+        country code becomes ZZ (a code ISO 3166 leaves to users, no country)."""
+        try:
+            v = self.ctx.fs.read('/' + SYS_MOD + '/parameters/' + name)
+        except OSError:
+            return None
+        if v is None:
+            return None
+        v = v.strip()
+        if MAC_TEXT.match(v):
+            return ':'.join('%02x' % b for b in self.scrubber._mac(bytes.fromhex(re.sub('[:-]', '', v))))
+        if COUNTRY_TEXT.match(v) or (name == 'rtw_country_code' and v):
+            return 'ZZ'
+        return v
+
+    def files(self, ifname):
+        """What the SDK reads from the kernel's files about the module and the adapter, for the fake's world: the
+        module's name, version and srcversion, its parameters' values (scrubbed), the adapter's USB ids and speed
+        (USB_ATTRS of the USB device above the wiphy's interface, nothing else of it: never its serial or bus
+        path), and the kernel release. No host name, boot id or uid is read."""
+        phy = os.path.basename(self.ctx.realpath('sys/class/net/%s/phy80211' % ifname) or '')
+        if not phy:
+            raise SystemExit('%s has no wiphy (no phy80211 in sysfs)' % ifname)
+        return {
+            'fixture': 'sysfs_files', 'source': 'recorded', 'kernel': self.kernel,
+            'module': {'name': MODULE, 'version': self.ctx.read(SYS_MOD + '/version'),
+                       'srcversion': self.ctx.read(SYS_MOD + '/srcversion')},
+            'parameters': dict((n, self._param(n)) for n in self.ctx.listdir(SYS_MOD + '/parameters')),
+            'usb': dict((a, self.ctx.read('sys/class/ieee80211/%s/device/../%s' % (phy, a))) for a in USB_ATTRS),
+            'osrelease': self.ctx.read('proc/sys/kernel/osrelease'),
+        }
+
     def golden(self, fixtures, ifname):
         by = dict((fx['fixture'], fx) for fx in fixtures)
         params = self.ctx.listdir(SYS_MOD + '/parameters')
-        names, _ = self.ethtool(ifname)
+        names, values = self.ethtool(ifname)
+        # the values of the same read as the names (one session), for the fake's ethtool
+        self.ethtool_values = {'fixture': 'ethtool_stats', 'source': 'recorded', 'kernel': self.kernel,
+                               'names': names, 'values': values}
         return {
             'golden': 'default build surface', 'source': 'recorded', 'kernel': self.kernel,
             'recorded_from': {'srcversion': self.ctx.read(SYS_MOD + '/srcversion'),
@@ -504,6 +545,9 @@ def main(argv=None, genl=None, fs=None, ethtool=None, stdout=None, euid=None, rt
         if not ifname:
             raise SystemExit('no interface of an 8814au adapter for the ethtool names (--ifname)')
         write_json(a.golden, r.golden(fixtures, ifname))
+        for sub, fx in (('ethtool', r.ethtool_values), ('files', r.files(ifname))):
+            os.makedirs(os.path.join(a.out, sub), exist_ok=True)
+            write_json(os.path.join(a.out, sub, fx['fixture'] + '.json'), fx)
     out.write('recorded %d fixtures%s; dropped at capture: %s\n' % (
         len(fixtures), ' and the golden' if a.golden else '',
         ', '.join('%s x%d' % kv for kv in sorted(r.scrubber.dropped.items())) or 'nothing'))
