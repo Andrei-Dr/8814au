@@ -196,8 +196,10 @@ struct sta_info {
 	u32 sa_query_session;
 	u16 capability;
 	u32 wpa_pairwise_cipher, wpa2_pairwise_cipher;
+	u8 *pauth_frame;
+	u32 auth_len;
 	u8 *passoc_req;
-	uint assoc_req_len;
+	u32 assoc_req_len;
 };
 struct _ADAPTER;
 struct sta_priv {
@@ -351,5 +353,17 @@ void report_add_sta_event(_adapter *padapter, unsigned char *MacAddr);
 void *rtw_zmalloc(u32 sz);
 void rtw_mfree(void *pbuf, u32 sz);
 unsigned int OnAssocReq(_adapter *padapter, union recv_frame *precv_frame);
+
+/* rtw_sae_preprocess(): the header of a frame user space hands over to be sent */
+struct rtw_ieee80211_hdr_3addr {
+	u16 frame_ctl;
+	u16 duration_id;
+	u8 addr1[ETH_ALEN];
+	u8 addr2[ETH_ALEN];
+	u8 addr3[ETH_ALEN];
+	u16 seq_ctl;
+} __attribute__((packed));
+#define GetAddr1Ptr(f) ((u8 *)(f) + 4)
+int rtw_sae_preprocess(_adapter *adapter, const u8 *buf, u32 len, u8 tx);
 
 #endif /* __AP_AUTH_SHIM_H__ */

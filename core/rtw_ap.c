@@ -293,41 +293,17 @@ static void rtw_check_restore_rf18(_adapter *padapter)
 }
 #endif
 
-void	expire_timeout_chk(_adapter *padapter)
+/*
+ * The authentication list: an entry that authenticated, or is in the middle
+ * of it, and did not associate before its timeout went down to 0 goes. Its
+ * own function, so that a host test can run it (tools/ap-auth-test).
+ */
+static void expire_auth_list(_adapter *padapter)
 {
 	_irqL irqL;
 	_list	*phead, *plist;
-	u8 updated = _FALSE;
 	struct sta_info *psta = NULL;
 	struct sta_priv *pstapriv = &padapter->stapriv;
-	u8 chk_alive_num = 0;
-	char chk_alive_list[NUM_STA];
-	int i;
-
-#ifdef CONFIG_RTW_MESH
-	if (MLME_IS_MESH(padapter)
-		&& check_fwstate(&padapter->mlmepriv, WIFI_ASOC_STATE)
-	) {
-		struct rtw_mesh_cfg *mcfg = &padapter->mesh_cfg;
-
-		rtw_mesh_path_expire(padapter);
-
-		/* TBD: up layer timeout mechanism */
-		/* if (!mcfg->plink_timeout)
-			return; */
-#ifndef CONFIG_ACTIVE_KEEP_ALIVE_CHECK
-		return;
-#endif
-	}
-#endif
-
-#ifdef CONFIG_MCC_MODE
-	/*	then driver may check fail due to not recv client's frame under sitesurvey,
-	 *	don't expire timeout chk under MCC under sitesurvey */
-
-	if (rtw_hal_mcc_link_status_chk(padapter, __func__) == _FALSE)
-		return;
-#endif
 
 	_enter_critical_bh(&pstapriv->auth_list_lock, &irqL);
 
@@ -375,6 +351,45 @@ void	expire_timeout_chk(_adapter *padapter)
 	}
 
 	_exit_critical_bh(&pstapriv->auth_list_lock, &irqL);
+}
+
+void	expire_timeout_chk(_adapter *padapter)
+{
+	_irqL irqL;
+	_list	*phead, *plist;
+	u8 updated = _FALSE;
+	struct sta_info *psta = NULL;
+	struct sta_priv *pstapriv = &padapter->stapriv;
+	u8 chk_alive_num = 0;
+	char chk_alive_list[NUM_STA];
+	int i;
+
+#ifdef CONFIG_RTW_MESH
+	if (MLME_IS_MESH(padapter)
+		&& check_fwstate(&padapter->mlmepriv, WIFI_ASOC_STATE)
+	) {
+		struct rtw_mesh_cfg *mcfg = &padapter->mesh_cfg;
+
+		rtw_mesh_path_expire(padapter);
+
+		/* TBD: up layer timeout mechanism */
+		/* if (!mcfg->plink_timeout)
+			return; */
+#ifndef CONFIG_ACTIVE_KEEP_ALIVE_CHECK
+		return;
+#endif
+	}
+#endif
+
+#ifdef CONFIG_MCC_MODE
+	/*	then driver may check fail due to not recv client's frame under sitesurvey,
+	 *	don't expire timeout chk under MCC under sitesurvey */
+
+	if (rtw_hal_mcc_link_status_chk(padapter, __func__) == _FALSE)
+		return;
+#endif
+
+	expire_auth_list(padapter);
 	psta = NULL;
 
 

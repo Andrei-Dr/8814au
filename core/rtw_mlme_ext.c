@@ -2405,6 +2405,7 @@ unsigned int OnAuth(_adapter *padapter, union recv_frame *precv_frame)
 	u8 *pframe = precv_frame->u.hdr.rx_data;
 	uint len = precv_frame->u.hdr.len;
 	u8	offset = 0;
+	u8 associated = _FALSE;
 	u8 keep = _FALSE;
 	u8 sae_up = _FALSE;
 
@@ -2522,14 +2523,33 @@ unsigned int OnAuth(_adapter *padapter, union recv_frame *precv_frame)
 		/* pstat->capability = 0; */
 	}
 
+	/*
+	 * An Authentication frame is never protected, so anybody can send one
+	 * in a station's name, and it does not end an association: an entry on
+	 * the association list is kept there, with its state, its timeout and
+	 * its algorithm, whatever the frame and whatever its outcome (a refusal
+	 * does not free it, auth_fail). Its exchange is answered, so a station
+	 * that restarted authenticates and then (re)associates: OnAssocReq()
+	 * takes the request of an associated station, and hostapd, told of the
+	 * association again, starts its handshake over and removes the old
+	 * pairwise key (hostapd_notif_assoc(), the WPA_ASSOC event). An
+	 * association ends only on the paths that tell hostapd and clear the
+	 * key (ap_free_sta()): deauthentication, disassociation, inactivity.
+	 * Moved to the authentication list here, the entry was freed by the next
+	 * refused frame or by that list's expiry with rtw_free_stainfo() alone,
+	 * and neither hostapd nor the key table heard of it.
+	 */
+	_enter_critical_bh(&pstapriv->asoc_list_lock, &irqL);
+	associated = !rtw_is_list_empty(&pstat->asoc_list);
+	_exit_critical_bh(&pstapriv->asoc_list_lock, &irqL);
+	keep = associated;
+
 #ifdef CONFIG_IEEE80211W
 	/*
-	 * 802.11w: an Authentication frame is never protected, so it cannot
-	 * speak for a station whose association is: one with management frame
-	 * protection and its pairwise key in place. Its state, its lists and
-	 * its timers stay as they are, a refusal does not free it (auth_fail),
-	 * and the SA Query asks the station whether it is still associated. One
-	 * that restarted does not answer, and its old association ends when the
+	 * 802.11w: a station whose association is protected (management frame
+	 * protection and its pairwise key in place) is kept the same way, and
+	 * the SA Query asks it whether it is still associated. One that
+	 * restarted does not answer, and its old association ends when the
 	 * query times out (sa_query_timer_hdl()), as for an association request
 	 * of it (OnAssocReq()); a forged frame changes nothing.
 	 */
@@ -2547,13 +2567,13 @@ unsigned int OnAuth(_adapter *padapter, union recv_frame *precv_frame)
 #endif /* CONFIG_IOCTL_CFG80211 */
 
 	/*
-	 * Out of sequence, refused before anything of the entry changes: an
-	 * associated station is at sequence 0 (auth_seq goes back to 0 when an
-	 * exchange ends in a success), so a frame other than the first of an
-	 * exchange cannot take it off the association list on its way to a
-	 * refusal, nor have it freed there.
+	 * Out of sequence, refused before anything of the entry changes. The
+	 * first frame of an exchange always starts one, with a challenge of its
+	 * own: an exchange left half done (a frame lost, or forged) does not
+	 * shut the station out of the next one. An associated entry has no
+	 * expiry that would end it instead.
 	 */
-	if (!sae_up && (pstat->auth_seq + 1) != seq) {
+	if (!sae_up && seq != 1 && (pstat->auth_seq + 1) != seq) {
 		RTW_INFO("(1)auth rejected because out of seq [rx_seq=%d, exp_seq=%d]!\n",
 			 seq, pstat->auth_seq + 1);
 		status = _STATS_OUT_OF_AUTH_SEQ_;
@@ -2652,7 +2672,13 @@ unsigned int OnAuth(_adapter *padapter, union recv_frame *precv_frame)
 	issue_auth(padapter, pstat, (unsigned short)(_STATS_SUCCESSFUL_));
 #endif
 
-	if ((pstat->state & WIFI_FW_AUTH_SUCCESS) || (pstat->state & WIFI_FW_ASSOC_SUCCESS))
+	/*
+	 * The exchange is over: open system's one frame, or the answer to the
+	 * challenge. Read from the state, the sequence of an associated entry
+	 * (WIFI_FW_ASSOC_SUCCESS) went back to 0 after its challenge too, and
+	 * the answer was refused as out of sequence.
+	 */
+	if (algorithm == 0 || seq == 3)
 		pstat->auth_seq = 0;
 
 
@@ -2663,21 +2689,15 @@ auth_fail:
 	/*
 	 * The entry goes when this frame made it or it is in the middle of an
 	 * authentication. An association is not ended by a refused frame,
-	 * which anybody can send: an entry on the association list keeps it
-	 * (whatever its state: one whose association request was refused is
-	 * still associated), and the refusal goes out from the scratch entry
-	 * below. A frame out of sequence is refused before it moves anything
-	 * off that list.
+	 * which anybody can send: an entry that was on the association list
+	 * when the frame came (whatever its state: one whose association
+	 * request was refused is still associated) keeps it, and the refusal
+	 * goes out from the scratch entry below. Read once, above: an entry
+	 * that the expiry took off the list since is ended by ap_free_sta(),
+	 * whose delete event frees it.
 	 */
-	if (pstat) {
-		u8 associated;
-
-		_enter_critical_bh(&pstapriv->asoc_list_lock, &irqL);
-		associated = !rtw_is_list_empty(&pstat->asoc_list);
-		_exit_critical_bh(&pstapriv->asoc_list_lock, &irqL);
-		if (!associated)
-			rtw_free_stainfo(padapter , pstat);
-	}
+	if (pstat && !associated)
+		rtw_free_stainfo(padapter , pstat);
 
 	pstat = &stat;
 	_rtw_memset((char *)pstat, '\0', sizeof(stat));
