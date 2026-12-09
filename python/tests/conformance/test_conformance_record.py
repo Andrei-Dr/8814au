@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 """The recorder: raw generic netlink framing, and fixtures that leave the machine scrubbed."""
+import errno
 import io
 import json
 import os
@@ -168,6 +169,98 @@ class Record(unittest.TestCase):
         self.assertEqual(g['kernel'], '6.1')
         self.assertEqual(g['recorded_from']['srcversion'], '0123456789ABCDEF01234567')
         self.assertIn('nl80211_attrs.NL80211_ATTR_HT_CAPABILITY_MASK', g['dropped'])
+
+
+class RefusingGenl(FakeGenl):
+    """Interface 4 (IFTYPE given) answers GET_INTERFACE; the writes are refused as the v6.1 kernel refuses them,
+    unless ACCEPT names a command, which then changes the interface (a kernel that did not refuse)."""
+
+    def __init__(self, iftype, accept=None):
+        FakeGenl.__init__(self)
+        self.iftype, self.freq, self.accept = iftype, 2412, accept
+
+    def request(self, cmd, attrs=b'', dump=False):
+        got = dict(linux.attrs_of(attrs))
+        if cmd == CMD['NL80211_CMD_GET_INTERFACE'] and not dump and got.get(ATTR['NL80211_ATTR_IFINDEX']) == u32(4):
+            self.sent.append((cmd, attrs, dump))
+            return [(CMD['NL80211_CMD_NEW_INTERFACE'], 1, a('NL80211_ATTR_IFINDEX', u32(4))
+                     + a('NL80211_ATTR_IFNAME', IFX.encode() + b'\0') + a('NL80211_ATTR_IFTYPE', u32(self.iftype))
+                     + a('NL80211_ATTR_WIPHY_FREQ', u32(self.freq)))], None
+        if cmd in (CMD['NL80211_CMD_SET_CHANNEL'], CMD['NL80211_CMD_SET_INTERFACE']):
+            self.sent.append((cmd, attrs, dump))
+            if cmd == self.accept:
+                self.freq = 2437
+                return [], None
+            if cmd == CMD['NL80211_CMD_SET_CHANNEL'] and self.iftype == 2:
+                return [], linux.NetlinkError(errno.EOPNOTSUPP)
+            if cmd == CMD['NL80211_CMD_SET_CHANNEL']:
+                return [], linux.NetlinkError(errno.EINVAL, 'Channel is disabled', 36)
+            return [], linux.NetlinkError(errno.EINVAL)
+        return FakeGenl.request(self, cmd, attrs, dump)
+
+
+class Refusals(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = os.path.join(self.tmp.name, 'root')
+        sysfs(self.root)
+        self.out = os.path.join(self.tmp.name, 'out')
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_kind(self, kind, genl):
+        err = io.StringIO()
+        try:
+            rc = record.main(['--out', self.out, '--refusals', kind, '--ifname', IFX], genl=genl,
+                             fs=RealFS(self.root), stdout=io.StringIO())
+        except SystemExit as e:
+            rc, err = e.code, e.code
+        return rc, err
+
+    def load(self, name):
+        with open(os.path.join(self.out, name + '.json')) as f:
+            return json.load(f)
+
+    def test_station_refusals_are_recorded_with_the_kernels_errno(self):
+        g = RefusingGenl(2)
+        self.assertEqual(self.run_kind('station', g)[0], 0)
+        self.assertEqual(sorted(os.listdir(self.out)), ['refuse_set_channel_station.json',
+                                                        'refuse_set_interface_flags_station.json'])
+        ch, fl = self.load('refuse_set_channel_station'), self.load('refuse_set_interface_flags_station')
+        self.assertEqual((ch['error']['errno_name'], fl['error']['errno_name']), ('EOPNOTSUPP', 'EINVAL'))
+        req = dict(linux.attrs_of(bytes.fromhex(fl['request']['attrs'])))
+        self.assertNotIn(ATTR['NL80211_ATTR_IFTYPE'], req)  # flags alone: a request that cannot change the type
+        self.assertEqual(req[ATTR['NL80211_ATTR_MNTR_FLAGS']], linux.nla(1, b''))
+        self.assertNotIn(IFX.encode().hex(), json.dumps([ch, fl]))
+
+    def test_monitor_refusal_is_a_frequency_with_no_channel(self):
+        g = RefusingGenl(6)
+        self.assertEqual(self.run_kind('monitor', g)[0], 0)
+        fx = self.load('refuse_set_channel_no_channel')
+        self.assertEqual((fx['error']['errno_name'], fx['error']['extack']['msg']), ('EINVAL', 'Channel is disabled'))
+        req = dict(linux.attrs_of(bytes.fromhex(fx['request']['attrs'])))
+        self.assertEqual(req[ATTR['NL80211_ATTR_WIPHY_FREQ']], u32(2300))
+
+    def test_the_wrong_type_sends_nothing(self):
+        g = RefusingGenl(6)
+        rc, err = self.run_kind('station', g)
+        self.assertIn('is not a station', str(err))
+        self.assertFalse([c for c, _, _ in g.sent if c != CMD['NL80211_CMD_GET_INTERFACE']])
+        self.assertFalse(os.path.exists(self.out))
+
+    def test_a_request_the_kernel_accepts_fails_the_run_and_names_the_change(self):
+        g = RefusingGenl(2, accept=CMD['NL80211_CMD_SET_CHANNEL'])
+        rc, err = self.run_kind('station', g)
+        self.assertIn('NL80211_ATTR_WIPHY_FREQ', str(err))
+        self.assertIn('the kernel did not refuse refuse_set_channel_station', str(err))
+        self.assertFalse(os.path.exists(self.out))
+
+    def test_refusals_need_the_interface_and_take_no_golden(self):
+        for argv in (['--out', self.out, '--refusals', 'station'],
+                     ['--out', self.out, '--refusals', 'station', '--ifname', IFX, '--golden', 'g.json']):
+            with self.assertRaises(SystemExit):
+                record.main(argv, genl=RefusingGenl(2), fs=RealFS(self.root), stdout=io.StringIO())
 
 
 if __name__ == '__main__':
