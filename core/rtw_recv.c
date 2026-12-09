@@ -5412,7 +5412,7 @@ static sint recv_decache(union recv_frame *precv_frame)
 		psta->sta_stats.duplicate_cnt++;
 
 		if (psta->sta_stats.duplicate_cnt % 100 == 0)
-			RTW_INFO("%s: tid=%u seq=%d frag=%d\n", __func__
+			RTW_DBG("%s: tid=%u seq=%d frag=%d\n", __func__
 				, pattrib->priority, pattrib->seq_num, pattrib->frag_num);
 
 		#ifdef DBG_RX_DROP_FRAME

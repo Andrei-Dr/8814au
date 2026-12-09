@@ -8,7 +8,8 @@
 #      the frame's class, with the frame's own Retry bit and the trust noted
 #      in the frame, and writes that memory nowhere itself; nothing else in
 #      the file writes it, and a new station starts with all four memories
-#      empty (rtw_rx_dup_init(), core/rtw_sta_mgt.c);
+#      empty (rtw_rx_dup_init(), core/rtw_sta_mgt.c). It logs the duplicates
+#      it drops at debug level only (RTW_DBG): anyone can send them at will;
 #   2. recv_func_posthandle() notes the frame's trust and is the one caller
 #      of recv_decache(): after decryptor(), which is what makes a protected
 #      frame one of the peer, and before reassembly (recvframe_chk_defrag());
@@ -72,6 +73,10 @@ audit() {
 			bad=1
 		}
 	done
+	echo "$b" | grep -F 'RTW_INFO(' | grep -Fvq 'RTW_INFO("DBG_RX_DROP_FRAME ' && {
+		echo "recv_decache() must log the duplicates it drops at debug level only (RTW_DBG), outside DBG_RX_DROP_FRAME"
+		bad=1
+	}
 	echo "$b" | grep -Fq 'struct rtw_rx_dup *prxseq;' || {
 		echo "recv_decache() must hold the memory as the rule's own structure"
 		bad=1
@@ -294,6 +299,10 @@ negative "the memory is marked empty by hand" \
 	's/(\tif \(rtw_rx_dup\(prxseq, precv_frame->u.hdr.trust,)/\tprxseq->has_peer = 0;\n$1/'
 negative "another place marks the memory empty" \
 	's/(\tprecv_frame->u.hdr.rx_key = NULL;\n)/$1\tpsta->sta_recvpriv.rxcache.tid_rxseq[0].has_anyone = 0;\n/'
+negative "a duplicate is logged at INFO level" \
+	's/RTW_DBG\("%s: tid=%u seq=%d frag=%d\\n"/RTW_INFO("%s: tid=%u seq=%d frag=%d\\n"/'
+negative "every duplicate is logged at INFO level" \
+	's/(\t\tpsta->sta_stats.duplicate_cnt\+\+;\n)/$1\t\tRTW_INFO("dup\\n");\n/'
 negative "the memory is compared by hand" \
 	's/(\tif \(rtw_rx_dup\(prxseq, precv_frame->u.hdr.trust,)/\tif (prxseq->anyone == seq_ctrl)\n\t\treturn _FAIL;\n$1/'
 negative "a new station'\''s non-QoS memory is left as allocated" \
