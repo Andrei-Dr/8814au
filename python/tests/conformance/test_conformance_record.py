@@ -175,13 +175,40 @@ class Record(unittest.TestCase):
         self.assertIn('nl80211_attrs.NL80211_ATTR_HT_CAPABILITY_MASK', g['dropped'])
 
 
-class RefusingGenl(FakeGenl):
-    """Interface 4 (IFTYPE given) answers GET_INTERFACE; the writes are refused as the v6.1 kernel refuses them,
-    unless ACCEPT names a command, which then changes the interface (a kernel that did not refuse)."""
+def enum(e, name):
+    return M.value(e, name)
 
-    def __init__(self, iftype, accept=None, vif=False, user=False, root=None):
+
+VHT_NO_160 = 0x03C051B2  # the recorded adapter's VHT_CAPA: supported channel width set 0, no extended NSS BW
+BANDS_24_5 = {0: {'freqs': [(2412, False), (2437, False), (2462, False)]},
+              1: {'freqs': [(f, False) for f in range(5180, 5321, 20)] + [(5500, True)], 'vht': VHT_NO_160}}
+BANDS_5_ONLY = {1: {'freqs': [(f, False) for f in range(5180, 5321, 20)], 'vht': VHT_NO_160}}
+
+
+def wiphy_bands(bands):
+    """NL80211_ATTR_WIPHY_BANDS as the kernel nests it: band -> FREQS (an indexed list) and VHT_CAPA."""
+    out = b''
+    for band, b in sorted(bands.items()):
+        freqs = b''.join(linux.nla(i, linux.nla(enum('nl80211_frequency_attr', 'NL80211_FREQUENCY_ATTR_FREQ'), u32(f))
+                                   + (linux.nla(enum('nl80211_frequency_attr', 'NL80211_FREQUENCY_ATTR_DISABLED'), b'')
+                                      if off else b''))
+                         for i, (f, off) in enumerate(b['freqs']))
+        body = linux.nla(enum('nl80211_band_attr', 'NL80211_BAND_ATTR_FREQS'), freqs)
+        if b.get('vht') is not None:
+            body += linux.nla(enum('nl80211_band_attr', 'NL80211_BAND_ATTR_VHT_CAPA'), u32(b['vht']))
+        out += linux.nla(band, body)
+    return a('NL80211_ATTR_WIPHY_BANDS', out)
+
+
+class RefusingGenl(FakeGenl):
+    """Interface 4 (IFTYPE given) answers GET_INTERFACE; wiphy 0 has BANDS; the writes are refused as the v6.1
+    kernel refuses them, unless ACCEPT names a command, which then changes the interface (a kernel that did not
+    refuse)."""
+
+    def __init__(self, iftype, accept=None, vif=False, user=False, root=None, bands=None):
         FakeGenl.__init__(self)
         self.iftype, self.freq, self.accept, self.vif, self.user, self.root = iftype, 2412, accept, vif, user, root
+        self.bands = BANDS_24_5 if bands is None else bands
         self.second = False
 
     def _dump(self):
@@ -194,6 +221,11 @@ class RefusingGenl(FakeGenl):
 
     def request(self, cmd, attrs=b'', dump=False):
         got = dict(linux.attrs_of(attrs))
+        if cmd == CMD['NL80211_CMD_GET_WIPHY'] and dump:
+            self.sent.append((cmd, attrs, dump))
+            w0 = a('NL80211_ATTR_WIPHY', u32(0)) + a('NL80211_ATTR_WIPHY_NAME', b'phy3\0') + wiphy_bands(self.bands)
+            w1 = a('NL80211_ATTR_WIPHY', u32(1)) + wiphy_bands(BANDS_24_5)  # another driver's
+            return [(CMD['NL80211_CMD_NEW_WIPHY'], 1, w0), (CMD['NL80211_CMD_NEW_WIPHY'], 1, w1)], None
         if cmd == CMD['NL80211_CMD_GET_INTERFACE'] and not dump and got.get(ATTR['NL80211_ATTR_IFINDEX']) == u32(4):
             self.sent.append((cmd, attrs, dump))
             return [(CMD['NL80211_CMD_NEW_INTERFACE'], 1, a('NL80211_ATTR_IFINDEX', u32(4))
@@ -224,6 +256,8 @@ class RefusingGenl(FakeGenl):
                 return [], None
             if cmd == CMD['NL80211_CMD_SET_CHANNEL'] and self.iftype == 2:
                 return [], linux.NetlinkError(errno.EOPNOTSUPP)
+            if cmd == CMD['NL80211_CMD_SET_CHANNEL'] and ATTR['NL80211_ATTR_CHANNEL_WIDTH'] in got:
+                return [], linux.NetlinkError(errno.EINVAL, '(extension) channel is disabled')
             if cmd == CMD['NL80211_CMD_SET_CHANNEL']:
                 return [], linux.NetlinkError(errno.EINVAL, 'Channel is disabled', 36)
             return [], linux.NetlinkError(errno.EINVAL)
@@ -265,13 +299,76 @@ class Refusals(unittest.TestCase):
         self.assertEqual(req[ATTR['NL80211_ATTR_MNTR_FLAGS']], linux.nla(1, b''))
         self.assertNotIn(IFX.encode().hex(), json.dumps([ch, fl]))
 
+    def freq_of(self, name):
+        req = dict(linux.attrs_of(bytes.fromhex(self.load(name)['request']['attrs'])))
+        return struct.unpack('=I', req[ATTR['NL80211_ATTR_WIPHY_FREQ']])[0]
+
     def test_monitor_refusal_is_a_frequency_with_no_channel(self):
         g = RefusingGenl(6)
         self.assertEqual(self.run_kind('monitor', g)[0], 0)
         fx = self.load('refuse_set_channel_no_channel')
         self.assertEqual((fx['error']['errno_name'], fx['error']['extack']['msg']), ('EINVAL', 'Channel is disabled'))
+        listed = [f for b in BANDS_24_5.values() for f, _ in b['freqs']]  # the disabled one is listed too
+        self.assertNotIn(self.freq_of('refuse_set_channel_no_channel'), listed)
+
+    def test_frequencies_come_from_this_adapters_wiphy(self):
+        """A 5 GHz-only adapter: every SET_CHANNEL the recorder sends names a frequency of its own (or, for the
+        no-channel refusal, one it does not list), never one typed in for another adapter."""
+        five = [f for f, _ in BANDS_5_ONLY[1]['freqs']]
+        self.assertEqual(self.run_kind('station', RefusingGenl(2, bands=BANDS_5_ONLY))[0], 0)
+        self.assertIn(self.freq_of('refuse_set_channel_station'), five)
+        self.assertEqual(self.run_kind('unprivileged', RefusingGenl(2, user=True, bands=BANDS_5_ONLY), euid=1000)[0], 0)
+        self.assertIn(self.freq_of('refuse_set_channel_unprivileged'), five)
+        self.assertEqual(self.run_kind('monitor', RefusingGenl(6, bands=BANDS_5_ONLY))[0], 0)
+        self.assertNotIn(self.freq_of('refuse_set_channel_no_channel'), five)
+
+    def test_width_refusal_is_160_mhz_on_a_block_this_adapter_lists(self):
+        """VHT_CAPA without 160 MHz: cfg80211_chandef_usable refuses inside nl80211_parse_chandef (EINVAL), before
+        any driver op. The block is the first one of eight enabled 5 GHz channels, its center 70 MHz up."""
+        self.assertEqual(self.run_kind('width', RefusingGenl(6))[0], 0)
+        self.assertEqual(sorted(os.listdir(self.out)), ['refuse_set_channel_160.json'])
+        fx = self.load('refuse_set_channel_160')
+        self.assertEqual((fx['error']['errno_name'], fx['error']['extack']['msg']),
+                         ('EINVAL', '(extension) channel is disabled'))
         req = dict(linux.attrs_of(bytes.fromhex(fx['request']['attrs'])))
-        self.assertEqual(req[ATTR['NL80211_ATTR_WIPHY_FREQ']], u32(2300))
+        self.assertEqual((req[ATTR['NL80211_ATTR_WIPHY_FREQ']], req[ATTR['NL80211_ATTR_CHANNEL_WIDTH']],
+                          req[ATTR['NL80211_ATTR_CENTER_FREQ1']]),
+                         (u32(5180), u32(enum('nl80211_chan_width', 'NL80211_CHAN_WIDTH_160')), u32(5250)))
+
+    def test_width_refusal_sends_nothing_unless_it_must_be_refused(self):
+        sets = lambda g: [c for c, _, _ in g.sent if c == CMD['NL80211_CMD_SET_CHANNEL']]  # noqa: E731
+        g = RefusingGenl(2)
+        rc, err = self.run_kind('width', g)
+        self.assertIn('is not a monitor', str(err))
+        self.assertFalse(sets(g))
+        wide = {0: BANDS_24_5[0], 1: dict(BANDS_24_5[1], vht=VHT_NO_160 | 0x4)}  # supported channel width set 1
+        g = RefusingGenl(6, bands=wide)
+        rc, err = self.run_kind('width', g)
+        self.assertIn('advertises 160 MHz', str(err))
+        self.assertFalse(sets(g))
+        gap = {0: BANDS_24_5[0], 1: {'freqs': [(f, f == 5260) for f in range(5180, 5321, 20)], 'vht': VHT_NO_160}}
+        g = RefusingGenl(6, bands=gap)
+        rc, err = self.run_kind('width', g)
+        self.assertIn('no 160 MHz block', str(err))
+        self.assertFalse(sets(g))
+        self.assertFalse(os.path.exists(self.out))
+
+    def test_a_160_mhz_request_the_kernel_accepts_fails_the_run(self):
+        g = RefusingGenl(6, accept=CMD['NL80211_CMD_SET_CHANNEL'])
+        rc, err = self.run_kind('width', g)
+        self.assertIn('the kernel did not refuse refuse_set_channel_160', str(err))
+        self.assertIn('NL80211_ATTR_WIPHY_FREQ', str(err))
+        self.assertFalse(os.path.exists(self.out))
+
+    def test_the_recorded_adapter_has_no_160_and_its_block_is_5180(self):
+        """The oracle's decode of the real recording (python/tests/fixtures/nl80211/get_wiphy_split.json)."""
+        here = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'fixtures', 'nl80211')
+        with open(os.path.join(here, 'get_wiphy_split.json')) as f:
+            fx = json.load(f)
+        ch = record.wiphy_channels([bytes.fromhex(r['attrs']) for r in fx['replies']], M)
+        self.assertEqual((len(ch['freqs'][0]), len(ch['freqs'][1])), (14, 28))
+        self.assertEqual(ch['vht'][1][0], VHT_NO_160)
+        self.assertEqual(record.wide_160(ch, M), (5180, 5250, None))
 
     def test_the_wrong_type_sends_nothing(self):
         g = RefusingGenl(6)

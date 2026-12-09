@@ -4,7 +4,7 @@
 
     python -m rtl8814au.conformance.record --out DIR [--golden FILE] [--ifname IF]
     python -m rtl8814au.conformance.record --out DIR --snapshot NAME --ifname IF
-    python -m rtl8814au.conformance.record --out DIR --refusals station|monitor|vif|unprivileged --ifname IF
+    python -m rtl8814au.conformance.record --out DIR --refusals station|monitor|width|vif|unprivileged --ifname IF
 
 The first form sends only reads: GET_WIPHY as a split and as a plain dump,
 GET_INTERFACE as a dump and for the adapter's interface, GET_PROTOCOL_FEATURES,
@@ -62,16 +62,30 @@ def _flags(r):
     return r._attr('NL80211_ATTR_MNTR_FLAGS', nla(r.mntr_fcsfail, b''))
 
 
-# kind -> [(fixture, command, attributes(recorder, ifindex, wiphy))]
+def _freq(r, i, w):
+    """A frequency this wiphy lists and has not disabled (the refusal comes before the frequency is read)."""
+    return _ix(r, i, w) + _u32(r, 'NL80211_ATTR_WIPHY_FREQ', r.chan['listed'])
+
+
+def _wide(r, i, w):
+    f, c, _ = r.chan['wide_160']
+    return _ix(r, i, w) + _u32(r, 'NL80211_ATTR_WIPHY_FREQ', f) \
+        + _u32(r, 'NL80211_ATTR_CHANNEL_WIDTH', r.width_160) + _u32(r, 'NL80211_ATTR_CENTER_FREQ1', c)
+
+
+# kind -> [(fixture, command, attributes(recorder, ifindex, wiphy))]; the frequencies come from the adapter's own
+# GET_WIPHY (Recorder.chan), never typed in
 REFUSALS = {
     'station': [
-        ('refuse_set_channel_station', 'NL80211_CMD_SET_CHANNEL',
-         lambda r, i, w: _ix(r, i, w) + _u32(r, 'NL80211_ATTR_WIPHY_FREQ', 2437)),
+        ('refuse_set_channel_station', 'NL80211_CMD_SET_CHANNEL', _freq),
         ('refuse_set_interface_flags_station', 'NL80211_CMD_SET_INTERFACE', lambda r, i, w: _ix(r, i, w) + _flags(r)),
     ],
     'monitor': [
         ('refuse_set_channel_no_channel', 'NL80211_CMD_SET_CHANNEL',
-         lambda r, i, w: _ix(r, i, w) + _u32(r, 'NL80211_ATTR_WIPHY_FREQ', 2300)),
+         lambda r, i, w: _ix(r, i, w) + _u32(r, 'NL80211_ATTR_WIPHY_FREQ', r.chan['unlisted'])),
+    ],
+    'width': [
+        ('refuse_set_channel_160', 'NL80211_CMD_SET_CHANNEL', _wide),
     ],
     'vif': [
         ('refuse_new_interface_second_vif', 'NL80211_CMD_NEW_INTERFACE',
@@ -79,11 +93,63 @@ REFUSALS = {
          + _u32(r, 'NL80211_ATTR_IFTYPE', r.iftype['monitor'])),
     ],
     'unprivileged': [
-        ('refuse_set_channel_unprivileged', 'NL80211_CMD_SET_CHANNEL',
-         lambda r, i, w: _ix(r, i, w) + _u32(r, 'NL80211_ATTR_WIPHY_FREQ', 2437)),
+        ('refuse_set_channel_unprivileged', 'NL80211_CMD_SET_CHANNEL', _freq),
         ('refuse_set_interface_unprivileged', 'NL80211_CMD_SET_INTERFACE', lambda r, i, w: _ix(r, i, w) + _flags(r)),
     ],
 }
+# the interface type a kind needs before anything is sent
+KIND_IFTYPE = {'station': 'station', 'monitor': 'monitor', 'width': 'monitor'}
+
+# The VHT Capabilities Information field of IEEE Std 802.11-2020 (VHT Capabilities element), as Linux v6.1 names it in
+# include/linux/ieee80211.h: IEEE80211_VHT_CAP_SUPP_CHAN_WIDTH_MASK (bits 2-3), IEEE80211_VHT_CAP_EXT_NSS_BW_MASK
+# (bits 30-31); the VHT Supported MCS Set's tx_highest bit 13 is IEEE80211_VHT_EXT_NSS_BW_CAPABLE.
+VHT_SUPP_CHAN_WIDTH_MASK = 0x0000000C
+VHT_EXT_NSS_BW_MASK = 0xC0000000
+VHT_EXT_NSS_BW_CAPABLE = 1 << 13
+
+
+def wiphy_channels(replies, m):
+    """{'freqs': {band: [(MHz, disabled)]}, 'vht': {band: (VHT_CAPA, VHT_MCS_SET bytes or None)}} from the
+    attribute streams of one wiphy's GET_WIPHY (a split dump spreads a band over several messages)."""
+    battr = dict((n, v) for n, v in m.enums['nl80211_band_attr'])
+    fattr = dict((n, v) for n, v in m.enums['nl80211_frequency_attr'])
+    bands_at = m.value('nl80211_attrs', 'NL80211_ATTR_WIPHY_BANDS')
+    freqs, vht = {}, {}
+    for attrs in replies:
+        for t, bands in attrs_of(attrs):
+            if t != bands_at:
+                continue
+            for band, body in attrs_of(bands):
+                inner = dict(attrs_of(body))
+                for _, f in attrs_of(inner.get(battr['NL80211_BAND_ATTR_FREQS'], b'')):
+                    fa = dict(attrs_of(f))
+                    if fattr['NL80211_FREQUENCY_ATTR_FREQ'] in fa:
+                        freqs.setdefault(band, []).append(
+                            (struct.unpack('=I', fa[fattr['NL80211_FREQUENCY_ATTR_FREQ']][:4])[0],
+                             fattr['NL80211_FREQUENCY_ATTR_DISABLED'] in fa))
+                capa = inner.get(battr['NL80211_BAND_ATTR_VHT_CAPA'])
+                if capa is not None:
+                    vht[band] = (struct.unpack('=I', capa[:4])[0], inner.get(battr['NL80211_BAND_ATTR_VHT_MCS_SET']))
+    return {'freqs': freqs, 'vht': vht}
+
+
+def wide_160(ch, m):
+    """(control MHz, center MHz, why it would not be refused or None) for a 160 MHz request in the 5 GHz band: the
+    first run of eight enabled channels 20 MHz apart, center 70 MHz above its lowest (a center cfg80211_chandef_valid
+    accepts). None as the reason means cfg80211_chandef_usable must refuse it from the band's VHT caps (v6.1
+    net/wireless/chan.c, case NL80211_CHAN_WIDTH_160) inside nl80211_parse_chandef, before any driver op."""
+    band = m.value('nl80211_band', 'NL80211_BAND_5GHZ')
+    on = set(f for f, off in ch['freqs'].get(band, []) if not off)
+    start = next((f for f in sorted(on) if all(f + 20 * k in on for k in range(8))), None)
+    if start is None:
+        return None, None, 'no 160 MHz block of eight enabled 5 GHz channels on this adapter'
+    capa, mcs = ch['vht'].get(band, (None, None))
+    if capa is None:
+        return start, start + 70, None
+    ext_nss = mcs is not None and len(mcs) >= 8 and struct.unpack('<H', mcs[6:8])[0] & VHT_EXT_NSS_BW_CAPABLE
+    if capa & VHT_SUPP_CHAN_WIDTH_MASK or (ext_nss and capa & VHT_EXT_NSS_BW_MASK):
+        return start, start + 70, 'this adapter advertises 160 MHz (VHT_CAPA 0x%08X)' % capa
+    return start, start + 70, None
 
 
 class Recorder(object):
@@ -100,6 +166,9 @@ class Recorder(object):
         self.iftype = {'station': m.value('nl80211_iftype', 'NL80211_IFTYPE_STATION'),
                        'monitor': m.value('nl80211_iftype', 'NL80211_IFTYPE_MONITOR')}
         self.mntr_fcsfail = m.value('nl80211_mntr_flags', 'NL80211_MNTR_FLAG_FCSFAIL')
+        self.width_160 = m.value('nl80211_chan_width', 'NL80211_CHAN_WIDTH_160')
+        self.manifest = m
+        self.chan = None
         self.ethtool = ethtool
         self.kernel = '.'.join((self.ctx.read('proc/sys/kernel/osrelease') or '').split('.')[:2]) or None
 
@@ -201,13 +270,29 @@ class Recorder(object):
         want = dict((self.attr_num[n], n) for n in WATCHED)
         return dict((want[t], v) for t, v in attrs_of(replies[0][2]) if t in want)
 
+    def _channels(self, wiphy):
+        """The frequencies the refusals use, from this wiphy's GET_WIPHY (a read): 'listed' (the first enabled
+        one), 'unlisted' (100 MHz below the lowest one listed, enabled or not: no channel), 'wide_160'."""
+        split = self._attr('NL80211_ATTR_SPLIT_WIPHY_DUMP', b'')
+        replies, error = self.genl.request(self.cmd_num['NL80211_CMD_GET_WIPHY'], split, True)
+        if error is not None:
+            raise SystemExit('GET_WIPHY dump: %s; nothing sent' % error)
+        ch = wiphy_channels([a for _, _, a in replies if self._wiphy_of(a) == wiphy], self.manifest)
+        every = sorted(f for fs in ch['freqs'].values() for f, _ in fs)
+        on = [f for _, fs in sorted(ch['freqs'].items()) for f, off in fs if not off]
+        if not on:
+            raise SystemExit('wiphy %d lists no enabled frequency; nothing sent' % wiphy)
+        return {'listed': on[0], 'unlisted': every[0] - 100, 'wide_160': wide_160(ch, self.manifest)}
+
     def refusals(self, kind, ifname):
         """Requests the kernel must refuse, recorded with its errno and extack. Each is chosen so that it is
         refused before anything is touched (v6.1 net/wireless/nl80211.c, this driver's ioctl_cfg80211.c):
           station       SET_CHANNEL fails nl80211_can_set_dev_channel (EOPNOTSUPP); monitor flags without a
                         type fail nl80211_parse_mon_options (EINVAL)
           monitor       a frequency with no channel fails nl80211_parse_chandef (EINVAL)
-          vif           with this driver's monitor vif present, a second NEW_INTERFACE monitor is refused by the
+          width         160 MHz on a monitor, on a block of enabled channels, sent only when the band's VHT caps
+                        offer no 160 MHz: cfg80211_chandef_usable fails inside nl80211_parse_chandef (EINVAL)
+          vif          with this driver's monitor vif present, a second NEW_INTERFACE monitor is refused by the
                         driver (one vif per adapter: EBUSY)
           unprivileged  SET_CHANNEL and SET_INTERFACE from a user without CAP_NET_ADMIN (genl's admin check)
         IFNAME's type, channel and address and the names of this driver's interfaces are read before and
@@ -218,12 +303,17 @@ class Recorder(object):
         before = self._state(ifindex), self._names(ours)
         have = struct.unpack('=I', before[0].get('NL80211_ATTR_IFTYPE', b'\0\0\0\0'))[0]
         wiphy = struct.unpack('=I', before[0].get('NL80211_ATTR_WIPHY', b'\0\0\0\0'))[0]
-        if kind in self.iftype and have != self.iftype[kind]:
-            raise SystemExit('%s is not a %s (iftype %d); nothing sent' % (ifname, kind, have))
+        need = KIND_IFTYPE.get(kind)
+        if need and have != self.iftype[need]:
+            raise SystemExit('%s is not a %s (iftype %d); nothing sent' % (ifname, need, have))
         if kind == 'vif' and len(before[1]) < 2:
             raise SystemExit('no monitor vif beside %s (interfaces %s); nothing sent' % (ifname, before[1]))
         if kind == 'unprivileged' and self.euid == 0:
             raise SystemExit('the unprivileged refusals run as a user other than root; nothing sent')
+        if kind != 'vif':
+            self.chan = self._channels(wiphy)
+            if kind == 'width' and self.chan['wide_160'][2]:
+                raise SystemExit('%s; nothing sent' % self.chan['wide_160'][2])
         fixtures = [self.fixture(name, cmd, extra(self, ifindex, wiphy)) for name, cmd, extra in REFUSALS[kind]]
         after = self._state(ifindex), self._names(ours)
         problems = ['the kernel did not refuse %s' % fx['fixture'] for fx in fixtures if fx['error'] is None]
@@ -272,8 +362,8 @@ def main(argv=None, genl=None, fs=None, ethtool=None, stdout=None, euid=None):
     mode = ap.add_mutually_exclusive_group()
     mode.add_argument('--refusals', choices=sorted(REFUSALS),
                       help='instead of the reads: record the requests the kernel must refuse around IFNAME (station '
-                           'and monitor: IFNAME already of that type; vif: its monitor vif present; unprivileged: '
-                           'run as a user); changes nothing, or exits non-zero')
+                           'and monitor: IFNAME already of that type; width: a monitor; vif: its monitor vif present; '
+                           'unprivileged: run as a user); changes nothing, or exits non-zero')
     mode.add_argument('--snapshot', metavar='NAME',
                       help='instead of the reads: record the GET_INTERFACE dump and IFNAME\'s own GET_INTERFACE as '
                            'they are now, as get_interface_NAME and get_interface_ifindex_NAME')
