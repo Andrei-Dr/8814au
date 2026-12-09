@@ -78,7 +78,7 @@ mutant "a session begins with a frame through its window" \
 mutant "a frame sent before the session is old" \
 	's/\t\tif \(!\*started\)\n\t\t\treturn RTW_RX_WIN_BEFORE;\n//'
 mutant "a frame behind the window always goes up" \
-	's/return pnv == RTW_RX_PN_FIRST \? RTW_RX_WIN_LATE : RTW_RX_WIN_OLD;/return RTW_RX_WIN_BEFORE;/'
+	's/return \(pnv == RTW_RX_PN_FIRST \|\| pnv == RTW_RX_PN_NEXT\) \? RTW_RX_WIN_LATE : RTW_RX_WIN_OLD;/return RTW_RX_WIN_BEFORE;/'
 mutant "no frame is ever the session's first" \
 	's/(\t\treturn RTW_RX_WIN_STALE;\n)\t\*started = 1;\n/$1/'
 mutant "a stale frame is the session's first" \
@@ -155,11 +155,11 @@ mutant "a twin is evicted when there are two" \
 	's/if \(w->twins == 1 && rtw_rx_nb_fits/if (rtw_rx_nb_fits/'
 
 mutant "a late frame is old" \
-	's/return pnv == RTW_RX_PN_FIRST \? RTW_RX_WIN_LATE : RTW_RX_WIN_OLD;/return RTW_RX_WIN_OLD;/'
+	's/return \(pnv == RTW_RX_PN_FIRST \|\| pnv == RTW_RX_PN_NEXT\) \? RTW_RX_WIN_LATE : RTW_RX_WIN_OLD;/return RTW_RX_WIN_OLD;/'
 mutant "every fresh frame behind the window is late" \
-	's/return pnv == RTW_RX_PN_FIRST \? RTW_RX_WIN_LATE/return pnv != RTW_RX_PN_BAD ? RTW_RX_WIN_LATE/'
+	's/return \(pnv == RTW_RX_PN_FIRST \|\| pnv == RTW_RX_PN_NEXT\) \? RTW_RX_WIN_LATE/return pnv != RTW_RX_PN_BAD ? RTW_RX_WIN_LATE/'
 mutant "a frame without a key behind the window is late" \
-	's/return pnv == RTW_RX_PN_FIRST \? RTW_RX_WIN_LATE/return (pnv == RTW_RX_PN_FIRST || pnv == RTW_RX_PN_NONE) ? RTW_RX_WIN_LATE/'
+	's/return \(pnv == RTW_RX_PN_FIRST \|\| pnv == RTW_RX_PN_NEXT\) \? RTW_RX_WIN_LATE/return (pnv == RTW_RX_PN_FIRST || pnv == RTW_RX_PN_NEXT || pnv == RTW_RX_PN_NONE) ? RTW_RX_WIN_LATE/'
 mutant "a copy is not bad" \
 	's/\tif \(copy == RTW_RX_COPY_REFUSE\)\n\t\treturn RTW_RX_PN_BAD;\n//'
 mutant "the lowest number that waits is not compared" \
@@ -176,6 +176,24 @@ mutant "the highest number is kept" \
 	's/qpn < w->low\)/qpn > w->low)/'
 mutant "a twin counts for the lowest" \
 	's/(\t\treturn 0;\n\t\}\n)(\tif \(w->twins < 2\))/$1\tif (!w->has_low || qpn < w->low) {\n\t\tw->has_low = 1;\n\t\tw->low = qpn;\n\t}\n$2/'
+mutant "the key's next number waits for the hole in front of it" \
+	's/\tif \(pnv == RTW_RX_PN_NEXT && ahead < size\) \{\n\t\t\*start = seq;\n\t\tahead = 0;\n\t\}\n//'
+mutant "the key's next number beyond the window takes the start" \
+	's/if \(pnv == RTW_RX_PN_NEXT && ahead < size\) \{/if (pnv == RTW_RX_PN_NEXT) {/'
+mutant "the key's next number behind the window is old" \
+	's/return \(pnv == RTW_RX_PN_FIRST \|\| pnv == RTW_RX_PN_NEXT\) \?/return pnv == RTW_RX_PN_FIRST ?/'
+mutant "no frame is the key's next" \
+	's/\tif \(w->pn == next && !w->taken\)\n\t\treturn RTW_RX_PN_NEXT;\n//'
+mutant "a taken place does not stop the next number" \
+	's/if \(w->pn == next && !w->taken\)/if (w->pn == next)/'
+mutant "the key's next is the frame's last number" \
+	's/if \(w->pn == next && !w->taken\)/if (w->pn_end == next \&\& !w->taken)/'
+mutant "a copy can be the key's next" \
+	's/(\tif \(copy == RTW_RX_COPY_REFUSE\)\n\t\treturn RTW_RX_PN_BAD;\n)(\tif \(w->pn == next && !w->taken\)\n\t\treturn RTW_RX_PN_NEXT;\n)/$2$1/'
+mutant "only a frame of the key takes the place" \
+	's/\tif \(qseq == w->seq\)\n\t\tw->taken = 1;\n(\tif \(!same_key\)\n\t\treturn 0;\n)/$1\tif (qseq == w->seq)\n\t\tw->taken = 1;\n/'
+mutant "no place is ever taken" \
+	's/\t\tw->taken = 1;\n/\t\tw->taken = 0;\n/'
 
 rm -rf "$tmp"
 echo "mutants: $((total - fail)) of $total killed"

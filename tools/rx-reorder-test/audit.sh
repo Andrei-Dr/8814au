@@ -63,7 +63,8 @@
 #      (when a twin was found) rtw_rx_copy_place() and rtw_rx_copy_verdict(),
 #      with the packet numbers and span of every frame and whether its key is
 #      the frame's; on RTW_RX_COPY_EVICT it counts the twin as a replay and
-#      frees it; the answer is rtw_rx_pn_judge();
+#      frees it; the answer is rtw_rx_pn_judge() with the next number of
+#      the key on the frame's TID (the slot rtw_rx_frame_stale() reads);
 #  13. a frame the window calls late goes to recv_process_mpdu() at once,
 #      under the queue lock, before the queue, and is handled.
 #
@@ -357,7 +358,7 @@ audit() {
 		'_list *phead = get_list_head(&preorder_ctrl->pending_recvframe_queue), *plist;' \
 		'enum rtw_rx_copy copy = RTW_RX_COPY_NONE;' \
 		'rtw_rx_copy_begin(&w, pattrib->seq_num, pattrib->pn, pattrib->pn + pattrib->pn_span);' \
-		'return rtw_rx_pn_judge(&w, copy);'; do
+		'return rtw_rx_pn_judge(&w, copy, key->pn.next[rtw_rx_pn_slot(pattrib->qos, pattrib->priority)]);'; do
 		echo "$b" | grep -Fq -- "$want" || {
 			echo "rtw_rx_frame_pn() lacks: $want"
 			bad=1
@@ -379,9 +380,9 @@ audit() {
 		in_e && /^\t\trtw_rx_drop\(&padapter->recvpriv, RTW_RX_DROP_REPLAY\);$/ { d = 1 }
 		in_e && /^\t\trtw_free_recvframe\(twin, &padapter->recvpriv\.free_recv_queue\);$/ { f = 1 }
 		in_e && /^\t\}$/ { in_e = 0 }
-		/^\treturn rtw_rx_pn_judge\(&w, copy\);$/ { j = NR }
+		/^\treturn rtw_rx_pn_judge\(&w, copy, key->pn\.next\[rtw_rx_pn_slot\(pattrib->qos, pattrib->priority\)\]\);$/ { j = NR }
 		END { exit !(kr && str && kr < str && str < bg && nl == 2 && lp[1] < sc && tw && tw < it && it < lp[2] && lp[2] < pl && pl < v && v < e && d && f && e < j) }' || {
-		echo "rtw_rx_frame_pn(): a frame without a key has no verdict, a stale one is bad; every frame of the queue goes through rtw_rx_copy_scan() (span and key) and, when a twin was found, rtw_rx_copy_place() and rtw_rx_copy_verdict(); an evicted twin is counted as a replay and freed; the answer is rtw_rx_pn_judge()"
+		echo "rtw_rx_frame_pn(): a frame without a key has no verdict, a stale one is bad; every frame of the queue goes through rtw_rx_copy_scan() (span and key) and, when a twin was found, rtw_rx_copy_place() and rtw_rx_copy_verdict(); an evicted twin is counted as a replay and freed; the answer is rtw_rx_pn_judge() with the next number of the frame's key on its TID"
 		bad=1
 	}
 	body "$recv" recv_indicatepkt_reorder | awk '
@@ -554,7 +555,11 @@ negative "the copy test answers no" \
 negative "the copy test refuses whenever a twin waits" \
 	's/\t\tcopy = rtw_rx_copy_verdict\(&w\);/\t\tcopy = RTW_RX_COPY_REFUSE;/'
 negative "the verdict leaves the copy test out" \
-	's/\treturn rtw_rx_pn_judge\(&w, copy\);/\treturn rtw_rx_pn_judge(\&w, RTW_RX_COPY_NONE);/'
+	's/\treturn rtw_rx_pn_judge\(&w, copy, /\treturn rtw_rx_pn_judge(\&w, RTW_RX_COPY_NONE, /'
+negative "the verdict reads the next number of another slot" \
+	's/(rtw_rx_pn_judge\(&w, copy, key->pn\.next\[)rtw_rx_pn_slot\(pattrib->qos, pattrib->priority\)\]/$1RTW_RX_PN_SLOT_NONQOS]/'
+negative "the verdict is given no next number" \
+	's/rtw_rx_pn_judge\(&w, copy, key->pn\.next\[rtw_rx_pn_slot\(pattrib->qos, pattrib->priority\)\]\);/rtw_rx_pn_judge(\&w, copy, 0);/'
 negative "an evicted copy is not freed" \
 	's/\t\trtw_free_recvframe\(twin, &padapter->recvpriv\.free_recv_queue\);\n//'
 negative "an evicted copy is counted nowhere" \

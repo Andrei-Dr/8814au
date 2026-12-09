@@ -31,7 +31,7 @@ static unsigned long t_checks, t_failures;
  */
 enum { M_OLD, M_BEFORE, M_IN, M_SHIFT, M_LATE };
 
-static int model(unsigned *start, int *started, unsigned size, unsigned seq, int late)
+static int model(unsigned *start, int *started, unsigned size, unsigned seq, int late, int next)
 {
 	unsigned ahead;
 
@@ -41,6 +41,10 @@ static int model(unsigned *start, int *started, unsigned size, unsigned seq, int
 	if (ahead >= 2048)
 		return *started ? (late ? M_LATE : M_OLD) : M_BEFORE;
 	*started = 1;
+	if (next && ahead < size) {
+		*start = seq;
+		ahead = 0;
+	}
 	if (ahead == 0) {
 		*start = (*start + 1) % 4096;
 		return M_IN;
@@ -51,7 +55,7 @@ static int model(unsigned *start, int *started, unsigned size, unsigned seq, int
 	return M_SHIFT;
 }
 
-/* a frame that is not stale (no key, OK or FIRST): every start (and none yet), every number, against the model */
+/* a frame that is not stale (no key, OK, FIRST or NEXT): every start (and none yet), every number, against the model */
 static void test_fresh_every_state(unsigned size, int was_started, enum rtw_rx_pn_verdict pnv)
 {
 	unsigned s, q;
@@ -62,7 +66,7 @@ static void test_fresh_every_state(unsigned size, int was_started, enum rtw_rx_p
 			u16 start = (u16)ms;
 			int mstarted = was_started;
 			u8 started = (u8)was_started;
-			int m = model(&ms, &mstarted, size, q, pnv == RTW_RX_PN_FIRST);
+			int m = model(&ms, &mstarted, size, q, pnv == RTW_RX_PN_FIRST || pnv == RTW_RX_PN_NEXT, pnv == RTW_RX_PN_NEXT);
 			enum rtw_rx_win_act a = rtw_rx_win_frame(&start, &started, (u16)size, pnv, (u16)q);
 
 			CHECK(start == ms);
@@ -222,7 +226,7 @@ static enum rtw_rx_pn_verdict link_pn(struct link *l, u16 seq, u8 key, u64 pn, u
 		l->waits[twin] = 0;
 		l->evicted++;
 	}
-	return rtw_rx_pn_judge(&w, copy);
+	return rtw_rx_pn_judge(&w, copy, key == 2 ? l->next2 : l->next);
 }
 
 static enum rtw_rx_win_act link_rx_key(struct link *l, u16 seq, u8 key, u64 pn, u16 span)
@@ -745,6 +749,8 @@ static void test_copy_walk_model(void)
 		enum rtw_rx_copy want, got;
 		enum rtw_rx_pn_verdict want_pnv;
 		int below = 0;
+		int taken = 0;
+		u64 next = t_rand(&seed) % 16;
 		int found = 0;
 
 		for (i = 0; i < n; i++) {
@@ -788,7 +794,10 @@ static void test_copy_walk_model(void)
 		for (i = 0; i < n; i++)
 			if (q[i].key == 1 && !(want == RTW_RX_COPY_EVICT && i == twin) && q[i].pn <= f.end)
 				below = 1;
-		want_pnv = want == RTW_RX_COPY_REFUSE ? RTW_RX_PN_BAD : below ? RTW_RX_PN_OK : RTW_RX_PN_FIRST;
+		for (i = 0; i < n; i++)
+			taken |= q[i].seq == f.seq;
+		want_pnv = want == RTW_RX_COPY_REFUSE ? RTW_RX_PN_BAD : f.pn == next && !taken ? RTW_RX_PN_NEXT :
+			   below ? RTW_RX_PN_OK : RTW_RX_PN_FIRST;
 
 		/* the header, as the driver walks it */
 		/* a number of more than 12 bits is taken as its 12 bits, as the window takes it */
@@ -812,7 +821,7 @@ static void test_copy_walk_model(void)
 			}
 		got = rtw_rx_copy_verdict(&w);
 		CHECK(got == want);
-		CHECK(rtw_rx_pn_judge(&w, got) == want_pnv);
+		CHECK(rtw_rx_pn_judge(&w, got, next) == want_pnv);
 		counts[want]++;
 	}
 	/* the cases the run must have reached */
@@ -1087,6 +1096,59 @@ static void test_late(void)
 }
 
 
+static void test_next(void)
+{
+	struct link l, b;
+
+	/*
+	 * 0 .. 8 delivered (packet numbers 1 .. 9); the peer's 9 .. 11 carried
+	 * no packet number of the key (the peer used the numbers and nothing
+	 * protected came: a hole no frame can fill). 12 comes with 10, the very
+	 * number the key expects: the start moves to it at once and it goes up,
+	 * where the rule before let it wait the hole time.
+	 */
+	link_init(&l, 64);
+	link_run(&l, 0, 1, 9);
+	link_init(&b, 64);
+	link_run(&b, 0, 1, 9);
+	b.old_rule = 1;
+	CHECK(link_rx(&l, 12, 10) == RTW_RX_WIN_IN);
+	CHECK(l.delivered == 10 && l.start == 13);
+	CHECK(link_rx(&b, 12, 10) == RTW_RX_WIN_IN);
+	CHECK(b.delivered == 9 && b.start == 9 && b.waits[12]);
+	/*
+	 * behind the window after that: a frame with a number the key has
+	 * taken is stale; one with the number it expects next is late and goes
+	 * up (nothing of the key waits)
+	 */
+	CHECK(link_rx(&l, 10, 10) == RTW_RX_WIN_OLD);
+	CHECK(l.delivered == 10 && l.start == 13);
+	CHECK(link_rx(&l, 10, 11) == RTW_RX_WIN_LATE);
+	CHECK(l.delivered == 11 && l.late == 1 && l.start == 13);
+
+	/* the place is taken: no jump, the frame is a duplicate there */
+	link_init(&l, 64);
+	link_run(&l, 0, 1, 9);
+	link_rx(&l, 12, 20);
+	CHECK(link_rx(&l, 12, 10) == RTW_RX_WIN_IN);
+	CHECK(l.dup == 1 && l.start == 9 && l.pn_of[12] == 20);
+
+	/* beyond the window: the window moves as for any frame */
+	link_init(&l, 64);
+	link_run(&l, 0, 1, 9);
+	CHECK(link_rx(&l, 109, 10) == RTW_RX_WIN_SHIFT);
+	CHECK(l.start == 46 && l.waits[109] && l.delivered == 9);
+
+	/* a frame of another key goes by that key's next number */
+	link_init(&l, 64);
+	link_run(&l, 0, 1, 9);
+	CHECK(link_rx_key(&l, 12, 2, 1, 0) == RTW_RX_WIN_IN);
+	CHECK(l.start == 13);
+	CHECK(link_rx_key(&l, 20, 2, 5, 0) == RTW_RX_WIN_IN);
+	CHECK(l.start == 13 && l.waits[20]);
+}
+
+
 int main(void)
 {
 	test_fresh_every_state(64, 1, RTW_RX_PN_NONE);
@@ -1099,6 +1161,10 @@ int main(void)
 	test_fresh_every_state(64, 1, RTW_RX_PN_FIRST);
 	test_fresh_every_state(64, 0, RTW_RX_PN_FIRST);
 	test_fresh_every_state(1, 1, RTW_RX_PN_FIRST);
+	test_fresh_every_state(64, 1, RTW_RX_PN_NEXT);
+	test_fresh_every_state(64, 0, RTW_RX_PN_NEXT);
+	test_fresh_every_state(1, 1, RTW_RX_PN_NEXT);
+	test_fresh_every_state(16, 0, RTW_RX_PN_NEXT);
 	test_stale_every_state(64, 1);
 	test_stale_every_state(64, 0);
 	test_stale_every_state(1, 0);
@@ -1122,6 +1188,7 @@ int main(void)
 	test_copy_spans_and_keys();
 	test_copy_legit_streams();
 	test_late();
+	test_next();
 	printf("rx-reorder-test: %lu checks, %lu failed\n", t_checks, t_failures);
 	return t_failures ? 1 : 0;
 }

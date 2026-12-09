@@ -3652,7 +3652,7 @@ static int rtw_rx_frame_stale(const union recv_frame *prframe)
  * (rtw_rx_pn_judge() says how): no key, stale, a copy of a frame that waits
  * in the queue (rtw_rx_copy_verdict() says how that is told), or neither,
  * and then whether its numbers come before those of every frame of its key
- * that waits. When the frame that waits is the copy, it is dropped from the
+ * that waits, or whether it is the number the key expects next. When the frame that waits is the copy, it is dropped from the
  * queue here, counted as a replay, and the frame goes on. Under the queue
  * lock, before the window is asked.
  */
@@ -3696,7 +3696,7 @@ static enum rtw_rx_pn_verdict rtw_rx_frame_pn(_adapter *padapter, struct recv_re
 		#endif
 		rtw_free_recvframe(twin, &padapter->recvpriv.free_recv_queue);
 	}
-	return rtw_rx_pn_judge(&w, copy);
+	return rtw_rx_pn_judge(&w, copy, key->pn.next[rtw_rx_pn_slot(pattrib->qos, pattrib->priority)]);
 }
 
 /* the frame at its TID's window: the rule is rtw_rx_win_frame(), the window's start moves nowhere else on arrival */

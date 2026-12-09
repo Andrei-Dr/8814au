@@ -57,7 +57,9 @@ enum rtw_rx_win_act {
  *  - BAD: behind on its key (stale), or a copy of a frame that waits;
  *  - OK: neither, and a frame of its key with a number not above it waits;
  *  - FIRST: neither, and its numbers come before those of every frame of its
- *    key that waits.
+ *    key that waits;
+ *  - NEXT: neither, its first number is the very one its key expects, and no
+ *    frame waits at its sequence number.
  *
  * Behind a window that frames have gone through, a frame is old: its hole
  * was given up, or the window was moved past it. The frames that move a
@@ -69,12 +71,18 @@ enum rtw_rx_win_act {
  * behind on the key, and every frame that waits comes after it. So it is
  * (LATE), and the frames behind a moved window go up in the order of their
  * packet numbers.
+ *
+ * A NEXT frame inside the window waits for no hole in front of it: a real
+ * frame that could fill one would carry a packet number below it, which
+ * the key already refuses as stale. The start moves to it at once. A NEXT
+ * frame behind the window is late, as a FIRST one is.
  */
 enum rtw_rx_pn_verdict {
 	RTW_RX_PN_NONE,
 	RTW_RX_PN_BAD,
 	RTW_RX_PN_OK,
 	RTW_RX_PN_FIRST,
+	RTW_RX_PN_NEXT,
 };
 
 /* a session begins: nothing has gone through its window yet */
@@ -99,11 +107,15 @@ static inline enum rtw_rx_win_act rtw_rx_win_frame(u16 *start, u8 *started, u16 
 	if (ahead >= 0x800) {
 		if (!*started)
 			return RTW_RX_WIN_BEFORE;
-		return pnv == RTW_RX_PN_FIRST ? RTW_RX_WIN_LATE : RTW_RX_WIN_OLD;
+		return (pnv == RTW_RX_PN_FIRST || pnv == RTW_RX_PN_NEXT) ? RTW_RX_WIN_LATE : RTW_RX_WIN_OLD;
 	}
 	if (pnv == RTW_RX_PN_BAD)
 		return RTW_RX_WIN_STALE;
 	*started = 1;
+	if (pnv == RTW_RX_PN_NEXT && ahead < size) {
+		*start = seq;
+		ahead = 0;
+	}
 	if (ahead == 0) {
 		*start = (u16)(*start + 1) & 0xfff;
 		return RTW_RX_WIN_IN;
@@ -219,6 +231,7 @@ struct rtw_rx_copy_walk {
 	u64 pn, pn_end;
 	u16 seq;
 	u8 twins;		/* 0, 1, or 2 for more than one */
+	u8 taken;		/* a frame (of any key) waits at the frame's sequence number */
 	u8 has_low;
 	u64 low;		/* the lowest first packet number of the frames that are not twins */
 	u16 twin_seq;
@@ -232,6 +245,7 @@ static inline void rtw_rx_copy_begin(struct rtw_rx_copy_walk *w, u16 seq, u64 pn
 	w->pn_end = pn_end;
 	w->seq = seq & 0xfff;
 	w->twins = 0;
+	w->taken = 0;
 	w->has_low = 0;
 	w->low = 0;
 	w->twin_seq = 0;
@@ -246,6 +260,8 @@ static inline void rtw_rx_copy_begin(struct rtw_rx_copy_walk *w, u16 seq, u64 pn
 /* first pass: 1 when this frame that waits is a twin (the caller keeps it, for the eviction) */
 static inline int rtw_rx_copy_scan(struct rtw_rx_copy_walk *w, u16 qseq, int same_key, u64 qpn, u64 qend)
 {
+	if (qseq == w->seq)
+		w->taken = 1;
 	if (!same_key)
 		return 0;
 	if (qseq == w->seq || !rtw_rx_pn_overlap(w->pn, w->pn_end, qpn, qend)) {
@@ -289,13 +305,16 @@ static inline enum rtw_rx_copy rtw_rx_copy_verdict(const struct rtw_rx_copy_walk
 /*
  * What the packet number of a frame that is not stale says at the window,
  * after the walk (copy: rtw_rx_copy_verdict(), or RTW_RX_COPY_NONE when
- * the first pass found no twin). An evicted twin no longer waits, and the
- * lowest number the walk kept is that of the frames that stay.
+ * the first pass found no twin; next: the number the frame's key expects
+ * on its TID). An evicted twin no longer waits, and the lowest number the
+ * walk kept is that of the frames that stay.
  */
-static inline enum rtw_rx_pn_verdict rtw_rx_pn_judge(const struct rtw_rx_copy_walk *w, enum rtw_rx_copy copy)
+static inline enum rtw_rx_pn_verdict rtw_rx_pn_judge(const struct rtw_rx_copy_walk *w, enum rtw_rx_copy copy, u64 next)
 {
 	if (copy == RTW_RX_COPY_REFUSE)
 		return RTW_RX_PN_BAD;
+	if (w->pn == next && !w->taken)
+		return RTW_RX_PN_NEXT;
 	if (w->has_low && w->low <= w->pn_end)
 		return RTW_RX_PN_OK;
 	return RTW_RX_PN_FIRST;
