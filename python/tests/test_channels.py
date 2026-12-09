@@ -140,3 +140,36 @@ def test_no_40_when_the_adapter_is_40_mhz_intolerant():
             return {85: {'NL80211_ATTR_WIPHY_BANDS': {1: {'NL80211_BAND_ATTR_HT_CAPA': 0x1863 | 0x4000,
                                                           'NL80211_BAND_ATTR_FREQS': []}}}}
     assert W(fake.FakeTransport(), M).channels(85)['5ghz']['widths'] == [20]
+
+
+def _widths(band, attrs):
+    """The widths channels() offers for one band of a wiphy with ATTRS (nl80211_band_attr names)."""
+    from rtl8814au.discovery import Live as L
+
+    class W(L):
+        def wiphys(self):
+            return {85: {'NL80211_ATTR_WIPHY_BANDS': {M.value('nl80211_band', band): dict(
+                attrs, NL80211_BAND_ATTR_FREQS=[])}}}
+    key = band[len('NL80211_BAND_'):].lower()
+    return W(fake.FakeTransport(), M).channels(85)[key]['widths']
+
+
+def _mcs_set(tx_highest):
+    # IEEE 802.11-2020, the VHT Supported MCS and NSS Set field: Rx MCS map, Rx highest, Tx MCS map, Tx highest (with B13 the ext-NSS bit)
+    return bytes(6) + tx_highest.to_bytes(2, 'little')
+
+
+def test_160_as_cfg80211_chandef_usable_counts_it():
+    vht = 'NL80211_BAND_ATTR_VHT_CAPA'
+    five = 'NL80211_BAND_5GHZ'
+    assert 160 in _widths(five, {vht: 0x1 << 2})                      # Supported Channel Width Set 1: 160
+    assert 160 in _widths(five, {vht: 0x2 << 2})                      # 2: 160 and 80+80
+    assert 160 not in _widths(five, {vht: 0x3 << 2})                  # 3 is reserved: no 160
+    ext = 0x1 << 30                                                   # Extended NSS BW Support, nonzero
+    assert 160 not in _widths(five, {vht: ext, 'NL80211_BAND_ATTR_VHT_MCS_SET': _mcs_set(0)})
+    assert 160 in _widths(five, {vht: ext, 'NL80211_BAND_ATTR_VHT_MCS_SET': _mcs_set(1 << 13)})
+
+
+def test_6ghz_widths_need_no_ht_or_vht_capability():
+    # cfg80211_chandef_usable checks HT and VHT capabilities on 2.4 and 5 GHz only
+    assert _widths('NL80211_BAND_6GHZ', {}) == [20, 40, 80, 160]

@@ -35,6 +35,26 @@ def merge(a, b):
     return b
 
 
+def _widths(band, ht, vht, vht_mcs):
+    """The channel widths (MHz) a band offers, as cfg80211_chandef_usable (v6.1 and v6.12 net/wireless/chan.c) reads
+    the band's capabilities. 6 GHz: no HT or VHT capability is checked. Elsewhere, IEEE 802.11-2020 bits: 40 MHz =
+    HT Capability Information B1 (20/40) and not B14 (40 MHz intolerant); 80 = a VHT Capabilities element; 160 =
+    its Supported Channel Width Set (B2-B3) 1 or 2, or its Extended NSS BW Support (B30-B31) nonzero with the
+    Extended NSS BW Capable bit (B13) of the VHT MCS set's Tx highest rate."""
+    if band == '6ghz':
+        return [20, 40, 80, 160]
+    widths = [20]
+    if ht is not None and ht & 0x2 and not ht & 0x4000:
+        widths.append(40)
+    if vht is not None:
+        widths.append(80)
+        tx_highest = int.from_bytes(vht_mcs[6:8], 'little') if vht_mcs is not None and len(vht_mcs) >= 8 else 0
+        ext_nss_capable = tx_highest & 0x2000
+        if (vht >> 2) & 0x3 in (1, 2) or (ext_nss_capable and vht & 0xc0000000):
+            widths.append(160)
+    return widths
+
+
 def _strip(s):
     return s.strip() if s is not None else None
 
@@ -179,14 +199,8 @@ class Live(object):
                     'flags': [n[len('NL80211_FREQUENCY_ATTR_'):].lower() for n in flag_names if f.get(n)],
                     'max_tx_power_mbm': mw}
             ht, vht = b.get('NL80211_BAND_ATTR_HT_CAPA'), b.get('NL80211_BAND_ATTR_VHT_CAPA')
-            widths = [20]
-            if ht is not None and ht & 0x2 and not ht & 0x4000:  # SUP_WIDTH_20_40, not 40MHZ_INTOLERANT
-                widths.append(40)
-            if vht is not None:
-                widths.append(80)
-                if (vht >> 2) & 0x3:
-                    widths.append(160)
-            out[key] = {'freqs': freqs, 'widths': widths, 'ht_capa': ht, 'vht_capa': vht}
+            out[key] = {'freqs': freqs, 'widths': _widths(key, ht, vht, b.get('NL80211_BAND_ATTR_VHT_MCS_SET')),
+                        'ht_capa': ht, 'vht_capa': vht}
         return out
 
     def commands(self, wiphy):

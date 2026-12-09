@@ -116,7 +116,8 @@
     "nl80211_band_attr": {
       "NL80211_BAND_ATTR_FREQS": "list:nl80211_frequency_attr",
       "NL80211_BAND_ATTR_HT_CAPA": "u16",
-      "NL80211_BAND_ATTR_VHT_CAPA": "u32"
+      "NL80211_BAND_ATTR_VHT_CAPA": "u32",
+      "NL80211_BAND_ATTR_VHT_MCS_SET": "binary"
     },
     "nl80211_frequency_attr": {
       "NL80211_FREQUENCY_ATTR_FREQ": "u32",
