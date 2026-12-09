@@ -15,7 +15,7 @@ tmp=mutant.tmp
 fail=0 total=0
 
 runs() {
-	make -s OSDEP="$tmp/osdep" GEN="$tmp/gen" OUT="$tmp/t" check >"$tmp/run.log" 2>&1
+	make -s OSDEP="$tmp/osdep" GEN="$tmp/gen" OUT="$tmp/t" OUT_MP="$tmp/m" check >"$tmp/run.log" 2>&1
 }
 
 mutant() {
@@ -64,6 +64,14 @@ mutant "test: the h2c parameter error frees the block one byte short" \
 	's/(\t\t\trtw_mfree\(pbuf, len) \+ 1\);(\n\t\t\tRTW_INFO\("%s: parameter error\(level 2\)!\\n", __func__\);\n\t\t\treturn -EFAULT;\n\t\t\}\n\n\t\tret = rtw_test_h2c_cmd)/$1);$2/'
 mutant "test: the end frees the block one byte short" \
 	's/free_buf:\n\trtw_mfree\(pbuf, len \+ 1\);/free_buf:\n\trtw_mfree(pbuf, len);/'
+mutant "priv_set: the MP handler's answer dropped" \
+	's/\t\treturn rtw_priv_mp_set\(dev, info, wdata, extra\);/\t\trtw_priv_mp_set(dev, info, wdata, extra);\n\t\treturn 0;/'
+mutant "priv_set: an MP command in a build without MP done as nothing" \
+	's/(rtw_priv_mp_set\(dev, info, wdata, extra\);\n#else\n\t\treturn )-EOPNOTSUPP;/${1}0;/'
+mutant "priv_get: the MP handler's answer dropped" \
+	's/\t\treturn ret;\n(#else\n\t\treturn -EOPNOTSUPP;\n#endif\n\t\} else \{)/\t\treturn 0;\n$1/'
+mutant "priv_get: an MP command in a build without MP done as nothing" \
+	's/(\t\treturn ret;\n#else\n\t\treturn )-EOPNOTSUPP;/${1}0;/'
 
 echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"

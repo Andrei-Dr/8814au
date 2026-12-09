@@ -5,7 +5,8 @@
  * runs into is the caller's answer, not 0; a block is freed with the size it
  * was allocated with; an argument is read from where the wireless extensions
  * put it. The functions the handlers hand a request on to are stubs that
- * say what they were given. See the Makefile.
+ * say what they were given. Built twice: with CONFIG_MP_INCLUDED and
+ * without. See the Makefile.
  */
 #include <errno.h>
 #include <stdarg.h>
@@ -24,6 +25,7 @@ typedef int32_t s32;
 #define _FAIL			0
 #define CONFIG_P2P
 #define WPS_MAX_DEVICE_NAME_LEN	32
+#define MP_NULL			100
 
 enum { LED_CTL_NONE, LED_CTL_START_WPS = 13, LED_CTL_STOP_WPS, LED_CTL_STOP_WPS_FAIL = 16 };
 
@@ -180,6 +182,8 @@ static u8 rtw_test_h2c_cmd(_adapter *a, u8 *buf, u8 len)
 	return 1;
 }
 
+static void rtw_msleep_os(int ms) { (void)ms; }
+
 /* What p2p_set hands a command on to, with what the stub answers. */
 static int t_sub_ret;
 static unsigned int t_sub_calls;
@@ -203,6 +207,25 @@ P2P_STUB(rtw_p2p_set_op_ch)
 P2P_STUB(rtw_p2p_invite_req)
 P2P_STUB(rtw_p2p_set_persistent)
 P2P_STUB(rtw_p2p_set_wps_uuid)
+
+#ifdef CONFIG_MP_INCLUDED
+static int t_mp_ret;
+static unsigned int t_mp_calls;
+static int rtw_priv_mp_set(struct net_device *dev, struct iw_request_info *info,
+			   union iwreq_data *wdata, char *extra)
+{
+	(void)dev; (void)info; (void)wdata; (void)extra;
+	t_mp_calls++;
+	return t_mp_ret;
+}
+static int rtw_priv_mp_get(struct net_device *dev, struct iw_request_info *info,
+			   union iwreq_data *wdata, char *extra)
+{
+	(void)dev; (void)info; (void)wdata; (void)extra;
+	t_mp_calls++;
+	return t_mp_ret;
+}
+#endif
 
 #include "priv_extract.h"
 
@@ -364,14 +387,59 @@ static void test_rtw_test(void)
 	CHECK(run_test("h2c,") != 0);
 }
 
+static int priv(int set, u16 subcmd)
+{
+	union iwreq_data w;
+	char extra[64] = "";
+
+	memset(&w, 0, sizeof(w));
+	w.data.flags = subcmd;
+	return set ? rtw_priv_set(&ndev, &info, &w, extra) : rtw_priv_get(&ndev, &info, &w, extra);
+}
+
+static void test_priv(void)
+{
+	int set;
+
+	dev_reset();
+	for (set = 0; set <= 1; set++) {
+#ifdef CONFIG_MP_INCLUDED
+		/* the MP handler's answer, whatever it is */
+		t_mp_calls = 0;
+		t_mp_ret = -EIO;
+		CHECK(priv(set, 1) == -EIO);
+		t_mp_ret = -EINVAL;
+		CHECK(priv(set, MP_NULL - 1) == -EINVAL);
+		t_mp_ret = 0;
+		CHECK(priv(set, 0) == 0);
+		CHECK(t_mp_calls == 3);
+#else
+		/* no MP command in a build without MP: none of them is done */
+		CHECK(priv(set, 0) == -EOPNOTSUPP);
+		CHECK(priv(set, MP_NULL - 1) == -EOPNOTSUPP);
+#endif
+		/* a command no build here knows */
+		CHECK(priv(set, MP_NULL + 50) == -EIO);
+	}
+	ndev.priv.bup = 0;
+	CHECK(priv(1, 0) == -ENETDOWN && priv(0, 0) == -ENETDOWN);
+}
+
 int main(void)
 {
 	test_read32();
 	test_wps_start();
 	test_p2p_set();
 	test_rtw_test();
+	test_priv();
 	CHECK(t_leaked == 0);
 
-	printf("priv-result-test: %lu checks, %lu failures\n", t_checks, t_failures);
+	printf("priv-result-test%s: %lu checks, %lu failures\n",
+#ifdef CONFIG_MP_INCLUDED
+	       " (MP)",
+#else
+	       "",
+#endif
+	       t_checks, t_failures);
 	return t_failures ? 1 : 0;
 }

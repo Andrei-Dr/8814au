@@ -1,13 +1,15 @@
 # SPDX-License-Identifier: GPL-2.0
 #
 # User-space test of the result private ioctl handlers give back. It compiles
-# rtw_wx_read32(), rtw_wps_start(), rtw_p2p_setDN(), rtw_p2p_set(), rtw_test()
-# and rtw_priv_set_str() cut out of the driver's own source file, not copies,
-# with stubs for what they call.
+# rtw_wx_read32(), rtw_wps_start(), rtw_p2p_setDN(), rtw_p2p_set(),
+# rtw_priv_set(), rtw_priv_get(), rtw_test() and rtw_priv_set_str() cut out
+# of the driver's own source file, not copies, with stubs for what they call.
 #
-#   make check          under ASan and UBSan: an error a handler runs into (a
-#                       failed copy, a command it refuses, the answer of the
-#                       handler it hands the command on to) is what it returns; every block is freed
+#   make check          under ASan and UBSan, built with CONFIG_MP_INCLUDED
+#                       and without: an error a handler runs into (a failed
+#                       copy, a command it refuses, the answer of the handler
+#                       it hands the command on to, an MP command in a build
+#                       without MP) is what it returns; every block is freed
 #                       with the size it was allocated with; "wps_start"
 #                       takes its int from the request, where the wireless
 #                       extensions put it, and reads no user memory
@@ -24,24 +26,29 @@ WARN := -Wall -Wextra -Werror -Wshadow -Wno-unused-parameter -Wno-unused-variabl
 	-Wno-deprecated-declarations -Wno-unused-but-set-variable
 CFLAGS := -std=gnu11 -O1 -g -fno-omit-frame-pointer $(WARN) $(SAN) -iquote $(GEN)
 OUT := priv_result_test
-HANDLERS := rtw_wx_read32|rtw_wps_start|rtw_p2p_setDN|rtw_p2p_set|rtw_test|rtw_priv_set_str
+OUT_MP := priv_result_test_mp
+HANDLERS := rtw_wx_read32|rtw_wps_start|rtw_p2p_setDN|rtw_p2p_set|rtw_priv_set|rtw_priv_get|rtw_test|rtw_priv_set_str
 
 .PHONY: check mutants clean
 
-check: $(OUT)
+check: $(OUT) $(OUT_MP)
 	./$(OUT)
+	./$(OUT_MP)
 
 $(GEN)/priv_extract.h: $(OSDEP)/ioctl_linux.c
 	@mkdir -p $(GEN)
 	@awk '/^#define RTW_P2P_SET_SIZE\t/ { print } /^static int ($(HANDLERS))\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $< > $@
-	@[ "$$(grep -cE '^static int ($(HANDLERS))\(' $@)" = 6 ] && [ "$$(grep -c '^#define RTW_P2P_SET_SIZE' $@)" = 1 ] || \
-		{ echo "priv_extract.h: the six handlers and RTW_P2P_SET_SIZE are not each defined once in $<"; rm -f $@; exit 1; }
+	@[ "$$(grep -cE '^static int ($(HANDLERS))\(' $@)" = 8 ] && [ "$$(grep -c '^#define RTW_P2P_SET_SIZE' $@)" = 1 ] || \
+		{ echo "priv_extract.h: the eight handlers and RTW_P2P_SET_SIZE are not each defined once in $<"; rm -f $@; exit 1; }
 
 $(OUT): main.c $(GEN)/priv_extract.h
 	$(CC) $(CFLAGS) -o $@ main.c
+
+$(OUT_MP): main.c $(GEN)/priv_extract.h
+	$(CC) $(CFLAGS) -DCONFIG_MP_INCLUDED -o $@ main.c
 
 mutants:
 	sh ./mutants.sh
 
 clean:
-	rm -rf $(OUT) $(GEN) *.dSYM mutant.tmp
+	rm -rf $(OUT) $(OUT_MP) $(GEN) *.dSYM mutant.tmp

@@ -8201,7 +8201,7 @@ static int rtw_wx_set_priv(struct net_device *dev,
 	struct iw_point *dwrq = (struct iw_point *)awrq;
 
 	if (dwrq->length == 0)
-		return -EFAULT;
+		return -EINVAL;
 
 	len = dwrq->length;
 	ext = rtw_vmalloc(len);
@@ -10760,9 +10760,10 @@ static int rtw_priv_set(struct net_device *dev,
 
 	if (subcmd < MP_NULL) {
 #ifdef CONFIG_MP_INCLUDED
-		rtw_priv_mp_set(dev, info, wdata, extra);
+		return rtw_priv_mp_set(dev, info, wdata, extra);
+#else
+		return -EOPNOTSUPP;
 #endif
-		return 0;
 	}
 
 	switch (subcmd) {
@@ -10826,8 +10827,12 @@ static int rtw_priv_get(struct net_device *dev,
 
 	if (subcmd < MP_NULL) {
 #ifdef CONFIG_MP_INCLUDED
-		rtw_priv_mp_get(dev, info, wdata, extra);
+		int ret = rtw_priv_mp_get(dev, info, wdata, extra);
+
 		rtw_msleep_os(10); /* delay 5ms for sending pkt before exit adb shell operation */
+		return ret;
+#else
+		return -EOPNOTSUPP;
 #endif
 	} else {
 			switch (subcmd) {
