@@ -1,0 +1,150 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
+"""iface.set_txpower over the fake kernel: the request as nl80211 carries it, the power in force read back."""
+import errno
+
+import fake
+from rtl8814au import _schema, ops
+from rtl8814au.manifest import load
+
+M = load()
+SET = 'NL80211_ATTR_WIPHY_TX_POWER_SETTING'
+LEVEL = 'NL80211_ATTR_WIPHY_TX_POWER_LEVEL'
+
+
+def caller(w=None):
+    t = fake.FakeTransport(w)
+    return ops.Caller(M, ops.REGISTRY, t), t
+
+
+def valid(env):
+    assert env['ok'] is True, env
+    assert _schema.validate(env['result'], M.methods[env['op']]['result']['schema'], M.schemas) == []
+    return env['result']
+
+
+def test_fixed_sends_the_power_and_reads_back_the_power_in_force():
+    c, t = caller(fake.world(with_vif=True))
+    env = c.call('iface.set_txpower', {'ifname': 'wlan0', 'mode': 'fixed', 'mbm': 1500})
+    r = valid(env)
+    assert t.sent == [{'cmd': 'NL80211_CMD_SET_WIPHY',
+                       'attrs': {'NL80211_ATTR_IFINDEX': fake.IFINDEX, SET: 2, LEVEL: 1500}}]
+    assert r == {'ifname': 'wlan0', 'mode': 'fixed', 'mbm': 1500, 'scope': 'adapter',
+                 'interfaces': ['wlan0', 'mon0'], 'tx_power_mbm': 1500}
+    assert env['changed'] is True and env['previous'] == {'tx_power_mbm': 1800}
+    assert env['warnings'] == []
+
+
+def test_a_wiphy_with_per_interface_power_names_one_interface():
+    w = fake.world(with_vif=True)
+    fake.edit_wiphy(w, features=M.value('nl80211_feature_flags', 'NL80211_FEATURE_VIF_TXPOWER'))
+    r = valid(caller(w)[0].call('iface.set_txpower', {'ifname': 'wlan0', 'mode': 'fixed', 'mbm': 1500}))
+    assert r['scope'] == 'interface' and r['interfaces'] == ['wlan0']
+
+
+def test_automatic_sends_no_level():
+    w = fake.world()
+    w['wiphys'][fake.WIPHY]['txpower']['request'] = ('fixed', 1000)
+    c, t = caller(w)
+    r = valid(c.call('iface.set_txpower', {'ifname': 'wlan0', 'mode': 'automatic'}))
+    assert t.sent[0]['attrs'] == {'NL80211_ATTR_IFINDEX': fake.IFINDEX, SET: 0}
+    assert r['mbm'] is None and r['tx_power_mbm'] == 1800
+
+
+def test_a_negative_power():
+    c, t = caller()
+    r = valid(c.call('iface.set_txpower', {'ifname': 'wlan0', 'mode': 'fixed', 'mbm': -500}))
+    assert t.sent[0]['attrs'][LEVEL] == -500 and r['tx_power_mbm'] == -500
+
+
+def test_a_limit_above_the_power_in_force_changes_no_power():
+    c, t = caller()
+    env = c.call('iface.set_txpower', {'ifname': 'wlan0', 'mode': 'limited', 'mbm': 3000})
+    r = valid(env)
+    assert r['tx_power_mbm'] == 1800 and len(t.sent) == 1
+    assert env['changed'] is None and env['previous'] == {'tx_power_mbm': 1800}
+    assert any('power in force' in x for x in env['warnings'])
+
+
+def test_the_power_in_force_below_the_request_is_said():
+    w = fake.world()
+    w['wiphys'][fake.WIPHY]['txpower']['limit_mbm'] = 1700
+    c, t = caller(w)
+    env = c.call('iface.set_txpower', {'ifname': 'wlan0', 'mode': 'fixed', 'mbm': 2500})
+    assert valid(env)['tx_power_mbm'] == 1700
+    assert any('1700' in x and '2500' in x for x in env['warnings'])
+
+
+def test_a_power_the_driver_reports_whole_db_of():
+    c, t = caller()
+    env = c.call('iface.set_txpower', {'ifname': 'wlan0', 'mode': 'fixed', 'mbm': 1550})
+    assert valid(env)['tx_power_mbm'] == 1500
+    assert any('1500' in x and '1550' in x for x in env['warnings'])
+
+
+def test_a_power_with_automatic_or_none_with_fixed_is_refused():
+    c, t = caller()
+    env = c.call('iface.set_txpower', {'ifname': 'wlan0', 'mode': 'automatic', 'mbm': 1000})
+    assert env['error']['code'] == 'invalid_argument' and t.sent == []
+    env = c.call('iface.set_txpower', {'ifname': 'wlan0', 'mode': 'fixed'})
+    assert env['error']['code'] == 'invalid_argument' and t.sent == []
+
+
+def test_a_power_the_driver_cannot_take_is_its_own_refusal():
+    # no bound is copied into the catalog: the driver's own check answers (owed: set_wiphy_txpower)
+    c, t = caller()
+    env = c.call('iface.set_txpower', {'ifname': 'wlan0', 'mode': 'fixed', 'mbm': 10001})
+    assert env['error']['code'] == 'invalid_argument' and env['error']['errno'] == errno.EINVAL
+    assert [s['cmd'] for s in t.sent] == ['NL80211_CMD_SET_WIPHY']
+
+
+def test_it_is_reversible_and_needs_no_allow():
+    assert M.methods['iface.set_txpower']['x-safety'] == 'reversible'
+    c, t = caller()
+    assert c.call('iface.set_txpower', {'ifname': 'wlan0', 'mode': 'fixed', 'mbm': 1000})['ok'] is True
+
+
+def test_dry_run_sends_nothing():
+    c, t = caller()
+    env = c.call('iface.set_txpower', {'ifname': 'wlan0', 'mode': 'fixed', 'mbm': 1000}, dry_run=True)
+    assert env['ok'] is True and env['result'] is None
+    assert t.sent == [] and env['dry_run'] is True
+    assert env['would_send'] == [{'kind': 'nl80211', 'cmd': 'NL80211_CMD_SET_WIPHY',
+                                  'attrs': {'NL80211_ATTR_IFINDEX': fake.IFINDEX, SET: 2, LEVEL: 1000}}]
+    assert env['changed'] is True and env['previous'] == {'tx_power_mbm': 1800}
+
+
+def test_a_module_without_rtw_api_is_refused():
+    c, t = caller(fake.world(rtw_api=None))
+    env = c.call('iface.set_txpower', {'ifname': 'wlan0', 'mode': 'fixed', 'mbm': 1000})
+    assert env['error']['code'] == 'unsupported' and t.sent == []
+
+
+def test_without_a_base_power_the_driver_refuses():
+    w = fake.world()
+    w['wiphys'][fake.WIPHY]['txpower']['base_known'] = False
+    c, t = caller(w)
+    env = c.call('iface.set_txpower', {'ifname': 'wlan0', 'mode': 'fixed', 'mbm': 1000})
+    # by number: Linux names 95 ENOTSUP (errno.errorcode), macOS names its own value EOPNOTSUPP
+    assert env['error']['code'] == 'unsupported' and env['error']['errno'] == errno.EOPNOTSUPP
+
+
+def test_no_power_in_force_is_null_with_a_warning():
+    w = fake.world()
+    w['wiphys'][fake.WIPHY]['txpower']['chip_up'] = False
+    c, t = caller(w)
+    env = c.call('iface.set_txpower', {'ifname': 'wlan0', 'mode': 'automatic'})
+    assert valid(env)['tx_power_mbm'] is None and env['previous'] == {'tx_power_mbm': None}
+    assert env['changed'] is None and any('reports no power' in x for x in env['warnings'])
+
+
+def test_another_drivers_interface_is_refused():
+    c, t = caller()
+    env = c.call('iface.set_txpower', {'ifname': 'wlan9', 'mode': 'automatic'})
+    assert env['error']['code'] == 'not_our_driver' and t.sent == []
+
+
+def test_it_needs_cap_net_admin():
+    c, t = caller(fake.world(caps=()))
+    env = c.call('iface.set_txpower', {'ifname': 'wlan0', 'mode': 'automatic'})
+    assert env['error']['code'] == 'permission' and t.sent == []

@@ -50,6 +50,10 @@ def _recorded_iface():
             'fcsfail': False}
 
 
+# the TX power level of the recorded interface reply (mBm)
+RECORDED_POWER = _recorded(IFACE_DUMP)[0]['attrs'].get('NL80211_ATTR_WIPHY_TX_POWER_LEVEL')
+
+
 def world(rtw_api=_M.rtw_api, with_vif=False, caps=('CAP_NET_ADMIN', 'CAP_NET_RAW'), fcsfail_gauges=None,
           iftype='monitor'):
     """The recorded adapter; iftype='station' makes wlan0 a station (modeled: get_interface_station)."""
@@ -89,6 +93,10 @@ def world(rtw_api=_M.rtw_api, with_vif=False, caps=('CAP_NET_ADMIN', 'CAP_NET_RA
     }
     w['ifaces']['wlan0']['iftype'] = IFTYPE[iftype]
     w['reg'] = regulatory()
+    # the adapter's TX power (owed: set_wiphy_txpower): the driver's request (auto at load) and what the chip
+    # makes of it; auto gives the power of the recorded interface reply
+    w['wiphys'][WIPHY]['txpower'] = {'request': ('auto', 0), 'auto_mbm': RECORDED_POWER, 'limit_mbm': None,
+                                     'chip_up': True, 'base_known': True}
     if rtw_api is not None:
         w['files'][SYS_MODULE + '/parameters/rtw_api'] = rtw_api + '\n'
     if with_vif:
@@ -272,6 +280,44 @@ class FakeTransport(Transport):
         REC.replay(REC.find('NL80211_CMD_GET_INTERFACE', {'NL80211_ATTR_IFINDEX': 0x7ffffff0}))
 
     def _iface_msg(self, n, i):
+        """The interface message, with the TX power level the driver would report now: the recorded one while the
+        adapter's power is as recorded, else modeled (set_wiphy_txpower) after cfg80211_rtw_get_txpower: none
+        before the chip is up or without a base power."""
+        msg = self._iface_msg_channel(n, i)
+        p = self.w['wiphys'].get(i['wiphy'], {}).get('txpower')
+        if p is None:
+            return msg
+        power = self._power_in_force(p)
+        if power == msg['attrs'].get('NL80211_ATTR_WIPHY_TX_POWER_LEVEL'):
+            return msg
+        self.model('set_wiphy_txpower')
+        a = dict(msg['attrs'])
+        a.pop('NL80211_ATTR_WIPHY_TX_POWER_LEVEL', None)
+        if power is not None:
+            a['NL80211_ATTR_WIPHY_TX_POWER_LEVEL'] = power  # nl80211_send_iface: DBM_TO_MBM(dbm)
+        return {'cmd': msg['cmd'], 'attrs': a}
+
+    @staticmethod
+    def _power_in_force(p):
+        """What this driver's get_tx_power reports (phy_get_tx_power_mbm, include/rtw_txpwr_user.h): the strongest
+        rate's power after the request and the regulatory limit, in steps of 0.5 dB rounded down, reported in whole
+        dB rounded down; nothing before the chip is up or without a base power."""
+        if not p['chip_up'] or not p['base_known']:
+            return None
+        mode, mbm = p['request']
+
+        def steps(v):
+            return (v * 2) // 100  # rtw_txpwr_mbm_to_steps, pdbm 2, rounded down
+
+        if mode == 'auto':
+            s = steps(p['auto_mbm'])
+        elif mode == 'limit':
+            s = min(steps(p['auto_mbm']), steps(mbm))
+        else:
+            s = steps(mbm) if p['limit_mbm'] is None else min(steps(mbm), steps(p['limit_mbm']))
+        return (s * 50) // 100 * 100
+
+    def _iface_msg_channel(self, n, i):
         rec, = _recorded(IFACE_DUMP)
         if n == 'wlan0' and all(i[k] == self._recorded_wlan0[k] for k in ('ifindex', 'wiphy', 'iftype', 'mac', 'freq',
                                                                          'width', 'center_freq1')):
@@ -370,6 +416,29 @@ class FakeTransport(Transport):
                 raise AssertionError('fake: DEL_INTERFACE of the adapter\'s interface has no recorded kernel answer')
             self.model('write_ack_del_interface')
             del self.w['ifaces'][n]
+            return []
+        if cmd == 'NL80211_CMD_SET_WIPHY' and 'NL80211_ATTR_WIPHY_TX_POWER_SETTING' in attrs:
+            # nl80211_set_wiphy: the netdev's wiphy; a level is required unless automatic (EINVAL); then the
+            # driver's cfg80211_rtw_set_txpower: EINVAL outside -10000..10000 mBm, EOPNOTSUPP without a base power
+            self.model('set_wiphy_txpower')
+            n, i = self._iface(attrs['NL80211_ATTR_IFINDEX'])
+            p = self.w['wiphys'][i['wiphy']].get('txpower')
+            if p is None:
+                raise TransportError(errno.EOPNOTSUPP, 'Operation not supported')
+            kind = {0: 'auto', 1: 'limit', 2: 'fixed'}.get(attrs['NL80211_ATTR_WIPHY_TX_POWER_SETTING'])
+            if kind is None:
+                raise TransportError(errno.EOPNOTSUPP, 'Operation not supported')
+            if kind == 'auto':
+                p['request'] = ('auto', 0)
+                return []
+            if 'NL80211_ATTR_WIPHY_TX_POWER_LEVEL' not in attrs:
+                raise TransportError(errno.EINVAL, 'Invalid argument')
+            mbm = attrs['NL80211_ATTR_WIPHY_TX_POWER_LEVEL']
+            if not -10000 <= mbm <= 10000:
+                raise TransportError(errno.EINVAL, 'Invalid argument')
+            if not p['base_known']:
+                raise TransportError(errno.EOPNOTSUPP, 'Operation not supported')
+            p['request'] = (kind, mbm)
             return []
         if cmd == 'NL80211_CMD_REQ_SET_REG':
             # nl80211_req_set_reg -> regulatory_hint_user(): EINVAL unless "00" or two letters (isalpha); else the

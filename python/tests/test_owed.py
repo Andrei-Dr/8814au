@@ -23,7 +23,9 @@ PINNED = {'get_interface_by_ifindex', 'get_interface_enodev', 'get_interface_sta
           'write_ack_set_channel', 'write_ack_new_interface', 'new_interface_ebusy', 'write_ack_del_interface',
           'write_eperm', 'files', 'link_state', 'ethtool_values', 'fcsfail_gauges',
           # the regulatory ops (reg.get, reg.set): no GET_REG recording yet; the recorder is asked for one
-          'get_reg', 'req_set_reg'}
+          'get_reg', 'req_set_reg',
+          # iface.set_txpower: a write; recorded only by its conformance case, which needs a module with rtw_api
+          'set_wiphy_txpower'}
 
 
 def owed():
