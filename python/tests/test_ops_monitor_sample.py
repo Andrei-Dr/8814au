@@ -8,6 +8,7 @@ import pytest
 
 import fake
 
+from rtl8814au import ops
 from rtl8814au.errors import CaptureError
 from test_ops_monitor import caller, monitor_world, valid
 
@@ -91,8 +92,10 @@ def test_the_engine_still_refuses_a_down_monitor_on_its_own():
 
 
 
-def test_the_call_s_timeout_bounds_the_wait():
-    # timeout_ms is the whole op's bound: a longer wait_ms is cut to the time the call has left
+def test_the_call_s_timeout_bounds_the_wait(monkeypatch):
+    # timeout_ms is the whole op's bound: a longer wait_ms is cut to the time the call has left. The call's clock is
+    # held still, so the reads before the sample take none of the 200 ms however loaded the machine is.
+    monkeypatch.setattr(ops.time, 'monotonic', lambda: 100.0)
     c, t = caller(monitor_world())
     env = c.call('monitor.sample', {'ifname': 'wlan0', 'wait_ms': 60000}, timeout_ms=200)
     r = valid(env)

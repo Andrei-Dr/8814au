@@ -41,10 +41,23 @@ def test_an_op_error_exits_1_with_the_envelope():
     assert rc == 1 and env['ok'] is False and env['error']['code'] == 'invalid_argument' and t.sent == []
 
 
-def test_dry_run_and_timeout_and_no_strict():
-    rc, env, t, _ = run(['iface.set_type', '--dry-run', '--timeout-ms', '100', '--no-strict',
+def slow_kernel(monkeypatch, seconds):
+    """Every read of the fake kernel takes SECONDS on a clock the test holds, as on a loaded machine."""
+    clock = [100.0]
+    monkeypatch.setattr(ops.time, 'monotonic', lambda: clock[0])
+    for name in ('nl80211', 'read'):
+        def slowed(self, *a, _f=getattr(fake.FakeTransport, name), **k):
+            clock[0] += seconds
+            return _f(self, *a, **k)
+        monkeypatch.setattr(fake.FakeTransport, name, slowed)
+
+
+def test_dry_run_and_timeout_and_no_strict(monkeypatch):
+    # the timeout bounds the dry run's reads too: the flag's value leaves a slow machine room for them
+    slow_kernel(monkeypatch, 0.150)
+    rc, env, t, _ = run(['iface.set_type', '--dry-run', '--timeout-ms', '60000', '--no-strict',
                          '--args', '{"ifname": "wlan0", "iftype": "monitor"}'])
-    assert rc == 0 and env['dry_run'] is True and t.sent == []
+    assert rc == 0 and env['dry_run'] is True and t.sent == [], env
 
 
 @pytest.mark.parametrize('argv', [[], ['no.such_op'], ['iface.info', '--args', '{bad json'],
@@ -126,7 +139,7 @@ def test_dispatch_runs_a_tool_call_through_call():
     env = export.dispatch('rtl8814au_iface_set_type', {'ifname': 'wlan0', 'iftype': 'monitor'}, c)
     assert env['error']['code'] == 'invalid_argument' and 'allow' in env['error']['message']
     env = export.dispatch('rtl8814au_iface_set_type',
-                          {'ifname': 'wlan0', 'iftype': 'monitor', 'allow': ['disruptive'], 'timeout_ms': 2000}, c)
+                          {'ifname': 'wlan0', 'iftype': 'monitor', 'allow': ['disruptive'], 'timeout_ms': 60000}, c)
     assert env['ok'] is True and env['changed'] is True
     env = export.dispatch('rtl8814au_no_such_tool', {}, c)
     assert env['ok'] is False and env['error']['code'] == 'invalid_argument' and 'tools' in env['error']['hint']
