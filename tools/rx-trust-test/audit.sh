@@ -76,7 +76,7 @@ audit() {
 		echo "recv_decache() must hold the memory as the rule's own structure"
 		bad=1
 	}
-	n=$(code "$recv" | grep -Ec '(tid_rxseq(\[[^]]*\])?|nonqos_rxseq|nonqos_bmc_rxseq|\*prxseq|prxseq)(\.|->)(peer|anyone)')
+	n=$(code "$recv" | grep -Ec '(tid_rxseq(\[[^]]*\])?|nonqos_rxseq|nonqos_bmc_rxseq|\*prxseq|prxseq)(\.|->)(peer|anyone|has_peer|has_anyone)')
 	[ "$n" = 0 ] || {
 		echo "rtw_recv.c reaches into the duplicate memory outside rtw_rx_dup() in $n place(s)"
 		bad=1
@@ -290,6 +290,10 @@ negative "the memory is written by hand" \
 	's/(\tif \(rtw_rx_dup\(prxseq, precv_frame->u.hdr.trust,)/\tprxseq->peer = seq_ctrl;\n$1/'
 negative "another place writes the memory" \
 	's/(\tprecv_frame->u.hdr.rx_key = NULL;\n)/$1\tpsta->sta_recvpriv.nonqos_rxseq.peer = pattrib->seq_num;\n/'
+negative "the memory is marked empty by hand" \
+	's/(\tif \(rtw_rx_dup\(prxseq, precv_frame->u.hdr.trust,)/\tprxseq->has_peer = 0;\n$1/'
+negative "another place marks the memory empty" \
+	's/(\tprecv_frame->u.hdr.rx_key = NULL;\n)/$1\tpsta->sta_recvpriv.rxcache.tid_rxseq[0].has_anyone = 0;\n/'
 negative "the memory is compared by hand" \
 	's/(\tif \(rtw_rx_dup\(prxseq, precv_frame->u.hdr.trust,)/\tif (prxseq->anyone == seq_ctrl)\n\t\treturn _FAIL;\n$1/'
 negative "a new station'\''s non-QoS memory is left as allocated" \

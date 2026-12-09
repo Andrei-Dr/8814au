@@ -49,17 +49,24 @@ static inline enum rtw_rx_trust rtw_rx_trust(int is_protected, int key_set, int 
  * The sequence control field, number and fragment, of the last frame
  * received in one class of frames (TID or none, unicast or group) from one
  * transmitter. Kept twice: what the peer sent, and what anyone could have.
+ * Each holds a value only once a frame was remembered in it (has_peer,
+ * has_anyone): every sequence control, 0xffff (number 4095, fragment 15)
+ * included, is one a frame can carry, so none can stand for "nothing".
  */
 struct rtw_rx_dup {
 	u16 peer;	/* of the frames the link's key vouches for: all of them, on a link without a key */
 	u16 anyone;	/* of the frames it does not vouch for */
+	u8 has_peer;	/* peer holds a frame's */
+	u8 has_anyone;	/* anyone holds a frame's */
 };
 
-/* nothing received yet: no sequence number is 0xfff with fragment 15 in practice */
+/* nothing received yet */
 static inline void rtw_rx_dup_init(struct rtw_rx_dup *m)
 {
-	m->peer = 0xffff;
-	m->anyone = 0xffff;
+	m->peer = 0;
+	m->anyone = 0;
+	m->has_peer = 0;
+	m->has_anyone = 0;
 }
 
 /*
@@ -82,11 +89,14 @@ static inline void rtw_rx_dup_init(struct rtw_rx_dup *m)
 static inline int rtw_rx_dup(struct rtw_rx_dup *m, enum rtw_rx_trust trust, int retry, u16 seq_ctrl)
 {
 	u16 *last = trust == RTW_RX_UNVOUCHED ? &m->anyone : &m->peer;
+	u8 *has = trust == RTW_RX_UNVOUCHED ? &m->has_anyone : &m->has_peer;
 
-	if (retry && *last == seq_ctrl)
+	if (retry && *has && *last == seq_ctrl)
 		return 1;
-	if (trust != RTW_RX_STALE)
+	if (trust != RTW_RX_STALE) {
 		*last = seq_ctrl;
+		*has = 1;
+	}
 	return 0;
 }
 

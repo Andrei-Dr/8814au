@@ -57,26 +57,30 @@ static void test_trust_every_input(void)
  * written apart from the header: two memories, one for what the peer sent
  * and one for what anyone could have.
  */
-static int model(unsigned *peer, unsigned *anyone, int trust, int retry, unsigned sc)
+static int model(unsigned *peer, unsigned *anyone, unsigned *has_peer, unsigned *has_anyone,
+		 int trust, int retry, unsigned sc)
 {
 	if (trust == RTW_RX_UNVOUCHED) {
-		if (retry && *anyone == sc)
+		if (retry && *has_anyone && *anyone == sc)
 			return 1;
 		*anyone = sc;
+		*has_anyone = 1;
 		return 0;
 	}
-	if (retry && *peer == sc)
+	if (retry && *has_peer && *peer == sc)
 		return 1;
-	if (trust == RTW_RX_TRUSTED)
+	if (trust == RTW_RX_TRUSTED) {
 		*peer = sc;
+		*has_peer = 1;
+	}
 	return 0;
 }
 
-/* every sequence control value, every trust, with and without Retry, against memories that are near it or far */
+/* every sequence control value, every trust, with and without Retry, against memories that are near it or far, holding a value or none */
 static void test_dup_every_state(void)
 {
 	static const int trusts[] = { RTW_RX_TRUSTED, RTW_RX_UNVOUCHED, RTW_RX_STALE };
-	unsigned sc, i, r, j, k;
+	unsigned sc, i, r, j, k, e;
 
 	for (sc = 0; sc <= 0xffff; sc++) {
 		const unsigned lasts[] = {
@@ -88,14 +92,21 @@ static void test_dup_every_state(void)
 			for (r = 0; r < 2; r++) {
 				for (j = 0; j < n; j++) {
 					for (k = 0; k < n; k++) {
-						unsigned mp = lasts[j], ma = lasts[k];
-						struct rtw_rx_dup m = { (u16)lasts[j], (u16)lasts[k] };
-						int want = model(&mp, &ma, trusts[i], (int)r, sc);
-						int d = rtw_rx_dup(&m, (enum rtw_rx_trust)trusts[i], (int)r, (u16)sc);
+						for (e = 0; e < 4; e++) {
+							unsigned mp = lasts[j], ma = lasts[k];
+							unsigned hp = e & 1, ha = e >> 1;
+							struct rtw_rx_dup m = {
+								(u16)lasts[j], (u16)lasts[k], (u8)hp, (u8)ha,
+							};
+							int want = model(&mp, &ma, &hp, &ha, trusts[i], (int)r, sc);
+							int d = rtw_rx_dup(&m, (enum rtw_rx_trust)trusts[i], (int)r, (u16)sc);
 
-						CHECK(!!d == want);
-						CHECK(m.peer == mp);
-						CHECK(m.anyone == ma);
+							CHECK(!!d == want);
+							CHECK(m.peer == mp);
+							CHECK(m.anyone == ma);
+							CHECK(m.has_peer == hp);
+							CHECK(m.has_anyone == ha);
+						}
 					}
 				}
 			}
@@ -106,14 +117,37 @@ static void test_dup_every_state(void)
 /* nothing received yet: no first frame is a duplicate, in either memory */
 static void test_init(void)
 {
-	struct rtw_rx_dup m = { 0, 0 };
+	struct rtw_rx_dup m = { 0xffff, 0xffff, 1, 1 };
 
 	rtw_rx_dup_init(&m);
-	CHECK(m.peer == 0xffff);
-	CHECK(m.anyone == 0xffff);
+	CHECK(!m.has_peer);
+	CHECK(!m.has_anyone);
 	CHECK(!rtw_rx_dup(&m, RTW_RX_TRUSTED, 1, SC(0, 0)));
 	rtw_rx_dup_init(&m);
 	CHECK(!rtw_rx_dup(&m, RTW_RX_UNVOUCHED, 1, SC(0, 0)));
+}
+
+/*
+ * Number 4095 with fragment 15 is a sequence control like any other: as the
+ * first frame a memory sees, with the Retry bit (its first try went
+ * unacknowledged), it is no duplicate, whatever its trust; and once received
+ * it is one like any other.
+ */
+static void test_first_frame_4095_15(void)
+{
+	static const int trusts[] = { RTW_RX_TRUSTED, RTW_RX_UNVOUCHED, RTW_RX_STALE };
+	struct rtw_rx_dup m;
+	unsigned i;
+
+	for (i = 0; i < sizeof(trusts) / sizeof(trusts[0]); i++) {
+		rtw_rx_dup_init(&m);
+		CHECK(!rtw_rx_dup(&m, (enum rtw_rx_trust)trusts[i], 1, SC(4095, 15)));
+	}
+	rtw_rx_dup_init(&m);
+	CHECK(!rtw_rx_dup(&m, RTW_RX_TRUSTED, 1, SC(4095, 15)));
+	CHECK(rtw_rx_dup(&m, RTW_RX_TRUSTED, 1, SC(4095, 15)));
+	CHECK(!rtw_rx_dup(&m, RTW_RX_UNVOUCHED, 1, SC(4095, 15)));
+	CHECK(rtw_rx_dup(&m, RTW_RX_UNVOUCHED, 1, SC(4095, 15)));
 }
 
 /*
@@ -152,7 +186,7 @@ static void test_replayed_number(int copy_retry, int real_retry)
 	CHECK(!rtw_rx_dup(&m, RTW_RX_TRUSTED, 0, SC(n, 0)));
 	CHECK(!rtw_rx_dup(&m, rtw_rx_trust(1, 1, 1), copy_retry, SC(n + 1, 0)));
 	CHECK(m.peer == SC(n, 0));
-	CHECK(m.anyone == 0xffff);
+	CHECK(!m.has_anyone);
 	CHECK(!rtw_rx_dup(&m, rtw_rx_trust(1, 1, 0), real_retry, SC(n + 1, 0)));
 	CHECK(m.peer == SC(n + 1, 0));
 }
@@ -186,13 +220,13 @@ static void test_real_duplicates(int delivered)
 	CHECK(!rtw_rx_dup(&m, rtw_rx_trust(0, 0, 0), 0, SC(7, 0)));
 	CHECK(rtw_rx_dup(&m, rtw_rx_trust(0, 0, 0), 1, SC(7, 0)));
 	CHECK(!rtw_rx_dup(&m, rtw_rx_trust(0, 0, 0), 1, SC(8, 0)));
-	CHECK(m.anyone == 0xffff);
+	CHECK(!m.has_anyone);
 }
 
 /* the first transmission of a frame is never a duplicate, whatever is remembered */
 static void test_first_transmission(void)
 {
-	struct rtw_rx_dup m = { SC(5, 0), SC(5, 0) };
+	struct rtw_rx_dup m = { SC(5, 0), SC(5, 0), 1, 1 };
 
 	/* the number comes round again after 4096 frames, or the peer started over */
 	CHECK(!rtw_rx_dup(&m, RTW_RX_TRUSTED, 0, SC(5, 0)));
@@ -346,6 +380,7 @@ int main(void)
 	test_fragment_copy();
 	test_dup_every_state();
 	test_init();
+	test_first_frame_4095_15();
 	for (a = 0; a < 2; a++) {
 		for (b = 0; b < 2; b++) {
 			test_forged_number(a, b);

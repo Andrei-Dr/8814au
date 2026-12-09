@@ -59,26 +59,42 @@ mutant "the two memories are taken for each other" \
 	's/trust == RTW_RX_UNVOUCHED \? &m->anyone : &m->peer;/trust == RTW_RX_UNVOUCHED ? \&m->peer : \&m->anyone;/'
 mutant "a stale frame is held against anyone'\''s frames" \
 	's/trust == RTW_RX_UNVOUCHED \? &m->anyone : &m->peer;/trust != RTW_RX_TRUSTED ? \&m->anyone : \&m->peer;/'
-mutant "the peer'\''s memory starts at a number a first frame can have" \
-	's/m->peer = 0xffff;/m->peer = 0;/'
-mutant "anyone'\''s memory starts at a number a first frame can have" \
-	's/m->anyone = 0xffff;/m->anyone = 0;/'
+mutant "the peer'\''s memory starts out holding a number" \
+	's/m->has_peer = 0;/m->has_peer = 1;/'
+mutant "anyone'\''s memory starts out holding a number" \
+	's/m->has_anyone = 0;/m->has_anyone = 1;/'
+mutant "the memory starts out holding number 4095 fragment 15, the has-value bits not asked (55a)" \
+	's/m->peer = 0;/m->peer = 0xffff;/; s/m->anyone = 0;/m->anyone = 0xffff;/; s/if \(retry && \*has && \*last == seq_ctrl\)/if (retry \&\& *last == seq_ctrl)/'
+mutant "the has-value bit is not asked" \
+	's/if \(retry && \*has && \*last == seq_ctrl\)/if (retry \&\& *last == seq_ctrl)/'
+mutant "the has-value bit is read the wrong way round" \
+	's/if \(retry && \*has && \*last == seq_ctrl\)/if (retry \&\& !*has \&\& *last == seq_ctrl)/'
+mutant "a remembered frame leaves the memory empty" \
+	's/\t\t\*has = 1;\n//'
+mutant "a stale frame fills an empty memory" \
+	's/(\t\t\*last = seq_ctrl;\n)\t\t\*has = 1;\n\t\}\n/$1\t}\n\t*has = 1;\n/'
+mutant "the has-value bits are taken for each other" \
+	's/trust == RTW_RX_UNVOUCHED \? &m->has_anyone : &m->has_peer;/trust == RTW_RX_UNVOUCHED ? \&m->has_peer : \&m->has_anyone;/'
+mutant "the peer'\''s has-value bit stands for both memories" \
+	's/trust == RTW_RX_UNVOUCHED \? &m->has_anyone : &m->has_peer;/\&m->has_peer;/'
+mutant "anyone'\''s has-value bit stands for both memories" \
+	's/trust == RTW_RX_UNVOUCHED \? &m->has_anyone : &m->has_peer;/\&m->has_anyone;/'
 mutant "a frame is a duplicate without the Retry bit" \
-	's/if \(retry && \*last == seq_ctrl\)/if (*last == seq_ctrl)/'
+	's/if \(retry && \*has && \*last == seq_ctrl\)/if (*has \&\& *last == seq_ctrl)/'
 mutant "the Retry bit is read the wrong way round" \
-	's/if \(retry && \*last == seq_ctrl\)/if (!retry \&\& *last == seq_ctrl)/'
+	's/if \(retry && \*has && \*last == seq_ctrl\)/if (!retry \&\& *has \&\& *last == seq_ctrl)/'
 mutant "the fragment number is not compared" \
-	's/if \(retry && \*last == seq_ctrl\)/if (retry \&\& (*last >> 4) == (seq_ctrl >> 4))/'
+	's/if \(retry && \*has && \*last == seq_ctrl\)/if (retry \&\& *has \&\& (*last >> 4) == (seq_ctrl >> 4))/'
 mutant "no frame is ever a duplicate" \
-	's/(\tif \(retry && \*last == seq_ctrl\)\n\t\treturn) 1;/$1 0;/'
+	's/(\tif \(retry && \*has && \*last == seq_ctrl\)\n\t\treturn) 1;/$1 0;/'
 mutant "a stale frame is remembered" \
-	's/\tif \(trust != RTW_RX_STALE\)\n\t\t\*last = seq_ctrl;/\t*last = seq_ctrl;/'
+	's/\tif \(trust != RTW_RX_STALE\) \{\n\t\t\*last = seq_ctrl;\n\t\t\*has = 1;\n\t\}/\t*last = seq_ctrl;\n\t*has = 1;/'
 mutant "nothing is remembered" \
-	's/\tif \(trust != RTW_RX_STALE\)\n\t\t\*last = seq_ctrl;\n//'
+	's/\tif \(trust != RTW_RX_STALE\) \{\n\t\t\*last = seq_ctrl;\n\t\t\*has = 1;\n\t\}\n//'
 mutant "only a stale frame is remembered" \
-	's/\tif \(trust != RTW_RX_STALE\)\n(\t\t\*last = seq_ctrl;)/\tif (trust == RTW_RX_STALE)\n$1/'
+	's/\tif \(trust != RTW_RX_STALE\) \{/\tif (trust == RTW_RX_STALE) {/'
 mutant "an unvouched frame is not remembered" \
-	's/\tif \(trust != RTW_RX_STALE\)\n(\t\t\*last = seq_ctrl;)/\tif (trust == RTW_RX_TRUSTED)\n$1/'
+	's/\tif \(trust != RTW_RX_STALE\) \{/\tif (trust == RTW_RX_TRUSTED) {/'
 mutant "an unvouched frame takes part in the session" \
 	's/return trust != RTW_RX_UNVOUCHED;/return 1;/'
 mutant "a stale frame goes past the session, uncounted there" \
