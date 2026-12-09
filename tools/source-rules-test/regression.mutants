@@ -367,12 +367,22 @@ mutant regression 87 (security-state.rules)
 file os_dep/linux/mlme_linux.c
 perl s/(rtw_zero_keep\(sec, sizeof\(\*sec\), keep, ARRAY_SIZE\(keep\)\);\n)/$1\t\tmemset((void *)\&sec->group_key_in_hw, 0, sizeof(sec->group_key_in_hw));\n/
 
+# a sscanf whose format is a variable (neither a literal nor a macro the rule knows) is not checked for a width
+mutant regression 89 (debug-writes.rules)
+file core/rtw_rson.c
+perl s/sscanf\(value, "%hhu", &\(pdvobj->rson_data\.hopcnt\)\)/sscanf(value, rson_fmt, &(pdvobj->rson_data.hopcnt))/
+
+# a stack array of a type the rule did not list, sized by the caller's length
+mutant regression 90 (private-ioctls.rules)
+file os_dep/linux/ioctl_mp.c
+perl s/(\tu32 len = wrqu->length;\n)/$1\tu64 stk[len];\n/
+
 # the address table's count dropped without the unlink beside it
 mutant regression 88 (bridge.rules)
 file core/rtw_br_ext.c
 perl s/\t\t\t__network_hash_unlink\(f\);\n(\t\t\tpriv->nethash_num--;)/$1/
 
 # NETNS_OK set only under a branch no shipped kernel builds (LINUX_VERSION_CODE is the target's)
-mutant regression 89 (teardown-tx.rules)
+mutant regression 91 (teardown-tx.rules)
 file os_dep/linux/ioctl_cfg80211.c
 perl s/(\twiphy->flags \|= WIPHY_FLAG_NETNS_OK;\n)/#if (LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 0))\n$1#endif\n/

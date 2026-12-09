@@ -63,7 +63,7 @@ order if \(copy_from_user\(extra, wrqu->data\.pointer, wrqu->data\.length\)\) =>
 
 rule no MP handler sizes a stack array by the caller's length: they parse a bounded heap copy
 in os_dep/linux/ioctl_mp.c
-never (char|u8|s8|u16|u32|int) [A-Za-z_0-9]+\[[^]]*(wrqu|len)
+never (^| )(char|u_char|u8|s8|u16|s16|u32|s32|u64|s64|__u8|__s8|__u16|__s16|__u32|__s32|__u64|__s64|int|uint|long|size_t|unsigned [a-z]+) [A-Za-z_0-9]+\[[^]]*(wrqu|len|count)
 in os_dep/linux/ioctl_mp.c rtw_mp_with_input
 guard if \(len >= RTW_MP_SET_STR_MAX\) => return -E2BIG; before buf = rtw_zmalloc\(len \+ 1\);
 in os_dep/linux/ioctl_mp.c rtw_mp_with_input_data

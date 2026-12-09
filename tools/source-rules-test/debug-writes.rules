@@ -15,34 +15,44 @@ rule a string scanned out of a debug write is cut to the buffer it goes into (ev
 in core/efuse/rtw_efuse.c
 never sscanf\(.*%(s|\[)
 only sscanf\([^,]+, *[A-Z_] => sscanf\([^,]+, *(SCAN_PARAM_INPUT_FMT|MAC_SFMT)
+only sscanf\( => sscanf\([^,]+, *("|[A-Z_])
 in core/rtw_debug.c
 never sscanf\(.*%(s|\[)
 only sscanf\([^,]+, *[A-Z_] => sscanf\([^,]+, *(SCAN_PARAM_INPUT_FMT|MAC_SFMT)
+only sscanf\( => sscanf\([^,]+, *("|[A-Z_])
 never ^#define SCAN_PARAM_INPUT_FMT[A-Z_]* .*%(s|\[)
 in core/rtw_mp.c
 never sscanf\(.*%(s|\[)
 only sscanf\([^,]+, *[A-Z_] => sscanf\([^,]+, *(SCAN_PARAM_INPUT_FMT|MAC_SFMT)
+only sscanf\( => sscanf\([^,]+, *("|[A-Z_])
 in core/rtw_rm.c
 never sscanf\(.*%(s|\[)
 only sscanf\([^,]+, *[A-Z_] => sscanf\([^,]+, *(SCAN_PARAM_INPUT_FMT|MAC_SFMT)
+only sscanf\( => sscanf\([^,]+, *("|[A-Z_])
 in core/rtw_rson.c
 never sscanf\(.*%(s|\[)
 only sscanf\([^,]+, *[A-Z_] => sscanf\([^,]+, *(SCAN_PARAM_INPUT_FMT|MAC_SFMT)
+only sscanf\( => sscanf\([^,]+, *("|[A-Z_])
 in hal/hal_com_phycfg.c
 never sscanf\(.*%(s|\[)
 only sscanf\([^,]+, *[A-Z_] => sscanf\([^,]+, *(SCAN_PARAM_INPUT_FMT|MAC_SFMT)
+only sscanf\( => sscanf\([^,]+, *("|[A-Z_])
 in os_dep/linux/ioctl_linux.c
 never sscanf\(.*%(s|\[)
 only sscanf\([^,]+, *[A-Z_] => sscanf\([^,]+, *(SCAN_PARAM_INPUT_FMT|MAC_SFMT)
+only sscanf\( => sscanf\([^,]+, *("|[A-Z_])
 in os_dep/linux/ioctl_mp.c
 never sscanf\(.*%(s|\[)
 only sscanf\([^,]+, *[A-Z_] => sscanf\([^,]+, *(SCAN_PARAM_INPUT_FMT|MAC_SFMT)
+only sscanf\( => sscanf\([^,]+, *("|[A-Z_])
 in os_dep/linux/rtw_android.c
 never sscanf\(.*%(s|\[)
 only sscanf\([^,]+, *[A-Z_] => sscanf\([^,]+, *(SCAN_PARAM_INPUT_FMT|MAC_SFMT)
+only sscanf\( => sscanf\([^,]+, *("|[A-Z_])
 in os_dep/linux/rtw_proc.c
 never sscanf\(.*%(s|\[)
 only sscanf\([^,]+, *[A-Z_] => sscanf\([^,]+, *(SCAN_PARAM_INPUT_FMT|MAC_SFMT)
+only sscanf\( => sscanf\([^,]+, *("|[A-Z_])
 
 in include/ieee80211.h
 never ^#define MAC_SFMT .*%(s|\[)

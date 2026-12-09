@@ -12,6 +12,9 @@
 #   variable alone defines nothing for the C code). A Makefile switch counts
 #   as the build sets it: "CONFIG_NET_NS = y" is set (the kernel's symbol of
 #   the same name), "CONFIG_SDIO_HCI = n" is not.
+# The second list is a guess, and it is written down (kernel-assumed.txt): the
+# tree does not say what the kernel's configuration sets, so a symbol it
+# starts or stops testing fails here until a person decides it.
 # A symbol the tree sets for other builds only (another bus, another chip, a
 # feature switched off) is not in the list, and neither is one named once.
 # The tree must be the driver's root (its Makefile and include/drv_conf.h):
@@ -62,4 +65,20 @@ rm -f /tmp/known.$$
 			if (sw[s] == "y")
 				print s
 	}
-	!($0 in sw) { print }'
+	!($0 in sw) { print }' | LC_ALL=C sort > /tmp/knownk.$$
+# That list is an assumption about the kernel the module is built for (the
+# tree does not say what the kernel's configuration sets), so it is written
+# down, in kernel-assumed.txt: a kernel symbol the tree starts to test, or one
+# it stops testing, fails here until the file is changed with it. KERNEL_ASSUMED_WRITE=1
+# rewrites the file from the tree (and the new list is then reviewed).
+if [ -n "${KERNEL_ASSUMED_WRITE:-}" ]; then
+	cp /tmp/knownk.$$ "$here/kernel-assumed.txt"
+elif ! LC_ALL=C sort "$here/kernel-assumed.txt" 2>/dev/null | cmp -s - /tmp/knownk.$$; then
+	echo "known.sh: the kernel symbols the tree tests, taken as set, differ from kernel-assumed.txt (< file, > tree):" >&2
+	LC_ALL=C sort "$here/kernel-assumed.txt" 2>/dev/null | diff - /tmp/knownk.$$ | grep '^[<>]' >&2
+	echo "known.sh: decide for each whether the target kernels (6.1, 6.12) set it, and change kernel-assumed.txt (KERNEL_ASSUMED_WRITE=1 rewrites it)" >&2
+	rm -f /tmp/knownk.$$
+	exit 2
+fi
+cat /tmp/knownk.$$
+rm -f /tmp/knownk.$$
