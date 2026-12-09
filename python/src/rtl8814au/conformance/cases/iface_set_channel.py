@@ -51,3 +51,16 @@ def case_not_monitor_is_refused(ctx):
 def case_unprivileged_is_refused(ctx):
     ctx.only_when(not ctx.cap_net_admin, 'runs without CAP_NET_ADMIN only')
     ctx.error(OP, {'ifname': ctx.need_iface(), 'freq': 2437}, 'permission')
+
+
+def case_160_mhz_is_refused(ctx):
+    ctx.error(OP, {'ifname': ctx.need_iface(), 'freq': 5180, 'width': 160}, 'invalid_argument')
+
+
+def case_a_monitor_that_is_down_is_refused(ctx):
+    """cfg80211 refuses a monitor channel unless an interface of the adapter is up and every up one is a monitor
+    (EBUSY): the SDK says wrong_state before sending, and the hint names link.set_state."""
+    monitor(ctx)
+    ctx.ok('link.set_state', {'ifname': ctx.ifname, 'up': False})
+    env = ctx.error(OP, {'ifname': ctx.ifname, 'freq': 2437}, 'wrong_state')
+    ctx.expect('link.set_state' in (env['error'].get('hint') or ''), 'hint %r' % env['error'].get('hint'))

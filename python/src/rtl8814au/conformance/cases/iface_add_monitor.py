@@ -58,3 +58,14 @@ def case_unprivileged_is_refused(ctx):
     phy = net_iface(ctx, ctx.need_iface())['phy']
     ctx.error(OP, {'adapter': phy, 'name': VIF}, 'permission')
     ctx.expect(net_iface(ctx, VIF) is None, 'a refused add created the vif')
+
+
+def case_an_existing_vif_with_other_flags_is_refused(ctx):
+    """add_monitor of the vif that exists with other monitor flags is not a repeat: refused, the vif unchanged
+    (its flags are set_monitor_flags' job)."""
+    ctx.only_when(fcsfail_honored(ctx), 'the module does not honor fcsfail')
+    ifname, phy = _adapter(ctx)
+    ctx.ok(OP, {'adapter': phy, 'name': VIF})
+    ctx.error(OP, {'adapter': phy, 'name': VIF, 'flags': ['fcsfail']}, 'invalid_argument')
+    g = gauges(ctx, ifname)
+    ctx.expect(g['mon_fcsfail_vif'] == 0, 'a refused add changed the vif: gauges %s' % g)

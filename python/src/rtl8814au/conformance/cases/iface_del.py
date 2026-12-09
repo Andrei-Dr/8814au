@@ -29,3 +29,15 @@ def case_unprivileged_is_refused(ctx):
     ctx.only_when(not ctx.cap_net_admin, 'runs without CAP_NET_ADMIN only')
     ctx.error(OP, {'ifname': ifname}, 'permission')
     ctx.expect(net_iface(ctx, ifname) is not None, 'a refused delete removed the interface')
+
+
+def case_the_adapters_own_interface_is_refused(ctx):
+    """Only the monitor vif can be deleted: the adapter's own interface is refused before anything is sent (the
+    kernel would close it first and leave it down after its own refusal)."""
+    ifname = ctx.need_iface()
+    ctx.need_admin()
+    before = net_iface(ctx, ifname)
+    ctx.error(OP, {'ifname': ifname}, 'invalid_argument')
+    after = net_iface(ctx, ifname)
+    ctx.expect(after is not None and after['up'] == before['up'],
+               'a refused delete left %s as %r (was up %r)' % (ifname, after, before['up']))

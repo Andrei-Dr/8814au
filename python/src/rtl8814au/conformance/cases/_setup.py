@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 """Preconditions the write cases share; each one registers the cleanup that puts the adapter back."""
 from ...manifest import load
-from ..kernel import ARPHRD_IEEE80211_RADIOTAP, our_ifaces
+from ..kernel import ARPHRD_IEEE80211_RADIOTAP, net_iface, our_ifaces
 
 VIF = 'rtwconf0'
 
@@ -61,6 +61,20 @@ def alone_in_monitor(ctx):
     others = [n for n, i in our_ifaces(ctx).items()
               if i['phy'] == (me or {}).get('phy') and i['up'] and i['type'] != ARPHRD_IEEE80211_RADIOTAP]
     ctx.require(not others, 'not alone in monitor mode: %s up beside it' % others)
+
+
+def a_vif(ctx, flags=None):
+    """(the adapter's interface, its phy, its monitor vif): the vif the adapter has, else VIF added now (with
+    FLAGS) and deleted afterwards."""
+    ifname = ctx.need_iface()
+    ctx.need_admin()
+    phy = net_iface(ctx, ifname)['phy']
+    vifs = sorted(n for n, i in our_ifaces(ctx).items() if i['phy'] == phy and n != ifname)
+    if vifs:
+        return ifname, phy, vifs[0]
+    ctx.defer(lambda: ctx.ok('iface.del', {'ifname': VIF}))
+    ctx.ok('iface.add_monitor', dict({'adapter': phy, 'name': VIF}, **({'flags': flags} if flags else {})))
+    return ifname, phy, VIF
 
 
 def rtaps(ctx, frames):

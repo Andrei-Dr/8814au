@@ -3,7 +3,7 @@
 """iface.set_monitor_flags: fcsfail on and off moves the adapter's own gauge and not the vif's; a module whose
 manifest does not read the flag refuses it before anything is sent."""
 from ..kernel import net_iface, our_ifaces
-from ._setup import VIF, fcsfail_honored, gauges, monitor, rtaps, station
+from ._setup import VIF, a_vif, fcsfail_honored, gauges, monitor, rtaps, station
 
 OP = 'iface.set_monitor_flags'
 SAMPLE = {'max_frames': 200, 'wait_ms': 5000}
@@ -69,3 +69,9 @@ def case_not_monitor_is_refused(ctx):
 def case_unprivileged_is_refused(ctx):
     ctx.only_when(not ctx.cap_net_admin, 'runs without CAP_NET_ADMIN only')
     ctx.error(OP, {'ifname': ctx.need_iface(), 'flags': []}, 'permission')
+
+
+def case_the_vif_needs_a_module_that_reads_fcsfail(ctx):
+    ctx.only_when(not fcsfail_honored(ctx), 'the module honors fcsfail')
+    _, _, vif = a_vif(ctx)
+    ctx.error(OP, {'ifname': vif, 'flags': []}, 'unsupported')

@@ -2,6 +2,7 @@
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 """iface.set_type: the sysfs device type follows (radiotap for monitor), a repeat changes nothing."""
 from ..kernel import ARPHRD_IEEE80211_RADIOTAP, net_iface
+from ._setup import a_vif
 
 OP = 'iface.set_type'
 
@@ -47,3 +48,9 @@ def case_unprivileged_is_refused(ctx):
 def case_missing_interface(ctx):
     ctx.need_admin()
     ctx.error(OP, {'ifname': 'nosuchif99', 'iftype': 'monitor'}, 'not_found')
+
+
+def case_the_monitor_vif_keeps_its_type(ctx):
+    _, _, vif = a_vif(ctx)
+    ctx.error(OP, {'ifname': vif, 'iftype': 'station'}, 'invalid_argument')
+    ctx.expect(net_iface(ctx, vif)['type'] == ARPHRD_IEEE80211_RADIOTAP, 'a refused call changed %s' % vif)
