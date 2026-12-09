@@ -83,12 +83,9 @@ def mode(ctx, iftype):
         if orig['iftype'] == 'monitor' and orig.get('freq') and orig.get('width') \
                 and ctx.result('iface.info', {'ifname': ifname}).get('freq') != orig['freq']:
             ctx.ok('link.set_state', {'ifname': ifname, 'up': True})  # a monitor takes a channel only while up
-            # iface.info says '20_noht' for a channel without HT; iface.set_channel takes MHz only, so the
-            # frequency comes back at 20 MHz (the same 20 MHz of air for a monitor)
-            w = 20 if orig['width'] == '20_noht' else orig['width']
-            ctx.expect(isinstance(w, int), 'cannot put back the channel: width %r is not one iface.set_channel takes'
-                       % (orig['width'],))
-            args = {'ifname': ifname, 'freq': orig['freq'], 'width': w}
+            # iface.set_channel takes what iface.info reports, MHz or a width word ('20_noht'), so the channel
+            # comes back as it was
+            args = {'ifname': ifname, 'freq': orig['freq'], 'width': orig['width']}
             if orig.get('center_freq1'):
                 args['center_freq1'] = orig['center_freq1']
             ctx.ok('iface.set_channel', args)
