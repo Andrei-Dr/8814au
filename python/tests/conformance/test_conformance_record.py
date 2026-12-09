@@ -661,6 +661,24 @@ class Regulatory(unittest.TestCase):
         reply = bytes.fromhex(fx['replies'][0]['attrs'])
         return [v.rstrip(b'\0').decode() for t, v in linux.attrs_of(reply) if t == ATTR['NL80211_ATTR_REG_ALPHA2']]
 
+    def test_the_plan_rows_and_their_parameter_are_read_under_the_catalogs_names(self):
+        # x-regplan names them (rule C3 holds the names to the facts): rows under other names are read, and the
+        # country row under its name is the one scrubbed
+        import copy
+        from rtl8814au.manifest import load
+        m = copy.copy(load())
+        m.catalog = dict(m.catalog, **{'x-regplan': {'chplan': {'counter': 'plan_x'}, 'country': {'counter': 'ctry_x'},
+                                                     'user_hint': {'param': 'hint_x'}}})
+        with open(os.path.join(self.root, 'sys/module/8814au/parameters/hint_x'), 'w') as f:
+            f.write('0\n')
+        r = record.Recorder(RegGenl(), RealFS(self.root), manifest=m, euid=0,
+                            ethtool=lambda ifname: (['tx_acked', 'plan_x', 'ctry_x', 'reg_country'],
+                                                    [7, 32, 0x4a50, 0x4a50]))
+        plan = r._plan('reg_plan_x', IFX)
+        self.assertEqual(plan['rows'], {'plan_x': 32, 'ctry_x': record.REG_COUNTRY_SCRUBBED})
+        self.assertEqual(plan['hint_x'], '0')
+        self.assertNotIn('rtw_regd_user_hint', plan)
+
     def test_the_hints_their_reads_and_the_domain_put_back(self):
         g = RegGenl()
         rc, said = self.run_reg(g)
