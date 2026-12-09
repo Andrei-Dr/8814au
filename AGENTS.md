@@ -94,7 +94,7 @@ Whether repeating the same call can succeed depends on the cause, so each error 
 | `permission` | the process lacks the capability the error names | Run with the capability the error names (the op's x-privilege; driver.doctor shows what this process has). | no |
 | `unsupported` | the op cannot run here: a requirement (x-requires) does not hold for the loaded module, the host is not Linux, or this SDK build lacks the op (nothing was sent); or the kernel answered EOPNOTSUPP (errno set: the request was sent and refused) | Do not retry unchanged. The message names what is missing; ops.list and monitor.profile show what the loaded module and this build offer. Off Linux, run on the adapter's Linux host. | no |
 | `invalid_argument` | an argument fails its schema or the op's rules (also a command-line usage error), or the kernel answered EINVAL (extack attached) | Fix the argument the message or extack names (the op's parameter schemas are in docs/API.md). Do not retry unchanged. | no |
-| `busy` | the kernel answered EBUSY, or the SDK saw beforehand that it would (a second monitor vif on one adapter) | The adapter is in a state that refuses this (a monitor vif already exists, another program holds it); change that state (iface.del for the other vif), then call again. | no |
+| `busy` | the kernel answered EBUSY, or the SDK saw beforehand that it would (one monitor vif more than the build takes per adapter: api/nl80211.json monitor_vif) | The adapter is in a state that refuses this (it has every monitor vif the build takes, or another program holds it); change that state (iface.del for a vif), then call again. | no |
 | `no_device` | the device went away (ENODEV) | The adapter or interface went away (unplugged, module reloaded). Run adapter.list again before any other call. | no |
 | `timeout` | the op did not finish within its timeout | Read the state back before retrying; writes are idempotent, so repeating the call is safe. | yes |
 | `drift` | strict mode: the module's API MAJOR differs from the SDK's, writes refused | The module was built from another API major than this SDK. Use the SDK from the module's source tree; reads still work. | no |
@@ -189,7 +189,9 @@ capture silently covers the wrong channel.
 - **The SDK owns it.** Stop the other tool's control first (Kismet: lock its source to one channel and turn
   hopping off; NetworkManager: mark the interface unmanaged), then use the write ops. Another program may still
   capture from the interface: capturing does not control the radio.
-- The driver allows one monitor vif per adapter: `iface.add_monitor` returns `busy` when one exists.
+- How many monitor vifs an adapter takes is a fact of the build (`monitor_vif` in its manifest's
+  api/nl80211.json, generated from the driver source): `iface.add_monitor` returns `busy`, nothing sent, for
+  one more.
 
 ## Idempotency and dry runs
 
