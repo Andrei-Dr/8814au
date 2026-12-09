@@ -20,7 +20,6 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, '..', '..'))
 CATALOG = os.path.join(ROOT, 'api', 'openrpc.json')
-PENDING = os.path.join(ROOT, 'api', 'pending.json')
 for p in (os.path.join(ROOT, 'python', 'src'), HERE, os.path.join(ROOT, 'tools', 'api-manifest')):
     if p not in sys.path:
         sys.path.insert(0, p)
@@ -141,14 +140,6 @@ def recipes():
     return out
 
 
-def describe(used, modeled):
-    src = ('the recordings %s (%s)' % (', '.join(used), docs.FIXTURES)) if used else 'no kernel answer'
-    text = '%s from %s' % (GENERATED, src)
-    if modeled:
-        text += '; modeled, not yet recorded: %s (python/tests/owed.json)' % ', '.join(modeled)
-    return text + ". One adapter's answer: yours reports its own."
-
-
 def examples(cat):
     """{op: [example]} for every implemented op of CAT."""
     methods = dict((m['name'], m) for m in cat['methods'])
@@ -157,7 +148,7 @@ def examples(cat):
         if op not in methods:
             raise ExampleError('recipe for %s, which the catalog does not have' % op)
         env, used, modeled = run(op, params, w, allow)
-        ex = {'name': name, 'description': describe(used, modeled),
+        ex = {'name': name, 'description': docs.source_text(used, modeled),
               'params': [{'name': k, 'value': v} for k, v in params.items()]}
         if env['ok']:
             ex['result'] = {'name': methods[op]['result']['name'], 'value': env['result']}
@@ -167,17 +158,12 @@ def examples(cat):
     return out
 
 
-def pending_ops():
-    with open(PENDING, encoding='utf-8') as f:
-        return [x['requires']['op'] for x in json.load(f)['pending'] if 'op' in x['requires']]
-
-
 def render(text):
     """TEXT (api/openrpc.json) with every method's `examples` replaced by the generated ones, one per line; the
     rest of the file is kept byte for byte."""
     cat = json.loads(text)
     gen = examples(cat)
-    pending = pending_ops()
+    pending = docs.pending_ops(ROOT)
     missing = sorted(m['name'] for m in cat['methods'] if m['name'] not in gen and m['name'] not in pending)
     if missing:
         raise ExampleError('no recipe for %s' % ', '.join(missing))

@@ -33,7 +33,7 @@ def method(name, safety='read', privilege='none', errors=(), **extra):
     return m
 
 
-GEN = docs.GENERATED + ' from no kernel answer.'
+GEN = docs.source_text([], [])
 
 CATALOG = {
     'openrpc': '1.3.2',
@@ -279,9 +279,10 @@ class AnyOf(unittest.TestCase):
 
 
 class ExampleSources(unittest.TestCase):
-    """Decision 44: every catalog example is a run over the recorded adapter (python/tests/catalog_examples.py),
-    named in its description; an op the SDK does not implement yet keeps hand-written examples until it lands."""
+    """Every catalog example is a run over the recorded adapter (python/tests/catalog_examples.py), named in its
+    description; an op the SDK does not implement yet keeps hand-written examples until it lands."""
     FX = {'get_wiphy_split.json', 'get_interface.json'}
+    OWED = {'files', 'link_state'}
 
     def problems(self, description, op='iface.set_channel', pending=()):
         c = copy.deepcopy(CATALOG)
@@ -291,11 +292,19 @@ class ExampleSources(unittest.TestCase):
                 ex.pop('description', None)
             else:
                 ex['description'] = description
-        return docs.source_problems(c, list(pending), self.FX)
+        return docs.source_problems(c, list(pending), self.FX, self.OWED)
 
     def test_generated_examples_naming_recordings_that_exist_pass(self):
-        self.assertEqual(self.problems(docs.GENERATED + ' from the recordings get_interface.json, '
-                                       'get_wiphy_split.json (python/tests/fixtures/nl80211).'), [])
+        self.assertEqual(self.problems(docs.source_text(['get_interface.json', 'get_wiphy_split.json'],
+                                                        ['files', 'link_state'])), [])
+
+    def test_the_description_is_the_generators_whole_text(self):
+        self.assertTrue(self.problems(docs.GENERATED + '. Hand typed.'))
+        self.assertTrue(self.problems(docs.source_text(['get_interface.json'], []) + ' And more.'))
+
+    def test_a_modeled_answer_that_owed_json_does_not_list_fails(self):
+        p = self.problems(docs.source_text(['get_interface.json'], ['invented']))
+        self.assertIn('invented', p[0])
 
     def test_an_example_typed_by_hand_fails(self):
         p = self.problems(None)
@@ -303,7 +312,7 @@ class ExampleSources(unittest.TestCase):
         self.assertIn('catalog_examples.py --write', p[0])
 
     def test_a_recording_that_does_not_exist_fails(self):
-        p = self.problems(docs.GENERATED + ' from the recordings get_scan.json (python/tests/fixtures/nl80211).')
+        p = self.problems(docs.source_text(['get_scan.json'], []))
         self.assertIn('get_scan.json', p[0])
 
     def test_a_pending_op_keeps_hand_written_examples(self):

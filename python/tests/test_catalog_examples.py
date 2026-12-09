@@ -2,6 +2,7 @@
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 """The catalog's examples are runs over the recorded adapter (catalog_examples.py), never typed (decision 44)."""
 import json
+import os
 
 import catalog_examples as ce
 import pytest
@@ -17,15 +18,12 @@ def test_the_catalog_holds_what_the_runs_answer_now():
     assert ce.render(have) == have, 'run python/tests/catalog_examples.py --write'
 
 
-def test_every_example_of_an_implemented_op_is_generated():
+def test_rule_c6_reads_every_description_the_runs_write():
     cat = json.loads(catalog_text())
-    pending = ce.pending_ops()
-    for m in cat['methods']:
-        for ex in m.get('examples', []):
-            if m['name'] in pending:
-                assert ex['description'].startswith(ce.WRITTEN % m['name']), (m['name'], ex['name'])
-            else:
-                assert ex['description'].startswith(ce.GENERATED), (m['name'], ex['name'])
+    with open(os.path.join(ce.ROOT, ce.docs.OWED), encoding='utf-8') as f:
+        owed = set(x['id'] for x in json.load(f)['owed'])
+    fixtures = set(os.listdir(os.path.join(ce.ROOT, ce.docs.FIXTURES)))
+    assert ce.docs.source_problems(cat, ce.docs.pending_ops(ce.ROOT), fixtures, owed) == []
 
 
 def test_the_channel_comes_from_the_adapters_bands():
