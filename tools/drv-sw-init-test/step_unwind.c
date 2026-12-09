@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * The steps of the adapter's software init that allocate more than one
- * thing, each run until one of its allocations fails: _rtw_init_cmd_priv(),
+ * The steps of the adapter's software init that allocate, each run until one
+ * of its allocations fails: _rtw_init_cmd_priv(), _rtw_init_evt_priv(),
  * _rtw_init_recv_priv() with usb_init_recv_priv(), _rtw_init_xmit_priv(),
  * _rtw_init_sta_priv(), and the buffer functions they call, cut out of the
- * driver's own source
- * files (steps_extract.h), against stand-ins for the types and an allocator
- * that counts.
+ * driver's own source files (steps_extract.h), against stand-ins for the
+ * types and an allocator that counts.
  *
+ * A step that goes on without an allocation it needs is an error: it
+ * succeeds only when the allocations that failed are optional ones.
  * Who gets _FAIL from a step frees nothing of it (rtw_init_drv_sw()), so
  * the step has to take back what it allocated itself, and only that: the
  * adapter of a virtual interface starts as a byte copy of the primary's,
@@ -44,6 +45,9 @@ typedef uintptr_t SIZE_PTR;
 #define CONFIG_RTW_MACADDR_ACL 1
 #define CONFIG_RTW_PRE_LINK_STA 0
 #define RTW_ACL_PERIOD_NUM 2
+/* and the queue of C2H events, on by default (include/rtw_cmd.h) */
+#define CONFIG_C2H_WK
+#define C2H_QUEUE_MAX_LEN 10
 
 /* small pools: every allocation is failed in turn */
 #define NR_XMITFRAME 4
@@ -185,6 +189,9 @@ static void release(int who)
 #define usb_free_urb(u) t_free((u), 0, 'u')
 #define rtw_skb_alloc(sz) ((struct sk_buff *)t_alloc(sizeof(struct sk_buff), 's'))
 #define rtw_skb_free(s) t_free((s), 0, 's')
+/* as os_dep/osdep_service.c: the ring and its slots in one block */
+#define rtw_cbuf_alloc(n) ((struct rtw_cbuf *)t_alloc(sizeof(struct rtw_cbuf) + sizeof(void *) * (n), 'm'))
+#define _init_workitem(w, fn, ctx) ((void)(w))
 
 /* the rest of the kernel and of the driver: nothing these steps are judged by */
 #define RTW_INFO(...) ((void)0)
@@ -233,6 +240,17 @@ typedef struct adapter _adapter;
 struct sk_buff {
 	void *dev;
 	unsigned char *data;
+};
+
+struct rtw_cbuf {
+	u32 write, read, size;
+};
+
+struct evt_priv {
+	int event_seq, c2h_wk;
+	u32 evt_done_cnt;
+	u8 c2h_wk_alive;
+	struct rtw_cbuf *c2h_queue;
 };
 
 struct cmd_priv {
@@ -349,6 +367,7 @@ struct macid_ctl_t {
 
 struct adapter {
 	struct cmd_priv cmdpriv;
+	struct evt_priv evtpriv;
 	struct xmit_priv xmitpriv;
 	struct recv_priv recvpriv;
 	struct sta_priv stapriv;
@@ -370,6 +389,7 @@ int rtw_os_recvbuf_resource_alloc(_adapter *padapter, struct recv_buf *precvbuf)
 int rtw_os_recvbuf_resource_free(_adapter *padapter, struct recv_buf *precvbuf);
 int usb_init_recv_priv(_adapter *padapter, u16 ini_in_buf_sz);
 sint _rtw_init_cmd_priv(struct cmd_priv *pcmdpriv);
+sint _rtw_init_evt_priv(struct evt_priv *pevtpriv);
 sint _rtw_init_recv_priv(struct recv_priv *precvpriv, _adapter *padapter);
 s32 _rtw_init_xmit_priv(struct xmit_priv *pxmitpriv, _adapter *padapter);
 u32 _rtw_init_sta_priv(struct sta_priv *pstapriv);
@@ -401,6 +421,11 @@ static int step_cmd(_adapter *a)
 	return _rtw_init_cmd_priv(&a->cmdpriv);
 }
 
+static int step_evt(_adapter *a)
+{
+	return _rtw_init_evt_priv(&a->evtpriv);
+}
+
 static int step_recv(_adapter *a)
 {
 	return _rtw_init_recv_priv(&a->recvpriv, a);
@@ -426,6 +451,11 @@ static int empty(const _queue *q)
 static int clean_cmd(const _adapter *a)
 {
 	return !a->cmdpriv.cmd_allocated_buf && !a->cmdpriv.cmd_buf && !a->cmdpriv.rsp_allocated_buf;
+}
+
+static int clean_evt(const _adapter *a)
+{
+	return !a->evtpriv.c2h_queue;
 }
 
 static int clean_recv(const _adapter *a)
@@ -484,7 +514,7 @@ static void test_step(const char *name, int (*step)(_adapter *), int (*clean)(co
 	res = step(&prim);
 	total = alloc_no;
 	whole = live(PRIMARY);
-	CHECK(res == _SUCCESS && total > 1 && whole == total, "%s: the whole init: result %d, %lu allocations, %lu kept",
+	CHECK(res == _SUCCESS && total >= 1 && whole == total, "%s: the whole init: result %d, %lu allocations, %lu kept",
 	      name, res, total, whole);
 
 	for (copy = 0; copy <= 1; copy++) {
@@ -534,6 +564,7 @@ static void test_step(const char *name, int (*step)(_adapter *), int (*clean)(co
 int main(void)
 {
 	test_step("_rtw_init_cmd_priv", step_cmd, clean_cmd, NULL, 0);
+	test_step("_rtw_init_evt_priv", step_evt, clean_evt, clean_evt, 0);
 	test_step("_rtw_init_recv_priv", step_recv, clean_recv, NULL, NR_PREALLOC_RECV_SKB);
 	test_step("_rtw_init_xmit_priv", step_xmit, clean_xmit, NULL, 0);
 	test_step("_rtw_init_sta_priv", step_sta, clean_sta, no_sta_blocks, 0);

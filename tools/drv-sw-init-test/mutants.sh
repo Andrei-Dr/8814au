@@ -74,6 +74,9 @@ mutant "cmd: the command buffer kept when the response buffer cannot be had" rtw
 	's/\t\trtw_mfree\(pcmdpriv->cmd_allocated_buf, MAX_CMDSZ \+ CMDBUFF_ALIGN_SZ\);\n(\t\tpcmdpriv->cmd_allocated_buf = NULL;\n)/$1/'
 mutant "cmd: the pointer left on the command buffer that went back" rtw_cmd.c \
 	's/\t\tpcmdpriv->cmd_allocated_buf = NULL;\n//'
+mutant "evt: the step goes on without the queue of C2H events" rtw_cmd.c \
+	's/\tif \(!pevtpriv->c2h_queue\)\n\t\tres = _FAIL;\n//'
+
 mutant "recv: the frame block kept when the bus side fails" rtw_recv.c \
 	's/\t\trtw_vmfree\(precvpriv->pallocated_frame_buf, NR_RECVFRAME \* sizeof\(union recv_frame\) \+ RXFRAME_ALIGN_SZ\);\n//'
 mutant "recv: the free queue left on the frames that went back" rtw_recv.c \

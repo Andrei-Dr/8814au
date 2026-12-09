@@ -15,8 +15,8 @@
 #                       freed adapter; and in the source, the signal timer is
 #                       armed by _rtw_init_recv_priv() only when it succeeds,
 #                       which is what the stand-in does; and the steps
-#                       that allocate more than one thing
-#                       (_rtw_init_cmd_priv(), _rtw_init_recv_priv() with
+#                       that allocate
+#                       (_rtw_init_cmd_priv(), _rtw_init_evt_priv(), _rtw_init_recv_priv() with
 #                       usb_init_recv_priv(), _rtw_init_xmit_priv(),
 #                       _rtw_init_sta_priv(), cut
 #                       out with the buffer functions they call) run with
@@ -54,12 +54,12 @@ $(STEPS): step_unwind.c steps_extract.h
 steps_extract.h: $(OSDEP)/xmit_linux.c $(OSDEP)/recv_linux.c $(HAL)/hal_hci/hal_usb.c $(CORE)/rtw_cmd.c $(CORE)/rtw_recv.c $(CORE)/rtw_xmit.c $(CORE)/rtw_sta_mgt.c
 	awk '/^int rtw_os_xmit_resource_alloc\(/ || /^void rtw_os_xmit_resource_free\(/ || \
 	     /^int rtw_os_recvbuf_resource_alloc\(/ || /^int rtw_os_recvbuf_resource_free\(/ || \
-	     /^int\tusb_init_recv_priv\(/ || /^sint\t_rtw_init_cmd_priv\(/ || \
+	     /^int\tusb_init_recv_priv\(/ || /^sint\t_rtw_init_cmd_priv\(/ || /^sint _rtw_init_evt_priv\(/ || \
 	     /^sint _rtw_init_recv_priv\(/ || /^s32\t_rtw_init_xmit_priv\(/ || \
 	     /^u32\t_rtw_init_sta_priv\(/ { p = 1 } \
 	     p { print } p && /^}/ { p = 0; print "" }' $^ > $@
-	@[ "$$(grep -c '^}' $@)" = 9 ] || \
-		{ echo "steps_extract.h: not all nine functions found in the sources"; rm -f $@; exit 1; }
+	@[ "$$(grep -c '^}' $@)" = 10 ] || \
+		{ echo "steps_extract.h: not all ten functions found in the sources"; rm -f $@; exit 1; }
 
 mutants:
 	sh ./mutants.sh
