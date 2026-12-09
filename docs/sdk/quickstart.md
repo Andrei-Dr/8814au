@@ -41,7 +41,20 @@ python -m rtl8814au iface.list            # this driver's interfaces
 python -m rtl8814au monitor.profile --args '{"ifname": "wlan1"}'
 ```
 
-The same from Python:
+The same from Python, with objects. Each method returns the op's result, and a refusal raises the error class
+of its code; "Python: the object API" in AGENTS.md gives the rule that names the methods.
+
+```python
+import rtl8814au
+
+print(rtl8814au.client().driver.identity())
+print(rtl8814au.client().ops.list(available_only=True))
+for iface in rtl8814au.interfaces():
+    print(iface.info())
+    print(iface.monitor.profile())
+```
+
+Or with envelopes, which never raise:
 
 ```python
 import rtl8814au
@@ -97,6 +110,24 @@ Every write returns `changed` and `previous`; running the same line twice return
 time. The `--dry-run` line shows the request and the capability verdict and sends nothing. Taking a link down
 and changing an interface's type are `disruptive`: they run only with `--allow disruptive` (Python:
 `allow=["disruptive"]`); without it the SDK returns `invalid_argument` and sends nothing.
+
+The same writes in Python, with `freq` taken from `adapter.capabilities` as above:
+
+```python
+import rtl8814au
+
+wlan1 = rtl8814au.Interface("wlan1")
+wlan1.link.set_state(False, allow="disruptive")
+wlan1.set_type("monitor", allow="disruptive")
+wlan1.link.set_state(True, allow="disruptive")
+print(wlan1.set_channel(freq, dry_run=True).would_send)
+r = wlan1.set_channel(freq)
+print(r.changed, r.previous)
+try:
+    wlan1.set_monitor_flags(["fcsfail"])
+except rtl8814au.Unsupported as e:  # a module that does not read fcsfail refuses it; nothing is sent
+    print(e.message)
+```
 
 To undo: set the type back to `station` the same way, or keep `previous` from each write and set it back.
 

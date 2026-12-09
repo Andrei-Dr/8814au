@@ -910,6 +910,79 @@ Output is always JSON on stdout with sorted keys, with no prompts and no color. 
 `--no-strict` lets writes run against a module of another API major (strict mode is on by default). The Python
 form of an op is `rtl8814au.call(op, args=None, *, dry_run=False, strict=True, timeout_ms=5000, allow=())`.
 
+## Python: the object API
+
+A Python program can work with objects instead of envelopes. The package carries one typed method per op this
+build implements, generated from the catalog by `tools/api-manifest/objgen.py` (rule C11 of `make check` keeps
+the two equal). Every method runs `rtl8814au.call`, so its checks, refusals and dry runs are exactly the
+command line's.
+
+```python
+import rtl8814au
+
+for iface in rtl8814au.interfaces():           # iface.list, as Interface objects
+    print(iface, iface.info()["iftype"])
+
+wlan1 = rtl8814au.Interface("wlan1")
+wlan1.link.set_state(False, allow="disruptive")  # a disruptive op runs only with allow
+wlan1.set_type("monitor", allow="disruptive")
+wlan1.link.set_state(True, allow="disruptive")
+caps = rtl8814au.Adapter("phy0").capabilities()  # what this adapter offers now
+free = [f for b in caps["bands"].values() for f in b["freqs"]
+        if f not in b["disabled"] and str(f) not in b["flags"]]
+freq = free[0]                                   # a frequency taken from the answer (20 MHz by default)
+r = wlan1.set_channel(freq, dry_run=True)
+print(r.would_send)                              # the request it would send; nothing was sent
+r = wlan1.set_channel(freq)
+print(r["freq"], r.changed, r.previous)
+print(wlan1.counters.read()["counters"])
+print(caps["iftypes"])
+```
+
+Which method runs which op follows one rule, with no exceptions:
+
+- An op that takes `ifname` is a method of `Interface(ifname)`. A `monitor.*` op that takes `ifname` is a
+  method of `Monitor(ifname)`, also reached as `Interface(ifname).monitor`. An op that takes `adapter` is a
+  method of `Adapter(ref)`, where `ref` is a phy name or the name of one of the adapter's interfaces.
+- An op of the object's own group is a method named by its verb (`iface.set_channel` is
+  `Interface.set_channel`). An op of another group sits under its group's name (`counters.read` is
+  `Interface.counters.read`, `link.set_state` is `Interface.link.set_state`, `iface.add_monitor` is
+  `Adapter.iface.add_monitor`). A verb that is a Python keyword gets a trailing underscore (`iface.del` is
+  `Interface.del_`).
+- Every op is also on the client, under its group, with every parameter explicit:
+  `rtl8814au.client().iface.set_channel("wlan1", freq)`. The ops that take no interface or adapter
+  (`driver.identity`, `ops.list`, `params.read`, ...) are only there: `rtl8814au.client().driver.identity()`.
+- The Python column of the op table above, and docs/API.md, name the method of every op. An op the table marks
+  `pending` has no method yet (nor a tool): the catalog lists it ahead of this build's code.
+
+Arguments: required parameters are positional, in catalog order; optional ones are keyword-only. An optional
+parameter with a catalog default takes that default; one without a default that you leave out (or pass as
+`None`) is left out of the request. Every method also takes `timeout_ms`, the deadline of that one call (the
+client's when omitted: 5000 ms by default); a long op needs a longer one. A write op takes `dry_run=True`. A
+`disruptive`, `transmit` or `persistent` op runs only with `allow` set to its class, for example
+`allow="disruptive"` (a list of classes works too); a dry run needs none.
+
+Results: a method returns a `Reply`, which is the envelope's `result` as a dict, with the rest of the envelope
+as attributes: `changed`, `previous`, `warnings`, `api`, `dry_run`, `would_send`, and `envelope` itself.
+
+Errors: an error envelope raises an exception. Each code of the error table has its own class, named by the code
+in CamelCase (`wrong_state` raises `rtl8814au.WrongState`, `not_found` raises `rtl8814au.NotFound`), and every
+class is a subclass of `rtl8814au.Rtl8814auError`. The exception carries the error's fields (`code`, `message`,
+`errno`, `extack`, `hint`, `retryable`, `transport`) and the whole `envelope`. Branch on the class or on `code`,
+as rule 2 says.
+
+```python
+try:
+    rtl8814au.Interface("wlan1").set_channel(freq)
+except rtl8814au.WrongState as e:  # wlan1 is not a monitor interface; nothing was sent
+    print(e.hint)                  # names iface.set_type
+```
+
+A `rtl8814au.Client` sets the timeout (`timeout_ms`) and strict mode (`strict`) of every op it runs; objects
+take it as `client=`, and its `call(op, args)` returns the envelope. Each method's docstring
+(`help(rtl8814au.Interface.set_channel)`) holds the op's summary, parameters, safety class, preconditions, the
+errors it can raise and the catalog's examples.
+
 ## Using it from an LLM harness
 
 The catalog exports as tool definitions, one per op, named `rtl8814au_<op with dots as underscores>`:
@@ -929,6 +1002,11 @@ The harness loop: export the tools, hand them to the model, and run each tool ca
 `rtl8814au.export.dispatch(tool_name, tool_input, rtl8814au.default_caller())`. It looks the tool up in the catalog, takes the call
 options out of the input, and returns the envelope above as the tool result. Give an agent the read-only set
 first; add write tools only for an adapter the agent owns (see "Who owns the radio").
+
+The package's tests run an agent that knows only this file and these tools, in all three formats, against
+recorded kernel answers: it discovers, dry runs each write first, recovers from `wrong_state` with the op the
+hint names, passes `allow` after the refusal that asks for it, and stops at `unsupported`
+(python/tests/test_llm_smoke.py).
 
 ## What the SDK does not do (v1)
 
