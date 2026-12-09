@@ -56,7 +56,8 @@ class FakeKernel(object):
 
     page_size = 4096
 
-    def __init__(self, tp_mac=96, linktype=803, mem=1 << 30):
+    def __init__(self, tp_mac=96, linktype=803, mem=1 << 30, ifname='wlan0'):
+        self.ifname = ifname
         self.tp_mac = tp_mac
         self.linktype = self.expected = self.type = linktype    # what the capture wants; the interface's now
         self.program = None
@@ -72,6 +73,8 @@ class FakeKernel(object):
         self.socket_closed = False
         self.netdev_rx_dropped = 0
         self.delivered = collections.Counter()
+        self.patience = 20000           # waits with nothing left to happen before the fake gives up (5,000 s)
+        self._quiet = 0
         self._packets = self._drops = self._freezes = 0
 
     # ---- backend half -----------------------------------------------------------------------------------
@@ -121,7 +124,13 @@ class FakeKernel(object):
             # packet_poll: readable while the block before the kernel's current one is not the kernel's
             if self._status((self._kactive - 1) % self.blocks) & USER:
                 return 1
-            if not self.script or self.script.popleft()() == 'idle':
+            if not self.script:
+                # nothing more will ever happen in this test: an engine that goes on waiting must not hang it
+                self._quiet += 1
+                assert self._quiet < self.patience, 'the engine waits for traffic that will never come'
+                self.now_ns += timeout_ms * 1000000
+                return 0
+            if self.script.popleft()() == 'idle':
                 self.now_ns += timeout_ms * 1000000
                 return 0
 
