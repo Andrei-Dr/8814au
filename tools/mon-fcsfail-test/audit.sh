@@ -533,7 +533,7 @@ selftest() {
 	neg "ethtool -S does not report the vif's flag" $S 's/RTW_STAT\(mon_fcsfail_vif,[^\n]*\n//'
 	neg "ethtool -S does not report the interface's flag" $S 's/RTW_STAT\(mon_fcsfail_if,[^\n]*\n//'
 	neg "a third row reads the flags" $S 's/(RTW_STAT\(mon_fcsfail_vif,[^\n]*\n)/$1RTW_STAT(mon_fcsfail, gauge, interface, state, policy, READ_ONCE(rx->mon_fcsfail))\t\/* both *\/\n/'
-	neg "the flags are written elsewhere, by a statement that starts with a dereference" core/rtw_recv.c 's/\z/\nstatic void elsewhere(struct recv_priv *precvpriv)\n{\n\t*&precvpriv->mon_fcsfail = 0;\n}\n/'
+	neg "the flags are written elsewhere, by a statement that starts with a dereference" os_dep/linux/os_intfs.c 's/\z/\nstatic void elsewhere(struct recv_priv *precvpriv)\n{\n\t*&precvpriv->mon_fcsfail = 0;\n}\n/'
 	echo "mon-fcsfail-test: $((total - fail)) of $total negative tests fail the audit"
 	if [ -n "${SELFTEST_WRITE:-}" ]; then
 		mv "$here/selftest.expected.new" "$here/selftest.expected"
