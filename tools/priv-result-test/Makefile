@@ -27,7 +27,7 @@ WARN := -Wall -Wextra -Werror -Wshadow -Wno-unused-parameter -Wno-unused-variabl
 CFLAGS := -std=gnu11 -O1 -g -fno-omit-frame-pointer $(WARN) $(SAN) -iquote $(GEN)
 OUT := priv_result_test
 OUT_MP := priv_result_test_mp
-HANDLERS := rtw_wx_read32|rtw_wps_start|rtw_p2p_setDN|rtw_p2p_set|rtw_priv_set|rtw_priv_get|rtw_test|rtw_priv_set_str
+HANDLERS := rtw_wx_read32|rtw_wps_start|rtw_p2p_set_intent|rtw_p2p_set_listen_ch|rtw_p2p_set_op_ch|rtw_p2p_profilefound|rtw_p2p_setDN|rtw_p2p_set|rtw_priv_set|rtw_priv_get|rtw_test|rtw_priv_set_str
 
 .PHONY: check mutants clean
 
@@ -38,8 +38,8 @@ check: $(OUT) $(OUT_MP)
 $(GEN)/priv_extract.h: $(OSDEP)/ioctl_linux.c
 	@mkdir -p $(GEN)
 	@awk '/^#define RTW_P2P_SET_SIZE\t/ { print } /^static int ($(HANDLERS))\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $< > $@
-	@[ "$$(grep -cE '^static int ($(HANDLERS))\(' $@)" = 8 ] && [ "$$(grep -c '^#define RTW_P2P_SET_SIZE' $@)" = 1 ] || \
-		{ echo "priv_extract.h: the eight handlers and RTW_P2P_SET_SIZE are not each defined once in $<"; rm -f $@; exit 1; }
+	@[ "$$(grep -cE '^static int ($(HANDLERS))\(' $@)" = 12 ] && [ "$$(grep -c '^#define RTW_P2P_SET_SIZE' $@)" = 1 ] || \
+		{ echo "priv_extract.h: the twelve handlers and RTW_P2P_SET_SIZE are not each defined once in $<"; rm -f $@; exit 1; }
 
 $(OUT): main.c $(GEN)/priv_extract.h
 	$(CC) $(CFLAGS) -o $@ main.c

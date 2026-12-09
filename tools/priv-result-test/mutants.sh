@@ -64,6 +64,44 @@ mutant "test: the h2c parameter error frees the block one byte short" \
 	's/(\t\t\trtw_mfree\(pbuf, len) \+ 1\);(\n\t\t\tRTW_INFO\("%s: parameter error\(level 2\)!\\n", __func__\);\n\t\t\treturn -EFAULT;\n\t\t\}\n\n\t\tret = rtw_test_h2c_cmd)/$1);$2/'
 mutant "test: the end frees the block one byte short" \
 	's/free_buf:\n\trtw_mfree\(pbuf, len \+ 1\);/free_buf:\n\trtw_mfree(pbuf, len);/'
+mutant "p2p_set: enable's answer dropped" \
+	's/\t\tret = rtw_wext_p2p_enable\(/\t\trtw_wext_p2p_enable(/'
+mutant "p2p_set: profilefound's answer dropped" \
+	's/\t\tret = rtw_p2p_profilefound\(/\t\trtw_p2p_profilefound(/'
+mutant "p2p_set: prov_disc's answer dropped" \
+	's/\t\tret = rtw_p2p_prov_disc\(/\t\trtw_p2p_prov_disc(/'
+mutant "p2p_set: nego's answer dropped" \
+	's/\t\tret = rtw_p2p_connect\(/\t\trtw_p2p_connect(/'
+mutant "p2p_set: intent's answer dropped" \
+	's/\t\tret = rtw_p2p_set_intent\(/\t\trtw_p2p_set_intent(/'
+mutant "p2p_set: got_wpsinfo's answer dropped" \
+	's/\t\tret = rtw_p2p_got_wpsinfo\(/\t\trtw_p2p_got_wpsinfo(/'
+mutant "p2p_set: listen_ch's answer dropped" \
+	's/\t\tret = rtw_p2p_set_listen_ch\(/\t\trtw_p2p_set_listen_ch(/'
+mutant "p2p_set: op_ch's answer dropped" \
+	's/\t\tret = rtw_p2p_set_op_ch\(/\t\trtw_p2p_set_op_ch(/'
+mutant "p2p_set: persistent's answer dropped" \
+	's/\t\tret = rtw_p2p_set_persistent\(/\t\trtw_p2p_set_persistent(/'
+mutant "p2p_set: sa's answer dropped" \
+	's/\t\t\tret = rtw_p2p_set_sa\(/\t\t\trtw_p2p_set_sa(/'
+mutant "p2p_set: pc's answer dropped" \
+	's/\t\t\tret = rtw_p2p_set_pc\(/\t\t\trtw_p2p_set_pc(/'
+mutant "p2p_set: wfd_type's answer dropped" \
+	's/\t\t\tret = rtw_p2p_set_wfd_device_type\(/\t\t\trtw_p2p_set_wfd_device_type(/'
+mutant "p2p_set: wfd_enable's answer dropped" \
+	's/\t\t\tret = rtw_p2p_set_wfd_enable\(/\t\t\trtw_p2p_set_wfd_enable(/'
+mutant "p2p_set: driver_iface's answer dropped" \
+	's/\t\t\tret = rtw_p2p_set_driver_iface\(/\t\t\trtw_p2p_set_driver_iface(/'
+mutant "intent: a value over 15 taken as success" \
+	's/(rtw_p2p_set_intent\([\s\S]*?\t\tret = )-EINVAL;/${1}0;/'
+mutant "listen_ch: a channel other than 1, 6, 11 taken as success" \
+	's/(rtw_p2p_set_listen_ch\([\s\S]*?\t\tret = )-EINVAL;/${1}0;/'
+mutant "op_ch: channel 0 taken as success" \
+	's/(rtw_p2p_set_op_ch\([\s\S]*?\t\tret = )-EINVAL;/${1}0;/'
+mutant "profilefound: a full table taken as success" \
+	's/\t\t\t\tret = -ENOSPC;/\t\t\t\tret = 0;/'
+mutant "profilefound: P2P off taken as success" \
+	's/\t\} else \{\n\t\tret = -ENETDOWN;\n\t\}\n/\t}\n/'
 mutant "priv_set: the MP handler's answer dropped" \
 	's/\t\treturn rtw_priv_mp_set\(dev, info, wdata, extra\);/\t\trtw_priv_mp_set(dev, info, wdata, extra);\n\t\treturn 0;/'
 mutant "priv_set: an MP command in a build without MP done as nothing" \

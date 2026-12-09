@@ -4209,7 +4209,7 @@ static int rtw_p2p_set_intent(struct net_device *dev,
 	if (intent <= 15)
 		pwdinfo->intent = intent;
 	else
-		ret = -1;
+		ret = -EINVAL;
 
 	RTW_INFO("[%s] intent = %d\n", __FUNCTION__, intent);
 
@@ -4234,7 +4234,7 @@ static int rtw_p2p_set_listen_ch(struct net_device *dev,
 		pwdinfo->listen_channel = listen_ch;
 		set_channel_bwmode(padapter, pwdinfo->listen_channel, HAL_PRIME_CHNL_OFFSET_DONT_CARE, CHANNEL_WIDTH_20);
 	} else
-		ret = -1;
+		ret = -EINVAL;
 
 	RTW_INFO("[%s] listen_ch = %d\n", __FUNCTION__, pwdinfo->listen_channel);
 
@@ -4260,7 +4260,7 @@ static int rtw_p2p_set_op_ch(struct net_device *dev,
 	if (op_ch > 0)
 		pwdinfo->operating_channel = op_ch;
 	else
-		ret = -1;
+		ret = -EINVAL;
 
 	RTW_INFO("[%s] op_ch = %d\n", __FUNCTION__, pwdinfo->operating_channel);
 
@@ -4299,7 +4299,7 @@ static int rtw_p2p_profilefound(struct net_device *dev,
 			pwdinfo->profileindex = 0;
 		} else {
 			if (pwdinfo->profileindex >= P2P_MAX_PERSISTENT_GROUP_NUM)
-				ret = -1;
+				ret = -ENOSPC;
 			else {
 				int jj, kk;
 
@@ -4313,6 +4313,8 @@ static int rtw_p2p_profilefound(struct net_device *dev,
 				pwdinfo->profileindex++;
 			}
 		}
+	} else {
+		ret = -ENETDOWN;
 	}
 
 	return ret;
@@ -4990,11 +4992,11 @@ static int rtw_p2p_connect(struct net_device *dev,
 
 	if (pwdinfo->p2p_state == P2P_STATE_NONE) {
 		RTW_INFO("[%s] WiFi Direct is disable!\n", __FUNCTION__);
-		return ret;
+		return -ENETDOWN;
 	}
 
 	if (pwdinfo->ui_got_wps_info == P2P_NO_WPSINFO)
-		return -1;
+		return -EINVAL;
 
 	for (jj = 0, kk = 0; jj < ETH_ALEN; jj++, kk += 3)
 		peerMAC[jj] = key_2char2num(extra[kk], extra[kk + 1]);
@@ -5074,7 +5076,7 @@ static int rtw_p2p_connect(struct net_device *dev,
 
 	} else {
 		RTW_INFO("[%s] Not Found in Scanning Queue~\n", __FUNCTION__);
-		ret = -1;
+		ret = -ENOENT;
 	}
 
 	return ret;
@@ -5117,7 +5119,7 @@ static int rtw_p2p_invite_req(struct net_device *dev,
 
 	if (rtw_p2p_chk_state(pwdinfo, P2P_STATE_NONE)) {
 		RTW_INFO("[%s] WiFi Direct is disable!\n", __FUNCTION__);
-		return ret;
+		return -ENETDOWN;
 	} else {
 		/*	Reset the content of struct tx_invite_req_info */
 		pinvite_req_info->benable = _FALSE;
@@ -5280,7 +5282,7 @@ static int rtw_p2p_set_persistent(struct net_device *dev,
 
 	if (rtw_p2p_chk_state(pwdinfo, P2P_STATE_NONE)) {
 		RTW_INFO("[%s] WiFi Direct is disable!\n", __FUNCTION__);
-		return ret;
+		return -ENETDOWN;
 	} else {
 		if (extra[0] == '0')	/*	Disable the persistent group function. */
 			pwdinfo->persistent_supported = _FALSE;
@@ -5381,7 +5383,7 @@ static int rtw_p2p_set_pc(struct net_device *dev,
 
 	if (rtw_p2p_chk_state(pwdinfo, P2P_STATE_NONE)) {
 		RTW_INFO("[%s] WiFi Direct is disable!\n", __FUNCTION__);
-		return ret;
+		return -ENETDOWN;
 	}
 
 	for (jj = 0, kk = 0; jj < ETH_ALEN; jj++, kk += 3)
@@ -5595,7 +5597,7 @@ static int rtw_p2p_prov_disc(struct net_device *dev,
 
 	if (pwdinfo->p2p_state == P2P_STATE_NONE) {
 		RTW_INFO("[%s] WiFi Direct is disable!\n", __FUNCTION__);
-		return ret;
+		return -ENETDOWN;
 	} else {
 		/*	Reset the content of struct tx_provdisc_req_info excluded the wps_config_method_request. */
 		_rtw_memset(pwdinfo->tx_prov_disc_info.peerDevAddr, 0x00, ETH_ALEN);
@@ -5814,49 +5816,49 @@ static int rtw_p2p_set(struct net_device *dev,
 	RTW_INFO("[%s] extra = %s\n", __FUNCTION__, extra);
 
 	if (_rtw_memcmp(extra, "enable=", 7))
-		rtw_wext_p2p_enable(dev, info, wrqu, &extra[7]);
+		ret = rtw_wext_p2p_enable(dev, info, wrqu, &extra[7]);
 	else if (_rtw_memcmp(extra, "setDN=", 6)) {
 		wrqu->data.length -= 6;
 		ret = rtw_p2p_setDN(dev, info, wrqu, &extra[6]);
 	} else if (_rtw_memcmp(extra, "profilefound=", 13)) {
 		wrqu->data.length -= 13;
-		rtw_p2p_profilefound(dev, info, wrqu, &extra[13]);
+		ret = rtw_p2p_profilefound(dev, info, wrqu, &extra[13]);
 	} else if (_rtw_memcmp(extra, "prov_disc=", 10)) {
 		wrqu->data.length -= 10;
-		rtw_p2p_prov_disc(dev, info, wrqu, &extra[10]);
+		ret = rtw_p2p_prov_disc(dev, info, wrqu, &extra[10]);
 	} else if (_rtw_memcmp(extra, "nego=", 5)) {
 		wrqu->data.length -= 5;
-		rtw_p2p_connect(dev, info, wrqu, &extra[5]);
+		ret = rtw_p2p_connect(dev, info, wrqu, &extra[5]);
 	} else if (_rtw_memcmp(extra, "intent=", 7)) {
 		/*	Commented by Albert 2011/03/23 */
 		/*	The wrqu->data.length will include the null character */
 		/*	So, we will decrease 7 + 1 */
 		wrqu->data.length -= 8;
-		rtw_p2p_set_intent(dev, info, wrqu, &extra[7]);
+		ret = rtw_p2p_set_intent(dev, info, wrqu, &extra[7]);
 	} else if (_rtw_memcmp(extra, "ssid=", 5)) {
 		wrqu->data.length -= 5;
 		ret = rtw_p2p_set_go_nego_ssid(dev, info, wrqu, &extra[5]);
 	} else if (_rtw_memcmp(extra, "got_wpsinfo=", 12)) {
 		wrqu->data.length -= 12;
-		rtw_p2p_got_wpsinfo(dev, info, wrqu, &extra[12]);
+		ret = rtw_p2p_got_wpsinfo(dev, info, wrqu, &extra[12]);
 	} else if (_rtw_memcmp(extra, "listen_ch=", 10)) {
 		/*	Commented by Albert 2011/05/24 */
 		/*	The wrqu->data.length will include the null character */
 		/*	So, we will decrease (10 + 1)	 */
 		wrqu->data.length -= 11;
-		rtw_p2p_set_listen_ch(dev, info, wrqu, &extra[10]);
+		ret = rtw_p2p_set_listen_ch(dev, info, wrqu, &extra[10]);
 	} else if (_rtw_memcmp(extra, "op_ch=", 6)) {
 		/*	Commented by Albert 2011/05/24 */
 		/*	The wrqu->data.length will include the null character */
 		/*	So, we will decrease (6 + 1)	 */
 		wrqu->data.length -= 7;
-		rtw_p2p_set_op_ch(dev, info, wrqu, &extra[6]);
+		ret = rtw_p2p_set_op_ch(dev, info, wrqu, &extra[6]);
 	} else if (_rtw_memcmp(extra, "invite=", 7)) {
 		wrqu->data.length -= 8;
 		ret = rtw_p2p_invite_req(dev, info, wrqu, &extra[7]);
 	} else if (_rtw_memcmp(extra, "persistent=", 11)) {
 		wrqu->data.length -= 11;
-		rtw_p2p_set_persistent(dev, info, wrqu, &extra[11]);
+		ret = rtw_p2p_set_persistent(dev, info, wrqu, &extra[11]);
 	} else if (_rtw_memcmp(extra, "uuid=", 5)) {
 		wrqu->data.length -= 5;
 		ret = rtw_p2p_set_wps_uuid(dev, info, wrqu, &extra[5]);
@@ -5867,20 +5869,20 @@ static int rtw_p2p_set(struct net_device *dev,
 		if (_rtw_memcmp(extra, "sa=", 3)) {
 			/* sa: WFD Session Available information */
 			wrqu->data.length -= 3;
-			rtw_p2p_set_sa(dev, info, wrqu, &extra[3]);
+			ret = rtw_p2p_set_sa(dev, info, wrqu, &extra[3]);
 		} else if (_rtw_memcmp(extra, "pc=", 3)) {
 			/* pc: WFD Preferred Connection */
 			wrqu->data.length -= 3;
-			rtw_p2p_set_pc(dev, info, wrqu, &extra[3]);
+			ret = rtw_p2p_set_pc(dev, info, wrqu, &extra[3]);
 		} else if (_rtw_memcmp(extra, "wfd_type=", 9)) {
 			wrqu->data.length -= 9;
-			rtw_p2p_set_wfd_device_type(dev, info, wrqu, &extra[9]);
+			ret = rtw_p2p_set_wfd_device_type(dev, info, wrqu, &extra[9]);
 		} else if (_rtw_memcmp(extra, "wfd_enable=", 11)) {
 			wrqu->data.length -= 11;
-			rtw_p2p_set_wfd_enable(dev, info, wrqu, &extra[11]);
+			ret = rtw_p2p_set_wfd_enable(dev, info, wrqu, &extra[11]);
 		} else if (_rtw_memcmp(extra, "driver_iface=", 13)) {
 			wrqu->data.length -= 13;
-			rtw_p2p_set_driver_iface(dev, info, wrqu, &extra[13]);
+			ret = rtw_p2p_set_driver_iface(dev, info, wrqu, &extra[13]);
 		}
 	}
 #endif /* CONFIG_WFD */

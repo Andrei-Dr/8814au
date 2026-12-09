@@ -23,11 +23,20 @@ typedef int32_t s32;
 #define _TRUE			1
 #define _FALSE			0
 #define _FAIL			0
+/* as include/autoconf.h has them */
 #define CONFIG_P2P
+#define CONFIG_WFD
 #define WPS_MAX_DEVICE_NAME_LEN	32
 #define MP_NULL			100
+#define ETH_ALEN		6
+#define WLAN_SSID_MAXLEN	32
+#define P2P_MAX_PERSISTENT_GROUP_NUM	10
+#define WL_FUNC_MIRACAST	0x2
+#define HAL_PRIME_CHNL_OFFSET_DONT_CARE	0
+#define CHANNEL_WIDTH_20	0
 
 enum { LED_CTL_NONE, LED_CTL_START_WPS = 13, LED_CTL_STOP_WPS, LED_CTL_STOP_WPS_FAIL = 16 };
+enum { P2P_STATE_NONE = 0, P2P_STATE_IDLE = 1 };
 
 struct iw_request_info {
 	u16 cmd;
@@ -45,9 +54,21 @@ union iwreq_data {
 	struct iw_point data;
 };
 
+struct profile_info {
+	u8 ssidlen;
+	u8 ssid[WLAN_SSID_MAXLEN];
+	u8 peermac[ETH_ALEN];
+};
+
 struct wifidirect_info {
+	int p2p_state;
 	u8 device_name[WPS_MAX_DEVICE_NAME_LEN];
 	u16 device_name_len;
+	u8 intent;
+	u8 listen_channel;
+	u8 operating_channel;
+	struct profile_info profileinfo[P2P_MAX_PERSISTENT_GROUP_NUM];
+	u8 profileindex;
 };
 
 typedef struct {
@@ -62,6 +83,7 @@ struct net_device {
 
 #define rtw_netdev_priv(dev)		(&(dev)->priv)
 #define RTW_CANNOT_RUN(adapter)		((adapter)->cannot_run)
+#define rtw_p2p_chk_state(wdinfo, state)	((wdinfo)->p2p_state == (state))
 
 static unsigned long t_checks, t_failures;
 
@@ -196,17 +218,24 @@ static unsigned int t_sub_calls;
 		return t_sub_ret; \
 	}
 P2P_STUB(rtw_wext_p2p_enable)
-P2P_STUB(rtw_p2p_profilefound)
 P2P_STUB(rtw_p2p_prov_disc)
 P2P_STUB(rtw_p2p_connect)
-P2P_STUB(rtw_p2p_set_intent)
 P2P_STUB(rtw_p2p_set_go_nego_ssid)
 P2P_STUB(rtw_p2p_got_wpsinfo)
-P2P_STUB(rtw_p2p_set_listen_ch)
-P2P_STUB(rtw_p2p_set_op_ch)
 P2P_STUB(rtw_p2p_invite_req)
 P2P_STUB(rtw_p2p_set_persistent)
 P2P_STUB(rtw_p2p_set_wps_uuid)
+P2P_STUB(rtw_p2p_set_sa)
+P2P_STUB(rtw_p2p_set_pc)
+P2P_STUB(rtw_p2p_set_wfd_device_type)
+P2P_STUB(rtw_p2p_set_wfd_enable)
+P2P_STUB(rtw_p2p_set_driver_iface)
+
+/* what the handlers cut out with rtw_p2p_set() call */
+static int hal_chk_wl_func(_adapter *a, u8 func) { (void)a; return func == WL_FUNC_MIRACAST; }
+static int rtw_atoi(u8 *s) { return atoi((const char *)s); }
+static u8 key_2char2num(u8 hch, u8 lch) { return (u8)(hch ^ lch); }
+static void set_channel_bwmode(_adapter *a, u8 ch, u8 offset, u8 bw) { (void)a; (void)ch; (void)offset; (void)bw; }
 
 #ifdef CONFIG_MP_INCLUDED
 static int t_mp_ret;
@@ -356,6 +385,55 @@ static void test_p2p_set(void)
 	CHECK(t_sub_calls == 1);
 }
 
+/* every command the stubs stand for: the answer of what it was handed on to */
+static void test_p2p_set_answers(void)
+{
+	static const char *const cmds[] = {
+		"enable=1", "prov_disc=00:11:22:33:44:55_display", "nego=00:11:22:33:44:55",
+		"ssid=DIRECT-xy", "got_wpsinfo=1", "invite=00:11:22", "persistent=1", "uuid=0",
+		"sa=1", "pc=1", "wfd_type=1", "wfd_enable=1", "driver_iface=1",
+	};
+	unsigned int i;
+
+	dev_reset();
+	for (i = 0; i < sizeof(cmds) / sizeof(cmds[0]); i++) {
+		t_sub_ret = -EIO;
+		CHECK(p2p_set(cmds[i]) == -EIO);
+		CHECK(t_sub_calls == 1);
+		t_sub_ret = 0;
+		CHECK(p2p_set(cmds[i]) == 0);
+	}
+}
+
+/* the handlers cut out with it: a value out of range, a full table, P2P off */
+static void test_p2p_set_values(void)
+{
+	char cmd[64];
+	unsigned int i;
+
+	dev_reset();
+	CHECK(p2p_set("intent=15") == 0 && ndev.priv.wdinfo.intent == 15);
+	CHECK(p2p_set("intent=16") == -EINVAL && ndev.priv.wdinfo.intent == 15);
+	CHECK(p2p_set("listen_ch=11") == 0 && ndev.priv.wdinfo.listen_channel == 11);
+	CHECK(p2p_set("listen_ch=2") == -EINVAL && ndev.priv.wdinfo.listen_channel == 11);
+	CHECK(p2p_set("op_ch=36") == 0 && ndev.priv.wdinfo.operating_channel == 36);
+	CHECK(p2p_set("op_ch=0") == -EINVAL && ndev.priv.wdinfo.operating_channel == 36);
+
+	/* profiles: none while P2P is off; up to P2P_MAX_PERSISTENT_GROUP_NUM, then a full table */
+	dev_reset();
+	CHECK(p2p_set("profilefound=100:e0:4c:00:00:01") == -ENETDOWN);
+	CHECK(ndev.priv.wdinfo.profileindex == 0);
+	ndev.priv.wdinfo.p2p_state = P2P_STATE_IDLE;
+	for (i = 0; i < P2P_MAX_PERSISTENT_GROUP_NUM; i++) {
+		snprintf(cmd, sizeof(cmd), "profilefound=100:e0:4c:00:00:%02x", i);
+		CHECK(p2p_set(cmd) == 0);
+	}
+	CHECK(ndev.priv.wdinfo.profileindex == P2P_MAX_PERSISTENT_GROUP_NUM);
+	CHECK(p2p_set("profilefound=100:e0:4c:00:00:ff") == -ENOSPC);
+	CHECK(ndev.priv.wdinfo.profileindex == P2P_MAX_PERSISTENT_GROUP_NUM);
+	CHECK(p2p_set("profilefound=0") == 0 && ndev.priv.wdinfo.profileindex == 0);
+}
+
 /* "test": the command at wrqu->data.pointer */
 static int run_test(const char *cmd)
 {
@@ -430,6 +508,8 @@ int main(void)
 	test_read32();
 	test_wps_start();
 	test_p2p_set();
+	test_p2p_set_answers();
+	test_p2p_set_values();
 	test_rtw_test();
 	test_priv();
 	CHECK(t_leaked == 0);
