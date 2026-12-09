@@ -63,6 +63,8 @@ _RAW = {
     21: ((_VHT_KNOWN, 0, 'H'), (_VHT_FLAGS, 2, 'B'), (_VHT_BW, 3, 'B'), (_VHT_USER0, 4, 'B')),
 }
 _SIZE = {'B': 1, 'b': 1, 'H': 2, 'I': 4}
+_KIND = {'B': 0, 'b': 1, 'H': 2, 'I': 3}        # a struct code as the capture helper's apply() names it
+_PACKED_HEAD, _PACKED_VALUE = struct.Struct('<HH'), struct.Struct('<BBH')
 _U32 = struct.Struct('<I').unpack_from
 _S8 = struct.Struct('<b').unpack_from
 _NONE = (None,)
@@ -265,9 +267,11 @@ class _Layout(object):
     """One header shape, compiled from the rule once: where each raw value lies.
 
     table is the whole truth, a flat tuple of (slot, offset, struct code) in offset order. The single-key
-    readers and the one-call unpack of the raw record are both made from it.
+    readers and the one-call unpack of the raw record are both made from it, and so is packed: the same
+    table as bytes, for an applier that is not Python (the capture engine's C helper reads the raw record
+    from it; it gets the offsets from here and has no rule of its own).
     """
-    __slots__ = ('it_len', 'prefix', 'tail', 'undecoded', 'table', 'readers', '_unpack', '_pick')
+    __slots__ = ('it_len', 'prefix', 'tail', 'undecoded', 'table', 'packed', 'readers', '_unpack', '_pick')
 
     def __init__(self, buf, off):
         it_len, prefix, items = _plan(buf, off)
@@ -296,6 +300,9 @@ class _Layout(object):
         self.tail = bytes(buf[off + 8:off + prefix]) if prefix > 8 else None
         self.undecoded = tuple(undecoded)
         self.table = tuple(table)
+        # the slots of the record, then per value its slot, its kind and its offset
+        self.packed = _PACKED_HEAD.pack(_FIXED + 2 * len(chains), 0) + b''.join(
+            [_PACKED_VALUE.pack(slot, _KIND[code], at) for slot, at, code in table])
 
         # the raw record in one unpack: pad bytes between the values, then every slot picked (None if absent)
         fmt, pos = ['<'], prefix
@@ -325,13 +332,18 @@ class RadiotapRx(Mapping):
     A key is decoded when it is read. to_dict() reads all of them at once and is the cheaper way to get every
     key. undecoded lists the fields the header carries that this module steps over, as (presence word, bit).
     The mapping reads from the buffer it was made over, so that buffer must stay as it is.
+
+    _apply, when set, is a function that reads the raw record in the place of the layout's own unpack:
+    apply(layout.packed, buf, off, bytes of the header) -> the record. The capture engine sets it on the
+    frames its C helper serves. What the values mean is named here either way.
     """
-    __slots__ = ('_layout', '_buf', '_off')
+    __slots__ = ('_layout', '_buf', '_off', '_apply')
 
     def __init__(self, layout, buf, off):
         self._layout = layout
         self._buf = buf
         self._off = off
+        self._apply = None
 
     def __getitem__(self, key):
         return self._layout.readers[key](self._buf, self._off)
@@ -343,8 +355,10 @@ class RadiotapRx(Mapping):
         return len(KEYS)
 
     def to_dict(self):
-        layout = self._layout
-        return _named(layout.it_len, layout.record(self._buf, self._off))
+        layout, apply = self._layout, self._apply
+        if apply is None:
+            return _named(layout.it_len, layout.record(self._buf, self._off))
+        return _named(layout.it_len, apply(layout.packed, self._buf, self._off, layout.it_len))
 
     @property
     def it_len(self):

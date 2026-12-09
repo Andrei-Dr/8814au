@@ -28,6 +28,7 @@ class Frame(object):
     """
     __slots__ = ()
     ts_source = 'kernel-rx'
+    _apply = None               # what reads the raw radiotap record for this class's frames, if not Python
 
     def _found(self):
         try:
@@ -35,9 +36,13 @@ class Frame(object):
         except AttributeError:
             pass
         try:
-            self._rtap = radiotap.parse_rx(self.data)
+            found = radiotap.parse_rx(self.data)
+            found._apply = self._apply
+            self._rtap = found
         except RadiotapError as error:
-            self._rtap = error
+            # kept without its traceback: that leads back to this frame, and a frame held in such a cycle
+            # would live until the collector ran (for a frame the C helper made, for good)
+            self._rtap = error.with_traceback(None)
         return self._rtap
 
     @property
@@ -90,6 +95,28 @@ class Frame(object):
 class PyFrame(Frame):
     """The frame the pure-Python path makes."""
     __slots__ = ('ts_ns', 'len', 'cap_len', 'data', '_rtap')
+
+
+_HELPER_FRAMES = {}
+
+
+def helper_frame(base, apply=None):
+    """The frame class for a C helper whose storage type is base (its FrameBase): the same contract as
+    PyFrame, with the four values and the place for the radiotap fields held by the helper's type. The
+    public attributes of such a frame cannot be set. apply is the helper's reader of the raw radiotap record,
+    when it serves that too: the frames' full rtap is then read through it."""
+    try:
+        return _HELPER_FRAMES[base, apply]
+    except KeyError:
+        pass
+
+    class CFrame(base, Frame):
+        """The frame the C helper makes."""
+        __slots__ = ()
+        _apply = None if apply is None else staticmethod(apply)
+
+    _HELPER_FRAMES[base, apply] = CFrame
+    return CFrame
 
 
 class Block(object):

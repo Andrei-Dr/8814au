@@ -5,7 +5,9 @@
 A frame owns a copy of its stored bytes and is valid forever. Its contract is attribute access. Nothing of the
 radiotap header is decoded until it is asked for, and then once.
 """
+import gc
 import struct
+import sys
 import unittest
 import zlib
 
@@ -178,6 +180,32 @@ class Parts(unittest.TestCase):
     def test_fcs_len_comes_from_the_flag_alone(self):
         no_flag = made(frames=[(LEGACY + with_fcs(BEACON), 18 + 40, 0, 0)])[0]
         self.assertEqual(no_flag.fcs_len, 0)
+
+
+class Dropped(unittest.TestCase):
+    """A frame is freed the moment the last reference to it goes, without the cycle collector, whatever was
+    read from it: nothing a frame keeps leads back to the frame."""
+
+    def freed_at_once(self, frames, read):
+        data = frames[0].data
+        gc.disable()
+        self.addCleanup(gc.enable)
+        before = sys.getrefcount(data)
+        read(frames[0])
+        del frames[:]
+        self.assertEqual(sys.getrefcount(data), before - 1)
+
+    def test_a_frame_nobody_read(self):
+        self.freed_at_once(made(), lambda frame: None)
+
+    def test_a_frame_whose_header_was_read(self):
+        self.freed_at_once(made(), lambda frame: (frame.rtap['freq'], frame.rtap, frame.fcs_len, frame.to_json(True)))
+
+    def test_a_frame_whose_header_was_refused(self):
+        vendor = bytes.fromhex('00000c00' '00000040' '00000000')
+        for data in (vendor + ACK, LEGACY[:17], b'\x01' + LEGACY[1:]):
+            self.freed_at_once(made(frames=[(data, 46, 0, 0)]),
+                               lambda frame: (frame.rtap, frame.rtap_error, frame.fcs_len, frame.to_json()))
 
 
 class Json(unittest.TestCase):

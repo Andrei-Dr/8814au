@@ -31,6 +31,9 @@ cp "$root/include/rtw_rx_radiotap.h" "$tmp/tree/include/" || exit 2
 cp "$root/tools/rx-parser-test/Makefile" "$root/tools/rx-parser-test/rtap_vectors.c" \
 	"$root/tools/rx-parser-test/rxparse_host.h" "$tmp/tree/tools/rx-parser-test/" || exit 2
 find "$tmp/tree" -name __pycache__ -prune -exec rm -rf {} +
+# a capture helper compiled in the checkout is not part of the scratch tree: the tests below are of the Python
+# implementation, and mutants-helper.sh builds the helper it mutates
+find "$tmp/tree" -name '_fast*.so' -delete
 
 # A mutant may turn a loop into one that never ends. The tests are built to fail on that instead of hanging
 # (the fake kernel gives up on an engine that waits or spins for good); the deadline here is for whatever
@@ -73,6 +76,9 @@ if grep -qE 'skipped' "$tmp/test.log"; then
 	tail -5 "$tmp/test.log"
 	exit 1
 fi
+
+# ---- the C capture helper, and what chooses and checks it ----
+. ./mutants-helper.sh
 
 # ---- radiotap: the layout memo (which bytes name a layout, when a remembered layout may serve) ----
 mutant "the memo is keyed without it_len" radiotap.py \

@@ -54,12 +54,23 @@ def check_block(count, first, used, block_bytes):
         raise RingCorrupt('chain', '%d frames in %d bytes' % (count, used - first))
 
 
+def _in_ring(ring, base, block_bytes):
+    """The first check of every walk: the whole block lies in the ring. frames() and write_records() make it
+    before they size anything by the count the block's header claims."""
+    if base < 0 or base + block_bytes > len(ring) or block_bytes < _BLOCK_HDR:
+        raise RingCorrupt('block_len', 'a block of %d bytes at %d in a ring of %d' % (block_bytes, base, len(ring)))
+
+
+def _at_least_zero(name, value):
+    if value < 0:
+        raise ValueError('%s must be 0 or more, not %d' % (name, value))
+
+
 def harvest(ring, base, block_bytes, table):
     """Fill table (an array of unsigned 32-bit words, WORDS per frame) for the block at ring[base:] and
     return the number of frames. Raises RingCorrupt for a block that is inconsistent, ValueError for a table
     too small for the block's frames."""
-    if base < 0 or base + block_bytes > len(ring) or block_bytes < _BLOCK_HDR:
-        raise RingCorrupt('block_len', 'a block of %d bytes at %d in a ring of %d' % (block_bytes, base, len(ring)))
+    _in_ring(ring, base, block_bytes)
     _, _, _, count, first, used = _BLOCK.unpack_from(ring, base)
     check_block(count, first, used, block_bytes)
     if table.itemsize != 4 or len(table) < WORDS * count:
@@ -93,27 +104,35 @@ def harvest(ring, base, block_bytes, table):
 def frames(ring, base, block_bytes, start, limit, cls):
     """Frames start to start + limit of the block at ring[base:], as instances of cls. Each owns a copy of its
     stored bytes, so it stays valid when the block goes back to the kernel. Raises RingCorrupt as harvest()
-    does, and then makes no frame at all."""
-    if base < 0 or base + _BLOCK_HDR > len(ring):
-        raise RingCorrupt('block_len', 'a block at %d in a ring of %d' % (base, len(ring)))
+    does, and then makes no frame at all. Raises ValueError for a start or limit below zero."""
+    _at_least_zero('start', start)
+    _at_least_zero('limit', limit)
+    _in_ring(ring, base, block_bytes)
     count = _BLOCK.unpack_from(ring, base)[3]
     if count > block_bytes // _FRAME_HDR:
         raise RingCorrupt('chain', '%d frames in a block of %d bytes' % (count, block_bytes))
     table = array.array('I', bytes(4 * WORDS * count))
     harvest(ring, base, block_bytes, table)
     out = []
-    new, add = cls.__new__, out.append
-    # Both views end with this block of code, also when it raises: a view left alive would pin the ring.
+    # Both views end with this block of code, also when it raises: a view left alive would pin the ring. The loop
+    # is a function of its own because no loop sits directly in a block that cleans up (an interrupt at a loop's
+    # closing jump there can skip the release).
     with memoryview(ring) as view, memoryview(table) as rows:
         with rows.cast('B') as raw:
-            for at, cap, wire, sec, nsec, _, _, _ in _ROW.iter_unpack(raw[4 * WORDS * start:4 * WORDS * (start + limit)]):
-                frame = new(cls)
-                frame.ts_ns = sec * 1000000000 + nsec
-                frame.len = wire
-                frame.cap_len = cap
-                frame.data = view[at:at + cap].tobytes()
-                add(frame)
+            _make(out.append, cls, view, raw[4 * WORDS * start:4 * WORDS * (start + limit)])
     return out
+
+
+def _make(add, cls, view, rows):
+    """frames()' loop: hands add an instance of cls for each harvest row in rows, its bytes copied out of view."""
+    new = cls.__new__
+    for at, cap, wire, sec, nsec, _, _, _ in _ROW.iter_unpack(rows):
+        frame = new(cls)
+        frame.ts_ns = sec * 1000000000 + nsec
+        frame.len = wire
+        frame.cap_len = cap
+        frame.data = view[at:at + cap].tobytes()
+        add(frame)
 
 
 PCAP, PCAPNG = 0, 1                         # the kinds of record write_records() writes
@@ -155,13 +174,13 @@ def write_records(fd, ring, base, block_bytes, kind, limit, room):
     judged only where at least 4 bytes were stored.
 
     The frame bytes go from the ring to the file without a copy in between (writev); only the record headers
-    are laid out here. Raises RingCorrupt as harvest() does, before a byte is written, and OSError when a
-    write fails: how much of the block reached the file is then unknown, and the caller cuts the file back to
-    where it was. No view of the ring outlives the call, however it ends."""
+    are laid out here. Raises ValueError for a limit below zero, RingCorrupt as harvest() does, before a byte
+    is written, and OSError when a write fails: how much of the block reached the file is then unknown, and
+    the caller cuts the file back to where it was. No view of the ring outlives the call, however it ends."""
     if kind != PCAP and kind != PCAPNG:
         raise ValueError('kind must be PCAP or PCAPNG, not %r' % (kind,))
-    if base < 0 or base + _BLOCK_HDR > len(ring):
-        raise RingCorrupt('block_len', 'a block at %d in a ring of %d' % (base, len(ring)))
+    _at_least_zero('limit', limit)
+    _in_ring(ring, base, block_bytes)
     count = _BLOCK.unpack_from(ring, base)[3]
     if count > block_bytes // _FRAME_HDR:
         raise RingCorrupt('chain', '%d frames in a block of %d bytes' % (count, block_bytes))

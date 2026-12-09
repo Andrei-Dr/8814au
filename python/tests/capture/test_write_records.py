@@ -5,11 +5,13 @@
 The reference is rtl8814au.pcap's own definition of one record: the bytes that reach the file must be those
 records, one per frame, whatever the block holds and however the write call splits its work.
 """
+import array
 import errno
 import mmap
 import os
 import struct
 import tempfile
+import tracemalloc
 import unittest
 
 import fakekernel
@@ -167,6 +169,33 @@ class Writer(unittest.TestCase):
     def test_an_unknown_kind_is_refused(self):
         with self.assertRaises(ValueError):
             _py.write_records(self.fd, self.block(), 0, BLOCK, 2, ALL, ALL)
+
+    def test_a_limit_below_zero_is_refused_by_name_before_the_ring_is_read(self):
+        for buf in (self.block(), self.block()[:40]):
+            with self.assertRaises(ValueError) as caught:
+                _py.write_records(self.fd, buf, 0, BLOCK, _py.PCAP, -1, ALL)
+            self.assertEqual(str(caught.exception), 'limit must be 0 or more, not -1')
+        self.assertEqual(self.written(), b'')
+
+    def test_the_whole_block_is_checked_before_anything_is_sized_by_its_count(self):
+        # a block of 48 MiB in a ring of one page, its header claiming as many frames as such a block could hold
+        # or more than any could: refused with harvest()'s own reason and sentence, before a table of that
+        # count is made
+        buf = self.block()
+        for count in (1 << 20, 0xffffffff):
+            struct.pack_into('=I', buf, 12, count)              # num_pkts
+            with self.assertRaises(CaptureError) as want:
+                _py.harvest(buf, 0, 48 << 20, array.array('I'))
+            tracemalloc.start()
+            try:
+                with self.assertRaises(CaptureError) as caught:
+                    _py.write_records(self.fd, buf, 0, 48 << 20, _py.PCAP, ALL, ALL)
+                peak = tracemalloc.get_traced_memory()[1]
+            finally:
+                tracemalloc.stop()
+            self.assertEqual((caught.exception.reason, str(caught.exception)), ('block_len', str(want.exception)))
+            self.assertLess(peak, 1 << 20, count)
+        self.assertEqual(self.written(), b'')
 
     def ring(self):
         mm = mmap.mmap(-1, BLOCK)
