@@ -100,6 +100,8 @@ class Ring(object):
         self._clock = clock
         self._seq = 0                   # sequence number of the last block leased; the kernel starts at 1
         self._tally = (0, 0, 0, 0)      # frames returned, frames unread, cursor, last block counted: one store
+        self._sums = (0, 0, 0)          # frames stored, frames dropped, queue freezes, since open: one store
+        self._lost_mark = 0             # the drop sum at the last block leased
         self._held_since = 0
         self._max_hold_ns = 0
         self._closed = False
@@ -117,6 +119,28 @@ class Ring(object):
     @property
     def frames_unread(self):
         return self._tally[1]
+
+    @property
+    def kernel_stored(self):
+        """Frames that passed the filter and got a place in the ring."""
+        return self._sums[0]
+
+    @property
+    def kernel_dropped(self):
+        """Frames that passed the filter and found the ring full."""
+        return self._sums[1]
+
+    @property
+    def ring_freezes(self):
+        """Times the kernel ran into a block the consumer had not given back."""
+        return self._sums[2]
+
+    def stats(self):
+        """Bring the three kernel counts up to date. The kernel clears its counters on every read and its
+        packet count includes the drops, so the sums are kept here."""
+        packets, drops, freezes = self._hold.backend.stats()
+        stored, dropped, frozen = self._sums
+        self._sums = (stored + packets - drops, dropped + drops, frozen + freezes)
 
     @property
     def max_block_hold_ms(self):
@@ -175,9 +199,15 @@ class Ring(object):
         self.blocks_seen += 1
         if status & _TMO:
             self.blocks_timed_out += 1
+        if status & _LOSING:
+            # The flag only says when to look. The number comes from the sums: a stats() call between two
+            # blocks clears the kernel's flag and has already counted those drops.
+            self.stats()
+        dropped = self._sums[1]
         self.held = Block(seq, count, used, bool(status & _TMO), bool(status & _LOSING),
-                          sec0 * 1000000000 + nsec0, sec1 * 1000000000 + nsec1, 0, base, hold.lease,
-                          hold.views if _REFCOUNTS else None)
+                          sec0 * 1000000000 + nsec0, sec1 * 1000000000 + nsec1, dropped - self._lost_mark,
+                          base, hold.lease, hold.views if _REFCOUNTS else None)
+        self._lost_mark = dropped
         self._held_since = self._clock()
         return self.held
 

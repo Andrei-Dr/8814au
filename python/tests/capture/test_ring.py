@@ -310,6 +310,84 @@ class Views(unittest.TestCase):
         self.assertEqual(self.ring.exports(), 0)
 
 
+class Statistics(unittest.TestCase):
+    """The kernel's counters are cleared by every read and its packet count includes the drops. The ring
+    keeps the sums, so a number in a report is a total since the capture opened."""
+
+    def setUp(self):
+        self.fk, self.ring = opened()
+        self.addCleanup(self.ring.close)
+
+    def counts(self):
+        return self.ring.kernel_stored, self.ring.kernel_dropped, self.ring.ring_freezes
+
+    def flood(self, n):
+        return [self.fk.deliver(frame()) for _ in range(n)].count('dropped')
+
+    def test_the_sums_survive_the_kernel_clearing_its_own(self):
+        self.assertEqual(self.counts(), (0, 0, 0))
+        self.fk.deliver(frame())
+        self.fk.deliver(frame())
+        self.ring.stats()
+        self.assertEqual(self.counts(), (2, 0, 0))
+        self.fk.deliver(frame())
+        self.ring.stats()
+        self.ring.stats()
+        self.assertEqual(self.counts(), (3, 0, 0))
+
+    def test_stored_does_not_count_the_drops(self):
+        dropped = self.flood(4 * PER_BLOCK + 40)                # nobody reads: the ring fills and freezes
+        self.assertEqual(dropped, 40)
+        self.ring.stats()
+        self.assertEqual(self.counts(), (4 * PER_BLOCK, 40, 1))
+
+    def test_a_losing_block_brings_the_counters_up_to_date(self):
+        self.flood(4 * PER_BLOCK + 9)
+        lost = []
+        for _ in range(4):
+            block = self.ring.next(10)
+            lost.append((block.losing, block.lost_before))
+        # all four closed before the first drop: the kernel marks the blocks it closes while drops are unread
+        self.assertEqual(lost, [(False, 0)] * 4)
+        self.assertEqual(self.fk.calls.count('stats'), 0)
+        self.ring.release()                                     # the ring is free again: the queue thaws
+        self.flood(PER_BLOCK + 1)
+        block = self.ring.next(10)
+        self.assertEqual((block.losing, block.lost_before), (True, 9))
+        self.assertEqual(self.counts(), (5 * PER_BLOCK + 1, 9, 1))
+        self.assertEqual(self.fk.calls.count('stats'), 1)       # one read, for the block that said LOSING
+
+    def test_drops_are_reported_once(self):
+        self.flood(4 * PER_BLOCK + 9)
+        for _ in range(4):
+            self.ring.next(10)
+        self.ring.release()
+        self.flood(4 * PER_BLOCK + 5)
+        # the kernel's count has no time in it: the first block read after a drop reports all that is known
+        lost = [self.ring.next(10).lost_before for _ in range(4)]
+        self.assertEqual(lost, [14, 0, 0, 0])
+        self.assertEqual(self.counts(), (8 * PER_BLOCK, 14, 2))
+
+    def test_a_read_in_between_does_not_hide_the_drops_from_the_next_block(self):
+        self.flood(4 * PER_BLOCK + 9)
+        for _ in range(3):
+            self.ring.next(10)
+        self.ring.stats()                                       # clears the kernel's counters and its LOSING
+        self.assertEqual(self.counts(), (4 * PER_BLOCK, 9, 1))
+        block = self.ring.next(10)
+        self.assertEqual(block.lost_before, 9)                  # from the sums, not from the flag
+
+    def test_what_is_in_the_blocks_is_what_was_stored(self):
+        self.flood(4 * PER_BLOCK + 40)
+        in_blocks = 0
+        for _ in range(4):
+            in_blocks += self.ring.next(10).frames
+        self.ring.release()
+        self.ring.stats()
+        self.assertEqual(in_blocks, self.ring.kernel_stored)
+        self.assertEqual(self.ring.frames_returned, self.ring.kernel_stored)
+
+
 class Ends(unittest.TestCase):
     def setUp(self):
         self.fk, self.ring = opened()

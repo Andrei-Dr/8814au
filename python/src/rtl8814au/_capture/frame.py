@@ -14,7 +14,8 @@ class Block(object):
     timed_out     closed by the retire timer, not because it was full
     losing        the kernel dropped frames since the counters were last read
     ts_first_ns, ts_last_ns   when its first and last frame reached the socket
-    lost_before   frames the kernel dropped between the previous block and this one
+    lost_before   frames the kernel is known to have dropped since the previous block was handed out (its
+                  count carries no time: the first block read after a drop reports all that is known)
     """
     __slots__ = ('seq', 'frames', 'used', 'timed_out', 'losing', 'ts_first_ns', 'ts_last_ns', 'lost_before',
                  'base', 'lease', '_views')
