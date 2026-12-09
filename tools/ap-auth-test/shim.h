@@ -194,6 +194,10 @@ struct sta_info {
 	int st_ctl;
 	struct rtw_sa_query sa_query;
 	u32 sa_query_session;
+	u16 capability;
+	u32 wpa_pairwise_cipher, wpa2_pairwise_cipher;
+	u8 *passoc_req;
+	uint assoc_req_len;
 };
 struct _ADAPTER;
 struct sta_priv {
@@ -217,7 +221,8 @@ struct sta_priv {
 };
 struct hw_xmit { int accnt; };
 struct security_priv { u32 dot11AuthAlgrthm, dot11PrivacyAlgrthm; };
-struct mlme_ext_info { u32 state; };
+typedef struct { struct { u32 SsidLength; u8 Ssid[32]; } Ssid; } WLAN_BSSID_EX;
+struct mlme_ext_info { u32 state; WLAN_BSSID_EX network; };
 struct mlme_ext_priv { struct mlme_ext_info mlmext_info; };
 struct mlme_priv { u32 fw_state; };
 struct xmit_priv { struct hw_xmit hwxmits[4]; _lock lock; };
@@ -308,5 +313,43 @@ u8 rtw_is_pre_link_sta(struct sta_priv *stapriv, u8 *addr);
 		_rtw_init_listhead(&(x)->bk_q.tx_pending); _rtw_init_listhead(&(x)->bk_q.sta_pending.queue); \
 	} while (0)
 #define _rtw_init_sta_recv_priv(r) _rtw_init_listhead(&(r)->defrag_q.queue)
+
+
+/* OnAssocReq(): the frame types and fields it reads, and what it calls */
+#define WIFI_ASSOCREQ 0x00
+#define WIFI_ASSOCRSP 0x10
+#define WIFI_REASSOCREQ 0x20
+#define WIFI_REASSOCRSP 0x30
+#define get_frame_sub_type(p) ((p)[0] & 0xfc)
+#define _ASOCREQ_IE_OFFSET_ 4
+#define _REASOCREQ_IE_OFFSET_ 10
+#define IEEE80211_3ADDR_LEN 24
+#define _RSON_CLS2_ 6
+#define _STATS_FAILURE_ 1
+#define _STATS_REFUSED_TEMPORARILY_ 30
+#define WLAN_STATUS_AP_UNABLE_TO_HANDLE_NEW_STA 17
+#define WLAN_STA_HT (1 << 11)
+#define WLAN_STA_VHT (1 << 14)
+#define WPA_CIPHER_TKIP (1 << 3)
+#define RTW_GET_LE16(a) ((u16) (((a)[1] << 8) | (a)[0]))
+typedef enum { ParseOK = 0, ParseUnknown = 1, ParseFailed = -1 } ParseRes;
+struct rtw_ieee802_11_elems { u8 *ssid; u8 ssid_len; };
+ParseRes rtw_ieee802_11_parse_elems(u8 *start, uint len, struct rtw_ieee802_11_elems *elems, int show_errors);
+u16 rtw_ap_linking_test_force_asoc_fail(void);
+void rtw_ap_parse_sta_capability(_adapter *adapter, struct sta_info *sta, u8 *cap);
+u16 rtw_ap_parse_sta_supported_rates(_adapter *adapter, struct sta_info *sta, u8 *tlv_ies, u16 tlv_ies_len);
+u16 rtw_ap_parse_sta_security_ie(_adapter *adapter, struct sta_info *sta, struct rtw_ieee802_11_elems *elems);
+void rtw_ap_parse_sta_wmm_ie(_adapter *adapter, struct sta_info *sta, u8 *tlv_ies, u16 tlv_ies_len);
+void rtw_ap_parse_sta_ht_ie(_adapter *adapter, struct sta_info *sta, struct rtw_ieee802_11_elems *elems);
+void rtw_ap_parse_sta_vht_ie(_adapter *adapter, struct sta_info *sta, struct rtw_ieee802_11_elems *elems);
+u16 rtw_aid_alloc(_adapter *adapter, struct sta_info *sta);
+void bss_cap_update_on_sta_join(_adapter *padapter, struct sta_info *psta);
+void sta_info_update(_adapter *padapter, struct sta_info *psta);
+void issue_asocrsp(_adapter *padapter, unsigned short status, struct sta_info *pstat, int pkt_type);
+int issue_deauth(_adapter *padapter, unsigned char *da, unsigned short reason);
+void report_add_sta_event(_adapter *padapter, unsigned char *MacAddr);
+void *rtw_zmalloc(u32 sz);
+void rtw_mfree(void *pbuf, u32 sz);
+unsigned int OnAssocReq(_adapter *padapter, union recv_frame *precv_frame);
 
 #endif /* __AP_AUTH_SHIM_H__ */

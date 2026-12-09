@@ -84,12 +84,86 @@ static const u8 BCAST[ETH_ALEN] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff };
 #define EXPIRE_TO 60
 
 /* an AP of a WPA2/WPA3 network, with its broadcast entry */
+/* what OnAssocReq() sent and called; what the element parsers of rtw_ap.c answer */
+static struct {
+	int rsp, rsp_type, deauth, parsed, added, updated;
+	unsigned short rsp_status;
+	u16 sec_status;
+	int sec_sets_mfp;
+} asoc;
+
+void issue_asocrsp(_adapter *padapter, unsigned short status, struct sta_info *pstat, int pkt_type)
+{
+	asoc.rsp++;
+	asoc.rsp_status = status;
+	asoc.rsp_type = pkt_type;
+}
+int issue_deauth(_adapter *padapter, unsigned char *da, unsigned short reason) { asoc.deauth++; return _SUCCESS; }
+void report_add_sta_event(_adapter *padapter, unsigned char *MacAddr) { asoc.added++; }
+void bss_cap_update_on_sta_join(_adapter *padapter, struct sta_info *psta) { }
+void sta_info_update(_adapter *padapter, struct sta_info *psta) { asoc.updated++; }
+u16 rtw_ap_linking_test_force_asoc_fail(void) { return 0; }
+void *rtw_zmalloc(u32 sz) { return calloc(1, sz); }
+void rtw_mfree(void *pbuf, u32 sz) { free(pbuf); }
+
+ParseRes rtw_ieee802_11_parse_elems(u8 *start, uint len, struct rtw_ieee802_11_elems *elems, int show_errors)
+{
+	WLAN_BSSID_EX *n = &ad.mlmeextpriv.mlmext_info.network;
+
+	memset(elems, 0, sizeof(*elems));
+	elems->ssid = n->Ssid.Ssid;
+	elems->ssid_len = n->Ssid.SsidLength;
+	return ParseOK;
+}
+
+/* the parsers write the request's elements into the entry, as rtw_ap.c's do */
+void rtw_ap_parse_sta_capability(_adapter *adapter, struct sta_info *sta, u8 *cap)
+{
+	asoc.parsed++;
+	sta->capability = RTW_GET_LE16(cap);
+}
+u16 rtw_ap_parse_sta_supported_rates(_adapter *adapter, struct sta_info *sta, u8 *tlv_ies, u16 tlv_ies_len)
+{
+	asoc.parsed++;
+	return _STATS_SUCCESSFUL_;
+}
+u16 rtw_ap_parse_sta_security_ie(_adapter *adapter, struct sta_info *sta, struct rtw_ieee802_11_elems *elems)
+{
+	asoc.parsed++;
+	sta->wpa_pairwise_cipher = 0;
+	sta->wpa2_pairwise_cipher = 0;
+	if (asoc.sec_sets_mfp)
+		sta->flags |= WLAN_STA_MFP;
+	return asoc.sec_status;
+}
+void rtw_ap_parse_sta_wmm_ie(_adapter *adapter, struct sta_info *sta, u8 *tlv_ies, u16 tlv_ies_len) { asoc.parsed++; }
+void rtw_ap_parse_sta_ht_ie(_adapter *adapter, struct sta_info *sta, struct rtw_ieee802_11_elems *elems) { asoc.parsed++; }
+void rtw_ap_parse_sta_vht_ie(_adapter *adapter, struct sta_info *sta, struct rtw_ieee802_11_elems *elems) { asoc.parsed++; }
+
+u16 rtw_aid_alloc(_adapter *adapter, struct sta_info *sta)
+{
+	int i;
+
+	for (i = 0; i < NUM_STA; i++)
+		if (!sp->sta_aid[i]) {
+			sp->sta_aid[i] = sta;
+			sta->cmn.aid = i + 1;
+			return 1;
+		}
+	return 0;
+}
+
 static void world(void)
 {
 	int i;
 
+	for (i = 0; i < POOL; i++)
+		free(pool[i].passoc_req);
 	memset(&ad, 0, sizeof(ad));
 	memset(pool, 0, sizeof(pool));
+	memset(&asoc, 0, sizeof(asoc));
+	memcpy(ad.mlmeextpriv.mlmext_info.network.Ssid.Ssid, "bss", 3);
+	ad.mlmeextpriv.mlmext_info.network.Ssid.SsidLength = 3;
 	memset(&out, 0, sizeof(out));
 	sp->padapter = &ad;
 	for (i = 0; i < NUM_STA; i++)
@@ -210,6 +284,31 @@ static void rx_sa_query_req(const u8 *ta, u16 tid)
 	rf.u.hdr.rx_data = b;
 	rf.u.hdr.len = sizeof(f);
 	OnAction_sa_query(&ad, &rf);
+	free(b);
+}
+
+/* a (re)association request to the AP: capability, listen interval (and the current AP), the SSID */
+static void rx_assoc(const u8 *ta, int reassoc)
+{
+	u8 f[24 + 10 + 5] = { 0 };
+	int off = reassoc ? 10 : 4;
+	union recv_frame rf;
+	u8 *b;
+
+	f[0] = reassoc ? WIFI_REASSOCREQ : WIFI_ASSOCREQ;
+	memcpy(f + 4, AP, ETH_ALEN);
+	memcpy(f + 10, ta, ETH_ALEN);
+	memcpy(f + 16, AP, ETH_ALEN);
+	f[24] = 0x11;
+	f[24 + off] = 0;
+	f[24 + off + 1] = 3;
+	memcpy(f + 24 + off + 2, "bss", 3);
+	b = malloc(24 + off + 5);
+	memcpy(b, f, 24 + off + 5);
+	memset(&rf, 0, sizeof(rf));
+	rf.u.hdr.rx_data = b;
+	rf.u.hdr.len = 24 + off + 5;
+	OnAssocReq(&ad, &rf);
 	free(b);
 }
 
@@ -454,6 +553,116 @@ static void test_sa_query_request(void)
 	table_ok("SA Query requests");
 }
 
+/*
+ * A (re)association request is never protected either: for a station whose
+ * association is (management frame protection, its pairwise key in place)
+ * it is refused with status 30 and the comeback time (issue_asocrsp()), the
+ * SA Query asks the station, and nothing of the entry changes: its state,
+ * the elements of its association, its AID, the request kept for hostapd.
+ */
+static void test_pmf_assoc_request(void)
+{
+	int reassoc;
+
+	for (reassoc = 0; reassoc < 2; reassoc++) {
+		const char *what = reassoc ? "reassociation" : "association";
+		struct sta_info *a;
+		struct snap before;
+		u32 flags;
+
+		world();
+		a = associated(STA_A, 1, 1);
+		rtw_aid_alloc(&ad, a);
+		a->capability = 0x0431;
+		a->wpa2_pairwise_cipher = 0x10;
+		flags = a->flags;
+		before = snap(a);
+		rx_assoc(STA_A, reassoc);
+		CHECK(rtw_get_stainfo(sp, STA_A) == a && same(before, snap(a)) && a->state == (WIFI_FW_ASSOC_SUCCESS | _FW_LINKED),
+		      "PMF station, %s request: state %x, was %x", what, a->state, before.state);
+		CHECK(a->capability == 0x0431 && a->wpa2_pairwise_cipher == 0x10 && a->flags == flags && !a->passoc_req
+		      && asoc.parsed == 0, "PMF station, %s request: the entry rewritten (%d elements parsed)", what, asoc.parsed);
+		CHECK(a->cmn.aid == 1 && sp->sta_aid[0] == a, "PMF station, %s request: AID %u", what, a->cmn.aid);
+		CHECK(asoc.rsp == 1 && asoc.rsp_status == _STATS_REFUSED_TEMPORARILY_
+		      && asoc.rsp_type == (reassoc ? WIFI_REASSOCRSP : WIFI_ASSOCRSP),
+		      "PMF station, %s request: %d answers, status %u", what, asoc.rsp, asoc.rsp_status);
+		CHECK(out.sa_query_start == 1 && out.sa_query_sta == a && asoc.added == 0 && asoc.updated == 0,
+		      "PMF station, %s request: SA Query %d, station added %d", what, out.sa_query_start, asoc.added);
+		table_ok("PMF station, association request");
+	}
+}
+
+/*
+ * A request refused for what it carries leaves an association as it was:
+ * associated (no state between), its AID its own (the table of AIDs still
+ * leads to it). An authenticated station that is refused stays
+ * authenticated and may ask again.
+ */
+static void test_refused_assoc_keeps_state(void)
+{
+	struct sta_info *b, *c;
+
+	world();
+	b = associated(STA_B, 0, 0);
+	rtw_aid_alloc(&ad, b);
+	asoc.sec_status = 40;
+	rx_assoc(STA_B, 1);
+	CHECK(rtw_get_stainfo(sp, STA_B) == b && b->state == (WIFI_FW_ASSOC_SUCCESS | _FW_LINKED) && ON_ASOC(b),
+	      "associated station, refused request: state %x", b->state);
+	CHECK(b->cmn.aid == 1 && sp->sta_aid[0] == b, "associated station, refused request: AID %u", b->cmn.aid);
+	CHECK(asoc.rsp == 1 && asoc.rsp_status == 40 && asoc.added == 0, "associated station: refusal %d status %u",
+	      asoc.rsp, asoc.rsp_status);
+
+	rx_auth(STA_C, 0, 1);
+	c = rtw_get_stainfo(sp, STA_C);
+	rx_assoc(STA_C, 0);
+	CHECK(c && (c->state & (WIFI_FW_AUTH_SUCCESS | WIFI_FW_ASSOC_STATE | WIFI_FW_ASSOC_SUCCESS)) == WIFI_FW_AUTH_SUCCESS,
+	      "authenticated station, refused request: state %x", c ? c->state : 0);
+	asoc.sec_status = _STATS_SUCCESSFUL_;
+	rx_assoc(STA_C, 0);
+	CHECK(c && (c->state & (WIFI_FW_AUTH_SUCCESS | WIFI_FW_ASSOC_STATE | WIFI_FW_ASSOC_SUCCESS)) == WIFI_FW_ASSOC_SUCCESS
+	      && ON_ASOC(c) && !ON_AUTH(c) && c->cmn.aid == 2 && asoc.added == 1 && asoc.rsp_status == _STATS_SUCCESSFUL_,
+	      "authenticated station, second request: not associated (state %x, deauth %d)", c ? c->state : 0, asoc.deauth);
+	table_ok("refused association requests");
+}
+
+/*
+ * A keyed station whose association was not protected asks again, its
+ * request saying it can protect management frames: it is not protected
+ * (that was decided on the entry as it was), so the request is a new
+ * association like any other one. No SA Query, no refusal.
+ */
+static void test_unprotected_keyed_reassoc(void)
+{
+	struct sta_info *b;
+
+	world();
+	b = associated(STA_B, 0, 1);
+	rtw_aid_alloc(&ad, b);
+	asoc.sec_sets_mfp = 1;
+	rx_assoc(STA_B, 1);
+	CHECK(out.sa_query_start == 0 && asoc.rsp == 1 && asoc.rsp_status == _STATS_SUCCESSFUL_,
+	      "keyed station without PMF, reassociation: SA Query %d, status %u", out.sa_query_start, asoc.rsp_status);
+	CHECK(asoc.updated == 1 && asoc.added == 1 && (b->state & WIFI_FW_ASSOC_SUCCESS) && ON_ASOC(b) && b->passoc_req,
+	      "keyed station without PMF, reassociation: not taken (updated %d, added %d)", asoc.updated, asoc.added);
+	table_ok("keyed station without PMF, reassociation");
+
+	/*
+	 * A PMF station whose pairwise key is not in place yet (its 4-way
+	 * handshake did not finish) has no protected association: an SA
+	 * Query could not be protected either. Its request is taken.
+	 */
+	world();
+	b = associated(STA_B, 1, 0);
+	rtw_aid_alloc(&ad, b);
+	rx_assoc(STA_B, 1);
+	CHECK(out.sa_query_start == 0 && asoc.rsp == 1 && asoc.rsp_status == _STATS_SUCCESSFUL_,
+	      "PMF station without its key, reassociation: SA Query %d, status %u", out.sa_query_start, asoc.rsp_status);
+	CHECK(asoc.updated == 1 && asoc.added == 1 && (b->state & WIFI_FW_ASSOC_SUCCESS) && ON_ASOC(b) && b->passoc_req,
+	      "PMF station without its key, reassociation: not taken (updated %d, added %d)", asoc.updated, asoc.added);
+	table_ok("PMF station without its key, reassociation");
+}
+
 int main(void)
 {
 	test_pmf_forged_seq2();
@@ -465,6 +674,10 @@ int main(void)
 	test_new_station();
 	test_free_unlinks();
 	test_sa_query_request();
+	test_pmf_assoc_request();
+	test_refused_assoc_keeps_state();
+	test_unprotected_keyed_reassoc();
+	world();
 	printf("ap-auth-test: %lu checks, %lu failures\n", checks, failures);
 	return failures ? 1 : 0;
 }

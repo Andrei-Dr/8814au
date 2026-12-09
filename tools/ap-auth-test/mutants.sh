@@ -88,6 +88,30 @@ mutant "an SA Query request answered without PMF" $M \
 mutant "an SA Query request answered without the pairwise key" $M \
 	's/if \(psta && \(psta->flags & WLAN_STA_MFP\) && psta->bpairwise_key_installed == _TRUE\)\n\t\t\tissue_action_SA_Query/if (psta \&\& (psta->flags \& WLAN_STA_MFP))\n\t\t\tissue_action_SA_Query/'
 
+# OnAssocReq: a protected association is refused at the top, before the entry changes.
+mutant "a request for a protected association taken" $M \
+	's/\tif \(\(pstat->flags & WLAN_STA_MFP\) && pstat->bpairwise_key_installed == _TRUE\) \{\n\t\trtw_sa_query_start\(padapter, pstat\);\n#ifdef CONFIG_NATIVEAP_MLME\n.*?\t\treturn _FAIL;\n\t\}\n//s'
+mutant "a PMF station refused before its key is in place" $M \
+	's/if \(\(pstat->flags & WLAN_STA_MFP\) && pstat->bpairwise_key_installed == _TRUE\) \{\n(\t\trtw_sa_query_start\(padapter, pstat\);\n#ifdef CONFIG_NATIVEAP_MLME\n)/if (pstat->flags \& WLAN_STA_MFP) {\n$1/'
+mutant "a keyed station without PMF refused" $M \
+	's/if \(\(pstat->flags & WLAN_STA_MFP\) && pstat->bpairwise_key_installed == _TRUE\) \{\n(\t\trtw_sa_query_start\(padapter, pstat\);\n#ifdef CONFIG_NATIVEAP_MLME\n)/if (pstat->bpairwise_key_installed == _TRUE) {\n$1/'
+mutant "a refused protected association not asked (no SA Query)" $M \
+	's/\t\trtw_sa_query_start\(padapter, pstat\);\n(#ifdef CONFIG_NATIVEAP_MLME\n\t\tissue_asocrsp\(padapter, _STATS_REFUSED_TEMPORARILY_)/$1/'
+mutant "a protected association answered with success, not status 30" $M \
+	's/issue_asocrsp\(padapter, _STATS_REFUSED_TEMPORARILY_, pstat\n/issue_asocrsp(padapter, _STATS_SUCCESSFUL_, pstat\n/'
+mutant "the state changed before the 802.11w check" $M \
+	's/(#ifdef CONFIG_IEEE80211W\n\t\/\*\n\t \* 802\.11w: a \(re\)association request)/\tpstat->state &= ~WIFI_FW_ASSOC_SUCCESS;\n\tpstat->state |= WIFI_FW_ASSOC_STATE;\n$1/'
+mutant "the 802.11w decision made late, on the parsed request" $M \
+	's/\tif \(\(pstat->flags & WLAN_STA_MFP\) && pstat->bpairwise_key_installed == _TRUE\) \{\n\t\trtw_sa_query_start\(padapter, pstat\);\n#ifdef CONFIG_NATIVEAP_MLME\n.*?\t\treturn _FAIL;\n\t\}\n//s; s/(\t\t\/\* \.2 issue assoc rsp)/\t\tif ((pstat->flags \& WLAN_STA_MFP) \&\& pstat->bpairwise_key_installed == _TRUE) {\n\t\t\tstatus = _STATS_REFUSED_TEMPORARILY_;\n\t\t\trtw_sa_query_start(padapter, pstat);\n\t\t}\n$1/'
+mutant "the late status 30 and SA Query kept besides the early check" $M \
+	's/(\t\t\/\* \.2 issue assoc rsp)/\t\tif ((pstat->flags \& WLAN_STA_MFP) \&\& pstat->bpairwise_key_installed == _TRUE) {\n\t\t\tstatus = _STATS_REFUSED_TEMPORARILY_;\n\t\t\trtw_sa_query_start(padapter, pstat);\n\t\t}\n$1/'
+mutant "an accepted request leaves AUTH_SUCCESS set" $M \
+	's/\tpstat->state &= ~WIFI_FW_AUTH_SUCCESS;\n(\tpstat->state \|= WIFI_FW_ASSOC_SUCCESS;)/$1/'
+mutant "the class 2 check moves the station to ASSOC_STATE" $M \
+	's/\tif \(!\(pstat->state & \(WIFI_FW_AUTH_SUCCESS \| WIFI_FW_ASSOC_SUCCESS\)\)\) \{\n\t\tstatus = _RSON_CLS2_;\n\t\tgoto asoc_class2_error;\n\t\}\n/\tif (!(pstat->state \& WIFI_FW_AUTH_SUCCESS)) {\n\t\tif (!(pstat->state \& WIFI_FW_ASSOC_SUCCESS)) {\n\t\t\tstatus = _RSON_CLS2_;\n\t\t\tgoto asoc_class2_error;\n\t\t}\n\t\tpstat->state \&= ~WIFI_FW_ASSOC_SUCCESS;\n\t\tpstat->state |= WIFI_FW_ASSOC_STATE;\n\t} else {\n\t\tpstat->state \&= ~WIFI_FW_AUTH_SUCCESS;\n\t\tpstat->state |= WIFI_FW_ASSOC_STATE;\n\t}\n/'
+mutant "a refusal zeroes the AID" $M \
+	's/(OnAssocReqFail:\n.*?)(\tif \(frame_type == WIFI_ASSOCREQ\)\n\t\tissue_asocrsp\(padapter, status, pstat, WIFI_ASSOCRSP\);)/$1\tpstat->cmn.aid = 0;\n$2/s'
+
 rm -rf "$tmp"
 echo "ap-auth-test mutants: $total, $fail not killed"
 [ "$fail" = 0 ]

@@ -2774,6 +2774,29 @@ unsigned int OnAssocReq(_adapter *padapter, union recv_frame *precv_frame)
 
 	RTW_INFO("%s\n", __FUNCTION__);
 
+#ifdef CONFIG_IEEE80211W
+	/*
+	 * 802.11w: a (re)association request is never protected, so it cannot
+	 * speak for a station whose association is: one with management frame
+	 * protection and its pairwise key in place. It is refused with status
+	 * 30 and the association comeback time (issue_asocrsp()), and the SA
+	 * Query asks the station whether it is still associated, before
+	 * anything of the entry changes: its state, the elements of its
+	 * association, the request kept for hostapd. One that restarted does
+	 * not answer; its old association ends when the query times out
+	 * (sa_query_timer_hdl()), and it associates again after that. A forged
+	 * request changes nothing. hostapd does the same (check_sa_query()).
+	 */
+	if ((pstat->flags & WLAN_STA_MFP) && pstat->bpairwise_key_installed == _TRUE) {
+		rtw_sa_query_start(padapter, pstat);
+#ifdef CONFIG_NATIVEAP_MLME
+		issue_asocrsp(padapter, _STATS_REFUSED_TEMPORARILY_, pstat
+			, frame_type == WIFI_ASSOCREQ ? WIFI_ASSOCRSP : WIFI_REASSOCRSP);
+#endif
+		return _FAIL;
+	}
+#endif /* CONFIG_IEEE80211W */
+
 	if (pstat->authalg == WLAN_AUTH_SAE) {
 		/* WPA3-SAE */
 		if (((pstat->state) & WIFI_FW_AUTH_NULL)) {
@@ -2785,18 +2808,16 @@ unsigned int OnAssocReq(_adapter *padapter, union recv_frame *precv_frame)
 		}
 	}
 
-	/* check if this stat has been successfully authenticated/assocated */
-	if (!((pstat->state) & WIFI_FW_AUTH_SUCCESS)) {
-		if (!((pstat->state) & WIFI_FW_ASSOC_SUCCESS)) {
-			status = _RSON_CLS2_;
-			goto asoc_class2_error;
-		} else {
-			pstat->state &= (~WIFI_FW_ASSOC_SUCCESS);
-			pstat->state |= WIFI_FW_ASSOC_STATE;
-		}
-	} else {
-		pstat->state &= (~WIFI_FW_AUTH_SUCCESS);
-		pstat->state |= WIFI_FW_ASSOC_STATE;
+	/*
+	 * Authenticated or associated, or the request is a class 2 frame. The
+	 * state changes when the request is accepted (below), not before: a
+	 * refused request leaves an association associated and an
+	 * authentication authenticated, as it found them (hostapd keeps its
+	 * station as it was too), so an authenticated station may ask again.
+	 */
+	if (!(pstat->state & (WIFI_FW_AUTH_SUCCESS | WIFI_FW_ASSOC_SUCCESS))) {
+		status = _RSON_CLS2_;
+		goto asoc_class2_error;
 	}
 
 #if 0/* todo:tkip_countermeasures */
@@ -2935,47 +2956,37 @@ unsigned int OnAssocReq(_adapter *padapter, union recv_frame *precv_frame)
 		RTW_INFO(FUNC_ADPT_FMT" allocate new AID=%d\n", FUNC_ADPT_ARG(padapter), pstat->cmn.aid);
 	}
 
-	pstat->state &= (~WIFI_FW_ASSOC_STATE);
+	pstat->state &= ~WIFI_FW_AUTH_SUCCESS;
 	pstat->state |= WIFI_FW_ASSOC_SUCCESS;
 	/* RTW_INFO("==================%s, %d,  (%x), bpairwise_key_installed=%d, MAC:"MAC_FMT"\n"
 	, __func__, __LINE__, pstat->state, pstat->bpairwise_key_installed, MAC_ARG(pstat->cmn.mac_addr)); */
-#ifdef CONFIG_IEEE80211W
-	if ((pstat->bpairwise_key_installed != _TRUE && (pstat->flags & WLAN_STA_MFP)) 
-		|| !(pstat->flags & WLAN_STA_MFP))
-#endif /* CONFIG_IEEE80211W */
-	{
-		_enter_critical_bh(&pstapriv->auth_list_lock, &irqL);
-		if (!rtw_is_list_empty(&pstat->auth_list)) {
-			rtw_list_delete(&pstat->auth_list);
-			pstapriv->auth_list_cnt--;
-		}
-		_exit_critical_bh(&pstapriv->auth_list_lock, &irqL);
-
-		_enter_critical_bh(&pstapriv->asoc_list_lock, &irqL);
-		if (rtw_is_list_empty(&pstat->asoc_list)) {
-			pstat->expire_to = pstapriv->expire_to;
-			rtw_list_insert_tail(&pstat->asoc_list, &pstapriv->asoc_list);
-			pstapriv->asoc_list_cnt++;
-		}
-		_exit_critical_bh(&pstapriv->asoc_list_lock, &irqL);
+	/*
+	 * No protected association reaches this point: the 802.11w check at
+	 * the top refused it, on the entry as it was. So the request is
+	 * accepted as it is, whatever protection it now asks for.
+	 */
+	_enter_critical_bh(&pstapriv->auth_list_lock, &irqL);
+	if (!rtw_is_list_empty(&pstat->auth_list)) {
+		rtw_list_delete(&pstat->auth_list);
+		pstapriv->auth_list_cnt--;
 	}
+	_exit_critical_bh(&pstapriv->auth_list_lock, &irqL);
+
+	_enter_critical_bh(&pstapriv->asoc_list_lock, &irqL);
+	if (rtw_is_list_empty(&pstat->asoc_list)) {
+		pstat->expire_to = pstapriv->expire_to;
+		rtw_list_insert_tail(&pstat->asoc_list, &pstapriv->asoc_list);
+		pstapriv->asoc_list_cnt++;
+	}
+	_exit_critical_bh(&pstapriv->asoc_list_lock, &irqL);
 
 	/* now the station is qualified to join our BSS...	 */
 	if (pstat && (pstat->state & WIFI_FW_ASSOC_SUCCESS) && (_STATS_SUCCESSFUL_ == status)) {
 #ifdef CONFIG_NATIVEAP_MLME
-#ifdef CONFIG_IEEE80211W
-		if ((pstat->bpairwise_key_installed != _TRUE && (pstat->flags & WLAN_STA_MFP)) 
-			|| !(pstat->flags & WLAN_STA_MFP))
-#endif /* CONFIG_IEEE80211W */
-		{
-			/* .1 bss_cap_update & sta_info_update */
-			bss_cap_update_on_sta_join(padapter, pstat);
-			sta_info_update(padapter, pstat);
-		}
-#ifdef CONFIG_IEEE80211W
-		if (pstat->bpairwise_key_installed == _TRUE && (pstat->flags & WLAN_STA_MFP))
-			status = _STATS_REFUSED_TEMPORARILY_;
-#endif /* CONFIG_IEEE80211W */
+		/* .1 bss_cap_update & sta_info_update */
+		bss_cap_update_on_sta_join(padapter, pstat);
+		sta_info_update(padapter, pstat);
+
 		/* .2 issue assoc rsp before notify station join event. */
 		if (frame_type == WIFI_ASSOCREQ)
 			issue_asocrsp(padapter, status, pstat, WIFI_ASSOCRSP);
@@ -2997,20 +3008,8 @@ unsigned int OnAssocReq(_adapter *padapter, union recv_frame *precv_frame)
 		}
 		_exit_critical_bh(&pstat->lock, &irqL);
 #endif /* CONFIG_IOCTL_CFG80211 */
-#ifdef CONFIG_IEEE80211W
-		if ((pstat->bpairwise_key_installed != _TRUE && (pstat->flags & WLAN_STA_MFP)) 
-			|| !(pstat->flags & WLAN_STA_MFP))
-#endif /* CONFIG_IEEE80211W */
-		{
-			/* .3-(1) report sta add event */
-			report_add_sta_event(padapter, pstat->cmn.mac_addr);
-		}
-#ifdef CONFIG_IEEE80211W
-		if (pstat->bpairwise_key_installed == _TRUE && (pstat->flags & WLAN_STA_MFP)) {
-			RTW_INFO(MAC_FMT"\n", MAC_ARG(pstat->cmn.mac_addr));
-			rtw_sa_query_start(padapter, pstat);
-		}
-#endif /* CONFIG_IEEE80211W */
+		/* .3-(1) report sta add event */
+		report_add_sta_event(padapter, pstat->cmn.mac_addr);
 #endif /* CONFIG_NATIVEAP_MLME */
 	}
 
@@ -3028,7 +3027,14 @@ OnAssocReqFail:
 
 
 #ifdef CONFIG_NATIVEAP_MLME
-	pstat->cmn.aid = 0;
+	/*
+	 * The refusal names the station's AID as it is, 0 for one that has
+	 * none (an AID is assigned only to a request that is accepted, and
+	 * after the last refusal). Zeroed here, an associated station's AID
+	 * left the table of AIDs leading to an entry that no longer held it:
+	 * never handed out again, and still there after the entry was freed
+	 * (rtw_free_stainfo() releases the AID the entry holds).
+	 */
 	if (frame_type == WIFI_ASSOCREQ)
 		issue_asocrsp(padapter, status, pstat, WIFI_ASSOCRSP);
 	else

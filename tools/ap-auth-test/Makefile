@@ -40,15 +40,20 @@ extract.h: $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_sta_mgt.c shim.h
 		'include/rtw_mlme_ext.h:#define[[:space:]]+WIFI_FW_ASSOC_STATE[[:space:]]+0x00002000$$' \
 		'include/rtw_mlme_ext.h:#define[[:space:]]+WIFI_FW_ASSOC_SUCCESS[[:space:]]+0x00004000$$' \
 		'include/rtw_mlme_ext.h:#define _HW_STATE_AP_[[:space:]]+0x03$$' 'include/rtw_mlme.h:#define WIFI_ASOC_STATE[[:space:]]+0x00000001' \
-		'include/rtw_mlme.h:^	dot11AuthAlgrthm_8021X,$$' 'include/rtw_security.h:#define IEEE80211W_RIGHT_KEY	0x0$$'; do \
+		'include/rtw_mlme.h:^	dot11AuthAlgrthm_8021X,$$' 'include/rtw_security.h:#define IEEE80211W_RIGHT_KEY	0x0$$' \
+		'include/wifi.h:_STATS_REFUSED_TEMPORARILY_[[:space:]]+= 30,' 'include/wifi.h:_RSON_CLS2_[[:space:]]+= 6,' \
+		'include/wifi.h:_STATS_FAILURE_[[:space:]]+= 1,' 'include/wifi.h:#define _ASOCREQ_IE_OFFSET_[[:space:]]+4' \
+		'include/wifi.h:#define _REASOCREQ_IE_OFFSET_[[:space:]]+10' 'include/wifi.h:WIFI_REASSOCREQ[[:space:]]+= \(BIT\(5\) \| WIFI_MGT_TYPE\),' \
+		'include/wifi.h:WIFI_REASSOCRSP[[:space:]]+= \(BIT\(5\) \| BIT\(4\) \| WIFI_MGT_TYPE\),' 'include/wifi.h:WIFI_ASSOCRSP[[:space:]]+= \(BIT\(4\) \| WIFI_MGT_TYPE\),' \
+		'include/ieee80211.h:#define WLAN_STA_HT BIT\(11\)$$' 'include/ieee80211.h:#define WLAN_STA_VHT BIT\(14\)$$'; do \
 		f=$${c%%:*}; p=$${c#*:}; grep -Eq "$$p" $(INC)/../$$f || { echo "shim.h: '$$p' not in $$f"; exit 1; }; done
 	@grep -q '^	dot11AuthAlgrthm_Open = 0,$$' $(INC)/rtw_mlme.h || { echo "shim.h: dot11AuthAlgrthmNum differs"; exit 1; }
-	awk '/^unsigned int OnAuth\(/ || /^unsigned int OnAction_sa_query\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_mlme_ext.c > $@
+	awk '/^unsigned int OnAuth\(/ || /^unsigned int OnAction_sa_query\(/ || /^unsigned int OnAssocReq\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_mlme_ext.c > $@
 	awk '/^struct\tsta_info \*rtw_alloc_stainfo\(/ || /^void _rtw_init_stainfo\(struct sta_info \*psta\)$$/ || \
 	     /^u32\trtw_free_stainfo\(/ || /^struct sta_info \*rtw_get_stainfo_locked\(/ || \
 	     /^struct sta_info \*rtw_get_stainfo\(/ { p = 1 } \
 	     p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_sta_mgt.c >> $@
-	@for f in 'unsigned int OnAuth\(' 'unsigned int OnAction_sa_query\(' 'struct	sta_info \*rtw_alloc_stainfo\(' 'void _rtw_init_stainfo\(' 'u32	rtw_free_stainfo\(' \
+	@for f in 'unsigned int OnAuth\(' 'unsigned int OnAction_sa_query\(' 'unsigned int OnAssocReq\(' 'struct	sta_info \*rtw_alloc_stainfo\(' 'void _rtw_init_stainfo\(' 'u32	rtw_free_stainfo\(' \
 		'struct sta_info \*rtw_get_stainfo_locked\(' 'struct sta_info \*rtw_get_stainfo\('; do \
 		[ "$$(grep -Ec "^$$f" $@)" = 1 ] || { echo "extract.h: '$$f' not found once in the sources"; rm -f $@; exit 1; }; done
 
