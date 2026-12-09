@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: MIT
+# SPDX-FileCopyrightText: 2026 Andrei (https://github.com/Andrei-Dr) and contributors
+#
+# Licensing of the files that cannot carry their own SPDX header (https://reuse.software). The Python SDK and
+# its manifest are MIT (python/, api/, tools/api-manifest/, docs/sdk/, docs/API.md, AGENTS.md); the driver is
+# GPL-2.0 (LICENSE). License texts: LICENSES/.
+version = 1
+
+[[annotations]]
+path = ["api/*.json", "api/api.lock", "api/schema/*.json"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 Andrei (https://github.com/Andrei-Dr) and contributors"
+SPDX-License-Identifier = "MIT"
+
+# Command and attribute names in enum order, extracted from the kernel's include/uapi/linux/nl80211.h (ISC).
+[[annotations]]
+path = "api/vendor/**"
+precedence = "aggregate"
+SPDX-FileCopyrightText = [
+    "2006-2010 Johannes Berg <johannes@sipsolutions.net>",
+    "2008 Michael Wu <flamingice@sourmilk.net>",
+    "2008 Luis Carlos Cobo <luisca@cozybit.com>",
+    "2008 Michael Buesch <m@bues.ch>",
+    "2008, 2009 Luis R. Rodriguez <lrodriguez@atheros.com>",
+    "2008 Jouni Malinen <jouni.malinen@atheros.com>",
+    "2008 Colin McCabe <colin@cozybit.com>",
+    "2015-2017 Intel Deutschland GmbH",
+    "2018-2024 Intel Corporation",
+]
+SPDX-License-Identifier = "ISC"
+
+[[annotations]]
+path = ["python/README.md", "docs/sdk/**", "docs/API.md", "AGENTS.md", "python/tests/**/*.txt", "python/tests/**/*.json"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 Andrei (https://github.com/Andrei-Dr) and contributors"
+SPDX-License-Identifier = "MIT"

@@ -10,6 +10,8 @@
 #   make check          the unit tests in every venv
 #   make check-tree TREE=DIR
 #                       the same tests on another tree (an export of a commit)
+#   make check-license  every SDK file is MIT with the credit line (REUSE: reuse
+#                       lint-file + reuse spdx from .venv-dev), and its mutant
 #   make check-install [REV=HEAD]
 #                       the install forms the docs print, against commit REV:
 #                       wheel and sdist, pip install git+file://, pip install -e
@@ -24,7 +26,7 @@ VENVS := .venv-311 .venv-312 .venv-new .venv-newn
 TREE ?= ..
 REV ?= HEAD
 
-.PHONY: check check-tree check-install venv clean
+.PHONY: check check-tree check-license check-install venv clean
 
 check:
 	@$(MAKE) --no-print-directory check-tree TREE=..
@@ -38,6 +40,10 @@ check-tree:
 		(cd "$(TREE)/python" && PYTHONDONTWRITEBYTECODE=1 "$(CURDIR)/$$v/bin/python" -m pytest -q -p no:cacheprovider tests); \
 	done; echo "python check: $(words $(VENVS)) of $(words $(VENVS)) venvs passed"
 
+check-license:
+	@test -x .venv-dev/bin/reuse || { echo "check-license: FAILED: .venv-dev missing (make venv)"; exit 1; }
+	sh check-license.sh $(TREE) $(CURDIR)/.venv-dev
+
 check-install:
 	python3 install_check.py --repo .. --rev $(REV) --python "$$(uv python find $(PY_OLD))"
 
@@ -47,6 +53,7 @@ venv:
 	uv venv -q --allow-existing -p $(PY_MID) .venv-312 && VIRTUAL_ENV=.venv-312 uv pip install -q pyroute2==$(PR_NEW) pytest
 	uv venv -q --allow-existing -p $(PY_NEW) .venv-new && VIRTUAL_ENV=.venv-new uv pip install -q pyroute2==$(PR_FLOOR) pytest
 	uv venv -q --allow-existing -p $(PY_NEW) .venv-newn && VIRTUAL_ENV=.venv-newn uv pip install -q pyroute2==$(PR_NEW) pytest
+	uv venv -q --allow-existing -p $(PY_OLD) .venv-dev && VIRTUAL_ENV=.venv-dev uv pip install -q 'reuse[charset-normalizer]'
 
 clean:
 	rm -rf build dist .pytest_cache
