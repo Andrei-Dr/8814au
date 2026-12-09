@@ -22,6 +22,16 @@
  * MPDU of an A-MPDU, and a transmitter can put another PPDU's values on its
  * frames.
  *
+ * A match has no bound in time. The RX descriptor has a TSFL field, but on
+ * this chip in monitor mode it holds one value for every frame (the TSF it
+ * is latched from does not run; measured on hardware, and the driver reads
+ * the field nowhere: rtl8814a_rx_fill_attrib()). Nothing else the path has
+ * dates a frame on the air: the host's clock dates its delivery, which a USB
+ * transfer and the receive tasklet put behind the air by a delay that varies
+ * with the load. So the A-MPDUs before and after a lost first MPDU match when the
+ * sender repeated rate and seed, however far apart they were, until another
+ * frame ends the first: one more reason a match is a guess.
+ *
  * An aggregated MPDU with a good FCS, without a PHY status of its own, that
  * is no match is an orphan: its A-MPDU's first MPDU did not reach this path
  * (lost on the air, dropped by the MAC for its FCS, skipped by the walk of a
