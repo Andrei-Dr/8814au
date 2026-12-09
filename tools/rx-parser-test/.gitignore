@@ -10,3 +10,4 @@ __pycache__/
 getters_extract.h
 wep_extract.h
 keys_extract.h
+reformat.*
