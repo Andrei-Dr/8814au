@@ -1134,5 +1134,50 @@ class TxPowerUp(TxBase):
         self.assertIn('NOT RESTORED', said)
 
 
+class WriteJson(unittest.TestCase):
+    """The recorder runs as root and writes into a directory it may not own: a name planted there never redirects a
+    write, and what it writes is readable by its owner only."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.d = self.tmp.name
+        self.victim = os.path.join(self.d, 'victim')
+        with open(self.victim, 'w') as f:
+            f.write('ORIGINAL\n')
+        self.path = os.path.join(self.d, 'get_wiphy.json')
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def victim_kept(self):
+        with open(self.victim) as f:
+            self.assertEqual(f.read(), 'ORIGINAL\n')
+
+    def written(self):
+        self.assertFalse(os.path.islink(self.path))
+        with open(self.path) as f:
+            self.assertEqual(json.load(f), {'x': 1})
+        self.assertEqual(os.stat(self.path).st_mode & 0o777, 0o600)
+        self.assertEqual(sorted(os.listdir(self.d)), ['get_wiphy.json', 'victim'])
+
+    def test_a_planted_link_at_the_old_temporary_name_is_never_written_through(self):
+        os.symlink(self.victim, self.path + '.tmp')
+        record.write_json(self.path, {'x': 1})
+        self.victim_kept()
+        os.unlink(self.path + '.tmp')
+        self.written()
+
+    def test_a_planted_link_at_the_fixture_s_name_is_replaced_not_followed(self):
+        os.symlink(self.victim, self.path)
+        record.write_json(self.path, {'x': 1})
+        self.victim_kept()
+        self.written()
+
+    def test_a_write_that_fails_leaves_nothing_behind(self):
+        with self.assertRaises(TypeError):
+            record.write_json(self.path, {'x': object()})
+        self.assertEqual(os.listdir(self.d), ['victim'])
+
+
 if __name__ == '__main__':
     unittest.main()
