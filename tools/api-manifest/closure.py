@@ -291,6 +291,7 @@ def check(cat, mp, facts, names, pending, lock):
             errs.append('openrpc.json: %s names x-uapi-enum %s, which the vendored names do not have' % (key, enum))
         elif sch.get('enum') != uapi_words(names, enum):
             errs.append('openrpc.json: %s is not the vendored %s (%s)' % (key, enum, ', '.join(uapi_words(names, enum))))
+    errs.extend(_result_twins(cat))
     for (k, v), used in sorted(pend.items()):
         if _present(k, v, facts, names, mp):
             errs.append('pending.json: %s %s is stale: the facts carry it now; remove the entry' % (k, v))
@@ -298,6 +299,73 @@ def check(cat, mp, facts, names, pending, lock):
             errs.append('pending.json: %s %s is pending but no method requires it' % (k, v))
     listed = ['%s %s' % kv for kv, used in sorted(pend.items()) if used]
     return errs, listed
+
+
+UNKNOWN_WORD = {'type': 'string', 'pattern': '^unknown:[0-9]+$'}
+_REF = '#/components/schemas/'
+
+
+def _refs(schema, comps, seen, inline):
+    """Collect into SEEN the component names SCHEMA reaches through $ref (transitively, each once) and into INLINE
+    the uAPI enums written inline (not as a component's own body) by SCHEMA or by a component it reaches."""
+    if isinstance(schema, dict):
+        ref = schema.get('$ref', '')
+        if ref.startswith(_REF) and ref[len(_REF):] not in seen:
+            key = ref[len(_REF):]
+            seen.add(key)
+            body = comps.get(key)
+            if isinstance(body, dict):
+                for v in body.values():
+                    _refs(v, comps, seen, inline)
+        if 'x-uapi-enum' in schema:
+            inline.add(schema['x-uapi-enum'])
+        for k, v in schema.items():
+            if k != '$ref':
+                _refs(v, comps, seen, inline)
+    elif isinstance(schema, list):
+        for v in schema:
+            _refs(v, comps, seen, inline)
+
+
+def _result_twins(cat):
+    """Rule C3, the result side of a closed uAPI enum: the kernel may send a value newer than the vendored names, so
+    every x-uapi-enum component X has a twin XResult = anyOf [X, unknown:<N>], a result (and x-previous) reaches X
+    only through that twin, and no param takes a twin (a caller names only the words the enum has)."""
+    comps = cat.get('components', {}).get('schemas', {})
+    enums = sorted(k for k, v in comps.items() if isinstance(v, dict) and 'x-uapi-enum' in v)
+    twins = dict(('%sResult' % k, k) for k in enums)
+    errs = []
+    for x in enums:
+        t = comps.get(x + 'Result')
+        if t is None:
+            errs.append('openrpc.json: %s has no result twin %sResult (anyOf [%s, unknown:<N>])' % (x, x, x))
+        elif not isinstance(t, dict) or t.get('anyOf') != [{'$ref': _REF + x}, UNKNOWN_WORD] or \
+                set(t) - {'anyOf', 'description'}:
+            errs.append('openrpc.json: %sResult is not the result twin of %s: anyOf [{"$ref": %s}, %s] (and a '
+                        'description) only' % (x, x, x, UNKNOWN_WORD))
+    # what a twin itself reaches is the closed enum, by design: walk through twins without entering them
+    walk = dict((k, v) for k, v in comps.items() if k not in twins)
+    for m in cat.get('methods', []):
+        name = m.get('name')
+        for where, sch in (('the result', (m.get('result') or {}).get('schema')), ('x-previous', m.get('x-previous'))):
+            if sch is None:
+                continue
+            seen, inline = set(), set()
+            _refs(sch, walk, seen, inline)
+            of = dict((comps[k]['x-uapi-enum'], k) for k in enums)
+            for d in sorted((seen & set(enums)) | set(of[e] for e in inline if e in of)):
+                errs.append('%s: %s reads the uAPI enum %s directly: reference %sResult, so a value newer than the '
+                            'vendored names reads unknown:<N>' % (name, where, d, d))
+            for e in sorted(inline - set(of)):
+                errs.append('%s: %s writes the uAPI enum %s inline: make it a component with its Result twin'
+                            % (name, where, e))
+        for p in m.get('params', []):
+            seen = set()
+            _refs(p.get('schema'), comps, seen, set())
+            for t in sorted(seen & set(twins)):
+                errs.append('%s: param %s takes %s: a param names a word of %s, never unknown:<N>'
+                            % (name, p.get('name'), t, twins[t]))
+    return errs
 
 
 def uapi_words(names, enum):

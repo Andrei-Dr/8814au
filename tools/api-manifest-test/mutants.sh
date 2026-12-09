@@ -162,6 +162,15 @@ mutant "a pending requirement the facts have caught up with" api/nl80211.json \
 mutant "an Rtap key reads a radiotap field the driver does not write" api/openrpc.json \
 	's/"ampdu_ref": "ampdu_status"/"ampdu_ref": "tsft"/' \
 	'x-rtap ampdu_ref reads'
+mutant "a result reads a closed uAPI enum without its unknown twin" api/openrpc.json \
+	's/"mode": \{"\$ref": "#\/components\/schemas\/TxPowerModeResult"\}/"mode": {"\$ref": "#\/components\/schemas\/TxPowerMode"}/' \
+	'iface.set_txpower: the result reads the uAPI enum TxPowerMode directly'
+mutant "a result twin loses its unknown form" api/openrpc.json \
+	's/("DfsStateResult": \{"anyOf": \[\{"\$ref": "#\/components\/schemas\/DfsState"\}), \{"type": "string", "pattern": "\^unknown:\[0-9\]\+\$"\}\]/$1]/' \
+	'DfsStateResult is not the result twin of DfsState'
+mutant "a param takes a result twin" api/openrpc.json \
+	's/"items": \{"\$ref": "#\/components\/schemas\/MonitorFlag"\}, "default": \[\]/"items": {"\$ref": "#\/components\/schemas\/MonitorFlagResult"}, "default": []/' \
+	'param flags takes MonitorFlagResult'
 mutant "a precondition is fixed by an op that cannot set the type" api/openrpc.json \
 	's/"fixed_by": "iface.set_type"/"fixed_by": "iface.set_channel"/' \
 	'fixed_by iface.set_channel cannot set iftype monitor'
