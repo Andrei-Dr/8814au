@@ -3526,9 +3526,10 @@ exit:
 }
 
 /*
- * A "write", "p2p_set", "tdls" or "pm_set" command is a string in extra: the
- * block of the size the private ioctl declares (RTW_WRITE_SET_SIZE for
- * SIOCIWFIRSTPRIV + 0x0, RTW_P2P_SET_SIZE for + 0x10, RTW_TDLS_SET_SIZE for
+ * A "write", "p2p_set", "tdls", "pm_set" or "vendor_ie_set" command is a string
+ * in extra: the block of the size the private ioctl declares
+ * (RTW_WRITE_SET_SIZE for SIOCIWFIRSTPRIV + 0x0, RTW_PRIV_SET_SIZE for + 0x0E
+ * and its subcommands, RTW_P2P_SET_SIZE for + 0x10, RTW_TDLS_SET_SIZE for
  * + 0x14, RTW_PM_SET_SIZE for + 0x16), which the kernel fills from user space
  * to its end whatever length the caller states, so nothing in it ends the
  * string. The stated length
@@ -3544,6 +3545,7 @@ exit:
 #define RTW_WRITE_SET_SIZE	0x7FF
 #define RTW_P2P_SET_SIZE	1024
 #define RTW_TDLS_SET_SIZE	64
+#define RTW_PRIV_SET_SIZE	1024
 #define RTW_PM_SET_SIZE		64
 
 static int rtw_priv_set_str(char *extra, u16 length, u16 size)
@@ -8598,6 +8600,12 @@ static int rtw_pm_set(struct net_device *dev,
 #endif /* CONFIG_RTW_LEGACY_IOCTL */
 #ifdef CONFIG_APPEND_VENDOR_IE_ENABLE
 
+/*
+ * Slot vendor_ie_num as "num,mask,element", the element in hex, ended within
+ * the length bytes at extra; the string's length, or -EINVAL for no such
+ * slot, -ENODATA for an empty one, -ENOSPC for a buffer that cannot hold it
+ * with its terminator (then nothing is written).
+ */
 int rtw_vendor_ie_get_raw_data(struct net_device *dev, u32 vendor_ie_num,
 							   char *extra, u32 length)
 {
@@ -8610,25 +8618,26 @@ int rtw_vendor_ie_get_raw_data(struct net_device *dev, u32 vendor_ie_num,
 	if (vendor_ie_num >= WLAN_MAX_VENDOR_IE_NUM) {
 		RTW_INFO("[%s] only support %d vendor ie\n", __func__ ,
 				 WLAN_MAX_VENDOR_IE_NUM);
-		return -EFAULT;
+		return -EINVAL;
 	}
 
 	if (pmlmepriv->vendor_ielen[vendor_ie_num] == 0) {
-		RTW_INFO("[%s]  Fail, vendor_ie_num: %d is not set\n", __func__,
+		RTW_INFO("[%s]  Fail, vendor_ie_num: %u is not set\n", __func__,
 				 vendor_ie_num);
-		return -EFAULT;
-	}
-
-	if (length < 2 * pmlmepriv->vendor_ielen[vendor_ie_num] + 5) {
-		RTW_INFO("[%s]  Fail, buffer size is too small\n", __func__);
-		return -EFAULT;
+		return -ENODATA;
 	}
 
 	vendor_ie_mask = pmlmepriv->vendor_ie_mask[vendor_ie_num];
+	if (length < snprintf(NULL, 0, "%u,%x,", vendor_ie_num, vendor_ie_mask) +
+		     2 * pmlmepriv->vendor_ielen[vendor_ie_num] + 1) {
+		RTW_INFO("[%s]  Fail, buffer size is too small\n", __func__);
+		return -ENOSPC;
+	}
+
 	_rtw_memset(extra, 0, length);
 
 	pstring = extra;
-	pstring += sprintf(pstring, "%d,%x,", vendor_ie_num, vendor_ie_mask);
+	pstring += sprintf(pstring, "%u,%x,", vendor_ie_num, vendor_ie_mask);
 
 	for (j = 0; j < pmlmepriv->vendor_ielen[vendor_ie_num]; j++)
 		pstring += sprintf(pstring, "%02x", pmlmepriv->vendor_ie[vendor_ie_num][j]);
@@ -8676,9 +8685,16 @@ int rtw_vendor_ie_get_data(struct net_device *dev, int vendor_ie_num, char *extr
 
 }
 
+/*
+ * "vendor_ie_get": the slot's number, read from wrqu->data.pointer (the
+ * request is a get, so the kernel copies nothing in) into a zeroed block one
+ * byte longer, since the caller's bytes need not hold a terminator; the slot
+ * as text in extra.
+ */
 int rtw_vendor_ie_get(struct net_device *dev, struct iw_request_info *info, union iwreq_data *wrqu, char *extra)
 {
-	int ret = 0, vendor_ie_num = 0, cmdlen;
+	int ret = 0, cmdlen;
+	u32 vendor_ie_num;
 	struct iw_point *p;
 	u8 *ptmp;
 
@@ -8687,7 +8703,7 @@ int rtw_vendor_ie_get(struct net_device *dev, struct iw_request_info *info, unio
 	if (0 == cmdlen)
 		return -EINVAL;
 
-	ptmp = (u8 *)rtw_malloc(cmdlen);
+	ptmp = (u8 *)rtw_zmalloc(cmdlen + 1);
 	if (NULL == ptmp)
 		return -ENOMEM;
 
@@ -8695,88 +8711,97 @@ int rtw_vendor_ie_get(struct net_device *dev, struct iw_request_info *info, unio
 		ret = -EFAULT;
 		goto exit;
 	}
-	ret = sscanf(ptmp , "%d", &vendor_ie_num);
-	if (vendor_ie_num > WLAN_MAX_VENDOR_IE_NUM - 1) {
-		ret = -EFAULT;
+	if (sscanf(ptmp, "%u", &vendor_ie_num) != 1 ||
+	    vendor_ie_num >= WLAN_MAX_VENDOR_IE_NUM) {
+		ret = -EINVAL;
 		goto exit;
 	}
 
 	wrqu->data.length = rtw_vendor_ie_get_data(dev, vendor_ie_num, extra);
 
 exit:
-	rtw_mfree(ptmp, cmdlen);
+	rtw_mfree(ptmp, cmdlen + 1);
 
-	return 0;
+	return ret;
 }
 
+/*
+ * "vendor_ie_set" (and rtw_vendor_ie_set_api()): "num,mask,element", the
+ * element in hex. A mask of 0 clears slot num; any other mask stores the
+ * element in it for the frames the mask names. The element has to be one:
+ * a vendor specific ID, a length that matches the bytes that follow, room
+ * for an OUI. It is checked whole before the slot is touched, so a request
+ * it refuses (-EINVAL) leaves the slot as it was. 0 when done.
+ *
+ * The limit counts hex digits, as it always has: WLAN_MAX_VENDOR_IE_LEN of
+ * them, so at most 127 bytes an element.
+ */
 int rtw_vendor_ie_set(struct net_device *dev, struct iw_request_info *info, union iwreq_data *wrqu, char *extra)
 {
-	int ret = 0, i , len = 0 , totoal_ie_len = 0 , total_ie_len_byte = 0;
 	_adapter *padapter = (_adapter *)rtw_netdev_priv(dev);
 	struct mlme_priv *pmlmepriv = &(padapter->mlmepriv);
-	u32 vendor_ie_mask = 0;
-	u32 vendor_ie_num = 0;
 	u32 vendor_ie_mask_max = BIT(WLAN_MAX_VENDOR_IE_MASK_MAX) - 1;
-	u32 id, elen;
+	u32 vendor_ie_num, vendor_ie_mask;
+	u8 ie[WLAN_MAX_VENDOR_IE_LEN / 2];
+	size_t hex_len, ie_len;
+	char *hex;
+	int n = 0;
 
-	ret = sscanf(extra, "%d,%x,%*s", &vendor_ie_num , &vendor_ie_mask);
-	if (strrchr(extra , ','))
-		extra = strrchr(extra , ',') + 1;
-	else
+	if (sscanf(extra, "%u,%x%n", &vendor_ie_num, &vendor_ie_mask, &n) != 2)
 		return -EINVAL;
-	totoal_ie_len = strlen(extra);
-	RTW_INFO("[%s] vendor_ie_num = %d , vendor_ie_mask = 0x%x , vendor_ie = %s , len = %d\n", __func__ , vendor_ie_num , vendor_ie_mask , extra  , totoal_ie_len);
+	hex = extra + n;
+	if (*hex == ',')
+		hex++;
+	else if (*hex != '\0')
+		return -EINVAL;
+	hex_len = strlen(hex);
+	RTW_INFO("[%s] vendor_ie_num = %u , vendor_ie_mask = 0x%x , vendor_ie = %s , len = %zu\n", __func__ , vendor_ie_num , vendor_ie_mask , hex , hex_len);
 
-	if (vendor_ie_num  > WLAN_MAX_VENDOR_IE_NUM - 1) {
+	if (vendor_ie_num >= WLAN_MAX_VENDOR_IE_NUM) {
 		RTW_INFO("[%s] Fail, only support %d vendor ie\n", __func__ , WLAN_MAX_VENDOR_IE_NUM);
-		return -EFAULT;
+		return -EINVAL;
 	}
 
-	if (totoal_ie_len > WLAN_MAX_VENDOR_IE_LEN) {
+	if (hex_len > WLAN_MAX_VENDOR_IE_LEN) {
 		RTW_INFO("[%s] Fail , not support ie length extend %d\n", __func__ , WLAN_MAX_VENDOR_IE_LEN);
-		return -EFAULT;
+		return -EINVAL;
 	}
 
 	if (vendor_ie_mask > vendor_ie_mask_max) {
 		RTW_INFO("[%s] Fail, not support vendor_ie_mask more than 0x%x\n", __func__ , vendor_ie_mask_max);
-		return -EFAULT;
+		return -EINVAL;
 	}
 
 	if (vendor_ie_mask == 0) {
-		RTW_INFO("[%s] Clear vendor_ie_num %d group\n", __func__ , vendor_ie_num);
-		goto _clear_path;
-	}
-
-	if (totoal_ie_len % 2 != 0) {
-		RTW_INFO("[%s]  Fail , IE length = %zu is odd\n" , __func__ , strlen(extra));
-		return -EFAULT;
-	}
-
-	if (totoal_ie_len > 0) {
-		for (i = 0  ; i < strlen(extra) ; i += 2) {
-			pmlmepriv->vendor_ie[vendor_ie_num][len] = key_2char2num(extra[i] , extra[i + 1]);
-			if (len == 0) {
-				id = pmlmepriv->vendor_ie[vendor_ie_num][len];
-				if (id != WLAN_EID_VENDOR_SPECIFIC) {
-					RTW_INFO("[%s] Fail , VENDOR SPECIFIC IE ID \"%x\" was not correct\n", __func__ , id);
-					goto _clear_path;
-				}
-			} else if (len == 1) {
-				total_ie_len_byte = (totoal_ie_len / 2) - 2;
-				elen = pmlmepriv->vendor_ie[vendor_ie_num][len];
-				if (elen != total_ie_len_byte) {
-					RTW_INFO("[%s] Fail , Input IE length = \"%d\"(hex:%x) bytes , not match input total IE context length \"%d\" bytes\n", __func__ , elen , elen ,
-						 total_ie_len_byte);
-					goto _clear_path;
-				}
-			}
-			len++;
-		}
-		pmlmepriv->vendor_ielen[vendor_ie_num] = len;
-	} else
+		RTW_INFO("[%s] Clear vendor_ie_num %u group\n", __func__ , vendor_ie_num);
+		_rtw_memset(pmlmepriv->vendor_ie[vendor_ie_num], 0, sizeof(pmlmepriv->vendor_ie[vendor_ie_num]));
 		pmlmepriv->vendor_ielen[vendor_ie_num] = 0;
+		pmlmepriv->vendor_ie_mask[vendor_ie_num] = 0;
+		return 0;
+	}
 
-
+	if (hex_len % 2 != 0) {
+		RTW_INFO("[%s]  Fail , IE length = %zu is odd\n" , __func__ , hex_len);
+		return -EINVAL;
+	}
+	ie_len = hex_len / 2;
+	if (hex2bin(ie, hex, ie_len)) {
+		RTW_INFO("[%s] Fail , IE \"%s\" is not hex\n", __func__ , hex);
+		return -EINVAL;
+	}
+	if (ie_len < 2 || ie[0] != WLAN_EID_VENDOR_SPECIFIC) {
+		RTW_INFO("[%s] Fail , not a VENDOR SPECIFIC IE\n", __func__);
+		return -EINVAL;
+	}
+	if (ie[1] != ie_len - 2) {
+		RTW_INFO("[%s] Fail , Input IE length = \"%d\"(hex:%x) bytes , not match input total IE context length \"%zu\" bytes\n", __func__ , ie[1] , ie[1] ,
+			 ie_len - 2);
+		return -EINVAL;
+	}
+	if (ie[1] < 3) {
+		RTW_INFO("[%s] Fail , IE length %d leaves no room for an OUI\n", __func__ , ie[1]);
+		return -EINVAL;
+	}
 
 	if (vendor_ie_mask & WIFI_BEACON_VENDOR_IE_BIT)
 		RTW_INFO("[%s] Beacon append vendor ie\n", __func__);
@@ -8795,15 +8820,11 @@ int rtw_vendor_ie_set(struct net_device *dev, struct iw_request_info *info, unio
 		RTW_INFO("[%s] P2P Probe Resp append vendor ie\n", __func__);
 #endif
 
+	_rtw_memcpy(pmlmepriv->vendor_ie[vendor_ie_num], ie, ie_len);
+	pmlmepriv->vendor_ielen[vendor_ie_num] = ie_len;
 	pmlmepriv->vendor_ie_mask[vendor_ie_num] = vendor_ie_mask;
 
-	return ret;
-
-_clear_path:
-	_rtw_memset(pmlmepriv->vendor_ie[vendor_ie_num] , 0 , sizeof(u32) * WLAN_MAX_VENDOR_IE_LEN);
-	pmlmepriv->vendor_ielen[vendor_ie_num] = 0;
-	pmlmepriv->vendor_ie_mask[vendor_ie_num] = 0;
-	return -EFAULT;
+	return 0;
 }
 #endif
 #ifdef CONFIG_RTW_LEGACY_IOCTL
@@ -10784,10 +10805,14 @@ static int rtw_priv_set(struct net_device *dev,
 		return rtw_ap_wowlan_ctrl(dev, info, wdata, extra);
 #endif
 #ifdef CONFIG_APPEND_VENDOR_IE_ENABLE
-	case VENDOR_IE_SET:
+	case VENDOR_IE_SET: {
+		int ret = rtw_priv_set_str(extra, wrqu->length, RTW_PRIV_SET_SIZE);
+
 		RTW_INFO("set case VENDOR_IE_SET\n");
-		rtw_vendor_ie_set(dev , info , wdata , extra);
-		break;
+		if (ret)
+			return ret;
+		return rtw_vendor_ie_set(dev, info, wdata, extra);
+	}
 #endif
 	default:
 		return -EIO;
@@ -10850,8 +10875,7 @@ static int rtw_priv_get(struct net_device *dev,
 #ifdef CONFIG_APPEND_VENDOR_IE_ENABLE
 			case VENDOR_IE_GET:
 				RTW_INFO("get case VENDOR_IE_GET\n");
-				rtw_vendor_ie_get(dev , info , wdata , extra);
-				break;
+				return rtw_vendor_ie_get(dev, info, wdata, extra);
 #endif
 			default:
 				return -EIO;

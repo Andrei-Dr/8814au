@@ -19,6 +19,7 @@ typedef uint8_t u8;
 typedef uint16_t u16;
 typedef uint32_t u32;
 typedef int32_t s32;
+typedef uint16_t __u16;
 
 #define _TRUE			1
 #define _FALSE			0
@@ -71,10 +72,37 @@ struct wifidirect_info {
 	u8 profileindex;
 };
 
+/* as include/wifi.h has them, with CONFIG_APPEND_VENDOR_IE_ENABLE and CONFIG_P2P */
+#define BIT(x)				(1U << (x))
+#define WLAN_EID_VENDOR_SPECIFIC	221
+#define WLAN_MAX_VENDOR_IE_LEN		255
+#define WLAN_MAX_VENDOR_IE_NUM		5
+#define WIFI_BEACON_VENDOR_IE_BIT	BIT(0)
+#define WIFI_PROBEREQ_VENDOR_IE_BIT	BIT(1)
+#define WIFI_PROBERESP_VENDOR_IE_BIT	BIT(2)
+#define WIFI_ASSOCREQ_VENDOR_IE_BIT	BIT(3)
+#define WIFI_ASSOCRESP_VENDOR_IE_BIT	BIT(4)
+#define WIFI_P2P_PROBEREQ_VENDOR_IE_BIT	BIT(5)
+#define WIFI_P2P_PROBERESP_VENDOR_IE_BIT	BIT(6)
+#define WLAN_MAX_VENDOR_IE_MASK_MAX	7
+
+/* the vendor IE fields of include/rtw_mlme.h, in their order */
+struct mlme_priv {
+	u32 vendor_ie_mask[WLAN_MAX_VENDOR_IE_NUM];
+	u8 vendor_ie[WLAN_MAX_VENDOR_IE_NUM][WLAN_MAX_VENDOR_IE_LEN];
+	u32 vendor_ielen[WLAN_MAX_VENDOR_IE_NUM];
+};
+
+/* what follows mlmepriv: a write past its end changes it */
+#define T_GUARD		0xa5
+#define T_GUARD_LEN	1024
+
 typedef struct {
 	int bup;
 	int cannot_run;
 	struct wifidirect_info wdinfo;
+	struct mlme_priv mlmepriv;
+	u8 guard[T_GUARD_LEN];
 } _adapter, *PADAPTER;
 
 struct net_device {
@@ -128,6 +156,20 @@ static void *rtw_zmalloc(size_t n)
 	for (i = 0; i < T_BLOCKS; i++)
 		if (!t_block[i].p) {
 			t_block[i].p = calloc(1, n);
+			t_block[i].n = n;
+			return t_block[i].p;
+		}
+	return NULL;
+}
+
+/* not zeroed: a read of a byte the caller did not write is the sanitizer's */
+static void *rtw_malloc(size_t n)
+{
+	unsigned int i;
+
+	for (i = 0; i < T_BLOCKS; i++)
+		if (!t_block[i].p) {
+			t_block[i].p = malloc(n);
 			t_block[i].n = n;
 			return t_block[i].p;
 		}
@@ -234,19 +276,51 @@ P2P_STUB(rtw_p2p_set_driver_iface)
 /* what the handlers cut out with rtw_p2p_set() call */
 static int hal_chk_wl_func(_adapter *a, u8 func) { (void)a; return func == WL_FUNC_MIRACAST; }
 static int rtw_atoi(u8 *s) { return atoi((const char *)s); }
-static u8 key_2char2num(u8 hch, u8 lch) { return (u8)(hch ^ lch); }
+/* core/rtw_ieee80211.c's: 0xff for a character that is not a hex digit */
+static u8 key_char2num(u8 ch)
+{
+	if (ch >= '0' && ch <= '9')
+		return ch - '0';
+	if (ch >= 'a' && ch <= 'f')
+		return ch - 'a' + 10;
+	if (ch >= 'A' && ch <= 'F')
+		return ch - 'A' + 10;
+	return 0xff;
+}
+static u8 key_2char2num(u8 hch, u8 lch) { return (u8)((key_char2num(hch) << 4) | key_char2num(lch)); }
+
+/* the kernel's (lib/hexdump.c): count bytes from 2 * count hex digits, -EINVAL at a non-digit */
+static int hex2bin(u8 *dst, const char *src, size_t count)
+{
+	while (count--) {
+		u8 hi = key_char2num(*src++), lo;
+
+		if (hi == 0xff)
+			return -EINVAL;
+		lo = key_char2num(*src++);
+		if (lo == 0xff)
+			return -EINVAL;
+		*dst++ = (u8)((hi << 4) | lo);
+	}
+	return 0;
+}
 static void set_channel_bwmode(_adapter *a, u8 ch, u8 offset, u8 bw) { (void)a; (void)ch; (void)offset; (void)bw; }
 
 /*
  * The subcommands of rtw_priv_set() and rtw_priv_get() above MP_NULL, with
  * the options that build them: WoWLAN (CONFIG_WOWLAN, CONFIG_AP_WOWLAN) and
  * the indirect SDIO access (CONFIG_SDIO_INDIRECT_ACCESS, an SDIO-only
- * option no build of this USB driver sets), handed on to stubs.
+ * option no build of this USB driver sets), handed on to stubs; the vendor
+ * IE ones (CONFIG_APPEND_VENDOR_IE_ENABLE), to their handlers, cut out too.
  */
 #define CONFIG_WOWLAN
 #define CONFIG_AP_WOWLAN
 #define CONFIG_SDIO_INDIRECT_ACCESS
-enum { MP_WOW_ENABLE = MP_NULL + 4, MP_WOW_SET_PATTERN, MP_AP_WOW_ENABLE, MP_SD_IREAD, MP_SD_IWRITE };
+#define CONFIG_APPEND_VENDOR_IE_ENABLE
+enum {
+	VENDOR_IE_SET = MP_NULL + 1, VENDOR_IE_GET,
+	MP_WOW_ENABLE = MP_NULL + 4, MP_WOW_SET_PATTERN, MP_AP_WOW_ENABLE, MP_SD_IREAD, MP_SD_IWRITE,
+};
 P2P_STUB(rtw_wowlan_ctrl)
 P2P_STUB(rtw_wowlan_set_pattern)
 P2P_STUB(rtw_ap_wowlan_ctrl)
@@ -547,6 +621,232 @@ static void test_priv(void)
 	CHECK(priv(1, 0) == -ENETDOWN && priv(0, 0) == -ENETDOWN);
 }
 
+/*
+ * "vendor_ie_set": the command in the block of the size the ioctl declares
+ * (1024 bytes), length bytes of it stated, the terminator counted.
+ */
+#define T_VIE_SET_SIZE	1024
+
+static int vie_set_block(const char *bytes, size_t n, u16 length)
+{
+	union iwreq_data w;
+	char *extra = malloc(T_VIE_SET_SIZE);
+	int ret;
+
+	if (!extra)
+		abort();
+	memset(extra, 0, T_VIE_SET_SIZE);
+	memcpy(extra, bytes, n);
+	memset(&w, 0, sizeof(w));
+	w.data.flags = VENDOR_IE_SET;
+	w.data.length = length;
+	ret = rtw_priv_set(&ndev, &info, &w, extra);
+	free(extra);
+	return ret;
+}
+
+static int vie_set(const char *cmd)
+{
+	return vie_set_block(cmd, strlen(cmd) + 1, (u16)(strlen(cmd) + 1));
+}
+
+/* "vendor_ie_get": the slot's number at wrqu->data.pointer, the reply in extra (IW_PRIV_SIZE_MASK bytes) */
+#define T_VIE_GET_SIZE	0x7FF
+
+static int vie_get_raw(const char *in, size_t len, int in_user, char *reply, u16 *reply_len)
+{
+	union iwreq_data w;
+	char buf[64];
+	int ret;
+
+	memcpy(buf, in, len);
+	user_set(in_user ? buf : NULL, len);
+	memset(&w, 0, sizeof(w));
+	w.data.pointer = buf;
+	w.data.length = (u16)len;
+	w.data.flags = VENDOR_IE_GET;
+	memset(reply, 0, T_VIE_GET_SIZE);
+	ret = rtw_priv_get(&ndev, &info, &w, reply);
+	*reply_len = w.data.length;
+	CHECK(t_free_mismatch == 0);
+	blocks_reset();
+	return ret;
+}
+
+static int vie_get(const char *in, char *reply, u16 *reply_len)
+{
+	return vie_get_raw(in, strlen(in) + 1, 1, reply, reply_len);
+}
+
+static const u8 t_ie[] = { 0xdd, 0x04, 0x00, 0xe0, 0x4c, 0x01 };
+
+static int slot_is(unsigned int n, const u8 *ie, u32 len, u32 mask)
+{
+	struct mlme_priv *m = &ndev.priv.mlmepriv;
+
+	return m->vendor_ielen[n] == len && m->vendor_ie_mask[n] == mask && !memcmp(m->vendor_ie[n], ie, len);
+}
+
+static int guard_intact(void)
+{
+	unsigned int i;
+
+	for (i = 0; i < T_GUARD_LEN; i++)
+		if (ndev.priv.guard[i] != T_GUARD)
+			return 0;
+	return 1;
+}
+
+static void vie_reset(void)
+{
+	dev_reset();
+	memset(ndev.priv.guard, T_GUARD, T_GUARD_LEN);
+}
+
+static void test_vendor_ie_set(void)
+{
+	static const char *const bad[] = {
+		"5,1,dd0400e04c01",		/* no slot 5 */
+		"-1,1,dd0400e04c01",		/* nor -1 */
+		"x,1,dd0400e04c01",		/* no number */
+		"1",				/* no mask */
+		"1,x,dd0400e04c01",
+		"1,80,dd0400e04c01",		/* a frame the mask does not have */
+		"1,3x,dd0400e04c01",		/* text after the mask */
+		"1,0;dd0400e04c01",		/* text after a clearing mask */
+		"1,1,",				/* a mask with no element */
+		"1,1,dd0400e04c0",		/* half a byte */
+		"1,1,dd0300e04c0",		/* half a byte after a whole element */
+		"1,1,dd0400e04c0g",		/* not hex */
+		"1,1,dd04 0e04c01",
+		"1,1,dc0400e04c01",		/* not a vendor specific element */
+		"1,1,dd0500e04c01",		/* a length the bytes do not match */
+		"1,1,dd0300e04c01",
+		"1,1,dd",			/* no length */
+		"1,1,dd0200e0",			/* no room for an OUI */
+	};
+	char cmd[400];
+	u8 big[127];
+	unsigned int i;
+	int n;
+
+	vie_reset();
+	/* a set answers 0 and stores the element, the mask and its length */
+	CHECK(vie_set("1,3,dd0400e04c01") == 0);
+	CHECK(slot_is(1, t_ie, sizeof(t_ie), 3));
+	CHECK(vie_set("4,7f,DD0400E04C01") == 0);
+	CHECK(slot_is(4, t_ie, sizeof(t_ie), 0x7f));
+
+	/* a request it cannot take is -EINVAL and leaves the slot as it was */
+	for (i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+		CHECK(vie_set(bad[i]) == -EINVAL);
+		CHECK(slot_is(1, t_ie, sizeof(t_ie), 3));
+		if (vie_set(bad[i]) != -EINVAL || !slot_is(1, t_ie, sizeof(t_ie), 3))
+			fprintf(stderr, "  (\"%s\")\n", bad[i]);
+	}
+
+	/* 127 bytes (254 digits) is the longest element; one byte more is refused */
+	big[0] = WLAN_EID_VENDOR_SPECIFIC;
+	big[1] = sizeof(big) - 2;
+	for (i = 2; i < sizeof(big); i++)
+		big[i] = (u8)i;
+	n = snprintf(cmd, sizeof(cmd), "2,1,");
+	for (i = 0; i < sizeof(big); i++)
+		n += snprintf(cmd + n, sizeof(cmd) - n, "%02x", big[i]);
+	CHECK(vie_set(cmd) == 0 && slot_is(2, big, sizeof(big), 1));
+	cmd[6] = '7';		/* the length byte: 0x7d -> 0x7e */
+	cmd[7] = 'e';
+	snprintf(cmd + n, sizeof(cmd) - n, "00");
+	CHECK(vie_set(cmd) == -EINVAL && slot_is(2, big, sizeof(big), 1));
+
+	/* a mask of 0 clears that slot, and only that slot, with or without an element after it */
+	CHECK(vie_set("0,1,dd0400e04c01") == 0);
+	CHECK(vie_set("0,0,") == 0);
+	CHECK(slot_is(0, (const u8 *)"", 0, 0));
+	CHECK(slot_is(1, t_ie, sizeof(t_ie), 3));
+	CHECK(vie_set("4,0") == 0);
+	CHECK(slot_is(4, (const u8 *)"", 0, 0));
+	CHECK(slot_is(1, t_ie, sizeof(t_ie), 3));
+	CHECK(slot_is(2, big, sizeof(big), 1));
+	CHECK(guard_intact());
+	CHECK(vie_set("1,0,dd0400e04c01") == 0 && slot_is(1, (const u8 *)"", 0, 0));
+	{
+		static const u8 zero[WLAN_MAX_VENDOR_IE_LEN];
+
+		CHECK(!memcmp(ndev.priv.mlmepriv.vendor_ie[1], zero, sizeof(zero)));
+	}
+}
+
+static void test_vendor_ie_get(void)
+{
+	char *reply = malloc(T_VIE_GET_SIZE);
+	u16 len;
+
+	if (!reply)
+		abort();
+	vie_reset();
+	CHECK(vie_set("2,3,dd0400e04c01") == 0);
+	/* the slot as text, and its length */
+	CHECK(vie_get("2", reply, &len) == 0);
+	CHECK(strstr(reply, "Mask:3 [Beacon][Probe Req]") && strstr(reply, "\nVendor IE:\ndd0400e04c01"));
+	CHECK(len == strlen(reply));
+	/* a slot it does not have, or no number, is -EINVAL */
+	CHECK(vie_get("5", reply, &len) == -EINVAL);
+	CHECK(vie_get("-1", reply, &len) == -EINVAL);
+	CHECK(vie_get("x", reply, &len) == -EINVAL);
+	CHECK(vie_get_raw("2", 0, 1, reply, &len) == -EINVAL);
+	/* the number is not in the caller's memory */
+	CHECK(vie_get_raw("2", 2, 0, reply, &len) == -EFAULT);
+	free(reply);
+}
+
+/* rtw_vendor_ie_get_api()'s: "num,mask,element" in hex, within the caller's buffer */
+static void test_vendor_ie_raw(void)
+{
+	static const char want[] = "3,7f,dd0400e04c01";
+	char none[1] = "", *b;
+
+	vie_reset();
+	CHECK(vie_set("3,7f,dd0400e04c01") == 0);
+	CHECK(rtw_vendor_ie_get_raw_data(&ndev, 5, none, sizeof(none)) == -EINVAL);
+	CHECK(rtw_vendor_ie_get_raw_data(&ndev, 0, none, sizeof(none)) == -ENODATA);
+	b = malloc(sizeof(want));
+	if (!b)
+		abort();
+	CHECK(rtw_vendor_ie_get_raw_data(&ndev, 3, b, sizeof(want)) == (int)strlen(want));
+	CHECK(!strcmp(b, want));
+	free(b);
+	/* one byte short of the terminator: refused, nothing written */
+	b = malloc(sizeof(want) - 1);
+	if (!b)
+		abort();
+	memset(b, 'x', sizeof(want) - 1);
+	CHECK(rtw_vendor_ie_get_raw_data(&ndev, 3, b, sizeof(want) - 1) == -ENOSPC);
+	free(b);
+}
+
+/* a command that fills its block: what was not stated, or not ended, is not read */
+static void test_vendor_ie_unended(void)
+{
+	char block[T_VIE_SET_SIZE];
+	char *reply = malloc(T_VIE_GET_SIZE);
+	char digit = '2';
+	u16 len;
+
+	if (!reply)
+		abort();
+	vie_reset();
+	memset(block, '1', sizeof(block));
+	CHECK(vie_set_block(block, sizeof(block), T_VIE_SET_SIZE) == -EINVAL);
+	CHECK(vie_set_block("1,3,dd0400e04c01", 17, 0) == -EINVAL);
+	CHECK(vie_set_block("1,3,dd0400e04c01", 17, T_VIE_SET_SIZE + 1) == -EINVAL);
+	CHECK(slot_is(1, (const u8 *)"", 0, 0));
+	CHECK(vie_set("2,3,dd0400e04c01") == 0);
+	/* the number with no terminator after it */
+	CHECK(vie_get_raw(&digit, 1, 1, reply, &len) == 0 && strstr(reply, "dd0400e04c01"));
+	free(reply);
+}
+
 int main(void)
 {
 	test_read32();
@@ -556,6 +856,10 @@ int main(void)
 	test_p2p_set_values();
 	test_rtw_test();
 	test_priv();
+	test_vendor_ie_set();
+	test_vendor_ie_get();
+	test_vendor_ie_raw();
+	test_vendor_ie_unended();
 	CHECK(t_leaked == 0);
 
 	printf("priv-result-test%s: %lu checks, %lu failures\n",

@@ -125,6 +125,59 @@ mutant "priv_get: the MP handler's answer dropped" \
 mutant "priv_get: an MP command in a build without MP done as nothing" \
 	's/(\t\treturn ret;\n#else\n\t\treturn )-EOPNOTSUPP;/${1}0;/'
 
+mutant "vendor_ie_set: success answered with sscanf's count" \
+	's/(\tpmlmepriv->vendor_ie_mask\[vendor_ie_num\] = vendor_ie_mask;\n\n\treturn )0;/${1}2;/'
+mutant "vendor_ie_set: a clear answered as a fault" \
+	's/(Clear vendor_ie_num[^\n]*\n(?:[^\n]*\n){3}\t\treturn )0;/${1}-EFAULT;/'
+mutant "vendor_ie_set: a clear zeroes four times the slot" \
+	's/sizeof\(pmlmepriv->vendor_ie\[vendor_ie_num\]\)\);/sizeof(u32) * WLAN_MAX_VENDOR_IE_LEN);/'
+mutant "vendor_ie_set: a clear leaves the element's bytes" \
+	's/\t\t_rtw_memset\(pmlmepriv->vendor_ie\[vendor_ie_num\], 0, sizeof\(pmlmepriv->vendor_ie\[vendor_ie_num\]\)\);\n//'
+mutant "vendor_ie_set: slot WLAN_MAX_VENDOR_IE_NUM taken" \
+	's/if \(vendor_ie_num >= WLAN_MAX_VENDOR_IE_NUM\) \{\n(\t\tRTW_INFO\("\[%s\] Fail, only support)/if (vendor_ie_num > WLAN_MAX_VENDOR_IE_NUM) {\n$1/'
+mutant "vendor_ie_set: no such slot answered as a fault" \
+	's/(Fail, only support %d vendor ie\\n", __func__ , WLAN_MAX_VENDOR_IE_NUM\);\n\t\treturn )-EINVAL;/${1}-EFAULT;/'
+mutant "vendor_ie_set: text after the mask taken" \
+	's/\telse if \(\*hex != .\\0.\)\n\t\treturn -EINVAL;\n//'
+mutant "vendor_ie_set: no limit on the element's digits" \
+	's/\tif \(hex_len > WLAN_MAX_VENDOR_IE_LEN\) \{/\tif (0) {/'
+mutant "vendor_ie_set: a mask over the frames it has taken" \
+	's/\tif \(vendor_ie_mask > vendor_ie_mask_max\) \{/\tif (0) {/'
+mutant "vendor_ie_set: an odd count of digits taken" \
+	's/\tif \(hex_len % 2 != 0\) \{/\tif (0) {/'
+mutant "vendor_ie_set: digits that are not hex taken" \
+	's/\tif \(hex2bin\(ie, hex, ie_len\)\) \{/\tif (hex2bin(ie, hex, ie_len) && 0) {/'
+mutant "vendor_ie_set: an element that is not vendor specific taken" \
+	's/ie_len < 2 \|\| ie\[0\] != WLAN_EID_VENDOR_SPECIFIC/ie_len < 2/'
+mutant "vendor_ie_set: a length the bytes do not match taken" \
+	's/\tif \(ie\[1\] != ie_len - 2\) \{/\tif (0) {/'
+mutant "vendor_ie_set: an element with no room for an OUI taken" \
+	's/\tif \(ie\[1\] < 3\) \{/\tif (0) {/'
+mutant "priv_set: the vendor IE set's answer dropped" \
+	's/\t\treturn rtw_vendor_ie_set\(dev, info, wdata, extra\);\n\t\}/\t\trtw_vendor_ie_set(dev, info, wdata, extra);\n\t\tbreak;\n\t}/'
+mutant "priv_set: the vendor IE command not ended within its length" \
+	's/\t\tif \(ret\)\n\t\t\treturn ret;\n(\t\treturn rtw_vendor_ie_set\()/$1/'
+mutant "vendor_ie_get: an error ends in 0" \
+	's/(\trtw_mfree\(ptmp, cmdlen \+ 1\);\n\n\treturn )ret;/${1}0;/'
+mutant "vendor_ie_get: slot WLAN_MAX_VENDOR_IE_NUM read" \
+	's/vendor_ie_num >= WLAN_MAX_VENDOR_IE_NUM\) \{\n\t\tret = -EINVAL;/vendor_ie_num > WLAN_MAX_VENDOR_IE_NUM) {\n\t\tret = -EINVAL;/'
+mutant "vendor_ie_get: no such slot answered as a fault" \
+	's/(vendor_ie_num >= WLAN_MAX_VENDOR_IE_NUM\) \{\n\t\tret = )-EINVAL;/${1}-EFAULT;/'
+mutant "vendor_ie_get: the number read with no terminator after it" \
+	's/rtw_zmalloc\(cmdlen \+ 1\)/rtw_zmalloc(cmdlen)/; s/rtw_mfree\(ptmp, cmdlen \+ 1\)/rtw_mfree(ptmp, cmdlen)/'
+mutant "vendor_ie_get: the block freed one byte short" \
+	's/rtw_mfree\(ptmp, cmdlen \+ 1\)/rtw_mfree(ptmp, cmdlen)/'
+mutant "priv_get: the vendor IE get's answer dropped" \
+	's/\t\t\t\treturn rtw_vendor_ie_get\(dev, info, wdata, extra\);/\t\t\t\trtw_vendor_ie_get(dev, info, wdata, extra);\n\t\t\t\tbreak;/'
+mutant "vendor_ie_get_raw_data: no room kept for the terminator" \
+	's/(\t\t     2 \* pmlmepriv->vendor_ielen\[vendor_ie_num\]) \+ 1\) \{/$1) {/'
+mutant "vendor_ie_get_raw_data: no such slot answered as a fault" \
+	's/(\[%s\] only support %d vendor ie\\n", __func__ ,\n\t\t\t\t WLAN_MAX_VENDOR_IE_NUM\);\n\t\treturn )-EINVAL;/${1}-EFAULT;/'
+mutant "vendor_ie_get_raw_data: an empty slot answered as a fault" \
+	's/\t\treturn -ENODATA;/\t\treturn -EFAULT;/'
+mutant "vendor_ie_get_raw_data: a short buffer answered as a fault" \
+	's/(buffer size is too small\\n", __func__\);\n\t\treturn )-ENOSPC;/${1}-EFAULT;/'
+
 echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"
 [ "$fail" -eq 0 ]
