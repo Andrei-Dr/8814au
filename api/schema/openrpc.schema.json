@@ -15,6 +15,15 @@
     "x-envelope": {"type": "object", "additionalProperties": {"type": "string"}},
     "x-gauges": {"type": "object", "additionalProperties": {"type": "string", "pattern": "^[a-z0-9_]{1,31}$"},
                  "description": "the driver's state gauges the ops read, by the role the result gives them (FcsfailActive keys) -> their ethtool name; rule C3 keeps each a counter of api/counters.json or api/pending.json"},
+    "x-regplan": {"type": "object", "additionalProperties": false, "required": ["chplan", "country", "user_hint"],
+                  "properties": {
+                    "chplan": {"type": "object", "additionalProperties": false, "required": ["counter"],
+                               "properties": {"counter": {"type": "string", "pattern": "^[a-z0-9_]{1,31}$"}}},
+                    "country": {"type": "object", "additionalProperties": false, "required": ["counter"],
+                                "properties": {"counter": {"type": "string", "pattern": "^[a-z0-9_]{1,31}$"}}},
+                    "user_hint": {"type": "object", "additionalProperties": false, "required": ["param"],
+                                  "properties": {"param": {"type": "string", "pattern": "^[a-z0-9_]{1,63}$"}}}},
+                  "description": "the names reg.get and reg.set read the driver's channel plan under: its ethtool rows (the plan id in force, the country it was chosen by) and the module parameter that lets a user's country select the plan; rule C3 keeps each in api/counters.json, api/params.json or api/pending.json"},
     "x-rtap": {"type": "object", "additionalProperties": {"type": "string"},
                "description": "Rtap key -> the api/radiotap.json RX field it is read from (header, per_chain for the per-chain words)"},
     "x-error-codes": {

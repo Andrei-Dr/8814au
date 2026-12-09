@@ -11,6 +11,7 @@
     "call_path": "Before any op, the call path reads /sys/module/MODULE/{version,srcversion,parameters/rtw_api} (MODULE: the name api/params.json module gives the build) (which module, which API) and, for an op that needs a capability, /proc/self/status; each method's x-transport lists every other kernel call the op itself makes, reads included."
   },
   "x-gauges": {"fcsfail_if": "mon_fcsfail_if", "fcsfail_vif": "mon_fcsfail_vif"},
+  "x-regplan": {"chplan": {"counter": "reg_chplan"}, "country": {"counter": "reg_country"}, "user_hint": {"param": "rtw_regd_user_hint"}},
   "x-rtap": {"it_len": "header", "flags": "flags", "fcs_included": "flags", "fcs_ok": "flags", "wep": "flags", "frag": "flags",
              "freq": "channel", "band": "channel", "modulation": "channel", "rate_kbps": "rate", "mcs": "mcs", "vht": "vht",
              "signal_dbm": "dbm_antsignal", "antenna": "antenna", "chains": "per_chain", "ampdu_ref": "ampdu_status",

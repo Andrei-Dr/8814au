@@ -7,6 +7,12 @@
      "until": "the driver's stat table has the fcsfail gauges (rule C3 then finds them in api/counters.json)"},
     {"requires": {"counter": "mon_fcsfail_vif"},
      "until": "the driver's stat table has the fcsfail gauges (rule C3 then finds them in api/counters.json)"},
+    {"requires": {"counter": "reg_chplan"},
+     "until": "the driver's stat table has the channel plan rows (rule C3 then finds them in api/counters.json)"},
+    {"requires": {"counter": "reg_country"},
+     "until": "the driver's stat table has the channel plan rows (rule C3 then finds them in api/counters.json)"},
+    {"requires": {"param": "rtw_regd_user_hint"},
+     "until": "the driver has the parameter that lets a user's country select the channel plan (api/params.json)"},
     {"requires": {"op": "monitor.capture"},
      "until": "the capture engine's capture() is merged (rule C4 lists it until then)"}
   ]

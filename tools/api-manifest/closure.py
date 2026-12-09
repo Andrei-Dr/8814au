@@ -18,6 +18,10 @@
   SUPPORTED_COMMANDS (nl80211.map.json advertised_commands, the kernel's
   frozen list): the run-time check reads that list, so any other command
   would refuse on every adapter.
+- api/openrpc.json's x-gauges and x-regplan name counters and a parameter the
+  ops read by name: each is in the facts or listed in api/pending.json (the
+  pending entry is then in use); x-regplan names its three roles, each of its
+  kind, and its user_hint is a sysfs parameter path some x-transport reads.
 - x-preconditions (live per-interface state, checked at call time): the
   method takes an ifname, the iface_type is one the driver sets, and fixed_by
   is a method of the catalog whose iftype parameter can set it.
@@ -153,6 +157,46 @@ def _present(kind, value, facts, names, mp):
     raise KeyError(kind)
 
 
+# x-regplan: role -> the kind of fact it names (reg.get and reg.set read the driver's channel plan rows and the
+# parameter that lets a user's country select the plan under these names)
+REGPLAN_ROLES = {'chplan': 'counter', 'country': 'counter', 'user_hint': 'param'}
+SYSFS_PARAM = re.compile(r'/parameters/([A-Za-z0-9_]+)')
+
+
+def _check_regplan(cat, facts, names, mp, pend, errs):
+    """x-regplan names each role's counter or parameter once, of the role's kind, in the facts or api/pending.json
+    (a pending entry it names is in use); the user_hint parameter is a sysfs path some method's x-transport reads."""
+    rp = cat.get('x-regplan')
+    if rp is None:
+        return
+    if not isinstance(rp, dict) or set(rp) != set(REGPLAN_ROLES):
+        errs.append('openrpc.json: x-regplan names the roles %s, nothing else (it has %s)'
+                    % (', '.join(sorted(REGPLAN_ROLES)), ', '.join(sorted(rp)) if isinstance(rp, dict) else rp))
+        return
+    for role, kind in sorted(REGPLAN_ROLES.items()):
+        e = rp[role]
+        if not isinstance(e, dict) or len(e) != 1:
+            errs.append('openrpc.json: x-regplan %s is one {"%s": NAME}, not %r' % (role, kind, e))
+            continue
+        (k, v), = e.items()
+        if k != kind:
+            errs.append('openrpc.json: x-regplan %s names a %s; the role is a %s' % (role, k, kind))
+            continue
+        if _present(k, v, facts, names, mp):
+            continue
+        if (k, v) in pend:
+            pend[(k, v)] = True
+            continue
+        errs.append('openrpc.json: x-regplan %s names %s %s, which is not in the facts and not in api/pending.json'
+                    % (role, k, v))
+    hint = rp['user_hint'].get('param') if isinstance(rp['user_hint'], dict) else None
+    read = set(n for m in cat.get('methods', []) for t in m.get('x-transport', []) if t.get('kind') == 'sysfs'
+               for p in t.get('paths', []) for n in SYSFS_PARAM.findall(p))
+    if hint is not None and hint not in read:
+        errs.append('openrpc.json: x-regplan user_hint %s is no sysfs parameter path of any x-transport (they read %s)'
+                    % (hint, ', '.join(sorted(read)) or 'none'))
+
+
 def _ver(s):
     return tuple(int(x) for x in s.split('.'))
 
@@ -283,6 +327,7 @@ def check(cat, mp, facts, names, pending, lock):
             continue
         errs.append('openrpc.json: x-gauges %s names counter %s, which is not in the facts and not in api/pending.json'
                     % (role, counter))
+    _check_regplan(cat, facts, names, mp, pend, errs)
     for key, sch in sorted(cat.get('components', {}).get('schemas', {}).items()):
         enum = sch.get('x-uapi-enum') if isinstance(sch, dict) else None
         if enum is None:

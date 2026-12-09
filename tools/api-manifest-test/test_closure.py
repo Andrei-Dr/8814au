@@ -293,6 +293,49 @@ class Closure(unittest.TestCase):
         pend = {'pending': [{'requires': {'counter': 'mon_fcsfail_vif'}, 'until': 'the driver reports the fcsfail gauges'}]}
         self.assertEqual(closure.check(cat, MAP, FACTS, NAMES, pend, '1.0')[0], [])
 
+    def regplan_cat(self, **edit):
+        rp = {'chplan': {'counter': 'rx_x'}, 'country': {'counter': 'reg_country'},
+              'user_hint': {'param': 'rtw_regd_user_hint'}}
+        rp.update(edit)
+        m = method('a.b', **{'x-transport': [{'kind': 'sysfs', 'paths': ['/sys/module/MODULE/parameters/rtw_regd_user_hint']}]})
+        return {'openrpc': '1.3.2', 'methods': [m], 'x-regplan': rp}
+
+    REGPLAN_PEND = {'pending': [{'requires': {'counter': 'reg_country'}, 'until': 'x'},
+                                {'requires': {'param': 'rtw_regd_user_hint'}, 'until': 'x'}]}
+
+    def test_regplan_names_facts_or_pending_entries_which_it_uses(self):
+        self.assertEqual(self.errs(cat=self.regplan_cat(), pending=self.REGPLAN_PEND), [])
+        e = self.errs(cat=self.regplan_cat())
+        self.assertTrue(any('x-regplan country names counter reg_country, which is not in the facts' in x for x in e), e)
+        self.assertTrue(any('x-regplan user_hint names param rtw_regd_user_hint, which is not in the facts' in x
+                            for x in e), e)
+
+    def test_regplan_pending_entry_goes_stale_with_the_facts(self):
+        facts = copy.deepcopy(FACTS)
+        facts['counters']['counters'].append({'name': 'reg_country'})
+        e = self.errs(cat=self.regplan_cat(), facts=facts, pending=self.REGPLAN_PEND)
+        self.assertTrue(any('counter reg_country is stale' in x for x in e), e)
+
+    def test_regplan_role_of_the_wrong_kind(self):
+        e = self.errs(cat=self.regplan_cat(user_hint={'counter': 'rtw_regd_user_hint'}), pending=self.REGPLAN_PEND)
+        self.assertTrue(any('x-regplan user_hint names a counter; the role is a param' in x for x in e), e)
+
+    def test_regplan_names_every_role_and_no_other(self):
+        cat = self.regplan_cat()
+        del cat['x-regplan']['chplan']
+        e = self.errs(cat=cat, pending=self.REGPLAN_PEND)
+        self.assertTrue(any('x-regplan names the roles chplan, country, user_hint, nothing else' in x for x in e), e)
+        e = self.errs(cat=self.regplan_cat(extra={'counter': 'rx_x'}), pending=self.REGPLAN_PEND)
+        self.assertTrue(any('x-regplan names the roles' in x for x in e), e)
+        e = self.errs(cat=self.regplan_cat(chplan={'counter': 'rx_x', 'param': 'y'}), pending=self.REGPLAN_PEND)
+        self.assertTrue(any('x-regplan chplan is one {"counter": NAME}' in x for x in e), e)
+
+    def test_regplan_user_hint_is_a_sysfs_path_an_op_reads(self):
+        cat = self.regplan_cat()
+        cat['methods'][0]['x-transport'] = [{'kind': 'sysfs', 'paths': ['/sys/module/MODULE/parameters/rtw_other']}]
+        e = self.errs(cat=cat, pending=self.REGPLAN_PEND)
+        self.assertTrue(any('x-regplan user_hint rtw_regd_user_hint is no sysfs parameter path' in x for x in e), e)
+
     def test_a_root_op_declares_permission(self):
         m = method('a.b', **{'x-privilege': 'root'})
         m['errors'] = [e for e in m['errors'] if e['message'] != 'permission']
