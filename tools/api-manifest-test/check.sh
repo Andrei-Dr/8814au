@@ -45,11 +45,16 @@ ROOT=$(cd "${ROOT:-$here/../..}" && pwd) || exit 2
 PYTHON=${PYTHON:-python3}
 GEN="$PYTHON -B -I $here/../api-manifest/gen.py --root $ROOT"
 fail=0
+notrun=
 
-rule() { # rule <id> <cmd...>
+rule() { # rule <id> <cmd...>; exit status 3 = the rule did not run here (NOT RUN, never ok)
 	id=$1; shift
-	if out=$("$@" 2>&1); then
+	out=$("$@" 2>&1); rc=$?
+	if [ $rc -eq 0 ]; then
 		echo "$id ok: $(printf '%s\n' "$out" | tail -1)"
+	elif [ $rc -eq 3 ]; then
+		echo "$id NOT RUN: $(printf '%s\n' "$out" | tail -1)"
+		notrun="$notrun $id"
 	else
 		printf '%s\n' "$out" | sed "s/^/$id: /"
 		echo "$id FAILED"
@@ -75,4 +80,8 @@ rule C9 $PYTHON -B -I $here/../api-manifest/imports.py $ROOT
 rule C5 $PYTHON -B -I $here/../api-manifest/conformance_cases.py $ROOT
 rule C7 $PYTHON -B -I $here/../api-manifest/leakscan.py --root $ROOT
 [ "$fail" -eq 0 ] || { echo "api-manifest-test: FAILED"; exit 1; }
-echo "api-manifest-test: all rules pass"
+if [ -n "$notrun" ]; then
+	echo "api-manifest-test: the rules that ran pass; not run here:$notrun"
+else
+	echo "api-manifest-test: all rules pass"
+fi

@@ -57,3 +57,13 @@ class Imports(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class TooOld(unittest.TestCase):
+    def test_an_interpreter_too_old_to_parse_the_sdk_says_not_run(self):
+        saved = sys.version_info
+        try:
+            sys.version_info = (3, 9, 0)
+            self.assertEqual(imports.main(['.']), imports.NOT_RUN)
+        finally:
+            sys.version_info = saved
