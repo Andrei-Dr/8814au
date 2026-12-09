@@ -20,7 +20,8 @@
 #   6. a channel plan command is carried out by its caller only when it was
 #      not queued;
 #   7. every step of a scan asks rtw_scan_step() with the channel set in
-#      force;
+#      force, the steps of an in-driver P2P scan (the operating channel of an
+#      invitation, the social channels) too;
 #   8. every function that names the channel set, its count or the P2P list
 #      is in ./table with its class, and is what its row says; no source file
 #      names them outside a function, and the headers name them in one place,
@@ -241,8 +242,21 @@ audit() {
 		/^\t\t\tss->channel_idx\+\+;$/ && b && NR == b + 1 { i = NR }
 		/^\t\t\t\tscan_type = step == RTW_SCAN_STEP_PASSIVE \? SCAN_PASSIVE : SCAN_ACTIVE;$/ { t = NR }
 		/scan_type = \(ch->flags & RTW_IEEE80211_CHAN_PASSIVE_SCAN\)/ { old++ }
-		END { exit !(w && x > w && s == x + 1 && s2 == s + 1 && s3 == s2 + 1 && k == s3 + 1 && b && i && t > i && !old) }' || {
-		echo "rtw_mlme_ext.c: sitesurvey_pick_ch_behavior() must pass over a channel the set in force does not have and take the scan type from rtw_scan_step(), at every step"
+		/^\t\t\tp2p_ch = pwdinfo->rx_invitereq_info\.operation_ch;$/ { a1 = NR }
+		/^\t\t\tp2p_ch = pwdinfo->p2p_info\.operation_ch;$/ { a2 = NR }
+		/^\t\tp2p_ch = pwdinfo->social_chan;$/ { a3 = NR }
+		/^\t\twhile \(ss->channel_idx < p2p_n && p2p_ch\[ss->channel_idx\]\) \{$/ { pw = NR }
+		/^\t\t\tch_set_idx = rtw_chset_search_ch\(rfctl->channel_set, p2p_ch\[ss->channel_idx\]\);$/ { px = NR }
+		/^\t\t\tp2p_step = rtw_scan_step\(ch_set_idx >= 0,$/ { ps = NR }
+		/^\t\t\t\tch_set_idx >= 0 && rfctl->channel_set\[ch_set_idx\]\.ScanType == SCAN_PASSIVE, false\);$/ { ps2 = NR }
+		/^\t\t\tif \(p2p_step != RTW_SCAN_STEP_SKIP\) \{$/ { pk = NR }
+		/^\t\t\t\tscan_type = p2p_step == RTW_SCAN_STEP_PASSIVE \? SCAN_PASSIVE : SCAN_ACTIVE;$/ { pt = NR }
+		/^\t\t\tss->channel_idx\+\+;$/ && pt && !pi { pi = NR }
+		/scan_ch = pwdinfo->(rx_invitereq_info\.|p2p_info\.)?(operation_ch|social_chan)\[/ { oldp++ }
+		END { exit !(w && x > w && s == x + 1 && s2 == s + 1 && s3 == s2 + 1 && k == s3 + 1 && b && i && t > i && !old &&
+			     a1 && a2 && a3 && pw > a3 && px == pw + 1 && ps == px + 1 && ps2 == ps + 1 && pk == ps2 + 1 && pt > pk &&
+			     pi > pt && pw < w && !oldp) }' || {
+		echo "rtw_mlme_ext.c: sitesurvey_pick_ch_behavior() must pass over a channel the set in force does not have and take the scan type from rtw_scan_step(), at every step, the steps of a P2P scan included"
 		bad=1
 	}
 
@@ -377,6 +391,9 @@ selftest() {
 	neg "a new function reads the channel set and is in no row" $m 's/(\nbool rtw_rfctl_chset_has_ch\(struct rf_ctl_t \*rfctl, u32 ch\)\n)/\nu8 rtw_rfctl_first_ch(struct rf_ctl_t *rfctl)\n{\n\treturn rfctl->channel_set[0].ChannelNum;\n}\n$1/'
 	neg "a function of a row is gone" $m 's/\nu8 rtw_rfctl_chset_snapshot\(struct rf_ctl_t \*rfctl, RT_CHANNEL_INFO \*out\)\n/\nu8 rtw_rfctl_chset_copy(struct rf_ctl_t *rfctl, RT_CHANNEL_INFO *out)\n/'
 	neg "a scan steps on a channel the set in force does not have" $m 's/\t\t\tif \(step != RTW_SCAN_STEP_SKIP\)\n\t\t\t\tbreak;\n\t\t\tss->channel_idx\+\+;\n/\t\t\tbreak;\n/'
+	neg "a P2P scan steps on a channel the set in force does not have" $m 's/\t\t\tif \(p2p_step != RTW_SCAN_STEP_SKIP\) \{/\t\t\tif (1) {/'
+	neg "a P2P scan probes a channel the set scans passively" $m 's/\t\t\t\tscan_type = p2p_step == RTW_SCAN_STEP_PASSIVE \? SCAN_PASSIVE : SCAN_ACTIVE;/\t\t\t\tscan_type = SCAN_ACTIVE;/'
+	neg "the operating channel of an invitation is scanned as it came" $m 's/(\t\tif \(pwdinfo->rx_invitereq_info\.scan_op_ch_only\) \{\n)/$1\t\t\tscan_ch = pwdinfo->rx_invitereq_info.operation_ch[ss->channel_idx];\n/'
 	neg "a step of the scan goes by the scan type of its start" $m 's/scan_type = step == RTW_SCAN_STEP_PASSIVE \? SCAN_PASSIVE : SCAN_ACTIVE;/scan_type = (ch->flags & RTW_IEEE80211_CHAN_PASSIVE_SCAN) ? SCAN_PASSIVE : SCAN_ACTIVE;/'
 	neg "a step of the scan does not ask the set in force for the scan type" $m 's/\t\t\t\tch_set_idx >= 0 && rfctl->channel_set\[ch_set_idx\]\.ScanType == SCAN_PASSIVE,\n/\t\t\t\tfalse,\n/'
 

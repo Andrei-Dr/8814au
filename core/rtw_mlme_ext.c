@@ -15175,6 +15175,9 @@ static u8 sitesurvey_pick_ch_behavior(_adapter *padapter, u8 *ch, RT_SCAN_TYPE *
 	int ch_set_idx;
 #ifdef CONFIG_P2P
 	struct wifidirect_info *pwdinfo = &padapter->wdinfo;
+	const u8 *p2p_ch = NULL;
+	int p2p_n = 0;
+	enum rtw_scan_step p2p_step;
 #endif
 #ifdef CONFIG_SCAN_BACKOP
 	u8 backop_flags = 0;
@@ -15185,22 +15188,40 @@ static u8 sitesurvey_pick_ch_behavior(_adapter *padapter, u8 *ch, RT_SCAN_TYPE *
 
 #ifdef CONFIG_P2P
 	if (pwdinfo->rx_invitereq_info.scan_op_ch_only || pwdinfo->p2p_info.scan_op_ch_only) {
-		if (pwdinfo->rx_invitereq_info.scan_op_ch_only)
-			scan_ch = pwdinfo->rx_invitereq_info.operation_ch[ss->channel_idx];
-		else
-			scan_ch = pwdinfo->p2p_info.operation_ch[ss->channel_idx];
-		scan_type = SCAN_ACTIVE;
+		if (pwdinfo->rx_invitereq_info.scan_op_ch_only) {
+			p2p_ch = pwdinfo->rx_invitereq_info.operation_ch;
+			p2p_n = ARRAY_SIZE(pwdinfo->rx_invitereq_info.operation_ch);
+		} else {
+			p2p_ch = pwdinfo->p2p_info.operation_ch;
+			p2p_n = ARRAY_SIZE(pwdinfo->p2p_info.operation_ch);
+		}
 	} else if (rtw_p2p_findphase_ex_is_social(pwdinfo)) {
 		/*
 		* Commented by Albert 2011/06/03
 		* The driver is in the find phase, it should go through the social channel.
 		*/
-		scan_ch = pwdinfo->social_chan[ss->channel_idx];
-		ch_set_idx = rtw_chset_search_ch(rfctl->channel_set, scan_ch);
-		if (ch_set_idx >= 0)
-			scan_type = rfctl->channel_set[ch_set_idx].ScanType;
-		else
-			scan_type = SCAN_ACTIVE;
+		p2p_ch = pwdinfo->social_chan;
+		p2p_n = ARRAY_SIZE(pwdinfo->social_chan);
+	}
+	if (p2p_ch) {
+		/*
+		 * The channels of an in-driver P2P scan (the operating channel of
+		 * an invitation, the social channels; a 0 ends them) go by the
+		 * channel set in force at every step, as those of any scan
+		 * (rtw_scan_step()): one the set does not have is passed over,
+		 * and one it scans passively gets no probe request.
+		 */
+		while (ss->channel_idx < p2p_n && p2p_ch[ss->channel_idx]) {
+			ch_set_idx = rtw_chset_search_ch(rfctl->channel_set, p2p_ch[ss->channel_idx]);
+			p2p_step = rtw_scan_step(ch_set_idx >= 0,
+				ch_set_idx >= 0 && rfctl->channel_set[ch_set_idx].ScanType == SCAN_PASSIVE, false);
+			if (p2p_step != RTW_SCAN_STEP_SKIP) {
+				scan_ch = p2p_ch[ss->channel_idx];
+				scan_type = p2p_step == RTW_SCAN_STEP_PASSIVE ? SCAN_PASSIVE : SCAN_ACTIVE;
+				break;
+			}
+			ss->channel_idx++;
+		}
 	} else
 #endif /* CONFIG_P2P */
 	{
