@@ -134,6 +134,17 @@ class Closure(unittest.TestCase):
             e = closure.check(cat, MAP, FACTS, NAMES, pend, '1.0')[0]
             self.assertTrue(any('when' in x and 'contains' in x for x in e), (bad, e))
 
+    def test_an_op_on_the_module_requires_only_what_the_module_has(self):
+        # an op without ifname or adapter (on_module) is judged with no wiphy: only api and param requirements
+        # can be decided there; a cmd, iftype, monitor_flag or counter needs an adapter
+        params = [{'name': 'name', 'required': True, 'schema': {'type': 'string'}}]
+        for req, good in (({'api': '>=1.0'}, True), ({'param': '$param:name'}, True),
+                          ({'cmd': 'NL80211_CMD_SET_INTERFACE'}, False), ({'iftype': 'monitor'}, False)):
+            m = method('a.b', params=params, **{'x-requires': [req]})
+            e = self.errs(cat={'openrpc': '1.3.2', 'methods': [m]})
+            hit = [x for x in e if 'acts on no interface or adapter' in x]
+            self.assertEqual(bool(hit), not good, (req, e))
+
     def test_x_fields_transport_and_since(self):
         m = method('a.b', **{'x-since': '1.1'})
         del m['x-safety']

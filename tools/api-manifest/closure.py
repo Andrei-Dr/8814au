@@ -47,6 +47,8 @@ import sys
 X_FIELDS = ('x-transport', 'x-privilege', 'x-safety', 'x-idempotent', 'x-requires', 'x-since', 'x-conformance')
 SCALARS = ('u8', 'u16', 'u32', 'u64', 's8', 's32', 'flag', 'string', 'binary', 'mac', 'u32-list', 'u32-items')
 REQ_KEYS = ('cmd', 'iftype', 'monitor_flag', 'counter', 'param', 'api')
+# the requirements a method with no ifname or adapter param can have: facts of the loaded module itself
+MODULE_REQ_KEYS = ('api', 'param')
 # the twelve error codes (a frozen set), in the order of their numbers (api/openrpc.json x-error-codes)
 CODES = ('not_found', 'not_our_driver', 'permission', 'unsupported', 'invalid_argument', 'busy', 'no_device', 'timeout',
          'drift', 'kernel', 'wrong_state', 'unavailable')
@@ -241,6 +243,10 @@ def check(cat, mp, facts, names, pending, lock):
                     # requirement would never be judged
                     errs.append("%s: x-requires when %r: a param when is param and contains, nothing else"
                                 % (where, w))
+            if kind not in MODULE_REQ_KEYS and not set(params) & {'ifname', 'adapter'}:
+                # ops.on_module: such an op is judged with no wiphy, where only the module's own facts can be read
+                errs.append("%s: x-requires %s: the method acts on no interface or adapter, so only %s requirements "
+                            "can be judged for it" % (where, kind, ' and '.join(MODULE_REQ_KEYS)))
             if kind == 'api':
                 if not re.fullmatch(r'>=\d+\.\d+', value):
                     errs.append('%s: x-requires api %r is not >=MAJOR.MINOR' % (where, value))
