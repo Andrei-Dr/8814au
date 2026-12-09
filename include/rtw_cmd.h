@@ -451,6 +451,7 @@ struct set_stakey_parm {
 	u8 rx_key_gen;	/* the pairwise RX key replacement this command carries (struct rtw_rx_key), 0 if none */
 	u8 tx_key_gen;	/* pairwise: sta_xmit_priv.tx_key_gen read before the key bytes were copied */
 	u8 has_session;	/* session is the association this key was handed over for; the command is void in any other */
+	u8 pairwise_only;	/* a removal (algorithm _NO_PRIVACY_) clears the pairwise entry of addr and leaves a group key under it */
 	u32 session;
 };
 
@@ -1030,7 +1031,7 @@ extern u8 rtw_setphy_cmd(_adapter  *padapter, u8 modem, u8 ch);
 
 struct sta_info;
 extern u8 rtw_setstakey_cmd(_adapter  *padapter, struct sta_info *sta, u8 key_type, bool enqueue);
-u8 rtw_setstakey_cmd_session(_adapter *padapter, struct sta_info *sta, u32 session);
+u8 rtw_setstakey_cmd_session(_adapter *padapter, struct sta_info *sta, u32 session, bool keyed);
 extern u8 rtw_clearstakey_cmd(_adapter *padapter, struct sta_info *sta, u8 enqueue);
 
 extern u8 rtw_joinbss_cmd(_adapter  *padapter, struct wlan_network *pnetwork);

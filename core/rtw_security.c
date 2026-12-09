@@ -3488,6 +3488,36 @@ bool rtw_pairwise_key_reinstall(struct sta_info *psta, u8 cipher, const u8 *key,
 }
 
 /*
+ * A station's pairwise key is taken away (a set-key call of "none" for the
+ * AP's entry). Nothing of the key stays in the entry: the 802.1X port
+ * shuts, as it is after a join, so that no data frame leaves in the clear
+ * or is taken; the entry holds no pairwise key any more; and the key's
+ * bytes and the two TKIP MIC keys are zeroed. The cipher is the BSS's and
+ * stays. Whatever goes by the mark or reads the bytes afterwards (the
+ * protection of a robust management frame, the same-key guard) finds no
+ * key: the same key handed over again is a first key, not the one in place
+ * (rtw_pairwise_key_reinstall()).
+ *
+ * Inside the transmit hand-over (rtw_tx_key_handover_begin() to
+ * rtw_tx_key_handover_end()), behind the caller's own stores of the port
+ * and the mark: tx_key_lock is held, the lock a frame's port and key are
+ * read under, so no frame is bound to the open port with the zeroes.
+ *
+ * Not the AP side's "none": that names the station's cipher as none,
+ * decides the port by rtw_tx_key_ap_blocked(), and keeps the mark and the
+ * bytes, by which a robust management frame to the station is still
+ * protected.
+ */
+void rtw_pairwise_key_remove(struct sta_info *psta)
+{
+	psta->ieee8021x_blocked = _TRUE;
+	psta->bpairwise_key_installed = _FALSE;
+	_rtw_memset(&psta->dot118021x_UncstKey, 0, sizeof(psta->dot118021x_UncstKey));
+	_rtw_memset(&psta->dot11tkiptxmickey, 0, sizeof(psta->dot11tkiptxmickey));
+	_rtw_memset(&psta->dot11tkiprxmickey, 0, sizeof(psta->dot11tkiprxmickey));
+}
+
+/*
  * The same for the group key of one key ID. A key ID that gets another key
  * than it had is remembered as holding one, one whose key is taken away as
  * empty.

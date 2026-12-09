@@ -1910,8 +1910,14 @@ exit:
  * association; and the command carries the session, so that the handler
  * acts only for it (set_stakey_hdl(), rtw_tx_key_in_hw()). No command is
  * made for an association that is over. May sleep (the allocations).
+ *
+ * keyed says whether the request brought a key. One that took the key away
+ * ("none") makes a removal: the command names no algorithm and carries no
+ * key, and the handler clears the station's pairwise entry from the CAM and
+ * no other entry under that address (the AP's group key stays). Made with
+ * the BSS's algorithm it would write the entry's key back instead.
  */
-u8 rtw_setstakey_cmd_session(_adapter *padapter, struct sta_info *sta, u32 session)
+u8 rtw_setstakey_cmd_session(_adapter *padapter, struct sta_info *sta, u32 session, bool keyed)
 {
 	struct cmd_obj *ph2c;
 	struct set_stakey_parm *psetstakey_para;
@@ -1939,11 +1945,16 @@ u8 rtw_setstakey_cmd_session(_adapter *padapter, struct sta_info *sta, u32 sessi
 		/* before the key bytes are copied: a hand-over in between leaves the command behind (rtw_tx_key_in_hw()) */
 		psetstakey_para->tx_key_gen = rtw_tx_key_cmd_gen(sta);
 		_rtw_memcpy(psetstakey_para->addr, sta->cmn.mac_addr, ETH_ALEN);
-		if (check_fwstate(pmlmepriv, WIFI_STATION_STATE))
-			psetstakey_para->algorithm = (unsigned char) psecuritypriv->dot11PrivacyAlgrthm;
-		else
-			GET_ENCRY_ALGO(psecuritypriv, sta, psetstakey_para->algorithm, _FALSE);
-		_rtw_memcpy(&psetstakey_para->key, &sta->dot118021x_UncstKey, 16);
+		if (!keyed) {
+			psetstakey_para->algorithm = _NO_PRIVACY_;
+			psetstakey_para->pairwise_only = 1;
+		} else {
+			if (check_fwstate(pmlmepriv, WIFI_STATION_STATE))
+				psetstakey_para->algorithm = (unsigned char) psecuritypriv->dot11PrivacyAlgrthm;
+			else
+				GET_ENCRY_ALGO(psecuritypriv, sta, psetstakey_para->algorithm, _FALSE);
+			_rtw_memcpy(&psetstakey_para->key, &sta->dot118021x_UncstKey, 16);
+		}
 		psetstakey_para->rx_key_gen = rx_key_gen;
 		psetstakey_para->has_session = 1;
 		psetstakey_para->session = session;
@@ -1953,7 +1964,8 @@ u8 rtw_setstakey_cmd_session(_adapter *padapter, struct sta_info *sta, u32 sessi
 		goto no_cmd;
 
 	/* jeff: set this becasue at least sw key is ready */
-	padapter->securitypriv.busetkipkey = _TRUE;
+	if (keyed)
+		padapter->securitypriv.busetkipkey = _TRUE;
 
 	init_h2fwcmd_w_parm_no_rsp(ph2c, psetstakey_para, _SetStaKey_CMD_);
 	ph2c->rsp = (u8 *) psetstakey_rsp;

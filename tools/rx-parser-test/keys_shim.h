@@ -19,6 +19,7 @@ typedef unsigned int uint;
 #define _TRUE	1
 #define _FALSE	0
 #define BIT(x)	(1 << (x))
+#define _rtw_memset(d, c, n)	memset((d), (c), (n))
 
 #define CONFIG_IEEE80211W
 
@@ -46,6 +47,7 @@ struct security_priv {
 };
 
 struct sta_info {
+	uint ieee8021x_blocked;
 	uint dot118021XPrivacy;
 	union Keytype dot11tkiptxmickey;
 	union Keytype dot11tkiprxmickey;

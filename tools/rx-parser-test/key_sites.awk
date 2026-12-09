@@ -16,7 +16,8 @@
 #      (rtw_rx_key_install_sta() with the lookup's session);
 #   7. on the line after it, and only if step 6 found that association:
 #      the set-key command, which carries the same session
-#      (rtw_setstakey_cmd_session(), rtw_ap_set_pairwise_key_session()).
+#      (rtw_setstakey_cmd_session(), rtw_ap_set_pairwise_key_session()); the
+#      station's is told, as step 6 is, whether the call brings a key.
 # Each step once, in this order, and none of them anywhere else: the guard
 # covers both numbers, and the two numbers are written apart.
 #
@@ -43,6 +44,13 @@
 # copies no key in, so that software decryption never takes the bytes in
 # place for a key (rx_key.installed). The AP side stores the call's cipher
 # and says _TRUE.
+#
+# "none" on the station side takes the key away, and nothing of it stays in
+# use: under `if (!sta_open)`, inside the hand-over and behind the store of
+# the mark (which it takes back), rtw_pairwise_key_remove() shuts the port,
+# clears the mark and zeroes the key in the entry; and the set-key command is
+# told that no key came, so that it removes the CAM entry instead of writing
+# the entry's key back.
 #
 # A management group key (four places): its packet number is written only
 # behind its same-key guard. A group key (four places): the guard leaves.
@@ -110,7 +118,7 @@ FNR == 1 {
 		else if (port_set)
 			bad("a peer's 802.1X port written twice in one pairwise install")
 		else if ($0 ~ /= _FALSE;$/ && prev_line !~ /^\t+if \(sta_open\)$/)
-			bad("a station's 802.1X port opened whatever the call brings: \"none\" leaves the port as it is")
+			bad("a station's 802.1X port opened whatever the call brings: \"none\" does not open the port")
 		else
 			port_set = 1
 	}
@@ -127,6 +135,16 @@ FNR == 1 {
 			bad("sta_open is not whether the call brings a key")
 	}
 
+	# "none" on the station side: the key is taken away, inside the hand-over and behind the mark
+	if (index($0, "rtw_pairwise_key_remove(")) {
+		if ($0 !~ /^\t+rtw_pairwise_key_remove\(psta\);$/ || prev_line !~ /^\t+if \(!sta_open\)$/)
+			bad("a station's pairwise key taken away whatever the call brings")
+		else if (st != 5 || !marked)
+			bad("a station's pairwise key taken away outside the transmit hand-over of the call, or before the mark that it has a key is stored")
+		else
+			removes++
+	}
+
 	# what a pairwise install must not do any more: these act on the entry without the session
 	if ($0 ~ /rtw_rx_key_install\(.*&psta->rx_key/)
 		bad("a station's receive replay state installed without the session of its lookup")
@@ -135,10 +153,10 @@ FNR == 1 {
 
 	# step 7: the line after step 6, and nowhere else
 	if (cmd_line && FNR == cmd_line) {
-		if ($0 ~ /^\t+rtw_(setstakey_cmd|ap_set_pairwise_key)_session\(padapter, psta, sta_session\);$/)
+		if ($0 ~ /^\t+(rtw_setstakey_cmd_session\(padapter, psta, sta_session, sta_open\)|rtw_ap_set_pairwise_key_session\(padapter, psta, sta_session\));$/)
 			pairs++
 		else
-			bad("the set-key command does not follow the receive replay state, with the same session")
+			bad("the set-key command does not follow the receive replay state, with the same session and, on the station side, the answer to whether the call brings a key")
 		cmd_line = 0
 	} else if ($0 ~ /rtw_(setstakey_cmd|ap_set_pairwise_key)_session\(/)
 		bad("a pairwise set-key command that does not hang on the receive replay state's answer")
@@ -169,7 +187,7 @@ FNR == 1 {
 			st = 0
 		} else {
 			if (tok == 2)
-				key_in = port_set = 0
+				key_in = port_set = marked = 0
 			else if (tok == 5 && !port_set)
 				bad("a pairwise install whose hand-over ends without the peer's 802.1X port")
 			else if (tok == 5)
@@ -182,8 +200,10 @@ FNR == 1 {
 	if ($0 ~ /psta->bpairwise_key_installed[ \t]*=[^=]/) {
 		if (st < 3 || st > 5)
 			bad("a station marked as having its pairwise key outside the transmit hand-over of that key")
-		else
+		else {
 			marks++
+			marked = 1
+		}
 	}
 
 	# management group key
@@ -260,6 +280,11 @@ END {
 	if (shut != 2 || opens != 2) {
 		printf "FAIL key-sites: %d of 2 station handlers leave the port shut for a key that is not a pairwise key, %d of 2 take a call that does not say \"none\" for one that brings a key\n", \
 			shut, opens > "/dev/stderr"
+		failed = 1
+	}
+	if (removes != 2) {
+		printf "FAIL key-sites: %d of 2 station handlers take the pairwise key out of the entry for \"none\"\n", \
+			removes > "/dev/stderr"
 		failed = 1
 	}
 	if (marks != 4) {

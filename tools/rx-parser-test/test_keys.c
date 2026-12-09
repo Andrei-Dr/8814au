@@ -4,7 +4,8 @@
  * driver's source): which cipher a set-key call names, and whether the key
  * handed over for a pairwise, a group or a management group key slot is the
  * one in place, in which case the caller leaves the slot and its packet
- * numbers alone.
+ * numbers alone; and what a pairwise key that is taken away leaves in the
+ * station's entry.
  *
  * The key a call hands over sits in a buffer of exactly key_len bytes, as
  * the ioctl paths allocate it, so a read past it trips the sanitizer.
@@ -455,6 +456,96 @@ static void test_install_site(void)
 	}
 }
 
+/*
+ * The station side of a pairwise install, for the AP's entry, as its two
+ * handlers run it: the entry's cipher is the BSS's whatever the call names,
+ * the port opens with a key, and "none" takes the key away
+ * (rtw_pairwise_key_remove(), behind the handler's own stores).
+ */
+static bool site_install_sta(struct site *s, u8 bss_cipher, u8 cipher, const u8 *k, u32 len, u64 seq)
+{
+	if (pairwise_same(&s->sta, cipher, k, len))
+		return false;
+	s->sta.dot118021XPrivacy = bss_cipher;
+	memcpy(s->sta.dot118021x_UncstKey.skey, k, len > 16 ? 16 : len);
+	if (cipher == _TKIP_) {
+		memcpy(s->sta.dot11tkiptxmickey.skey, k + 16, 8);
+		memcpy(s->sta.dot11tkiprxmickey.skey, k + 24, 8);
+	}
+	if (cipher != _NO_PRIVACY_)
+		s->sta.ieee8021x_blocked = _FALSE;
+	s->txpn = rtw_tx_key_first_pn(seq, s->txpn);
+	s->rxpn = seq;
+	s->sta.bpairwise_key_installed = _TRUE;
+	if (cipher == _NO_PRIVACY_)
+		rtw_pairwise_key_remove(&s->sta);
+	return true;
+}
+
+static int site_no_key(const struct site *s)
+{
+	static const u8 zero[16];
+
+	return s->sta.bpairwise_key_installed == _FALSE
+	       && !memcmp(&s->sta.dot118021x_UncstKey, zero, 16)
+	       && !memcmp(&s->sta.dot11tkiptxmickey, zero, 16)
+	       && !memcmp(&s->sta.dot11tkiprxmickey, zero, 16);
+}
+
+/*
+ * A station's pairwise key taken away. Nothing of it stays in the entry:
+ * left there with the BSS's cipher, the open port and the mark, it went on
+ * encrypting, the set-key command wrote it back to the CAM, and the same
+ * key handed over afterwards was the one in place, which changes nothing.
+ */
+static void test_remove_site(void)
+{
+	static const u8 zero[32];
+	struct site s;
+	u8 k1[32], k2[32];
+
+	key_fill(k1, 1);
+	key_fill(k2, 2);
+
+	/* a join leaves the port shut; the first key opens it */
+	memset(&s, 0, sizeof(s));
+	s.sta.ieee8021x_blocked = _TRUE;
+	CHECK(site_install_sta(&s, _TKIP_, _TKIP_, k1, 32, 0), "a first key is refused");
+	CHECK(s.sta.ieee8021x_blocked == _FALSE && s.sta.bpairwise_key_installed == _TRUE,
+	      "a first key: port %u, mark %u", s.sta.ieee8021x_blocked, s.sta.bpairwise_key_installed);
+	s.txpn = 300;
+	s.rxpn = 200;
+
+	CHECK(site_install_sta(&s, _TKIP_, _NO_PRIVACY_, k1, 0, 0), "a removal is taken for a reinstall");
+	CHECK(s.sta.ieee8021x_blocked == _TRUE, "a key taken away leaves the port open");
+	CHECK(s.sta.bpairwise_key_installed == _FALSE, "a key taken away leaves the station marked as having one");
+	CHECK(!memcmp(&s.sta.dot118021x_UncstKey, zero, 16), "a key taken away leaves its bytes");
+	CHECK(!memcmp(&s.sta.dot11tkiptxmickey, zero, 16), "a key taken away leaves its TX MIC key");
+	CHECK(!memcmp(&s.sta.dot11tkiprxmickey, zero, 16), "a key taken away leaves its RX MIC key");
+	CHECK(s.sta.dot118021XPrivacy == _TKIP_, "a key taken away changed the BSS's cipher to %u", s.sta.dot118021XPrivacy);
+	CHECK(s.txpn == 300, "a removal took the transmit number back to %llu", (unsigned long long)s.txpn);
+
+	/* a second removal finds nothing to take and leaves the port shut */
+	CHECK(site_install_sta(&s, _TKIP_, _NO_PRIVACY_, k1, 0, 0), "a second removal is taken for a reinstall");
+	CHECK(s.sta.ieee8021x_blocked == _TRUE && site_no_key(&s), "a second removal left a key or opened the port");
+
+	/* the key it had, handed over again: a first key, with the port and the mark of one */
+	CHECK(site_install_sta(&s, _TKIP_, _TKIP_, k1, 32, 0), "the key handed over after its removal is the one in place");
+	CHECK(s.sta.ieee8021x_blocked == _FALSE && s.sta.bpairwise_key_installed == _TRUE
+	      && !memcmp(s.sta.dot118021x_UncstKey.skey, k1, 16), "the key back after its removal is not in place");
+	CHECK(s.txpn == 300, "the key back after its removal restarts at %llu", (unsigned long long)s.txpn);
+
+	/* a removal that carries key bytes leaves none of them either */
+	CHECK(site_install_sta(&s, _TKIP_, _NO_PRIVACY_, k2, 16, 0), "a removal with key bytes is taken for a reinstall");
+	CHECK(s.sta.ieee8021x_blocked == _TRUE && site_no_key(&s), "a removal with key bytes left a key or the port open");
+
+	/* a key of zeroes handed over then is a key, not the zeroes in place */
+	CHECK(site_install_sta(&s, _TKIP_, _TKIP_, zero, 32, 0), "a key of zeroes after a removal is taken for the one in place");
+	CHECK(s.sta.ieee8021x_blocked == _FALSE && s.sta.bpairwise_key_installed == _TRUE,
+	      "a key of zeroes after a removal: port %u, mark %u", s.sta.ieee8021x_blocked, s.sta.bpairwise_key_installed);
+
+}
+
 void test_keys(void)
 {
 	test_alg_cipher();
@@ -465,4 +556,5 @@ void test_keys(void)
 	test_group();
 	test_bip();
 	test_install_site();
+	test_remove_site();
 }

@@ -16117,6 +16117,7 @@ void rtw_ap_wep_pk_setting(_adapter *adapter, struct sta_info *psta)
 			sta_pparm.gk = 0;
 			sta_pparm.rx_key_gen = 0;
 			sta_pparm.has_session = 0;
+			sta_pparm.pairwise_only = 0;
 			sta_pparm.session = 0;
 			/* before the key bytes are copied (rtw_tx_key_in_hw()) */
 			sta_pparm.tx_key_gen = rtw_tx_key_cmd_gen(psta);
@@ -16221,7 +16222,13 @@ write_to_cam:
 		/* the station may be gone already; if not, its key leaves the hardware; frames on their way leave first */
 		rtw_tx_key_clear_prepare(padapter, NULL, pparm->addr);
 
-		while ((cam_id = rtw_camid_search(padapter, pparm->addr, -1, -1)) >= 0) {
+		/*
+		 * Every entry under the address, for a station that left. Its
+		 * pairwise entry alone where only that key was taken away and
+		 * the peer stays (the station side's "none": the AP's group
+		 * key, under the same address, is still in use).
+		 */
+		while ((cam_id = rtw_camid_search(padapter, pparm->addr, -1, pparm->pairwise_only ? 0 : -1)) >= 0) {
 			RTW_PRINT("clear key for addr:"MAC_FMT", camid:%d\n", MAC_ARG(pparm->addr), cam_id);
 			clear_cam_entry(padapter, cam_id);
 			rtw_camid_free(padapter, cam_id);

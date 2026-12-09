@@ -23,7 +23,7 @@ fail=0 total=0
 # The scratch copy: every header the tests include and every source file the
 # build or the source checks ("make wiring") read.
 scratch() {
-	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtl8814a_rxparse.h "$inc"/rtw_rx_frame.h "$inc"/rtw_rx_radiotap.h "$inc"/rtw_rx_pn.h "$inc"/rtw_tx_key.h "$inc"/rtw_rx_msdu.h "$inc"/rtw_rx_ie.h "$inc"/rtl8814a_recv.h "$inc"/rtw_rx_agg.h "$inc"/rtw_pppoe_tag.h "$inc"/rtw_br_frame.h "$inc"/wlan_bssdef.h "$inc"/rtw_security.h "$inc"/wifi.h "$inc"/ieee80211.h "$inc"/basic_types.h "$inc"/rtw_ht.h "$inc"/rtw_vht.h "$inc"/rtw_rf.h "$inc"/osdep_service.h "$core"/rtw_security.c "$core"/rtw_ieee80211.c "$core"/rtw_recv.c "$core"/rtw_br_ext.c "$core"/rtw_mlme_ext.c "$core"/rtw_xmit.c "$core"/rtw_sta_mgt.c "$core"/rtw_debug.c "$core"/rtw_mlme.c "$osdep"/ioctl_cfg80211.c "$osdep"/mlme_linux.c "$osdep"/usb_ops_linux.c test_txkey.c "$tmp"/ || exit 2
+	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtl8814a_rxparse.h "$inc"/rtw_rx_frame.h "$inc"/rtw_rx_radiotap.h "$inc"/rtw_rx_pn.h "$inc"/rtw_tx_key.h "$inc"/rtw_rx_msdu.h "$inc"/rtw_rx_ie.h "$inc"/rtl8814a_recv.h "$inc"/rtw_rx_agg.h "$inc"/rtw_pppoe_tag.h "$inc"/rtw_br_frame.h "$inc"/wlan_bssdef.h "$inc"/rtw_security.h "$inc"/wifi.h "$inc"/ieee80211.h "$inc"/basic_types.h "$inc"/rtw_ht.h "$inc"/rtw_vht.h "$inc"/rtw_rf.h "$inc"/osdep_service.h "$core"/rtw_security.c "$core"/rtw_ieee80211.c "$core"/rtw_recv.c "$core"/rtw_br_ext.c "$core"/rtw_mlme_ext.c "$core"/rtw_xmit.c "$core"/rtw_sta_mgt.c "$core"/rtw_debug.c "$core"/rtw_mlme.c "$core"/rtw_cmd.c "$osdep"/ioctl_cfg80211.c "$osdep"/mlme_linux.c "$osdep"/usb_ops_linux.c test_txkey.c "$tmp"/ || exit 2
 	mkdir "$tmp"/cmn_info && cp "$inc"/cmn_info/rtw_sta_info.h "$tmp"/cmn_info/ || exit 2
 }
 # a removed guard may leave a variable unused: warnings are not the point here
@@ -1086,11 +1086,11 @@ site_mutant "sites: the receive replay state installed without the session of th
 site_mutant "sites: the set-key command made whatever the replay state found" $L \
 	's/\t+if \(rtw_rx_key_install_sta\(([^\n]*)\)\)\n(\t+)\t(rtw_[a-z_]*_session\()/$2rtw_rx_key_install_sta($1);\n$2$3/'
 site_mutant "sites: the station set-key command made without the session" $C \
-	's/rtw_setstakey_cmd_session\(padapter, psta, sta_session\);/rtw_setstakey_cmd(padapter, psta, UNICAST_KEY, _TRUE);/'
+	's/rtw_setstakey_cmd_session\(padapter, psta, sta_session, sta_open\);/rtw_setstakey_cmd(padapter, psta, UNICAST_KEY, _TRUE);/'
 site_mutant "sites: the AP set-key command made for no session" $L \
 	's/rtw_ap_set_pairwise_key_session\(padapter, psta, sta_session\);/rtw_ap_set_pairwise_key_session(padapter, psta, 0);/'
 site_mutant "sites: a second set-key command beside the one that hangs on the replay state" $C \
-	's/(\t+)(rtw_tx_key_handover_end\(padapter, psta\);\n)/$1$2$1rtw_setstakey_cmd_session(padapter, psta, sta_session);\n/'
+	's/(\t+)(rtw_tx_key_handover_end\(padapter, psta\);\n)/$1$2$1rtw_setstakey_cmd_session(padapter, psta, sta_session, sta_open);\n/'
 site_mutant "sites: an AP management group key without the same-key guard" $C \
 	's/\t+if \(rtw_bip_key_reinstall\([^\n]*\n[^\n]*\)\)\n\t+goto exit;\n//'
 site_mutant "sites: an AP management group key whose guard does not leave" $L \
@@ -1167,6 +1167,47 @@ mutant "no key: the install that takes a session overrules its caller on whether
 	's/(bool rtw_rx_key_install_sta\([^\n]*\n\{\n(?:[^\n]*\n)*?\tu8 cipher;\n)/$1\n\tkeyed = 1;\n/'
 mutant "no key: the install that takes a session decides on no key after the replay state is set" rtw_recv.c \
 	's/(\t\tif \(!keyed\)\n\t\t\tcipher = _NO_PRIVACY_;\n)(\t\trtw_rx_key_set\(key, cipher == _AES_[^\n]*\n)/$2$1/'
+# a station's pairwise key taken away ("none"): nothing of it stays in use
+site_mutant "none: a station's key taken away stays in its entry (cfg80211)" $C \
+	's/\t+if \(!sta_open\)\n\t+rtw_pairwise_key_remove\(psta\);\n//'
+site_mutant "none: a station's key taken away stays in its entry (WEXT)" $L \
+	's/\t+if \(!sta_open\)\n\t+rtw_pairwise_key_remove\(psta\);\n//'
+site_mutant "none: a station's entry forgets every key it is handed (cfg80211: the removal loses its condition)" $C \
+	's/\t+if \(!sta_open\)\n(\t+)\t(rtw_pairwise_key_remove\(psta\);\n)/$1$2/'
+site_mutant "none: a station's entry forgets every key it is handed (WEXT: the removal loses its condition)" $L \
+	's/\t+if \(!sta_open\)\n(\t+)\t(rtw_pairwise_key_remove\(psta\);\n)/$1$2/'
+site_mutant "none: the key is taken away before the station is marked as having one, and the mark stays" $L \
+	's/(\t+psta->bpairwise_key_installed = _TRUE;\n)(\t+\/\*[^\n]*\n\t+if \(!sta_open\)\n\t+rtw_pairwise_key_remove\(psta\);\n)/$2$1/'
+site_mutant "none: the key is taken away after the hand-over ended" $C \
+	's/(\t+if \(!sta_open\)\n\t+rtw_pairwise_key_remove\(psta\);\n)(\t+rtw_tx_key_handover_end\(padapter, psta\);\n)/$2$1/'
+site_mutant "none: a station's removal is a command that writes the key in place back (cfg80211)" $C \
+	's/rtw_setstakey_cmd_session\(padapter, psta, sta_session, sta_open\);/rtw_setstakey_cmd_session(padapter, psta, sta_session, _TRUE);/'
+site_mutant "none: a station's removal is a command that writes the key in place back (WEXT)" $L \
+	's/rtw_setstakey_cmd_session\(padapter, psta, sta_session, sta_open\);/rtw_setstakey_cmd_session(padapter, psta, sta_session, _TRUE);/'
+mutant "none: the command of a removal names the BSS's algorithm and carries the entry's key" rtw_cmd.c \
+	's/\t\tif \(!keyed\) \{\n\t\t\tpsetstakey_para->algorithm = _NO_PRIVACY_;\n\t\t\tpsetstakey_para->pairwise_only = 1;\n\t\t\} else \{\n\t((?:[^\n]*\n){4})\t([^\n]*\n)\t\t\}\n/$1$2/'
+mutant "none: the command of a removal carries the entry's key" rtw_cmd.c \
+	's/(\t\t\} else \{\n(?:[^\n]*\n){4})(\t\t\t_rtw_memcpy\(&psetstakey_para->key, &sta->dot118021x_UncstKey, 16\);\n)(\t\t\}\n)/$1$3\t$2/'
+mutant "none: the command of a removal clears every entry under the AP's address" rtw_cmd.c \
+	's/\t\t\tpsetstakey_para->pairwise_only = 1;\n//'
+mutant "none: the command decides for itself whether a key came" rtw_cmd.c \
+	's/(u8 rtw_setstakey_cmd_session\([^\n]*\n\{\n(?:[^\n]*\n)*?\tu8 res;\n)/$1\n\tkeyed = 1;\n/'
+mutant "none: the handler clears the AP's group key with the pairwise entry" rtw_mlme_ext.c \
+	's/pparm->pairwise_only \? 0 : -1/-1/'
+mutant "none: the handler leaves the group entries of a station that left" rtw_mlme_ext.c \
+	's/pparm->pairwise_only \? 0 : -1/0/'
+mutant "none: a station's port stays open when its key is taken away" rtw_security.c \
+	's/(void rtw_pairwise_key_remove\(struct sta_info \*psta\)\n\{\n)\tpsta->ieee8021x_blocked = _TRUE;\n/$1/'
+mutant "none: a key taken away leaves the station marked as having one" rtw_security.c \
+	's/(\tpsta->ieee8021x_blocked = _TRUE;\n)\tpsta->bpairwise_key_installed = _FALSE;\n/$1/'
+mutant "none: a key taken away leaves its bytes" rtw_security.c \
+	's/\t_rtw_memset\(&psta->dot118021x_UncstKey, 0, sizeof\(psta->dot118021x_UncstKey\)\);\n//'
+mutant "none: a key taken away leaves its TX MIC key" rtw_security.c \
+	's/\t_rtw_memset\(&psta->dot11tkiptxmickey, 0, sizeof\(psta->dot11tkiptxmickey\)\);\n//'
+mutant "none: a key taken away leaves its RX MIC key" rtw_security.c \
+	's/\t_rtw_memset\(&psta->dot11tkiprxmickey, 0, sizeof\(psta->dot11tkiprxmickey\)\);\n//'
+mutant "none: only 15 bytes of a key taken away are zeroed" rtw_security.c \
+	's/_rtw_memset\(&psta->dot118021x_UncstKey, 0, sizeof\(psta->dot118021x_UncstKey\)\);/_rtw_memset(\&psta->dot118021x_UncstKey, 0, 15);/'
 site_mutant "sites: the MIC keys of a WEXT station group key read for any key over 16 bytes" $L \
 	's/if \(strcmp\(param->u\.crypt\.alg, "TKIP"\) == 0\) \{\n(\t+_rtw_memcpy\(padapter->securitypriv\.dot118021XGrptxmickey)/if (param->u.crypt.key_len > 16) {\n$1/'
 site_mutant "sites: the MIC keys of a cfg80211 station group key read for every cipher" $C \

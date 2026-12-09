@@ -1041,16 +1041,19 @@ static int wpa_set_encryption(struct net_device *dev, struct ieee_param *param, 
 					 */
 					psta->dot11rxpn.val = RTW_GET_LE64(param->u.crypt.seq);
 					psta->bpairwise_key_installed = _TRUE;
+					/* "none" takes the key away, and nothing of it stays in use: see rtw_cfg80211_set_encryption() */
+					if (!sta_open)
+						rtw_pairwise_key_remove(psta);
 					rtw_tx_key_handover_end(padapter, psta);
 					/*
 					 * The two steps that sleep: for the association that was
 					 * looked up, or not at all. The cipher the first reads in
-					 * the entry is the BSS's, not the call's: "none" copies no
-					 * key in, and must not leave RX taking the bytes in place
-					 * for a key (rx_key.installed), so it is told.
+					 * the entry is the BSS's, not the call's: "none" brings no
+					 * key, and must not leave RX taking the bytes in place
+					 * for a key (rx_key.installed), so both are told.
 					 */
 					if (rtw_rx_key_install_sta(padapter, psta, sta_session, sta_open, RTW_GET_LE64(param->u.crypt.seq)))
-						rtw_setstakey_cmd_session(padapter, psta, sta_session);
+						rtw_setstakey_cmd_session(padapter, psta, sta_session, sta_open);
 
 				} else { /* group key */
 					if (strcmp(param->u.crypt.alg, "TKIP") == 0 || strcmp(param->u.crypt.alg, "CCMP") == 0) {

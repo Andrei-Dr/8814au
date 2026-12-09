@@ -587,6 +587,7 @@ static inline bool rtw_key_alg_pairwise(const char *alg)
 }
 
 bool rtw_pairwise_key_reinstall(struct sta_info *psta, u8 cipher, const u8 *key, u32 key_len);
+void rtw_pairwise_key_remove(struct sta_info *psta);
 bool rtw_group_key_reinstall(struct security_priv *sec, u32 idx, u8 cipher, const u8 *key, u32 key_len);
 #ifdef CONFIG_IEEE80211W
 bool rtw_bip_key_reinstall(struct security_priv *sec, u32 idx, const u8 *key, u32 key_len);

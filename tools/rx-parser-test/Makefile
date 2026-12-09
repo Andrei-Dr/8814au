@@ -106,6 +106,12 @@ mode-sites:
 # _issue_assocreq() puts the cached PMKID into its own copy of the RSN
 # element, one with room for the longest element, and sends that copy: the
 # elements of the join are read there and never written.
+# A station's pairwise key that is taken away ("none") leaves the hardware
+# too: rtw_setstakey_cmd_session() makes a removal for a request that brought
+# no key (no algorithm, no key bytes; made with the BSS's algorithm, the
+# command would write the entry's key back), and set_stakey_hdl() clears for
+# it the pairwise entry of the address alone, not the AP's group key under
+# the same address.
 # rtw_rsne_set_pmkid() takes the place of the PMKID count from the element's
 # capabilities, and an element that ends before them has none: the function
 # leaves before it reads them. The tests have such elements, but without the
@@ -119,7 +125,7 @@ mode-sites:
 # goes out with the one update_tdls_attrib() drew under the station's
 # tx_key_lock, for the station that function found, and not at all when it
 # found none or bound nothing.
-wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_debug.c $(CORE)/rtw_security.c $(CORE)/rtw_mlme.c $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_xmit.c $(CORE)/rtw_sta_mgt.c $(CORE)/rtw_ieee80211.c br_sites.awk nokey_sites.awk
+wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_debug.c $(CORE)/rtw_security.c $(CORE)/rtw_mlme.c $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_xmit.c $(CORE)/rtw_sta_mgt.c $(CORE)/rtw_ieee80211.c $(CORE)/rtw_cmd.c br_sites.awk nokey_sites.awk
 	@awk -f nokey_sites.awk $(CORE)/rtw_security.c $(CORE)/rtw_mlme.c $(CORE)/rtw_recv.c
 	@n=$$(grep -c 'goes_on = rtl8814a_rx_xfer_goes_on(&precvpriv->rx_urb_prev_full, purb->actual_length,' $(OSDEP)/usb_ops_linux.c); \
 	 c=$$(grep -c '^void usb_read_port_complete(struct urb \*purb, struct pt_regs \*regs)$$' $(OSDEP)/usb_ops_linux.c); \
@@ -306,6 +312,24 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_debug.c $(CORE)/rtw_
 	     p && /^}/ { exit } \
 	     END { exit !(b && n == 1 && c && m == 1 && s) }' $(CORE)/rtw_mlme_ext.c || \
 		{ echo "wiring: _issue_assocreq() does not put the cached PMKID into its own copy of the RSN element (room for the longest element) and send that copy"; exit 1; }
+	@awk '/^u8 rtw_setstakey_cmd_session\(/ { p = 1 } \
+	     p && /^\t\tif \(!keyed\) \{$$/ { c = 1; next } \
+	     p && c == 1 { c = /^\t\t\tpsetstakey_para->algorithm = _NO_PRIVACY_;$$/ ? 2 : 0; next } \
+	     p && c == 2 { c = /^\t\t\tpsetstakey_para->pairwise_only = 1;$$/ ? 3 : 0; next } \
+	     p && c == 3 { if (/^\t\t\} else \{$$/) ok = e = 1; c = 0; next } \
+	     p && e && /^\t\t\}$$/ { e = 0 } \
+	     p && /psetstakey_para->algorithm = / { if (!e) bad = 1 } \
+	     p && /_rtw_memcpy\(&psetstakey_para->key,/ { if (e) k = 1; else bad = 1 } \
+	     p && /(^|[^A-Za-z0-9_>.])keyed[ \t]*=[^=]/ { bad = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !(ok && k && !bad) }' $(CORE)/rtw_cmd.c || \
+		{ echo "wiring: rtw_setstakey_cmd_session() does not make a removal (no algorithm, no key bytes, the pairwise entry alone) for a request that brought no key"; exit 1; }
+	@awk '/^u8 set_stakey_hdl\(/ { p = 1 } \
+	     p && index($$0, "rtw_camid_search(padapter, pparm->addr, -1, pparm->pairwise_only ? 0 : -1)") { n++ } \
+	     p && index($$0, "rtw_camid_search(padapter, pparm->addr, -1, -1)") { bad = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !(n == 1 && !bad) }' $(CORE)/rtw_mlme_ext.c || \
+		{ echo "wiring: set_stakey_hdl() does not clear the pairwise entry alone for a removal that says so, and every entry under the address for one that does not"; exit 1; }
 	@awk '/^uint rtw_rsne_set_pmkid\(/ { p = 1 } \
 	     p && /^\tif \(!info\.cap\)$$/ { c = 1; next } \
 	     p && c == 1 { if (/^\t\treturn ie_len;$$/) g = 1; c = 0 } \
@@ -405,11 +429,12 @@ getters_extract.h: $(CORE)/rtw_ieee80211.c getters_shim.h $(GETTER_MACRO_HDRS) $
 	           exit bad }' $< >> $@ || { rm -f $@; exit 1; }
 
 # The set-key guard of the driver, cut out of its source files whole: the
-# cipher a set-key call names, and whether the key handed over is the one in
-# place. The constants of keys_shim.h are checked against the headers that
-# define them.
+# cipher a set-key call names, whether the key handed over is the one in
+# place, and what a key that is taken away leaves in the station's entry.
+# The constants of keys_shim.h are checked against the headers that define
+# them.
 KEYFNS := rtw_key_alg_cipher rtw_wep_key_len rtw_key_len_covers rtw_key_idx_ok rtw_key_reinstall rtw_pairwise_key_reinstall rtw_group_key_reinstall \
-	rtw_bip_key_reinstall
+	rtw_bip_key_reinstall rtw_pairwise_key_remove
 keys_extract.h: $(PARSER_INC)/rtw_security.h $(CORE)/rtw_security.c keys_shim.h
 	@for c in '_NO_PRIVACY_[[:space:]]+0x0 rtw_security.h' '_WEP40_[[:space:]]+0x1 rtw_security.h' \
 	          '_TKIP_[[:space:]]+0x2 rtw_security.h' '_AES_[[:space:]]+0x4 rtw_security.h' \
