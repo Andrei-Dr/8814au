@@ -14,8 +14,9 @@
  *     interface by its flag, the monitor vif by its own;
  *   - a frame with a good FCS goes to every monitor interface, flag or not;
  *   - what ethtool -S reports for an interface (mon_fcsfail_if, mon_fcsfail_vif)
- *     is that interface's own flag, 0 or 1, and it is 1 exactly when the
- *     interface gets a frame with an FCS error by the rule above;
+ *     is that interface's own flag, 0 or 1, whether or not frames reach it: it
+ *     stays 1 while the interface is down and for a vif beside a station or an
+ *     AP, where the rule above delivers nothing;
  *   - the flag of an interface follows the requests of cfg80211 as it does on
  *     a mac80211 driver: given flags replace the old ones, a request without
  *     flags leaves a monitor interface as it is, an interface that becomes a
@@ -88,9 +89,22 @@ static void test_wanted(void)
 /* what ethtool -S reports: each interface's own flag, the one the delivery goes by */
 static void test_asked(void)
 {
-	unsigned int f;
+	unsigned int f, up, who;
 
 	for (f = 0; f <= BOTH; f++) {
+		/* the meaning: the flag, also where no frame comes (interface down, no monitor mode) */
+		for (up = 0; up <= BOTH; up++)
+			for (who = RTW_MON_FCSFAIL_IF; who <= RTW_MON_FCSFAIL_VIF; who <<= 1) {
+				if (!(f & who))
+					continue;
+				CHECK(rtw_mon_fcsfail_asked(f, who),
+				      "flags 0x%x, up 0x%x: an interface that asked is not reported as asking", f, up);
+				if (!(up & who))
+					CHECK(!rtw_mon_accept_crc_err(true, who, up),
+					      "flags 0x%x, up 0x%x: the flag of an interface that is down asks the MAC", f, up);
+				CHECK(!rtw_mon_accept_crc_err(false, f, up),
+				      "flags 0x%x, up 0x%x: a station's or an AP's filter takes FCS-error frames though the flag is reported", f, up);
+			}
 		CHECK(rtw_mon_fcsfail_asked(f, RTW_MON_FCSFAIL_IF) == !!(f & RTW_MON_FCSFAIL_IF),
 		      "flags 0x%x: the interface is reported as %s", f, f & RTW_MON_FCSFAIL_IF ? "not asking" : "asking");
 		CHECK(rtw_mon_fcsfail_asked(f, RTW_MON_FCSFAIL_VIF) == !!(f & RTW_MON_FCSFAIL_VIF),

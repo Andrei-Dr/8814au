@@ -234,8 +234,8 @@ RTW_STAT(dig_bcn_loss, counter, device, events, air, dig.bcn_loss_cnt)	/* period
  * while the adapter's interface is in monitor mode, and an interface that is
  * down gets none.
  */
-RTW_STAT(mon_fcsfail_if, gauge, interface, flag, policy, rtw_mon_fcsfail_asked(READ_ONCE(rx->mon_fcsfail), RTW_MON_FCSFAIL_IF))	/* 1 while this interface is a monitor interface that asked for frames with an FCS error: the flag, not the delivery (none while the interface is down) */
-RTW_STAT(mon_fcsfail_vif, gauge, interface, flag, policy, rtw_mon_fcsfail_asked(READ_ONCE(rx->mon_fcsfail), RTW_MON_FCSFAIL_VIF))	/* 1 while the monitor interface added to this one asked for frames with an FCS error: the flag, not the delivery (none while that interface is down or this one is not in monitor mode) */
+RTW_STAT(mon_fcsfail_if, gauge, interface, flag, policy, rtw_mon_fcsfail_asked(READ_ONCE(rx->mon_fcsfail), RTW_MON_FCSFAIL_IF))	/* 1 while this interface is a monitor interface that asked for frames with an FCS error: the flag, not the delivery (the flag stays 1 while the interface is down) */
+RTW_STAT(mon_fcsfail_vif, gauge, interface, flag, policy, rtw_mon_fcsfail_asked(READ_ONCE(rx->mon_fcsfail), RTW_MON_FCSFAIL_VIF))	/* 1 while the monitor interface added to this one asked for frames with an FCS error: the flag, not the delivery (the flag stays 1 while that interface is down or this one is not in monitor mode) */
 
 /*
  * Monitor mode: the A-MPDUs by what became of their PHY status
