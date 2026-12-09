@@ -56,6 +56,8 @@ a remain-on-channel request on the vif is not answered: the function goes on	ioc
 a cancel on the vif cancels the interface's remain-on-channel	ioctl_cfg80211.c: cfg80211_rtw_cancel_remain_on_channel() must refuse the monitor vif with -EOPNOTSUPP before it calls anything or writes through a pointer
 an authentication result on the vif reaches the interface	ioctl_cfg80211.c: cfg80211_rtw_external_auth() must refuse the monitor vif with -EOPNOTSUPP before it calls anything or writes through a pointer
 an authentication result on the vif is handed on before the vif is asked about	ioctl_cfg80211.c: cfg80211_rtw_external_auth() must refuse the monitor vif with -EOPNOTSUPP before it calls anything or writes through a pointer
+an authentication result on the vif is refused by the line after the test, not by its body	ioctl_cfg80211.c: cfg80211_rtw_external_auth() must refuse the monitor vif with -EOPNOTSUPP before it calls anything or writes through a pointer
+an authentication result on the vif is refused when it is not the vif	ioctl_cfg80211.c: cfg80211_rtw_external_auth() must refuse the monitor vif with -EOPNOTSUPP before it calls anything or writes through a pointer
 the interface's keys are reported as the vif's	ioctl_cfg80211.c: cfg80211_rtw_get_key() must answer the monitor vif with -ENOENT before it calls anything or writes through a pointer
 the station the interface is linked to is reported as the vif's	ioctl_cfg80211.c: cfg80211_rtw_get_station() must answer the monitor vif with -ENOENT before it calls anything or writes through a pointer
 the interface's stations are listed as the vif's	ioctl_cfg80211.c: cfg80211_rtw_dump_station() must answer the monitor vif with -ENOENT before it calls anything or writes through a pointer

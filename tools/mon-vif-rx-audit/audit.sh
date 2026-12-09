@@ -175,11 +175,18 @@ vif_answered() {
 	!p && $0 ~ ("^(static )?(int|s32)[ \t]+" fn "\\(") { p = 1; next }
 	p == 1 && /^\{/ { p = 2; next }
 	p == 2 && /^}/ { exit }
-	p == 2 && !t && /rtw_cfg80211_ndev_is_mon_vif\(/ { t = NR; next }
+	p == 2 && !t && /rtw_cfg80211_ndev_is_mon_vif\(/ {
+		# the test is the condition of an if, not negated or mixed with another, and the answer is its body
+		if ($0 ~ /^[ \t]+if \((wdev_to_ndev\(wdev\) && )?rtw_cfg80211_ndev_is_mon_vif\([^;]*\)\)( \{)?$/) { t = NR; br = ($0 ~ /\{$/) } else early = 1
+		next
+	}
 	p == 2 && !t && /^[ \t]*(\/\*|\*|#)/ { next }
 	p == 2 && !t && (!pure($0) || /->[][A-Za-z0-9_.]+[ \t]*(=[^=]|\+\+|--|[-+|&]=)/) { early = 1 }
-	p == 2 && t && NR <= t + 2 && /^[ \t]+(return|err =|ret =) -[A-Z]+;$/ { n++; if ($0 ~ ("-" er ";$")) e = NR }
-	END { exit !(t && !early && e && n == 1) }' "$3"
+	# the body is "return -E;" (braces or not), or in braces "err = -E;" / "ret = -E;" and a goto, and then ends
+	p == 2 && t && NR == t + 1 && /^[ \t]+(return|err =|ret =) -[A-Z]+;$/ { n++; isret = ($0 ~ /return/); if ($0 ~ ("-" er ";$")) e = NR }
+	p == 2 && t && NR == t + 2 && !isret && /^[ \t]+goto [a-z_]+;$/ { g = 1 }
+	p == 2 && t && br && NR == t + (isret ? 2 : 3) && /^[ \t]*}$/ { closed = 1 }
+	END { exit !(t && !early && e && n == 1 && (isret ? (!br || closed) : (br && g && closed))) }' "$3"
 }
 
 audit() {
@@ -585,6 +592,8 @@ selftest() {
 	neg "a cancel on the vif cancels the interface's remain-on-channel" $C 's/\tif \(wdev_to_ndev\(wdev\) && rtw_cfg80211_ndev_is_mon_vif\(wdev_to_ndev\(wdev\)\)\) \{\n\t\terr = -EOPNOTSUPP;\n\t\tgoto exit;\n\t\}\n\n(\tpwdev_priv = adapter_wdev_data\(padapter\);\n\tpwdinfo = &padapter->wdinfo;\n\tpcfg80211_wdinfo = &padapter->cfg80211_wdinfo;\n\n\tRTW_INFO\(FUNC_ADPT_FMT"%s cookie)/$1/'
 	neg "an authentication result on the vif reaches the interface" $C 's/\tif \(rtw_cfg80211_ndev_is_mon_vif\(dev\)\)\n\t\treturn -EOPNOTSUPP;\n\n(\tRTW_INFO\(FUNC_NDEV_FMT"\\n", FUNC_NDEV_ARG\(dev\)\);\n\n\t_rtw_memset\(&p, 0, sizeof\(p\)\);)/$1/'
 	neg "an authentication result on the vif is handed on before the vif is asked about" $C 's/(\tif \(rtw_cfg80211_ndev_is_mon_vif\(dev\)\)\n\t\treturn -EOPNOTSUPP;\n\n)(\tRTW_INFO\(FUNC_NDEV_FMT"\\n", FUNC_NDEV_ARG\(dev\)\);\n\n\t_rtw_memset\(&p, 0, sizeof\(p\)\);)/\trtw_cfg80211_external_auth_status(wiphy, dev, NULL);\n$1$2/'
+	neg "an authentication result on the vif is refused by the line after the test, not by its body" $C 's/(\tif \(rtw_cfg80211_ndev_is_mon_vif\(dev\)\)\n)(\t\treturn -EOPNOTSUPP;\n)/$1\t\tRTW_INFO("vif");\n$2/'
+	neg "an authentication result on the vif is refused when it is not the vif" $C 's/\tif \(rtw_cfg80211_ndev_is_mon_vif\(dev\)\)\n\t\treturn -EOPNOTSUPP;/\tif (!rtw_cfg80211_ndev_is_mon_vif(dev))\n\t\treturn -EOPNOTSUPP;/'
 	neg "the interface's keys are reported as the vif's" $C 's/\tif \(rtw_cfg80211_ndev_is_mon_vif\(ndev\)\)\n\t\treturn -ENOENT;\n\n(\tif \(keyid >= WEP_KEYS\n)/$1/'
 	neg "the station the interface is linked to is reported as the vif's" $C 's/\tif \(rtw_cfg80211_ndev_is_mon_vif\(ndev\)\)\n\t\treturn -ENOENT;\n\n(\tsinfo->filled = 0;\n\n\tif \(!mac\) \{)/$1/'
 	neg "the interface's stations are listed as the vif's" $C 's/\tif \(rtw_cfg80211_ndev_is_mon_vif\(ndev\)\)\n\t\treturn -ENOENT;\n\n(\tif \(DBG_DUMP_STATION\)\n\t\tRTW_INFO\(FUNC_NDEV_FMT"\\n", FUNC_NDEV_ARG\(ndev\)\);\n\n\tif \(check_fwstate\(pmlmepriv, WIFI_STATION_STATE\)\) \{)/$1/'
