@@ -255,7 +255,8 @@ def method_md(m):
 
 
 def example_md(m, ex, title):
-    out = [title, '', '```sh', cli_line(m['name'], ex.get('params', []), m['x-safety']), '```', '']
+    out = [title, ''] + ([ex['description'], ''] if ex.get('description') else []) + [
+        '```sh', cli_line(m['name'], ex.get('params', []), m['x-safety']), '```', '']
     if 'result' in ex:
         out += ['Its `result`:', '', '```json', pretty(ex['result']['value']), '```', '']
     else:
