@@ -129,20 +129,23 @@ def regulatory():
     """The kernel's regulatory state (owed: get_reg, req_set_reg). In force: the world domain, world_regdom of
     net/wireless/reg.c (v6.1 and v6.12), all eight rules. The wiphy's own: the custom domain this driver registers,
     rtw_regdom_rd of os_dep/linux/wifi_regd.c, which wiphy_apply_custom_regulatory() keeps as wiphy->regd.
-    `domains`: what the regulatory database answers for a country (illustrative rules). A user hint is applied by
-    the kernel's work on the `apply_after`-th GET_REG after it was queued, or dropped when `ignore`."""
+    `domains`: what the regulatory database answers for a country (illustrative rules), and for 00 the world
+    domain again (a 00 hint restores world_regdom). A user hint is applied by the kernel's work on the
+    `apply_after`-th GET_REG after it was queued, or dropped when `ignore`."""
+    world = {'NL80211_ATTR_REG_ALPHA2': '00', 'NL80211_ATTR_REG_RULES': [
+        reg_rule(2402, 2472, 40, 6, 20), reg_rule(2457, 2482, 20, 6, 20, RRF_NO_IR | RRF_AUTO_BW),
+        reg_rule(2474, 2494, 20, 6, 20, RRF_NO_IR | RRF_NO_OFDM),
+        reg_rule(5170, 5250, 80, 6, 20, RRF_NO_IR | RRF_AUTO_BW),
+        reg_rule(5250, 5330, 80, 6, 20, RRF_NO_IR | RRF_AUTO_BW | RRF_DFS),
+        reg_rule(5490, 5730, 160, 6, 20, RRF_NO_IR | RRF_DFS), reg_rule(5735, 5835, 80, 6, 20, RRF_NO_IR),
+        reg_rule(57240, 63720, 2160, 0, 0)]}
     return {
-        'global': {'NL80211_ATTR_REG_ALPHA2': '00', 'NL80211_ATTR_REG_RULES': [
-            reg_rule(2402, 2472, 40, 6, 20), reg_rule(2457, 2482, 20, 6, 20, RRF_NO_IR | RRF_AUTO_BW),
-            reg_rule(2474, 2494, 20, 6, 20, RRF_NO_IR | RRF_NO_OFDM),
-            reg_rule(5170, 5250, 80, 6, 20, RRF_NO_IR | RRF_AUTO_BW),
-            reg_rule(5250, 5330, 80, 6, 20, RRF_NO_IR | RRF_AUTO_BW | RRF_DFS),
-            reg_rule(5490, 5730, 160, 6, 20, RRF_NO_IR | RRF_DFS), reg_rule(5735, 5835, 80, 6, 20, RRF_NO_IR),
-            reg_rule(57240, 63720, 2160, 0, 0)]},
+        'global': copy.deepcopy(world),
         'wiphy': {WIPHY: {'NL80211_ATTR_REG_ALPHA2': '99', 'NL80211_ATTR_REG_RULES': [
             reg_rule(2402, 2472, 40, 0, 20), reg_rule(2457, 2482, 40, 0, 20, RRF_NO_IR),
             reg_rule(5140, 5860, 40, 0, 30, RRF_NO_IR)]}},
         'domains': {
+            '00': world,
             'DE': {'NL80211_ATTR_REG_ALPHA2': 'DE', 'NL80211_ATTR_DFS_REGION': 2, 'NL80211_ATTR_REG_RULES': [
                 reg_rule(2400, 2483, 40, 0, 20), reg_rule(5150, 5250, 80, 0, 23, RRF_AUTO_BW),
                 reg_rule(5250, 5350, 80, 0, 20, RRF_DFS | RRF_AUTO_BW), reg_rule(5470, 5725, 160, 0, 26, RRF_DFS)]},
@@ -484,23 +487,30 @@ class FakeTransport(Transport):
         return [glob]
 
     def _apply_domain(self, regd, flags_by_freq):
-        """The new domain on this driver's channels: each channel inside a rule gets max power min(the driver's
-        30 dBm, the rule's EIRP) and DFS state usable; its flags stay (the driver's plan) unless FLAGS_BY_FREQ (a driver that
-        applies a user's country to its plan) names them."""
+        """The new domain on this driver's channels: each channel inside a rule gets max power min(orig_mpwr, the
+        rule's EIRP) and DFS state usable (handle_channel_single_rule); its flags stay (the driver's plan) unless
+        FLAGS_BY_FREQ (a driver that applies a user's country to its plan) names them. orig_mpwr is what
+        wiphy_register() copied from max_power after wiphy_apply_custom_regulatory() set it from the driver's custom
+        domain (handle_channel_custom): that domain's rule EIRP, and for a channel outside its rules the power the
+        recording shows."""
         edits = self.w['wiphys'][WIPHY].setdefault('chan_edits', {})
+        custom = self.w['reg']['wiphy'][WIPHY]['NL80211_ATTR_REG_RULES']
+
+        def inside(rules, f):
+            return [x for x in rules if x['NL80211_ATTR_FREQ_RANGE_START'] <= (f - 10) * 1000
+                    and (f + 10) * 1000 <= x['NL80211_ATTR_FREQ_RANGE_END']]
         for msg in _recorded(SPLIT):
             for band in (msg['attrs'].get('NL80211_ATTR_WIPHY_BANDS') or {}).values():
                 for ch in band.get('NL80211_BAND_ATTR_FREQS') or []:
                     f = ch['NL80211_FREQUENCY_ATTR_FREQ']
-                    rule = [x for x in regd['NL80211_ATTR_REG_RULES']
-                            if x['NL80211_ATTR_FREQ_RANGE_START'] <= (f - 10) * 1000
-                            and (f + 10) * 1000 <= x['NL80211_ATTR_FREQ_RANGE_END']]
+                    rule = inside(regd['NL80211_ATTR_REG_RULES'], f)
                     e = edits.setdefault(f, {})
                     if rule:
-                        # orig_mpwr: the max_power of 30 dBm the driver registers each channel with
-                        # (os_dep/linux/ioctl_cfg80211.c, CHAN2G/CHAN5G)
+                        own = inside(custom, f)
+                        orig = (own[0]['NL80211_ATTR_POWER_RULE_MAX_EIRP'] if own
+                                else ch.get('NL80211_FREQUENCY_ATTR_MAX_TX_POWER'))
                         eirp = rule[0]['NL80211_ATTR_POWER_RULE_MAX_EIRP']
-                        e['NL80211_FREQUENCY_ATTR_MAX_TX_POWER'] = min(3000, eirp)
+                        e['NL80211_FREQUENCY_ATTR_MAX_TX_POWER'] = eirp if orig is None else min(orig, eirp)
                         if 'NL80211_FREQUENCY_ATTR_DFS_STATE' in ch:
                             e['NL80211_FREQUENCY_ATTR_DFS_STATE'] = 0
                     if flags_by_freq and f in flags_by_freq:

@@ -128,7 +128,13 @@ def test_reg_set_waits_for_the_kernel_and_reads_back(monkeypatch):
     assert env['changed'] is True and env['previous'] == {'alpha2': '00'}
     # the kernel's power limits followed the domain; the driver kept its channel plan's flags, and the result says so
     after = by_freq(r['adapters'][0])
-    assert after[5180]['max_tx_power_mbm'] == 3000 and after[5700]['max_tx_power_mbm'] == 2400
+    # each channel inside a rule of the domain read back: min(the driver's custom domain's EIRP, the rule's EIRP)
+    def eirp(rules, f):
+        return [x for x in rules if x['start_khz'] <= (f - 10) * 1000 and (f + 10) * 1000 <= x['end_khz']][0][
+            'max_eirp_mbm']
+    for f in (5180, 5700):
+        assert after[f]['max_tx_power_mbm'] == min(eirp(r['adapters'][0]['regdomain']['rules'], f),
+                                                   eirp(r['global']['rules'], f)), f
     assert any(after[f]['max_tx_power_mbm'] != before[f]['max_tx_power_mbm'] for f in before)
     assert [(f, c['flags']) for f, c in sorted(after.items())] == [(f, c['flags']) for f, c in sorted(before.items())]
     assert any('channel flags of %s did not change' % fake.PHY in x and 'rtw_country_code' in x
@@ -277,3 +283,27 @@ def test_reg_set_with_the_real_poll_and_a_short_timeout_still_reads_the_adapters
         assert env['previous'] == {'alpha2': '00'} and env['changed'] is None, (ms, env)
         assert [a['phy'] for a in r['adapters']] == [fake.PHY], (ms, env['warnings'])
         assert not any('time ran out' in x for x in env['warnings']), (ms, env['warnings'])
+
+
+def test_reg_set_power_on_2ghz_stays_under_the_drivers_custom_domain(monkeypatch):
+    # wiphy_apply_custom_regulatory() sets each channel's max_power from the driver's own domain (99) before
+    # wiphy_register copies it to orig_mpwr, so a 30 dBm country leaves 2.4 GHz at the custom rule's EIRP
+    fast(monkeypatch)
+    w = fake.world()
+    custom = w['reg']['wiphy'][fake.WIPHY]['NL80211_ATTR_REG_RULES']
+    us = w['reg']['domains']['US']['NL80211_ATTR_REG_RULES']
+    r = valid(caller(w)[0].call('reg.set', {'alpha2': 'US'}, allow=PER))
+    ch = by_freq(r['adapters'][0])
+    assert ch[2412]['max_tx_power_mbm'] == min(custom[0]['NL80211_ATTR_POWER_RULE_MAX_EIRP'],
+                                               us[0]['NL80211_ATTR_POWER_RULE_MAX_EIRP'])
+
+
+def test_reg_set_00_brings_back_the_world_domain(monkeypatch):
+    fast(monkeypatch)
+    w = fake.world()
+    c, t = caller(w)
+    assert valid(c.call('reg.set', {'alpha2': 'DE'}, allow=PER))['global']['alpha2'] == 'DE'
+    env = c.call('reg.set', {'alpha2': '00'}, allow=PER)
+    r = valid(env)
+    assert r['global']['alpha2'] == '00' and r['in_force'] is True and env['changed'] is True
+    assert env['previous'] == {'alpha2': 'DE'}
