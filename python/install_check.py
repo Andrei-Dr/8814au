@@ -9,7 +9,8 @@ Steps (each in a fresh venv made by PY with pip, cwd outside any checkout):
   build     wheel and sdist from a clone of REV: the wheel's version is the one __init__.py writes,
             it carries rtl8814au/_api, and as license files python/LICENSE (MIT) and LICENSES/ISC.txt (api/vendor); the sdist carries no driver file; a wheel built from
             the sdist has the same members as the direct one
-  git       pip install "git+file://DIR@REV": imports, the manifest comes from rtl8814au/_api
+  git       pip install "git+file://DIR@REV": imports, the manifest comes from rtl8814au/_api, and the
+            installed `rtl8814au` script and `python -m rtl8814au` start (--version, describe, tools)
   editable  pip install -e <clone>: the manifest comes from <clone>/api
 
 Needs network (pip fetches hatchling and pyroute2). One line per step, "install-check: N of M
@@ -134,7 +135,24 @@ def step_git(a, work):
     p = probe(vpy, work)
     if not p['root'].endswith(os.path.join('rtl8814au', '_api')) or 'site-packages' not in p['root']:
         raise Failed('manifest not from the installed package: %s' % p['root'])
-    return 'manifest %s, %d methods' % (p['root'].split('site-packages/')[1], p['methods'])
+    return 'manifest %s, %d methods; %s' % (p['root'].split('site-packages/')[1], p['methods'],
+                                            entry_points(vpy, work, p))
+
+
+def entry_points(vpy, cwd, p):
+    """The installed console script and `python -m rtl8814au` start and answer in JSON, from the catalog alone."""
+    import json
+    script = os.path.join(os.path.dirname(vpy), 'rtl8814au')
+    v = json.loads(run([script, '--version'], cwd=cwd))
+    if v.get('package') != p['version']:
+        raise Failed('rtl8814au --version says %r, the package is %s' % (v.get('package'), p['version']))
+    d = json.loads(run([vpy, '-I', '-m', 'rtl8814au', 'describe', 'monitor.sample'], cwd=cwd))
+    if d.get('name') != 'monitor.sample':
+        raise Failed('python -m rtl8814au describe monitor.sample answered %s' % str(d)[:120])
+    tools = json.loads(run([script, 'tools', '--format', 'anthropic'], cwd=cwd))
+    if not tools:
+        raise Failed('rtl8814au tools --format anthropic exported no tool')
+    return 'rtl8814au --version %s, describe and tools (%d) answer' % (v['package'], len(tools))
 
 
 def step_editable(a, work):
