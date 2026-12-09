@@ -3,7 +3,8 @@
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 """Rule C9: the SDK's core depends on the standard library and pyroute2, nothing else.
 
-An AST scan (no import) of every module under python/src/rtl8814au outside ext/: each absolute import names a
+The core is rtl8814au minus rtl8814au.conformance (the shipped conformance runner, whose readbacks keep their
+own stdlib sockets on purpose) and minus ext/. An AST scan (no import) of every core module: each absolute import names a
 module of tools/api-manifest/imports.json's stdlib list, the package itself, or pyroute2, and pyroute2 only from
 the files that list names (the transport's three socket modules), function-level imports included. ext/ holds
 the optional adapters (scapy, dpkt): they may import their library, but they are not ops, so none of them may
@@ -57,7 +58,10 @@ def check(pkg_dir, policy):
             except (SyntaxError, ValueError) as e:
                 errs.append('%s: does not parse: %s' % (rel, e))
                 continue
-            if rel.split(os.sep)[0] == 'ext':
+            top = rel.split(os.sep)[0]
+            if top == 'conformance':
+                continue  # the shipped conformance runner is not core: its readbacks use their own stdlib sockets
+            if top == 'ext':
                 ln = _registers_op(tree)
                 if ln:
                     errs.append('%s:%d: an adapter under ext/ registers an @op; adapters are not ops' % (rel, ln))

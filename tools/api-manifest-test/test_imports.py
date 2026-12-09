@@ -47,6 +47,10 @@ class Imports(unittest.TestCase):
         e = self.errs({'ext/scapy.py': 'from ..ops import op\n@op("monitor.scapy")\ndef f(ctx):\n    pass\n'})
         self.assertTrue(any('@op' in x for x in e), e)
 
+    def test_conformance_is_not_core(self):
+        self.assertEqual(self.errs({'conformance/linux.py': 'import ctypes\nimport hashlib\n'}), [])
+        self.assertTrue(self.errs({'ops.py': 'import ctypes\n'}))
+
     def test_unparsable_file_fails_closed(self):
         self.assertTrue(self.errs({'ops.py': 'def (:\n'}))
 
