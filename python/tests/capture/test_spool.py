@@ -179,6 +179,26 @@ class Spool(Base):
         self.assertEqual(caught.exception.reason, 'chain')
         self.assertFalse(os.path.lexists(out))
 
+    def test_a_spool_whose_info_text_no_capture_file_can_carry_is_refused(self):
+        # the info text is the spool's own bytes: one that describe() would not write (a key with a space, a
+        # pair without "=", bytes that are not UTF-8) is refused as the spool's fault, not met later as a ValueError
+        # out of the header or carried on as U+FFFD
+        for good, bad in ((b'rtw_api=', b'rtw api='), (b'; srcversion=', b'; srcversion '),
+                          (b'srcversion=0123', b'srcversion=\xff123')):
+            self.spooled(info=INFO)
+            data = self.data(self.path)
+            self.assertEqual(data.count(good), 1)
+            with open(self.path, 'wb') as f:
+                f.write(data.replace(good, bad))
+            out = self.dir + '/info.pcapng'
+            for call in (spool.read, lambda p: spool.convert(p, out)):
+                with self.assertRaises(CaptureError) as caught:
+                    call(self.path)
+                self.assertEqual(caught.exception.code, 'invalid_argument', bad)
+                self.assertIn('info text', caught.exception.message)
+            self.assertFalse(os.path.lexists(out))
+            os.unlink(self.path)
+
     def test_a_spool_whose_blocks_do_not_rise_is_refused(self):
         # a block repeated (or out of order) would hand its frames out twice; the ring's sequence numbers rise
         self.spooled()

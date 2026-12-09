@@ -612,6 +612,15 @@ mutant "the record total is summed over the slices" _capture/spool.py \
 mutant "a spool block that does not rise is read" _capture/spool.py \
 	's/\Qif blocks and seq <= blocks[-1][0]:\E/if False:/' \
 	test_a_spool_whose_blocks_do_not_rise_is_refused test_spool
+mutant "a spool's info text is read without its round trip through describe()" _capture/spool.py \
+	's/\Qif pcap.describe(info) != description:\E/if False:/' \
+	test_a_spool_whose_info_text_no_capture_file_can_carry_is_refused test_spool
+mutant "a spool's info text that is not UTF-8 is read as U+FFFD" _capture/spool.py \
+	"s/\\Qdescription = texts[name:].decode('utf-8')\\E/description = texts[name:].decode('utf-8', 'replace')/" \
+	test_a_spool_whose_info_text_no_capture_file_can_carry_is_refused test_spool
+mutant "a spool's info text that describe() would not write leaves as a ValueError" _capture/spool.py \
+	"s/\\Qraise _refuse('an info text\\E/raise ValueError('an info text/" \
+	test_a_spool_whose_info_text_no_capture_file_can_carry_is_refused test_spool
 mutant "the spool writer takes a block that does not rise" _capture/spool.py \
 	's/\Qif last is not None and seq <= last:\E/if False:/' \
 	test_the_writer_refuses_a_block_that_does_not_rise test_spool

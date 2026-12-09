@@ -212,7 +212,17 @@ def _parse_from(get, end):
         raise _refuse('a header of %d bytes' % size)
     texts = get(_HEAD.size, name + text)
     ifname = texts[:name].decode('utf-8', 'replace') if name else None
-    info = pcap.parse_description(texts[name:].decode('utf-8', 'replace')) if text else None
+    info = None
+    if text:
+        # the writer put describe(info) here; text it would not write is not a spool this SDK wrote, and would
+        # otherwise surface later as a ValueError out of pcapng_header()
+        try:
+            description = texts[name:].decode('utf-8')
+            info = pcap.parse_description(description)
+            if pcap.describe(info) != description:
+                raise ValueError(description)
+        except ValueError:
+            raise _refuse('an info text a capture file cannot carry: %r' % texts[name:name + 80]) from None
     blocks = []
     ended = _walk(get, size, end, blocks)
     return snaplen or None, ifname, info, blocks, ended
