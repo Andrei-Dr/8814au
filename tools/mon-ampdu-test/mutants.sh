@@ -53,8 +53,14 @@ mutant "a follower of another transmitter matches" \
 	's/ && rtw_mon_ampdu_ta_eq\(st->ta, f->ta\);/;/'
 mutant "transmitters are compared by their first five bytes" \
 	's/for \(i = 0; i < RTW_MON_AMPDU_ALEN; i\+\+\) \{\n\t\tif \(a\[i\] != b\[i\]\)/for (i = 0; i < RTW_MON_AMPDU_ALEN - 1; i++) {\n\t\tif (a[i] != b[i])/'
-mutant "a follower on another channel matches" \
-	's/ && st->ch == f->ch//'
+mutant "a follower delivered after a channel change is no match" \
+	's/return f->ta && st->rate == f->rate &&/return f->ta \&\& st->ch == f->ch \&\& st->rate == f->rate \&\&/'
+mutant "with reuse a match keeps the channel it was delivered on" \
+	's/\t\t\tout->ch = st->ch;\n//'
+mutant "without reuse a match gets the channel of its A-MPDU" \
+	's/\t\t\tout->ch = st->ch;\n(\t\t\}\n)/$1\t\tout->ch = st->ch;\n/'
+mutant "a frame is not given its own channel" \
+	's/\tout->ch = f->ch;\n//'
 mutant "a follower at another rate matches" \
 	's/ && st->rate == f->rate//'
 mutant "a follower with another scrambler seed matches" \
@@ -123,10 +129,10 @@ mutant "a good follower of a first MPDU whose address is not proven ends its A-M
 	's/ && \(f->crc_err \|\| st->unproven\)\) \{/ \&\& f->crc_err) {/'
 mutant "a frame with an FCS error of another PPDU leaves the A-MPDU before it open" \
 	's/ && rtw_mon_ampdu_ppdu_eq\(st, f\) && \(f->crc_err/ \&\& (f->crc_err/'
-mutant "the PPDU is named without its channel" \
-	's/return f->ch == st->ch && /return /'
+mutant "a frame with an FCS error delivered after a channel change names a new PPDU" \
+	's/return f->rate == st->rate && f->scrambler == st->scrambler;/return f->ch == st->ch \&\& f->rate == st->rate \&\& f->scrambler == st->scrambler;/'
 mutant "the PPDU is named without its rate" \
-	's/ && f->rate == st->rate//'
+	's/return f->rate == st->rate && /return /'
 mutant "the PPDU is named without its scrambler seed" \
 	's/ && f->scrambler == st->scrambler;/;/'
 mutant "a frame with an FCS error of another PPDU leaves a run of orphans open" \
@@ -212,7 +218,7 @@ mutant "a match gets the first MPDU's fields whatever the parameter says" \
 mutant "a match gets the first MPDU's fields only when the parameter is off" \
 	's/\t\tif \(reuse\) \{\n(\t\t\tout->have_phy = 1;)/\t\tif (!reuse) {\n$1/'
 mutant "without the parameter a match is still marked as part of the A-MPDU" \
-	's/(\t\tif \(reuse\) \{\n\t\t\tout->have_phy = 1;\n)(\t\t\tout->in_ampdu = 1;\n)(\t\t\tout->phy = st->phy;\n\t\t\})/$1$3\n$2/; s/\t\t\}\n\t\t\tout->in_ampdu = 1;\n/\t\t}\n\t\tout->in_ampdu = 1;\n/'
+	's/(\t\tif \(reuse\) \{\n\t\t\tout->have_phy = 1;\n)(\t\t\tout->in_ampdu = 1;\n)(\t\t\tout->phy = st->phy;\n\t\t\tout->ch = st->ch;\n\t\t\})/$1$3\n$2/; s/\t\t\}\n\t\t\tout->in_ampdu = 1;\n/\t\t}\n\t\tout->in_ampdu = 1;\n/'
 mutant "without the parameter the first MPDU is not marked as part of its A-MPDU" \
 	's/(\t\t\tst->ref\+\+;\n)\t\t\tout->in_ampdu = 1;\n/$1\t\t\tout->in_ampdu = reuse;\n/'
 mutant "without the parameter the first MPDU gets no fields of its own" \
@@ -220,7 +226,7 @@ mutant "without the parameter the first MPDU gets no fields of its own" \
 mutant "without the parameter a match is counted as an orphan" \
 	's/c = f->crc_err \? RTW_MON_AMPDU_HIT_BAD : RTW_MON_AMPDU_HIT;/c = !reuse ? RTW_MON_AMPDU_ORPHAN : f->crc_err ? RTW_MON_AMPDU_HIT_BAD : RTW_MON_AMPDU_HIT;/'
 mutant "without the parameter a match ends the A-MPDU it matched" \
-	's/(\t\t\tout->phy = st->phy;\n\t\t\})\n/$1 else {\n\t\t\tst->valid = 0;\n\t\t}\n/'
+	's/(\t\t\tout->ch = st->ch;\n\t\t\})\n/$1 else {\n\t\t\tst->valid = 0;\n\t\t}\n/'
 
 rm -rf "$tmp"
 echo "$((total - fail)) of $total mutants killed"

@@ -9,8 +9,11 @@
  *     and an aggregated one with a transmitter address opens an A-MPDU: a new
  *     A-MPDU reference;
  *   - an aggregated frame without a PHY status matches the A-MPDU before it
- *     only when transmitter, channel, rate and scrambler seed all match, one
- *     case per single difference;
+ *     only when transmitter, rate and scrambler seed all match, one case per
+ *     single difference; the channel the path was on when it delivered the
+ *     frame is no part of it (a channel change can come between a first MPDU
+ *     and the MPDUs received with it), and with reuse a match takes the
+ *     channel of its A-MPDU;
  *   - a match gets the values of the first MPDU only when the caller asks
  *     (reuse, the module parameter rtw_mon_ampdu_reuse); without it a frame
  *     gets what it measured itself or nothing, whatever came before it, and
@@ -20,7 +23,7 @@
  *   - what became of each frame, which is what ethtool -S counts: a first
  *     MPDU, a match (not counted when its FCS is wrong), an orphan (an
  *     aggregated frame with a good FCS that got nothing) and whether it is
- *     the first of a run with one transmitter, channel, rate and seed, and
+ *     the first of a run with one transmitter, rate and seed, and
  *     the two other kinds of frame that get nothing; a frame with an FCS
  *     error that matched nothing is no orphan and ends no run; which counters
  *     each class moves;
@@ -135,11 +138,11 @@ static void test_hit(void)
 static void test_miss(void)
 {
 	static const char *const what[] = {
-		"another transmitter", "no transmitter address", "another channel", "another rate",
+		"another transmitter", "no transmitter address", "another rate",
 		"another scrambler seed", "not aggregated", "a PHY status without a bandwidth",
 	};
 	static const enum rtw_mon_ampdu_class is[] = {
-		RTW_MON_AMPDU_ORPHAN_NEW, RTW_MON_AMPDU_ORPHAN_NEW, RTW_MON_AMPDU_ORPHAN_NEW, RTW_MON_AMPDU_ORPHAN_NEW,
+		RTW_MON_AMPDU_ORPHAN_NEW, RTW_MON_AMPDU_ORPHAN_NEW, RTW_MON_AMPDU_ORPHAN_NEW,
 		RTW_MON_AMPDU_ORPHAN_NEW, RTW_MON_AMPDU_SINGLE, RTW_MON_AMPDU_NOBW,
 	};
 	unsigned int k;
@@ -152,11 +155,10 @@ static void test_miss(void)
 		switch (k) {
 		case 0: f.ta = TA_B; break;
 		case 1: f.ta = NULL; break;
-		case 2: f.ch = 40; break;
-		case 3: f.rate = 0x2d; break;
-		case 4: f.scrambler = 6; break;
-		case 5: f.paggr = 0; break;
-		case 6: f.physt = 1; f.bw_known = 0; break;
+		case 2: f.rate = 0x2d; break;
+		case 3: f.scrambler = 6; break;
+		case 4: f.paggr = 0; break;
+		case 5: f.physt = 1; f.bw_known = 0; break;
 		}
 		memset(&st, 0, sizeof(st));
 		rtw_mon_ampdu_step(&st, &h, true, &o);
@@ -164,6 +166,41 @@ static void test_miss(void)
 		CHECK(!o.have_phy && !o.in_ampdu && phy_zero(&o.phy) && o.ref == 1, "%s: the frame gets fields (have %d in %d)", what[k], o.have_phy, o.in_ampdu);
 		CHECK(rtw_mon_ampdu_step(&st, &g, true, &o) == RTW_MON_AMPDU_ORPHAN_NEW && !o.have_phy, "%s: the A-MPDU goes on behind the frame that ended it", what[k]);
 	}
+}
+
+/*
+ * The channel of a frame is the one the path is on when it delivers it. A
+ * channel change (a hopping capture) can come between a first MPDU and the
+ * MPDUs received with it, which share its channel: it ends no A-MPDU and
+ * splits no run of orphans, and with reuse a match takes the channel of its
+ * A-MPDU's first MPDU.
+ */
+static void test_channel_change(void)
+{
+	struct rtw_mon_ampdu st;
+	struct rtw_mon_ampdu_out o;
+	struct rtw_mon_ampdu_frame h = head(), f = follower(), b;
+
+	memset(&st, 0, sizeof(st));
+	CHECK(rtw_mon_ampdu_step(&st, &h, true, &o) == RTW_MON_AMPDU_HEAD && o.ch == 36, "the first MPDU does not keep its own channel (%u)", o.ch);
+	f.ch = 40;
+	CHECK(rtw_mon_ampdu_step(&st, &f, true, &o) == RTW_MON_AMPDU_HIT && o.have_phy && o.in_ampdu && o.ref == 1 && o.ch == 36,
+	      "a follower delivered after a channel change is no match, or does not get its A-MPDU's channel (have %d in %d ch %u)", o.have_phy, o.in_ampdu, o.ch);
+	CHECK(rtw_mon_ampdu_step(&st, &f, false, &o) == RTW_MON_AMPDU_HIT && !o.have_phy && !o.in_ampdu && o.ch == 40,
+	      "without reuse a follower delivered after a channel change is no match, or gets its A-MPDU's channel (ch %u)", o.ch);
+	b = f;
+	b.crc_err = 1;
+	b.ta = TA_B;
+	CHECK(rtw_mon_ampdu_step(&st, &b, true, &o) == RTW_MON_AMPDU_NONE && o.ch == 40, "a frame with an FCS error delivered after a channel change is counted, or is given a channel");
+	CHECK(rtw_mon_ampdu_step(&st, &f, true, &o) == RTW_MON_AMPDU_HIT && o.ch == 36, "a frame with an FCS error delivered after a channel change ends the A-MPDU of its PPDU");
+
+	/* a run of orphans */
+	memset(&st, 0, sizeof(st));
+	f = follower();
+	CHECK(rtw_mon_ampdu_step(&st, &f, true, &o) == RTW_MON_AMPDU_ORPHAN_NEW && o.ch == 36, "the first orphan does not keep its own channel");
+	f.ch = 40;
+	CHECK(rtw_mon_ampdu_step(&st, &f, true, &o) == RTW_MON_AMPDU_ORPHAN && !o.have_phy && o.ch == 40,
+	      "an orphan delivered after a channel change opens another run, or is given another channel (ch %u)", o.ch);
 }
 
 /* a follower before any first MPDU, and one behind a frame with a PHY status that opened nothing */
@@ -212,7 +249,7 @@ static void test_no_reuse(void)
 static void test_orphan_runs(void)
 {
 	static const char *const what[] = {
-		"another transmitter", "another channel", "another rate", "another scrambler seed",
+		"another transmitter", "another rate", "another scrambler seed",
 	};
 	struct rtw_mon_ampdu st;
 	struct rtw_mon_ampdu_out o;
@@ -233,9 +270,8 @@ static void test_orphan_runs(void)
 		g = f;
 		switch (k) {
 		case 0: g.ta = TA_B; break;
-		case 1: g.ch = 40; break;
-		case 2: g.rate = 0x2d; break;
-		case 3: g.scrambler = 10; break;
+		case 1: g.rate = 0x2d; break;
+		case 2: g.scrambler = 10; break;
 		}
 		rtw_mon_ampdu_step(&st, &f, true, &o);
 		CHECK(rtw_mon_ampdu_step(&st, &g, true, &o) == RTW_MON_AMPDU_ORPHAN_NEW, "%s: the orphan is taken for one of the run before it", what[k]);
@@ -292,8 +328,8 @@ static void test_bad_fcs(void)
 
 	/*
 	 * One that matches nothing is no orphan. Its bytes prove nothing: on
-	 * the PPDU of the A-MPDU before it (its RX descriptor's channel, rate
-	 * and seed) it does not end that A-MPDU, whatever its address 2 says.
+	 * the PPDU of the A-MPDU before it (its RX descriptor's rate and seed)
+	 * it does not end that A-MPDU, whatever its address 2 says.
 	 */
 	x = b;
 	x.ta = TA_B;
@@ -304,12 +340,12 @@ static void test_bad_fcs(void)
 	CHECK(rtw_mon_ampdu_step(&st, &x, true, &o) == RTW_MON_AMPDU_NONE && !o.have_phy, "a frame with an FCS error without a transmitter address is counted, or gets fields");
 	CHECK(rtw_mon_ampdu_step(&st, &f, true, &o) == RTW_MON_AMPDU_HIT && o.have_phy && o.in_ampdu,
 	      "a frame with an FCS error that names no transmitter ends the A-MPDU of its PPDU");
-	/* what its descriptor says of the PPDU does count: another channel, rate or seed began a new PPDU */
+	/* what its descriptor says of the PPDU does count: another rate or seed began a new PPDU */
 	{
-		static const char *const what[] = { "another channel", "another rate", "another scrambler seed" };
+		static const char *const what[] = { "another rate", "another scrambler seed" };
 		unsigned int k;
 
-		for (k = 0; k < 3; k++) {
+		for (k = 0; k < ARRAY_SIZE(what); k++) {
 			struct rtw_mon_ampdu_frame g = head();
 
 			memset(&st, 0, sizeof(st));
@@ -317,8 +353,7 @@ static void test_bad_fcs(void)
 			x = follower();
 			x.crc_err = 1;
 			switch (k) {
-			case 0: x.ch = 40; break;
-			case 1: x.rate = 0x2d; break;
+			case 0: x.rate = 0x2d; break;
 			default: x.scrambler = 6; break;
 			}
 			CHECK(rtw_mon_ampdu_step(&st, &x, true, &o) == RTW_MON_AMPDU_NONE && !o.have_phy, "%s: a frame with an FCS error is counted, or gets fields", what[k]);
@@ -618,7 +653,7 @@ struct model {
 
 static bool model_same(const struct model_key *k, const struct rtw_mon_ampdu_frame *f)
 {
-	return k->open && f->ta && k->ch == f->ch && k->rate == f->rate && k->scrambler == f->scrambler && !memcmp(k->ta, f->ta, 6);
+	return k->open && f->ta && k->rate == f->rate && k->scrambler == f->scrambler && !memcmp(k->ta, f->ta, 6);
 }
 
 static void model_take(struct model_key *k, const struct rtw_mon_ampdu_frame *f, bool open)
@@ -634,7 +669,7 @@ static void model_take(struct model_key *k, const struct rtw_mon_ampdu_frame *f,
 /* the PPDU, as the RX descriptor names it */
 static bool model_ppdu(const struct model_key *k, const struct rtw_mon_ampdu_frame *f)
 {
-	return k->ch == f->ch && k->rate == f->rate && k->scrambler == f->scrambler;
+	return k->rate == f->rate && k->scrambler == f->scrambler;
 }
 
 static enum rtw_mon_ampdu_class model_step(struct model *m, const struct rtw_mon_ampdu_frame *f)
@@ -691,7 +726,9 @@ static u32 rnd(void)
 
 /*
  * Frames from a small alphabet, so that matches and every single difference
- * are frequent: two transmitters or none, two channels, rates and seeds.
+ * are frequent: two transmitters or none, two rates and seeds, and with
+ * @fcs_errors two channels (the code the rule replaced took a channel change
+ * for the end of an A-MPDU, and is compared on one channel only).
  */
 static void rnd_frame(struct rtw_mon_ampdu_frame *f, bool fcs_errors)
 {
@@ -707,7 +744,7 @@ static void rnd_frame(struct rtw_mon_ampdu_frame *f, bool fcs_errors)
 	case 1: case 2: f->ta = TA_B; break;
 	default: f->ta = TA_A; break;
 	}
-	f->ch = ((r >> 11) & 7) ? 36 : 40;
+	f->ch = (fcs_errors && ((r >> 11) & 7) == 0) ? 40 : 36;
 	f->rate = ((r >> 14) & 7) ? 0x2c : 0x2d;
 	f->scrambler = ((r >> 17) & 7) ? 5 : 6;
 	if (f->physt && f->bw_known) {
@@ -790,6 +827,9 @@ static void test_random(bool fcs_errors, unsigned long cnt[RND_CLASSES])
 		case RTW_MON_AMPDU_UNPROVEN: same = !o.have_phy && !o.in_ampdu && f.paggr && !f.physt && !f.crc_err; break;
 		default: same = false; break;
 		}
+		/* a match (here with reuse) takes the channel of its A-MPDU's first MPDU, every other frame keeps its own */
+		if (same)
+			same = o.ch == ((c == RTW_MON_AMPDU_HIT || c == RTW_MON_AMPDU_HIT_BAD) ? mo.ampdu.ch : f.ch);
 		if (!same) {
 			CHECK(same, "frame %lu: class %d does not say what the frame got (have %d in %d physt %d)", n, c, o.have_phy, o.in_ampdu, f.physt);
 			return;
@@ -802,7 +842,7 @@ static void test_random(bool fcs_errors, unsigned long cnt[RND_CLASSES])
 
 			same = c0 == c && o0.ref == o.ref && st0.valid == st.valid && st0.unproven == st.unproven && st0.orphan == st.orphan && st0.ref == st.ref &&
 			       st0.ch == st.ch && st0.rate == st.rate && st0.scrambler == st.scrambler && !memcmp(st0.ta, st.ta, sizeof(st.ta)) &&
-			       phy_eq(&st0.phy, &st.phy) && o0.have_phy == own && o0.in_ampdu == (c == RTW_MON_AMPDU_HEAD) &&
+			       phy_eq(&st0.phy, &st.phy) && o0.have_phy == own && o0.in_ampdu == (c == RTW_MON_AMPDU_HEAD) && o0.ch == f.ch &&
 			       (own ? phy_eq(&o0.phy, &f.phy) : phy_zero(&o0.phy));
 			if (!same) {
 				CHECK(same, "frame %lu: without reuse class %d (with: %d), have %d in %d, own %d", n, c0, c, o0.have_phy, o0.in_ampdu, own);
@@ -851,6 +891,7 @@ int main(void)
 	test_hit();
 	test_no_reuse();
 	test_miss();
+	test_channel_change();
 	test_no_head();
 	test_orphan_runs();
 	test_bad_fcs();
@@ -863,6 +904,6 @@ int main(void)
 		printf("mon-ampdu-test: %d failure(s)\n", failures);
 		return 1;
 	}
-	printf("mon-ampdu-test: the rule holds; over 2000000 random frames without FCS errors it gives, with reuse, what the code it replaced gave, over 2000000 with them it counts as the rule stated on its own, and without reuse it gives each frame its own fields or none and counts the same\n");
+	printf("mon-ampdu-test: the rule holds; over 2000000 random frames on one channel without FCS errors it gives, with reuse, what the code it replaced gave, over 2000000 with them it counts as the rule stated on its own, and without reuse it gives each frame its own fields or none and counts the same\n");
 	return 0;
 }

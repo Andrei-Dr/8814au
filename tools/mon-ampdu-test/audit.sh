@@ -11,8 +11,8 @@
 #      bandwidth;
 #   2. it takes the frame through the rule once, with the interface's state,
 #      and the radiotap header takes bandwidth, signal, the per-chain signals,
-#      the A-MPDU mark and the A-MPDU reference from the rule's result and
-#      from nowhere else;
+#      the A-MPDU mark, the A-MPDU reference and the channel from the rule's
+#      result and from nowhere else;
 #   3. the state has one writer: nothing else in the driver names it;
 #   4. the frame is counted by the class the rule gave it, once, on the
 #      interface whose state the rule ran on; the counters are written by
@@ -97,6 +97,18 @@ audit() {
 	     END { exit !(s && ns == 1 && na == 1 && a == s + 1 && b == a + 1 && c == b + 1 && d == c + 1 && e == d + 1 && f == e + 1 &&
 			  g > f && h == g + 1 && nw == 8) }' "$core" || {
 		echo "rtw_recv.c: fill_radiotap_hdr() must take the frame through rtw_mon_ampdu_step() once, with the interface's state, and give radiotap what the rule gave, from nowhere else"
+		bad=1
+	}
+	n=$(awk '/^static sint fill_radiotap_hdr\(/ { p = 1 }
+		 p && /rtw_mon_ampdu_step\(/ { s = NR }
+		 p && s && /^\trtap\.chan_freq = rtw_ch2freq\(mo\.ch\);$/ { a++ }
+		 p && /rtap\.chan_freq( =|,)/ { b++ }
+		 p && /^\trtap\.chan_band = rtap\.chan_freq >= 5000 \? RTW_RTAP_CHAN_5GHZ : RTW_RTAP_CHAN_2GHZ;$/ { c++ }
+		 p && /rtap\.chan_band( =|,)/ { d++ }
+		 p && /^}/ { exit }
+		 END { print a + 0, b + 0, c + 0, d + 0 }' "$core")
+	[ "$n" = "1 1 1 1" ] || {
+		echo "rtw_recv.c: fill_radiotap_hdr() must give radiotap the rule's channel, after the step, and the band of that channel, from nowhere else ($n; want 1 1 1 1)"
 		bad=1
 	}
 	awk '/^static sint fill_radiotap_hdr\(/ { p = 1 }
@@ -329,6 +341,10 @@ selftest() {
 	neg "radiotap marks every aggregated frame as part of an A-MPDU that was seen" $C 's/\trtap\.in_ampdu = mo\.in_ampdu;/\trtap.in_ampdu = mf.paggr;/'
 	neg "the per-chain signals are not taken from the rule" $C 's/\t_rtw_memcpy\(rtap\.chain_signal, mo\.phy\.chain_signal, RTW_RX_RTAP_CHAINS\);\n//'
 	neg "the chain mask is the frame's own" $C 's/\trtap\.chain_mask = mo\.phy\.chain_mask;/\trtap.chain_mask = mf.phy.chain_mask;/'
+	neg "radiotap takes the channel the path is on, not the rule's" $C 's/\trtap\.chan_freq = rtw_ch2freq\(mo\.ch\);/\trtap.chan_freq = rtw_ch2freq(cur_ch);/'
+	neg "radiotap takes the channel the frame was described with, not the rule's" $C 's/\trtap\.chan_freq = rtw_ch2freq\(mo\.ch\);/\trtap.chan_freq = rtw_ch2freq(mf.ch);/'
+	neg "the band is the adapter's, not the channel's" $C 's/\trtap\.chan_band = rtap\.chan_freq >= 5000 \? RTW_RTAP_CHAN_5GHZ : RTW_RTAP_CHAN_2GHZ;/\trtap.chan_band = pHalData->current_band_type == BAND_ON_5G ? RTW_RTAP_CHAN_5GHZ : RTW_RTAP_CHAN_2GHZ;/'
+	neg "the channel is overwritten later in the function" $C 's/(\trtap\.rate = pattrib->data_rate;\n)/$1\trtap.chan_freq = rtw_ch2freq(cur_ch);\n/'
 	neg "the A-MPDU reference is read from the state, not from the rule's result" $C 's/\trtap\.ampdu_ref = mo\.ref;/\trtap.ampdu_ref = precvpriv->mon_ampdu.ref;/'
 	neg "a field of the rule is overwritten later in the function" $C 's/(\trtap\.rate = pattrib->data_rate;\n)/$1\trtap.signal = pattrib->phy_info.recv_signal_power;\n/'
 	neg "the state is reset from another function of rtw_recv.c" $C 's/(int recv_frame_monitor\(_adapter \*padapter, union recv_frame \*rframe\)\n\{\n)/$1\tpadapter->recvpriv.mon_ampdu.valid = 0;\n/'

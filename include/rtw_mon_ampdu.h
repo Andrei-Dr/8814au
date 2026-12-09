@@ -11,8 +11,8 @@
  * ath9k report no signal for such a frame either).
  *
  * The rule still keeps what the first MPDU measured and knows the MPDUs
- * that follow with its transmitter, channel, rate and scrambler seed: a
- * match. A match is a guess. When the first MPDU of the next PPDU does not
+ * that follow with its transmitter, rate and scrambler seed: a match. A
+ * match is a guess. When the first MPDU of the next PPDU does not
  * arrive (lost on the air, dropped by the MAC for its FCS, skipped by the
  * walk of a USB transfer), its MPDUs match the PPDU before them whenever the
  * sender used the same rate and seed again, and a sender can arrange that.
@@ -26,13 +26,20 @@
  * is no match is an orphan: its A-MPDU's first MPDU did not reach this path
  * (lost on the air, dropped by the MAC for its FCS, skipped by the walk of a
  * USB transfer). It goes out without the fields whatever the user asked.
- * Orphans that follow each other with one transmitter, channel, rate and
- * seed are taken for one A-MPDU, a run. The classes below are what ethtool
- * -S counts (rx_mon_ampdu_*): raw counts, every ratio is the reader's.
+ * Orphans that follow each other with one transmitter, rate and seed are
+ * taken for one A-MPDU, a run. The classes below are what ethtool -S counts
+ * (rx_mon_ampdu_*): raw counts, every ratio is the reader's.
+ *
+ * The channel is no part of a match or a run. The path knows only the
+ * channel it is on when it delivers a frame, and a channel change (a hopping
+ * capture) can come between an MPDU's reception and its delivery, so between
+ * a first MPDU and the MPDUs received with it. The MPDUs of one PPDU share a
+ * channel: an A-MPDU keeps the one its first MPDU was delivered on, and a
+ * match that takes the first MPDU's fields (@reuse) takes that channel too.
  *
  * The bytes of an MPDU with an FCS error (delivered where an interface asked
- * for those) prove nothing, but its RX descriptor still names its PPDU:
- * channel, rate and seed. On the PPDU of the A-MPDU before it, it ends
+ * for those) prove nothing, but its RX descriptor still names its PPDU: rate
+ * and seed. On the PPDU of the A-MPDU before it, it ends
  * neither that A-MPDU nor a run of orphans, whatever its address 2 says; on
  * another PPDU it ends both. A first MPDU with an FCS error opens its
  * A-MPDU (its PHY status is the PPDU's) with an address no MPDU has proven
@@ -74,7 +81,7 @@ struct rtw_mon_ampdu_frame {
 	u8 paggr;		/* the RX descriptor calls it an MPDU of an A-MPDU */
 	u8 crc_err;		/* its FCS is wrong (delivered because an interface asked) */
 	const u8 *ta;		/* transmitter address, NULL if the frame has none */
-	u8 ch;			/* the channel it was received on */
+	u8 ch;			/* the channel the path was on when it delivered the frame */
 	u8 rate;		/* RX descriptor rate code */
 	u8 scrambler;		/* scrambler seed: one per PPDU */
 	struct rtw_mon_ampdu_phy phy;	/* its own, when physt and bw_known */
@@ -85,8 +92,8 @@ struct rtw_mon_ampdu {
 	u8 valid;		/* phy and the key below are an A-MPDU's first MPDU's */
 	u8 unproven;		/* with valid: that MPDU's FCS failed, and no match has proven its transmitter yet */
 	u8 orphan;		/* the key below is the last orphan's; never with valid */
-	u8 ch;			/* the key: channel, rate, seed, transmitter */
-	u8 rate;
+	u8 ch;			/* the channel of the A-MPDU (its first MPDU's), or of the last orphan */
+	u8 rate;		/* the key: rate, seed, transmitter */
 	u8 scrambler;
 	u8 ta[RTW_MON_AMPDU_ALEN];
 	struct rtw_mon_ampdu_phy phy;
@@ -100,6 +107,7 @@ struct rtw_mon_ampdu_out {
 	u8 in_ampdu;		/* ref is its A-MPDU's: a first MPDU, or with reuse a match */
 	struct rtw_mon_ampdu_phy phy;	/* all zero unless have_phy */
 	u32 ref;
+	u8 ch;			/* the channel radiotap gives: the frame's own, or with reuse a match's A-MPDU's */
 };
 
 /* what became of the frame */
@@ -138,10 +146,13 @@ static inline bool rtw_mon_ampdu_ta_eq(const u8 *a, const u8 *b)
 	return true;
 }
 
-/* does @f carry the key @st holds? A frame without a transmitter address carries none. */
+/*
+ * does @f carry the key @st holds? A frame without a transmitter address
+ * carries none. The channel is no part of it (see the top of this file).
+ */
 static inline bool rtw_mon_ampdu_key_eq(const struct rtw_mon_ampdu *st, const struct rtw_mon_ampdu_frame *f)
 {
-	return f->ta && st->ch == f->ch && st->rate == f->rate &&
+	return f->ta && st->rate == f->rate &&
 	       st->scrambler == f->scrambler && rtw_mon_ampdu_ta_eq(st->ta, f->ta);
 }
 
@@ -151,7 +162,7 @@ static inline bool rtw_mon_ampdu_key_eq(const struct rtw_mon_ampdu *st, const st
  */
 static inline bool rtw_mon_ampdu_ppdu_eq(const struct rtw_mon_ampdu *st, const struct rtw_mon_ampdu_frame *f)
 {
-	return f->ch == st->ch && f->rate == st->rate && f->scrambler == st->scrambler;
+	return f->rate == st->rate && f->scrambler == st->scrambler;
 }
 
 static inline void rtw_mon_ampdu_key_set(struct rtw_mon_ampdu *st, const struct rtw_mon_ampdu_frame *f)
@@ -204,6 +215,7 @@ rtw_mon_ampdu_step(struct rtw_mon_ampdu *st, const struct rtw_mon_ampdu_frame *f
 
 	out->have_phy = 0;
 	out->in_ampdu = 0;
+	out->ch = f->ch;
 	out->phy.bw = 0;
 	out->phy.signal = 0;
 	out->phy.chain_mask = 0;
@@ -242,6 +254,7 @@ rtw_mon_ampdu_step(struct rtw_mon_ampdu *st, const struct rtw_mon_ampdu_frame *f
 			out->have_phy = 1;
 			out->in_ampdu = 1;
 			out->phy = st->phy;
+			out->ch = st->ch;
 		}
 		c = f->crc_err ? RTW_MON_AMPDU_HIT_BAD : RTW_MON_AMPDU_HIT;
 	} else if (!f->physt && f->paggr && st->valid && rtw_mon_ampdu_ppdu_eq(st, f) && (f->crc_err || st->unproven)) {

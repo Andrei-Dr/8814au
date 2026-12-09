@@ -4953,14 +4953,12 @@ static sint fill_radiotap_hdr(_adapter *padapter, union recv_frame *precvframe, 
 	if (pattrib->crc_err)
 		rtap.flags |= IEEE80211_RADIOTAP_F_BADFCS;
 
-	/* channel */
-	rtap.chan_freq = rtw_ch2freq(cur_ch);
-	if (pHalData->current_band_type == BAND_ON_2_4G)
-		rtap.chan_band = RTW_RTAP_CHAN_2GHZ;
-	else if (pHalData->current_band_type == BAND_ON_5G)
-		rtap.chan_band = RTW_RTAP_CHAN_5GHZ;
-	else /* BAND_ON_BOTH: decide based on frequency */
-		rtap.chan_band = rtap.chan_freq >= 5000 ? RTW_RTAP_CHAN_5GHZ : RTW_RTAP_CHAN_2GHZ;
+	/*
+	 * channel: the rule's, which is the frame's own or, for a match it gave
+	 * the first MPDU's fields, that one's; the band is the channel's
+	 */
+	rtap.chan_freq = rtw_ch2freq(mo.ch);
+	rtap.chan_band = rtap.chan_freq >= 5000 ? RTW_RTAP_CHAN_5GHZ : RTW_RTAP_CHAN_2GHZ;
 
 	rt_len = rtw_rx_rtap_build(&rtap, hdr_buf);
 
