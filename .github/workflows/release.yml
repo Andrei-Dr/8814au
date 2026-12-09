@@ -27,8 +27,12 @@ jobs:
         with:
           python-version: '3.11'
       - run: make -C tools/api-manifest-test check
+      # every drift rule still bites (Python 3.11 here, so the C4/C9 mutants run too)
+      - run: make -C tools/api-manifest-test mutants PYTHON=python
+      # the radiotap oracle: without tshark it would skip, so its absence fails the run
+      - run: sudo apt-get update && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends tshark
       - run: python -m pip install 'pyroute2>=0.9.1,<0.10' pytest
-      - run: RTL8814AU_REQUIRE_LINUX=1 python -m pytest -q -p no:cacheprovider python/tests
+      - run: RTL8814AU_REQUIRE_LINUX=1 RTL8814AU_REQUIRE_TSHARK=1 python -m pytest -q -p no:cacheprovider python/tests
 
   sdist:
     needs: [check]
