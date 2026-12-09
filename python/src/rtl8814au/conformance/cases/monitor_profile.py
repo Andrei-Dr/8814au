@@ -48,7 +48,7 @@ def case_active_is_never_a_guess(ctx):
     ifname = ctx.need_iface()
     active = ctx.result(OP, {'ifname': ifname})['active']
     names = [c['name'] for c in ctx.result('counters.read', {'ifname': ifname})['counters']]
-    for k, gauge in (('fcsfail_if', 'mon_fcsfail_if'), ('fcsfail_vif', 'mon_fcsfail_vif')):
+    for k, gauge in sorted(load().catalog['x-gauges'].items()):
         v = active.get(k)
         if gauge not in names:
             ctx.expect(v == 'unknown', '%s is %r without the %s gauge' % (k, v, gauge))

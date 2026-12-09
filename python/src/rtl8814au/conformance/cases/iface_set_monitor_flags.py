@@ -32,7 +32,7 @@ def case_bad_fcs_frames_only_where_asked(ctx):
     ctx.ok('iface.add_monitor', {'adapter': phy, 'name': VIF, 'flags': ['fcsfail']})
     ctx.ok('link.set_state', {'ifname': VIF, 'up': True})
     g = gauges(ctx, ifname)
-    ctx.expect(g == {'mon_fcsfail_if': 0, 'mon_fcsfail_vif': 1}, 'gauges %s' % g)
+    ctx.expect(g == {'fcsfail_if': 0, 'fcsfail_vif': 1}, 'gauges %s' % g)
     bad, n = _bad_fcs(ctx, ifname)
     ctx.require(n, 'no frames heard on %s' % ifname)
     ctx.expect(bad == 0, '%d of %d frames on %s carry a bad FCS, which it did not ask for' % (bad, n, ifname))
@@ -45,12 +45,12 @@ def case_fcsfail_on_then_off(ctx):
         ctx.error(OP, {'ifname': ifname, 'flags': ['fcsfail']}, 'unsupported')
         return
     ctx.defer(lambda: ctx.ok(OP, {'ifname': ifname, 'flags': []}))
-    vif = gauges(ctx, ifname)['mon_fcsfail_vif']
+    vif = gauges(ctx, ifname)['fcsfail_vif']
     for flags, want in ((['fcsfail'], 1), ([], 0)):
         env = ctx.ok(OP, {'ifname': ifname, 'flags': flags})
         g = gauges(ctx, ifname)
         ctx.expect(env['result']['flags'] == flags, 'asked %s, result %s' % (flags, env['result']['flags']))
-        ctx.expect(g == {'mon_fcsfail_if': want, 'mon_fcsfail_vif': vif}, 'asked %s: gauges %s' % (flags, g))
+        ctx.expect(g == {'fcsfail_if': want, 'fcsfail_vif': vif}, 'asked %s: gauges %s' % (flags, g))
         active = env['result']['active'].get('fcsfail_if')
         ctx.expect(active is bool(want), 'asked %s: active.fcsfail_if %r' % (flags, active))
         again = ctx.ok(OP, {'ifname': ifname, 'flags': flags})

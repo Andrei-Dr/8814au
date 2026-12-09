@@ -142,9 +142,18 @@ def rtaps(ctx, frames):
     return [f['rtap'] for f in frames]
 
 
+def gauge_names():
+    """{fcsfail_if: counter name, fcsfail_vif: ...}: the catalog's x-gauges, pinned to the driver's stat table
+    by the generated facts (never typed here)."""
+    return dict(load().catalog['x-gauges'])
+
+
 def gauges(ctx, ifname):
-    """{name: value} of the mon_fcsfail gauges on IFNAME, or Skip when the module has none."""
+    """{fcsfail_if: value, fcsfail_vif: value} of the fcsfail gauges on IFNAME (names from x-gauges), or Skip
+    when the module has none."""
+    names = gauge_names()
     r = ctx.result('counters.read', {'ifname': ifname})
-    g = dict((c['name'], c['value']) for c in r['counters'] if c['name'] in ('mon_fcsfail_if', 'mon_fcsfail_vif'))
-    ctx.require(len(g) == 2, 'the module has no mon_fcsfail gauges')
+    by = dict((c['name'], c['value']) for c in r['counters'])
+    g = dict((k, by[n]) for k, n in names.items() if n in by)
+    ctx.require(len(g) == len(names), 'the module has no %s gauges' % ', '.join(sorted(names.values())))
     return g

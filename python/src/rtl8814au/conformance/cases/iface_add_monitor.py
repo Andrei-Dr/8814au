@@ -45,7 +45,7 @@ def case_with_fcsfail(ctx):
         return
     ctx.ok(OP, {'adapter': phy, 'name': VIF, 'flags': ['fcsfail']})
     g = gauges(ctx, ifname)
-    ctx.expect(g == {'mon_fcsfail_if': 0, 'mon_fcsfail_vif': 1}, 'gauges after a vif with fcsfail: %s' % g)
+    ctx.expect(g == {'fcsfail_if': 0, 'fcsfail_vif': 1}, 'gauges after a vif with fcsfail: %s' % g)
 
 
 def case_missing_adapter(ctx):
@@ -68,4 +68,4 @@ def case_an_existing_vif_with_other_flags_is_refused(ctx):
     ctx.ok(OP, {'adapter': phy, 'name': VIF})
     ctx.error(OP, {'adapter': phy, 'name': VIF, 'flags': ['fcsfail']}, 'invalid_argument')
     g = gauges(ctx, ifname)
-    ctx.expect(g['mon_fcsfail_vif'] == 0, 'a refused add changed the vif: gauges %s' % g)
+    ctx.expect(g['fcsfail_vif'] == 0, 'a refused add changed the vif: gauges %s' % g)
