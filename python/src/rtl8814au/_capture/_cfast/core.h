@@ -1,0 +1,115 @@
+/* SPDX-License-Identifier: MIT */
+/* Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors */
+/*
+ * The per-frame jobs of the capture engine in C99, without Python: the walk over one closed block of a
+ * TPACKET_V3 ring. It is the twin of rtl8814au/_capture/_py.py and must refuse what that refuses, with the
+ * same reason and the same sentence; the package's equivalence check compares the two.
+ *
+ * Written from the layouts of the kernel's linux/if_packet.h (struct tpacket_block_desc, struct
+ * tpacket3_hdr). It includes no kernel header and reads every field with memcpy, so it also builds as a plain
+ * host program on any system for the sanitizer run. Nothing here knows about radiotap beyond the three loads
+ * of the shape check.
+ */
+#ifndef RTL8814AU_CAPTURE_CORE_H
+#define RTL8814AU_CAPTURE_CORE_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#define CAP_ABI 1               /* the layouts shared with the Python side: _impl.ABI */
+#define CAP_VERSION "1.0"
+#define CAP_WORDS 8             /* words of one harvest table row: _py.WORDS */
+#define CAP_BLOCK_HDR 48
+#define CAP_FRAME_HDR 48
+
+/* why a block is refused: RingCorrupt's reasons, then the two refusals that are about the caller's table */
+enum cap_reason {
+	CAP_OK = 0,
+	CAP_BLOCK_LEN,
+	CAP_FIRST_OFFSET,
+	CAP_CHAIN,
+	CAP_FRAME_HEADER,
+	CAP_FRAME_DATA,
+	CAP_FRAME_LENGTHS,
+	CAP_TABLE,              /* the table is too small or not of 32-bit words: a ValueError */
+	CAP_RANGE               /* a frame lies beyond what a 32-bit table word can say: an OverflowError */
+};
+
+/* which sentence of the Python twin describes the refusal; n[] holds its numbers in the sentence's order */
+enum cap_sentence {
+	CAP_S_NONE = 0,
+	CAP_S_BLOCK_IN_RING,    /* a block of %d bytes at %d in a ring of %d */
+	CAP_S_BLK_LEN,          /* blk_len %d in a block of %d bytes */
+	CAP_S_FIRST,            /* first frame at %d, block header %d, blk_len %d */
+	CAP_S_COUNT,            /* %d frames in %d bytes */
+	CAP_S_FRAME_HEADER,     /* frame %d of %d at %d, blk_len %d */
+	CAP_S_FRAME_DATA,       /* frame %d: %d bytes at %d + %d, blk_len %d */
+	CAP_S_FRAME_LENGTHS,    /* frame %d: %d bytes stored of %d */
+	CAP_S_NEXT,             /* frame %d of %d: next offset %d, the frame takes %d */
+	CAP_S_BLOCK_AT,         /* a block at %d in a ring of %d */
+	CAP_S_COUNT_IN_BLOCK,   /* %d frames in a block of %d bytes */
+	CAP_S_TABLE,            /* the table holds %d words, %d frames need %d */
+	CAP_S_RANGE             /* frame %d lies %d bytes into the ring, beyond a 32-bit table word */
+};
+
+struct cap_error {
+	int reason;             /* enum cap_reason */
+	int sentence;           /* enum cap_sentence */
+	int frame_ok;           /* cap_next() only: the frame itself was good and *frame is filled; what failed
+	                         * is the link to the frame after it */
+	int64_t n[5];
+};
+
+/* one frame of a block */
+struct cap_frame {
+	uint64_t data;          /* offset of its stored bytes from the start of the ring */
+	uint64_t hdr;           /* offset of its tpacket3_hdr from the start of the ring */
+	uint32_t cap;           /* bytes stored */
+	uint32_t wire;          /* bytes on the interface */
+	uint32_t sec, nsec, status;
+	uint32_t shape;         /* it_len when the stored bytes begin with a radiotap header of that length, else 0 */
+};
+
+struct cap_walk {
+	const uint8_t *ring;
+	uint64_t base;          /* where the block starts in the ring */
+	uint64_t off;           /* the next frame's header, from the block's start */
+	uint32_t used;          /* blk_len */
+	uint32_t count;         /* num_pkts */
+	uint32_t i;             /* frames handed out so far */
+};
+
+/* RingCorrupt's word for a reason ("block_len", ...); "" for a reason that is not one of its */
+const char *cap_reason_name(int reason);
+
+/* The sentence of an error, as the Python twin words it. Returns buf. */
+char *cap_describe(const struct cap_error *e, char *buf, size_t size);
+
+/*
+ * What frames() and write_records() of the Python twin check before they size anything by the block's frame
+ * count: the block header lies inside the ring, and the count is one a block of block_bytes could hold.
+ * Returns 0 and the count, or -1 with *e set.
+ */
+int cap_peek(const uint8_t *ring, uint64_t ring_len, int64_t base, int64_t block_bytes, uint32_t *count,
+	     struct cap_error *e);
+
+/* Begin the walk of the block at ring[base:]: harvest()'s checks of the block header. 0, or -1 with *e set. */
+int cap_open(struct cap_walk *w, const uint8_t *ring, uint64_t ring_len, int64_t base, int64_t block_bytes,
+	     struct cap_error *e);
+
+/*
+ * The next frame of the walk: 1 with *f filled, 0 when the block's frames are through, -1 with *e set. Every
+ * offset and length is checked against the block before it is used, and the frame count bounds the walk.
+ */
+int cap_next(struct cap_walk *w, struct cap_frame *f, struct cap_error *e);
+
+/*
+ * Fill table (CAP_WORDS words of 32 bits per frame, written with memcpy: it need not be aligned) for the
+ * block at ring[base:]. items and itemsize describe the caller's table as Python sees it. Returns the number
+ * of frames, or -1 with *e set; like the Python twin, the rows of the frames that were good are written
+ * before a later frame is refused.
+ */
+int64_t cap_harvest(const uint8_t *ring, uint64_t ring_len, int64_t base, int64_t block_bytes, uint8_t *table,
+		    uint64_t items, uint64_t itemsize, struct cap_error *e);
+
+#endif

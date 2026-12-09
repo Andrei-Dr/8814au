@@ -1,0 +1,246 @@
+/* SPDX-License-Identifier: MIT */
+/* Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors */
+/* The walk over one closed block of a TPACKET_V3 ring; see core.h. */
+#include "core.h"
+
+#include <stdio.h>
+#include <string.h>
+
+/* struct tpacket_block_desc: version, offset_to_priv, then struct tpacket_hdr_v1 */
+#define BLK_NUM_PKTS 12
+#define BLK_FIRST 16
+#define BLK_LEN 20
+/* struct tpacket3_hdr */
+#define FRM_NEXT 0
+#define FRM_SEC 4
+#define FRM_NSEC 8
+#define FRM_SNAPLEN 12
+#define FRM_LEN 16
+#define FRM_STATUS 20
+#define FRM_MAC 24
+
+static uint32_t load32(const uint8_t *p)
+{
+	uint32_t v;
+
+	memcpy(&v, p, sizeof(v));
+	return v;
+}
+
+static uint16_t load16(const uint8_t *p)
+{
+	uint16_t v;
+
+	memcpy(&v, p, sizeof(v));
+	return v;
+}
+
+static int refuse(struct cap_error *e, int reason, int sentence, int64_t a, int64_t b, int64_t c, int64_t d,
+		  int64_t f)
+{
+	e->reason = reason;
+	e->sentence = sentence;
+	e->frame_ok = 0;
+	e->n[0] = a;
+	e->n[1] = b;
+	e->n[2] = c;
+	e->n[3] = d;
+	e->n[4] = f;
+	return -1;
+}
+
+const char *cap_reason_name(int reason)
+{
+	switch (reason) {
+	case CAP_BLOCK_LEN:
+		return "block_len";
+	case CAP_FIRST_OFFSET:
+		return "first_offset";
+	case CAP_CHAIN:
+		return "chain";
+	case CAP_FRAME_HEADER:
+		return "frame_header";
+	case CAP_FRAME_DATA:
+		return "frame_data";
+	case CAP_FRAME_LENGTHS:
+		return "frame_lengths";
+	default:
+		return "";
+	}
+}
+
+char *cap_describe(const struct cap_error *e, char *buf, size_t size)
+{
+	long long a = e->n[0], b = e->n[1], c = e->n[2], d = e->n[3], f = e->n[4];
+
+	switch (e->sentence) {
+	case CAP_S_BLOCK_IN_RING:
+		snprintf(buf, size, "a block of %lld bytes at %lld in a ring of %lld", a, b, c);
+		break;
+	case CAP_S_BLK_LEN:
+		snprintf(buf, size, "blk_len %lld in a block of %lld bytes", a, b);
+		break;
+	case CAP_S_FIRST:
+		snprintf(buf, size, "first frame at %lld, block header %lld, blk_len %lld", a, b, c);
+		break;
+	case CAP_S_COUNT:
+		snprintf(buf, size, "%lld frames in %lld bytes", a, b);
+		break;
+	case CAP_S_FRAME_HEADER:
+		snprintf(buf, size, "frame %lld of %lld at %lld, blk_len %lld", a, b, c, d);
+		break;
+	case CAP_S_FRAME_DATA:
+		snprintf(buf, size, "frame %lld: %lld bytes at %lld + %lld, blk_len %lld", a, b, c, d, f);
+		break;
+	case CAP_S_FRAME_LENGTHS:
+		snprintf(buf, size, "frame %lld: %lld bytes stored of %lld", a, b, c);
+		break;
+	case CAP_S_NEXT:
+		snprintf(buf, size, "frame %lld of %lld: next offset %lld, the frame takes %lld", a, b, c, d);
+		break;
+	case CAP_S_BLOCK_AT:
+		snprintf(buf, size, "a block at %lld in a ring of %lld", a, b);
+		break;
+	case CAP_S_COUNT_IN_BLOCK:
+		snprintf(buf, size, "%lld frames in a block of %lld bytes", a, b);
+		break;
+	case CAP_S_TABLE:
+		snprintf(buf, size, "the table holds %lld words, %lld frames need %lld", a, b, c);
+		break;
+	case CAP_S_RANGE:
+		snprintf(buf, size, "frame %lld lies %lld bytes into the ring, beyond a 32-bit table word", a, b);
+		break;
+	default:
+		if (size)
+			buf[0] = '\0';
+		break;
+	}
+	return buf;
+}
+
+int cap_peek(const uint8_t *ring, uint64_t ring_len, int64_t base, int64_t block_bytes, uint32_t *count,
+	     struct cap_error *e)
+{
+	int64_t room;
+	uint32_t n;
+
+	if (base < 0 || (uint64_t)base > ring_len || ring_len - (uint64_t)base < CAP_BLOCK_HDR)
+		return refuse(e, CAP_BLOCK_LEN, CAP_S_BLOCK_AT, base, (int64_t)ring_len, 0, 0, 0);
+	n = load32(ring + base + BLK_NUM_PKTS);
+	/* frames a block of block_bytes could hold, rounded down also below zero, as Python's // does */
+	room = block_bytes / CAP_FRAME_HDR;
+	if (block_bytes % CAP_FRAME_HDR < 0)
+		room--;
+	if ((int64_t)n > room)
+		return refuse(e, CAP_CHAIN, CAP_S_COUNT_IN_BLOCK, n, block_bytes, 0, 0, 0);
+	*count = n;
+	return 0;
+}
+
+int cap_open(struct cap_walk *w, const uint8_t *ring, uint64_t ring_len, int64_t base, int64_t block_bytes,
+	     struct cap_error *e)
+{
+	uint32_t count, first, used;
+
+	if (base < 0 || block_bytes < CAP_BLOCK_HDR || (uint64_t)base > ring_len ||
+	    (uint64_t)block_bytes > ring_len - (uint64_t)base)
+		return refuse(e, CAP_BLOCK_LEN, CAP_S_BLOCK_IN_RING, block_bytes, base, (int64_t)ring_len, 0, 0);
+	count = load32(ring + base + BLK_NUM_PKTS);
+	first = load32(ring + base + BLK_FIRST);
+	used = load32(ring + base + BLK_LEN);
+	if ((uint64_t)used > (uint64_t)block_bytes)
+		return refuse(e, CAP_BLOCK_LEN, CAP_S_BLK_LEN, used, block_bytes, 0, 0, 0);
+	if (first < CAP_BLOCK_HDR || first > used)
+		return refuse(e, CAP_FIRST_OFFSET, CAP_S_FIRST, first, CAP_BLOCK_HDR, used, 0, 0);
+	if (count > (used - first) / CAP_FRAME_HDR)
+		return refuse(e, CAP_CHAIN, CAP_S_COUNT, count, used - first, 0, 0, 0);
+	w->ring = ring;
+	w->base = (uint64_t)base;
+	w->off = first;
+	w->used = used;
+	w->count = count;
+	w->i = 0;
+	return 0;
+}
+
+int cap_next(struct cap_walk *w, struct cap_frame *f, struct cap_error *e)
+{
+	const uint8_t *p;
+	uint64_t off = w->off, used = w->used, taken;
+	uint32_t nxt, cap, wire, mac, it_len;
+
+	if (w->i == w->count)
+		return 0;
+	if (off + CAP_FRAME_HDR > used)
+		return refuse(e, CAP_FRAME_HEADER, CAP_S_FRAME_HEADER, w->i, w->count, (int64_t)off, (int64_t)used, 0);
+	p = w->ring + w->base + off;
+	nxt = load32(p + FRM_NEXT);
+	cap = load32(p + FRM_SNAPLEN);
+	wire = load32(p + FRM_LEN);
+	mac = load16(p + FRM_MAC);
+	taken = (uint64_t)mac + cap;
+	if (mac < CAP_FRAME_HDR || off + taken > used)
+		return refuse(e, CAP_FRAME_DATA, CAP_S_FRAME_DATA, w->i, cap, (int64_t)off, mac, (int64_t)used);
+	if (cap > wire)
+		return refuse(e, CAP_FRAME_LENGTHS, CAP_S_FRAME_LENGTHS, w->i, cap, wire, 0, 0);
+	f->hdr = w->base + off;
+	f->data = f->hdr + mac;
+	f->cap = cap;
+	f->wire = wire;
+	f->sec = load32(p + FRM_SEC);
+	f->nsec = load32(p + FRM_NSEC);
+	f->status = load32(p + FRM_STATUS);
+	f->shape = 0;
+	/* the shape check: 8 stored bytes or more, version 0, 8 <= it_len <= the stored bytes. it_len is
+	 * little-endian on every machine. */
+	if (cap >= 8 && !p[mac]) {
+		it_len = (uint32_t)p[mac + 2] | (uint32_t)p[mac + 3] << 8;
+		if (it_len >= 8 && it_len <= cap)
+			f->shape = it_len;
+	}
+	if (w->i + 1 < w->count) {
+		if ((uint64_t)nxt < taken) {
+			refuse(e, CAP_CHAIN, CAP_S_NEXT, w->i, w->count, nxt, (int64_t)taken, 0);
+			e->frame_ok = 1;
+			return -1;
+		}
+		w->off = off + nxt;
+	}
+	w->i++;
+	return 1;
+}
+
+int64_t cap_harvest(const uint8_t *ring, uint64_t ring_len, int64_t base, int64_t block_bytes, uint8_t *table,
+		    uint64_t items, uint64_t itemsize, struct cap_error *e)
+{
+	struct cap_walk w;
+	struct cap_frame f;
+	uint32_t row[CAP_WORDS];
+	int got;
+
+	if (cap_open(&w, ring, ring_len, base, block_bytes, e) < 0)
+		return -1;
+	if (itemsize != 4 || items < (uint64_t)CAP_WORDS * w.count)
+		return refuse(e, CAP_TABLE, CAP_S_TABLE, (int64_t)items, w.count, (int64_t)CAP_WORDS * w.count, 0, 0);
+	for (;;) {
+		got = cap_next(&w, &f, e);
+		if (got == 0)
+			return w.count;
+		if (got < 0 && !e->frame_ok)
+			return -1;
+		if (f.data > UINT32_MAX)
+			return refuse(e, CAP_RANGE, CAP_S_RANGE, w.i - (got > 0), (int64_t)f.data, 0, 0, 0);
+		row[0] = (uint32_t)f.data;
+		row[1] = f.cap;
+		row[2] = f.wire;
+		row[3] = f.sec;
+		row[4] = f.nsec;
+		row[5] = f.status;
+		row[6] = f.shape;
+		row[7] = 0;
+		/* on a refused link w.i still names this frame; after a good one it names the next */
+		memcpy(table + (size_t)sizeof(row) * (w.i - (got > 0)), row, sizeof(row));
+		if (got < 0)
+			return -1;
+	}
+}
