@@ -213,7 +213,7 @@
         {"name": "ifname", "required": true, "schema": {"$ref": "#/components/schemas/Ifname"}},
         {"name": "max_frames", "required": false, "schema": {"x-policy": "an SDK bound on one call's work", "type": "integer", "minimum": 1, "maximum": 1000, "default": 16}},
         {"name": "wait_ms", "required": false, "schema": {"x-policy": "an SDK bound on one call's wait", "type": "integer", "minimum": 1, "maximum": 60000, "default": 2000},
-         "description": "How long to wait for max_frames frames; the sample ends with capture.ended timeout after it."},
+         "description": "How long to wait for max_frames frames; the sample ends with capture.ended timeout after it. The call's timeout_ms bounds it: a longer wait is cut to the time the call has left, with a warning."},
         {"name": "payload", "required": false, "schema": {"type": "boolean", "default": false},
          "description": "Also return rtap_raw, dot11 (hex) and fcs_len per frame."}
       ],

@@ -89,3 +89,12 @@ def test_the_engine_still_refuses_a_down_monitor_on_its_own():
         fake.FakeTransport(w).sample('wlan0', 4, 100)
     assert e.value.code == 'wrong_state' and 'link.set_state' in e.value.hint
 
+
+
+def test_the_call_s_timeout_bounds_the_wait():
+    # timeout_ms is the whole op's bound: a longer wait_ms is cut to the time the call has left
+    c, t = caller(monitor_world())
+    env = c.call('monitor.sample', {'ifname': 'wlan0', 'wait_ms': 60000}, timeout_ms=200)
+    r = valid(env)
+    assert any('wait_ms 60000 is cut' in w for w in env['warnings']), env['warnings']
+    assert r['capture']['ended'] == 'timeout' and r['capture']['duration_ms'] <= 200, r['capture']
