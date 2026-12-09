@@ -129,6 +129,12 @@ class Nl80211(unittest.TestCase):
         f = self.gen(CFG + ADD_MONITOR)
         self.assertEqual(f['monitor_vif'], {'max_per_adapter': 1, 'refusal': 'EBUSY', 'guard': ['CONFIG_AP_MODE']})
 
+    def test_the_vif_pointer_read_through_rcu_is_the_same_limit(self):
+        # the monitor-vif rework reads the pointer with rcu_access_pointer()
+        f = self.gen(CFG + ADD_MONITOR.replace('if (pwdev_priv->pmon_ndev) {',
+                                               'if (rcu_access_pointer(pwdev_priv->pmon_ndev)) {'))
+        self.assertEqual(f['monitor_vif']['max_per_adapter'], 1)
+
     def test_a_monitor_vif_limit_of_another_form_fails_closed(self):
         with self.assertRaises(facts_nl80211.FactsError):
             self.gen(CFG + ADD_MONITOR.replace('if (pwdev_priv->pmon_ndev) {', 'if (pwdev_priv->nvifs > 2) {'))

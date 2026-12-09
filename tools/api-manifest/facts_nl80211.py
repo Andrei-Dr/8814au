@@ -99,8 +99,10 @@ def _monitor_vif(text, g):
         a, b = ctext.function_span(text, MONITOR_VIF)
     except ctext.CError:
         return None
-    m = re.search(r'\bif\s*\(\s*\w+\s*->\s*pmon_ndev\s*\)\s*\{[^{}]*?\bret\s*=\s*-(E[A-Z]+)\s*;[^{}]*?\bgoto\b',
-                  text[a:b])
+    # the pointer read plainly or through an RCU or once accessor:
+    # if (p->pmon_ndev), if (rcu_access_pointer(p->pmon_ndev))
+    m = re.search(r'\bif\s*\(\s*(?:(?:rcu_access_pointer|rcu_dereference\w*|READ_ONCE)\s*\(\s*\w+\s*->\s*pmon_ndev\s*\)'
+                  r'|\w+\s*->\s*pmon_ndev)\s*\)\s*\{[^{}]*?\bret\s*=\s*-(E[A-Z]+)\s*;[^{}]*?\bgoto\b', text[a:b])
     if not m:
         raise FactsError('%s: %s() limits the monitor vifs in a form this reader does not know' % (CFG, MONITOR_VIF))
     return {'max_per_adapter': 1, 'refusal': m.group(1), 'guard': g(a + m.start())}
