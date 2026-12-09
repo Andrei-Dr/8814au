@@ -1829,73 +1829,30 @@ int rtw_init_netdev_name(struct net_device *pnetdev, const char *ifname)
 }
 
 /*
- * ethtool -S: one counter per reason a received packet did not reach the
- * stack (RTW_RX_DROP_REASONS; the rx_drop_* ones add up to the driver's
- * share of this interface's rx_dropped), then the RX URB slot counters (struct rtw_rx_urb_stats) and
- * four gauges. The URBs belong to the primary adapter; every interface
- * reports them. Then the link liveness counters of the interface itself,
- * the RF calibrations of the device, what the firmware counted of the
- * frames sent to this interface's stations (reading those asks the
- * firmware, at most once a second per station, so this handler may
- * sleep), the adaptive RX aggregation counters (when built), the transmit
- * side of the key hand-overs of the interface, the beamformee state, then
- * the gain control's view of the channel.
+ * ethtool -S. The statistics are the rows of rtw_ethtool_stats.h, which says
+ * what each one is: the place of each value, the strings and the read below
+ * are three expansions of that one table, so they cannot come apart.
  */
+enum rtw_ethtool_stat {
+#define RTW_STAT(name, kind, scope, unit, domain, value) RTW_ETHTOOL_STAT_##name,
+#include <rtw_ethtool_stats.h>
+	RTW_ETHTOOL_STAT_NUM
+};
+
+/*
+ * No value, only the build's check of every row: its words are the table's
+ * own, and its name fits an ethtool string with the terminator.
+ */
+enum {
+#define RTW_STAT(name, kind, scope, unit, domain, value) \
+	RTW_ETHTOOL_STAT_ROW_##name = 1 / (RTW_STAT_KIND_##kind && RTW_STAT_SCOPE_##scope && \
+		RTW_STAT_UNIT_##unit && RTW_STAT_DOMAIN_##domain && sizeof(#name) <= ETH_GSTRING_LEN),
+#include <rtw_ethtool_stats.h>
+};
+
 static const char rtw_ethtool_stat_names[][ETH_GSTRING_LEN] = {
-	/* in the order of enum rtw_rx_drop_reason: every drop reason, then every skip reason */
-#define RTW_RX_DROP_NAME(id, name) "rx_drop_" #name,
-#define RTW_RX_SKIP_NAME(id, name) "rx_skip_" #name,
-#define RTW_RX_NO_NAME(id, name)
-	RTW_RX_DROP_REASONS(RTW_RX_DROP_NAME, RTW_RX_NO_NAME)
-	RTW_RX_DROP_REASONS(RTW_RX_NO_NAME, RTW_RX_SKIP_NAME)
-#undef RTW_RX_DROP_NAME
-#undef RTW_RX_SKIP_NAME
-#undef RTW_RX_NO_NAME
-#ifdef CONFIG_RTW_RX_URB_RECOVERY
-#define RTW_RX_URB_STAT_NAME(name) "rx_urb_" #name,
-	RTW_RX_URB_STATS(RTW_RX_URB_STAT_NAME)
-#undef RTW_RX_URB_STAT_NAME
-	"rx_urb_in_flight",	/* bulk-in URBs submitted and not yet completed */
-	"rx_urb_parked",	/* slots waiting to be resubmitted */
-	"rx_skbq_len",		/* filled buffers waiting for the RX walk */
-	"rx_skbq_hwm",
-#endif
-#ifdef CONFIG_PROC_DEBUG
-	/* a debug build's count of frames by PHY status and shift (rtl8814a_rxparse.h) */
-	"rx_physt",		/* frames with a PHY status */
-	"rx_shift",		/* frames with a nonzero shift */
-	"rx_physt_shift",	/* frames with both: where their PHY status lies is the open question */
-#endif
-	"sta_tim_wake",		/* TIM answers due: the AP held frames for us while awake */
-	"sta_flow_wake",	/* keep-alives due because a flow toward us went silent */
-	"rfk_away",		/* RF calibrations while linked with an away/back due to the AP */
-	"sec_reset_stale",	/* security-state resets, queued by a disconnect, that found a newer connect's settings in place and left them */
-	/* the firmware's TX reports over this interface's stations (rtw_adapter_tx_report()) */
-	"tx_acked",		/* frames a peer acknowledged */
-	"tx_retries",		/* retransmissions */
-	"tx_failed",		/* frames given up on */
-	"tx_report_requests",	/* requests handed to the firmware of the device */
-	"tx_report_timeouts",	/* of those, the ones whose reports did not all come */
-#ifdef CONFIG_RTW_RX_AGG_ADAPTIVE
-	"rx_agg_xfers",		/* bulk-in transfers that carried data */
-	"rx_agg_full",		/* of those, closed by the aggregation size threshold */
-	"rx_agg_state",		/* enum rtw_rx_agg_state: 0 fixed setting, 1 idle */
-	"rx_agg_switches",	/* changes of the aggregation setting at run time */
-#endif
-	/* the transmit side of a key hand-over (rtw_tx_key.h) */
-	"tx_drop_rekey",	/* data frames refused while the frames of a key being replaced or removed left */
-	"tx_drop_key_stale",	/* frames marked for the MAC whose key had left the security CAM */
-	"tx_key_drain_timeout",	/* hand-overs, clears and table wipes that went on with frames of the old key still on their way */
-	"tx_drop_port",		/* data frames, not EAPOL, refused to a station whose 802.1X port is closed (no key yet, or its key was removed) */
-	"bf_su_bfee",		/* beamformer peers that have an entry (we are their beamformee) */
-	"bf_ndpa_rx",		/* sounding announcements linked stations addressed to us */
-	/* the gain control (DIG), as of its last 2 s period; device-wide */
-	"dig_igi",		/* initial gain index in force */
-	"dig_fa",		/* false alarms */
-	"dig_cca",		/* carrier detections */
-	"dig_bcn",		/* beacons of our AP */
-	"dig_bcn_loss_th",	/* fewer beacons than this count as losing them (rtw_dig_bcn_loss_pct) */
-	"dig_bcn_loss",		/* periods the gain was dropped to its floor for that, since the device was probed */
+#define RTW_STAT(name, kind, scope, unit, domain, value) [RTW_ETHTOOL_STAT_##name] = #name,
+#include <rtw_ethtool_stats.h>
 };
 
 static void rtw_ethtool_get_drvinfo(struct net_device *ndev, struct ethtool_drvinfo *info)
@@ -1911,7 +1868,7 @@ static void rtw_ethtool_get_drvinfo(struct net_device *ndev, struct ethtool_drvi
 
 static int rtw_ethtool_get_sset_count(struct net_device *ndev, int sset)
 {
-	return sset == ETH_SS_STATS ? ARRAY_SIZE(rtw_ethtool_stat_names) : -EOPNOTSUPP;
+	return sset == ETH_SS_STATS ? RTW_ETHTOOL_STAT_NUM : -EOPNOTSUPP;
 }
 
 static void rtw_ethtool_get_strings(struct net_device *ndev, u32 sset, u8 *data)
@@ -1920,72 +1877,30 @@ static void rtw_ethtool_get_strings(struct net_device *ndev, u32 sset, u8 *data)
 		memcpy(data, rtw_ethtool_stat_names, sizeof(rtw_ethtool_stat_names));
 }
 
+/*
+ * The values, each by the expression of its row. What the firmware counted
+ * of the frames sent to this interface's stations is asked for first, at
+ * most once a second per station: this handler may sleep.
+ */
 static void rtw_ethtool_get_stats(struct net_device *ndev, struct ethtool_stats *stats, u64 *data)
 {
 	_adapter *self = (_adapter *)rtw_netdev_priv(ndev);
-	_adapter *padapter = self;
-	struct recv_priv *precvpriv = &padapter->recvpriv;
-	struct xmit_priv *pxmitpriv = &self->xmitpriv;
-#ifdef CONFIG_RTW_RX_URB_RECOVERY
-	struct rtw_rx_urb_stats *s;
-#endif
+	/* the interface's own receive side, and the device's: the bulk-in URBs belong to the primary adapter */
+	struct recv_priv *rx = &self->recvpriv;
+	struct recv_priv *dev_rx __maybe_unused = &GET_PRIMARY_ADAPTER(self)->recvpriv;
+	struct xmit_priv *tx = &self->xmitpriv;
 	struct rtw_sta_tx_report tx_rpt;
 	u32 tx_rpt_requests, tx_rpt_timeouts;
 	struct rtw_dig_stat dig;
-	int i = 0, n;
 
-	/* in the order of the names: the drop reasons, then the skip reasons */
-	for (n = 0; n < RTW_RX_REASON_NUM; n++)
-		data[i++] = rtw_rx_drop_read(precvpriv, n);
+	/* as many strings as rows: a string written by hand beside the table does not build */
+	BUILD_BUG_ON(ARRAY_SIZE(rtw_ethtool_stat_names) != RTW_ETHTOOL_STAT_NUM);
 
-#ifdef CONFIG_RTW_RX_URB_RECOVERY
-	padapter = GET_PRIMARY_ADAPTER(padapter);
-	precvpriv = &padapter->recvpriv;
-	s = &precvpriv->rx_urb_stats;
-#define RTW_RX_URB_STAT_READ(name) data[i++] = ATOMIC_READ(&s->name);
-	RTW_RX_URB_STATS(RTW_RX_URB_STAT_READ)
-#undef RTW_RX_URB_STAT_READ
-	/* rx_pending_cnt starts at 1 (core/rtw_recv.c) */
-	data[i++] = max(ATOMIC_READ(&precvpriv->rx_pending_cnt) - 1, 0);
-	data[i++] = usb_rx_urb_parked(padapter);
-	data[i++] = skb_queue_len(&precvpriv->rx_skb_queue);
-	data[i++] = s->skbq_hwm;
-#endif
-#ifdef CONFIG_PROC_DEBUG
-	data[i++] = precvpriv->rx_physt_stat.physt;
-	data[i++] = precvpriv->rx_physt_stat.shift;
-	data[i++] = precvpriv->rx_physt_stat.physt_shift;
-#endif
-	data[i++] = self->mlmeextpriv.tim_wake_cnt;
-	data[i++] = self->mlmeextpriv.flow_wake_cnt;
-	data[i++] = adapter_to_rfctl(self)->rfk_away_cnt;
-	data[i++] = self->sec_reset_stale;
 	rtw_adapter_tx_report(self, &tx_rpt, &tx_rpt_requests, &tx_rpt_timeouts);
-	data[i++] = tx_rpt.ok;
-	data[i++] = tx_rpt.retry;
-	data[i++] = tx_rpt.fail;
-	data[i++] = tx_rpt_requests;
-	data[i++] = tx_rpt_timeouts;
-#ifdef CONFIG_RTW_RX_AGG_ADAPTIVE
-	precvpriv = &GET_PRIMARY_ADAPTER(padapter)->recvpriv;
-	data[i++] = precvpriv->rx_agg.xfers;
-	data[i++] = precvpriv->rx_agg.full;
-	data[i++] = precvpriv->rx_agg.ctl.state;
-	data[i++] = precvpriv->rx_agg.ctl.switches;
-#endif
-	data[i++] = ATOMIC_READ(&pxmitpriv->tx_drop_rekey);
-	data[i++] = ATOMIC_READ(&pxmitpriv->tx_drop_key_stale);
-	data[i++] = ATOMIC_READ(&pxmitpriv->tx_key_drain_timeout);
-	data[i++] = ATOMIC_READ(&pxmitpriv->tx_drop_port);
-	data[i++] = rtw_phydm_su_bfee_peers(self);
-	data[i++] = self->mlmeextpriv.ndpa_rx_cnt;
 	rtw_phydm_get_dig_stat(self, &dig);
-	data[i++] = dig.igi;
-	data[i++] = dig.fa;
-	data[i++] = dig.cca;
-	data[i++] = dig.bcn;
-	data[i++] = dig.bcn_loss_th;
-	data[i++] = dig.bcn_loss_cnt;
+
+#define RTW_STAT(name, kind, scope, unit, domain, value) data[RTW_ETHTOOL_STAT_##name] = (value);
+#include <rtw_ethtool_stats.h>
 }
 
 static const struct ethtool_ops rtw_ethtool_ops = {

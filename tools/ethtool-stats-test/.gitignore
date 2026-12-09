@@ -1,0 +1,4 @@
+ethtool_stats_test.[0-7]
+*.dSYM
+mutant.tmp
+audit.tmp

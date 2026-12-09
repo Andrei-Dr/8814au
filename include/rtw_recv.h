@@ -374,10 +374,21 @@ struct rtw_rx_agg {
 #define RTW_RX_AGG_PERIOD_JIFFIES	(2 * HZ)
 #define CONFIG_RTW_RX_AGG_ADAPTIVE
 #endif
+#endif /* the skb-based USB RX path */
+
+/*
+ * CONFIG_RTW_RX_URB_RECOVERY and CONFIG_RTW_RX_AGG_ADAPTIVE are decided above
+ * this line, in every build, and rows of rtw_ethtool_stats.h depend on both:
+ * the table refuses to be expanded before it.
+ */
+#define RTW_RECV_STAT_OPTIONS_DECIDED
+
+#ifdef CONFIG_RTW_RX_URB_RECOVERY
 
 /*
  * One counter per way a bulk-in URB slot leaves the normal submit/complete
- * cycle, exported through ethtool -S as rx_urb_<name>.
+ * cycle, exported through ethtool -S as rx_urb_<name>: the RTW_STAT_RX_URB
+ * rows of rtw_ethtool_stats.h, which say what each one counts.
  *
  * buf_full is the count of transfers that were longer than the buffer.
  * bad_head sees the same from the other end, the rest that arrives as the
@@ -386,28 +397,10 @@ struct rtw_rx_agg {
  * and a first packet refused for any reason of its descriptor counts with
  * no spill at all.
  */
-#define RTW_RX_URB_STATS(X) \
-	X(submit_err)		/* usb_submit_urb failed: slot parked for retry */ \
-	X(alloc_err)		/* no RX buffer: slot parked for retry */ \
-	X(retried)		/* parked slot resubmitted by the retry work */ \
-	X(err_transient)	/* completion error, slot resubmitted */ \
-	X(err_overflow)		/* -EOVERFLOW completion, slot resubmitted */ \
-	X(err_backoff)		/* error past the budget: slot parked with backoff */ \
-	X(bad_len)		/* completed with an impossible length */ \
-	X(buf_full)		/* completed with the buffer full: a longer transfer goes on in the next one */ \
-	X(after_full)		/* completed behind a full one with bytes of packets in it: not walked, they are lost */ \
-	X(bad_head)		/* walked, and the first RX descriptor is none: not the start of a packet */ \
-	X(halt)			/* -EPIPE: endpoint stalled, halt cleared */ \
-	X(halt_clear_err)	/* usb_clear_halt failed */ \
-	X(unlinked)		/* unlink or device gone: parked at the slowest retry */ \
-	X(busy)			/* submit found the URB still in flight */ \
-	X(cannot_rx)		/* completion or submit while RX is stopped: slot idle */ \
-	X(skbq_drop)		/* aggregate dropped: rx_skb_queue at its bound */
-
 struct rtw_rx_urb_stats {
-#define RTW_RX_URB_STAT_FIELD(name) ATOMIC_T name;
-	RTW_RX_URB_STATS(RTW_RX_URB_STAT_FIELD)
-#undef RTW_RX_URB_STAT_FIELD
+#define RTW_STAT(name, kind, scope, unit, domain, value)
+#define RTW_STAT_RX_URB(name, unit, domain) ATOMIC_T name;
+#include <rtw_ethtool_stats.h>
 	u32 skbq_hwm;		/* rx_skb_queue high-water mark */
 };
 #endif
@@ -435,51 +428,21 @@ struct rtw_rx_urb_stats {
  * after. A frame that is delivered touches none of them, with one
  * exception: the frame that shows the reorder window has skipped sequence
  * numbers adds those to SEQ_GAP on its way.
+ *
+ * The reasons are the RTW_STAT_RX_DROP and RTW_STAT_RX_SKIP rows of
+ * rtw_ethtool_stats.h, which say what each one counts: RTW_RX_DROP_<ID> and
+ * RTW_RX_SKIP_<ID> below, every drop reason, then every skip reason.
  */
-#define RTW_RX_DROP_REASONS(DROP, SKIP) \
-	DROP(AGG_CHAIN, agg_chain)	/* USB aggregate: lengths do not add up, rest of the transfer lost */ \
-	DROP(DESC_DRVINFO, desc_drvinfo)	/* RX descriptor: driver info neither absent nor a PHY status */ \
-	DROP(DESC_LEN, desc_len)	/* RX descriptor: longer than any MPDU */ \
-	DROP(DESC_RATE, desc_rate)	/* RX descriptor: unknown rate code */ \
-	DROP(DESC_PHYST, desc_physt)	/* RX descriptor: PHY status flagged without driver info */ \
-	DROP(RUNT, runt)		/* shorter than an ACK */ \
-	DROP(NO_RECVFRAME, no_recvframe)	/* recv_frame pool empty */ \
-	DROP(NO_SKB, no_skb)		/* no skb for the frame */ \
-	DROP(HDR_SHORT, hdr_short)	/* shorter than the 802.11 header of its type */ \
-	DROP(MGMT_FRAG, mgmt_frag)	/* fragmented management frame */ \
-	DROP(MGMT_SHORT, mgmt_short)	/* management frame shorter than its fixed fields */ \
-	DROP(DATA_SHORT, data_short)	/* data frame shorter than its header, IV and ICV */ \
-	DROP(DEFRAG, defrag)		/* MSDU lost in reassembly */ \
-	DROP(AMSDU, amsdu)		/* A-MSDU that cannot be one: group address, WEP or TKIP, subframes that do not add up or are addressed to an LLC header */ \
-	DROP(NO_KEY, no_key)		/* protected, on a link without a cipher */ \
-	DROP(PORT, port)		/* not EAPOL, and the 802.1X port of its transmitter is closed */ \
-	DROP(PLAINTEXT, plaintext)	/* unprotected data on a link with a key */ \
-	DROP(EAPOL_DA, eapol_da)	/* EAPOL addressed to someone else */ \
-	DROP(REPLAY, replay)		/* packet number not above the last one its key accepted */ \
-	DROP(REKEY, rekey)		/* arrived while its key was being replaced */ \
-	DROP(ASSOC_END, assoc_end)	/* waited in a reorder queue when its association ended */ \
-	DROP(MON_RADIOTAP, mon_radiotap)	/* monitor: no room for the radiotap header */ \
-	DROP(MON_STOPPED, mon_stopped)	/* monitor: driver stopping */ \
-	SKIP(SEQ_GAP, seq_gap)		/* sequence numbers skipped by the reorder window */ \
-	SKIP(CRC_ERR, crc_err)		/* FCS error, not asked for */ \
-	SKIP(ICV_ERR, icv_err)		/* ICV error, not asked for */ \
-	SKIP(DECRYPT, decrypt)		/* software decryption failed: integrity check, or no key for the frame */ \
-	SKIP(C2H_DESC, c2h_desc)	/* firmware report with a bad descriptor */ \
-	SKIP(C2H_LEN, c2h_len)		/* firmware report shorter than the fields of its ID */ \
-	SKIP(C2H_QUEUE, c2h_queue)	/* firmware report dropped: too many wait for the command thread, or no memory */
-
 enum rtw_rx_drop_reason {
-#define RTW_RX_DROP_ENUM(id, name) RTW_RX_DROP_##id,
-#define RTW_RX_DROP_NONE(id, name)
-	RTW_RX_DROP_REASONS(RTW_RX_DROP_ENUM, RTW_RX_DROP_NONE)
+#define RTW_STAT(name, kind, scope, unit, domain, value)
+#define RTW_STAT_RX_DROP(id, name, scope, unit, domain) RTW_RX_DROP_##id,
+#include <rtw_ethtool_stats.h>
 	RTW_RX_DROP_NUM,	/* the reasons before this one add up to rx_dropped */
 	RTW_RX_SKIP_BASE = RTW_RX_DROP_NUM - 1,	/* the next one continues at RTW_RX_DROP_NUM */
-#define RTW_RX_SKIP_ENUM(id, name) RTW_RX_SKIP_##id,
-	RTW_RX_DROP_REASONS(RTW_RX_DROP_NONE, RTW_RX_SKIP_ENUM)
+#define RTW_STAT(name, kind, scope, unit, domain, value)
+#define RTW_STAT_RX_SKIP(id, name, scope, unit, domain) RTW_RX_SKIP_##id,
+#include <rtw_ethtool_stats.h>
 	RTW_RX_REASON_NUM
-#undef RTW_RX_DROP_ENUM
-#undef RTW_RX_SKIP_ENUM
-#undef RTW_RX_DROP_NONE
 };
 
 struct recv_priv {
