@@ -7,7 +7,8 @@
 # iwe_stream_wps_process() and rtw_set_encryption() cut out of
 # os_dep/linux/ioctl_linux.c, the setting epoch's entry cut out of
 # os_dep/linux/mlme_linux.c, the removal of a deleted key cut out of
-# core/rtw_mlme.c and core/rtw_security.c, and the element getters of
+# core/rtw_mlme.c and core/rtw_security.c, the cipher a key ID's CAM entry
+# is written with (rtw_shared_key_cam_cipher()), and the element getters of
 # core/rtw_ieee80211.c (../rx-parser-test makes those), not copies.
 #
 #   make check          the requests a caller can make, under ASan and UBSan:
@@ -19,7 +20,9 @@
 #                       a scanned element is handed out only whole, the
 #                       clear of a default key takes it out of the table and
 #                       the CAM and never switches a BSS that is up to
-#                       plaintext;
+#                       plaintext, an AP's default keys and group key are
+#                       written from what their key IDs hold (rtw_set_key()),
+#                       the transmit key last;
 #                       and in the source: rtw_set_encryption() refuses a
 #                       key-less WEP key before it begins a setting
 #   make mutants        undo one of those rules at a time in a scratch copy
@@ -102,6 +105,7 @@ setters_extract.h: $(OSDEP)/ioctl_linux.c $(OSDEP)/mlme_linux.c $(INC)/rtw_secur
 	          '^static inline bool rtw_cipher_rsn[(]' "$(INC)/rtw_security.h" \
 	          '^static inline bool rtw_wep_key_add_refused[(]' "$(INC)/rtw_security.h" \
 	          '^void rtw_shared_key_remove[(]' "$(CORE)/rtw_security.c" \
+	          '^u8 rtw_shared_key_cam_cipher[(]' "$(CORE)/rtw_security.c" \
 	          '^int rtw_shared_key_delete[(]' "$(CORE)/rtw_mlme.c" \
 	          '^void rtw_sec_next_setting[(]' "$(OSDEP)/mlme_linux.c" \
 	          '^static int rtw_set_wpa_ie[(]' "$(OSDEP)/ioctl_linux.c" \

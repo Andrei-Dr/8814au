@@ -117,6 +117,20 @@ mutant "writers: the set-key handler no longer writes (the list names what is go
 mutant "writers: rtw_set_key no longer builds the group key command (the list names what is gone)" $M \
 	's/(\t\tpcmd->cmdcode = )_SetKey_CMD_;/$1_SetStaKey_CMD_;/'
 
+# an AP's keys: rtw_set_key() writes them from what the key ID holds; the AP builds no command of its own
+mutant "AP keys: the AP builds its own group key command again" core/rtw_ap.c \
+	's/\z/\nstatic int rtw_ap_set_key(_adapter *a)\n{\n\treturn _SetKey_CMD_;\n}\n/'
+mutant "AP keys: cfg80211's WEP key gets no entry" $O \
+	's/\n\t\trtw_set_key\(padapter, psecuritypriv, wep_key_idx, 1, _TRUE\);\n/\n/'
+mutant "AP keys: cfg80211's WEP key is not the transmit key" $O \
+	's/(\t\trtw_set_key\(padapter, psecuritypriv, wep_key_idx, )1(, _TRUE\);)/${1}0$2/'
+mutant "AP keys: cfg80211's WEP key is written before its slot holds it" $O \
+	's{(\t\tpsecuritypriv->dot11DefKeylen\[wep_key_idx\] = wep_key_len;\n)(\n\t\t/\*[^\n]*\*/\n)(\t\trtw_set_key\(padapter, psecuritypriv, wep_key_idx, 1, _TRUE\);\n)}{$3$1$2}'
+mutant "AP keys: cfg80211's group key gets no entry" $O \
+	's/\n\t\t\trtw_set_key\(padapter, psecuritypriv, param->u\.crypt\.idx, 1, _TRUE\);\n/\n/'
+mutant "AP keys: cfg80211's group key is written before the ciphers name it" $O \
+	's{(\t\t\tpsecuritypriv->dot11PrivacyAlgrthm = psecuritypriv->dot118021XGrpPrivacy;/\* !!! \*/\n)(\n\t\t\t/\*[^\n]*\*/\n)(\t\t\trtw_set_key\(padapter, psecuritypriv, param->u\.crypt\.idx, 1, _TRUE\);\n)}{$3$1$2}'
+
 # the request: what the key ID holds, each key for itself, not by the cipher of the interface
 mutant "delete: a WEP key is in place only under a WEP cipher" $H \
 	's/return idx < WEP_KEYS && sec->dot11DefKeylen\[idx\] != 0;/return idx < WEP_KEYS \&\& is_wep_enc(sec->dot11PrivacyAlgrthm) \&\& sec->dot11DefKeylen[idx] != 0;/'

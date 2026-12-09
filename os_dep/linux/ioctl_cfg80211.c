@@ -1627,7 +1627,8 @@ static int rtw_cfg80211_ap_set_encryption(struct net_device *dev, struct ieee_pa
 
 		psecuritypriv->dot11DefKeylen[wep_key_idx] = wep_key_len;
 
-		rtw_ap_set_wep_key(padapter, param->u.crypt.key, wep_key_len, wep_key_idx, 1);
+		/* the entry is the key the key ID now holds, in its own cipher (rtw_set_key()) */
+		rtw_set_key(padapter, psecuritypriv, wep_key_idx, 1, _TRUE);
 
 		goto exit;
 
@@ -1711,7 +1712,8 @@ static int rtw_cfg80211_ap_set_encryption(struct net_device *dev, struct ieee_pa
 			psecuritypriv->binstallGrpkey = _TRUE;
 			psecuritypriv->dot11PrivacyAlgrthm = psecuritypriv->dot118021XGrpPrivacy;/* !!! */
 
-			rtw_ap_set_group_key(padapter, param->u.crypt.key, psecuritypriv->dot118021XGrpPrivacy, param->u.crypt.idx);
+			/* the entry is the group key the key ID now holds, in its own cipher (rtw_set_key()) */
+			rtw_set_key(padapter, psecuritypriv, param->u.crypt.idx, 1, _TRUE);
 		}
 
 		goto exit;

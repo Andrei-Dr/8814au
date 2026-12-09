@@ -645,17 +645,17 @@ static void test_setenc(void)
 				}
 				snap(a, &s);
 				CHECK(set_key("WEP", 1, 1, "abcde", 5) == -EOPNOTSUPP && set_key("WEP", 2, 0, "fghij", 5) == -EOPNOTSUPP &&
-				      unchanged(a, &s) && a->ap_wep_keys == 0,
+				      unchanged(a, &s) && a->set_key_calls == 0,
 				      "a WEP key switched a WPA or RSN BSS that is up to WEP (cipher %u, named by %u)", ciphers[c], el);
 				a->mlmeextpriv.bstart_bss = 0;
-				CHECK(set_key("WEP", 1, 1, "abcde", 5) == 0 && a->ap_wep_keys == 1 &&
+				CHECK(set_key("WEP", 1, 1, "abcde", 5) == 0 && a->set_key_calls == 1 &&
 				      a->securitypriv.dot11DefKeylen[1] == 5,
 				      "a WEP key of a BSS about to start is refused (cipher %u, named by %u)", ciphers[c], el);
 			}
 		}
 
 		a = wep_ap(true);
-		CHECK(set_key("WEP", 1, 0, "zzzzz", 5) == 0 && a->ap_wep_keys == WEP_KEYS + 1 &&
+		CHECK(set_key("WEP", 1, 0, "zzzzz", 5) == 0 && a->set_key_calls == WEP_KEYS + 1 &&
 		      a->securitypriv.dot11DefKey[1].skey[0] == 'z',
 		      "a WEP key of a WEP BSS that is up is refused");
 	}
@@ -690,6 +690,45 @@ static void test_setenc(void)
 		      a->securitypriv.dot11AuthAlgrthm == dot11AuthAlgrthm_Open && a->sec_epoch.writes_open,
 		      "the clear of an empty key ID does not open the ciphers of the next start");
 	}
+}
+
+/*
+ * An AP's keys reach the CAM through rtw_set_key(), from what their key IDs
+ * hold. A WEP key given before the transmit key (set_tx 0, the BSS not WEP
+ * yet) gets its entry when the transmit key makes the BSS WEP, before the
+ * transmit key's, which is written last; one given after gets it at once.
+ * The group key of a WPA or RSN BSS goes in the group cipher.
+ */
+static void test_ap_keys(void)
+{
+	_adapter *a = fresh();
+	struct security_priv *sec = &a->securitypriv;
+
+	set_fwstate(&a->mlmepriv, WIFI_AP_STATE);
+	CHECK(set_key("WEP", 0, 0, "abcde", 5) == 0 && set_key("WEP", 2, 0, "0123456789abc", 13) == 0 &&
+	      a->set_key_calls == 2 && a->keys_set == 0 && sec->key_mask == 0 &&
+	      sec->dot11DefKeylen[0] == 5 && sec->dot11DefKeylen[2] == 13,
+	      "a WEP key is written before the BSS is WEP (%u commands)", a->keys_set);
+	CHECK(set_key("WEP", 1, 1, "fghij", 5) == 0 && a->keys_set == 3,
+	      "the transmit key made %u commands, not 3", a->keys_set);
+	CHECK(a->keys_set == 3 &&
+	      a->key_set[0].keyid == 0 && !a->key_set[0].set_tx && a->key_set[0].algorithm == _WEP40_ &&
+	      a->key_set[1].keyid == 2 && !a->key_set[1].set_tx && a->key_set[1].algorithm == _WEP104_ &&
+	      a->key_set[2].keyid == 1 && a->key_set[2].set_tx && a->key_set[2].algorithm == _WEP40_,
+	      "the WEP keys given before the transmit key are not written before it, each of its own length");
+	CHECK(sec->key_mask == (BIT(0) | BIT(1) | BIT(2)), "the AP's keys to restore are 0x%x", sec->key_mask);
+	CHECK(set_key("WEP", 3, 0, "klmno", 5) == 0 && a->keys_set == 4 && a->key_set[3].keyid == 3 &&
+	      !a->key_set[3].set_tx && a->key_set[3].algorithm == _WEP40_,
+	      "a WEP key given after the transmit key is not written at once");
+
+	a = fresh();
+	sec = &a->securitypriv;
+	set_fwstate(&a->mlmepriv, WIFI_AP_STATE);
+	a->mlmeextpriv.bstart_bss = 1;
+	sec->dot11AuthAlgrthm = dot11AuthAlgrthm_8021X;
+	CHECK(set_key("CCMP", 1, 1, "0123456789abcdef", 16) == 0 && a->keys_set == 1 && a->key_set[0].keyid == 1 &&
+	      a->key_set[0].set_tx && a->key_set[0].algorithm == _AES_,
+	      "the AP's CCMP group key is not written from its key ID, as the transmit key");
 }
 
 /* a scanned network's elements behind the fixed fields of a beacon, in an object that ends with them */
@@ -805,7 +844,7 @@ static const struct {
 } groups[] = {
 	{ "poc", test_poc }, { "bounds", test_bounds }, { "short", test_short }, { "mfp", test_mfp },
 	{ "multi", test_multi }, { "auth", test_auth }, { "enc", test_enc }, { "setenc", test_setenc },
-	{ "scan", test_scan },
+	{ "scan", test_scan }, { "apkeys", test_ap_keys },
 };
 
 int main(int argc, char **argv)

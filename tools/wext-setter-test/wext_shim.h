@@ -198,6 +198,13 @@ struct t_cam_remove {
 	bool wep;	/* a WEP default key goes */
 };
 
+/* the set-key commands rtw_set_key() made, in order */
+struct t_set_key {
+	sint keyid;
+	u8 set_tx;
+	u8 algorithm;	/* the cipher of the key the key ID holds (rtw_shared_key_cam_cipher()) */
+};
+
 typedef struct _adapter {
 	struct security_priv securitypriv;
 	struct mlme_priv mlmepriv;
@@ -210,7 +217,9 @@ typedef struct _adapter {
 	unsigned int state_resets;
 	unsigned int rcr_am_off;
 	unsigned int add_wep_calls;
-	unsigned int ap_wep_keys;
+	unsigned int set_key_calls;
+	unsigned int keys_set;
+	struct t_set_key key_set[T_MAX_CAM];
 	unsigned int rx_key_removes;
 	unsigned int cam_removes;
 	struct t_cam_remove cam[T_MAX_CAM];
@@ -272,31 +281,42 @@ static inline struct sta_info *rtw_get_bcmc_stainfo(_adapter *a)
 	(void)a;
 	return NULL;
 }
-/* core/rtw_ap.c: a WEP key is marked in the mask of keys to restore when its command is made */
-static inline int rtw_ap_set_wep_key(_adapter *a, u8 *key, u8 keylen, int keyid, u8 set_tx)
+/*
+ * core/rtw_mlme.c: the command for the key key ID keyid holds, in its own
+ * cipher (rtw_shared_key_cam_cipher(), the driver's, setters_extract.h); a
+ * key ID that holds none gets no command, and the call fails. A WEP key is
+ * marked in the mask of keys to restore when its command is made.
+ */
+u8 rtw_shared_key_cam_cipher(const struct security_priv *sec, u32 idx);
+static inline sint rtw_set_key(_adapter *a, struct security_priv *sec, sint keyid, u8 set_tx, bool enqueue)
 {
-	(void)key;
-	(void)keylen;
-	(void)set_tx;
-	a->securitypriv.key_mask |= BIT(keyid);
-	a->ap_wep_keys++;
+	u8 alg;
+
+	(void)enqueue;
+	a->set_key_calls++;
+	if (keyid < 0 || keyid > 3)
+		return _FAIL;
+	alg = rtw_shared_key_cam_cipher(sec, (u32)keyid);
+	if (alg == _NO_PRIVACY_)
+		return _FAIL;
+	if (is_wep_enc(alg))
+		sec->key_mask |= BIT(keyid);
+	if (a->keys_set < T_MAX_CAM)
+		a->key_set[a->keys_set] = (struct t_set_key){ keyid, set_tx, alg };
+	a->keys_set++;
 	return _SUCCESS;
 }
-static inline int rtw_ap_set_group_key(_adapter *a, u8 *key, u8 alg, int keyid)
-{
-	(void)a;
-	(void)key;
-	(void)alg;
-	(void)keyid;
-	return _SUCCESS;
-}
+/* core/rtw_security.c: a key ID given a key other than the one it has is marked as holding one, "none" as empty */
 static inline bool rtw_group_key_reinstall(struct security_priv *sec, u32 idx, u8 cipher, const u8 *key, u32 key_len)
 {
-	(void)sec;
-	(void)idx;
-	(void)cipher;
 	(void)key;
 	(void)key_len;
+	if (idx >= 4)
+		return false;
+	if (cipher == _NO_PRIVACY_)
+		sec->grp_key_in_place &= (u8)~BIT(idx);
+	else
+		sec->grp_key_in_place |= (u8)BIT(idx);
 	return false;
 }
 static inline bool rtw_pairwise_key_reinstall(struct sta_info *psta, u8 cipher, const u8 *key, u32 key_len)

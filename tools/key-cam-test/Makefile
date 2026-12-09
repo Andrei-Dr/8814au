@@ -19,7 +19,9 @@
 #                       address and key ID, and an entry of another cipher,
 #                       stay, on a station (dynamic WEP too) and on an AP. The
 #                       WEP key requests of cfg80211 refuse a key for a WPA or
-#                       RSN association or BSS in place (wep_sites.awk)
+#                       RSN association or BSS in place, and an AP's WEP key
+#                       and group key reach the CAM through rtw_set_key(),
+#                       from what the key ID holds (wep_sites.awk)
 #                       Every function that writes the CAM or hands a key to a
 #                       writer is listed; a direct write elsewhere fails
 #                       (cam_writers.awk)

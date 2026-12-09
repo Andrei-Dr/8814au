@@ -4,9 +4,10 @@
 # write an entry, and the ones that hand a key to a writer. A group key or a
 # WEP default key reaches the CAM only through the set-key command that
 # rtw_set_key() builds from what the key ID holds (its own cipher, no command
-# for a key ID without a key), or through the other writers listed here, each
-# for what it is: the AP's request for the key hostapd gave it, the station's
-# own keys, WAPI's table, the wake-up restore of the group key, a debug swap.
+# for a key ID without a key), a station's and an AP's alike, or through the
+# other writers listed here, each for what it is: the removal of a key, the
+# station keys, WAPI's table, the wake-up restore of the group key, a debug
+# swap.
 #
 # A call of one of these names from a function that is not listed fails, and
 # so does one call more than the list allows from a listed one (one each, the
@@ -52,11 +53,11 @@ BEGIN {
 	allow("setkey_hdl", "hal/hal_com.c", "rtw_hal_update_gtk_offload_info")
 
 	# the command that carries a group key or WEP default key to that handler:
-	# rtw_set_key(), the removal, the AP's request for the key hostapd gave it
+	# rtw_set_key() (an AP's keys too: it builds no command of its own), the
+	# removal
 	names["_SetKey_CMD_"] = 1
 	allow("_SetKey_CMD_", "core/rtw_mlme.c", "rtw_set_key")
 	allow("_SetKey_CMD_", "core/rtw_mlme.c", "rtw_shared_key_cam_remove_cmd")
-	allow("_SetKey_CMD_", "core/rtw_ap.c", "rtw_ap_set_key")
 	allow("_SetKey_CMD_", "core/rtw_cmd.c", "rtw_cmd_not_run")
 
 	# the station key handler (pairwise keys, and the AP's per-station keys)

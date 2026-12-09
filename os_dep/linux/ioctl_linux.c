@@ -7217,6 +7217,8 @@ static int rtw_set_encryption(struct net_device *dev, struct ieee_param *param, 
 		_rtw_memcpy(pwep->KeyMaterial,  param->u.crypt.key, pwep->KeyLength);
 
 		if (param->u.crypt.set_tx) {
+			u32 i;
+
 			RTW_INFO("wep, set_tx=1\n");
 
 			psecuritypriv->dot11AuthAlgrthm = dot11AuthAlgrthm_Auto;
@@ -7236,18 +7238,29 @@ static int rtw_set_encryption(struct net_device *dev, struct ieee_param *param, 
 
 			psecuritypriv->dot11DefKeylen[wep_key_idx] = pwep->KeyLength;
 
-			rtw_ap_set_wep_key(padapter, pwep->KeyMaterial, pwep->KeyLength, wep_key_idx, 1);
+			/*
+			 * The BSS is WEP from here. Each entry is the key its key ID
+			 * holds, in its own cipher (rtw_set_key()): first those of the
+			 * key IDs given a key while the BSS was not WEP yet (set_tx 0,
+			 * below: no entry then), then the transmit key, written last.
+			 */
+			for (i = 0; i < WEP_KEYS; i++) {
+				if (i != wep_key_idx && psecuritypriv->dot11DefKeylen[i] != 0)
+					rtw_set_key(padapter, psecuritypriv, i, 0, _TRUE);
+			}
+			rtw_set_key(padapter, psecuritypriv, wep_key_idx, 1, _TRUE);
 		} else {
 			RTW_INFO("wep, set_tx=0\n");
 
 			/* don't update "psecuritypriv->dot11PrivacyAlgrthm" and  */
-			/* "psecuritypriv->dot11PrivacyKeyIndex=keyid", but can rtw_set_key to cam */
+			/* "psecuritypriv->dot11PrivacyKeyIndex=keyid" */
 
 			_rtw_memcpy(&(psecuritypriv->dot11DefKey[wep_key_idx].skey[0]), pwep->KeyMaterial, pwep->KeyLength);
 
 			psecuritypriv->dot11DefKeylen[wep_key_idx] = pwep->KeyLength;
 
-			rtw_ap_set_wep_key(padapter, pwep->KeyMaterial, pwep->KeyLength, wep_key_idx, 0);
+			/* an entry if the BSS is WEP already; else when its transmit key comes (above) */
+			rtw_set_key(padapter, psecuritypriv, wep_key_idx, 0, _TRUE);
 		}
 
 		goto exit;
@@ -7327,7 +7340,8 @@ static int rtw_set_encryption(struct net_device *dev, struct ieee_param *param, 
 			psecuritypriv->binstallGrpkey = _TRUE;
 			psecuritypriv->dot11PrivacyAlgrthm = psecuritypriv->dot118021XGrpPrivacy;/* !!! */
 
-			rtw_ap_set_group_key(padapter, param->u.crypt.key, psecuritypriv->dot118021XGrpPrivacy, param->u.crypt.idx);
+			/* the entry is the group key the key ID now holds, in its own cipher (rtw_set_key()) */
+			rtw_set_key(padapter, psecuritypriv, param->u.crypt.idx, 1, _TRUE);
 		}
 
 		goto exit;

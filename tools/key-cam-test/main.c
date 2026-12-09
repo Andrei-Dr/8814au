@@ -580,6 +580,77 @@ static void test_set_key_wep(void)
 	}
 }
 
+/*
+ * An AP's keys, as its set-key requests (cfg80211 and the legacy ioctl) leave
+ * the state when they hand the key ID to rtw_set_key(); the AP builds no
+ * command of its own. A WPA or RSN BSS: the group key in the group cipher,
+ * its key ID marked as holding it (rtw_group_key_reinstall()), the transmit
+ * key. A WEP BSS: each default key of its own length. A key ID that holds
+ * none gets no command, nor does a WEP key while the BSS is not WEP yet.
+ */
+static void test_ap_set_key(void)
+{
+	static const u8 ciphers[] = { _AES_, _TKIP_ };
+	u8 g[16], k[16], w0[16], w3[16];
+	_adapter *a;
+	struct security_priv *sec;
+	struct setkey_parm *p;
+	unsigned int c;
+
+	for (c = 0; c < 2; c++) {
+		a = fresh(WIFI_FW_AP_STATE);
+		sec = &a->securitypriv;
+		key_fill(g, (u8)(21 + c));
+		sec->dot11AuthAlgrthm = dot11AuthAlgrthm_8021X;
+		sec->grp_key_in_place = BIT(1);
+		memcpy(sec->dot118021XGrpKey[1].skey, g, 16);
+		sec->dot118021XGrpPrivacy = ciphers[c];
+		sec->dot118021XGrpKeyid = 1;
+		sec->dot11PrivacyAlgrthm = ciphers[c];
+
+		CHECK(rtw_set_key(a, sec, 1, 1, _TRUE) == _SUCCESS && a->cmdpriv.n == 1,
+		      "no command for the AP's group key (cipher %u)", ciphers[c]);
+		p = queued_key(a, 0);
+		CHECK(p && p->keyid == 1 && p->set_tx && p->algorithm == ciphers[c] && !memcmp(p->key, g, 16),
+		      "the AP's group key's command is not its key (cipher %u)", ciphers[c]);
+		CHECK(t_cmd_run(a) == 1 && cam_has(a, null_addr, 1, true, ciphers[c], g) && cam_used(a) == 1,
+		      "the AP's group key's entry is not as written (cipher %u)", ciphers[c]);
+		CHECK(set_key_refused(a, 2, true) && cam_used(a) == 1,
+		      "an entry is written for the AP's key ID 2, which holds no group key (cipher %u)", ciphers[c]);
+	}
+
+	/* a WEP BSS: the transmit key at key ID 0 is WEP-104, key ID 3 holds a WEP-40 key, 1 and 2 none */
+	a = fresh(WIFI_FW_AP_STATE);
+	sec = &a->securitypriv;
+	key_fill(k, 23);
+	wep_cam_key(w0, k, 13);
+	key_fill(k, 24);
+	wep_cam_key(w3, k, 5);
+	memcpy(sec->dot11DefKey[3].skey, w3, 5);
+	sec->dot11DefKeylen[3] = 5;
+	/* the legacy ioctl's key of set_tx 0 before the transmit key: the BSS is not WEP yet */
+	CHECK(set_key_refused(a, 3, true), "an entry is written for a WEP key while the AP's BSS is not WEP");
+
+	sec->dot11AuthAlgrthm = dot11AuthAlgrthm_Auto;
+	sec->dot11PrivacyAlgrthm = _WEP104_;
+	sec->dot118021XGrpPrivacy = _WEP104_;
+	sec->dot11PrivacyKeyIndex = 0;
+	memcpy(sec->dot11DefKey[0].skey, w0, 13);
+	sec->dot11DefKeylen[0] = 13;
+	CHECK(rtw_set_key(a, sec, 3, 0, _TRUE) == _SUCCESS && rtw_set_key(a, sec, 0, 1, _TRUE) == _SUCCESS &&
+	      a->cmdpriv.n == 2, "no command for a WEP key of the AP");
+	p = queued_key(a, 0);
+	CHECK(p && p->keyid == 3 && !p->set_tx && p->algorithm == _WEP40_ && !memcmp(p->key, w3, 16),
+	      "the AP's WEP key 3 is not WEP-40 with its bytes");
+	p = queued_key(a, 1);
+	CHECK(p && p->keyid == 0 && p->set_tx && p->algorithm == _WEP104_ && !memcmp(p->key, w0, 16),
+	      "the AP's transmit key is not WEP-104 with its bytes");
+	CHECK(sec->key_mask == (BIT(0) | BIT(3)), "the AP's keys to restore are 0x%x", sec->key_mask);
+	CHECK(t_cmd_run(a) == 2 && cam_has(a, null_addr, 3, true, _WEP40_, w3) && cam_has(a, null_addr, 0, true, _WEP104_, w0) &&
+	      cam_used(a) == 2, "the WEP AP's entries are not as written");
+	CHECK(set_key_refused(a, 1, true) && cam_used(a) == 2, "an entry is written for the WEP AP's empty key ID 1");
+}
+
 /* the removal command of set_stakey_hdl() for addr, its CAM side */
 static void stakey_clear(_adapter *a, const u8 *addr, bool pairwise_only)
 {
@@ -649,6 +720,7 @@ int main(void)
 	test_set_key_empty();
 	test_stakey_remove();
 	test_set_key_wep();
+	test_ap_set_key();
 	test_sta_stale_wep();
 	test_sta_other_cipher_entry();
 	test_sta_dynamic_wep();

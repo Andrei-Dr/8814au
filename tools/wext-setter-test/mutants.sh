@@ -163,6 +163,20 @@ mutant "WEP add: an AP that is up takes a WEP key under WPA or RSN" $L \
 mutant "WEP add: an AP about to start refuses a WEP key under the last ciphers" $L \
 	's/\tif \(!psta && padapter->mlmeextpriv\.bstart_bss && strcmp\(param->u\.crypt\.alg, "WEP"\) == 0 &&/\tif (!psta \&\& strcmp(param->u.crypt.alg, "WEP") == 0 \&\&/'
 
+# an AP's keys: rtw_set_key() writes what each key ID holds, the WEP transmit key last
+mutant "AP keys: a WEP key given before the transmit key gets no entry" $L \
+	's/\t\t\t\tif \(i != wep_key_idx && psecuritypriv->dot11DefKeylen\[i\] != 0\)\n/\t\t\t\tif (0)\n/'
+mutant "AP keys: the transmit key's key ID is written twice" $L \
+	's/\t\t\t\tif \(i != wep_key_idx && psecuritypriv->dot11DefKeylen\[i\] != 0\)\n/\t\t\t\tif (psecuritypriv->dot11DefKeylen[i] != 0)\n/'
+mutant "AP keys: the transmit key is written before the keys given earlier" $L \
+	's/(\t\t\tfor \(i = 0; i < WEP_KEYS; i\+\+\) \{\n(?:[^\n]*\n){3})(\t\t\trtw_set_key\(padapter, psecuritypriv, wep_key_idx, 1, _TRUE\);\n)/$2$1/'
+mutant "AP keys: the WEP transmit key is written without set_tx" $L \
+	's/(\t\t\trtw_set_key\(padapter, psecuritypriv, wep_key_idx, )1(, _TRUE\);)/${1}0$2/'
+mutant "AP keys: a WEP key given after the transmit key gets no entry" $L \
+	's/\n\t\t\trtw_set_key\(padapter, psecuritypriv, wep_key_idx, 0, _TRUE\);\n/\n/'
+mutant "AP keys: the group key gets no entry" $L \
+	's/\n\t\t\trtw_set_key\(padapter, psecuritypriv, param->u\.crypt\.idx, 1, _TRUE\);\n/\n/'
+
 echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"
 [ "$fail" -eq 0 ]
