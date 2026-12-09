@@ -359,3 +359,34 @@ def test_nothing_escapes_call_as_an_exception():
     reg.ops['iface.info'] = broken
     env = ops.Caller(M, reg, fake.FakeTransport()).call('iface.info', {'ifname': 'wlan0'})
     assert env['ok'] is False and env['error']['code'] == 'kernel' and 'TypeError' in env['error']['message']
+
+
+def test_a_kernel_error_names_the_request_it_answered():
+    import errno as E
+
+    class Refusing(fake.FakeTransport):
+        def nl80211(self, cmd, attrs=None, dump=False):
+            if cmd == 'NL80211_CMD_SET_INTERFACE':
+                raise TransportError(E.EINVAL, 'Invalid argument', extack='bad type')
+            return fake.FakeTransport.nl80211(self, cmd, attrs, dump)
+
+    env = ops.Caller(M, ops.REGISTRY, Refusing(fake.world(iftype='station'))).call(
+        'iface.set_type', {'ifname': 'wlan0', 'iftype': 'monitor'}, allow=['disruptive'])
+    assert env['error']['transport'] == {'kind': 'nl80211', 'cmd': 'NL80211_CMD_SET_INTERFACE',
+                                         'attrs': {'NL80211_ATTR_IFINDEX': 152, 'NL80211_ATTR_IFTYPE': 6}}
+
+
+def test_a_timeout_after_a_write_says_the_write_was_sent(monkeypatch):
+    clock = [100.0]
+    monkeypatch.setattr(ops.time, 'monotonic', lambda: clock[0])
+
+    class SlowAfter(fake.FakeTransport):
+        def nl80211(self, cmd, attrs=None, dump=False):
+            out = fake.FakeTransport.nl80211(self, cmd, attrs, dump)
+            if cmd == 'NL80211_CMD_SET_INTERFACE':
+                clock[0] += 10.0
+            return out
+
+    env = ops.Caller(M, ops.REGISTRY, SlowAfter(fake.world(iftype='station'))).call(
+        'iface.set_type', {'ifname': 'wlan0', 'iftype': 'monitor'}, allow=['disruptive'], timeout_ms=1000)
+    assert env['error']['code'] == 'timeout' and 'NL80211_CMD_SET_INTERFACE was sent' in env['error']['message']

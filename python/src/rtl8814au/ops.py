@@ -60,10 +60,11 @@ class _Deadline(object):
     """The transport as an op sees it: every kernel call first checks the op's deadline, so an op past its
     timeout_ms sends nothing more and answers timeout. A call already in the kernel is not interrupted."""
 
-    def __init__(self, transport, deadline, timeout_ms):
+    def __init__(self, transport, deadline, timeout_ms, sent):
         self._t = transport
         self._deadline = deadline
         self._timeout_ms = timeout_ms
+        self._sent = sent  # the writes already sent (Context.sent), named by a timeout
 
     def __getattr__(self, name):
         fn = getattr(self._t, name)
@@ -72,9 +73,12 @@ class _Deadline(object):
 
         def checked(*a, **kw):
             if time.monotonic() > self._deadline:
-                raise Rtl8814auError('timeout', 'the op ran past its timeout of %d ms; nothing more was sent'
-                                     % self._timeout_ms, retryable=True,
-                                     hint='retry, or give the op more time (timeout_ms, --timeout-ms)')
+                done = ('; %s was sent before it' % ', '.join(r.get('cmd') or r.get('msg') or r['kind']
+                                                               for r in self._sent)) if self._sent else ''
+                raise Rtl8814auError('timeout', 'the op ran past its timeout of %d ms; nothing more was sent%s'
+                                     % (self._timeout_ms, done), retryable=True,
+                                     hint='retry (every write op is idempotent), or give the op more time '
+                                     '(timeout_ms, --timeout-ms)')
             return fn(*a, **kw)
         return checked
 
@@ -94,7 +98,9 @@ class Context(object):
         self.manifest = manifest
         self.registry = registry if registry is not None else REGISTRY
         self.deadline = time.monotonic() + timeout_ms / 1000.0
-        self.transport = _Deadline(transport, self.deadline, timeout_ms)
+        self.sent = []          # the writes sent so far (a timeout names them)
+        self.in_flight = None   # the write being sent (a kernel error names it as its transport)
+        self.transport = _Deadline(transport, self.deadline, timeout_ms, self.sent)
         self.live = Live(self.transport, manifest)
         self.dry_run = dry_run
         self.would_send = []
@@ -107,7 +113,11 @@ class Context(object):
         if self.dry_run:
             self.would_send.append(req)
             return None
-        return thunk()
+        self.in_flight = req
+        out = thunk()
+        self.sent.append(req)
+        self.in_flight = None
+        return out
 
     def nl80211(self, cmd, attrs):
         """An nl80211 write (set, new, del)."""
@@ -218,6 +228,8 @@ class Caller(object):
                                      % need)
             if e.hint:
                 err.hint = e.hint
+            if err.transport is None and ctx is not None and ctx.in_flight is not None:
+                err.transport = ctx.in_flight
             return self._error(op, ctx, err)
 
     def _preconditions(self, op, method, args, ctx):
