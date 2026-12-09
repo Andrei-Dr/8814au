@@ -150,8 +150,9 @@ class Live(object):
         """The channels of WIPHY as the kernel sent them, one decoder for every op: {band (2ghz, 5ghz, ...): {'freqs':
         {MHz: {'disabled', 'flags', 'max_tx_power_mbm'}}, 'widths': [MHz], 'ht_capa', 'vht_capa'}}. flags are the
         frequency's flag attributes the map types (no_ir, radar, no_ht40_minus, ...), lowercase, in uAPI order;
-        widths come from the band's capabilities (IEEE 802.11-2020: HT Capability Information B1 = 40 MHz,
-        a VHT Capabilities element = 80 MHz, its Supported Channel Width Set B2-B3 = 160 MHz)."""
+        widths come from the band's capabilities as cfg80211_chandef_usable reads them (IEEE 802.11-2020: HT
+        Capability Information B1 = 40 MHz unless B14, 40 MHz intolerant; a VHT Capabilities element = 80 MHz,
+        its Supported Channel Width Set B2-B3 = 160 MHz)."""
         m = self.m
         typed = m.map['sets']['nl80211_frequency_attr']
         order = [n for n, _ in m.enums['nl80211_frequency_attr']]
@@ -171,7 +172,7 @@ class Live(object):
                     'max_tx_power_mbm': mw}
             ht, vht = b.get('NL80211_BAND_ATTR_HT_CAPA'), b.get('NL80211_BAND_ATTR_VHT_CAPA')
             widths = [20]
-            if ht is not None and ht & 0x2:
+            if ht is not None and ht & 0x2 and not ht & 0x4000:  # SUP_WIDTH_20_40, not 40MHZ_INTOLERANT
                 widths.append(40)
             if vht is not None:
                 widths.append(80)

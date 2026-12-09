@@ -203,6 +203,12 @@ class Closure(unittest.TestCase):
         pend = {'pending': [{'requires': {'counter': 'mon_fcsfail_vif'}, 'until': 'D3'}]}
         self.assertEqual(closure.check(cat, MAP, FACTS, NAMES, pend, '1.0')[0], [])
 
+    def test_a_root_op_declares_permission(self):
+        m = method('a.b', **{'x-privilege': 'root'})
+        m['errors'] = [e for e in m['errors'] if e['message'] != 'permission']
+        e = self.errs(cat={'openrpc': '1.3.2', 'methods': [m]})
+        self.assertTrue(any('does not declare permission' in x for x in e), e)
+
     def test_duplicate_method(self):
         e = self.errs(cat={'openrpc': '1.3.2', 'methods': [method('a.b'), method('a.b')]})
         self.assertTrue(any('twice' in x for x in e), e)

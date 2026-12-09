@@ -95,3 +95,48 @@ def test_monitor_flags_are_the_kernels_names_judged_by_what_the_driver_reads():
     env, t = call('iface.set_monitor_flags', {'ifname': 'wlan0', 'flags': ['plcpfail']})
     e = env['error']
     assert e['code'] == 'unsupported' and t.sent == [] and 'plcpfail' in e['message']
+
+
+def _with_channels(monkeypatch, bands):
+    from rtl8814au.discovery import Live as L
+    monkeypatch.setattr(L, 'channels', lambda self, wiphy: bands)
+
+
+def _band(freqs, widths=(20, 40, 80), flags=None, disabled=(), ht=0x1863, vht=0x03c051b2):
+    flags = flags or {}
+    return {'freqs': dict((f, {'disabled': f in disabled, 'flags': flags.get(f, []), 'max_tx_power_mbm': 2000})
+                          for f in freqs), 'widths': list(widths), 'ht_capa': ht, 'vht_capa': vht}
+
+
+def test_no_ht40_is_judged_on_the_control_channel_only(monkeypatch):
+    # cfg80211_chandef_usable: NO_HT40MINUS/PLUS of the control channel, nothing of the secondary
+    _with_channels(monkeypatch, {'5ghz': _band([5180, 5200], flags={5200: ['no_ht40_plus']})})
+    env, t = call('iface.set_channel', {'ifname': 'wlan0', 'freq': 5180, 'width': 40})
+    assert env['ok'] is True, env
+    _with_channels(monkeypatch, {'5ghz': _band([5180, 5200], flags={5180: ['no_ht40_plus']})})
+    env, t = call('iface.set_channel', {'ifname': 'wlan0', 'freq': 5180, 'width': 40})
+    assert env['error']['code'] == 'wrong_state' and t.sent == []
+
+
+def test_a_disabled_channel_a_monitor_may_use_is_tuned(monkeypatch):
+    # v6.12: CAN_MONITOR lets a monitor use a disabled channel (_cfg80211_chandef_usable(..., CAN_MONITOR))
+    _with_channels(monkeypatch, {'5ghz': _band([5180], disabled=[5180], flags={5180: ['can_monitor']})})
+    env, _ = call('iface.set_channel', {'ifname': 'wlan0', 'freq': 5180})
+    assert env['ok'] is True, env
+
+
+def test_20_mhz_without_ht_is_sent_as_no_ht(monkeypatch):
+    _with_channels(monkeypatch, {'5ghz': _band([5180], widths=(20,), ht=None, vht=None)})
+    env, t = call('iface.set_channel', {'ifname': 'wlan0', 'freq': 5180})
+    assert env['ok'] is True and t.sent[0]['attrs']['NL80211_ATTR_CHANNEL_WIDTH'] == \
+        M.value('nl80211_chan_width', 'NL80211_CHAN_WIDTH_20_NOHT')
+
+
+def test_no_40_when_the_adapter_is_40_mhz_intolerant():
+    from rtl8814au.discovery import Live as L
+
+    class W(L):
+        def wiphys(self):
+            return {85: {'NL80211_ATTR_WIPHY_BANDS': {1: {'NL80211_BAND_ATTR_HT_CAPA': 0x1863 | 0x4000,
+                                                          'NL80211_BAND_ATTR_FREQS': []}}}}
+    assert W(fake.FakeTransport(), M).channels(85)['5ghz']['widths'] == [20]

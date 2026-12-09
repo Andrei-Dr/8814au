@@ -62,7 +62,7 @@ def returnable(m):
     kinds = set(t.get('kind') for t in m.get('x-transport', []))
     params = set(p['name'] for p in m.get('params', []))
     out = {'invalid_argument', 'timeout'}
-    if m.get('x-privilege') in CAPS:
+    if m.get('x-privilege') in CAPS + ('root',):
         out.add('permission')
     if m.get('x-safety', 'read') != 'read':
         out.add('drift')

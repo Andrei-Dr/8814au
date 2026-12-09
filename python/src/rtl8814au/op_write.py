@@ -134,7 +134,10 @@ def _live_channel(ctx, wiphy, freq, width, center_freq1):
                              % (width, band), hint='it offers %s MHz there' % ', '.join(str(x) for x in b['widths']))
     center = _center(freq, width, center_freq1, band)
     span = range(center - width // 2 + 10, center + width // 2, 20)
-    gone = [f for f in span if f not in b['freqs'] or b['freqs'][f]['disabled']]
+    # as _cfg80211_chandef_usable: every channel of the block present and not disabled, unless (v6.12) the kernel
+    # says a monitor may use it (can_monitor)
+    gone = [f for f in span if f not in b['freqs'] or (b['freqs'][f]['disabled']
+                                                       and 'can_monitor' not in b['freqs'][f]['flags'])]
     if gone:
         raise Rtl8814auError('wrong_state', 'the %d MHz channel at %d MHz takes %s MHz, which this adapter %s now; '
                              'nothing was sent' % (width, freq, ', '.join(str(f) for f in gone),
@@ -142,8 +145,13 @@ def _live_channel(ctx, wiphy, freq, width, center_freq1):
                                                    else 'does not list'),
                              hint='the regulatory domain in force disables it; pick another channel (its channels: '
                              '%s)' % _offered({band: b}))
-    no = {40: 'no_ht40_plus' if center > freq else 'no_ht40_minus', 80: 'no_80mhz', 160: 'no_160mhz'}.get(width)
-    flagged = [f for f in span if no and no in b['freqs'][f]['flags']]
+    # the width's own flag: NO_HT40MINUS/PLUS on the control channel only; NO_20/80/160MHZ on every channel of the block
+    if width == 40:
+        no = 'no_ht40_plus' if center > freq else 'no_ht40_minus'
+        flagged = [freq] if no in b['freqs'][freq]['flags'] else []
+    else:
+        no = {20: 'no_20mhz', 80: 'no_80mhz', 160: 'no_160mhz'}.get(width)
+        flagged = [f for f in span if no and no in b['freqs'][f]['flags']]
     if flagged:
         raise Rtl8814auError('wrong_state', 'the kernel flags %s MHz %s, so this %d MHz channel cannot be used now; '
                              'nothing was sent' % (', '.join(str(f) for f in flagged), no, width),
@@ -169,7 +177,7 @@ def iface_set_channel(ctx, ifname, freq, width=20, center_freq1=None):
         return Result(result, changed=False, previous=before)
     ctx.nl80211('NL80211_CMD_SET_CHANNEL', {
         'NL80211_ATTR_IFINDEX': now['ifindex'], 'NL80211_ATTR_WIPHY_FREQ': freq,
-        'NL80211_ATTR_CHANNEL_WIDTH': m.value('nl80211_chan_width', 'NL80211_CHAN_WIDTH_%d' % width),
+        'NL80211_ATTR_CHANNEL_WIDTH': m.value('nl80211_chan_width', _chan_width(ctx, i['wiphy'], freq, width)),
         'NL80211_ATTR_CENTER_FREQ1': center})
     if not ctx.dry_run:
         # the driver answers 0 whatever its channel command did: what counts is the channel it reports now
@@ -180,6 +188,16 @@ def iface_set_channel(ctx, ifname, freq, width=20, center_freq1=None):
                                                                          after['width'], after['center_freq1']),
                                  hint='iface.info shows the channel in force; the driver log says why')
     return Result(result, changed=True, previous=before)
+
+
+def _chan_width(ctx, wiphy, freq, width):
+    """The NL80211_CHAN_WIDTH_* name for WIDTH: 20 MHz is HT20 only on a band with HT capabilities (nl80211 refuses
+    HT20 without them), else 20 MHz no-HT."""
+    if width == 20:
+        band = [b for b in ctx.live.channels(wiphy).values() if freq in b['freqs']]
+        if band and band[0]['ht_capa'] is None:
+            return 'NL80211_CHAN_WIDTH_20_NOHT'
+    return 'NL80211_CHAN_WIDTH_%d' % width
 
 
 def _channel(m, view):

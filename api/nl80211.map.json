@@ -131,7 +131,7 @@
       "NL80211_FREQUENCY_ATTR_NO_160MHZ": "flag",
       "NL80211_FREQUENCY_ATTR_INDOOR_ONLY": "flag",
       "NL80211_FREQUENCY_ATTR_NO_20MHZ": "flag",
-      "NL80211_FREQUENCY_ATTR_NO_10MHZ": "flag"
+      "NL80211_FREQUENCY_ATTR_NO_10MHZ": "flag", "NL80211_FREQUENCY_ATTR_CAN_MONITOR": "flag"
     },
     "nl80211_if_combination_attrs": {
       "NL80211_IFACE_COMB_LIMITS": "list:nl80211_iface_limit_attrs",
