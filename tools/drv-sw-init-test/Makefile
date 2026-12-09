@@ -25,8 +25,10 @@
 #                       their own and on a virtual interface's copy of a
 #                       primary: a step that fails keeps nothing it
 #                       allocated and frees nothing else (step_unwind.c);
-#                       and rtw_alloc_stainfo(), cut out, on a table that
-#                       runs empty, with its lock counted (sta_pool.c)
+#                       and rtw_alloc_stainfo() and rtw_init_bcmc_stainfo(),
+#                       cut out with the pool's entry functions, on a table
+#                       that runs empty, with its lock counted: the broadcast
+#                       station always finds an entry (sta_pool.c)
 #   make mutants        take one line of that taking back out of a scratch
 #                       copy of the sources in turn; every such run must fail
 #
@@ -52,14 +54,16 @@ check: $(OUT) $(STEPS) $(POOL)
 	./$(POOL)
 
 $(POOL): sta_pool.c pool_extract.h
-	$(CC) $(CFLAGS) -o $@ sta_pool.c
+	$(CC) -std=gnu11 -O1 -g -fno-omit-frame-pointer $(STEPS_WARN) $(SAN) -iquote . -o $@ sta_pool.c
 
 # The station table's allocation, cut out whole.
 pool_extract.h: $(CORE)/rtw_sta_mgt.c
-	awk '/^struct\tsta_info \*rtw_alloc_stainfo\(/ { p = 1 } \
+	awk '/^static struct sta_info \*rtw_sta_entry_get\(/ || /^static void rtw_sta_entry_put\(/ || \
+	     /^static struct sta_info \*rtw_alloc_stainfo_entry\(/ || /^struct\tsta_info \*rtw_alloc_stainfo\(/ || \
+	     /^u32 rtw_init_bcmc_stainfo\(/ { p = 1 } \
 	     p { print } p && /^}/ { p = 0; print "" }' $^ > $@
-	@[ "$$(grep -c '^}' $@)" = 1 ] || \
-		{ echo "pool_extract.h: rtw_alloc_stainfo() not found in the source"; rm -f $@; exit 1; }
+	@[ "$$(grep -c '^}' $@)" = 5 ] || \
+		{ echo "pool_extract.h: not all five functions found in the source"; rm -f $@; exit 1; }
 
 $(STEPS): step_unwind.c steps_extract.h
 	$(CC) -std=gnu11 -O1 -g -fno-omit-frame-pointer $(STEPS_WARN) $(SAN) -iquote . -o $@ step_unwind.c

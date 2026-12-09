@@ -16,6 +16,7 @@
  * adapter of a virtual interface starts as a byte copy of the primary's,
  * and what the step has not written yet is still the primary's.
  */
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -373,6 +374,7 @@ struct sta_priv {
 	u8 aid_bmp_len;
 	u8 *sta_dz_bitmap, *tim_bitmap;
 	int max_num_sta;
+	struct sta_info *bcmc_entry;
 };
 
 struct macid_ctl_t {
@@ -417,11 +419,12 @@ static struct macid_ctl_t t_macid_ctl = { MACID_NUM };
 #define rtw_macaddr_acl_init(a, period) ((void)(a))
 #define rtw_set_rx_chk_limit(a, limit) ((void)(a))
 
-/* a station taken from the table, which can run out: an allocation that can fail, kept by the table */
-static struct sta_info *rtw_alloc_stainfo(struct sta_priv *pstapriv, const u8 *hwaddr)
+/* a station taken from the table, which can run out: an allocation that can fail, kept by the table (sta_pool.c has the table) */
+static struct sta_info *rtw_alloc_stainfo_entry(struct sta_priv *pstapriv, const u8 *hwaddr, bool bcmc)
 {
 	(void)pstapriv;
 	(void)hwaddr;
+	(void)bcmc;
 	return (struct sta_info *)t_alloc(sizeof(struct sta_info), 'm');
 }
 
@@ -570,6 +573,25 @@ static int clean_pwr(const _adapter *a)
  * The power control is the device object's, set up by the primary adapter
  * alone: on a second interface the step does nothing and succeeds.
  */
+static void test_sta_copy_bcmc(void)
+{
+	static _adapter prim, vir;
+	static struct sta_info bcmc;
+
+	release(PRIMARY);
+	memset(&prim, 0, sizeof(prim));
+	owner = PRIMARY;
+	alloc_no = fail_from = fail_once = 0;
+	CHECK(step_sta(&prim) == _SUCCESS, "_rtw_init_sta_priv (primary) fails");
+	prim.stapriv.bcmc_entry = &bcmc;
+	memcpy(&vir, &prim, sizeof(vir));
+	owner = OTHER;
+	CHECK(step_sta(&vir) == _SUCCESS && vir.stapriv.bcmc_entry == NULL,
+	      "_rtw_init_sta_priv (virtual copy): the primary's broadcast station left on record");
+	release(OTHER);
+	release(PRIMARY);
+}
+
 static void test_pwr_virtual(void)
 {
 	static _adapter vir;
@@ -665,6 +687,7 @@ int main(void)
 	test_step("rtw_init_bcmc_stainfo", step_bcmc, clean_bcmc, NULL, 0);
 	test_step("rtw_init_pwrctrl_priv", step_pwr, clean_pwr, clean_pwr, 0);
 	test_pwr_virtual();
+	test_sta_copy_bcmc();
 
 	printf("step-unwind-test: %lu checks, %lu failures\n", t_checks, t_failures);
 	return t_failures ? 1 : 0;

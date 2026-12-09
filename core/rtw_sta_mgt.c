@@ -388,6 +388,8 @@ u32	_rtw_init_sta_priv(struct	sta_priv *pstapriv)
 
 	/* _rtw_init_queue(&pstapriv->asoc_q); */
 	pstapriv->asoc_sta_count = 0;
+	/* on a virtual interface's copy, the primary's broadcast station: none of this table's yet */
+	pstapriv->bcmc_entry = NULL;
 	_rtw_init_queue(&pstapriv->sleep_q);
 	_rtw_init_queue(&pstapriv->wakeup_q);
 
@@ -884,32 +886,66 @@ bool rtw_sta_set_timer(_adapter *padapter, struct sta_info *psta, const u8 *addr
 	return there;
 }
 
-/* struct	sta_info *rtw_alloc_stainfo(_queue *pfree_sta_queue, unsigned char *hwaddr) */
-struct	sta_info *rtw_alloc_stainfo(struct	sta_priv *pstapriv, const u8 *hwaddr)
+/*
+ * The broadcast station always finds an entry. It is taken first, by the
+ * init (rtw_init_drv_sw()), and it is freed and taken again while the
+ * adapter runs (start_ap_mode(), rtw_free_assoc_resources(), the switch
+ * from an access point to a station in
+ * rtw_set_802_11_infrastructure_mode()), with any other station allocated
+ * in between. So while its entry is back in the pool, the last free entry
+ * is kept for it: then there is a free entry whenever it is taken. Each
+ * adapter has a table of its own, with one broadcast station: one entry is
+ * kept, no more. It is told by bcmc_entry, which only rtw_init_bcmc_stainfo()
+ * sets, not by its address: any other allocation is held to the rule.
+ *
+ * Takes an entry out of the pool, or returns NULL. Under sta_hash_lock.
+ */
+static struct sta_info *rtw_sta_entry_get(struct sta_priv *pstapriv, bool bcmc)
+{
+	_list *phead = get_list_head(&pstapriv->free_sta_queue);
+	struct sta_info *psta;
+
+	if (_rtw_queue_empty(&pstapriv->free_sta_queue) == _TRUE)
+		return NULL;
+	/* one entry free and the broadcast station not out of the pool: the entry is its own */
+	if (!bcmc && !pstapriv->bcmc_entry && get_next(get_next(phead)) == phead)
+		return NULL;
+
+	psta = LIST_CONTAINOR(get_next(phead), struct sta_info, list);
+	rtw_list_delete(&psta->list);
+	if (bcmc)
+		pstapriv->bcmc_entry = psta;
+	return psta;
+}
+
+/* An entry goes back into the pool: the broadcast station's is kept for it from here (rtw_sta_entry_get()). */
+static void rtw_sta_entry_put(struct sta_priv *pstapriv, struct sta_info *psta)
+{
+	_irqL irqL;
+
+	_enter_critical_bh(&(pstapriv->sta_hash_lock), &irqL);
+	rtw_list_insert_tail(&psta->list, get_list_head(&pstapriv->free_sta_queue));
+	if (psta == pstapriv->bcmc_entry)
+		pstapriv->bcmc_entry = NULL;
+	_exit_critical_bh(&(pstapriv->sta_hash_lock), &irqL);
+}
+
+static struct sta_info *rtw_alloc_stainfo_entry(struct sta_priv *pstapriv, const u8 *hwaddr, bool bcmc)
 {
 	_irqL irqL2;
 	s32	index;
 	_list	*phash_list;
 	struct sta_info	*psta;
-	_queue *pfree_sta_queue;
 	struct recv_reorder_ctrl *preorder_ctrl;
 	int i = 0;
 	u16  wRxSeqInitialValue = 0xffff;
 
 
-	pfree_sta_queue = &pstapriv->free_sta_queue;
-
-	/* _enter_critical_bh(&(pfree_sta_queue->lock), &irqL); */
 	_enter_critical_bh(&(pstapriv->sta_hash_lock), &irqL2);
-	if (_rtw_queue_empty(pfree_sta_queue) == _TRUE) {
+	psta = rtw_sta_entry_get(pstapriv, bcmc);
+	if (!psta) {
 		/* sta_hash_lock is let go once, at exit */
-		psta = NULL;
 	} else {
-		psta = LIST_CONTAINOR(get_next(&pfree_sta_queue->queue), struct sta_info, list);
-
-		rtw_list_delete(&(psta->list));
-
-		/* _exit_critical_bh(&(pfree_sta_queue->lock), &irqL); */
 		_rtw_init_stainfo(psta);
 		/* under sta_hash_lock: the entry is this station's from here */
 		WRITE_ONCE(psta->session, rtw_sta_session_issue(&pstapriv->session_last));
@@ -1000,13 +1036,18 @@ exit:
 	return psta;
 }
 
+/* struct	sta_info *rtw_alloc_stainfo(_queue *pfree_sta_queue, unsigned char *hwaddr) */
+struct	sta_info *rtw_alloc_stainfo(struct	sta_priv *pstapriv, const u8 *hwaddr)
+{
+	return rtw_alloc_stainfo_entry(pstapriv, hwaddr, false);
+}
+
 
 /* using pstapriv->sta_hash_lock to protect */
 u32	rtw_free_stainfo(_adapter *padapter , struct sta_info *psta)
 {
 	int i;
 	_irqL irqL0;
-	_queue *pfree_sta_queue;
 	struct recv_reorder_ctrl *preorder_ctrl;
 	struct	sta_xmit_priv	*pstaxmitpriv;
 	struct	xmit_priv	*pxmitpriv = &padapter->xmitpriv;
@@ -1050,8 +1091,6 @@ u32	rtw_free_stainfo(_adapter *padapter , struct sta_info *psta)
 	_enter_critical_bh(&psta->lock, &irqL0);
 	psta->state &= ~_FW_LINKED;
 	_exit_critical_bh(&psta->lock, &irqL0);
-
-	pfree_sta_queue = &pstapriv->free_sta_queue;
 
 
 	pstaxmitpriv = &psta->sta_xmitpriv;
@@ -1249,11 +1288,7 @@ u32	rtw_free_stainfo(_adapter *padapter , struct sta_info *psta)
 	if (is_pre_link_sta == _FALSE) {
 		_rtw_spinlock_free(&psta->lock);
 
-		/* _enter_critical_bh(&(pfree_sta_queue->lock), &irqL0); */
-		_enter_critical_bh(&(pstapriv->sta_hash_lock), &irqL0);
-		rtw_list_insert_tail(&psta->list, get_list_head(pfree_sta_queue));
-		_exit_critical_bh(&(pstapriv->sta_hash_lock), &irqL0);
-		/* _exit_critical_bh(&(pfree_sta_queue->lock), &irqL0); */
+		rtw_sta_entry_put(pstapriv, psta);
 	}
 
 exit:
@@ -1382,7 +1417,8 @@ u32 rtw_init_bcmc_stainfo(_adapter *padapter)
 	/* _queue	*pstapending = &padapter->xmitpriv.bm_pending; */
 
 
-	psta = rtw_alloc_stainfo(pstapriv, bcast_addr);
+	/* the one allocation of the broadcast station, held to the pool's rule as such */
+	psta = rtw_alloc_stainfo_entry(pstapriv, bcast_addr, true);
 
 	if (psta == NULL) {
 		res = _FAIL;

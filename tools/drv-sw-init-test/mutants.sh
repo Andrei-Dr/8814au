@@ -151,8 +151,23 @@ mutant "sta: the pointer left on the power-save bitmap that went back" rtw_sta_m
 mutant "pool: an empty table lets go of sta_hash_lock twice" rtw_sta_mgt.c \
 	's/(\t\t\/\* sta_hash_lock is let go once, at exit \*\/\n)/$1\t\t_exit_critical_bh(&(pstapriv->sta_hash_lock), &irqL2);\n/'
 
+mutant "reserve: no entry kept for the broadcast station" rtw_sta_mgt.c \
+	's/\tif \(!bcmc && !pstapriv->bcmc_entry && get_next\(get_next\(phead\)\) == phead\)\n\t\treturn NULL;\n//'
+mutant "reserve: the broadcast station refused its own entry" rtw_sta_mgt.c \
+	's/\tif \(!bcmc && (!pstapriv->bcmc_entry && get_next)/\tif ($1/'
+mutant "reserve: the last entry kept while the broadcast station is there" rtw_sta_mgt.c \
+	's/\tif \(!bcmc && !pstapriv->bcmc_entry && (get_next)/\tif (!bcmc && $1/'
+mutant "reserve: the broadcast station's entry not on record" rtw_sta_mgt.c \
+	's/\tif \(bcmc\)\n\t\tpstapriv->bcmc_entry = psta;\n//'
+mutant "reserve: the broadcast station's entry kept on record when it goes back" rtw_sta_mgt.c \
+	's/\tif \(psta == pstapriv->bcmc_entry\)\n\t\tpstapriv->bcmc_entry = NULL;\n//'
+mutant "reserve: a virtual copy keeps the primary's broadcast station on record" rtw_sta_mgt.c \
+	's/\n\tpstapriv->bcmc_entry = NULL;\n/\n/'
+mutant "reserve: the broadcast station allocated as any other" rtw_sta_mgt.c \
+	's/rtw_alloc_stainfo_entry\(pstapriv, bcast_addr, true\)/rtw_alloc_stainfo_entry(pstapriv, bcast_addr, false)/'
+
 mutant "bcmc: no station from the table goes unnoticed" rtw_sta_mgt.c \
-	's/(\tpsta = rtw_alloc_stainfo\(pstapriv, bcast_addr\);\n\n\tif \(psta == NULL\) \{\n)\t\tres = _FAIL;\n/$1/'
+	's/(\tpsta = rtw_alloc_stainfo_entry\(pstapriv, bcast_addr, true\);\n\n\tif \(psta == NULL\) \{\n)\t\tres = _FAIL;\n/$1/'
 mutant "bcmc: the step succeeds whatever it got" rtw_sta_mgt.c \
 	's/(\t\*\/\n\nexit:\n\treturn )res;(\n\n\}\n\n\nstruct sta_info \*rtw_get_bcmc_stainfo)/$1_SUCCESS;$2/'
 mutant "pwrctrl: the step goes on without its workqueue" rtw_pwrctrl.c \

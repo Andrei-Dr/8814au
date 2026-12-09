@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * The station table's pool: rtw_alloc_stainfo() cut out of
+ * The station table's pool: rtw_alloc_stainfo(), rtw_init_bcmc_stainfo() and
+ * the pool's own rtw_sta_entry_get() and rtw_sta_entry_put() cut out of
  * core/rtw_sta_mgt.c (pool_extract.h), on a table of NUM_STA entries set up
  * here as _rtw_init_sta_priv() sets it up, with sta_hash_lock counted.
  *
  * An allocation from a table with no free entry fails, and lets go of the
- * lock as often as it took it.
+ * lock as often as it took it. The broadcast station always finds an entry:
+ * while it is out of the table, the last free one is kept for it.
  */
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -124,7 +127,14 @@ struct sta_info {
 	u16 RxMgmtFrameSeqNum;
 	u8 tx_q_enable;
 	_queue tx_queue;
+	struct {
+		struct tx_servq {
+			int qcnt;
+		} be_q;
+	} sta_xmitpriv;
 };
+
+typedef u8 NDIS_802_11_MAC_ADDRESS[ETH_ALEN];
 
 struct sta_priv {
 	_adapter *padapter;
@@ -134,6 +144,7 @@ struct sta_priv {
 	int asoc_sta_count;
 	u32 session_last;
 	u64 tx_pn_floor;
+	struct sta_info *bcmc_entry;
 };
 
 struct adapter {
@@ -175,8 +186,17 @@ static u32 wifi_mac_hash(const u8 *mac)
 }
 
 struct sta_info *rtw_alloc_stainfo(struct sta_priv *pstapriv, const u8 *hwaddr);
+u32 rtw_init_bcmc_stainfo(_adapter *padapter);
 
 #include "pool_extract.h"
+
+/* a station leaves the table: out of its hash list, then back into the pool, as rtw_free_stainfo() does */
+static void sta_free(struct sta_priv *s, struct sta_info *psta)
+{
+	rtw_list_delete(&psta->hash_list);
+	s->asoc_sta_count--;
+	rtw_sta_entry_put(s, psta);
+}
 
 /* the table as _rtw_init_sta_priv() leaves it: every entry free, no station hashed */
 static void table_init(_adapter *a)
@@ -201,33 +221,94 @@ static void sta_addr(u8 *addr, int n)
 	addr[5] = (u8)n;
 }
 
-/* the whole table taken, then one more: that one fails, and the lock is let go once per hold */
+static int lock_ok(const _adapter *a)
+{
+	return a->stapriv.sta_hash_lock == 0 && bad_unlocks == 0;
+}
+
+/* other stations taken until the table gives no more: how many it gave */
+static int take_all(_adapter *a, struct sta_info **got, int from)
+{
+	u8 addr[ETH_ALEN];
+	int n = 0;
+
+	for (;;) {
+		struct sta_info *psta;
+
+		sta_addr(addr, from + n);
+		psta = rtw_alloc_stainfo(&a->stapriv, addr);
+		if (!psta || n == NUM_STA)
+			return n;
+		got[n++] = psta;
+	}
+}
+
+/*
+ * As the init takes it, the broadcast station first; then the whole table,
+ * then one more: that one fails, and the lock is let go once per hold. A
+ * second broadcast station finds no entry either.
+ */
 static void test_empty_table(void)
 {
 	static _adapter a;
-	u8 addr[ETH_ALEN];
-	int i, got = 0;
+	struct sta_info *got[NUM_STA + 1];
+	int n;
 
 	table_init(&a);
 	bad_unlocks = 0;
-	for (i = 0; i < NUM_STA; i++) {
-		sta_addr(addr, i);
-		got += rtw_alloc_stainfo(&a.stapriv, addr) != NULL;
-	}
-	CHECK(got == NUM_STA, "a table of %d entries gave %d stations", NUM_STA, got);
-	CHECK(a.stapriv.sta_hash_lock == 0 && bad_unlocks == 0, "a full allocation: lock count %d, %lu releases not held",
+	CHECK(rtw_init_bcmc_stainfo(&a) == _SUCCESS, "no broadcast station in an empty table");
+	n = take_all(&a, got, 0);
+	CHECK(n == NUM_STA - 1, "a table of %d entries with the broadcast station gave %d other stations", NUM_STA, n);
+	CHECK(lock_ok(&a), "a table taken whole, and once more: lock count %d, %lu releases of sta_hash_lock not held",
 	      a.stapriv.sta_hash_lock, bad_unlocks);
+	CHECK(rtw_init_bcmc_stainfo(&a) == _FAIL, "a broadcast station from a table with no free entry");
+	CHECK(lock_ok(&a), "a broadcast station from a full table: lock count %d, %lu releases not held",
+	      a.stapriv.sta_hash_lock, bad_unlocks);
+}
 
-	sta_addr(addr, NUM_STA);
-	CHECK(rtw_alloc_stainfo(&a.stapriv, addr) == NULL, "an allocation from an empty table succeeds");
-	CHECK(a.stapriv.sta_hash_lock == 0 && bad_unlocks == 0,
-	      "an allocation from an empty table: lock count %d, %lu releases of sta_hash_lock not held",
-	      a.stapriv.sta_hash_lock, bad_unlocks);
+/*
+ * The broadcast station is freed and taken again while the adapter runs
+ * (start_ap_mode(), rtw_free_assoc_resources(), the switch from an access
+ * point to a station), and other stations are allocated in between: while
+ * it is out of the table, the last free entry is kept for it.
+ */
+static void test_bcmc_reserve(void)
+{
+	static _adapter a;
+	struct sta_info *got[NUM_STA + 1], *bcmc, *psta;
+	u8 addr[ETH_ALEN];
+	int n;
+
+	/* before the broadcast station is there: the others get all but one entry, and it gets that one */
+	table_init(&a);
+	bad_unlocks = 0;
+	n = take_all(&a, got, 0);
+	CHECK(n == NUM_STA - 1, "with no broadcast station in the table, other stations took %d of its %d entries", n, NUM_STA);
+	CHECK(rtw_init_bcmc_stainfo(&a) == _SUCCESS, "the broadcast station finds no entry after %d other stations", n);
+	bcmc = a.stapriv.bcmc_entry;
+	CHECK(bcmc && bcmc->cmn.mac_addr[0] == 0xff, "the broadcast station's entry is not on record");
+
+	/* while it is there, the others may take the last entry */
+	if (n > 0)
+		sta_free(&a.stapriv, got[0]);
+	sta_addr(addr, 100);
+	psta = rtw_alloc_stainfo(&a.stapriv, addr);
+	CHECK(psta != NULL, "with the broadcast station in the table, the last free entry is refused to another station");
+
+	/* it leaves: its entry is kept for it again, and it gets it back */
+	if (bcmc)
+		sta_free(&a.stapriv, bcmc);
+	CHECK(a.stapriv.bcmc_entry == NULL, "the broadcast station left, and its entry is still on record");
+	sta_addr(addr, 101);
+	CHECK(rtw_alloc_stainfo(&a.stapriv, addr) == NULL, "the broadcast station left, and another station took its entry");
+	CHECK(rtw_init_bcmc_stainfo(&a) == _SUCCESS, "the broadcast station finds no entry when it comes back");
+	CHECK(lock_ok(&a), "lock count %d, %lu releases of sta_hash_lock not held", a.stapriv.sta_hash_lock, bad_unlocks);
 }
 
 int main(void)
 {
 	test_empty_table();
+	test_bcmc_reserve();
 
 	printf("sta-pool-test: %lu checks, %lu failures\n", t_checks, t_failures);
 	return t_failures ? 1 : 0;
