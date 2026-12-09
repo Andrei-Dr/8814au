@@ -34,9 +34,9 @@
 # The port is written once in a pairwise install, after the key is copied
 # in: a frame bound to the open port under tx_key_lock never takes the
 # zeroes that stand where no key is in place yet. No other key opens it:
-# the station side calls rtw_sta_port_open() for a key that is not a
-# pairwise key, to store the cipher, and tells it to leave the port
-# (_FALSE). A station's store to the port stands under `if (sta_open)`,
+# the station side calls rtw_sta_cipher_set() for a key that is not a
+# pairwise key, which stores the cipher and has no way to the port
+# (make wiring holds the function to that). A station's store to the port stands under `if (sta_open)`,
 # whatever value it writes and however that is spelled; the only store that
 # stands alone is the AP side's, which rtw_tx_key_ap_blocked() decides.
 #
@@ -125,11 +125,11 @@ FNR == 1 {
 		else
 			port_set = 1
 	}
-	if ($0 ~ /^\t+rtw_sta_port_open\(/) {
-		if ($0 ~ /^\t+rtw_sta_port_open\(pstapriv, psta, sta_session, _FALSE$/)
+	if ($0 ~ /^\t+rtw_sta_cipher_set\(/) {
+		if ($0 ~ /^\t+rtw_sta_cipher_set\(pstapriv, psta, sta_session$/)
 			shut++
 		else
-			bad("a key that is not a pairwise key opens the station's 802.1X port")
+			bad("the cipher of a key that is not a pairwise key is not stored for the session of the lookup")
 	}
 	if ($0 ~ /sta_open[ \t]*=[^=]/) {
 		if ($0 ~ /^\t+sta_open = strcmp\(param->u\.crypt\.alg, "none"\) != 0;$/)

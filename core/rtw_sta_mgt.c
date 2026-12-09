@@ -696,7 +696,7 @@ void rtw_sta_session_restart(_adapter *padapter, struct sta_info *psta)
  * (update_attrib_sec_info()), and a protected management frame's key
  * (rtw_mgmt_xmitframe_coalesce()). A frame is bound with the port open, or
  * the key installed, and the whole key of before, or not at all. The lock
- * is taken inside sta_hash_lock, as rtw_sta_port_open() takes it.
+ * is taken inside sta_hash_lock, as rtw_sta_cipher_set() takes it.
  *
  * RX: the RX key state and the RX MIC key are zeroed outside both locks. The
  * RX walk is not kept out (the join runs under a spinlock, and the walk hold
@@ -785,17 +785,18 @@ bool rtw_sta_session_is_locked(struct sta_priv *pstapriv, struct sta_info *psta,
 
 /*
  * For a set-key request of the station side that looked the AP's entry up a
- * moment ago (rtw_get_stainfo_session()): open the 802.1X port of that
- * association (open) and give it the cipher of its data frames (cipher, or
+ * moment ago (rtw_get_stainfo_session()), with a key that is not a pairwise
+ * key: give that association the cipher of its data frames (cipher, or
  * NULL). Under sta_hash_lock and only while the entry is still hashed in
- * that session: a session ends under that lock, so neither store lands on
- * an association that began since, whose port its own handshake has to
- * open. And under the station's tx_key_lock, inside it: that is the lock a
- * frame's cipher and port are decided under (update_attrib_sec_info()), so
- * no frame is bound with the port open and the cipher of before. Returns
- * whether the entry was still that association.
+ * that session: a session ends under that lock, so the store does not land
+ * on an association that began since. And under the station's tx_key_lock,
+ * inside it: that is the lock a frame's cipher and port are decided under
+ * (update_attrib_sec_info()), so no frame is bound with the cipher of
+ * before. The 802.1X port is not this function's: only a pairwise key opens
+ * it, in its own hand-over, with the key in place. Returns whether the
+ * entry was still that association.
  */
-bool rtw_sta_port_open(struct sta_priv *pstapriv, struct sta_info *psta, u32 session, bool open, const u32 *cipher)
+bool rtw_sta_cipher_set(struct sta_priv *pstapriv, struct sta_info *psta, u32 session, const u32 *cipher)
 {
 	_irqL irqL;
 	u8 addr[ETH_ALEN];
@@ -809,8 +810,6 @@ bool rtw_sta_port_open(struct sta_priv *pstapriv, struct sta_info *psta, u32 ses
 		&& rtw_sta_session_same(psta->session, session);
 	if (there) {
 		spin_lock(&psta->sta_xmitpriv.tx_key_lock);
-		if (open)
-			psta->ieee8021x_blocked = _FALSE;
 		if (cipher)
 			psta->dot118021XPrivacy = *cipher;
 		spin_unlock(&psta->sta_xmitpriv.tx_key_lock);

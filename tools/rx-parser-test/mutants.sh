@@ -188,11 +188,13 @@ mutant "replay install: software decryption takes the key over before the fragme
 mutant "replay install: the state is written without the second look" $RV \
 	's/\tthere = rtw_sta_session_is_locked\(pstapriv, sta, session\);\n\tif \(there\) \{\n\t\tcipher = sta->dot118021XPrivacy;/\tthere = _TRUE;\n\tif (there) {\n\t\tcipher = sta->dot118021XPrivacy;/'
 
-# rtw_sta_mgt.c is read by "make wiring" only: the port a set-key request opens
+# rtw_sta_mgt.c is read by "make wiring" only: the cipher a set-key request stores for a key that is not pairwise
 S=rtw_sta_mgt.c
-mutant "port open: the port and the cipher are stored outside the key lock" $S \
-	's/\t\tspin_lock\(&psta->sta_xmitpriv\.tx_key_lock\);\n(\t\tif \(open\)\n\t\t\tpsta->ieee8021x_blocked = _FALSE;\n\t\tif \(cipher\)\n\t\t\tpsta->dot118021XPrivacy = \*cipher;\n)\t\tspin_unlock\(&psta->sta_xmitpriv\.tx_key_lock\);\n/$1/'
-mutant "port open: the cipher is stored after the key lock is let go" $S \
+mutant "cipher set: the cipher is stored outside the key lock" $S \
+	's/\t\tspin_lock\(&psta->sta_xmitpriv\.tx_key_lock\);\n(\t\tif \(cipher\)\n\t\t\tpsta->dot118021XPrivacy = \*cipher;\n)\t\tspin_unlock\(&psta->sta_xmitpriv\.tx_key_lock\);\n/$1/'
+mutant "cipher set: the store of a cipher opens the station's 802.1X port" $S \
+	's/(\t\tif \(cipher\)\n\t\t\tpsta->dot118021XPrivacy = \*cipher;\n)(\t\tspin_unlock\(&psta->sta_xmitpriv\.tx_key_lock\);\n)/\t\tpsta->ieee8021x_blocked = _FALSE;\n$1$2/'
+mutant "cipher set: the cipher is stored after the key lock is let go" $S \
 	's/(\t\tif \(cipher\)\n\t\t\tpsta->dot118021XPrivacy = \*cipher;\n)(\t\tspin_unlock\(&psta->sta_xmitpriv\.tx_key_lock\);\n)/$2$1/'
 
 # The same for the source checks of the set-key handlers (make pn-sites
@@ -1124,10 +1126,10 @@ site_mutant "sites: a station's none opens the port (WEXT: no condition, the val
 	's/\t+if \(sta_open\)\n(\t+)\t(psta->ieee8021x_blocked = )_FALSE;\n/$1${2}false;\n/'
 site_mutant "sites: a station's port takes a value of its own, whatever the call brings" $C \
 	's/\t+if \(sta_open\)\n(\t+)\t(psta->ieee8021x_blocked = )_FALSE;\n/$1$2!sta_cipher;\n/'
-site_mutant "sites: a group key opens the station's port through rtw_sta_port_open()" $C \
-	's/(rtw_sta_port_open\(pstapriv, psta, sta_session, )_FALSE\n/$1sta_open\n/'
-site_mutant "sites: a WEXT group key opens the station's port through rtw_sta_port_open()" $L \
-	's/(rtw_sta_port_open\(pstapriv, psta, sta_session, )_FALSE\n/$1sta_open\n/'
+site_mutant "sites: a group key's cipher stored without the session of the lookup" $C \
+	's/(rtw_sta_cipher_set\(pstapriv, psta, )sta_session\n/$1READ_ONCE(psta->session)\n/'
+site_mutant "sites: a WEXT group key's cipher stored without the session of the lookup" $L \
+	's/(rtw_sta_cipher_set\(pstapriv, psta, )sta_session\n/$1READ_ONCE(psta->session)\n/'
 site_mutant "sites: a group key opens the station's port" $C \
 	's/(\t+padapter->securitypriv\.binstallGrpkey = _TRUE;\n)/$1\t\t\t\t\t\tpsta->ieee8021x_blocked = _FALSE;\n/'
 site_mutant "sites: the AP port written twice in one install" $L \

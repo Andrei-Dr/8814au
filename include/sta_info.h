@@ -791,7 +791,7 @@ void rtw_sta_session_restart(_adapter *padapter, struct sta_info *psta);
 void rtw_sta_pairwise_key_forget(_adapter *padapter, struct sta_info *psta);
 struct sta_info *rtw_get_stainfo_session(struct sta_priv *pstapriv, const u8 *hwaddr, u32 *session);
 bool rtw_sta_session_is_locked(struct sta_priv *pstapriv, struct sta_info *psta, u32 session);
-bool rtw_sta_port_open(struct sta_priv *pstapriv, struct sta_info *psta, u32 session, bool open, const u32 *cipher);
+bool rtw_sta_cipher_set(struct sta_priv *pstapriv, struct sta_info *psta, u32 session, const u32 *cipher);
 bool rtw_sta_set_timer(_adapter *padapter, struct sta_info *psta, const u8 *addr,
 		       _timer *timer, u32 *session, u32 ms);
 /* for the handler of a timer armed with rtw_sta_set_timer(): the session it was armed for is still on */

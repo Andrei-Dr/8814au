@@ -209,15 +209,15 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_debug.c $(CORE)/rtw_
 	     p && /^}/ { exit } \
 	     END { exit !(ok && !bad) }' $(CORE)/rtw_recv.c || \
 		{ echo "wiring: rtw_rx_key_install_sta() does not write the replay state and take the software key over under the lock a session ends under, after looking at the session there, behind the flush and with the walk held"; exit 1; }
-	@awk '/^bool rtw_sta_port_open\(/ { p = 1 } \
+	@awk '/^bool rtw_sta_cipher_set\(/ { p = 1 } \
 	     p && /_enter_critical_bh\(&pstapriv->sta_hash_lock, &irqL\);/ { h = 1 } \
 	     p && /spin_lock\(&psta->sta_xmitpriv\.tx_key_lock\);/ { if (h) k = 1 } \
-	     p && /psta->ieee8021x_blocked = _FALSE;/ { if (k) a = 1; else bad = 1 } \
+	     p && /ieee8021x_blocked/ { bad = 1 } \
 	     p && /psta->dot118021XPrivacy = \*cipher;/ { if (k) b = 1; else bad = 1 } \
-	     p && /spin_unlock\(&psta->sta_xmitpriv\.tx_key_lock\);/ { if (a && b) ok = 1; k = 0 } \
+	     p && /spin_unlock\(&psta->sta_xmitpriv\.tx_key_lock\);/ { if (b) ok = 1; k = 0 } \
 	     p && /^}/ { exit } \
 	     END { exit !(ok && !bad) }' $(CORE)/rtw_sta_mgt.c || \
-		{ echo "wiring: rtw_sta_port_open() opens a station's port and sets its cipher outside tx_key_lock, the lock a frame's cipher and port are decided under"; exit 1; }
+		{ echo "wiring: rtw_sta_cipher_set() sets a station's cipher outside tx_key_lock, the lock a frame's cipher and port are decided under, or touches the station's 802.1X port, which only the hand-over of a pairwise key opens"; exit 1; }
 	@awk '/^struct sta_info \*rtw_tx_key_handover_begin\(/ { p = 1 } \
 	     p && /rtw_tx_key_lock_sta\(adapter, sta, addr, session\)/ { n++ } \
 	     p && /spin_lock(_bh)?\(/ { bad = 1 } \

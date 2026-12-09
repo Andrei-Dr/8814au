@@ -1000,16 +1000,16 @@ static int wpa_set_encryption(struct net_device *dev, struct ieee_param *param, 
 				 * a pairwise key, under the hand-over's last look, in the
 				 * same step as the key (below). Any other key stores the
 				 * cipher only, under the lock a session ends under
-				 * (rtw_sta_port_open(), which is told to leave the port
-				 * as it is): without a pairwise key in place there is
-				 * nothing to open the port for.
+				 * (rtw_sta_cipher_set(), which has no way to the port):
+				 * without a pairwise key in place there is nothing to
+				 * open the port for.
 				 */
 				sta_open = strcmp(param->u.crypt.alg, "none") != 0;
 				sta_cipher = (padapter->securitypriv.ndisencryptstatus == Ndis802_11Encryption2Enabled) ||
 					     (padapter->securitypriv.ndisencryptstatus == Ndis802_11Encryption3Enabled);
 
 				if (param->u.crypt.set_tx != 1)
-					rtw_sta_port_open(pstapriv, psta, sta_session, _FALSE
+					rtw_sta_cipher_set(pstapriv, psta, sta_session
 						, sta_cipher ? &padapter->securitypriv.dot11PrivacyAlgrthm : NULL);
 
 				if (param->u.crypt.set_tx == 1) { /* pairwise key */
