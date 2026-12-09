@@ -39,6 +39,27 @@ mutant() {
 	fi
 }
 
+# A rule of the driver source: wiring.sh must fail on a scratch copy of the
+# tree with the rule taken out of one file.
+smutant() {
+	name=$1 src=$2 subst=$3
+	total=$((total + 1))
+	rm -rf "$tmp" && mkdir -p "$tmp/root" || exit 2
+	(cd ../.. && tar -cf - core os_dep include hal platform) | (cd "$tmp/root" && tar -xf -) || exit 2
+	perl -0pi -e "$subst" "$tmp/root/$src"
+	if cmp -s "../../$src" "$tmp/root/$src"; then
+		echo "STALE    $name: the pattern does not match $src"
+		fail=$((fail + 1))
+		return
+	fi
+	if sh ./wiring.sh "$tmp/root" >"$tmp/run.log" 2>&1; then
+		echo "SURVIVED $name"
+		fail=$((fail + 1))
+	else
+		echo "killed   $name"
+	fi
+}
+
 # The scratch copy must pass before any rule is removed: a harness that
 # fails by itself would report every mutant killed.
 rm -rf "$tmp" && mkdir "$tmp" || exit 2
@@ -86,6 +107,39 @@ mutant "a flush leaves the last entry" \
 	's/memset\(list, 0, sizeof\(\*list\) \* NUM_PMKID_CACHE\);/memset(list, 0, sizeof(*list) * (NUM_PMKID_CACHE - 1));/'
 mutant "a flush leaves the clock" \
 	's/\t\*clock = 0;\n//'
+mutant "a join's copy says no PMKSA where the cache has one" \
+	's/\t\tsnap->found = 1;\n//'
+mutant "a join's copy keeps what an earlier one held" \
+	's/\tmemset\(snap, 0, sizeof\(\*snap\)\);\n//'
+mutant "a join's copy does not name its BSS" \
+	's/\tmemcpy\(snap->bssid, bssid, sizeof\(snap->bssid\)\);\n//'
+mutant "a join's copy does not hold the PMKID" \
+	's/\t\tmemcpy\(snap->pmkid, list\[i\]\.PMKID, sizeof\(snap->pmkid\)\);\n//'
+mutant "a join's copy answers for any BSS" \
+	's/if \(!snap->found \|\| memcmp\(snap->bssid, bssid, sizeof\(snap->bssid\)\)\)/if (!snap->found)/'
+mutant "a join's copy answers with no PMKSA in it" \
+	's/if \(!snap->found \|\| memcmp\(snap->bssid, bssid, sizeof\(snap->bssid\)\)\)/if (memcmp(snap->bssid, bssid, sizeof(snap->bssid)))/'
+mutant "a join's copy does not hand the PMKID out" \
+	's/\tif \(pmkid\)\n\t\tmemcpy\(pmkid, snap->pmkid, sizeof\(snap->pmkid\)\);\n//'
+
+# The driver source: each rule taken out of a scratch copy of the tree must
+# fail wiring.sh.
+smutant "a store into the cache without the lock" core/rtw_mlme.c \
+	's/(void rtw_sec_pmksa_set\([\s\S]*?)\t_enter_critical_bh\(&adapter->security_key_mutex, &irqL\);\n/$1/'
+smutant "the join's copy read without the lock" core/rtw_mlme.c \
+	's/(bool rtw_join_pmksa_get\([\s\S]*?)\t_enter_critical_bh\(&adapter->security_key_mutex, &irqL\);\n/$1/'
+smutant "a join that takes no copy of its own" core/rtw_cmd.c \
+	's/\trtw_join_pmksa_take\(padapter, pnetwork->network\.MacAddress\);\n//'
+smutant "the authentication decided by the cache, not the join's copy" core/rtw_mlme_ext.c \
+	's/(void start_clnt_auth\([\s\S]*?)rtw_join_pmksa_get\(padapter, get_my_bssid\(&pmlmeinfo->network\), NULL\)/$1rtw_sec_pmksa_cached(padapter, get_my_bssid(\&pmlmeinfo->network))/'
+smutant "the association request's PMKID taken from the cache" core/rtw_mlme_ext.c \
+	's/bool cached = rtw_join_pmksa_get\(padapter, pmlmepriv->assoc_bssid, pmkid\);/bool cached = rtw_sec_pmksa_cached(padapter, pmlmepriv->assoc_bssid);/'
+smutant "a removal straight on the cache" os_dep/linux/ioctl_cfg80211.c \
+	's/index = rtw_sec_pmksa_del\(padapter, pmksa->bssid\);/index = rtw_pmksa_remove(padapter->securitypriv.PMKIDList, pmksa->bssid);/'
+smutant "stopping an AP zeroes the cache without the lock" core/rtw_ap.c \
+	's/\t\t\tRTW_SEC_KEEP\(PMKIDList\),\n//'
+smutant "the unlocked lookup back" core/rtw_ap.c \
+	's/if \(!rtw_sec_pmksa_cached\(adapter, sta->cmn\.mac_addr\)\)/if (rtw_cached_pmkid(adapter, sta->cmn.mac_addr) == -1)/'
 
 echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"

@@ -319,6 +319,54 @@ static void test_exact_bounds(void)
 	free(list);
 }
 
+/*
+ * A join's copy: the PMKID of its BSS as the cache had it, kept whatever the
+ * cache does afterwards, and none for any other BSS.
+ */
+static void test_snap(void)
+{
+	struct rtw_pmksa_snap snap;
+	u8 a[6], b[6], pmkid[RTW_PMKID_LEN], want[RTW_PMKID_LEN];
+	struct cache c;
+
+	cache_init(&c);
+	fill(&c);
+	bssid_of(a, 103);
+	bssid_of(b, 104);
+	pmkid_of(want, 3);
+
+	memset(&snap, 0x5a, sizeof(snap));
+	rtw_pmksa_snap_take(c.list, a, &snap);
+	CHECK(snap.found == 1 && !memcmp(snap.bssid, a, 6) && !memcmp(snap.pmkid, want, RTW_PMKID_LEN));
+
+	/* the cache changes: the copy does not */
+	store(&c, 103, 99);
+	CHECK(remove_bssid(&c, 103) == 3);
+	rtw_pmksa_flush(c.list, &c.clock);
+	memset(pmkid, 0, sizeof(pmkid));
+	CHECK(rtw_pmksa_snap_get(&snap, a, pmkid) == 1);
+	CHECK(!memcmp(pmkid, want, RTW_PMKID_LEN));
+	CHECK(rtw_pmksa_snap_get(&snap, a, NULL) == 1);
+
+	/* another BSS has nothing in this copy, and nothing is written for it */
+	memset(pmkid, 0x77, sizeof(pmkid));
+	CHECK(rtw_pmksa_snap_get(&snap, b, pmkid) == 0);
+	CHECK(pmkid[0] == 0x77 && pmkid[RTW_PMKID_LEN - 1] == 0x77);
+
+	/* a BSS the cache has no PMKSA for: a copy that says so, the old one gone */
+	rtw_pmksa_snap_take(c.list, a, &snap);
+	CHECK(snap.found == 0 && !memcmp(snap.bssid, a, 6));
+	CHECK(rtw_pmksa_snap_get(&snap, a, pmkid) == 0);
+	CHECK(snap.pmkid[0] == 0 && snap.pmkid[RTW_PMKID_LEN - 1] == 0);
+
+	/* a removed entry is no PMKSA for a copy either */
+	fill(&c);
+	CHECK(remove_bssid(&c, 104) == 4);
+	rtw_pmksa_snap_take(c.list, b, &snap);
+	CHECK(snap.found == 0);
+	CHECK(behind_intact(&c));
+}
+
 /* a small deterministic generator: the run is the same everywhere */
 static uint32_t rnd_state = 0x1234567u;
 
@@ -403,6 +451,7 @@ int main(void)
 	test_flush();
 	test_clock_wrap();
 	test_exact_bounds();
+	test_snap();
 	test_random();
 
 	printf("pmksa-test: %lu checks, %lu failures\n", t_checks, t_failures);

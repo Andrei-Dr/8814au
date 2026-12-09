@@ -4498,52 +4498,95 @@ int rtw_restruct_wmm_ie(_adapter *adapter, u8 *in_ie, u8 *out_ie, uint in_len, u
 
 
 /*
- * Ported from 8185: IsInPreAuthKeyList(). (Renamed from SecIsInPreAuthKeyList(), 2006-10-13.)
- * Added by Annie, 2006-05-07.
- *
- * Search by BSSID,
- * Return Value:
- *		-1		:if there is no pre-auth key in the  table
- *		>=0		:if there is pre-auth key, and   return the entry id
- *
- *   */
-
-static int SecIsInPMKIDList(_adapter *Adapter, u8 *bssid)
-{
-	struct security_priv *psecuritypriv = &Adapter->securitypriv;
-	int i = 0;
-
-	do {
-		if ((psecuritypriv->PMKIDList[i].bUsed) &&
-		    (_rtw_memcmp(psecuritypriv->PMKIDList[i].Bssid, bssid, ETH_ALEN) == _TRUE))
-			break;
-		else {
-			i++;
-			/* continue; */
-		}
-
-	} while (i < NUM_PMKID_CACHE);
-
-	if (i == NUM_PMKID_CACHE) {
-		i = -1;/* Could not find. */
-	} else {
-		/* There is one Pre-Authentication Key for the specific BSSID. */
-	}
-
-	return i;
-
-}
-
-int rtw_cached_pmkid(_adapter *Adapter, u8 *bssid)
-{
-	return SecIsInPMKIDList(Adapter, bssid);
-}
-
-/* ie is an RSN element of ie_len bytes in a buffer of ie_max bytes; see rtw_rsne_set_pmkid() */
-int rtw_rsn_sync_pmkid(_adapter *adapter, u8 *ie, uint ie_len, uint ie_max, int i_ent)
+ * The PMKSA cache (rtw_pmksa.h) under security_key_mutex. User space writes
+ * it in process context (cfg80211, wireless extensions); a join reads it on
+ * its caller, on the command thread and in the receive path, and an AP's
+ * association check in the receive path. A reader without the lock could
+ * copy half of one PMKID and half of the next, or the PMKID of another BSSID
+ * after it had found the entry. Nothing here sleeps or takes another lock.
+ */
+void rtw_sec_pmksa_set(_adapter *adapter, const u8 *bssid, const u8 *pmkid)
 {
 	struct security_priv *sec = &adapter->securitypriv;
-	const u8 *pmkid = i_ent >= 0 ? sec->PMKIDList[i_ent].PMKID : NULL;
+	_irqL irqL;
+
+	_enter_critical_bh(&adapter->security_key_mutex, &irqL);
+	rtw_pmksa_store(sec->PMKIDList, &sec->pmksa_clock, bssid, pmkid);
+	_exit_critical_bh(&adapter->security_key_mutex, &irqL);
+}
+
+/* the index of the entry removed, or -1 for none */
+int rtw_sec_pmksa_del(_adapter *adapter, const u8 *bssid)
+{
+	struct security_priv *sec = &adapter->securitypriv;
+	_irqL irqL;
+	int i;
+
+	_enter_critical_bh(&adapter->security_key_mutex, &irqL);
+	i = rtw_pmksa_remove(sec->PMKIDList, bssid);
+	_exit_critical_bh(&adapter->security_key_mutex, &irqL);
+	return i;
+}
+
+void rtw_sec_pmksa_flush(_adapter *adapter)
+{
+	struct security_priv *sec = &adapter->securitypriv;
+	_irqL irqL;
+
+	_enter_critical_bh(&adapter->security_key_mutex, &irqL);
+	rtw_pmksa_flush(sec->PMKIDList, &sec->pmksa_clock);
+	_exit_critical_bh(&adapter->security_key_mutex, &irqL);
+}
+
+/* whether the cache has a PMKSA for bssid now: for a check that is not a join's */
+bool rtw_sec_pmksa_cached(_adapter *adapter, const u8 *bssid)
+{
+	struct security_priv *sec = &adapter->securitypriv;
+	_irqL irqL;
+	int i;
+
+	_enter_critical_bh(&adapter->security_key_mutex, &irqL);
+	i = rtw_pmksa_find(sec->PMKIDList, bssid);
+	_exit_critical_bh(&adapter->security_key_mutex, &irqL);
+	return i >= 0;
+}
+
+/*
+ * A join begins: its copy of the cache for its BSS, with or without a PMKID,
+ * so that no copy of an earlier join is left for this one.
+ */
+void rtw_join_pmksa_take(_adapter *adapter, const u8 *bssid)
+{
+	struct security_priv *sec = &adapter->securitypriv;
+	_irqL irqL;
+
+	_enter_critical_bh(&adapter->security_key_mutex, &irqL);
+	rtw_pmksa_snap_take(sec->PMKIDList, bssid, &adapter->mlmepriv.join_pmksa);
+	_exit_critical_bh(&adapter->security_key_mutex, &irqL);
+}
+
+/*
+ * Whether the join's copy has a PMKID for bssid; with pmkid (RTW_PMKID_LEN
+ * bytes), the PMKID copied out. Every step of the join decides by this.
+ */
+bool rtw_join_pmksa_get(_adapter *adapter, const u8 *bssid, u8 *pmkid)
+{
+	_irqL irqL;
+	int found;
+
+	_enter_critical_bh(&adapter->security_key_mutex, &irqL);
+	found = rtw_pmksa_snap_get(&adapter->mlmepriv.join_pmksa, bssid, pmkid);
+	_exit_critical_bh(&adapter->security_key_mutex, &irqL);
+	return found;
+}
+
+/*
+ * ie is an RSN element of ie_len bytes in a buffer of ie_max bytes; see
+ * rtw_rsne_set_pmkid(). pmkid is the join's own copy (rtw_join_pmksa_get()),
+ * or NULL for none.
+ */
+int rtw_rsn_sync_pmkid(_adapter *adapter, u8 *ie, uint ie_len, uint ie_max, const u8 *pmkid)
+{
 	uint len;
 
 	len = rtw_rsne_set_pmkid(ie, ie_len, ie_max, pmkid);
@@ -4568,7 +4611,6 @@ sint rtw_restruct_sec_ie(_adapter *adapter, u8 *out_ie, uint out_max)
 {
 	u8 authmode = 0x0;
 	uint	ielength = 0;
-	int iEntry;
 
 	struct mlme_priv *pmlmepriv = &adapter->mlmepriv;
 	struct security_priv *psecuritypriv = &adapter->securitypriv;
@@ -4604,8 +4646,10 @@ sint rtw_restruct_sec_ie(_adapter *adapter, u8 *out_ie, uint out_max)
 	}
 
 	if (authmode == WLAN_EID_RSN) {
-		iEntry = SecIsInPMKIDList(adapter, pmlmepriv->assoc_bssid);
-		ielength = rtw_rsn_sync_pmkid(adapter, out_ie, ielength, out_max, iEntry);
+		u8 pmkid[RTW_PMKID_LEN];
+		bool cached = rtw_join_pmksa_get(adapter, pmlmepriv->assoc_bssid, pmkid);
+
+		ielength = rtw_rsn_sync_pmkid(adapter, out_ie, ielength, out_max, cached ? pmkid : NULL);
 	}
 
 	return ielength;

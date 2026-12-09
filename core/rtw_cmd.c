@@ -1520,6 +1520,9 @@ u8 rtw_joinbss_cmd(_adapter  *padapter, struct wlan_network *pnetwork)
 	_rtw_memcpy(psecnetwork->IEs, pnetwork->network.IEs, 12);
 	psecnetwork->IELength = 12;
 
+	/* the join's one view of the PMKSA cache, before its RSN element is built from it */
+	rtw_join_pmksa_take(padapter, pnetwork->network.MacAddress);
+
 	psecnetwork->IELength += rtw_restruct_sec_ie(padapter, psecnetwork->IEs + psecnetwork->IELength,
 							 sizeof(psecnetwork->IEs) - psecnetwork->IELength);
 

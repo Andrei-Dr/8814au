@@ -7,7 +7,10 @@
  * BSSID, for the association request to name (struct security_priv:
  * PMKIDList[], and pmksa_clock, the stamp of the last store). Both
  * configuration interfaces, cfg80211 and wireless extensions, keep, remove
- * and flush entries through the functions here and nowhere else.
+ * and flush entries through the functions here and nowhere else, and only
+ * through the wrappers that hold security_key_mutex (rtw_sec_pmksa_*() and
+ * rtw_join_pmksa_*(), rtw_mlme.c): a join reads the cache on the command
+ * thread and in the receive path while user space writes it.
  */
 #define NUM_PRE_AUTH_KEY 16
 #define NUM_PMKID_CACHE NUM_PRE_AUTH_KEY
@@ -85,6 +88,47 @@ static inline void rtw_pmksa_flush(RT_PMKID_LIST *list, u32 *clock)
 {
 	memset(list, 0, sizeof(*list) * NUM_PMKID_CACHE);
 	*clock = 0;
+}
+
+#define RTW_PMKID_LEN 16
+
+/*
+ * A join's copy of the cache (struct mlme_priv: join_pmksa): the PMKID of the
+ * join's BSS as the cache had it when the join began, or none. Every step of
+ * the join asks the copy, never the cache: whether the authentication is Open
+ * System with a cached PMKSA or SAE, and the PMKID the association request
+ * names, come from one view of the cache, whatever user space stores or
+ * removes in between.
+ */
+struct rtw_pmksa_snap {
+	u8 found;
+	u8 bssid[6];
+	u8 pmkid[RTW_PMKID_LEN];
+};
+
+static inline void rtw_pmksa_snap_take(const RT_PMKID_LIST *list, const u8 *bssid, struct rtw_pmksa_snap *snap)
+{
+	int i = rtw_pmksa_find(list, bssid);
+
+	memset(snap, 0, sizeof(*snap));
+	memcpy(snap->bssid, bssid, sizeof(snap->bssid));
+	if (i >= 0) {
+		memcpy(snap->pmkid, list[i].PMKID, sizeof(snap->pmkid));
+		snap->found = 1;
+	}
+}
+
+/*
+ * Whether the copy has a PMKID for bssid; a copy taken for another BSS has
+ * none. With pmkid, the PMKID is copied out to it.
+ */
+static inline int rtw_pmksa_snap_get(const struct rtw_pmksa_snap *snap, const u8 *bssid, u8 *pmkid)
+{
+	if (!snap->found || memcmp(snap->bssid, bssid, sizeof(snap->bssid)))
+		return 0;
+	if (pmkid)
+		memcpy(pmkid, snap->pmkid, sizeof(snap->pmkid));
+	return 1;
 }
 
 #endif /* __RTW_PMKSA_H__ */

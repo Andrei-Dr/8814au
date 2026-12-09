@@ -1646,7 +1646,6 @@ static int rtw_wx_set_pmkid(struct net_device *dev,
 {
 	_adapter *padapter = (_adapter *)rtw_netdev_priv(dev);
 	int         intReturn = _FALSE;
-	struct security_priv *psecuritypriv = &padapter->securitypriv;
 	struct iw_pmksa  *pPMK = (struct iw_pmksa *) extra;
 	u8     strZeroMacAddress[ETH_ALEN] = { 0x00 };
 	u8     strIssueBssid[ETH_ALEN] = { 0x00 };
@@ -1670,14 +1669,14 @@ static int rtw_wx_set_pmkid(struct net_device *dev,
 			return intReturn ;
 		else
 			intReturn = _TRUE;
-		rtw_pmksa_store(psecuritypriv->PMKIDList, &psecuritypriv->pmksa_clock, strIssueBssid, pPMK->pmkid);
+		rtw_sec_pmksa_set(padapter, strIssueBssid, pPMK->pmkid);
 	} else if (pPMK->cmd == IW_PMKSA_REMOVE) {
 		RTW_INFO("[rtw_wx_set_pmkid] IW_PMKSA_REMOVE!\n");
 		intReturn = _TRUE;
-		rtw_pmksa_remove(psecuritypriv->PMKIDList, strIssueBssid);
+		rtw_sec_pmksa_del(padapter, strIssueBssid);
 	} else if (pPMK->cmd == IW_PMKSA_FLUSH) {
 		RTW_INFO("[rtw_wx_set_pmkid] IW_PMKSA_FLUSH!\n");
-		rtw_pmksa_flush(psecuritypriv->PMKIDList, &psecuritypriv->pmksa_clock);
+		rtw_sec_pmksa_flush(padapter);
 		intReturn = _TRUE;
 	}
 	return intReturn ;

@@ -5401,10 +5401,7 @@ static int cfg80211_rtw_set_power_mgmt(struct wiphy *wiphy,
 static void _rtw_set_pmksa(struct net_device *ndev,
 	u8 *bssid, u8 *pmkid)
 {
-	_adapter *padapter = (_adapter *)rtw_netdev_priv(ndev);
-	struct security_priv *psecuritypriv = &padapter->securitypriv;
-
-	rtw_pmksa_store(psecuritypriv->PMKIDList, &psecuritypriv->pmksa_clock, bssid, pmkid);
+	rtw_sec_pmksa_set((_adapter *)rtw_netdev_priv(ndev), bssid, pmkid);
 }
 
 /*
@@ -5547,7 +5544,6 @@ static int cfg80211_rtw_del_pmksa(struct wiphy *wiphy,
 				  struct cfg80211_pmksa *pmksa)
 {
 	_adapter *padapter = (_adapter *)rtw_netdev_priv(ndev);
-	struct security_priv	*psecuritypriv = &padapter->securitypriv;
 	int index;
 
 	/* a PMKSA named by SSID and FILS cache identifier has no BSSID: none is kept here */
@@ -5557,7 +5553,7 @@ static int cfg80211_rtw_del_pmksa(struct wiphy *wiphy,
 	RTW_INFO(FUNC_NDEV_FMT" "MAC_FMT" "KEY_FMT"\n", FUNC_NDEV_ARG(ndev)
 		, MAC_ARG(pmksa->bssid), KEY_ARG(pmksa->pmkid));
 
-	index = rtw_pmksa_remove(psecuritypriv->PMKIDList, pmksa->bssid);
+	index = rtw_sec_pmksa_del(padapter, pmksa->bssid);
 	if (index >= 0)
 		RTW_INFO(FUNC_NDEV_FMT" clear id:%d\n", FUNC_NDEV_ARG(ndev), index);
 	else {
@@ -5573,11 +5569,10 @@ static int cfg80211_rtw_flush_pmksa(struct wiphy *wiphy,
 				    struct net_device *ndev)
 {
 	_adapter *padapter = (_adapter *)rtw_netdev_priv(ndev);
-	struct security_priv	*psecuritypriv = &padapter->securitypriv;
 
 	RTW_INFO(FUNC_NDEV_FMT"\n", FUNC_NDEV_ARG(ndev));
 
-	rtw_pmksa_flush(psecuritypriv->PMKIDList, &psecuritypriv->pmksa_clock);
+	rtw_sec_pmksa_flush(padapter);
 
 	return 0;
 }

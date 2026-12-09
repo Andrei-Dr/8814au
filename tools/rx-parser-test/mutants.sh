@@ -848,7 +848,7 @@ mutant "PMKID rewrite: what follows the list moved by a copy that may not overla
 mutant "PMKID rewrite: the length byte left as it was" $G \
 	's/(RTW_PUT_LE16\(pos, cnt\);[\s\S]*?)\tie\[1\] = \(u8\)\(len - 2\);\n/$1/'
 mutant "association request: the cached PMKID written into the elements of the join" rtw_mlme_ext.c \
-	's/rtw_rsn_sync_pmkid\(padapter, rsne_buf, pIE->Length \+ 2, sizeof\(rsne_buf\), entry\)/rtw_rsn_sync_pmkid(padapter, (u8 *)pIE, pIE->Length + 2, sizeof(rsne_buf), entry)/'
+	's/rtw_rsn_sync_pmkid\(padapter, rsne_buf, pIE->Length \+ 2, sizeof\(rsne_buf\), cached \? pmkid : NULL\)/rtw_rsn_sync_pmkid(padapter, (u8 *)pIE, pIE->Length + 2, sizeof(rsne_buf), cached ? pmkid : NULL)/'
 mutant "association request: the cached PMKID written into a copy shorter than an element" rtw_mlme_ext.c \
 	's/u8 rsne_buf\[2 \+ 255\];/u8 rsne_buf[255];/'
 mutant "association request: the RSN element sent as the join has it, not as rewritten" rtw_mlme_ext.c \

@@ -2596,7 +2596,7 @@ unsigned int OnAuthClient(_adapter *padapter, union recv_frame *precv_frame)
 #ifdef CONFIG_IOCTL_CFG80211
 	if (GET_CFG80211_REPORT_MGMT(adapter_wdev_data(padapter), IEEE80211_STYPE_AUTH) == _TRUE) {
 		if (rtw_sec_chk_auth_type(padapter, NL80211_AUTHTYPE_SAE)) {
-			if (rtw_cached_pmkid(padapter, get_my_bssid(&pmlmeinfo->network)) != -1) {
+			if (rtw_join_pmksa_get(padapter, get_my_bssid(&pmlmeinfo->network), NULL)) {
 				RTW_INFO("SAE: PMKSA cache entry found\n");
 				goto normal;
 			}
@@ -9625,10 +9625,11 @@ void _issue_assocreq(_adapter *padapter, u8 is_reassoc)
 
 				if (rtw_sec_chk_auth_alg(padapter, WLAN_AUTH_OPEN) &&
 					rtw_sec_chk_auth_type(padapter, NL80211_AUTHTYPE_SAE)) {
-					s32 entry = rtw_cached_pmkid(padapter, pmlmepriv->assoc_bssid);
+					u8 pmkid[RTW_PMKID_LEN];
+					bool cached = rtw_join_pmksa_get(padapter, pmlmepriv->assoc_bssid, pmkid);
 
 					_rtw_memcpy(rsne_buf, pIE, pIE->Length + 2);
-					if (rtw_rsn_sync_pmkid(padapter, rsne_buf, pIE->Length + 2, sizeof(rsne_buf), entry))
+					if (rtw_rsn_sync_pmkid(padapter, rsne_buf, pIE->Length + 2, sizeof(rsne_buf), cached ? pmkid : NULL))
 						rsne = rsne_buf;
 				}
 #endif /* CONFIG_IOCTL_CFG80211 */
@@ -11861,7 +11862,7 @@ void start_clnt_auth(_adapter *padapter)
 	if (rtw_sec_chk_auth_type(padapter, NL80211_AUTHTYPE_SAE)) {
 		_irqL irqL;
 
-		if (rtw_cached_pmkid(padapter, get_my_bssid(&pmlmeinfo->network)) != -1) {
+		if (rtw_join_pmksa_get(padapter, get_my_bssid(&pmlmeinfo->network), NULL)) {
 			RTW_INFO("SAE: PMKSA cache entry found\n");
 			padapter->securitypriv.auth_alg = WLAN_AUTH_OPEN;
 			goto no_external_auth;
@@ -13966,6 +13967,7 @@ void rtw_ft_start_clnt_join(_adapter *padapter)
 	}
 
 	pmlmeinfo->state = WIFI_FW_AUTH_NULL | WIFI_FW_STATION_STATE;
+	rtw_join_pmksa_take(padapter, get_my_bssid(&pmlmeinfo->network));
 	start_clnt_auth(padapter);
 }
 
