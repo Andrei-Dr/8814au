@@ -1224,17 +1224,37 @@ mutant "none: a key taken away leaves its RX MIC key" rtw_security.c \
 	's/\t_rtw_memset\(&psta->dot11tkiprxmickey, 0, sizeof\(psta->dot11tkiprxmickey\)\);\n//'
 mutant "none: only 15 bytes of a key taken away are zeroed" rtw_security.c \
 	's/_rtw_memset\(&psta->dot118021x_UncstKey, 0, sizeof\(psta->dot118021x_UncstKey\)\);/_rtw_memset(\&psta->dot118021x_UncstKey, 0, 15);/'
-# the same key deleted through cfg80211 (cfg80211_rtw_del_key())
+# a key deleted through cfg80211 (cfg80211_rtw_del_key()): none that stays in use is answered as removed
 mutant "delete key: a station's pairwise key deleted by user space stays in use" $C \
-	's/\tif \(pairwise && mac_addr && check_fwstate\(pmlmepriv, WIFI_STATION_STATE\) == _TRUE\n/\tif (0 \&\& pairwise \&\& mac_addr \&\& check_fwstate(pmlmepriv, WIFI_STATION_STATE) == _TRUE\n/'
+	's/\tif \(pairwise && mac_addr && !is_broadcast_ether_addr\(mac_addr\)\) \{/\tif (0 \&\& pairwise \&\& mac_addr \&\& !is_broadcast_ether_addr(mac_addr)) {/'
 mutant "delete key: a key of another address takes the AP's pairwise key away" $C \
-	's/ == _TRUE\n\t    && _rtw_memcmp\(mac_addr, get_bssid\(pmlmepriv\), ETH_ALEN\) == _TRUE\) \{/ == _TRUE) {/'
+	's/\t\tif \(sta_mode && _rtw_memcmp\(mac_addr, get_bssid\(pmlmepriv\), ETH_ALEN\) != _TRUE\)\n\t\t\treturn 0;\n//'
+mutant "delete key: the key of a station that is not there goes to the AP's set-key" $C \
+	's/\t\tif \(ap_mode && !rtw_get_stainfo\([^\n]*\n\t\t\treturn 0;\n//'
 mutant "delete key: a group key's deletion takes the pairwise key away" $C \
-	's/\tif \(pairwise && mac_addr && check_fwstate/\tif (mac_addr \&\& check_fwstate/'
+	's/\tif \(pairwise && mac_addr && !is_broadcast/\tif (mac_addr \&\& !is_broadcast/'
 mutant "delete key: the removal is asked as a group key's" $C \
-	's/\t\tparam->u\.crypt\.set_tx = 1;\n(\t\tparam->u\.crypt\.idx = key_index;\n\t\tret = )/$1/'
+	's/\t\tparam->u\.crypt\.set_tx = 1;\n(\t\tparam->u\.crypt\.idx = key_index;\n\t\tif \(sta_mode\))/$1/'
+mutant "delete key: an AP's station key deleted by user space stays in use" $C \
+	's/\t\t\tret = rtw_cfg80211_ap_del_pairwise\(ndev, param\);/\t\t\tret = 0;/'
+mutant "delete key: the AP side's removal is not the AP's set-key of none" $C \
+	's/\treturn rtw_cfg80211_ap_set_encryption\(ndev, param\);\n#else/\treturn 0;\n#else/'
 mutant "delete key: user space is told 0 whatever the removal answers" $C \
-	's/\t\tret = rtw_cfg80211_set_encryption\(ndev, param\);\n(\t\trtw_mfree\(param, sizeof\(\*param\)\);\n)\t\treturn ret;/\t\trtw_cfg80211_set_encryption(ndev, param);\n$1\t\treturn 0;/'
+	's/(\t\trtw_mfree\(param, sizeof\(\*param\)\);\n)\t\treturn ret;/$1\t\treturn 0;/'
+mutant "delete key: a group key that stays in use is answered as removed" $C \
+	's/(\t    && rtw_shared_key_in_place\(psecuritypriv, key_index\)\)\n)\t\treturn -EOPNOTSUPP;/$1\t\treturn 0;/'
+mutant "delete key: a station's group key is refused after its association ended" $C \
+	's/\(ap_mode \|\| \(sta_mode && check_fwstate\(pmlmepriv, _FW_LINKED\) == _TRUE\)\)/(ap_mode || sta_mode)/'
+mutant "slot: a group key in place is not found" rtw_security.h \
+	's/\tif \(sec->grp_key_in_place & BIT\(idx\)\)\n\t\treturn true;\n//'
+mutant "slot: a WEP slot counts whatever the cipher" rtw_security.h \
+	's/idx < WEP_KEYS && is_wep_enc\(sec->dot11PrivacyAlgrthm\) && /idx < WEP_KEYS \&\& /'
+mutant "slot: an empty WEP slot holds a key" rtw_security.h \
+	's/ && sec->dot11DefKeylen\[idx\] != 0;/;/'
+mutant "slot: key IDs 4 and 5 are WEP slots" rtw_security.h \
+	's/return idx < WEP_KEYS && is_wep_enc/return is_wep_enc/'
+mutant "slot: a key ID above 5 holds a key" rtw_security.h \
+	's/\tif \(idx > BIP_MAX_KEYID\)\n\t\treturn false;\n(\tif \(sec->grp_key_in_place)/$1/'
 site_mutant "sites: the MIC keys of a WEXT station group key read for any key over 16 bytes" $L \
 	's/if \(strcmp\(param->u\.crypt\.alg, "TKIP"\) == 0\) \{\n(\t+_rtw_memcpy\(padapter->securitypriv\.dot118021XGrptxmickey)/if (param->u.crypt.key_len > 16) {\n$1/'
 site_mutant "sites: the MIC keys of a cfg80211 station group key read for every cipher" $C \

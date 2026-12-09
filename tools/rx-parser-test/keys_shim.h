@@ -19,6 +19,7 @@ typedef unsigned int uint;
 #define _TRUE	1
 #define _FALSE	0
 #define BIT(x)	(1 << (x))
+#define is_wep_enc(alg)	(((alg) == _WEP40_) || ((alg) == _WEP104_))	/* include/rtw_security.h */
 #define _rtw_memset(d, c, n)	memset((d), (c), (n))
 
 #define CONFIG_IEEE80211W
@@ -38,6 +39,8 @@ union Keytype {
 };
 
 struct security_priv {
+	u32 dot11PrivacyAlgrthm;
+	u32 dot11DefKeylen[6];
 	u32 dot118021XGrpPrivacy;
 	union Keytype dot118021XGrpKey[6];
 	union Keytype dot118021XGrptxmickey[6];

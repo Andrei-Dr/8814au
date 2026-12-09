@@ -2413,6 +2413,16 @@ exit:
 	return ret;
 }
 
+/* the AP side's removal of a station's pairwise key, for cfg80211_rtw_del_key(); nothing to remove without AP mode */
+static int rtw_cfg80211_ap_del_pairwise(struct net_device *ndev, struct ieee_param *param)
+{
+#ifdef CONFIG_AP_MODE
+	return rtw_cfg80211_ap_set_encryption(ndev, param);
+#else
+	return 0;
+#endif
+}
+
 static int cfg80211_rtw_del_key(struct wiphy *wiphy, struct net_device *ndev,
 #if RTW_KEY_OPS_HAVE_LINK_ID
 	int link_id,
@@ -2428,6 +2438,7 @@ static int cfg80211_rtw_del_key(struct wiphy *wiphy, struct net_device *ndev,
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 37)) || defined(COMPAT_KERNEL_RELEASE)
 	struct mlme_priv *pmlmepriv = &padapter->mlmepriv;
 	struct ieee_param *param;
+	bool sta_mode, ap_mode;
 	int ret;
 #endif
 
@@ -2440,28 +2451,48 @@ static int cfg80211_rtw_del_key(struct wiphy *wiphy, struct net_device *ndev,
 
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 37)) || defined(COMPAT_KERNEL_RELEASE)
 	/*
-	 * A station's pairwise key, deleted while its association stands: it
-	 * is taken away as a set-key call of "none" takes it (the port shuts,
-	 * and nothing of the key stays in the entry, with RX or in the CAM).
-	 * Answering 0 with the key left in use told user space it was gone.
-	 * For the AP the station is associated with, and for no other address:
-	 * the removal looks the station up by the BSSID. Every other key is
-	 * left to the disconnect, as before.
+	 * No key that stays in use is answered as removed.
+	 *
+	 * A pairwise key, deleted while its association stands, is taken away
+	 * as a set-key call of "none" takes it: a station's own, for the AP it
+	 * is associated with (the port shuts, and nothing of the key stays in
+	 * the entry, with RX or in the CAM), and an AP's key for one of its
+	 * stations (the AP side's removal). A peer that is not there has no
+	 * key in use.
+	 *
+	 * A group key, a management group key and a WEP key are not taken
+	 * away before the association or the BSS ends: a request that names
+	 * one that is in place is refused, not answered 0.
 	 */
-	if (pairwise && mac_addr && check_fwstate(pmlmepriv, WIFI_STATION_STATE) == _TRUE
-	    && _rtw_memcmp(mac_addr, get_bssid(pmlmepriv), ETH_ALEN) == _TRUE) {
+	sta_mode = check_fwstate(pmlmepriv, WIFI_STATION_STATE) == _TRUE;
+	ap_mode = MLME_IS_AP(padapter) || MLME_IS_MESH(padapter);
+	if (pairwise && mac_addr && !is_broadcast_ether_addr(mac_addr)) {
+		if (sta_mode && _rtw_memcmp(mac_addr, get_bssid(pmlmepriv), ETH_ALEN) != _TRUE)
+			return 0;
+		if (ap_mode && !rtw_get_stainfo(&padapter->stapriv, (void *)mac_addr))
+			return 0;
+		if (!sta_mode && !ap_mode)
+			return 0;
 		param = rtw_zmalloc(sizeof(*param));
 		if (param == NULL)
 			return -ENOMEM;
 		param->cmd = IEEE_CMD_SET_ENCRYPTION;
-		_rtw_memset(param->sta_addr, 0xff, ETH_ALEN);
 		strscpy((char *)param->u.crypt.alg, "none", sizeof(param->u.crypt.alg));
 		param->u.crypt.set_tx = 1;
 		param->u.crypt.idx = key_index;
-		ret = rtw_cfg80211_set_encryption(ndev, param);
+		if (sta_mode) {
+			_rtw_memset(param->sta_addr, 0xff, ETH_ALEN);
+			ret = rtw_cfg80211_set_encryption(ndev, param);
+		} else {
+			_rtw_memcpy(param->sta_addr, (void *)mac_addr, ETH_ALEN);
+			ret = rtw_cfg80211_ap_del_pairwise(ndev, param);
+		}
 		rtw_mfree(param, sizeof(*param));
 		return ret;
 	}
+	if ((ap_mode || (sta_mode && check_fwstate(pmlmepriv, _FW_LINKED) == _TRUE))
+	    && rtw_shared_key_in_place(psecuritypriv, key_index))
+		return -EOPNOTSUPP;
 #endif
 
 	return 0;

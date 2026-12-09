@@ -586,6 +586,22 @@ static inline bool rtw_key_alg_pairwise(const char *alg)
 	return rtw_key_alg_cipher(alg, 0) != _NO_PRIVACY_ || strcmp(alg, "none") == 0;
 }
 
+/*
+ * Whether key ID idx holds a key that is not a station's pairwise key: a
+ * group key or a management group key of this association or BSS
+ * (grp_key_in_place, kept by the same-key guards), or a WEP key while WEP is
+ * the cipher. For a delete-key request the driver does not carry out: a key
+ * that stays in use is not answered as removed.
+ */
+static inline bool rtw_shared_key_in_place(const struct security_priv *sec, u32 idx)
+{
+	if (idx > BIP_MAX_KEYID)
+		return false;
+	if (sec->grp_key_in_place & BIT(idx))
+		return true;
+	return idx < WEP_KEYS && is_wep_enc(sec->dot11PrivacyAlgrthm) && sec->dot11DefKeylen[idx] != 0;
+}
+
 bool rtw_pairwise_key_reinstall(struct sta_info *psta, u8 cipher, const u8 *key, u32 key_len);
 void rtw_pairwise_key_remove(struct sta_info *psta);
 bool rtw_group_key_reinstall(struct security_priv *sec, u32 idx, u8 cipher, const u8 *key, u32 key_len);

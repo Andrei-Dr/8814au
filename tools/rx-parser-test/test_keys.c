@@ -546,6 +546,50 @@ static void test_remove_site(void)
 
 }
 
+/*
+ * The slots a delete-key request can name beside a station's pairwise key:
+ * whether one holds a key, by what the same-key guards recorded and, for
+ * WEP, by the cipher and the stored length.
+ */
+static void test_shared_slot(void)
+{
+	struct security_priv sec;
+	u8 k[32];
+	u32 idx;
+
+	key_fill(k, 9);
+	memset(&sec, 0, sizeof(sec));
+	for (idx = 0; idx < 8; idx++)
+		CHECK(!rtw_shared_key_in_place(&sec, idx), "an empty table holds a key at ID %u", idx);
+
+	/* a group key and a management group key, as their guards record them */
+	CHECK(!group_same(&sec, 2, _AES_, k, 16), "a first group key is the one in place");
+	CHECK(!bip_same(&sec, 5, k, 16), "a first BIP key is the one in place");
+	for (idx = 0; idx < 8; idx++)
+		CHECK(rtw_shared_key_in_place(&sec, idx) == (idx == 2 || idx == 5), "key ID %u after a group key at 2 and a BIP key at 5", idx);
+	/* taken away through the guard: the slot is empty again */
+	CHECK(!group_same(&sec, 2, _NO_PRIVACY_, k, 0), "a group key's removal is a reinstall");
+	CHECK(!rtw_shared_key_in_place(&sec, 2), "a group key taken away is still in place");
+
+	/* WEP keys: only while WEP is the cipher, only a slot with a key, only IDs 0 to 3 */
+	memset(&sec, 0, sizeof(sec));
+	sec.dot11DefKeylen[1] = 5;
+	sec.dot11DefKeylen[5] = 13;
+	CHECK(!rtw_shared_key_in_place(&sec, 1), "a WEP slot counts with no WEP cipher");
+	sec.dot11PrivacyAlgrthm = _AES_;
+	CHECK(!rtw_shared_key_in_place(&sec, 1), "a WEP slot counts under CCMP");
+	sec.dot11PrivacyAlgrthm = _WEP104_;
+	CHECK(rtw_shared_key_in_place(&sec, 1), "a WEP key in place is not found");
+	CHECK(!rtw_shared_key_in_place(&sec, 0), "an empty WEP slot holds a key");
+	CHECK(!rtw_shared_key_in_place(&sec, 5), "key ID 5 is a WEP slot");
+	sec.dot11PrivacyAlgrthm = _WEP40_;
+	CHECK(rtw_shared_key_in_place(&sec, 1), "a WEP40 key in place is not found");
+	/* a key ID no slot has */
+	sec.grp_key_in_place = 0xff;
+	CHECK(!rtw_shared_key_in_place(&sec, 6) && !rtw_shared_key_in_place(&sec, 7) && !rtw_shared_key_in_place(&sec, 40),
+	      "a key ID above 5 holds a key");
+}
+
 void test_keys(void)
 {
 	test_alg_cipher();
@@ -557,4 +601,5 @@ void test_keys(void)
 	test_bip();
 	test_install_site();
 	test_remove_site();
+	test_shared_slot();
 }
