@@ -127,7 +127,11 @@ def main(argv=None, caller=None, stdout=None):
                     raise Usage('tools takes --format anthropic|openai|mcp [--safety CLASS]')
             if fmt not in export.FORMATS:
                 raise Usage('tools --format: one of %s' % ', '.join(export.FORMATS))
-            _emit(out, export.tools(m, fmt, safety))
+            try:
+                tools = export.tools(m, fmt, safety)
+            except ValueError as e:  # export.tools checks its arguments (a safety class the catalog names)
+                raise Usage('tools --%s' % e)
+            _emit(out, tools)
             return 0
         if cmd == 'ops':
             args, rest = {}, argv[1:]

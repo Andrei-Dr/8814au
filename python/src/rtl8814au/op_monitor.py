@@ -21,10 +21,9 @@ def _flags(ctx, wiphy):
     feats = ctx.live.wiphys().get(wiphy, {}).get('NL80211_ATTR_FEATURE_FLAGS') or 0
     out = {}
     for f in _flag_names(m):
-        if f == 'active':
-            # cfg80211 refuses ACTIVE unless the wiphy has the feature bit
-            has = feats & m.value('nl80211_feature_flags', 'NL80211_FEATURE_ACTIVE_MONITOR')
-            out[f] = ('honored' if f.upper() in read else 'accepted_ignored') if has else 'refused'
+        if f == 'active' and not feats & m.value('nl80211_feature_flags', 'NL80211_FEATURE_ACTIVE_MONITOR'):
+            # cfg80211 refuses ACTIVE unless the wiphy has the feature bit: the wiphy's own fact, whatever the module
+            out[f] = 'refused'
         elif match in ('absent', 'not_loaded', 'other_major'):
             # no manifest of this module's API to read it from (another MAJOR describes another surface)
             out[f] = 'unknown'
@@ -84,6 +83,6 @@ def monitor_sample(ctx, ifname, max_frames=16, wait_ms=2000, payload=False):
     # the call's timeout_ms bounds the whole op: the capture waits no longer than the time the call has left
     left_ms = max(1, int((ctx.deadline - time.monotonic()) * 1000))
     if left_ms < wait_ms:
-        ctx.warnings.append('wait_ms %d is cut to %d ms, the time left of the call''s timeout_ms; give a larger '
+        ctx.warnings.append('wait_ms %d is cut to %d ms, the time left of the call\'s timeout_ms; give a larger '
                             'timeout_ms to wait longer' % (wait_ms, left_ms))
     return ctx.transport.sample(ifname, max_frames, min(wait_ms, left_ms), payload=payload).to_json()

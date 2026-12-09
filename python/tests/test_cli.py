@@ -62,7 +62,8 @@ def test_dry_run_and_timeout_and_no_strict(monkeypatch):
 
 @pytest.mark.parametrize('argv', [[], ['no.such_op'], ['iface.info', '--args', '{bad json'],
                                    ['iface.info', '--ifname'], ['iface.info', '--args', '{}', '--ifname', 'x'],
-                                   ['iface.info', '--nope', 'x'], ['describe'], ['tools', '--format', 'xml']])
+                                   ['iface.info', '--nope', 'x'], ['describe'], ['tools', '--format', 'xml'],
+                                   ['tools', '--format', 'mcp', '--safety', 'BOGUS']])
 def test_usage_errors_exit_2_with_json(argv):
     # a usage error is still an Envelope (the catalog's: what every call returns), code invalid_argument; exit 2
     rc, doc, _, _ = run(argv)
@@ -81,6 +82,16 @@ def test_ops_and_describe():
 def test_version():
     rc, doc, _, _ = run(['--version'])
     assert rc == 0 and doc == {'package': rtl8814au.__version__, 'rtw_api': M.rtw_api, 'url': rtl8814au.__url__}
+
+
+def test_tools_takes_only_a_safety_class_of_the_catalog():
+    # as ops --safety does (its schema is Safety): a class the catalog does not name is refused, never an empty list
+    with pytest.raises(ValueError, match='safety'):
+        export.tools(M, 'mcp', 'BOGUS')
+    rc, doc, _, _ = run(['tools', '--format', 'mcp', '--safety', 'BOGUS'])
+    assert rc == 2 and 'read' in doc['error']['message'] and 'persistent' in doc['error']['message'], doc
+    rc, tools, _, _ = run(['tools', '--format', 'mcp', '--safety', 'read'])
+    assert rc == 0 and tools and all('Safety: read' in t['description'] for t in tools)
 
 
 @pytest.mark.parametrize('fmt', ['anthropic', 'openai', 'mcp'])

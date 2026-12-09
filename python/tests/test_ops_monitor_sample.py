@@ -99,5 +99,5 @@ def test_the_call_s_timeout_bounds_the_wait(monkeypatch):
     c, t = caller(monitor_world())
     env = c.call('monitor.sample', {'ifname': 'wlan0', 'wait_ms': 60000}, timeout_ms=200)
     r = valid(env)
-    assert any('wait_ms 60000 is cut' in w for w in env['warnings']), env['warnings']
+    assert any('wait_ms 60000 is cut' in w and "the call's timeout_ms" in w for w in env['warnings']), env['warnings']
     assert r['capture']['ended'] == 'timeout' and r['capture']['duration_ms'] <= 200, r['capture']
