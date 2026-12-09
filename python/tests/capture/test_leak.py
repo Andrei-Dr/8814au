@@ -11,20 +11,23 @@ RTL8814AU_LEAK_N sets the number of frames (default 100,000; the gate runs 1,000
 import gc
 import os
 import resource
+import shutil
 import sys
+import tempfile
 import time
 import tracemalloc
 import unittest
 
 import fakekernel
 from onlinux import LINUX, packet_socket
-from rtl8814au import radiotap
-from rtl8814au._capture import _py, backend, bpf, frame, ring as ringmod, session
+from rtl8814au import pcap, radiotap
+from rtl8814au._capture import _impl, _py, backend, bpf, frame, ring as ringmod, session
 from rtl8814au._capture.frame import PyFrame
 from rtl8814au._capture.ring import Ring
 
 N = int(os.environ.get('RTL8814AU_LEAK_N', '100000'))
-ENGINE = [tracemalloc.Filter(True, module.__file__) for module in (_py, backend, bpf, frame, ringmod, session, radiotap)]
+ENGINE = [tracemalloc.Filter(True, module.__file__)
+          for module in (_py, _impl, backend, bpf, frame, ringmod, session, radiotap, pcap)]
 OFDM = bytes.fromhex('00001200' '2e480000' '10' '6c' '6414' '4001' 'c9' '00' '0000')
 BODY = bytes(78)
 
@@ -103,6 +106,50 @@ class Fake(unittest.TestCase):
         self.assertEqual(ring.frames_returned, seen[0])
         print('leak, fake ring: %d frames in %d blocks | engine +%d B, cycles %d, rss +%d kB, fds +%d'
               % (seen[0], ring.blocks_seen, watch.bytes, watch.cycles, watch.rss_kb, watch.fds))
+
+    def test_frames_through_the_file_writer(self):
+        fk = fakekernel.FakeKernel()
+        ring = Ring(fk, block_bytes=65536, blocks=4, retire_ms=25, program=bpf.capture_program(803, 'full'),
+                    clock=fk.clock)
+        self.addCleanup(ring.close)
+        null = os.open(os.devnull, os.O_WRONLY)
+        self.addCleanup(os.close, null)
+        per_block = 300
+        seen = [0, 0]
+
+        def block(i):
+            for _ in range(per_block):
+                fk.deliver(OFDM + BODY)
+            fk.tick()
+            leased = ring.next(10)
+            n, size, _, _ = _py.write_records(null, leased.lease, leased.base, ring.block_bytes, i % 2, 1 << 62, 1 << 62)
+            seen[0] += n
+            seen[1] += size
+            if i % 50 == 0:
+                ring.stats()
+        watch = Watch(self, block, N // per_block, warm=20)
+        ring.close()
+        self.assertEqual(ring.accounting, 'exact')
+        self.assertEqual(ring.frames_returned, seen[0])
+        print('leak, file writer: %d frames, %d bytes of records in %d blocks | engine +%d B, cycles %d, rss +%d kB, '
+              'fds +%d' % (seen[0], seen[1], ring.blocks_seen, watch.bytes, watch.cycles, watch.rss_kb, watch.fds))
+
+    def test_captures_into_files_opened_and_closed(self):
+        tmp = tempfile.mkdtemp(prefix='rtl8814au-leak-')
+        self.addCleanup(shutil.rmtree, tmp, True)
+        info = {'rtw_api': '1.0+000000000000', 'srcversion': '0123456789ABCDEF0123456'}
+
+        def one(i):
+            fk = fakekernel.FakeKernel()
+            fk.script.append(lambda: [fk.deliver(OFDM + BODY) for _ in range(40)] and fk.tick())
+            path = '%s/%d' % (tmp, i)
+            result = session._capture(fk, path, ('pcapng', 'pcap')[i % 2], None, None, 16, None, info, fk.clock)
+            assert result.frames_written == 16 and result.capture.accounting == 'exact'
+            result.to_json()
+            os.unlink(path)
+        watch = Watch(self, one, max(N // 50, 200), warm=50)
+        print('leak, fake captures into files: %d captures | engine +%d B, cycles %d, rss +%d kB, fds +%d'
+              % (max(N // 50, 200), watch.bytes, watch.cycles, watch.rss_kb, watch.fds))
 
     def test_samples_opened_and_closed(self):
         def one(i):
