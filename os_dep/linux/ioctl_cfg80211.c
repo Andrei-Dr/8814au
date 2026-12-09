@@ -4775,8 +4775,8 @@ static int cfg80211_rtw_join_ibss(struct wiphy *wiphy, struct net_device *ndev,
 	}
 
 	RTW_INFO("%s: center_freq = %d\n", __func__, pch->center_freq);
-	/* the wiphy's flags can still be those of the plan before (wifi_regd.c): the driver's channel set decides */
-	if (!rtw_rfctl_chset_has_ch(adapter_to_rfctl(padapter), rtw_freq2ch(pch->center_freq))) {
+	/* the wiphy's flags can still be those of the plan before (wifi_regd.c): the driver's channel set decides where an IBSS beacons */
+	if (!rtw_rfctl_chset_can_beacon(adapter_to_rfctl(padapter), rtw_freq2ch(pch->center_freq), CHANNEL_WIDTH_20, HAL_PRIME_CHNL_OFFSET_DONT_CARE)) {
 		ret = -EINVAL;
 		goto cancel_ps_deny;
 	}
@@ -6029,6 +6029,41 @@ static int
 #ifdef CONFIG_RTW_MESH
 	case NL80211_IFTYPE_MESH_POINT:
 #endif
+#if !defined(RTW_SINGLE_WIPHY)
+		/*
+		 * Each adapter owns its wiphy here, so a netdev of another
+		 * adapter means registering that adapter's wiphy from inside this
+		 * op: wiphy_register() takes RTNL, which nl80211 holds for the op
+		 * (self-deadlock), and the netdev would not be on the wiphy that
+		 * nl80211 asked for. The probe registers every adapter's netdev,
+		 * so an unregistered one is only found while the probe or the
+		 * teardown is part way through them, and taking it would race
+		 * them. Refused, as cfg80211_rtw_del_virtual_intf() refuses to
+		 * delete one.
+		 */
+		RTW_INFO(FUNC_WIPHY_FMT" refuse to add a netdev that needs a wiphy of its own\n", FUNC_WIPHY_ARG(wiphy));
+		ret = -EOPNOTSUPP;
+		break;
+#else
+		/*
+		 * One wiphy for all adapters: the probe registers it before the
+		 * primary adapter's netdev, and the teardown unregisters that
+		 * netdev first and the wiphy last. While the primary adapter is
+		 * not registered, the pool would hand out the primary adapter
+		 * itself (its netdev allocated again under the probe) or one
+		 * the teardown has passed (its netdev left registered on an
+		 * adapter that is freed next). The flag is set after its netdev
+		 * is registered and cleared after it is unregistered, so either
+		 * value seen at those edges is safe: a refusal, or an adapter
+		 * the teardown has yet to reach. Refused as the monitor
+		 * interface of an adapter being unregistered is.
+		 */
+		if (!dvobj_get_primary_adapter(dvobj)->registered) {
+			RTW_INFO(FUNC_WIPHY_FMT" primary adapter not registered: no interface added\n",
+				FUNC_WIPHY_ARG(wiphy));
+			ret = -ENODEV;
+			break;
+		}
 		padapter = dvobj_get_unregisterd_adapter(dvobj);
 		if (!padapter) {
 			RTW_WARN("adapter pool empty!\n");
@@ -6047,6 +6082,7 @@ static int
 		ndev = padapter->pnetdev;
 		wdev = ndev->ieee80211_ptr;
 		break;
+#endif
 
 #if defined(CONFIG_P2P) && defined(RTW_DEDICATED_P2P_DEVICE)
 	case NL80211_IFTYPE_P2P_DEVICE:
@@ -11766,6 +11802,29 @@ void rtw_wiphy_free(struct wiphy *wiphy)
 	wiphy_free(wiphy);
 }
 
+/*
+ * Let go of the wiphy in @slot and free it. The work that writes the
+ * channel flags reads the wiphy through this slot under RTNL
+ * (rtw_regd_flags_work(), wifi_regd.c), so the slot is emptied under RTNL
+ * first: a wiphy that wiphy_register() refused late (its rfkill_register()
+ * failed, and it unregistered the wiphy itself) is freed without
+ * rtw_wiphy_unregister(), which is what stops the work otherwise. A caller
+ * inside a cfg80211 op already holds RTNL (rtw_rtnl_lock_needed()).
+ */
+static void rtw_cfg80211_wiphy_put(struct dvobj_priv *dvobj, struct wiphy **slot)
+{
+	struct wiphy *wiphy = *slot;
+	u8 rtnl_lock_needed = rtw_rtnl_lock_needed(dvobj);
+
+	if (rtnl_lock_needed)
+		rtnl_lock();
+	*slot = NULL;
+	if (rtnl_lock_needed)
+		rtnl_unlock();
+
+	rtw_wiphy_free(wiphy);
+}
+
 int rtw_wiphy_register(struct wiphy *wiphy)
 {
 	RTW_INFO(FUNC_WIPHY_FMT"\n", FUNC_WIPHY_ARG(wiphy));
@@ -11991,10 +12050,8 @@ int rtw_cfg80211_ndev_res_alloc(_adapter *adapter)
 		ret = _SUCCESS;
 
 #if !defined(RTW_SINGLE_WIPHY)
-	if (ret != _SUCCESS) {
-		rtw_wiphy_free(wiphy);
-		adapter->wiphy = NULL;
-	}
+	if (ret != _SUCCESS)
+		rtw_cfg80211_wiphy_put(adapter_to_dvobj(adapter), &adapter->wiphy);
 
 exit:
 #endif
@@ -12006,8 +12063,7 @@ void rtw_cfg80211_ndev_res_free(_adapter *adapter)
 	rtw_wdev_free(adapter->rtw_wdev);
 	adapter->rtw_wdev = NULL;
 #if !defined(RTW_SINGLE_WIPHY)
-	rtw_wiphy_free(adapter_to_wiphy(adapter));
-	adapter->wiphy = NULL;
+	rtw_cfg80211_wiphy_put(adapter_to_dvobj(adapter), &adapter->wiphy);
 #endif
 }
 
@@ -12054,8 +12110,7 @@ int rtw_cfg80211_dev_res_alloc(struct dvobj_priv *dvobj)
 void rtw_cfg80211_dev_res_free(struct dvobj_priv *dvobj)
 {
 #if defined(RTW_SINGLE_WIPHY)
-	rtw_wiphy_free(dvobj_to_wiphy(dvobj));
-	dvobj->wiphy = NULL;
+	rtw_cfg80211_wiphy_put(dvobj, &dvobj->wiphy);
 #endif
 }
 

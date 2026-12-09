@@ -447,6 +447,13 @@ than the ranges is not a difference.
 - An AP that falls back to 20 MHz for a legacy client does not switch back to 40/80 MHz.
 - Little-endian hosts only. The build always defines `CONFIG_LITTLE_ENDIAN`, so a big-endian host would decode the PHY status bitfields in the wrong order. No big-endian target is supported or tested.
 - Monitor captures carry no radiotap TSFT: the TSF the RX descriptor reports does not advance in monitor mode.
+- Every interface the driver creates has a wiphy (phy) of its own (one wiphy for all only with
+  `RTW_P2P_GROUP_INTERFACE=1`), so `iw ... interface add <name> type managed`
+  (or `__ap`) is refused with `Operation not supported` (EOPNOTSUPP), as deleting one is. It never added one:
+  it failed with `No such device` (ENODEV), and while the adapter was being plugged in or removed it could hang
+  the host's networking (code review only). The interfaces are the ones the driver creates when it loads (two with
+  `CONFIG_CONCURRENT_MODE`). A monitor interface can be added, one per adapter interface; a second one is refused
+  with `Device or resource busy` (EBUSY).
 - gcc builds of this tree are verified, 0 errors and 0 warnings, on RHEL 8.10 (4.18, gcc 8.5), RHEL 9.9 (5.14,
   gcc 11.5), Ubuntu 24.04's 6.8 and the Raspberry Pi's 6.1, and compile-only (no `Module.symvers`) on mainline 5.4,
   5.10, 5.15, 6.1, 6.6, 6.12, 6.14, 6.16, 6.18, 6.19, 7.2 and 7.3. Other RHEL 8/9 minor releases and mainline versions

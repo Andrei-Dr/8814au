@@ -933,6 +933,60 @@ u8 rtw_rfctl_chset_is_chbw_valid(struct rf_ctl_t *rfctl, u8 ch, u8 bw, u8 offset
 	return valid;
 }
 
+/*
+ * What the channel set says of @ch (rtw_regd_ch_rule()): @in_set, the set
+ * has it; @passive, the set scans it passively. A DFS channel needs radar
+ * detection, unless a build with DFS master support knows its DFS region and
+ * does that itself. The wiphy's flags (os_dep/linux/wifi_regd.c) and the
+ * driver's own refusals (rtw_rfctl_chset_can_beacon()) go by this one rule.
+ */
+unsigned int rtw_chset_ch_rule(struct dvobj_priv *dvobj, u8 ch, bool in_set, bool passive)
+{
+	bool dfs = false;
+
+#ifdef CONFIG_DFS
+	dfs = rtw_is_dfs_ch(ch);
+#endif
+#if defined(CONFIG_DFS_MASTER)
+	if (!rtw_odm_dfs_domain_unknown(dvobj))
+		passive = dfs = false;
+#endif
+	return rtw_regd_ch_rule(in_set, passive, dfs);
+}
+
+/*
+ * May a BSS of ours beacon on @ch at @bw and @offset (an AP, an IBSS)? Only
+ * where the set in force has every channel the width covers and lets it
+ * transmit first on each: no passive channel, no DFS channel whose radar
+ * detection the driver does not do. The wiphy's flags say the same once
+ * they follow the set, but until then they can still be those of the plan
+ * before, or those cfg80211 wrote back itself (wifi_regd.c).
+ */
+bool rtw_rfctl_chset_can_beacon(struct rf_ctl_t *rfctl, u8 ch, u8 bw, u8 offset)
+{
+	struct dvobj_priv *dvobj = rfctl_to_dvobj(rfctl);
+	_irqL irqL;
+	u8 *op_chs;
+	u8 op_ch_num;
+	int i, idx;
+	bool can;
+
+	if (!rtw_get_op_chs_by_cch_bw(rtw_get_center_ch(ch, bw, offset), bw, &op_chs, &op_ch_num) || !op_ch_num)
+		return false;
+
+	_enter_critical_bh(&rfctl->chset_lock, &irqL);
+	for (i = 0; i < op_ch_num; i++) {
+		idx = rtw_chset_search_ch(rfctl->channel_set, op_chs[i]);
+		if (idx < 0 || (rtw_chset_ch_rule(dvobj, op_chs[i], true, rfctl->channel_set[idx].ScanType == SCAN_PASSIVE)
+			& (RTW_REGD_CH_DISABLED | RTW_REGD_CH_NO_IR)))
+			break;
+	}
+	can = i == op_ch_num;
+	_exit_critical_bh(&rfctl->chset_lock, &irqL);
+
+	return can;
+}
+
 /* a copy of the set for a reader that walks it, prints it or sleeps: @out has room for MAX_CHANNEL_NUM entries */
 u8 rtw_rfctl_chset_snapshot(struct rf_ctl_t *rfctl, RT_CHANNEL_INFO *out)
 {
@@ -17635,9 +17689,14 @@ u8 set_chplan_hdl(_adapter *padapter, unsigned char *pbuf)
 		 * A hint of the user (rtw_regd_user.h): the plan of the
 		 * country the user asked for last, as of now and not as of
 		 * the time this was queued, or the plan the adapter was
-		 * loaded with when the user asks for none.
+		 * loaded with when the user asks for none. The next hint
+		 * may queue another from here on (rtw_regd_user_sync()).
 		 */
+		clear_bit(RTW_REGD_USER_QUEUED, &rfctl->regd_user_queued);
+		smp_mb__after_atomic();
 		user = READ_ONCE(rfctl->regd_user);
+		if (!rtw_regd_user_pending(user, READ_ONCE(rfctl->regd_user_done)))
+			return H2C_SUCCESS;	/* in force already, or settled */
 		if (user) {
 			char alpha2[2];
 

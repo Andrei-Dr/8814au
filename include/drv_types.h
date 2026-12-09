@@ -932,12 +932,17 @@ struct rf_ctl_t {
 	 * thread), each 0 for none, and whether the command thread was ever
 	 * started (regd_cmdthd_seen, set where it starts). Each is one word,
 	 * read from other threads with READ_ONCE().
+	 * regd_user_queued: bit RTW_REGD_USER_QUEUED is set while a command of a
+	 * hint is queued (rtw_regd_user_sync() sets it, its handler and the start
+	 * of the command thread clear it), so a hint loop queues one command.
 	 */
 	const struct country_chplan *init_country_ent;
 	u8 init_chplan;
 	u8 regd_cmdthd_seen;
 	u16 regd_user;
 	u16 regd_user_done;
+	unsigned long regd_user_queued;
+#define RTW_REGD_USER_QUEUED	0
 	/*
 	 * The plan in force and its country as one word, for ethtool -S
 	 * (rtw_regd_applied()). reg_plan is the word of the channel set in
@@ -978,10 +983,18 @@ struct rf_ctl_t {
 	 * RTNL (os_dep/linux/wifi_regd.c). regd_flags_off: the wiphy is going
 	 * away, the work leaves it alone. regd_set: the copy of the set the
 	 * flags are computed from; the flag writers run one at a time.
+	 * regd_kernel: what the kernel's regulatory domain allows of each
+	 * channel of the wiphy (its bands in order), as cfg80211 handed it to
+	 * the notifier for the last request; the driver's set only narrows it.
+	 * Written by the notifier, read by the flag writers, all under RTNL.
 	 */
 	struct work_struct regd_flags_work;
 	u8 regd_flags_off;
 	RT_CHANNEL_INFO regd_set[MAX_CHANNEL_NUM];
+	struct rtw_regd_kernel_ch {
+		u32 flags;	/* cfg80211's flags but the three the rule says */
+		u8 rule;	/* the domain's rule: RTW_REGD_CH_* (rtw_chplan_rules.h) */
+	} regd_kernel[MAX_CHANNEL_NUM];
 #endif
 
 	_mutex offch_mutex;

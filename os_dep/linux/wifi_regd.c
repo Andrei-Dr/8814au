@@ -257,25 +257,36 @@ static void _rtw_reg_apply_active_scan_flags(struct wiphy *wiphy,
 #endif
 
 /*
- * The wiphy's channel flags say what the driver's channel set says, and they
- * are cfg80211's data. cfg80211 rewrites them under RTNL (for a hint of the
- * user: handle_band() in net/wireless/reg.c, just before it calls the
+ * The wiphy's channel flags say what the kernel's regulatory domain allows,
+ * narrowed by the driver's channel set and never widened by it
+ * (rtw_regd_ch_narrow()): a channel the domain disables, keeps from
+ * initiating radiation or marks for radar stays so whatever the set says, and
+ * the bandwidth limits cfg80211 computed stand. They are cfg80211's data.
+ * cfg80211 rewrites them under RTNL (for a request of the user or of a
+ * country IE: handle_band() in net/wireless/reg.c, just before it calls the
  * notifier below) and reads them in its request paths one word at a time,
  * under the wiphy mutex and without RTNL. So:
  *
- *   - they are written under RTNL only: by the notifier, and by the work
+ *   - the driver writes them under RTNL only: by the notifier, and by the work
  *     below for a plan the driver changed by itself (the command thread, which
  *     never takes RTNL). Before the wiphy is registered nobody else sees them;
  *   - each channel's word is written once, with its final value. A request
  *     reads the flags a channel had or the ones it has, never a channel that
  *     is disabled in between.
  *
- * Until the work has run, the wiphy still shows the plan before. A request
- * that names a channel the new set does not have is then refused by the
- * driver against its own set: a scan (rtw_scan_ch_decision()), a remain on
- * channel, a monitor channel, a frame to send on a channel, an IBSS
- * (ioctl_cfg80211.c), the BSS to join (rtw_check_join_candidate()), the
- * channel of an AP (rtw_ap_ch_specific_chk()).
+ * The flags can show more than the set allows for a while. Until the work
+ * has run they show the plan before. When the last interface of a wiphy
+ * disconnects after the user named a country, cfg80211 itself writes them
+ * back to the flags the wiphy was registered with (restore_custom_reg_settings()),
+ * which are the plan of load time, until its next request reaches the
+ * notifier. And a beacon cfg80211 hears can lift NO_IR (its beacon hints).
+ * The driver holds a request to its own set meanwhile: one that names a
+ * channel the set does not have is refused (a scan, rtw_scan_ch_decision();
+ * a remain on channel, a monitor channel, a frame to send on a channel,
+ * ioctl_cfg80211.c; the BSS to join, rtw_check_join_candidate()), and a BSS
+ * of ours beacons only where the set lets it transmit first
+ * (rtw_rfctl_chset_can_beacon(): an IBSS, ioctl_cfg80211.c; the channel of
+ * an AP, rtw_ap_ch_specific_chk()).
  */
 static u32 rtw_regd_ch_flags(unsigned int rule)
 {
@@ -296,6 +307,107 @@ static u32 rtw_regd_ch_flags(unsigned int rule)
 	return flags;
 }
 
+/* the flags of a channel that the rule above says: the driver's three */
+static u32 rtw_regd_ch_flags_own(void)
+{
+	return rtw_regd_ch_flags(RTW_REGD_CH_DISABLED | RTW_REGD_CH_NO_IR | RTW_REGD_CH_RADAR);
+}
+
+/*
+ * What the rule the kernel's domain has for a channel says (rtw_regd_ch_rule()
+ * bits). 0, or the error of freq_reg_info(): -ERANGE when the domain has no
+ * rule in the channel's band at all. The caller holds RTNL.
+ */
+static int rtw_regd_kernel_rule_of(struct wiphy *wiphy, struct ieee80211_channel *ch, unsigned int *rule)
+{
+	const struct ieee80211_reg_rule *reg_rule;
+	u32 no_ir;
+
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 9, 0))
+	reg_rule = freq_reg_info(wiphy, MHZ_TO_KHZ(ch->center_freq));
+	if (IS_ERR(reg_rule))
+		return PTR_ERR(reg_rule);
+#else
+	int r = freq_reg_info(wiphy, MHZ_TO_KHZ(ch->center_freq), MHZ_TO_KHZ(20), &reg_rule);
+
+	if (r)
+		return r;
+#endif
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 14, 0))
+	no_ir = NL80211_RRF_NO_IR_ALL;
+#else
+	no_ir = NL80211_RRF_PASSIVE_SCAN | NL80211_RRF_NO_IBSS;
+#endif
+	*rule = rtw_regd_kernel_ch_rule(true, (reg_rule->flags & no_ir) != 0, (reg_rule->flags & NL80211_RRF_DFS) != 0);
+	return 0;
+}
+
+/*
+ * What the kernel allows of each channel of the wiphy, for the request
+ * cfg80211 has just applied (@initiator), kept for every later writing of the
+ * flags (rfctl->regd_kernel): the flags cfg80211 computed, but for the three
+ * the driver also says (rtw_regd_ch_flags_own()), the rule of the kernel's
+ * domain itself. cfg80211 computes those three as the flags the wiphy was
+ * registered with (chan->orig_flags) plus the domain's: the ones of
+ * registration are the driver's set of load time (rtw_regd_init()), and
+ * taken from the flags they would hold the plan of load time against every
+ * country the user names. The bits that relax NO_IR or RADAR
+ * (IEEE80211_CHAN_IR_CONCURRENT, _DFS_CONCURRENT) count only for a wiphy that
+ * claims the relaxation, and this one claims none. Called by the notifier,
+ * under RTNL.
+ */
+static void rtw_regd_kernel_read(struct wiphy *wiphy, enum nl80211_reg_initiator initiator)
+{
+	struct rf_ctl_t *rfctl = dvobj_to_rfctl(wiphy_to_dvobj(wiphy));
+	bool kernel = initiator == NL80211_REGDOM_SET_BY_USER || initiator == NL80211_REGDOM_SET_BY_COUNTRY_IE;
+	struct ieee80211_supported_band *sband;
+	struct ieee80211_channel *ch;
+	struct rtw_regd_kernel_ch *k;
+	unsigned int i, j, idx = 0, rule = 0;
+	int err = 0;
+
+	for (i = 0; i < NUM_NL80211_BANDS; i++) {
+		sband = wiphy->bands[i];
+		if (!sband)
+			continue;
+
+		for (j = 0; j < sband->n_channels; j++, idx++) {
+			if (idx >= ARRAY_SIZE(rfctl->regd_kernel))
+				return;
+			ch = &sband->channels[j];
+			k = &rfctl->regd_kernel[idx];
+
+			if (kernel)
+				err = rtw_regd_kernel_rule_of(wiphy, ch, &rule);
+			switch (rtw_regd_kernel_take(kernel, initiator == NL80211_REGDOM_SET_BY_COUNTRY_IE,
+				kernel && !err, err == -ERANGE)) {
+			case RTW_REGD_KERNEL_NONE:
+				k->flags = 0;
+				k->rule = 0;
+				break;
+			case RTW_REGD_KERNEL_RULE:
+				k->flags = ch->flags & ~rtw_regd_ch_flags_own();
+				k->rule = err ? rtw_regd_kernel_ch_rule(false, false, false) : rule;
+				break;
+			case RTW_REGD_KERNEL_KEEP:
+				break;
+			}
+		}
+	}
+}
+
+/*
+ * What the kernel allows of the @idx-th channel of the wiphy. The table has
+ * a place for every channel of the bands (MAX_CHANNEL_NUM_2G and _5G); a
+ * channel past it would be disabled.
+ */
+static const struct rtw_regd_kernel_ch *rtw_regd_kernel_at(struct rf_ctl_t *rfctl, unsigned int idx)
+{
+	static const struct rtw_regd_kernel_ch past = { .flags = 0, .rule = RTW_REGD_CH_DISABLED };
+
+	return idx < ARRAY_SIZE(rfctl->regd_kernel) ? &rfctl->regd_kernel[idx] : &past;
+}
+
 /* The caller holds RTNL, or the wiphy is not registered yet. */
 void rtw_regd_apply_flags(struct wiphy *wiphy)
 {
@@ -303,10 +415,11 @@ void rtw_regd_apply_flags(struct wiphy *wiphy)
 	struct rf_ctl_t *rfctl = dvobj_to_rfctl(dvobj);
 	/* the copy the flags are computed from: the callers run one at a time */
 	RT_CHANNEL_INFO *set = rfctl->regd_set;
+	const struct rtw_regd_kernel_ch *kernel;
 	struct ieee80211_supported_band *sband;
 	struct ieee80211_channel *ch;
-	unsigned int i, j, k;
-	bool in_set, passive, dfs;
+	unsigned int i, j, k, idx = 0;
+	bool in_set, passive;
 	u32 flags, plan;
 	u8 num;
 
@@ -317,26 +430,20 @@ void rtw_regd_apply_flags(struct wiphy *wiphy)
 		if (!sband)
 			continue;
 
-		for (j = 0; j < sband->n_channels; j++) {
+		for (j = 0; j < sband->n_channels; j++, idx++) {
 			ch = &sband->channels[j];
 
-			in_set = passive = dfs = false;
+			in_set = passive = false;
 			for (k = 0; k < num; k++) {
 				if (rtw_ch2freq(set[k].ChannelNum) != ch->center_freq)
 					continue;
 				in_set = true;
 				passive = set[k].ScanType == SCAN_PASSIVE;
 			}
-			#ifdef CONFIG_DFS
-			dfs = rtw_is_dfs_ch(ch->hw_value);
-			#endif
-			#if defined(CONFIG_DFS_MASTER)
-			if (!rtw_odm_dfs_domain_unknown(dvobj))
-				passive = dfs = false;
-			#endif
 
-			/* one store per channel, and none for a channel that stays as it is */
-			flags = rtw_regd_ch_flags(rtw_regd_ch_rule(in_set, passive, dfs));
+			/* what the kernel allows, narrowed by the set; one store per channel, and none for a channel that stays as it is */
+			kernel = rtw_regd_kernel_at(rfctl, idx);
+			flags = kernel->flags | rtw_regd_ch_flags(rtw_regd_ch_narrow(kernel->rule, rtw_chset_ch_rule(dvobj, ch->hw_value, in_set, passive)));
 			if (ch->flags != flags)
 				ch->flags = flags;
 		}
@@ -354,14 +461,22 @@ void rtw_regd_apply_flags(struct wiphy *wiphy)
 /*
  * The driver changed its channel set by itself (set_chplan_hdl()): the
  * wiphy's flags follow from here, under RTNL. Scheduled, never waited for.
+ * The wiphy is fetched under RTNL, and only while the work is on: the
+ * adapter lets go of its wiphy under RTNL before it frees it
+ * (rtw_cfg80211_wiphy_put(), ioctl_cfg80211.c), so the work finds the
+ * wiphy whole or none, also when wiphy_register() failed late and no
+ * rtw_wiphy_unregister() stopped the work.
  */
 static void rtw_regd_flags_work(struct work_struct *work)
 {
 	struct rf_ctl_t *rfctl = container_of(work, struct rf_ctl_t, regd_flags_work);
-	struct wiphy *wiphy = adapter_to_wiphy(dvobj_get_primary_adapter(rfctl_to_dvobj(rfctl)));
+	struct wiphy *wiphy;
+	bool off;
 
 	rtnl_lock();
-	if (rtw_regd_flags_may_follow(READ_ONCE(rfctl->regd_flags_off) != 0, wiphy->registered))
+	off = READ_ONCE(rfctl->regd_flags_off) != 0;
+	wiphy = off ? NULL : adapter_to_wiphy(dvobj_get_primary_adapter(rfctl_to_dvobj(rfctl)));
+	if (wiphy && rtw_regd_flags_may_follow(off, wiphy->registered))
 		rtw_regd_apply_flags(wiphy);
 	rtnl_unlock();
 }
@@ -431,6 +546,9 @@ static const struct ieee80211_regdomain *_rtw_regdomain_select(struct
  * notifier writes the country and reads the state of the thread, the start of
  * the thread writes that state and reads the country, so at least one of two
  * that cross sees the other, and a change is not left owed by both.
+ * A command queued already is not queued again (regd_user_queued): the
+ * handler clears the mark before it reads the country, behind a barrier,
+ * so a hint that finds the mark set is read by that command.
  */
 static void rtw_regd_user_sync(_adapter *adapter, bool notifier)
 {
@@ -445,14 +563,22 @@ static void rtw_regd_user_sync(_adapter *adapter, bool notifier)
 		READ_ONCE(rfctl->regd_cmdthd_seen) != 0, adapter_to_pwrctl(adapter)->bInSuspend == _TRUE);
 	if (how != RTW_REGD_USER_QUEUE && how != RTW_REGD_USER_HERE)
 		return;
+	/* a command queued already takes the country asked for last when it runs: one is enough */
+	if (how == RTW_REGD_USER_QUEUE && test_and_set_bit(RTW_REGD_USER_QUEUED, &rfctl->regd_user_queued))
+		return;
 
-	if (rtw_set_chplan_user_cmd(adapter, how == RTW_REGD_USER_HERE ? RTW_CMDF_DIRECTLY : 0) != _SUCCESS)
+	if (rtw_set_chplan_user_cmd(adapter, how == RTW_REGD_USER_HERE ? RTW_CMDF_DIRECTLY : 0) != _SUCCESS) {
+		if (how == RTW_REGD_USER_QUEUE)
+			clear_bit(RTW_REGD_USER_QUEUED, &rfctl->regd_user_queued);
 		RTW_WARN("%s: the channel plan the user's country asks for was not set; it stays owed\n", __func__);
+	}
 }
 
 /* the command thread has started (rtw_start_drv_threads()): from now on only it changes the plan for a hint */
 void rtw_regd_user_cmdthd_started(_adapter *adapter)
 {
+	/* a command of a hint the thread dropped when it stopped left the mark set */
+	clear_bit(RTW_REGD_USER_QUEUED, &adapter_to_rfctl(adapter)->regd_user_queued);
 	WRITE_ONCE(adapter_to_rfctl(adapter)->regd_cmdthd_seen, 1);
 	rtw_regd_user_sync(adapter, false);
 }
@@ -502,6 +628,7 @@ static void rtw_reg_notifier(struct wiphy *wiphy, struct regulatory_request *req
 		break;
 	}
 
+	rtw_regd_kernel_read(wiphy, request->initiator);
 	rtw_regd_apply_flags(wiphy);
 }
 

@@ -21,6 +21,7 @@
 locked                core/rtw_debug.c                proc_set_best_channel
 locked                core/rtw_mlme_ext.c             rtw_rfctl_chset_has_ch
 locked                core/rtw_mlme_ext.c             rtw_rfctl_chset_is_chbw_valid
+locked                core/rtw_mlme_ext.c             rtw_rfctl_chset_can_beacon
 locked                core/rtw_mlme_ext.c             rtw_rfctl_chset_snapshot
 locked                core/rtw_mlme_ext.c             rtw_rfctl_chset_snapshot_plan
 locked                core/rtw_mlme_ext.c             rtw_rfctl_chset_plan

@@ -215,14 +215,23 @@ struct model {
 	bool thread, seen, suspended;
 	int queued;	/* commands in the thread's queue */
 	int here;	/* changes made in the notifier */
-	int ran;	/* commands the thread ran */
+	int ran;	/* commands the thread ran that changed the plan */
+	int idle;	/* commands the thread ran with nothing owed any more */
+	bool mark;	/* regd_user_queued: a command of a hint is queued */
+	bool refuse;	/* the queue refuses the next command */
 };
 
 static void m_sync(struct model *m, bool notifier)
 {
 	switch (rtw_regd_user_how(rtw_regd_user_pending(m->user, m->done), m->thread, notifier, m->seen, m->suspended)) {
 	case RTW_REGD_USER_QUEUE:
-		m->queued++;
+		if (m->mark)
+			break;	/* the one queued takes the country asked for last */
+		m->mark = true;
+		if (m->refuse)
+			m->mark = false;
+		else
+			m->queued++;
 		break;
 	case RTW_REGD_USER_HERE:
 		m->done = m->user;
@@ -245,6 +254,7 @@ static void m_hint(struct model *m, char a, char b, bool known)
 /* rtw_start_drv_threads(): the first open, or a resume */
 static void m_start(struct model *m)
 {
+	m->mark = false;	/* a command the stop dropped left it set */
 	m->thread = true;
 	m->seen = true;
 	m_sync(m, false);
@@ -255,12 +265,17 @@ static void m_run(struct model *m)
 {
 	while (m->thread && m->queued) {
 		m->queued--;
+		m->mark = false;
+		if (!rtw_regd_user_pending(m->user, m->done)) {
+			m->idle++;
+			continue;
+		}
 		m->done = m->user;
 		m->ran++;
 	}
 }
 
-/* the thread stops: what is still queued is dropped, not run */
+/* the thread stops: what is still queued is dropped, not run, and the mark stays */
 static void m_stop(struct model *m)
 {
 	m->thread = false;
@@ -276,6 +291,7 @@ static void test_threads(void)
 {
 	const unsigned int BG = CODE('B', 'G'), US = CODE('U', 'S');
 	struct model m;
+	int i;
 
 	/* an adapter that was never up: the change is made in the notifier, and the first open has nothing to queue */
 	m = (struct model){ 0 };
@@ -342,13 +358,57 @@ static void test_threads(void)
 	m_run(&m);
 	M_IS(m, BG, BG, 0, 0, 1, "its resume applies it");
 
-	/* two commands queued one behind the other: each applies the country asked for last, so never the older one last */
+	/* two hints while the thread is busy: one command, which puts the country asked for last in force */
 	m = (struct model){ .thread = true, .seen = true };
 	m_hint(&m, 'B', 'G', true);
 	m_hint(&m, 'U', 'S', true);
-	M_IS(m, US, 0, 2, 0, 0, "two hints while the thread is busy");
+	M_IS(m, US, 0, 1, 0, 0, "two hints while the thread is busy");
 	m_run(&m);
-	M_IS(m, US, US, 0, 0, 2, "both commands put the last country in force");
+	M_IS(m, US, US, 0, 0, 1, "the one command put the last country in force");
+
+	/* a hint loop while the thread is busy: still one command */
+	m = (struct model){ .thread = true, .seen = true };
+	for (i = 0; i < 50; i++) {
+		m_hint(&m, 'B', 'G', true);
+		m_hint(&m, 'U', 'S', true);
+	}
+	M_IS(m, US, 0, 1, 0, 0, "a hint loop while the thread is busy");
+	m_run(&m);
+	M_IS(m, US, US, 0, 0, 1, "its one command put the last country in force");
+	/* the run lets the next hint queue again */
+	m_hint(&m, 'B', 'G', true);
+	M_IS(m, BG, US, 1, 0, 1, "a hint after the command ran");
+	m_run(&m);
+	M_IS(m, BG, BG, 0, 0, 2, "its command ran");
+
+	/* a command whose change is no longer owed when it runs does nothing */
+	m = (struct model){ .thread = true, .seen = true, .user = BG, .done = BG };
+	m_hint(&m, 'U', 'S', true);
+	m_hint(&m, 'B', 'G', true);
+	M_IS(m, BG, BG, 1, 0, 0, "a hint and back while the thread is busy");
+	m_run(&m);
+	M_IS(m, BG, BG, 0, 0, 0, "the command found the plan in force");
+	CHECK(m.idle == 1 && !m.mark, "the command found the plan in force: %d idle run(s), mark %d", m.idle, m.mark);
+
+	/* the queue refuses the command: the mark is not left set, and the next hint tries again */
+	m = (struct model){ .thread = true, .seen = true, .refuse = true };
+	m_hint(&m, 'B', 'G', true);
+	M_IS(m, BG, 0, 0, 0, 0, "the queue refused the command");
+	CHECK(!m.mark, "a refused command left the mark set");
+	m.refuse = false;
+	m_hint(&m, 'B', 'G', true);
+	M_IS(m, BG, 0, 1, 0, 0, "the hint again queues it");
+
+	/* a stop drops the queued command and the mark stays: the start clears it and queues what is owed */
+	m = (struct model){ .thread = true, .seen = true };
+	m_hint(&m, 'B', 'G', true);
+	m.suspended = true;
+	m_stop(&m);
+	CHECK(m.mark, "the model lost the mark of a dropped command");
+	m_start(&m);
+	M_IS(m, BG, 0, 1, 0, 0, "the start queues the dropped change");
+	m_run(&m);
+	M_IS(m, BG, BG, 0, 0, 1, "and the thread runs it");
 }
 
 /* the module parameter takes 0 or 1 */

@@ -64,6 +64,30 @@ mutant "a passive channel needs radar detection" \
 	's/\(dfs \? RTW_REGD_CH_RADAR : 0\)/(passive || dfs ? RTW_REGD_CH_RADAR : 0)/'
 mutant "no-IR and radar are one bit" \
 	's/#define RTW_REGD_CH_RADAR\t0x4/#define RTW_REGD_CH_RADAR\t0x2/'
+mutant "the set widens the kernel (the set alone)" \
+	's/\treturn kernel_rule \| set_rule;/\treturn set_rule;/'
+mutant "the kernel widens the set (the kernel alone)" \
+	's/\treturn kernel_rule \| set_rule;/\treturn kernel_rule;/'
+mutant "the two allow what either allows" \
+	's/\treturn kernel_rule \| set_rule;/\treturn kernel_rule & set_rule;/'
+mutant "a channel the domain has no rule for stays enabled" \
+	's/\tif \(!found\)\n\t\treturn RTW_REGD_CH_DISABLED;\n(\treturn \(no_ir)/$1/'
+mutant "a rule of the domain disables its channel" \
+	's/(\treturn \(no_ir \? RTW_REGD_CH_NO_IR : 0\) \| \(dfs \? RTW_REGD_CH_RADAR : 0\);)/\treturn RTW_REGD_CH_DISABLED | (no_ir ? RTW_REGD_CH_NO_IR : 0) | (dfs ? RTW_REGD_CH_RADAR : 0);/'
+mutant "the domain's NO_IR is dropped" \
+	's/\treturn \(no_ir \? RTW_REGD_CH_NO_IR : 0\) \| \(dfs/\treturn (dfs/'
+mutant "the domain's DFS channel needs no radar detection" \
+	's/\(no_ir \? RTW_REGD_CH_NO_IR : 0\) \| \(dfs \? RTW_REGD_CH_RADAR : 0\);/(no_ir ? RTW_REGD_CH_NO_IR : 0);/'
+mutant "the core's request is taken as the kernel's domain" \
+	's/\tif \(!kernel\)\n\t\treturn RTW_REGD_KERNEL_NONE;\n//'
+mutant "the user's request takes nothing of the kernel" \
+	's/\tif \(!kernel\)\n\t\treturn RTW_REGD_KERNEL_NONE;/\treturn RTW_REGD_KERNEL_NONE;/'
+mutant "a country IE without the band disables the band" \
+	's/\tif \(!found && country_ie && no_band\)\n\t\treturn RTW_REGD_KERNEL_KEEP;\n//'
+mutant "the user's request without a rule keeps the channel as it was" \
+	's/\tif \(!found && country_ie && no_band\)/\tif (!found \&\& no_band)/'
+mutant "a country IE keeps a channel its band has no rule for" \
+	's/\tif \(!found && country_ie && no_band\)/\tif (!found \&\& country_ie)/'
 mutant "the work writes to a wiphy that is going away" \
 	's/\treturn !off && registered;/\treturn registered;/'
 mutant "the work writes to a wiphy cfg80211 does not have" \

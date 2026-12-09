@@ -4498,6 +4498,7 @@ static u8 rtw_ap_ch_specific_chk(_adapter *adapter, u8 ch, u8 *bw, u8 *offset, c
 
 	while (!rtw_rfctl_chset_is_chbw_valid(rfctl, ch, *bw, *offset)
 		|| (rtw_odm_dfs_domain_unknown(dvobj) && rtw_is_dfs_chbw(ch, *bw, *offset))
+		|| !rtw_rfctl_chset_can_beacon(rfctl, ch, *bw, *offset)
 	) {
 		if (*bw > CHANNEL_WIDTH_20)
 			(*bw)--;
@@ -4509,6 +4510,13 @@ static u8 rtw_ap_ch_specific_chk(_adapter *adapter, u8 ch, u8 *bw, u8 *offset, c
 
 	if (rtw_odm_dfs_domain_unknown(dvobj) && rtw_is_dfs_chbw(ch, *bw, *offset)) {
 		RTW_WARN("%s DFS channel %u can't be used\n", caller, ch);
+		ret = _FAIL;
+		goto exit;
+	}
+
+	/* the wiphy's flags can still be those of the plan before (os_dep/linux/wifi_regd.c): the set in force decides */
+	if (!rtw_rfctl_chset_can_beacon(rfctl, ch, *bw, *offset)) {
+		RTW_WARN("%s ch:%u the channel plan in force allows no beacon there\n", caller, ch);
 		ret = _FAIL;
 		goto exit;
 	}
