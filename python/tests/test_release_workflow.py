@@ -77,7 +77,7 @@ def test_release_collects_every_dist_artifact_after_every_build():
     j = jobs(text())
     r = j['release']
     needs = re.search(r'needs:\s*\[([^\]]*)\]', r).group(1)
-    builds = [n for n in j if n not in ('release', 'publish')]
+    builds = [n for n in j if n not in ('release', 'publish', 'check')]
     assert set(x.strip() for x in needs.split(',')) == set(builds), (needs, builds)
     assert 'pattern: dist-*' in r and 'merge-multiple: true' in r
     assert 'contents: write' in r
@@ -97,3 +97,21 @@ def test_publish_uses_trusted_publishing_only():
 def test_publish_leaves_the_armv6_wheel_on_the_release_only():
     p = jobs(text())['publish']
     assert 'linux_armv6l' in p
+
+
+def test_every_action_is_pinned_to_a_commit():
+    # a tag or branch of an action can move under the release; a commit cannot (the version rides in a comment)
+    for line in text().splitlines():
+        m = re.search(r'uses:\s*(\S+)', line)
+        if m:
+            assert re.fullmatch(r'[\w.-]+/[\w.-]+@[0-9a-f]{40}', m.group(1)), line
+            assert '#' in line, line
+
+
+def test_nothing_is_built_or_published_before_the_checks_pass():
+    j = jobs(text())
+    assert 'check' in j
+    check = j['check']
+    assert 'make -C tools/api-manifest-test check' in check and 'python/tests' in check
+    for name in ('sdist', 'wheel-pure'):
+        assert re.search(r'needs:\s*\[?\s*check', j[name]), name
