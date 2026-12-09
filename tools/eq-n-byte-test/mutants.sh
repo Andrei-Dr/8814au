@@ -1,0 +1,76 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
+#
+# Proof that the checks can fail: take one rule at a time out of a scratch
+# copy of the driver's source, and require "make check" on that copy to fail.
+# A mutant that survives means the rule is not held by anything; a pattern
+# that no longer matches the source is an error too.
+#
+# Each entry: name | file | perl substitution applied to the whole file.
+set -u
+cd "$(dirname "$0")" || exit 2
+drv=${DRV:-../..}
+tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
+trap 'rm -rf "$tmp"' EXIT
+trap 'exit 130' HUP INT TERM
+fail=0 total=0
+only=${MUTANT_ONLY:-}
+
+scratch() {
+	rm -rf "$tmp" && mkdir -p "$tmp/t" "$tmp/src/hal" "$tmp/src/core/efuse" || exit 2
+	cp Makefile main.c "$tmp/t/" || exit 2
+	cp "$drv"/hal/hal_com.c "$drv"/hal/hal_com_phycfg.c "$tmp/src/hal/" || exit 2
+	cp "$drv"/core/efuse/rtw_efuse.c "$tmp/src/core/efuse/" || exit 2
+}
+passes() {
+	make -s -C "$tmp/t" HAL=../src/hal CORE=../src/core check >"$tmp/run.log" 2>&1
+}
+
+# The scratch copy must pass before anything is taken out of it.
+scratch
+if ! passes; then
+	echo "the scratch copy fails with nothing taken out (see $tmp/run.log)"
+	exit 2
+fi
+
+mutant() {
+	name=$1 file=$2 subst=$3
+	case $name in *"$only"*) ;; *) return ;; esac
+	total=$((total + 1))
+	scratch
+	perl -0pi -e "$subst" "$tmp/src/$file"
+	if cmp -s "$drv/$file" "$tmp/src/$file"; then
+		echo "STALE    $name: the pattern does not match $file"
+		fail=$((fail + 1))
+		return
+	fi
+	if passes; then
+		echo "SURVIVED $name"
+		fail=$((fail + 1))
+	else
+		echo "killed   $name"
+	fi
+}
+
+H=hal/hal_com.c
+P=hal/hal_com_phycfg.c
+
+mutant "eqNByte: the loop compares one byte more" $H \
+	's/(eqNByte\(\n.*?for \(i = 0; i < num)(; i\+\+\))/$1 + 1$2/s'
+mutant "eqNByte: a count of zero is equal" $H \
+	's/(eqNByte\(\n.*?)\tif \(num == 0\)\n\t\treturn _FALSE;\n/$1/s'
+mutant "ParseQualifiedString: a field of the size of its buffer fits" $H \
+	's/\tif \(n >= OutSize\)\n/\tif (n > OutSize)\n/'
+mutant "ParseQualifiedString: the end of the line does not end the search" $H \
+	's/\t\tif \(In\[\*Start\] == .\\0.\)\n\t\t\treturn _FALSE;\n//'
+mutant "phy_StoreSwingTable: one value more than the table is stored" $P \
+	's/(phy_StoreSwingTable\(\n.*?)n < size;/$1n <= size;/s'
+mutant "phy_StoreSwingTable: a store takes its bound from another size" $P \
+	's/(define STORE_SWING_TABLE\(_array\).*?ARRAY_SIZE\(_array\))/$1 + 1/s'
+mutant "phy_ParseTxPwrTrackLine: the data is cut into the group's buffer size" $P \
+	's/(&i, data, )data_sz/$1chnl_sz/'
+mutant "phy_ParseTxPwrTrackLine: a line one byte short is parsed" $P \
+	's/strlen\(szLine\) < 10/strlen(szLine) < 9/'
+
+echo "$((total - fail)) of $total mutants killed"
+[ "$fail" -eq 0 ]
