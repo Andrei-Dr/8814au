@@ -2,10 +2,14 @@
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 """monitor.sample: real frames have the v1 frame shape, the channel they were heard on, and exactly the
 radiotap fields monitor.profile declares."""
-from ._setup import alone_in_monitor, monitor, station
+import zlib
+
+from ._setup import alone_in_monitor, monitor, rtaps, station
 
 OP = 'monitor.sample'
 ARGS = {'max_frames': 64, 'timeout_ms': 3000}
+# fields whose absence must read null: a 0 there would be a value the header never carried
+NEVER_ZERO = ('freq', 'signal_dbm')
 
 
 def _frames(ctx, ifname, **kw):
@@ -30,29 +34,35 @@ def case_frame_shape(ctx):
 
 
 def case_payload(ctx):
+    """The raw bytes agree with the parsed header: the length field, and for a frame that carries its FCS the
+    CRC-32 of the frame against fcs_ok (computed here, independent of the reader)."""
     ifname = _sampling(ctx)
-    for f in _frames(ctx, ifname, payload=True):
+    frames = _frames(ctx, ifname, payload=True)
+    for f, rt in zip(frames, rtaps(ctx, frames)):
         ctx.expect(f['fcs_len'] in (0, 4), 'fcs_len %r' % f['fcs_len'])
         raw, dot11 = bytes.fromhex(f['rtap_raw']), bytes.fromhex(f['dot11'])
         ctx.expect(len(raw) >= 8 and raw[2] | raw[3] << 8 == len(raw), 'radiotap length field and bytes disagree')
         ctx.expect(len(dot11) >= 10, 'an 802.11 frame of %d bytes' % len(dot11))
+        if f['fcs_len'] == 4 and f['cap_len'] == f['len']:
+            good = zlib.crc32(dot11[:-4]) == int.from_bytes(dot11[-4:], 'little')
+            ctx.expect(rt.get('fcs_ok') is good, 'CRC-32 says %s, fcs_ok %r' % (good, rt.get('fcs_ok')))
 
 
 def case_every_frame_carries_the_channel(ctx):
     ifname = _sampling(ctx)
     alone_in_monitor(ctx)
     freq = ctx.result('iface.info', {'ifname': ifname})['freq']
-    bad = [f['rtap'].get('freq') for f in _frames(ctx, ifname) if f['rtap'].get('freq') != freq]
+    bad = [rt.get('freq') for rt in rtaps(ctx, _frames(ctx, ifname)) if rt.get('freq') != freq]
     ctx.expect(freq and not bad, 'iface.info freq %r; frames with another freq: %s' % (freq, bad[:10]))
 
 
 def case_declared_fields_and_only_those(ctx):
     ifname = _sampling(ctx)
     rx = ctx.result('monitor.profile', {'ifname': ifname})['radiotap_rx']
-    for f in _frames(ctx, ifname):
-        missing = [k for k in rx.get('always', []) if f['rtap'].get(k) is None]
-        present = [k for k in rx.get('never', []) if f['rtap'].get(k) is not None]
-        zeros = [k for k, v in f['rtap'].items() if v == 0 and k in ('freq', 'signal')]
+    for rt in rtaps(ctx, _frames(ctx, ifname)):
+        missing = [k for k in rx.get('always', []) if rt.get(k) is None]
+        present = [k for k in rx.get('never', []) if rt.get(k) is not None]
+        zeros = [k for k in NEVER_ZERO if rt.get(k) == 0]
         ctx.expect(not missing and not present and not zeros,
                    'declared always but missing %s, declared never but present %s, 0 for absent %s'
                    % (missing, present, zeros))

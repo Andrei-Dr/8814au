@@ -63,6 +63,15 @@ def alone_in_monitor(ctx):
     ctx.require(not others, 'not alone in monitor mode: %s up beside it' % others)
 
 
+def rtaps(ctx, frames):
+    """The parsed radiotap of every frame. A frame whose header the SDK could not read (rtap null, rtap_error set)
+    fails the case: the driver delivered a header the reader refuses, and leaving the frame out would hide it."""
+    bad = [f.get('rtap_error') for f in frames if f.get('rtap') is None]
+    ctx.expect(not bad, '%d of %d frames have no readable radiotap (first: %s)' % (len(bad), len(frames),
+                                                                                  bad[0] if bad else None))
+    return [f['rtap'] for f in frames]
+
+
 def gauges(ctx, ifname):
     """{name: value} of the mon_fcsfail gauges on IFNAME, or Skip when the module has none."""
     r = ctx.result('counters.read', {'ifname': ifname})

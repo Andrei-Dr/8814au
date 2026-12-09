@@ -3,7 +3,7 @@
 """iface.set_monitor_flags: fcsfail on and off moves the adapter's own gauge and not the vif's; a module whose
 manifest does not read the flag refuses it before anything is sent."""
 from ..kernel import net_iface, our_ifaces
-from ._setup import VIF, fcsfail_honored, gauges, monitor, station
+from ._setup import VIF, fcsfail_honored, gauges, monitor, rtaps, station
 
 OP = 'iface.set_monitor_flags'
 SAMPLE = {'max_frames': 200, 'timeout_ms': 5000}
@@ -12,7 +12,7 @@ SAMPLE = {'max_frames': 200, 'timeout_ms': 5000}
 def _bad_fcs(ctx, ifname):
     """How many sampled frames on IFNAME carry a bad FCS, of how many."""
     frames = ctx.result('monitor.sample', dict(SAMPLE, ifname=ifname))['frames']
-    return sum(1 for f in frames if f['rtap'].get('fcs_ok') is False), len(frames)
+    return sum(1 for rt in rtaps(ctx, frames) if rt.get('fcs_ok') is False), len(frames)
 
 
 def case_bad_fcs_frames_only_where_asked(ctx):
