@@ -608,6 +608,8 @@ static inline bool rtw_shared_key_in_place(const struct security_priv *sec, u32 
  * that key ID holds one of this association or BSS (grp_key_in_place). The
  * frame names the key ID, and a key ID that holds no key holds zeroes: a
  * frame anyone made under them would decrypt and pass its integrity check.
+ * For the same reason a reset or a resume writes the group key of key ID
+ * idx back to the CAM only when this holds.
  */
 static inline bool rtw_group_key_slot_ready(const struct security_priv *sec, u32 idx)
 {
@@ -665,6 +667,7 @@ static inline bool rtw_tx_shared_key_there(const struct security_priv *sec, u8 e
 }
 
 bool rtw_pairwise_key_reinstall(struct sta_info *psta, u8 cipher, const u8 *key, u32 key_len);
+bool rtw_pairwise_key_in_place(const struct sta_info *psta);
 void rtw_pairwise_key_remove(struct sta_info *psta);
 void rtw_shared_key_remove(struct security_priv *sec, u32 idx);
 bool rtw_group_key_reinstall(struct security_priv *sec, u32 idx, u8 cipher, const u8 *key, u32 key_len);

@@ -4027,11 +4027,14 @@ void rtw_ap_restore_network(_adapter *padapter)
 
 	rtw_startbss_cmd(padapter, RTW_CMDF_DIRECTLY);
 
-	if ((padapter->securitypriv.dot11PrivacyAlgrthm == _TKIP_) ||
-	    (padapter->securitypriv.dot11PrivacyAlgrthm == _AES_)) {
-		/* restore group key, WEP keys is restored in ips_leave() */
+	/*
+	 * The group key, WEP keys are restored in ips_leave(); only a key ID
+	 * that holds one: before its key it holds zeroes.
+	 */
+	if (((padapter->securitypriv.dot11PrivacyAlgrthm == _TKIP_) ||
+	     (padapter->securitypriv.dot11PrivacyAlgrthm == _AES_)) &&
+	    rtw_group_key_slot_ready(psecuritypriv, psecuritypriv->dot118021XGrpKeyid))
 		rtw_set_key(padapter, psecuritypriv, psecuritypriv->dot118021XGrpKeyid, 0, _FALSE);
-	}
 
 	_enter_critical_bh(&pstapriv->asoc_list_lock, &irqL);
 
@@ -4059,10 +4062,14 @@ void rtw_ap_restore_network(_adapter *padapter)
 		else if (psta->state & _FW_LINKED) {
 			rtw_sta_media_status_rpt(padapter, psta, 1);
 			Update_RA_Entry(padapter, psta);
-			/* pairwise key */
-			/* per sta pairwise key and settings */
-			if ((padapter->securitypriv.dot11PrivacyAlgrthm == _TKIP_) ||
-			    (padapter->securitypriv.dot11PrivacyAlgrthm == _AES_))
+			/*
+			 * The station's pairwise key, if it holds one: a station
+			 * linked before the end of its 4-way handshake holds
+			 * zeroes, which the CAM would then take for its key.
+			 */
+			if (((padapter->securitypriv.dot11PrivacyAlgrthm == _TKIP_) ||
+			     (padapter->securitypriv.dot11PrivacyAlgrthm == _AES_)) &&
+			    rtw_pairwise_key_in_place(psta))
 				rtw_setstakey_cmd(padapter, psta, UNICAST_KEY, _FALSE);
 		}
 	}

@@ -3439,6 +3439,20 @@ bool rtw_pairwise_key_reinstall(struct sta_info *psta, u8 cipher, const u8 *key,
 }
 
 /*
+ * Whether the station's entry holds a pairwise key the CAM may be given
+ * again (a reset or a resume that writes the keys back): one was handed
+ * over, and it was not taken away. Before that, from the association to the
+ * end of the 4-way handshake, the entry's key bytes are zeroes, and written
+ * to the CAM they would decrypt and encrypt frames under the all-zero key.
+ * The AP side's "none" keeps the mark, unlike rtw_pairwise_key_remove(),
+ * and names the cipher as none: that station holds no key either.
+ */
+bool rtw_pairwise_key_in_place(const struct sta_info *psta)
+{
+	return psta->bpairwise_key_installed == _TRUE && psta->dot118021XPrivacy != _NO_PRIVACY_;
+}
+
+/*
  * A station's pairwise key is taken away (a set-key call of "none" for the
  * AP's entry). Nothing of the key stays in the entry: the 802.1X port
  * shuts, as it is after a join, so that no data frame leaves in the clear

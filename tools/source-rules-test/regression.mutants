@@ -268,3 +268,19 @@ perl s/(void rtw_disassoc_cmd_callback\([^\n]*\n\{\n)/$1\tif (pcmd->res != H2C_S
 mutant regression 65 (commands.rules)
 file core/rtw_sta_mgt.c
 perl s/WRITE_ONCE\(psta->session, rtw_sta_session_issue\(&pstapriv->session_last\)\);/WRITE_ONCE(psta->session, rtw_sta_session_begin(psta->session));/
+
+# a resuming AP writes every linked station's pairwise key back, a station before its 4-way handshake included
+mutant regression 66 (keys.rules)
+file core/rtw_ap.c
+perl s/ &&\n\t\t\t    rtw_pairwise_key_in_place\(psta\)\)/)/
+
+# a resuming AP writes the group key back to a key ID that holds none
+mutant regression 67 (keys.rules)
+file core/rtw_ap.c
+perl s/ &&\n\t    rtw_group_key_slot_ready\(psecuritypriv, psecuritypriv->dot118021XGrpKeyid\)\)/)/
+
+# the pairwise key counts as in place after the AP side's "none" (the mark stays)
+mutant regression 68 (keys.rules)
+file core/rtw_security.c
+perl s/return psta->bpairwise_key_installed == _TRUE && psta->dot118021XPrivacy != _NO_PRIVACY_;/return psta->bpairwise_key_installed == _TRUE;/
+
