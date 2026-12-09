@@ -8,12 +8,18 @@
 Steps (each in a fresh venv made by PY with pip, cwd outside any checkout):
   build     wheel and sdist from a clone of REV: the wheel's version is the one __init__.py writes,
             it carries rtl8814au/_api, and as license files python/LICENSE (MIT) and LICENSES/ISC.txt (api/vendor); the sdist carries no driver file; a wheel built from
-            the sdist has the same members as the direct one
+            the sdist has the same members as the direct one.
+            The two wheels of one tree: with RTL8814AU_BUILD_C=0 the pure one (py3-none-any, Root-Is-Purelib
+            true, no compiled file, also when a stale helper lies in the source tree); with nothing set and
+            a compiler there, the same members plus the C capture helper, tagged cp311-abi3-<platform>,
+            Root-Is-Purelib false; without a compiler the pure one again; RTL8814AU_BUILD_C=require and no
+            compiler fails the build
   git       pip install "git+file://DIR@REV": imports, the manifest comes from rtl8814au/_api, and the
             installed `rtl8814au` script and `python -m rtl8814au` start (--version, describe, tools),
             driver.doctor, `ops` and a dry-run op answer the envelope this host must answer (judge_answers),
             and the installed CLI and object API dry-run an op over the commit's recorded fake transport and
-            send nothing
+            send nothing; the capture engine reports the helper present where one can be built (and it passes
+            the engine's own comparison with the Python implementation), absent elsewhere
   editable  pip install -e <clone>: the manifest comes from <clone>/api
 
 Needs network (pip fetches hatchling and pyroute2). One line per step, "install-check: N of M
@@ -37,9 +43,13 @@ import json, sys
 import rtl8814au
 from rtl8814au import manifest
 m = manifest.load()
+from rtl8814au import _capture
 print(json.dumps({"root": manifest.api_dir(), "methods": len(m.methods), "version": rtl8814au.__version__,
-                  "file": rtl8814au.__file__, "names": sorted(m.methods)}))
+                  "file": rtl8814au.__file__, "names": sorted(m.methods), "engine": _capture.engine_info(),
+                  "equivalence": _capture.equivalence(rounds=300)}))
 '''
+HELPER = 'rtl8814au/_capture/_fast.abi3.so'
+HELPER_SRC = os.path.join('python', 'src', 'rtl8814au', '_capture', '_fast.abi3.so')
 
 
 class Failed(Exception):
@@ -82,6 +92,37 @@ def wheel_members(path):
         return sorted(z.namelist())
 
 
+def wheel_facts(path):
+    """(the WHEEL file's Tag lines, its Root-Is-Purelib value, the compiled members) of a wheel."""
+    with zipfile.ZipFile(path) as z:
+        names = z.namelist()
+        text = z.read([n for n in names if n.endswith('.dist-info/WHEEL')][0]).decode()
+    lines = dict((k, [v for kk, v in (line.split(': ', 1) for line in text.splitlines() if ': ' in line) if kk == k])
+                 for k in ('Tag', 'Root-Is-Purelib'))
+    return lines['Tag'], lines['Root-Is-Purelib'], sorted(n for n in names if n.endswith(('.so', '.pyd', '.dylib')))
+
+
+def must_be_pure(path, why):
+    tags, purelib, compiled = wheel_facts(path)
+    if not path.endswith('-py3-none-any.whl') or tags != ['py3-none-any'] or purelib != ['true'] or compiled:
+        raise Failed('%s: the wheel must be the pure one, and is %s, Tag %s, Root-Is-Purelib %s, compiled %s'
+                     % (why, os.path.basename(path), tags, purelib, compiled))
+
+
+def helper_can_be_built(vpy, src, work):
+    """Can this interpreter build the C helper from the clone? (a compiler and Python.h are all it needs)"""
+    p = subprocess.run([vpy, os.path.join(src, 'python', 'hatch_build.py'), os.path.join(work, 'helper-probe')],
+                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    return p.returncode == 0
+
+
+def one_wheel(directory):
+    whl = [f for f in os.listdir(directory) if f.endswith('.whl')]
+    if len(whl) != 1:
+        raise Failed('expected one wheel in %s, found %s' % (directory, sorted(os.listdir(directory))))
+    return os.path.join(directory, whl[0])
+
+
 def check_wheel(names):
     if 'rtl8814au/_api/openrpc.json' not in names:
         raise Failed('wheel has no rtl8814au/_api/openrpc.json')
@@ -103,12 +144,18 @@ def step_build(a, work):
     run(['git', '-C', src, 'checkout', '-q', a.rev])
     vpy = venv(a.python, os.path.join(work, 'venv-build'))
     run([vpy, '-m', 'pip', 'install', '-q', 'build'])
+    can = helper_can_be_built(vpy, src, work)
+    # a helper somebody compiled into the source tree earlier: no build may pack it
+    with open(os.path.join(src, HELPER_SRC), 'wb') as f:
+        f.write(b'stale')
     dist = os.path.join(work, 'dist')
-    run([vpy, '-m', 'build', '-q', '--outdir', dist, src])
+    pure_env = dict(os.environ, RTL8814AU_BUILD_C='0')
+    run([vpy, '-m', 'build', '-q', '--outdir', dist, src], env=pure_env)
     whl = [f for f in os.listdir(dist) if f.endswith('.whl')]
     sd = [f for f in os.listdir(dist) if f.endswith('.tar.gz')]
     if len(whl) != 1 or len(sd) != 1:
         raise Failed('build made %s' % sorted(os.listdir(dist)))
+    must_be_pure(os.path.join(dist, whl[0]), 'RTL8814AU_BUILD_C=0')
     names = wheel_members(os.path.join(dist, whl[0]))
     metaname = check_wheel(names)
     with zipfile.ZipFile(os.path.join(dist, whl[0])) as z:
@@ -123,13 +170,53 @@ def step_build(a, work):
     bad = [m for m in members if m.startswith(DRIVER_TOPS) or m in DRIVER_FILES]
     if bad:
         raise Failed('sdist carries driver files: %s' % bad[:5])
+    compiled = [m for m in members if m.endswith(('.so', '.pyd', '.dylib', '.o'))]
+    if compiled:
+        raise Failed('sdist carries compiled files: %s' % compiled[:5])
+    for needed in ('python/hatch_build.py', 'python/src/rtl8814au/_capture/_cfast/core.c',
+                   'python/src/rtl8814au/_capture/_cfast/core.h', 'python/src/rtl8814au/_capture/_cfast/module.c'):
+        if needed not in members:
+            raise Failed('sdist lacks %s: a wheel built from it could never have the helper' % needed)
+    sdist = os.path.join(dist, sd[0])
     again = os.path.join(work, 'dist2')
-    run([vpy, '-m', 'pip', 'wheel', '-q', '--no-deps', '-w', again, os.path.join(dist, sd[0])])
-    whl2 = [f for f in os.listdir(again) if f.endswith('.whl')]
-    names2 = wheel_members(os.path.join(again, whl2[0]))
+    run([vpy, '-m', 'pip', 'wheel', '-q', '--no-deps', '-w', again, sdist], env=pure_env)
+    must_be_pure(one_wheel(again), 'RTL8814AU_BUILD_C=0, from the sdist')
+    names2 = wheel_members(one_wheel(again))
     if names2 != names:
         raise Failed('wheel from the sdist differs: %s' % sorted(set(names) ^ set(names2))[:5])
-    return '%s (%d members), %s (%d members), wheel from sdist identical' % (whl[0], len(names), sd[0], len(members))
+    # nothing set: the helper where it can be built, from the tree and from the sdist alike
+    env = dict(os.environ)
+    env.pop('RTL8814AU_BUILD_C', None)
+    said = []
+    for label, source in (('tree', src), ('sdist', sdist)):
+        out = os.path.join(work, 'dist-c-' + label)
+        run([vpy, '-m', 'pip', 'wheel', '-q', '--no-deps', '-w', out, source], env=env)
+        built = one_wheel(out)
+        if not can:
+            must_be_pure(built, 'no compiler, from the %s' % label)
+            continue
+        tags, purelib, compiled = wheel_facts(built)
+        name = os.path.basename(built)
+        if (compiled != [HELPER] or purelib != ['false'] or len(tags) != 1 or not tags[0].startswith('cp311-abi3-')
+                or tags[0].endswith('-any') or not name.endswith('-%s.whl' % tags[0])):
+            raise Failed('wheel with the helper, from the %s: %s, Tag %s, Root-Is-Purelib %s, compiled %s'
+                         % (label, name, tags, purelib, compiled))
+        with zipfile.ZipFile(built) as z:
+            if z.read(HELPER) == b'stale':
+                raise Failed('the wheel from the %s packs the stale helper of the source tree' % label)
+        if sorted(set(wheel_members(built)) - set([HELPER])) != [n for n in names]:
+            diff = sorted(set(wheel_members(built)) ^ set(names) ^ set([HELPER]))
+            raise Failed('the wheel with the helper differs from the pure one in more than the helper: %s' % diff[:5])
+        said.append(name)
+    # require: no helper is an error, not a pure wheel
+    require = dict(env, RTL8814AU_BUILD_C='require', CC='no-such-compiler-for-install-check')
+    p = subprocess.run([vpy, '-m', 'pip', 'wheel', '-q', '--no-deps', '-w', os.path.join(work, 'dist-req'), src],
+                       env=require, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    if p.returncode == 0:
+        raise Failed('RTL8814AU_BUILD_C=require without a compiler built %s' % os.listdir(os.path.join(work, 'dist-req')))
+    return '%s (%d members), %s (%d members), wheel from sdist identical; %s; require without a compiler fails' % (
+        whl[0], len(names), sd[0], len(members),
+        'with the helper %s (tree and sdist)' % said[0] if can else 'NO COMPILER HERE: the helper wheel was not built')
 
 
 def step_git(a, work):
@@ -138,6 +225,18 @@ def step_git(a, work):
     p = probe(vpy, work)
     if not p['root'].endswith(os.path.join('rtl8814au', '_api')) or 'site-packages' not in p['root']:
         raise Failed('manifest not from the installed package: %s' % p['root'])
+    engine = p['engine']['c_extension']
+    # pip built this install from source: with a compiler and Python.h here, it must have built the helper
+    toolchain = run([vpy, '-I', '-c', 'import os, shutil, sysconfig; print(int(bool(shutil.which((os.environ.get("CC") '
+                     'or "cc").split()[0])) and os.path.exists(os.path.join(sysconfig.get_paths()["include"], '
+                     '"Python.h"))))'], cwd=work).strip() == '1'
+    if toolchain and engine != 'present':
+        raise Failed('a compiler and Python.h are here, and the install has no C capture helper: %s' % p['engine'])
+    if engine == 'present':
+        if p['engine']['harvest'] != 'c' or p['equivalence']['status'] != 'pass':
+            raise Failed('the installed helper: engine %s, equivalence %s' % (p['engine'], p['equivalence']['verdict']))
+    elif engine != 'absent' or p['equivalence']['status'] != 'absent':
+        raise Failed('the capture engine of a fresh install says %s, %s' % (p['engine'], p['equivalence']))
     tests = os.path.join(work, 'tests-of-rev')
     os.mkdir(tests)
     arch = os.path.join(work, 'tests.tar')
@@ -147,8 +246,9 @@ def step_git(a, work):
             t.extractall(tests, filter='data')
         else:
             t.extractall(tests)
-    return 'manifest %s, %d methods; %s' % (p['root'].split('site-packages/')[1], p['methods'],
-                                            entry_points(vpy, work, p, os.path.join(tests, 'python', 'tests')))
+    return 'manifest %s, %d methods; capture helper %s; %s' % (
+        p['root'].split('site-packages/')[1], p['methods'], engine,
+        entry_points(vpy, work, p, os.path.join(tests, 'python', 'tests')))
 
 
 def entry_points(vpy, cwd, p, tests):

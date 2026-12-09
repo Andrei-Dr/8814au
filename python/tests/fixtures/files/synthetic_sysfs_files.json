@@ -1,0 +1,22 @@
+{
+ "fixture": "synthetic_sysfs_files",
+ "kernel": null,
+ "module": {
+  "name": "8814au",
+  "srcversion": "0123456789ABCDEF0123456",
+  "version": "v5.8.5.1_35583.20191029"
+ },
+ "osrelease": "6.1.21+",
+ "parameters": {
+  "rtw_country_code": "ZZ",
+  "rtw_initmac": "02:00:00:00:00:01",
+  "rtw_led_ctrl": "1"
+ },
+ "source": "synthetic",
+ "usb": {
+  "bcdDevice": "0000",
+  "idProduct": "8813",
+  "idVendor": "0bda",
+  "speed": "5000"
+ }
+}

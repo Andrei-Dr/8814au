@@ -12,6 +12,8 @@ Every program has the same parts:
     shape   at least 8 bytes, radiotap version 0, 8 <= it_len <= the frame's length, else KEEP ALL
     accept  return the bytes to store
 
+A program that stores a plain byte count of every frame has no shape part: it reads no byte of the frame.
+
 Two rules hold for every program. No load can fall outside the frame: the kernel ends a program with 0 on
 such a load, which would make the frame vanish uncounted, so the length is tested before the first load. And a
 frame whose header the filter cannot follow is kept whole, never dropped: the reader then reports it as
@@ -90,12 +92,19 @@ def fprog(insns):
 
 
 def _shape(store):
+    if type(store) is int:
+        # A byte count, as `tcpdump -s N`: the kernel stores min(the frame's length, N) of every frame. No
+        # byte of the frame is looked at, so nothing can be misread and no frame is treated differently.
+        if not 1 <= store <= 0xffffffff:
+            raise CaptureError('invalid_argument', 'a byte count to store must be at least 1, not %d' % store)
+        return [(_RET_K, 0, 0, store), ('reject',), (_RET_K, 0, 0, 0)]
     if store == 'radiotap':
         accept = [(_LD_MEM, 0, 0, 0), (_RET_A, 0, 0, 0)]                # the header's own length
     elif store == 'full':
         accept = [(_RET_K, 0, 0, SNAP_ALL)]
     else:
-        raise CaptureError('invalid_argument', 'store must be "radiotap" or "full", not %r' % (store,))
+        raise CaptureError('invalid_argument', 'store must be "radiotap", "full" or a byte count, not %r'
+                           % (store,))
     return [
         (_LD_LEN, 0, 0, 0),
         (_JGE_K, 0, 'keep_all', 8),                                     # before any load from the frame
@@ -127,7 +136,7 @@ def shape_program(store):
 
 def capture_program(linktype, store):
     """The filter of a capture on an interface of this link type. store: "radiotap" keeps the radiotap header
-    of each frame, "full" the whole frame."""
+    of each frame, "full" the whole frame, a whole number that many bytes of every frame."""
     guard = [
         (_LDH_ABS, 0, 0, _AD_HATYPE),
         (_JEQ_K, 0, 'reject', linktype),                                # an interface that left monitor mode delivers nothing

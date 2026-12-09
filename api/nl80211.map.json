@@ -1,5 +1,5 @@
 {
-  "$comment": "Hand-written. ops: each cfg80211_ops member of api/nl80211.json -> the nl80211 commands that reach it ([] = called by the kernel itself, no command). sets: for each attribute set the SDK encodes or decodes, keyed by its enum in api/vendor/nl80211.names.json (which gives every number), attribute name -> type. Types: u8 u16 u32 u64 s32 flag string binary mac; u32-list (binary of host-order u32s); nested:SET; list:SET (nested, children numbered from 1, each a nested SET); indexed:SET (nested, child type = an index, each a nested SET); u32-items (nested, every child a u32); flags:ENUM (nested, child type = an ENUM value, each a flag); bitmask:ENUM (a u32 whose bits are ENUM values). Rule C3 of tools/api-manifest-test keeps this file closed over the facts and the vendored names. ciphers: each suite selector is OUI:type as IEEE Std 802.11-2020 assigns it (Table 9-180, cipher suite selectors) (00-0f-ac:1 WEP-40, :2 TKIP, :4 CCMP-128, :5 WEP-104, :6 BIP-CMAC-128); a suite the driver source #defines itself (WLAN_CIPHER_SUITE_SMS4, the WAPI suite 00-14-72:1) is checked against that #define by C3.",
+  "$comment": "Hand-written. ops: each cfg80211_ops member of api/nl80211.json -> the nl80211 commands that reach it ([] = called by the kernel itself, no command). sets: for each attribute set the SDK encodes or decodes, keyed by its enum in api/vendor/nl80211.names.json (which gives every number), attribute name -> type. Types: u8 u16 u32 u64 s8 s32 flag string binary mac; u32-list (binary of host-order u32s); nested:SET; list:SET (nested, children numbered from 1, each a nested SET); indexed:SET (nested, child type = an index, each a nested SET); u32-items (nested, every child a u32); flags:ENUM (nested, child type = an ENUM value, each a flag); bitmask:ENUM (a u32 whose bits are ENUM values). Rule C3 of tools/api-manifest-test keeps this file closed over the facts and the vendored names. ciphers: each suite selector is OUI:type as IEEE Std 802.11-2020 assigns it (Table 9-180, cipher suite selectors) (00-0f-ac:1 WEP-40, :2 TKIP, :4 CCMP-128, :5 WEP-104, :6 BIP-CMAC-128); a suite the driver source #defines itself (WLAN_CIPHER_SUITE_SMS4, the WAPI suite 00-14-72:1) is checked against that #define by C3.",
   "ops": {
     "change_virtual_intf": ["NL80211_CMD_SET_INTERFACE"],
     "add_key": ["NL80211_CMD_NEW_KEY"],
@@ -69,7 +69,8 @@
     "dump_survey": ["NL80211_CMD_GET_SURVEY"],
     "external_auth": ["NL80211_CMD_EXTERNAL_AUTH"]
   },
-  "advertised_commands": ["NL80211_CMD_NEW_INTERFACE", "NL80211_CMD_SET_INTERFACE", "NL80211_CMD_NEW_KEY", "NL80211_CMD_START_AP", "NL80211_CMD_NEW_STATION", "NL80211_CMD_NEW_MPATH", "NL80211_CMD_SET_MESH_CONFIG", "NL80211_CMD_SET_BSS", "NL80211_CMD_AUTHENTICATE", "NL80211_CMD_ASSOCIATE", "NL80211_CMD_DEAUTHENTICATE", "NL80211_CMD_DISASSOCIATE", "NL80211_CMD_JOIN_IBSS", "NL80211_CMD_JOIN_MESH", "NL80211_CMD_SET_PMKSA", "NL80211_CMD_DEL_PMKSA", "NL80211_CMD_FLUSH_PMKSA", "NL80211_CMD_REMAIN_ON_CHANNEL", "NL80211_CMD_SET_TX_BITRATE_MASK", "NL80211_CMD_FRAME", "NL80211_CMD_FRAME_WAIT_CANCEL", "NL80211_CMD_SET_WIPHY_NETNS", "NL80211_CMD_SET_CHANNEL", "NL80211_CMD_TDLS_MGMT", "NL80211_CMD_TDLS_OPER", "NL80211_CMD_START_SCHED_SCAN", "NL80211_CMD_PROBE_CLIENT", "NL80211_CMD_SET_NOACK_MAP", "NL80211_CMD_REGISTER_BEACONS", "NL80211_CMD_START_P2P_DEVICE", "NL80211_CMD_SET_MCAST_RATE", "NL80211_CMD_TESTMODE", "NL80211_CMD_CONNECT", "NL80211_CMD_DISCONNECT"],
+  "advertised_commands": ["NL80211_CMD_NEW_INTERFACE", "NL80211_CMD_SET_INTERFACE", "NL80211_CMD_NEW_KEY", "NL80211_CMD_START_AP", "NL80211_CMD_NEW_STATION", "NL80211_CMD_NEW_MPATH", "NL80211_CMD_SET_MESH_CONFIG", "NL80211_CMD_SET_BSS", "NL80211_CMD_AUTHENTICATE", "NL80211_CMD_ASSOCIATE", "NL80211_CMD_DEAUTHENTICATE", "NL80211_CMD_DISASSOCIATE", "NL80211_CMD_JOIN_IBSS", "NL80211_CMD_JOIN_MESH", "NL80211_CMD_SET_PMKSA", "NL80211_CMD_DEL_PMKSA", "NL80211_CMD_FLUSH_PMKSA", "NL80211_CMD_REMAIN_ON_CHANNEL", "NL80211_CMD_SET_TX_BITRATE_MASK", "NL80211_CMD_FRAME", "NL80211_CMD_FRAME_WAIT_CANCEL", "NL80211_CMD_SET_WIPHY_NETNS", "NL80211_CMD_SET_CHANNEL", "NL80211_CMD_TDLS_MGMT", "NL80211_CMD_TDLS_OPER", "NL80211_CMD_START_SCHED_SCAN", "NL80211_CMD_PROBE_CLIENT", "NL80211_CMD_SET_NOACK_MAP", "NL80211_CMD_REGISTER_BEACONS", "NL80211_CMD_START_P2P_DEVICE", "NL80211_CMD_SET_MCAST_RATE", "NL80211_CMD_TESTMODE", "NL80211_CMD_CONNECT", "NL80211_CMD_DISCONNECT", "NL80211_CMD_CRIT_PROTOCOL_START", "NL80211_CMD_CRIT_PROTOCOL_STOP", "NL80211_CMD_CHANNEL_SWITCH", "NL80211_CMD_SET_QOS_MAP", "NL80211_CMD_ADD_TX_TS", "NL80211_CMD_SET_MULTICAST_TO_UNICAST", "NL80211_CMD_UPDATE_CONNECT_PARAMS", "NL80211_CMD_UPDATE_FT_IES", "NL80211_CMD_SET_SAR_SPECS"],
+  "advertised_source": {"file": "net/wireless/nl80211.c", "tag": "v6.12", "sha256": "6eaee12fd4c1df0c1287caac5adee518444a657da17609a70769f0f3bc7f4b59"},
   "ciphers": {"WLAN_CIPHER_SUITE_WEP40": "00-0f-ac:1", "WLAN_CIPHER_SUITE_TKIP": "00-0f-ac:2",
               "WLAN_CIPHER_SUITE_CCMP": "00-0f-ac:4", "WLAN_CIPHER_SUITE_WEP104": "00-0f-ac:5",
               "WLAN_CIPHER_SUITE_AES_CMAC": "00-0f-ac:6", "WLAN_CIPHER_SUITE_SMS4": "00-14-72:1"},
@@ -91,6 +92,7 @@
       "NL80211_ATTR_CHANNEL_WIDTH": "u32",
       "NL80211_ATTR_CENTER_FREQ1": "u32",
       "NL80211_ATTR_CENTER_FREQ2": "u32",
+      "NL80211_ATTR_WIPHY_TX_POWER_SETTING": "u32",
       "NL80211_ATTR_WIPHY_TX_POWER_LEVEL": "s32",
       "NL80211_ATTR_MNTR_FLAGS": "flags:nl80211_mntr_flags",
       "NL80211_ATTR_SPLIT_WIPHY_DUMP": "flag",
@@ -111,7 +113,12 @@
       "NL80211_ATTR_WIPHY_FRAG_THRESHOLD": "u32",
       "NL80211_ATTR_WIPHY_RTS_THRESHOLD": "u32",
       "NL80211_ATTR_ROAM_SUPPORT": "flag",
-      "NL80211_ATTR_VENDOR_DATA": "binary"
+      "NL80211_ATTR_VENDOR_DATA": "binary",
+      "NL80211_ATTR_REG_ALPHA2": "string",
+      "NL80211_ATTR_REG_RULES": "list:nl80211_reg_rule_attr",
+      "NL80211_ATTR_DFS_REGION": "u8",
+      "NL80211_ATTR_USER_REG_HINT_TYPE": "u32",
+      "NL80211_ATTR_WIPHY_SELF_MANAGED_REG": "flag"
     },
     "nl80211_band_attr": {
       "NL80211_BAND_ATTR_FREQS": "list:nl80211_frequency_attr",
@@ -126,6 +133,8 @@
       "NL80211_FREQUENCY_ATTR_RADAR": "flag",
       "NL80211_FREQUENCY_ATTR_MAX_TX_POWER": "u32",
       "NL80211_FREQUENCY_ATTR_DFS_STATE": "u32",
+      "NL80211_FREQUENCY_ATTR_DFS_TIME": "u32",
+      "NL80211_FREQUENCY_ATTR_DFS_CAC_TIME": "u32",
       "NL80211_FREQUENCY_ATTR_NO_HT40_MINUS": "flag",
       "NL80211_FREQUENCY_ATTR_NO_HT40_PLUS": "flag",
       "NL80211_FREQUENCY_ATTR_NO_80MHZ": "flag",
@@ -143,6 +152,16 @@
     "nl80211_iface_limit_attrs": {
       "NL80211_IFACE_LIMIT_MAX": "u32",
       "NL80211_IFACE_LIMIT_TYPES": "flags:nl80211_iftype"
+    },
+    "nl80211_reg_rule_attr": {
+      "NL80211_ATTR_REG_RULE_FLAGS": "bitmask:nl80211_reg_rule_flags",
+      "NL80211_ATTR_FREQ_RANGE_START": "u32",
+      "NL80211_ATTR_FREQ_RANGE_END": "u32",
+      "NL80211_ATTR_FREQ_RANGE_MAX_BW": "u32",
+      "NL80211_ATTR_POWER_RULE_MAX_ANT_GAIN": "u32",
+      "NL80211_ATTR_POWER_RULE_MAX_EIRP": "u32",
+      "NL80211_ATTR_DFS_CAC_TIME": "u32",
+      "NL80211_ATTR_POWER_RULE_PSD": "s8"
     }
   }
 }

@@ -21,14 +21,15 @@ or a tool exported for an LLM harness. AGENTS.md says how to use them; this file
 | `not_found` | the interface, adapter or name does not exist | Run iface.list or adapter.list and use a name they return; names change when an adapter is replugged. | no |
 | `not_our_driver` | the interface or wiphy is not bound to this driver (the module api/params.json names) | Use an interface of this driver (iface.list lists only those); the SDK does not manage other drivers' adapters. | no |
 | `permission` | the process lacks the capability the error names | Run with the capability the error names (the op's x-privilege; driver.doctor shows what this process has). | no |
-| `unsupported` | the op cannot run here: a requirement (x-requires) does not hold for the loaded module, the host is not Linux, or this SDK build lacks the op (nothing was sent); or the kernel answered EOPNOTSUPP (errno set: the request was sent and refused) | Do not retry unchanged. The message names what is missing; ops.list and monitor.profile show what the loaded module and this build offer. Off Linux, run on the adapter's Linux host. | no |
-| `invalid_argument` | an argument fails its schema or the op's rules (also a command-line usage error), or the kernel answered EINVAL (extack attached) | Fix the argument the message or extack names (the op's parameter schemas are in docs/API.md). Do not retry unchanged. | no |
+| `unsupported` | a requirement of the op (x-requires) does not hold for the loaded module: the driver cannot do this; nothing was sent | Do not retry unchanged. The message names the requirement that does not hold; ops.list and monitor.profile show what the loaded module offers. | no |
+| `invalid_argument` | an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached) | Fix the argument the message, the hint or extack names (the op's parameter schemas are in docs/API.md). Do not retry unchanged. | no |
 | `busy` | the kernel answered EBUSY, or the SDK saw beforehand that it would (one monitor vif more than the build takes per adapter: api/nl80211.json monitor_vif) | The adapter is in a state that refuses this (it has every monitor vif the build takes, or another program holds it); change that state (iface.del for a vif), then call again. | no |
 | `no_device` | the device went away (ENODEV) | The adapter or interface went away (unplugged, module reloaded). Run adapter.list again before any other call. | no |
 | `timeout` | the op did not finish within its timeout | Read the state back before retrying; writes are idempotent, so repeating the call is safe. | yes |
 | `drift` | strict mode: the module's API MAJOR differs from the SDK's, writes refused | The module was built from another API major than this SDK. Use the SDK from the module's source tree; reads still work. | no |
-| `kernel` | any other errno, including EPERM after the privilege check passed (the driver refused); errno and errno_name say which | An errno the SDK does not classify; errno, errno_name and extack say which. Report it with the output of driver.identity. | no |
-| `wrong_state` | the interface's live state does not meet the op's x-preconditions; nothing was sent; the hint names the op that fixes it | Nothing was sent. Run the op this error's own hint names (the fixed_by of the op's x-preconditions, such as iface.set_type), then repeat the call. | no |
+| `kernel` | any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which | An errno the SDK does not classify; errno, errno_name and extack say which. Report it with the output of driver.identity. | no |
+| `wrong_state` | a live state refuses the op: the interface's (the op's x-preconditions) or the loaded module's (a parameter it reads only at load); nothing was sent; the hint names the op, or the module reload, that fixes it | Nothing was sent. Do what this error's own hint names (the op of the x-preconditions' fixed_by, such as iface.set_type, or a module reload with the parameter), then repeat the call. | no |
+| `unavailable` | this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent | Do not retry here. Off Linux, run on the adapter's Linux host; ops.list shows which ops this build runs. | no |
 
 ## Operations
 
@@ -49,10 +50,14 @@ or a tool exported for an LLM harness. AGENTS.md says how to use them; this file
 | `monitor.capture` | pending | read | CAP_NET_RAW | no | 1.0 | Capture frames from a monitor interface into a new pcap or pcapng file until a bound is reached (a duration, a frame count or a file size; at least one is required), and return what was written with the capture report. The frames go from the kernel's ring to the file unparsed; a pcapng file names the module that captured it (rtw_api, srcversion, capture profile) in its interface block. |
 | `link.set_state` | `Interface.link.set_state` | disruptive | CAP_NET_ADMIN | yes | 1.0 | Bring an interface up or down (rtnetlink, as ip link set up/down). |
 | `iface.set_type` | `Interface.set_type` | disruptive | CAP_NET_ADMIN | yes | 1.0 | Change an interface's type (station, monitor, ap, adhoc), as iw dev IF set type. A type change to monitor starts with no monitor flags. |
-| `iface.set_monitor_flags` | `Interface.set_monitor_flags` | reversible | CAP_NET_ADMIN | yes | 1.0 | Set the monitor flags of a monitor interface, as iw dev IF set monitor FLAGS: the flags given replace the old ones ([] clears them). v1 offers fcsfail only, the one flag this driver reads; it is refused (nothing sent) on a module that does not read it, and so is any request on the monitor vif of such a module (its driver would apply it to the adapter's interface). |
-| `iface.set_channel` | `Interface.set_channel` | reversible | CAP_NET_ADMIN | yes | 1.0 | Tune a monitor interface: frequency in MHz, width in MHz and, where the frequency alone does not say it, the center frequency; the frequencies and widths this adapter offers now are in adapter.capabilities, and any other is refused before sending (a disabled channel with wrong_state). The result is the channel read back from the driver. |
+| `iface.set_monitor_flags` | `Interface.set_monitor_flags` | reversible | CAP_NET_ADMIN | yes | 1.0 | Set the monitor flags of a monitor interface, as iw dev IF set monitor FLAGS: the flags given replace the old ones ([] clears them). v1 offers fcsfail only, the one flag this driver reads; it is refused (nothing sent) on a module that does not read it, and so is any request on the monitor vif of such a module (its driver would apply it to the adapter's interface). On a module that reads no flag, [] is already in force: nothing is sent (the driver would re-open the interface for it). |
+| `iface.set_channel` | `Interface.set_channel` | reversible | CAP_NET_ADMIN | yes | 1.0 | Tune a monitor interface: frequency in MHz, width in MHz and, where the frequency alone does not say it, the center frequency; the frequencies and widths this adapter offers now are in adapter.capabilities, and any other is refused before sending with invalid_argument (a channel the regulatory domain disables too, as the kernel would answer EINVAL). The result is the channel read back from the driver. |
 | `iface.add_monitor` | `Adapter.iface.add_monitor` | reversible | CAP_NET_ADMIN | yes | 1.0 | Add a monitor vif on an adapter, as iw dev IF interface add NAME type monitor [flags]. One more vif than the driver takes per adapter (api/nl80211.json monitor_vif) is busy: refused before sending on a module this manifest describes, by the kernel on any other. |
 | `iface.del` | `Interface.del_` | disruptive | CAP_NET_ADMIN | yes | 1.0 | Delete a virtual interface (a monitor vif), as iw dev IF del. Deleting one that is not there reports changed false. |
+| `iface.set_txpower` | `Interface.set_txpower` | reversible | CAP_NET_ADMIN | yes | 1.0 | Set the TX power, as iw dev IF set txpower auto \| limit MBM \| fixed MBM, in nl80211's words: automatic = the power the calibration, the power-by-rate table and the driver's default offset give each rate; limited = the same, no rate above mbm; fixed = every rate at mbm. The power is per transmit path, in mBm (1/100 dBm). This driver keeps one power per adapter (scope adapter): every interface of the adapter changes. The result reads back the power in force (tx_power_mbm, as iface.info shows it), never echoes the request. |
+| `reg.get` | `Adapter.reg.get` | read | none | yes | 1.0 | The regulatory domain in force, as iw reg get: the kernel's global domain (alpha2, DFS region, rules), and per adapter of this driver the domain the wiphy holds of its own (this driver registers a custom domain) and its channels as the kernel has them now (disabled, no_ir, radar, the limit flags, max TX power, DFS state), with the driver's channel plan in force (plan) when the module reports it. |
+| `reg.set` | `client().reg.set` | persistent | CAP_NET_ADMIN | yes | 1.0 | Tell the kernel the country to use, as iw reg set ALPHA2 (00 = world): a user regulatory hint, system-wide, for every wireless adapter of the machine. The kernel applies a hint asynchronously and may drop it (a code its regulatory database lacks, a hint that comes while an earlier one is not yet applied); the op sends it, waits for the global domain to change and for each adapter that reports its channel plan to take the country, then reads the domain back with the adapters' channels. The result says what the kernel has in force, not what was asked. |
+| `params.set` | `client().params.set` | reversible | root | yes | 1.0 | Write a module parameter the driver reads after load (params.read shows it as live: true) through /sys/module/MODULE/parameters, and read it back. A parameter read only at load, or read-only, is refused with nothing written (wrong_state: the module is loaded); its hint says how to set it at load. In force until the module is reloaded. |
 
 ### driver.identity
 
@@ -70,7 +75,7 @@ Which module is loaded and which manifest it was built from: version, srcversion
 | Transport | sysfs `{"paths": ["/sys/module/MODULE/{version,srcversion,parameters/rtw_api}", "/sys/class/ieee80211/*/device", "/sys/class/ieee80211/*/device/driver/module", "/sys/class/ieee80211/*/device/../idVendor", "/sys/class/ieee80211/*/device/../idProduct", "/sys/class/ieee80211/*/device/../bcdDevice", "/sys/class/ieee80211/*/device/../speed", "/sys/class/ieee80211/*/device/../busnum", "/sys/class/ieee80211/*/device/../devnum"]}` |
 | Transport | procfs `{"paths": ["/proc/sys/kernel/osrelease"]}` |
 | Transport | nl80211 `{"attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"], "cmd": "NL80211_CMD_GET_WIPHY"}` |
-| Errors | `unsupported`, `invalid_argument`, `no_device`, `timeout`, `kernel` |
+| Errors | `invalid_argument`, `no_device`, `timeout`, `kernel`, `unavailable` |
 
 Parameters: none.
 
@@ -101,7 +106,7 @@ Its `result`:
         "id_vendor": "0bda",
         "speed_mbps": 5000
       },
-      "wiphy": 85
+      "wiphy": 207
     }
   ],
   "capture_engine": {
@@ -139,7 +144,7 @@ What this process can do here: its capabilities, the module, the pyroute2 in use
 | Transport | sysfs `{"paths": ["/sys/module/MODULE", "/sys/class/ieee80211/*/device/driver/module"]}` |
 | Transport | nl80211 `{"attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"], "cmd": "NL80211_CMD_GET_WIPHY"}` |
 | Transport | procfs `{"paths": ["/proc/self/status"]}` |
-| Errors | `unsupported`, `invalid_argument`, `no_device`, `timeout`, `kernel` |
+| Errors | `invalid_argument`, `no_device`, `timeout`, `kernel`, `unavailable` |
 
 Parameters: none.
 
@@ -211,6 +216,10 @@ Its `result`:
       "may_run": false,
       "reason": "this process lacks CAP_NET_ADMIN"
     },
+    "iface.set_txpower": {
+      "may_run": false,
+      "reason": "this process lacks CAP_NET_ADMIN"
+    },
     "iface.set_type": {
       "may_run": false,
       "reason": "this process lacks CAP_NET_ADMIN"
@@ -242,6 +251,18 @@ Its `result`:
     "params.read": {
       "may_run": true,
       "reason": null
+    },
+    "params.set": {
+      "may_run": true,
+      "reason": null
+    },
+    "reg.get": {
+      "may_run": true,
+      "reason": null
+    },
+    "reg.set": {
+      "may_run": false,
+      "reason": "this process lacks CAP_NET_ADMIN"
     }
   },
   "problems": [
@@ -267,7 +288,7 @@ Every op of this catalog with its safety class, privilege and, against the loade
 | Transport | local |
 | Transport | nl80211 `{"attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"], "cmd": "NL80211_CMD_GET_WIPHY"}` |
 | Transport | sysfs `{"paths": ["/sys/class/ieee80211/*/device/driver/module"]}` |
-| Errors | `unsupported`, `invalid_argument`, `no_device`, `timeout`, `kernel` |
+| Errors | `invalid_argument`, `no_device`, `timeout`, `kernel`, `unavailable` |
 
 Parameters:
 
@@ -394,6 +415,14 @@ Its `result`:
       "reason": "not implemented in this SDK build: the catalog lists it ahead of its code (api/pending.json); nothing was sent",
       "safety": "read",
       "summary": "Capture frames from a monitor interface into a new pcap or pcapng file until a bound is reached (a duration, a frame count or a file size; at least one is required), and return what was written with the capture report. The frames go from the kernel's ring to the file unparsed; a pcapng file names the module that captured it (rtw_api, srcversion, capture profile) in its interface block."
+    },
+    {
+      "available": true,
+      "name": "reg.get",
+      "privilege": "none",
+      "reason": null,
+      "safety": "read",
+      "summary": "The regulatory domain in force, as iw reg get: the kernel's global domain (alpha2, DFS region, rules), and per adapter of this driver the domain the wiphy holds of its own (this driver registers a custom domain) and its channels as the kernel has them now (disabled, no_ir, radar, the limit flags, max TX power, DFS state), with the driver's channel plan in force (plan) when the module reports it."
     }
   ]
 }
@@ -459,7 +488,7 @@ The wiphys bound to this driver, each with its interfaces; wiphys of other drive
 | Transport | nl80211 `{"attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"], "cmd": "NL80211_CMD_GET_WIPHY"}` |
 | Transport | nl80211 `{"attrs": [], "cmd": "NL80211_CMD_GET_INTERFACE"}` |
 | Transport | sysfs `{"paths": ["/sys/class/ieee80211/*/device/driver", "/sys/class/ieee80211/*/device/driver/module"]}` |
-| Errors | `permission`, `unsupported`, `invalid_argument`, `no_device`, `timeout`, `kernel` |
+| Errors | `permission`, `invalid_argument`, `no_device`, `timeout`, `kernel`, `unavailable` |
 
 Parameters: none.
 
@@ -483,7 +512,7 @@ Its `result`:
         "wlan0"
       ],
       "phy": "phy0",
-      "wiphy": 85
+      "wiphy": 207
     }
   ],
   "other_drivers": 1
@@ -507,7 +536,7 @@ What the loaded module tells cfg80211 about one adapter (split wiphy dump): inte
 | Transport | nl80211 `{"attrs": ["NL80211_ATTR_WIPHY", "NL80211_ATTR_SPLIT_WIPHY_DUMP"], "cmd": "NL80211_CMD_GET_WIPHY"}` |
 | Transport | nl80211 `{"attrs": [], "cmd": "NL80211_CMD_GET_PROTOCOL_FEATURES"}` |
 | Transport | sysfs `{"paths": ["/sys/class/ieee80211/*/device/driver/module"]}` |
-| Errors | `not_found`, `not_our_driver`, `unsupported`, `invalid_argument`, `no_device`, `timeout`, `kernel` |
+| Errors | `not_found`, `not_our_driver`, `invalid_argument`, `no_device`, `timeout`, `kernel`, `unavailable` |
 
 Parameters:
 
@@ -636,7 +665,7 @@ Its `result`:
   "software_iftypes": [
     "monitor"
   ],
-  "wiphy": 85
+  "wiphy": 207
 }
 ```
 
@@ -657,7 +686,7 @@ The network interfaces of this driver's adapters: name, index, wiphy, type, MAC.
 | Transport | nl80211 `{"attrs": [], "cmd": "NL80211_CMD_GET_INTERFACE"}` |
 | Transport | nl80211 `{"attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"], "cmd": "NL80211_CMD_GET_WIPHY"}` |
 | Transport | sysfs `{"paths": ["/sys/class/ieee80211/*/device/driver/module"]}` |
-| Errors | `not_found`, `not_our_driver`, `unsupported`, `invalid_argument`, `no_device`, `timeout`, `kernel` |
+| Errors | `not_found`, `not_our_driver`, `invalid_argument`, `no_device`, `timeout`, `kernel`, `unavailable` |
 
 Parameters:
 
@@ -681,11 +710,11 @@ Its `result`:
 {
   "interfaces": [
     {
-      "ifindex": 152,
+      "ifindex": 319,
       "ifname": "wlan0",
       "iftype": "monitor",
       "mac": "02:00:00:00:00:01",
-      "wiphy": 85
+      "wiphy": 207
     }
   ]
 }
@@ -709,7 +738,7 @@ One interface: type, MAC, operating frequency and width, TX power level, link st
 | Transport | rtnetlink |
 | Transport | nl80211 `{"attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"], "cmd": "NL80211_CMD_GET_WIPHY"}` |
 | Transport | sysfs `{"paths": ["/sys/class/ieee80211/*/device/driver/module"]}` |
-| Errors | `not_found`, `not_our_driver`, `unsupported`, `invalid_argument`, `no_device`, `timeout`, `kernel` |
+| Errors | `not_found`, `not_our_driver`, `invalid_argument`, `no_device`, `timeout`, `kernel`, `unavailable` |
 
 Parameters:
 
@@ -721,7 +750,7 @@ Result `interface`: [IfaceInfo](#ifaceinfo)
 
 Example: a monitor interface
 
-Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, get_interface_by_ifindex, link_state (python/tests/owed.json). One adapter's answer: yours reports its own.
+Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, link_state (python/tests/owed.json). One adapter's answer: yours reports its own.
 
 ```sh
 python -m rtl8814au iface.info --args '{"ifname": "wlan0"}'
@@ -733,14 +762,14 @@ Its `result`:
 {
   "center_freq1": 2437,
   "freq": 2437,
-  "ifindex": 152,
+  "ifindex": 319,
   "ifname": "wlan0",
   "iftype": "monitor",
   "mac": "02:00:00:00:00:01",
-  "tx_power_mbm": 1800,
+  "tx_power_mbm": null,
   "up": true,
   "width": "20_noht",
-  "wiphy": 85
+  "wiphy": 207
 }
 ```
 
@@ -763,7 +792,7 @@ The driver's ethtool -S counters of an interface, each with kind, scope, unit an
 | Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX"], "cmd": "NL80211_CMD_GET_INTERFACE"}` |
 | Transport | nl80211 `{"attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"], "cmd": "NL80211_CMD_GET_WIPHY"}` |
 | Transport | procfs `{"paths": ["/proc/sys/kernel/random/boot_id"]}` |
-| Errors | `not_found`, `not_our_driver`, `unsupported`, `invalid_argument`, `no_device`, `timeout`, `kernel` |
+| Errors | `not_found`, `not_our_driver`, `invalid_argument`, `no_device`, `timeout`, `kernel`, `unavailable` |
 
 Parameters:
 
@@ -815,7 +844,7 @@ Its `result`:
   ],
   "epoch": {
     "boot_id": "00000000-0000-4000-8000-000000000000",
-    "ifindex": 152,
+    "ifindex": 319,
     "rtw_api": "1.0+499a6a11d726",
     "srcversion": "0123456789ABCDEF0123456",
     "usb_devnum": 3
@@ -839,7 +868,7 @@ The module parameters of the loaded module as /sys/module/MODULE/parameters show
 | Python | `client().params.read(*, names=None, timeout_ms=None)` |
 | Tool | `rtl8814au_params_read`; options: timeout_ms |
 | Transport | sysfs `{"paths": ["/sys/module/MODULE/parameters/*", "/sys/module/MODULE/parameters"]}` |
-| Errors | `not_found`, `invalid_argument`, `timeout`, `kernel` |
+| Errors | `not_found`, `invalid_argument`, `timeout`, `kernel`, `unavailable` |
 
 Parameters:
 
@@ -854,7 +883,7 @@ Example: one parameter
 Generated by python/tests/catalog_examples.py from no kernel answer; modeled, not yet recorded: files (python/tests/owed.json). One adapter's answer: yours reports its own.
 
 ```sh
-python -m rtl8814au params.read --args '{"names": ["rtw_inject_hold_us"]}'
+python -m rtl8814au params.read --args '{"names": ["rtw_drv_log_level"]}'
 ```
 
 Its `result`:
@@ -864,14 +893,14 @@ Its `result`:
   "labeled": true,
   "params": [
     {
-      "default": "0",
+      "default": "1",
       "live": true,
-      "name": "rtw_inject_hold_us",
+      "name": "rtw_drv_log_level",
       "perm": "0644",
       "read_after_load": true,
-      "text": "Monitor injection: hold a frame up to this many us so that the next ones share its USB transfer (see above)",
+      "text": "Log level: 0 = none, 1 = always ... 5 = debug; 6 and above count as 5 (see above)",
       "type": "uint",
-      "value": "0"
+      "value": "1"
     }
   ]
 }
@@ -896,7 +925,7 @@ The capture profile of an interface: which monitor flags the driver honors, whic
 | Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX"], "cmd": "NL80211_CMD_GET_INTERFACE"}` |
 | Transport | nl80211 `{"attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"], "cmd": "NL80211_CMD_GET_WIPHY"}` |
 | Transport | sysfs `{"paths": ["/sys/class/ieee80211/*/device/driver/module"]}` |
-| Errors | `not_found`, `not_our_driver`, `unsupported`, `invalid_argument`, `no_device`, `timeout`, `kernel` |
+| Errors | `not_found`, `not_our_driver`, `invalid_argument`, `no_device`, `timeout`, `kernel`, `unavailable` |
 
 Parameters:
 
@@ -1028,63 +1057,10 @@ Its `result`:
     "other_bss": "unknown",
     "plcpfail": "unknown"
   },
-  "radiotap_rx": {
-    "always": [
-      "it_len",
-      "flags",
-      "fcs_included",
-      "fcs_ok",
-      "wep",
-      "frag",
-      "freq",
-      "band",
-      "modulation",
-      "rx_flags"
-    ],
-    "conditional": [
-      {
-        "condition": "in->rate <= RTW_RTAP_RATE_OFDM_LAST",
-        "field": "rate_kbps"
-      },
-      {
-        "condition": "in->rate >= RTW_RTAP_RATE_HT_FIRST && in->rate <= RTW_RTAP_RATE_HT_LAST",
-        "field": "mcs"
-      },
-      {
-        "condition": "in->rate >= RTW_RTAP_RATE_VHT_FIRST && in->rate <= RTW_RTAP_RATE_VHT_LAST",
-        "field": "vht"
-      },
-      {
-        "condition": "in->have_signal",
-        "field": "signal_dbm"
-      },
-      {
-        "condition": "!chains",
-        "field": "antenna"
-      },
-      {
-        "condition": "per-chain words present",
-        "field": "chains"
-      },
-      {
-        "condition": "in->in_ampdu",
-        "field": "ampdu_ref"
-      }
-    ],
-    "never": []
-  },
-  "radiotap_tx": {
-    "fields": [
-      "flags",
-      "tx_flags",
-      "data_retries",
-      "rate",
-      "mcs",
-      "vht"
-    ]
-  },
-  "tsft": "absent",
-  "tx_status": "absent"
+  "radiotap_rx": null,
+  "radiotap_tx": null,
+  "tsft": "unknown",
+  "tx_status": "unknown"
 }
 ```
 
@@ -1103,12 +1079,14 @@ Read a bounded number of frames from a monitor interface and return each one's r
 | Python, client | `client().monitor.sample(ifname, *, max_frames=16, wait_ms=2000, payload=False, timeout_ms=None)` |
 | Tool | `rtl8814au_monitor_sample`; options: timeout_ms |
 | Transport | packet `{"socket": "AF_PACKET SOCK_RAW ETH_P_ALL"}` |
+| Transport | rtnetlink |
 | Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX"], "cmd": "NL80211_CMD_GET_INTERFACE"}` |
 | Transport | nl80211 `{"attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"], "cmd": "NL80211_CMD_GET_WIPHY"}` |
 | Transport | sysfs `{"paths": ["/sys/class/ieee80211/*/device/driver/module"]}` |
 | Requires | `{"iftype": "monitor"}` |
 | Precondition | `{"fixed_by": "iface.set_type", "iface_type": "monitor"}` |
-| Errors | `not_found`, `not_our_driver`, `permission`, `unsupported`, `invalid_argument`, `no_device`, `timeout`, `kernel`, `wrong_state` |
+| Precondition | `{"fixed_by": "link.set_state", "link": "up"}` |
+| Errors | `not_found`, `not_our_driver`, `permission`, `unsupported`, `invalid_argument`, `no_device`, `timeout`, `kernel`, `wrong_state`, `unavailable` |
 
 Parameters:
 
@@ -1123,7 +1101,7 @@ Result `sample`: [Sample](#sample)
 
 Example: on a station interface
 
-Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, get_interface_by_ifindex, get_interface_station (python/tests/owed.json). One adapter's answer: yours reports its own.
+Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, get_interface_channel (python/tests/owed.json). One adapter's answer: yours reports its own.
 
 ```sh
 python -m rtl8814au monitor.sample --args '{"ifname": "wlan0"}'
@@ -1136,6 +1114,27 @@ Refused, nothing sent; the error envelope (abridged):
   "error": {
     "code": "wrong_state",
     "hint": "make it a monitor interface first with iface.set_type {\"ifname\": \"wlan0\", \"iftype\": \"monitor\"}, which is disruptive: allow=['disruptive'] (--allow disruptive)"
+  },
+  "ok": false,
+  "op": "monitor.sample"
+}
+```
+
+Example: a monitor interface whose link is down
+
+Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, link_state (python/tests/owed.json). One adapter's answer: yours reports its own.
+
+```sh
+python -m rtl8814au monitor.sample --args '{"ifname": "wlan0"}'
+```
+
+Refused, nothing sent; the error envelope (abridged):
+
+```json
+{
+  "error": {
+    "code": "wrong_state",
+    "hint": "bring it up first with link.set_state {\"ifname\": \"wlan0\", \"up\": true}, which is disruptive: allow=['disruptive'] (--allow disruptive)"
   },
   "ok": false,
   "op": "monitor.sample"
@@ -1155,13 +1154,15 @@ Capture frames from a monitor interface into a new pcap or pcapng file until a b
 | Conformance case | `monitor_capture` |
 | Python, Tool | none yet: the op is pending in this build (api/pending.json) |
 | Transport | packet `{"socket": "AF_PACKET SOCK_RAW ETH_P_ALL"}` |
+| Transport | rtnetlink |
 | Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX"], "cmd": "NL80211_CMD_GET_INTERFACE"}` |
 | Transport | nl80211 `{"attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"], "cmd": "NL80211_CMD_GET_WIPHY"}` |
 | Transport | sysfs `{"paths": ["/sys/class/ieee80211/*/device/driver/module"]}` |
 | Requires | `{"iftype": "monitor"}` |
 | Precondition | `{"fixed_by": "iface.set_type", "iface_type": "monitor"}` |
+| Precondition | `{"fixed_by": "link.set_state", "link": "up"}` |
 | Effects | `file` |
-| Errors | `not_found`, `not_our_driver`, `permission`, `unsupported`, `invalid_argument`, `no_device`, `timeout`, `kernel`, `wrong_state` |
+| Errors | `not_found`, `not_our_driver`, `permission`, `unsupported`, `invalid_argument`, `no_device`, `timeout`, `kernel`, `wrong_state`, `unavailable` |
 
 Parameters:
 
@@ -1200,6 +1201,27 @@ Refused, nothing sent; the error envelope (abridged):
 }
 ```
 
+Example: a monitor interface whose link is down: refused, nothing sent
+
+Written by hand while monitor.capture is pending (api/pending.json): it states no adapter value; generated once the op lands.
+
+```sh
+python -m rtl8814au monitor.capture --args '{"duration_ms": 10000, "ifname": "wlan1", "path": "/var/tmp/wlan1.pcapng"}'
+```
+
+Refused, nothing sent; the error envelope (abridged):
+
+```json
+{
+  "error": {
+    "code": "wrong_state",
+    "hint": "bring it up first with link.set_state {\"ifname\": \"wlan1\", \"up\": true}, which is disruptive: allow=['disruptive'] (--allow disruptive)"
+  },
+  "ok": false,
+  "op": "monitor.capture"
+}
+```
+
 ### link.set_state
 
 Bring an interface up or down (rtnetlink, as ip link set up/down).
@@ -1218,7 +1240,7 @@ Bring an interface up or down (rtnetlink, as ip link set up/down).
 | Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX"], "cmd": "NL80211_CMD_GET_INTERFACE"}` |
 | Transport | nl80211 `{"attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"], "cmd": "NL80211_CMD_GET_WIPHY"}` |
 | Transport | sysfs `{"paths": ["/sys/class/ieee80211/*/device/driver/module"]}` |
-| Errors | `not_found`, `not_our_driver`, `permission`, `unsupported`, `invalid_argument`, `busy`, `no_device`, `timeout`, `drift`, `kernel` |
+| Errors | `not_found`, `not_our_driver`, `permission`, `invalid_argument`, `busy`, `no_device`, `timeout`, `drift`, `kernel`, `unavailable` |
 
 Parameters:
 
@@ -1268,7 +1290,7 @@ Change an interface's type (station, monitor, ap, adhoc), as iw dev IF set type.
 | Transport | sysfs `{"paths": ["/sys/class/ieee80211/*/device/driver/module"]}` |
 | Requires | `{"cmd": "NL80211_CMD_SET_INTERFACE"}` |
 | Requires | `{"iftype": "$param:iftype"}` |
-| Errors | `not_found`, `not_our_driver`, `permission`, `unsupported`, `invalid_argument`, `busy`, `no_device`, `timeout`, `drift`, `kernel` |
+| Errors | `not_found`, `not_our_driver`, `permission`, `unsupported`, `invalid_argument`, `busy`, `no_device`, `timeout`, `drift`, `kernel`, `unavailable` |
 
 Parameters:
 
@@ -1283,7 +1305,7 @@ What it replaced (`previous`): `{"additionalProperties": false, "properties": {"
 
 Example: make a station interface a monitor (its link down first)
 
-Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, get_interface_by_ifindex, get_interface_station, write_ack_set_interface (python/tests/owed.json). One adapter's answer: yours reports its own.
+Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, get_interface_channel, write_ack_set_interface (python/tests/owed.json). One adapter's answer: yours reports its own.
 
 ```sh
 python -m rtl8814au iface.set_type --allow disruptive --args '{"ifname": "wlan0", "iftype": "monitor"}'
@@ -1293,17 +1315,17 @@ Its `result`:
 
 ```json
 {
-  "ifindex": 152,
+  "ifindex": 319,
   "ifname": "wlan0",
   "iftype": "monitor",
   "mac": "02:00:00:00:00:01",
-  "wiphy": 85
+  "wiphy": 207
 }
 ```
 
 ### iface.set_monitor_flags
 
-Set the monitor flags of a monitor interface, as iw dev IF set monitor FLAGS: the flags given replace the old ones ([] clears them). v1 offers fcsfail only, the one flag this driver reads; it is refused (nothing sent) on a module that does not read it, and so is any request on the monitor vif of such a module (its driver would apply it to the adapter's interface).
+Set the monitor flags of a monitor interface, as iw dev IF set monitor FLAGS: the flags given replace the old ones ([] clears them). v1 offers fcsfail only, the one flag this driver reads; it is refused (nothing sent) on a module that does not read it, and so is any request on the monitor vif of such a module (its driver would apply it to the adapter's interface). On a module that reads no flag, [] is already in force: nothing is sent (the driver would re-open the interface for it).
 
 | | |
 |:---|:---|
@@ -1325,7 +1347,7 @@ Set the monitor flags of a monitor interface, as iw dev IF set monitor FLAGS: th
 | Requires | `{"monitor_flag": "$param:flags"}` |
 | Requires | `{"monitor_flag": "FCSFAIL"}` when the target is the monitor vif |
 | Precondition | `{"fixed_by": "iface.set_type", "iface_type": "monitor"}` |
-| Errors | `not_found`, `not_our_driver`, `permission`, `unsupported`, `invalid_argument`, `no_device`, `timeout`, `drift`, `kernel`, `wrong_state` |
+| Errors | `not_found`, `not_our_driver`, `permission`, `unsupported`, `invalid_argument`, `no_device`, `timeout`, `drift`, `kernel`, `wrong_state`, `unavailable` |
 
 Parameters:
 
@@ -1336,7 +1358,7 @@ Parameters:
 
 Result `monitor`: [MonitorFlagsState](#monitorflagsstate)
 
-What it replaced (`previous`): `{"additionalProperties": false, "properties": {"flags": {"anyOf": [{"items": {"$ref": "#/components/schemas/MonitorFlag"}, "type": "array"}, {"const": "unknown"}]}}, "required": ["flags"], "type": "object"}`
+What it replaced (`previous`): `{"additionalProperties": false, "properties": {"flags": {"anyOf": [{"items": {"$ref": "#/components/schemas/MonitorFlagResult"}, "type": "array"}, {"const": "unknown"}]}}, "required": ["flags"], "type": "object"}`
 
 Example: ask for frames with a bad FCS
 
@@ -1361,7 +1383,7 @@ Refused, nothing sent; the error envelope (abridged):
 
 Example: clear the flags of a station interface
 
-Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, get_interface_by_ifindex, get_interface_station (python/tests/owed.json). One adapter's answer: yours reports its own.
+Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, get_interface_channel (python/tests/owed.json). One adapter's answer: yours reports its own.
 
 ```sh
 python -m rtl8814au iface.set_monitor_flags --args '{"flags": [], "ifname": "wlan0"}'
@@ -1382,7 +1404,7 @@ Refused, nothing sent; the error envelope (abridged):
 
 ### iface.set_channel
 
-Tune a monitor interface: frequency in MHz, width in MHz and, where the frequency alone does not say it, the center frequency; the frequencies and widths this adapter offers now are in adapter.capabilities, and any other is refused before sending (a disabled channel with wrong_state). The result is the channel read back from the driver.
+Tune a monitor interface: frequency in MHz, width in MHz and, where the frequency alone does not say it, the center frequency; the frequencies and widths this adapter offers now are in adapter.capabilities, and any other is refused before sending with invalid_argument (a channel the regulatory domain disables too, as the kernel would answer EINVAL). The result is the channel read back from the driver.
 
 | | |
 |:---|:---|
@@ -1403,7 +1425,7 @@ Tune a monitor interface: frequency in MHz, width in MHz and, where the frequenc
 | Requires | `{"iftype": "monitor"}` |
 | Precondition | `{"fixed_by": "iface.set_type", "iface_type": "monitor"}` |
 | Precondition | `{"fixed_by": "link.set_state", "up_ifaces": "monitors_only"}` |
-| Errors | `not_found`, `not_our_driver`, `permission`, `unsupported`, `invalid_argument`, `busy`, `no_device`, `timeout`, `drift`, `kernel`, `wrong_state` |
+| Errors | `not_found`, `not_our_driver`, `permission`, `unsupported`, `invalid_argument`, `busy`, `no_device`, `timeout`, `drift`, `kernel`, `wrong_state`, `unavailable` |
 
 Parameters:
 
@@ -1416,11 +1438,11 @@ Parameters:
 
 Result `channel`: [Channel](#channel)
 
-What it replaced (`previous`): `{"additionalProperties": false, "properties": {"center_freq1": {"type": ["integer", "null"]}, "freq": {"type": ["integer", "null"]}, "width": {"type": ["integer", "string", "null"]}}, "required": ["freq", "width", "center_freq1"], "type": "object"}`
+What it replaced (`previous`): `{"additionalProperties": false, "properties": {"center_freq1": {"type": ["integer", "null"]}, "freq": {"type": ["integer", "null"]}, "width": {"anyOf": [{"type": "integer"}, {"$ref": "#/components/schemas/ChanWidthResult"}, {"type": "null"}]}}, "required": ["freq", "width", "center_freq1"], "type": "object"}`
 
 Example: the widest width the adapter offers on a free channel
 
-Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, get_interface_by_ifindex, get_interface_channel, link_state, write_ack_set_channel (python/tests/owed.json). One adapter's answer: yours reports its own.
+Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, get_interface_channel, link_state, write_ack_set_channel (python/tests/owed.json). One adapter's answer: yours reports its own.
 
 ```sh
 python -m rtl8814au iface.set_channel --args '{"freq": 5180, "ifname": "wlan0", "width": 80}'
@@ -1439,7 +1461,7 @@ Its `result`:
 
 Example: a frequency the adapter does not list
 
-Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, get_interface_by_ifindex, link_state (python/tests/owed.json). One adapter's answer: yours reports its own.
+Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, link_state (python/tests/owed.json). One adapter's answer: yours reports its own.
 
 ```sh
 python -m rtl8814au iface.set_channel --args '{"freq": 5181, "ifname": "wlan0", "width": 80}'
@@ -1460,7 +1482,7 @@ Refused, nothing sent; the error envelope (abridged):
 
 Example: a width wider than the band offers
 
-Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, get_interface_by_ifindex, link_state (python/tests/owed.json). One adapter's answer: yours reports its own.
+Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, link_state (python/tests/owed.json). One adapter's answer: yours reports its own.
 
 ```sh
 python -m rtl8814au iface.set_channel --args '{"freq": 5180, "ifname": "wlan0", "width": 160}'
@@ -1481,7 +1503,7 @@ Refused, nothing sent; the error envelope (abridged):
 
 Example: on a station interface
 
-Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, get_interface_by_ifindex, get_interface_station (python/tests/owed.json). One adapter's answer: yours reports its own.
+Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, get_interface_channel (python/tests/owed.json). One adapter's answer: yours reports its own.
 
 ```sh
 python -m rtl8814au iface.set_channel --args '{"freq": 5180, "ifname": "wlan0", "width": 80}'
@@ -1502,7 +1524,7 @@ Refused, nothing sent; the error envelope (abridged):
 
 Example: a monitor interface whose link is down
 
-Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, get_interface_by_ifindex, link_state (python/tests/owed.json). One adapter's answer: yours reports its own.
+Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, link_state (python/tests/owed.json). One adapter's answer: yours reports its own.
 
 ```sh
 python -m rtl8814au iface.set_channel --args '{"freq": 5180, "ifname": "wlan0", "width": 80}'
@@ -1539,10 +1561,11 @@ Add a monitor vif on an adapter, as iw dev IF interface add NAME type monitor [f
 | Transport | nl80211 `{"attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"], "cmd": "NL80211_CMD_GET_WIPHY"}` |
 | Transport | sysfs `{"paths": ["/sys/class/ieee80211/*/device/driver/module"]}` |
 | Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX"], "cmd": "NL80211_CMD_GET_INTERFACE"}` |
+| Transport | ethtool |
 | Requires | `{"cmd": "NL80211_CMD_NEW_INTERFACE"}` |
 | Requires | `{"iftype": "monitor"}` |
 | Requires | `{"monitor_flag": "$param:flags"}` |
-| Errors | `not_found`, `not_our_driver`, `permission`, `unsupported`, `invalid_argument`, `busy`, `no_device`, `timeout`, `drift`, `kernel` |
+| Errors | `not_found`, `not_our_driver`, `permission`, `unsupported`, `invalid_argument`, `busy`, `no_device`, `timeout`, `drift`, `kernel`, `unavailable` |
 
 Parameters:
 
@@ -1558,7 +1581,7 @@ What it replaced (`previous`): `{"additionalProperties": false, "properties": {"
 
 Example: a monitor vif beside the interface
 
-Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, get_interface_no_channel, get_interface_vif, write_ack_new_interface (python/tests/owed.json). One adapter's answer: yours reports its own.
+Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, write_ack_new_interface (python/tests/owed.json). One adapter's answer: yours reports its own.
 
 ```sh
 python -m rtl8814au iface.add_monitor --args '{"adapter": "phy0", "name": "mon0"}'
@@ -1568,17 +1591,17 @@ Its `result`:
 
 ```json
 {
-  "ifindex": 153,
+  "ifindex": 320,
   "ifname": "mon0",
   "iftype": "monitor",
-  "mac": "02:00:00:00:00:01",
-  "wiphy": 85
+  "mac": "02:00:00:00:00:02",
+  "wiphy": 207
 }
 ```
 
 Example: a second monitor vif on the same adapter
 
-Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, get_interface_no_channel, get_interface_vif (python/tests/owed.json). One adapter's answer: yours reports its own.
+Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files (python/tests/owed.json). One adapter's answer: yours reports its own.
 
 ```sh
 python -m rtl8814au iface.add_monitor --args '{"adapter": "phy0", "name": "mon1"}'
@@ -1618,7 +1641,7 @@ x-requires names NL80211_CMD_NEW_INTERFACE although the op sends DEL_INTERFACE: 
 | Transport | nl80211 `{"attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"], "cmd": "NL80211_CMD_GET_WIPHY"}` |
 | Transport | sysfs `{"paths": ["/sys/class/ieee80211/*/device/driver/module"]}` |
 | Requires | `{"cmd": "NL80211_CMD_NEW_INTERFACE"}` |
-| Errors | `not_found`, `not_our_driver`, `permission`, `unsupported`, `invalid_argument`, `no_device`, `timeout`, `drift`, `kernel` |
+| Errors | `not_found`, `not_our_driver`, `permission`, `unsupported`, `invalid_argument`, `no_device`, `timeout`, `drift`, `kernel`, `unavailable` |
 
 Parameters:
 
@@ -1632,7 +1655,7 @@ What it replaced (`previous`): `{"additionalProperties": false, "properties": {"
 
 Example: delete the monitor vif
 
-Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, get_interface_no_channel, get_interface_vif, write_ack_del_interface (python/tests/owed.json). One adapter's answer: yours reports its own.
+Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, write_ack_del_interface (python/tests/owed.json). One adapter's answer: yours reports its own.
 
 ```sh
 python -m rtl8814au iface.del --allow disruptive --args '{"ifname": "mon0"}'
@@ -1661,6 +1684,1125 @@ Its `result`:
 {
   "deleted": false,
   "ifname": "mon0"
+}
+```
+
+### iface.set_txpower
+
+Set the TX power, as iw dev IF set txpower auto | limit MBM | fixed MBM, in nl80211's words: automatic = the power the calibration, the power-by-rate table and the driver's default offset give each rate; limited = the same, no rate above mbm; fixed = every rate at mbm. The power is per transmit path, in mBm (1/100 dBm). This driver keeps one power per adapter (scope adapter): every interface of the adapter changes. The result reads back the power in force (tx_power_mbm, as iface.info shows it), never echoes the request.
+
+Regulatory limits: with the driver's limit tables on, fixed stays under the regulatory limit, while automatic and limited keep the driver's default offset above it (include/rtw_txpwr_user.h); with the tables off nothing but the chip's index range bounds a request, and a request the driver cannot take at all is its own refusal (invalid_argument, from the kernel). The op reads the maximum of the channel the interface is on (max_tx_power_mbm, as reg.get shows it) from the adapter: a power above it is sent all the same (the driver bounds it) with a warning naming it, and a missing power is refused with that maximum in the hint. The driver sets a power in its own steps and reports the power in force, not the request; a warning says when the power read back differs from a limited or fixed request. So changed is true when the power in force moved and null when it did not (a limit above the power in force changes the request, not the power). A module without rtw_api is refused: before this tree a fixed request moved an index offset instead of setting a power in dBm, and a request in dBm without a known base power is refused by the driver (kernel, errno EOPNOTSUPP).
+
+| | |
+|:---|:---|
+| Safety | reversible |
+| Privilege | CAP_NET_ADMIN |
+| Idempotent | yes |
+| Since | 1.0 |
+| Conformance case | `iface_set_txpower` |
+| Python | `Interface(ifname).set_txpower(mode, *, mbm=None, dry_run=False, timeout_ms=None)` |
+| Python, client | `client().iface.set_txpower(ifname, mode, *, mbm=None, dry_run=False, timeout_ms=None)` |
+| Tool | `rtl8814au_iface_set_txpower`; options: dry_run, timeout_ms |
+| Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX", "NL80211_ATTR_WIPHY_TX_POWER_SETTING", "NL80211_ATTR_WIPHY_TX_POWER_LEVEL"], "cmd": "NL80211_CMD_SET_WIPHY"}` |
+| Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX"], "cmd": "NL80211_CMD_GET_INTERFACE"}` |
+| Transport | nl80211 `{"attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"], "cmd": "NL80211_CMD_GET_WIPHY"}` |
+| Transport | sysfs `{"paths": ["/sys/class/ieee80211/*/device/driver/module"]}` |
+| Requires | `{"api": ">=1.0"}` |
+| Errors | `not_found`, `not_our_driver`, `permission`, `unsupported`, `invalid_argument`, `no_device`, `timeout`, `drift`, `kernel`, `unavailable` |
+
+Parameters:
+
+| Name | Required | Schema | Values |
+|:---|:---|:---|:---|
+| `ifname` | yes | [Ifname](#ifname) | - |
+| `mode` | yes | [TxPowerMode](#txpowermode) | one of nl80211_tx_power_setting's names: automatic, limited, fixed |
+| `mbm` | no | [Mbm](#mbm) | - |
+
+Result `txpower`: [TxPower](#txpower)
+
+What it replaced (`previous`): `{"additionalProperties": false, "properties": {"tx_power_mbm": {"type": ["integer", "null"]}}, "required": ["tx_power_mbm"], "type": "object"}`
+
+Example: the automatic power
+
+Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, set_wiphy_txpower (python/tests/owed.json). One adapter's answer: yours reports its own.
+
+```sh
+python -m rtl8814au iface.set_txpower --args '{"ifname": "wlan0", "mode": "automatic"}'
+```
+
+Its `result`:
+
+```json
+{
+  "ifname": "wlan0",
+  "interfaces": [
+    "wlan0"
+  ],
+  "mbm": null,
+  "mode": "automatic",
+  "scope": "adapter",
+  "tx_power_mbm": null
+}
+```
+
+### reg.get
+
+The regulatory domain in force, as iw reg get: the kernel's global domain (alpha2, DFS region, rules), and per adapter of this driver the domain the wiphy holds of its own (this driver registers a custom domain) and its channels as the kernel has them now (disabled, no_ir, radar, the limit flags, max TX power, DFS state), with the driver's channel plan in force (plan) when the module reports it.
+
+This driver applies its own channel plan to its channels. A module that reports its plan (the ethtool -S rows reg_chplan and reg_country) takes a country a user tells the kernel into that plan, unless its EEPROM enforces one, it has no plan for the country, or its parameter rtw_regd_user_hint is 0; a module without the rows keeps the plan of its load-time parameters (rtw_country_code, rtw_channel_plan), and only the kernel's limits follow a later country. The channels list is therefore what to read for what an adapter may use.
+
+| | |
+|:---|:---|
+| Safety | read |
+| Privilege | none |
+| Idempotent | yes |
+| Since | 1.0 |
+| Conformance case | `reg_get` |
+| Python | `Adapter(adapter).reg.get(*, timeout_ms=None)` |
+| Python, client | `client().reg.get(*, adapter=None, timeout_ms=None)` |
+| Tool | `rtl8814au_reg_get`; options: timeout_ms |
+| Transport | nl80211 `{"attrs": [], "cmd": "NL80211_CMD_GET_REG"}` |
+| Transport | nl80211 `{"attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"], "cmd": "NL80211_CMD_GET_WIPHY"}` |
+| Transport | nl80211 `{"attrs": [], "cmd": "NL80211_CMD_GET_INTERFACE"}` |
+| Transport | ethtool `{"requests": ["ETHTOOL_GDRVINFO", "ETHTOOL_GSSET_INFO", "ETHTOOL_GSTRINGS", "ETHTOOL_GSTATS"]}` |
+| Transport | sysfs `{"paths": ["/sys/class/ieee80211/*/device/driver/module"]}` |
+| Errors | `not_found`, `not_our_driver`, `invalid_argument`, `no_device`, `timeout`, `kernel`, `unavailable` |
+
+Parameters:
+
+| Name | Required | Schema | Values |
+|:---|:---|:---|:---|
+| `adapter` | no | [AdapterRef](#adapterref) | - |
+
+Result `regulatory`: [Regulatory](#regulatory)
+
+Example: the domain in force
+
+Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: ethtool_values, files, get_reg (python/tests/owed.json). One adapter's answer: yours reports its own.
+
+```sh
+python -m rtl8814au reg.get
+```
+
+Its `result`:
+
+```json
+{
+  "adapters": [
+    {
+      "channels": [
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 2412,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 2417,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 2422,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 2427,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 2432,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 2437,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 2442,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 2447,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 2452,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 2457,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 2462,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 2467,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 2472,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 2484,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 5180,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 5200,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 5220,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 5240,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 5260,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 5280,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 5300,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 5320,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 5500,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 5520,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 5540,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 5560,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 5580,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 5600,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 5620,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 5640,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 5660,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 5680,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 5700,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 5720,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 5745,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 5765,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 5785,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 5805,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 5825,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 5845,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 5865,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 5885,
+          "max_tx_power_mbm": null
+        }
+      ],
+      "phy": "phy0",
+      "plan": null,
+      "regdomain": {
+        "alpha2": "99",
+        "dfs_region": "unset",
+        "rules": [
+          {
+            "cac_ms": 0,
+            "end_khz": 2472000,
+            "flags": [],
+            "max_ant_gain_mbi": 0,
+            "max_bw_khz": 40000,
+            "max_eirp_mbm": 2000,
+            "max_psd_dbm_mhz": null,
+            "start_khz": 2402000
+          },
+          {
+            "cac_ms": 0,
+            "end_khz": 2482000,
+            "flags": [
+              "no_ir"
+            ],
+            "max_ant_gain_mbi": 0,
+            "max_bw_khz": 40000,
+            "max_eirp_mbm": 2000,
+            "max_psd_dbm_mhz": null,
+            "start_khz": 2457000
+          },
+          {
+            "cac_ms": 0,
+            "end_khz": 5860000,
+            "flags": [
+              "no_ir"
+            ],
+            "max_ant_gain_mbi": 0,
+            "max_bw_khz": 40000,
+            "max_eirp_mbm": 3000,
+            "max_psd_dbm_mhz": null,
+            "start_khz": 5140000
+          }
+        ]
+      },
+      "self_managed": false,
+      "wiphy": 207
+    }
+  ],
+  "global": {
+    "alpha2": "00",
+    "dfs_region": "unset",
+    "rules": [
+      {
+        "cac_ms": 0,
+        "end_khz": 2472000,
+        "flags": [],
+        "max_ant_gain_mbi": 600,
+        "max_bw_khz": 40000,
+        "max_eirp_mbm": 2000,
+        "max_psd_dbm_mhz": null,
+        "start_khz": 2402000
+      },
+      {
+        "cac_ms": 0,
+        "end_khz": 2482000,
+        "flags": [
+          "no_ir",
+          "auto_bw"
+        ],
+        "max_ant_gain_mbi": 600,
+        "max_bw_khz": 20000,
+        "max_eirp_mbm": 2000,
+        "max_psd_dbm_mhz": null,
+        "start_khz": 2457000
+      },
+      {
+        "cac_ms": 0,
+        "end_khz": 2494000,
+        "flags": [
+          "no_ofdm",
+          "no_ir"
+        ],
+        "max_ant_gain_mbi": 600,
+        "max_bw_khz": 20000,
+        "max_eirp_mbm": 2000,
+        "max_psd_dbm_mhz": null,
+        "start_khz": 2474000
+      },
+      {
+        "cac_ms": 0,
+        "end_khz": 5250000,
+        "flags": [
+          "no_ir",
+          "auto_bw"
+        ],
+        "max_ant_gain_mbi": 600,
+        "max_bw_khz": 80000,
+        "max_eirp_mbm": 2000,
+        "max_psd_dbm_mhz": null,
+        "start_khz": 5170000
+      },
+      {
+        "cac_ms": 0,
+        "end_khz": 5330000,
+        "flags": [
+          "dfs",
+          "no_ir",
+          "auto_bw"
+        ],
+        "max_ant_gain_mbi": 600,
+        "max_bw_khz": 80000,
+        "max_eirp_mbm": 2000,
+        "max_psd_dbm_mhz": null,
+        "start_khz": 5250000
+      },
+      {
+        "cac_ms": 0,
+        "end_khz": 5730000,
+        "flags": [
+          "dfs",
+          "no_ir"
+        ],
+        "max_ant_gain_mbi": 600,
+        "max_bw_khz": 160000,
+        "max_eirp_mbm": 2000,
+        "max_psd_dbm_mhz": null,
+        "start_khz": 5490000
+      },
+      {
+        "cac_ms": 0,
+        "end_khz": 5835000,
+        "flags": [
+          "no_ir"
+        ],
+        "max_ant_gain_mbi": 600,
+        "max_bw_khz": 80000,
+        "max_eirp_mbm": 2000,
+        "max_psd_dbm_mhz": null,
+        "start_khz": 5735000
+      },
+      {
+        "cac_ms": 0,
+        "end_khz": 63720000,
+        "flags": [],
+        "max_ant_gain_mbi": 0,
+        "max_bw_khz": 2160000,
+        "max_eirp_mbm": 0,
+        "max_psd_dbm_mhz": null,
+        "start_khz": 57240000
+      }
+    ]
+  }
+}
+```
+
+### reg.set
+
+Tell the kernel the country to use, as iw reg set ALPHA2 (00 = world): a user regulatory hint, system-wide, for every wireless adapter of the machine. The kernel applies a hint asynchronously and may drop it (a code its regulatory database lacks, a hint that comes while an earlier one is not yet applied); the op sends it, waits for the global domain to change and for each adapter that reports its channel plan to take the country, then reads the domain back with the adapters' channels. The result says what the kernel has in force, not what was asked.
+
+The hint is always sent, also when its country is in force already: the kernel decides (it drops a hint for the country in force as already set, unless an AP's country was intersected), and the op reports what is in force after it. in_force says whether the global domain read back is the one asked; changed is true when the domain read back differs from the one before and null when it does not (the hint was dropped, or changed nothing visible), with a warning. A change by the deadline that is not the one asked (98, an intersection with an AP's country, or another hint at the same time) is reported, not taken for the one asked. An adapter whose module reports its channel plan (the ethtool -S rows reg_chplan and reg_country, written last, after the channels and the TX power followed) is read until its rows show the country, so the channels read after are the ones the driver applied; the wait for the rows is bounded from the moment the domain moved. When they do not take the country, a warning names why: rtw_regd_user_hint at 0 (read before the hint; the op then does not wait for the rows, and the warning says how to let the driver follow: the parameter at 1, then the country again after another one, since the kernel drops a hint for the country in force), or else an EEPROM-enforced plan, no plan for the country, or the adapter suspended (the driver applies the country when it resumes; nothing the SDK reads tells this from the others). A warning also says when the country asked is in force already but an adapter's plan is not it (the same sequence fixes it), and when an adapter's rows could not be read back. A 00 hint brings back the load-time plan. For an adapter whose module has no such rows, a warning says when its channel flags did not change: the driver keeps the channel plan of its load-time parameters (rtw_country_code, rtw_channel_plan) and only the kernel's power limits follow the hint. changed is also true when an adapter's plan moved. The wait leaves room for the read-back, and a hint whose read-back the time left cannot cover is not sent (timeout, nothing sent); if the op's time still runs out after the hint was sent, the result carries the last domain read and no adapters, with a warning, never an error that loses previous.
+
+| | |
+|:---|:---|
+| Safety | persistent |
+| Privilege | CAP_NET_ADMIN |
+| Idempotent | yes |
+| Since | 1.0 |
+| Conformance case | `reg_set` |
+| Python | `client().reg.set(alpha2, *, dry_run=False, allow=(), timeout_ms=None)` |
+| Tool | `rtl8814au_reg_set`; options: dry_run, allow, timeout_ms |
+| Transport | nl80211 `{"attrs": ["NL80211_ATTR_REG_ALPHA2"], "cmd": "NL80211_CMD_REQ_SET_REG"}` |
+| Transport | nl80211 `{"attrs": [], "cmd": "NL80211_CMD_GET_REG"}` |
+| Transport | nl80211 `{"attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"], "cmd": "NL80211_CMD_GET_WIPHY"}` |
+| Transport | nl80211 `{"attrs": [], "cmd": "NL80211_CMD_GET_INTERFACE"}` |
+| Transport | ethtool `{"requests": ["ETHTOOL_GDRVINFO", "ETHTOOL_GSSET_INFO", "ETHTOOL_GSTRINGS", "ETHTOOL_GSTATS"]}` |
+| Transport | sysfs `{"paths": ["/sys/class/ieee80211/*/device/driver/module", "/sys/module/MODULE/parameters/rtw_regd_user_hint"]}` |
+| Errors | `permission`, `invalid_argument`, `no_device`, `timeout`, `drift`, `kernel`, `unavailable` |
+
+Parameters:
+
+| Name | Required | Schema | Values |
+|:---|:---|:---|:---|
+| `alpha2` | yes | [Alpha2](#alpha2) | set by the SDK (the SDK takes a country in capitals, the regulatory database's own form (the kernel's check also lets lowercase letters through)): any |
+
+Result `regulatory`: [RegulatorySet](#regulatoryset)
+
+What it replaced (`previous`): `{"additionalProperties": false, "properties": {"alpha2": {"type": "string"}}, "required": ["alpha2"], "type": "object"}`
+
+Example: the domain already in force
+
+Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: ethtool_values, files, get_reg, req_set_reg (python/tests/owed.json). One adapter's answer: yours reports its own.
+
+```sh
+python -m rtl8814au reg.set --allow persistent --args '{"alpha2": "00"}'
+```
+
+Its `result`:
+
+```json
+{
+  "adapters": [
+    {
+      "channels": [
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 2412,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 2417,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 2422,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 2427,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 2432,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 2437,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 2442,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 2447,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 2452,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 2457,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 2462,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 2467,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 2472,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 2484,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 5180,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 5200,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 5220,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 5240,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 5260,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 5280,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 5300,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 5320,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 5500,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 5520,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 5540,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 5560,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 5580,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 5600,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 5620,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 5640,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 5660,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 5680,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 5700,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 5720,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 5745,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 5765,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 5785,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 5805,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 5825,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 5845,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 5865,
+          "max_tx_power_mbm": null
+        },
+        {
+          "dfs_cac_ms": null,
+          "dfs_state": null,
+          "flags": [],
+          "freq": 5885,
+          "max_tx_power_mbm": null
+        }
+      ],
+      "phy": "phy0",
+      "plan": null,
+      "regdomain": {
+        "alpha2": "99",
+        "dfs_region": "unset",
+        "rules": [
+          {
+            "cac_ms": 0,
+            "end_khz": 2472000,
+            "flags": [],
+            "max_ant_gain_mbi": 0,
+            "max_bw_khz": 40000,
+            "max_eirp_mbm": 2000,
+            "max_psd_dbm_mhz": null,
+            "start_khz": 2402000
+          },
+          {
+            "cac_ms": 0,
+            "end_khz": 2482000,
+            "flags": [
+              "no_ir"
+            ],
+            "max_ant_gain_mbi": 0,
+            "max_bw_khz": 40000,
+            "max_eirp_mbm": 2000,
+            "max_psd_dbm_mhz": null,
+            "start_khz": 2457000
+          },
+          {
+            "cac_ms": 0,
+            "end_khz": 5860000,
+            "flags": [
+              "no_ir"
+            ],
+            "max_ant_gain_mbi": 0,
+            "max_bw_khz": 40000,
+            "max_eirp_mbm": 3000,
+            "max_psd_dbm_mhz": null,
+            "start_khz": 5140000
+          }
+        ]
+      },
+      "self_managed": false,
+      "wiphy": 207
+    }
+  ],
+  "global": {
+    "alpha2": "00",
+    "dfs_region": "unset",
+    "rules": [
+      {
+        "cac_ms": 0,
+        "end_khz": 2472000,
+        "flags": [],
+        "max_ant_gain_mbi": 600,
+        "max_bw_khz": 40000,
+        "max_eirp_mbm": 2000,
+        "max_psd_dbm_mhz": null,
+        "start_khz": 2402000
+      },
+      {
+        "cac_ms": 0,
+        "end_khz": 2482000,
+        "flags": [
+          "no_ir",
+          "auto_bw"
+        ],
+        "max_ant_gain_mbi": 600,
+        "max_bw_khz": 20000,
+        "max_eirp_mbm": 2000,
+        "max_psd_dbm_mhz": null,
+        "start_khz": 2457000
+      },
+      {
+        "cac_ms": 0,
+        "end_khz": 2494000,
+        "flags": [
+          "no_ofdm",
+          "no_ir"
+        ],
+        "max_ant_gain_mbi": 600,
+        "max_bw_khz": 20000,
+        "max_eirp_mbm": 2000,
+        "max_psd_dbm_mhz": null,
+        "start_khz": 2474000
+      },
+      {
+        "cac_ms": 0,
+        "end_khz": 5250000,
+        "flags": [
+          "no_ir",
+          "auto_bw"
+        ],
+        "max_ant_gain_mbi": 600,
+        "max_bw_khz": 80000,
+        "max_eirp_mbm": 2000,
+        "max_psd_dbm_mhz": null,
+        "start_khz": 5170000
+      },
+      {
+        "cac_ms": 0,
+        "end_khz": 5330000,
+        "flags": [
+          "dfs",
+          "no_ir",
+          "auto_bw"
+        ],
+        "max_ant_gain_mbi": 600,
+        "max_bw_khz": 80000,
+        "max_eirp_mbm": 2000,
+        "max_psd_dbm_mhz": null,
+        "start_khz": 5250000
+      },
+      {
+        "cac_ms": 0,
+        "end_khz": 5730000,
+        "flags": [
+          "dfs",
+          "no_ir"
+        ],
+        "max_ant_gain_mbi": 600,
+        "max_bw_khz": 160000,
+        "max_eirp_mbm": 2000,
+        "max_psd_dbm_mhz": null,
+        "start_khz": 5490000
+      },
+      {
+        "cac_ms": 0,
+        "end_khz": 5835000,
+        "flags": [
+          "no_ir"
+        ],
+        "max_ant_gain_mbi": 600,
+        "max_bw_khz": 80000,
+        "max_eirp_mbm": 2000,
+        "max_psd_dbm_mhz": null,
+        "start_khz": 5735000
+      },
+      {
+        "cac_ms": 0,
+        "end_khz": 63720000,
+        "flags": [],
+        "max_ant_gain_mbi": 0,
+        "max_bw_khz": 2160000,
+        "max_eirp_mbm": 0,
+        "max_psd_dbm_mhz": null,
+        "start_khz": 57240000
+      }
+    ]
+  },
+  "in_force": true,
+  "requested": "00"
+}
+```
+
+### params.set
+
+Write a module parameter the driver reads after load (params.read shows it as live: true) through /sys/module/MODULE/parameters, and read it back. A parameter read only at load, or read-only, is refused with nothing written (wrong_state: the module is loaded); its hint says how to set it at load. In force until the module is reloaded.
+
+Only a module built from this SDK's manifest (its rtw_api equal to the SDK's) is written: which parameters a module reads after load is a fact of the tree it was built from, so a module with no rtw_api is refused by the op's requirement (x-requires: the module reports an API; unsupported, before any name is looked up) and one built from another rtw_api is drift, and the hint names the SDK of the module's tree. A name this SDK's manifest does not know is an invalid_argument whose hint names the manifest's closest parameters; a name the manifest knows and the loaded module lacks is not_found; a parameter of a type params.set does not write is unavailable (this SDK build cannot, nothing about the driver). The value is checked against the parameter's type (int, uint) before anything is written; the kernel's own parse then decides (invalid_argument). Nothing is written when the parameter already has the value (changed false).
+
+| | |
+|:---|:---|
+| Safety | reversible |
+| Privilege | root |
+| Idempotent | yes |
+| Since | 1.0 |
+| Conformance case | `params_set` |
+| Python | `client().params.set(name, value, *, dry_run=False, timeout_ms=None)` |
+| Tool | `rtl8814au_params_set`; options: dry_run, timeout_ms |
+| Transport | sysfs `{"paths": ["/sys/module/MODULE/parameters/*"]}` |
+| Requires | `{"api": ">=1.0"}` |
+| Errors | `not_found`, `permission`, `unsupported`, `invalid_argument`, `timeout`, `drift`, `kernel`, `wrong_state`, `unavailable` |
+
+Parameters:
+
+| Name | Required | Schema | Values |
+|:---|:---|:---|:---|
+| `name` | yes | [ParamName](#paramname) | - |
+| `value` | yes | `{"type": ["integer", "string"]}` | - |
+
+Result `param`: [ParamSet](#paramset)
+
+What it replaced (`previous`): `{"additionalProperties": false, "properties": {"value": {"type": "string"}}, "required": ["value"], "type": "object"}`
+
+Example: a live parameter, to the value it has
+
+Generated by python/tests/catalog_examples.py from no kernel answer; modeled, not yet recorded: files (python/tests/owed.json). One adapter's answer: yours reports its own.
+
+```sh
+python -m rtl8814au params.set --args '{"name": "rtw_drv_log_level", "value": "1"}'
+```
+
+Its `result`:
+
+```json
+{
+  "name": "rtw_drv_log_level",
+  "requested": "1",
+  "value": "1"
+}
+```
+
+Example: a parameter read only at load time
+
+Generated by python/tests/catalog_examples.py from no kernel answer; modeled, not yet recorded: files (python/tests/owed.json). One adapter's answer: yours reports its own.
+
+```sh
+python -m rtl8814au params.set --args '{"name": "rtw_led_ctrl", "value": "1"}'
+```
+
+Refused, nothing sent; the error envelope (abridged):
+
+```json
+{
+  "error": {
+    "code": "wrong_state",
+    "hint": "set it when the module loads: modprobe 8814au rtw_led_ctrl=1, or a line \"options 8814au rtw_led_ctrl=1\" in /etc/modprobe.d/8814au.conf; the module must be unloaded first (modprobe -r 8814au), and every adapter of this driver goes away until it loads again"
+  },
+  "ok": false,
+  "op": "params.set"
 }
 ```
 
@@ -1791,6 +2933,17 @@ Its `result`:
 }
 ```
 
+### Alpha2
+
+```json
+{
+  "description": "An ISO 3166-1 alpha-2 country code in capitals, or 00 for the world domain.",
+  "pattern": "^([A-Z]{2}|00)$",
+  "type": "string",
+  "x-policy": "the SDK takes a country in capitals, the regulatory database's own form (the kernel's check also lets lowercase letters through)"
+}
+```
+
 ### ApiVersions
 
 ```json
@@ -1895,7 +3048,7 @@ Its `result`:
     },
     "iftypes": {
       "items": {
-        "$ref": "#/components/schemas/Iftype"
+        "$ref": "#/components/schemas/IftypeResult"
       },
       "type": "array"
     },
@@ -1904,7 +3057,7 @@ Its `result`:
     },
     "software_iftypes": {
       "items": {
-        "$ref": "#/components/schemas/Iftype"
+        "$ref": "#/components/schemas/IftypeResult"
       },
       "type": "array"
     },
@@ -2159,6 +3312,23 @@ Its `result`:
 }
 ```
 
+### ChanWidthResult
+
+```json
+{
+  "anyOf": [
+    {
+      "$ref": "#/components/schemas/ChanWidth"
+    },
+    {
+      "pattern": "^unknown:[0-9]+$",
+      "type": "string"
+    }
+  ],
+  "description": "ChanWidth as a result reports it: a value the vendored uAPI names do not have reads unknown:<the kernel's number>, with a warning"
+}
+```
+
 ### Channel
 
 ```json
@@ -2295,6 +3465,69 @@ Its `result`:
     "epoch"
   ],
   "type": "object"
+}
+```
+
+### DfsRegion
+
+```json
+{
+  "description": "nl80211's DFS regions",
+  "enum": [
+    "unset",
+    "fcc",
+    "etsi",
+    "jp"
+  ],
+  "x-uapi-enum": "nl80211_dfs_regions"
+}
+```
+
+### DfsRegionResult
+
+```json
+{
+  "anyOf": [
+    {
+      "$ref": "#/components/schemas/DfsRegion"
+    },
+    {
+      "pattern": "^unknown:[0-9]+$",
+      "type": "string"
+    }
+  ],
+  "description": "DfsRegion as a result reports it: a value the vendored uAPI names do not have reads unknown:<the kernel's number>, with a warning"
+}
+```
+
+### DfsState
+
+```json
+{
+  "description": "nl80211's DFS states of a channel",
+  "enum": [
+    "usable",
+    "unavailable",
+    "available"
+  ],
+  "x-uapi-enum": "nl80211_dfs_state"
+}
+```
+
+### DfsStateResult
+
+```json
+{
+  "anyOf": [
+    {
+      "$ref": "#/components/schemas/DfsState"
+    },
+    {
+      "pattern": "^unknown:[0-9]+$",
+      "type": "string"
+    }
+  ],
+  "description": "DfsState as a result reports it: a value the vendored uAPI names do not have reads unknown:<the kernel's number>, with a warning"
 }
 ```
 
@@ -2718,7 +3951,7 @@ Its `result`:
       "type": "string"
     },
     "iftype": {
-      "$ref": "#/components/schemas/Iftype"
+      "$ref": "#/components/schemas/IftypeResult"
     },
     "mac": {
       "type": [
@@ -2727,6 +3960,7 @@ Its `result`:
       ]
     },
     "tx_power_mbm": {
+      "description": "the TX power in force, mBm per transmit path: as the driver reports it now (GET_INTERFACE); null when it reports none (the chip is not up, or no base power is known). iface.set_txpower sets it.",
       "type": [
         "integer",
         "null"
@@ -2736,10 +3970,16 @@ Its `result`:
       "type": "boolean"
     },
     "width": {
-      "type": [
-        "integer",
-        "string",
-        "null"
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "$ref": "#/components/schemas/ChanWidthResult"
+        },
+        {
+          "type": "null"
+        }
       ]
     },
     "wiphy": {
@@ -2790,7 +4030,7 @@ Its `result`:
       "type": "string"
     },
     "iftype": {
-      "$ref": "#/components/schemas/Iftype"
+      "$ref": "#/components/schemas/IftypeResult"
     },
     "mac": {
       "type": [
@@ -2845,6 +4085,23 @@ Its `result`:
 }
 ```
 
+### IftypeResult
+
+```json
+{
+  "anyOf": [
+    {
+      "$ref": "#/components/schemas/Iftype"
+    },
+    {
+      "pattern": "^unknown:[0-9]+$",
+      "type": "string"
+    }
+  ],
+  "description": "Iftype as a result reports it: a value the vendored uAPI names do not have reads unknown:<the kernel's number>, with a warning"
+}
+```
+
 ### LinkState
 
 ```json
@@ -2881,6 +4138,15 @@ Its `result`:
 }
 ```
 
+### Mbm
+
+```json
+{
+  "description": "A power in mBm (1/100 dBm) per transmit path; what the adapter may use on a channel is that channel's max_tx_power_mbm (reg.get).",
+  "type": "integer"
+}
+```
+
 ### MonitorFlag
 
 ```json
@@ -2898,6 +4164,23 @@ Its `result`:
 }
 ```
 
+### MonitorFlagResult
+
+```json
+{
+  "anyOf": [
+    {
+      "$ref": "#/components/schemas/MonitorFlag"
+    },
+    {
+      "pattern": "^unknown:[0-9]+$",
+      "type": "string"
+    }
+  ],
+  "description": "MonitorFlag as a result reports it: a value the vendored uAPI names do not have reads unknown:<the kernel's number>, with a warning"
+}
+```
+
 ### MonitorFlagsState
 
 ```json
@@ -2909,7 +4192,7 @@ Its `result`:
     },
     "flags": {
       "items": {
-        "$ref": "#/components/schemas/MonitorFlag"
+        "$ref": "#/components/schemas/MonitorFlagResult"
       },
       "type": "array"
     },
@@ -2947,7 +4230,7 @@ Its `result`:
     },
     "radiotap_rx": {
       "additionalProperties": false,
-      "description": "Rtap keys this build fills on every frame, on some (with the condition from api/radiotap.json), or never",
+      "description": "Rtap keys this build fills on every frame, on some (with the condition from api/radiotap.json), or never; null when the module names no manifest of this SDK's MAJOR (no rtw_api, or another MAJOR), with a warning",
       "properties": {
         "always": {
           "items": {
@@ -2986,10 +4269,14 @@ Its `result`:
         "conditional",
         "never"
       ],
-      "type": "object"
+      "type": [
+        "object",
+        "null"
+      ]
     },
     "radiotap_tx": {
       "additionalProperties": false,
+      "description": "the radiotap fields this build reads on injection; null as radiotap_rx",
       "properties": {
         "fields": {
           "items": {
@@ -3001,21 +4288,26 @@ Its `result`:
       "required": [
         "fields"
       ],
-      "type": "object"
+      "type": [
+        "object",
+        "null"
+      ]
     },
     "tsft": {
-      "description": "present when the driver's radiotap builder writes TSFT (api/radiotap.json)",
+      "description": "present when the driver's radiotap builder writes TSFT (api/radiotap.json); unknown when radiotap_rx is null",
       "enum": [
         "absent",
-        "present"
+        "present",
+        "unknown"
       ],
       "x-policy": "a verdict"
     },
     "tx_status": {
-      "description": "present when the driver reports an injected frame's TX status (api/radiotap.json tx.status_reports)",
+      "description": "present when the driver reports an injected frame's TX status (api/radiotap.json tx.status_reports); unknown when radiotap_rx is null",
       "enum": [
         "absent",
-        "present"
+        "present",
+        "unknown"
       ],
       "x-policy": "a verdict"
     }
@@ -3141,6 +4433,45 @@ Its `result`:
 }
 ```
 
+### ParamName
+
+```json
+{
+  "pattern": "^[a-z][a-z0-9_]{0,63}$",
+  "type": "string"
+}
+```
+
+### ParamSet
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "name": {
+      "type": "string"
+    },
+    "requested": {
+      "description": "the text written (or, with nothing to write, the value asked for)",
+      "type": "string"
+    },
+    "value": {
+      "description": "the value read back from the module after the write, as params.read shows it; null when the read-back failed (a warning says why)",
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "name",
+    "value",
+    "requested"
+  ],
+  "type": "object"
+}
+```
+
 ### Params
 
 ```json
@@ -3195,6 +4526,283 @@ Its `result`:
   "required": [
     "labeled",
     "params"
+  ],
+  "type": "object"
+}
+```
+
+### RegAdapter
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "channels": {
+      "items": {
+        "$ref": "#/components/schemas/RegChannel"
+      },
+      "type": "array"
+    },
+    "phy": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "plan": {
+      "anyOf": [
+        {
+          "$ref": "#/components/schemas/RegPlan"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "the driver's channel plan in force, from its ethtool -S rows reg_chplan and reg_country; null when the module has no such rows (it keeps the plan of its load-time parameters)"
+    },
+    "regdomain": {
+      "anyOf": [
+        {
+          "$ref": "#/components/schemas/RegDomain"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "the domain the wiphy holds of its own (the kernel keeps the custom domain a driver registers), null when it has none"
+    },
+    "self_managed": {
+      "type": "boolean"
+    },
+    "wiphy": {
+      "type": "integer"
+    }
+  },
+  "required": [
+    "wiphy",
+    "phy",
+    "regdomain",
+    "self_managed",
+    "channels",
+    "plan"
+  ],
+  "type": "object"
+}
+```
+
+### RegChannel
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "dfs_cac_ms": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "dfs_state": {
+      "anyOf": [
+        {
+          "$ref": "#/components/schemas/DfsStateResult"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "flags": {
+      "description": "the channel's flags as the kernel has them: each NL80211_FREQUENCY_ATTR_* flag attribute the map types (disabled, no_ir, radar, the limit flags, ...), lowercase without the prefix, in uAPI order",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "freq": {
+      "type": "integer"
+    },
+    "max_tx_power_mbm": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "freq",
+    "flags",
+    "max_tx_power_mbm",
+    "dfs_state",
+    "dfs_cac_ms"
+  ],
+  "type": "object"
+}
+```
+
+### RegDomain
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "alpha2": {
+      "description": "the country, 00 for the world domain, 99 for a domain a driver built, 98 for an intersection",
+      "type": "string"
+    },
+    "dfs_region": {
+      "$ref": "#/components/schemas/DfsRegionResult"
+    },
+    "rules": {
+      "items": {
+        "$ref": "#/components/schemas/RegRule"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "alpha2",
+    "dfs_region",
+    "rules"
+  ],
+  "type": "object"
+}
+```
+
+### RegPlan
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "chplan": {
+      "description": "the driver's channel plan id in force",
+      "type": "integer"
+    },
+    "country": {
+      "description": "the country the plan was chosen by (a user's hint or the load-time country), null when it was chosen by plan id",
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "chplan",
+    "country"
+  ],
+  "type": "object"
+}
+```
+
+### RegRule
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "cac_ms": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "end_khz": {
+      "type": "integer"
+    },
+    "flags": {
+      "description": "the rule's NL80211_RRF_* flags in lowercase without the prefix (no_ir, dfs, auto_bw, ...); a bit the vendored uAPI names do not name is bitN",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "max_ant_gain_mbi": {
+      "type": "integer"
+    },
+    "max_bw_khz": {
+      "type": "integer"
+    },
+    "max_eirp_mbm": {
+      "type": "integer"
+    },
+    "max_psd_dbm_mhz": {
+      "description": "the rule's power spectral density limit in dBm/MHz (v6.12 sends it for a rule with the psd flag, v6.1 has none); null when the kernel sent none",
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "start_khz": {
+      "type": "integer"
+    }
+  },
+  "required": [
+    "start_khz",
+    "end_khz",
+    "max_bw_khz",
+    "max_ant_gain_mbi",
+    "max_eirp_mbm",
+    "max_psd_dbm_mhz",
+    "cac_ms",
+    "flags"
+  ],
+  "type": "object"
+}
+```
+
+### Regulatory
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "adapters": {
+      "items": {
+        "$ref": "#/components/schemas/RegAdapter"
+      },
+      "type": "array"
+    },
+    "global": {
+      "$ref": "#/components/schemas/RegDomain"
+    }
+  },
+  "required": [
+    "global",
+    "adapters"
+  ],
+  "type": "object"
+}
+```
+
+### RegulatorySet
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "adapters": {
+      "items": {
+        "$ref": "#/components/schemas/RegAdapter"
+      },
+      "type": "array"
+    },
+    "global": {
+      "$ref": "#/components/schemas/RegDomain"
+    },
+    "in_force": {
+      "description": "the global domain read back is the one asked for",
+      "type": "boolean"
+    },
+    "requested": {
+      "$ref": "#/components/schemas/Alpha2"
+    }
+  },
+  "required": [
+    "requested",
+    "in_force",
+    "global",
+    "adapters"
   ],
   "type": "object"
 }
@@ -3453,5 +5061,89 @@ Its `result`:
     "capture"
   ],
   "type": "object"
+}
+```
+
+### TxPower
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "ifname": {
+      "type": "string"
+    },
+    "interfaces": {
+      "description": "the interfaces the request applies to",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "mbm": {
+      "description": "the power asked for (null for automatic)",
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "mode": {
+      "$ref": "#/components/schemas/TxPowerModeResult"
+    },
+    "scope": {
+      "description": "adapter: the wiphy has no per-interface TX power (no NL80211_FEATURE_VIF_TXPOWER), so the request applies to every interface of the adapter",
+      "enum": [
+        "adapter",
+        "interface"
+      ]
+    },
+    "tx_power_mbm": {
+      "description": "the power in force read back after the request (GET_INTERFACE); null when the driver reports none (the chip is not up, or no base power is known)",
+      "type": [
+        "integer",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "ifname",
+    "mode",
+    "mbm",
+    "scope",
+    "interfaces",
+    "tx_power_mbm"
+  ],
+  "type": "object"
+}
+```
+
+### TxPowerMode
+
+```json
+{
+  "description": "nl80211's TX power settings (iw's auto, limit, fixed)",
+  "enum": [
+    "automatic",
+    "limited",
+    "fixed"
+  ],
+  "x-uapi-enum": "nl80211_tx_power_setting"
+}
+```
+
+### TxPowerModeResult
+
+```json
+{
+  "anyOf": [
+    {
+      "$ref": "#/components/schemas/TxPowerMode"
+    },
+    {
+      "pattern": "^unknown:[0-9]+$",
+      "type": "string"
+    }
+  ],
+  "description": "TxPowerMode as a result reports it: a value the vendored uAPI names do not have reads unknown:<the kernel's number>, with a warning"
 }
 ```

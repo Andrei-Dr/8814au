@@ -6,3 +6,4 @@ __pycache__/
 build/
 dist/
 .pytest_cache/
+src/rtl8814au/_capture/_fast*.so

@@ -18,6 +18,19 @@ def test_the_catalog_holds_what_the_runs_answer_now():
     assert ce.render(have) == have, 'run python/tests/catalog_examples.py --write'
 
 
+def test_the_runs_answer_the_same_on_a_host_with_the_capture_helper(monkeypatch):
+    from rtl8814au._capture import _impl
+
+    class Helper:
+        VERSION = 'x'
+    for _job, names in _impl._JOBS:
+        for name in names:
+            setattr(Helper, name, None)
+    monkeypatch.setattr(_impl, '_installed', lambda: Helper)
+    have = catalog_text()
+    assert ce.render(have) == have, 'the examples depend on whether this host built the C capture helper'
+
+
 def test_rule_c6_reads_every_description_the_runs_write():
     cat = json.loads(catalog_text())
     with open(os.path.join(ce.ROOT, ce.docs.OWED), encoding='utf-8') as f:

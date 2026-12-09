@@ -14,19 +14,25 @@ import warnings
 from rtl8814au import _capture
 from rtl8814au import _schema
 from rtl8814au import manifest
-from rtl8814au._capture import _impl
+from rtl8814au import radiotap
+from rtl8814au._capture import _impl, _py
+from rtl8814au._capture.frame import Frame, PyFrame, helper_frame
 
 FAST = 'rtl8814au._capture._fast'
 PURE = {'c_extension': 'absent', 'c_extension_version': None, 'parser': 'python', 'harvest': 'python',
         'writer': 'python'}
 
 
-def fake_helper(abi=None, jobs=('apply', 'harvest', 'write_records')):
+class FakeBase(object):
+    __slots__ = ('ts_ns', 'len', 'cap_len', 'data', '_rtap')
+
+
+def fake_helper(abi=None, jobs=('apply', 'harvest', 'frames', 'FrameBase', 'write_records')):
     mod = types.ModuleType(FAST)
     mod.ABI = _impl.ABI if abi is None else abi
     mod.VERSION = '9.9'
     for name in jobs:
-        setattr(mod, name, lambda *a: None)
+        setattr(mod, name, FakeBase if name == 'FrameBase' else lambda *a: None)
     return mod
 
 
@@ -79,10 +85,85 @@ class EngineInfo(unittest.TestCase):
         self.assertIs(_impl.helper(), sys.modules[FAST])
 
     def test_a_job_the_helper_lacks_is_python(self):
-        self.install(fake_helper(jobs=('harvest',)))
+        self.install(fake_helper(jobs=('harvest', 'frames', 'FrameBase')))
         info = _capture.engine_info()
         self.assertEqual((info['c_extension'], info['parser'], info['harvest'], info['writer']),
                          ('present', 'python', 'c', 'python'))
+
+    def test_a_job_the_helper_has_only_a_part_of_is_python(self):
+        for part in (('harvest',), ('frames', 'FrameBase'), ('harvest', 'frames'), ('apply', 'harvest', 'frames')):
+            self.install(fake_helper(jobs=part))
+            info = _capture.engine_info()
+            self.assertEqual((info['harvest'], info['parser']), ('python', 'python'), part)
+            self.assertEqual(_impl.frame_maker(), (_py.frames, PyFrame), part)
+
+    def test_the_parser_is_the_helpers_only_for_frames_the_helper_makes(self):
+        # apply without the harvest job serves nothing: the frames are Python's, and so is their parser
+        self.install(fake_helper(jobs=('apply', 'write_records')))
+        self.assertEqual(_capture.engine_info()['parser'], 'python')
+        self.assertIsNone(_impl.frame_maker()[1]._apply)
+        # with it, the class a capture is handed reads its frames' full rtap through the helper's apply
+        mod = fake_helper()
+        self.install(mod)
+        self.assertEqual(_capture.engine_info()['parser'], 'c')
+        self.assertIs(_impl.frame_maker()[1]._apply, mod.apply)
+        # a helper that makes frames and has no apply: the helper's frames, Python's parser
+        self.install(fake_helper(jobs=('harvest', 'frames', 'FrameBase')))
+        self.assertEqual(_capture.engine_info()['parser'], 'python')
+        self.assertIsNone(_impl.frame_maker()[1]._apply)
+        self.assertIsNone(PyFrame._apply)
+
+    def test_a_frames_full_rtap_is_read_through_the_class_parser_and_single_keys_are_not(self):
+        calls = []
+
+        def apply(table, buf, off, avail):
+            calls.append((bytes(table), bytes(buf), off, avail))
+            return radiotap._Layout(buf, off).record(buf, off)
+        cls = helper_frame(FakeBase, apply)
+        frame = cls.__new__(cls)
+        frame.data = bytes.fromhex('000012002e480000106c64144001c9000000') + b'body'
+        frame.ts_ns, frame.len, frame.cap_len = 1, 22, 22
+        self.assertEqual((frame.rtap['freq'], frame.rtap['signal_dbm'], frame.fcs_len), (5220, -55, 4))
+        self.assertEqual(calls, [])
+        whole = frame.rtap.to_dict()
+        self.assertEqual(calls, [(radiotap._Layout(frame.data, 0).packed, frame.data, 0, 18)])
+        self.assertEqual(whole, radiotap.parse_rx(frame.data).to_dict())
+        self.assertEqual(frame.to_json()['rtap'], whole)
+        self.assertEqual(len(calls), 2)
+
+    # what a capture is handed is what engine_info() names, job by job
+
+    def test_the_frame_maker_is_the_helpers_when_the_helper_does_the_harvest(self):
+        mod = fake_helper(jobs=('harvest', 'frames', 'FrameBase'))
+        self.install(mod)
+        make, cls = _impl.frame_maker()
+        self.assertEqual(_capture.engine_info()['harvest'], 'c')
+        self.assertIs(make, mod.frames)
+        self.assertTrue(issubclass(cls, FakeBase) and issubclass(cls, Frame), cls.__mro__)
+        self.assertFalse(issubclass(cls, PyFrame))
+        self.assertIs(_impl.frame_maker()[1], cls)             # the class is made once per helper
+
+    def test_the_frame_maker_is_pythons_without_a_helper_and_when_it_is_switched_off(self):
+        self.block()
+        self.assertEqual(_impl.frame_maker(), (_py.frames, PyFrame))
+        self.install(fake_helper())
+        os.environ['RTL8814AU_FORCE_PY'] = '1'
+        self.assertEqual(_capture.engine_info()['harvest'], 'python')
+        self.assertEqual(_impl.frame_maker(), (_py.frames, PyFrame))
+
+    def test_the_record_writer_is_what_the_writer_job_names(self):
+        for jobs in (('harvest', 'frames', 'FrameBase'), ()):
+            self.install(fake_helper(jobs=jobs))
+            self.assertEqual(_capture.engine_info()['writer'], 'python')
+            self.assertIs(_impl.record_writer(), _py.write_records)
+        mod = fake_helper(jobs=('write_records',))
+        self.install(mod)
+        self.assertEqual((_capture.engine_info()['writer'], _capture.engine_info()['harvest']), ('c', 'python'))
+        self.assertIs(_impl.record_writer(), mod.write_records)
+        self.assertEqual(_impl.frame_maker(), (_py.frames, PyFrame))
+        os.environ['RTL8814AU_FORCE_PY'] = '1'
+        self.assertEqual(_capture.engine_info()['writer'], 'python')
+        self.assertIs(_impl.record_writer(), _py.write_records)
 
     def test_force_py_disables_a_present_helper(self):
         self.install(fake_helper())
@@ -113,30 +194,41 @@ class EngineInfo(unittest.TestCase):
         self.assertEqual(len(seen), 1, [str(w.message) for w in seen])
         self.assertIn('ABI', str(seen[0].message))
 
+    def test_a_helper_file_this_interpreter_cannot_load_is_absent_with_a_warning(self):
+        # A free-threaded CPython finds a helper built for the others and fails in its start with SystemError,
+        # not ImportError; a file for another machine fails in the loader. Whatever it is: the package is
+        # complete without the helper, and says once why it has none.
+        for error in (SystemError('init function of _fast returned uninitialized object'), OSError('wrong ELF class'),
+                      ImportError('dynamic module does not define module export function')):
+            class Finder(object):
+                @staticmethod
+                def find_spec(name, path=None, target=None, error=error):
+                    if name == FAST:
+                        raise error
+                    return None
+            sys.modules.pop(FAST, None)
+            _impl.forget()
+            sys.meta_path.insert(0, Finder)
+            try:
+                with warnings.catch_warnings(record=True) as seen:
+                    warnings.simplefilter('always')
+                    self.assertEqual(_capture.engine_info(), PURE, error)
+                    self.assertIsNone(_impl.helper())
+                    self.assertEqual(_capture.equivalence()['status'], 'absent')
+                    self.assertEqual(_impl.frame_maker(), (_py.frames, PyFrame))
+            finally:
+                sys.meta_path.remove(Finder)
+            if isinstance(error, ImportError):
+                self.assertEqual(seen, [])              # no helper is the usual case: nothing to say
+            else:
+                self.assertEqual(len(seen), 1, [str(w.message) for w in seen])
+                self.assertIn(str(error), str(seen[0].message))
+
     def test_engine_info_opens_nothing_and_imports_nothing_heavy(self):
         self.block()
         before = set(sys.modules)
         _capture.engine_info()
         self.assertEqual(set(sys.modules) - before, set())
-
-    # equivalence(): the check a conformance run makes on the box, "do the helper and pure Python agree"
-
-    def test_without_a_helper_there_is_nothing_to_compare_and_that_passes(self):
-        self.block()
-        self.assertEqual(_capture.equivalence(), {
-            'status': 'absent', 'inputs': 0, 'differences': 0, 'first': None,
-            'verdict': 'c_extension absent: nothing to compare'})
-
-    def test_a_helper_that_cannot_be_checked_is_not_vouched_for(self):
-        # Until the comparison exists for a job, an installed helper is not called equivalent: also when
-        # RTL8814AU_FORCE_PY=1 has switched it off, because the question is about what is installed.
-        for force in (None, '1'):
-            self.install(fake_helper())
-            if force:
-                os.environ['RTL8814AU_FORCE_PY'] = force
-            result = _capture.equivalence()
-            self.assertEqual((result['status'], result['inputs']), ('fail', 0))
-            self.assertTrue(result['verdict'].startswith('capture broken: '), result['verdict'])
 
 
 if __name__ == '__main__':

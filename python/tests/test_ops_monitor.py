@@ -69,6 +69,19 @@ def test_a_module_of_another_api_major_is_described_as_unknown():
     assert env['result']['labeled'] is False and any('MAJOR' in w for w in env['warnings'])
 
 
+def test_a_module_this_sdk_s_manifest_does_not_describe_has_unknown_radiotap_tx_status_and_tsft():
+    # this SDK's api/radiotap.json describes a module of its own MAJOR only: never another build's fields as facts
+    for api in (None, '2.0+000000000000', '0.0+000000000000'):
+        c, _ = caller(monitor_world(rtw_api=api))
+        env = c.call('monitor.profile', {'ifname': 'wlan0'})
+        r = valid(env)
+        assert (r['radiotap_rx'], r['radiotap_tx'], r['tx_status'], r['tsft']) == (None, None, 'unknown', 'unknown'), api
+        assert any('radiotap' in w and 'unknown' in w for w in env['warnings']), (api, env['warnings'])
+    # a module of this SDK's MAJOR keeps the description, with no such warning
+    env = caller(monitor_world(rtw_api='1.7+000000000000'))[0].call('monitor.profile', {'ifname': 'wlan0'})
+    assert valid(env)['radiotap_rx'] is not None and not any('radiotap' in w for w in env['warnings'])
+
+
 def test_tsft_follows_the_radiotap_facts(monkeypatch):
     # tsft is present exactly when the driver's builder writes the TSFT field (api/radiotap.json)
     c, _ = caller(monitor_world())

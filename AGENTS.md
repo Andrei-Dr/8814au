@@ -26,21 +26,26 @@ works by. The full reference of every op is [docs/API.md](docs/API.md), generate
 4. **Mind the safety class.** `read` ops change nothing. `reversible` ops change state you can set back.
    `disruptive` ops take an interface down, change its type or delete it: connections and captures on it end,
    so they run only when the caller says so with `--allow disruptive` (Python `allow=["disruptive"]`). Without
-   it the SDK returns `invalid_argument` and sends nothing; a dry run needs no flag. Nothing in v1 transmits or
-   persists across a reboot (`transmit` and `persistent` would need `--allow` the same way).
+   it the SDK returns `invalid_argument` and sends nothing; a dry run needs no flag. `persistent` ops change
+   system-wide state that outlives the call and the process until it is changed again or the host reboots
+   (`reg.set`, the regulatory domain of every adapter), and `transmit` ops change what the radio puts on air:
+   both run only with `--allow` the same way (no v1 op transmits). The op table says each op's class.
 5. **One controller per radio.** If another program (Kismet, airodump-ng, NetworkManager, wpa_supplicant,
    hostapd) controls the adapter, the SDK observes: read ops only. Write only when the SDK owns the radio.
 6. **Never shell out.** Do not run or parse `iw`, `iwconfig`, `iwpriv` or `ethtool`, and do not read
    `/proc/net/rtl8814au`. The SDK covers what they did, with types; `/proc` and the private ioctls are debug
    surfaces that the default build does not even compile.
-7. **Ask for the privilege the op names.** Reads need none; `monitor.sample` needs `CAP_NET_RAW`; writes need
-   `CAP_NET_ADMIN`. `driver.doctor` says what this process has. See [docs/sdk/privileges.md](docs/sdk/privileges.md).
+7. **Ask for the privilege the op names.** Reads need none, except `monitor.sample` and `monitor.capture`
+   (`CAP_NET_RAW`); writes need `CAP_NET_ADMIN`, and `params.set` (a sysfs write) root. `driver.doctor` says what this process has. See [docs/sdk/privileges.md](docs/sdk/privileges.md).
 8. **No op works on the side.** An op does what its name says and never changes another state to make itself
    possible. When the interface is not in the state an op needs (its `x-preconditions`, for example a monitor
    interface for `iface.set_channel`, `iface.set_monitor_flags` and `monitor.sample`), the op is refused with
    `wrong_state`, nothing is sent, and the hint names the op that fixes it (`iface.set_type`). Run that op
-   yourself, then repeat the call. `unsupported` is different: the op cannot run here at all (the loaded module
-   lacks what it needs, the host is not Linux, or this SDK build does not have the op yet).
+   yourself, then repeat the call. A parameter the module reads only at load is refused the same way by
+   `params.set` (`wrong_state`, the hint says how to set it at load). `unsupported` is different: the loaded
+   module lacks what the op needs (a requirement, `x-requires`, does not hold). `unavailable` is different again:
+   this SDK build or this host cannot run the op (the host is not Linux, or the op is not built in this SDK); it
+   says nothing about the driver. Nothing is sent in any of these cases.
 
 ## Discovery
 
@@ -58,10 +63,12 @@ How the module's `rtw_api` id is used:
 - equal to the SDK's: every op of the catalog applies as written;
 - same MAJOR: each op checks the MINOR it needs (`x-since`);
 - other MAJOR: reads work, writes are refused with `drift` (strict mode); `monitor.profile` reports every flag
-  `unknown`, and counters and parameters come back without the manifest's labels, with a warning;
+  `unknown`, `radiotap_rx` and `radiotap_tx` null and `tx_status` and `tsft` `unknown`, and counters and
+  parameters come back without the manifest's labels, with a warning;
 - absent (the stock driver, or a build of this fork from before the id existed): only ops whose requirements
-  the live module proves are available, and counters and parameters come back without the manifest's labels,
-  with a warning.
+  the live module proves are available, `monitor.profile` reports its radiotap fields the same way (null and
+  `unknown`, with a warning), and counters and parameters come back without the manifest's labels, with a
+  warning.
 
 ## The envelope
 
@@ -93,14 +100,15 @@ Whether repeating the same call can succeed depends on the cause, so each error 
 | `not_found` | the interface, adapter or name does not exist | Run iface.list or adapter.list and use a name they return; names change when an adapter is replugged. | no |
 | `not_our_driver` | the interface or wiphy is not bound to this driver (the module api/params.json names) | Use an interface of this driver (iface.list lists only those); the SDK does not manage other drivers' adapters. | no |
 | `permission` | the process lacks the capability the error names | Run with the capability the error names (the op's x-privilege; driver.doctor shows what this process has). | no |
-| `unsupported` | the op cannot run here: a requirement (x-requires) does not hold for the loaded module, the host is not Linux, or this SDK build lacks the op (nothing was sent); or the kernel answered EOPNOTSUPP (errno set: the request was sent and refused) | Do not retry unchanged. The message names what is missing; ops.list and monitor.profile show what the loaded module and this build offer. Off Linux, run on the adapter's Linux host. | no |
-| `invalid_argument` | an argument fails its schema or the op's rules (also a command-line usage error), or the kernel answered EINVAL (extack attached) | Fix the argument the message or extack names (the op's parameter schemas are in docs/API.md). Do not retry unchanged. | no |
+| `unsupported` | a requirement of the op (x-requires) does not hold for the loaded module: the driver cannot do this; nothing was sent | Do not retry unchanged. The message names the requirement that does not hold; ops.list and monitor.profile show what the loaded module offers. | no |
+| `invalid_argument` | an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached) | Fix the argument the message, the hint or extack names (the op's parameter schemas are in docs/API.md). Do not retry unchanged. | no |
 | `busy` | the kernel answered EBUSY, or the SDK saw beforehand that it would (one monitor vif more than the build takes per adapter: api/nl80211.json monitor_vif) | The adapter is in a state that refuses this (it has every monitor vif the build takes, or another program holds it); change that state (iface.del for a vif), then call again. | no |
 | `no_device` | the device went away (ENODEV) | The adapter or interface went away (unplugged, module reloaded). Run adapter.list again before any other call. | no |
 | `timeout` | the op did not finish within its timeout | Read the state back before retrying; writes are idempotent, so repeating the call is safe. | yes |
 | `drift` | strict mode: the module's API MAJOR differs from the SDK's, writes refused | The module was built from another API major than this SDK. Use the SDK from the module's source tree; reads still work. | no |
-| `kernel` | any other errno, including EPERM after the privilege check passed (the driver refused); errno and errno_name say which | An errno the SDK does not classify; errno, errno_name and extack say which. Report it with the output of driver.identity. | no |
-| `wrong_state` | the interface's live state does not meet the op's x-preconditions; nothing was sent; the hint names the op that fixes it | Nothing was sent. Run the op this error's own hint names (the fixed_by of the op's x-preconditions, such as iface.set_type), then repeat the call. | no |
+| `kernel` | any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which | An errno the SDK does not classify; errno, errno_name and extack say which. Report it with the output of driver.identity. | no |
+| `wrong_state` | a live state refuses the op: the interface's (the op's x-preconditions) or the loaded module's (a parameter it reads only at load); nothing was sent; the hint names the op, or the module reload, that fixes it | Nothing was sent. Do what this error's own hint names (the op of the x-preconditions' fixed_by, such as iface.set_type, or a module reload with the parameter), then repeat the call. | no |
+| `unavailable` | this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent | Do not retry here. Off Linux, run on the adapter's Linux host; ops.list shows which ops this build runs. | no |
 <!-- errors:end -->
 
 ## Monitor flags: honored, accepted and ignored, refused, unknown
@@ -235,10 +243,14 @@ of requests the call would have made.
 | `monitor.capture` | pending | read | CAP_NET_RAW | no | 1.0 | Capture frames from a monitor interface into a new pcap or pcapng file until a bound is reached (a duration, a frame count or a file size; at least one is required), and return what was written with the capture report. The frames go from the kernel's ring to the file unparsed; a pcapng file names the module that captured it (rtw_api, srcversion, capture profile) in its interface block. |
 | `link.set_state` | `Interface.link.set_state` | disruptive | CAP_NET_ADMIN | yes | 1.0 | Bring an interface up or down (rtnetlink, as ip link set up/down). |
 | `iface.set_type` | `Interface.set_type` | disruptive | CAP_NET_ADMIN | yes | 1.0 | Change an interface's type (station, monitor, ap, adhoc), as iw dev IF set type. A type change to monitor starts with no monitor flags. |
-| `iface.set_monitor_flags` | `Interface.set_monitor_flags` | reversible | CAP_NET_ADMIN | yes | 1.0 | Set the monitor flags of a monitor interface, as iw dev IF set monitor FLAGS: the flags given replace the old ones ([] clears them). v1 offers fcsfail only, the one flag this driver reads; it is refused (nothing sent) on a module that does not read it, and so is any request on the monitor vif of such a module (its driver would apply it to the adapter's interface). |
-| `iface.set_channel` | `Interface.set_channel` | reversible | CAP_NET_ADMIN | yes | 1.0 | Tune a monitor interface: frequency in MHz, width in MHz and, where the frequency alone does not say it, the center frequency; the frequencies and widths this adapter offers now are in adapter.capabilities, and any other is refused before sending (a disabled channel with wrong_state). The result is the channel read back from the driver. |
+| `iface.set_monitor_flags` | `Interface.set_monitor_flags` | reversible | CAP_NET_ADMIN | yes | 1.0 | Set the monitor flags of a monitor interface, as iw dev IF set monitor FLAGS: the flags given replace the old ones ([] clears them). v1 offers fcsfail only, the one flag this driver reads; it is refused (nothing sent) on a module that does not read it, and so is any request on the monitor vif of such a module (its driver would apply it to the adapter's interface). On a module that reads no flag, [] is already in force: nothing is sent (the driver would re-open the interface for it). |
+| `iface.set_channel` | `Interface.set_channel` | reversible | CAP_NET_ADMIN | yes | 1.0 | Tune a monitor interface: frequency in MHz, width in MHz and, where the frequency alone does not say it, the center frequency; the frequencies and widths this adapter offers now are in adapter.capabilities, and any other is refused before sending with invalid_argument (a channel the regulatory domain disables too, as the kernel would answer EINVAL). The result is the channel read back from the driver. |
 | `iface.add_monitor` | `Adapter.iface.add_monitor` | reversible | CAP_NET_ADMIN | yes | 1.0 | Add a monitor vif on an adapter, as iw dev IF interface add NAME type monitor [flags]. One more vif than the driver takes per adapter (api/nl80211.json monitor_vif) is busy: refused before sending on a module this manifest describes, by the kernel on any other. |
 | `iface.del` | `Interface.del_` | disruptive | CAP_NET_ADMIN | yes | 1.0 | Delete a virtual interface (a monitor vif), as iw dev IF del. Deleting one that is not there reports changed false. |
+| `iface.set_txpower` | `Interface.set_txpower` | reversible | CAP_NET_ADMIN | yes | 1.0 | Set the TX power, as iw dev IF set txpower auto \| limit MBM \| fixed MBM, in nl80211's words: automatic = the power the calibration, the power-by-rate table and the driver's default offset give each rate; limited = the same, no rate above mbm; fixed = every rate at mbm. The power is per transmit path, in mBm (1/100 dBm). This driver keeps one power per adapter (scope adapter): every interface of the adapter changes. The result reads back the power in force (tx_power_mbm, as iface.info shows it), never echoes the request. |
+| `reg.get` | `Adapter.reg.get` | read | none | yes | 1.0 | The regulatory domain in force, as iw reg get: the kernel's global domain (alpha2, DFS region, rules), and per adapter of this driver the domain the wiphy holds of its own (this driver registers a custom domain) and its channels as the kernel has them now (disabled, no_ir, radar, the limit flags, max TX power, DFS state), with the driver's channel plan in force (plan) when the module reports it. |
+| `reg.set` | `client().reg.set` | persistent | CAP_NET_ADMIN | yes | 1.0 | Tell the kernel the country to use, as iw reg set ALPHA2 (00 = world): a user regulatory hint, system-wide, for every wireless adapter of the machine. The kernel applies a hint asynchronously and may drop it (a code its regulatory database lacks, a hint that comes while an earlier one is not yet applied); the op sends it, waits for the global domain to change and for each adapter that reports its channel plan to take the country, then reads the domain back with the adapters' channels. The result says what the kernel has in force, not what was asked. |
+| `params.set` | `client().params.set` | reversible | root | yes | 1.0 | Write a module parameter the driver reads after load (params.read shows it as live: true) through /sys/module/MODULE/parameters, and read it back. A parameter read only at load, or read-only, is refused with nothing written (wrong_state: the module is loaded); its hint says how to set it at load. In force until the module is reloaded. |
 <!-- ops:end -->
 
 ## Worked examples
@@ -280,7 +292,7 @@ Its `result`:
         "id_vendor": "0bda",
         "speed_mbps": 5000
       },
-      "wiphy": 85
+      "wiphy": 207
     }
   ],
   "capture_engine": {
@@ -417,6 +429,14 @@ Its `result`:
       "reason": "not implemented in this SDK build: the catalog lists it ahead of its code (api/pending.json); nothing was sent",
       "safety": "read",
       "summary": "Capture frames from a monitor interface into a new pcap or pcapng file until a bound is reached (a duration, a frame count or a file size; at least one is required), and return what was written with the capture report. The frames go from the kernel's ring to the file unparsed; a pcapng file names the module that captured it (rtw_api, srcversion, capture profile) in its interface block."
+    },
+    {
+      "available": true,
+      "name": "reg.get",
+      "privilege": "none",
+      "reason": null,
+      "safety": "read",
+      "summary": "The regulatory domain in force, as iw reg get: the kernel's global domain (alpha2, DFS region, rules), and per adapter of this driver the domain the wiphy holds of its own (this driver registers a custom domain) and its channels as the kernel has them now (disabled, no_ir, radar, the limit flags, max TX power, DFS state), with the driver's channel plan in force (plan) when the module reports it."
     }
   ]
 }
@@ -424,7 +444,7 @@ Its `result`:
 
 **`iface.info`**: a monitor interface
 
-Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, get_interface_by_ifindex, link_state (python/tests/owed.json). One adapter's answer: yours reports its own.
+Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, link_state (python/tests/owed.json). One adapter's answer: yours reports its own.
 
 ```sh
 python -m rtl8814au iface.info --args '{"ifname": "wlan0"}'
@@ -436,14 +456,14 @@ Its `result`:
 {
   "center_freq1": 2437,
   "freq": 2437,
-  "ifindex": 152,
+  "ifindex": 319,
   "ifname": "wlan0",
   "iftype": "monitor",
   "mac": "02:00:00:00:00:01",
-  "tx_power_mbm": 1800,
+  "tx_power_mbm": null,
   "up": true,
   "width": "20_noht",
-  "wiphy": 85
+  "wiphy": 207
 }
 ```
 
@@ -487,7 +507,7 @@ Its `result`:
   ],
   "epoch": {
     "boot_id": "00000000-0000-4000-8000-000000000000",
-    "ifindex": 152,
+    "ifindex": 319,
     "rtw_api": "1.0+499a6a11d726",
     "srcversion": "0123456789ABCDEF0123456",
     "usb_devnum": 3
@@ -619,69 +639,16 @@ Its `result`:
     "other_bss": "unknown",
     "plcpfail": "unknown"
   },
-  "radiotap_rx": {
-    "always": [
-      "it_len",
-      "flags",
-      "fcs_included",
-      "fcs_ok",
-      "wep",
-      "frag",
-      "freq",
-      "band",
-      "modulation",
-      "rx_flags"
-    ],
-    "conditional": [
-      {
-        "condition": "in->rate <= RTW_RTAP_RATE_OFDM_LAST",
-        "field": "rate_kbps"
-      },
-      {
-        "condition": "in->rate >= RTW_RTAP_RATE_HT_FIRST && in->rate <= RTW_RTAP_RATE_HT_LAST",
-        "field": "mcs"
-      },
-      {
-        "condition": "in->rate >= RTW_RTAP_RATE_VHT_FIRST && in->rate <= RTW_RTAP_RATE_VHT_LAST",
-        "field": "vht"
-      },
-      {
-        "condition": "in->have_signal",
-        "field": "signal_dbm"
-      },
-      {
-        "condition": "!chains",
-        "field": "antenna"
-      },
-      {
-        "condition": "per-chain words present",
-        "field": "chains"
-      },
-      {
-        "condition": "in->in_ampdu",
-        "field": "ampdu_ref"
-      }
-    ],
-    "never": []
-  },
-  "radiotap_tx": {
-    "fields": [
-      "flags",
-      "tx_flags",
-      "data_retries",
-      "rate",
-      "mcs",
-      "vht"
-    ]
-  },
-  "tsft": "absent",
-  "tx_status": "absent"
+  "radiotap_rx": null,
+  "radiotap_tx": null,
+  "tsft": "unknown",
+  "tx_status": "unknown"
 }
 ```
 
 **`iface.set_type`**: make a station interface a monitor (its link down first)
 
-Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, get_interface_by_ifindex, get_interface_station, write_ack_set_interface (python/tests/owed.json). One adapter's answer: yours reports its own.
+Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, get_interface_channel, write_ack_set_interface (python/tests/owed.json). One adapter's answer: yours reports its own.
 
 ```sh
 python -m rtl8814au iface.set_type --allow disruptive --args '{"ifname": "wlan0", "iftype": "monitor"}'
@@ -691,17 +658,17 @@ Its `result`:
 
 ```json
 {
-  "ifindex": 152,
+  "ifindex": 319,
   "ifname": "wlan0",
   "iftype": "monitor",
   "mac": "02:00:00:00:00:01",
-  "wiphy": 85
+  "wiphy": 207
 }
 ```
 
 **`iface.set_channel`**: the widest width the adapter offers on a free channel
 
-Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, get_interface_by_ifindex, get_interface_channel, link_state, write_ack_set_channel (python/tests/owed.json). One adapter's answer: yours reports its own.
+Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, get_interface_channel, link_state, write_ack_set_channel (python/tests/owed.json). One adapter's answer: yours reports its own.
 
 ```sh
 python -m rtl8814au iface.set_channel --args '{"freq": 5180, "ifname": "wlan0", "width": 80}'
@@ -720,7 +687,7 @@ Its `result`:
 
 **`iface.set_channel`**: a frequency the adapter does not list
 
-Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, get_interface_by_ifindex, link_state (python/tests/owed.json). One adapter's answer: yours reports its own.
+Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, link_state (python/tests/owed.json). One adapter's answer: yours reports its own.
 
 ```sh
 python -m rtl8814au iface.set_channel --args '{"freq": 5181, "ifname": "wlan0", "width": 80}'
@@ -741,7 +708,7 @@ Refused, nothing sent; the error envelope (abridged):
 
 **`iface.set_channel`**: a width wider than the band offers
 
-Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, get_interface_by_ifindex, link_state (python/tests/owed.json). One adapter's answer: yours reports its own.
+Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, link_state (python/tests/owed.json). One adapter's answer: yours reports its own.
 
 ```sh
 python -m rtl8814au iface.set_channel --args '{"freq": 5180, "ifname": "wlan0", "width": 160}'
@@ -762,7 +729,7 @@ Refused, nothing sent; the error envelope (abridged):
 
 **`iface.set_channel`**: on a station interface
 
-Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, get_interface_by_ifindex, get_interface_station (python/tests/owed.json). One adapter's answer: yours reports its own.
+Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, get_interface_channel (python/tests/owed.json). One adapter's answer: yours reports its own.
 
 ```sh
 python -m rtl8814au iface.set_channel --args '{"freq": 5180, "ifname": "wlan0", "width": 80}'
@@ -783,7 +750,7 @@ Refused, nothing sent; the error envelope (abridged):
 
 **`iface.set_channel`**: a monitor interface whose link is down
 
-Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, get_interface_by_ifindex, link_state (python/tests/owed.json). One adapter's answer: yours reports its own.
+Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, link_state (python/tests/owed.json). One adapter's answer: yours reports its own.
 
 ```sh
 python -m rtl8814au iface.set_channel --args '{"freq": 5180, "ifname": "wlan0", "width": 80}'
@@ -825,7 +792,7 @@ Refused, nothing sent; the error envelope (abridged):
 
 **`iface.set_monitor_flags`**: clear the flags of a station interface
 
-Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, get_interface_by_ifindex, get_interface_station (python/tests/owed.json). One adapter's answer: yours reports its own.
+Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, get_interface_channel (python/tests/owed.json). One adapter's answer: yours reports its own.
 
 ```sh
 python -m rtl8814au iface.set_monitor_flags --args '{"flags": [], "ifname": "wlan0"}'
@@ -846,7 +813,7 @@ Refused, nothing sent; the error envelope (abridged):
 
 **`monitor.sample`**: on a station interface
 
-Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, get_interface_by_ifindex, get_interface_station (python/tests/owed.json). One adapter's answer: yours reports its own.
+Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, get_interface_channel (python/tests/owed.json). One adapter's answer: yours reports its own.
 
 ```sh
 python -m rtl8814au monitor.sample --args '{"ifname": "wlan0"}'
@@ -865,9 +832,30 @@ Refused, nothing sent; the error envelope (abridged):
 }
 ```
 
+**`monitor.sample`**: a monitor interface whose link is down
+
+Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, link_state (python/tests/owed.json). One adapter's answer: yours reports its own.
+
+```sh
+python -m rtl8814au monitor.sample --args '{"ifname": "wlan0"}'
+```
+
+Refused, nothing sent; the error envelope (abridged):
+
+```json
+{
+  "error": {
+    "code": "wrong_state",
+    "hint": "bring it up first with link.set_state {\"ifname\": \"wlan0\", \"up\": true}, which is disruptive: allow=['disruptive'] (--allow disruptive)"
+  },
+  "ok": false,
+  "op": "monitor.sample"
+}
+```
+
 **`iface.del`**: delete the monitor vif
 
-Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, get_interface_no_channel, get_interface_vif, write_ack_del_interface (python/tests/owed.json). One adapter's answer: yours reports its own.
+Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, write_ack_del_interface (python/tests/owed.json). One adapter's answer: yours reports its own.
 
 ```sh
 python -m rtl8814au iface.del --allow disruptive --args '{"ifname": "mon0"}'
@@ -1018,7 +1006,7 @@ hint names, passes `allow` after the refusal that asks for it, and stops at `uns
 ## What the SDK does not do (v1)
 
 - Associate, authenticate, run an access point, handle keys or EAPOL: that is wpa_supplicant's and hostapd's job.
-- Scan, list stations, set TX power, set regulatory, set power save, write module parameters (planned).
+- Scan, list stations or set power save (planned).
 - Transmit or inject frames (planned).
 - Load or unload the module, or write modprobe configuration.
 - Serve HTTP, or support adapters of other drivers (`not_our_driver`).

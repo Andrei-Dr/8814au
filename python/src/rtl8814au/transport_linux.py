@@ -4,7 +4,7 @@
 
 This file holds the file half (sysfs, procfs, the process's capabilities) and imports no pyroute2: the socket
 halves live in _nl80211.py, _rtnl.py and _ethtool.py, imported on first use. Off Linux the sockets answer
-EOPNOTSUPP as a TransportError (an envelope, never an exception). `root` re-roots every absolute path, so the
+EOPNOTSUPP as a TransportError of code unavailable (an envelope, never an exception). `root` re-roots every absolute path, so the
 file half is tested on any OS over a temporary tree.
 """
 import errno
@@ -38,7 +38,7 @@ def cap_names(capeff_hex):
 
 
 def _not_linux(what):
-    return TransportError(errno.EOPNOTSUPP, '%s needs Linux (this is %s)' % (what, sys.platform),
+    return TransportError(errno.EOPNOTSUPP, '%s needs Linux (this is %s)' % (what, sys.platform), code='unavailable',
                           hint='the SDK reaches the driver through Linux kernel interfaces: run it on the Linux host '
                                'of the adapter (describe, tools and manifest.get work anywhere)')
 
@@ -77,12 +77,21 @@ class LinuxTransport(Transport):
         from . import _ethtool
         return _ethtool.stats(ifname)
 
+    # the packet socket: the capture engine opens and owns it (off Linux it raises CaptureError unsupported itself)
+    def sample(self, ifname, max_frames, timeout_ms, payload=False):
+        from . import _capture
+        return _capture.sample(ifname, max_frames, timeout_ms, payload=payload)
+
     def close(self):
         if self._nl is not None:
             self._nl.close()
             self._nl = None
 
     def _path(self, path):
+        # /sys and /proc are the Linux kernel's: off Linux they are absent, which is no answer about the driver (an
+        # "unloaded module"); the host cannot answer. A root other than / is a tree of plain files, read anywhere.
+        if self.root == '/' and not LINUX and path.lstrip('/').split('/', 1)[0] in ('sys', 'proc'):
+            raise _not_linux('reading %s' % path)
         return os.path.join(self.root, path.lstrip('/'))
 
     def read(self, path):
@@ -93,6 +102,21 @@ class LinuxTransport(Transport):
             return None
         except OSError as e:
             raise TransportError(e.errno, '%s: %s' % (path, e.strerror))
+
+    def write(self, path, text):
+        data = text.encode('utf-8')
+        try:
+            fd = os.open(self._path(path), os.O_WRONLY | os.O_TRUNC)  # no O_CREAT: as `echo V > file` minus create
+        except OSError as e:
+            raise TransportError(e.errno, '%s: %s' % (path, e.strerror))
+        try:
+            n = os.write(fd, data)
+        except OSError as e:
+            raise TransportError(e.errno, '%s: %s' % (path, e.strerror))
+        finally:
+            os.close(fd)
+        if n != len(data):
+            raise TransportError(errno.EIO, '%s: %d of %d bytes written' % (path, n, len(data)))
 
     def realpath(self, path):
         full = self._path(path)

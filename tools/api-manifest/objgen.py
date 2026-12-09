@@ -195,6 +195,9 @@ def precondition_text(op, pre, error='WrongState'):
     if pre.get('up_ifaces') == 'monitors_only':
         return ('Needs at least one interface of the adapter up and every up one a monitor, else %s with nothing '
                 'sent (fix it with %s).' % (error, pre['fixed_by']))
+    if pre.get('link') == 'up':
+        return ('Needs the interface itself up, else %s with nothing sent (fix it with %s).'
+                % (error, pre['fixed_by']))
     raise ObjGenError('%s: precondition %s has no text in objgen.py' % (op, json.dumps(pre, sort_keys=True)))
 
 

@@ -3,6 +3,7 @@
 """transport_linux: the file half (sysfs, procfs, capabilities), over a temporary root on any OS."""
 import errno
 import os
+import sys
 
 import pytest
 
@@ -78,10 +79,59 @@ def test_caps_off_linux_says_linux_is_needed():
     assert e.value.errno == errno.EOPNOTSUPP and 'needs Linux' in e.value.message
 
 
-@pytest.mark.skipif(transport_linux.LINUX, reason='the off-Linux answer')
-def test_an_op_off_linux_says_to_run_it_on_linux():
+def test_an_op_off_linux_says_to_run_it_on_linux(monkeypatch):
+    # off Linux is the host, not the driver: unavailable (unsupported would say the driver cannot)
+    monkeypatch.setattr(transport_linux, 'LINUX', False)
     from rtl8814au import ops
     from rtl8814au.manifest import load
     env = ops.Caller(load(), ops.REGISTRY, transport_linux.LinuxTransport()).call('ops.list', {})
-    assert env['error']['code'] == 'unsupported' and 'needs Linux' in env['error']['message']
+    assert env['error']['code'] == 'unavailable' and 'needs Linux' in env['error']['message']
     assert 'Linux host of the adapter' in env['error']['hint'], env['error']['hint']
+
+
+def test_off_linux_the_kernel_s_files_are_unavailable_never_an_unloaded_module(monkeypatch):
+    # off Linux there is no /sys or /proc of a Linux kernel: driver.identity must not answer ok with loaded False
+    monkeypatch.setattr(transport_linux, 'LINUX', False)
+    from rtl8814au import ops
+    from rtl8814au.manifest import load
+    c = ops.Caller(load(), ops.REGISTRY, transport_linux.LinuxTransport())
+    for op, args in (('driver.identity', {}), ('params.read', {}), ('adapter.list', {})):
+        env = c.call(op, args)
+        assert env['ok'] is False, (op, env)
+        e = env['error']
+        assert e['code'] == 'unavailable' and 'needs Linux' in e['message'] and sys.platform in e['message'], (op, e)
+    t = transport_linux.LinuxTransport()
+    for f in (lambda: t.read('/sys/module/x/version'), lambda: t.listdir('/proc/self'),
+              lambda: t.realpath('/sys/class/ieee80211'), lambda: t.write('/sys/module/x/parameters/y', '1')):
+        with pytest.raises(TransportError) as e:
+            f()
+        assert e.value.code == 'unavailable'
+
+
+def test_off_linux_an_op_on_the_sdk_alone_still_answers(monkeypatch):
+    monkeypatch.setattr(transport_linux, 'LINUX', False)
+    from rtl8814au import ops
+    from rtl8814au.manifest import load
+    env = ops.Caller(load(), ops.REGISTRY, transport_linux.LinuxTransport()).call('manifest.get', {})
+    assert env['ok'] is True and env['result']['rtw_api'], env
+
+
+def test_a_root_other_than_slash_is_read_on_any_host(monkeypatch, root):
+    # a recorded tree (tests, conformance replays) is plain files: off Linux it is still read
+    monkeypatch.setattr(transport_linux, 'LINUX', False)
+    (root / 'sys').mkdir(exist_ok=True)
+    (root / 'sys/hello').write_text('x\n')
+    assert transport_linux.LinuxTransport(root=str(root)).read('/sys/hello') == 'x\n'
+
+
+def test_sample_is_the_capture_engines_sample(monkeypatch):
+    # the one line joining monitor.sample to the engine on a real host: every argument passes through unchanged
+    from rtl8814au import _capture
+    seen = []
+
+    def engine(ifname, max_frames, timeout_ms, payload=False):
+        seen.append((ifname, max_frames, timeout_ms, payload))
+        return seen
+    monkeypatch.setattr(_capture, 'sample', engine)
+    assert transport_linux.LinuxTransport().sample('wlan0', 5, 300, payload=True) is seen
+    assert seen == [('wlan0', 5, 300, True)]

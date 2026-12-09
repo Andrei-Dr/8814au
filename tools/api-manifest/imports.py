@@ -20,6 +20,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PKG = os.path.join('python', 'src', 'rtl8814au')
+NOT_RUN = 3  # the exit status of a rule that did not run (check.sh prints NOT RUN, never ok)
 
 
 def _modules(tree):
@@ -84,7 +85,7 @@ def main(argv=None):
         # the SDK's floor is 3.11 and its code may use 3.11 syntax, which an older ast cannot parse
         print('api-manifest: C9 not run: it parses the SDK, which needs Python 3.11 or newer (this is %d.%d); '
               'the Mac and the Linux python gate run it' % sys.version_info[:2])
-        return 0
+        return NOT_RUN
     pkg = os.path.join(root, PKG)
     if not os.path.isdir(pkg):
         print('api-manifest: C9: no package at %s' % PKG)

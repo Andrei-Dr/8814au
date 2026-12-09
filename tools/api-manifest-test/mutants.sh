@@ -34,6 +34,10 @@ for d in api-manifest api-manifest-test param-docs-test; do
 	mkdir -p "$tmp/tree/tools/$d" && cp "$root/tools/$d"/*.* "$tmp/tree/tools/$d/" 2>/dev/null
 done
 rm -rf "$tmp/tree/tools/api-manifest-test/mutant.tmp"
+for d in python/tests/fixtures python/tests/golden python/src/rtl8814au/conformance/cases; do
+	[ -d "$root/$d" ] || continue
+	mkdir -p "$tmp/tree/$d" && cp -R "$root/$d/." "$tmp/tree/$d/" || exit 2
+done
 
 run_check() {
 	ROOT="$tmp/tree" PYTHON="$PYTHON" sh "$tmp/tree/tools/api-manifest-test/check.sh" >"$tmp/check.log" 2>&1
@@ -140,9 +144,18 @@ mutant "a cfg80211 op loses its map row" api/nl80211.map.json \
 mutant "the map names a command the uAPI does not have" api/nl80211.map.json \
 	's/"NL80211_CMD_TRIGGER_SCAN"/"NL80211_CMD_TRIGGER_SCANS"/' \
 	'NL80211_CMD_TRIGGER_SCANS is not a uAPI command'
+mutant "the map's advertised commands lose their kernel source" api/nl80211.map.json \
+	's/  "advertised_source": \{[^\n]*\},\n//' \
+	'advertised_commands has no advertised_source'
 mutant "the map types an attribute set it does not define" api/nl80211.map.json \
 	's/"list:nl80211_frequency_attr"/"list:nl80211_freq_attrs"/' \
 	'names set nl80211_freq_attrs'
+mutant "a param when without contains, which discovery never applies" api/openrpc.json \
+	's/"when": \{"iface_role": "vif"\}/"when": {"param": "flags"}/' \
+	'a param when is param and contains, nothing else'
+mutant "an op on the module requires an adapter's command" api/openrpc.json \
+	's/("name": "params\.set".*?"x-requires": \[\{"api": ">=1\.0"\})/$1, {"cmd": "NL80211_CMD_SET_INTERFACE"}/s' \
+	'acts on no interface or adapter, so only api and param requirements'
 mutant "a method requires a counter the driver does not have" api/openrpc.json \
 	's/"x-requires": \[\{"iftype": "monitor"\}\]/"x-requires": [{"iftype": "monitor"}, {"counter": "rx_no_such"}]/' \
 	"x-requires counter 'rx_no_such': not in the facts"
@@ -158,6 +171,15 @@ mutant "a pending requirement the facts have caught up with" api/nl80211.json \
 mutant "an Rtap key reads a radiotap field the driver does not write" api/openrpc.json \
 	's/"ampdu_ref": "ampdu_status"/"ampdu_ref": "tsft"/' \
 	'x-rtap ampdu_ref reads'
+mutant "a result reads a closed uAPI enum without its unknown twin" api/openrpc.json \
+	's/"mode": \{"\$ref": "#\/components\/schemas\/TxPowerModeResult"\}/"mode": {"\$ref": "#\/components\/schemas\/TxPowerMode"}/' \
+	'iface.set_txpower: the result reads the uAPI enum TxPowerMode directly'
+mutant "a result twin loses its unknown form" api/openrpc.json \
+	's/("DfsStateResult": \{"anyOf": \[\{"\$ref": "#\/components\/schemas\/DfsState"\}), \{"type": "string", "pattern": "\^unknown:\[0-9\]\+\$"\}\]/$1]/' \
+	'DfsStateResult is not the result twin of DfsState'
+mutant "a param takes a result twin" api/openrpc.json \
+	's/"items": \{"\$ref": "#\/components\/schemas\/MonitorFlag"\}, "default": \[\]/"items": {"\$ref": "#\/components\/schemas\/MonitorFlagResult"}, "default": []/' \
+	'param flags takes MonitorFlagResult'
 mutant "a precondition is fixed by an op that cannot set the type" api/openrpc.json \
 	's/"fixed_by": "iface.set_type"/"fixed_by": "iface.set_channel"/' \
 	'fixed_by iface.set_channel cannot set iftype monitor'
@@ -176,9 +198,13 @@ mutant311 "an @op whose parameter differs from the catalog's" python/src/rtl8814
 mutant "prose in a guard field" api/params.json \
 	's/"guard": \["0"\]/"guard": ["copied upstream prose here"]/' \
 	'is prose in a field for code'
+# The inserted import lands on the line after "import time"; the check must name
+# that line, read from the tree so an import added above it does not stale the
+# expectation (no match leaves 1 here and the substitution reports STALE).
+req_line=$(($(grep -n -m1 '^import time$' "$tmp/tree/python/src/rtl8814au/ops.py" | cut -d: -f1) + 1))
 mutant311 "the core imports a third-party module" python/src/rtl8814au/ops.py \
 	's/^import time$/import time\nimport requests/m' \
-	'ops.py:16: imports requests'
+	"ops.py:$req_line: imports requests"
 mutant311 "pyroute2 imported outside its socket modules" python/src/rtl8814au/ops.py \
 	's/^import time$/import time\nfrom pyroute2 import IPRoute/m' \
 	'imports pyroute2; only'
@@ -226,8 +252,8 @@ mutant "the README's option table keeps a default the source no longer has" READ
 	's/^(\| `rtw_led_ctrl` \| )1 /${1}2 /m' \
 	"rtw_led_ctrl: the default column says '2"
 mutant "AGENTS.md names an op the catalog does not have" AGENTS.md \
-	's/^(## Idempotency and dry runs\n)/$1\npython -m rtl8814au iface.set_txpower --args \x27{"ifname": "wlan1"}\x27\n/m' \
-	'iface.set_txpower is not an op of the catalog'
+	's/^(## Idempotency and dry runs\n)/$1\npython -m rtl8814au iface.set_power_save --args \x27{"ifname": "wlan1"}\x27\n/m' \
+	'iface.set_power_save is not an op of the catalog'
 mutant "a monitor-only op's refusal hint stops naming the op that fixes it" api/openrpc.json \
 	's/("x-error": \{"code": "wrong_state", "hint": "make it a monitor interface first with )iface\.set_type/${1}the type op/' \
 	'whose hint names iface.set_type (decision 30)'
@@ -261,6 +287,36 @@ mutant "an example names a recording the fixtures do not have" api/openrpc.json 
 mutant "the README installs from a form the package does not support" README.md \
 	's|pip install "git\+https://github\.com/Andrei-Dr/8814au\.git"|pip install "git+https://github.com/Andrei-Dr/8814au.git#subdirectory=python"|' \
 	'install line is not a supported form'
+# C5: a catalog method without its conformance cases, and the reverse
+mutant "an op's conformance case module is emptied" python/src/rtl8814au/conformance/cases/iface_del.py \
+	's/.*//s' \
+	'iface_del.py declares OP None'
+mutant "a case module claims another op" python/src/rtl8814au/conformance/cases/iface_info.py \
+	"s/^OP = 'iface.info'/OP = 'iface.list'/m" \
+	"iface_info.py declares OP 'iface.list'"
+# C7: rig data in the public repo
+mutant "a globally administered MAC in a fixture" python/tests/fixtures/nl80211/get_interface_ifindex.json \
+	's/0a000600020000000001/0a000600001122000001/' \
+	'is not 02:00:00:xx:xx:xx'
+mutant "an attribute in a fixture that is neither typed nor reviewed" \
+	python/tests/fixtures/nl80211/get_interface_ifindex.json \
+	's/"attrs": "080003003f010000"/"attrs": "080094003f010000"/' \
+	'neither typed nor on the reviewed opaque list'
+mutant "information elements put on the opaque list" tools/api-manifest/leakscan.json \
+	's/"NL80211_ATTR_VENDOR_DATA":/"NL80211_ATTR_IE":/' \
+	'never opaque-listed'
+mutant "a captured frame keeps its body (an SSID element)" python/tests/fixtures/frames/synthetic_header_only.json \
+	's/0200000000011000"/02000000000110000007486f6d654e6574"/' \
+	'a body or FCS was kept'
+mutant "a captured frame keeps a real address" python/tests/fixtures/frames/synthetic_header_only.json \
+	's/ffffffffffff020000000001/ffffffffffff001122334455/' \
+	'not a scrubber address'
+mutant "the module snapshot keeps the rig's country" python/tests/fixtures/files/synthetic_sysfs_files.json \
+	's/"rtw_country_code": "ZZ"/"rtw_country_code": "DE"/' \
+	'a country code'
+mutant "the module snapshot keeps the USB serial" python/tests/fixtures/files/synthetic_sysfs_files.json \
+	's/"speed": "5000"/"speed": "5000", "serial": "X1"/' \
+	'are kept, not'
 
 mutant "an any-of group names a param the method does not have" api/openrpc.json \
 	's/\[\["duration_ms", "max_frames", "max_bytes"\]\]/[["duration_ms", "max_frames", "max_octets"]]/' \
@@ -269,6 +325,9 @@ mutant "an any-of group names a param the method does not have" api/openrpc.json
 mutant "an up_ifaces precondition fixed by an op that cannot change it" api/openrpc.json \
 	's/"up_ifaces": "monitors_only", "fixed_by": "link.set_state"/"up_ifaces": "monitors_only", "fixed_by": "iface.set_type"/' \
 	'x-preconditions up_ifaces is fixed_by link.set_state'
+mutant "a link up precondition fixed by an op that cannot change it" api/openrpc.json \
+	's/\{"link": "up", "fixed_by": "link.set_state"\}/{"link": "up", "fixed_by": "iface.set_type"}/' \
+	'x-preconditions link up is fixed_by link.set_state'
 
 mutant "a param named like a call option" api/openrpc.json \
 	's/\{"name": "wait_ms"/{"name": "timeout_ms"/' \
@@ -295,6 +354,9 @@ mutant "punctuated prose in a guard field: hyphenated words" api/params.json \
 mutant "a method stops declaring an error the call path returns" api/openrpc.json \
 	's/(\{"code": 8, "message": "timeout"\}, )//' \
 	'errors does not declare timeout'
+mutant "a socket op stops declaring unavailable (off Linux, or not built here)" api/openrpc.json \
+	's/, \{"code": 12, "message": "unavailable"\}//' \
+	'errors does not declare unavailable'
 
 # C11: the object API is the catalog's
 mutant "the object API is edited by hand" python/src/rtl8814au/_objects.py \

@@ -1,0 +1,19 @@
+{
+ "error": {
+  "errno": 16,
+  "errno_name": "EBUSY",
+  "extack": {
+   "msg": null,
+   "offset": null
+  }
+ },
+ "fixture": "refuse_new_interface_second_vif",
+ "kernel": "6.1",
+ "replies": [],
+ "request": {
+  "attrs": "08000100cf0000000a000400776c616e320000000800050006000000",
+  "cmd": "NL80211_CMD_NEW_INTERFACE",
+  "dump": false
+ },
+ "source": "recorded"
+}

@@ -22,8 +22,11 @@ kernel's or refilled under a new sequence number, and does not write.
 
 An interrupt may arrive between any two instructions. So whatever is counted per block is replaced in one
 store (the tally), a lease becomes visible in one store (.held), and every step of a release or a close can
-run again. The exception is a read of the kernel's counters, which clears them: _fold() says what happens. What must be let go in the end (the mapping, the socket, the lease, the views) sits in one object
-that a finalizer holds, so a capture that is dropped without a close is still closed.
+run again. One thing cannot be done again: a read of the kernel's counters, which clears them. What such a
+read returns is therefore put where it cannot be lost, inside the call that reads it (_fold() says how), and
+no interrupt costs a capture a count. What must be let go in the end (the mapping, the socket, the lease,
+the views) sits in one object that a finalizer holds, so a capture that is dropped without a close is still
+closed.
 
 A Ring talks to the kernel through a backend (backend.py for a real socket, a fake in the tests).
 """
@@ -36,6 +39,7 @@ import warnings
 import weakref
 
 from . import _py, bpf
+from .backend import STATS
 from .frame import Block
 from ..errors import CaptureError
 
@@ -56,12 +60,20 @@ _SETTLE_TRIES = 8                           # looks at the blocks around the las
 _OPEN, _CLOSING, _CLOSED, _FORKED = range(4)
 _QUIESCE, _DRAIN, _UNMAP, _SHUT = range(4)  # the steps of a close, in order
 
+# On CPython a call from C code into C code has no place inside it where an interrupt can be seen, so a
+# statistics read lands in the engine's log before anything can come between (_impl.land). No other
+# interpreter promises that; there a read that began and was not seen to finish is owned up to.
+_LANDS = sys.implementation.name == 'cpython'
+
 # The leak check needs reference counts that mean what CPython's mean.
 _REFCOUNTS = sys.implementation.name == 'cpython' and getattr(sys, '_is_gil_enabled', lambda: True)()
 
 
 class ViewHeld(CaptureError):
-    """Something made from a block's view is still alive, so the block cannot be given back."""
+    """Something made from a block's view is still alive, so the block cannot be given back. Raised by a
+    stream's close() (seq None: everything else is closed), it carries the capture's report as .report."""
+
+    report = None
 
     def __init__(self, seq):
         if seq is None:
@@ -113,22 +125,40 @@ def _let_go(hold, complain):
     """Unmap and close without a word to the kernel beyond that: what a finalizer, a forked child and a
     failed open do. With both descriptors gone the kernel frees the socket and the ring by itself."""
     try:
-        while hold.views:
-            hold.views.pop().release()
-        if hold.lease is not None:
-            hold.lease.release()
-        if hold.mm is not None:
-            hold.mm.close()
-    except BufferError:
-        pass                            # a consumer still holds a slice: the mapping goes when the slice does
-    hold.lease = hold.mm = None
-    try:
-        hold.backend.close()
+        try:
+            _unmap(hold)
+        except BufferError:
+            pass                        # a consumer still holds a slice: the mapping goes when the slice does
     finally:
-        if complain:
-            warnings.warn('rtl8814au: a capture was never closed; it was closed when the last reference to '
-                          'it went away. Use it in a `with` block, or call close().', ResourceWarning,
-                          stacklevel=2)
+        # whatever cut the unmapping short, an interrupt included: the socket is closed
+        hold.lease = hold.mm = None
+        try:
+            hold.backend.close()
+        finally:
+            if complain:
+                warnings.warn('rtl8814au: a capture was never closed; it was closed when the last reference '
+                              'to it went away. Use it in a `with` block, or call close().', ResourceWarning,
+                              stacklevel=2)
+
+
+def _unmap(hold):
+    # A function of its own because of its loop: CPython 3.12 leaves a while loop's closing jump outside the
+    # handlers of the try block around it, so a loop is never put directly inside a block that cleans up.
+    while hold.views:
+        hold.views.pop().release()
+    if hold.lease is not None:
+        hold.lease.release()
+    if hold.mm is not None:
+        hold.mm.close()
+
+
+def _release_views(views):
+    # End every view handed out, the last first. A view that cannot end yet (a slice of it is alive) raises
+    # BufferError and stays in the list, so a later call ends it. A function of its own because of its loop: the
+    # callers' blocks catch BufferError, and a loop is never put directly inside a block with a handler.
+    while views:
+        views[-1].release()
+        views.pop()
 
 
 def _summed(sums, packets, drops, freezes):
@@ -168,7 +198,9 @@ class Ring(object):
         # frames unread, cursor, sequence number of the last block counted, blocks, blocks closed by the
         # timer, the drop sum when that block was leased.
         self._tally = (0, 0, 0, 0, 0, 0, 0)
-        self._sums = (0, 0, 0)          # frames stored, frames dropped, queue freezes, since open: one store
+        # The kernel's counts since open, in one store: the sums (frames stored, frames dropped, queue
+        # freezes) and the log of what the kernel answered that is not in the sums yet.
+        self._counted = ((0, 0, 0), [])
         self._held_since = 0
         self._max_hold_ns = 0
         self._taken = None              # frames of the held block the consumer was handed; None = all
@@ -214,20 +246,28 @@ class Ring(object):
     def blocks_timed_out(self):
         return self._tally[5]
 
+    def _counts(self):
+        """(frames stored, frames dropped, queue freezes) as known now: the sums, and every answer of the
+        kernel that is in the log and not in the sums yet."""
+        sums, log = self._counted
+        for answer in log:
+            sums = _summed(sums, *STATS.unpack(answer))
+        return sums
+
     @property
     def kernel_stored(self):
         """Frames that passed the filter and got a place in the ring."""
-        return self._sums[0]
+        return self._counts()[0]
 
     @property
     def kernel_dropped(self):
         """Frames that passed the filter and found the ring full."""
-        return self._sums[1]
+        return self._counts()[1]
 
     @property
     def ring_freezes(self):
         """Times the kernel ran into a block the consumer had not given back."""
-        return self._sums[2]
+        return self._counts()[2]
 
     @property
     def max_block_hold_ms(self):
@@ -241,12 +281,24 @@ class Ring(object):
 
     def _fold(self):
         # The one thing here that cannot be repeated: the kernel clears its counters when they are read, so
-        # an interrupt between that read and the store of the sums loses those counts for good. A read is
-        # therefore marked as begun first, and a capture with a read that began and did not finish never
-        # calls its numbers exact.
-        self._reads_begun += 1
-        self._sums = _summed(self._sums, *self._hold.backend.stats())
-        self._reads_done += 1
+        # its answer exists once. The backend appends that answer to the log inside the call that reads it,
+        # so no interrupt can come between the read and the append; from then on the answer is counted
+        # (_counts adds the log to the sums). Folding the log into the sums is one store that replaces both:
+        # before it the answer is in the log, after it in the sums, never in neither and never in both.
+        log = self._counted[1]
+        try:
+            if _LANDS:
+                self._hold.backend.stats_into(log)
+            else:
+                self._reads_begun += 1
+                self._hold.backend.stats_into(log)
+                self._reads_done += 1
+        except MemoryError:
+            # the kernel may have answered (and cleared its counters) before the log could grow: those counts
+            # are gone, and no count of this ring is exact any more
+            self._broken = True
+            raise
+        self._counted = (self._counts(), [])
 
     def exports(self):
         """Views of the mapping that are alive now: 1 while a block is leased, else 0."""
@@ -259,6 +311,10 @@ class Ring(object):
             raise CaptureError('invalid_argument', 'the capture is closed')
 
     # ---- lease ------------------------------------------------------------------------------------------
+
+    def fileno(self):
+        """The capture socket's descriptor."""
+        return self._hold.backend.fileno()
 
     def stop(self):
         """Ask a wait in next() to end. Safe from a signal handler or another thread: it sets a flag."""
@@ -312,7 +368,7 @@ class Ring(object):
             # over; after it, the block is held and next() releases it.
             self.held = Block(seq, count, used, bool(status & _TMO), bool(status & _LOSING),
                               sec0 * 1000000000 + nsec0, sec1 * 1000000000 + nsec1,
-                              self._sums[1] - self._tally[6], base, hold.lease,
+                              self._counts()[1] - self._tally[6], base, hold.lease,
                               hold.views if _REFCOUNTS else None)
         except _py.RingCorrupt:
             self._broken = True
@@ -337,9 +393,7 @@ class Ring(object):
             self.held = None                                    # the block is the parent's to give back
             return
         try:
-            while hold.views:                                   # 1
-                hold.views[-1].release()
-                hold.views.pop()
+            _release_views(hold.views)                          # 1
             hold.lease.release()                                # 2
         except BufferError:
             raise ViewHeld(block.seq) from None
@@ -438,7 +492,7 @@ class Ring(object):
         self.netdev_rx_dropped = self._hold.backend.rx_dropped()
         returned, unread = self._tally[:2]
         exact = (settled and not self._broken and self._reads_begun == self._reads_done
-                 and self._sums[0] == returned + unread + self._unseen)
+                 and self._counts()[0] == returned + unread + self._unseen)
         self.accounting = 'exact' if exact else 'inexact'
 
     def _pending(self):
@@ -467,9 +521,7 @@ class Ring(object):
         hold = self._hold
         self.held = None
         try:
-            while hold.views:
-                hold.views[-1].release()
-                hold.views.pop()
+            _release_views(hold.views)
             if hold.lease is not None:
                 hold.lease.release()
                 hold.lease = None

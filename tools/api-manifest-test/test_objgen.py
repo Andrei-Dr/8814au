@@ -218,6 +218,15 @@ class Preconditions(unittest.TestCase):
         self.assertIn('Needs at least one interface of the adapter up and every up one a monitor, else WrongState '
                       'with nothing sent (fix it with link.set_state).', t)
 
+    def test_link_up_reads_in_the_docstring(self):
+        ex = copy.deepcopy(BASE)
+        for x in ex:
+            if x['name'] == 'iface.set_channel':
+                x['x-preconditions'].append({'link': 'up', 'fixed_by': 'link.set_state'})
+        t = objgen.render(catalog(ex))
+        self.assertIn('Needs the interface itself up, else WrongState with nothing sent (fix it with '
+                      'link.set_state).', t)
+
 
 class Render(unittest.TestCase):
     def setUp(self):

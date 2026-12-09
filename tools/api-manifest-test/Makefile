@@ -7,6 +7,10 @@
 #                       check.sh (it says what each rule catches)
 #   make mutants        break a scratch copy of the tree one way at a time;
 #                       every such copy must fail check.sh, for its reason
+#   make bump BASE=REF  rule C8 at landing: the facts or the catalog changed in
+#                       structure since REF (the branch the change lands on)
+#                       without a new api.lock version or info.version; needs
+#                       the repository's history, so it is not part of check
 #   make provenance [REV=HEAD]
 #                       the copied doc lines in api/ were written after the
 #                       fork point (git blame), plus its mutant; needs the
@@ -14,7 +18,7 @@
 #
 PYTHON ?= python3
 
-.PHONY: check unit mutants provenance clean
+.PHONY: check unit mutants bump provenance clean
 
 REV ?= HEAD
 
@@ -26,6 +30,10 @@ unit:
 
 mutants:
 	PYTHON=$(PYTHON) sh ./mutants.sh
+
+bump:
+	@test -n "$(BASE)" || { echo "bump: name the branch the change lands on: make bump BASE=REF"; exit 2; }
+	$(PYTHON) -B ../api-manifest/gen.py --check-bump $(BASE) --root ../..
 
 provenance:
 	PYTHON=$(PYTHON) sh ./provenance.sh ../.. $(REV)

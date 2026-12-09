@@ -20,11 +20,11 @@ def _stats(ctx, i):
         try:
             names, values = ctx.transport.ethtool_stats(x['ifname'])
         except TransportError as e:
-            if e.errno == errno.EOPNOTSUPP:
-                continue
+            if e.errno == errno.EOPNOTSUPP and e.code is None:
+                continue  # this interface has no ethtool statistics (a vif): try the next
             raise
         return x, names, values
-    raise Rtl8814auError('unsupported', 'no interface of %s\'s adapter answers ethtool -S' % i['ifname'])
+    raise Rtl8814auError('not_found', 'no interface of %s\'s adapter answers ethtool -S' % i['ifname'])
 
 
 def _int(text):
@@ -40,7 +40,7 @@ def counters_read(ctx, ifname, names=None, domain=None):
     i = live.iface(ifname)
     facts = dict((c['name'], c) for c in ctx.manifest.counters['counters'])
     if domain is not None and not any(c.get('domain') for c in facts.values()):
-        raise Rtl8814auError('unsupported', 'counters carry no domain yet: the manifest has no stat table with '
+        raise Rtl8814auError('unavailable', 'counters carry no domain yet: the manifest has no stat table with '
                              'kind, scope, unit and domain', hint='read them without domain and group by name')
     domains = sorted(set(c['domain'] for c in facts.values() if c.get('domain')))
     if domain is not None and domain not in domains:

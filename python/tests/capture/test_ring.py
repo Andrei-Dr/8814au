@@ -99,8 +99,8 @@ class Lease(unittest.TestCase):
         self.assertEqual(block.lost_before, 0)
         self.assertNotIn('poll', self.fk.calls)                 # a block that is there costs no system call
         table = array.array('I', bytes(4 * _py.WORDS * 3))
-        self.assertEqual(_py.harvest(block.lease, block.base, BLOCK, table), 3)
-        self.assertEqual(bytes(block.lease[table[0]:table[0] + table[1]]), frame(7))
+        self.assertEqual(_py.harvest(block._lease, block.base, BLOCK, table), 3)
+        self.assertEqual(bytes(block._lease[table[0]:table[0] + table[1]]), frame(7))
 
     def test_a_block_that_closes_during_the_wait(self):
         self.fk.script.extend([lambda: self.fk.deliver(frame()), self.fk.tick])
@@ -137,7 +137,7 @@ class Lease(unittest.TestCase):
     def test_what_a_block_handed_out_cannot_be_read_after_its_release(self):
         close_block(self.fk, 2)
         block = self.ring.next(10)
-        lease, view = block.lease, block.view()
+        lease, view = block._lease, block.view()
         self.assertTrue(view.readonly)
         self.assertEqual(len(view), block.used)
         self.assertEqual(bytes(view[48 + 96:48 + 96 + 46]), frame())
@@ -147,6 +147,19 @@ class Lease(unittest.TestCase):
                 dead[0]
         with self.assertRaises(CaptureError):
             block.view()
+
+    def test_a_block_offers_no_writable_view_of_the_ring(self):
+        # The engine's own view spans the whole ring and can write: a consumer that is handed a block must not
+        # find it among the block's public attributes. view() is the one way in, read-only and this block only.
+        close_block(self.fk, 2)
+        block = self.ring.next(10)
+        public = [name for name in dir(block) if not name.startswith('_')]
+        for name in public:
+            value = getattr(block, name)
+            if isinstance(value, memoryview):
+                self.fail('Block.%s is a view of the ring: %d bytes, readonly=%s' % (name, len(value), value.readonly))
+        self.assertEqual(sorted(public), ['base', 'frames', 'losing', 'lost_before', 'seq', 'timed_out', 'ts_first_ns',
+                                          'ts_last_ns', 'used', 'view'])
 
     def test_frames_taken_and_frames_left_in_a_block(self):
         close_block(self.fk, 5)
@@ -339,6 +352,23 @@ class Statistics(unittest.TestCase):
         self.ring.stats()
         self.assertEqual(self.counts(), (3, 0, 0))
 
+    def test_a_read_whose_answer_cannot_be_kept_makes_the_counts_inexact(self):
+        # The kernel answered and cleared its counters, and then the list the answer goes to could not grow (out of
+        # memory). Those counts are gone; here they are drops only, which the identity of the report cannot show
+        # (dropped frames are neither stored nor unread), so the ring must say it by itself.
+        class Full(list):
+            def extend(self, answers):
+                for _ in answers:
+                    pass
+                raise MemoryError()
+        self.fk._drops += 3
+        self.ring._counted = (self.ring._counted[0], Full())
+        with self.assertRaises(MemoryError):
+            self.ring.stats()
+        self.ring._counted = (self.ring._counted[0], [])
+        self.ring.close()
+        self.assertEqual((self.ring.kernel_dropped, self.ring.accounting), (0, 'inexact'))
+
     def test_stored_does_not_count_the_drops(self):
         dropped = self.flood(4 * PER_BLOCK + 40)                # nobody reads: the ring fills and freezes
         self.assertEqual(dropped, 40)
@@ -486,11 +516,11 @@ class Close(unittest.TestCase):
         close_block(self.fk, 3)
         stats, calls = self.fk._stats, []
 
-        def late_frame_then_stats():
+        def late_frame_then_stats(log):
             if not calls:
                 self.fk._fill(frame(), 46, 0, 0)
             calls.append(1)
-            return stats()
+            return stats(log)
         self.fk._stats = late_frame_then_stats
         self.ring.close()
         self.assertEqual(len(calls), 2)
@@ -499,9 +529,9 @@ class Close(unittest.TestCase):
     def test_counts_that_never_settle_are_not_called_exact(self):
         stats = self.fk._stats
 
-        def always_one_more():
+        def always_one_more(log):
             self.fk._fill(frame(), 46, 0, 0)
-            return stats()
+            return stats(log)
         self.fk._stats = always_one_more
         self.ring.close()
         self.assertEqual(self.ring.accounting, 'inexact')

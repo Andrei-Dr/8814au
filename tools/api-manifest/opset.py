@@ -17,6 +17,7 @@ import os
 import sys
 
 PKG = os.path.join('python', 'src', 'rtl8814au')
+NOT_RUN = 3  # the exit status of a rule that did not run (check.sh prints NOT RUN, never ok)
 
 
 def _ops(pkg_dir):
@@ -88,7 +89,7 @@ def main(argv=None):
     if sys.version_info < (3, 11):
         print('api-manifest: C4 not run: it parses the SDK, which needs Python 3.11 or newer (this is %d.%d); '
               'the Mac and the Linux python gate run it' % sys.version_info[:2])
-        return 0
+        return NOT_RUN
     pkg = os.path.join(root, PKG)
     if not os.path.isdir(pkg):
         print('api-manifest: C4: no package at %s' % PKG)

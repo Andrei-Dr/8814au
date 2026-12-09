@@ -32,6 +32,14 @@ class SchemaError(Exception):
     pass
 
 
+def _ecma_end(pattern):
+    """PATTERN with a final unescaped $ as \\Z: in JSON Schema's ECMA-262 regexes $ is the end of the string, while
+    Python's $ also matches before a final newline."""
+    if pattern.endswith('$') and not pattern.endswith('\\$'):
+        return pattern[:-1] + r'\Z'
+    return pattern
+
+
 def _eq(a, b):
     return type(a) is type(b) and a == b
 
@@ -62,7 +70,7 @@ def _check(v, s, comp, path, errs):
         errs.append('%s: %r is not one of %r' % (path, v, s['enum']))
     if 'const' in s and not _eq(v, s['const']):
         errs.append('%s: %r is not %r' % (path, v, s['const']))
-    if isinstance(v, str) and 'pattern' in s and not re.search(s['pattern'], v):
+    if isinstance(v, str) and 'pattern' in s and not re.search(_ecma_end(s['pattern']), v):
         errs.append('%s: %r does not match %r' % (path, v, s['pattern']))
     if _TYPES['number'](v):
         if 'minimum' in s and v < s['minimum']:

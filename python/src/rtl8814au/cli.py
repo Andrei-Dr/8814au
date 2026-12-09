@@ -10,7 +10,7 @@
   rtl8814au --version
 
 stdout is always one JSON document with sorted keys; no prompts, no color. Exit 0: ok; 1: the op answered an
-error (the envelope says which); 2: usage (a JSON document with error code "usage").
+error (the envelope says which); 2: usage (an error envelope with code invalid_argument).
 """
 import json
 import sys

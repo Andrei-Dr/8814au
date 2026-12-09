@@ -142,3 +142,5 @@ common ones at the start:
   interface); nothing was sent, and the hint names the op that fixes it (`iface.set_type`).
 - `unsupported`: the loaded module does not offer what the op needs (the error names the requirement); nothing
   was sent. `ops.list` shows the same reason before you call.
+- `unavailable`: this SDK build or this host cannot run the op (the host is not Linux, or the op is not built
+  in this SDK); it says nothing about the driver, and nothing was sent.
