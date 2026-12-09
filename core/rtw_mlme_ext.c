@@ -14796,8 +14796,12 @@ u8 createbss_hdl(_adapter *padapter, u8 *pbuf)
 			goto ibss_post_hdl;
 		}
 
-		/* the channel set in force decides, as at the caller: a change may have come between (rtw_chplan_rules.h, rtw_ch_user) */
-		if (!rtw_rfctl_chset_has_ch(adapter_to_rfctl(padapter), pnetwork->Configuration.DSConfig)) {
+		/*
+		 * the channel set in force decides, as at the caller: a change may have come between
+		 * (rtw_chplan_rules.h, rtw_ch_user). An IBSS beacons, so the set must let it transmit
+		 * first there (rtw_rfctl_chset_can_beacon()), not only have the channel.
+		 */
+		if (!(pnetwork->Configuration.DSConfig <= 0xff && rtw_rfctl_chset_can_beacon(adapter_to_rfctl(padapter), (u8)pnetwork->Configuration.DSConfig, CHANNEL_WIDTH_20, HAL_PRIME_CHNL_OFFSET_DONT_CARE))) {
 			ret = H2C_PARAMETERS_ERROR;
 			goto ibss_post_hdl;
 		}
@@ -17853,6 +17857,7 @@ static void rtw_chplan_end_users(_adapter *padapter)
 	struct rf_ctl_t *rfctl = adapter_to_rfctl(padapter);
 	enum rtw_ch_user user = RTW_CH_USER_STA;
 	_adapter *iface;
+	bool in_set;
 	u8 ch;
 	int i;
 
@@ -17878,7 +17883,11 @@ static void rtw_chplan_end_users(_adapter *padapter)
 		if (!rtw_chplan_iface_user(iface, &user))
 			continue;
 		ch = iface->mlmeextpriv.cur_channel;
-		if (rtw_ch_user_after_plan(user, rtw_rfctl_chset_has_ch(rfctl, ch)) == RTW_CH_USER_LEAVES) {
+		/* a BSS of ours stays where the new set lets it beacon, as where it starts (rtw_rfctl_chset_can_beacon()) */
+		in_set = (user == RTW_CH_USER_AP || user == RTW_CH_USER_IBSS)
+			? rtw_rfctl_chset_can_beacon(rfctl, ch, CHANNEL_WIDTH_20, HAL_PRIME_CHNL_OFFSET_DONT_CARE)
+			: rtw_rfctl_chset_has_ch(rfctl, ch);
+		if (rtw_ch_user_after_plan(user, in_set) == RTW_CH_USER_LEAVES) {
 			RTW_WARN(FUNC_ADPT_FMT" ch%u left the channel plan in force: the interface stops\n", FUNC_ADPT_ARG(iface), ch);
 			rtw_chplan_iface_leave(iface, user);
 		}
