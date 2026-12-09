@@ -214,7 +214,8 @@ class Judge(unittest.TestCase):
 
     def test_a_frame_missing_changed_or_out_of_order_fails(self):
         f = [frame(i) for i in range(9)]
-        for ours in (f[2:4] + f[5:7], f[2:4] + [f[4][:-1] + b'\x01'] + f[5:7], [f[3], f[2], f[4]], [frame(77)]):
+        for ours in (f[2:4] + f[5:7], f[2:4] + [f[4][:-1] + b'\x01'] + f[5:7], [f[3], f[2], f[4]], [f[2], f[4], f[3]],
+                     [frame(77)]):
             self.assertEqual(self.judge(ours, f)['verdict'], 'fail')
 
     def test_a_length_that_differs_fails(self):

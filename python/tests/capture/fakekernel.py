@@ -92,6 +92,7 @@ class FakeKernel(object):
         self.delivered = collections.Counter()
         self.patience = 20000           # waits with nothing left to happen before the fake gives up (5,000 s)
         self._quiet = 0
+        self._asked = 0                 # looks at the clock since the last wait
         self._counts = {}
 
     # ---- backend half -----------------------------------------------------------------------------------
@@ -110,6 +111,9 @@ class FakeKernel(object):
         return self.mem
 
     def clock(self):
+        # an engine that asks for the time again and again without ever waiting would spin for good
+        self._asked += 1
+        assert self._asked < 200000, 'the engine spins: it looks at the clock and never waits'
         return self.now_ns
 
     def open(self, block_bytes, blocks, retire_ms, program):
@@ -134,6 +138,7 @@ class FakeKernel(object):
 
     def _poll(self, timeout_ms):
         assert 0 < timeout_ms <= 250, timeout_ms       # the engine never sleeps longer than one slice
+        self._asked = 0
         while True:
             if self.error:
                 err, self.error = self.error, 0

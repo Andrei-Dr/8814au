@@ -32,9 +32,12 @@ cp "$root/tools/rx-parser-test/Makefile" "$root/tools/rx-parser-test/rtap_vector
 	"$root/tools/rx-parser-test/rxparse_host.h" "$tmp/tree/tools/rx-parser-test/" || exit 2
 find "$tmp/tree" -name __pycache__ -prune -exec rm -rf {} +
 
+# A mutant may turn a loop into one that never ends. The tests are built to fail on that instead of hanging
+# (the fake kernel gives up on an engine that waits or spins for good); the deadline here is for whatever
+# they do not foresee: a run that is killed by it is not a clean kill and is reported as WRONG.
 run_tests() {
 	(cd "$tmp/tree/python/tests" && PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$tmp/tree/python/src" \
-		RTL8814AU_FUZZ_N=20000 "$PYTHON" -m unittest "$@") >"$tmp/test.log" 2>&1
+		RTL8814AU_FUZZ_N=20000 perl -e 'alarm 600; exec @ARGV' "$PYTHON" -m unittest "$@") >"$tmp/test.log" 2>&1
 }
 
 mutant() {
@@ -405,6 +408,118 @@ mutant "a socket error leaves sample as an OSError" _capture/session.py \
 mutant "sample reports no malformed frame" _capture/session.py \
 	's/\Qsum(1 for frame in frames if frame.rtap is None)\E/0/' \
 	test_frames_whose_header_cannot_be_followed_are_delivered_and_counted test_sample
+
+# ---- capture files: the two headers and one record ----
+mutant "a pcap file says its timestamps are microseconds" pcap.py \
+	's/\Q_PCAP_MAGIC_NS = 0xa1b23c4d\E/_PCAP_MAGIC_NS = 0xa1b2c3d4/' \
+	test_the_file_header test_pcap
+mutant "a pcap file says another link type" pcap.py \
+	's/\QLINKTYPE_RADIOTAP = 127\E/LINKTYPE_RADIOTAP = 105/' \
+	test_the_file_header test_pcap
+mutant "a pcapng record is not padded to 32 bits" pcap.py \
+	's/\Qpad = -cap % 4\E/pad = 0/' \
+	test_a_packet_block test_pcap
+mutant "a pcapng file does not say that its timestamps are nanoseconds" pcap.py \
+	's/\Qpairs.append((_IF_TSRESOL, _NANOSECONDS))\E/pass/' \
+	test_the_interface_block_without_anything_given test_pcap
+mutant "the description takes the keys in the caller's order" pcap.py \
+	's/\Qfor key in sorted(info, key=str):\E/for key in info:/' \
+	test_the_same_input_gives_the_same_bytes test_pcap
+mutant "a value that cannot be read back is written" pcap.py \
+	's/ or .;. in value or any\(/ or any(/' \
+	test_what_a_description_cannot_carry_is_refused test_pcap
+mutant "the section header does not name its writer" pcap.py \
+	's/\Q[(_SHB_USERAPPL, \E/[(_SHB_USERAPPL + 1, /' \
+	test_the_section_header_names_the_writer test_pcap
+
+# ---- write_records: a block's frames as file records ----
+mutant "the record that crosses the room is written" _capture/_py.py \
+	's/\Qsize = 16 + cap\E\n(\s+)\Qif written + pending + size > room:\E/size = 16 + cap\n${1}if False:/' \
+	test_the_record_that_would_cross_the_room_is_not_written test_write_records
+mutant "the frame limit is ignored" _capture/_py.py \
+	's/\Qn = min(count, limit)\E/n = count/' \
+	test_a_limit_of_frames test_write_records
+mutant "a write that took only a part is not finished" _capture/_py.py \
+	's/\Qif sent >= total:\E/if True:/' \
+	test_a_write_that_takes_only_part_is_finished test_write_records
+mutant "slices of the ring stay in the list when a write fails" _capture/_py.py \
+	's/    finally:\n        del iov\[:\]\n    return frames, written/    finally:\n        pass\n    return frames, written/' \
+	test_a_failed_write_goes_up_and_leaves_no_view_of_the_ring test_write_records
+mutant "a header cut short on purpose counts as malformed" _capture/_py.py \
+	's/\Qor it_len > wire:\E/or it_len > cap:/' \
+	test_cut_and_malformed_are_counted_for_the_frames_written test_write_records
+mutant "a frame stored whole counts as cut" _capture/_py.py \
+	's/\Qif cap < wire:\E\n(\s+)\Qcut += 1\E/if cap <= wire:\n${1}cut += 1/' \
+	test_every_frame_becomes_one_record test_write_records
+mutant "every buffer of a block goes into one write call" _capture/_py.py \
+	's/\Qif len(iov) + 3 > _IOV_MAX:\E/if False:/' \
+	test_a_block_of_many_frames_takes_several_write_calls test_write_records
+mutant "a pcapng record's closing length lies behind the wrong padding" _capture/_py.py \
+	's/\Qclosing(heads, at_head + 28 + pad, size)\E/closing(heads, at_head + 28, size)/' \
+	test_every_frame_becomes_one_record test_write_records
+
+# ---- the filter that stores a byte count ----
+mutant "a byte count stores frames the guard rejects" _capture/bpf.py \
+	's/\Qreturn [(_RET_K, 0, 0, store), (\E.reject.\Q,), (_RET_K, 0, 0, 0)]\E/return [(_RET_K, 0, 0, store), ("reject",), (_RET_K, 0, 0, store)]/' \
+	test_the_guard_rejects_other_link_types_our_own_frames_and_frames_without_a_device test_bpf
+mutant "a byte count of zero is taken" _capture/bpf.py \
+	's/\Qif not 1 <= store <= 0xffffffff:\E/if not 0 <= store <= 0xffffffff:/' \
+	test_an_unknown_store_is_an_invalid_argument test_bpf
+
+# ---- capture(): frames into a new file ----
+mutant "the file is made by a plain call, whose result an interrupt can lose" _capture/session.py \
+	's/_impl\.land\(made, open, path, .xb., 0\)/made.append(open(path, "xb", 0))/' \
+	test_an_interrupt_wherever_one_can_arrive test_capture_file
+mutant "land appends after the call has returned" _capture/_impl.py \
+	's/\Qout.extend(map(call, *[(arg,) for arg in args]))\E/out.append(call(*args))/' \
+	test_an_interrupt_wherever_one_can_arrive test_capture_file
+mutant "an existing file is overwritten" _capture/session.py \
+	's/_impl\.land\(made, open, path, .xb., 0\)/_impl.land(made, open, path, "wb", 0)/; s/\Qif os.path.lexists(path):\E/if False:/' \
+	test_an_existing_file_is_never_overwritten test_capture_file
+mutant "an existing file is not looked for before the capture opens" _capture/session.py \
+	's/\Qif os.path.lexists(path):\E/if False:/' \
+	test_an_existing_file_is_never_overwritten test_capture_file
+mutant "a block whose write did not finish stays in the file" _capture/session.py \
+	's/\Qos.ftruncate(out.fileno(), state[0])\E/pass/' \
+	test_an_interrupt_inside_a_write_cuts_the_file_back_to_its_last_whole_block test_capture_file
+mutant "the held block is counted as written whole" _capture/session.py \
+	's/\Qtaken=state[5] if held.seq == state[4] else 0\E/taken=None/' \
+	test_max_frames_is_exact_inside_a_block test_capture_file
+mutant "an interrupt in a capture into a file goes up" _capture/session.py \
+	's/        except KeyboardInterrupt:\n            ended = .interrupted./        except ZeroDivisionError:\n            ended = "interrupted"/' \
+	test_an_interrupt_ends_the_capture_and_it_returns test_capture_file
+mutant "a capture that was refused leaves its empty file" _capture/session.py \
+	's/\Q_quietly(os.unlink, path)\E/pass/' \
+	test_a_header_that_cannot_be_written_leaves_no_file test_capture_file
+mutant "max_bytes does not reach the writer" _capture/session.py \
+	's/\Qroom = _NO_LIMIT if max_bytes is None else max_bytes - size\E/room = _NO_LIMIT/' \
+	test_max_bytes_bounds_the_file_and_the_crossing_record_is_not_written test_capture_file
+mutant "max_frames is counted per block" _capture/session.py \
+	's/\Qmin(block.frames, max_frames - frames)\E/min(block.frames, max_frames)/' \
+	test_frames_go_to_a_new_pcapng_file test_capture_file
+mutant "the duration is not looked at" _capture/session.py \
+	's/            if wait <= 0:\n                return .duration./            if False:\n                return "duration"/' \
+	test_a_duration_on_a_silent_channel test_capture_file
+mutant "a snap length is not given to the kernel" _capture/session.py \
+	's/\Qbpf.capture_program(backend.linktype, \E.full.\Q if snaplen is None else snaplen)\E/bpf.capture_program(backend.linktype, "full")/' \
+	test_a_snap_length_is_cut_in_the_kernel_and_named_everywhere test_capture_file
+mutant "a failed write does not say what the file still holds" _capture/session.py \
+	's/\Qraise _write_failed(error, path, frames, size) from None\E/raise/' \
+	test_a_write_that_fails_ends_the_capture_with_the_file_whole test_capture_file
+mutant "a capture without a bound is started" _capture/session.py \
+	's/\Qif duration_ms is None and max_frames is None and max_bytes is None:\E/if False:/' \
+	test_at_least_one_bound test_capture_file
+
+# ---- the comparison with tcpdump: what may pass ----
+mutant "a capture that dropped frames is compared anyway" ../../tests/capdiff.py \
+	's/\Qelif report[\E.kernel_dropped.\Q] != 0:\E/elif False:/' \
+	test_what_makes_a_window_void test_capture_real
+mutant "tcpdump's own drops are read from anywhere in its output" ../../tests/capdiff.py \
+	's/\Qre.search(r\E.\Q(?m)^(\d+) packets dropped by kernel\E.\Q, tcpdump_said)\E/re.search(r"(\\d+) packets dropped by kernel", tcpdump_said[-1:] + "0 packets dropped by kernel")/' \
+	test_what_makes_a_window_void test_capture_real
+mutant "frames in another order pass" ../../tests/capdiff.py \
+	's/\Qif theirs[at] == first and theirs[at:at + n] == ours:\E/if theirs[at] == first and sorted(theirs[at:at + n]) == sorted(ours):/' \
+	test_a_frame_missing_changed_or_out_of_order_fails test_capture_real
 
 echo "capture mutants: $((total - fail)) of $total killed"
 [ "$fail" -eq 0 ] || exit 1
