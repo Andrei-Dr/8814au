@@ -33,6 +33,8 @@ def method(name, safety='read', privilege='none', errors=(), **extra):
     return m
 
 
+GEN = docs.GENERATED + ' from no kernel answer.'
+
 CATALOG = {
     'openrpc': '1.3.2',
     'info': {'title': 'rtl8814au control API', 'version': '1.0', 'description': 'The catalog.'},
@@ -49,10 +51,10 @@ CATALOG = {
                errors=[(1, 'not_found'), (6, 'busy'), (11, 'wrong_state')],
                params=[{'name': 'ifname', 'required': True, 'schema': {'$ref': '#/components/schemas/Ifname'}},
                        {'name': 'freq', 'required': True, 'schema': {'type': 'integer'}}],
-               examples=[{'name': 'channel 36',
+               examples=[{'description': GEN, 'name': 'channel 36',
                           'params': [{'name': 'ifname', 'value': 'wlan1'}, {'name': 'freq', 'value': 5180}],
                           'result': {'name': 'channel', 'value': {'freq': 5180}}},
-                         {'name': 'on a station interface',
+                         {'description': GEN, 'name': 'on a station interface',
                           'params': [{'name': 'ifname', 'value': 'wlan1'}, {'name': 'freq', 'value': 5180}],
                           'x-error': {'code': 'wrong_state', 'hint': 'make it a monitor with iface.set_type'}}],
                **{'x-preconditions': [{'iface_type': 'monitor', 'fixed_by': 'iface.set_type'}]}),
@@ -61,12 +63,12 @@ CATALOG = {
             {'name': 'ifname', 'required': True, 'schema': {'$ref': '#/components/schemas/Ifname'}},
             {'name': 'duration_ms', 'required': False, 'schema': {'type': 'integer'}},
             {'name': 'max_frames', 'required': False, 'schema': {'type': 'integer'}}],
-            examples=[{'name': 'ten frames', 'params': [{'name': 'ifname', 'value': 'wlan1'},
+            examples=[{'description': GEN, 'name': 'ten frames', 'params': [{'name': 'ifname', 'value': 'wlan1'},
                                                         {'name': 'max_frames', 'value': 10}],
                        'result': {'name': 'out', 'value': {}}}],
             **{'x-params-any-of': [['duration_ms', 'max_frames']]}),
         method('iface.del', safety='disruptive', privilege='CAP_NET_ADMIN',
-               examples=[{'name': 'gone', 'params': [{'name': 'ifname', 'value': 'mon0'}],
+               examples=[{'description': GEN, 'name': 'gone', 'params': [{'name': 'ifname', 'value': 'mon0'}],
                           'result': {'name': 'out', 'value': {}}}]),
     ],
     'components': {'schemas': {'Ifname': {'type': 'string', 'pattern': '^[a-z0-9]{1,15}$'}}},
@@ -264,6 +266,45 @@ class AnyOf(unittest.TestCase):
         with self.assertRaises(docs.DocsError) as e:
             docs.api_md(c)
         self.assertIn('max_bytes', str(e.exception))
+
+
+class ExampleSources(unittest.TestCase):
+    """Decision 44: every catalog example is a run over the recorded adapter (python/tests/catalog_examples.py),
+    named in its description; an op the SDK does not implement yet keeps hand-written examples until it lands."""
+    FX = {'get_wiphy_split.json', 'get_interface.json'}
+
+    def problems(self, description, op='iface.set_channel', pending=()):
+        c = copy.deepcopy(CATALOG)
+        m = [x for x in c['methods'] if x['name'] == op][0]
+        for ex in m['examples']:
+            if description is None:
+                ex.pop('description', None)
+            else:
+                ex['description'] = description
+        return docs.source_problems(c, list(pending), self.FX)
+
+    def test_generated_examples_naming_recordings_that_exist_pass(self):
+        self.assertEqual(self.problems(docs.GENERATED + ' from the recordings get_interface.json, '
+                                       'get_wiphy_split.json (python/tests/fixtures/nl80211).'), [])
+
+    def test_an_example_typed_by_hand_fails(self):
+        p = self.problems(None)
+        self.assertEqual(len(p), 2)
+        self.assertIn('catalog_examples.py --write', p[0])
+
+    def test_a_recording_that_does_not_exist_fails(self):
+        p = self.problems(docs.GENERATED + ' from the recordings get_scan.json (python/tests/fixtures/nl80211).')
+        self.assertIn('get_scan.json', p[0])
+
+    def test_a_pending_op_keeps_hand_written_examples(self):
+        self.assertEqual(self.problems(docs.WRITTEN % 'monitor.capture', op='monitor.capture',
+                                       pending=['monitor.capture']), [])
+
+    def test_hand_written_examples_of_an_op_that_landed_fail(self):
+        self.assertIn('monitor.capture', self.problems(docs.WRITTEN % 'monitor.capture', op='monitor.capture')[0])
+
+    def test_a_pending_op_without_the_hand_written_note_fails(self):
+        self.assertTrue(self.problems(GEN, op='monitor.capture', pending=['monitor.capture']))
 
 
 class Splice(unittest.TestCase):
