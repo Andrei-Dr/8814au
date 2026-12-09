@@ -97,6 +97,7 @@ struct recv_reorder_ctrl {
 	u16 indicate_seq;	/* the window's start while a session runs (rtw_rx_win_frame()); 0xffff: none */
 	u8 started;		/* a frame of the session has entered its window */
 	u16 plain_seq;		/* the number after the last frame delivered outside a session; 0xffff: none */
+	u16 trusted_seq;	/* the number after the last frame of the peer that went up outside a session (rtw_rx_win_place()); 0xffff: none */
 	u16 bar_reach;		/* how far a block ack request may move the start (rtw_rx_bar_reach()); 0xffff: no frame yet */
 	u32 ba_gen;		/* moves with every block ack agreement accepted on the TID (add_ba_rsp_hdl()); under the queue lock */
 	u16 wend_b;

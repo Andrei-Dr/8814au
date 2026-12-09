@@ -194,6 +194,22 @@ mutant "only a frame of the key takes the place" \
 	's/\tif \(qseq == w->seq\)\n\t\tw->taken = 1;\n(\tif \(!same_key\)\n\t\treturn 0;\n)/$1\tif (qseq == w->seq)\n\t\tw->taken = 1;\n/'
 mutant "no place is ever taken" \
 	's/\t\tw->taken = 1;\n/\t\tw->taken = 0;\n/'
+mutant "a session always begins at the request's number" \
+	's/\treturn ahead < 0x800 \? trusted : ssn;/\treturn ssn;/'
+mutant "a session begins at any note" \
+	's/\treturn ahead < 0x800 \? trusted : ssn;/\treturn trusted;/'
+mutant "no note is any number" \
+	's/\tif \(trusted > 0xfff\)\n\t\treturn ssn;\n//'
+mutant "a note half the space ahead places the window" \
+	's/\treturn ahead < 0x800 \? trusted : ssn;/\treturn ahead <= 0x800 ? trusted : ssn;/'
+mutant "a note just short of half the space ahead does not" \
+	's/\treturn ahead < 0x800 \? trusted : ssn;/\treturn ahead < 0x7ff ? trusted : ssn;/'
+mutant "the distance to the note is not folded into 12 bits" \
+	's/\tahead = \(u16\)\(trusted - ssn\) & 0xfff;/\tahead = (u16)(trusted - ssn);/'
+mutant "the request's number keeps the bits above 12" \
+	's/(rtw_rx_win_place\(u16 ssn, u16 trusted\)\n\{\n\tu16 ahead;\n\n)\tssn &= 0xfff;\n/$1/'
+mutant "the note is measured the wrong way round" \
+	's/\tahead = \(u16\)\(trusted - ssn\) & 0xfff;/\tahead = (u16)(ssn - trusted) & 0xfff;/'
 
 rm -rf "$tmp"
 echo "mutants: $((total - fail)) of $total killed"

@@ -4218,6 +4218,12 @@ static void rtw_rx_reorder_stop_locked(_adapter *adapter, struct recv_reorder_ct
 	while (!rtw_is_list_empty(get_list_head(ppending_recvframe_queue)))
 		recv_indicatepkts_in_order(adapter, preorder_ctrl, _TRUE);
 	preorder_ctrl->bReorderWaiting = _FALSE;
+	/*
+	 * A frame that went up past the session as it began may have noted its
+	 * number after rtw_rx_reorder_begin() cleared it: no note of the time
+	 * before this session places the next one.
+	 */
+	WRITE_ONCE(preorder_ctrl->trusted_seq, 0xffff);
 	/* after the deliveries: pairs with the acquire in recv_indicatepkt_reorder() */
 	smp_store_release(&preorder_ctrl->enable, _FALSE);
 }
@@ -4338,6 +4344,7 @@ void rtw_rx_reorder_end_drop(_adapter *adapter, struct recv_reorder_ctrl *preord
 	preorder_ctrl->indicate_seq = 0xffff;
 	preorder_ctrl->started = 0;
 	preorder_ctrl->plain_seq = 0xffff;
+	WRITE_ONCE(preorder_ctrl->trusted_seq, 0xffff);
 	preorder_ctrl->bar_reach = 0xffff;
 	preorder_ctrl->wend_b = 0xffff;
 	preorder_ctrl->wsize_b = 64;
@@ -4351,14 +4358,17 @@ void rtw_rx_reorder_end_drop(_adapter *adapter, struct recv_reorder_ctrl *preord
 
 /*
  * A block ack session begins on a TID that has none: its window is placed
- * at the number the peer's request names and reordering is on, both before
- * the request is answered (rtw_rx_win_frame() says why). The queue is empty:
- * whatever ended the session before this one emptied it. Under the queue
- * lock.
+ * at the number the peer's request names, or after the peer's frames that
+ * went up past that number while the request waited (rtw_rx_win_place()),
+ * and reordering is on, both before the request is answered
+ * (rtw_rx_win_frame() says why). The note of those frames is used once and
+ * cleared. The queue is empty: whatever ended the session before this one
+ * emptied it. Under the queue lock.
  */
 void rtw_rx_reorder_begin(struct recv_reorder_ctrl *preorder_ctrl, u16 ssn)
 {
-	rtw_rx_win_begin(&preorder_ctrl->indicate_seq, &preorder_ctrl->started, ssn);
+	rtw_rx_win_begin(&preorder_ctrl->indicate_seq, &preorder_ctrl->started, rtw_rx_win_place(ssn, READ_ONCE(preorder_ctrl->trusted_seq)));
+	WRITE_ONCE(preorder_ctrl->trusted_seq, 0xffff);
 	preorder_ctrl->bar_reach = 0xffff;
 #if defined(CONFIG_80211N_HT) && defined(CONFIG_RECV_REORDERING_CTRL)
 	/* pairs with the acquire in recv_indicatepkt_reorder() */
@@ -4746,6 +4756,23 @@ static void recv_set_iseq_before_mpdu_process(struct recv_reorder_ctrl *reorder_
 			, reorder_ctrl->tid, reorder_ctrl->plain_seq, seq_num);
 		#endif
 	}
+#endif
+}
+
+/*
+ * A frame of the peer (rtw_rx_trust()) went up on a TID without a session:
+ * the number after it is where a session that begins now starts at the
+ * earliest (rtw_rx_win_place()). An unvouched frame notes nothing: its
+ * number is anyone's choice. Nor does a frame that goes past a session that
+ * runs. From the RX walk without the queue lock; rtw_rx_reorder_begin()
+ * reads the note once under that lock and clears it, and the end of a
+ * session or of the association clears it too.
+ */
+static void rtw_rx_reorder_note_trusted(struct recv_reorder_ctrl *preorder_ctrl, u8 trust, u16 seq_num)
+{
+#if defined(CONFIG_80211N_HT) && defined(CONFIG_RECV_REORDERING_CTRL)
+	if (preorder_ctrl && trust == RTW_RX_TRUSTED && READ_ONCE(preorder_ctrl->enable) == _FALSE)
+		WRITE_ONCE(preorder_ctrl->trusted_seq, (seq_num + 1) & 0xfff);
 #endif
 }
 
@@ -5435,6 +5462,7 @@ static int recv_func_posthandle(_adapter *padapter, union recv_frame *prframe)
 	_queue *pfree_recv_queue = &padapter->recvpriv.free_recv_queue;
 	struct recv_reorder_ctrl *preorder_ctrl;
 	u16 seq_num;
+	u8 trust;
 #ifdef CONFIG_TDLS
 	u8 *psnap_type, *pcategory;
 #endif /* CONFIG_TDLS */
@@ -5536,11 +5564,14 @@ static int recv_func_posthandle(_adapter *padapter, union recv_frame *prframe)
 	/* what the notes need, taken before the delivery frees the frame */
 	preorder_ctrl = prframe->u.hdr.preorder_ctrl;
 	seq_num = pattrib->seq_num;
+	trust = prframe->u.hdr.trust;
 	recv_set_iseq_before_mpdu_process(preorder_ctrl, seq_num, __func__);
 	ret = recv_process_mpdu(padapter, prframe);
 	recv_set_iseq_after_mpdu_process(preorder_ctrl, seq_num, __func__);
 	if (ret == _FAIL)
 		goto _recv_data_drop;
+	/* gone up, past the replay check: a session that begins now starts after it */
+	rtw_rx_reorder_note_trusted(preorder_ctrl, trust, seq_num);
 
 _exit_recv_func:
 	return ret;

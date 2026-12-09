@@ -92,6 +92,29 @@ static inline void rtw_rx_win_begin(u16 *start, u8 *started, u16 ssn)
 	*started = 0;
 }
 
+/*
+ * Where a session's window begins: at the number the peer's request names
+ * (ssn), unless the peer's frames of the TID went up without a session past
+ * that number. The peer goes on sending between its request and the moment
+ * the session begins here (the command thread's latency), and those frames
+ * carry ssn and the numbers after it; a window placed at ssn would wait for
+ * them a hole time, though they went up already. trusted: the number after
+ * the last frame of the peer (rtw_rx_trust()) that went up on the TID
+ * without a session, above 0xfff for none. Ahead of ssn by less than half
+ * the number space, it is the start; behind it, or that far ahead, it is
+ * not a frame of this request's stream, and ssn is.
+ */
+static inline u16 rtw_rx_win_place(u16 ssn, u16 trusted)
+{
+	u16 ahead;
+
+	ssn &= 0xfff;
+	if (trusted > 0xfff)
+		return ssn;
+	ahead = (u16)(trusted - ssn) & 0xfff;
+	return ahead < 0x800 ? trusted : ssn;
+}
+
 static inline enum rtw_rx_win_act rtw_rx_win_frame(u16 *start, u8 *started, u16 size, enum rtw_rx_pn_verdict pnv, u16 seq)
 {
 	u16 ahead;

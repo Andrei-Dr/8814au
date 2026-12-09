@@ -36,7 +36,8 @@
 #      starting number, for an accepted request on a TID without a session,
 #      under the queue lock, ahead of the call that sends the answer; and
 #      rtw_rx_reorder_begin() is the one place that turns reordering on:
-#      rtw_rx_win_begin() on the TID's start, then the store of enable;
+#      rtw_rx_win_begin() on the TID's start, at rtw_rx_win_place() of the
+#      request's number and the TID's note (15), then the store of enable;
 #   9. a frame from before the session leaves recv_indicatepkt_reorder() the
 #      way a frame of a TID without a session does: unlocked, not queued,
 #      not counted as dropped;
@@ -71,7 +72,16 @@
 #      under the queue lock, before the queue, and is handled;
 #  14. recv_func_posthandle() reads nothing of a frame after
 #      recv_process_mpdu() delivered it outside a session (the delivery frees
-#      it): the TID and number its notes need are taken before.
+#      it): the TID and number its notes need are taken before;
+#  15. where a session begins: after the last frame of the peer that went up
+#      without a session (trusted_seq, not the debug note plain_seq). Only
+#      rtw_rx_reorder_note_trusted() notes it, after recv_process_mpdu()
+#      delivered a frame (and its replay check passed), for a trusted frame
+#      on a TID with no session running; rtw_rx_reorder_begin() reads it once
+#      (READ_ONCE) into rtw_rx_win_place() and clears it before reordering is
+#      on; the end of a session (rtw_rx_reorder_stop_locked()) and of the
+#      association (rtw_rx_reorder_end_drop()) clear it, and a station's TIDs
+#      begin without one (core/rtw_sta_mgt.c).
 #
 # Environment: ROOT (the driver source tree, default ../..), so that the
 # negative tests can run the audit on scratch trees.
@@ -242,8 +252,8 @@ audit() {
 		bad=1
 	}
 	b=$(body "$recv" rtw_rx_reorder_begin)
-	echo "$b" | tr '\n' '~' | grep -Fq '	rtw_rx_win_begin(&preorder_ctrl->indicate_seq, &preorder_ctrl->started, ssn);~' || {
-		echo "rtw_rx_reorder_begin() must place the window with rtw_rx_win_begin() on the TID's start and flag"
+	echo "$b" | tr '\n' '~' | grep -Fq '	rtw_rx_win_begin(&preorder_ctrl->indicate_seq, &preorder_ctrl->started, rtw_rx_win_place(ssn, READ_ONCE(preorder_ctrl->trusted_seq)));~' || {
+		echo "rtw_rx_reorder_begin() must place the window with rtw_rx_win_begin() on the TID's start and flag, at rtw_rx_win_place() of the request's number and the TID's note"
 		bad=1
 	}
 	echo "$b" | awk '/rtw_rx_win_begin\(/ { w = NR } /enable, _TRUE\)|enable = _TRUE/ && !e { e = NR } END { exit !(w && e && w < e) }' || {
@@ -434,6 +444,52 @@ audit() {
 		bad=1
 	}
 
+	# 15. the note of where a session begins: written once after a delivery, read once by the begin, cleared at every end
+	b=$(body "$recv" rtw_rx_reorder_note_trusted)
+	echo "$b" | grep -Fq '	if (preorder_ctrl && trust == RTW_RX_TRUSTED && READ_ONCE(preorder_ctrl->enable) == _FALSE)' &&
+	echo "$b" | grep -Fq '		WRITE_ONCE(preorder_ctrl->trusted_seq, (seq_num + 1) & 0xfff);' || {
+		echo "rtw_rx_reorder_note_trusted() must note the number after a trusted frame, on a TID with no session running"
+		bad=1
+	}
+	body "$recv" recv_func_posthandle | awk '
+		/^\ttrust = prframe->u\.hdr\.trust;$/ && !t { t = NR }
+		/^\tret = recv_process_mpdu\(padapter, prframe\);$/ { p = NR }
+		/^\tif \(ret == _FAIL\)$/ && p && !f { f = NR }
+		/^\t\tgoto _recv_data_drop;$/ && f && !g { g = NR }
+		/rtw_rx_reorder_note_trusted\(/ { n++; if ($0 == "\trtw_rx_reorder_note_trusted(preorder_ctrl, trust, seq_num);") c = NR }
+		END { exit !(t && p && t < p && f == p + 2 && g == f + 1 && n == 1 && c > g) }' || {
+		echo "recv_func_posthandle(): the note of a trusted frame comes after recv_process_mpdu() delivered it, never for a frame it refused"
+		bad=1
+	}
+	n=$(grep -v -E '^[[:space:]]*(/\*|\*)' "$recv" | grep -c 'rtw_rx_reorder_note_trusted(')
+	[ "$n" = 2 ] || {
+		echo "rtw_rx_reorder_note_trusted() must have one caller in rtw_recv.c, found $((n - 1))"
+		bad=1
+	}
+	body "$recv" rtw_rx_reorder_begin | awk '
+		/rtw_rx_win_place\(ssn, READ_ONCE\(preorder_ctrl->trusted_seq\)\)/ && !w { w = NR }
+		/^\tWRITE_ONCE\(preorder_ctrl->trusted_seq, 0xffff\);$/ && !c { c = NR }
+		/enable, _TRUE\)|enable = _TRUE/ && !e { e = NR }
+		END { exit !(w && c && e && w < c && c < e) }' || {
+		echo "rtw_rx_reorder_begin() must read the note into rtw_rx_win_place() and clear it before reordering is on"
+		bad=1
+	}
+	for f in rtw_rx_reorder_end_drop rtw_rx_reorder_stop_locked; do
+		body "$recv" $f | grep -Fq '	WRITE_ONCE(preorder_ctrl->trusted_seq, 0xffff);' || {
+			echo "$f() must clear the note of where a session begins"
+			bad=1
+		}
+	done
+	grep -Fq '			preorder_ctrl->trusted_seq = 0xffff;' "$root/core/rtw_sta_mgt.c" || {
+		echo "core/rtw_sta_mgt.c must set a station's TIDs up without a note of where a session begins"
+		bad=1
+	}
+	n=$(cat "$recv" "$mlme" "$root/core/rtw_sta_mgt.c" | grep -v -E '^[[:space:]]*(/\*|\*)' | grep -Ec -e 'trusted_seq[[:space:]]*(=[^=]|\+\+|--|[-+|&^]=)|WRITE_ONCE\([^,]*trusted_seq,')
+	[ "$n" = 5 ] || {
+		echo "the note of where a session begins is written in $n places, this audit knows 5 (the note, the begin, the two ends, the station's setup)"
+		bad=1
+	}
+
 	return $bad
 }
 
@@ -482,9 +538,9 @@ negative "a shift does not raise the reach" \
 negative "the reach is raised before the window judged the frame" \
 	's/(\tact = rtw_rx_win_frame\([^\n]*\n)(\tif \(act == RTW_RX_WIN_IN \|\| act == RTW_RX_WIN_SHIFT\)\n\t\tpreorder_ctrl->bar_reach = [^\n]*\n)/$2$1/'
 negative "a new session keeps the old reach" \
-	's/(\trtw_rx_win_begin\(&preorder_ctrl->indicate_seq, &preorder_ctrl->started, ssn\);\n)\tpreorder_ctrl->bar_reach = 0xffff;\n/$1/'
+	's/(\trtw_rx_win_begin\(&preorder_ctrl->indicate_seq, &preorder_ctrl->started, rtw_rx_win_place\(ssn, READ_ONCE\(preorder_ctrl->trusted_seq\)\)\);\n\tWRITE_ONCE\(preorder_ctrl->trusted_seq, 0xffff\);\n)\tpreorder_ctrl->bar_reach = 0xffff;\n/$1/'
 negative "an ended session keeps its reach" \
-	's/(\tpreorder_ctrl->plain_seq = 0xffff;\n)\tpreorder_ctrl->bar_reach = 0xffff;\n/$1/'
+	's/(\tpreorder_ctrl->plain_seq = 0xffff;\n\tWRITE_ONCE\(preorder_ctrl->trusted_seq, 0xffff\);\n)\tpreorder_ctrl->bar_reach = 0xffff;\n/$1/'
 negative "a new station's TIDs keep a reach from before" \
 	's/\t\t\tpreorder_ctrl->bar_reach = 0xffff;\n//' core/rtw_sta_mgt.c
 negative "another place writes the reach" \
@@ -548,9 +604,9 @@ negative "the handler turns reordering on itself" \
 negative "the handler places the window itself" \
 	's/(\t\tif \(preorder_ctrl->enable == _FALSE\)\n\t\t\trtw_rx_reorder_begin\(preorder_ctrl, pparm->start_seq\);\n)/$1\t\tpreorder_ctrl->indicate_seq = pparm->start_seq;\n/' core/rtw_mlme_ext.c
 negative "reordering is on before the window is placed" \
-	's/(\trtw_rx_win_begin\(&preorder_ctrl->indicate_seq, &preorder_ctrl->started, ssn\);\n)(.*?)(\tsmp_store_release\(&preorder_ctrl->enable, _TRUE\);\n)/$3$2$1/s'
+	's/(\trtw_rx_win_begin\(&preorder_ctrl->indicate_seq, &preorder_ctrl->started, rtw_rx_win_place\(ssn, READ_ONCE\(preorder_ctrl->trusted_seq\)\)\);\n)(.*?)(\tsmp_store_release\(&preorder_ctrl->enable, _TRUE\);\n)/$3$2$1/s'
 negative "a session begins without a place for its window" \
-	's/\trtw_rx_win_begin\(&preorder_ctrl->indicate_seq, &preorder_ctrl->started, ssn\);\n//'
+	's/\trtw_rx_win_begin\(&preorder_ctrl->indicate_seq, &preorder_ctrl->started, rtw_rx_win_place\(ssn, READ_ONCE\(preorder_ctrl->trusted_seq\)\)\);\n//'
 negative "a frame from before the session is dropped" \
 	's/(\tif \(act == RTW_RX_WIN_BEFORE\) \{\n[^\n]*\n\t\t_exit_critical_bh_lazy\(&ppending_recvframe_queue->lock, &irql\);\n)\t\tgoto _success_exit;/$1\t\tgoto _err_exit;/'
 negative "a frame from before the session goes on into the queue" \
@@ -658,6 +714,37 @@ negative "the frame is counted after the delivery" \
 	's/(\tret = recv_process_mpdu\(padapter, prframe\);\n)/$1\tcount_rx_stats(padapter, prframe, NULL);\n/'
 negative "no note before the delivery" \
 	's/\trecv_set_iseq_before_mpdu_process\(preorder_ctrl, seq_num, __func__\);\n//'
+
+negative "a session begins at the request's number, the note unread (L1)" \
+	's/rtw_rx_win_place\(ssn, READ_ONCE\(preorder_ctrl->trusted_seq\)\)\);/ssn);/'
+negative "a session begins at the debug note" \
+	's/rtw_rx_win_place\(ssn, READ_ONCE\(preorder_ctrl->trusted_seq\)\)\);/rtw_rx_win_place(ssn, preorder_ctrl->plain_seq));/'
+negative "the begin reads the note as a plain load" \
+	's/rtw_rx_win_place\(ssn, READ_ONCE\(preorder_ctrl->trusted_seq\)\)\);/rtw_rx_win_place(ssn, preorder_ctrl->trusted_seq));/'
+negative "the begin keeps the note" \
+	's/(\trtw_rx_win_begin\([^\n]*\n)\tWRITE_ONCE\(preorder_ctrl->trusted_seq, 0xffff\);\n/$1/'
+negative "the begin clears the note after reordering is on" \
+	's/(\trtw_rx_win_begin\([^\n]*\n)\tWRITE_ONCE\(preorder_ctrl->trusted_seq, 0xffff\);\n(.*?\tsmp_store_release\(&preorder_ctrl->enable, _TRUE\);\n)/$1$2\tWRITE_ONCE(preorder_ctrl->trusted_seq, 0xffff);\n/s'
+negative "the end of the association keeps the note" \
+	's/(\tpreorder_ctrl->plain_seq = 0xffff;\n)\tWRITE_ONCE\(preorder_ctrl->trusted_seq, 0xffff\);\n/$1/'
+negative "the end of a session keeps the note" \
+	's/\tWRITE_ONCE\(preorder_ctrl->trusted_seq, 0xffff\);\n(\t\/\* after the deliveries)/$1/'
+negative "a new station's TIDs keep a note from before" \
+	's/\t\t\tpreorder_ctrl->trusted_seq = 0xffff;\n//' core/rtw_sta_mgt.c
+negative "an unvouched frame notes where a session begins" \
+	's/if \(preorder_ctrl && trust == RTW_RX_TRUSTED && READ_ONCE/if (preorder_ctrl \&\& READ_ONCE/'
+negative "a frame past a running session notes where the next begins" \
+	's/if \(preorder_ctrl && trust == RTW_RX_TRUSTED && READ_ONCE\(preorder_ctrl->enable\) == _FALSE\)/if (preorder_ctrl \&\& trust == RTW_RX_TRUSTED)/'
+negative "the note is the frame's own number" \
+	's/WRITE_ONCE\(preorder_ctrl->trusted_seq, \(seq_num \+ 1\) & 0xfff\);/WRITE_ONCE(preorder_ctrl->trusted_seq, seq_num);/'
+negative "a frame the delivery refused notes where a session begins" \
+	's/(\tif \(ret == _FAIL\)\n\t\tgoto _recv_data_drop;\n)(\t\/\*[^\n]*\*\/\n)?(\trtw_rx_reorder_note_trusted\(preorder_ctrl, trust, seq_num\);\n)/$3$1/'
+negative "the trust is read after the delivery" \
+	's/\ttrust = prframe->u\.hdr\.trust;\n//; s/(\tret = recv_process_mpdu\(padapter, prframe\);\n)/$1\ttrust = prframe->u.hdr.trust;\n/'
+negative "no frame notes where a session begins" \
+	's/\trtw_rx_reorder_note_trusted\(preorder_ctrl, trust, seq_num\);\n//'
+negative "another place writes the note" \
+	's/(\t\treorder_ctrl->plain_seq = seq_num;\n)/$1\t\treorder_ctrl->trusted_seq = seq_num;\n/'
 
 echo "rx-reorder audit: $((total - fail)) of $total negative tests fail the audit"
 [ "$fail" = 0 ]

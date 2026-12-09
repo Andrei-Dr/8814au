@@ -436,6 +436,75 @@ static void test_begin_again(void)
 	CHECK(start == 0xfff && start != RTW_RX_WIN_UNPLACED);
 }
 
+/*
+ * Where a session begins, against a model: the numbers of the request's
+ * stream are ssn and the 2047 after it; a trusted number among them is the
+ * start, any other (or none) leaves it at ssn.
+ */
+static void test_place_every_number(void)
+{
+	static const unsigned none[] = { 0x1000, 0x1001, 0x7fff, 0x8000, 0xfffe, 0xffff };
+	static const unsigned high[] = { 0, 0x1000, 0x8000, 0xf000 };
+	static unsigned char ours[4096];
+	unsigned ssn, t, h, i;
+
+	for (ssn = 0; ssn < 4096; ssn++) {
+		memset(ours, 0, sizeof(ours));
+		for (i = 0; i < 2048; i++)
+			ours[(ssn + i) % 4096] = 1;
+		for (h = 0; h < sizeof(high) / sizeof(high[0]); h++) {
+			for (t = 0; t < 4096; t++)
+				CHECK(rtw_rx_win_place((u16)(ssn | high[h]), (u16)t) == (ours[t] ? t : ssn));
+			for (i = 0; i < sizeof(none) / sizeof(none[0]); i++)
+				CHECK(rtw_rx_win_place((u16)(ssn | high[h]), (u16)none[i]) == ssn);
+		}
+	}
+	/* the edges, by hand */
+	CHECK(rtw_rx_win_place(100, 100) == 100);
+	CHECK(rtw_rx_win_place(100, 101) == 101);
+	CHECK(rtw_rx_win_place(100, 100 + 0x7ff) == 100 + 0x7ff);
+	CHECK(rtw_rx_win_place(100, 100 + 0x800) == 100);
+	CHECK(rtw_rx_win_place(100, 99) == 100);
+	CHECK(rtw_rx_win_place(4090, 5) == 5);
+	CHECK(rtw_rx_win_place(5, 4090) == 5);
+	CHECK(rtw_rx_win_place(100, 0xffff) == 100);
+}
+
+static void test_begin_after_frames_went_up(void)
+{
+	struct link l, b;
+
+	/*
+	 * The peer asks for a session at 100 and goes on sending while the
+	 * request waits for the command thread: 100 .. 104 go up without a
+	 * session, the last trusted number after them is 105. The window
+	 * begins there and 105 goes up at once. Placed at the request's
+	 * number, it waits for 100 .. 104, which do not come again (rule
+	 * before: b).
+	 */
+	link_init(&l, 64);
+	rtw_rx_win_begin(&l.start, &l.started, rtw_rx_win_place(100, 105));
+	link_init(&b, 64);
+	rtw_rx_win_begin(&b.start, &b.started, 100);
+	CHECK(l.start == 105 && !l.started);
+	CHECK(link_rx(&l, 105, 106) == RTW_RX_WIN_IN && l.delivered == 1 && l.start == 106);
+	CHECK(link_rx(&b, 105, 106) == RTW_RX_WIN_IN && b.delivered == 0 && b.start == 100 && b.waits[105]);
+	/* a frame of the peer still on its way from before goes up past the window */
+	CHECK(link_rx(&l, 104, 105) == RTW_RX_WIN_OLD);
+	link_init(&l, 64);
+	rtw_rx_win_begin(&l.start, &l.started, rtw_rx_win_place(100, 105));
+	CHECK(link_rx(&l, 103, 104) == RTW_RX_WIN_BEFORE && l.delivered == 1 && l.start == 105);
+
+	/* nothing went up past the request: its number */
+	CHECK(rtw_rx_win_place(100, 100) == 100 && rtw_rx_win_place(100, 90) == 100);
+	CHECK(rtw_rx_win_place(100, RTW_RX_WIN_UNPLACED) == 100);
+	/* across the wrap */
+	link_init(&l, 64);
+	rtw_rx_win_begin(&l.start, &l.started, rtw_rx_win_place(4094, 3));
+	CHECK(l.start == 3);
+	CHECK(link_rx(&l, 3, 50) == RTW_RX_WIN_IN && l.delivered == 1 && l.start == 4);
+}
+
 /* ---- how long a hole is waited for */
 
 static void test_hole_wait_every_state(void)
@@ -1175,6 +1244,8 @@ int main(void)
 	test_begin_head_lost();
 	test_begin_frames_before();
 	test_begin_again();
+	test_place_every_number();
+	test_begin_after_frames_went_up();
 	test_hole_wait_every_state();
 	test_hole_timer_link(8, 0, 4, 5, 1);
 	test_hole_timer_link(8, 12, 3, 5, 2);		/* loss, quick retransmission */
