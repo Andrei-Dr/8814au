@@ -68,8 +68,13 @@
 #      set_power_mgmt would change the interface (its scan, its P2P role, the
 #      radio's channel, its authentication state, its power save): refused
 #      with -EOPNOTSUPP, the answer a scan and a type change on the vif get.
-#      The test is rtw_cfg80211_ndev_is_mon_vif(), the netdev against
-#      pmon_ndev.
+#      The test is rtw_cfg80211_ndev_is_mon_vif(): the netdev operations
+#      of the vif, which only the vif is given and which are its own for
+#      as long as its netdev exists. Not pmon_ndev, the adapter's netdev
+#      or its wireless device: the unregister of the interface clears or
+#      frees those under RTNL before the vif is gone, and these ops run
+#      under the wiphy mutex without RTNL, so a request on the vif in
+#      between would be taken for one on the interface.
 #  11. get_key, get_station and dump_station read the keys and the stations
 #      of the interface and reported them as the vif's. The vif has neither:
 #      -ENOENT, which is what mac80211 answers for a monitor interface, and
@@ -288,12 +293,14 @@ audit() {
 	}
 
 	# 10. the ops that would change the interface through the vif refuse it first
-	awk '/^static bool rtw_cfg80211_ndev_is_mon_vif\(struct net_device \*ndev\)$/ { p = 1; next }
-	     p && /^\t_adapter \*padapter = \(_adapter \*\)rtw_netdev_priv\(ndev\);$/ { a = NR }
-	     p && /^\treturn ndev == rcu_access_pointer\(adapter_wdev_data\(padapter\)->pmon_ndev\);$/ { r = NR }
-	     p && /^}/ { exit }
-	     END { exit !(a && r > a) }' "$cfg" || {
-		echo "ioctl_cfg80211.c: rtw_cfg80211_ndev_is_mon_vif() must compare the netdev with pmon_ndev of the adapter it points at"
+	awk '/&rtw_cfg80211_monitor_if_ops/ { uses++ }
+	     /^\tmon_ndev->netdev_ops = &rtw_cfg80211_monitor_if_ops;$/ { given++ }
+	     /^static bool rtw_cfg80211_ndev_is_mon_vif\(struct net_device \*ndev\)$/ { p = 1; next }
+	     p && /^\treturn ndev->netdev_ops == &rtw_cfg80211_monitor_if_ops;$/ { r++ }
+	     p && /pmon_ndev|rtw_wdev|pnetdev|rtw_netdev_priv|padapter/ { torn++ }
+	     p && /^}/ { p = 0 }
+	     END { exit !(r == 1 && !torn && given == 1 && uses == 2) }' "$cfg" || {
+		echo "ioctl_cfg80211.c: rtw_cfg80211_ndev_is_mon_vif() must know the vif by the netdev operations it was added with (given to the vif and to no other netdev), not by a pointer that a teardown clears or frees"
 		bad=1
 	}
 	for op in $VIF_REFUSED; do
@@ -477,8 +484,9 @@ selftest() {
 	neg "a request on the vif opens and retypes the interface" $C 's/\tif \(ndev == rcu_access_pointer\(adapter_wdev_data\(padapter\)->pmon_ndev\)\) \{\n\t\tif \(type != NL80211_IFTYPE_MONITOR\) \{\n\t\t\tret = -EOPNOTSUPP;\n\t\t\} else \{\n[^\n]*\n[^\n]*\n\t\t\}\n\t\tgoto exit;\n\t\}\n//'
 	neg "the vif takes any type" $C 's/(\tif \(ndev == rcu_access_pointer\(adapter_wdev_data\(padapter\)->pmon_ndev\)\) \{\n)\t\tif \(type != NL80211_IFTYPE_MONITOR\) \{\n\t\t\tret = -EOPNOTSUPP;\n\t\t\} else \{\n/$1\t\t{\n/'
 	neg "a request on the vif is answered after the interface was opened" $C 's/(\tif \(ndev == rcu_access_pointer\(adapter_wdev_data\(padapter\)->pmon_ndev\)\) \{\n\t\tif \(type != NL80211_IFTYPE_MONITOR\) \{\n\t\t\tret = -EOPNOTSUPP;\n\t\t\} else \{\n[^\n]*\n[^\n]*\n\t\t\}\n\t\tgoto exit;\n\t\}\n)(.*?netdev_open\(ndev\) != 0\) \{\n.*?\n\t\}\n)/$2$1/s'
-	neg "the vif test asks about the interface's own netdev" $C 's/\treturn ndev == rcu_access_pointer\(adapter_wdev_data\(padapter\)->pmon_ndev\);/\treturn ndev == padapter->pnetdev \&\& rcu_access_pointer(adapter_wdev_data(padapter)->pmon_ndev);/'
-	neg "the vif test says yes to every netdev while a vif exists" $C 's/\treturn ndev == rcu_access_pointer\(adapter_wdev_data\(padapter\)->pmon_ndev\);/\treturn rcu_access_pointer(adapter_wdev_data(padapter)->pmon_ndev) != NULL;/'
+	neg "the vif is known by the pointer that the unregister of the interface clears first" $C 's/\treturn ndev->netdev_ops == &rtw_cfg80211_monitor_if_ops;/\treturn ndev == rcu_access_pointer(adapter_wdev_data((_adapter *)rtw_netdev_priv(ndev))->pmon_ndev);/'
+	neg "the vif is known by not being the adapter's own netdev, a test that leans on the order of the teardown" $C 's/\treturn ndev->netdev_ops == &rtw_cfg80211_monitor_if_ops;/\treturn ndev != ((_adapter *)rtw_netdev_priv(ndev))->pnetdev;/'
+	neg "another netdev is given the vif's operations" $C 's/(\tmon_ndev->netdev_ops = &rtw_cfg80211_monitor_if_ops;\n)/$1\tpadapter->pnetdev->netdev_ops = &rtw_cfg80211_monitor_if_ops;\n/'
 	neg "a power save request on the vif sets the interface's" $C 's/\tif \(rtw_cfg80211_ndev_is_mon_vif\(ndev\)\)\n\t\treturn -EOPNOTSUPP;\n\n(\tRTW_INFO\(FUNC_NDEV_FMT" enabled:%u)/$1/'
 	neg "a power save request on the vif is called a bad argument" $C 's/(\tif \(rtw_cfg80211_ndev_is_mon_vif\(ndev\)\)\n\t\treturn )-EOPNOTSUPP(;\n\n\tRTW_INFO\(FUNC_NDEV_FMT" enabled:%u)/$1-EINVAL$2/'
 	neg "the interface's power save is set before the vif is asked about" $C 's/(\tif \(rtw_cfg80211_ndev_is_mon_vif\(ndev\)\)\n\t\treturn -EOPNOTSUPP;\n\n)(\tRTW_INFO\(FUNC_NDEV_FMT" enabled:%u[^\n]*\n[^\n]*\n\n)(\trtw_wdev_priv->power_mgmt = enabled;\n)/$3$1$2/'

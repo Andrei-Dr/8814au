@@ -2257,12 +2257,33 @@ addkey_end:
  * interface, not on the vif. An op that cannot work on the vif asks this
  * before anything else and refuses, and one that reads what only an
  * interface with a link has (keys, stations) answers that the vif has none.
+ *
+ * The vif is known by the netdev operations it was added with, which are
+ * its own for as long as its netdev exists. Not by pmon_ndev: the
+ * unregister of the adapter's interface clears that pointer under RTNL and
+ * only then unregisters the vif, and most of the ops that ask here run
+ * under the wiphy mutex without RTNL. A request on the vif that came in
+ * between found the pointer cleared, was taken for a request on the
+ * interface and went on; a remain-on-channel then kept the wireless device
+ * of a vif that was freed a moment later.
  */
+#ifdef CONFIG_AP_MODE
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 29))
+static const struct net_device_ops rtw_cfg80211_monitor_if_ops;
+#else
+static int rtw_cfg80211_monitor_if_open(struct net_device *ndev);
+#endif
+#endif
+
 static bool rtw_cfg80211_ndev_is_mon_vif(struct net_device *ndev)
 {
-	_adapter *padapter = (_adapter *)rtw_netdev_priv(ndev);
-
-	return ndev == rcu_access_pointer(adapter_wdev_data(padapter)->pmon_ndev);
+#ifndef CONFIG_AP_MODE
+	return false;
+#elif (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 29))
+	return ndev->netdev_ops == &rtw_cfg80211_monitor_if_ops;
+#else
+	return ndev->open == rtw_cfg80211_monitor_if_open;
+#endif
 }
 
 static int cfg80211_rtw_get_key(struct wiphy *wiphy, struct net_device *ndev
