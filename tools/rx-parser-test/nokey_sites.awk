@@ -15,6 +15,9 @@
 # rtw_joinbss_update_stainfo() and rtw_ft_update_stainfo(): installed is
 # stored 0, then smp_wmb(), then rx_key is zeroed, and the key with it. One
 # memset of rx_key does not order the two.
+# rtw_joinbss_update_stainfo() shuts the 802.1X port of the new association
+# before update_sta_info() marks the entry as linked, the mark a frame's
+# binding asks for first: an entry that was just allocated has its port open.
 #
 # rtw_rx_key_install_sta() (core/rtw_recv.c): the cipher it read in the
 # entry counts for none when the caller brings no key, before the replay
@@ -55,7 +58,7 @@ FNR == 1 {
 	fn = "inst"; c = 0; next
 }
 /^static struct sta_info \*rtw_joinbss_update_stainfo\(/ || /^void rtw_ft_update_stainfo\(/ {
-	fn = "join"; z = 0; w = 0; zeroed = 0; next
+	fn = "join"; z = 0; w = 0; zeroed = 0; lk = 0; pk = 0; shut = 0; prev = ""; next
 }
 
 fn == "ready" || fn == "kept" {
@@ -145,6 +148,17 @@ fn == "join" {
 		else
 			zeroed = 1
 	}
+	# the port of the new association is shut before the entry is marked as linked
+	if (t == "psta->ieee8021x_blocked = _TRUE;") {
+		if (prev != "if (padapter->securitypriv.wps_ie_len != 0) {")
+			shut = 1
+	} else if (t == "update_sta_info(padapter, psta);") {
+		if (!shut)
+			bad("a join marks the entry as linked before the port of a new 802.1X association is shut")
+		else
+			ordered++
+	}
+	prev = t
 	if ($0 == "}") {
 		if (zeroed)
 			joins++
@@ -154,6 +168,11 @@ fn == "join" {
 }
 
 END {
+	if (ordered != 1) {
+		printf "FAIL nokey-sites: %d of 1 join shuts the port of the new association before the entry is marked as linked\n", \
+			ordered > "/dev/stderr"
+		failed = 1
+	}
 	if (!helpers["ready"] || !helpers["kept"] || decs != 2 || joins != 2 || insts != 1) {
 		printf "FAIL nokey-sites: %d of 2 helpers, %d of 2 software decryptions of a unicast frame, %d of 2 joins that zero the key, %d of 1 install that takes a station's session found as they should be\n", \
 			helpers["ready"] + helpers["kept"], decs, joins, insts > "/dev/stderr"

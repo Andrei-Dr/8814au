@@ -2053,20 +2053,14 @@ static struct sta_info *rtw_joinbss_update_stainfo(_adapter *padapter, struct wl
 			padapter->securitypriv.grp_key_in_place = 0;
 		}
 
-		update_sta_info(padapter, psta);
-
-		/* update station supportRate */
-		psta->bssratelen = rtw_get_rateset_len(pnetwork->network.SupportedRates);
-		_rtw_memcpy(psta->bssrateset, pnetwork->network.SupportedRates, psta->bssratelen);
-		rtw_hal_update_sta_ra_info(padapter, psta);
-
-		psta->wireless_mode = pmlmeext->cur_wireless_mode;
-		rtw_hal_update_sta_wset(padapter, psta);
-
-		/* sta mode */
-		rtw_hal_set_odm_var(padapter, HAL_ODM_STA_INFO, psta, _TRUE);
-
-		/* security related */
+		/*
+		 * security related. Before update_sta_info() marks the entry as
+		 * linked: a frame is bound only to an entry that is
+		 * (update_attrib()), and by then the port of a new 802.1X
+		 * association is shut. An entry that was just allocated has its
+		 * port open and no cipher; marked as linked first, it would take
+		 * a frame in the clear.
+		 */
 #ifdef CONFIG_RTW_80211R
 		if ((padapter->securitypriv.dot11AuthAlgrthm == dot11AuthAlgrthm_8021X)
 			&& !ft_key) {
@@ -2106,6 +2100,19 @@ static struct sta_info *rtw_joinbss_update_stainfo(_adapter *padapter, struct wl
 			_rtw_memset((u8 *)&psta->dot11tkiprxmickey, 0, sizeof(union Keytype));
 			_rtw_memset((u8 *)&psta->dot11tkiptxmickey, 0, sizeof(union Keytype));
 		}
+
+		update_sta_info(padapter, psta);
+
+		/* update station supportRate */
+		psta->bssratelen = rtw_get_rateset_len(pnetwork->network.SupportedRates);
+		_rtw_memcpy(psta->bssrateset, pnetwork->network.SupportedRates, psta->bssratelen);
+		rtw_hal_update_sta_ra_info(padapter, psta);
+
+		psta->wireless_mode = pmlmeext->cur_wireless_mode;
+		rtw_hal_update_sta_wset(padapter, psta);
+
+		/* sta mode */
+		rtw_hal_set_odm_var(padapter, HAL_ODM_STA_INFO, psta, _TRUE);
 
 		/*	Commented by Albert 2012/07/21 */
 		/*	When doing the WPS, the wps_ie_len won't equal to 0 */

@@ -90,7 +90,8 @@ mode-sites:
 # and after the key's bytes, and a join stores that none is in place before
 # it zeroes the RX key state, the key in it; the install that takes a
 # station's session leaves none in place for a call that brings no key
-# (nokey_sites.awk).
+# (nokey_sites.awk). The join also shuts the port of the new association
+# before the entry is marked as linked.
 # rtw_cfg80211_sae_assoc_when_done() starts the association of an SAE join by
 # rtw_sae_assoc_due() and by nothing else: a join that also waited for a
 # PMKSA never associated with a supplicant that sets none.

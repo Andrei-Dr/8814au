@@ -1155,6 +1155,8 @@ mutant "no key: a fast transition zeroes rx_key, installed and the key in one me
 	's/\n\t\t\/\* no key in place before its bytes go[^\n]*\n\t\tWRITE_ONCE\(psta->rx_key\.installed, 0\);\n\t\tsmp_wmb\(\);\n/\n/'
 mutant "no key: a join stores installed behind the memset that zeroes the key" rtw_mlme.c \
 	's/(\n\t\t\tWRITE_ONCE\(psta->rx_key\.installed, 0\);\n\t\t\tsmp_wmb\(\);\n)(\t\t\t_rtw_memset\(&psta->rx_key, 0, sizeof\(psta->rx_key\)\);\n)/\n$2$1/'
+mutant "join: the entry is marked as linked before the port of the new association is shut" rtw_mlme.c \
+	's/(\t\tpsta->cmn\.aid  = pnetwork->join_res;\n)(.*?)(\t\tupdate_sta_info\(padapter, psta\);\n\n)/$1$3$2/s'
 site_mutant "no key: a station's none hands RX the BSS cipher over the bytes in place" $C \
 	's/(rtw_rx_key_install_sta\(padapter, psta, sta_session, )sta_open, /$1_TRUE, /'
 site_mutant "no key: a WEXT station's none hands RX the BSS cipher over the bytes in place" $L \
