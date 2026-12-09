@@ -518,6 +518,14 @@ class Recorder(object):
             return None
         return dict((r, got.get(r)) for r in PLAN_ROWS)
 
+    def _country_row(self, c):
+        """A reg_country row value as it may leave the machine: its letters (first * 256 + second) kept only for 00
+        or a country a regulatory recording chose itself, else ZZ, as REG_ALPHA2; 0 (a plan chosen by id) stays."""
+        if not c:
+            return c
+        a2 = bytes(((c >> 8) & 0xff, c & 0xff))
+        return c if a2 == b'00' or a2 in (self.scrubber.alpha2 or ()) else REG_COUNTRY_SCRUBBED
+
     def _rows_now(self, ifname):
         """_rows for a latency sample: a read that fails (the interface went away) is no sample, never a stop, so
         that a hint that puts the domain back is still sent and polled."""
@@ -531,11 +539,8 @@ class Recorder(object):
         reg_country names a country as its letters (first * 256 + second): one other than the country chosen or 00
         (the box's own) becomes ZZ, as REG_ALPHA2 does; 0 (a plan chosen by id) stays."""
         rows = self._rows(ifname)
-        if rows is not None and rows.get('reg_country'):
-            c = rows['reg_country']
-            a2 = bytes(((c >> 8) & 0xff, c & 0xff))
-            if a2 not in (self.scrubber.alpha2 or ()):
-                rows['reg_country'] = REG_COUNTRY_SCRUBBED
+        if rows is not None and rows.get('reg_country') is not None:
+            rows['reg_country'] = self._country_row(rows['reg_country'])
         return {'fixture': name, 'source': 'recorded', 'kernel': self.kernel, 'rows': rows,
                 'rtw_regd_user_hint': self._param('rtw_regd_user_hint')}
 
@@ -853,7 +858,9 @@ class Recorder(object):
         by = dict((fx['fixture'], fx) for fx in fixtures)
         params = self.ctx.listdir(SYS_MOD + '/parameters')
         names, values = self.ethtool(ifname)
-        # the values of the same read as the names (one session), for the fake's ethtool
+        # the values of the same read as the names (one session), for the fake's ethtool; the plan's country row
+        # never names the machine's country
+        values = [self._country_row(v) if n == 'reg_country' else v for n, v in zip(names, values)]
         self.ethtool_values = {'fixture': 'ethtool_stats', 'source': 'recorded', 'kernel': self.kernel,
                                'names': names, 'values': values}
         return {
