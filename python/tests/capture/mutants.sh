@@ -573,8 +573,13 @@ mutant "a pcapng interface's time offset is dropped" pcap.py \
 	's/\Q_ns(high << 32 | low, tsresol) + offset\E/_ns(high << 32 | low, tsresol)/' \
 	test_the_interface_time_offset_is_added test_pcap_read
 mutant "two threads both get a reader" _capture/session.py \
-	's/\Qwith self._lock:                # the check and the hand-out, one thread at a time\E/if True:/' \
+	's/\Q_impl.land(held, _ACQUIRE, self._lock)\E/pass/' \
 	test_two_threads_cannot_both_get_a_reader test_stream
+# only the test named: the sweep of the whole stream would wait for good on the lock this mutant leaves taken
+mutant "an interrupt as the lock is taken leaves it taken" _capture/session.py \
+	's/\Q_impl.land(held, _ACQUIRE, self._lock)\E/held.append(self._lock.acquire())/' \
+	test_an_interrupt_in_the_hand_out_of_a_reader_leaves_the_capture_readable \
+	test_stream.EveryWayOut.test_an_interrupt_in_the_hand_out_of_a_reader_leaves_the_capture_readable
 mutant "the report of a close refused for a kept slice is lost" _capture/session.py \
 	's/\Qerror.report = self._report\E/pass/' \
 	test_a_close_refused_for_a_kept_slice_still_says_the_report test_stream

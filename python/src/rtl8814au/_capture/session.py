@@ -43,6 +43,7 @@ _MIN_FILE_BYTES = 4096                      # the least max_bytes: a file must h
 _IDLE_WAIT_MS = 1000                        # one wait for a block when no deadline bounds it
 _NO_LIMIT = 1 << 62
 _NS_PER_MS = 1000000
+_ACQUIRE = type(threading.Lock()).acquire   # the lock's acquire, for _impl.land (3.11 and 3.12 have no Lock class)
 
 
 def _whole(name, value, least):
@@ -305,23 +306,31 @@ class Capture(object):
             _whole('max_frames', max_frames, 1)
         if timeout_ms is not None:
             _whole('timeout_ms', timeout_ms, 1)
-        with self._lock:                # the check and the hand-out, one thread at a time
-            self._free()
-            self.ended = None
-            reader = self._frames(max_frames, timeout_ms)
-            self._reader = weakref.ref(reader)
-        return reader
+        return self._hand_out(self._frames, max_frames, timeout_ms)
 
     def blocks(self, timeout_ms=None):
         """The closed blocks of the ring, lent one at a time, zero copy: a Block is valid until the next one is
         asked for (Block.view()), waiting at most timeout_ms for each (None: no limit)."""
         if timeout_ms is not None:
             _whole('timeout_ms', timeout_ms, 1)
-        with self._lock:
+        return self._hand_out(self._blocks, timeout_ms)
+
+    def _hand_out(self, make, *args):
+        # The check and the hand-out, one thread at a time. Not `with self._lock`: from CPython 3.14 on, a with
+        # statement calls __enter__ before its handler is in place, so an interrupt that arrives as that call
+        # returns skips the __exit__ and leaves the lock taken, and every later reader waits on it for good.
+        # The lock is taken inside the try instead, by _impl.land: once it is taken, `held` says so before an
+        # interrupt can arrive, and the finally gives it back.
+        held = []
+        try:
+            _impl.land(held, _ACQUIRE, self._lock)
             self._free()
             self.ended = None
-            reader = self._blocks(timeout_ms)
+            reader = make(*args)
             self._reader = weakref.ref(reader)
+        finally:
+            if held:
+                self._lock.release()
         return reader
 
     def _frames(self, max_frames, timeout_ms):

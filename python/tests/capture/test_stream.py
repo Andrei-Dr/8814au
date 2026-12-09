@@ -368,6 +368,39 @@ class EveryWayOut(Base):
             self.assertEqual(report.accounting, 'exact', where)
             self.assertEqual(report.kernel_stored, report.frames_returned + report.frames_unread, where)
 
+    def test_an_interrupt_in_the_hand_out_of_a_reader_leaves_the_capture_readable(self):
+        # CPython 3.14 and later call a with statement's __enter__ before its handler is in place: an interrupt
+        # that arrives as the call returns skips the __exit__, and a lock taken there stays taken for good
+        for ask in (lambda cap: cap.frames(), lambda cap: cap.blocks()):
+            cap = self.open(FakeKernel())
+            with interrupts.Trap(ENGINE, -1, 'arrival') as count:
+                ask(cap)
+            cap.close()
+            self.assertGreater(count.count, 0)
+            for n in range(count.count):
+                fk = FakeKernel()
+                cap = self.open(fk)
+                with interrupts.Trap(ENGINE, n, 'arrival') as trap:
+                    try:
+                        ask(cap)
+                    except KeyboardInterrupt:
+                        pass
+                where = 'place %d (%s)' % (n, trap.fired)
+                self.assertIsNotNone(trap.fired, where)
+                again = []
+
+                def take():
+                    try:
+                        again.append(type(ask(cap)).__name__)
+                    except CaptureError as error:
+                        again.append(error.code)
+                asker = threading.Thread(target=take, daemon=True)
+                asker.start()
+                asker.join(5)
+                self.assertEqual(again, ['generator'], where)       # neither waiting for good nor refused
+                cap.close()
+                self.assertFalse(fk.alive, where)
+
     def test_the_scenario_itself(self):
         received = []
         report = self.scenario(self.fk, received)
