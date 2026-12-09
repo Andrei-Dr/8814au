@@ -810,6 +810,10 @@ mutant "RSN parser: group management suite taken from an element that ends befor
 	's/(\/\* Group Mgmt CS \*\/\n\t)if \(ie \+ ie_len < pos \+ 4\) \{/$1if (0) {/'
 mutant "PMKID rewrite: an element that does not parse rewritten" $G \
 	's/\tif \(rtw_rsne_info_parse\(ie, ie_len, &info\) != _SUCCESS\)\n\t\treturn 0;\n/\trtw_rsne_info_parse(ie, ie_len, \&info);\n/'
+# Without the guard the place of the count is two bytes behind a null
+# pointer. One compiler's sanitizer reports that arithmetic and another's
+# does not, and the length computed from it fails the buffer check by the
+# element's address: the source check ("make wiring") holds the guard.
 mutant "PMKID rewrite: a count written into an element that ends before its capabilities" $G \
 	's/\tif \(!info\.cap\)\n\t\treturn ie_len;\n//'
 mutant "RSN parser: a count of PMKIDs with no list behind it taken for an element without a list" $G \

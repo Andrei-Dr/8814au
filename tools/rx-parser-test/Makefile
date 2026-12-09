@@ -106,6 +106,12 @@ mode-sites:
 # _issue_assocreq() puts the cached PMKID into its own copy of the RSN
 # element, one with room for the longest element, and sends that copy: the
 # elements of the join are read there and never written.
+# rtw_rsne_set_pmkid() takes the place of the PMKID count from the element's
+# capabilities, and an element that ends before them has none: the function
+# leaves before it reads them. The tests have such elements, but without the
+# guard the place is computed from a null pointer, which the sanitizer of one
+# compiler reports and that of another does not; the length it then computes
+# fails the buffer check by the address of the element alone.
 # rtw_report_sec_ie() writes an element in hex into an event string of fixed
 # size: it compares the string with that size before it allocates, and counts
 # the bytes in a type that can reach the count.
@@ -113,7 +119,7 @@ mode-sites:
 # goes out with the one update_tdls_attrib() drew under the station's
 # tx_key_lock, for the station that function found, and not at all when it
 # found none or bound nothing.
-wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_debug.c $(CORE)/rtw_security.c $(CORE)/rtw_mlme.c $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_xmit.c $(CORE)/rtw_sta_mgt.c br_sites.awk nokey_sites.awk
+wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_debug.c $(CORE)/rtw_security.c $(CORE)/rtw_mlme.c $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_xmit.c $(CORE)/rtw_sta_mgt.c $(CORE)/rtw_ieee80211.c br_sites.awk nokey_sites.awk
 	@awk -f nokey_sites.awk $(CORE)/rtw_security.c $(CORE)/rtw_mlme.c $(CORE)/rtw_recv.c
 	@n=$$(grep -c 'goes_on = rtl8814a_rx_xfer_goes_on(&precvpriv->rx_urb_prev_full, purb->actual_length,' $(OSDEP)/usb_ops_linux.c); \
 	 c=$$(grep -c '^void usb_read_port_complete(struct urb \*purb, struct pt_regs \*regs)$$' $(OSDEP)/usb_ops_linux.c); \
@@ -300,6 +306,13 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_debug.c $(CORE)/rtw_
 	     p && /^}/ { exit } \
 	     END { exit !(b && n == 1 && c && m == 1 && s) }' $(CORE)/rtw_mlme_ext.c || \
 		{ echo "wiring: _issue_assocreq() does not put the cached PMKID into its own copy of the RSN element (room for the longest element) and send that copy"; exit 1; }
+	@awk '/^uint rtw_rsne_set_pmkid\(/ { p = 1 } \
+	     p && /^\tif \(!info\.cap\)$$/ { c = 1; next } \
+	     p && c == 1 { if (/^\t\treturn ie_len;$$/) g = 1; c = 0 } \
+	     p && /info\.cap/ { n++; if (!g) bad = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !(g && n && !bad) }' $(CORE)/rtw_ieee80211.c || \
+		{ echo "wiring: rtw_rsne_set_pmkid() reads the capabilities of an element before it has left for one that ends before them"; exit 1; }
 	@awk '/^void rtw_report_sec_ie\(/ { p = 1 } \
 	     p && index($$0, "if (sizeof(head) + 2 * len + 1 > IW_CUSTOM_MAX)") { g = 1 } \
 	     p && /rtw_zmalloc\(IW_CUSTOM_MAX\)/ { if (g) ok = 1 } \
