@@ -458,8 +458,9 @@ class FakeTransport(Transport):
 
     def _get_reg(self, attrs, dump):
         """nl80211_get_reg_do / nl80211_get_reg_dump (net/wireless/nl80211.c v6.1, v6.12). A queued hint is applied
-        as the kernel's regulatory work does it: __reg_process_hint_user processes a hint whose country is in
-        force already too (the intersection case), and set_regdom() then updates every wiphy
+        as the kernel's regulatory work does it: __reg_process_hint_user answers ALREADY_SET for a hint whose
+        country is in force (the hint is dropped: no change, no reg notifier), except after an AP's country was
+        intersected (98 in force); otherwise set_regdom() updates every wiphy
         (handle_channel_single_rule: each channel's max power from the new rule, DFS state usable) before this
         driver's notifier rewrites the channels' flags from its own plan (rtw_regd_apply_flags)."""
         self.model('get_reg')
@@ -468,7 +469,8 @@ class FakeTransport(Transport):
             r['polls'] += 1
             if r['polls'] >= r['apply_after']:
                 a2, r['pending'] = r['pending'], None
-                if not r['ignore'] and a2 in r['domains']:
+                in_force = r['global'].get('NL80211_ATTR_REG_ALPHA2')
+                if not r['ignore'] and a2 in r['domains'] and a2 != in_force:
                     r['global'] = copy.deepcopy(r['domains'][a2])
                     self._apply_domain(r['global'], self.w.get('reg_flags', {}).get(a2))
                     self._plan_hint(a2)
@@ -519,7 +521,7 @@ class FakeTransport(Transport):
                         e['flags'] = flags_by_freq[f]
 
     def _plan_hint(self, a2):
-        """The driver's reg notifier with a user hint the kernel applied (D4, owed: reg_plan_rows): two letters
+        """The driver's reg notifier with a user hint the kernel applied (owed: reg_plan_rows): two letters
         with a plan -> that plan, 00 -> the load-time plan, the country in force -> nothing; nothing either when
         rtw_regd_user_hint is 0, the plan is EEPROM-enforced (follow 'locked') or there is no plan for the country.
         A suspended adapter owes the change (follow 'suspended'). The rows change `lag` ethtool reads later (the
@@ -609,7 +611,7 @@ class FakeTransport(Transport):
 
 
 def with_plan_rows(w, chplan, plans, country='', follow='running', user_hint='1', lag=2):
-    """W whose module has the D4 plan rows (owed: reg_plan_rows): ethtool -S reg_chplan and reg_country of the
+    """W whose module has the plan rows (owed: reg_plan_rows): ethtool -S reg_chplan and reg_country of the
     adapter's netdev (country = first letter * 256 + second, 0 for a plan chosen by ID) and the parameter
     rtw_regd_user_hint. PLANS: {country: plan id} the driver has. FOLLOW:
     running, suspended (the change is owed until resume) or locked (EEPROM-enforced plan)."""

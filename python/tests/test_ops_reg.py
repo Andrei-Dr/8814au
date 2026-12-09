@@ -489,3 +489,15 @@ def test_reg_set_never_sleeps_past_the_end_of_its_wait_while_it_reads_rows(monke
         assert [a['phy'] for a in r['adapters']] == [fake.PHY], (ms, env['warnings'])
         assert not any('time ran out' in x for x in env['warnings']), (ms, env['warnings'])
         assert all(end <= start + ms / 1000.0 for end in clock.sleeps), ms
+
+
+def test_the_fake_kernel_drops_a_hint_for_the_country_in_force(monkeypatch):
+    # __reg_process_hint_user answers ALREADY_SET: no regulatory change, no reg notifier, the plan rows stay
+    fast(monkeypatch)
+    w = rows(user_hint='0', lag=1)
+    c, t = caller(w)
+    assert valid(c.call('reg.set', {'alpha2': 'DE'}, allow=PER))['adapters'][0]['plan']['country'] is None
+    w['files'][fake.SYS_MODULE + '/parameters/rtw_regd_user_hint'] = '1\n'
+    env = c.call('reg.set', {'alpha2': 'DE'}, allow=PER)
+    assert valid(env)['adapters'][0]['plan'] == {'chplan': LOAD, 'country': None}
+    assert env['changed'] is None

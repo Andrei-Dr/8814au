@@ -98,13 +98,13 @@
     },
     {
       "id": "req_set_reg",
-      "models": "REQ_SET_REG queues a user hint (EINVAL for a code that is no alpha2), the kernel's work applies it a few reads later or drops it, and the adapter's channels take the new rule's power and a usable DFS state while their flags stay the driver's plan",
+      "models": "REQ_SET_REG queues a user hint (EINVAL for a code that is no alpha2), the kernel's work applies it a few reads later or drops it, and the adapter's channels take the new rule's power and a usable DFS state while their flags stay the driver's plan; a hint for the country in force is dropped (ALREADY_SET) unless an AP's country was intersected; a test may give a driver variant whose notifier sets channel flags for a country (reg_flags)",
       "record": "reg.set to the domain in force and to 00, each with GET_REG and the split wiphy dump read back (conformance with persistent allowed, the domain restored after)"
     },
     {
       "id": "set_wiphy_txpower",
       "models": "SET_WIPHY with a TX power setting answers an empty ACK (EINVAL past -10000..10000 mBm or without a level, EOPNOTSUPP without a base power, cfg80211_rtw_set_txpower), and the interface messages then carry the power in force as phy_get_tx_power_mbm and cfg80211_rtw_get_txpower work it out",
-      "record": "iface.set_txpower fixed, limit and auto with GET_INTERFACE read back after each, and fixed with mbm 10001 (conformance with transmit allowed, on a module with rtw_api, auto restored after)"
+      "record": "iface.set_txpower fixed, limited and automatic with GET_INTERFACE read back after each, and fixed with mbm 10001 (the driver's EINVAL), on a module with rtw_api, automatic restored after"
     },
     {
       "id": "sysfs_param_write",
@@ -114,7 +114,7 @@
     {
       "id": "reg_plan_rows",
       "models": "ethtool -S reg_chplan and reg_country of the adapter's netdev on a module whose reg notifier takes a user's country into its channel plan: they follow an applied hint a few reads later (two letters with a plan: that plan; 00: the load-time plan), or stay when rtw_regd_user_hint is 0, the plan is EEPROM-enforced, there is no plan for the country or the adapter is suspended (owed until resume); plus rtw_regd_user_hint",
-      "record": "on a module with the rows: ethtool -S before and after reg.set to a country, to 00 and to a country with rtw_regd_user_hint 0, with the parameter read beside them"
+      "record": "on a module with the rows: ethtool -S before and after reg.set to a country, to 00, to a country the driver has no plan for and to a country with rtw_regd_user_hint 0, with the parameter read beside them"
     }
   ]
 }
