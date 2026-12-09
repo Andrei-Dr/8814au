@@ -4,7 +4,7 @@
   "title": "api/nl80211.json: what the driver source offers cfg80211, by #if guard (generated)",
   "type": "object",
   "required": ["ops", "interface_modes", "software_iftypes", "wiphy_flags", "features", "ext_features", "ciphers",
-               "limits", "monitor_flags_read", "events"],
+               "limits", "monitor_vif", "monitor_flags_read", "events"],
   "additionalProperties": false,
   "properties": {
     "ops": {
@@ -40,6 +40,16 @@
           "runtime": {"type": ["string", "null"]}
         }
       }
+    },
+    "monitor_vif": {
+      "description": "How many monitor vifs an adapter takes, from the driver's refusal of one more (rtw_cfg80211_add_monitor_if); null = the source has no monitor vif.",
+      "anyOf": [
+        {"type": "null"},
+        {"type": "object", "required": ["max_per_adapter", "refusal", "guard"], "additionalProperties": false,
+         "properties": {"max_per_adapter": {"type": "integer", "minimum": 1},
+                        "refusal": {"type": "string", "pattern": "^E[A-Z]+$"},
+                        "guard": {"$ref": "#/definitions/guard"}}}
+      ]
     },
     "monitor_flags_read": {
       "description": "Monitor flags (uAPI names without NL80211_MNTR_FLAG_) the driver source tests.",

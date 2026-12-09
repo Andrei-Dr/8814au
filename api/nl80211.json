@@ -705,6 +705,11 @@
       "runtime": null
     }
   ],
+  "monitor_vif": {
+    "max_per_adapter": 1,
+    "refusal": "EBUSY",
+    "guard": ["CONFIG_IOCTL_CFG80211", "CONFIG_AP_MODE"]
+  },
   "monitor_flags_read": [],
   "events": [
     {

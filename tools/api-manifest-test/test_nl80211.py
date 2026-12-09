@@ -115,6 +115,39 @@ class Nl80211(unittest.TestCase):
         with self.assertRaises(facts_nl80211.FactsError):
             self.gen(CFG.replace('BIT(NL80211_IFTYPE_MONITOR)', 'rtw_iftypes()'))
 
+    def test_no_monitor_vif_function_means_no_vif_fact(self):
+        self.assertIsNone(self.f['monitor_vif'])
+
+    def test_one_monitor_vif_per_adapter_from_the_refusal(self):
+        # the driver keeps one vif pointer per adapter and refuses a second add while it is set
+        f = self.gen(CFG + ADD_MONITOR)
+        self.assertEqual(f['monitor_vif'], {'max_per_adapter': 1, 'refusal': 'EBUSY', 'guard': ['CONFIG_AP_MODE']})
+
+    def test_a_monitor_vif_limit_of_another_form_fails_closed(self):
+        with self.assertRaises(facts_nl80211.FactsError):
+            self.gen(CFG + ADD_MONITOR.replace('if (pwdev_priv->pmon_ndev) {', 'if (pwdev_priv->nvifs > 2) {'))
+
+
+ADD_MONITOR = r"""
+static int rtw_cfg80211_add_monitor_if(_adapter *padapter, char *name, struct net_device **ndev)
+{
+	int ret = 0;
+	if (!name) {
+		ret = -EINVAL;
+		goto out;
+	}
+#ifdef CONFIG_AP_MODE
+	if (pwdev_priv->pmon_ndev) {
+		RTW_INFO(FUNC_ADPT_FMT" monitor interface exist\n", FUNC_ADPT_ARG(padapter));
+		ret = -EBUSY;
+		goto out;
+	}
+#endif
+out:
+	return ret;
+}
+"""
+
 
 if __name__ == '__main__':
     unittest.main()

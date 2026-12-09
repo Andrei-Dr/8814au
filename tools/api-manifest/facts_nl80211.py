@@ -8,6 +8,9 @@ From os_dep/linux/ioctl_cfg80211.c:
   each `wiphy->FIELD =, |=, &= ~ ...;` statement, with set or clear and the
   runtime `if`/`else` the statement sits under, if any;
 - ciphers: rtw_cipher_suites[]; limits: every `wiphy->max_* = ...`;
+- monitor_vif: how many monitor vifs an adapter takes, read from the refusal
+  of one more in rtw_cfg80211_add_monitor_if() (a limit the wiphy does not
+  advertise: its interface combinations are empty);
 - ext_features: wiphy_ext_feature_set() calls.
 From every source file:
 - monitor_flags_read: the MONITOR_FLAG_X names the source tests whose
@@ -69,6 +72,24 @@ def _runtime(text, start):
     return None
 
 
+MONITOR_VIF = 'rtw_cfg80211_add_monitor_if'
+
+
+def _monitor_vif(text, g):
+    """How many monitor vifs an adapter takes, from the driver's refusal of one more: rtw_cfg80211_add_monitor_if()
+    keeps one vif pointer per adapter (pmon_ndev) and refuses an add while it is set. None when the source has no
+    such function (no vif); any other way of limiting them fails closed until this reader learns it."""
+    try:
+        a, b = ctext.function_span(text, MONITOR_VIF)
+    except ctext.CError:
+        return None
+    m = re.search(r'\bif\s*\(\s*\w+\s*->\s*pmon_ndev\s*\)\s*\{[^{}]*?\bret\s*=\s*-(E[A-Z]+)\s*;[^{}]*?\bgoto\b',
+                  text[a:b])
+    if not m:
+        raise FactsError('%s: %s() limits the monitor vifs in a form this reader does not know' % (CFG, MONITOR_VIF))
+    return {'max_per_adapter': 1, 'refusal': m.group(1), 'guard': g(a + m.start())}
+
+
 def generate(root, names):
     raw = ctext.read(root, CFG)
     text = ctext.strip_comments(raw)
@@ -119,6 +140,7 @@ def generate(root, names):
                 if re.search(r'[^\w\s|~()]', re.sub(r'\b0\b', '', line)):
                     raise FactsError('%s: wiphy->%s: %r is not a list of bits' % (CFG, field, line.strip()))
             rhs_off += len(line) + 1
+    monitor_vif = _monitor_vif(text, g)
     ext = []
     for m in re.finditer(r'\bwiphy_ext_feature_set\s*\(\s*\w+\s*,\s*(\w+)\s*\)', text):
         ext.append({'name': m.group(1), 'guard': g(m.start())})
@@ -160,6 +182,7 @@ def generate(root, names):
         'ext_features': ext,
         'ciphers': ciphers,
         'limits': limits,
+        'monitor_vif': monitor_vif,
         'monitor_flags_read': sorted(read),
         'events': [events[k] for k in sorted(events)],
     }
