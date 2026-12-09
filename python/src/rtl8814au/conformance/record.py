@@ -42,9 +42,12 @@ rows (ethtool -S reg_chplan, reg_country) and rtw_regd_user_hint before and
 after a user hint to COUNTRY, a repeat of it, a hint to 00, and the hint that
 restores the domain found; it exits 4 when that domain does not come back.
 Only COUNTRY and 00 stay in the fixtures; any other domain becomes ZZ (in
-REG_ALPHA2 and in the reg_country row). Each hint's latency, from its ACK to
-the domain in force and to the plan rows moving, goes to reg_latency.json;
---rounds N sends the COUNTRY and 00 hints N-1 more times for more samples.
+REG_ALPHA2 and in the reg_country row). reg_chplan, the plan's ID, is read
+but never written, in no form: it names the adapter's region whichever way
+its plan was chosen (so also not in the golden form's ethtool values). Each
+hint's latency, from its ACK to the domain in force and to the plan rows
+moving, goes to reg_latency.json; --rounds N sends the COUNTRY and 00 hints
+N-1 more times for more samples.
 
 The sixth form SETS THE ADAPTER'S TX POWER and puts automatic back
 (Recorder.txpower): run it only as root, on a module with rtw_api, with IF
@@ -539,14 +542,24 @@ class Recorder(object):
         except OSError:
             return None
 
+    def _drop_plan_id(self):
+        """reg_chplan, the channel plan's ID, never leaves the machine: it names the region of the adapter's own plan
+        however that was chosen (a country maps to its plan in rtw_chplan.c; a plan by id comes from the EEPROM), so
+        it is dropped with nothing in its place, and counted as the scrubber's drops are."""
+        self.scrubber._drop('ethtool', self.plan_rows[0])
+
     def _plan(self, name, ifname):
-        """The adapter's channel plan rows (ethtool -S, None for a module without them) and rtw_regd_user_hint.
-        reg_country names a country as its letters (first * 256 + second): one other than the country chosen or 00
-        (the box's own) becomes ZZ, as REG_ALPHA2 does; 0 (a plan chosen by id) stays."""
+        """The adapter's channel plan rows (ethtool -S, None for a module without them) as they may leave the machine,
+        and rtw_regd_user_hint. reg_chplan is dropped (_drop_plan_id). reg_country names a country as its letters
+        (first * 256 + second): one other than the country chosen or 00 (the box's own) becomes ZZ, as REG_ALPHA2
+        does; 0 (a plan chosen by id) stays."""
         rows = self._rows(ifname)
-        country = self.plan_rows[1]
-        if rows is not None and rows.get(country) is not None:
-            rows[country] = self._country_row(rows[country])
+        chplan, country = self.plan_rows
+        if rows is not None:
+            if rows.pop(chplan, None) is not None:
+                self._drop_plan_id()
+            if rows.get(country) is not None:
+                rows[country] = self._country_row(rows[country])
         return {'fixture': name, 'source': 'recorded', 'kernel': self.kernel, 'rows': rows,
                 self.user_hint: self._param(self.user_hint)}
 
@@ -864,11 +877,15 @@ class Recorder(object):
         by = dict((fx['fixture'], fx) for fx in fixtures)
         params = self.ctx.listdir(SYS_MOD + '/parameters')
         names, values = self.ethtool(ifname)
-        # the values of the same read as the names (one session), for the fake's ethtool; the plan's country row
-        # never names the machine's country
-        values = [self._country_row(v) if n == self.plan_rows[1] else v for n, v in zip(names, values)]
+        # the values of the same read as the names (one session), for the fake's ethtool, as they may leave the
+        # machine: the plan's ID leaves with its name (_drop_plan_id), the plan's country row never names the
+        # machine's country; the golden below keeps every name
+        chplan, country = self.plan_rows
+        kept = [(n, self._country_row(v) if n == country else v) for n, v in zip(names, values) if n != chplan]
+        if chplan in names:
+            self._drop_plan_id()
         self.ethtool_values = {'fixture': 'ethtool_stats', 'source': 'recorded', 'kernel': self.kernel,
-                               'names': names, 'values': values}
+                               'names': [n for n, _ in kept], 'values': [v for _, v in kept]}
         return {
             'golden': 'default build surface', 'source': 'recorded', 'kernel': self.kernel,
             'recorded_from': {'srcversion': self.ctx.read(SYS_MOD + '/srcversion'),

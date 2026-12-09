@@ -188,17 +188,24 @@ class Record(unittest.TestCase):
         self.assertEqual((fx['fixture'], fx['source'], fx['kernel'], fx['names'], fx['values']),
                          ('ethtool_stats', 'recorded', '6.1', ['rx_drop_runt', 'tx_acked'], [1, 2]))
 
-    def test_the_plan_country_row_never_names_the_rigs_country(self):
+    def test_the_plan_rows_never_name_the_rigs_region(self):
+        # reg_country: a country becomes ZZ; 0 (a plan chosen by id) and 00 stay. reg_chplan, the plan's ID, names
+        # the region of the adapter's own plan however it was chosen (a country's plan, or one by id from the
+        # EEPROM): its name and value leave the values together, nothing stands in for them, and the golden keeps
+        # the name and counts the drop. The other rows as read
         names = ['tx_acked', 'reg_chplan', 'reg_country']
         for country, kept in ((ord('F') * 256 + ord('R'), 0x5a5a), (0, 0), (0x3030, 0x3030)):
             out = os.path.join(self.tmp.name, 'out%d' % country)
-            rc = record.main(['--out', out, '--golden', os.path.join(self.tmp.name, 'g%d.json' % country)],
-                             genl=FakeGenl(), fs=RealFS(self.root), stdout=io.StringIO(),
-                             ethtool=lambda ifname, c=country: (names, [5, 32, c]))
+            golden = os.path.join(self.tmp.name, 'g%d.json' % country)
+            rc = record.main(['--out', out, '--golden', golden], genl=FakeGenl(), fs=RealFS(self.root),
+                             stdout=io.StringIO(), ethtool=lambda ifname, c=country: (names, [5, 0x34, c]))
             self.assertEqual(rc, 0)
             with open(os.path.join(out, 'ethtool', 'ethtool_stats.json')) as f:
-                # a country becomes ZZ; 0 (a plan chosen by id) and 00 stay; the other rows as read
-                self.assertEqual(json.load(f)['values'], [5, 32, kept])
+                fx = json.load(f)
+            self.assertEqual((fx['names'], fx['values']), (['tx_acked', 'reg_country'], [5, kept]))
+            with open(golden) as f:
+                g = json.load(f)
+            self.assertEqual((g['ethtool_stats'], g['dropped'].get('ethtool.reg_chplan')), (names, 1))
 
     def test_the_sysfs_snapshot_keeps_what_the_fake_reads_and_nothing_that_identifies_the_rig(self):
         with open(os.path.join(self.out, 'files', 'sysfs_files.json')) as f:
@@ -662,8 +669,8 @@ class Regulatory(unittest.TestCase):
         return [v.rstrip(b'\0').decode() for t, v in linux.attrs_of(reply) if t == ATTR['NL80211_ATTR_REG_ALPHA2']]
 
     def test_the_plan_rows_and_their_parameter_are_read_under_the_catalogs_names(self):
-        # x-regplan names them (rule C3 holds the names to the facts): rows under other names are read, and the
-        # country row under its name is the one scrubbed
+        # x-regplan names them (rule C3 holds the names to the facts): rows under other names are read, the
+        # country row under its name is the one scrubbed and the plan row under its name the one dropped
         import copy
         from rtl8814au.manifest import load
         m = copy.copy(load())
@@ -675,7 +682,8 @@ class Regulatory(unittest.TestCase):
                             ethtool=lambda ifname: (['tx_acked', 'plan_x', 'ctry_x', 'reg_country'],
                                                     [7, 32, 0x4a50, 0x4a50]))
         plan = r._plan('reg_plan_x', IFX)
-        self.assertEqual(plan['rows'], {'plan_x': 32, 'ctry_x': record.REG_COUNTRY_SCRUBBED})
+        self.assertEqual(plan['rows'], {'ctry_x': record.REG_COUNTRY_SCRUBBED})
+        self.assertEqual(r.scrubber.dropped, {'ethtool.plan_x': 1})
         self.assertEqual(plan['hint_x'], '0')
         self.assertNotIn('rtw_regd_user_hint', plan)
 
@@ -694,7 +702,7 @@ class Regulatory(unittest.TestCase):
                 self.assertIn(f + t + '.json', names)
         with open(os.path.join(self.out, 'regulatory', 'reg_plan_country.json')) as f:
             plan = json.load(f)
-        self.assertEqual((plan['rows'], plan['rtw_regd_user_hint']), ({'reg_chplan': 32, 'reg_country': 0x4445}, '1'))
+        self.assertEqual((plan['rows'], plan['rtw_regd_user_hint']), ({'reg_country': 0x4445}, '1'))
         with open(os.path.join(self.out, 'regulatory', 'req_set_reg_restore.json')) as f:
             self.assertNotIn(b'FR', bytes.fromhex(json.load(f)['request']['attrs']))
         self.assertIn('the domain found put back: yes', said)
@@ -843,6 +851,22 @@ class Regulatory(unittest.TestCase):
                 return json.load(f)['rows']['reg_country']
         # before: the box's own FR (0x4652) becomes ZZ; the country chosen and 00's plan by id stay
         self.assertEqual([rows(t) for t in ('before', 'country', 'world')], [0x5a5a, 0x4445, 0])
+
+    def test_no_plan_fixture_has_the_plan_id(self):
+        # the plan's ID follows the domain in force (the box's own before and after, the country chosen, 00's plan
+        # by id from the EEPROM): each is the adapter's region, so no step writes it, whatever the country row says
+        g = RegGenl()
+        plan_id = {'FR': 0x2d, 'DE': 0x26, '00': 0x7f}
+
+        def ethtool(ifname):
+            c = 0 if g.alpha2 == '00' else ord(g.alpha2[0]) * 256 + ord(g.alpha2[1])
+            return ['tx_acked', 'reg_chplan', 'reg_country'], [7, plan_id[g.alpha2], c]
+        rc, said = self.run_reg(g, ethtool=ethtool)
+        self.assertEqual(rc, 0, said)
+        for tag in ('before', 'country', 'repeat', 'world'):
+            with open(os.path.join(self.out, 'regulatory', 'reg_plan_%s.json' % tag)) as f:
+                self.assertEqual(sorted(json.load(f)['rows']), ['reg_country'], tag)
+        self.assertIn('ethtool.reg_chplan x4', said)
 
 
 IFF_DOWN, IFF_UP = '0x1002\n', '0x1003\n'
