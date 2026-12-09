@@ -170,6 +170,14 @@ struct rtw_wdev_priv {
 	 * delete and by the unregister of the adapter's interface.
 	 */
 	struct net_device __rcu *pmon_ndev;
+	/*
+	 * No vif is added to this interface any more: it is being
+	 * unregistered, and its adapter may be freed next. Set by
+	 * rtw_wdev_unregister() and tested by the add, both under RTNL;
+	 * cleared when the interface gets its cfg80211 data again
+	 * (rtw_wdev_alloc()).
+	 */
+	bool mon_vif_closed;
 	char ifname_mon[IFNAMSIZ + 1]; /* interface name for monitor interface */
 
 	u8 p2p_enabled;
