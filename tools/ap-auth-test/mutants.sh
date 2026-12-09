@@ -95,6 +95,16 @@ mutant "free drops the held SAE frame without its TX status" $S \
 	's/\t\trtw_cfg80211_mgmt_tx_verdict\(padapter->rtw_wdev, held_auth_cookie, [^\n]*\n//'
 mutant "free reports the held SAE frame as sent" $S \
 	's/(rtw_cfg80211_mgmt_tx_verdict\(padapter->rtw_wdev, held_auth_cookie, held_auth, held_auth_len, )false/$1true/'
+mutant "a Confirm stored whatever became of the station's session" $M \
+	's/\t\t\tif \(!rtw_sta_session_same\(READ_ONCE\(psta->session\), session\)\) \{\n(\t\t\t\t_exit_critical_bh\(&psta->lock, &irqL\);\n\t\t\t\tif \(held\))/\t\t\tif (0) {\n$1/'
+mutant "the Confirm's session read at the store, not at the lookup" $M \
+	's/(\t\t\t_enter_critical_bh\(&psta->lock, &irqL\);\n)(\t\t\tif \(!rtw_sta_session_same\(READ_ONCE\(psta->session\), session\)\) \{\n\t\t\t\t_exit_critical_bh\(&psta->lock, &irqL\);\n\t\t\t\tif \(held\))/$1\t\t\tsession = psta->session;\n$2/'
+mutant "a Confirm for a station that left gets no TX status" $M \
+	's/(\t\t\t\t\trtw_mfree\(held, len\);\n)\t\t\t\trtw_cfg80211_mgmt_tx_verdict\(adapter->rtw_wdev, cookie, buf, len, false, GFP_KERNEL\);\n/$1/'
+mutant "a Confirm for a station that left reported as sent" $M \
+	's/(\t\t\t\t\trtw_mfree\(held, len\);\n\t\t\t\trtw_cfg80211_mgmt_tx_verdict\(adapter->rtw_wdev, cookie, buf, len, )false/$1true/'
+mutant "the copy of a Confirm for a station that left not freed" $M \
+	's/(\t\t\t\t_exit_critical_bh\(&psta->lock, &irqL\);\n)\t\t\t\tif \(held\)\n\t\t\t\t\trtw_mfree\(held, len\);\n/$1/'
 mutant "free leaves the kept association request" $S \
 	's/\tif \(psta->passoc_req\) \{\n\t\trtw_mfree\(psta->passoc_req, psta->assoc_req_len\);\n/\tif (0) {\n\t\trtw_mfree(psta->passoc_req, psta->assoc_req_len);\n/'
 

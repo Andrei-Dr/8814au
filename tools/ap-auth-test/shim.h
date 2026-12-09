@@ -139,6 +139,7 @@ extern int shim_lock_errors;
 
 #include "rtw_pmf.h"
 #include "rtw_rx_trust.h"
+#include "rtw_sta_session.h"	/* the module's own session numbers: live, ended, same */
 
 struct sta_xmit_q {
 	_queue sta_pending;
@@ -277,8 +278,6 @@ union recv_frame {
 #define get_addr2_ptr(f) ((f) + 10)
 
 static inline u32 wifi_mac_hash(const u8 *mac) { return mac[5] & (NUM_STA - 1); }
-static inline u32 rtw_sta_session_end(u32 s) { return s + 1; }
-static inline u32 rtw_sta_session_issue(u32 *last) { return *last += 2; }
 static inline u64 rtw_tx_key_pn_floor(u64 a, u64 b) { return a > b ? a : b; }
 static inline u64 rtw_tx_key_sta_end(struct sta_info *p) { return p->dot11txpn.val; }
 static inline int rtw_sta_timer_due(struct sta_info *p, u32 s) { (void)p; (void)s; return 1; }
@@ -289,6 +288,7 @@ void _rtw_init_stainfo(struct sta_info *psta);
 u32 rtw_free_stainfo(_adapter *padapter, struct sta_info *psta);
 struct sta_info *rtw_get_stainfo_locked(struct sta_priv *pstapriv, const u8 *hwaddr);
 struct sta_info *rtw_get_stainfo(struct sta_priv *pstapriv, const u8 *hwaddr);
+struct sta_info *rtw_get_stainfo_session(struct sta_priv *pstapriv, const u8 *hwaddr, u32 *session);
 unsigned int OnAuth(_adapter *padapter, union recv_frame *precv_frame);
 unsigned int OnAction_sa_query(_adapter *padapter, union recv_frame *precv_frame);
 

@@ -18411,15 +18411,35 @@ int rtw_sae_preprocess(_adapter *adapter, const u8 *buf, u32 len, u8 tx, u64 coo
 		u8 *replaced;
 		u32 replaced_len;
 		u64 replaced_cookie;
+		u32 session;
 		_irqL irqL;
 
-		psta = rtw_get_stainfo(pstapriv, GetAddr1Ptr(buf));
+		psta = rtw_get_stainfo_session(pstapriv, GetAddr1Ptr(buf), &session);
 		if (psta) {
 			held = rtw_zmalloc(len);
 			if (held)
 				_rtw_memcpy(held, buf, len);
 
+			/*
+			 * The station may have left since the lookup, and its
+			 * entry may be on the free list or another station's by
+			 * now. rtw_free_stainfo() ends the session first and
+			 * takes the held frame out under this lock after that,
+			 * so under this lock "same session" means the free has
+			 * not been here yet and takes out what is stored now.
+			 * A Confirm for a session that ended is not held: no
+			 * free would come for it, and it is not the next
+			 * exchange's to send.
+			 */
 			_enter_critical_bh(&psta->lock, &irqL);
+			if (!rtw_sta_session_same(READ_ONCE(psta->session), session)) {
+				_exit_critical_bh(&psta->lock, &irqL);
+				if (held)
+					rtw_mfree(held, len);
+				rtw_cfg80211_mgmt_tx_verdict(adapter->rtw_wdev, cookie, buf, len, false, GFP_KERNEL);
+				ret = 2;
+				goto exit;
+			}
 			replaced = psta->pauth_frame;
 			replaced_len = psta->auth_len;
 			replaced_cookie = psta->auth_cookie;

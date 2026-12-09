@@ -115,12 +115,23 @@ u16 rtw_ap_linking_test_force_asoc_fail(void) { return 0; }
 /* the module's allocations that are not freed yet */
 static long live;
 
+/*
+ * What happens to the station while a caller of rtw_zmalloc() is between its
+ * lookup and its store: run once, by the next allocation. The allocation is
+ * where rtw_sae_preprocess() is with the entry in hand and no lock held.
+ */
+static void (*alloc_hook)(void);
+
 void *rtw_zmalloc(u32 sz)
 {
 	void *p = calloc(1, sz);
+	void (*hook)(void) = alloc_hook;
 
 	if (p)
 		live++;
+	alloc_hook = NULL;
+	if (hook)
+		hook();
 	return p;
 }
 
@@ -604,6 +615,99 @@ static void test_frames_go_with_the_entry(void)
 	table_ok("associations freed before their add event");
 }
 
+static const u8 *leaving_mac;
+static struct sta_info *leaving_entry;
+
+/* the station's entry is freed: a refused frame, the expiry of the authentication list */
+static void station_leaves(void)
+{
+	rtw_free_stainfo(&ad, rtw_get_stainfo(sp, leaving_mac));
+}
+
+/* the station is gone and back, in the entry the pool hands out next */
+static void station_leaves_and_returns(void)
+{
+	station_leaves();
+	rx_auth(leaving_mac, WLAN_AUTH_SAE, 1);
+}
+
+/* the station is gone and others came, until one of them has its entry */
+static void station_leaves_and_its_entry_is_taken(void)
+{
+	u8 other[ETH_ALEN] = { 0x02, 0, 0, 0, 0x03, 0 };
+
+	station_leaves();
+	for (; other[5] < 2 * POOL && !rtw_sta_session_live(leaving_entry->session); other[5]++) {
+		rx_auth(other, WLAN_AUTH_SAE, 1);
+		if (!rtw_get_stainfo(sp, other)) {
+			/* the pool keeps its last free entry: the first of the others leaves, and this one has the entry */
+			u8 first[ETH_ALEN] = { 0x02, 0, 0, 0, 0x03, 0 };
+
+			rtw_free_stainfo(&ad, rtw_get_stainfo(sp, first));
+			rx_auth(other, WLAN_AUTH_SAE, 1);
+		}
+	}
+}
+
+/*
+ * The entry the Confirm was looked up for is freed before the Confirm is
+ * stored (the free ran between the lookup and the store). The free took out
+ * what the entry held at that time, so a Confirm stored after it would stay
+ * in an entry of the free list until the pool zeroes the pointer: one frame
+ * lost per hit, and a cookie hostapd never hears of again. Nor is it another
+ * exchange's to send: a station that came back holds a new session, in this
+ * entry or in another. The Confirm is not held; its TX status says not sent,
+ * once.
+ */
+static void test_confirm_for_a_station_that_left(void)
+{
+	u8 mac[ETH_ALEN] = { 0x02, 0, 0, 0, 0x02, 0 };
+	struct sta_info *s, *t;
+	int round, i, held;
+
+	world();
+	ad.wdev_data.report_mgmt = 1u << (IEEE80211_STYPE_AUTH >> 4);
+	leaving_mac = mac;
+	for (round = 0; round < 3 * POOL; round++) {
+		mac[5] = 0x20 + round;
+		rx_auth(mac, WLAN_AUTH_SAE, 1);
+		s = rtw_get_stainfo(sp, mac);
+		CHECK(s && ON_AUTH(s), "round %d: the SAE commit took no entry", round);
+		shim_verdict_n = 0;
+		leaving_entry = s;
+		alloc_hook = round % 3 == 2 ? station_leaves_and_its_entry_is_taken : (round & 1) ? station_leaves_and_returns : station_leaves;
+		CHECK(hold_sae_confirm(mac) == 2, "round %d: the Confirm of a station that left not taken", round);
+		CHECK(alloc_hook == NULL, "round %d: the station did not leave between the lookup and the store", round);
+		if (round % 3 == 2) {
+			u8 other[ETH_ALEN] = { 0x02, 0, 0, 0, 0x03, 0 };
+
+			CHECK(s && rtw_sta_session_live(s->session) && memcmp(s->cmn.mac_addr, mac, ETH_ALEN),
+			      "round %d: the entry is not another station's", round);
+			CHECK(s && !s->pauth_frame, "round %d: the Confirm held in another station's entry", round);
+			for (; other[5] < 2 * POOL; other[5]++)
+				rtw_free_stainfo(&ad, rtw_get_stainfo(sp, other));
+		}
+		for (i = 0, held = 0; i < POOL; i++)
+			held += pool[i].pauth_frame != NULL;
+		CHECK(held == 0, "round %d: a Confirm held for a session that ended, in %d entries", round, held);
+		CHECK(live == 0, "round %d: %ld allocations held for a station that left", round, live);
+		CHECK(shim_verdict_n == 1 && shim_verdicts[0].cookie == 0x5eed && !shim_verdicts[0].ack,
+		      "round %d: the Confirm's TX status reported %d times", round, shim_verdict_n);
+		t = rtw_get_stainfo(sp, mac);
+		CHECK((t != NULL) == (round % 3 != 2 && (round & 1)), "round %d: the station's entry", round);
+		if (t) {
+			/* the exchange that began since holds its own Confirm, and the free reports it */
+			CHECK(hold_sae_confirm(mac) == 2 && t->pauth_frame && t->auth_cookie == 0x5eed,
+			      "round %d: the next exchange's Confirm not held", round);
+			shim_verdict_n = 0;
+			rtw_free_stainfo(&ad, t);
+			CHECK(live == 0 && shim_verdict_n == 1, "round %d: the next exchange's Confirm not reported with its entry", round);
+		}
+	}
+	table_ok("Confirms for stations that left");
+	CHECK(shim_lock_errors == 0, "%d lock errors", shim_lock_errors);
+}
+
 /*
  * A station that asked for PMF but has no pairwise key yet (its handshake
  * did not finish): nothing protects its association, so it is a station
@@ -843,6 +947,7 @@ int main(void)
 	test_open_station();
 	test_shared_key();
 	test_frames_go_with_the_entry();
+	test_confirm_for_a_station_that_left();
 	test_refused_assoc_request();
 	test_new_station();
 	test_free_unlinks();
