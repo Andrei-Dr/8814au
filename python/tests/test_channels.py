@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
-"""Channels, widths and their flags come from the live wiphy, never from the catalog (decision 44).
+"""Channels, widths and their flags come from the live wiphy, never from the catalog.
 
 Every expectation below is a fact of the RECORDED adapter (tests/fixtures/nl80211/get_wiphy_split.json, one
 adapter in one regulatory domain): its frequencies, the flags the kernel sent with each, and the widths its HT and

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
-"""A fake transport: the op tests' kernel, answering nl80211 from recordings (decision 30: recorded, never invented).
+"""A fake transport: the op tests' kernel, answering nl80211 from recordings: recorded, never invented.
 
 World: this driver's wiphy as recorded on a real adapter (phy0, wiphy 85) with its interface wlan0 (ifindex
 152), optionally its monitor vif, and another driver's wiphy (phy1, wlan9). An nl80211 call a recording covers

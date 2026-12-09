@@ -1,5 +1,5 @@
 {
-  "$comment": "What the fake transport (tests/fake.py) still models because no recording covers it (decision 30: kernel answers are recorded, never invented). Each entry names the exchange to record; when a recording lands in tests/fixtures/nl80211, the fake replays it and the entry goes. tests/test_owed.py keeps this list from growing: a new modeled answer needs a reason in review, not a quiet line here.",
+  "$comment": "What the fake transport (tests/fake.py) still models because no recording covers it (kernel answers are recorded, never invented). Each entry names the exchange to record; when a recording lands in tests/fixtures/nl80211, the fake replays it and the entry goes. tests/test_owed.py keeps this list from growing: a new modeled answer needs a reason in review, not a quiet line here.",
   "owed": [
     {
       "id": "get_interface_by_ifindex",
