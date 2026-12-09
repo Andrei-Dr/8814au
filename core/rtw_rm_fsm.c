@@ -184,8 +184,7 @@ static struct rm_clock *rm_alloc_clock(_adapter *padapter, struct rm_obj *prm)
 {
 	int i;
 	struct rm_priv *prmpriv = &padapter->rmpriv;
-	struct rm_clock *pclock = NULL;
-
+	struct rm_clock *pclock;
 
 	for (i=0;i<RM_TIMER_NUM;i++) {
 		pclock = &prmpriv->clock[i];
@@ -194,10 +193,19 @@ static struct rm_clock *rm_alloc_clock(_adapter *padapter, struct rm_obj *prm)
 			pclock->prm = prm;
 			ATOMIC_SET(&(pclock->counter), 0);
 			pclock->evid = RM_EV_max;
-			break;
+			return pclock;
 		}
 	}
-	return pclock;
+	/*
+	 * Every clock has a measurement, and a clock is never shared: the new
+	 * measurement is refused (rm_alloc_rmobj() answers NULL). The last
+	 * clock was handed out again, so a peer's requests past RM_TIMER_NUM
+	 * pending ones each took it over: the timer's events went to the
+	 * newest owner, freeing any owner stopped the clock of the others, and
+	 * a measurement whose clock was taken never timed out and kept its
+	 * allocation.
+	 */
+	return NULL;
 }
 
 static void rm_cancel_clock(struct rm_obj *prm)
