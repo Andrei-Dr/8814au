@@ -10,9 +10,11 @@ guard if \(priv->nethash_num >= NAT25_DB_MAX\) => _exit_critical_bh\(&priv->br_e
 
 rule an entry the client bridge drops from its address table leaves the count
 in core/rtw_br_ext.c nat25_db_cleanup
-call priv->nethash_num--;
+call priv->nethash_num--; inside while \(f != NULL\)
+order __network_hash_unlink\(f\); => priv->nethash_num--;
 in core/rtw_br_ext.c nat25_db_expire
-call priv->nethash_num--;
+call priv->nethash_num--; inside while \(f != NULL\)
+order __network_hash_unlink\(f\); => priv->nethash_num--;
 
 rule a PPPoE tag is added with its host-order length
 in core/rtw_br_ext.c __nat25_add_pppoe_tag

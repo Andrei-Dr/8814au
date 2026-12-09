@@ -10,7 +10,7 @@ count 7 ^if \(rtw_readable_file_sz_chk\(rtw_phy_para_file_path, MAX_PARA_FILE_BU
 count 7 ^rlen = rtw_retrieve_from_file\(rtw_phy_para_file_path, pHalData->para_file_buf, MAX_PARA_FILE_BUF_LEN - 1\);$
 never (rtw_readable_file_sz_chk|rtw_retrieve_from_file)\(.*MAX_PARA_FILE_BUF_LEN\)
 in hal/hal_btcoex.c
-call rlen = rtw_retrieve_from_file\(rtw_phy_para_file_path, pHalData->para_file_buf, MAX_PARA_FILE_BUF_LEN - 1\);
+call rlen = rtw_retrieve_from_file\(rtw_phy_para_file_path, pHalData->para_file_buf, MAX_PARA_FILE_BUF_LEN - 1\); inside if \(rtw_is_file_readable\(rtw_phy_para_file_path\) == _TRUE\)
 never rtw_retrieve_from_file\(.*MAX_PARA_FILE_BUF_LEN\)
 
 rule a file whose first byte cannot be read is not reported readable

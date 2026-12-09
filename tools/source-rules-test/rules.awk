@@ -19,7 +19,8 @@
 # is a statement of its own (up to its closing parenthesis), so "if (x)
 # return;" is two. Preprocessor lines: "#if 0" regions (and the dead branch
 # of "#if 1") are dropped; a statement under "#if X" or "#ifdef X" carries
-# that condition; a directive inside a statement is left out of it; braces
+# that condition, one under an #elif or #else the negation of each earlier
+# branch too; a directive inside a statement is left out of it; braces
 # count from one branch of an #if/#else. Patterns match the statement text
 # with its whitespace squeezed to single spaces; patterns marked ^$ below are
 # anchored at both ends, the others match anywhere in a statement.
@@ -44,10 +45,18 @@
 #   then <C> => <S1> [=> <S2>]
 #                            the statements right behind the body of the
 #                            header ^<C>$ are ^<S1>$ (then ^<S2>$)
-#   call <S> [before <O>]    a statement ^<S>$ is there, under no #if
-#                            condition its block does not have; with
-#                            "before", every statement matching <O> comes
-#                            after it, inside its block, under its conditions
+#   call <S> [inside <H>] [before <O>]
+#                            a statement ^<S>$ is there, live, under no #if
+#                            condition its block does not have. It stands on
+#                            the unconditional path of its function: not the
+#                            body of an if, else or loop, not in a block one
+#                            opens, and never under if (0). "inside <H>" says
+#                            which header ^<H>$ it stands under (the body of a
+#                            braceless one, or in the block of one with
+#                            braces), and then it need not stand on the
+#                            unconditional path. With "before", every
+#                            statement matching <O> comes after it, inside
+#                            its block, under its conditions
 #   order <S1> => <S2> [=> <S3>...]
 #                            statements ^<S1>$, ^<S2>$... in that order, the
 #                            later ones inside the block of the first and
@@ -73,7 +82,12 @@
 # of a build that sets X and not Y: an optional feature the module's build
 # (known.sh) leaves out. Otherwise a checked statement under an #if the
 # module's build does not set fails, and so does a guard whose consequence
-# is not under every #if of its header.
+# is not under every #if of its header. A condition on LINUX_VERSION_CODE,
+# or on a kernel symbol only some of the shipped kernels set (known.sh's
+# "CONFIG_X@6.12"), is worked out for each kernel the module ships for
+# (KERNELS, default "6.1.0 6.12.0"), and one that is false for any of them
+# counts as not set: a check that a shipped kernel does not build is not a
+# check it has.
 #
 # A function or file that is not found fails its rule, and so does a rule
 # without checks: a rule cannot pass because what it names was renamed.
@@ -81,9 +95,13 @@
 # The mutants (GEN=1), one or more per check, each of which must fail the
 # rules: a guard's condition made false or the guard put under if (0), its
 # bound changed by one, each consequence emptied or put under if (0), the
-# guard or call wrapped in #if 0 or in an #ifdef the build never sets, put
-# inside an unrelated block, moved behind what it protects, or taken out,
-# and what it protects copied ahead of it; an ordered statement taken out or
+# guard or call wrapped in #if 0, in an #ifdef the build never sets (one of a
+# kernel symbol no shipped kernel sets included), in an #ifndef of a kernel
+# symbol one shipped kernel sets, in an #if of an old kernel,
+# in an #elif or #else that an earlier branch of its chain leaves dead, put
+# inside an unrelated block, moved behind what it protects (a call or guard with a "before" or "ahead"), or taken out, and
+# what it protects copied ahead of it; a call also put under if (0) and under
+# an unrelated if; an ordered statement taken out or
 # moved past its neighbor, and the first one let go and taken again around
 # the middle one; the statement a then, need or count check stands on taken
 # out, its constant changed by one, a counted statement doubled.
@@ -215,15 +233,55 @@ function condin(a, b) {
 
 # 1 when the #if condition e is false in the module's build (the CONFIG_
 # symbols of known.sh), 0 when it is true or cannot be told
-function cond_false(e,    t, s, v, p) {
+function cond_false(e,    i, n, ks) {
 	if (!known_loaded)
 		load_known()
+	# false for any kernel the module ships for: a check the build of one of
+	# them leaves out is a check that kernel does not have
+	n = split(kernels, ks, " ")
+	for (i = 1; i <= n; i++)
+		if (cond_false_on(e, ks[i]))
+			return 1
+	return 0
+}
+
+# the number of LINUX_VERSION_CODE for "6.12" (6.12.0), as KERNEL_VERSION makes it
+function kver(v,    a) {
+	split(v, a, ".")
+	return a[1] * 65536 + a[2] * 256 + a[3]
+}
+
+# cond_false for one kernel version, "6.12.0"
+function cond_false_on(e, kv,    t, s, v, p, a, x, y, r, rs, rl, mm) {
 	t = e
+	# a kernel symbol set by some shipped kernels only is "CONFIG_X@6.12" in known
+	split(kv, a, ".")
+	mm = a[1] "." a[2]
+	# the kernel version: KERNEL_VERSION(a, b, c) and LINUX_VERSION_CODE as numbers,
+	# the comparisons of numbers as 0 or 1
+	gsub(/LINUX_VERSION_CODE/, kver(kv), t)
+	while (match(t, /KERNEL_VERSION *\( *[0-9]+ *, *[0-9]+ *, *[0-9]+ *\)/)) {
+		s = substr(t, RSTART, RLENGTH)
+		gsub(/[^0-9,]/, "", s)
+		split(s, a, ",")
+		t = substr(t, 1, RSTART - 1) (a[1] * 65536 + a[2] * 256 + a[3]) substr(t, RSTART + RLENGTH)
+	}
+	while (match(t, /[0-9]+ *(<=|>=|==|!=|<|>) *[0-9]+/)) {
+		rs = RSTART
+		rl = RLENGTH
+		s = substr(t, rs, rl)
+		match(s, /<=|>=|==|!=|<|>/)
+		v = substr(s, RSTART, RLENGTH)
+		x = substr(s, 1, RSTART - 1) + 0
+		y = substr(s, RSTART + RLENGTH) + 0
+		r = v == "<" ? x < y : v == ">" ? x > y : v == "<=" ? x <= y : v == ">=" ? x >= y : v == "==" ? x == y : x != y
+		t = substr(t, 1, rs - 1) (r ? "1" : "0") substr(t, rs + rl)
+	}
 	while (match(t, /defined *\( *CONFIG_[A-Za-z0-9_]+ *\)|defined +CONFIG_[A-Za-z0-9_]+|CONFIG_[A-Za-z0-9_]+/)) {
 		s = substr(t, RSTART, RLENGTH)
 		sub(/^defined *\(? */, "", s)
 		sub(/ *\)$/, "", s)
-		v = (s in under) ? under[s] : (s in known) ? "1" : "0"
+		v = (s in under) ? under[s] : (s in known) || ((s "@" mm) in known) ? "1" : "0"
 		t = substr(t, 1, RSTART - 1) v substr(t, RSTART + RLENGTH)
 	}
 	gsub(/[ \t]/, "", t)
@@ -446,6 +504,10 @@ function directive(d, first,    w, e) {
 			fdead[nif] = 0
 			fcond[nif] = w == "ifdef" ? e : w == "ifndef" ? "!" e : e
 		}
+		# the negations of the branches so far, one " @@ " term each: what
+		# a later #elif or the #else holds besides its own condition ("#if 0"
+		# adds none)
+		fnot[nif] = ftype[nif] == "cond" ? "!(" fcond[nif] ")" : ""
 		return
 	}
 	if (!nif && (w == "else" || w == "elif" || w == "endif"))
@@ -464,16 +526,24 @@ function directive(d, first,    w, e) {
 		# the other branch goes on from the statement the #if cut into
 		if (ftype[nif] == "cond")
 			acc = facc[nif]
+		# an #elif holds when every earlier branch is false and its own
+		# condition is true, an #else when every earlier branch is false:
+		# each a term of its own, so a false one counts even where another
+		# cannot be told
 		if (ftype[nif] == "zero") {
 			fdead[nif] = 0
 			if (w == "elif") {
 				ftype[nif] = "cond"
 				fcond[nif] = e
+				fnot[nif] = "!(" e ")"
 			}
 		} else if (ftype[nif] == "one")
 			fdead[nif] = 1
-		else
-			fcond[nif] = w == "elif" ? e : "!(" fcond[nif] ")"
+		else if (w == "elif") {
+			fcond[nif] = fnot[nif] " @@ " e
+			fnot[nif] = fnot[nif] " @@ !(" e ")"
+		} else
+			fcond[nif] = fnot[nif]
 		return
 	}
 	if (w == "endif") {
@@ -596,6 +666,31 @@ function direct(h, k,    p) {
 	return 1
 }
 
+# does statement k run only when something else says so? Yes for the body of
+# a braceless if, else or loop, and for one in a block opened by if (0) or
+# while (0). A call with no "before" and no "inside" is also conditional in
+# any block below its function's outermost one: it is on the function's
+# unconditional path or it is not live. With "inside <H>", one of the blocks
+# around it must be opened by a header ^H$, and that is the condition the
+# rule names.
+function conditional(k, plain, inside,    b, hit, are) {
+	are = anchored(inside)
+	if (underheader(k)) {
+		if (inside == "" || header_text(st[k - 1], are) !~ are)
+			return 1
+		hit = 1
+	}
+	for (b = sblk[k]; b && b != rootb && b != fnb[k]; b = bparent[b]) {
+		if (st[bopen[b]] ~ /^(\} )?(else )?(if|while) ?\( *(0|false|FALSE|_FALSE) *\)/)
+			return 1
+		if (inside != "" && header_text(st[bopen[b]], are) ~ are)
+			hit = 1
+		else if (plain && inside == "")
+			return 1
+	}
+	return inside != "" && !hit
+}
+
 function braceless(k) {
 	return st[k] ~ /^((\} )?(else )?(if|while|for) ?\(.*\)|(\} )?else)$/
 }
@@ -714,6 +809,12 @@ function mut(kind, op, a, b, c) {
 function wraps(a, b, inblock) {
 	mut("wrapped in #if 0", "wrap", a, b, "#if 0~~#endif")
 	mut("wrapped in an #ifdef the build never sets", "wrap", a, b, "#ifdef CONFIG_RTW_NEVER_SET~~#endif")
+	mut("wrapped in an #ifdef of a kernel symbol no shipped kernel sets", "wrap", a, b, "#ifdef CONFIG_HAS_EARLYSUSPEND~~#endif")
+	mut("wrapped in an #ifndef of a kernel symbol one shipped kernel sets", "wrap", a, b, "#ifndef CONFIG_COMPAT~~#endif")
+	mut("wrapped in a branch of an old kernel", "wrap", a, b, "#if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 0)~~#endif")
+	# "\\n" stays two characters here and in the record; edit.awk's -v makes it a new line
+	mut("wrapped in an #elif behind a branch that holds", "wrap", a, b, "#if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0)\\n#elif LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0)~~#endif")
+	mut("wrapped in the #else of a chain whose #if holds", "wrap", a, b, "#if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0)\\n#elif LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 0)\\n#else~~#endif")
 	if (inblock)
 		mut("put inside an unrelated block", "wrap", a, b, "if (rtw_unrelated_flag) {~~}")
 }
@@ -742,6 +843,9 @@ BEGIN {
 	only = ENVIRON["ONLY"]
 	gen = ENVIRON["GEN"] != ""
 	nblk = 0
+	# the kernels the module is built for (KERNELS: "major.minor.patch ..."): the
+	# LINUX_VERSION_CODE of an #if condition is each of them in turn
+	kernels = ENVIRON["KERNELS"] != "" ? ENVIRON["KERNELS"] : "6.1.0 6.12.0"
 }
 
 /^[ \t]*(#|$)/ { next }
@@ -924,20 +1028,44 @@ op == "then" {
 op == "call" {
 	g = split_before(arg)
 	o = before_o
-	k = first_match(anchored(g))
+	inh = ""
+	if (match(g, /[ \t]+inside[ \t]+/)) {
+		inh = substr(g, RSTART + RLENGTH)
+		g = substr(g, 1, RSTART - 1)
+	}
+	# the first live statement ^S$: not the body of an if/else/while/for
+	# without braces, in no block opened by if (0) and, with no "before",
+	# on the function's unconditional path (its outermost block); when
+	# none is live, the first of any kind says why
+	k = 0
+	k0 = 0
+	for (j = 1; j <= nst; j++) {
+		if (st[j] !~ anchored(g))
+			continue
+		if (!k0)
+			k0 = j
+		if (!conditional(j, o == "", inh)) {
+			k = j
+			break
+		}
+	}
 	oi = o != "" ? first_match(o) : 0
-	if (nst && !k)
+	if (nst && !k0)
 		bad(where " has no statement matching /" anchored(g) "/")
+	else if (k0 && !k)
+		bad(where ": \"" st[k0] "\" is not on the unconditional path of its function (the body of an if, else or loop, or in a block that one opens)" (inh != "" ? " (not inside a header /" inh "/)" : o != "" ? "" : "; a call that must stand in a branch says so with \"inside\", one that must stand before something with \"before\""))
 	else if (k && o != "" && (why = protects(k, o)) != "")
 		bad(where ": " why)
 	else if (k && (c = dead_cond(k, oi)) != "")
 		bad(where ": \"" st[k] "\" is under #if " c ", which the module's build does not set")
 	if (k) {
 		mut("statement taken out", "del", sfirst[k], slast[k], "")
+		mut("statement put under if (0)", "ins", sfirst[k], "if (0)", "")
+		mut("statement put under an unrelated if", "ins", sfirst[k], "if (rtw_unrelated_flag)", "")
 		if ((x = by_one(lines[cur_file, slast[k]])) != "")
 			mut("bound changed by one", "sub", slast[k], substr(x, 1, index(x, "~~") - 1), substr(x, index(x, "~~") + 2))
 		if (st[k] !~ /\{$/ && st[k] !~ /^return /)
-			wraps(sfirst[k], slast[k], o != "" && before_mode == "before")
+			wraps(sfirst[k], slast[k], inh == "" && before_mode == "before")
 		if (oi > k) {
 			last_o = 0
 			for (j = nst; j >= 1; j--)

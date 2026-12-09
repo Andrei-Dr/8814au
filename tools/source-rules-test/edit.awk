@@ -10,7 +10,9 @@
 #   dup  a b c   a copy of lines a to b goes before line c
 #   wrap a b c   c is "<before>~~<after>": the line <before> goes before line
 #                a, the line <after> behind line b (with line a's indentation;
-#                a line that starts with "#" goes at column 0)
+#                a line that starts with "#" goes at column 0); "\n" in c
+#                (which -v turns into a new line) parts the lines of one
+#                that starts with "#"
 #   app  a b     a new function at the end of the file holds a copy of lines a to b
 
 function indent(s) {

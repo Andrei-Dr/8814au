@@ -12,7 +12,7 @@ call rtw_hal_free_xmit_priv\(padapter\); before rtw_(v)?mfree
 
 rule the stations' timers stop before the station pool is freed, outside the station hash lock
 in core/rtw_sta_mgt.c rtw_stainfo_shutdown_all
-call _shutdown_timer\(&psta->recvreorder_ctrl\[tid\]\.reordering_ctrl_timer\);
+call _shutdown_timer\(&psta->recvreorder_ctrl\[tid\]\.reordering_ctrl_timer\); inside for \(tid = 0; tid < TID_NUM; tid\+\+\)
 never sta_hash_lock
 in core/rtw_sta_mgt.c _rtw_free_sta_priv
 order rtw_stainfo_shutdown_all\(pstapriv\); => rtw_mfree_sta_priv_lock\(pstapriv\);

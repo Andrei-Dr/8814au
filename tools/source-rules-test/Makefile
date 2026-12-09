@@ -8,10 +8,17 @@
 # These rules are TRIPWIRES for accidental regressions, not proofs. The
 # classes of change they must catch are:
 #   (a) a check dropped;
-#   (b) a check moved behind what it protects;
+#   (b) a check moved behind what it protects: held for a check that names
+#       what it protects ("before", "ahead", an order, a guard's "before"); a
+#       bare call says only that it stands on the function's unconditional
+#       path, so it has no "behind" to move to (give it a "before" when
+#       something must follow it);
 #   (c) a check wrapped in dead or configured-off code (#if 0, an #ifdef that
-#       no build sets, if (0)), or put inside an unrelated block that does
-#       not enclose what it protects;
+#       no build sets, an #if of a kernel older than the ones shipped, if (0)),
+#       or put inside an unrelated block or under an unrelated if that does
+#       not enclose what it protects: every check has a mutant of each of
+#       these, a call included (a call may name a header it stands under, and
+#       is then held to that header);
 #   (d) what a check protects copied once more without the check, or reached
 #       from a new place;
 #   (e) a lock pair that no longer encloses the reset it protects (the lock

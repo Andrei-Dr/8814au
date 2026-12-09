@@ -366,3 +366,53 @@ perl s/(rtw_zero_keep\(sec, sizeof\(\*sec\), keep, ARRAY_SIZE\(keep\)\);\n)/$1\t
 mutant regression 87 (security-state.rules)
 file os_dep/linux/mlme_linux.c
 perl s/(rtw_zero_keep\(sec, sizeof\(\*sec\), keep, ARRAY_SIZE\(keep\)\);\n)/$1\t\tmemset((void *)\&sec->group_key_in_hw, 0, sizeof(sec->group_key_in_hw));\n/
+
+# a sscanf whose format is a variable (neither a literal nor a macro the rule knows) is not checked for a width
+mutant regression 89 (debug-writes.rules)
+file core/rtw_rson.c
+perl s/sscanf\(value, "%hhu", &\(pdvobj->rson_data\.hopcnt\)\)/sscanf(value, rson_fmt, &(pdvobj->rson_data.hopcnt))/
+
+# a stack array of a type the rule did not list, sized by the caller's length
+mutant regression 90 (private-ioctls.rules)
+file os_dep/linux/ioctl_mp.c
+perl s/(\tu32 len = wrqu->length;\n)/$1\tu64 stk[len];\n/
+
+# the address table's count dropped without the unlink beside it
+mutant regression 88 (bridge.rules)
+file core/rtw_br_ext.c
+perl s/\t\t\t__network_hash_unlink\(f\);\n(\t\t\tpriv->nethash_num--;)/$1/
+
+# NETNS_OK set only under a branch no shipped kernel builds (LINUX_VERSION_CODE is the target's)
+mutant regression 91 (teardown-tx.rules)
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(\twiphy->flags \|= WIPHY_FLAG_NETNS_OK;\n)/#if (LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 0))\n$1#endif\n/
+
+# a rule-guarded call wrapped in #ifdef of a kernel symbol that no shipped kernel sets (Android early suspend)
+mutant regression 92 (teardown-tx.rules)
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(\twiphy->flags \|= WIPHY_FLAG_NETNS_OK;\n)/#ifdef CONFIG_HAS_EARLYSUSPEND\n$1#endif\n/
+
+# NETNS_OK set only in an #elif whose #if already holds on every shipped kernel
+mutant regression 93 (teardown-tx.rules)
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(\twiphy->flags \|= WIPHY_FLAG_NETNS_OK;\n)/#if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0))\n#elif (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0))\n$1#endif\n/
+
+# NETNS_OK set only in the #else of a chain whose #if holds (the last #elif is false)
+mutant regression 94 (teardown-tx.rules)
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(\twiphy->flags \|= WIPHY_FLAG_NETNS_OK;\n)/#if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0))\n#elif (LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 0))\n#else\n$1#endif\n/
+
+# NETNS_OK set only in a dead #elif behind an #if that cannot be told (one term per branch)
+mutant regression 95 (teardown-tx.rules)
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(\twiphy->flags \|= WIPHY_FLAG_NETNS_OK;\n)/#if defined(RTW_RULES_UNKNOWN)\n#elif (LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 0))\n$1#endif\n/
+
+# NETNS_OK set only where a 64-bit kernel's 32-bit compatibility is off (the 6.12 arm64 build leaves it out)
+mutant regression 96 (teardown-tx.rules)
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(\twiphy->flags \|= WIPHY_FLAG_NETNS_OK;\n)/#ifndef CONFIG_COMPAT\n$1#endif\n/
+
+# NETNS_OK set only where IPv6 is a module (the 6.12 build has it built in)
+mutant regression 97 (teardown-tx.rules)
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(\twiphy->flags \|= WIPHY_FLAG_NETNS_OK;\n)/#if defined(CONFIG_IPV6_MODULE)\n$1#endif\n/

@@ -7,13 +7,20 @@
 #   the compiler flags of the Makefile as it stands (chip, bus and feature
 #   settings, read with build-config.mk) run through include/drv_conf.h and
 #   what it includes, by the C preprocessor;
-# - every CONFIG_ symbol of the kernel's configuration the tree tests: named
-#   twice or more, and set nowhere in the tree (no #define, no -D; a make
-#   variable alone defines nothing for the C code). A Makefile switch counts
-#   as the build sets it: "CONFIG_NET_NS = y" is set (the kernel's symbol of
-#   the same name), "CONFIG_SDIO_HCI = n" is not.
-# A symbol the tree sets for other builds only (another bus, another chip, a
-# feature switched off) is not in the list, and neither is one named once.
+# - the kernel symbols and the other CONFIG_ names the tree tests without
+#   defining them: named twice or more (as a whole word, not inside a longer
+#   name), set nowhere in the tree (no #define, no -D; a make variable alone
+#   defines nothing for the C code), and not a Makefile switch set to n. The
+#   tree does not say whether the kernel's configuration sets them, so each is
+#   decided in kernel-assumed.txt, one line a symbol: "CONFIG_X <verdict>
+#   <provenance>". The module's own macros that no build defines are unset;
+#   a kernel symbol is "set" if every kernel the module ships for (the 6.1
+#   Pi build, 6.12) sets it, "set:6.12" (major.minor, comma-separated) if
+#   only the kernels named do, "unset" if none does, and the line says where
+#   that was read. The "set" ones are in the output as CONFIG_X, a "set:"
+#   one as CONFIG_X@6.12 for each kernel named (rules.awk takes it as set
+#   for that kernel alone). A symbol the tree starts or stops testing fails
+#   here until a person changes the file.
 # The tree must be the driver's root (its Makefile and include/drv_conf.h):
 # anything else fails, rather than yield a short list.
 here=$(cd "$(dirname "$0")" && pwd) || exit 2
@@ -35,31 +42,58 @@ printf '#include "drv_conf.h"\n' | ${CC:-cc} -E -dM -Iinclude $defs -x c - 2>/de
 [ -s /tmp/known.$$ ] || { echo "known.sh: no CONFIG_ macro came out of include/drv_conf.h" >&2; rm -f /tmp/known.$$; exit 2; }
 cat /tmp/known.$$
 rm -f /tmp/known.$$
-# the kernel's: named twice or more, set nowhere in the tree
+# the kernel's: named twice or more as a whole word, set nowhere in the tree,
+# and not a Makefile switch set to n (the Makefile decides those)
 { find include core hal os_dep platform -name '*.[ch]' -exec cat {} + 2>/dev/null; cat Makefile ./*.mk platform/*.mk 2>/dev/null; } |
 	LC_ALL=C awk '{
 		t = $0
 		while (match(t, /CONFIG_[A-Za-z0-9_]+/)) {
 			s = substr(t, RSTART, RLENGTH)
-			n[s]++
+			whole = RSTART == 1 || substr(t, RSTART - 1, 1) !~ /[A-Za-z0-9_]/
 			rest = substr(t, RSTART + RLENGTH)
+			if (whole)
+				n[s]++
+			# "-D" ends in an identifier character, so it is no whole word: tested apart
 			if ($0 ~ ("define[ \t]+" s "([^A-Za-z0-9_]|$)") || $0 ~ ("-D" s "([^A-Za-z0-9_]|$)"))
 				set[s] = 1
 			t = rest
 		}
 	} END { for (s in n) if (n[s] >= 2 && !(s in set)) print s }' | LC_ALL=C awk -v mk=Makefile '
 	BEGIN {
-		# the Makefile switches: "= y" stands for the kernel symbol of the same name, "= n" is off
 		while ((getline l < mk) > 0)
-			if (l ~ /^CONFIG_[A-Za-z0-9_]+[ \t]*[:?]?=[ \t]*[yn]([ \t]|#|$)/) {
+			if (l ~ /^CONFIG_[A-Za-z0-9_]+[ \t]*[:?]?=[ \t]*n([ \t]|#|$)/) {
 				s = l
 				sub(/[ \t:?=].*$/, "", s)
-				v = l
-				sub(/^[^=]*=[ \t]*/, "", v)
-				sw[s] = substr(v, 1, 1)
+				off[s] = 1
 			}
-		for (s in sw)
-			if (sw[s] == "y")
-				print s
 	}
-	!($0 in sw) { print }'
+	!($0 in off) { print }' | LC_ALL=C sort > /tmp/knownk.$$
+# That list is a decision about the kernel and the module's unset macros, so
+# it is written down, with where each was read, in kernel-assumed.txt: a
+# symbol the tree starts to test, or one it stops testing, fails here until
+# the file is changed with it.
+ka="$here/kernel-assumed.txt"
+[ -f "$ka" ] || { echo "known.sh: $ka is missing" >&2; rm -f /tmp/knownk.$$; exit 2; }
+# a line is "CONFIG_X set|set:<major.minor>[,...]|unset <provenance>": the
+# provenance is not optional
+LC_ALL=C awk '/^[ \t]*(#|$)/ { next }
+	$1 !~ /^CONFIG_[A-Za-z0-9_]+$/ || $2 !~ /^(set|unset|set:[0-9]+\.[0-9]+(,[0-9]+\.[0-9]+)*)$/ || NF < 3 {
+		print "known.sh: kernel-assumed.txt line " NR ": want \"CONFIG_X set|set:<major.minor>[,...]|unset <provenance>\": " $0 > "/dev/stderr"
+		bad = 1
+	} END { exit bad }' "$ka" || { rm -f /tmp/knownk.$$; exit 2; }
+LC_ALL=C awk '!/^[ \t]*(#|$)/ { print $1 }' "$ka" | LC_ALL=C sort > /tmp/knowna.$$
+if ! cmp -s /tmp/knowna.$$ /tmp/knownk.$$; then
+	echo "known.sh: the symbols the tree tests without defining differ from kernel-assumed.txt (< file, > tree):" >&2
+	diff /tmp/knowna.$$ /tmp/knownk.$$ | grep '^[<>]' >&2
+	echo "known.sh: decide each (set: 6.1 and 6.12 both set it; set:<major.minor>: only that kernel does) and change kernel-assumed.txt" >&2
+	rm -f /tmp/knownk.$$ /tmp/knowna.$$
+	exit 2
+fi
+LC_ALL=C awk '/^[ \t]*(#|$)/ { next }
+	$2 == "set" { print $1 }
+	$2 ~ /^set:/ {
+		n = split(substr($2, 5), v, ",")
+		for (i = 1; i <= n; i++)
+			print $1 "@" v[i]
+	}' "$ka"
+rm -f /tmp/knownk.$$ /tmp/knowna.$$

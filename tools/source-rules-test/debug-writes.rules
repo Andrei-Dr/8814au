@@ -15,34 +15,44 @@ rule a string scanned out of a debug write is cut to the buffer it goes into (ev
 in core/efuse/rtw_efuse.c
 never sscanf\(.*%(s|\[)
 only sscanf\([^,]+, *[A-Z_] => sscanf\([^,]+, *(SCAN_PARAM_INPUT_FMT|MAC_SFMT)
+only sscanf\( => sscanf\([^,]+, *("|[A-Z_])
 in core/rtw_debug.c
 never sscanf\(.*%(s|\[)
 only sscanf\([^,]+, *[A-Z_] => sscanf\([^,]+, *(SCAN_PARAM_INPUT_FMT|MAC_SFMT)
+only sscanf\( => sscanf\([^,]+, *("|[A-Z_])
 never ^#define SCAN_PARAM_INPUT_FMT[A-Z_]* .*%(s|\[)
 in core/rtw_mp.c
 never sscanf\(.*%(s|\[)
 only sscanf\([^,]+, *[A-Z_] => sscanf\([^,]+, *(SCAN_PARAM_INPUT_FMT|MAC_SFMT)
+only sscanf\( => sscanf\([^,]+, *("|[A-Z_])
 in core/rtw_rm.c
 never sscanf\(.*%(s|\[)
 only sscanf\([^,]+, *[A-Z_] => sscanf\([^,]+, *(SCAN_PARAM_INPUT_FMT|MAC_SFMT)
+only sscanf\( => sscanf\([^,]+, *("|[A-Z_])
 in core/rtw_rson.c
 never sscanf\(.*%(s|\[)
 only sscanf\([^,]+, *[A-Z_] => sscanf\([^,]+, *(SCAN_PARAM_INPUT_FMT|MAC_SFMT)
+only sscanf\( => sscanf\([^,]+, *("|[A-Z_])
 in hal/hal_com_phycfg.c
 never sscanf\(.*%(s|\[)
 only sscanf\([^,]+, *[A-Z_] => sscanf\([^,]+, *(SCAN_PARAM_INPUT_FMT|MAC_SFMT)
+only sscanf\( => sscanf\([^,]+, *("|[A-Z_])
 in os_dep/linux/ioctl_linux.c
 never sscanf\(.*%(s|\[)
 only sscanf\([^,]+, *[A-Z_] => sscanf\([^,]+, *(SCAN_PARAM_INPUT_FMT|MAC_SFMT)
+only sscanf\( => sscanf\([^,]+, *("|[A-Z_])
 in os_dep/linux/ioctl_mp.c
 never sscanf\(.*%(s|\[)
 only sscanf\([^,]+, *[A-Z_] => sscanf\([^,]+, *(SCAN_PARAM_INPUT_FMT|MAC_SFMT)
+only sscanf\( => sscanf\([^,]+, *("|[A-Z_])
 in os_dep/linux/rtw_android.c
 never sscanf\(.*%(s|\[)
 only sscanf\([^,]+, *[A-Z_] => sscanf\([^,]+, *(SCAN_PARAM_INPUT_FMT|MAC_SFMT)
+only sscanf\( => sscanf\([^,]+, *("|[A-Z_])
 in os_dep/linux/rtw_proc.c
 never sscanf\(.*%(s|\[)
 only sscanf\([^,]+, *[A-Z_] => sscanf\([^,]+, *(SCAN_PARAM_INPUT_FMT|MAC_SFMT)
+only sscanf\( => sscanf\([^,]+, *("|[A-Z_])
 
 in include/ieee80211.h
 never ^#define MAC_SFMT .*%(s|\[)
@@ -61,7 +71,7 @@ guard if \(num != 1 \|\| \(tmp_idx < 0\) \|\| \(tmp_idx > 11\)\) => return count
 rule the kfree_bb_gain writer stores one gain per RF path at most
 in os_dep/linux/rtw_proc.c proc_set_kfree_bb_gain
 need ^s8 bb_gain\[RF_PATH_MAX\];$
-call while \(c != NULL && i < RF_PATH_MAX\) \{
+call while \(c != NULL && i < RF_PATH_MAX\) \{ inside if \(rtw_proc_write_str\(tmp, buffer, count\)\)
 
 rule a write to the phydm cmd file keeps its terminator and each word inside the argument table
 in os_dep/linux/rtw_proc.c proc_set_phydm_cmd
