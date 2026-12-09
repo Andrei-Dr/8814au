@@ -85,3 +85,16 @@ def test_an_op_off_linux_says_to_run_it_on_linux():
     env = ops.Caller(load(), ops.REGISTRY, transport_linux.LinuxTransport()).call('ops.list', {})
     assert env['error']['code'] == 'unsupported' and 'needs Linux' in env['error']['message']
     assert 'Linux host of the adapter' in env['error']['hint'], env['error']['hint']
+
+
+def test_sample_is_the_capture_engines_sample(monkeypatch):
+    # the one line joining monitor.sample to the engine on a real host: every argument passes through unchanged
+    from rtl8814au import _capture
+    seen = []
+
+    def engine(ifname, max_frames, timeout_ms, payload=False):
+        seen.append((ifname, max_frames, timeout_ms, payload))
+        return seen
+    monkeypatch.setattr(_capture, 'sample', engine)
+    assert transport_linux.LinuxTransport().sample('wlan0', 5, 300, payload=True) is seen
+    assert seen == [('wlan0', 5, 300, True)]
