@@ -30,6 +30,16 @@
  * seed are taken for one A-MPDU, a run. The classes below are what ethtool
  * -S counts (rx_mon_ampdu_*): raw counts, every ratio is the reader's.
  *
+ * The bytes of an MPDU with an FCS error (delivered where an interface asked
+ * for those) prove nothing, but its RX descriptor still names its PPDU:
+ * channel, rate and seed. On the PPDU of the A-MPDU before it, it ends
+ * neither that A-MPDU nor a run of orphans, whatever its address 2 says; on
+ * another PPDU it ends both. A first MPDU with an FCS error opens its
+ * A-MPDU (its PHY status is the PPDU's) with an address no MPDU has proven
+ * yet: a match proves it, and until then a good MPDU of that PPDU with
+ * another address, or none, is neither a match nor an orphan. So an A-MPDU
+ * whose first MPDU arrived is never counted as one whose first MPDU did not.
+ *
  * The state is per interface and has one writer, the monitor delivery path
  * (fill_radiotap_hdr()), one step per frame in the order of delivery.
  *
@@ -72,6 +82,7 @@ struct rtw_mon_ampdu_frame {
 /* the A-MPDU the frames before this one belonged to */
 struct rtw_mon_ampdu {
 	u8 valid;		/* phy and the key below are an A-MPDU's first MPDU's */
+	u8 unproven;		/* with valid: that MPDU's FCS failed, and no match has proven its transmitter yet */
 	u8 orphan;		/* the key below is the last orphan's; never with valid */
 	u8 ch;			/* the key: channel, rate, seed, transmitter */
 	u8 rate;
@@ -100,6 +111,7 @@ enum rtw_mon_ampdu_class {
 	RTW_MON_AMPDU_NOBW,	/* a PHY status whose decode gave no bandwidth: no fields */
 	RTW_MON_AMPDU_SINGLE,	/* not aggregated and without a PHY status: no fields */
 	RTW_MON_AMPDU_NONE,	/* aggregated, FCS error, no PHY status, no match: no fields */
+	RTW_MON_AMPDU_UNPROVEN,	/* aggregated, FCS good, no PHY status, of the PPDU of a first MPDU whose FCS failed, without its address: no fields */
 };
 
 /* the counters of ethtool -S, in the order of their rows (rtw_ethtool_stats.h) */
@@ -129,6 +141,15 @@ static inline bool rtw_mon_ampdu_key_eq(const struct rtw_mon_ampdu *st, const st
 {
 	return f->ta && st->ch == f->ch && st->rate == f->rate &&
 	       st->scrambler == f->scrambler && rtw_mon_ampdu_ta_eq(st->ta, f->ta);
+}
+
+/*
+ * is @f of the PPDU the key @st holds names? What the RX descriptor says of
+ * the PPDU: an FCS error in the MPDU's own bytes does not touch it.
+ */
+static inline bool rtw_mon_ampdu_ppdu_eq(const struct rtw_mon_ampdu *st, const struct rtw_mon_ampdu_frame *f)
+{
+	return f->ch == st->ch && f->rate == st->rate && f->scrambler == st->scrambler;
 }
 
 static inline void rtw_mon_ampdu_key_set(struct rtw_mon_ampdu *st, const struct rtw_mon_ampdu_frame *f)
@@ -174,7 +195,18 @@ rtw_mon_ampdu_step(struct rtw_mon_ampdu *st, const struct rtw_mon_ampdu_frame *f
 		out->phy = f->phy;
 		st->phy = f->phy;
 		rtw_mon_ampdu_key_set(st, f);
-		st->valid = f->paggr && f->ta;
+		/*
+		 * An FCS error may have damaged its transmitter address, or taken
+		 * it (the frame control no longer names one). Its PHY status is
+		 * still the PPDU's: it opens its A-MPDU, with an address a match
+		 * has to prove, and none of the key before it.
+		 */
+		if (f->crc_err && !f->ta) {
+			for (i = 0; i < RTW_MON_AMPDU_ALEN; i++)
+				st->ta[i] = 0;
+		}
+		st->valid = f->paggr && (f->ta || f->crc_err);
+		st->unproven = f->crc_err;
 		st->orphan = 0;
 		c = RTW_MON_AMPDU_OWN;
 		if (st->valid) {
@@ -183,15 +215,24 @@ rtw_mon_ampdu_step(struct rtw_mon_ampdu *st, const struct rtw_mon_ampdu_frame *f
 			c = RTW_MON_AMPDU_HEAD;
 		}
 	} else if (!f->physt && f->paggr && st->valid && rtw_mon_ampdu_key_eq(st, f)) {
-		/* a match: counted as one either way, given the fields only on request */
+		/* a match: counted as one either way, given the fields only on request; it proves the address */
+		st->unproven = 0;
 		if (reuse) {
 			out->have_phy = 1;
 			out->in_ampdu = 1;
 			out->phy = st->phy;
 		}
 		c = f->crc_err ? RTW_MON_AMPDU_HIT_BAD : RTW_MON_AMPDU_HIT;
+	} else if (!f->physt && f->paggr && st->valid && rtw_mon_ampdu_ppdu_eq(st, f) && (f->crc_err || st->unproven)) {
+		/*
+		 * Of the PPDU of the A-MPDU before it, as its RX descriptor says,
+		 * and no match only by bytes that prove nothing: its own (an FCS
+		 * error), or the first MPDU's address (that one's FCS failed).
+		 * It ends nothing, and it is no orphan: its first MPDU arrived.
+		 */
+		c = f->crc_err ? RTW_MON_AMPDU_NONE : RTW_MON_AMPDU_UNPROVEN;
 	} else {
-		/* whatever this frame is, the A-MPDU before it has ended */
+		/* a new PPDU, or a good MPDU of another transmitter: the A-MPDU before it has ended */
 		st->valid = 0;
 		if (f->physt) {
 			st->orphan = 0;
@@ -200,7 +241,9 @@ rtw_mon_ampdu_step(struct rtw_mon_ampdu *st, const struct rtw_mon_ampdu_frame *f
 			st->orphan = 0;
 			c = RTW_MON_AMPDU_SINGLE;
 		} else if (f->crc_err) {
-			/* its bytes prove nothing: no orphan, and no end of a run of them */
+			/* its bytes prove nothing: no orphan; its descriptor ends a run of them where it names a new PPDU */
+			if (!rtw_mon_ampdu_ppdu_eq(st, f))
+				st->orphan = 0;
 			c = RTW_MON_AMPDU_NONE;
 		} else {
 			c = (st->orphan && rtw_mon_ampdu_key_eq(st, f)) ? RTW_MON_AMPDU_ORPHAN : RTW_MON_AMPDU_ORPHAN_NEW;

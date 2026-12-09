@@ -242,7 +242,10 @@ RTW_STAT(mon_fcsfail_vif, gauge, interface, flag, policy, rtw_mon_fcsfail_asked(
  * a PPDU only. An MPDU behind it that has its transmitter, channel, rate and
  * scrambler seed is a match (it gets that MPDU's bandwidth, signal and
  * A-MPDU reference only with rtw_mon_ampdu_reuse=1), and an A-MPDU whose
- * first MPDU did not arrive is seen as a run of MPDUs that match none.
+ * first MPDU did not arrive is seen as a run of MPDUs that match none. An
+ * MPDU with an FCS error ends no A-MPDU of its own PPDU and is in no row
+ * but head; a good MPDU behind a first MPDU whose FCS failed is a match
+ * once one carries that MPDU's address, and in no row while none has.
  * Counted the same way whatever the parameter says, where the radiotap
  * header is made, on the adapter's interface, for every frame the MAC
  * handed up in monitor mode. Raw counts: the share of A-MPDUs that lost

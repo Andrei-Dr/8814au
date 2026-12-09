@@ -70,13 +70,13 @@ mutant "a frame that matched nothing leaves the A-MPDU before it open" \
 mutant "a PHY status without a bandwidth is taken as the frame's own" \
 	's/if \(f->physt && f->bw_known\) \{/if (f->physt) {/'
 mutant "a frame that is not aggregated opens an A-MPDU" \
-	's/st->valid = f->paggr && f->ta;/st->valid = f->ta != NULL;/'
+	's/st->valid = f->paggr && \(f->ta \|\| f->crc_err\);/st->valid = f->ta || f->crc_err;/'
 mutant "a frame without a transmitter address opens an A-MPDU" \
-	's/st->valid = f->paggr && f->ta;/st->valid = f->paggr;/'
+	's/st->valid = f->paggr && \(f->ta \|\| f->crc_err\);/st->valid = f->paggr;/'
 mutant "a new A-MPDU keeps the reference of the one before" \
 	's/\t\t\tst->ref\+\+;\n//'
 mutant "every frame with a PHY status gets a new reference" \
-	's/(\t\tst->valid = f->paggr && f->ta;\n)/$1\t\tst->ref++;\n/'
+	's/(\t\tst->valid = f->paggr && \(f->ta \|\| f->crc_err\);\n)/$1\t\tst->ref++;\n/'
 mutant "the first MPDU is not marked as part of its A-MPDU" \
 	's/(\t\t\tst->ref\+\+;\n)\t\t\tout->in_ampdu = 1;\n/$1/'
 mutant "a follower is not marked as part of its A-MPDU" \
@@ -104,17 +104,51 @@ mutant "a first MPDU is reported as a frame that opens nothing" \
 mutant "a follower that matched is reported as one that got nothing" \
 	's/c = f->crc_err \? RTW_MON_AMPDU_HIT_BAD : RTW_MON_AMPDU_HIT;/c = RTW_MON_AMPDU_NONE;/'
 mutant "a first MPDU with an FCS error opens no A-MPDU" \
-	's/st->valid = f->paggr && f->ta;/st->valid = f->paggr \&\& f->ta \&\& !f->crc_err;/'
+	's/st->valid = f->paggr && \(f->ta \|\| f->crc_err\);/st->valid = f->paggr \&\& f->ta \&\& !f->crc_err;/'
+
+# frames with an FCS error: the descriptor names the PPDU, the bytes prove nothing
+mutant "a first MPDU with an FCS error that names no transmitter opens nothing" \
+	's/st->valid = f->paggr && \(f->ta \|\| f->crc_err\);/st->valid = f->paggr \&\& f->ta;/'
+mutant "a first MPDU with an FCS error that names no transmitter keeps the address of the key before it" \
+	's/\t\tif \(f->crc_err && !f->ta\) \{\n\t\t\tfor \(i = 0; i < RTW_MON_AMPDU_ALEN; i\+\+\)\n\t\t\t\tst->ta\[i\] = 0;\n\t\t\}\n//'
+mutant "a first MPDU with an FCS error proves its own address" \
+	's/\t\tst->unproven = f->crc_err;\n/\t\tst->unproven = 0;\n/'
+mutant "a good first MPDU keeps the doubt of a bad one before it" \
+	's/\t\tst->unproven = f->crc_err;\n/\t\tst->unproven |= f->crc_err;\n/'
+mutant "a match does not prove the address of a first MPDU with an FCS error" \
+	's/\t\tst->unproven = 0;\n\t\tif \(reuse\)/\t\tif (reuse)/'
+mutant "a frame with an FCS error on the PPDU of the A-MPDU before it ends that A-MPDU" \
+	's/ && \(f->crc_err \|\| st->unproven\)\) \{/ \&\& st->unproven) {/'
+mutant "a good follower of a first MPDU whose address is not proven ends its A-MPDU" \
+	's/ && \(f->crc_err \|\| st->unproven\)\) \{/ \&\& f->crc_err) {/'
+mutant "a frame with an FCS error of another PPDU leaves the A-MPDU before it open" \
+	's/ && rtw_mon_ampdu_ppdu_eq\(st, f\) && \(f->crc_err/ \&\& (f->crc_err/'
+mutant "the PPDU is named without its channel" \
+	's/return f->ch == st->ch && /return /'
+mutant "the PPDU is named without its rate" \
+	's/ && f->rate == st->rate//'
+mutant "the PPDU is named without its scrambler seed" \
+	's/ && f->scrambler == st->scrambler;/;/'
+mutant "a frame with an FCS error of another PPDU leaves a run of orphans open" \
+	's/\t\t\tif \(!rtw_mon_ampdu_ppdu_eq\(st, f\)\)\n\t\t\t\tst->orphan = 0;\n//'
+mutant "a good follower of a first MPDU whose address is not proven gets its fields" \
+	's/(\t\tc = f->crc_err \? RTW_MON_AMPDU_NONE : RTW_MON_AMPDU_UNPROVEN;\n)/$1\t\tif (reuse) {\n\t\t\tout->have_phy = 1;\n\t\t\tout->in_ampdu = 1;\n\t\t\tout->phy = st->phy;\n\t\t}\n/'
+mutant "a good follower of a first MPDU whose address is not proven is reported as a bad one" \
+	's/c = f->crc_err \? RTW_MON_AMPDU_NONE : RTW_MON_AMPDU_UNPROVEN;/c = RTW_MON_AMPDU_NONE;/'
+mutant "a good follower of a first MPDU whose address is not proven is counted as an orphan" \
+	's/(\tcase RTW_MON_AMPDU_ORPHAN:\n)/\tcase RTW_MON_AMPDU_UNPROVEN:\n$1/'
+mutant "a good follower of a first MPDU whose address is not proven is counted as a match" \
+	's/(\tcase RTW_MON_AMPDU_HIT:\n)/\tcase RTW_MON_AMPDU_UNPROVEN:\n$1/'
 
 # what became of a frame, and the counters
 mutant "a match with an FCS error is a match like any other" \
 	's/c = f->crc_err \? RTW_MON_AMPDU_HIT_BAD : RTW_MON_AMPDU_HIT;/c = RTW_MON_AMPDU_HIT;/'
 mutant "a frame with an FCS error that matched nothing is an orphan" \
-	's/\} else if \(f->crc_err\) \{\n[^\n]*\n\t\t\tc = RTW_MON_AMPDU_NONE;\n\t\t\} else \{/} else {/'
+	's/\} else if \(f->crc_err\) \{\n(?:[^\n]*\n){3}\t\t\tc = RTW_MON_AMPDU_NONE;\n\t\t\} else \{/} else {/'
 mutant "a frame with an FCS error ends a run of orphans" \
 	's/(\t\t\tc = RTW_MON_AMPDU_NONE;\n)/\t\t\tst->orphan = 0;\n$1/'
 mutant "a run of orphans goes on behind a frame with a PHY status" \
-	's/(\t\tst->valid = f->paggr && f->ta;\n)\t\tst->orphan = 0;\n/$1/'
+	's/(\t\tst->unproven = f->crc_err;\n)\t\tst->orphan = 0;\n/$1/'
 mutant "a run of orphans goes on behind a frame whose PHY status has no bandwidth" \
 	's/(\t\tif \(f->physt\) \{\n)\t\t\tst->orphan = 0;\n/$1/'
 mutant "a run of orphans goes on behind a frame that is not aggregated" \
