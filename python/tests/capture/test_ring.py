@@ -352,6 +352,23 @@ class Statistics(unittest.TestCase):
         self.ring.stats()
         self.assertEqual(self.counts(), (3, 0, 0))
 
+    def test_a_read_whose_answer_cannot_be_kept_makes_the_counts_inexact(self):
+        # The kernel answered and cleared its counters, and then the list the answer goes to could not grow (out of
+        # memory). Those counts are gone; here they are drops only, which the identity of the report cannot show
+        # (dropped frames are neither stored nor unread), so the ring must say it by itself.
+        class Full(list):
+            def extend(self, answers):
+                for _ in answers:
+                    pass
+                raise MemoryError()
+        self.fk._drops += 3
+        self.ring._counted = (self.ring._counted[0], Full())
+        with self.assertRaises(MemoryError):
+            self.ring.stats()
+        self.ring._counted = (self.ring._counted[0], [])
+        self.ring.close()
+        self.assertEqual((self.ring.kernel_dropped, self.ring.accounting), (0, 'inexact'))
+
     def test_stored_does_not_count_the_drops(self):
         dropped = self.flood(4 * PER_BLOCK + 40)                # nobody reads: the ring fills and freezes
         self.assertEqual(dropped, 40)

@@ -283,12 +283,18 @@ class Ring(object):
         # (_counts adds the log to the sums). Folding the log into the sums is one store that replaces both:
         # before it the answer is in the log, after it in the sums, never in neither and never in both.
         log = self._counted[1]
-        if _LANDS:
-            self._hold.backend.stats_into(log)
-        else:
-            self._reads_begun += 1
-            self._hold.backend.stats_into(log)
-            self._reads_done += 1
+        try:
+            if _LANDS:
+                self._hold.backend.stats_into(log)
+            else:
+                self._reads_begun += 1
+                self._hold.backend.stats_into(log)
+                self._reads_done += 1
+        except MemoryError:
+            # the kernel may have answered (and cleared its counters) before the log could grow: those counts
+            # are gone, and no count of this ring is exact any more
+            self._broken = True
+            raise
         self._counted = (self._counts(), [])
 
     def exports(self):
