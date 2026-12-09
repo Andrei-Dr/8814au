@@ -715,6 +715,15 @@ struct	sta_priv {
 	 * sta_hash_lock. Never reset: it lives as long as the interface.
 	 */
 	u64 tx_pn_floor;
+
+	/*
+	 * The session number this pool handed out last (rtw_sta_session.h):
+	 * every session that begins in an entry of the pool takes the next one
+	 * (rtw_sta_session_issue()), so no two associations of the pool hold
+	 * the same live number. Under sta_hash_lock. Zero with the pool (the
+	 * entries are zeroed with it); never reset.
+	 */
+	u32 session_last;
 	int asoc_sta_count;
 	_queue sleep_q;
 	_queue wakeup_q;

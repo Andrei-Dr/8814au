@@ -16447,17 +16447,18 @@ u8 set_stakey_hdl(_adapter *padapter, u8 *pbuf)
 	struct set_stakey_parm	*pparm = (struct set_stakey_parm *)pbuf;
 	struct sta_priv *pstapriv = &padapter->stapriv;
 	struct sta_info *psta = NULL;
+	u32 now = 0;
 
 	if (pparm->has_session) {
-		u32 now = 0;
-
 		/*
 		 * The command was made for one association of this address.
 		 * The station may have left since, and be back in the same
-		 * pool entry as another: that one has no key yet, or its own,
-		 * and this command's is not it, nor is its key this command's
-		 * to clear. Nothing of the entry or of the key table is
-		 * touched then.
+		 * pool entry or in another: that association has no key yet,
+		 * or its own, and this command's is not it, nor is its key this
+		 * command's to clear. Nothing of the entry or of the key table
+		 * is touched then. A session number is the pool's, never held
+		 * by two associations (rtw_sta_session.h), so the number alone
+		 * tells them apart, whichever entry the address leads to now.
 		 */
 		psta = rtw_get_stainfo_session(pstapriv, pparm->addr, &now);
 		if (psta && !rtw_sta_session_same(now, pparm->session)) {
@@ -16545,6 +16546,22 @@ write_to_cam:
 		if (pparm->gk)
 			ctrl |= BIT(6);
 		write_cam(padapter, cam_id, ctrl, pparm->addr, pparm->key);
+		/*
+		 * The look above is not held across the table write (it
+		 * sleeps): the association can end between the two, and
+		 * its end clear the table before this key reaches it.
+		 * Looked at again after the write: if the association is
+		 * over, its key leaves the table again: a key of an
+		 * association that is over does not stay in the table.
+		 */
+		if (pparm->has_session
+		    && !rtw_sta_session_same(rtw_get_stainfo_session(pstapriv, pparm->addr, &now) ? now : 0, pparm->session)) {
+			RTW_PRINT("%s sta:"MAC_FMT" left during the key write: key cleared\n", __func__, MAC_ARG(pparm->addr));
+			clear_cam_entry(padapter, cam_id);
+			rtw_camid_free(padapter, cam_id);
+			ret = H2C_REJECTED;
+			goto exit;
+		}
 		if (!pparm->gk)
 			rtw_tx_key_in_hw(padapter, psta, pparm->tx_key_gen, pparm->has_session, pparm->session);
 	}

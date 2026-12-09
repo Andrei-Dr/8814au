@@ -263,3 +263,8 @@ perl s/(void rtw_disassoc_cmd_callback\([^\n]*\n\{\n)/$1\tif (pcmd->res != H2C_S
 mutant regression 64 (commands.rules)
 file core/rtw_cmd.c
 perl s/(void rtw_disassoc_cmd_callback\([^\n]*\n\{\n)/$1\tif (pcmd->res != H2C_SUCCESS)\n\t\tset_fwstate(&padapter->mlmepriv, _FW_LINKED);\n/
+
+# one session begun from the entry's own number again (C-1: the next entry holds the same)
+mutant regression 65 (commands.rules)
+file core/rtw_sta_mgt.c
+perl s/WRITE_ONCE\(psta->session, rtw_sta_session_issue\(&pstapriv->session_last\)\);/WRITE_ONCE(psta->session, rtw_sta_session_begin(psta->session));/

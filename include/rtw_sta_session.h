@@ -22,20 +22,44 @@
  * station later records the number while it knows the station is the one it
  * means, and acts only if rtw_sta_session_same() says it still is.
  *
- * Writers hold sta_hash_lock: the lock under which a station leaves the hash
- * and an entry is handed out. A reader under that lock compares exactly; a
- * reader outside it sees a number that can move on right after the look, and
- * needs its own reason why that is harmless (a cancel that follows, a lock
- * the session's end also takes).
+ * A live number is the POOL's, not the entry's: every session that begins
+ * takes the next number of the pool's counter (rtw_sta_session_issue() on
+ * struct sta_priv's session_last), so no two associations of a pool, in the
+ * same entry or in two, hold the same live number. A holder often compares
+ * with whatever entry the ADDRESS leads to now (set_stakey_hdl(),
+ * rtw_tx_key_in_hw()), and a station that leaves and comes back lands in
+ * another entry (the free list hands out its head and takes entries back at
+ * its tail): with a counter per entry, the next entry has taken as many
+ * steps as the last and holds the same number, and the holder would act on
+ * an association it never recorded. Numbers are compared within one pool
+ * only: a command or a timer carries its adapter, whose pool it looks in.
  *
- * 32 bits and two steps per association: an entry would have to see 2^31
- * associations between a record and its comparison to be taken for the same.
+ * Writers hold sta_hash_lock: the lock under which a station leaves the hash
+ * and an entry is handed out, and under which the pool's counter moves. A
+ * reader under that lock compares exactly; a reader outside it sees a number
+ * that can move on right after the look, and needs its own reason why that
+ * is harmless (a cancel that follows, a lock the session's end also takes).
+ *
+ * 32 bits and two steps per association: a pool would have to begin 2^31
+ * sessions between a record and its comparison to take one for another.
  */
 
 /* the entry is handed out; or its station associates again (one step ends the old session, one begins the new) */
 static inline u32 rtw_sta_session_begin(u32 s)
 {
 	return (s & 1) ? s + 2 : s + 1;
+}
+
+/*
+ * A session begins: the pool's next number. last is the pool's counter, the
+ * number it handed out last (0 before the first); the entry takes the
+ * result. Every session that begins takes one: a hand-out, an association
+ * again in place, the begin after a forgotten key.
+ */
+static inline u32 rtw_sta_session_issue(u32 *last)
+{
+	*last = rtw_sta_session_begin(*last);
+	return *last;
 }
 
 /* the entry is given back; an entry that is already free stays as it is */

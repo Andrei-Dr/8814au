@@ -671,7 +671,7 @@ void rtw_sta_session_restart(_adapter *padapter, struct sta_info *psta)
 
 	_enter_critical_bh(&pstapriv->sta_hash_lock, &irqL);
 	if (rtw_sta_session_live(psta->session))
-		WRITE_ONCE(psta->session, rtw_sta_session_begin(psta->session));
+		WRITE_ONCE(psta->session, rtw_sta_session_issue(&pstapriv->session_last));
 	_exit_critical_bh(&pstapriv->sta_hash_lock, &irqL);
 
 	for (tid = 0; tid < TID_NUM; tid++)
@@ -741,7 +741,7 @@ void rtw_sta_pairwise_key_forget(_adapter *padapter, struct sta_info *psta)
 	_enter_critical_bh(&pstapriv->sta_hash_lock, &irqL);
 	if (ended && !rtw_sta_session_live(psta->session)
 	    && rtw_get_stainfo_locked(pstapriv, psta->cmn.mac_addr) == psta)
-		WRITE_ONCE(psta->session, rtw_sta_session_begin(psta->session));
+		WRITE_ONCE(psta->session, rtw_sta_session_issue(&pstapriv->session_last));
 	_exit_critical_bh(&pstapriv->sta_hash_lock, &irqL);
 
 	/*
@@ -878,7 +878,7 @@ struct	sta_info *rtw_alloc_stainfo(struct	sta_priv *pstapriv, const u8 *hwaddr)
 		/* _exit_critical_bh(&(pfree_sta_queue->lock), &irqL); */
 		_rtw_init_stainfo(psta);
 		/* under sta_hash_lock: the entry is this station's from here */
-		WRITE_ONCE(psta->session, rtw_sta_session_begin(psta->session));
+		WRITE_ONCE(psta->session, rtw_sta_session_issue(&pstapriv->session_last));
 		/* its first key numbers above every frame an earlier entry sent: rtw_tx_key_first_pn() */
 		psta->dot11txpn.val = pstapriv->tx_pn_floor;
 

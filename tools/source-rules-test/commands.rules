@@ -9,3 +9,13 @@ never goto
 never return
 call nat25_db_cleanup\(padapter\);
 never ^if \(
+
+rule every session a station pool begins takes the pool's next number, so no two associations of the pool hold the same one
+in core/rtw_sta_mgt.c
+count 3 ^WRITE_ONCE\(psta->session, rtw_sta_session_issue\(&pstapriv->session_last\)\);$
+never rtw_sta_session_begin\(
+
+rule a set-key command writes its key for the association it was made for, and takes it out of the table again if that association ended during the write
+in core/rtw_mlme_ext.c set_stakey_hdl
+guard if \(pparm->has_session && !rtw_sta_session_same\(rtw_get_stainfo_session\(pstapriv, pparm->addr, &now\) \? now : 0, pparm->session\)\) \{ => clear_cam_entry\(padapter, cam_id\); => rtw_camid_free\(padapter, cam_id\); => goto exit; before rtw_tx_key_in_hw\(
+order write_cam\(padapter, cam_id, ctrl, pparm->addr, pparm->key\); => if \(pparm->has_session && !rtw_sta_session_same\(rtw_get_stainfo_session\(pstapriv, pparm->addr, &now\) \? now : 0, pparm->session\)\) \{

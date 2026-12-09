@@ -870,6 +870,108 @@ static void test_session_random(unsigned long rounds)
 }
 
 /*
+ * The session numbers of a pool, as the driver hands them out
+ * (core/rtw_sta_mgt.c): entries come off the head of a free list and go back
+ * to its tail, so a station that leaves and comes back lands in the NEXT
+ * entry. A holder records the number of one association and later compares
+ * it with whatever entry the address leads to then (set_stakey_hdl(),
+ * rtw_tx_key_in_hw()): the number must be the same only for that entry and
+ * that association, never for another entry's association. The model numbers
+ * every association of the pool once.
+ */
+#define POOL_N 4
+
+static u32 session_handout(u32 *pool_last)
+{
+	return rtw_sta_session_issue(pool_last);
+}
+
+static void test_session_pool(unsigned long rounds)
+{
+	u32 sess[POOL_N] = { 0 }, pool_last = 0, rec = 0;
+	unsigned long assoc[POOL_N] = { 0 }, m_next = 0, m_rec = 0;
+	int fifo[POOL_N], head = 0, nfree = POOL_N, i, rec_e = -1;
+	unsigned long r, sames = 0, others = 0;
+
+	for (i = 0; i < POOL_N; i++)
+		fifo[i] = i;
+	srand(11);
+	for (r = 0; r < rounds; r++) {
+		int e = rand() % POOL_N;
+
+		switch (rand() % 5) {
+		case 0:	/* the head of the free list is handed out */
+			if (nfree) {
+				e = fifo[head];
+				head = (head + 1) % POOL_N;
+				nfree--;
+				sess[e] = session_handout(&pool_last);
+				assoc[e] = ++m_next;
+			}
+			break;
+		case 1:	/* an entry in use is given back, to the tail */
+			if (assoc[e]) {
+				sess[e] = rtw_sta_session_end(sess[e]);
+				assoc[e] = 0;
+				fifo[(head + nfree) % POOL_N] = e;
+				nfree++;
+			}
+			break;
+		case 2:	/* associates again in place (rtw_sta_session_restart()), or its key is forgotten
+			 * (rtw_sta_pairwise_key_forget(): ended, then begun again) */
+			if (assoc[e]) {
+				if (rand() & 1)
+					sess[e] = rtw_sta_session_end(sess[e]);
+				sess[e] = session_handout(&pool_last);
+				assoc[e] = ++m_next;
+			}
+			break;
+		case 3:	/* a holder records an association */
+			if (assoc[e]) {
+				rec = sess[e];
+				m_rec = assoc[e];
+				rec_e = e;
+			}
+			break;
+		default: /* the holder compares, against every entry the address could lead to now */
+			if (rec_e < 0)
+				break;
+			for (i = 0; i < POOL_N; i++) {
+				bool want = assoc[i] && assoc[i] == m_rec;
+
+				CHECK(!!rtw_sta_session_same(sess[i], rec) == want);
+				if (want)
+					sames++;
+				else if (assoc[i])
+					others++;
+			}
+			break;
+		}
+	}
+	/* both answers were asked for */
+	CHECK(sames > rounds / 100 && others > rounds / 100);
+}
+
+/* the leave-and-come-back of the C-1 finding: the next entry gets another number than the one recorded */
+static void test_session_pool_fixed(void)
+{
+	u32 pool_last = 0, e1, e2, rec;
+
+	e1 = session_handout(&pool_last);	/* station S in entry 1 */
+	rec = e1;				/* a set-key command recorded for it */
+	e1 = rtw_sta_session_end(e1);		/* S leaves: entry 1 goes to the tail */
+	e2 = session_handout(&pool_last);	/* S authenticates again: entry 2, the head */
+	CHECK(!rtw_sta_session_same(e2, rec));
+	CHECK(!rtw_sta_session_same(e1, rec));
+	CHECK(rtw_sta_session_live(e2));
+	/* the counter goes round past 2^32 to 1, never to an even number or 0 */
+	pool_last = 0xffffffffu;
+	CHECK(session_handout(&pool_last) == 1);
+	pool_last = 0xfffffffdu;
+	CHECK(session_handout(&pool_last) == 0xffffffffu);
+}
+
+/*
  * A Block Ack Request moves the reorder window only forward, by less than
  * half the sequence space, on a TID whose session is on and whose window a
  * frame has placed: every start and request number, against the distance
@@ -1041,6 +1143,8 @@ int main(void)
 	test_zero_keep_random(200000);
 	test_session_fixed();
 	test_session_random(200000);
+	test_session_pool_fixed();
+	test_session_pool(200000);
 	test_bar();
 	test_sta_flags_values();
 	test_sta_flags_fixed();

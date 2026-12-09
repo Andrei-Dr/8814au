@@ -252,13 +252,13 @@ M=rtw_mlme.c
 mutant "join: the pairwise key zeroed with the session live" $S \
 	's/\tif \(ended\)\n\t\tWRITE_ONCE\(psta->session, rtw_sta_session_end\(psta->session\)\);\n//'
 mutant "join: the session moved on in one step before the zeroing" $S \
-	's/WRITE_ONCE\(psta->session, rtw_sta_session_end\(psta->session\)\);/WRITE_ONCE(psta->session, rtw_sta_session_begin(psta->session));/'
+	's/WRITE_ONCE\(psta->session, rtw_sta_session_end\(psta->session\)\);/WRITE_ONCE(psta->session, rtw_sta_session_issue(&pstapriv->session_last));/'
 mutant "join: the end not ordered before the zeroing" $S \
 	's/(\t\/\* the end before the first byte zeroed \*\/\n)\tsmp_wmb\(\);\n/$1/'
 mutant "join: the zeroing not ordered before the begin" $S \
 	's/(\t\/\* the last byte zeroed before the new session \*\/\n)\tsmp_wmb\(\);\n/$1/'
 mutant "join: a key byte zeroed after the session began" $S \
-	's/\t(_rtw_memset\(&psta->dot11tkiprxmickey, 0, sizeof\(psta->dot11tkiprxmickey\)\);)\n(.*?WRITE_ONCE\(psta->session, rtw_sta_session_begin\(psta->session\)\);\n)/$2\t$1\n/s'
+	's/\t(_rtw_memset\(&psta->dot11tkiprxmickey, 0, sizeof\(psta->dot11tkiprxmickey\)\);)\n(.*?WRITE_ONCE\(psta->session, rtw_sta_session_issue\(&pstapriv->session_last\)\);\n)/$2\t$1\n/s'
 mutant "join: the session begun for an entry given back meanwhile" $S \
 	's/\n\t    && rtw_get_stainfo_locked\(pstapriv, psta->cmn\.mac_addr\) == psta\)/)/'
 mutant "join: a session begun that the call did not end" $S \
