@@ -57,9 +57,9 @@ L=os_dep/linux/ioctl_linux.c
 I=include/rtw_rx_ie.h
 
 mutant "set_wpa_ie: a run that is not whole elements is taken" $L \
-	's/\tif \(ielen && !rtw_ies_whole\(\(u8 \*\)pie, ielen\)\)\n\t\treturn -EINVAL;\n//'
+	's/ \|\| !rtw_ies_whole\(\(u8 \*\)pie, ielen\)\)\)\n\t\treturn -EINVAL;/))\n\t\treturn -EINVAL;/'
 mutant "set_wpa_ie: the refusal comes after the setting is begun" $L \
-	's/(\tif \(ielen && !rtw_ies_whole\(\(u8 \*\)pie, ielen\)\)\n\t\treturn -EINVAL;\n)(.*?\tif \(ielen\)\n\t\trtw_sec_next_setting\(padapter\);\n)/$2$1/s'
+	's/ \|\| !rtw_ies_whole\(\(u8 \*\)pie, ielen\)\)\)\n\t\treturn -EINVAL;/))\n\t\treturn -EINVAL;/; s/(\t\trtw_sec_next_setting\(padapter\);\n)/$1\t\tif (!rtw_ies_whole((u8 *)pie, ielen)) {\n\t\t\tret = -EINVAL;\n\t\t\tgoto exit;\n\t\t}\n/'
 mutant "set_wpa_ie: the log line reads eight bytes a row" $L \
 	's/\t\tRTW_INFO_DUMP\(NULL, buf, ielen\);\n/\t\t{\n\t\t\tint i;\n\t\t\tfor (i = 0; i < ielen; i = i + 8)\n\t\t\t\tRTW_INFO("%x %x %x %x %x %x %x %x\\n", buf[i], buf[i + 1], buf[i + 2], buf[i + 3], buf[i + 4], buf[i + 5], buf[i + 6], buf[i + 7]);\n\t\t}\n/'
 mutant "set_wpa_ie: the WPS element is copied by its length byte from a match of the OUI" $L \
@@ -70,6 +70,21 @@ mutant "ies_whole: bytes left behind the last element pass" $I \
 	's/(\twhile \(rtw_ie_next\(&it, &ie\)\)\n\t\t;\n)\treturn it\.remain == 0;/$1\treturn it.remain < 2;/'
 mutant "ies_whole: an element past the end passes" $I \
 	's/(\twhile \(rtw_ie_next\(&it, &ie\)\)\n\t\t;\n)\treturn it\.remain == 0;/${1}\treturn 1;/'
+
+mutant "set_wpa_ie: a request shorter than an element and its version is read" $L \
+	's/\tif \(ielen && \(ielen < RSN_HEADER_LEN \|\| !rtw_ies_whole/\tif (ielen && (!rtw_ies_whole/'
+mutant "set_wpa_ie: the setting is begun before the MFP check" $L \
+	's/(\t\tif \(mfp_opt == MFP_INVALID\) \{\n)(.*?)\t\t\/\* the element is taken: it is a setting of the next association \*\/\n\t\trtw_sec_next_setting\(padapter\);\n/\t\trtw_sec_next_setting(padapter);\n$1$2/s'
+mutant "set_wpa_ie: the setting is written before the MFP check" $L \
+	's/(\t\tif \(mfp_opt == MFP_INVALID\) \{\n)/\t\tpadapter->securitypriv.mfp_opt = mfp_opt;\n$1/'
+mutant "auth_algs: no algorithm it knows begins the setting" $L \
+	's/\tif \(!\(value & \(AUTH_ALG_SHARED_KEY \| AUTH_ALG_OPEN_SYSTEM \| AUTH_ALG_LEAP\)\)\) \{\n\t\tRTW_INFO\("wpa_set_auth_algs, error!\\n"\);\n\t\treturn -EINVAL;\n\t\}\n//'
+mutant "set_enc: a key index past the four keys begins the setting" $L \
+	's/(\tif \(!\(erq->flags & IW_ENCODE_DISABLED\) && key > WEP_KEYS\)\n\t\treturn -EINVAL;\n)(.*?\trtw_sec_next_setting\(padapter\);\n)/$2$1/s'
+mutant "set_encryption: a key-less WEP key is refused after the begin" $L \
+	's/(\t\/\* a default WEP key with no key bytes: refused before a setting is begun, so nothing waits for the start \*\/\n\tif \(!psta && strcmp\(param->u\.crypt\.alg, "WEP"\) == 0 && param->u\.crypt\.key_len == 0\) \{\n\t\tret = -EINVAL;\n\t\tgoto exit;\n\t\}\n\n)(.*?\t\trtw_sec_next_setting\(padapter\);\n)/$2$1/s'
+mutant "set_encryption: the key is allocated after the begin" $L \
+	's/\t\tpwep = &wep;\n/\t\tpwep = rtw_malloc(sizeof(wep));\n/'
 
 echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"

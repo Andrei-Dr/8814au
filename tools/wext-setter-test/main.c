@@ -7,6 +7,10 @@
  *           element that claims 255 bytes in a buffer of 6
  *   bounds  every length of a WPS element, whole and cut short, alone and
  *           behind another element
+ *   short   requests shorter than an element header
+ *   mfp     an RSN element with an invalid management frame protection
+ *   auth    wpa_set_auth_algs() with no algorithm it knows
+ *   enc     rtw_wx_set_enc() with a key index past the four keys
  *
  * A request the handler refuses writes no setting and begins none: the
  * setting epoch (rtw_sec_epoch.h) is as it was, so a reset queued for the
@@ -78,6 +82,11 @@ static int unchanged(const _adapter *a, const struct snap *s)
 	       a->mlmepriv.fw_state == s->fw_state && a->state_resets == s->resets;
 }
 
+/* a link ended before the request: its reset is queued and owed */
+static u32 link_ended(_adapter *a)
+{
+	return rtw_sec_reset_queued(&a->sec_epoch);
+}
 
 static const u8 wps_oui[4] = { 0x00, 0x50, 0xf2, 0x04 };
 
@@ -200,10 +209,123 @@ static void test_bounds(void)
 	}
 }
 
+static void test_short(void)
+{
+	static const u8 b[3] = { 0x30, 0x01, 0x01 };
+	unsigned int n;
 
+	for (n = 1; n < RSN_HEADER_LEN; n++) {
+		_adapter *a = fresh();
+		struct snap s;
+		u32 stamp = link_ended(a);
 
+		snap(a, &s);
+		CHECK(set_ie(a, b, n) == -EINVAL, "a %u-byte request is taken", n);
+		CHECK(unchanged(a, &s), "a refused %u-byte request began a setting (writes_open %u, resets %u)",
+		      n, a->sec_epoch.writes_open, a->state_resets);
+		/* the last link's reset clears its settings when its turn comes */
+		CHECK(rtw_sec_reset_due(&a->sec_epoch, stamp), "the last link's reset is void after a refused request");
+		/* and the reset of a link that ends later is not stamped past */
+		stamp = link_ended(a);
+		CHECK(rtw_sec_reset_due(&a->sec_epoch, stamp), "a later link's reset is void after a refused request");
+	}
+}
 
+static void test_mfp(void)
+{
+	u8 b[sizeof(rsn_ccmp_psk)];
+	_adapter *a = fresh();
+	struct snap s;
+	u32 stamp = link_ended(a);
 
+	memcpy(b, rsn_ccmp_psk, sizeof(b));
+	b[20] = 0x40;	/* MFPR without MFPC */
+	snap(a, &s);
+	CHECK(set_ie(a, b, sizeof(b)) == -EINVAL, "an invalid MFP setting is taken");
+	CHECK(unchanged(a, &s), "an invalid MFP setting wrote or began a setting");
+	CHECK(rtw_sec_reset_due(&a->sec_epoch, stamp), "the last link's reset is void after a refused element");
+
+	/* MFPC and MFPR: taken */
+	a = fresh();
+	b[20] = 0xc0;
+	CHECK(set_ie(a, b, sizeof(b)) == 0 && a->securitypriv.mfp_opt == MFP_REQUIRED, "MFP required is not taken");
+}
+
+static void test_auth(void)
+{
+	static const u32 bad[] = { 0, 0x8, 0x10, 0x80000000u };
+	unsigned int i;
+
+	for (i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+		_adapter *a = fresh();
+		struct snap s;
+		u32 stamp = link_ended(a);
+
+		snap(a, &s);
+		CHECK(wpa_set_auth_algs(&t_dev, bad[i]) == -EINVAL, "algorithms 0x%x are taken", bad[i]);
+		CHECK(unchanged(a, &s), "refused algorithms 0x%x began a setting (writes_open %u)",
+		      bad[i], a->sec_epoch.writes_open);
+		CHECK(rtw_sec_reset_due(&a->sec_epoch, stamp), "the last link's reset is void after algorithms 0x%x",
+		      bad[i]);
+	}
+
+	{
+		_adapter *a = fresh();
+
+		CHECK(wpa_set_auth_algs(&t_dev, AUTH_ALG_OPEN_SYSTEM) == 0 &&
+		      a->securitypriv.dot11AuthAlgrthm == dot11AuthAlgrthm_Open && a->sec_epoch.writes_open,
+		      "open system is not taken as a setting of the next association");
+		a = fresh();
+		CHECK(wpa_set_auth_algs(&t_dev, AUTH_ALG_LEAP) == 0, "LEAP is refused");
+		a = fresh();
+		CHECK(wpa_set_auth_algs(&t_dev, AUTH_ALG_SHARED_KEY) == 0 &&
+		      a->securitypriv.dot11AuthAlgrthm == dot11AuthAlgrthm_Shared, "shared key is not taken");
+	}
+}
+
+static int set_enc(u16 flags, u16 len, const char *key)
+{
+	struct iw_request_info info = { 0 };
+	union iwreq_data w = { .encoding = { .flags = flags, .length = len } };
+	char buf[16] = { 0 };
+
+	memcpy(buf, key, len);
+	return rtw_wx_set_enc(&t_dev, &info, &w, buf);
+}
+
+static void test_enc(void)
+{
+	unsigned int idx;
+
+	for (idx = WEP_KEYS + 1; idx <= IW_ENCODE_INDEX; idx++) {
+		_adapter *a = fresh();
+		struct snap s;
+		u32 stamp = link_ended(a);
+
+		snap(a, &s);
+		CHECK(set_enc((u16)idx, 5, "abcde") == -EINVAL, "key index %u is taken", idx);
+		CHECK(unchanged(a, &s), "refused key index %u began a setting (writes_open %u)",
+		      idx, a->sec_epoch.writes_open);
+		CHECK(rtw_sec_reset_due(&a->sec_epoch, stamp), "the last link's reset is void after key index %u", idx);
+		CHECK(a->add_wep_calls == 0, "a key of index %u is installed", idx);
+	}
+
+	for (idx = 0; idx <= WEP_KEYS; idx++) {
+		_adapter *a = fresh();
+
+		CHECK(set_enc((u16)idx | IW_ENCODE_OPEN, 5, "abcde") == 0 && a->add_wep_calls == 1 &&
+		      a->sec_epoch.writes_open, "key index %u is not taken as a setting of the next association", idx);
+	}
+
+	/* a key index with the encryption turned off is not looked at */
+	{
+		_adapter *a = fresh();
+
+		CHECK(set_enc(IW_ENCODE_DISABLED | 9, 0, "") == 0 &&
+		      a->securitypriv.ndisencryptstatus == Ndis802_11EncryptionDisabled,
+		      "turning the encryption off with any index is refused");
+	}
+}
 
 
 
@@ -212,8 +334,8 @@ static const struct {
 	const char *name;
 	void (*run)(void);
 } groups[] = {
-	{ "poc", test_poc }, { "bounds", test_bounds }, 
-	
+	{ "poc", test_poc }, { "bounds", test_bounds }, { "short", test_short }, { "mfp", test_mfp },
+	{ "auth", test_auth }, { "enc", test_enc }, 
 };
 
 int main(int argc, char **argv)

@@ -24,7 +24,7 @@ rule a WEP key is stored with 5 or 13 bytes, whichever length the request names
 in os_dep/linux/ioctl_linux.c wpa_set_encryption
 call wep_key_len = rtw_wep_key_len\(wep_key_len\);
 in os_dep/linux/ioctl_linux.c rtw_set_encryption
-call wep_key_len = rtw_wep_key_len\(wep_key_len\); before wep_total_len = wep_key_len
+call wep_key_len = rtw_wep_key_len\(wep_key_len\); before pwep->KeyLength = wep_key_len;
 in os_dep/linux/ioctl_linux.c rtw_wx_set_enc
 call wep\.KeyLength = rtw_wep_key_len\(erq->length\); before wep\.Length = wep\.KeyLength
 in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_ap_set_encryption

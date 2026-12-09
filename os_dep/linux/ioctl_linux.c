@@ -826,6 +826,12 @@ static int wpa_set_auth_algs(struct net_device *dev, u32 value)
 	_adapter *padapter = (_adapter *) rtw_netdev_priv(dev);
 	int ret = 0;
 
+	/* no algorithm the driver knows: refused before a setting is begun, so nothing waits for a join */
+	if (!(value & (AUTH_ALG_SHARED_KEY | AUTH_ALG_OPEN_SYSTEM | AUTH_ALG_LEAP))) {
+		RTW_INFO("wpa_set_auth_algs, error!\n");
+		return -EINVAL;
+	}
+
 	/*
 	 * wpa_supplicant sets the authentication algorithm near the start of
 	 * an association's settings (rtw_wx_set_auth() ends a live link for
@@ -863,12 +869,8 @@ static int wpa_set_auth_algs(struct net_device *dev, u32 value)
 #endif
 		}
 
-	} else if (value & AUTH_ALG_LEAP)
+	} else
 		RTW_INFO("wpa_set_auth_algs, AUTH_ALG_LEAP\n");
-	else {
-		RTW_INFO("wpa_set_auth_algs, error!\n");
-		ret = -EINVAL;
-	}
 
 	return ret;
 
@@ -1160,6 +1162,7 @@ static int rtw_set_wpa_ie(_adapter *padapter, char *pie, unsigned short ielen)
 	u8 *buf = NULL;
 	int group_cipher = 0, pairwise_cipher = 0;
 	u8 mfp_opt = MFP_NO;
+	bool wpa, rsn;
 	int ret = 0;
 	u8 null_addr[] = {0, 0, 0, 0, 0, 0};
 #ifdef CONFIG_P2P
@@ -1180,40 +1183,44 @@ static int rtw_set_wpa_ie(_adapter *padapter, char *pie, unsigned short ielen)
 	/*
 	 * What is handed over is read as elements and copied on by their
 	 * length bytes (the WPS element goes into the association request):
-	 * a run that is not whole elements end to end is refused, before a
-	 * setting is begun or written.
+	 * a run that is not whole elements end to end, or too short for an
+	 * element and its version, is refused. Every refusal comes before
+	 * the setting is begun (rtw_sec_next_setting()) or written: a
+	 * request that writes nothing leaves the next association's settings
+	 * where they were, and a reset owed for the last link still owed.
 	 */
-	if (ielen && !rtw_ies_whole((u8 *)pie, ielen))
+	if (ielen && (ielen < RSN_HEADER_LEN || !rtw_ies_whole((u8 *)pie, ielen)))
 		return -EINVAL;
-
-	/* an element is a setting of the next association; none (ielen 0) takes the last one's away and writes nothing */
-	if (ielen)
-		rtw_sec_next_setting(padapter);
 
 	if (ielen) {
 		buf = rtw_zmalloc(ielen);
-		if (buf == NULL) {
-			ret =  -ENOMEM;
-			goto exit;
-		}
+		if (buf == NULL)
+			return -ENOMEM;
 
 		_rtw_memcpy(buf, pie , ielen);
 
 		RTW_INFO("wpa_ie(length:%d):\n", ielen);
 		RTW_INFO_DUMP(NULL, buf, ielen);
 
-		if (ielen < RSN_HEADER_LEN) {
-			ret  = -1;
+		wpa = rtw_parse_wpa_ie(buf, ielen, &group_cipher, &pairwise_cipher, NULL) == _SUCCESS;
+		rsn = rtw_parse_wpa2_ie(buf, ielen, &group_cipher, &pairwise_cipher, NULL, &mfp_opt) == _SUCCESS;
+
+		if (mfp_opt == MFP_INVALID) {
+			RTW_INFO(FUNC_ADPT_FMT" invalid MFP setting\n", FUNC_ADPT_ARG(padapter));
+			ret = -EINVAL;
 			goto exit;
 		}
 
-		if (rtw_parse_wpa_ie(buf, ielen, &group_cipher, &pairwise_cipher, NULL) == _SUCCESS) {
+		/* the element is taken: it is a setting of the next association */
+		rtw_sec_next_setting(padapter);
+
+		if (wpa) {
 			padapter->securitypriv.dot11AuthAlgrthm = dot11AuthAlgrthm_8021X;
 			padapter->securitypriv.ndisauthtype = Ndis802_11AuthModeWPAPSK;
 			_rtw_memcpy(padapter->securitypriv.supplicant_ie, &buf[0], ielen);
 		}
 
-		if (rtw_parse_wpa2_ie(buf, ielen, &group_cipher, &pairwise_cipher, NULL, &mfp_opt) == _SUCCESS) {
+		if (rsn) {
 			padapter->securitypriv.dot11AuthAlgrthm = dot11AuthAlgrthm_8021X;
 			padapter->securitypriv.ndisauthtype = Ndis802_11AuthModeWPA2PSK;
 			_rtw_memcpy(padapter->securitypriv.supplicant_ie, &buf[0], ielen);
@@ -1270,11 +1277,6 @@ static int rtw_set_wpa_ie(_adapter *padapter, char *pie, unsigned short ielen)
 			break;
 		}
 
-		if (mfp_opt == MFP_INVALID) {
-			RTW_INFO(FUNC_ADPT_FMT" invalid MFP setting\n", FUNC_ADPT_ARG(padapter));
-			ret = -EINVAL;
-			goto exit;
-		}
 		padapter->securitypriv.mfp_opt = mfp_opt;
 
 		_clr_fwstate_(&padapter->mlmepriv, WIFI_UNDER_WPS);
@@ -2873,6 +2875,12 @@ static int rtw_wx_set_enc(struct net_device *dev,
 	struct pwrctrl_priv *pwrpriv = adapter_to_pwrctl(padapter);
 	RTW_INFO("+rtw_wx_set_enc, flags=0x%x\n", erq->flags);
 
+	key = erq->flags & IW_ENCODE_INDEX;
+
+	/* a key index past the four keys: refused before a setting is begun, so nothing waits for a join */
+	if (!(erq->flags & IW_ENCODE_DISABLED) && key > WEP_KEYS)
+		return -EINVAL;
+
 	/*
 	 * The key, the cipher and the authentication mode written here are the
 	 * next association's (rtw_sec_epoch.h): a join the user asks for after
@@ -2881,8 +2889,6 @@ static int rtw_wx_set_enc(struct net_device *dev,
 	rtw_sec_next_setting(padapter);
 
 	_rtw_memset(&wep, 0, sizeof(NDIS_802_11_WEP));
-
-	key = erq->flags & IW_ENCODE_INDEX;
 
 
 	if (erq->flags & IW_ENCODE_DISABLED) {
@@ -2898,8 +2904,6 @@ static int rtw_wx_set_enc(struct net_device *dev,
 	}
 
 	if (key) {
-		if (key > WEP_KEYS)
-			return -EINVAL;
 		key--;
 		keyindex_provided = 1;
 	} else {
@@ -7059,8 +7063,8 @@ out:
 static int rtw_set_encryption(struct net_device *dev, struct ieee_param *param, u32 param_len)
 {
 	int ret = 0;
-	u32 wep_key_idx, wep_key_len, wep_total_len;
-	NDIS_802_11_WEP	*pwep = NULL;
+	u32 wep_key_idx, wep_key_len;
+	NDIS_802_11_WEP wep, *pwep = NULL;
 	struct sta_info *psta = NULL, *pbcmc_sta = NULL;
 	/* the session of the association the station is looked up in: a key is handed over to that one only */
 	u32 sta_session = 0;
@@ -7110,6 +7114,12 @@ static int rtw_set_encryption(struct net_device *dev, struct ieee_param *param, 
 	 * key is written, and the beacon that follows is the same start's
 	 * (rtw_set_beacon()). For a BSS that is up it is that BSS's key.
 	 */
+	/* a default WEP key with no key bytes: refused before a setting is begun, so nothing waits for the start */
+	if (!psta && strcmp(param->u.crypt.alg, "WEP") == 0 && param->u.crypt.key_len == 0) {
+		ret = -EINVAL;
+		goto exit;
+	}
+
 	if (!psta && !padapter->mlmeextpriv.bstart_bss
 	    && (strcmp(param->u.crypt.alg, "none") == 0 || strcmp(param->u.crypt.alg, "WEP") == 0))
 		rtw_sec_next_setting(padapter);
@@ -7142,21 +7152,12 @@ static int rtw_set_encryption(struct net_device *dev, struct ieee_param *param, 
 		}
 
 
-		if (wep_key_len > 0) {
-			wep_key_len = rtw_wep_key_len(wep_key_len);
-			wep_total_len = wep_key_len + FIELD_OFFSET(NDIS_802_11_WEP, KeyMaterial);
-			pwep = (NDIS_802_11_WEP *)rtw_malloc(wep_total_len);
-			if (pwep == NULL) {
-				RTW_INFO(" r871x_set_encryption: pwep allocate fail !!!\n");
-				goto exit;
-			}
-
-			_rtw_memset(pwep, 0, wep_total_len);
-
-			pwep->KeyLength = wep_key_len;
-			pwep->Length = wep_total_len;
-
-		}
+		/* the key is held on the stack: no allocation can fail after the setting is begun */
+		wep_key_len = rtw_wep_key_len(wep_key_len);
+		pwep = &wep;
+		_rtw_memset(pwep, 0, sizeof(*pwep));
+		pwep->KeyLength = wep_key_len;
+		pwep->Length = wep_key_len + FIELD_OFFSET(NDIS_802_11_WEP, KeyMaterial);
 
 		pwep->KeyIndex = wep_key_idx;
 
@@ -7366,8 +7367,6 @@ static int rtw_set_encryption(struct net_device *dev, struct ieee_param *param, 
 
 exit:
 
-	if (pwep)
-		rtw_mfree((u8 *)pwep, wep_total_len);
 
 	return ret;
 

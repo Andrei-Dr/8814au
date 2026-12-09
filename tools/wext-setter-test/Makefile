@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0
 #
 # User-space test of the WEXT setters of the security settings
-# (CONFIG_RTW_LEGACY_IOCTL). It compiles rtw_set_wpa_ie() cut out of
+# (CONFIG_RTW_LEGACY_IOCTL). It compiles rtw_set_wpa_ie(),
+# wpa_set_auth_algs() and rtw_wx_set_enc() cut out of
 # os_dep/linux/ioctl_linux.c, the setting epoch's entry cut out of
 # os_dep/linux/mlme_linux.c, and the element getters of
 # core/rtw_ieee80211.c (../rx-parser-test makes those), not copies.
@@ -9,7 +10,9 @@
 #   make check          the requests a caller can make, under ASan and UBSan:
 #                       an element run handed over is read only inside its
 #                       buffer, an element that runs past it is refused, a
-#                       refused request begins no setting and writes none
+#                       refused request begins no setting and writes none;
+#                       and in the source: rtw_set_encryption() refuses a
+#                       key-less WEP key before it begins a setting
 #   make mutants        undo one of those rules at a time in a scratch copy
 #                       of the source; every such run of make check must fail
 #
@@ -25,10 +28,24 @@ WARN := -Wall -Wextra -Werror -Wshadow -Wno-unused-parameter -Wno-missing-field-
 CFLAGS := -std=gnu11 -O1 -g -fno-omit-frame-pointer -fno-inline $(WARN) $(SAN) -iquote . -iquote $(RXP) -iquote $(INC) -idirafter $(INC)
 OUT := wext_setter_test
 
-.PHONY: check mutants clean FORCE
+.PHONY: check sources mutants clean FORCE
 
-check: $(OUT)
+check: $(OUT) sources
 	./$(OUT)
+
+# rtw_set_encryption() (the legacy hostapd interface) is not compiled here.
+# A default WEP key for a BSS that is not up begins the start's settings
+# (rtw_sec_next_setting()); a key with no key bytes is refused before that,
+# and nothing after it can fail for want of memory, so no refusal leaves the
+# settings waiting for a start that does not come.
+sources: $(OSDEP)/ioctl_linux.c
+	@awk '/^static int rtw_set_encryption[(]/ { p = 1 } \
+	     p && /strcmp[(]param->u[.]crypt[.]alg, "WEP"[)] == 0 && param->u[.]crypt[.]key_len == 0[)] [{]$$/ { if (!b) r = 1 } \
+	     p && /rtw_sec_next_setting[(]padapter[)];/ { b = 1 } \
+	     p && b && /rtw_z?malloc[(]/ { bad = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !(r && b && !bad) }' $< || \
+		{ echo "sources: rtw_set_encryption() can refuse a WEP key after it began the start's settings"; exit 1; }
 
 $(OUT): main.c wext_shim.h setters_defs.h setters_extract.h $(RXP)/getters_extract.h $(INC)/rtw_rx_ie.h $(INC)/rtw_sec_epoch.h
 	$(CC) $(CFLAGS) -o $@ main.c
@@ -60,10 +77,13 @@ setters_defs.h: $(DEF_HDRS) $(INC)/wlan_bssdef.h $(INC)/rtw_pwrctrl.h Makefile
 	done
 
 # The handlers, cut out of their source files whole.
-setters_extract.h: $(OSDEP)/ioctl_linux.c $(OSDEP)/mlme_linux.c Makefile
+setters_extract.h: $(OSDEP)/ioctl_linux.c $(OSDEP)/mlme_linux.c $(INC)/rtw_security.h Makefile
 	: > $@
-	@for f in '^void rtw_sec_next_setting[(]' "$(OSDEP)/mlme_linux.c" \
-	          '^static int rtw_set_wpa_ie[(]' "$(OSDEP)/ioctl_linux.c"; do \
+	@for f in '^static inline u32 rtw_wep_key_len[(]' "$(INC)/rtw_security.h" \
+	          '^void rtw_sec_next_setting[(]' "$(OSDEP)/mlme_linux.c" \
+	          '^static int rtw_set_wpa_ie[(]' "$(OSDEP)/ioctl_linux.c" \
+	          '^static int wpa_set_auth_algs[(]' "$(OSDEP)/ioctl_linux.c" \
+	          '^static int rtw_wx_set_enc[(]' "$(OSDEP)/ioctl_linux.c"; do \
 		if [ -z "$$re" ]; then re=$$f; continue; fi; \
 		awk -v re="$$re" '!n && $$0 ~ re { p = 1; n = 1 } p { print } p && /^}/ { p = 0; print "" } \
 		     END { exit !n }' "$$f" >> $@ || { echo "setters_extract.h: $$re not found in $$f"; rm -f $@; exit 1; }; \
