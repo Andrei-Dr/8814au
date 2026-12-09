@@ -122,6 +122,15 @@ struct submit_ctx {
 #define RTW_SCTX_SUBMITTED 0
 void rtw_sctx_init(struct submit_ctx *sctx, int timeout_ms);
 int rtw_sctx_wait(struct submit_ctx *sctx, const char *msg);
+/* rtw_cmd_rules.h: what a caller does after its wait (rtw_cmd_wait()) */
+enum rtw_cmd_next {
+	RTW_CMD_MADE,
+	RTW_CMD_NOT_MADE,
+	RTW_CMD_NOT_RUN,
+	RTW_CMD_WAIT_MORE,
+};
+struct cmd_obj;
+enum rtw_cmd_next rtw_cmd_wait(_adapter *adapter, struct cmd_obj *obj, struct submit_ctx *sctx, bool *taken_back);
 #define _enter_critical_mutex_lock(m, i) do { (void)(m); } while (0)
 #define _exit_critical_mutex(m, i) do { (void)(m); } while (0)
 u8 setopmode_hdl(_adapter *padapter, u8 *pbuf);

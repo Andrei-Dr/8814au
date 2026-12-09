@@ -155,6 +155,21 @@ int rtw_sctx_wait(struct submit_ctx *sctx, const char *msg)
 	return _SUCCESS;
 }
 
+/*
+ * rtw_cmd_wait(): no thread runs while a caller waits here, so a queued
+ * command is still in the queue when the wait ends: the driver takes it
+ * back and the caller reports it as not done. No check reaches a wait yet.
+ */
+enum rtw_cmd_next rtw_cmd_wait(_adapter *adapter, struct cmd_obj *obj, struct submit_ctx *sctx, bool *taken_back)
+{
+	(void)adapter;
+	(void)obj;
+	rtw_sctx_wait(sctx, __func__);
+	if (taken_back)
+		*taken_back = true;
+	return RTW_CMD_NOT_RUN;
+}
+
 #include "extract.h"
 
 static struct cmd_obj *dequeue(struct cmd_priv *pcmdpriv)
