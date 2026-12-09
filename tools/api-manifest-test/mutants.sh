@@ -188,6 +188,16 @@ mutant "a cmd requirement the kernel never advertises" api/nl80211.map.json \
 	's/("advertised_commands": \[[^\]]*)"NL80211_CMD_SET_CHANNEL", /$1/' \
 	'x-requires cmd NL80211_CMD_SET_CHANNEL is not advertised'
 
+mutant "punctuated prose in a guard field: a comma" api/params.json \
+	's/"guard": \["0"\]/"guard": ["Copyright (c) Realtek, all"]/' \
+	'is prose in a field for code'
+mutant "punctuated prose in a guard field: a dot" api/params.json \
+	's/"guard": \["0"\]/"guard": ["Realtek.Corporation"]/' \
+	'is prose in a field for code'
+mutant "punctuated prose in a guard field: hyphenated words" api/params.json \
+	's/"guard": \["0"\]/"guard": ["see-the-manual"]/' \
+	'is prose in a field for code'
+
 echo "$((total - fail)) of $total mutants killed$([ "$skipped" -gt 0 ] && echo ", $skipped skipped (Python < 3.11)")"
 rm -rf "$tmp"
 [ "$fail" -eq 0 ]

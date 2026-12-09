@@ -59,7 +59,9 @@ class CodeFacts(unittest.TestCase):
             self.assertTrue(provenance.code_fact(s), s)
 
     def test_prose_is_not(self):
-        for s in ('the upstream comment', 'Realtek: do not change', 'x y', 'CONFIG_A or CONFIG_B'):
+        for s in ('the upstream comment', 'Realtek: do not change', 'x y', 'CONFIG_A or CONFIG_B',
+                  'Copyright (c) Realtek, all-rights-reserved.', 'see-the-manual', 'Realtek.Corporation',
+                  'CONFIG_A, CONFIG_B', 'CONFIG_A.'):
             self.assertFalse(provenance.code_fact(s), s)
 
     def test_facts_files(self):

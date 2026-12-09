@@ -39,18 +39,27 @@ FORK = '1840d7b2'
 
 def code_fact(text):
     """Is TEXT a C or preprocessor expression (identifiers, numbers, operators, calls), not prose? Two words in
-    a row with no operator between them never occur in C except after `defined`."""
-    toks = re.findall(r'0[xX][0-9A-Fa-f]+|\d+|[A-Za-z_]\w*|->|&&|\|\||[=!<>]=|<<|>>|[-+*/%&|^~!<>?:.,()\[\]]|\s+|.',
-                      text)
+    a row with no operator between them never occur in C except after `defined`. The driver's guards and
+    conditions are stricter than C, and prose hides in the difference, so these fail too: a comma outside a
+    call's parentheses, any '.' (its conditions reach members with ->), and '-' between two identifiers
+    ("all-rights-reserved")."""
+    toks = [t for t in re.findall(r'0[xX][0-9A-Fa-f]+|\d+|[A-Za-z_]\w*|->|&&|\|\||[=!<>]=|<<|>>|'
+                                  r'[-+*/%&|^~!<>?:.,()\[\]]|\s+|.', text) if not t.isspace()]
+    ident = re.compile(r'[A-Za-z_]\w*')
+    depth = 0
     prev = None
-    for tok in toks:
-        if tok.isspace():
-            continue
+    for i, tok in enumerate(toks):
         if not re.fullmatch(r'0[xX][0-9A-Fa-f]+|\d+|[A-Za-z_]\w*|->|&&|\|\||[=!<>]=|<<|>>|[-+*/%&|^~!<>?:.,()\[\]]',
                             tok):
             return False
-        word = re.fullmatch(r'[A-Za-z_]\w*', tok) is not None
+        word = ident.fullmatch(tok) is not None
         if word and prev is not None and prev != 'defined' and re.fullmatch(r'[A-Za-z_]\w*|\d+', prev):
+            return False
+        depth += {'(': 1, ')': -1}.get(tok, 0)
+        if tok == '.' or (tok == ',' and depth < 1):
+            return False
+        if tok == '-' and prev is not None and ident.fullmatch(prev) and i + 1 < len(toks) and \
+                ident.fullmatch(toks[i + 1]):
             return False
         prev = tok
     return prev is not None
