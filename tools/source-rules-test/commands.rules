@@ -1,0 +1,11 @@
+# The command thread's callbacks and the requests that wait for a command:
+# what a command that did not run leaves behind, and what its caller is told.
+
+rule a disconnect command is freed whether it ran or not, and leaves the link state to the caller that indicated the disconnect
+in core/rtw_cmd.c rtw_disassoc_cmd_callback
+call rtw_free_cmd_obj\(pcmd\);
+never _FW_LINKED
+never goto
+never return
+call nat25_db_cleanup\(padapter\);
+never ^if \(

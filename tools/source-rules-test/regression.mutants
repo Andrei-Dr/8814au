@@ -253,3 +253,13 @@ perl s/(rtw_zero_keep\(sec, sizeof\(\*sec\), keep, ARRAY_SIZE\(keep\)\);\n)/$1\t
 mutant regression 62 (security-state.rules)
 file os_dep/linux/mlme_linux.c
 perl s/(\t_rtw_memset\(sec->dot11DefKeylen, 0, sizeof\(sec->dot11DefKeylen\)\);\n)/$1\t_rtw_memset(sec, 0, sizeof(*sec));\n/
+
+# a dropped disconnect command is not freed
+mutant regression 63 (commands.rules)
+file core/rtw_cmd.c
+perl s/(void rtw_disassoc_cmd_callback\([^\n]*\n\{\n)/$1\tif (pcmd->res != H2C_SUCCESS)\n\t\treturn;\n/
+
+# a dropped disconnect command puts the link back
+mutant regression 64 (commands.rules)
+file core/rtw_cmd.c
+perl s/(void rtw_disassoc_cmd_callback\([^\n]*\n\{\n)/$1\tif (pcmd->res != H2C_SUCCESS)\n\t\tset_fwstate(&padapter->mlmepriv, _FW_LINKED);\n/

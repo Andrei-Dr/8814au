@@ -6062,28 +6062,21 @@ void rtw_survey_cmd_callback(_adapter	*padapter ,  struct cmd_obj *pcmd)
 	rtw_free_cmd_obj(pcmd);
 
 }
+/*
+ * disconnect_hdl() always succeeds, so a disconnect command that did not
+ * succeed is one the thread did not run (H2C_DROPPED: the driver is
+ * stopping). Every caller that queues it indicates the disconnect itself
+ * (rtw_indicate_disconnect() clears _FW_LINKED), so the association is over
+ * either way: the bridge table of that association goes, nothing puts the
+ * link back, and the command is freed on every path.
+ */
 void rtw_disassoc_cmd_callback(_adapter	*padapter,  struct cmd_obj *pcmd)
 {
-	_irqL	irqL;
-	struct	mlme_priv *pmlmepriv = &padapter->mlmepriv;
-
-
-	if (pcmd->res != H2C_SUCCESS) {
-		_enter_critical_bh(&pmlmepriv->lock, &irqL);
-		set_fwstate(pmlmepriv, _FW_LINKED);
-		_exit_critical_bh(&pmlmepriv->lock, &irqL);
-		goto exit;
-	}
 #ifdef CONFIG_BR_EXT
-	else /* clear bridge database */
-		nat25_db_cleanup(padapter);
+	nat25_db_cleanup(padapter);
 #endif /* CONFIG_BR_EXT */
 
-	/* free cmd */
 	rtw_free_cmd_obj(pcmd);
-
-exit:
-	return;
 }
 
 
