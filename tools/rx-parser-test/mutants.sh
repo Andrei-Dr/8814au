@@ -260,6 +260,12 @@ mutant "header: IV and ICV of a protected frame not required" $H \
 	's/\(u32\)h->hdrlen \+ \(h->prot \? 8 : 0\)/(u32)h->hdrlen/'
 mutant "header: data header not required" $H \
 	's/if \(len < \(u32\)h->hdrlen \+ \(h->prot \? 8 : 0\)\)\n\t\t\treturn RTW_RX_HDR_DATA_SHORT;\n//'
+mutant "header: management frame from a group address taken" $H \
+	's/return RTW_RX_HDR_MGMT_SHORT;\n\t\tif \(rtw_rx_ta_is_group\(f\)\)\n\t\t\treturn RTW_RX_HDR_GROUP_TA;\n/return RTW_RX_HDR_MGMT_SHORT;\n/'
+mutant "header: data frame from a group address taken" $H \
+	's/return RTW_RX_HDR_DATA_SHORT;\n\t\tif \(rtw_rx_ta_is_group\(f\)\)\n\t\t\treturn RTW_RX_HDR_GROUP_TA;\n/return RTW_RX_HDR_DATA_SHORT;\n/'
+mutant "header: group bit read from address 1" $H \
+	's/return f\[RTW_RX_HDR_MIN\] & 0x01;/return f[4] \& 0x01;/'
 mutant "accessor: transmitter address of a short frame" $H \
 	's/if \(len < RTW_RX_HDR_A2\)\n\t\treturn NULL;\n//'
 mutant "accessor: transmitter address of an ACK" $H \

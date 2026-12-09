@@ -1094,11 +1094,12 @@ static u32 crc32_ieee(const u8 *p, size_t len)
 }
 
 enum { C_AGG_CHAIN, C_DRVINFO, C_LEN, C_RATE, C_PHYST, C_RUNT, C_CRC, C_ICV, C_C2H_DESC, C_C2H_LEN,
-	C_HDR_SHORT, C_MGMT_FRAG, C_MGMT_SHORT, C_DATA_SHORT, C_NUM };
+	C_HDR_SHORT, C_MGMT_FRAG, C_MGMT_SHORT, C_DATA_SHORT, C_GROUP_TA, C_NUM };
 static const char *const counter_name[C_NUM] = {
 	"rx_drop_agg_chain", "rx_drop_desc_drvinfo", "rx_drop_desc_len", "rx_drop_desc_rate",
 	"rx_drop_desc_physt", "rx_drop_runt", "rx_skip_crc_err", "rx_skip_icv_err", "rx_skip_c2h_desc",
 	"rx_skip_c2h_len", "rx_drop_hdr_short", "rx_drop_mgmt_frag", "rx_drop_mgmt_short", "rx_drop_data_short",
+	"rx_drop_group_ta",
 };
 
 /* what the driver counts for this transfer, and in monitor mode hands to the stack */
@@ -1148,6 +1149,7 @@ static void corpus_expect(FILE *mf, const u8 *buf, size_t len, const struct cfg 
 				case RTW_RX_HDR_SHORT: n[C_HDR_SHORT]++; break;
 				case RTW_RX_HDR_MGMT_SHORT: n[C_MGMT_SHORT]++; break;
 				case RTW_RX_HDR_DATA_SHORT: n[C_DATA_SHORT]++; break;
+				case RTW_RX_HDR_GROUP_TA: n[C_GROUP_TA]++; break;
 				case RTW_RX_HDR_OK:
 					if (h.type != RTW_RX_FTYPE_MGMT)
 						break;

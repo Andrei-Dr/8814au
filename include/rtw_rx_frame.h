@@ -50,6 +50,7 @@ enum rtw_rx_hdr_res {
 	RTW_RX_HDR_SHORT,	/* shorter than the header of its type */
 	RTW_RX_HDR_MGMT_SHORT,	/* management frame shorter than its subtype's fixed fields */
 	RTW_RX_HDR_DATA_SHORT,	/* data frame shorter than its own header says */
+	RTW_RX_HDR_GROUP_TA,	/* management or data frame from a group address */
 };
 
 struct rtw_rx_hdr {
@@ -148,10 +149,30 @@ static inline int rtw_rx_action_body_ok(const u8 *body, u32 body_len)
 }
 
 /*
+ * No station sends from a group address: the transmitter address of a
+ * management or data frame is an individual address (802.11-2020 9.3.2.1,
+ * 9.3.3.2). A frame with the group bit there is forged, and it is refused
+ * before anything looks its sender up: the station table keeps the
+ * broadcast entry under the group addresses (rtw_get_stainfo() finds it for
+ * any of them, which the transmit side needs), so the lookup by address 2
+ * of every receive handler took that entry for the sender. An
+ * authentication frame from 01:00:00:00:00:00 made an AP free it, and the
+ * entry has no management frame protection, so an unprotected robust frame
+ * from a group address passed the protection rules on a protected link.
+ * In a control frame the bit is bandwidth signaling, not a group address
+ * (rtw_rx_ctrl_frame_peer()).
+ */
+static inline int rtw_rx_ta_is_group(const u8 *f)
+{
+	return f[RTW_RX_HDR_MIN] & 0x01;
+}
+
+/*
  * Classify a frame of len bytes (FCS not included). On RTW_RX_HDR_OK every
  * field of *h is set and the frame holds at least h->hdrlen bytes, a
  * management frame also the fixed fields of its subtype, and a protected
- * data frame 8 more bytes (the shortest IV + ICV of any cipher).
+ * data frame 8 more bytes (the shortest IV + ICV of any cipher); the
+ * transmitter address of a management or data frame is an individual one.
  */
 static inline enum rtw_rx_hdr_res rtw_rx_hdr_parse(const u8 *f, u32 len, struct rtw_rx_hdr *h)
 {
@@ -190,6 +211,8 @@ static inline enum rtw_rx_hdr_res rtw_rx_hdr_parse(const u8 *f, u32 len, struct 
 			return RTW_RX_HDR_SHORT;
 		if (len < (u32)h->hdrlen + rtw_rx_mgmt_fixed_len(h->stype))
 			return RTW_RX_HDR_MGMT_SHORT;
+		if (rtw_rx_ta_is_group(f))
+			return RTW_RX_HDR_GROUP_TA;
 		return RTW_RX_HDR_OK;
 
 	case RTW_RX_FTYPE_DATA:
@@ -207,6 +230,8 @@ static inline enum rtw_rx_hdr_res rtw_rx_hdr_parse(const u8 *f, u32 len, struct 
 			return RTW_RX_HDR_SHORT;
 		if (len < (u32)h->hdrlen + (h->prot ? 8 : 0))
 			return RTW_RX_HDR_DATA_SHORT;
+		if (rtw_rx_ta_is_group(f))
+			return RTW_RX_HDR_GROUP_TA;
 		return RTW_RX_HDR_OK;
 
 	default:
