@@ -401,7 +401,7 @@ selftest() {
 	neg "a caller queues a management TX without a wait" os_dep/linux/ioctl_cfg80211.c 's/(tx_ret = rtw_mgnt_tx_cmd\(padapter, tx_ch, no_cck, dump_buf, dump_len, wait_ack, )RTW_CMDF_WAIT_ACK\);/${1}0);/'
 
 	# 8
-	neg "a failed disconnect's callback keeps the command" $c 's/(\t\tset_fwstate\(pmlmepriv, _FW_LINKED\);\n\t\t_exit_critical_bh\(&pmlmepriv->lock, &irqL\);\n)\t\}\n/$1\t\treturn;\n\t}\n/'
+	neg "a failed disconnect's callback keeps the command" $c 's/(\nvoid rtw_disassoc_cmd_callback\(_adapter\s*\*padapter,\s*struct cmd_obj \*pcmd\)\n\{\n)/$1\tif (pcmd->res != H2C_SUCCESS)\n\t\treturn;\n/'
 	neg "a callback frees the command twice" $c 's/(\nvoid rtw_survey_cmd_callback\(_adapter\s*\*padapter\s*,\s*struct cmd_obj \*pcmd\)\n\{\n)/$1\tif (!pcmd->res)\n\t\trtw_free_cmd_obj(pcmd);\n/'
 	neg "the callback table is not read" include/rtw_cmd.h 's/^struct _cmd_callback\trtw_cmd_callback\[\] = \{$/struct _cmd_callback\trtw_cmd_callback_[] = {/m'
 
