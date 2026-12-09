@@ -1484,7 +1484,15 @@ void rtw_surveydone_event_callback(_adapter	*adapter, u8 *pbuf)
 
 	if (pmlmepriv->to_join == _TRUE) {
 		if ((check_fwstate(pmlmepriv, WIFI_ADHOC_STATE) == _TRUE)) {
-			if (check_fwstate(pmlmepriv, _FW_LINKED) == _FALSE) {
+			if (check_fwstate(pmlmepriv, _FW_LINKED) == _FALSE && rtw_sec_join_lesser_now(adapter)) {
+				/*
+				 * Asked for on protected settings, and encryption
+				 * is off now: no join and no IBSS of its own on
+				 * them; the connect ends as one with no BSS.
+				 */
+				rtw_sec_join_no_bss(adapter);
+				pmlmepriv->to_join = _FALSE;
+			} else if (check_fwstate(pmlmepriv, _FW_LINKED) == _FALSE) {
 				set_fwstate(pmlmepriv, _FW_UNDER_LINKING);
 
 				if (rtw_select_and_join_from_scanned_queue(pmlmepriv) == _SUCCESS)
@@ -1524,7 +1532,15 @@ void rtw_surveydone_event_callback(_adapter	*adapter, u8 *pbuf)
 			int s_ret;
 			set_fwstate(pmlmepriv, _FW_UNDER_LINKING);
 			pmlmepriv->to_join = _FALSE;
-			s_ret = rtw_select_and_join_from_scanned_queue(pmlmepriv);
+			/*
+			 * Not on settings less than those the join was asked
+			 * for on (encryption turned off, or reset, while the
+			 * scan ran): it ends as a join with no BSS.
+			 */
+			if (rtw_sec_join_lesser_now(adapter))
+				s_ret = _FAIL;
+			else
+				s_ret = rtw_select_and_join_from_scanned_queue(pmlmepriv);
 			if (_SUCCESS == s_ret)
 				rtw_join_timer_set(adapter, MAX_JOIN_TIMEOUT);
 			else if (s_ret == 2) { /* there is no need to wait for join */

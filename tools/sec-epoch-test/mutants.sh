@@ -174,6 +174,20 @@ mutant "a join without a BSS never ends its connect" \
 	's/return rtw_sec_connect_abandoned\(e\);/return 0;/'
 mutant "a join asked for is not remembered" \
 	's/\te->ask_gen = e->gen;\n//'
+mutant "the user's request does not say what the join is asked for on" \
+	's/\tif \(by_user\)\n\t\te->ask_prot = !!prot;\n\telse\n(\t\te->ask_prot \|= !!prot;\n)/$1/'
+mutant "the user's request only raises what the join is asked for on" \
+	's/\t\te->ask_prot = !!prot;/\t\te->ask_prot |= !!prot;/'
+mutant "a join the driver asks for lowers what it is asked for on" \
+	's/\t\te->ask_prot \|= !!prot;/\t\te->ask_prot = !!prot;/'
+mutant "a join the driver asks for never raises what it is asked for on" \
+	's/\telse\n\t\te->ask_prot \|= !!prot;\n//'
+mutant "settings less than asked for are never refused" \
+	's/return e->ask_prot && !prot;/return 0;/'
+mutant "open settings are refused whatever was asked for" \
+	's/return e->ask_prot && !prot;/return !prot;/'
+mutant "settings are refused whenever the join was asked protected" \
+	's/return e->ask_prot && !prot;/return e->ask_prot;/'
 
 # The places that give a request's settings up (make giveup-sites) are
 # checked in a scratch copy of ioctl_cfg80211.c the same way. The ones that
@@ -274,6 +288,27 @@ smutant "the disconnect clears to_join outside the lock as well" os_dep/linux/io
 	's/(static int cfg80211_rtw_disconnect\([\s\S]*?)(\trtw_join_call_off\(padapter, true\);)/$1\tpadapter->mlmepriv.to_join = _FALSE;\n$2/'
 smutant "leaving an IBSS ends the roam without the lock" os_dep/linux/ioctl_cfg80211.c \
 	's/(static int cfg80211_rtw_leave_ibss\([\s\S]*?)\trtw_join_call_off\(padapter, true\);/$1\trtw_set_to_roam(padapter, 0);/'
+
+# lesser-sites (and the giveup-sites count): no join on settings less than
+# the join was asked for on.
+smutant "the scan's end joins on settings less than asked for" core/rtw_mlme.c \
+	's/\t+if \(rtw_sec_join_lesser_now\(adapter\)\)\n\t+s_ret = _FAIL;\n\t+else\n//'
+smutant "the scan's end joins an IBSS on settings less than asked for" core/rtw_mlme.c \
+	's/if \(check_fwstate\(pmlmepriv, _FW_LINKED\) == _FALSE && rtw_sec_join_lesser_now\(adapter\)\) \{\n[\s\S]*?\} else if (\(check_fwstate\(pmlmepriv, _FW_LINKED\) == _FALSE\) \{)/if $1/'
+smutant "an ad hoc join refused for lesser settings starts an IBSS of its own" core/rtw_mlme.c \
+	's/(\t+\} else if \(check_fwstate\(pmlmepriv, _FW_LINKED\) == _FALSE\) \{\n)/\t\t\t\trtw_create_ibss_cmd(adapter, 0);\n$1/'
+smutant "an ad hoc join refused for lesser settings leaves its connect waiting" core/rtw_mlme.c \
+	's/(_FW_LINKED\) == _FALSE && rtw_sec_join_lesser_now\(adapter\)\) \{\n[\s\S]*?)\t+rtw_sec_join_no_bss\(adapter\);\n/$1/'
+smutant "the user's ask records what was in place before its reset" os_dep/linux/mlme_linux.c \
+	's/(\tif \(rtw_sec_join_asked\(&adapter->sec_epoch, 1\)\)\n)(\t\trtw_sec_state_reset\(adapter\);\n)([^\n]*\n)(\trtw_sec_join_prot_asked\(&adapter->sec_epoch, 1, rtw_sec_prot\(adapter\)\);\n)/$4$1$2/'
+smutant "the user's ask records nothing" os_dep/linux/mlme_linux.c \
+	's/\trtw_sec_join_prot_asked\(&adapter->sec_epoch, 1, rtw_sec_prot\(adapter\)\);\n//'
+smutant "the driver's ask records nothing" os_dep/linux/mlme_linux.c \
+	's/\t\trtw_sec_join_prot_asked\(&adapter->sec_epoch, 0, rtw_sec_prot\(adapter\)\);\n//'
+smutant "what a join is asked for on is read back without the mutex" os_dep/linux/mlme_linux.c \
+	's/(bool rtw_sec_join_lesser_now\([\s\S]*?)\t_enter_critical_bh\(&adapter->security_key_mutex, &irqL\);\n/$1/'
+smutant "protected settings are taken for open ones" os_dep/linux/mlme_linux.c \
+	's/ndisencryptstatus != Ndis802_11EncryptionDisabled;/ndisencryptstatus == Ndis802_11EncryptionDisabled;/'
 
 C=ioctl_cfg80211.c
 site "cfg80211 default key: no begin" $C \

@@ -28,6 +28,7 @@ void rtw_sec_next_setting(_adapter *adapter);
 void rtw_sec_leave_link(_adapter *adapter);
 void rtw_sec_join_begin(_adapter *adapter, bool issued);
 void rtw_sec_join_by_user(_adapter *adapter);
+bool rtw_sec_join_lesser_now(_adapter *adapter);
 void rtw_sec_join_failed(_adapter *adapter);
 void rtw_sec_assoc_abandoned(_adapter *adapter);
 void rtw_sec_join_no_bss(_adapter *adapter);

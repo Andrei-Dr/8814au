@@ -274,6 +274,12 @@ void rtw_sec_leave_link(_adapter *adapter)
 	_exit_critical_bh(&adapter->security_key_mutex, &irqL);
 }
 
+/* the settings in place are protected: a cipher or WEP is set */
+static int rtw_sec_prot(_adapter *adapter)
+{
+	return adapter->securitypriv.ndisencryptstatus != Ndis802_11EncryptionDisabled;
+}
+
 /*
  * A join is asked for (issued: its command is being built) on the settings
  * in place. A reset queued before this is void: where the station was still
@@ -287,8 +293,10 @@ void rtw_sec_join_begin(_adapter *adapter, bool issued)
 	_enter_critical_bh(&adapter->security_key_mutex, &irqL);
 	if (issued)
 		rtw_sec_join_issued(&adapter->sec_epoch);
-	else
+	else {
 		rtw_sec_join_asked(&adapter->sec_epoch, 0);
+		rtw_sec_join_prot_asked(&adapter->sec_epoch, 0, rtw_sec_prot(adapter));
+	}
 	_exit_critical_bh(&adapter->security_key_mutex, &irqL);
 }
 
@@ -307,7 +315,26 @@ void rtw_sec_join_by_user(_adapter *adapter)
 	_enter_critical_bh(&adapter->security_key_mutex, &irqL);
 	if (rtw_sec_join_asked(&adapter->sec_epoch, 1))
 		rtw_sec_state_reset(adapter);
+	/* what is in place now, after the reset: what the join is asked for on */
+	rtw_sec_join_prot_asked(&adapter->sec_epoch, 1, rtw_sec_prot(adapter));
 	_exit_critical_bh(&adapter->security_key_mutex, &irqL);
+}
+
+/*
+ * The scan of a join asked for has ended and the join is about to be made:
+ * whether the settings in place are less than what it was asked for on
+ * (rtw_sec_join_lesser()). Any context; the scan's end calls it with
+ * pmlmepriv->lock held, which is taken before security_key_mutex.
+ */
+bool rtw_sec_join_lesser_now(_adapter *adapter)
+{
+	_irqL irqL;
+	bool lesser;
+
+	_enter_critical_bh(&adapter->security_key_mutex, &irqL);
+	lesser = rtw_sec_join_lesser(&adapter->sec_epoch, rtw_sec_prot(adapter));
+	_exit_critical_bh(&adapter->security_key_mutex, &irqL);
+	return lesser;
 }
 
 /*

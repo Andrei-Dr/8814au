@@ -437,6 +437,26 @@ static void test_fixed(void)
 	rtw_sec_join_issued(&e);
 	CHECK(!rtw_sec_join_dropped(&e));
 
+	/*
+	 * What a join was asked for on (protected or open), and whether the
+	 * settings its scan ends on are less than that.
+	 */
+	memset(&e, 0, sizeof(e));
+	CHECK(!rtw_sec_join_lesser(&e, 0));	/* nothing asked yet */
+	rtw_sec_join_prot_asked(&e, 1, 0);	/* asked open */
+	CHECK(!rtw_sec_join_lesser(&e, 0));
+	CHECK(!rtw_sec_join_lesser(&e, 1));	/* a key after it: more, not less */
+	rtw_sec_join_prot_asked(&e, 1, 1);	/* asked protected */
+	CHECK(!rtw_sec_join_lesser(&e, 1));	/* the key replaced by another */
+	CHECK(rtw_sec_join_lesser(&e, 0));	/* encryption turned off, or a reset */
+	rtw_sec_join_prot_asked(&e, 0, 0);	/* the driver asks again: it does not lower it */
+	CHECK(rtw_sec_join_lesser(&e, 0));
+	rtw_sec_join_prot_asked(&e, 1, 0);	/* the user asks again: what is asked now */
+	CHECK(!rtw_sec_join_lesser(&e, 0));
+	rtw_sec_join_prot_asked(&e, 0, 1);	/* the driver asks on protected settings: raised */
+	CHECK(rtw_sec_join_lesser(&e, 0));
+	CHECK(!rtw_sec_join_lesser(&e, 1));
+
 	/* the number wraps without losing its meaning */
 	memset(&e, 0, sizeof(e));
 	e.gen = 0xffffffffu;

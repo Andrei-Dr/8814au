@@ -70,6 +70,7 @@ struct rtw_sec_epoch {
 	u8 reset_owed;	/* a reset was queued and has not run */
 	u8 writes_open;	/* a connect has begun to write and its join is not issued yet */
 	u8 writes_live;	/* those writes began on a live link, and no join was asked for on them */
+	u8 ask_prot;	/* the last join was asked for on protected settings */
 };
 
 /* a disconnect queues the reset: returns the number its command carries */
@@ -177,6 +178,35 @@ static inline int rtw_sec_join_asked(struct rtw_sec_epoch *e, int by_user)
 	e->gen++;
 	e->ask_gen = e->gen;
 	return clear;
+}
+
+/*
+ * What the join just asked for is asked on: whether the settings in place
+ * are protected (prot: encryption is set). The user's request says what the
+ * join is. A join the driver asks for again (a roam, the next try after a
+ * timeout) is on the settings of the link it keeps: it may raise this,
+ * never lower it.
+ */
+static inline void rtw_sec_join_prot_asked(struct rtw_sec_epoch *e, int by_user, int prot)
+{
+	if (by_user)
+		e->ask_prot = !!prot;
+	else
+		e->ask_prot |= !!prot;
+}
+
+/*
+ * The scan of an asked join has ended, and the join is about to be made on
+ * the settings in place: whether they are less than what it was asked for
+ * on (protected then, open now). With the legacy ioctls the settings are
+ * written one request at a time, and a request that turns encryption off,
+ * or a reset, while the scan runs would have the join go out open, to an
+ * open BSS of the same name. Such a join is not made: it ends as one that
+ * finds no BSS, and the user asks again on the settings now in place.
+ */
+static inline int rtw_sec_join_lesser(const struct rtw_sec_epoch *e, int prot)
+{
+	return e->ask_prot && !prot;
 }
 
 /* the join command is issued: a reset queued before is void, and the join is remembered */
