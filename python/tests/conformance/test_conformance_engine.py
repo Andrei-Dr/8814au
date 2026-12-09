@@ -110,6 +110,36 @@ class SelfCheck(unittest.TestCase):
             driver_identity.case_capture_engine_self_check(ctx(ident_call(PURE)))
 
 
+class Timing(unittest.TestCase):
+    def test_inside_the_budget_passes_and_says_the_numbers(self):
+        c = ctx(ident_call(PURE), sample_budget_ms=60000)
+        c.cap_net_raw = c.cap_net_admin = True
+        monitor_sample.case_timing_100_frames(c)
+
+    def test_over_the_budget_fails(self):
+        c = ctx(ident_call(PURE), sample_budget_ms=0)
+        c.cap_net_raw = c.cap_net_admin = True
+        with self.assertRaisesRegex(Fail, r'100 frames: wall [0-9.]+ ms, cpu [0-9.]+ ms, budget 0 ms'):
+            monitor_sample.case_timing_100_frames(c)
+
+    def test_no_budget_is_reported_not_proven(self):
+        c = ctx(ident_call(PURE))
+        c.cap_net_raw = c.cap_net_admin = True
+        with self.assertRaisesRegex(Skip, r'no --sample-budget-ms: 100 frames: wall [0-9.]+ ms'):
+            monitor_sample.case_timing_100_frames(c)
+
+    def test_a_budget_is_a_number(self):
+        rc = runner.main(['--json', '--srcversion', SRCV, '--sample-budget-ms', 'soon'], stdout=io.StringIO(),
+                         stderr=io.StringIO())
+        self.assertEqual(rc, 2)
+
+    def test_fewer_frames_is_not_a_timing(self):
+        c = ctx(ident_call(PURE, frames=40), sample_budget_ms=60000)
+        c.cap_net_raw = c.cap_net_admin = True
+        with self.assertRaisesRegex(Skip, 'heard 40 of 100 frames'):
+            monitor_sample.case_timing_100_frames(c)
+
+
 class Columns(unittest.TestCase):
     def test_every_row_names_the_interpreter(self):
         with tempfile.TemporaryDirectory() as root:

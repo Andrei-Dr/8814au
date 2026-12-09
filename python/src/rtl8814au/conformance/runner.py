@@ -46,6 +46,8 @@ def parse_args(argv):
     ap.add_argument('--expect-engine', choices=ENGINES,
                     help="the capture engine this pass must report (with RTL8814AU_FORCE_PY=1 and the helper "
                          "installed: present-but-disabled); unset, its case skips")
+    ap.add_argument('--sample-budget-ms', type=int,
+                    help='the wall-time budget of a 100-frame monitor.sample on this box; unset, its case skips')
     return ap.parse_args(argv)
 
 

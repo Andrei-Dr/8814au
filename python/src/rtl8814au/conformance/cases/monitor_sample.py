@@ -2,6 +2,7 @@
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 """monitor.sample: real frames have the v1 frame shape, the channel they were heard on, and exactly the
 radiotap fields monitor.profile declares."""
+import time
 import zlib
 
 from ._setup import alone_in_monitor, monitor, rtaps, station
@@ -10,6 +11,7 @@ OP = 'monitor.sample'
 ARGS = {'max_frames': 64, 'timeout_ms': 3000}
 # fields whose absence must read null: a 0 there would be a value the header never carried
 NEVER_ZERO = ('freq', 'signal_dbm')
+TIMED = 100
 
 
 def _frames(ctx, ifname, **kw):
@@ -66,6 +68,20 @@ def case_declared_fields_and_only_those(ctx):
         ctx.expect(not missing and not present and not zeros,
                    'declared always but missing %s, declared never but present %s, 0 for absent %s'
                    % (missing, present, zeros))
+
+
+def case_timing_100_frames(ctx):
+    """Wall and process CPU time of one 100-frame sample (decision 26: a timing line with a budget, not a CPU
+    row). The budget comes from the run (--sample-budget-ms), set from the first measured run on the box."""
+    ifname = _sampling(ctx)
+    t0, c0 = time.monotonic(), time.process_time()
+    frames = ctx.result(OP, {'ifname': ifname, 'max_frames': TIMED, 'timeout_ms': 10000})['frames']
+    wall, cpu = (time.monotonic() - t0) * 1000.0, (time.process_time() - c0) * 1000.0
+    ctx.require(len(frames) == TIMED, 'heard %d of %d frames in 10 s: no timing' % (len(frames), TIMED))
+    line = '%d frames: wall %.1f ms, cpu %.1f ms' % (TIMED, wall, cpu)
+    budget = getattr(ctx.args, 'sample_budget_ms', None)
+    ctx.require(budget is not None, 'no --sample-budget-ms: %s (reported, not checked)' % line)
+    ctx.expect(wall <= budget, '%s, budget %d ms' % (line, budget))
 
 
 def case_not_monitor_is_refused(ctx):
