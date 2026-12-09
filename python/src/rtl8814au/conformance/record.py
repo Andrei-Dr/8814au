@@ -101,7 +101,6 @@ SECOND_VIF = 'rtwconf1'
 # the driver takes a user's country into its channel plan in its command thread a moment after the kernel applied
 # it, and writes the plan rows last
 REG_WAIT_S, REG_POLL_S, REG_SETTLE_S = 5.0, 0.1, 2.0
-PLAN_ROWS = ('reg_chplan', 'reg_country')
 # a reg_country row naming neither the country chosen nor 00: 'ZZ' (a code ISO 3166 leaves to users, no country)
 REG_COUNTRY_SCRUBBED = ord('Z') * 256 + ord('Z')
 # hint latency (reg_latency.json, what reg.set's SETTLE_S / ROWS_WAIT_S are set from): from a hint's ACK, GET_REG and
@@ -257,6 +256,11 @@ class Recorder(object):
         self.mntr_fcsfail = m.value('nl80211_mntr_flags', 'NL80211_MNTR_FLAG_FCSFAIL')
         self.width_160 = m.value('nl80211_chan_width', 'NL80211_CHAN_WIDTH_160')
         self.manifest = m
+        # the channel plan rows (chplan, country) and the user-hint parameter, under the names the catalog's
+        # x-regplan gives them (rule C3 holds each to the facts or api/pending.json)
+        rp = m.catalog['x-regplan']
+        self.plan_rows = (rp['chplan']['counter'], rp['country']['counter'])
+        self.user_hint = rp['user_hint']['param']
         self.chan = None
         self.ethtool = ethtool
         self.kernel = '.'.join((self.ctx.read('proc/sys/kernel/osrelease') or '').split('.')[:2]) or None
@@ -514,9 +518,9 @@ class Recorder(object):
             return None
         names, values = self.ethtool(ifname)
         got = dict(zip(names, values))
-        if not any(r in got for r in PLAN_ROWS):
+        if not any(r in got for r in self.plan_rows):
             return None
-        return dict((r, got.get(r)) for r in PLAN_ROWS)
+        return dict((r, got.get(r)) for r in self.plan_rows)
 
     def _country_row(self, c):
         """A reg_country row value as it may leave the machine: its letters (first * 256 + second) kept only for 00
@@ -539,10 +543,11 @@ class Recorder(object):
         reg_country names a country as its letters (first * 256 + second): one other than the country chosen or 00
         (the box's own) becomes ZZ, as REG_ALPHA2 does; 0 (a plan chosen by id) stays."""
         rows = self._rows(ifname)
-        if rows is not None and rows.get('reg_country') is not None:
-            rows['reg_country'] = self._country_row(rows['reg_country'])
+        country = self.plan_rows[1]
+        if rows is not None and rows.get(country) is not None:
+            rows[country] = self._country_row(rows[country])
         return {'fixture': name, 'source': 'recorded', 'kernel': self.kernel, 'rows': rows,
-                'rtw_regd_user_hint': self._param('rtw_regd_user_hint')}
+                self.user_hint: self._param(self.user_hint)}
 
     def _reg_reads(self, tag, wiphy, ours, ifname):
         split = self._attr('NL80211_ATTR_SPLIT_WIPHY_DUMP', b'')
@@ -860,7 +865,7 @@ class Recorder(object):
         names, values = self.ethtool(ifname)
         # the values of the same read as the names (one session), for the fake's ethtool; the plan's country row
         # never names the machine's country
-        values = [self._country_row(v) if n == 'reg_country' else v for n, v in zip(names, values)]
+        values = [self._country_row(v) if n == self.plan_rows[1] else v for n, v in zip(names, values)]
         self.ethtool_values = {'fixture': 'ethtool_stats', 'source': 'recorded', 'kernel': self.kernel,
                                'names': names, 'values': values}
         return {

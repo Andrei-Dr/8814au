@@ -623,7 +623,7 @@ class FakeTransport(Transport):
         if p is None:
             return
         self.model('reg_plan_rows')
-        if (self.w['files'].get(SYS_MODULE + '/parameters/rtw_regd_user_hint') == '0\n'
+        if (self.w['files'].get(USER_HINT_FILE) == '0\n'
                 or p['follow'] == 'locked' or (a2 != '00' and a2 not in p['plans'])):
             return
         target = p['load'] if a2 == '00' else (p['plans'][a2], ord(a2[0]) * 256 + ord(a2[1]))
@@ -691,7 +691,7 @@ class FakeTransport(Transport):
                 p['reads'] += 1
                 if p['reads'] >= p['lag']:
                     (p['chplan'], p['country']), p['pending'] = p['pending'], None
-            names += ['reg_chplan', 'reg_country']
+            names += list(PLAN_ROWS)
             values += [p['chplan'], p['country']]
         if self.w.get('live_gauges'):
             self.model('fcsfail_gauges')
@@ -727,6 +727,12 @@ class FakeTransport(Transport):
             _backend.PacketBackend(ifname, sysfs=d)._check_interface()
 
 
+# the driver's channel plan rows and its user-hint parameter, under the names the catalog's x-regplan gives them
+# (rule C3 holds each to the facts or api/pending.json)
+PLAN_ROWS = tuple(_M.catalog['x-regplan'][r]['counter'] for r in ('chplan', 'country'))
+USER_HINT_FILE = SYS_MODULE + '/parameters/' + _M.catalog['x-regplan']['user_hint']['param']
+
+
 def with_plan_rows(w, chplan, plans, country='', follow='running', user_hint='1', lag=2):
     """W whose module has the plan rows (owed: reg_plan_rows): ethtool -S reg_chplan and reg_country of the
     adapter's netdev (country = first letter * 256 + second, 0 for a plan chosen by ID) and the parameter
@@ -735,7 +741,7 @@ def with_plan_rows(w, chplan, plans, country='', follow='running', user_hint='1'
     code = ord(country[0]) * 256 + ord(country[1]) if country else 0
     w['plan'] = {'chplan': chplan, 'country': code, 'load': (chplan, code), 'plans': dict(plans), 'follow': follow,
                  'lag': lag, 'pending': None, 'reads': 0, 'owed': None}
-    w['files'][SYS_MODULE + '/parameters/rtw_regd_user_hint'] = user_hint + '\n'
+    w['files'][USER_HINT_FILE] = user_hint + '\n'
     return w
 
 

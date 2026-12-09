@@ -159,6 +159,20 @@ mutant "an op on the module requires an adapter's command" api/openrpc.json \
 mutant "a method requires a counter the driver does not have" api/openrpc.json \
 	's/"x-requires": \[\{"iftype": "monitor"\}\]/"x-requires": [{"iftype": "monitor"}, {"counter": "rx_no_such"}]/' \
 	"x-requires counter 'rx_no_such': not in the facts"
+mutant "x-regplan names a plan row the driver does not have" api/openrpc.json \
+	's/"chplan": \{"counter": "reg_chplan"\}/"chplan": {"counter": "reg_no_such"}/' \
+	'x-regplan chplan names counter reg_no_such, which is not in the facts'
+mutant "x-regplan names its parameter as a counter" api/openrpc.json \
+	's/"user_hint": \{"param": "rtw_regd_user_hint"\}/"user_hint": {"counter": "rtw_regd_user_hint"}/' \
+	'x-regplan user_hint names a counter; the role is a param'
+mutant "x-regplan's parameter is not the one reg.set reads" api/openrpc.json \
+	's/"\/sys\/module\/MODULE\/parameters\/rtw_regd_user_hint"/"\/sys\/module\/MODULE\/parameters\/rtw_regd_hint"/' \
+	'x-regplan user_hint rtw_regd_user_hint is no sysfs parameter path'
+# the facts catch up with a pending plan row (this tree's facts do not carry the rows yet; a tree whose facts do has
+# no pending entry for them, and this entry goes with it)
+mutant "a pending plan row the facts have caught up with" api/counters.json \
+	's/"counters": \[\n/"counters": [\n    {"name": "reg_chplan"},\n/' \
+	'pending.json: counter reg_chplan is stale'
 mutant "a method requires a command no cfg80211 op is reached by" api/openrpc.json \
 	's/"x-requires": \[\{"cmd": "NL80211_CMD_SET_CHANNEL"\}/"x-requires": [{"cmd": "NL80211_CMD_AUTHENTICATE"}/' \
 	'NL80211_CMD_AUTHENTICATE reaches no cfg80211 op'

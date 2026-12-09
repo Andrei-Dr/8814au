@@ -4,16 +4,47 @@
 
 The adapter's channels are the recorded split wiphy dump; the regulatory domains are modeled (tests/owed.json
 get_reg, req_set_reg) until GET_REG is recorded."""
+import copy
+
 import fake
 from rtl8814au import _schema, ops
 from rtl8814au.manifest import load
 
 M = load()
 
+# the plan rows and the user-hint parameter as the driver's facts generator writes them (api/counters.json and
+# api/params.json of a tree with the driver's user-hint change); a manifest whose facts lack them reads no plan
+PLAN_FACTS = {
+    'counters': [{'name': 'reg_chplan', 'guard': [], 'kind': 'gauge', 'scope': 'device', 'unit': 'code',
+                  'domain': 'policy', 'doc': "the channel plan in force: Realtek's channel plan ID"},
+                 {'name': 'reg_country', 'guard': [], 'kind': 'gauge', 'scope': 'device', 'unit': 'code',
+                  'domain': 'policy', 'doc': 'the country whose channel plan is in force: its two letters as one '
+                  'number, the first times 256 plus the second; 0 when the plan was chosen by its ID'}],
+    'params': [{'name': 'rtw_regd_user_hint', 'type': 'int', 'perm': '0644', 'array': None,
+                'file': 'os_dep/linux/os_intfs.c', 'guard': [], 'default': '1', 'build_option': None, 'live': True,
+                'read_after_load': True, 'doc': "1 = the system's country (iw reg set, a supplicant's country=) "
+                'selects the channel plan, 00 brings back the loaded one; 0 = it does not (see above)'}]}
 
-def caller(w=None):
+
+def manifest(facts=True, regplan=None):
+    """M with the plan facts (FACTS True) or without them, and REGPLAN as its catalog's x-regplan when given."""
+    m = copy.copy(M)
+    m.counters = dict(M.counters, counters=[c for c in M.counters['counters']
+                                            if c['name'] not in ('reg_chplan', 'reg_country')]
+                      + (PLAN_FACTS['counters'] if facts else []))
+    m.params = dict(M.params, params=[p for p in M.params['params'] if p['name'] != 'rtw_regd_user_hint']
+                    + (PLAN_FACTS['params'] if facts else []))
+    if regplan is not None:
+        m.catalog = dict(M.catalog, **{'x-regplan': regplan})
+    return m
+
+
+MP = manifest()
+
+
+def caller(w=None, m=MP):
     t = fake.FakeTransport(w)
-    return ops.Caller(M, ops.REGISTRY, t), t
+    return ops.Caller(m, ops.REGISTRY, t), t
 
 
 def valid(env):
@@ -147,7 +178,8 @@ def test_reg_set_with_a_driver_that_applies_the_country_to_its_plan(monkeypatch)
     w['reg_flags'] = {'DE': {5180: ['NO_IR']}}
     env = caller(w)[0].call('reg.set', {'alpha2': 'DE'}, allow=PER)
     assert by_freq(valid(env)['adapters'][0])[5180]['flags'] == ['no_ir']
-    assert env['warnings'] == []
+    assert others(env) == []  # a module without the plan rows: only the warning that says so
+    assert len(plan_null(env)) == 1
 
 
 def test_reg_set_of_the_domain_in_force_still_sends_the_hint(monkeypatch):
@@ -158,7 +190,7 @@ def test_reg_set_of_the_domain_in_force_still_sends_the_hint(monkeypatch):
     assert t.sent == [{'cmd': 'NL80211_CMD_REQ_SET_REG', 'attrs': {'NL80211_ATTR_REG_ALPHA2': '00'}}]
     assert r['in_force'] is True and env['changed'] is None and env['previous'] == {'alpha2': '00'}
     # the kernel drops a hint for the country in force (ALREADY_SET, __reg_process_hint_user): it records nothing
-    w, = env['warnings']
+    w, = others(env)
     assert 'in force already' in w and 'already set' in w and 'record' not in w
 
 
@@ -336,8 +368,85 @@ def test_reg_get_reports_the_plan_in_force_from_the_rows():
     assert r['adapters'][0]['plan'] == {'chplan': LOAD, 'country': 'JP'}
 
 
-def test_reg_get_without_the_rows_has_no_plan():
-    assert valid(caller()[0].call('reg.get'))['adapters'][0]['plan'] is None
+def test_a_country_row_that_is_not_two_uppercase_letters_reads_unknown_with_a_warning():
+    # the row is a number the driver writes; one no country code spells (past chr()'s range, lowercase, a NUL, one
+    # letter) is reported as the raw value, never decoded into a string that looks like a country or an SDK error
+    for code in (0x110041, 0x6465, 0x0041, 0x4100, 0x41ff, 0x7fffffff):
+        w = rows()
+        w['plan']['country'] = code
+        env = caller(w)[0].call('reg.get')
+        r = valid(env)
+        assert r['adapters'][0]['plan'] == {'chplan': LOAD, 'country': 'unknown:%d' % code}, (code, env)
+        warned = [x for x in env['warnings'] if 'reg_country' in x]
+        assert len(warned) == 1 and 'unknown:%d' % code in warned[0] and fake.PHY in warned[0], (code, env)
+    w = rows()
+    w['plan']['country'] = 0x5553
+    env = caller(w)[0].call('reg.get')
+    assert valid(env)['adapters'][0]['plan']['country'] == 'US'
+    assert not [x for x in env['warnings'] if 'reg_country' in x]
+
+
+def test_reg_set_warns_once_for_an_unknown_country_row(monkeypatch):
+    # the rows are read before the hint, in the wait and after: the warning names the row once
+    fast(monkeypatch)
+    w = rows(follow='locked')
+    w['plan']['country'] = 0x110041
+    w['plan']['load'] = (LOAD, 0x110041)
+    env = caller(w)[0].call('reg.set', {'alpha2': 'US'}, allow=PER)
+    valid(env)
+    assert len([x for x in env['warnings'] if 'reg_country' in x and 'unknown:%d' % 0x110041 in x]) == 1, env
+
+
+def plan_null(env):
+    """The warnings of env that say why a plan is null."""
+    return [x for x in env['warnings'] if x.startswith('the plan of ') and ' is not read: ' in x]
+
+
+def others(env):
+    """The warnings of env but those."""
+    return [x for x in env['warnings'] if x not in plan_null(env)]
+
+
+def test_reg_get_without_the_rows_has_no_plan_and_says_why():
+    env = caller()[0].call('reg.get')
+    assert valid(env)['adapters'][0]['plan'] is None
+    why = plan_null(env)
+    assert len(why) == 1 and 'reg_chplan' in why[0] and 'reg_country' in why[0] and fake.PHY in why[0], env
+
+
+def test_without_the_facts_the_plan_is_not_read_and_the_warning_names_them(monkeypatch):
+    # this SDK's manifest cannot vouch for the rows' names: no row is read, nothing waits for one, the user-hint
+    # parameter is not read, and the warning names each missing fact
+    m = manifest(facts=False)
+    env = caller(rows(country='JP'), m)[0].call('reg.get')
+    assert valid(env)['adapters'][0]['plan'] is None
+    why = plan_null(env)
+    assert len(why) == 1, env
+    for f in ('counter reg_chplan', 'counter reg_country', 'param rtw_regd_user_hint'):
+        assert f in why[0], (f, why)
+    fast(monkeypatch)
+    c, t = caller(rows(follow='locked', user_hint='0'), m)
+    reads = []
+    read = t.read
+    t.read = lambda path: (reads.append(path), read(path))[1]
+    env = c.call('reg.set', {'alpha2': 'US'}, allow=PER)
+    r = valid(env)
+    assert [a['plan'] for a in r['adapters']] == [None]
+    assert len(plan_null(env)) == 1 and not [x for x in env['warnings'] if 'rtw_regd_user_hint is 0' in x], env
+    assert not [p for p in reads if p.endswith('/parameters/rtw_regd_user_hint')], reads
+
+
+def test_the_plan_is_read_under_the_names_the_catalog_gives():
+    # x-regplan names the rows (rule C3 pins them to the facts): a catalog naming other rows than the module
+    # reports reads no plan from the module's rows, and says so
+    rp = {'chplan': {'counter': 'reg_chplan2'}, 'country': {'counter': 'reg_country'},
+          'user_hint': {'param': 'rtw_regd_user_hint'}}
+    m = manifest(regplan=rp)
+    m.counters = dict(m.counters, counters=m.counters['counters'] + [dict(PLAN_FACTS['counters'][0],
+                                                                          name='reg_chplan2')])
+    env = caller(rows(country='JP'), m)[0].call('reg.get')
+    assert valid(env)['adapters'][0]['plan'] is None
+    assert len(plan_null(env)) == 1 and 'reg_chplan2' in plan_null(env)[0], env
 
 
 def test_reg_set_waits_for_the_rows_then_reads_the_channels(monkeypatch):
@@ -390,11 +499,19 @@ def test_reg_set_with_rtw_regd_user_hint_0_names_it_and_does_not_wait(monkeypatc
     t0 = clock.now
     env = c.call('reg.set', {'alpha2': 'US'}, allow=PER)
     w = plan_warning(env)
-    # the parameter is not in this SDK's manifest yet, so params.set would refuse it: the hint says how to set it, and
-    # that the country must be sent again after another (the kernel drops a hint for the country in force)
-    assert 'rtw_regd_user_hint is 0' in w and 'params.set' not in w
-    assert 'rtw_regd_user_hint=1' in w and 'reg.set 00' in w and 'reg.set US' in w
+    # the manifest has the parameter as live, so params.set sets it; the country must be sent again after another
+    # (the kernel drops a hint for the country in force)
+    assert 'rtw_regd_user_hint is 0' in w and 'params.set rtw_regd_user_hint 1' in w
+    assert 'reg.set 00' in w and 'reg.set US' in w
     assert clock.now - t0 < 0.5
+    # a manifest that has it as not live: params.set would refuse it, so the hint says how to set it otherwise
+    m = manifest()
+    m.params = dict(m.params, params=[dict(p, live=False) if p['name'] == 'rtw_regd_user_hint' else p
+                                      for p in m.params['params']])
+    c, t = caller(rows(user_hint='0'), m)
+    Clock(monkeypatch, t)
+    w = plan_warning(c.call('reg.set', {'alpha2': 'US'}, allow=PER))
+    assert 'rtw_regd_user_hint is 0' in w and 'params.set' not in w and 'rtw_regd_user_hint=1' in w
 
 
 def test_reg_set_on_a_suspended_adapter_names_both_causes(monkeypatch):
@@ -455,21 +572,15 @@ def test_reg_set_does_not_wait_for_rows_when_the_domain_is_another(monkeypatch):
     assert not [x for x in env['warnings'] if 'channel plan' in x]
 
 
-# module parameters the reg ops name in their text that the manifest does not carry yet: the driver's user-hint
-# change adds rtw_regd_user_hint; when api/params.json has it this test fails until the entry goes
-NOT_YET = {'rtw_regd_user_hint'}
-
-
 def test_every_module_parameter_the_reg_ops_name_is_one_the_manifest_has(monkeypatch):
     import re
-    known = set(p['name'] for p in M.params['params'])
-    assert not NOT_YET & known, 'the manifest has %s now: drop it from NOT_YET' % (NOT_YET & known)
+    known = set(p['name'] for p in MP.params['params'])
     fast(monkeypatch)
     env = caller()[0].call('reg.set', {'alpha2': 'US'}, allow=PER)  # a module without the plan rows
     texts = env['warnings'] + [M.methods[n][k] for n in ('reg.get', 'reg.set') for k in ('summary', 'description')]
     named = set(re.findall(r'\brtw_[a-z0-9_]+', ' '.join(texts)))
     assert named >= {'rtw_country_code', 'rtw_channel_plan'}
-    assert named - known <= NOT_YET, named - known - NOT_YET
+    assert named <= known, named - known
 
 
 def test_reg_set_sends_no_hint_when_its_read_back_cannot_fit(monkeypatch):
@@ -528,18 +639,3 @@ def test_reg_set_of_the_country_in_force_says_when_the_plan_is_not_it(monkeypatc
     env = c.call('reg.set', {'alpha2': 'DE'}, allow=PER)
     w = plan_warning(env)
     assert fake.PHY in w and 'reg.set 00' in w and 'reg.set DE' in w
-
-
-# the plan rows reg.set reads, named by the driver's user-hint change, which this tree's facts do not carry yet; when
-# api/counters.json has them this test fails until the entry goes, and from then on the facts pin the names
-ROWS_NOT_YET = {'reg_chplan', 'reg_country'}
-
-
-def test_the_plan_rows_and_their_parameter_are_the_facts_or_listed_as_not_yet():
-    from rtl8814au import op_reg
-    counters = set(c['name'] for c in M.counters['counters'])
-    params = set(p['name'] for p in M.params['params'])
-    assert not ROWS_NOT_YET & counters, 'api/counters.json has %s now: drop it from ROWS_NOT_YET' % (
-        ROWS_NOT_YET & counters)
-    assert set(op_reg.PLAN_ROWS) <= counters | ROWS_NOT_YET
-    assert op_reg.USER_HINT in params | NOT_YET
