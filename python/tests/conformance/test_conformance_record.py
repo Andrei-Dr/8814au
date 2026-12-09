@@ -731,6 +731,74 @@ class Regulatory(unittest.TestCase):
         self.assertIn('get_reg_dump_country', said)
         self.assertIn('NOT PUT BACK', said)
 
+    def lagging_rows(self, genl, lag_s=0.3):
+        """ethtool -S whose plan rows take the domain in force LAG_S after the kernel applied it (as the driver's
+        command thread does); reg_country is the letters (first * 256 + second), 0 for 00 (a plan by id)."""
+        seen = {'a2': None, 'at': 0.0, 'rows': None}
+
+        def code(a2):
+            return 0 if a2 == '00' else ord(a2[0]) * 256 + ord(a2[1])
+
+        def ethtool(ifname):
+            now = self.now[0]
+            if genl.alpha2 != seen['a2']:
+                seen['a2'], seen['at'] = genl.alpha2, now
+            if seen['rows'] is None or now - seen['at'] >= lag_s - 1e-9:
+                seen['rows'] = code(seen['a2'])
+            return ['tx_acked', 'reg_chplan', 'reg_country'], [7, 32, seen['rows']]
+        return ethtool
+
+    def latency(self):
+        with open(os.path.join(self.out, 'regulatory', 'reg_latency.json')) as f:
+            return json.load(f)
+
+    def test_each_hint_says_when_the_domain_and_then_the_plan_rows_took_it(self):
+        g = RegGenl()  # a hint is in force at the second GET_REG after it
+        rc, said = self.run_reg(g, ethtool=self.lagging_rows(g))
+        self.assertEqual(rc, 0, said)
+        lat = self.latency()
+        self.assertEqual([h['step'] for h in lat['hints']], ['country', 'repeat', 'world', 'restore'])
+        self.assertEqual((lat['poll_ms'], lat['rows_window_ms']), (20.0, 5000.0))
+        got = dict((h['step'], h) for h in lat['hints'])
+        for step in ('country', 'world', 'restore'):
+            self.assertAlmostEqual(got[step]['in_force_ms'], 20.0, places=0)
+            self.assertTrue(300.0 <= got[step]['rows_moved_ms'] <= 340.0, got[step])
+        # the same country again: in force from the start, and the rows have nothing to take
+        self.assertEqual((got['repeat']['in_force_ms'], got['repeat']['rows_moved_ms']), (0.0, None))
+        self.assertTrue(all(h['rows'] == 'read' for h in lat['hints']))
+        # the box's own domain is named nowhere in it
+        self.assertNotIn('FR', json.dumps(lat))
+        self.assertIn('hint latency (ms, in force / plan rows moved): country 20.0/', said)
+
+    def test_more_rounds_add_hint_latencies_only(self):
+        g = RegGenl()
+        rc, said = self.run_reg(g, ethtool=self.lagging_rows(g), extra=('--rounds', '3'))
+        self.assertEqual(rc, 0, said)
+        self.assertEqual(self.hints(g), ['DE', 'DE', '00', 'DE', '00', 'DE', '00', 'FR'])
+        self.assertEqual([h['step'] for h in self.latency()['hints']],
+                         ['country', 'repeat', 'world', 'country_2', 'world_2', 'country_3', 'world_3', 'restore'])
+        names = os.listdir(os.path.join(self.out, 'regulatory'))
+        self.assertFalse([n for n in names if '_2' in n or '_3' in n], names)
+        self.assertEqual(g.alpha2, 'FR')
+
+    def test_rounds_take_1_to_20_and_only_with_regulatory(self):
+        for extra in (('--rounds', '0'), ('--rounds', '21')):
+            g = RegGenl()
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                rc, _ = self.run_reg(g, extra=extra)
+            self.assertEqual((rc, self.hints(g)), (2, []))
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            rc = None
+            try:
+                record.main(['--out', self.out, '--snapshot', 'x', '--ifname', IFX, '--rounds', '2'], genl=RegGenl(),
+                            fs=RealFS(self.root), stdout=io.StringIO())
+            except SystemExit as e:
+                rc = e.code
+        self.assertEqual(rc, 2)
+        self.assertIn('--rounds', err.getvalue())
+
     def test_a_plan_country_other_than_the_one_chosen_or_00_is_scrubbed(self):
         g = RegGenl()
 

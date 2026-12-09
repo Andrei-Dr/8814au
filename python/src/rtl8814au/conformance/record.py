@@ -6,7 +6,7 @@
     python -m rtl8814au.conformance.record --out DIR --snapshot NAME --ifname IF
     python -m rtl8814au.conformance.record --out DIR --refusals station|monitor|width|vif|unprivileged --ifname IF
     python -m rtl8814au.conformance.record --out DIR --frames N [--wait-ms MS] --ifname IF
-    python -m rtl8814au.conformance.record --out DIR --regulatory COUNTRY --ifname IF
+    python -m rtl8814au.conformance.record --out DIR --regulatory COUNTRY [--rounds N] --ifname IF
     python -m rtl8814au.conformance.record --out DIR --txpower --ifname IF
     python -m rtl8814au.conformance.record --out DIR --txpower-up --level MBM --ifname IF
 
@@ -42,7 +42,9 @@ rows (ethtool -S reg_chplan, reg_country) and rtw_regd_user_hint before and
 after a user hint to COUNTRY, a repeat of it, a hint to 00, and the hint that
 restores the domain found; it exits 4 when that domain does not come back.
 Only COUNTRY and 00 stay in the fixtures; any other domain becomes ZZ (in
-REG_ALPHA2 and in the reg_country row).
+REG_ALPHA2 and in the reg_country row). Each hint's latency, from its ACK to
+the domain in force and to the plan rows moving, goes to reg_latency.json;
+--rounds N sends the COUNTRY and 00 hints N-1 more times for more samples.
 
 The sixth form SETS THE ADAPTER'S TX POWER and puts automatic back
 (Recorder.txpower): run it only as root, on a module with rtw_api, with IF
@@ -102,6 +104,12 @@ REG_WAIT_S, REG_POLL_S, REG_SETTLE_S = 5.0, 0.1, 2.0
 PLAN_ROWS = ('reg_chplan', 'reg_country')
 # a reg_country row naming neither the country chosen nor 00: 'ZZ' (a code ISO 3166 leaves to users, no country)
 REG_COUNTRY_SCRUBBED = ord('Z') * 256 + ord('Z')
+# hint latency (reg_latency.json, what reg.set's SETTLE_S / ROWS_WAIT_S are set from): from a hint's ACK, GET_REG and
+# the plan rows read every LAT_POLL_S until the domain is in force (at most REG_WAIT_S) and the rows moved (at most
+# LAT_ROWS_WINDOW_S after that, 2.5 times reg.set's ROWS_WAIT_S, so that a tail past it is seen); --rounds repeats
+# the country and 00 hints for more samples
+LAT_POLL_S, LAT_ROWS_WINDOW_S = 0.02, 5.0
+MAX_ROUNDS = 20
 # --txpower: limited and fixed ask for the lowest maximum of the adapter's enabled channels (its GET_WIPHY) less 3 dB,
 # a level every channel allows; then two levels the driver must refuse (cfg80211_rtw_set_txpower: EINVAL outside
 # -10000..10000 mBm): the largest NL80211_ATTR_WIPHY_TX_POWER_LEVEL carries (the kernel reads it as an int) and the
@@ -510,6 +518,14 @@ class Recorder(object):
             return None
         return dict((r, got.get(r)) for r in PLAN_ROWS)
 
+    def _rows_now(self, ifname):
+        """_rows for a latency sample: a read that fails (the interface went away) is no sample, never a stop, so
+        that a hint that puts the domain back is still sent and polled."""
+        try:
+            return self._rows(ifname)
+        except OSError:
+            return None
+
     def _plan(self, name, ifname):
         """The adapter's channel plan rows (ethtool -S, None for a module without them) and rtw_regd_user_hint.
         reg_country names a country as its letters (first * 256 + second): one other than the country chosen or 00
@@ -534,24 +550,43 @@ class Recorder(object):
                 raise SystemExit('%s: no replies (%s)' % (fx['fixture'], fx['error']))
         return out + [self._plan('reg_plan_' + tag, ifname)]
 
-    def _hint(self, tag, alpha2, sleep, clock):
-        """REQ_SET_REG ALPHA2 recorded, then GET_REG polled until ALPHA2 is in force (at most REG_WAIT_S) and
-        REG_SETTLE_S more. (fixture, in force)."""
+    def _hint(self, tag, alpha2, sleep, clock, ifname):
+        """REQ_SET_REG ALPHA2 recorded, then from its ACK GET_REG and IFNAME's plan rows polled every LAT_POLL_S
+        until ALPHA2 is in force (at most REG_WAIT_S) and the rows moved from what they were before the hint (at
+        most LAT_ROWS_WINDOW_S more), then REG_SETTLE_S more. Appends the step's latency to self.latency (times
+        only: no domain or row value). (fixture, in force)."""
+        rows0 = self._rows_now(ifname)
         fx = self.fixture('req_set_reg_' + tag, 'NL80211_CMD_REQ_SET_REG',
                           self._attr('NL80211_ATTR_REG_ALPHA2', alpha2.encode('ascii') + b'\0'))
+        lat = {'step': tag, 'error': fx['error']['errno_name'] if fx['error'] else None, 'in_force_ms': None,
+               'rows_moved_ms': None, 'rows': 'read' if rows0 is not None else 'absent'}
+        self.latency.append(lat)
         if fx['error'] is not None:
             return fx, False
-        end = clock() + REG_WAIT_S
-        while self._alpha2() != alpha2 and clock() < end:
-            sleep(REG_POLL_S)
+        t0 = clock()
+        rows_end = None
+        while True:
+            now = clock()
+            if lat['in_force_ms'] is None and self._alpha2() == alpha2:
+                lat['in_force_ms'] = round((now - t0) * 1000.0, 1)
+                rows_end = now + LAT_ROWS_WINDOW_S
+            if rows0 is not None and lat['rows_moved_ms'] is None and self._rows_now(ifname) not in (None, rows0):
+                lat['rows_moved_ms'] = round((now - t0) * 1000.0, 1)
+            if rows_end is None and now - t0 >= REG_WAIT_S:
+                break
+            if rows_end is not None and (rows0 is None or lat['rows_moved_ms'] is not None or now >= rows_end):
+                break
+            sleep(LAT_POLL_S)
         ok = self._alpha2() == alpha2
         sleep(REG_SETTLE_S)
         return fx, ok
 
-    def regulatory(self, country, ifname, sleep=time.sleep, clock=time.monotonic):
+    def regulatory(self, country, ifname, sleep=time.sleep, clock=time.monotonic, rounds=1):
         """The regulatory exchanges of a user hint, and the hint that puts the domain back (the fifth form). Refuses
         with nothing sent: not root, a COUNTRY that is not two capitals, or a domain in force that no user hint
-        restores (98, an intersection; 99, a driver's own). self.hints: [(step, in force)]; self.restored."""
+        restores (98, an intersection; 99, a driver's own). ROUNDS > 1 repeats the COUNTRY and 00 hints for their
+        latency only (steps country_N, world_N; no fixtures). self.hints: [(step, in force)]; self.latency: each
+        hint's latency (_hint); self.restored."""
         if not (COUNTRY_TEXT.match(country) and country.isupper()):
             raise SystemExit('--regulatory takes a country in two capitals, not %r; nothing sent' % country)
         if self.euid != 0:
@@ -567,23 +602,26 @@ class Recorder(object):
             raise SystemExit('the domain in force is %s, which no user hint restores; nothing sent' % before)
         self.scrubber.alpha2 = frozenset((country.encode('ascii'), b'00'))
         fixtures = self._reg_reads('before', wiphy, ours, ifname)
-        self.hints = []
+        self.hints, self.latency = [], []
         try:
             for tag, a2 in (('country', country), ('repeat', country), ('world', '00')):
-                fx, ok = self._hint(tag, a2, sleep, clock)
+                fx, ok = self._hint(tag, a2, sleep, clock, ifname)
                 self.hints.append((tag, ok))
                 fixtures.append(fx)
                 fixtures.extend(self._reg_reads(tag, wiphy, ours, ifname))
+            for n in range(2, rounds + 1):
+                for tag, a2 in (('country', country), ('world', '00')):
+                    self.hints.append(('%s_%d' % (tag, n), self._hint('%s_%d' % (tag, n), a2, sleep, clock, ifname)[1]))
         except BaseException as e:
             # a run that stops after a hint (a read that fails, an interrupt) still puts the domain found back;
             # main exits 4 when that fails too
             try:
-                self.restored = self._hint('restore', before, sleep, clock)[1]
+                self.restored = self._hint('restore', before, sleep, clock, ifname)[1]
             except SystemExit:
                 self.restored = False
             raise SystemExit('%s; the domain found put back: %s' % (str(e) or type(e).__name__,
                                                                    'yes' if self.restored else 'NO'))
-        fx, self.restored = self._hint('restore', before, sleep, clock)
+        fx, self.restored = self._hint('restore', before, sleep, clock, ifname)
         fixtures.append(fx)
         fixtures.append(self.fixture('get_reg_restore', 'NL80211_CMD_GET_REG'))
         return fixtures
@@ -885,10 +923,15 @@ def main(argv=None, genl=None, fs=None, ethtool=None, stdout=None, euid=None, rt
                     help='--txpower-up only, and required there: the fixed level in mBm, which the driver takes per '
                          'transmit path (a channel\'s maximum is the total); refused when above the maximum of the '
                          'channel IFNAME is on')
+    ap.add_argument('--rounds', type=int, metavar='N',
+                    help='--regulatory only: N rounds (1 to %d, default 1); each round after the first sends the '
+                         'country and 00 hints again for their latency (reg_latency.json) only' % MAX_ROUNDS)
     ap.add_argument('--wait-ms', type=int, default=5000, help='how long --frames listens at most (default 5000)')
     a = ap.parse_args(argv)
     if a.txpower_up != (a.level is not None):
         ap.error('--txpower-up needs --level MBM, and --level goes only with --txpower-up')
+    if a.rounds is not None and (not a.regulatory or not 1 <= a.rounds <= MAX_ROUNDS):
+        ap.error('--rounds goes only with --regulatory and takes 1 to %d' % MAX_ROUNDS)
     txk = 'txpower' if a.txpower else 'txpower_up' if a.txpower_up else None
     if (a.refusals or a.snapshot or a.frames or a.regulatory or txk) and (not a.ifname or a.golden):
         ap.error('--refusals, --snapshot, --frames, --regulatory, --txpower and --txpower-up need --ifname and take '
@@ -910,7 +953,8 @@ def main(argv=None, genl=None, fs=None, ethtool=None, stdout=None, euid=None, rt
         fixtures = r.snapshot(a.snapshot, a.ifname)
     elif a.regulatory:
         try:
-            fixtures = r.regulatory(a.regulatory, a.ifname, sleep=sleep or time.sleep, clock=clock or time.monotonic)
+            fixtures = r.regulatory(a.regulatory, a.ifname, sleep=sleep or time.sleep, clock=clock or time.monotonic,
+                                    rounds=a.rounds or 1)
         except SystemExit as e:
             if getattr(r, 'restored', None) is not False:
                 raise
@@ -966,6 +1010,16 @@ def main(argv=None, genl=None, fs=None, ethtool=None, stdout=None, euid=None, rt
             os.makedirs(os.path.join(a.out, sub), exist_ok=True)
             write_json(os.path.join(a.out, sub, fx['fixture'] + '.json'), fx)
     if a.regulatory:
+        # each hint's latency, times only (the domain found is named nowhere)
+        write_json(os.path.join(a.out, 'regulatory', 'reg_latency.json'), {
+            'fixture': 'reg_latency', 'source': 'recorded', 'kernel': r.kernel,
+            'poll_ms': LAT_POLL_S * 1000.0, 'in_force_window_ms': REG_WAIT_S * 1000.0,
+            'rows_window_ms': LAT_ROWS_WINDOW_S * 1000.0, 'hints': r.latency})
+
+        def ms(v):
+            return '-' if v is None else '%.1f' % v
+        out.write('hint latency (ms, in force / plan rows moved): %s\n' % ', '.join(
+            '%s %s/%s' % (h['step'], ms(h['in_force_ms']), ms(h['rows_moved_ms'])) for h in r.latency))
         out.write('hints in force: %s; the domain found put back: %s\n' % (
             ', '.join('%s %s' % (t, 'yes' if ok else 'NO') for t, ok in r.hints), 'yes' if r.restored else 'NO'))
     out.write('recorded %d fixtures%s; dropped at capture: %s\n' % (
