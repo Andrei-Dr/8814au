@@ -80,9 +80,9 @@ mutant "every frame with a PHY status gets a new reference" \
 mutant "the first MPDU is not marked as part of its A-MPDU" \
 	's/(\t\t\tst->ref\+\+;\n)\t\t\tout->in_ampdu = 1;\n/$1/'
 mutant "a follower is not marked as part of its A-MPDU" \
-	's/(\t\tout->have_phy = 1;\n)\t\tout->in_ampdu = 1;\n(\t\tout->phy = st->phy;)/$1$2/'
+	's/(\t\t\tout->have_phy = 1;\n)\t\t\tout->in_ampdu = 1;\n(\t\t\tout->phy = st->phy;)/$1$2/'
 mutant "a follower gets no fields" \
-	's/(\t\tout->in_ampdu = 1;\n)\t\tout->phy = st->phy;\n/$1/'
+	's/(\t\t\tout->in_ampdu = 1;\n)\t\t\tout->phy = st->phy;\n/$1/'
 mutant "the first MPDU's values are not kept for its followers" \
 	's/\t\tst->phy = f->phy;\n//'
 mutant "the channel of the first MPDU is not kept" \
@@ -149,6 +149,22 @@ mutant "the two counters of the debug build are each other's" \
 	's/(\tcase RTW_MON_AMPDU_NOBW:\n\t\treturn 1u << RTW_MON_AMPDU_CNT_)PHYST_NOBW;/$1NOPHYST_SINGLE;/; s/(\tcase RTW_MON_AMPDU_SINGLE:\n\t\treturn 1u << RTW_MON_AMPDU_CNT_)NOPHYST_SINGLE;/$1PHYST_NOBW;/'
 mutant "the counters are not in the order of their rows" \
 	's/(\tRTW_MON_AMPDU_CNT_HEAD,[^\n]*\n)(\tRTW_MON_AMPDU_CNT_HIT,[^\n]*\n)/$2$1/'
+
+# the default: a match gets nothing unless the user asked
+mutant "a match gets the first MPDU's fields whatever the parameter says" \
+	's/\t\tif \(reuse\) \{\n(\t\t\tout->have_phy = 1;)/\t\t{\n$1/'
+mutant "a match gets the first MPDU's fields only when the parameter is off" \
+	's/\t\tif \(reuse\) \{\n(\t\t\tout->have_phy = 1;)/\t\tif (!reuse) {\n$1/'
+mutant "without the parameter a match is still marked as part of the A-MPDU" \
+	's/(\t\tif \(reuse\) \{\n\t\t\tout->have_phy = 1;\n)(\t\t\tout->in_ampdu = 1;\n)(\t\t\tout->phy = st->phy;\n\t\t\})/$1$3\n$2/; s/\t\t\}\n\t\t\tout->in_ampdu = 1;\n/\t\t}\n\t\tout->in_ampdu = 1;\n/'
+mutant "without the parameter the first MPDU is not marked as part of its A-MPDU" \
+	's/(\t\t\tst->ref\+\+;\n)\t\t\tout->in_ampdu = 1;\n/$1\t\t\tout->in_ampdu = reuse;\n/'
+mutant "without the parameter the first MPDU gets no fields of its own" \
+	's/(\tif \(f->physt && f->bw_known\) \{\n[^\n]*\n)\t\tout->have_phy = 1;\n/$1\t\tout->have_phy = reuse;\n/'
+mutant "without the parameter a match is counted as an orphan" \
+	's/c = f->crc_err \? RTW_MON_AMPDU_HIT_BAD : RTW_MON_AMPDU_HIT;/c = !reuse ? RTW_MON_AMPDU_ORPHAN : f->crc_err ? RTW_MON_AMPDU_HIT_BAD : RTW_MON_AMPDU_HIT;/'
+mutant "without the parameter a match ends the A-MPDU it matched" \
+	's/(\t\t\tout->phy = st->phy;\n\t\t\})\n/$1 else {\n\t\t\tst->valid = 0;\n\t\t}\n/'
 
 rm -rf "$tmp"
 echo "$((total - fail)) of $total mutants killed"

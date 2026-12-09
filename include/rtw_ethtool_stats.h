@@ -237,16 +237,18 @@ RTW_STAT(mon_fcsfail_vif, gauge, interface, flag, policy, rtw_mon_fcsfail_asked(
 /*
  * Monitor mode: the A-MPDUs by what became of their PHY status
  * (rtw_mon_ampdu.h). The MAC hands the PHY status up with the first MPDU of
- * a PPDU only, so the other MPDUs of an A-MPDU get bandwidth and signal from
- * that one, and an A-MPDU whose first MPDU did not arrive is delivered
- * without them. Counted where the radiotap header is made, on the adapter's
- * interface, for every frame the MAC handed up in monitor mode. Raw counts:
- * the share of A-MPDUs that lost their first MPDU is at least
- * orphan_burst / (orphan_burst + head).
+ * a PPDU only. An MPDU behind it that has its transmitter, channel, rate and
+ * scrambler seed is a match (it gets that MPDU's bandwidth, signal and
+ * A-MPDU reference only with rtw_mon_ampdu_reuse=1), and an A-MPDU whose
+ * first MPDU did not arrive is seen as a run of MPDUs that match none.
+ * Counted the same way whatever the parameter says, where the radiotap
+ * header is made, on the adapter's interface, for every frame the MAC
+ * handed up in monitor mode. Raw counts: the share of A-MPDUs that lost
+ * their first MPDU is at least orphan_burst / (orphan_burst + head).
  */
 RTW_STAT(rx_mon_ampdu_head, counter, interface, PPDUs, air, rtw_mon_ampdu_read(rx, RTW_MON_AMPDU_CNT_HEAD))	/* monitor: A-MPDUs whose first delivered MPDU came with the PHY status, whatever its FCS */
-RTW_STAT(rx_mon_ampdu_hit, counter, interface, MPDUs, air, rtw_mon_ampdu_read(rx, RTW_MON_AMPDU_CNT_HIT))	/* monitor: MPDUs with a good FCS that took bandwidth and signal from the first MPDU of their A-MPDU: transmitter, channel, rate and scrambler seed match */
-RTW_STAT(rx_mon_ampdu_orphan, counter, interface, MPDUs, air, rtw_mon_ampdu_read(rx, RTW_MON_AMPDU_CNT_ORPHAN))	/* monitor: aggregated MPDUs with a good FCS delivered without bandwidth and signal: no PHY status of their own and no first MPDU that matches */
+RTW_STAT(rx_mon_ampdu_hit, counter, interface, MPDUs, air, rtw_mon_ampdu_read(rx, RTW_MON_AMPDU_CNT_HIT))	/* monitor: MPDUs with a good FCS and no PHY status of their own that match the first MPDU of the A-MPDU before them: transmitter, channel, rate and scrambler seed */
+RTW_STAT(rx_mon_ampdu_orphan, counter, interface, MPDUs, air, rtw_mon_ampdu_read(rx, RTW_MON_AMPDU_CNT_ORPHAN))	/* monitor: aggregated MPDUs with a good FCS, no PHY status of their own and no first MPDU that matches: without bandwidth and signal whatever rtw_mon_ampdu_reuse says */
 RTW_STAT(rx_mon_ampdu_orphan_burst, counter, interface, PPDUs, air, rtw_mon_ampdu_read(rx, RTW_MON_AMPDU_CNT_ORPHAN_BURST))	/* monitor: runs of such MPDUs with one transmitter, channel, rate and scrambler seed: A-MPDUs whose first MPDU did not arrive, a lower bound */
 
 #ifdef CONFIG_PROC_DEBUG

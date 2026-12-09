@@ -4845,9 +4845,11 @@ static sint fill_radiotap_hdr(_adapter *padapter, union recv_frame *precvframe, 
 
 	/*
 	 * Bandwidth and signal come from the PHY status, which only the first
-	 * MPDU of a PPDU carries. Which frames get them, the frame's own or
-	 * the ones its A-MPDU's first MPDU measured, is the rule of
-	 * rtw_mon_ampdu.h; a frame it gives none goes out without the fields.
+	 * MPDU of a PPDU carries. A frame gets its own; whether an MPDU without
+	 * one gets those of the first MPDU it matches is the rule of
+	 * rtw_mon_ampdu.h and the user's choice (rtw_mon_ampdu_reuse, off by
+	 * default: a match is a guess a sender can arrange). A frame the rule
+	 * gives none goes out without the fields.
 	 */
 	mf.physt = pattrib->physt ? 1 : 0;
 	mf.bw_known = pattrib->bw < CHANNEL_WIDTH_MAX;
@@ -4869,7 +4871,7 @@ static sint fill_radiotap_hdr(_adapter *padapter, union recv_frame *precvframe, 
 			pattrib->phy_info.rx_pwr, mf.phy.chain_signal);
 	}
 	/* and each frame is counted by what became of it (ethtool -S rx_mon_ampdu_*) */
-	rtw_mon_ampdu_count(precvpriv, rtw_mon_ampdu_step(&precvpriv->mon_ampdu, &mf, &mo));
+	rtw_mon_ampdu_count(precvpriv, rtw_mon_ampdu_step(&precvpriv->mon_ampdu, &mf, rtw_mon_ampdu_reuse != 0, &mo));
 	rtap.have_bw = mo.have_phy;
 	rtap.in_ampdu = mo.in_ampdu;
 	rtap.bw = mo.phy.bw;

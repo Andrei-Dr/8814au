@@ -4,16 +4,28 @@
  * and the count of those that got none.
  *
  * The MAC hands a PHY status (signal, bandwidth) to the host with the first
- * MPDU of a PPDU only. The other MPDUs of the same A-MPDU come without one.
- * The rule keeps what the first one measured and gives it to an MPDU that
- * follows only if transmitter, channel, rate and the PPDU's scrambler seed
- * all match, so that the rest of an A-MPDU whose first MPDU was lost does
- * not take the fields of the A-MPDU before it. A frame that neither has a
- * PHY status nor matches goes out without these fields.
+ * MPDU of a PPDU only. The other MPDUs of the same A-MPDU come without one,
+ * and nothing in the RX descriptor says which PPDU an MPDU belonged to. So a
+ * frame gets the fields it measured itself, and a frame without a PHY status
+ * of its own goes out without them and without an A-MPDU status (rtw88 and
+ * ath9k report no signal for such a frame either).
  *
- * An aggregated MPDU with a good FCS that goes out without them is an
- * orphan: its A-MPDU's first MPDU did not reach this path (lost on the air,
- * dropped by the MAC for its FCS, skipped by the walk of a USB transfer).
+ * The rule still keeps what the first MPDU measured and knows the MPDUs
+ * that follow with its transmitter, channel, rate and scrambler seed: a
+ * match. A match is a guess. When the first MPDU of the next PPDU does not
+ * arrive (lost on the air, dropped by the MAC for its FCS, skipped by the
+ * walk of a USB transfer), its MPDUs match the PPDU before them whenever the
+ * sender used the same rate and seed again, and a sender can arrange that.
+ * The fields and the A-MPDU reference of the first MPDU go to a match only
+ * where the user asked for the guess (@reuse, the module parameter
+ * rtw_mon_ampdu_reuse): then a capture shows signal and bandwidth on every
+ * MPDU of an A-MPDU, and a transmitter can put another PPDU's values on its
+ * frames.
+ *
+ * An aggregated MPDU with a good FCS, without a PHY status of its own, that
+ * is no match is an orphan: its A-MPDU's first MPDU did not reach this path
+ * (lost on the air, dropped by the MAC for its FCS, skipped by the walk of a
+ * USB transfer). It goes out without the fields whatever the user asked.
  * Orphans that follow each other with one transmitter, channel, rate and
  * seed are taken for one A-MPDU, a run. The classes below are what ethtool
  * -S counts (rx_mon_ampdu_*): raw counts, every ratio is the reader's.
@@ -71,8 +83,8 @@ struct rtw_mon_ampdu {
 
 /* what the frame's radiotap header gets */
 struct rtw_mon_ampdu_out {
-	u8 have_phy;		/* phy is known: the frame's own, or its A-MPDU's */
-	u8 in_ampdu;		/* MPDU of an A-MPDU whose first MPDU was seen */
+	u8 have_phy;		/* phy is known: the frame's own, or with reuse the first MPDU's it matches */
+	u8 in_ampdu;		/* ref is its A-MPDU's: a first MPDU, or with reuse a match */
 	struct rtw_mon_ampdu_phy phy;	/* all zero unless have_phy */
 	u32 ref;
 };
@@ -81,7 +93,7 @@ struct rtw_mon_ampdu_out {
 enum rtw_mon_ampdu_class {
 	RTW_MON_AMPDU_OWN,	/* its own PHY status; it opens no A-MPDU */
 	RTW_MON_AMPDU_HEAD,	/* its own PHY status, and it opens an A-MPDU */
-	RTW_MON_AMPDU_HIT,	/* no PHY status, FCS good: it takes the one of its A-MPDU */
+	RTW_MON_AMPDU_HIT,	/* no PHY status, FCS good: it matches the A-MPDU before it */
 	RTW_MON_AMPDU_HIT_BAD,	/* the same with an FCS error */
 	RTW_MON_AMPDU_ORPHAN_NEW,	/* an orphan, the first of a run */
 	RTW_MON_AMPDU_ORPHAN,	/* an orphan, a further one of the run */
@@ -136,12 +148,14 @@ static inline void rtw_mon_ampdu_key_set(struct rtw_mon_ampdu *st, const struct 
  * rtw_mon_ampdu_step - take one frame through the rule
  * @st: the interface's state
  * @f: the frame
+ * @reuse: a match gets the fields of the first MPDU it matches
  * @out: gets what the frame's radiotap header takes from the rule
  *
  * Call it once for every frame the monitor path delivers, in order.
  */
 static inline enum rtw_mon_ampdu_class
-rtw_mon_ampdu_step(struct rtw_mon_ampdu *st, const struct rtw_mon_ampdu_frame *f, struct rtw_mon_ampdu_out *out)
+rtw_mon_ampdu_step(struct rtw_mon_ampdu *st, const struct rtw_mon_ampdu_frame *f, bool reuse,
+		   struct rtw_mon_ampdu_out *out)
 {
 	enum rtw_mon_ampdu_class c;
 	unsigned int i;
@@ -169,9 +183,12 @@ rtw_mon_ampdu_step(struct rtw_mon_ampdu *st, const struct rtw_mon_ampdu_frame *f
 			c = RTW_MON_AMPDU_HEAD;
 		}
 	} else if (!f->physt && f->paggr && st->valid && rtw_mon_ampdu_key_eq(st, f)) {
-		out->have_phy = 1;
-		out->in_ampdu = 1;
-		out->phy = st->phy;
+		/* a match: counted as one either way, given the fields only on request */
+		if (reuse) {
+			out->have_phy = 1;
+			out->in_ampdu = 1;
+			out->phy = st->phy;
+		}
 		c = f->crc_err ? RTW_MON_AMPDU_HIT_BAD : RTW_MON_AMPDU_HIT;
 	} else {
 		/* whatever this frame is, the A-MPDU before it has ended */

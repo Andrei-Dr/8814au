@@ -18,7 +18,11 @@
 #      interface whose state the rule ran on; the counters are written by
 #      that count and read by ethtool -S only, and each row of
 #      rtw_ethtool_stats.h reads the counter of its own name, of the
-#      interface that is asked.
+#      interface that is asked;
+#   5. a match gets the fields of the first MPDU only when the user asked:
+#      the rule is told the module parameter rtw_mon_ampdu_reuse, which is
+#      off by default, cannot be written after the load, and is read nowhere
+#      else.
 #
 # Environment: ROOT (the driver source tree, default ../..), so that the
 # negative tests can run the audit on scratch trees.
@@ -34,6 +38,7 @@ audit() {
 	core=$root/core/rtw_recv.c
 	hdr=$root/include/rtw_recv.h
 	stats=$root/include/rtw_ethtool_stats.h
+	osi=$root/os_dep/linux/os_intfs.c
 
 	# 1. the frame, as the rule is told of it
 	awk '/^static sint fill_radiotap_hdr\(/ { p = 1 }
@@ -68,7 +73,7 @@ audit() {
 
 	# 2. one step, and what the radiotap header takes from it
 	awk '/^static sint fill_radiotap_hdr\(/ { p = 1 }
-	     p && /^\trtw_mon_ampdu_count\(precvpriv, rtw_mon_ampdu_step\(&precvpriv->mon_ampdu, &mf, &mo\)\);$/ { s = NR; ns++ }
+	     p && /^\trtw_mon_ampdu_count\(precvpriv, rtw_mon_ampdu_step\(&precvpriv->mon_ampdu, &mf, rtw_mon_ampdu_reuse != 0, &mo\)\);$/ { s = NR; ns++ }
 	     p && /rtw_mon_ampdu_step\(/ { na++ }
 	     p && /^\trtap\.have_bw = mo\.have_phy;$/ { a = NR }
 	     p && /^\trtap\.in_ampdu = mo\.in_ampdu;$/ { b = NR }
@@ -105,7 +110,7 @@ audit() {
 		echo "grep failed over the driver tree (rc $rc): the count of uses is not known"
 		return 1
 	}
-	n=$(printf '%s\n' "$all" | grep -Ev '^[[:space:]]*(/\*|\*)' | grep -Evc '^$|^	struct rtw_mon_ampdu mon_ampdu;$|^	rtw_mon_ampdu_count\(precvpriv, rtw_mon_ampdu_step\(&precvpriv->mon_ampdu, &mf, &mo\)\);$')
+	n=$(printf '%s\n' "$all" | grep -Ev '^[[:space:]]*(/\*|\*)' | grep -Evc '^$|^	struct rtw_mon_ampdu mon_ampdu;$|^	rtw_mon_ampdu_count\(precvpriv, rtw_mon_ampdu_step\(&precvpriv->mon_ampdu, &mf, rtw_mon_ampdu_reuse != 0, &mo\)\);$')
 	k=$(grep -c '^	struct rtw_mon_ampdu mon_ampdu;$' "$hdr")
 	[ "$n" = 0 ] && [ "$k" = 1 ] || {
 		echo "the state (recv_priv.mon_ampdu) is used in $n place(s) the audit does not know, or is not a member of recv_priv once ($k)"
@@ -160,6 +165,21 @@ audit() {
 			bad=1
 		}
 	done
+
+	# 5. the parameter: off unless asked, fixed at the load, one reader
+	a=$(grep -c '^int rtw_mon_ampdu_reuse;$' "$osi")
+	b=$(grep -c '^module_param(rtw_mon_ampdu_reuse, int, 0444);$' "$osi")
+	# shellcheck disable=SC2086
+	all=$(grep -rhE '\brtw_mon_ampdu_reuse\b' $dirs); rc=$?
+	[ $rc -le 1 ] || {
+		echo "grep failed over the driver tree (rc $rc): the uses of the parameter are not known"
+		return 1
+	}
+	n=$(printf '%s\n' "$all" | grep -Ev '^[[:space:]]*(/\*|\*)' | grep -Evc '^$|^int rtw_mon_ampdu_reuse;$|^module_param\(rtw_mon_ampdu_reuse, int, 0444\);$|^MODULE_PARM_DESC\(rtw_mon_ampdu_reuse, |^extern int rtw_mon_ampdu_reuse;$|^	rtw_mon_ampdu_count\(precvpriv, rtw_mon_ampdu_step\(&precvpriv->mon_ampdu, &mf, rtw_mon_ampdu_reuse != 0, &mo\)\);$|^RTW_STAT\(rx_mon_ampdu_orphan, ')
+	[ "$a" = 1 ] && [ "$b" = 1 ] && [ "$n" = 0 ] || {
+		echo "the parameter rtw_mon_ampdu_reuse must be defined once without a value (off: $a), read-only after the load ($b), and used by the rule's one call only ($n other uses)"
+		bad=1
+	}
 	return $bad
 }
 
@@ -168,7 +188,7 @@ selftest() {
 	trap 'rm -rf "$t"' EXIT
 	fail=0 total=0
 	src=$here/../..
-	files="core/rtw_recv.c include/rtw_recv.h include/rtw_ethtool_stats.h os_dep/linux/recv_linux.c"
+	files="core/rtw_recv.c include/rtw_recv.h include/rtw_ethtool_stats.h os_dep/linux/recv_linux.c os_dep/linux/os_intfs.c"
 	neg() { # neg <name> <file> <perl substitution>: the audit must fail on the changed tree
 		total=$((total + 1))
 		rm -rf "$t/core" "$t/include" "$t/os_dep"
@@ -193,10 +213,10 @@ selftest() {
 	neg "the rule is not told the scrambler seed" $C 's/\tmf\.scrambler = pattrib->scrambler;\n//'
 	neg "a frame without a PHY status is given a signal of its own" $C 's/\tif \(mf\.physt && mf\.bw_known\) \{\n(\t\tmf\.phy\.bw = pattrib->bw;)/\t{\n$1/'
 	neg "the frame is described on top of what the stack held" $C 's/\t_rtw_memset\(&mf, 0, sizeof\(mf\)\);\n//'
-	neg "the frame is not taken through the rule" $C 's/\trtw_mon_ampdu_count\(precvpriv, rtw_mon_ampdu_step\(&precvpriv->mon_ampdu, &mf, &mo\)\);\n//'
-	neg "the frame is taken through the rule twice" $C 's/(\trtw_mon_ampdu_count\(precvpriv, rtw_mon_ampdu_step\(&precvpriv->mon_ampdu, &mf, &mo\)\);\n)/$1$1/'
-	neg "the rule runs on the state of the primary adapter" $C 's/rtw_mon_ampdu_step\(&precvpriv->mon_ampdu, &mf, &mo\)\);/rtw_mon_ampdu_step(\&adapter_to_dvobj(padapter)->padapters[0]->recvpriv.mon_ampdu, \&mf, \&mo));/'
-	neg "the frame is taken through the rule and not counted" $C 's/\trtw_mon_ampdu_count\(precvpriv, (rtw_mon_ampdu_step\(&precvpriv->mon_ampdu, &mf, &mo\))\);/\t$1;/'
+	neg "the frame is not taken through the rule" $C 's/\trtw_mon_ampdu_count\(precvpriv, rtw_mon_ampdu_step\(&precvpriv->mon_ampdu, &mf, rtw_mon_ampdu_reuse != 0, &mo\)\);\n//'
+	neg "the frame is taken through the rule twice" $C 's/(\trtw_mon_ampdu_count\(precvpriv, rtw_mon_ampdu_step\(&precvpriv->mon_ampdu, &mf, rtw_mon_ampdu_reuse != 0, &mo\)\);\n)/$1$1/'
+	neg "the rule runs on the state of the primary adapter" $C 's/rtw_mon_ampdu_step\(&precvpriv->mon_ampdu, &mf, rtw_mon_ampdu_reuse != 0, &mo\)\);/rtw_mon_ampdu_step(\&adapter_to_dvobj(padapter)->padapters[0]->recvpriv.mon_ampdu, \&mf, rtw_mon_ampdu_reuse != 0, \&mo));/'
+	neg "the frame is taken through the rule and not counted" $C 's/\trtw_mon_ampdu_count\(precvpriv, (rtw_mon_ampdu_step\(&precvpriv->mon_ampdu, &mf, rtw_mon_ampdu_reuse != 0, &mo\))\);/\t$1;/'
 	neg "the frame is counted on the primary adapter" $C 's/rtw_mon_ampdu_count\(precvpriv, rtw_mon_ampdu_step/rtw_mon_ampdu_count(\&adapter_to_dvobj(padapter)->padapters[0]->recvpriv, rtw_mon_ampdu_step/'
 	neg "a frame the stack refused is counted a second time" $C 's/(int recv_frame_monitor\(_adapter \*padapter, union recv_frame \*rframe\)\n\{\n)/$1\trtw_mon_ampdu_count(\&padapter->recvpriv, RTW_MON_AMPDU_ORPHAN);\n/'
 	H=include/rtw_recv.h
@@ -204,6 +224,12 @@ selftest() {
 	neg "the count moves the first counter whatever the class" $H 's/atomic64_add\(1, &recvpriv->mon_ampdu_cnt\[i\]\);/atomic64_add(1, \&recvpriv->mon_ampdu_cnt[0]);/'
 	neg "the count does not go by the rule" $H 's/\tunsigned int which = rtw_mon_ampdu_counted\(c\);/\tunsigned int which = 1u << c;/'
 	neg "a counter is reset from another file" os_dep/linux/recv_linux.c 's/\A/static void elsewhere(struct recv_priv *precvpriv)\n{\n\tatomic64_set(\&precvpriv->mon_ampdu_cnt[0], 0);\n}\n\n/'
+	O=os_dep/linux/os_intfs.c
+	neg "a match gets the first MPDU's fields by default" $O 's/^int rtw_mon_ampdu_reuse;$/int rtw_mon_ampdu_reuse = 1;/m'
+	neg "the parameter can be written while frames flow" $O 's/^module_param\(rtw_mon_ampdu_reuse, int, 0444\);$/module_param(rtw_mon_ampdu_reuse, int, 0644);/m'
+	neg "the rule is told to reuse whatever the parameter says" $C 's/&mf, rtw_mon_ampdu_reuse != 0, &mo\)\);/\&mf, true, \&mo));/'
+	neg "the rule is told to reuse unless the parameter is set" $C 's/&mf, rtw_mon_ampdu_reuse != 0, &mo\)\);/\&mf, rtw_mon_ampdu_reuse == 0, \&mo));/'
+	neg "the parameter is read a second time, for another decision" $C 's/(\trtap\.rate = pattrib->data_rate;\n)/$1\tif (rtw_mon_ampdu_reuse)\n\t\trtap.in_ampdu = mf.paggr;\n/'
 	S=include/rtw_ethtool_stats.h
 	neg "ethtool -S reports the first MPDUs as matches" $S 's/(RTW_STAT\(rx_mon_ampdu_hit,[^\n]*RTW_MON_AMPDU_CNT_)HIT\)\)/$1HEAD))/'
 	neg "ethtool -S reports the orphans as runs of them" $S 's/(RTW_STAT\(rx_mon_ampdu_orphan,[^\n]*RTW_MON_AMPDU_CNT_)ORPHAN\)\)/$1ORPHAN_BURST))/'

@@ -165,6 +165,19 @@ int rtw_dynamic_agg_enable = 1;
 module_param(rtw_dynamic_agg_enable, int, 0644);
 
 /*
+ * Monitor mode: only the first MPDU of an A-MPDU arrives with a PHY status.
+ * By default the MPDUs behind it are delivered without signal, bandwidth and
+ * A-MPDU status. 1 gives them the values and the A-MPDU reference of the
+ * first MPDU that has their transmitter, channel, rate and scrambler seed
+ * (rtw_mon_ampdu.h): right for a sender that does not repeat a seed, and a
+ * way for one that does to put another PPDU's signal on its frames. Set at
+ * the load only; read once per delivered frame.
+ */
+int rtw_mon_ampdu_reuse;
+module_param(rtw_mon_ampdu_reuse, int, 0444);
+MODULE_PARM_DESC(rtw_mon_ampdu_reuse, "Monitor mode: 1 = an MPDU of an A-MPDU without a PHY status of its own gets signal, bandwidth and A-MPDU status of the first MPDU with its transmitter, channel, rate and scrambler seed, a match a sender can arrange (default 0: it gets none; set at load only)");
+
+/*
  * The driver asks the firmware for a station's TX counts on its own, often
  * enough that none of the 16-bit counts is lost (include/rtw_txrpt_req.h).
  * 0: only a reader's query asks, and the totals are a lower bound when more

@@ -8,9 +8,13 @@
  *   - a frame with a PHY status and a known bandwidth gets its own values,
  *     and an aggregated one with a transmitter address opens an A-MPDU: a new
  *     A-MPDU reference;
- *   - an aggregated frame without a PHY status gets the values of the A-MPDU
- *     before it only when transmitter, channel, rate and scrambler seed all
- *     match, one case per single difference;
+ *   - an aggregated frame without a PHY status matches the A-MPDU before it
+ *     only when transmitter, channel, rate and scrambler seed all match, one
+ *     case per single difference;
+ *   - a match gets the values of the first MPDU only when the caller asks
+ *     (reuse, the module parameter rtw_mon_ampdu_reuse); without it a frame
+ *     gets what it measured itself or nothing, whatever came before it, and
+ *     the classes, the counters and the state are the same either way;
  *   - any other frame gets none, and ends the A-MPDU before it: what follows
  *     it does not match either;
  *   - what became of each frame, which is what ethtool -S counts: a first
@@ -98,17 +102,17 @@ static void test_own_and_head(void)
 	struct rtw_mon_ampdu_frame f = head();
 
 	memset(&st, 0, sizeof(st));
-	CHECK(rtw_mon_ampdu_step(&st, &f, &o) == RTW_MON_AMPDU_HEAD, "an aggregated frame with a PHY status and a transmitter does not open an A-MPDU");
+	CHECK(rtw_mon_ampdu_step(&st, &f, true, &o) == RTW_MON_AMPDU_HEAD, "an aggregated frame with a PHY status and a transmitter does not open an A-MPDU");
 	CHECK(o.have_phy && o.in_ampdu && phy_eq(&o.phy, &f.phy) && o.ref == 1, "the first MPDU does not get its own values and reference 1 (have %d in %d ref %u)", o.have_phy, o.in_ampdu, o.ref);
-	CHECK(rtw_mon_ampdu_step(&st, &f, &o) == RTW_MON_AMPDU_HEAD && o.ref == 2, "a second first MPDU does not get a new reference (%u)", o.ref);
+	CHECK(rtw_mon_ampdu_step(&st, &f, true, &o) == RTW_MON_AMPDU_HEAD && o.ref == 2, "a second first MPDU does not get a new reference (%u)", o.ref);
 
 	f.paggr = 0;
-	CHECK(rtw_mon_ampdu_step(&st, &f, &o) == RTW_MON_AMPDU_OWN, "a frame that is not aggregated opens an A-MPDU");
+	CHECK(rtw_mon_ampdu_step(&st, &f, true, &o) == RTW_MON_AMPDU_OWN, "a frame that is not aggregated opens an A-MPDU");
 	CHECK(o.have_phy && !o.in_ampdu && phy_eq(&o.phy, &f.phy) && o.ref == 2, "a frame that is not aggregated: have %d in %d ref %u", o.have_phy, o.in_ampdu, o.ref);
 
 	f = head();
 	f.ta = NULL;
-	CHECK(rtw_mon_ampdu_step(&st, &f, &o) == RTW_MON_AMPDU_OWN, "a frame without a transmitter address opens an A-MPDU");
+	CHECK(rtw_mon_ampdu_step(&st, &f, true, &o) == RTW_MON_AMPDU_OWN, "a frame without a transmitter address opens an A-MPDU");
 	CHECK(o.have_phy && !o.in_ampdu && o.ref == 2, "a frame without a transmitter address: have %d in %d ref %u", o.have_phy, o.in_ampdu, o.ref);
 }
 
@@ -120,9 +124,9 @@ static void test_hit(void)
 	int i;
 
 	memset(&st, 0, sizeof(st));
-	rtw_mon_ampdu_step(&st, &h, &o);
+	rtw_mon_ampdu_step(&st, &h, true, &o);
 	for (i = 0; i < 3; i++) {
-		CHECK(rtw_mon_ampdu_step(&st, &f, &o) == RTW_MON_AMPDU_HIT, "follower %d does not match its A-MPDU", i);
+		CHECK(rtw_mon_ampdu_step(&st, &f, true, &o) == RTW_MON_AMPDU_HIT, "follower %d does not match its A-MPDU", i);
 		CHECK(o.have_phy && o.in_ampdu && phy_eq(&o.phy, &h.phy) && o.ref == 1, "follower %d does not get the first MPDU's values and reference", i);
 	}
 }
@@ -155,10 +159,10 @@ static void test_miss(void)
 		case 6: f.physt = 1; f.bw_known = 0; break;
 		}
 		memset(&st, 0, sizeof(st));
-		rtw_mon_ampdu_step(&st, &h, &o);
-		CHECK(rtw_mon_ampdu_step(&st, &f, &o) == is[k], "%s: the frame is taken for one of the A-MPDU, or for another kind of frame", what[k]);
+		rtw_mon_ampdu_step(&st, &h, true, &o);
+		CHECK(rtw_mon_ampdu_step(&st, &f, true, &o) == is[k], "%s: the frame is taken for one of the A-MPDU, or for another kind of frame", what[k]);
 		CHECK(!o.have_phy && !o.in_ampdu && phy_zero(&o.phy) && o.ref == 1, "%s: the frame gets fields (have %d in %d)", what[k], o.have_phy, o.in_ampdu);
-		CHECK(rtw_mon_ampdu_step(&st, &g, &o) == RTW_MON_AMPDU_ORPHAN_NEW && !o.have_phy, "%s: the A-MPDU goes on behind the frame that ended it", what[k]);
+		CHECK(rtw_mon_ampdu_step(&st, &g, true, &o) == RTW_MON_AMPDU_ORPHAN_NEW && !o.have_phy, "%s: the A-MPDU goes on behind the frame that ended it", what[k]);
 	}
 }
 
@@ -170,15 +174,38 @@ static void test_no_head(void)
 	struct rtw_mon_ampdu_frame h = head(), f = follower();
 
 	memset(&st, 0, sizeof(st));
-	CHECK(rtw_mon_ampdu_step(&st, &f, &o) == RTW_MON_AMPDU_ORPHAN_NEW && !o.have_phy && o.ref == 0, "a follower without a first MPDU gets fields");
+	CHECK(rtw_mon_ampdu_step(&st, &f, true, &o) == RTW_MON_AMPDU_ORPHAN_NEW && !o.have_phy && o.ref == 0, "a follower without a first MPDU gets fields");
 	h.paggr = 0;
-	rtw_mon_ampdu_step(&st, &h, &o);
-	CHECK(rtw_mon_ampdu_step(&st, &f, &o) == RTW_MON_AMPDU_ORPHAN_NEW && !o.have_phy, "a follower behind a frame that is not aggregated takes its fields");
+	rtw_mon_ampdu_step(&st, &h, true, &o);
+	CHECK(rtw_mon_ampdu_step(&st, &f, true, &o) == RTW_MON_AMPDU_ORPHAN_NEW && !o.have_phy, "a follower behind a frame that is not aggregated takes its fields");
 	h = head();
 	h.ta = NULL;
-	rtw_mon_ampdu_step(&st, &h, &o);
+	rtw_mon_ampdu_step(&st, &h, true, &o);
 	f.ta = TA_A;
-	CHECK(rtw_mon_ampdu_step(&st, &f, &o) == RTW_MON_AMPDU_ORPHAN_NEW && !o.have_phy, "a follower behind a frame without a transmitter address takes its fields");
+	CHECK(rtw_mon_ampdu_step(&st, &f, true, &o) == RTW_MON_AMPDU_ORPHAN_NEW && !o.have_phy, "a follower behind a frame without a transmitter address takes its fields");
+}
+
+/* the default: a match is known and counted, and gets nothing */
+static void test_no_reuse(void)
+{
+	struct rtw_mon_ampdu st;
+	struct rtw_mon_ampdu_out o;
+	struct rtw_mon_ampdu_frame h = head(), f = follower(), b = follower();
+	int i;
+
+	memset(&st, 0, sizeof(st));
+	CHECK(rtw_mon_ampdu_step(&st, &h, false, &o) == RTW_MON_AMPDU_HEAD && o.have_phy && o.in_ampdu && phy_eq(&o.phy, &h.phy) && o.ref == 1,
+	      "without reuse the first MPDU does not get its own values, mark and reference");
+	for (i = 0; i < 3; i++) {
+		CHECK(rtw_mon_ampdu_step(&st, &f, false, &o) == RTW_MON_AMPDU_HIT, "without reuse follower %d is not known as a match", i);
+		CHECK(!o.have_phy && !o.in_ampdu && phy_zero(&o.phy) && o.ref == 1, "without reuse follower %d gets fields of the first MPDU (have %d in %d)", i, o.have_phy, o.in_ampdu);
+	}
+	b.crc_err = 1;
+	CHECK(rtw_mon_ampdu_step(&st, &b, false, &o) == RTW_MON_AMPDU_HIT_BAD && !o.have_phy && !o.in_ampdu && phy_zero(&o.phy),
+	      "without reuse a follower with an FCS error gets fields of the first MPDU");
+	/* the same frames with reuse: the fields, and nothing else differs */
+	CHECK(rtw_mon_ampdu_step(&st, &f, true, &o) == RTW_MON_AMPDU_HIT && o.have_phy && o.in_ampdu && phy_eq(&o.phy, &h.phy) && o.ref == 1,
+	      "with reuse a follower does not get the first MPDU's values");
 }
 
 /* the frames of an A-MPDU whose first MPDU did not arrive: one run, however many of them */
@@ -194,11 +221,11 @@ static void test_orphan_runs(void)
 	int i;
 
 	memset(&st, 0, sizeof(st));
-	rtw_mon_ampdu_step(&st, &h, &o);
+	rtw_mon_ampdu_step(&st, &h, true, &o);
 	f.scrambler = 9;	/* the next A-MPDU of the same transmitter; its first MPDU is missing */
-	CHECK(rtw_mon_ampdu_step(&st, &f, &o) == RTW_MON_AMPDU_ORPHAN_NEW, "the first orphan does not open a run");
+	CHECK(rtw_mon_ampdu_step(&st, &f, true, &o) == RTW_MON_AMPDU_ORPHAN_NEW, "the first orphan does not open a run");
 	for (i = 0; i < 3; i++)
-		CHECK(rtw_mon_ampdu_step(&st, &f, &o) == RTW_MON_AMPDU_ORPHAN && !o.have_phy && !o.in_ampdu, "orphan %d of the run opens another run, or gets fields", i + 2);
+		CHECK(rtw_mon_ampdu_step(&st, &f, true, &o) == RTW_MON_AMPDU_ORPHAN && !o.have_phy && !o.in_ampdu, "orphan %d of the run opens another run, or gets fields", i + 2);
 
 	/* one difference at a time: another run, and the old one does not come back */
 	for (k = 0; k < ARRAY_SIZE(what); k++) {
@@ -210,20 +237,20 @@ static void test_orphan_runs(void)
 		case 2: g.rate = 0x2d; break;
 		case 3: g.scrambler = 10; break;
 		}
-		rtw_mon_ampdu_step(&st, &f, &o);
-		CHECK(rtw_mon_ampdu_step(&st, &g, &o) == RTW_MON_AMPDU_ORPHAN_NEW, "%s: the orphan is taken for one of the run before it", what[k]);
-		CHECK(rtw_mon_ampdu_step(&st, &g, &o) == RTW_MON_AMPDU_ORPHAN, "%s: the second orphan of the new run opens a third", what[k]);
-		CHECK(rtw_mon_ampdu_step(&st, &f, &o) == RTW_MON_AMPDU_ORPHAN_NEW, "%s: the run before comes back", what[k]);
+		rtw_mon_ampdu_step(&st, &f, true, &o);
+		CHECK(rtw_mon_ampdu_step(&st, &g, true, &o) == RTW_MON_AMPDU_ORPHAN_NEW, "%s: the orphan is taken for one of the run before it", what[k]);
+		CHECK(rtw_mon_ampdu_step(&st, &g, true, &o) == RTW_MON_AMPDU_ORPHAN, "%s: the second orphan of the new run opens a third", what[k]);
+		CHECK(rtw_mon_ampdu_step(&st, &f, true, &o) == RTW_MON_AMPDU_ORPHAN_NEW, "%s: the run before comes back", what[k]);
 	}
 
 	/* an orphan without a transmitter address is a run of its own, each time */
 	memset(&st, 0, sizeof(st));
 	g = f;
 	g.ta = NULL;
-	rtw_mon_ampdu_step(&st, &f, &o);
-	CHECK(rtw_mon_ampdu_step(&st, &g, &o) == RTW_MON_AMPDU_ORPHAN_NEW, "an orphan without a transmitter address joins the run before it");
-	CHECK(rtw_mon_ampdu_step(&st, &g, &o) == RTW_MON_AMPDU_ORPHAN_NEW, "two orphans without a transmitter address are one run");
-	CHECK(rtw_mon_ampdu_step(&st, &f, &o) == RTW_MON_AMPDU_ORPHAN_NEW, "a run goes on behind an orphan without a transmitter address");
+	rtw_mon_ampdu_step(&st, &f, true, &o);
+	CHECK(rtw_mon_ampdu_step(&st, &g, true, &o) == RTW_MON_AMPDU_ORPHAN_NEW, "an orphan without a transmitter address joins the run before it");
+	CHECK(rtw_mon_ampdu_step(&st, &g, true, &o) == RTW_MON_AMPDU_ORPHAN_NEW, "two orphans without a transmitter address are one run");
+	CHECK(rtw_mon_ampdu_step(&st, &f, true, &o) == RTW_MON_AMPDU_ORPHAN_NEW, "a run goes on behind an orphan without a transmitter address");
 
 	/* what ends a run: any frame with a PHY status, and a frame that is not aggregated */
 	for (k = 0; k < 4; k++) {
@@ -233,8 +260,8 @@ static void test_orphan_runs(void)
 		};
 
 		memset(&st, 0, sizeof(st));
-		rtw_mon_ampdu_step(&st, &f, &o);
-		rtw_mon_ampdu_step(&st, &f, &o);
+		rtw_mon_ampdu_step(&st, &f, true, &o);
+		rtw_mon_ampdu_step(&st, &f, true, &o);
 		g = head();
 		g.ta = TA_B;
 		switch (k) {
@@ -242,8 +269,8 @@ static void test_orphan_runs(void)
 		case 2: g.bw_known = 0; break;
 		case 3: g = f; g.paggr = 0; break;
 		}
-		rtw_mon_ampdu_step(&st, &g, &o);
-		CHECK(rtw_mon_ampdu_step(&st, &f, &o) == RTW_MON_AMPDU_ORPHAN_NEW, "%s does not end the run of orphans before it", ender[k]);
+		rtw_mon_ampdu_step(&st, &g, true, &o);
+		CHECK(rtw_mon_ampdu_step(&st, &f, true, &o) == RTW_MON_AMPDU_ORPHAN_NEW, "%s does not end the run of orphans before it", ender[k]);
 	}
 }
 
@@ -257,25 +284,25 @@ static void test_bad_fcs(void)
 	/* a first MPDU with an FCS error still opens its A-MPDU: its PHY status was measured on this PPDU */
 	memset(&st, 0, sizeof(st));
 	h.crc_err = 1;
-	CHECK(rtw_mon_ampdu_step(&st, &h, &o) == RTW_MON_AMPDU_HEAD && o.have_phy && o.in_ampdu, "a first MPDU with an FCS error opens no A-MPDU");
+	CHECK(rtw_mon_ampdu_step(&st, &h, true, &o) == RTW_MON_AMPDU_HEAD && o.have_phy && o.in_ampdu, "a first MPDU with an FCS error opens no A-MPDU");
 	/* a follower with an FCS error whose key still matches takes the fields, as a class of its own */
 	b.crc_err = 1;
-	CHECK(rtw_mon_ampdu_step(&st, &b, &o) == RTW_MON_AMPDU_HIT_BAD && o.have_phy && o.in_ampdu && phy_eq(&o.phy, &h.phy), "a follower with an FCS error that matches does not take the fields as one");
-	CHECK(rtw_mon_ampdu_step(&st, &f, &o) == RTW_MON_AMPDU_HIT, "a good follower behind a bad one that matched does not match");
+	CHECK(rtw_mon_ampdu_step(&st, &b, true, &o) == RTW_MON_AMPDU_HIT_BAD && o.have_phy && o.in_ampdu && phy_eq(&o.phy, &h.phy), "a follower with an FCS error that matches does not take the fields as one");
+	CHECK(rtw_mon_ampdu_step(&st, &f, true, &o) == RTW_MON_AMPDU_HIT, "a good follower behind a bad one that matched does not match");
 
 	/* one that matches nothing is no orphan; it ends the A-MPDU, as before, and no run of orphans */
 	x = b;
 	x.ta = TA_B;
-	CHECK(rtw_mon_ampdu_step(&st, &x, &o) == RTW_MON_AMPDU_NONE && !o.have_phy, "a frame with an FCS error that matches nothing is counted as an orphan, or gets fields");
-	CHECK(rtw_mon_ampdu_step(&st, &f, &o) == RTW_MON_AMPDU_ORPHAN_NEW, "the A-MPDU goes on behind a frame with an FCS error that did not match");
-	CHECK(rtw_mon_ampdu_step(&st, &x, &o) == RTW_MON_AMPDU_NONE, "a frame with an FCS error between two orphans is an orphan");
-	CHECK(rtw_mon_ampdu_step(&st, &f, &o) == RTW_MON_AMPDU_ORPHAN, "a frame with an FCS error ends the run of orphans around it");
+	CHECK(rtw_mon_ampdu_step(&st, &x, true, &o) == RTW_MON_AMPDU_NONE && !o.have_phy, "a frame with an FCS error that matches nothing is counted as an orphan, or gets fields");
+	CHECK(rtw_mon_ampdu_step(&st, &f, true, &o) == RTW_MON_AMPDU_ORPHAN_NEW, "the A-MPDU goes on behind a frame with an FCS error that did not match");
+	CHECK(rtw_mon_ampdu_step(&st, &x, true, &o) == RTW_MON_AMPDU_NONE, "a frame with an FCS error between two orphans is an orphan");
+	CHECK(rtw_mon_ampdu_step(&st, &f, true, &o) == RTW_MON_AMPDU_ORPHAN, "a frame with an FCS error ends the run of orphans around it");
 	/* and its key is not taken for a run's */
 	x.scrambler = 9;
 	memset(&st, 0, sizeof(st));
-	rtw_mon_ampdu_step(&st, &x, &o);
+	rtw_mon_ampdu_step(&st, &x, true, &o);
 	x.crc_err = 0;
-	CHECK(rtw_mon_ampdu_step(&st, &x, &o) == RTW_MON_AMPDU_ORPHAN_NEW, "a frame with an FCS error opened a run of orphans");
+	CHECK(rtw_mon_ampdu_step(&st, &x, true, &o) == RTW_MON_AMPDU_ORPHAN_NEW, "a frame with an FCS error opened a run of orphans");
 }
 
 /* which counters each class moves */
@@ -476,7 +503,7 @@ static void rnd_frame(struct rtw_mon_ampdu_frame *f)
 
 static void test_against_the_old_code(void)
 {
-	struct rtw_mon_ampdu st;
+	struct rtw_mon_ampdu st, st0;
 	struct old_state os;
 	struct model mo;
 	unsigned long n, cnt[RTW_MON_AMPDU_NONE + 1];
@@ -484,6 +511,7 @@ static void test_against_the_old_code(void)
 	unsigned int i;
 
 	memset(&st, 0, sizeof(st));
+	memset(&st0, 0, sizeof(st0));
 	memset(&os, 0, sizeof(os));
 	memset(&mo, 0, sizeof(mo));
 	memset(cnt, 0, sizeof(cnt));
@@ -498,7 +526,7 @@ static void test_against_the_old_code(void)
 		rnd_frame(&f);
 		old_step(&os, &f, &oo);
 		want = model_step(&mo, &f);
-		c = rtw_mon_ampdu_step(&st, &f, &o);
+		c = rtw_mon_ampdu_step(&st, &f, true, &o);
 		same = o.have_phy == oo.have_bw && o.in_ampdu == oo.in_ampdu && o.ref == oo.ampdu_ref &&
 		       o.phy.bw == oo.bw && o.phy.signal == oo.signal && o.phy.chain_mask == oo.chain_mask &&
 		       !memcmp(o.phy.chain_signal, oo.chain_signal, RTW_MON_AMPDU_CHAINS);
@@ -528,6 +556,21 @@ static void test_against_the_old_code(void)
 			CHECK(same, "frame %lu: class %d does not say what the frame got (have %d in %d physt %d)", n, c, o.have_phy, o.in_ampdu, f.physt);
 			return;
 		}
+		/* the default, on a state of its own: the same class and state, the frame's own fields or none */
+		{
+			struct rtw_mon_ampdu_out o0;
+			enum rtw_mon_ampdu_class c0 = rtw_mon_ampdu_step(&st0, &f, false, &o0);
+			bool own = f.physt && f.bw_known;
+
+			same = c0 == c && o0.ref == o.ref && st0.valid == st.valid && st0.orphan == st.orphan && st0.ref == st.ref &&
+			       st0.ch == st.ch && st0.rate == st.rate && st0.scrambler == st.scrambler && !memcmp(st0.ta, st.ta, sizeof(st.ta)) &&
+			       phy_eq(&st0.phy, &st.phy) && o0.have_phy == own && o0.in_ampdu == (c == RTW_MON_AMPDU_HEAD) &&
+			       (own ? phy_eq(&o0.phy, &f.phy) : phy_zero(&o0.phy));
+			if (!same) {
+				CHECK(same, "frame %lu: without reuse class %d (with: %d), have %d in %d, own %d", n, c0, c, o0.have_phy, o0.in_ampdu, own);
+				return;
+			}
+		}
 		cnt[c]++;
 		for (i = 0; i < RTW_MON_AMPDU_CNT_NUM; i++)
 			moved[i] += (rtw_mon_ampdu_counted(c) >> i) & 1;
@@ -547,6 +590,7 @@ int main(void)
 {
 	test_own_and_head();
 	test_hit();
+	test_no_reuse();
 	test_miss();
 	test_no_head();
 	test_orphan_runs();
@@ -557,6 +601,6 @@ int main(void)
 		printf("mon-ampdu-test: %d failure(s)\n", failures);
 		return 1;
 	}
-	printf("mon-ampdu-test: the rule holds, and over 2000000 random frames it gives what the code it replaced gave and counts by the counting rule\n");
+	printf("mon-ampdu-test: the rule holds, and over 2000000 random frames it gives, with reuse, what the code it replaced gave, without it each frame's own fields or none, and counts the same either way\n");
 	return 0;
 }

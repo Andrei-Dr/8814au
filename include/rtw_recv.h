@@ -513,8 +513,9 @@ struct recv_priv {
 
 	/*
 	 * Monitor radiotap: the MAC appends PHY status to the first MPDU of a
-	 * PPDU only, so it is kept for the remaining MPDUs of the same A-MPDU
-	 * (rtw_mon_ampdu.h). Written by fill_radiotap_hdr() only.
+	 * PPDU only. What that MPDU measured is kept here, to tell the MPDUs
+	 * that match it and, where rtw_mon_ampdu_reuse asks, to give them its
+	 * fields (rtw_mon_ampdu.h). Written by fill_radiotap_hdr() only.
 	 * mon_ampdu_cnt counts the frames by what became of them there
 	 * (enum rtw_mon_ampdu_cnt, rtw_mon_ampdu_count()); ethtool -S reads
 	 * it from another context, hence atomic64_t, as rx_drop_cnt.
@@ -680,6 +681,9 @@ static inline u64 rtw_rx_drop_read(const struct recv_priv *recvpriv, enum rtw_rx
 {
 	return (u64)atomic64_read(&recvpriv->rx_drop_cnt[why]);
 }
+
+/* 1: an MPDU that matches the first MPDU of the A-MPDU before it gets that one's signal and bandwidth (rtw_mon_ampdu.h) */
+extern int rtw_mon_ampdu_reuse;
 
 /* monitor mode: count a delivered frame by its class (rtw_mon_ampdu.h) */
 static inline void rtw_mon_ampdu_count(struct recv_priv *recvpriv, enum rtw_mon_ampdu_class c)
