@@ -7,7 +7,7 @@
 version = 1
 
 [[annotations]]
-path = ["api/*.json", "api/api.lock", "api/schema/*.json"]
+path = ["api/*.json", "api/api.lock", "api/schema/*.json", "tools/api-manifest/*.json"]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 Andrei (https://github.com/Andrei-Dr) and contributors"
 SPDX-License-Identifier = "MIT"
