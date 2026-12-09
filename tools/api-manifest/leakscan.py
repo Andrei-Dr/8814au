@@ -26,6 +26,12 @@ bare run of 12 or more hex digits (raw bytes outside a decoded message), except
 under the keys of "hex_keys" (srcversion, rtw_api, module sha). Any other file
 in those directories gets the text scan line by line.
 
+Two more kinds of fixture are decoded before they are believed. An object
+with a "frames" list holds captured 802.11 frames (Scanner.frame: radiotap
+and the MAC header only, scrubber addresses). An object with "module",
+"parameters" and "usb" is a snapshot of the module's files (Scanner._files:
+the USB ids and speed only, no country code but ZZ).
+
 This walker shares no code with the SDK's own scrubber on purpose: the scan is
 an independent check of what the recorder wrote. Standard library only.
 """
@@ -46,6 +52,8 @@ TEXT_RULES = (
     ('a home or root path', re.compile(r'/(?:Users|home|root)/')),
     ('a .local host name', re.compile(r'[\w-]\.local\b')),
 )
+USB_KEEP = frozenset(('idVendor', 'idProduct', 'bcdDevice', 'speed'))
+COUNTRY = re.compile(r'^[A-Za-z]{2}$')
 HEX_RUN = re.compile(r'(?<![0-9A-Fa-f])[0-9A-Fa-f]{12,}(?![0-9A-Fa-f])')
 MAC_OK = re.compile(r'^(?:02[:-]00[:-]00[:-][0-9A-Fa-f]{2}[:-][0-9A-Fa-f]{2}[:-][0-9A-Fa-f]{2}'
                     r'|(?:ff[:-]){5}ff|(?:00[:-]){5}00)$', re.I)
@@ -259,6 +267,25 @@ class Scanner:
             out += [('%s.%s: not an integer' % (w, k)) for k in ('wire', 'sec', 'nsec') if not isinstance(f[k], int)]
         return out
 
+    # -- the module's files ---------------------------------------------------
+    def _files(self, obj, where):
+        """A snapshot of the module's files ({module, parameters, usb, ...}): the USB device gives only its ids and
+        speed (never a serial or a bus path), and no parameter holds a country code but the placeholder ZZ.
+        Everything else goes through the text scan (addresses, paths, hex runs)."""
+        out = []
+        usb = obj.get('usb')
+        if not isinstance(usb, dict) or set(usb) - USB_KEEP:
+            out.append('%s.usb: only %s are kept, not %s' % (where, ', '.join(sorted(USB_KEEP)),
+                                                                sorted(set(usb or ()) - USB_KEEP) or usb))
+        params = obj.get('parameters')
+        for name, v in sorted(params.items()) if isinstance(params, dict) else ():
+            if isinstance(v, str) and COUNTRY.match(v.strip()) and v.strip() != 'ZZ':
+                out.append('%s.parameters.%s: a country code %r (the recorder writes ZZ)' % (where, name, v))
+        for k, v in obj.items():
+            out += self.scan_text(k, '%s: key' % where)
+            out += self.scan_json(v, '%s.%s' % (where, k), k)
+        return out
+
     # -- JSON -----------------------------------------------------------------
     def scan_json(self, obj, where, key=None):
         if isinstance(obj, dict):
@@ -267,6 +294,8 @@ class Scanner:
                 return self._message(obj, where)
             if isinstance(obj.get('frames'), list):
                 return self._frames(obj, where)
+            if {'module', 'parameters', 'usb'} <= set(obj):
+                return self._files(obj, where)
             out = []
             for k, v in obj.items():
                 out += self.scan_text(k, '%s: key' % where)

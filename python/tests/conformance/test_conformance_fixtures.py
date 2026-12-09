@@ -16,6 +16,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 FIXTURES = sorted(glob.glob(os.path.join(HERE, '..', 'fixtures', 'nl80211', '**', '*.json'), recursive=True))
 RTNL = sorted(glob.glob(os.path.join(HERE, '..', 'fixtures', 'rtnetlink', '**', '*.json'), recursive=True))
 FRAMES = sorted(glob.glob(os.path.join(HERE, '..', 'fixtures', 'frames', '**', '*.json'), recursive=True))
+FILES = sorted(glob.glob(os.path.join(HERE, '..', 'fixtures', 'files', '**', '*.json'), recursive=True))
+ETHTOOL = sorted(glob.glob(os.path.join(HERE, '..', 'fixtures', 'ethtool', '**', '*.json'), recursive=True))
 FMT = {'u8': '=B', 'u16': '=H', 'u32': '=I', 'u64': '=Q', 's32': '=i'}
 # interface labels a session's fixtures may use: the adapter, its vif, a name refused as a second vif, one spare
 SEEDED = 4
@@ -80,6 +82,25 @@ class Fixtures(unittest.TestCase):
                 self.assertEqual(s.scrub(data), data, p)
                 self.assertGreaterEqual(fr['wire'], len(data), p)
             self.assertEqual(s.dropped, {}, p)
+
+    def test_files_and_ethtool_shapes(self):
+        """A module snapshot (fixtures/files/) has the keys the recorder writes and USB ids only; an ethtool
+        fixture (fixtures/ethtool/) pairs each name with its value."""
+        self.assertTrue(FILES)
+        for p in FILES:
+            with open(p) as f:
+                fx = json.load(f)
+            self.assertEqual(fx['fixture'], os.path.basename(p)[:-len('.json')], p)
+            self.assertEqual(sorted(fx), ['fixture', 'kernel', 'module', 'osrelease', 'parameters', 'source', 'usb'],
+                             p)
+            self.assertEqual(sorted(fx['module']), ['name', 'srcversion', 'version'], p)
+            self.assertEqual(sorted(fx['usb']), ['bcdDevice', 'idProduct', 'idVendor', 'speed'], p)
+        for p in ETHTOOL:
+            with open(p) as f:
+                fx = json.load(f)
+            self.assertEqual(sorted(fx), ['fixture', 'kernel', 'names', 'source', 'values'], p)
+            self.assertEqual(len(fx['names']), len(fx['values']), p)
+            self.assertTrue(all(isinstance(v, int) for v in fx['values']), p)
 
     def test_every_fixture_is_a_fixed_point_of_the_scrubber(self):
         """The recorder seeds its scrubber with a session's interfaces by ifindex (Scrubber.seed), so a fixture may

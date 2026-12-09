@@ -207,6 +207,12 @@ mutant "a captured frame keeps its body (an SSID element)" python/tests/fixtures
 mutant "a captured frame keeps a real address" python/tests/fixtures/frames/synthetic_header_only.json \
 	's/ffffffffffff020000000001/ffffffffffff001122334455/' \
 	'not a scrubber address'
+mutant "the module snapshot keeps the rig's country" python/tests/fixtures/files/synthetic_sysfs_files.json \
+	's/"rtw_country_code": "ZZ"/"rtw_country_code": "DE"/' \
+	'a country code'
+mutant "the module snapshot keeps the USB serial" python/tests/fixtures/files/synthetic_sysfs_files.json \
+	's/"speed": "5000"/"speed": "5000", "serial": "X1"/' \
+	'are kept, not'
 
 mutant "an any-of group names a param the method does not have" api/openrpc.json \
 	's/\[\["duration_ms", "max_frames", "max_bytes"\]\]/[["duration_ms", "max_frames", "max_octets"]]/' \

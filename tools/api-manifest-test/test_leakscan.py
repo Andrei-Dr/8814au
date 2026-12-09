@@ -174,6 +174,43 @@ class Frames(unittest.TestCase):
         self.assertIn('not a hex string', self.problems({'frames': [{'data': 'zz', 'wire': 1, 'sec': 0, 'nsec': 0}]})[0])
 
 
+def files(**over):
+    fx = {'fixture': 'sysfs_files', 'source': 'recorded', 'kernel': '6.1',
+          'module': {'name': '8814au', 'version': 'v5.8.5.1', 'srcversion': '0123456789ABCDEF01234567'},
+          'parameters': {'rtw_country_code': 'ZZ', 'rtw_initmac': '02:00:00:00:00:01', 'rtw_led_ctrl': '1'},
+          'usb': {'idVendor': '0bda', 'idProduct': '8813', 'bcdDevice': '0000', 'speed': '5000'},
+          'osrelease': '6.1.21+'}
+    for k, v in over.items():
+        fx[k] = dict(fx[k], **v)
+    return fx
+
+
+class Files(unittest.TestCase):
+    """A snapshot of the module's files: USB ids and speed only, no country, no address of the rig."""
+
+    def setUp(self):
+        self.s = leakscan.Scanner(NAMES, MAP, POLICY)
+
+    def problems(self, obj):
+        return self.s.scan_json(obj, 'f.json')
+
+    def test_a_scrubbed_snapshot_passes(self):
+        self.assertEqual(self.problems(files()), [])
+
+    def test_a_country_code_fails(self):
+        out = self.problems(files(parameters={'rtw_country_code': 'DE'}))
+        self.assertTrue(out and 'a country code' in out[0], out)
+
+    def test_a_usb_serial_or_bus_path_fails(self):
+        for extra in ({'serial': 'X1'}, {'devpath': '1.2'}):
+            out = self.problems(files(usb=extra))
+            self.assertTrue(out and 'only bcdDevice, idProduct, idVendor, speed are kept' in out[0], out)
+
+    def test_a_real_address_in_a_parameter_fails(self):
+        out = self.problems(files(parameters={'rtw_initmac': ':'.join(['00', '11', '22', '33', '44', '55'])}))
+        self.assertTrue(out and 'a MAC address' in out[0], out)
+
+
 class RealManifest(unittest.TestCase):
     """Over the real names and map: enum aliases placed after their canonical name never win."""
 
