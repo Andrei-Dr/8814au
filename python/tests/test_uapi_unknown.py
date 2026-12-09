@@ -91,6 +91,18 @@ def test_capabilities_name_an_unknown_iftype():
     one_warning(env, IFTYPE, 'iftypes')
 
 
+def test_capabilities_name_an_unknown_command():
+    cmd = newer('nl80211_commands')
+
+    def rewrite(c, a):
+        if c == 'NL80211_CMD_GET_WIPHY' and 'NL80211_ATTR_SUPPORTED_COMMANDS' in a:
+            a['NL80211_ATTR_SUPPORTED_COMMANDS'] = list(a['NL80211_ATTR_SUPPORTED_COMMANDS']) + [cmd]
+    env = call('adapter.capabilities', rewrite, {'adapter': fake.PHY})
+    r = valid(env)
+    assert 'unknown:%d' % cmd in r['commands'] and 'NL80211_CMD_SET_CHANNEL' in r['commands']
+    one_warning(env, cmd, 'commands')
+
+
 WIDTH = newer('nl80211_chan_width')
 
 

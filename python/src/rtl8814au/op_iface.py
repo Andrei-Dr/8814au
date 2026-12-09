@@ -91,6 +91,8 @@ def adapter_capabilities(ctx, adapter):
     return {'wiphy': idx, 'phy': w.get('NL80211_ATTR_WIPHY_NAME'),
             'iftypes': types('NL80211_ATTR_SUPPORTED_IFTYPES', 'iftypes'),
             'software_iftypes': types('NL80211_ATTR_SOFTWARE_IFTYPES', 'software_iftypes'),
-            'commands': sorted(live.commands(idx) - {None}),
+            'commands': sorted(set(m.name('nl80211_commands', c) or m.unknown('nl80211_commands', c, ctx.warnings,
+                                                                               'commands')
+                                   for c in w.get('NL80211_ATTR_SUPPORTED_COMMANDS', []))),
             'ciphers': [_cipher(selectors, s) for s in w.get('NL80211_ATTR_CIPHER_SUITES', [])],
             'features': features, 'bands': bands}

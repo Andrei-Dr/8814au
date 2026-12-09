@@ -79,8 +79,12 @@ class Manifest(object):
         if table is None:
             table = self._words[enum] = self._word_table(enum)
         word = table.get(value)
-        if word is not None:
-            return word
+        return word if word is not None else self.unknown(enum, value, warnings, field)
+
+    @staticmethod
+    def unknown(enum, value, warnings=None, field=None):
+        """'unknown:<VALUE>', what a result reports for a kernel VALUE of the uAPI enum ENUM that the vendored names
+        lack; appends to WARNINGS, once per FIELD and value, the warning that names both."""
         word = 'unknown:%d' % value
         if warnings is not None:
             msg = ('%s: the kernel sent %s value %d, which the uAPI names this SDK vendors do not have; it reads %s'
