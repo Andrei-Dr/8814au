@@ -3277,6 +3277,15 @@ static int rtw_wx_set_enc_ext(struct net_device *dev,
 	if (pencoding->length < sizeof(*pext) || pext->key_len > pencoding->length - sizeof(*pext))
 		return -EINVAL;
 
+	/*
+	 * 802.1X dynamic WEP is not supported: a WEP key of one station (its
+	 * address, not a group key) is refused. It would be taken as a default
+	 * key, and unicast frames would go out under the TX key ID's key.
+	 */
+	if (pext->alg == IW_ENCODE_ALG_WEP && !(pext->ext_flags & IW_ENCODE_EXT_GROUP_KEY) &&
+	    !is_broadcast_mac_addr((u8 *)pext->addr.sa_data) && !is_zero_mac_addr((u8 *)pext->addr.sa_data))
+		return -EOPNOTSUPP;
+
 	param_len = sizeof(struct ieee_param) + pext->key_len;
 	param = (struct ieee_param *)rtw_malloc(param_len);
 	if (param == NULL)
@@ -7106,6 +7115,15 @@ static int rtw_set_encryption(struct net_device *dev, struct ieee_param *param, 
 			RTW_INFO("rtw_set_encryption(), sta has already been removed or never been added\n");
 			goto exit;
 		}
+	}
+
+	/*
+	 * 802.1X dynamic WEP is not supported: a WEP key of one station is
+	 * refused, not dropped with an answer of 0.
+	 */
+	if (psta && strcmp(param->u.crypt.alg, "WEP") == 0) {
+		ret = -EOPNOTSUPP;
+		goto exit;
 	}
 
 	/*

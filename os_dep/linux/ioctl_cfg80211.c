@@ -2268,6 +2268,20 @@ static int cfg80211_rtw_add_key(struct wiphy *wiphy, struct net_device *ndev
 		param->u.crypt.set_tx = 1; /* for wpa/wpa2 pairwise key */
 	}
 
+	/*
+	 * 802.1X dynamic WEP is not supported: a WEP key of one station (a
+	 * pairwise key, with that station's address) is refused, by a station
+	 * and by an AP. A station took it as a default key and sent unicast
+	 * frames under the key of the TX key ID, the broadcast key every station
+	 * of the BSS holds (set_default_key does not tell unicast from
+	 * multicast); an AP dropped it and answered 0. Static WEP, default keys
+	 * with no station address, is not refused.
+	 */
+	if (strcmp(alg_name, "WEP") == 0 && param->u.crypt.set_tx == 1) {
+		ret = -EOPNOTSUPP;
+		goto addkey_end;
+	}
+
 	param->u.crypt.idx = key_index;
 
 	if (params->seq_len && params->seq) {
