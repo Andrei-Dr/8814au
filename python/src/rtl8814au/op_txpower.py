@@ -49,9 +49,14 @@ def iface_set_txpower(ctx, ifname, mode, mbm=None):
     i = live.iface(ifname)
     freq, top = _channel_max(live, i)
     if mode != 'automatic' and mbm is None:
-        here = ('%s is on %d MHz, whose maximum is %d mBm: {"ifname": "%s", "mode": "%s", "mbm": %d} asks for it'
-                % (ifname, freq, top, ifname, mode, top)) if top is not None else (
-            '%s is on no channel now; reg.get shows each channel\'s max_tx_power_mbm' % ifname)
+        if top is not None:
+            here = ('%s is on %d MHz, whose maximum is %d mBm: {"ifname": "%s", "mode": "%s", "mbm": %d} asks for it'
+                    % (ifname, freq, top, ifname, mode, top))
+        elif freq is not None:
+            here = ('%s is on %d MHz, whose maximum the kernel does not report; reg.get shows each channel\'s '
+                    'max_tx_power_mbm' % (ifname, freq))
+        else:
+            here = '%s is on no channel now; reg.get shows each channel\'s max_tx_power_mbm' % ifname
         raise Rtl8814auError('invalid_argument', '%s needs a power: mbm (1/100 dBm); nothing was sent' % mode,
                              hint=here)
     if mbm is not None and top is not None and mbm > top:
@@ -74,7 +79,8 @@ def iface_set_txpower(ctx, ifname, mode, mbm=None):
     result = {'ifname': ifname, 'mode': mode, 'mbm': mbm, 'scope': scope, 'interfaces': names,
               'tx_power_mbm': None}
     if ctx.dry_run:
-        return Result(result, changed=True, previous={'tx_power_mbm': before})
+        # whether the power in force would move is known only after the request: changed stays null
+        return Result(result, changed=None, previous={'tx_power_mbm': before})
     try:
         after = _power(live, ifname)
     except (Rtl8814auError, TransportError) as e:

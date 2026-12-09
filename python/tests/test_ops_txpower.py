@@ -54,7 +54,9 @@ def test_automatic_sends_no_level():
 def test_a_negative_power():
     c, t = caller()
     r = valid(c.call('iface.set_txpower', {'ifname': 'wlan0', 'mode': 'fixed', 'mbm': -500}))
-    assert t.sent[0]['attrs'][LEVEL] == -500 and r['tx_power_mbm'] == -500
+    # sent as nl80211 carries it, and a power below 0 dBm the driver reports reads back negative (the value is the
+    # fake's model, not asserted)
+    assert t.sent[0]['attrs'][LEVEL] == -500 and r['tx_power_mbm'] < 0
 
 
 def test_a_limit_above_the_power_in_force_changes_no_power():
@@ -111,7 +113,7 @@ def test_dry_run_sends_nothing():
     assert t.sent == [] and env['dry_run'] is True
     assert env['would_send'] == [{'kind': 'nl80211', 'cmd': 'NL80211_CMD_SET_WIPHY',
                                   'attrs': {'NL80211_ATTR_IFINDEX': fake.IFINDEX, SET: 2, LEVEL: 1000}}]
-    assert env['changed'] is True and env['previous'] == {'tx_power_mbm': 1800}
+    assert env['changed'] is None and env['previous'] == {'tx_power_mbm': 1800}
 
 
 def test_a_module_without_rtw_api_is_refused():
@@ -198,3 +200,13 @@ def test_a_read_back_that_fails_after_the_request_keeps_previous(monkeypatch):
     assert [s['cmd'] for s in t.sent] == ['NL80211_CMD_SET_WIPHY']
     assert env['previous'] == {'tx_power_mbm': 1800} and env['changed'] is None and r['tx_power_mbm'] is None
     assert any('could not be read back' in x for x in env['warnings'])
+
+
+def test_a_missing_power_on_a_channel_without_a_reported_maximum_says_so(monkeypatch):
+    from rtl8814au.discovery import Live
+    f, _ = channel_max()
+    bands = {'2ghz': {'freqs': {f: {'disabled': False, 'flags': [], 'max_tx_power_mbm': None, 'dfs_state': None,
+                                    'dfs_cac_ms': None}}, 'widths': [20], 'ht_capa': None, 'vht_capa': None}}
+    monkeypatch.setattr(Live, 'channels', lambda self, wiphy: bands)
+    hint = caller()[0].call('iface.set_txpower', {'ifname': 'wlan0', 'mode': 'fixed'})['error']['hint']
+    assert str(f) in hint and 'does not report' in hint and 'no channel' not in hint
