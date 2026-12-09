@@ -926,17 +926,22 @@ def _subdir(d, top, parts):
     return d
 
 
-def write_json(top, rel, obj):
+def write_json(top, rel, obj, name=None):
     """TOP/REL holds OBJ as JSON, whole or not at all, readable by its owner only (0600). The recorder runs as root in a
-    directory it may not own. TOP is the directory the user named (--out, or the golden's), taken as named; below
-    it nothing planted redirects a write: each directory of REL is made when missing and opened without following a
+    directory it may not own. TOP is the directory the user named (--out, or the golden's): a path, taken as named,
+    or the fd of that directory opened once (NAME is its path, for messages; the fd stays the caller's), so a link
+    planted at its name between two writes is never taken; below it nothing planted redirects a write: each directory of REL is made when missing and opened without following a
     link (a link or a file there stops the write), the temporary file is a new one in it (O_CREAT|O_EXCL|O_NOFOLLOW,
     never a name planted there), and os.replace puts it at its name without following a link there either: every
     step is relative to the directory opened, so a link swapped in after the check is never taken."""
     text = json.dumps(obj, indent=1, sort_keys=True) + '\n'
     parts = rel.split('/')
     base = parts.pop()
-    d = _subdir(os.open(top or '.', os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC), top or '.', parts)
+    if isinstance(top, int):
+        top, d = name or '.', os.dup(top)
+    else:
+        top, d = top or '.', os.open(top or '.', os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    d = _subdir(d, top, parts)
     try:
         for _ in range(100):
             tmp = '.%s.%s.tmp' % (base, os.urandom(6).hex())
@@ -1058,64 +1063,69 @@ def main(argv=None, genl=None, fs=None, ethtool=None, stdout=None, euid=None, rt
             '%s x%d' % kv for kv in sorted(r.frames_dropped.items())) or 'nothing'))
     else:
         fixtures = r.record(a.ifname or adapter_ifname(r.ctx))
-    # OUT as the user named it; everything below it goes through write_json
+    # OUT as the user named it, opened once: every fixture goes below the directory opened then (through write_json),
+    # none through a link planted at its name later
     os.makedirs(a.out, exist_ok=True)
-    for fx in fixtures:
-        # an rtnetlink fixture (its request has a message type, not a command) goes to rtnetlink/ under OUT, the
-        # frames to frames/
-        d = 'regulatory/' if a.regulatory else \
-            txk + '/' if txk else \
-            '' if 'request' in fx and 'cmd' in fx['request'] else \
-            'frames/' if 'frames' in fx else 'rtnetlink/'
-        write_json(a.out, d + fx['fixture'] + '.json', fx)
-    if a.regulatory or txk:
-        # which module build recorded the fixtures beside it
-        write_json(a.out, ('regulatory' if a.regulatory else txk) + '/provenance.json', r.provenance())
-    if txk:
-        # iw's txpower line after each read, or null when iw is not installed
-        write_json(a.out, txk + '/iw_txpower.json', {'fixture': 'iw_txpower', 'source': 'recorded',
-                                                     'kernel': r.kernel, 'lines': r.iw_lines})
-        t = r.txp
-        out.write('set: %s; restore (automatic): %s\n' % (
-            ', '.join('%s %s' % (tag, err['errno_name'] if err else 'ok') for tag, err in t['sets']),
-            t['restore']['errno_name'] if t['restore'] else 'ok'))
-        if 'readback' in t:
-            out.write('read back %s\n' % t['readback'])
-        out.write('power in force: %s\n' % t['compared'])
-        if 'stayed_down' in t:
-            out.write('%s stayed down: %s\n' % (a.ifname, 'yes' if t['stayed_down'] else 'NO'))
-    if a.golden:
-        ifname = a.ifname or adapter_ifname(r.ctx)
-        if not ifname:
-            raise SystemExit('no interface of an 8814au adapter for the ethtool names (--ifname)')
-        # the snapshot first: the golden counts what it dropped
-        files = r.files(ifname)
-        write_json(os.path.dirname(a.golden), os.path.basename(a.golden), r.golden(fixtures, ifname))
-        for sub, fx in (('ethtool', r.ethtool_values), ('files', files)):
-            write_json(a.out, '%s/%s.json' % (sub, fx['fixture']), fx)
-    if a.regulatory:
-        # each hint's latency, times only (the domain found is named nowhere)
-        write_json(a.out, 'regulatory/reg_latency.json', {
-            'fixture': 'reg_latency', 'source': 'recorded', 'kernel': r.kernel,
-            'poll_ms': LAT_POLL_S * 1000.0, 'in_force_window_ms': REG_WAIT_S * 1000.0,
-            'rows_window_ms': LAT_ROWS_WINDOW_S * 1000.0, 'hints': r.latency})
+    od = os.open(a.out, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        for fx in fixtures:
+            # an rtnetlink fixture (its request has a message type, not a command) goes to rtnetlink/ under OUT, the
+            # frames to frames/
+            d = 'regulatory/' if a.regulatory else \
+                txk + '/' if txk else \
+                '' if 'request' in fx and 'cmd' in fx['request'] else \
+                'frames/' if 'frames' in fx else 'rtnetlink/'
+            write_json(od, d + fx['fixture'] + '.json', fx, a.out)
+        if a.regulatory or txk:
+            # which module build recorded the fixtures beside it
+            write_json(od, ('regulatory' if a.regulatory else txk) + '/provenance.json', r.provenance(), a.out)
+        if txk:
+            # iw's txpower line after each read, or null when iw is not installed
+            write_json(od, txk + '/iw_txpower.json', {'fixture': 'iw_txpower', 'source': 'recorded',
+                                                      'kernel': r.kernel, 'lines': r.iw_lines}, a.out)
+            t = r.txp
+            out.write('set: %s; restore (automatic): %s\n' % (
+                ', '.join('%s %s' % (tag, err['errno_name'] if err else 'ok') for tag, err in t['sets']),
+                t['restore']['errno_name'] if t['restore'] else 'ok'))
+            if 'readback' in t:
+                out.write('read back %s\n' % t['readback'])
+            out.write('power in force: %s\n' % t['compared'])
+            if 'stayed_down' in t:
+                out.write('%s stayed down: %s\n' % (a.ifname, 'yes' if t['stayed_down'] else 'NO'))
+        if a.golden:
+            ifname = a.ifname or adapter_ifname(r.ctx)
+            if not ifname:
+                raise SystemExit('no interface of an 8814au adapter for the ethtool names (--ifname)')
+            # the snapshot first: the golden counts what it dropped
+            files = r.files(ifname)
+            write_json(os.path.dirname(a.golden), os.path.basename(a.golden), r.golden(fixtures, ifname))
+            for sub, fx in (('ethtool', r.ethtool_values), ('files', files)):
+                write_json(od, '%s/%s.json' % (sub, fx['fixture']), fx, a.out)
+        if a.regulatory:
+            # each hint's latency, times only (the domain found is named nowhere)
+            write_json(od, 'regulatory/reg_latency.json', {
+                'fixture': 'reg_latency', 'source': 'recorded', 'kernel': r.kernel,
+                'poll_ms': LAT_POLL_S * 1000.0, 'in_force_window_ms': REG_WAIT_S * 1000.0,
+                'rows_window_ms': LAT_ROWS_WINDOW_S * 1000.0, 'hints': r.latency}, a.out)
 
-        def ms(v):
-            return '-' if v is None else '%.1f' % v
-        out.write('hint latency (ms, in force / plan rows moved): %s\n' % ', '.join(
-            '%s %s/%s' % (h['step'], ms(h['in_force_ms']), ms(h['rows_moved_ms'])) for h in r.latency))
-        out.write('hints in force: %s; the domain found put back: %s\n' % (
-            ', '.join('%s %s' % (t, 'yes' if ok else 'NO') for t, ok in r.hints), 'yes' if r.restored else 'NO'))
-    out.write('recorded %d fixtures%s; dropped at capture: %s\n' % (
-        len(fixtures), ' and the golden' if a.golden else '',
-        ', '.join('%s x%d' % kv for kv in sorted(r.scrubber.dropped.items())) or 'nothing'))
-    if a.regulatory and not r.restored:
-        out.write('THE DOMAIN FOUND WAS NOT PUT BACK: set it by hand\n')
-        return 4
-    if txk and not r.restored:
-        out.write(NOT_RESTORED[txk] % a.ifname + '\n')
-        return 4
-    return 0
+            def ms(v):
+                return '-' if v is None else '%.1f' % v
+            out.write('hint latency (ms, in force / plan rows moved): %s\n' % ', '.join(
+                '%s %s/%s' % (h['step'], ms(h['in_force_ms']), ms(h['rows_moved_ms'])) for h in r.latency))
+            out.write('hints in force: %s; the domain found put back: %s\n' % (
+                ', '.join('%s %s' % (t, 'yes' if ok else 'NO') for t, ok in r.hints), 'yes' if r.restored else 'NO'))
+        out.write('recorded %d fixtures%s; dropped at capture: %s\n' % (
+            len(fixtures), ' and the golden' if a.golden else '',
+            ', '.join('%s x%d' % kv for kv in sorted(r.scrubber.dropped.items())) or 'nothing'))
+        if a.regulatory and not r.restored:
+            out.write('THE DOMAIN FOUND WAS NOT PUT BACK: set it by hand\n')
+            return 4
+        if txk and not r.restored:
+            out.write(NOT_RESTORED[txk] % a.ifname + '\n')
+            return 4
+        return 0
+    finally:
+        os.close(od)
 
 
 if __name__ == '__main__':

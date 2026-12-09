@@ -3,6 +3,7 @@
 """The recorder: raw generic netlink framing, and fixtures that leave the machine scrubbed."""
 import contextlib
 import errno
+import inspect
 import io
 import json
 import os
@@ -1293,6 +1294,39 @@ class WriteJson(unittest.TestCase):
             record.main(['--out', out, '--golden', os.path.join(self.d, 'g.json')], genl=FakeGenl(),
                         fs=RealFS(root), stdout=io.StringIO(), ethtool=lambda ifname: (['tx_acked'], [1]))
         self.assertEqual(os.listdir(elsewhere), [])
+
+    def test_out_moved_between_two_writes_takes_no_write_to_a_link_at_its_name(self):
+        # OUT is opened once: whoever owns the directory it sits in can rename it and plant a link at its name between
+        # two fixtures, and every later fixture still goes to the directory opened, none through the link
+        root = os.path.join(self.d, 'root')
+        sysfs(root)
+        out, elsewhere = os.path.join(self.d, 'out'), os.path.join(self.d, 'elsewhere')
+        os.mkdir(elsewhere)
+        real, calls = record.write_json, []
+
+        def swap_after_first(top, rel, obj, *rest, **kw):
+            real(top, rel, obj, *rest, **kw)
+            calls.append(rel)
+            if len(calls) == 1:
+                os.rename(out, out + '.moved')
+                os.symlink(elsewhere, out)
+
+        record.write_json = swap_after_first
+        try:
+            rc = record.main(['--out', out, '--golden', os.path.join(self.d, 'g.json')], genl=FakeGenl(),
+                             fs=RealFS(root), stdout=io.StringIO(), ethtool=lambda ifname: (['tx_acked'], [1]))
+        finally:
+            record.write_json = real
+        self.assertEqual(rc, 0)
+        self.assertGreater(len(calls), 2)
+        self.assertEqual(os.listdir(elsewhere), [])
+        self.assertIn('files', os.listdir(out + '.moved'))
+
+    def test_every_write_below_out_goes_through_the_fd_opened_once(self):
+        # the regulatory and txpower writes too: main never names OUT by its path to write_json
+        src = inspect.getsource(record.main)
+        self.assertNotIn('write_json(a.out', src)
+        self.assertEqual(src.count('os.open(a.out,'), 1)
 
 
 if __name__ == '__main__':
