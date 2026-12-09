@@ -16,8 +16,10 @@ import errno
 import json
 import os
 import sys
+import tempfile
 
 import recorded
+from rtl8814au._capture import backend as _backend
 from rtl8814au._capture import session as _session
 from rtl8814au.manifest import load
 from rtl8814au.transport import Transport, TransportError
@@ -32,6 +34,7 @@ _M = load()
 IFTYPE = dict((n[len('NL80211_IFTYPE_'):].lower(), v) for n, v in _M.enums['nl80211_iftype']
               if n.startswith('NL80211_IFTYPE_'))
 REC = recorded.Recordings(_M)
+ARPHRD_ETHER = 1  # include/uapi/linux/if_arp.h: the link type of a station's netdev
 # the module's sysfs directory, under the name its build gives it (api/params.json module)
 SYS_MODULE = '/sys/module/' + _M.params['module']['name']
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'owed.json'), encoding='utf-8') as _f:
@@ -357,8 +360,23 @@ class FakeTransport(Transport):
         self.model('packet_ring')
         _session._whole('max_frames', max_frames, 1)
         _session._whole('timeout_ms', timeout_ms, 1)
+        self._engine_checks(ifname)
         fk = FakeKernel()
         return _session._sample(fk, max_frames, timeout_ms, bool(payload), fk.clock)
+
+    def _engine_checks(self, ifname):
+        """The engine's own interface check (PacketBackend._check_interface), run on the world's state written as
+        the sysfs files it reads: type (the link type) and flags (IFF_UP)."""
+        self.model('files')
+        i = self.w['ifaces'].get(ifname)
+        with tempfile.TemporaryDirectory() as d:
+            if i is not None:
+                os.mkdir(os.path.join(d, ifname))
+                kind = _backend.ARPHRD_IEEE80211_RADIOTAP if i['iftype'] == IFTYPE['monitor'] else ARPHRD_ETHER
+                for name, v in (('type', '%d' % kind), ('flags', '0x%x' % (_backend._IFF_UP if i['up'] else 0))):
+                    with open(os.path.join(d, ifname, name), 'w') as f:
+                        f.write(v + '\n')
+            _backend.PacketBackend(ifname, sysfs=d)._check_interface()
 
 
 def with_live_gauges(w):

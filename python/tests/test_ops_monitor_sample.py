@@ -66,3 +66,13 @@ def test_the_sample_is_read_from_the_transports_packet_socket():
     assert r['frames'] == [] and r['capture']['ended'] == 'timeout' and r['capture']['accounting'] == 'exact'
     assert ('packet', 'wlan0') in t.calls and 'packet_ring' in t.modeled
 
+
+def test_a_monitor_that_is_down_is_refused_by_the_engines_own_check():
+    # the engine reads the interface's sysfs state before it opens anything; the fake hands it the world's state
+    w = monitor_world()
+    w['ifaces']['wlan0']['up'] = False
+    c, t = caller(w)
+    env = c.call('monitor.sample', {'ifname': 'wlan0', 'wait_ms': 100})
+    assert env['ok'] is False and env['error']['code'] == 'wrong_state', env
+    assert 'link.set_state' in env['error']['hint'] and ('packet', 'wlan0') in t.calls and t.sent == []
+
