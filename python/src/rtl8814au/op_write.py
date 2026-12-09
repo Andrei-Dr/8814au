@@ -62,7 +62,7 @@ def iface_set_monitor_flags(ctx, ifname, flags):
     if mine == 'unknown':
         before = 'unknown'
         ctx.warnings.append('the module reports no fcsfail gauges, so the flags in force before and after are '
-                            'unknown; the request was sent')
+                            'unknown; the request %s sent' % ('would be' if ctx.dry_run else 'was'))
     else:
         before = ['fcsfail'] if mine else []
         if before == want:
@@ -179,7 +179,7 @@ def iface_add_monitor(ctx, adapter, name, flags=()):
         attrs['NL80211_ATTR_MNTR_FLAGS'] = ['NL80211_MNTR_FLAG_' + f.upper() for f in sorted(set(flags))]
     ctx.nl80211('NL80211_CMD_NEW_INTERFACE', attrs)
     if ctx.dry_run:
-        item = {'ifname': name, 'ifindex': None, 'wiphy': idx, 'iftype': 'monitor', 'mac': None}
+        item = None  # the call path answers a dry run with no result
     else:
         live._ifaces = None
         item = _iface_item(live.iface(name))

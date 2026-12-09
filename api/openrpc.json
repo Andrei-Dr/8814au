@@ -449,7 +449,7 @@
                       "properties": {"sdk": {"type": "string"}, "driver": {"type": ["string", "null"]},
                                      "match": {"anyOf": [{"$ref": "#/components/schemas/Match"}, {"type": "null"}]}}},
       "OkEnvelope": {"type": "object", "additionalProperties": false, "required": ["ok", "op", "api", "result", "warnings"],
-                     "description": "changed and previous on write ops (changed null when the state before is unknown); dry_run and would_send on a dry run of a write op",
+                     "description": "changed and previous on write ops (changed null when the state before is unknown); dry_run and would_send on a dry run of a write op, whose result is null (nothing happened) while changed and previous say what the write would do",
                      "properties": {"ok": {"const": true}, "op": {"type": "string"}, "api": {"$ref": "#/components/schemas/ApiVersions"},
                                     "result": {}, "warnings": {"type": "array", "items": {"type": "string"}},
                                     "changed": {"type": ["boolean", "null"]}, "previous": {"type": ["object", "null"]},

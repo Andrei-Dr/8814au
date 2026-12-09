@@ -212,3 +212,14 @@ def test_set_channel_needs_monitors_only_up_on_the_adapter():
     w['ifaces']['mon0']['up'] = False
     env = c.call('iface.set_channel', {'ifname': 'mon0', 'freq': 2437})
     assert env['error']['code'] == 'wrong_state' and 'no interface of' in env['error']['message']
+
+
+def test_a_dry_run_result_is_null_and_says_what_would_change():
+    # nothing happened, so there is no result to describe; changed and previous say what the write would do
+    c, t = caller()
+    env = c.call('iface.add_monitor', {'adapter': 'phy0', 'name': 'mon0'}, dry_run=True)
+    assert env['ok'] is True and env['result'] is None and env['changed'] is True and t.sent == []
+    assert env['would_send'][0]['cmd'] == 'NL80211_CMD_NEW_INTERFACE' and env['previous'] == {'exists': False}
+    env = c.call('iface.set_monitor_flags', {'ifname': 'wlan0', 'flags': []}, dry_run=True)
+    assert env['result'] is None and not any('was sent' in x for x in env['warnings']), env['warnings']
+    assert any('would be sent' in x for x in env['warnings'])

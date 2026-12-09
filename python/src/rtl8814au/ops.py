@@ -190,6 +190,8 @@ class Caller(object):
                 env['changed'] = res.changed
                 env['previous'] = res.previous
             if dry_run and writes:
+                # nothing happened, so there is no result; changed and previous say what the write would do
+                env['result'] = None
                 env['dry_run'] = True
                 env['would_send'] = ctx.would_send
             return env
