@@ -398,6 +398,21 @@ audit() {
 	return $bad
 }
 
+# attrib <name> <first line of the audit's failure>: a negative test must fail the audit the way
+# selftest.expected records for it (SELFTEST_WRITE=1 rewrites the file), so that it cannot pass on
+# a failure of another rule, a broken scratch tree or a typo in its own pattern
+attrib() {
+	if [ -n "${SELFTEST_WRITE:-}" ]; then
+		printf '%s\t%s\n' "$1" "$2" >> "$here/selftest.expected.new"
+		return 0
+	fi
+	want=$(awk -F'\t' -v n="$1" '$1 == n { print substr($0, length(n) + 2); exit }' "$here/selftest.expected" 2>/dev/null)
+	if [ "$want" != "$2" ]; then
+		echo "DRIFT    $1: fails with \"$2\", recorded \"$want\""
+		fail=$((fail + 1))
+	fi
+}
+
 selftest() {
 	t=$(mktemp -d) || exit 2
 	trap 'rm -rf "$t"' EXIT
@@ -412,7 +427,8 @@ selftest() {
 		if cmp -s "$src/$2" "$t/$2"; then
 			echo "STALE    $1: the pattern does not match $2"; fail=$((fail + 1)); return
 		fi
-		if audit "$t" >/dev/null 2>&1; then echo "SURVIVED $1"; fail=$((fail + 1)); fi
+		out=$(audit "$t" 2>&1) && { echo "SURVIVED $1"; fail=$((fail + 1)); return; }
+		attrib "$1" "$(printf '%s\n' "$out" | head -1 | sed "s#$t#TMP#g")"
 	}
 	U=hal/rtl8814a/usb/usb_ops_linux.c
 	neg "the parser keeps error frames from monitor mode" $U 's/\t\tmonitor \|\| padapter->registrypriv\.mp_mode != 0\);/\t\tpadapter->registrypriv.mp_mode != 0);/'
@@ -519,6 +535,10 @@ selftest() {
 	neg "a third row reads the flags" $S 's/(RTW_STAT\(mon_fcsfail_vif,[^\n]*\n)/$1RTW_STAT(mon_fcsfail, gauge, interface, state, policy, READ_ONCE(rx->mon_fcsfail))\t\/* both *\/\n/'
 	neg "the flags are written elsewhere, by a statement that starts with a dereference" core/rtw_recv.c 's/\z/\nstatic void elsewhere(struct recv_priv *precvpriv)\n{\n\t*&precvpriv->mon_fcsfail = 0;\n}\n/'
 	echo "mon-fcsfail-test: $((total - fail)) of $total negative tests fail the audit"
+	if [ -n "${SELFTEST_WRITE:-}" ]; then
+		mv "$here/selftest.expected.new" "$here/selftest.expected"
+		return 0
+	fi
 	[ "$fail" -eq 0 ]
 }
 

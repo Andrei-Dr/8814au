@@ -475,6 +475,21 @@ audit() {
 	return $bad
 }
 
+# attrib <name> <first line of the audit's failure>: a negative test must fail the audit the way
+# selftest.expected records for it (SELFTEST_WRITE=1 rewrites the file), so that it cannot pass on
+# a failure of another rule, a broken scratch tree or a typo in its own pattern
+attrib() {
+	if [ -n "${SELFTEST_WRITE:-}" ]; then
+		printf '%s\t%s\n' "$1" "$2" >> "$here/selftest.expected.new"
+		return 0
+	fi
+	want=$(awk -F'\t' -v n="$1" '$1 == n { print substr($0, length(n) + 2); exit }' "$here/selftest.expected" 2>/dev/null)
+	if [ "$want" != "$2" ]; then
+		echo "DRIFT    $1: fails with \"$2\", recorded \"$want\""
+		fail=$((fail + 1))
+	fi
+}
+
 selftest() {
 	t=$(mktemp -d) || exit 2
 	trap 'rm -rf "$t"' EXIT
@@ -497,7 +512,8 @@ selftest() {
 		if cmp -s "$src/$2" "$t/$2"; then
 			echo "STALE    $1: the pattern does not match $2"; fail=$((fail + 1)); return
 		fi
-		if audit "$t" >/dev/null 2>&1; then echo "SURVIVED $1"; fail=$((fail + 1)); fi
+		out=$(audit "$t" 2>&1) && { echo "SURVIVED $1"; fail=$((fail + 1)); return; }
+		attrib "$1" "$(printf '%s\n' "$out" | head -1 | sed "s#$t#TMP#g")"
 	}
 	R=os_dep/linux/recv_linux.c
 	neg "no RCU around the delivery" $R 's/\trcu_read_lock\(\);\n(\tmon = rcu_dereference\(adapter_wdev_data\(padapter\)->pmon_ndev\);\n\tif \(mon && netif_running\(mon\)\) \{\n\t\tif \(!skb\))/$1/'
@@ -588,6 +604,10 @@ selftest() {
 	neg "the new mode read before it is set" $S 's/\n\t\tis_monitor = check_fwstate\(pmlmepriv, WIFI_MONITOR_STATE\);\n//; s/(\t\t_clr_fwstate_\(pmlmepriv, ~WIFI_NULL_STATE\);\n)/$1\t\tis_monitor = check_fwstate(pmlmepriv, WIFI_MONITOR_STATE);\n/'
 	neg "the netdev is written without an RCU accessor, by a statement that starts with a dereference" os_dep/linux/recv_linux.c 's/\z/\nstatic void elsewhere(_adapter *padapter)\n{\n\t*&adapter_wdev_data(padapter)->pmon_ndev = NULL;\n}\n/'
 	echo "mon-vif-rx-audit: $((total - fail)) of $total negative tests fail the audit"
+	if [ -n "${SELFTEST_WRITE:-}" ]; then
+		mv "$here/selftest.expected.new" "$here/selftest.expected"
+		return 0
+	fi
 	[ "$fail" -eq 0 ]
 }
 

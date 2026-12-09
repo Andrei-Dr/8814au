@@ -213,6 +213,21 @@ audit() {
 }
 
 # Negative tests: each plants one defect in a scratch tree; the audit must fail.
+# attrib <name> <first line of the audit's failure>: a negative test must fail the audit the way
+# selftest.expected records for it (SELFTEST_WRITE=1 rewrites the file), so that it cannot pass on
+# a failure of another rule, a broken scratch tree or a typo in its own pattern
+attrib() {
+	if [ -n "${SELFTEST_WRITE:-}" ]; then
+		printf '%s\t%s\n' "$1" "$2" >> "$here/selftest.expected.new"
+		return 0
+	fi
+	want=$(awk -F'\t' -v n="$1" '$1 == n { print substr($0, length(n) + 2); exit }' "$here/selftest.expected" 2>/dev/null)
+	if [ "$want" != "$2" ]; then
+		echo "DRIFT    $1: fails with \"$2\", recorded \"$want\""
+		fail=$((fail + 1))
+	fi
+}
+
 selftest() {
 	tmp=$here/audit.tmp
 	fail=0 total=0
@@ -232,11 +247,12 @@ selftest() {
 		if cmp -s "$here/../../$2" "$tmp/$2"; then
 			echo "STALE    $1: the pattern does not match $2"
 			fail=$((fail + 1))
-		elif audit "$tmp" >/dev/null 2>&1; then
+		elif out=$(audit "$tmp" 2>&1); then
 			echo "MISSED   $1"
 			fail=$((fail + 1))
 		else
 			echo "caught   $1"
+			attrib "$1" "$(printf '%s\n' "$out" | head -1 | sed "s#$tmp#TMP#g")"
 		fi
 	}
 
@@ -295,6 +311,10 @@ selftest() {
 
 	rm -rf "$tmp"
 	echo "ethtool-stats-test audit: $((total - fail)) of $total negative tests caught"
+	if [ -n "${SELFTEST_WRITE:-}" ]; then
+		mv "$here/selftest.expected.new" "$here/selftest.expected"
+		return 0
+	fi
 	[ "$fail" -eq 0 ]
 }
 
