@@ -14,6 +14,11 @@ def case_absent_things_say_absent(ctx):
 
 def case_flags_follow_the_manifest(ctx):
     f = ctx.result(OP, {'ifname': ctx.need_iface()})['flags']
+    if ctx.read('sys/module/8814au/parameters/rtw_api') is None:
+        # a module that does not say which manifest it was built from: no flag verdict can be proven
+        odd = dict((k, f.get(k)) for k in ('fcsfail',) + IGNORED if f.get(k) != 'unknown')
+        ctx.expect(not odd, 'the module has no rtw_api, yet these flags are not unknown: %s' % odd)
+        return
     want = 'honored' if fcsfail_honored(ctx) else 'accepted_ignored'
     ctx.expect(f.get('fcsfail') == want, 'fcsfail %r, the manifest says %s' % (f.get('fcsfail'), want))
     for flag in IGNORED:
