@@ -76,6 +76,7 @@ def world(rtw_api=_M.rtw_api, with_vif=False, caps=('CAP_NET_ADMIN', 'CAP_NET_RA
             '/sys/class/ieee80211/phy0/device/../devnum': '3\n',
             SYS_MODULE + '/parameters/rtw_inject_hold_us': '0\n',
             SYS_MODULE + '/parameters/rtw_led_ctrl': '1\n',
+            SYS_MODULE + '/parameters/rtw_drv_log_level': '1\n',
             SYS_MODULE + '/parameters/rtw_unknown_one': 'x\n',
         },
         # this driver's wiphy is the recording; `edits` (wiphy_variant) change what a test needs changed
