@@ -8,7 +8,7 @@ import zlib
 from ._setup import alone_in_monitor, monitor, rtaps, station
 
 OP = 'monitor.sample'
-ARGS = {'max_frames': 64, 'timeout_ms': 3000}
+ARGS = {'max_frames': 64, 'wait_ms': 3000}
 # fields whose absence must read null: a 0 there would be a value the header never carried
 NEVER_ZERO = ('freq', 'signal_dbm')
 TIMED = 100
@@ -16,7 +16,7 @@ TIMED = 100
 
 def _frames(ctx, ifname, **kw):
     r = ctx.result(OP, dict(ARGS, ifname=ifname, **kw))
-    ctx.require(r['frames'], 'no frames heard in %d ms' % ARGS['timeout_ms'])
+    ctx.require(r['frames'], 'no frames heard in %d ms' % ARGS['wait_ms'])
     return r['frames']
 
 
@@ -75,7 +75,7 @@ def case_timing_100_frames(ctx):
     row). The budget comes from the run (--sample-budget-ms), set from the first measured run on the box."""
     ifname = _sampling(ctx)
     t0, c0 = time.monotonic(), time.process_time()
-    frames = ctx.result(OP, {'ifname': ifname, 'max_frames': TIMED, 'timeout_ms': 10000})['frames']
+    frames = ctx.result(OP, {'ifname': ifname, 'max_frames': TIMED, 'wait_ms': 10000})['frames']
     wall, cpu = (time.monotonic() - t0) * 1000.0, (time.process_time() - c0) * 1000.0
     ctx.require(len(frames) == TIMED, 'heard %d of %d frames in 10 s: no timing' % (len(frames), TIMED))
     line = '%d frames: wall %.1f ms, cpu %.1f ms' % (TIMED, wall, cpu)

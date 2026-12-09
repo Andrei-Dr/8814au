@@ -6,7 +6,7 @@ from ..kernel import net_iface, our_ifaces
 from ._setup import VIF, fcsfail_honored, gauges, monitor, rtaps, station
 
 OP = 'iface.set_monitor_flags'
-SAMPLE = {'max_frames': 200, 'timeout_ms': 5000}
+SAMPLE = {'max_frames': 200, 'wait_ms': 5000}
 
 
 def _bad_fcs(ctx, ifname):
