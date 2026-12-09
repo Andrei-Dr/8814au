@@ -30,7 +30,11 @@ def params_read(ctx, names=None):
             raise Rtl8814auError('not_found', 'the loaded module has no parameter %s' % ', '.join(missing),
                                  hint='params.read with no names lists every parameter it has')
         live = [n for n in live if n in set(names)]
-    labeled = ctx.live.match() != 'absent'
+    match = ctx.live.match()
+    labeled = match not in ('absent', 'other_major')
+    if match == 'other_major':
+        ctx.warnings.append('the module was built from API %s, another MAJOR than this SDK\'s %s: its parameters '
+                            'come unlabeled' % (ctx.live.module()['rtw_api'], ctx.manifest.rtw_api))
     facts = dict((p['name'], p) for p in ctx.manifest.params['params']) if labeled else {}
     out = []
     for name in sorted(live):

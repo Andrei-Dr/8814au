@@ -56,3 +56,13 @@ def test_profile_of_a_module_without_rtw_api_is_unknown():
     r = valid(c.call('monitor.profile', {'ifname': 'wlan0'}))
     assert r['flags']['fcsfail'] == 'unknown' and r['flags']['active'] == 'refused'
 
+
+
+def test_a_module_of_another_api_major_is_described_as_unknown():
+    c, _ = caller(monitor_world(rtw_api='2.0+000000000000'))
+    r = valid(c.call('monitor.profile', {'ifname': 'wlan0'}))
+    assert all(v == 'unknown' for k, v in r['flags'].items() if k != 'active'), r['flags']
+    env = c.call('counters.read', {'ifname': 'wlan0'})
+    assert env['result']['labeled'] is False and any('MAJOR' in w for w in env['warnings'])
+    env = c.call('params.read', {})
+    assert env['result']['labeled'] is False and any('MAJOR' in w for w in env['warnings'])

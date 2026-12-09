@@ -48,7 +48,10 @@ def counters_read(ctx, ifname, names=None, domain=None):
         if missing:
             raise Rtl8814auError('not_found', 'the module has no counter %s' % ', '.join(missing),
                                  hint='counters.read with no names lists every counter it has')
-    labeled = live.match() != 'absent'
+    labeled = live.match() not in ('absent', 'other_major')
+    if live.match() == 'other_major':
+        ctx.warnings.append('the module was built from API %s, another MAJOR than this SDK\'s %s: its counters come '
+                            'unlabeled' % (live.module()['rtw_api'], ctx.manifest.rtw_api))
     out = []
     for n, v in zip(have, values):
         if names is not None and n not in names:

@@ -21,7 +21,8 @@ def _flags(ctx, wiphy):
             # cfg80211 refuses ACTIVE unless the wiphy has the feature bit
             has = feats & m.value('nl80211_feature_flags', 'NL80211_FEATURE_ACTIVE_MONITOR')
             out[f] = ('honored' if f.upper() in read else 'accepted_ignored') if has else 'refused'
-        elif match in ('absent', 'not_loaded'):
+        elif match in ('absent', 'not_loaded', 'other_major'):
+            # no manifest of this module's API to read it from (another MAJOR describes another surface)
             out[f] = 'unknown'
         else:
             out[f] = 'honored' if f.upper() in read else 'accepted_ignored'
