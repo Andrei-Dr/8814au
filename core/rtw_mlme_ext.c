@@ -16541,6 +16541,30 @@ void rtw_ap_wep_pk_setting(_adapter *adapter, struct sta_info *psta)
 	}
 }
 
+/*
+ * The CAM side of a removal (set_stakey_hdl(), algorithm _NO_PRIVACY_): the
+ * entries under pparm->addr. Every one, for a station that left. Where only
+ * the pairwise key was taken away and the peer stays (pairwise_only, the
+ * station side's "none"), its entry alone: the one under the address that is
+ * not a group entry and not of WEP, found by the cipher it was written with
+ * (rtw_camid_search_cipher(): SEC_TYPE of the cached control word). The AP's
+ * group keys stay under the same address, and so does, on a station, the
+ * second entry of each WEP default key (setkey_hdl()), not a group entry
+ * either: it is the default key's, and goes with it (setkey_remove()).
+ */
+static void stakey_remove(_adapter *padapter, struct set_stakey_parm *pparm)
+{
+	s16 cam_id;
+
+	while ((cam_id = pparm->pairwise_only ?
+		rtw_camid_search_cipher(padapter, pparm->addr, -1, 0, _FALSE) :
+		rtw_camid_search(padapter, pparm->addr, -1, -1)) >= 0) {
+		RTW_PRINT("clear key for addr:"MAC_FMT", camid:%d\n", MAC_ARG(pparm->addr), cam_id);
+		clear_cam_entry(padapter, cam_id);
+		rtw_camid_free(padapter, cam_id);
+	}
+}
+
 u8 set_stakey_hdl(_adapter *padapter, u8 *pbuf)
 {
 	u16 ctrl = 0;
@@ -16631,18 +16655,7 @@ write_to_cam:
 	if (pparm->algorithm == _NO_PRIVACY_) {
 		/* the station may be gone already; if not, its key leaves the hardware; frames on their way leave first */
 		rtw_tx_key_clear_prepare(padapter, NULL, pparm->addr);
-
-		/*
-		 * Every entry under the address, for a station that left. Its
-		 * pairwise entry alone where only that key was taken away and
-		 * the peer stays (the station side's "none": the AP's group
-		 * key, under the same address, is still in use).
-		 */
-		while ((cam_id = rtw_camid_search(padapter, pparm->addr, -1, pparm->pairwise_only ? 0 : -1)) >= 0) {
-			RTW_PRINT("clear key for addr:"MAC_FMT", camid:%d\n", MAC_ARG(pparm->addr), cam_id);
-			clear_cam_entry(padapter, cam_id);
-			rtw_camid_free(padapter, cam_id);
-		}
+		stakey_remove(padapter, pparm);
 	} else {
 		RTW_PRINT("set %s key camid:%d, addr:"MAC_FMT", kid:%d, type:%s\n"
 			, pparm->gk ? "group" : "pairwise"

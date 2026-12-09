@@ -453,7 +453,7 @@ struct set_stakey_parm {
 	u8 rx_key_gen;	/* the pairwise RX key replacement this command carries (struct rtw_rx_key), 0 if none */
 	u8 tx_key_gen;	/* pairwise: sta_xmit_priv.tx_key_gen read before the key bytes were copied */
 	u8 has_session;	/* session is the association this key was handed over for; the command is void in any other */
-	u8 pairwise_only;	/* a removal (algorithm _NO_PRIVACY_) clears the pairwise entry of addr and leaves a group key under it */
+	u8 pairwise_only;	/* a removal (algorithm _NO_PRIVACY_) clears the pairwise entry of addr alone (stakey_remove()) */
 	u32 session;
 };
 

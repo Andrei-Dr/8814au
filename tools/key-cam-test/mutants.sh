@@ -74,6 +74,18 @@ mutant "set key: the interface's cipher names the key ID under 802.1X" $S \
 mutant "set key: a management group key ID gets a CAM cipher" $S \
 	's/(u8 rtw_shared_key_cam_cipher\(.*?\n)\tif \(idx >= WEP_KEYS\)\n\t\treturn _NO_PRIVACY_;\n/$1/s'
 
+# a pairwise key's removal: its entry alone, by its cipher; every entry of a station that left
+mutant "stakey: a pairwise none clears every entry under the address that is not a group entry" $E \
+	's/rtw_camid_search_cipher\(padapter, pparm->addr, -1, 0, _FALSE\) :/rtw_camid_search(padapter, pparm->addr, -1, 0) :/'
+mutant "stakey: a pairwise none clears the WEP entries and leaves the pairwise one" $E \
+	's/rtw_camid_search_cipher\(padapter, pparm->addr, -1, 0, _FALSE\) :/rtw_camid_search_cipher(padapter, pparm->addr, -1, 0, _TRUE) :/'
+mutant "stakey: a pairwise none clears every entry under the address" $E \
+	's/\twhile \(\(cam_id = pparm->pairwise_only \?/\twhile ((cam_id = 0 ?/'
+mutant "stakey: a station that left keeps all but its pairwise entry" $E \
+	's/\twhile \(\(cam_id = pparm->pairwise_only \?/\twhile ((cam_id = 1 ?/'
+mutant "stakey: a station that left keeps its group entries" $E \
+	's/rtw_camid_search\(padapter, pparm->addr, -1, -1\)\) >= 0\) \{/rtw_camid_search(padapter, pparm->addr, -1, 0)) >= 0) {/'
+
 # cfg80211's WEP key requests (wep_sites.awk)
 mutant "wiring: a station joined under WPA or RSN takes a WEP key" $O \
 	's/\t\t    rtw_wep_key_add_refused\(psecuritypriv\)\) \{/\t\t    0) {/'

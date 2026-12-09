@@ -1294,9 +1294,11 @@ mutant "none: the command of a removal clears every entry under the AP's address
 mutant "none: the command decides for itself whether a key came" rtw_cmd.c \
 	's/(u8 rtw_setstakey_cmd_session\([^\n]*\n\{\n(?:[^\n]*\n)*?\tu8 res;\n)/$1\n\tkeyed = 1;\n/'
 mutant "none: the handler clears the AP's group key with the pairwise entry" rtw_mlme_ext.c \
-	's/pparm->pairwise_only \? 0 : -1/-1/'
+	's/rtw_camid_search_cipher\(padapter, pparm->addr, -1, 0, _FALSE\) :/rtw_camid_search(padapter, pparm->addr, -1, -1) :/'
 mutant "none: the handler leaves the group entries of a station that left" rtw_mlme_ext.c \
-	's/pparm->pairwise_only \? 0 : -1/0/'
+	's/rtw_camid_search\(padapter, pparm->addr, -1, -1\)\) >= 0\) \{/rtw_camid_search(padapter, pparm->addr, -1, 0)) >= 0) {/'
+mutant "none: the handler clears nothing for a removal" rtw_mlme_ext.c \
+	's/\t\tstakey_remove\(padapter, pparm\);\n//'
 mutant "none: a station's port stays open when its key is taken away" rtw_security.c \
 	's/(void rtw_pairwise_key_remove\(struct sta_info \*psta\)\n\{\n)\tpsta->ieee8021x_blocked = _TRUE;\n/$1/'
 mutant "none: a key taken away leaves the station marked as having one" rtw_security.c \

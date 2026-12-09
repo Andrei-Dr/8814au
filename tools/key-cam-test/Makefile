@@ -56,7 +56,8 @@ DEF_MACROS := _NO_PRIVACY_ _WEP40_ _TKIP_ _AES_ _WEP104_ is_wep_enc WEP_KEYS BIP
 	SEC_CAP_CHK_BMC SEC_CAM_ENT_NUM_SW_LIMIT H2C_SUCCESS H2C_PARAMETERS_ERROR MAC_FMT MAC_ARG BIT0 BIT6
 DEF_HDRS := $(addprefix $(INC)/,rtw_security.h ieee80211.h rtw_mlme_ext.h drv_types.h drv_conf.h rtw_cmd.h \
 	osdep_service.h)
-DEF_BLOCKS := 'struct sec_cam_bmp {' 'struct cam_ctl_t {' 'struct sec_cam_ent {' 'struct setkey_parm {'
+DEF_BLOCKS := 'struct sec_cam_bmp {' 'struct cam_ctl_t {' 'struct sec_cam_ent {' 'struct setkey_parm {' \
+	'struct set_stakey_parm {'
 cam_defs.h: $(DEF_HDRS) Makefile
 	awk -v names="$(DEF_MACROS)" 'BEGIN { n = split(names, a, " "); for (i = 1; i <= n; i++) want[a[i]] = 1 } \
 	     c { print; c = /\\$$/; next } \
@@ -94,6 +95,7 @@ cam_extract.h: $(INC)/rtw_security.h $(CORE)/rtw_security.c $(CORE)/rtw_wlan_uti
 			{ echo "cam_extract.h: $$re not found in $(CORE)/rtw_wlan_util.c"; rm -f $@; exit 1; }; \
 	done
 	@for f in '^static void setkey_remove[(]' "$(CORE)/rtw_mlme_ext.c" \
+	          '^static void stakey_remove[(]' "$(CORE)/rtw_mlme_ext.c" \
 	          '^sint rtw_set_key[(]' "$(CORE)/rtw_mlme.c" \
 	          '^sint rtw_shared_key_cam_remove_cmd[(]' "$(CORE)/rtw_mlme.c" \
 	          '^int rtw_shared_key_delete[(]' "$(CORE)/rtw_mlme.c"; do \

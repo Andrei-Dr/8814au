@@ -580,9 +580,74 @@ static void test_set_key_wep(void)
 	}
 }
 
+/* the removal command of set_stakey_hdl() for addr, its CAM side */
+static void stakey_clear(_adapter *a, const u8 *addr, bool pairwise_only)
+{
+	struct set_stakey_parm p;
+
+	memset(&p, 0, sizeof(p));
+	memcpy(p.addr, addr, ETH_ALEN);
+	p.algorithm = _NO_PRIVACY_;
+	p.pairwise_only = pairwise_only ? 1 : 0;
+	stakey_remove(a, &p);
+}
+
+/*
+ * A station's pairwise key taken away ("none") while it stays associated:
+ * its entry goes, and nothing else under the AP's address, the second
+ * entries of the WEP default keys (not group entries either) included. A
+ * station that left: every entry under the address.
+ */
+static void test_stakey_remove(void)
+{
+	u8 w0[16], w2[16], ptk[16], gtk[16], u[4][16], k[16];
+	_adapter *a;
+	u8 i;
+
+	/* WEP, static or dynamic: no pairwise key, four default keys with two entries each */
+	a = fresh(STA_STATE);
+	a->securitypriv.dot11PrivacyAlgrthm = _WEP104_;
+	for (i = 0; i < 4; i++) {
+		key_fill(k, (u8)(20 + i));
+		wep_cam_key(u[i], k, 13);
+		put_shared(a, i, _WEP104_, u[i]);
+		wep_slot(a, i, u[i], 13);
+	}
+	stakey_clear(a, bssid, true);
+	CHECK(cam_used(a) == 8, "a WEP station's pairwise none took %u of its 8 entries", 8 - cam_used(a));
+	for (i = 0; i < 4; i++)
+		CHECK(cam_has(a, bssid, i, false, _WEP104_, u[i]) && cam_has(a, bssid, i, true, _WEP104_, u[i]),
+		      "WEP key %u lost an entry to a pairwise none", i);
+
+	/* CCMP, a WEP key left at key ID 2: the pairwise entry alone */
+	a = sta_ccmp(w0, w2, ptk, gtk);
+	stakey_clear(a, bssid, true);
+	CHECK(cam_count(a, bssid, 0, false) == 0, "the pairwise entry stays after its none");
+	CHECK(cam_used(a) == 4 && cam_has(a, bssid, 2, false, _WEP104_, w2) && cam_has(a, bssid, 2, true, _WEP104_, w2) &&
+	      cam_has(a, bssid, 1, true, _AES_, gtk) && cam_has(a, bssid, 0, true, _WEP40_, w0),
+	      "a pairwise none took another entry under the AP's address");
+
+	/* the station left: every entry under the address */
+	a = sta_ccmp(w0, w2, ptk, gtk);
+	stakey_clear(a, bssid, false);
+	CHECK(cam_used(a) == 0, "%u entries stay under the address of a station that left", cam_used(a));
+
+	/* an AP: one station's pairwise key, the other's and the group key stay */
+	a = fresh(WIFI_FW_AP_STATE);
+	a->securitypriv.dot11PrivacyAlgrthm = _AES_;
+	key_fill(k, 30);
+	put_pairwise(a, &sta1, 0, _AES_, k);
+	put_pairwise(a, &sta2, 0, _AES_, ptk);
+	put_shared(a, 1, _AES_, gtk);
+	stakey_clear(a, sta1.cmn.mac_addr, true);
+	CHECK(cam_count(a, sta1.cmn.mac_addr, 0, false) == 0 && cam_has(a, sta2.cmn.mac_addr, 0, false, _AES_, ptk) &&
+	      cam_used(a) == 2, "an AP's pairwise none took the wrong entries");
+}
+
 int main(void)
 {
 	test_set_key_empty();
+	test_stakey_remove();
 	test_set_key_wep();
 	test_sta_stale_wep();
 	test_sta_other_cipher_entry();

@@ -113,8 +113,8 @@ mode-sites:
 # too: rtw_setstakey_cmd_session() makes a removal for a request that brought
 # no key (no algorithm, no key bytes; made with the BSS's algorithm, the
 # command would write the entry's key back), and set_stakey_hdl() clears for
-# it the pairwise entry of the address alone, not the AP's group key under
-# the same address.
+# it the pairwise entry of the address alone (stakey_remove(): by its cipher,
+# tools/key-cam-test), not the AP's group key under the same address.
 # cfg80211_rtw_del_key() answers 0 for no key that stays in use: a pairwise key
 # is taken away (a station's for the AP it is associated with, an AP's for a
 # station that is there, both as a set-key of "none"), a key of a peer that is
@@ -392,11 +392,14 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_debug.c $(CORE)/rtw_
 	     p && /^}/ { exit } \
 	     END { exit !(ok && k && !bad) }' $(CORE)/rtw_cmd.c || \
 		{ echo "wiring: rtw_setstakey_cmd_session() does not make a removal (no algorithm, no key bytes, the pairwise entry alone) for a request that brought no key"; exit 1; }
-	@awk '/^u8 set_stakey_hdl\(/ { p = 1 } \
-	     p && index($$0, "rtw_camid_search(padapter, pparm->addr, -1, pparm->pairwise_only ? 0 : -1)") { n++ } \
-	     p && index($$0, "rtw_camid_search(padapter, pparm->addr, -1, -1)") { bad = 1 } \
-	     p && /^}/ { exit } \
-	     END { exit !(n == 1 && !bad) }' $(CORE)/rtw_mlme_ext.c || \
+	@awk '/^static void stakey_remove\(/ { p = 1 } \
+	     p && index($$0, "rtw_camid_search_cipher(padapter, pparm->addr, -1, 0, _FALSE) :") { a++ } \
+	     p && index($$0, "rtw_camid_search(padapter, pparm->addr, -1, -1)) >= 0) {") { b++ } \
+	     p && /^}/ { p = 0 } \
+	     /^u8 set_stakey_hdl\(/ { q = 1 } \
+	     q && /^\t\tstakey_remove\(padapter, pparm\);$$/ { n++ } \
+	     q && /^}/ { exit } \
+	     END { exit !(a == 1 && b == 1 && n == 1) }' $(CORE)/rtw_mlme_ext.c || \
 		{ echo "wiring: set_stakey_hdl() does not clear the pairwise entry alone for a removal that says so, and every entry under the address for one that does not"; exit 1; }
 	@awk '/^static int cfg80211_rtw_del_key\(/ { p = 1 } \
 	     p && /^\tif \(pairwise && mac_addr && !is_broadcast_ether_addr\(mac_addr\)\) \{$$/ { c = 1; next } \
