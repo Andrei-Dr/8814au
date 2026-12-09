@@ -70,7 +70,10 @@ _REFCOUNTS = sys.implementation.name == 'cpython' and getattr(sys, '_is_gil_enab
 
 
 class ViewHeld(CaptureError):
-    """Something made from a block's view is still alive, so the block cannot be given back."""
+    """Something made from a block's view is still alive, so the block cannot be given back. Raised by a
+    stream's close() (seq None: everything else is closed), it carries the capture's report as .report."""
+
+    report = None
 
     def __init__(self, seq):
         if seq is None:
@@ -283,12 +286,18 @@ class Ring(object):
         # (_counts adds the log to the sums). Folding the log into the sums is one store that replaces both:
         # before it the answer is in the log, after it in the sums, never in neither and never in both.
         log = self._counted[1]
-        if _LANDS:
-            self._hold.backend.stats_into(log)
-        else:
-            self._reads_begun += 1
-            self._hold.backend.stats_into(log)
-            self._reads_done += 1
+        try:
+            if _LANDS:
+                self._hold.backend.stats_into(log)
+            else:
+                self._reads_begun += 1
+                self._hold.backend.stats_into(log)
+                self._reads_done += 1
+        except MemoryError:
+            # the kernel may have answered (and cleared its counters) before the log could grow: those counts
+            # are gone, and no count of this ring is exact any more
+            self._broken = True
+            raise
         self._counted = (self._counts(), [])
 
     def exports(self):
@@ -302,6 +311,10 @@ class Ring(object):
             raise CaptureError('invalid_argument', 'the capture is closed')
 
     # ---- lease ------------------------------------------------------------------------------------------
+
+    def fileno(self):
+        """The capture socket's descriptor."""
+        return self._hold.backend.fileno()
 
     def stop(self):
         """Ask a wait in next() to end. Safe from a signal handler or another thread: it sets a flag."""

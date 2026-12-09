@@ -211,7 +211,10 @@ def as_rtap(row, rules):
         'wep': flag('radiotap.flags.wep'),
         'frag': flag('radiotap.flags.frag'),
         'freq': int(one('radiotap.channel.freq')),
-        'rate_kbps': None if one('radiotap.datarate') is None else int(round(float(one('radiotap.datarate')) * 1000)),
+        # the Rate field only: tshark also prints a data rate it works out from a known MCS index, bandwidth and
+        # guard interval, which is not a field of the header
+        'rate_kbps': (None if not words[0] & 1 << 2 or one('radiotap.datarate') is None
+                      else int(round(float(one('radiotap.datarate')) * 1000))),
         'signal_dbm': signals[0] if has_signal else None,
         'antenna': antennas[0] if has_antenna else None,
         'chains': None,
@@ -300,8 +303,9 @@ def readback_rows(path, frames):
             ('capinfos', ['capinfos', '-c', '-M', path],
              lambda text: int((re.search(r'Number of packets:\s*(\d+)', text) or [0, -1])[1]))):
         rc, stdout, said = run(command)
-        if tool == 'tcpdump':               # its one line of its own: which file it reads, and of what link type
-            said = [line for line in said if not line.startswith('reading from file ')]
+        if tool == 'tcpdump':               # its one line of its own: which file it reads ("reading from file
+            # NAME, link-type ..."; Apple's build: "reading from PCAP-NG file NAME")
+            said = [line for line in said if not line.startswith('reading from ')]
         got = count(stdout) if rc == 0 else None
         ok = rc == 0 and not said and got == frames
         out.append({'row': 'D3', 'file': os.path.basename(path), 'tool': tool, 'rc': rc, 'said': said[:3],
