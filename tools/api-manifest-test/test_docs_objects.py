@@ -139,6 +139,12 @@ class Gaps(unittest.TestCase):
         self.assertEqual(problems(block("rtl8814au.client().interfaces(adaptor='phy0')")),
                          ['g.md:4: Client.interfaces takes no keyword adaptor'])
 
+    def test_a_pending_op_has_no_method_to_call(self):
+        p = docs.object_call_problems(CAT, 'g.md', block("rtl8814au.Interface('mon0').monitor.sample()"),
+                                      held=('monitor.sample',))
+        self.assertEqual(p, ['g.md:4: monitor.sample: the op is pending in this build (api/pending.json): it has no '
+                             'method yet'])
+
     def test_inline_signature_notation_is_not_a_call(self):
         self.assertEqual(problems("The form is `rtl8814au.call(op, args=None, *, dry_run=False, allow=())`.\n"), [])
         p = problems("Broken: `Interface('wlan0').info(,)`.\n")

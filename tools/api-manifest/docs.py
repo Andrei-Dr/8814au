@@ -686,6 +686,15 @@ def _call_problem(cat, objgen_mod, binds, base, call):
     return out
 
 
+def _bound_op(binds, base, call):
+    """The op a method call on BASE runs ([] when it names none)."""
+    kind, cls, ns, _ = base
+    meth = call.func.attr
+    if kind == 'client':
+        return [b['op'] for b in binds if ns is not None and b['group'] == ns and b['method'] == meth]
+    return [b['op'] for b in binds if b['subject'] == cls and b['namespace'] == ns and b['method'] == meth]
+
+
 def _walk_calls(tree, objs):
     """(receiver, call) of every call in TREE in source order, binding names on the way; the receiver of a module
     call (rtl8814au.call, or call imported from it) is ('module-call', ...)."""
@@ -726,11 +735,12 @@ def _walk_calls(tree, objs):
     return out
 
 
-def object_call_problems(cat, rel, text):
+def object_call_problems(cat, rel, text, held=()):
     """Every object-API call written in TEXT (```python blocks, and inline code that calls Interface, Monitor,
     Adapter, Client, client() or call) against the binding of tools/api-manifest/objgen.py and the catalog's
     params; rtl8814au.call in any quoting and under any import name too. A python block must parse; the names a
-    block binds hold for the rest of the file."""
+    block binds hold for the rest of the file. A method of an op HELD (api/pending.json) does not exist in this
+    build, so a guide that calls it fails."""
     import objgen
     binds = objgen.binding(cat)
     out = []
@@ -757,6 +767,8 @@ def object_call_problems(cat, rel, text):
                 ps = _call_call(cat, call, "allow=['%s'] (or dry_run=True)", False)
             else:
                 ps = _call_problem(cat, objgen, binds, base, call)
+                ps += ['%s: the op is pending in this build (api/pending.json): it has no method yet' % op
+                       for op in _bound_op(binds, base, call) if op in held]
             out += ['%s:%d: %s' % (rel, line, p) for p in ps]
     return out
 
@@ -914,7 +926,8 @@ def outputs(root):
         with open(os.path.join(root, 'README.md'), encoding='utf-8') as f:
             problems += option_default_problems(params, 'README.md', f.read())
     for rel, text in guide_texts(root):
-        problems += call_problems(cat, rel, text) + object_call_problems(cat, rel, text) + install_problems(rel, text)
+        problems += call_problems(cat, rel, text) + object_call_problems(cat, rel, text, held) + \
+            install_problems(rel, text)
     problems = list(dict.fromkeys(problems))  # a double-quoted rtl8814au.call is read by both checks
     return [(API_MD, api_md(cat, held)), (AGENTS_MD, agents)], problems
 
