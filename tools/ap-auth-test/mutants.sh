@@ -1,0 +1,84 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
+#
+# Proof that the tests can fail: remove one rule at a time from a scratch
+# copy of the source, rebuild, and require the run to fail (a failed check
+# or a sanitizer report). A mutant that survives means that rule is not
+# tested; a pattern that no longer matches the source is an error too, so
+# this list cannot silently rot.
+#
+# Each entry: name | file | perl substitution applied to the whole file.
+set -u
+cd "$(dirname "$0")" || exit 2
+inc=$(cd "${INC:-../../include}" && pwd) || exit 2
+core=${CORE:-../../core}
+tmp=mutant.tmp
+fail=0 total=0
+
+scratch() {
+	rm -rf "$tmp" && mkdir -p "$tmp/core" || exit 2
+	cp main.c shim.h Makefile "$tmp"/ && cp "$core"/rtw_mlme_ext.c "$core"/rtw_sta_mgt.c "$tmp/core"/ || exit 2
+}
+# a removed rule may leave a variable unused: warnings are not the point here
+passes() {
+	make -s -C "$tmp" CORE=core INC="$inc" WARN=-w ap_auth_test >"$tmp/build.log" 2>&1 || return 2
+	"$tmp/ap_auth_test" >"$tmp/run.log" 2>&1 || return 1
+	return 0
+}
+
+# The scratch copy must pass before any rule is removed: a harness that
+# fails by itself would report every mutant killed.
+scratch
+if ! passes; then
+	echo "the scratch copy fails with no rule removed (see $tmp/build.log, $tmp/run.log)"
+	exit 2
+fi
+
+mutant() {
+	name=$1 file=$2 subst=$3
+	total=$((total + 1))
+	scratch
+	perl -0pi -e "$subst" "$tmp/core/$file"
+	if cmp -s "$core/$file" "$tmp/core/$file"; then
+		echo "STALE    $name: the pattern does not match $file"
+		fail=$((fail + 1))
+		return
+	fi
+	passes
+	case $? in
+	0) echo "SURVIVED $name"; fail=$((fail + 1)) ;;
+	1) echo "killed   $name" ;;
+	*) echo "NOBUILD  $name (see $tmp/build.log)"; fail=$((fail + 1)) ;;
+	esac
+}
+
+M=rtw_mlme_ext.c
+S=rtw_sta_mgt.c
+mutant "a keyed PMF station is not kept" $M \
+	's/if \(\(pstat->flags & WLAN_STA_MFP\) && pstat->bpairwise_key_installed == _TRUE\) \{\n\t\tkeep = _TRUE;/if (0) {\n\t\tkeep = _TRUE;/'
+mutant "a PMF station is kept before its key is in place" $M \
+	's/if \(\(pstat->flags & WLAN_STA_MFP\) && pstat->bpairwise_key_installed == _TRUE\) \{\n\t\tkeep/if (pstat->flags & WLAN_STA_MFP) {\n\t\tkeep/'
+mutant "a kept station is not asked (no SA Query)" $M \
+	's/\t\tkeep = _TRUE;\n\t\trtw_sa_query_start\(padapter, pstat\);\n/\t\tkeep = _TRUE;\n/'
+mutant "sequence checked only after the list moves" $M \
+	's/\tif \(!sae_up && \(pstat->auth_seq \+ 1\) != seq\) \{\n.*?\t\tgoto auth_fail;\n\t\}\n//s'
+mutant "SAE sequence checked by the driver" $M \
+	's/if \(!sae_up && \(pstat->auth_seq/if ((pstat->auth_seq/'
+mutant "a kept station moved off the association list" $M \
+	's/\tif \(!keep\) \{\n\t\t_enter_critical_bh\(&pstapriv->asoc_list_lock/\tif (1) {\n\t\t_enter_critical_bh(&pstapriv->asoc_list_lock/'
+mutant "SAE algorithm written to a kept station" $M \
+	's/\t\tif \(!keep\)\n\t\t\tpstat->authalg = algorithm;/\t\tpstat->authalg = algorithm;/'
+mutant "open sequence 1 changes a kept station" $M \
+	's/\t\t\tif \(!keep\) \{\n(\t\t\t\tpstat->state &= ~WIFI_FW_AUTH_NULL;\n\t\t\t\tpstat->state \|= WIFI_FW_AUTH_SUCCESS;)/\t\t\tif (1) {\n$1/'
+mutant "a refusal frees an associated entry" $M \
+	's/\t\tif \(!associated\)\n\t\t\trtw_free_stainfo/\t\tif (1)\n\t\t\trtw_free_stainfo/'
+mutant "associated read from the state, not the list" $M \
+	's/associated = !rtw_is_list_empty\(&pstat->asoc_list\);/associated = !!(pstat->state & WIFI_FW_ASSOC_SUCCESS);/'
+mutant "free leaves the entry on the association list" $S \
+	's/\t_enter_critical_bh\(&pstapriv->asoc_list_lock, &irqL0\);\n\tif \(!rtw_is_list_empty\(&psta->asoc_list\)\) \{\n\t\trtw_list_delete\(&psta->asoc_list\);\n\t\tpstapriv->asoc_list_cnt--;\n\t\}\n\t_exit_critical_bh\(&pstapriv->asoc_list_lock, &irqL0\);\n//'
+mutant "free does not count the entry out" $S \
+	's/(\t\trtw_list_delete\(&psta->asoc_list\);\n)\t\tpstapriv->asoc_list_cnt--;\n/$1/'
+
+rm -rf "$tmp"
+echo "ap-auth-test mutants: $total, $fail not killed"
+[ "$fail" = 0 ]

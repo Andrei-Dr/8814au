@@ -50,9 +50,9 @@ static inline int rtw_pmf_bip_verifiable(int bip_key)
  * with the transaction identifier of the request. It runs when something
  * unprotected claims the association is over (a station that receives an
  * unprotected deauthentication or disassociation with a "not associated"
- * reason; an AP that gets an association request from a station it has keys
- * with). An answer proves the claim wrong and stops the timer that would
- * end the association.
+ * reason; an AP that gets an authentication frame or an association request
+ * from a station it has keys with). An answer proves the claim wrong and
+ * stops the timer that would end the association.
  *
  * The identifiers of the requests are kept as they went out, and a response
  * is the answer only if it carries one of them: any SA Query response used
@@ -119,10 +119,10 @@ static inline void rtw_sa_query_missed(struct rtw_sa_query *q)
  * asked, whatever was put on record meanwhile.
  *
  * What is on record then is the answered procedure's, never a new one's: a
- * cause is a received frame (validate_mgmt_protect(), OnAssocReq()), as the
- * answer is (OnAction_sa_query()), and the receive path handles its frames
- * one at a time, so no cause starts a procedure between the answer and
- * this step. tools/pmf-test holds the callers to that; a cause handled
+ * cause is a received frame (validate_mgmt_protect(), OnAuth(),
+ * OnAssocReq()), as the answer is (OnAction_sa_query()), and the receive
+ * path handles its frames one at a time, so no cause starts a procedure
+ * between the answer and this step. tools/pmf-test holds the callers to that; a cause handled
  * anywhere else needs more than this step (a count of the causes, taken
  * with the answer).
  */

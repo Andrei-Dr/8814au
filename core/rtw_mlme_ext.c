@@ -2310,6 +2310,8 @@ unsigned int OnAuth(_adapter *padapter, union recv_frame *precv_frame)
 	u8 *pframe = precv_frame->u.hdr.rx_data;
 	uint len = precv_frame->u.hdr.len;
 	u8	offset = 0;
+	u8 keep = _FALSE;
+	u8 sae_up = _FALSE;
 
 
 #ifdef CONFIG_CONCURRENT_MODE
@@ -2423,33 +2425,54 @@ unsigned int OnAuth(_adapter *padapter, union recv_frame *precv_frame)
 
 		/* pstat->flags = 0; */
 		/* pstat->capability = 0; */
-	} else {
-#ifdef CONFIG_IEEE80211W
-		if ((pstat->bpairwise_key_installed != _TRUE && (pstat->flags & WLAN_STA_MFP)) 
-			|| !(pstat->flags & WLAN_STA_MFP))
-#endif /* CONFIG_IEEE80211W */
-		{
-
-			_enter_critical_bh(&pstapriv->asoc_list_lock, &irqL);
-			if (rtw_is_list_empty(&pstat->asoc_list) == _FALSE) {
-				rtw_list_delete(&pstat->asoc_list);
-				pstapriv->asoc_list_cnt--;
-				if (pstat->expire_to > 0)
-					;/* TODO: STA re_auth within expire_to */
-			}
-			_exit_critical_bh(&pstapriv->asoc_list_lock, &irqL);
-
-			if (seq == 1)
-				; /* TODO: STA re_auth and auth timeout */
-
-		}
 	}
 
 #ifdef CONFIG_IEEE80211W
-	if ((pstat->bpairwise_key_installed != _TRUE && (pstat->flags & WLAN_STA_MFP)) 
-		|| !(pstat->flags & WLAN_STA_MFP))
+	/*
+	 * 802.11w: an Authentication frame is never protected, so it cannot
+	 * speak for a station whose association is: one with management frame
+	 * protection and its pairwise key in place. Its state, its lists and
+	 * its timers stay as they are, a refusal does not free it (auth_fail),
+	 * and the SA Query asks the station whether it is still associated. One
+	 * that restarted does not answer, and its old association ends when the
+	 * query times out (sa_query_timer_hdl()), as for an association request
+	 * of it (OnAssocReq()); a forged frame changes nothing.
+	 */
+	if ((pstat->flags & WLAN_STA_MFP) && pstat->bpairwise_key_installed == _TRUE) {
+		keep = _TRUE;
+		rtw_sa_query_start(padapter, pstat);
+	}
 #endif /* CONFIG_IEEE80211W */
-	{
+
+#ifdef CONFIG_IOCTL_CFG80211
+	/* SAE runs in user space, its sequence numbers included */
+	if (GET_CFG80211_REPORT_MGMT(adapter_wdev_data(padapter), IEEE80211_STYPE_AUTH) == _TRUE
+	    && algorithm == WLAN_AUTH_SAE && auth_mode == dot11AuthAlgrthm_8021X)
+		sae_up = _TRUE;
+#endif /* CONFIG_IOCTL_CFG80211 */
+
+	/*
+	 * Out of sequence, refused before anything of the entry changes: an
+	 * associated station is at sequence 0 (auth_seq goes back to 0 when an
+	 * exchange ends in a success), so a frame other than the first of an
+	 * exchange cannot take it off the association list on its way to a
+	 * refusal, nor have it freed there.
+	 */
+	if (!sae_up && (pstat->auth_seq + 1) != seq) {
+		RTW_INFO("(1)auth rejected because out of seq [rx_seq=%d, exp_seq=%d]!\n",
+			 seq, pstat->auth_seq + 1);
+		status = _STATS_OUT_OF_AUTH_SEQ_;
+		goto auth_fail;
+	}
+
+	if (!keep) {
+		_enter_critical_bh(&pstapriv->asoc_list_lock, &irqL);
+		if (rtw_is_list_empty(&pstat->asoc_list) == _FALSE) {
+			rtw_list_delete(&pstat->asoc_list);
+			pstapriv->asoc_list_cnt--;
+		}
+		_exit_critical_bh(&pstapriv->asoc_list_lock, &irqL);
+
 		_enter_critical_bh(&pstapriv->auth_list_lock, &irqL);
 		if (rtw_is_list_empty(&pstat->auth_list)) {
 
@@ -2457,42 +2480,29 @@ unsigned int OnAuth(_adapter *padapter, union recv_frame *precv_frame)
 			pstapriv->auth_list_cnt++;
 		}
 		_exit_critical_bh(&pstapriv->auth_list_lock, &irqL);
+
+		if (pstat->auth_seq == 0)
+			pstat->expire_to = pstapriv->auth_to;
 	}
 
-	if (pstat->auth_seq == 0)
-		pstat->expire_to = pstapriv->auth_to;
-
 #ifdef CONFIG_IOCTL_CFG80211
-	if (GET_CFG80211_REPORT_MGMT(adapter_wdev_data(padapter), IEEE80211_STYPE_AUTH) == _TRUE) {
-		if ((algorithm == WLAN_AUTH_SAE) &&
-			(auth_mode == dot11AuthAlgrthm_8021X)) {
+	if (sae_up) {
+		if (!keep)
 			pstat->authalg = algorithm;
 
-			rtw_cfg80211_rx_mframe(padapter, precv_frame, NULL);
-			return _SUCCESS;
-		}
+		rtw_cfg80211_rx_mframe(padapter, precv_frame, NULL);
+		return _SUCCESS;
 	}
 #endif /* CONFIG_IOCTL_CFG80211 */
 
-	if ((pstat->auth_seq + 1) != seq) {
-		RTW_INFO("(1)auth rejected because out of seq [rx_seq=%d, exp_seq=%d]!\n",
-			 seq, pstat->auth_seq + 1);
-		status = _STATS_OUT_OF_AUTH_SEQ_;
-		goto auth_fail;
-	}
-
 	if (algorithm == 0 && (auth_mode == 0 || auth_mode == 2 || auth_mode == 3)) {
 		if (seq == 1) {
-#ifdef CONFIG_IEEE80211W
-			if ((pstat->bpairwise_key_installed != _TRUE && (pstat->flags & WLAN_STA_MFP)) 
-				|| !(pstat->flags & WLAN_STA_MFP))
-#endif /* CONFIG_IEEE80211W */
-			{
+			if (!keep) {
 				pstat->state &= ~WIFI_FW_AUTH_NULL;
 				pstat->state |= WIFI_FW_AUTH_SUCCESS;
 				pstat->expire_to = pstapriv->assoc_to;
+				pstat->authalg = algorithm;
 			}
-			pstat->authalg = algorithm;
 		} else {
 			RTW_INFO("(2)auth rejected because out of seq [rx_seq=%d, exp_seq=%d]!\n",
 				 seq, pstat->auth_seq + 1);
@@ -2503,15 +2513,11 @@ unsigned int OnAuth(_adapter *padapter, union recv_frame *precv_frame)
 		if (seq == 1) {
 			/* a challenge of its own for each attempt: a recorded answer answers no other */
 			get_random_bytes(pstat->chg_txt, sizeof(pstat->chg_txt));
-#ifdef CONFIG_IEEE80211W
-			if ((pstat->bpairwise_key_installed != _TRUE && (pstat->flags & WLAN_STA_MFP)) 
-				|| !(pstat->flags & WLAN_STA_MFP))
-#endif /* CONFIG_IEEE80211W */
-			{
+			if (!keep) {
 				pstat->state &= ~WIFI_FW_AUTH_NULL;
 				pstat->state |= WIFI_FW_AUTH_STATE;
+				pstat->authalg = algorithm;
 			}
-			pstat->authalg = algorithm;
 			pstat->auth_seq = 2;
 		} else if (seq == 3) {
 			/* checking for challenging txt... */
@@ -2529,11 +2535,7 @@ unsigned int OnAuth(_adapter *padapter, union recv_frame *precv_frame)
 				goto auth_fail;
 			}
 
-#ifdef CONFIG_IEEE80211W
-			if ((pstat->bpairwise_key_installed != _TRUE && (pstat->flags & WLAN_STA_MFP))
-				|| !(pstat->flags & WLAN_STA_MFP))
-#endif /* CONFIG_IEEE80211W */
-			{
+			if (!keep) {
 				pstat->state &= (~WIFI_FW_AUTH_STATE);
 				pstat->state |= WIFI_FW_AUTH_SUCCESS;
 				/* challenging txt is correct... */
@@ -2563,8 +2565,24 @@ unsigned int OnAuth(_adapter *padapter, union recv_frame *precv_frame)
 
 auth_fail:
 
-	if (pstat)
-		rtw_free_stainfo(padapter , pstat);
+	/*
+	 * The entry goes when this frame made it or it is in the middle of an
+	 * authentication. An association is not ended by a refused frame,
+	 * which anybody can send: an entry on the association list keeps it
+	 * (whatever its state: one whose association request was refused is
+	 * still associated), and the refusal goes out from the scratch entry
+	 * below. A frame out of sequence is refused before it moves anything
+	 * off that list.
+	 */
+	if (pstat) {
+		u8 associated;
+
+		_enter_critical_bh(&pstapriv->asoc_list_lock, &irqL);
+		associated = !rtw_is_list_empty(&pstat->asoc_list);
+		_exit_critical_bh(&pstapriv->asoc_list_lock, &irqL);
+		if (!associated)
+			rtw_free_stainfo(padapter , pstat);
+	}
 
 	pstat = &stat;
 	_rtw_memset((char *)pstat, '\0', sizeof(stat));
