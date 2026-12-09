@@ -45,7 +45,7 @@ import re
 import sys
 
 X_FIELDS = ('x-transport', 'x-privilege', 'x-safety', 'x-idempotent', 'x-requires', 'x-since', 'x-conformance')
-SCALARS = ('u8', 'u16', 'u32', 'u64', 's32', 'flag', 'string', 'binary', 'mac', 'u32-list', 'u32-items')
+SCALARS = ('u8', 'u16', 'u32', 'u64', 's8', 's32', 'flag', 'string', 'binary', 'mac', 'u32-list', 'u32-items')
 REQ_KEYS = ('cmd', 'iftype', 'monitor_flag', 'counter', 'param', 'api')
 # the eleven error codes, in the order of their numbers (api/openrpc.json x-error-codes)
 CODES = ('not_found', 'not_our_driver', 'permission', 'unsupported', 'invalid_argument', 'busy', 'no_device', 'timeout',

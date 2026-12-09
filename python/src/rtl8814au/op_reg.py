@@ -44,7 +44,8 @@ def _rule(m, r):
     return {'start_khz': r.get('NL80211_ATTR_FREQ_RANGE_START'), 'end_khz': r.get('NL80211_ATTR_FREQ_RANGE_END'),
             'max_bw_khz': r.get('NL80211_ATTR_FREQ_RANGE_MAX_BW'),
             'max_ant_gain_mbi': r.get('NL80211_ATTR_POWER_RULE_MAX_ANT_GAIN'),
-            'max_eirp_mbm': r.get('NL80211_ATTR_POWER_RULE_MAX_EIRP'), 'cac_ms': r.get('NL80211_ATTR_DFS_CAC_TIME'),
+            'max_eirp_mbm': r.get('NL80211_ATTR_POWER_RULE_MAX_EIRP'),
+            'max_psd_dbm_mhz': r.get('NL80211_ATTR_POWER_RULE_PSD'), 'cac_ms': r.get('NL80211_ATTR_DFS_CAC_TIME'),
             'flags': _bits(m, 'nl80211_reg_rule_flags', 'NL80211_RRF_', r.get('NL80211_ATTR_REG_RULE_FLAGS') or 0)}
 
 

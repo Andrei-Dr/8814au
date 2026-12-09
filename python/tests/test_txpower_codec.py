@@ -84,6 +84,14 @@ def test_a_regulatory_domain_decodes_with_its_rules():
     assert len(a['NL80211_ATTR_REG_RULES']) == 2
 
 
+def test_a_rule_with_a_power_spectral_density_keeps_it():
+    # v6.12 nl80211_put_regdom: nla_put_s8(NL80211_ATTR_POWER_RULE_PSD) for a rule with NL80211_RRF_PSD
+    psd = rule(0x100000, 5945000, 6425000, 320000, 0, 2400, 0) + tlv(R('NL80211_ATTR_POWER_RULE_PSD'), b'\xfd')
+    raw = message('NL80211_CMD_GET_REG', tlv(A('NL80211_ATTR_REG_ALPHA2'), b'00\0') +
+                  tlv(A('NL80211_ATTR_REG_RULES') | 0x8000, tlv(0, psd)))
+    assert C.decode(raw)['attrs']['NL80211_ATTR_REG_RULES'][0]['NL80211_ATTR_POWER_RULE_PSD'] == -3
+
+
 def test_a_country_encodes_as_iw_sends_it():
     # iw reg set: NLA_PUT_STRING(msg, NL80211_ATTR_REG_ALPHA2, alpha2), the policy takes 2 or 3 bytes
     raw = C.encode('NL80211_CMD_REQ_SET_REG', {'NL80211_ATTR_REG_ALPHA2': 'US'})

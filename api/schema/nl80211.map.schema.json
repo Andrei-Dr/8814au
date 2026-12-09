@@ -18,7 +18,7 @@
         "type": "object",
         "additionalProperties": {
           "type": "string",
-          "pattern": "^(u8|u16|u32|u64|s32|flag|string|binary|mac|u32-list|u32-items|(nested|list|indexed|flags|bitmask):[a-z0-9_]+)$"
+          "pattern": "^(u8|u16|u32|u64|s8|s32|flag|string|binary|mac|u32-list|u32-items|(nested|list|indexed|flags|bitmask):[a-z0-9_]+)$"
         }
       }
     }
