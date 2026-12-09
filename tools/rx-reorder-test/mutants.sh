@@ -40,13 +40,13 @@ mutant() {
 }
 
 mutant "a stale frame is judged by the window like any other" \
-	's/\tif \(stale\)\n\t\treturn RTW_RX_WIN_STALE;\n\tif \(ahead == 0\)/\tif (ahead == 0)/'
+	's/\tif \(stale\)\n\t\treturn RTW_RX_WIN_STALE;\n\t\*started = 1;/\t*started = 1;/'
 mutant "a stale frame gives a window without a start its start" \
 	's/\t\tif \(stale\)\n\t\t\treturn RTW_RX_WIN_STALE;\n\t\t\*start = seq;/\t\t*start = seq;/'
 mutant "a stale frame behind the window is called stale, not old" \
-	's/(\tahead = \(u16\)\(seq - \*start\) & 0xfff;\n)(\tif \(ahead >= 0x800\)\n\t\treturn RTW_RX_WIN_OLD;\n)(\tif \(stale\)\n\t\treturn RTW_RX_WIN_STALE;\n)/$1$3$2/'
+	's/(\tahead = \(u16\)\(seq - \*start\) & 0xfff;\n)(\tif \(ahead >= 0x800\)\n\t\treturn \*started \? RTW_RX_WIN_OLD : RTW_RX_WIN_BEFORE;\n)(\tif \(stale\)\n\t\treturn RTW_RX_WIN_STALE;\n)/$1$3$2/'
 mutant "a frame behind the window is queued" \
-	's/\tif \(ahead >= 0x800\)\n\t\treturn RTW_RX_WIN_OLD;\n//'
+	's/\tif \(ahead >= 0x800\)\n\t\treturn \*started \? RTW_RX_WIN_OLD : RTW_RX_WIN_BEFORE;\n//'
 mutant "behind reaches one number less far" \
 	's/if \(ahead >= 0x800\)/if (ahead > 0x800)/'
 mutant "the frame at the start does not move it" \
@@ -67,6 +67,22 @@ mutant "the first frame does not place the window" \
 	's/\t\t\*start = seq;\n//'
 mutant "the distance is not folded into 12 bits" \
 	's/ahead = \(u16\)\(seq - \*start\) & 0xfff;/ahead = (u16)(seq - *start);/'
+mutant "a session begins one number late" \
+	's/\*start = ssn & 0xfff;/*start = (ssn + 1) \& 0xfff;/'
+mutant "a session begins at more than 12 bits of the number" \
+	's/\*start = ssn & 0xfff;/*start = ssn;/'
+mutant "a later session counts the frames of the one before as its own" \
+	's/(\*start = ssn & 0xfff;\n)\t\*started = 0;\n/$1/'
+mutant "a session begins with a frame through its window" \
+	's/(\*start = ssn & 0xfff;\n)\t\*started = 0;/$1\t*started = 1;/'
+mutant "a frame sent before the session is old" \
+	's/return \*started \? RTW_RX_WIN_OLD : RTW_RX_WIN_BEFORE;/return RTW_RX_WIN_OLD;/'
+mutant "a frame behind the window always goes up" \
+	's/return \*started \? RTW_RX_WIN_OLD : RTW_RX_WIN_BEFORE;/return RTW_RX_WIN_BEFORE;/'
+mutant "no frame is ever the session's first" \
+	's/(\t\treturn RTW_RX_WIN_STALE;\n)\t\*started = 1;\n/$1/'
+mutant "a stale frame is the session's first" \
+	's/(\tif \(stale\)\n\t\treturn RTW_RX_WIN_STALE;\n)(\t\*started = 1;\n)/$2$1/'
 mutant "a hole is given up whenever the timer asks" \
 	's/\tif \(waited > timeout\)\n\t\treturn 0;\n\treturn timeout \+ 1 - waited;/\treturn 0;/'
 mutant "a hole is given up one tick early" \

@@ -3659,7 +3659,7 @@ static enum rtw_rx_win_act check_indicate_seq(struct recv_reorder_ctrl *preorder
 	struct recv_priv  *precvpriv = &padapter->recvpriv;
 	enum rtw_rx_win_act act;
 
-	act = rtw_rx_win_frame(&preorder_ctrl->indicate_seq, preorder_ctrl->wsize_b, stale, seq_num);
+	act = rtw_rx_win_frame(&preorder_ctrl->indicate_seq, &preorder_ctrl->started, preorder_ctrl->wsize_b, stale, seq_num);
 	if (act == RTW_RX_WIN_SHIFT)
 		precvpriv->dbg_rx_ampdu_window_shift_cnt++;
 	#ifdef DBG_RX_SEQ
@@ -3931,15 +3931,6 @@ static int recv_indicatepkt_reorder(_adapter *padapter, union recv_frame *prfram
 	}
 
 
-	if(rtw_test_and_clear_bit(RTW_RECV_ACK_OR_TIMEOUT, &preorder_ctrl->rec_abba_rsp_ack))
-		preorder_ctrl->indicate_seq = 0xFFFF;
-	#ifdef DBG_RX_SEQ
-	RTW_INFO("DBG_RX_SEQ %s:preorder_ctrl->rec_abba_rsp_ack = %u,indicate_seq = %d\n"
-		, __func__
-		, preorder_ctrl->rec_abba_rsp_ack
-		, preorder_ctrl->indicate_seq);
-	#endif
-
 	/* s2. check if winstart_b(indicate_seq) needs to been updated */
 	act = check_indicate_seq(preorder_ctrl, rtw_rx_frame_stale(prframe), pattrib->seq_num);
 	if (act == RTW_RX_WIN_STALE) {
@@ -3950,6 +3941,11 @@ static int recv_indicatepkt_reorder(_adapter *padapter, union recv_frame *prfram
 			, FUNC_ADPT_ARG(padapter), MAC_ARG(pattrib->ta));
 		#endif
 		goto _err_exit;
+	}
+	if (act == RTW_RX_WIN_BEFORE) {
+		/* sent before the session: delivered as without one, and the window is left alone */
+		_exit_critical_bh_lazy(&ppending_recvframe_queue->lock, &irql);
+		goto _success_exit;
 	}
 	if (act == RTW_RX_WIN_OLD) {
 		precvpriv->dbg_rx_ampdu_drop_count++;
@@ -4205,15 +4201,34 @@ void rtw_rx_reorder_end_drop(_adapter *adapter, struct recv_reorder_ctrl *preord
 	}
 
 	preorder_ctrl->indicate_seq = 0xffff;
+	preorder_ctrl->started = 0;
+	preorder_ctrl->plain_seq = 0xffff;
 	preorder_ctrl->wend_b = 0xffff;
 	preorder_ctrl->wsize_b = 64;
 	preorder_ctrl->ampdu_size = RX_AMPDU_SIZE_INVALID;
-	rtw_clear_bit(RTW_RECV_ACK_OR_TIMEOUT, &preorder_ctrl->rec_abba_rsp_ack);
 
 	_exit_critical_bh(&ppending_recvframe_queue->lock, &irql);
 
 	if (dropped)
 		rtw_rx_drop_n(&adapter->recvpriv, RTW_RX_DROP_ASSOC_END, dropped);
+}
+
+/*
+ * A block ack session begins on a TID that has none: its window is placed
+ * at the number the peer's request names and reordering is on, both before
+ * the request is answered (rtw_rx_win_frame() says why). The queue is empty:
+ * whatever ended the session before this one emptied it. Under the queue
+ * lock.
+ */
+void rtw_rx_reorder_begin(struct recv_reorder_ctrl *preorder_ctrl, u16 ssn)
+{
+	rtw_rx_win_begin(&preorder_ctrl->indicate_seq, &preorder_ctrl->started, ssn);
+#if defined(CONFIG_80211N_HT) && defined(CONFIG_RECV_REORDERING_CTRL)
+	/* pairs with the acquire in recv_indicatepkt_reorder() */
+	smp_store_release(&preorder_ctrl->enable, _TRUE);
+#else
+	preorder_ctrl->enable = _TRUE;
+#endif
 }
 
 /*
@@ -4571,17 +4586,24 @@ void rtw_rx_key_switch_end(_adapter *adapter, struct sta_info *psta, struct rtw_
 	mutex_unlock(&rtw_rx_key_mutex);
 }
 
+/*
+ * The sequence number of a frame of a QoS TID that is delivered without
+ * going through a reorder window, noted for the debug dump (ap_info and the
+ * station dumps): before the delivery its own number, after it the next.
+ * Written from the RX walk without the queue lock, so in a field of its own:
+ * the window's start belongs to the session and its lock.
+ */
 static void recv_set_iseq_before_mpdu_process(union recv_frame *rframe, u16 seq_num, const char *caller)
 {
 #if defined(CONFIG_80211N_HT) && defined(CONFIG_RECV_REORDERING_CTRL)
 	struct recv_reorder_ctrl *reorder_ctrl = rframe->u.hdr.preorder_ctrl;
 
 	if (reorder_ctrl) {
-		reorder_ctrl->indicate_seq = seq_num;
+		reorder_ctrl->plain_seq = seq_num;
 		#ifdef DBG_RX_SEQ
-		RTW_INFO("DBG_RX_SEQ %s("ADPT_FMT")-B tid:%u indicate_seq:%d, seq_num:%d\n"
+		RTW_INFO("DBG_RX_SEQ %s("ADPT_FMT")-B tid:%u plain_seq:%d, seq_num:%d\n"
 			, caller, ADPT_ARG(reorder_ctrl->padapter)
-			, reorder_ctrl->tid, reorder_ctrl->indicate_seq, seq_num);
+			, reorder_ctrl->tid, reorder_ctrl->plain_seq, seq_num);
 		#endif
 	}
 #endif
@@ -4593,11 +4615,11 @@ static void recv_set_iseq_after_mpdu_process(union recv_frame *rframe, u16 seq_n
 	struct recv_reorder_ctrl *reorder_ctrl = rframe->u.hdr.preorder_ctrl;
 
 	if (reorder_ctrl) {
-		reorder_ctrl->indicate_seq = (reorder_ctrl->indicate_seq + 1) % 4096;
+		reorder_ctrl->plain_seq = (reorder_ctrl->plain_seq + 1) % 4096;
 		#ifdef DBG_RX_SEQ
-		RTW_INFO("DBG_RX_SEQ %s("ADPT_FMT")-A tid:%u indicate_seq:%d, seq_num:%d\n"
+		RTW_INFO("DBG_RX_SEQ %s("ADPT_FMT")-A tid:%u plain_seq:%d, seq_num:%d\n"
 			, caller, ADPT_ARG(reorder_ctrl->padapter)
-			, reorder_ctrl->tid, reorder_ctrl->indicate_seq, seq_num);
+			, reorder_ctrl->tid, reorder_ctrl->plain_seq, seq_num);
 		#endif
 	}
 #endif

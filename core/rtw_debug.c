@@ -486,10 +486,14 @@ void sta_rx_reorder_ctl_dump(void *sel, struct sta_info *sta)
 	int i;
 
 	for (i = 0; i < 16; i++) {
+		u16 seq;
+
 		reorder_ctl = &sta->recvreorder_ctrl[i];
-		if (reorder_ctl->ampdu_size != RX_AMPDU_SIZE_INVALID || reorder_ctl->indicate_seq != 0xFFFF) {
+		/* the next number owed: the window's start of a session, else what followed the last frame of the TID */
+		seq = reorder_ctl->enable ? reorder_ctl->indicate_seq : reorder_ctl->plain_seq;
+		if (reorder_ctl->ampdu_size != RX_AMPDU_SIZE_INVALID || seq != 0xFFFF) {
 			RTW_PRINT_SEL(sel, "tid=%d, enable=%d, ampdu_size=%u, indicate_seq=%u\n"
-				, i, reorder_ctl->enable, reorder_ctl->ampdu_size, reorder_ctl->indicate_seq
+				, i, reorder_ctl->enable, reorder_ctl->ampdu_size, seq
 				     );
 		}
 	}

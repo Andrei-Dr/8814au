@@ -14,11 +14,12 @@
 #      the slot of its TID;
 #   4. the window's start is written in the places this list knows and no
 #      others (on arrival only through 1): the forced release and the
-#      in-order release, the start of a session, its end, a block ack
-#      request, and the two notes of the last number delivered on a TID
-#      that has no session (recv_set_iseq_before_mpdu_process() and
-#      recv_set_iseq_after_mpdu_process(), around a delivery that did not go
-#      through the window).
+#      in-order release, the end of a session, a block ack request, and the
+#      start of a session through rtw_rx_win_begin(). The notes of the last
+#      number delivered on a TID without a session
+#      (recv_set_iseq_before_mpdu_process() and
+#      recv_set_iseq_after_mpdu_process()) are written without the queue
+#      lock and have a field of their own;
 #   5. a frame that enters a TID's reorder queue is stamped with the time
 #      (enqueue_reorder_recvframe()), and rtw_rx_reorder_wait_left() asks
 #      rtw_rx_hole_wait_left() with the stamp of the frame that has waited
@@ -28,7 +29,16 @@
 #      was given. The two other forced releases empty the queue at the end
 #      of a session or of its reordering;
 #   7. the timer is set in one place, rtw_rx_reorder_arm(), with a span the
-#      rule gave.
+#      rule gave;
+#   8. a session begins before its request is answered: add_ba_rsp_hdl()
+#      (core/rtw_mlme_ext.c) calls rtw_rx_reorder_begin() with the request's
+#      starting number, for an accepted request on a TID without a session,
+#      under the queue lock, ahead of the call that sends the answer; and
+#      rtw_rx_reorder_begin() is the one place that turns reordering on:
+#      rtw_rx_win_begin() on the TID's start, then the store of enable;
+#   9. a frame from before the session leaves recv_indicatepkt_reorder() the
+#      way a frame of a TID without a session does: unlocked, not queued,
+#      not counted as dropped.
 #
 # Environment: ROOT (the driver source tree, default ../..), so that the
 # negative tests can run the audit on scratch trees.
@@ -40,17 +50,18 @@ here=$(cd "$(dirname "$0")" && pwd) || exit 2
 
 # the text of one function of a file: from its first line to the closing brace in column one
 body() {
-	awk -v f="$2" '$0 ~ ("^(static )?[a-z_ ]+[ *]" f "\\(") && !/;$/ { p = 1 } p { print } p && /^}/ { exit }' "$1"
+	awk -v f="$2" '$0 ~ ("^(static )?[a-z0-9_ ]+[ *]" f "\\(") && !/;$/ { p = 1 } p { print } p && /^}/ { exit }' "$1"
 }
 
 audit() {
 	root=$1
 	bad=0
 	recv=$root/core/rtw_recv.c
+	mlme=$root/core/rtw_mlme_ext.c
 
 	# 1. the rule, on the TID's own window, and no other write of the start there
 	b=$(body "$recv" check_indicate_seq)
-	echo "$b" | grep -Fq 'act = rtw_rx_win_frame(&preorder_ctrl->indicate_seq, preorder_ctrl->wsize_b, stale, seq_num);' || {
+	echo "$b" | grep -Fq 'act = rtw_rx_win_frame(&preorder_ctrl->indicate_seq, &preorder_ctrl->started, preorder_ctrl->wsize_b, stale, seq_num);' || {
 		echo "check_indicate_seq() must take its verdict from rtw_rx_win_frame() on the TID's start and size"
 		bad=1
 	}
@@ -106,17 +117,30 @@ audit() {
 
 	# 4. the writers of the start
 	n=$(grep -v -E '^[[:space:]]*(/\*|\*)' "$recv" | grep -Ec -e '->indicate_seq[[:space:]]*(=[^=]|\+\+|--|[-+|&^]=)')
-	[ "$n" = 7 ] || {
-		echo "the window's start is written in $n places of rtw_recv.c, this audit knows 7"
+	[ "$n" = 4 ] || {
+		echo "the window's start is written in $n places of rtw_recv.c, this audit knows 4"
+		bad=1
+	}
+	n=$(grep -v -E '^[[:space:]]*(/\*|\*)' "$mlme" | grep -Ec -e '->indicate_seq[[:space:]]*(=[^=]|\+\+|--|[-+|&^]=)')
+	[ "$n" = 0 ] || {
+		echo "rtw_mlme_ext.c writes the window's start itself in $n place(s)"
+		bad=1
+	}
+	for f in recv_set_iseq_before_mpdu_process recv_set_iseq_after_mpdu_process; do
+		body "$recv" $f | grep -q 'indicate_seq' && {
+			echo "$f() must leave the window's start alone (it runs without the queue lock)"
+			bad=1
+		}
+	done
+	n=$(grep -v -E '^[[:space:]]*(/\*|\*)' "$recv" | grep -Ec -e '->started[[:space:]]*=[^=]')
+	[ "$n" = 1 ] || {
+		echo "the session's first-frame flag is written in $n places of rtw_recv.c besides the rule, this audit knows 1 (the end of a session)"
 		bad=1
 	}
 	for w in 'preorder_ctrl->indicate_seq = pattrib->seq_num;' \
 		'preorder_ctrl->indicate_seq = (preorder_ctrl->indicate_seq + 1) & 0xFFF;' \
-		'preorder_ctrl->indicate_seq = 0xFFFF;' \
 		'preorder_ctrl->indicate_seq = 0xffff;' \
-		'preorder_ctrl->indicate_seq = start_seq;' \
-		'reorder_ctrl->indicate_seq = seq_num;' \
-		'reorder_ctrl->indicate_seq = (reorder_ctrl->indicate_seq + 1) % 4096;'; do
+		'preorder_ctrl->indicate_seq = start_seq;'; do
 		grep -Fq "$w" "$recv" || {
 			echo "a writer of the window's start this audit knows is gone: $w"
 			bad=1
@@ -170,6 +194,41 @@ audit() {
 		bad=1
 	}
 
+	# 8. armed before the answer, in one place
+	b=$(body "$mlme" add_ba_rsp_hdl)
+	echo "$b" | awk '
+		/_enter_critical_bh\(&ppending_recvframe_queue->lock, &irqL\);/ && !l { l = NR }
+		/if \(pparm->status == 0\) \{/ && !s { s = NR }
+		/^\t\}$/ && s && !c { c = NR }
+		/if \(preorder_ctrl->enable == _FALSE\)/ && !g { g = NR }
+		/rtw_rx_reorder_begin\(preorder_ctrl, pparm->start_seq\);/ { b = NR; nb++ }
+		/_exit_critical_bh\(&ppending_recvframe_queue->lock, &irqL\);/ && b && !u { u = NR }
+		/issue_addba_rsp(_wait_ack)?\(/ { a = NR; na++ }
+		END { exit !(nb == 1 && na == 1 && l && l < s && s < g && g + 1 == b && b < c && c < u && u < a) }' || {
+		echo "add_ba_rsp_hdl() must begin an accepted session on a TID without one under the queue lock, before it sends the answer"
+		bad=1
+	}
+	b=$(body "$recv" rtw_rx_reorder_begin)
+	echo "$b" | tr '\n' '~' | grep -Fq '	rtw_rx_win_begin(&preorder_ctrl->indicate_seq, &preorder_ctrl->started, ssn);~' || {
+		echo "rtw_rx_reorder_begin() must place the window with rtw_rx_win_begin() on the TID's start and flag"
+		bad=1
+	}
+	echo "$b" | awk '/rtw_rx_win_begin\(/ { w = NR } /enable, _TRUE\)|enable = _TRUE/ && !e { e = NR } END { exit !(w && e && w < e) }' || {
+		echo "rtw_rx_reorder_begin() must turn reordering on after the window is placed"
+		bad=1
+	}
+	n=$(cat "$recv" "$mlme" | grep -v -E '^[[:space:]]*(/\*|\*)' | grep -Ec -e '->enable, _TRUE\)|(reorder_ctrl|reorder_ctl|recvreorder_ctrl\[[a-z]+\])(->|\.)enable[[:space:]]*=[[:space:]]*_TRUE')
+	[ "$n" = 2 ] || {
+		echo "reordering is turned on in $n lines of rtw_recv.c and rtw_mlme_ext.c, this audit knows 2 (the two builds of rtw_rx_reorder_begin())"
+		bad=1
+	}
+
+	# 9. a frame from before the session
+	body "$recv" recv_indicatepkt_reorder | tr '\n' '~' | grep -Eq '	if \(act == RTW_RX_WIN_BEFORE\) \{~(		/\*[^~]*\*/~)?		_exit_critical_bh_lazy\(&ppending_recvframe_queue->lock, &irql\);~		goto _success_exit;~	\}~' || {
+		echo "recv_indicatepkt_reorder(): a frame from before the session must be unlocked and passed on (_success_exit)"
+		bad=1
+	}
+
 	return $bad
 }
 
@@ -185,14 +244,15 @@ tmp=$(mktemp -d) || exit 2
 trap 'rm -rf "$tmp"' EXIT
 fail=0 total=0
 
+# negative <name> <perl substitution> [file, default core/rtw_recv.c]
 negative() {
-	name=$1 subst=$2
+	name=$1 subst=$2 file=${3:-core/rtw_recv.c}
 	total=$((total + 1))
 	rm -rf "$tmp/t" && mkdir -p "$tmp/t/core" || exit 2
-	cp "$src/core/rtw_recv.c" "$tmp/t/core/"
-	perl -0pi -e "$subst" "$tmp/t/core/rtw_recv.c"
-	if cmp -s "$src/core/rtw_recv.c" "$tmp/t/core/rtw_recv.c"; then
-		echo "STALE    $name: the pattern does not match rtw_recv.c"
+	cp "$src/core/rtw_recv.c" "$src/core/rtw_mlme_ext.c" "$tmp/t/core/"
+	perl -0pi -e "$subst" "$tmp/t/$file"
+	if cmp -s "$src/$file" "$tmp/t/$file"; then
+		echo "STALE    $name: the pattern does not match $file"
 		fail=$((fail + 1))
 		return
 	fi
@@ -215,9 +275,9 @@ negative "the stale test is turned round" \
 negative "the stale test reads another slot" \
 	's/(return key && !rtw_rx_pn_fresh\(&key->pn, )rtw_rx_pn_slot\(pattrib->qos, pattrib->priority\)/$1RTW_RX_PN_SLOT_NONQOS/'
 negative "the window is judged without the rule" \
-	's/act = rtw_rx_win_frame\(&preorder_ctrl->indicate_seq, preorder_ctrl->wsize_b, stale, seq_num\);/act = RTW_RX_WIN_IN;/'
+	's/act = rtw_rx_win_frame\(&preorder_ctrl->indicate_seq, &preorder_ctrl->started, preorder_ctrl->wsize_b, stale, seq_num\);/act = RTW_RX_WIN_IN;/'
 negative "the rule runs with no frame ever stale" \
-	's/(act = rtw_rx_win_frame\(&preorder_ctrl->indicate_seq, preorder_ctrl->wsize_b, )stale(, seq_num\);)/${1}0$2/'
+	's/(act = rtw_rx_win_frame\(&preorder_ctrl->indicate_seq, &preorder_ctrl->started, preorder_ctrl->wsize_b, )stale(, seq_num\);)/${1}0$2/'
 negative "check_indicate_seq() moves the start itself" \
 	's/(\treturn act;\n\}\n\nstatic int enqueue_reorder_recvframe)/\tpreorder_ctrl->indicate_seq = seq_num;\n$1/'
 negative "the stale test comes after the queue" \
@@ -244,6 +304,34 @@ negative "a frame that begins to wait sets the timer itself" \
 	's/(\tif \(recv_indicatepkts_in_order\(padapter, preorder_ctrl, _FALSE\) == _TRUE\) \{\n\t\tif \(!preorder_ctrl->bReorderWaiting\)\n)\t\t\trtw_rx_reorder_arm\(preorder_ctrl, rtw_rx_reorder_wait_left\(preorder_ctrl\)\);/$1\t\t\t_set_timer(\&preorder_ctrl->reordering_ctrl_timer, REORDER_WAIT_TIME);/'
 negative "another place forces a release" \
 	's/(\tif \(!enqueue_reorder_recvframe\(preorder_ctrl, prframe\)\) \{\n)/\trecv_indicatepkts_in_order(padapter, preorder_ctrl, _TRUE);\n$1/'
+negative "the answer is sent before the session begins" \
+	's/(\tif \(pparm->status == 0\) \{\n\t\tpreorder_ctrl->ampdu_size = pparm->size;\n\t\tif \(preorder_ctrl->enable == _FALSE\)\n\t\t\trtw_rx_reorder_begin\(preorder_ctrl, pparm->start_seq\);\n\t\}\n\t_exit_critical_bh\(&ppending_recvframe_queue->lock, &irqL\);\n)(.*?)(\tret = issue_addba_rsp_wait_ack\([^\n]*\n)/$3\t_enter_critical_bh(\&ppending_recvframe_queue->lock, \&irqL);\n$1$2/s' core/rtw_mlme_ext.c
+negative "the session begins outside the queue lock" \
+	's/(\tif \(pparm->status == 0\) \{\n\t\tpreorder_ctrl->ampdu_size = pparm->size;\n\t\tif \(preorder_ctrl->enable == _FALSE\)\n\t\t\trtw_rx_reorder_begin\(preorder_ctrl, pparm->start_seq\);\n\t\}\n)(\t_exit_critical_bh\(&ppending_recvframe_queue->lock, &irqL\);\n)/$2$1/' core/rtw_mlme_ext.c
+negative "a request for a session that runs starts its window over" \
+	's/\t\tif \(preorder_ctrl->enable == _FALSE\)\n\t\t\t(rtw_rx_reorder_begin\(preorder_ctrl, pparm->start_seq\);)/\t\t$1/' core/rtw_mlme_ext.c
+negative "a refused request begins a session" \
+	's/(\tif \(pparm->status == 0\) \{\n\t\tpreorder_ctrl->ampdu_size = pparm->size;\n)(\t\tif \(preorder_ctrl->enable == _FALSE\)\n\t\t\trtw_rx_reorder_begin\(preorder_ctrl, pparm->start_seq\);\n)(\t\}\n)/$1$3$2/' core/rtw_mlme_ext.c
+negative "the session begins at a number of the driver's" \
+	's/rtw_rx_reorder_begin\(preorder_ctrl, pparm->start_seq\);/rtw_rx_reorder_begin(preorder_ctrl, 0);/' core/rtw_mlme_ext.c
+negative "the session never begins" \
+	's/\t\tif \(preorder_ctrl->enable == _FALSE\)\n\t\t\trtw_rx_reorder_begin\(preorder_ctrl, pparm->start_seq\);\n//' core/rtw_mlme_ext.c
+negative "the handler turns reordering on itself" \
+	's/(\t\tif \(preorder_ctrl->enable == _FALSE\)\n\t\t\trtw_rx_reorder_begin\(preorder_ctrl, pparm->start_seq\);\n)/$1\t\tpreorder_ctrl->enable = _TRUE;\n/' core/rtw_mlme_ext.c
+negative "the handler places the window itself" \
+	's/(\t\tif \(preorder_ctrl->enable == _FALSE\)\n\t\t\trtw_rx_reorder_begin\(preorder_ctrl, pparm->start_seq\);\n)/$1\t\tpreorder_ctrl->indicate_seq = pparm->start_seq;\n/' core/rtw_mlme_ext.c
+negative "reordering is on before the window is placed" \
+	's/(\trtw_rx_win_begin\(&preorder_ctrl->indicate_seq, &preorder_ctrl->started, ssn\);\n)(.*?)(\tsmp_store_release\(&preorder_ctrl->enable, _TRUE\);\n)/$3$2$1/s'
+negative "a session begins without a place for its window" \
+	's/\trtw_rx_win_begin\(&preorder_ctrl->indicate_seq, &preorder_ctrl->started, ssn\);\n//'
+negative "a frame from before the session is dropped" \
+	's/(\tif \(act == RTW_RX_WIN_BEFORE\) \{\n[^\n]*\n\t\t_exit_critical_bh_lazy\(&ppending_recvframe_queue->lock, &irql\);\n)\t\tgoto _success_exit;/$1\t\tgoto _err_exit;/'
+negative "a frame from before the session goes on into the queue" \
+	's/\tif \(act == RTW_RX_WIN_BEFORE\) \{\n[^\n]*\n\t\t_exit_critical_bh_lazy\(&ppending_recvframe_queue->lock, &irql\);\n\t\tgoto _success_exit;\n\t\}\n//'
+negative "the note of a TID without a session writes the window's start" \
+	's/reorder_ctrl->plain_seq = seq_num;/reorder_ctrl->indicate_seq = seq_num;/'
+negative "a frame of the session is declared its first by hand" \
+	's/(\tif \(!enqueue_reorder_recvframe\(preorder_ctrl, prframe\)\) \{\n)/\tpreorder_ctrl->started = 1;\n$1/'
 
 echo "rx-reorder audit: $((total - fail)) of $total negative tests fail the audit"
 [ "$fail" = 0 ]

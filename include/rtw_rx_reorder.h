@@ -6,14 +6,21 @@
  * What a frame does at the reorder window of its TID's block ack session.
  *
  * The window is the numbers start .. start + size - 1 of the 12-bit sequence
- * number space; start is the next number the stack is owed. A start above
- * 0xfff (RTW_RX_WIN_UNPLACED) means that the session's first frame has not
- * come yet: that frame places the start at its own number.
+ * number space; start is the next number the stack is owed. A session begins
+ * with its start at the number the peer's request names (rtw_rx_win_begin()),
+ * before the request is answered: the peer aggregates as soon as it has the
+ * answer, and the first aggregate may lose its first frames. A window placed
+ * later, or by the first frame that happens to arrive, has those frames
+ * behind it when they come again. (A start above 0xfff, RTW_RX_WIN_UNPLACED,
+ * is a window nobody gave a number: the first frame places it.)
  *
  * As IEEE 802.11 block ack receive buffer operation:
- *  - behind the start, by up to half the number space: old, dropped (a copy
- *    of a frame that was delivered, or a frame that comes after its hole was
- *    given up);
+ *  - behind the start before any frame of the session has come: sent before
+ *    the session, it goes straight up, past the window, as it would have
+ *    without one;
+ *  - behind the start after that, by up to half the number space: old,
+ *    dropped (a copy of a frame that was delivered, or a frame that comes
+ *    after its hole was given up);
  *  - the start itself: the start moves one on, the frame is the next owed;
  *  - inside the window: it waits for the numbers before it;
  *  - beyond the end: the window moves so that the frame is its last number.
@@ -34,12 +41,20 @@
 
 enum rtw_rx_win_act {
 	RTW_RX_WIN_OLD,		/* behind the window: dropped */
+	RTW_RX_WIN_BEFORE,	/* behind a window no frame has entered yet: delivered without it */
 	RTW_RX_WIN_STALE,	/* at or ahead of the start with a packet number that is behind: refused, the window is not touched */
 	RTW_RX_WIN_IN,		/* queued; delivered when the numbers before it are */
 	RTW_RX_WIN_SHIFT,	/* beyond the end: the window moved, the frame is queued */
 };
 
-static inline enum rtw_rx_win_act rtw_rx_win_frame(u16 *start, u16 size, int stale, u16 seq)
+/* a session begins: nothing has gone through its window yet */
+static inline void rtw_rx_win_begin(u16 *start, u8 *started, u16 ssn)
+{
+	*start = ssn & 0xfff;
+	*started = 0;
+}
+
+static inline enum rtw_rx_win_act rtw_rx_win_frame(u16 *start, u8 *started, u16 size, int stale, u16 seq)
 {
 	u16 ahead;
 
@@ -52,9 +67,10 @@ static inline enum rtw_rx_win_act rtw_rx_win_frame(u16 *start, u16 size, int sta
 
 	ahead = (u16)(seq - *start) & 0xfff;
 	if (ahead >= 0x800)
-		return RTW_RX_WIN_OLD;
+		return *started ? RTW_RX_WIN_OLD : RTW_RX_WIN_BEFORE;
 	if (stale)
 		return RTW_RX_WIN_STALE;
+	*started = 1;
 	if (ahead == 0) {
 		*start = (u16)(*start + 1) & 0xfff;
 		return RTW_RX_WIN_IN;

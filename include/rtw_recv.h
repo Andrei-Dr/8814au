@@ -87,23 +87,21 @@
 extern u8 rtw_bridge_tunnel_header[];
 extern u8 rtw_rfc1042_header[];
 
-enum addba_rsp_ack_state {
-	RTW_RECV_ACK_OR_TIMEOUT,
-};
 
 /* for Rx reordering buffer control */
 struct recv_reorder_ctrl {
 	_adapter	*padapter;
 	u8 tid;
 	u8 enable;
-	u16 indicate_seq;/* =wstart_b, init_value=0xffff */
+	u16 indicate_seq;	/* the window's start while a session runs (rtw_rx_win_frame()); 0xffff: none */
+	u8 started;		/* a frame of the session has entered its window */
+	u16 plain_seq;		/* the number after the last frame delivered outside a session; 0xffff: none */
 	u16 wend_b;
 	u8 wsize_b;
 	u8 ampdu_size;
 	_queue pending_recvframe_queue;
 	_timer reordering_ctrl_timer;
 	u8 bReorderWaiting;
-	unsigned long rec_abba_rsp_ack;
 };
 
 struct	stainfo_rxcache	{
@@ -1152,6 +1150,7 @@ u8 adapter_allow_bmc_data_rx(_adapter *adapter);
 void rtw_rx_defrag_flush(_adapter *adapter, struct sta_info *psta);
 void rtw_rx_reorder_end_drop(_adapter *adapter, struct recv_reorder_ctrl *preorder_ctrl);
 void rtw_rx_reorder_bar(_adapter *adapter, struct recv_reorder_ctrl *preorder_ctrl, u16 start_seq);
+void rtw_rx_reorder_begin(struct recv_reorder_ctrl *preorder_ctrl, u16 ssn);
 void rtw_rx_key_install(_adapter *adapter, struct rtw_rx_key *key, u8 cipher, u64 rsc, bool pairwise);
 void rtw_rx_shared_key_remove(_adapter *adapter, u32 idx);
 void rtw_rx_group_key_install(_adapter *adapter, u8 idx, u8 cipher, u64 rsc, const u8 *mic, bool rx_state);

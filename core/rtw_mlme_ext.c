@@ -17019,58 +17019,48 @@ u8 add_ba_rsp_hdl(_adapter *padapter, unsigned char *pbuf)
 
 	preorder_ctrl = &psta->recvreorder_ctrl[pparm->tid];
 	ppending_recvframe_queue = &preorder_ctrl->pending_recvframe_queue;
-	/* sleeps: up to three tries of 50 ms each */
-	ret = issue_addba_rsp_wait_ack(padapter, pparm->addr, pparm->tid, pparm->status, pparm->size, 3, 50);
 
 	/*
-	 * The station may have left during the wait, and its entry may be
-	 * another station's by now, or the same peer's next association. The
-	 * session's end moves the number first and ends the TID's reordering
-	 * under the queue lock after that, so under this lock "same session"
-	 * means the end has not been here yet, and it undoes what is written
-	 * now when it comes. The RX walk and the reorder timer read these
-	 * fields under the same lock.
+	 * An accepted request (status 0) arms the TID's window before it is
+	 * answered: the peer aggregates as soon as it has the answer, and a
+	 * frame that comes while the window is not armed is delivered in the
+	 * order of arrival; a retransmission that comes after its successors
+	 * is then refused as a replay. A request for a session that already
+	 * runs (the answer was lost, the peer asks again) is answered again
+	 * and its window stays where it is.
+	 *
+	 * The station may have left since the request was queued, and its
+	 * entry may be another station's by now, or the same peer's next
+	 * association. The session's end moves the number first and ends the
+	 * TID's reordering under the queue lock after that, so under this
+	 * lock "same session" means the end has not been here yet, and it
+	 * undoes what is written now when it comes. The RX walk and the
+	 * reorder timer read these fields under the same lock.
 	 */
 	_enter_critical_bh(&ppending_recvframe_queue->lock, &irqL);
 	if (!rtw_sta_session_same(READ_ONCE(psta->session), session)) {
 		_exit_critical_bh(&ppending_recvframe_queue->lock, &irqL);
 		goto exit;
 	}
-
-#ifdef CONFIG_UPDATE_INDICATE_SEQ_WHILE_PROCESS_ADDBA_REQ
-	/* status = 0 means accept this addba req, so update indicate seq = start_seq under this compile flag */
-	if (pparm->status == 0) {
-		preorder_ctrl->indicate_seq = pparm->start_seq;
-		#ifdef DBG_RX_SEQ
-		RTW_INFO("DBG_RX_SEQ "FUNC_ADPT_FMT" tid:%u SN_UPDATE indicate_seq:%d, start_seq:%d\n"
-			, FUNC_ADPT_ARG(padapter), preorder_ctrl->tid, preorder_ctrl->indicate_seq, pparm->start_seq);
-		#endif
-	}
-#else
-	rtw_set_bit(RTW_RECV_ACK_OR_TIMEOUT, &preorder_ctrl->rec_abba_rsp_ack);
-	#ifdef DBG_RX_SEQ
-	RTW_INFO("DBG_RX_SEQ "FUNC_ADPT_FMT" tid:%u SN_CLEAR indicate_seq:%d, start_seq:%d preorder_ctrl->rec_abba_rsp_ack =%lu \n"
-		, FUNC_ADPT_ARG(padapter)
-		, preorder_ctrl->tid
-		, preorder_ctrl->indicate_seq
-		, pparm->start_seq
-		,preorder_ctrl->rec_abba_rsp_ack
-		);
-	#endif
-#endif
-
-	/*
-	  * status = 0 means accept this addba req
-	  * status = 37 means reject this addba req
-	  */
 	if (pparm->status == 0) {
 		preorder_ctrl->ampdu_size = pparm->size;
-		preorder_ctrl->enable = _TRUE;
+		if (preorder_ctrl->enable == _FALSE)
+			rtw_rx_reorder_begin(preorder_ctrl, pparm->start_seq);
 	}
 	_exit_critical_bh(&ppending_recvframe_queue->lock, &irqL);
 
-	/* a refused ADDBA for a running session ends it: what waits goes first (takes the queue lock itself) */
-	if (pparm->status == 37)
+	/* sleeps: 50 ms a try (a build without CONFIG_XMIT_ACK has no report of the answer's ACK and waits that long) */
+	ret = issue_addba_rsp_wait_ack(padapter, pparm->addr, pparm->tid, pparm->status, pparm->size, 3, 50);
+
+	/*
+	 * status = 0 means accept this addba req
+	 * status = 37 means reject this addba req
+	 *
+	 * A refused ADDBA for a running session ends it: what waits goes
+	 * first (takes the queue lock itself). Not for a station that left
+	 * during the wait: this entry is no longer its own.
+	 */
+	if (pparm->status == 37 && rtw_sta_session_same(READ_ONCE(psta->session), session))
 		rtw_rx_reorder_stop(padapter, preorder_ctrl);
 
 exit:

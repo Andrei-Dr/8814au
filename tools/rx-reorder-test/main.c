@@ -29,9 +29,9 @@ static unsigned long t_checks, t_failures;
  * The window as IEEE 802.11 describes it, written apart from the header: the
  * numbers are compared as distances in the 12-bit space.
  */
-enum { M_OLD, M_IN, M_SHIFT };
+enum { M_OLD, M_BEFORE, M_IN, M_SHIFT };
 
-static int model(unsigned *start, unsigned size, unsigned seq)
+static int model(unsigned *start, int *started, unsigned size, unsigned seq)
 {
 	unsigned ahead;
 
@@ -39,7 +39,8 @@ static int model(unsigned *start, unsigned size, unsigned seq)
 		*start = seq;
 	ahead = (seq + 4096 - *start) % 4096;
 	if (ahead >= 2048)
-		return M_OLD;
+		return *started ? M_OLD : M_BEFORE;
+	*started = 1;
 	if (ahead == 0) {
 		*start = (*start + 1) % 4096;
 		return M_IN;
@@ -51,7 +52,7 @@ static int model(unsigned *start, unsigned size, unsigned seq)
 }
 
 /* a frame that is not stale: every start (and none yet), every number, against the model */
-static void test_fresh_every_state(unsigned size)
+static void test_fresh_every_state(unsigned size, int was_started)
 {
 	unsigned s, q;
 
@@ -59,11 +60,15 @@ static void test_fresh_every_state(unsigned size)
 		for (q = 0; q < 4096; q++) {
 			unsigned ms = s == 4096 ? RTW_RX_WIN_UNPLACED : s;
 			u16 start = (u16)ms;
-			int m = model(&ms, size, q);
-			enum rtw_rx_win_act a = rtw_rx_win_frame(&start, (u16)size, 0, (u16)q);
+			int mstarted = was_started;
+			u8 started = (u8)was_started;
+			int m = model(&ms, &mstarted, size, q);
+			enum rtw_rx_win_act a = rtw_rx_win_frame(&start, &started, (u16)size, 0, (u16)q);
 
 			CHECK(start == ms);
+			CHECK(started == mstarted);
 			CHECK((m == M_OLD) == (a == RTW_RX_WIN_OLD));
+			CHECK((m == M_BEFORE) == (a == RTW_RX_WIN_BEFORE));
 			CHECK((m == M_IN) == (a == RTW_RX_WIN_IN));
 			CHECK((m == M_SHIFT) == (a == RTW_RX_WIN_SHIFT));
 		}
@@ -71,11 +76,12 @@ static void test_fresh_every_state(unsigned size)
 }
 
 /*
- * A stale frame: the window is never touched. Behind the window it is old
- * like any other frame there; anywhere else it is refused as stale, and a
+ * A stale frame: the window is never touched, and it is not the session's
+ * first frame. Behind the window it is what any other frame there is (old,
+ * or from before the session); anywhere else it is refused as stale, and a
  * window that has no start yet does not get one from it.
  */
-static void test_stale_every_state(unsigned size)
+static void test_stale_every_state(unsigned size, int was_started)
 {
 	unsigned s, q;
 
@@ -83,11 +89,13 @@ static void test_stale_every_state(unsigned size)
 		for (q = 0; q < 4096; q++) {
 			u16 was = s == 4096 ? RTW_RX_WIN_UNPLACED : (u16)s;
 			u16 start = was;
-			enum rtw_rx_win_act a = rtw_rx_win_frame(&start, (u16)size, 1, (u16)q);
+			u8 started = (u8)was_started;
+			enum rtw_rx_win_act a = rtw_rx_win_frame(&start, &started, (u16)size, 1, (u16)q);
 			int behind = s != 4096 && (q + 4096 - s) % 4096 >= 2048;
 
 			CHECK(start == was);
-			CHECK(a == (behind ? RTW_RX_WIN_OLD : RTW_RX_WIN_STALE));
+			CHECK(started == was_started);
+			CHECK(a == (!behind ? RTW_RX_WIN_STALE : was_started ? RTW_RX_WIN_OLD : RTW_RX_WIN_BEFORE));
 		}
 	}
 }
@@ -100,11 +108,12 @@ static void test_stale_every_state(unsigned size)
  */
 struct link {
 	u16 start;
+	u8 started;
 	u16 size;
 	u64 next;
 	u8 waits[4096];
 	u64 pn_of[4096];
-	unsigned delivered, old, stale, dup;
+	unsigned delivered, old, stale, dup, before;
 };
 
 static void link_init(struct link *l, u16 size)
@@ -145,11 +154,19 @@ static void link_release(struct link *l)
 
 static enum rtw_rx_win_act link_rx(struct link *l, u16 seq, u64 pn)
 {
-	enum rtw_rx_win_act a = rtw_rx_win_frame(&l->start, l->size, pn < l->next, seq);
+	enum rtw_rx_win_act a = rtw_rx_win_frame(&l->start, &l->started, l->size, pn < l->next, seq);
 
 	switch (a) {
 	case RTW_RX_WIN_STALE:
 		l->stale++;
+		break;
+	case RTW_RX_WIN_BEFORE:
+		/* past the window, to the delivery and its replay check */
+		l->before++;
+		if (pn >= l->next) {
+			l->next = pn + 1;
+			l->delivered++;
+		}
 		break;
 	case RTW_RX_WIN_OLD:
 		l->old++;
@@ -254,6 +271,82 @@ static void test_retransmissions(void)
 	CHECK(l.stale == 0 && l.old == 1);
 }
 
+/* ---- where a session's window starts */
+
+static void test_begin_head_lost(void)
+{
+	struct link l;
+
+	/*
+	 * The session begins at 100. The first aggregate loses its first two
+	 * frames: 102 and 103 arrive, then 100 and 101 again. All four go up,
+	 * in order. (A window placed by the first frame seen would start at
+	 * 102 and lose 100 and 101.)
+	 */
+	link_init(&l, 64);
+	rtw_rx_win_begin(&l.start, &l.started, 100);
+	CHECK(l.start == 100 && !l.started);
+	CHECK(link_rx(&l, 102, 3) == RTW_RX_WIN_IN);
+	CHECK(link_rx(&l, 103, 4) == RTW_RX_WIN_IN);
+	CHECK(l.delivered == 0 && l.started);
+	CHECK(link_rx(&l, 100, 1) == RTW_RX_WIN_IN);
+	CHECK(l.delivered == 1 && l.start == 101);
+	CHECK(link_rx(&l, 101, 2) == RTW_RX_WIN_IN);
+	CHECK(l.delivered == 4 && l.start == 104);
+	CHECK(l.old == 0 && l.before == 0 && l.stale == 0);
+}
+
+static void test_begin_frames_before(void)
+{
+	struct link l;
+	u16 was;
+
+	/*
+	 * Frames the peer sent before the session are still on their way
+	 * when the window is placed: they are below its start. They go
+	 * straight up and leave the window alone. Once a frame of the
+	 * session has come, a frame below the start is old.
+	 */
+	link_init(&l, 64);
+	rtw_rx_win_begin(&l.start, &l.started, 100);
+	was = l.start;
+	CHECK(link_rx(&l, 98, 1) == RTW_RX_WIN_BEFORE);
+	CHECK(link_rx(&l, 99, 2) == RTW_RX_WIN_BEFORE);
+	CHECK(l.start == was && !l.started && l.delivered == 2);
+	CHECK(link_rx(&l, 100, 3) == RTW_RX_WIN_IN);
+	CHECK(l.started && l.delivered == 3);
+	CHECK(link_rx(&l, 97, 0) == RTW_RX_WIN_OLD);
+	CHECK(link_rx(&l, 99, 2) == RTW_RX_WIN_OLD);
+	CHECK(l.old == 2 && l.before == 2 && l.start == 101);
+}
+
+static void test_begin_again(void)
+{
+	struct link l;
+	u16 start;
+	u8 started;
+
+	/* a later session on the TID begins like the first: at its own number, nothing through the window yet */
+	link_init(&l, 64);
+	rtw_rx_win_begin(&l.start, &l.started, 4090);
+	link_run(&l, 4090, 1, 20);
+	CHECK(l.start == 14 && l.started && l.delivered == 20);
+	rtw_rx_win_begin(&l.start, &l.started, 300);
+	CHECK(l.start == 300 && !l.started);
+	CHECK(link_rx(&l, 299, 21) == RTW_RX_WIN_BEFORE);
+	link_run(&l, 300, 22, 5);
+	CHECK(l.delivered == 26 && l.start == 305);
+
+	/* the number is 12 bits of what the request holds */
+	start = 7;
+	started = 1;
+	rtw_rx_win_begin(&start, &started, 0x1000 | 55);
+	CHECK(start == 55 && !started);
+	/* and a window that begins is not one without a start */
+	rtw_rx_win_begin(&start, &started, 0xfff);
+	CHECK(start == 0xfff && start != RTW_RX_WIN_UNPLACED);
+}
+
 /* ---- how long a hole is waited for */
 
 static void test_hole_wait_every_state(void)
@@ -294,6 +387,7 @@ static void test_hole_wait_every_state(void)
 
 struct sim {
 	u16 start;
+	u8 started;
 	unsigned long timeout;
 	unsigned long timer_at;
 	int armed;
@@ -360,7 +454,7 @@ static void sim_timer(struct sim *s, unsigned long now)
 
 static void sim_rx(struct sim *s, u16 seq, unsigned long now)
 {
-	enum rtw_rx_win_act a = rtw_rx_win_frame(&s->start, 64, 0, seq);
+	enum rtw_rx_win_act a = rtw_rx_win_frame(&s->start, &s->started, 64, 0, seq);
 
 	if (a == RTW_RX_WIN_OLD) {
 		if (s->skipped[seq])
@@ -467,16 +561,21 @@ static void test_hole_timer_link(unsigned per_tick, unsigned loss, unsigned late
 
 int main(void)
 {
-	test_fresh_every_state(64);
-	test_fresh_every_state(1);
-	test_fresh_every_state(16);
-	test_fresh_every_state(255);
-	test_stale_every_state(64);
-	test_stale_every_state(1);
+	test_fresh_every_state(64, 1);
+	test_fresh_every_state(64, 0);
+	test_fresh_every_state(1, 1);
+	test_fresh_every_state(16, 0);
+	test_fresh_every_state(255, 1);
+	test_stale_every_state(64, 1);
+	test_stale_every_state(64, 0);
+	test_stale_every_state(1, 0);
 	test_replay_far_ahead();
 	test_replay_just_ahead();
 	test_replay_before_the_first_frame();
 	test_retransmissions();
+	test_begin_head_lost();
+	test_begin_frames_before();
+	test_begin_again();
 	test_hole_wait_every_state();
 	test_hole_timer_link(8, 0, 4, 5, 1);
 	test_hole_timer_link(8, 12, 3, 5, 2);		/* loss, quick retransmission */
