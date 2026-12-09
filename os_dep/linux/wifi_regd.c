@@ -307,10 +307,10 @@ void rtw_regd_apply_flags(struct wiphy *wiphy)
 	struct ieee80211_channel *ch;
 	unsigned int i, j, k;
 	bool in_set, passive, dfs;
-	u32 flags;
+	u32 flags, plan;
 	u8 num;
 
-	num = rtw_rfctl_chset_snapshot(rfctl, set);
+	num = rtw_rfctl_chset_snapshot_plan(rfctl, set, &plan);
 
 	for (i = 0; i < NUM_NL80211_BANDS; i++) {
 		sband = wiphy->bands[i];
@@ -341,6 +341,14 @@ void rtw_regd_apply_flags(struct wiphy *wiphy)
 				ch->flags = flags;
 		}
 	}
+
+	/*
+	 * Behind the flags: what ethtool -S reports of the plan (reg_chplan,
+	 * reg_country) is the plan of the set they were just made from. The
+	 * handler of a change names its plan only when the channel set and
+	 * the TX power follow it, so the two rows change last.
+	 */
+	smp_store_release(&rfctl->reg_applied, plan);
 }
 
 /*

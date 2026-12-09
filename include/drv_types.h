@@ -939,6 +939,17 @@ struct rf_ctl_t {
 	u16 regd_user;
 	u16 regd_user_done;
 	/*
+	 * The plan in force and its country as one word, for ethtool -S
+	 * (rtw_regd_applied()). reg_plan is the word of the channel set in
+	 * force: written under chset_lock (below) at the end of every change
+	 * of the plan, when the channel set and the TX power follow it, and
+	 * where the plan is chosen at load time. reg_applied is what ethtool
+	 * -S reads: whoever writes the wiphy's channel flags copies reg_plan
+	 * there behind them (rtw_regd_apply_flags()), so it changes last.
+	 */
+	u32 reg_plan;
+	u32 reg_applied;
+	/*
 	 * The channel set of the plan in force, its count and the P2P channel
 	 * list made from it are one generation. A change of the plan builds
 	 * the next one aside and copies it in under chset_lock

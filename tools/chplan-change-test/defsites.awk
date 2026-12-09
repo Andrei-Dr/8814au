@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0
 #
-# The "#define" lines of the symbol SYM in the given files, one line each:
+# The "#define" lines of the symbol SYM in the given files, or with LINE
+# set, the lines that match that expression, one line each:
 #
 #   <file>:<line> fenced|bare
 #
@@ -19,7 +20,7 @@ FNR == 1 { n = 0 }
 /^[ \t]*#[ \t]*if/ { n++; cond[n] = $0; neg[n] = 0; next }
 /^[ \t]*#[ \t]*(else|elif)/ { neg[n] = 1; next }
 /^[ \t]*#[ \t]*endif/ { if (n > 0) n--; next }
-$0 ~ ("^[ \t]*#[ \t]*define[ \t]+" SYM "([ \t]|$)") {
+(LINE != "" ? $0 ~ LINE : $0 ~ ("^[ \t]*#[ \t]*define[ \t]+" SYM "([ \t]|$)")) {
 	ok = 0
 	for (i = 1; i <= n && !ok; i++) {
 		if (neg[i])

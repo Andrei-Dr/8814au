@@ -21,6 +21,7 @@
 #ifdef CONFIG_IOCTL_CFG80211
 #include <rtw_wifi_regd.h>
 #endif
+#include <rtw_regd_user.h>
 
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 8, 0))
 #define strlcpy strscpy
@@ -1930,6 +1931,8 @@ static void rtw_ethtool_get_stats(struct net_device *ndev, struct ethtool_stats 
 	struct rtw_sta_tx_report tx_rpt;
 	u32 tx_rpt_requests, tx_rpt_timeouts;
 	struct rtw_dig_stat dig;
+	/* the channel plan in force and its country, read once so that the two rows are of one plan (rtw_regd_user.h) */
+	unsigned int reg = smp_load_acquire(&adapter_to_rfctl(self)->reg_applied);
 
 	/* as many strings as rows: a string written by hand beside the table does not build */
 	BUILD_BUG_ON(ARRAY_SIZE(rtw_ethtool_stat_names) != RTW_ETHTOOL_STAT_NUM);

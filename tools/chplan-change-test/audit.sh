@@ -26,7 +26,10 @@
 #      names them outside a function, and the headers name them in one place,
 #      the definition of adapter_to_chset(); the symbols of the rows that no
 #      configuration builds are defined nowhere, and no makefile of the tree
-#      passes them or builds their objects.
+#      passes them or builds their objects. The word of the set's plan
+#      (reg_plan) is among those names; the function that writes it without
+#      the lock, where the plan is chosen at load time, runs before
+#      registration and again only in the MP test mode, which is not built.
 #
 # Environment: ROOT (the driver source tree, default ../..), so that the
 # negative tests can run the audit on scratch trees.
@@ -102,6 +105,7 @@ fence_holds() {
 		[ "$n" = 0 ] || { echo "a makefile fragment passes -D$sym ($n line(s)), outside the switch $mkvar"; return 1; }
 		grep -qx "$mkvar = n" "$root/Makefile" || { echo "the Makefile's default of $mkvar is not n: $sym would be defined"; return 1; }
 		awk -v sym="$sym" -v var="$mkvar" '
+			/^[ \t]*#/ { next }
 			$0 ~ ("-D" sym "([ \t=]|$)") { n++; if (prev != "ifeq ($(" var "), y)") bad++ }
 			{ prev = $0 }
 			END { exit !(n >= 1 && !bad) }' "$root/Makefile" || {
@@ -279,6 +283,19 @@ audit() {
 		echo "the headers must name the channel set in one place, the definition of adapter_to_chset() (headers with a use: $n, the definition: $n2, lines: $n3; want 1 each): a macro or an inline function there reads the set in whoever uses it"
 		bad=1
 	}
+	# the plan chosen at load time (hal_com_config_channel_plan(), a before-registration row: it writes reg_plan
+	# without the lock) is chosen again only by the MP test mode, which re-reads the chip info and is not built
+	n=$(grep -rh 'hal_com_config_channel_plan(' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | code | grep -c .)
+	n2=$(grep -rh 'rtw_hal_read_chip_info(' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | code | grep -c .)
+	n3=$(grep -c '^	if (rtw_hal_read_chip_info(padapter) == _FAIL)$' "$root/os_dep/linux/usb_intf.c")
+	mp=$(awk -v LINE='rtw_hal_read_chip_info\\(' -v VIA=CONFIG_MP_INCLUDED -f "$here/defsites.awk" /dev/null "$root/core/rtw_cmd.c" "$root/os_dep/linux/ioctl_linux.c")
+	n4=$(printf '%s\n' "$mp" | grep -c ' fenced$')
+	n5=$(printf '%s\n' "$mp" | grep -c ' bare$')
+	[ "$n" = 2 ] && [ "$n2" = 4 ] && [ "$n3" = 1 ] && [ "$n4" = 2 ] && [ "$n5" = 0 ] || {
+		echo "the plan of load time must be chosen before registration only: hal_com_config_channel_plan() called from the read of the chip info ($n uses of 2), and that read made by the probe ($n3 of 1) and inside CONFIG_MP_INCLUDED ($n4 of 2, outside it: $n5) and nowhere else ($n2 uses of 4)"
+		bad=1
+	}
+	grep -q '^fence CONFIG_MP_INCLUDED ' "$here/table" || { echo "table: CONFIG_MP_INCLUDED has no fence row"; bad=1; }
 	# every symbol of a not-built row, and CONFIG_DFS_MASTER (scan.awk passes over the non-occupancy helpers), is fenced
 	for s in CONFIG_DFS_MASTER $(awk '$1 == "not-built" { n = split($4, a, ","); for (i = 1; i <= n; i++) print a[i] }' "$here/table" | sort -u); do
 		grep -Eq "^fence $s( |\$)" "$here/table" || { echo "table: $s has no fence row"; bad=1; }
@@ -298,12 +315,12 @@ selftest() {
 	tmp=$here/audit.tmp
 	fail=0 total=0
 	files="Makefile hal/phydm/phydm.mk include/drv_conf.h include/autoconf.h include/drv_types.h os_dep/linux/wifi_regd.c
-		os_dep/linux/ioctl_cfg80211.c os_dep/linux/ioctl_linux.c
+		os_dep/linux/ioctl_cfg80211.c os_dep/linux/ioctl_linux.c os_dep/linux/usb_intf.c
 		core/rtw_mlme_ext.c core/rtw_cmd.c core/rtw_mlme.c core/rtw_debug.c core/rtw_p2p.c core/rtw_recv.c core/rtw_rm.c core/rtw_tdls.c
-		core/mesh/rtw_mesh.c hal/hal_com.c hal/hal_dm_acs.c hal/hal_halmac.c"
+		core/mesh/rtw_mesh.c hal/hal_com.c hal/hal_intf.c hal/hal_dm_acs.c hal/hal_halmac.c hal/rtl8814a/rtl8814a_hal_init.c"
 
 	fresh() {
-		rm -rf "$tmp" && mkdir -p "$tmp/os_dep/linux" "$tmp/hal/phydm" "$tmp/core/mesh" "$tmp/include" || exit 2
+		rm -rf "$tmp" && mkdir -p "$tmp/os_dep/linux" "$tmp/hal/phydm" "$tmp/hal/rtl8814a" "$tmp/core/mesh" "$tmp/include" || exit 2
 		for f in $files; do
 			cp "$here/../../$f" "$tmp/$f" || exit 2
 		done
@@ -354,6 +371,8 @@ selftest() {
 	neg "a statement that starts with a dereference reads the set behind the lock" $m 's/(u8 rtw_rfctl_chset_snapshot\(struct rf_ctl_t \*rfctl, RT_CHANNEL_INFO \*out\)\n.*?\t_exit_critical_bh\(&rfctl->chset_lock, &irqL\);\n)/$1\t*out = rfctl->channel_set[0];\n/s'
 	neg "a use of the set behind a comment on its line, outside the lock" $m 's/(bool rtw_rfctl_chset_has_ch\(struct rf_ctl_t \*rfctl, u32 ch\)\n.*?\t_exit_critical_bh\(&rfctl->chset_lock, &irqL\);\n)/$1\t\/* once more *\/ has = rtw_chset_search_ch(rfctl->channel_set, ch) >= 0;\n/s'
 	neg "a macro of a source file reads the set" $m 's/(\nbool rtw_rfctl_chset_has_ch\(struct rf_ctl_t \*rfctl, u32 ch\)\n)/\n#define RTW_RFCTL_FIRST_CH(rfctl) ((rfctl)->channel_set[0].ChannelNum)\n$1/'
+	neg "the word of the set's plan is read behind the lock" $m 's/(\t\*plan = rfctl->reg_plan;\n)(\t_exit_critical_bh\(&rfctl->chset_lock, &irqL\);\n)/$2$1/'
+	neg "the word of the set's plan is written without the lock" $m 's/\t_enter_critical_bh\(&rfctl->chset_lock, &irqL\);\n(\trfctl->reg_plan = plan;\n)\t_exit_critical_bh\(&rfctl->chset_lock, &irqL\);\n/$1/'
 	neg "a step of the scan takes the lock, and its row says it needs none" $m 's/(\t\t\tch_set_idx = rtw_chset_search_ch\(rfctl->channel_set, ch->hw_value\);\n)/\t\t\t_enter_critical_bh(&rfctl->chset_lock, &irqL);\n$1\t\t\t_exit_critical_bh(&rfctl->chset_lock, &irqL);\n/'
 	neg "a new function reads the channel set and is in no row" $m 's/(\nbool rtw_rfctl_chset_has_ch\(struct rf_ctl_t \*rfctl, u32 ch\)\n)/\nu8 rtw_rfctl_first_ch(struct rf_ctl_t *rfctl)\n{\n\treturn rfctl->channel_set[0].ChannelNum;\n}\n$1/'
 	neg "a function of a row is gone" $m 's/\nu8 rtw_rfctl_chset_snapshot\(struct rf_ctl_t \*rfctl, RT_CHANNEL_INFO \*out\)\n/\nu8 rtw_rfctl_chset_copy(struct rf_ctl_t *rfctl, RT_CHANNEL_INFO *out)\n/'
@@ -372,6 +391,10 @@ selftest() {
 	neg "a command that is late is carried out by its caller as well" $d 's/\t\tif \(!queued && \(flags & RTW_CMDF_WAIT_ACK\)\) \{/\t\tif (res != _SUCCESS \&\& (flags \& RTW_CMDF_WAIT_ACK)) {/'
 	neg "whether the command was queued is taken after the wait" $d 's/(\t\tres = rtw_enqueue_cmd\(pcmdpriv, cmdobj\);\n)\t\tqueued = res == _SUCCESS;\n(.*?)(\t\t\tif \(sctx\.status != RTW_SCTX_DONE_SUCCESS\)\n\t\t\t\tres = _FAIL;\n\t\t\}\n)(.*?\t\tif \(!queued && )/$1$2$3\t\tqueued = res == _SUCCESS;\n$4/s'
 
+	neg "the chip info is read again while the adapter runs, and the plan of load time chosen again" $d 's/\z/\nvoid rtw_reread_chip_info(_adapter *padapter)\n{\n\trtw_hal_read_chip_info(padapter);\n}\n/'
+	neg "the re-read of the MP test mode is built into every module" $d 's/(#ifdef CONFIG_RF_POWER_TRIM\n)(\t\t\tif \(!IS_HARDWARE_TYPE_8814A\(padapter\)[^\n]*\n[^\n]*\n\t\t\t\trtw_hal_read_chip_info\(padapter\);\n\t\t\t\}\n)(#endif \/\*CONFIG_RF_POWER_TRIM\*\/\n)(.*)\z/$1$3$4\n#ifdef CONFIG_RF_POWER_TRIM\nvoid rtw_reread_chip_info(_adapter *padapter)\n{\n\t\t\t\trtw_hal_read_chip_info(padapter);\n}\n#endif\n/s'
+	neg "the plan of load time is chosen again by another caller" hal/hal_intf.c 's/\z/\nvoid rtw_hal_rechoose_plan(_adapter *adapter)\n{\n\thal_com_config_channel_plan(adapter, NULL, 0xff, 0xff, 0xff, _FALSE);\n}\n/'
+
 	neg "the receive path counts a frame outside the lock" core/rtw_recv.c 's/\t\t_enter_critical_bh\(&rfctl->chset_lock, &irqL\);\n(\t\tch_set_idx = rtw_chset_search_ch\(rfctl->channel_set, oper_ch\);\n)/$1\t\t_enter_critical_bh(&rfctl->chset_lock, &irqL);\n/'
 	neg "the P2P negotiation walks the set without the lock" core/rtw_p2p.c 's/\t_enter_critical_bh\(&rfctl->chset_lock, &irqL\);\n(\tfor \(i = 0; i < peer_ch_num; i\+\+\) \{\n)/$1/'
 	neg "a debug write clears the counts without the lock" core/rtw_debug.c 's/\t\t_enter_critical_bh\(&rfctl->chset_lock, &irqL\);\n(\t\tfor \(i = 0; i < rfctl->max_chan_nums && rfctl->channel_set\[i\]\.ChannelNum != 0; i\+\+\)\n\t\t\trfctl->channel_set\[i\]\.rx_count = 0;\n)\t\t_exit_critical_bh\(&rfctl->chset_lock, &irqL\);\n/$1/'
@@ -381,6 +404,7 @@ selftest() {
 	neg "DFS master is turned on" include/autoconf.h 's/\z/\n#define CONFIG_DFS_SLAVE_WITH_RADAR_DETECT\n/'
 	neg "TDLS is on by default" Makefile 's/^CONFIG_TDLS = n$/CONFIG_TDLS = y/m'
 	neg "TDLS is passed whatever its switch says" Makefile 's/\nifeq \(\$\(CONFIG_TDLS\), y\)\n(ccflags-y \+= -DCONFIG_TDLS\n)endif\n/\n$1/'
+	neg "the MP test mode is on by default" Makefile 's/^CONFIG_MP_INCLUDED = n$/CONFIG_MP_INCLUDED = y/m'
 	neg "the Makefile turns mesh on" Makefile 's/\z/\nccflags-y += -DCONFIG_RTW_MESH\n/'
 	neg "the Makefile builds the HalMAC code" Makefile 's/\z/\n8814au-y += hal\/hal_halmac.o\n/'
 	neg "a makefile fragment builds the HalMAC code" hal/phydm/phydm.mk 's/\z/\n_HAL_INTFS_FILES += hal\/hal_halmac.o\n/'

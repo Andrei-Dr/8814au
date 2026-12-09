@@ -114,6 +114,12 @@ mutant "a change is never made in the notifier: an adapter that was never up doe
 	's/\tif \(notifier && !thread_seen && !suspended\)\n\t\treturn RTW_REGD_USER_HERE;\n//'
 mutant "a change that finds the thread stopped is made at once, wherever" \
 	's/\treturn RTW_REGD_USER_LATER;/\treturn RTW_REGD_USER_HERE;/'
+mutant "the plan and its country share bits of the word ethtool -S reads" \
+	's/\treturn \(\(chplan & 0xff\) << 16\) \| \(country & 0xffff\);/\treturn ((chplan \& 0xff) << 8) | (country \& 0xffff);/'
+mutant "the plan is read from the bits of the country" \
+	's/\treturn \(applied >> 16\) & 0xff;/\treturn (applied >> 8) \& 0xff;/'
+mutant "the country is read without its first letter" \
+	's/\treturn applied & 0xffff;/\treturn applied \& 0xff;/'
 
 rm -rf "$tmp"
 echo "$((total - fail)) of $total mutants killed"

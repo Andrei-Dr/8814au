@@ -34,7 +34,8 @@
  *           the air, which carries one frame or an A-MPDU of several MPDUs),
  *           events, transfers (bulk-in USB transfers), URBs, stations, flag
  *           (0 or 1), index (a step on a scale), state (the number of a
- *           state)
+ *           state), code (a number that stands for a name; the row says
+ *           which)
  *   domain  where the cause lies, in one word. A count of something the
  *           driver did goes where its trigger lies (a keep-alive because a
  *           flow went silent: air). What is in force by a choice, the
@@ -90,6 +91,7 @@
 #define RTW_STAT_UNIT_flag 1
 #define RTW_STAT_UNIT_index 1
 #define RTW_STAT_UNIT_state 1
+#define RTW_STAT_UNIT_code 1
 #define RTW_STAT_DOMAIN_air 1
 #define RTW_STAT_DOMAIN_usb 1
 #define RTW_STAT_DOMAIN_host 1
@@ -256,6 +258,17 @@ RTW_STAT(rx_mon_ampdu_orphan_burst, counter, interface, PPDUs, air, rtw_mon_ampd
 RTW_STAT(rx_mon_physt_nobw, counter, interface, frames, firmware, rtw_mon_ampdu_read(rx, RTW_MON_AMPDU_CNT_PHYST_NOBW))	/* monitor: frames whose PHY status gave no bandwidth */
 RTW_STAT(rx_mon_nophyst_single, counter, interface, frames, firmware, rtw_mon_ampdu_read(rx, RTW_MON_AMPDU_CNT_NOPHYST_SINGLE))	/* monitor: frames that are not aggregated and came without a PHY status */
 #endif
+
+/*
+ * The channel plan the adapter goes by. A regulatory hint of the user changes
+ * it (rtw_regd_user.h) a moment after the hint returns, when the command
+ * thread has applied it: these two say when, and whether it did. They change
+ * together and last, when the channel set, the wiphy's channel flags and the
+ * TX power limits follow the plan, so a program that waits for them reads
+ * the rest at once.
+ */
+RTW_STAT(reg_chplan, gauge, device, code, policy, rtw_regd_applied_chplan(reg))	/* the channel plan in force: Realtek's channel plan ID */
+RTW_STAT(reg_country, gauge, device, code, policy, rtw_regd_applied_country(reg))	/* the country whose channel plan is in force: its two letters as one number, the first times 256 plus the second; 0 when the plan was chosen by its ID */
 
 #undef RTW_STAT
 #undef RTW_STAT_RX_DROP

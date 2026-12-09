@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0
 #
-# Every function that names the adapter's channel set, its count or the P2P
-# channel list made from it (struct rf_ctl_t in include/drv_types.h, at
-# chset_lock, says why), with its class. audit.sh fails on a function that
+# Every function that names the adapter's channel set, its count, the P2P
+# channel list made from it or the word of its plan (struct rf_ctl_t in
+# include/drv_types.h, at chset_lock and at reg_plan, says why), with its class. audit.sh fails on a function that
 # names them and is not here, on a row whose function is gone, and on a
 # function that no longer is what its row says.
 #
@@ -22,6 +22,8 @@ locked                core/rtw_debug.c                proc_set_best_channel
 locked                core/rtw_mlme_ext.c             rtw_rfctl_chset_has_ch
 locked                core/rtw_mlme_ext.c             rtw_rfctl_chset_is_chbw_valid
 locked                core/rtw_mlme_ext.c             rtw_rfctl_chset_snapshot
+locked                core/rtw_mlme_ext.c             rtw_rfctl_chset_snapshot_plan
+locked                core/rtw_mlme_ext.c             rtw_rfctl_chset_plan
 locked                core/rtw_mlme_ext.c             rtw_rfctl_chlist
 locked                core/rtw_mlme_ext.c             rtw_rfctl_sup_ch
 locked                core/rtw_mlme_ext.c             rtw_rfctl_chset_publish
@@ -34,6 +36,7 @@ thread-only           core/rtw_mlme_ext.c             sitesurvey_res_reset
 thread-only           core/rtw_mlme_ext.c             sitesurvey_pick_ch_behavior
 before-registration   core/rtw_mlme.c                 _rtw_init_mlme_priv
 before-registration   core/rtw_mlme_ext.c             rtw_rfctl_init
+before-registration   hal/hal_com.c                   hal_com_config_channel_plan
 not-built             core/rtw_mlme_ext.c             process_80211d                                       CONFIG_80211D
 not-built             core/mesh/rtw_mesh.c            rtw_mesh_select_operating_ch                         CONFIG_RTW_MESH
 not-built             core/rtw_rm.c                   retrieve_scan_result                                 CONFIG_RTW_80211K
@@ -73,6 +76,12 @@ not-built             os_dep/linux/ioctl_cfg80211.c   rtw_hostapd_acs_dump_surve
 # (rtw_chset_*non_ocp*(), CH_IS_NON_OCP()): without it they are macros that
 # drop the channel set they are handed, and scan.awk does not count those
 # lines.
+#
+# CONFIG_MP_INCLUDED is here for hal_com_config_channel_plan(), a
+# before-registration row: the MP test mode reads the chip info again while
+# the adapter runs, and with it chooses the plan of load time again, without
+# the lock. audit.sh holds that re-read to this symbol.
+fence CONFIG_MP_INCLUDED defines=0 makefile=CONFIG_MP_INCLUDED
 fence CONFIG_80211D defines=0 makefile=none
 fence CONFIG_RTW_HOSTAPD_ACS defines=0 makefile=none
 fence CONFIG_RTW_80211K defines=0 makefile=none

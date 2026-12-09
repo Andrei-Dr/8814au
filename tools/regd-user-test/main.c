@@ -148,6 +148,23 @@ static void test_code_alpha2(void)
 		}
 }
 
+/* what ethtool -S reports of the plan: one word, the plan and its country apart again */
+static void test_applied(void)
+{
+	static const unsigned int codes[] = { 0, ('A' << 8) | 'A', ('B' << 8) | 'G', ('U' << 8) | 'S', ('Z' << 8) | 'Z' };
+	unsigned int chplan, i;
+
+	for (chplan = 0; chplan < 256; chplan++)
+		for (i = 0; i < sizeof(codes) / sizeof(codes[0]); i++) {
+			unsigned int w = rtw_regd_applied(chplan, codes[i]);
+
+			CHECK(rtw_regd_applied_chplan(w) == chplan && rtw_regd_applied_country(w) == codes[i],
+			      "plan 0x%02x with country 0x%x reads back as plan 0x%02x with country 0x%x", chplan, codes[i],
+			      rtw_regd_applied_chplan(w), rtw_regd_applied_country(w));
+		}
+	CHECK(rtw_regd_applied(0x7f, 0) != rtw_regd_applied(0, 0x7f), "a plan and a country share their bits");
+}
+
 static void test_pending(void)
 {
 	static const unsigned int codes[] = { 0, ('B' << 8) | 'G', ('G' << 8) | 'B', ('U' << 8) | 'S' };
@@ -353,6 +370,7 @@ int main(void)
 	test_code_alpha2();
 	test_act();
 	test_session();
+	test_applied();
 	test_pending();
 	test_how();
 	test_threads();

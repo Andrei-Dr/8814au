@@ -947,6 +947,31 @@ u8 rtw_rfctl_chset_snapshot(struct rf_ctl_t *rfctl, RT_CHANNEL_INFO *out)
 	return num;
 }
 
+/* the same, with the plan the set belongs to as the word ethtool -S reports it from (drv_types.h, reg_plan) */
+u8 rtw_rfctl_chset_snapshot_plan(struct rf_ctl_t *rfctl, RT_CHANNEL_INFO *out, u32 *plan)
+{
+	_irqL irqL;
+	u8 num;
+
+	_enter_critical_bh(&rfctl->chset_lock, &irqL);
+	_rtw_memcpy(out, rfctl->channel_set, sizeof(rfctl->channel_set));
+	num = rfctl->max_chan_nums;
+	*plan = rfctl->reg_plan;
+	_exit_critical_bh(&rfctl->chset_lock, &irqL);
+
+	return num;
+}
+
+/* the set in force is the one of @plan, with everything that follows a plan but the wiphy's flags */
+void rtw_rfctl_chset_plan(struct rf_ctl_t *rfctl, u32 plan)
+{
+	_irqL irqL;
+
+	_enter_critical_bh(&rfctl->chset_lock, &irqL);
+	rfctl->reg_plan = plan;
+	_exit_critical_bh(&rfctl->chset_lock, &irqL);
+}
+
 /* the P2P channel list of the set in force: one generation for a whole frame */
 struct p2p_channels rtw_rfctl_chlist(struct rf_ctl_t *rfctl)
 {
@@ -17387,14 +17412,23 @@ u8 set_chplan_hdl(_adapter *padapter, unsigned char *pbuf)
 	if (setChannelPlan_param->user_hint)
 		smp_store_release(&rfctl->regd_user_done, user);
 
+	/* the plan the channel set in force belongs to, for whoever writes the wiphy's flags (drv_types.h, reg_plan) */
+	rtw_rfctl_chset_plan(rfctl, rtw_regd_applied(chplan,
+		country_ent ? rtw_regd_alpha2_code(country_ent->alpha2[0], country_ent->alpha2[1]) : 0));
+
 #ifdef CONFIG_IOCTL_CFG80211
 	/*
-	 * Last, the wiphy's channel flags. They are cfg80211's, written
-	 * under RTNL, and this is the command thread, which never takes it
-	 * (cfg80211 ops wait for this thread under it): they follow from a
-	 * work (os_dep/linux/wifi_regd.c).
+	 * Last, the wiphy's channel flags, and behind them what ethtool -S
+	 * reports of the plan (reg_chplan, reg_country). The flags are
+	 * cfg80211's, written under RTNL, and this is the command thread,
+	 * which never takes it (cfg80211 ops wait for this thread under it):
+	 * they follow from a work (os_dep/linux/wifi_regd.c).
 	 */
 	rtw_regd_flags_follow(rfctl);
+#else
+	/* no wiphy: ethtool -S reports the plan from here */
+	smp_store_release(&rfctl->reg_applied, rtw_regd_applied(chplan,
+		country_ent ? rtw_regd_alpha2_code(country_ent->alpha2[0], country_ent->alpha2[1]) : 0));
 #endif
 
 	return	H2C_SUCCESS;

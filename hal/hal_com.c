@@ -19,6 +19,7 @@
 
 #include "hal_data.h"
 #include <rtw_tx_rate_info.h>
+#include <rtw_regd_user.h>
 
 #ifdef RTW_HALMAC
 #include "../../hal/hal_halmac.h"
@@ -460,6 +461,10 @@ done:
 	rfctl->init_chplan = chplan;
 	rfctl->regd_user = 0;
 	rfctl->regd_user_done = 0;
+	rfctl->reg_applied = rtw_regd_applied(chplan,
+		country_ent ? rtw_regd_alpha2_code(country_ent->alpha2[0], country_ent->alpha2[1]) : 0);
+	/* and the plan of the channel set that is made from it next (rtw_rfctl_init()) */
+	rfctl->reg_plan = rfctl->reg_applied;
 	pHalData->bDisableSWChannelPlan = force_hw_chplan;
 }
 

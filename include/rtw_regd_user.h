@@ -127,6 +127,27 @@ static inline bool rtw_regd_user_pending(unsigned int user, unsigned int done)
 	return user != done;
 }
 
+/*
+ * The channel plan in force and the country it was chosen by, as the one word
+ * ethtool -S reports them from (reg_chplan, reg_country): written once the
+ * adapter follows the plan, read by anyone. @country: the country's number,
+ * 0 for a plan chosen by its ID.
+ */
+static inline unsigned int rtw_regd_applied(unsigned int chplan, unsigned int country)
+{
+	return ((chplan & 0xff) << 16) | (country & 0xffff);
+}
+
+static inline unsigned int rtw_regd_applied_chplan(unsigned int applied)
+{
+	return (applied >> 16) & 0xff;
+}
+
+static inline unsigned int rtw_regd_applied_country(unsigned int applied)
+{
+	return applied & 0xffff;
+}
+
 enum rtw_regd_user_how {
 	RTW_REGD_USER_NOTHING,	/* no change is owed */
 	RTW_REGD_USER_QUEUE,	/* queue it to the command thread, and do not wait for it */

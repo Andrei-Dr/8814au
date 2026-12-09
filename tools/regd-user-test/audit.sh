@@ -33,7 +33,12 @@
 #      channel again, behind the new regulatory domain of the limits, under
 #      the channel lock and only on a chip that is up; it records the country
 #      as in force for the user behind that, with a release, and only for a
-#      hint's command; the wiphy's channel flags are scheduled last;
+#      hint's command; then, for every change, it names the plan of the
+#      channel set under the lock of the set, and schedules the wiphy's
+#      channel flags last. Whoever writes those flags stores the plan of
+#      the set they were made from behind them, with a release, as the
+#      word ethtool -S reports (reg_chplan, reg_country), which is read
+#      once per read of the statistics, with an acquire;
 #   7. the plan the adapter was loaded with is recorded where it is chosen
 #      (hal_com_config_channel_plan()), with no country of a hint; nothing
 #      else writes it or the two numbers of the state.
@@ -54,6 +59,7 @@ audit() {
 	cmd=$root/core/rtw_cmd.c
 	mlme=$root/core/rtw_mlme_ext.c
 	intfs=$root/os_dep/linux/os_intfs.c
+	stats=$root/include/rtw_ethtool_stats.h
 
 	# 1. the notifier
 	awk '/^static void rtw_reg_notifier\(struct wiphy \*wiphy, struct regulatory_request \*request\)$/ { p = 1; next }
@@ -178,12 +184,24 @@ audit() {
 	     p && /^\t\tsmp_store_release\(&rfctl->regd_user_done, user\);$/ { w = NR }
 	     p && /regd_user_done/ { nd++ }
 	     p && /^\trtw_regd_flags_follow\(rfctl\);$/ { ff = NR }
+	     p && /^\trtw_rfctl_chset_plan\(rfctl, rtw_regd_applied\(chplan,$/ { ra = NR }
+	     p && ra && NR == ra + 1 && /^\t\tcountry_ent \? rtw_regd_alpha2_code\(country_ent->alpha2\[0\], country_ent->alpha2\[1\]\) : 0\)\);$/ { rb = NR }
+	     p && /reg_applied/ { nra++ }
+	     p && /^#else$/ { el = NR }
+	     p && /^\tsmp_store_release\(&rfctl->reg_applied, rtw_regd_applied\(chplan,$/ { rs = NR }
 	     p && /^\treturn\tH2C_SUCCESS;$/ { ok = NR }
 	     p && /^\}/ { exit }
 	     END { exit !(u && r > u && a > r && g == a + 1 && i1 > g && i2 == i1 + 1 && s1 > i2 && s2 == s1 + 1 && t > s2 &&
 			  l > t && hw == l + 1 && pw == hw + 1 && ul == pw + 1 && npw == 1 &&
-			  d > ul && w == d + 1 && nd == 1 && ff > w && ok > ff) }' "$mlme" || {
-		echo "rtw_mlme_ext.c: set_chplan_hdl() must take the country of a hint as of its run (or the loaded plan), write the TX power indexes of the current channel again behind rtw_txpwr_init_regd() under the channel lock on a chip that is up, record the country for a hint behind that with a release, and schedule the wiphy's channel flags last"
+			  d > ul && w == d + 1 && nd == 1 && ra > w && rb && ff > rb && el == ff + 1 && rs == el + 2 && nra == 1 && ok > rs) }' "$mlme" || {
+		echo "rtw_mlme_ext.c: set_chplan_hdl() must take the country of a hint as of its run (or the loaded plan), write the TX power indexes of the current channel again behind rtw_txpwr_init_regd() under the channel lock on a chip that is up, record the country for a hint behind that with a release, then name the plan of the channel set, and schedule the wiphy's channel flags last (without a wiphy: report the plan itself)"
+		bad=1
+	}
+	n=$(grep -c '^RTW_STAT(reg_chplan, gauge, device, code, policy, rtw_regd_applied_chplan(reg))	' "$stats")
+	n2=$(grep -c '^RTW_STAT(reg_country, gauge, device, code, policy, rtw_regd_applied_country(reg))	' "$stats")
+	n3=$(grep -c '^	unsigned int reg = smp_load_acquire(&adapter_to_rfctl(self)->reg_applied);$' "$intfs")
+	[ "$n" = 1 ] && [ "$n2" = 1 ] && [ "$n3" = 1 ] || {
+		echo "ethtool -S must report reg_chplan and reg_country in the unit code, from the one word that is written behind the wiphy's flags, read once per read of the statistics with an acquire (rows $n and $n2 of 1 each, reads $n3 of 1)"
 		bad=1
 	}
 
@@ -195,8 +213,11 @@ audit() {
 	     p && /^\trfctl->init_chplan = chplan;$/ { d = NR }
 	     p && /^\trfctl->regd_user = 0;$/ { e = NR }
 	     p && /^\trfctl->regd_user_done = 0;$/ { f = NR }
+	     p && /^\trfctl->reg_applied = rtw_regd_applied\(chplan,$/ { g = NR }
+	     p && g && NR == g + 1 && /^\t\tcountry_ent \? rtw_regd_alpha2_code\(country_ent->alpha2\[0\], country_ent->alpha2\[1\]\) : 0\);$/ { h = NR }
+	     p && /^\trfctl->reg_plan = rfctl->reg_applied;$/ { rp = NR }
 	     p && /^\}/ { exit }
-	     END { exit !(a && b == a + 1 && c > b && d == c + 1 && e == d + 1 && f == e + 1) }' "$halc" || {
+	     END { exit !(a && b == a + 1 && c > b && d == c + 1 && e == d + 1 && f == e + 1 && g == f + 1 && h && rp > h) }' "$halc" || {
 		echo "hal_com.c: hal_com_config_channel_plan() must record the plan it chooses as the one a hint of \"00\" brings back, with no country of a hint asked for or in force"
 		bad=1
 	}
@@ -208,6 +229,41 @@ audit() {
 	n=$(grep -rhE '(regd_user(_done)?[[:space:]]*=[^=]|WRITE_ONCE\([^,]*regd_user(_done)?,|smp_store_release\(&[^,]*regd_user(_done)?,)' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | grep -Evc '^[[:space:]]*(/\*|\*)|unsigned int user = rfctl->regd_user;|user = READ_ONCE\(rfctl->regd_user\);')
 	[ "$n" = 4 ] || {
 		echo "the state of the user hints is written in $n places, want 4 (both numbers in hal_com_config_channel_plan(), the country asked for in rtw_regd_follow_user(), the country in force in set_chplan_hdl())"
+		bad=1
+	}
+	n=$(grep -rhE 'reg_applied[[:space:]]*=[^=]|WRITE_ONCE\([^,]*reg_applied,|smp_store_release\(&[^,]*reg_applied,' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | grep -Evc '^[[:space:]]*(/\*|\*)|unsigned int reg = READ_ONCE')
+	[ "$n" = 3 ] || {
+		echo "what ethtool -S reports of the plan is written in $n places, want 3 (hal_com_config_channel_plan(), rtw_regd_apply_flags(), and set_chplan_hdl() in a build without a wiphy)"
+		bad=1
+	}
+	n=$(grep -rhE 'reg_plan[[:space:]]*=[^=]' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | grep -Evc '^[[:space:]]*(/\*|\*)')
+	[ "$n" = 2 ] || {
+		echo "the plan of the channel set is written in $n places, want 2 (hal_com_config_channel_plan() and rtw_rfctl_chset_plan())"
+		bad=1
+	}
+	awk '/^void rtw_rfctl_chset_plan\(struct rf_ctl_t \*rfctl, u32 plan\)$/ { p = 1; next }
+	     p && /^\t_enter_critical_bh\(&rfctl->chset_lock, &irqL\);$/ { l = NR }
+	     p && /^\trfctl->reg_plan = plan;$/ { w = NR }
+	     p && /^\t_exit_critical_bh\(&rfctl->chset_lock, &irqL\);$/ { u = NR }
+	     p && /^\}/ { exit }
+	     END { exit !(l && w == l + 1 && u == w + 1) }' "$mlme" &&
+	awk '/^u8 rtw_rfctl_chset_snapshot_plan\(struct rf_ctl_t \*rfctl, RT_CHANNEL_INFO \*out, u32 \*plan\)$/ { p = 1; next }
+	     p && /^\t_enter_critical_bh\(&rfctl->chset_lock, &irqL\);$/ { l = NR }
+	     p && /^\t_rtw_memcpy\(out, rfctl->channel_set, sizeof\(rfctl->channel_set\)\);$/ { c = NR }
+	     p && /^\t\*plan = rfctl->reg_plan;$/ { r = NR }
+	     p && /^\t_exit_critical_bh\(&rfctl->chset_lock, &irqL\);$/ { u = NR }
+	     p && /^\}/ { exit }
+	     END { exit !(l && c > l && r > l && u > c && u > r) }' "$mlme" || {
+		echo "rtw_mlme_ext.c: the plan of the channel set must be written, and read together with the set, under the lock of the set"
+		bad=1
+	}
+	awk '/^void rtw_regd_apply_flags\(struct wiphy \*wiphy\)$/ { p = 1; next }
+	     p && /^\tnum = rtw_rfctl_chset_snapshot_plan\(rfctl, set, &plan\);$/ { s = NR }
+	     p && /^\t\t\t\tch->flags = flags;$/ { f = NR }
+	     p && /^\tsmp_store_release\(&rfctl->reg_applied, plan\);$/ { r = NR }
+	     p && /^\}/ { e = NR; exit }
+	     END { exit !(s && f > s && r > f && e == r + 1) }' "$regd" || {
+		echo "wifi_regd.c: rtw_regd_apply_flags() must take the channel set and its plan as one copy and store the plan for ethtool -S as its last step, behind the flags, with a release"
 		bad=1
 	}
 	n=$(grep -rhE 'regd_cmdthd_seen' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | grep -Evc '^[[:space:]]*(/\*|\*)')
@@ -247,10 +303,10 @@ audit() {
 selftest() {
 	tmp=$here/audit.tmp
 	fail=0 total=0
-	files="os_dep/linux/wifi_regd.c hal/hal_com.c core/rtw_cmd.c core/rtw_mlme_ext.c os_dep/linux/os_intfs.c"
+	files="os_dep/linux/wifi_regd.c hal/hal_com.c core/rtw_cmd.c core/rtw_mlme_ext.c os_dep/linux/os_intfs.c include/rtw_ethtool_stats.h"
 
 	fresh() {
-		rm -rf "$tmp" && mkdir -p "$tmp/os_dep/linux" "$tmp/hal" "$tmp/core" || exit 2
+		rm -rf "$tmp" && mkdir -p "$tmp/os_dep/linux" "$tmp/hal" "$tmp/core" "$tmp/include" || exit 2
 		for f in $files; do
 			cp "$here/../../$f" "$tmp/$f" || exit 2
 		done
@@ -326,6 +382,16 @@ selftest() {
 	neg "the country is not recorded as in force" $m 's/\tif \(setChannelPlan_param->user_hint\)\n\t\tsmp_store_release\(&rfctl->regd_user_done, user\);\n//'
 	neg "a plan set through another interface of the driver counts as the user country" $m 's/\tif \(setChannelPlan_param->user_hint\)\n(\t\tsmp_store_release\(&rfctl->regd_user_done, user\);\n)/$1/'
 	neg "the country is recorded as in force before the plan is" $m 's/(\tif \(!rtw_is_channel_plan_valid\(chplan\)\)\n\t\treturn H2C_PARAMETERS_ERROR;\n)(.*?)(\tif \(setChannelPlan_param->user_hint\)\n\t\tsmp_store_release\(&rfctl->regd_user_done, user\);\n)/$3$1$2/s'
+	neg "the plan of the channel set is named before the power follows it" $m 's/(\tif \(!rtw_is_channel_plan_valid\(chplan\)\)\n\t\treturn H2C_PARAMETERS_ERROR;\n)(.*?)(\t\/\* the plan the channel set in force belongs to[^\n]*\n\trtw_rfctl_chset_plan\(rfctl, [^\n]*\n[^\n]*\n)/$1$3$2/s'
+	neg "the plan of the channel set is not named after a change" $m 's/\t\/\* the plan the channel set in force belongs to[^\n]*\n\trtw_rfctl_chset_plan\(rfctl, [^\n]*\n[^\n]*\n//'
+	neg "the plan is named only for the changes a hint makes" $m 's/(\t\/\* the plan the channel set in force belongs to[^\n]*\n)(\trtw_rfctl_chset_plan\(rfctl,)/$1\tif (setChannelPlan_param->user_hint)\n$2/'
+	neg "the plan is named without its country" $m 's/(\trtw_rfctl_chset_plan\(rfctl, rtw_regd_applied\(chplan,\n)\t\tcountry_ent \? rtw_regd_alpha2_code\(country_ent->alpha2\[0\], country_ent->alpha2\[1\]\) : 0\)\);/$1\t\t0));/'
+	neg "the handler reports the plan itself while the wiphy\x27s flags are still to come" $m 's/#else\n(\t\/\* no wiphy:[^\n]*\n\tsmp_store_release\(&rfctl->reg_applied, [^\n]*\n[^\n]*\n)#endif\n/#endif\n$1/'
+	neg "the plan of the channel set is named outside the lock of the set" $m 's/(void rtw_rfctl_chset_plan\(struct rf_ctl_t \*rfctl, u32 plan\)\n\{\n\t_irqL irqL;\n\n)\t_enter_critical_bh\(&rfctl->chset_lock, &irqL\);\n(\trfctl->reg_plan = plan;\n)\t_exit_critical_bh\(&rfctl->chset_lock, &irqL\);\n/$1$2/'
+	neg "the flag writer takes the plan after it let go of the set" $m 's/(\t\*plan = rfctl->reg_plan;\n)(\t_exit_critical_bh\(&rfctl->chset_lock, &irqL\);\n)/$2$1/'
+	neg "the flag writer does not report the plan" $r 's/\tsmp_store_release\(&rfctl->reg_applied, plan\);\n//'
+	neg "the flag writer reports the plan before it wrote the flags" $r 's/(\tnum = rtw_rfctl_chset_snapshot_plan\(rfctl, set, &plan\);\n)(.*?)(\tsmp_store_release\(&rfctl->reg_applied, plan\);\n)/$1$3$2/s'
+	neg "the flag writer reports the plan with a plain store" $r 's/\tsmp_store_release\(&rfctl->reg_applied, plan\);/\tWRITE_ONCE(rfctl->reg_applied, plan);/'
 	neg "the country is recorded as in force with a plain store" $m 's/smp_store_release\(&rfctl->regd_user_done, user\);/WRITE_ONCE(rfctl->regd_user_done, user);/'
 	neg "the wiphy's channel flags are scheduled before the power is written" $m 's/(\t_enter_critical_mutex_lock\(&dvobj->setch_mutex, NULL\);\n)(.*?)\trtw_regd_flags_follow\(rfctl\);\n/\trtw_regd_flags_follow(rfctl);\n$1$2/s'
 	neg "the country in force is the one asked for when it is recorded, not the one applied" $m 's/\t\tsmp_store_release\(&rfctl->regd_user_done, user\);/\t\tsmp_store_release(&rfctl->regd_user_done, READ_ONCE(rfctl->regd_user));/'
@@ -341,7 +407,16 @@ selftest() {
 	neg "a country of a hint survives a new choice of the plan" $h 's/\trfctl->regd_user = 0;\n//'
 	neg "a country in force for the user survives a new choice of the plan" $h 's/\trfctl->regd_user_done = 0;\n//'
 	neg "the loaded plan is overwritten elsewhere" $h 's/(\tpHalData->bDisableSWChannelPlan = force_hw_chplan;\n\}\n)/$1\nstatic void elsewhere(struct rf_ctl_t *rfctl)\n{\n\trfctl->init_chplan = 0x7f;\n}\n/'
+	neg "the channel set of the load-time plan has no plan named" $h 's/\t\/\* and the plan of the channel set that is made from it next[^\n]*\n\trfctl->reg_plan = rfctl->reg_applied;\n//'
+	neg "ethtool -S reports no plan until the first change of it" $h 's/\trfctl->reg_applied = rtw_regd_applied\(chplan,\n[^\n]*\n//'
 	neg "the country the user asked for is written elsewhere" $h 's/(\tpHalData->bDisableSWChannelPlan = force_hw_chplan;\n\}\n)/$1\nstatic void elsewhere(struct rf_ctl_t *rfctl)\n{\n\tWRITE_ONCE(rfctl->regd_user, 0);\n}\n/'
+
+	s=include/rtw_ethtool_stats.h
+	neg "reg_chplan reads the plan while it is being changed" $s 's/rtw_regd_applied_chplan\(reg\)\)/READ_ONCE(adapter_to_rfctl(self)->ChannelPlan))/'
+	neg "reg_country reads the country while the plan is being changed" $s 's/rtw_regd_applied_country\(reg\)\)/rtw_regd_alpha2_code(adapter_to_rfctl(self)->country_ent->alpha2[0], adapter_to_rfctl(self)->country_ent->alpha2[1]))/'
+	neg "the two rows read the word one after the other" $i 's/\tunsigned int reg = smp_load_acquire\(&adapter_to_rfctl\(self\)->reg_applied\);\n/\t#define reg smp_load_acquire(&adapter_to_rfctl(self)->reg_applied)\n/'
+	neg "the read of the word does not wait for the stores before it" $i 's/smp_load_acquire\(&adapter_to_rfctl\(self\)->reg_applied\)/READ_ONCE(adapter_to_rfctl(self)->reg_applied)/'
+	neg "reg_country is called a state" $s 's/^RTW_STAT\(reg_country, gauge, device, code, policy,/RTW_STAT(reg_country, gauge, device, state, policy,/m'
 
 	rm -rf "$tmp"
 	echo "regd-user-test audit: $((total - fail)) of $total negative tests caught"
