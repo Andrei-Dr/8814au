@@ -79,4 +79,4 @@ never HW_VAR_OFF_RCR_AM
 in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_set_wpa_ie
 guard if \(rtw_rcr_am_off_cmd\(padapter\) != _SUCCESS\) => ret = -ENOMEM;
 in core/rtw_cmd.c rtw_rcr_am_off_cmd
-call return rtw_run_in_thread_cmd\(adapter, rtw_rcr_am_off_hdl, adapter\);
+guard if \(rtw_run_in_thread_cmd\(adapter, rtw_rcr_am_off_hdl, adapter\) == _SUCCESS\) => return _SUCCESS;

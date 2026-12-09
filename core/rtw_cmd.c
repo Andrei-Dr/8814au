@@ -5510,11 +5510,15 @@ static void rtw_rcr_am_off_hdl(void *ctx)
  * every other change of the RCR: each is a read-modify-write of the
  * register, and one in the caller's thread could undo another. The command
  * goes ahead of the join that the connect queues after it. _FAIL when it
- * cannot be queued.
+ * cannot be queued with the hardware up; with the hardware down (IPS: a
+ * wext request does not wake it) there is no filter to change, and the init
+ * that brings it up writes its own, as before.
  */
 u8 rtw_rcr_am_off_cmd(_adapter *adapter)
 {
-	return rtw_run_in_thread_cmd(adapter, rtw_rcr_am_off_hdl, adapter);
+	if (rtw_run_in_thread_cmd(adapter, rtw_rcr_am_off_hdl, adapter) == _SUCCESS)
+		return _SUCCESS;
+	return rtw_is_hw_init_completed(adapter) ? _FAIL : _SUCCESS;
 }
 
 #ifdef CONFIG_FW_C2H_REG

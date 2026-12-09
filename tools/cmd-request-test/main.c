@@ -115,6 +115,12 @@ static bool in_thread;
 static int rcr_outside;
 u8 null_addr[6];
 
+bool rtw_is_hw_init_completed(_adapter *adapter)
+{
+	(void)adapter;
+	return hw_up;
+}
+
 u8 rtw_hal_set_hwreg(_adapter *padapter, u8 variable, u8 *val)
 {
 	(void)val;
@@ -376,6 +382,14 @@ static void am_case(int (*tail)(_adapter *), const char *which, _adapter *a)
 	mem.fail = false;
 	CHECK(ret == -ENOMEM, "%s: a clear that could not be queued returned %d, want -ENOMEM", which, ret);
 	CHECK(rcr_outside == 0, "%s: a clear that could not be queued ran in the caller's thread", which);
+
+	/* the hardware is down (IPS): no filter to change, the request goes on */
+	reset();
+	a->securitypriv.dot11PrivacyAlgrthm = _AES_;
+	hw_up = false;
+	ret = tail(a);
+	hw_up = true;
+	CHECK(ret == 0 && rcr_outside == 0, "%s: with the hardware down the request returned %d", which, ret);
 }
 
 static void case_rcr_am(void)

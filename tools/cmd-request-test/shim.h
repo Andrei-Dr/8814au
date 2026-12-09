@@ -84,6 +84,7 @@ typedef struct _ADAPTER {
 enum { HW_VAR_OFF_RCR_AM = 7 };
 extern u8 null_addr[6];
 u8 rtw_hal_set_hwreg(_adapter *padapter, u8 variable, u8 *val);
+bool rtw_is_hw_init_completed(_adapter *adapter);
 
 #ifdef CONFIG_CONCURRENT_MODE
 #define is_primary_adapter(adapter) ((adapter)->adapter_type == PRIMARY_ADAPTER)

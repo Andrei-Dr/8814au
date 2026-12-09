@@ -90,7 +90,11 @@ mutant "a cfg80211 connect clears RCR_AM for every cipher" $G \
 mutant "the queued clear does nothing" $C \
 	's/\trtw_hal_set_hwreg\(ctx, HW_VAR_OFF_RCR_AM, NULL\);/\t(void)ctx;/'
 mutant "the clear runs in the caller's thread after all" $C \
-	's/\treturn rtw_run_in_thread_cmd\(adapter, rtw_rcr_am_off_hdl, adapter\);/\trtw_rcr_am_off_hdl(adapter);\n\treturn _SUCCESS;/'
+	's/\tif \(rtw_run_in_thread_cmd\(adapter, rtw_rcr_am_off_hdl, adapter\) == _SUCCESS\)/\trtw_rcr_am_off_hdl(adapter);\n\tif (1)/'
+mutant "a refused clear fails the request with the hardware down" $C \
+	's/\treturn rtw_is_hw_init_completed\(adapter\) \? _FAIL : _SUCCESS;/\treturn _FAIL;/'
+mutant "a refused clear passes with the hardware up" $C \
+	's/\treturn rtw_is_hw_init_completed\(adapter\) \? _FAIL : _SUCCESS;/\treturn _SUCCESS;/'
 mutant "a second adapter's command is not handed to the primary's thread" $C \
 	's/\tif \(!is_primary_adapter\(padapter\)\)\n\t\tpcmdpriv = &\(GET_PRIMARY_ADAPTER\(padapter\)->cmdpriv\);\n//'
 
