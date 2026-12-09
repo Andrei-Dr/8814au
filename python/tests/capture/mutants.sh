@@ -521,6 +521,29 @@ mutant "frames in another order pass" ../../tests/capdiff.py \
 	's/\Qif theirs[at] == first and theirs[at:at + n] == ours:\E/if theirs[at] == first and sorted(theirs[at:at + n]) == sorted(ours):/' \
 	test_a_frame_missing_changed_or_out_of_order_fails test_capture_real
 
+# ---- the pcap reader: link type, clocks, a walk that trusts no length ----
+mutant "microsecond timestamps are read as nanoseconds" pcap.py \
+	's/\Qper = 1 if magic == _PCAP_MAGIC_NS else 1000\E/per = 1/' \
+	test_microseconds_in_both_byte_orders test_pcap_read
+mutant "a pcap file of another link type is read as radiotap" pcap.py \
+	's/\Qif linktype != LINKTYPE_RADIOTAP and _other(linktype, on_other_linktype):\E/if False:/' \
+	test_a_file_that_is_not_radiotap_is_refused test_pcap_read
+mutant "a pcapng interface of another link type is read as radiotap" pcap.py \
+	's/\Qif its_type != LINKTYPE_RADIOTAP and _other(its_type, on_other_linktype):\E/if False:/' \
+	test_a_file_that_is_not_radiotap_is_refused test_pcap_read
+mutant "a record that runs past the end is returned cut short" pcap.py \
+	's/\Qif at + incl > end:\E/if False:/' \
+	test_a_record_that_runs_past_the_end_ends_the_walk_with_the_frames_so_far test_pcap_read
+mutant "a frame's length is taken from what was stored" pcap.py \
+	's/\Qsec * 1000000000 + frac * per, orig,\E/sec * 1000000000 + frac * per, incl,/' \
+	test_records_are_stepped_by_the_stored_length_and_no_length_is_corrected test_pcap_read
+mutant "a power-of-two clock is read as a power of ten" pcap.py \
+	's/\Qif tsresol & 0x80:\E/if False:/' \
+	test_both_byte_orders_and_every_clock_resolution test_pcap_read
+mutant "the closing length of a pcapng block is not checked" pcap.py \
+	's/\Qdata, at + total - 4)[0] != total:\E/data, at + total - 4)[0] != total and False:/' \
+	test_a_pcapng_block_that_lies_about_its_length_is_refused test_pcap_read
+
 echo "capture mutants: $((total - fail)) of $total killed"
 [ "$fail" -eq 0 ] || exit 1
 rm -rf "$tmp"
