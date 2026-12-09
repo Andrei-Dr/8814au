@@ -77,6 +77,8 @@
 #  12. every op in rtw_cfg80211_ops has a verdict in VIF_OPS below, and an op
 #      that has the vif's case itself tests for the vif. A new op fails the
 #      audit until it was read for a call on the vif.
+#  13. the vif's own set_mac_address sets the address (eth_mac_addr()): it
+#      does not answer success for a request it ignored.
 #
 # Environment: ROOT (the driver source tree, default ../..), so that the
 # negative tests can run the audit on scratch trees.
@@ -325,6 +327,16 @@ audit() {
 		*) echo "audit.sh: $o: no such verdict"; bad=1 ;;
 		esac
 	done
+	# 13. a request to set the vif's address sets it
+	awk '/^static int rtw_cfg80211_monitor_if_set_mac_address\(struct net_device \*ndev, void \*addr\)$/ { p = 1; next }
+	     p && /^\treturn eth_mac_addr\(ndev, addr\);$/ { r = NR }
+	     p && /return/ { n++ }
+	     p && /^}/ { exit }
+	     END { exit !(r && n == 1) }' "$cfg" || {
+		echo "ioctl_cfg80211.c: rtw_cfg80211_monitor_if_set_mac_address() must set the address (eth_mac_addr()), not answer 0 for a request it ignored"
+		bad=1
+	}
+
 	for op in $(ops_with own); do
 		fn=$(awk -v op="$op" '/^static struct cfg80211_ops rtw_cfg80211_ops = \{$/ { p = 1; next }
 			  p && /^};/ { exit }
@@ -485,6 +497,7 @@ selftest() {
 	neg "a verdict is kept for an op the driver no longer has" $C 's/\t\.flush_pmksa = cfg80211_rtw_flush_pmksa,\n//'
 	neg "a scan request on the vif is kept in the interface's scan state" $C 's/\t\tif \(wdev != padapter->rtw_wdev\) \{\n\t\t\tret = -EOPNOTSUPP;\n\t\t\tgoto exit;\n\t\t\}\n//'
 	neg "the frame registrations of the vif become the interface's" $C 's/\tif \(wdev != adapter->rtw_wdev\)\n\t\tgoto exit;\n//'
+	neg "a request to set the vif's address is answered with success and ignored" $C 's/\treturn eth_mac_addr\(ndev, addr\);/\treturn 0;/'
 	S=core/rtw_ioctl_set.c
 	neg "the interface leaving monitor mode is not told to the vif" $S 's/\t\tif \(was_monitor != is_monitor\)\n\t\t\trtw_cfg80211_mon_vif_primary_mode\(padapter, is_monitor\);\n//'
 	neg "the vif is told on every change of the mode" $S 's/\t\tif \(was_monitor != is_monitor\)\n(\t\t\trtw_cfg80211_mon_vif_primary_mode\(padapter, is_monitor\);\n)/$1/'

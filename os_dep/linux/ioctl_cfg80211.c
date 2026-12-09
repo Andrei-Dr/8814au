@@ -5578,13 +5578,15 @@ static void rtw_cfg80211_monitor_if_set_multicast_list(struct net_device *ndev)
 	RTW_INFO("%s\n", __func__);
 }
 #endif
+/*
+ * The vif's address is its netdev's and nothing more: a frame injected
+ * through the vif goes out as it was given. A request to set it sets it, by
+ * the kernel's rules for an Ethernet address (not while the netdev is up, a
+ * valid unicast address).
+ */
 static int rtw_cfg80211_monitor_if_set_mac_address(struct net_device *ndev, void *addr)
 {
-	int ret = 0;
-
-	RTW_INFO("%s\n", __func__);
-
-	return ret;
+	return eth_mac_addr(ndev, addr);
 }
 
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 29))
