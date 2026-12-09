@@ -22,6 +22,7 @@
 #include <rtw_wifi_regd.h>
 #endif
 #include <rtw_regd_user.h>
+#include <rtw_api_id.h>
 
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 8, 0))
 #define strlcpy strscpy
@@ -31,6 +32,35 @@ MODULE_LICENSE("GPL");
 MODULE_DESCRIPTION("Realtek Wireless Lan Driver");
 MODULE_AUTHOR("Realtek Semiconductor Corp.");
 MODULE_VERSION(DRIVERVERSION);
+
+/*
+ * The API id this module is built with (rtw_api_id.h, a generated file):
+ * which description of the parameters, the ethtool statistics, the nl80211
+ * operations and the radiotap fields this build answers to. A program reads
+ * it from the loaded module in /sys/module/<module>/parameters/rtw_api, and
+ * from a module file with modinfo; DRIVERVERSION stays the vendor's version.
+ *
+ * It is a parameter only to be read there. The mode 0444 keeps sysfs from
+ * writing it, and a value given when the module is loaded is not taken: it
+ * would make a module answer for a description it was not built with.
+ */
+MODULE_INFO(rtw_api, RTW_API_ID);
+static char *rtw_api = RTW_API_ID;
+
+static int rtw_api_param_set(const char *val, const struct kernel_param *kp)
+{
+	pr_notice("%s: rtw_api is set by the build (%s): \"%s\" is ignored\n", KBUILD_MODNAME, rtw_api, val ? val : "");
+	return 0;
+}
+
+static const struct kernel_param_ops rtw_api_param_ops = {
+	.flags = KERNEL_PARAM_OPS_FL_NOARG,	/* "rtw_api" without a value is ignored too, not an error */
+	.set = rtw_api_param_set,
+	.get = param_get_charp,
+};
+module_param_cb(rtw_api, &rtw_api_param_ops, &rtw_api, 0444);
+MODULE_PARM_DESC(rtw_api, "The API id this module is built with (read-only)");
+
 /*
  * This declaration was created to resolve an error on Rockchip.
  * You can modify or add flags in the fs/Makefile.
