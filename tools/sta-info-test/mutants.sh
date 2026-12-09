@@ -306,6 +306,23 @@ mutant "a number behind the start moves the window" $B \
 mutant "the distance is not taken modulo 4096" $B \
 	's/ahead = \(u16\)\(ssn - win_start\) & 0xfff;/ahead = (u16)(ssn - win_start);/'
 
+mutant "a request moves the window as far as it names" $B \
+	's/return \(a > r && a < 0x800\) \? \(u16\)\(win_start \+ r\) & 0xfff : ssn;/return ssn;/'
+mutant "a request is held one short of the reach" $B \
+	's/return \(a > r && a < 0x800\) \? \(u16\)\(win_start \+ r\) & 0xfff : ssn;/return (a >= r \&\& a < 0x800) ? (u16)(win_start + r - 1) \& 0xfff : ssn;/'
+mutant "a request behind the start is moved up to the reach" $B \
+	's/return \(a > r && a < 0x800\) \?/return (a > r) ?/'
+mutant "no frame yet lets a request move the window anywhere" $B \
+	's/(\tif \(win_start > 0xfff\)\n\t\treturn ssn;\n\tr = reach > 0xfff \?) 0 :/$1 0x7ff :/'
+mutant "a frame lowers the reach" $B \
+	's/\tif \(a > r && a < 0x800\)\n\t\tr = a;/\tr = a;/'
+mutant "a frame does not raise the reach" $B \
+	's/\tif \(a > r && a < 0x800\)\n\t\tr = a;\n//'
+mutant "the reach is the frame'\''s own number, not the one after it" $B \
+	's/u16 a = \(u16\)\(seq \+ 1 - win_start\) & 0xfff;/u16 a = (u16)(seq - win_start) \& 0xfff;/'
+mutant "a reach the start has passed still counts" $B \
+	's/(u16 a = \(u16\)\(seq \+ 1 - win_start\) & 0xfff;\n\n)\tif \(r >= 0x800\)\n\t\tr = 0;\n/$1/'
+
 F=rtw_sta_flags.h
 mutant "station flags: a role nothing models reports flags" $F \
 	's/if \(in->ap_role \|\| in->sta_linked\) \{/if (1) {/'

@@ -42,7 +42,14 @@
 #  10. a session the station ends itself is ended on the air first: both
 #      places that send a DELBA for the receive side (_send_delba_sta_tid()
 #      and rtw_delba_check(), core/rtw_mlme_ext.c) send it before they stop
-#      the TID's reordering.
+#      the TID's reordering;
+#  11. a block ack request moves the start no further than the reach:
+#      check_indicate_seq() raises preorder_ctrl->bar_reach with
+#      rtw_rx_bar_reach() for every frame the window takes in (IN or SHIFT),
+#      rtw_rx_reorder_bar() holds the request's number to it with
+#      rtw_rx_bar_ssn() under the queue lock before rtw_rx_bar_moves_window(),
+#      and the reach starts over where a session begins or ends and where a
+#      station's TIDs are set up (core/rtw_sta_mgt.c).
 #
 # Environment: ROOT (the driver source tree, default ../..), so that the
 # negative tests can run the audit on scratch trees.
@@ -252,6 +259,35 @@ audit() {
 		bad=1
 	}
 
+	# 11. the reach of a block ack request
+	body "$recv" check_indicate_seq | awk '
+		/rtw_rx_win_frame\(/ { w = NR }
+		/^\tif \(act == RTW_RX_WIN_IN \|\| act == RTW_RX_WIN_SHIFT\)$/ { i = NR }
+		i && NR == i + 1 && /^\t\tpreorder_ctrl->bar_reach = rtw_rx_bar_reach\(preorder_ctrl->indicate_seq, preorder_ctrl->bar_reach, seq_num\);$/ { r = NR }
+		END { exit !(w && i && r && w < i) }' || {
+		echo "check_indicate_seq(): a frame the window takes in (IN or SHIFT) must raise the reach with rtw_rx_bar_reach(), after the window has judged it"
+		bad=1
+	}
+	body "$recv" rtw_rx_reorder_bar | awk '
+		/_enter_critical_bh\(&ppending_recvframe_queue->lock, &irql\);/ { if (!l) l = NR }
+		/^\tstart_seq = rtw_rx_bar_ssn\(preorder_ctrl->indicate_seq, preorder_ctrl->bar_reach, start_seq\);$/ { s = NR }
+		/rtw_rx_bar_moves_window\(preorder_ctrl->enable != _FALSE, preorder_ctrl->indicate_seq, start_seq\)/ { m = NR }
+		END { exit !(l && s && m && l < s && s < m) }' || {
+		echo "rtw_rx_reorder_bar(): the request's number must be held to the reach (rtw_rx_bar_ssn()) under the queue lock, before the window is moved"
+		bad=1
+	}
+	body "$recv" rtw_rx_reorder_begin | grep -Fq 'preorder_ctrl->bar_reach = 0xffff;' &&
+	body "$recv" rtw_rx_reorder_end_drop | grep -Fq 'preorder_ctrl->bar_reach = 0xffff;' &&
+	grep -Fq 'preorder_ctrl->bar_reach = 0xffff;' "$root/core/rtw_sta_mgt.c" || {
+		echo "the reach must start over (0xffff) where a session begins or ends and where a station's TIDs are set up"
+		bad=1
+	}
+	n=$(grep -c 'bar_reach = ' "$recv")
+	[ "$n" = 3 ] || {
+		echo "rtw_recv.c must write bar_reach in three places (the window, begin, end_drop), found $n"
+		bad=1
+	}
+
 	return $bad
 }
 
@@ -272,7 +308,7 @@ negative() {
 	name=$1 subst=$2 file=${3:-core/rtw_recv.c}
 	total=$((total + 1))
 	rm -rf "$tmp/t" && mkdir -p "$tmp/t/core" || exit 2
-	cp "$src/core/rtw_recv.c" "$src/core/rtw_mlme_ext.c" "$tmp/t/core/"
+	cp "$src/core/rtw_recv.c" "$src/core/rtw_mlme_ext.c" "$src/core/rtw_sta_mgt.c" "$tmp/t/core/"
 	perl -0pi -e "$subst" "$tmp/t/$file"
 	if cmp -s "$src/$file" "$tmp/t/$file"; then
 		echo "STALE    $name: the pattern does not match $file"
@@ -285,6 +321,28 @@ negative() {
 	fi
 }
 
+negative "a request moves the window as far as it names" \
+	's/\tstart_seq = rtw_rx_bar_ssn\(preorder_ctrl->indicate_seq, preorder_ctrl->bar_reach, start_seq\);\n//'
+negative "the request is held to the reach after the window moved" \
+	's/(\tstart_seq = rtw_rx_bar_ssn\([^\n]*\n)(.*?\tpreorder_ctrl->indicate_seq = start_seq;\n)/$2$1/s'
+negative "the request is held to the reach outside the queue lock" \
+	's/(\t_enter_critical_bh\(&ppending_recvframe_queue->lock, &irql\);\n\n)(\tstart_seq = rtw_rx_bar_ssn\([^\n]*\n)/$2$1/'
+negative "no frame raises the reach" \
+	's/\tif \(act == RTW_RX_WIN_IN \|\| act == RTW_RX_WIN_SHIFT\)\n\t\tpreorder_ctrl->bar_reach = [^\n]*\n//'
+negative "a stale or old frame raises the reach" \
+	's/\tif \(act == RTW_RX_WIN_IN \|\| act == RTW_RX_WIN_SHIFT\)\n(\t\tpreorder_ctrl->bar_reach = )/\tif (act != RTW_RX_WIN_STALE)\n$1/'
+negative "a shift does not raise the reach" \
+	's/if \(act == RTW_RX_WIN_IN \|\| act == RTW_RX_WIN_SHIFT\)/if (act == RTW_RX_WIN_IN)/'
+negative "the reach is raised before the window judged the frame" \
+	's/(\tact = rtw_rx_win_frame\([^\n]*\n)(\tif \(act == RTW_RX_WIN_IN \|\| act == RTW_RX_WIN_SHIFT\)\n\t\tpreorder_ctrl->bar_reach = [^\n]*\n)/$2$1/'
+negative "a new session keeps the old reach" \
+	's/(\trtw_rx_win_begin\(&preorder_ctrl->indicate_seq, &preorder_ctrl->started, ssn\);\n)\tpreorder_ctrl->bar_reach = 0xffff;\n/$1/'
+negative "an ended session keeps its reach" \
+	's/(\tpreorder_ctrl->plain_seq = 0xffff;\n)\tpreorder_ctrl->bar_reach = 0xffff;\n/$1/'
+negative "a new station's TIDs keep a reach from before" \
+	's/\t\t\tpreorder_ctrl->bar_reach = 0xffff;\n//' core/rtw_sta_mgt.c
+negative "another place writes the reach" \
+	's/(\tpreorder_ctrl->indicate_seq = start_seq;\n)/$1\tpreorder_ctrl->bar_reach = start_seq;\n/'
 negative "no frame is ever stale for the window" \
 	's/check_indicate_seq\(preorder_ctrl, rtw_rx_frame_stale\(prframe\), /check_indicate_seq(preorder_ctrl, 0, /'
 negative "a stale frame goes on into the queue" \

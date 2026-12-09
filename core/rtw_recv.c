@@ -3655,6 +3655,8 @@ static enum rtw_rx_win_act check_indicate_seq(struct recv_reorder_ctrl *preorder
 	enum rtw_rx_win_act act;
 
 	act = rtw_rx_win_frame(&preorder_ctrl->indicate_seq, &preorder_ctrl->started, preorder_ctrl->wsize_b, stale, seq_num);
+	if (act == RTW_RX_WIN_IN || act == RTW_RX_WIN_SHIFT)
+		preorder_ctrl->bar_reach = rtw_rx_bar_reach(preorder_ctrl->indicate_seq, preorder_ctrl->bar_reach, seq_num);
 	if (act == RTW_RX_WIN_SHIFT)
 		precvpriv->dbg_rx_ampdu_window_shift_cnt++;
 	#ifdef DBG_RX_SEQ
@@ -4207,6 +4209,7 @@ void rtw_rx_reorder_end_drop(_adapter *adapter, struct recv_reorder_ctrl *preord
 	preorder_ctrl->indicate_seq = 0xffff;
 	preorder_ctrl->started = 0;
 	preorder_ctrl->plain_seq = 0xffff;
+	preorder_ctrl->bar_reach = 0xffff;
 	preorder_ctrl->wend_b = 0xffff;
 	preorder_ctrl->wsize_b = 64;
 	preorder_ctrl->ampdu_size = RX_AMPDU_SIZE_INVALID;
@@ -4227,6 +4230,7 @@ void rtw_rx_reorder_end_drop(_adapter *adapter, struct recv_reorder_ctrl *preord
 void rtw_rx_reorder_begin(struct recv_reorder_ctrl *preorder_ctrl, u16 ssn)
 {
 	rtw_rx_win_begin(&preorder_ctrl->indicate_seq, &preorder_ctrl->started, ssn);
+	preorder_ctrl->bar_reach = 0xffff;
 #if defined(CONFIG_80211N_HT) && defined(CONFIG_RECV_REORDERING_CTRL)
 	/* pairs with the acquire in recv_indicatepkt_reorder() */
 	smp_store_release(&preorder_ctrl->enable, _TRUE);
@@ -4236,9 +4240,11 @@ void rtw_rx_reorder_begin(struct recv_reorder_ctrl *preorder_ctrl, u16 ssn)
 }
 
 /*
- * A Block Ack Request for one TID, from the RX walk. Whether it moves the
- * window is rtw_rx_bar_moves_window()'s rule, decided and applied under the
- * queue lock like every other change of the window. When it moves, the
+ * A Block Ack Request for one TID, from the RX walk. It names a number no
+ * further than the window's reach (rtw_rx_bar_ssn(): a forged request is not
+ * protected), and whether it moves the window to it is
+ * rtw_rx_bar_moves_window()'s rule, decided and applied under the queue lock
+ * like every other change of the window. When it moves, the
  * frames that waited behind the new start go up in order, and the numbers
  * in between that no frame waited with are counted as skipped: the
  * originator has given them up.
@@ -4255,6 +4261,7 @@ void rtw_rx_reorder_bar(_adapter *adapter, struct recv_reorder_ctrl *preorder_ct
 
 	_enter_critical_bh(&ppending_recvframe_queue->lock, &irql);
 
+	start_seq = rtw_rx_bar_ssn(preorder_ctrl->indicate_seq, preorder_ctrl->bar_reach, start_seq);
 	if (!rtw_rx_bar_moves_window(preorder_ctrl->enable != _FALSE, preorder_ctrl->indicate_seq, start_seq)) {
 		_exit_critical_bh(&ppending_recvframe_queue->lock, &irql);
 		return;

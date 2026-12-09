@@ -1031,6 +1031,65 @@ static void test_bar(void)
 		CHECK(!rtw_rx_bar_moves_window(1, 0xffff, (u16)ssn));
 }
 
+/*
+ * How far a request may move the window: no further than the number after
+ * the highest one a frame has entered the window with (the reach). The
+ * reach, and every distance, worked out in plain integers from the start.
+ */
+static int fwd(int from, int to)
+{
+	return ((to - from) % 4096 + 4096) % 4096;
+}
+
+static void test_bar_reach(void)
+{
+	int win, r, d, seq, ssn;
+
+	/* a frame let in at seq raises the reach to seq + 1, never lowers it */
+	for (win = 0; win < 4096; win += 37)
+		for (r = 0; r <= 64; r++)
+			for (d = 0; d <= 64; d++) {
+				int reach = (win + r) % 4096;
+				int want = d > r ? d : r;
+
+				seq = (win + d - 1 + 4096) % 4096;
+				CHECK(rtw_rx_bar_reach((u16)win, (u16)reach, (u16)seq) == (win + want) % 4096);
+			}
+	/* none yet (0xffff), or one left behind the start: the start is the reach */
+	for (win = 0; win < 4096; win += 37) {
+		CHECK(rtw_rx_bar_reach((u16)win, 0xffff, (u16)((win + 9) % 4096)) == (win + 10) % 4096);
+		CHECK(rtw_rx_bar_reach((u16)win, 0xffff, (u16)((win + 4095) % 4096)) == win);
+		CHECK(rtw_rx_bar_reach((u16)win, (u16)((win + 4000) % 4096), (u16)((win + 4095) % 4096)) == win);
+	}
+
+	/* a request: its number while within the reach, else the reach */
+	for (win = 0; win < 4096; win += 37)
+		for (r = 0; r <= 64; r++)
+			for (ssn = 0; ssn < 4096; ssn++) {
+				int reach = (win + r) % 4096;
+				int a = fwd(win, ssn);
+				int want = (a > r && a < 2048) ? reach : ssn;
+
+				CHECK(rtw_rx_bar_ssn((u16)win, (u16)reach, (u16)ssn) == want);
+			}
+	/* no frame since the session began: a request moves nothing */
+	CHECK(rtw_rx_bar_ssn(100, 0xffff, 150) == 100);
+	CHECK(!rtw_rx_bar_moves_window(1, 100, rtw_rx_bar_ssn(100, 0xffff, 150)));
+	/* a window no frame placed: the number as it is (rtw_rx_bar_moves_window() refuses it) */
+	CHECK(rtw_rx_bar_ssn(0xffff, 0xffff, 150) == 150);
+
+	/*
+	 * review3 M2: frames up to 119 let in (reach 120); a forged request at
+	 * +1000 moves the start no further than 120, a real one after the peer
+	 * gave 120..124 up (none received) moves it to 120 and the hole wait
+	 * does the rest.
+	 */
+	CHECK(rtw_rx_bar_ssn(100, 120, 1100) == 120);
+	CHECK(rtw_rx_bar_ssn(100, 120, 125) == 120);
+	CHECK(rtw_rx_bar_ssn(100, 120, 110) == 110);
+	CHECK(rtw_rx_bar_ssn(4090, 10, 2000) == 10);
+}
+
 #define SF(f) (1u << RTW_STA_FLAG_##f)
 
 static bool sta_flags_are(const struct rtw_sta_flags_in *in, u32 mask, u32 set)
@@ -1175,6 +1234,7 @@ int main(void)
 	test_session_pool(200000);
 	test_key_removal();
 	test_bar();
+	test_bar_reach();
 	test_sta_flags_values();
 	test_sta_flags_fixed();
 	test_sta_flags_all();

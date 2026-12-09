@@ -1013,6 +1013,7 @@ static struct sta_info *rtw_alloc_stainfo_entry(struct sta_priv *pstapriv, const
 			preorder_ctrl->indicate_seq = 0xffff;
 			preorder_ctrl->started = 0;
 			preorder_ctrl->plain_seq = 0xffff;
+			preorder_ctrl->bar_reach = 0xffff;
 			#ifdef DBG_RX_SEQ
 			RTW_INFO("DBG_RX_SEQ "FUNC_ADPT_FMT" tid:%u SN_CLEAR indicate_seq:%d\n"
 				, FUNC_ADPT_ARG(pstapriv->padapter), i, preorder_ctrl->indicate_seq);

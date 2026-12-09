@@ -97,6 +97,7 @@ struct recv_reorder_ctrl {
 	u16 indicate_seq;	/* the window's start while a session runs (rtw_rx_win_frame()); 0xffff: none */
 	u8 started;		/* a frame of the session has entered its window */
 	u16 plain_seq;		/* the number after the last frame delivered outside a session; 0xffff: none */
+	u16 bar_reach;		/* how far a block ack request may move the start (rtw_rx_bar_reach()); 0xffff: no frame yet */
 	u16 wend_b;
 	u8 wsize_b;
 	u8 ampdu_size;
