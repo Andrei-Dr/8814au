@@ -83,7 +83,8 @@ class Live(object):
         if not mod['loaded']:
             return 'not_loaded'
         api = mod['rtw_api']
-        if not api:
+        # 0.0+000000000000 is the header a driver tree carries before gen.py writes the id: no manifest at all
+        if not api or re.fullmatch(r'0\.0\+0{12}', api):
             return 'absent'
         if api == self.m.rtw_api:
             return 'exact'

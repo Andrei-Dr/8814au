@@ -53,6 +53,12 @@ def test_the_module_is_the_one_the_manifest_names(monkeypatch):
     assert env['error']['code'] == 'not_found' and '/sys/module/8814au_other/parameters' in env['error']['message']
 
 
+def test_the_placeholder_id_is_no_id():
+    # a driver tree's include/rtw_api_id.h before gen.py writes it says 0.0+000000000000: no manifest, not a MAJOR 0
+    r = valid(call('driver.identity', w=fake.world(rtw_api='0.0+000000000000')))
+    assert r['match'] == 'absent'
+
+
 def test_identity_of_a_module_without_rtw_api():
     r = valid(call('driver.identity', w=fake.world(rtw_api=None)))
     assert r['match'] == 'absent' and r['module']['rtw_api'] is None and len(r['adapters']) == 1
