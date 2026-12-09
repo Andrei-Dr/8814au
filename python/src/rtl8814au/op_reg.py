@@ -12,7 +12,7 @@ channels, not the global domain, say what the adapter does.
 import errno
 import time
 
-from .discovery import Live, sys_module
+from .discovery import Live, module_name, sys_module
 from .errors import Rtl8814auError
 from .ops import Result, op
 from .transport import TransportError
@@ -173,18 +173,42 @@ def _followed(now, before, alpha2):
     return now != before if alpha2 == '00' else now['country'] == alpha2
 
 
-def _not_followed(a, alpha2, hint_off):
-    """The warning for adapter A whose plan rows did not take ALPHA2, with the cause the module shows when it shows
-    one (HINT_OFF: its rtw_regd_user_hint read 0 before the hint). Nothing the SDK reads tells a suspended adapter
-    (the change is owed until it resumes) from one that does not follow, so the warning names both."""
-    plan = a['plan'] or {}
-    head = ('%s did not take %s into its channel plan before the op\'s wait ended (its rows read plan %s, country %s)'
-            % (a['phy'], alpha2, plan.get('chplan'), plan.get('country') or 'none: a plan chosen by id'))
-    if hint_off:
-        return head + ': %s is 0, so the driver keeps its plan on a user\'s country; params.set %s 1 lets the next ' \
-            'hint through' % (USER_HINT, USER_HINT)
-    return head + ': its EEPROM enforces its channel plan, or the driver has no channel plan for %s; or the adapter ' \
-        'is suspended, and the driver applies the country when it resumes (reg.get shows the plan in force)' % alpha2
+def _rows(a):
+    plan = a['plan']
+    return 'its rows read plan %s, country %s' % (plan['chplan'], plan['country'] or 'none: a plan chosen by id')
+
+
+def _again(alpha2):
+    """How to have the kernel pass ALPHA2 on again: it drops a hint for the country in force (ALREADY_SET)."""
+    if alpha2 == '00':
+        return 'reg.set with another country, then reg.set 00'
+    return 'reg.set 00, then reg.set %s' % alpha2
+
+
+def _hint_off(ctx, a, alpha2):
+    """The warning for adapter A whose module's rtw_regd_user_hint read 0 before the hint: the driver keeps its plan
+    on a user's country. The fix sets the parameter (params.set only when this SDK's manifest has it as live) and
+    sends the country again after another one."""
+    p = dict((x['name'], x) for x in ctx.manifest.params['params']).get(USER_HINT)
+    module = module_name(ctx.manifest)
+    if p is not None and p['live']:
+        how = 'params.set %s 1' % USER_HINT
+    else:
+        how = ('as root, write 1 to %s/parameters/%s, or load the module with modprobe %s %s=1'
+               % (sys_module(ctx.manifest), USER_HINT, module, USER_HINT))
+    return ('%s keeps its channel plan (%s): %s is 0, so the driver does not take a user\'s country into its plan. '
+            'To let it: set %s to 1 (%s), then send the country again after another one, since the kernel drops a '
+            'hint for the country in force (%s)' % (a['phy'], _rows(a), USER_HINT, USER_HINT, how, _again(alpha2)))
+
+
+def _not_followed(a, alpha2):
+    """The warning for adapter A whose plan rows did not take ALPHA2 while its module lets a user's country select
+    the plan. Nothing the SDK reads tells a suspended adapter (the change is owed until it resumes) from one that
+    does not follow, so the warning names both."""
+    return ('%s did not take %s into its channel plan before the op\'s wait ended (%s): its EEPROM enforces its '
+            'channel plan, or the driver has no channel plan for %s; or the adapter is suspended, and the driver '
+            'applies the country when it resumes (reg.get shows the plan in force)' % (a['phy'], alpha2, _rows(a),
+                                                                                       alpha2))
 
 
 @op('reg.set')
@@ -285,8 +309,20 @@ def reg_set(ctx, alpha2):
             continue
         if prev['plan'] is not None:
             replanned = replanned or a['plan'] != prev['plan']
-            if moved and in_force and alpha2 != '00' and not _followed(a['plan'], prev['plan'], alpha2):
-                warnings.append(_not_followed(a, alpha2, hint_off))
+            if a['plan'] is None:
+                warnings.append('the channel plan rows of %s could not be read back after the hint (its netdev went '
+                                'away or stopped answering ethtool -S); reg.get shows the plan once it answers'
+                                % a['phy'])
+            elif hint_off and (moved or (in_force and alpha2 != '00' and a['plan']['country'] != alpha2)):
+                warnings.append(_hint_off(ctx, a, alpha2))
+            elif not in_force or alpha2 == '00' or a['plan']['country'] == alpha2:
+                pass
+            elif moved:
+                warnings.append(_not_followed(a, alpha2))
+            else:
+                warnings.append('%s\'s channel plan is not %s (%s) though %s is in force: the kernel dropped the hint '
+                                'as already set, so the driver was not told; send another country first (%s)'
+                                % (a['phy'], alpha2, _rows(a), alpha2, _again(alpha2)))
         elif moved and _flags(a) == _flags(prev):
             warnings.append('the channel flags of %s did not change (only the kernel\'s power limits follow '
                             'the domain): this driver applies the channel plan of its module parameters '

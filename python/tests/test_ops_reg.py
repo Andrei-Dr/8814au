@@ -390,7 +390,10 @@ def test_reg_set_with_rtw_regd_user_hint_0_names_it_and_does_not_wait(monkeypatc
     t0 = clock.now
     env = c.call('reg.set', {'alpha2': 'US'}, allow=PER)
     w = plan_warning(env)
-    assert 'rtw_regd_user_hint is 0' in w and 'params.set' in w
+    # the parameter is not in this SDK's manifest yet, so params.set would refuse it: the hint says how to set it, and
+    # that the country must be sent again after another (the kernel drops a hint for the country in force)
+    assert 'rtw_regd_user_hint is 0' in w and 'params.set' not in w
+    assert 'rtw_regd_user_hint=1' in w and 'reg.set 00' in w and 'reg.set US' in w
     assert clock.now - t0 < 0.5
 
 
@@ -419,6 +422,8 @@ def test_reg_set_whose_adapter_goes_away_while_it_waits_keeps_previous(monkeypat
     env = c.call('reg.set', {'alpha2': 'US'}, allow=PER)
     assert env['ok'] is True, env
     assert env['previous'] == {'alpha2': '00'} and env['result']['global']['alpha2'] == 'US'
+    w = plan_warning(env)
+    assert 'could not be read back' in w and 'EEPROM' not in w
 
 
 def test_reg_set_whose_read_back_fails_after_the_hint_keeps_previous(monkeypatch):
@@ -501,3 +506,25 @@ def test_the_fake_kernel_drops_a_hint_for_the_country_in_force(monkeypatch):
     env = c.call('reg.set', {'alpha2': 'DE'}, allow=PER)
     assert valid(env)['adapters'][0]['plan'] == {'chplan': LOAD, 'country': None}
     assert env['changed'] is None
+
+
+def test_reg_set_00_with_rtw_regd_user_hint_0_says_the_plan_stays(monkeypatch):
+    fast(monkeypatch)
+    c, t = caller(rows(user_hint='0'))
+    valid(c.call('reg.set', {'alpha2': 'DE'}, allow=PER))
+    env = c.call('reg.set', {'alpha2': '00'}, allow=PER)
+    assert valid(env)['global']['alpha2'] == '00'
+    assert 'rtw_regd_user_hint is 0' in plan_warning(env)
+
+
+def test_reg_set_of_the_country_in_force_says_when_the_plan_is_not_it(monkeypatch):
+    # the domain is DE already but the adapter's plan is not (a hint while rtw_regd_user_hint was 0): the kernel
+    # drops a repeat, so the warning names the way that works: another country first, then this one
+    fast(monkeypatch)
+    w = rows(user_hint='0', lag=1)
+    c, t = caller(w)
+    valid(c.call('reg.set', {'alpha2': 'DE'}, allow=PER))
+    w['files'][fake.SYS_MODULE + '/parameters/rtw_regd_user_hint'] = '1\n'
+    env = c.call('reg.set', {'alpha2': 'DE'}, allow=PER)
+    w = plan_warning(env)
+    assert fake.PHY in w and 'reg.set 00' in w and 'reg.set DE' in w
