@@ -79,8 +79,10 @@ mutant "the indexes of channel 0 are written" $I \
 M=rtw_mlme_ext.c
 mutant "the chip's channel is forgotten without the channel lock" $M \
 	's/\t_enter_critical_mutex_lock\(&adapter_to_dvobj\(padapter\)->setch_mutex, NULL\);\n(\tpHalData->current_channel = 0;\n)/$1/'
-mutant "the lock is let go before the band is forgotten" $M \
-	's/(\tpHalData->current_channel_bw = CHANNEL_WIDTH_MAX;\n)((?:.*\n){5})(\t_exit_critical_mutex\(&adapter_to_dvobj\(padapter\)->setch_mutex, NULL\);\n)/$1$3$2/'
+mutant "the lock is let go before the width is forgotten" $M \
+	's/(\tpHalData->current_channel_bw = CHANNEL_WIDTH_MAX;\n)(\t_exit_critical_mutex\(&adapter_to_dvobj\(padapter\)->setch_mutex, NULL\);\n)/$2$1/'
+mutant "the band is forgotten at the init" $M \
+	's/(\tpHalData->current_channel_bw = CHANNEL_WIDTH_MAX;\n)/$1\tpHalData->current_band_type = BAND_MAX;\n/'
 
 rm -rf "$tmp"
 echo "$((total - fail)) of $total mutants killed"

@@ -90,11 +90,11 @@ srccheck:
 	     p && /^\t_enter_critical_mutex_lock\(&adapter_to_dvobj\(padapter\)->setch_mutex, NULL\);$$/ { l = NR; nl++ } \
 	     p && /^\tpHalData->current_channel = 0;$$/ { c = NR } \
 	     p && /^\tpHalData->current_channel_bw = CHANNEL_WIDTH_MAX;$$/ { w = NR } \
-	     p && /^\tpHalData->current_band_type = (BAND_MAX|BAND_ON_2_4G);$$/ { b = NR } \
+	     p && /current_band_type/ { b = NR } \
 	     p && /^\t_exit_critical_mutex\(&adapter_to_dvobj\(padapter\)->setch_mutex, NULL\);$$/ { u = NR; nu++ } \
 	     p && /^\tset_channel_bwmode\(padapter, / { s = NR } \
-	     p && /^}/ { exit } END { exit !(nl == 1 && nu == 1 && l && c > l && w > c && b > w && u > b && s > u) }' $(MLME) || \
-		{ echo "rtw_mlme_ext.c: init_hw_mlme_ext() must forget the channel, the width and the band under setch_mutex, in one step, before its first channel set"; exit 1; }
+	     p && /^}/ { exit } END { exit !(nl == 1 && nu == 1 && l && c > l && w > c && u > w && !b && s > u) }' $(MLME) || \
+		{ echo "rtw_mlme_ext.c: init_hw_mlme_ext() must forget the channel and the width under setch_mutex, in one step, before its first channel set, and keep the band"; exit 1; }
 
 mutants:
 	sh ./mutants.sh
