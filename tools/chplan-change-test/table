@@ -12,8 +12,9 @@
 #   thread-only          run by the command thread only, which is the one that
 #                        changes the plan: reads without the lock
 #   before-registration  runs before anything can reach the adapter
-#   not-built            no configuration of this tree compiles it; its
-#                        symbols (all of them) have a fence row below. Before
+#   not-built            no configuration of this tree compiles it, a switch
+#                        of the Makefile included; its symbols (all of them)
+#                        have a fence row below, with makefile=none. Before
 #                        one is turned on, the function goes under the lock
 #                        and its row changes.
 #
@@ -42,8 +43,6 @@ not-built             core/rtw_mlme_ext.c             process_80211d            
 not-built             core/mesh/rtw_mesh.c            rtw_mesh_select_operating_ch                         CONFIG_RTW_MESH
 not-built             core/rtw_rm.c                   retrieve_scan_result                                 CONFIG_RTW_80211K
 not-built             core/rtw_rm.c                   retrieve_radio_meas_result                           CONFIG_RTW_80211K
-not-built             core/rtw_tdls.c                 rtw_tdls_set_sup_ch                                  CONFIG_TDLS
-not-built             os_dep/linux/ioctl_linux.c      rtw_tdls_get_best_ch                                 CONFIG_TDLS
 not-built             hal/hal_com.c                   rtw_hal_construct_P2PNegoRsp                         CONFIG_P2P_WOWLAN
 not-built             hal/hal_com.c                   rtw_hal_construct_P2PInviteRsp                       CONFIG_P2P_WOWLAN
 not-built             hal/hal_dm_acs.c                _rtw_bss_nums_count                                  CONFIG_RTW_ACS,CONFIG_BACKGROUND_NOISE_MONITOR
@@ -70,7 +69,10 @@ not-built             os_dep/linux/ioctl_cfg80211.c   rtw_hostapd_acs_dump_surve
 #   makefile=none no makefile of the tree (the Makefile, the *.mk fragments)
 #                 passes -D<symbol>
 #   makefile=VAR  the Makefile passes it only under "ifeq ($(VAR), y)", and
-#                 VAR is n by default; no fragment passes it
+#                 VAR is n by default; no fragment passes it. "make VAR=y"
+#                 builds it, so no not-built row may stand on it (or on a
+#                 symbol it is fenced via): CONFIG_MP_INCLUDED has one for
+#                 the rule below, no row
 #   @object       an object file no makefile of the tree builds
 #
 # CONFIG_DFS_MASTER is here for the non-occupancy helpers
@@ -89,7 +91,6 @@ fence CONFIG_RTW_HOSTAPD_ACS defines=0 makefile=none
 fence CONFIG_RTW_80211K defines=0 makefile=none
 fence CONFIG_RTW_MESH defines=0 makefile=none
 fence CONFIG_P2P_WOWLAN defines=0 makefile=none
-fence CONFIG_TDLS defines=0 makefile=CONFIG_TDLS
 fence CONFIG_RTW_ACS defines=2 via=CONFIG_RTW_HOSTAPD_ACS,CONFIG_RTW_80211K makefile=none
 fence CONFIG_BACKGROUND_NOISE_MONITOR defines=1 via=CONFIG_RTW_HOSTAPD_ACS makefile=none
 fence CONFIG_DFS_MASTER defines=1 via=CONFIG_DFS_SLAVE_WITH_RADAR_DETECT makefile=none

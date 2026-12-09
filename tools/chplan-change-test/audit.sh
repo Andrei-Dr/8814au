@@ -39,10 +39,12 @@
 #      names them outside a function, and the headers name them in one place,
 #      the definition of adapter_to_chset(); the symbols of the rows that no
 #      configuration builds are defined nowhere, and no makefile of the tree
-#      passes them or builds their objects. The word of the set's plan
-#      (reg_plan) is among those names; the function that writes it without
-#      the lock, where the plan is chosen at load time, runs before
-#      registration and again only in the MP test mode, which is not built.
+#      passes them or builds their objects, not even under a make variable.
+#      The word of the set's plan (reg_plan) is among those names; the
+#      function that writes it without the lock, where the plan of load time
+#      is recorded, runs before registration only: the MP test mode's second
+#      read of the chip info chooses a plan into the HAL data and records
+#      nothing.
 #
 # Environment: ROOT (the driver source tree, default ../..), so that the
 # negative tests can run the audit on scratch trees.
@@ -51,6 +53,7 @@ LC_ALL=C
 export LC_ALL
 
 here=$(cd "$(dirname "$0")" && pwd) || exit 2
+table=$here/table # the negative tests point it at a changed copy
 
 # the lines of a function's body: body <file> <regex of its first line>
 body() {
@@ -104,7 +107,7 @@ fence_holds() {
 		return 1
 	fi
 	for v in $(printf '%s' "$via" | tr ',' ' '); do
-		grep -Eq "^fence $v " "$here/table" || { echo "table: $sym is fenced via $v, which has no fence row"; return 1; }
+		grep -Eq "^fence $v " "$table" || { echo "table: $sym is fenced via $v, which has no fence row"; return 1; }
 	done
 	if [ "$mkvar" = none ]; then
 		makefiles "$root" all > "$here/mkall.tmp" || { echo "the makefiles of $root cannot be read"; rm -f "$here/mkall.tmp"; return 1; }
@@ -124,6 +127,24 @@ fence_holds() {
 			END { exit !(n >= 1 && !bad) }' "$root/Makefile" || {
 			echo "the Makefile passes -D$sym outside \"ifeq (\$($mkvar), y)\""; return 1; }
 	fi
+	return 0
+}
+
+# does no switch of the Makefile build a not-built row: is its symbol, and every symbol it is fenced via, a fence
+# row with makefile=none (or an object)? switchless <symbol> <depth>. A function that "make <VAR>=y" builds follows
+# the rule of its class instead.
+switchless() {
+	[ "$2" -lt 8 ] || { echo "table: the fences of $1 go round"; return 1; }
+	sl_row=$(grep -E "^fence $1( |\$)" "$table") || return 0 # a symbol without a fence row is reported by audit()
+	case "$sl_row" in
+	"fence @"*|*" makefile=none") ;;
+	*)
+		echo "table: $1 is a switch of the Makefile (${sl_row##* makefile=}): a not-built row under it is built by one make variable, so its function must follow the lock rule and have another class"
+		return 1 ;;
+	esac
+	for sl_v in $(printf '%s\n' "$sl_row" | sed -n 's/.* via=\([^ ]*\).*/\1/p' | tr ',' ' '); do
+		switchless "$sl_v" $(($2 + 1)) || return 1
+	done
 	return 0
 }
 
@@ -381,7 +402,7 @@ audit() {
 
 	# 8. the table
 	( cd "$root" && find core hal os_dep -name '*.c' | sort | xargs awk -f "$here/scan.awk" ) > "$here/scan.tmp" || bad=1
-	awk -v T="$here/table" '
+	awk -v T="$table" '
 		BEGIN {
 			while ((getline line < T) > 0) {
 				if (line ~ /^#/ || line ~ /^[ \t]*$/ || line ~ /^fence /)
@@ -432,7 +453,7 @@ audit() {
 		echo "the plan of load time must be recorded before registration only: hal_com_record_channel_plan() by rtw_rfctl_init() ($n6 uses of 2, $n7 of 1 there), and chosen by the read of the chip info ($n uses of 2), that read made by the probe ($n3 of 1) and inside CONFIG_MP_INCLUDED ($n4 of 2, outside it: $n5) and nowhere else ($n2 uses of 4)"
 		bad=1
 	}
-	grep -q '^fence CONFIG_MP_INCLUDED ' "$here/table" || { echo "table: CONFIG_MP_INCLUDED has no fence row"; bad=1; }
+	grep -q '^fence CONFIG_MP_INCLUDED ' "$table" || { echo "table: CONFIG_MP_INCLUDED has no fence row"; bad=1; }
 	# the RX path takes no lock of the set and walks none for a frame: a scan step's frames are counted with one
 	# atomic increment and added to the set once per step, by the command thread (sitesurvey_rx_count_flush())
 	n=$(code <"$root/core/rtw_recv.c" | grep -Ec 'chset_lock|channel_set|rtw_chset_|max_chan_nums')
@@ -443,10 +464,14 @@ audit() {
 		bad=1
 	}
 	# every symbol of a not-built row, and CONFIG_DFS_MASTER (scan.awk passes over the non-occupancy helpers), is fenced
-	for s in CONFIG_DFS_MASTER $(awk '$1 == "not-built" { n = split($4, a, ","); for (i = 1; i <= n; i++) print a[i] }' "$here/table" | sort -u); do
-		grep -Eq "^fence $s( |\$)" "$here/table" || { echo "table: $s has no fence row"; bad=1; }
+	for s in CONFIG_DFS_MASTER $(awk '$1 == "not-built" { n = split($4, a, ","); for (i = 1; i <= n; i++) print a[i] }' "$table" | sort -u); do
+		grep -Eq "^fence $s( |\$)" "$table" || { echo "table: $s has no fence row"; bad=1; }
 	done
-	grep -E '^fence ' "$here/table" > "$here/fence.tmp"
+	# and no switch of the Makefile builds one
+	for s in $(awk '$1 == "not-built" { n = split($4, a, ","); for (i = 1; i <= n; i++) print a[i] }' "$table" | sort -u); do
+		switchless "$s" 0 || bad=1
+	done
+	grep -E '^fence ' "$table" > "$here/fence.tmp"
 	while read -r row; do
 		# shellcheck disable=SC2086
 		fence_holds "$root" $row || bad=1
@@ -485,6 +510,27 @@ selftest() {
 		else
 			echo "caught   $1"
 		fi
+	}
+
+	# negt <name> <perl substitution over the table> <file> <perl substitution over it>: a changed table over a
+	# changed tree that agree with each other in everything but the rule under test
+	negt() {
+		total=$((total + 1))
+		fresh
+		cp "$here/table" "$tmp/table" || exit 2
+		perl -0pi -e "$2" "$tmp/table"
+		perl -0pi -e "$4" "$tmp/$3"
+		table=$tmp/table
+		if cmp -s "$here/table" "$tmp/table" || cmp -s "$here/../../$3" "$tmp/$3"; then
+			echo "STALE    $1: a pattern does not match the table or $3"
+			fail=$((fail + 1))
+		elif audit "$tmp" >/dev/null 2>&1; then
+			echo "MISSED   $1"
+			fail=$((fail + 1))
+		else
+			echo "caught   $1"
+		fi
+		table=$here/table
 	}
 
 	fresh
@@ -574,14 +620,17 @@ selftest() {
 	neg "802.11d is turned on with its reader outside the lock" include/autoconf.h 's/\z/\n#define CONFIG_80211D\n/'
 	neg "the ACS code is turned on outside its conditionals" include/drv_conf.h 's/\z/\n#define CONFIG_RTW_ACS\n/'
 	neg "DFS master is turned on" include/autoconf.h 's/\z/\n#define CONFIG_DFS_SLAVE_WITH_RADAR_DETECT\n/'
-	neg "TDLS is on by default" Makefile 's/^CONFIG_TDLS = n$/CONFIG_TDLS = y/m'
-	neg "TDLS is passed whatever its switch says" Makefile 's/\nifeq \(\$\(CONFIG_TDLS\), y\)\n(ccflags-y \+= -DCONFIG_TDLS\n)endif\n/\n$1/'
+	neg "the MP test mode is passed whatever its switch says" Makefile 's/\nifeq \(\$\(CONFIG_MP_INCLUDED\), y\)\n(#MODULE_NAME[^\n]*\n)(ccflags-y \+= -DCONFIG_MP_INCLUDED\n)endif\n/\n$1$2/'
 	neg "the MP test mode is on by default" Makefile 's/^CONFIG_MP_INCLUDED = n$/CONFIG_MP_INCLUDED = y/m'
+	negt "a reader that one make variable builds is called not-built" 's/\z/not-built os_dep\/linux\/ioctl_linux.c rtw_mp_first_ch CONFIG_MP_INCLUDED\n/' os_dep/linux/ioctl_linux.c 's/\z/\n#ifdef CONFIG_MP_INCLUDED\nu8 rtw_mp_first_ch(struct rf_ctl_t *rfctl)\n{\n\treturn rfctl->channel_set[0].ChannelNum;\n}\n#endif\n/'
+	negt "a symbol of a not-built row is defined under a make variable" 's/^fence CONFIG_RTW_MESH defines=0 makefile=none$/fence CONFIG_RTW_MESH defines=1 via=CONFIG_MP_INCLUDED makefile=none/m' include/autoconf.h 's/\z/\n#ifdef CONFIG_MP_INCLUDED\n#define CONFIG_RTW_MESH\n#endif\n/'
+	neg "a TDLS setup frame counts the channels of the set without the lock" core/rtw_tdls.c 's/\tsup_ch_idx = rtw_rfctl_sup_ch\(adapter_to_rfctl\(adapter\), sup_ch\);\n/\tsup_ch_idx = 2 + 2 * adapter_to_rfctl(adapter)->max_chan_nums;\n/'
+	neg "the TDLS best channel is chosen from the set in place" os_dep/linux/ioctl_linux.c 's/\tnum = rtw_rfctl_chset_snapshot\(rfctl, chset\);\n/\t_rtw_memcpy(chset, rfctl->channel_set, sizeof(rfctl->channel_set));\n\tnum = rfctl->max_chan_nums;\n/'
 	neg "the Makefile turns mesh on" Makefile 's/\z/\nccflags-y += -DCONFIG_RTW_MESH\n/'
 	neg "the Makefile builds the HalMAC code" Makefile 's/\z/\n8814au-y += hal\/hal_halmac.o\n/'
 	neg "a makefile fragment builds the HalMAC code" hal/phydm/phydm.mk 's/\z/\n_HAL_INTFS_FILES += hal\/hal_halmac.o\n/'
 	neg "a makefile fragment turns mesh on" hal/phydm/phydm.mk 's/\z/\nccflags-y += -DCONFIG_RTW_MESH\n/'
-	neg "a makefile fragment passes TDLS past its switch" hal/phydm/phydm.mk 's/\z/\nccflags-y += -DCONFIG_TDLS\n/'
+	neg "a makefile fragment passes the MP test mode past its switch" hal/phydm/phydm.mk 's/\z/\nccflags-y += -DCONFIG_MP_INCLUDED\n/'
 
 	t=include/drv_types.h
 	neg "a macro of a header reads the count of the set" $t 's/(#define adapter_to_chset\(adapter\) \(adapter_to_rfctl\(\(adapter\)\)->channel_set\)\n)/$1#define adapter_to_chset_num(adapter) (adapter_to_rfctl((adapter))->max_chan_nums)\n/'

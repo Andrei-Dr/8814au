@@ -1042,12 +1042,13 @@ struct p2p_channels rtw_rfctl_chlist(struct rf_ctl_t *rfctl)
 	return list;
 }
 
-#ifdef CONFIG_DFS
 /*
  * The content of a Supported Channels element from the set in force, into
  * @sup_ch behind the two bytes of the 2.4 GHz band; returns its length.
+ * @sup_ch has room for 2 + 2 * MAX_CHANNEL_NUM_5G bytes. The association
+ * request and the TDLS setup frames build theirs here.
  */
-static u8 rtw_rfctl_sup_ch(struct rf_ctl_t *rfctl, u8 *sup_ch)
+u8 rtw_rfctl_sup_ch(struct rf_ctl_t *rfctl, u8 *sup_ch)
 {
 	u8 sup_ch_idx = 0, idx_5g = 2;
 	_irqL irqL;
@@ -1068,7 +1069,6 @@ static u8 rtw_rfctl_sup_ch(struct rf_ctl_t *rfctl, u8 *sup_ch)
 
 	return idx_5g;
 }
-#endif
 
 /*
  * The next generation of the channel set (drv_types.h, chset_lock): built

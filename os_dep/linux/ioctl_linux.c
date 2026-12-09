@@ -11541,55 +11541,67 @@ static int rtw_tdls_get_best_ch(struct net_device *dev,
 	_adapter *padapter = (_adapter *)rtw_netdev_priv(dev);
 	struct rf_ctl_t *rfctl = adapter_to_rfctl(padapter);
 	u32 i, best_channel_24G = 1, best_channel_5G = 36, index_24G = 0, index_5G = 0;
+	RT_CHANNEL_INFO *chset;
+	int len;
+	u8 num;
 
-	for (i = 0; i < rfctl->max_chan_nums && rfctl->channel_set[i].ChannelNum != 0; i++) {
-		if (rfctl->channel_set[i].ChannelNum == 1)
+	/* a copy: nothing prints under the lock of the set (drv_types.h, chset_lock) */
+	chset = rtw_malloc(sizeof(RT_CHANNEL_INFO) * MAX_CHANNEL_NUM);
+	if (!chset)
+		return -ENOMEM;
+	num = rtw_rfctl_chset_snapshot(rfctl, chset);
+
+	for (i = 0; i < num && chset[i].ChannelNum != 0; i++) {
+		if (chset[i].ChannelNum == 1)
 			index_24G = i;
-		if (rfctl->channel_set[i].ChannelNum == 36)
+		if (chset[i].ChannelNum == 36)
 			index_5G = i;
 	}
 
-	for (i = 0; i < rfctl->max_chan_nums && rfctl->channel_set[i].ChannelNum != 0; i++) {
+	for (i = 0; i < num && chset[i].ChannelNum != 0; i++) {
 		/* 2.4G */
-		if (rfctl->channel_set[i].ChannelNum == 6 || rfctl->channel_set[i].ChannelNum == 11) {
-			if (rfctl->channel_set[i].rx_count < rfctl->channel_set[index_24G].rx_count) {
+		if (chset[i].ChannelNum == 6 || chset[i].ChannelNum == 11) {
+			if (chset[i].rx_count < chset[index_24G].rx_count) {
 				index_24G = i;
-				best_channel_24G = rfctl->channel_set[i].ChannelNum;
+				best_channel_24G = chset[i].ChannelNum;
 			}
 		}
 
 		/* 5G */
-		if (rfctl->channel_set[i].ChannelNum >= 36
-		    && rfctl->channel_set[i].ChannelNum < 140) {
+		if (chset[i].ChannelNum >= 36
+		    && chset[i].ChannelNum < 140) {
 			/* Find primary channel */
-			if (((rfctl->channel_set[i].ChannelNum - 36) % 8 == 0)
-			    && (rfctl->channel_set[i].rx_count < rfctl->channel_set[index_5G].rx_count)) {
+			if (((chset[i].ChannelNum - 36) % 8 == 0)
+			    && (chset[i].rx_count < chset[index_5G].rx_count)) {
 				index_5G = i;
-				best_channel_5G = rfctl->channel_set[i].ChannelNum;
+				best_channel_5G = chset[i].ChannelNum;
 			}
 		}
 
-		if (rfctl->channel_set[i].ChannelNum >= 149
-		    && rfctl->channel_set[i].ChannelNum < 165) {
+		if (chset[i].ChannelNum >= 149
+		    && chset[i].ChannelNum < 165) {
 			/* Find primary channel */
-			if (((rfctl->channel_set[i].ChannelNum - 149) % 8 == 0)
-			    && (rfctl->channel_set[i].rx_count < rfctl->channel_set[index_5G].rx_count)) {
+			if (((chset[i].ChannelNum - 149) % 8 == 0)
+			    && (chset[i].rx_count < chset[index_5G].rx_count)) {
 				index_5G = i;
-				best_channel_5G = rfctl->channel_set[i].ChannelNum;
+				best_channel_5G = chset[i].ChannelNum;
 			}
 		}
 #if 1 /* debug */
 		RTW_INFO("The rx cnt of channel %3d = %d\n",
-			 rfctl->channel_set[i].ChannelNum,
-			 rfctl->channel_set[i].rx_count);
+			 chset[i].ChannelNum,
+			 chset[i].rx_count);
 #endif
 	}
 
-	sprintf(extra, "\nbest_channel_24G = %d\n", best_channel_24G);
+	rtw_mfree((u8 *)chset, sizeof(RT_CHANNEL_INFO) * MAX_CHANNEL_NUM);
+
+	/* the 5 GHz answer follows the 2.4 GHz one in the reply */
+	len = sprintf(extra, "\nbest_channel_24G = %d\n", best_channel_24G);
 	RTW_INFO("best_channel_24G = %d\n", best_channel_24G);
 
 	if (index_5G != 0) {
-		sprintf(extra, "best_channel_5G = %d\n", best_channel_5G);
+		sprintf(extra + len, "best_channel_5G = %d\n", best_channel_5G);
 		RTW_INFO("best_channel_5G = %d\n", best_channel_5G);
 	}
 
@@ -11729,7 +11741,7 @@ static int rtw_tdls_get(struct net_device *dev,
 	else if (_rtw_memcmp(cmd, "tdls_sta=", 9))
 		rtw_tdls_getsta(dev, info, wrqu, extra);
 	else if (_rtw_memcmp(cmd, "best_ch", 7))
-		rtw_tdls_get_best_ch(dev, info, wrqu, extra);
+		ret = rtw_tdls_get_best_ch(dev, info, wrqu, extra);
 #endif /* CONFIG_TDLS */
 
 	return ret;
