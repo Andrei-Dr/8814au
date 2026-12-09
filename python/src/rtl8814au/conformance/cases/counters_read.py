@@ -8,8 +8,12 @@ from ._setup import VIF
 OP = 'counters.read'
 
 
-def _values(r, kind='counter'):
-    return dict((c['name'], c['value']) for c in r['counters'] if c.get('kind') == kind)
+def _values(ctx, r, kind='counter'):
+    """{name: value} of the entries of KIND; Skip when there are none (the manifest has no stat table yet, so no
+    entry says which names are counters, and a check over nothing would pass on nothing)."""
+    v = dict((c['name'], c['value']) for c in r['counters'] if c.get('kind') == kind)
+    ctx.require(v, 'no entry has kind %r: the manifest labels no counter yet' % kind)
+    return v
 
 
 def case_counters_do_not_go_backwards(ctx):
@@ -17,7 +21,7 @@ def case_counters_do_not_go_backwards(ctx):
     a = ctx.result(OP, {'ifname': ifname})
     ctx.only_when(a['labeled'], 'unlabeled counters: no kind tells a counter from a gauge')
     b = ctx.result(OP, {'ifname': ifname})
-    before, after = _values(a), _values(b)
+    before, after = _values(ctx, a), _values(ctx, b)
     back = sorted(n for n in before if after.get(n, 0) < before[n])
     ctx.expect(a['epoch'] == b['epoch'] and not back, 'went backwards: %s' % back)
 
@@ -38,12 +42,13 @@ def case_link_down_up_does_not_restart_them(ctx):
     ctx.need_admin()
     a = ctx.result(OP, {'ifname': ifname})
     ctx.only_when(a['labeled'], 'unlabeled counters')
+    _values(ctx, a)
     up = net_iface(ctx, ifname)['up']
     ctx.defer(lambda: ctx.ok('link.set_state', {'ifname': ifname, 'up': up}))
     ctx.ok('link.set_state', {'ifname': ifname, 'up': not up})
     ctx.ok('link.set_state', {'ifname': ifname, 'up': up})
     b = ctx.result(OP, {'ifname': ifname})
-    before, after = _values(a), _values(b)
+    before, after = _values(ctx, a), _values(ctx, b)
     back = sorted(n for n in before if after.get(n, 0) < before[n])
     ctx.expect(not back, 'restarted by a link down and up: %s' % back)
     ctx.expect(a['epoch'] == b['epoch'], 'the epoch moved: %s -> %s' % (a['epoch'], b['epoch']))
@@ -69,9 +74,16 @@ def case_filters(ctx):
     name = every['counters'][0]['name']
     one = ctx.result(OP, {'ifname': ifname, 'names': [name]})['counters']
     ctx.expect([c['name'] for c in one] == [name], 'names=[%s] gave %s' % (name, [c['name'] for c in one]))
-    if every['labeled']:
+    if not every['labeled']:
+        return
+    if any(c.get('domain') for c in every['counters']):
         usb = ctx.result(OP, {'ifname': ifname, 'domain': 'usb'})['counters']
-        ctx.expect(all(c['domain'] == 'usb' for c in usb), 'domain=usb gave %s' % [c['name'] for c in usb])
+        want = sorted(c['name'] for c in every['counters'] if c.get('domain') == 'usb')
+        ctx.expect(sorted(c['name'] for c in usb) == want,
+                   'domain=usb gave %s, the usb counters are %s' % ([c['name'] for c in usb], want))
+    else:
+        # no counter carries a domain (the manifest has no stat table yet): the filter is refused, never empty
+        ctx.error(OP, {'ifname': ifname, 'domain': 'usb'}, 'unsupported')
 
 
 def case_missing_interface(ctx):
