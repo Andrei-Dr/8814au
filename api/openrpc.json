@@ -461,7 +461,7 @@
     {
       "name": "params.set",
       "summary": "Write a module parameter the driver reads after load (params.read shows it as live: true) through /sys/module/MODULE/parameters, and read it back. A parameter read only at load, or read-only, is refused with nothing written (wrong_state: the module is loaded); its hint says how to set it at load. In force until the module is reloaded.",
-      "description": "Only a module built from this SDK's manifest (its rtw_api equal to the SDK's) is written: which parameters a module reads after load is a fact of the tree it was built from, so a module with no rtw_api is refused (unsupported) and one built from another rtw_api is drift, and the hint names the SDK of the module's tree. A name this SDK's manifest does not know is an invalid_argument whose hint names the manifest's closest parameters; a name the manifest knows and the loaded module lacks is not_found; a parameter of a type params.set does not write is unavailable (this SDK build cannot, nothing about the driver). The value is checked against the parameter's type (int, uint) before anything is written; the kernel's own parse then decides (invalid_argument). Nothing is written when the parameter already has the value (changed false).",
+      "description": "Only a module built from this SDK's manifest (its rtw_api equal to the SDK's) is written: which parameters a module reads after load is a fact of the tree it was built from, so a module with no rtw_api is refused by the op's requirement (x-requires: the module reports an API; unsupported, before any name is looked up) and one built from another rtw_api is drift, and the hint names the SDK of the module's tree. A name this SDK's manifest does not know is an invalid_argument whose hint names the manifest's closest parameters; a name the manifest knows and the loaded module lacks is not_found; a parameter of a type params.set does not write is unavailable (this SDK build cannot, nothing about the driver). The value is checked against the parameter's type (int, uint) before anything is written; the kernel's own parse then decides (invalid_argument). Nothing is written when the parameter already has the value (changed false).",
       "params": [
         {"name": "name", "required": true, "schema": {"$ref": "#/components/schemas/ParamName"}},
         {"name": "value", "required": true, "schema": {"type": ["integer", "string"]},
@@ -478,7 +478,7 @@
       "x-privilege": "root",
       "x-safety": "reversible",
       "x-idempotent": true,
-      "x-requires": [],
+      "x-requires": [{"api": ">=1.0"}],
       "x-since": "1.0",
       "x-conformance": "params_set"
     }

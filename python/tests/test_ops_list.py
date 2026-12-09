@@ -78,6 +78,17 @@ def test_no_adapter_of_this_driver():
     assert by['manifest.get']['available'] is True
 
 
+def test_an_op_on_the_module_itself_is_judged_by_the_module_without_an_adapter():
+    # params.set acts on no interface or adapter: its requirement is the module's own (it reports rtw_api)
+    w = fake.world()
+    del w['wiphys'][fake.WIPHY]
+    w['ifaces'] = {k: v for k, v in w['ifaces'].items() if v['wiphy'] != fake.WIPHY}
+    by, _ = listing(w=w)
+    assert by['params.set']['available'] is True, by['params.set']
+    by, _ = listing(w=fake.world(rtw_api=None))
+    assert by['params.set']['available'] is False and 'rtw_api' in by['params.set']['reason'], by['params.set']
+
+
 def test_filters():
     by, order = listing({'safety': 'disruptive'})
     assert order == ['link.set_state', 'iface.set_type', 'iface.del']

@@ -123,6 +123,24 @@ def test_a_module_without_rtw_api_is_refused():
     assert env['error']['code'] == 'unsupported' and 'rtw_api' in env['error']['message'] and t.sent == []
 
 
+def test_a_module_without_rtw_api_is_refused_by_the_op_requirement_before_any_name_is_looked_up():
+    # the catalog's x-requires (the module reports an rtw_api) answers, as for every op: unsupported, nothing written
+    assert {'api': '>=1.0'} in M.methods['params.set']['x-requires']
+    c, t = caller(world(rtw_api=None))
+    for name in (LIVE, 'rtw_no_such_one', 'rtw_country_code'):
+        env = c.call('params.set', {'name': name, 'value': 1})
+        e = env['error']
+        assert e['code'] == 'unsupported' and 'rtw_api' in e['message'] and t.sent == [], (name, e)
+        assert e['hint'] == 'monitor.profile and ops.list show what holds', e
+
+
+def test_a_module_that_is_not_loaded_is_not_found_not_unsupported():
+    w = world(rtw_api=None)
+    w['files'] = dict((k, v) for k, v in w['files'].items() if not k.startswith(fake.SYS_MODULE))
+    env = caller(w)[0].call('params.set', {'name': LIVE, 'value': 250})
+    assert env['error']['code'] == 'not_found', env['error']
+
+
 def test_a_module_of_another_manifest_is_refused():
     # same MAJOR, other facts: its parameters may be read after load or not, whatever this SDK's manifest says
     for api, strict in (('1.0+000000000000', True), ('1.7+000000000000', True), ('2.0+000000000000', False)):

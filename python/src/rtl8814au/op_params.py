@@ -76,13 +76,8 @@ def params_set(ctx, name, value):
     if name not in have:
         raise Rtl8814auError('not_found', 'the loaded module has no parameter %s' % name,
                              hint='params.read lists every parameter it has and which are live')
-    match = ctx.live.match()
-    if match in ('absent', 'not_loaded'):
-        raise Rtl8814auError('unsupported', 'the module reports no rtw_api, so whether it reads %s after load cannot '
-                             'be known; nothing was written' % name,
-                             hint='load a build of this tree (driver.identity shows rtw_api), or ' +
-                                  _load_time_hint(module, name, value))
-    if match != 'exact':
+    # a module without rtw_api never gets here: the catalog's x-requires ({"api": ">=1.0"}) refused it (unsupported)
+    if ctx.live.match() != 'exact':
         raise Rtl8814auError('drift', 'the module was built from API %s and this SDK carries the manifest of %s: '
                              'which parameters a module reads after load is a fact of the tree it was built from, so '
                              'this SDK cannot vouch for %s; nothing was written'

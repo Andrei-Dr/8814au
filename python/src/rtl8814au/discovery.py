@@ -270,6 +270,9 @@ class Live(object):
             have = self.module_minor()
             need = tuple(int(x) for x in r['api'][2:].split('.'))
             ok = have is not None and have >= need
+            if have is None or self.match() == 'absent':  # 0.0+000000000000: the tree before gen.py wrote an id
+                return False, ('the module reports no rtw_api (it is not a build of this tree), and %s needs a '
+                               'module with API %s; nothing was sent' % (method['name'], r['api']))
             return ok, None if ok else 'needs a module with API %s' % r['api']
         return False, 'unknown requirement %r' % (r,)
 

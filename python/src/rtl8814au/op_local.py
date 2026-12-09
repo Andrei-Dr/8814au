@@ -4,7 +4,7 @@
 from . import __version__
 from .discovery import module_name, sys_module
 from .errors import Rtl8814auError
-from .ops import CAPS, NOT_BUILT, op
+from .ops import CAPS, NOT_BUILT, on_module, op
 
 @op('manifest.get')
 def manifest_get(ctx, part='versions'):
@@ -78,6 +78,9 @@ def availability(ctx):
         elif match == 'other_major' and m['x-safety'] != 'read':
             reason = ('the module was built from API %s, another MAJOR than this SDK\'s %s: writes are refused in '
                       'strict mode' % (live.module()['rtw_api'], ctx.manifest.rtw_api))
+        elif m.get('x-requires') and on_module(m):
+            ok, why = live.evaluate(dict(m, **{'x-requires': _unconditional(m)}), {}, None)
+            reason = None if ok else why
         elif m.get('x-requires'):
             if not ours:
                 reason = 'no adapter of module %s is present' % module_name(ctx.manifest)

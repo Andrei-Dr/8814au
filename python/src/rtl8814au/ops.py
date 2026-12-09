@@ -126,6 +126,12 @@ class Context(object):
                           lambda: self.transport.nl80211(cmd, attrs))
 
 
+def on_module(method):
+    """True for an op that acts on no interface or adapter (params.set): its x-requires are of the loaded module
+    itself, so they are judged without a wiphy."""
+    return not set(p['name'] for p in method.get('params', [])) & {'ifname', 'adapter'}
+
+
 def _target(live, args):
     """(wiphy, ifname) an op acts on, from its ifname or adapter argument; (None, None) when there is none or
     the interface is missing (the op itself then answers)."""
@@ -190,7 +196,8 @@ class Caller(object):
                 ctx.warnings.append('the module reports no rtw_api: it is not a build of this tree, so counters '
                                     'and parameters come unlabeled and ops whose needs it cannot prove are refused')
             wiphy, ifname = _target(ctx.live, bound)
-            if wiphy is not None:
+            # a module that is not loaded has nothing to judge: the op itself answers not_found
+            if wiphy is not None or (on_module(method) and method.get('x-requires') and match != 'not_loaded'):
                 ok, why = ctx.live.evaluate(method, bound, wiphy, ifname)
                 if not ok:
                     raise Rtl8814auError('unsupported', why, hint='monitor.profile and ops.list show what holds')
