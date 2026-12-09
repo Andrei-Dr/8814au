@@ -1,0 +1,69 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
+"""The recorded kernel answers: the SDK's own requests are the recorded ones, and the replies decode through the
+SDK's codec into what the ops read."""
+import errno
+
+import pytest
+
+import recorded
+from rtl8814au.manifest import load
+from rtl8814au.transport import TransportError
+
+M = load()
+
+
+@pytest.fixture(scope='module')
+def rec():
+    return recorded.Recordings(M)
+
+
+def test_the_recordings_are_there(rec):
+    assert sorted(rec.names) == ['error_get_interface_enodev', 'error_get_wiphy_enodev', 'get_interface',
+                                 'get_protocol_features', 'get_wiphy', 'get_wiphy_split']
+
+
+def test_the_sdk_sends_the_recorded_requests(rec):
+    # discovery.py's split dump, interface dump and per-interface get, as the Codec encodes them
+    assert rec.find('NL80211_CMD_GET_WIPHY', {'NL80211_ATTR_SPLIT_WIPHY_DUMP': True}, dump=True)['fixture'] == \
+        'get_wiphy_split'
+    assert rec.find('NL80211_CMD_GET_INTERFACE', {}, dump=True)['fixture'] == 'get_interface'
+    assert rec.find('NL80211_CMD_GET_PROTOCOL_FEATURES', {})['fixture'] == 'get_protocol_features'
+    assert rec.find('NL80211_CMD_GET_INTERFACE', {'NL80211_ATTR_IFINDEX': 0x7ffffff0})['fixture'] == \
+        'error_get_interface_enodev'
+    assert rec.find('NL80211_CMD_GET_INTERFACE', {'NL80211_ATTR_IFINDEX': 1}) is None
+
+
+def test_every_reply_decodes(rec):
+    for name in rec.names:
+        fx = [f for f in rec.by_request.values() if f['fixture'] == name][0]
+        if fx['error']:
+            with pytest.raises(TransportError) as e:
+                rec.replay(fx)
+            assert e.value.errno == errno.ENODEV and e.value.message == 'No such device' and e.value.extack is None
+        else:
+            msgs = rec.replay(fx)
+            assert len(msgs) == len(fx['replies']) and all(m['attrs'] for m in msgs), name
+
+
+def test_the_split_dump_is_one_wiphy_of_this_driver(rec):
+    msgs = rec.replay(rec.find('NL80211_CMD_GET_WIPHY', {'NL80211_ATTR_SPLIT_WIPHY_DUMP': True}, dump=True))
+    assert len(msgs) == 63
+    assert set(m['attrs']['NL80211_ATTR_WIPHY'] for m in msgs) == {85}
+    assert set(m['attrs']['NL80211_ATTR_WIPHY_NAME'] for m in msgs) == {'phy0'}
+    merged = {}
+    for m in msgs:
+        merged.update(m['attrs'])
+    assert merged['NL80211_ATTR_SOFTWARE_IFTYPES'] == ['NL80211_IFTYPE_MONITOR']
+    assert 'NL80211_IFTYPE_MONITOR' in merged['NL80211_ATTR_SUPPORTED_IFTYPES']
+    assert merged['NL80211_ATTR_CIPHER_SUITES'] == [0x000fac01, 0x000fac05, 0x000fac02, 0x000fac04, 0x000fac06]
+
+
+def test_the_interface_is_a_monitor_on_channel_6(rec):
+    msg, = rec.replay(rec.find('NL80211_CMD_GET_INTERFACE', {}, dump=True))
+    a = msg['attrs']
+    assert (a['NL80211_ATTR_IFNAME'], a['NL80211_ATTR_IFINDEX'], a['NL80211_ATTR_WIPHY']) == ('wlan0', 152, 85)
+    assert a['NL80211_ATTR_IFTYPE'] == M.value('nl80211_iftype', 'NL80211_IFTYPE_MONITOR')
+    assert (a['NL80211_ATTR_WIPHY_FREQ'], a['NL80211_ATTR_CHANNEL_WIDTH'], a['NL80211_ATTR_CENTER_FREQ1']) == \
+        (2437, 0, 2437)
+    assert a['NL80211_ATTR_MAC'] == '02:00:00:00:00:01'

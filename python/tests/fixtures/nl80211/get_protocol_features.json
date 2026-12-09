@@ -1,0 +1,18 @@
+{
+ "error": null,
+ "fixture": "get_protocol_features",
+ "kernel": "6.1",
+ "replies": [
+  {
+   "attrs": "0800ad0001000000",
+   "cmd": "NL80211_CMD_GET_PROTOCOL_FEATURES",
+   "version": 1
+  }
+ ],
+ "request": {
+  "attrs": "",
+  "cmd": "NL80211_CMD_GET_PROTOCOL_FEATURES",
+  "dump": false
+ },
+ "source": "recorded"
+}
