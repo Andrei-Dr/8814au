@@ -3,6 +3,7 @@
 """Tool definitions for LLM harnesses, straight from the catalog: one tool per op, schemas inlined."""
 import copy
 
+from . import _schema
 from .errors import Rtl8814auError
 from .ops import GUARDED, REGISTRY, error_envelope
 
@@ -86,6 +87,8 @@ def dispatch(tool, args, caller, safety=None, names=None):
     def refuse(msg, hint):
         return error_envelope(m, tool if isinstance(tool, str) else '', Rtl8814auError('invalid_argument', msg,
                                                                                          hint=hint))
+    if not isinstance(tool, str):
+        return refuse('the tool name must be text, not %s' % type(tool).__name__, 'tools --format ... lists the tools')
     exported = set(t['name'] for t in tools(m, 'anthropic', safety=safety, registry=caller.reg))
     if names is not None:
         exported &= set(names)
@@ -106,9 +109,18 @@ def dispatch(tool, args, caller, safety=None, names=None):
         return refuse('the tool input must be an object, not %s' % type(args).__name__,
                       'pass an object of the tool\'s input schema')
     args = dict(args)
-    opts = dict((k, args.pop(k)) for k in ('allow', 'dry_run', 'timeout_ms') if k in args)
-    if 'allow' in opts and not isinstance(opts['allow'], (list, tuple)):
-        return refuse('allow must be a list of safety classes', 'for example ["disruptive"]')
+    opts = dict((k, args.pop(k)) for k in OPTION_TEXT if k in args)
+    # each option is held to the schema this tool was exported with: one the tool does not offer, or a value of
+    # the wrong type, is refused here with nothing sent
+    offered = input_schema(m.methods[by[tool]], m.schemas)['properties']
+    for k in sorted(opts):
+        if k not in offered:
+            return refuse('%s is not an option of %s' % (k, tool),
+                          'its input schema lists the options it takes: %s'
+                          % ', '.join(o for o in OPTION_TEXT if o in offered))
+        errs = _schema.validate(opts[k], offered[k], m.schemas, k)
+        if errs:
+            return refuse('; '.join(errs), OPTION_TEXT[k])
     try:
         return caller.call(by[tool], args, **opts)
     except TypeError as e:

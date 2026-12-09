@@ -158,3 +158,50 @@ def test_dispatch_never_raises_on_odd_arguments():
     for bad in ('{not json', '[1]', ['wlan0'], 7):
         env = export.dispatch('rtl8814au_iface_info', bad, c)
         assert env['ok'] is False and env['error']['code'] == 'invalid_argument', bad
+
+
+def test_dispatch_refuses_a_tool_name_that_is_not_text():
+    c = caller_over()
+    for tool in (['rtl8814au_iface_info'], {'name': 'rtl8814au_iface_info'}, None, 7):
+        env = export.dispatch(tool, {'ifname': 'wlan0'}, c)
+        assert env['ok'] is False and env['error']['code'] == 'invalid_argument', tool
+        assert 'tool name' in env['error']['message'], tool
+
+
+def test_dispatch_holds_the_call_options_to_the_tool_input_schema():
+    # every option is checked against the schema the tool was exported with, before anything is sent
+    w = fake.world(iftype='station')
+    cases = [
+        ('rtl8814au_iface_set_type', {'dry_run': 'yes'}, 'dry_run'),
+        ('rtl8814au_iface_set_type', {'dry_run': 1}, 'dry_run'),
+        ('rtl8814au_iface_set_type', {'timeout_ms': '2000'}, 'timeout_ms'),
+        ('rtl8814au_iface_set_type', {'timeout_ms': True}, 'timeout_ms'),
+        ('rtl8814au_iface_set_type', {'allow': 'disruptive'}, 'allow'),
+        ('rtl8814au_iface_set_type', {'allow': ['persistent']}, 'allow'),
+        ('rtl8814au_iface_set_type', {'allow': [['disruptive']]}, 'allow'),
+        ('rtl8814au_iface_info', {'dry_run': False}, 'dry_run'),
+        ('rtl8814au_iface_info', {'allow': ['disruptive']}, 'allow'),
+    ]
+    for tool, opts, name in cases:
+        t = fake.FakeTransport(w)
+        args = dict({'ifname': 'wlan0'}, **opts)
+        if tool == 'rtl8814au_iface_set_type':
+            args['iftype'] = 'monitor'
+        env = export.dispatch(tool, args, ops.Caller(M, ops.REGISTRY, t))
+        assert env['ok'] is False and env['error']['code'] == 'invalid_argument', (tool, opts)
+        assert name in env['error']['message'], (tool, opts, env['error'])
+        assert t.sent == [], (tool, opts)
+
+
+def test_call_refuses_a_dry_run_that_is_not_a_bool():
+    t = fake.FakeTransport(fake.world(iftype='station'))
+    env = ops.Caller(M, ops.REGISTRY, t).call('iface.set_type', {'ifname': 'wlan0', 'iftype': 'monitor'},
+                                               dry_run='no', allow=['disruptive'])
+    assert env['error']['code'] == 'invalid_argument' and 'dry_run' in env['error']['message']
+    assert t.sent == []
+
+
+def test_call_refuses_an_allow_that_is_not_a_list_of_names():
+    for allow in ('disruptive', [['disruptive']], [7]):
+        env = caller_over().call('iface.info', {'ifname': 'wlan0'}, allow=allow)
+        assert env['error']['code'] == 'invalid_argument' and 'allow' in env['error']['message'], allow

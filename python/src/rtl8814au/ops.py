@@ -166,6 +166,12 @@ class Caller(object):
             if isinstance(timeout_ms, bool) or not isinstance(timeout_ms, int) or timeout_ms < 1:
                 raise Rtl8814auError('invalid_argument', 'timeout_ms must be an integer of 1 or more, not %r'
                                      % (timeout_ms,), hint='the default is %d' % DEFAULT_TIMEOUT_MS)
+            if not isinstance(dry_run, bool):
+                raise Rtl8814auError('invalid_argument', 'dry_run must be True or False, not %r' % (dry_run,),
+                                     hint='dry_run=True records the requests and sends none')
+            if not isinstance(allow, (list, tuple)) or not all(isinstance(a, str) for a in allow):
+                raise Rtl8814auError('invalid_argument', 'allow must be a list of safety class names, not %r'
+                                     % (allow,), hint='allow takes %s' % ', '.join(GUARDED))
             bad = [a for a in allow if a not in GUARDED]
             if bad:
                 raise Rtl8814auError('invalid_argument', 'allow names no safety class that needs it: %s' % ', '.join(bad),
