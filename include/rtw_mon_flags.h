@@ -46,6 +46,18 @@ static inline bool rtw_mon_fcs_wanted(unsigned int fcsfail, unsigned int who, bo
 }
 
 /*
+ * Did the interface @who ask? What ethtool -S reports for it (mon_fcsfail_if,
+ * mon_fcsfail_vif in rtw_ethtool_stats.h), because nl80211 never reports
+ * monitor flags back. It is the flag the delivery goes by, not whether
+ * frames flow: a vif beside a station or an AP keeps its flag and gets
+ * nothing, and so does an interface that is down.
+ */
+static inline bool rtw_mon_fcsfail_asked(unsigned int fcsfail, unsigned int who)
+{
+	return rtw_mon_fcs_wanted(fcsfail, who, true);
+}
+
+/*
  * The flag of an interface after a request of cfg80211.
  * @cur: the flag now. @monitor: the interface is a monitor interface after
  * the request. @was_monitor: it was one before. @given: the request carries

@@ -44,7 +44,10 @@
 #      rtw_cfg80211_mon_vif_running(), followed under RCU), and each of the
 #      four places where one of the two goes up or down queues the update:
 #      netdev_open() when it succeeded, netdev_close(), the vif's open and
-#      its stop.
+#      its stop;
+#   9. ethtool -S reports the two flags by the rule rtw_mon_fcsfail_asked(),
+#      each row with its own flag, read from the receive side of the
+#      interface that is asked (rx), as a gauge; no other row reads them.
 #
 # Environment: ROOT (the driver source tree, default ../..), so that the
 # negative tests can run the audit on scratch trees.
@@ -65,6 +68,7 @@ audit() {
 	osi=$root/os_dep/linux/os_intfs.c
 	init=$root/hal/rtl8814a/rtl8814a_hal_init.c
 	wext=$root/os_dep/linux/ioctl_linux.c
+	stats=$root/include/rtw_ethtool_stats.h
 
 	# 1. the parser's switches
 	awk '/^int recvbuf2recvframe\(/ { p = 1 }
@@ -328,6 +332,15 @@ audit() {
 		echo "the update of the receive filter is queued from a place the audit does not know (ioctl_cfg80211.c: $m uses of the function, want 6; os_intfs.c: $k, want 2; the whole driver: $a, want 8)"
 		bad=1
 	}
+
+	# 9. what ethtool -S reports
+	awk '/^RTW_STAT\(mon_fcsfail_if, gauge, interface, flag, policy, rtw_mon_fcsfail_asked\(READ_ONCE\(rx->mon_fcsfail\), RTW_MON_FCSFAIL_IF\)\)\t/ { i++ }
+	     /^RTW_STAT\(mon_fcsfail_vif, gauge, interface, flag, policy, rtw_mon_fcsfail_asked\(READ_ONCE\(rx->mon_fcsfail\), RTW_MON_FCSFAIL_VIF\)\)\t/ { v++ }
+	     /^RTW_STAT/ && /mon_fcsfail[^_]|RTW_MON_FCSFAIL|rtw_mon_fcs/ { n++ }
+	     END { exit !(i == 1 && v == 1 && n == 2) }' "$stats" || {
+		echo "rtw_ethtool_stats.h: mon_fcsfail_if and mon_fcsfail_vif must each report its own flag by rtw_mon_fcsfail_asked(), read from the interface that is asked, and no other row may read the flags"
+		bad=1
+	}
 	return $bad
 }
 
@@ -336,10 +349,10 @@ selftest() {
 	trap 'rm -rf "$t"' EXIT
 	fail=0 total=0
 	src=$here/../..
-	files="hal/rtl8814a/usb/usb_ops_linux.c os_dep/linux/recv_linux.c core/rtw_recv.c os_dep/linux/ioctl_cfg80211.c hal/hal_com.c hal/rtl8814a/rtl8814a_hal_init.c core/rtw_mp.c hal/hal_intf.c os_dep/linux/ioctl_linux.c os_dep/linux/os_intfs.c"
+	files="hal/rtl8814a/usb/usb_ops_linux.c os_dep/linux/recv_linux.c core/rtw_recv.c os_dep/linux/ioctl_cfg80211.c hal/hal_com.c hal/rtl8814a/rtl8814a_hal_init.c core/rtw_mp.c hal/hal_intf.c os_dep/linux/ioctl_linux.c os_dep/linux/os_intfs.c include/rtw_ethtool_stats.h"
 	neg() { # neg <name> <file> <perl substitution>: the audit must fail on the changed tree
 		total=$((total + 1))
-		rm -rf "$t/hal" "$t/os_dep" "$t/core"
+		rm -rf "$t/hal" "$t/os_dep" "$t/core" "$t/include"
 		for f in $files; do mkdir -p "$t/$(dirname "$f")" && cp "$src/$f" "$t/$f" || exit 2; done
 		perl -0pi -e "$3" "$t/$2"
 		if cmp -s "$src/$2" "$t/$2"; then
@@ -422,6 +435,17 @@ selftest() {
 	neg "the wext mode set writes the vif's flag" $W 's/\tu8 next = cur & ~RTW_MON_FCSFAIL_IF;\n/\tu8 next = cur \& ~RTW_MON_FCSFAIL_VIF;\n/'
 	neg "the wext mode set takes flags it was not given" $W 's/monitor, was_monitor, false, false\)\)/monitor, was_monitor, true, true))/'
 	neg "the flag is written from one more place of the wext code" $W 's/(static int rtw_wx_get_mode\()/static void elsewhere(struct recv_priv *precvpriv, u8 next)\n{\n\tWRITE_ONCE(precvpriv->mon_fcsfail, next);\n}\n\n$1/'
+	S=include/rtw_ethtool_stats.h
+	neg "ethtool -S reports the interface by the vif's flag" $S 's/(RTW_STAT\(mon_fcsfail_if,[^\n]*)RTW_MON_FCSFAIL_IF\)\)/$1RTW_MON_FCSFAIL_VIF))/'
+	neg "ethtool -S reports the vif by the interface's flag" $S 's/(RTW_STAT\(mon_fcsfail_vif,[^\n]*)RTW_MON_FCSFAIL_VIF\)\)/$1RTW_MON_FCSFAIL_IF))/'
+	neg "ethtool -S reports the flags of the primary adapter on every interface" $S 's/(RTW_STAT\(mon_fcsfail_if,[^\n]*)READ_ONCE\(rx->mon_fcsfail\)/$1READ_ONCE(dev_rx->mon_fcsfail)/'
+	neg "ethtool -S reports the vif's flag of the primary adapter on every interface" $S 's/(RTW_STAT\(mon_fcsfail_vif,[^\n]*)READ_ONCE\(rx->mon_fcsfail\)/$1READ_ONCE(dev_rx->mon_fcsfail)/'
+	neg "ethtool -S reports both flags as one number, without the rule" $S 's/(RTW_STAT\(mon_fcsfail_if,[^\n]*policy, )rtw_mon_fcsfail_asked\(READ_ONCE\(rx->mon_fcsfail\), RTW_MON_FCSFAIL_IF\)\)/$1READ_ONCE(rx->mon_fcsfail))/'
+	neg "ethtool -S reports a flag as a running count" $S 's/RTW_STAT\(mon_fcsfail_vif, gauge,/RTW_STAT(mon_fcsfail_vif, counter,/'
+	neg "ethtool -S reports the vif's flag as the device's" $S 's/RTW_STAT\(mon_fcsfail_vif, gauge, interface,/RTW_STAT(mon_fcsfail_vif, gauge, device,/'
+	neg "ethtool -S does not report the vif's flag" $S 's/RTW_STAT\(mon_fcsfail_vif,[^\n]*\n//'
+	neg "ethtool -S does not report the interface's flag" $S 's/RTW_STAT\(mon_fcsfail_if,[^\n]*\n//'
+	neg "a third row reads the flags" $S 's/(RTW_STAT\(mon_fcsfail_vif,[^\n]*\n)/$1RTW_STAT(mon_fcsfail, gauge, interface, state, policy, READ_ONCE(rx->mon_fcsfail))\t\/* both *\/\n/'
 	echo "mon-fcsfail-test: $((total - fail)) of $total negative tests fail the audit"
 	[ "$fail" -eq 0 ]
 }

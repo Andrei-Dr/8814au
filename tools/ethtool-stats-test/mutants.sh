@@ -119,6 +119,8 @@ mutant "the aggregation setting is the bus's again" \
 	's/^RTW_STAT\(rx_agg_state, gauge, device, state, policy,/RTW_STAT(rx_agg_state, gauge, device, state, usb,/m'
 mutant "the changes of the aggregation setting are the bus's again" \
 	's/^RTW_STAT\(rx_agg_switches, counter, device, events, policy,/RTW_STAT(rx_agg_switches, counter, device, events, usb,/m'
+mutant "a flag that is a running count" \
+	's/^RTW_STAT\(mon_fcsfail_if, gauge,/RTW_STAT(mon_fcsfail_if, counter,/m'
 mutant "the URB counters are in a build without their option" \
 	's/^#ifdef CONFIG_RTW_RX_URB_RECOVERY\n(.*?)^#endif\n/$1/ms'
 

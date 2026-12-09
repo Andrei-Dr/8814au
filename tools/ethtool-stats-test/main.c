@@ -19,6 +19,7 @@
  *     primary (audit.sh holds which, by where the source counts it);
  *   - each field of struct rtw_rx_urb_stats is a counter of the device named
  *     rx_urb_<field> and read from that field;
+ *   - a flag is a gauge;
  *   - the domain of the rows whose cause is easy to take for another: what
  *     the peers did to a transmission is air and the exchange of its reports
  *     is firmware; an ICV error is the key's, not the channel's; what the
@@ -205,6 +206,15 @@ static void test_urb(void)
 	}
 }
 
+static void test_words(void)
+{
+	unsigned int i;
+
+	for (i = 0; i < ARRAY_SIZE(rows); i++)
+		if (rows[i].name && !strcmp(rows[i].unit, "flag"))
+			CHECK(!strcmp(rows[i].kind, "gauge"), "%s: a flag is a gauge, not a %s", rows[i].name, rows[i].kind);
+}
+
 /*
  * The domain of the rows where the cause is not the nearest word. A row that
  * is not in this build (an option) is not checked here; the build with every
@@ -260,6 +270,7 @@ int main(int argc, char **argv)
 	test_names();
 	test_reasons();
 	test_urb();
+	test_words();
 	test_domains();
 
 	while (urb_fields[urb].stat)

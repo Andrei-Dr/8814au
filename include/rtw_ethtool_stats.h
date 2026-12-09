@@ -31,8 +31,8 @@
  *           device     of the adapter as a whole: each of its interfaces
  *                      reports the same value
  *   unit    what one count is: frames, MPDUs, events, transfers (bulk-in
- *           USB transfers), URBs, stations, index (a step on a scale), state
- *           (the number of a state)
+ *           USB transfers), URBs, stations, flag (0 or 1), index (a step on
+ *           a scale), state (the number of a state)
  *   domain  where the cause lies, in one word. A count of something the
  *           driver did goes where its trigger lies (a keep-alive because a
  *           flow went silent: air). What is in force by a choice, the
@@ -84,6 +84,7 @@
 #define RTW_STAT_UNIT_transfers 1
 #define RTW_STAT_UNIT_URBs 1
 #define RTW_STAT_UNIT_stations 1
+#define RTW_STAT_UNIT_flag 1
 #define RTW_STAT_UNIT_index 1
 #define RTW_STAT_UNIT_state 1
 #define RTW_STAT_DOMAIN_air 1
@@ -217,6 +218,18 @@ RTW_STAT(dig_cca, gauge, device, events, air, dig.cca)	/* carrier detections per
 RTW_STAT(dig_bcn, gauge, device, frames, air, dig.bcn)	/* beacons of our AP per 2 s: the count of the gain control's last period */
 RTW_STAT(dig_bcn_loss_th, threshold, device, frames, policy, dig.bcn_loss_th)	/* fewer beacons than this in a period count as losing them (rtw_dig_bcn_loss_pct) */
 RTW_STAT(dig_bcn_loss, counter, device, events, air, dig.bcn_loss_cnt)	/* periods the gain was dropped to its floor for that, since the device was probed */
+
+/*
+ * Monitor mode: who asked for frames with an FCS error (the monitor flag
+ * fcsfail, rtw_mon_flags.h). nl80211 does not report monitor flags back, and
+ * the monitor interface added to an adapter has no statistics of its own, so
+ * the adapter's interface reports both flags. A row is the flag an interface
+ * asked with, not whether such frames reach it: the MAC hands them up only
+ * while the adapter's interface is in monitor mode, and an interface that is
+ * down gets none.
+ */
+RTW_STAT(mon_fcsfail_if, gauge, interface, flag, policy, rtw_mon_fcsfail_asked(READ_ONCE(rx->mon_fcsfail), RTW_MON_FCSFAIL_IF))	/* 1 while this interface is a monitor interface that asked for frames with an FCS error: the flag, not the delivery (none while the interface is down) */
+RTW_STAT(mon_fcsfail_vif, gauge, interface, flag, policy, rtw_mon_fcsfail_asked(READ_ONCE(rx->mon_fcsfail), RTW_MON_FCSFAIL_VIF))	/* 1 while the monitor interface added to this one asked for frames with an FCS error: the flag, not the delivery (none while that interface is down or this one is not in monitor mode) */
 
 #undef RTW_STAT
 #undef RTW_STAT_RX_DROP

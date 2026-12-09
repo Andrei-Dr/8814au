@@ -502,9 +502,11 @@ struct recv_priv {
 
 	/*
 	 * The interfaces that asked for frames with an FCS error in monitor
-	 * mode (RTW_MON_FCSFAIL_*, rtw_mon_flags.h). Written by the cfg80211
-	 * requests that carry or reset monitor flags, under RTNL; read once
-	 * for each frame where the receive path hands it to the stack.
+	 * mode (RTW_MON_FCSFAIL_*, rtw_mon_flags.h). Written under RTNL by
+	 * the requests that carry or reset monitor flags (cfg80211's, and a
+	 * mode set through the legacy wext ioctl); read once for each frame
+	 * where the receive path hands it to the stack, and by ethtool -S
+	 * (mon_fcsfail_if, mon_fcsfail_vif), which reports them.
 	 */
 	u8	mon_fcsfail;
 

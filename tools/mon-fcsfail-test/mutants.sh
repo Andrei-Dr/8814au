@@ -71,6 +71,14 @@ mutant "every monitor interface gets FCS-error frames" \
 	's/return !bad_fcs \|\| \(fcsfail & who\) != 0;/return true;/'
 mutant "no interface gets FCS-error frames" \
 	's/return !bad_fcs \|\| \(fcsfail & who\) != 0;/return !bad_fcs;/'
+mutant "ethtool -S reports an interface as asking when the other one asked" \
+	's/return rtw_mon_fcs_wanted\(fcsfail, who, true\);/return fcsfail != 0;/'
+mutant "ethtool -S reports every interface as asking" \
+	's/return rtw_mon_fcs_wanted\(fcsfail, who, true\);/return rtw_mon_fcs_wanted(fcsfail, who, false);/'
+mutant "ethtool -S reports no interface as asking" \
+	's/return rtw_mon_fcs_wanted\(fcsfail, who, true\);/return false;/'
+mutant "ethtool -S reports the interface by the vif's flag and the vif by the interface's" \
+	's/return rtw_mon_fcs_wanted\(fcsfail, who, true\);/return rtw_mon_fcs_wanted(fcsfail, who ^ (RTW_MON_FCSFAIL_IF | RTW_MON_FCSFAIL_VIF), true);/'
 mutant "the two flags are one bit" \
 	's/RTW_MON_FCSFAIL_VIF\t0x2/RTW_MON_FCSFAIL_VIF\t0x1/'
 mutant "the flag survives the interface leaving monitor mode" \

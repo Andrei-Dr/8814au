@@ -2,7 +2,7 @@
 /*
  * Host test of who gets a frame with an FCS error in monitor mode. It
  * compiles the header the module is built from (include/rtw_mon_flags.h) and
- * runs its three rules over every input.
+ * runs its four rules over every input.
  *
  * What it holds:
  *   - the MAC is asked for such frames only for an adapter whose interface
@@ -13,6 +13,9 @@
  *   - each interface gets such a frame by its own flag only: the adapter's
  *     interface by its flag, the monitor vif by its own;
  *   - a frame with a good FCS goes to every monitor interface, flag or not;
+ *   - what ethtool -S reports for an interface (mon_fcsfail_if, mon_fcsfail_vif)
+ *     is that interface's own flag, 0 or 1, and it is 1 exactly when the
+ *     interface gets a frame with an FCS error by the rule above;
  *   - the flag of an interface follows the requests of cfg80211 as it does on
  *     a mac80211 driver: given flags replace the old ones, a request without
  *     flags leaves a monitor interface as it is, an interface that becomes a
@@ -82,6 +85,24 @@ static void test_wanted(void)
 	}
 }
 
+/* what ethtool -S reports: each interface's own flag, the one the delivery goes by */
+static void test_asked(void)
+{
+	unsigned int f;
+
+	for (f = 0; f <= BOTH; f++) {
+		CHECK(rtw_mon_fcsfail_asked(f, RTW_MON_FCSFAIL_IF) == !!(f & RTW_MON_FCSFAIL_IF),
+		      "flags 0x%x: the interface is reported as %s", f, f & RTW_MON_FCSFAIL_IF ? "not asking" : "asking");
+		CHECK(rtw_mon_fcsfail_asked(f, RTW_MON_FCSFAIL_VIF) == !!(f & RTW_MON_FCSFAIL_VIF),
+		      "flags 0x%x: the vif is reported as %s", f, f & RTW_MON_FCSFAIL_VIF ? "not asking" : "asking");
+		CHECK(rtw_mon_fcsfail_asked(f, RTW_MON_FCSFAIL_IF) == rtw_mon_fcs_wanted(f, RTW_MON_FCSFAIL_IF, true) &&
+		      rtw_mon_fcsfail_asked(f, RTW_MON_FCSFAIL_VIF) == rtw_mon_fcs_wanted(f, RTW_MON_FCSFAIL_VIF, true),
+		      "flags 0x%x: what is reported is not what the delivery goes by", f);
+		CHECK((unsigned int)rtw_mon_fcsfail_asked(f, RTW_MON_FCSFAIL_IF) <= 1 &&
+		      (unsigned int)rtw_mon_fcsfail_asked(f, RTW_MON_FCSFAIL_VIF) <= 1, "flags 0x%x: a report that is not 0 or 1", f);
+	}
+}
+
 static void test_next(void)
 {
 	int cur, was, given, fcsfail;
@@ -128,6 +149,7 @@ int main(void)
 {
 	test_accept();
 	test_wanted();
+	test_asked();
 	test_next();
 	test_session();
 
@@ -135,6 +157,6 @@ int main(void)
 		printf("mon-fcsfail-test: %d checks failed\n", failures);
 		return 1;
 	}
-	printf("mon-fcsfail-test: the three rules over every input, one session of requests: ok\n");
+	printf("mon-fcsfail-test: the four rules over every input, one session of requests: ok\n");
 	return 0;
 }
