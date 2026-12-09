@@ -1094,12 +1094,13 @@ site_mutant "sites: the AP set-key command made for no session" $L \
 	's/rtw_ap_set_pairwise_key_session\(padapter, psta, sta_session\);/rtw_ap_set_pairwise_key_session(padapter, psta, 0);/'
 site_mutant "sites: a second set-key command beside the one that hangs on the replay state" $C \
 	's/(\t+)(rtw_tx_key_handover_end\(padapter, psta\);\n)/$1$2$1rtw_setstakey_cmd_session(padapter, psta, sta_session, sta_open);\n/'
+# the AP's guard opens the block that installs, under security_key_mutex (four tabs deep); the station's is six deep
 site_mutant "sites: an AP management group key without the same-key guard" $C \
-	's/\t+if \(rtw_bip_key_reinstall\([^\n]*\n[^\n]*\)\)\n\t+goto exit;\n//'
-site_mutant "sites: an AP management group key whose guard does not leave" $L \
-	's/(\t+if \(rtw_bip_key_reinstall\([^\n]*\n[^\n]*\)\)\n\t+)goto exit;\n/$1;\n/'
+	's/\n(\t\t\t\t)if \(!rtw_bip_key_reinstall\([^\n]*\n[^\n]*\)\) (\{\n)/\n$1$2/'
+site_mutant "sites: an AP management group key guard asked and not heeded" $L \
+	's/\n(\t\t\t\t)if \(!rtw_bip_key_reinstall\(/\n$1if (1 || !rtw_bip_key_reinstall(/'
 site_mutant "sites: a station management group key guard asked and not heeded" $C \
-	's/if \(!rtw_bip_key_reinstall\(/if (1 || !rtw_bip_key_reinstall(/'
+	's/\n(\t\t\t\t\t\t)if \(!rtw_bip_key_reinstall\(/\n$1if (1 || !rtw_bip_key_reinstall(/'
 site_mutant "sites: a station management group key number written outside its guard" $L \
 	's/(\t+)\t(psecuritypriv->dot11wBIPrxpn\.val = [^\n]*\n)(\t+psecuritypriv->binstallBIPkey = _TRUE;\n\t+\}\n)/$3$1$2/'
 site_mutant "sites: a group key without the same-key guard" $C \
