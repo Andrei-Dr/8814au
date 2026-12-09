@@ -3,7 +3,7 @@
 """Tool definitions for LLM harnesses, straight from the catalog: one tool per op, schemas inlined."""
 import copy
 
-from .ops import GUARDED
+from .ops import GUARDED, REGISTRY
 
 FORMATS = ('anthropic', 'openai', 'mcp')
 REF = '#/components/schemas/'
@@ -54,13 +54,18 @@ def input_schema(m, components):
             'additionalProperties': False}
 
 
-def tools(manifest, fmt, safety=None):
+def tools(manifest, fmt, safety=None, registry=None):
+    """One tool per catalog method this build implements (REGISTRY by default): a method still pending in the
+    catalog is not offered."""
     if fmt not in FORMATS:
         raise ValueError('format %r: one of %s' % (fmt, ', '.join(FORMATS)))
+    built = (registry if registry is not None else REGISTRY).ops
     comp = manifest.schemas
     out = []
     for m in manifest.catalog['methods']:
         if safety is not None and m['x-safety'] != safety:
+            continue
+        if m['name'] not in built:
             continue
         name, desc, schema = tool_name(m['name']), description(m), input_schema(m, comp)
         if fmt == 'anthropic':

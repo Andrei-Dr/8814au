@@ -79,9 +79,14 @@ class _Deadline(object):
         return checked
 
 
+NOT_BUILT = ('not implemented in this SDK build: the catalog lists it ahead of its code (api/pending.json); '
+             'nothing was sent')
+
+
 class Context(object):
-    def __init__(self, manifest, transport, dry_run, timeout_ms):
+    def __init__(self, manifest, transport, dry_run, timeout_ms, registry=None):
         self.manifest = manifest
+        self.registry = registry if registry is not None else REGISTRY
         self.deadline = time.monotonic() + timeout_ms / 1000.0
         self.transport = _Deadline(transport, self.deadline, timeout_ms)
         self.live = Live(self.transport, manifest)
@@ -126,8 +131,11 @@ class Caller(object):
         ctx = None
         method = self.m.methods.get(op)
         try:
-            if method is None or op not in self.reg.ops:
+            if method is None:
                 raise Rtl8814auError('invalid_argument', 'no op %r' % op, hint='ops.list names every op')
+            if op not in self.reg.ops:
+                raise Rtl8814auError('unsupported', '%s is %s' % (op, NOT_BUILT),
+                                     hint='ops.list shows which ops this build runs')
             bound, errs = _schema.bind_params(method, args, self.m.schemas)
             if errs:
                 raise Rtl8814auError('invalid_argument', '; '.join(errs),
@@ -141,7 +149,7 @@ class Caller(object):
                 raise Rtl8814auError('invalid_argument',
                                      '%s is %s: pass allow=[%r] to run it (nothing was sent)' % (op, safety, safety),
                                      hint='on the command line: --allow %s; or try it first with --dry-run' % safety)
-            ctx = Context(self.m, self.t, dry_run, timeout_ms)
+            ctx = Context(self.m, self.t, dry_run, timeout_ms, self.reg)
             writes = safety != 'read'
             need = method['x-privilege']
             if need in CAPS and need not in self.t.caps():

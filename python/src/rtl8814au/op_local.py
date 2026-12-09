@@ -4,7 +4,7 @@
 from . import __version__
 from .discovery import SYS_MODULE
 from .errors import Rtl8814auError
-from .ops import CAPS, op
+from .ops import CAPS, NOT_BUILT, op
 
 PARAMS_DIR = SYS_MODULE + '/parameters'
 
@@ -67,7 +67,9 @@ def availability(ctx):
     for m in ctx.manifest.catalog['methods']:
         need = m['x-privilege']
         reason = None
-        if need in CAPS and need not in caps:
+        if m['name'] not in ctx.registry.ops:
+            reason = NOT_BUILT
+        elif need in CAPS and need not in caps:
             reason = 'this process lacks %s' % need
         elif match == 'other_major' and m['x-safety'] != 'read':
             reason = ('the module was built from API %s, another MAJOR than this SDK\'s %s: writes are refused in '

@@ -71,7 +71,8 @@ def test_version():
 @pytest.mark.parametrize('fmt', ['anthropic', 'openai', 'mcp'])
 def test_tools_export_every_op(fmt):
     rc, tools, _, _ = run(['tools', '--format', fmt])
-    assert rc == 0 and len(tools) == len(M.methods)
+    # the methods this build implements: a pending one is not offered as a tool
+    assert rc == 0 and len(tools) == len([n for n in M.methods if n in ops.REGISTRY.ops])
     for t in tools:
         spec = {'anthropic': lambda x: (x['name'], x['description'], x['input_schema']),
                 'openai': lambda x: (x['function']['name'], x['function']['description'], x['function']['parameters']),
@@ -86,7 +87,8 @@ def test_tools_export_every_op(fmt):
 def test_tools_export_by_safety_and_its_text():
     tools = export.tools(M, 'anthropic', safety='read')
     assert {t['name'] for t in tools} == {'rtl8814au_' + m['name'].replace('.', '_')
-                                          for m in M.catalog['methods'] if m['x-safety'] == 'read'}
+                                          for m in M.catalog['methods']
+                                          if m['x-safety'] == 'read' and m['name'] in ops.REGISTRY.ops}
     t = [x for x in export.tools(M, 'anthropic') if x['name'] == 'rtl8814au_iface_set_type'][0]
     assert t['input_schema']['required'] == ['ifname', 'iftype']
     assert "allow=['disruptive']" in t['description']

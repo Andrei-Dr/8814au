@@ -23,7 +23,9 @@ def test_doctor_with_privileges():
     r = valid(call('driver.doctor'))
     assert r['capabilities'] == {'CAP_NET_ADMIN': True, 'CAP_NET_RAW': True}
     assert r['module'] == {'loaded': True, 'rtw_api': M.rtw_api, 'match': 'exact'}
-    assert set(r['ops']) == set(M.methods) and all(v == {'may_run': True, 'reason': None} for v in r['ops'].values())
+    assert set(r['ops']) == set(M.methods)
+    assert all(v == {'may_run': True, 'reason': None} for n, v in r['ops'].items() if n in ops.REGISTRY.ops)
+    assert all(v['may_run'] is False for n, v in r['ops'].items() if n not in ops.REGISTRY.ops)
     assert r['problems'] == []
 
 

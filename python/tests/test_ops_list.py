@@ -25,15 +25,35 @@ def test_every_catalog_op_in_catalog_order():
 
 def test_available_with_privileges_and_our_adapter():
     by, _ = listing()
-    assert all(o['available'] and o['reason'] is None for o in by.values()), \
-        [(n, o['reason']) for n, o in by.items() if not o['available']]
+    built = [n for n in by if n in ops.REGISTRY.ops]
+    assert all(by[n]['available'] and by[n]['reason'] is None for n in built), \
+        [(n, by[n]['reason']) for n in built if not by[n]['available']]
+
+
+def test_an_op_this_build_does_not_implement_is_unavailable():
+    import json
+    import os
+    from rtl8814au import manifest
+    with open(os.path.join(manifest.api_dir(), 'pending.json'), encoding='utf-8') as f:
+        pending = [p['requires']['op'] for p in json.load(f)['pending'] if 'op' in p['requires']]
+    assert pending, 'no pending op left: this test has done its job; drop it with the last entry'
+    by, _ = listing()
+    for n in pending:
+        assert by[n]['available'] is False and 'not implemented in this SDK build' in by[n]['reason'], by[n]
+    env = ops.Caller(M, ops.REGISTRY, fake.FakeTransport()).call(pending[0], {'ifname': 'wlan0'})
+    assert env['error']['code'] == 'unsupported' and 'not implemented in this SDK build' in env['error']['message']
 
 
 def test_a_missing_capability_is_the_reason():
     by, _ = listing(w=fake.world(caps=()))
     assert by['link.set_state']['available'] is False and 'CAP_NET_ADMIN' in by['link.set_state']['reason']
-    assert by['monitor.sample']['available'] is False and 'CAP_NET_RAW' in by['monitor.sample']['reason']
     assert by['iface.list']['available'] is True
+    # a CAP_NET_RAW op, with a stand-in registered so the privilege is what is judged
+    reg = ops.Registry()
+    reg.ops = dict(ops.REGISTRY.ops, **{'monitor.sample': lambda ctx, **kw: {}})
+    env = ops.Caller(M, reg, fake.FakeTransport(fake.world(caps=()))).call('ops.list', {})
+    o = [x for x in env['result']['ops'] if x['name'] == 'monitor.sample'][0]
+    assert o['available'] is False and 'CAP_NET_RAW' in o['reason']
 
 
 def test_a_requirement_the_module_lacks_is_the_reason():
