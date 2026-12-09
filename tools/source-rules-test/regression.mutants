@@ -293,3 +293,39 @@ perl s/\t\t\tif \(rtw_pairwise_key_in_place\(psta\)\)\n\t\t\t\t(rtw_setstakey_cm
 mutant regression 70 (keys.rules)
 file core/rtw_sreset.c
 perl s/\t\t\tif \(rtw_group_key_slot_ready\([^\n]*\n\t\t\t\t(rtw_set_key)/\t\t\t$1/
+
+mutant regression 71 (station.rules)
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(in\.port_blocked = READ_ONCE\(psta->ieee8021x_blocked\)) \? true : false;/$1 ? false : true;/
+
+mutant regression 72 (station.rules)
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(in\.associated = \(state & )_FW_LINKED\)/$1WIFI_FW_AUTH_SUCCESS)/
+
+mutant regression 73 (station.rules)
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(in\.authenticated = \(state & \(WIFI_FW_AUTH_SUCCESS \| WIFI_FW_ASSOC_STATE) \| WIFI_FW_ASSOC_SUCCESS\)\)/$1))/
+
+mutant regression 74 (station.rules)
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(in\.wme = psta->qos_option) \? true : false;/$1 ? false : true;/
+
+mutant regression 75 (station.rules)
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(in\.mfp = \(psta->flags & )WLAN_STA_MFP\)/$1WLAN_STA_SHORT_PREAMBLE)/
+
+mutant regression 76 (station.rules)
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(in\.short_preamble = \(psta->flags & )WLAN_STA_SHORT_PREAMBLE\)/$1WLAN_STA_MFP)/
+
+mutant regression 77 (station.rules)
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(u32 state = )psta->state;/$1psta->flags;/
+
+mutant regression 78 (station.rules)
+file os_dep/linux/ioctl_cfg80211.c
+perl s/\tBUILD_BUG_ON\(RTW_STA_FLAG_ASSOCIATED != NL80211_STA_FLAG_ASSOCIATED\);\n//
+
+mutant regression 79 (station.rules)
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(BUILD_BUG_ON\(RTW_STA_FLAG_MFP) != (NL80211_STA_FLAG_MFP\);)/$1 == $2/

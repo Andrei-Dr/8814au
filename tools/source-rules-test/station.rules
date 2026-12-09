@@ -12,3 +12,30 @@ call rtw_sta_flags\(&in, &sinfo->sta_flags\.mask, &sinfo->sta_flags\.set\); befo
 rule a fast transition that finds no room for the AP's entry changes nothing (rtw_alloc_stainfo() can fail)
 in core/rtw_mlme.c rtw_ft_update_stainfo
 guard if \(!psta\) => return; before rtw_sta_pairwise_key_forget\(padapter, psta\);
+
+# The driver state behind each input of rtw_sta_flags(): a wrong source
+# expression (an inverted port, a bit of the state that is not the one) makes
+# `iw station dump` report the peer authorized or associated wrongly, and no
+# host test can see it. The BUILD_BUG_ON set is the proof that the flag
+# numbers are nl80211's own (the host test cannot include the kernel header).
+rule the inputs of the station flags are the peer's own state: port, link state, WME, MFP, short preamble
+in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_fill_sta_flags
+call u32 state = psta->state;
+call in\.ap_role = MLME_IS_AP\(padapter\) \? true : false; before rtw_sta_flags\(&in,
+call in\.sta_linked = sta_linked; before rtw_sta_flags\(&in,
+call in\.authenticated = \(state & \(WIFI_FW_AUTH_SUCCESS \| WIFI_FW_ASSOC_STATE \| WIFI_FW_ASSOC_SUCCESS\)\) \? true : false; before rtw_sta_flags\(&in,
+call in\.associated = \(state & _FW_LINKED\) \? true : false; before rtw_sta_flags\(&in,
+call in\.port_blocked = READ_ONCE\(psta->ieee8021x_blocked\) \? true : false; before rtw_sta_flags\(&in,
+call in\.wme = psta->qos_option \? true : false; before rtw_sta_flags\(&in,
+call in\.mfp = \(psta->flags & WLAN_STA_MFP\) \? true : false; before rtw_sta_flags\(&in,
+call in\.short_preamble = \(psta->flags & WLAN_STA_SHORT_PREAMBLE\) \? true : false; before rtw_sta_flags\(&in,
+
+rule the station flag numbers are nl80211's own, proved at build time for all six
+in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_fill_sta_flags
+call BUILD_BUG_ON\(RTW_STA_FLAG_AUTHORIZED != NL80211_STA_FLAG_AUTHORIZED\);
+call BUILD_BUG_ON\(RTW_STA_FLAG_SHORT_PREAMBLE != NL80211_STA_FLAG_SHORT_PREAMBLE\);
+call BUILD_BUG_ON\(RTW_STA_FLAG_WME != NL80211_STA_FLAG_WME\);
+call BUILD_BUG_ON\(RTW_STA_FLAG_MFP != NL80211_STA_FLAG_MFP\);
+call BUILD_BUG_ON\(RTW_STA_FLAG_AUTHENTICATED != NL80211_STA_FLAG_AUTHENTICATED\);
+call BUILD_BUG_ON\(RTW_STA_FLAG_ASSOCIATED != NL80211_STA_FLAG_ASSOCIATED\);
+count 6 ^BUILD_BUG_ON\(RTW_STA_FLAG_
