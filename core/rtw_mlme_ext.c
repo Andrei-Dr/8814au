@@ -8417,7 +8417,7 @@ void issue_beacon(_adapter *padapter, int timeout_ms)
 		}
 #endif /* CONFIG_P2P */
 #ifdef CONFIG_RTW_REPEATER_SON
-		rtw_rson_append_ie(padapter, pframe, &pattrib->pktlen);
+		rtw_rson_append_ie(padapter, &pframe, &pattrib->pktlen);
 #endif
 #ifdef CONFIG_RTL8812A 
 		pframe = rtw_hal_set_8812a_vendor_ie(padapter, pframe, &pattrib->pktlen );
@@ -8652,7 +8652,7 @@ void issue_probersp(_adapter *padapter, unsigned char *da, u8 is_valid_p2p_probe
 			}
 		}
 #ifdef CONFIG_RTW_REPEATER_SON
-		rtw_rson_append_ie(padapter, pframe, &pattrib->pktlen);
+		rtw_rson_append_ie(padapter, &pframe, &pattrib->pktlen);
 #endif
 	} else
 #endif
@@ -9840,7 +9840,7 @@ void _issue_assocreq(_adapter *padapter, u8 is_reassoc)
 #endif /* CONFIG_P2P */
 
 #ifdef CONFIG_RTW_REPEATER_SON
-	rtw_rson_append_ie(padapter, pframe, &pattrib->pktlen);
+	rtw_rson_append_ie(padapter, &pframe, &pattrib->pktlen);
 #endif
 #ifdef CONFIG_RTL8812A 
 	pframe = rtw_hal_set_8812a_vendor_ie(padapter, pframe, &pattrib->pktlen );

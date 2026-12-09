@@ -34,3 +34,14 @@ in os_dep/linux/ioctl_cfg80211.c
 never (->|\.)vendor_ie(len|_mask)?\[
 in hal/hal_com.c
 never (->|\.)vendor_ie(len|_mask)?\[
+
+# The repeater SON element (CONFIG_RTW_REPEATER_SON) is written at the
+# builder's frame pointer and counted in its length: the pointer has to move
+# past it with the length, or the next element overwrites it and the frame
+# ends in bytes nobody wrote.
+rule the repeater SON element moves the frame pointer past it as it counts it in the length
+in core/rtw_rson.c rtw_rson_append_ie under CONFIG_RTW_REPEATER_SON
+order ptr = ori = \*pframe; => \*pframe = ori \+ ie_len \+ 2; => \*len \+= \(ie_len\+2\);
+in core/rtw_mlme_ext.c under CONFIG_RTW_REPEATER_SON
+count 3 rtw_rson_append_ie\(padapter, &pframe, &pattrib->pktlen\);
+never rtw_rson_append_ie\(padapter, pframe,
