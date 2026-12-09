@@ -62,6 +62,11 @@ def _send(fd, data):
     _py._send(fd, [memoryview(data)], len(data))
 
 
+def _an_ifname(ifname):
+    """Whether ifname is an interface name create() takes (and so one read() may hand back)."""
+    return isinstance(ifname, str) and 0 < len(ifname) <= 255 and '\0' not in ifname
+
+
 def create(path, snaplen=None, ifname=None, info=None):
     """A new spool file at path (absolute; an existing file is never overwritten). snaplen, ifname and info are
     what a capture file converted from it will say: the snap length (None: whole frames), the interface name
@@ -69,7 +74,7 @@ def create(path, snaplen=None, ifname=None, info=None):
     _absolute('path', path)
     if snaplen is not None:
         _whole('snaplen', snaplen, 1)
-    if ifname is not None and (not isinstance(ifname, str) or not ifname or '\0' in ifname or len(ifname) > 255):
+    if ifname is not None and not _an_ifname(ifname):
         raise CaptureError('invalid_argument', 'ifname must be an interface name, not %r' % (ifname,))
     text = ''
     if info is not None:
@@ -211,7 +216,14 @@ def _parse_from(get, end):
     if size > end or size < _HEAD.size + name + text or size % _ALIGN:
         raise _refuse('a header of %d bytes' % size)
     texts = get(_HEAD.size, name + text)
-    ifname = texts[:name].decode('utf-8', 'replace') if name else None
+    ifname = None
+    if name:
+        try:
+            ifname = texts[:name].decode('utf-8')
+        except ValueError:
+            pass
+        if not _an_ifname(ifname):
+            raise _refuse('an interface name create() would not take: %r' % texts[:min(name, 80)])
     info = None
     if text:
         # the writer put describe(info) here; text it would not write is not a spool this SDK wrote, and would

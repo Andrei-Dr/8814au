@@ -199,6 +199,24 @@ class Spool(Base):
             self.assertFalse(os.path.lexists(out))
             os.unlink(self.path)
 
+    def test_a_spool_whose_interface_name_create_would_not_take_is_refused(self):
+        # read() hands back the ifname create() was given; a NUL or a byte that is not UTF-8 is not one, and would
+        # otherwise be carried into the capture file as written (or as U+FFFD)
+        for bad in (b'wl\x00n1', b'wl\xffn1'):
+            self.spooled(ifname='wlan1', info=INFO)
+            data = self.data(self.path)
+            self.assertEqual(data.count(b'wlan1'), 1)
+            with open(self.path, 'wb') as f:
+                f.write(data.replace(b'wlan1', bad))
+            out = self.dir + '/name.pcapng'
+            for call in (spool.read, lambda p: spool.convert(p, out)):
+                with self.assertRaises(CaptureError) as caught:
+                    call(self.path)
+                self.assertEqual(caught.exception.code, 'invalid_argument', bad)
+                self.assertIn('interface name', caught.exception.message)
+            self.assertFalse(os.path.lexists(out))
+            os.unlink(self.path)
+
     def test_a_spool_whose_blocks_do_not_rise_is_refused(self):
         # a block repeated (or out of order) would hand its frames out twice; the ring's sequence numbers rise
         self.spooled()
@@ -278,7 +296,8 @@ class Spool(Base):
         cap.close()
 
     def test_arguments(self):
-        for kw in (dict(path='relative.spool'), dict(snaplen=0), dict(info={'a b': 'x'}), dict(ifname=3)):
+        for kw in (dict(path='relative.spool'), dict(snaplen=0), dict(info={'a b': 'x'}), dict(ifname=3),
+                   dict(ifname=''), dict(ifname='wl\0n1'), dict(ifname='w' * 256)):
             args = dict(path=self.dir + '/n.spool')
             args.update(kw)
             with self.assertRaises(CaptureError, msg=repr(kw)) as caught:

@@ -621,6 +621,18 @@ mutant "a spool's info text that is not UTF-8 is read as U+FFFD" _capture/spool.
 mutant "a spool's info text that describe() would not write leaves as a ValueError" _capture/spool.py \
 	"s/\\Qraise _refuse('an info text\\E/raise ValueError('an info text/" \
 	test_a_spool_whose_info_text_no_capture_file_can_carry_is_refused test_spool
+mutant "a spool's interface name that is not UTF-8 is read as U+FFFD" _capture/spool.py \
+	"s/\\Qifname = texts[:name].decode('utf-8')\\E/ifname = texts[:name].decode('utf-8', 'replace')/" \
+	test_a_spool_whose_interface_name_create_would_not_take_is_refused test_spool
+mutant "a spool's interface name is read without the test create() makes" _capture/spool.py \
+	's/\Qif not _an_ifname(ifname):\E\n(\s+raise _refuse)/if False:\n$1/' \
+	test_a_spool_whose_interface_name_create_would_not_take_is_refused test_spool
+mutant "an interface name with a NUL is one create() takes" _capture/spool.py \
+	's/ and '"'"'\\0'"'"' not in ifname//' \
+	test_arguments test_spool
+mutant "an interface name over 255 characters is one create() takes" _capture/spool.py \
+	's/\Q0 < len(ifname) <= 255\E/0 < len(ifname)/' \
+	test_arguments test_spool
 mutant "the spool writer takes a block that does not rise" _capture/spool.py \
 	's/\Qif last is not None and seq <= last:\E/if False:/' \
 	test_the_writer_refuses_a_block_that_does_not_rise test_spool
