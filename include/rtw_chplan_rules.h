@@ -34,4 +34,24 @@ static inline bool rtw_regd_flags_may_follow(bool off, bool registered)
 	return !off && registered;
 }
 
+/* what a step of a scan does with the channel it was given when the scan started */
+enum rtw_scan_step {
+	RTW_SCAN_STEP_SKIP,	/* the channel set in force does not have the channel any more */
+	RTW_SCAN_STEP_PASSIVE,
+	RTW_SCAN_STEP_ACTIVE,
+};
+
+/*
+ * @in_set: the channel set in force has the channel. @set_passive: that set
+ * scans it passively. @req_passive: the scan was started with the channel
+ * marked passive. A probe request goes out only where the plan in force
+ * allows one, also when the plan changed after the scan started.
+ */
+static inline enum rtw_scan_step rtw_scan_step(bool in_set, bool set_passive, bool req_passive)
+{
+	if (!in_set)
+		return RTW_SCAN_STEP_SKIP;
+	return set_passive || req_passive ? RTW_SCAN_STEP_PASSIVE : RTW_SCAN_STEP_ACTIVE;
+}
+
 #endif /* __RTW_CHPLAN_RULES_H__ */

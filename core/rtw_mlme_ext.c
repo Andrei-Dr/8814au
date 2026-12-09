@@ -18,6 +18,7 @@
 #ifdef CONFIG_IOCTL_CFG80211
 	#include <rtw_wifi_regd.h>
 #endif /* CONFIG_IOCTL_CFG80211 */
+#include <rtw_chplan_rules.h>
 #include <hal_data.h>
 
 
@@ -15178,6 +15179,7 @@ static u8 sitesurvey_pick_ch_behavior(_adapter *padapter, u8 *ch, RT_SCAN_TYPE *
 #endif /* CONFIG_P2P */
 	{
 		struct rtw_ieee80211_channel *ch;
+		enum rtw_scan_step step = RTW_SCAN_STEP_SKIP;
 
 		#ifdef CONFIG_SCAN_BACKOP
 		backop_flags = rtw_scan_backop_decision(padapter);
@@ -15212,6 +15214,25 @@ static u8 sitesurvey_pick_ch_behavior(_adapter *padapter, u8 *ch, RT_SCAN_TYPE *
 		}
 #endif /* CONFIG_DFS */
 
+		/*
+		 * The channels and their scan types were taken from the channel
+		 * set when the scan started, and the plan can change between
+		 * two steps (each step is a command of its own): every step
+		 * goes by the set in force. A channel the set no longer has is
+		 * passed over, and one it scans passively gets no probe
+		 * request (rtw_scan_step()).
+		 */
+		while (ss->channel_idx < ss->ch_num) {
+			ch = &ss->ch[ss->channel_idx];
+			ch_set_idx = rtw_chset_search_ch(rfctl->channel_set, ch->hw_value);
+			step = rtw_scan_step(ch_set_idx >= 0,
+				ch_set_idx >= 0 && rfctl->channel_set[ch_set_idx].ScanType == SCAN_PASSIVE,
+				(ch->flags & RTW_IEEE80211_CHAN_PASSIVE_SCAN) != 0);
+			if (step != RTW_SCAN_STEP_SKIP)
+				break;
+			ss->channel_idx++;
+		}
+
 		if (ss->channel_idx < ss->ch_num) {
 			ch = &ss->ch[ss->channel_idx];
 			scan_ch = ch->hw_value;
@@ -15221,7 +15242,7 @@ static u8 sitesurvey_pick_ch_behavior(_adapter *padapter, u8 *ch, RT_SCAN_TYPE *
 				scan_type = SCAN_PASSIVE;
 			else
 			#endif /*CONFIG_RTW_ACS*/
-				scan_type = (ch->flags & RTW_IEEE80211_CHAN_PASSIVE_SCAN) ? SCAN_PASSIVE : SCAN_ACTIVE;
+				scan_type = step == RTW_SCAN_STEP_PASSIVE ? SCAN_PASSIVE : SCAN_ACTIVE;
 		}
 	}
 
