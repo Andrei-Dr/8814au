@@ -10,6 +10,7 @@ import errno
 import pickle
 import struct
 import unittest
+import weakref
 
 from fakekernel import FakeKernel, USER, TMO
 from rtl8814au._capture import _py, bpf
@@ -227,6 +228,9 @@ class Lies(unittest.TestCase):
         self.assertEqual(caught.exception.reason, reason)
         self.assertIsNone(self.ring.held)
         self.assertEqual(self.ring.exports(), 0)               # the refused block left no lease behind
+        self.ring.close()                                       # closes without a second complaint,
+        self.assertEqual(self.ring.accounting, 'inexact')       # and no count of this ring is called exact
+        self.assertFalse(self.fk.alive)
 
     def test_a_sequence_gap(self):
         struct.pack_into('=Q', self.fk.mm, 24, 2)
@@ -386,6 +390,209 @@ class Statistics(unittest.TestCase):
         self.ring.stats()
         self.assertEqual(in_blocks, self.ring.kernel_stored)
         self.assertEqual(self.ring.frames_returned, self.ring.kernel_stored)
+
+
+class Close(unittest.TestCase):
+    """Close stops the kernel first, then counts, then unmaps, then closes the socket. Closing the socket
+    alone would not stop a mapped ring, so the first step is a filter that stores nothing."""
+
+    def setUp(self):
+        self.fk, self.ring = opened()
+        self.addCleanup(self.ring.close, drain=False)
+
+    def test_the_order(self):
+        self.ring.close()
+        self.assertEqual(self.fk.calls, ['open', 'attach', 'stats', 'rx_dropped', 'close'])
+        self.assertEqual(self.fk.filter, bpf.DROP_ALL)
+        self.assertTrue(self.fk.mm.closed)
+        self.assertFalse(self.fk.alive)
+        self.assertEqual(self.ring.accounting, 'exact')
+        self.assertFalse(self.ring.pinned)
+
+    def test_closed_is_closed(self):
+        self.ring.close()
+        calls = list(self.fk.calls)
+        self.ring.close()
+        self.ring.close(drain=False)
+        self.ring.release()
+        self.assertEqual(self.fk.calls, calls)
+        for use in (lambda: self.ring.next(10), self.ring.stats):
+            with self.assertRaises(CaptureError) as caught:
+                use()
+            self.assertIn('closed', caught.exception.message)
+
+    def test_every_stored_frame_is_returned_or_unread(self):
+        close_block(self.fk, 5)                 # read whole
+        close_block(self.fk, 6)                 # read in part: 2 of 6
+        close_block(self.fk, 7)                 # closed, never leased
+        for _ in range(4):
+            self.fk.deliver(frame())            # in the kernel's open block when the capture closes
+        self.ring.next(10)
+        self.ring.next(10)
+        self.ring.release(taken=2)
+        self.ring.close()
+        self.assertEqual((self.ring.kernel_stored, self.ring.frames_returned, self.ring.frames_unread), (22, 7, 15))
+        self.assertEqual(self.ring.accounting, 'exact')
+
+    def test_a_block_still_held_was_handed_out(self):
+        close_block(self.fk, 5)
+        close_block(self.fk, 3)
+        block = self.ring.next(10)
+        view = block.view()
+        self.ring.close()
+        self.assertEqual((self.ring.kernel_stored, self.ring.frames_returned, self.ring.frames_unread), (8, 5, 3))
+        self.assertEqual(self.ring.accounting, 'exact')
+        self.assertIsNone(self.ring.held)
+        with self.assertRaises(ValueError):
+            view[0]
+
+    def test_a_full_ring(self):
+        for _ in range(4 * PER_BLOCK + 30):
+            self.fk.deliver(frame())
+        self.ring.next(10)
+        self.ring.close()
+        self.assertEqual((self.ring.kernel_stored, self.ring.kernel_dropped, self.ring.ring_freezes),
+                         (4 * PER_BLOCK, 30, 1))
+        self.assertEqual((self.ring.frames_returned, self.ring.frames_unread), (PER_BLOCK, 3 * PER_BLOCK))
+        self.assertEqual(self.ring.accounting, 'exact')
+
+    def test_a_ring_that_wrapped(self):
+        for n in range(1, 8):                   # 7 blocks through 4: old sequence numbers lie around
+            close_block(self.fk, n)
+            self.ring.next(10)
+        close_block(self.fk, 2)
+        self.fk.deliver(frame())
+        self.ring.close()
+        self.assertEqual((self.ring.kernel_stored, self.ring.frames_returned, self.ring.frames_unread), (31, 28, 3))
+        self.assertEqual(self.ring.accounting, 'exact')
+
+    def test_nothing_is_stored_or_counted_after_the_first_step(self):
+        close_block(self.fk, 3)
+        attach = self.fk._attach
+
+        def attach_then_traffic(program):
+            attach(program)
+            for _ in range(50):
+                self.fk.deliver(frame())
+        self.fk._attach = attach_then_traffic
+        self.ring.close()
+        self.assertEqual(self.fk.delivered, {'stored': 3, 'filtered': 50})
+        self.assertEqual((self.ring.kernel_stored, self.ring.frames_unread, self.ring.accounting), (3, 3, 'exact'))
+
+    def test_a_frame_that_was_already_past_the_filter(self):
+        # On another processor a frame can be between the filter and the ring when the filter changes. It is
+        # stored after the first look at the blocks and counted by the statistics read: the count is redone.
+        close_block(self.fk, 3)
+        stats, calls = self.fk._stats, []
+
+        def late_frame_then_stats():
+            if not calls:
+                self.fk._fill(frame(), 46, 0, 0)
+            calls.append(1)
+            return stats()
+        self.fk._stats = late_frame_then_stats
+        self.ring.close()
+        self.assertEqual(len(calls), 2)
+        self.assertEqual((self.ring.kernel_stored, self.ring.frames_unread, self.ring.accounting), (4, 4, 'exact'))
+
+    def test_counts_that_never_settle_are_not_called_exact(self):
+        stats = self.fk._stats
+
+        def always_one_more():
+            self.fk._fill(frame(), 46, 0, 0)
+            return stats()
+        self.fk._stats = always_one_more
+        self.ring.close()
+        self.assertEqual(self.ring.accounting, 'inexact')
+        self.assertFalse(self.fk.alive)
+
+    def test_numbers_that_do_not_add_up_are_reported_as_they_are(self):
+        close_block(self.fk, 3)
+        self.fk.deliver(frame())
+        self.fk._packets += 2                   # the kernel says it stored two frames that are in no block
+        self.ring.close()
+        self.assertEqual((self.ring.kernel_stored, self.ring.frames_returned, self.ring.frames_unread), (6, 0, 4))
+        self.assertEqual(self.ring.accounting, 'inexact')
+
+    def test_a_block_that_lies_when_the_capture_closes(self):
+        close_block(self.fk, 3)
+        close_block(self.fk, 2)
+        self.ring.next(10)
+        struct.pack_into('=I', self.fk.mm, BLOCK + 12, 0xffffffff)      # the unread block's frame count
+        self.ring.close()
+        self.assertEqual((self.ring.frames_returned, self.ring.frames_unread), (3, 0))
+        self.assertEqual(self.ring.accounting, 'inexact')
+        self.assertFalse(self.fk.alive)
+
+    def test_the_fast_path_stops_the_kernel_and_does_not_count(self):
+        close_block(self.fk, 3)
+        self.ring.next(10)
+        self.ring.close(drain=False)
+        self.assertEqual(self.fk.calls, ['open', 'attach', 'close'])
+        self.assertEqual(self.ring.accounting, 'not_drained')
+        self.assertEqual(self.ring.frames_returned, 3)
+        self.assertFalse(self.fk.alive)
+
+    def test_the_netdev_drop_count_is_carried(self):
+        self.fk.netdev_rx_dropped = 17
+        self.ring.close()
+        self.assertEqual(self.ring.netdev_rx_dropped, 17)
+
+    def test_a_kept_slice_pins_the_mapping_and_nothing_else(self):
+        close_block(self.fk, 3)
+        kept = self.ring.next(10).view()[48:60]
+        with self.assertRaises(ViewHeld) as caught:
+            self.ring.close()
+        self.assertIn('closed', caught.exception.message)
+        self.assertTrue(self.ring.pinned)
+        self.assertEqual(self.fk.calls, ['open', 'attach', 'stats', 'rx_dropped', 'close'])
+        self.assertEqual(self.ring.accounting, 'exact')
+        self.assertEqual(self.fk.filter, bpf.DROP_ALL)          # pinned memory, no frames, no CPU
+        self.assertTrue(self.fk.alive)
+        self.assertEqual(len(bytes(kept)), 12)                  # and still safe to read
+        self.ring.close()                                       # closed is closed: no second complaint
+        mapping = weakref.ref(self.fk.mm)
+        del self.fk.mm, caught
+        self.assertIsNotNone(mapping())
+        del kept
+        self.assertIsNone(mapping())                            # the ring let go: the mapping dies with the slice
+
+    def test_released_blocks_are_not_counted_again(self):
+        for _ in range(4 * PER_BLOCK + 30):
+            self.fk.deliver(frame())
+        for _ in range(4):
+            self.ring.next(10)
+        self.ring.release()                     # all four are the kernel's again, with their old counts in them
+        self.ring.close()
+        self.assertEqual((self.ring.frames_returned, self.ring.frames_unread), (4 * PER_BLOCK, 0))
+        self.assertEqual(self.ring.accounting, 'exact')
+
+    def test_every_step_runs_when_an_earlier_one_failed(self):
+        self.fk.fail[1] = OSError(errno.ENOMEM, 'attach refused')
+        with self.assertRaises(OSError) as caught:
+            self.ring.close()
+        self.assertEqual(caught.exception.errno, errno.ENOMEM)
+        self.assertEqual(self.fk.calls, ['open', 'attach', 'close'])    # not quiet: nothing to count
+        self.assertEqual(self.ring.accounting, 'not_drained')
+        self.assertTrue(self.fk.mm.closed)
+        self.assertFalse(self.fk.alive)
+
+    def test_an_interrupt_is_raised_before_any_other_error(self):
+        self.fk.fail[2] = OSError(errno.EIO, 'statistics refused')
+        self.fk.fail[3] = KeyboardInterrupt()
+        with self.assertRaises(KeyboardInterrupt) as caught:
+            self.ring.close()
+        self.assertEqual(self.fk.calls, ['open', 'attach', 'stats', 'close'])
+        self.assertIn('statistics refused', ''.join(caught.exception.__notes__))
+        self.assertTrue(self.fk.mm.closed)
+        self.assertEqual(self.ring.accounting, 'not_drained')
+        # the interrupted step did not happen; the next close does it, and only it
+        self.assertFalse(self.fk.socket_closed)
+        self.ring.close()
+        self.assertEqual(self.fk.calls, ['open', 'attach', 'stats', 'close', 'close'])
+        self.assertFalse(self.fk.alive)
+        self.ring.close()
+        self.assertEqual(len(self.fk.calls), 5)
 
 
 class Ends(unittest.TestCase):
