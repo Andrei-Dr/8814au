@@ -326,7 +326,7 @@ audit() {
 	n=$(code < "$regd" | grep -c 'rtw_regd_apply_flags(')
 	n3=$(code < "$regd" | grep -c 'rtw_regd_apply_flags_setup(')
 	n4=$(code < "$regd" | grep -c 'rtw_regd_flags_write(')
-	n5=$(grep -rh --exclude=wifi_regd.c 'rtw_regd_apply_flags\|rtw_regd_flags_write' "$root/core" "$root/hal" "$root/include" "$root/os_dep" 2>/dev/null | code | grep -c .)
+	n5=$(SKIP=wifi_regd.c scode "$root/core" "$root/hal" "$root/include" "$root/os_dep" | grep 'rtw_regd_apply_flags\|rtw_regd_flags_write' | grep -c .)
 	[ "$n" = 3 ] && [ "$n3" = 2 ] && [ "$n4" = 3 ] && [ "$n5" = 0 ] || {
 		echo "the wiphys' flags must be written by the notifier and the work (wifi_regd.c: $n uses of rtw_regd_apply_flags(), want its definition and 2 calls), by a wiphy's setup ($n3 uses of rtw_regd_apply_flags_setup(), want 2) and through rtw_regd_flags_write() only ($n4 uses, want 3), all in wifi_regd.c (lines outside it that name them: $n5, want 0)"
 		bad=1
@@ -465,7 +465,7 @@ audit() {
 		echo "rtw_mlme_ext.c: set_chplan_hdl() must run the change (set_chplan_locked()) under chplan_mutex"
 		bad=1
 	}
-	n=$(grep -rh 'set_chplan_locked(' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | code | grep -Evc '^u8 set_chplan_locked\(')
+	n=$(scode "$root/core" "$root/os_dep" "$root/hal" | grep 'set_chplan_locked(' | grep -Evc '^u8 set_chplan_locked\(')
 	[ "$n" = 2 ] || {
 		echo "set_chplan_locked() is called in $n places, want 2 (set_chplan_hdl() and _rtw_set_chplan_cmd(), each under chplan_mutex)"
 		bad=1
@@ -484,7 +484,7 @@ audit() {
 		echo "rtw_cmd.c: rtw_cmd_thread() must say that it runs, and that it stops, under chplan_mutex"
 		bad=1
 	}
-	n=$(grep -rh 'cmdthd_running' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | code | grep -c 'ATOMIC_SET')
+	n=$(scode "$root/core" "$root/os_dep" "$root/hal" | grep 'cmdthd_running' | grep -c 'ATOMIC_SET')
 	[ "$n" = 2 ] || {
 		echo "the flag of the command thread is set in $n places, want 2 (the start and the stop of rtw_cmd_thread())"
 		bad=1
@@ -616,7 +616,7 @@ audit() {
 	# and the HAL's read of the chip info is called by rtw_hal_read_chip_info() and, in the MP test mode's own object
 	# (os_dep/linux/ioctl_mp.o, built under the switch only), by its BT "down" (rtw_mp_SetBT()): nothing else reads
 	# the chip info again past the caller list above
-	n=$(grep -rh 'read_adapter_info(' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | code | grep -c .)
+	n=$(scode "$root/core" "$root/os_dep" "$root/hal" | grep 'read_adapter_info(' | grep -c .)
 	n2=$(body "$root/hal/hal_intf.c" '^u8 rtw_hal_read_chip_info\(' | code | grep -c '^	rtn = padapter->hal_func\.read_adapter_info(padapter);$')
 	n3=$(body "$root/os_dep/linux/ioctl_mp.c" '^int rtw_mp_SetBT\(' | code | grep -c '^		pHalFunc->read_adapter_info(padapter);$')
 	n4=$(makefiles "$root" all | grep -c 'ioctl_mp\.o')
@@ -719,7 +719,7 @@ EOF
 		echo "rtw_mlme_ext.c: set_chplan_locked() must end the users of a removed channel (rtw_chplan_end_users()) once, after the new set is published"
 		bad=1
 	}
-	n=$(grep -rh 'rtw_chplan_end_users(' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | code | grep -c .)
+	n=$(scode "$root/core" "$root/os_dep" "$root/hal" | grep 'rtw_chplan_end_users(' | grep -c .)
 	[ "$n" = 2 ] || {
 		echo "rtw_chplan_end_users() is named $n times, want 2 (its definition and set_chplan_locked())"
 		bad=1
@@ -767,7 +767,7 @@ EOF
 		echo "rtw_wlan_util.c: set_channel_bwmode() must say, under setch_mutex and after it tuned, whether the chip's channel is in the set in force"
 		bad=1
 	}
-	n=$(grep -rh 'oper_ch_in_set' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | code | grep -Evc 'READ_ONCE\(adapter_to_rfctl\(padapter\)->oper_ch_in_set\)')
+	n=$(scode "$root/core" "$root/os_dep" "$root/hal" | grep 'oper_ch_in_set' | grep -Evc 'READ_ONCE\(adapter_to_rfctl\(padapter\)->oper_ch_in_set\)')
 	[ "$n" = 2 ] || {
 		echo "the word of the chip's channel (oper_ch_in_set) is written in $n places, want 2 (set_channel_bwmode() and rtw_chplan_end_users())"
 		bad=1
