@@ -140,6 +140,18 @@ mutant "a good follower of a first MPDU whose address is not proven is counted a
 mutant "a good follower of a first MPDU whose address is not proven is counted as a match" \
 	's/(\tcase RTW_MON_AMPDU_HIT:\n)/\tcase RTW_MON_AMPDU_UNPROVEN:\n$1/'
 
+# sessions
+mutant "a new session keeps the A-MPDU of the one before" \
+	's/(\t\tst->session = session;\n)\t\tst->valid = 0;\n/$1/'
+mutant "a new session keeps the run of orphans of the one before" \
+	's/(\t\tst->session = session;\n\t\tst->valid = 0;\n)\t\tst->orphan = 0;\n/$1/'
+mutant "every frame begins a new session" \
+	's/\tif \(st->session != session\) \{/\tif (1) {/'
+mutant "the session number is never kept" \
+	's/(\tif \(st->session != session\) \{\n)\t\tst->session = session;\n/$1/'
+mutant "a new session restarts the A-MPDU reference" \
+	's/(\t\tst->orphan = 0;\n)(\t\}\n\}\n\n\/\*\n \* rtw_mon_ampdu_step)/$1\t\tst->ref = 0;\n$2/'
+
 # what became of a frame, and the counters
 mutant "a match with an FCS error is a match like any other" \
 	's/c = f->crc_err \? RTW_MON_AMPDU_HIT_BAD : RTW_MON_AMPDU_HIT;/c = RTW_MON_AMPDU_HIT;/'
