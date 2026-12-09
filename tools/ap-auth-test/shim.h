@@ -121,6 +121,7 @@ extern int shim_lock_errors;
 #define _rtw_memcmp(a, b, n) (memcmp((a), (b), (n)) == 0)
 #define MacAddr_isBcst(a) (memcmp((a), "\xff\xff\xff\xff\xff\xff", 6) == 0)
 #define RTW_INFO(...) do { } while (0)
+#define printk(...) do { } while (0)
 #define MAC_FMT "%02x:%02x:%02x:%02x:%02x:%02x"
 #define MAC_ARG(x) (x)[0], (x)[1], (x)[2], (x)[3], (x)[4], (x)[5]
 #define FUNC_ADPT_FMT "%s"
@@ -232,6 +233,7 @@ typedef struct _ADAPTER {
 } _adapter, *PADAPTER;
 struct rx_pkt_attrib {
 	u8 hdrlen, encrypt, key_index, iv_len, icv_len;
+	u16 pkt_len;
 };
 struct recv_frame_hdr {
 	_list list;

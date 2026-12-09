@@ -190,6 +190,29 @@ static unsigned int rx_auth(const u8 *ta, u16 alg, u16 seq)
 	return r;
 }
 
+/* an SA Query request to the AP: category 8, action 0, its identifier */
+static void rx_sa_query_req(const u8 *ta, u16 tid)
+{
+	u8 f[28] = { 0xd0, 0x00, 0x00, 0x00 };
+	union recv_frame rf;
+	u8 *b;
+
+	memcpy(f + 4, AP, ETH_ALEN);
+	memcpy(f + 10, ta, ETH_ALEN);
+	memcpy(f + 16, AP, ETH_ALEN);
+	f[24] = 8;
+	f[25] = 0;
+	f[26] = tid & 0xff;
+	f[27] = tid >> 8;
+	b = malloc(sizeof(f));
+	memcpy(b, f, sizeof(f));
+	memset(&rf, 0, sizeof(rf));
+	rf.u.hdr.rx_data = b;
+	rf.u.hdr.len = sizeof(f);
+	OnAction_sa_query(&ad, &rf);
+	free(b);
+}
+
 struct snap {
 	u32 state;
 	int expire_to, authalg;
@@ -405,6 +428,32 @@ static void test_free_unlinks(void)
 	table_ok("free of an associated entry, the pool handed out again");
 }
 
+/*
+ * An SA Query request is answered for a station whose association is
+ * protected: management frame protection and its pairwise key in place, so
+ * the receive path took the request only protected (validate_mgmt_protect()).
+ * Anybody else (no entry, a spoofed transmitter, a station without that
+ * protection) gets no frame back.
+ */
+static void test_sa_query_request(void)
+{
+	world();
+	associated(STA_A, 1, 1);
+	associated(STA_B, 0, 1);
+	associated(STA_C, 1, 0);
+
+	rx_sa_query_req(STA_D, 0x1234);
+	CHECK(out.sa_query_tx == 0, "SA Query request from a stranger answered");
+	rx_sa_query_req(STA_B, 0x1234);
+	CHECK(out.sa_query_tx == 0, "SA Query request from a keyed station without PMF answered");
+	rx_sa_query_req(STA_C, 0x1234);
+	CHECK(out.sa_query_tx == 0, "SA Query request from a PMF station without its key answered");
+	rx_sa_query_req(STA_A, 0x1234);
+	CHECK(out.sa_query_tx == 1 && out.sa_action == 1 && !memcmp(out.sa_ra, STA_A, ETH_ALEN),
+	      "SA Query request from a protected station: %d answers, action %u", out.sa_query_tx, out.sa_action);
+	table_ok("SA Query requests");
+}
+
 int main(void)
 {
 	test_pmf_forged_seq2();
@@ -415,6 +464,7 @@ int main(void)
 	test_refused_assoc_request();
 	test_new_station();
 	test_free_unlinks();
+	test_sa_query_request();
 	printf("ap-auth-test: %lu checks, %lu failures\n", checks, failures);
 	return failures ? 1 : 0;
 }

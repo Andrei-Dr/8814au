@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: GPL-2.0
 #
 # User-space test of what a received Authentication frame may do to an AP's
-# station table: the module's own OnAuth() and the station table functions
-# it calls (allocation, lookup, free), cut out of the source whole and run
+# station table, and of whom an SA Query request is answered: the module's
+# own OnAuth(), OnAction_sa_query() and the station table functions they
+# call (allocation, lookup, free), cut out of the source whole and run
 # against frames, with the rest of the driver as recorders (shim.h).
 #
 #   make check          the frames of each case through OnAuth(); ASan and UBSan
@@ -42,12 +43,12 @@ extract.h: $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_sta_mgt.c shim.h
 		'include/rtw_mlme.h:^	dot11AuthAlgrthm_8021X,$$' 'include/rtw_security.h:#define IEEE80211W_RIGHT_KEY	0x0$$'; do \
 		f=$${c%%:*}; p=$${c#*:}; grep -Eq "$$p" $(INC)/../$$f || { echo "shim.h: '$$p' not in $$f"; exit 1; }; done
 	@grep -q '^	dot11AuthAlgrthm_Open = 0,$$' $(INC)/rtw_mlme.h || { echo "shim.h: dot11AuthAlgrthmNum differs"; exit 1; }
-	awk '/^unsigned int OnAuth\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_mlme_ext.c > $@
+	awk '/^unsigned int OnAuth\(/ || /^unsigned int OnAction_sa_query\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_mlme_ext.c > $@
 	awk '/^struct\tsta_info \*rtw_alloc_stainfo\(/ || /^void _rtw_init_stainfo\(struct sta_info \*psta\)$$/ || \
 	     /^u32\trtw_free_stainfo\(/ || /^struct sta_info \*rtw_get_stainfo_locked\(/ || \
 	     /^struct sta_info \*rtw_get_stainfo\(/ { p = 1 } \
 	     p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_sta_mgt.c >> $@
-	@for f in 'unsigned int OnAuth\(' 'struct	sta_info \*rtw_alloc_stainfo\(' 'void _rtw_init_stainfo\(' 'u32	rtw_free_stainfo\(' \
+	@for f in 'unsigned int OnAuth\(' 'unsigned int OnAction_sa_query\(' 'struct	sta_info \*rtw_alloc_stainfo\(' 'void _rtw_init_stainfo\(' 'u32	rtw_free_stainfo\(' \
 		'struct sta_info \*rtw_get_stainfo_locked\(' 'struct sta_info \*rtw_get_stainfo\('; do \
 		[ "$$(grep -Ec "^$$f" $@)" = 1 ] || { echo "extract.h: '$$f' not found once in the sources"; rm -f $@; exit 1; }; done
 

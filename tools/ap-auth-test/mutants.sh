@@ -79,6 +79,15 @@ mutant "free leaves the entry on the association list" $S \
 mutant "free does not count the entry out" $S \
 	's/(\t\trtw_list_delete\(&psta->asoc_list\);\n)\t\tpstapriv->asoc_list_cnt--;\n/$1/'
 
+mutant "an SA Query request answered whoever sent it" $M \
+	's/if \(psta && \(psta->flags & WLAN_STA_MFP\) && psta->bpairwise_key_installed == _TRUE\)\n\t\t\tissue_action_SA_Query/if (1)\n\t\t\tissue_action_SA_Query/'
+mutant "an SA Query request answered without an entry" $M \
+	's/if \(psta && \(psta->flags & WLAN_STA_MFP\) && psta->bpairwise_key_installed == _TRUE\)\n\t\t\tissue_action_SA_Query/if (!psta || ((psta->flags \& WLAN_STA_MFP) \&\& psta->bpairwise_key_installed == _TRUE))\n\t\t\tissue_action_SA_Query/'
+mutant "an SA Query request answered without PMF" $M \
+	's/if \(psta && \(psta->flags & WLAN_STA_MFP\) && psta->bpairwise_key_installed == _TRUE\)\n\t\t\tissue_action_SA_Query/if (psta \&\& psta->bpairwise_key_installed == _TRUE)\n\t\t\tissue_action_SA_Query/'
+mutant "an SA Query request answered without the pairwise key" $M \
+	's/if \(psta && \(psta->flags & WLAN_STA_MFP\) && psta->bpairwise_key_installed == _TRUE\)\n\t\t\tissue_action_SA_Query/if (psta \&\& (psta->flags \& WLAN_STA_MFP))\n\t\t\tissue_action_SA_Query/'
+
 rm -rf "$tmp"
 echo "ap-auth-test mutants: $total, $fail not killed"
 [ "$fail" = 0 ]
