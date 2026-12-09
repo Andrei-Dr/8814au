@@ -7,6 +7,8 @@ valid: x-live (the live adapter, read at call time), x-uapi-enum (a kernel uAPI 
 bound the SDK sets itself). values_text() turns that into one phrase for docs/API.md and the object API's
 docstrings, so both readers get the same words from one place.
 """
+import json
+
 REF = '#/components/schemas/'
 
 
@@ -30,7 +32,7 @@ def resolve(s, comp):
 
 def _bound(s):
     if 'enum' in s:
-        return 'one of ' + ', '.join(str(e) for e in s['enum'])
+        return 'one of ' + ', '.join(json.dumps(e) for e in s['enum'])
     lo, hi = s.get('minimum'), s.get('maximum')
     if lo is not None and hi is not None:
         return '%s..%s' % (lo, hi)

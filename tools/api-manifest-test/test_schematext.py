@@ -36,11 +36,15 @@ class ValuesText(unittest.TestCase):
         self.assertEqual(self.text({'type': 'integer', 'minimum': 4096, 'x-policy': 'headers'}),
                          'set by the SDK (headers): >= 4096')
         self.assertEqual(self.text({'enum': ['pcapng', 'pcap'], 'x-policy': 'formats'}),
-                         'set by the SDK (formats): one of pcapng, pcap')
+                         'set by the SDK (formats): one of "pcapng", "pcap"')
 
     def test_array_items(self):
         self.assertEqual(self.text({'type': 'array', 'items': {'$ref': '#/components/schemas/Iftype'}}),
                          "each one of nl80211_iftype's names: station, monitor")
+
+    def test_enum_values_read_as_json(self):
+        self.assertEqual(self.text({'enum': [True, None, 'a'], 'x-policy': 'p'}),
+                         'set by the SDK (p): one of true, null, "a"')
 
     def test_a_plain_schema_has_no_values_text(self):
         self.assertEqual(self.text({'type': 'string'}), '')

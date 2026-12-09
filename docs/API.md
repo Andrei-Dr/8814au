@@ -268,7 +268,7 @@ Parameters:
 | Name | Required | Schema | Values |
 |:---|:---|:---|:---|
 | `available_only` | no | `{"default": false, "type": "boolean"}` | - |
-| `safety` | no | [Safety](#safety) | set by the SDK (the SDK's safety classes): one of read, reversible, disruptive, transmit, persistent |
+| `safety` | no | [Safety](#safety) | set by the SDK (the SDK's safety classes): one of "read", "reversible", "disruptive", "transmit", "persistent" |
 
 Result `ops`: [OpsList](#opslist)
 
@@ -411,7 +411,7 @@ Parameters:
 
 | Name | Required | Schema | Values |
 |:---|:---|:---|:---|
-| `part` | no | `{"default": "versions", "enum": ["versions", "params", "counters", "nl80211", "radiotap", "catalog"], "x-policy": "the manifest's own parts"}` | set by the SDK (the manifest's own parts): one of versions, params, counters, nl80211, radiotap, catalog |
+| `part` | no | `{"default": "versions", "enum": ["versions", "params", "counters", "nl80211", "radiotap", "catalog"], "x-policy": "the manifest's own parts"}` | set by the SDK (the manifest's own parts): one of "versions", "params", "counters", "nl80211", "radiotap", "catalog" |
 
 Result `manifest`: `{"type": "object"}`
 
@@ -1138,7 +1138,7 @@ Parameters:
 |:---|:---|:---|:---|
 | `ifname` | yes | [Ifname](#ifname) | - |
 | `path` | yes | `{"pattern": "^/", "type": "string"}` | - |
-| `format` | no | `{"default": "pcapng", "enum": ["pcapng", "pcap"], "x-policy": "the file formats the engine writes"}` | set by the SDK (the file formats the engine writes): one of pcapng, pcap |
+| `format` | no | `{"default": "pcapng", "enum": ["pcapng", "pcap"], "x-policy": "the file formats the engine writes"}` | set by the SDK (the file formats the engine writes): one of "pcapng", "pcap" |
 | `snaplen` | no | `{"minimum": 1, "type": "integer", "x-policy": "a byte count of at least one"}` | set by the SDK (a byte count of at least one): >= 1 |
 | `duration_ms` | no | `{"maximum": 3600000, "minimum": 1, "type": "integer", "x-policy": "an SDK bound on one capture's length"}` | set by the SDK (an SDK bound on one capture's length): 1..3600000 |
 | `max_frames` | no | `{"minimum": 1, "type": "integer", "x-policy": "an SDK bound on one call's work"}` | set by the SDK (an SDK bound on one call's work): >= 1 |

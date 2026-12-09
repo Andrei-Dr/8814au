@@ -62,7 +62,7 @@ SOURCE = re.compile(r"^%s from (?:the recordings (?P<rec>[\w.-]+(?:, [\w.-]+)*) 
                     r"(?:; modeled, not yet recorded: (?P<mod>\w+(?:, \w+)*) \(%s\))?"
                     r"\. One adapter's answer: yours reports its own\.$"
                     % (re.escape(GENERATED), re.escape(FIXTURES), re.escape(OWED)))
-REF = '#/components/schemas/'
+REF = schematext.REF
 CLI = 'python -m rtl8814au'
 NOTE = '<!-- Generated from %s by tools/api-manifest/docs.py --write; rule C6 of make check compares it. -->' % CATALOG
 HEADER = ('<!-- SPDX-License-Identifier: MIT -->\n'
@@ -239,7 +239,7 @@ def method_md(m, comp):
     for r in m.get('x-preconditions', []):
         out.append('| Precondition | `%s` |' % cell(compact(r)))
     for e in m.get('x-effects', []):
-        out.append('| Effects | `%s` |' % e)
+        out.append('| Effects | `%s` |' % cell(e))
     out.append('| Errors | %s |' % (', '.join('`%s`' % e['message'] for e in m['errors']) or 'none declared'))
     out.append('')
     if m['params']:
@@ -339,9 +339,10 @@ def param_problems(cat, op, args):
 
 
 def resolved(cat, s):
-    while isinstance(s, dict) and '$ref' in s and s['$ref'].startswith(REF):
-        s = cat.get('components', {}).get('schemas', {}).get(s['$ref'][len(REF):], {})
-    return s
+    try:
+        return schematext.resolve(s, cat.get('components', {}).get('schemas', {}))
+    except schematext.SchemaTextError as e:
+        raise DocsError(str(e))
 
 
 def flag_value(cat, s, text):
