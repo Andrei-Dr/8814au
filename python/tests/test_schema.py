@@ -67,3 +67,10 @@ def test_a_call_gives_at_least_one_param_of_each_any_of_group():
     for one in ({'max_frames': 5}, {'duration_ms': 100}, {'max_frames': 5, 'duration_ms': 100}):
         out, errs = _schema.bind_params(BOUNDED, dict(one, ifname='wlan1'), COMP)
         assert errs == [] and out['ifname'] == 'wlan1'
+
+
+def test_a_pattern_anchored_at_the_end_does_not_pass_a_trailing_newline():
+    # JSON Schema patterns are ECMA-262: $ is the end of the string, not the place before a final newline, so
+    # "mon0\n" is not an interface name (Python's $ alone would let it reach NEW_INTERFACE)
+    assert _schema.validate('mon0\n', COMP['Ifname'], COMP) != []
+    assert _schema.validate('mon0', COMP['Ifname'], COMP) == []
