@@ -584,6 +584,120 @@ static void test_undelivered(void)
 }
 
 /* which counters each class moves */
+/*
+ * Two interfaces take the monitor frames of one adapter: its own and an added
+ * monitor vif, each with its own flag for frames with an FCS error. Each has
+ * a state of its own that sees every frame and holds what its own capture
+ * holds: a first MPDU it did not take opens nothing for it.
+ */
+static void test_interfaces(void)
+{
+	enum { IF = RTW_MON_AMPDU_IF, VIF = RTW_MON_AMPDU_VIF };
+	const unsigned int to_if = 1u << IF, to_vif = 1u << VIF, both = to_if | to_vif;
+	struct rtw_mon_ampdu st[RTW_MON_AMPDU_IFS];
+	struct rtw_mon_ampdu_out o[RTW_MON_AMPDU_IFS];
+	enum rtw_mon_ampdu_class c[RTW_MON_AMPDU_IFS];
+	struct rtw_mon_ampdu_frame h = head(), f = follower();
+	unsigned int k;
+
+	CHECK(RTW_MON_AMPDU_IFS == 2 && IF != VIF, "two interfaces, each with its own index");
+
+	/* a first MPDU with an FCS error that only one interface asked for, from either side */
+	for (k = 0; k < 2; k++) {
+		unsigned int took = k ? IF : VIF, other = k ? VIF : IF;
+
+		memset(st, 0, sizeof(st));
+		h = head();
+		h.crc_err = 1;
+		rtw_mon_ampdu_step_all(st, 0, &h, 1u << took, true, o, c);
+		CHECK(c[took] == RTW_MON_AMPDU_HEAD && c[other] == RTW_MON_AMPDU_HEAD && o[took].ref == 1 && o[other].ref == 1,
+		      "%u: a first MPDU is not one on both states, or not with one reference (%d %d, %u %u)", k, c[took], c[other], o[took].ref, o[other].ref);
+		rtw_mon_ampdu_step_all(st, 0, &f, both, true, o, c);
+		CHECK(c[took] == RTW_MON_AMPDU_HIT && o[took].have_phy && o[took].in_ampdu && o[took].ref == 1,
+		      "%u: the interface that took the first MPDU does not match its follower (%d)", k, c[took]);
+		CHECK(c[other] == RTW_MON_AMPDU_ORPHAN_NEW && !o[other].have_phy && !o[other].in_ampdu,
+		      "%u: the interface that did not take the first MPDU matches its follower (%d, in %d)", k, c[other], o[other].in_ampdu);
+		CHECK(!rtw_mon_ampdu_out_eq(&o[IF], &o[VIF]), "%u: the two interfaces' headers are taken for one", k);
+		rtw_mon_ampdu_step_all(st, 0, &f, both, true, o, c);
+		CHECK(c[took] == RTW_MON_AMPDU_HIT && c[other] == RTW_MON_AMPDU_ORPHAN, "%u: the second follower (%d %d)", k, c[took], c[other]);
+		/* a good first MPDU both take puts them in step again */
+		h.crc_err = 0;
+		rtw_mon_ampdu_step_all(st, 0, &h, both, true, o, c);
+		CHECK(c[IF] == RTW_MON_AMPDU_HEAD && c[VIF] == RTW_MON_AMPDU_HEAD && o[IF].ref == 2 && rtw_mon_ampdu_out_eq(&o[IF], &o[VIF]),
+		      "%u: a first MPDU both took gives them different headers", k);
+		rtw_mon_ampdu_step_all(st, 0, &f, both, true, o, c);
+		CHECK(c[IF] == RTW_MON_AMPDU_HIT && c[VIF] == RTW_MON_AMPDU_HIT && rtw_mon_ampdu_out_eq(&o[IF], &o[VIF]),
+		      "%u: a follower both took gives them different headers", k);
+	}
+
+	/* a frame with an FCS error of the open A-MPDU's PPDU that one interface does not take ends nothing for it */
+	memset(st, 0, sizeof(st));
+	h = head();
+	rtw_mon_ampdu_step_all(st, 0, &h, both, true, o, c);
+	f.crc_err = 1;
+	f.ta = TA_B;
+	rtw_mon_ampdu_step_all(st, 0, &f, to_vif, true, o, c);
+	CHECK(c[IF] == RTW_MON_AMPDU_NONE && c[VIF] == RTW_MON_AMPDU_NONE, "a frame with an FCS error matched (%d %d)", c[IF], c[VIF]);
+	f = follower();
+	rtw_mon_ampdu_step_all(st, 0, &f, both, true, o, c);
+	CHECK(c[IF] == RTW_MON_AMPDU_HIT && c[VIF] == RTW_MON_AMPDU_HIT, "a frame with an FCS error one interface did not take ended its A-MPDU (%d %d)", c[IF], c[VIF]);
+	/* and one of a new PPDU ends it for both */
+	f.crc_err = 1;
+	f.scrambler = 6;
+	rtw_mon_ampdu_step_all(st, 0, &f, to_vif, true, o, c);
+	f = follower();
+	rtw_mon_ampdu_step_all(st, 0, &f, both, true, o, c);
+	CHECK(c[IF] == RTW_MON_AMPDU_ORPHAN_NEW && c[VIF] == RTW_MON_AMPDU_ORPHAN_NEW,
+	      "a frame with an FCS error of a new PPDU one interface did not take did not end its A-MPDU (%d %d)", c[IF], c[VIF]);
+
+	/* a vif that comes up inside an A-MPDU holds no first MPDU of it; no session boundary is needed for that */
+	memset(st, 0, sizeof(st));
+	f = follower();
+	rtw_mon_ampdu_step_all(st, 0, &h, to_if, true, o, c);
+	rtw_mon_ampdu_step_all(st, 0, &f, to_if, true, o, c);
+	rtw_mon_ampdu_step_all(st, 0, &f, both, true, o, c);
+	CHECK(c[IF] == RTW_MON_AMPDU_HIT && c[VIF] == RTW_MON_AMPDU_ORPHAN_NEW && !o[VIF].in_ampdu,
+	      "a vif that came up inside an A-MPDU matches its follower (%d %d)", c[IF], c[VIF]);
+	/* and one that went down and came back finds no A-MPDU of before */
+	rtw_mon_ampdu_step_all(st, 0, &h, both, true, o, c);
+	rtw_mon_ampdu_step_all(st, 0, &f, to_if, true, o, c);
+	rtw_mon_ampdu_step_all(st, 0, &h, to_if, true, o, c);
+	rtw_mon_ampdu_step_all(st, 0, &f, both, true, o, c);
+	CHECK(c[IF] == RTW_MON_AMPDU_HIT && c[VIF] == RTW_MON_AMPDU_ORPHAN_NEW, "a vif that was down matches an A-MPDU it did not see begin (%d %d)", c[IF], c[VIF]);
+
+	/* a new session begins both states */
+	memset(st, 0, sizeof(st));
+	rtw_mon_ampdu_step_all(st, 0, &h, both, true, o, c);
+	rtw_mon_ampdu_step_all(st, 1, &f, both, true, o, c);
+	CHECK(c[IF] == RTW_MON_AMPDU_ORPHAN_NEW && c[VIF] == RTW_MON_AMPDU_ORPHAN_NEW, "a new session finds an A-MPDU of the one before (%d %d)", c[IF], c[VIF]);
+
+	/* the headers differ by what the rule gives, each field */
+	for (k = 0; k < 9; k++) {
+		struct rtw_mon_ampdu_out a, b;
+
+		memset(&a, 0, sizeof(a));
+		a.have_phy = 1;
+		a.in_ampdu = 1;
+		a.phy = head().phy;
+		a.ref = 7;
+		a.ch = 36;
+		b = a;
+		CHECK(rtw_mon_ampdu_out_eq(&a, &b), "two equal headers differ");
+		switch (k) {
+		case 0: b.have_phy = 0; break;
+		case 1: b.in_ampdu = 0; break;
+		case 2: b.ref = 8; break;
+		case 3: b.ch = 40; break;
+		case 4: b.phy.bw = 1; break;
+		case 5: b.phy.signal = -41; break;
+		case 6: b.phy.chain_mask = 0x1; break;
+		case 7: b.phy.chain_signal[2] = -46; break;
+		default: b.phy.chain_signal[3] = -50; break;
+		}
+		CHECK(!rtw_mon_ampdu_out_eq(&a, &b), "field %u: two headers that differ are taken for one", k);
+	}
+}
+
 static void test_counted(void)
 {
 	static const struct { enum rtw_mon_ampdu_class c; unsigned int want; const char *name; } t[] = {
@@ -942,6 +1056,76 @@ static void test_against_the_old_code(void)
 		CHECK(cnt[i] > 5000, "the random frames miss class %u (%lu of them)", i, cnt[i]);
 }
 
+/*
+ * Random frames to random sets of interfaces, which come and go and change
+ * their flags: each interface's class is the counting rule stated on its own
+ * over the frames it took (a first MPDU, or a first orphan, it did not take
+ * opens nothing for it), the two states give an A-MPDU one reference, and a
+ * frame both states class alike gets one header on both.
+ */
+static void test_random_interfaces(void)
+{
+	struct rtw_mon_ampdu st[RTW_MON_AMPDU_IFS];
+	struct model m[RTW_MON_AMPDU_IFS];
+	unsigned long n, split = 0, dropped = 0;
+	unsigned int up = 3, asked = 0, i;
+	u32 session = 0;
+
+	memset(st, 0, sizeof(st));
+	memset(m, 0, sizeof(m));
+	for (n = 0; n < 1000000; n++) {
+		struct rtw_mon_ampdu_frame f;
+		struct rtw_mon_ampdu_out o[RTW_MON_AMPDU_IFS];
+		enum rtw_mon_ampdu_class c[RTW_MON_AMPDU_IFS];
+		unsigned int to;
+		u32 r = rnd();
+
+		if ((r & 255) == 0)
+			up ^= 1u << ((r >> 8) & 1);
+		if (((r >> 9) & 63) == 0)
+			asked ^= 1u << ((r >> 15) & 1);
+		if (((r >> 16) & 1023) == 0) {
+			session++;
+			memset(m, 0, sizeof(m));
+		}
+		rnd_frame(&f, true);
+		/* a good frame goes to every interface that is up, one with an FCS error to those of them that asked */
+		to = f.crc_err ? up & asked : up;
+		rtw_mon_ampdu_step_all(st, session, &f, to, true, o, c);
+		for (i = 0; i < RTW_MON_AMPDU_IFS; i++) {
+			enum rtw_mon_ampdu_class want = model_step(&m[i], &f);
+			bool gone = !(to & (1u << i));
+
+			/* and now and then a frame an interface was to take is dropped after the step */
+			if (!gone && (rnd() & 31) == 0) {
+				rtw_mon_ampdu_undelivered(&st[i], c[i]);
+				gone = true;
+				dropped++;
+			}
+			if (gone && (want == RTW_MON_AMPDU_HEAD || want == RTW_MON_AMPDU_HEAD_NOBW))
+				m[i].ampdu.open = false;
+			if (gone && want == RTW_MON_AMPDU_ORPHAN_NEW)
+				m[i].run.open = false;
+			if (c[i] != want) {
+				CHECK(c[i] == want, "frame %lu, interface %u (to 0x%x): class %d, the counting rule stated on its own says %d", n, i, to, c[i], want);
+				return;
+			}
+		}
+		if (st[0].ref != st[1].ref || o[0].ref != o[1].ref) {
+			CHECK(0, "frame %lu: the interfaces' references part (%u %u)", n, st[0].ref, st[1].ref);
+			return;
+		}
+		if (c[0] != c[1]) {
+			split++;
+		} else if (!rtw_mon_ampdu_out_eq(&o[0], &o[1])) {
+			CHECK(0, "frame %lu: one class (%d) and two headers", n, c[0]);
+			return;
+		}
+	}
+	/* the sequence must have parted the two interfaces often, or it says little */
+	CHECK(split > 20000 && dropped > 20000, "the interfaces parted on %lu frames, %lu were dropped", split, dropped);
+}
+
 int main(void)
 {
 	test_own_and_head();
@@ -956,8 +1140,10 @@ int main(void)
 	test_unproven_head();
 	test_session();
 	test_undelivered();
+	test_interfaces();
 	test_counted();
 	test_against_the_old_code();
+	test_random_interfaces();
 	if (failures) {
 		printf("mon-ampdu-test: %d failure(s)\n", failures);
 		return 1;

@@ -148,6 +148,13 @@ enum rtw_mon_ampdu_cnt {
 	RTW_MON_AMPDU_CNT_NUM
 };
 
+/* the interfaces of an adapter that take its monitor frames, each with a state of its own */
+enum rtw_mon_ampdu_if {
+	RTW_MON_AMPDU_IF,	/* the adapter's own interface: ethtool -S counts what it takes */
+	RTW_MON_AMPDU_VIF,	/* the monitor interface added to it */
+	RTW_MON_AMPDU_IFS
+};
+
 /* the counters whose rows only a debug build has: a build without the rows does not move them */
 #define RTW_MON_AMPDU_CNT_DEBUG	((1u << RTW_MON_AMPDU_CNT_PHYST_NOBW) | (1u << RTW_MON_AMPDU_CNT_NOPHYST_SINGLE))
 
@@ -328,6 +335,56 @@ static inline void rtw_mon_ampdu_undelivered(struct rtw_mon_ampdu *st, enum rtw_
 		st->valid = 0;
 	else if (c == RTW_MON_AMPDU_ORPHAN_NEW)
 		st->orphan = 0;
+}
+
+/*
+ * rtw_mon_ampdu_step_all - take one frame through the rule for each interface
+ * @st: the adapter's states, RTW_MON_AMPDU_IFS of them (enum rtw_mon_ampdu_if)
+ * @session: as for rtw_mon_ampdu_begin()
+ * @f: the frame
+ * @to: the interfaces that take the frame, bit n for interface n
+ * @reuse: as for rtw_mon_ampdu_step()
+ * @out: gets what each interface's radiotap header takes from the rule
+ * @c: gets the class each interface's state gave the frame
+ *
+ * Call it once for every frame the monitor path delivers, in order. Every
+ * state sees every frame and holds what its own interface's capture holds:
+ * a frame an interface does not take (an FCS error it did not ask for, an
+ * interface that is down or absent) is one dropped after the step for it
+ * (rtw_mon_ampdu_undelivered()), whose PPDU still began on the air. So two
+ * interfaces with different FCS flags each get the matches of the first
+ * MPDUs they hold, and a vif that comes up or goes down needs no boundary:
+ * it finds no A-MPDU it did not see begin. A first MPDU opens its A-MPDU on
+ * every state alike (the step decides that from the frame alone), so an
+ * A-MPDU has one reference whichever interfaces hold it, and the headers of
+ * the interfaces differ only where their states do.
+ */
+static inline void rtw_mon_ampdu_step_all(struct rtw_mon_ampdu *st, u32 session, const struct rtw_mon_ampdu_frame *f,
+					  unsigned int to, bool reuse, struct rtw_mon_ampdu_out *out, enum rtw_mon_ampdu_class *c)
+{
+	unsigned int i;
+
+	for (i = 0; i < RTW_MON_AMPDU_IFS; i++) {
+		rtw_mon_ampdu_begin(&st[i], session);
+		c[i] = rtw_mon_ampdu_step(&st[i], f, reuse, &out[i]);
+		if (!(to & (1u << i)))
+			rtw_mon_ampdu_undelivered(&st[i], c[i]);
+	}
+}
+
+/* do two interfaces get one radiotap header from the rule? */
+static inline bool rtw_mon_ampdu_out_eq(const struct rtw_mon_ampdu_out *a, const struct rtw_mon_ampdu_out *b)
+{
+	unsigned int i;
+
+	if (a->have_phy != b->have_phy || a->in_ampdu != b->in_ampdu || a->ref != b->ref || a->ch != b->ch ||
+	    a->phy.bw != b->phy.bw || a->phy.signal != b->phy.signal || a->phy.chain_mask != b->phy.chain_mask)
+		return false;
+	for (i = 0; i < RTW_MON_AMPDU_CHAINS; i++) {
+		if (a->phy.chain_signal[i] != b->phy.chain_signal[i])
+			return false;
+	}
+	return true;
 }
 
 /* the counters a frame of class @c moves: bit n for enum rtw_mon_ampdu_cnt n */
