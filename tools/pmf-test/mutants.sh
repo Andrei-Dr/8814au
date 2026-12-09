@@ -188,6 +188,28 @@ mutant "ft: the event of an FT response frees a pointer nothing sets" $M \
 mutant "ft: the event of an FT reassociation frees a pointer nothing sets" rtw_mlme.c \
 	's/rtw_mfree\(\(u8 \*\)ft_evt_parms\.target_ap, ETH_ALEN\);/rtw_mfree((u8 *)pft_roam->ft_event.target_ap, ETH_ALEN);/'
 
+# the FT rules of rtw_pmf.h (built with CONFIG_RTW_80211R) and their places (ft_sites.awk)
+mutant "ft mfp: the station's own part not asked" $H \
+	's/return sta_takes_part && rsne_parsed && rsne_takes_part;/return rsne_parsed \&\& rsne_takes_part;/'
+mutant "ft mfp: an element that did not parse counts" $H \
+	's/return sta_takes_part && rsne_parsed && rsne_takes_part;/return sta_takes_part \&\& rsne_takes_part;/'
+mutant "ft mfp: the element's part not asked" $H \
+	's/return sta_takes_part && rsne_parsed && rsne_takes_part;/return sta_takes_part \&\& rsne_parsed;/'
+mutant "ft mfp: never" $H \
+	's/return sta_takes_part && rsne_parsed && rsne_takes_part;/return 0;/'
+mutant "ft mfp: a transition's entry left without the flag" rtw_mlme.c \
+	's/\t\tif \(rtw_ft_mfp\(padapter->securitypriv\.mfp_opt >= MFP_OPTIONAL, rsne_parsed, rsne_mfp >= MFP_OPTIONAL\)\)\n\t\t\tpsta->flags \|= WLAN_STA_MFP;\n\t\telse\n\t\t\tpsta->flags &= ~WLAN_STA_MFP;\n//'
+mutant "ft mfp: a flag an earlier association left kept" rtw_mlme.c \
+	's/\t\telse\n\t\t\tpsta->flags &= ~WLAN_STA_MFP;\n//'
+mutant "ft mfp: the element read without its parse" rtw_mlme.c \
+	's/\t\t\trsne_parsed = rsne && rsne_len > 0\n\t\t\t\t&& rtw_parse_wpa2_ie\(rsne, rsne_len \+ 2, NULL, NULL, NULL, &rsne_mfp\) == _SUCCESS;/\t\t\trsne_parsed = rsne != NULL;/'
+mutant "ft mfp: the join's copy (this station's own elements) read for the AP's part" rtw_mlme.c \
+	's/rsne = rtw_get_ie\(target->network\.IEs \+ _BEACON_IE_OFFSET_, WLAN_EID_RSN, &rsne_len,\n\t\t\t\ttarget->network\.IELength - _BEACON_IE_OFFSET_\);/rsne = rtw_get_ie(pnetwork->IEs + _BEACON_IE_OFFSET_, WLAN_EID_RSN, &rsne_len,\n\t\t\t\tpnetwork->IELength - _BEACON_IE_OFFSET_);/'
+mutant "ft mfp: the scanned queue searched without its lock" rtw_mlme.c \
+	's/\t\t_enter_critical_bh\(&pmlmepriv->scanned_queue\.lock, &irqL\);\n(\t\ttarget = _rtw_find_network)/$1/'
+mutant "ft mfp: a target with no scanned entry dereferenced" rtw_mlme.c \
+	's/if \(target && target->network\.IELength > _BEACON_IE_OFFSET_\) \{/if (target->network.IELength > _BEACON_IE_OFFSET_) {/'
+
 echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"
 [ "$fail" -eq 0 ]

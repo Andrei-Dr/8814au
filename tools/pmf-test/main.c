@@ -253,12 +253,32 @@ static void test_sa_query_answer_meets_retry(void)
 	}
 }
 
+/*
+ * rtw_ft_mfp(): a fast transition's link protects its management frames when
+ * this station and the association's RSN element both take part, and only
+ * then; an element that did not parse counts for nothing.
+ */
+static void test_ft_mfp(void)
+{
+	int sta, parsed, rsne;
+
+	for (sta = 0; sta < 2; sta++)
+		for (parsed = 0; parsed < 2; parsed++)
+			for (rsne = 0; rsne < 2; rsne++)
+				CHECK(!!rtw_ft_mfp(sta, parsed, rsne) == (sta && parsed && rsne),
+				      "station %d, element parsed %d, element %d: MFP %d", sta, parsed, rsne,
+				      rtw_ft_mfp(sta, parsed, rsne));
+	/* the roam of the review: both take part, the flag is set */
+	CHECK(rtw_ft_mfp(1, 1, 1), "a transition between two protecting APs leaves the link unprotected");
+}
+
 int main(void)
 {
 	test_rx_checked();
 	test_sa_query_answer();
 	test_sa_query_retry();
 	test_sa_query_answer_meets_retry();
+	test_ft_mfp();
 
 	printf("pmf-test: %lu checks, %lu failures\n", t_checks, t_failures);
 	return t_failures ? 1 : 0;

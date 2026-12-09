@@ -17,7 +17,7 @@ OSDEP ?= ../../os_dep/linux
 
 SAN := -fsanitize=address,undefined -fno-sanitize-recover=all
 WARN := -Wall -Wextra -Werror -Wshadow
-CFLAGS := -std=gnu11 -O1 -g -fno-omit-frame-pointer $(WARN) $(SAN) -iquote $(INC)
+CFLAGS := -std=gnu11 -O1 -g -fno-omit-frame-pointer $(WARN) $(SAN) -iquote $(INC) -DCONFIG_RTW_80211R
 OUT := pmf_test
 
 .PHONY: check wiring ft-sites mutants clean
@@ -39,7 +39,10 @@ $(OUT): main.c $(INC)/rtw_pmf.h
 # fixed bytes, none when the kept length does not reach there.
 # rtw_ft_report_evt() and rtw_ft_reassoc_event_callback() free the address
 # block they allocated for the event, not a pointer nothing sets.
-ft-sites: $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c
+# ft_sites.awk: rtw_ft_update_stainfo() sets the target AP's MFP flag by
+# rtw_ft_mfp(). The test binary is built with CONFIG_RTW_80211R, so that it
+# runs that rule of rtw_pmf.h.
+ft-sites: ft_sites.awk $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c
 	@awk '/^unsigned int OnAction_ft\(/ { p = 1 } \
 	     p && /^\t\t\tif \(ft_ie_len < 2 \|\| !_rtw_memcmp\(&pft_roam->mdid, pie\+2, 2\)\) \{$$/ { mdid = 1 } \
 	     p && /_rtw_memcmp\(&pft_roam->mdid,/ { m++ } \
@@ -69,6 +72,7 @@ ft-sites: $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c
 	     p && /^}/ { exit } \
 	     END { exit !(ok && !bad) }' $(CORE)/rtw_mlme.c || \
 		{ echo "ft-sites: an FT event does not free the address block it allocated"; exit 1; }
+	@awk -f ft_sites.awk $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c
 
 # validate_mgmt_protect() decides by rtw_pmf_rx_checked() whether a received
 # management frame is held to the protection rules, from the BIP key, the

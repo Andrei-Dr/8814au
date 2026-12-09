@@ -2728,6 +2728,13 @@ void rtw_ft_update_stainfo(_adapter *padapter, WLAN_BSSID_EX *pnetwork)
 	struct sta_priv		*pstapriv = &padapter->stapriv;
 	struct sta_info		*psta = NULL;
 	unsigned long flags;
+	struct mlme_priv *pmlmepriv = &padapter->mlmepriv;
+	struct wlan_network *target;
+	_irqL irqL;
+	u8 *rsne;
+	sint rsne_len = 0;
+	u8 rsne_mfp = MFP_NO;
+	bool rsne_parsed;
 
 	psta = rtw_get_stainfo(pstapriv, pnetwork->MacAddress);
 	if (psta == NULL)
@@ -2746,6 +2753,32 @@ void rtw_ft_update_stainfo(_adapter *padapter, WLAN_BSSID_EX *pnetwork)
 		/* the port closed with the key zeroed, under the locks a frame is bound and its session ends under */
 		rtw_sta_pairwise_key_forget(padapter, psta);
 		_rtw_memset(padapter->securitypriv.grp_rx_key, 0, sizeof(padapter->securitypriv.grp_rx_key));
+
+		/*
+		 * The association's management frame protection (rtw_ft_mfp()):
+		 * this station takes part, and the target AP does by the RSN
+		 * element of its scanned entry. pnetwork is the join's copy
+		 * (join_cmd_hdl()), whose elements are this station's own
+		 * (rtw_joinbss_cmd(), rtw_restruct_sec_ie()), not the AP's. The
+		 * join keeps this entry's flags for the roam, so the flag is set,
+		 * or cleared on an entry an earlier association left it on, here,
+		 * before any frame of the link. No scanned entry for the target:
+		 * its part is not known, and the flag is cleared.
+		 */
+		rsne_parsed = false;
+		_enter_critical_bh(&pmlmepriv->scanned_queue.lock, &irqL);
+		target = _rtw_find_network(&pmlmepriv->scanned_queue, pnetwork->MacAddress);
+		if (target && target->network.IELength > _BEACON_IE_OFFSET_) {
+			rsne = rtw_get_ie(target->network.IEs + _BEACON_IE_OFFSET_, WLAN_EID_RSN, &rsne_len,
+				target->network.IELength - _BEACON_IE_OFFSET_);
+			rsne_parsed = rsne && rsne_len > 0
+				&& rtw_parse_wpa2_ie(rsne, rsne_len + 2, NULL, NULL, NULL, &rsne_mfp) == _SUCCESS;
+		}
+		_exit_critical_bh(&pmlmepriv->scanned_queue.lock, &irqL);
+		if (rtw_ft_mfp(padapter->securitypriv.mfp_opt >= MFP_OPTIONAL, rsne_parsed, rsne_mfp >= MFP_OPTIONAL))
+			psta->flags |= WLAN_STA_MFP;
+		else
+			psta->flags &= ~WLAN_STA_MFP;
 
 		/*
 		 * The cipher under tx_key_lock, the lock a frame's cipher and

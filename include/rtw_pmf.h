@@ -175,4 +175,27 @@ static inline int rtw_sa_query_answer(struct rtw_sa_query *q, int live, u16 tid)
 	return 0;
 }
 
+#ifdef CONFIG_RTW_80211R
+/*
+ * Fast BSS transition (CONFIG_RTW_80211R, built by no default
+ * configuration; tools/pmf-test builds with it).
+ *
+ * rtw_ft_mfp - whether the association a fast transition makes protects its
+ * management frames (WLAN_STA_MFP of the target AP's entry): both sides take
+ * part, this station (securitypriv.mfp_opt at least optional) and the target
+ * AP (the RSN element of its scanned entry parsed, its MFP capability at
+ * least optional); the join's copy of the network carries this station's own
+ * elements, not the AP's (rtw_joinbss_cmd()). The transition makes
+ * the target's entry before the join (rtw_ft_update_stainfo()) and the join
+ * leaves such an entry's flags as they are, so the flag is the
+ * transition's to set: without it the link sent its robust management frames
+ * in the clear, and took unprotected deauthentication, disassociation and
+ * robust action frames, for as long as it lasted.
+ */
+static inline int rtw_ft_mfp(int sta_takes_part, int rsne_parsed, int rsne_takes_part)
+{
+	return sta_takes_part && rsne_parsed && rsne_takes_part;
+}
+#endif /* CONFIG_RTW_80211R */
+
 #endif /* __RTW_PMF_H__ */
