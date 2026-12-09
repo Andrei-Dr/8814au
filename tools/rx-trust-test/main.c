@@ -264,12 +264,37 @@ static void test_session(void)
 	CHECK(rtw_rx_in_session(rtw_rx_trust(1, 1, 1)));
 }
 
+/*
+ * Reassembly. The peer's MSDU waits for its next fragment; a fragment that
+ * anyone could have sent, or a recorded one sent again, must not come near
+ * it. Nothing of the peer's is at stake when the queue is empty or what
+ * waits in it is not trusted itself.
+ */
+static void test_fragment_joins(void)
+{
+	int q;
+
+	for (q = 0; q < 2; q++) {
+		CHECK(rtw_rx_frag_joins(RTW_RX_TRUSTED, q));
+		CHECK(rtw_rx_frag_joins(RTW_RX_UNVOUCHED, q) == !q);
+		CHECK(rtw_rx_frag_joins(RTW_RX_STALE, q) == !q);
+	}
+	/* a link without a key: every fragment joins */
+	CHECK(rtw_rx_frag_joins(rtw_rx_trust(0, 0, 0), 0));
+	/* the forged first fragment that would abandon the peer's MSDU, and the recorded one */
+	CHECK(!rtw_rx_frag_joins(rtw_rx_trust(0, 1, 0), 1));
+	CHECK(!rtw_rx_frag_joins(rtw_rx_trust(1, 1, 1), 1));
+	/* the peer's own next fragment */
+	CHECK(rtw_rx_frag_joins(rtw_rx_trust(1, 1, 0), 1));
+}
+
 int main(void)
 {
 	int a, b;
 
 	test_trust_every_input();
 	test_session();
+	test_fragment_joins();
 	test_dup_every_state();
 	test_init();
 	for (a = 0; a < 2; a++) {

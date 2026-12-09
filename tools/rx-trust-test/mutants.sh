@@ -85,6 +85,16 @@ mutant "a stale frame goes past the session, uncounted there" \
 	's/return trust != RTW_RX_UNVOUCHED;/return trust == RTW_RX_TRUSTED;/'
 mutant "only an unvouched frame takes part in the session" \
 	's/return trust != RTW_RX_UNVOUCHED;/return trust == RTW_RX_UNVOUCHED;/'
+mutant "every fragment joins" \
+	's/return trust == RTW_RX_TRUSTED \|\| !queued_trusted;/return 1;/'
+mutant "an untrusted fragment is refused where nothing of the peer waits" \
+	's/return trust == RTW_RX_TRUSTED \|\| !queued_trusted;/return trust == RTW_RX_TRUSTED;/'
+mutant "no fragment joins an MSDU of the peer" \
+	's/return trust == RTW_RX_TRUSTED \|\| !queued_trusted;/return !queued_trusted;/'
+mutant "a stale fragment joins an MSDU of the peer" \
+	's/return trust == RTW_RX_TRUSTED \|\| !queued_trusted;/return trust != RTW_RX_UNVOUCHED || !queued_trusted;/'
+mutant "an unvouched fragment joins an MSDU of the peer" \
+	's/return trust == RTW_RX_TRUSTED \|\| !queued_trusted;/return trust != RTW_RX_STALE || !queued_trusted;/'
 
 rm -rf "$tmp"
 echo "mutants: $((total - fail)) of $total killed"

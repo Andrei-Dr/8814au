@@ -2915,6 +2915,15 @@ static void recvframe_defrag_q_drop(_adapter *adapter, _queue *defrag_q)
 	rtw_rx_drop(&adapter->recvpriv, RTW_RX_DROP_DEFRAG);
 }
 
+/* whether the MSDU being reassembled in defrag_q, if any, began with a trusted fragment (defrag_q->lock held) */
+static int recvframe_defrag_q_trusted(_queue *defrag_q)
+{
+	if (_rtw_queue_empty(defrag_q) == _TRUE)
+		return 0;
+
+	return LIST_CONTAINOR(get_next(get_list_head(defrag_q)), union recv_frame, u)->u.hdr.trust == RTW_RX_TRUSTED;
+}
+
 /*
  * Whether a non-first fragment is the next one of the MSDU queued in
  * defrag_q: same transmitter, frame type, sequence number and protection,
@@ -3025,6 +3034,19 @@ union recv_frame *recvframe_chk_defrag(PADAPTER padapter, union recv_frame *prec
 	if (!rtw_sta_session_same(READ_ONCE(psta->session), session)) {
 		_exit_critical_bh(&pdefrag_q->lock, &irqL);
 		rtw_rx_drop(&padapter->recvpriv, RTW_RX_DROP_ASSOC_END);
+		rtw_free_recvframe(precv_frame, pfree_recv_queue);
+		return NULL;
+	}
+
+	/*
+	 * Not a fragment of the peer (rtw_rx_frag_joins()), and an MSDU of the
+	 * peer is being reassembled: refused for what it is, and the MSDU's
+	 * fragments wait on. Below it would end that MSDU, as a first fragment
+	 * or as one that does not continue it.
+	 */
+	if (!rtw_rx_frag_joins(pfhdr->trust, recvframe_defrag_q_trusted(pdefrag_q))) {
+		_exit_critical_bh(&pdefrag_q->lock, &irqL);
+		rtw_rx_drop(&padapter->recvpriv, pfhdr->trust == RTW_RX_STALE ? RTW_RX_DROP_REPLAY : RTW_RX_DROP_PLAINTEXT);
 		rtw_free_recvframe(precv_frame, pfree_recv_queue);
 		return NULL;
 	}

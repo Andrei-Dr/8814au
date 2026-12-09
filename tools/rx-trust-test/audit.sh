@@ -23,7 +23,13 @@
 #   4. recv_indicatepkt_reorder() asks rtw_rx_in_session() of that trust
 #      before it takes the queue lock or lets the window judge the frame,
 #      and a frame that is not in the session leaves as a frame of a TID
-#      without one does: not queued, not dropped there.
+#      without one does: not queued, not dropped there;
+#   5. recvframe_chk_defrag() asks rtw_rx_frag_joins() of that trust and of
+#      what waits in the station's queue (recvframe_defrag_q_trusted(): the
+#      trust of the first fragment queued), under the queue's lock,
+#      before a first fragment may abandon the queue or a later one is held
+#      against it; a fragment that does not join is counted for what it is
+#      (a replay, or unprotected data) and freed, and the queue is left.
 #
 # Environment: ROOT (the driver source tree, default ../..), so that the
 # negative tests can run the audit on scratch trees.
@@ -156,6 +162,30 @@ audit() {
 		bad=1
 	}
 
+	# 5. reassembly: asked under the lock, before the queue can be abandoned
+	b=$(body "$recv" recvframe_chk_defrag)
+	echo "$b" | awk '
+		/_enter_critical_bh\(&pdefrag_q->lock, &irqL\);/ { l = NR }
+		/if \(!rtw_rx_frag_joins\(pfhdr->trust, recvframe_defrag_q_trusted\(pdefrag_q\)\)\) \{/ { j = NR; in_j = 1 }
+		in_j && /_exit_critical_bh\(&pdefrag_q->lock, &irqL\);/ { x = 1 }
+		in_j && /rtw_rx_drop\(&padapter->recvpriv, pfhdr->trust == RTW_RX_STALE \? RTW_RX_DROP_REPLAY : RTW_RX_DROP_PLAINTEXT\);/ { d = 1 }
+		in_j && /rtw_free_recvframe\(precv_frame, pfree_recv_queue\);/ { f = 1 }
+		in_j && /return NULL;/ { r = 1 }
+		in_j && /recvframe_defrag_q_drop\(/ { q = 1 }
+		in_j && /^\t\}/ { in_j = 0 }
+		/recvframe_defrag_q_drop\(padapter, pdefrag_q\);/ { if (!a) a = NR }
+		/recvframe_defrag_continues\(/ { if (!c) c = NR }
+		END { exit !(l && j && a && c && l < j && j < a && j < c && x && d && f && r && !q) }' || {
+		echo "recvframe_chk_defrag(): a fragment that does not join must be counted, freed and leave the queue alone, under the lock and before the queue can be abandoned"
+		bad=1
+	}
+	b=$(body "$recv" recvframe_defrag_q_trusted)
+	if ! echo "$b" | grep -Fq 'if (_rtw_queue_empty(defrag_q) == _TRUE)' ||
+	   ! echo "$b" | grep -Fq 'return LIST_CONTAINOR(get_next(get_list_head(defrag_q)), union recv_frame, u)->u.hdr.trust == RTW_RX_TRUSTED;'; then
+		echo "recvframe_defrag_q_trusted() must answer with the trust of the first fragment queued, and no for an empty queue"
+		bad=1
+	fi
+
 	return $bad
 }
 
@@ -249,6 +279,32 @@ negative "the session is asked after the window has judged the frame" \
 	's/(\tif \(!rtw_rx_in_session\(prframe->u.hdr.trust\)\)\n\t\tgoto _success_exit;\n)(.*?\tact = check_indicate_seq\([^\n]*\n)/$2$1/s'
 negative "the session is asked about a trust that is not the frame'\''s" \
 	's/if \(!rtw_rx_in_session\(prframe->u.hdr.trust\)\)/if (!rtw_rx_in_session(RTW_RX_TRUSTED))/'
+guard='\tif \(!rtw_rx_frag_joins\(pfhdr->trust, recvframe_defrag_q_trusted\(pdefrag_q\)\)\) \{\n\t\t_exit_critical_bh\(&pdefrag_q->lock, &irqL\);\n\t\trtw_rx_drop\([^\n]*\n\t\trtw_free_recvframe\(precv_frame, pfree_recv_queue\);\n\t\treturn NULL;\n\t\}\n\n'
+
+negative "any fragment may end the MSDU being reassembled" \
+	"s/$guard//"
+negative "a first fragment abandons the queue before it is asked" \
+	"s/($guard)(\tif \(fragnum == 0\) \{\n.*?\n\t\}\n)/\$2\$1/s"
+negative "a refused fragment takes the queue with it" \
+	's/(recvframe_defrag_q_trusted\(pdefrag_q\)\)\) \{\n)/$1\t\trecvframe_defrag_q_drop(padapter, pdefrag_q);\n/'
+negative "a refused fragment is counted nowhere" \
+	's/\t\trtw_rx_drop\(&padapter->recvpriv, pfhdr->trust == RTW_RX_STALE \? RTW_RX_DROP_REPLAY : RTW_RX_DROP_PLAINTEXT\);\n//'
+negative "a refused fragment is not freed" \
+	's/(RTW_RX_DROP_REPLAY : RTW_RX_DROP_PLAINTEXT\);\n)\t\trtw_free_recvframe\(precv_frame, pfree_recv_queue\);\n/$1/'
+negative "a refused fragment goes on into the queue" \
+	's/(RTW_RX_DROP_REPLAY : RTW_RX_DROP_PLAINTEXT\);\n\t\trtw_free_recvframe\(precv_frame, pfree_recv_queue\);\n)\t\treturn NULL;\n/$1/'
+negative "the queue is asked about with its lock given back" \
+	's/(\tif \(!rtw_rx_frag_joins\(pfhdr->trust, recvframe_defrag_q_trusted\(pdefrag_q\)\)\) \{\n)(\t\t_exit_critical_bh\(&pdefrag_q->lock, &irqL\);\n)/$2$1/'
+negative "the queue is never taken for the peer'\''s" \
+	's/rtw_rx_frag_joins\(pfhdr->trust, recvframe_defrag_q_trusted\(pdefrag_q\)\)/rtw_rx_frag_joins(pfhdr->trust, 0)/'
+negative "every fragment is taken for trusted" \
+	's/rtw_rx_frag_joins\(pfhdr->trust, recvframe_defrag_q_trusted/rtw_rx_frag_joins(RTW_RX_TRUSTED, recvframe_defrag_q_trusted/'
+negative "an empty queue is asked for its first fragment" \
+	's/(static int recvframe_defrag_q_trusted\(_queue \*defrag_q\)\n\{\n)\tif \(_rtw_queue_empty\(defrag_q\) == _TRUE\)\n\t\treturn 0;\n\n/$1/'
+negative "the queue is judged by its first fragment'\''s cipher, not its trust" \
+	's/u.hdr.trust == RTW_RX_TRUSTED;/u.hdr.attrib.encrypt != _NO_PRIVACY_;/'
+negative "a queue that began with a recorded fragment is taken for the peer'\''s" \
+	's/u.hdr.trust == RTW_RX_TRUSTED;/u.hdr.trust != RTW_RX_UNVOUCHED;/'
 
 echo "rx-trust audit: $((total - fail)) of $total negative tests fail the audit"
 [ "$fail" = 0 ]

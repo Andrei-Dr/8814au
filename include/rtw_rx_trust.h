@@ -7,9 +7,10 @@
  *
  * What is kept for the frames still to come decides what happens to them:
  * the sequence number last received from the peer makes the next frame with
- * that number a duplicate, and the reorder window of a block ack session
- * drops what arrives behind it. So only a frame that is known to come from
- * the peer may write either. The transmitter address proves nothing: anyone
+ * that number a duplicate, the reorder window of a block ack session drops
+ * what arrives behind it, and a fragment that does not continue the MSDU
+ * being reassembled ends it. So only a frame that is known to come from the
+ * peer may change any of them. The transmitter address proves nothing: anyone
  * can write it into a frame, and the MAC acknowledges such a frame like any
  * other. On a link with a key a frame comes from the peer when it was
  * protected with the key and passed decryption, and it is new when its
@@ -99,6 +100,21 @@ static inline int rtw_rx_dup(struct rtw_rx_dup *m, enum rtw_rx_trust trust, int 
 static inline int rtw_rx_in_session(enum rtw_rx_trust trust)
 {
 	return trust != RTW_RX_UNVOUCHED;
+}
+
+/*
+ * Whether a fragment may come near the MSDU of its transmitter that is being
+ * reassembled. queued_trusted: there is one, and it began with a trusted
+ * fragment: it is the peer's. Only a trusted fragment may continue or
+ * replace such an MSDU; any other is refused and leaves it as it is. Where
+ * nothing waits, or what waits is not trusted itself (the key handshake,
+ * fragmented, while the link already has its key; a recorded MSDU sent
+ * again), there is nothing of the peer's to guard, and what is put together
+ * there is judged when it is delivered, as any MSDU is.
+ */
+static inline int rtw_rx_frag_joins(enum rtw_rx_trust trust, int queued_trusted)
+{
+	return trust == RTW_RX_TRUSTED || !queued_trusted;
 }
 
 #endif /* __RTW_RX_TRUST_H__ */
