@@ -163,11 +163,27 @@ def _live_channel(ctx, wiphy, freq, width, center_freq1):
     return center
 
 
+def _request_width(width):
+    """(MHz, no-HT) for WIDTH as the op takes it: MHz, or a width word iface.info reports, so a read or a previous
+    can be written back. 20_noht is 20 MHz without HT; a word that is a number is that many MHz; any other word
+    (80p80) needs a second center frequency, which this op does not take."""
+    if isinstance(width, int):
+        return width, False
+    if width == '20_noht':
+        return 20, True
+    if width.isdigit():
+        return int(width), False
+    raise Rtl8814auError('invalid_argument', 'a %s channel needs a second center frequency, which iface.set_channel '
+                         'does not take; nothing was sent' % width,
+                         hint='a width in MHz this adapter offers: adapter.capabilities bands.<band>.widths')
+
+
 @op('iface.set_channel')
 def iface_set_channel(ctx, ifname, freq, width=20, center_freq1=None):
     live = ctx.live
     m = ctx.manifest
     i = live.iface(ifname)
+    width, noht = _request_width(width)
     center = _live_channel(ctx, i['wiphy'], freq, width, center_freq1)
     now = live.refresh_iface(ifname)
     before = _channel(m, now)
@@ -177,7 +193,8 @@ def iface_set_channel(ctx, ifname, freq, width=20, center_freq1=None):
         return Result(result, changed=False, previous=before)
     ctx.nl80211('NL80211_CMD_SET_CHANNEL', {
         'NL80211_ATTR_IFINDEX': now['ifindex'], 'NL80211_ATTR_WIPHY_FREQ': freq,
-        'NL80211_ATTR_CHANNEL_WIDTH': m.value('nl80211_chan_width', _chan_width(ctx, i['wiphy'], freq, width)),
+        'NL80211_ATTR_CHANNEL_WIDTH': m.value('nl80211_chan_width', 'NL80211_CHAN_WIDTH_20_NOHT' if noht
+                                              else _chan_width(ctx, i['wiphy'], freq, width)),
         'NL80211_ATTR_CENTER_FREQ1': center})
     if not ctx.dry_run:
         # the driver answers 0 whatever its channel command did: what counts is the channel it reports now

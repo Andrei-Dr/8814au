@@ -321,7 +321,7 @@
       "params": [
         {"name": "ifname", "required": true, "schema": {"$ref": "#/components/schemas/Ifname"}},
         {"name": "freq", "required": true, "schema": {"$ref": "#/components/schemas/Freq"}},
-        {"name": "width", "required": false, "schema": {"type": "integer", "default": 20, "description": "MHz", "x-live": "the widths this adapter offers on the band: adapter.capabilities bands.<band>.widths"}},
+        {"name": "width", "required": false, "schema": {"anyOf": [{"type": "integer"}, {"$ref": "#/components/schemas/ChanWidth"}], "default": 20, "description": "MHz, or a width word iface.info reports (20_noht: 20 MHz without HT), so a read or a previous can be written back", "x-live": "the widths this adapter offers on the band: adapter.capabilities bands.<band>.widths"}},
         {"name": "center_freq1", "required": false, "schema": {"$ref": "#/components/schemas/Freq"},
          "description": "Needed for 40 MHz on 2.4 GHz; on 5 GHz the SDK takes the standard 40, 80 and 160 MHz blocks (IEEE 802.11 channelization)."}
       ],
@@ -387,6 +387,7 @@
       "Iftype": {"enum": ["unspecified", "adhoc", "station", "ap", "ap_vlan", "wds", "monitor", "mesh_point",
                           "p2p_client", "p2p_go", "p2p_device", "ocb", "nan"], "x-uapi-enum": "nl80211_iftype",
                  "description": "nl80211's interface types; which ones an adapter takes is its own to say (adapter.capabilities iftypes, checked at call time)"},
+      "ChanWidth": {"enum": ["20_noht", "20", "40", "80", "80p80", "160", "5", "10", "1", "2", "4", "8", "16", "320"], "x-uapi-enum": "nl80211_chan_width", "description": "nl80211's channel widths as iface.info writes a word (MHz where the name is a number); which ones an adapter offers is its own to say (adapter.capabilities bands.<band>.widths)"},
       "MonitorFlag": {"enum": ["fcsfail", "plcpfail", "control", "other_bss", "cook_frames", "active"], "x-uapi-enum": "nl80211_mntr_flags",
                       "description": "nl80211's monitor flags; which ones the loaded driver reads is its build's to say (monitor.profile flags, checked at call time)"},
       "Identity": {

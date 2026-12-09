@@ -142,6 +142,27 @@ def test_no_40_when_the_adapter_is_40_mhz_intolerant():
     assert W(fake.FakeTransport(), M).channels(85)['5ghz']['widths'] == [20]
 
 
+def test_a_width_iface_info_reports_can_be_written_back():
+    # the recorded wlan0 reads 2437 MHz, width "20_noht": that read (or a previous) is a valid request
+    env, _ = call('iface.info', {'ifname': 'wlan0'})
+    info = env['result']
+    assert info['width'] == '20_noht'
+    env, t = call('iface.set_channel', {'ifname': 'wlan0', 'freq': info['freq'], 'width': info['width']})
+    assert env['ok'] is True and env['changed'] is False and t.sent == []
+    env, t = call('iface.set_channel', {'ifname': 'wlan0', 'freq': 2412, 'width': '20_noht'})
+    assert env['ok'] is True and t.sent[0]['attrs']['NL80211_ATTR_CHANNEL_WIDTH'] == \
+        M.value('nl80211_chan_width', 'NL80211_CHAN_WIDTH_20_NOHT')
+    env, t = call('iface.set_channel', {'ifname': 'wlan0', 'freq': 5180, 'width': '80'})
+    assert env['ok'] is True and env['result']['width'] == 80
+
+
+def test_a_width_word_this_op_cannot_set_is_refused_before_sending():
+    env, t = call('iface.set_channel', {'ifname': 'wlan0', 'freq': 5180, 'width': '80p80'})
+    assert env['error']['code'] == 'invalid_argument' and t.sent == [] and 'center' in env['error']['message']
+    env, t = call('iface.set_channel', {'ifname': 'wlan0', 'freq': 5180, 'width': 'wide'})
+    assert env['error']['code'] == 'invalid_argument' and t.sent == []
+
+
 def _widths(band, attrs):
     """The widths channels() offers for one band of a wiphy with ATTRS (nl80211_band_attr names)."""
     from rtl8814au.discovery import Live as L
