@@ -14,9 +14,11 @@ M = load()
 HERE = os.path.dirname(os.path.abspath(__file__))
 # The modeled answers as of the first recordings. An id leaves this set when its recording lands; one is never
 # added here without a review saying why no recording can cover it.
+# (write_ack and files_links_stats were split into one id per modeled answer: review M14)
 PINNED = {'get_interface_by_ifindex', 'get_interface_enodev', 'get_interface_station', 'get_interface_channel',
-          'get_interface_no_channel', 'get_interface_vif', 'wiphy_variant', 'foreign_wiphy', 'write_ack',
-          'write_eperm', 'files_links_stats'}
+          'get_interface_no_channel', 'get_interface_vif', 'wiphy_variant', 'foreign_wiphy', 'write_ack_set_interface',
+          'write_ack_set_channel', 'write_ack_new_interface', 'write_ack_del_interface', 'write_eperm', 'files',
+          'link_state', 'ethtool_values', 'fcsfail_gauges'}
 
 
 def owed():
@@ -47,7 +49,7 @@ def test_the_recorded_adapter_reads_with_nothing_modeled_in_nl80211():
                      ('iface.list', {'adapter': 'phy0'})):
         assert c.call(op, args)['ok'] is True, op
     # the other driver's wiphy is in every dump (foreign_wiphy); the rest came from recordings
-    assert t.modeled <= {'files_links_stats', 'foreign_wiphy'}, t.modeled
+    assert t.modeled <= {'files', 'foreign_wiphy'}, t.modeled
 
 
 def test_a_station_is_modeled_and_says_so():

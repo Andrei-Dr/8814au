@@ -19,10 +19,11 @@ import recorded
 from rtl8814au.manifest import load
 from rtl8814au.transport import Transport, TransportError
 
-IFTYPE = {'station': 2, 'ap': 3, 'monitor': 6, 'adhoc': 1}
-IFTYPE_NAME = dict((v, k) for k, v in IFTYPE.items())
 WIPHY, PHY, IFINDEX = 85, 'phy0', 152  # the recorded adapter
 _M = load()
+# nl80211's interface types by name, from the vendored uAPI names (no number typed by hand)
+IFTYPE = dict((n[len('NL80211_IFTYPE_'):].lower(), v) for n, v in _M.enums['nl80211_iftype']
+              if n.startswith('NL80211_IFTYPE_'))
 REC = recorded.Recordings(_M)
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'owed.json'), encoding='utf-8') as _f:
     OWED = frozenset(x['id'] for x in json.load(_f)['owed'])
@@ -128,19 +129,19 @@ class FakeTransport(Transport):
     # sysfs and procfs
     def read(self, path):
         self._file(path)
-        self.model('files_links_stats')
+        self.model('files')
         v = self.w['files'].get(path)
         return v if v is None or not v.startswith('/sys/') else None
 
     def realpath(self, path):
         self._file(path)
-        self.model('files_links_stats')
+        self.model('files')
         v = self.w['files'].get(path)
         return v if v is not None and v.startswith('/sys/') else None
 
     def listdir(self, path):
         self._file(path)
-        self.model('files_links_stats')
+        self.model('files')
         pre = path.rstrip('/') + '/'
         names = sorted(set(p[len(pre):].split('/')[0] for p in self.w['files'] if p.startswith(pre)))
         return names or None
@@ -151,7 +152,7 @@ class FakeTransport(Transport):
 
     def euid(self):
         self.calls.append(('procfs', '/proc/self/status'))
-        self.model('files_links_stats')
+        self.model('files')
         return self.w.get('uid', 0)
 
     # nl80211: wiphys
@@ -254,7 +255,7 @@ class FakeTransport(Transport):
             raise TransportError(errno.EPERM, 'Operation not permitted')
         if cmd == 'NL80211_CMD_SET_INTERFACE':
             n, i = self._iface(attrs['NL80211_ATTR_IFINDEX'])
-            self.model('write_ack')
+            self.model('write_ack_set_interface')
             was = i['iftype']
             if 'NL80211_ATTR_MNTR_FLAGS' in attrs and attrs.get('NL80211_ATTR_IFTYPE', was) != 6:
                 # nl80211_parse_mon_options answers EINVAL: the op's precondition keeps it from being sent
@@ -274,7 +275,7 @@ class FakeTransport(Transport):
             if not up or any(x['iftype'] != 6 for x in up):
                 # cfg80211_has_monitors_only fails (EBUSY in the kernel): the op's precondition keeps it from being sent
                 raise AssertionError('fake: SET_CHANNEL unless monitors only are up has no recorded kernel answer')
-            self.model('write_ack')
+            self.model('write_ack_set_channel')
             i['freq'] = attrs['NL80211_ATTR_WIPHY_FREQ']
             i['width'] = attrs.get('NL80211_ATTR_CHANNEL_WIDTH')
             i['center_freq1'] = attrs.get('NL80211_ATTR_CENTER_FREQ1')
@@ -283,7 +284,7 @@ class FakeTransport(Transport):
             if any(i.get('vif') for i in self.w['ifaces'].values()):
                 # the driver's EBUSY for a second vif: the op refuses before sending
                 raise AssertionError('fake: NEW_INTERFACE beside a vif has no recorded kernel answer')
-            self.model('write_ack')
+            self.model('write_ack_new_interface')
             name = attrs['NL80211_ATTR_IFNAME']
             self.w['ifaces'][name] = {'ifindex': IFINDEX + 1, 'wiphy': attrs['NL80211_ATTR_WIPHY'], 'iftype': 6,
                                       'mac': '02:00:00:00:00:01', 'up': False, 'freq': None, 'width': None,
@@ -295,7 +296,7 @@ class FakeTransport(Transport):
             if not i.get('vif'):
                 # the driver refuses after nl80211 closed the netdev: the op refuses before sending
                 raise AssertionError('fake: DEL_INTERFACE of the adapter\'s interface has no recorded kernel answer')
-            self.model('write_ack')
+            self.model('write_ack_del_interface')
             del self.w['ifaces'][n]
             return []
         raise AssertionError('fake: no recording of %s and no model of it' % cmd)
@@ -303,7 +304,7 @@ class FakeTransport(Transport):
     # rtnetlink
     def link(self, ifname):
         self.calls.append(('rtnetlink', 'RTM_GETLINK'))
-        self.model('files_links_stats')
+        self.model('link_state')
         i = self.w['ifaces'].get(ifname)
         if i is None:
             return None
@@ -315,13 +316,13 @@ class FakeTransport(Transport):
         if 'CAP_NET_ADMIN' not in self.w['caps']:
             self.model('write_eperm')
             raise TransportError(errno.EPERM, 'Operation not permitted')
-        self.model('files_links_stats')
+        self.model('link_state')
         self._iface(ifindex)[1]['up'] = up
 
     # ethtool
     def ethtool_drvinfo(self, ifname):
         self.calls.append(('ethtool', ifname))
-        self.model('files_links_stats')
+        self.model('ethtool_values')
         if ifname not in self.w['ifaces']:
             raise TransportError(errno.ENODEV, 'No such device')
         if self.w['ifaces'][ifname].get('vif'):
@@ -332,6 +333,7 @@ class FakeTransport(Transport):
         self.ethtool_drvinfo(ifname)
         names, values = list(self.w['ethtool']['names']), list(self.w['ethtool']['values'])
         if self.w.get('live_gauges'):
+            self.model('fcsfail_gauges')
             wiphy = self.w['ifaces'][ifname]['wiphy']
             on = [i for i in self.w['ifaces'].values() if i['wiphy'] == wiphy]
             names += ['mon_fcsfail_if', 'mon_fcsfail_vif']
