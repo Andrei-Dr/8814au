@@ -104,7 +104,6 @@ CONFIG_RF_SHADOW_RW unset no #define or -D in the default build (Makefile, inclu
 CONFIG_RF_SYN_RADIO unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at hal/phydm/phydm.h:1354
 CONFIG_RF_TXPWR_LMT unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at hal/hal_com_phycfg.c:4254
 CONFIG_RTL8188E_SDIO unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/efuse/rtw_efuse.c:253
-CONFIG_RTL8711 unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/rtw_mlme.c:2659
 CONFIG_RTL8723A unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at platform/platform_ARM_SUNxI_usb.c:102
 CONFIG_RTL8814AU unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at Makefile:2486
 CONFIG_RTL8821B unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at hal/hal_mp.c:2224
