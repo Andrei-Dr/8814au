@@ -897,13 +897,19 @@ KVM guests on mainline 6.18 and 7.3, and on x86 bare metal with Ubuntu 24.04's 6
 
 ## License and credits
 
-- **The driver** (everything outside `python/` and the SDK documentation below) is licensed under the GNU
-  General Public License, version 2; see [LICENSE](LICENSE). It is Realtek's driver, carried by
+- **The driver** (everything outside the SDK's files below) is licensed under the GNU General Public License,
+  version 2; see [LICENSE](LICENSE). It is Realtek's driver, carried by
   [@morrownr](https://github.com/morrownr)'s [8814au](https://github.com/morrownr/8814au), with earlier fork work
   by [@joseguzman1337](https://github.com/joseguzman1337).
-- **The Python SDK** (`python/`, AGENTS.md, docs/API.md and docs/sdk/) is licensed under the MIT License,
-  Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors; see
-  [python/LICENSE](python/LICENSE). Each of its files carries an `SPDX-License-Identifier: MIT` header.
+- **The Python SDK** (`python/`, `api/`, `tools/api-manifest/`, AGENTS.md, docs/API.md and docs/sdk/) is
+  licensed under the MIT License, Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors; see
+  [python/LICENSE](python/LICENSE).
+- **Except `api/vendor/`**: the nl80211 command and attribute names there are extracted from the kernel's
+  `include/uapi/linux/nl80211.h` and keep that header's ISC license and copyright holders
+  ([LICENSES/ISC.txt](LICENSES/ISC.txt), [REUSE.toml](REUSE.toml)). The Python package, which carries them, is
+  `MIT AND ISC`.
+- Each SDK file states its license: an SPDX header where the file can carry one, an entry in REUSE.toml where it
+  cannot (generated JSON, for one).
 
 ---
 

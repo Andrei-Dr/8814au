@@ -44,4 +44,5 @@ and `docs/sdk/` the guides.
 ## License
 
 MIT, Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors: this package and the `api/`
-manifest it carries. The driver itself is GPL-2.0.
+manifest it carries, except the nl80211 names under `api/vendor/`, which keep the ISC license of the kernel
+header they come from. The package's license expression is `MIT AND ISC`. The driver itself is GPL-2.0.

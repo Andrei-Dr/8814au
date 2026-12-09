@@ -706,7 +706,8 @@ python -m rtl8814au --version
 ```
 
 Output is always JSON on stdout with sorted keys, with no prompts and no color. Exit codes: 0 the op succeeded,
-1 the op returned an error envelope, 2 a usage error. `describe <op>` prints the op's catalog entry.
+1 the op returned an error envelope, 2 a usage error. `describe <op>` prints the op's catalog entry, and
+`--version` prints `{"package", "rtw_api", "url"}`.
 `--no-strict` lets writes run against a module of another API major (strict mode is on by default). The Python
 form of an op is `rtl8814au.call(op, args=None, *, dry_run=False, strict=True, timeout_ms=5000, allow=())`.
 
