@@ -1,8 +1,11 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 """counters.read: ethtool -S of the adapter, labeled from api/counters.json, with the epoch they count from."""
+import errno
+
 import fake
 from rtl8814au import _schema, ops
+from rtl8814au.transport import TransportError
 from rtl8814au.manifest import load
 
 M = load()
@@ -46,7 +49,7 @@ def test_names_select_and_an_unknown_name_is_not_found():
 
 def test_domain_needs_the_stat_table():
     env = call('counters.read', {'ifname': 'wlan0', 'domain': 'air'})
-    assert env['error']['code'] == 'unsupported' and 'domain' in env['error']['message']
+    assert env['error']['code'] == 'unavailable' and 'domain' in env['error']['message']
 
 
 def test_a_counter_the_manifest_does_not_know_is_unlabeled_with_a_warning():
@@ -77,3 +80,12 @@ def test_a_domain_the_stat_table_does_not_label_is_refused(monkeypatch):
     env = call('counters.read', {'ifname': 'wlan0', 'domain': 'space'})
     assert env['error']['code'] == 'invalid_argument' and 'air' in env['error']['hint']
     assert call('counters.read', {'ifname': 'wlan0', 'domain': 'air'})['ok'] is True
+
+
+def test_no_interface_answering_ethtool_is_not_found():
+    class NoStats(fake.FakeTransport):
+        def ethtool_stats(self, ifname):
+            raise TransportError(errno.EOPNOTSUPP, '%s has no ethtool statistics' % ifname)
+
+    env = ops.Caller(M, ops.REGISTRY, NoStats(fake.world())).call('counters.read', {'ifname': 'wlan0'})
+    assert env['error']['code'] == 'not_found' and 'ethtool' in env['error']['message'], env['error']

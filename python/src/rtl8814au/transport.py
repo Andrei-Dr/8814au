@@ -14,14 +14,15 @@ a fake of the same shape.
 
 class TransportError(Exception):
     """A kernel error (errno, message, extack), or one the transport raises itself; hint, when given, is what
-    the caller should do (it replaces the hint of the errno's code)."""
+    the caller should do (it replaces the hint of the errno's code); code, when given, replaces the errno's code."""
 
-    def __init__(self, errno, message, extack=None, hint=None):
+    def __init__(self, errno, message, extack=None, hint=None, code=None):
         Exception.__init__(self, message)
         self.errno = errno
         self.message = message
         self.extack = extack
         self.hint = hint
+        self.code = code  # an error code that replaces the errno's (the transport's own refusal, e.g. unavailable)
 
 
 class Transport(object):

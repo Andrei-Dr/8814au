@@ -82,8 +82,9 @@ def case_filters(ctx):
         ctx.expect(sorted(c['name'] for c in usb) == want,
                    'domain=usb gave %s, the usb counters are %s' % ([c['name'] for c in usb], want))
     else:
-        # no counter carries a domain (the manifest has no stat table yet): the filter is refused, never empty
-        ctx.error(OP, {'ifname': ifname, 'domain': 'usb'}, 'unsupported')
+        # no counter carries a domain (this SDK's manifest has no stat table yet): the SDK cannot filter, so the
+        # filter is refused as unavailable, never empty
+        ctx.error(OP, {'ifname': ifname, 'domain': 'usb'}, 'unavailable')
 
 
 def case_missing_interface(ctx):

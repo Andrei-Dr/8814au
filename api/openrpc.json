@@ -19,14 +19,15 @@
     "not_found": "the interface, adapter or name does not exist",
     "not_our_driver": "the interface or wiphy is not bound to this driver (module 8814au)",
     "permission": "the process lacks the capability the error names",
-    "unsupported": "a requirement of the op (x-requires) does not hold for the loaded module; nothing was sent",
+    "unsupported": "a requirement of the op (x-requires) does not hold for the loaded module: the driver cannot do this; nothing was sent",
     "invalid_argument": "an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), or the kernel answered EINVAL (extack attached)",
     "busy": "the adapter is in a state that refuses this, by the kernel's EBUSY or, before sending, by a limit the driver source sets (for one: a second monitor vif on one adapter)",
     "no_device": "the device went away (ENODEV)",
     "timeout": "the op did not finish within its timeout",
     "drift": "strict mode: the module's API MAJOR differs from the SDK's, writes refused",
-    "kernel": "any other errno; errno and errno_name say which",
-    "wrong_state": "the interface's live state does not meet the op's x-preconditions; nothing was sent; the hint names the op that fixes it"
+    "kernel": "any other errno; errno and errno_name say which (an EOPNOTSUPP after sending: the catalog and the driver disagree)",
+    "wrong_state": "the interface's live state does not meet the op's x-preconditions; nothing was sent; the hint names the op that fixes it",
+    "unavailable": "this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent"
   },
   "methods": [
     {
@@ -34,7 +35,7 @@
       "summary": "Which module is loaded and which manifest it was built from: version, srcversion, rtw_api, kernel release, and per adapter its USB identity.",
       "params": [],
       "result": {"name": "identity", "schema": {"$ref": "#/components/schemas/Identity"}},
-      "errors": [{"code": 4, "message": "unsupported"}, {"code": 5, "message": "invalid_argument"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 10, "message": "kernel"}],
+      "errors": [{"code": 5, "message": "invalid_argument"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 10, "message": "kernel"}, {"code": 12, "message": "unavailable"}],
       "x-transport": [{"kind": "sysfs", "paths": ["/sys/module/MODULE/{version,srcversion,parameters/rtw_api}", "/sys/class/ieee80211/*/device", "/sys/class/ieee80211/*/device/driver/module", "/sys/class/ieee80211/*/device/../idVendor", "/sys/class/ieee80211/*/device/../idProduct", "/sys/class/ieee80211/*/device/../bcdDevice", "/sys/class/ieee80211/*/device/../speed", "/sys/class/ieee80211/*/device/../busnum", "/sys/class/ieee80211/*/device/../devnum"]}, {"kind": "procfs", "paths": ["/proc/sys/kernel/osrelease"]}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_WIPHY", "attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"]}],
       "x-privilege": "none",
       "x-safety": "read",
@@ -48,7 +49,7 @@
       "summary": "What this process can do here: its capabilities, the module, the pyroute2 in use, and for each op whether it may run or why not.",
       "params": [],
       "result": {"name": "doctor", "schema": {"$ref": "#/components/schemas/Doctor"}},
-      "errors": [{"code": 4, "message": "unsupported"}, {"code": 5, "message": "invalid_argument"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 10, "message": "kernel"}],
+      "errors": [{"code": 5, "message": "invalid_argument"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 10, "message": "kernel"}, {"code": 12, "message": "unavailable"}],
       "x-transport": [{"kind": "local"}, {"kind": "sysfs", "paths": ["/sys/module/MODULE", "/sys/class/ieee80211/*/device/driver/module"]}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_WIPHY", "attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"]}, {"kind": "procfs", "paths": ["/proc/self/status"]}],
       "x-privilege": "none",
       "x-safety": "read",
@@ -66,7 +67,7 @@
          "description": "Only ops of this safety class."}
       ],
       "result": {"name": "ops", "schema": {"$ref": "#/components/schemas/OpsList"}},
-      "errors": [{"code": 4, "message": "unsupported"}, {"code": 5, "message": "invalid_argument"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 10, "message": "kernel"}],
+      "errors": [{"code": 5, "message": "invalid_argument"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 10, "message": "kernel"}, {"code": 12, "message": "unavailable"}],
       "x-transport": [{"kind": "local"}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_WIPHY", "attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"]}, {"kind": "sysfs", "paths": ["/sys/class/ieee80211/*/device/driver/module"]}],
       "x-privilege": "none",
       "x-safety": "read",
@@ -97,7 +98,7 @@
       "summary": "The wiphys bound to this driver, each with its interfaces; wiphys of other drivers are counted, not described.",
       "params": [],
       "result": {"name": "adapters", "schema": {"$ref": "#/components/schemas/AdapterList"}},
-      "errors": [{"code": 3, "message": "permission"}, {"code": 4, "message": "unsupported"}, {"code": 5, "message": "invalid_argument"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 10, "message": "kernel"}],
+      "errors": [{"code": 3, "message": "permission"}, {"code": 5, "message": "invalid_argument"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 10, "message": "kernel"}, {"code": 12, "message": "unavailable"}],
       "x-transport": [{"kind": "nl80211", "cmd": "NL80211_CMD_GET_WIPHY", "attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"]}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_INTERFACE", "attrs": []}, {"kind": "sysfs", "paths": ["/sys/class/ieee80211/*/device/driver", "/sys/class/ieee80211/*/device/driver/module"]}],
       "x-privilege": "none",
       "x-safety": "read",
@@ -113,7 +114,7 @@
         {"name": "adapter", "required": true, "schema": {"$ref": "#/components/schemas/AdapterRef"}}
       ],
       "result": {"name": "capabilities", "schema": {"$ref": "#/components/schemas/Capabilities"}},
-      "errors": [{"code": 1, "message": "not_found"}, {"code": 2, "message": "not_our_driver"}, {"code": 4, "message": "unsupported"}, {"code": 5, "message": "invalid_argument"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 10, "message": "kernel"}],
+      "errors": [{"code": 1, "message": "not_found"}, {"code": 2, "message": "not_our_driver"}, {"code": 5, "message": "invalid_argument"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 10, "message": "kernel"}, {"code": 12, "message": "unavailable"}],
       "x-transport": [{"kind": "nl80211", "cmd": "NL80211_CMD_GET_WIPHY", "attrs": ["NL80211_ATTR_WIPHY", "NL80211_ATTR_SPLIT_WIPHY_DUMP"]}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_PROTOCOL_FEATURES", "attrs": []}, {"kind": "sysfs", "paths": ["/sys/class/ieee80211/*/device/driver/module"]}],
       "x-privilege": "none",
       "x-safety": "read",
@@ -129,7 +130,7 @@
         {"name": "adapter", "required": false, "schema": {"$ref": "#/components/schemas/AdapterRef"}}
       ],
       "result": {"name": "interfaces", "schema": {"$ref": "#/components/schemas/IfaceList"}},
-      "errors": [{"code": 1, "message": "not_found"}, {"code": 2, "message": "not_our_driver"}, {"code": 4, "message": "unsupported"}, {"code": 5, "message": "invalid_argument"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 10, "message": "kernel"}],
+      "errors": [{"code": 1, "message": "not_found"}, {"code": 2, "message": "not_our_driver"}, {"code": 5, "message": "invalid_argument"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 10, "message": "kernel"}, {"code": 12, "message": "unavailable"}],
       "x-transport": [{"kind": "nl80211", "cmd": "NL80211_CMD_GET_INTERFACE", "attrs": []}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_WIPHY", "attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"]}, {"kind": "sysfs", "paths": ["/sys/class/ieee80211/*/device/driver/module"]}],
       "x-privilege": "none",
       "x-safety": "read",
@@ -145,7 +146,7 @@
         {"name": "ifname", "required": true, "schema": {"$ref": "#/components/schemas/Ifname"}}
       ],
       "result": {"name": "interface", "schema": {"$ref": "#/components/schemas/IfaceInfo"}},
-      "errors": [{"code": 1, "message": "not_found"}, {"code": 2, "message": "not_our_driver"}, {"code": 4, "message": "unsupported"}, {"code": 5, "message": "invalid_argument"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 10, "message": "kernel"}],
+      "errors": [{"code": 1, "message": "not_found"}, {"code": 2, "message": "not_our_driver"}, {"code": 5, "message": "invalid_argument"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 10, "message": "kernel"}, {"code": 12, "message": "unavailable"}],
       "x-transport": [{"kind": "nl80211", "cmd": "NL80211_CMD_GET_INTERFACE", "attrs": ["NL80211_ATTR_IFINDEX"]}, {"kind": "rtnetlink"}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_WIPHY", "attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"]}, {"kind": "sysfs", "paths": ["/sys/class/ieee80211/*/device/driver/module"]}],
       "x-privilege": "none",
       "x-safety": "read",
@@ -165,7 +166,7 @@
          "description": "Only counters of this domain (needs the stat table: kind columns)."}
       ],
       "result": {"name": "counters", "schema": {"$ref": "#/components/schemas/Counters"}},
-      "errors": [{"code": 1, "message": "not_found"}, {"code": 2, "message": "not_our_driver"}, {"code": 4, "message": "unsupported"}, {"code": 5, "message": "invalid_argument"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 10, "message": "kernel"}],
+      "errors": [{"code": 1, "message": "not_found"}, {"code": 2, "message": "not_our_driver"}, {"code": 5, "message": "invalid_argument"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 10, "message": "kernel"}, {"code": 12, "message": "unavailable"}],
       "x-transport": [{"kind": "ethtool", "requests": ["ETHTOOL_GDRVINFO", "ETHTOOL_GSSET_INFO", "ETHTOOL_GSTRINGS", "ETHTOOL_GSTATS"]}, {"kind": "sysfs", "paths": ["/sys/module/MODULE/srcversion", "/sys/class/ieee80211/*/device/driver/module", "/sys/class/ieee80211/*/device/../devnum"]}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_INTERFACE", "attrs": ["NL80211_ATTR_IFINDEX"]}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_WIPHY", "attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"]}, {"kind": "procfs", "paths": ["/proc/sys/kernel/random/boot_id"]}],
       "x-privilege": "none",
       "x-safety": "read",
@@ -197,7 +198,7 @@
         {"name": "ifname", "required": true, "schema": {"$ref": "#/components/schemas/Ifname"}}
       ],
       "result": {"name": "profile", "schema": {"$ref": "#/components/schemas/MonitorProfile"}},
-      "errors": [{"code": 1, "message": "not_found"}, {"code": 2, "message": "not_our_driver"}, {"code": 4, "message": "unsupported"}, {"code": 5, "message": "invalid_argument"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 10, "message": "kernel"}],
+      "errors": [{"code": 1, "message": "not_found"}, {"code": 2, "message": "not_our_driver"}, {"code": 5, "message": "invalid_argument"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 10, "message": "kernel"}, {"code": 12, "message": "unavailable"}],
       "x-transport": [{"kind": "local"}, {"kind": "ethtool", "requests": ["ETHTOOL_GSTRINGS", "ETHTOOL_GSTATS"]}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_INTERFACE", "attrs": ["NL80211_ATTR_IFINDEX"]}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_WIPHY", "attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"]}, {"kind": "sysfs", "paths": ["/sys/class/ieee80211/*/device/driver/module"]}],
       "x-privilege": "none",
       "x-safety": "read",
@@ -218,7 +219,7 @@
          "description": "Also return rtap_raw, dot11 (hex) and fcs_len per frame."}
       ],
       "result": {"name": "sample", "schema": {"$ref": "#/components/schemas/Sample"}},
-      "errors": [{"code": 1, "message": "not_found"}, {"code": 2, "message": "not_our_driver"}, {"code": 3, "message": "permission"}, {"code": 4, "message": "unsupported"}, {"code": 5, "message": "invalid_argument"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 10, "message": "kernel"}, {"code": 11, "message": "wrong_state"}],
+      "errors": [{"code": 1, "message": "not_found"}, {"code": 2, "message": "not_our_driver"}, {"code": 3, "message": "permission"}, {"code": 4, "message": "unsupported"}, {"code": 5, "message": "invalid_argument"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 10, "message": "kernel"}, {"code": 11, "message": "wrong_state"}, {"code": 12, "message": "unavailable"}],
       "x-transport": [{"kind": "packet", "socket": "AF_PACKET SOCK_RAW ETH_P_ALL"}, {"kind": "rtnetlink"}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_INTERFACE", "attrs": ["NL80211_ATTR_IFINDEX"]}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_WIPHY", "attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"]}, {"kind": "sysfs", "paths": ["/sys/class/ieee80211/*/device/driver/module"]}],
       "x-privilege": "CAP_NET_RAW",
       "x-safety": "read",
@@ -246,7 +247,7 @@
          "description": "Bounds the file size, headers included; the record that would cross it is not written."}
       ],
       "result": {"name": "file", "schema": {"$ref": "#/components/schemas/CaptureFile"}},
-      "errors": [{"code": 1, "message": "not_found"}, {"code": 2, "message": "not_our_driver"}, {"code": 3, "message": "permission"}, {"code": 4, "message": "unsupported"}, {"code": 5, "message": "invalid_argument"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 10, "message": "kernel"}, {"code": 11, "message": "wrong_state"}],
+      "errors": [{"code": 1, "message": "not_found"}, {"code": 2, "message": "not_our_driver"}, {"code": 3, "message": "permission"}, {"code": 4, "message": "unsupported"}, {"code": 5, "message": "invalid_argument"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 10, "message": "kernel"}, {"code": 11, "message": "wrong_state"}, {"code": 12, "message": "unavailable"}],
       "x-transport": [{"kind": "packet", "socket": "AF_PACKET SOCK_RAW ETH_P_ALL"}, {"kind": "rtnetlink"}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_INTERFACE", "attrs": ["NL80211_ATTR_IFINDEX"]}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_WIPHY", "attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"]}, {"kind": "sysfs", "paths": ["/sys/class/ieee80211/*/device/driver/module"]}],
       "x-privilege": "CAP_NET_RAW",
       "x-safety": "read",
@@ -266,7 +267,7 @@
         {"name": "up", "required": true, "schema": {"type": "boolean"}}
       ],
       "result": {"name": "link", "schema": {"$ref": "#/components/schemas/LinkState"}},
-      "errors": [{"code": 1, "message": "not_found"}, {"code": 2, "message": "not_our_driver"}, {"code": 3, "message": "permission"}, {"code": 4, "message": "unsupported"}, {"code": 5, "message": "invalid_argument"}, {"code": 6, "message": "busy"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 9, "message": "drift"}, {"code": 10, "message": "kernel"}],
+      "errors": [{"code": 1, "message": "not_found"}, {"code": 2, "message": "not_our_driver"}, {"code": 3, "message": "permission"}, {"code": 5, "message": "invalid_argument"}, {"code": 6, "message": "busy"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 9, "message": "drift"}, {"code": 10, "message": "kernel"}, {"code": 12, "message": "unavailable"}],
       "x-transport": [{"kind": "rtnetlink", "msg": "RTM_NEWLINK", "attrs": ["IFF_UP"]}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_INTERFACE", "attrs": ["NL80211_ATTR_IFINDEX"]}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_WIPHY", "attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"]}, {"kind": "sysfs", "paths": ["/sys/class/ieee80211/*/device/driver/module"]}],
       "x-privilege": "CAP_NET_ADMIN",
       "x-safety": "disruptive",
@@ -284,7 +285,7 @@
         {"name": "iftype", "required": true, "schema": {"$ref": "#/components/schemas/Iftype"}}
       ],
       "result": {"name": "interface", "schema": {"$ref": "#/components/schemas/IfaceType"}},
-      "errors": [{"code": 1, "message": "not_found"}, {"code": 2, "message": "not_our_driver"}, {"code": 3, "message": "permission"}, {"code": 4, "message": "unsupported"}, {"code": 5, "message": "invalid_argument"}, {"code": 6, "message": "busy"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 9, "message": "drift"}, {"code": 10, "message": "kernel"}],
+      "errors": [{"code": 1, "message": "not_found"}, {"code": 2, "message": "not_our_driver"}, {"code": 3, "message": "permission"}, {"code": 4, "message": "unsupported"}, {"code": 5, "message": "invalid_argument"}, {"code": 6, "message": "busy"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 9, "message": "drift"}, {"code": 10, "message": "kernel"}, {"code": 12, "message": "unavailable"}],
       "x-transport": [{"kind": "nl80211", "cmd": "NL80211_CMD_SET_INTERFACE", "attrs": ["NL80211_ATTR_IFINDEX", "NL80211_ATTR_IFTYPE"]}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_INTERFACE", "attrs": ["NL80211_ATTR_IFINDEX"]}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_WIPHY", "attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"]}, {"kind": "sysfs", "paths": ["/sys/class/ieee80211/*/device/driver/module"]}],
       "x-privilege": "CAP_NET_ADMIN",
       "x-safety": "disruptive",
@@ -302,7 +303,7 @@
         {"name": "flags", "required": true, "schema": {"type": "array", "items": {"$ref": "#/components/schemas/MonitorFlag"}}}
       ],
       "result": {"name": "monitor", "schema": {"$ref": "#/components/schemas/MonitorFlagsState"}},
-      "errors": [{"code": 1, "message": "not_found"}, {"code": 2, "message": "not_our_driver"}, {"code": 3, "message": "permission"}, {"code": 4, "message": "unsupported"}, {"code": 5, "message": "invalid_argument"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 9, "message": "drift"}, {"code": 10, "message": "kernel"}, {"code": 11, "message": "wrong_state"}],
+      "errors": [{"code": 1, "message": "not_found"}, {"code": 2, "message": "not_our_driver"}, {"code": 3, "message": "permission"}, {"code": 4, "message": "unsupported"}, {"code": 5, "message": "invalid_argument"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 9, "message": "drift"}, {"code": 10, "message": "kernel"}, {"code": 11, "message": "wrong_state"}, {"code": 12, "message": "unavailable"}],
       "x-transport": [{"kind": "nl80211", "cmd": "NL80211_CMD_SET_INTERFACE", "attrs": ["NL80211_ATTR_IFINDEX", "NL80211_ATTR_MNTR_FLAGS"]}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_INTERFACE", "attrs": ["NL80211_ATTR_IFINDEX"]}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_WIPHY", "attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"]}, {"kind": "sysfs", "paths": ["/sys/class/ieee80211/*/device/driver/module"]}, {"kind": "ethtool"}],
       "x-privilege": "CAP_NET_ADMIN",
       "x-safety": "reversible",
@@ -326,7 +327,7 @@
          "description": "Needed for 40 MHz on 2.4 GHz; on 5 GHz the SDK takes the standard 40, 80 and 160 MHz blocks (IEEE 802.11 channelization)."}
       ],
       "result": {"name": "channel", "schema": {"$ref": "#/components/schemas/Channel"}},
-      "errors": [{"code": 1, "message": "not_found"}, {"code": 2, "message": "not_our_driver"}, {"code": 3, "message": "permission"}, {"code": 4, "message": "unsupported"}, {"code": 5, "message": "invalid_argument"}, {"code": 6, "message": "busy"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 9, "message": "drift"}, {"code": 10, "message": "kernel"}, {"code": 11, "message": "wrong_state"}],
+      "errors": [{"code": 1, "message": "not_found"}, {"code": 2, "message": "not_our_driver"}, {"code": 3, "message": "permission"}, {"code": 4, "message": "unsupported"}, {"code": 5, "message": "invalid_argument"}, {"code": 6, "message": "busy"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 9, "message": "drift"}, {"code": 10, "message": "kernel"}, {"code": 11, "message": "wrong_state"}, {"code": 12, "message": "unavailable"}],
       "x-transport": [{"kind": "nl80211", "cmd": "NL80211_CMD_SET_CHANNEL", "attrs": ["NL80211_ATTR_IFINDEX", "NL80211_ATTR_WIPHY_FREQ", "NL80211_ATTR_CHANNEL_WIDTH", "NL80211_ATTR_CENTER_FREQ1"]}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_INTERFACE", "attrs": ["NL80211_ATTR_IFINDEX"]}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_WIPHY", "attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"]}, {"kind": "sysfs", "paths": ["/sys/class/ieee80211/*/device/driver/module"]}, {"kind": "rtnetlink"}],
       "x-privilege": "CAP_NET_ADMIN",
       "x-safety": "reversible",
@@ -347,7 +348,7 @@
         {"name": "flags", "required": false, "schema": {"type": "array", "items": {"$ref": "#/components/schemas/MonitorFlag"}, "default": []}}
       ],
       "result": {"name": "interface", "schema": {"$ref": "#/components/schemas/IfaceType"}},
-      "errors": [{"code": 1, "message": "not_found"}, {"code": 2, "message": "not_our_driver"}, {"code": 3, "message": "permission"}, {"code": 4, "message": "unsupported"}, {"code": 5, "message": "invalid_argument"}, {"code": 6, "message": "busy"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 9, "message": "drift"}, {"code": 10, "message": "kernel"}],
+      "errors": [{"code": 1, "message": "not_found"}, {"code": 2, "message": "not_our_driver"}, {"code": 3, "message": "permission"}, {"code": 4, "message": "unsupported"}, {"code": 5, "message": "invalid_argument"}, {"code": 6, "message": "busy"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 9, "message": "drift"}, {"code": 10, "message": "kernel"}, {"code": 12, "message": "unavailable"}],
       "x-transport": [{"kind": "nl80211", "cmd": "NL80211_CMD_NEW_INTERFACE", "attrs": ["NL80211_ATTR_WIPHY", "NL80211_ATTR_IFNAME", "NL80211_ATTR_IFTYPE", "NL80211_ATTR_MNTR_FLAGS"]}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_WIPHY", "attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"]}, {"kind": "sysfs", "paths": ["/sys/class/ieee80211/*/device/driver/module"]}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_INTERFACE", "attrs": ["NL80211_ATTR_IFINDEX"]}, {"kind": "ethtool"}],
       "x-privilege": "CAP_NET_ADMIN",
       "x-safety": "reversible",
@@ -366,7 +367,7 @@
         {"name": "ifname", "required": true, "schema": {"$ref": "#/components/schemas/Ifname"}}
       ],
       "result": {"name": "interface", "schema": {"$ref": "#/components/schemas/IfaceDeleted"}},
-      "errors": [{"code": 1, "message": "not_found"}, {"code": 2, "message": "not_our_driver"}, {"code": 3, "message": "permission"}, {"code": 4, "message": "unsupported"}, {"code": 5, "message": "invalid_argument"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 9, "message": "drift"}, {"code": 10, "message": "kernel"}],
+      "errors": [{"code": 1, "message": "not_found"}, {"code": 2, "message": "not_our_driver"}, {"code": 3, "message": "permission"}, {"code": 4, "message": "unsupported"}, {"code": 5, "message": "invalid_argument"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 9, "message": "drift"}, {"code": 10, "message": "kernel"}, {"code": 12, "message": "unavailable"}],
       "x-transport": [{"kind": "nl80211", "cmd": "NL80211_CMD_DEL_INTERFACE", "attrs": ["NL80211_ATTR_IFINDEX"]}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_INTERFACE", "attrs": ["NL80211_ATTR_IFINDEX"]}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_WIPHY", "attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"]}, {"kind": "sysfs", "paths": ["/sys/class/ieee80211/*/device/driver/module"]}],
       "x-privilege": "CAP_NET_ADMIN",
       "x-safety": "disruptive",

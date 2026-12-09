@@ -78,12 +78,13 @@ def test_caps_off_linux_says_linux_is_needed():
     assert e.value.errno == errno.EOPNOTSUPP and 'needs Linux' in e.value.message
 
 
-@pytest.mark.skipif(transport_linux.LINUX, reason='the off-Linux answer')
-def test_an_op_off_linux_says_to_run_it_on_linux():
+def test_an_op_off_linux_says_to_run_it_on_linux(monkeypatch):
+    # off Linux is the host, not the driver: unavailable (unsupported would say the driver cannot)
+    monkeypatch.setattr(transport_linux, 'LINUX', False)
     from rtl8814au import ops
     from rtl8814au.manifest import load
     env = ops.Caller(load(), ops.REGISTRY, transport_linux.LinuxTransport()).call('ops.list', {})
-    assert env['error']['code'] == 'unsupported' and 'needs Linux' in env['error']['message']
+    assert env['error']['code'] == 'unavailable' and 'needs Linux' in env['error']['message']
     assert 'Linux host of the adapter' in env['error']['hint'], env['error']['hint']
 
 

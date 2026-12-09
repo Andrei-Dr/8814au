@@ -47,18 +47,18 @@ import sys
 X_FIELDS = ('x-transport', 'x-privilege', 'x-safety', 'x-idempotent', 'x-requires', 'x-since', 'x-conformance')
 SCALARS = ('u8', 'u16', 'u32', 'u64', 's32', 'flag', 'string', 'binary', 'mac', 'u32-list', 'u32-items')
 REQ_KEYS = ('cmd', 'iftype', 'monitor_flag', 'counter', 'param', 'api')
-# the eleven error codes, in the order of their numbers (api/openrpc.json x-error-codes)
+# the twelve error codes (a frozen set), in the order of their numbers (api/openrpc.json x-error-codes)
 CODES = ('not_found', 'not_our_driver', 'permission', 'unsupported', 'invalid_argument', 'busy', 'no_device', 'timeout',
-         'drift', 'kernel', 'wrong_state')
+         'drift', 'kernel', 'wrong_state', 'unavailable')
 CAPS = ('CAP_NET_ADMIN', 'CAP_NET_RAW')
 
 
 def returnable(m):
     """The codes the call path itself can answer for method M, from its own fields: every call checks its
     arguments and its deadline; a capability is checked; a write meets strict mode; an interface or adapter
-    argument is resolved; a precondition is checked; a module requirement, or a call outside the files (on a
-    host that is not Linux), can be unsupported; any kernel call can fail, and one over a socket can find the
-    device gone."""
+    argument is resolved; a precondition is checked; a module requirement can be unsupported; a call outside the
+    files (on a host that is not Linux) can be unavailable; any kernel call can fail, and one over a socket can
+    find the device gone."""
     kinds = set(t.get('kind') for t in m.get('x-transport', []))
     params = set(p['name'] for p in m.get('params', []))
     out = {'invalid_argument', 'timeout'}
@@ -70,8 +70,10 @@ def returnable(m):
         out |= {'not_found', 'not_our_driver'}
     if m.get('x-preconditions'):
         out.add('wrong_state')
-    if m.get('x-requires') or kinds & {'nl80211', 'rtnetlink', 'ethtool', 'packet', 'procfs'}:
-        out.add('unsupported')
+    if m.get('x-requires'):
+        out.add('unsupported')  # only Live.evaluate answers it: a requirement of the loaded module
+    if kinds & {'nl80211', 'rtnetlink', 'ethtool', 'packet', 'procfs'}:
+        out.add('unavailable')  # off Linux a socket or procfs read cannot run (and an op not built here)
     if kinds - {'local'}:
         out.add('kernel')
     if kinds & {'nl80211', 'rtnetlink', 'ethtool', 'packet'}:

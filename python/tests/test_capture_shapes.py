@@ -93,7 +93,7 @@ class Shapes(unittest.TestCase):
 
     def test_sample_declares_the_engine_errors(self):
         codes = set(e['message'] for e in self.m.methods['monitor.sample']['errors'])
-        self.assertTrue({'permission', 'not_found', 'unsupported', 'no_device', 'invalid_argument',
+        self.assertTrue({'permission', 'not_found', 'unavailable', 'no_device', 'invalid_argument',
                          'kernel'} <= codes, codes)
 
 
@@ -158,5 +158,5 @@ class FileShapes(unittest.TestCase):
         self.assertEqual(m['x-preconditions'], [{'iface_type': 'monitor', 'fixed_by': 'iface.set_type'},
                                                {'link': 'up', 'fixed_by': 'link.set_state'}])
         self.assertEqual(sorted(e['message'] for e in m['errors']),
-                         sorted(['not_found', 'not_our_driver', 'permission', 'unsupported', 'invalid_argument',
-                                 'no_device', 'kernel', 'wrong_state', 'timeout']))
+                         sorted(['not_found', 'not_our_driver', 'permission', 'unsupported', 'unavailable',
+                                 'invalid_argument', 'no_device', 'kernel', 'wrong_state', 'timeout']))

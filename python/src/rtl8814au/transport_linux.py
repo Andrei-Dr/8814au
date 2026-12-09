@@ -4,7 +4,7 @@
 
 This file holds the file half (sysfs, procfs, the process's capabilities) and imports no pyroute2: the socket
 halves live in _nl80211.py, _rtnl.py and _ethtool.py, imported on first use. Off Linux the sockets answer
-EOPNOTSUPP as a TransportError (an envelope, never an exception). `root` re-roots every absolute path, so the
+EOPNOTSUPP as a TransportError of code unavailable (an envelope, never an exception). `root` re-roots every absolute path, so the
 file half is tested on any OS over a temporary tree.
 """
 import errno
@@ -38,7 +38,7 @@ def cap_names(capeff_hex):
 
 
 def _not_linux(what):
-    return TransportError(errno.EOPNOTSUPP, '%s needs Linux (this is %s)' % (what, sys.platform),
+    return TransportError(errno.EOPNOTSUPP, '%s needs Linux (this is %s)' % (what, sys.platform), code='unavailable',
                           hint='the SDK reaches the driver through Linux kernel interfaces: run it on the Linux host '
                                'of the adapter (describe, tools and manifest.get work anywhere)')
 

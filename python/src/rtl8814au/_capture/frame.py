@@ -126,7 +126,7 @@ class Block(object):
         """The block's used bytes, read-only, without a copy. Valid until the block is released: any read
         after that raises ValueError, and a slice kept past the release is refused there (ViewHeld)."""
         if self._views is None:
-            raise CaptureError('unsupported', 'zero-copy views need CPython with its reference counts; copy '
+            raise CaptureError('unavailable', 'zero-copy views need CPython with its reference counts; copy '
                                'the bytes instead')
         try:
             # recorded before it is returned, so that no view exists that the release does not know

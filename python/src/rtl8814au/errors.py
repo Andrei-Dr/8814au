@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
-"""The error of an op: one of eleven codes, with the errno and extack when the kernel gave them."""
+"""The error of an op: one of twelve codes (a frozen set), with the errno and extack when the kernel gave them."""
 import errno as _errno
 
 
 class Rtl8814auError(Exception):
     CODES = ('not_found', 'not_our_driver', 'permission', 'unsupported', 'invalid_argument', 'busy',
-             'no_device', 'timeout', 'drift', 'kernel', 'wrong_state')
+             'no_device', 'timeout', 'drift', 'kernel', 'wrong_state', 'unavailable')
 
     def __init__(self, code, message, errno=None, extack=None, hint=None, retryable=False, transport=None):
         if code not in self.CODES:
@@ -53,7 +53,6 @@ _BY_ERRNO = {
                            'change that state, then call again', False),
     _errno.EINVAL: ('invalid_argument', 'the kernel refused an argument; extack says which when it can', False),
     _errno.ERANGE: ('invalid_argument', None, False),
-    _errno.EOPNOTSUPP: ('unsupported', 'the driver does not offer this', False),
     _errno.ETIMEDOUT: ('timeout', None, True),
 }
 

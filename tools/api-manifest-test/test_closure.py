@@ -169,7 +169,7 @@ class Closure(unittest.TestCase):
         e = self.errs(cat={'openrpc': '1.3.2', 'methods': [m]})
         miss = [x for x in e if 'does not declare' in x]
         self.assertTrue(miss, e)
-        for code in ('invalid_argument', 'timeout', 'permission', 'drift', 'not_our_driver', 'unsupported',
+        for code in ('invalid_argument', 'timeout', 'permission', 'drift', 'not_our_driver', 'unavailable',
                      'kernel', 'no_device'):
             self.assertTrue(any(code in x for x in miss), (code, miss))
 

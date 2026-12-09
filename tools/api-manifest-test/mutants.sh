@@ -238,6 +238,9 @@ mutant "punctuated prose in a guard field: hyphenated words" api/params.json \
 mutant "a method stops declaring an error the call path returns" api/openrpc.json \
 	's/(\{"code": 8, "message": "timeout"\}, )//' \
 	'errors does not declare timeout'
+mutant "a socket op stops declaring unavailable (off Linux, or not built here)" api/openrpc.json \
+	's/, \{"code": 12, "message": "unavailable"\}//' \
+	'errors does not declare unavailable'
 
 mutant "a hand range on a frequency" api/openrpc.json \
 	's/"Freq": \{"type": "integer", "description": "MHz"/"Freq": {"type": "integer", "minimum": 2300, "description": "MHz"/' \
