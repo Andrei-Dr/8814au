@@ -38,6 +38,14 @@ def _installed():
             from . import _fast
         except ImportError:
             _found = None
+        except Exception as error:
+            # A helper file is there and this interpreter cannot start it: it was built for another kind of
+            # interpreter (a free-threaded CPython finds a helper built for the others and fails in its start
+            # with SystemError) or for another machine. The package is complete without it.
+            _found = None
+            warnings.warn('rtl8814au: the C capture helper beside this package cannot be loaded by this '
+                          'interpreter (%s: %s); using pure Python' % (type(error).__name__, error),
+                          RuntimeWarning, stacklevel=3)
         else:
             if getattr(_fast, 'ABI', None) == ABI:
                 _found = _fast

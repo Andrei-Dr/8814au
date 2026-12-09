@@ -194,6 +194,36 @@ class EngineInfo(unittest.TestCase):
         self.assertEqual(len(seen), 1, [str(w.message) for w in seen])
         self.assertIn('ABI', str(seen[0].message))
 
+    def test_a_helper_file_this_interpreter_cannot_load_is_absent_with_a_warning(self):
+        # A free-threaded CPython finds a helper built for the others and fails in its start with SystemError,
+        # not ImportError; a file for another machine fails in the loader. Whatever it is: the package is
+        # complete without the helper, and says once why it has none.
+        for error in (SystemError('init function of _fast returned uninitialized object'), OSError('wrong ELF class'),
+                      ImportError('dynamic module does not define module export function')):
+            class Finder(object):
+                @staticmethod
+                def find_spec(name, path=None, target=None, error=error):
+                    if name == FAST:
+                        raise error
+                    return None
+            sys.modules.pop(FAST, None)
+            _impl.forget()
+            sys.meta_path.insert(0, Finder)
+            try:
+                with warnings.catch_warnings(record=True) as seen:
+                    warnings.simplefilter('always')
+                    self.assertEqual(_capture.engine_info(), PURE, error)
+                    self.assertIsNone(_impl.helper())
+                    self.assertEqual(_capture.equivalence()['status'], 'absent')
+                    self.assertEqual(_impl.frame_maker(), (_py.frames, PyFrame))
+            finally:
+                sys.meta_path.remove(Finder)
+            if isinstance(error, ImportError):
+                self.assertEqual(seen, [])              # no helper is the usual case: nothing to say
+            else:
+                self.assertEqual(len(seen), 1, [str(w.message) for w in seen])
+                self.assertIn(str(error), str(seen[0].message))
+
     def test_engine_info_opens_nothing_and_imports_nothing_heavy(self):
         self.block()
         before = set(sys.modules)
