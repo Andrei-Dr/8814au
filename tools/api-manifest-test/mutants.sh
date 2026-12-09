@@ -127,6 +127,9 @@ mutant "a pending requirement the facts have caught up with" api/nl80211.json \
 mutant "an Rtap key reads a radiotap field the driver does not write" api/openrpc.json \
 	's/"ampdu_ref": "ampdu_status"/"ampdu_ref": "tsft"/' \
 	'x-rtap ampdu_ref reads'
+mutant "a precondition is fixed by an op that cannot set the type" api/openrpc.json \
+	's/"fixed_by": "iface.set_type"/"fixed_by": "iface.set_channel"/' \
+	'fixed_by iface.set_channel cannot set iftype monitor'
 mutant "a radiotap field no Rtap key reads" api/openrpc.json \
 	's/"rx_flags": "rx_flags"/"rx_flags": "flags"/' \
 	'the driver writes rx_flags and no Rtap key reads it'

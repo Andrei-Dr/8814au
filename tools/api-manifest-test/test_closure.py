@@ -119,6 +119,34 @@ class Closure(unittest.TestCase):
         self.assertTrue(any('twice' in x for x in e), e)
 
 
+class Preconditions(unittest.TestCase):
+    """x-preconditions name an interface type the driver sets and an op that takes that type."""
+
+    def cat(self, pre):
+        setter = method('iface.set_type')
+        target = method('iface.set_channel', params=[{'name': 'ifname', 'required': True, 'schema': {'type': 'string'}}])
+        target['x-preconditions'] = pre
+        return {'openrpc': '1.3.2', 'methods': [setter, target]}
+
+    def errs(self, pre):
+        return closure.check(self.cat(pre), MAP, FACTS, NAMES, {}, '1.0')[0]
+
+    def test_good(self):
+        self.assertEqual(self.errs([{'iface_type': 'station', 'fixed_by': 'iface.set_type'}]), [])
+
+    def test_a_type_the_driver_does_not_set(self):
+        e = self.errs([{'iface_type': 'ap', 'fixed_by': 'iface.set_type'}])
+        self.assertTrue(any('iface_type ap' in x for x in e), e)
+
+    def test_a_fix_that_is_not_a_method(self):
+        e = self.errs([{'iface_type': 'station', 'fixed_by': 'iface.set_mode'}])
+        self.assertTrue(any('fixed_by iface.set_mode' in x for x in e), e)
+
+    def test_a_fix_that_cannot_set_the_type(self):
+        e = self.errs([{'iface_type': 'station', 'fixed_by': 'iface.set_channel'}])
+        self.assertTrue(any('cannot set iftype station' in x for x in e), e)
+
+
 RADIOTAP = {'rx': {'fields': [
     {'field': 'flags', 'word': 'common'}, {'field': 'channel', 'word': 'common'}, {'field': 'rate', 'word': 'common'},
     {'field': 'ext', 'word': 'common'}, {'field': 'namespace', 'word': 'common'},

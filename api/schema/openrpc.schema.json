@@ -18,12 +18,12 @@
     "x-error-codes": {
       "type": "object", "additionalProperties": false,
       "required": ["not_found", "not_our_driver", "permission", "unsupported", "invalid_argument", "busy", "no_device",
-                   "timeout", "drift", "kernel"],
+                   "timeout", "drift", "kernel", "wrong_state"],
       "properties": {
         "not_found": {"type": "string"}, "not_our_driver": {"type": "string"}, "permission": {"type": "string"},
         "unsupported": {"type": "string"}, "invalid_argument": {"type": "string"}, "busy": {"type": "string"},
         "no_device": {"type": "string"}, "timeout": {"type": "string"}, "drift": {"type": "string"},
-        "kernel": {"type": "string"}
+        "kernel": {"type": "string"}, "wrong_state": {"type": "string"}
       }
     },
     "methods": {"type": "array", "minItems": 1, "items": {"$ref": "#/definitions/method"}},
@@ -51,9 +51,10 @@
           "type": "array",
           "items": {
             "type": "object", "required": ["code", "message"], "additionalProperties": false,
-            "properties": {"code": {"type": "integer", "minimum": 1, "maximum": 10},
+            "properties": {"code": {"type": "integer", "minimum": 1, "maximum": 11},
                            "message": {"enum": ["not_found", "not_our_driver", "permission", "unsupported",
-                                                "invalid_argument", "busy", "no_device", "timeout", "drift", "kernel"]}}
+                                                "invalid_argument", "busy", "no_device", "timeout", "drift", "kernel",
+                                                "wrong_state"]}}
           }
         },
         "x-transport": {
@@ -71,6 +72,13 @@
         "x-safety": {"enum": ["read", "reversible", "disruptive", "transmit", "persistent"]},
         "x-idempotent": {"type": "boolean"},
         "x-requires": {"type": "array", "items": {"type": "object"}},
+        "x-preconditions": {
+          "description": "live per-interface state the call checks before sending anything (x-requires is a capability of the module); a miss is wrong_state, and fixed_by names the op that changes the state",
+          "type": "array",
+          "items": {"type": "object", "required": ["iface_type", "fixed_by"], "additionalProperties": false,
+                    "properties": {"iface_type": {"type": "string", "pattern": "^[a-z_]+$"},
+                                   "fixed_by": {"type": "string", "pattern": "^[a-z]+\\.[a-z_]+$"}}}
+        },
         "x-since": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+$"},
         "x-conformance": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
         "examples": {"type": "array", "items": {"$ref": "#/definitions/example"}}

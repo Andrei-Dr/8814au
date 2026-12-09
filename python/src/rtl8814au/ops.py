@@ -6,7 +6,8 @@ Each op is a function registered with @op("name") under the name of its
 method in api/openrpc.json (rule C4 keeps the two sets equal). call() runs,
 in order: argument check against the catalog's params, the privilege the
 method names, strict mode across API majors, the method's x-requires against
-the live module, then the op; nothing is sent before every check passed. A
+the live module, the method's x-preconditions against the interface's live
+state (wrong_state), then the op; nothing is sent before every check passed. A
 disruptive, transmit or persistent op runs only when its class is in `allow`. With
 dry_run a write op records the requests it would send and sends none. The
 answer is always an envelope dict, never an exception.
@@ -139,6 +140,7 @@ class Caller(object):
                 ok, why = ctx.live.evaluate(method, bound, wiphy, ifname)
                 if not ok:
                     raise Rtl8814auError('unsupported', why, hint='monitor.profile and ops.list show what holds')
+            self._preconditions(op, method, bound, ctx)
             res = self.reg.ops[op](ctx, **bound)
             if not isinstance(res, Result):
                 res = Result(res)
@@ -155,6 +157,27 @@ class Caller(object):
             return self._error(op, ctx, e)
         except TransportError as e:
             return self._error(op, ctx, from_errno(e.errno, e.message, extack=e.extack))
+
+    def _preconditions(self, op, method, args, ctx):
+        """The method's x-preconditions against the interface's live state (one GET_INTERFACE); wrong_state with
+        nothing sent and a hint built from the op the catalog names as the fix."""
+        for pre in method.get('x-preconditions', []):
+            ifname = args['ifname']
+            ctx.live.iface(ifname)
+            now = ctx.live.refresh_iface(ifname)
+            if now is None:
+                raise Rtl8814auError('not_found', 'no interface %s' % ifname,
+                                     hint='iface.list shows the interfaces of this driver')
+            want = pre['iface_type']
+            if now['iftype'] == want:
+                continue
+            fix = self.m.methods[pre['fixed_by']]
+            hint = 'make it a %s interface first with %s {"ifname": "%s", "iftype": "%s"}' % (
+                want, fix['name'], ifname, want)
+            if fix['x-safety'] in GUARDED:
+                hint += ", which is %s: allow=['%s'] (--allow %s)" % (fix['x-safety'], fix['x-safety'], fix['x-safety'])
+            raise Rtl8814auError('wrong_state', '%s is a %s interface and %s needs a %s interface; nothing was sent'
+                                 % (ifname, now['iftype'], op, want), hint=hint)
 
     def _api(self, ctx):
         if ctx is None:

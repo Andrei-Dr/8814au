@@ -13,6 +13,9 @@
   driver sets, a monitor flag the driver reads, a counter, a parameter), or is
   listed in api/pending.json. A pending entry the facts now carry is stale and
   fails, so that file empties as the driver work lands.
+- x-preconditions (live per-interface state, checked at call time): the
+  iface_type is one the driver sets, and fixed_by is a method of the catalog
+  whose iftype parameter can set it.
 - api/openrpc.json's x-rtap names, for every key of the Rtap schema, the field
   of api/radiotap.json it is read from ("header" for it_len, "per_chain" for
   the per-chain words), and every field the driver writes is read by a key:
@@ -132,6 +135,8 @@ def check(cat, mp, facts, names, pending, lock):
         if 'x-since' in m and _ver(m['x-since']) > _ver(lock):
             errs.append('%s: x-since %s is past api.lock %s' % (where, m['x-since'], lock))
         params = {p['name']: p for p in m.get('params', [])}
+        for pre in m.get('x-preconditions', []):
+            _check_precondition(where, pre, cat, facts, names, mp, errs)
         for r in m.get('x-requires', []):
             keys = [k for k in r if k != 'when']
             if len(keys) != 1 or keys[0] not in REQ_KEYS:
@@ -174,6 +179,20 @@ def check(cat, mp, facts, names, pending, lock):
             errs.append('pending.json: %s %s is pending but no method requires it' % (k, v))
     listed = ['%s %s' % kv for kv, used in sorted(pend.items()) if used]
     return errs, listed
+
+
+def _check_precondition(where, pre, cat, facts, names, mp, errs):
+    """An x-preconditions entry: an interface type the driver sets, fixed by a method that takes that iftype."""
+    want = pre.get('iface_type')
+    if not _present('iftype', want, facts, names, mp):
+        errs.append('%s: x-preconditions iface_type %s is not a type the driver sets' % (where, want))
+    fix = [x for x in cat.get('methods', []) if x.get('name') == pre.get('fixed_by')]
+    if not fix:
+        errs.append('%s: x-preconditions fixed_by %s is not a method of the catalog' % (where, pre.get('fixed_by')))
+        return
+    p = [x for x in fix[0].get('params', []) if x['name'] == 'iftype']
+    if not p or want not in p[0].get('schema', {}).get('enum', []):
+        errs.append('%s: x-preconditions fixed_by %s cannot set iftype %s' % (where, fix[0]['name'], want))
 
 
 RTAP_SKIP = ('ext', 'namespace')

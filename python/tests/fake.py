@@ -142,7 +142,8 @@ class FakeTransport(Transport):
         if cmd == 'NL80211_CMD_SET_CHANNEL':
             n, i = self._iface(attrs['NL80211_ATTR_IFINDEX'])
             if i['iftype'] != 6:
-                raise TransportError(errno.EBUSY, 'Device or resource busy')
+                # no recorded kernel answer for this case: the op's precondition must keep it from being sent
+                raise AssertionError('fake: SET_CHANNEL on a non-monitor interface has no recorded kernel answer')
             i['freq'] = attrs['NL80211_ATTR_WIPHY_FREQ']
             i['width'] = attrs.get('NL80211_ATTR_CHANNEL_WIDTH')
             i['center_freq1'] = attrs.get('NL80211_ATTR_CENTER_FREQ1')

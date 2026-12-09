@@ -36,10 +36,26 @@ def registry():
                   lambda: ctx.transport.set_link(i['ifindex'], up))
         return ops.Result({'ifname': ifname, 'up': up}, changed=True, previous={'up': not up})
 
+    @reg.op('iface.set_channel')
+    def chan(ctx, ifname, freq, width=20, center_freq1=None):
+        i = ctx.live.iface(ifname)
+        ctx.nl80211('NL80211_CMD_SET_CHANNEL', {'NL80211_ATTR_IFINDEX': i['ifindex'], 'NL80211_ATTR_WIPHY_FREQ': freq})
+        return ops.Result({'ifname': ifname}, changed=True, previous={})
+
+    @reg.op('monitor.sample')
+    def sample(ctx, ifname, max_frames=16, timeout_ms=2000, payload=False):
+        return {'sampled': ifname}
+
     @reg.op('iface.del')
     def boom(ctx, ifname):
         raise TransportError(errno.EBUSY, 'Device or resource busy', extack='vif in use')
     return reg
+
+
+def monitor_world(**kw):
+    w = fake.world(**kw)
+    w['ifaces']['wlan0']['iftype'] = 6
+    return w
 
 
 def call(op, args, w=None, **kw):
@@ -80,7 +96,7 @@ def test_missing_interface_and_other_driver():
 
 def test_fcsfail_refused_without_sending_when_the_module_does_not_read_it():
     # the manifest of this tree: monitor_flags_read is [] (pending), so fcsfail is refused
-    env, t = call('iface.set_monitor_flags', {'ifname': 'wlan0', 'flags': ['fcsfail']})
+    env, t = call('iface.set_monitor_flags', {'ifname': 'wlan0', 'flags': ['fcsfail']}, w=monitor_world())
     assert env['ok'] is False
     assert env['error']['code'] == 'unsupported'
     assert 'FCSFAIL' in env['error']['message']
@@ -88,16 +104,16 @@ def test_fcsfail_refused_without_sending_when_the_module_does_not_read_it():
 
 
 def test_no_flags_is_not_gated_by_fcsfail():
-    env, t = call('iface.set_monitor_flags', {'ifname': 'wlan0', 'flags': []})
+    env, t = call('iface.set_monitor_flags', {'ifname': 'wlan0', 'flags': []}, w=monitor_world())
     assert env['ok'] is True
     assert t.sent[0]['attrs']['NL80211_ATTR_MNTR_FLAGS'] == []
 
 
 def test_fcsfail_allowed_when_the_manifest_has_the_flag_and_the_module_matches(monkeypatch):
     monkeypatch.setattr(M, 'nl80211', dict(M.nl80211, monitor_flags_read=['FCSFAIL']))
-    env, t = call('iface.set_monitor_flags', {'ifname': 'wlan0', 'flags': ['fcsfail']})
+    env, t = call('iface.set_monitor_flags', {'ifname': 'wlan0', 'flags': ['fcsfail']}, w=monitor_world())
     assert env['ok'] is True, env
-    env, t = call('iface.set_monitor_flags', {'ifname': 'wlan0', 'flags': ['fcsfail']}, w=fake.world(rtw_api=None))
+    env, t = call('iface.set_monitor_flags', {'ifname': 'wlan0', 'flags': ['fcsfail']}, w=monitor_world(rtw_api=None))
     assert env['error']['code'] == 'unsupported' and 'rtw_api' in env['error']['message']
     assert t.sent == []
 
@@ -114,13 +130,13 @@ def test_dry_run_sends_nothing_and_shows_the_request():
     assert env['ok'] is True and env['dry_run'] is True
     assert env['would_send'] == [{'kind': 'rtnetlink', 'msg': 'RTM_NEWLINK', 'ifindex': 5, 'up': False}]
     assert t.sent == []
-    env, t = call('iface.set_monitor_flags', {'ifname': 'wlan0', 'flags': []}, dry_run=True)
+    env, t = call('iface.set_monitor_flags', {'ifname': 'wlan0', 'flags': []}, w=monitor_world(), dry_run=True)
     assert env['would_send'][0]['cmd'] == 'NL80211_CMD_SET_INTERFACE'
     assert t.sent == []
 
 
 def test_dry_run_still_reports_the_gate():
-    env, t = call('iface.set_monitor_flags', {'ifname': 'wlan0', 'flags': ['fcsfail']}, dry_run=True)
+    env, t = call('iface.set_monitor_flags', {'ifname': 'wlan0', 'flags': ['fcsfail']}, w=monitor_world(), dry_run=True)
     assert env['ok'] is False and env['error']['code'] == 'unsupported'
 
 
@@ -183,3 +199,59 @@ def test_call_options_are_keyword_only():
     import pytest
     with pytest.raises(TypeError):
         ops.Caller(M, registry(), fake.FakeTransport(None)).call('iface.info', {'ifname': 'wlan0'}, True)
+
+
+PRECONDITIONED = (('iface.set_monitor_flags', {'ifname': 'wlan0', 'flags': []}),
+                  ('iface.set_channel', {'ifname': 'wlan0', 'freq': 2437}),
+                  ('monitor.sample', {'ifname': 'wlan0'}))
+
+
+def test_preconditions_come_from_the_catalog():
+    have = dict((m['name'], m.get('x-preconditions', [])) for m in M.catalog['methods'])
+    assert [n for n, p in have.items() if p] == ['monitor.sample', 'iface.set_monitor_flags', 'iface.set_channel']
+    for n in ('monitor.sample', 'iface.set_monitor_flags', 'iface.set_channel'):
+        assert have[n] == [{'iface_type': 'monitor', 'fixed_by': 'iface.set_type'}]
+        assert {'code': 11, 'message': 'wrong_state'} in M.methods[n]['errors']
+
+
+def test_wrong_state_on_a_station_with_nothing_sent():
+    for op, args in PRECONDITIONED:
+        env, t = call(op, args)
+        assert env['ok'] is False, (op, env)
+        e = env['error']
+        assert e['code'] == 'wrong_state' and e['retryable'] is False, (op, e)
+        assert 'wlan0' in e['message'] and 'station' in e['message'] and 'monitor' in e['message']
+        assert 'iface.set_type' in e['hint'] and 'monitor' in e['hint'], e['hint']
+        assert t.sent == [], (op, t.sent)
+
+
+def test_a_dry_run_is_refused_the_same_way():
+    env, t = call('iface.set_channel', {'ifname': 'wlan0', 'freq': 2437}, dry_run=True)
+    assert env['error']['code'] == 'wrong_state' and t.sent == []
+
+
+def test_preconditions_hold_on_a_monitor_interface():
+    for op, args in PRECONDITIONED:
+        env, _ = call(op, args, w=monitor_world())
+        assert env['ok'] is True, (op, env)
+
+
+def test_the_live_type_is_read_at_call_time():
+    w = monitor_world()
+    t = fake.FakeTransport(w)
+    caller = ops.Caller(M, registry(), t)
+    assert caller.call('iface.set_channel', {'ifname': 'wlan0', 'freq': 2437})['ok'] is True
+    w['ifaces']['wlan0']['iftype'] = 2
+    assert caller.call('iface.set_channel', {'ifname': 'wlan0', 'freq': 2437})['error']['code'] == 'wrong_state'
+
+
+def test_a_missing_capability_is_still_unsupported_not_wrong_state():
+    w = fake.world()
+    w['wiphys'][0]['commands'] = [c for c in w['wiphys'][0]['commands'] if c != 'NL80211_CMD_SET_CHANNEL']
+    env, _ = call('iface.set_channel', {'ifname': 'wlan0', 'freq': 2437}, w=w)
+    assert env['error']['code'] == 'unsupported'
+
+
+def test_wrong_state_is_an_error_code_of_the_catalog():
+    assert 'wrong_state' in Rtl8814auError.CODES
+    assert 'wrong_state' in M.catalog['x-error-codes']
