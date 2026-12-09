@@ -1339,11 +1339,11 @@ mutant "delete key: a key the interface encrypts with is zeroed under its frames
 mutant "delete key: a key the interface encrypts with is answered as removed" rtw_mlme.c \
 	's/(\tif \(live && rtw_shared_key_tx_in_use\(sec, idx, ap\)\)\n)\t\treturn -EOPNOTSUPP;/$1\t\treturn 0;/'
 mutant "delete key: a deleted group key stays in the CAM" rtw_mlme.c \
-	's/\tif \(idx < WEP_KEYS && rtw_shared_key_cam_remove_cmd\(adapter, idx, alg\) != _SUCCESS\)\n\t\treturn -EAGAIN;\n//'
+	's/\tif \(idx < WEP_KEYS && rtw_shared_key_cam_remove_cmd\(adapter, idx, grp_alg, wep\) != _SUCCESS\)\n\t\treturn -EAGAIN;\n//'
 mutant "delete key: a CAM removal that was not made is answered 0" rtw_mlme.c \
-	's/(\tif \(idx < WEP_KEYS && rtw_shared_key_cam_remove_cmd\(adapter, idx, alg\) != _SUCCESS\)\n)\t\treturn -EAGAIN;/$1\t\treturn 0;/'
+	's/(\tif \(idx < WEP_KEYS && rtw_shared_key_cam_remove_cmd\(adapter, idx, grp_alg, wep\) != _SUCCESS\)\n)\t\treturn -EAGAIN;/$1\t\treturn 0;/'
 mutant "delete key: the table goes before the CAM command is made" rtw_mlme.c \
-	's/(\tif \(idx < WEP_KEYS && rtw_shared_key_cam_remove_cmd\(adapter, idx, alg\) != _SUCCESS\)\n\t\treturn -EAGAIN;\n)(\trtw_rx_shared_key_remove\(adapter, idx\);\n)/$2$1/'
+	's/(\tif \(idx < WEP_KEYS && rtw_shared_key_cam_remove_cmd\(adapter, idx, grp_alg, wep\) != _SUCCESS\)\n\t\treturn -EAGAIN;\n)(\trtw_rx_shared_key_remove\(adapter, idx\);\n)/$2$1/'
 mutant "delete key: the table is emptied without the RX walk held" rtw_recv.c \
 	's/(\tmutex_lock\(&rtw_rx_key_mutex\);\n)\trtw_rx_walker_hold\(adapter\);\n(\t_enter_critical_bh\(&adapter->security_key_mutex, &irqL\);\n\trtw_shared_key_remove)/$1$2/'
 mutant "delete key: the replay state of a deleted group key is reset (a key given again is a first key)" rtw_recv.c \
@@ -1354,10 +1354,6 @@ mutant "delete key: the removal command writes the key back" rtw_mlme.c \
 	's/\tpsetkeyparm->remove = 1;\n//'
 mutant "delete key: the key handler writes a key for a removal" rtw_mlme_ext.c \
 	's/\tif \(pparm->remove\) \{\n\t\tsetkey_remove\(padapter, pparm\);\n\t\treturn H2C_SUCCESS;\n\t\}\n//'
-mutant "delete key: the removal clears every group key of the interface" rtw_mlme_ext.c \
-	's/rtw_camid_search\(padapter, addr, pparm->keyid, 1\)\) >= 0\) \{/rtw_camid_search(padapter, addr, -1, 1)) >= 0) {/'
-mutant "delete key: a group key's removal clears the pairwise entry of key ID 0" rtw_mlme_ext.c \
-	's/\tif \(is_wep_enc\(pparm->algorithm\) && !own\) \{/\tif (!own) {/'
 mutant "remove: the WEP keys of an association that ended keep their lengths" mlme_linux.c \
 	's/\t_rtw_memset\(sec->dot11DefKeylen, 0, sizeof\(sec->dot11DefKeylen\)\);\n//'
 # a frame that waited in a queue and the interface's key software encrypts it with (xmitframe_swencrypt())
@@ -1442,8 +1438,8 @@ mutant "remove: a WEP key's bytes stay" $S \
 	's/\t\t\t_rtw_memset\(&sec->dot11DefKey\[idx\], 0, sizeof\(sec->dot11DefKey\[idx\]\)\);\n//'
 mutant "remove: a WEP key stays in the mask of keys to restore" $S \
 	's/\t\t\tsec->key_mask &= \(u8\)~BIT\(idx\);\n//'
-mutant "remove: a WEP slot is emptied whatever the cipher" $S \
-	's/\t\tif \(is_wep_enc\(sec->dot11PrivacyAlgrthm\) && sec->dot11DefKeylen\[idx\] != 0\) \{\n(\t\t\tsec->dot11DefKeylen\[idx\] = 0;)/\t\tif (sec->dot11DefKeylen[idx] != 0) {\n$1/'
+mutant "remove: a WEP slot is emptied only under a WEP cipher" $S \
+	's/\t\tif \(sec->dot11DefKeylen\[idx\] != 0\) \{\n(\t\t\tsec->dot11DefKeylen\[idx\] = 0;)/\t\tif (is_wep_enc(sec->dot11PrivacyAlgrthm) && sec->dot11DefKeylen[idx] != 0) {\n$1/'
 mutant "remove: a BIP key's bytes stay" $S \
 	's/\t\t_rtw_memset\(&sec->dot11wBIPKey\[idx\], 0, sizeof\(sec->dot11wBIPKey\[idx\]\)\);\n//'
 mutant "remove: a BIP key's mark stays" $S \
@@ -1470,12 +1466,12 @@ mutant "delete key: a station's group key is refused after its association ended
 	's/\(ap_mode \|\| \(sta_mode && check_fwstate\(pmlmepriv, _FW_LINKED\) == _TRUE\)\)/(ap_mode || sta_mode)/'
 mutant "slot: a group key in place is not found" rtw_security.h \
 	's/\tif \(sec->grp_key_in_place & BIT\(idx\)\)\n\t\treturn true;\n//'
-mutant "slot: a WEP slot counts whatever the cipher" rtw_security.h \
-	's/idx < WEP_KEYS && is_wep_enc\(sec->dot11PrivacyAlgrthm\) && /idx < WEP_KEYS \&\& /'
+mutant "slot: a WEP slot counts only under a WEP cipher" rtw_security.h \
+	's/return idx < WEP_KEYS && sec->dot11DefKeylen\[idx\] != 0;/return idx < WEP_KEYS \&\& is_wep_enc(sec->dot11PrivacyAlgrthm) \&\& sec->dot11DefKeylen[idx] != 0;/'
 mutant "slot: an empty WEP slot holds a key" rtw_security.h \
 	's/ && sec->dot11DefKeylen\[idx\] != 0;/;/'
 mutant "slot: key IDs 4 and 5 are WEP slots" rtw_security.h \
-	's/return idx < WEP_KEYS && is_wep_enc/return is_wep_enc/'
+	's/return idx < WEP_KEYS && sec->dot11DefKeylen\[idx\] != 0;/return sec->dot11DefKeylen[idx] != 0;/'
 mutant "slot: a key ID above 5 holds a key" rtw_security.h \
 	's/\tif \(idx > BIP_MAX_KEYID\)\n\t\treturn false;\n(\tif \(sec->grp_key_in_place)/$1/'
 # a group-addressed frame and the key ID it names (rtw_group_key_slot_ready()): software takes none with an empty one

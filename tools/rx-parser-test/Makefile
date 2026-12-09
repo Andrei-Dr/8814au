@@ -121,8 +121,8 @@ mode-sites:
 # not there is not in use, and a group, management group or WEP key in place
 # (rtw_shared_key_in_place()) is taken away (rtw_shared_key_delete()): out of
 # the CAM by a set-key command that removes (rtw_shared_key_cam_remove_cmd(),
-# setkey_hdl(): the entries of that key ID, a station's second WEP entry only
-# for a WEP key), then out of the table with the RX walk held
+# setkey_hdl(); which entries go, ../key-cam-test runs), then out of the
+# table with the RX walk held
 # (rtw_rx_shared_key_remove(), rtw_shared_key_remove(): the flag a reader asks
 # first, then the bytes; the replay state of a group key ID stays, so a key
 # given again for it takes over only at its own set-key command, behind the
@@ -417,7 +417,7 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_debug.c $(CORE)/rtw_
 	     p && /^\tif \(!rtw_shared_key_in_place\(sec, idx\)\)$$/ { if (!n) n = 1 } \
 	     p && /^\tif \(live && rtw_shared_key_tx_in_use\(sec, idx, ap\)\)$$/ { if (n == 1) n = 2 } \
 	     p && /^\t\treturn -EOPNOTSUPP;$$/ { if (n == 2) n = 3 } \
-	     p && /^\tif \(idx < WEP_KEYS && rtw_shared_key_cam_remove_cmd\(adapter, idx, alg\) != _SUCCESS\)$$/ { if (n == 3) n = 4 } \
+	     p && /^\tif \(idx < WEP_KEYS && rtw_shared_key_cam_remove_cmd\(adapter, idx, grp_alg, wep\) != _SUCCESS\)$$/ { if (n == 3) n = 4 } \
 	     p && /^\t\treturn -EAGAIN;$$/ { if (n == 4) n = 5 } \
 	     p && /^\trtw_rx_shared_key_remove\(adapter, idx\);$$/ { if (n == 5) n = 6 } \
 	     p && /^}/ { exit } \
@@ -455,15 +455,8 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_debug.c $(CORE)/rtw_
 	     p && c == 3 { if (/^\t\treturn H2C_SUCCESS;$$/) ok = 1; c = 0 } \
 	     p && !ok && index($$0, "rtw_rx_key_switch_begin(") { exit } \
 	     p && /^}/ { exit } \
-	     END { exit !ok }' $(CORE)/rtw_mlme_ext.c && \
-	 awk '/^static void setkey_remove\(/ { p = 1 } \
-	     p && index($$0, "rtw_camid_search(padapter, addr, pparm->keyid, 1)) >= 0) {") { g = 1 } \
-	     p && /^\tif \(is_wep_enc\(pparm->algorithm\) && !own\) \{$$/ { w = 1; next } \
-	     p && index($$0, "rtw_camid_search(padapter, get_bssid(&padapter->mlmepriv), pparm->keyid, 0)") { if (w == 1) w = 2; else bad = 1 } \
-	     p && index($$0, ", -1, ") { bad = 1 } \
-	     p && /^}/ { exit } \
-	     END { exit !(g && w == 2 && !bad) }' $(CORE)/rtw_mlme_ext.c || \
-		{ echo "wiring: a group, management group or WEP key that is deleted is taken away with the RX walk held, the flag a reader asks before the bytes; the replay state of a group key ID stays (a key given again is a replacement); its command removes (setkey_parm.remove), and setkey_hdl() clears the group entries of that key ID alone, a station's second WEP entry only for a WEP key"; exit 1; }
+	     END { exit !ok }' $(CORE)/rtw_mlme_ext.c || \
+		{ echo "wiring: a group, management group or WEP key that is deleted is taken away with the RX walk held, the flag a reader asks before the bytes; the replay state of a group key ID stays (a key given again is a replacement); its command removes (setkey_parm.remove), and setkey_hdl() hands it to setkey_remove() (../key-cam-test runs that)"; exit 1; }
 	@awk -v fn=rtw_cfg80211_ap_set_encryption -v lock='padapter->security_key_mutex' -f bip_lock.awk $(OSDEP)/ioctl_cfg80211.c && \
 	 awk -v fn=rtw_cfg80211_set_encryption -v lock='padapter->security_key_mutex' -f bip_lock.awk $(OSDEP)/ioctl_cfg80211.c && \
 	 awk -v fn=rtw_set_encryption -v lock='padapter->security_key_mutex' -f bip_lock.awk $(OSDEP)/ioctl_linux.c && \

@@ -1,0 +1,472 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * The removal of a deleted group key or WEP default key, from the request
+ * (rtw_shared_key_delete()) to the CAM (setkey_remove(), run as the command
+ * thread runs it, after the table went), over a CAM cache filled as
+ * setkey_hdl() and set_stakey_hdl() fill it, through the driver's own
+ * allocation (rtw_camid_alloc()). See the Makefile.
+ */
+#include "cam_shim.h"
+
+unsigned int t_lock_errors, t_warnings;
+_adapter *t_adapter;
+
+#include "cam_extract.h"
+
+static unsigned int checks, failures;
+
+#define CHECK(cond, ...) do { \
+	checks++; \
+	if (!(cond)) { \
+		failures++; \
+		printf("FAIL %s:%d: ", __FILE__, __LINE__); \
+		printf(__VA_ARGS__); \
+		printf("\n"); \
+	} \
+} while (0)
+
+static const u8 null_addr[ETH_ALEN];
+static const u8 bssid[ETH_ALEN] = { 0x02, 0x11, 0x22, 0x33, 0x44, 0x55 };
+static const u8 own_addr[ETH_ALEN] = { 0x02, 0xaa, 0xbb, 0xcc, 0xdd, 0xee };
+
+static struct dvobj_priv t_dvobj;
+static _adapter t_ad;
+static struct sta_info ap_sta, sta1, sta2;
+
+#define STA_STATE	(WIFI_FW_STATION_STATE | WIFI_FW_ASSOC_SUCCESS)
+
+/* an interface in state (station or AP), its BSS's address set, an empty CAM of 32 entries */
+static _adapter *fresh(u32 state)
+{
+	memset(&t_dvobj, 0, sizeof(t_dvobj));
+	memset(&t_ad, 0, sizeof(t_ad));
+	t_dvobj.cam_ctl.num = 32;
+	t_dvobj.cam_ctl.sec_cap = SEC_CAP_CHK_BMC;
+	t_ad.dvobj = &t_dvobj;
+	memcpy(t_ad.mac_addr, own_addr, ETH_ALEN);
+	t_ad.mlmeextpriv.mlmext_info.state = state;
+	memcpy(get_bssid(&t_ad.mlmepriv), (state & 0x03) == WIFI_FW_AP_STATE ? own_addr : bssid, ETH_ALEN);
+	memcpy(ap_sta.cmn.mac_addr, bssid, ETH_ALEN);
+	memcpy(sta1.cmn.mac_addr, (u8 []){ 0x02, 0x01, 0x01, 0x01, 0x01, 0x01 }, ETH_ALEN);
+	memcpy(sta2.cmn.mac_addr, (u8 []){ 0x02, 0x02, 0x02, 0x02, 0x02, 0x02 }, ETH_ALEN);
+	t_adapter = &t_ad;
+	return &t_ad;
+}
+
+static void key_fill(u8 *k, u8 seed)
+{
+	u8 i;
+
+	for (i = 0; i < 16; i++)
+		k[i] = (u8)(seed * 16 + i + 1);
+}
+
+static void cam_put(_adapter *a, s16 id, u16 ctrl, const u8 *addr, const u8 *key)
+{
+	struct sec_cam_ent *e = &adapter_to_dvobj(a)->cam_cache[id];
+
+	e->ctrl = ctrl;
+	memcpy(e->mac, addr, ETH_ALEN);
+	memcpy(e->key, key, 16);
+}
+
+/* as set_stakey_hdl() writes a pairwise key (and a station's second WEP entry) */
+static s16 put_pairwise(_adapter *a, struct sta_info *sta, u8 kid, u8 alg, const u8 *key)
+{
+	bool used;
+	s16 id = rtw_camid_alloc(a, sta, kid, 0, &used);
+
+	CHECK(id >= 0, "no CAM entry for a pairwise key");
+	if (id >= 0)
+		cam_put(a, id, (u16)(BIT(15) | (alg << 2) | kid), sta->cmn.mac_addr, key);
+	return id;
+}
+
+/* as setkey_hdl() writes a group key or a WEP default key (no CONFIG_CONCURRENT_MODE) */
+static s16 put_shared(_adapter *a, u8 kid, u8 alg, const u8 *key)
+{
+	u32 st = a->mlmeextpriv.mlmext_info.state & 0x03;
+	const u8 *addr;
+	bool used;
+	s16 id = rtw_camid_alloc(a, NULL, kid, 1, &used);
+
+	CHECK(id >= 0, "no CAM entry for a group key");
+	if (id < 0)
+		return id;
+	if (id <= 3)
+		addr = null_addr;
+	else if (st == WIFI_FW_AP_STATE || st == WIFI_FW_ADHOC_STATE)
+		addr = a->mac_addr;
+	else
+		addr = get_bssid(&a->mlmepriv);
+	cam_put(a, id, (u16)(BIT(15) | BIT(6) | (alg << 2) | kid), addr, key);
+	/* "8814au should set both broadcast and unicast CAM entry for WEP key in STA mode" */
+	if (is_wep_enc(alg) && st == WIFI_FW_STATION_STATE && (adapter_to_dvobj(a)->cam_ctl.sec_cap & SEC_CAP_CHK_BMC))
+		put_pairwise(a, &ap_sta, kid, alg, key);
+	return id;
+}
+
+/* the entry of addr, key ID kid, group bit gk is in the CAM, of cipher alg, holding key */
+static bool cam_has(_adapter *a, const u8 *addr, u8 kid, bool gk, u8 alg, const u8 *key)
+{
+	struct dvobj_priv *d = adapter_to_dvobj(a);
+	u8 i;
+
+	for (i = 0; i < d->cam_ctl.num; i++) {
+		struct sec_cam_ent *e = &d->cam_cache[i];
+
+		if (!rtw_sec_camid_is_set(&d->cam_ctl.used, i) || memcmp(e->mac, addr, ETH_ALEN))
+			continue;
+		if ((e->ctrl & 0x03) != kid || !!(e->ctrl & BIT(6)) != gk)
+			continue;
+		return ((e->ctrl >> 2) & 0x07) == alg && !memcmp(e->key, key, 16);
+	}
+	return false;
+}
+
+/* entries of addr, key ID kid, group bit gk in the CAM, whatever they hold */
+static unsigned int cam_count(_adapter *a, const u8 *addr, u8 kid, bool gk)
+{
+	struct dvobj_priv *d = adapter_to_dvobj(a);
+	unsigned int n = 0;
+	u8 i;
+
+	for (i = 0; i < d->cam_ctl.num; i++) {
+		struct sec_cam_ent *e = &d->cam_cache[i];
+
+		if (rtw_sec_camid_is_set(&d->cam_ctl.used, i) && !memcmp(e->mac, addr, ETH_ALEN) &&
+		    (e->ctrl & 0x03) == kid && !!(e->ctrl & BIT(6)) == gk && (e->ctrl & BIT(15)))
+			n++;
+	}
+	return n;
+}
+
+static unsigned int cam_used(_adapter *a)
+{
+	struct dvobj_priv *d = adapter_to_dvobj(a);
+	unsigned int n = 0;
+	u8 i;
+
+	for (i = 0; i < d->cam_ctl.num; i++)
+		n += rtw_sec_camid_is_set(&d->cam_ctl.used, i) ? 1 : 0;
+	return n;
+}
+
+/* the command thread: setkey_hdl() with each removal command, in the order queued */
+static unsigned int t_cmd_run(_adapter *a)
+{
+	unsigned int i, n = a->cmdpriv.n;
+
+	for (i = 0; i < n; i++) {
+		struct cmd_obj *c = a->cmdpriv.queued[i];
+		struct setkey_parm *p = (struct setkey_parm *)c->parmbuf;
+
+		CHECK(c->cmdcode == _SetKey_CMD_ && c->cmdsz == sizeof(*p) && p->remove,
+		      "command %u is not a set-key removal", i);
+		if (p->keyid <= 3 && p->remove)
+			setkey_remove(a, p);
+		rtw_mfree(p, sizeof(*p));
+		rtw_mfree(c, sizeof(*c));
+	}
+	a->cmdpriv.n = 0;
+	return n;
+}
+
+/* a WEP default key at key ID idx in the table: len bytes of key */
+static void wep_slot(_adapter *a, u32 idx, const u8 *key, u32 len)
+{
+	memcpy(a->securitypriv.dot11DefKey[idx].skey, key, len);
+	a->securitypriv.dot11DefKeylen[idx] = len;
+	a->securitypriv.key_mask |= (u8)BIT(idx);
+}
+
+static bool wep_slot_empty(_adapter *a, u32 idx)
+{
+	static const union Keytype zero;
+
+	return a->securitypriv.dot11DefKeylen[idx] == 0 && !(a->securitypriv.key_mask & BIT(idx)) &&
+	       !memcmp(&a->securitypriv.dot11DefKey[idx], &zero, sizeof(zero));
+}
+
+/* a WEP key of len bytes as the CAM holds it: the bytes, zeroes behind them */
+static void wep_cam_key(u8 *out, const u8 *key, u32 len)
+{
+	memset(out, 0, 16);
+	memcpy(out, key, len);
+}
+
+/*
+ * A station associated under CCMP whose table still holds WEP default keys
+ * at key IDs 0 and 2: a slot keeps its key when the cipher changes. Their
+ * entries under the AP's address were written while WEP was the cipher; the
+ * pairwise key of key ID 0, written after, took over the WEP key's second
+ * entry (one address, key ID and group bit name one entry: rtw_get_camid()).
+ * The group key is at key ID 1.
+ */
+static _adapter *sta_ccmp(u8 *w0, u8 *w2, u8 *ptk, u8 *gtk)
+{
+	_adapter *a = fresh(STA_STATE);
+	struct security_priv *sec = &a->securitypriv;
+	u8 k[16];
+
+	key_fill(k, 1);
+	wep_cam_key(w0, k, 5);
+	key_fill(k, 2);
+	wep_cam_key(w2, k, 13);
+	key_fill(ptk, 3);
+	key_fill(gtk, 4);
+
+	put_shared(a, 0, _WEP40_, w0);
+	put_shared(a, 2, _WEP104_, w2);
+	wep_slot(a, 0, w0, 5);
+	wep_slot(a, 2, w2, 13);
+
+	sec->dot11PrivacyAlgrthm = _AES_;
+	sec->dot118021XGrpPrivacy = _AES_;
+	put_pairwise(a, &ap_sta, 0, _AES_, ptk);
+	put_shared(a, 1, _AES_, gtk);
+	memcpy(sec->dot118021XGrpKey[1].skey, gtk, 16);
+	sec->grp_key_in_place = BIT(1);
+	sec->dot118021XGrpKeyid = 1;
+	sec->binstallGrpkey = _TRUE;
+	sec->group_key_in_hw = _TRUE;
+	return a;
+}
+
+static void test_sta_stale_wep(void)
+{
+	u8 w0[16], w2[16], ptk[16], gtk[16], g3[16];
+	_adapter *a = sta_ccmp(w0, w2, ptk, gtk);
+
+	CHECK(cam_used(a) == 5 && cam_has(a, bssid, 0, false, _AES_, ptk) && cam_has(a, bssid, 0, true, _WEP40_, w0),
+	      "the station's CAM is not as set up (%u entries)", cam_used(a));
+
+	/* the WEP key of key ID 0, under CCMP: it goes, and the pairwise entry of key ID 0 stays */
+	CHECK(rtw_shared_key_delete(a, 0, false, true) == 0, "the WEP key of key ID 0 under CCMP is refused");
+	CHECK(wep_slot_empty(a, 0), "the WEP key of key ID 0 stays in the table under CCMP");
+	CHECK(t_cmd_run(a) == 1, "no CAM command for the WEP key of key ID 0");
+	CHECK(cam_count(a, bssid, 0, true) == 0, "the WEP key's group entry of key ID 0 stays in the CAM");
+	CHECK(cam_has(a, bssid, 0, false, _AES_, ptk), "the pairwise entry went with the WEP key of key ID 0");
+	CHECK(cam_has(a, bssid, 1, true, _AES_, gtk) && cam_has(a, bssid, 2, true, _WEP104_, w2) &&
+	      cam_has(a, bssid, 2, false, _WEP104_, w2), "another key ID's entry went with key ID 0");
+	CHECK(a->securitypriv.dot11DefKeylen[2] == 13 && a->securitypriv.grp_key_in_place == BIT(1),
+	      "another key ID's key went from the table with key ID 0");
+	CHECK(a->securitypriv.group_key_in_hw == _TRUE && a->group_leaves == 0,
+	      "the group key left the hardware with a WEP key");
+
+	/* the WEP key of key ID 2: both its entries go, under the AP's address */
+	CHECK(rtw_shared_key_delete(a, 2, false, true) == 0 && wep_slot_empty(a, 2) && t_cmd_run(a) == 1,
+	      "the WEP key of key ID 2 under CCMP is not taken away");
+	CHECK(cam_count(a, bssid, 2, true) == 0 && cam_count(a, bssid, 2, false) == 0,
+	      "an entry of the WEP key of key ID 2 stays in the CAM");
+	CHECK(cam_has(a, bssid, 0, false, _AES_, ptk) && cam_has(a, bssid, 1, true, _AES_, gtk) && cam_used(a) == 2,
+	      "the pairwise key or the group key went with the WEP key of key ID 2 (%u entries)", cam_used(a));
+
+	/*
+	 * The current group key, with the one before it still at key ID 3: its
+	 * entry goes, and it leaves the hardware for TX; the pairwise entry and
+	 * the other group key stay.
+	 */
+	key_fill(g3, 5);
+	put_shared(a, 3, _AES_, g3);
+	a->securitypriv.grp_key_in_place |= BIT(3);
+	CHECK(rtw_shared_key_delete(a, 1, false, true) == 0 && t_cmd_run(a) == 1, "the group key is not taken away");
+	CHECK(cam_count(a, bssid, 1, true) == 0 && cam_has(a, bssid, 0, false, _AES_, ptk) && cam_used(a) == 2,
+	      "the group key stays, or the pairwise key went with it");
+	CHECK(cam_has(a, bssid, 3, true, _AES_, g3), "the group key of key ID 3 went with key ID 1's");
+	CHECK(a->securitypriv.group_key_in_hw == _FALSE && a->group_leaves == 1,
+	      "the current group key's entry went and it is still the MAC's");
+
+	/* key IDs that hold nothing now: no command, nothing changes */
+	CHECK(rtw_shared_key_delete(a, 0, false, true) == 0 && rtw_shared_key_delete(a, 2, false, true) == 0 &&
+	      t_cmd_run(a) == 0 && cam_used(a) == 2, "a key ID that holds nothing made a CAM command");
+}
+
+/*
+ * A group entry the table does not mark (written by the set-key handler
+ * alone, as on a wake-up's group key rekey) at the key ID of a WEP key the
+ * table still holds, under CCMP, and that key ID the current group key's:
+ * the WEP key goes with its own entry; the entry of another cipher stays, and
+ * so does the MAC's group key for TX.
+ */
+static void test_sta_other_cipher_entry(void)
+{
+	_adapter *a = fresh(STA_STATE);
+	struct security_priv *sec = &a->securitypriv;
+	u8 k[16], w3[16], gtk[16], ptk[16];
+
+	key_fill(k, 5);
+	wep_cam_key(w3, k, 5);
+	key_fill(gtk, 6);
+	key_fill(ptk, 7);
+	put_shared(a, 3, _WEP40_, w3);
+	wep_slot(a, 3, w3, 5);
+	sec->dot11PrivacyAlgrthm = _AES_;
+	sec->dot118021XGrpPrivacy = _AES_;
+	put_pairwise(a, &ap_sta, 0, _AES_, ptk);
+	put_shared(a, 3, _AES_, gtk);
+	sec->dot118021XGrpKeyid = 3;
+	sec->group_key_in_hw = _TRUE;
+
+	CHECK(cam_has(a, bssid, 3, true, _AES_, gtk) && cam_has(a, bssid, 3, false, _WEP40_, w3) && cam_used(a) == 3,
+	      "the CAM is not as set up (%u entries)", cam_used(a));
+	CHECK(rtw_shared_key_delete(a, 3, false, true) == 0 && wep_slot_empty(a, 3) && t_cmd_run(a) == 1,
+	      "the WEP key of key ID 3 under CCMP is not taken away");
+	CHECK(cam_count(a, bssid, 3, false) == 0, "the WEP key's second entry stays in the CAM");
+	CHECK(cam_has(a, bssid, 3, true, _AES_, gtk), "the CCMP group entry of key ID 3 went with a WEP key");
+	CHECK(cam_has(a, bssid, 0, false, _AES_, ptk), "the pairwise entry went with a WEP key");
+	CHECK(sec->group_key_in_hw == _TRUE && a->group_leaves == 0, "the group key left the hardware with a WEP key");
+}
+
+/*
+ * Dynamic WEP: the unicast key and the broadcast key are WEP keys the station
+ * is handed (rtw_cfg80211_set_encryption() takes every WEP key as a default
+ * key, pairwise or not): the unicast key's entries are key ID 0's. The other
+ * key ID's removal leaves them; key ID 0, the key the station transmits
+ * with, is refused while it may transmit.
+ */
+static void test_sta_dynamic_wep(void)
+{
+	_adapter *a = fresh(STA_STATE);
+	struct security_priv *sec = &a->securitypriv;
+	u8 k[16], u0[16], b1[16], w3[16];
+
+	key_fill(k, 8);
+	wep_cam_key(u0, k, 13);
+	key_fill(k, 9);
+	wep_cam_key(b1, k, 13);
+	key_fill(k, 10);
+	wep_cam_key(w3, k, 5);
+	sec->dot11PrivacyAlgrthm = _WEP104_;
+	sec->dot118021XGrpPrivacy = _WEP104_;
+	sec->dot11PrivacyKeyIndex = 0;
+	put_shared(a, 0, _WEP104_, u0);
+	wep_slot(a, 0, u0, 13);
+	put_shared(a, 1, _WEP104_, b1);
+	wep_slot(a, 1, b1, 13);
+	/* a 5-byte key under the WEP104 cipher: its entries are of the cipher, not of the key's length */
+	put_shared(a, 3, _WEP104_, w3);
+	wep_slot(a, 3, w3, 5);
+	CHECK(cam_used(a) == 6, "the CAM is not as set up (%u entries)", cam_used(a));
+
+	CHECK(rtw_shared_key_delete(a, 1, false, true) == 0 && wep_slot_empty(a, 1) && t_cmd_run(a) == 1,
+	      "the broadcast key is not taken away");
+	CHECK(cam_count(a, bssid, 1, true) == 0 && cam_count(a, bssid, 1, false) == 0,
+	      "an entry of the broadcast key stays in the CAM");
+	CHECK(cam_has(a, bssid, 0, true, _WEP104_, u0) && cam_has(a, bssid, 0, false, _WEP104_, u0),
+	      "the unicast key's entries went with the broadcast key");
+
+	CHECK(rtw_shared_key_delete(a, 3, false, true) == 0 && wep_slot_empty(a, 3) && t_cmd_run(a) == 1,
+	      "the 5-byte key is not taken away");
+	CHECK(cam_count(a, bssid, 3, true) == 0 && cam_count(a, bssid, 3, false) == 0,
+	      "an entry of a 5-byte key under WEP104 stays in the CAM");
+
+	CHECK(rtw_shared_key_delete(a, 0, false, true) == -EOPNOTSUPP && t_cmd_run(a) == 0 &&
+	      sec->dot11DefKeylen[0] == 13 && cam_used(a) == 2, "the key the station transmits with is taken away");
+}
+
+/* the command cannot be made: nothing is taken away, from the table or the CAM */
+static void test_sta_no_command(void)
+{
+	u8 w0[16], w2[16], ptk[16], gtk[16];
+	_adapter *a = sta_ccmp(w0, w2, ptk, gtk);
+
+	a->alloc_fails = true;
+	CHECK(rtw_shared_key_delete(a, 0, false, true) == -EAGAIN, "a removal without its command is answered done");
+	a->alloc_fails = false;
+	CHECK(a->securitypriv.dot11DefKeylen[0] == 5 && a->rx_key_removes == 0 && t_cmd_run(a) == 0 && cam_used(a) == 5,
+	      "a removal without its command took something away");
+}
+
+/*
+ * An AP that runs CCMP, with two stations, its group key at key ID 1 and WEP
+ * keys left at key IDs 1 and 2 from when WEP was its cipher. Default keys and
+ * group keys are at the CAM entry of their key ID (rtw_camid_alloc()).
+ */
+static void test_ap(void)
+{
+	_adapter *a = fresh(WIFI_FW_AP_STATE);
+	struct security_priv *sec = &a->securitypriv;
+	u8 k[16], w1[16], w2[16], g1[16], p1[16], p2[16];
+
+	key_fill(k, 11);
+	wep_cam_key(w1, k, 5);
+	key_fill(k, 12);
+	wep_cam_key(w2, k, 5);
+	key_fill(g1, 13);
+	key_fill(p1, 14);
+	key_fill(p2, 15);
+	put_shared(a, 1, _WEP40_, w1);
+	put_shared(a, 2, _WEP40_, w2);
+	wep_slot(a, 1, w1, 5);
+	wep_slot(a, 2, w2, 5);
+	sec->dot11PrivacyAlgrthm = _AES_;
+	sec->dot118021XGrpPrivacy = _AES_;
+	put_pairwise(a, &sta1, 0, _AES_, p1);
+	put_pairwise(a, &sta2, 0, _AES_, p2);
+	put_shared(a, 1, _AES_, g1);
+	memcpy(sec->dot118021XGrpKey[1].skey, g1, 16);
+	sec->grp_key_in_place = BIT(1);
+	sec->dot118021XGrpKeyid = 1;
+	sec->binstallGrpkey = _TRUE;
+	sec->group_key_in_hw = _TRUE;
+	CHECK(cam_used(a) == 4 && cam_has(a, null_addr, 1, true, _AES_, g1) && cam_has(a, null_addr, 2, true, _WEP40_, w2),
+	      "the AP's CAM is not as set up (%u entries)", cam_used(a));
+
+	/* key ID 1 holds the group key the AP transmits with: refused, nothing changes */
+	CHECK(rtw_shared_key_delete(a, 1, true, true) == -EOPNOTSUPP && t_cmd_run(a) == 0 &&
+	      sec->dot11DefKeylen[1] == 5 && cam_used(a) == 4, "the AP's current group key is taken away");
+
+	/* the WEP key of key ID 2: its entry goes, the stations' pairwise entries and the group key stay */
+	CHECK(rtw_shared_key_delete(a, 2, true, true) == 0 && wep_slot_empty(a, 2) && t_cmd_run(a) == 1,
+	      "the AP's WEP key of key ID 2 under CCMP is not taken away");
+	CHECK(cam_count(a, null_addr, 2, true) == 0, "the WEP key of key ID 2 stays in the AP's CAM");
+	CHECK(cam_has(a, sta1.cmn.mac_addr, 0, false, _AES_, p1) && cam_has(a, sta2.cmn.mac_addr, 0, false, _AES_, p2),
+	      "a station's pairwise entry went with the AP's WEP key");
+	CHECK(cam_has(a, null_addr, 1, true, _AES_, g1) && cam_used(a) == 3 && sec->group_key_in_hw == _TRUE,
+	      "the AP's group key went with a WEP key");
+}
+
+/* An AP that runs WEP: its stations' WEP pairwise entries stay when a default key goes */
+static void test_ap_wep(void)
+{
+	_adapter *a = fresh(WIFI_FW_AP_STATE);
+	struct security_priv *sec = &a->securitypriv;
+	u8 k[16], w[4][16];
+	u32 i;
+
+	sec->dot11PrivacyAlgrthm = _WEP40_;
+	sec->dot118021XGrpPrivacy = _WEP40_;
+	sec->dot11PrivacyKeyIndex = 0;
+	for (i = 0; i < 4; i++) {
+		key_fill(k, (u8)(16 + i));
+		wep_cam_key(w[i], k, 5);
+		put_shared(a, (u8)i, _WEP40_, w[i]);
+		wep_slot(a, i, w[i], 5);
+	}
+	/* rtw_ap_wep_pk_setting(): the transmit key, under each station's address */
+	put_pairwise(a, &sta1, 0, _WEP40_, w[0]);
+	put_pairwise(a, &sta2, 0, _WEP40_, w[0]);
+
+	CHECK(rtw_shared_key_delete(a, 2, true, true) == 0 && wep_slot_empty(a, 2) && t_cmd_run(a) == 1,
+	      "the WEP AP's key ID 2 is not taken away");
+	CHECK(cam_count(a, null_addr, 2, true) == 0, "the WEP AP's key ID 2 stays in the CAM");
+	CHECK(cam_has(a, sta1.cmn.mac_addr, 0, false, _WEP40_, w[0]) && cam_has(a, sta2.cmn.mac_addr, 0, false, _WEP40_, w[0]),
+	      "a station's WEP pairwise entry went with a default key");
+	CHECK(rtw_shared_key_delete(a, 0, true, true) == -EOPNOTSUPP && t_cmd_run(a) == 0 && cam_used(a) == 5,
+	      "the WEP AP's transmit key is taken away");
+}
+
+int main(void)
+{
+	test_sta_stale_wep();
+	test_sta_other_cipher_entry();
+	test_sta_dynamic_wep();
+	test_sta_no_command();
+	test_ap();
+	test_ap_wep();
+	CHECK(t_lock_errors == 0, "%u CAM lock errors", t_lock_errors);
+	CHECK(t_warnings == 0, "%u warnings", t_warnings);
+	printf("key-cam-test: %u checks, %u failures\n", checks, failures);
+	return failures ? 1 : 0;
+}

@@ -483,10 +483,11 @@ static int wep_slot_empty(const _adapter *a, u32 idx)
 	       !memcmp(&a->securitypriv.dot11DefKey[idx], &zero, sizeof(zero));
 }
 
-/* the CAM command for key ID idx, the n-th made, says WEP */
+/* the CAM command for key ID idx, the n-th made, takes a WEP key and no group key */
 static int cam_removed(const _adapter *a, unsigned int n, sint idx)
 {
-	return n < a->cam_removes && n < T_MAX_CAM && a->cam[n].keyid == idx && is_wep_enc(a->cam[n].algorithm);
+	return n < a->cam_removes && n < T_MAX_CAM && a->cam[n].keyid == idx && a->cam[n].wep &&
+	       a->cam[n].algorithm == _NO_PRIVACY_;
 }
 
 /* an AP whose BSS is up (up) or about to start, with WEP keys at key IDs 0-3, 0 the transmit key */
@@ -595,7 +596,7 @@ static void test_setenc(void)
 		      "the current group key of a BSS that is up is cleared");
 		CHECK(set_key("none", 2, 0, "", 0) == 0 && !(a->securitypriv.grp_key_in_place & BIT(2)) &&
 		      a->securitypriv.dot118021XGrpKey[2].skey[0] == 0 && a->cam_removes == 1 &&
-		      a->cam[0].keyid == 2 && a->cam[0].algorithm == _AES_,
+		      a->cam[0].keyid == 2 && a->cam[0].algorithm == _AES_ && !a->cam[0].wep,
 		      "an older group key of a BSS that is up is not taken away");
 		CHECK(a->securitypriv.binstallGrpkey == _TRUE && a->securitypriv.dot118021XGrpKey[1].skey[0] == 0x11 &&
 		      a->securitypriv.dot11PrivacyAlgrthm == _AES_ && a->securitypriv.dot118021XGrpPrivacy == _AES_,

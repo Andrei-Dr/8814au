@@ -549,7 +549,7 @@ static void test_remove_site(void)
 /*
  * The slots a delete-key request can name beside a station's pairwise key:
  * whether one holds a key, by what the same-key guards recorded and, for
- * WEP, by the cipher and the stored length.
+ * WEP, by the stored length.
  */
 static void test_shared_slot(void)
 {
@@ -571,13 +571,18 @@ static void test_shared_slot(void)
 	CHECK(!group_same(&sec, 2, _NO_PRIVACY_, k, 0), "a group key's removal is a reinstall");
 	CHECK(!rtw_shared_key_in_place(&sec, 2), "a group key taken away is still in place");
 
-	/* WEP keys: only while WEP is the cipher, only a slot with a key, only IDs 0 to 3 */
+	/*
+	 * WEP keys: whatever the cipher is now (a slot keeps its key when the
+	 * cipher changes, and is taken away under any), only a slot with a key,
+	 * only IDs 0 to 3
+	 */
 	memset(&sec, 0, sizeof(sec));
 	sec.dot11DefKeylen[1] = 5;
 	sec.dot11DefKeylen[5] = 13;
-	CHECK(!rtw_shared_key_in_place(&sec, 1), "a WEP slot counts with no WEP cipher");
+	CHECK(rtw_shared_key_in_place(&sec, 1), "a WEP key is not found with no WEP cipher");
 	sec.dot11PrivacyAlgrthm = _AES_;
-	CHECK(!rtw_shared_key_in_place(&sec, 1), "a WEP slot counts under CCMP");
+	CHECK(rtw_shared_key_in_place(&sec, 1), "a WEP key is not found under CCMP");
+	CHECK(!rtw_shared_key_in_place(&sec, 0), "an empty WEP slot holds a key under CCMP");
 	sec.dot11PrivacyAlgrthm = _WEP104_;
 	CHECK(rtw_shared_key_in_place(&sec, 1), "a WEP key in place is not found");
 	CHECK(!rtw_shared_key_in_place(&sec, 0), "an empty WEP slot holds a key");
@@ -727,15 +732,19 @@ static void test_shared_remove(void)
 	CHECK(sec.grp_key_in_place == (u8)(BIT(1) | BIT(2)), "mask %02x after both BIP keys went", sec.grp_key_in_place);
 	CHECK(!bip_same(&sec, 5, (const u8 *)&before.dot11wBIPKey[5], 16), "a removed BIP key is still the one in place");
 
-	/* WEP default keys: only while WEP is the cipher */
+	/* WEP default keys: whatever the cipher is now, CCMP here, then WEP */
 	shared_fill(&sec);
 	sec.grp_key_in_place = 0;
 	sec.dot11DefKeylen[0] = 13;
+	sec.dot11DefKeylen[2] = 5;
 	sec.dot11DefKeylen[3] = 13;
-	sec.key_mask = (u8)(BIT(0) | BIT(3));
+	sec.key_mask = (u8)(BIT(0) | BIT(2) | BIT(3));
+	memset(&sec.dot11DefKey[2], 0x5a, 16);
 	before = sec;
-	rtw_shared_key_remove(&sec, 3);
-	CHECK(!memcmp(&sec, &before, sizeof(sec)), "a WEP slot is emptied while the cipher is CCMP");
+	rtw_shared_key_remove(&sec, 2);
+	CHECK(sec.dot11DefKeylen[2] == 0 && all_zero(&sec.dot11DefKey[2], 16), "a WEP key stays while the cipher is CCMP");
+	CHECK(sec.key_mask == (u8)(BIT(0) | BIT(3)) && sec.dot11PrivacyAlgrthm == before.dot11PrivacyAlgrthm,
+	      "key mask %02x, cipher %u after WEP key 2 went under CCMP", sec.key_mask, sec.dot11PrivacyAlgrthm);
 	sec.dot11PrivacyAlgrthm = _WEP104_;
 	before = sec;
 	rtw_shared_key_remove(&sec, 3);

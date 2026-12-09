@@ -1259,6 +1259,37 @@ s16 rtw_camid_search(_adapter *adapter, u8 *addr, s16 kid, s8 gk)
 	return cam_id;
 }
 
+/*
+ * As rtw_camid_search(), for an entry written with a WEP cipher (wep) or with
+ * another one (!wep): the cipher in its control word (SEC_TYPE, bits 4:2).
+ * One address, key ID and group bit name one entry (rtw_get_camid()), and
+ * which key wrote it last is told by what it holds, not by the cipher the
+ * interface has now: a station's pairwise key of key ID 0 and its WEP key's
+ * second entry share that name (setkey_hdl()), as an AP's group key and its
+ * WEP default key of a key ID share their entry.
+ */
+s16 rtw_camid_search_cipher(_adapter *adapter, u8 *addr, s16 kid, s8 gk, bool wep)
+{
+	struct dvobj_priv *dvobj = adapter_to_dvobj(adapter);
+	struct cam_ctl_t *cam_ctl = &dvobj->cam_ctl;
+	_irqL irqL;
+	s16 cam_id = -1;
+	int i;
+
+	_enter_critical_bh(&cam_ctl->lock, &irqL);
+	for (i = 0; i < cam_ctl->num; i++) {
+		u8 type = (dvobj->cam_cache[i].ctrl >> 2) & 0x07;
+
+		if (cam_cache_chk(adapter, i, addr, kid, gk) && (is_wep_enc(type) ? _TRUE : _FALSE) == wep) {
+			cam_id = i;
+			break;
+		}
+	}
+	_exit_critical_bh(&cam_ctl->lock, &irqL);
+
+	return cam_id;
+}
+
 s16 rtw_get_camid(_adapter *adapter, u8 *addr, s16 kid, u8 gk)
 {
 	struct dvobj_priv *dvobj = adapter_to_dvobj(adapter);

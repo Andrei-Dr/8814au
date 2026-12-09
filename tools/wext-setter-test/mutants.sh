@@ -123,11 +123,11 @@ mutant "set_encryption: an AP's current group key is cleared as a station's" $L 
 mutant "shared_key_delete: the table keeps the key" core/rtw_mlme.c \
 	's/\trtw_rx_shared_key_remove\(adapter, idx\);\n(\treturn 0;\n\}\n)/$1/'
 mutant "shared_key_delete: the CAM keeps the key" core/rtw_mlme.c \
-	's/\tif \(idx < WEP_KEYS && rtw_shared_key_cam_remove_cmd\(adapter, idx, alg\) != _SUCCESS\)\n\t\treturn -EAGAIN;\n//'
+	's/\tif \(idx < WEP_KEYS && rtw_shared_key_cam_remove_cmd\(adapter, idx, grp_alg, wep\) != _SUCCESS\)\n\t\treturn -EAGAIN;\n//'
 mutant "shared_key_delete: a CAM command not made is answered 0" core/rtw_mlme.c \
-	's/(\tif \(idx < WEP_KEYS && rtw_shared_key_cam_remove_cmd\(adapter, idx, alg\) != _SUCCESS\)\n)\t\treturn -EAGAIN;/$1\t\treturn 0;/'
+	's/(\tif \(idx < WEP_KEYS && rtw_shared_key_cam_remove_cmd\(adapter, idx, grp_alg, wep\) != _SUCCESS\)\n)\t\treturn -EAGAIN;/$1\t\treturn 0;/'
 mutant "shared_key_delete: the table goes before the CAM command is made" core/rtw_mlme.c \
-	's/(\tif \(idx < WEP_KEYS && rtw_shared_key_cam_remove_cmd\(adapter, idx, alg\) != _SUCCESS\)\n\t\treturn -EAGAIN;\n)(\trtw_rx_shared_key_remove\(adapter, idx\);\n)/$2$1/'
+	's/(\tif \(idx < WEP_KEYS && rtw_shared_key_cam_remove_cmd\(adapter, idx, grp_alg, wep\) != _SUCCESS\)\n\t\treturn -EAGAIN;\n)(\trtw_rx_shared_key_remove\(adapter, idx\);\n)/$2$1/'
 mutant "shared_key_delete: the key in use is taken away" core/rtw_mlme.c \
 	's/\tif \(live && rtw_shared_key_tx_in_use\(sec, idx, ap\)\)\n\t\treturn -EOPNOTSUPP;\n//'
 mutant "shared_key_delete: the key in use is refused while nothing transmits" core/rtw_mlme.c \

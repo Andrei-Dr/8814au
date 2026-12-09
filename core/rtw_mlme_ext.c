@@ -16279,15 +16279,21 @@ DW7 - RSVD
 */
 
 /*
- * A group key or a WEP default key that was taken away
- * (rtw_shared_key_cam_remove_cmd()): the entries of its key ID leave the
- * CAM. The group entry is under the address setkey_hdl() writes it with: the
- * BSSID on a station; for a BSS of our own the null address of the default
- * key entries (the interface's address with CONFIG_CONCURRENT_MODE). Only
- * that key ID's: the other group keys stay in use. A station's WEP key has
- * a second entry, under the AP's address and not marked as a group key; for
- * any other cipher the entry of that description is the pairwise key's, and
- * stays.
+ * The keys of a key ID that were taken away (rtw_shared_key_cam_remove_cmd()):
+ * its group key (algorithm: the cipher it had, _NO_PRIVACY_ for none) and its
+ * WEP default key (remove_wep). Their entries leave the CAM, each found by
+ * the cipher it was written with (rtw_camid_search_cipher()), never by the
+ * cipher the interface has now. The group entry is under the address
+ * setkey_hdl() writes it with: the BSSID on a station; for a BSS of our own
+ * the null address of the default key entries (the interface's address with
+ * CONFIG_CONCURRENT_MODE). Only that key ID's: the other group keys stay in
+ * use. A WEP key's entries are of a WEP cipher, that of the interface when it
+ * was written (rtw_set_key()), whatever the key's length. A station's WEP key
+ * has a second entry, under the AP's address and not marked as a group key;
+ * the pairwise key of key ID 0 has the same name and takes that entry over
+ * (rtw_get_camid()), and an entry of another cipher there is the pairwise
+ * key's, and stays. A group key of another cipher at the WEP key's key ID
+ * stays too, and so does the MAC's TX group key with it.
  */
 static void setkey_remove(_adapter *padapter, struct setkey_parm *pparm)
 {
@@ -16297,6 +16303,8 @@ static void setkey_remove(_adapter *padapter, struct setkey_parm *pparm)
 	unsigned char null_addr[] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
 #endif
 	bool own = ((pmlmeinfo->state & 0x03) == WIFI_FW_AP_STATE) || ((pmlmeinfo->state & 0x03) == WIFI_FW_ADHOC_STATE);
+	bool grp = pparm->algorithm != _NO_PRIVACY_;
+	bool grp_wep = is_wep_enc(pparm->algorithm) ? _TRUE : _FALSE;
 	u8 *addr = get_bssid(&padapter->mlmepriv);
 	s16 cam_id;
 
@@ -16309,7 +16317,7 @@ static void setkey_remove(_adapter *padapter, struct setkey_parm *pparm)
 	}
 
 	/* the interface's current group key leaves the MAC for TX with its entry, as where the table is wiped */
-	if (!is_wep_enc(pparm->algorithm) && pparm->keyid == sec->dot118021XGrpKeyid
+	if (grp && !grp_wep && pparm->keyid == sec->dot118021XGrpKeyid
 	    && sec->group_key_in_hw == _TRUE) {
 		struct sta_info *bcmc_sta = rtw_get_bcmc_stainfo(padapter);
 
@@ -16318,14 +16326,23 @@ static void setkey_remove(_adapter *padapter, struct setkey_parm *pparm)
 			rtw_tx_key_group_leave_hw(bcmc_sta);
 	}
 
-	while ((cam_id = rtw_camid_search(padapter, addr, pparm->keyid, 1)) >= 0) {
+	while (grp && (cam_id = rtw_camid_search_cipher(padapter, addr, pparm->keyid, 1, grp_wep)) >= 0) {
 		RTW_PRINT("clear group key camid:%d, kid:%u\n", cam_id, pparm->keyid);
 		clear_cam_entry(padapter, cam_id);
 		rtw_camid_free(padapter, cam_id);
 	}
 
-	if (is_wep_enc(pparm->algorithm) && !own) {
-		while ((cam_id = rtw_camid_search(padapter, get_bssid(&padapter->mlmepriv), pparm->keyid, 0)) >= 0) {
+	if (!pparm->remove_wep)
+		return;
+
+	while ((cam_id = rtw_camid_search_cipher(padapter, addr, pparm->keyid, 1, _TRUE)) >= 0) {
+		RTW_PRINT("clear WEP key camid:%d, kid:%u\n", cam_id, pparm->keyid);
+		clear_cam_entry(padapter, cam_id);
+		rtw_camid_free(padapter, cam_id);
+	}
+
+	if (!own) {
+		while ((cam_id = rtw_camid_search_cipher(padapter, get_bssid(&padapter->mlmepriv), pparm->keyid, 0, _TRUE)) >= 0) {
 			RTW_PRINT("clear WEP key camid:%d, kid:%u\n", cam_id, pparm->keyid);
 			clear_cam_entry(padapter, cam_id);
 			rtw_camid_free(padapter, cam_id);

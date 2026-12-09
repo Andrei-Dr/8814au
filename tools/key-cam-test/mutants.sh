@@ -1,0 +1,105 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
+#
+# Proof that the checks can fail: take one rule at a time out of a scratch
+# copy of the driver's source, and require "make check" on that copy to fail.
+# A mutant that survives means the rule is not held by anything; a pattern
+# that no longer matches the source is an error too.
+#
+# Each entry: name | file | perl substitution applied to the whole file.
+set -u
+cd "$(dirname "$0")" || exit 2
+drv=${DRV:-../..}
+tmp=mutant.tmp
+fail=0 total=0
+only=${MUTANT_ONLY:-}
+
+scratch() {
+	rm -rf "$tmp" && mkdir -p "$tmp/t" "$tmp/src/core" || exit 2
+	cp Makefile main.c cam_shim.h "$tmp/t/" || exit 2
+	cp "$drv"/core/*.c "$tmp/src/core/" || exit 2
+	cp -R "$drv"/include "$tmp/src/" || exit 2
+}
+passes() {
+	make -s -C "$tmp/t" INC=../src/include CORE=../src/core check >"$tmp/run.log" 2>&1
+}
+
+# The scratch copy must pass before anything is taken out of it.
+scratch
+if ! passes; then
+	echo "the scratch copy fails with nothing taken out (see $tmp/run.log)"
+	exit 2
+fi
+
+mutant() {
+	name=$1 file=$2 subst=$3
+	case $name in *"$only"*) ;; *) return ;; esac
+	total=$((total + 1))
+	scratch
+	perl -0pi -e "$subst" "$tmp/src/$file"
+	if cmp -s "$drv/$file" "$tmp/src/$file"; then
+		echo "STALE    $name: the pattern does not match $file"
+		fail=$((fail + 1))
+		return
+	fi
+	if passes; then
+		echo "SURVIVED $name"
+		fail=$((fail + 1))
+	else
+		echo "killed   $name"
+	fi
+}
+
+M=core/rtw_mlme.c
+E=core/rtw_mlme_ext.c
+U=core/rtw_wlan_util.c
+H=include/rtw_security.h
+S=core/rtw_security.c
+
+# the request: what the key ID holds, each key for itself, not by the cipher of the interface
+mutant "delete: a WEP key is in place only under a WEP cipher" $H \
+	's/return idx < WEP_KEYS && sec->dot11DefKeylen\[idx\] != 0;/return idx < WEP_KEYS \&\& is_wep_enc(sec->dot11PrivacyAlgrthm) \&\& sec->dot11DefKeylen[idx] != 0;/'
+mutant "delete: a WEP key leaves the table only under a WEP cipher" $S \
+	's/\t\tif \(sec->dot11DefKeylen\[idx\] != 0\) \{\n(\t\t\tsec->dot11DefKeylen\[idx\] = 0;)/\t\tif (is_wep_enc(sec->dot11PrivacyAlgrthm) \&\& sec->dot11DefKeylen[idx] != 0) {\n$1/'
+mutant "delete: the command does not say a WEP key goes" $M \
+	's/(\tbool wep = )idx < WEP_KEYS && sec->dot11DefKeylen\[idx\] != 0;/$1false;/'
+mutant "delete: the WEP key goes as the cipher of the interface" $M \
+	's/\tbool wep = idx < WEP_KEYS && sec->dot11DefKeylen\[idx\] != 0;/\tbool wep = idx < WEP_KEYS \&\& is_wep_enc(sec->dot11PrivacyAlgrthm) \&\& sec->dot11DefKeylen[idx] != 0;/'
+mutant "delete: the group key's cipher is named whatever the key ID holds" $M \
+	's/u8 grp_alg = \(idx < WEP_KEYS && \(sec->grp_key_in_place & BIT\(idx\)\)\) \? \(u8\)sec->dot118021XGrpPrivacy : _NO_PRIVACY_;/u8 grp_alg = (u8)sec->dot118021XGrpPrivacy;/'
+mutant "delete: the command carries no group key's cipher" $M \
+	's/\tpsetkeyparm->algorithm = grp_algorithm;\n//'
+mutant "delete: the command loses the WEP key" $M \
+	's/\tpsetkeyparm->remove_wep = wep \? 1 : 0;\n//'
+
+# the handler: each entry by the cipher it was written with
+mutant "remove: a WEP key leaves the MAC's TX group key" $E \
+	's/\tif \(grp && !grp_wep && pparm->keyid == sec->dot118021XGrpKeyid/\tif (!grp_wep \&\& pparm->keyid == sec->dot118021XGrpKeyid/'
+mutant "remove: the group key's entry is cleared without a group key" $E \
+	's/\twhile \(grp && \(cam_id = rtw_camid_search_cipher\(padapter, addr, pparm->keyid, 1, grp_wep\)\) >= 0\) \{/\twhile ((cam_id = rtw_camid_search_cipher(padapter, addr, pparm->keyid, 1, grp_wep)) >= 0) {/'
+mutant "remove: the group key's entry stays" $E \
+	's/\twhile \(grp && \(cam_id = rtw_camid_search_cipher\(padapter, addr, pparm->keyid, 1, grp_wep\)\) >= 0\) \{/\twhile (0 \&\& (cam_id = rtw_camid_search_cipher(padapter, addr, pparm->keyid, 1, grp_wep)) >= 0) {/'
+mutant "remove: every group key of the interface is cleared" $E \
+	's/rtw_camid_search_cipher\(padapter, addr, pparm->keyid, 1, grp_wep\)/rtw_camid_search_cipher(padapter, addr, -1, 1, grp_wep)/'
+mutant "remove: the WEP key's group entry stays" $E \
+	's/\twhile \(\(cam_id = rtw_camid_search_cipher\(padapter, addr, pparm->keyid, 1, _TRUE\)\) >= 0\) \{\n\t\tRTW_PRINT\("clear WEP key camid:%d, kid:%u\\n", cam_id, pparm->keyid\);\n\t\tclear_cam_entry\(padapter, cam_id\);\n/\twhile ((cam_id = rtw_camid_search_cipher(padapter, addr, pparm->keyid, 1, _TRUE)) >= 0) {\n\t\tRTW_PRINT("clear WEP key camid:%d, kid:%u\\n", cam_id, pparm->keyid);\n\t\tbreak;\n/'
+mutant "remove: the WEP key's group entry is found by the search key alone" $E \
+	's/rtw_camid_search_cipher\(padapter, addr, pparm->keyid, 1, _TRUE\)/rtw_camid_search(padapter, addr, pparm->keyid, 1)/'
+mutant "remove: a station's second WEP entry stays" $E \
+	's/\tif \(!own\) \{\n\t\twhile/\tif (0) {\n\t\twhile/'
+mutant "remove: a station's second WEP entry is found by the search key alone (the pairwise entry goes)" $E \
+	's/rtw_camid_search_cipher\(padapter, get_bssid\(&padapter->mlmepriv\), pparm->keyid, 0, _TRUE\)/rtw_camid_search(padapter, get_bssid(\&padapter->mlmepriv), pparm->keyid, 0)/'
+mutant "remove: a station's WEP entries of every key ID are cleared" $E \
+	's/rtw_camid_search_cipher\(padapter, get_bssid\(&padapter->mlmepriv\), pparm->keyid, 0, _TRUE\)/rtw_camid_search_cipher(padapter, get_bssid(\&padapter->mlmepriv), -1, 0, _TRUE)/'
+
+# the search
+mutant "search: the cipher of the entry is not looked at" $U \
+	's/if \(cam_cache_chk\(adapter, i, addr, kid, gk\) && \(is_wep_enc\(type\) \? _TRUE : _FALSE\) == wep\) \{/if (cam_cache_chk(adapter, i, addr, kid, gk)) {/'
+mutant "search: the cipher is read from the wrong bits" $U \
+	's/u8 type = \(dvobj->cam_cache\[i\]\.ctrl >> 2\) & 0x07;/u8 type = dvobj->cam_cache[i].ctrl \& 0x07;/'
+mutant "search: the lock stays held" $U \
+	's/(\t\t\tbreak;\n\t\t\}\n\t\}\n)\t_exit_critical_bh\(&cam_ctl->lock, &irqL\);\n(\n\treturn cam_id;\n\}\n\ns16 rtw_get_camid\()/$1$2/'
+
+echo "$((total - fail)) of $total mutants killed"
+rm -rf "$tmp"
+[ "$fail" -eq 0 ]

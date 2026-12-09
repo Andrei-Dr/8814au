@@ -1,0 +1,235 @@
+/* SPDX-License-Identifier: GPL-2.0 */
+/*
+ * What the removal of a deleted key needs from the kernel and the driver, for
+ * the host build of cam_extract.h: rtw_shared_key_delete() and its command
+ * (core/rtw_mlme.c), the table side (core/rtw_security.c, rtw_security.h),
+ * setkey_remove() (core/rtw_mlme_ext.c) and the CAM cache's allocation and
+ * search (core/rtw_wlan_util.c). Every constant whose value matters, and the
+ * structs of the CAM cache and of the set-key command, are cut out of the
+ * header that defines them (cam_defs.h, see the Makefile); what is here is
+ * the kernel's side, and the parts of the driver's structs the code touches.
+ */
+#ifndef __CAM_SHIM_H__
+#define __CAM_SHIM_H__
+
+#include <errno.h>
+#include <stdarg.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef uint8_t u8;
+typedef uint16_t u16;
+typedef uint32_t u32;
+typedef uint64_t u64;
+typedef int8_t s8;
+typedef int16_t s16;
+typedef int32_t s32;
+typedef int sint;
+
+#define _TRUE		1	/* include/osdep_service.h */
+#define _FALSE		0
+#define _FAIL		0
+#define _SUCCESS	1
+#define BIT(x)		(1UL << (x))	/* the kernel's (linux/bits.h), ahead of include/osdep_service.h's */
+#define ETH_ALEN	6
+
+#define CONFIG_IEEE80211W	/* the Makefile builds the driver with it */
+
+/* a spinlock: never taken twice, always let go (the checks below count both) */
+typedef int _lock;
+typedef int _irqL;
+typedef int _mutex;
+extern unsigned int t_lock_errors;
+static inline void _enter_critical_bh(_lock *l, _irqL *irq)
+{
+	(void)irq;
+	if (*l)
+		t_lock_errors++;
+	*l = 1;
+}
+static inline void _exit_critical_bh(_lock *l, _irqL *irq)
+{
+	(void)irq;
+	if (!*l)
+		t_lock_errors++;
+	*l = 0;
+}
+
+#define _rtw_memset(d, c, n)	memset((d), (c), (n))
+#define _rtw_memcpy(d, s, n)	memcpy((d), (s), (n))
+#define _rtw_memcmp(a, b, n)	(memcmp((a), (b), (n)) == 0 ? _TRUE : _FALSE)
+#define smp_wmb()	__atomic_thread_fence(__ATOMIC_RELEASE)	/* rtw_shared_key_remove() orders the flag before the bytes */
+
+extern unsigned int t_warnings;
+#define rtw_warn_on(c)	do { if (c) t_warnings++; } while (0)
+
+/* the driver's log lines are formatted, so every byte they name is read */
+static inline void t_print(const char *fmt, ...)
+{
+	char line[512];
+	va_list ap;
+
+	va_start(ap, fmt);
+	vsnprintf(line, sizeof(line), fmt, ap);
+	va_end(ap);
+}
+#define RTW_PRINT(...)	t_print(__VA_ARGS__)
+#define RTW_INFO(...)	t_print(__VA_ARGS__)
+#define FUNC_ADPT_FMT		"%s"
+#define FUNC_ADPT_ARG(a)	__func__
+
+#include "cam_defs.h"
+
+/* include/rtw_security.h: the members the removal reads and writes */
+union Keytype {
+	u8 skey[16];
+	u32 lkey[4];
+};
+struct security_priv {
+	u32 dot11AuthAlgrthm;
+	u32 dot11PrivacyAlgrthm;
+	u32 dot11PrivacyKeyIndex;
+	union Keytype dot11DefKey[4];
+	u32 dot11DefKeylen[4];
+	u8 key_mask;
+	u32 dot118021XGrpPrivacy;
+	u32 dot118021XGrpKeyid;
+	union Keytype dot118021XGrpKey[6];
+	union Keytype dot118021XGrptxmickey[6];
+	union Keytype dot118021XGrprxmickey[6];
+	union Keytype dot11wBIPKey[6];
+	u32 dot11wBIPKeyid;
+	u8 binstallBIPkey;
+	u8 grp_key_in_place;
+	u8 binstallGrpkey;
+	u8 group_key_in_hw;
+};
+
+/* include/rtw_mlme.h: the BSSID is the current network's address */
+struct wlan_bssid_ex {
+	u8 MacAddress[ETH_ALEN];
+};
+struct wlan_network {
+	struct wlan_bssid_ex network;
+};
+struct mlme_priv {
+	struct wlan_network cur_network;
+};
+static inline u8 *get_bssid(struct mlme_priv *pmlmepriv)
+{
+	return pmlmepriv->cur_network.network.MacAddress;
+}
+
+/* include/rtw_mlme_ext.h */
+struct mlme_ext_info {
+	u32 state;
+};
+struct mlme_ext_priv {
+	struct mlme_ext_info mlmext_info;
+};
+
+/* include/sta_info.h */
+struct sta_info {
+	struct {
+		u8 mac_addr[ETH_ALEN];
+	} cmn;
+};
+
+/* include/drv_types.h: the CAM cache */
+struct dvobj_priv {
+	struct cam_ctl_t cam_ctl;
+	struct sec_cam_ent cam_cache[SEC_CAM_ENT_NUM_SW_LIMIT];
+};
+
+/* include/rtw_cmd.h: a command, and the queue the command thread takes it from */
+#define _SetKey_CMD_	20
+typedef struct { void *next, *prev; } _list;
+struct cmd_obj {
+	u16 cmdcode;
+	u8 *parmbuf;
+	u32 cmdsz;
+	u8 *rsp;
+	u32 rspsz;
+	_list list;
+};
+#define T_MAX_CMD	16
+struct cmd_priv {
+	struct cmd_obj *queued[T_MAX_CMD];
+	unsigned int n;
+};
+static inline void _rtw_init_listhead(_list *l)
+{
+	l->next = l->prev = l;
+}
+
+typedef struct _adapter {
+	struct security_priv securitypriv;
+	struct mlme_priv mlmepriv;
+	struct mlme_ext_priv mlmeextpriv;
+	struct cmd_priv cmdpriv;
+	struct dvobj_priv *dvobj;
+	u8 mac_addr[ETH_ALEN];
+	/* what the stand-ins below saw */
+	struct sta_info bcmc_sta;
+	unsigned int group_leaves;
+	unsigned int rx_key_removes;
+	/* the next allocation fails */
+	bool alloc_fails;
+} _adapter;
+
+#define adapter_to_dvobj(adapter)	((adapter)->dvobj)
+#define adapter_mac_addr(adapter)	((adapter)->mac_addr)
+
+/* the allocations are exactly as large as asked for: a read behind one is caught */
+extern _adapter *t_adapter;
+static inline void *rtw_zmalloc(size_t n)
+{
+	if (t_adapter && t_adapter->alloc_fails)
+		return NULL;
+	return calloc(1, n);
+}
+static inline void rtw_mfree(void *p, size_t n)
+{
+	(void)n;
+	free(p);
+}
+
+/* queued, not run: the command thread runs it later (t_cmd_run(), main.c) */
+static inline sint rtw_enqueue_cmd(struct cmd_priv *pcmdpriv, struct cmd_obj *obj)
+{
+	if (pcmdpriv->n >= T_MAX_CMD) {
+		t_warnings++;
+		return _FAIL;
+	}
+	pcmdpriv->queued[pcmdpriv->n++] = obj;
+	return _SUCCESS;
+}
+
+/* core/rtw_wlan_util.c: the entry leaves the hardware and the cache */
+static inline void clear_cam_entry(_adapter *adapter, u8 id)
+{
+	memset(&adapter_to_dvobj(adapter)->cam_cache[id], 0, sizeof(struct sec_cam_ent));
+}
+
+static inline struct sta_info *rtw_get_bcmc_stainfo(_adapter *adapter)
+{
+	return &adapter->bcmc_sta;
+}
+static inline void rtw_tx_key_group_leave_hw(struct sta_info *sta)
+{
+	t_adapter->group_leaves++;
+}
+
+/* core/rtw_recv.c: the table side, with the RX walk held (not modeled) */
+void rtw_shared_key_remove(struct security_priv *sec, u32 idx);
+static inline void rtw_rx_shared_key_remove(_adapter *adapter, u32 idx)
+{
+	adapter->rx_key_removes++;
+	rtw_shared_key_remove(&adapter->securitypriv, idx);
+}
+
+#endif

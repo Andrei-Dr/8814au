@@ -3558,7 +3558,8 @@ void rtw_shared_key_remove(struct security_priv *sec, u32 idx)
 		return;
 
 	if (idx < WEP_KEYS) {
-		if (is_wep_enc(sec->dot11PrivacyAlgrthm) && sec->dot11DefKeylen[idx] != 0) {
+		/* a WEP default key, whatever the cipher is now (rtw_shared_key_in_place()) */
+		if (sec->dot11DefKeylen[idx] != 0) {
 			sec->dot11DefKeylen[idx] = 0;
 			sec->key_mask &= (u8)~BIT(idx);
 			smp_wmb();

@@ -4239,13 +4239,14 @@ exit:
 }
 
 /*
- * The command for a group key or a WEP default key that was taken away
- * (user space deleted key ID keyid; algorithm: the cipher it had): the
- * set-key handler clears the entries of that key ID from the security CAM
- * instead of writing one (setkey_hdl()). Returns _FAIL when no command was
- * made: the entries stay, and the MAC goes on decrypting with them.
+ * The command for the keys of key ID keyid that were taken away (user space
+ * deleted the key ID): its group key (grp_algorithm: the cipher it had;
+ * _NO_PRIVACY_ when the key ID held none) and its WEP default key (wep). The
+ * set-key handler clears their entries from the security CAM instead of
+ * writing one (setkey_hdl(), setkey_remove()). Returns _FAIL when no command
+ * was made: the entries stay, and the MAC goes on decrypting with them.
  */
-sint rtw_shared_key_cam_remove_cmd(_adapter *adapter, sint keyid, u8 algorithm)
+sint rtw_shared_key_cam_remove_cmd(_adapter *adapter, sint keyid, u8 grp_algorithm, bool wep)
 {
 	struct cmd_obj *pcmd;
 	struct setkey_parm *psetkeyparm;
@@ -4263,9 +4264,10 @@ sint rtw_shared_key_cam_remove_cmd(_adapter *adapter, sint keyid, u8 algorithm)
 		return _FAIL;
 	}
 
-	psetkeyparm->algorithm = algorithm;
+	psetkeyparm->algorithm = grp_algorithm;
 	psetkeyparm->keyid = (u8)keyid;
 	psetkeyparm->remove = 1;
+	psetkeyparm->remove_wep = wep ? 1 : 0;
 
 	pcmd->cmdcode = _SetKey_CMD_;
 	pcmd->parmbuf = (u8 *)psetkeyparm;
@@ -4301,18 +4303,26 @@ sint rtw_shared_key_cam_remove_cmd(_adapter *adapter, sint keyid, u8 algorithm)
  * and is not needed: two removals at once both find the key or one finds
  * nothing, and a removal of a key ID with no CAM entry clears none. A
  * management group key has no CAM entry. Process context.
+ *
+ * What the key ID holds is read before it goes, each key for itself and not
+ * by the cipher the interface has now: a WEP default key stays in its slot
+ * when the cipher changes, and is taken away under any cipher. The command
+ * names the group key's cipher and whether a WEP key goes; the handler finds
+ * each entry by the cipher it was written with (setkey_remove()), so the
+ * pairwise key and an entry of another cipher under the same address and key
+ * ID stay.
  */
 int rtw_shared_key_delete(_adapter *adapter, u32 idx, bool ap, bool live)
 {
 	struct security_priv *sec = &adapter->securitypriv;
-	/* what the key's CAM entries were written as: read before the key goes */
-	u8 alg = (u8)(is_wep_enc(sec->dot11PrivacyAlgrthm) ? sec->dot11PrivacyAlgrthm : sec->dot118021XGrpPrivacy);
+	u8 grp_alg = (idx < WEP_KEYS && (sec->grp_key_in_place & BIT(idx))) ? (u8)sec->dot118021XGrpPrivacy : _NO_PRIVACY_;
+	bool wep = idx < WEP_KEYS && sec->dot11DefKeylen[idx] != 0;
 
 	if (!rtw_shared_key_in_place(sec, idx))
 		return 0;
 	if (live && rtw_shared_key_tx_in_use(sec, idx, ap))
 		return -EOPNOTSUPP;
-	if (idx < WEP_KEYS && rtw_shared_key_cam_remove_cmd(adapter, idx, alg) != _SUCCESS)
+	if (idx < WEP_KEYS && rtw_shared_key_cam_remove_cmd(adapter, idx, grp_alg, wep) != _SUCCESS)
 		return -EAGAIN;
 	rtw_rx_shared_key_remove(adapter, idx);
 	return 0;

@@ -589,9 +589,10 @@ static inline bool rtw_key_alg_pairwise(const char *alg)
 /*
  * Whether key ID idx holds a key that is not a station's pairwise key: a
  * group key or a management group key of this association or BSS
- * (grp_key_in_place, kept by the same-key guards), or a WEP key while WEP is
- * the cipher. For a delete-key request: the key it names is in place, and is
- * taken away (rtw_shared_key_remove()).
+ * (grp_key_in_place, kept by the same-key guards), or a WEP default key,
+ * whatever the cipher is now: a slot keeps its key when the cipher changes.
+ * For a delete-key request: the key it names is in place, and is taken away
+ * (rtw_shared_key_remove()).
  */
 static inline bool rtw_shared_key_in_place(const struct security_priv *sec, u32 idx)
 {
@@ -599,7 +600,7 @@ static inline bool rtw_shared_key_in_place(const struct security_priv *sec, u32 
 		return false;
 	if (sec->grp_key_in_place & BIT(idx))
 		return true;
-	return idx < WEP_KEYS && is_wep_enc(sec->dot11PrivacyAlgrthm) && sec->dot11DefKeylen[idx] != 0;
+	return idx < WEP_KEYS && sec->dot11DefKeylen[idx] != 0;
 }
 
 /*

@@ -1,0 +1,98 @@
+# SPDX-License-Identifier: GPL-2.0
+#
+# User-space test of what a deleted group key or WEP default key takes out of
+# the security CAM. It compiles rtw_shared_key_delete() and
+# rtw_shared_key_cam_remove_cmd() cut out of core/rtw_mlme.c,
+# rtw_shared_key_remove() of core/rtw_security.c and the key ID tests of
+# include/rtw_security.h, setkey_remove() of core/rtw_mlme_ext.c (what the
+# set-key handler does with the removal command) and the CAM cache's
+# allocation and search of core/rtw_wlan_util.c, not copies, over a CAM cache
+# filled as the set-key handlers fill it.
+#
+#   make check          under ASan and UBSan: a key ID's group key and WEP
+#                       default key leave the table and the CAM whatever the
+#                       cipher is now, each CAM entry found by the cipher it
+#                       was written with; the pairwise entry under the same
+#                       address and key ID, and an entry of another cipher,
+#                       stay, on a station (dynamic WEP too) and on an AP
+#   make mutants        undo one of those rules at a time in a scratch copy
+#                       of the source; every such run of make check must fail
+#
+CC ?= cc
+export LC_ALL := C
+INC ?= ../../include
+CORE ?= ../../core
+
+SAN := -fsanitize=address,undefined -fno-sanitize-recover=all
+WARN := -Wall -Wextra -Werror -Wshadow -Wno-unused-parameter -Wno-missing-field-initializers \
+	-Wno-pointer-sign -Wno-unused-function
+# the CAM helpers are "inline" with external linkage: one definition each, as in the module
+CFLAGS := -std=gnu11 -fgnu89-inline -O1 -g -fno-omit-frame-pointer -fno-inline $(WARN) $(SAN) -iquote .
+OUT := key_cam_test
+
+.PHONY: check mutants clean
+
+check: $(OUT)
+	./$(OUT)
+
+$(OUT): main.c cam_shim.h cam_defs.h cam_extract.h
+	$(CC) $(CFLAGS) -o $@ main.c
+
+# The constants by name (the first definition of each), and the structs of the
+# CAM cache and of the set-key command as blocks.
+DEF_MACROS := _NO_PRIVACY_ _WEP40_ _TKIP_ _AES_ _WEP104_ is_wep_enc WEP_KEYS BIP_MAX_KEYID \
+	_HW_STATE_NOLINK_ _HW_STATE_ADHOC_ _HW_STATE_STATION_ _HW_STATE_AP_ WIFI_FW_NULL_STATE \
+	WIFI_FW_STATION_STATE WIFI_FW_AP_STATE WIFI_FW_ADHOC_STATE WIFI_FW_ASSOC_SUCCESS \
+	SEC_CAP_CHK_BMC SEC_CAM_ENT_NUM_SW_LIMIT H2C_SUCCESS H2C_PARAMETERS_ERROR MAC_FMT MAC_ARG BIT0 BIT6
+DEF_HDRS := $(addprefix $(INC)/,rtw_security.h ieee80211.h rtw_mlme_ext.h drv_types.h drv_conf.h rtw_cmd.h \
+	osdep_service.h)
+DEF_BLOCKS := 'struct sec_cam_bmp {' 'struct cam_ctl_t {' 'struct sec_cam_ent {' 'struct setkey_parm {'
+cam_defs.h: $(DEF_HDRS) Makefile
+	awk -v names="$(DEF_MACROS)" 'BEGIN { n = split(names, a, " "); for (i = 1; i <= n; i++) want[a[i]] = 1 } \
+	     c { print; c = /\\$$/; next } \
+	     /^#define[ \t]/ { s = $$2; sub(/[(].*/, "", s); if ((s in want) && !(s in got)) { print; got[s] = 1; c = /\\$$/ } } \
+	     END { for (k in want) if (!(k in got)) { print "cam_defs.h: macro " k " not found" > "/dev/stderr"; bad = 1 } \
+	           exit bad }' $(DEF_HDRS) > $@ || { rm -f $@; exit 1; }
+	@for b in $(DEF_BLOCKS); do \
+		awk -v b="$$b" '!done && $$0 == b { p = 1 } p { print } p && /^}/ { c = 1 } p && c && /;[ \t]*$$/ { p = 0; c = 0; done = 1 } \
+		     END { if (!done) { print "cam_defs.h: \"" b "\" not found" > "/dev/stderr"; exit 1 } }' \
+			$(INC)/drv_types.h $(INC)/rtw_cmd.h >> $@ || { rm -f $@; exit 1; }; \
+	done
+
+# The functions, cut out of their source files whole, callees first.
+CAM_FUNCS := '^inline bool rtw_sec_camid_is_set[(]' '^inline void rtw_sec_cam_map_set[(]' \
+	'^inline void rtw_sec_cam_map_clr[(]' '^bool _rtw_sec_camid_is_used[(]' '^inline bool _rtw_camctl_chk_cap[(]' \
+	'^inline bool _rtw_camid_is_gk[(]' '^bool cam_cache_chk[(]' '^s16 _rtw_camid_search[(]' \
+	'^s16 rtw_camid_search[(]' '^s16 rtw_camid_search_cipher[(]' '^s16 rtw_get_camid[(]' \
+	'^s16 rtw_camid_alloc[(]' '^void rtw_camid_free[(]'
+cam_extract.h: $(INC)/rtw_security.h $(CORE)/rtw_security.c $(CORE)/rtw_wlan_util.c $(CORE)/rtw_mlme_ext.c \
+		$(CORE)/rtw_mlme.c Makefile
+	: > $@
+	@for f in '^static inline bool rtw_group_key_slot_ready[(]' "$(INC)/rtw_security.h" \
+	          '^static inline bool rtw_shared_key_in_place[(]' "$(INC)/rtw_security.h" \
+	          '^static inline bool rtw_shared_key_tx_in_use[(]' "$(INC)/rtw_security.h" \
+	          '^void rtw_shared_key_remove[(]' "$(CORE)/rtw_security.c"; do \
+		if [ -z "$$re" ]; then re=$$f; continue; fi; \
+		awk -v re="$$re" '!n && $$0 ~ re { p = 1; n = 1 } p { print } p && /^}/ { p = 0; print "" } \
+		     END { exit !n }' "$$f" >> $@ || { echo "cam_extract.h: $$re not found in $$f"; rm -f $@; exit 1; }; \
+		re=; \
+	done
+	@for re in $(CAM_FUNCS); do \
+		awk -v re="$$re" '!n && $$0 ~ re { p = 1; n = 1 } p { print } p && /^}/ { p = 0; print "" } \
+		     END { exit !n }' "$(CORE)/rtw_wlan_util.c" >> $@ || \
+			{ echo "cam_extract.h: $$re not found in $(CORE)/rtw_wlan_util.c"; rm -f $@; exit 1; }; \
+	done
+	@for f in '^static void setkey_remove[(]' "$(CORE)/rtw_mlme_ext.c" \
+	          '^sint rtw_shared_key_cam_remove_cmd[(]' "$(CORE)/rtw_mlme.c" \
+	          '^int rtw_shared_key_delete[(]' "$(CORE)/rtw_mlme.c"; do \
+		if [ -z "$$re" ]; then re=$$f; continue; fi; \
+		awk -v re="$$re" '!n && $$0 ~ re { p = 1; n = 1 } p { print } p && /^}/ { p = 0; print "" } \
+		     END { exit !n }' "$$f" >> $@ || { echo "cam_extract.h: $$re not found in $$f"; rm -f $@; exit 1; }; \
+		re=; \
+	done
+
+mutants:
+	sh ./mutants.sh
+
+clean:
+	rm -rf $(OUT) cam_defs.h cam_extract.h *.dSYM mutant.tmp

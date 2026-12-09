@@ -189,7 +189,8 @@ struct sta_priv {
 #define T_MAX_CAM	16
 struct t_cam_remove {
 	sint keyid;
-	u8 algorithm;
+	u8 algorithm;	/* the group key's cipher, _NO_PRIVACY_ for none */
+	bool wep;	/* a WEP default key goes */
 };
 
 typedef struct _adapter {
@@ -366,13 +367,14 @@ static inline void rtw_rx_shared_key_remove(_adapter *a, u32 idx)
 	a->rx_key_removes++;
 	rtw_shared_key_remove(&a->securitypriv, idx);
 }
-static inline sint rtw_shared_key_cam_remove_cmd(_adapter *a, sint keyid, u8 algorithm)
+static inline sint rtw_shared_key_cam_remove_cmd(_adapter *a, sint keyid, u8 grp_algorithm, bool wep)
 {
 	if (a->cam_cmd_fails)
 		return _FAIL;
 	if (a->cam_removes < T_MAX_CAM) {
 		a->cam[a->cam_removes].keyid = keyid;
-		a->cam[a->cam_removes].algorithm = algorithm;
+		a->cam[a->cam_removes].algorithm = grp_algorithm;
+		a->cam[a->cam_removes].wep = wep;
 	}
 	a->cam_removes++;
 	return _SUCCESS;
