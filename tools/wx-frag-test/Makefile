@@ -77,4 +77,4 @@ mutants:
 	sh ./mutants.sh
 
 clean:
-	rm -rf $(OUT) frag_extract.h range_extract.h *.dSYM mutant.tmp
+	rm -rf $(OUT) frag_extract.h range_extract.h *.dSYM mutant.*

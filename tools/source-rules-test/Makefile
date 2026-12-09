@@ -41,4 +41,4 @@ mutants:
 	@SRC=$(SRC) sh mutants.sh
 
 clean:
-	rm -rf mutant.tmp mutant.tmp.log mutant.tmp.gen mutant.tmp.known
+	rm -rf mutant.*

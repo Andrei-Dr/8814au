@@ -1,4 +1,1 @@
-mutant.tmp
-mutant.tmp.log
-mutant.tmp.gen
-mutant.tmp.known
+mutant.*

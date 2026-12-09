@@ -1,3 +1,3 @@
 rxbody_test
 *.dSYM
-mutant.tmp
+mutant.*

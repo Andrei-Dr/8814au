@@ -16,11 +16,13 @@ core=${CORE:-../../core}
 osdep=${OSDEP:-../../os_dep/linux}
 hal=${HAL:-../../hal}
 only=${MUTANT_ONLY:-}
-tmp=mutant.tmp
+tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
 fail=0 total=0
 
 # the cut-out headers are made in this directory: the real ones are made again by the next "make check"
-trap 'rm -rf "$tmp" steps_extract.h init_extract.h pool_extract.h' EXIT
+# MUTANT_KEEP=1 keeps the scratch directory, with the logs the messages name
+trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"; rm -f steps_extract.h init_extract.h pool_extract.h' EXIT
+trap 'exit 130' HUP INT TERM
 
 src() {
 	case $1 in
@@ -50,7 +52,6 @@ passes() {
 scratch
 if ! passes; then
 	echo "the scratch copy fails with nothing taken out (see $tmp/build.log, $tmp/run.log)"
-	trap - EXIT
 	exit 2
 fi
 

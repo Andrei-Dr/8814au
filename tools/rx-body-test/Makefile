@@ -45,4 +45,4 @@ mutants:
 	sh ./mutants.sh
 
 clean:
-	rm -rf $(OUT) *.dSYM mutant.tmp
+	rm -rf $(OUT) *.dSYM mutant.*

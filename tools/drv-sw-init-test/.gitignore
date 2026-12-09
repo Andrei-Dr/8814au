@@ -3,6 +3,6 @@ init_extract.h
 *.dSYM/
 step_unwind_test
 steps_extract.h
-mutant.tmp/
+mutant.*/
 sta_pool_test
 pool_extract.h

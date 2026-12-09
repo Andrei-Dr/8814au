@@ -796,4 +796,4 @@ vectors:
 	python3 ccmp_vectors.py > ccmp_vectors.h.tmp && mv ccmp_vectors.h.tmp ccmp_vectors.h
 
 clean:
-	rm -rf rxparse_test rxparse_fuzz radiotap.pcap corpus ccmp_extract.h getters_extract.h wep_extract.h keys_extract.h *.dSYM mutant.tmp
+	rm -rf rxparse_test rxparse_fuzz radiotap.pcap corpus ccmp_extract.h getters_extract.h wep_extract.h keys_extract.h *.dSYM mutant.*

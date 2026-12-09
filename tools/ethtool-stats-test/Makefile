@@ -42,4 +42,4 @@ mutants:
 	sh ./mutants.sh
 
 clean:
-	rm -rf $(OUT).[0-7] *.dSYM mutant.tmp audit.tmp
+	rm -rf $(OUT).[0-7] *.dSYM mutant.* audit.tmp

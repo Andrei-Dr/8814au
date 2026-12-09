@@ -55,4 +55,4 @@ mutants:
 	sh ./mutants.sh
 
 clean:
-	rm -rf $(OUT) dig_extract.h *.dSYM mutant.tmp
+	rm -rf $(OUT) dig_extract.h *.dSYM mutant.*

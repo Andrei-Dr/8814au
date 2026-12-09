@@ -1,5 +1,5 @@
 pmksa_test
 *.dSYM/
-mutant.tmp/
+mutant.*/
 ops_test
 gen/

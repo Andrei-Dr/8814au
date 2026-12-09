@@ -43,6 +43,8 @@ CFLAGS := -std=gnu11 -O1 -g -fno-omit-frame-pointer $(WARN) $(SAN) -iquote .
 OUT := drv_sw_init_test
 STEPS := step_unwind_test
 POOL := sta_pool_test
+# where the cut-out steps are made (mutants.sh: a scratch directory of its own)
+STEPS_H ?= steps_extract.h
 # the cut-out steps are the vendor's code as it stands: its warnings are not this test's
 STEPS_WARN := -Wall -Wno-unused -Wno-sign-compare
 
@@ -65,12 +67,12 @@ pool_extract.h: $(CORE)/rtw_sta_mgt.c
 	@[ "$$(grep -c '^}' $@)" = 5 ] || \
 		{ echo "pool_extract.h: not all five functions found in the source"; rm -f $@; exit 1; }
 
-$(STEPS): step_unwind.c steps_extract.h
-	$(CC) -std=gnu11 -O1 -g -fno-omit-frame-pointer $(STEPS_WARN) $(SAN) -iquote . -o $@ step_unwind.c
+$(STEPS): step_unwind.c $(STEPS_H)
+	$(CC) -std=gnu11 -O1 -g -fno-omit-frame-pointer $(STEPS_WARN) $(SAN) -iquote . -iquote $(dir $(STEPS_H)) -o $@ step_unwind.c
 
 # The steps and the buffer functions they call, cut out whole; the buffer
 # functions first, as their callers come after them.
-steps_extract.h: $(OSDEP)/xmit_linux.c $(OSDEP)/recv_linux.c $(HAL)/hal_hci/hal_usb.c $(CORE)/rtw_cmd.c $(CORE)/rtw_recv.c $(CORE)/rtw_xmit.c $(CORE)/rtw_sta_mgt.c $(CORE)/rtw_pwrctrl.c
+$(STEPS_H): $(OSDEP)/xmit_linux.c $(OSDEP)/recv_linux.c $(HAL)/hal_hci/hal_usb.c $(CORE)/rtw_cmd.c $(CORE)/rtw_recv.c $(CORE)/rtw_xmit.c $(CORE)/rtw_sta_mgt.c $(CORE)/rtw_pwrctrl.c
 	awk '/^int rtw_os_xmit_resource_alloc\(/ || /^void rtw_os_xmit_resource_free\(/ || \
 	     /^int rtw_os_recvbuf_resource_alloc\(/ || /^int rtw_os_recvbuf_resource_free\(/ || \
 	     /^int\tusb_init_recv_priv\(/ || /^sint\t_rtw_init_cmd_priv\(/ || /^sint _rtw_init_evt_priv\(/ || \
@@ -79,7 +81,7 @@ steps_extract.h: $(OSDEP)/xmit_linux.c $(OSDEP)/recv_linux.c $(HAL)/hal_hci/hal_
 	     /^u8 rtw_init_pwrctrl_priv\(/ { p = 1 } \
 	     p { print } p && /^}/ { p = 0; print "" }' $^ > $@
 	@[ "$$(grep -c '^}' $@)" = 12 ] || \
-		{ echo "steps_extract.h: not all twelve functions found in the sources"; rm -f $@; exit 1; }
+		{ echo "$ not all twelve functions found in the sources"; rm -f $@; exit 1; }
 
 mutants:
 	sh ./mutants.sh
@@ -104,4 +106,4 @@ init_extract.h: $(OSDEP)/os_intfs.c $(CORE)/rtw_recv.c
 		{ echo "init_extract.h: _rtw_init_recv_priv() in $(CORE)/rtw_recv.c arms the signal timer when it fails too"; rm -f $@; exit 1; }
 
 clean:
-	rm -rf $(OUT) $(STEPS) $(POOL) init_extract.h steps_extract.h pool_extract.h *.dSYM mutant.tmp
+	rm -rf $(OUT) $(STEPS) $(POOL) init_extract.h steps_extract.h pool_extract.h *.dSYM mutant.*

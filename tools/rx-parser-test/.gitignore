@@ -1,7 +1,7 @@
 *.dSYM/
 corpus/
 crash-*
-mutant.tmp/
+mutant.*/
 radiotap.pcap
 rxparse_fuzz
 rxparse_test

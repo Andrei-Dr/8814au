@@ -115,4 +115,4 @@ mutants:
 	sh ./mutants.sh
 
 clean:
-	rm -rf $(OUT) extract.h *.dSYM mutant.tmp
+	rm -rf $(OUT) extract.h *.dSYM mutant.*

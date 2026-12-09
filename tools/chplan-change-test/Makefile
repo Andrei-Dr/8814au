@@ -62,4 +62,4 @@ mutants:
 	sh ./mutants.sh
 
 clean:
-	rm -rf $(OUT) $(SCAN) $(EXTRACTS) *.dSYM mutant.tmp audit.tmp scan.tmp fence.tmp mk.tmp mkall.tmp
+	rm -rf $(OUT) $(SCAN) $(EXTRACTS) *.dSYM mutant.* audit.tmp scan.tmp fence.tmp mk.tmp mkall.tmp
