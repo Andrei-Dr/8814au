@@ -160,6 +160,12 @@ mutant "mic: a frame of the new key refused while its replacement waits" $B \
 	's/(\tif \(mic_ok\)\n\t\treturn RTW_RX_MIC_TAKE;\n)(\tif \(replacing\)\n\t\treturn RTW_RX_MIC_REKEY;\n)/$2$1/'
 mutant "site: whether a replacement key waits not asked" $R \
 	's/\t\t\treplacing = READ_ONCE\(stainfo->rx_key\.pending\);\n//'
+mutant "site: whether a replacement of a group key waits not asked" $R \
+	's/\t\t\treplacing = READ_ONCE\(psecuritypriv->grp_rx_key\[prxattrib->key_index\]\.pending\);\n//'
+mutant "site: a group frame asks whether the station's pairwise key is replaced" $R \
+	's/replacing = READ_ONCE\(psecuritypriv->grp_rx_key\[prxattrib->key_index\]\.pending\);/replacing = READ_ONCE(stainfo->rx_key.pending);/'
+mutant "site: a group frame asks about the key ID in use, not its own" $R \
+	's/grp_rx_key\[prxattrib->key_index\]\.pending/grp_rx_key[pmlmeinfo->key_index].pending/'
 mutant "site: the verdict told no replacement key waits" $R \
 	's/precvframe->u\.hdr\.sta_session, keyed, replacing, /precvframe->u.hdr.sta_session, keyed, 0, /'
 mutant "site: a rekey drop counted as a MIC failure" $R \

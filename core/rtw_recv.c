@@ -591,7 +591,7 @@ sint recvframe_chkmic(_adapter *adapter,  union recv_frame *precvframe)
 	u8	*pframe, *payload, *pframemic;
 	u8	*mickey;
 	u8	keyed = 1;	/* a group frame without its group key is refused before its MIC */
-	u8	replacing = 0;	/* a group frame's key index tells its key (key_current below) */
+	u8	replacing = 0;	/* a replacement of the frame's key waits for its set-key command */
 	enum rtw_rx_mic_verdict verdict;
 	struct	sta_info		*stainfo;
 	struct	rx_pkt_attrib	*prxattrib = &precvframe->u.hdr.attrib;
@@ -626,6 +626,15 @@ sint recvframe_chkmic(_adapter *adapter,  union recv_frame *precvframe)
 				RTW_INFO("\n recvframe_chkmic:didn't install group key!!!!!!!!!!\n");
 				goto exit;
 			}
+			/*
+			 * Whether a group key that replaces the key ID's waits for
+			 * its set-key command (struct rtw_rx_key pending): its MIC
+			 * key is in place from its hand-over on, while the MAC goes
+			 * on decrypting with the key before until the command. Read
+			 * in the same walk as the MIC key: both change with the
+			 * walk held (rtw_rx_group_key_install()).
+			 */
+			replacing = READ_ONCE(psecuritypriv->grp_rx_key[prxattrib->key_index].pending);
 		} else {
 			/*
 			 * The MIC key of the pairwise key software decrypted this

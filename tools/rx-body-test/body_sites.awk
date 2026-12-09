@@ -125,8 +125,14 @@ END {
 		fail("recvframe_chkmic() takes, or reports, a TKIP frame by its MIC without the verdict over the session it was validated in")
 	# a unicast frame's key in place is read with its MIC key, before the session; a group frame's is checked before
 	kd = pos_tok(b, "}else{keyed=READ_ONCE(stainfo->rx_key.installed);replacing=READ_ONCE(stainfo->rx_key.pending);mickey=&stainfo->rx_key.sw_mic[0];}", 1)
-	if (!pos_tok(b, "u8 keyed=1;", 1) || !pos_tok(b, "u8 replacing=0;", 1) || !kd || assigns(b, "keyed") != 2 || assigns(b, "replacing") != 2 || !v || kd > v)
+	if (!pos_tok(b, "u8 keyed=1;", 1) || !pos_tok(b, "u8 replacing=0;", 1) || !kd || assigns(b, "keyed") != 2 || assigns(b, "replacing") != 3 || !v || kd > v)
 		fail("recvframe_chkmic() takes, or reports, a unicast TKIP frame without asking whether its pairwise key is in place, or whether a replacement of it waits")
+	# a group frame's replacement: its key ID's, read once the key ID is found to hold a key, and before the verdict
+	g0 = pos_tok(b, "if(!rtw_group_key_slot_ready(psecuritypriv,prxattrib->key_index)){", 1)
+	g1 = g0 ? pos_from(b, "goto exit;}", g0) : 0
+	gr = pos_tok(b, "replacing=READ_ONCE(psecuritypriv->grp_rx_key[prxattrib->key_index].pending);", 1)
+	if (!g1 || !gr || gr < g1 || !kd || gr > kd)
+		fail("recvframe_chkmic() reports a group TKIP frame's MIC failure while a replacement of its key ID's group key waits for its set-key command")
 
 	# every frame it refuses is counted once, there and not by the caller
 	if (count(b, "res=_FAIL;") != count(b, "rtw_rx_drop(") || count(b, "res=_FAIL;") != 6 \
