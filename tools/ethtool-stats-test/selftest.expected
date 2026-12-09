@@ -1,26 +1,26 @@
-a row split over two lines	rtw_ethtool_stats.h:189: a row is one line: the row, a tab, and its comment
-a row whose comment is on the next line	rtw_ethtool_stats.h:221: a row is one line: the row, a tab, and its comment
-a row without a comment	rtw_ethtool_stats.h:222: a row is one line: the row, a tab, and its comment
+a row split over two lines	rtw_ethtool_stats.h:190: a row is one line: the row, a tab, and its comment
+a row whose comment is on the next line	rtw_ethtool_stats.h:222: a row is one line: the row, a tab, and its comment
+a row without a comment	rtw_ethtool_stats.h:223: a row is one line: the row, a tab, and its comment
 a row with two comments	rtw_ethtool_stats.h:127: a row is one line: the row, a tab, and its comment
-a row under #else	rtw_ethtool_stats.h:206: a preprocessor line the table is not made with (no #if, #elif, #else or #include here)
-a row under #if	rtw_ethtool_stats.h:181: a preprocessor line the table is not made with (no #if, #elif, #else or #include here)
-a row under an option that is not a CONFIG_ one	rtw_ethtool_stats.h:181: a preprocessor line the table is not made with (no #if, #elif, #else or #include here)
-a name with a capital letter	rtw_ethtool_stats.h:220: RTW_STAT(name, kind, scope, unit, domain, value)
-a reason whose ID is not in capitals	rtw_ethtool_stats.h:145: RTW_STAT_RX_DROP(ID, name, scope, unit, domain) or RTW_STAT_RX_SKIP(ID, name, scope, unit, domain)
-a row with five columns	rtw_ethtool_stats.h:195: RTW_STAT(name, kind, scope, unit, domain, value)
-an URB row with a value of its own	rtw_ethtool_stats.h:169: RTW_STAT_RX_URB(name, unit, domain)
-a statement between the rows	rtw_ethtool_stats.h:197: not a comment, a row or a preprocessor line of the table
-another header included from the table	rtw_ethtool_stats.h:181: a preprocessor line the table is not made with (no #if, #elif, #else or #include here)
-a missing #endif	rtw_ethtool_stats.h:272: #undef under a condition
+a row under #else	rtw_ethtool_stats.h:207: a preprocessor line the table is not made with (no #if, #elif, #else or #include here)
+a row under #if	rtw_ethtool_stats.h:182: a preprocessor line the table is not made with (no #if, #elif, #else or #include here)
+a row under an option that is not a CONFIG_ one	rtw_ethtool_stats.h:182: a preprocessor line the table is not made with (no #if, #elif, #else or #include here)
+a name with a capital letter	rtw_ethtool_stats.h:221: RTW_STAT(name, kind, scope, unit, domain, value)
+a reason whose ID is not in capitals	rtw_ethtool_stats.h:146: RTW_STAT_RX_DROP(ID, name, scope, unit, domain) or RTW_STAT_RX_SKIP(ID, name, scope, unit, domain)
+a row with five columns	rtw_ethtool_stats.h:196: RTW_STAT(name, kind, scope, unit, domain, value)
+an URB row with a value of its own	rtw_ethtool_stats.h:170: RTW_STAT_RX_URB(name, unit, domain)
+a statement between the rows	rtw_ethtool_stats.h:198: not a comment, a row or a preprocessor line of the table
+another header included from the table	rtw_ethtool_stats.h:182: a preprocessor line the table is not made with (no #if, #elif, #else or #include here)
+a missing #endif	rtw_ethtool_stats.h:284: #undef under a condition
 a word defined under an option	rtw_ethtool_stats.h:90: a word defined under a condition
 a unit no row uses	rtw_ethtool_stats.h:90: the word UNIT_bytes is defined and no row uses it
 a scope no row uses	rtw_ethtool_stats.h:84: the word SCOPE_chip is defined and no row uses it
-a count of a period without its period	rtw_ethtool_stats.h:221: a count of a period of the gain control says its period: per 2 s
+a count of a period without its period	rtw_ethtool_stats.h:222: a count of a period of the gain control says its period: per 2 s
 a reason with four columns	rtw_ethtool_stats.h:130: RTW_STAT_RX_DROP(ID, name, scope, unit, domain) or RTW_STAT_RX_SKIP(ID, name, scope, unit, domain)
 a reason the walk counts is the interface's	rtw_ethtool_stats.h:124: DROP_DESC_LEN has the scope interface; the source counts it before a packet has an interface (the walk of a transfer, a firmware report): primary
-an FCS error the walk drops is the interface's	rtw_ethtool_stats.h:146: SKIP_CRC_ERR has the scope interface; the source counts it before a packet has an interface (the walk of a transfer, a firmware report): primary
-a firmware report is an interface's	rtw_ethtool_stats.h:151: SKIP_C2H_QUEUE has the scope interface; the source counts it before a packet has an interface (the walk of a transfer, a firmware report): primary
-a reason counted on the frame's interface is the primary's	rtw_ethtool_stats.h:140: DROP_REPLAY has the scope primary; the source counts it on the interface of its packet: interface
+an FCS error the walk drops is the interface's	rtw_ethtool_stats.h:147: SKIP_CRC_ERR has the scope interface; the source counts it before a packet has an interface (the walk of a transfer, a firmware report): primary
+a firmware report is an interface's	rtw_ethtool_stats.h:152: SKIP_C2H_QUEUE has the scope interface; the source counts it before a packet has an interface (the walk of a transfer, a firmware report): primary
+a reason counted on the frame's interface is the primary's	rtw_ethtool_stats.h:141: DROP_REPLAY has the scope primary; the source counts it on the interface of its packet: interface
 the table asks only that rtw_recv.h has started	rtw_ethtool_stats.h:73: a preprocessor line the table is not made with (no #if, #elif, #else or #include here)
 the walk counts a reason the table gives to the interface	rtw_ethtool_stats.h:130: DROP_HDR_SHORT has the scope interface; the source counts it before a packet has an interface (the walk of a transfer, a firmware report): primary
 the walk no longer counts a reason the table gives to the primary	rtw_ethtool_stats.h:125: DROP_DESC_RATE has the scope primary; the source counts it on the interface of its packet: interface
