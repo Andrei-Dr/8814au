@@ -1,0 +1,84 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
+#
+# Proof that the lock model can fail: break the op, or the RTNL holder and
+# netdev registration it relies on, one way at a time in a scratch copy of
+# the source files, cut the functions out of that copy, rebuild every
+# variant, and require the run to fail. A mutant that survives means that
+# line is not tested; a pattern that no longer matches the source is an
+# error too, so this list cannot silently rot.
+#
+# Each entry: name | file | perl substitution applied to the whole file.
+# MUTANT_ONLY=<text>: run only the entries whose name holds it.
+set -u
+cd "$(dirname "$0")" || exit 2
+osdep=${OSDEP:-../../os_dep/linux}
+only=${MUTANT_ONLY:-}
+tmp=mutant.tmp
+fail=0 total=0
+
+# the cut-out header and the binaries are made in this directory: the real ones are made again by the next "make check"
+trap 'rm -rf "$tmp"; make -s clean >/dev/null 2>&1' EXIT
+
+scratch() {
+	rm -rf "$tmp" && mkdir -p "$tmp" &&
+	cp "$osdep"/ioctl_cfg80211.c "$osdep"/os_intfs.c "$tmp"/
+}
+passes() {
+	rm -rf vif_extract.h vif_add_lock_test-*
+	make -s OSDEP="$tmp" vif_extract.h >"$tmp/build.log" 2>&1 || return 2
+	make -s OSDEP="$tmp" check >"$tmp/run.log" 2>&1
+	case $? in
+	0) return 0 ;;
+	esac
+	# a variant that does not compile is not a kill
+	grep -q 'error:' "$tmp/run.log" && return 2
+	return 1
+}
+
+# The scratch copy must pass before anything is broken: a harness that fails
+# by itself would report every mutant killed.
+scratch
+if ! passes; then
+	echo "the scratch copy fails with nothing broken (see $tmp/build.log, $tmp/run.log)"
+	trap - EXIT
+	exit 2
+fi
+
+mutant() {
+	name=$1 file=$2 subst=$3
+	case $name in *"$only"*) ;; *) return ;; esac
+	total=$((total + 1))
+	scratch
+	t=$tmp/$file
+	perl -0pi -e "$subst" "$t"
+	if cmp -s "$osdep/$file" "$t"; then
+		echo "STALE    $name: the pattern does not match $file"
+		fail=$((fail + 1))
+		return
+	fi
+	passes
+	case $? in
+	0) echo "SURVIVED $name"; fail=$((fail + 1)) ;;
+	2) echo "NOBUILD  $name (see $tmp/build.log, $tmp/run.log)"; fail=$((fail + 1)) ;;
+	*) echo "killed   $name" ;;
+	esac
+}
+
+mutant "op: no refusal, an unregistered adapter is taken from the pool" ioctl_cfg80211.c \
+	's/#if !defined\(RTW_SINGLE_WIPHY\)\n\t\t\/\*\n\t\t \* Each adapter owns its wiphy here.*?#else\n(\t\tpadapter = dvobj_get_unregisterd_adapter)/$1/s; s/(\t\twdev = ndev->ieee80211_ptr;\n\t\tbreak;\n)#endif\n/$1/'
+mutant "op: the refusal in the single-wiphy build instead" ioctl_cfg80211.c \
+	's/#if !defined\(RTW_SINGLE_WIPHY\)(\n\t\t\/\*\n\t\t \* Each adapter owns its wiphy here)/#if defined(RTW_SINGLE_WIPHY)$1/'
+mutant "op: refused with -ENODEV" ioctl_cfg80211.c \
+	's/(wiphy of its own\\n", FUNC_WIPHY_ARG\(wiphy\)\);\n\t\tret = )-EOPNOTSUPP;/$1-ENODEV;/'
+mutant "op: the refusal does not stop the case" ioctl_cfg80211.c \
+	's/(wiphy of its own\\n", FUNC_WIPHY_ARG\(wiphy\)\);\n)\t\tret = -EOPNOTSUPP;\n\t\tbreak;\n/$1/'
+mutant "op: the monitor interface refused too" ioctl_cfg80211.c \
+	's/(\tcase NL80211_IFTYPE_MONITOR:\n)(\t\tpadapter = wiphy_to_adapter\(wiphy\); \/\* TODO: get ap iface \? \*\/\n\t\tret = rtw_cfg80211_add_monitor_if\()/$1\t\tret = -EOPNOTSUPP;\n\t\tbreak;\n$2/'
+mutant "holder: the thread inside the op not seen as the RTNL holder" os_intfs.c \
+	's/(inline u8 rtw_rtnl_lock_needed\(struct dvobj_priv \*dvobj\)\n\{\n\tif \()dvobj->rtnl_lock_holder && dvobj->rtnl_lock_holder == current\)/${1}0)/'
+mutant "register: the netdev registered with plain register_netdevice() under the wiphy mutex" os_intfs.c \
+	's/\telse if \(dvobj->rtnl_holder_has_wiphy\)\n\t\t\/\* the cfg80211 netdev notifier would take the held wiphy mutex \*\/\n\t\tret = \(cfg80211_register_netdevice\(ndev\) == 0\) \? _SUCCESS : _FAIL;\n//'
+
+echo "$((total - fail)) of $total mutants killed"
+[ "$fail" -eq 0 ]

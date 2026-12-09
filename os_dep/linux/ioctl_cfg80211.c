@@ -6029,6 +6029,22 @@ static int
 #ifdef CONFIG_RTW_MESH
 	case NL80211_IFTYPE_MESH_POINT:
 #endif
+#if !defined(RTW_SINGLE_WIPHY)
+		/*
+		 * Each adapter owns its wiphy here, so a netdev of another
+		 * adapter means registering that adapter's wiphy from inside this
+		 * op: wiphy_register() takes RTNL, which nl80211 holds for the op
+		 * (self-deadlock), and the netdev would not be on the wiphy that
+		 * nl80211 asked for. The probe registers every adapter's netdev,
+		 * so an unregistered one is only found while the probe or the
+		 * teardown is part way through them, and taking it would race
+		 * them. Refused, as cfg80211_rtw_del_virtual_intf() refuses to
+		 * delete one.
+		 */
+		RTW_INFO(FUNC_WIPHY_FMT" refuse to add a netdev that needs a wiphy of its own\n", FUNC_WIPHY_ARG(wiphy));
+		ret = -EOPNOTSUPP;
+		break;
+#else
 		padapter = dvobj_get_unregisterd_adapter(dvobj);
 		if (!padapter) {
 			RTW_WARN("adapter pool empty!\n");
@@ -6047,6 +6063,7 @@ static int
 		ndev = padapter->pnetdev;
 		wdev = ndev->ieee80211_ptr;
 		break;
+#endif
 
 #if defined(CONFIG_P2P) && defined(RTW_DEDICATED_P2P_DEVICE)
 	case NL80211_IFTYPE_P2P_DEVICE:
