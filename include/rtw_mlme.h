@@ -1067,7 +1067,7 @@ void rtw_sta_timeout_event_callback(_adapter *adapter, u8 *pbuf);
 void rtw_ft_info_init(struct ft_roam_info *pft);
 u8 rtw_ft_chk_roaming_candidate(_adapter *padapter, 
 	struct wlan_network *competitor);
-void rtw_ft_update_stainfo(_adapter *padapter, WLAN_BSSID_EX *pnetwork);
+bool rtw_ft_update_stainfo(_adapter *padapter, WLAN_BSSID_EX *pnetwork);
 void rtw_ft_reassoc_event_callback(_adapter *padapter, u8 *pbuf);
 #endif
 #if defined(CONFIG_RTW_WNM) || defined(CONFIG_RTW_80211K)

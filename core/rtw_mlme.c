@@ -2773,7 +2773,12 @@ u8 rtw_ft_chk_roaming_candidate(
 	return _TRUE;
 }
 
-void rtw_ft_update_stainfo(_adapter *padapter, WLAN_BSSID_EX *pnetwork)
+/*
+ * The target AP's entry for a fast transition, made or brought up to date
+ * before the join. False when there is no room for it: the caller does not
+ * go on with the transition (rtw_ft_abandon_join()).
+ */
+bool rtw_ft_update_stainfo(_adapter *padapter, WLAN_BSSID_EX *pnetwork)
 {
 	struct sta_priv		*pstapriv = &padapter->stapriv;
 	struct sta_info		*psta = NULL;
@@ -2791,7 +2796,7 @@ void rtw_ft_update_stainfo(_adapter *padapter, WLAN_BSSID_EX *pnetwork)
 		psta = rtw_alloc_stainfo(pstapriv, pnetwork->MacAddress);
 	/* no room for the AP's entry: nothing to update, and no entry to dereference */
 	if (!psta)
-		return;
+		return false;
 
 	if (padapter->securitypriv.dot11AuthAlgrthm == dot11AuthAlgrthm_8021X) {
 
@@ -2841,6 +2846,7 @@ void rtw_ft_update_stainfo(_adapter *padapter, WLAN_BSSID_EX *pnetwork)
 		spin_unlock_irqrestore(&psta->sta_xmitpriv.tx_key_lock, flags);
 	}
 
+	return true;
 }
 
 void rtw_ft_reassoc_event_callback(_adapter *padapter, u8 *pbuf)
@@ -2855,7 +2861,11 @@ void rtw_ft_reassoc_event_callback(_adapter *padapter, u8 *pbuf)
 	_irqL irqL;
 
 	_rtw_memset(&ft_evt_parms, 0, sizeof(ft_evt_parms));
-	rtw_ft_update_stainfo(padapter, pnetwork);
+	/* no room for the target's entry: the transition does not go on */
+	if (!rtw_ft_update_stainfo(padapter, pnetwork)) {
+		rtw_ft_abandon_join(padapter);
+		goto err_2;
+	}
 	ft_evt_parms.ies_len = pft_roam->ft_event.ies_len;
 	ft_evt_parms.ies =  rtw_zmalloc(ft_evt_parms.ies_len);
 	if (ft_evt_parms.ies)

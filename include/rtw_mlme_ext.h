@@ -1045,6 +1045,7 @@ u8 rtw_ft_update_auth_rsp_ies(_adapter *padapter, u8 *pframe, u32 len);
 void rtw_ft_start_roam(_adapter *padapter, u8 *pTargetAddr);
 void rtw_ft_issue_action_req(_adapter *padapter, u8 *pTargetAddr);
 void rtw_ft_report_evt(_adapter *padapter);
+void rtw_ft_abandon_join(_adapter *padapter);
 void rtw_ft_report_reassoc_evt(_adapter *padapter, u8 *pMacAddr);
 void rtw_ft_link_timer_hdl(void *ctx);
 void rtw_ft_roam_timer_hdl(void *ctx);

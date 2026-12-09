@@ -11,7 +11,16 @@ call rtw_sta_flags\(&in, &sinfo->sta_flags\.mask, &sinfo->sta_flags\.set\); befo
 
 rule a fast transition that finds no room for the AP's entry changes nothing (rtw_alloc_stainfo() can fail)
 in core/rtw_mlme.c rtw_ft_update_stainfo
-guard if \(!psta\) => return; before rtw_sta_pairwise_key_forget\(padapter, psta\);
+guard if \(!psta\) => return false; before rtw_sta_pairwise_key_forget\(padapter, psta\);
+
+rule a fast transition that finds no room for the target AP's entry ends there: no FT event, and the join fails so a roam goes on
+in core/rtw_mlme.c rtw_ft_reassoc_event_callback
+guard if \(!rtw_ft_update_stainfo\(padapter, pnetwork\)\) \{ => rtw_ft_abandon_join\(padapter\); => goto err_2; before rtw_cfg80211_ft_event\(padapter, &ft_evt_parms\);
+in core/rtw_mlme_ext.c rtw_ft_report_evt
+guard if \(!rtw_ft_update_stainfo\(padapter, pnetwork\)\) \{ => rtw_ft_abandon_join\(padapter\); => goto err_2; before rtw_cfg80211_ft_event\(padapter, &ft_evt_parms\);
+in core/rtw_mlme_ext.c rtw_ft_abandon_join
+order _cancel_timer_ex\(&pmlmeext->link_timer\); => pmlmeinfo->state = WIFI_FW_NULL_STATE; => report_join_res\(padapter, -1, WLAN_STATUS_UNSPECIFIED_FAILURE\);
+guard if \(!\(pmlmeinfo->state & \(WIFI_FW_AUTH_STATE \| WIFI_FW_AUTH_SUCCESS \| WIFI_FW_ASSOC_STATE\)\) \|\| \(pmlmeinfo->state & WIFI_FW_ASSOC_SUCCESS\)\) => return; before report_join_res\(padapter, -1, WLAN_STATUS_UNSPECIFIED_FAILURE\);
 
 # The driver state behind each input of rtw_sta_flags(): a wrong source
 # expression (an inverted port, a bit of the state that is not the one) makes

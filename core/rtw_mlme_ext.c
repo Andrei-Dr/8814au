@@ -14101,7 +14101,11 @@ void rtw_ft_report_evt(_adapter *padapter)
 	_irqL irqL;
 
 	_rtw_memset(&ft_evt_parms, 0, sizeof(ft_evt_parms));
-	rtw_ft_update_stainfo(padapter, pnetwork);
+	/* no room for the target's entry: the transition does not go on */
+	if (!rtw_ft_update_stainfo(padapter, pnetwork)) {
+		rtw_ft_abandon_join(padapter);
+		goto err_2;
+	}
 
 	if (!pnetwork)
 		goto err_2;
@@ -14130,6 +14134,28 @@ err_1:
 	rtw_mfree((u8 *)ft_evt_parms.ies, ft_evt_parms.ies_len);
 err_2:
 	return;
+}
+
+/*
+ * A fast transition that has no room for the target's entry
+ * (rtw_ft_update_stainfo()) does not go on: no FT event goes to user space,
+ * and the join ends here as a failed one, so that a roam goes on to its next
+ * target (rtw_join_timeout_handler()). Runs on the command thread, where the
+ * FT events run. The link timer is stopped first, so that it does not end
+ * the join a second time; a join that is over already is left alone.
+ */
+void rtw_ft_abandon_join(_adapter *padapter)
+{
+	struct mlme_ext_priv *pmlmeext = &padapter->mlmeextpriv;
+	struct mlme_ext_info *pmlmeinfo = &pmlmeext->mlmext_info;
+
+	_cancel_timer_ex(&pmlmeext->link_timer);
+	if (!(pmlmeinfo->state & (WIFI_FW_AUTH_STATE | WIFI_FW_AUTH_SUCCESS | WIFI_FW_ASSOC_STATE))
+		|| (pmlmeinfo->state & WIFI_FW_ASSOC_SUCCESS))
+		return;
+	RTW_WARN(FUNC_ADPT_FMT" no room for the FT target's entry: the transition ends\n", FUNC_ADPT_ARG(padapter));
+	pmlmeinfo->state = WIFI_FW_NULL_STATE;
+	report_join_res(padapter, -1, WLAN_STATUS_UNSPECIFIED_FAILURE);
 }
 
 void rtw_ft_report_reassoc_evt(_adapter *padapter, u8 *pMacAddr)

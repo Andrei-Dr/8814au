@@ -58,7 +58,7 @@ BEGIN {
 }
 
 /^unsigned int OnAction_ft\(/ { fn = "rsp"; s = 0; next }
-/^void rtw_ft_update_stainfo\(/ { fn = "mfp"; s = 0; next }
+/^bool rtw_ft_update_stainfo\(/ { fn = "mfp"; s = 0; next }
 
 fn == "rsp" {
 	t = trim($0)
