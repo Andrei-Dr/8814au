@@ -5,7 +5,7 @@ from .. import radiotap
 from ..errors import CaptureError
 from ..radiotap import RadiotapError
 
-__all__ = ['Block', 'Frame', 'PyFrame']
+__all__ = ['Block', 'Frame', 'PyFrame', 'CaptureReport', 'SampleResult']
 
 
 class Frame(object):
@@ -135,3 +135,77 @@ class Block(object):
             raise CaptureError('invalid_argument', 'block %d was released; its bytes can no longer be read'
                                % self.seq) from None
         return self._views[-1]
+
+
+
+class CaptureReport(object):
+    """What a capture did, in numbers that can be checked against each other.
+
+    ended             why it stopped: max_frames, timeout, duration, max_bytes, iface_down or interrupted
+    duration_ms       how long it ran
+    kernel_stored     frames that passed the filter and got a place in the ring
+    kernel_dropped    frames that passed the filter and found the ring full
+    ring_freezes      times the kernel ran into a block the reader had not given back
+    frames_returned   frames handed to the caller
+    frames_unread     frames stored and not handed out (the capture ended first)
+    accounting        exact when kernel_stored == frames_returned + frames_unread could be shown, else inexact;
+                      the numbers are as measured either way, never adjusted
+    cut               returned frames with fewer bytes stored than they had (cap_len < len)
+    malformed         returned frames whose radiotap header could not be followed
+    filter, snaplen   what the kernel was told to keep
+    ring              the geometry that ran
+    engine            which implementation served the capture (engine_info() when it opened)
+
+    Beyond the catalog's CaptureReport, on the object only: max_block_hold_ms (the longest the reader kept a
+    block), blocks, blocks_timed_out, and netdev_rx_dropped (frames the interface itself dropped meanwhile,
+    which no capture socket ever sees; None when unknown).
+    """
+    __slots__ = ('ended', 'duration_ms', 'frames_returned', 'frames_unread', 'kernel_stored', 'kernel_dropped',
+                 'ring_freezes', 'cut', 'malformed', 'accounting', 'filter', 'snaplen', 'ring', 'engine',
+                 'max_block_hold_ms', 'blocks', 'blocks_timed_out', 'netdev_rx_dropped')
+    _CATALOG = __slots__[:14]
+
+    @classmethod
+    def of(cls, ring, ended, duration_ms, frames, filter, snaplen, engine):
+        """The report of a closed ring whose returned frames are `frames`."""
+        self = cls()
+        self.ended = ended
+        self.duration_ms = duration_ms
+        self.frames_returned = ring.frames_returned
+        self.frames_unread = ring.frames_unread
+        self.kernel_stored = ring.kernel_stored
+        self.kernel_dropped = ring.kernel_dropped
+        self.ring_freezes = ring.ring_freezes
+        self.cut = sum(1 for frame in frames if frame.cap_len < frame.len)
+        self.malformed = sum(1 for frame in frames if frame.rtap is None)
+        self.accounting = ring.accounting
+        self.filter = filter
+        self.snaplen = snaplen
+        self.ring = {'block_bytes': ring.block_bytes, 'blocks': ring.blocks, 'retire_ms': ring.retire_ms}
+        self.engine = engine
+        self.max_block_hold_ms = ring.max_block_hold_ms
+        self.blocks = ring.blocks_seen
+        self.blocks_timed_out = ring.blocks_timed_out
+        self.netdev_rx_dropped = ring.netdev_rx_dropped
+        return self
+
+    def to_json(self):
+        """The catalog's CaptureReport: its keys and no others."""
+        return dict((key, getattr(self, key)) for key in self._CATALOG)
+
+    def __repr__(self):
+        return 'CaptureReport(%r)' % (self.to_json(),)
+
+
+class SampleResult(object):
+    """What sample() returns: .frames, .capture (the CaptureReport), and to_json(), the catalog's Sample."""
+    __slots__ = ('frames', 'capture', '_payload')
+
+    def __init__(self, frames, capture, payload):
+        self.frames = frames
+        self.capture = capture
+        self._payload = payload
+
+    def to_json(self):
+        return {'frames': [frame.to_json(self._payload) for frame in self.frames],
+                'capture': self.capture.to_json()}

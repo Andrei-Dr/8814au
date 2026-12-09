@@ -58,7 +58,8 @@ class FakeKernel(object):
 
     def __init__(self, tp_mac=96, linktype=803, mem=1 << 30):
         self.tp_mac = tp_mac
-        self.expected = self.type = linktype      # the link type the capture wants, and the interface's now
+        self.linktype = self.expected = self.type = linktype    # what the capture wants; the interface's now
+        self.program = None
         self.mem = mem
         self.mm = None
         self.calls = []
@@ -102,7 +103,7 @@ class FakeKernel(object):
 
     def _open(self, block_bytes, blocks, retire_ms, program):
         self.block_bytes, self.blocks, self.retire_ms = block_bytes, blocks, retire_ms
-        self.filter = tuple(program)
+        self.program = self.filter = tuple(program)
         self.mm = mmap.mmap(-1, block_bytes * blocks)
         self._kactive, self._frozen, self._seq = 0, False, 1
         self._open_block(0)

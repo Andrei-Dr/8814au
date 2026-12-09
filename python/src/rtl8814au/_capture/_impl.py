@@ -52,6 +52,13 @@ def helper():
     return mod
 
 
+def frame_maker():
+    """(the function that makes a block's frames, the frame class it makes) for a capture that opens now."""
+    from . import _py
+    from .frame import PyFrame
+    return _py.frames, PyFrame
+
+
 def engine_info():
     """The catalog's CaptureEngine: is the helper there, and which implementation does each job."""
     mod = _installed()
