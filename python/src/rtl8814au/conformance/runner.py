@@ -30,6 +30,7 @@ from .kernel import adapter_ifname
 
 COLUMNS = ('op', 'case', 'verdict', 'detail', 'module_sha', 'srcversion', 'rtw_api', 'kernel', 'interpreter', 'python',
            'duration_ms')
+ENGINES = ('present', 'present-but-disabled', 'absent')
 MODULE = 'sys/module/8814au'
 
 
@@ -42,6 +43,9 @@ def parse_args(argv):
     ap.add_argument('--module-sha', help='the module sha recorded in every row (default: sha256 of --candidate-ko)')
     ap.add_argument('--ifname', help="the adapter's interface (default: the first interface of an 8814au adapter)")
     ap.add_argument('--only', help='comma-separated ops to run')
+    ap.add_argument('--expect-engine', choices=ENGINES,
+                    help="the capture engine this pass must report (with RTL8814AU_FORCE_PY=1 and the helper "
+                         "installed: present-but-disabled); unset, its case skips")
     return ap.parse_args(argv)
 
 

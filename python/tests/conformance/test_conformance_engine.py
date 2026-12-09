@@ -54,6 +54,62 @@ def ctx(call, **args):
     return Ctx(call, FS(), argparse.Namespace(**a), 'driver.identity')
 
 
+class Declared(unittest.TestCase):
+    def test_the_expected_engine_passes(self):
+        for want, eng in (('absent', PURE), ('present', HELPER), ('present-but-disabled', OFF)):
+            driver_identity.case_capture_engine_is_the_one_expected(ctx(ident_call(eng), expect_engine=want))
+
+    def test_another_engine_fails(self):
+        with self.assertRaisesRegex(Fail, "c_extension 'present', the run expects 'present-but-disabled'"):
+            driver_identity.case_capture_engine_is_the_one_expected(ctx(ident_call(HELPER),
+                                                                        expect_engine='present-but-disabled'))
+
+    def test_a_disabled_helper_that_still_parses_fails(self):
+        with self.assertRaisesRegex(Fail, 'without the helper'):
+            driver_identity.case_capture_engine_is_the_one_expected(
+                ctx(ident_call(dict(OFF, parser='c')), expect_engine='present-but-disabled'))
+
+    def test_an_unknown_engine_is_a_usage_error(self):
+        rc = runner.main(['--json', '--srcversion', SRCV, '--expect-engine', 'maybe'], stdout=io.StringIO(),
+                         stderr=io.StringIO())
+        self.assertEqual(rc, 2)
+
+    def test_no_expectation_is_not_proven(self):
+        with self.assertRaisesRegex(Skip, 'no --expect-engine'):
+            driver_identity.case_capture_engine_is_the_one_expected(ctx(ident_call(PURE)))
+
+
+class SelfCheck(unittest.TestCase):
+    def setUp(self):
+        self.had = hasattr(_capture, 'self_check')
+        self.old = getattr(_capture, 'self_check', None)
+
+    def tearDown(self):
+        if self.had:
+            _capture.self_check = self.old
+        elif hasattr(_capture, 'self_check'):
+            del _capture.self_check
+
+    def run_case(self, result):
+        _capture.self_check = lambda: result
+        driver_identity.case_capture_engine_self_check(ctx(ident_call(PURE)))
+
+    def test_pass_and_absent_pass(self):
+        self.run_case({'verdict': 'pass', 'line': 'C and Python agree on 27840 inputs'})
+        self.run_case({'verdict': 'absent', 'line': 'c_extension absent: nothing to compare'})
+
+    def test_a_difference_fails_with_the_engines_line(self):
+        line = 'capture broken: the C and Python parsers disagree on 3 inputs (first: 00000800)'
+        with self.assertRaisesRegex(Fail, 'capture broken: the C and Python parsers disagree on 3 inputs'):
+            self.run_case({'verdict': 'fail', 'line': line})
+
+    def test_an_engine_without_a_self_check_is_not_proven(self):
+        if hasattr(_capture, 'self_check'):
+            del _capture.self_check
+        with self.assertRaisesRegex(Skip, 'exports no self_check'):
+            driver_identity.case_capture_engine_self_check(ctx(ident_call(PURE)))
+
+
 class Columns(unittest.TestCase):
     def test_every_row_names_the_interpreter(self):
         with tempfile.TemporaryDirectory() as root:
