@@ -563,6 +563,12 @@ mutant "stop is looked at only while the ring waits" _capture/session.py \
 mutant "a bound on the frames is counted per block" _capture/session.py \
 	's/\Qleft -= before - length_hint(it)\E/left -= before/' \
 	test_the_next_call_takes_up_where_the_last_one_stopped test_stream
+mutant "a reader still alive goes on after the close" _capture/session.py \
+	's/\Q            reader.close()              # a reader still alive ends here\E/            pass  #/' \
+	test_a_reader_that_is_still_alive_hands_out_nothing_after_the_close test_stream
+mutant "a pcapng simple packet block is stepped over" pcap.py \
+	's/\Qelif kind in (2, 3):\E/elif False:/' \
+	test_simple_packet_blocks_are_refused_not_skipped test_pcap_read
 
 # ---- the spool: whole blocks only, converted through the capture's record writer ----
 mutant "a block whose write failed stays in the spool" _capture/spool.py \
@@ -575,7 +581,7 @@ mutant "a conversion that failed leaves its file" _capture/spool.py \
 	's/\Q_quietly(os.unlink, out)\E/pass/' \
 	test_a_block_that_lies_is_refused_and_no_file_is_left test_spool
 mutant "the record total is summed over the slices" _capture/spool.py \
-	's/\Q_py._send(fd, iov, _RECORD.size + used + _pad(used))\E/_py._send(fd, iov, sum(b.nbytes for b in iov))/' \
+	's/\Q_py._send(fd, iov, total)\E/_py._send(fd, iov, sum(b.nbytes for b in iov))/' \
 	test_an_interrupt_wherever_one_can_arrive test_spool
 
 # ---- the hand vectors through tshark: what the builder never emits ----
