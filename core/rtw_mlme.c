@@ -4289,11 +4289,14 @@ sint rtw_shared_key_cam_remove_cmd(_adapter *adapter, sint keyid, u8 grp_algorit
  * The CAM command is made first, the table follows (rtw_rx_shared_key_remove()):
  * RX reads these keys only in its walk, and the walk is held, under
  * rtw_rx_key_mutex, while they go; the CAM is written by the command thread
- * alone (setkey_hdl()), in the order the commands were queued. The
- * security_key_mutex spinlock cannot be held across the sleeping RX key mutex,
- * and is not needed: two removals at once both find the key or one finds
- * nothing, and a removal of a key ID with no CAM entry clears none. A
- * management group key has no CAM entry. Process context.
+ * alone (setkey_hdl()), in the order the commands were queued. The table
+ * removal holds security_key_mutex inside the RX key mutex
+ * (rtw_rx_shared_key_remove()): that is the lock TX signs with the management
+ * group key under, and every writer of that key's state holds it. This
+ * function holds no lock across the command and the removal, and needs none:
+ * two removals at once both find the key or one finds nothing, and a removal
+ * of a key ID with no CAM entry clears none. A management group key has no
+ * CAM entry. Process context.
  *
  * What the key ID holds is read before it goes, each key for itself and not
  * by the cipher the interface has now: a WEP default key stays in its slot
