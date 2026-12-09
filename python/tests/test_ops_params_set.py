@@ -95,7 +95,7 @@ def test_a_module_of_another_manifest_is_refused():
     for api, strict in (('1.0+000000000000', True), ('1.7+000000000000', True), ('2.0+000000000000', False)):
         c, t = caller(world(rtw_api=api))
         env = c.call('params.set', {'name': LIVE, 'value': 250}, strict=strict)
-        assert env['error']['code'] == 'unsupported' and api in env['error']['message'], api
+        assert env['error']['code'] == 'drift' and api in env['error']['message'], api
         assert 'SDK of the module' in env['error']['hint'] and t.sent == []
 
 

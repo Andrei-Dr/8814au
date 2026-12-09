@@ -459,7 +459,7 @@
     {
       "name": "params.set",
       "summary": "Write a module parameter the driver reads after load (params.read shows it as live: true) through /sys/module/MODULE/parameters, and read it back. A parameter read only at load is refused with nothing written (unsupported); its hint says how to set it at load. In force until the module is reloaded.",
-      "description": "Only a module built from this SDK's manifest (its rtw_api equal to the SDK's) is written: which parameters a module reads after load is a fact of the tree it was built from, so a module with no rtw_api or another one is refused (unsupported) and its hint names the SDK of the module's tree. The value is checked against the parameter's type (int, uint) before anything is written; the kernel's own parse then decides (invalid_argument). Nothing is written when the parameter already has the value (changed false).",
+      "description": "Only a module built from this SDK's manifest (its rtw_api equal to the SDK's) is written: which parameters a module reads after load is a fact of the tree it was built from, so a module with no rtw_api is refused (unsupported) and one built from another rtw_api is drift, and the hint names the SDK of the module's tree. The value is checked against the parameter's type (int, uint) before anything is written; the kernel's own parse then decides (invalid_argument). Nothing is written when the parameter already has the value (changed false).",
       "params": [
         {"name": "name", "required": true, "schema": {"$ref": "#/components/schemas/ParamName"}},
         {"name": "value", "required": true, "schema": {"type": ["integer", "string"]},
