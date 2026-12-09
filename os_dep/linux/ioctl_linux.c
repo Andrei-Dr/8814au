@@ -1612,6 +1612,17 @@ static int rtw_wx_set_mode(struct net_device *dev, struct iw_request_info *a,
 		goto exit;
 	}
 
+	/*
+	 * A mode change ends a link in place, and what follows it is a join or
+	 * a start in the new mode: the settings written on that link are the
+	 * next network's, as for a join request that ends the link
+	 * (rtw_sec_epoch.h). Taken for the link's own, a WEP key set before
+	 * the mode went with the link, and the network joined next was open.
+	 * The same mode again changes nothing, and the link keeps its own.
+	 */
+	if (networkType != pmlmepriv->cur_network.network.InfrastructureMode)
+		rtw_sec_leave_link(padapter);
+
 	was_monitor = MLME_IS_MONITOR(padapter);
 	if (rtw_set_802_11_infrastructure_mode(padapter, networkType, 0) == _FALSE) {
 
@@ -1962,6 +1973,14 @@ static int rtw_wx_set_wap(struct net_device *dev,
 		ret = -1;
 		goto cancel_ps_deny;
 	}
+
+	/*
+	 * A BSS of another mode (an IBSS, from a station link) has the mode
+	 * change below end the link in place, before the join request says
+	 * that the settings written on it are the join's
+	 * (rtw_set_802_11_bssid()): said here, ahead of both.
+	 */
+	rtw_sec_leave_link(padapter);
 
 	authmode = padapter->securitypriv.ndisauthtype;
 	_enter_critical_bh(&queue->lock, &irqL);
@@ -2543,6 +2562,9 @@ static int rtw_wx_set_essid(struct net_device *dev,
 		ndis_ssid.SsidLength = len;
 		_rtw_memcpy(ndis_ssid.Ssid, extra, len);
 		src_ssid = ndis_ssid.Ssid;
+
+		/* as in rtw_wx_set_wap(): ahead of a mode change that ends the link in place */
+		rtw_sec_leave_link(padapter);
 
 		_enter_critical_bh(&queue->lock, &irqL);
 		phead = get_list_head(queue);
@@ -3239,6 +3261,14 @@ static int rtw_wx_set_auth(struct net_device *dev,
 		 *  It's the starting point of a link layer connection using wpa_supplicant
 		*/
 		if (check_fwstate(&padapter->mlmepriv, _FW_LINKED)) {
+			/*
+			 * The link ends here for the join this request begins.
+			 * What was written on it (the WEP keys wpa_supplicant
+			 * sets before it associates) is that join's: the reset
+			 * queued below would clear it, and the join would go
+			 * out with no cipher (rtw_sec_epoch.h).
+			 */
+			rtw_sec_leave_link(padapter);
 			LeaveAllPowerSaveMode(padapter);
 			rtw_disassoc_cmd(padapter, 500, RTW_CMDF_WAIT_ACK);
 			RTW_INFO("%s...call rtw_indicate_disconnect\n ", __FUNCTION__);

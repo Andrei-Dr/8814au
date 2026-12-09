@@ -438,6 +438,24 @@ static void test_fixed(void)
 	CHECK(!rtw_sec_join_dropped(&e));
 
 	/*
+	 * A key written on a live link, then a request that ends the link
+	 * itself for a join (a reassociate, a mode change): said first, the
+	 * reset the end queues is void and the key goes into the join. Not
+	 * said, the reset is due and the join goes out with no key.
+	 */
+	memset(&e, 0, sizeof(e));
+	CHECK(!rtw_sec_setting_begin(&e, 1));
+	rtw_sec_link_left(&e);
+	s = rtw_sec_reset_queued(&e);
+	CHECK(!rtw_sec_reset_due(&e, s));
+	CHECK(!rtw_sec_setting_begin(&e, 0));
+	CHECK(!rtw_sec_join_asked(&e, 1));
+	memset(&e, 0, sizeof(e));
+	CHECK(!rtw_sec_setting_begin(&e, 1));
+	s = rtw_sec_reset_queued(&e);
+	CHECK(rtw_sec_reset_due(&e, s));
+
+	/*
 	 * What a join was asked for on (protected or open), and whether the
 	 * settings its scan ends on are less than that.
 	 */
