@@ -1,3 +1,4 @@
 rx_reorder_test
+rx_reorder_bound
 *.dSYM/
 mutant.tmp/
