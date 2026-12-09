@@ -18,7 +18,8 @@
   method takes an ifname, the iface_type is one the driver sets, and fixed_by
   is a method of the catalog whose iftype parameter can set it.
 - x-params-any-of (a call gives at least one param of each group): every group
-  has two or more params, each one an optional param of the method.
+  has two or more params, each one an optional param of the method with no
+  default.
 - api/openrpc.json's x-rtap names, for every key of the Rtap schema, the field
   of api/radiotap.json it is read from ("header" for it_len, "per_chain" for
   the per-chain words), and every field the driver writes is read by a key:
@@ -202,6 +203,9 @@ def _check_any_of(where, group, params, errs):
             errs.append('%s: x-params-any-of names %s, which the method does not have' % (where, name))
         elif params[name].get('required'):
             errs.append('%s: x-params-any-of names %s, which is required anyway' % (where, name))
+        elif 'default' in params[name].get('schema', {}):
+            errs.append('%s: x-params-any-of names %s, which has a default (a default never satisfies a group)'
+                        % (where, name))
 
 
 def _check_precondition(where, pre, cat, facts, names, mp, errs):

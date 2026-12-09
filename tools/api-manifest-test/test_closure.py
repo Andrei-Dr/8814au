@@ -187,6 +187,13 @@ class ParamsAnyOf(unittest.TestCase):
         e = self.errs([['ifname', 'flags']])
         self.assertTrue(any('x-params-any-of names ifname, which is required anyway' in x for x in e), e)
 
+    def test_a_param_with_a_default(self):
+        m = method('monitor.capture')
+        m['params'][1]['schema']['default'] = []
+        m['x-params-any-of'] = [['flags', 'iftype']]
+        e = closure.check({'openrpc': '1.3.2', 'methods': [m]}, MAP, FACTS, NAMES, {}, '1.0')[0]
+        self.assertTrue(any('x-params-any-of names flags, which has a default' in x for x in e), e)
+
     def test_a_group_of_one(self):
         e = self.errs([['flags']])
         self.assertTrue(any('x-params-any-of group [flags] needs two or more params' in x for x in e), e)
