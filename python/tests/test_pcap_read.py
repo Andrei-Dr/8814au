@@ -116,6 +116,25 @@ class Pcapng(unittest.TestCase):
         got = pcap.parse(pcapng_file('<', [(TS, 30, NOFCS + ACK)], tsresol=9, extra=extra))
         self.assertEqual(len(got.frames), 1)
 
+    def test_simple_packet_blocks_are_refused_not_skipped(self):
+        # a simple packet block holds a frame without a timestamp: stepping over it would lose the frame silently
+        spb = block('<', 3, struct.pack('<I', 30) + NOFCS + ACK)
+        with self.assertRaises(CaptureError) as caught:
+            pcap.parse(pcapng_file('<', [(TS, 30, NOFCS + ACK)], tsresol=9, extra=spb))
+        self.assertEqual(caught.exception.code, 'invalid_argument')
+
+    def test_a_section_without_an_interface_is_refused(self):
+        shb = block('<', 0x0a0d0d0a, struct.pack('<IHHq', 0x1a2b3c4d, 1, 0, -1))
+        with self.assertRaises(CaptureError) as caught:
+            pcap.parse(shb)
+        self.assertEqual(caught.exception.code, 'invalid_argument')
+
+    def test_any_buffer_of_the_bytes_is_read(self):
+        import array
+        data = pcap.pcapng_header() + pcap.pcapng_record(TS, 30, NOFCS + ACK)
+        for buf in (bytearray(data), memoryview(data), array.array('I', data[:len(data) // 4 * 4])):
+            self.assertEqual(len(pcap.parse(buf).frames), 1, type(buf))
+
     def test_a_packet_of_an_interface_that_was_never_described_is_refused(self):
         data = pcapng_file('<', [(TS, 30, NOFCS + ACK)], tsresol=9)
         bad = data.replace(struct.pack('<IIIII', 0, TS >> 32, TS & 0xffffffff, len(NOFCS + ACK), 30),

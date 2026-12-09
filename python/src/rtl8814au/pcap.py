@@ -321,10 +321,16 @@ def _read_pcapng(data, on_other_linktype, cls):
             if 20 + cap > len(body):
                 raise _refuse('the packet block at %d stores %d bytes in a body of %d' % (at, cap, len(body)))
             frames.append(_frame(cls, _ns(high << 32 | low, interfaces[ifid]), orig, bytes(body[20:20 + cap])))
-        # every other block (name resolution, interface statistics, simple packets, custom) is stepped over
+        elif kind in (2, 3):
+            # a packet that the SDK does not read (the obsolete packet block, the simple packet block without a
+            # timestamp): stepping over it would lose a frame without a word
+            raise _refuse('a packet block of type %d at %d; this SDK reads enhanced packet blocks' % (kind, at))
+        # every other block (name resolution, interface statistics, custom) is stepped over
         at += total
     if order is None:
         raise _refuse('the file is empty')
+    if linktype is None:
+        raise _refuse('the file describes no interface')
     return FileRead('pcapng', linktype, snaplen, frames, 'end_of_file', about)
 
 
@@ -340,7 +346,12 @@ def parse(data, on_other_linktype='refuse'):
         raise CaptureError('invalid_argument', 'on_other_linktype must be "refuse" or "report", not %r'
                            % (on_other_linktype,))
     from ._capture.frame import PyFrame
-    view = memoryview(data)
+    whole = memoryview(data)
+    try:
+        view = whole.cast('B') if whole.format != 'B' or whole.ndim != 1 else whole
+    except TypeError:
+        whole.release()
+        raise CaptureError('invalid_argument', 'the bytes of a capture file must be one contiguous buffer') from None
     try:
         if len(view) < 4:
             raise _refuse('it has %d bytes' % len(view))
@@ -349,6 +360,7 @@ def parse(data, on_other_linktype='refuse'):
         return _read_pcap(view, on_other_linktype, PyFrame)
     finally:
         view.release()
+        whole.release()
 
 
 def read(path, on_other_linktype='refuse'):
