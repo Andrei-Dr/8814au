@@ -132,6 +132,9 @@ def tools(manifest, fmt, safety=None, registry=None):
     catalog is not offered."""
     if fmt not in FORMATS:
         raise ValueError('format %r: one of %s' % (fmt, ', '.join(FORMATS)))
+    classes = manifest.schemas['Safety']['enum']
+    if safety is not None and safety not in classes:
+        raise ValueError('safety %r: one of %s' % (safety, ', '.join(classes)))
     built = (registry if registry is not None else REGISTRY).ops
     comp = manifest.schemas
     out = []
