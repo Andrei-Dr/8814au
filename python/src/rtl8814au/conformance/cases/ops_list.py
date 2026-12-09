@@ -2,6 +2,7 @@
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 """ops.list: every catalog op once, and availability that follows this process's privileges."""
 from ...manifest import load
+from ...ops import REGISTRY
 
 OP = 'ops.list'
 
@@ -14,8 +15,14 @@ def case_every_catalog_op_once(ctx):
 
 
 def case_privilege_decides_availability(ctx):
+    """An op this process lacks the privilege for is unavailable and says which privilege; an op this SDK build
+    does not implement (the catalog lists it ahead of its code) is unavailable whatever the privileges."""
     for o in ctx.result(OP)['ops']:
-        if o['privilege'] == 'CAP_NET_ADMIN' and not ctx.cap_net_admin or \
+        if o['name'] not in REGISTRY.ops:
+            ctx.expect(o['available'] is False and o['reason'],
+                       '%s is not implemented in this SDK, yet: available=%s reason=%r'
+                       % (o['name'], o['available'], o['reason']))
+        elif o['privilege'] == 'CAP_NET_ADMIN' and not ctx.cap_net_admin or \
                 o['privilege'] == 'CAP_NET_RAW' and not ctx.cap_net_raw:
             ctx.expect(o['available'] is False and o['privilege'] in (o['reason'] or ''),
                        '%s needs %s, which this process lacks, yet: available=%s reason=%r'
