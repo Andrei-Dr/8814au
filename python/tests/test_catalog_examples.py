@@ -22,7 +22,7 @@ def test_rule_c6_reads_every_description_the_runs_write():
     cat = json.loads(catalog_text())
     with open(os.path.join(ce.ROOT, ce.docs.OWED), encoding='utf-8') as f:
         owed = set(x['id'] for x in json.load(f)['owed'])
-    fixtures = set(os.listdir(os.path.join(ce.ROOT, ce.docs.FIXTURES)))
+    fixtures = ce.docs.fixture_files(os.path.join(ce.ROOT, ce.docs.FIXTURES))
     assert ce.docs.source_problems(cat, ce.docs.pending_ops(ce.ROOT), fixtures, owed) == []
 
 
@@ -57,6 +57,15 @@ def test_a_run_that_breaks_its_promise_fails_the_generator(monkeypatch):
     monkeypatch.setattr(ce, 'recipes', broken)
     with pytest.raises(ce.ExampleError, match='take the link down'):
         ce.examples(json.loads(catalog_text()))
+
+
+def test_a_recording_is_named_by_its_path_under_the_fixtures(tmp_path):
+    (tmp_path / 'station_up').mkdir()
+    (tmp_path / 'get_wiphy.json').write_text('{"fixture": "get_wiphy", "n": 1}')
+    (tmp_path / 'station_up' / 'get_interface.json').write_text('{"fixture": "get_interface", "n": 2}')
+    paths = ce.fixture_paths(str(tmp_path))
+    assert paths[ce.content_key({'fixture': 'get_interface', 'n': 2})] == 'station_up/get_interface.json'
+    assert paths[ce.content_key({'n': 1, 'fixture': 'get_wiphy'})] == 'get_wiphy.json'
 
 
 def test_the_recordings_named_are_the_ones_the_call_replayed():

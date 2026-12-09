@@ -85,6 +85,26 @@ def down(w):
     return w
 
 
+def content_key(fx):
+    return json.dumps(fx, sort_keys=True)
+
+
+def fixture_paths(directory):
+    """{content key: path under DIRECTORY} of every recording, state subdirectories included; two files with one
+    content cannot be told apart, so they are an error."""
+    out = {}
+    for rel in sorted(docs.fixture_files(directory)):
+        with open(os.path.join(directory, *rel.split('/')), encoding='utf-8') as f:
+            key = content_key(json.load(f))
+        if key in out:
+            raise ExampleError('%s and %s hold the same recording' % (out[key], rel))
+        out[key] = rel
+    return out
+
+
+PATHS = fixture_paths(os.path.join(ROOT, docs.FIXTURES))
+
+
 def run(op, params, w, allow=(), dry_run=False):
     """OP called with PARAMS over the fake world W: (envelope, recordings the call replayed, answers modeled)."""
     t = fake.FakeTransport(w)  # built before the count: its own setup replays the interface dump
@@ -93,7 +113,7 @@ def run(op, params, w, allow=(), dry_run=False):
     replay = fake.REC.replay
 
     def note(fx):
-        used.append(fx['fixture'] + '.json')
+        used.append(PATHS[content_key(fx)])
         return replay(fx)
     fake.REC.replay = note
     try:

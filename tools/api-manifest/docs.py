@@ -58,7 +58,7 @@ WRITTEN = 'Written by hand while %s is pending (api/pending.json)'
 FIXTURES = 'python/tests/fixtures/nl80211'
 OWED = 'python/tests/owed.json'
 PENDING = 'api/pending.json'
-SOURCE = re.compile(r"^%s from (?:the recordings (?P<rec>[\w.-]+(?:, [\w.-]+)*) \(%s\)|no kernel answer)"
+SOURCE = re.compile(r"^%s from (?:the recordings (?P<rec>[\w./-]+(?:, [\w./-]+)*) \(%s\)|no kernel answer)"
                     r"(?:; modeled, not yet recorded: (?P<mod>\w+(?:, \w+)*) \(%s\))?"
                     r"\. One adapter's answer: yours reports its own\.$"
                     % (re.escape(GENERATED), re.escape(FIXTURES), re.escape(OWED)))
@@ -514,6 +514,18 @@ def source_text(used, modeled):
     return text + ". One adapter's answer: yours reports its own."
 
 
+def fixture_files(directory):
+    """The recordings under DIRECTORY, by their path relative to it ('/'-separated): a recording of one world
+    state may sit in a subdirectory named by the state (fixtures/nl80211/<state>/)."""
+    out = set()
+    for d, _, files in os.walk(directory):
+        rel = os.path.relpath(d, directory)
+        for f in files:
+            if f.endswith('.json'):
+                out.add(f if rel == '.' else '/'.join(rel.split(os.sep) + [f]))
+    return out
+
+
 def pending_ops(root):
     """The ops api/pending.json lists (the catalog names them ahead of the SDK's code)."""
     path = os.path.join(root, PENDING)
@@ -588,7 +600,7 @@ def outputs(root):
     if os.path.isfile(os.path.join(root, OWED)):
         with open(os.path.join(root, OWED), encoding='utf-8') as f:
             owed = set(x['id'] for x in json.load(f)['owed'])
-    problems = source_problems(cat, pending_ops(root), set(os.listdir(fx)) if os.path.isdir(fx) else set(), owed)
+    problems = source_problems(cat, pending_ops(root), fixture_files(fx) if os.path.isdir(fx) else set(), owed)
     if os.path.isfile(os.path.join(root, PARAMS)) and os.path.isfile(os.path.join(root, 'README.md')):
         with open(os.path.join(root, PARAMS), encoding='utf-8') as f:
             params = json.load(f)

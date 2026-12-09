@@ -298,6 +298,20 @@ class ExampleSources(unittest.TestCase):
         self.assertEqual(self.problems(docs.source_text(['get_interface.json', 'get_wiphy_split.json'],
                                                         ['files', 'link_state'])), [])
 
+    def test_a_recording_in_a_state_directory(self):
+        self.FX = self.FX | {'station_up/get_interface.json'}
+        self.assertEqual(self.problems(docs.source_text(['station_up/get_interface.json'], [])), [])
+        self.assertIn('with_vif/get_interface.json',
+                      self.problems(docs.source_text(['with_vif/get_interface.json'], []))[0])
+
+    def test_the_fixtures_are_listed_with_their_state_directory(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        os.makedirs(os.path.join(d, 'station_up'))
+        for rel in ('get_wiphy.json', 'station_up/get_interface.json', 'station_up/notes.txt'):
+            open(os.path.join(d, rel), 'w').close()
+        self.assertEqual(docs.fixture_files(d), {'get_wiphy.json', 'station_up/get_interface.json'})
+
     def test_the_description_is_the_generators_whole_text(self):
         self.assertTrue(self.problems(docs.GENERATED + '. Hand typed.'))
         self.assertTrue(self.problems(docs.source_text(['get_interface.json'], []) + ' And more.'))
