@@ -143,9 +143,10 @@ begin-sites: $(OSDEP)/ioctl_linux.c
 # joined on the settings in place when it ended, the next request's half
 # written or, after a failed connect cleared them, none at all. The helper
 # clears to_join under pmlmepriv->lock; rtw_sec_assoc_abandoned() calls it
-# before it resets the state; a connect calls it before its scan and join
-# aborts and, on an error return, ends a driver roam and drops the earlier
-# request's connect_req; the disconnect and the IBSS leave clear to_join
+# before it resets the state; a connect calls it before the scan and join
+# aborts of the old link's disconnect and of its own and, on an error
+# return, ends a driver roam and drops the earlier request's connect_req;
+# the disconnect and the IBSS leave clear to_join
 # through it, not unlocked; and the scan's end reads to_join with the lock
 # held. No host test reaches these kernel paths.
 calloff-sites: $(CORE)/rtw_mlme.c $(OSDEP)/mlme_linux.c $(OSDEP)/ioctl_cfg80211.c
@@ -170,14 +171,15 @@ calloff-sites: $(CORE)/rtw_mlme.c $(OSDEP)/mlme_linux.c $(OSDEP)/ioctl_cfg80211.
 		{ echo "calloff-sites: rtw_sec_assoc_abandoned() resets the settings without calling off the join that waited for them"; exit 1; }
 	@awk '/^static int cfg80211_rtw_connect\(/ { p = 1 } \
 	     p && /^\trtw_join_call_off\(padapter, false\);$$/ { c = 1 } \
-	     p && /^\trtw_mi_scan_abort\(padapter, _TRUE\);$$/ { a = c } \
+	     p && /^\t\t_rtw_disconnect\(wiphy, ndev\);$$/ { n++; d = c } \
+	     p && /^\trtw_mi_scan_abort\(padapter, _TRUE\);$$/ { a = c && n == 1 && d } \
 	     p && /^\tif \(ret < 0 && called_off\) \{$$/ { e = 1 } \
 	     p && e && /roam_ended = rtw_join_call_off\(padapter, true\);/ { r = 1 } \
 	     p && e && /if \(link_ended \|\| roam_ended\)/ { l = 1 } \
 	     p && e && /rtw_wdev_free_connect_req\(pwdev_priv\);/ { f = 1 } \
 	     p && /^}/ { exit } \
 	     END { exit !(a && r && l && f) }' $(OSDEP)/ioctl_cfg80211.c || \
-		{ echo "calloff-sites: cfg80211_rtw_connect() does not call off the earlier request's join before its aborts, or on an error return does not end a roam and drop that request"; exit 1; }
+		{ echo "calloff-sites: cfg80211_rtw_connect() does not call off the earlier request's join before the old link's disconnect and its own aborts, or on an error return does not end a roam and drop that request"; exit 1; }
 	@for fn in cfg80211_rtw_disconnect cfg80211_rtw_leave_ibss; do \
 		awk -v fn="$$fn" 'index($$0, "static int " fn "(") == 1 { p = 1 } \
 		     p && /^\trtw_join_call_off\(padapter, true\);$$/ { ok = 1 } \
