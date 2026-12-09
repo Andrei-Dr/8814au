@@ -99,6 +99,15 @@ mutant "an ethtool stat is renamed" os_dep/linux/os_intfs.c \
 mutant "a radiotap field loses its condition" include/rtw_rx_radiotap.h \
 	's/if \(in->have_signal\) \{/if (1) {/' \
 	'drift: api/radiotap.json'
+mutant "the Makefile renames the module, params.json and the id not regenerated" Makefile \
+	's/^(ifeq \(\$\(CONFIG_USB_HCI\), y\)\nMODULE_NAME = )8814au$/${1}8814au_x/m' \
+	'drift: api/params.json'
+mutant "the driver limits its monitor vifs in a form the reader does not know" os_dep/linux/ioctl_cfg80211.c \
+	's/if \(pwdev_priv->pmon_ndev\) \{/if (pwdev_priv->nmon > 1) {/' \
+	'limits the monitor vifs in a form this reader does not know'
+mutant "the driver starts reporting a frame's TX status" core/rtw_xmit.c \
+	's/^(static int rtw_inject_parse_radiotap\()/static void rtw_mutant_ack(struct sk_buff *s) { skb_complete_wifi_ack(s, 1); }\n$1/m' \
+	'drift: api/radiotap.json'
 mutant "the API id header is edited by hand" include/rtw_api_id.h \
 	's/(#define RTW_API_ID "[0-9]+\.[0-9]+\+)[0-9a-f]{12}"/${1}000000000000"/' \
 	'drift: include/rtw_api_id.h'
