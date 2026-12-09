@@ -44,3 +44,7 @@ rule an AP or mesh stop leaves the key-table flag to the table wipe, which reads
 in core/rtw_ap.c stop_ap_mode
 need RTW_SEC_KEEP\(group_key_in_hw\),
 never group_key_in_hw *=[^=]
+
+rule the AP stop command frees its parameter when its command object cannot be allocated
+in core/rtw_cmd.c rtw_stop_ap_cmd
+guard if \(cmdobj == NULL\) \{ => rtw_mfree\(\(u8 \*\)parm, sizeof\(\*parm\)\); => res = _FAIL; => goto exit; before init_h2fwcmd_w_parm_no_rsp\(cmdobj, parm, 

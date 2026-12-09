@@ -1742,6 +1742,7 @@ u8 rtw_stop_ap_cmd(_adapter  *adapter, u8 flags)
 		/* need enqueue, prepare cmd_obj and enqueue */
 		cmdobj = (struct cmd_obj *)rtw_zmalloc(sizeof(*cmdobj));
 		if (cmdobj == NULL) {
+			rtw_mfree((u8 *)parm, sizeof(*parm));
 			res = _FAIL;
 			goto exit;
 		}
