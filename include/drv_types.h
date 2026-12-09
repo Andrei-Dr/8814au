@@ -1025,8 +1025,9 @@ struct rf_ctl_t {
 	_mutex regd_mutex;
 	RT_CHANNEL_INFO regd_set[MAX_CHANNEL_NUM];
 	struct rtw_regd_kernel_ch {
-		u32 flags;	/* cfg80211's flags but the three the rule says */
+		u32 flags;	/* cfg80211's flags but the ones the rule says */
 		u8 rule;	/* the domain's rule: RTW_REGD_CH_* (rtw_chplan_rules.h) */
+		u8 ht40;	/* the domain is in force: the 40 MHz bits follow the neighbors (rtw_regd_ch_ht40()) */
 	} regd_kernel[MAX_CHANNEL_NUM];
 #endif
 	/*

@@ -261,7 +261,9 @@ static void _rtw_reg_apply_active_scan_flags(struct wiphy *wiphy,
  * narrowed by the driver's channel set and never widened by it
  * (rtw_regd_ch_narrow()): a channel the domain disables, keeps from
  * initiating radiation or marks for radar stays so whatever the set says, and
- * the bandwidth limits cfg80211 computed stand. They are cfg80211's data.
+ * the bandwidth limits cfg80211 computed stand, but for the 40 MHz ones it
+ * derives from each channel's neighbors, which are derived again from the
+ * set in force (rtw_regd_ch_ht40()). They are cfg80211's data.
  * cfg80211 rewrites them under RTNL (for a request of the user or of a
  * country IE: handle_band() in net/wireless/reg.c, just before it calls the
  * notifier below) and reads them in its request paths one word at a time,
@@ -303,20 +305,63 @@ static u32 rtw_regd_ch_flags(unsigned int rule)
 	}
 	if (rule & RTW_REGD_CH_RADAR)
 		flags |= IEEE80211_CHAN_RADAR;
+	if (rule & RTW_REGD_CH_NO_HT40MINUS)
+		flags |= IEEE80211_CHAN_NO_HT40MINUS;
+	if (rule & RTW_REGD_CH_NO_HT40PLUS)
+		flags |= IEEE80211_CHAN_NO_HT40PLUS;
 
 	return flags;
 }
 
-/* the flags of a channel that the rule above says: the driver's three */
+/* the flags of a channel that the rule above says: the driver's three and the two of 40 MHz */
 static u32 rtw_regd_ch_flags_own(void)
 {
-	return rtw_regd_ch_flags(RTW_REGD_CH_DISABLED | RTW_REGD_CH_NO_IR | RTW_REGD_CH_RADAR);
+	return rtw_regd_ch_flags(RTW_REGD_CH_DISABLED | RTW_REGD_CH_NO_IR | RTW_REGD_CH_RADAR | RTW_REGD_CH_NO_HT40);
+}
+
+/*
+ * The widest channel a rule of the kernel's domain allows. An automatic width
+ * is what cfg80211 adds up from the ranges of the rules that touch this one
+ * (reg_get_max_bandwidth(), which a driver cannot call): the rule's own range
+ * is the least it can be, so a channel is held narrower than 40 MHz wherever
+ * cfg80211 holds it so, and at worst where a rule next to it would widen it.
+ */
+static u32 rtw_regd_kernel_bw_khz(const struct ieee80211_reg_rule *reg_rule)
+{
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 15, 0))
+	if (reg_rule->flags & NL80211_RRF_AUTO_BW)
+		return reg_rule->freq_range.end_freq_khz - reg_rule->freq_range.start_freq_khz;
+#endif
+	return reg_rule->freq_range.max_bandwidth_khz;
+}
+
+/*
+ * The rule's own word on a 40 MHz channel with its other half below, and
+ * above: kernels before 4.0 may not have it, and say nothing there.
+ */
+static bool rtw_regd_kernel_no_ht40minus(const struct ieee80211_reg_rule *reg_rule)
+{
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 0, 0))
+	return (reg_rule->flags & NL80211_RRF_NO_HT40MINUS) != 0;
+#else
+	return false;
+#endif
+}
+
+static bool rtw_regd_kernel_no_ht40plus(const struct ieee80211_reg_rule *reg_rule)
+{
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 0, 0))
+	return (reg_rule->flags & NL80211_RRF_NO_HT40PLUS) != 0;
+#else
+	return false;
+#endif
 }
 
 /*
  * What the rule the kernel's domain has for a channel says (rtw_regd_ch_rule()
- * bits). 0, or the error of freq_reg_info(): -ERANGE when the domain has no
- * rule in the channel's band at all. The caller holds RTNL.
+ * bits, and the 40 MHz ones of the rule itself: rtw_regd_kernel_ch_ht40()). 0,
+ * or the error of freq_reg_info(): -ERANGE when the domain has no rule in the
+ * channel's band at all. The caller holds RTNL.
  */
 static int rtw_regd_kernel_rule_of(struct wiphy *wiphy, struct ieee80211_channel *ch, unsigned int *rule)
 {
@@ -339,19 +384,23 @@ static int rtw_regd_kernel_rule_of(struct wiphy *wiphy, struct ieee80211_channel
 	no_ir = NL80211_RRF_PASSIVE_SCAN | NL80211_RRF_NO_IBSS;
 #endif
 	*rule = rtw_regd_kernel_ch_rule(true, (reg_rule->flags & no_ir) != 0, (reg_rule->flags & NL80211_RRF_DFS) != 0);
+	*rule |= rtw_regd_kernel_ch_ht40(rtw_regd_kernel_no_ht40minus(reg_rule), rtw_regd_kernel_no_ht40plus(reg_rule),
+		rtw_regd_kernel_bw_khz(reg_rule) < MHZ_TO_KHZ(40));
 	return 0;
 }
 
 /*
  * What the kernel allows of each channel of the wiphy, for the request
  * cfg80211 has just applied (@initiator), kept for every later writing of the
- * flags (rfctl->regd_kernel): the flags cfg80211 computed, but for the three
- * the driver also says (rtw_regd_ch_flags_own()), the rule of the kernel's
- * domain itself. cfg80211 computes those three as the flags the wiphy was
- * registered with (chan->orig_flags) plus the domain's: the ones of
- * registration are the driver's set of load time (rtw_regd_init()), and
- * taken from the flags they would hold the plan of load time against every
- * country the user names. The bits that relax NO_IR or RADAR
+ * flags (rfctl->regd_kernel): the flags cfg80211 computed, but for the ones
+ * the rule says (rtw_regd_ch_flags_own()), the rule of the kernel's domain
+ * itself. cfg80211 computes the driver's three as the flags the wiphy was
+ * registered with (chan->orig_flags) plus the domain's, and the two of 40 MHz
+ * from those of each channel's neighbors (reg_process_ht_flags()): the flags
+ * of registration are the driver's set of load time (rtw_regd_init()), and
+ * taken from cfg80211 they would hold the plan of load time against every
+ * country the user names. The 40 MHz bits are derived again from the set in
+ * force where the flags are written (rtw_regd_ch_ht40()). The bits that relax NO_IR or RADAR
  * (IEEE80211_CHAN_IR_CONCURRENT, _DFS_CONCURRENT) count only for a wiphy that
  * claims the relaxation, and this one claims none. Called by the notifier,
  * under RTNL and regd_mutex. One table for every wiphy of the device: they
@@ -385,10 +434,12 @@ static void rtw_regd_kernel_read(struct wiphy *wiphy, enum nl80211_reg_initiator
 			case RTW_REGD_KERNEL_NONE:
 				k->flags = 0;
 				k->rule = 0;
+				k->ht40 = 0;
 				break;
 			case RTW_REGD_KERNEL_RULE:
 				k->flags = ch->flags & ~rtw_regd_ch_flags_own();
 				k->rule = err ? rtw_regd_kernel_ch_rule(false, false, false) : rule;
+				k->ht40 = 1;
 				break;
 			case RTW_REGD_KERNEL_KEEP:
 				break;
@@ -410,6 +461,23 @@ static const struct rtw_regd_kernel_ch *rtw_regd_kernel_at(struct rf_ctl_t *rfct
 }
 
 /*
+ * The rule @shown (@n entries) has for the channel of @sband at @freq, the
+ * band's first channel being the @base-th of the wiphy: disabled for one the
+ * band does not have, or one past the table.
+ */
+static unsigned int rtw_regd_shown_at(const struct ieee80211_supported_band *sband,
+	const u8 *shown, unsigned int n, unsigned int base, int freq)
+{
+	unsigned int j;
+
+	for (j = 0; j < sband->n_channels; j++) {
+		if (sband->channels[j].center_freq == freq)
+			return base + j < n ? shown[base + j] : RTW_REGD_CH_DISABLED;
+	}
+	return RTW_REGD_CH_DISABLED;
+}
+
+/*
  * The flags of @wiphy's channels from the copy of the channel set in
  * rfctl->regd_set (@num entries) and what the kernel allows
  * (rfctl->regd_kernel). The caller holds regd_mutex, and RTNL or a wiphy
@@ -422,16 +490,18 @@ static void rtw_regd_flags_write(struct wiphy *wiphy, struct rf_ctl_t *rfctl, u8
 	const struct rtw_regd_kernel_ch *kernel;
 	struct ieee80211_supported_band *sband;
 	struct ieee80211_channel *ch;
-	unsigned int i, j, k, idx = 0;
+	u8 shown[ARRAY_SIZE(rfctl->regd_kernel)];
+	unsigned int i, j, k, idx = 0, base, rule;
 	bool in_set, passive;
 	u32 flags;
 
+	/* the rule each channel shows: what the kernel allows, narrowed by the set */
 	for (i = 0; i < NUM_NL80211_BANDS; i++) {
 		sband = wiphy->bands[i];
 		if (!sband)
 			continue;
 
-		for (j = 0; j < sband->n_channels; j++, idx++) {
+		for (j = 0; j < sband->n_channels && idx < ARRAY_SIZE(shown); j++, idx++) {
 			ch = &sband->channels[j];
 
 			in_set = passive = false;
@@ -442,9 +512,34 @@ static void rtw_regd_flags_write(struct wiphy *wiphy, struct rf_ctl_t *rfctl, u8
 				passive = set[k].ScanType == SCAN_PASSIVE;
 			}
 
-			/* what the kernel allows, narrowed by the set; one store per channel, and none for a channel that stays as it is */
 			kernel = rtw_regd_kernel_at(rfctl, idx);
-			flags = kernel->flags | rtw_regd_ch_flags(rtw_regd_ch_narrow(kernel->rule, rtw_chset_ch_rule(dvobj, ch->hw_value, in_set, passive)));
+			shown[idx] = rtw_regd_ch_narrow(kernel->rule, rtw_chset_ch_rule(dvobj, ch->hw_value, in_set, passive));
+		}
+	}
+
+	/*
+	 * Then, where the kernel's domain is in force, the 40 MHz bits that
+	 * follow from the rules of the neighbors; one store per channel, and
+	 * none for a channel that stays as it is.
+	 */
+	idx = 0;
+	for (i = 0; i < NUM_NL80211_BANDS; i++) {
+		sband = wiphy->bands[i];
+		if (!sband)
+			continue;
+
+		base = idx;
+		for (j = 0; j < sband->n_channels; j++, idx++) {
+			ch = &sband->channels[j];
+			kernel = rtw_regd_kernel_at(rfctl, idx);
+			rule = idx < ARRAY_SIZE(shown) ? shown[idx] : RTW_REGD_CH_DISABLED;
+			if (kernel->ht40 && idx < ARRAY_SIZE(shown)) {
+				rule = rtw_regd_ch_ht40(rule, rtw_regd_shown_at(sband, shown, ARRAY_SIZE(shown), base, ch->center_freq - 20),
+					rtw_regd_shown_at(sband, shown, ARRAY_SIZE(shown), base, ch->center_freq + 20));
+				/* in channel order, each channel's bits standing for it from here on, as in cfg80211's walk */
+				shown[idx] = rule;
+			}
+			flags = kernel->flags | rtw_regd_ch_flags(rule);
 			if (ch->flags != flags)
 				ch->flags = flags;
 		}

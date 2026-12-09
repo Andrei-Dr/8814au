@@ -94,6 +94,26 @@ mutant "a passive channel needs radar detection" \
 	's/\(dfs \? RTW_REGD_CH_RADAR : 0\)/(passive || dfs ? RTW_REGD_CH_RADAR : 0)/'
 mutant "no-IR and radar are one bit" \
 	's/#define RTW_REGD_CH_RADAR\t0x4/#define RTW_REGD_CH_RADAR\t0x2/'
+mutant "a 40 MHz bit shares a bit with DISABLED" \
+	's/#define RTW_REGD_CH_NO_HT40MINUS\t0x8/#define RTW_REGD_CH_NO_HT40MINUS\t0x1/'
+mutant "a rule narrower than 40 MHz allows 40 MHz" \
+	's/\tif \(narrow\)\n\t\treturn RTW_REGD_CH_NO_HT40;\n//'
+mutant "the rule's own NO_HT40MINUS is dropped" \
+	's/\(no_minus \? RTW_REGD_CH_NO_HT40MINUS : 0\)/0/'
+mutant "the rule's own NO_HT40PLUS is dropped" \
+	's/\(no_plus \? RTW_REGD_CH_NO_HT40PLUS : 0\)/0/'
+mutant "a disabled channel is half of a 40 MHz channel" \
+	's/return !\(rule & RTW_REGD_CH_DISABLED\) && /return /'
+mutant "a channel barred from both 40 MHz halves is half of one" \
+	's/ && \(rule & RTW_REGD_CH_NO_HT40\) != RTW_REGD_CH_NO_HT40;/;/'
+mutant "a channel that cannot be in a 40 MHz channel keeps its neighbors' bits only" \
+	's/\tif \(!rtw_regd_ch_ht40_ok\(rule\)\)\n\t\treturn rule \| RTW_REGD_CH_NO_HT40;\n//'
+mutant "a disabled channel below lets 40 MHz below" \
+	's/\tif \(!rtw_regd_ch_ht40_ok\(below\)\)\n\t\trule \|= RTW_REGD_CH_NO_HT40MINUS;\n//'
+mutant "a disabled channel above lets 40 MHz above" \
+	's/\tif \(!rtw_regd_ch_ht40_ok\(above\)\)\n\t\trule \|= RTW_REGD_CH_NO_HT40PLUS;\n//'
+mutant "the neighbors are swapped" \
+	's/rtw_regd_ch_ht40_ok\(below\)\)/rtw_regd_ch_ht40_ok(above))/'
 mutant "the set widens the kernel (the set alone)" \
 	's/\treturn kernel_rule \| set_rule;/\treturn set_rule;/'
 mutant "the kernel widens the set (the kernel alone)" \

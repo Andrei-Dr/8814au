@@ -151,6 +151,177 @@ static void test_narrow(void)
 	}
 }
 
+/*
+ * ---- the 40 MHz bits, as cfg80211 would show them for the set in force ----
+ *
+ * cfg80211 computes a channel's flags from the flags of registration (the
+ * plan of load time) plus the domain's rule, then the 40 MHz bits from the
+ * neighbors in channel order, in place (reg_process_ht_flags_channel()). The
+ * driver shows the domain's rule narrowed by the set in force, so its 40 MHz
+ * bits must be what cfg80211 shows for a wiphy registered with that set:
+ * the oracle below is cfg80211's walk with the set in force as the flags of
+ * registration; the plan of load time must change nothing.
+ */
+#define HT_N 14		/* 2.4 GHz: channels 1-13 5 MHz apart, 14 at 2484 */
+#define HT_BITS (RTW_REGD_CH_DISABLED | RTW_REGD_CH_NO_HT40)
+
+static int ht_freq(int c)
+{
+	return c == HT_N - 1 ? 2484 : 2412 + 5 * c;
+}
+
+struct ht_ch {
+	bool load_in, user_in;		/* the plan of load time, the set in force */
+	bool found, narrow, no_minus, no_plus;	/* the domain's rule: one at all, under 40 MHz, its own bits */
+};
+
+static bool ht_allowed(unsigned int f)
+{
+	return !(f & RTW_REGD_CH_DISABLED) && (f & RTW_REGD_CH_NO_HT40) != RTW_REGD_CH_NO_HT40;
+}
+
+/* cfg80211, for flags of registration taken from @user (true) or from the plan of load time */
+static void ht_cfg80211(const struct ht_ch *c, bool user, unsigned int *f)
+{
+	int i, j;
+
+	for (i = 0; i < HT_N; i++) {
+		bool reg_in = user ? c[i].user_in : c[i].load_in;
+
+		f[i] = (!reg_in || !c[i].found ? RTW_REGD_CH_DISABLED : 0) |
+		       (c[i].found && c[i].narrow ? RTW_REGD_CH_NO_HT40 : 0) |
+		       (c[i].found && c[i].no_minus ? RTW_REGD_CH_NO_HT40MINUS : 0) |
+		       (c[i].found && c[i].no_plus ? RTW_REGD_CH_NO_HT40PLUS : 0);
+	}
+	for (i = 0; i < HT_N; i++) {
+		int below = -1, above = -1;
+
+		if (!ht_allowed(f[i])) {
+			f[i] |= RTW_REGD_CH_NO_HT40;
+			continue;
+		}
+		for (j = 0; j < HT_N; j++) {
+			if (ht_freq(j) == ht_freq(i) - 20)
+				below = j;
+			if (ht_freq(j) == ht_freq(i) + 20)
+				above = j;
+		}
+		if (below < 0 || !ht_allowed(f[below]) || (c[i].found && c[i].no_minus))
+			f[i] |= RTW_REGD_CH_NO_HT40MINUS;
+		else
+			f[i] &= ~RTW_REGD_CH_NO_HT40MINUS;
+		if (above < 0 || !ht_allowed(f[above]) || (c[i].found && c[i].no_plus))
+			f[i] |= RTW_REGD_CH_NO_HT40PLUS;
+		else
+			f[i] &= ~RTW_REGD_CH_NO_HT40PLUS;
+	}
+}
+
+/* the driver: the domain's rule (rtw_regd_kernel_rule_of()) narrowed by the set, then rtw_regd_ch_ht40() */
+static void ht_driver(const struct ht_ch *c, unsigned int *f)
+{
+	unsigned int shown[HT_N];
+	int i, j;
+
+	for (i = 0; i < HT_N; i++) {
+		unsigned int kernel = rtw_regd_kernel_ch_rule(c[i].found, false, false);
+
+		if (c[i].found)
+			kernel |= rtw_regd_kernel_ch_ht40(c[i].no_minus, c[i].no_plus, c[i].narrow);
+		shown[i] = rtw_regd_ch_narrow(kernel, rtw_regd_ch_rule(c[i].user_in, false, false));
+	}
+	for (i = 0; i < HT_N; i++) {
+		unsigned int below = RTW_REGD_CH_DISABLED, above = RTW_REGD_CH_DISABLED;
+
+		for (j = 0; j < HT_N; j++) {
+			if (ht_freq(j) == ht_freq(i) - 20)
+				below = shown[j];
+			if (ht_freq(j) == ht_freq(i) + 20)
+				above = shown[j];
+		}
+		/* in place, in channel order (rtw_regd_flags_write()) */
+		shown[i] = f[i] = rtw_regd_ch_ht40(shown[i], below, above);
+	}
+}
+
+static void test_ht40(void)
+{
+	struct ht_ch c[HT_N];
+	unsigned int want[HT_N], got[HT_N], load[HT_N];
+	unsigned int r, b, a;
+	int i, round;
+
+	/* the bits are their own */
+	CHECK(!(RTW_REGD_CH_NO_HT40 & (RTW_REGD_CH_DISABLED | RTW_REGD_CH_NO_IR | RTW_REGD_CH_RADAR)) &&
+	      RTW_REGD_CH_NO_HT40MINUS != RTW_REGD_CH_NO_HT40PLUS, "the 40 MHz bits overlap the others");
+	/* the rule's own: narrower than 40 MHz forbids both, else each says its own */
+	for (r = 0; r < 8; r++) {
+		unsigned int h = rtw_regd_kernel_ch_ht40(r & 1, r & 2, r & 4);
+		unsigned int w = (r & 4) ? RTW_REGD_CH_NO_HT40 :
+			((r & 1) ? RTW_REGD_CH_NO_HT40MINUS : 0) | ((r & 2) ? RTW_REGD_CH_NO_HT40PLUS : 0);
+
+		CHECK(h == w, "kernel_ch_ht40(minus=%d plus=%d narrow=%d) = 0x%x, want 0x%x", !!(r & 1), !!(r & 2), !!(r & 4), h, w);
+	}
+	/* one channel: only the 40 MHz bits are added, and only the ones its rule, or a neighbor's, calls for */
+	for (r = 0; r <= HT_BITS; r++) {
+		for (b = 0; b <= HT_BITS; b++) {
+			for (a = 0; a <= HT_BITS; a++) {
+				unsigned int f = rtw_regd_ch_ht40(r, b, a);
+
+				CHECK((f & r) == r && !(f & ~(r | RTW_REGD_CH_NO_HT40)), "ht40(0x%x, 0x%x, 0x%x) = 0x%x", r, b, a, f);
+				CHECK(!!(f & RTW_REGD_CH_NO_HT40MINUS) == (!ht_allowed(r) || !ht_allowed(b) || !!(r & RTW_REGD_CH_NO_HT40MINUS)),
+				      "minus: ht40(0x%x, 0x%x, 0x%x) = 0x%x", r, b, a, f);
+				CHECK(!!(f & RTW_REGD_CH_NO_HT40PLUS) == (!ht_allowed(r) || !ht_allowed(a) || !!(r & RTW_REGD_CH_NO_HT40PLUS)),
+				      "plus: ht40(0x%x, 0x%x, 0x%x) = 0x%x", r, b, a, f);
+			}
+		}
+	}
+
+	/*
+	 * The case that found it: loaded with channels 1-11, the user names a
+	 * country whose rule allows 1-13 at 40 MHz and whose set has 1-13.
+	 * cfg80211's own walk keeps 9 from 40 MHz above (13 was disabled at
+	 * registration) and 13 from any; the driver lets both.
+	 */
+	memset(c, 0, sizeof(c));
+	for (i = 0; i < HT_N; i++) {
+		c[i].load_in = i < 11;
+		c[i].user_in = i < 13;
+		c[i].found = i < 13;
+	}
+	ht_cfg80211(c, false, load);
+	CHECK((load[8] & RTW_REGD_CH_NO_HT40PLUS) && (load[12] & RTW_REGD_CH_NO_HT40) == RTW_REGD_CH_NO_HT40,
+	      "the model: cfg80211 from the plan of load time should hold 9 and 13 (0x%x 0x%x)", load[8], load[12]);
+	ht_driver(c, got);
+	CHECK(!(got[8] & RTW_REGD_CH_NO_HT40PLUS), "channel 9 kept from 40 MHz above after the set gained 13: 0x%x", got[8]);
+	CHECK(!(got[12] & RTW_REGD_CH_NO_HT40MINUS) && (got[12] & RTW_REGD_CH_NO_HT40PLUS),
+	      "channel 13: 40 MHz below only, got 0x%x", got[12]);
+	CHECK(got[13] & RTW_REGD_CH_DISABLED, "channel 14 without a rule enabled: 0x%x", got[13]);
+
+	/* every plan of load time, set in force and rule: the driver shows what cfg80211 shows for the set in force */
+	srand(1);
+	for (round = 0; round < 200000; round++) {
+		for (i = 0; i < HT_N; i++) {
+			int x = rand();
+
+			c[i].load_in = x & 1;
+			c[i].user_in = !!(x & 2) || !!(x & 4);	/* most channels in the set */
+			c[i].found = !!(x & 8) || !!(x & 16);
+			c[i].narrow = (x & 0xe0) == 0xe0;
+			c[i].no_minus = (x & 0x700) == 0x700;
+			c[i].no_plus = (x & 0x3800) == 0x3800;
+		}
+		ht_cfg80211(c, true, want);
+		ht_driver(c, got);
+		for (i = 0; i < HT_N; i++) {
+			CHECK((got[i] & HT_BITS) == (want[i] & HT_BITS), "round %d channel %d: driver 0x%x, cfg80211 for the set in force 0x%x",
+			      round, i + 1, got[i] & HT_BITS, want[i] & HT_BITS);
+			if ((got[i] & HT_BITS) != (want[i] & HT_BITS))
+				return;
+		}
+	}
+}
+
 /* ---- the work that writes the flags, against the teardown ---- */
 struct model {
 	bool thread;		/* the command thread runs */
@@ -1025,6 +1196,7 @@ int main(void)
 {
 	test_ch_rule();
 	test_narrow();
+	test_ht40();
 	test_work();
 	test_scan_step();
 	test_plan_named();

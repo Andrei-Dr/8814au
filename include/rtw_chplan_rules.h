@@ -10,6 +10,10 @@
 #define RTW_REGD_CH_DISABLED	0x1	/* the set does not have it */
 #define RTW_REGD_CH_NO_IR	0x2	/* no transmission before something was heard there */
 #define RTW_REGD_CH_RADAR	0x4	/* radar detection is required */
+/* and what only the kernel's domain says, and what follows from it (rtw_regd_ch_ht40()) */
+#define RTW_REGD_CH_NO_HT40MINUS	0x8	/* no 40 MHz channel whose other 20 MHz lie below */
+#define RTW_REGD_CH_NO_HT40PLUS	0x10	/* no 40 MHz channel whose other 20 MHz lie above */
+#define RTW_REGD_CH_NO_HT40	(RTW_REGD_CH_NO_HT40MINUS | RTW_REGD_CH_NO_HT40PLUS)
 
 /*
  * @in_set: the channel set in force has the channel. @passive: the set scans
@@ -58,6 +62,49 @@ static inline unsigned int rtw_regd_kernel_ch_rule(bool found, bool no_ir, bool 
 	if (!found)
 		return RTW_REGD_CH_DISABLED;
 	return (no_ir ? RTW_REGD_CH_NO_IR : 0) | (dfs ? RTW_REGD_CH_RADAR : 0);
+}
+
+/*
+ * The 40 MHz bits of the kernel's rule of one channel: the rule's own
+ * @no_minus and @no_plus, and @narrow: the rule allows less than 40 MHz,
+ * which forbids both.
+ */
+static inline unsigned int rtw_regd_kernel_ch_ht40(bool no_minus, bool no_plus, bool narrow)
+{
+	if (narrow)
+		return RTW_REGD_CH_NO_HT40;
+	return (no_minus ? RTW_REGD_CH_NO_HT40MINUS : 0) | (no_plus ? RTW_REGD_CH_NO_HT40PLUS : 0);
+}
+
+/* may a channel showing @rule be one half of a 40 MHz channel at all */
+static inline bool rtw_regd_ch_ht40_ok(unsigned int rule)
+{
+	return !(rule & RTW_REGD_CH_DISABLED) && (rule & RTW_REGD_CH_NO_HT40) != RTW_REGD_CH_NO_HT40;
+}
+
+/*
+ * The rule a channel shows, @rule, with the 40 MHz bits that follow from its
+ * neighbors, as cfg80211 derives them (reg_process_ht_flags_channel()): a
+ * channel that cannot be half of a 40 MHz channel takes neither, and one that
+ * can takes NO_HT40MINUS when the channel 20 MHz below cannot (@below), and
+ * NO_HT40PLUS when the one above cannot (@above); a channel the band does not
+ * have is passed as RTW_REGD_CH_DISABLED. cfg80211 walks a band's channels
+ * in order and changes each in place, so a neighbor below is passed with the
+ * bits it took, one above with the ones it had. cfg80211 derives them from the
+ * flags it starts from, the ones of registration (the plan of load time) and
+ * not the set in force: derived again from the rules the wiphy shows, they
+ * follow the set, and a channel the plan of load time lacked and the set has
+ * no longer narrows its neighbors.
+ */
+static inline unsigned int rtw_regd_ch_ht40(unsigned int rule, unsigned int below, unsigned int above)
+{
+	if (!rtw_regd_ch_ht40_ok(rule))
+		return rule | RTW_REGD_CH_NO_HT40;
+	if (!rtw_regd_ch_ht40_ok(below))
+		rule |= RTW_REGD_CH_NO_HT40MINUS;
+	if (!rtw_regd_ch_ht40_ok(above))
+		rule |= RTW_REGD_CH_NO_HT40PLUS;
+	return rule;
 }
 
 /*

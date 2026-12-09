@@ -187,17 +187,47 @@ audit() {
 	body "$regd" '^static void rtw_regd_flags_write\(struct wiphy \*wiphy, struct rf_ctl_t \*rfctl, u8 num\)$' | code | awk '
 		/^\tconst RT_CHANNEL_INFO \*set = rfctl->regd_set;$/ { s++ }
 		/rtw_rfctl_chset_snapshot|_mutex/ { snap++ }
-		/^\tunsigned int i, j, k, idx = 0;$/ { i0++ }
-		/^\t\tfor \(j = 0; j < sband->n_channels; j\+\+, idx\+\+\) \{$/ { lp++ }
-		/^\t\t\tkernel = rtw_regd_kernel_at\(rfctl, idx\);$/ { kc = NR }
-		/^\t\t\tflags = kernel->flags \| rtw_regd_ch_flags\(rtw_regd_ch_narrow\(kernel->rule, rtw_chset_ch_rule\(dvobj, ch->hw_value, in_set, passive\)\)\);$/ { r = NR }
+		/^\tu8 shown\[ARRAY_SIZE\(rfctl->regd_kernel\)\];$/ { sh++ }
+		/^\tunsigned int i, j, k, idx = 0, base, rule;$/ { i0++ }
+		/^\t\tfor \(j = 0; j < sband->n_channels && idx < ARRAY_SIZE\(shown\); j\+\+, idx\+\+\) \{$/ { lp1 = NR }
+		/^\tidx = 0;$/ { z = NR }
+		/^\t\tbase = idx;$/ { bs = NR }
+		/^\t\tfor \(j = 0; j < sband->n_channels; j\+\+, idx\+\+\) \{$/ { lp2 = NR }
+		/^\t\t\tkernel = rtw_regd_kernel_at\(rfctl, idx\);$/ { kc[++nk] = NR }
+		/^\t\t\tshown\[idx\] = rtw_regd_ch_narrow\(kernel->rule, rtw_chset_ch_rule\(dvobj, ch->hw_value, in_set, passive\)\);$/ { n1 = NR }
+		/^\t\t\trule = idx < ARRAY_SIZE\(shown\) \? shown\[idx\] : RTW_REGD_CH_DISABLED;$/ { ru = NR }
+		/^\t\t\tif \(kernel->ht40 && idx < ARRAY_SIZE\(shown\)\) \{$/ { h = NR }
+		/^\t\t\t\trule = rtw_regd_ch_ht40\(rule, rtw_regd_shown_at\(sband, shown, ARRAY_SIZE\(shown\), base, ch->center_freq - 20\),$/ { d = NR }
+		/^\t\t\t\t\trtw_regd_shown_at\(sband, shown, ARRAY_SIZE\(shown\), base, ch->center_freq \+ 20\)\);$/ { d2 = NR }
+		/^\t\t\t\tshown\[idx\] = rule;$/ { ip = NR }
+		/^\t\t\tflags = kernel->flags \| rtw_regd_ch_flags\(rule\);$/ { r = NR }
 		/^\t\t\tif \(ch->flags != flags\)$/ { g = NR }
 		/^\t\t\t\tch->flags = flags;$/ { w = NR }
 		/->flags[ \t]*[|&]?=[^=]/ { nw++ }
-		/idx/ { ni++ }
+		/shown\[[^]]*\][ \t]*[|&]?=[^=]/ { ns++ }
 		/IEEE80211_CHAN_|->channel_set|->max_chan_nums/ { raw++ }
-		END { exit !(s == 1 && !snap && i0 == 1 && lp == 1 && kc && r == kc + 1 && g == r + 1 && w == g + 1 && nw == 1 && ni == 3 && !raw) }' || {
-		echo "wifi_regd.c: rtw_regd_flags_write() must compute each channel's flags from the copy its caller took (rfctl->regd_set) as what the kernel allows of it (rfctl->regd_kernel, by its place in the bands) narrowed by a copy of the channel set (rtw_regd_ch_narrow(), rtw_regd_ch_rule()), and store the word once, only where it changes"
+		END { exit !(s == 1 && !snap && sh == 1 && i0 == 1 && nk == 2 && lp1 && lp1 < kc[1] && n1 == kc[1] + 1 &&
+			z > n1 && bs > z && lp2 == bs + 1 && kc[2] > lp2 && ru == kc[2] + 1 && h == ru + 1 && d == h + 1 && d2 == d + 1 &&
+			ip > d2 && r > ip && g == r + 1 && w == g + 1 && nw == 1 && ns == 2 && !raw) }' || {
+		echo "wifi_regd.c: rtw_regd_flags_write() must compute each channel's rule from the copy its caller took (rfctl->regd_set) as what the kernel allows of it (rfctl->regd_kernel, by its place in the bands) narrowed by a copy of the channel set (rtw_regd_ch_narrow(), rtw_regd_ch_rule()), then, where the kernel's domain is in force, the 40 MHz bits from the neighbors' rules in channel order, in place (rtw_regd_ch_ht40()), and store the word once, only where it changes"
+		bad=1
+	}
+	body "$regd" '^static unsigned int rtw_regd_shown_at\(const struct ieee80211_supported_band \*sband,$' | code | awk '
+		/^\t\tif \(sband->channels\[j\]\.center_freq == freq\)$/ { f = NR }
+		f && NR == f + 1 && /^\t\t\treturn base \+ j < n \? shown\[base \+ j\] : RTW_REGD_CH_DISABLED;$/ { in_t++ }
+		/^\treturn RTW_REGD_CH_DISABLED;$/ { none++ }
+		/shown\[/ { rd++ }
+		END { exit !(in_t == 1 && none == 1 && rd == 1) }' || {
+		echo "wifi_regd.c: rtw_regd_shown_at() must give the rule of the band's channel at the frequency asked, inside the table, and disabled for one the band does not have or one past the table"
+		bad=1
+	}
+	body "$regd" '^static u32 rtw_regd_ch_flags\(unsigned int rule\)$' | code | awk '
+		/^\tif \(rule & RTW_REGD_CH_NO_HT40MINUS\)$/ { m = NR }
+		m && NR == m + 1 && /^\t\tflags \|= IEEE80211_CHAN_NO_HT40MINUS;$/ { mm++ }
+		/^\tif \(rule & RTW_REGD_CH_NO_HT40PLUS\)$/ { p = NR }
+		p && NR == p + 1 && /^\t\tflags \|= IEEE80211_CHAN_NO_HT40PLUS;$/ { pp++ }
+		END { exit !(mm == 1 && pp == 1) }' || {
+		echo "wifi_regd.c: rtw_regd_ch_flags() must write the two 40 MHz bits of the rule as the flags IEEE80211_CHAN_NO_HT40MINUS and _NO_HT40PLUS"
 		bad=1
 	}
 
@@ -282,24 +312,43 @@ audit() {
 		/^\t\t\tswitch \(rtw_regd_kernel_take\(kernel, initiator == NL80211_REGDOM_SET_BY_COUNTRY_IE,$/ { sw = NR }
 		sw && NR == sw + 1 && /^\t\t\t\tkernel && !err, err == -ERANGE\)\) \{$/ { sw2 = NR }
 		/^\t\t\t\tk->flags = 0;$/ { z1 = NR }
-		z1 && NR == z1 + 1 && /^\t\t\t\tk->rule = 0;$/ { z2++ }
+		z1 && NR == z1 + 1 && /^\t\t\t\tk->rule = 0;$/ { z2 = NR }
+		z2 && NR == z2 + 1 && /^\t\t\t\tk->ht40 = 0;$/ { z3++ }
 		/^\t\t\t\tk->flags = ch->flags & ~rtw_regd_ch_flags_own\(\);$/ { kf = NR }
-		kf && NR == kf + 1 && /^\t\t\t\tk->rule = err \? rtw_regd_kernel_ch_rule\(false, false, false\) : rule;$/ { kr++ }
-		/k->(flags|rule)[ \t]*=[^=]/ { kw++ }
-		END { exit !(kd == 1 && ro == 1 && sw2 && z2 == 1 && kr == 1 && kw == 4) }' || {
-		echo "wifi_regd.c: rtw_regd_kernel_read() must take nothing of the kernel for a request of the core or a driver, and for one of the user or a country IE the flags cfg80211 computed but the three of the driver, with the own rule of the domain for those (disabled without one), as rtw_regd_kernel_take() says"
+		kf && NR == kf + 1 && /^\t\t\t\tk->rule = err \? rtw_regd_kernel_ch_rule\(false, false, false\) : rule;$/ { kr = NR }
+		kr && NR == kr + 1 && /^\t\t\t\tk->ht40 = 1;$/ { kh++ }
+		/k->(flags|rule|ht40)[ \t]*=[^=]/ { kw++ }
+		END { exit !(kd == 1 && ro == 1 && sw2 && z3 == 1 && kh == 1 && kw == 6) }' || {
+		echo "wifi_regd.c: rtw_regd_kernel_read() must take nothing of the kernel for a request of the core or a driver, and for one of the user or a country IE the flags cfg80211 computed but the ones the rule says, with the own rule of the domain for those (disabled without one) and the 40 MHz bits derived again (ht40), as rtw_regd_kernel_take() says"
 		bad=1
 	}
 	body "$regd" '^static int rtw_regd_kernel_rule_of\(struct wiphy \*wiphy, struct ieee80211_channel \*ch, unsigned int \*rule\)$' | code | awk '
 		/^\treg_rule = freq_reg_info\(wiphy, MHZ_TO_KHZ\(ch->center_freq\)\);$/ { f++ }
 		/^\tno_ir = NL80211_RRF_NO_IR_ALL;$/ { ir++ }
-		/^\t\*rule = rtw_regd_kernel_ch_rule\(true, \(reg_rule->flags & no_ir\) != 0, \(reg_rule->flags & NL80211_RRF_DFS\) != 0\);$/ { r++ }
-		END { exit !(f == 1 && ir == 1 && r == 1) }' || {
-		echo "wifi_regd.c: rtw_regd_kernel_rule_of() must read the rule of the domain of the kernel (freq_reg_info()) and its NO_IR and DFS"
+		/^\t\*rule = rtw_regd_kernel_ch_rule\(true, \(reg_rule->flags & no_ir\) != 0, \(reg_rule->flags & NL80211_RRF_DFS\) != 0\);$/ { r = NR }
+		r && NR == r + 1 && /^\t\*rule \|= rtw_regd_kernel_ch_ht40\(rtw_regd_kernel_no_ht40minus\(reg_rule\), rtw_regd_kernel_no_ht40plus\(reg_rule\),$/ { h = NR }
+		h && NR == h + 1 && /^\t\trtw_regd_kernel_bw_khz\(reg_rule\) < MHZ_TO_KHZ\(40\)\);$/ { h2++ }
+		END { exit !(f == 1 && ir == 1 && h2 == 1) }' || {
+		echo "wifi_regd.c: rtw_regd_kernel_rule_of() must read the rule of the domain of the kernel (freq_reg_info()), its NO_IR and DFS, and its own 40 MHz bits and width"
 		bad=1
 	}
-	body "$regd" '^static u32 rtw_regd_ch_flags_own\(void\)$' | code | grep -qx '	return rtw_regd_ch_flags(RTW_REGD_CH_DISABLED | RTW_REGD_CH_NO_IR | RTW_REGD_CH_RADAR);' || {
-		echo "wifi_regd.c: rtw_regd_ch_flags_own() must be the flags of all three bits of the rule"
+	body "$regd" '^static u32 rtw_regd_kernel_bw_khz\(const struct ieee80211_reg_rule \*reg_rule\)$' | code | awk '
+		/^\tif \(reg_rule->flags & NL80211_RRF_AUTO_BW\)$/ { a = NR }
+		a && NR == a + 1 && /^\t\treturn reg_rule->freq_range\.end_freq_khz - reg_rule->freq_range\.start_freq_khz;$/ { s++ }
+		/^\treturn reg_rule->freq_range\.max_bandwidth_khz;$/ { m++ }
+		END { exit !(s == 1 && m == 1) }' || {
+		echo "wifi_regd.c: rtw_regd_kernel_bw_khz() must take an automatic width as the rule's own range (the least cfg80211 can make of it), and the rule's maximum otherwise"
+		bad=1
+	}
+	for pm in minus:MINUS plus:PLUS; do
+		body "$regd" "^static bool rtw_regd_kernel_no_ht40${pm%%:*}\\(const struct ieee80211_reg_rule \\*reg_rule\\)\$" | code |
+			grep -qx "	return (reg_rule->flags & NL80211_RRF_NO_HT40${pm##*:}) != 0;" || {
+			echo "wifi_regd.c: rtw_regd_kernel_no_ht40${pm%%:*}() must read the rule's NL80211_RRF_NO_HT40${pm##*:}"
+			bad=1
+		}
+	done
+	body "$regd" '^static u32 rtw_regd_ch_flags_own\(void\)$' | code | grep -qx '	return rtw_regd_ch_flags(RTW_REGD_CH_DISABLED | RTW_REGD_CH_NO_IR | RTW_REGD_CH_RADAR | RTW_REGD_CH_NO_HT40);' || {
+		echo "wifi_regd.c: rtw_regd_ch_flags_own() must be the flags of every bit of the rule: the driver's three and the two of 40 MHz"
 		bad=1
 	}
 	n=$(grep -rlw regd_kernel "$root/core" "$root/hal" "$root/os_dep" "$root/include" 2>/dev/null | sed "s|^$root/||" | sort | tr '\n' ' ')
@@ -853,9 +902,9 @@ selftest() {
 	r=os_dep/linux/wifi_regd.c
 	neg "every channel is disabled before the flags are written" $r 's/(\t\t\tch = &sband->channels\[j\];\n)(\n\t\t\tin_set = passive = false;)/$1\t\t\tch->flags = IEEE80211_CHAN_DISABLED;\n$2/'
 	neg "the flags are stored whether they change or not" $r 's/\t\t\tif \(ch->flags != flags\)\n\t\t\t\tch->flags = flags;/\t\t\tch->flags = flags;/'
-	neg "the flags are not computed by the rule" $r 's/flags = kernel->flags \| rtw_regd_ch_flags\(rtw_regd_ch_narrow\(kernel->rule, rtw_chset_ch_rule\(dvobj, ch->hw_value, in_set, passive\)\)\);/flags = in_set ? 0 : IEEE80211_CHAN_DISABLED;/'
+	neg "the flags are not computed by the rule" $r 's/flags = kernel->flags \| rtw_regd_ch_flags\(rule\);/flags = in_set ? 0 : IEEE80211_CHAN_DISABLED;/'
 	neg "the flags are computed from the channel set in place" $r 's/\tconst RT_CHANNEL_INFO \*set = rfctl->regd_set;/\tconst RT_CHANNEL_INFO *set = rfctl->channel_set;/'
-	neg "the writer of one wiphy's flags takes its own copy of the set" $r 's/(\tu32 flags;\n\n)(\tfor \(i = 0; i < NUM_NL80211_BANDS; i\+\+\) \{\n)/$1\tnum = rtw_rfctl_chset_snapshot(rfctl, rfctl->regd_set);\n$2/'
+	neg "the writer of one wiphy's flags takes its own copy of the set" $r 's/(\tu32 flags;\n\n)/$1\tnum = rtw_rfctl_chset_snapshot(rfctl, rfctl->regd_set);\n/'
 	neg "the work writes the flags without RTNL" $r 's/\trtnl_lock\(\);\n(\trtw_regd_apply_flags\(rfctl_to_dvobj\(rfctl\), NULL\);\n)/$1/'
 	neg "the work fetches the primary's wiphy before RTNL and hands it over as the notifier's" $r 's/(\tstruct rf_ctl_t \*rfctl = container_of\(work, struct rf_ctl_t, regd_flags_work\);\n)(\n\trtnl_lock\(\);\n)\trtw_regd_apply_flags\(rfctl_to_dvobj\(rfctl\), NULL\);/$1\tstruct wiphy *wiphy = adapter_to_wiphy(dvobj_get_primary_adapter(rfctl_to_dvobj(rfctl)));\n$2\trtw_regd_apply_flags(rfctl_to_dvobj(rfctl), wiphy);/'
 	neg "the work reads regd_flags_off itself" $r 's/(\n\trtnl_lock\(\);\n)(\trtw_regd_apply_flags\(rfctl_to_dvobj\(rfctl\), NULL\);\n)/$1\tif (!READ_ONCE(rfctl->regd_flags_off))\n\t$2/'
@@ -1025,7 +1074,7 @@ selftest() {
 
 	# what the kernel allows, narrowed by the set
 	r=os_dep/linux/wifi_regd.c
-	neg "the flags are the set's alone: the kernel's domain is dropped" $r 's/flags = kernel->flags \| rtw_regd_ch_flags\(rtw_regd_ch_narrow\(kernel->rule, (rtw_chset_ch_rule\(dvobj, ch->hw_value, in_set, passive\))\)\);/flags = rtw_regd_ch_flags($1);/'
+	neg "the flags are the set's alone: the kernel's domain is dropped" $r 's/rtw_regd_ch_narrow\(kernel->rule, /rtw_regd_ch_narrow(0, /'
 	neg "the bandwidth limits cfg80211 computed are dropped" $r 's/flags = kernel->flags \| rtw_regd_ch_flags/flags = rtw_regd_ch_flags/'
 	neg "the set widens the kernel" $r 's/rtw_regd_ch_narrow\(kernel->rule, (rtw_chset_ch_rule\(dvobj, ch->hw_value, in_set, passive\))\)/$1/'
 	neg "every channel is read as the first one of the kernel's" $r 's/\t\t\tkernel = rtw_regd_kernel_at\(rfctl, idx\);/\t\t\tkernel = rtw_regd_kernel_at(rfctl, 0);/'
@@ -1041,6 +1090,19 @@ selftest() {
 	neg "the domain's DFS is not read" $r 's/\(reg_rule->flags & NL80211_RRF_DFS\) != 0\);/false);/'
 	neg "the domain is not the kernel's" $r 's/\treg_rule = freq_reg_info\(wiphy, MHZ_TO_KHZ\(ch->center_freq\)\);/\treg_rule = freq_reg_info(wiphy, ch->center_freq);/'
 	neg "another file writes what the kernel allows" core/rtw_mlme_ext.c 's/(\n\trtw_regd_flags_init\(rfctl\);\n)/$1\tmemset(rfctl->regd_kernel, 0, sizeof(rfctl->regd_kernel));\n/'
+	# the 40 MHz bits: cfg80211's are derived from the plan of load time; the driver derives them from the set in force
+	neg "cfg80211's 40 MHz bits are kept, with the plan of load time in them" $r 's/ \| RTW_REGD_CH_NO_HT40\);/);/'
+	neg "the 40 MHz bits are not derived again" $r 's/if \(kernel->ht40 && idx < ARRAY_SIZE\(shown\)\) \{/if (0) {/'
+	neg "the walk does not go on from each channel's bits" $r 's/\t\t\t\tshown\[idx\] = rule;\n//'
+	neg "a channel is its own neighbor below" $r 's/ch->center_freq - 20\),/ch->center_freq),/'
+	neg "the bits are derived where the kernel's domain is not in force" $r 's/k->ht40 = 0;/k->ht40 = 1;/'
+	neg "the bits are not derived where the kernel's domain is in force" $r 's/k->ht40 = 1;/k->ht40 = 0;/'
+	neg "the rule's own 40 MHz word is dropped" $r 's/\t\*rule \|= rtw_regd_kernel_ch_ht40\([^;]*;\n//'
+	neg "an automatic width is taken as the rule's maximum" $r 's/\t\treturn reg_rule->freq_range\.end_freq_khz - reg_rule->freq_range\.start_freq_khz;\n//'
+	neg "the rule's NO_HT40MINUS is not read" $r 's/return \(reg_rule->flags & NL80211_RRF_NO_HT40MINUS\) != 0;/return false;/'
+	neg "the rule's NO_HT40PLUS is not read" $r 's/return \(reg_rule->flags & NL80211_RRF_NO_HT40PLUS\) != 0;/return false;/'
+	neg "the 40 MHz bits are not written as flags" $r 's/\tif \(rule & RTW_REGD_CH_NO_HT40PLUS\)\n\t\tflags \|= IEEE80211_CHAN_NO_HT40PLUS;\n//'
+	neg "a neighbor past the table is read" $r 's/return base \+ j < n \? shown\[base \+ j\] : RTW_REGD_CH_DISABLED;/return shown[base + j];/'
 
 	rm -rf "$tmp"
 	echo "chplan-change-test audit: $((total - fail)) of $total negative tests caught"
