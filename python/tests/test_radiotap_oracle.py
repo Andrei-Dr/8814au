@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 """radiotap.parse_rx against the driver's own header builder over its whole input domain."""
+import os
 import unittest
 
 import rtap_oracle
@@ -79,6 +80,30 @@ class Oracle(unittest.TestCase):
             done.add(header[:8])
             self.assertEqual(_schema.validate(radiotap.parse_rx(header).to_dict(), shape, m.schemas), [], header.hex())
         self.assertEqual(len(done), rtap_oracle.LAYOUTS)
+
+
+class OracleMustRun(unittest.TestCase):
+    """Outside a checkout the oracle is not there and its tests skip; a gate may not accept that."""
+
+    def setUp(self):
+        self.saved = (rtap_oracle._TOOL, rtap_oracle._cache, os.environ.pop('RTL8814AU_REQUIRE_LINUX', None))
+        rtap_oracle._TOOL = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'no-such-directory')
+        rtap_oracle._cache = None
+
+    def tearDown(self):
+        rtap_oracle._TOOL, rtap_oracle._cache, flag = self.saved
+        os.environ.pop('RTL8814AU_REQUIRE_LINUX', None)
+        if flag is not None:
+            os.environ['RTL8814AU_REQUIRE_LINUX'] = flag
+
+    def test_without_the_drivers_tools_the_oracle_tests_skip(self):
+        with self.assertRaises(unittest.SkipTest):
+            rtap_oracle.vectors()
+
+    def test_where_nothing_may_skip_a_missing_oracle_fails(self):
+        os.environ['RTL8814AU_REQUIRE_LINUX'] = '1'
+        with self.assertRaises(AssertionError):
+            rtap_oracle.vectors()
 
 
 if __name__ == '__main__':

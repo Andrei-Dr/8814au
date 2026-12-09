@@ -7,8 +7,9 @@ prints each with the values that went in. vectors() compiles and runs that progr
 nothing is stored and a change of the builder reaches these tests by itself. Nothing of the driver's code is
 used by the SDK: its output is.
 
-Outside a checkout (an sdist carries no tools/) the oracle tests skip. Inside a checkout a build that fails is
-a failure, never a skip.
+Outside a checkout (an sdist carries no tools/) the oracle tests skip, unless RTL8814AU_REQUIRE_LINUX=1 says
+this run is a gate, where nothing may skip: then they fail. Inside a checkout a build that fails is a failure,
+never a skip.
 
 expected() says, from the builder's INPUTS and the meaning the driver documents for them, what the catalog's
 Rtap must read for a header. It never looks at the header's bytes.
@@ -39,6 +40,9 @@ def vectors():
     if _cache is not None:
         return _cache
     if not os.path.isfile(os.path.join(_TOOL, 'rtap_vectors.c')):
+        if os.environ.get('RTL8814AU_REQUIRE_LINUX') == '1':
+            raise AssertionError('RTL8814AU_REQUIRE_LINUX=1 (a gate, where nothing may skip) and no '
+                                 'tools/rx-parser-test beside this package: the radiotap oracle cannot run')
         raise unittest.SkipTest('no tools/rx-parser-test beside this package (not a checkout of the driver repository)')
     tmp = tempfile.mkdtemp(prefix='rtap-oracle-')
     atexit.register(shutil.rmtree, tmp, True)
