@@ -1419,6 +1419,8 @@ void rtw_surveydone_event_callback(_adapter	*adapter, u8 *pbuf)
 				else {
 					WLAN_BSSID_EX    *pdev_network = &(adapter->registrypriv.dev_network);
 					u8 *pibss = adapter->registrypriv.dev_network.MacAddress;
+					/* the mode to go back to if no IBSS is started */
+					sint fw_state = get_fwstate(pmlmepriv) & ~(_FW_UNDER_LINKING | _FW_UNDER_SURVEY);
 
 					/* pmlmepriv->fw_state ^= _FW_UNDER_SURVEY; */ /* because don't set assoc_timer */
 					_clr_fwstate_(pmlmepriv, _FW_UNDER_SURVEY);
@@ -1433,8 +1435,14 @@ void rtw_surveydone_event_callback(_adapter	*adapter, u8 *pbuf)
 					/*pmlmepriv->fw_state = WIFI_ADHOC_MASTER_STATE;*/
 					init_fwstate(pmlmepriv, WIFI_ADHOC_MASTER_STATE);
 
-					if (rtw_create_ibss_cmd(adapter, 0) != _SUCCESS)
+					/*
+					 * No IBSS starts: no master mode without a BSS, which
+					 * the next request for this SSID would take as started.
+					 */
+					if (rtw_create_ibss_cmd(adapter, 0) != _SUCCESS) {
 						RTW_ERR("rtw_create_ibss_cmd FAIL\n");
+						init_fwstate(pmlmepriv, fw_state);
+					}
 
 					pmlmepriv->to_join = _FALSE;
 				}

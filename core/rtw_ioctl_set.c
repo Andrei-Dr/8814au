@@ -147,6 +147,8 @@ u8 rtw_do_join(_adapter *padapter)
 
 				/* pmlmepriv->lock has been acquired by caller... */
 				WLAN_BSSID_EX    *pdev_network = &(padapter->registrypriv.dev_network);
+				/* the mode to go back to if no IBSS is started */
+				sint fw_state = get_fwstate(pmlmepriv) & ~_FW_UNDER_LINKING;
 
 				/*pmlmepriv->fw_state = WIFI_ADHOC_MASTER_STATE;*/
 				init_fwstate(pmlmepriv, WIFI_ADHOC_MASTER_STATE);
@@ -160,8 +162,15 @@ u8 rtw_do_join(_adapter *padapter)
 
 				rtw_generate_random_ibss(pibss);
 
+				/*
+				 * No IBSS starts and no join follows: the request ends
+				 * here and leaves nothing behind, no master mode
+				 * without a BSS and no join for the next scan's end.
+				 */
 				if (rtw_create_ibss_cmd(padapter, 0) != _SUCCESS) {
-					ret =  _FALSE;
+					init_fwstate(pmlmepriv, fw_state);
+					pmlmepriv->to_join = _FALSE;
+					ret = _FAIL;
 					goto exit;
 				}
 
