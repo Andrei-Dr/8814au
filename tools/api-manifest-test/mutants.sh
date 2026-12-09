@@ -22,6 +22,8 @@ for d in core hal include os_dep platform api; do
 	cp -R "$root/$d" "$tmp/tree/$d" || exit 2
 done
 cp "$root/8814au.conf" "$tmp/tree/" || exit 2
+mkdir -p "$tmp/tree/python" && cp -R "$root/python/src" "$tmp/tree/python/src" || exit 2
+find "$tmp/tree/python" -name __pycache__ -type d -prune -exec rm -rf {} +
 for d in api-manifest api-manifest-test param-docs-test; do
 	mkdir -p "$tmp/tree/tools/$d" && cp "$root/tools/$d"/*.* "$tmp/tree/tools/$d/" 2>/dev/null
 done
@@ -133,6 +135,12 @@ mutant "a precondition is fixed by an op that cannot set the type" api/openrpc.j
 mutant "a cipher the driver offers has no suite selector" api/nl80211.map.json \
 	's/, "WLAN_CIPHER_SUITE_SMS4": "00-14-72:1"//' \
 	'WLAN_CIPHER_SUITE_SMS4 and ciphers has no suite selector'
+mutant "the core imports a third-party module" python/src/rtl8814au/ops.py \
+	's/^import time$/import time\nimport requests/m' \
+	'ops.py:16: imports requests'
+mutant "pyroute2 imported outside its socket modules" python/src/rtl8814au/ops.py \
+	's/^import time$/import time\nfrom pyroute2 import IPRoute/m' \
+	'imports pyroute2; only'
 mutant "a radiotap field no Rtap key reads" api/openrpc.json \
 	's/"rx_flags": "rx_flags"/"rx_flags": "flags"/' \
 	'the driver writes rx_flags and no Rtap key reads it'

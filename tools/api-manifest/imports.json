@@ -1,0 +1,8 @@
+{
+  "$comment": "Rule C9 (tools/api-manifest/imports.py): the modules the SDK's core may import. stdlib: standard-library modules, by top-level name (the GNU gate's Python 3.9 has no sys.stdlib_module_names, so the list is explicit and reviewed: add a module here with the commit that first imports it). pyroute2 is imported only by pyroute2_files. Nothing under ext/ registers an @op.",
+  "package": "rtl8814au",
+  "stdlib": ["argparse", "array", "collections", "copy", "ctypes", "errno", "fcntl", "functools", "hashlib", "importlib",
+             "io", "json", "mmap", "operator", "os", "pkgutil", "re", "select", "socket", "struct", "sys", "time",
+             "typing", "warnings", "weakref"],
+  "pyroute2_files": ["_nl80211.py", "_rtnl.py", "_ethtool.py"]
+}
