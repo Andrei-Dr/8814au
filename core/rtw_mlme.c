@@ -2111,6 +2111,37 @@ u32 rtw_join_abort_timeout(_adapter *adapter, u32 timeout_ms)
 	return _rtw_wait_join_done(adapter, _TRUE, timeout_ms);
 }
 
+/*
+ * The join a request is waiting for is called off: its settings are given
+ * up, or a next request takes their place. A scan that outlived its abort
+ * then finds nothing to join when it ends: rtw_surveydone_event_callback()
+ * reads to_join under the same lock, so it has either issued the join
+ * before this (and the join meets the caller's abort) or issues none.
+ * Without that, the scan joined on whatever settings were in place by then:
+ * the next request's half-written ones, or none at all after they were
+ * cleared, an open association to the strongest BSS of the SSID.
+ *
+ * With end_roam, a driver roam ends too, as its join is gone; the answer
+ * is whether one was going, which the caller reports (cfg80211 still holds
+ * the link a roam replaces). Not with pmlmepriv->lock held.
+ */
+bool rtw_join_call_off(_adapter *adapter, bool end_roam)
+{
+	struct mlme_priv *pmlmepriv = &adapter->mlmepriv;
+	bool roamed = false;
+	_irqL irqL;
+
+	_enter_critical_bh(&pmlmepriv->lock, &irqL);
+	pmlmepriv->to_join = _FALSE;
+	if (end_roam) {
+		roamed = rtw_to_roam(adapter) > 0;
+		rtw_set_to_roam(adapter, 0);
+	}
+	_exit_critical_bh(&pmlmepriv->lock, &irqL);
+
+	return roamed;
+}
+
 static struct sta_info *rtw_joinbss_update_stainfo(_adapter *padapter, struct wlan_network *pnetwork)
 {
 	int i;

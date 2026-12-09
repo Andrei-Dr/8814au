@@ -4827,7 +4827,7 @@ static int cfg80211_rtw_leave_ibss(struct wiphy *wiphy, struct net_device *ndev)
 
 	old_type = rtw_wdev->iftype;
 
-	rtw_set_to_roam(padapter, 0);
+	rtw_join_call_off(padapter, true);
 
 	if (check_fwstate(&padapter->mlmepriv, _FW_LINKED)) {
 		rtw_scan_abort(padapter);
@@ -4945,6 +4945,7 @@ static int cfg80211_rtw_connect(struct wiphy *wiphy, struct net_device *ndev,
 	struct mlme_priv *pmlmepriv = &(padapter->mlmepriv);
 	bool link_ended = false;
 	bool sec_begun = false;
+	bool called_off = false;
 	_irqL irqL;
 
 #if (RTW_CFG80211_BLOCK_STA_DISCON_EVENT & RTW_CFG80211_BLOCK_DISCON_WHEN_CONNECT)
@@ -4966,6 +4967,15 @@ static int cfg80211_rtw_connect(struct wiphy *wiphy, struct net_device *ndev,
 		RTW_INFO("%s wdev_priv.block is set\n", __FUNCTION__);
 		goto exit;
 	}
+
+	/*
+	 * This request takes the place of any earlier one: the join that one
+	 * still waits for (its scan may outlive the abort below) is called
+	 * off before this one's settings are written, so it can never go out
+	 * on them, half written or given up (rtw_join_call_off()).
+	 */
+	rtw_join_call_off(padapter, false);
+	called_off = true;
 
 	if (check_fwstate(pmlmepriv, _FW_LINKED | _FW_UNDER_LINKING) == _TRUE) {
 
@@ -5200,14 +5210,21 @@ exit:
 #endif
 
 	/*
-	 * No join was started, so no result will follow. If the old link was
-	 * ended above with its disconnect event held back, cfg80211 still
-	 * believes in it: say so now. Not while the driver roams: the roam
-	 * reports for itself, and cfg80211 must still be connected for that.
+	 * No join was started, so no result will follow, and the earlier
+	 * request's join was called off above: cfg80211 forgets a connect
+	 * whose successor fails, so that request's stays unanswered, and
+	 * its connect_req goes (the join-abort wait would wait on it). A
+	 * driver roam has nothing left to join with: it ends here. If the
+	 * old link was ended above with its disconnect event held back, or a
+	 * roam was replacing it, cfg80211 still believes in it: say so now.
 	 */
-	if (ret < 0 && link_ended && rtw_to_roam(padapter) <= 0) {
+	if (ret < 0 && called_off) {
+		bool roam_ended = rtw_join_call_off(padapter, true);
+
 		_enter_critical_bh(&pwdev_priv->connect_req_lock, &irqL);
-		rtw_cfg80211_link_lost(padapter, false);
+		if (link_ended || roam_ended)
+			rtw_cfg80211_link_lost(padapter, false);
+		rtw_wdev_free_connect_req(pwdev_priv);
 		_exit_critical_bh(&pwdev_priv->connect_req_lock, &irqL);
 	}
 
@@ -5236,7 +5253,8 @@ static int cfg80211_rtw_disconnect(struct wiphy *wiphy, struct net_device *ndev,
 		rtw_wdev_set_not_indic_disco(adapter_wdev_data(padapter), 1);
 #endif
 
-	rtw_set_to_roam(padapter, 0);
+	/* the join of a connect not answered yet, and a driver roam: under the lock the scan's end reads them */
+	rtw_join_call_off(padapter, true);
 
 	/* if(check_fwstate(&padapter->mlmepriv, _FW_LINKED)) */
 	{

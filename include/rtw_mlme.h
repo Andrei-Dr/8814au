@@ -1211,6 +1211,7 @@ u32 rtw_scan_abort_timeout(_adapter *adapter, u32 timeout_ms);
 void rtw_scan_abort_no_wait(_adapter *adapter);
 void rtw_scan_abort(_adapter *adapter);
 u32 rtw_join_abort_timeout(_adapter *adapter, u32 timeout_ms);
+bool rtw_join_call_off(_adapter *adapter, bool end_roam);
 
 void rtw_sec_pmksa_set(_adapter *adapter, const u8 *bssid, const u8 *pmkid);
 int rtw_sec_pmksa_del(_adapter *adapter, const u8 *bssid);
