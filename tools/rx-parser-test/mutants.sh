@@ -1166,7 +1166,7 @@ mutant "no key: a TDLS peer's key put there outside tx_key_lock" rtw_tdls.c \
 mutant "ibss: a join that asks for privacy without WEP keys goes on, open" ioctl_cfg80211.c \
 	's/\t\/\* an encrypted network this driver would join open[^\n]*\n\tif \(params->privacy && !rtw_ibss_privacy_keyed\(params\)\) \{\n\t\tret = -EOPNOTSUPP;\n\t\tgoto exit;\n\t\}\n\n//'
 mutant "ibss: every join that asks for privacy is taken for one with WEP keys" ioctl_cfg80211.c \
-	's/(#else\n)\treturn false;(\n#endif\n\}\n\nstatic int cfg80211_rtw_join_ibss)/$1\treturn true;$2/'
+	's/(\treturn params->wep_keys != NULL;\n#else\n)\treturn false;\n/$1\treturn true;\n/'
 mutant "ibss: the refusal of a join that asks for privacy not heeded" ioctl_cfg80211.c \
 	's/(\tif \(params->privacy && !rtw_ibss_privacy_keyed\(params\)\) \{\n\t\tret = -EOPNOTSUPP;\n)\t\tgoto exit;\n/$1/'
 mutant "ibss: an ad-hoc network with WPA selected joined by its SSID" rtw_ioctl_set.c \
@@ -1189,6 +1189,28 @@ mutant "ibss: the WPA element is not WPA selected" rtw_rx_ie.h \
 	's/(\treturn rtw_ie_find\(buf, len, RTW_EID_RSN, NULL, 0, &ie\))\n\t       \|\| rtw_ie_find\(buf, len, RTW_EID_VENDOR, wpa_oui_type, sizeof\(wpa_oui_type\), &ie\);/$1;/'
 mutant "ibss: every element of the WPA element's vendor taken for it" rtw_rx_ie.h \
 	's/(RTW_EID_VENDOR, wpa_oui_type, )sizeof\(wpa_oui_type\)/${1}3/'
+mutant "ibss: a join with static WEP keys goes out before they are in place" ioctl_cfg80211.c \
+	's/\t\/\* a WEP network is joined with its keys[^\n]*\n\tret = rtw_cfg80211_ibss_wep_keys\(padapter, params\);\n\tif \(ret\) \{\n\t\trtw_sec_assoc_abandoned\(padapter\);\n\t\tgoto cancel_ps_deny;\n\t\}\n\n//'
+mutant "ibss: the static WEP keys put in place before the open settings of the join" ioctl_cfg80211.c \
+	's/(\t\/\* the settings of the next association are written from here[^\n]*\n)((?:[^\n]*\n)*?)(\t\/\* a WEP network is joined with its keys[^\n]*\n\tret = rtw_cfg80211_ibss_wep_keys\(padapter, params\);\n\tif \(ret\) \{\n\t\trtw_sec_assoc_abandoned\(padapter\);\n\t\tgoto cancel_ps_deny;\n\t\}\n\n)/$3$1$2/'
+mutant "ibss: a join whose static WEP keys are refused goes on" ioctl_cfg80211.c \
+	's/(\tret = rtw_cfg80211_ibss_wep_keys\(padapter, params\);\n\tif \(ret\) \{\n\t\trtw_sec_assoc_abandoned\(padapter\);\n)\t\tgoto cancel_ps_deny;\n/$1/'
+mutant "ibss: a setting written before the static WEP keys are checked" ioctl_cfg80211.c \
+	's/(\tif \(!params->wep_keys\)\n\t\treturn 0;\n)/$1\tpsecuritypriv->ndisencryptstatus = Ndis802_11Encryption1Enabled;\n/'
+mutant "ibss: a static WEP key that is neither WEP-40 nor WEP-104 taken" ioctl_cfg80211.c \
+	's/\t\tif \(k->key && k->key_len && k->key_len != 5 && k->key_len != 13\)\n\t\t\treturn -EINVAL;\n//'
+mutant "ibss: a TX key index out of range taken" ioctl_cfg80211.c \
+	's/\tif \(params->wep_tx_key < 0 \|\| params->wep_tx_key >= WEP_KEYS\)\n\t\treturn -EINVAL;\n//'
+mutant "ibss: a TX key that is not there taken" ioctl_cfg80211.c \
+	's/\tk = &params->wep_keys\[params->wep_tx_key\];\n\tif \(!k->key \|\| !k->key_len\)\n\t\treturn -EINVAL;\n//'
+mutant "ibss: a static WEP key of no bytes put in place" ioctl_cfg80211.c \
+	's/(\t\tk = &params->wep_keys\[i\];\n)\t\tif \(!k->key \|\| !k->key_len\)\n\t\t\tcontinue;\n/$1/'
+mutant "ibss: every static WEP key put in slot 0" ioctl_cfg80211.c \
+	's/_rtw_memcpy\(psecuritypriv->dot11DefKey\[i\]\.skey, k->key, k->key_len\);/_rtw_memcpy(psecuritypriv->dot11DefKey[0].skey, k->key, k->key_len);/'
+mutant "ibss: the TX key of the static WEP keys not made the default one" ioctl_cfg80211.c \
+	's/(\ti = params->wep_tx_key;\n)\tpsecuritypriv->ndisencryptstatus = Ndis802_11Encryption1Enabled;\n/$1/'
+mutant "ibss: the default WEP key is not the TX key" ioctl_cfg80211.c \
+	's/\tpsecuritypriv->dot11PrivacyKeyIndex = i;\n(\tpsecuritypriv->dot11PrivacyAlgrthm = psecuritypriv->dot11DefKeylen\[i\])/\tpsecuritypriv->dot11PrivacyKeyIndex = 0;\n$1/'
 # the group RX MIC key of a TKIP group key changes with the RX walk held (grpmic_sites.awk)
 mutant "grpmic: a station's set-key copies the group RX MIC key itself again" ioctl_cfg80211.c \
 	's/(\t+)grp_rxmic = &\(param->u\.crypt\.key\[24\]\);/$1_rtw_memcpy(padapter->securitypriv.dot118021XGrprxmickey[param->u.crypt.idx].skey, &(param->u.crypt.key[24]), 8);\n$1grp_rxmic = &(param->u.crypt.key[24]);/'

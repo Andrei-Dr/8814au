@@ -4598,6 +4598,62 @@ static bool rtw_ibss_privacy_keyed(const struct cfg80211_ibss_params *params)
 #endif
 }
 
+/*
+ * The static WEP keys of an IBSS join (rtw_ibss_privacy_keyed()), in place
+ * before the join goes out. The kernel hands them to add_key only once the
+ * network is joined; until then the join would choose or start the network
+ * without privacy (rtw_is_desired_network(), the beacon of a network this
+ * station starts) and send its frames in the clear. Each key goes in as
+ * add_key puts a WEP key in place (rtw_cfg80211_set_encryption()), then the
+ * TX key becomes the default one as set_default_key makes it
+ * (cfg80211_rtw_set_default_key()); the kernel's add_key and
+ * set_default_key calls after the join put the same keys in place again.
+ * Every key is checked before the first one is written: on -EINVAL nothing
+ * has changed.
+ */
+static int rtw_cfg80211_ibss_wep_keys(_adapter *padapter, const struct cfg80211_ibss_params *params)
+{
+#if defined(RTW_IBSS_PARAMS_HAS_WEP_KEYS) && RTW_IBSS_PARAMS_HAS_WEP_KEYS
+	struct security_priv *psecuritypriv = &padapter->securitypriv;
+	const struct key_params *k;
+	int i;
+
+	if (!params->wep_keys)
+		return 0;
+
+	/* a key is there when it has bytes: WEP-40 or WEP-104, and the TX key one of them */
+	for (i = 0; i < WEP_KEYS; i++) {
+		k = &params->wep_keys[i];
+		if (k->key && k->key_len && k->key_len != 5 && k->key_len != 13)
+			return -EINVAL;
+	}
+	if (params->wep_tx_key < 0 || params->wep_tx_key >= WEP_KEYS)
+		return -EINVAL;
+	k = &params->wep_keys[params->wep_tx_key];
+	if (!k->key || !k->key_len)
+		return -EINVAL;
+
+	for (i = 0; i < WEP_KEYS; i++) {
+		k = &params->wep_keys[i];
+		if (!k->key || !k->key_len)
+			continue;
+		/* rtw_set_key() takes the key's cipher from here */
+		psecuritypriv->dot11PrivacyAlgrthm = k->key_len == 13 ? _WEP104_ : _WEP40_;
+		psecuritypriv->dot118021XGrpPrivacy = psecuritypriv->dot11PrivacyAlgrthm;
+		_rtw_memcpy(psecuritypriv->dot11DefKey[i].skey, k->key, k->key_len);
+		psecuritypriv->dot11DefKeylen[i] = k->key_len;
+		rtw_set_key(padapter, psecuritypriv, i, 0, _TRUE);
+	}
+
+	i = params->wep_tx_key;
+	psecuritypriv->ndisencryptstatus = Ndis802_11Encryption1Enabled;
+	psecuritypriv->dot11PrivacyKeyIndex = i;
+	psecuritypriv->dot11PrivacyAlgrthm = psecuritypriv->dot11DefKeylen[i] == 13 ? _WEP104_ : _WEP40_;
+	psecuritypriv->dot118021XGrpPrivacy = psecuritypriv->dot11PrivacyAlgrthm;
+#endif
+	return 0;
+}
+
 static int cfg80211_rtw_join_ibss(struct wiphy *wiphy, struct net_device *ndev,
 				  struct cfg80211_ibss_params *params)
 {
@@ -4679,6 +4735,13 @@ static int cfg80211_rtw_join_ibss(struct wiphy *wiphy, struct net_device *ndev,
 
 	ret = rtw_cfg80211_set_auth_type(psecuritypriv, NL80211_AUTHTYPE_OPEN_SYSTEM);
 	rtw_set_802_11_authentication_mode(padapter, psecuritypriv->ndisauthtype);
+
+	/* a WEP network is joined with its keys, not open until the kernel hands them over */
+	ret = rtw_cfg80211_ibss_wep_keys(padapter, params);
+	if (ret) {
+		rtw_sec_assoc_abandoned(padapter);
+		goto cancel_ps_deny;
+	}
 
 	RTW_INFO("%s: center_freq = %d\n", __func__, pch->center_freq);
 	pmlmeext->cur_channel = rtw_freq2ch(pch->center_freq);
