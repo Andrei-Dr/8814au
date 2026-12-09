@@ -3,3 +3,6 @@ rm_rx_test
 rm_rx_extract_types.h
 rm_rx_extract.h
 mutant.tmp/
+rm_clock_test
+rm_clock_num.h
+rm_clock_extract.h

@@ -5188,8 +5188,8 @@ int rtw_suspend_free_assoc_resource(_adapter *padapter)
 				)
 			#endif /* CONFIG_P2P */
 		) {
-			RTW_INFO("%s %s(" MAC_FMT "), length:%d assoc_ssid.length:%d\n", __FUNCTION__,
-				pmlmepriv->cur_network.network.Ssid.Ssid,
+			RTW_INFO("%s %.*s(" MAC_FMT "), length:%d assoc_ssid.length:%d\n", __FUNCTION__,
+				(int)pmlmepriv->cur_network.network.Ssid.SsidLength, pmlmepriv->cur_network.network.Ssid.Ssid,
 				MAC_ARG(pmlmepriv->cur_network.network.MacAddress),
 				pmlmepriv->cur_network.network.Ssid.SsidLength,
 				pmlmepriv->assoc_ssid.SsidLength);
@@ -5296,8 +5296,8 @@ int rtw_suspend_wow(_adapter *padapter)
 		if (rtw_chk_roam_flags(padapter, RTW_ROAM_ON_RESUME)) {
 			if (check_fwstate(pmlmepriv, WIFI_STATION_STATE)
 			    && check_fwstate(pmlmepriv, _FW_LINKED)) {
-				RTW_INFO("%s %s(" MAC_FMT "), length:%d assoc_ssid.length:%d\n", __FUNCTION__,
-					pmlmepriv->cur_network.network.Ssid.Ssid,
+				RTW_INFO("%s %.*s(" MAC_FMT "), length:%d assoc_ssid.length:%d\n", __FUNCTION__,
+					(int)pmlmepriv->cur_network.network.Ssid.SsidLength, pmlmepriv->cur_network.network.Ssid.Ssid,
 					MAC_ARG(pmlmepriv->cur_network.network.MacAddress),
 					pmlmepriv->cur_network.network.Ssid.SsidLength,
 					 pmlmepriv->assoc_ssid.SsidLength);

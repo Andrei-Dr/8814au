@@ -24,10 +24,10 @@ only=${MUTANT_ONLY:-}
 
 scratch() {
 	rm -rf "$tmp" && mkdir -p "$tmp/t" "$tmp/src/core" "$tmp/src/os_dep/linux" "$tmp/src/include" || exit 2
-	cp Makefile main.c reject.c shim.h wow_test.c efuse_cmd_test.c efuse_raw_test.c efuse_raw.awk wext_args_test.c wext_args.awk rrm_dbg_test.c rrm_dbg.awk p2p_set_test.c priv_gate_test.c ioctl_entry_test.c "$tmp/t/" || exit 2
+	cp Makefile main.c reject.c shim.h wow_test.c efuse_cmd_test.c efuse_raw_test.c efuse_raw.awk wext_args_test.c wext_args.awk rrm_dbg_test.c rrm_dbg.awk p2p_set_test.c priv_gate_test.c ioctl_entry_test.c set_priv_test.c "$tmp/t/" || exit 2
 	cp "$drv"/core/rtw_debug.c "$drv"/core/rtw_wlan_util.c "$drv"/core/rtw_rm.c "$tmp/src/core/" || exit 2
-	cp "$drv"/os_dep/linux/rtw_proc.c "$drv"/os_dep/linux/ioctl_linux.c "$tmp/src/os_dep/linux/" || exit 2
-	cp "$drv"/include/rtw_proc_write.h "$drv"/include/rtw_pwrctrl.h "$drv"/include/ieee80211.h "$drv"/include/rtw_efuse.h "$drv"/include/rtw_rm.h "$tmp/src/include/" || exit 2
+	cp "$drv"/os_dep/linux/rtw_proc.c "$drv"/os_dep/linux/ioctl_linux.c "$drv"/os_dep/linux/rtw_android.c "$tmp/src/os_dep/linux/" || exit 2
+	cp "$drv"/include/rtw_proc_write.h "$drv"/include/rtw_pwrctrl.h "$drv"/include/ieee80211.h "$drv"/include/rtw_efuse.h "$drv"/include/rtw_rm.h "$drv"/include/rtw_android.h "$tmp/src/include/" || exit 2
 }
 # a removed rule may leave a variable unused: warnings are not the point here
 passes() {
@@ -257,6 +257,18 @@ mutant "rrm: del_meas frees the pointer it has just cleared" $R \
 	's/\t\tprmpriv->prm_sel = NULL;\n\t\trm_free_rmobj\(prm\);/\t\tprmpriv->prm_sel = NULL;\n\t\trtw_mfree(prmpriv->prm_sel, sizeof(struct rm_obj));/'
 mutant "rrm: del_meas frees the selected measurement and leaves it selected" $R \
 	's/\t\tprmpriv->prm_sel = NULL;\n(\t\trm_free_rmobj\(prm\);)/$1/'
+
+I=os_dep/linux/ioctl_linux.c
+mutant "set_priv: the caller's text not terminated" $I \
+	's/\text\[len\] = \x27\\0\x27;\n//'
+mutant "set_priv: the block of the caller's exact length" $I \
+	's/\text = rtw_vmalloc\(len \+ 1\);/\text = rtw_vmalloc(len);/'
+mutant "set_priv: the RSSI reply written into the caller's block" $I \
+	's/\t\t\tsnprintf\(reply, sizeof\(reply\), "%\.\*s rssi %d"/\t\t\tsprintf(ext, "%.*s rssi %d"/'
+mutant "set_priv: the reply copied back past the caller's length" $I \
+	's/min_t\(size_t, len, strlen\(reply\) \+ 1\)/strlen(reply) + 1/'
+mutant "set_priv: the SSID printed with a plain %s" $I \
+	's/"%\.\*s rssi %d", \(int\)pcur_network->network\.Ssid\.SsidLength, /"%s rssi %d", /'
 
 
 echo "$((total - fail)) of $total mutants killed"

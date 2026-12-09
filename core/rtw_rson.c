@@ -308,7 +308,7 @@ void rtw_rson_join_done(_adapter *padapter)
 		return;
 	cur_network = &(padapter->mlmepriv.cur_network_scanned->network);
 	if (rtw_get_rson_struct(cur_network, &rson_data) != _TRUE) {
-		RTW_ERR("%s: try to join a improper network(%s)\n", __func__, cur_network->Ssid.Ssid);
+		RTW_ERR("%s: try to join a improper network(%.*s)\n", __func__, (int)cur_network->Ssid.SsidLength, cur_network->Ssid.Ssid);
 		return;
 	}
 
@@ -354,8 +354,8 @@ int rtw_rson_isupdate_roamcan(struct mlme_priv *mlme
 		return _TRUE;
 
 	if (rtw_get_rson_struct(&((*candidate)->network), &rson_cand) != _TRUE) {
-		RTW_ERR("%s : Unable to get rson_struct from candidate(%s -- " MAC_FMT")\n",
-				__func__, (*candidate)->network.Ssid.Ssid, MAC_ARG((*candidate)->network.MacAddress));
+		RTW_ERR("%s : Unable to get rson_struct from candidate(%.*s -- " MAC_FMT")\n",
+				__func__, (int)(*candidate)->network.Ssid.SsidLength, (*candidate)->network.Ssid.Ssid, MAC_ARG((*candidate)->network.MacAddress));
 		return _FALSE;
 	}
 	cand_score = rtw_cal_rson_score(&rson_cand, (*candidate)->network.Rssi);
@@ -408,7 +408,7 @@ void rtw_rson_show_survey_info(struct seq_file *m, _list *plist, _list *phead)
 		rson_score = 0;
 		if (rtw_get_rson_struct(&(pnetwork->network), &rson_data) == _TRUE)
 			rson_score = rtw_cal_rson_score(&rson_data, pnetwork->network.Rssi);
-		RTW_PRINT_SEL(m, "%5d  "MAC_FMT" %3d  0x%08x %6d %10d   %6d %6d   %32s\n",
+		RTW_PRINT_SEL(m, "%5d  "MAC_FMT" %3d  0x%08x %6d %10d   %6d %6d   %32.*s\n",
 			      ++index,
 			      MAC_ARG(pnetwork->network.MacAddress),
 			      pnetwork->network.Configuration.DSConfig,
@@ -417,7 +417,7 @@ void rtw_rson_show_survey_info(struct seq_file *m, _list *plist, _list *phead)
 			      rson_data.loading,
 			      (int)pnetwork->network.Rssi,
 			      rson_score,
-			      pnetwork->network.Ssid.Ssid);
+			      (int)pnetwork->network.Ssid.SsidLength, pnetwork->network.Ssid.Ssid);
 		plist = get_next(plist);
 		}
 

@@ -1647,7 +1647,7 @@ int proc_get_survey_info(struct seq_file *m, void *v)
 				(pnetwork->network.InfrastructureMode == Ndis802_11_mesh) ? "[MESH]" : "",
 			(ie_cap & BIT(0)) ? "[ESS]" : "",
 			(ie_p2p) ? "[P2P]" : "");
-		RTW_PRINT_SEL(m, "%5d  "MAC_FMT"  %3d  %3d  %4d  %4d    %5d  %32s  %32s\n",
+		RTW_PRINT_SEL(m, "%5d  "MAC_FMT"  %3d  %3d  %4d  %4d    %5d  %32s  %32.*s\n",
 			++index,
 			MAC_ARG(pnetwork->network.MacAddress),
 			pnetwork->network.Configuration.DSConfig,
@@ -1656,6 +1656,7 @@ int proc_get_survey_info(struct seq_file *m, void *v)
 			notify_noise,
 			rtw_get_passing_time_ms(pnetwork->last_scanned),
 			flag_str,
+			(int)(pnetwork->network.InfrastructureMode == Ndis802_11_mesh ? pnetwork->network.mesh_id.SsidLength : pnetwork->network.Ssid.SsidLength),
 			pnetwork->network.InfrastructureMode == Ndis802_11_mesh ? pnetwork->network.mesh_id.Ssid : pnetwork->network.Ssid.Ssid
 		);
 		plist = get_next(plist);
@@ -1761,7 +1762,7 @@ int proc_get_infra_ap(struct seq_file *m, void *v)
 			unsigned int Rx_ss = 0, Tx_ss = 0;
 			struct recv_reorder_ctrl *preorder_ctrl;
 
-			RTW_PRINT_SEL(m, "SSID=%s\n", pmlmeinfo->network.Ssid.Ssid);
+			RTW_PRINT_SEL(m, "SSID=%.*s\n", (int)pmlmeinfo->network.Ssid.SsidLength, pmlmeinfo->network.Ssid.Ssid);
 			RTW_PRINT_SEL(m, "sta's macaddr:" MAC_FMT "\n", MAC_ARG(psta->cmn.mac_addr));
 			RTW_PRINT_SEL(m, "Supported rate=");
 			for (i = 0; i < NDIS_802_11_LENGTH_RATES_EX; i++) {
@@ -1841,7 +1842,7 @@ int proc_get_ap_info(struct seq_file *m, void *v)
 	psta = rtw_get_stainfo(pstapriv, cur_network->network.MacAddress);
 	if (psta) {
 		wireless_mode_to_str(psta->wireless_mode, wl_mode);
-		RTW_PRINT_SEL(m, "SSID=%s\n", cur_network->network.Ssid.Ssid);
+		RTW_PRINT_SEL(m, "SSID=%.*s\n", (int)cur_network->network.Ssid.SsidLength, cur_network->network.Ssid.Ssid);
 		RTW_PRINT_SEL(m, "sta's macaddr:" MAC_FMT "\n", MAC_ARG(psta->cmn.mac_addr));
 		RTW_PRINT_SEL(m, "cur_channel=%d, cur_bwmode=%d(%s), cur_ch_offset=%d\n", pmlmeext->cur_channel, pmlmeext->cur_bwmode, ch_width_str(pmlmeext->cur_bwmode), pmlmeext->cur_ch_offset);
 		RTW_PRINT_SEL(m, "wireless_mode=0x%x(%s), rtsen=%d, cts2slef=%d\n", psta->wireless_mode, wl_mode, psta->rtsen, psta->cts2self);
@@ -5471,7 +5472,7 @@ static int proc_tdls_display_network_info(struct seq_file *m)
 	RTW_PRINT_SEL(m, "============[Associated AP/GO Info]============\n");
 
 	if ((pmlmepriv->fw_state & WIFI_STATION_STATE) && (pmlmepriv->fw_state & _FW_LINKED)) {
-		RTW_PRINT_SEL(m, "%-*s = %s\n", SpaceBtwnItemAndValue, "BSSID", cur_network->network.Ssid.Ssid);
+		RTW_PRINT_SEL(m, "%-*s = %.*s\n", SpaceBtwnItemAndValue, "BSSID", (int)cur_network->network.Ssid.SsidLength, cur_network->network.Ssid.Ssid);
 		RTW_PRINT_SEL(m, "%-*s = "MAC_FMT"\n", SpaceBtwnItemAndValue, "Mac Address", MAC_ARG(cur_network->network.MacAddress));
 
 		RTW_PRINT_SEL(m, "%-*s = ", SpaceBtwnItemAndValue, "Wireless Mode");

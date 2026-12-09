@@ -373,8 +373,8 @@ int rtw_android_get_rssi(struct net_device *net, char *command, int total_len)
 	int bytes_written = 0;
 
 	if (check_fwstate(pmlmepriv, _FW_LINKED) == _TRUE) {
-		bytes_written += snprintf(&command[bytes_written], total_len, "%s rssi %d",
-			pcur_network->network.Ssid.Ssid, padapter->recvpriv.rssi);
+		bytes_written += snprintf(&command[bytes_written], total_len, "%.*s rssi %d",
+			(int)pcur_network->network.Ssid.SsidLength, pcur_network->network.Ssid.Ssid, padapter->recvpriv.rssi);
 	}
 
 	return bytes_written;

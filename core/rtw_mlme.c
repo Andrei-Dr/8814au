@@ -976,9 +976,9 @@ void update_network(WLAN_BSSID_EX *dst, WLAN_BSSID_EX *src,
 
 #if defined(DBG_RX_SIGNAL_DISPLAY_SSID_MONITORED) && 1
 	if (strcmp(dst->Ssid.Ssid, DBG_RX_SIGNAL_DISPLAY_SSID_MONITORED) == 0) {
-		RTW_INFO(FUNC_ADPT_FMT" %s("MAC_FMT", ch%u) ss_ori:%3u, sq_ori:%3u, rssi_ori:%3ld, ss_smp:%3u, sq_smp:%3u, rssi_smp:%3ld\n"
+		RTW_INFO(FUNC_ADPT_FMT" %.*s("MAC_FMT", ch%u) ss_ori:%3u, sq_ori:%3u, rssi_ori:%3ld, ss_smp:%3u, sq_smp:%3u, rssi_smp:%3ld\n"
 			 , FUNC_ADPT_ARG(padapter)
-			, src->Ssid.Ssid, MAC_ARG(src->MacAddress), src->Configuration.DSConfig
+			, (int)src->Ssid.SsidLength, src->Ssid.Ssid, MAC_ARG(src->MacAddress), src->Configuration.DSConfig
 			 , ss_ori, sq_ori, rssi_ori
 			 , ss_smp, sq_smp, rssi_smp
 			);
@@ -1021,9 +1021,9 @@ void update_network(WLAN_BSSID_EX *dst, WLAN_BSSID_EX *src,
 
 #if defined(DBG_RX_SIGNAL_DISPLAY_SSID_MONITORED) && 1
 	if (strcmp(dst->Ssid.Ssid, DBG_RX_SIGNAL_DISPLAY_SSID_MONITORED) == 0) {
-		RTW_INFO(FUNC_ADPT_FMT" %s("MAC_FMT"), SignalStrength:%u, SignalQuality:%u, RawRSSI:%ld\n"
+		RTW_INFO(FUNC_ADPT_FMT" %.*s("MAC_FMT"), SignalStrength:%u, SignalQuality:%u, RawRSSI:%ld\n"
 			 , FUNC_ADPT_ARG(padapter)
-			, dst->Ssid.Ssid, MAC_ARG(dst->MacAddress), dst->PhyInfo.SignalStrength, dst->PhyInfo.SignalQuality, dst->Rssi);
+			, (int)dst->Ssid.SsidLength, dst->Ssid.Ssid, MAC_ARG(dst->MacAddress), dst->PhyInfo.SignalStrength, dst->PhyInfo.SignalQuality, dst->Rssi);
 	}
 #endif
 
@@ -1182,11 +1182,11 @@ bool rtw_update_scanned_network(_adapter *adapter, WLAN_BSSID_EX *target)
 				goto unlock_scan_queue;
 
 #ifdef CONFIG_RSSI_PRIORITY
-		RTW_DBG("%s => ssid:%s ,bssid:"MAC_FMT"  will be deleted from scanned_queue (rssi:%ld , ss:%d)\n",
-			__func__, pnetwork->network.Ssid.Ssid, MAC_ARG(pnetwork->network.MacAddress), pnetwork->network.Rssi, pnetwork->network.PhyInfo.SignalStrength);
+		RTW_DBG("%s => ssid:%.*s ,bssid:"MAC_FMT"  will be deleted from scanned_queue (rssi:%ld , ss:%d)\n",
+			__func__, (int)pnetwork->network.Ssid.SsidLength, pnetwork->network.Ssid.Ssid, MAC_ARG(pnetwork->network.MacAddress), pnetwork->network.Rssi, pnetwork->network.PhyInfo.SignalStrength);
 #else
-		RTW_DBG("%s => ssid:%s ,bssid:"MAC_FMT" will be deleted from scanned_queue\n",
-			__func__, pnetwork->network.Ssid.Ssid, MAC_ARG(pnetwork->network.MacAddress));
+		RTW_DBG("%s => ssid:%.*s ,bssid:"MAC_FMT" will be deleted from scanned_queue\n",
+			__func__, (int)pnetwork->network.Ssid.SsidLength, pnetwork->network.Ssid.Ssid, MAC_ARG(pnetwork->network.MacAddress));
 #endif
 
 #ifdef CONFIG_ANTENNA_DIVERSITY
@@ -1859,8 +1859,8 @@ void rtw_free_assoc_resources(_adapter *adapter, u8 lock_scanned_queue)
 #endif /* CONFIG_TDLS */
 
 
-	RTW_INFO("%s-"ADPT_FMT" tgt_network MacAddress=" MAC_FMT" ssid=%s\n",
-		__func__, ADPT_ARG(adapter), MAC_ARG(tgt_network->network.MacAddress), tgt_network->network.Ssid.Ssid);
+	RTW_INFO("%s-"ADPT_FMT" tgt_network MacAddress=" MAC_FMT" ssid=%.*s\n",
+		__func__, ADPT_ARG(adapter), MAC_ARG(tgt_network->network.MacAddress), (int)tgt_network->network.Ssid.SsidLength, tgt_network->network.Ssid.Ssid);
 
 	if (check_fwstate(pmlmepriv, WIFI_STATION_STATE)) {
 		struct sta_info *psta;
@@ -4137,9 +4137,9 @@ static int rtw_check_roaming_candidate(struct mlme_priv *mlme
 	}
 #endif
 
-	RTW_INFO("roam candidate:%s %s("MAC_FMT", ch%3u) rssi:%d, age:%5d\n",
+	RTW_INFO("roam candidate:%s %.*s("MAC_FMT", ch%3u) rssi:%d, age:%5d\n",
 		 (competitor == mlme->cur_network_scanned) ? "*" : " " ,
-		 competitor->network.Ssid.Ssid,
+		 (int)competitor->network.Ssid.SsidLength, competitor->network.Ssid.Ssid,
 		 MAC_ARG(competitor->network.MacAddress),
 		 competitor->network.Configuration.DSConfig,
 		 (int)competitor->network.Rssi,
@@ -4213,8 +4213,8 @@ int rtw_select_roaming_candidate(struct mlme_priv *mlme)
 		mlme->pscanned = get_next(mlme->pscanned);
 
 		if (0)
-			RTW_INFO("%s("MAC_FMT", ch%u) rssi:%d\n"
-				 , pnetwork->network.Ssid.Ssid
+			RTW_INFO("%.*s("MAC_FMT", ch%u) rssi:%d\n"
+				 , (int)pnetwork->network.Ssid.SsidLength, pnetwork->network.Ssid.Ssid
 				 , MAC_ARG(pnetwork->network.MacAddress)
 				 , pnetwork->network.Configuration.DSConfig
 				 , (int)pnetwork->network.Rssi);
@@ -4247,12 +4247,12 @@ int rtw_select_roaming_candidate(struct mlme_priv *mlme)
 
 		rtw_get_rson_struct(&(candidate->network), &rson_curr);
 		rson_score = rtw_cal_rson_score(&rson_curr, candidate->network.Rssi);
-		RTW_INFO("%s: candidate: %s("MAC_FMT", ch:%u) rson_score:%d\n", __FUNCTION__,
-			candidate->network.Ssid.Ssid, MAC_ARG(candidate->network.MacAddress),
+		RTW_INFO("%s: candidate: %.*s("MAC_FMT", ch:%u) rson_score:%d\n", __FUNCTION__,
+			(int)candidate->network.Ssid.SsidLength, candidate->network.Ssid.Ssid, MAC_ARG(candidate->network.MacAddress),
 			 candidate->network.Configuration.DSConfig, rson_score);
 #else
-		RTW_INFO("%s: candidate: %s("MAC_FMT", ch:%u)\n", __FUNCTION__,
-			candidate->network.Ssid.Ssid, MAC_ARG(candidate->network.MacAddress),
+		RTW_INFO("%s: candidate: %.*s("MAC_FMT", ch:%u)\n", __FUNCTION__,
+			(int)candidate->network.Ssid.SsidLength, candidate->network.Ssid.Ssid, MAC_ARG(candidate->network.MacAddress),
 			 candidate->network.Configuration.DSConfig);
 #endif
 		mlme->roam_network = candidate;
@@ -4297,9 +4297,9 @@ static int rtw_check_join_candidate(struct mlme_priv *mlme
 		*candidate = competitor;
 		rtw_get_rson_struct(&((*candidate)->network), &rson_data);
 		rson_score = rtw_cal_rson_score(&rson_data, (*candidate)->network.Rssi);
-		RTW_INFO("[assoc_ssid:%s] new candidate: %s("MAC_FMT", ch%u) rson_score:%d\n",
-			 mlme->assoc_ssid.Ssid,
-			 (*candidate)->network.Ssid.Ssid,
+		RTW_INFO("[assoc_ssid:%.*s] new candidate: %.*s("MAC_FMT", ch%u) rson_score:%d\n",
+			 (int)mlme->assoc_ssid.SsidLength, mlme->assoc_ssid.Ssid,
+			 (int)(*candidate)->network.Ssid.SsidLength, (*candidate)->network.Ssid.Ssid,
 			 MAC_ARG((*candidate)->network.MacAddress),
 			 (*candidate)->network.Configuration.DSConfig,
 			 rson_score);
@@ -4340,12 +4340,12 @@ static int rtw_check_join_candidate(struct mlme_priv *mlme
 	}
 
 	if (updated) {
-		RTW_INFO("[by_bssid:%u][assoc_ssid:%s][to_roam:%u] "
-			 "new candidate: %s("MAC_FMT", ch%u) rssi:%d\n",
+		RTW_INFO("[by_bssid:%u][assoc_ssid:%.*s][to_roam:%u] "
+			 "new candidate: %.*s("MAC_FMT", ch%u) rssi:%d\n",
 			 mlme->assoc_by_bssid,
-			 mlme->assoc_ssid.Ssid,
+			 (int)mlme->assoc_ssid.SsidLength, mlme->assoc_ssid.Ssid,
 			 rtw_to_roam(adapter),
-			 (*candidate)->network.Ssid.Ssid,
+			 (int)(*candidate)->network.Ssid.SsidLength, (*candidate)->network.Ssid.Ssid,
 			 MAC_ARG((*candidate)->network.MacAddress),
 			 (*candidate)->network.Configuration.DSConfig,
 			 (int)(*candidate)->network.Rssi
@@ -4406,8 +4406,8 @@ int rtw_select_and_join_from_scanned_queue(struct mlme_priv *pmlmepriv)
 		pmlmepriv->pscanned = get_next(pmlmepriv->pscanned);
 
 		if (0)
-			RTW_INFO("%s("MAC_FMT", ch%u) rssi:%d\n"
-				 , pnetwork->network.Ssid.Ssid
+			RTW_INFO("%.*s("MAC_FMT", ch%u) rssi:%d\n"
+				 , (int)pnetwork->network.Ssid.SsidLength, pnetwork->network.Ssid.Ssid
 				 , MAC_ARG(pnetwork->network.MacAddress)
 				 , pnetwork->network.Configuration.DSConfig
 				 , (int)pnetwork->network.Rssi);
@@ -4424,8 +4424,8 @@ int rtw_select_and_join_from_scanned_queue(struct mlme_priv *pmlmepriv)
 		ret = _FAIL;
 		goto exit;
 	} else {
-		RTW_INFO("%s: candidate: %s("MAC_FMT", ch:%u)\n", __FUNCTION__,
-			candidate->network.Ssid.Ssid, MAC_ARG(candidate->network.MacAddress),
+		RTW_INFO("%s: candidate: %.*s("MAC_FMT", ch:%u)\n", __FUNCTION__,
+			(int)candidate->network.Ssid.SsidLength, candidate->network.Ssid.Ssid, MAC_ARG(candidate->network.MacAddress),
 			 candidate->network.Configuration.DSConfig);
 		goto candidate_exist;
 	}
@@ -5800,8 +5800,8 @@ void _rtw_roaming(_adapter *padapter, struct wlan_network *tgt_network)
 	int do_join_r;
 
 	if (0 < rtw_to_roam(padapter)) {
-		RTW_INFO("roaming from %s("MAC_FMT"), length:%d\n",
-			cur_network->network.Ssid.Ssid, MAC_ARG(cur_network->network.MacAddress),
+		RTW_INFO("roaming from %.*s("MAC_FMT"), length:%d\n",
+			(int)cur_network->network.Ssid.SsidLength, cur_network->network.Ssid.Ssid, MAC_ARG(cur_network->network.MacAddress),
 			 cur_network->network.Ssid.SsidLength);
 		_rtw_memcpy(&pmlmepriv->assoc_ssid, &cur_network->network.Ssid, sizeof(NDIS_802_11_SSID));
 

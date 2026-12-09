@@ -949,8 +949,8 @@ static int rtw_cfg80211_clear_wps_sr_of_non_target_bss(_adapter *padapter, struc
 
 	if (psr && sr) {
 		if (0)
-			RTW_INFO("clear sr of non target bss:%s("MAC_FMT")\n"
-				, pssid->Ssid, MAC_ARG(pnetwork->network.MacAddress));
+			RTW_INFO("clear sr of non target bss:%.*s("MAC_FMT")\n"
+				, (int)pssid->SsidLength, pssid->Ssid, MAC_ARG(pnetwork->network.MacAddress));
 		*psr = 0; /* clear sr */
 		ret = 1;
 	}
@@ -1290,9 +1290,9 @@ void rtw_cfg80211_indicate_connect(_adapter *padapter)
 				/* RTW_INFO(FUNC_ADPT_FMT" inform success !!\n", FUNC_ADPT_ARG(padapter)); */
 			}
 		} else {
-			RTW_INFO("scanned: %s("MAC_FMT"), cur: %s("MAC_FMT")\n",
-				scanned->network.Ssid.Ssid, MAC_ARG(scanned->network.MacAddress),
-				pnetwork->Ssid.Ssid, MAC_ARG(pnetwork->MacAddress)
+			RTW_INFO("scanned: %.*s("MAC_FMT"), cur: %.*s("MAC_FMT")\n",
+				(int)scanned->network.Ssid.SsidLength, scanned->network.Ssid.Ssid, MAC_ARG(scanned->network.MacAddress),
+				(int)pnetwork->Ssid.SsidLength, pnetwork->Ssid.Ssid, MAC_ARG(pnetwork->MacAddress)
 			);
 			rtw_warn_on(1);
 		}
@@ -3513,7 +3513,7 @@ void rtw_cfg80211_unlink_bss(_adapter *padapter, struct wlan_network *pnetwork)
 
 	if (bss) {
 		cfg80211_unlink_bss(wiphy, bss);
-		RTW_INFO("%s(): cfg80211_unlink %s!!\n", __func__, select_network.Ssid.Ssid);
+		RTW_INFO("%s(): cfg80211_unlink %.*s!!\n", __func__, (int)select_network.Ssid.SsidLength, select_network.Ssid.Ssid);
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 9, 0)
 		cfg80211_put_bss(padapter->rtw_wdev->wiphy, bss);
 #else
@@ -4149,7 +4149,7 @@ bypass_p2p_chk:
 	/* parsing request ssids, n_ssids */
 	for (i = 0; i < request->n_ssids && ssids && i < RTW_SSID_SCAN_AMOUNT; i++) {
 		#ifdef CONFIG_DEBUG_CFG80211
-		RTW_INFO("ssid=%s, len=%d\n", ssids[i].ssid, ssids[i].ssid_len);
+		RTW_INFO("ssid=%.*s, len=%d\n", (int)ssids[i].ssid_len, ssids[i].ssid, ssids[i].ssid_len);
 		#endif
 		_rtw_memcpy(&parm.ssid[i].Ssid, ssids[i].ssid, ssids[i].ssid_len);
 		parm.ssid[i].SsidLength = ssids[i].ssid_len;
@@ -5020,7 +5020,7 @@ static int cfg80211_rtw_connect(struct wiphy *wiphy, struct net_device *ndev,
 	ndis_ssid.SsidLength = sme->ssid_len;
 	_rtw_memcpy(ndis_ssid.Ssid, (u8 *)sme->ssid, sme->ssid_len);
 
-	RTW_INFO("ssid=%s, len=%zu\n", ndis_ssid.Ssid, sme->ssid_len);
+	RTW_INFO("ssid=%.*s, len=%zu\n", (int)ndis_ssid.SsidLength, ndis_ssid.Ssid, sme->ssid_len);
 
 
 	if (sme->bssid)
@@ -6483,9 +6483,9 @@ static int cfg80211_rtw_start_ap(struct wiphy *wiphy, struct net_device *ndev,
 		WLAN_BSSID_EX *pbss_network_ext = &adapter->mlmeextpriv.mlmext_info.network;
 
 		if (0)
-			RTW_INFO(FUNC_ADPT_FMT" ssid:(%s,%zu), from ie:(%s,%d)\n", FUNC_ADPT_ARG(adapter),
-				settings->ssid, settings->ssid_len,
-				pbss_network->Ssid.Ssid, pbss_network->Ssid.SsidLength);
+			RTW_INFO(FUNC_ADPT_FMT" ssid:(%.*s,%zu), from ie:(%.*s,%d)\n", FUNC_ADPT_ARG(adapter),
+				(int)settings->ssid_len, settings->ssid, settings->ssid_len,
+				(int)pbss_network->Ssid.SsidLength, pbss_network->Ssid.Ssid, pbss_network->Ssid.SsidLength);
 
 		_rtw_memcpy(pbss_network->Ssid.Ssid, (void *)settings->ssid, settings->ssid_len);
 		pbss_network->Ssid.SsidLength = settings->ssid_len;
@@ -6493,9 +6493,9 @@ static int cfg80211_rtw_start_ap(struct wiphy *wiphy, struct net_device *ndev,
 		pbss_network_ext->Ssid.SsidLength = settings->ssid_len;
 
 		if (0)
-			RTW_INFO(FUNC_ADPT_FMT" after ssid:(%s,%d), (%s,%d)\n", FUNC_ADPT_ARG(adapter),
-				pbss_network->Ssid.Ssid, pbss_network->Ssid.SsidLength,
-				pbss_network_ext->Ssid.Ssid, pbss_network_ext->Ssid.SsidLength);
+			RTW_INFO(FUNC_ADPT_FMT" after ssid:(%.*s,%d), (%.*s,%d)\n", FUNC_ADPT_ARG(adapter),
+				(int)pbss_network->Ssid.SsidLength, pbss_network->Ssid.Ssid, pbss_network->Ssid.SsidLength,
+				(int)pbss_network_ext->Ssid.SsidLength, pbss_network_ext->Ssid.Ssid, pbss_network_ext->Ssid.SsidLength);
 	}
 
 exit:
@@ -9426,7 +9426,7 @@ void dump_mesh_setup(void *sel, struct wiphy *wiphy, const struct mesh_setup *se
 	chan = (struct ieee80211_channel *)setup->channel;
 #endif
 
-	RTW_PRINT_SEL(sel, "mesh_id:\"%s\", len:%u\n", setup->mesh_id, setup->mesh_id_len);
+	RTW_PRINT_SEL(sel, "mesh_id:\"%.*s\", len:%u\n", (int)setup->mesh_id_len, setup->mesh_id, setup->mesh_id_len);
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 5, 0))
 	RTW_PRINT_SEL(sel, "sync_method:%u\n", setup->sync_method);
 #endif

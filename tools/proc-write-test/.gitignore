@@ -20,3 +20,5 @@ pm_set_names.h
 rrm_dbg_test
 rrm_dbg_test0
 rrm_dbg_extract.h
+set_priv_test
+set_priv_extract.h

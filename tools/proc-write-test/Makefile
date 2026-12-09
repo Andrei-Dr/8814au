@@ -102,10 +102,11 @@ RAW := efuse_raw_test
 WEXT := wext_args_test
 ENTRY := ioctl_entry_test
 RRM := rrm_dbg_test
+SETPRIV := set_priv_test
 
 .PHONY: check reject sources privgate ioctlentry mutants clean
 
-check: $(OUT) $(WOW) $(EFUSE) $(P2P) $(RAW) $(WEXT) reject sources privgate ioctlentry $(RRM)
+check: $(OUT) $(WOW) $(EFUSE) $(P2P) $(RAW) $(WEXT) reject sources privgate ioctlentry $(RRM) $(SETPRIV)
 	./$(OUT)
 	./$(WOW)
 	./$(EFUSE)
@@ -117,6 +118,7 @@ check: $(OUT) $(WOW) $(EFUSE) $(P2P) $(RAW) $(WEXT) reject sources privgate ioct
 	./$(RRM)
 	./$(RRM)0
 	@awk -v check=1 -f rrm_dbg.awk $(INC)/rtw_rm.h $(CORE)/rtw_rm.c $(OSDEP)/ioctl_linux.c
+	./$(SETPRIV)
 
 $(OUT): main.c shim.h $(INC)/rtw_proc_write.h
 	$(CC) $(CFLAGS) -o $@ main.c
@@ -357,6 +359,24 @@ rtw_ioctl_extract.h: $(OSDEP)/ioctl_linux.c $(INC)/ieee80211.h
 		{ echo "rtw_ioctl_extract.h: the private commands by name or the Android commands have a caller besides rtw_ioctl() ($$a $$b $$c)"; \
 		  rm -f $@; exit 1; }
 
+# rtw_wx_set_priv(), the SIOCSIWPRIV handler, cut out of its source file whole
+# as a CONFIG_ANDROID build compiles it, with the Android command names and
+# rtw_android_cmdstr_to_num() it looks them up by.
+$(SETPRIV): set_priv_test.c set_priv_extract.h
+	$(CC) $(CFLAGS) -Wno-pointer-sign -Wno-unused-parameter -Wno-deprecated-declarations -o $@ set_priv_test.c
+
+set_priv_extract.h: $(OSDEP)/ioctl_linux.c $(OSDEP)/rtw_android.c $(INC)/rtw_android.h
+	{ awk '/^enum ANDROID_WIFI_CMD \{$$/ { p = 1 } p { print } p && /^};$$/ { exit }' $(INC)/rtw_android.h; \
+	  awk '/^const char \*android_wifi_cmd_str\[ANDROID_WIFI_CMD_MAX\] = \{$$/ { p = 1; $$0 = "static " $$0 } \
+	       p { print } p && /^};$$/ { p = 0 } \
+	       /^int rtw_android_cmdstr_to_num\(char \*cmdstr\)$$/ { f = 1; $$0 = "static " $$0 } \
+	       f { print } f && /^}/ { exit }' $(OSDEP)/rtw_android.c; \
+	  awk '/^static int rtw_wx_set_priv\(struct net_device \*dev,$$/ { p = 1 } p { print } p && /^}/ { exit }' $<; } > $@
+	@grep -q '^enum ANDROID_WIFI_CMD {' $@ && grep -q '^static const char \*android_wifi_cmd_str\[' $@ && \
+	grep -q '^static int rtw_android_cmdstr_to_num(' $@ && grep -q '^static int rtw_wx_set_priv(' $@ && \
+	[ "$$(tail -1 $@)" = "}" ] || \
+		{ echo "set_priv_extract.h: the handler or the Android command table not found"; rm -f $@; exit 1; }
+
 # The control must compile and each misuse must not.
 reject: reject.c shim.h $(INC)/rtw_proc_write.h
 	@$(CC) $(CFLAGS) -fsyntax-only -DREJECT=0 reject.c || \
@@ -392,4 +412,4 @@ mutants:
 clean:
 	rm -rf $(OUT) $(OUT).dSYM $(WOW) $(WOW).dSYM wow_extract.h $(EFUSE) $(EFUSE).dSYM efuse_cmd_extract.h \
 		$(P2P) $(P2P).dSYM p2p_set_extract.h p2p_set_names.h tdls_names.h pm_set_names.h \
-		$(PRIV) $(PRIV).dSYM priv_gate_extract.h $(RAW) $(RAW).dSYM efuse_raw_extract.h $(WEXT) $(WEXT).dSYM wext_args_extract.h $(ENTRY) $(ENTRY).dSYM rtw_ioctl_extract.h $(RRM) $(RRM).dSYM $(RRM)0 $(RRM)0.dSYM rrm_dbg_extract.h mutant.tmp mutant.*
+		$(PRIV) $(PRIV).dSYM priv_gate_extract.h $(RAW) $(RAW).dSYM efuse_raw_extract.h $(WEXT) $(WEXT).dSYM wext_args_extract.h $(ENTRY) $(ENTRY).dSYM rtw_ioctl_extract.h $(RRM) $(RRM).dSYM $(RRM)0 $(RRM)0.dSYM rrm_dbg_extract.h $(SETPRIV) $(SETPRIV).dSYM set_priv_extract.h mutant.*

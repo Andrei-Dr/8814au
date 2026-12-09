@@ -21,8 +21,8 @@ only=${MUTANT_ONLY:-}
 
 scratch() {
 	rm -rf "$tmp" && mkdir -p "$tmp/t" "$tmp/src/core" "$tmp/src/include" || exit 2
-	cp Makefile rm_rx_test.c rm_rx.awk "$tmp/t/" || exit 2
-	cp "$drv"/core/rtw_rm.c "$drv"/core/rtw_mlme_ext.c "$tmp/src/core/" || exit 2
+	cp Makefile rm_rx_test.c rm_clock_test.c rm_rx.awk "$tmp/t/" || exit 2
+	cp "$drv"/core/rtw_rm.c "$drv"/core/rtw_rm_fsm.c "$drv"/core/rtw_mlme_ext.c "$tmp/src/core/" || exit 2
 	cp "$drv"/include/rtw_rm.h "$drv"/include/rtw_rm_fsm.h "$tmp/src/include/" || exit 2
 }
 # a removed bound may leave a variable unused: warnings are not the point here
@@ -137,6 +137,15 @@ mutant "report frame: more frames than buffers (rule)" $M \
 	's/\t\t\t\tif \(buf_idx \+ 1 >= MAX_BUF_NUM\) \/\* no frame left \*\/\n\t\t\t\t\tgoto fail;\n//'
 mutant "site survey: the SSID's last 4 bytes not copied (rule)" $M \
 	's/_rtw_memcpy\(&parm\.ssid\[0\], &prm->q\.opt\.bcn\.ssid, sizeof\(parm\.ssid\[0\]\)\);/_rtw_memcpy(&parm.ssid[0], &prm->q.opt.bcn.ssid, IW_ESSID_MAX_SIZE);/'
+
+F=core/rtw_rm_fsm.c
+mutant "rm clock: the last clock handed out again when every one is owned" $F \
+	's/\t\t\treturn pclock;\n\t\t\}\n\t\}\n/\t\t\treturn pclock;\n\t\t}\n\t}\n\treturn \&prmpriv->clock[RM_TIMER_NUM - 1];\n/'
+mutant "rm clock: an owned clock handed out" $F \
+	's/\t\tif \(pclock->prm == NULL\) \{\n\t\t\tpclock->prm = prm;/\t\tif (1) {\n\t\t\tpclock->prm = prm;/'
+mutant "rm clock: a freed measurement keeps its clock" $F \
+	's/\tpclock->prm = NULL;\n\tATOMIC_SET/\tATOMIC_SET/'
+
 
 rm -rf "$tmp"
 echo "mutants: $((total - fail)) of $total killed"
