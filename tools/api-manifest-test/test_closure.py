@@ -168,6 +168,30 @@ class Preconditions(unittest.TestCase):
         self.assertTrue(any('cannot set iftype station' in x for x in e), e)
 
 
+class ParamsAnyOf(unittest.TestCase):
+    """x-params-any-of: groups of optional params of the method, at least one of each group given per call."""
+
+    def errs(self, groups):
+        m = method('monitor.capture')
+        m['x-params-any-of'] = groups
+        return closure.check({'openrpc': '1.3.2', 'methods': [m]}, MAP, FACTS, NAMES, {}, '1.0')[0]
+
+    def test_good(self):
+        self.assertEqual(self.errs([['flags', 'iftype']]), [])
+
+    def test_a_param_the_method_does_not_have(self):
+        e = self.errs([['flags', 'max_bytes']])
+        self.assertTrue(any('x-params-any-of names max_bytes, which the method does not have' in x for x in e), e)
+
+    def test_a_required_param_makes_the_group_empty(self):
+        e = self.errs([['ifname', 'flags']])
+        self.assertTrue(any('x-params-any-of names ifname, which is required anyway' in x for x in e), e)
+
+    def test_a_group_of_one(self):
+        e = self.errs([['flags']])
+        self.assertTrue(any('x-params-any-of group [flags] needs two or more params' in x for x in e), e)
+
+
 RADIOTAP = {'rx': {'fields': [
     {'field': 'flags', 'word': 'common'}, {'field': 'channel', 'word': 'common'}, {'field': 'rate', 'word': 'common'},
     {'field': 'ext', 'word': 'common'}, {'field': 'namespace', 'word': 'common'},

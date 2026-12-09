@@ -79,6 +79,11 @@
                     "properties": {"iface_type": {"type": "string", "pattern": "^[a-z_]+$"},
                                    "fixed_by": {"type": "string", "pattern": "^[a-z]+\\.[a-z_]+$"}}}
         },
+        "x-params-any-of": {
+          "description": "groups of optional params: a call gives at least one param of each group, else invalid_argument with nothing sent",
+          "type": "array", "minItems": 1,
+          "items": {"type": "array", "minItems": 2, "items": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"}}
+        },
         "x-since": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+$"},
         "x-conformance": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
         "examples": {"type": "array", "items": {"$ref": "#/definitions/example"}}

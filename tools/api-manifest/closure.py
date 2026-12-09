@@ -17,6 +17,8 @@
 - x-preconditions (live per-interface state, checked at call time): the
   method takes an ifname, the iface_type is one the driver sets, and fixed_by
   is a method of the catalog whose iftype parameter can set it.
+- x-params-any-of (a call gives at least one param of each group): every group
+  has two or more params, each one an optional param of the method.
 - api/openrpc.json's x-rtap names, for every key of the Rtap schema, the field
   of api/radiotap.json it is read from ("header" for it_len, "per_chain" for
   the per-chain words), and every field the driver writes is read by a key:
@@ -145,6 +147,8 @@ def check(cat, mp, facts, names, pending, lock):
             errs.append('%s: x-preconditions need an ifname parameter (the interface whose state is checked)' % where)
         for pre in m.get('x-preconditions', []):
             _check_precondition(where, pre, cat, facts, names, mp, errs)
+        for group in m.get('x-params-any-of', []):
+            _check_any_of(where, group, params, errs)
         for r in m.get('x-requires', []):
             keys = [k for k in r if k != 'when']
             if len(keys) != 1 or keys[0] not in REQ_KEYS:
@@ -187,6 +191,17 @@ def check(cat, mp, facts, names, pending, lock):
             errs.append('pending.json: %s %s is pending but no method requires it' % (k, v))
     listed = ['%s %s' % kv for kv, used in sorted(pend.items()) if used]
     return errs, listed
+
+
+def _check_any_of(where, group, params, errs):
+    """An x-params-any-of group: two or more optional params of the method; a call gives at least one of them."""
+    if len(group) < 2:
+        errs.append('%s: x-params-any-of group [%s] needs two or more params' % (where, ', '.join(group)))
+    for name in group:
+        if name not in params:
+            errs.append('%s: x-params-any-of names %s, which the method does not have' % (where, name))
+        elif params[name].get('required'):
+            errs.append('%s: x-params-any-of names %s, which is required anyway' % (where, name))
 
 
 def _check_precondition(where, pre, cat, facts, names, mp, errs):
