@@ -9,6 +9,7 @@ and how it writes when the file takes only a part or a signal arrives.
 """
 import array
 import errno
+import functools
 import gc
 import mmap
 import os
@@ -20,6 +21,7 @@ import time
 import unittest
 
 import fakekernel
+import interrupts
 import test_frame
 import test_harvest
 import test_write_records
@@ -158,6 +160,34 @@ class Writer(Twin, test_write_records.Writer):
             kept = error
         self.assertIsNotNone(kept)
         mm.close()                                      # the helper holds nothing of the mapping
+
+    def test_an_interrupt_wherever_one_can_arrive_leaves_no_view_of_the_ring(self):
+        # The helper's writer is one call into C code. An interrupt can arrive where that call returns (its
+        # counts are then dropped) and nowhere inside it: at each such place nothing holds the ring afterwards.
+        files = (__file__,)
+
+        def write(mm, kind):
+            self.fast.write_records(self.fd, mm, 0, test_write_records.BLOCK, kind, test_write_records.ALL,
+                                    test_write_records.ALL)
+        for kind in (_py.PCAP, _py.PCAPNG):
+            mm = self.ring()
+            total = interrupts.places(files, 'arrival', functools.partial(write, mm, kind))
+            mm.close()
+            self.assertGreaterEqual(total, 2)           # the entry of write() above, and the helper's return
+            fired = []
+            for n in range(total):
+                mm = self.ring()
+                kept = None
+                with interrupts.Trap(files, n, 'arrival') as trap:
+                    try:
+                        write(mm, kind)
+                    except KeyboardInterrupt as error:
+                        kept = error
+                self.assertIsNotNone(kept, (kind, n))
+                fired.append(trap.fired)
+                mm.close()                              # BufferError if anything still held the mapping
+                del kept
+            self.assertTrue(any('after write_records()' in place for place in fired), fired)
 
     def test_a_pipe_that_is_full_and_does_not_wait_is_an_error_as_in_the_twin(self):
         frames = [(test_write_records.rtap(18) + bytes(110), 128, 1, i) for i in range(3000)]
