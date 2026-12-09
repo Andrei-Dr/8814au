@@ -2,7 +2,9 @@
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 """api/counters.json: the ethtool -S names the source can build, in ethtool order.
 
-Source today: the names initializer rtw_ethtool_stat_names[] of
+Source: the driver's stat table include/rtw_ethtool_stats.h when the tree has it
+(every column of every row, the legend's words as the vocabulary; source
+"stat-table"); before it, the names initializer rtw_ethtool_stat_names[] of
 os_dep/linux/os_intfs.c and the X-macro tables it expands (include/*.h). Each
 name carries its #if guard and its trailing comment as doc. Kind (counter,
 gauge, threshold), scope, unit and domain are null with source
@@ -128,12 +130,95 @@ def _collect(root):
     return out
 
 
+TABLE = 'include/rtw_ethtool_stats.h'
+COLUMNS = ('kind', 'scope', 'unit', 'domain')
+# the typed row forms and what they fix (the table's own #defines say the same; a row of another form fails)
+TYPED = {'RTW_STAT_RX_DROP': ('rx_drop_', 'counter', 'interface'),
+         'RTW_STAT_RX_SKIP': ('rx_skip_', 'counter', 'interface'),
+         'RTW_STAT_RX_URB': ('rx_urb_', 'counter', 'device')}
+
+
+def _args(text):
+    """The top-level comma-separated arguments of TEXT (the inside of a call's parentheses)."""
+    out, depth, cur = [], 0, ''
+    for ch in text:
+        if ch == ',' and depth == 0:
+            out.append(cur.strip())
+            cur = ''
+            continue
+        depth += {'(': 1, ')': -1}.get(ch, 0)
+        cur += ch
+    out.append(cur.strip())
+    return out
+
+
+def _collect_table(root):
+    """[{name, kind, scope, unit, domain, guard, doc, src}] and the legend's words, from the stat table."""
+    raw = ctext.read(root, TABLE)
+    text = ctext.strip_comments(raw)
+    guards = ctext.line_guards(text)
+    vocab = dict((c, []) for c in COLUMNS)
+    rows = []
+    for ln, (rl, tl) in enumerate(zip(raw.split('\n'), text.split('\n'))):
+        s = tl.strip()
+        if not s:
+            continue
+        m = re.fullmatch(r'#\s*define\s+RTW_STAT_(KIND|SCOPE|UNIT|DOMAIN)_(\w+)\s+1', s)
+        if m:
+            vocab[m.group(1).lower()].append(m.group(2))
+            continue
+        if re.fullmatch(r'#\s*(ifn?def\s+\w+|endif|undef\s+\w+|error\b.*|define\s+RTW_STAT_RX_(DROP|SKIP|URB)\(.*)', s):
+            continue
+        m = re.fullmatch(r'(RTW_STAT(?:_RX_DROP|_RX_SKIP|_RX_URB)?)\((.*)\)', s)
+        if not m:
+            raise FactsError('%s:%d: %r is not a line this reader knows' % (TABLE, ln + 1, s))
+        form, args = m.group(1), _args(m.group(2))
+        if form == 'RTW_STAT':
+            if len(args) < 6:
+                raise FactsError('%s:%d: RTW_STAT takes name, kind, scope, unit, domain, value' % (TABLE, ln + 1))
+            row = dict(zip(('name',) + COLUMNS, args[:5]))
+        else:
+            prefix, kind, scope = TYPED[form]
+            want = 4 if form != 'RTW_STAT_RX_URB' else 3
+            if len(args) != want:
+                raise FactsError('%s:%d: %s takes %d arguments' % (TABLE, ln + 1, form, want))
+            name, unit, domain = args[-3:]
+            row = {'name': prefix + name, 'kind': kind, 'scope': scope, 'unit': unit, 'domain': domain}
+        doc_m = re.search(r'/\*(.*?)\*/\s*$', rl)
+        row.update(guard=guards[ln], doc=doc_m.group(1).strip() if doc_m else '', src=(TABLE, ln + 1))
+        rows.append(row)
+    for row in rows:
+        for c in COLUMNS:
+            if row[c] not in vocab[c]:
+                raise FactsError('%s:%d: %s %s of %s is not a word of the table\'s legend (%s)'
+                                 % (TABLE, row['src'][1], c, row[c], row['name'], ', '.join(vocab[c])))
+        if not re.fullmatch(r'[a-z0-9_]{1,31}', row['name']):
+            raise FactsError('%s:%d: %s is not an ethtool name of at most 31 characters' % (TABLE, row['src'][1],
+                                                                                           row['name']))
+    names = [r['name'] for r in rows]
+    dup = sorted(set(n for n in names if names.count(n) > 1))
+    if dup:
+        raise FactsError('%s: names more than once: %s' % (TABLE, ' '.join(dup)))
+    return rows, vocab
+
+
+def _has_table(root):
+    import os
+    return os.path.exists(os.path.join(root, TABLE))
+
+
 def sources(root):
     """[(counter, file, line)] of the source line each counter's name and doc are copied from."""
-    return [(c['name'], c['src'][0], c['src'][1]) for c in _collect(root)]
+    rows = _collect_table(root)[0] if _has_table(root) else _collect(root)
+    return [(c['name'], c['src'][0], c['src'][1]) for c in rows]
 
 
 def generate(root):
+    if _has_table(root):
+        rows, vocab = _collect_table(root)
+        counters = [dict((k, r[k]) for k in ('name', 'guard', 'kind', 'scope', 'unit', 'domain', 'doc'))
+                    for r in rows]
+        return {'source': 'stat-table', 'count': len(counters), 'vocabulary': vocab, 'counters': counters}
     out = _collect(root)
     counters = [{'name': c['name'], 'guard': c['guard'], 'kind': None, 'scope': None, 'unit': None,
                  'domain': None, 'doc': c['doc']} for c in out]
@@ -144,5 +229,9 @@ STRUCTURAL = ('name', 'guard', 'kind', 'scope', 'unit', 'domain')
 
 
 def structural(facts):
-    """Everything but the doc text, in ethtool order (the order is part of the interface)."""
-    return [{k: c[k] for k in STRUCTURAL} for c in facts['counters']]
+    """Everything but the doc text, in ethtool order (the order is part of the interface), and the stat table's
+    vocabulary when there is one."""
+    rows = [{k: c[k] for k in STRUCTURAL} for c in facts['counters']]
+    if 'vocabulary' in facts:
+        return {'vocabulary': facts['vocabulary'], 'counters': rows}
+    return rows

@@ -71,6 +71,13 @@ def _sites(root):
             args = [a.strip() for a in m.group(2).split(',')]
             if kind == '' and len(args) == 3:
                 name, typ, perm, array = args[0], args[1], args[2], None
+            elif kind == '_cb' and len(args) == 4:
+                # module_param_cb(name, &ops, &var, perm): the type is the variable's, from its declaration
+                name, var, perm, array = args[0], args[2].lstrip('&').strip(), args[3], None
+                typ = _decl_type(text, var)
+                if typ is None:
+                    raise FactsError('%s: module_param_cb(%s): no declaration of %s of a type this generator knows'
+                                     % (rel, name, var))
             elif kind == '_array' and len(args) == 4:
                 name, typ, perm = args[0], args[1], args[3]
                 cnt = args[2]
@@ -86,6 +93,19 @@ def _sites(root):
             sites.append({'name': name, 'type': typ, 'perm': perm, 'array': array, 'file': rel,
                           'guard': guards[line]})
     return sites
+
+
+# C declaration -> the module_param type word of the same variable (include/linux/moduleparam.h's param_ops_*)
+DECL_TYPES = ((r'char\s*\*', 'charp'), (r'unsigned\s+int|uint', 'uint'), (r'int', 'int'), (r'bool', 'bool'),
+              (r'unsigned\s+short|ushort', 'ushort'), (r'short', 'short'), (r'unsigned\s+long|ulong', 'ulong'),
+              (r'long', 'long'), (r'u8|unsigned\s+char|byte', 'byte'))
+
+
+def _decl_type(text, var):
+    for pat, word in DECL_TYPES:
+        if re.search(r'^\s*(?:static\s+)?(?:const\s+)?(?:%s)\s*%s\s*(?:=|;)' % (pat, re.escape(var)), text, re.M):
+            return word
+    return None
 
 
 def _read_after_load(root, names):

@@ -114,6 +114,25 @@ class Params(unittest.TestCase):
             facts_params.generate(root)
 
 
+class CallbackParam(unittest.TestCase):
+    """module_param_cb(name, &ops, &var, perm): the type is the variable's, from its declaration."""
+
+    def facts(self, decl):
+        intfs = INTFS.replace('uint loadparam(', decl + 'module_param_cb(rtw_api, &rtw_api_ops, &rtw_api, 0444);\n'
+                                                     'uint loadparam(')
+        conf = CONF + '#   rtw_api=(build)  The API id\n'
+        return facts_params.generate(tree({'os_dep/linux/os_intfs.c': intfs, 'core/use.c': USE, 'include/x.h': HDR,
+                                           '8814au.conf': conf}))
+
+    def test_a_char_pointer_is_charp(self):
+        p = dict((x['name'], x) for x in self.facts('static char *rtw_api = RTW_API_ID;\n')['params'])['rtw_api']
+        self.assertEqual((p['type'], p['perm'], p['array']), ('charp', '0444', None))
+
+    def test_an_unknown_variable_type_fails_closed(self):
+        with self.assertRaises(facts_params.FactsError):
+            self.facts('static struct thing rtw_api;\n')
+
+
 class Sources(unittest.TestCase):
     """Where each parameter's documentation is copied from (the provenance gate blames these lines)."""
 

@@ -11,6 +11,12 @@
       "enum": ["names-initializer", "stat-table"]
     },
     "count": {"type": "integer", "minimum": 1},
+    "vocabulary": {
+      "description": "stat-table only: the words of each column, from the table's legend (#define RTW_STAT_<COLUMN>_<word> 1); the generator refuses a row with any other",
+      "type": "object", "required": ["kind", "scope", "unit", "domain"], "additionalProperties": false,
+      "properties": {"kind": {"type": "array", "items": {"type": "string"}}, "scope": {"type": "array", "items": {"type": "string"}},
+                     "unit": {"type": "array", "items": {"type": "string"}}, "domain": {"type": "array", "items": {"type": "string"}}}
+    },
     "counters": {"type": "array", "items": {"$ref": "#/definitions/counter"}}
   },
   "definitions": {
@@ -21,10 +27,10 @@
       "properties": {
         "name": {"type": "string", "pattern": "^[a-z0-9_]{1,31}$"},
         "guard": {"type": "array", "items": {"type": "string"}},
-        "kind": {"enum": ["counter", "gauge", "threshold", null]},
-        "scope": {"enum": ["interface", "device", null]},
-        "unit": {"enum": ["frames", "MPDUs", "PPDUs", "events", "flag", "bytes", "transfers", null]},
-        "domain": {"enum": ["air", "usb", "host", "firmware", "policy", null]},
+        "kind": {"type": ["string", "null"], "description": "a word of vocabulary.kind (the stat table's legend)"},
+        "scope": {"type": ["string", "null"], "description": "a word of vocabulary.scope"},
+        "unit": {"type": ["string", "null"], "description": "a word of vocabulary.unit"},
+        "domain": {"type": ["string", "null"], "description": "a word of vocabulary.domain"},
         "doc": {"type": "string"}
       }
     }
