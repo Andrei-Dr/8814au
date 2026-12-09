@@ -277,6 +277,9 @@ void rtw_rfctl_init(_adapter *adapter)
 {
 	struct rf_ctl_t *rfctl = adapter_to_rfctl(adapter);
 
+	/* the plan the adapter is loaded with: the set below is made from it */
+	hal_com_record_channel_plan(adapter);
+
 	/* before anything is registered: nobody reads the set yet */
 	_rtw_spinlock_init(&rfctl->chset_lock);
 	rfctl->max_chan_nums = init_channel_set(adapter, rfctl->ChannelPlan, rfctl->channel_set);

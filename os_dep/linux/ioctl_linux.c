@@ -10203,6 +10203,11 @@ static int rtw_mp_efuse_set(struct net_device *dev,
 		RTW_INFO("To Use new eFuse map\n");
 		/*step read efuse/eeprom data and get mac_addr*/
 		rtw_hal_read_chip_info(padapter);
+		/* the plan is chosen at load (hal_com_record_channel_plan()): the new map's waits for the next one */
+		if (GET_HAL_DATA(padapter)->chplan_load != adapter_to_rfctl(padapter)->init_chplan
+			|| GET_HAL_DATA(padapter)->chplan_load_country_ent != adapter_to_rfctl(padapter)->init_country_ent)
+			RTW_PRINT("%s: the new map's channel plan 0x%02X is taken at the next load\n", __func__,
+				GET_HAL_DATA(padapter)->chplan_load);
 		/* set mac addr*/
 		rtw_macaddr_cfg(adapter_mac_addr(padapter), get_hal_mac_addr(padapter));
 		_rtw_memcpy(padapter->pnetdev->dev_addr, get_hal_mac_addr(padapter), ETH_ALEN); /* set mac addr to net_device */

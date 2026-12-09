@@ -43,9 +43,14 @@
 #      the set they were made from behind them, with a release, as the
 #      word ethtool -S reports (reg_chplan, reg_country), which is read
 #      once per read of the statistics, with an acquire;
-#   7. the plan the adapter was loaded with is recorded where it is chosen
-#      (hal_com_config_channel_plan()), with no country of a hint; nothing
-#      else writes it or the two numbers of the state.
+#   7. the plan the adapter was loaded with is chosen by the read of the chip
+#      info (hal_com_config_channel_plan()), which writes the choice into the
+#      HAL data and nothing in force, and is recorded, with no country of a
+#      hint, by hal_com_record_channel_plan(), called once, by rtw_rfctl_init()
+#      at probe, before the channel set is made from it; the MP test mode's
+#      second read of the chip info (an efuse "update") changes nothing in
+#      force. Nothing else writes the plan, the two numbers of the state or
+#      the EEPROM's lock.
 #
 # Environment: ROOT (the driver source tree, default ../..), so that the
 # negative tests can run the audit on scratch trees.
@@ -241,7 +246,9 @@ audit() {
 	}
 
 	# 7. the plan the adapter was loaded with, and the writers of the state
-	awk '/^void hal_com_config_channel_plan\($/ { p = 1 }
+	awk '/^void hal_com_record_channel_plan\(PADAPTER padapter\)$/ { p = 1 }
+	     p && /^\tconst struct country_chplan \*country_ent = pHalData->chplan_load_country_ent;$/ { l1 = NR }
+	     p && /^\tu8 chplan = pHalData->chplan_load;$/ { l2 = NR }
 	     p && /^\trfctl->country_ent = country_ent;$/ { a = NR }
 	     p && /^\trfctl->ChannelPlan = chplan;$/ { b = NR }
 	     p && /^\trfctl->init_country_ent = country_ent;$/ { c = NR }
@@ -251,29 +258,55 @@ audit() {
 	     p && /^\trfctl->reg_applied = rtw_regd_applied\(chplan,$/ { g = NR }
 	     p && g && NR == g + 1 && /^\t\tcountry_ent \? rtw_regd_alpha2_code\(country_ent->alpha2\[0\], country_ent->alpha2\[1\]\) : 0\);$/ { h = NR }
 	     p && /^\trfctl->reg_plan = rfctl->reg_applied;$/ { rp = NR }
+	     p && /^\tpHalData->bDisableSWChannelPlan = pHalData->chplan_load_by_hw;$/ { hw = NR }
 	     p && /^\}/ { exit }
-	     END { exit !(a && b == a + 1 && c > b && d == c + 1 && e == d + 1 && f == e + 1 && g == f + 1 && h && rp > h) }' "$halc" || {
-		echo "hal_com.c: hal_com_config_channel_plan() must record the plan it chooses as the one a hint of \"00\" brings back, with no country of a hint asked for or in force"
+	     END { exit !(l1 && l2 == l1 + 1 && a > l2 && b == a + 1 && c > b && d == c + 1 && e == d + 1 && f == e + 1 && g == f + 1 && h && rp > h && hw > rp) }' "$halc" || {
+		echo "hal_com.c: hal_com_record_channel_plan() must record the plan the read of the chip info chose as the plan in force and the one a hint of \"00\" brings back, with no country of a hint asked for or in force, and the EEPROM's lock"
+		bad=1
+	}
+	awk '/^void hal_com_config_channel_plan\($/ { p = 1 }
+	     p && /rfctl|bDisableSWChannelPlan/ { w++ }
+	     p && /^\tpHalData->chplan_load_country_ent = country_ent;$/ { a = NR }
+	     p && /^\tpHalData->chplan_load = chplan;$/ { b = NR }
+	     p && /^\tpHalData->chplan_load_by_hw = force_hw_chplan;$/ { c = NR }
+	     p && /^\}/ { e = NR; exit }
+	     END { exit !(!w && a && b == a + 1 && c == b + 1 && e == c + 1) }' "$halc" || {
+		echo "hal_com.c: hal_com_config_channel_plan() must only choose: the plan, its country and the EEPROM's lock into the HAL data, last, and nothing in force"
+		bad=1
+	}
+	awk '/^void rtw_rfctl_init\(_adapter \*adapter\)$/ { p = 1 }
+	     p && /^\thal_com_record_channel_plan\(adapter\);$/ { r = NR }
+	     p && /^\trfctl->max_chan_nums = init_channel_set\(adapter, rfctl->ChannelPlan, rfctl->channel_set\);$/ { s = NR }
+	     p && /^\}/ { exit }
+	     END { exit !(r && s > r) }' "$mlme" || {
+		echo "rtw_mlme_ext.c: rtw_rfctl_init() must record the plan the adapter is loaded with before it makes the channel set from it"
+		bad=1
+	}
+	n=$(grep -rhE 'hal_com_record_channel_plan\(' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | grep -Evc '^[[:space:]]*(/\*|\*([[:space:]/]|$))|^void hal_com_record_channel_plan\(PADAPTER padapter\)$')
+	n2=$(grep -rhE 'rtw_rfctl_init\(' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | grep -Evc '^[[:space:]]*(/\*|\*([[:space:]/]|$))|^void rtw_rfctl_init\(_adapter \*adapter\)$')
+	n3=$(grep -rhE 'bDisableSWChannelPlan[[:space:]]*=[^=]' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | grep -Evc '^[[:space:]]*(/\*|\*([[:space:]/]|$))')
+	[ "$n" = 1 ] && [ "$n2" = 1 ] && [ "$n3" = 1 ] || {
+		echo "the plan of load time must be recorded once, at probe: hal_com_record_channel_plan() called $n times (want 1, by rtw_rfctl_init()), rtw_rfctl_init() $n2 (want 1, by rtw_init_drv_sw()), the EEPROM's lock written in $n3 places (want 1, the record)"
 		bad=1
 	}
 	n=$(grep -rhE '(init_country_ent|init_chplan)[[:space:]]*=[^=]' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | grep -Evc '^[[:space:]]*(/\*|\*([[:space:]/]|$))')
 	[ "$n" = 2 ] || {
-		echo "the plan the adapter was loaded with is written in $n places, want 2 (both in hal_com_config_channel_plan())"
+		echo "the plan the adapter was loaded with is written in $n places, want 2 (both in hal_com_record_channel_plan())"
 		bad=1
 	}
 	n=$(grep -rhE '(regd_user(_done)?[[:space:]]*=[^=]|WRITE_ONCE\([^,]*regd_user(_done)?,|smp_store_release\(&[^,]*regd_user(_done)?,)' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | grep -Evc '^[[:space:]]*(/\*|\*([[:space:]/]|$))|unsigned int user = rfctl->regd_user;|user = READ_ONCE\(rfctl->regd_user\);')
 	[ "$n" = 5 ] || {
-		echo "the state of the user hints is written in $n places, want 5 (both numbers in hal_com_config_channel_plan(), the country asked for in rtw_regd_follow_user(), the country in force in set_chplan_hdl(), a refused country in set_chplan_user_refuse())"
+		echo "the state of the user hints is written in $n places, want 5 (both numbers in hal_com_record_channel_plan(), the country asked for in rtw_regd_follow_user(), the country in force in set_chplan_hdl(), a refused country in set_chplan_user_refuse())"
 		bad=1
 	}
 	n=$(grep -rhE 'reg_applied[[:space:]]*=[^=]|WRITE_ONCE\([^,]*reg_applied,|smp_store_release\(&[^,]*reg_applied,' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | grep -Evc '^[[:space:]]*(/\*|\*([[:space:]/]|$))|unsigned int reg = READ_ONCE')
 	[ "$n" = 3 ] || {
-		echo "what ethtool -S reports of the plan is written in $n places, want 3 (hal_com_config_channel_plan(), rtw_regd_apply_flags(), and set_chplan_hdl() in a build without a wiphy)"
+		echo "what ethtool -S reports of the plan is written in $n places, want 3 (hal_com_record_channel_plan(), rtw_regd_apply_flags(), and set_chplan_hdl() in a build without a wiphy)"
 		bad=1
 	}
 	n=$(grep -rhE 'reg_plan[[:space:]]*=[^=]' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | grep -Evc '^[[:space:]]*(/\*|\*([[:space:]/]|$))')
 	[ "$n" = 2 ] || {
-		echo "the plan of the channel set is written in $n places, want 2 (hal_com_config_channel_plan() and rtw_rfctl_chset_plan())"
+		echo "the plan of the channel set is written in $n places, want 2 (hal_com_record_channel_plan() and rtw_rfctl_chset_plan())"
 		bad=1
 	}
 	awk '/^void rtw_rfctl_chset_plan\(struct rf_ctl_t \*rfctl, u32 plan\)$/ { p = 1; next }
@@ -338,7 +371,7 @@ audit() {
 selftest() {
 	tmp=$here/audit.tmp
 	fail=0 total=0
-	files="os_dep/linux/wifi_regd.c hal/hal_com.c core/rtw_cmd.c core/rtw_mlme_ext.c os_dep/linux/os_intfs.c include/rtw_ethtool_stats.h"
+	files="os_dep/linux/wifi_regd.c hal/hal_com.c core/rtw_cmd.c core/rtw_mlme_ext.c os_dep/linux/os_intfs.c include/rtw_ethtool_stats.h os_dep/linux/ioctl_linux.c"
 
 	fresh() {
 		rm -rf "$tmp" && mkdir -p "$tmp/os_dep/linux" "$tmp/hal" "$tmp/core" "$tmp/include" || exit 2
@@ -452,16 +485,23 @@ selftest() {
 	neg "the parameter is a plain int again, which takes any number" $i 's/module_param_cb\(rtw_regd_user_hint, &rtw_regd_user_hint_ops, &rtw_regd_user_hint, 0644\);/module_param(rtw_regd_user_hint, int, 0644);/'
 
 	h=hal/hal_com.c
-	neg "the channel plan is written by a third place" $h 's/(\tpHalData->bDisableSWChannelPlan = force_hw_chplan;\n\}\n)/$1\nstatic void elsewhere(struct rf_ctl_t *rfctl)\n{\n\trfctl->ChannelPlan = 0x7f;\n}\n/'
+	neg "the channel plan is written by a third place" $h 's/(\tpHalData->bDisableSWChannelPlan = pHalData->chplan_load_by_hw;\n\}\n)/$1\nstatic void elsewhere(struct rf_ctl_t *rfctl)\n{\n\trfctl->ChannelPlan = 0x7f;\n}\n/'
 	neg "the plan the adapter was loaded with is not recorded" $h 's/\trfctl->init_country_ent = country_ent;\n\trfctl->init_chplan = chplan;\n//'
 	neg "the loaded plan is recorded without its country" $h 's/\trfctl->init_country_ent = country_ent;\n//'
 	neg "a country of a hint survives a new choice of the plan" $h 's/\trfctl->regd_user = 0;\n//'
 	neg "a country in force for the user survives a new choice of the plan" $h 's/\trfctl->regd_user_done = 0;\n//'
-	neg "the loaded plan is overwritten elsewhere" $h 's/(\tpHalData->bDisableSWChannelPlan = force_hw_chplan;\n\}\n)/$1\nstatic void elsewhere(struct rf_ctl_t *rfctl)\n{\n\trfctl->init_chplan = 0x7f;\n}\n/'
+	neg "the loaded plan is overwritten elsewhere" $h 's/(\tpHalData->bDisableSWChannelPlan = pHalData->chplan_load_by_hw;\n\}\n)/$1\nstatic void elsewhere(struct rf_ctl_t *rfctl)\n{\n\trfctl->init_chplan = 0x7f;\n}\n/'
 	neg "the channel set of the load-time plan has no plan named" $h 's/\t\/\* and the plan of the channel set that is made from it next[^\n]*\n\trfctl->reg_plan = rfctl->reg_applied;\n//'
 	neg "ethtool -S reports no plan until the first change of it" $h 's/\trfctl->reg_applied = rtw_regd_applied\(chplan,\n[^\n]*\n//'
-	neg "the country the user asked for is written elsewhere" $h 's/(\tpHalData->bDisableSWChannelPlan = force_hw_chplan;\n\}\n)/$1\nstatic void elsewhere(struct rf_ctl_t *rfctl)\n{\n\tWRITE_ONCE(rfctl->regd_user, 0);\n}\n/'
+	neg "the country the user asked for is written elsewhere" $h 's/(\tpHalData->bDisableSWChannelPlan = pHalData->chplan_load_by_hw;\n\}\n)/$1\nstatic void elsewhere(struct rf_ctl_t *rfctl)\n{\n\tWRITE_ONCE(rfctl->regd_user, 0);\n}\n/'
 
+	neg "the choice writes the plan in force again" $h 's/(\t\/\* the choice only: the probe records it[^\n]*\n)/$1\tadapter_to_rfctl(padapter)->ChannelPlan = chplan;\n/'
+	neg "every read of the chip info sets the EEPROM's lock" $h 's/(\tpHalData->chplan_load_by_hw = force_hw_chplan;\n)/$1\tpHalData->bDisableSWChannelPlan = force_hw_chplan;\n/'
+	neg "the record takes no country with the plan" $h 's/\tconst struct country_chplan \*country_ent = pHalData->chplan_load_country_ent;/\tconst struct country_chplan *country_ent = NULL;/'
+	neg "the EEPROM's lock is not recorded" $h 's/\tpHalData->bDisableSWChannelPlan = pHalData->chplan_load_by_hw;\n//'
+	neg "the probe does not record the plan" $m 's/\thal_com_record_channel_plan\(adapter\);\n//'
+	neg "the probe records the plan after the set is made from it" $m 's/\thal_com_record_channel_plan\(adapter\);\n(.*?\trfctl->max_chan_nums = init_channel_set\(adapter, rfctl->ChannelPlan, rfctl->channel_set\);\n)/$1\thal_com_record_channel_plan(adapter);\n/s'
+	neg "the efuse update records the new map's plan while the adapter runs" os_dep/linux/ioctl_linux.c 's/(\t\trtw_hal_read_chip_info\(padapter\);\n)(\t\t\/\* the plan is chosen at load)/$1\t\thal_com_record_channel_plan(padapter);\n$2/'
 	s=include/rtw_ethtool_stats.h
 	neg "reg_chplan reads the plan while it is being changed" $s 's/rtw_regd_applied_chplan\(reg\)\)/READ_ONCE(adapter_to_rfctl(self)->ChannelPlan))/'
 	neg "reg_country reads the country while the plan is being changed" $s 's/rtw_regd_applied_country\(reg\)\)/rtw_regd_alpha2_code(adapter_to_rfctl(self)->country_ent->alpha2[0], adapter_to_rfctl(self)->country_ent->alpha2[1]))/'

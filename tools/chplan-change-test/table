@@ -37,7 +37,7 @@ thread-only           core/rtw_mlme_ext.c             sitesurvey_res_reset
 thread-only           core/rtw_mlme_ext.c             sitesurvey_pick_ch_behavior
 before-registration   core/rtw_mlme.c                 _rtw_init_mlme_priv
 before-registration   core/rtw_mlme_ext.c             rtw_rfctl_init
-before-registration   hal/hal_com.c                   hal_com_config_channel_plan
+before-registration   hal/hal_com.c                   hal_com_record_channel_plan
 not-built             core/rtw_mlme_ext.c             process_80211d                                       CONFIG_80211D
 not-built             core/mesh/rtw_mesh.c            rtw_mesh_select_operating_ch                         CONFIG_RTW_MESH
 not-built             core/rtw_rm.c                   retrieve_scan_result                                 CONFIG_RTW_80211K
@@ -78,10 +78,11 @@ not-built             os_dep/linux/ioctl_cfg80211.c   rtw_hostapd_acs_dump_surve
 # drop the channel set they are handed, and scan.awk does not count those
 # lines.
 #
-# CONFIG_MP_INCLUDED is here for hal_com_config_channel_plan(), a
-# before-registration row: the MP test mode reads the chip info again while
-# the adapter runs, and with it chooses the plan of load time again, without
-# the lock. audit.sh holds that re-read to this symbol.
+# CONFIG_MP_INCLUDED is here for the MP test mode's second read of the chip
+# info while the adapter runs (an efuse "update"): it chooses a plan again
+# (hal_com_config_channel_plan(), into the HAL data only), and the plan of
+# load time is recorded by the probe alone (hal_com_record_channel_plan(), a
+# before-registration row). audit.sh holds that re-read to this symbol.
 fence CONFIG_MP_INCLUDED defines=0 makefile=CONFIG_MP_INCLUDED
 fence CONFIG_80211D defines=0 makefile=none
 fence CONFIG_RTW_HOSTAPD_ACS defines=0 makefile=none

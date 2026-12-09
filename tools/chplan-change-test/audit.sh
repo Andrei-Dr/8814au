@@ -416,16 +416,20 @@ audit() {
 		echo "the headers must name the channel set in one place, the definition of adapter_to_chset() (headers with a use: $n, the definition: $n2, lines: $n3; want 1 each): a macro or an inline function there reads the set in whoever uses it"
 		bad=1
 	}
-	# the plan chosen at load time (hal_com_config_channel_plan(), a before-registration row: it writes reg_plan
-	# without the lock) is chosen again only by the MP test mode, which re-reads the chip info and is not built
+	# the plan of load time is recorded by the probe alone (hal_com_record_channel_plan(), a before-registration
+	# row: it writes reg_plan without the lock, called by rtw_rfctl_init()); it is chosen
+	# (hal_com_config_channel_plan(), into the HAL data only) by the read of the chip info, which only the MP
+	# test mode, not built, makes again
+	n6=$(grep -rh 'hal_com_record_channel_plan(' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | code | grep -c .)
+	n7=$(grep -c '^	hal_com_record_channel_plan(adapter);$' "$root/core/rtw_mlme_ext.c")
 	n=$(grep -rh 'hal_com_config_channel_plan(' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | code | grep -c .)
 	n2=$(grep -rh 'rtw_hal_read_chip_info(' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | code | grep -c .)
 	n3=$(grep -c '^	if (rtw_hal_read_chip_info(padapter) == _FAIL)$' "$root/os_dep/linux/usb_intf.c")
 	mp=$(awk -v LINE='rtw_hal_read_chip_info\\(' -v VIA=CONFIG_MP_INCLUDED -f "$here/defsites.awk" /dev/null "$root/core/rtw_cmd.c" "$root/os_dep/linux/ioctl_linux.c")
 	n4=$(printf '%s\n' "$mp" | grep -c ' fenced$')
 	n5=$(printf '%s\n' "$mp" | grep -c ' bare$')
-	[ "$n" = 2 ] && [ "$n2" = 4 ] && [ "$n3" = 1 ] && [ "$n4" = 2 ] && [ "$n5" = 0 ] || {
-		echo "the plan of load time must be chosen before registration only: hal_com_config_channel_plan() called from the read of the chip info ($n uses of 2), and that read made by the probe ($n3 of 1) and inside CONFIG_MP_INCLUDED ($n4 of 2, outside it: $n5) and nowhere else ($n2 uses of 4)"
+	[ "$n" = 2 ] && [ "$n2" = 4 ] && [ "$n3" = 1 ] && [ "$n4" = 2 ] && [ "$n5" = 0 ] && [ "$n6" = 2 ] && [ "$n7" = 1 ] || {
+		echo "the plan of load time must be recorded before registration only: hal_com_record_channel_plan() by rtw_rfctl_init() ($n6 uses of 2, $n7 of 1 there), and chosen by the read of the chip info ($n uses of 2), that read made by the probe ($n3 of 1) and inside CONFIG_MP_INCLUDED ($n4 of 2, outside it: $n5) and nowhere else ($n2 uses of 4)"
 		bad=1
 	}
 	grep -q '^fence CONFIG_MP_INCLUDED ' "$here/table" || { echo "table: CONFIG_MP_INCLUDED has no fence row"; bad=1; }
@@ -551,6 +555,7 @@ selftest() {
 	neg "the chip info is read again while the adapter runs, and the plan of load time chosen again" $d 's/\z/\nvoid rtw_reread_chip_info(_adapter *padapter)\n{\n\trtw_hal_read_chip_info(padapter);\n}\n/'
 	neg "the re-read of the MP test mode is built into every module" $d 's/(#ifdef CONFIG_RF_POWER_TRIM\n)(\t\t\tif \(!IS_HARDWARE_TYPE_8814A\(padapter\)[^\n]*\n[^\n]*\n\t\t\t\trtw_hal_read_chip_info\(padapter\);\n\t\t\t\}\n)(#endif \/\*CONFIG_RF_POWER_TRIM\*\/\n)(.*)\z/$1$3$4\n#ifdef CONFIG_RF_POWER_TRIM\nvoid rtw_reread_chip_info(_adapter *padapter)\n{\n\t\t\t\trtw_hal_read_chip_info(padapter);\n}\n#endif\n/s'
 	neg "the plan of load time is chosen again by another caller" hal/hal_intf.c 's/\z/\nvoid rtw_hal_rechoose_plan(_adapter *adapter)\n{\n\thal_com_config_channel_plan(adapter, NULL, 0xff, 0xff, 0xff, _FALSE);\n}\n/'
+	neg "the plan of load time is recorded again by another caller" hal/hal_intf.c 's/\z/\nvoid rtw_hal_rerecord_plan(_adapter *adapter)\n{\n\thal_com_record_channel_plan(adapter);\n}\n/'
 
 	neg "the receive path counts a frame outside the lock" core/rtw_recv.c 's/\t\t_enter_critical_bh\(&rfctl->chset_lock, &irqL\);\n(\t\tch_set_idx = rtw_chset_search_ch\(rfctl->channel_set, oper_ch\);\n)/$1\t\t_enter_critical_bh(&rfctl->chset_lock, &irqL);\n/'
 	neg "the P2P negotiation walks the set without the lock" core/rtw_p2p.c 's/\t_enter_critical_bh\(&rfctl->chset_lock, &irqL\);\n(\tfor \(i = 0; i < peer_ch_num; i\+\+\) \{\n)/$1/'

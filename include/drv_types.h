@@ -923,7 +923,7 @@ struct rf_ctl_t {
 	const struct country_chplan *country_ent;
 	u8 ChannelPlan;
 	/*
-	 * The plan the adapter was loaded with (hal_com_config_channel_plan()),
+	 * The plan the adapter was loaded with (hal_com_record_channel_plan()),
 	 * which a user regulatory hint of "00" brings back, and the state of
 	 * the user's hints (rtw_regd_user.h): the country the user asked for
 	 * last (regd_user, written by cfg80211's notifier under RTNL), the
