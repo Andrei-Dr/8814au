@@ -16,7 +16,7 @@ CHECKOUT_API = os.path.normpath(os.path.join(HERE, '..', '..', 'api'))
 def test_loads_the_checkout_manifest():
     m = manifest.load()
     assert os.path.samefile(m.root, CHECKOUT_API)
-    assert len(m.methods) == 18
+    assert len(m.methods) == 19
     assert m.methods['iface.set_channel']['x-safety'] == 'reversible'
     with open(os.path.join(CHECKOUT_API, 'id.json')) as f:
         assert m.rtw_api == json.load(f)['rtw_api']

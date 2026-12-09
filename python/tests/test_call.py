@@ -208,8 +208,9 @@ PRECONDITIONED = (('iface.set_monitor_flags', {'ifname': 'wlan0', 'flags': []}),
 
 def test_preconditions_come_from_the_catalog():
     have = dict((m['name'], m.get('x-preconditions', [])) for m in M.catalog['methods'])
-    assert [n for n, p in have.items() if p] == ['monitor.sample', 'iface.set_monitor_flags', 'iface.set_channel']
-    for n in ('monitor.sample', 'iface.set_monitor_flags', 'iface.set_channel'):
+    assert [n for n, p in have.items() if p] == ['monitor.sample', 'monitor.capture', 'iface.set_monitor_flags',
+                                                  'iface.set_channel']
+    for n in ('monitor.sample', 'monitor.capture', 'iface.set_monitor_flags', 'iface.set_channel'):
         assert have[n] == [{'iface_type': 'monitor', 'fixed_by': 'iface.set_type'}]
         assert {'code': 11, 'message': 'wrong_state'} in M.methods[n]['errors']
 

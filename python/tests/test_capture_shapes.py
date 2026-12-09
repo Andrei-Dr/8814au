@@ -99,3 +99,63 @@ class Shapes(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+FILE_REPORT = dict(REPORT, ended='max_bytes', snaplen=256, frames_unread=0, kernel_stored=3)
+CAPTURE_FILE = {'path': '/tmp/cap.pcapng', 'format': 'pcapng', 'frames_written': 3, 'bytes_written': 4096,
+                'capture': FILE_REPORT}
+
+
+class FileShapes(unittest.TestCase):
+    """monitor.capture: a bounded capture into a pcap or pcapng file, and its report."""
+
+    def setUp(self):
+        self.m = manifest.load()
+        self.method = self.m.methods['monitor.capture']
+
+    def errs(self, doc):
+        return _schema.validate(doc, self.method['result']['schema'], self.m.schemas)
+
+    def test_capture_file_validates(self):
+        self.assertEqual(self.errs(CAPTURE_FILE), [])
+        for ended in ('duration', 'max_bytes', 'max_frames', 'iface_down', 'interrupted'):
+            self.assertEqual(self.errs(dict(CAPTURE_FILE, capture=dict(FILE_REPORT, ended=ended))), [], ended)
+        for snaplen in ('radiotap', 'full', 1, 65535):
+            self.assertEqual(self.errs(dict(CAPTURE_FILE, capture=dict(FILE_REPORT, snaplen=snaplen))), [], snaplen)
+
+    def test_capture_file_is_closed(self):
+        for k in CAPTURE_FILE:
+            doc = copy.deepcopy(CAPTURE_FILE)
+            del doc[k]
+            self.assertNotEqual(self.errs(doc), [], k)
+        for path, bad in ((('x',), 1), (('format',), 'pcapz'), (('capture', 'snaplen'), 0),
+                          (('capture', 'snaplen'), 'some'), (('frames_written',), -1)):
+            doc = copy.deepcopy(CAPTURE_FILE)
+            node = doc
+            for k in path[:-1]:
+                node = node[k]
+            node[path[-1]] = bad
+            self.assertNotEqual(self.errs(doc), [], (path, bad))
+
+    def test_params_bound_the_capture(self):
+        p = dict((x['name'], x) for x in self.method['params'])
+        self.assertEqual(sorted(p), ['duration_ms', 'format', 'ifname', 'max_bytes', 'max_frames', 'path', 'snaplen'])
+        self.assertEqual(sorted(n for n, x in p.items() if x.get('required')), ['ifname', 'path'])
+        self.assertEqual(self.method['x-params-any-of'], [['duration_ms', 'max_frames', 'max_bytes']])
+        bind = lambda a: _schema.bind_params(self.method, a, self.m.schemas)[1]  # noqa: E731
+        ok = {'ifname': 'wlan0', 'path': '/tmp/a.pcapng', 'max_frames': 10}
+        self.assertEqual(bind(ok), [])
+        self.assertEqual(bind(dict(ok, format='pcap', snaplen=128, duration_ms=1000, max_bytes=4096)), [])
+        for bad in ({'path': 'rel.pcapng'}, {'format': 'json'}, {'snaplen': 0}, {'max_bytes': 4095},
+                    {'duration_ms': 3600001}, {'max_frames': 0}):
+            self.assertNotEqual(bind(dict(ok, **bad)), [], bad)
+        self.assertEqual(bind({'ifname': 'wlan0', 'path': '/tmp/a.pcapng'}),
+                         ['$: give at least one of duration_ms, max_frames, max_bytes'])
+
+    def test_capture_is_a_monitor_read_with_the_engine_errors(self):
+        m = self.method
+        self.assertEqual((m['x-privilege'], m['x-safety'], m['x-idempotent']), ('CAP_NET_RAW', 'read', False))
+        self.assertEqual(m['x-preconditions'], [{'iface_type': 'monitor', 'fixed_by': 'iface.set_type'}])
+        self.assertEqual(sorted(e['message'] for e in m['errors']),
+                         sorted(['not_found', 'not_our_driver', 'permission', 'unsupported', 'invalid_argument',
+                                 'no_device', 'kernel', 'wrong_state']))

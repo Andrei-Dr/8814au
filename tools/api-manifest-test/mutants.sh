@@ -154,6 +154,10 @@ mutant "a radiotap field no Rtap key reads" api/openrpc.json \
 	's/"rx_flags": "rx_flags"/"rx_flags": "flags"/' \
 	'the driver writes rx_flags and no Rtap key reads it'
 
+mutant "an any-of group names a param the method does not have" api/openrpc.json \
+	's/\[\["duration_ms", "max_frames", "max_bytes"\]\]/[["duration_ms", "max_frames", "max_octets"]]/' \
+	'x-params-any-of names max_octets, which the method does not have'
+
 echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"
 [ "$fail" -eq 0 ]
