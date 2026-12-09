@@ -524,8 +524,8 @@ See `supported-device-IDs` for full list.
 `python/` holds `rtl8814au`, a Python client for this driver: one call per operation, JSON in and out, no `iw`,
 `ethtool` or other program behind it. It reads and sets what scripts used to get from `iw` and `ethtool -S`
 (adapters, interfaces, types, channels, monitor flags, counters, module parameters), says what the loaded build
-supports before anything is sent, and reads monitor-mode frames with their radiotap fields. It needs Python 3.11
-or newer and pyroute2.
+supports before anything is sent, and reads monitor-mode frames with their radiotap fields or writes them to
+pcap and pcapng files. It needs Python 3.11 or newer and pyroute2.
 
 ```sh
 pip install "git+https://github.com/Andrei-Dr/8814au.git"   # or @v<version> to pin a release

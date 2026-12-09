@@ -18,7 +18,7 @@ pip install "git+https://github.com/Andrei-Dr/8814au.git"
 ```
 
 Pin a release with `@v<version>`; from a checkout, `pip install -e .` at the repository root. A source install
-works in pure Python everywhere; the optional compiled radiotap parser is built only when a C compiler is
+works in pure Python everywhere; the optional compiled capture helper is built only when a C compiler is
 present. Release wheels and the other install forms are in the repository's `docs/sdk/quickstart.md`.
 
 ## Use

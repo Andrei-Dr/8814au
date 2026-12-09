@@ -126,28 +126,50 @@ counters, since nl80211 cannot), and `unknown` where the module cannot say. See
 
 ## The capture engine: `capture_engine`, `c_extension` and `parser`
 
-Frames are parsed by the SDK's own radiotap parser, written for exactly the fields this driver writes. It
-exists twice: in pure Python (always there) and as an optional compiled helper (built for the CPython stable
-ABI, used when its wheel or a compiler was available at install time). `driver.identity` and `monitor.profile`
-carry `capture_engine`, and `monitor.sample`'s capture report carries the same object as `capture.engine`:
+The SDK reads radiotap with one rule, written for exactly the headers this driver builds. The first 8 bytes of
+a header name its layout; the rule runs once per layout and is remembered, so each frame costs a lookup and one
+unpack, and a field is decoded only when read. An optional compiled helper (built for the CPython stable ABI, used
+when its wheel or a compiler was available at install time) reads the capture ring, writes files, and applies the
+offsets the rule computed; it has no radiotap rule of its own. `driver.identity` and `monitor.profile` carry
+`capture_engine`, and the capture report of `monitor.sample` and `monitor.capture` carries the same object as
+`capture.engine`:
 
 - `c_extension`: `present`, `absent`, or `present-but-disabled` (installed, and turned off with
   `RTL8814AU_FORCE_PY=1`); `c_extension_version` is the helper's version, `null` without one;
-- `parser`: `c` or `python`, the radiotap parser that served;
+- `parser`: `c` or `python`, the code that applied the radiotap rule's offsets;
 - `harvest` and `writer`: `c` or `python`, the code that read the capture ring and the code that wrote output.
 
 When it matters to you:
-- **Never for correctness.** Both parsers return the same fields for the same bytes; the SDK's own tests hold
+- **Never for correctness.** Both paths return the same fields for the same bytes; the SDK's own tests hold
   them to it on the driver's reference headers and a shared fuzz corpus. Do not branch on `parser` to decide
   how to read a frame.
 - **For cost.** The compiled helper is the fast path for high frame rates on slow hosts. With `c_extension:
-  absent` the SDK still works and parses every frame, at a higher CPU cost per frame. If a capture reports
-  kernel drops, say which parser served when you report them.
+  absent` the SDK still works and reads every frame, at a higher CPU cost per frame. If a capture reports
+  kernel drops, say which code served when you report them.
 - **In bug reports.** Include the whole `capture_engine` object with any report about captured data.
 
-The fallback is always the SDK's pure-Python parser. Third-party libraries (scapy, dpkt) are never the
-fallback and never sit inside the core. Adapters for them are planned as optional extras; until then, sample
-with `payload: true` and hand them the raw bytes yourself.
+The fallback is always the SDK's own Python code. Third-party libraries (scapy, dpkt) are never the fallback
+and never sit inside the core. Adapters for them are planned as optional extras; until then, capture to a file
+or sample with `payload: true` and hand them the raw bytes yourself.
+
+## Capturing frames
+
+Three ways, all in the calling process (no tcpdump, tshark or Kismet behind them), all needing `CAP_NET_RAW` and
+a monitor interface (`wrong_state` otherwise, naming `iface.set_type`):
+
+- `monitor.sample`: a few frames returned in the result, to look at fields. Bounded by `max_frames` and
+  `wait_ms`.
+- `monitor.capture`: frames written to a pcap or pcapng file, for an agent or a script that wants a capture
+  without handling frames itself. Give at least one bound (`duration_ms`, `max_frames`, `max_bytes`); `snaplen`
+  cuts frames in the kernel (absent: whole frames). `path` must be absolute and must not exist: the op never
+  overwrites a file, so it is not idempotent (each call makes a new file). The result names the file, the
+  frames and bytes written, and the capture report.
+- The Python streaming API, for programs that handle every frame as it arrives: a capture opened on the
+  interface and read as an iterator of frames, ended by its bounds or by stopping it. It is not a catalog op and
+  is not exported as a tool; its docstrings are its reference.
+
+Every capture report says how the capture ended and whether its frame accounting is exact, including frames the
+kernel dropped because the ring was full. Read `capture.kernel_dropped` before trusting a frame count.
 
 ## Who owns the radio
 
@@ -729,7 +751,7 @@ read-only set first; add write tools only for an adapter the agent owns (see "Wh
 
 - Associate, authenticate, run an access point, handle keys or EAPOL: that is wpa_supplicant's and hostapd's job.
 - Scan, list stations, set TX power, set regulatory, set power save, write module parameters (planned).
-- Transmit or inject frames, stream captures, write pcap files (planned).
+- Transmit or inject frames (planned).
 - Load or unload the module, or write modprobe configuration.
 - Serve HTTP, or support adapters of other drivers (`not_our_driver`).
 

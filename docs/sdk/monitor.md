@@ -24,7 +24,7 @@ python -m rtl8814au monitor.profile --args '{"ifname": "wlan1"}'
   driver does not read it: setting it does nothing), `refused` (the kernel rejects it) or `unknown` (the module
   reports no `rtw_api`, so the SDK cannot tell). AGENTS.md explains why `accepted_ignored` exists and what it
   means for `fcsfail`.
-- `capture_engine`: which capture code this process runs (see "Which parser served" below).
+- `capture_engine`: which capture code this process runs (see "Which code served" below).
 - `active`: which honored flags are in effect right now, per interface. nl80211 never reports monitor flags
   back, so the SDK reads them from the driver's own state gauges (`mon_fcsfail_if` for the adapter's interface,
   `mon_fcsfail_vif` for its monitor vif, both in the adapter interface's ethtool statistics, because the vif has
@@ -80,11 +80,13 @@ counters), how many were returned and how many stayed unread, and whether those 
 `exact` or `inexact`, never adjusted). So a short sample can be told apart from a lossy one. `capture.engine`
 says which capture code served.
 
-## Which parser served
+## Which code served
 
-The radiotap parser exists in pure Python and as an optional compiled helper built for the CPython stable ABI
-(one wheel per architecture serves every Python from 3.11 on). Installing from source builds the helper only
-when a compiler is there; without one the install still succeeds and the pure-Python parser serves. Both
+The SDK has one radiotap rule, in Python, run once per header layout (the first 8 bytes of the header name it) and
+remembered; a frame then costs a lookup and one unpack, and a field is decoded only when it is read. An optional
+compiled helper built for the CPython stable ABI (one wheel per architecture serves every Python from 3.11 on)
+reads the capture ring, writes files and applies the rule's offsets; it holds no radiotap rule of its own. Installing from source builds the helper only
+when a compiler is there; without one the install still succeeds and Python does all of it. Both
 return the same fields for the same bytes (the SDK's tests compare them on the driver's reference headers and a
 fuzz corpus), so the choice changes CPU cost, never the data. The engine object (`capture_engine` in
 `driver.identity` and `monitor.profile`, `capture.engine` in a sample) says what this process runs: `c_extension` is `present`,
@@ -92,7 +94,7 @@ fuzz corpus), so the choice changes CPU cost, never the data. The engine object 
 `parser`, `harvest` (reading the capture ring) and `writer` are each `c` or `python`. On a slow host at a high frame rate, `c_extension` other than `present`
 is the first thing to check when the kernel reports drops.
 
-The fallback is the SDK's own pure-Python parser. scapy and dpkt are not fallbacks: they are optional adapters
+The fallback is the SDK's own Python code. scapy and dpkt are not fallbacks: they are optional adapters
 for decoding frame bodies, outside the core.
 
 What to expect in the data:
