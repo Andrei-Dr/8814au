@@ -59,7 +59,12 @@ class Trap(object):
 
     def _profile(self, frame, event, arg):
         if event == 'c_return' and frame.f_code.co_filename in self.files:
-            self._tick(frame, 'after %s()' % getattr(arg, '__name__', arg))
+            what = 'after %s()' % getattr(arg, '__name__', '?')
+            # arg is the function that returned; for a method it holds the object it was called on. This
+            # frame stays alive in the traceback of the interrupt, and must not keep that object alive with it
+            # (a slice of the ring, say): a real interrupt has no such frame.
+            arg = None
+            self._tick(frame, what)
 
     def _enter(self, frame, event, arg):
         if frame.f_code.co_filename not in self.files:

@@ -113,22 +113,31 @@ def _let_go(hold, complain):
     """Unmap and close without a word to the kernel beyond that: what a finalizer, a forked child and a
     failed open do. With both descriptors gone the kernel frees the socket and the ring by itself."""
     try:
-        while hold.views:
-            hold.views.pop().release()
-        if hold.lease is not None:
-            hold.lease.release()
-        if hold.mm is not None:
-            hold.mm.close()
-    except BufferError:
-        pass                            # a consumer still holds a slice: the mapping goes when the slice does
-    hold.lease = hold.mm = None
-    try:
-        hold.backend.close()
+        try:
+            _unmap(hold)
+        except BufferError:
+            pass                        # a consumer still holds a slice: the mapping goes when the slice does
     finally:
-        if complain:
-            warnings.warn('rtl8814au: a capture was never closed; it was closed when the last reference to '
-                          'it went away. Use it in a `with` block, or call close().', ResourceWarning,
-                          stacklevel=2)
+        # whatever cut the unmapping short, an interrupt included: the socket is closed
+        hold.lease = hold.mm = None
+        try:
+            hold.backend.close()
+        finally:
+            if complain:
+                warnings.warn('rtl8814au: a capture was never closed; it was closed when the last reference '
+                              'to it went away. Use it in a `with` block, or call close().', ResourceWarning,
+                              stacklevel=2)
+
+
+def _unmap(hold):
+    # A function of its own because of its loop: CPython 3.12 leaves a while loop's closing jump outside the
+    # handlers of the try block around it, so a loop is never put directly inside a block that cleans up.
+    while hold.views:
+        hold.views.pop().release()
+    if hold.lease is not None:
+        hold.lease.release()
+    if hold.mm is not None:
+        hold.mm.close()
 
 
 def _summed(sums, packets, drops, freezes):

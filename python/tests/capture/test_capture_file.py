@@ -8,6 +8,7 @@ and a capture that was refused leaves no file. The same call on a real ring, bes
 test_capture_real.py.
 """
 import errno
+import itertools
 import os
 import shutil
 import stat
@@ -87,10 +88,10 @@ class Base(unittest.TestCase):
         self.schema, self.components = m.methods['monitor.capture']['result']['schema'], m.schemas
 
     def run_capture(self, fk=None, path=None, format='pcapng', snaplen=None, duration_ms=None, max_frames=None,
-                    max_bytes=None, info=None):
+                    max_bytes=None, info=None, clock=None):
         fk = self.fk if fk is None else fk
         return session._capture(fk, self.path if path is None else path, format, snaplen, duration_ms, max_frames,
-                                max_bytes, info, fk.clock)
+                                max_bytes, info, fk.clock if clock is None else clock)
 
     def returns(self, **kw):
         """run_capture() where it must return: an interrupt that comes out of it fails the test instead of
@@ -466,9 +467,14 @@ class EveryWayOut(Base):
     """One capture of three blocks, interrupted at every call into the kernel, at every line of the engine,
     and at every place where an interrupt can arrive in it (interrupts.py says which those are)."""
 
+    c_clock = False
+
     def scenario(self, fk, path):
         fk.script.extend([arrive(fk, 3), arrive(fk, 4, start=3), lambda: 'idle', arrive(fk, 2, start=7)])
-        return self.run_capture(fk, path, max_frames=9)
+        # with c_clock the clock is C code, as time.monotonic_ns is: a call into it is one more place an
+        # interrupt can arrive
+        clock = itertools.count(10**9, 10**6).__next__ if self.c_clock else None
+        return self.run_capture(fk, path, max_frames=9, duration_ms=60000 if self.c_clock else None, clock=clock)
 
     def check(self, fk, path, outcome, where):
         self.assertFalse(fk.mm is not None and fk.alive, where)
@@ -537,6 +543,10 @@ class EveryWayOut(Base):
         self.sweep('line', 300)
 
     def test_an_interrupt_wherever_one_can_arrive(self):
+        self.sweep('arrival', 150)
+
+    def test_an_interrupt_wherever_one_can_arrive_with_a_clock_in_c(self):
+        self.c_clock = True
         self.sweep('arrival', 150)
 
 

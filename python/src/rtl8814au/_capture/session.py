@@ -59,39 +59,25 @@ def _sample(backend, max_frames, timeout_ms, payload, clock):
     store = 'full' if payload else 'radiotap'
     engine = _impl.engine_info()                # what serves this capture, as it is when the capture opens
     make, cls = _impl.frame_maker()
-    try:
-        ring = Ring(backend, program=bpf.capture_program(backend.linktype, store), clock=clock, **_SAMPLE_RING)
-    except OSError as error:
-        raise _kernel(error) from None
-    started = clock()
-    deadline = started + timeout_ms * _NS_PER_MS
+    program = bpf.capture_program(backend.linktype, store)
     frames = []
-    ended = None
+    ring = None
     try:
-        while ended is None:
-            left = deadline - clock()
-            if left <= 0:
-                ended = 'timeout'
-                break
-            block = ring.next(-(-left // _NS_PER_MS))
-            if block is None:
-                ended = ring.ended                              # iface_down, or None: look at the deadline again
-                continue
-            got = make(block.lease, block.base, ring.block_bytes, 0, max_frames - len(frames), cls)
-            frames += got
-            if len(frames) >= max_frames:
-                ring.release(taken=len(got))                    # the rest of this block was stored and is unread
-                ended = 'max_frames'
-        ring.close()
-    except BaseException as error:
         try:
-            ring.close(drain=False)                             # stop the kernel, free everything, count nothing
-        except Exception:
-            pass                                                # the first error is the one to report
-        if isinstance(error, OSError):
+            ring = Ring(backend, program=program, clock=clock, **_SAMPLE_RING)
+        except OSError as error:
+            raise _kernel(error) from None
+        started = clock()
+        ended = _read(ring, make, cls, frames, max_frames, started + timeout_ms * _NS_PER_MS, clock)
+        ring.close()
+        ran_ms = (clock() - started) // _NS_PER_MS
+    except BaseException as error:
+        if ring is not None:
+            _abandon(ring)
+        if isinstance(error, OSError) and not isinstance(error, CaptureError):
             raise _kernel(error) from None
         raise
-    return SampleResult(frames, CaptureReport.of(ring, ended, (clock() - started) // _NS_PER_MS,
+    return SampleResult(frames, CaptureReport.of(ring, ended, ran_ms,
                                                  sum(1 for frame in frames if frame.cap_len < frame.len),
                                                  sum(1 for frame in frames if frame.rtap is None),
                                                  None, store, engine), payload)
@@ -210,6 +196,25 @@ def _capture(backend, path, format, snaplen, duration_ms, max_frames, max_bytes,
 # A loop never sits directly inside a block that has to clean up. CPython 3.12 leaves the closing jump of a
 # `while` loop outside the handlers of the `try` block around it, and an interrupt that arrives at that jump
 # would pass them by. So each loop is a function of its own, and the call to it is what the block holds.
+
+def _read(ring, make, cls, frames, max_frames, deadline, clock):
+    """Frames of the ring into the list `frames` until it holds max_frames or the deadline passes; returns
+    which."""
+    while True:
+        left = deadline - clock()
+        if left <= 0:
+            return 'timeout'
+        block = ring.next(-(-left // _NS_PER_MS))
+        if block is None:
+            if ring.ended:
+                return ring.ended                               # iface_down
+            continue                                            # nothing came: look at the deadline again
+        got = make(block.lease, block.base, ring.block_bytes, 0, max_frames - len(frames), cls)
+        frames += got
+        if len(frames) >= max_frames:
+            ring.release(taken=len(got))                        # the rest of this block was stored and is unread
+            return 'max_frames'
+
 
 def _write_all(fd, data):
     left = memoryview(data)

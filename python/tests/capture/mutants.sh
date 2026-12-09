@@ -391,7 +391,7 @@ mutant "an interrupted sample does not stop the kernel" _capture/session.py \
 	's/\Qring.close(drain=False)\E/pass/' \
 	test_an_interrupt_closes_the_capture_and_goes_on_up test_sample
 mutant "a socket error leaves sample as an OSError" _capture/session.py \
-	's/        if isinstance\(error, OSError\):\n            raise _kernel\(error\) from None\n        raise\n/        raise\n/' \
+	's/        if isinstance\(error, OSError\) and not isinstance\(error, CaptureError\):\n            raise _kernel\(error\) from None\n        raise\n/        raise\n/' \
 	test_a_socket_error_is_a_capture_error test_sample
 mutant "sample reports no malformed frame" _capture/session.py \
 	's/\Qsum(1 for frame in frames if frame.rtap is None)\E/0/' \

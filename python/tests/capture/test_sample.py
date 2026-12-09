@@ -3,12 +3,14 @@
 """sample(): a bounded read of frames, and the report that says what the kernel stored, what was returned and
 what was left. Against the fake kernel; the same call on a real ring is test_ring_real.py."""
 import errno
+import itertools
 import struct
 import unittest
 
+import interrupts
 from fakekernel import FakeKernel
 from rtl8814au import _capture, _schema, manifest
-from rtl8814au._capture import bpf, session
+from rtl8814au._capture import _py, bpf, frame as framemod, ring as ringmod, session
 from rtl8814au._capture.frame import Frame
 from rtl8814au.errors import CaptureError
 
@@ -151,6 +153,38 @@ class Sample(unittest.TestCase):
             self.run_sample()
         self.assertEqual(caught.exception.reason, 'chain')
         self.assertFalse(self.fk.alive)
+
+
+class EveryWayOut(unittest.TestCase):
+    """One sample, interrupted wherever CPython lets an interrupt in (interrupts.py says where that is). The
+    interrupt goes up, and the capture is closed by then: not later, when the exception is forgotten."""
+    ENGINE = (session.__file__, _py.__file__, ringmod.__file__, framemod.__file__)
+
+    def scenario(self, fk):
+        fk.script.extend([arrive(fk, 5), lambda: 'idle', arrive(fk, 7, start=5), arrive(fk, 9, start=12)])
+        # the clock is C code, as time.monotonic_ns is: a call into it is a place an interrupt can arrive
+        return session._sample(fk, 16, 2000, False, itertools.count(10**9, 10**6).__next__)
+
+    def test_the_scenario_itself(self):
+        fk = FakeKernel()
+        result = self.scenario(fk)
+        self.assertEqual((len(result.frames), result.capture.ended, result.capture.accounting),
+                         (16, 'max_frames', 'exact'))
+        self.assertFalse(fk.alive)
+
+    def test_an_interrupt_wherever_one_can_arrive(self):
+        total = interrupts.places(self.ENGINE, 'arrival', lambda: self.scenario(FakeKernel()))
+        self.assertGreater(total, 100)
+        for n in range(total):
+            fk = FakeKernel()
+            kept = None
+            with interrupts.Trap(self.ENGINE, n, 'arrival') as trap:
+                try:
+                    self.scenario(fk)
+                except KeyboardInterrupt as error:
+                    kept = error                # with its traceback: nothing is freed behind the test's back
+            self.assertIsNotNone(kept, 'place %d (%s): the interrupt did not come out' % (n, trap.fired))
+            self.assertFalse(fk.mm is not None and fk.alive, 'place %d (%s)' % (n, trap.fired))
 
 
 class Arguments(unittest.TestCase):

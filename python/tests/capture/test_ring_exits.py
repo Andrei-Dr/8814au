@@ -16,6 +16,7 @@ import sys
 import unittest
 import warnings
 
+import interrupts
 from fakekernel import FakeKernel, USER, LOSING, TMO
 from rtl8814au._capture import bpf, frame as framemod, ring as ringmod
 from rtl8814au._capture.ring import CaptureForked, Ring
@@ -144,6 +145,32 @@ class BackendCalls(Clean):
     def test_an_error_at_every_call(self):
         # a close() that reports an error has still given the descriptor up, so that one comes after the effect
         self.inject(lambda: OSError(errno.EIO, 'injected'), skip=(('close', 'fail'),))
+
+
+class LetGo(Clean):
+    """What a finalizer, a forked child and a failed open run. Once it has begun, it closes the socket,
+    wherever an interrupt cuts it short."""
+
+    def test_an_interrupt_wherever_one_can_arrive_still_closes_the_socket(self):
+        def held():
+            fk = FakeKernel()
+            ring = open_ring(fk)
+            arrive(fk, 2)()
+            block = ring.next(1000)
+            block.view()
+            block.view()
+            ring._finalizer.detach()            # the test plays the finalizer itself
+            return fk, ring
+        fk, ring = held()
+        total = interrupts.places((ringmod.__file__,), 'arrival', lambda: ringmod._let_go(ring._hold, False))
+        self.assertGreater(total, 6)
+        self.assertTrue(fk.socket_closed and fk.mm.closed)
+        for n in range(1, total):               # place 0 is its own entry: nothing has begun
+            fk, ring = held()
+            with interrupts.Trap((ringmod.__file__,), n, 'arrival') as trap:
+                with self.assertRaises(KeyboardInterrupt):
+                    ringmod._let_go(ring._hold, False)
+            self.assertTrue(fk.socket_closed, 'place %d (%s)' % (n, trap.fired))
 
 
 class Lines(Clean):
