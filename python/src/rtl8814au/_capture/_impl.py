@@ -52,6 +52,29 @@ def helper():
     return mod
 
 
+def frame_maker():
+    """(the function that makes a block's frames, the frame class it makes) for a capture that opens now."""
+    from . import _py
+    from .frame import PyFrame
+    return _py.frames, PyFrame
+
+
+def equivalence():
+    """Do the installed C helper and the pure-Python implementation agree on this box?
+
+    What a conformance run prints before it trusts a capture. Returns {status, inputs, differences, first,
+    verdict}: status is absent (no helper is installed: nothing to compare, and that passes), pass, or fail;
+    verdict is the line to print. It never raises, opens no socket and needs no privilege. It asks about the
+    helper that is installed, so RTL8814AU_FORCE_PY does not change the answer."""
+    if _installed() is None:
+        return {'status': 'absent', 'inputs': 0, 'differences': 0, 'first': None,
+                'verdict': 'c_extension absent: nothing to compare'}
+    # The comparison lands with the helper it compares. Until then an installed helper is not vouched for.
+    return {'status': 'fail', 'inputs': 0, 'differences': 0, 'first': None,
+            'verdict': 'capture broken: a C helper is installed and this version of the SDK cannot compare '
+                       'it with the Python implementation'}
+
+
 def engine_info():
     """The catalog's CaptureEngine: is the helper there, and which implementation does each job."""
     mod = _installed()
