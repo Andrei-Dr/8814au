@@ -237,7 +237,7 @@ Interface names, indexes and the MAC address (`02:00:00:00:00:01`, locally admin
 <!-- examples:begin -->
 <!-- Generated from api/openrpc.json by tools/api-manifest/docs.py --write; rule C6 of make check compares it. -->
 
-**`driver.identity`**: the module of this tree, loaded
+**`driver.identity`**: the module, loaded
 
 ```sh
 python -m rtl8814au driver.identity
@@ -260,7 +260,7 @@ Its `result`:
         "id_vendor": "0bda",
         "speed_mbps": 5000
       },
-      "wiphy": 0
+      "wiphy": 85
     }
   ],
   "capture_engine": {
@@ -270,18 +270,18 @@ Its `result`:
     "parser": "python",
     "writer": "python"
   },
-  "kernel": "6.12.0",
+  "kernel": "6.1.21+",
   "match": "exact",
   "module": {
     "loaded": true,
-    "rtw_api": "1.0+6145f1643d3b",
+    "rtw_api": "1.0+499a6a11d726",
     "srcversion": "0123456789ABCDEF0123456",
     "version": "v5.8.5.1_35583.20191029"
   }
 }
 ```
 
-**`ops.list`**: the read ops, for an unprivileged process (abridged)
+**`ops.list`**: the read ops, for a process without privileges
 
 ```sh
 python -m rtl8814au ops.list --args '{"safety": "read"}'
@@ -294,6 +294,62 @@ Its `result`:
   "ops": [
     {
       "available": true,
+      "name": "driver.identity",
+      "privilege": "none",
+      "reason": null,
+      "safety": "read",
+      "summary": "Which module is loaded and which manifest it was built from: version, srcversion, rtw_api, kernel release, and per adapter its USB identity."
+    },
+    {
+      "available": true,
+      "name": "driver.doctor",
+      "privilege": "none",
+      "reason": null,
+      "safety": "read",
+      "summary": "What this process can do here: its capabilities, the module, the pyroute2 in use, and for each op whether it may run or why not."
+    },
+    {
+      "available": true,
+      "name": "ops.list",
+      "privilege": "none",
+      "reason": null,
+      "safety": "read",
+      "summary": "Every op of this catalog with its safety class, privilege and, against the loaded module and this process, available true or the reason it is not."
+    },
+    {
+      "available": true,
+      "name": "manifest.get",
+      "privilege": "none",
+      "reason": null,
+      "safety": "read",
+      "summary": "The manifest the SDK carries: its API id and versions, or one of its files (params, counters, nl80211, radiotap, catalog)."
+    },
+    {
+      "available": true,
+      "name": "adapter.list",
+      "privilege": "none",
+      "reason": null,
+      "safety": "read",
+      "summary": "The wiphys bound to this driver, each with its interfaces; wiphys of other drivers are counted, not described."
+    },
+    {
+      "available": true,
+      "name": "adapter.capabilities",
+      "privilege": "none",
+      "reason": null,
+      "safety": "read",
+      "summary": "What the loaded module tells cfg80211 about one adapter (split wiphy dump): interface types, commands, ciphers, feature flags, bands and channels, combinations, limits."
+    },
+    {
+      "available": true,
+      "name": "iface.list",
+      "privilege": "none",
+      "reason": null,
+      "safety": "read",
+      "summary": "The network interfaces of this driver's adapters: name, index, wiphy, type, MAC."
+    },
+    {
+      "available": true,
       "name": "iface.info",
       "privilege": "none",
       "reason": null,
@@ -301,44 +357,76 @@ Its `result`:
       "summary": "One interface: type, MAC, operating frequency and width, TX power level, link state."
     },
     {
+      "available": true,
+      "name": "counters.read",
+      "privilege": "none",
+      "reason": null,
+      "safety": "read",
+      "summary": "The driver's ethtool -S counters of an interface, each with kind, scope, unit and domain from the manifest, and the epoch they count in."
+    },
+    {
+      "available": true,
+      "name": "params.read",
+      "privilege": "none",
+      "reason": null,
+      "safety": "read",
+      "summary": "The module parameters of the loaded module as /sys/module/MODULE/parameters shows them, with type, perm, live, read_after_load, default and text from the manifest."
+    },
+    {
+      "available": true,
+      "name": "monitor.profile",
+      "privilege": "none",
+      "reason": null,
+      "safety": "read",
+      "summary": "The capture profile of an interface: which monitor flags the driver honors, which are active, and which radiotap fields this build always, sometimes and never delivers on receive, and honors on injection."
+    },
+    {
       "available": false,
       "name": "monitor.sample",
       "privilege": "CAP_NET_RAW",
-      "reason": "needs CAP_NET_RAW",
+      "reason": "this process lacks CAP_NET_RAW",
       "safety": "read",
-      "summary": "Read a bounded number of frames from a monitor interface and return each one's radiotap fields as parsed against the manifest, with the kernel's receive timestamp; the raw header and 802.11 bytes on request."
+      "summary": "Read a bounded number of frames from a monitor interface and return each one's radiotap fields as parsed against the manifest, with the kernel's receive timestamp; the raw header and 802.11 bytes on request; a capture report says how the capture ended, what the kernel stored and dropped, and which engine ran."
+    },
+    {
+      "available": false,
+      "name": "monitor.capture",
+      "privilege": "CAP_NET_RAW",
+      "reason": "not implemented in this SDK build: the catalog lists it ahead of its code (api/pending.json); nothing was sent",
+      "safety": "read",
+      "summary": "Capture frames from a monitor interface into a new pcap or pcapng file until a bound is reached (a duration, a frame count or a file size; at least one is required), and return what was written with the capture report. The frames go from the kernel's ring to the file unparsed; a pcapng file names the module that captured it (rtw_api, srcversion, capture profile) in its interface block."
     }
   ]
 }
 ```
 
-**`iface.info`**: a monitor interface on channel 36 at 80 MHz
+**`iface.info`**: a monitor interface
 
 ```sh
-python -m rtl8814au iface.info --args '{"ifname": "wlan1"}'
+python -m rtl8814au iface.info --args '{"ifname": "wlan0"}'
 ```
 
 Its `result`:
 
 ```json
 {
-  "center_freq1": 5210,
-  "freq": 5180,
-  "ifindex": 4,
-  "ifname": "wlan1",
+  "center_freq1": 2437,
+  "freq": 2437,
+  "ifindex": 152,
+  "ifname": "wlan0",
   "iftype": "monitor",
   "mac": "02:00:00:00:00:01",
-  "tx_power_mbm": 2000,
+  "tx_power_mbm": 1800,
   "up": true,
-  "width": 80,
-  "wiphy": 0
+  "width": "20_noht",
+  "wiphy": 85
 }
 ```
 
-**`counters.read`**: two counters (abridged)
+**`counters.read`**: the counters of an interface
 
 ```sh
-python -m rtl8814au counters.read --args '{"ifname": "wlan1"}'
+python -m rtl8814au counters.read --args '{"ifname": "wlan0"}'
 ```
 
 Its `result`:
@@ -347,38 +435,46 @@ Its `result`:
 {
   "counters": [
     {
-      "domain": "air",
-      "kind": "counter",
-      "name": "rx_skip_crc_err",
-      "scope": "interface",
-      "unit": "frames",
-      "value": 1532
+      "domain": null,
+      "kind": null,
+      "name": "rx_drop_agg_chain",
+      "scope": null,
+      "unit": null,
+      "value": 1
     },
     {
-      "domain": "usb",
-      "kind": "counter",
-      "name": "rx_urb_bad_len",
-      "scope": "device",
-      "unit": "events",
-      "value": 0
+      "domain": null,
+      "kind": null,
+      "name": "rx_skip_crc_err",
+      "scope": null,
+      "unit": null,
+      "value": 2
+    },
+    {
+      "domain": null,
+      "kind": null,
+      "name": "tx_acked",
+      "scope": null,
+      "unit": null,
+      "value": 3
     }
   ],
   "epoch": {
     "boot_id": "00000000-0000-4000-8000-000000000000",
-    "ifindex": 4,
-    "rtw_api": "1.0+6145f1643d3b",
+    "ifindex": 152,
+    "rtw_api": "1.0+499a6a11d726",
     "srcversion": "0123456789ABCDEF0123456",
     "usb_devnum": 3
   },
   "labeled": true,
-  "read_from": "wlan1"
+  "read_from": "wlan0"
 }
 ```
 
-**`monitor.profile`**: a build that reads fcsfail, the interface asked for it (radiotap abridged)
+**`monitor.profile`**: the module of this tree
 
 ```sh
-python -m rtl8814au monitor.profile --args '{"ifname": "wlan1"}'
+python -m rtl8814au monitor.profile --args '{"ifname": "wlan0"}'
 ```
 
 Its `result`:
@@ -386,8 +482,8 @@ Its `result`:
 ```json
 {
   "active": {
-    "fcsfail_if": true,
-    "fcsfail_vif": false
+    "fcsfail_if": "unknown",
+    "fcsfail_vif": "unknown"
   },
   "capture_engine": {
     "c_extension": "absent",
@@ -399,22 +495,48 @@ Its `result`:
   "flags": {
     "active": "refused",
     "control": "accepted_ignored",
-    "cook": "accepted_ignored",
-    "fcsfail": "honored",
-    "otherbss": "accepted_ignored",
+    "cook_frames": "accepted_ignored",
+    "fcsfail": "accepted_ignored",
+    "other_bss": "accepted_ignored",
     "plcpfail": "accepted_ignored"
   },
   "radiotap_rx": {
     "always": [
+      "it_len",
       "flags",
+      "fcs_included",
+      "fcs_ok",
+      "wep",
+      "frag",
       "freq",
       "band",
+      "modulation",
       "rx_flags"
     ],
     "conditional": [
       {
+        "condition": "in->rate <= RTW_RTAP_RATE_OFDM_LAST",
+        "field": "rate_kbps"
+      },
+      {
+        "condition": "in->rate >= RTW_RTAP_RATE_HT_FIRST && in->rate <= RTW_RTAP_RATE_HT_LAST",
+        "field": "mcs"
+      },
+      {
+        "condition": "in->rate >= RTW_RTAP_RATE_VHT_FIRST && in->rate <= RTW_RTAP_RATE_VHT_LAST",
+        "field": "vht"
+      },
+      {
         "condition": "in->have_signal",
         "field": "signal_dbm"
+      },
+      {
+        "condition": "!chains",
+        "field": "antenna"
+      },
+      {
+        "condition": "per-chain words present",
+        "field": "chains"
       },
       {
         "condition": "in->in_ampdu",
@@ -438,10 +560,10 @@ Its `result`:
 }
 ```
 
-**`monitor.profile`**: a module that reports no rtw_api (abridged)
+**`monitor.profile`**: a module that reports no rtw_api
 
 ```sh
-python -m rtl8814au monitor.profile --args '{"ifname": "wlan1"}'
+python -m rtl8814au monitor.profile --args '{"ifname": "wlan0"}'
 ```
 
 Its `result`:
@@ -460,48 +582,95 @@ Its `result`:
     "writer": "python"
   },
   "flags": {
-    "active": "unknown",
+    "active": "refused",
     "control": "unknown",
-    "cook": "unknown",
+    "cook_frames": "unknown",
     "fcsfail": "unknown",
-    "otherbss": "unknown",
+    "other_bss": "unknown",
     "plcpfail": "unknown"
   },
   "radiotap_rx": {
-    "always": [],
-    "conditional": [],
+    "always": [
+      "it_len",
+      "flags",
+      "fcs_included",
+      "fcs_ok",
+      "wep",
+      "frag",
+      "freq",
+      "band",
+      "modulation",
+      "rx_flags"
+    ],
+    "conditional": [
+      {
+        "condition": "in->rate <= RTW_RTAP_RATE_OFDM_LAST",
+        "field": "rate_kbps"
+      },
+      {
+        "condition": "in->rate >= RTW_RTAP_RATE_HT_FIRST && in->rate <= RTW_RTAP_RATE_HT_LAST",
+        "field": "mcs"
+      },
+      {
+        "condition": "in->rate >= RTW_RTAP_RATE_VHT_FIRST && in->rate <= RTW_RTAP_RATE_VHT_LAST",
+        "field": "vht"
+      },
+      {
+        "condition": "in->have_signal",
+        "field": "signal_dbm"
+      },
+      {
+        "condition": "!chains",
+        "field": "antenna"
+      },
+      {
+        "condition": "per-chain words present",
+        "field": "chains"
+      },
+      {
+        "condition": "in->in_ampdu",
+        "field": "ampdu_ref"
+      }
+    ],
     "never": []
   },
   "radiotap_tx": {
-    "fields": []
+    "fields": [
+      "flags",
+      "tx_flags",
+      "data_retries",
+      "rate",
+      "mcs",
+      "vht"
+    ]
   },
   "tsft": "absent",
   "tx_status": "absent"
 }
 ```
 
-**`iface.set_type`**: make it a monitor interface (link down first)
+**`iface.set_type`**: make a station interface a monitor (its link down first)
 
 ```sh
-python -m rtl8814au iface.set_type --allow disruptive --args '{"ifname": "wlan1", "iftype": "monitor"}'
+python -m rtl8814au iface.set_type --allow disruptive --args '{"ifname": "wlan0", "iftype": "monitor"}'
 ```
 
 Its `result`:
 
 ```json
 {
-  "ifindex": 4,
-  "ifname": "wlan1",
+  "ifindex": 152,
+  "ifname": "wlan0",
   "iftype": "monitor",
   "mac": "02:00:00:00:00:01",
-  "wiphy": 0
+  "wiphy": 85
 }
 ```
 
-**`iface.set_channel`**: channel 36 at 80 MHz
+**`iface.set_channel`**: the widest width the adapter offers, on its first free channel of that band
 
 ```sh
-python -m rtl8814au iface.set_channel --args '{"freq": 5180, "ifname": "wlan1", "width": 80}'
+python -m rtl8814au iface.set_channel --args '{"freq": 5180, "ifname": "wlan0", "width": 80}'
 ```
 
 Its `result`:
@@ -510,15 +679,15 @@ Its `result`:
 {
   "center_freq1": 5210,
   "freq": 5180,
-  "ifname": "wlan1",
+  "ifname": "wlan0",
   "width": 80
 }
 ```
 
-**`iface.set_channel`**: on a station interface: refused, nothing sent
+**`iface.set_channel`**: a frequency the adapter does not list
 
 ```sh
-python -m rtl8814au iface.set_channel --args '{"freq": 5180, "ifname": "wlan1", "width": 80}'
+python -m rtl8814au iface.set_channel --args '{"freq": 5181, "ifname": "wlan0", "width": 20}'
 ```
 
 Refused, nothing sent; the error envelope (abridged):
@@ -526,18 +695,37 @@ Refused, nothing sent; the error envelope (abridged):
 ```json
 {
   "error": {
-    "code": "wrong_state",
-    "hint": "make it a monitor interface first with iface.set_type {\"ifname\": \"wlan1\", \"iftype\": \"monitor\"}, which is disruptive: allow=['disruptive'] (--allow disruptive)"
+    "code": "invalid_argument",
+    "hint": "its channels now (adapter.capabilities): 2ghz: 2412, 2417, 2422, 2427, 2432, 2437, 2442, 2447, 2452, 2457, 2462, 2467, 2472, 2484; 5ghz: 5180, 5200, 5220, 5240, 5260, 5280, 5300, 5320, 5500, 5520, 5540, 5560, 5580, 5600, 5620, 5640, 5660, 5680, 5700, 5720, 5745, 5765, 5785, 5805, 5825, 5845, 5865, 5885"
   },
   "ok": false,
   "op": "iface.set_channel"
 }
 ```
 
-**`iface.set_channel`**: a monitor interface whose link is down: refused, nothing sent
+**`iface.set_channel`**: a width wider than the band offers
 
 ```sh
-python -m rtl8814au iface.set_channel --args '{"freq": 5180, "ifname": "wlan1", "width": 80}'
+python -m rtl8814au iface.set_channel --args '{"freq": 5180, "ifname": "wlan0", "width": 160}'
+```
+
+Refused, nothing sent; the error envelope (abridged):
+
+```json
+{
+  "error": {
+    "code": "invalid_argument",
+    "hint": "it offers 20, 40, 80 MHz there"
+  },
+  "ok": false,
+  "op": "iface.set_channel"
+}
+```
+
+**`iface.set_channel`**: on a station interface
+
+```sh
+python -m rtl8814au iface.set_channel --args '{"freq": 5180, "ifname": "wlan0", "width": 80}'
 ```
 
 Refused, nothing sent; the error envelope (abridged):
@@ -546,7 +734,26 @@ Refused, nothing sent; the error envelope (abridged):
 {
   "error": {
     "code": "wrong_state",
-    "hint": "bring wlan1 up first with link.set_state {\"ifname\": \"wlan1\", \"up\": true}, which is disruptive: allow=['disruptive'] (--allow disruptive)"
+    "hint": "make it a monitor interface first with iface.set_type {\"ifname\": \"wlan0\", \"iftype\": \"monitor\"}, which is disruptive: allow=['disruptive'] (--allow disruptive)"
+  },
+  "ok": false,
+  "op": "iface.set_channel"
+}
+```
+
+**`iface.set_channel`**: a monitor interface whose link is down
+
+```sh
+python -m rtl8814au iface.set_channel --args '{"freq": 5180, "ifname": "wlan0", "width": 80}'
+```
+
+Refused, nothing sent; the error envelope (abridged):
+
+```json
+{
+  "error": {
+    "code": "wrong_state",
+    "hint": "bring wlan0 up first with link.set_state {\"ifname\": \"wlan0\", \"up\": true}, which is disruptive: allow=['disruptive'] (--allow disruptive)"
   },
   "ok": false,
   "op": "iface.set_channel"
@@ -556,28 +763,7 @@ Refused, nothing sent; the error envelope (abridged):
 **`iface.set_monitor_flags`**: ask for frames with a bad FCS
 
 ```sh
-python -m rtl8814au iface.set_monitor_flags --args '{"flags": ["fcsfail"], "ifname": "wlan1"}'
-```
-
-Its `result`:
-
-```json
-{
-  "active": {
-    "fcsfail_if": true,
-    "fcsfail_vif": false
-  },
-  "flags": [
-    "fcsfail"
-  ],
-  "ifname": "wlan1"
-}
-```
-
-**`iface.set_monitor_flags`**: on a station interface: refused, nothing sent
-
-```sh
-python -m rtl8814au iface.set_monitor_flags --args '{"flags": ["fcsfail"], "ifname": "wlan1"}'
+python -m rtl8814au iface.set_monitor_flags --args '{"flags": ["fcsfail"], "ifname": "wlan0"}'
 ```
 
 Refused, nothing sent; the error envelope (abridged):
@@ -585,98 +771,18 @@ Refused, nothing sent; the error envelope (abridged):
 ```json
 {
   "error": {
-    "code": "wrong_state",
-    "hint": "make it a monitor interface first with iface.set_type {\"ifname\": \"wlan1\", \"iftype\": \"monitor\"}, which is disruptive: allow=['disruptive'] (--allow disruptive)"
+    "code": "unsupported",
+    "hint": "monitor.profile and ops.list show what holds"
   },
   "ok": false,
   "op": "iface.set_monitor_flags"
 }
 ```
 
-**`monitor.sample`**: one frame with a bad FCS on a monitor interface
+**`iface.set_monitor_flags`**: clear the flags of a station interface
 
 ```sh
-python -m rtl8814au monitor.sample --args '{"ifname": "wlan1", "max_frames": 1, "wait_ms": 1000}'
-```
-
-Its `result`:
-
-```json
-{
-  "capture": {
-    "accounting": "exact",
-    "cut": 1,
-    "duration_ms": 38,
-    "ended": "max_frames",
-    "engine": {
-      "c_extension": "absent",
-      "c_extension_version": null,
-      "harvest": "python",
-      "parser": "python",
-      "writer": "python"
-    },
-    "filter": null,
-    "frames_returned": 1,
-    "frames_unread": 0,
-    "kernel_dropped": 0,
-    "kernel_stored": 1,
-    "malformed": 0,
-    "ring": {
-      "block_bytes": 65536,
-      "blocks": 4,
-      "retire_ms": 25
-    },
-    "ring_freezes": 0,
-    "snaplen": "radiotap"
-  },
-  "frames": [
-    {
-      "cap_len": 36,
-      "len": 1586,
-      "rtap": {
-        "ampdu_ref": 7,
-        "antenna": null,
-        "band": "5ghz",
-        "chains": [
-          {
-            "antenna": 0,
-            "signal_dbm": -50
-          },
-          {
-            "antenna": 1,
-            "signal_dbm": -52
-          }
-        ],
-        "fcs_included": true,
-        "fcs_ok": false,
-        "flags": 80,
-        "frag": false,
-        "freq": 5180,
-        "it_len": 36,
-        "mcs": null,
-        "modulation": "dyn",
-        "rate_kbps": null,
-        "rx_flags": 0,
-        "signal_dbm": -48,
-        "vht": {
-          "bw": 80,
-          "mcs": 9,
-          "nss": 2,
-          "sgi": false
-        },
-        "wep": false
-      },
-      "ts_ns": 1765238400123456789,
-      "ts_source": "kernel-rx"
-    }
-  ]
-}
-```
-
-**`monitor.sample`**: on a station interface: refused, nothing sent
-
-```sh
-python -m rtl8814au monitor.sample --args '{"ifname": "wlan1"}'
+python -m rtl8814au iface.set_monitor_flags --args '{"flags": [], "ifname": "wlan0"}'
 ```
 
 Refused, nothing sent; the error envelope (abridged):
@@ -685,7 +791,26 @@ Refused, nothing sent; the error envelope (abridged):
 {
   "error": {
     "code": "wrong_state",
-    "hint": "make it a monitor interface first with iface.set_type {\"ifname\": \"wlan1\", \"iftype\": \"monitor\"}, which is disruptive: allow=['disruptive'] (--allow disruptive)"
+    "hint": "make it a monitor interface first with iface.set_type {\"ifname\": \"wlan0\", \"iftype\": \"monitor\"}, which is disruptive: allow=['disruptive'] (--allow disruptive)"
+  },
+  "ok": false,
+  "op": "iface.set_monitor_flags"
+}
+```
+
+**`monitor.sample`**: on a station interface
+
+```sh
+python -m rtl8814au monitor.sample --args '{"ifname": "wlan0"}'
+```
+
+Refused, nothing sent; the error envelope (abridged):
+
+```json
+{
+  "error": {
+    "code": "wrong_state",
+    "hint": "make it a monitor interface first with iface.set_type {\"ifname\": \"wlan0\", \"iftype\": \"monitor\"}, which is disruptive: allow=['disruptive'] (--allow disruptive)"
   },
   "ok": false,
   "op": "monitor.sample"
@@ -707,7 +832,7 @@ Its `result`:
 }
 ```
 
-**`iface.del`**: it is already gone (changed false)
+**`iface.del`**: it is already gone
 
 ```sh
 python -m rtl8814au iface.del --allow disruptive --args '{"ifname": "mon0"}'
