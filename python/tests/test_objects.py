@@ -216,6 +216,16 @@ def test_call_returns_the_envelope():
     assert env['ok'] is True and env['changed'] is True and len(t.sent) == 1
 
 
+@pytest.mark.parametrize('allow', [5, None, object(), {'disruptive': 1}, {'disruptive'}])
+def test_an_allow_that_is_no_class_name_or_list_of_them_is_an_invalid_argument_not_a_crash(allow):
+    c, t = real(fake.world(iftype='station'))
+    env = c.call('iface.set_type', {'ifname': 'wlan0', 'iftype': 'monitor'}, allow=allow)
+    assert env['ok'] is False and env['error']['code'] == 'invalid_argument' and 'allow' in env['error']['message']
+    with pytest.raises(rtl8814au.InvalidArgument):
+        rtl8814au.Interface('wlan0', client=c).set_type('monitor', allow=allow)
+    assert t.sent == []
+
+
 def test_objects_of_the_default_client_compare_equal():
     assert rtl8814au.Interface('wlan0') == rtl8814au.Interface('wlan0', client=rtl8814au.client())
     assert rtl8814au.Interface('wlan0') != rtl8814au.Interface('wlan0', client=rtl8814au.Client(Recorder()))

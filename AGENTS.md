@@ -35,8 +35,7 @@ works by. The full reference of every op is [docs/API.md](docs/API.md), generate
 6. **Never shell out.** Do not run or parse `iw`, `iwconfig`, `iwpriv` or `ethtool`, and do not read
    `/proc/net/rtl8814au`. The SDK covers what they did, with types; `/proc` and the private ioctls are debug
    surfaces that the default build does not even compile.
-7. **Ask for the privilege the op names.** Reads need none, except `monitor.sample` and `monitor.capture`
-   (`CAP_NET_RAW`); writes need `CAP_NET_ADMIN`, and `params.set` (a sysfs write) root. `driver.doctor` says what this process has. See [docs/sdk/privileges.md](docs/sdk/privileges.md).
+7. **Ask for the privilege the op names.** Reads need none, except `monitor.sample` (`CAP_NET_RAW`); writes need `CAP_NET_ADMIN`, and `params.set` (a sysfs write) root. `driver.doctor` says what this process has. See [docs/sdk/privileges.md](docs/sdk/privileges.md).
 8. **No op works on the side.** An op does what its name says and never changes another state to make itself
    possible. When the interface is not in the state an op needs (its `x-preconditions`, for example a monitor
    interface for `iface.set_channel`, `iface.set_monitor_flags` and `monitor.sample`), the op is refused with
@@ -146,8 +145,7 @@ a header name its layout; the rule runs once per layout and is remembered, so ea
 unpack, and a field is decoded only when read. An optional compiled helper (built for the CPython stable ABI, used
 when its wheel or a compiler was available at install time) reads the capture ring, writes files, and applies the
 offsets the rule computed; it has no radiotap rule of its own. `driver.identity` and `monitor.profile` carry
-`capture_engine`, and the capture report of `monitor.sample` and `monitor.capture` carries the same object as
-`capture.engine`:
+`capture_engine`, and the capture report of `monitor.sample` carries the same object as `capture.engine`:
 
 - `c_extension`: `present`, `absent`, or `present-but-disabled` (installed, and turned off with
   `RTL8814AU_FORCE_PY=1`); `c_extension_version` is the helper's version, `null` without one;
@@ -164,29 +162,25 @@ When it matters to you:
 - **In bug reports.** Include the whole `capture_engine` object with any report about captured data.
 
 The fallback is always the SDK's own Python code. Third-party libraries (scapy, dpkt) are never the fallback
-and never sit inside the core. Adapters for them are planned as optional extras; until then, capture to a file
-or sample with `payload: true` and hand them the raw bytes yourself.
+and never sit inside the core. Adapters for them are planned as optional extras; until then, sample with
+`payload: true` and hand them the raw bytes yourself, or capture to a file with another tool next to the SDK
+(see "Next to other capture tools" in [docs/sdk/monitor.md](docs/sdk/monitor.md)).
 
 ## Capturing frames
 
-Three ways, all in the calling process (no tcpdump, tshark or Kismet behind them), all needing `CAP_NET_RAW` and
-a monitor interface (`wrong_state` otherwise, naming `iface.set_type`):
+One op reads frames in this release: `monitor.sample`, in the calling process (no tcpdump, tshark or Kismet
+behind it). It needs `CAP_NET_RAW` and a monitor interface that is up (`wrong_state` otherwise, naming
+`iface.set_type` or `link.set_state`), and returns a few frames in the result, to look at fields, bounded by
+`max_frames` and `wait_ms`.
 
-- `monitor.sample`: a few frames returned in the result, to look at fields. Bounded by `max_frames` and
-  `wait_ms`.
-- `monitor.capture`: frames written to a pcap or pcapng file, for an agent or a script that wants a capture
-  without handling frames itself. Give at least one bound (`duration_ms`, `max_frames`, `max_bytes`); `snaplen`
-  cuts frames in the kernel (absent: whole frames). `path` must be absolute and must not exist: the op never
-  overwrites a file, so it is not idempotent (each call makes a new file). The result names the file, the
-  frames and bytes written, and the capture report.
-- The Python streaming API, for programs that handle every frame as it arrives: a capture opened on the
-  interface and read as an iterator of frames, ended by its bounds or by stopping it. It is not a catalog op and
-  is not exported as a tool; its docstrings are its reference.
+`monitor.capture` (frames written to a new pcap or pcapng file) is in the catalog as pending: this release has
+no method or tool for it, and a call answers `unavailable` with nothing opened. Its catalog entry is the contract
+it will keep. The SDK has no public API that streams frames to a program.
 
 Every capture report says how the capture ended and whether its frame accounting is exact, including frames the
 kernel dropped because the ring was full. Read `capture.kernel_dropped` before trusting a frame count.
 
-Reading those files with `tcpdump` or `tshark` on Debian 11 or Raspberry Pi OS 11 (libpcap 1.10.0): that libpcap
+Reading capture files with `tcpdump` or `tshark` on Debian 11 or Raspberry Pi OS 11 (libpcap 1.10.0): that libpcap
 cannot compile a filter of the form `type T subtype NAME`. `tcpdump 'type mgt subtype beacon'` stops with
 "unknown 802.11 type" and exit status 1 before it reads a frame; libpcap 1.10.1 fixed it. Write `subtype beacon`
 (or `type mgt and subtype beacon`), and check a tool's exit status and stderr before trusting a count from it, or
