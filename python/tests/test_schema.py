@@ -52,3 +52,18 @@ def test_every_catalog_schema_uses_only_checked_keywords():
         _schema.validate(None, meth['result']['schema'], m.schemas)
     for s in m.schemas.values():
         _schema.validate(None, s, m.schemas)
+
+
+BOUNDED = {'params': [
+    {'name': 'ifname', 'required': True, 'schema': {'type': 'string'}},
+    {'name': 'max_frames', 'required': False, 'schema': {'type': 'integer', 'minimum': 1}},
+    {'name': 'duration_ms', 'required': False, 'schema': {'type': 'integer', 'minimum': 1}},
+], 'x-params-any-of': [['max_frames', 'duration_ms']]}
+
+
+def test_a_call_gives_at_least_one_param_of_each_any_of_group():
+    _, errs = _schema.bind_params(BOUNDED, {'ifname': 'wlan1'}, COMP)
+    assert errs == ['$: give at least one of max_frames, duration_ms']
+    for one in ({'max_frames': 5}, {'duration_ms': 100}, {'max_frames': 5, 'duration_ms': 100}):
+        out, errs = _schema.bind_params(BOUNDED, dict(one, ifname='wlan1'), COMP)
+        assert errs == [] and out['ifname'] == 'wlan1'

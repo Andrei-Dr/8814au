@@ -103,7 +103,8 @@ def validate(v, schema, components, path='$'):
 
 def bind_params(method, args, components):
     """Check ARGS (a dict) against METHOD's params: unknown names, missing required ones, each
-    schema; defaults filled in. Returns (bound args, errors)."""
+    schema, and at least one given param of every x-params-any-of group (a default does not count);
+    defaults filled in. Returns (bound args, errors)."""
     if args is None:
         args = {}
     if not isinstance(args, dict):
@@ -128,4 +129,7 @@ def bind_params(method, args, components):
                 out[name] = d['default']
             else:
                 out[name] = None
+    for group in method.get('x-params-any-of', []):
+        if not any(name in args for name in group):
+            errs.append('$: give at least one of %s' % ', '.join(group))
     return out, errs
