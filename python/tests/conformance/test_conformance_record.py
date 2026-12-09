@@ -222,6 +222,35 @@ class Record(unittest.TestCase):
         for bad in ('SERIAL123', '1-1.2', 'riggy', '"DE"'):
             self.assertNotIn(bad, blob)
 
+    def test_the_parameters_that_name_a_region_are_dropped(self):
+        # rtw_channel_plan (a plan's ID) and rtw_dfs_region_domain (FCC, MKK or ETSI) name the region the module was
+        # loaded for, as the plan rows do: their values never reach the snapshot, in no form, set or not; the
+        # golden keeps their names and counts the drops
+        for n, v in (('rtw_channel_plan', '52'), ('rtw_dfs_region_domain', '3')):
+            with open(os.path.join(self.root, 'sys/module/8814au/parameters', n), 'w') as f:
+                f.write(v + '\n')
+        out, golden = os.path.join(self.tmp.name, 'out2'), os.path.join(self.tmp.name, 'g2.json')
+        said = io.StringIO()
+        rc = record.main(['--out', out, '--golden', golden], genl=FakeGenl(), fs=RealFS(self.root), stdout=said,
+                         ethtool=lambda ifname: (['tx_acked'], [1]))
+        self.assertEqual(rc, 0)
+        with open(os.path.join(out, 'files', 'sysfs_files.json')) as f:
+            self.assertEqual(sorted(json.load(f)['parameters']),
+                             ['rtw_country_code', 'rtw_hold', 'rtw_initmac', 'rtw_led_ctrl'])
+        with open(golden) as f:
+            g = json.load(f)
+        self.assertEqual(g['params'], ['rtw_channel_plan', 'rtw_country_code', 'rtw_dfs_region_domain', 'rtw_hold',
+                                       'rtw_initmac', 'rtw_led_ctrl'])
+        self.assertEqual((g['dropped'].get('parameters.rtw_channel_plan'),
+                          g['dropped'].get('parameters.rtw_dfs_region_domain')), (1, 1))
+        self.assertIn('parameters.rtw_channel_plan x1', said.getvalue())
+
+    def test_the_region_parameters_are_the_catalogs(self):
+        # named by the driver's parameters as the manifest has them: a rename fails here, never leaks a value
+        from rtl8814au.manifest import load
+        names = set(p['name'] for p in load().params['params'])
+        self.assertTrue(record.REGION_PARAMS and set(record.REGION_PARAMS) <= names, record.REGION_PARAMS)
+
     def test_golden_has_names_never_values(self):
         with open(self.golden) as f:
             g = json.load(f)

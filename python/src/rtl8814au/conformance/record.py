@@ -107,6 +107,9 @@ SECOND_VIF = 'rtwconf1'
 REG_WAIT_S, REG_POLL_S, REG_SETTLE_S = 5.0, 0.1, 2.0
 # a reg_country row naming neither the country chosen nor 00: 'ZZ' (a code ISO 3166 leaves to users, no country)
 REG_COUNTRY_SCRUBBED = ord('Z') * 256 + ord('Z')
+# the module parameters whose value names the region the module was loaded for (api/params.json: a channel plan's
+# ID; FCC, MKK or ETSI): never written, in no form, set or not; the golden keeps their names
+REGION_PARAMS = ('rtw_channel_plan', 'rtw_dfs_region_domain')
 # hint latency (reg_latency.json, what reg.set's SETTLE_S / ROWS_WAIT_S are set from): from a hint's ACK, GET_REG and
 # the plan rows read every LAT_POLL_S until the domain is in force (at most REG_WAIT_S) and the rows moved (at most
 # LAT_ROWS_WINDOW_S after that, 2.5 times reg.set's ROWS_WAIT_S, so that a tail past it is seen); --rounds repeats
@@ -860,15 +863,22 @@ class Recorder(object):
         """What the SDK reads from the kernel's files about the module and the adapter, for the fake's world: the
         module's name, version and srcversion, its parameters' values (scrubbed), the adapter's USB ids and speed
         (USB_ATTRS of the USB device above the wiphy's interface, nothing else of it: never its serial or bus
-        path), and the kernel release. No host name, boot id or uid is read."""
+        path), and the kernel release. No host name, boot id or uid is read. REGION_PARAMS are dropped, and counted
+        as the scrubber's drops are."""
         phy = os.path.basename(self.ctx.realpath('sys/class/net/%s/phy80211' % ifname) or '')
         if not phy:
             raise SystemExit('%s has no wiphy (no phy80211 in sysfs)' % ifname)
+        params = {}
+        for n in self.ctx.listdir(SYS_MOD + '/parameters'):
+            if n in REGION_PARAMS:
+                self.scrubber._drop('parameters', n)
+            else:
+                params[n] = self._param(n)
         return {
             'fixture': 'sysfs_files', 'source': 'recorded', 'kernel': self.kernel,
             'module': {'name': MODULE, 'version': self.ctx.read(SYS_MOD + '/version'),
                        'srcversion': self.ctx.read(SYS_MOD + '/srcversion')},
-            'parameters': dict((n, self._param(n)) for n in self.ctx.listdir(SYS_MOD + '/parameters')),
+            'parameters': params,
             'usb': dict((a, self.ctx.read('sys/class/ieee80211/%s/device/../%s' % (phy, a))) for a in USB_ATTRS),
             'osrelease': self.ctx.read('proc/sys/kernel/osrelease'),
         }
@@ -1044,8 +1054,10 @@ def main(argv=None, genl=None, fs=None, ethtool=None, stdout=None, euid=None, rt
         ifname = a.ifname or adapter_ifname(r.ctx)
         if not ifname:
             raise SystemExit('no interface of an 8814au adapter for the ethtool names (--ifname)')
+        # the snapshot first: the golden counts what it dropped
+        files = r.files(ifname)
         write_json(a.golden, r.golden(fixtures, ifname))
-        for sub, fx in (('ethtool', r.ethtool_values), ('files', r.files(ifname))):
+        for sub, fx in (('ethtool', r.ethtool_values), ('files', files)):
             os.makedirs(os.path.join(a.out, sub), exist_ok=True)
             write_json(os.path.join(a.out, sub, fx['fixture'] + '.json'), fx)
     if a.regulatory:
