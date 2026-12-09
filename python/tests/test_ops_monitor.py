@@ -67,3 +67,13 @@ def test_a_module_of_another_api_major_is_described_as_unknown():
     assert env['result']['labeled'] is False and any('MAJOR' in w for w in env['warnings'])
     env = c.call('params.read', {})
     assert env['result']['labeled'] is False and any('MAJOR' in w for w in env['warnings'])
+
+
+def test_tsft_follows_the_radiotap_facts(monkeypatch):
+    # tsft is present exactly when the driver's builder writes the TSFT field (api/radiotap.json)
+    c, _ = caller(monitor_world())
+    assert valid(c.call('monitor.profile', {'ifname': 'wlan0'}))['tsft'] == 'absent'
+    rt = dict(M.radiotap, rx=dict(M.radiotap['rx'], fields=M.radiotap['rx']['fields'] + [
+        {'field': 'tsft', 'word': 'common', 'when': 'always'}]))
+    monkeypatch.setattr(M, 'radiotap', rt)
+    assert c.call('monitor.profile', {'ifname': 'wlan0'})['result']['tsft'] == 'present'

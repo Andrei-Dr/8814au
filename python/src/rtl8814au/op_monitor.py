@@ -56,6 +56,8 @@ def monitor_profile(ctx, ifname):
     m = ctx.manifest
     _, active = _gauges(ctx, i)
     return {'flags': _flags(ctx, i['wiphy']), 'active': active, 'radiotap_rx': _radiotap_rx(m),
-            'radiotap_tx': {'fields': list(m.radiotap['tx']['fields'])}, 'tx_status': 'absent', 'tsft': 'absent',
+            'radiotap_tx': {'fields': list(m.radiotap['tx']['fields'])}, 'tx_status': 'absent',
+            # TSFT is present when the driver's radiotap builder writes it (the generated api/radiotap.json)
+            'tsft': 'present' if any(x['field'] == 'tsft' for x in m.radiotap['rx']['fields']) else 'absent',
             'capture_engine': _capture.engine_info()}
 

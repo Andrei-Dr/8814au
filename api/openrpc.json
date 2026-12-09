@@ -506,7 +506,7 @@
                                                                        "never": {"type": "array", "items": {"type": "string"}}}},
                                         "radiotap_tx": {"type": "object", "additionalProperties": false, "required": ["fields"],
                                                         "properties": {"fields": {"type": "array", "items": {"type": "string"}}}},
-                                        "tx_status": {"const": "absent"}, "tsft": {"const": "absent"},
+                                        "tx_status": {"enum": ["absent", "present"], "x-policy": "a verdict"}, "tsft": {"enum": ["absent", "present"], "x-policy": "a verdict", "description": "present when the driver's radiotap builder writes TSFT (api/radiotap.json)"},
                                         "capture_engine": {"$ref": "#/components/schemas/CaptureEngine"}}},
       "FlagVerdict": {"enum": ["honored", "accepted_ignored", "refused", "unknown"]},
       "Sample": {"type": "object", "required": ["frames", "capture"], "additionalProperties": false,

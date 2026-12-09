@@ -102,6 +102,8 @@ def test_adapter_capabilities():
 
 
 def test_adapter_capabilities_as_recorded():
+    """A golden of ONE recording (tests/fixtures/nl80211/get_wiphy_split.json: one adapter, one regulatory domain),
+    not the driver's truth: a re-recording on another adapter or domain changes these values, not the code."""
     r = valid(call('adapter.capabilities', {'adapter': 'phy0'}))
     assert r['ciphers'] == ['WEP40', 'WEP104', 'TKIP', 'CCMP', 'AES_CMAC']
     assert r['features'] == ['SAE', 'SCAN_FLUSH', 'ADVERTISE_CHAN_LIMITS']
