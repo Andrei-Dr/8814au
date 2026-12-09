@@ -41,6 +41,15 @@ SAFETY = ('read', 'reversible', 'disruptive', 'transmit', 'persistent')
 PRIVILEGE = ('none', 'CAP_NET_ADMIN', 'CAP_NET_RAW', 'root')
 ERROR_KEYS = ('meaning', 'hint', 'retryable')
 NEEDS_ALLOW = ('disruptive', 'transmit', 'persistent')
+EXAMPLE_KEYS = frozenset(('name', 'summary', 'description', 'params', 'result', 'x-error'))
+# The ops whose examples AGENTS.md shows as its worked examples, in this order.
+WORKED = ('driver.identity', 'ops.list', 'iface.info', 'counters.read', 'monitor.profile', 'iface.set_type',
+          'iface.set_channel', 'iface.set_monitor_flags', 'monitor.sample', 'iface.del')
+# Decision 30: an op that needs a monitor interface refuses any other with nothing sent, and its hint names the
+# op that fixes the precondition. Each such op documents that refusal as an example. (The catalog's
+# {"iftype": "monitor"} requirement says the adapter supports monitor interfaces, not that this one is one.)
+MONITOR_ONLY = ('iface.set_channel', 'iface.set_monitor_flags', 'monitor.sample')
+FIXER = 'iface.set_type'
 REF = '#/components/schemas/'
 CLI = 'python -m rtl8814au'
 NOTE = '<!-- Generated from %s by tools/api-manifest/docs.py --write; rule C6 of make check compares it. -->' % CATALOG
@@ -113,14 +122,30 @@ def validate(cat):
         if not ref.startswith(REF) or ref[len(REF):] not in schemas:
             raise DocsError('$ref %s names no schema in components.schemas' % ref)
     for m in cat.get('methods', []):
+        declared = set(e['message'] for e in m['errors'])
         for ex in m.get('examples', []):
             where = '%s: example %r' % (m['name'], ex.get('name'))
+            unknown = sorted(set(ex) - EXAMPLE_KEYS)
+            if unknown:
+                raise DocsError('%s: unknown key %s' % (where, ', '.join(unknown)))
+            if ('result' in ex) == ('x-error' in ex):
+                raise DocsError('%s: needs exactly one of result and x-error' % where)
             args = dict((p['name'], p['value']) for p in ex.get('params', []))
             bad = [p.split(': ', 1)[1] for p in param_problems(cat, m['name'], args)]
             if 'result' in ex:
                 bad += ['result: %s' % e for e in schema_problems(cat, ex['result'].get('value'), m['result'].get('schema', {}))]
+            else:
+                code = ex['x-error'].get('code')
+                if code not in declared:
+                    bad.append('x-error: the method does not declare %s' % code)
+                if not ex['x-error'].get('hint'):
+                    bad.append('x-error: no hint')
             if bad:
                 raise DocsError('%s: %s' % (where, '; '.join(bad)))
+        if m['name'] in MONITOR_ONLY and not any(
+                FIXER in ex.get('x-error', {}).get('hint', '') for ex in m.get('examples', [])):
+            raise DocsError('%s: needs a monitor interface, so it needs an example of its refusal on another '
+                            'whose hint names %s (decision 30)' % (m['name'], FIXER))
 
 
 def schema_text(s):
@@ -131,9 +156,11 @@ def schema_text(s):
     return '`%s`' % cell(compact(s))
 
 
-def cli_line(op, params):
+def cli_line(op, params, safety='read'):
     args = {p['name']: p['value'] for p in params}
     line = '%s %s' % (CLI, op)
+    if safety in NEEDS_ALLOW:
+        line += ' --allow %s' % safety
     if args:
         line += " --args '%s'" % compact(args)
     return line
@@ -187,10 +214,31 @@ def method_md(m):
     if 'x-previous' in m:
         out += ['What it replaced (`previous`): %s' % schema_text(m['x-previous']), '']
     for ex in m.get('examples', []):
-        out += ['Example: %s' % ex.get('name', ''), '', '```sh', cli_line(m['name'], ex.get('params', [])), '```', '']
-        if 'result' in ex:
-            out += ['`result`:', '', '```json', pretty(ex['result'].get('value')), '```', '']
+        out += example_md(m, ex, 'Example: %s' % ex['name'])
     return out
+
+
+def example_md(m, ex, title):
+    out = [title, '', '```sh', cli_line(m['name'], ex.get('params', []), m['x-safety']), '```', '']
+    if 'result' in ex:
+        out += ['Its `result`:', '', '```json', pretty(ex['result']['value']), '```', '']
+    else:
+        out += ['Refused, nothing sent; the error envelope (abridged):', '', '```json',
+                pretty({'ok': False, 'op': m['name'], 'error': ex['x-error']}), '```', '']
+    return out
+
+
+def examples_block(cat):
+    validate(cat)
+    by = dict((m['name'], m) for m in cat['methods'])
+    out = []
+    for op in WORKED:
+        m = by.get(op)
+        if m is None or not m.get('examples'):
+            raise DocsError('worked example %s: no such op with examples in the catalog' % op)
+        for ex in m['examples']:
+            out += example_md(m, ex, '**`%s`**: %s' % (op, ex['name']))
+    return '\n'.join(out).rstrip('\n') + '\n'
 
 
 def api_md(cat):
@@ -215,7 +263,7 @@ def api_md(cat):
     return re.sub(r'\n{3,}', '\n\n', text).rstrip('\n') + '\n'
 
 
-BLOCKS = (('ops', op_table), ('errors', error_table))
+BLOCKS = (('ops', op_table), ('errors', error_table), ('examples', examples_block))
 CLI_CALL = re.compile(r"python -m rtl8814au (\w+\.[\w.]+)((?: --(?!args )[a-z-]+(?: (?!--)[^\s']+)?)*)"
                       r"(?: --args '([^']*)')?")
 PY_CALL = re.compile(r'rtl8814au\.call\("([^"]+)"(?:, (\{[^{}]*\}))?([^)]*)\)?')

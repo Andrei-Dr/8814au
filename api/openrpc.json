@@ -41,7 +41,10 @@
       "x-idempotent": true,
       "x-requires": [],
       "x-since": "1.0",
-      "x-conformance": "driver_identity"
+      "x-conformance": "driver_identity",
+      "examples": [
+        {"name": "the module of this tree, loaded", "params": [], "result": {"name": "identity", "value": {"module": {"loaded": true, "version": "v5.8.5.1_35583.20191029", "srcversion": "0123456789ABCDEF0123456", "rtw_api": "1.0+6145f1643d3b"}, "kernel": "6.12.0", "match": "exact", "adapters": [{"phy": "phy0", "wiphy": 0, "usb": {"id_vendor": "0bda", "id_product": "8813", "bcd_device": "0000", "speed_mbps": 5000, "busnum": 2, "devnum": 3}, "firmware": null, "chip_cut": null}], "capture_engine": {"c_extension": "absent", "c_extension_version": null, "parser": "python", "harvest": "python", "writer": "python"}}}}
+      ]
     },
     {
       "name": "driver.doctor",
@@ -55,7 +58,10 @@
       "x-idempotent": true,
       "x-requires": [],
       "x-since": "1.0",
-      "x-conformance": "driver_doctor"
+      "x-conformance": "driver_doctor",
+      "examples": [
+        {"name": "an unprivileged process (ops abridged)", "params": [], "result": {"name": "doctor", "value": {"capabilities": {"CAP_NET_ADMIN": false, "CAP_NET_RAW": false}, "module": {"loaded": true, "rtw_api": "1.0+6145f1643d3b", "match": "exact"}, "ops": {"iface.info": {"may_run": true, "reason": null}, "iface.set_channel": {"may_run": false, "reason": "needs CAP_NET_ADMIN"}, "monitor.sample": {"may_run": false, "reason": "needs CAP_NET_RAW"}}, "problems": []}}}
+      ]
     },
     {
       "name": "ops.list",
@@ -73,7 +79,10 @@
       "x-idempotent": true,
       "x-requires": [],
       "x-since": "1.0",
-      "x-conformance": "ops_list"
+      "x-conformance": "ops_list",
+      "examples": [
+        {"name": "the read ops, for an unprivileged process (abridged)", "params": [{"name": "safety", "value": "read"}], "result": {"name": "ops", "value": {"ops": [{"name": "iface.info", "summary": "One interface: type, MAC, operating frequency and width, TX power level, link state.", "safety": "read", "privilege": "none", "available": true, "reason": null}, {"name": "monitor.sample", "summary": "Read a bounded number of frames from a monitor interface and return each one's radiotap fields as parsed against the manifest, with the kernel's receive timestamp; the raw header and 802.11 bytes on request.", "safety": "read", "privilege": "CAP_NET_RAW", "available": false, "reason": "needs CAP_NET_RAW"}]}}}
+      ]
     },
     {
       "name": "manifest.get",
@@ -90,7 +99,10 @@
       "x-idempotent": true,
       "x-requires": [],
       "x-since": "1.0",
-      "x-conformance": "manifest_get"
+      "x-conformance": "manifest_get",
+      "examples": [
+        {"name": "the versions", "params": [], "result": {"name": "manifest", "value": {"api": "1.0", "rtw_api": "1.0+6145f1643d3b", "sdk": "1.0.0"}}}
+      ]
     },
     {
       "name": "adapter.list",
@@ -104,7 +116,10 @@
       "x-idempotent": true,
       "x-requires": [],
       "x-since": "1.0",
-      "x-conformance": "adapter_list"
+      "x-conformance": "adapter_list",
+      "examples": [
+        {"name": "one adapter of this driver, one of another", "params": [], "result": {"name": "adapters", "value": {"adapters": [{"wiphy": 0, "phy": "phy0", "interfaces": ["wlan1"]}], "other_drivers": 1}}}
+      ]
     },
     {
       "name": "adapter.capabilities",
@@ -120,7 +135,10 @@
       "x-idempotent": true,
       "x-requires": [],
       "x-since": "1.0",
-      "x-conformance": "adapter_capabilities"
+      "x-conformance": "adapter_capabilities",
+      "examples": [
+        {"name": "the recorded adapter, in full", "params": [{"name": "adapter", "value": "phy0"}], "result": {"name": "capabilities", "value": {"bands": {"2ghz": {"disabled": [], "flags": {"2467": ["no_ir"], "2472": ["no_ir"]}, "freqs": [2412, 2417, 2422, 2427, 2432, 2437, 2442, 2447, 2452, 2457, 2462, 2467, 2472], "widths": [20, 40]}, "5ghz": {"disabled": [], "flags": {"5260": ["no_ir", "radar"], "5280": ["no_ir", "radar"], "5300": ["no_ir", "radar"], "5320": ["no_ir", "radar"], "5500": ["no_ir", "radar"], "5520": ["no_ir", "radar"], "5540": ["no_ir", "radar"], "5560": ["no_ir", "radar"], "5580": ["no_ir", "radar"], "5600": ["no_ir", "radar"], "5620": ["no_ir", "radar"], "5640": ["no_ir", "radar"], "5660": ["no_ir", "radar"], "5680": ["no_ir", "radar"], "5700": ["no_ir", "radar"]}, "freqs": [5180, 5200, 5220, 5240, 5260, 5280, 5300, 5320, 5500, 5520, 5540, 5560, 5580, 5600, 5620, 5640, 5660, 5680, 5700, 5745, 5765, 5785, 5805, 5825], "widths": [20, 40, 80]}}, "ciphers": ["WEP40", "WEP104", "TKIP", "CCMP", "AES_CMAC"], "commands": ["NL80211_CMD_CONNECT", "NL80211_CMD_DEL_PMKSA", "NL80211_CMD_DISCONNECT", "NL80211_CMD_FLUSH_PMKSA", "NL80211_CMD_FRAME", "NL80211_CMD_JOIN_IBSS", "NL80211_CMD_NEW_INTERFACE", "NL80211_CMD_NEW_KEY", "NL80211_CMD_NEW_STATION", "NL80211_CMD_REMAIN_ON_CHANNEL", "NL80211_CMD_SET_BSS", "NL80211_CMD_SET_CHANNEL", "NL80211_CMD_SET_INTERFACE", "NL80211_CMD_SET_PMKSA", "NL80211_CMD_SET_WIPHY_NETNS", "NL80211_CMD_START_AP"], "features": ["SAE", "SCAN_FLUSH", "ADVERTISE_CHAN_LIMITS"], "iftypes": ["adhoc", "station", "ap", "monitor", "p2p_client", "p2p_go"], "phy": "phy0", "software_iftypes": ["monitor"], "wiphy": 85}}}
+      ]
     },
     {
       "name": "iface.list",
@@ -136,7 +154,10 @@
       "x-idempotent": true,
       "x-requires": [],
       "x-since": "1.0",
-      "x-conformance": "iface_list"
+      "x-conformance": "iface_list",
+      "examples": [
+        {"name": "one station interface", "params": [], "result": {"name": "interfaces", "value": {"interfaces": [{"ifname": "wlan1", "ifindex": 4, "wiphy": 0, "iftype": "station", "mac": "02:00:00:00:00:01"}]}}}
+      ]
     },
     {
       "name": "iface.info",
@@ -152,7 +173,10 @@
       "x-idempotent": true,
       "x-requires": [],
       "x-since": "1.0",
-      "x-conformance": "iface_info"
+      "x-conformance": "iface_info",
+      "examples": [
+        {"name": "a monitor interface on channel 36 at 80 MHz", "params": [{"name": "ifname", "value": "wlan1"}], "result": {"name": "interface", "value": {"ifname": "wlan1", "ifindex": 4, "wiphy": 0, "iftype": "monitor", "mac": "02:00:00:00:00:01", "up": true, "freq": 5180, "width": 80, "center_freq1": 5210, "tx_power_mbm": 2000}}}
+      ]
     },
     {
       "name": "counters.read",
@@ -172,7 +196,10 @@
       "x-idempotent": true,
       "x-requires": [],
       "x-since": "1.0",
-      "x-conformance": "counters_read"
+      "x-conformance": "counters_read",
+      "examples": [
+        {"name": "two counters (abridged)", "params": [{"name": "ifname", "value": "wlan1"}], "result": {"name": "counters", "value": {"read_from": "wlan1", "labeled": true, "counters": [{"name": "rx_skip_crc_err", "value": 1532, "kind": "counter", "scope": "interface", "unit": "frames", "domain": "air"}, {"name": "rx_urb_bad_len", "value": 0, "kind": "counter", "scope": "device", "unit": "events", "domain": "usb"}], "epoch": {"boot_id": "00000000-0000-4000-8000-000000000000", "ifindex": 4, "srcversion": "0123456789ABCDEF0123456", "rtw_api": "1.0+6145f1643d3b", "usb_devnum": 3}}}}
+      ]
     },
     {
       "name": "params.read",
@@ -188,7 +215,10 @@
       "x-idempotent": true,
       "x-requires": [],
       "x-since": "1.0",
-      "x-conformance": "params_read"
+      "x-conformance": "params_read",
+      "examples": [
+        {"name": "one parameter", "params": [{"name": "names", "value": ["rtw_drv_log_level"]}], "result": {"name": "params", "value": {"labeled": true, "params": [{"name": "rtw_drv_log_level", "value": "1", "type": "uint", "perm": "0644", "live": true, "read_after_load": true, "default": "1", "text": "Log level: 0 = none, 1 = always ... 5 = debug; 6 and above count as 5 (see above)"}]}}}
+      ]
     },
     {
       "name": "monitor.profile",
@@ -204,7 +234,11 @@
       "x-idempotent": true,
       "x-requires": [],
       "x-since": "1.0",
-      "x-conformance": "monitor_profile"
+      "x-conformance": "monitor_profile",
+      "examples": [
+        {"name": "a build that reads fcsfail, the interface asked for it (radiotap abridged)", "params": [{"name": "ifname", "value": "wlan1"}], "result": {"name": "profile", "value": {"flags": {"fcsfail": "honored", "plcpfail": "accepted_ignored", "control": "accepted_ignored", "otherbss": "accepted_ignored", "cook": "accepted_ignored", "active": "refused"}, "active": {"fcsfail_if": true, "fcsfail_vif": false}, "radiotap_rx": {"always": ["flags", "channel", "rx_flags"], "conditional": [{"field": "dbm_antsignal", "condition": "in->have_signal"}, {"field": "ampdu_status", "condition": "in->in_ampdu"}], "never": ["tsft"]}, "radiotap_tx": {"fields": ["flags", "tx_flags", "data_retries", "rate", "mcs", "vht"]}, "tx_status": "absent", "tsft": "absent", "capture_engine": {"c_extension": "absent", "c_extension_version": null, "parser": "python", "harvest": "python", "writer": "python"}}}},
+        {"name": "a module that reports no rtw_api (abridged)", "params": [{"name": "ifname", "value": "wlan1"}], "result": {"name": "profile", "value": {"flags": {"fcsfail": "unknown", "plcpfail": "unknown", "control": "unknown", "otherbss": "unknown", "cook": "unknown", "active": "unknown"}, "active": {"fcsfail_if": "unknown", "fcsfail_vif": "unknown"}, "radiotap_rx": {"always": [], "conditional": [], "never": []}, "radiotap_tx": {"fields": []}, "tx_status": "absent", "tsft": "absent", "capture_engine": {"c_extension": "absent", "c_extension_version": null, "parser": "python", "harvest": "python", "writer": "python"}}}}
+      ]
     },
     {
       "name": "monitor.sample",
@@ -226,7 +260,11 @@
       "x-preconditions": [{"iface_type": "monitor", "fixed_by": "iface.set_type"}],
       "x-requires": [{"iftype": "monitor"}],
       "x-since": "1.0",
-      "x-conformance": "monitor_sample"
+      "x-conformance": "monitor_sample",
+      "examples": [
+        {"name": "one frame with a bad FCS on a monitor interface", "params": [{"name": "ifname", "value": "wlan1"}, {"name": "max_frames", "value": 1}, {"name": "wait_ms", "value": 1000}], "result": {"name": "sample", "value": {"frames": [{"ts_ns": 1765238400123456789, "ts_source": "kernel-rx", "len": 1586, "cap_len": 36, "rtap": {"it_len": 36, "flags": 80, "fcs_included": true, "fcs_ok": false, "wep": false, "frag": false, "freq": 5180, "band": "5ghz", "modulation": "dyn", "rate_kbps": null, "mcs": null, "vht": {"mcs": 9, "nss": 2, "bw": 80, "sgi": false}, "signal_dbm": -48, "antenna": null, "chains": [{"antenna": 0, "signal_dbm": -50}, {"antenna": 1, "signal_dbm": -52}], "ampdu_ref": 7, "rx_flags": 0}}], "capture": {"ended": "max_frames", "duration_ms": 38, "frames_returned": 1, "frames_unread": 0, "kernel_stored": 1, "kernel_dropped": 0, "ring_freezes": 0, "cut": 1, "malformed": 0, "accounting": "exact", "filter": null, "snaplen": "radiotap", "ring": {"block_bytes": 65536, "blocks": 4, "retire_ms": 25}, "engine": {"c_extension": "absent", "c_extension_version": null, "parser": "python", "harvest": "python", "writer": "python"}}}}},
+        {"name": "on a station interface: refused, nothing sent", "params": [{"name": "ifname", "value": "wlan1"}], "x-error": {"code": "unsupported", "hint": "wlan1 is a station interface and this op needs a monitor interface; nothing was sent. Make it one with iface.set_type (iftype monitor; take the link down first with link.set_state, which needs --allow disruptive)."}}
+      ]
     },
     {
       "name": "monitor.capture",
@@ -256,7 +294,11 @@
       "x-effects": ["file"],
       "x-requires": [{"iftype": "monitor"}],
       "x-since": "1.0",
-      "x-conformance": "monitor_capture"
+      "x-conformance": "monitor_capture",
+      "examples": [
+        {"name": "a thousand whole frames into a pcapng file", "params": [{"name": "ifname", "value": "wlan1"}, {"name": "path", "value": "/var/tmp/wlan1.pcapng"}, {"name": "max_frames", "value": 1000}], "result": {"name": "file", "value": {"path": "/var/tmp/wlan1.pcapng", "format": "pcapng", "frames_written": 1000, "bytes_written": 412736, "capture": {"ended": "max_frames", "duration_ms": 2410, "frames_returned": 1000, "frames_unread": 0, "kernel_stored": 1000, "kernel_dropped": 0, "ring_freezes": 0, "cut": 0, "malformed": 0, "accounting": "exact", "filter": null, "snaplen": "full", "ring": {"block_bytes": 65536, "blocks": 4, "retire_ms": 25}, "engine": {"c_extension": "absent", "c_extension_version": null, "parser": "python", "harvest": "python", "writer": "python"}}}}},
+        {"name": "on a station interface: refused, nothing sent", "params": [{"name": "ifname", "value": "wlan1"}, {"name": "path", "value": "/var/tmp/wlan1.pcapng"}, {"name": "duration_ms", "value": 10000}], "x-error": {"code": "wrong_state", "hint": "make it a monitor interface first with iface.set_type {\"ifname\": \"wlan1\", \"iftype\": \"monitor\"}, which is disruptive: allow=['disruptive'] (--allow disruptive)"}}
+      ]
     },
     {
       "name": "link.set_state",
@@ -274,7 +316,10 @@
       "x-requires": [],
       "x-since": "1.0",
       "x-previous": {"type": "object", "required": ["up"], "additionalProperties": false, "properties": {"up": {"type": "boolean"}}},
-      "x-conformance": "link_set_state"
+      "x-conformance": "link_set_state",
+      "examples": [
+        {"name": "take the link down", "params": [{"name": "ifname", "value": "wlan1"}, {"name": "up", "value": false}], "result": {"name": "link", "value": {"ifname": "wlan1", "up": false}}}
+      ]
     },
     {
       "name": "iface.set_type",
@@ -292,7 +337,10 @@
       "x-requires": [{"cmd": "NL80211_CMD_SET_INTERFACE"}, {"iftype": "$param:iftype"}],
       "x-since": "1.0",
       "x-previous": {"type": "object", "required": ["iftype"], "additionalProperties": false, "properties": {"iftype": {"type": ["string", "null"]}}},
-      "x-conformance": "iface_set_type"
+      "x-conformance": "iface_set_type",
+      "examples": [
+        {"name": "make it a monitor interface (link down first)", "params": [{"name": "ifname", "value": "wlan1"}, {"name": "iftype", "value": "monitor"}], "result": {"name": "interface", "value": {"ifname": "wlan1", "ifindex": 4, "wiphy": 0, "iftype": "monitor", "mac": "02:00:00:00:00:01"}}}
+      ]
     },
     {
       "name": "iface.set_monitor_flags",
@@ -313,7 +361,11 @@
                      {"monitor_flag": "FCSFAIL", "when": {"iface_role": "vif"}}],
       "x-since": "1.0",
       "x-previous": {"type": "object", "required": ["flags"], "additionalProperties": false, "properties": {"flags": {"anyOf": [{"type": "array", "items": {"$ref": "#/components/schemas/MonitorFlag"}}, {"const": "unknown"}]}}},
-      "x-conformance": "iface_set_monitor_flags"
+      "x-conformance": "iface_set_monitor_flags",
+      "examples": [
+        {"name": "ask for frames with a bad FCS", "params": [{"name": "ifname", "value": "wlan1"}, {"name": "flags", "value": ["fcsfail"]}], "result": {"name": "monitor", "value": {"ifname": "wlan1", "flags": ["fcsfail"], "active": {"fcsfail_if": true, "fcsfail_vif": false}}}},
+        {"name": "on a station interface: refused, nothing sent", "params": [{"name": "ifname", "value": "wlan1"}, {"name": "flags", "value": ["fcsfail"]}], "x-error": {"code": "unsupported", "hint": "wlan1 is a station interface and this op needs a monitor interface; nothing was sent. Make it one with iface.set_type (iftype monitor; take the link down first with link.set_state, which needs --allow disruptive)."}}
+      ]
     },
     {
       "name": "iface.set_channel",
@@ -336,7 +388,12 @@
       "x-requires": [{"cmd": "NL80211_CMD_SET_CHANNEL"}, {"iftype": "monitor"}],
       "x-since": "1.0",
       "x-previous": {"type": "object", "required": ["freq", "width", "center_freq1"], "additionalProperties": false, "properties": {"freq": {"type": ["integer", "null"]}, "width": {"type": ["integer", "string", "null"]}, "center_freq1": {"type": ["integer", "null"]}}},
-      "x-conformance": "iface_set_channel"
+      "x-conformance": "iface_set_channel",
+      "examples": [
+        {"name": "channel 36 at 80 MHz", "params": [{"name": "ifname", "value": "wlan1"}, {"name": "freq", "value": 5180}, {"name": "width", "value": 80}], "result": {"name": "channel", "value": {"ifname": "wlan1", "freq": 5180, "width": 80, "center_freq1": 5210}}},
+        {"name": "on a station interface: refused, nothing sent", "params": [{"name": "ifname", "value": "wlan1"}, {"name": "freq", "value": 5180}, {"name": "width", "value": 80}], "x-error": {"code": "unsupported", "hint": "wlan1 is a station interface and this op needs a monitor interface; nothing was sent. Make it one with iface.set_type (iftype monitor; take the link down first with link.set_state, which needs --allow disruptive)."}},
+        {"name": "a monitor interface whose link is down: refused, nothing sent", "params": [{"name": "ifname", "value": "wlan1"}, {"name": "freq", "value": 5180}, {"name": "width", "value": 80}], "x-error": {"code": "wrong_state", "hint": "bring wlan1 up first with link.set_state {\"ifname\": \"wlan1\", \"up\": true}, which is disruptive: allow=['disruptive'] (--allow disruptive)"}}
+      ]
     },
     {
       "name": "iface.add_monitor",
@@ -356,7 +413,11 @@
                      {"monitor_flag": "$param:flags"}],
       "x-since": "1.0",
       "x-previous": {"type": "object", "required": ["exists"], "additionalProperties": false, "properties": {"exists": {"type": "boolean"}}},
-      "x-conformance": "iface_add_monitor"
+      "x-conformance": "iface_add_monitor",
+      "examples": [
+        {"name": "a monitor vif beside the interface", "params": [{"name": "adapter", "value": "phy0"}, {"name": "name", "value": "mon0"}], "result": {"name": "interface", "value": {"ifname": "mon0", "ifindex": 5, "wiphy": 0, "iftype": "monitor", "mac": "02:00:00:00:00:01"}}},
+        {"name": "a second monitor vif on the same adapter", "params": [{"name": "adapter", "value": "phy0"}, {"name": "name", "value": "mon1"}], "x-error": {"code": "busy", "hint": "the driver allows one monitor vif per adapter; delete the other one with iface.del, or use it"}}
+      ]
     },
     {
       "name": "iface.del",
@@ -374,7 +435,11 @@
       "x-requires": [{"cmd": "NL80211_CMD_NEW_INTERFACE"}],
       "x-since": "1.0",
       "x-previous": {"type": "object", "required": ["exists"], "additionalProperties": false, "properties": {"exists": {"type": "boolean"}}},
-      "x-conformance": "iface_del"
+      "x-conformance": "iface_del",
+      "examples": [
+        {"name": "delete the monitor vif", "params": [{"name": "ifname", "value": "mon0"}], "result": {"name": "interface", "value": {"ifname": "mon0", "deleted": true}}},
+        {"name": "it is already gone (changed false)", "params": [{"name": "ifname", "value": "mon0"}], "result": {"name": "interface", "value": {"ifname": "mon0", "deleted": false}}}
+      ]
     }
   ],
   "components": {

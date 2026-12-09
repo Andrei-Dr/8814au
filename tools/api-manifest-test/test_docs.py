@@ -50,13 +50,19 @@ CATALOG = {
                        {'name': 'freq', 'required': True, 'schema': {'type': 'integer'}}],
                examples=[{'name': 'channel 36',
                           'params': [{'name': 'ifname', 'value': 'wlan1'}, {'name': 'freq', 'value': 5180}],
-                          'result': {'name': 'channel', 'value': {'freq': 5180}}}]),
-        method('iface.del', safety='disruptive', privilege='CAP_NET_ADMIN'),
+                          'result': {'name': 'channel', 'value': {'freq': 5180}}},
+                         {'name': 'on a station interface',
+                          'params': [{'name': 'ifname', 'value': 'wlan1'}, {'name': 'freq', 'value': 5180}],
+                          'x-error': {'code': 'not_found', 'hint': 'make it a monitor with iface.set_type'}}],
+               **{'x-requires': [{'iftype': 'monitor'}]}),
+        method('iface.del', safety='disruptive', privilege='CAP_NET_ADMIN',
+               examples=[{'name': 'gone', 'params': [{'name': 'ifname', 'value': 'mon0'}],
+                          'result': {'name': 'out', 'value': {}}}]),
     ],
     'components': {'schemas': {'Ifname': {'type': 'string', 'pattern': '^[a-z0-9]{1,15}$'}}},
 }
 
-AGENTS = ('# AGENTS\n\nprose before\n\n'
+AGENTS = ('# AGENTS\n\nprose before\n\n<!-- examples:begin -->\n<!-- examples:end -->\n\n'
           '<!-- ops:begin -->\nstale\n<!-- ops:end -->\n\nprose between\n\n'
           '<!-- errors:begin -->\n<!-- errors:end -->\n\nprose after\n')
 
@@ -107,6 +113,34 @@ class Render(unittest.TestCase):
         self.assertIn('What it replaced (`previous`): [Ifname](#ifname)', text)
 
 
+class Examples(unittest.TestCase):
+    def setUp(self):
+        self.worked = docs.WORKED
+        docs.WORKED = ('iface.set_channel', 'iface.del')
+
+    def tearDown(self):
+        docs.WORKED = self.worked
+
+    def test_refusal_example_renders_its_code_and_hint(self):
+        text = docs.api_md(CATALOG)
+        self.assertIn('"code": "not_found"', text)
+        self.assertIn('make it a monitor with iface.set_type', text)
+
+    def test_cli_line_of_a_disruptive_op_carries_allow(self):
+        self.assertIn("python -m rtl8814au iface.del --allow disruptive --args '{\"ifname\": \"mon0\"}'",
+                      docs.api_md(CATALOG))
+
+    def test_examples_block_renders_the_worked_ops_in_order(self):
+        text = docs.examples_block(CATALOG)
+        self.assertLess(text.index('iface.set_channel'), text.index('iface.del'))
+        self.assertIn('make it a monitor with iface.set_type', text)
+
+    def test_examples_block_fails_on_a_worked_op_without_examples(self):
+        docs.WORKED = ('iface.info',)
+        with self.assertRaises(docs.DocsError):
+            docs.examples_block(CATALOG)
+
+
 class FailClosed(unittest.TestCase):
     def bad(self, mutate, want):
         c = copy.deepcopy(CATALOG)
@@ -145,6 +179,21 @@ class FailClosed(unittest.TestCase):
         def m(c):
             c['methods'][1]['result']['schema'] = {'type': 'object', 'required': ['freq', 'width']}
         self.bad(m, "missing 'width'")
+
+    def test_example_with_result_and_error(self):
+        self.bad(lambda c: c['methods'][1]['examples'][1].__setitem__('result', {'name': 'x', 'value': {}}),
+                 'exactly one of result and x-error')
+
+    def test_example_error_code_the_method_does_not_declare(self):
+        self.bad(lambda c: c['methods'][1]['examples'][1]['x-error'].__setitem__('code', 'timeout'),
+                 'does not declare timeout')
+
+    def test_monitor_only_op_without_a_refusal_example(self):
+        self.bad(lambda c: c['methods'][1]['examples'].pop(1), 'iface.set_type')
+
+    def test_refusal_hint_that_does_not_name_set_type(self):
+        self.bad(lambda c: c['methods'][1]['examples'][1]['x-error'].__setitem__('hint', 'make it a monitor'),
+                 'iface.set_type')
 
     def test_dangling_ref(self):
         self.bad(lambda c: c['components']['schemas'].pop('Ifname'), 'Ifname')
@@ -258,6 +307,8 @@ class WriteCheck(unittest.TestCase):
         shutil.rmtree(self.root)
 
     def run_main(self, *args):
+        worked, docs.WORKED = docs.WORKED, ('iface.set_channel',)
+        self.addCleanup(setattr, docs, 'WORKED', worked)
         with contextlib.redirect_stdout(io.StringIO()) as out:
             rc = docs.main(list(args) + ['--root', self.root])
         self.out = out.getvalue()
