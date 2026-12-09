@@ -17,6 +17,12 @@ from rtl8814au._capture import backend as backendmod
 from rtl8814au._capture import bpf
 from rtl8814au._capture.backend import PacketBackend
 from rtl8814au.errors import CaptureError
+from rtl8814au.manifest import load
+
+# the engine sits below the catalog and names its fixing ops itself; they must be the ops the catalog's
+# monitor.capture preconditions name (fixed_by), so a catalog change that moves a fix fails here
+FIXED_BY = dict(('link' if 'link' in p else p.get('iface_type'), p['fixed_by'])
+                for p in load().methods['monitor.capture']['x-preconditions'])
 
 PROGRAM = bpf.capture_program(803, 'radiotap')
 STEPS = ['socket', 'version', 'ignore_outgoing', 'rx_ring', 'mmap', 'attach', 'bind']
@@ -111,13 +117,13 @@ class Interface(Case):
     def test_not_a_monitor_interface(self):
         self.interface('wlan0', kind=1)
         error = self.refused('wrong_state', 'wlan0')
-        self.assertIn('iface.set_type', error.hint)
+        self.assertIn(FIXED_BY['monitor'], error.hint)
         self.assertEqual(self.world.log, [])
 
     def test_an_interface_that_is_down(self):
         self.interface('mon1', flags=0x1002)
         error = self.refused('wrong_state', 'mon1')
-        self.assertIn('link.set_state', error.hint)
+        self.assertIn(FIXED_BY['link'], error.hint)
         self.assertEqual(self.world.log, [])
 
     def test_names_that_are_not_interface_names(self):
