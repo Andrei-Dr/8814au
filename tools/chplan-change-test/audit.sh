@@ -39,10 +39,16 @@
 #      names them outside a function, and the headers name them in one place,
 #      the definition of adapter_to_chset(); the symbols of the rows that no
 #      configuration builds are defined nowhere, and no makefile of the tree
-#      passes them or builds their objects. The word of the set's plan
-#      (reg_plan) is among those names; the function that writes it without
-#      the lock, where the plan is chosen at load time, runs before
-#      registration and again only in the MP test mode, which is not built.
+#      passes them or builds their objects, not even under a make variable.
+#      The word of the set's plan (reg_plan) is among those names; the
+#      function that writes it without the lock, where the plan of load time
+#      is recorded, runs before registration only: the MP test mode's second
+#      read of the chip info chooses a plan into the HAL data and records
+#      nothing;
+#   9. the choice of an AP's channel (rtw_choose_shortest_waiting_ch())
+#      works on the device's own copy of the set, one choice at a time: it
+#      allocates nothing, so it never answers "no channel" for want of
+#      memory.
 #
 # Environment: ROOT (the driver source tree, default ../..), so that the
 # negative tests can run the audit on scratch trees.
@@ -51,6 +57,7 @@ LC_ALL=C
 export LC_ALL
 
 here=$(cd "$(dirname "$0")" && pwd) || exit 2
+table=$here/table # the negative tests point it at a changed copy
 
 # the lines of a function's body: body <file> <regex of its first line>
 body() {
@@ -104,7 +111,7 @@ fence_holds() {
 		return 1
 	fi
 	for v in $(printf '%s' "$via" | tr ',' ' '); do
-		grep -Eq "^fence $v " "$here/table" || { echo "table: $sym is fenced via $v, which has no fence row"; return 1; }
+		grep -Eq "^fence $v " "$table" || { echo "table: $sym is fenced via $v, which has no fence row"; return 1; }
 	done
 	if [ "$mkvar" = none ]; then
 		makefiles "$root" all > "$here/mkall.tmp" || { echo "the makefiles of $root cannot be read"; rm -f "$here/mkall.tmp"; return 1; }
@@ -124,6 +131,24 @@ fence_holds() {
 			END { exit !(n >= 1 && !bad) }' "$root/Makefile" || {
 			echo "the Makefile passes -D$sym outside \"ifeq (\$($mkvar), y)\""; return 1; }
 	fi
+	return 0
+}
+
+# does no switch of the Makefile build a not-built row: is its symbol, and every symbol it is fenced via, a fence
+# row with makefile=none (or an object)? switchless <symbol> <depth>. A function that "make <VAR>=y" builds follows
+# the rule of its class instead.
+switchless() {
+	[ "$2" -lt 8 ] || { echo "table: the fences of $1 go round"; return 1; }
+	sl_row=$(grep -E "^fence $1( |\$)" "$table") || return 0 # a symbol without a fence row is reported by audit()
+	case "$sl_row" in
+	"fence @"*|*" makefile=none") ;;
+	*)
+		echo "table: $1 is a switch of the Makefile (${sl_row##* makefile=}): a not-built row under it is built by one make variable, so its function must follow the lock rule and have another class"
+		return 1 ;;
+	esac
+	for sl_v in $(printf '%s\n' "$sl_row" | sed -n 's/.* via=\([^ ]*\).*/\1/p' | tr ',' ' '); do
+		switchless "$sl_v" $(($2 + 1)) || return 1
+	done
 	return 0
 }
 
@@ -381,7 +406,7 @@ audit() {
 
 	# 8. the table
 	( cd "$root" && find core hal os_dep -name '*.c' | sort | xargs awk -f "$here/scan.awk" ) > "$here/scan.tmp" || bad=1
-	awk -v T="$here/table" '
+	awk -v T="$table" '
 		BEGIN {
 			while ((getline line < T) > 0) {
 				if (line ~ /^#/ || line ~ /^[ \t]*$/ || line ~ /^fence /)
@@ -416,24 +441,72 @@ audit() {
 		echo "the headers must name the channel set in one place, the definition of adapter_to_chset() (headers with a use: $n, the definition: $n2, lines: $n3; want 1 each): a macro or an inline function there reads the set in whoever uses it"
 		bad=1
 	}
-	# the plan chosen at load time (hal_com_config_channel_plan(), a before-registration row: it writes reg_plan
-	# without the lock) is chosen again only by the MP test mode, which re-reads the chip info and is not built
+	# the plan of load time is recorded by the probe alone (hal_com_record_channel_plan(), a before-registration
+	# row: it writes reg_plan without the lock, called by rtw_rfctl_init()); it is chosen
+	# (hal_com_config_channel_plan(), into the HAL data only) by the read of the chip info, which only the MP
+	# test mode (a make switch, off by default) makes again
+	n6=$(grep -rh 'hal_com_record_channel_plan(' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | code | grep -c .)
+	n7=$(grep -c '^	hal_com_record_channel_plan(adapter);$' "$root/core/rtw_mlme_ext.c")
 	n=$(grep -rh 'hal_com_config_channel_plan(' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | code | grep -c .)
 	n2=$(grep -rh 'rtw_hal_read_chip_info(' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | code | grep -c .)
 	n3=$(grep -c '^	if (rtw_hal_read_chip_info(padapter) == _FAIL)$' "$root/os_dep/linux/usb_intf.c")
 	mp=$(awk -v LINE='rtw_hal_read_chip_info\\(' -v VIA=CONFIG_MP_INCLUDED -f "$here/defsites.awk" /dev/null "$root/core/rtw_cmd.c" "$root/os_dep/linux/ioctl_linux.c")
 	n4=$(printf '%s\n' "$mp" | grep -c ' fenced$')
 	n5=$(printf '%s\n' "$mp" | grep -c ' bare$')
-	[ "$n" = 2 ] && [ "$n2" = 4 ] && [ "$n3" = 1 ] && [ "$n4" = 2 ] && [ "$n5" = 0 ] || {
-		echo "the plan of load time must be chosen before registration only: hal_com_config_channel_plan() called from the read of the chip info ($n uses of 2), and that read made by the probe ($n3 of 1) and inside CONFIG_MP_INCLUDED ($n4 of 2, outside it: $n5) and nowhere else ($n2 uses of 4)"
+	[ "$n" = 2 ] && [ "$n2" = 4 ] && [ "$n3" = 1 ] && [ "$n4" = 2 ] && [ "$n5" = 0 ] && [ "$n6" = 2 ] && [ "$n7" = 1 ] || {
+		echo "the plan of load time must be recorded before registration only: hal_com_record_channel_plan() by rtw_rfctl_init() ($n6 uses of 2, $n7 of 1 there), and chosen by the read of the chip info ($n uses of 2), that read made by the probe ($n3 of 1) and inside CONFIG_MP_INCLUDED ($n4 of 2, outside it: $n5) and nowhere else ($n2 uses of 4)"
 		bad=1
 	}
-	grep -q '^fence CONFIG_MP_INCLUDED ' "$here/table" || { echo "table: CONFIG_MP_INCLUDED has no fence row"; bad=1; }
+	grep -q '^fence CONFIG_MP_INCLUDED ' "$table" || { echo "table: CONFIG_MP_INCLUDED has no fence row"; bad=1; }
+	# and the HAL's read of the chip info is called by rtw_hal_read_chip_info() and, in the MP test mode's own object
+	# (os_dep/linux/ioctl_mp.o, built under the switch only), by its BT "down" (rtw_mp_SetBT()): nothing else reads
+	# the chip info again past the caller list above
+	n=$(grep -rh 'read_adapter_info(' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | code | grep -c .)
+	n2=$(body "$root/hal/hal_intf.c" '^u8 rtw_hal_read_chip_info\(' | code | grep -c '^	rtn = padapter->hal_func\.read_adapter_info(padapter);$')
+	n3=$(body "$root/os_dep/linux/ioctl_mp.c" '^int rtw_mp_SetBT\(' | code | grep -c '^		pHalFunc->read_adapter_info(padapter);$')
+	n4=$(makefiles "$root" all | grep -c 'ioctl_mp\.o')
+	n5=$(awk '/^[ \t]*#/ { next } /ioctl_mp\.o/ { n++; if (prev != "ifeq ($(CONFIG_MP_INCLUDED), y)") bad++ } { prev = $0 } END { print (n == 1 && !bad) ? 1 : 0 }' "$root/Makefile")
+	[ "$n" = 2 ] && [ "$n2" = 1 ] && [ "$n3" = 1 ] && [ "$n4" = 1 ] && [ "$n5" = 1 ] || {
+		echo "the HAL's read of the chip info must be called by rtw_hal_read_chip_info() ($n2 of 1) and by rtw_mp_SetBT() ($n3 of 1) only ($n calls of 2), and ioctl_mp.o built by the Makefile under CONFIG_MP_INCLUDED only (makefile lines: $n4 of 1, under the switch: $n5 of 1)"
+		bad=1
+	}
+	# the RX path takes no lock of the set and walks none for a frame: a scan step's frames are counted with one
+	# atomic increment and added to the set once per step, by the command thread (sitesurvey_rx_count_flush())
+	n=$(code <"$root/core/rtw_recv.c" | grep -Ec 'chset_lock|channel_set|rtw_chset_|max_chan_nums')
+	n2=$(code <"$root/core/rtw_recv.c" | grep -c '^		ATOMIC_INC(&pmlmeext->sitesurvey_res\.rx_count);$')
+	n3=$(code <"$root/core/rtw_mlme_ext.c" | grep -c '^	sitesurvey_rx_count_flush(padapter);$')
+	[ "$n" = 0 ] && [ "$n2" = 1 ] && [ "$n3" = 1 ] || {
+		echo "rtw_recv.c: a received frame must not take the lock of the channel set or walk it ($n uses): one atomic count per scan step ($n2 of 1), added by sitesurvey_cmd_hdl() ($n3 of 1)"
+		bad=1
+	}
+	# the choice of an AP's channel cannot fail for memory and answer "no channel" for a plan that has one: it copies
+	# the set into the device's own buffer (rf_ctl_t, choose_chset) and works on it, one choice at a time under
+	# choose_chset_mutex (which rtw_rfctl_init() and rtw_rfctl_deinit() make and free), and returns nothing inside it
+	n=$(body "$root/core/rtw_mlme_ext.c" '^bool rtw_choose_shortest_waiting_ch\(' | code | awk '
+		/rtw_(z|v)?malloc\(|rtw_mfree\(/ { alloc++ }
+		/^\t_enter_critical_mutex_lock\(&rfctl->choose_chset_mutex, NULL\);$/ { if (held || done) bad++; held = 1; en++; next }
+		/^\t_exit_critical_mutex\(&rfctl->choose_chset_mutex, NULL\);$/ { if (!held) bad++; held = 0; done = 1; ex++; next }
+		/choose_chset_mutex/ { bad++ }
+		/^\tchset = rfctl->choose_chset;$/ { if (!held) bad++; cp++; next }
+		/^\tchset_num = rtw_rfctl_chset_snapshot\(rfctl, chset\);$/ { if (!held || cp != 1) bad++; sn++; next }
+		/(^|[^A-Za-z0-9_])chset([^A-Za-z0-9_]|$)/ && !/^\tRT_CHANNEL_INFO \*chset;$/ && (!held || sn != 1) { bad++ }
+		/(^|[^A-Za-z0-9_])return([^A-Za-z0-9_]|$)/ && held { bad++ }
+		END { printf "%d %d %d %d %d %d\n", alloc, en, ex, cp, sn, bad }')
+	n2=$(body "$root/core/rtw_mlme_ext.c" '^void rtw_rfctl_init\(' | code | grep -c '^	_rtw_mutex_init(&rfctl->choose_chset_mutex);$')
+	n3=$(body "$root/core/rtw_mlme_ext.c" '^void rtw_rfctl_deinit\(' | code | grep -c '^	_rtw_mutex_free(&rfctl->choose_chset_mutex);$')
+	[ "$n" = "0 1 1 1 1 0" ] && [ "$n2" = 1 ] && [ "$n3" = 1 ] || {
+		echo "rtw_choose_shortest_waiting_ch() must work on the device's copy of the set under choose_chset_mutex, allocate nothing and return nothing inside it (allocations, locks, unlocks, copies, snapshots, outside uses or returns: $n; want 0 1 1 1 1 0), with the mutex made by rtw_rfctl_init() ($n2 of 1) and freed by rtw_rfctl_deinit() ($n3 of 1)"
+		bad=1
+	}
 	# every symbol of a not-built row, and CONFIG_DFS_MASTER (scan.awk passes over the non-occupancy helpers), is fenced
-	for s in CONFIG_DFS_MASTER $(awk '$1 == "not-built" { n = split($4, a, ","); for (i = 1; i <= n; i++) print a[i] }' "$here/table" | sort -u); do
-		grep -Eq "^fence $s( |\$)" "$here/table" || { echo "table: $s has no fence row"; bad=1; }
+	for s in CONFIG_DFS_MASTER $(awk '$1 == "not-built" { n = split($4, a, ","); for (i = 1; i <= n; i++) print a[i] }' "$table" | sort -u); do
+		grep -Eq "^fence $s( |\$)" "$table" || { echo "table: $s has no fence row"; bad=1; }
 	done
-	grep -E '^fence ' "$here/table" > "$here/fence.tmp"
+	# and no switch of the Makefile builds one
+	for s in $(awk '$1 == "not-built" { n = split($4, a, ","); for (i = 1; i <= n; i++) print a[i] }' "$table" | sort -u); do
+		switchless "$s" 0 || bad=1
+	done
+	grep -E '^fence ' "$table" > "$here/fence.tmp"
 	while read -r row; do
 		# shellcheck disable=SC2086
 		fence_holds "$root" $row || bad=1
@@ -448,7 +521,7 @@ selftest() {
 	tmp=$here/audit.tmp
 	fail=0 total=0
 	files="Makefile hal/phydm/phydm.mk include/drv_conf.h include/autoconf.h include/drv_types.h os_dep/linux/wifi_regd.c
-		os_dep/linux/ioctl_cfg80211.c os_dep/linux/ioctl_linux.c os_dep/linux/usb_intf.c
+		os_dep/linux/ioctl_cfg80211.c os_dep/linux/ioctl_linux.c os_dep/linux/ioctl_mp.c os_dep/linux/usb_intf.c
 		core/rtw_mlme_ext.c core/rtw_cmd.c core/rtw_ap.c core/rtw_mlme.c core/rtw_debug.c core/rtw_p2p.c core/rtw_recv.c core/rtw_rm.c core/rtw_tdls.c
 		core/mesh/rtw_mesh.c hal/hal_com.c hal/hal_intf.c hal/hal_dm_acs.c hal/hal_halmac.c hal/rtl8814a/rtl8814a_hal_init.c"
 
@@ -472,6 +545,27 @@ selftest() {
 		else
 			echo "caught   $1"
 		fi
+	}
+
+	# negt <name> <perl substitution over the table> <file> <perl substitution over it>: a changed table over a
+	# changed tree that agree with each other in everything but the rule under test
+	negt() {
+		total=$((total + 1))
+		fresh
+		cp "$here/table" "$tmp/table" || exit 2
+		perl -0pi -e "$2" "$tmp/table"
+		perl -0pi -e "$4" "$tmp/$3"
+		table=$tmp/table
+		if cmp -s "$here/table" "$tmp/table" || cmp -s "$here/../../$3" "$tmp/$3"; then
+			echo "STALE    $1: a pattern does not match the table or $3"
+			fail=$((fail + 1))
+		elif audit "$tmp" >/dev/null 2>&1; then
+			echo "MISSED   $1"
+			fail=$((fail + 1))
+		else
+			echo "caught   $1"
+		fi
+		table=$here/table
 	}
 
 	fresh
@@ -515,6 +609,13 @@ selftest() {
 	neg "a scan steps on a channel the set in force does not have" $m 's/\t\t\tif \(step != RTW_SCAN_STEP_SKIP\)\n\t\t\t\tbreak;\n\t\t\tss->channel_idx\+\+;\n/\t\t\tbreak;\n/'
 	neg "a P2P scan steps on a channel the set in force does not have" $m 's/\t\t\tif \(p2p_step != RTW_SCAN_STEP_SKIP\) \{/\t\t\tif (1) {/'
 	neg "a P2P scan probes a channel the set scans passively" $m 's/\t\t\t\tscan_type = p2p_step == RTW_SCAN_STEP_PASSIVE \? SCAN_PASSIVE : SCAN_ACTIVE;/\t\t\t\tscan_type = SCAN_ACTIVE;/'
+	neg "the choice of an AP's channel copies the set into memory it allocates" $m 's/\tchset = rfctl->choose_chset;\n/\tchset = rtw_malloc(sizeof(RT_CHANNEL_INFO) * MAX_CHANNEL_NUM);\n\tif (!chset)\n\t\treturn _FALSE;\n/'
+	neg "two choices of an AP's channel fill the device's copy at once" $m 's/\t_enter_critical_mutex_lock\(&rfctl->choose_chset_mutex, NULL\);\n//'
+	neg "the choice of an AP's channel reads the copy after another choice may refill it" $m 's/\t_exit_critical_mutex\(&rfctl->choose_chset_mutex, NULL\);\n//; s/(\tchset_num = rtw_rfctl_chset_snapshot\(rfctl, chset\);\n)/$1\t_exit_critical_mutex(&rfctl->choose_chset_mutex, NULL);\n/'
+	neg "the choice of an AP's channel gives up when its wait for the copy is interrupted" $m 's/\t_enter_critical_mutex_lock\(&rfctl->choose_chset_mutex, NULL\);\n/\tif (_enter_critical_mutex(&rfctl->choose_chset_mutex, NULL))\n\t\treturn _FALSE;\n/'
+	neg "the choice of an AP's channel returns holding the copy" $m 's/(\tchset_num = rtw_rfctl_chset_snapshot\(rfctl, chset\);\n)/$1\tif (!chset_num)\n\t\treturn _FALSE;\n/'
+	neg "the mutex of the AP channel copy is never made" $m 's/\t_rtw_mutex_init\(&rfctl->choose_chset_mutex\);\n//'
+	neg "the mutex of the AP channel copy is never freed" $m 's/\t_rtw_mutex_free\(&rfctl->choose_chset_mutex\);\n//'
 	neg "the operating channel of an invitation is scanned as it came" $m 's/(\t\tif \(pwdinfo->rx_invitereq_info\.scan_op_ch_only\) \{\n)/$1\t\t\tscan_ch = pwdinfo->rx_invitereq_info.operation_ch[ss->channel_idx];\n/'
 	neg "a step of the scan goes by the scan type of its start" $m 's/scan_type = step == RTW_SCAN_STEP_PASSIVE \? SCAN_PASSIVE : SCAN_ACTIVE;/scan_type = (ch->flags & RTW_IEEE80211_CHAN_PASSIVE_SCAN) ? SCAN_PASSIVE : SCAN_ACTIVE;/'
 	neg "a step of the scan does not ask the set in force for the scan type" $m 's/\t\t\t\tch_set_idx >= 0 && rfctl->channel_set\[ch_set_idx\]\.ScanType == SCAN_PASSIVE,\n/\t\t\t\tfalse,\n/'
@@ -551,22 +652,29 @@ selftest() {
 	neg "the chip info is read again while the adapter runs, and the plan of load time chosen again" $d 's/\z/\nvoid rtw_reread_chip_info(_adapter *padapter)\n{\n\trtw_hal_read_chip_info(padapter);\n}\n/'
 	neg "the re-read of the MP test mode is built into every module" $d 's/(#ifdef CONFIG_RF_POWER_TRIM\n)(\t\t\tif \(!IS_HARDWARE_TYPE_8814A\(padapter\)[^\n]*\n[^\n]*\n\t\t\t\trtw_hal_read_chip_info\(padapter\);\n\t\t\t\}\n)(#endif \/\*CONFIG_RF_POWER_TRIM\*\/\n)(.*)\z/$1$3$4\n#ifdef CONFIG_RF_POWER_TRIM\nvoid rtw_reread_chip_info(_adapter *padapter)\n{\n\t\t\t\trtw_hal_read_chip_info(padapter);\n}\n#endif\n/s'
 	neg "the plan of load time is chosen again by another caller" hal/hal_intf.c 's/\z/\nvoid rtw_hal_rechoose_plan(_adapter *adapter)\n{\n\thal_com_config_channel_plan(adapter, NULL, 0xff, 0xff, 0xff, _FALSE);\n}\n/'
+	neg "a received frame walks the channel set under its lock again" core/rtw_recv.c 's/(\t\tATOMIC_INC\(&pmlmeext->sitesurvey_res\.rx_count\);\n)/$1\t{\n\t\tstruct rf_ctl_t *rfctl = adapter_to_rfctl(adapter);\n\t\t_irqL irqL;\n\t\t_enter_critical_bh(\&rfctl->chset_lock, \&irqL);\n\t\trtw_chset_search_ch(rfctl->channel_set, 1);\n\t\t_exit_critical_bh(\&rfctl->chset_lock, \&irqL);\n\t}\n/'
+	neg "the scan's frames are never added to the set" core/rtw_mlme_ext.c 's/\tsitesurvey_rx_count_flush\(padapter\);\n//'
+	neg "the plan of load time is recorded again by another caller" hal/hal_intf.c 's/\z/\nvoid rtw_hal_rerecord_plan(_adapter *adapter)\n{\n\thal_com_record_channel_plan(adapter);\n}\n/'
+	neg "the chip info is read again through the HAL function by another caller" hal/hal_intf.c 's/\z/\nvoid rtw_hal_reread_adapter_info(_adapter *padapter)\n{\n\tpadapter->hal_func.read_adapter_info(padapter);\n}\n/'
+	neg "the MP test mode's object is built into every module" Makefile 's/ifeq \(\$\(CONFIG_MP_INCLUDED\), y\)\n(_OS_INTFS_FILES \+= os_dep\/linux\/ioctl_mp\.o\n)endif\n/$1/'
 
-	neg "the receive path counts a frame outside the lock" core/rtw_recv.c 's/\t\t_enter_critical_bh\(&rfctl->chset_lock, &irqL\);\n(\t\tch_set_idx = rtw_chset_search_ch\(rfctl->channel_set, oper_ch\);\n)/$1\t\t_enter_critical_bh(&rfctl->chset_lock, &irqL);\n/'
 	neg "the P2P negotiation walks the set without the lock" core/rtw_p2p.c 's/\t_enter_critical_bh\(&rfctl->chset_lock, &irqL\);\n(\tfor \(i = 0; i < peer_ch_num; i\+\+\) \{\n)/$1/'
 	neg "a debug write clears the counts without the lock" core/rtw_debug.c 's/\t\t_enter_critical_bh\(&rfctl->chset_lock, &irqL\);\n(\t\tfor \(i = 0; i < rfctl->max_chan_nums && rfctl->channel_set\[i\]\.ChannelNum != 0; i\+\+\)\n\t\t\trfctl->channel_set\[i\]\.rx_count = 0;\n)\t\t_exit_critical_bh\(&rfctl->chset_lock, &irqL\);\n/$1/'
 
 	neg "802.11d is turned on with its reader outside the lock" include/autoconf.h 's/\z/\n#define CONFIG_80211D\n/'
 	neg "the ACS code is turned on outside its conditionals" include/drv_conf.h 's/\z/\n#define CONFIG_RTW_ACS\n/'
 	neg "DFS master is turned on" include/autoconf.h 's/\z/\n#define CONFIG_DFS_SLAVE_WITH_RADAR_DETECT\n/'
-	neg "TDLS is on by default" Makefile 's/^CONFIG_TDLS = n$/CONFIG_TDLS = y/m'
-	neg "TDLS is passed whatever its switch says" Makefile 's/\nifeq \(\$\(CONFIG_TDLS\), y\)\n(ccflags-y \+= -DCONFIG_TDLS\n)endif\n/\n$1/'
+	neg "the MP test mode is passed whatever its switch says" Makefile 's/\nifeq \(\$\(CONFIG_MP_INCLUDED\), y\)\n(#MODULE_NAME[^\n]*\n)(ccflags-y \+= -DCONFIG_MP_INCLUDED\n)endif\n/\n$1$2/'
 	neg "the MP test mode is on by default" Makefile 's/^CONFIG_MP_INCLUDED = n$/CONFIG_MP_INCLUDED = y/m'
+	negt "a reader that one make variable builds is called not-built" 's/\z/not-built os_dep\/linux\/ioctl_linux.c rtw_mp_first_ch CONFIG_MP_INCLUDED\n/' os_dep/linux/ioctl_linux.c 's/\z/\n#ifdef CONFIG_MP_INCLUDED\nu8 rtw_mp_first_ch(struct rf_ctl_t *rfctl)\n{\n\treturn rfctl->channel_set[0].ChannelNum;\n}\n#endif\n/'
+	negt "a symbol of a not-built row is defined under a make variable" 's/^fence CONFIG_RTW_MESH defines=0 makefile=none$/fence CONFIG_RTW_MESH defines=1 via=CONFIG_MP_INCLUDED makefile=none/m' include/autoconf.h 's/\z/\n#ifdef CONFIG_MP_INCLUDED\n#define CONFIG_RTW_MESH\n#endif\n/'
+	neg "a TDLS setup frame counts the channels of the set without the lock" core/rtw_tdls.c 's/\tsup_ch_idx = rtw_rfctl_sup_ch\(adapter_to_rfctl\(adapter\), sup_ch\);\n/\tsup_ch_idx = 2 + 2 * adapter_to_rfctl(adapter)->max_chan_nums;\n/'
+	neg "the TDLS best channel is chosen from the set in place" os_dep/linux/ioctl_linux.c 's/\tnum = rtw_rfctl_chset_snapshot\(rfctl, chset\);\n/\t_rtw_memcpy(chset, rfctl->channel_set, sizeof(rfctl->channel_set));\n\tnum = rfctl->max_chan_nums;\n/'
 	neg "the Makefile turns mesh on" Makefile 's/\z/\nccflags-y += -DCONFIG_RTW_MESH\n/'
 	neg "the Makefile builds the HalMAC code" Makefile 's/\z/\n8814au-y += hal\/hal_halmac.o\n/'
 	neg "a makefile fragment builds the HalMAC code" hal/phydm/phydm.mk 's/\z/\n_HAL_INTFS_FILES += hal\/hal_halmac.o\n/'
 	neg "a makefile fragment turns mesh on" hal/phydm/phydm.mk 's/\z/\nccflags-y += -DCONFIG_RTW_MESH\n/'
-	neg "a makefile fragment passes TDLS past its switch" hal/phydm/phydm.mk 's/\z/\nccflags-y += -DCONFIG_TDLS\n/'
+	neg "a makefile fragment passes the MP test mode past its switch" hal/phydm/phydm.mk 's/\z/\nccflags-y += -DCONFIG_MP_INCLUDED\n/'
 
 	t=include/drv_types.h
 	neg "a macro of a header reads the count of the set" $t 's/(#define adapter_to_chset\(adapter\) \(adapter_to_rfctl\(\(adapter\)\)->channel_set\)\n)/$1#define adapter_to_chset_num(adapter) (adapter_to_rfctl((adapter))->max_chan_nums)\n/'

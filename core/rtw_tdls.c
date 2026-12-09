@@ -728,20 +728,10 @@ u8 *rtw_tdls_set_vht_op_mode_notify(_adapter *padapter, u8 *pframe, struct pkt_a
 
 u8 *rtw_tdls_set_sup_ch(_adapter *adapter, u8 *pframe, struct pkt_attrib *pattrib)
 {
-	struct rf_ctl_t *rfctl = adapter_to_rfctl(adapter);
-	u8 sup_ch[30 * 2] = {0x00}, ch_set_idx = 0, sup_ch_idx = 2;
+	u8 sup_ch[30 * 2] = {0x00}, sup_ch_idx;
 
-	while (ch_set_idx < rfctl->max_chan_nums && rfctl->channel_set[ch_set_idx].ChannelNum != 0) {
-		if (rfctl->channel_set[ch_set_idx].ChannelNum <= 14) {
-			/* TODO: fix 2.4G supported channel when channel doesn't start from 1 and continuous */
-			sup_ch[0] = 1;	/* First channel number */
-			sup_ch[1] = rfctl->channel_set[ch_set_idx].ChannelNum;	/* Number of channel */
-		} else {
-			sup_ch[sup_ch_idx++] = rfctl->channel_set[ch_set_idx].ChannelNum;
-			sup_ch[sup_ch_idx++] = 1;
-		}
-		ch_set_idx++;
-	}
+	/* one generation of the set in force, read under its lock (drv_types.h, chset_lock) */
+	sup_ch_idx = rtw_rfctl_sup_ch(adapter_to_rfctl(adapter), sup_ch);
 
 	return rtw_set_ie(pframe, _SUPPORTED_CH_IE_, sup_ch_idx, sup_ch, &(pattrib->pktlen));
 }

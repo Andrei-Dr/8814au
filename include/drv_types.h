@@ -923,7 +923,7 @@ struct rf_ctl_t {
 	const struct country_chplan *country_ent;
 	u8 ChannelPlan;
 	/*
-	 * The plan the adapter was loaded with (hal_com_config_channel_plan()),
+	 * The plan the adapter was loaded with (hal_com_record_channel_plan()),
 	 * which a user regulatory hint of "00" brings back, and the state of
 	 * the user's hints (rtw_regd_user.h): the country the user asked for
 	 * last (regd_user, written by cfg80211's notifier under RTNL), the
@@ -996,6 +996,15 @@ struct rf_ctl_t {
 		u8 rule;	/* the domain's rule: RTW_REGD_CH_* (rtw_chplan_rules.h) */
 	} regd_kernel[MAX_CHANNEL_NUM];
 #endif
+	/*
+	 * The copy of the channel set a choice of an AP's channel works on
+	 * (rtw_choose_shortest_waiting_ch()): the device's own, so that the
+	 * choice cannot fail for memory and answer "no channel" for a plan
+	 * that has one. choose_chset_mutex gives it to one choice at a time;
+	 * chset_lock is taken inside it, never the other way round.
+	 */
+	_mutex choose_chset_mutex;
+	RT_CHANNEL_INFO choose_chset[MAX_CHANNEL_NUM];
 
 	_mutex offch_mutex;
 	u8 offch_state;

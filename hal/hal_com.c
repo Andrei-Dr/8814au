@@ -380,7 +380,6 @@ void hal_com_config_channel_plan(
 		BOOLEAN AutoLoadFail
 )
 {
-	struct rf_ctl_t *rfctl = adapter_to_rfctl(padapter);
 	PHAL_DATA_TYPE	pHalData;
 	u8 force_hw_chplan = _FALSE;
 	int chplan = -1;
@@ -454,6 +453,27 @@ done:
 	} else
 		RTW_PRINT("%s chplan:0x%02X\n", __func__, chplan);
 
+	/* the choice only: the probe records it (hal_com_record_channel_plan()) */
+	pHalData->chplan_load_country_ent = country_ent;
+	pHalData->chplan_load = chplan;
+	pHalData->chplan_load_by_hw = force_hw_chplan;
+}
+
+/*
+ * The plan the adapter is loaded with, from the choice the read of the chip
+ * info made (hal_com_config_channel_plan()). Called once, by rtw_rfctl_init()
+ * at probe, before the channel set is made from it and before anything that
+ * reads the plan or the state of the user's hints can run. The MP test mode
+ * reads the chip info again while the adapter runs (an efuse "update"): its
+ * choice stays in the HAL data and changes nothing in force.
+ */
+void hal_com_record_channel_plan(PADAPTER padapter)
+{
+	struct rf_ctl_t *rfctl = adapter_to_rfctl(padapter);
+	PHAL_DATA_TYPE pHalData = GET_HAL_DATA(padapter);
+	const struct country_chplan *country_ent = pHalData->chplan_load_country_ent;
+	u8 chplan = pHalData->chplan_load;
+
 	rfctl->country_ent = country_ent;
 	rfctl->ChannelPlan = chplan;
 	/* what a user regulatory hint of "00" brings back (rtw_regd_user.h) */
@@ -465,7 +485,7 @@ done:
 		country_ent ? rtw_regd_alpha2_code(country_ent->alpha2[0], country_ent->alpha2[1]) : 0);
 	/* and the plan of the channel set that is made from it next (rtw_rfctl_init()) */
 	rfctl->reg_plan = rfctl->reg_applied;
-	pHalData->bDisableSWChannelPlan = force_hw_chplan;
+	pHalData->bDisableSWChannelPlan = pHalData->chplan_load_by_hw;
 }
 
 BOOLEAN

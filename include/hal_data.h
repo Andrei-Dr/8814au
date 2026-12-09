@@ -378,6 +378,15 @@ typedef struct hal_com_data {
 	u8				nCur80MhzPrimeSC;   /* used for primary 40MHz of 80MHz mode */
 	BOOLEAN		bSwChnlAndSetBWInProgress;
 	u8				bDisableSWChannelPlan; /* flag of disable software change channel plan	 */
+	/*
+	 * The channel plan the last read of the chip info chose
+	 * (hal_com_config_channel_plan()): its country (NULL for none), the
+	 * plan, and whether the EEPROM fixes it. The probe records it as the
+	 * plan the adapter is loaded with (hal_com_record_channel_plan()).
+	 */
+	const struct country_chplan *chplan_load_country_ent;
+	u8				chplan_load;
+	u8				chplan_load_by_hw;
 	u16				BasicRateSet;
 	u32				ReceiveConfig;
 	u32				rcr_backup; /* used for switching back from monitor mode */

@@ -210,6 +210,15 @@ struct ss_res {
 	u8 rx_ampdu_size;
 	u8 igi_scan;
 	u8 igi_before_scan; /* used for restoring IGI value without enable DIG & FA_CNT */
+#ifdef CONFIG_FIND_BEST_CHANNEL
+	/*
+	 * The frames received in the scan step on rx_count_ch, counted by the
+	 * RX path; sitesurvey_rx_count_flush() adds them to that channel's
+	 * entry of the set (rx_count) at the next step.
+	 */
+	ATOMIC_T rx_count;
+	u8 rx_count_ch;
+#endif
 #ifdef CONFIG_SCAN_BACKOP
 	u8 backop_flags_sta; /* policy for station mode*/
 	#ifdef CONFIG_AP_MODE
@@ -446,6 +455,7 @@ unsigned int rtw_chset_ch_rule(struct dvobj_priv *dvobj, u8 ch, bool in_set, boo
 bool rtw_rfctl_chset_can_beacon(struct rf_ctl_t *rfctl, u8 ch, u8 bw, u8 offset);
 u8 rtw_rfctl_chset_snapshot(struct rf_ctl_t *rfctl, RT_CHANNEL_INFO *out);
 u8 rtw_rfctl_chset_snapshot_plan(struct rf_ctl_t *rfctl, RT_CHANNEL_INFO *out, u32 *plan);
+u8 rtw_rfctl_sup_ch(struct rf_ctl_t *rfctl, u8 *sup_ch);
 void rtw_rfctl_chset_plan(struct rf_ctl_t *rfctl, u32 plan);
 struct p2p_channels rtw_rfctl_chlist(struct rf_ctl_t *rfctl);
 struct rtw_chset_gen *rtw_rfctl_chset_build(_adapter *adapter, u8 chplan);

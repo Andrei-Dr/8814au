@@ -277,12 +277,16 @@ void rtw_rfctl_init(_adapter *adapter)
 {
 	struct rf_ctl_t *rfctl = adapter_to_rfctl(adapter);
 
+	/* the plan the adapter is loaded with: the set below is made from it */
+	hal_com_record_channel_plan(adapter);
+
 	/* before anything is registered: nobody reads the set yet */
 	_rtw_spinlock_init(&rfctl->chset_lock);
 	rfctl->max_chan_nums = init_channel_set(adapter, rfctl->ChannelPlan, rfctl->channel_set);
 	init_channel_list(adapter, rfctl->channel_set, &rfctl->channel_list);
 
 	_rtw_mutex_init(&rfctl->offch_mutex);
+	_rtw_mutex_init(&rfctl->choose_chset_mutex);
 #ifdef CONFIG_IOCTL_CFG80211
 	rtw_regd_flags_init(rfctl);
 #endif
@@ -312,6 +316,7 @@ void rtw_rfctl_deinit(_adapter *adapter)
 	/* nothing schedules the work any more: the command thread has stopped */
 	rtw_regd_flags_stop(rfctl);
 #endif
+	_rtw_mutex_free(&rfctl->choose_chset_mutex);
 	_rtw_mutex_free(&rfctl->offch_mutex);
 	_rtw_spinlock_free(&rfctl->chset_lock);
 
@@ -667,10 +672,12 @@ bool rtw_choose_shortest_waiting_ch(struct rf_ctl_t *rfctl, u8 sel_ch, u8 max_bw
 		return _FALSE;
 	}
 
-	/* one generation of the channel set for the whole choice, read outside its lock (drv_types.h) */
-	chset = rtw_malloc(sizeof(RT_CHANNEL_INFO) * MAX_CHANNEL_NUM);
-	if (!chset)
-		return _FALSE;
+	/*
+	 * one generation of the channel set for the whole choice, read outside
+	 * its lock: the device's copy, one choice at a time (drv_types.h)
+	 */
+	_enter_critical_mutex_lock(&rfctl->choose_chset_mutex, NULL);
+	chset = rfctl->choose_chset;
 	chset_num = rtw_rfctl_chset_snapshot(rfctl, chset);
 
 	/* full search and narrow bw judegement first to avoid potetial judegement timing issue */
@@ -710,7 +717,7 @@ bool rtw_choose_shortest_waiting_ch(struct rf_ctl_t *rfctl, u8 sel_ch, u8 max_bw
 			if (!rtw_chset_is_chbw_valid(chset, ch, bw, offset))
 				continue;
 
-			if ((d_flags & RTW_CHF_NON_OCP) && rtw_chset_is_chbw_non_ocp(rfctl->channel_set, ch, bw, offset))
+			if ((d_flags & RTW_CHF_NON_OCP) && rtw_chset_is_chbw_non_ocp(chset, ch, bw, offset))
 				continue;
 
 			if ((d_flags & RTW_CHF_DFS) && rtw_is_dfs_chbw(ch, bw, offset))
@@ -750,7 +757,7 @@ bool rtw_choose_shortest_waiting_ch(struct rf_ctl_t *rfctl, u8 sel_ch, u8 max_bw
 		}
 	}
 
-	rtw_mfree((u8 *)chset, sizeof(RT_CHANNEL_INFO) * MAX_CHANNEL_NUM);
+	_exit_critical_mutex(&rfctl->choose_chset_mutex, NULL);
 
 	if (ch_c != 0) {
 		RTW_INFO("%s: d_flags:0x%02x cur_ch:%u sb_prefer:%u%s %u,%u,%u waiting_ms:%u\n"
@@ -1039,12 +1046,13 @@ struct p2p_channels rtw_rfctl_chlist(struct rf_ctl_t *rfctl)
 	return list;
 }
 
-#ifdef CONFIG_DFS
 /*
  * The content of a Supported Channels element from the set in force, into
  * @sup_ch behind the two bytes of the 2.4 GHz band; returns its length.
+ * @sup_ch has room for 2 + 2 * MAX_CHANNEL_NUM_5G bytes. The association
+ * request and the TDLS setup frames build theirs here.
  */
-static u8 rtw_rfctl_sup_ch(struct rf_ctl_t *rfctl, u8 *sup_ch)
+u8 rtw_rfctl_sup_ch(struct rf_ctl_t *rfctl, u8 *sup_ch)
 {
 	u8 sup_ch_idx = 0, idx_5g = 2;
 	_irqL irqL;
@@ -1065,7 +1073,6 @@ static u8 rtw_rfctl_sup_ch(struct rf_ctl_t *rfctl, u8 *sup_ch)
 
 	return idx_5g;
 }
-#endif
 
 /*
  * The next generation of the channel set (drv_types.h, chset_lock): built
@@ -1222,9 +1229,15 @@ int init_hw_mlme_ext(_adapter *padapter)
 	 * CCK TX power of a channel on 2.4 GHz was not written, and the next
 	 * init's band switch moved the TX power tracking's base index as if
 	 * from 5 GHz, again at each init.
+	 *
+	 * In one step under the channel lock, which every writer of the TX power
+	 * indexes holds: such a writer sees the channel and the width of one
+	 * state, and writes nothing for channel 0 (rtw_hal_set_tx_power_level()).
 	 */
+	_enter_critical_mutex_lock(&adapter_to_dvobj(padapter)->setch_mutex, NULL);
 	pHalData->current_channel = 0;
 	pHalData->current_channel_bw = CHANNEL_WIDTH_MAX;
+	_exit_critical_mutex(&adapter_to_dvobj(padapter)->setch_mutex, NULL);
 
 	/* set_opmode_cmd(padapter, infra_client_with_mlme); */ /* removed */
 	rtw_hal_set_hwreg(padapter, HW_VAR_ENABLE_RX_BAR, &rx_bar_enble);
@@ -15624,6 +15637,10 @@ void site_survey(_adapter *padapter, u8 survey_channel, RT_SCAN_TYPE ScanType)
 #endif
 
 	if (survey_channel != 0) {
+#ifdef CONFIG_FIND_BEST_CHANNEL
+		/* the frames counted from here on are this channel's (sitesurvey_rx_count_flush()) */
+		ss->rx_count_ch = survey_channel;
+#endif
 		set_channel_bwmode(padapter, survey_channel, HAL_PRIME_CHNL_OFFSET_DONT_CARE, CHANNEL_WIDTH_20);
 
 #ifdef CONFIG_DFS
@@ -16008,6 +16025,32 @@ void sitesurvey_set_offch_state(_adapter *adapter, u8 scan_state)
 	_exit_critical_mutex(&rfctl->offch_mutex, NULL);
 }
 
+#ifdef CONFIG_FIND_BEST_CHANNEL
+/*
+ * The frames the RX path counted in the scan step that just ended
+ * (validate_recv_frame()), added to the entry of that step's channel once,
+ * by the command thread at the start of the next step, under the lock of the
+ * set (drv_types.h, chset_lock).
+ */
+static void sitesurvey_rx_count_flush(_adapter *adapter)
+{
+	struct rf_ctl_t *rfctl = adapter_to_rfctl(adapter);
+	struct ss_res *ss = &adapter->mlmeextpriv.sitesurvey_res;
+	int n = atomic_xchg(&ss->rx_count, 0);
+	int ch_set_idx;
+	_irqL irqL;
+
+	if (n <= 0 || !ss->rx_count_ch)
+		return;
+
+	_enter_critical_bh(&rfctl->chset_lock, &irqL);
+	ch_set_idx = rtw_chset_search_ch(rfctl->channel_set, ss->rx_count_ch);
+	if (ch_set_idx >= 0)
+		rfctl->channel_set[ch_set_idx].rx_count += n;
+	_exit_critical_bh(&rfctl->chset_lock, &irqL);
+}
+#endif
+
 u8 sitesurvey_cmd_hdl(_adapter *padapter, u8 *pbuf)
 {
 	struct sitesurvey_parm	*pparm = (struct sitesurvey_parm *)pbuf;
@@ -16032,6 +16075,11 @@ u8 sitesurvey_cmd_hdl(_adapter *padapter, u8 *pbuf)
 		pdbgpriv->dbg_scan_pwr_state_cnt++;
 	}
 #endif /* DBG_CHECK_FW_PS_STATE */
+
+#ifdef CONFIG_FIND_BEST_CHANNEL
+	/* the step before this one has ended: its frames go to its channel */
+	sitesurvey_rx_count_flush(padapter);
+#endif
 
 	/* increase channel idx */
 	if (mlmeext_chk_scan_state(pmlmeext, SCAN_PROCESS))
