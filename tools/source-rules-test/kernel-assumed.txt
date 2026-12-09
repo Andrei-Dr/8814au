@@ -1,176 +1,155 @@
-CONFIG_2G5G_CG_TRX_DIVERSITY_8881A
-CONFIG_2G_BAND_SHIFT
-CONFIG_2G_CG_SMART_ANT_DIVERSITY
-CONFIG_2G_S0S1_SW_ANT_DIVERSITY
-CONFIG_5G_CG_SMART_ANT_DIVERSITY
-CONFIG_5G_S0S1_SW_ANT_DIVERSITY
-CONFIG_64BIT_DMA
-CONFIG_80211D
-CONFIG_80211W
-CONFIG_A16T03_BOARD
-CONFIG_ANDROID_2X
-CONFIG_ANDROID_POWER
-CONFIG_ANT_A
-CONFIG_ATMEL_RC_PATCH
-CONFIG_AUTO_AP_MODE
-CONFIG_BB_AGC_TAB
-CONFIG_BB_AGC_TAB_DIFF
-CONFIG_BB_PHY_REG
-CONFIG_BB_PHY_REG_MP
-CONFIG_BB_PHY_REG_PG
-CONFIG_BB_RF
-CONFIG_BB_RF_CAL_INIT
-CONFIG_BCN_CNT_CONFIRM_HDL
-CONFIG_BCN_RECOVERY
-CONFIG_BCN_XMIT_PROTECT
-CONFIG_BMC_TX_LOW_RATE
-CONFIG_BMC_TX_RATE_SELECT
-CONFIG_BR_EXT
-CONFIG_CHECK_BT_HANG
-CONFIG_CHECK_LEAVE_LPS
-CONFIG_COMPAT
-CONFIG_CTRL_TXSS_BY_TP
-CONFIG_CUSTOMER01_SMART_ANTENNA
-CONFIG_CUSTOMER_ALIBABA_GENERAL
-CONFIG_CUSTOMER_HUAWEI
-CONFIG_DBG_COUNTER
-CONFIG_DBG_RF_CAL
-CONFIG_DEBUG_LOCK_ALLOC
-CONFIG_DEBUG_RTL871X
-CONFIG_DEBUG_RTW_WX_SET_PRIV
-CONFIG_DETECT_CPWM_BY_POLLING
-CONFIG_DFS_SLAVE_WITH_RADAR_DETECT
-CONFIG_DISABLE_MCS13TO15
-CONFIG_DISABLE_PHYDM_DEBUG_FUNCTION
-CONFIG_DIS_UPHY
-CONFIG_DRVEXT_MODULE_WSC
-CONFIG_DYNAMIC_DTIM
-CONFIG_DYNAMIC_SOML
-CONFIG_ERROR_DETECT
-CONFIG_ERROR_DETECT_INT
-CONFIG_ERROR_RESET
-CONFIG_EVENT_THREAD_MODE
-CONFIG_FWLPS_IN_IPS
-CONFIG_FW_C2H_REG
-CONFIG_FW_OFFLOAD_PARAM_INIT
-CONFIG_GPIO_API
-CONFIG_HAS_EARLYSUSPEND
-CONFIG_H_8814A
-CONFIG_IOL
-CONFIG_IOL_EFUSE_PATCH
-CONFIG_IOL_NEW_GENERATION
-CONFIG_IPS_MODE
-CONFIG_IPV6
-CONFIG_IPV6_MODULE
-CONFIG_LOAD_PHY_PARA_FROM_FILE
-CONFIG_LOCKDEP
-CONFIG_LPS_CHK_BY_TP
-CONFIG_LPS_LCLK_WD_TIMER
-CONFIG_LPS_MODE
-CONFIG_LPS_PG
-CONFIG_LPS_PG_DDMA
-CONFIG_LPS_POFF
-CONFIG_LPS_PWR_TRACKING
-CONFIG_LPS_RPWM_TIMER
-CONFIG_LPS_SLOW_TRANSITION
-CONFIG_MAC_LOOPBACK_DRIVER
-CONFIG_MCC_MODE_DEBUG
-CONFIG_METHOD_DISPLAY
-CONFIG_METHOD_KEYPAD
-CONFIG_METHOD_PBC
-CONFIG_MMC
-CONFIG_MMC_SUNXI_POWER_CONTROL
-CONFIG_MP
-CONFIG_NDO
-CONFIG_ND_OFFLOAD
-CONFIG_NET_NS
-CONFIG_NONE
-CONFIG_P2P_WOWLAN
-CONFIG_PATCH_JOIN_WRONG_CHANNEL
-CONFIG_PATH
-CONFIG_PATH_DIV_V2
-CONFIG_PATH_WITH_IC_NAME_FOLDER
-CONFIG_PCI_ASPM
-CONFIG_PCI_BCN_POLLING
-CONFIG_PCI_DYNAMIC_ASPM_L1_LATENCY
-CONFIG_PCI_DYNAMIC_ASPM_LINK_CTRL
-CONFIG_PCI_TX_POLLING
-CONFIG_PHYDM_POWERTRACK_BY_TSSI
-CONFIG_PLATFORM_AUTODETECT
-CONFIG_PM
-CONFIG_PREALLOC_RX_SKB_BUFFER
-CONFIG_PROVE_LOCKING
-CONFIG_RECV_THREAD_MODE
-CONFIG_RF4CE_COEXIST
-CONFIG_RFKILL_POLL
-CONFIG_RFREG18_WA
-CONFIG_RF_RADIO
-CONFIG_RF_SHADOW_RW
-CONFIG_RF_SYN_RADIO
-CONFIG_RF_TXPWR_LMT
-CONFIG_RTL8188E_SDIO
-CONFIG_RTL8711
-CONFIG_RTL8723A
-CONFIG_RTL8814A
-CONFIG_RTL8814AU
-CONFIG_RTL8821B
-CONFIG_RTL8822BS
-CONFIG_RTL_TRIBAND_SUPPORT
-CONFIG_RTW_80211K
-CONFIG_RTW_80211R
-CONFIG_RTW_ACS_DBG
-CONFIG_RTW_DEBUG
-CONFIG_RTW_GRO
-CONFIG_RTW_HOSTAPD_ACS
-CONFIG_RTW_LOG_LEVEL
-CONFIG_RTW_MESH
-CONFIG_RTW_MESH_ADD_ROOT_CHK
-CONFIG_RTW_MESH_DRIVER_AID
-CONFIG_RTW_MESH_ON_DMD_GANN
-CONFIG_RTW_NAPI
-CONFIG_RTW_NAPI_DYNAMIC
-CONFIG_RTW_NETIF_SG
-CONFIG_RTW_PATH_DIV
-CONFIG_RTW_SDIO_PM_KEEP_POWER
-CONFIG_RTW_WNM
-CONFIG_RX_AGGREGATION
-CONFIG_RX_INDICATE_QUEUE
-CONFIG_SDIO_CHK_HCI_RESUME
-CONFIG_SDIO_INDIRECT_ACCESS
-CONFIG_SDIO_MULTI_FUNCTION_COEX
-CONFIG_SDIO_RX_COPY
-CONFIG_SDIO_TX_ENABLE_AVAL_INT
-CONFIG_SDIO_TX_TASKLET
-CONFIG_SKIP_RFK_IN_DM
-CONFIG_SPCT_CH_SWITCH
-CONFIG_SUPPORT_DYNAMIC_TXPWR
-CONFIG_SUPPORT_HW_WPS_PBC
-CONFIG_SUPPORT_STATIC_SMPS
-CONFIG_SUPPORT_TRX_SHARED
-CONFIG_SUSPEND_TYPE
-CONFIG_SWLPS_IN_IPS
-CONFIG_SYSON_INDIRECT_ACCESS
-CONFIG_TC
-CONFIG_TDLS_CH_SW_BY_DRV
-CONFIG_TDMADIG
-CONFIG_TRX_BD_ARCH
-CONFIG_TXAGC_DEBUG_8814B
-CONFIG_TXAGC_DEBUG_8822C
-CONFIG_TXPWR_BY_RATE
-CONFIG_TXPWR_LIMIT
-CONFIG_TXT
-CONFIG_TX_AGGREGATION
-CONFIG_TX_AMSDU
-CONFIG_USB_HCI
-CONFIG_WAKELOCK
-CONFIG_WAKEUP_GPIO_IDX
-CONFIG_WAKEUP_TYPE
-CONFIG_WIDTH_10
-CONFIG_WIDTH_5
-CONFIG_WIF1_LDO
-CONFIG_WIFI_MONITOR
-CONFIG_WLAN_HAL
-CONFIG_WLAN_HAL_8192EE
-CONFIG_WLAN_HAL_8814AE
-CONFIG_WMMPS_STA
-CONFIG_WOW_LPS_MODE
+# SPDX-License-Identifier: GPL-2.0
+#
+# The CONFIG_ names the tree tests (twice or more, as whole words) without
+# defining them in the default build, each decided here, with where that was
+# read (known.sh reads the file; a name the tree starts or stops testing fails
+# it until this file is changed):
+#   CONFIG_X set|unset <provenance>
+# A kernel symbol is "set" only if every kernel the module ships for sets it
+# (the Raspberry Pi 6.1.21 armhf kernel's .config, the 6.12.121 Debian arm64
+# headers' .config and autoconf.h); "=m" defines only CONFIG_X_MODULE, not CONFIG_X.
+# The module's own macros that the default build never defines (Makefile,
+# include/autoconf.h, include/drv_conf.h) are unset; "tested at" is the
+# first #if of the tree that names the symbol.
+CONFIG_2G5G_CG_TRX_DIVERSITY_8881A unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at hal/phydm/phydm_features_ap.h:160
+CONFIG_2G_BAND_SHIFT unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at hal/phydm/halrf/halrf.c:1114
+CONFIG_2G_CG_SMART_ANT_DIVERSITY unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at hal/phydm/phydm.c:2848
+CONFIG_2G_S0S1_SW_ANT_DIVERSITY unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at hal/phydm/phydm_antdiv.c:5675
+CONFIG_5G_CG_SMART_ANT_DIVERSITY unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at hal/phydm/phydm.c:2848
+CONFIG_5G_S0S1_SW_ANT_DIVERSITY unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at hal/phydm/phydm_antdiv.c:5656
+CONFIG_64BIT_DMA unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at include/pci_osintf.h:41
+CONFIG_80211D unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/rtw_mlme_ext.c:11824
+CONFIG_80211W unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at Makefile:131
+CONFIG_A16T03_BOARD unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at platform/platform_zte_zx296716_sdio.c:45
+CONFIG_ANDROID_2X unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at Makefile:2071
+CONFIG_ANDROID_POWER unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/rtw_pwrctrl.c:2229
+CONFIG_ATMEL_RC_PATCH unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/rtw_ap.c:350
+CONFIG_AUTO_AP_MODE unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/rtw_ap.c:405
+CONFIG_BB_AGC_TAB unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at hal/hal_com_phycfg.c:4590
+CONFIG_BB_AGC_TAB_DIFF unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at hal/phydm/phydm.h:1347
+CONFIG_BB_PHY_REG unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at hal/hal_com_phycfg.c:4586
+CONFIG_BB_PHY_REG_MP unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at hal/phydm/phydm.h:1346
+CONFIG_BB_PHY_REG_PG unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at hal/hal_com_phycfg.c:4202
+CONFIG_BB_RF_CAL_INIT unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at hal/phydm/halrf/halrf.c:2784
+CONFIG_BCN_CNT_CONFIRM_HDL unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/rtw_debug.c:5055
+CONFIG_BCN_RECOVERY unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/rtw_ap.c:5116
+CONFIG_BCN_XMIT_PROTECT unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/rtw_ap.c:5120
+CONFIG_BMC_TX_LOW_RATE unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/rtw_ap.c:843
+CONFIG_BMC_TX_RATE_SELECT unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/rtw_ap.c:714
+CONFIG_CHECK_BT_HANG unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at include/rtl8188f_hal.h:235
+CONFIG_CHECK_LEAVE_LPS unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/rtw_pwrctrl.c:412
+CONFIG_COMPAT unset not set in every shipped kernel: pi 6.1.21 .config no entry; debian 6.12.121 arm64 .config CONFIG_COMPAT=y; tested at include/linux/wireless.h:33
+CONFIG_CTRL_TXSS_BY_TP unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/rtw_cmd.c:2913
+CONFIG_CUSTOMER01_SMART_ANTENNA unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/rtw_debug.c:6236
+CONFIG_CUSTOMER_ALIBABA_GENERAL unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/rtw_recv.c:1562
+CONFIG_CUSTOMER_HUAWEI unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at Makefile:2316
+CONFIG_DBG_COUNTER unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/rtw_debug.c:2424
+CONFIG_DBG_RF_CAL unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/rtw_debug.c:7044
+CONFIG_DEBUG_LOCK_ALLOC unset not set in every shipped kernel: pi 6.1.21 .config not set; debian 6.12.121 arm64 .config not set; tested at include/osdep_service.h:469
+CONFIG_DEBUG_RTL871X unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/rtw_debug.c:33
+CONFIG_DEBUG_RTW_WX_SET_PRIV unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at os_dep/linux/ioctl_linux.c:8114
+CONFIG_DETECT_CPWM_BY_POLLING unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/rtw_debug.c:89
+CONFIG_DFS_SLAVE_WITH_RADAR_DETECT unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/rtw_mlme_ext.c:302
+CONFIG_DISABLE_MCS13TO15 unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/rtw_mlme.c:4848
+CONFIG_DIS_UPHY unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at hal/hal_com.c:6390
+CONFIG_DRVEXT_MODULE_WSC unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/rtw_mlme.c:1443
+CONFIG_DYNAMIC_DTIM unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/rtw_cmd.c:3267
+CONFIG_DYNAMIC_SOML unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/rtw_recv.c:1234
+CONFIG_EVENT_THREAD_MODE unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/rtw_cmd.c:150
+CONFIG_FWLPS_IN_IPS unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/rtw_debug.c:5108
+CONFIG_FW_C2H_REG unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/rtw_cmd.c:5410
+CONFIG_FW_OFFLOAD_PARAM_INIT unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at hal/hal_dm.c:256
+CONFIG_GPIO_API unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at hal/hal_com.c:14584
+CONFIG_HAS_EARLYSUSPEND unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/rtw_pwrctrl.c:2229
+CONFIG_IOL unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/rtw_iol.c:18
+CONFIG_IOL_EFUSE_PATCH unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at include/rtl8188e_hal.h:299
+CONFIG_IOL_NEW_GENERATION unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/rtw_iol.c:112
+CONFIG_IPS_MODE unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at include/drv_conf.h:547
+CONFIG_IPV6 unset not set in every shipped kernel: pi 6.1.21 .config CONFIG_IPV6=m; debian 6.12.121 arm64 .config CONFIG_IPV6=y; tested at core/rtw_wlan_util.c:4638
+CONFIG_IPV6_MODULE unset not set in every shipped kernel: pi 6.1.21 .config CONFIG_IPV6=m; debian 6.12.121 arm64 .config CONFIG_IPV6=y (=m defines CONFIG_X_MODULE, =y only CONFIG_X); tested at os_dep/linux/os_intfs.c:4845
+CONFIG_LOCKDEP unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at hal/phydm/phydm_interface.h:264
+CONFIG_LPS_CHK_BY_TP unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/rtw_cmd.c:3098
+CONFIG_LPS_LCLK_WD_TIMER unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/rtw_mlme.c:3399
+CONFIG_LPS_MODE unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at include/drv_conf.h:564
+CONFIG_LPS_PG unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/rtw_mlme_ext.c:16270
+CONFIG_LPS_PG_DDMA unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at include/drv_conf.h:552
+CONFIG_LPS_POFF unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/rtw_pwrctrl.c:1044
+CONFIG_LPS_PWR_TRACKING unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at hal/hal_dm.c:1832
+CONFIG_LPS_RPWM_TIMER unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/rtw_pwrctrl.c:1542
+CONFIG_LPS_SLOW_TRANSITION unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/rtw_cmd.c:3223
+CONFIG_MAC_LOOPBACK_DRIVER unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at include/drv_types.h:1553
+CONFIG_MCC_MODE_DEBUG unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at hal/hal_mcc.c:1694
+CONFIG_MMC set pi 6.1.21 .config CONFIG_MMC=y; debian 6.12.121 arm64 .config CONFIG_MMC=y
+CONFIG_MMC_SUNXI_POWER_CONTROL unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at platform/platform_ARM_SUNxI_sdio.c:17
+CONFIG_NET_NS set pi 6.1.21 .config CONFIG_NET_NS=y; debian 6.12.121 arm64 .config CONFIG_NET_NS=y
+CONFIG_P2P_WOWLAN unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/rtw_debug.c:5024
+CONFIG_PATCH_JOIN_WRONG_CHANNEL unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/rtw_mlme_ext.c:1381
+CONFIG_PCI_ASPM unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at os_dep/linux/os_intfs.c:524
+CONFIG_PCI_BCN_POLLING unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/rtw_ap.c:1786
+CONFIG_PCI_DYNAMIC_ASPM_L1_LATENCY unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at include/drv_conf.h:611
+CONFIG_PCI_DYNAMIC_ASPM_LINK_CTRL unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at include/pci_osintf.h:58
+CONFIG_PCI_TX_POLLING unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/rtw_debug.c:228
+CONFIG_PHYDM_POWERTRACK_BY_TSSI unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at hal/phydm/halrf/rtl8814a/halrf_8814a_ce.c:126
+CONFIG_PLATFORM_AUTODETECT unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at Makefile:189
+CONFIG_PM set pi 6.1.21 .config CONFIG_PM=y; debian 6.12.121 arm64 .config CONFIG_PM=y
+CONFIG_PREALLOC_RX_SKB_BUFFER unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/rtw_debug.c:3985
+CONFIG_PROVE_LOCKING unset not set in every shipped kernel: pi 6.1.21 .config not set; debian 6.12.121 arm64 .config not set; tested at os_dep/linux/rhashtable.c:41
+CONFIG_RECV_THREAD_MODE unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/rtw_recv.c:183
+CONFIG_RF4CE_COEXIST unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/rtw_btcoex.c:413
+CONFIG_RFKILL_POLL unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at hal/hal_intf.c:1794
+CONFIG_RF_RADIO unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at hal/phydm/phydm.h:1352
+CONFIG_RF_SHADOW_RW unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at hal/hal_phy.c:46
+CONFIG_RF_SYN_RADIO unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at hal/phydm/phydm.h:1354
+CONFIG_RF_TXPWR_LMT unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at hal/hal_com_phycfg.c:4254
+CONFIG_RTL8188E_SDIO unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/efuse/rtw_efuse.c:253
+CONFIG_RTL8711 unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/rtw_mlme.c:2659
+CONFIG_RTL8723A unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at platform/platform_ARM_SUNxI_usb.c:102
+CONFIG_RTL8814AU unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at Makefile:2486
+CONFIG_RTL8821B unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at hal/hal_mp.c:2224
+CONFIG_RTL8822BS unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at Makefile:2062
+CONFIG_RTL_TRIBAND_SUPPORT unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at hal/phydm/phydm_dig.c:2007
+CONFIG_RTW_80211K unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/rtw_debug.c:3963
+CONFIG_RTW_80211R unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/rtw_cmd.c:1370
+CONFIG_RTW_ACS_DBG unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/rtw_mlme_ext.c:15010
+CONFIG_RTW_HOSTAPD_ACS unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at include/drv_conf.h:507
+CONFIG_RTW_LOG_LEVEL unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at Makefile:159
+CONFIG_RTW_MESH unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/mesh/rtw_mesh.c:17
+CONFIG_RTW_MESH_ADD_ROOT_CHK unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/mesh/rtw_mesh.c:3040
+CONFIG_RTW_MESH_DRIVER_AID unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/mesh/rtw_mesh.c:1700
+CONFIG_RTW_MESH_ON_DMD_GANN unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/mesh/rtw_mesh_hwmp.c:1451
+CONFIG_RTW_NAPI_DYNAMIC unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/rtw_mlme.c:3585
+CONFIG_RTW_PATH_DIV unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at hal/hal_dm.c:1533
+CONFIG_RTW_WNM unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/rtw_mlme.c:139
+CONFIG_RX_AGGREGATION unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/rtw_debug.c:196
+CONFIG_RX_INDICATE_QUEUE unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at hal/hal_hci/hal_usb.c:121
+CONFIG_SDIO_CHK_HCI_RESUME unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at include/hal_sdio.h:47
+CONFIG_SDIO_INDIRECT_ACCESS unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/rtw_io.c:177
+CONFIG_SDIO_MULTI_FUNCTION_COEX unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at include/hal_sdio_coex.h:25
+CONFIG_SDIO_RX_COPY unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/rtw_recv.c:2773
+CONFIG_SDIO_TX_ENABLE_AVAL_INT unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at include/hal_data.h:657
+CONFIG_SDIO_TX_TASKLET unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at hal/hal_intf.c:1880
+CONFIG_SKIP_RFK_IN_DM unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at hal/hal_dm.c:1681
+CONFIG_SPCT_CH_SWITCH unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/rtw_ap.c:4499
+CONFIG_SUPPORT_DYNAMIC_TXPWR unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at hal/hal_dm.c:287
+CONFIG_SUPPORT_HW_WPS_PBC unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at hal/rtl8814a/rtl8814a_dm.c:276
+CONFIG_SUPPORT_STATIC_SMPS unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/rtw_cmd.c:2832
+CONFIG_SUPPORT_TRX_SHARED unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at hal/hal_halmac.c:2787
+CONFIG_SUSPEND_TYPE unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at Makefile:171
+CONFIG_SWLPS_IN_IPS unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/rtw_pwrctrl.c:1388
+CONFIG_SYSON_INDIRECT_ACCESS unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at hal/hal_intf.c:1015
+CONFIG_TDLS_CH_SW_BY_DRV unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/rtw_tdls.c:1024
+CONFIG_TDMADIG unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at hal/hal_dm.c:1938
+CONFIG_TRX_BD_ARCH unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/rtw_debug.c:4557
+CONFIG_TXAGC_DEBUG_8814B unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at hal/phydm/phydm_debug.c:3398
+CONFIG_TXAGC_DEBUG_8822C unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at hal/phydm/phydm_debug.c:3394
+CONFIG_TX_AGGREGATION unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/rtw_debug.c:193
+CONFIG_TX_AMSDU unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/rtw_debug.c:3401
+CONFIG_WAKELOCK unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at include/drv_conf.h:123
+CONFIG_WAKEUP_GPIO_IDX unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at Makefile:175
+CONFIG_WAKEUP_TYPE unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at Makefile:168
+CONFIG_WIF1_LDO unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at os_dep/linux/custom_gpio_linux.c:211
+CONFIG_WLAN_HAL unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at hal/phydm/phydm_antdiv.c:5548
+CONFIG_WLAN_HAL_8192EE unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at hal/phydm/halrf/halrf_powertracking_ap.c:568
+CONFIG_WLAN_HAL_8814AE unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at hal/phydm/phydm_reg.h:149
+CONFIG_WMMPS_STA unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/rtw_cmd.c:1530
+CONFIG_WOW_LPS_MODE unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at Makefile:169

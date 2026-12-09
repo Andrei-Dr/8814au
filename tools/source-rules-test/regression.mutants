@@ -386,3 +386,8 @@ perl s/\t\t\t__network_hash_unlink\(f\);\n(\t\t\tpriv->nethash_num--;)/$1/
 mutant regression 91 (teardown-tx.rules)
 file os_dep/linux/ioctl_cfg80211.c
 perl s/(\twiphy->flags \|= WIPHY_FLAG_NETNS_OK;\n)/#if (LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 0))\n$1#endif\n/
+
+# a rule-guarded call wrapped in #ifdef of a kernel symbol that no shipped kernel sets (Android early suspend)
+mutant regression 92 (teardown-tx.rules)
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(\twiphy->flags \|= WIPHY_FLAG_NETNS_OK;\n)/#ifdef CONFIG_HAS_EARLYSUSPEND\n$1#endif\n/

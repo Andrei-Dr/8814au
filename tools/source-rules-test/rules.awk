@@ -92,8 +92,8 @@
 # The mutants (GEN=1), one or more per check, each of which must fail the
 # rules: a guard's condition made false or the guard put under if (0), its
 # bound changed by one, each consequence emptied or put under if (0), the
-# guard or call wrapped in #if 0, in an #ifdef the build never sets or in an
-# #if of an old kernel, put inside an unrelated block, moved behind what it
+# guard or call wrapped in #if 0, in an #ifdef the build never sets (one of a
+# kernel symbol no shipped kernel sets included) or in an #if of an old kernel, put inside an unrelated block, moved behind what it
 # protects (a call or guard with a "before" or "ahead"), or taken out, and
 # what it protects copied ahead of it; a call also put under if (0) and under
 # an unrelated if; an ordered statement taken out or
@@ -789,6 +789,7 @@ function mut(kind, op, a, b, c) {
 function wraps(a, b, inblock) {
 	mut("wrapped in #if 0", "wrap", a, b, "#if 0~~#endif")
 	mut("wrapped in an #ifdef the build never sets", "wrap", a, b, "#ifdef CONFIG_RTW_NEVER_SET~~#endif")
+	mut("wrapped in an #ifdef of a kernel symbol no shipped kernel sets", "wrap", a, b, "#ifdef CONFIG_HAS_EARLYSUSPEND~~#endif")
 	mut("wrapped in a branch of an old kernel", "wrap", a, b, "#if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 0)~~#endif")
 	if (inblock)
 		mut("put inside an unrelated block", "wrap", a, b, "if (rtw_unrelated_flag) {~~}")
