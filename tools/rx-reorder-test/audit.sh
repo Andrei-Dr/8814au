@@ -24,7 +24,8 @@
 #   5. a frame that enters a TID's reorder queue is stamped with the time
 #      (enqueue_reorder_recvframe()), and rtw_rx_reorder_wait_left() asks
 #      rtw_rx_hole_wait_left() with the stamp of the frame that has waited
-#      longest and the driver's reorder time;
+#      longest (a walk of every frame of the TID's queue from its head) and
+#      the driver's reorder time;
 #   6. the reorder timer gives a hole up only on that answer: it asks before
 #      every forced release and, told to wait, asks again after the span it
 #      was given. The two other forced releases empty the queue at the end
@@ -202,6 +203,15 @@ audit() {
 		echo "rtw_rx_reorder_wait_left() must ask rtw_rx_hole_wait_left() with the oldest stamp of the queue and REORDER_WAIT_TIME"
 		bad=1
 	fi
+	# the oldest of them all: the walk starts at the queue's head, from now, and visits every frame to the end
+	echo "$b" | tr '\n' '~' | grep -Fq '	systime now = rtw_get_current_time(), oldest = now;~~	for (plist = get_next(phead); plist != phead; plist = get_next(plist)) {~		union recv_frame *prframe = LIST_CONTAINOR(plist, union recv_frame, u);~~		if (now - prframe->u.hdr.reorder_since > now - oldest)~			oldest = prframe->u.hdr.reorder_since;~	}~~	return rtw_rx_hole_wait_left(' || {
+		echo "rtw_rx_reorder_wait_left() must walk the whole queue from its head, every frame, before it asks"
+		bad=1
+	}
+	echo "$b" | grep -Fq '_list *phead = get_list_head(&preorder_ctrl->pending_recvframe_queue), *plist;' || {
+		echo "rtw_rx_reorder_wait_left() must walk the TID's own queue"
+		bad=1
+	}
 
 	# 6. the timer asks before it gives a hole up
 	body "$recv" rtw_reordering_ctrl_timeout_handler | tr '\n' '~' | grep -Fq '	do {~		left = rtw_rx_reorder_wait_left(preorder_ctrl);~		if (left) {~			rtw_rx_reorder_arm(preorder_ctrl, left);~			break;~		}~	} while (recv_indicatepkts_in_order(padapter, preorder_ctrl, _TRUE) == _TRUE);~' || {
@@ -745,6 +755,18 @@ negative "no frame notes where a session begins" \
 	's/\trtw_rx_reorder_note_trusted\(preorder_ctrl, trust, seq_num\);\n//'
 negative "another place writes the note" \
 	's/(\t\treorder_ctrl->plain_seq = seq_num;\n)/$1\t\treorder_ctrl->trusted_seq = seq_num;\n/'
+negative "the wait runs from the head only (review L3)" \
+	's/(\t\tif \(now - prframe->u\.hdr\.reorder_since > now - oldest\)\n\t\t\toldest = prframe->u\.hdr\.reorder_since;\n)/$1\t\tbreak;\n/'
+negative "the walk stops at the first frame older than now" \
+	's/\t\tif \(now - prframe->u\.hdr\.reorder_since > now - oldest\)\n\t\t\toldest = prframe->u\.hdr\.reorder_since;\n/\t\tif (now - prframe->u.hdr.reorder_since > now - oldest) {\n\t\t\toldest = prframe->u.hdr.reorder_since;\n\t\t\tbreak;\n\t\t}\n/'
+negative "the walk skips every other frame" \
+	's/(oldest = now;\n\n\tfor \(plist = get_next\(phead\); plist != phead; plist = )get_next\(plist\)\)/$1get_next(get_next(plist)))/'
+negative "the walk starts after the head" \
+	's/(oldest = now;\n\n\tfor \(plist = )get_next\(phead\);/$1get_next(get_next(phead));/'
+negative "the walk starts from a stamp older than any" \
+	's/systime now = rtw_get_current_time\(\), oldest = now;/systime now = rtw_get_current_time(), oldest = 0;/'
+negative "the walk reads the free queue" \
+	's/(rtw_rx_reorder_wait_left\(struct recv_reorder_ctrl \*preorder_ctrl\)\n\{\n\t_list \*phead = get_list_head\()&preorder_ctrl->pending_recvframe_queue\)/$1\&preorder_ctrl->padapter->recvpriv.free_recv_queue)/'
 
 echo "rx-reorder audit: $((total - fail)) of $total negative tests fail the audit"
 [ "$fail" = 0 ]
