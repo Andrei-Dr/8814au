@@ -698,6 +698,10 @@ static inline void rtw_mon_ampdu_count(struct recv_priv *recvpriv, enum rtw_mon_
 	unsigned int which = rtw_mon_ampdu_counted(c);
 	unsigned int i;
 
+#ifndef CONFIG_PROC_DEBUG
+	/* their rows are in a debug build only (rtw_ethtool_stats.h) */
+	which &= ~RTW_MON_AMPDU_CNT_DEBUG;
+#endif
 	for (i = 0; which; i++, which >>= 1) {
 		if (which & 1)
 			atomic64_add(1, &recvpriv->mon_ampdu_cnt[i]);

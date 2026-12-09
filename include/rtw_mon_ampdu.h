@@ -92,6 +92,7 @@ struct rtw_mon_ampdu_frame {
 struct rtw_mon_ampdu {
 	u8 valid;		/* phy and the key below are an A-MPDU's first MPDU's */
 	u8 unproven;		/* with valid: that MPDU's FCS failed, and no match has proven its transmitter yet */
+	u8 phy_known;		/* with valid: that MPDU's PHY status gave a bandwidth, and phy holds what it said */
 	u8 orphan;		/* the key below is the last orphan's; never with valid */
 	u8 ch;			/* the channel of the A-MPDU (its first MPDU's), or of the last orphan */
 	u8 rate;		/* the key: rate, seed, transmitter */
@@ -104,7 +105,7 @@ struct rtw_mon_ampdu {
 
 /* what the frame's radiotap header gets */
 struct rtw_mon_ampdu_out {
-	u8 have_phy;		/* phy is known: the frame's own, or with reuse the first MPDU's it matches */
+	u8 have_phy;		/* phy is known: the frame's own, or with reuse the first MPDU's it matches (where that one had them) */
 	u8 in_ampdu;		/* ref is its A-MPDU's: a first MPDU, or with reuse a match */
 	struct rtw_mon_ampdu_phy phy;	/* all zero unless have_phy */
 	u32 ref;
@@ -119,10 +120,11 @@ enum rtw_mon_ampdu_class {
 	RTW_MON_AMPDU_HIT_BAD,	/* the same with an FCS error */
 	RTW_MON_AMPDU_ORPHAN_NEW,	/* an orphan, the first of a run */
 	RTW_MON_AMPDU_ORPHAN,	/* an orphan, a further one of the run */
-	RTW_MON_AMPDU_NOBW,	/* a PHY status whose decode gave no bandwidth: no fields */
+	RTW_MON_AMPDU_NOBW,	/* a PHY status whose decode gave no bandwidth, and it opens no A-MPDU: no fields */
 	RTW_MON_AMPDU_SINGLE,	/* not aggregated and without a PHY status: no fields */
 	RTW_MON_AMPDU_NONE,	/* aggregated, FCS error, no PHY status, no match: no fields */
 	RTW_MON_AMPDU_UNPROVEN,	/* aggregated, FCS good, no PHY status, of the PPDU of a first MPDU whose FCS failed, without its address: no fields */
+	RTW_MON_AMPDU_HEAD_NOBW,	/* a PHY status whose decode gave no bandwidth, and it opens an A-MPDU: no fields */
 };
 
 /* the counters of ethtool -S, in the order of their rows (rtw_ethtool_stats.h) */
@@ -135,6 +137,9 @@ enum rtw_mon_ampdu_cnt {
 	RTW_MON_AMPDU_CNT_NOPHYST_SINGLE,	/* rx_mon_nophyst_single (debug build) */
 	RTW_MON_AMPDU_CNT_NUM
 };
+
+/* the counters whose rows only a debug build has: a build without the rows does not move them */
+#define RTW_MON_AMPDU_CNT_DEBUG	((1u << RTW_MON_AMPDU_CNT_PHYST_NOBW) | (1u << RTW_MON_AMPDU_CNT_NOPHYST_SINGLE))
 
 static inline bool rtw_mon_ampdu_ta_eq(const u8 *a, const u8 *b)
 {
@@ -223,11 +228,19 @@ rtw_mon_ampdu_step(struct rtw_mon_ampdu *st, const struct rtw_mon_ampdu_frame *f
 	for (i = 0; i < RTW_MON_AMPDU_CHAINS; i++)
 		out->phy.chain_signal[i] = 0;
 
-	if (f->physt && f->bw_known) {
-		/* the frame's own; an aggregated one with a transmitter opens an A-MPDU */
-		out->have_phy = 1;
-		out->phy = f->phy;
-		st->phy = f->phy;
+	if (f->physt) {
+		/*
+		 * The frame's own; an aggregated one with a transmitter opens an
+		 * A-MPDU. One whose PHY status gave no bandwidth opens it all the
+		 * same (its first MPDU arrived), and it and its matches go
+		 * without the fields.
+		 */
+		if (f->bw_known) {
+			out->have_phy = 1;
+			out->phy = f->phy;
+		}
+		st->phy = out->phy;
+		st->phy_known = out->have_phy;
 		rtw_mon_ampdu_key_set(st, f);
 		/*
 		 * An FCS error may have damaged its transmitter address, or taken
@@ -242,17 +255,17 @@ rtw_mon_ampdu_step(struct rtw_mon_ampdu *st, const struct rtw_mon_ampdu_frame *f
 		st->valid = f->paggr && (f->ta || f->crc_err);
 		st->unproven = f->crc_err;
 		st->orphan = 0;
-		c = RTW_MON_AMPDU_OWN;
+		c = f->bw_known ? RTW_MON_AMPDU_OWN : RTW_MON_AMPDU_NOBW;
 		if (st->valid) {
 			st->ref++;
 			out->in_ampdu = 1;
-			c = RTW_MON_AMPDU_HEAD;
+			c = f->bw_known ? RTW_MON_AMPDU_HEAD : RTW_MON_AMPDU_HEAD_NOBW;
 		}
 	} else if (!f->physt && f->paggr && st->valid && rtw_mon_ampdu_key_eq(st, f)) {
 		/* a match: counted as one either way, given the fields only on request; it proves the address */
 		st->unproven = 0;
 		if (reuse) {
-			out->have_phy = 1;
+			out->have_phy = st->phy_known;
 			out->in_ampdu = 1;
 			out->phy = st->phy;
 			out->ch = st->ch;
@@ -269,10 +282,7 @@ rtw_mon_ampdu_step(struct rtw_mon_ampdu *st, const struct rtw_mon_ampdu_frame *f
 	} else {
 		/* a new PPDU, or a good MPDU of another transmitter: the A-MPDU before it has ended */
 		st->valid = 0;
-		if (f->physt) {
-			st->orphan = 0;
-			c = RTW_MON_AMPDU_NOBW;
-		} else if (!f->paggr) {
+		if (!f->paggr) {
 			st->orphan = 0;
 			c = RTW_MON_AMPDU_SINGLE;
 		} else if (f->crc_err) {
@@ -304,7 +314,7 @@ rtw_mon_ampdu_step(struct rtw_mon_ampdu *st, const struct rtw_mon_ampdu_frame *f
  */
 static inline void rtw_mon_ampdu_undelivered(struct rtw_mon_ampdu *st, enum rtw_mon_ampdu_class c)
 {
-	if (c == RTW_MON_AMPDU_HEAD)
+	if (c == RTW_MON_AMPDU_HEAD || c == RTW_MON_AMPDU_HEAD_NOBW)
 		st->valid = 0;
 	else if (c == RTW_MON_AMPDU_ORPHAN_NEW)
 		st->orphan = 0;
@@ -316,6 +326,8 @@ static inline unsigned int rtw_mon_ampdu_counted(enum rtw_mon_ampdu_class c)
 	switch (c) {
 	case RTW_MON_AMPDU_HEAD:
 		return 1u << RTW_MON_AMPDU_CNT_HEAD;
+	case RTW_MON_AMPDU_HEAD_NOBW:
+		return (1u << RTW_MON_AMPDU_CNT_HEAD) | (1u << RTW_MON_AMPDU_CNT_PHYST_NOBW);
 	case RTW_MON_AMPDU_HIT:
 		return 1u << RTW_MON_AMPDU_CNT_HIT;
 	case RTW_MON_AMPDU_ORPHAN_NEW:

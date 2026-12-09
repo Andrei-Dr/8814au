@@ -18,7 +18,8 @@
 #      interface whose state the rule ran on; the counters are written by
 #      that count and read by ethtool -S only, and each row of
 #      rtw_ethtool_stats.h reads the counter of its own name, of the
-#      interface that is asked;
+#      interface that is asked; the counters of the rows a debug build only
+#      has move in a debug build only;
 #   5. a match gets the fields of the first MPDU only when the user asked:
 #      the rule is told the module parameter rtw_mon_ampdu_reuse, which is
 #      off by default, cannot be written after the load, and is read nowhere
@@ -141,12 +142,17 @@ audit() {
 	# 4. the counters: one writer, one reader, and each row its own counter
 	awk '/^static inline void rtw_mon_ampdu_count\(struct recv_priv \*recvpriv, enum rtw_mon_ampdu_class c\)$/ { p = 1; next }
 	     p && /^\tunsigned int which = rtw_mon_ampdu_counted\(c\);$/ { a = NR }
+	     p && /^#ifndef CONFIG_PROC_DEBUG$/ { x = NR }
+	     p && x && NR == x + 2 && /^\twhich &= ~RTW_MON_AMPDU_CNT_DEBUG;$/ { y = NR }
+	     p && y && NR == y + 1 && /^#endif$/ { z = NR }
+	     p && /which (&|\|)?=/ { nw++ }
+	     p && /^#/ { np++ }
 	     p && /^\tfor \(i = 0; which; i\+\+, which >>= 1\) \{$/ { b = NR }
 	     p && b && NR == b + 1 && /^\t\tif \(which & 1\)$/ { c = NR }
 	     p && c && NR == c + 1 && /^\t\t\tatomic64_add\(1, &recvpriv->mon_ampdu_cnt\[i\]\);$/ { d = NR }
 	     p && /^}/ { exit }
-	     END { exit !(a && b > a && c && d) }' "$hdr" || {
-		echo "rtw_recv.h: rtw_mon_ampdu_count() must add one to each counter rtw_mon_ampdu_counted() names for the class, and to no other"
+	     END { exit !(a && x > a && y && z && b == z + 1 && c && d && nw == 2 && np == 2) }' "$hdr" || {
+		echo "rtw_recv.h: rtw_mon_ampdu_count() must add one to each counter rtw_mon_ampdu_counted() names for the class, and to no other, and to the counters of the debug build's rows in a debug build only"
 		bad=1
 	}
 	# shellcheck disable=SC2086
@@ -317,6 +323,10 @@ selftest() {
 	neg "the count moves every counter" $H 's/\t\tif \(which & 1\)\n(\t\t\tatomic64_add\(1, &recvpriv->mon_ampdu_cnt\[i\]\);)/$1/'
 	neg "the count moves the first counter whatever the class" $H 's/atomic64_add\(1, &recvpriv->mon_ampdu_cnt\[i\]\);/atomic64_add(1, \&recvpriv->mon_ampdu_cnt[0]);/'
 	neg "the count does not go by the rule" $H 's/\tunsigned int which = rtw_mon_ampdu_counted\(c\);/\tunsigned int which = 1u << c;/'
+	neg "the counters of the debug build move in every build" $H 's/\twhich &= ~RTW_MON_AMPDU_CNT_DEBUG;\n//'
+	neg "the counters of the debug build move in no build" $H 's/#ifndef CONFIG_PROC_DEBUG\n(\t\/\*[^\n]*\n\twhich &= ~RTW_MON_AMPDU_CNT_DEBUG;\n)#endif\n/$1/'
+	neg "the counters of the debug build move only where their rows are not" $H 's/#ifndef CONFIG_PROC_DEBUG\n(\t\/\*[^\n]*\n\twhich &= ~RTW_MON_AMPDU_CNT_DEBUG;)/#ifdef CONFIG_PROC_DEBUG\n$1/'
+	neg "a counter of every build is taken for one of the debug build" $H 's/\twhich &= ~RTW_MON_AMPDU_CNT_DEBUG;/\twhich \&= ~(RTW_MON_AMPDU_CNT_DEBUG | 1u);/'
 	neg "a counter is reset from another file" os_dep/linux/recv_linux.c 's/\A/static void elsewhere(struct recv_priv *precvpriv)\n{\n\tatomic64_set(\&precvpriv->mon_ampdu_cnt[0], 0);\n}\n\n/'
 	O=os_dep/linux/os_intfs.c
 	neg "a match gets the first MPDU's fields by default" $O 's/^int rtw_mon_ampdu_reuse;$/int rtw_mon_ampdu_reuse = 1;/m'

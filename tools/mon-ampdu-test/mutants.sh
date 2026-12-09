@@ -71,12 +71,10 @@ mutant "a follower matches an A-MPDU that has ended" \
 	's/ && st->valid && rtw_mon_ampdu_key_eq\(st, f\)\) \{/ \&\& rtw_mon_ampdu_key_eq(st, f)) {/'
 mutant "a frame that is not aggregated takes the fields of the A-MPDU before it" \
 	's/\} else if \(!f->physt && f->paggr && st->valid/} else if (!f->physt \&\& st->valid/'
-mutant "a frame whose PHY status has no bandwidth takes the fields of the A-MPDU before it" \
-	's/\} else if \(!f->physt && f->paggr && st->valid/} else if (f->paggr \&\& st->valid/'
 mutant "a frame that matched nothing leaves the A-MPDU before it open" \
 	's/\t\tst->valid = 0;\n//'
 mutant "a PHY status without a bandwidth is taken as the frame's own" \
-	's/if \(f->physt && f->bw_known\) \{/if (f->physt) {/'
+	's/(\t\tif \(f->bw_known\) \{\n\t\t\tout->have_phy = 1;\n\t\t\tout->phy = f->phy;\n\t\t\})/\t\t{\n\t\t\tout->have_phy = 1;\n\t\t\tout->phy = f->phy;\n\t\t}/'
 mutant "a frame that is not aggregated opens an A-MPDU" \
 	's/st->valid = f->paggr && \(f->ta \|\| f->crc_err\);/st->valid = f->ta || f->crc_err;/'
 mutant "a frame without a transmitter address opens an A-MPDU" \
@@ -88,11 +86,11 @@ mutant "every frame with a PHY status gets a new reference" \
 mutant "the first MPDU is not marked as part of its A-MPDU" \
 	's/(\t\t\tst->ref\+\+;\n)\t\t\tout->in_ampdu = 1;\n/$1/'
 mutant "a follower is not marked as part of its A-MPDU" \
-	's/(\t\t\tout->have_phy = 1;\n)\t\t\tout->in_ampdu = 1;\n(\t\t\tout->phy = st->phy;)/$1$2/'
+	's/(\t\t\tout->have_phy = st->phy_known;\n)\t\t\tout->in_ampdu = 1;\n(\t\t\tout->phy = st->phy;)/$1$2/'
 mutant "a follower gets no fields" \
 	's/(\t\t\tout->in_ampdu = 1;\n)\t\t\tout->phy = st->phy;\n/$1/'
 mutant "the first MPDU's values are not kept for its followers" \
-	's/\t\tst->phy = f->phy;\n//'
+	's/\t\tst->phy = out->phy;\n//'
 mutant "the channel of the first MPDU is not kept" \
 	's/\tst->ch = f->ch;\n//'
 mutant "the rate of the first MPDU is not kept" \
@@ -102,13 +100,13 @@ mutant "the scrambler seed of the first MPDU is not kept" \
 mutant "the transmitter of the first MPDU is not kept" \
 	's/\t\t\tst->ta\[i\] = f->ta\[i\];\n/\t\t\t;\n/'
 mutant "the key of the first MPDU is not kept" \
-	's/(\t\tst->phy = f->phy;\n)\t\trtw_mon_ampdu_key_set\(st, f\);\n/$1/'
+	's/(\t\tst->phy_known = out->have_phy;\n)\t\trtw_mon_ampdu_key_set\(st, f\);\n/$1/'
 mutant "a frame without fields keeps the values of the frame before it" \
 	's/\tout->have_phy = 0;\n\tout->in_ampdu = 0;\n/\tout->in_ampdu = 0;\n/'
 mutant "the frame is given the reference before its own A-MPDU's" \
 	's/(\tenum rtw_mon_ampdu_class c;\n\tunsigned int i;\n\n)/$1\tout->ref = st->ref;\n/; s/\tout->ref = st->ref;\n\treturn c;/\treturn c;/'
 mutant "a first MPDU is reported as a frame that opens nothing" \
-	's/\t\t\tc = RTW_MON_AMPDU_HEAD;\n//'
+	's/\t\t\tc = f->bw_known \? RTW_MON_AMPDU_HEAD : RTW_MON_AMPDU_HEAD_NOBW;\n//'
 mutant "a follower that matched is reported as one that got nothing" \
 	's/c = f->crc_err \? RTW_MON_AMPDU_HIT_BAD : RTW_MON_AMPDU_HIT;/c = RTW_MON_AMPDU_NONE;/'
 mutant "a first MPDU with an FCS error opens no A-MPDU" \
@@ -162,11 +160,11 @@ mutant "a new session restarts the A-MPDU reference" \
 
 # frames dropped after the step
 mutant "a dropped first MPDU leaves its A-MPDU open" \
-	's/\tif \(c == RTW_MON_AMPDU_HEAD\)\n\t\tst->valid = 0;\n/\tif (c == RTW_MON_AMPDU_HEAD)\n\t\t;\n/'
+	's/(\tif \(c == RTW_MON_AMPDU_HEAD \|\| c == RTW_MON_AMPDU_HEAD_NOBW\)\n)\t\tst->valid = 0;\n/$1\t\t;\n/'
 mutant "a dropped first orphan leaves its run open" \
 	's/(\telse if \(c == RTW_MON_AMPDU_ORPHAN_NEW\)\n)\t\tst->orphan = 0;\n/$1\t\t;\n/'
 mutant "a dropped match ends its A-MPDU" \
-	's/\tif \(c == RTW_MON_AMPDU_HEAD\)\n/\tif (c == RTW_MON_AMPDU_HEAD || c == RTW_MON_AMPDU_HIT)\n/'
+	's/\tif \(c == RTW_MON_AMPDU_HEAD \|\| c == RTW_MON_AMPDU_HEAD_NOBW\)\n/\tif (c == RTW_MON_AMPDU_HEAD || c == RTW_MON_AMPDU_HEAD_NOBW || c == RTW_MON_AMPDU_HIT)\n/'
 mutant "a dropped further orphan ends its run" \
 	's/\telse if \(c == RTW_MON_AMPDU_ORPHAN_NEW\)\n/\telse if (c == RTW_MON_AMPDU_ORPHAN_NEW || c == RTW_MON_AMPDU_ORPHAN)\n/'
 
@@ -179,10 +177,10 @@ mutant "a frame with an FCS error ends a run of orphans" \
 	's/(\t\t\tc = RTW_MON_AMPDU_NONE;\n)/\t\t\tst->orphan = 0;\n$1/'
 mutant "a run of orphans goes on behind a frame with a PHY status" \
 	's/(\t\tst->unproven = f->crc_err;\n)\t\tst->orphan = 0;\n/$1/'
-mutant "a run of orphans goes on behind a frame whose PHY status has no bandwidth" \
-	's/(\t\tif \(f->physt\) \{\n)\t\t\tst->orphan = 0;\n/$1/'
+mutant "a run of orphans goes on behind a frame with a PHY status" \
+	's/(\t\tst->unproven = f->crc_err;\n)\t\tst->orphan = 0;\n/$1/'
 mutant "a run of orphans goes on behind a frame that is not aggregated" \
-	's/(\t\t\} else if \(!f->paggr\) \{\n)\t\t\tst->orphan = 0;\n/$1/'
+	's/(\t\tif \(!f->paggr\) \{\n)\t\t\tst->orphan = 0;\n/$1/'
 mutant "an orphan without a transmitter address opens a run others join" \
 	's/st->orphan = f->ta != NULL;/st->orphan = 1;/'
 mutant "no orphan opens a run" \
@@ -194,7 +192,25 @@ mutant "an orphan joins a run that has ended" \
 mutant "the key of an orphan is not kept for its run" \
 	's/(\t\t\t\/\* an orphan without a transmitter address is a run of its own \*\/\n)\t\t\trtw_mon_ampdu_key_set\(st, f\);\n/$1/'
 mutant "a PHY status without a bandwidth is reported as a frame that is not aggregated" \
-	's/(\t\tif \(f->physt\) \{\n\t\t\tst->orphan = 0;\n\t\t\tc = RTW_MON_AMPDU_)NOBW;/$1SINGLE;/'
+	's/c = f->bw_known \? RTW_MON_AMPDU_OWN : RTW_MON_AMPDU_NOBW;/c = f->bw_known ? RTW_MON_AMPDU_OWN : RTW_MON_AMPDU_SINGLE;/'
+mutant "a frame without a bandwidth that opens nothing is counted as one with its own fields" \
+	's/c = f->bw_known \? RTW_MON_AMPDU_OWN : RTW_MON_AMPDU_NOBW;/c = RTW_MON_AMPDU_OWN;/'
+mutant "a first MPDU without a bandwidth opens nothing" \
+	's/\tif \(f->physt\) \{/\tif (f->physt \&\& f->bw_known) {/'
+mutant "a first MPDU without a bandwidth is counted as one with" \
+	's/c = f->bw_known \? RTW_MON_AMPDU_HEAD : RTW_MON_AMPDU_HEAD_NOBW;/c = RTW_MON_AMPDU_HEAD;/'
+mutant "a match of a first MPDU without a bandwidth gets fields" \
+	's/\t\t\tout->have_phy = st->phy_known;/\t\t\tout->have_phy = 1;/'
+mutant "a first MPDU's bandwidth is taken as known whatever it said" \
+	's/\t\tst->phy_known = out->have_phy;/\t\tst->phy_known = 1;/'
+mutant "a dropped first MPDU without a bandwidth leaves its A-MPDU open" \
+	's/if \(c == RTW_MON_AMPDU_HEAD \|\| c == RTW_MON_AMPDU_HEAD_NOBW\)/if (c == RTW_MON_AMPDU_HEAD)/'
+mutant "a first MPDU without a bandwidth is no first MPDU in ethtool -S" \
+	's/(\tcase RTW_MON_AMPDU_HEAD_NOBW:\n\t\treturn )\(1u << RTW_MON_AMPDU_CNT_HEAD\) \| /$1/'
+mutant "a first MPDU without a bandwidth is not counted as one" \
+	's/(\tcase RTW_MON_AMPDU_HEAD_NOBW:\n\t\treturn \(1u << RTW_MON_AMPDU_CNT_HEAD\)) \| \(1u << RTW_MON_AMPDU_CNT_PHYST_NOBW\);/$1;/'
+mutant "a counter of the debug build is taken for one of every build" \
+	's/(#define RTW_MON_AMPDU_CNT_DEBUG\t\(\(1u << RTW_MON_AMPDU_CNT_PHYST_NOBW\)) \| \(1u << RTW_MON_AMPDU_CNT_NOPHYST_SINGLE\)\)/$1)/'
 mutant "a first MPDU is not counted" \
 	's/\tcase RTW_MON_AMPDU_HEAD:\n\t\treturn 1u << RTW_MON_AMPDU_CNT_HEAD;\n//'
 mutant "a match is counted as a first MPDU" \
@@ -216,15 +232,15 @@ mutant "the counters are not in the order of their rows" \
 
 # the default: a match gets nothing unless the user asked
 mutant "a match gets the first MPDU's fields whatever the parameter says" \
-	's/\t\tif \(reuse\) \{\n(\t\t\tout->have_phy = 1;)/\t\t{\n$1/'
+	's/\t\tif \(reuse\) \{\n(\t\t\tout->have_phy = st->phy_known;)/\t\t{\n$1/'
 mutant "a match gets the first MPDU's fields only when the parameter is off" \
-	's/\t\tif \(reuse\) \{\n(\t\t\tout->have_phy = 1;)/\t\tif (!reuse) {\n$1/'
+	's/\t\tif \(reuse\) \{\n(\t\t\tout->have_phy = st->phy_known;)/\t\tif (!reuse) {\n$1/'
 mutant "without the parameter a match is still marked as part of the A-MPDU" \
-	's/(\t\tif \(reuse\) \{\n\t\t\tout->have_phy = 1;\n)(\t\t\tout->in_ampdu = 1;\n)(\t\t\tout->phy = st->phy;\n\t\t\tout->ch = st->ch;\n\t\t\})/$1$3\n$2/; s/\t\t\}\n\t\t\tout->in_ampdu = 1;\n/\t\t}\n\t\tout->in_ampdu = 1;\n/'
+	's/(\t\tif \(reuse\) \{\n\t\t\tout->have_phy = st->phy_known;\n)(\t\t\tout->in_ampdu = 1;\n)(\t\t\tout->phy = st->phy;\n\t\t\tout->ch = st->ch;\n\t\t\})/$1$3\n$2/; s/\t\t\}\n\t\t\tout->in_ampdu = 1;\n/\t\t}\n\t\tout->in_ampdu = 1;\n/'
 mutant "without the parameter the first MPDU is not marked as part of its A-MPDU" \
 	's/(\t\t\tst->ref\+\+;\n)\t\t\tout->in_ampdu = 1;\n/$1\t\t\tout->in_ampdu = reuse;\n/'
 mutant "without the parameter the first MPDU gets no fields of its own" \
-	's/(\tif \(f->physt && f->bw_known\) \{\n[^\n]*\n)\t\tout->have_phy = 1;\n/$1\t\tout->have_phy = reuse;\n/'
+	's/(\t\tif \(f->bw_known\) \{\n)\t\t\tout->have_phy = 1;\n/$1\t\t\tout->have_phy = reuse;\n/'
 mutant "without the parameter a match is counted as an orphan" \
 	's/c = f->crc_err \? RTW_MON_AMPDU_HIT_BAD : RTW_MON_AMPDU_HIT;/c = !reuse ? RTW_MON_AMPDU_ORPHAN : f->crc_err ? RTW_MON_AMPDU_HIT_BAD : RTW_MON_AMPDU_HIT;/'
 mutant "without the parameter a match ends the A-MPDU it matched" \

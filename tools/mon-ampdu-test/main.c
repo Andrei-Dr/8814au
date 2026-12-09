@@ -139,11 +139,11 @@ static void test_miss(void)
 {
 	static const char *const what[] = {
 		"another transmitter", "no transmitter address", "another rate",
-		"another scrambler seed", "not aggregated", "a PHY status without a bandwidth",
+		"another scrambler seed", "not aggregated",
 	};
 	static const enum rtw_mon_ampdu_class is[] = {
 		RTW_MON_AMPDU_ORPHAN_NEW, RTW_MON_AMPDU_ORPHAN_NEW, RTW_MON_AMPDU_ORPHAN_NEW,
-		RTW_MON_AMPDU_ORPHAN_NEW, RTW_MON_AMPDU_SINGLE, RTW_MON_AMPDU_NOBW,
+		RTW_MON_AMPDU_ORPHAN_NEW, RTW_MON_AMPDU_SINGLE,
 	};
 	unsigned int k;
 
@@ -158,7 +158,6 @@ static void test_miss(void)
 		case 2: f.rate = 0x2d; break;
 		case 3: f.scrambler = 6; break;
 		case 4: f.paggr = 0; break;
-		case 5: f.physt = 1; f.bw_known = 0; break;
 		}
 		memset(&st, 0, sizeof(st));
 		rtw_mon_ampdu_step(&st, &h, true, &o);
@@ -201,6 +200,51 @@ static void test_channel_change(void)
 	f.ch = 40;
 	CHECK(rtw_mon_ampdu_step(&st, &f, true, &o) == RTW_MON_AMPDU_ORPHAN && !o.have_phy && o.ch == 40,
 	      "an orphan delivered after a channel change opens another run, or is given another channel (ch %u)", o.ch);
+}
+
+/*
+ * A first MPDU whose PHY status gave no bandwidth is a first MPDU all the
+ * same: it opens its A-MPDU (a reference, the mark), and the MPDUs behind it
+ * are its matches, not orphans. It and they go without bandwidth and signal.
+ */
+static void test_nobw_head(void)
+{
+	struct rtw_mon_ampdu st;
+	struct rtw_mon_ampdu_out o;
+	struct rtw_mon_ampdu_frame h = head(), n = head(), f = follower();
+
+	n.bw_known = 0;
+	memset(&n.phy, 0, sizeof(n.phy));
+	memset(&st, 0, sizeof(st));
+	CHECK(rtw_mon_ampdu_step(&st, &n, true, &o) == RTW_MON_AMPDU_HEAD_NOBW && !o.have_phy && o.in_ampdu && phy_zero(&o.phy) && o.ref == 1,
+	      "a first MPDU without a bandwidth opens no A-MPDU, or gets fields (have %d in %d ref %u)", o.have_phy, o.in_ampdu, o.ref);
+	CHECK(rtw_mon_ampdu_step(&st, &f, true, &o) == RTW_MON_AMPDU_HIT && !o.have_phy && o.in_ampdu && phy_zero(&o.phy) && o.ref == 1,
+	      "a follower of a first MPDU without a bandwidth is no match, or gets fields (have %d in %d ref %u)", o.have_phy, o.in_ampdu, o.ref);
+	CHECK(rtw_mon_ampdu_step(&st, &f, false, &o) == RTW_MON_AMPDU_HIT && !o.have_phy && !o.in_ampdu,
+	      "without reuse a follower of a first MPDU without a bandwidth is no match, or is marked");
+
+	/* behind an A-MPDU whose first MPDU had a bandwidth: a new A-MPDU, and none of the old one's fields */
+	memset(&st, 0, sizeof(st));
+	rtw_mon_ampdu_step(&st, &h, true, &o);
+	CHECK(rtw_mon_ampdu_step(&st, &n, true, &o) == RTW_MON_AMPDU_HEAD_NOBW && o.ref == 2, "a first MPDU without a bandwidth gets no new reference (%u)", o.ref);
+	CHECK(rtw_mon_ampdu_step(&st, &f, true, &o) == RTW_MON_AMPDU_HIT && !o.have_phy && phy_zero(&o.phy) && o.ref == 2,
+	      "a follower of a first MPDU without a bandwidth gets the fields of the A-MPDU before it");
+	/* and the next first MPDU with a bandwidth gives its followers its fields again */
+	CHECK(rtw_mon_ampdu_step(&st, &h, true, &o) == RTW_MON_AMPDU_HEAD && o.ref == 3, "a first MPDU behind one without a bandwidth opens no A-MPDU");
+	CHECK(rtw_mon_ampdu_step(&st, &f, true, &o) == RTW_MON_AMPDU_HIT && o.have_phy && phy_eq(&o.phy, &h.phy), "the fields do not come back with a first MPDU that has them");
+	/* dropped after the step: the capture holds no first MPDU of its followers */
+	rtw_mon_ampdu_undelivered(&st, rtw_mon_ampdu_step(&st, &n, true, &o));
+	CHECK(rtw_mon_ampdu_step(&st, &f, true, &o) == RTW_MON_AMPDU_ORPHAN_NEW, "a dropped first MPDU without a bandwidth leaves its A-MPDU open");
+
+	/* one that is not aggregated, or has no transmitter address, opens nothing: what follows is orphaned */
+	memset(&st, 0, sizeof(st));
+	n.paggr = 0;
+	CHECK(rtw_mon_ampdu_step(&st, &n, true, &o) == RTW_MON_AMPDU_NOBW && !o.have_phy && !o.in_ampdu, "a frame without a bandwidth that is not aggregated opens an A-MPDU");
+	CHECK(rtw_mon_ampdu_step(&st, &f, true, &o) == RTW_MON_AMPDU_ORPHAN_NEW, "a follower behind a frame without a bandwidth that opened nothing is a match");
+	n.paggr = 1;
+	n.ta = NULL;
+	CHECK(rtw_mon_ampdu_step(&st, &n, true, &o) == RTW_MON_AMPDU_NOBW && !o.in_ampdu, "a frame without a bandwidth and without a transmitter opens an A-MPDU");
+	CHECK(rtw_mon_ampdu_step(&st, &f, true, &o) == RTW_MON_AMPDU_ORPHAN_NEW, "a frame without a bandwidth and without a transmitter does not end the run of orphans before it");
 }
 
 /* a follower before any first MPDU, and one behind a frame with a PHY status that opened nothing */
@@ -553,14 +597,20 @@ static void test_counted(void)
 		{ RTW_MON_AMPDU_SINGLE, 1u << RTW_MON_AMPDU_CNT_NOPHYST_SINGLE, "a frame that is not aggregated, without a PHY status" },
 		{ RTW_MON_AMPDU_NONE, 0, "a frame with an FCS error that matched nothing" },
 		{ RTW_MON_AMPDU_UNPROVEN, 0, "a good follower of a first MPDU whose address is not proven" },
+		{ RTW_MON_AMPDU_HEAD_NOBW, (1u << RTW_MON_AMPDU_CNT_HEAD) | (1u << RTW_MON_AMPDU_CNT_PHYST_NOBW), "a first MPDU whose PHY status gave no bandwidth" },
 	};
 	unsigned int i, seen = 0;
 
+	CHECK(ARRAY_SIZE(t) == RTW_MON_AMPDU_HEAD_NOBW + 1, "a class is missing from the table");
 	for (i = 0; i < ARRAY_SIZE(t); i++) {
+		CHECK((unsigned int)t[i].c == i, "the table is not in the order of the classes");
 		CHECK(rtw_mon_ampdu_counted(t[i].c) == t[i].want, "%s moves counters 0x%x, want 0x%x", t[i].name, rtw_mon_ampdu_counted(t[i].c), t[i].want);
 		seen |= t[i].want;
 	}
 	CHECK(seen == (1u << RTW_MON_AMPDU_CNT_NUM) - 1, "a counter no class moves, or one beyond the last (0x%x)", seen);
+	/* the counters whose rows a debug build only has (rtw_ethtool_stats.h): a build without them does not move them */
+	CHECK(RTW_MON_AMPDU_CNT_DEBUG == ((1u << RTW_MON_AMPDU_CNT_PHYST_NOBW) | (1u << RTW_MON_AMPDU_CNT_NOPHYST_SINGLE)),
+	      "the counters of the debug build are 0x%x", RTW_MON_AMPDU_CNT_DEBUG);
 	/* the order of the rows in ethtool -S is the order of the counters */
 	CHECK(RTW_MON_AMPDU_CNT_HEAD == 0 && RTW_MON_AMPDU_CNT_HIT == 1 && RTW_MON_AMPDU_CNT_ORPHAN == 2 &&
 	      RTW_MON_AMPDU_CNT_ORPHAN_BURST == 3 && RTW_MON_AMPDU_CNT_PHYST_NOBW == 4 &&
@@ -649,6 +699,7 @@ struct model_key {
 struct model {
 	struct model_key ampdu, run;
 	bool unproven;	/* the open A-MPDU's first MPDU had an FCS error, and no match proved its address yet */
+	bool ampdu_phy;	/* the open A-MPDU's first MPDU's PHY status gave a bandwidth */
 };
 
 static bool model_same(const struct model_key *k, const struct rtw_mon_ampdu_frame *f)
@@ -677,18 +728,17 @@ static enum rtw_mon_ampdu_class model_step(struct model *m, const struct rtw_mon
 	enum rtw_mon_ampdu_class c;
 
 	if (f->physt) {
-		/* a frame with a PHY status: its own A-MPDU at most, and the end of any run */
+		/* a frame with a PHY status: its own A-MPDU at most, with or without a bandwidth, and the end of any run */
 		m->run.open = false;
-		if (!f->bw_known) {
-			m->ampdu.open = false;
-			return RTW_MON_AMPDU_NOBW;
-		}
 		/* one with an FCS error opens its A-MPDU whatever its address says; a match proves the address */
 		model_take(&m->ampdu, f, f->paggr && (f->ta || f->crc_err));
 		if (!f->ta)
 			memset(m->ampdu.ta, 0, sizeof(m->ampdu.ta));
 		m->unproven = f->crc_err;
-		return m->ampdu.open ? RTW_MON_AMPDU_HEAD : RTW_MON_AMPDU_OWN;
+		m->ampdu_phy = f->bw_known;
+		if (m->ampdu.open)
+			return f->bw_known ? RTW_MON_AMPDU_HEAD : RTW_MON_AMPDU_HEAD_NOBW;
+		return f->bw_known ? RTW_MON_AMPDU_OWN : RTW_MON_AMPDU_NOBW;
 	}
 	if (!f->paggr) {
 		m->ampdu.open = false;
@@ -736,7 +786,8 @@ static void rnd_frame(struct rtw_mon_ampdu_frame *f, bool fcs_errors)
 
 	memset(f, 0, sizeof(*f));
 	f->physt = (r & 3) == 0;
-	f->bw_known = ((r >> 2) & 7) != 0;
+	/* the code the rule replaced opened no A-MPDU without a bandwidth: compared with it on frames that have one */
+	f->bw_known = !fcs_errors || ((r >> 2) & 7) != 0;
 	f->paggr = ((r >> 5) & 7) != 0;
 	f->crc_err = fcs_errors && ((r >> 20) & 7) == 0;
 	switch ((r >> 8) & 7) {
@@ -758,7 +809,7 @@ static void rnd_frame(struct rtw_mon_ampdu_frame *f, bool fcs_errors)
 	}
 }
 
-#define RND_CLASSES	(RTW_MON_AMPDU_UNPROVEN + 1)
+#define RND_CLASSES	(RTW_MON_AMPDU_HEAD_NOBW + 1)
 
 /*
  * Random frames through the rule, against the model and against the default
@@ -815,13 +866,18 @@ static void test_random(bool fcs_errors, unsigned long cnt[RND_CLASSES])
 		}
 		/* the class says what the output shows */
 		switch (c) {
-		case RTW_MON_AMPDU_HEAD: same = o.have_phy && o.in_ampdu && f.physt; break;
-		case RTW_MON_AMPDU_OWN: same = o.have_phy && !o.in_ampdu && f.physt; break;
-		case RTW_MON_AMPDU_HIT: same = o.have_phy && o.in_ampdu && !f.physt && !f.crc_err; break;
-		case RTW_MON_AMPDU_HIT_BAD: same = o.have_phy && o.in_ampdu && !f.physt && f.crc_err; break;
+		case RTW_MON_AMPDU_HEAD: same = o.have_phy && o.in_ampdu && f.physt && f.bw_known; break;
+		case RTW_MON_AMPDU_HEAD_NOBW: same = !o.have_phy && o.in_ampdu && phy_zero(&o.phy) && f.physt && !f.bw_known; break;
+		case RTW_MON_AMPDU_OWN: same = o.have_phy && !o.in_ampdu && f.physt && f.bw_known; break;
+		case RTW_MON_AMPDU_HIT:
+		case RTW_MON_AMPDU_HIT_BAD:
+			/* the fields of its first MPDU, which may have had none */
+			same = o.have_phy == mo.ampdu_phy && (o.have_phy || phy_zero(&o.phy)) && o.in_ampdu && !f.physt &&
+			       f.crc_err == (c == RTW_MON_AMPDU_HIT_BAD);
+			break;
 		case RTW_MON_AMPDU_ORPHAN_NEW:
 		case RTW_MON_AMPDU_ORPHAN: same = !o.have_phy && !o.in_ampdu && f.paggr && !f.physt && !f.crc_err; break;
-		case RTW_MON_AMPDU_NOBW: same = !o.have_phy && !o.in_ampdu && f.physt; break;
+		case RTW_MON_AMPDU_NOBW: same = !o.have_phy && !o.in_ampdu && f.physt && !f.bw_known; break;
 		case RTW_MON_AMPDU_SINGLE: same = !o.have_phy && !o.in_ampdu && !f.physt && !f.paggr; break;
 		case RTW_MON_AMPDU_NONE: same = !o.have_phy && !o.in_ampdu && f.paggr && !f.physt && f.crc_err; break;
 		case RTW_MON_AMPDU_UNPROVEN: same = !o.have_phy && !o.in_ampdu && f.paggr && !f.physt && !f.crc_err; break;
@@ -841,8 +897,9 @@ static void test_random(bool fcs_errors, unsigned long cnt[RND_CLASSES])
 			bool own = f.physt && f.bw_known;
 
 			same = c0 == c && o0.ref == o.ref && st0.valid == st.valid && st0.unproven == st.unproven && st0.orphan == st.orphan && st0.ref == st.ref &&
+			       st0.phy_known == st.phy_known &&
 			       st0.ch == st.ch && st0.rate == st.rate && st0.scrambler == st.scrambler && !memcmp(st0.ta, st.ta, sizeof(st.ta)) &&
-			       phy_eq(&st0.phy, &st.phy) && o0.have_phy == own && o0.in_ampdu == (c == RTW_MON_AMPDU_HEAD) && o0.ch == f.ch &&
+			       phy_eq(&st0.phy, &st.phy) && o0.have_phy == own && o0.in_ampdu == (c == RTW_MON_AMPDU_HEAD || c == RTW_MON_AMPDU_HEAD_NOBW) && o0.ch == f.ch &&
 			       (own ? phy_eq(&o0.phy, &f.phy) : phy_zero(&o0.phy));
 			if (!same) {
 				CHECK(same, "frame %lu: without reuse class %d (with: %d), have %d in %d, own %d", n, c0, c, o0.have_phy, o0.in_ampdu, own);
@@ -853,7 +910,7 @@ static void test_random(bool fcs_errors, unsigned long cnt[RND_CLASSES])
 		if (fcs_errors && (rnd() & 31) == 0) {
 			rtw_mon_ampdu_undelivered(&st, c);
 			rtw_mon_ampdu_undelivered(&st0, c);
-			if (want == RTW_MON_AMPDU_HEAD)
+			if (want == RTW_MON_AMPDU_HEAD || want == RTW_MON_AMPDU_HEAD_NOBW)
 				mo.ampdu.open = false;
 			if (want == RTW_MON_AMPDU_ORPHAN_NEW)
 				mo.run.open = false;
@@ -863,10 +920,10 @@ static void test_random(bool fcs_errors, unsigned long cnt[RND_CLASSES])
 			moved[i] += (rtw_mon_ampdu_counted(c) >> i) & 1;
 	}
 	/* the counters, as the module moves them, against the classes seen */
-	CHECK(moved[RTW_MON_AMPDU_CNT_HEAD] == seen[RTW_MON_AMPDU_HEAD] && moved[RTW_MON_AMPDU_CNT_HIT] == seen[RTW_MON_AMPDU_HIT] &&
+	CHECK(moved[RTW_MON_AMPDU_CNT_HEAD] == seen[RTW_MON_AMPDU_HEAD] + seen[RTW_MON_AMPDU_HEAD_NOBW] && moved[RTW_MON_AMPDU_CNT_HIT] == seen[RTW_MON_AMPDU_HIT] &&
 	      moved[RTW_MON_AMPDU_CNT_ORPHAN] == seen[RTW_MON_AMPDU_ORPHAN_NEW] + seen[RTW_MON_AMPDU_ORPHAN] &&
 	      moved[RTW_MON_AMPDU_CNT_ORPHAN_BURST] == seen[RTW_MON_AMPDU_ORPHAN_NEW] &&
-	      moved[RTW_MON_AMPDU_CNT_PHYST_NOBW] == seen[RTW_MON_AMPDU_NOBW] &&
+	      moved[RTW_MON_AMPDU_CNT_PHYST_NOBW] == seen[RTW_MON_AMPDU_NOBW] + seen[RTW_MON_AMPDU_HEAD_NOBW] &&
 	      moved[RTW_MON_AMPDU_CNT_NOPHYST_SINGLE] == seen[RTW_MON_AMPDU_SINGLE], "the counters do not add up to the classes");
 	for (i = 0; i < RND_CLASSES; i++)
 		cnt[i] += seen[i];
@@ -892,6 +949,7 @@ int main(void)
 	test_no_reuse();
 	test_miss();
 	test_channel_change();
+	test_nobw_head();
 	test_no_head();
 	test_orphan_runs();
 	test_bad_fcs();
@@ -904,6 +962,6 @@ int main(void)
 		printf("mon-ampdu-test: %d failure(s)\n", failures);
 		return 1;
 	}
-	printf("mon-ampdu-test: the rule holds; over 2000000 random frames on one channel without FCS errors it gives, with reuse, what the code it replaced gave, over 2000000 with them it counts as the rule stated on its own, and without reuse it gives each frame its own fields or none and counts the same\n");
+	printf("mon-ampdu-test: the rule holds; over 2000000 random frames on one channel, without FCS errors and each PHY status with a bandwidth, it gives, with reuse, what the code it replaced gave, over 2000000 with them it counts as the rule stated on its own, and without reuse it gives each frame its own fields or none and counts the same\n");
 	return 0;
 }
