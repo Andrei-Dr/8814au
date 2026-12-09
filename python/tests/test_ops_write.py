@@ -81,7 +81,30 @@ def test_set_channel_5ghz_blocks_and_idempotency():
     env = c.call('iface.set_channel', {'ifname': 'wlan0', 'freq': 5180, 'width': 80})
     assert env['changed'] is False and len(t.sent) == 1
     assert valid(c.call('iface.set_channel', {'ifname': 'wlan0', 'freq': 5745, 'width': 40}))['center_freq1'] == 5755
-    assert valid(c.call('iface.set_channel', {'ifname': 'wlan0', 'freq': 5500, 'width': 160}))['center_freq1'] == 5570
+
+
+def test_set_channel_offers_no_160():
+    # the chip does 20/40/80 (its VHT capability has no 160 MHz support; the kernel refuses 160 with EINVAL)
+    c, t = caller(monitor_world())
+    env = c.call('iface.set_channel', {'ifname': 'wlan0', 'freq': 5500, 'width': 160})
+    assert env['error']['code'] == 'invalid_argument' and t.sent == []
+
+
+def test_set_channel_reads_the_channel_back():
+    w = monitor_world()
+    c, t = caller(w)
+
+    class Deaf(fake.FakeTransport):
+        def nl80211(self, cmd, attrs=None, dump=False):
+            if cmd == 'NL80211_CMD_SET_CHANNEL':
+                self.sent.append({'cmd': cmd, 'attrs': attrs})
+                return []  # acked, and the driver kept its old channel
+            return fake.FakeTransport.nl80211(self, cmd, attrs, dump)
+
+    env = ops.Caller(M, ops.REGISTRY, Deaf(w)).call('iface.set_channel', {'ifname': 'wlan0', 'freq': 5180,
+                                                                          'width': 80})
+    assert env['ok'] is False and env['error']['code'] == 'kernel'
+    assert '2437' in env['error']['message'] and '5180' in env['error']['message']
 
 
 def test_set_channel_needs_a_center_for_40_on_2ghz_and_a_real_block():

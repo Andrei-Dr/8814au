@@ -332,13 +332,13 @@
     },
     {
       "name": "iface.set_channel",
-      "summary": "Tune a monitor interface: frequency in MHz, width in MHz (20, 40, 80, 160) and, where the frequency alone does not say it, the center frequency.",
+      "summary": "Tune a monitor interface: frequency in MHz, width in MHz (20, 40, 80: the chip has no 160 MHz) and, where the frequency alone does not say it, the center frequency. The result is the channel read back from the driver.",
       "params": [
         {"name": "ifname", "required": true, "schema": {"$ref": "#/components/schemas/Ifname"}},
         {"name": "freq", "required": true, "schema": {"$ref": "#/components/schemas/Freq"}},
-        {"name": "width", "required": false, "schema": {"enum": [20, 40, 80, 160], "default": 20}},
+        {"name": "width", "required": false, "schema": {"enum": [20, 40, 80], "default": 20}},
         {"name": "center_freq1", "required": false, "schema": {"$ref": "#/components/schemas/Freq"},
-         "description": "Needed for 40 MHz on 2.4 GHz; on 5 GHz the SDK takes the standard 40, 80 and 160 MHz blocks."}
+         "description": "Needed for 40 MHz on 2.4 GHz; on 5 GHz the SDK takes the standard 40 and 80 MHz blocks."}
       ],
       "result": {"name": "channel", "schema": {"$ref": "#/components/schemas/Channel"}},
       "errors": [{"code": 1, "message": "not_found"}, {"code": 2, "message": "not_our_driver"},

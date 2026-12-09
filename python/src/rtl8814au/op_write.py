@@ -8,10 +8,9 @@ from .op_counters import _stats
 from .op_iface import _iface_item, _width
 from .ops import Result, op
 
-# IEEE 802.11 5 GHz channelization: the center channel of every 40, 80 and 160 MHz block
+# IEEE 802.11 5 GHz channelization: the center channel of every 40 and 80 MHz block (the chip has no 160 MHz)
 CENTERS = {40: (38, 46, 54, 62, 102, 110, 118, 126, 134, 142, 151, 159, 167, 175),
-           80: (42, 58, 106, 122, 138, 155, 171),
-           160: (50, 114, 163)}
+           80: (42, 58, 106, 122, 138, 155, 171)}
 
 
 def _iftype(m, name):
@@ -114,20 +113,37 @@ def iface_set_channel(ctx, ifname, freq, width=20, center_freq1=None):
     live.iface(ifname)
     center = _center(freq, width, center_freq1)
     now = live.refresh_iface(ifname)
-    a = now['attrs']
-    before = {'freq': a.get('NL80211_ATTR_WIPHY_FREQ'),
-              'width': _width(m, a.get('NL80211_ATTR_CHANNEL_WIDTH')) if 'NL80211_ATTR_WIPHY_FREQ' in a else None,
-              'center_freq1': a.get('NL80211_ATTR_CENTER_FREQ1')}
-    result = {'ifname': ifname, 'freq': freq, 'width': width, 'center_freq1': center}
-    # the driver reports a monitor channel as no-HT and programs 20 MHz and 20 MHz no-HT the same way
-    held = dict(before, width=20 if before['width'] == '20_noht' else before['width'])
-    if held == {'freq': freq, 'width': width, 'center_freq1': center}:
+    before = _channel(m, now)
+    want = {'freq': freq, 'width': width, 'center_freq1': center}
+    result = dict(want, ifname=ifname)
+    if _held(before) == want:
         return Result(result, changed=False, previous=before)
     ctx.nl80211('NL80211_CMD_SET_CHANNEL', {
         'NL80211_ATTR_IFINDEX': now['ifindex'], 'NL80211_ATTR_WIPHY_FREQ': freq,
         'NL80211_ATTR_CHANNEL_WIDTH': m.value('nl80211_chan_width', 'NL80211_CHAN_WIDTH_%d' % width),
         'NL80211_ATTR_CENTER_FREQ1': center})
+    if not ctx.dry_run:
+        # the driver answers 0 whatever its channel command did: what counts is the channel it reports now
+        after = _channel(m, live.refresh_iface(ifname))
+        if _held(after) != want:
+            raise Rtl8814auError('kernel', 'the driver took the request for %d MHz at %d MHz (center %d) and now '
+                                 'reports %s MHz at %s MHz (center %s)' % (freq, width, center, after['freq'],
+                                                                         after['width'], after['center_freq1']),
+                                 hint='iface.info shows the channel in force; the driver log says why')
     return Result(result, changed=True, previous=before)
+
+
+def _channel(m, view):
+    a = view['attrs']
+    return {'freq': a.get('NL80211_ATTR_WIPHY_FREQ'),
+            'width': _width(m, a.get('NL80211_ATTR_CHANNEL_WIDTH')) if 'NL80211_ATTR_WIPHY_FREQ' in a else None,
+            'center_freq1': a.get('NL80211_ATTR_CENTER_FREQ1')}
+
+
+def _held(ch):
+    """CH as a request would name it: the driver reports a monitor channel as 20 MHz no-HT and programs 20 MHz
+    and 20 MHz no-HT the same way."""
+    return dict(ch, width=20 if ch['width'] == '20_noht' else ch['width'])
 
 
 @op('iface.add_monitor')
