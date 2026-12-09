@@ -1893,6 +1893,17 @@ void SetPacketTx(PADAPTER padapter)
 	else
 		pattrib->psta = rtw_get_stainfo(&padapter->stapriv, get_bssid(&padapter->mlmepriv));
 
+	/*
+	 * No station entry for the receiver (a table that was full when the
+	 * test network was made): nothing to send from. Every failure leaves
+	 * tx.stop set, as a finished tx thread does, so the next start is taken.
+	 */
+	if (pattrib->psta == NULL) {
+		RTW_ERR("%s: no station entry for the receiver, tx not started\n", __func__);
+		pmp_priv->tx.stop = 1;
+		return;
+	}
+
 	pattrib->mac_id = pattrib->psta->cmn.mac_id;
 	pattrib->mbssid = 0;
 
@@ -1908,6 +1919,7 @@ void SetPacketTx(PADAPTER padapter)
 	pmp_priv->tx.pallocated_buf = rtw_zmalloc(pmp_priv->tx.buf_size);
 	if (pmp_priv->tx.pallocated_buf == NULL) {
 		RTW_INFO("%s: malloc(%d) fail!!\n", __func__, pmp_priv->tx.buf_size);
+		pmp_priv->tx.stop = 1;
 		return;
 	}
 	pmp_priv->tx.buf = (u8 *)N_BYTE_ALIGMENT((SIZE_PTR)(pmp_priv->tx.pallocated_buf), XMITBUF_ALIGN_SZ);
@@ -2068,6 +2080,7 @@ void SetPacketTx(PADAPTER padapter)
 	if (IS_ERR(pmp_priv->tx.PktTxThread)) {
 		RTW_ERR("Create PktTx Thread Fail !!!!!\n");
 		pmp_priv->tx.PktTxThread = NULL;
+		pmp_priv->tx.stop = 1;
 	}
 #endif
 #ifdef PLATFORM_FREEBSD

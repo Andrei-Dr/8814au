@@ -4050,6 +4050,7 @@ void start_ap_mode(_adapter *padapter)
 		rtw_free_stainfo(padapter, psta);
 	/*_exit_critical_bh(&(pstapriv->sta_hash_lock), &irqL);*/
 
+	/* cannot fail: the pool keeps an entry for it while it is out (rtw_sta_entry_get()) */
 	rtw_init_bcmc_stainfo(padapter);
 
 	if (rtw_mi_get_ap_num(padapter))

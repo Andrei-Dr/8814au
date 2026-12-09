@@ -11900,6 +11900,19 @@ static s32 createpseudoadhoc(PADAPTER padapter)
 	return _SUCCESS;
 }
 
+static void freeloopbackpkt(PADAPTER padapter, struct xmit_frame *pframe)
+{
+	struct xmit_priv *pxmitpriv;
+	struct xmit_buf *pxmitbuf;
+
+
+	pxmitpriv = &padapter->xmitpriv;
+	pxmitbuf = pframe->pxmitbuf;
+
+	rtw_free_xmitframe(pxmitpriv, pframe);
+	rtw_free_xmitbuf(pxmitpriv, pxmitbuf);
+}
+
 static struct xmit_frame *createloopbackpkt(PADAPTER padapter, u32 size)
 {
 	struct xmit_priv *pxmitpriv;
@@ -11970,6 +11983,12 @@ static struct xmit_frame *createloopbackpkt(PADAPTER padapter, u32 size)
 	else
 		pattrib->psta = rtw_get_stainfo(&padapter->stapriv, get_bssid(&padapter->mlmepriv));
 
+	/* No station entry for the receiver: give the frame and buffer back. */
+	if (pattrib->psta == NULL) {
+		freeloopbackpkt(padapter, pframe);
+		return NULL;
+	}
+
 	pattrib->mac_id = pattrib->psta->cmn.mac_id;
 	pattrib->pktlen = size;
 	pattrib->last_txcmdsz = pattrib->hdrlen + pattrib->pktlen;
@@ -12027,19 +12046,6 @@ static struct xmit_frame *createloopbackpkt(PADAPTER padapter, u32 size)
 	pxmitbuf->ptail += pxmitbuf->len;
 
 	return pframe;
-}
-
-static void freeloopbackpkt(PADAPTER padapter, struct xmit_frame *pframe)
-{
-	struct xmit_priv *pxmitpriv;
-	struct xmit_buf *pxmitbuf;
-
-
-	pxmitpriv = &padapter->xmitpriv;
-	pxmitbuf = pframe->pxmitbuf;
-
-	rtw_free_xmitframe(pxmitpriv, pframe);
-	rtw_free_xmitbuf(pxmitpriv, pxmitbuf);
 }
 
 static void printdata(u8 *pbuf, u32 len)

@@ -181,6 +181,9 @@ exit:
 	_init_workitem(&pevtpriv->c2h_wk, c2h_wk_callback, NULL);
 	pevtpriv->c2h_wk_alive = _FALSE;
 	pevtpriv->c2h_queue = rtw_cbuf_alloc(C2H_QUEUE_MAX_LEN + 1);
+	/* the USB interrupt path pushes C2H events to it, and _rtw_free_evt_priv() empties it: the step needs it */
+	if (!pevtpriv->c2h_queue)
+		res = _FAIL;
 #endif
 
 

@@ -738,6 +738,12 @@ struct	sta_priv {
 	 * entries are zeroed with it); never reset.
 	 */
 	u32 session_last;
+	/*
+	 * The entry of the broadcast station while it is out of the pool,
+	 * NULL while it is not: the pool keeps its last free entry for it then
+	 * (rtw_sta_entry_get()). Under sta_hash_lock.
+	 */
+	struct sta_info *bcmc_entry;
 	int asoc_sta_count;
 	_queue sleep_q;
 	_queue wakeup_q;

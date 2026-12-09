@@ -1,9 +1,10 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0
 #
-# Proof that step_unwind.c can fail: take one line of a step's taking back
-# out of a scratch copy of the sources at a time, cut the steps out of that
-# copy, rebuild, and require the run to fail. A mutant that survives means
+# Proof that the tests can fail: take one line of a step's taking back, or of
+# rtw_init_drv_sw()'s, out of a scratch copy of the sources at a time, cut
+# the functions out of that copy, rebuild both tests, and require a run to
+# fail. A mutant that survives means
 # that line is not tested; a pattern that no longer matches the source is an
 # error too, so this list cannot silently rot.
 #
@@ -18,25 +19,29 @@ only=${MUTANT_ONLY:-}
 tmp=mutant.tmp
 fail=0 total=0
 
-# the cut-out header is made in this directory: the real one is made again by the next "make check"
-trap 'rm -rf "$tmp" steps_extract.h' EXIT
+# the cut-out headers are made in this directory: the real ones are made again by the next "make check"
+trap 'rm -rf "$tmp" steps_extract.h init_extract.h pool_extract.h' EXIT
 
 src() {
 	case $1 in
 	hal_usb.c) echo "$hal/hal_hci/$1" ;;
-	xmit_linux.c|recv_linux.c) echo "$osdep/$1" ;;
+	xmit_linux.c|recv_linux.c|os_intfs.c) echo "$osdep/$1" ;;
 	*) echo "$core/$1" ;;
 	esac
 }
 scratch() {
 	rm -rf "$tmp" && mkdir -p "$tmp/hal_hci" &&
-	cp "$core"/rtw_cmd.c "$core"/rtw_recv.c "$core"/rtw_xmit.c "$osdep"/xmit_linux.c "$osdep"/recv_linux.c "$tmp"/ &&
+	cp "$core"/rtw_cmd.c "$core"/rtw_recv.c "$core"/rtw_xmit.c "$core"/rtw_sta_mgt.c "$core"/rtw_pwrctrl.c \
+		"$osdep"/xmit_linux.c "$osdep"/recv_linux.c "$osdep"/os_intfs.c "$tmp"/ &&
 	cp "$hal"/hal_hci/hal_usb.c "$tmp"/hal_hci/
 }
 passes() {
-	rm -f steps_extract.h
-	make -s CORE="$tmp" OSDEP="$tmp" HAL="$tmp" STEPS="$tmp/t" "$tmp/t" >"$tmp/build.log" 2>&1 || return 2
+	rm -f steps_extract.h init_extract.h pool_extract.h
+	make -s CORE="$tmp" OSDEP="$tmp" HAL="$tmp" STEPS="$tmp/t" OUT="$tmp/m" POOL="$tmp/p" "$tmp/t" "$tmp/m" "$tmp/p" \
+		>"$tmp/build.log" 2>&1 || return 2
 	"$tmp/t" >"$tmp/run.log" 2>&1 || return 1
+	"$tmp/m" >>"$tmp/run.log" 2>&1 || return 1
+	"$tmp/p" >>"$tmp/run.log" 2>&1 || return 1
 	return 0
 }
 
@@ -74,6 +79,9 @@ mutant "cmd: the command buffer kept when the response buffer cannot be had" rtw
 	's/\t\trtw_mfree\(pcmdpriv->cmd_allocated_buf, MAX_CMDSZ \+ CMDBUFF_ALIGN_SZ\);\n(\t\tpcmdpriv->cmd_allocated_buf = NULL;\n)/$1/'
 mutant "cmd: the pointer left on the command buffer that went back" rtw_cmd.c \
 	's/\t\tpcmdpriv->cmd_allocated_buf = NULL;\n//'
+mutant "evt: the step goes on without the queue of C2H events" rtw_cmd.c \
+	's/\tif \(!pevtpriv->c2h_queue\)\n\t\tres = _FAIL;\n//'
+
 mutant "recv: the frame block kept when the bus side fails" rtw_recv.c \
 	's/\t\trtw_vmfree\(precvpriv->pallocated_frame_buf, NR_RECVFRAME \* sizeof\(union recv_frame\) \+ RXFRAME_ALIGN_SZ\);\n//'
 mutant "recv: the free queue left on the frames that went back" rtw_recv.c \
@@ -114,6 +122,67 @@ mutant "xmit: the free queue left on the frames that went back" rtw_xmit.c \
 	's/\t\t\t_rtw_init_listhead\(&pxmitpriv->free_xmit_queue\.queue\);\n//'
 mutant "xmit: no table for the hardware queues goes unnoticed" rtw_xmit.c \
 	's/\tif \(pxmitpriv->hwxmits == NULL\) \{\n\t\tres = _FAIL;\n\t\tgoto exit;\n\t\}\n//'
+
+mutant "sta: the primary's stainfo block left in the copy" rtw_sta_mgt.c \
+	's/\n\tpstapriv->pstainfo_buf = NULL;\n/\n/'
+mutant "sta: the primary's AID table taken for the step's own" rtw_sta_mgt.c \
+	's/\n\tpstapriv->sta_aid = NULL;\n/\n/'
+mutant "sta: the primary's power-save bitmap taken for the step's own" rtw_sta_mgt.c \
+	's/\n\tpstapriv->sta_dz_bitmap = NULL;\n/\n/'
+mutant "sta: the primary's TIM bitmap left in the copy" rtw_sta_mgt.c \
+	's/\n\tpstapriv->tim_bitmap = NULL;\n/\n/'
+mutant "sta: the stainfo block kept" rtw_sta_mgt.c \
+	's/\t\t\trtw_vmfree\(pstapriv->pallocated_stainfo_buf,\n[^\n]*\n//'
+mutant "sta: the pointer left on the stainfo block that went back" rtw_sta_mgt.c \
+	's/\t\t\tpstapriv->pallocated_stainfo_buf = NULL;\n//'
+mutant "sta: the aligned pointer left on the stainfo block that went back" rtw_sta_mgt.c \
+	's/\t\t\tpstapriv->pstainfo_buf = NULL;\n//'
+mutant "sta: the free queue left on the stations that went back" rtw_sta_mgt.c \
+	's/\t\t\t_rtw_init_queue\(&pstapriv->free_sta_queue\);\n//'
+mutant "sta: the AID table kept" rtw_sta_mgt.c \
+	's/\t\t\trtw_mfree\(pstapriv->sta_aid, [^\n]*\n//'
+mutant "sta: the pointer left on the AID table that went back" rtw_sta_mgt.c \
+	's/\t\t\tpstapriv->sta_aid = NULL;\n//'
+mutant "sta: the power-save bitmap kept" rtw_sta_mgt.c \
+	's/\t\t\trtw_mfree\(pstapriv->sta_dz_bitmap, [^\n]*\n//'
+mutant "sta: the pointer left on the power-save bitmap that went back" rtw_sta_mgt.c \
+	's/\t\t\tpstapriv->sta_dz_bitmap = NULL;\n//'
+
+mutant "pool: an empty table lets go of sta_hash_lock twice" rtw_sta_mgt.c \
+	's/(\t\t\/\* sta_hash_lock is let go once, at exit \*\/\n)/$1\t\t_exit_critical_bh(&(pstapriv->sta_hash_lock), &irqL2);\n/'
+
+mutant "reserve: no entry kept for the broadcast station" rtw_sta_mgt.c \
+	's/\tif \(!bcmc && !pstapriv->bcmc_entry && get_next\(get_next\(phead\)\) == phead\)\n\t\treturn NULL;\n//'
+mutant "reserve: the broadcast station refused its own entry" rtw_sta_mgt.c \
+	's/\tif \(!bcmc && (!pstapriv->bcmc_entry && get_next)/\tif ($1/'
+mutant "reserve: the last entry kept while the broadcast station is there" rtw_sta_mgt.c \
+	's/\tif \(!bcmc && !pstapriv->bcmc_entry && (get_next)/\tif (!bcmc && $1/'
+mutant "reserve: the broadcast station's entry not on record" rtw_sta_mgt.c \
+	's/\tif \(bcmc\)\n\t\tpstapriv->bcmc_entry = psta;\n//'
+mutant "reserve: the broadcast station's entry kept on record when it goes back" rtw_sta_mgt.c \
+	's/\tif \(psta == pstapriv->bcmc_entry\)\n\t\tpstapriv->bcmc_entry = NULL;\n//'
+mutant "reserve: a virtual copy keeps the primary's broadcast station on record" rtw_sta_mgt.c \
+	's/\n\tpstapriv->bcmc_entry = NULL;\n/\n/'
+mutant "reserve: the broadcast station allocated as any other" rtw_sta_mgt.c \
+	's/rtw_alloc_stainfo_entry\(pstapriv, bcast_addr, true\)/rtw_alloc_stainfo_entry(pstapriv, bcast_addr, false)/'
+
+mutant "bcmc: no station from the table goes unnoticed" rtw_sta_mgt.c \
+	's/(\tpsta = rtw_alloc_stainfo_entry\(pstapriv, bcast_addr, true\);\n\n\tif \(psta == NULL\) \{\n)\t\tres = _FAIL;\n/$1/'
+mutant "bcmc: the step succeeds whatever it got" rtw_sta_mgt.c \
+	's/(\t\*\/\n\nexit:\n\treturn )res;(\n\n\}\n\n\nstruct sta_info \*rtw_get_bcmc_stainfo)/$1_SUCCESS;$2/'
+mutant "pwrctrl: the step goes on without its workqueue" rtw_pwrctrl.c \
+	's/\tif \(!pwrctrlpriv->rtw_workqueue\)\n\t\treturn _FAIL;\n//'
+mutant "pwrctrl: the step of a second interface fails" rtw_pwrctrl.c \
+	's/(\tif \(!is_primary_adapter\(padapter\)\)\n\t\treturn )_SUCCESS;(\n#endif\n\n\t_init_pwrlock\(&pwrctrlpriv->lock\);)/$1_FAIL;$2/'
+mutant "pwrctrl: the step fails when it got through" rtw_pwrctrl.c \
+	's/(\tpwrctrlpriv->lps_ack_status = -1;\n#endif \/\* CONFIG_LPS_ACK \*\/\n\n\treturn )_SUCCESS;/$1_FAIL;/'
+
+mutant "init: a failed broadcast station goes unnoticed" os_intfs.c \
+	's/\tif \(rtw_init_bcmc_stainfo\(padapter\) == _FAIL\) \{\n[^\n]*\n\t\tgoto free_sta;\n\t\}\n/\trtw_init_bcmc_stainfo(padapter);\n/'
+mutant "init: a failed power control goes unnoticed" os_intfs.c \
+	's/\tif \(rtw_init_pwrctrl_priv\(padapter\) == _FAIL\) \{\n[^\n]*\n\t\tgoto free_sta;\n\t\}\n/\trtw_init_pwrctrl_priv(padapter);\n/'
+mutant "init: the station table kept when a later step fails" os_intfs.c \
+	's/\n\t_rtw_free_sta_priv\(&padapter->stapriv\);\nfree_recv:/\nfree_recv:/'
 
 echo "$((total - fail)) of $total mutants killed"
 [ "$fail" -eq 0 ]

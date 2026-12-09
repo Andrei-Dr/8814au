@@ -4,3 +4,5 @@ init_extract.h
 step_unwind_test
 steps_extract.h
 mutant.tmp/
+sta_pool_test
+pool_extract.h

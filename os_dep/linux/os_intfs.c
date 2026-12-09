@@ -2025,7 +2025,6 @@ struct net_device *rtw_init_netdev(_adapter *old_padapter)
 		return NULL;
 
 	padapter = rtw_netdev_priv(pnetdev);
-	padapter->pnetdev = pnetdev;
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 24)
 	SET_MODULE_OWNER(pnetdev);
@@ -2078,6 +2077,9 @@ struct net_device *rtw_init_netdev(_adapter *old_padapter)
 	/* pnetdev->wireless_data = &priv->wireless_data; */
 #endif
 
+	/* published whole: the command thread reads it (rtw_os_mon_ifaces_up()) */
+	smp_store_release(&padapter->pnetdev, pnetdev);
+
 	return pnetdev;
 }
 
@@ -2111,21 +2113,37 @@ int rtw_os_ndev_alloc(_adapter *adapter)
 	ret = _SUCCESS;
 
 free_ndev:
+	/*
+	 * The netdev is the adapter's already (rtw_init_netdev()): it goes
+	 * with its pointer. Freed alone it stayed behind in adapter->pnetdev,
+	 * and the unwind of rtw_os_ndevs_alloc(), or the next new interface on
+	 * the adapter, freed it a second time.
+	 */
 	if (ret != _SUCCESS && ndev)
-		rtw_free_netdev(ndev);
+		rtw_os_ndev_free(adapter);
 exit:
 	return ret;
 }
 
 void rtw_os_ndev_free(_adapter *adapter)
 {
+	struct net_device *ndev = adapter->pnetdev;
+
 #if defined(CONFIG_IOCTL_CFG80211)
 	rtw_cfg80211_ndev_res_free(adapter);
 #endif
 
-	if (adapter->pnetdev) {
-		rtw_free_netdev(adapter->pnetdev);
-		adapter->pnetdev = NULL;
+	if (ndev) {
+		/*
+		 * The command thread reads the netdev of every adapter under
+		 * RCU (rtw_os_mon_ifaces_up()), and a new interface on a pool
+		 * adapter frees its old netdev here while that thread runs
+		 * (rtw_init_netdev()): the pointer goes first, then a grace
+		 * period, then the netdev.
+		 */
+		WRITE_ONCE(adapter->pnetdev, NULL);
+		synchronize_net();
+		rtw_free_netdev(ndev);
 	}
 }
 
@@ -3008,9 +3026,15 @@ u8 rtw_init_drv_sw(_adapter *padapter)
 	padapter->drv_rx_cnt_crcerror = 0;
 	padapter->drv_rx_cnt_drop = 0;
 #endif
-	rtw_init_bcmc_stainfo(padapter);
+	if (rtw_init_bcmc_stainfo(padapter) == _FAIL) {
+		RTW_INFO("Can't rtw_init_bcmc_stainfo\n");
+		goto free_sta;
+	}
 
-	rtw_init_pwrctrl_priv(padapter);
+	if (rtw_init_pwrctrl_priv(padapter) == _FAIL) {
+		RTW_INFO("Can't rtw_init_pwrctrl_priv\n");
+		goto free_sta;
+	}
 
 	/* _rtw_memset((u8 *)&padapter->qospriv, 0, sizeof (struct qos_priv)); */ /* move to mlme_priv */
 
@@ -3065,14 +3089,27 @@ u8 rtw_init_drv_sw(_adapter *padapter)
 	 * a step has not reached still holds the primary's buffers, its
 	 * recv_priv.adapter and its armed signal timer, and freeing or
 	 * stopping those through the copy takes them from the running primary.
-	 * The step that failed keeps what it had allocated up to there: none of
-	 * the init functions takes back half of itself, and on a copy the rest
-	 * of that structure is the primary's too.
+	 * The step that failed has taken back what it allocated itself, and
+	 * nothing else: the command, receive, transmit and station inits free
+	 * only blocks they have written, and the transmit and station inits
+	 * first clear the block pointers they own, as on a copy those are still
+	 * the primary's. The other steps allocate one block at most and free
+	 * nothing when they fail.
 	 *
 	 * The one timer a step arms is the signal timer, armed by
 	 * _rtw_init_recv_priv() only when it succeeds: it is stopped where that
 	 * step is taken back, and nowhere before.
+	 *
+	 * The broadcast station and the power control come after the station
+	 * table: the station comes from the table and goes with it, and the
+	 * power control sets up nothing that has to be taken back when it fails.
+	 * What the station set in the device object (its MAC ID, the interface
+	 * status) stays: only a primary's power control can fail (a second
+	 * interface's does nothing), and the device object goes with a primary
+	 * that fails.
 	 */
+free_sta:
+	_rtw_free_sta_priv(&padapter->stapriv);
 free_recv:
 #ifdef CONFIG_NEW_SIGNAL_STAT_PROCESS
 	_shutdown_timer(&padapter->recvpriv.signal_stat_timer);
@@ -4354,13 +4391,23 @@ int netdev_open(struct net_device *pnetdev)
  * (rtw_mon_accept_crc_err()). The kernel's own state, which is already the
  * new one inside ndo_open and ndo_stop: netdev_open() is also called for a
  * request on a netdev that is down, and that is not "up".
+ *
+ * The command thread asks this of every adapter of the device
+ * (rtw_hal_mon_want_crc_err()), without RTNL, while a new interface on
+ * another adapter can free that adapter's old netdev: the netdev is read
+ * once, under RCU (rtw_os_ndev_free() clears the pointer and waits for a
+ * grace period before the free).
  */
 unsigned int rtw_os_mon_ifaces_up(_adapter *adapter)
 {
+	struct net_device *ndev;
 	unsigned int up = 0;
 
-	if (adapter->pnetdev && netif_running(adapter->pnetdev))
+	rcu_read_lock();
+	ndev = READ_ONCE(adapter->pnetdev);
+	if (ndev && netif_running(ndev))
 		up |= RTW_MON_FCSFAIL_IF;
+	rcu_read_unlock();
 #ifdef CONFIG_IOCTL_CFG80211
 	if (rtw_cfg80211_mon_vif_running(adapter))
 		up |= RTW_MON_FCSFAIL_VIF;

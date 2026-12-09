@@ -1158,14 +1158,19 @@ int init_hw_mlme_ext(_adapter *padapter)
 	 * Sync driver status and hardware setting
 	 */
 
-	/* Modify to make sure first time change channel(band) would be done properly */
+	/*
+	 * The HAL's record of the channel and of the width is cleared, so the
+	 * first channel set below is done in full. The record of the band is
+	 * kept: the band switch writes it (PHY_SwitchWirelessBand8814A()), the
+	 * band change itself is decided on the MAC's register
+	 * (phy_SwBand8814A()), and every reader needs the band the chip is on.
+	 * Set to "no band" here, it stayed so until the next band change: the
+	 * CCK TX power of a channel on 2.4 GHz was not written, and the next
+	 * init's band switch moved the TX power tracking's base index as if
+	 * from 5 GHz, again at each init.
+	 */
 	pHalData->current_channel = 0;
 	pHalData->current_channel_bw = CHANNEL_WIDTH_MAX;
-	#ifdef CONFIG_IEEE80211_BAND_5GHZ
-	pHalData->current_band_type = BAND_MAX;
-	#else
-	pHalData->current_band_type = BAND_ON_2_4G;
-	#endif
 
 	/* set_opmode_cmd(padapter, infra_client_with_mlme); */ /* removed */
 	rtw_hal_set_hwreg(padapter, HW_VAR_ENABLE_RX_BAR, &rx_bar_enble);
