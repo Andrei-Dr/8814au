@@ -23,6 +23,9 @@
 #endif
 #include <rtw_regd_user.h>
 #include <rtw_api_id.h>
+#ifdef RTW_API_ID_PLACEHOLDER
+#error "include/rtw_api_id.h is the placeholder (API id 0.0+000000000000): generate it with tools/api-manifest/gen.py --write; a module must not report an id that describes no API"
+#endif
 
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 8, 0))
 #define strlcpy strscpy

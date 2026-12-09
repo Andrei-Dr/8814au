@@ -13,7 +13,11 @@
 #      sysfs cannot write (mode 0444) and whose value given at load time is
 #      ignored (its set operation writes nothing);
 #   4. 8814au.conf documents rtw_api with "(build)" where a default stands,
-#      not with an id that would go stale.
+#      not with an id that would go stale;
+#   5. the build itself refuses the placeholder: the placeholder header (and
+#      no generated one) defines the marker RTW_API_ID_PLACEHOLDER, and
+#      os_intfs.c stops the compile on it with #error right after the
+#      header's include; compiled here with the host's cc (CC) both ways.
 #
 # What the id must be for THIS tree is not checked here: the generator of the
 # API description compares the header with what it computes, byte for byte
@@ -37,12 +41,12 @@ check() {
 
 	# 1. the form of the id
 	n=$(grep -c '^#define RTW_API_ID "[0-9][0-9]*\.[0-9][0-9]*+[0-9a-f]\{12\}"$' "$hdr")
-	a=$(grep -c 'define[[:space:]][[:space:]]*RTW_API_ID' "$hdr")
+	a=$(grep -Ec 'define[[:space:]]+RTW_API_ID([[:space:]]|$)' "$hdr")
 	[ "$n" = 1 ] && [ "$a" = 1 ] || {
 		echo "rtw_api_id.h: RTW_API_ID must be defined once, as \"MAJOR.MINOR+<12 lowercase hex digits>\" ($n well-formed of $a definitions)"
 		bad=1
 	}
-	o=$(grep -rlE 'define[[:space:]]+RTW_API_ID' "$root/core" "$root/os_dep" "$root/hal" "$root/include" 2>/dev/null | grep -vc '/include/rtw_api_id\.h$')
+	o=$(grep -rlE 'define[[:space:]]+RTW_API_ID([[:space:]]|$)' "$root/core" "$root/os_dep" "$root/hal" "$root/include" 2>/dev/null | grep -vc '/include/rtw_api_id\.h$')
 	[ "$o" = 0 ] || {
 		echo "RTW_API_ID is defined in $o file(s) beside include/rtw_api_id.h"
 		bad=1
@@ -100,6 +104,54 @@ check() {
 		bad=1
 	}
 
+	# 5. the build refuses the placeholder: os_intfs.c has one guard, right
+	# after the header's include, that stops the compile on the marker; only
+	# the placeholder header defines the marker, and nothing takes it away.
+	awk '$0 == "#include <rtw_api_id.h>" { inc++; if (inc == 1) i = NR; next }
+	     /RTW_API_ID_PLACEHOLDER/ { m++ }
+	     $0 == "#ifdef RTW_API_ID_PLACEHOLDER" { g++; if (g == 1) s = NR; next }
+	     s && NR == s + 1 && /^#error "include\/rtw_api_id\.h is the placeholder / { e = NR; next }
+	     e && NR == e + 1 && $0 == "#endif" { f = NR }
+	     END { exit !(inc == 1 && g == 1 && m == 1 && s == i + 1 && e && f) }' "$intfs" || {
+		echo "os_intfs.c: right after #include <rtw_api_id.h> must stand, once and alone, the guard"
+		echo "  #ifdef RTW_API_ID_PLACEHOLDER / #error \"include/rtw_api_id.h is the placeholder ...\" / #endif"
+		echo "  (the marker is named nowhere else in the file)"
+		bad=1
+	}
+	n=$(grep -c '^#define RTW_API_ID_PLACEHOLDER$' "$hdr")
+	a=$(grep -c 'RTW_API_ID_PLACEHOLDER' "$hdr")
+	p=$(grep -c '^#define RTW_API_ID "0\.0+000000000000"$' "$hdr")
+	{ [ "$p" = 1 ] && [ "$n" = 1 ] && [ "$a" = 1 ]; } || { [ "$p" = 0 ] && [ "$a" = 0 ]; } || {
+		echo "rtw_api_id.h: the marker RTW_API_ID_PLACEHOLDER is defined (once) exactly when the id is the placeholder"
+		echo "  (placeholder $p, marker defined $n of $a mentions)"
+		bad=1
+	}
+	o=$(grep -rl 'RTW_API_ID_PLACEHOLDER' "$root/core" "$root/os_dep" "$root/hal" "$root/include" 2>/dev/null |
+		grep -Evc '/include/rtw_api_id\.h$|/os_dep/linux/os_intfs\.c$')
+	[ "$o" = 0 ] || {
+		echo "RTW_API_ID_PLACEHOLDER is named in $o file(s) beside rtw_api_id.h and the guard in os_intfs.c"
+		bad=1
+	}
+	# What the guard does, compiled: the header and the guard as os_intfs.c has
+	# them build, and the same with the marker defined stop with the #error.
+	t=$(mktemp -d "${TMPDIR:-/tmp}/api-id-guard.XXXXXX") || exit 2
+	{
+		echo '#include <rtw_api_id.h>'
+		awk '$0 == "#ifdef RTW_API_ID_PLACEHOLDER" { p = 1 } p { print } p && $0 == "#endif" { exit }' "$intfs"
+		echo 'const char rtw_api_id_guard_test[] = RTW_API_ID;'
+	} >"$t/tu.c"
+	if ! ${CC:-cc} -fsyntax-only -I "$root/include" "$t/tu.c" >"$t/plain" 2>&1 && [ "$p" = 0 ]; then
+		echo "the header and the guard of os_intfs.c do not compile without the marker:"
+		sed 's/^/  /' "$t/plain"
+		bad=1
+	fi
+	if ${CC:-cc} -fsyntax-only -DRTW_API_ID_PLACEHOLDER -I "$root/include" "$t/tu.c" >"$t/marked" 2>&1 ||
+		! grep -q 'error.*include/rtw_api_id\.h is the placeholder' "$t/marked"; then
+		echo "the guard of os_intfs.c does not stop the compile of a header that defines the marker"
+		bad=1
+	fi
+	rm -rf "$t"
+
 	return $bad
 }
 
@@ -117,7 +169,7 @@ selftest() {
 		for f in $files; do
 			cp "$here/../../$f" "$tmp/$f" || exit 2
 		done
-		GOOD=$good perl -0pi -e 's/^#define RTW_API_ID "[^"\n]*"$/$ENV{GOOD}/m' "$tmp/include/rtw_api_id.h"
+		GOOD=$good perl -0pi -e 's/^#define RTW_API_ID "[^"\n]*"$/$ENV{GOOD}/m; s/^#define RTW_API_ID_PLACEHOLDER\n//m' "$tmp/include/rtw_api_id.h"
 		cp "$tmp/include/rtw_api_id.h" "$tmp/rtw_api_id.h.good"
 	}
 
@@ -165,6 +217,17 @@ selftest() {
 	neg "the set operation is the kernel one" $i 's/^\t\.set = rtw_api_param_set,$/\t.set = param_set_charp,/m'
 	neg "the set operation refuses: a stray option keeps the driver from loading" $i 's/(static int rtw_api_param_set\(const char \*val, const struct kernel_param \*kp\)\n\{\n[^\n]*\n)\treturn 0;/$1\treturn -EPERM;/'
 	neg "the id is assigned again later" $i 's/^(MODULE_PARM_DESC\(rtw_api, [^\n]*\n)/$1\nstatic void later(void)\n{\n\trtw_api = "9.9+ffffffffffff";\n}\n/m'
+
+	gd='#ifdef RTW_API_ID_PLACEHOLDER\n#error "[^\n]*"\n#endif\n'
+	neg "the build does not refuse the placeholder: no guard" $i "s/^$gd//m"
+	neg "the guard only warns" $i 's/^(#ifdef RTW_API_ID_PLACEHOLDER\n)#error /$1#warning /m'
+	neg "the guard tests the opposite" $i 's/^#ifdef RTW_API_ID_PLACEHOLDER$/#ifndef RTW_API_ID_PLACEHOLDER/m'
+	neg "the guard is compiled out" $i 's/^(#ifdef RTW_API_ID_PLACEHOLDER\n)/#if 0\n$1/m; s/^(#error "include[^\n]*\n#endif\n)/$1#endif\n/m'
+	neg "the guard stands before the header's include" $i "s/^(#include <rtw_api_id.h>\\n)($gd)/\$2\$1/m"
+	neg "the marker is taken away before the guard" $i 's/^(#include <rtw_api_id.h>\n)/$1#undef RTW_API_ID_PLACEHOLDER\n/m'
+	neg "the guard names no reason" $i 's/^(#ifdef RTW_API_ID_PLACEHOLDER\n#error )"[^"\n]*"/$1"bad header"/m'
+	neg "the guard stands twice" $i "s/^($gd)/\$1\$1/m"
+	neg "the marker beside a well-formed id" $h 's/^(#define RTW_API_ID "[^\n]*\n)/$1#define RTW_API_ID_PLACEHOLDER\n/m'
 
 	c=8814au.conf
 	neg "the conf documents an id that goes stale" $c 's/^#   rtw_api=\(build\)  /#   rtw_api=1.2+0123456789ab  /m'
