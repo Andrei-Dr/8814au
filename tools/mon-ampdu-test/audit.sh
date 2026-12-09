@@ -22,7 +22,12 @@
 #   5. a match gets the fields of the first MPDU only when the user asked:
 #      the rule is told the module parameter rtw_mon_ampdu_reuse, which is
 #      off by default, cannot be written after the load, and is read nowhere
-#      else.
+#      else;
+#   6. each step runs on the state of the frame's monitor session
+#      (rtw_mon_ampdu_begin(), the number read after a read barrier), and
+#      every boundary of a session changes the number before it changes the
+#      mode: a mode change, open and close of either kind of interface, and
+#      rtw_reset_drv_sw().
 #
 # Environment: ROOT (the driver source tree, default ../..), so that the
 # negative tests can run the audit on scratch trees.
@@ -110,7 +115,7 @@ audit() {
 		echo "grep failed over the driver tree (rc $rc): the count of uses is not known"
 		return 1
 	}
-	n=$(printf '%s\n' "$all" | grep -Ev '^[[:space:]]*(/\*|\*([[:space:]/]|$))' | grep -Evc '^$|^	struct rtw_mon_ampdu mon_ampdu;$|^	rtw_mon_ampdu_count\(precvpriv, rtw_mon_ampdu_step\(&precvpriv->mon_ampdu, &mf, rtw_mon_ampdu_reuse != 0, &mo\)\);$')
+	n=$(printf '%s\n' "$all" | grep -Ev '^[[:space:]]*(/\*|\*([[:space:]/]|$))' | grep -Evc '^$|^	struct rtw_mon_ampdu mon_ampdu;$|^	rtw_mon_ampdu_count\(precvpriv, rtw_mon_ampdu_step\(&precvpriv->mon_ampdu, &mf, rtw_mon_ampdu_reuse != 0, &mo\)\);$|^	rtw_mon_ampdu_begin\(&precvpriv->mon_ampdu, \(u32\)atomic_read\(&precvpriv->mon_ampdu_session\)\);$')
 	k=$(grep -c '^	struct rtw_mon_ampdu mon_ampdu;$' "$hdr")
 	[ "$n" = 0 ] && [ "$k" = 1 ] || {
 		echo "the state (recv_priv.mon_ampdu) is used in $n place(s) the audit does not know, or is not a member of recv_priv once ($k)"
@@ -180,6 +185,46 @@ audit() {
 		echo "the parameter rtw_mon_ampdu_reuse must be defined once without a value (off: $a), read-only after the load ($b), and used by the rule's one call only ($n other uses)"
 		bad=1
 	}
+
+	# 6. sessions: each frame's step runs on the state of its session, and every boundary of one starts a new one
+	awk '/^static sint fill_radiotap_hdr\(/ { p = 1 }
+	     p && /^\tsmp_rmb\(\);$/ { r = NR }
+	     p && /^\trtw_mon_ampdu_begin\(&precvpriv->mon_ampdu, \(u32\)atomic_read\(&precvpriv->mon_ampdu_session\)\);$/ { b = NR; nb++ }
+	     p && /rtw_mon_ampdu_step\(/ { s = NR }
+	     p && /^}/ { exit }
+	     END { exit !(nb == 1 && r && b == r + 1 && s > b) }' "$core" || {
+		echo "rtw_recv.c: fill_radiotap_hdr() must begin the state on the session it reads after a read barrier, once, before the step"
+		bad=1
+	}
+	awk '/^static inline void rtw_mon_ampdu_new_session\(struct recv_priv \*recvpriv\)$/ { p = 1; next }
+	     p && /^\tatomic_inc\(&recvpriv->mon_ampdu_session\);$/ { a = NR }
+	     p && a && NR == a + 1 && /^\tsmp_mb\(\);$/ { b = NR }
+	     p && /^}/ { exit }
+	     END { exit !(a && b) }' "$hdr" || {
+		echo "rtw_recv.h: rtw_mon_ampdu_new_session() must change the session number, then a full barrier"
+		bad=1
+	}
+	k=$(grep -c '^	atomic_t	mon_ampdu_session;$' "$hdr")
+	[ "$k" = 1 ] || {
+		echo "rtw_recv.h: the session number must be a member of recv_priv once ($k)"
+		bad=1
+	}
+	ios=$root/core/rtw_ioctl_set.c
+	for fn in "$ios:^u8 rtw_set_802_11_infrastructure_mode\\(" "$osi:^int netdev_open\\(struct net_device \\*pnetdev\\)$" \
+		  "$osi:^static int netdev_close\\(struct net_device \\*pnetdev\\)$" "$osi:^int netdev_vir_if_open\\(struct net_device \\*pnetdev\\)$" \
+		  "$osi:^static int netdev_vir_if_close\\(struct net_device \\*pnetdev\\)$" "$osi:^u8 rtw_reset_drv_sw\\(_adapter \\*padapter\\)$"; do
+		f=${fn%%:*} start=${fn#*:}
+		# ENVIRON: awk -v would take the backslashes of the pattern for escapes
+		n=$(START=$start awk '$0 ~ ENVIRON["START"] { p = 1 }
+			p && /^\t+rtw_mon_ampdu_new_session\(&padapter->recvpriv\);$/ { n++; if (!m) s = 1 }
+			p && /set_fwstate\(pmlmepriv, WIFI_MONITOR_STATE\);/ { m = 1 }
+			p && /^}/ { exit }
+			END { print (n == 1 && s) ? 1 : 0 }' "$f")
+		[ "$n" = 1 ] || {
+			echo "${f##*/}: the function at /$start/ must begin a monitor session once, before it sets monitor mode"
+			bad=1
+		}
+	done
 	return $bad
 }
 
@@ -188,7 +233,7 @@ selftest() {
 	trap 'rm -rf "$t"' EXIT
 	fail=0 total=0
 	src=$here/../..
-	files="core/rtw_recv.c include/rtw_recv.h include/rtw_ethtool_stats.h os_dep/linux/recv_linux.c os_dep/linux/os_intfs.c"
+	files="core/rtw_recv.c core/rtw_ioctl_set.c include/rtw_recv.h include/rtw_ethtool_stats.h os_dep/linux/recv_linux.c os_dep/linux/os_intfs.c"
 	neg() { # neg <name> <file> <perl substitution>: the audit must fail on the changed tree
 		total=$((total + 1))
 		rm -rf "$t/core" "$t/include" "$t/os_dep"
@@ -253,6 +298,20 @@ selftest() {
 	neg "the state is written from another file" os_dep/linux/recv_linux.c 's/\A/static void elsewhere(struct recv_priv *precvpriv)\n{\n\tprecvpriv->mon_ampdu.valid = 0;\n}\n\n/'
 	neg "the sizes of the rule are not held to radiotap's" $C 's/\t\tBUILD_BUG_ON\(RTW_RX_RTAP_CHAINS != RTW_MON_AMPDU_CHAINS\);\n//'
 	neg "the state is used elsewhere, by a statement that starts with a dereference" core/rtw_recv.c 's/\z/\nstatic void elsewhere(struct recv_priv *precvpriv)\n{\n\t*&precvpriv->mon_ampdu.valid = 0;\n}\n/'
+	neg "a frame of a new session finds the A-MPDU of the one before" $C 's/\trtw_mon_ampdu_begin\(&precvpriv->mon_ampdu, \(u32\)atomic_read\(&precvpriv->mon_ampdu_session\)\);\n//'
+	neg "the session number is read without the barrier after the mode" $C 's/\tsmp_rmb\(\);\n(\trtw_mon_ampdu_begin\()/$1/'
+	neg "the state is begun after the step" $C 's/(\trtw_mon_ampdu_begin\([^\n]*\n)([^\n]*\n)(\trtw_mon_ampdu_count\(precvpriv, rtw_mon_ampdu_step[^\n]*\n)/$2$3$1/'
+	neg "the session state is written from another place" $C 's/(int recv_frame_monitor\(_adapter \*padapter, union recv_frame \*rframe\)\n\{\n)/$1\trtw_mon_ampdu_begin(\&padapter->recvpriv.mon_ampdu, 0);\n/'
+	neg "a new session number is not ordered before the mode" $H 's/(\tatomic_inc\(&recvpriv->mon_ampdu_session\);\n)\tsmp_mb\(\);\n/$1/'
+	neg "a new session does not change the number" $H 's/\tatomic_inc\(&recvpriv->mon_ampdu_session\);\n//'
+	I=core/rtw_ioctl_set.c
+	neg "a mode change begins no session" $I 's/\t\trtw_mon_ampdu_new_session\(&padapter->recvpriv\);\n//'
+	neg "a mode change begins its session after it set monitor mode" $I 's/\t\trtw_mon_ampdu_new_session\(&padapter->recvpriv\);\n//; s/(\t\t\tset_fwstate\(pmlmepriv, WIFI_MONITOR_STATE\);\n)/$1\t\trtw_mon_ampdu_new_session(\&padapter->recvpriv);\n/'
+	neg "up begins no session" $O 's/\trtw_mon_ampdu_new_session\(&padapter->recvpriv\);\n(\t_enter_critical_mutex_lock\(&\(adapter_to_dvobj\(padapter\)->hw_init_mutex\), NULL\);\n#ifdef CONFIG_NEW_NETDEV_HDL)/$1/'
+	neg "up of a second interface begins no session" $O 's/\trtw_mon_ampdu_new_session\(&padapter->recvpriv\);\n(\t_enter_critical_mutex_lock\(&\(adapter_to_dvobj\(padapter\)->hw_init_mutex\), NULL\);\n\tret = _netdev_vir_if_open)/$1/'
+	neg "down ends no session" $O 's/(\tRTW_INFO\(FUNC_NDEV_FMT" , bup=%d\\n", FUNC_NDEV_ARG\(pnetdev\), padapter->bup\);\n[^\n]*\n)\trtw_mon_ampdu_new_session\(&padapter->recvpriv\);\n(#ifndef CONFIG_PLATFORM_INTEL_BYT)/$1$2/'
+	neg "down of a second interface ends no session" $O 's/\trtw_mon_ampdu_new_session\(&padapter->recvpriv\);\n(\n\tif \(pnetdev\)\n\t\trtw_netif_stop_queue)/$1/'
+	neg "a reset of the driver's state begins no session" $O 's/(\tpadapter->recvpriv\.rx_pkts = 0;\n)\trtw_mon_ampdu_new_session\(&padapter->recvpriv\);\n/$1/'
 	echo "mon-ampdu-test: $((total - fail)) of $total negative tests fail the audit"
 	[ "$fail" -eq 0 ]
 }

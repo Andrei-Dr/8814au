@@ -522,6 +522,13 @@ struct recv_priv {
 	 */
 	struct rtw_mon_ampdu mon_ampdu;
 	atomic64_t	mon_ampdu_cnt[RTW_MON_AMPDU_CNT_NUM];
+	/*
+	 * The monitor session: changed by rtw_mon_ampdu_new_session() where
+	 * one begins or ends (a mode change, open and close, a reset of the
+	 * driver's state), from process context; read by fill_radiotap_hdr(),
+	 * which starts mon_ampdu afresh when it changed (rtw_mon_ampdu_begin()).
+	 */
+	atomic_t	mon_ampdu_session;
 
 	u64 dbg_rx_drop_count;
 	u64 dbg_rx_ampdu_drop_count;
@@ -695,6 +702,18 @@ static inline void rtw_mon_ampdu_count(struct recv_priv *recvpriv, enum rtw_mon_
 		if (which & 1)
 			atomic64_add(1, &recvpriv->mon_ampdu_cnt[i]);
 	}
+}
+
+/*
+ * A monitor session begins or ends here: the A-MPDU state the receive path
+ * holds is of no use after it. The barrier orders the new number before the
+ * mode set after it, which the receive path tests before it reads the number
+ * (fill_radiotap_hdr()).
+ */
+static inline void rtw_mon_ampdu_new_session(struct recv_priv *recvpriv)
+{
+	atomic_inc(&recvpriv->mon_ampdu_session);
+	smp_mb();
 }
 
 static inline u64 rtw_mon_ampdu_read(const struct recv_priv *recvpriv, enum rtw_mon_ampdu_cnt which)

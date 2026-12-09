@@ -415,6 +415,43 @@ static void test_unproven_head(void)
 	CHECK(rtw_mon_ampdu_step(&st, &x, true, &o) == RTW_MON_AMPDU_ORPHAN_NEW, "a good first MPDU keeps the doubt of the bad one before it");
 }
 
+/*
+ * A monitor session (a mode change, down and up, a reset of the driver's
+ * state) begins with no A-MPDU and no run of orphans: a frame of the new one
+ * never matches the last first MPDU of the one before.
+ */
+static void test_session(void)
+{
+	struct rtw_mon_ampdu st;
+	struct rtw_mon_ampdu_out o;
+	struct rtw_mon_ampdu_frame h = head(), f = follower();
+
+	memset(&st, 0, sizeof(st));
+	rtw_mon_ampdu_begin(&st, 0);
+	rtw_mon_ampdu_step(&st, &h, true, &o);
+	rtw_mon_ampdu_begin(&st, 0);
+	CHECK(rtw_mon_ampdu_step(&st, &f, true, &o) == RTW_MON_AMPDU_HIT && o.have_phy, "the A-MPDU ends inside one session");
+	rtw_mon_ampdu_begin(&st, 1);
+	CHECK(rtw_mon_ampdu_step(&st, &f, true, &o) == RTW_MON_AMPDU_ORPHAN_NEW && !o.have_phy && !o.in_ampdu,
+	      "the first frame of a session matches the first MPDU of the session before");
+	rtw_mon_ampdu_begin(&st, 1);
+	CHECK(rtw_mon_ampdu_step(&st, &f, true, &o) == RTW_MON_AMPDU_ORPHAN, "the run of orphans ends inside one session");
+	rtw_mon_ampdu_begin(&st, 2);
+	CHECK(rtw_mon_ampdu_step(&st, &f, true, &o) == RTW_MON_AMPDU_ORPHAN_NEW, "a run of orphans goes on into the next session");
+	/* a first MPDU whose address is not proven, too */
+	h.crc_err = 1;
+	h.ta = TA_B;
+	rtw_mon_ampdu_step(&st, &h, true, &o);
+	rtw_mon_ampdu_begin(&st, 3);
+	CHECK(rtw_mon_ampdu_step(&st, &f, true, &o) == RTW_MON_AMPDU_ORPHAN_NEW, "a first MPDU with an FCS error goes on into the next session");
+	/* the reference goes on: a capture over two sessions holds no two A-MPDUs of one reference */
+	h = head();
+	CHECK(rtw_mon_ampdu_step(&st, &h, true, &o) == RTW_MON_AMPDU_HEAD && o.ref == 3, "a new session gives an A-MPDU an old reference (%u)", o.ref);
+	/* a session number that wrapped around is still another one */
+	rtw_mon_ampdu_begin(&st, 0);
+	CHECK(rtw_mon_ampdu_step(&st, &f, true, &o) == RTW_MON_AMPDU_ORPHAN_NEW, "session 0 after session 3 is taken for the same");
+}
+
 /* which counters each class moves */
 static void test_counted(void)
 {
@@ -648,6 +685,7 @@ static void test_random(bool fcs_errors, unsigned long cnt[RND_CLASSES])
 	unsigned long n, seen[RND_CLASSES];
 	unsigned long long moved[RTW_MON_AMPDU_CNT_NUM];
 	unsigned int i;
+	u32 session = 0;
 
 	memset(&st, 0, sizeof(st));
 	memset(&st0, 0, sizeof(st0));
@@ -663,6 +701,14 @@ static void test_random(bool fcs_errors, unsigned long cnt[RND_CLASSES])
 		bool same;
 
 		rnd_frame(&f, fcs_errors);
+		/* with FCS errors also new sessions, which the code the rule replaced did not know */
+		if (fcs_errors && (rnd() & 63) == 0) {
+			session++;
+			mo.ampdu.open = false;
+			mo.run.open = false;
+		}
+		rtw_mon_ampdu_begin(&st, session);
+		rtw_mon_ampdu_begin(&st0, session);
 		old_step(&os, &f, &oo);
 		want = model_step(&mo, &f);
 		c = rtw_mon_ampdu_step(&st, &f, true, &o);
@@ -748,6 +794,7 @@ int main(void)
 	test_orphan_runs();
 	test_bad_fcs();
 	test_unproven_head();
+	test_session();
 	test_counted();
 	test_against_the_old_code();
 	if (failures) {

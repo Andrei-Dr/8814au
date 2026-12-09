@@ -41,7 +41,8 @@
  * whose first MPDU arrived is never counted as one whose first MPDU did not.
  *
  * The state is per interface and has one writer, the monitor delivery path
- * (fill_radiotap_hdr()), one step per frame in the order of delivery.
+ * (fill_radiotap_hdr()), one step per frame in the order of delivery. A new
+ * monitor session starts it afresh (rtw_mon_ampdu_begin()).
  *
  * Like the RX parser headers this one uses no driver or kernel API, so that
  * tools/mon-ampdu-test compiles and runs what the module is built from.
@@ -90,6 +91,7 @@ struct rtw_mon_ampdu {
 	u8 ta[RTW_MON_AMPDU_ALEN];
 	struct rtw_mon_ampdu_phy phy;
 	u32 ref;		/* radiotap A-MPDU reference of that A-MPDU */
+	u32 session;		/* the monitor session the state is of (rtw_mon_ampdu_begin()) */
 };
 
 /* what the frame's radiotap header gets */
@@ -162,6 +164,25 @@ static inline void rtw_mon_ampdu_key_set(struct rtw_mon_ampdu *st, const struct 
 	if (f->ta) {
 		for (i = 0; i < RTW_MON_AMPDU_ALEN; i++)
 			st->ta[i] = f->ta[i];
+	}
+}
+
+/*
+ * rtw_mon_ampdu_begin - the state for a frame of monitor session @session
+ * @st: the interface's state
+ * @session: the session number, which every boundary of a session changes
+ *
+ * Call it before every step. A session (a mode change, down and up, a reset
+ * of the driver's state) begins with no A-MPDU and no run of orphans: what
+ * the last frames of the one before left is no proof of anything in it. The
+ * A-MPDU reference goes on, so that no two A-MPDUs of a capture share one.
+ */
+static inline void rtw_mon_ampdu_begin(struct rtw_mon_ampdu *st, u32 session)
+{
+	if (st->session != session) {
+		st->session = session;
+		st->valid = 0;
+		st->orphan = 0;
 	}
 }
 

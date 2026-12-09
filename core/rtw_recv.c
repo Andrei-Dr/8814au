@@ -4917,6 +4917,13 @@ static sint fill_radiotap_hdr(_adapter *padapter, union recv_frame *precvframe, 
 			pHalData->odmpriv.rx_ant_status,
 			pattrib->phy_info.rx_pwr, mf.phy.chain_signal);
 	}
+	/*
+	 * A frame of a new monitor session finds no A-MPDU of the one before.
+	 * The read barrier pairs with rtw_mon_ampdu_new_session(): the number
+	 * is read after the monitor mode this frame was taken for.
+	 */
+	smp_rmb();
+	rtw_mon_ampdu_begin(&precvpriv->mon_ampdu, (u32)atomic_read(&precvpriv->mon_ampdu_session));
 	/* and each frame is counted by what became of it (ethtool -S rx_mon_ampdu_*) */
 	rtw_mon_ampdu_count(precvpriv, rtw_mon_ampdu_step(&precvpriv->mon_ampdu, &mf, rtw_mon_ampdu_reuse != 0, &mo));
 	rtap.have_bw = mo.have_phy;

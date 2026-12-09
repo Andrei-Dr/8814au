@@ -2831,6 +2831,7 @@ u8 rtw_reset_drv_sw(_adapter *padapter)
 
 	padapter->xmitpriv.tx_pkts = 0;
 	padapter->recvpriv.rx_pkts = 0;
+	rtw_mon_ampdu_new_session(&padapter->recvpriv);
 
 	pmlmepriv->LinkDetectInfo.bBusyTraffic = _FALSE;
 
@@ -3482,6 +3483,8 @@ int netdev_vir_if_open(struct net_device *pnetdev)
 	int ret;
 	_adapter *padapter = (_adapter *)rtw_netdev_priv(pnetdev);
 
+	/* up: a monitor session of its own (rtw_mon_ampdu_begin()) */
+	rtw_mon_ampdu_new_session(&padapter->recvpriv);
 	_enter_critical_mutex_lock(&(adapter_to_dvobj(padapter)->hw_init_mutex), NULL);
 	ret = _netdev_vir_if_open(pnetdev);
 	_exit_critical_mutex(&(adapter_to_dvobj(padapter)->hw_init_mutex), NULL);
@@ -3502,6 +3505,8 @@ static int netdev_vir_if_close(struct net_device *pnetdev)
 	RTW_INFO(FUNC_NDEV_FMT" , bup=%d\n", FUNC_NDEV_ARG(pnetdev), padapter->bup);
 	padapter->net_closed = _TRUE;
 	pmlmepriv->LinkDetectInfo.bBusyTraffic = _FALSE;
+	/* down: the monitor session ends */
+	rtw_mon_ampdu_new_session(&padapter->recvpriv);
 
 	if (pnetdev)
 		rtw_netif_stop_queue(pnetdev);
@@ -4308,6 +4313,8 @@ int netdev_open(struct net_device *pnetdev)
 		return 0;
 	}
 
+	/* up: a monitor session of its own (rtw_mon_ampdu_begin()) */
+	rtw_mon_ampdu_new_session(&padapter->recvpriv);
 	_enter_critical_mutex_lock(&(adapter_to_dvobj(padapter)->hw_init_mutex), NULL);
 #ifdef CONFIG_NEW_NETDEV_HDL
 	ret = _netdev_open(pnetdev);
@@ -4600,6 +4607,8 @@ static int netdev_close(struct net_device *pnetdev)
 #endif /* CONFIG_BT_COEXIST_SOCKET_TRX */
 
 	RTW_INFO(FUNC_NDEV_FMT" , bup=%d\n", FUNC_NDEV_ARG(pnetdev), padapter->bup);
+	/* down: the monitor session ends */
+	rtw_mon_ampdu_new_session(&padapter->recvpriv);
 #ifndef CONFIG_PLATFORM_INTEL_BYT
 	#ifdef CONFIG_AUTOSUSPEND
 	if (pwrctl->bInternalAutoSuspend == _TRUE) {
