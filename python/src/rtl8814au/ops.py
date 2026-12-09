@@ -56,13 +56,36 @@ def op(name):
     return REGISTRY.op(name)
 
 
+class _Deadline(object):
+    """The transport as an op sees it: every kernel call first checks the op's deadline, so an op past its
+    timeout_ms sends nothing more and answers timeout. A call already in the kernel is not interrupted."""
+
+    def __init__(self, transport, deadline, timeout_ms):
+        self._t = transport
+        self._deadline = deadline
+        self._timeout_ms = timeout_ms
+
+    def __getattr__(self, name):
+        fn = getattr(self._t, name)
+        if not callable(fn):
+            return fn
+
+        def checked(*a, **kw):
+            if time.monotonic() > self._deadline:
+                raise Rtl8814auError('timeout', 'the op ran past its timeout of %d ms; nothing more was sent'
+                                     % self._timeout_ms, retryable=True,
+                                     hint='retry, or give the op more time (timeout_ms, --timeout-ms)')
+            return fn(*a, **kw)
+        return checked
+
+
 class Context(object):
     def __init__(self, manifest, transport, dry_run, timeout_ms):
         self.manifest = manifest
-        self.transport = transport
-        self.live = Live(transport, manifest)
-        self.dry_run = dry_run
         self.deadline = time.monotonic() + timeout_ms / 1000.0
+        self.transport = _Deadline(transport, self.deadline, timeout_ms)
+        self.live = Live(self.transport, manifest)
+        self.dry_run = dry_run
         self.would_send = []
         self.warnings = []
 
@@ -187,7 +210,7 @@ class Caller(object):
             return {'sdk': self.m.rtw_api, 'driver': None, 'match': None}
         try:
             return {'sdk': self.m.rtw_api, 'driver': ctx.live.module()['rtw_api'], 'match': ctx.live.match()}
-        except TransportError:
+        except (TransportError, Rtl8814auError):
             return {'sdk': self.m.rtw_api, 'driver': None, 'match': None}
 
     def _error(self, op, ctx, e):

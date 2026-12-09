@@ -256,3 +256,38 @@ def test_a_missing_capability_is_still_unsupported_not_wrong_state():
 def test_wrong_state_is_an_error_code_of_the_catalog():
     assert 'wrong_state' in Rtl8814auError.CODES
     assert 'wrong_state' in M.catalog['x-error-codes']
+
+
+def test_timeout_is_checked_before_every_kernel_call(monkeypatch):
+    clock = [100.0]
+    monkeypatch.setattr(ops.time, 'monotonic', lambda: clock[0])
+
+    class Slow(fake.FakeTransport):
+        def nl80211(self, cmd, attrs=None, dump=False):
+            clock[0] += 0.010  # every nl80211 exchange takes 10 ms
+            return fake.FakeTransport.nl80211(self, cmd, attrs, dump)
+
+    t = Slow(monitor_world())
+    env = ops.Caller(M, ops.REGISTRY, t).call('iface.set_channel', {'ifname': 'wlan0', 'freq': 5180, 'width': 80},
+                                              timeout_ms=15)
+    assert env['ok'] is False and env['error']['code'] == 'timeout' and env['error']['retryable'] is True
+    assert '15 ms' in env['error']['message'] and t.sent == []
+    clock[0] = 100.0
+    t = Slow(monitor_world())
+    env = ops.Caller(M, ops.REGISTRY, t).call('iface.set_channel', {'ifname': 'wlan0', 'freq': 5180, 'width': 80},
+                                              timeout_ms=1000)
+    assert env['ok'] is True and len(t.sent) == 1
+
+
+def test_a_timeout_before_the_module_is_read_is_still_an_envelope(monkeypatch):
+    clock = [100.0]
+    monkeypatch.setattr(ops.time, 'monotonic', lambda: clock[0])
+
+    class Stuck(fake.FakeTransport):
+        def read(self, path):
+            clock[0] += 1.0
+            return fake.FakeTransport.read(self, path)
+
+    env = ops.Caller(M, ops.REGISTRY, Stuck()).call('iface.info', {'ifname': 'wlan0'}, timeout_ms=5)
+    assert env['ok'] is False and env['error']['code'] == 'timeout'
+    assert env['api'] == {'sdk': M.rtw_api, 'driver': None, 'match': None}
