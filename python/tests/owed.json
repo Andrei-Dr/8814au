@@ -57,6 +57,11 @@
       "record": "NEW_INTERFACE on the adapter with the GET_INTERFACE dump before and after (conformance proves it on the adapter)"
     },
     {
+      "id": "new_interface_ebusy",
+      "models": "NEW_INTERFACE of a monitor while the adapter has its monitor vif answers EBUSY and creates nothing (rtw_cfg80211_add_monitor_if)",
+      "record": "with the adapter's monitor vif present, NEW_INTERFACE iftype monitor on the same wiphy: the EBUSY reply, and the GET_INTERFACE dump before and after (unchanged)"
+    },
+    {
       "id": "write_ack_del_interface",
       "models": "DEL_INTERFACE succeeds with an empty ACK and changes the fake's state as the op asked",
       "record": "DEL_INTERFACE on the adapter with the GET_INTERFACE dump before and after (conformance proves it on the adapter)"

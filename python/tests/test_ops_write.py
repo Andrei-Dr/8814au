@@ -190,11 +190,31 @@ def test_add_monitor_on_an_existing_vif_with_other_flags_is_refused():
 
 
 def test_a_second_vif_is_refused_before_sending():
+    # the module is the manifest's, whose facts say how many vifs an adapter takes (api/nl80211.json monitor_vif)
     c, t = caller(fake.world(with_vif=True))
     env = c.call('iface.add_monitor', {'adapter': 'phy0', 'name': 'mon1'})
     e = env['error']
     assert e['code'] == 'busy' and e['retryable'] is False and t.sent == []
     assert 'mon0' in e['message'] and 'iface.del' in e['hint']
+    assert '1 monitor vif' in e['message']
+
+
+def test_the_vif_limit_is_the_generated_fact(monkeypatch):
+    monkeypatch.setattr(M, 'nl80211', dict(M.nl80211, monitor_vif=dict(M.nl80211['monitor_vif'], max_per_adapter=2)))
+    c, t = caller(fake.world(with_vif=True))
+    env = c.call('iface.add_monitor', {'adapter': 'phy0', 'name': 'mon1'})
+    # the facts allow a second vif, so the request goes out; this fake's driver refuses it as the real one does
+    assert [s['cmd'] for s in t.sent] == ['NL80211_CMD_NEW_INTERFACE']
+    assert env['error']['code'] == 'busy' and env['error']['errno_name'] == 'EBUSY'
+
+
+def test_a_module_the_manifest_does_not_describe_meets_the_kernel(monkeypatch):
+    # no rtw_api: the manifest's limit is not this module's fact, so the kernel answers (EBUSY, nothing created)
+    c, t = caller(fake.world(with_vif=True, rtw_api=None))
+    env = c.call('iface.add_monitor', {'adapter': 'phy0', 'name': 'mon1'})
+    assert [s['cmd'] for s in t.sent] == ['NL80211_CMD_NEW_INTERFACE']
+    e = env['error']
+    assert e['code'] == 'busy' and e['retryable'] is False and 'mon1' not in t.w['ifaces']
 
 
 def test_set_channel_needs_monitors_only_up_on_the_adapter():

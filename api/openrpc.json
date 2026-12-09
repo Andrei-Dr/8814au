@@ -340,7 +340,7 @@
     },
     {
       "name": "iface.add_monitor",
-      "summary": "Add a monitor vif on an adapter, as iw dev IF interface add NAME type monitor [flags]. The driver allows one per adapter (a second is busy).",
+      "summary": "Add a monitor vif on an adapter, as iw dev IF interface add NAME type monitor [flags]. One more vif than the driver takes per adapter (api/nl80211.json monitor_vif) is busy: refused before sending on a module this manifest describes, by the kernel on any other.",
       "params": [
         {"name": "adapter", "required": true, "schema": {"$ref": "#/components/schemas/AdapterRef"}},
         {"name": "name", "required": true, "schema": {"$ref": "#/components/schemas/Ifname"}},

@@ -282,8 +282,9 @@ class FakeTransport(Transport):
             return []
         if cmd == 'NL80211_CMD_NEW_INTERFACE':
             if any(i.get('vif') for i in self.w['ifaces'].values()):
-                # the driver's EBUSY for a second vif: the op refuses before sending
-                raise AssertionError('fake: NEW_INTERFACE beside a vif has no recorded kernel answer')
+                # rtw_cfg80211_add_monitor_if: -EBUSY while the adapter's vif exists, before anything is created
+                self.model('new_interface_ebusy')
+                raise TransportError(errno.EBUSY, 'Device or resource busy')
             self.model('write_ack_new_interface')
             name = attrs['NL80211_ATTR_IFNAME']
             self.w['ifaces'][name] = {'ifindex': IFINDEX + 1, 'wiphy': attrs['NL80211_ATTR_WIPHY'], 'iftype': 6,
