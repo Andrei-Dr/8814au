@@ -73,11 +73,17 @@ class Codec(object):
 
     # encode
     def encode(self, cmd, attrs, seq=0, flags=0x1):
+        msg = self.build(cmd, attrs)
+        msg['header']['flags'] = flags
+        msg['header']['sequence_number'] = seq
+        msg.encode()
+        return bytes(msg.data)
+
+    def build(self, cmd, attrs):
+        """The message object of CMD with ATTRS (names and values as decode() returns them), not yet encoded."""
         msg = self.msg()
         msg['cmd'] = self.m.value('nl80211_commands', cmd)
         msg['version'] = 0
-        msg['header']['flags'] = flags
-        msg['header']['sequence_number'] = seq
         out = []
         top = self.sets['nl80211_attrs']
         for name, value in attrs.items():
@@ -95,13 +101,16 @@ class Codec(object):
                 raise CodecError('%s: encoding a %s attribute is not needed by any op' % (name, kind))
             out.append([name, value])
         msg['attrs'] = out
-        msg.encode()
-        return bytes(msg.data)
+        return msg
 
     # decode
     def decode(self, raw):
         msg = self.msg(raw)
         msg.decode()
+        return self.finish(msg)
+
+    def finish(self, msg):
+        """{'cmd': NAME, 'attrs': {NAME: value}} of a decoded message, typed by the map; untyped attributes dropped."""
         attrs = {}
         top = self.sets['nl80211_attrs']
         for name, value in msg['attrs']:
@@ -166,3 +175,50 @@ class Codec(object):
             if n in typed:
                 out[n] = self._value(n, typed[n], v)
         return out
+
+
+class Socket(object):
+    """The live nl80211 socket: pyroute2's generic netlink socket, bound with this package's message class, so
+    replies arrive decoded by the manifest's types. Opened on first use; close() releases it."""
+
+    def __init__(self, codec):
+        self.codec = codec
+        self.sock = None
+
+    def _open(self):
+        if self.sock is None:
+            from pyroute2.netlink.generic import GenericNetlinkSocket
+            s = GenericNetlinkSocket()
+            try:
+                s.bind('nl80211', self.codec.msg)
+            except Exception:
+                s.close()
+                raise
+            self.sock = s
+        return self.sock
+
+    def request(self, cmd, attrs, dump):
+        """The replies to CMD (a dump: every message; a set: [])."""
+        from pyroute2.netlink import NLM_F_ACK, NLM_F_DUMP, NLM_F_REQUEST
+        from pyroute2.netlink.exceptions import NetlinkError
+        s = self._open()
+        flags = NLM_F_REQUEST | (NLM_F_DUMP if dump else NLM_F_ACK)
+        try:
+            replies = s.nlm_request(self.codec.build(cmd, attrs), msg_type=s.prid, msg_flags=flags)
+            return [self.codec.finish(r) for r in replies if r['header']['type'] == s.prid]
+        except NetlinkError as e:
+            raise transport_error(e)
+
+    def close(self):
+        if self.sock is not None:
+            self.sock.close()
+            self.sock = None
+
+
+def transport_error(e):
+    """A pyroute2 NetlinkError as a TransportError: its errno, and its message as extack when the kernel sent one
+    (pyroute2 carries the extack message in place of strerror)."""
+    import os
+    from .transport import TransportError
+    msg = e.args[1] if len(e.args) > 1 and e.args[1] else os.strerror(e.code)
+    return TransportError(e.code, msg, extack=None if msg == os.strerror(e.code) else msg)

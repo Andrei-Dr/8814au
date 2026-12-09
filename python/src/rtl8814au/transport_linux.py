@@ -2,13 +2,18 @@
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 """The real transport: kernel files read directly, netlink and ethtool through their own modules.
 
-This file holds the file half (sysfs, procfs, the process's capabilities) and imports no pyroute2: the
-socket halves live in _nl80211.py, _rtnl.py and _ethtool.py. `root` re-roots every absolute path, so the
+This file holds the file half (sysfs, procfs, the process's capabilities) and imports no pyroute2: the socket
+halves live in _nl80211.py, _rtnl.py and _ethtool.py, imported on first use. Off Linux the sockets answer
+EOPNOTSUPP as a TransportError (an envelope, never an exception). `root` re-roots every absolute path, so the
 file half is tested on any OS over a temporary tree.
 """
+import errno
 import os
+import sys
 
 from .transport import Transport, TransportError
+
+LINUX = sys.platform.startswith('linux')
 
 # include/uapi/linux/capability.h, CAP_* by bit number
 CAPS = ('CHOWN', 'DAC_OVERRIDE', 'DAC_READ_SEARCH', 'FOWNER', 'FSETID', 'KILL', 'SETGID', 'SETUID', 'SETPCAP',
@@ -32,9 +37,48 @@ def cap_names(capeff_hex):
     return out
 
 
+def _not_linux(what):
+    return TransportError(errno.EOPNOTSUPP, '%s needs Linux (this is %s)' % (what, sys.platform))
+
+
 class LinuxTransport(Transport):
-    def __init__(self, root='/'):
+    def __init__(self, root='/', manifest=None):
         self.root = os.path.realpath(root)
+        self._manifest = manifest
+        self._nl = None
+
+    # nl80211, rtnetlink, ethtool: the socket halves (pyroute2, in their own modules)
+    def nl80211(self, cmd, attrs=None, dump=False):
+        if not LINUX:
+            raise _not_linux('nl80211')
+        if self._nl is None:
+            from ._nl80211 import Codec, Socket
+            from .manifest import load
+            self._nl = Socket(Codec(self._manifest or load()))
+        return self._nl.request(cmd, attrs or {}, dump)
+
+    def link(self, ifname):
+        if not LINUX:
+            raise _not_linux('rtnetlink')
+        from . import _rtnl
+        return _rtnl.link(ifname)
+
+    def set_link(self, ifindex, up):
+        if not LINUX:
+            raise _not_linux('rtnetlink')
+        from . import _rtnl
+        return _rtnl.set_link(ifindex, up)
+
+    def ethtool_stats(self, ifname):
+        if not LINUX:
+            raise _not_linux('ethtool')
+        from . import _ethtool
+        return _ethtool.stats(ifname)
+
+    def close(self):
+        if self._nl is not None:
+            self._nl.close()
+            self._nl = None
 
     def _path(self, path):
         return os.path.join(self.root, path.lstrip('/'))

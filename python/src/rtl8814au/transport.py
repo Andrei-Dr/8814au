@@ -52,15 +52,9 @@ class Transport(object):
         raise NotImplementedError
 
     # ethtool
-    def ethtool_drvinfo(self, ifname):
-        """{'driver', 'version', 'bus_info'}."""
-        raise NotImplementedError
-
     def ethtool_stats(self, ifname):
         """(names, values) of ethtool -S, in order."""
         raise NotImplementedError
 
-    # AF_PACKET
-    def sample(self, ifname, max_frames, timeout_ms):
-        """([(ts_ns, frame bytes)], timed_out)."""
-        raise NotImplementedError
+    def close(self):
+        """Release what the transport holds open (sockets)."""
