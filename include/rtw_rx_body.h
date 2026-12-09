@@ -158,10 +158,10 @@ enum rtw_rx_mic_verdict {
  * session recorded when the frame was bound to the station
  * (recv_frame_hdr.sta_session). keyed: the key the MIC was computed with
  * is in place, read with the MIC key (a group frame without its group key
- * is refused before). replacing: a pairwise key that replaces the one in
- * place waits for its set-key command (struct rtw_rx_key pending), read
- * with the MIC key; 0 for a group frame. decrypted: the MAC decrypted the
- * frame.
+ * is refused before). replacing: a key that replaces the one in place (a
+ * pairwise key, or the group key of the frame's key ID) waits for its
+ * set-key command (struct rtw_rx_key pending), read with the MIC key.
+ * decrypted: the MAC decrypted the frame.
  * key_current: not a group-addressed frame under a key index other than
  * the one in use.
  *
@@ -183,8 +183,9 @@ enum rtw_rx_mic_verdict {
  * pairwise key (rtw_sta_pairwise_key_forget()), so a read of the key that
  * saw either is followed by a read of the session that sees it moved.
  *
- * A pairwise key that replaces one reaches the MIC key at its hand-over,
- * and the MAC only with its set-key command, later. In between, a frame the
+ * A key that replaces one, a pairwise key or a group key rekeyed into the
+ * key ID in use, reaches the MIC key at its hand-over, and the MAC only
+ * with its set-key command, later. In between, a frame the
  * MAC decrypted under the key before has its MIC computed with the new MIC
  * key and fails. Software cannot tell such a frame from a forged one (a
  * frame software decrypted is marked decrypted as well), so while the
