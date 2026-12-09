@@ -83,6 +83,12 @@ NOT_BUILT = ('not implemented in this SDK build: the catalog lists it ahead of i
              'nothing was sent')
 
 
+def error_envelope(manifest, op, err):
+    """The Envelope of ERR (an Rtl8814auError) for OP when no call reached the module (usage, an unknown tool)."""
+    return {'ok': False, 'op': op, 'api': {'sdk': manifest.rtw_api, 'driver': None, 'match': None},
+            'error': err.to_json()}
+
+
 class Context(object):
     def __init__(self, manifest, transport, dry_run, timeout_ms, registry=None):
         self.manifest = manifest

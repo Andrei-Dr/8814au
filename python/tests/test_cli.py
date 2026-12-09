@@ -8,7 +8,7 @@ import fake
 import pytest
 
 import rtl8814au
-from rtl8814au import cli, export, ops
+from rtl8814au import _schema, cli, export, ops
 from rtl8814au.manifest import load
 
 M = load()
@@ -51,8 +51,10 @@ def test_dry_run_and_timeout_and_no_strict():
                                    ['iface.info', '--ifname'], ['iface.info', '--args', '{}', '--ifname', 'x'],
                                    ['iface.info', '--nope', 'x'], ['describe'], ['tools', '--format', 'xml']])
 def test_usage_errors_exit_2_with_json(argv):
+    # a usage error is still an Envelope (the catalog's: what every call returns), code invalid_argument; exit 2
     rc, doc, _, _ = run(argv)
-    assert rc == 2 and doc['ok'] is False and doc['error']['code'] == 'usage'
+    assert rc == 2 and doc['ok'] is False and doc['error']['code'] == 'invalid_argument'
+    assert _schema.validate(doc, M.schemas['Envelope'], M.schemas) == [], doc
 
 
 def test_ops_and_describe():

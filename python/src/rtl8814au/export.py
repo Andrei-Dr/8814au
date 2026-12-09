@@ -3,7 +3,8 @@
 """Tool definitions for LLM harnesses, straight from the catalog: one tool per op, schemas inlined."""
 import copy
 
-from .ops import GUARDED, REGISTRY
+from .errors import Rtl8814auError
+from .ops import GUARDED, REGISTRY, error_envelope
 
 FORMATS = ('anthropic', 'openai', 'mcp')
 REF = '#/components/schemas/'
@@ -76,10 +77,8 @@ def dispatch(tool, args, caller):
     by = dict((tool_name(n), n) for n in m.methods)
     op = by.get(tool)
     if op is None:
-        return {'ok': False, 'op': tool, 'api': {'sdk': m.rtw_api, 'driver': None, 'match': None},
-                'error': {'code': 'invalid_argument', 'errno': None, 'errno_name': None, 'extack': None,
-                          'message': 'no tool %r' % tool, 'hint': 'tools --format ... lists the tools',
-                          'retryable': False, 'transport': None}}
+        return error_envelope(m, tool, Rtl8814auError('invalid_argument', 'no tool %r' % tool,
+                                                      hint='tools --format ... lists the tools'))
     args = dict(args or {})
     opts = dict((k, args.pop(k)) for k in ('allow', 'dry_run', 'timeout_ms') if k in args)
     return caller.call(op, args, **opts)

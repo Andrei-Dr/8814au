@@ -15,8 +15,9 @@ error (the envelope says which); 2: usage (a JSON document with error code "usag
 import json
 import sys
 
-from . import __url__, __version__, export
-from .ops import DEFAULT_TIMEOUT_MS
+from . import __url__, __version__, export, manifest
+from .errors import Rtl8814auError
+from .ops import DEFAULT_TIMEOUT_MS, error_envelope
 
 
 class Usage(Exception):
@@ -147,8 +148,10 @@ def main(argv=None, caller=None, stdout=None):
         _emit(out, env)
         return 0 if env['ok'] else 1
     except Usage as e:
-        _emit(out, {'ok': False, 'error': {'code': 'usage', 'message': str(e), 'hint': 'see python -m rtl8814au '
-                                                                                        'describe <op>'}})
+        # still an Envelope (invalid_argument, nothing sent); exit 2 tells a usage error from an op's
+        _emit(out, error_envelope(manifest.load(), argv[0] if argv else '', Rtl8814auError(
+            'invalid_argument', str(e), hint='python -m rtl8814au describe <op> shows an op\'s parameters; '
+                                            'python -m rtl8814au ops lists the ops')))
         return 2
 
 
