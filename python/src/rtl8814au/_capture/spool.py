@@ -101,11 +101,13 @@ def create(path, snaplen=None, ifname=None, info=None):
 
 
 class SpoolWriter(object):
-    """A spool being written: write_block() per block, then close() (or use it in a `with` block)."""
+    """A spool being written: write_block() per block, then close() (or use it in a `with` block). Sequence
+    numbers rise from block to block, as the ring's do; a block that does not is refused (invalid_argument)."""
 
     def __init__(self, f):
         self._f = f
-        self._size = os.lseek(f.fileno(), 0, os.SEEK_END)     # the bytes that are whole blocks (and the header)
+        # the bytes that are whole blocks (and the header), and the sequence number of the last block: one store
+        self._end = (os.lseek(f.fileno(), 0, os.SEEK_END), None)
         self._broken = None             # why the spool takes no more blocks
 
     def __enter__(self):
@@ -137,7 +139,10 @@ class SpoolWriter(object):
         fd = self._f.fileno()
         if self._broken is not None:
             raise CaptureError('kernel', 'the spool takes no more blocks: %s' % self._broken)
-        size = self._size
+        size, last = self._end
+        if last is not None and seq <= last:
+            raise CaptureError('invalid_argument', "block %d after block %d: a spool's blocks rise, as the ring's do"
+                               % (seq, last))
         total = _RECORD.size + used + _pad(used)
         # The slice of the ring lives in this list only, and the list is emptied on every way out: a traceback
         # keeps the locals of the frames it passed through, and a slice left in one would pin the ring.
@@ -166,7 +171,7 @@ class SpoolWriter(object):
             raise
         finally:
             del iov[:]
-        self._size = size + total
+        self._end = (size + total, seq)
 
     def close(self):
         self._f.close()
@@ -219,6 +224,9 @@ def _walk(buf, at, blocks):
         nxt = at + _RECORD.size + used + _pad(used)
         if nxt > end:
             return 'file_truncated'
+        if blocks and seq <= blocks[-1][0]:
+            # the ring's sequence numbers rise: a block repeated or out of order would hand frames out twice
+            raise _refuse('block %d at %d follows block %d' % (seq, at, blocks[-1][0]))
         blocks.append((seq, at + _RECORD.size, used))
         at = nxt
     return 'end_of_file'

@@ -140,6 +140,34 @@ class Spool(Base):
         self.assertEqual(caught.exception.reason, 'chain')
         self.assertFalse(os.path.lexists(out))
 
+    def test_a_spool_whose_blocks_do_not_rise_is_refused(self):
+        # a block repeated (or out of order) would hand its frames out twice; the ring's sequence numbers rise
+        self.spooled()
+        data = bytearray(self.data(self.path))
+        second = spool.read(self.path).blocks[1][1]
+        struct.pack_into('=I', data, data.index(second) - 12, 1)     # the second block's record says 1 again
+        with open(self.path, 'wb') as f:
+            f.write(data)
+        out = self.dir + '/again.pcapng'
+        for call in (spool.read, lambda p: spool.convert(p, out)):
+            with self.assertRaises(CaptureError) as caught:
+                call(self.path)
+            self.assertEqual(caught.exception.code, 'invalid_argument')
+        self.assertFalse(os.path.lexists(out))
+
+    def test_the_writer_refuses_a_block_that_does_not_rise(self):
+        self.spooled()
+        got = spool.read(self.path)
+        again = self.dir + '/again.spool'
+        with spool.create(again) as out:
+            out.write_bytes(*got.blocks[1])
+            for seq, data in (got.blocks[1], got.blocks[0]):
+                with self.assertRaises(CaptureError) as caught:
+                    out.write_bytes(seq, data)
+                self.assertEqual(caught.exception.code, 'invalid_argument')
+            out.write_bytes(*got.blocks[2])
+        self.assertEqual([seq for seq, _ in spool.read(again).blocks], [2, 3])
+
     def test_what_is_not_a_spool_is_refused(self):
         with open(self.path, 'wb') as f:
             f.write(pcap.pcapng_header())
