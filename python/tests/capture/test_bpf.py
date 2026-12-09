@@ -69,6 +69,15 @@ GOLDEN_FULL = GOLDEN_RADIOTAP[:1] + (
     (0x06, 0, 0, 0),
     (0x06, 0, 0, ALL),
 )
+GOLDEN_96_BYTES = (
+    (0x28, 0, 0, HATYPE),               # ldh  hatype
+    (0x15, 0, 3, RADIOTAP),             # jeq  #803          : reject unless the link type is radiotap
+    (0x30, 0, 0, PKTTYPE),              # ldb  pkttype
+    (0x15, 1, 0, OUTGOING),             # jeq  #4            : reject our own transmissions
+    (0x06, 0, 0, 96),                   # ret  #96           : store 96 bytes of every frame, or all it has
+    (0x06, 0, 0, 0),                    # ret  #0            : reject
+)
+STORES = ('radiotap', 'full', 1, 3, 8, 20, 96, 70000)
 
 
 def rtap(it_len, version=0, fill=0x11):
@@ -98,8 +107,10 @@ def frames():
 
 
 def stored(frame, store):
-    """The truth, from the definition: a header that passes the shape check is cut as asked; anything else
-    is kept whole."""
+    """The truth, from the definition. A byte count cuts every frame to that many bytes, whatever it holds.
+    Otherwise a header that passes the shape check is cut as asked, and anything else is kept whole."""
+    if isinstance(store, int):
+        return min(len(frame), store)
     try:
         it_len = radiotap.length(frame)
     except radiotap.RadiotapError:
@@ -150,22 +161,30 @@ class Programs(unittest.TestCase):
     def test_the_capture_programs_are_the_ones_written_out_by_hand(self):
         self.assertEqual(bpf.capture_program(RADIOTAP, 'radiotap'), GOLDEN_RADIOTAP)
         self.assertEqual(bpf.capture_program(RADIOTAP, 'full'), GOLDEN_FULL)
+        self.assertEqual(bpf.capture_program(RADIOTAP, 96), GOLDEN_96_BYTES)
+
+    def test_a_byte_count_looks_at_no_byte_of_the_frame(self):
+        # so it holds for any frame, and is what `tcpdump -s N` stores
+        for n in (1, 96, 0xffffffff):
+            loads = [insn for insn in bpf.capture_program(RADIOTAP, n) if insn[0] in (0x30, 0x28) and insn[3] < HATYPE - 28]
+            self.assertEqual(loads, [])
+            self.assertEqual(bpf.capture_program(RADIOTAP, n)[4], (0x06, 0, 0, n))
 
     def test_the_shape_program_is_the_capture_program_without_its_guard(self):
-        for store in ('radiotap', 'full'):
+        for store in STORES:
             self.assertEqual(bpf.shape_program(store), bpf.capture_program(RADIOTAP, store)[4:])
 
     def test_the_guard_takes_the_link_type_it_is_given(self):
         self.assertEqual(bpf.capture_program(772, 'full')[1], (0x15, 0, 17, 772))
 
     def test_an_unknown_store_is_an_invalid_argument(self):
-        for store in ('radiotap+24', 'all', None, 36):
+        for store in ('radiotap+24', 'all', None, 0, -1, 1.5, True, 1 << 32):
             with self.assertRaises(CaptureError) as caught:
                 bpf.capture_program(RADIOTAP, store)
             self.assertEqual(caught.exception.code, 'invalid_argument')
 
     def test_what_is_stored_is_what_the_definition_says(self):
-        for store in ('radiotap', 'full'):
+        for store in STORES:
             prog = bpf.capture_program(RADIOTAP, store)
             for frame, name in frames():
                 got = min(bpf_ref.run(prog, frame, hatype=RADIOTAP), len(frame))
@@ -193,11 +212,16 @@ class Programs(unittest.TestCase):
             self.assertEqual(bpf_ref.run(prog, frame, hatype=None), 0)
             for pkttype in (0, 1, 2, 3):
                 self.assertNotEqual(bpf_ref.run(prog, frame, hatype=RADIOTAP, pkttype=pkttype), 0)
+        prog = bpf.capture_program(RADIOTAP, 96)
+        self.assertEqual(bpf_ref.run(prog, frame, hatype=RADIOTAP), 96)
+        self.assertEqual(bpf_ref.run(prog, frame, hatype=801), 0)
+        self.assertEqual(bpf_ref.run(prog, frame, hatype=RADIOTAP, pkttype=OUTGOING), 0)
+        self.assertEqual(bpf_ref.run(prog, frame, hatype=None), 0)
 
     def test_no_load_can_fall_outside_a_frame(self):
         # the interpreter faults on such a load; the kernel would drop the frame uncounted
         rng = random.Random(8814)
-        for store in ('radiotap', 'full'):
+        for store in STORES:
             prog = bpf.capture_program(RADIOTAP, store)
             for _ in range(20000):
                 frame = bytes(rng.randrange(256) if rng.random() < 0.5 else 0 for _ in range(rng.randrange(0, 80)))
@@ -224,7 +248,7 @@ class Kernel(unittest.TestCase):
 
     @linux_only
     def test_the_kernel_stores_what_the_definition_says(self):
-        for store in ('radiotap', 'full'):
+        for store in STORES:
             a, b = self.pair(bpf.shape_program(store))
             for frame, name in frames():
                 if not frame:
@@ -235,7 +259,7 @@ class Kernel(unittest.TestCase):
     @linux_only
     def test_the_kernel_and_the_interpreter_agree_on_random_frames(self):
         rng = random.Random(8815)
-        for store in ('radiotap', 'full'):
+        for store in STORES:
             prog = bpf.shape_program(store)
             a, b = self.pair(prog)
             for _ in range(2000):
