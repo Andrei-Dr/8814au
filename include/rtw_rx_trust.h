@@ -7,9 +7,10 @@
  *
  * What is kept for the frames still to come decides what happens to them:
  * the sequence number last received from the peer makes the next frame with
- * that number a duplicate. So only a frame that is known to come from the
- * peer may write it. The transmitter address proves nothing: anyone can
- * write it into a frame, and the MAC acknowledges such a frame like any
+ * that number a duplicate, and the reorder window of a block ack session
+ * drops what arrives behind it. So only a frame that is known to come from
+ * the peer may write either. The transmitter address proves nothing: anyone
+ * can write it into a frame, and the MAC acknowledges such a frame like any
  * other. On a link with a key a frame comes from the peer when it was
  * protected with the key and passed decryption, and it is new when its
  * packet number is not behind: a recorded frame sent again decrypts as well
@@ -86,6 +87,18 @@ static inline int rtw_rx_dup(struct rtw_rx_dup *m, enum rtw_rx_trust trust, int 
 	if (trust != RTW_RX_STALE)
 		*last = seq_ctrl;
 	return 0;
+}
+
+/*
+ * Whether a frame takes part in the block ack session of its TID: moves the
+ * reorder window, waits in its queue. An unvouched frame does not, whatever
+ * number it carries: it is delivered past the session, to the gate. A stale
+ * frame does: the window's own rule refuses it there as a replay, counted,
+ * or drops it as old when it is the late copy of a frame of the session.
+ */
+static inline int rtw_rx_in_session(enum rtw_rx_trust trust)
+{
+	return trust != RTW_RX_UNVOUCHED;
 }
 
 #endif /* __RTW_RX_TRUST_H__ */

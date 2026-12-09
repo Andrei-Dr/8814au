@@ -19,7 +19,11 @@
 #      rtw_rx_trust() with, for a frame that was not protected, whether the
 #      link has a cipher for the frame's kind (pairwise or group, by its
 #      receiver address); for a protected one, rtw_rx_frame_stale(), read
-#      under the TID's queue lock while a block ack session runs.
+#      under the TID's queue lock while a block ack session runs;
+#   4. recv_indicatepkt_reorder() asks rtw_rx_in_session() of that trust
+#      before it takes the queue lock or lets the window judge the frame,
+#      and a frame that is not in the session leaves as a frame of a TID
+#      without one does: not queued, not dropped there.
 #
 # Environment: ROOT (the driver source tree, default ../..), so that the
 # negative tests can run the audit on scratch trees.
@@ -135,6 +139,23 @@ audit() {
 		bad=1
 	}
 
+	# 4. the session is asked before the window is
+	b=$(body "$recv" recv_indicatepkt_reorder)
+	echo "$b" | awk '
+		/^\tif \(!rtw_rx_in_session\(prframe->u.hdr.trust\)\)$/ { u = NR; getline; if ($0 ~ /^\t\tgoto _success_exit;$/) g = 1 }
+		/_enter_critical_bh_lazy\(&ppending_recvframe_queue->lock, &irql\);/ { if (!l) l = NR }
+		/check_indicate_seq\(/ { if (!c) c = NR }
+		/enqueue_reorder_recvframe\(/ { if (!e) e = NR }
+		END { exit !(u && g && l && c && e && u < l && l < c && c < e) }' || {
+		echo "recv_indicatepkt_reorder(): a frame that is not in the session must leave through _success_exit before the queue lock and the window"
+		bad=1
+	}
+	n=$(code "$recv" | grep -Fc 'rtw_rx_in_session(')
+	[ "$n" = 1 ] || {
+		echo "rtw_rx_in_session() must be asked in one place of rtw_recv.c, found $n"
+		bad=1
+	}
+
 	return $bad
 }
 
@@ -220,6 +241,14 @@ negative "the lock is given back before the packet number is read" \
 	's/(\t\tstale = rtw_rx_frame_stale\(prframe\);\n)(\t\t_exit_critical_bh_lazy\(&preorder_ctrl->pending_recvframe_queue.lock, &irql\);\n)/$2$1/'
 negative "a session that runs is not asked for" \
 	's/if \(prframe->u.hdr.rx_key && preorder_ctrl && smp_load_acquire\(&preorder_ctrl->enable\) != _FALSE\) \{/if (0) {/'
+negative "a frame that was not protected goes through the window" \
+	's/\tif \(!rtw_rx_in_session\(prframe->u.hdr.trust\)\)\n\t\tgoto _success_exit;\n//'
+negative "a frame that was not protected is dropped at the window" \
+	's/(\tif \(!rtw_rx_in_session\(prframe->u.hdr.trust\)\)\n\t\tgoto) _success_exit;/$1 _err_exit;/'
+negative "the session is asked after the window has judged the frame" \
+	's/(\tif \(!rtw_rx_in_session\(prframe->u.hdr.trust\)\)\n\t\tgoto _success_exit;\n)(.*?\tact = check_indicate_seq\([^\n]*\n)/$2$1/s'
+negative "the session is asked about a trust that is not the frame'\''s" \
+	's/if \(!rtw_rx_in_session\(prframe->u.hdr.trust\)\)/if (!rtw_rx_in_session(RTW_RX_TRUSTED))/'
 
 echo "rx-trust audit: $((total - fail)) of $total negative tests fail the audit"
 [ "$fail" = 0 ]

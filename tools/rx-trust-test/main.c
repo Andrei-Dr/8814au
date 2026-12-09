@@ -246,11 +246,30 @@ static void test_handshake_retransmissions(void)
 	CHECK(m.anyone == SC(4, 0));
 }
 
+/*
+ * Who takes part in a block ack session. The frame anyone can send does not:
+ * it would move the window to its own number and leave every real frame
+ * behind it. A recorded frame sent again does, so that the window's rule
+ * refuses and counts it as the replay it is.
+ */
+static void test_session(void)
+{
+	CHECK(rtw_rx_in_session(RTW_RX_TRUSTED));
+	CHECK(rtw_rx_in_session(RTW_RX_STALE));
+	CHECK(!rtw_rx_in_session(RTW_RX_UNVOUCHED));
+	/* as the frames come: not protected on a link with a key, on one without, protected */
+	CHECK(!rtw_rx_in_session(rtw_rx_trust(0, 1, 0)));
+	CHECK(rtw_rx_in_session(rtw_rx_trust(0, 0, 0)));
+	CHECK(rtw_rx_in_session(rtw_rx_trust(1, 1, 0)));
+	CHECK(rtw_rx_in_session(rtw_rx_trust(1, 1, 1)));
+}
+
 int main(void)
 {
 	int a, b;
 
 	test_trust_every_input();
+	test_session();
 	test_dup_every_state();
 	test_init();
 	for (a = 0; a < 2; a++) {

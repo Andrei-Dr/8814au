@@ -79,6 +79,12 @@ mutant "only a stale frame is remembered" \
 	's/\tif \(trust != RTW_RX_STALE\)\n(\t\t\*last = seq_ctrl;)/\tif (trust == RTW_RX_STALE)\n$1/'
 mutant "an unvouched frame is not remembered" \
 	's/\tif \(trust != RTW_RX_STALE\)\n(\t\t\*last = seq_ctrl;)/\tif (trust == RTW_RX_TRUSTED)\n$1/'
+mutant "an unvouched frame takes part in the session" \
+	's/return trust != RTW_RX_UNVOUCHED;/return 1;/'
+mutant "a stale frame goes past the session, uncounted there" \
+	's/return trust != RTW_RX_UNVOUCHED;/return trust == RTW_RX_TRUSTED;/'
+mutant "only an unvouched frame takes part in the session" \
+	's/return trust != RTW_RX_UNVOUCHED;/return trust == RTW_RX_UNVOUCHED;/'
 
 rm -rf "$tmp"
 echo "mutants: $((total - fail)) of $total killed"

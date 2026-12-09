@@ -3857,6 +3857,15 @@ static int recv_indicatepkt_reorder(_adapter *padapter, union recv_frame *prfram
 	if (!pattrib->qos || !preorder_ctrl || smp_load_acquire(&preorder_ctrl->enable) == _FALSE)
 		goto _success_exit;
 
+	/*
+	 * Not a frame of the session, whatever its address says: the link has
+	 * a key and this frame was not protected with it. It gets no say in
+	 * where the window stands and no place in the queue; it goes on as a
+	 * frame of a TID without a session does, to the gate, which takes it
+	 * only if it is the key handshake.
+	 */
+	if (!rtw_rx_in_session(prframe->u.hdr.trust))
+		goto _success_exit;
 
 	DBG_COUNTER(padapter->rx_logs.core_rx_post_indicate_reoder);
 
