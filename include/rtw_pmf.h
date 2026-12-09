@@ -196,6 +196,47 @@ static inline int rtw_ft_mfp(int sta_takes_part, int rsne_parsed, int rsne_takes
 {
 	return sta_takes_part && rsne_parsed && rsne_takes_part;
 }
+
+/*
+ * What an FT Action response may do: the station acts on one (it leaves its
+ * AP for the target the response names) only when
+ * - it asked: an FT Action request is out (RTW_FT_REQUESTING_STA);
+ * - the response comes from the AP of the link, the one asked: transmitter
+ *   and BSSID are that AP's, and the AP has an entry here;
+ * - it came protected, when that AP's link protects its management frames:
+ *   an FT Action frame is a robust one, and the protection rules hold only
+ *   for a transmitter with an entry (validate_mgmt_protect());
+ * - it names the target AP the request named;
+ * - it fits whole into the copy the join hands to user space (ft_action[]):
+ *   a longer one is refused, not cut inside an element.
+ * Any frame that passed the length and address checks of the body used to
+ * end the association: one forged frame dropped the link, on a link that
+ * protects its frames too. The first rule that fails is the verdict.
+ */
+enum rtw_ft_rsp {
+	RTW_FT_RSP_TAKE = 0,
+	RTW_FT_RSP_NOT_ASKED,		/* no FT Action request is out */
+	RTW_FT_RSP_NOT_AP,		/* not from the AP of the link */
+	RTW_FT_RSP_CLEAR,		/* unprotected, on a link that protects its management frames */
+	RTW_FT_RSP_OTHER_TARGET,	/* for a target AP the request did not name */
+	RTW_FT_RSP_TOO_LONG,		/* longer than ft_action[] */
+};
+
+static inline enum rtw_ft_rsp rtw_ft_rsp_check(int requesting, int from_ap, int ap_mfp, int protected_frame,
+					       int target_asked, unsigned int len, unsigned int room)
+{
+	if (!requesting)
+		return RTW_FT_RSP_NOT_ASKED;
+	if (!from_ap)
+		return RTW_FT_RSP_NOT_AP;
+	if (ap_mfp && !protected_frame)
+		return RTW_FT_RSP_CLEAR;
+	if (!target_asked)
+		return RTW_FT_RSP_OTHER_TARGET;
+	if (len > room)
+		return RTW_FT_RSP_TOO_LONG;
+	return RTW_FT_RSP_TAKE;
+}
 #endif /* CONFIG_RTW_80211R */
 
 #endif /* __RTW_PMF_H__ */

@@ -39,9 +39,10 @@ $(OUT): main.c $(INC)/rtw_pmf.h
 # fixed bytes, none when the kept length does not reach there.
 # rtw_ft_report_evt() and rtw_ft_reassoc_event_callback() free the address
 # block they allocated for the event, not a pointer nothing sets.
-# ft_sites.awk: rtw_ft_update_stainfo() sets the target AP's MFP flag by
-# rtw_ft_mfp(). The test binary is built with CONFIG_RTW_80211R, so that it
-# runs that rule of rtw_pmf.h.
+# ft_sites.awk: OnAction_ft() acts on an FT Action response only when
+# rtw_ft_rsp_check() takes it, and rtw_ft_update_stainfo() sets the target
+# AP's MFP flag by rtw_ft_mfp(). The test binary is built with
+# CONFIG_RTW_80211R, so that it runs those two rules of rtw_pmf.h.
 ft-sites: ft_sites.awk $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c
 	@awk '/^unsigned int OnAction_ft\(/ { p = 1 } \
 	     p && /^\t\t\tif \(ft_ie_len < 2 \|\| !_rtw_memcmp\(&pft_roam->mdid, pie\+2, 2\)\) \{$$/ { mdid = 1 } \

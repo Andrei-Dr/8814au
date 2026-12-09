@@ -272,6 +272,71 @@ static void test_ft_mfp(void)
 	CHECK(rtw_ft_mfp(1, 1, 1), "a transition between two protecting APs leaves the link unprotected");
 }
 
+/*
+ * rtw_ft_rsp_check(): a response is taken only when every rule holds; a
+ * refusal names a rule that fails, and every rule before it holds.
+ */
+static void test_ft_rsp_check(void)
+{
+	static const unsigned int rooms[] = { 0, 1, 256 };
+	int req, ap, mfp, prot, tgt;
+	unsigned int r, d, len, room;
+	enum rtw_ft_rsp v;
+
+	for (r = 0; r < sizeof(rooms) / sizeof(rooms[0]); r++)
+	for (d = 0; d < 5; d++)
+	for (req = 0; req < 2; req++)
+	for (ap = 0; ap < 2; ap++)
+	for (mfp = 0; mfp < 2; mfp++)
+	for (prot = 0; prot < 2; prot++)
+	for (tgt = 0; tgt < 2; tgt++) {
+		int asked_ok, ap_ok, prot_ok, tgt_ok, len_ok;
+
+		room = rooms[r];
+		len = d == 0 ? 0 : d == 1 ? (room ? room - 1 : 0) : d == 2 ? room : d == 3 ? room + 1 : 0xffffffffu;
+		v = rtw_ft_rsp_check(req, ap, mfp, prot, tgt, len, room);
+		asked_ok = req;
+		ap_ok = ap;
+		prot_ok = !mfp || prot;
+		tgt_ok = tgt;
+		len_ok = len <= room;
+		CHECK((v == RTW_FT_RSP_TAKE) == (asked_ok && ap_ok && prot_ok && tgt_ok && len_ok),
+		      "req %d ap %d mfp %d prot %d tgt %d len %u room %u: verdict %d", req, ap, mfp, prot, tgt, len,
+		      room, v);
+		switch (v) {
+		case RTW_FT_RSP_TAKE:
+			break;
+		case RTW_FT_RSP_NOT_ASKED:
+			CHECK(!asked_ok, "refused as not asked for while a request is out");
+			break;
+		case RTW_FT_RSP_NOT_AP:
+			CHECK(asked_ok && !ap_ok, "req %d ap %d: refused as not the AP's", req, ap);
+			break;
+		case RTW_FT_RSP_CLEAR:
+			CHECK(asked_ok && ap_ok && !prot_ok, "req %d ap %d mfp %d prot %d: refused as unprotected", req,
+			      ap, mfp, prot);
+			break;
+		case RTW_FT_RSP_OTHER_TARGET:
+			CHECK(asked_ok && ap_ok && prot_ok && !tgt_ok, "refused for its target with an earlier rule failing, or the target asked");
+			break;
+		case RTW_FT_RSP_TOO_LONG:
+			CHECK(asked_ok && ap_ok && prot_ok && tgt_ok && !len_ok, "refused for its length with an earlier rule failing, or a length that fits");
+			break;
+		default:
+			CHECK(0, "verdict %d is none of enum rtw_ft_rsp", v);
+		}
+	}
+
+	/* the frames of the review: a forged response, the station asked nothing / it is not from the AP */
+	CHECK(rtw_ft_rsp_check(0, 0, 1, 0, 0, 40, 256) == RTW_FT_RSP_NOT_ASKED, "a response nobody asked for is acted on");
+	CHECK(rtw_ft_rsp_check(1, 0, 0, 0, 1, 40, 256) == RTW_FT_RSP_NOT_AP, "a response from a stranger is acted on");
+	CHECK(rtw_ft_rsp_check(1, 1, 1, 0, 1, 40, 256) == RTW_FT_RSP_CLEAR, "an unprotected response on a protected link is acted on");
+	CHECK(rtw_ft_rsp_check(1, 1, 0, 0, 1, 40, 256) == RTW_FT_RSP_TAKE, "an unprotected response on a link without protection is refused");
+	CHECK(rtw_ft_rsp_check(1, 1, 1, 1, 0, 40, 256) == RTW_FT_RSP_OTHER_TARGET, "a response for another target is acted on");
+	CHECK(rtw_ft_rsp_check(1, 1, 1, 1, 1, 257, 256) == RTW_FT_RSP_TOO_LONG, "a response longer than its copy is cut");
+	CHECK(rtw_ft_rsp_check(1, 1, 1, 1, 1, 256, 256) == RTW_FT_RSP_TAKE, "a response that fits its copy is refused");
+}
+
 int main(void)
 {
 	test_rx_checked();
@@ -279,6 +344,7 @@ int main(void)
 	test_sa_query_retry();
 	test_sa_query_answer_meets_retry();
 	test_ft_mfp();
+	test_ft_rsp_check();
 
 	printf("pmf-test: %lu checks, %lu failures\n", t_checks, t_failures);
 	return t_failures ? 1 : 0;

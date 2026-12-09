@@ -7021,13 +7021,34 @@ unsigned int OnAction_ft(_adapter *padapter, union recv_frame *precv_frame)
 			}
 		}
 
+		/* only the answer to this station's request, from its AP, protected where the link is (rtw_pmf.h) */
+		{
+			u8 *cur_bssid = pmlmepriv->cur_network.network.MacAddress;
+			struct sta_info *ap_sta = rtw_get_stainfo(&padapter->stapriv, cur_bssid);
+			struct wlan_network *asked = pmlmepriv->roam_network;
+			enum rtw_ft_rsp verdict;
+
+			verdict = rtw_ft_rsp_check(rtw_ft_chk_status(padapter, RTW_FT_REQUESTING_STA),
+				ap_sta && _rtw_memcmp(get_addr2_ptr(pframe), cur_bssid, ETH_ALEN)
+					&& _rtw_memcmp(GetAddr3Ptr(pframe), cur_bssid, ETH_ALEN),
+				ap_sta && (ap_sta->flags & WLAN_STA_MFP),
+				precv_frame->u.hdr.attrib.privacy,
+				asked && _rtw_memcmp(&pframe_body[8], asked->network.MacAddress, ETH_ALEN),
+				frame_len, sizeof(pft_roam->ft_action));
+			if (verdict != RTW_FT_RSP_TAKE) {
+				RTW_ERR("FT: FT Action response from "MAC_FMT" not taken (%d)\n",
+					MAC_ARG(get_addr2_ptr(pframe)), verdict);
+				goto exit;
+			}
+		}
+
 		rtw_ft_set_status(padapter, RTW_FT_REQUESTED_STA);
 		_cancel_timer_ex(&pmlmeext->ft_link_timer);
 
 		/*Disconnect current AP*/
 		receive_disconnect(padapter, pmlmepriv->cur_network.network.MacAddress, WLAN_REASON_ACTIVE_ROAM, _FALSE);
 
-		/* the length kept is the length of what is kept: ft_action[] takes the first RTW_FT_MAX_IE_SZ bytes */
+		/* the length kept is the length of what is kept: a longer response was refused above, the bound stays */
 		pft_roam->ft_action_len = rtw_min(frame_len, RTW_FT_MAX_IE_SZ);
 		_rtw_memcpy(pft_roam->ft_action, pframe, pft_roam->ft_action_len);
 		ret = _SUCCESS;

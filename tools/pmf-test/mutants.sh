@@ -197,6 +197,32 @@ mutant "ft mfp: the element's part not asked" $H \
 	's/return sta_takes_part && rsne_parsed && rsne_takes_part;/return sta_takes_part \&\& rsne_parsed;/'
 mutant "ft mfp: never" $H \
 	's/return sta_takes_part && rsne_parsed && rsne_takes_part;/return 0;/'
+mutant "ft rsp: taken with no request out" $H \
+	's/\tif \(!requesting\)\n\t\treturn RTW_FT_RSP_NOT_ASKED;\n//'
+mutant "ft rsp: taken from a transmitter that is not the AP" $H \
+	's/\tif \(!from_ap\)\n\t\treturn RTW_FT_RSP_NOT_AP;\n//'
+mutant "ft rsp: taken unprotected on a protected link" $H \
+	's/\tif \(ap_mfp && !protected_frame\)\n\t\treturn RTW_FT_RSP_CLEAR;\n//'
+mutant "ft rsp: an unprotected one refused on a link without protection" $H \
+	's/if \(ap_mfp && !protected_frame\)/if (!protected_frame)/'
+mutant "ft rsp: taken for a target the request did not name" $H \
+	's/\tif \(!target_asked\)\n\t\treturn RTW_FT_RSP_OTHER_TARGET;\n//'
+mutant "ft rsp: a response longer than its copy taken" $H \
+	's/\tif \(len > room\)\n\t\treturn RTW_FT_RSP_TOO_LONG;\n//'
+mutant "ft rsp: a response that fills its copy refused" $H \
+	's/if \(len > room\)/if (len >= room)/'
+mutant "ft rsp: the verdict not asked before the response is acted on" $M \
+	's/\t\t\tif \(verdict != RTW_FT_RSP_TAKE\) \{\n\t\t\t\tRTW_ERR\("FT: FT Action response from "MAC_FMT" not taken \(%d\)\\n",\n\t\t\t\t\tMAC_ARG\(get_addr2_ptr\(pframe\)\), verdict\);\n\t\t\t\tgoto exit;\n\t\t\t\}\n//'
+mutant "ft rsp: the state of the FT request not handed in" $M \
+	's/rtw_ft_rsp_check\(rtw_ft_chk_status\(padapter, RTW_FT_REQUESTING_STA\),/rtw_ft_rsp_check(1,/'
+mutant "ft rsp: the BSSID of the response not compared" $M \
+	's/\n\t\t\t\t\t&& _rtw_memcmp\(GetAddr3Ptr\(pframe\), cur_bssid, ETH_ALEN\),/,/'
+mutant "ft rsp: the link's protection not handed in" $M \
+	's/\t\t\t\tap_sta && \(ap_sta->flags & WLAN_STA_MFP\),/\t\t\t\t0,/'
+mutant "ft rsp: the target not compared with the one asked" $M \
+	's/\t\t\t\tasked && _rtw_memcmp\(&pframe_body\[8\], asked->network\.MacAddress, ETH_ALEN\),/\t\t\t\t1,/'
+mutant "ft rsp: the state changed before the verdict" $M \
+	's/(\t\t\/\* only the answer to this station.s request)/\t\trtw_ft_set_status(padapter, RTW_FT_REQUESTED_STA);\n$1/'
 mutant "ft mfp: a transition's entry left without the flag" rtw_mlme.c \
 	's/\t\tif \(rtw_ft_mfp\(padapter->securitypriv\.mfp_opt >= MFP_OPTIONAL, rsne_parsed, rsne_mfp >= MFP_OPTIONAL\)\)\n\t\t\tpsta->flags \|= WLAN_STA_MFP;\n\t\telse\n\t\t\tpsta->flags &= ~WLAN_STA_MFP;\n//'
 mutant "ft mfp: a flag an earlier association left kept" rtw_mlme.c \
