@@ -282,9 +282,11 @@ static void _rtw_reg_apply_active_scan_flags(struct wiphy *wiphy,
  * notifier. And a beacon cfg80211 hears can lift NO_IR (its beacon hints).
  * The driver holds a request to its own set meanwhile: one that names a
  * channel the set does not have is refused (a scan, rtw_scan_ch_decision();
- * a remain on channel, a monitor channel, a frame to send on a channel, an
- * IBSS, ioctl_cfg80211.c; the BSS to join, rtw_check_join_candidate(); the
- * channel of an AP, rtw_ap_ch_specific_chk()).
+ * a remain on channel, a monitor channel, a frame to send on a channel,
+ * ioctl_cfg80211.c; the BSS to join, rtw_check_join_candidate()), and a BSS
+ * of ours beacons only where the set lets it transmit first
+ * (rtw_rfctl_chset_can_beacon(): an IBSS, ioctl_cfg80211.c; the channel of
+ * an AP, rtw_ap_ch_specific_chk()).
  */
 static u32 rtw_regd_ch_flags(unsigned int rule)
 {
@@ -417,7 +419,7 @@ void rtw_regd_apply_flags(struct wiphy *wiphy)
 	struct ieee80211_supported_band *sband;
 	struct ieee80211_channel *ch;
 	unsigned int i, j, k, idx = 0;
-	bool in_set, passive, dfs;
+	bool in_set, passive;
 	u32 flags, plan;
 	u8 num;
 
@@ -431,24 +433,17 @@ void rtw_regd_apply_flags(struct wiphy *wiphy)
 		for (j = 0; j < sband->n_channels; j++, idx++) {
 			ch = &sband->channels[j];
 
-			in_set = passive = dfs = false;
+			in_set = passive = false;
 			for (k = 0; k < num; k++) {
 				if (rtw_ch2freq(set[k].ChannelNum) != ch->center_freq)
 					continue;
 				in_set = true;
 				passive = set[k].ScanType == SCAN_PASSIVE;
 			}
-			#ifdef CONFIG_DFS
-			dfs = rtw_is_dfs_ch(ch->hw_value);
-			#endif
-			#if defined(CONFIG_DFS_MASTER)
-			if (!rtw_odm_dfs_domain_unknown(dvobj))
-				passive = dfs = false;
-			#endif
 
 			/* what the kernel allows, narrowed by the set; one store per channel, and none for a channel that stays as it is */
 			kernel = rtw_regd_kernel_at(rfctl, idx);
-			flags = kernel->flags | rtw_regd_ch_flags(rtw_regd_ch_narrow(kernel->rule, rtw_regd_ch_rule(in_set, passive, dfs)));
+			flags = kernel->flags | rtw_regd_ch_flags(rtw_regd_ch_narrow(kernel->rule, rtw_chset_ch_rule(dvobj, ch->hw_value, in_set, passive)));
 			if (ch->flags != flags)
 				ch->flags = flags;
 		}

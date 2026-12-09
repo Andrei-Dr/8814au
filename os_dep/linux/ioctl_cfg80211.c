@@ -4775,8 +4775,8 @@ static int cfg80211_rtw_join_ibss(struct wiphy *wiphy, struct net_device *ndev,
 	}
 
 	RTW_INFO("%s: center_freq = %d\n", __func__, pch->center_freq);
-	/* the wiphy's flags can still be those of the plan before (wifi_regd.c): the driver's channel set decides */
-	if (!rtw_rfctl_chset_has_ch(adapter_to_rfctl(padapter), rtw_freq2ch(pch->center_freq))) {
+	/* the wiphy's flags can still be those of the plan before (wifi_regd.c): the driver's channel set decides where an IBSS beacons */
+	if (!rtw_rfctl_chset_can_beacon(adapter_to_rfctl(padapter), rtw_freq2ch(pch->center_freq), CHANNEL_WIDTH_20, HAL_PRIME_CHNL_OFFSET_DONT_CARE)) {
 		ret = -EINVAL;
 		goto cancel_ps_deny;
 	}

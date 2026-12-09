@@ -20,7 +20,10 @@
 #   3. the work stops before wiphy_unregister() and again where the adapter's
 #      RF state is torn down, and only rtw_regd_flags_stop() turns it off;
 #   4. a request that names a channel is held to the driver's own channel set
-#      (remain on channel, monitor channel, a frame to send, an IBSS);
+#      (remain on channel, monitor channel, a frame to send), and a BSS of ours
+#      (an IBSS, an AP) beacons only where the set lets it transmit first on
+#      every channel its width covers (rtw_rfctl_chset_can_beacon(), by the
+#      rule of the set, rtw_chset_ch_rule());
 #   5. set_chplan_hdl() builds the next channel set aside and publishes it:
 #      it fills nothing in place, and the count has no other writer;
 #   6. a channel plan command is carried out by its caller only when it was
@@ -135,7 +138,7 @@ audit() {
 		/^\tunsigned int i, j, k, idx = 0;$/ { i0++ }
 		/^\t\tfor \(j = 0; j < sband->n_channels; j\+\+, idx\+\+\) \{$/ { lp++ }
 		/^\t\t\tkernel = rtw_regd_kernel_at\(rfctl, idx\);$/ { kc = NR }
-		/^\t\t\tflags = kernel->flags \| rtw_regd_ch_flags\(rtw_regd_ch_narrow\(kernel->rule, rtw_regd_ch_rule\(in_set, passive, dfs\)\)\);$/ { r = NR }
+		/^\t\t\tflags = kernel->flags \| rtw_regd_ch_flags\(rtw_regd_ch_narrow\(kernel->rule, rtw_chset_ch_rule\(dvobj, ch->hw_value, in_set, passive\)\)\);$/ { r = NR }
 		/^\t\t\tif \(ch->flags != flags\)$/ { g = NR }
 		/^\t\t\t\tch->flags = flags;$/ { w = NR }
 		/->flags[ \t]*[|&]?=[^=]/ { nw++ }
@@ -255,13 +258,51 @@ audit() {
 	}
 
 	# 4. a request that names a channel
-	for arg in 'remain_ch' 'target_channal' 'chan_target' 'tx_ch' 'rtw_freq2ch(pch->center_freq)'; do
+	for arg in 'remain_ch' 'target_channal' 'chan_target' 'tx_ch'; do
 		n=$(grep -cF "if (!rtw_rfctl_chset_has_ch(adapter_to_rfctl(padapter), $arg))" "$cfg")
 		[ "$n" = 1 ] || {
 			echo "ioctl_cfg80211.c: the request with the channel $arg must be refused when the driver's channel set does not have it ($n checks, want 1)"
 			bad=1
 		}
 	done
+	# a BSS of ours beacons only where the set lets it transmit first: an IBSS, the channel of an AP
+	n=$(grep -cF 'if (!rtw_rfctl_chset_can_beacon(adapter_to_rfctl(padapter), rtw_freq2ch(pch->center_freq), CHANNEL_WIDTH_20, HAL_PRIME_CHNL_OFFSET_DONT_CARE)) {' "$cfg")
+	[ "$n" = 1 ] || {
+		echo "ioctl_cfg80211.c: an IBSS must be refused where the driver's channel set does not let it beacon ($n checks, want 1)"
+		bad=1
+	}
+	body "$root/core/rtw_ap.c" '^static u8 rtw_ap_ch_specific_chk\(_adapter \*adapter, u8 ch, u8 \*bw, u8 \*offset, const char \*caller\)$' | code | awk '
+		/^\twhile \(!rtw_rfctl_chset_is_chbw_valid\(rfctl, ch, \*bw, \*offset\)$/ { w = NR }
+		w && NR <= w + 2 && /^\t\t\|\| !rtw_rfctl_chset_can_beacon\(rfctl, ch, \*bw, \*offset\)$/ { wl++ }
+		/^\tif \(!rtw_rfctl_chset_can_beacon\(rfctl, ch, \*bw, \*offset\)\) \{$/ { f = NR }
+		f && NR == f + 2 && /^\t\tret = _FAIL;$/ { ff++ }
+		/^exit:$/ { e = NR }
+		END { exit !(wl == 1 && ff == 1 && f < e) }' || {
+		echo "rtw_ap.c: rtw_ap_ch_specific_chk() must narrow the width until the set lets the AP beacon on every channel it covers, and refuse the channel where it does not"
+		bad=1
+	}
+	body "$mlme" '^bool rtw_rfctl_chset_can_beacon\(struct rf_ctl_t \*rfctl, u8 ch, u8 bw, u8 offset\)$' | code | awk '
+		/^\tif \(!rtw_get_op_chs_by_cch_bw\(rtw_get_center_ch\(ch, bw, offset\), bw, &op_chs, &op_ch_num\) \|\| !op_ch_num\)$/ { o = NR }
+		o && NR == o + 1 && /^\t\treturn false;$/ { of = NR }
+		/^\t_enter_critical_bh\(&rfctl->chset_lock, &irqL\);$/ { l = NR }
+		/^\t\tidx = rtw_chset_search_ch\(rfctl->channel_set, op_chs\[i\]\);$/ { s = NR }
+		/^\t\tif \(idx < 0 \|\| \(rtw_chset_ch_rule\(dvobj, op_chs\[i\], true, rfctl->channel_set\[idx\]\.ScanType == SCAN_PASSIVE\)$/ { r = NR }
+		r && NR == r + 1 && /^\t\t\t& \(RTW_REGD_CH_DISABLED \| RTW_REGD_CH_NO_IR\)\)\)$/ { m = NR }
+		/^\tcan = i == op_ch_num;$/ { c = NR }
+		/^\t_exit_critical_bh\(&rfctl->chset_lock, &irqL\);$/ { u = NR }
+		END { exit !(of && l > of && s > l && r == s + 1 && m && c > m && u == c + 1) }' || {
+		echo "rtw_mlme_ext.c: rtw_rfctl_chset_can_beacon() must find, under the lock, every channel the width around its center covers in the set, and refuse one that the rule of the set (rtw_chset_ch_rule()) disables or keeps from transmitting first"
+		bad=1
+	}
+	body "$mlme" '^unsigned int rtw_chset_ch_rule\(struct dvobj_priv \*dvobj, u8 ch, bool in_set, bool passive\)$' | code | awk '
+		/^\tdfs = rtw_is_dfs_ch\(ch\);$/ { d++ }
+		/^\tif \(!rtw_odm_dfs_domain_unknown\(dvobj\)\)$/ { k = NR }
+		k && NR == k + 1 && /^\t\tpassive = dfs = false;$/ { km++ }
+		/^\treturn rtw_regd_ch_rule\(in_set, passive, dfs\);$/ { r++ }
+		END { exit !(d == 1 && km == 1 && r == 1) }' || {
+		echo "rtw_mlme_ext.c: rtw_chset_ch_rule() must give rtw_regd_ch_rule() what the set says of the channel, with radar detection on a DFS channel unless a DFS master knows its region"
+		bad=1
+	}
 
 	# 5. the count has two writers: the setup and the publish
 	n=$(grep -rhE -- '->max_chan_nums[[:space:]]*=[^=]' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | code | grep -c .)
@@ -383,7 +424,7 @@ selftest() {
 	fail=0 total=0
 	files="Makefile hal/phydm/phydm.mk include/drv_conf.h include/autoconf.h include/drv_types.h os_dep/linux/wifi_regd.c
 		os_dep/linux/ioctl_cfg80211.c os_dep/linux/ioctl_linux.c os_dep/linux/usb_intf.c
-		core/rtw_mlme_ext.c core/rtw_cmd.c core/rtw_mlme.c core/rtw_debug.c core/rtw_p2p.c core/rtw_recv.c core/rtw_rm.c core/rtw_tdls.c
+		core/rtw_mlme_ext.c core/rtw_cmd.c core/rtw_ap.c core/rtw_mlme.c core/rtw_debug.c core/rtw_p2p.c core/rtw_recv.c core/rtw_rm.c core/rtw_tdls.c
 		core/mesh/rtw_mesh.c hal/hal_com.c hal/hal_intf.c hal/hal_dm_acs.c hal/hal_halmac.c hal/rtl8814a/rtl8814a_hal_init.c"
 
 	fresh() {
@@ -412,9 +453,9 @@ selftest() {
 	audit "$tmp" >/dev/null 2>&1 || { echo "the audit fails on an unchanged scratch tree"; rm -rf "$tmp"; exit 2; }
 
 	r=os_dep/linux/wifi_regd.c
-	neg "every channel is disabled before the flags are written" $r 's/(\t\t\tch = &sband->channels\[j\];\n)(\n\t\t\tin_set = passive = dfs = false;)/$1\t\t\tch->flags = IEEE80211_CHAN_DISABLED;\n$2/'
+	neg "every channel is disabled before the flags are written" $r 's/(\t\t\tch = &sband->channels\[j\];\n)(\n\t\t\tin_set = passive = false;)/$1\t\t\tch->flags = IEEE80211_CHAN_DISABLED;\n$2/'
 	neg "the flags are stored whether they change or not" $r 's/\t\t\tif \(ch->flags != flags\)\n\t\t\t\tch->flags = flags;/\t\t\tch->flags = flags;/'
-	neg "the flags are not computed by the rule" $r 's/flags = kernel->flags \| rtw_regd_ch_flags\(rtw_regd_ch_narrow\(kernel->rule, rtw_regd_ch_rule\(in_set, passive, dfs\)\)\);/flags = in_set ? 0 : IEEE80211_CHAN_DISABLED;/'
+	neg "the flags are not computed by the rule" $r 's/flags = kernel->flags \| rtw_regd_ch_flags\(rtw_regd_ch_narrow\(kernel->rule, rtw_chset_ch_rule\(dvobj, ch->hw_value, in_set, passive\)\)\);/flags = in_set ? 0 : IEEE80211_CHAN_DISABLED;/'
 	neg "the flags are computed from the channel set in place" $r 's/\tnum = rtw_rfctl_chset_snapshot(_plan)?\(rfctl, set(, &plan)?\);/\tnum = rfctl->max_chan_nums;\n\tset = rfctl->channel_set;/'
 	neg "the work writes the flags without RTNL" $r 's/\trtnl_lock\(\);\n(\tif \(rtw_regd_flags_may_follow)/$1/'
 	neg "the work does not ask whether the wiphy is there" $r 's/\tif \(rtw_regd_flags_may_follow\(READ_ONCE\(rfctl->regd_flags_off\) != 0, wiphy->registered\)\)\n//'
@@ -455,7 +496,20 @@ selftest() {
 	neg "a remain on channel is not held to the channel set" $c 's/\tif \(!rtw_rfctl_chset_has_ch\(adapter_to_rfctl\(padapter\), remain_ch\)\) \{/\tif (0) {/'
 	neg "a monitor channel is not held to the channel set" $c 's/\tif \(!rtw_rfctl_chset_has_ch\(adapter_to_rfctl\(padapter\), target_channal\)\)\n\t\treturn -EINVAL;\n//'
 	neg "a frame to send on a channel is not held to the channel set" $c 's/\t\tif \(!rtw_rfctl_chset_has_ch\(adapter_to_rfctl\(padapter\), tx_ch\)\) \{\n\t\t\tret = -EINVAL;\n\t\t\tgoto exit;\n\t\t\}\n//'
-	neg "an IBSS is not held to the channel set" $c 's/\tif \(!rtw_rfctl_chset_has_ch\(adapter_to_rfctl\(padapter\), rtw_freq2ch\(pch->center_freq\)\)\) \{\n\t\tret = -EINVAL;\n\t\tgoto cancel_ps_deny;\n\t\}\n//'
+	neg "an IBSS is not held to the channel set" $c 's/\tif \(!rtw_rfctl_chset_can_beacon\(adapter_to_rfctl\(padapter\), rtw_freq2ch\(pch->center_freq\), CHANNEL_WIDTH_20, HAL_PRIME_CHNL_OFFSET_DONT_CARE\)\) \{\n\t\tret = -EINVAL;\n\t\tgoto cancel_ps_deny;\n\t\}\n//'
+	neg "an IBSS beacons on a channel the set scans passively" $c 's/rtw_rfctl_chset_can_beacon\(adapter_to_rfctl\(padapter\), rtw_freq2ch\(pch->center_freq\), CHANNEL_WIDTH_20, HAL_PRIME_CHNL_OFFSET_DONT_CARE\)/rtw_rfctl_chset_has_ch(adapter_to_rfctl(padapter), rtw_freq2ch(pch->center_freq))/'
+	a=core/rtw_ap.c
+	neg "an AP keeps a width the set does not let it beacon on" $a 's/\t\t\|\| !rtw_rfctl_chset_can_beacon\(rfctl, ch, \*bw, \*offset\)\n//'
+	neg "an AP starts where the set does not let it beacon" $a 's/\tif \(!rtw_rfctl_chset_can_beacon\(rfctl, ch, \*bw, \*offset\)\) \{\n\t\tRTW_WARN\([^\n]*\n\t\tret = _FAIL;\n\t\tgoto exit;\n\t\}\n//'
+	neg "an AP is only warned where the set does not let it beacon" $a 's/(\tif \(!rtw_rfctl_chset_can_beacon\(rfctl, ch, \*bw, \*offset\)\) \{\n\t\tRTW_WARN\([^\n]*\n)\t\tret = _FAIL;\n/$1/'
+	m=core/rtw_mlme_ext.c
+	neg "the beacon check reads the set without the lock" $m 's/(\t\treturn false;\n\n)\t_enter_critical_bh\(&rfctl->chset_lock, &irqL\);\n(\tfor \(i = 0; i < op_ch_num; i\+\+\) \{\n)/$1$2/'
+	neg "the beacon check lets a passive channel beacon" $m 's/\t\t\t& \(RTW_REGD_CH_DISABLED \| RTW_REGD_CH_NO_IR\)\)\)/\t\t\t& RTW_REGD_CH_DISABLED))/'
+	neg "the beacon check passes a width channel the set lacks" $m 's/\t\tif \(idx < 0 \|\| \(rtw_chset_ch_rule/\t\tif ((rtw_chset_ch_rule/'
+	neg "the beacon check asks only the control channel" $m 's/rtw_get_op_chs_by_cch_bw\(rtw_get_center_ch\(ch, bw, offset\), bw, &op_chs, &op_ch_num\)/rtw_get_op_chs_by_cch_bw(ch, CHANNEL_WIDTH_20, \&op_chs, \&op_ch_num)/'
+	neg "the rule of the set drops radar detection" $m 's/(#ifdef CONFIG_DFS\n)\tdfs = rtw_is_dfs_ch\(ch\);\n(#endif\n#if defined\(CONFIG_DFS_MASTER\)\n\tif \(!rtw_odm_dfs_domain_unknown\(dvobj\)\)\n)/$1$2/'
+	neg "the rule of the set ignores the DFS master" $m 's/(\tdfs = rtw_is_dfs_ch\(ch\);\n#endif\n#if defined\(CONFIG_DFS_MASTER\)\n)\tif \(!rtw_odm_dfs_domain_unknown\(dvobj\)\)\n\t\tpassive = dfs = false;\n/$1/'
+	neg "the rule of the set clears radar detection with the DFS region unknown" $m 's/(\tdfs = rtw_is_dfs_ch\(ch\);\n#endif\n#if defined\(CONFIG_DFS_MASTER\)\n)\tif \(!rtw_odm_dfs_domain_unknown\(dvobj\)\)\n/$1\tif (1)\n/'
 
 	d=core/rtw_cmd.c
 	neg "a command that is late is carried out by its caller as well" $d 's/\t\tif \(!queued && \(flags & RTW_CMDF_WAIT_ACK\)\) \{/\t\tif (res != _SUCCESS \&\& (flags \& RTW_CMDF_WAIT_ACK)) {/'
@@ -487,9 +541,9 @@ selftest() {
 
 	# what the kernel allows, narrowed by the set
 	r=os_dep/linux/wifi_regd.c
-	neg "the flags are the set's alone: the kernel's domain is dropped" $r 's/flags = kernel->flags \| rtw_regd_ch_flags\(rtw_regd_ch_narrow\(kernel->rule, (rtw_regd_ch_rule\(in_set, passive, dfs\))\)\);/flags = rtw_regd_ch_flags($1);/'
+	neg "the flags are the set's alone: the kernel's domain is dropped" $r 's/flags = kernel->flags \| rtw_regd_ch_flags\(rtw_regd_ch_narrow\(kernel->rule, (rtw_chset_ch_rule\(dvobj, ch->hw_value, in_set, passive\))\)\);/flags = rtw_regd_ch_flags($1);/'
 	neg "the bandwidth limits cfg80211 computed are dropped" $r 's/flags = kernel->flags \| rtw_regd_ch_flags/flags = rtw_regd_ch_flags/'
-	neg "the set widens the kernel" $r 's/rtw_regd_ch_narrow\(kernel->rule, (rtw_regd_ch_rule\(in_set, passive, dfs\))\)/$1/'
+	neg "the set widens the kernel" $r 's/rtw_regd_ch_narrow\(kernel->rule, (rtw_chset_ch_rule\(dvobj, ch->hw_value, in_set, passive\))\)/$1/'
 	neg "every channel is read as the first one of the kernel's" $r 's/\t\t\tkernel = rtw_regd_kernel_at\(rfctl, idx\);/\t\t\tkernel = rtw_regd_kernel_at(rfctl, 0);/'
 	neg "the notifier does not read what the kernel allows" $r 's/\trtw_regd_kernel_read\(wiphy, request->initiator\);\n//'
 	neg "the work reads the kernel's domain itself" $r 's/(\n\trtnl_lock\(\);\n)/$1\trtw_regd_kernel_read(wiphy, NL80211_REGDOM_SET_BY_USER);\n/'

@@ -442,6 +442,8 @@ struct p2p_channels;
 struct rtw_chset_gen;
 bool rtw_rfctl_chset_has_ch(struct rf_ctl_t *rfctl, u32 ch);
 u8 rtw_rfctl_chset_is_chbw_valid(struct rf_ctl_t *rfctl, u8 ch, u8 bw, u8 offset);
+unsigned int rtw_chset_ch_rule(struct dvobj_priv *dvobj, u8 ch, bool in_set, bool passive);
+bool rtw_rfctl_chset_can_beacon(struct rf_ctl_t *rfctl, u8 ch, u8 bw, u8 offset);
 u8 rtw_rfctl_chset_snapshot(struct rf_ctl_t *rfctl, RT_CHANNEL_INFO *out);
 u8 rtw_rfctl_chset_snapshot_plan(struct rf_ctl_t *rfctl, RT_CHANNEL_INFO *out, u32 *plan);
 void rtw_rfctl_chset_plan(struct rf_ctl_t *rfctl, u32 plan);
