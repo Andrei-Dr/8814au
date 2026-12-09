@@ -1,0 +1,155 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
+"""The write ops: link.set_state, iface.set_type, iface.set_monitor_flags, iface.set_channel, iface.add_monitor,
+iface.del. Each is idempotent (nothing is sent when the state already holds; changed false), reports the state
+it replaced in `previous`, and changes nothing but what its name says (no type change on the side)."""
+from .errors import Rtl8814auError
+from .op_counters import _stats
+from .op_iface import _iface_item, _width
+from .ops import Result, op
+
+# IEEE 802.11 5 GHz channelization: the center channel of every 40, 80 and 160 MHz block
+CENTERS = {40: (38, 46, 54, 62, 102, 110, 118, 126, 134, 142, 151, 159, 167, 175),
+           80: (42, 58, 106, 122, 138, 155, 171),
+           160: (50, 114, 163)}
+
+
+def _iftype(m, name):
+    return m.value('nl80211_iftype', 'NL80211_IFTYPE_' + name.upper())
+
+
+@op('link.set_state')
+def link_set_state(ctx, ifname, up):
+    i = ctx.live.iface(ifname)
+    now = ctx.transport.link(ifname)
+    if now is not None and now['up'] == up:
+        return Result({'ifname': ifname, 'up': up}, changed=False, previous={'up': up})
+    ctx.write('rtnetlink', {'msg': 'RTM_NEWLINK', 'ifindex': i['ifindex'], 'up': up},
+              lambda: ctx.transport.set_link(i['ifindex'], up))
+    return Result({'ifname': ifname, 'up': up}, changed=True, previous={'up': bool(now and now['up'])})
+
+
+@op('iface.set_type')
+def iface_set_type(ctx, ifname, iftype):
+    live = ctx.live
+    live.iface(ifname)
+    now = live.refresh_iface(ifname)
+    if now['iftype'] == iftype:
+        return Result(_iface_item(now), changed=False, previous={'iftype': iftype})
+    ctx.nl80211('NL80211_CMD_SET_INTERFACE', {'NL80211_ATTR_IFINDEX': now['ifindex'],
+                                              'NL80211_ATTR_IFTYPE': _iftype(ctx.manifest, iftype)})
+    after = dict(now, iftype=iftype) if ctx.dry_run else live.refresh_iface(ifname)
+    return Result(_iface_item(after), changed=True, previous={'iftype': now['iftype']})
+
+
+def _gauges(ctx, i):
+    """{'fcsfail_if', 'fcsfail_vif'}: the adapter's two fcsfail gauges, 'unknown' when the module has none."""
+    src, names, values = _stats(ctx, i)
+    have = dict(zip(names, values))
+    return src, dict((k, bool(have['mon_' + k]) if 'mon_' + k in have else 'unknown')
+                     for k in ('fcsfail_if', 'fcsfail_vif'))
+
+
+@op('iface.set_monitor_flags')
+def iface_set_monitor_flags(ctx, ifname, flags):
+    i = ctx.live.iface(ifname)
+    want = sorted(set(flags))
+    src, active = _gauges(ctx, i)
+    mine = active['fcsfail_if' if src['ifname'] == ifname else 'fcsfail_vif']
+    if mine == 'unknown':
+        before = 'unknown'
+        ctx.warnings.append('the module reports no fcsfail gauges, so the flags in force before and after are '
+                            'unknown; the request was sent')
+    else:
+        before = ['fcsfail'] if mine else []
+        if before == want:
+            return Result({'ifname': ifname, 'flags': want, 'active': active}, changed=False,
+                          previous={'flags': before})
+    ctx.nl80211('NL80211_CMD_SET_INTERFACE', {
+        'NL80211_ATTR_IFINDEX': i['ifindex'], 'NL80211_ATTR_IFTYPE': _iftype(ctx.manifest, 'monitor'),
+        'NL80211_ATTR_MNTR_FLAGS': ['NL80211_MNTR_FLAG_' + f.upper() for f in want]})
+    if not ctx.dry_run:
+        src, active = _gauges(ctx, i)
+    return Result({'ifname': ifname, 'flags': want, 'active': active},
+                  changed=None if before == 'unknown' else True, previous={'flags': before})
+
+
+def _center(freq, width, center_freq1):
+    """The center frequency of the channel FREQ at WIDTH, or invalid_argument."""
+    def bad(msg):
+        return Rtl8814auError('invalid_argument', msg, hint='iface.set_channel takes the primary channel\'s freq; '
+                              'on 2.4 GHz a 40 MHz channel also needs center_freq1')
+    if width == 20:
+        if center_freq1 not in (None, freq):
+            raise bad('a 20 MHz channel is centered on its own frequency, not %s' % center_freq1)
+        return freq
+    if freq < 5000:
+        if width != 40:
+            raise bad('2.4 GHz has no %d MHz channels' % width)
+        if center_freq1 is None:
+            raise bad('a 40 MHz channel on 2.4 GHz needs center_freq1 (freq + 10 or freq - 10)')
+        if abs(center_freq1 - freq) != 10:
+            raise bad('center_freq1 %d is not 10 MHz from %d' % (center_freq1, freq))
+        return center_freq1
+    ch = (freq - 5000) // 5
+    for c in CENTERS.get(width, ()):
+        if abs(ch - c) < width // 10 and (ch - c) % 4 == 2:
+            center = 5000 + 5 * c
+            if center_freq1 not in (None, center):
+                raise bad('the %d MHz block of %d MHz is centered on %d, not %s' % (width, freq, center, center_freq1))
+            return center
+    raise bad('%d MHz is the primary channel of no %d MHz block' % (freq, width))
+
+
+@op('iface.set_channel')
+def iface_set_channel(ctx, ifname, freq, width=20, center_freq1=None):
+    live = ctx.live
+    m = ctx.manifest
+    live.iface(ifname)
+    center = _center(freq, width, center_freq1)
+    now = live.refresh_iface(ifname)
+    a = now['attrs']
+    before = {'freq': a.get('NL80211_ATTR_WIPHY_FREQ'),
+              'width': _width(m, a.get('NL80211_ATTR_CHANNEL_WIDTH')) if 'NL80211_ATTR_WIPHY_FREQ' in a else None,
+              'center_freq1': a.get('NL80211_ATTR_CENTER_FREQ1')}
+    result = {'ifname': ifname, 'freq': freq, 'width': width, 'center_freq1': center}
+    if before == {'freq': freq, 'width': width, 'center_freq1': center}:
+        return Result(result, changed=False, previous=before)
+    ctx.nl80211('NL80211_CMD_SET_CHANNEL', {
+        'NL80211_ATTR_IFINDEX': now['ifindex'], 'NL80211_ATTR_WIPHY_FREQ': freq,
+        'NL80211_ATTR_CHANNEL_WIDTH': m.value('nl80211_chan_width', 'NL80211_CHAN_WIDTH_%d' % width),
+        'NL80211_ATTR_CENTER_FREQ1': center})
+    return Result(result, changed=True, previous=before)
+
+
+@op('iface.add_monitor')
+def iface_add_monitor(ctx, adapter, name, flags=()):
+    live = ctx.live
+    idx = live.adapter(adapter)
+    have = live.ifaces().get(name)
+    if have is not None:
+        if have['wiphy'] == idx and have['iftype'] == 'monitor':
+            return Result(_iface_item(have), changed=False, previous={'exists': True})
+        raise Rtl8814auError('invalid_argument', '%s already exists as a %s interface' % (name, have['iftype']),
+                             hint='pick another name, or delete it first with iface.del')
+    attrs = {'NL80211_ATTR_WIPHY': idx, 'NL80211_ATTR_IFNAME': name,
+             'NL80211_ATTR_IFTYPE': _iftype(ctx.manifest, 'monitor')}
+    if flags:
+        attrs['NL80211_ATTR_MNTR_FLAGS'] = ['NL80211_MNTR_FLAG_' + f.upper() for f in sorted(set(flags))]
+    ctx.nl80211('NL80211_CMD_NEW_INTERFACE', attrs)
+    if ctx.dry_run:
+        item = {'ifname': name, 'ifindex': None, 'wiphy': idx, 'iftype': 'monitor', 'mac': None}
+    else:
+        live._ifaces = None
+        item = _iface_item(live.iface(name))
+    return Result(item, changed=True, previous={'exists': False})
+
+
+@op('iface.del')
+def iface_del(ctx, ifname):
+    live = ctx.live
+    if ifname not in live.ifaces():
+        return Result({'ifname': ifname, 'deleted': False}, changed=False, previous={'exists': False})
+    i = live.iface(ifname)
+    ctx.nl80211('NL80211_CMD_DEL_INTERFACE', {'NL80211_ATTR_IFINDEX': i['ifindex']})
+    return Result({'ifname': ifname, 'deleted': True}, changed=True, previous={'exists': True})

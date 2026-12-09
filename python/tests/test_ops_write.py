@@ -1,0 +1,120 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
+"""The six write ops over the fake kernel: idempotent, `changed` and `previous`, nothing sent when nothing changes."""
+import fake
+from rtl8814au import _schema, ops
+from rtl8814au.manifest import load
+
+M = load()
+DIS = ['disruptive']
+
+
+def caller(w=None):
+    t = fake.FakeTransport(w)
+    return ops.Caller(M, ops.REGISTRY, t), t
+
+
+def valid(env):
+    assert env['ok'] is True, env
+    assert _schema.validate(env['result'], M.methods[env['op']]['result']['schema'], M.schemas) == []
+    return env['result']
+
+
+def monitor_world(**kw):
+    w = fake.world(**kw)
+    w['ifaces']['wlan0']['iftype'] = 6
+    return w
+
+
+def test_link_set_state_is_idempotent():
+    c, t = caller()
+    env = c.call('link.set_state', {'ifname': 'wlan0', 'up': False}, allow=DIS)
+    assert valid(env) == {'ifname': 'wlan0', 'up': False}
+    assert env['changed'] is True and env['previous'] == {'up': True}
+    env = c.call('link.set_state', {'ifname': 'wlan0', 'up': False}, allow=DIS)
+    assert env['changed'] is False and len(t.sent) == 1
+
+
+def test_set_type_changes_only_the_type():
+    c, t = caller()
+    env = c.call('iface.set_type', {'ifname': 'wlan0', 'iftype': 'monitor'}, allow=DIS)
+    r = valid(env)
+    assert r == {'ifname': 'wlan0', 'ifindex': 5, 'wiphy': 0, 'iftype': 'monitor', 'mac': '02:00:00:00:00:01'}
+    assert env['changed'] is True and env['previous'] == {'iftype': 'station'}
+    assert t.sent == [{'cmd': 'NL80211_CMD_SET_INTERFACE',
+                       'attrs': {'NL80211_ATTR_IFINDEX': 5, 'NL80211_ATTR_IFTYPE': 6}}]
+    env = c.call('iface.set_type', {'ifname': 'wlan0', 'iftype': 'monitor'}, allow=DIS)
+    assert env['changed'] is False and len(t.sent) == 1
+
+
+def test_set_monitor_flags_with_gauges():
+    w = monitor_world(fcsfail_gauges=(0, 0))
+    w['ethtool']['names'] = []
+    w['ethtool']['values'] = []
+    w = fake.with_live_gauges(w)
+    c, t = caller(w)
+    env = c.call('iface.set_monitor_flags', {'ifname': 'wlan0', 'flags': []})
+    assert env['changed'] is False and t.sent == []
+    assert valid(env) == {'ifname': 'wlan0', 'flags': [], 'active': {'fcsfail_if': False, 'fcsfail_vif': False}}
+
+
+def test_set_monitor_flags_without_gauges_says_unknown():
+    c, t = caller(monitor_world())
+    env = c.call('iface.set_monitor_flags', {'ifname': 'wlan0', 'flags': []})
+    r = valid(env)
+    assert r['active'] == {'fcsfail_if': 'unknown', 'fcsfail_vif': 'unknown'}
+    assert env['changed'] is None and env['previous'] == {'flags': 'unknown'}
+    assert t.sent[0]['attrs'] == {'NL80211_ATTR_IFINDEX': 5, 'NL80211_ATTR_IFTYPE': 6, 'NL80211_ATTR_MNTR_FLAGS': []}
+    assert any('unknown' in x for x in env['warnings'])
+
+
+def test_set_channel_5ghz_blocks_and_idempotency():
+    c, t = caller(monitor_world())
+    env = c.call('iface.set_channel', {'ifname': 'wlan0', 'freq': 5180, 'width': 80})
+    assert valid(env) == {'ifname': 'wlan0', 'freq': 5180, 'width': 80, 'center_freq1': 5210}
+    assert env['changed'] is True and env['previous'] == {'freq': 2412, 'width': 20, 'center_freq1': 2412}
+    a = t.sent[0]['attrs']
+    assert (a['NL80211_ATTR_WIPHY_FREQ'], a['NL80211_ATTR_CENTER_FREQ1']) == (5180, 5210)
+    assert a['NL80211_ATTR_CHANNEL_WIDTH'] == M.value('nl80211_chan_width', 'NL80211_CHAN_WIDTH_80')
+    env = c.call('iface.set_channel', {'ifname': 'wlan0', 'freq': 5180, 'width': 80})
+    assert env['changed'] is False and len(t.sent) == 1
+    assert valid(c.call('iface.set_channel', {'ifname': 'wlan0', 'freq': 5745, 'width': 40}))['center_freq1'] == 5755
+    assert valid(c.call('iface.set_channel', {'ifname': 'wlan0', 'freq': 5500, 'width': 160}))['center_freq1'] == 5570
+
+
+def test_set_channel_needs_a_center_for_40_on_2ghz_and_a_real_block():
+    c, t = caller(monitor_world())
+    env = c.call('iface.set_channel', {'ifname': 'wlan0', 'freq': 2437, 'width': 40})
+    assert env['error']['code'] == 'invalid_argument' and 'center_freq1' in env['error']['message']
+    env = c.call('iface.set_channel', {'ifname': 'wlan0', 'freq': 2437, 'width': 40, 'center_freq1': 2447})
+    assert valid(env)['center_freq1'] == 2447
+    env = c.call('iface.set_channel', {'ifname': 'wlan0', 'freq': 5700, 'width': 160})
+    assert env['error']['code'] == 'invalid_argument'
+
+
+def test_add_monitor_and_del_are_idempotent():
+    c, t = caller()
+    env = c.call('iface.add_monitor', {'adapter': 'phy0', 'name': 'mon0'})
+    assert valid(env) == {'ifname': 'mon0', 'ifindex': 6, 'wiphy': 0, 'iftype': 'monitor', 'mac': '02:00:00:00:00:01'}
+    assert env['changed'] is True and env['previous'] == {'exists': False}
+    env = c.call('iface.add_monitor', {'adapter': 'phy0', 'name': 'mon0'})
+    assert env['changed'] is False and len(t.sent) == 1
+    env = c.call('iface.add_monitor', {'adapter': 'phy0', 'name': 'mon1'})
+    assert env['error']['code'] == 'busy'
+    env = c.call('iface.del', {'ifname': 'mon0'}, allow=DIS)
+    assert valid(env) == {'ifname': 'mon0', 'deleted': True} and env['changed'] is True
+    env = c.call('iface.del', {'ifname': 'mon0'}, allow=DIS)
+    assert valid(env) == {'ifname': 'mon0', 'deleted': False} and env['changed'] is False
+    assert c.call('iface.del', {'ifname': 'wlan9'}, allow=DIS)['error']['code'] == 'not_our_driver'
+
+
+def test_add_monitor_name_taken_by_another_type():
+    c, t = caller()
+    env = c.call('iface.add_monitor', {'adapter': 'phy0', 'name': 'wlan0'})
+    assert env['error']['code'] == 'invalid_argument' and t.sent == []
+
+
+def test_dry_run_of_a_write_sends_nothing():
+    c, t = caller()
+    env = c.call('iface.set_type', {'ifname': 'wlan0', 'iftype': 'monitor'}, dry_run=True)
+    assert env['ok'] is True and env['would_send'][0]['cmd'] == 'NL80211_CMD_SET_INTERFACE' and t.sent == []

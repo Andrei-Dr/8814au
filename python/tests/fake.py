@@ -196,4 +196,18 @@ class FakeTransport(Transport):
 
     def ethtool_stats(self, ifname):
         self.ethtool_drvinfo(ifname)
-        return list(self.w['ethtool']['names']), list(self.w['ethtool']['values'])
+        names, values = list(self.w['ethtool']['names']), list(self.w['ethtool']['values'])
+        if self.w.get('live_gauges'):
+            wiphy = self.w['ifaces'][ifname]['wiphy']
+            on = [i for i in self.w['ifaces'].values() if i['wiphy'] == wiphy]
+            names += ['mon_fcsfail_if', 'mon_fcsfail_vif']
+            values += [int(any(i['fcsfail'] for i in on if not i.get('vif'))),
+                       int(any(i['fcsfail'] for i in on if i.get('vif')))]
+        return names, values
+
+
+def with_live_gauges(w):
+    """W whose adapter interface reports mon_fcsfail_if / mon_fcsfail_vif from the interfaces' state (the
+    planned driver gauges), so a write is read back."""
+    w['live_gauges'] = True
+    return w
