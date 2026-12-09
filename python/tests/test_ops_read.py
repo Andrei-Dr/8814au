@@ -1,0 +1,78 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
+"""driver.doctor, adapter.list, iface.list, iface.info over the fake kernel."""
+import fake
+from rtl8814au import _schema, ops
+from rtl8814au.manifest import load
+
+M = load()
+
+
+def call(op, args=None, w=None, **kw):
+    t = fake.FakeTransport(w)
+    return ops.Caller(M, ops.REGISTRY, t).call(op, args or {}, **kw)
+
+
+def valid(env):
+    assert env['ok'] is True, env
+    assert _schema.validate(env['result'], M.methods[env['op']]['result']['schema'], M.schemas) == []
+    return env['result']
+
+
+def test_doctor_with_privileges():
+    r = valid(call('driver.doctor'))
+    assert r['capabilities'] == {'CAP_NET_ADMIN': True, 'CAP_NET_RAW': True}
+    assert r['module'] == {'loaded': True, 'rtw_api': M.rtw_api, 'match': 'exact'}
+    assert set(r['ops']) == set(M.methods) and all(v == {'may_run': True, 'reason': None} for v in r['ops'].values())
+    assert r['problems'] == []
+
+
+def test_doctor_names_what_is_wrong():
+    w = fake.world(caps=(), rtw_api=None)
+    r = valid(call('driver.doctor', w=w))
+    assert r['capabilities'] == {'CAP_NET_ADMIN': False, 'CAP_NET_RAW': False}
+    assert r['ops']['iface.del'] == {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}
+    assert r['ops']['iface.list']['may_run'] is True
+    assert any('rtw_api' in p for p in r['problems'])
+    assert any('CAP_NET_ADMIN' in p for p in r['problems'])
+
+
+def test_doctor_without_the_module():
+    w = fake.world()
+    w['files'] = {k: v for k, v in w['files'].items() if not k.startswith('/sys/module/8814au')}
+    del w['wiphys'][0]
+    r = valid(call('driver.doctor', w=w))
+    assert r['module'] == {'loaded': False, 'rtw_api': None, 'match': 'not_loaded'}
+    assert any('not loaded' in p for p in r['problems'])
+
+
+def test_adapter_list_counts_other_drivers():
+    r = valid(call('adapter.list', w=fake.world(with_vif=True)))
+    assert r == {'adapters': [{'wiphy': 0, 'phy': 'phy0', 'interfaces': ['wlan0', 'mon0']}], 'other_drivers': 1}
+
+
+def test_iface_list_only_this_drivers():
+    r = valid(call('iface.list', w=fake.world(with_vif=True)))
+    assert [i['ifname'] for i in r['interfaces']] == ['wlan0', 'mon0']
+    assert r['interfaces'][0] == {'ifname': 'wlan0', 'ifindex': 5, 'wiphy': 0, 'iftype': 'station',
+                                  'mac': '02:00:00:00:00:01'}
+    assert valid(call('iface.list', {'adapter': 'wlan0'}))['interfaces'][0]['ifname'] == 'wlan0'
+    env = call('iface.list', {'adapter': 'wlan9'})
+    assert env['ok'] is False and env['error']['code'] == 'not_our_driver'
+    assert call('iface.list', {'adapter': 'phy7'})['error']['code'] == 'not_found'
+
+
+def test_iface_info():
+    r = valid(call('iface.info', {'ifname': 'wlan0'}))
+    assert r == {'ifname': 'wlan0', 'ifindex': 5, 'wiphy': 0, 'iftype': 'station', 'mac': '02:00:00:00:00:01',
+                 'freq': 2412, 'width': 20, 'center_freq1': 2412, 'tx_power_mbm': None, 'up': True}
+
+
+def test_iface_info_without_a_channel_says_null():
+    r = valid(call('iface.info', {'ifname': 'mon0'}, w=fake.world(with_vif=True)))
+    assert (r['freq'], r['width'], r['center_freq1'], r['up']) == (None, None, None, False)
+
+
+def test_iface_info_errors():
+    assert call('iface.info', {'ifname': 'wlan7'})['error']['code'] == 'not_found'
+    assert call('iface.info', {'ifname': 'wlan9'})['error']['code'] == 'not_our_driver'

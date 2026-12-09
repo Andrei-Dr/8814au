@@ -57,16 +57,14 @@ def _unconditional(method):
     return out
 
 
-@op('ops.list')
-def ops_list(ctx, available_only=False, safety=None):
+def availability(ctx):
+    """[(method, reason or None)] for every catalog method, for this process and the loaded module."""
     live = ctx.live
     caps = set(ctx.transport.caps())
     match = live.match()
     ours = sorted(i for i in live.wiphys() if live.ours(i))
     out = []
     for m in ctx.manifest.catalog['methods']:
-        if safety is not None and m['x-safety'] != safety:
-            continue
         need = m['x-privilege']
         reason = None
         if need in CAPS and need not in caps:
@@ -81,8 +79,18 @@ def ops_list(ctx, available_only=False, safety=None):
                 held = dict(m, **{'x-requires': _unconditional(m)})
                 ok, why = live.evaluate(held, {}, ours[0])
                 reason = None if ok else why
+        out.append((m, reason))
+    return out
+
+
+@op('ops.list')
+def ops_list(ctx, available_only=False, safety=None):
+    out = []
+    for m, reason in availability(ctx):
+        if safety is not None and m['x-safety'] != safety:
+            continue
         if available_only and reason is not None:
             continue
-        out.append({'name': m['name'], 'summary': m['summary'], 'safety': m['x-safety'], 'privilege': need,
-                    'available': reason is None, 'reason': reason})
+        out.append({'name': m['name'], 'summary': m['summary'], 'safety': m['x-safety'],
+                    'privilege': m['x-privilege'], 'available': reason is None, 'reason': reason})
     return {'ops': out}
