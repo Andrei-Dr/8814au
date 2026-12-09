@@ -84,11 +84,12 @@ BEGIN {
 	g_after["wxext"] = "\t\treturn -EINVAL;"
 	g_before["wxext"] = "\tparam = (struct ieee_param *)rtw_malloc(param_len);"
 	g_fn["apenc"] = "static int rtw_set_encryption(struct net_device *dev, struct ieee_param *param, u32 param_len)"
-	g_want("apenc", 1, "\tif (psta && strcmp(param->u.crypt.alg, \"WEP\") == 0) {")
+	# by the station's address, before the station is looked up: an unknown one would end the request with 0
+	g_want("apenc", 1, "\tif (strcmp(param->u.crypt.alg, \"WEP\") == 0 && !is_broadcast_mac_addr(param->sta_addr)) {")
 	g_want("apenc", 2, "\t\tret = -EINVAL;")
 	g_want("apenc", 3, "\t\tgoto exit;")
-	g_after["apenc"] = "\t\tpsta = rtw_get_stainfo_session(pstapriv, param->sta_addr, &sta_session);"
-	g_before["apenc"] = "\tif (strcmp(param->u.crypt.alg, \"WEP\") == 0 && (psta == NULL)) {"
+	g_after["apenc"] = "\tif (!rtw_key_len_covers(param->u.crypt.alg, param->u.crypt.key_len)) {"
+	g_before["apenc"] = "\t\tpsta = rtw_get_stainfo_session(pstapriv, param->sta_addr, &sta_session);"
 }
 
 $0 == fn["sta"] { site = "sta"; inb = 0; next }

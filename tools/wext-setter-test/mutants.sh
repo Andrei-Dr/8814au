@@ -181,6 +181,12 @@ mutant "AP keys: a WEP key given after the transmit key gets no entry" $L \
 mutant "AP keys: the group key gets no entry" $L \
 	's/\n\t\t\trtw_set_key\(padapter, psecuritypriv, param->u\.crypt\.idx, 1, _TRUE\);\n/\n/'
 
+# 802.1X dynamic WEP: a WEP key of one station is refused with -EINVAL before the station is looked up
+mutant "dynamic WEP: the AP's private ioctl looks the station up first (one not there ends with 0)" $L \
+	's/(\tif \(strcmp\(param->u\.crypt\.alg, "WEP"\) == 0 && )!is_broadcast_mac_addr\(param->sta_addr\)\) \{/${1}psta) {/'
+mutant "dynamic WEP: the AP's private ioctl refuses it with -EOPNOTSUPP" $L \
+	's/(\tif \(strcmp\(param->u\.crypt\.alg, "WEP"\) == 0 && !is_broadcast_mac_addr\(param->sta_addr\)\) \{\n\t\tret = )-EINVAL;/$1-EOPNOTSUPP;/'
+
 echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"
 [ "$fail" -eq 0 ]

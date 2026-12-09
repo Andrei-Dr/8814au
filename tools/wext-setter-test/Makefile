@@ -91,7 +91,7 @@ setters_defs.h: $(DEF_HDRS) $(INC)/wlan_bssdef.h $(INC)/rtw_pwrctrl.h $(INC)/iee
 	done
 
 # The handlers, cut out of their source files whole.
-setters_extract.h: $(OSDEP)/ioctl_linux.c $(OSDEP)/mlme_linux.c $(INC)/rtw_security.h $(CORE)/rtw_security.c \
+setters_extract.h: $(OSDEP)/ioctl_linux.c $(OSDEP)/mlme_linux.c $(INC)/rtw_security.h $(INC)/ieee80211.h $(CORE)/rtw_security.c \
 		$(CORE)/rtw_mlme.c Makefile
 	: > $@
 	@for f in '^static inline u32 rtw_wep_key_len[(]' "$(INC)/rtw_security.h" \
@@ -104,6 +104,7 @@ setters_extract.h: $(OSDEP)/ioctl_linux.c $(OSDEP)/mlme_linux.c $(INC)/rtw_secur
 	          '^static inline bool rtw_shared_key_tx_in_use[(]' "$(INC)/rtw_security.h" \
 	          '^static inline bool rtw_cipher_rsn[(]' "$(INC)/rtw_security.h" \
 	          '^static inline bool rtw_wep_key_add_refused[(]' "$(INC)/rtw_security.h" \
+	          '^static inline int is_broadcast_mac_addr[(]' "$(INC)/ieee80211.h" \
 	          '^void rtw_shared_key_remove[(]' "$(CORE)/rtw_security.c" \
 	          '^u8 rtw_shared_key_cam_cipher[(]' "$(CORE)/rtw_security.c" \
 	          '^int rtw_shared_key_delete[(]' "$(CORE)/rtw_mlme.c" \

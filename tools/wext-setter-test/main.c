@@ -14,7 +14,8 @@
  *   enc     rtw_wx_set_enc() with a key index past the four keys
  *   setenc  rtw_set_encryption() (the legacy hostapd interface): the clear of
  *           a default key takes it out of the table and the CAM; the key a
- *           BSS that is up transmits with, and its ciphers, stay
+ *           BSS that is up transmits with, and its ciphers, stay; a WEP key
+ *           of one station is refused, a station that is not there too
  *   scan    the WPS elements a scanned network's event hands out
  *
  * A request the handler refuses writes no setting and begins none: the
@@ -477,13 +478,16 @@ static void test_enc(void)
 	}
 }
 
-/* the legacy hostapd interface's set-key request for a default key (broadcast address) */
-static int set_key(const char *alg, u8 idx, u8 set_tx, const char *key, u16 key_len)
+/* the legacy hostapd interface's set-key request for station sta (NULL: a default key, broadcast address) */
+static int set_key_sta(const u8 *sta, const char *alg, u8 idx, u8 set_tx, const char *key, u16 key_len)
 {
 	struct ieee_param *p = calloc(1, sizeof(*p) + key_len);
 	int ret;
 
-	memset(p->sta_addr, 0xff, ETH_ALEN);
+	if (sta)
+		memcpy(p->sta_addr, sta, ETH_ALEN);
+	else
+		memset(p->sta_addr, 0xff, ETH_ALEN);
 	snprintf((char *)p->u.crypt.alg, sizeof(p->u.crypt.alg), "%s", alg);
 	p->u.crypt.idx = idx;
 	p->u.crypt.set_tx = set_tx;
@@ -492,6 +496,11 @@ static int set_key(const char *alg, u8 idx, u8 set_tx, const char *key, u16 key_
 	ret = rtw_set_encryption(&t_dev, p, sizeof(*p) + key_len);
 	free(p);
 	return ret;
+}
+
+static int set_key(const char *alg, u8 idx, u8 set_tx, const char *key, u16 key_len)
+{
+	return set_key_sta(NULL, alg, idx, set_tx, key, key_len);
 }
 
 /* key ID idx holds no WEP key: no length, no bytes, out of the mask of keys to restore */
@@ -527,6 +536,27 @@ static _adapter *wep_ap(bool up)
 static void test_setenc(void)
 {
 	u8 i;
+
+	/*
+	 * 802.1X dynamic WEP is not supported: a WEP key of one station is
+	 * refused with -EINVAL before the station is looked up, so a station
+	 * that is not there (the shim finds none) is refused too, not answered
+	 * 0; nothing is written and no setting begun. Up or not.
+	 */
+	for (i = 0; i < 2; i++) {
+		static const u8 sta[ETH_ALEN] = { 0x00, 0x11, 0x22, 0x33, 0x44, 0x55 };
+		_adapter *a = fresh();
+		struct snap s;
+		int ret;
+
+		set_fwstate(&a->mlmepriv, WIFI_AP_STATE);
+		a->mlmeextpriv.bstart_bss = i;
+		snap(a, &s);
+		ret = set_key_sta(sta, "WEP", 0, 1, "abcde", 5);
+		CHECK(ret == -EINVAL, "a WEP key of one station (BSS %s) is answered %d", i ? "up" : "not up", ret);
+		CHECK(unchanged(a, &s) && a->set_key_calls == 0 && a->cam_removes == 0,
+		      "the refused WEP key of one station changed something");
+	}
 
 	/*
 	 * A BSS about to start: hostapd clears key IDs 0-3 one request at a

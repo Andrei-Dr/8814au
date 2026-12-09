@@ -228,13 +228,17 @@ mutant "dynamic WEP: WEXT takes a WEP key of one station" $L \
 mutant "dynamic WEP: WEXT refuses a group WEP key too" $L \
 	's/\tif \(pext->alg == IW_ENCODE_ALG_WEP && !\(pext->ext_flags & IW_ENCODE_EXT_GROUP_KEY\) &&/\tif (pext->alg == IW_ENCODE_ALG_WEP \&\&/'
 mutant "dynamic WEP: the AP's private ioctl takes a WEP key of one station" $L \
-	's/\tif \(psta && strcmp\(param->u\.crypt\.alg, "WEP"\) == 0\) \{\n\t\tret = -EINVAL;\n\t\tgoto exit;\n\t\}\n//'
+	's/\tif \(strcmp\(param->u\.crypt\.alg, "WEP"\) == 0 && !is_broadcast_mac_addr\(param->sta_addr\)\) \{\n\t\tret = -EINVAL;\n\t\tgoto exit;\n\t\}\n//'
+mutant "dynamic WEP: the AP's private ioctl refuses static WEP too" $L \
+	's/\tif \(strcmp\(param->u\.crypt\.alg, "WEP"\) == 0 && !is_broadcast_mac_addr\(param->sta_addr\)\) \{/\tif (strcmp(param->u.crypt.alg, "WEP") == 0) {/'
+mutant "dynamic WEP: the AP's private ioctl refuses it after the station lookup (an unknown station ends with 0)" $L \
+	's/(\tif \(strcmp\(param->u\.crypt\.alg, "WEP"\) == 0 && !is_broadcast_mac_addr\(param->sta_addr\)\) \{\n\t\tret = -EINVAL;\n\t\tgoto exit;\n\t\}\n\n)((?:.*\n)*?\t\tpsta = rtw_get_stainfo_session\(pstapriv, param->sta_addr, &sta_session\);\n(?:.*\n)*?\t\t\}\n\t\}\n)/$2$1/'
 mutant "dynamic WEP: cfg80211 refuses it with -EOPNOTSUPP (a WEXT client falls back to SIOCSIWENCODE)" $O \
 	's/(\tif \(strcmp\(alg_name, "WEP"\) == 0 && param->u\.crypt\.set_tx == 1\) \{\n\t\tret = )-EINVAL;/$1-EOPNOTSUPP;/'
 mutant "dynamic WEP: WEXT refuses it with -EOPNOTSUPP (the client falls back to SIOCSIWENCODE)" $L \
 	's/(\t    !is_broadcast_mac_addr\(\(u8 \*\)pext->addr\.sa_data\) && !is_zero_mac_addr\(\(u8 \*\)pext->addr\.sa_data\)\)\n\t\treturn )-EINVAL;/$1-EOPNOTSUPP;/'
 mutant "dynamic WEP: the AP's private ioctl refuses it with -EOPNOTSUPP" $L \
-	's/(\tif \(psta && strcmp\(param->u\.crypt\.alg, "WEP"\) == 0\) \{\n\t\tret = )-EINVAL;/$1-EOPNOTSUPP;/'
+	's/(\tif \(strcmp\(param->u\.crypt\.alg, "WEP"\) == 0 && !is_broadcast_mac_addr\(param->sta_addr\)\) \{\n\t\tret = )-EINVAL;/$1-EOPNOTSUPP;/'
 
 echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"

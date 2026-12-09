@@ -7104,6 +7104,18 @@ static int rtw_set_encryption(struct net_device *dev, struct ieee_param *param, 
 		goto exit;
 	}
 
+	/*
+	 * 802.1X dynamic WEP is not supported: a WEP key of one station (its
+	 * address, not the broadcast one) is refused, not dropped with an answer
+	 * of 0. Before the station is looked up: one that is not there would end
+	 * the request with 0 below. -EINVAL, as the station's refusals: no
+	 * client takes it for "try another request".
+	 */
+	if (strcmp(param->u.crypt.alg, "WEP") == 0 && !is_broadcast_mac_addr(param->sta_addr)) {
+		ret = -EINVAL;
+		goto exit;
+	}
+
 	if (param->sta_addr[0] == 0xff && param->sta_addr[1] == 0xff &&
 	    param->sta_addr[2] == 0xff && param->sta_addr[3] == 0xff &&
 	    param->sta_addr[4] == 0xff && param->sta_addr[5] == 0xff) {
@@ -7118,16 +7130,6 @@ static int rtw_set_encryption(struct net_device *dev, struct ieee_param *param, 
 			RTW_INFO("rtw_set_encryption(), sta has already been removed or never been added\n");
 			goto exit;
 		}
-	}
-
-	/*
-	 * 802.1X dynamic WEP is not supported: a WEP key of one station is
-	 * refused, not dropped with an answer of 0. -EINVAL, as the station's
-	 * refusals: no client takes it for "try another request".
-	 */
-	if (psta && strcmp(param->u.crypt.alg, "WEP") == 0) {
-		ret = -EINVAL;
-		goto exit;
 	}
 
 	/*
