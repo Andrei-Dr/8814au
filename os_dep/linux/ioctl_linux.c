@@ -8187,26 +8187,32 @@ static int rtw_wx_set_priv(struct net_device *dev,
 	if (dwrq->length == 0)
 		return -EINVAL;
 
+	/*
+	 * The request is the caller's bytes, with no NUL it has to end in, and
+	 * the reply is written over it: one byte more for the NUL that ends
+	 * both, and every reply bounded to the block.
+	 */
 	len = dwrq->length;
-	ext = rtw_vmalloc(len);
+	ext = rtw_vmalloc(len + 1);
 	if (!ext)
 		return -ENOMEM;
 
 	if (copy_from_user(ext, dwrq->pointer, len)) {
-		rtw_vmfree(ext, len);
+		rtw_vmfree(ext, len + 1);
 		return -EFAULT;
 	}
+	ext[len] = '\0';
 
 
 
 #ifdef CONFIG_DEBUG_RTW_WX_SET_PRIV
-	ext_dbg = rtw_vmalloc(len);
+	ext_dbg = rtw_vmalloc(len + 1);
 	if (!ext_dbg) {
-		rtw_vmfree(ext, len);
+		rtw_vmfree(ext, len + 1);
 		return -ENOMEM;
 	}
 
-	_rtw_memcpy(ext_dbg, ext, len);
+	_rtw_memcpy(ext_dbg, ext, len + 1);
 #endif
 
 	/* added for wps2.0 @20110524 */
@@ -8269,27 +8275,30 @@ static int rtw_wx_set_priv(struct net_device *dev,
 		struct	wlan_network	*pcur_network = &pmlmepriv->cur_network;
 
 		if (check_fwstate(pmlmepriv, _FW_LINKED) == _TRUE)
-			sprintf(ext, "%s rssi %d", pcur_network->network.Ssid.Ssid, padapter->recvpriv.rssi);
+			snprintf(ext, len + 1, "%.*s rssi %d",
+				 (int)rtw_min(pcur_network->network.Ssid.SsidLength,
+					      sizeof(pcur_network->network.Ssid.Ssid)),
+				 pcur_network->network.Ssid.Ssid, padapter->recvpriv.rssi);
 		else
-			sprintf(ext, "OK");
+			snprintf(ext, len + 1, "OK");
 	}
 		break;
 	case ANDROID_WIFI_CMD_LINKSPEED: {
 		u16 mbps = rtw_get_cur_max_rate(padapter) / 10;
-		sprintf(ext, "LINKSPEED %d", mbps);
+		snprintf(ext, len + 1, "LINKSPEED %d", mbps);
 	}
 		break;
 	case ANDROID_WIFI_CMD_MACADDR:
-		sprintf(ext, "MACADDR = " MAC_FMT, MAC_ARG(dev->dev_addr));
+		snprintf(ext, len + 1, "MACADDR = " MAC_FMT, MAC_ARG(dev->dev_addr));
 		break;
 	case ANDROID_WIFI_CMD_SCAN_ACTIVE: {
 		/* rtw_set_scan_mode(padapter, SCAN_ACTIVE); */
-		sprintf(ext, "OK");
+		snprintf(ext, len + 1, "OK");
 	}
 		break;
 	case ANDROID_WIFI_CMD_SCAN_PASSIVE: {
 		/* rtw_set_scan_mode(padapter, SCAN_PASSIVE); */
-		sprintf(ext, "OK");
+		snprintf(ext, len + 1, "OK");
 	}
 		break;
 
@@ -8297,7 +8306,7 @@ static int rtw_wx_set_priv(struct net_device *dev,
 		char country_code[10] = "";
 		sscanf(ext, "%*s %9s", country_code);
 		rtw_set_country(padapter, country_code);
-		sprintf(ext, "OK");
+		snprintf(ext, len + 1, "OK");
 	}
 		break;
 	default:
@@ -8306,7 +8315,7 @@ static int rtw_wx_set_priv(struct net_device *dev,
 			dev->name, ext_dbg);
 		#endif
 
-		sprintf(ext, "OK");
+		snprintf(ext, len + 1, "OK");
 
 	}
 
@@ -8322,9 +8331,9 @@ static int rtw_wx_set_priv(struct net_device *dev,
 
 FREE_EXT:
 
-	rtw_vmfree(ext, len);
+	rtw_vmfree(ext, len + 1);
 	#ifdef CONFIG_DEBUG_RTW_WX_SET_PRIV
-	rtw_vmfree(ext_dbg, len);
+	rtw_vmfree(ext_dbg, len + 1);
 	#endif
 
 	/* RTW_INFO("rtw_wx_set_priv: (SIOCSIWPRIV) %s ret=%d\n",  */
