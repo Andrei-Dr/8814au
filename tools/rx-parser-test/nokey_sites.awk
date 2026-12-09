@@ -15,9 +15,13 @@
 # rtw_joinbss_update_stainfo() and rtw_ft_update_stainfo(): installed is
 # stored 0, then smp_wmb(), then rx_key is zeroed, and the key with it. One
 # memset of rx_key does not order the two.
-# rtw_joinbss_update_stainfo() shuts the 802.1X port of the new association
-# before update_sta_info() marks the entry as linked, the mark a frame's
-# binding asks for first: an entry that was just allocated has its port open.
+# The same two shut the 802.1X port of the new association, give the entry
+# the BSS's cipher and zero the key TX reads (the entry's own bytes and the
+# two TKIP MIC keys) in one hold of tx_key_lock, the lock a frame's port and
+# key are read under (update_attrib_sec_info()): no frame is bound to the
+# open port with the zeroes. And rtw_joinbss_update_stainfo() does it before
+# update_sta_info() marks the entry as linked, the mark a frame's binding
+# asks for first: an entry that was just allocated has its port open.
 #
 # rtw_rx_key_install_sta() (core/rtw_recv.c): the cipher it read in the
 # entry counts for none when the caller brings no key, before the replay
@@ -148,10 +152,24 @@ fn == "join" {
 		else
 			zeroed = 1
 	}
-	# the port of the new association is shut before the entry is marked as linked
-	if (t == "psta->ieee8021x_blocked = _TRUE;") {
-		if (prev != "if (padapter->securitypriv.wps_ie_len != 0) {")
+	# the port, the cipher and the key TX reads: five stores in one hold of tx_key_lock
+	if (t == "spin_lock_irqsave(&psta->sta_xmitpriv.tx_key_lock, flags);")
+		lk = 1
+	else if (t == "spin_unlock_irqrestore(&psta->sta_xmitpriv.tx_key_lock, flags);") {
+		if (lk && pk == 5)
 			shut = 1
+		lk = 0
+	} else if (t == "psta->ieee8021x_blocked = _TRUE;") {
+		if (lk)
+			pk++
+		else if (prev != "if (padapter->securitypriv.wps_ie_len != 0) {")
+			bad("a join shuts the port of a new 802.1X association outside tx_key_lock")
+	} else if (t == "psta->dot118021XPrivacy = padapter->securitypriv.dot11PrivacyAlgrthm;" \
+		   || t ~ /^_rtw_memset\(\(u8 \*\)&psta->(dot118021x_UncstKey|dot11tkiprxmickey|dot11tkiptxmickey), 0, sizeof\(union Keytype\)\);$/) {
+		if (lk)
+			pk++
+		else
+			bad("a join gives the entry its cipher or zeroes its key outside tx_key_lock, the lock a frame's port and key are read under")
 	} else if (t == "update_sta_info(padapter, psta);") {
 		if (!shut)
 			bad("a join marks the entry as linked before the port of a new 802.1X association is shut")
@@ -162,15 +180,17 @@ fn == "join" {
 	if ($0 == "}") {
 		if (zeroed)
 			joins++
+		if (shut)
+			locked++
 		fn = ""
 	}
 	next
 }
 
 END {
-	if (ordered != 1) {
-		printf "FAIL nokey-sites: %d of 1 join shuts the port of the new association before the entry is marked as linked\n", \
-			ordered > "/dev/stderr"
+	if (locked != 2 || ordered != 1) {
+		printf "FAIL nokey-sites: %d of 2 joins shut the port and zero the key TX reads in one hold of tx_key_lock, %d of 1 does it before the entry is marked as linked\n", \
+			locked, ordered > "/dev/stderr"
 		failed = 1
 	}
 	if (!helpers["ready"] || !helpers["kept"] || decs != 2 || joins != 2 || insts != 1) {

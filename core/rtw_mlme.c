@@ -2070,6 +2070,7 @@ static struct sta_info *rtw_joinbss_update_stainfo(_adapter *padapter, struct wl
 			u8 *ie;
 			sint ie_len;
 			u8 mfp_opt = MFP_NO;
+			unsigned long flags;
 
 			padapter->securitypriv.binstallGrpkey = _FALSE;
 			padapter->securitypriv.busetkipkey = _FALSE;
@@ -2093,12 +2094,22 @@ static struct sta_info *rtw_joinbss_update_stainfo(_adapter *padapter, struct wl
 					psta->flags |= WLAN_STA_MFP;
 			}
 
+			/*
+			 * The port, the cipher and the key bytes in one hold of
+			 * tx_key_lock, the lock a frame's port and key are read
+			 * under (update_attrib_sec_info()): a frame is bound to
+			 * the entry as the last association left it, or refused
+			 * at the shut port, never to the open port with the
+			 * zeroes.
+			 */
+			spin_lock_irqsave(&psta->sta_xmitpriv.tx_key_lock, flags);
 			psta->ieee8021x_blocked = _TRUE;
 			psta->dot118021XPrivacy = padapter->securitypriv.dot11PrivacyAlgrthm;
 
 			_rtw_memset((u8 *)&psta->dot118021x_UncstKey, 0, sizeof(union Keytype));
 			_rtw_memset((u8 *)&psta->dot11tkiprxmickey, 0, sizeof(union Keytype));
 			_rtw_memset((u8 *)&psta->dot11tkiptxmickey, 0, sizeof(union Keytype));
+			spin_unlock_irqrestore(&psta->sta_xmitpriv.tx_key_lock, flags);
 		}
 
 		update_sta_info(padapter, psta);
@@ -2723,6 +2734,7 @@ void rtw_ft_update_stainfo(_adapter *padapter, WLAN_BSSID_EX *pnetwork)
 {
 	struct sta_priv		*pstapriv = &padapter->stapriv;
 	struct sta_info		*psta = NULL;
+	unsigned long flags;
 
 	psta = rtw_get_stainfo(pstapriv, pnetwork->MacAddress);
 	if (psta == NULL)
@@ -2742,12 +2754,15 @@ void rtw_ft_update_stainfo(_adapter *padapter, WLAN_BSSID_EX *pnetwork)
 		_rtw_memset(&psta->rx_key, 0, sizeof(psta->rx_key));
 		_rtw_memset(padapter->securitypriv.grp_rx_key, 0, sizeof(padapter->securitypriv.grp_rx_key));
 
+		/* in one hold of tx_key_lock: see rtw_joinbss_update_stainfo() */
+		spin_lock_irqsave(&psta->sta_xmitpriv.tx_key_lock, flags);
 		psta->ieee8021x_blocked = _TRUE;
 		psta->dot118021XPrivacy = padapter->securitypriv.dot11PrivacyAlgrthm;
 
 		_rtw_memset((u8 *)&psta->dot118021x_UncstKey, 0, sizeof(union Keytype));
 		_rtw_memset((u8 *)&psta->dot11tkiprxmickey, 0, sizeof(union Keytype));
 		_rtw_memset((u8 *)&psta->dot11tkiptxmickey, 0, sizeof(union Keytype));
+		spin_unlock_irqrestore(&psta->sta_xmitpriv.tx_key_lock, flags);
 	}
 
 }

@@ -1155,6 +1155,14 @@ mutant "no key: a fast transition zeroes rx_key, installed and the key in one me
 	's/\n\t\t\/\* no key in place before its bytes go[^\n]*\n\t\tWRITE_ONCE\(psta->rx_key\.installed, 0\);\n\t\tsmp_wmb\(\);\n/\n/'
 mutant "no key: a join stores installed behind the memset that zeroes the key" rtw_mlme.c \
 	's/(\n\t\t\tWRITE_ONCE\(psta->rx_key\.installed, 0\);\n\t\t\tsmp_wmb\(\);\n)(\t\t\t_rtw_memset\(&psta->rx_key, 0, sizeof\(psta->rx_key\)\);\n)/\n$2$1/'
+mutant "join: the port is shut and the key TX reads zeroed outside the key lock" rtw_mlme.c \
+	's/\n\t\t\tspin_lock_irqsave\(&psta->sta_xmitpriv\.tx_key_lock, flags\);\n/\n/; s/\n\t\t\tspin_unlock_irqrestore\(&psta->sta_xmitpriv\.tx_key_lock, flags\);\n/\n/'
+mutant "join: a fast transition shuts the port and zeroes the key TX reads outside the key lock" rtw_mlme.c \
+	's/\n\t\tspin_lock_irqsave\(&psta->sta_xmitpriv\.tx_key_lock, flags\);\n/\n/; s/\n\t\tspin_unlock_irqrestore\(&psta->sta_xmitpriv\.tx_key_lock, flags\);\n/\n/'
+mutant "join: the key lock is let go before the key TX reads is zeroed" rtw_mlme.c \
+	's/(\n\t\t\tpsta->dot118021XPrivacy = padapter->securitypriv\.dot11PrivacyAlgrthm;\n)(\n(?:\t\t\t_rtw_memset\(\(u8 \*\)&psta->[^\n]*\n){3})(\t\t\tspin_unlock_irqrestore\(&psta->sta_xmitpriv\.tx_key_lock, flags\);\n)/$1$3$2/'
+mutant "join: the port is shut before the key lock is taken" rtw_mlme.c \
+	's/(\n\t\t\tspin_lock_irqsave\(&psta->sta_xmitpriv\.tx_key_lock, flags\);\n)(\t\t\tpsta->ieee8021x_blocked = _TRUE;\n)/\n$2$1/'
 mutant "join: the entry is marked as linked before the port of the new association is shut" rtw_mlme.c \
 	's/(\t\tpsta->cmn\.aid  = pnetwork->join_res;\n)(.*?)(\t\tupdate_sta_info\(padapter, psta\);\n\n)/$1$3$2/s'
 site_mutant "no key: a station's none hands RX the BSS cipher over the bytes in place" $C \
