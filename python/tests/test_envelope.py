@@ -107,7 +107,7 @@ def test_the_registry_is_the_catalog_minus_what_is_pending():
     assert set(ops.REGISTRY.ops) == set(M.methods) - pending
 
 
-CALL_PATH = ('/sys/module/8814au/version', '/sys/module/8814au/srcversion', '/sys/module/8814au/parameters/rtw_api',
+CALL_PATH = (fake.SYS_MODULE + '/version', fake.SYS_MODULE + '/srcversion', fake.SYS_MODULE + '/parameters/rtw_api',
              '/proc/self/status')
 READS = [('driver.identity', {}), ('driver.doctor', {}), ('ops.list', {}), ('manifest.get', {}), ('adapter.list', {}),
          ('adapter.capabilities', {'adapter': 'phy0'}), ('iface.list', {}), ('iface.info', {'ifname': 'wlan0'}),

@@ -25,6 +25,8 @@ _M = load()
 IFTYPE = dict((n[len('NL80211_IFTYPE_'):].lower(), v) for n, v in _M.enums['nl80211_iftype']
               if n.startswith('NL80211_IFTYPE_'))
 REC = recorded.Recordings(_M)
+# the module's sysfs directory, under the name its build gives it (api/params.json module)
+SYS_MODULE = '/sys/module/' + _M.params['module']['name']
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'owed.json'), encoding='utf-8') as _f:
     OWED = frozenset(x['id'] for x in json.load(_f)['owed'])
 
@@ -54,11 +56,11 @@ def world(rtw_api=_M.rtw_api, with_vif=False, caps=('CAP_NET_ADMIN', 'CAP_NET_RA
     w = {
         'caps': set(caps),
         'files': {
-            '/sys/module/8814au/version': 'v5.8.5.1_35583.20191029\n',
-            '/sys/module/8814au/srcversion': '0123456789ABCDEF0123456\n',
+            SYS_MODULE + '/version': 'v5.8.5.1_35583.20191029\n',
+            SYS_MODULE + '/srcversion': '0123456789ABCDEF0123456\n',
             '/proc/sys/kernel/osrelease': '6.1.21+\n',
             '/proc/sys/kernel/random/boot_id': '00000000-0000-4000-8000-000000000000\n',
-            '/sys/class/ieee80211/phy0/device/driver/module': '/sys/module/8814au',
+            '/sys/class/ieee80211/phy0/device/driver/module': SYS_MODULE,
             '/sys/class/ieee80211/phy0/device/driver': '/sys/bus/usb/drivers/rtl8814au',
             '/sys/class/ieee80211/phy1/device/driver/module': '/sys/module/other',
             '/sys/class/ieee80211/phy1/device/driver': '/sys/bus/usb/drivers/other',
@@ -68,9 +70,9 @@ def world(rtw_api=_M.rtw_api, with_vif=False, caps=('CAP_NET_ADMIN', 'CAP_NET_RA
             '/sys/class/ieee80211/phy0/device/../speed': '5000\n',
             '/sys/class/ieee80211/phy0/device/../busnum': '2\n',
             '/sys/class/ieee80211/phy0/device/../devnum': '3\n',
-            '/sys/module/8814au/parameters/rtw_inject_hold_us': '0\n',
-            '/sys/module/8814au/parameters/rtw_led_ctrl': '1\n',
-            '/sys/module/8814au/parameters/rtw_unknown_one': 'x\n',
+            SYS_MODULE + '/parameters/rtw_inject_hold_us': '0\n',
+            SYS_MODULE + '/parameters/rtw_led_ctrl': '1\n',
+            SYS_MODULE + '/parameters/rtw_unknown_one': 'x\n',
         },
         # this driver's wiphy is the recording; `edits` (wiphy_variant) change what a test needs changed
         'wiphys': {
@@ -87,7 +89,7 @@ def world(rtw_api=_M.rtw_api, with_vif=False, caps=('CAP_NET_ADMIN', 'CAP_NET_RA
     }
     w['ifaces']['wlan0']['iftype'] = IFTYPE[iftype]
     if rtw_api is not None:
-        w['files']['/sys/module/8814au/parameters/rtw_api'] = rtw_api + '\n'
+        w['files'][SYS_MODULE + '/parameters/rtw_api'] = rtw_api + '\n'
     if with_vif:
         w['ifaces']['mon0'] = {'ifindex': IFINDEX + 1, 'wiphy': WIPHY, 'iftype': 6, 'mac': '02:00:00:00:00:01',
                                'up': False, 'freq': None, 'width': None, 'center_freq1': None, 'fcsfail': False,

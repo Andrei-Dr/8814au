@@ -33,12 +33,24 @@ def test_identity_of_the_module_of_this_tree():
 
 def test_identity_without_the_module():
     w = fake.world()
-    w['files'] = {k: v for k, v in w['files'].items() if not k.startswith('/sys/module/8814au')}
+    w['files'] = {k: v for k, v in w['files'].items() if not k.startswith(fake.SYS_MODULE)}
     del w['wiphys'][fake.WIPHY]
     w['ifaces'] = {k: v for k, v in w['ifaces'].items() if v['wiphy'] != fake.WIPHY}
     r = valid(call('driver.identity', w=w))
     assert r['module'] == {'loaded': False, 'version': None, 'srcversion': None, 'rtw_api': None}
     assert r['match'] == 'not_loaded' and r['adapters'] == []
+
+
+def test_the_module_is_the_one_the_manifest_names(monkeypatch):
+    # the module's name is a fact of the build (api/params.json module), not of the SDK: a manifest that names
+    # another module finds neither this one's files nor its wiphy
+    monkeypatch.setattr(M, 'params', dict(M.params, module={'name': '8814au_other', 'override': None}))
+    r = valid(call('driver.identity', w=fake.world()))
+    assert r['module']['loaded'] is False and r['match'] == 'not_loaded' and r['adapters'] == []
+    env = call('iface.info', {'ifname': 'wlan0'}, w=fake.world())
+    assert env['error']['code'] == 'not_our_driver' and '8814au_other' in env['error']['message']
+    env = call('params.read', w=fake.world())
+    assert env['error']['code'] == 'not_found' and '/sys/module/8814au_other/parameters' in env['error']['message']
 
 
 def test_identity_of_a_module_without_rtw_api():

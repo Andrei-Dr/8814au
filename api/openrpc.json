@@ -8,7 +8,7 @@
   "x-envelope": {
     "ok": "{ok: true, op, api: {sdk, driver}, result, changed (set ops), previous (set ops), warnings: []}",
     "error": "{ok: false, op, api, error: {code, errno, errno_name, extack, message, hint, retryable, transport}}",
-    "call_path": "Before any op, the call path reads /sys/module/8814au/{version,srcversion,parameters/rtw_api} (which module, which API) and, for an op that needs a capability, /proc/self/status; each method's x-transport lists every other kernel call the op itself makes, reads included."
+    "call_path": "Before any op, the call path reads /sys/module/MODULE/{version,srcversion,parameters/rtw_api} (MODULE: the name api/params.json module gives the build) (which module, which API) and, for an op that needs a capability, /proc/self/status; each method's x-transport lists every other kernel call the op itself makes, reads included."
   },
   "x-gauges": {"fcsfail_if": "mon_fcsfail_if", "fcsfail_vif": "mon_fcsfail_vif"},
   "x-rtap": {"it_len": "header", "flags": "flags", "fcs_included": "flags", "fcs_ok": "flags", "wep": "flags", "frag": "flags",
@@ -35,7 +35,7 @@
       "params": [],
       "result": {"name": "identity", "schema": {"$ref": "#/components/schemas/Identity"}},
       "errors": [{"code": 4, "message": "unsupported"}, {"code": 5, "message": "invalid_argument"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 10, "message": "kernel"}],
-      "x-transport": [{"kind": "sysfs", "paths": ["/sys/module/8814au/{version,srcversion,parameters/rtw_api}", "/sys/class/ieee80211/*/device", "/sys/class/ieee80211/*/device/driver/module", "/sys/class/ieee80211/*/device/../idVendor", "/sys/class/ieee80211/*/device/../idProduct", "/sys/class/ieee80211/*/device/../bcdDevice", "/sys/class/ieee80211/*/device/../speed", "/sys/class/ieee80211/*/device/../busnum", "/sys/class/ieee80211/*/device/../devnum"]}, {"kind": "procfs", "paths": ["/proc/sys/kernel/osrelease"]}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_WIPHY", "attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"]}],
+      "x-transport": [{"kind": "sysfs", "paths": ["/sys/module/MODULE/{version,srcversion,parameters/rtw_api}", "/sys/class/ieee80211/*/device", "/sys/class/ieee80211/*/device/driver/module", "/sys/class/ieee80211/*/device/../idVendor", "/sys/class/ieee80211/*/device/../idProduct", "/sys/class/ieee80211/*/device/../bcdDevice", "/sys/class/ieee80211/*/device/../speed", "/sys/class/ieee80211/*/device/../busnum", "/sys/class/ieee80211/*/device/../devnum"]}, {"kind": "procfs", "paths": ["/proc/sys/kernel/osrelease"]}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_WIPHY", "attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"]}],
       "x-privilege": "none",
       "x-safety": "read",
       "x-idempotent": true,
@@ -49,7 +49,7 @@
       "params": [],
       "result": {"name": "doctor", "schema": {"$ref": "#/components/schemas/Doctor"}},
       "errors": [{"code": 4, "message": "unsupported"}, {"code": 5, "message": "invalid_argument"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 10, "message": "kernel"}],
-      "x-transport": [{"kind": "local"}, {"kind": "sysfs", "paths": ["/sys/module/8814au", "/sys/class/ieee80211/*/device/driver/module"]}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_WIPHY", "attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"]}, {"kind": "procfs", "paths": ["/proc/self/status"]}],
+      "x-transport": [{"kind": "local"}, {"kind": "sysfs", "paths": ["/sys/module/MODULE", "/sys/class/ieee80211/*/device/driver/module"]}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_WIPHY", "attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"]}, {"kind": "procfs", "paths": ["/proc/self/status"]}],
       "x-privilege": "none",
       "x-safety": "read",
       "x-idempotent": true,
@@ -166,7 +166,7 @@
       ],
       "result": {"name": "counters", "schema": {"$ref": "#/components/schemas/Counters"}},
       "errors": [{"code": 1, "message": "not_found"}, {"code": 2, "message": "not_our_driver"}, {"code": 4, "message": "unsupported"}, {"code": 5, "message": "invalid_argument"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 10, "message": "kernel"}],
-      "x-transport": [{"kind": "ethtool", "requests": ["ETHTOOL_GDRVINFO", "ETHTOOL_GSSET_INFO", "ETHTOOL_GSTRINGS", "ETHTOOL_GSTATS"]}, {"kind": "sysfs", "paths": ["/sys/module/8814au/srcversion", "/sys/class/ieee80211/*/device/driver/module", "/sys/class/ieee80211/*/device/../devnum"]}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_INTERFACE", "attrs": ["NL80211_ATTR_IFINDEX"]}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_WIPHY", "attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"]}, {"kind": "procfs", "paths": ["/proc/sys/kernel/random/boot_id"]}],
+      "x-transport": [{"kind": "ethtool", "requests": ["ETHTOOL_GDRVINFO", "ETHTOOL_GSSET_INFO", "ETHTOOL_GSTRINGS", "ETHTOOL_GSTATS"]}, {"kind": "sysfs", "paths": ["/sys/module/MODULE/srcversion", "/sys/class/ieee80211/*/device/driver/module", "/sys/class/ieee80211/*/device/../devnum"]}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_INTERFACE", "attrs": ["NL80211_ATTR_IFINDEX"]}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_WIPHY", "attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"]}, {"kind": "procfs", "paths": ["/proc/sys/kernel/random/boot_id"]}],
       "x-privilege": "none",
       "x-safety": "read",
       "x-idempotent": true,
@@ -176,13 +176,13 @@
     },
     {
       "name": "params.read",
-      "summary": "The module parameters of the loaded module as /sys/module/8814au/parameters shows them, with type, perm, live, read_after_load, default and text from the manifest.",
+      "summary": "The module parameters of the loaded module as /sys/module/MODULE/parameters shows them, with type, perm, live, read_after_load, default and text from the manifest.",
       "params": [
         {"name": "names", "required": false, "schema": {"type": "array", "items": {"type": "string"}}}
       ],
       "result": {"name": "params", "schema": {"$ref": "#/components/schemas/Params"}},
       "errors": [{"code": 1, "message": "not_found"}, {"code": 5, "message": "invalid_argument"}, {"code": 8, "message": "timeout"}, {"code": 10, "message": "kernel"}],
-      "x-transport": [{"kind": "sysfs", "paths": ["/sys/module/8814au/parameters/*", "/sys/module/8814au/parameters"]}],
+      "x-transport": [{"kind": "sysfs", "paths": ["/sys/module/MODULE/parameters/*", "/sys/module/MODULE/parameters"]}],
       "x-privilege": "none",
       "x-safety": "read",
       "x-idempotent": true,

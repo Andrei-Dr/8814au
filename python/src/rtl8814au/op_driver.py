@@ -2,6 +2,7 @@
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 """driver.identity and driver.doctor: the loaded module, its manifest, its adapters, and what this process may do."""
 from . import _capture
+from .discovery import module_name
 from .op_local import availability
 from .ops import CAPS, op
 
@@ -47,7 +48,8 @@ def driver_doctor(ctx):
     match = live.match()
     problems = []
     if not mod['loaded']:
-        problems.append('module 8814au is not loaded: load it (modprobe 8814au) to use the ops that need it')
+        problems.append('module {0} is not loaded: load it (modprobe {0}) to use the ops that need it'.format(
+            module_name(ctx.manifest)))
     elif match == 'absent':
         problems.append('the module reports no rtw_api: it is not a build of this tree, so counters and parameters '
                         'come unlabeled and ops whose needs it cannot prove are refused')
@@ -55,7 +57,7 @@ def driver_doctor(ctx):
         problems.append('the module was built from API %s, another MAJOR than this SDK\'s %s: writes are refused '
                         'in strict mode' % (mod['rtw_api'], ctx.manifest.rtw_api))
     if mod['loaded'] and not any(live.ours(i) for i in live.wiphys()):
-        problems.append('no adapter of module 8814au is present')
+        problems.append('no adapter of module %s is present' % module_name(ctx.manifest))
     for c in CAPS:
         if c not in caps:
             problems.append('this process lacks %s: the ops that need it are refused (run them with it, or as root)'

@@ -63,6 +63,6 @@ def test_params_of_a_module_without_rtw_api_are_unlabeled():
 
 def test_params_when_the_module_is_not_loaded():
     w = fake.world()
-    w['files'] = {k: v for k, v in w['files'].items() if not k.startswith('/sys/module/8814au')}
+    w['files'] = {k: v for k, v in w['files'].items() if not k.startswith(fake.SYS_MODULE)}
     env = call('params.read', w=w)
     assert env['ok'] is False and env['error']['code'] == 'not_found'

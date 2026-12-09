@@ -41,7 +41,7 @@ def test_doctor_names_what_is_wrong():
 
 def test_doctor_without_the_module():
     w = fake.world()
-    w['files'] = {k: v for k, v in w['files'].items() if not k.startswith('/sys/module/8814au')}
+    w['files'] = {k: v for k, v in w['files'].items() if not k.startswith(fake.SYS_MODULE)}
     del w['wiphys'][fake.WIPHY]
     w['ifaces'] = {k: v for k, v in w['ifaces'].items() if v['wiphy'] != fake.WIPHY}
     r = valid(call('driver.doctor', w=w))

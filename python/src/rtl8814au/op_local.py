@@ -2,12 +2,9 @@
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 """Ops answered from the manifest, the module's sysfs files and its wiphy: manifest.get, params.read, ops.list."""
 from . import __version__
-from .discovery import SYS_MODULE
+from .discovery import module_name, sys_module
 from .errors import Rtl8814auError
 from .ops import CAPS, NOT_BUILT, op
-
-PARAMS_DIR = SYS_MODULE + '/parameters'
-
 
 @op('manifest.get')
 def manifest_get(ctx, part='versions'):
@@ -20,10 +17,11 @@ def manifest_get(ctx, part='versions'):
 
 @op('params.read')
 def params_read(ctx, names=None):
-    live = ctx.transport.listdir(PARAMS_DIR)
+    params_dir = sys_module(ctx.manifest) + '/parameters'
+    live = ctx.transport.listdir(params_dir)
     if live is None:
-        raise Rtl8814auError('not_found', 'module 8814au is not loaded (no %s)' % PARAMS_DIR,
-                             hint='load the module; driver.identity shows what is loaded')
+        raise Rtl8814auError('not_found', 'module %s is not loaded (no %s)'
+                             % (module_name(ctx.manifest), params_dir), hint='load the module; driver.identity shows what is loaded')
     if names is not None:
         missing = sorted(set(names) - set(live))
         if missing:
@@ -38,7 +36,7 @@ def params_read(ctx, names=None):
     facts = dict((p['name'], p) for p in ctx.manifest.params['params']) if labeled else {}
     out = []
     for name in sorted(live):
-        value = ctx.transport.read('%s/%s' % (PARAMS_DIR, name))
+        value = ctx.transport.read('%s/%s' % (params_dir, name))
         entry = {'name': name, 'value': (value or '').rstrip('\n')}
         p = facts.get(name)
         if p is not None:
@@ -82,7 +80,7 @@ def availability(ctx):
                       'strict mode' % (live.module()['rtw_api'], ctx.manifest.rtw_api))
         elif m.get('x-requires'):
             if not ours:
-                reason = 'no adapter of module 8814au is present'
+                reason = 'no adapter of module %s is present' % module_name(ctx.manifest)
             else:
                 held = dict(m, **{'x-requires': _unconditional(m)})
                 ok, why = live.evaluate(held, {}, ours[0])

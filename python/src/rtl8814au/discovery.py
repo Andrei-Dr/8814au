@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 """L, the live module: what the loaded build reports about itself, read once per call.
 
-Identity from /sys/module/8814au, wiphys from a split GET_WIPHY dump merged
+Identity from /sys/module/<the manifest's module>, wiphys from a split GET_WIPHY dump merged
 per wiphy, interfaces from GET_INTERFACE, the driver of each wiphy from
 sysfs. evaluate() decides an op's x-requires against L and the manifest: the
 answer is (True, None) or (False, the reason), before anything is sent.
@@ -12,8 +12,15 @@ import re
 
 from .errors import Rtl8814auError
 
-MODULE = '8814au'
-SYS_MODULE = '/sys/module/' + MODULE
+
+
+def module_name(manifest):
+    """The name the module loads under, a fact of its build (api/params.json module, from the Makefile)."""
+    return manifest.params['module']['name']
+
+
+def sys_module(manifest):
+    return '/sys/module/' + module_name(manifest)
 
 
 def merge(a, b):
@@ -43,9 +50,10 @@ class Live(object):
     # identity
     def module(self):
         if self._module is None:
-            version = _strip(self.t.read(SYS_MODULE + '/version'))
-            src = _strip(self.t.read(SYS_MODULE + '/srcversion'))
-            api = _strip(self.t.read(SYS_MODULE + '/parameters/rtw_api'))
+            d = sys_module(self.m)
+            version = _strip(self.t.read(d + '/version'))
+            src = _strip(self.t.read(d + '/srcversion'))
+            api = _strip(self.t.read(d + '/parameters/rtw_api'))
             self._module = {'loaded': version is not None or src is not None, 'version': version,
                             'srcversion': src, 'rtw_api': api}
         return self._module
@@ -87,7 +95,7 @@ class Live(object):
 
     def ours(self, wiphy):
         w = self.wiphys().get(wiphy)
-        return bool(w) and self.phy_module(w.get('NL80211_ATTR_WIPHY_NAME')) == MODULE
+        return bool(w) and self.phy_module(w.get('NL80211_ATTR_WIPHY_NAME')) == module_name(self.m)
 
     def ifaces(self):
         if self._ifaces is None:
@@ -114,7 +122,7 @@ class Live(object):
             raise Rtl8814auError('not_found', 'no interface %s' % ifname,
                                  hint='iface.list shows the interfaces of this driver')
         if not self.ours(i['wiphy']):
-            raise Rtl8814auError('not_our_driver', '%s is not an interface of module %s' % (ifname, MODULE))
+            raise Rtl8814auError('not_our_driver', '%s is not an interface of module %s' % (ifname, module_name(self.m)))
         return i
 
     def role(self, ifname):
@@ -142,7 +150,7 @@ class Live(object):
         for idx, w in self.wiphys().items():
             if w.get('NL80211_ATTR_WIPHY_NAME') == ref:
                 if not self.ours(idx):
-                    raise Rtl8814auError('not_our_driver', '%s is not an adapter of module %s' % (ref, MODULE))
+                    raise Rtl8814auError('not_our_driver', '%s is not an adapter of module %s' % (ref, module_name(self.m)))
                 return idx
         return self.iface(ref)['wiphy']
 
@@ -194,7 +202,7 @@ class Live(object):
         return set(self.t.ethtool_stats(ifname)[0])
 
     def param_names(self):
-        return set(self.t.listdir(SYS_MODULE + '/parameters') or [])
+        return set(self.t.listdir(sys_module(self.m) + '/parameters') or [])
 
     # x-requires
     def evaluate(self, method, args, wiphy, ifname=None):
