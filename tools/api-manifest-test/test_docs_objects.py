@@ -93,6 +93,62 @@ class Calls(unittest.TestCase):
         self.assertTrue(p[0].startswith('g.md:4: the python block does not parse'), p)
 
 
+class Gaps(unittest.TestCase):
+    """The forms a reviewer showed C6 let through."""
+
+    def test_module_level_call_in_either_quote_style(self):
+        self.assertEqual(problems(block("rtl8814au.call('iface.nope', {})")),
+                         ['g.md:4: iface.nope is not an op of the catalog'])
+        self.assertEqual(problems(block("rtl8814au.call('iface.del', {'ifname': 'wlan0'})")),
+                         ["g.md:4: iface.del is disruptive: it needs allow=['disruptive'] (or dry_run=True)"])
+        self.assertEqual(problems(block("rtl8814au.call('iface.del', {'ifname': 'wlan0'}, allow=['disruptive'])",
+                                        "rtl8814au.call('iface.del', {'ifname': 'wlan0'}, dry_run=True)")), [])
+        self.assertEqual(problems(block("rtl8814au.call('iface.del', {'ifname': 'wlan0'}, allow='disruptive')")),
+                         ["g.md:4: rtl8814au.call takes allow as a list of class names, not a string"])
+
+    def test_client_call_checks_allow(self):
+        self.assertEqual(problems(block("rtl8814au.client().call('iface.del', {'ifname': 'wlan0'})")),
+                         ["g.md:4: iface.del is disruptive: it needs allow='disruptive' (or dry_run=True)"])
+        self.assertEqual(problems(block("rtl8814au.client().call('iface.del', {'ifname': 'wlan0'}, allow='disruptive')")),
+                         [])
+
+    def test_import_aliases(self):
+        self.assertEqual(problems(block('import rtl8814au as r', "r.Interface('wlan0').set_chan(1)")),
+                         ['g.md:5: Interface has no method set_chan'])
+        self.assertEqual(problems(block('from rtl8814au import Interface as I', "I('wlan0').set_chan(1)")),
+                         ['g.md:5: Interface has no method set_chan'])
+        self.assertEqual(problems(block('from rtl8814au import call', "call('iface.nope', {})")),
+                         ['g.md:5: iface.nope is not an op of the catalog'])
+
+    def test_an_element_of_a_discovery_list(self):
+        self.assertEqual(problems(block("rtl8814au.interfaces()[0].set_type('monitor')")),
+                         ["g.md:4: iface.set_type is disruptive: it needs allow='disruptive' (or dry_run=True)"])
+
+    def test_names_carry_across_the_blocks_of_one_file(self):
+        text = block("i = rtl8814au.Interface('wlan0')") + '\nMore text.\n\n```python\ni.set_chan(1)\n```\n'
+        self.assertEqual(problems(text), ['g.md:10: Interface has no method set_chan'])
+
+    def test_properties_and_fixed_methods(self):
+        self.assertEqual(problems(block("rtl8814au.Interface('wlan0').ifname()")),
+                         ['g.md:4: Interface.ifname is not a method'])
+        self.assertEqual(problems(block('rtl8814au.client().options()')), ['g.md:4: Client.options is not a method'])
+        self.assertEqual(problems(block("rtl8814au.client().interfaces('phy0', 'x')")),
+                         ['g.md:4: Client.interfaces takes at most 1 positional argument, not 2'])
+        self.assertEqual(problems(block("rtl8814au.client().adapters(1)")),
+                         ['g.md:4: Client.adapters takes at most 0 positional arguments, not 1'])
+        self.assertEqual(problems(block("rtl8814au.client().interfaces(adaptor='phy0')")),
+                         ['g.md:4: Client.interfaces takes no keyword adaptor'])
+
+    def test_inline_signature_notation_is_not_a_call(self):
+        self.assertEqual(problems("The form is `rtl8814au.call(op, args=None, *, dry_run=False, allow=())`.\n"), [])
+        p = problems("Broken: `Interface('wlan0').info(,)`.\n")
+        self.assertEqual(len(p), 1)
+        self.assertTrue(p[0].startswith('g.md:1: the python code does not parse'), p)
+
+    def test_an_option_given_as_a_variable_is_unchecked_not_a_crash(self):
+        self.assertEqual(problems(block("rtl8814au.Interface('wlan0').set_type('monitor', allow=cls)")), [])
+
+
 class Reference(unittest.TestCase):
     """docs/API.md and the op table show each op's object-API call and its tool, from objgen.binding."""
 
