@@ -10,7 +10,8 @@ code is 3. A row from another module would be evidence about the wrong build.
 
 Each case then runs through the SDK's call() and is checked against the
 kernel's own files. A row: op, case, verdict (pass, fail, skip, n/a, error),
-detail, module_sha, srcversion, rtw_api, kernel, duration_ms. Exit codes:
+detail, module_sha, srcversion, rtw_api, kernel, interpreter (sha256 of the
+python binary that ran it), python (its version), duration_ms. Exit codes:
 0 no case failed or erred, 1 a case failed or erred, 2 usage, 3 step
 zero. No external binary is called.
 """
@@ -18,14 +19,17 @@ import argparse
 import hashlib
 import importlib
 import json
+import os
 import pkgutil
+import platform
 import sys
 import time
 
 from .check import Ctx, Fail, NotApplicable, RealFS, Skip
 from .kernel import adapter_ifname
 
-COLUMNS = ('op', 'case', 'verdict', 'detail', 'module_sha', 'srcversion', 'rtw_api', 'kernel', 'duration_ms')
+COLUMNS = ('op', 'case', 'verdict', 'detail', 'module_sha', 'srcversion', 'rtw_api', 'kernel', 'interpreter', 'python',
+           'duration_ms')
 MODULE = 'sys/module/8814au'
 
 
@@ -39,6 +43,16 @@ def parse_args(argv):
     ap.add_argument('--ifname', help="the adapter's interface (default: the first interface of an 8814au adapter)")
     ap.add_argument('--only', help='comma-separated ops to run')
     return ap.parse_args(argv)
+
+
+def interpreter():
+    """(sha256 of the interpreter binary that runs this, its version): the row's interpreter columns."""
+    try:
+        with open(os.path.realpath(sys.executable), 'rb') as f:
+            sha = hashlib.sha256(f.read()).hexdigest()
+    except OSError:
+        sha = None
+    return sha, platform.python_version()
 
 
 def modinfo_srcversion(data):
@@ -147,9 +161,10 @@ def main(argv=None, call=None, root='/', modules=None, stdout=None, stderr=None,
     if not a.ifname:
         a.ifname = adapter_ifname(ident)
 
+    isha, pyver = interpreter()
     common = {'module_sha': module_sha, 'srcversion': loaded,
               'rtw_api': ident.read(MODULE + '/parameters/rtw_api'),
-              'kernel': ident.read('proc/sys/kernel/osrelease')}
+              'kernel': ident.read('proc/sys/kernel/osrelease'), 'interpreter': isha, 'python': pyver}
     bad = 0
     for mod in modules:
         if only is not None and mod.OP not in only:
