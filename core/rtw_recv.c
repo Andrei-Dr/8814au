@@ -4834,65 +4834,53 @@ static sint fill_radiotap_hdr(_adapter *padapter, union recv_frame *precvframe, 
 	const u8 *ta = rtw_rx_frame_ta(skb->data, skb->len);
 	u8 cur_ch = rtw_get_oper_ch(padapter);
 	struct rtw_rx_rtap rtap;
+	struct rtw_mon_ampdu_frame mf;
+	struct rtw_mon_ampdu_out mo;
 	u8 hdr_buf[RTW_RX_RTAP_MAX_LEN];
 	unsigned int rt_len;
 	u8 *ptr;
 
 	_rtw_memset(&rtap, 0, sizeof(rtap));
+	_rtw_memset(&mf, 0, sizeof(mf));
 
 	/*
 	 * Bandwidth and signal come from the PHY status, which only the first
-	 * MPDU of a PPDU carries; reuse it for the rest of the same A-MPDU and
-	 * leave the fields out when nothing reported them. An MPDU belongs to the
-	 * cached PPDU only if transmitter, channel, rate and the PPDU's scrambler
-	 * seed all match, so the rest of an A-MPDU whose first MPDU was lost does
-	 * not inherit the previous A-MPDU's fields.
+	 * MPDU of a PPDU carries. Which frames get them, the frame's own or
+	 * the ones its A-MPDU's first MPDU measured, is the rule of
+	 * rtw_mon_ampdu.h; a frame it gives none goes out without the fields.
 	 */
-	if (pattrib->physt && pattrib->bw < CHANNEL_WIDTH_MAX) {
-		rtap.have_bw = 1;
-		rtap.bw = pattrib->bw;
-		rtap.signal = pattrib->phy_info.recv_signal_power;
+	mf.physt = pattrib->physt ? 1 : 0;
+	mf.bw_known = pattrib->bw < CHANNEL_WIDTH_MAX;
+	mf.paggr = pattrib->paggr ? 1 : 0;
+	mf.ta = ta;
+	mf.ch = cur_ch;
+	mf.rate = pattrib->data_rate;
+	mf.scrambler = pattrib->scrambler;
+	if (mf.physt && mf.bw_known) {
+		mf.phy.bw = pattrib->bw;
+		mf.phy.signal = pattrib->phy_info.recv_signal_power;
 		/* per chain: only what a path measured (rtw_chain_signal.h) */
 		BUILD_BUG_ON(RTW_RX_RTAP_CHAINS != RTW_CHAIN_SIGNAL_NUM);
-		rtap.chain_mask = rtw_chain_signal_pick(pattrib->data_rate,
+		BUILD_BUG_ON(RTW_RX_RTAP_CHAINS != RTW_MON_AMPDU_CHAINS);
+		BUILD_BUG_ON(ETH_ALEN != RTW_MON_AMPDU_ALEN);
+		mf.phy.chain_mask = rtw_chain_signal_pick(pattrib->data_rate,
 			pHalData->odmpriv.rx_ant_status,
-			pattrib->phy_info.rx_pwr, rtap.chain_signal);
-		precvpriv->mon_ppdu_bw = rtap.bw;
-		precvpriv->mon_ppdu_signal = rtap.signal;
-		precvpriv->mon_ppdu_chain_mask = rtap.chain_mask;
-		_rtw_memcpy(precvpriv->mon_ppdu_chain_signal, rtap.chain_signal, RTW_RX_RTAP_CHAINS);
-		precvpriv->mon_ppdu_ch = cur_ch;
-		precvpriv->mon_ppdu_rate = pattrib->data_rate;
-		precvpriv->mon_ppdu_scrambler = pattrib->scrambler;
-		precvpriv->mon_ppdu_valid = pattrib->paggr && ta;
-		if (ta)
-			_rtw_memcpy(precvpriv->mon_ppdu_ta, ta, ETH_ALEN);
-		if (precvpriv->mon_ppdu_valid) {
-			/* first MPDU of a new A-MPDU */
-			precvpriv->mon_ampdu_ref++;
-			rtap.in_ampdu = 1;
-		}
-	} else if (!pattrib->physt && pattrib->paggr && precvpriv->mon_ppdu_valid
-		&& ta && precvpriv->mon_ppdu_ch == cur_ch
-		&& precvpriv->mon_ppdu_rate == pattrib->data_rate
-		&& precvpriv->mon_ppdu_scrambler == pattrib->scrambler
-		&& _rtw_memcmp(precvpriv->mon_ppdu_ta, ta, ETH_ALEN)) {
-		rtap.have_bw = 1;
-		rtap.in_ampdu = 1;
-		rtap.bw = precvpriv->mon_ppdu_bw;
-		rtap.signal = precvpriv->mon_ppdu_signal;
-		rtap.chain_mask = precvpriv->mon_ppdu_chain_mask;
-		_rtw_memcpy(rtap.chain_signal, precvpriv->mon_ppdu_chain_signal, RTW_RX_RTAP_CHAINS);
-	} else {
-		precvpriv->mon_ppdu_valid = 0;
+			pattrib->phy_info.rx_pwr, mf.phy.chain_signal);
 	}
+	rtw_mon_ampdu_step(&precvpriv->mon_ampdu, &mf, &mo);
+	rtap.have_bw = mo.have_phy;
+	rtap.in_ampdu = mo.in_ampdu;
+	rtap.bw = mo.phy.bw;
+	rtap.signal = mo.phy.signal;
+	rtap.chain_mask = mo.phy.chain_mask;
+	_rtw_memcpy(rtap.chain_signal, mo.phy.chain_signal, RTW_RX_RTAP_CHAINS);
 
 	/*
 	 * 0 dBm and up is not a received power: the CCK decode yields 0 for a
 	 * gain code it does not know. No value is better than that one.
 	 */
 	rtap.have_signal = rtap.have_bw && rtap.signal < 0;
-	rtap.ampdu_ref = precvpriv->mon_ampdu_ref;
+	rtap.ampdu_ref = mo.ref;
 	rtap.rate = pattrib->data_rate;
 
 	/* flags */

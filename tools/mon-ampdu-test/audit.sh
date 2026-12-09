@@ -1,0 +1,159 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
+#
+# Fail when the monitor delivery path stops using the rule of
+# include/rtw_mon_ampdu.h the way main.c tests it:
+#   1. fill_radiotap_hdr() describes the frame to the rule from the frame's
+#      own RX descriptor and PHY status: whether it has a PHY status, whether
+#      that gave a bandwidth, whether it is aggregated, its transmitter
+#      address, channel, rate and scrambler seed, and its own bandwidth and
+#      signal only when it has a PHY status with a bandwidth;
+#   2. it takes the frame through the rule once, with the interface's state,
+#      and the radiotap header takes bandwidth, signal, the per-chain signals,
+#      the A-MPDU mark and the A-MPDU reference from the rule's result and
+#      from nowhere else;
+#   3. the state has one writer: nothing else in the driver names it.
+#
+# Environment: ROOT (the driver source tree, default ../..), so that the
+# negative tests can run the audit on scratch trees.
+set -u
+LC_ALL=C
+export LC_ALL
+
+here=$(cd "$(dirname "$0")" && pwd) || exit 2
+
+audit() {
+	root=$1
+	bad=0
+	core=$root/core/rtw_recv.c
+	hdr=$root/include/rtw_recv.h
+
+	# 1. the frame, as the rule is told of it
+	awk '/^static sint fill_radiotap_hdr\(/ { p = 1 }
+	     p && /^\t_rtw_memset\(&mf, 0, sizeof\(mf\)\);$/ { z = NR }
+	     p && /^\tmf\.physt = pattrib->physt \? 1 : 0;$/ { a = NR }
+	     p && /^\tmf\.bw_known = pattrib->bw < CHANNEL_WIDTH_MAX;$/ { b = NR }
+	     p && /^\tmf\.paggr = pattrib->paggr \? 1 : 0;$/ { c = NR }
+	     p && /^\tmf\.ta = ta;$/ { d = NR }
+	     p && /^\tmf\.ch = cur_ch;$/ { e = NR }
+	     p && /^\tmf\.rate = pattrib->data_rate;$/ { f = NR }
+	     p && /^\tmf\.scrambler = pattrib->scrambler;$/ { g = NR }
+	     p && /^\tif \(mf\.physt && mf\.bw_known\) \{$/ { h = NR }
+	     p && /^\t\tmf\.phy\.bw = pattrib->bw;$/ { i = NR }
+	     p && /^\t\tmf\.phy\.signal = pattrib->phy_info\.recv_signal_power;$/ { j = NR }
+	     p && /^\t\tmf\.phy\.chain_mask = rtw_chain_signal_pick\(pattrib->data_rate,$/ { k = NR }
+	     p && /pattrib->phy_info\.rx_pwr, mf\.phy\.chain_signal\);$/ { l = NR }
+	     p && /rtw_mon_ampdu_step\(/ { s = NR }
+	     p && /mf\./ { n++ }
+	     p && /^}/ { exit }
+	     END { exit !(z && a > z && b == a + 1 && c == b + 1 && d == c + 1 && e == d + 1 && f == e + 1 && g == f + 1 &&
+			  h == g + 1 && i == h + 1 && j == i + 1 && k > j && l == k + 2 && s > l && n == 12) }' "$core" || {
+		echo "rtw_recv.c: fill_radiotap_hdr() must tell the rule of the frame from the frame's own descriptor and PHY status, and of its own bandwidth and signal only when it has them"
+		bad=1
+	}
+	n=$(awk '/^static sint fill_radiotap_hdr\(/ { p = 1 } p && /^\tconst u8 \*ta = rtw_rx_frame_ta\(skb->data, skb->len\);$/ { n++ } p && /^}/ { exit } END { print n + 0 }' "$core")
+	m=$(awk '/^static sint fill_radiotap_hdr\(/ { p = 1 } p && /^\tu8 cur_ch = rtw_get_oper_ch\(padapter\);$/ { n++ } p && /^}/ { exit } END { print n + 0 }' "$core")
+	[ "$n" = 1 ] && [ "$m" = 1 ] || {
+		echo "rtw_recv.c: fill_radiotap_hdr() must take the transmitter address from the frame and the channel from the adapter ($n, $m; want 1, 1)"
+		bad=1
+	}
+
+	# 2. one step, and what the radiotap header takes from it
+	awk '/^static sint fill_radiotap_hdr\(/ { p = 1 }
+	     p && /^\trtw_mon_ampdu_step\(&precvpriv->mon_ampdu, &mf, &mo\);$/ { s = NR; ns++ }
+	     p && /rtw_mon_ampdu_step\(/ { na++ }
+	     p && /^\trtap\.have_bw = mo\.have_phy;$/ { a = NR }
+	     p && /^\trtap\.in_ampdu = mo\.in_ampdu;$/ { b = NR }
+	     p && /^\trtap\.bw = mo\.phy\.bw;$/ { c = NR }
+	     p && /^\trtap\.signal = mo\.phy\.signal;$/ { d = NR }
+	     p && /^\trtap\.chain_mask = mo\.phy\.chain_mask;$/ { e = NR }
+	     p && /^\t_rtw_memcpy\(rtap\.chain_signal, mo\.phy\.chain_signal, RTW_RX_RTAP_CHAINS\);$/ { f = NR }
+	     p && /^\trtap\.have_signal = rtap\.have_bw && rtap\.signal < 0;$/ { g = NR }
+	     p && /^\trtap\.ampdu_ref = mo\.ref;$/ { h = NR }
+	     p && /rtap\.(have_bw|in_ampdu|bw|signal|chain_mask|chain_signal|have_signal|ampdu_ref)( =|,)/ { nw++ }
+	     p && /^}/ { exit }
+	     END { exit !(s && ns == 1 && na == 1 && a == s + 1 && b == a + 1 && c == b + 1 && d == c + 1 && e == d + 1 && f == e + 1 &&
+			  g > f && h == g + 1 && nw == 8) }' "$core" || {
+		echo "rtw_recv.c: fill_radiotap_hdr() must take the frame through rtw_mon_ampdu_step() once, with the interface's state, and give radiotap what the rule gave, from nowhere else"
+		bad=1
+	}
+	awk '/^static sint fill_radiotap_hdr\(/ { p = 1 }
+	     p && /BUILD_BUG_ON\(RTW_RX_RTAP_CHAINS != RTW_MON_AMPDU_CHAINS\);/ { a = NR }
+	     p && /BUILD_BUG_ON\(ETH_ALEN != RTW_MON_AMPDU_ALEN\);/ { b = NR }
+	     p && /^}/ { exit }
+	     END { exit !(a && b) }' "$core" || {
+		echo "rtw_recv.c: fill_radiotap_hdr() must hold the rule's sizes to radiotap's chains and to an address"
+		bad=1
+	}
+
+	# 3. one writer: every line of code in the driver that names the state
+	dirs=
+	for d in core os_dep hal include; do
+		[ -d "$root/$d" ] && dirs="$dirs $root/$d"
+	done
+	# shellcheck disable=SC2086
+	all=$(grep -rhE '\bmon_ampdu\b' $dirs); rc=$?
+	[ $rc -le 1 ] || {
+		echo "grep failed over the driver tree (rc $rc): the count of uses is not known"
+		return 1
+	}
+	n=$(printf '%s\n' "$all" | grep -Ev '^[[:space:]]*(/\*|\*)' | grep -Evc '^$|^	struct rtw_mon_ampdu mon_ampdu;$|^	rtw_mon_ampdu_step\(&precvpriv->mon_ampdu, &mf, &mo\);$')
+	k=$(grep -c '^	struct rtw_mon_ampdu mon_ampdu;$' "$hdr")
+	[ "$n" = 0 ] && [ "$k" = 1 ] || {
+		echo "the state (recv_priv.mon_ampdu) is used in $n place(s) the audit does not know, or is not a member of recv_priv once ($k)"
+		bad=1
+	}
+	return $bad
+}
+
+selftest() {
+	t=$(mktemp -d) || exit 2
+	trap 'rm -rf "$t"' EXIT
+	fail=0 total=0
+	src=$here/../..
+	files="core/rtw_recv.c include/rtw_recv.h os_dep/linux/recv_linux.c"
+	neg() { # neg <name> <file> <perl substitution>: the audit must fail on the changed tree
+		total=$((total + 1))
+		rm -rf "$t/core" "$t/include" "$t/os_dep"
+		for f in $files; do mkdir -p "$t/$(dirname "$f")" && cp "$src/$f" "$t/$f" || exit 2; done
+		perl -0pi -e "$3" "$t/$2"
+		if cmp -s "$src/$2" "$t/$2"; then
+			echo "STALE    $1: the pattern does not match $2"; fail=$((fail + 1)); return
+		fi
+		if audit "$t" >/dev/null 2>&1; then echo "SURVIVED $1"; fail=$((fail + 1)); fi
+	}
+	# the scratch copy itself must pass, or every negative test would look caught
+	for f in $files; do mkdir -p "$t/$(dirname "$f")" && cp "$src/$f" "$t/$f" || exit 2; done
+	audit "$t" >/dev/null 2>&1 || { echo "the unchanged scratch copy fails the audit"; exit 2; }
+	C=core/rtw_recv.c
+	neg "every frame is told to the rule as one with a PHY status" $C 's/\tmf\.physt = pattrib->physt \? 1 : 0;/\tmf.physt = 1;/'
+	neg "the bandwidth counts as known whatever the decode gave" $C 's/\tmf\.bw_known = pattrib->bw < CHANNEL_WIDTH_MAX;/\tmf.bw_known = 1;/'
+	neg "every frame is told to the rule as aggregated" $C 's/\tmf\.paggr = pattrib->paggr \? 1 : 0;/\tmf.paggr = 1;/'
+	neg "the rule is not told the transmitter address" $C 's/\tmf\.ta = ta;\n//'
+	neg "the rule is not told the channel" $C 's/\tmf\.ch = cur_ch;\n//'
+	neg "the rule is told the channel in place of the rate" $C 's/\tmf\.rate = pattrib->data_rate;/\tmf.rate = cur_ch;/'
+	neg "the rule is not told the scrambler seed" $C 's/\tmf\.scrambler = pattrib->scrambler;\n//'
+	neg "a frame without a PHY status is given a signal of its own" $C 's/\tif \(mf\.physt && mf\.bw_known\) \{\n(\t\tmf\.phy\.bw = pattrib->bw;)/\t{\n$1/'
+	neg "the frame is described on top of what the stack held" $C 's/\t_rtw_memset\(&mf, 0, sizeof\(mf\)\);\n//'
+	neg "the frame is not taken through the rule" $C 's/\trtw_mon_ampdu_step\(&precvpriv->mon_ampdu, &mf, &mo\);\n//'
+	neg "the frame is taken through the rule twice" $C 's/(\trtw_mon_ampdu_step\(&precvpriv->mon_ampdu, &mf, &mo\);\n)/$1$1/'
+	neg "the rule runs on the state of the primary adapter" $C 's/rtw_mon_ampdu_step\(&precvpriv->mon_ampdu, &mf, &mo\);/rtw_mon_ampdu_step(\&adapter_to_dvobj(padapter)->padapters[0]->recvpriv.mon_ampdu, \&mf, \&mo);/'
+	neg "radiotap takes the frame's own bandwidth, not the rule's" $C 's/\trtap\.bw = mo\.phy\.bw;/\trtap.bw = mf.phy.bw;/'
+	neg "radiotap takes the signal from the frame, rule or not" $C 's/\trtap\.signal = mo\.phy\.signal;/\trtap.signal = pattrib->phy_info.recv_signal_power;/'
+	neg "radiotap marks every frame as known" $C 's/\trtap\.have_bw = mo\.have_phy;/\trtap.have_bw = 1;/'
+	neg "radiotap marks every aggregated frame as part of an A-MPDU that was seen" $C 's/\trtap\.in_ampdu = mo\.in_ampdu;/\trtap.in_ampdu = mf.paggr;/'
+	neg "the per-chain signals are not taken from the rule" $C 's/\t_rtw_memcpy\(rtap\.chain_signal, mo\.phy\.chain_signal, RTW_RX_RTAP_CHAINS\);\n//'
+	neg "the chain mask is the frame's own" $C 's/\trtap\.chain_mask = mo\.phy\.chain_mask;/\trtap.chain_mask = mf.phy.chain_mask;/'
+	neg "the A-MPDU reference is read from the state, not from the rule's result" $C 's/\trtap\.ampdu_ref = mo\.ref;/\trtap.ampdu_ref = precvpriv->mon_ampdu.ref;/'
+	neg "a field of the rule is overwritten later in the function" $C 's/(\trtap\.rate = pattrib->data_rate;\n)/$1\trtap.signal = pattrib->phy_info.recv_signal_power;\n/'
+	neg "the state is reset from another function of rtw_recv.c" $C 's/(int recv_frame_monitor\(_adapter \*padapter, union recv_frame \*rframe\)\n\{\n)/$1\tpadapter->recvpriv.mon_ampdu.valid = 0;\n/'
+	neg "the state is written from another file" os_dep/linux/recv_linux.c 's/\A/static void elsewhere(struct recv_priv *precvpriv)\n{\n\tprecvpriv->mon_ampdu.valid = 0;\n}\n\n/'
+	neg "the sizes of the rule are not held to radiotap's" $C 's/\t\tBUILD_BUG_ON\(RTW_RX_RTAP_CHAINS != RTW_MON_AMPDU_CHAINS\);\n//'
+	echo "mon-ampdu-test: $((total - fail)) of $total negative tests fail the audit"
+	[ "$fail" -eq 0 ]
+}
+
+case ${1:-} in
+--selftest) selftest ;;
+*) audit "${ROOT:-$here/../..}" && echo "mon-ampdu-test: the monitor delivery path uses the rule, and nothing else writes its state" ;;
+esac

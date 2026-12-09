@@ -1,0 +1,109 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
+#
+# Proof that the test can fail: break the rule of rtw_mon_ampdu.h one way at
+# a time in a scratch copy, rebuild, and require the test run to fail. A
+# mutant that survives means that part of the rule is not tested; a pattern
+# that no longer matches the header is an error too, so this list cannot
+# silently rot.
+#
+# Each entry: name | perl substitution applied to the whole header.
+set -u
+cd "$(dirname "$0")" || exit 2
+inc=${INC:-../../include}
+host=${HOST:-../rx-parser-test}
+tmp=mutant.tmp
+fail=0 total=0
+
+run() {
+	make -s -C "$tmp" INC=. HOST=. WARN=-w mon_ampdu_test >"$tmp/build.log" 2>&1 &&
+		sh -c '"$0" >"$1" 2>&1' "$tmp/mon_ampdu_test" "$tmp/run.log" 2>/dev/null
+}
+
+fresh() {
+	rm -rf "$tmp" && mkdir -p "$tmp" && cp Makefile main.c "$inc"/rtw_mon_ampdu.h "$host"/rxparse_host.h "$tmp"/ || exit 2
+}
+
+mutant() {
+	name=$1 subst=$2
+	total=$((total + 1))
+	fresh
+	perl -0pi -e "$subst" "$tmp/rtw_mon_ampdu.h"
+	if cmp -s "$inc/rtw_mon_ampdu.h" "$tmp/rtw_mon_ampdu.h"; then
+		echo "STALE    $name: the pattern does not match rtw_mon_ampdu.h"
+		fail=$((fail + 1))
+		return
+	fi
+	if run; then
+		echo "SURVIVED $name"
+		fail=$((fail + 1))
+	else
+		echo "killed   $name"
+	fi
+}
+
+# the scratch copy itself must pass, or every mutant would look killed
+fresh
+if ! run; then
+	echo "the unchanged scratch copy fails (see $tmp/build.log, $tmp/run.log)"
+	exit 2
+fi
+
+mutant "a follower of another transmitter matches" \
+	's/ && rtw_mon_ampdu_ta_eq\(st->ta, f->ta\);/;/'
+mutant "transmitters are compared by their first five bytes" \
+	's/for \(i = 0; i < RTW_MON_AMPDU_ALEN; i\+\+\) \{\n\t\tif \(a\[i\] != b\[i\]\)/for (i = 0; i < RTW_MON_AMPDU_ALEN - 1; i++) {\n\t\tif (a[i] != b[i])/'
+mutant "a follower on another channel matches" \
+	's/ && st->ch == f->ch//'
+mutant "a follower at another rate matches" \
+	's/ && st->rate == f->rate//'
+mutant "a follower with another scrambler seed matches" \
+	's/\n\t       st->scrambler == f->scrambler &&/\n\t      /'
+mutant "a follower matches an A-MPDU that has ended" \
+	's/ && st->valid && rtw_mon_ampdu_key_eq\(st, f\)\) \{/ \&\& rtw_mon_ampdu_key_eq(st, f)) {/'
+mutant "a frame that is not aggregated takes the fields of the A-MPDU before it" \
+	's/\} else if \(!f->physt && f->paggr && st->valid/} else if (!f->physt \&\& st->valid/'
+mutant "a frame whose PHY status has no bandwidth takes the fields of the A-MPDU before it" \
+	's/\} else if \(!f->physt && f->paggr && st->valid/} else if (f->paggr \&\& st->valid/'
+mutant "a frame that matched nothing leaves the A-MPDU before it open" \
+	's/\t\tst->valid = 0;\n//'
+mutant "a PHY status without a bandwidth is taken as the frame's own" \
+	's/if \(f->physt && f->bw_known\) \{/if (f->physt) {/'
+mutant "a frame that is not aggregated opens an A-MPDU" \
+	's/st->valid = f->paggr && f->ta;/st->valid = f->ta != NULL;/'
+mutant "a frame without a transmitter address opens an A-MPDU" \
+	's/st->valid = f->paggr && f->ta;/st->valid = f->paggr;/'
+mutant "a new A-MPDU keeps the reference of the one before" \
+	's/\t\t\tst->ref\+\+;\n//'
+mutant "every frame with a PHY status gets a new reference" \
+	's/(\t\tst->valid = f->paggr && f->ta;\n)/$1\t\tst->ref++;\n/'
+mutant "the first MPDU is not marked as part of its A-MPDU" \
+	's/(\t\t\tst->ref\+\+;\n)\t\t\tout->in_ampdu = 1;\n/$1/'
+mutant "a follower is not marked as part of its A-MPDU" \
+	's/(\t\tout->have_phy = 1;\n)\t\tout->in_ampdu = 1;\n(\t\tout->phy = st->phy;)/$1$2/'
+mutant "a follower gets no fields" \
+	's/(\t\tout->in_ampdu = 1;\n)\t\tout->phy = st->phy;\n/$1/'
+mutant "the first MPDU's values are not kept for its followers" \
+	's/\t\tst->phy = f->phy;\n//'
+mutant "the channel of the first MPDU is not kept" \
+	's/\tst->ch = f->ch;\n//'
+mutant "the rate of the first MPDU is not kept" \
+	's/\tst->rate = f->rate;\n//'
+mutant "the scrambler seed of the first MPDU is not kept" \
+	's/\tst->scrambler = f->scrambler;\n//'
+mutant "the transmitter of the first MPDU is not kept" \
+	's/\t\t\tst->ta\[i\] = f->ta\[i\];\n/\t\t\t;\n/'
+mutant "the key of the first MPDU is not kept" \
+	's/(\t\tst->phy = f->phy;\n)\t\trtw_mon_ampdu_key_set\(st, f\);\n/$1/'
+mutant "a frame without fields keeps the values of the frame before it" \
+	's/\tout->have_phy = 0;\n\tout->in_ampdu = 0;\n/\tout->in_ampdu = 0;\n/'
+mutant "the frame is given the reference before its own A-MPDU's" \
+	's/(\tenum rtw_mon_ampdu_class c;\n\tunsigned int i;\n\n)/$1\tout->ref = st->ref;\n/; s/\tout->ref = st->ref;\n\treturn c;/\treturn c;/'
+mutant "a first MPDU is reported as a frame that opens nothing" \
+	's/\t\t\tc = RTW_MON_AMPDU_HEAD;\n//'
+mutant "a follower that matched is reported as one that got nothing" \
+	's/\t\tc = RTW_MON_AMPDU_HIT;/\t\tc = RTW_MON_AMPDU_NONE;/'
+
+rm -rf "$tmp"
+echo "$((total - fail)) of $total mutants killed"
+[ "$fail" -eq 0 ]

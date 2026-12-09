@@ -54,6 +54,7 @@
 #include <rtw_rx_radiotap.h>
 #include <rtw_rx_msdu.h>
 #include <rtw_mon_flags.h>
+#include <rtw_mon_ampdu.h>
 #ifdef CONFIG_PROC_DEBUG
 #include <rtl8814a_rxparse.h>	/* struct rtl8814a_rx_physt_stat */
 #endif
@@ -512,18 +513,10 @@ struct recv_priv {
 
 	/*
 	 * Monitor radiotap: the MAC appends PHY status to the first MPDU of a
-	 * PPDU only, so keep it for the remaining MPDUs of the same A-MPDU.
+	 * PPDU only, so it is kept for the remaining MPDUs of the same A-MPDU
+	 * (rtw_mon_ampdu.h). Written by fill_radiotap_hdr() only.
 	 */
-	u8	mon_ppdu_valid;
-	u8	mon_ppdu_bw;
-	s8	mon_ppdu_signal;
-	u8	mon_ppdu_chain_mask;	/* RX chains with a signal value */
-	s8	mon_ppdu_chain_signal[RTW_RX_RTAP_CHAINS];
-	u8	mon_ppdu_ch;
-	u8	mon_ppdu_ta[ETH_ALEN];
-	u8	mon_ppdu_rate;
-	u8	mon_ppdu_scrambler;	/* scrambler seed: one per PPDU */
-	u32	mon_ampdu_ref;	/* radiotap A-MPDU reference of that PPDU */
+	struct rtw_mon_ampdu mon_ampdu;
 
 	u64 dbg_rx_drop_count;
 	u64 dbg_rx_ampdu_drop_count;
