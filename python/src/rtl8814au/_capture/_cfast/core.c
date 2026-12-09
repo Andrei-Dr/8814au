@@ -98,9 +98,6 @@ char *cap_describe(const struct cap_error *e, char *buf, size_t size)
 	case CAP_S_NEXT:
 		snprintf(buf, size, "frame %lld of %lld: next offset %lld, the frame takes %lld", a, b, c, d);
 		break;
-	case CAP_S_BLOCK_AT:
-		snprintf(buf, size, "a block at %lld in a ring of %lld", a, b);
-		break;
 	case CAP_S_COUNT_IN_BLOCK:
 		snprintf(buf, size, "%lld frames in a block of %lld bytes", a, b);
 		break;
@@ -118,20 +115,25 @@ char *cap_describe(const struct cap_error *e, char *buf, size_t size)
 	return buf;
 }
 
+/* Python's base < 0 or base + block_bytes > len(ring) or block_bytes < 48, without an overflow */
+static int block_in_ring(uint64_t ring_len, int64_t base, int64_t block_bytes)
+{
+	if (base < 0 || block_bytes < CAP_BLOCK_HDR || (uint64_t)base > ring_len ||
+	    (uint64_t)block_bytes > ring_len - (uint64_t)base)
+		return -1;
+	return 0;
+}
+
 int cap_peek(const uint8_t *ring, uint64_t ring_len, int64_t base, int64_t block_bytes, uint32_t *count,
 	     struct cap_error *e)
 {
-	int64_t room;
 	uint32_t n;
 
-	if (base < 0 || (uint64_t)base > ring_len || ring_len - (uint64_t)base < CAP_BLOCK_HDR)
-		return refuse(e, CAP_BLOCK_LEN, CAP_S_BLOCK_AT, base, (int64_t)ring_len, 0, 0, 0);
+	/* the whole block lies in the ring before anything is sized by the count its header claims */
+	if (block_in_ring(ring_len, base, block_bytes) < 0)
+		return refuse(e, CAP_BLOCK_LEN, CAP_S_BLOCK_IN_RING, block_bytes, base, (int64_t)ring_len, 0, 0);
 	n = load32(ring + base + BLK_NUM_PKTS);
-	/* frames a block of block_bytes could hold, rounded down also below zero, as Python's // does */
-	room = block_bytes / CAP_FRAME_HDR;
-	if (block_bytes % CAP_FRAME_HDR < 0)
-		room--;
-	if ((int64_t)n > room)
+	if ((int64_t)n > block_bytes / CAP_FRAME_HDR)
 		return refuse(e, CAP_CHAIN, CAP_S_COUNT_IN_BLOCK, n, block_bytes, 0, 0, 0);
 	*count = n;
 	return 0;
@@ -142,8 +144,7 @@ int cap_open(struct cap_walk *w, const uint8_t *ring, uint64_t ring_len, int64_t
 {
 	uint32_t count, first, used;
 
-	if (base < 0 || block_bytes < CAP_BLOCK_HDR || (uint64_t)base > ring_len ||
-	    (uint64_t)block_bytes > ring_len - (uint64_t)base)
+	if (block_in_ring(ring_len, base, block_bytes) < 0)
 		return refuse(e, CAP_BLOCK_LEN, CAP_S_BLOCK_IN_RING, block_bytes, base, (int64_t)ring_len, 0, 0);
 	count = load32(ring + base + BLK_NUM_PKTS);
 	first = load32(ring + base + BLK_FIRST);

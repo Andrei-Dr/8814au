@@ -54,12 +54,18 @@ def check_block(count, first, used, block_bytes):
         raise RingCorrupt('chain', '%d frames in %d bytes' % (count, used - first))
 
 
+def _in_ring(ring, base, block_bytes):
+    """The first check of every walk: the whole block lies in the ring. frames() and write_records() make it
+    before they size anything by the count the block's header claims."""
+    if base < 0 or base + block_bytes > len(ring) or block_bytes < _BLOCK_HDR:
+        raise RingCorrupt('block_len', 'a block of %d bytes at %d in a ring of %d' % (block_bytes, base, len(ring)))
+
+
 def harvest(ring, base, block_bytes, table):
     """Fill table (an array of unsigned 32-bit words, WORDS per frame) for the block at ring[base:] and
     return the number of frames. Raises RingCorrupt for a block that is inconsistent, ValueError for a table
     too small for the block's frames."""
-    if base < 0 or base + block_bytes > len(ring) or block_bytes < _BLOCK_HDR:
-        raise RingCorrupt('block_len', 'a block of %d bytes at %d in a ring of %d' % (block_bytes, base, len(ring)))
+    _in_ring(ring, base, block_bytes)
     _, _, _, count, first, used = _BLOCK.unpack_from(ring, base)
     check_block(count, first, used, block_bytes)
     if table.itemsize != 4 or len(table) < WORDS * count:
@@ -94,8 +100,7 @@ def frames(ring, base, block_bytes, start, limit, cls):
     """Frames start to start + limit of the block at ring[base:], as instances of cls. Each owns a copy of its
     stored bytes, so it stays valid when the block goes back to the kernel. Raises RingCorrupt as harvest()
     does, and then makes no frame at all."""
-    if base < 0 or base + _BLOCK_HDR > len(ring):
-        raise RingCorrupt('block_len', 'a block at %d in a ring of %d' % (base, len(ring)))
+    _in_ring(ring, base, block_bytes)
     count = _BLOCK.unpack_from(ring, base)[3]
     if count > block_bytes // _FRAME_HDR:
         raise RingCorrupt('chain', '%d frames in a block of %d bytes' % (count, block_bytes))
@@ -167,8 +172,7 @@ def write_records(fd, ring, base, block_bytes, kind, limit, room):
     where it was. No view of the ring outlives the call, however it ends."""
     if kind != PCAP and kind != PCAPNG:
         raise ValueError('kind must be PCAP or PCAPNG, not %r' % (kind,))
-    if base < 0 or base + _BLOCK_HDR > len(ring):
-        raise RingCorrupt('block_len', 'a block at %d in a ring of %d' % (base, len(ring)))
+    _in_ring(ring, base, block_bytes)
     count = _BLOCK.unpack_from(ring, base)[3]
     if count > block_bytes // _FRAME_HDR:
         raise RingCorrupt('chain', '%d frames in a block of %d bytes' % (count, block_bytes))

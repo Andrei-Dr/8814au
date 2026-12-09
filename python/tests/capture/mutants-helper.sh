@@ -114,9 +114,18 @@ hmutant "C: the row of the frame before a refused link is not written" $helper_s
 hmutant "C: a refusal in other words than the twin's" $helper_src/core.c \
 	's/\Q"frame %lld: %lld bytes stored of %lld"\E/"frame %lld: %lld bytes stored, of %lld"/' \
 	test_a_refusal_is_the_twins_word_for_word test_fast
-hmutant "C: a block of block_bytes below zero holds any count" $helper_src/core.c \
-	's/\t\Qif (block_bytes % CAP_FRAME_HDR < 0)\E\n\t\t\Qroom--;\E\n//' \
+hmutant "C: the count is believed once the block header alone lies in the ring" $helper_src/core.c \
+	's/\Qif (block_in_ring(ring_len, base, block_bytes) < 0)\E(\n\t\treturn refuse[^\n]*\n\tn = )/if (base < 0 || (uint64_t)base > ring_len || ring_len - (uint64_t)base < CAP_BLOCK_HDR)$1/' \
+	test_frames_checks_the_whole_block_before_sizing_anything_by_its_count test_fast
+hmutant "C: the count is read before the block header is found in the ring" $helper_src/core.c \
+	's/\Qif (block_in_ring(ring_len, base, block_bytes) < 0)\E\n\t\treturn refuse[^\n]*\n(\tn = )/(void)ring_len;\n$1/' \
 	test_edges_of_the_arguments test_cfast_host
+hmutant "Python: frames() sizes its table before the whole block is found in the ring" python/src/rtl8814au/_capture/_py.py \
+	's/\Q    _in_ring(ring, base, block_bytes)\E\n(\Q    count = _BLOCK\E)/$1/' \
+	test_frames_checks_the_whole_block_before_sizing_anything_by_its_count test_harvest
+hmutant "Python: write_records() sizes its table before the whole block is found in the ring" python/src/rtl8814au/_capture/_py.py \
+	's/(\Qdef write_records(\E[\s\S]*?)\Q    _in_ring(ring, base, block_bytes)\E\n/$1/' \
+	test_the_whole_block_is_checked_before_anything_is_sized_by_its_count test_write_records
 
 # ---- the binding: frames, their class, the collector ----
 hmutant "C: frames() makes a window one frame short" $helper_src/module.c \

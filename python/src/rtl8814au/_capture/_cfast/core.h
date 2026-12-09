@@ -46,7 +46,6 @@ enum cap_sentence {
 	CAP_S_FRAME_DATA,       /* frame %d: %d bytes at %d + %d, blk_len %d */
 	CAP_S_FRAME_LENGTHS,    /* frame %d: %d bytes stored of %d */
 	CAP_S_NEXT,             /* frame %d of %d: next offset %d, the frame takes %d */
-	CAP_S_BLOCK_AT,         /* a block at %d in a ring of %d */
 	CAP_S_COUNT_IN_BLOCK,   /* %d frames in a block of %d bytes */
 	CAP_S_TABLE,            /* the table holds %d words, %d frames need %d */
 	CAP_S_RANGE             /* frame %d lies %d bytes into the ring, beyond a 32-bit table word */
@@ -87,7 +86,8 @@ char *cap_describe(const struct cap_error *e, char *buf, size_t size);
 
 /*
  * What frames() and write_records() of the Python twin check before they size anything by the block's frame
- * count: the block header lies inside the ring, and the count is one a block of block_bytes could hold.
+ * count: the whole block lies inside the ring (harvest()'s first check), and the count is one a block of
+ * block_bytes could hold.
  * Returns 0 and the count, or -1 with *e set.
  */
 int cap_peek(const uint8_t *ring, uint64_t ring_len, int64_t base, int64_t block_bytes, uint32_t *count,
