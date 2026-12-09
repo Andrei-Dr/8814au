@@ -6,8 +6,10 @@ The keywords are the common subset of draft-07 (OpenRPC 1.3's dialect) and
 2020-12: type, enum, const, pattern, minimum, maximum, properties, required,
 additionalProperties, items, minItems, anyOf, $ref to "#/definitions/NAME",
 plus the annotations $schema, $id, $comment, title, description, default,
-examples and definitions. Any other keyword in a schema is an error: a schema
-must never mean more than this validator checks.
+examples and definitions, and the catalog's x-live, x-policy and x-uapi-enum
+(where a value's bounds come from; the SDK's own validator reads the same
+three). Any other keyword in a schema is an error: a schema must never mean
+more than this validator checks.
 """
 import json
 import os
@@ -20,7 +22,7 @@ class SchemaError(Exception):
 
 
 ANNOTATIONS = frozenset(('$schema', '$id', '$comment', 'title', 'description', 'default', 'examples',
-                         'definitions'))
+                         'definitions', 'x-live', 'x-policy', 'x-uapi-enum'))
 KEYWORDS = frozenset(('type', 'enum', 'const', 'pattern', 'minimum', 'maximum', 'properties', 'required',
                       'additionalProperties', 'items', 'minItems', 'anyOf', '$ref'))
 

@@ -63,6 +63,27 @@ class Validate(unittest.TestCase):
         with self.assertRaises(schema.SchemaError):
             schema.validate('x', {'$ref': '#/definitions/nope', 'definitions': {}})
 
+    def test_catalog_annotations_say_where_values_come_from(self):
+        # x-live (the live adapter judges the value), x-policy (an SDK bound) and x-uapi-enum (a vendored uAPI
+        # enum) annotate a catalog schema; they constrain nothing beyond the keywords next to them.
+        s = {'type': 'integer', 'x-live': 'adapter.capabilities', 'x-policy': 'a bound', 'minimum': 1}
+        self.assertEqual(schema.validate(5, s), [])
+        self.assertEqual(len(schema.validate(0, s)), 1)
+        self.assertEqual(schema.validate('monitor', {'enum': ['monitor'], 'x-uapi-enum': 'nl80211_iftype'}), [])
+
+    def test_the_sdk_reads_the_same_annotations(self):
+        # One vocabulary: the SDK's own validator (python/src/rtl8814au/_schema.py) and this one accept the same
+        # x- annotations, read from its source without importing it (it needs Python 3.11).
+        import ast
+        src = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'python', 'src', 'rtl8814au',
+                           '_schema.py')
+        tree = ast.parse(open(src, encoding='utf-8').read())
+        sdk = [ast.literal_eval(n.value.args[0]) for n in ast.walk(tree) if isinstance(n, ast.Assign)
+               and any(getattr(t, 'id', None) == 'ANNOTATIONS' for t in n.targets)]
+        self.assertEqual(len(sdk), 1)
+        self.assertEqual(sorted(a for a in sdk[0] if a.startswith('x-')),
+                         sorted(a for a in schema.ANNOTATIONS if a.startswith('x-')))
+
 
 class Tree(unittest.TestCase):
     def setUp(self):
