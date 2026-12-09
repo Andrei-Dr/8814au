@@ -59,6 +59,18 @@ def test_profile_of_a_module_without_rtw_api_is_unknown():
 
 
 
+def test_active_on_a_wiphy_that_offers_it_is_unknown_without_this_sdk_s_manifest():
+    # the feature bit is the wiphy's own (cfg80211 refuses ACTIVE without it, whatever the module); whether the
+    # driver reads the flag is in a manifest, so a module this SDK's manifest does not describe reads unknown
+    active = M.value('nl80211_feature_flags', 'NL80211_FEATURE_ACTIVE_MONITOR')
+    for api in (None, '2.0+000000000000'):
+        w = fake.edit_wiphy(monitor_world(rtw_api=api), features=active)
+        r = valid(caller(w)[0].call('monitor.profile', {'ifname': 'wlan0'}))
+        assert r['flags']['active'] == 'unknown', (api, r['flags'])
+    w = fake.edit_wiphy(monitor_world(), features=active)
+    assert valid(caller(w)[0].call('monitor.profile', {'ifname': 'wlan0'}))['flags']['active'] == 'accepted_ignored'
+
+
 def test_a_module_of_another_api_major_is_described_as_unknown():
     c, _ = caller(monitor_world(rtw_api='2.0+000000000000'))
     r = valid(c.call('monitor.profile', {'ifname': 'wlan0'}))
