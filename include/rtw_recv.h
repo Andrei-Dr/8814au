@@ -506,8 +506,9 @@ struct recv_priv {
 	 * mode (RTW_MON_FCSFAIL_*, rtw_mon_flags.h). Written under RTNL by
 	 * the requests that carry or reset monitor flags (cfg80211's, and a
 	 * mode set through the legacy wext ioctl); read once for each frame
-	 * where the receive path hands it to the stack, and by ethtool -S
-	 * (mon_fcsfail_if, mon_fcsfail_vif), which reports them.
+	 * by rtw_mon_rx_to(), whose answer both the A-MPDU rule and the
+	 * delivery go by, and by ethtool -S (mon_fcsfail_if, mon_fcsfail_vif),
+	 * which reports them.
 	 */
 	u8	mon_fcsfail;
 
@@ -515,13 +516,24 @@ struct recv_priv {
 	 * Monitor radiotap: the MAC appends PHY status to the first MPDU of a
 	 * PPDU only. What that MPDU measured is kept here, to tell the MPDUs
 	 * that match it and, where rtw_mon_ampdu_reuse asks, to give them its
-	 * fields (rtw_mon_ampdu.h). Written by fill_radiotap_hdr() only.
-	 * mon_ampdu_cnt counts the frames by what became of them there
-	 * (enum rtw_mon_ampdu_cnt, rtw_mon_ampdu_count()); ethtool -S reads
-	 * it from another context, hence atomic64_t, as rx_drop_cnt.
+	 * fields (rtw_mon_ampdu.h): one state for each interface that takes
+	 * the frames (enum rtw_mon_ampdu_if), each holding what that
+	 * interface's capture holds. Written by fill_radiotap_hdr() only.
+	 * mon_ampdu_cnt counts the frames the adapter's interface takes by
+	 * what became of them there (enum rtw_mon_ampdu_cnt,
+	 * rtw_mon_ampdu_count()); ethtool -S reads it from another context,
+	 * hence atomic64_t, as rx_drop_cnt.
 	 */
-	struct rtw_mon_ampdu mon_ampdu;
+	struct rtw_mon_ampdu mon_ampdu[RTW_MON_AMPDU_IFS];
 	atomic64_t	mon_ampdu_cnt[RTW_MON_AMPDU_CNT_NUM];
+	/*
+	 * The monitor session: changed by rtw_mon_ampdu_new_session() where
+	 * one begins or ends (a mode change, open and close, a reset of the
+	 * driver's state), from process context; read by fill_radiotap_hdr(),
+	 * which starts every mon_ampdu state afresh when it changed
+	 * (rtw_mon_ampdu_begin()).
+	 */
+	atomic_t	mon_ampdu_session;
 
 	u64 dbg_rx_drop_count;
 	u64 dbg_rx_ampdu_drop_count;
@@ -691,10 +703,26 @@ static inline void rtw_mon_ampdu_count(struct recv_priv *recvpriv, enum rtw_mon_
 	unsigned int which = rtw_mon_ampdu_counted(c);
 	unsigned int i;
 
+#ifndef CONFIG_PROC_DEBUG
+	/* their rows are in a debug build only (rtw_ethtool_stats.h) */
+	which &= ~RTW_MON_AMPDU_CNT_DEBUG;
+#endif
 	for (i = 0; which; i++, which >>= 1) {
 		if (which & 1)
 			atomic64_add(1, &recvpriv->mon_ampdu_cnt[i]);
 	}
+}
+
+/*
+ * A monitor session begins or ends here: the A-MPDU state the receive path
+ * holds is of no use after it. The barrier orders the new number before the
+ * mode set after it, which the receive path tests before it reads the number
+ * (fill_radiotap_hdr()).
+ */
+static inline void rtw_mon_ampdu_new_session(struct recv_priv *recvpriv)
+{
+	atomic_inc(&recvpriv->mon_ampdu_session);
+	smp_mb();
 }
 
 static inline u64 rtw_mon_ampdu_read(const struct recv_priv *recvpriv, enum rtw_mon_ampdu_cnt which)

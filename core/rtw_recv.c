@@ -4864,10 +4864,47 @@ exit:
 #endif
 
 /*
- * Push the radiotap header in front of a monitor frame. The header itself is
- * built by rtw_rx_rtap_build() from the values gathered here.
+ * The radiotap fields an interface's A-MPDU rule decides (rtw_mon_ampdu.h):
+ * bandwidth, signal, the per-chain signals, the A-MPDU mark and reference,
+ * and the channel with its band. From @mo and from nowhere else.
  */
-static sint fill_radiotap_hdr(_adapter *padapter, union recv_frame *precvframe, u8 *buf)
+static void rtw_mon_rtap_rule(struct rtw_rx_rtap *rtap, const struct rtw_mon_ampdu_out *mo)
+{
+	rtap->have_bw = mo->have_phy;
+	rtap->in_ampdu = mo->in_ampdu;
+	rtap->bw = mo->phy.bw;
+	rtap->signal = mo->phy.signal;
+	rtap->chain_mask = mo->phy.chain_mask;
+	_rtw_memcpy(rtap->chain_signal, mo->phy.chain_signal, RTW_RX_RTAP_CHAINS);
+
+	/*
+	 * 0 dBm and up is not a received power: the CCK decode yields 0 for a
+	 * gain code it does not know. No value is better than that one.
+	 */
+	rtap->have_signal = rtap->have_bw && rtap->signal < 0;
+	rtap->ampdu_ref = mo->ref;
+
+	/*
+	 * channel: the rule's, which is the frame's own or, for a match it gave
+	 * the first MPDU's fields, that one's; the band is the channel's
+	 */
+	rtap->chan_freq = rtw_ch2freq(mo->ch);
+	rtap->chan_band = rtap->chan_freq >= 5000 ? RTW_RTAP_CHAN_5GHZ : RTW_RTAP_CHAN_2GHZ;
+}
+
+/*
+ * Push the radiotap header in front of a monitor frame for the interfaces
+ * @to names (rtw_mon_rx_to()). The header itself is built by
+ * rtw_rx_rtap_build() from the values gathered here. Each interface's A-MPDU
+ * rule gives what its own capture holds, so where both take the frame the
+ * vif gets a frame of its own in *@vif_skb: a clone of the skb when the two
+ * headers are one, or a copy with the vif's header when they differ (NULL
+ * when there was no memory for it). Where one interface takes the frame no
+ * skb is allocated: the skb carries that interface's header. On _FAIL,
+ * *@vif_skb is NULL.
+ */
+static sint fill_radiotap_hdr(_adapter *padapter, union recv_frame *precvframe, u8 *buf, u8 to,
+			      struct sk_buff **vif_skb)
 {
 #ifndef IEEE80211_RADIOTAP_F_BADFCS
 #define IEEE80211_RADIOTAP_F_BADFCS 0x40 /* bad FCS */
@@ -4882,10 +4919,17 @@ static sint fill_radiotap_hdr(_adapter *padapter, union recv_frame *precvframe, 
 	u8 cur_ch = rtw_get_oper_ch(padapter);
 	struct rtw_rx_rtap rtap;
 	struct rtw_mon_ampdu_frame mf;
-	struct rtw_mon_ampdu_out mo;
+	struct rtw_mon_ampdu_out mo[RTW_MON_AMPDU_IFS];
+	enum rtw_mon_ampdu_class mc[RTW_MON_AMPDU_IFS];
+	const u8 both = RTW_MON_FCSFAIL_IF | RTW_MON_FCSFAIL_VIF;
+	enum rtw_mon_ampdu_if hdr_if;
+	bool vif_hdr;
+	struct sk_buff *copy = NULL;
 	u8 hdr_buf[RTW_RX_RTAP_MAX_LEN];
-	unsigned int rt_len;
+	unsigned int rt_len, i;
 	u8 *ptr;
+
+	*vif_skb = NULL;
 
 	_rtw_memset(&rtap, 0, sizeof(rtap));
 	_rtw_memset(&mf, 0, sizeof(mf));
@@ -4917,21 +4961,22 @@ static sint fill_radiotap_hdr(_adapter *padapter, union recv_frame *precvframe, 
 			pHalData->odmpriv.rx_ant_status,
 			pattrib->phy_info.rx_pwr, mf.phy.chain_signal);
 	}
-	/* and each frame is counted by what became of it (ethtool -S rx_mon_ampdu_*) */
-	rtw_mon_ampdu_count(precvpriv, rtw_mon_ampdu_step(&precvpriv->mon_ampdu, &mf, rtw_mon_ampdu_reuse != 0, &mo));
-	rtap.have_bw = mo.have_phy;
-	rtap.in_ampdu = mo.in_ampdu;
-	rtap.bw = mo.phy.bw;
-	rtap.signal = mo.phy.signal;
-	rtap.chain_mask = mo.phy.chain_mask;
-	_rtw_memcpy(rtap.chain_signal, mo.phy.chain_signal, RTW_RX_RTAP_CHAINS);
-
 	/*
-	 * 0 dBm and up is not a received power: the CCK decode yields 0 for a
-	 * gain code it does not know. No value is better than that one.
+	 * A frame of a new monitor session finds no A-MPDU of the one before.
+	 * The read barrier pairs with rtw_mon_ampdu_new_session(): the number
+	 * is read after the monitor mode this frame was taken for.
 	 */
-	rtap.have_signal = rtap.have_bw && rtap.signal < 0;
-	rtap.ampdu_ref = mo.ref;
+	smp_rmb();
+	/*
+	 * Every interface's state steps every frame; one that does not take it
+	 * is told so (rtw_mon_ampdu_step_all()). The frame is counted by what
+	 * became of it on the adapter's interface (ethtool -S rx_mon_ampdu_*)
+	 * once it is delivered there, below.
+	 */
+	BUILD_BUG_ON((1u << RTW_MON_AMPDU_IF) != RTW_MON_FCSFAIL_IF);
+	BUILD_BUG_ON((1u << RTW_MON_AMPDU_VIF) != RTW_MON_FCSFAIL_VIF);
+	rtw_mon_ampdu_step_all(precvpriv->mon_ampdu, (u32)atomic_read(&precvpriv->mon_ampdu_session), &mf, to,
+			       rtw_mon_ampdu_reuse != 0, mo, mc);
 	rtap.rate = pattrib->data_rate;
 
 	/* flags */
@@ -4945,15 +4990,27 @@ static sint fill_radiotap_hdr(_adapter *padapter, union recv_frame *precvframe, 
 	if (pattrib->crc_err)
 		rtap.flags |= IEEE80211_RADIOTAP_F_BADFCS;
 
-	/* channel */
-	rtap.chan_freq = rtw_ch2freq(cur_ch);
-	if (pHalData->current_band_type == BAND_ON_2_4G)
-		rtap.chan_band = RTW_RTAP_CHAN_2GHZ;
-	else if (pHalData->current_band_type == BAND_ON_5G)
-		rtap.chan_band = RTW_RTAP_CHAN_5GHZ;
-	else /* BAND_ON_BOTH: decide based on frequency */
-		rtap.chan_band = rtap.chan_freq >= 5000 ? RTW_RTAP_CHAN_5GHZ : RTW_RTAP_CHAN_2GHZ;
+	/*
+	 * Where both interfaces take the frame and their rules gave it two
+	 * headers (their states hold different first MPDUs: one interface did
+	 * not take a frame the other took, as an FCS error only one asked for),
+	 * the vif's copy is taken before the adapter's interface's header goes
+	 * in front, and gets its own.
+	 */
+	vif_hdr = (to & both) == both && !rtw_mon_ampdu_out_eq(&mo[RTW_MON_AMPDU_IF], &mo[RTW_MON_AMPDU_VIF]);
+	if (vif_hdr) {
+		rtw_mon_rtap_rule(&rtap, &mo[RTW_MON_AMPDU_VIF]);
+		rt_len = rtw_rx_rtap_build(&rtap, hdr_buf);
+		copy = skb_copy_expand(skb, rt_len, 0, GFP_ATOMIC);
+		if (copy)
+			memcpy(skb_push(copy, rt_len), hdr_buf, rt_len);
+		else
+			rtw_mon_ampdu_undelivered(&precvpriv->mon_ampdu[RTW_MON_AMPDU_VIF], mc[RTW_MON_AMPDU_VIF]);
+	}
 
+	/* the skb carries the adapter's interface's header, or the vif's where the vif alone takes the frame */
+	hdr_if = (to & RTW_MON_FCSFAIL_IF) || !(to & RTW_MON_FCSFAIL_VIF) ? RTW_MON_AMPDU_IF : RTW_MON_AMPDU_VIF;
+	rtw_mon_rtap_rule(&rtap, &mo[hdr_if]);
 	rt_len = rtw_rx_rtap_build(&rtap, hdr_buf);
 
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 26))
@@ -4962,15 +5019,37 @@ static sint fill_radiotap_hdr(_adapter *padapter, union recv_frame *precvframe, 
 	if (skb_headroom(skb) < rt_len) {
 #endif
 		RTW_INFO("%s:%d %s headroom is too small.\n", __FILE__, __LINE__, __func__);
-		return _FAIL;
+		goto undelivered;
 	}
 
 	ptr = skb_push(skb, rt_len);
 	if (!ptr)
-		return _FAIL;
+		goto undelivered;
 	memcpy(ptr, hdr_buf, rt_len);
 
+	/* the vif's frame: its copy, or where one header serves both, a clone that shares the frame */
+	if (vif_hdr) {
+		*vif_skb = copy;
+	} else if ((to & both) == both) {
+		*vif_skb = skb_clone(skb, GFP_ATOMIC);
+		if (!*vif_skb)
+			rtw_mon_ampdu_undelivered(&precvpriv->mon_ampdu[RTW_MON_AMPDU_VIF], mc[RTW_MON_AMPDU_VIF]);
+	}
+
+	/* the frame goes on to the interfaces (recv_frame_monitor() tested the adapter before) */
+	if (to & RTW_MON_FCSFAIL_IF)
+		rtw_mon_ampdu_count(precvpriv, mc[RTW_MON_AMPDU_IF]);
 	return _SUCCESS;
+
+undelivered:
+	/* counted nowhere, and its A-MPDU has no first MPDU in any capture */
+	if (copy)
+		dev_kfree_skb_any(copy);
+	for (i = 0; i < RTW_MON_AMPDU_IFS; i++) {
+		if (to & (1u << i))
+			rtw_mon_ampdu_undelivered(&precvpriv->mon_ampdu[i], mc[i]);
+	}
+	return _FAIL;
 }
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 24))
 int recv_frame_monitor(_adapter *padapter, union recv_frame *rframe)
@@ -4978,6 +5057,8 @@ int recv_frame_monitor(_adapter *padapter, union recv_frame *rframe)
 	int ret = _SUCCESS;
 	_queue *pfree_recv_queue = &padapter->recvpriv.free_recv_queue;
 	_pkt *pskb = NULL;
+	struct sk_buff *vif_skb = NULL;
+	u8 to;
 
 	/* read skb information from recv frame */
 	pskb = rframe->u.hdr.pkt;
@@ -4985,14 +5066,32 @@ int recv_frame_monitor(_adapter *padapter, union recv_frame *rframe)
 	pskb->data = rframe->u.hdr.rx_data;
 	skb_set_tail_pointer(pskb, rframe->u.hdr.len);
 
+	/*
+	 * An adapter that is stopping delivers nothing. Tested before the
+	 * radiotap header is made: the rule there counts a frame only when
+	 * nothing but the stack stands between it and the interfaces.
+	 */
+	if (RTW_CANNOT_RUN(padapter)) {
+		ret = _FAIL;
+		rtw_rx_drop(&padapter->recvpriv, RTW_RX_DROP_MON_STOPPED);
+		rtw_free_recvframe(rframe, pfree_recv_queue); /* free this recv_frame */
+		goto exit;
+	}
+
+	/* the interfaces that take the frame, asked once: each one's A-MPDU rule and the delivery go by it */
+	to = rtw_mon_rx_to(padapter, rframe->u.hdr.attrib.crc_err);
+
 #ifndef CONFIG_CUSTOMER_ALIBABA_GENERAL
-	/* fill radiotap header */
-	if (fill_radiotap_hdr(padapter, rframe, (u8 *)pskb) == _FAIL) {
+	/* fill radiotap header, and the vif's frame where both interfaces take it */
+	if (fill_radiotap_hdr(padapter, rframe, (u8 *)pskb, to, &vif_skb) == _FAIL) {
 		ret = _FAIL;
 		rtw_rx_drop(&padapter->recvpriv, RTW_RX_DROP_MON_RADIOTAP);
 		rtw_free_recvframe(rframe, pfree_recv_queue); /* free this recv_frame */
 		goto exit;
 	}
+#else
+	if ((to & (RTW_MON_FCSFAIL_IF | RTW_MON_FCSFAIL_VIF)) == (RTW_MON_FCSFAIL_IF | RTW_MON_FCSFAIL_VIF))
+		vif_skb = skb_clone(pskb, GFP_ATOMIC);
 #endif
 	/* write skb information to recv frame */
 	skb_reset_mac_header(pskb);
@@ -5002,15 +5101,8 @@ int recv_frame_monitor(_adapter *padapter, union recv_frame *rframe)
 	rframe->u.hdr.rx_tail = skb_tail_pointer(pskb);
 	rframe->u.hdr.rx_end = skb_end_pointer(pskb);
 
-	if (!RTW_CANNOT_RUN(padapter)) {
-		/* consumes rframe and counts its own drops; freeing it again here was a double free */
-		ret = rtw_recv_monitor(padapter, rframe);
-	} else {
-		ret = _FAIL;
-		rtw_rx_drop(&padapter->recvpriv, RTW_RX_DROP_MON_STOPPED);
-		rtw_free_recvframe(rframe, pfree_recv_queue); /* free this recv_frame */
-		goto exit;
-	}
+	/* consumes rframe and counts its own drops; freeing it again here was a double free */
+	ret = rtw_recv_monitor(padapter, rframe, to, vif_skb);
 
 exit:
 	return ret;

@@ -202,15 +202,16 @@ module_param(rtw_dynamic_agg_enable, int, 0644);
 /*
  * Monitor mode: only the first MPDU of an A-MPDU arrives with a PHY status.
  * By default the MPDUs behind it are delivered without signal, bandwidth and
- * A-MPDU status. 1 gives them the values and the A-MPDU reference of the
- * first MPDU that has their transmitter, channel, rate and scrambler seed
+ * A-MPDU status. 1 gives them the values, the channel and the A-MPDU
+ * reference of the first MPDU that has their transmitter, rate and scrambler
+ * seed
  * (rtw_mon_ampdu.h): right for a sender that does not repeat a seed, and a
  * way for one that does to put another PPDU's signal on its frames. Set at
  * the load only; read once per delivered frame.
  */
 int rtw_mon_ampdu_reuse;
 module_param(rtw_mon_ampdu_reuse, int, 0444);
-MODULE_PARM_DESC(rtw_mon_ampdu_reuse, "Monitor mode: 1 = an MPDU of an A-MPDU without a PHY status of its own gets signal, bandwidth and A-MPDU status of the first MPDU with its transmitter, channel, rate and scrambler seed, a match a sender can arrange (default 0: it gets none; set at load only)");
+MODULE_PARM_DESC(rtw_mon_ampdu_reuse, "Monitor mode: 1 = an MPDU of an A-MPDU without a PHY status of its own gets signal, bandwidth, channel and A-MPDU status of the first MPDU with its transmitter, rate and scrambler seed, a match a sender can arrange (default 0: it gets none; set at load only)");
 
 /*
  * The driver asks the firmware for a station's TX counts on its own, often
@@ -2831,6 +2832,7 @@ u8 rtw_reset_drv_sw(_adapter *padapter)
 
 	padapter->xmitpriv.tx_pkts = 0;
 	padapter->recvpriv.rx_pkts = 0;
+	rtw_mon_ampdu_new_session(&padapter->recvpriv);
 
 	pmlmepriv->LinkDetectInfo.bBusyTraffic = _FALSE;
 
@@ -3482,6 +3484,8 @@ int netdev_vir_if_open(struct net_device *pnetdev)
 	int ret;
 	_adapter *padapter = (_adapter *)rtw_netdev_priv(pnetdev);
 
+	/* up: a monitor session of its own (rtw_mon_ampdu_begin()) */
+	rtw_mon_ampdu_new_session(&padapter->recvpriv);
 	_enter_critical_mutex_lock(&(adapter_to_dvobj(padapter)->hw_init_mutex), NULL);
 	ret = _netdev_vir_if_open(pnetdev);
 	_exit_critical_mutex(&(adapter_to_dvobj(padapter)->hw_init_mutex), NULL);
@@ -3502,6 +3506,8 @@ static int netdev_vir_if_close(struct net_device *pnetdev)
 	RTW_INFO(FUNC_NDEV_FMT" , bup=%d\n", FUNC_NDEV_ARG(pnetdev), padapter->bup);
 	padapter->net_closed = _TRUE;
 	pmlmepriv->LinkDetectInfo.bBusyTraffic = _FALSE;
+	/* down: the monitor session ends */
+	rtw_mon_ampdu_new_session(&padapter->recvpriv);
 
 	if (pnetdev)
 		rtw_netif_stop_queue(pnetdev);
@@ -4308,6 +4314,8 @@ int netdev_open(struct net_device *pnetdev)
 		return 0;
 	}
 
+	/* up: a monitor session of its own (rtw_mon_ampdu_begin()) */
+	rtw_mon_ampdu_new_session(&padapter->recvpriv);
 	_enter_critical_mutex_lock(&(adapter_to_dvobj(padapter)->hw_init_mutex), NULL);
 #ifdef CONFIG_NEW_NETDEV_HDL
 	ret = _netdev_open(pnetdev);
@@ -4600,6 +4608,8 @@ static int netdev_close(struct net_device *pnetdev)
 #endif /* CONFIG_BT_COEXIST_SOCKET_TRX */
 
 	RTW_INFO(FUNC_NDEV_FMT" , bup=%d\n", FUNC_NDEV_ARG(pnetdev), padapter->bup);
+	/* down: the monitor session ends */
+	rtw_mon_ampdu_new_session(&padapter->recvpriv);
 #ifndef CONFIG_PLATFORM_INTEL_BYT
 	#ifdef CONFIG_AUTOSUSPEND
 	if (pwrctl->bInternalAutoSuspend == _TRUE) {

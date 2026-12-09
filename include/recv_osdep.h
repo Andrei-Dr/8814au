@@ -25,7 +25,8 @@ void rtw_rframe_set_os_pkt(union recv_frame *rframe);
 extern int rtw_recv_indicatepkt(_adapter *adapter, union recv_frame *precv_frame);
 extern void rtw_recv_returnpacket(_nic_hdl cnxt, _pkt *preturnedpkt);
 
-extern int rtw_recv_monitor(_adapter *padapter, union recv_frame *precv_frame);
+extern u8 rtw_mon_rx_to(_adapter *padapter, bool bad_fcs);
+extern int rtw_recv_monitor(_adapter *padapter, union recv_frame *precv_frame, u8 to, struct sk_buff *mon_skb);
 
 #ifdef CONFIG_HOSTAPD_MLME
 extern void rtw_hostapd_mlme_rx(_adapter *padapter, union recv_frame *precv_frame);

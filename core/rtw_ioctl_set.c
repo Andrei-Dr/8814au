@@ -543,6 +543,8 @@ u8 rtw_set_802_11_infrastructure_mode(_adapter *padapter,
 
 		*pold_state = networktype;
 
+		/* a monitor session ends or begins: before the mode the receive path tests */
+		rtw_mon_ampdu_new_session(&padapter->recvpriv);
 		was_monitor = check_fwstate(pmlmepriv, WIFI_MONITOR_STATE);
 		_clr_fwstate_(pmlmepriv, ~WIFI_NULL_STATE);
 

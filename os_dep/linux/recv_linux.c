@@ -793,32 +793,43 @@ static bool rtw_mon_vif_up(_adapter *padapter)
 }
 
 /*
- * Hands the vif its copy of a frame of @len bytes, or counts the frame as
- * dropped when there was no memory for the copy (@clone NULL). Consumes
- * @clone: a vif that went down or away since rtw_mon_vif_up() gets nothing.
+ * Hands the vif its frame of @len bytes, or counts the frame as dropped when
+ * there was no memory for it (@skb NULL). @drv_skb: @skb is the driver's own
+ * (the adapter's skb, where the vif alone takes the frame), counted in the
+ * driver's memory statistics until the stack has it; otherwise it is the
+ * vif's clone or copy, which is not. Consumes @skb: a vif that went down or
+ * away since rtw_mon_vif_up() gets nothing.
  */
-static void rtw_mon_vif_rx(_adapter *padapter, struct sk_buff *clone, unsigned int len)
+static void rtw_mon_vif_rx(_adapter *padapter, struct sk_buff *skb, unsigned int len, bool drv_skb)
 {
 	struct net_device *mon;
+	int rc;
 
 	rcu_read_lock();
 	mon = rcu_dereference(adapter_wdev_data(padapter)->pmon_ndev);
 	if (mon && netif_running(mon)) {
-		if (!clone) {
+		if (!skb) {
 			mon->stats.rx_dropped++;
 		} else {
-			clone->dev = mon;
-			if (netif_rx(clone) == NET_RX_SUCCESS) {
+			if (drv_skb) {
+				rc = rtw_netif_rx(mon, skb);
+			} else {
+				skb->dev = mon;
+				rc = netif_rx(skb);
+			}
+			if (rc == NET_RX_SUCCESS) {
 				mon->stats.rx_packets++;
 				mon->stats.rx_bytes += len;
 			}
-			clone = NULL; /* the stack has it, or has freed it */
+			skb = NULL; /* the stack has it, or has freed it */
 		}
 	}
 	rcu_read_unlock();
 
-	if (clone)
-		dev_kfree_skb_any(clone);
+	if (skb && drv_skb)
+		rtw_skb_free(skb);
+	else if (skb)
+		dev_kfree_skb_any(skb);
 }
 
 /*
@@ -845,8 +856,13 @@ static inline bool rtw_mon_vif_up(_adapter *padapter)
 	return false;
 }
 
-static inline void rtw_mon_vif_rx(_adapter *padapter, struct sk_buff *clone, unsigned int len)
+/* without a vif, rtw_mon_rx_to() names none; a frame handed here anyway is freed */
+static inline void rtw_mon_vif_rx(_adapter *padapter, struct sk_buff *skb, unsigned int len, bool drv_skb)
 {
+	if (skb && drv_skb)
+		rtw_skb_free(skb);
+	else if (skb)
+		dev_kfree_skb_any(skb);
 }
 
 static inline void rtw_mon_vif_crc_err(_adapter *padapter)
@@ -855,20 +871,43 @@ static inline void rtw_mon_vif_crc_err(_adapter *padapter)
 #endif
 
 /*
- * Delivers a monitor frame to the stack. Always consumes precv_frame. A frame
- * it cannot hand to the stack counts as a drop; one the stack refuses is
- * counted by the core.
+ * The interfaces a monitor frame goes to (RTW_MON_FCSFAIL_IF, _VIF): the
+ * adapter's interface, and a vif that is up, each unless the frame has an
+ * FCS error it did not ask for (rtw_mon_flags.h). A frame with an FCS error
+ * can also arrive when none asks any more, on its way while the flags
+ * changed. Asked once per frame: the A-MPDU rule of each interface
+ * (fill_radiotap_hdr()) and the delivery (rtw_recv_monitor()) go by the
+ * same answer.
  */
-int rtw_recv_monitor(_adapter *padapter, union recv_frame *precv_frame)
+u8 rtw_mon_rx_to(_adapter *padapter, bool bad_fcs)
+{
+	u8 fcsfail = READ_ONCE(padapter->recvpriv.mon_fcsfail);
+	u8 to = 0;
+
+	if (rtw_mon_fcs_wanted(fcsfail, RTW_MON_FCSFAIL_IF, bad_fcs))
+		to |= RTW_MON_FCSFAIL_IF;
+	if (rtw_mon_vif_up(padapter) && rtw_mon_fcs_wanted(fcsfail, RTW_MON_FCSFAIL_VIF, bad_fcs))
+		to |= RTW_MON_FCSFAIL_VIF;
+	return to;
+}
+
+/*
+ * Delivers a monitor frame to the interfaces @to names (rtw_mon_rx_to()).
+ * Where both take it, @mon_skb is the vif's frame (fill_radiotap_hdr()),
+ * taken before the skb is handed over (which may free it); NULL where there
+ * was no memory for it. Where the vif alone takes the frame it gets the skb
+ * itself, and @mon_skb is NULL. Always consumes precv_frame and @mon_skb. A
+ * frame it cannot hand to the stack counts as a drop; one the stack refuses
+ * is counted by the core.
+ */
+int rtw_recv_monitor(_adapter *padapter, union recv_frame *precv_frame, u8 to, struct sk_buff *mon_skb)
 {
 	int ret = _FAIL;
-	unsigned int len;
+	unsigned int len, mon_len = 0;
 	struct recv_priv *precvpriv;
 	_queue	*pfree_recv_queue;
 	_pkt *skb;
-	struct sk_buff *mon_skb = NULL;
-	bool mon_vif, bad_fcs;
-	u8 fcsfail;
+	bool bad_fcs;
 	struct rx_pkt_attrib *pattrib;
 
 	if (NULL == precv_frame)
@@ -897,26 +936,22 @@ int rtw_recv_monitor(_adapter *padapter, union recv_frame *precv_frame)
 	precv_frame->u.hdr.pkt = NULL;
 
 	/*
-	 * A frame with an FCS error is for the interfaces that asked for those
-	 * (rtw_mon_flags.h). The MAC hands it up while one of them asks; it
-	 * can also arrive when none does any more, on its way while the flags
-	 * changed.
+	 * The vif's own frame (a clone or a copy) is handed over after the skb:
+	 * the interface's frame is ahead of it in the backlog. It belongs to the
+	 * stack from the start and is not counted in the driver's memory
+	 * statistics; the skb, which the vif gets where it alone takes the
+	 * frame, is. An FCS error the vif did not ask for is counted for it
+	 * instead.
 	 */
 	bad_fcs = pattrib->crc_err;
-	fcsfail = READ_ONCE(precvpriv->mon_fcsfail);
-
-	/*
-	 * The vif's copy is taken before the skb is handed over, which may free
-	 * it, and handed over after it: the interface's frame is ahead of the
-	 * copy in the backlog. GFP_ATOMIC: USB receive runs in the receive
-	 * tasklet. The copy belongs to the stack from the start and is not
-	 * counted in the driver's memory statistics. An FCS error the vif did
-	 * not ask for is counted for it instead.
-	 */
-	mon_vif = rtw_mon_vif_up(padapter) && rtw_mon_fcs_wanted(fcsfail, RTW_MON_FCSFAIL_VIF, bad_fcs);
-	if (mon_vif)
-		mon_skb = skb_clone(skb, GFP_ATOMIC);
-	else if (bad_fcs)
+	if (mon_skb) {
+		mon_skb->ip_summed = CHECKSUM_NONE;
+		mon_skb->pkt_type = PACKET_OTHERHOST;
+		mon_skb->protocol = htons(0x0019); /* ETH_P_80211_RAW */
+		skb_reset_mac_header(mon_skb);
+		mon_len = mon_skb->len;
+	}
+	if (!(to & RTW_MON_FCSFAIL_VIF) && bad_fcs)
 		rtw_mon_vif_crc_err(padapter);
 
 	/*
@@ -926,20 +961,29 @@ int rtw_recv_monitor(_adapter *padapter, union recv_frame *precv_frame)
 	 * statistics get their bytes here, and rx_pkts from the caller on
 	 * _SUCCESS.
 	 */
-	if (!rtw_mon_fcs_wanted(fcsfail, RTW_MON_FCSFAIL_IF, bad_fcs)) {
+	if (!(to & RTW_MON_FCSFAIL_IF)) {
 		/* an FCS error the interface did not ask for: counted as in the modes that never ask */
 		rtw_rx_drop(precvpriv, RTW_RX_SKIP_CRC_ERR);
-		rtw_skb_free(skb);
+		if (to & RTW_MON_FCSFAIL_VIF)
+			rtw_mon_vif_rx(padapter, skb, len, true);
+		else
+			rtw_skb_free(skb);
 	} else if (rtw_netif_rx(padapter->pnetdev, skb) == NET_RX_SUCCESS) {
 		rtw_rx_stack_add(precvpriv, 1, len);
 		precvpriv->rx_bytes += len;
 		ret = _SUCCESS;
 	}
 
-	if (mon_vif)
-		rtw_mon_vif_rx(padapter, mon_skb, len);
+	/* both take it: the vif's frame, after the interface's */
+	if ((to & RTW_MON_FCSFAIL_IF) && (to & RTW_MON_FCSFAIL_VIF)) {
+		rtw_mon_vif_rx(padapter, mon_skb, mon_len, false);
+		mon_skb = NULL;
+	}
 
 _recv_drop:
+	/* a copy the vif was not handed (no frame, no skb, no vif) */
+	if (mon_skb)
+		dev_kfree_skb_any(mon_skb);
 
 	/* enqueue back to free_recv_queue */
 	if (precv_frame)

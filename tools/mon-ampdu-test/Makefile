@@ -7,7 +7,8 @@
 #
 #   make check          the rule case by case and against the code it
 #                       replaced, under ASan and UBSan; the audit of the
-#                       source; the audit's negative tests
+#                       source; the audit's negative tests; the header
+#                       compiled on its own
 #   make mutants        break the rule one way at a time in a scratch copy;
 #                       every one must fail the test
 #
@@ -20,12 +21,16 @@ WARN := -Wall -Wextra -Werror -Wshadow
 CFLAGS := -std=gnu11 -O1 -g -fno-omit-frame-pointer $(WARN) $(SAN) -iquote $(INC) -iquote $(HOST)
 OUT := mon_ampdu_test
 
-.PHONY: check mutants clean
+.PHONY: check alone mutants clean
 
-check: $(OUT)
+check: alone $(OUT)
 	./$(OUT)
 	sh ./audit.sh
 	sh ./audit.sh --selftest
+
+# the header needs nothing its user did not include: compiled first, alone
+alone:
+	printf '#include "rtw_mon_ampdu.h"\n' | $(CC) $(CFLAGS) -fsyntax-only -x c -
 
 $(OUT): main.c $(INC)/rtw_mon_ampdu.h $(HOST)/rxparse_host.h
 	$(CC) $(CFLAGS) -o $@ main.c
