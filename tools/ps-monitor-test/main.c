@@ -9,7 +9,10 @@
  *     and in monitor mode, or whose monitor vif is up, on either interface,
  *     as by an association, a scan or an AP;
  *   - PS_RDY_CHECK(): LPS (the radio dozing between beacons while
- *     associated) is held off by the same, for the interface it checks.
+ *     associated) is held off by the same, for the interface it checks;
+ *   - the monitor vif's open (extract_mon.h, cut out of
+ *     os_dep/linux/ioctl_cfg80211.c) leaves IPS and LPS that were entered
+ *     before it came up, and its close leaves nothing holding them off.
  * Each case also runs with no monitor interface up, where the answer must
  * be the one the other states give.
  */
@@ -24,6 +27,7 @@
 #pragma GCC diagnostic ignored "-Wunused-but-set-variable"
 #pragma GCC diagnostic ignored "-Wsign-compare"
 #include "extract.h"
+#include "extract_mon.h"
 #pragma GCC diagnostic pop
 
 static int failures, cases;
@@ -32,18 +36,21 @@ static int failures, cases;
 
 static struct dvobj_priv dvobj;
 static _adapter ifs[IFACE_NUMS];
+struct radio radio;
 
-/* two interfaces up, station mode, idle; nothing to transmit; power management on */
+/* two interfaces up, station mode, idle; nothing to transmit; power management on; the radio on */
 static void reset(void)
 {
 	int i;
 
 	memset(&dvobj, 0, sizeof(dvobj));
 	memset(ifs, 0, sizeof(ifs));
+	memset(&radio, 0, sizeof(radio));
 	dvobj.iface_nums = IFACE_NUMS;
 	for (i = 0; i < IFACE_NUMS; i++) {
 		ifs[i].dvobj = &dvobj;
 		ifs[i].up = true;
+		ifs[i].netif_up = _TRUE;
 		ifs[i].pwr_mgmt = true;
 		ifs[i].xmitpriv.free_xmitbuf_cnt = NR_XMITBUFF;
 		ifs[i].xmitpriv.free_xmit_extbuf_cnt = NR_XMIT_EXTBUFF;
@@ -124,16 +131,116 @@ static void test_lps(void)
 	CHECK(PS_RDY_CHECK(&ifs[0]) == _FALSE, "LPS, in suspend: ready");
 }
 
+/*
+ * The monitor vif's open and close (extract_mon.h) against the radio they
+ * find. rtw_ps_processor() enters IPS when the idle check says so, LPS_Enter()
+ * dozes when PS_RDY_CHECK() says so. The kernel sets netif_running() before
+ * ndo_open and clears it before ndo_stop: the checks see the vif up from its
+ * open on (rtw_cfg80211_mon_vif_running()).
+ */
+static struct net_device mon;
+
+int rtw_pwr_wakeup(_adapter *a)
+{
+	(void)a;
+	radio.wakeups++;
+	radio.lps = false;
+	radio.ips = false;
+	dvobj.pwrctl_priv.bpower_saving = _FALSE;
+	return _TRUE;
+}
+
+void rtw_cfg80211_mon_crc_err_sync(_adapter *a)
+{
+	(void)a;
+	radio.cmds++;
+	if (radio.ips)
+		radio.cmds_refused++;
+}
+
+static void ps_processor(void)
+{
+	if (rtw_pwr_unassociated_idle(&ifs[0])) {
+		radio.ips = true;
+		dvobj.pwrctl_priv.bpower_saving = _TRUE;
+	}
+}
+
+static void lps_enter(_adapter *a)
+{
+	if (PS_RDY_CHECK(a))
+		radio.lps = true;
+}
+
+static int vif_up(_adapter *a)
+{
+	mon.priv = a;
+	a->mon_vif_running = true;
+	return rtw_cfg80211_monitor_if_open(&mon);
+}
+
+static int vif_down(_adapter *a)
+{
+	a->mon_vif_running = false;
+	return rtw_cfg80211_monitor_if_close(&mon);
+}
+
+static void test_vif_ips(void)
+{
+	int on;
+
+	for (on = 0; on < IFACE_NUMS; on++) {
+		reset();
+		ps_processor();
+		CHECK(radio.ips, "vif on interface %d: the idle interfaces did not enter IPS", on);
+		CHECK(vif_up(&ifs[on]) == 0, "vif on interface %d: the open failed", on);
+		CHECK(!radio.ips, "vif on interface %d brought up under IPS: the radio stays powered down", on);
+		CHECK(radio.cmds == 1 && radio.cmds_refused == 0,
+		      "vif on interface %d brought up under IPS: %d of its %d commands refused", on,
+		      radio.cmds_refused, radio.cmds);
+		ps_processor();
+		CHECK(!radio.ips, "vif on interface %d up: IPS entered", on);
+		CHECK(vif_down(&ifs[on]) == 0, "vif on interface %d: the close failed", on);
+		ps_processor();
+		CHECK(radio.ips, "vif on interface %d down: IPS held off", on);
+	}
+
+	/* a vif of an interface that is down takes no frames: it does not power the radio up */
+	reset();
+	ifs[1].netif_up = _FALSE;
+	ifs[1].up = false;
+	ps_processor();
+	vif_up(&ifs[1]);
+	CHECK(radio.ips && radio.wakeups == 0, "vif on interface 1, which is down: the radio powered up");
+}
+
+static void test_vif_lps(void)
+{
+	reset();
+	ifs[0].mlmepriv.fw_state = WIFI_ASOC_STATE;
+	lps_enter(&ifs[0]);
+	CHECK(radio.lps, "associated, idle: LPS not entered");
+	vif_up(&ifs[0]);
+	CHECK(!radio.lps, "vif brought up in LPS: the radio stays dozing");
+	lps_enter(&ifs[0]);
+	CHECK(!radio.lps, "vif up: LPS entered");
+	vif_down(&ifs[0]);
+	lps_enter(&ifs[0]);
+	CHECK(radio.lps, "vif down: LPS held off");
+}
+
 int main(void)
 {
 	test_ips();
 	test_lps();
+	test_vif_ips();
+	test_vif_lps();
 
 	if (failures) {
 		printf("ps-monitor-test: %d of %d checks failed\n", failures, cases);
 		return 1;
 	}
-	printf("ps-monitor-test: %d checks of IPS and LPS against an interface in monitor mode and a monitor vif, CONFIG_POWER_SAVING = y: ok\n",
+	printf("ps-monitor-test: %d checks of IPS and LPS against an interface in monitor mode and a monitor vif, and of a vif brought up under them, CONFIG_POWER_SAVING = y: ok\n",
 	       cases);
 	return 0;
 }

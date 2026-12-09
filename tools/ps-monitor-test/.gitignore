@@ -1,4 +1,5 @@
 ps_monitor_test
 extract.h
+extract_mon.h
 mutant.tmp
 *.dSYM

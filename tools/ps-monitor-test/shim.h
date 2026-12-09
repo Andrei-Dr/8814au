@@ -3,7 +3,8 @@
  * What the power saving's readiness checks need from the driver, for the
  * host test: the types and fields they read, and stand-ins for the calls
  * they make, each answering from the test's own state. The functions
- * themselves are the module's, cut out of core/rtw_pwrctrl.c (extract.h).
+ * themselves are the module's, cut out of core/rtw_pwrctrl.c (extract.h)
+ * and os_dep/linux/ioctl_cfg80211.c (extract_mon.h).
  */
 #ifndef PS_MONITOR_SHIM_H
 #define PS_MONITOR_SHIM_H
@@ -58,9 +59,17 @@ typedef struct adapter {
 	struct xmit_priv xmitpriv;
 	struct security_priv securitypriv;
 	struct { u8 mp_mode; } registrypriv;
+	u8 netif_up;
 	/* the test's state behind the stand-ins */
 	bool up, mon_vif_running, scan_deny, roch, pwr_mgmt;
 } _adapter;
+
+/* the monitor vif's netdev: its private data is the adapter it was added to */
+struct net_device {
+	_adapter *priv;
+};
+
+static inline void *rtw_netdev_priv(struct net_device *ndev) { return ndev->priv; }
 
 struct dvobj_priv {
 	u8 iface_nums;
@@ -91,5 +100,29 @@ static inline bool rtw_cfg80211_mon_vif_running(_adapter *a) { return a->mon_vif
 
 #define RTW_PRINT(...) do { } while (0)
 #define RTW_INFO(...) do { } while (0)
+
+/*
+ * The radio, for the monitor vif's open and close (extract_mon.h): powered
+ * down by IPS, or dozing in LPS, and what the vif's calls find of it. The
+ * test's main.c holds the state and defines the calls.
+ */
+struct radio {
+	bool ips;		/* powered down: rtw_hal_deinit() ran, no command reaches the chip */
+	bool lps;		/* dozing between beacons */
+	int wakeups;		/* rtw_pwr_wakeup() calls */
+	int cmds, cmds_refused;	/* commands asked of the chip, and the ones rtw_cmd_filter() refused */
+};
+extern struct radio radio;
+
+/*
+ * rtw_pwr_wakeup(): LeaveAllPowerSaveMode() leaves LPS, ips_leave() powers
+ * the radio up (core/rtw_pwrctrl.c _rtw_pwr_wakeup()).
+ */
+int rtw_pwr_wakeup(_adapter *a);
+/* the vif's only device work: a command, refused while the radio is down (core/rtw_cmd.c rtw_cmd_filter()) */
+void rtw_cfg80211_mon_crc_err_sync(_adapter *a);
+static inline void rtw_mon_vif_say(struct net_device *ndev, _adapter *a, bool monitor) { (void)ndev; (void)a; (void)monitor; }
+static inline void rtw_netif_start_queue(struct net_device *ndev) { (void)ndev; }
+static inline void rtw_mon_pend_purge(_adapter *a, struct net_device *ndev) { (void)a; (void)ndev; }
 
 #endif

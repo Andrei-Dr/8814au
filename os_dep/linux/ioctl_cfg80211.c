@@ -5727,6 +5727,18 @@ static int rtw_cfg80211_monitor_if_open(struct net_device *ndev)
 
 	RTW_INFO("%s\n", __func__);
 
+	/*
+	 * It takes and sends frames only while the radio is on. Power saving
+	 * entered before it came up (IPS powered the radio down, LPS dozes)
+	 * is left here, ahead of its command below, which the chip would not
+	 * get while powered down; from here on the IPS and LPS checks see it
+	 * up and do not enter again (rtw_pwr_mon_up()). A vif of an interface
+	 * that is down takes no frames: bringing the interface up powers the
+	 * radio.
+	 */
+	if (padapter->netif_up)
+		rtw_pwr_wakeup(padapter);
+
 	if (!MLME_IS_MONITOR(padapter))
 		rtw_mon_vif_say(ndev, padapter, false);
 
