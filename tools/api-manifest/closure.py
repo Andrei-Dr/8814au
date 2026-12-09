@@ -5,7 +5,8 @@
 - api/nl80211.map.json has one row per cfg80211_ops member of api/nl80211.json
   and no other; every command it names, every attribute set (keyed by its
   uAPI enum) and every attribute is in api/vendor/nl80211.names.json; every
-  type is one of the map's grammar and every set it refers to exists.
+  type is one of the map's grammar and every set it refers to exists; every
+  cipher suite the driver offers has its IEEE suite selector in `ciphers`.
 - api/openrpc.json: every method has every x- field; an nl80211 x-transport
   names a uAPI command and attributes the map types; x-since is not past
   api/api.lock; every x-requires predicate names something the generated
@@ -14,8 +15,8 @@
   listed in api/pending.json. A pending entry the facts now carry is stale and
   fails, so that file empties as the driver work lands.
 - x-preconditions (live per-interface state, checked at call time): the
-  method takes an ifname, the iface_type is one the driver sets, and fixed_by is a method of the catalog
-  whose iftype parameter can set it.
+  method takes an ifname, the iface_type is one the driver sets, and fixed_by
+  is a method of the catalog whose iftype parameter can set it.
 - api/openrpc.json's x-rtap names, for every key of the Rtap schema, the field
   of api/radiotap.json it is read from ("header" for it_len, "per_chain" for
   the per-chain words), and every field the driver writes is read by a key:
@@ -106,6 +107,9 @@ def _ver(s):
 def check(cat, mp, facts, names, pending, lock):
     errs = []
     _check_map(mp, facts, names, errs)
+    for c in facts['nl80211'].get('ciphers', []):
+        if c['name'] not in mp.get('ciphers', {}):
+            errs.append('nl80211.map.json: the driver offers %s and ciphers has no suite selector for it' % c['name'])
     pend = {}
     for p in pending.get('pending', []):
         (k, v), = [(k, v) for k, v in p['requires'].items()]

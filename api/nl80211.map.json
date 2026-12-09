@@ -69,6 +69,9 @@
     "dump_survey": ["NL80211_CMD_GET_SURVEY"],
     "external_auth": ["NL80211_CMD_EXTERNAL_AUTH"]
   },
+  "ciphers": {"WLAN_CIPHER_SUITE_WEP40": "00-0f-ac:1", "WLAN_CIPHER_SUITE_TKIP": "00-0f-ac:2",
+              "WLAN_CIPHER_SUITE_CCMP": "00-0f-ac:4", "WLAN_CIPHER_SUITE_WEP104": "00-0f-ac:5",
+              "WLAN_CIPHER_SUITE_AES_CMAC": "00-0f-ac:6", "WLAN_CIPHER_SUITE_SMS4": "00-14-72:1"},
   "sets": {
     "nl80211_attrs": {
       "NL80211_ATTR_WIPHY": "u32",

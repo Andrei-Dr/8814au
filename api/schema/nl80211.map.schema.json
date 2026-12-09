@@ -7,7 +7,7 @@
   "additionalProperties": false,
   "properties": {
     "$comment": {"type": "string"},
-    "ops": {
+    "ciphers": {"type": "object", "description": "cipher suite name the driver offers -> its IEEE 802.11 suite selector (OUI:type)", "additionalProperties": {"type": "string", "pattern": "^[0-9a-f]{2}-[0-9a-f]{2}-[0-9a-f]{2}:[0-9]+$"}}, "ops": {
       "type": "object",
       "additionalProperties": {"type": "array", "items": {"type": "string", "pattern": "^NL80211_CMD_[A-Z0-9_]+$"}}
     },

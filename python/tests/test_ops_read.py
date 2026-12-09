@@ -76,3 +76,20 @@ def test_iface_info_without_a_channel_says_null():
 def test_iface_info_errors():
     assert call('iface.info', {'ifname': 'wlan7'})['error']['code'] == 'not_found'
     assert call('iface.info', {'ifname': 'wlan9'})['error']['code'] == 'not_our_driver'
+
+
+def test_adapter_capabilities():
+    w = fake.world()
+    w['wiphys'][0]['ciphers'] = [0x000fac01, 0x000fac05, 0x000fac02, 0x000fac04, 0x000fac06, 0x00147201, 0x000fac09]
+    w['wiphys'][0]['features'] = 0x1 | 0x4
+    w['wiphys'][0]['bands'] = {0: [2412, 2437, (2484, 'disabled')], 1: [5180, 5220]}
+    r = valid(call('adapter.capabilities', {'adapter': 'phy0'}, w=w))
+    assert (r['wiphy'], r['phy']) == (0, 'phy0')
+    assert r['iftypes'] == ['adhoc', 'station', 'ap', 'monitor'] and r['software_iftypes'] == ['monitor']
+    assert 'NL80211_CMD_SET_CHANNEL' in r['commands']
+    assert r['ciphers'] == ['WEP40', 'WEP104', 'TKIP', 'CCMP', 'AES_CMAC', 'SMS4', '00-0f-ac:9']
+    assert r['features'] == ['SK_TX_STATUS', 'INACTIVITY_TIMER']
+    assert r['bands'] == {'2ghz': {'freqs': [2412, 2437], 'disabled': [2484]}, '5ghz': {'freqs': [5180, 5220],
+                                                                                         'disabled': []}}
+    assert valid(call('adapter.capabilities', {'adapter': 'wlan0'}, w=w))['phy'] == 'phy0'
+    assert call('adapter.capabilities', {'adapter': 'phy1'})['error']['code'] == 'not_our_driver'

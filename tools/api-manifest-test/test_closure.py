@@ -119,6 +119,21 @@ class Closure(unittest.TestCase):
         self.assertTrue(any('twice' in x for x in e), e)
 
 
+class CipherNames(unittest.TestCase):
+    """The map names the suite selector of every cipher the driver offers."""
+
+    def facts(self, names):
+        f = copy.deepcopy(FACTS)
+        f['nl80211']['ciphers'] = [{'name': n} for n in names]
+        return f
+
+    def test_every_offered_cipher_has_a_selector(self):
+        mp = dict(MAP, ciphers={'WLAN_CIPHER_SUITE_CCMP': '00-0f-ac:4'})
+        self.assertEqual(closure.check(CAT, mp, self.facts(['WLAN_CIPHER_SUITE_CCMP']), NAMES, {}, '1.0')[0], [])
+        e = closure.check(CAT, mp, self.facts(['WLAN_CIPHER_SUITE_CCMP', 'WLAN_CIPHER_SUITE_GCMP']), NAMES, {}, '1.0')[0]
+        self.assertTrue(any('WLAN_CIPHER_SUITE_GCMP' in x and 'selector' in x for x in e), e)
+
+
 class Preconditions(unittest.TestCase):
     """x-preconditions name an interface type the driver sets and an op that takes that type."""
 

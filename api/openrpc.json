@@ -416,7 +416,7 @@
                                       "commands": {"type": "array", "items": {"type": "string"}},
                                       "ciphers": {"type": "array", "items": {"type": "string"}},
                                       "features": {"type": "array", "items": {"type": "string"}},
-                                      "bands": {"type": "object"}}},
+                                      "bands": {"type": "object", "description": "per band (2ghz, 5ghz, ...): the frequencies (MHz) it lists, and those it lists as disabled", "additionalProperties": {"type": "object", "required": ["freqs", "disabled"], "additionalProperties": false, "properties": {"freqs": {"type": "array", "items": {"type": "integer"}}, "disabled": {"type": "array", "items": {"type": "integer"}}}}}}},
       "IfaceList": {"type": "object", "required": ["interfaces"],
                     "properties": {"interfaces": {"type": "array", "items": {"$ref": "#/components/schemas/IfaceType"}}}},
       "IfaceType": {"type": "object", "required": ["ifname", "ifindex", "wiphy", "iftype"],

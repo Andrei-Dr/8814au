@@ -120,6 +120,14 @@ class FakeTransport(Transport):
                     'NL80211_ATTR_SOFTWARE_IFTYPES': [_M.name('nl80211_iftype', t) for t in p['software_iftypes']],
                     'NL80211_ATTR_SUPPORTED_COMMANDS': [_M.value('nl80211_commands', c) for c in p['commands']],
                     'NL80211_ATTR_CIPHER_SUITES': list(p['ciphers']), 'NL80211_ATTR_FEATURE_FLAGS': p['features']}})
+                if p.get('bands'):
+                    out.append({'cmd': 'NL80211_CMD_NEW_WIPHY', 'attrs': {
+                        'NL80211_ATTR_WIPHY': idx, 'NL80211_ATTR_WIPHY_BANDS': dict(
+                            (band, {'NL80211_BAND_ATTR_FREQS': [
+                                dict({'NL80211_FREQUENCY_ATTR_FREQ': f[0] if isinstance(f, tuple) else f},
+                                     **({'NL80211_FREQUENCY_ATTR_DISABLED': True} if isinstance(f, tuple) else {}))
+                                for f in freqs]})
+                            for band, freqs in p['bands'].items())}})
             return out
         if cmd == 'NL80211_CMD_GET_INTERFACE':
             if 'NL80211_ATTR_IFINDEX' in attrs:

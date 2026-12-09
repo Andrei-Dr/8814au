@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
-"""Adapters and interfaces of this driver: adapter.list, iface.list, iface.info."""
+"""Adapters and interfaces of this driver: adapter.list, adapter.capabilities, iface.list, iface.info."""
 import re
 
 from .ops import op
@@ -61,3 +61,40 @@ def iface_info(ctx, ifname):
                 'tx_power_mbm': a.get('NL80211_ATTR_WIPHY_TX_POWER_LEVEL'),
                 'up': bool(link and link['up'])})
     return out
+
+
+def _cipher(selectors, suite):
+    """A cipher suite selector (u32: OUI << 8 | type) as the driver's name for it, else as OUI:type text."""
+    text = '%02x-%02x-%02x:%d' % (suite >> 24 & 0xff, suite >> 16 & 0xff, suite >> 8 & 0xff, suite & 0xff)
+    name = selectors.get(text)
+    return name[len('WLAN_CIPHER_SUITE_'):] if name else text
+
+
+@op('adapter.capabilities')
+def adapter_capabilities(ctx, adapter):
+    m = ctx.manifest
+    live = ctx.live
+    idx = live.adapter(adapter)
+    w = live.wiphys()[idx]
+
+    def types(attr):
+        vals = sorted(set(m.value('nl80211_iftype', n) for n in w.get(attr, []) if n))
+        return [m.name('nl80211_iftype', v)[len('NL80211_IFTYPE_'):].lower() for v in vals]
+
+    selectors = dict((sel, name) for name, sel in m.map.get('ciphers', {}).items())
+    feats = w.get('NL80211_ATTR_FEATURE_FLAGS') or 0
+    features = [n[len('NL80211_FEATURE_'):] for n, v in m.enums['nl80211_feature_flags'] if feats & v]
+    bands = {}
+    for band, b in sorted((w.get('NL80211_ATTR_WIPHY_BANDS') or {}).items()):
+        name = m.name('nl80211_band', band)
+        key = name[len('NL80211_BAND_'):].lower() if name else str(band)
+        freqs = b.get('NL80211_BAND_ATTR_FREQS', [])
+        bands[key] = {'freqs': [f['NL80211_FREQUENCY_ATTR_FREQ'] for f in freqs
+                                if not f.get('NL80211_FREQUENCY_ATTR_DISABLED')],
+                      'disabled': [f['NL80211_FREQUENCY_ATTR_FREQ'] for f in freqs
+                                   if f.get('NL80211_FREQUENCY_ATTR_DISABLED')]}
+    return {'wiphy': idx, 'phy': w.get('NL80211_ATTR_WIPHY_NAME'), 'iftypes': types('NL80211_ATTR_SUPPORTED_IFTYPES'),
+            'software_iftypes': types('NL80211_ATTR_SOFTWARE_IFTYPES'),
+            'commands': sorted(live.commands(idx) - {None}),
+            'ciphers': [_cipher(selectors, s) for s in w.get('NL80211_ATTR_CIPHER_SUITES', [])],
+            'features': features, 'bands': bands}
