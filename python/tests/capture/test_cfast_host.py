@@ -219,6 +219,10 @@ class UnderTheSanitizers(unittest.TestCase):
                  (ring, -(1 << 62), 1 << 62, 0, 1, 4), (ring, 1 << 62, 1 << 62, 0, 1, 4),
                  (ring, 0, -(1 << 62), 0, 1, 4), (ring, 0, -1, 0, 1, 4), (ring, 0, -48, 0, 1, 4), (ring, 0, -49, 0, 1, 4),
                  (bytes(full), 0, 1024, 0, 1, len(frames)), (bytes(full), 0, 1024, 0, 1, len(frames) - 1)]
+        # a block without frames and a size below zero: "no block of that size holds even no frame"
+        empty = bytearray(1024)
+        _equiv.lay_block(empty, 0, [], 48)
+        cases += [(bytes(empty), 0, size, 0, 1, 4) for size in (1024, 48, 47, 1, 0, -1, -47, -48, -49, -1024)]
         # each with both kinds of record, whole; then the writer's own edges on the two good blocks
         cases = [case + (kind, 1 << 62, 1 << 62) for case in cases for kind in (_py.PCAP, _py.PCAPNG)]
         for good in (ring, bytes(full)):

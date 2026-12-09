@@ -125,7 +125,25 @@ def _made(rng):
     damaged = rng.below(10) < 6
     if damaged:
         for _ in range(rng.pick((1, 1, 2, 3))):
-            where = rng.below(10)
+            where = rng.below(13)
+            if where >= 10 and frames:              # a lie right at an edge: one frame's place in the block
+                frame, off = rng.below(len(frames)), _FIRST
+                for data, _, _, _ in frames[:frame]:
+                    off += (tp_mac + len(data) + 15) & ~15
+                cap = len(frames[frame][0])
+                slot = (tp_mac + cap + 15) & ~15
+                at, width, value = rng.pick((
+                    (20, _U32, off + rng.below(slot + 2)),                  # blk_len ends inside this frame
+                    (off, _U32, max(used - off - rng.below(64), 0)),        # the next header begins at the block's end
+                    (off, _U32, tp_mac + cap + rng.below(3) - 1),           # the next offset: just the frame's size
+                    (off + 24, _U16, max(used - off - cap + rng.below(5) - 2, 0) & 0xffff),     # the bytes end at blk_len
+                    (off + 12, _U32, frames[frame][1] + rng.below(3) - 1),  # stored: about what the frame had
+                    (off + 12, _U32, max(used - off - tp_mac + rng.below(5) - 2, 0)),
+                    (16, _U32, _FIRST + rng.below(3) - 1), (16, _U32, used + rng.below(3) - 1),
+                    (12, _U32, (used - _FIRST) // 48 + rng.below(3) - 1)))
+                if at + width.size <= size:
+                    width.pack_into(block, at, max(value, 0) & ((1 << 8 * width.size) - 1))
+                continue
             if where < 3:                           # the block header: frame count, first offset, blk_len
                 at, width = rng.pick((12, 16, 20)), _U32
             elif where < 8 and frames:              # one frame's header: next, stored, length, data offset

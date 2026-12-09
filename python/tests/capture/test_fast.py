@@ -125,6 +125,19 @@ class Writer(Twin, test_write_records.Writer):
             self.assertEqual(result[:2], (3000, len(want)))
             self.assertEqual(got, want)
 
+    def test_a_block_that_lies_late_is_refused_before_a_byte_is_written(self):
+        # more frames than one write call takes, and the lie behind the first such share: the whole block is
+        # checked before anything is written, not share by share
+        frames = [(test_write_records.rtap(18), 18, 1, i) for i in range(1200)]
+        size = 65536 * 2
+        buf = self.block(frames, size=size, tp_mac=48)
+        struct.pack_into('=I', buf, 48 + 1000 * 80 + 12, size)      # frame 1000 says it stored a block's worth
+        for kind in (_py.PCAP, _py.PCAPNG):
+            with self.assertRaises(_py.RingCorrupt) as caught:
+                self.fast.write_records(self.fd, buf, 0, size, kind, test_write_records.ALL, test_write_records.ALL)
+            self.assertEqual(caught.exception.reason, 'frame_data')
+            self.assertEqual(self.written(), b'')
+
     def test_a_write_that_takes_only_part_is_finished(self):
         # a pipe takes what it has room for, and a signal ends a write call that waits with a part written:
         # 400 kB into a pipe, with a signal every millisecond
@@ -413,6 +426,9 @@ class ItsOwn(unittest.TestCase):
             fields[field] = value
             fakekernel.BLOCK_HDR.pack_into(buf, 0, *fields)
             cases.append((buf, 0, BLOCK))
+        empty = bytearray(BLOCK)
+        fakekernel.write_block(empty, 0, [])
+        cases += [(empty, 0, size) for size in (47, 1, 0, -1, -47, -48, -49)]       # no frames, and no room for none
         cases += [(self.buf, -1, BLOCK), (self.buf, 0, BLOCK + 1), (self.buf, 0, 47), (self.buf, 0, -BLOCK),
                   (self.buf, BLOCK - 40, BLOCK), (self.buf, 1 << 62, 1 << 62), (self.buf[:40], 0, BLOCK)]
         seen = set()
