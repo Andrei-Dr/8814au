@@ -87,3 +87,29 @@ def test_capabilities_name_an_unknown_iftype():
     r = valid(env)
     assert r['iftypes'][-1] == 'unknown:%d' % IFTYPE
     one_warning(env, IFTYPE, 'iftypes')
+
+
+WIDTH = newer('nl80211_chan_width')
+
+
+def width_of(ifname):
+    def rewrite(cmd, a):
+        if cmd == 'NL80211_CMD_GET_INTERFACE' and a.get('NL80211_ATTR_IFNAME') == ifname \
+                and 'NL80211_ATTR_CHANNEL_WIDTH' in a:
+            a['NL80211_ATTR_CHANNEL_WIDTH'] = WIDTH
+    return rewrite
+
+
+def test_iface_info_names_an_unknown_width():
+    env = call('iface.info', width_of('wlan0'), {'ifname': 'wlan0'})
+    assert valid(env)['width'] == 'unknown:%d' % WIDTH
+    one_warning(env, WIDTH, 'width of wlan0')
+
+
+def test_set_channel_names_an_unknown_previous_width():
+    t = NewerKernel(width_of('wlan0'))
+    env = ops.Caller(M, ops.REGISTRY, t).call('iface.set_channel', {'ifname': 'wlan0', 'freq': 2412}, dry_run=True)
+    assert env['ok'] is True, env
+    assert env['previous']['width'] == 'unknown:%d' % WIDTH
+    assert _schema.validate(env['previous'], M.methods['iface.set_channel']['x-previous'], M.schemas) == []
+    one_warning(env, WIDTH, 'width of wlan0')

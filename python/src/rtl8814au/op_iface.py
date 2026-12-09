@@ -6,17 +6,13 @@ import re
 from .ops import op
 
 
-def _width(manifest, value):
-    """NL80211_CHAN_WIDTH_* as MHz (an int) where the name is a plain number, else its lowercase word."""
+def _width(ctx, value, field):
+    """An NL80211_CHAN_WIDTH_* value as MHz (an int) where its word is a plain number, else the word (ChanWidth), or
+    unknown:<N> with a warning for a value the vendored names lack."""
     if value is None:
         return None
-    n = manifest.name('nl80211_chan_width', value)
-    if n is None:
-        return None
-    w = n[len('NL80211_CHAN_WIDTH_'):]
-    if w == '20_NOHT':
-        return '20_noht'
-    return int(w) if re.fullmatch(r'\d+', w) else w.lower()
+    w = ctx.manifest.uapi_word('nl80211_chan_width', value, ctx.warnings, field)
+    return int(w) if re.fullmatch(r'\d+', w) else w
 
 
 def _ours(live):
@@ -55,8 +51,8 @@ def iface_info(ctx, ifname):
     link = ctx.transport.link(ifname)
     out = _iface_item(now)
     out.update({'freq': a.get('NL80211_ATTR_WIPHY_FREQ'),
-                'width': _width(ctx.manifest, a.get('NL80211_ATTR_CHANNEL_WIDTH')) if 'NL80211_ATTR_WIPHY_FREQ' in a
-                else None,
+                'width': _width(ctx, a.get('NL80211_ATTR_CHANNEL_WIDTH'), 'width of %s' % ifname)
+                if 'NL80211_ATTR_WIPHY_FREQ' in a else None,
                 'center_freq1': a.get('NL80211_ATTR_CENTER_FREQ1'),
                 'tx_power_mbm': a.get('NL80211_ATTR_WIPHY_TX_POWER_LEVEL'),
                 'up': bool(link and link['up'])})

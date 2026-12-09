@@ -191,7 +191,7 @@ def iface_set_channel(ctx, ifname, freq, width=20, center_freq1=None):
     width, noht = _request_width(width)
     center = _live_channel(ctx, i['wiphy'], freq, width, center_freq1)
     now = live.refresh_iface(ifname)
-    before = _channel(m, now)
+    before = _channel(ctx, now)
     want = {'freq': freq, 'width': width, 'center_freq1': center}
     result = dict(want, ifname=ifname)
     if _held(before) == want:
@@ -203,7 +203,7 @@ def iface_set_channel(ctx, ifname, freq, width=20, center_freq1=None):
         'NL80211_ATTR_CENTER_FREQ1': center})
     if not ctx.dry_run:
         # the driver answers 0 whatever its channel command did: what counts is the channel it reports now
-        after = _channel(m, live.refresh_iface(ifname))
+        after = _channel(ctx, live.refresh_iface(ifname))
         if _held(after) != want:
             raise Rtl8814auError('kernel', 'the driver took the request for %d MHz at %d MHz (center %d) and now '
                                  'reports %s MHz at %s MHz (center %s)' % (freq, width, center, after['freq'],
@@ -222,10 +222,11 @@ def _chan_width(ctx, wiphy, freq, width):
     return 'NL80211_CHAN_WIDTH_%d' % width
 
 
-def _channel(m, view):
+def _channel(ctx, view):
     a = view['attrs']
     return {'freq': a.get('NL80211_ATTR_WIPHY_FREQ'),
-            'width': _width(m, a.get('NL80211_ATTR_CHANNEL_WIDTH')) if 'NL80211_ATTR_WIPHY_FREQ' in a else None,
+            'width': _width(ctx, a.get('NL80211_ATTR_CHANNEL_WIDTH'), 'width of %s' % view['ifname'])
+            if 'NL80211_ATTR_WIPHY_FREQ' in a else None,
             'center_freq1': a.get('NL80211_ATTR_CENTER_FREQ1')}
 
 
