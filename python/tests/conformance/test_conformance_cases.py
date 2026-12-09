@@ -42,7 +42,7 @@ FAKE_GAPS = {}
 def build_world(unknown_param=False, **kw):
     w = fake.world(**kw)
     if 'caps' in kw and not kw['caps']:
-        w['root'] = False  # the unprivileged pass runs as a user, not as root without capabilities
+        w['uid'] = 1000  # the unprivileged pass runs as a user, not as root without capabilities
     if not unknown_param:
         del w['files'][PARAMS + 'rtw_unknown_one']
     return w
@@ -109,6 +109,15 @@ class Cases(unittest.TestCase):
 
     def test_without_rtw_api(self):
         self.each(rtw_api=None)
+
+    def test_the_readback_and_the_sdk_see_one_user(self):
+        """The runner's Uid (fakefs, /proc/self/status) and the SDK's euid (the fake transport) are one fact of the
+        world, root in the privileged pass and a user in the unprivileged one."""
+        for world, root in (({}, True), ({'caps': ()}, False)):
+            with self.subTest(world=world):
+                t = fake.FakeTransport(build_world(**world))
+                uid = int(FakeFS(t).read('/proc/self/status').split('Uid:', 1)[1].split()[1])
+                self.assertEqual((uid, uid == 0), (t.euid(), root))
 
     def test_a_live_parameter_the_manifest_does_not_know_fails(self):
         mod = [m for m in runner.discover() if m.OP == 'manifest.get'][0]
