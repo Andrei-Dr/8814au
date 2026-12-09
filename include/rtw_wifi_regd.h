@@ -33,8 +33,7 @@ extern int rtw_regd_user_hint;
 /* the command thread has started: a change a user hint is owed is queued to it (wifi_regd.c) */
 void rtw_regd_user_cmdthd_started(_adapter *adapter);
 
-void rtw_regd_apply_flags(struct wiphy *wiphy);
-/* the wiphy's channel flags follow a channel set the driver changed by itself (wifi_regd.c) */
+/* the wiphys' channel flags follow a channel set the driver changed by itself (wifi_regd.c) */
 void rtw_regd_flags_init(struct rf_ctl_t *rfctl);
 void rtw_regd_flags_follow(struct rf_ctl_t *rfctl);
 void rtw_regd_flags_stop(struct rf_ctl_t *rfctl);

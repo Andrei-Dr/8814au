@@ -75,7 +75,7 @@ audit() {
 	     p && /^\tcase NL80211_REGDOM_SET_BY_USER:$/ { u = NR }
 	     p && /^\t\trtw_regd_follow_user\(wiphy, request->alpha2\);$/ { f = NR; nf++ }
 	     p && u && !b && NR > u && /^\t\tbreak;$/ { b = NR }
-	     p && /^\trtw_regd_apply_flags\(wiphy\);$/ { a = NR }
+	     p && /^\trtw_regd_apply_flags\(wiphy_to_dvobj\(wiphy\), wiphy\);$/ { a = NR }
 	     p && /^\}/ { e = NR; exit }
 	     END { exit !(u && f > u && b == f + 1 && nf == 1 && a > b && e == a + 1) }' "$regd" || {
 		echo "wifi_regd.c: rtw_reg_notifier() must hand a hint of the user, and only that, to rtw_regd_follow_user(), and rewrite the channel flags last"
@@ -127,9 +127,12 @@ audit() {
 		echo "wifi_regd.c: rtw_regd_user_sync() must ask rtw_regd_user_pending() and rtw_regd_user_how() behind a full barrier, queue the change without waiting, make it itself only on the answer here, write no state, and queue none while one of a hint is queued (test_and_set_bit() of regd_user_queued; a refused command clears it)"
 		bad=1
 	}
-	n=$(grep -Ev '^[[:space:]]*(/\*|\*([[:space:]/]|$))' "$regd" | grep -Ec 'RTW_CMDF_WAIT_ACK|rtw_sctx_wait|wait_for_completion|rtnl_lock|rtnl_trylock|wiphy_lock|mutex_lock|_enter_critical_mutex|msleep|rtw_msleep_os|schedule_timeout|flush_work|cancel_work_sync|rtw_set_country\(|rtw_set_channel_plan\(|rtw_set_chplan_cmd\(')
-	[ "$n" = 2 ] || {
-		echo "wifi_regd.c: $n line(s) wait, sleep or take a lock, want 2 (the rtnl_lock() of the work that writes the wiphy's channel flags and the cancel_work_sync() of its stop): cfg80211 calls the notifier under RTNL, and ops wait for the command thread under it"
+	# regd_mutex guards the copies the flags are computed from, is held for a copy and the writing of the flags
+	# only, and nothing that holds it waits for the command thread: its three takes are counted apart
+	n=$(grep -Ev '^[[:space:]]*(/\*|\*([[:space:]/]|$))' "$regd" | grep -Ev '^	_enter_critical_mutex_lock\(&rfctl->regd_mutex, NULL\);$' | grep -Ec 'RTW_CMDF_WAIT_ACK|rtw_sctx_wait|wait_for_completion|rtnl_lock|rtnl_trylock|wiphy_lock|mutex_lock|_enter_critical_mutex|msleep|rtw_msleep_os|schedule_timeout|flush_work|cancel_work_sync|rtw_set_country\(|rtw_set_channel_plan\(|rtw_set_chplan_cmd\(')
+	n2=$(grep -c '^	_enter_critical_mutex_lock(&rfctl->regd_mutex, NULL);$' "$regd")
+	[ "$n" = 2 ] && [ "$n2" = 3 ] || {
+		echo "wifi_regd.c: $n line(s) wait, sleep or take a lock, want 2 (the rtnl_lock() of the work that writes the wiphys' channel flags and the cancel_work_sync() of its stop), and $n2 take(s) of regd_mutex, want 3 (the notifier's read of the kernel, the flags under RTNL, the flags of a wiphy's setup): cfg80211 calls the notifier under RTNL, and ops wait for the command thread under it"
 		bad=1
 	}
 	n=$(grep -c 'rtw_regd_user_sync(' "$regd")
@@ -332,14 +335,24 @@ audit() {
 		echo "rtw_mlme_ext.c: the plan of the channel set must be written, unnamed with each new set, and read together with the set, under the lock of the set"
 		bad=1
 	}
-	awk '/^void rtw_regd_apply_flags\(struct wiphy \*wiphy\)$/ { p = 1; next }
-	     p && /^\tnum = rtw_rfctl_chset_snapshot_plan\(rfctl, set, &plan\);$/ { s = NR }
-	     p && /^\t\t\t\tch->flags = flags;$/ { f = NR }
+	awk '/^static void rtw_regd_apply_flags\(struct dvobj_priv \*dvobj, struct wiphy \*self\)$/ { p = 1; next }
+	     p && /^\tnum = rtw_rfctl_chset_snapshot_plan\(rfctl, rfctl->regd_set, &plan\);$/ { s = NR }
+	     p && /^\t\trtw_regd_flags_write\(wiphys\[i\], rfctl, num\);$/ { f = NR }
+	     p && /^\t_exit_critical_mutex\(&rfctl->regd_mutex, NULL\);$/ { x = NR }
 	     p && /^\tif \(rtw_regd_plan_named\(plan\)\)$/ { g = NR }
 	     p && /^\t\tsmp_store_release\(&rfctl->reg_applied, plan\);$/ { r = NR }
+	     p && /reg_applied/ { nra++ }
 	     p && /^\}/ { e = NR; exit }
-	     END { exit !(s && f > s && g > f && r == g + 1 && e == r + 1) }' "$regd" || {
-		echo "wifi_regd.c: rtw_regd_apply_flags() must take the channel set and its plan as one copy and store the plan for ethtool -S as its last step, behind the flags, with a release, and only a named one"
+	     END { exit !(s && f > s && x > f && g > x && r == g + 1 && e == r + 1 && nra == 1) }' "$regd" || {
+		echo "wifi_regd.c: rtw_regd_apply_flags() must take the channel set and its plan as one copy and store the plan for ethtool -S as its last step, behind the flags of every wiphy, with a release, and only a named one"
+		bad=1
+	}
+	n=$(awk '/^static void rtw_regd_apply_flags_setup\(struct wiphy \*wiphy\)$/ { p = 1; next }
+	     p && /reg_applied|reg_plan|snapshot_plan/ { n++ }
+	     p && /^\}/ { exit }
+	     END { print n + 0 }' "$regd")
+	[ "$n" = 0 ] || {
+		echo "wifi_regd.c: the flags of a wiphy's setup (rtw_regd_apply_flags_setup()) must report no plan for ethtool -S ($n line(s))"
 		bad=1
 	}
 	n=$(grep -rhE 'regd_cmdthd_seen' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | grep -Evc '^[[:space:]]*(/\*|\*([[:space:]/]|$))')
@@ -410,7 +423,7 @@ selftest() {
 	neg "a hint of the user is dropped again" $r 's/\t\trtw_regd_follow_user\(wiphy, request->alpha2\);\n//'
 	neg "a hint goes to the vendor set-country, which waits for the command thread" $r 's/\t\trtw_regd_follow_user\(wiphy, request->alpha2\);/\t\trtw_set_country(wiphy_to_adapter(wiphy), request->alpha2);/'
 	neg "the core requests change the plan too" $r 's/(\t\tRTW_INFO\("%s: %s\\n", __func__, "NL80211_REGDOM_SET_BY_CORE"\);\n)/$1\t\trtw_regd_follow_user(wiphy, request->alpha2);\n/'
-	neg "the notifier no longer rewrites the channel flags" $r 's/\n\trtw_regd_apply_flags\(wiphy\);\n\}\n\n#if \(LINUX_VERSION_CODE < KERNEL_VERSION\(3, 9, 0\)\)/\n}\n\n#if (LINUX_VERSION_CODE < KERNEL_VERSION(3, 9, 0))/'
+	neg "the notifier no longer rewrites the channel flags" $r 's/\n\trtw_regd_apply_flags\(wiphy_to_dvobj\(wiphy\), wiphy\);\n\}\n\n#if \(LINUX_VERSION_CODE < KERNEL_VERSION\(3, 9, 0\)\)/\n}\n\n#if (LINUX_VERSION_CODE < KERNEL_VERSION(3, 9, 0))/'
 	neg "the module parameter is not asked" $r 's/rtw_regd_user_hint != 0,/true,/'
 	neg "the EEPROM lock is not asked" $r 's/rtw_hal_is_disable_sw_channel_plan\(adapter\) == _TRUE, user, ent != NULL\);/false, user, ent != NULL);/'
 	neg "the country the user asked for last is not asked" $r 's/== _TRUE, user, ent != NULL\);/== _TRUE, 0, ent != NULL);/'
@@ -477,8 +490,13 @@ selftest() {
 	neg "the plan of the channel set is named outside the lock of the set" $m 's/(void rtw_rfctl_chset_plan\(struct rf_ctl_t \*rfctl, u32 plan\)\n\{\n\t_irqL irqL;\n\n)\t_enter_critical_bh\(&rfctl->chset_lock, &irqL\);\n(\trfctl->reg_plan = plan;\n)\t_exit_critical_bh\(&rfctl->chset_lock, &irqL\);\n/$1$2/'
 	neg "the flag writer takes the plan after it let go of the set" $m 's/(\t\*plan = rfctl->reg_plan;\n)(\t_exit_critical_bh\(&rfctl->chset_lock, &irqL\);\n)/$2$1/'
 	neg "the flag writer does not report the plan" $r 's/\tsmp_store_release\(&rfctl->reg_applied, plan\);\n//'
-	neg "the flag writer reports the plan before it wrote the flags" $r 's/(\tnum = rtw_rfctl_chset_snapshot_plan\(rfctl, set, &plan\);\n)(.*?)(\tsmp_store_release\(&rfctl->reg_applied, plan\);\n)/$1$3$2/s'
+	neg "the flag writer reports the plan before it wrote the flags" $r 's/(\tnum = rtw_rfctl_chset_snapshot_plan\(rfctl, rfctl->regd_set, &plan\);\n)(.*?)(\tsmp_store_release\(&rfctl->reg_applied, plan\);\n)/$1$3$2/s'
 	neg "the flag writer reports the plan with a plain store" $r 's/\tsmp_store_release\(&rfctl->reg_applied, plan\);/\tWRITE_ONCE(rfctl->reg_applied, plan);/'
+	neg "the flag writer reports the plan under regd_mutex" $r 's/(\t_exit_critical_mutex\(&rfctl->regd_mutex, NULL\);\n)\n(\tif \(rtw_regd_plan_named\(plan\)\)\n\t\tsmp_store_release\(&rfctl->reg_applied, plan\);\n)/$2$1/'
+	neg "the flag writer reports the plan behind each wiphy, before the last one" $r 's/(\tfor \(i = 0; i < n; i\+\+\)\n)(\t\trtw_regd_flags_write\(wiphys\[i\], rfctl, num\);\n)/$1\t{\n$2\t\tif (rtw_regd_plan_named(plan))\n\t\t\tsmp_store_release(&rfctl->reg_applied, plan);\n\t}\n/'
+	neg "regd_mutex is taken a fourth time" $r 's/(void rtw_regd_flags_follow\(struct rf_ctl_t \*rfctl\)\n\{\n)/$1\t_enter_critical_mutex_lock(&rfctl->regd_mutex, NULL);\n\t_exit_critical_mutex(&rfctl->regd_mutex, NULL);\n/'
+	neg "regd_mutex is taken by a wait a signal breaks" $r 's/(\n)\t_enter_critical_mutex_lock\(&rfctl->regd_mutex, NULL\);\n(\trtw_regd_kernel_read\(wiphy, request->initiator\);\n)/$1\tif (_enter_critical_mutex(&rfctl->regd_mutex, NULL))\n\t\treturn;\n$2/'
+	neg "the setup of a wiphy reports a plan before its registration" $r 's/(\trtw_regd_flags_write\(wiphy, rfctl, num\);\n\t_exit_critical_mutex\(&rfctl->regd_mutex, NULL\);\n)/$1\tsmp_store_release(&rfctl->reg_applied, rfctl->reg_plan);\n/'
 	neg "the country is recorded as in force with a plain store" $m 's/\t\tsmp_store_release\(&rfctl->regd_user_done, user\);/\t\tWRITE_ONCE(rfctl->regd_user_done, user);/'
 	neg "the wiphy's channel flags are scheduled before the power is written" $m 's/(\t_enter_critical_mutex_lock\(&dvobj->setch_mutex, NULL\);\n)(.*?)\trtw_regd_flags_follow\(rfctl\);\n/\trtw_regd_flags_follow(rfctl);\n$1$2/s'
 	neg "the country in force is the one asked for when it is recorded, not the one applied" $m 's/\t\tsmp_store_release\(&rfctl->regd_user_done, user\);/\t\tsmp_store_release(&rfctl->regd_user_done, READ_ONCE(rfctl->regd_user));/'

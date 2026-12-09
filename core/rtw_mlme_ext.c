@@ -316,6 +316,7 @@ void rtw_rfctl_deinit(_adapter *adapter)
 #ifdef CONFIG_IOCTL_CFG80211
 	/* nothing schedules the work any more: the command thread has stopped */
 	rtw_regd_flags_stop(rfctl);
+	_rtw_mutex_free(&rfctl->regd_mutex);
 #endif
 	_rtw_mutex_free(&rfctl->choose_chset_mutex);
 	_rtw_mutex_free(&rfctl->offch_mutex);

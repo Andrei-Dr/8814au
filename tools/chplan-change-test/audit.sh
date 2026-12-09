@@ -164,8 +164,9 @@ audit() {
 	cmd=$root/core/rtw_cmd.c
 
 	# 1. the flags of a channel
-	body "$regd" '^void rtw_regd_apply_flags\(struct wiphy \*wiphy\)$' | code | awk '
-		/^\tnum = rtw_rfctl_chset_snapshot(_plan)?\(rfctl, set(, &plan)?\);$/ { s++ }
+	body "$regd" '^static void rtw_regd_flags_write\(struct wiphy \*wiphy, struct rf_ctl_t \*rfctl, u8 num\)$' | code | awk '
+		/^\tconst RT_CHANNEL_INFO \*set = rfctl->regd_set;$/ { s++ }
+		/rtw_rfctl_chset_snapshot|_mutex/ { snap++ }
 		/^\tunsigned int i, j, k, idx = 0;$/ { i0++ }
 		/^\t\tfor \(j = 0; j < sband->n_channels; j\+\+, idx\+\+\) \{$/ { lp++ }
 		/^\t\t\tkernel = rtw_regd_kernel_at\(rfctl, idx\);$/ { kc = NR }
@@ -175,20 +176,84 @@ audit() {
 		/->flags[ \t]*[|&]?=[^=]/ { nw++ }
 		/idx/ { ni++ }
 		/IEEE80211_CHAN_|->channel_set|->max_chan_nums/ { raw++ }
-		END { exit !(s == 1 && i0 == 1 && lp == 1 && kc && r == kc + 1 && g == r + 1 && w == g + 1 && nw == 1 && ni == 3 && !raw) }' || {
-		echo "wifi_regd.c: rtw_regd_apply_flags() must compute each channel's flags as what the kernel allows of it (rfctl->regd_kernel, by its place in the bands) narrowed by a copy of the channel set (rtw_regd_ch_narrow(), rtw_regd_ch_rule()), and store the word once, only where it changes"
+		END { exit !(s == 1 && !snap && i0 == 1 && lp == 1 && kc && r == kc + 1 && g == r + 1 && w == g + 1 && nw == 1 && ni == 3 && !raw) }' || {
+		echo "wifi_regd.c: rtw_regd_flags_write() must compute each channel's flags from the copy its caller took (rfctl->regd_set) as what the kernel allows of it (rfctl->regd_kernel, by its place in the bands) narrowed by a copy of the channel set (rtw_regd_ch_narrow(), rtw_regd_ch_rule()), and store the word once, only where it changes"
+		bad=1
+	}
+
+	# 1a. every wiphy of the device follows one copy of the set, taken and used under regd_mutex (Db-5): under RTNL
+	# the wiphys rtw_regd_wiphys() names, before a wiphy's registration that wiphy alone
+	body "$regd" '^static void rtw_regd_apply_flags\(struct dvobj_priv \*dvobj, struct wiphy \*self\)$' | code | awk '
+		/^\tstruct wiphy \*wiphys\[CONFIG_IFACE_NUMBER \+ 1\];$/ { a++ }
+		/^\tn = rtw_regd_wiphys\(dvobj, self, wiphys\);$/ { wl = NR }
+		wl && NR == wl + 1 && /^\tif \(!n\)$/ { z = NR }
+		/^\t_enter_critical_mutex_lock\(&rfctl->regd_mutex, NULL\);$/ { e = NR }
+		/^\tnum = rtw_rfctl_chset_snapshot_plan\(rfctl, rfctl->regd_set, &plan\);$/ { s = NR }
+		/^\tfor \(i = 0; i < n; i\+\+\)$/ { f = NR }
+		/^\t\trtw_regd_flags_write\(wiphys\[i\], rfctl, num\);$/ { w = NR }
+		/^\t_exit_critical_mutex\(&rfctl->regd_mutex, NULL\);$/ { x = NR }
+		/rtw_rfctl_chset_snapshot|rtw_regd_flags_write\(|_mutex/ { c++ }
+		END { exit !(a == 1 && z && e > z && s == e + 1 && f == s + 1 && w == f + 1 && x == w + 1 && c == 4) }' || {
+		echo "wifi_regd.c: rtw_regd_apply_flags() must write the flags of every wiphy rtw_regd_wiphys() names from one copy of the set, the copy taken and used under regd_mutex, and none when it names none"
+		bad=1
+	}
+	body "$regd" '^static void rtw_regd_apply_flags_setup\(struct wiphy \*wiphy\)$' | code | awk '
+		/^\t_enter_critical_mutex_lock\(&rfctl->regd_mutex, NULL\);$/ { e = NR }
+		/^\tnum = rtw_rfctl_chset_snapshot\(rfctl, rfctl->regd_set\);$/ { s = NR }
+		/^\trtw_regd_flags_write\(wiphy, rfctl, num\);$/ { w = NR }
+		/^\t_exit_critical_mutex\(&rfctl->regd_mutex, NULL\);$/ { x = NR }
+		/rtw_regd_wiphys|rtw_regd_apply_flags\(/ { o++ }
+		END { exit !(e && s == e + 1 && w == s + 1 && x == w + 1 && !o) }' || {
+		echo "wifi_regd.c: rtw_regd_apply_flags_setup() must write the flags of its own wiphy only, from a copy of the set taken and used under regd_mutex"
+		bad=1
+	}
+	# the wiphys: the work being off is read before any wiphy is fetched; one that is not there or not registered is
+	# passed over; each once (one wiphy serves every interface with RTW_SINGLE_WIPHY); the notifier's own first
+	body "$regd" '^static unsigned int rtw_regd_wiphys\(struct dvobj_priv \*dvobj, struct wiphy \*self, struct wiphy \*\*w\)$' | code | awk '
+		/^\tbool off = READ_ONCE\(dvobj_to_rfctl\(dvobj\)->regd_flags_off\) != 0;$/ { o = NR }
+		/^\tif \(self\)$/ { sf = NR }
+		sf && NR == sf + 1 && /^\t\tw\[n\+\+\] = self;$/ { sf2 = NR }
+		/^\tfor \(i = 0; !off && i < dvobj->iface_nums && i < CONFIG_IFACE_NUMBER; i\+\+\) \{$/ { lp = NR }
+		/^\t\twiphy = dvobj->padapters\[i\] \? adapter_to_wiphy\(dvobj->padapters\[i\]\) : NULL;$/ { f = NR }
+		/adapter_to_wiphy|dvobj_to_wiphy|->wiphy/ { if (!g) g = NR; gn++ }
+		/^\t\tif \(!wiphy \|\| !rtw_regd_flags_may_follow\(off, wiphy->registered\)\)$/ { m = NR }
+		/^\t\tfor \(k = 0; k < n && w\[k\] != wiphy; k\+\+\)$/ { d = NR }
+		/^\t\tif \(k == n\)$/ { d2 = NR }
+		d2 && NR == d2 + 1 && /^\t\t\tw\[n\+\+\] = wiphy;$/ { d3 = NR }
+		/w\[n\+\+\]/ { st++ }
+		END { exit !(o && sf2 > o && lp > sf2 && f == lp + 1 && g == f && gn == 1 && m == f + 1 && d > m && d2 == d + 2 && d3 && st == 2) }' || {
+		echo "wifi_regd.c: rtw_regd_wiphys() must read regd_flags_off before it fetches a wiphy and fetch none while the work is off, name the notifier's wiphy first, then every registered wiphy of an interface that rtw_regd_flags_may_follow() lets follow, each once"
+		bad=1
+	}
+	# regd_set and regd_kernel are named only by the functions that take regd_mutex or are called under it
+	n=$(code < "$regd" | awk '
+		/^[A-Za-z].*\(/ && !/;$/ { fn = $0; sub(/\(.*/, "", fn); sub(/.*[ *]/, "", fn) }
+		/->regd_set|->regd_kernel[^_]|rtw_regd_kernel_at\(|rtw_regd_kernel_read\(|rtw_regd_flags_write\(/ && fn !~ /^(rtw_regd_flags_write|rtw_regd_kernel_at|rtw_regd_kernel_read|rtw_regd_apply_flags|rtw_regd_apply_flags_setup|rtw_reg_notifier)$/ { print fn }' | sort -u | tr '\n' ' ')
+	[ -z "$n" ] || {
+		echo "wifi_regd.c: the copies the flags are computed from (regd_set, regd_kernel) must be named only under regd_mutex, by rtw_regd_apply_flags(), rtw_regd_apply_flags_setup(), the notifier and what they call: $n"
+		bad=1
+	}
+	n=$(grep -c '^	_rtw_mutex_init(&rfctl->regd_mutex);$' "$regd")
+	n2=$(body "$mlme" '^void rtw_rfctl_deinit\(_adapter \*adapter\)$' | code | awk '
+		/^\trtw_regd_flags_stop\(rfctl\);$/ { s = NR }
+		/^\t_rtw_mutex_free\(&rfctl->regd_mutex\);$/ { f = NR }
+		END { print (s && f == s + 1) ? 1 : 0 }')
+	[ "$n" = 1 ] && [ "$n2" = 1 ] || {
+		echo "regd_mutex must be made by rtw_regd_flags_init() ($n of 1) and freed by rtw_rfctl_deinit() right after the work is stopped ($n2 of 1)"
 		bad=1
 	}
 
 	# 1b. what the kernel allows: read by the notifier, from the kernel's domain, for the user's and a country IE's request
 	code < "$regd" | awk '
 		/^static void rtw_reg_notifier\(struct wiphy \*wiphy, struct regulatory_request \*request\)$/ { n = 1 }
+		n && /^\t_enter_critical_mutex_lock\(&rfctl->regd_mutex, NULL\);$/ { e = NR }
 		n && /^\trtw_regd_kernel_read\(wiphy, request->initiator\);$/ { rd = NR }
-		n && /^\trtw_regd_apply_flags\(wiphy\);$/ { ap = NR }
+		n && /^\t_exit_critical_mutex\(&rfctl->regd_mutex, NULL\);$/ { x = NR }
+		n && /^\trtw_regd_apply_flags\(wiphy_to_dvobj\(wiphy\), wiphy\);$/ { ap = NR }
 		n && /^\}/ { n = 0 }
 		/rtw_regd_kernel_read\(/ { calls++ }
-		END { exit !(rd && ap == rd + 1 && calls == 2) }' || {
-		echo "wifi_regd.c: the notifier, and nothing else, must read what the kernel allows (rtw_regd_kernel_read()) right before it writes the flags"
+		END { exit !(e && rd == e + 1 && x == rd + 1 && ap == x + 1 && calls == 2) }' || {
+		echo "wifi_regd.c: the notifier, and nothing else, must read what the kernel allows (rtw_regd_kernel_read()), under regd_mutex, right before it writes the flags of every wiphy of the device"
 		bad=1
 	}
 	body "$regd" '^static void rtw_regd_kernel_read\(struct wiphy \*wiphy, enum nl80211_reg_initiator initiator\)$' | code | awk '
@@ -226,14 +291,11 @@ audit() {
 	# 2. who writes the flags, and under what
 	body "$regd" '^static void rtw_regd_flags_work\(struct work_struct \*work\)$' | code | awk '
 		/^\trtnl_lock\(\);$/ { l = NR }
-		/^\toff = READ_ONCE\(rfctl->regd_flags_off\) != 0;$/ { o = NR }
-		/^\twiphy = off \? NULL : adapter_to_wiphy\(dvobj_get_primary_adapter\(rfctl_to_dvobj\(rfctl\)\)\);$/ { g = NR }
-		/adapter_to_wiphy|dvobj_to_wiphy|->wiphy/ { gn++ }
-		/^\tif \(wiphy && rtw_regd_flags_may_follow\(off, wiphy->registered\)\)$/ { m = NR }
-		/^\t\trtw_regd_apply_flags\(wiphy\);$/ { a = NR }
+		/^\trtw_regd_apply_flags\(rfctl_to_dvobj\(rfctl\), NULL\);$/ { a = NR }
 		/^\trtnl_unlock\(\);$/ { u = NR }
-		END { exit !(l && o == l + 1 && g == o + 1 && gn == 1 && m == g + 1 && a == m + 1 && u == a + 1) }' || {
-		echo "wifi_regd.c: rtw_regd_flags_work() must take RTNL, read regd_flags_off, fetch the wiphy only then and only while the work is on, ask rtw_regd_flags_may_follow() for a wiphy that is there, and only then write the flags"
+		/adapter_to_wiphy|dvobj_to_wiphy|->wiphy|regd_flags_off/ { gn++ }
+		END { exit !(l && a == l + 1 && u == a + 1 && !gn) }' || {
+		echo "wifi_regd.c: rtw_regd_flags_work() must take RTNL and only then write the flags of every wiphy of the device (rtw_regd_apply_flags(), which asks whether the work is off before it fetches a wiphy), and fetch no wiphy itself"
 		bad=1
 	}
 	n=$(code < "$regd" | grep -Ec 'rtnl_lock\(|rtnl_trylock\(')
@@ -243,10 +305,11 @@ audit() {
 		bad=1
 	}
 	n=$(code < "$regd" | grep -c 'rtw_regd_apply_flags(')
-	n2=$(grep -rh 'rtw_regd_apply_flags(' "$root/core" "$root/hal" 2>/dev/null | code | grep -c .)
-	n3=$(code < "$regd" | grep -c '^	rtw_regd_apply_flags(wiphy);$')
-	[ "$n" = 4 ] && [ "$n2" = 0 ] && [ "$n3" = 2 ] || {
-		echo "the wiphy's flags must be written by the notifier, the wiphy's setup and the work only (wifi_regd.c: $n uses of rtw_regd_apply_flags(), want its definition and 3 calls; outside it: $n2, want 0)"
+	n3=$(code < "$regd" | grep -c 'rtw_regd_apply_flags_setup(')
+	n4=$(code < "$regd" | grep -c 'rtw_regd_flags_write(')
+	n5=$(grep -rh --exclude=wifi_regd.c 'rtw_regd_apply_flags\|rtw_regd_flags_write' "$root/core" "$root/hal" "$root/include" "$root/os_dep" 2>/dev/null | code | grep -c .)
+	[ "$n" = 3 ] && [ "$n3" = 2 ] && [ "$n4" = 3 ] && [ "$n5" = 0 ] || {
+		echo "the wiphys' flags must be written by the notifier and the work (wifi_regd.c: $n uses of rtw_regd_apply_flags(), want its definition and 2 calls), by a wiphy's setup ($n3 uses of rtw_regd_apply_flags_setup(), want 2) and through rtw_regd_flags_write() only ($n4 uses, want 3), all in wifi_regd.c (lines outside it that name them: $n5, want 0)"
 		bad=1
 	}
 	body "$mlme" '^u8 set_chplan_locked\(_adapter \*padapter, unsigned char \*pbuf\)$' | code | awk '
@@ -629,14 +692,35 @@ selftest() {
 	neg "every channel is disabled before the flags are written" $r 's/(\t\t\tch = &sband->channels\[j\];\n)(\n\t\t\tin_set = passive = false;)/$1\t\t\tch->flags = IEEE80211_CHAN_DISABLED;\n$2/'
 	neg "the flags are stored whether they change or not" $r 's/\t\t\tif \(ch->flags != flags\)\n\t\t\t\tch->flags = flags;/\t\t\tch->flags = flags;/'
 	neg "the flags are not computed by the rule" $r 's/flags = kernel->flags \| rtw_regd_ch_flags\(rtw_regd_ch_narrow\(kernel->rule, rtw_chset_ch_rule\(dvobj, ch->hw_value, in_set, passive\)\)\);/flags = in_set ? 0 : IEEE80211_CHAN_DISABLED;/'
-	neg "the flags are computed from the channel set in place" $r 's/\tnum = rtw_rfctl_chset_snapshot(_plan)?\(rfctl, set(, &plan)?\);/\tnum = rfctl->max_chan_nums;\n\tset = rfctl->channel_set;/'
-	neg "the work writes the flags without RTNL" $r 's/\trtnl_lock\(\);\n(\toff = READ_ONCE)/$1/'
-	neg "the work does not ask whether the wiphy is there" $r 's/\tif \(wiphy && rtw_regd_flags_may_follow\(off, wiphy->registered\)\)\n//'
-	neg "the work does not ask whether the wiphy is going away" $r 's/rtw_regd_flags_may_follow\(off, wiphy->registered\)/rtw_regd_flags_may_follow(false, wiphy->registered)/'
-	neg "the work fetches the wiphy before RTNL" $r 's/\tstruct wiphy \*wiphy;\n(\tbool off;\n\n\trtnl_lock\(\);\n\toff = READ_ONCE\(rfctl->regd_flags_off\) != 0;\n)\twiphy = off \? NULL : (adapter_to_wiphy[^\n]*)\n/\tstruct wiphy *wiphy = $2\n$1/'
-	neg "the work fetches the wiphy while it is off" $r 's/\twiphy = off \? NULL : adapter_to_wiphy/\twiphy = adapter_to_wiphy/'
-	neg "the work reads a wiphy that is gone" $r 's/\tif \(wiphy && rtw_regd_flags_may_follow/\tif (rtw_regd_flags_may_follow/'
-	neg "the notifier takes RTNL, which cfg80211 holds" $r 's/(\n\trtw_regd_apply_flags\(wiphy\);\n\}\n\n#if \(LINUX_VERSION_CODE < KERNEL_VERSION\(3, 9, 0\)\))/\n\trtnl_lock();$1/'
+	neg "the flags are computed from the channel set in place" $r 's/\tconst RT_CHANNEL_INFO \*set = rfctl->regd_set;/\tconst RT_CHANNEL_INFO *set = rfctl->channel_set;/'
+	neg "the writer of one wiphy's flags takes its own copy of the set" $r 's/(\tu32 flags;\n\n)(\tfor \(i = 0; i < NUM_NL80211_BANDS; i\+\+\) \{\n)/$1\tnum = rtw_rfctl_chset_snapshot(rfctl, rfctl->regd_set);\n$2/'
+	neg "the work writes the flags without RTNL" $r 's/\trtnl_lock\(\);\n(\trtw_regd_apply_flags\(rfctl_to_dvobj\(rfctl\), NULL\);\n)/$1/'
+	neg "the work fetches the primary's wiphy before RTNL and hands it over as the notifier's" $r 's/(\tstruct rf_ctl_t \*rfctl = container_of\(work, struct rf_ctl_t, regd_flags_work\);\n)(\n\trtnl_lock\(\);\n)\trtw_regd_apply_flags\(rfctl_to_dvobj\(rfctl\), NULL\);/$1\tstruct wiphy *wiphy = adapter_to_wiphy(dvobj_get_primary_adapter(rfctl_to_dvobj(rfctl)));\n$2\trtw_regd_apply_flags(rfctl_to_dvobj(rfctl), wiphy);/'
+	neg "the work reads regd_flags_off itself" $r 's/(\n\trtnl_lock\(\);\n)(\trtw_regd_apply_flags\(rfctl_to_dvobj\(rfctl\), NULL\);\n)/$1\tif (!READ_ONCE(rfctl->regd_flags_off))\n\t$2/'
+	neg "the walk does not ask whether a wiphy may follow" $r 's/\t\tif \(!wiphy \|\| !rtw_regd_flags_may_follow\(off, wiphy->registered\)\)\n\t\t\tcontinue;\n/\t\tif (!wiphy)\n\t\t\tcontinue;\n/'
+	neg "the walk does not ask whether the wiphy is going away" $r 's/rtw_regd_flags_may_follow\(off, wiphy->registered\)/rtw_regd_flags_may_follow(false, wiphy->registered)/'
+	neg "the walk fetches a wiphy while the work is off" $r 's/\tfor \(i = 0; !off && i < dvobj->iface_nums/\tfor (i = 0; i < dvobj->iface_nums/'
+	neg "the walk reads a wiphy that is gone" $r 's/\t\tif \(!wiphy \|\| !rtw_regd_flags_may_follow/\t\tif (!rtw_regd_flags_may_follow/'
+	neg "the walk reads past the slots of the interfaces" $r 's/ && i < dvobj->iface_nums && i < CONFIG_IFACE_NUMBER; i\+\+\) \{/ \&\& i < dvobj->iface_nums; i++) {/'
+	neg "the walk names the primary's wiphy only" $r 's/\tfor \(i = 0; !off && i < dvobj->iface_nums.*?\n\t\}\n/\tif (!off)\n\t\tw[n++] = adapter_to_wiphy(dvobj_get_primary_adapter(dvobj));\n/s'
+	neg "the walk names a wiphy twice" $r 's/\t\tfor \(k = 0; k < n && w\[k\] != wiphy; k\+\+\)\n\t\t\t;\n\t\tif \(k == n\)\n\t\t\tw\[n\+\+\] = wiphy;\n/\t\tw[n++] = wiphy;\n/'
+	neg "the walk leaves out the notifier's wiphy" $r 's/\tif \(self\)\n\t\tw\[n\+\+\] = self;\n//'
+	neg "the list of wiphys has no room for the notifier's" $r 's/\tstruct wiphy \*wiphys\[CONFIG_IFACE_NUMBER \+ 1\];/\tstruct wiphy *wiphys[CONFIG_IFACE_NUMBER];/'
+	neg "the flags are written when the walk names no wiphy" $r 's/\tif \(!n\)\n\t\treturn;\n//'
+	neg "a copy of the set is taken for each wiphy" $r 's/(\tnum = rtw_rfctl_chset_snapshot_plan\(rfctl, rfctl->regd_set, &plan\);\n)(\tfor \(i = 0; i < n; i\+\+\)\n)(\t\trtw_regd_flags_write\(wiphys\[i\], rfctl, num\);\n)/$2\t{\n\t$1$3\t}\n/'
+	neg "the copy for every wiphy is taken outside regd_mutex" $r 's/(\t_enter_critical_mutex_lock\(&rfctl->regd_mutex, NULL\);\n)(\tnum = rtw_rfctl_chset_snapshot_plan\(rfctl, rfctl->regd_set, &plan\);\n)/$2$1/'
+	neg "the flags of every wiphy are written after regd_mutex is let go" $r 's/(\tfor \(i = 0; i < n; i\+\+\)\n\t\trtw_regd_flags_write\(wiphys\[i\], rfctl, num\);\n)(\t_exit_critical_mutex\(&rfctl->regd_mutex, NULL\);\n)/$2$1/'
+	neg "the setup writes its flags outside regd_mutex" $r 's/\t_enter_critical_mutex_lock\(&rfctl->regd_mutex, NULL\);\n(\tnum = rtw_rfctl_chset_snapshot\(rfctl, rfctl->regd_set\);\n\trtw_regd_flags_write\(wiphy, rfctl, num\);\n)\t_exit_critical_mutex\(&rfctl->regd_mutex, NULL\);\n/$1/'
+	neg "the setup walks the wiphys of the device" $r 's/(\tu8 num;\n\n)(\t_enter_critical_mutex_lock\(&rfctl->regd_mutex, NULL\);\n\tnum = rtw_rfctl_chset_snapshot\(rfctl, rfctl->regd_set\);\n)/$1\tstruct wiphy *w[CONFIG_IFACE_NUMBER + 1];\n\n\trtw_regd_wiphys(wiphy_to_dvobj(wiphy), wiphy, w);\n$2/'
+	neg "the setup writes the flags of every wiphy of the device" $r 's/\trtw_regd_apply_flags_setup\(wiphy\);\n\}/\trtw_regd_apply_flags(wiphy_to_dvobj(wiphy), wiphy);\n}/'
+	neg "the notifier reads the kernel outside regd_mutex" $r 's/\t_enter_critical_mutex_lock\(&rfctl->regd_mutex, NULL\);\n(\trtw_regd_kernel_read\(wiphy, request->initiator\);\n)/$1\t_enter_critical_mutex_lock(&rfctl->regd_mutex, NULL);\n/'
+	neg "the notifier writes the flags under regd_mutex, which the writer takes" $r 's/(\trtw_regd_kernel_read\(wiphy, request->initiator\);\n)(\t_exit_critical_mutex\(&rfctl->regd_mutex, NULL\);\n)(\trtw_regd_apply_flags\(wiphy_to_dvobj\(wiphy\), wiphy\);\n)/$1$3$2/'
+	neg "the copy of the set is named by another function" $r 's/(void rtw_regd_flags_follow\(struct rf_ctl_t \*rfctl\)\n\{\n)/$1\tmemset(rfctl->regd_set, 0, sizeof(rfctl->regd_set));\n/'
+	neg "what the kernel allows is named by another function" $r 's/(void rtw_regd_flags_follow\(struct rf_ctl_t \*rfctl\)\n\{\n)/$1\tmemset(rfctl->regd_kernel, 0, sizeof(rfctl->regd_kernel));\n/'
+	neg "regd_mutex is not made" $r 's/\t_rtw_mutex_init\(&rfctl->regd_mutex\);\n//'
+	neg "regd_mutex is not freed" core/rtw_mlme_ext.c 's/\t_rtw_mutex_free\(&rfctl->regd_mutex\);\n//'
+	neg "regd_mutex is freed while the work may still run" core/rtw_mlme_ext.c 's/(\trtw_regd_flags_stop\(rfctl\);\n)(\t_rtw_mutex_free\(&rfctl->regd_mutex\);\n)/$2$1/'
+	neg "the notifier takes RTNL, which cfg80211 holds" $r 's/(\n\trtw_regd_apply_flags\(wiphy_to_dvobj\(wiphy\), wiphy\);\n\}\n\n#if \(LINUX_VERSION_CODE < KERNEL_VERSION\(3, 9, 0\)\))/\n\trtnl_lock();$1/'
 	neg "the stop does not wait for the work" $r 's/\tcancel_work_sync\(&rfctl->regd_flags_work\);\n//'
 	neg "the stop waits for the work but leaves it on" $r 's/\tWRITE_ONCE\(rfctl->regd_flags_off, 1\);\n//'
 	neg "the work is turned on again elsewhere" $r 's/(void rtw_regd_flags_follow\(struct rf_ctl_t \*rfctl\)\n\{\n)/$1\tWRITE_ONCE(rfctl->regd_flags_off, 0);\n/'

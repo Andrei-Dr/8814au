@@ -999,17 +999,22 @@ struct rf_ctl_t {
 	struct p2p_channels channel_list;
 #ifdef CONFIG_IOCTL_CFG80211
 	/*
-	 * The wiphy's channel flags follow the channel set from a work under
-	 * RTNL (os_dep/linux/wifi_regd.c). regd_flags_off: the wiphy is going
-	 * away, the work leaves it alone. regd_set: the copy of the set the
-	 * flags are computed from; the flag writers run one at a time.
-	 * regd_kernel: what the kernel's regulatory domain allows of each
-	 * channel of the wiphy (its bands in order), as cfg80211 handed it to
-	 * the notifier for the last request; the driver's set only narrows it.
-	 * Written by the notifier, read by the flag writers, all under RTNL.
+	 * The channel flags of every wiphy of the device follow the channel
+	 * set from a work under RTNL (os_dep/linux/wifi_regd.c), all of them
+	 * from one copy. regd_flags_off: a wiphy is going away, the work
+	 * leaves them alone. regd_set: the copy of the set the flags are
+	 * computed from. regd_kernel: what the kernel's regulatory domain
+	 * allows of each channel of a wiphy (its bands in order; every wiphy
+	 * of the device has the same), as cfg80211 handed it to the notifier
+	 * for the last request; the driver's set only narrows it.
+	 * regd_mutex: regd_set and regd_kernel are written and read under it,
+	 * by the notifier and the work (under RTNL) and by the setup of a
+	 * wiphy before its registration (maybe without RTNL). Taken after
+	 * RTNL and before chset_lock, never the other way round.
 	 */
 	struct work_struct regd_flags_work;
 	u8 regd_flags_off;
+	_mutex regd_mutex;
 	RT_CHANNEL_INFO regd_set[MAX_CHANNEL_NUM];
 	struct rtw_regd_kernel_ch {
 		u32 flags;	/* cfg80211's flags but the three the rule says */
