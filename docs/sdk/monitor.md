@@ -35,7 +35,11 @@ python -m rtl8814au monitor.profile --args '{"ifname": "wlan1"}'
   checked against frames key by key.
 - `radiotap_tx`: the radiotap fields the driver reads on injected frames; any other field is ignored by the
   driver. The SDK does not inject in v1.
-- `tx_status` and `tsft`: `absent`. The driver reports no per-frame transmit status and writes no TSF timestamp.
+- `tx_status` and `tsft`: `present` or `absent`, from this SDK's description of the build: whether the driver
+  reports a per-frame transmit status, and whether it writes a TSF timestamp.
+- A module this SDK cannot describe (it reports no `rtw_api`, or one of another MAJOR): `radiotap_rx` and
+  `radiotap_tx` are null and `tx_status` and `tsft` `unknown`, with a warning that says why. The SDK never
+  states another build's fields as facts.
 
 ## fcsfail
 

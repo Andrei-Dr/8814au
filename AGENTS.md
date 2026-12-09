@@ -26,21 +26,26 @@ works by. The full reference of every op is [docs/API.md](docs/API.md), generate
 4. **Mind the safety class.** `read` ops change nothing. `reversible` ops change state you can set back.
    `disruptive` ops take an interface down, change its type or delete it: connections and captures on it end,
    so they run only when the caller says so with `--allow disruptive` (Python `allow=["disruptive"]`). Without
-   it the SDK returns `invalid_argument` and sends nothing; a dry run needs no flag. Nothing in v1 transmits or
-   persists across a reboot (`transmit` and `persistent` would need `--allow` the same way).
+   it the SDK returns `invalid_argument` and sends nothing; a dry run needs no flag. `persistent` ops change
+   system-wide state that outlives the call and the process until it is changed again or the host reboots
+   (`reg.set`, the regulatory domain of every adapter), and `transmit` ops change what the radio puts on air:
+   both run only with `--allow` the same way (no v1 op transmits). The op table says each op's class.
 5. **One controller per radio.** If another program (Kismet, airodump-ng, NetworkManager, wpa_supplicant,
    hostapd) controls the adapter, the SDK observes: read ops only. Write only when the SDK owns the radio.
 6. **Never shell out.** Do not run or parse `iw`, `iwconfig`, `iwpriv` or `ethtool`, and do not read
    `/proc/net/rtl8814au`. The SDK covers what they did, with types; `/proc` and the private ioctls are debug
    surfaces that the default build does not even compile.
-7. **Ask for the privilege the op names.** Reads need none; `monitor.sample` needs `CAP_NET_RAW`; writes need
-   `CAP_NET_ADMIN`. `driver.doctor` says what this process has. See [docs/sdk/privileges.md](docs/sdk/privileges.md).
+7. **Ask for the privilege the op names.** Reads need none, except `monitor.sample` and `monitor.capture`
+   (`CAP_NET_RAW`); writes need `CAP_NET_ADMIN`, and `params.set` (a sysfs write) root. `driver.doctor` says what this process has. See [docs/sdk/privileges.md](docs/sdk/privileges.md).
 8. **No op works on the side.** An op does what its name says and never changes another state to make itself
    possible. When the interface is not in the state an op needs (its `x-preconditions`, for example a monitor
    interface for `iface.set_channel`, `iface.set_monitor_flags` and `monitor.sample`), the op is refused with
    `wrong_state`, nothing is sent, and the hint names the op that fixes it (`iface.set_type`). Run that op
-   yourself, then repeat the call. `unsupported` is different: the op cannot run here at all (the loaded module
-   lacks what it needs, the host is not Linux, or this SDK build does not have the op yet).
+   yourself, then repeat the call. A parameter the module reads only at load is refused the same way by
+   `params.set` (`wrong_state`, the hint says how to set it at load). `unsupported` is different: the loaded
+   module lacks what the op needs (a requirement, `x-requires`, does not hold). `unavailable` is different again:
+   this SDK build or this host cannot run the op (the host is not Linux, or the op is not built in this SDK); it
+   says nothing about the driver. Nothing is sent in any of these cases.
 
 ## Discovery
 
@@ -58,10 +63,12 @@ How the module's `rtw_api` id is used:
 - equal to the SDK's: every op of the catalog applies as written;
 - same MAJOR: each op checks the MINOR it needs (`x-since`);
 - other MAJOR: reads work, writes are refused with `drift` (strict mode); `monitor.profile` reports every flag
-  `unknown`, and counters and parameters come back without the manifest's labels, with a warning;
+  `unknown`, `radiotap_rx` and `radiotap_tx` null and `tx_status` and `tsft` `unknown`, and counters and
+  parameters come back without the manifest's labels, with a warning;
 - absent (the stock driver, or a build of this fork from before the id existed): only ops whose requirements
-  the live module proves are available, and counters and parameters come back without the manifest's labels,
-  with a warning.
+  the live module proves are available, `monitor.profile` reports its radiotap fields the same way (null and
+  `unknown`, with a warning), and counters and parameters come back without the manifest's labels, with a
+  warning.
 
 ## The envelope
 
@@ -914,7 +921,7 @@ first; add write tools only for an adapter the agent owns (see "Who owns the rad
 ## What the SDK does not do (v1)
 
 - Associate, authenticate, run an access point, handle keys or EAPOL: that is wpa_supplicant's and hostapd's job.
-- Scan, list stations, set TX power, set regulatory, set power save, write module parameters (planned).
+- Scan, list stations or set power save (planned).
 - Transmit or inject frames (planned).
 - Load or unload the module, or write modprobe configuration.
 - Serve HTTP, or support adapters of other drivers (`not_our_driver`).
