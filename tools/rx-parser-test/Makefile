@@ -73,7 +73,7 @@ key-sites:
 # (rtw_set_802_11_infrastructure_mode() calls stop_ap_mode() for both), so
 # it is refused too. No host test compiles these handlers.
 mode-sites:
-	@awk '/^static int rtw_wx_set_wap\(/ { p = 1 } \
+	@awk '$(NORM) /^static int rtw_wx_set_wap\(/ { p = 1 } \
 	     p && /check_fwstate\(pmlmepriv, WIFI_AP_STATE [|] WIFI_MESH_STATE\) == _TRUE/ { g = 1 } \
 	     p && /rtw_set_802_11_infrastructure_mode\(/ { if (g) ok = 1; else bad = 1 } \
 	     p && /^}/ { exit } \
@@ -248,7 +248,7 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_debug.c $(CORE)/rtw_
 	     p && /^}/ { exit } \
 	     END { exit !ok }' $(CORE)/rtw_xmit.c || \
 		{ echo "wiring: rtw_xmit_tdls_coalesce() draws a packet number of its own, or builds a frame update_tdls_attrib() bound nothing for"; exit 1; }
-	@awk '/^void rtw_tx_key_in_hw\(/ { p = 1 } \
+	@awk '$(NORM) /^void rtw_tx_key_in_hw\(/ { p = 1 } \
 	     p && /spin_lock_bh\(&stapriv->sta_hash_lock\);/ { h = 1 } \
 	     p && /spin_lock\(&sx->tx_key_lock\);/ { if (h) k = 1 } \
 	     p && /rtw_tx_key_cmd_takes\(sx->tx_key_gen, cmd_gen, has_session, rtw_sta_session_same\(sta->session, session\)\)/ { if (k) ok = 1 } \
@@ -256,7 +256,7 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_debug.c $(CORE)/rtw_
 	     p && /^}/ { exit } \
 	     END { exit !(ok && !bad) }' $(CORE)/rtw_xmit.c || \
 		{ echo "wiring: rtw_tx_key_in_hw() hands a command's key to the MAC without asking whether the entry is still the association the command was made for (rtw_tx_key_cmd_takes(), under sta_hash_lock)"; exit 1; }
-	@awk '/^bool rtw_rx_key_install_sta\(/ { p = 1 } \
+	@awk '$(NORM) /^bool rtw_rx_key_install_sta\(/ { p = 1 } \
 	     p && /rtw_sta_session_is_locked\(pstapriv, sta, session\)/ { n++ } \
 	     p && /rtw_rx_defrag_flush\(adapter, sta\);/ { fl = 1 } \
 	     p && /rtw_rx_key_set\(/ { if (n == 2 && fl) s = 1; else bad = 1 } \
@@ -266,7 +266,7 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_debug.c $(CORE)/rtw_
 	     p && /^}/ { exit } \
 	     END { exit !(ok && !bad) }' $(CORE)/rtw_recv.c || \
 		{ echo "wiring: rtw_rx_key_install_sta() does not write the replay state and take the software key over under the lock a session ends under, after looking at the session there, behind the flush and with the walk held"; exit 1; }
-	@awk '/^bool rtw_sta_cipher_set\(/ { p = 1 } \
+	@awk '$(NORM) /^bool rtw_sta_cipher_set\(/ { p = 1 } \
 	     p && /_enter_critical_bh\(&pstapriv->sta_hash_lock, &irqL\);/ { h = 1 } \
 	     p && /spin_lock\(&psta->sta_xmitpriv\.tx_key_lock\);/ { if (h) k = 1 } \
 	     p && /ieee8021x_blocked/ { bad = 1 } \
@@ -289,7 +289,7 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_debug.c $(CORE)/rtw_
 	     p && /^\t\treturn sta;$$/ { r++ } \
 	     p && /^}/ { exit } \
 	     END { exit !(n == 2 && r == 1 && !bad) }' $(CORE)/rtw_xmit.c && \
-	 awk '/^static struct sta_info \*rtw_tx_key_lock_sta\(/ { p = 1 } \
+	 awk '$(NORM) /^static struct sta_info \*rtw_tx_key_lock_sta\(/ { p = 1 } \
 	     p && /spin_lock_bh\(&stapriv->sta_hash_lock\);/ { h = NR } \
 	     p && /rtw_sta_session_same\(sta->session, session\)/ { if (h) c = NR } \
 	     p && /spin_lock\(&sta->sta_xmitpriv.tx_key_lock\);/ { if (c) ok = 1 } \
@@ -332,7 +332,7 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_debug.c $(CORE)/rtw_
 	 grep -q 'mickey = &stainfo->rx_key.sw_mic\[0\];' $< && ! grep -q 'mickey = &stainfo->dot11tkiprxmickey' $< || \
 		{ echo "wiring: software decryption or the MIC check reads the pairwise key in the station entry, not the one RX took over"; exit 1; }
 
-	@awk '/^static void rtw_cfg80211_sae_assoc_when_done\(/ { p = 1 } \
+	@awk '$(NORM) /^static void rtw_cfg80211_sae_assoc_when_done\(/ { p = 1 } \
 	     p && /rtw_sae_assoc_due\(/ { h = 1 } \
 	     p && /rtw_join_pmksa_get\(|rtw_sec_pmksa_cached\(/ { bad = 1 } \
 	     p && /^}/ { exit } \
@@ -384,7 +384,7 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_debug.c $(CORE)/rtw_
 	     p && /^\t\trtw_cfg80211_sae_fail_when_done\(padapter, params->status\);$$/ { if (s) ok = 1 } \
 	     p && /^}/ { exit } \
 	     END { exit !ok }' $(OSDEP)/ioctl_cfg80211.c && \
-	 awk '/^static void rtw_cfg80211_sae_fail_when_done\(/ { p = 1 } \
+	 awk '$(NORM) /^static void rtw_cfg80211_sae_fail_when_done\(/ { p = 1 } \
 	     p && /if \(!rtw_sae_join_failed\(/ { h = 1 } \
 	     p && /rtw_run_in_thread_cmd\(padapter, rtw_cfg80211_sae_end_join, padapter\)/ { if (h) ok = 1 } \
 	     p && /^}/ { exit } \
@@ -397,7 +397,7 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_debug.c $(CORE)/rtw_
 	     p && /^}/ { exit } \
 	     END { exit !ok }' $(OSDEP)/ioctl_cfg80211.c || \
 		{ echo "wiring: a failure status of an SAE external authentication does not end the join by rtw_sae_join_failed(), on the command thread, for the BSS it was reported for"; exit 1; }
-	@awk '/^void start_clnt_auth\(/ { p = 1 } \
+	@awk '$(NORM) /^void start_clnt_auth\(/ { p = 1 } \
 	     p && /^\t\textauth = sae && !rtw_join_pmksa_get\(padapter, get_my_bssid\(&pmlmeinfo->network\), NULL\);$$/ { x = 1 } \
 	     p && x && /^\t\t\tpadapter->securitypriv\.auth_alg = extauth \? WLAN_AUTH_SAE : WLAN_AUTH_OPEN;$$/ { g = 1 } \
 	     p && /^\t\t_enter_critical_bh\(&padapter->security_key_mutex, &irqL\);$$/ { h = 1 } \
@@ -409,25 +409,25 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_debug.c $(CORE)/rtw_
 	     p && /^}/ { exit } \
 	     END { exit !(x && g && a && n == 1 && s && r) }' $(CORE)/rtw_mlme_ext.c || f=1; \
 	 for fn in rtw_cfg80211_sae_start_assoc rtw_cfg80211_sae_assoc_when_done rtw_cfg80211_sae_end_join rtw_cfg80211_sae_fail_when_done; do \
-		awk -v fn="$$fn" 'index($$0, "static void " fn "(") == 1 { p = 1 } \
+		awk -v fn="$$fn" '$(NORM) index($$0, "static void " fn "(") == 1 { p = 1 } \
 		     p && /rtw_sec_chk_auth_type\(/ { bad = 1 } \
 		     p && /(\(|, |!)(padapter->securitypriv\.|psecuritypriv->)extauth_asked/ { ok = 1 } \
 		     p && /^}/ { exit } \
 		     END { exit !(ok && !bad) }' $(OSDEP)/ioctl_cfg80211.c || f=1; \
 	 done; \
 	 [ -z "$$f" ] && \
-	 awk '/^void link_timer_hdl\(/ { p = 1 } \
+	 awk '$(NORM) /^void link_timer_hdl\(/ { p = 1 } \
 	     p && /rtw_sec_chk_auth_type\(/ { bad = 1 } \
 	     p && /^\t\tif \(padapter->securitypriv\.extauth_asked\)$$/ { ok = 1 } \
 	     p && /^}/ { exit } \
 	     END { exit !(ok && !bad) }' $(CORE)/rtw_mlme_ext.c && \
-	 awk '/^unsigned int OnAuthClient\(/ { p = 1 } \
+	 awk '$(NORM) /^unsigned int OnAuthClient\(/ { p = 1 } \
 	     p && /rtw_sec_chk_auth_type\(|rtw_join_pmksa_get\(/ { bad = 1 } \
 	     p && /^\t\tif \(padapter->securitypriv\.extauth_asked\) \{$$/ { ok = 1 } \
 	     p && /^}/ { exit } \
 	     END { exit !(ok && !bad) }' $(CORE)/rtw_mlme_ext.c || \
 		{ echo "wiring: the SAE status rules, the authentication timer or the received authentication frames go by the connect's auth type, not by whether this join asked for an external authentication (extauth_asked, set by start_clnt_auth() under security_key_mutex with the status cleared, before the join is in its authentication stage, with auth_alg for both paths)"; exit 1; }
-	@awk '/^void _issue_assocreq\(/ { p = 1 } \
+	@awk '$(NORM) /^void _issue_assocreq\(/ { p = 1 } \
 	     p && /u8 rsne_buf\[2 \+ 255\];/ { b = 1 } \
 	     p && /rtw_rsn_sync_pmkid\(/ { n++; \
 	          if (index($$0, "rtw_rsn_sync_pmkid(padapter, rsne_buf, pIE->Length + 2, sizeof(rsne_buf), cached ? pmkid : NULL)")) c = 1 } \
@@ -448,7 +448,7 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_debug.c $(CORE)/rtw_
 	     p && /^}/ { exit } \
 	     END { exit !(ok && k && !bad) }' $(CORE)/rtw_cmd.c || \
 		{ echo "wiring: rtw_setstakey_cmd_session() does not make a removal (no algorithm, no key bytes, the pairwise entry alone) for a request that brought no key"; exit 1; }
-	@awk '/^static void stakey_remove\(/ { p = 1 } \
+	@awk '$(NORM) /^static void stakey_remove\(/ { p = 1 } \
 	     p && index($$0, "rtw_camid_search_cipher(padapter, pparm->addr, -1, 0, _FALSE) :") { a++ } \
 	     p && index($$0, "rtw_camid_search(padapter, pparm->addr, -1, -1)) >= 0) {") { b++ } \
 	     p && /^}/ { p = 0 } \
@@ -522,12 +522,12 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_debug.c $(CORE)/rtw_
 	     p && /^}/ { exit } \
 	     END { exit !ok }' $(CORE)/rtw_mlme_ext.c || \
 		{ echo "wiring: a group, management group or WEP key that is deleted is taken away with the RX walk held, the flag a reader asks before the bytes; the replay state of a group key ID stays (a key given again is a replacement); its command removes (setkey_parm.remove), and setkey_hdl() hands it to setkey_remove() (../key-cam-test runs that)"; exit 1; }
-	@awk -v fn=rtw_cfg80211_ap_set_encryption -v lock='padapter->security_key_mutex' -f bip_lock.awk $(OSDEP)/ioctl_cfg80211.c && \
-	 awk -v fn=rtw_cfg80211_set_encryption -v lock='padapter->security_key_mutex' -f bip_lock.awk $(OSDEP)/ioctl_cfg80211.c && \
-	 awk -v fn=rtw_set_encryption -v lock='padapter->security_key_mutex' -f bip_lock.awk $(OSDEP)/ioctl_linux.c && \
-	 awk -v fn=wpa_set_encryption -v lock='padapter->security_key_mutex' -f bip_lock.awk $(OSDEP)/ioctl_linux.c && \
-	 awk -v fn=stop_ap_mode -v lock='padapter->security_key_mutex' -v extra='rtw_zero_keep(&padapter->securitypriv, ' -f bip_lock.awk $(CORE)/rtw_ap.c && \
-	 awk -v fn=rtw_rx_shared_key_remove -v lock='adapter->security_key_mutex' -v extra='rtw_shared_key_remove(sec, idx);' -f bip_lock.awk $(CORE)/rtw_recv.c || \
+	@awk -v fn=rtw_cfg80211_ap_set_encryption -v lock='padapter->security_key_mutex' -f normalize.awk -f bip_lock.awk $(OSDEP)/ioctl_cfg80211.c && \
+	 awk -v fn=rtw_cfg80211_set_encryption -v lock='padapter->security_key_mutex' -f normalize.awk -f bip_lock.awk $(OSDEP)/ioctl_cfg80211.c && \
+	 awk -v fn=rtw_set_encryption -v lock='padapter->security_key_mutex' -f normalize.awk -f bip_lock.awk $(OSDEP)/ioctl_linux.c && \
+	 awk -v fn=wpa_set_encryption -v lock='padapter->security_key_mutex' -f normalize.awk -f bip_lock.awk $(OSDEP)/ioctl_linux.c && \
+	 awk -v fn=stop_ap_mode -v lock='padapter->security_key_mutex' -v extra='rtw_zero_keep(&padapter->securitypriv, ' -f normalize.awk -f bip_lock.awk $(CORE)/rtw_ap.c && \
+	 awk -v fn=rtw_rx_shared_key_remove -v lock='adapter->security_key_mutex' -v extra='rtw_shared_key_remove(sec, idx);' -f normalize.awk -f bip_lock.awk $(CORE)/rtw_recv.c || \
 		{ echo "wiring: a write of the management group key's state (key, key ID, packet number, installed, the same-key mark) is made without security_key_mutex, under which rtw_mgmt_xmitframe_coalesce() signs with it"; exit 1; }
 	@awk '$(NORM) /^static s32 xmitframe_swencrypt\(/ { p = 1 } \
 	     p && /^\t\tif \(!rtw_tx_shared_key_there\(psecuritypriv, pattrib->encrypt, group, keyid\)\)$$/ { a++ } \

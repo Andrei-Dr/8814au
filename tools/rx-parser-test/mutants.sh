@@ -1140,7 +1140,7 @@ site_mutant "sites: the receive number not written" $L \
 site_mutant "sites: the receive number written before the guard" $L \
 	's/(\t+\/\* the key the station already has[^\n]*\n\t+if \(rtw_pairwise_key_reinstall\()/\t\t\t\t\tpsta->dot11rxpn.val = RTW_GET_LE64(param->u.crypt.seq);\n$1/'
 site_mutant "sites: the receive replay state not installed" $C \
-	's/\t+if \(rtw_rx_key_install_sta\([^\n]*\n(\t+)\t(rtw_[a-z_]*_session\([^\n]*\n)/$1$2/'
+	's/\t+if \(rtw_rx_key_install_sta\([^\n]*\n(\t+)\t(sta_cmd = rtw_[a-z_]*_session\([^\n]*\n)/$1$2/'
 site_mutant "sites: the receive number written after the hand-over ended" $L \
 	's/(\t+psta->dot11rxpn\.val = RTW_GET_LE64\(param->u\.crypt\.seq\);\n)(.*?)(\t+rtw_tx_key_handover_end\(padapter, psta\);\n)/$2$3$1/s'
 site_mutant "sites: a station marked as having its key after the hand-over ended" $C \
@@ -1148,7 +1148,7 @@ site_mutant "sites: a station marked as having its key after the hand-over ended
 site_mutant "sites: the receive replay state installed without the session of the lookup" $C \
 	's/if \(rtw_rx_key_install_sta\(padapter, psta, sta_session, /if (rtw_rx_key_install_sta(padapter, psta, 0, /'
 site_mutant "sites: the set-key command made whatever the replay state found" $L \
-	's/\t+if \(rtw_rx_key_install_sta\(([^\n]*)\)\)\n(\t+)\t(rtw_[a-z_]*_session\()/$2rtw_rx_key_install_sta($1);\n$2$3/'
+	's/\t+if \(rtw_rx_key_install_sta\(([^\n]*)\)\)\n(\t+)\t(sta_cmd = rtw_[a-z_]*_session\()/$2rtw_rx_key_install_sta($1);\n$2$3/'
 site_mutant "sites: the station set-key command made without the session" $C \
 	's/rtw_setstakey_cmd_session\(padapter, psta, sta_session, sta_open\);/rtw_setstakey_cmd(padapter, psta, UNICAST_KEY, _TRUE);/'
 site_mutant "sites: the AP set-key command made for no session" $L \
@@ -1634,7 +1634,7 @@ mutant "remove: a group key's bytes go with no barrier behind its mark" $S \
 mutant "remove: a WEP key's bytes go with no barrier behind its length" $S \
 	's/(\t\t\tsec->key_mask &= \(u8\)~BIT\(idx\);\n)\t\t\tsmp_wmb\(\);\n/$1/'
 mutant "join: a WPS join marks the entry as linked before its port is shut" rtw_mlme.c \
-	's/(\t\tif \(padapter->securitypriv\.wps_ie_len != 0\) \{\n\t\t\tpsta->ieee8021x_blocked = _TRUE;\n\t\t\tpadapter->securitypriv\.wps_ie_len = 0;\n.*?\n\t\t\}\n\n)(\t\tupdate_sta_info\(padapter, psta\);\n\n)/$2$1/s'
+	's/(\t\tif \(padapter->securitypriv\.wps_ie_len != 0\) \{\n\t\t\tpsta->ieee8021x_blocked = _TRUE;\n\t\t\tpadapter->securitypriv\.wps_ie_len = 0;\n.*?\n\t\t\}\n\n)(\t\t\/\* before the entry is marked as linked, like the cipher above \*\/\n\t\trtw_joinbss_bind_sec\(padapter, psta\);\n\n)(\t\tupdate_sta_info\(padapter, psta\);\n\n)/$2$3$1/s'
 # a join that is neither WPS nor 802.1X opens the port a reassociation may have kept shut (nokey_sites.awk)
 mutant "join: an open join leaves the port an 802.1X association shut" rtw_mlme.c \
 	's/\t\t\tpsta->ieee8021x_blocked = _FALSE;\n//'
@@ -1645,7 +1645,7 @@ mutant "join: an 802.1X join opens its port ahead of its handshake" rtw_mlme.c \
 mutant "join: an open join opens its port after the entry is marked as linked" rtw_mlme.c \
 	's/\t\t\tpsta->ieee8021x_blocked = _FALSE;\n(.*?\t\tupdate_sta_info\(padapter, psta\);\n)/$1\t\tpsta->ieee8021x_blocked = _FALSE;\n/s'
 mutant "join: a fast transition opens the port" rtw_mlme.c \
-	's/(void rtw_ft_update_stainfo\(.*?\n\t\tspin_lock_irqsave\(&psta->sta_xmitpriv\.tx_key_lock, flags\);\n)/$1\t\tpsta->ieee8021x_blocked = _FALSE;\n/s'
+	's/(bool rtw_ft_update_stainfo\(.*?\n\t\tspin_lock_irqsave\(&psta->sta_xmitpriv\.tx_key_lock, flags\);\n)/$1\t\tpsta->ieee8021x_blocked = _FALSE;\n/s'
 # the answer of the station's set-key command
 site_mutant "none: the answer of a station's removal command is dropped (cfg80211)" $C \
 	's/sta_cmd = (rtw_setstakey_cmd_session\(padapter, psta, sta_session, sta_open\);)/$1/'
