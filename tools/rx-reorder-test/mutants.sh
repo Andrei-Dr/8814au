@@ -97,6 +97,62 @@ mutant "the wait is counted from a clock that does not wrap" \
 	's/unsigned long waited = now - oldest;/unsigned long waited = now > oldest ? now - oldest : 0;/'
 mutant "the timer is asked again after the whole time, whatever has passed" \
 	's/return timeout \+ 1 - waited;/return timeout + 1;/'
+mutant "the order of sequence numbers is turned round" \
+	's/return \(\(a - b\) & 0x800\) != 0;/return ((a - b) \& 0x800) == 0;/'
+mutant "packet numbers overlap only when the first ones are equal" \
+	's/return a <= b_end && b <= a_end;/return a == b;/'
+mutant "packet numbers overlap by one end only" \
+	's/return a <= b_end && b <= a_end;/return a <= b_end;/'
+mutant "packet numbers overlap by the other end only" \
+	's/return a <= b_end && b <= a_end;/return b <= a_end;/'
+mutant "every frame fits" \
+	's/(u64 above_pn, u64 pn, u64 pn_end\)\n\{\n)/$1\treturn 1;\n/'
+mutant "the frame before is not compared" \
+	's/\tif \(has_below && pn <= below_end\)\n\t\treturn 0;\n//'
+mutant "the frame after is not compared" \
+	's/\tif \(has_above && pn_end >= above_pn\)\n\t\treturn 0;\n//'
+mutant "the frame before may end at the frame's first number" \
+	's/has_below && pn <= below_end/has_below \&\& pn < below_end/'
+mutant "the frame after may begin at the frame's last number" \
+	's/has_above && pn_end >= above_pn/has_above \&\& pn_end > above_pn/'
+mutant "the frame's span is left out after it" \
+	's/has_above && pn_end >= above_pn/has_above \&\& pn >= above_pn/'
+mutant "a frame is its own neighbor" \
+	's/\tif \(qseq == seq\)\n\t\treturn;\n\tif \(rtw_rx_sn_before\(qseq, seq\)\)/\tif (rtw_rx_sn_before(qseq, seq))/'
+mutant "the farthest frame before is the neighbor" \
+	's/!nb->has_below \|\| rtw_rx_sn_before\(nb->below_seq, qseq\)/!nb->has_below || rtw_rx_sn_before(qseq, nb->below_seq)/'
+mutant "the farthest frame after is the neighbor" \
+	's/!nb->has_above \|\| rtw_rx_sn_before\(qseq, nb->above_seq\)/!nb->has_above || rtw_rx_sn_before(nb->above_seq, qseq)/'
+mutant "the frame before ends at its first number" \
+	's/nb->below_end = qend;/nb->below_end = qpn;/'
+mutant "the frame after begins at its last number" \
+	's/nb->above_pn = qpn;/nb->above_pn = qend;/'
+mutant "the arrival's number is not masked" \
+	's/w->seq = seq & 0xfff;/w->seq = seq;/'
+mutant "a frame of another key is a twin" \
+	's/if \(!same_key \|\| qseq == w->seq \|\| /if (qseq == w->seq || /'
+mutant "the same frame again with its own number is a twin" \
+	's/if \(!same_key \|\| qseq == w->seq \|\| /if (!same_key || /'
+mutant "a frame is a twin when it shares no number" \
+	's/\|\| !rtw_rx_pn_overlap\(w->pn, w->pn_end, qpn, qend\)\)/|| rtw_rx_pn_overlap(w->pn, w->pn_end, qpn, qend))/'
+mutant "two twins count as one" \
+	's/\tif \(w->twins < 2\)\n\t\tw->twins\+\+;/\tw->twins = 1;/'
+mutant "a frame of another key is a neighbor" \
+	's/\tif \(!same_key \|\| qseq == w->twin_seq\)\n\t\treturn;/\tif (qseq == w->twin_seq)\n\t\treturn;/'
+mutant "the twin is its own neighbor" \
+	's/\tif \(!same_key \|\| qseq == w->twin_seq\)\n\t\treturn;/\tif (!same_key)\n\t\treturn;/'
+mutant "the twin's neighbors are the frame's" \
+	's/rtw_rx_nb_add\(&w->around, w->twin_seq, /rtw_rx_nb_add(\&w->around, w->seq, /'
+mutant "no frame is a copy" \
+	's/\tif \(!w->twins\)\n\t\treturn RTW_RX_COPY_NONE;/\treturn RTW_RX_COPY_NONE;/'
+mutant "no twin is evicted" \
+	's/\t\treturn RTW_RX_COPY_EVICT;\n/\t\treturn RTW_RX_COPY_REFUSE;\n/'
+mutant "a twin is evicted when both fit" \
+	's/\n\t    && !rtw_rx_nb_fits\(&w->around, w->twin_pn, w->twin_end\)\)/)/'
+mutant "a twin is evicted when the frame does not fit either" \
+	's/if \(w->twins == 1 && rtw_rx_nb_fits\(&w->at, w->pn, w->pn_end\)\n/if (w->twins == 1\n/'
+mutant "a twin is evicted when there are two" \
+	's/if \(w->twins == 1 && rtw_rx_nb_fits/if (rtw_rx_nb_fits/'
 
 rm -rf "$tmp"
 echo "mutants: $((total - fail)) of $total killed"

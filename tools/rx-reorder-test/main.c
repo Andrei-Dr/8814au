@@ -104,16 +104,22 @@ static void test_stale_every_state(unsigned size, int was_started)
  * A link as the driver runs it, small: the frames of one TID arrive, the
  * numbers owed go up in order (the queue is the set of numbers that wait).
  * "next" is the packet number the key's slot expects, as rtw_rx_pn.h keeps
- * it: a frame is stale when its number is below it.
+ * it: a frame is stale when its number is below it. Key 1 is the link's
+ * key, key 2 another one (its own "next2"), key 0 a frame without one.
  */
 struct link {
 	u16 start;
 	u8 started;
 	u16 size;
 	u64 next;
+	u64 next2;
 	u8 waits[4096];
 	u64 pn_of[4096];
-	unsigned delivered, old, stale, dup, before;
+	u16 span_of[4096];
+	u8 key_of[4096];
+	unsigned delivered, old, stale, dup, before, evicted;
+	u8 old_rule;		/* the rule before the copy test: only stale frames refused */
+	u64 log;		/* what was delivered, in order */
 };
 
 static void link_init(struct link *l, u16 size)
@@ -122,6 +128,21 @@ static void link_init(struct link *l, u16 size)
 	l->start = RTW_RX_WIN_UNPLACED;
 	l->size = size;
 	l->next = 1;
+	l->next2 = 1;
+}
+
+/* the delivery's replay check, then up */
+static void link_deliver(struct link *l, u8 key, u64 pn, u16 span)
+{
+	if (key) {
+		u64 *next = key == 2 ? &l->next2 : &l->next;
+
+		if (pn < *next)
+			return;
+		*next = pn + span + 1;
+	}
+	l->delivered++;
+	l->log = l->log * 1000003u + pn * 4 + key;
 }
 
 static void link_release(struct link *l)
@@ -129,33 +150,81 @@ static void link_release(struct link *l)
 	/* what the driver's in-order release does: everything behind the start goes up, then the run at it */
 	unsigned i;
 
-	for (i = 0; i < 4096; i++) {
+	for (i = 0; i < 2048; i++) {
 		u16 seq = (u16)((l->start + 4096 - 2048 + i) & 0xfff);
 
-		if (i == 2048)
-			break;
 		if (l->waits[seq]) {
 			l->waits[seq] = 0;
-			if (l->pn_of[seq] >= l->next) {
-				l->next = l->pn_of[seq] + 1;
-				l->delivered++;
-			}
+			link_deliver(l, l->key_of[seq], l->pn_of[seq], l->span_of[seq]);
 		}
 	}
 	while (l->waits[l->start]) {
 		l->waits[l->start] = 0;
-		if (l->pn_of[l->start] >= l->next) {
-			l->next = l->pn_of[l->start] + 1;
-			l->delivered++;
-		}
+		link_deliver(l, l->key_of[l->start], l->pn_of[l->start], l->span_of[l->start]);
 		l->start = (l->start + 1) & 0xfff;
 	}
 }
 
-static enum rtw_rx_win_act link_rx(struct link *l, u16 seq, u64 pn)
+/* the hole timer, when it gives up: the start goes to the first frame that waits */
+static void link_give_up(struct link *l)
 {
-	enum rtw_rx_win_act a = rtw_rx_win_frame(&l->start, &l->started, l->size, pn < l->next, seq);
+	unsigned i;
 
+	if (l->start > 0xfff)
+		return;
+	for (i = 0; i < 4096; i++) {
+		u16 seq = (u16)((l->start + i) & 0xfff);
+
+		if (l->waits[seq]) {
+			l->start = seq;
+			link_release(l);
+			return;
+		}
+	}
+}
+
+/*
+ * The driver's walk (rtw_rx_frame_copy()) through the header's rule: every
+ * frame that waits, twice, here in the order of the numbers 0 .. 4095
+ * rather than the window's, which the rule must not depend on.
+ */
+static enum rtw_rx_copy link_copy(const struct link *l, u16 seq, u8 key, u64 pn, u16 span, u16 *twin)
+{
+	struct rtw_rx_copy_walk w;
+	int found = 0;
+	unsigned q;
+
+	if (!key || l->old_rule)
+		return RTW_RX_COPY_NONE;
+	rtw_rx_copy_begin(&w, seq, pn, pn + span);
+	for (q = 0; q < 4096; q++)
+		if (l->waits[q] && rtw_rx_copy_scan(&w, (u16)q, l->key_of[q] == key, l->pn_of[q], l->pn_of[q] + l->span_of[q])) {
+			*twin = (u16)q;
+			found = 1;
+		}
+	if (!found)
+		return RTW_RX_COPY_NONE;
+	for (q = 0; q < 4096; q++)
+		if (l->waits[q])
+			rtw_rx_copy_place(&w, (u16)q, l->key_of[q] == key, l->pn_of[q], l->pn_of[q] + l->span_of[q]);
+	return rtw_rx_copy_verdict(&w);
+}
+
+static enum rtw_rx_win_act link_rx_key(struct link *l, u16 seq, u8 key, u64 pn, u16 span)
+{
+	enum rtw_rx_copy copy = RTW_RX_COPY_NONE;
+	enum rtw_rx_win_act a;
+	int stale = key && pn < (key == 2 ? l->next2 : l->next);
+	u16 twin = 0;
+
+	seq &= 0xfff;
+	if (!stale)
+		copy = link_copy(l, seq, key, pn, span, &twin);
+	if (copy == RTW_RX_COPY_EVICT) {
+		l->waits[twin] = 0;
+		l->evicted++;
+	}
+	a = rtw_rx_win_frame(&l->start, &l->started, l->size, stale || copy == RTW_RX_COPY_REFUSE, seq);
 	switch (a) {
 	case RTW_RX_WIN_STALE:
 		l->stale++;
@@ -163,10 +232,7 @@ static enum rtw_rx_win_act link_rx(struct link *l, u16 seq, u64 pn)
 	case RTW_RX_WIN_BEFORE:
 		/* past the window, to the delivery and its replay check */
 		l->before++;
-		if (pn >= l->next) {
-			l->next = pn + 1;
-			l->delivered++;
-		}
+		link_deliver(l, key, pn, span);
 		break;
 	case RTW_RX_WIN_OLD:
 		l->old++;
@@ -178,10 +244,17 @@ static enum rtw_rx_win_act link_rx(struct link *l, u16 seq, u64 pn)
 		}
 		l->waits[seq] = 1;
 		l->pn_of[seq] = pn;
+		l->span_of[seq] = span;
+		l->key_of[seq] = key;
 		link_release(l);
 		break;
 	}
 	return a;
+}
+
+static enum rtw_rx_win_act link_rx(struct link *l, u16 seq, u64 pn)
+{
+	return link_rx_key(l, seq, 1, pn, 0);
 }
 
 /* the download the replay is aimed at: n frames in order, numbers and packet numbers rising together */
@@ -558,6 +631,370 @@ static void test_hole_timer_link(unsigned per_tick, unsigned loss, unsigned late
 	CHECK(s.nwait == 0);
 	CHECK(s.delivered > 2000);
 }
+/*
+ * The copy test's small rules against models of their own, over every case
+ * in small ranges: the order of sequence numbers as distances, and packet
+ * numbers one at a time.
+ */
+static void test_copy_rules_every_case(void)
+{
+	unsigned a, b, a_end, b_end, hb, ha, be, ap, pn, pn_end, k;
+
+	for (a = 0; a < 4096; a++)
+		for (b = 0; b < 4096; b++) {
+			unsigned d = (b + 4096 - a) & 0xfff;	/* how far b is ahead of a */
+
+			CHECK(rtw_rx_sn_before((u16)a, (u16)b) == (d >= 1 && d <= 2048));
+		}
+	for (a = 0; a < 8; a++)
+		for (a_end = a; a_end < 8; a_end++)
+			for (b = 0; b < 8; b++)
+				for (b_end = b; b_end < 8; b_end++) {
+					int common = 0;
+
+					for (k = a; k <= a_end; k++)
+						common |= k >= b && k <= b_end;
+					CHECK(rtw_rx_pn_overlap(a, a_end, b, b_end) == common);
+				}
+	for (hb = 0; hb < 2; hb++)
+		for (ha = 0; ha < 2; ha++)
+			for (be = 0; be < 8; be++)
+				for (ap = 0; ap < 8; ap++)
+					for (pn = 0; pn < 8; pn++)
+						for (pn_end = pn; pn_end < 8; pn_end++) {
+							int fits = 1;
+
+							for (k = pn; k <= pn_end; k++)
+								fits &= (!hb || k > be) && (!ha || k < ap);
+							CHECK(rtw_rx_pn_fits(hb, be, ha, ap, pn, pn_end) == fits);
+						}
+}
+
+/*
+ * The walk against the definition, written apart from the header: random
+ * queues of a window (two keys, spans, wrap), frames arriving in it, behind
+ * it and far ahead, the queue walked in a random order.
+ */
+struct m_frame {
+	u16 seq;
+	u8 key;
+	u64 pn, end;
+};
+
+/* whether pn .. end fits at seq among q[] of key 1, leaving out the frame at index skip */
+static int m_fits(const struct m_frame *q, unsigned n, unsigned skip, u16 seq, u64 pn, u64 end)
+{
+	unsigned i, best_b = 4096, best_a = 4096;
+	int hb = 0, ha = 0;
+	u64 be = 0, ap = 0, k;
+
+	for (i = 0; i < n; i++) {
+		unsigned back = (seq + 4096 - q[i].seq) & 0xfff, ahead = (q[i].seq + 4096 - seq) & 0xfff;
+
+		if (i == skip || q[i].key != 1 || q[i].seq == seq)
+			continue;
+		if (back >= 1 && back <= 2048) {
+			if (back < best_b) {
+				best_b = back;
+				hb = 1;
+				be = q[i].end;
+			}
+		} else if (ahead < best_a) {
+			best_a = ahead;
+			ha = 1;
+			ap = q[i].pn;
+		}
+	}
+	for (k = pn; k <= end; k++)
+		if ((hb && k <= be) || (ha && k >= ap))
+			return 0;
+	return 1;
+}
+
+static unsigned t_rand(unsigned *x)
+{
+	*x = *x * 1103515245u + 12345u;
+	return *x >> 8;
+}
+
+static void test_copy_walk_model(void)
+{
+	unsigned seed = 7, run, counts[3] = { 0, 0, 0 };
+
+	for (run = 0; run < 400000; run++) {
+		struct m_frame q[8], f;
+		unsigned n = t_rand(&seed) % 8, order[8], i, j, twins = 0, twin = 0, where;
+		u16 start = (u16)(t_rand(&seed) & 0xfff), twin_seq = 0xffff;
+		struct rtw_rx_copy_walk w;
+		enum rtw_rx_copy want, got;
+		int found = 0;
+
+		for (i = 0; i < n; i++) {
+			int again;
+
+			do {
+				q[i].seq = (u16)((start + t_rand(&seed) % 64) & 0xfff);
+				again = 0;
+				for (j = 0; j < i; j++)
+					again |= q[j].seq == q[i].seq;
+			} while (again);
+			q[i].key = t_rand(&seed) % 5 ? 1 : 2;
+			q[i].pn = t_rand(&seed) % 16;
+			q[i].end = q[i].pn + (t_rand(&seed) % 4 ? 0 : t_rand(&seed) % 3);
+			order[i] = i;
+		}
+		where = t_rand(&seed) % 8;
+		f.seq = (u16)((start + (where < 5 ? t_rand(&seed) % 64 : where == 5 ? 4096 - 1 - t_rand(&seed) % 8 : where == 6 ? 100 : 2000)) & 0xfff);
+		f.key = 1;
+		f.pn = t_rand(&seed) % 16;
+		f.end = f.pn + (t_rand(&seed) % 4 ? 0 : t_rand(&seed) % 3);
+		for (i = n; i > 1; i--) {
+			unsigned r = t_rand(&seed) % i, x = order[i - 1];
+
+			order[i - 1] = order[r];
+			order[r] = x;
+		}
+
+		/* the definition */
+		for (i = 0; i < n; i++)
+			if (q[i].key == 1 && q[i].seq != f.seq && q[i].pn <= f.end && f.pn <= q[i].end) {
+				twins++;
+				twin = i;
+			}
+		if (!twins)
+			want = RTW_RX_COPY_NONE;
+		else if (twins == 1 && m_fits(q, n, twin, f.seq, f.pn, f.end) && !m_fits(q, n, twin, q[twin].seq, q[twin].pn, q[twin].end))
+			want = RTW_RX_COPY_EVICT;
+		else
+			want = RTW_RX_COPY_REFUSE;
+
+		/* the header, as the driver walks it */
+		/* a number of more than 12 bits is taken as its 12 bits, as the window takes it */
+		rtw_rx_copy_begin(&w, (u16)(f.seq | (run & 1 ? 0x1000 : 0)), f.pn, f.end);
+		for (i = 0; i < n; i++) {
+			const struct m_frame *p = &q[order[i]];
+
+			if (rtw_rx_copy_scan(&w, p->seq, p->key == f.key, p->pn, p->end)) {
+				twin_seq = p->seq;
+				found = 1;
+			}
+		}
+		CHECK(found == (twins > 0));
+		if (twins == 1)
+			CHECK(twin_seq == q[twin].seq);
+		if (found)
+			for (i = 0; i < n; i++) {
+				const struct m_frame *p = &q[order[i]];
+
+				rtw_rx_copy_place(&w, p->seq, p->key == f.key, p->pn, p->end);
+			}
+		got = rtw_rx_copy_verdict(&w);
+		CHECK(got == want);
+		counts[want]++;
+	}
+	/* the cases the run must have reached */
+	CHECK(counts[RTW_RX_COPY_NONE] > 1000 && counts[RTW_RX_COPY_REFUSE] > 1000 && counts[RTW_RX_COPY_EVICT] > 1000);
+}
+
+/* frames 0 .. 8 delivered (packet numbers 1 .. 9), 9 lost, 10 .. 20 waiting (11 .. 21), lost ones left out */
+static void link_hole_scene(struct link *l, unsigned lost_too)
+{
+	unsigned i;
+
+	link_init(l, 64);
+	for (i = 0; i <= 20; i++)
+		if (i != 9 && i != lost_too)
+			link_rx(l, (u16)i, i + 1);
+}
+
+static void test_copy_of_a_waiting_frame(void)
+{
+	struct link l, b;
+	unsigned i;
+
+	/*
+	 * The review's proof of concept: a copy of the waiting frame 15
+	 * (packet number 16) sent as 2015. It would move the window past
+	 * every frame that waits. Refused: the window stays at the hole, and
+	 * when 9 comes everything is delivered.
+	 */
+	link_hole_scene(&l, 99);
+	CHECK(l.delivered == 9 && l.start == 9);
+	CHECK(link_rx(&l, 2015, 16) == RTW_RX_WIN_STALE);
+	CHECK(l.start == 9 && l.waits[15] && l.evicted == 0);
+	CHECK(link_rx(&l, 21, 22) == RTW_RX_WIN_IN);
+	CHECK(link_rx(&l, 9, 10) == RTW_RX_WIN_IN);
+	CHECK(l.delivered == 22 && l.start == 22 && l.stale == 1);
+	/* the rule before: the same copy costs every frame that waited */
+	link_hole_scene(&b, 99);
+	b.old_rule = 1;
+	CHECK(link_rx(&b, 2015, 16) == RTW_RX_WIN_SHIFT);
+	link_rx(&b, 21, 22);
+	link_rx(&b, 9, 10);
+	CHECK(b.delivered < 22);
+
+	/* a copy of the newest waiting frame (21) at the hole: it would be delivered at once and make 10 .. 20 replays */
+	link_hole_scene(&l, 99);
+	CHECK(link_rx(&l, 9, 21) == RTW_RX_WIN_STALE);
+	CHECK(l.start == 9 && l.waits[20] && l.pn_of[20] == 21);
+	link_rx(&l, 9, 10);
+	CHECK(l.delivered == 21);
+
+	/* a copy of 12 (13) in an empty place inside the window: it would take 30's place */
+	link_hole_scene(&l, 99);
+	CHECK(link_rx(&l, 30, 13) == RTW_RX_WIN_STALE);
+	CHECK(!l.waits[30] && l.waits[12]);
+	link_rx(&l, 9, 10);
+	for (i = 21; i <= 30; i++)
+		link_rx(&l, (u16)i, i + 1);
+	CHECK(l.delivered == 31 && l.start == 31 && l.evicted == 0);
+
+	/* the same frame again with its own number (a block ack retransmission): a duplicate, not a copy */
+	link_hole_scene(&l, 99);
+	CHECK(link_rx(&l, 12, 13) == RTW_RX_WIN_IN);
+	CHECK(l.dup == 1 && l.stale == 0 && l.waits[12]);
+
+	/*
+	 * Neither side can be told apart: 12 (13) waits alone, its copy comes
+	 * as 11. Both fit where they are; the frame that waits stays.
+	 */
+	link_init(&l, 64);
+	link_run(&l, 0, 1, 9);
+	link_rx(&l, 12, 13);
+	CHECK(link_rx(&l, 11, 13) == RTW_RX_WIN_STALE);
+	CHECK(l.waits[12] && !l.waits[11] && l.evicted == 0);
+}
+
+static void test_copy_evicted(void)
+{
+	struct link l;
+
+	/*
+	 * 15 (16) was lost too, and a copy of it heard on the air was planted
+	 * at 30 before the peer sent 15 again: nothing waits with its number,
+	 * it takes 30's place. When the real 15 comes, it fits between 14 and
+	 * 16 and the copy does not fit after 20: the copy leaves the queue, 15
+	 * takes its place, and 30 is free for the real 30.
+	 */
+	link_hole_scene(&l, 15);
+	CHECK(link_rx(&l, 30, 16) == RTW_RX_WIN_IN);
+	CHECK(l.waits[30]);
+	CHECK(link_rx(&l, 15, 16) == RTW_RX_WIN_IN);
+	CHECK(l.evicted == 1 && !l.waits[30] && l.waits[15]);
+	link_rx(&l, 9, 10);
+	CHECK(l.delivered == 21 && l.start == 21);
+	link_run(&l, 21, 22, 10);
+	CHECK(l.delivered == 31 && l.start == 31 && l.dup == 0 && l.stale == 0);
+
+	/* the copy planted far ahead first moved the window (nothing waited with its number): the real one comes late */
+	link_hole_scene(&l, 15);
+	CHECK(link_rx(&l, 2000, 16) == RTW_RX_WIN_SHIFT);
+	CHECK(link_rx(&l, 15, 16) == RTW_RX_WIN_OLD);
+	CHECK(l.evicted == 0);
+}
+
+static void test_copy_spans_and_keys(void)
+{
+	struct link l;
+
+	/* an MSDU of three fragments (11 .. 13) waits at 10: any of its numbers elsewhere is a copy */
+	link_init(&l, 64);
+	link_run(&l, 0, 1, 9);
+	link_rx_key(&l, 10, 1, 11, 2);
+	CHECK(link_rx_key(&l, 25, 1, 13, 0) == RTW_RX_WIN_STALE);
+	CHECK(link_rx_key(&l, 25, 1, 9 + 1, 1) == RTW_RX_WIN_STALE);	/* 10 .. 11 reaches into it */
+	CHECK(link_rx_key(&l, 11, 1, 14, 0) == RTW_RX_WIN_IN);
+	CHECK(l.stale == 2 && l.waits[10] && l.waits[11]);
+
+	/* frames of another key are not compared: the same number under key 2 is its own frame */
+	CHECK(link_rx_key(&l, 30, 2, 11, 0) == RTW_RX_WIN_IN);
+	CHECK(l.waits[30] && l.stale == 2);
+
+	/* numbers that reach into two frames that wait: refused, both stay */
+	link_init(&l, 64);
+	link_run(&l, 0, 1, 9);
+	link_rx(&l, 10, 11);
+	link_rx(&l, 11, 12);
+	CHECK(link_rx_key(&l, 30, 1, 11, 1) == RTW_RX_WIN_STALE);
+	CHECK(l.waits[10] && l.waits[11] && l.evicted == 0);
+
+	/* a frame without a key is never a copy */
+	link_init(&l, 64);
+	link_run(&l, 0, 1, 9);
+	link_rx(&l, 10, 11);
+	CHECK(link_rx_key(&l, 30, 0, 11, 0) == RTW_RX_WIN_IN);
+}
+
+/*
+ * What a real link sends, through the rule before the copy test and the
+ * rule now, side by side: after every frame both stand the same (start,
+ * what was delivered and in which order, what was refused), and nothing is
+ * evicted. Packet numbers taken by other TIDs between frames, MSDUs of
+ * several fragments, loss and retransmission with both numbers kept,
+ * duplicates, holes given up by the timer, more than 4096 frames.
+ */
+static void test_copy_legit_streams(void)
+{
+	static struct link a, b;
+	unsigned seed = 11, s;
+
+	for (s = 0; s < 40; s++) {
+		u16 lsn[64];
+		u64 lpn[64];
+		u16 lsp[64];
+		unsigned nl = 0, due = 0, i, n = 6000;
+		u64 pn = 1 + t_rand(&seed) % 1000;
+		u16 sn = (u16)(t_rand(&seed) & 0xfff), psn = 0, psp = 0;
+		u64 ppn = 0;
+		int have_prev = 0;
+
+		link_init(&a, 64);
+		link_init(&b, 64);
+		b.old_rule = 1;
+		for (i = 0; i < n; i++) {
+			u16 span = t_rand(&seed) % 10 ? 0 : (u16)(1 + t_rand(&seed) % 2);
+			unsigned r = t_rand(&seed) % 100;
+
+			pn += t_rand(&seed) % 4;			/* other TIDs' frames */
+			if (r < 8 && nl < 64) {				/* lost, sent again later */
+				lsn[nl] = sn;
+				lpn[nl] = pn;
+				lsp[nl] = span;
+				nl++;
+				if (!due)
+					due = i + 1 + t_rand(&seed) % 12;
+			} else if (r < 10) {
+				/* lost for good */
+			} else {
+				CHECK(link_rx_key(&a, sn, 1, pn, span) == link_rx_key(&b, sn, 1, pn, span));
+				psn = sn;
+				ppn = pn;
+				psp = span;
+				have_prev = 1;
+			}
+			sn = (sn + 1) & 0xfff;
+			pn += span + 1;
+			if (have_prev && t_rand(&seed) % 20 == 0)	/* a duplicate */
+				CHECK(link_rx_key(&a, psn, 1, ppn, psp) == link_rx_key(&b, psn, 1, ppn, psp));
+			if (due && i >= due) {
+				unsigned j;
+
+				for (j = 0; j < nl; j++)
+					CHECK(link_rx_key(&a, lsn[j], 1, lpn[j], lsp[j]) == link_rx_key(&b, lsn[j], 1, lpn[j], lsp[j]));
+				nl = 0;
+				due = 0;
+			}
+			if (t_rand(&seed) % 25 == 0) {			/* the hole timer */
+				link_give_up(&a);
+				link_give_up(&b);
+			}
+			CHECK(a.start == b.start && a.delivered == b.delivered && a.log == b.log);
+			CHECK(a.stale == b.stale && a.dup == b.dup && a.old == b.old && a.evicted == 0);
+		}
+		CHECK(a.delivered > n / 2);
+	}
+}
+
 
 int main(void)
 {
@@ -582,6 +1019,12 @@ int main(void)
 	test_hole_timer_link(8, 40, 12, 5, 3);		/* heavy loss, late ones too: holes all the time */
 	test_hole_timer_link(1, 40, 30, 5, 4);
 	test_hole_timer_link(16, 25, 8, 10, 5);
+	test_copy_rules_every_case();
+	test_copy_walk_model();
+	test_copy_of_a_waiting_frame();
+	test_copy_evicted();
+	test_copy_spans_and_keys();
+	test_copy_legit_streams();
 	printf("rx-reorder-test: %lu checks, %lu failed\n", t_checks, t_failures);
 	return t_failures ? 1 : 0;
 }

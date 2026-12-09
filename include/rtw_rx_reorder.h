@@ -35,7 +35,8 @@
  * start cost the real frame with that number. A real link never sends such
  * a frame: whatever is still to be delivered on a TID carries a larger
  * packet number than everything delivered, and what was delivered is behind
- * the start.
+ * the start. A copy of a frame that waits in the queue is not stale yet; it
+ * is refused the same way (rtw_rx_copy_verdict()).
  */
 #define RTW_RX_WIN_UNPLACED	0xffff
 
@@ -80,6 +81,165 @@ static inline enum rtw_rx_win_act rtw_rx_win_frame(u16 *start, u8 *started, u16 
 		return RTW_RX_WIN_SHIFT;
 	}
 	return RTW_RX_WIN_IN;
+}
+
+/*
+ * A copy of a frame that waits in the queue.
+ *
+ * A frame that waits has not been delivered, so its packet number is not
+ * behind on its key yet, and a copy of it decrypts like the original. The
+ * copy's sender picks the sequence number (the integrity check leaves it
+ * out): far ahead, the copy moved the window past every real frame; at the
+ * start, it was delivered at once and made the frames that waited replays;
+ * in an empty place, it took the number of the real frame. What the copy
+ * cannot change is its packet number: a protected frame that shares a
+ * packet number with a frame of its key that waits at another sequence
+ * number (its twin) is one of two frames sent with that number, and only
+ * one of them can be real.
+ *
+ * Which one is told by the order of the packet numbers. The peer numbers
+ * the frames of a TID in the order of their sequence numbers (one counter,
+ * and a retransmission keeps both), so a real frame's numbers lie above
+ * those of the frames that wait before it and below those of the frames
+ * that wait after it (rtw_rx_pn_fits()). The arriving frame is refused, as
+ * a stale one is, unless it fits among the frames that wait without its
+ * twin and the twin does not fit among them without itself: then the twin
+ * is the copy, it is dropped from the queue (counted as a replay), and the
+ * frame goes on to the window. A copy planted in an empty place before the
+ * real frame came is told apart that way when the real frame comes. Where
+ * the order cannot tell, the frame that waits stays.
+ */
+
+/* sequence number a comes before b (SN_LESS() of rtw_recv.h) */
+static inline int rtw_rx_sn_before(u16 a, u16 b)
+{
+	return ((a - b) & 0x800) != 0;
+}
+
+/* packet numbers a .. a_end and b .. b_end have one in common */
+static inline int rtw_rx_pn_overlap(u64 a, u64 a_end, u64 b, u64 b_end)
+{
+	return a <= b_end && b <= a_end;
+}
+
+/*
+ * Whether packet numbers pn .. pn_end (an MSDU put together from fragments
+ * has one per fragment) fit the place among the frames that wait:
+ * below_end, the last packet number of the frame that waits just before
+ * (has_below 0: none), above_pn, the first of the frame that waits just
+ * after (has_above 0: none).
+ */
+static inline int rtw_rx_pn_fits(int has_below, u64 below_end, int has_above, u64 above_pn, u64 pn, u64 pn_end)
+{
+	if (has_below && pn <= below_end)
+		return 0;
+	if (has_above && pn_end >= above_pn)
+		return 0;
+	return 1;
+}
+
+/* the frames that wait just before and just after one sequence number */
+struct rtw_rx_nb {
+	u8 has_below, has_above;
+	u16 below_seq, above_seq;
+	u64 below_end, above_pn;
+};
+
+/* one frame that waits (qseq, packet numbers qpn .. qend), offered as a neighbor of seq */
+static inline void rtw_rx_nb_add(struct rtw_rx_nb *nb, u16 seq, u16 qseq, u64 qpn, u64 qend)
+{
+	if (qseq == seq)
+		return;
+	if (rtw_rx_sn_before(qseq, seq)) {
+		if (!nb->has_below || rtw_rx_sn_before(nb->below_seq, qseq)) {
+			nb->has_below = 1;
+			nb->below_seq = qseq;
+			nb->below_end = qend;
+		}
+	} else if (!nb->has_above || rtw_rx_sn_before(qseq, nb->above_seq)) {
+		nb->has_above = 1;
+		nb->above_seq = qseq;
+		nb->above_pn = qpn;
+	}
+}
+
+static inline int rtw_rx_nb_fits(const struct rtw_rx_nb *nb, u64 pn, u64 pn_end)
+{
+	return rtw_rx_pn_fits(nb->has_below, nb->below_end, nb->has_above, nb->above_pn, pn, pn_end);
+}
+
+enum rtw_rx_copy {
+	RTW_RX_COPY_NONE,	/* no twin waits */
+	RTW_RX_COPY_REFUSE,	/* a copy: refused like a stale frame, the twin stays */
+	RTW_RX_COPY_EVICT,	/* the twin is the copy: it leaves the queue, the frame goes on */
+};
+
+/*
+ * The walk of the queue for one protected frame, in two passes over the
+ * frames that wait (in any order; same_key: protected with the frame's key,
+ * the only ones compared). The first, rtw_rx_copy_scan(), finds the twins;
+ * the second, rtw_rx_copy_place(), only when there is one, finds the
+ * neighbors of the frame without the twin and those of the twin without
+ * itself. Under the queue lock, before the window is asked.
+ */
+struct rtw_rx_copy_walk {
+	u64 pn, pn_end;
+	u16 seq;
+	u8 twins;		/* 0, 1, or 2 for more than one */
+	u16 twin_seq;
+	u64 twin_pn, twin_end;
+	struct rtw_rx_nb at, around;
+};
+
+static inline void rtw_rx_copy_begin(struct rtw_rx_copy_walk *w, u16 seq, u64 pn, u64 pn_end)
+{
+	w->pn = pn;
+	w->pn_end = pn_end;
+	w->seq = seq & 0xfff;
+	w->twins = 0;
+	w->twin_seq = 0;
+	w->twin_pn = 0;
+	w->twin_end = 0;
+	w->at.has_below = 0;
+	w->at.has_above = 0;
+	w->around.has_below = 0;
+	w->around.has_above = 0;
+}
+
+/* first pass: 1 when this frame that waits is a twin (the caller keeps it, for the eviction) */
+static inline int rtw_rx_copy_scan(struct rtw_rx_copy_walk *w, u16 qseq, int same_key, u64 qpn, u64 qend)
+{
+	if (!same_key || qseq == w->seq || !rtw_rx_pn_overlap(w->pn, w->pn_end, qpn, qend))
+		return 0;
+	if (w->twins < 2)
+		w->twins++;
+	w->twin_seq = qseq;
+	w->twin_pn = qpn;
+	w->twin_end = qend;
+	return 1;
+}
+
+/* second pass, after a twin was found */
+static inline void rtw_rx_copy_place(struct rtw_rx_copy_walk *w, u16 qseq, int same_key, u64 qpn, u64 qend)
+{
+	if (!same_key || qseq == w->twin_seq)
+		return;
+	rtw_rx_nb_add(&w->at, w->seq, qseq, qpn, qend);
+	rtw_rx_nb_add(&w->around, w->twin_seq, qseq, qpn, qend);
+}
+
+/*
+ * The verdict. More than one twin: the frame's numbers reach into two
+ * frames that wait, and no one eviction makes it fit; it is refused.
+ */
+static inline enum rtw_rx_copy rtw_rx_copy_verdict(const struct rtw_rx_copy_walk *w)
+{
+	if (!w->twins)
+		return RTW_RX_COPY_NONE;
+	if (w->twins == 1 && rtw_rx_nb_fits(&w->at, w->pn, w->pn_end)
+	    && !rtw_rx_nb_fits(&w->around, w->twin_pn, w->twin_end))
+		return RTW_RX_COPY_EVICT;
+	return RTW_RX_COPY_REFUSE;
 }
 
 /*

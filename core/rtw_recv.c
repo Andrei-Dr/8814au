@@ -3647,6 +3647,56 @@ static int rtw_rx_frame_stale(const union recv_frame *prframe)
 }
 
 #if defined(CONFIG_80211N_HT) && defined(CONFIG_RECV_REORDERING_CTRL)
+/*
+ * Whether a protected frame is a copy of a frame that waits in its TID's
+ * queue (rtw_rx_copy_verdict() says how that is told): 1 if it is, and it
+ * is refused like a stale frame. When the frame that waits is the copy, it
+ * is dropped from the queue here, counted as a replay, and the frame goes
+ * on. Under the queue lock, before the window is asked.
+ */
+static int rtw_rx_frame_copy(_adapter *padapter, struct recv_reorder_ctrl *preorder_ctrl, const union recv_frame *prframe)
+{
+	const struct rx_pkt_attrib *pattrib = &prframe->u.hdr.attrib;
+	const struct rtw_rx_key *key = prframe->u.hdr.rx_key;
+	_list *phead = get_list_head(&preorder_ctrl->pending_recvframe_queue), *plist;
+	union recv_frame *twin = NULL;
+	struct rtw_rx_copy_walk w;
+	enum rtw_rx_copy copy;
+
+	if (!key)
+		return 0;
+
+	rtw_rx_copy_begin(&w, pattrib->seq_num, pattrib->pn, pattrib->pn + pattrib->pn_span);
+	for (plist = get_next(phead); plist != phead; plist = get_next(plist)) {
+		union recv_frame *q = LIST_CONTAINOR(plist, union recv_frame, u);
+		const struct rx_pkt_attrib *qa = &q->u.hdr.attrib;
+
+		if (rtw_rx_copy_scan(&w, qa->seq_num, q->u.hdr.rx_key == key, qa->pn, qa->pn + qa->pn_span))
+			twin = q;
+	}
+	if (!twin)
+		return 0;
+	for (plist = get_next(phead); plist != phead; plist = get_next(plist)) {
+		const union recv_frame *q = LIST_CONTAINOR(plist, union recv_frame, u);
+		const struct rx_pkt_attrib *qa = &q->u.hdr.attrib;
+
+		rtw_rx_copy_place(&w, qa->seq_num, q->u.hdr.rx_key == key, qa->pn, qa->pn + qa->pn_span);
+	}
+
+	copy = rtw_rx_copy_verdict(&w);
+	if (copy == RTW_RX_COPY_EVICT) {
+		/* the twin is the copy: out of the queue and freed, under the lock that guards the queue */
+		rtw_rx_drop(&padapter->recvpriv, RTW_RX_DROP_REPLAY);
+		#ifdef DBG_RX_DROP_FRAME
+		RTW_INFO("DBG_RX_DROP_FRAME "FUNC_ADPT_FMT" copy evicted from the reorder queue, seq_num:%d\n"
+			, FUNC_ADPT_ARG(padapter), twin->u.hdr.attrib.seq_num);
+		#endif
+		rtw_free_recvframe(twin, &padapter->recvpriv.free_recv_queue);
+		return 0;
+	}
+	return copy == RTW_RX_COPY_REFUSE;
+}
+
 /* the frame at its TID's window: the rule is rtw_rx_win_frame(), the window's start moves nowhere else on arrival */
 static enum rtw_rx_win_act check_indicate_seq(struct recv_reorder_ctrl *preorder_ctrl, int stale, u16 seq_num)
 {
@@ -3938,9 +3988,9 @@ static int recv_indicatepkt_reorder(_adapter *padapter, union recv_frame *prfram
 
 
 	/* s2. check if winstart_b(indicate_seq) needs to been updated */
-	act = check_indicate_seq(preorder_ctrl, rtw_rx_frame_stale(prframe), pattrib->seq_num);
+	act = check_indicate_seq(preorder_ctrl, rtw_rx_frame_stale(prframe) || rtw_rx_frame_copy(padapter, preorder_ctrl, prframe), pattrib->seq_num);
 	if (act == RTW_RX_WIN_STALE) {
-		/* a replay: it has not moved the window and takes no place in the queue */
+		/* a replay, or a copy of a frame that waits: it has not moved the window and takes no place in the queue */
 		rtw_rx_drop(precvpriv, RTW_RX_DROP_REPLAY);
 		#ifdef DBG_RX_DROP_FRAME
 		RTW_INFO("DBG_RX_DROP_FRAME "FUNC_ADPT_FMT" replay at the reorder window from "MAC_FMT"\n"

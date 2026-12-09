@@ -7,8 +7,9 @@
 #   1. check_indicate_seq() takes its verdict from rtw_rx_win_frame() on the
 #      TID's own start and size, and writes the start nowhere itself;
 #   2. recv_indicatepkt_reorder() hands it rtw_rx_frame_stale() of the frame,
-#      before the frame is queued, and a stale frame is counted as a replay
-#      and leaves without touching the queue;
+#      or else rtw_rx_frame_copy(), before the frame is queued, and a stale
+#      frame or a copy is counted as a replay and leaves without touching
+#      the queue;
 #   3. rtw_rx_frame_stale() is the test the delivery makes
 #      (rtw_rx_replay_check()): rtw_rx_pn_fresh() on the frame's own key and
 #      the slot of its TID;
@@ -55,7 +56,14 @@
 #      rtw_rx_reorder_bar() holds the request's number to it with
 #      rtw_rx_bar_ssn() under the queue lock before rtw_rx_bar_moves_window(),
 #      and the reach starts over where a session begins or ends and where a
-#      station's TIDs are set up (core/rtw_sta_mgt.c).
+#      station's TIDs are set up (core/rtw_sta_mgt.c);
+#  12. a copy of a frame that waits is told by the header's rule:
+#      rtw_rx_frame_copy() walks the TID's whole queue twice, under the queue
+#      lock, through rtw_rx_copy_scan() and (when a twin was found)
+#      rtw_rx_copy_place() with the packet numbers and span of every frame
+#      and whether its key is the frame's, a frame without a key being no
+#      copy; it refuses on RTW_RX_COPY_REFUSE, and on RTW_RX_COPY_EVICT
+#      counts the twin as a replay, frees it, and lets the frame go on.
 #
 # Environment: ROOT (the driver source tree, default ../..), so that the
 # negative tests can run the audit on scratch trees.
@@ -99,8 +107,8 @@ audit() {
 
 	# 2. stale is asked before the queue, counted as a replay, and leaves
 	b=$(body "$recv" recv_indicatepkt_reorder)
-	echo "$b" | grep -Fq 'act = check_indicate_seq(preorder_ctrl, rtw_rx_frame_stale(prframe), pattrib->seq_num);' || {
-		echo "recv_indicatepkt_reorder() must hand check_indicate_seq() rtw_rx_frame_stale() of the frame"
+	echo "$b" | grep -Fq 'act = check_indicate_seq(preorder_ctrl, rtw_rx_frame_stale(prframe) || rtw_rx_frame_copy(padapter, preorder_ctrl, prframe), pattrib->seq_num);' || {
+		echo "recv_indicatepkt_reorder() must hand check_indicate_seq() rtw_rx_frame_stale() of the frame, or else rtw_rx_frame_copy()"
 		bad=1
 	}
 	echo "$b" | awk '
@@ -340,6 +348,52 @@ audit() {
 		bad=1
 	}
 
+	# 12. the copy test walks the whole queue of the TID, by the header's rule, and evicts under the lock
+	b=$(body "$recv" rtw_rx_frame_copy)
+	for want in \
+		'const struct rtw_rx_key *key = prframe->u.hdr.rx_key;' \
+		'_list *phead = get_list_head(&preorder_ctrl->pending_recvframe_queue), *plist;' \
+		'rtw_rx_copy_begin(&w, pattrib->seq_num, pattrib->pn, pattrib->pn + pattrib->pn_span);' \
+		'copy = rtw_rx_copy_verdict(&w);' \
+		'return copy == RTW_RX_COPY_REFUSE;'; do
+		echo "$b" | grep -Fq -- "$want" || {
+			echo "rtw_rx_frame_copy() lacks: $want"
+			bad=1
+		}
+	done
+	echo "$b" | awk '
+		/^\tif \(!key\)$/ { k = NR }
+		k && NR == k + 1 && /^\t\treturn 0;$/ { kr = NR }
+		/rtw_rx_copy_begin\(/ { bg = NR }
+		/^\tfor \(plist = get_next\(phead\); plist != phead; plist = get_next\(plist\)\) \{$/ { lp[++nl] = NR }
+		/^\t\tif \(rtw_rx_copy_scan\(&w, qa->seq_num, q->u\.hdr\.rx_key == key, qa->pn, qa->pn \+ qa->pn_span\)\)$/ { sc = NR }
+		sc && NR == sc + 1 && /^\t\t\ttwin = q;$/ { tw = NR }
+		/^\tif \(!twin\)$/ { nt = NR }
+		nt && NR == nt + 1 && /^\t\treturn 0;$/ { ntr = NR }
+		/^\t\trtw_rx_copy_place\(&w, qa->seq_num, q->u\.hdr\.rx_key == key, qa->pn, qa->pn \+ qa->pn_span\);$/ { pl = NR }
+		/rtw_rx_copy_verdict\(/ { v = NR }
+		/^\tif \(copy == RTW_RX_COPY_EVICT\) \{$/ { e = NR; in_e = 1 }
+		in_e && /^\t\trtw_rx_drop\(&padapter->recvpriv, RTW_RX_DROP_REPLAY\);$/ { d = 1 }
+		in_e && /^\t\trtw_free_recvframe\(twin, &padapter->recvpriv\.free_recv_queue\);$/ { f = 1 }
+		in_e && /^\t\treturn 0;$/ { r = 1 }
+		in_e && /^\t\}$/ { in_e = 0 }
+		END { exit !(kr && kr < bg && nl == 2 && lp[1] < sc && tw && tw < nt && ntr && ntr < lp[2] && lp[2] < pl && pl < v && v < e && d && f && r) }' || {
+		echo "rtw_rx_frame_copy(): a frame without a key is no copy; every frame of the queue goes through rtw_rx_copy_scan() (span and key) and, when a twin was found, rtw_rx_copy_place(); an evicted twin is counted as a replay, freed and the frame goes on"
+		bad=1
+	}
+	body "$recv" recv_indicatepkt_reorder | awk '
+		/_enter_critical_bh_lazy\(&ppending_recvframe_queue->lock, &irql\);/ { if (!l) l = NR }
+		/act = check_indicate_seq\(/ { c = NR }
+		END { exit !(l && c && l < c) }' || {
+		echo "recv_indicatepkt_reorder(): the copy test (and its eviction) must run under the queue lock"
+		bad=1
+	}
+	n=$(grep -v -E '^[[:space:]]*(/\*|\*)' "$recv" | grep -Fc 'rtw_rx_frame_copy(')
+	[ "$n" = 2 ] || {
+		echo "rtw_rx_frame_copy() must have one caller in rtw_recv.c, found $((n - 1))"
+		bad=1
+	}
+
 	return $bad
 }
 
@@ -396,7 +450,7 @@ negative "a new station's TIDs keep a reach from before" \
 negative "another place writes the reach" \
 	's/(\tpreorder_ctrl->indicate_seq = start_seq;\n)/$1\tpreorder_ctrl->bar_reach = start_seq;\n/'
 negative "no frame is ever stale for the window" \
-	's/check_indicate_seq\(preorder_ctrl, rtw_rx_frame_stale\(prframe\), /check_indicate_seq(preorder_ctrl, 0, /'
+	's/check_indicate_seq\(preorder_ctrl, rtw_rx_frame_stale\(prframe\) \|\| /check_indicate_seq(preorder_ctrl, 0 || /'
 negative "a stale frame goes on into the queue" \
 	's/(replay at the reorder window from "MAC_FMT"\\n"\n[^\n]*\n\t\t#endif\n)\t\tgoto _err_exit;\n/$1/'
 negative "a stale frame is counted nowhere" \
@@ -414,7 +468,7 @@ negative "the rule runs with no frame ever stale" \
 negative "check_indicate_seq() moves the start itself" \
 	's/(\treturn act;\n\}\n\nstatic int enqueue_reorder_recvframe)/\tpreorder_ctrl->indicate_seq = seq_num;\n$1/'
 negative "the stale test comes after the queue" \
-	's/(\tact = check_indicate_seq\(preorder_ctrl, rtw_rx_frame_stale\(prframe\), pattrib->seq_num\);\n)(.*?)(\tif \(!enqueue_reorder_recvframe\(preorder_ctrl, prframe\)\) \{\n.*?\n\t\}\n)/$3$1$2/s'
+	's/(\tact = check_indicate_seq\(preorder_ctrl, rtw_rx_frame_stale\(prframe\) [^\n]*\n)(.*?)(\tif \(!enqueue_reorder_recvframe\(preorder_ctrl, prframe\)\) \{\n.*?\n\t\}\n)/$3$1$2/s'
 negative "another place writes the window's start" \
 	's/(\tif \(!enqueue_reorder_recvframe\(preorder_ctrl, prframe\)\) \{\n)/\tpreorder_ctrl->indicate_seq \&= 0xfff;\n$1/'
 negative "a queued frame is not stamped" \
@@ -463,6 +517,35 @@ negative "a frame from before the session goes on into the queue" \
 	's/\tif \(act == RTW_RX_WIN_BEFORE\) \{\n[^\n]*\n\t\t_exit_critical_bh_lazy\(&ppending_recvframe_queue->lock, &irql\);\n\t\tgoto _success_exit;\n\t\}\n//'
 negative "the note of a TID without a session writes the window's start" \
 	's/reorder_ctrl->plain_seq = seq_num;/reorder_ctrl->indicate_seq = seq_num;/'
+negative "a frame without a key is walked as a copy" \
+	's/\tif \(!key\)\n\t\treturn 0;\n\n\trtw_rx_copy_begin/\trtw_rx_copy_begin/'
+negative "the copy test leaves out the frame's span" \
+	's/(rtw_rx_copy_begin\(&w, pattrib->seq_num, pattrib->pn, )pattrib->pn \+ pattrib->pn_span\);/$1pattrib->pn);/'
+negative "the copy test leaves out the span of the frames that wait" \
+	's/(if \(rtw_rx_copy_scan\(&w, qa->seq_num, q->u\.hdr\.rx_key == key, qa->pn, )qa->pn \+ qa->pn_span\)\)/$1qa->pn))/'
+negative "the copy test compares frames of any key" \
+	's/rtw_rx_copy_scan\(&w, qa->seq_num, q->u\.hdr\.rx_key == key,/rtw_rx_copy_scan(&w, qa->seq_num, 1,/'
+negative "the neighbors are taken from frames of any key" \
+	's/rtw_rx_copy_place\(&w, qa->seq_num, q->u\.hdr\.rx_key == key,/rtw_rx_copy_place(&w, qa->seq_num, 1,/'
+negative "the second pass is left out" \
+	's/\t\trtw_rx_copy_place\(&w, [^\n]*\n//'
+negative "the copy test answers no" \
+	's/\treturn copy == RTW_RX_COPY_REFUSE;/\treturn 0;/'
+negative "the copy test refuses whenever a twin waits" \
+	's/\treturn copy == RTW_RX_COPY_REFUSE;/\treturn copy != RTW_RX_COPY_NONE;/'
+negative "an evicted copy is not freed" \
+	's/\t\trtw_free_recvframe\(twin, &padapter->recvpriv\.free_recv_queue\);\n//'
+negative "an evicted copy is counted nowhere" \
+	's/(if \(copy == RTW_RX_COPY_EVICT\) \{\n[^\n]*\n)\t\trtw_rx_drop\(&padapter->recvpriv, RTW_RX_DROP_REPLAY\);\n/$1/'
+negative "an eviction refuses the frame too" \
+	's/(rtw_free_recvframe\(twin, &padapter->recvpriv\.free_recv_queue\);\n)\t\treturn 0;/${1}\t\treturn 1;/'
+negative "the copy test runs before the queue lock" \
+	's/(\t_enter_critical_bh_lazy\(&ppending_recvframe_queue->lock, &irql\);\n)(.*?)(\tact = check_indicate_seq\(preorder_ctrl, [^\n]*\n)/$2$3$1/s'
+negative "the copy test has a second caller" \
+	's/(\tact = check_indicate_seq\(preorder_ctrl, [^\n]*\n)/$1\t(void)rtw_rx_frame_copy(padapter, preorder_ctrl, prframe);\n/'
+negative "no frame is ever a copy" \
+	's/ \|\| rtw_rx_frame_copy\(padapter, preorder_ctrl, prframe\), / || 0, /'
+
 negative "a frame of the session is declared its first by hand" \
 	's/(\tif \(!enqueue_reorder_recvframe\(preorder_ctrl, prframe\)\) \{\n)/\tpreorder_ctrl->started = 1;\n$1/'
 negative "the station stops reordering before it sends its DELBA" \
