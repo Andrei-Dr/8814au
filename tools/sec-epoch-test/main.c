@@ -395,6 +395,36 @@ static void test_fixed(void)
 	/* and that connect's own join, once asked for, is the one that may be dropped */
 	CHECK(!rtw_sec_join_asked(&e, 1));
 	CHECK(rtw_sec_join_dropped(&e));
+	/*
+	 * A setting written after the join was asked for, while its scan runs
+	 * (a key for the next network): it is a newer connect's. The number
+	 * moves, once; the join that then finds no BSS leaves the settings in
+	 * place, the ones written before the ask with them, and they go on
+	 * waiting for the next join.
+	 */
+	memset(&e, 0, sizeof(e));
+	CHECK(!rtw_sec_setting_begin(&e, 0));
+	CHECK(!rtw_sec_join_asked(&e, 1));
+	s2 = e.gen;
+	CHECK(!rtw_sec_setting_begin(&e, 0));
+	CHECK(e.gen == s2 + 1);
+	CHECK(!rtw_sec_setting_begin(&e, 0));
+	CHECK(e.gen == s2 + 1);
+	s = rtw_sec_reset_queued(&e);		/* an older link's: void, as for any connect's writes */
+	CHECK(!rtw_sec_join_dropped(&e));
+	CHECK(e.writes_open);
+	CHECK(!rtw_sec_reset_due(&e, s));
+	/* the next join asked for is theirs, and it is the one that may be dropped */
+	CHECK(!rtw_sec_join_asked(&e, 1));
+	CHECK(rtw_sec_join_dropped(&e));
+	CHECK(!e.writes_open);
+	/* with no join asked for since the connect began, a setting moves nothing */
+	memset(&e, 0, sizeof(e));
+	CHECK(!rtw_sec_join_asked(&e, 1));
+	CHECK(!rtw_sec_connect_begin(&e));
+	s2 = e.gen;
+	CHECK(!rtw_sec_setting_begin(&e, 0));
+	CHECK(e.gen == s2);
 	/* a join asked for on a link's own settings (a roam, a join with nothing written) has no connect to end */
 	memset(&e, 0, sizeof(e));
 	rtw_sec_join_issued(&e);
@@ -532,6 +562,9 @@ static void test_random(unsigned long rounds)
 				owed = 0;
 				writes = 1;
 				wlive = live;
+				hands++;
+			} else if (ask_hands == hands) {
+				/* the first setting after a join was asked for: a newer connect's */
 				hands++;
 			}
 			break;

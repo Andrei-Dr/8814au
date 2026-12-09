@@ -46,7 +46,11 @@
  *   (rtw_sec_connect_abandoned(), and rtw_sec_join_dropped() when the join
  *   it asked for finds no BSS). Left open, the wait made every later reset
  *   void, and a join the user then asked for with nothing written went out
- *   on what that connect had got to write.
+ *   on what that connect had got to write. A setting written after the
+ *   join was asked for is a newer connect's, not that one's: it moves the
+ *   number, and the join that finds no BSS then leaves the settings to wait
+ *   for the next join. Cleared, they were half the next network's, and that
+ *   network was joined without them.
  * - A reset owed when the user asks for a join outside that time (a
  *   set-SSID or set-BSSID request with no connect before it) is of a link
  *   that ended with nothing written since: the settings in place are the
@@ -128,8 +132,20 @@ static inline int rtw_sec_setting_begin(struct rtw_sec_epoch *e, int live)
 {
 	int owed;
 
-	if (e->writes_open)
+	if (e->writes_open) {
+		/*
+		 * The first setting after a join was asked for, before that
+		 * join is issued, is a newer connect's: the next network's,
+		 * written while the asked join's scan runs. The number moves,
+		 * so that a join that then finds no BSS does not take these
+		 * settings for its own and clear them (rtw_sec_join_dropped()).
+		 * Nothing is cleared here: what was written before the ask
+		 * stays, as one connect's writes.
+		 */
+		if (e->ask_gen == e->gen)
+			e->gen++;
 		return 0;
+	}
 	owed = rtw_sec_connect_begin(e);
 	e->writes_live = !!live;
 	return owed && !live;
@@ -210,8 +226,9 @@ static inline int rtw_sec_connect_abandoned(struct rtw_sec_epoch *e)
  * join. When it is the join the settings in place wait for, their connect
  * is over like one that gave up. When a newer connect has begun to write
  * since this join was asked for (the old join's scan outlived the wait for
- * its abort), the settings are the newer one's, and they stay and go on
- * waiting. Returns whether the state is cleared.
+ * its abort), or a setting was written since (rtw_sec_setting_begin()), the
+ * settings are the newer one's, and they stay and go on waiting. Returns
+ * whether the state is cleared.
  */
 static inline int rtw_sec_join_dropped(struct rtw_sec_epoch *e)
 {

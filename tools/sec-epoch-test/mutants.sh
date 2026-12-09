@@ -101,9 +101,15 @@ mutant "a reset the connect ran is still owed" \
 mutant "a connect's settings do not wait for their join" \
 	's/\te->writes_open = 1;\n//'
 mutant "a setting written one request at a time never begins a connect" \
-	's/\tif \(e->writes_open\)\n\t\treturn 0;\n(\towed = rtw_sec_connect_begin\(e\);)/\treturn 0;\n$1/'
+	's/\tif \(e->writes_open\) \{\n.*?\n\t\treturn 0;\n\t\}\n(\towed = rtw_sec_connect_begin\(e\);)/\treturn 0;\n$1/s'
 mutant "every setting written begins a connect and runs what is owed" \
-	's/\tif \(e->writes_open\)\n\t\treturn 0;\n(\towed = rtw_sec_connect_begin\(e\);)/$1/'
+	's/\tif \(e->writes_open\) \{\n.*?\n\t\treturn 0;\n\t\}\n(\towed = rtw_sec_connect_begin\(e\);)/$1/s'
+mutant "a setting after the join was asked for does not move the number" \
+	's/\t\tif \(e->ask_gen == e->gen\)\n\t\t\te->gen\+\+;\n//'
+mutant "every later setting of a connect moves the number" \
+	's/\t\tif \(e->ask_gen == e->gen\)\n(\t\t\te->gen\+\+;\n)/$1/'
+mutant "a later setting moves the number only with no join asked for" \
+	's/\t\tif \(e->ask_gen == e->gen\)\n(\t\t\te->gen\+\+;\n)/\t\tif (e->ask_gen != e->gen)\n$1/'
 mutant "a setting on a live link runs what is owed" \
 	's/return owed && !live;/return owed;/'
 mutant "a setting on a live link leaves what is owed to run later" \
