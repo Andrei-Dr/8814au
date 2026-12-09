@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
+"""monitor.profile: what this build declares about monitor mode."""
+import fake
+
+from rtl8814au import _capture, _schema, ops
+from rtl8814au.manifest import load
+
+M = load()
+
+
+def caller(w=None):
+    t = fake.FakeTransport(w)
+    return ops.Caller(M, ops.REGISTRY, t), t
+
+
+def valid(env):
+    assert env['ok'] is True, env
+    assert _schema.validate(env['result'], M.methods[env['op']]['result']['schema'], M.schemas) == []
+    return env['result']
+
+
+def monitor_world(**kw):
+    w = fake.world(**kw)
+    w['ifaces']['wlan0']['iftype'] = 6
+    return w
+
+
+def test_profile_of_this_build():
+    c, _ = caller(fake.with_live_gauges(monitor_world()))
+    r = valid(c.call('monitor.profile', {'ifname': 'wlan0'}))
+    # the manifest of this tree: monitor_flags_read is [] until fcsfail lands, so fcsfail is accepted and ignored
+    assert r['flags'] == {'fcsfail': 'accepted_ignored', 'plcpfail': 'accepted_ignored',
+                          'control': 'accepted_ignored', 'otherbss': 'accepted_ignored', 'cook': 'accepted_ignored',
+                          'active': 'refused'}
+    assert r['active'] == {'fcsfail_if': False, 'fcsfail_vif': False}
+    rx = r['radiotap_rx']
+    assert set(rx['always']) >= {'it_len', 'flags', 'fcs_ok', 'freq', 'band', 'modulation', 'rx_flags'}
+    cond = dict((x['field'], x['condition']) for x in rx['conditional'])
+    assert set(cond) >= {'rate_kbps', 'signal_dbm', 'mcs', 'vht', 'ampdu_ref', 'chains', 'antenna'}
+    assert set(rx['always']) | set(cond) | set(rx['never']) == set(M.catalog['x-rtap'])
+    assert r['radiotap_tx'] == {'fields': M.radiotap['tx']['fields']}
+    assert (r['tx_status'], r['tsft']) == ('absent', 'absent')
+    assert r['capture_engine'] == _capture.engine_info()
+
+
+def test_profile_honors_fcsfail_when_the_manifest_reads_it(monkeypatch):
+    monkeypatch.setattr(M, 'nl80211', dict(M.nl80211, monitor_flags_read=['FCSFAIL']))
+    c, _ = caller(monitor_world())
+    r = valid(c.call('monitor.profile', {'ifname': 'wlan0'}))
+    assert r['flags']['fcsfail'] == 'honored' and r['active'] == {'fcsfail_if': 'unknown', 'fcsfail_vif': 'unknown'}
+
+
+def test_profile_of_a_module_without_rtw_api_is_unknown():
+    c, _ = caller(monitor_world(rtw_api=None))
+    r = valid(c.call('monitor.profile', {'ifname': 'wlan0'}))
+    assert r['flags']['fcsfail'] == 'unknown' and r['flags']['active'] == 'refused'
+

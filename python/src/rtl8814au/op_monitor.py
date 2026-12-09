@@ -1,0 +1,59 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
+"""monitor.profile: what this build declares about monitor mode (the capture engine, rtl8814au._capture, owns the
+ring and the radiotap reader; monitor.sample joins this file with the engine's sample())."""
+from . import _capture
+from .op_write import _gauges
+from .ops import op
+
+# monitor flags cfg80211 accepts on any driver (nl80211_parse_mon_options): what the driver does with each
+FLAGS = ('fcsfail', 'plcpfail', 'control', 'otherbss', 'cook', 'active')
+
+
+def _flags(ctx, wiphy):
+    m = ctx.manifest
+    match = ctx.live.match()
+    read = set(m.nl80211.get('monitor_flags_read', []))
+    feats = ctx.live.wiphys().get(wiphy, {}).get('NL80211_ATTR_FEATURE_FLAGS') or 0
+    out = {}
+    for f in FLAGS:
+        if f == 'active':
+            # cfg80211 refuses ACTIVE unless the wiphy has the feature bit
+            has = feats & m.value('nl80211_feature_flags', 'NL80211_FEATURE_ACTIVE_MONITOR')
+            out[f] = ('honored' if f.upper() in read else 'accepted_ignored') if has else 'refused'
+        elif match in ('absent', 'not_loaded'):
+            out[f] = 'unknown'
+        else:
+            out[f] = 'honored' if f.upper() in read else 'accepted_ignored'
+    return out
+
+
+def _radiotap_rx(m):
+    """The Rtap keys this build always, conditionally or never fills, from api/radiotap.json through x-rtap."""
+    common = dict((x['field'], x['when']) for x in m.radiotap['rx']['fields'] if x['word'] == 'common')
+    per_chain = any(x['word'] == 'per_chain' for x in m.radiotap['rx']['fields'])
+    always, conditional, never = [], [], []
+    for key, field in m.catalog['x-rtap'].items():
+        if field == 'header':
+            always.append(key)
+        elif field == 'per_chain':
+            (conditional.append({'field': key, 'condition': 'per-chain words present'}) if per_chain
+             else never.append(key))
+        elif field not in common:
+            never.append(key)
+        elif common[field] == 'always':
+            always.append(key)
+        else:
+            conditional.append({'field': key, 'condition': common[field]})
+    return {'always': always, 'conditional': conditional, 'never': never}
+
+
+@op('monitor.profile')
+def monitor_profile(ctx, ifname):
+    i = ctx.live.iface(ifname)
+    m = ctx.manifest
+    _, active = _gauges(ctx, i)
+    return {'flags': _flags(ctx, i['wiphy']), 'active': active, 'radiotap_rx': _radiotap_rx(m),
+            'radiotap_tx': {'fields': list(m.radiotap['tx']['fields'])}, 'tx_status': 'absent', 'tsft': 'absent',
+            'capture_engine': _capture.engine_info()}
+
