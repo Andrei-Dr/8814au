@@ -358,6 +358,20 @@ u32	_rtw_init_sta_priv(struct	sta_priv *pstapriv)
 
 	pstapriv->padapter = adapter;
 
+	/*
+	 * The blocks this call allocates. On the adapter of a virtual interface
+	 * they start as the primary's pointers (the adapter is a copy of it):
+	 * from here on what is not NULL is this call's own to take back. The
+	 * stainfo block's pointer is written by its allocation, before any
+	 * failure can be taken.
+	 */
+	pstapriv->pstainfo_buf = NULL;
+#ifdef CONFIG_AP_MODE
+	pstapriv->sta_aid = NULL;
+	pstapriv->sta_dz_bitmap = NULL;
+	pstapriv->tim_bitmap = NULL;
+#endif
+
 	pstapriv->pallocated_stainfo_buf = rtw_zvmalloc(
 		sizeof(struct sta_info) * NUM_STA + MEM_ALIGNMENT_OFFSET);
 	if (!pstapriv->pallocated_stainfo_buf)
@@ -451,15 +465,30 @@ u32	_rtw_init_sta_priv(struct	sta_priv *pstapriv)
 	ret = _SUCCESS;
 
 exit:
+	/*
+	 * The step takes back what it allocated and nothing else: who gets
+	 * _FAIL from here frees the adapter without _rtw_free_sta_priv()
+	 * (rtw_init_drv_sw()). The free queue that listed the stainfo block is
+	 * empty again. tim_bitmap is the last allocation: nothing fails once it
+	 * is had, so it is never this block's to free.
+	 */
 	if (ret != _SUCCESS) {
-		if (pstapriv->pallocated_stainfo_buf)
+		if (pstapriv->pallocated_stainfo_buf) {
 			rtw_vmfree(pstapriv->pallocated_stainfo_buf,
 				sizeof(struct sta_info) * NUM_STA + MEM_ALIGNMENT_OFFSET);
+			pstapriv->pallocated_stainfo_buf = NULL;
+			pstapriv->pstainfo_buf = NULL;
+			_rtw_init_queue(&pstapriv->free_sta_queue);
+		}
 		#ifdef CONFIG_AP_MODE
-		if (pstapriv->sta_aid)
+		if (pstapriv->sta_aid) {
 			rtw_mfree(pstapriv->sta_aid, pstapriv->max_aid * sizeof(struct sta_info *));
-		if (pstapriv->sta_dz_bitmap)
+			pstapriv->sta_aid = NULL;
+		}
+		if (pstapriv->sta_dz_bitmap) {
 			rtw_mfree(pstapriv->sta_dz_bitmap, pstapriv->aid_bmp_len);
+			pstapriv->sta_dz_bitmap = NULL;
+		}
 		#endif
 	}
 

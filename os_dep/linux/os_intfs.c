@@ -3065,9 +3065,12 @@ u8 rtw_init_drv_sw(_adapter *padapter)
 	 * a step has not reached still holds the primary's buffers, its
 	 * recv_priv.adapter and its armed signal timer, and freeing or
 	 * stopping those through the copy takes them from the running primary.
-	 * The step that failed keeps what it had allocated up to there: none of
-	 * the init functions takes back half of itself, and on a copy the rest
-	 * of that structure is the primary's too.
+	 * The step that failed has taken back what it allocated itself, and
+	 * nothing else: the command, receive, transmit and station inits free
+	 * only blocks they have written, and the transmit and station inits
+	 * first clear the block pointers they own, as on a copy those are still
+	 * the primary's. The other steps allocate one block at most and free
+	 * nothing when they fail.
 	 *
 	 * The one timer a step arms is the signal timer, armed by
 	 * _rtw_init_recv_priv() only when it succeeds: it is stopped where that

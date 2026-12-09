@@ -3,7 +3,8 @@
  * The steps of the adapter's software init that allocate more than one
  * thing, each run until one of its allocations fails: _rtw_init_cmd_priv(),
  * _rtw_init_recv_priv() with usb_init_recv_priv(), _rtw_init_xmit_priv(),
- * and the buffer functions they call, cut out of the driver's own source
+ * _rtw_init_sta_priv(), and the buffer functions they call, cut out of the
+ * driver's own source
  * files (steps_extract.h), against stand-ins for the types and an allocator
  * that counts.
  *
@@ -12,6 +13,7 @@
  * adapter of a virtual interface starts as a byte copy of the primary's,
  * and what the step has not written yet is still the primary's.
  */
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -37,6 +39,11 @@ typedef uintptr_t SIZE_PTR;
 #define CONFIG_NEW_SIGNAL_STAT_PROCESS
 #define CONFIG_PREALLOC_RECV_SKB
 #define CONFIG_USB_INTERRUPT_IN_PIPE
+/* and the station table of an access point, with the MAC address lists (include/sta_info.h) */
+#define CONFIG_AP_MODE
+#define CONFIG_RTW_MACADDR_ACL 1
+#define CONFIG_RTW_PRE_LINK_STA 0
+#define RTW_ACL_PERIOD_NUM 2
 
 /* small pools: every allocation is failed in turn */
 #define NR_XMITFRAME 4
@@ -47,6 +54,8 @@ typedef uintptr_t SIZE_PTR;
 #define NR_RECVBUFF 3
 #define NR_PREALLOC_RECV_SKB 2
 #define HWXMIT_ENTRY 5
+#define NUM_STA 4
+#define MACID_NUM 8
 
 #define MAX_XMITBUF_SZ 64
 #define XMIT_EXTBUF_SHARE_SZ 48
@@ -67,6 +76,11 @@ typedef uintptr_t SIZE_PTR;
 #define RTW_MON_AGG_CLOSED 0
 
 #define N_BYTE_ALIGMENT(v, a) ((((v) + (a) - 1) / (a)) * (a))
+/* as include/basic_types.h and include/sta_info.h */
+#define MEM_ALIGNMENT_OFFSET (sizeof(SIZE_PTR))
+#define MEM_ALIGNMENT_PADDING (sizeof(SIZE_PTR) - 1)
+#define AID_BMP_LEN(max_aid) ((max_aid + 1) / 8 + (((max_aid + 1) % 8) ? 1 : 0))
+#define container_of(p, type, member) ((type *)((char *)(p) - offsetof(type, member)))
 
 static unsigned long t_checks, t_failures;
 
@@ -164,7 +178,7 @@ static void release(int who)
 }
 
 #define rtw_zvmalloc(sz) ((u8 *)t_alloc((sz), 'm'))
-#define rtw_zmalloc(sz) ((u8 *)t_alloc((sz), 'm'))
+#define rtw_zmalloc(sz) t_alloc((sz), 'm')
 #define rtw_vmfree(p, sz) t_free((p), (sz), 'm')
 #define rtw_mfree(p, sz) t_free((p), (sz), 'm')
 #define usb_alloc_urb(n, gfp) t_alloc(1, 'u')
@@ -309,12 +323,46 @@ struct recv_priv {
 	u8 *int_in_buf;
 };
 
+struct sta_info {
+	_list list;
+	int lock;
+};
+
+struct sta_priv {
+	_adapter *padapter;
+	u8 *pallocated_stainfo_buf, *pstainfo_buf;
+	_queue free_sta_queue, sleep_q, wakeup_q;
+	_list sta_hash[NUM_STA], asoc_list, auth_list;
+	int sta_hash_lock, asoc_list_lock, auth_list_lock;
+	int asoc_sta_count, asoc_list_cnt, auth_list_cnt;
+	u32 adhoc_expire_to, auth_to, assoc_to, expire_to;
+	struct sta_info **sta_aid;
+	u16 max_aid, rr_aid, started_aid;
+	u8 aid_bmp_len;
+	u8 *sta_dz_bitmap, *tim_bitmap;
+	int max_num_sta;
+};
+
+struct macid_ctl_t {
+	u8 num;
+};
+
 struct adapter {
 	struct cmd_priv cmdpriv;
 	struct xmit_priv xmitpriv;
 	struct recv_priv recvpriv;
+	struct sta_priv stapriv;
 	void *pnetdev;
 };
+
+/* the station table's helpers: none of them allocates */
+static struct macid_ctl_t t_macid_ctl = { MACID_NUM };
+#define adapter_to_macidctl(a) (&t_macid_ctl)
+#define get_list_head(q) (&(q)->queue)
+#define _rtw_init_stainfo(psta) ((void)(psta))
+#define rtw_stainfo_setup_deferred(a, psta) ((void)(psta))
+#define rtw_macaddr_acl_init(a, period) ((void)(a))
+#define rtw_set_rx_chk_limit(a, limit) ((void)(a))
 
 int rtw_os_xmit_resource_alloc(_adapter *padapter, struct xmit_buf *pxmitbuf, u32 alloc_sz, u8 flag);
 void rtw_os_xmit_resource_free(_adapter *padapter, struct xmit_buf *pxmitbuf, u32 free_sz, u8 flag);
@@ -324,6 +372,7 @@ int usb_init_recv_priv(_adapter *padapter, u16 ini_in_buf_sz);
 sint _rtw_init_cmd_priv(struct cmd_priv *pcmdpriv);
 sint _rtw_init_recv_priv(struct recv_priv *precvpriv, _adapter *padapter);
 s32 _rtw_init_xmit_priv(struct xmit_priv *pxmitpriv, _adapter *padapter);
+u32 _rtw_init_sta_priv(struct sta_priv *pstapriv);
 
 static s32 rtw_hal_init_recv_priv(_adapter *padapter)
 {
@@ -362,6 +411,11 @@ static int step_xmit(_adapter *a)
 	return _rtw_init_xmit_priv(&a->xmitpriv, a);
 }
 
+static int step_sta(_adapter *a)
+{
+	return _rtw_init_sta_priv(&a->stapriv);
+}
+
 /* a queue that lists nothing: empty, or never set up by the step (still zero) */
 static int empty(const _queue *q)
 {
@@ -392,15 +446,31 @@ static int clean_xmit(const _adapter *a)
 		&& empty(&x->free_xframe_ext_queue) && empty(&x->free_xmit_extbuf_queue);
 }
 
+/* the station table's blocks, on either adapter: none of them is left set, the primary's included */
+static int no_sta_blocks(const _adapter *a)
+{
+	const struct sta_priv *s = &a->stapriv;
+
+	return !s->pallocated_stainfo_buf && !s->pstainfo_buf && !s->sta_aid && !s->sta_dz_bitmap && !s->tim_bitmap;
+}
+
+static int clean_sta(const _adapter *a)
+{
+	return no_sta_blocks(a) && empty(&a->stapriv.free_sta_queue);
+}
+
 /*
  * One step. First on a primary adapter, whole: that many allocations, of
  * which the last `optional` may fail without failing the step (the
  * preallocated receive skbs). Then on an adapter of its own (zeroed) and on
  * a virtual interface's (a copy of the primary), with every allocation
  * failing in turn: from the nth on, and the nth alone (a transmit buffer is
- * asked for a second time).
+ * asked for a second time). A step that clears its block pointers first is
+ * held to it on the virtual adapter too (clean_copy): when it fails, none of
+ * them is still the primary's.
  */
-static void test_step(const char *name, int (*step)(_adapter *), int (*clean)(const _adapter *), unsigned long optional)
+static void test_step(const char *name, int (*step)(_adapter *), int (*clean)(const _adapter *),
+		      int (*clean_copy)(const _adapter *), unsigned long optional)
 {
 	static _adapter prim, other;
 	unsigned long total, whole, n, bad0, want;
@@ -437,6 +507,8 @@ static void test_step(const char *name, int (*step)(_adapter *), int (*clean)(co
 					      name, copy ? "virtual" : "own", n, once ? "" : " and every later one", live(OTHER));
 					CHECK(copy || clean(&other), "%s (own adapter, allocation %lu%s fails): a pointer or a queue is left on a block that went back",
 					      name, n, once ? "" : " and every later one");
+					CHECK(!copy || !clean_copy || clean_copy(&other), "%s (virtual adapter, allocation %lu%s fails): a block pointer of the primary is left in the copy",
+					      name, n, once ? "" : " and every later one");
 				} else {
 					/* got through: only optional allocations failed, or a second try made up for the one that did */
 					if (alloc_no > total)
@@ -461,9 +533,10 @@ static void test_step(const char *name, int (*step)(_adapter *), int (*clean)(co
 
 int main(void)
 {
-	test_step("_rtw_init_cmd_priv", step_cmd, clean_cmd, 0);
-	test_step("_rtw_init_recv_priv", step_recv, clean_recv, NR_PREALLOC_RECV_SKB);
-	test_step("_rtw_init_xmit_priv", step_xmit, clean_xmit, 0);
+	test_step("_rtw_init_cmd_priv", step_cmd, clean_cmd, NULL, 0);
+	test_step("_rtw_init_recv_priv", step_recv, clean_recv, NULL, NR_PREALLOC_RECV_SKB);
+	test_step("_rtw_init_xmit_priv", step_xmit, clean_xmit, NULL, 0);
+	test_step("_rtw_init_sta_priv", step_sta, clean_sta, no_sta_blocks, 0);
 
 	printf("step-unwind-test: %lu checks, %lu failures\n", t_checks, t_failures);
 	return t_failures ? 1 : 0;

@@ -30,7 +30,7 @@ src() {
 }
 scratch() {
 	rm -rf "$tmp" && mkdir -p "$tmp/hal_hci" &&
-	cp "$core"/rtw_cmd.c "$core"/rtw_recv.c "$core"/rtw_xmit.c "$osdep"/xmit_linux.c "$osdep"/recv_linux.c "$tmp"/ &&
+	cp "$core"/rtw_cmd.c "$core"/rtw_recv.c "$core"/rtw_xmit.c "$core"/rtw_sta_mgt.c "$osdep"/xmit_linux.c "$osdep"/recv_linux.c "$tmp"/ &&
 	cp "$hal"/hal_hci/hal_usb.c "$tmp"/hal_hci/
 }
 passes() {
@@ -114,6 +114,31 @@ mutant "xmit: the free queue left on the frames that went back" rtw_xmit.c \
 	's/\t\t\t_rtw_init_listhead\(&pxmitpriv->free_xmit_queue\.queue\);\n//'
 mutant "xmit: no table for the hardware queues goes unnoticed" rtw_xmit.c \
 	's/\tif \(pxmitpriv->hwxmits == NULL\) \{\n\t\tres = _FAIL;\n\t\tgoto exit;\n\t\}\n//'
+
+mutant "sta: the primary's stainfo block left in the copy" rtw_sta_mgt.c \
+	's/\n\tpstapriv->pstainfo_buf = NULL;\n/\n/'
+mutant "sta: the primary's AID table taken for the step's own" rtw_sta_mgt.c \
+	's/\n\tpstapriv->sta_aid = NULL;\n/\n/'
+mutant "sta: the primary's power-save bitmap taken for the step's own" rtw_sta_mgt.c \
+	's/\n\tpstapriv->sta_dz_bitmap = NULL;\n/\n/'
+mutant "sta: the primary's TIM bitmap left in the copy" rtw_sta_mgt.c \
+	's/\n\tpstapriv->tim_bitmap = NULL;\n/\n/'
+mutant "sta: the stainfo block kept" rtw_sta_mgt.c \
+	's/\t\t\trtw_vmfree\(pstapriv->pallocated_stainfo_buf,\n[^\n]*\n//'
+mutant "sta: the pointer left on the stainfo block that went back" rtw_sta_mgt.c \
+	's/\t\t\tpstapriv->pallocated_stainfo_buf = NULL;\n//'
+mutant "sta: the aligned pointer left on the stainfo block that went back" rtw_sta_mgt.c \
+	's/\t\t\tpstapriv->pstainfo_buf = NULL;\n//'
+mutant "sta: the free queue left on the stations that went back" rtw_sta_mgt.c \
+	's/\t\t\t_rtw_init_queue\(&pstapriv->free_sta_queue\);\n//'
+mutant "sta: the AID table kept" rtw_sta_mgt.c \
+	's/\t\t\trtw_mfree\(pstapriv->sta_aid, [^\n]*\n//'
+mutant "sta: the pointer left on the AID table that went back" rtw_sta_mgt.c \
+	's/\t\t\tpstapriv->sta_aid = NULL;\n//'
+mutant "sta: the power-save bitmap kept" rtw_sta_mgt.c \
+	's/\t\t\trtw_mfree\(pstapriv->sta_dz_bitmap, [^\n]*\n//'
+mutant "sta: the pointer left on the power-save bitmap that went back" rtw_sta_mgt.c \
+	's/\t\t\tpstapriv->sta_dz_bitmap = NULL;\n//'
 
 echo "$((total - fail)) of $total mutants killed"
 [ "$fail" -eq 0 ]
