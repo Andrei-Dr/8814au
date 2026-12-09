@@ -235,7 +235,7 @@ def _load(path):
 
 
 def read(path):
-    """The blocks of the spool at path (SpoolRead)."""
+    """The blocks of the spool at path (SpoolRead), held in memory: convert() maps a large spool instead."""
     data = _load(path)
     snaplen, ifname, info, blocks, ended = _parse(data)
     return SpoolRead(snaplen, ifname, info, [(seq, data[at:at + used]) for seq, at, used in blocks], ended)
@@ -250,7 +250,27 @@ def convert(path, out, format='pcapng'):
     _absolute('out', out)
     if format not in pcap.FORMATS:
         raise CaptureError('invalid_argument', 'format must be one of %s, not %r' % (', '.join(pcap.FORMATS), format))
-    data = _load(path)
+    _absolute('path', path)
+    # The spool is mapped, not read: a spool of gigabytes converts in the memory of one block at a time.
+    src, maps = [], []
+    try:
+        try:
+            _impl.land(src, open, path, 'rb')
+            if os.fstat(src[0].fileno()).st_size == 0:
+                raise _refuse('the file is empty')
+            _impl.land(maps, mmap.mmap, src[0].fileno(), 0, mmap.MAP_SHARED, mmap.PROT_READ)
+        except OSError as error:
+            raise CaptureError('permission' if isinstance(error, PermissionError) else 'invalid_argument',
+                               'cannot read %s: %s' % (path, error.strerror or error), errno=error.errno) from None
+        return _convert_mapped(maps[0], out, format)
+    finally:
+        if maps:
+            _quietly(maps[0].close)
+        if src:
+            src[0].close()
+
+
+def _convert_mapped(data, out, format):
     snaplen, ifname, info, blocks, ended = _parse(data)
     stored = pcap.SNAP_ALL if snaplen is None else snaplen
     if format == 'pcap':
