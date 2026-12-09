@@ -188,6 +188,18 @@ class Record(unittest.TestCase):
         self.assertEqual((fx['fixture'], fx['source'], fx['kernel'], fx['names'], fx['values']),
                          ('ethtool_stats', 'recorded', '6.1', ['rx_drop_runt', 'tx_acked'], [1, 2]))
 
+    def test_the_plan_country_row_never_names_the_rigs_country(self):
+        names = ['tx_acked', 'reg_chplan', 'reg_country']
+        for country, kept in ((ord('F') * 256 + ord('R'), 0x5a5a), (0, 0), (0x3030, 0x3030)):
+            out = os.path.join(self.tmp.name, 'out%d' % country)
+            rc = record.main(['--out', out, '--golden', os.path.join(self.tmp.name, 'g%d.json' % country)],
+                             genl=FakeGenl(), fs=RealFS(self.root), stdout=io.StringIO(),
+                             ethtool=lambda ifname, c=country: (names, [5, 32, c]))
+            self.assertEqual(rc, 0)
+            with open(os.path.join(out, 'ethtool', 'ethtool_stats.json')) as f:
+                # a country becomes ZZ; 0 (a plan chosen by id) and 00 stay; the other rows as read
+                self.assertEqual(json.load(f)['values'], [5, 32, kept])
+
     def test_the_sysfs_snapshot_keeps_what_the_fake_reads_and_nothing_that_identifies_the_rig(self):
         with open(os.path.join(self.out, 'files', 'sysfs_files.json')) as f:
             fx = json.load(f)
