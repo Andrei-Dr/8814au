@@ -174,9 +174,13 @@ mutant311 "an @op whose parameter differs from the catalog's" python/src/rtl8814
 mutant "prose in a guard field" api/params.json \
 	's/"guard": \["0"\]/"guard": ["copied upstream prose here"]/' \
 	'is prose in a field for code'
+# The inserted import lands on the line after "import time"; the check must name
+# that line, read from the tree so an import added above it does not stale the
+# expectation (no match leaves 1 here and the substitution reports STALE).
+req_line=$(($(grep -n -m1 '^import time$' "$tmp/tree/python/src/rtl8814au/ops.py" | cut -d: -f1) + 1))
 mutant311 "the core imports a third-party module" python/src/rtl8814au/ops.py \
 	's/^import time$/import time\nimport requests/m' \
-	'ops.py:16: imports requests'
+	"ops.py:$req_line: imports requests"
 mutant311 "pyroute2 imported outside its socket modules" python/src/rtl8814au/ops.py \
 	's/^import time$/import time\nfrom pyroute2 import IPRoute/m' \
 	'imports pyroute2; only'
