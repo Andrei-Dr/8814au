@@ -8223,6 +8223,8 @@ static int rtw_wx_set_priv(struct net_device *dev,
 	char *ext;
 #ifdef CONFIG_ANDROID
 	int i;
+	/* every reply fits: a 32-byte SSID with " rssi -128" is the longest */
+	char reply[64] = "OK";
 #endif
 
 	_adapter *padapter = (_adapter *)rtw_netdev_priv(dev);
@@ -8237,6 +8239,12 @@ static int rtw_wx_set_priv(struct net_device *dev,
 	 * both, and every reply bounded to the block.
 	 */
 	len = dwrq->length;
+	/*
+	 * The caller's text, with a terminator of ours behind it: the command
+	 * lookup, the country's sscanf() and the debug prints read it as a
+	 * string, and the caller's len bytes need not end in one. The reply
+	 * is built apart (reply[]), never in this block of the caller's size.
+	 */
 	ext = rtw_vmalloc(len + 1);
 	if (!ext)
 		return -ENOMEM;
@@ -8246,8 +8254,6 @@ static int rtw_wx_set_priv(struct net_device *dev,
 		return -EFAULT;
 	}
 	ext[len] = '\0';
-
-
 
 #ifdef CONFIG_DEBUG_RTW_WX_SET_PRIV
 	ext_dbg = rtw_vmalloc(len + 1);
@@ -8307,38 +8313,31 @@ static int rtw_wx_set_priv(struct net_device *dev,
 		struct	wlan_network	*pcur_network = &pmlmepriv->cur_network;
 
 		if (check_fwstate(pmlmepriv, _FW_LINKED) == _TRUE)
-			snprintf(ext, len + 1, "%.*s rssi %d",
+			snprintf(reply, sizeof(reply), "%.*s rssi %d",
 				 (int)rtw_min(pcur_network->network.Ssid.SsidLength,
 					      sizeof(pcur_network->network.Ssid.Ssid)),
 				 pcur_network->network.Ssid.Ssid, padapter->recvpriv.rssi);
-		else
-			snprintf(ext, len + 1, "OK");
 	}
 		break;
 	case ANDROID_WIFI_CMD_LINKSPEED: {
 		u16 mbps = rtw_get_cur_max_rate(padapter) / 10;
-		snprintf(ext, len + 1, "LINKSPEED %d", mbps);
+		snprintf(reply, sizeof(reply), "LINKSPEED %d", mbps);
 	}
 		break;
 	case ANDROID_WIFI_CMD_MACADDR:
-		snprintf(ext, len + 1, "MACADDR = " MAC_FMT, MAC_ARG(dev->dev_addr));
+		snprintf(reply, sizeof(reply), "MACADDR = " MAC_FMT, MAC_ARG(dev->dev_addr));
 		break;
-	case ANDROID_WIFI_CMD_SCAN_ACTIVE: {
+	case ANDROID_WIFI_CMD_SCAN_ACTIVE:
 		/* rtw_set_scan_mode(padapter, SCAN_ACTIVE); */
-		snprintf(ext, len + 1, "OK");
-	}
 		break;
-	case ANDROID_WIFI_CMD_SCAN_PASSIVE: {
+	case ANDROID_WIFI_CMD_SCAN_PASSIVE:
 		/* rtw_set_scan_mode(padapter, SCAN_PASSIVE); */
-		snprintf(ext, len + 1, "OK");
-	}
 		break;
 
 	case ANDROID_WIFI_CMD_COUNTRY: {
 		char country_code[10] = "";
 		sscanf(ext, "%*s %9s", country_code);
 		rtw_set_country(padapter, country_code);
-		snprintf(ext, len + 1, "OK");
 	}
 		break;
 	default:
@@ -8346,17 +8345,16 @@ static int rtw_wx_set_priv(struct net_device *dev,
 		RTW_INFO("%s: %s unknowned req=%s\n", __FUNCTION__,
 			dev->name, ext_dbg);
 		#endif
-
-		snprintf(ext, len + 1, "OK");
-
+		break;
 	}
 
-	if (copy_to_user(dwrq->pointer, ext, min(dwrq->length, (u16)(strlen(ext) + 1))))
+	/* the reply, cut to the caller's length (its terminator when it fits) */
+	if (copy_to_user(dwrq->pointer, reply, min_t(size_t, len, strlen(reply) + 1)))
 		ret = -EFAULT;
 
 #ifdef CONFIG_DEBUG_RTW_WX_SET_PRIV
-	RTW_INFO("%s: %s req=%s rep=%s dwrq->length=%d, strlen(ext)+1=%d\n", __FUNCTION__,
-		dev->name, ext_dbg , ext, dwrq->length, (u16)(strlen(ext) + 1));
+	RTW_INFO("%s: %s req=%s rep=%s dwrq->length=%d, strlen(reply)+1=%zu\n", __FUNCTION__,
+		dev->name, ext_dbg, reply, dwrq->length, strlen(reply) + 1);
 #endif
 #endif /* end of CONFIG_ANDROID */
 
