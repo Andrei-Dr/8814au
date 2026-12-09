@@ -115,18 +115,27 @@ class Memo(unittest.TestCase):
                     radiotap.parse_rx(bad)
         self.assertEqual(len(radiotap._MEMO), 0)
 
-    def test_the_memo_stops_growing_at_its_cap(self):
-        # the pad byte is in the key and is not checked: 256 keys of one shape
+    def test_the_memo_never_exceeds_its_cap(self):
+        # the pad byte is in the key and is not checked: 256 keys per shape
+        for word in (1 << 2, 1 << 5, 1 << 11):
+            for pad in range(256):
+                radiotap.parse_rx(hdr([word], B('6c'), pad=pad))
+                self.assertLessEqual(len(radiotap._MEMO), radiotap.MEMO_CAP)
+
+    def test_a_full_memo_starts_over(self):
+        # shapes that never come again must not keep the ones in use out for good
         for pad in range(radiotap.MEMO_CAP):
             radiotap.parse_rx(hdr([1 << 2], B('6c'), pad=pad))
         self.assertEqual(len(radiotap._MEMO), radiotap.MEMO_CAP)
-        for _ in range(2):
-            rtap = radiotap.parse_rx(CHAIN)
-            self.assertFalse(remembered(rtap))
-            self.assertEqual(rtap.to_dict(), radiotap._parse_uncached(CHAIN).to_dict())
-        self.assertEqual(len(radiotap._MEMO), radiotap.MEMO_CAP)
-        # what was remembered before the cap still serves
-        self.assertTrue(remembered(radiotap.parse_rx(hdr([1 << 2], B('0b'), pad=7))))
+        rtap = radiotap.parse_rx(CHAIN)
+        self.assertEqual(len(radiotap._MEMO), 1)
+        self.assertTrue(remembered(rtap))
+        self.assertTrue(remembered(radiotap.parse_rx(CHAIN)))
+        self.assertEqual(rtap.to_dict(), radiotap._parse_uncached(CHAIN).to_dict())
+        # a shape from before is compiled again when it returns, and reads the same
+        again = radiotap.parse_rx(hdr([1 << 2], B('0b'), pad=7))
+        self.assertEqual(again['rate_kbps'], 5500)
+        self.assertEqual(len(radiotap._MEMO), 2)
 
     def test_the_cap_leaves_room_for_every_layout_of_the_driver(self):
         self.assertGreaterEqual(radiotap.MEMO_CAP, 2 * rtap_oracle.LAYOUTS)

@@ -86,8 +86,11 @@ mutant "a remembered layout serves a buffer shorter than the header" radiotap.py
 	's/\Qelif layout.it_len > avail or \E/elif /' \
 	test_a_hit_is_not_used_for_a_buffer_shorter_than_the_header $RTAP
 mutant "the memo grows without a cap" radiotap.py \
-	's/\Qif len(_MEMO) < MEMO_CAP:\E/if True:/' \
-	test_the_memo_stops_growing_at_its_cap $RTAP
+	's/\Qif len(_MEMO) >= MEMO_CAP:\E/if False:/' \
+	test_the_memo_never_exceeds_its_cap $RTAP
+mutant "a full memo stops remembering instead of starting over" radiotap.py \
+	's/\Q_MEMO.clear()\E[^\n]*\n\Q        _MEMO[key] = layout\E/return RadiotapRx(layout, buf, off)\n        _MEMO[key] = layout/' \
+	test_a_full_memo_starts_over $RTAP
 
 # ---- radiotap: the rule (bounds, alignment, the order of the presence words) ----
 mutant "the version byte is not checked" radiotap.py \

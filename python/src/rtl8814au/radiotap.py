@@ -367,7 +367,9 @@ def _parse_uncached(buf, off=0):
 # first presence word) name its shape, and this driver has 80 shapes. So the rule runs once per shape and its
 # layout is remembered under those 8 bytes. A remembered layout serves a header only if it is exact for it:
 # the buffer holds all of it_len, and any further presence words are the same. Anything else is decoded by the
-# rule itself, so the outcome is always the rule's, whichever module or driver wrote the header.
+# rule itself, so the outcome is always the rule's, whichever module or driver wrote the header. The memo holds
+# at most MEMO_CAP layouts; when a new shape finds it full it is emptied and refills with the shapes in use, so
+# headers that never come again (a file from elsewhere, damaged ones) cannot keep the live shapes out for good.
 MEMO_CAP = 256
 _MEMO = {}
 _KEY = struct.Struct('<Q').unpack_from
@@ -383,8 +385,9 @@ def parse_rx(buf, off=0):
     layout = _MEMO.get(key)
     if layout is None:
         layout = _Layout(buf, off)                      # a new shape: the rule runs, once
-        if len(_MEMO) < MEMO_CAP:
-            _MEMO[key] = layout
+        if len(_MEMO) >= MEMO_CAP:
+            _MEMO.clear()                               # full: start over, the shapes in use return at once
+        _MEMO[key] = layout
     elif layout.it_len > avail or (layout.tail is not None and buf[off + 8:off + layout.prefix] != layout.tail):
         return _parse_uncached(buf, off)                # cut short, or other presence words behind the same 8 bytes
     return RadiotapRx(layout, buf, off)
