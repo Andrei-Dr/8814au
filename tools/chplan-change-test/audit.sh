@@ -524,7 +524,7 @@ audit() {
 		echo "rtw_mlme_ext.c: dump_cur_chset() must print the words of the plan and its set of one change, under chplan_mutex"
 		bad=1
 	}
-	n=$(grep -rhE 'COUNTRY_CHPLAN_EN_11AC\(rfctl->country_ent\)|dump_country_chplan\(m, rfctl->country_ent\)' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | code | grep -c .)
+	n=$(scode "$root/core" "$root/os_dep" "$root/hal" | grep -E 'COUNTRY_CHPLAN_EN_11AC\(rfctl->country_ent\)|dump_country_chplan\(m, rfctl->country_ent\)' | grep -c .)
 	[ "$n" = 0 ] || {
 		echo "the country of the plan is tested and then used by $n reader(s) outside chplan_mutex: read it once (rtw_rfctl_country_en_11ac())"
 		bad=1
