@@ -283,6 +283,9 @@ handle_tkip_countermeasure:
 	/* a reset still owed for a link that ended before this request: rtw_sec_epoch.h */
 	rtw_sec_join_by_user(padapter);
 
+	/* its join is this request's, not one called off before (rtw_join_abort.h) */
+	rtw_join_taken_on(&pmlmepriv->join_called_off);
+
 	if (check_fwstate(pmlmepriv, _FW_UNDER_SURVEY) == _TRUE)
 		pmlmepriv->to_join = _TRUE;
 	else
@@ -387,6 +390,9 @@ handle_tkip_countermeasure:
 	/* a reset still owed for a link that ended before this request: rtw_sec_epoch.h */
 	rtw_sec_join_by_user(padapter);
 
+	/* its join is this request's, not one called off before (rtw_join_abort.h) */
+	rtw_join_taken_on(&pmlmepriv->join_called_off);
+
 	if (check_fwstate(pmlmepriv, _FW_UNDER_SURVEY) == _TRUE)
 		pmlmepriv->to_join = _TRUE;
 	else
@@ -458,6 +464,9 @@ handle_tkip_countermeasure:
 
 	/* a reset still owed for a link that ended before this request: rtw_sec_epoch.h */
 	rtw_sec_join_by_user(padapter);
+
+	/* its join is this request's, not one called off before (rtw_join_abort.h) */
+	rtw_join_taken_on(&pmlmepriv->join_called_off);
 
 	if (check_fwstate(pmlmepriv, _FW_UNDER_SURVEY) == _TRUE)
 		pmlmepriv->to_join = _TRUE;

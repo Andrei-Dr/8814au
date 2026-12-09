@@ -761,6 +761,8 @@ struct mlme_priv {
 	_lock	lock;
 	sint	fw_state;	/* shall we protect this variable? maybe not necessarily... */
 	u8	to_join; /* flag */
+	/* the request's join was called off before it was issued: rtw_join_abort.h */
+	u8	join_called_off;
 	u16 join_status;
 	/*
 	 * Why the last join failed when the AP never answered (enum

@@ -73,4 +73,44 @@ static inline int rtw_join_abort_report(u8 *mark)
 	return 1;
 }
 
+/*
+ * What the abort's wait waits for (_rtw_wait_join_done()): the join under
+ * way to end (_FW_UNDER_LINKING), and with cfg80211 the connect request to
+ * be answered. A join that ended is answered a moment later, on the join's
+ * timer (rtw_join_timeout_handler()): a request put in place before that
+ * would take the old join's failure, so the wait waits for the answer.
+ *
+ * A request whose join was called off before it was issued (its scan still
+ * running, to_join set: rtw_join_call_off()) gets no answer from the MLME at
+ * all: the scan's end finds nothing to join and says nothing. Its caller
+ * answers it after the wait (a disconnect reports the failure, a connect
+ * that takes its place drops it). Waiting for that answer ran the wait out
+ * to its limit, every time.
+ *
+ * So (mlme_priv.join_called_off, under pmlmepriv->lock):
+ * - the call-off marks the request when it takes back a join not issued yet,
+ *   and leaves the mark as it is otherwise: a join already issued is
+ *   answered on its own;
+ * - the wait does not wait for the answer of a marked request;
+ * - the mark goes when the MLME takes on a request (rtw_set_802_11_bssid(),
+ *   rtw_set_802_11_ssid(), rtw_set_802_11_connect()): its join is that
+ *   request's, and a connect puts its request in place only after that.
+ */
+static inline void rtw_join_called_off(u8 *called_off, int to_join)
+{
+	if (to_join)
+		*called_off = 1;
+}
+
+static inline void rtw_join_taken_on(u8 *called_off)
+{
+	*called_off = 0;
+}
+
+/* Whether the wait is over: no join under way, no answer still to come. */
+static inline int rtw_join_wait_over(int linking, int requested, u8 called_off)
+{
+	return !linking && (!requested || called_off);
+}
+
 #endif /* __RTW_JOIN_ABORT_H__ */

@@ -39,8 +39,14 @@ check: wiring $(OUT)
 # - the start of the join, of its authentication and of its association look
 #   at the mark after they move the join's state, and send nothing when it
 #   is set;
-# - an SAE status queued to the command thread moves no aborted join.
-wiring: $(INC)/rtw_mlme_ext.h $(CORE)/rtw_mlme.c $(CORE)/rtw_cmd.c $(CORE)/rtw_mlme_ext.c $(OSDEP)/ioctl_cfg80211.c
+# - an SAE status queued to the command thread moves no aborted join;
+# - the call-off marks a request whose join it takes back before it was
+#   issued, reading to_join under the lock before it clears it;
+# - the abort's wait goes by rtw_join_wait_over() with that mark, in its
+#   loop and in its last look, and by nothing else;
+# - each request the MLME takes on clears the mark before its scan or its
+#   join, and nothing else writes the mark but the header's functions.
+wiring: $(INC)/rtw_mlme_ext.h $(CORE)/rtw_mlme.c $(CORE)/rtw_cmd.c $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_ioctl_set.c $(OSDEP)/ioctl_cfg80211.c
 	@grep -q '^#include <rtw_join_abort.h>$$' $(INC)/rtw_mlme_ext.h || \
 		{ echo "wiring: rtw_mlme_ext.h does not include rtw_join_abort.h"; exit 1; }
 	@awk '/^#define set_link_timer\(mlmeext, ms\)/ { p = 1 } \
@@ -89,6 +95,38 @@ wiring: $(INC)/rtw_mlme_ext.h $(CORE)/rtw_mlme.c $(CORE)/rtw_cmd.c $(CORE)/rtw_m
 		     END { exit !ok }' $(OSDEP)/ioctl_cfg80211.c || \
 			{ echo "wiring: $$fn() moves a join that is aborted"; exit 1; }; \
 	done
+	@awk '/^bool rtw_join_call_off\(/ { p = 1 } \
+	     p && /_enter_critical_bh\(&pmlmepriv->lock, &irqL\);/ { h = 1 } \
+	     p && /_exit_critical_bh\(&pmlmepriv->lock, &irqL\);/ { h = 0 } \
+	     p && /^\trtw_join_called_off\(&pmlmepriv->join_called_off, pmlmepriv->to_join\);$$/ { if (h && !c) m = 1 } \
+	     p && /pmlmepriv->to_join = _FALSE;/ { c = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !(m && c) }' $(CORE)/rtw_mlme.c || \
+		{ echo "wiring: rtw_join_call_off() does not mark a join it takes back before it was issued, under the lock and before it clears to_join"; exit 1; }
+	@awk '/^static bool rtw_join_pending\(/ { p = 1 } \
+	     p && /requested = rtw_cfg80211_is_connect_requested\(adapter\);/ { r = 1 } \
+	     p && /return !rtw_join_wait_over\(check_fwstate\(pmlmepriv, _FW_UNDER_LINKING\),/ { w = NR } \
+	     p && w && NR == w + 1 && /^\t\trequested, pmlmepriv->join_called_off\);$$/ { ok = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !(r && ok) }' $(CORE)/rtw_mlme.c || \
+		{ echo "wiring: rtw_join_pending() does not go by rtw_join_wait_over() with the join, the request and the call-off mark"; exit 1; }
+	@awk '/^static u32 _rtw_wait_join_done\(/ { p = 1 } \
+	     p && /^\t\t&& rtw_join_pending\(adapter\)$$/ { l = 1 } \
+	     p && /^\t\tif \(rtw_join_pending\(adapter\)\) \{$$/ { e = 1 } \
+	     p && /_FW_UNDER_LINKING|rtw_cfg80211_is_connect_requested|join_called_off/ { bad = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !(l && e && !bad) }' $(CORE)/rtw_mlme.c || \
+		{ echo "wiring: _rtw_wait_join_done() does not wait, and look last, by rtw_join_pending() alone"; exit 1; }
+	@for fn in rtw_set_802_11_bssid rtw_set_802_11_ssid rtw_set_802_11_connect; do \
+		awk -v fn="$$fn" 'index($$0, "u8 " fn "(") == 1 { p = 1 } \
+		     p && /^\trtw_join_taken_on\(&pmlmepriv->join_called_off\);$$/ { t = 1 } \
+		     p && /pmlmepriv->to_join = _TRUE;|status = rtw_do_join\(padapter\);/ { n++; if (!t) bad = 1 } \
+		     p && /^}/ { exit } \
+		     END { exit !(t && n == 2 && !bad) }' $(CORE)/rtw_ioctl_set.c || \
+			{ echo "wiring: $$fn() takes a request on without clearing the call-off mark first"; exit 1; }; \
+	done
+	@! grep -n 'join_called_off[[:space:]]*=[^=]' $(CORE)/*.c $(OSDEP)/*.c || \
+		{ echo "wiring: the call-off mark is written outside rtw_join_abort.h"; exit 1; }
 
 $(OUT): main.c $(INC)/rtw_join_abort.h
 	$(CC) $(CFLAGS) -o $@ main.c

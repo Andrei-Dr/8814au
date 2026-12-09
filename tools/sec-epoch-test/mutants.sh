@@ -187,7 +187,7 @@ fi
 # the scan's end reads to_join under, wherever its settings are given up or
 # replaced.
 smutant "the join is called off before the lock is taken" core/rtw_mlme.c \
-	's/(bool rtw_join_call_off\([\s\S]*?)(\t_enter_critical_bh\(&pmlmepriv->lock, &irqL\);\n)(\tpmlmepriv->to_join = _FALSE;\n)/$1$3$2/'
+	's/(bool rtw_join_call_off\([\s\S]*?)(\t_enter_critical_bh\(&pmlmepriv->lock, &irqL\);\n)([\s\S]*?)(\tpmlmepriv->to_join = _FALSE;\n)/$1$4$2$3/'
 smutant "the join is called off after the lock is dropped" core/rtw_mlme.c \
 	's/(bool rtw_join_call_off\([\s\S]*?)\tpmlmepriv->to_join = _FALSE;\n([\s\S]*?\t_exit_critical_bh\(&pmlmepriv->lock, &irqL\);\n)/$1$2\tpmlmepriv->to_join = _FALSE;\n/'
 smutant "calling the join off leaves it armed" core/rtw_mlme.c \

@@ -96,6 +96,18 @@ mutant "no end is reported" \
 	's/\t\*mark = RTW_JOIN_ABORT_DONE;\n\treturn 1;/\t*mark = RTW_JOIN_ABORT_DONE;\n\treturn 0;/'
 mutant "a reported end is not remembered" \
 	's/\t\*mark = RTW_JOIN_ABORT_DONE;\n\treturn 1;/\treturn 1;/'
+mutant "a call-off does not mark a join it takes back" \
+	's/\tif \(to_join\)\n\t\t\*called_off = 1;\n//'
+mutant "a call-off marks a join already issued" \
+	's/\tif \(to_join\)\n\t\t(\*called_off = 1;)/\t$1/'
+mutant "a request taken on keeps the mark" \
+	's/(rtw_join_taken_on\(u8 \*called_off\)\n\{\n)\t\*called_off = 0;\n/$1/'
+mutant "the wait waits for the answer of a request called off" \
+	's/return !linking && \(!requested \|\| called_off\);/return !linking && !requested;/'
+mutant "the wait does not wait for an answer" \
+	's/return !linking && \(!requested \|\| called_off\);/return !linking;/'
+mutant "the wait does not wait for the join" \
+	's/return !linking && \(!requested \|\| called_off\);/return !requested || called_off;/'
 
 # The driver source.
 src_tree
@@ -134,6 +146,30 @@ smutant "an SAE success moves an aborted join" os_dep/linux/ioctl_cfg80211.c \
 	's/(static void rtw_cfg80211_sae_start_assoc\([\s\S]*?)\tif \(rtw_join_aborted\(padapter->mlmeextpriv\.join_abort\)\n\t\t\|\| /$1\tif (/'
 smutant "an SAE failure ends an aborted join" os_dep/linux/ioctl_cfg80211.c \
 	's/(static void rtw_cfg80211_sae_end_join\([\s\S]*?)\tif \(rtw_join_aborted\(padapter->mlmeextpriv\.join_abort\)\n\t\t\|\| /$1\tif (/'
+smutant "the call-off does not mark a join it takes back" core/rtw_mlme.c \
+	's/\trtw_join_called_off\(&pmlmepriv->join_called_off, pmlmepriv->to_join\);\n//'
+smutant "the call-off marks after it cleared to_join" core/rtw_mlme.c \
+	's/(\trtw_join_called_off\(&pmlmepriv->join_called_off, pmlmepriv->to_join\);\n)(\tpmlmepriv->to_join = _FALSE;\n)/$2$1/'
+smutant "the call-off marks outside the lock" core/rtw_mlme.c \
+	's/(\t_enter_critical_bh\(&pmlmepriv->lock, &irqL\);\n)(\t\/\*[^\n]*\n)?(\trtw_join_called_off\(&pmlmepriv->join_called_off, pmlmepriv->to_join\);\n)/$3$1/'
+smutant "the wait ignores the call-off mark" core/rtw_mlme.c \
+	's/\t\trequested, pmlmepriv->join_called_off\);/\t\trequested, 0);/'
+smutant "the wait does not wait for the request" core/rtw_mlme.c \
+	's/\trequested = rtw_cfg80211_is_connect_requested\(adapter\);\n//'
+smutant "the wait loops on the join and the request alone" core/rtw_mlme.c \
+	's/\t\t&& rtw_join_pending\(adapter\)\n/\t\t&& (check_fwstate(\&adapter->mlmepriv, _FW_UNDER_LINKING)\n\t\t\t|| rtw_cfg80211_is_connect_requested(adapter))\n/'
+smutant "the wait's last look ignores the call-off mark" core/rtw_mlme.c \
+	's/\t\tif \(rtw_join_pending\(adapter\)\) \{/\t\tif (rtw_cfg80211_is_connect_requested(adapter)) {/'
+smutant "rtw_set_802_11_bssid() keeps the mark" core/rtw_ioctl_set.c \
+	's/(u8 rtw_set_802_11_bssid\([\s\S]*?)\trtw_join_taken_on\(&pmlmepriv->join_called_off\);\n/$1/'
+smutant "rtw_set_802_11_ssid() keeps the mark" core/rtw_ioctl_set.c \
+	's/(u8 rtw_set_802_11_ssid\([\s\S]*?)\trtw_join_taken_on\(&pmlmepriv->join_called_off\);\n/$1/'
+smutant "rtw_set_802_11_connect() keeps the mark" core/rtw_ioctl_set.c \
+	's/(u8 rtw_set_802_11_connect\([\s\S]*?)\trtw_join_taken_on\(&pmlmepriv->join_called_off\);\n/$1/'
+smutant "rtw_set_802_11_connect() clears the mark after its join" core/rtw_ioctl_set.c \
+	's/(u8 rtw_set_802_11_connect\([\s\S]*?)(\trtw_join_taken_on\(&pmlmepriv->join_called_off\);\n\n)([\s\S]*?\t\tstatus = rtw_do_join\(padapter\);\n)/$1$3$2/'
+smutant "the mark is written outside the header" core/rtw_mlme.c \
+	's/(\tpmlmepriv->to_join = _FALSE;\n\tif \(end_roam\))/\tpmlmepriv->join_called_off = 1;\n$1/'
 
 echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"

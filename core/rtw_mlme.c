@@ -2062,11 +2062,28 @@ void rtw_scan_abort(_adapter *adapter)
 	rtw_scan_abort_timeout(adapter, 200);
 }
 
+/*
+ * A join is under way, or the connect request is still to be answered by
+ * the MLME: not one whose join was called off before it was issued
+ * (rtw_join_abort.h).
+ */
+static bool rtw_join_pending(_adapter *adapter)
+{
+	struct mlme_priv *pmlmepriv = &adapter->mlmepriv;
+	int requested = 0;
+
+	#ifdef CONFIG_IOCTL_CFG80211
+	requested = rtw_cfg80211_is_connect_requested(adapter);
+	#endif
+
+	return !rtw_join_wait_over(check_fwstate(pmlmepriv, _FW_UNDER_LINKING),
+		requested, pmlmepriv->join_called_off);
+}
+
 static u32 _rtw_wait_join_done(_adapter *adapter, u8 abort, u32 timeout_ms)
 {
 	systime start;
 	u32 pass_ms;
-	struct mlme_priv *pmlmepriv = &(adapter->mlmepriv);
 	struct mlme_ext_priv *pmlmeext = &(adapter->mlmeextpriv);
 
 	start = rtw_get_current_time();
@@ -2082,11 +2099,7 @@ static u32 _rtw_wait_join_done(_adapter *adapter, u8 abort, u32 timeout_ms)
 	}
 
 	while (rtw_get_passing_time_ms(start) <= timeout_ms
-		&& (check_fwstate(pmlmepriv, _FW_UNDER_LINKING)
-			#ifdef CONFIG_IOCTL_CFG80211
-			|| rtw_cfg80211_is_connect_requested(adapter)
-			#endif
-			)
+		&& rtw_join_pending(adapter)
 	) {
 		if (RTW_CANNOT_RUN(adapter))
 			break;
@@ -2096,11 +2109,7 @@ static u32 _rtw_wait_join_done(_adapter *adapter, u8 abort, u32 timeout_ms)
 	}
 
 	if (abort) {
-		if (check_fwstate(pmlmepriv, _FW_UNDER_LINKING)
-			#ifdef CONFIG_IOCTL_CFG80211
-			|| rtw_cfg80211_is_connect_requested(adapter)
-			#endif
-		) {
+		if (rtw_join_pending(adapter)) {
 			if (!RTW_CANNOT_RUN(adapter))
 				RTW_INFO(FUNC_ADPT_FMT" waiting for join_abort time out!\n", FUNC_ADPT_ARG(adapter));
 		}
@@ -2137,6 +2146,8 @@ bool rtw_join_call_off(_adapter *adapter, bool end_roam)
 	_irqL irqL;
 
 	_enter_critical_bh(&pmlmepriv->lock, &irqL);
+	/* no join issued yet: the request gets no answer from the MLME (rtw_join_abort.h) */
+	rtw_join_called_off(&pmlmepriv->join_called_off, pmlmepriv->to_join);
 	pmlmepriv->to_join = _FALSE;
 	if (end_roam) {
 		roamed = rtw_to_roam(adapter) > 0;
