@@ -68,7 +68,10 @@
 #      frees it; the answer is rtw_rx_pn_judge() with the next number of
 #      the key on the frame's TID (the slot rtw_rx_frame_stale() reads);
 #  13. a frame the window calls late goes to recv_process_mpdu() at once,
-#      under the queue lock, before the queue, and is handled.
+#      under the queue lock, before the queue, and is handled;
+#  14. recv_func_posthandle() reads nothing of a frame after
+#      recv_process_mpdu() delivered it outside a session (the delivery frees
+#      it): the TID and number its notes need are taken before.
 #
 # Environment: ROOT (the driver source tree, default ../..), so that the
 # negative tests can run the audit on scratch trees.
@@ -417,6 +420,20 @@ audit() {
 		bad=1
 	}
 
+	# 14. a frame delivered outside a session is not read after the delivery freed it
+	body "$recv" recv_func_posthandle | awk '
+		/^\tpreorder_ctrl = prframe->u\.hdr\.preorder_ctrl;$/ && !c { c = NR }
+		/^\tseq_num = pattrib->seq_num;$/ && !s { s = NR }
+		/^\trecv_set_iseq_before_mpdu_process\(preorder_ctrl, seq_num, __func__\);$/ && !b { b = NR }
+		/^\tret = recv_process_mpdu\(padapter, prframe\);$/ { p = NR; np++; after = 1; next }
+		/^_exit_recv_func:$/ { after = 0 }
+		after && /prframe|pattrib/ { bad = 1 }
+		/^\trecv_set_iseq_after_mpdu_process\(preorder_ctrl, seq_num, __func__\);$/ && after { a = NR }
+		END { exit !(c && s && b && np == 1 && c < b && s < b && b < p && p < a && !bad) }' || {
+		echo "recv_func_posthandle(): the TID and number the notes need must be taken before recv_process_mpdu(), and nothing of the frame read after it (the delivery frees the frame)"
+		bad=1
+	}
+
 	return $bad
 }
 
@@ -631,6 +648,16 @@ negative "the agreement is read without the queue lock" \
 	's/(\t_enter_critical_bh\(&preorder_ctrl->pending_recvframe_queue.lock, &irql\);\n)(\t\*session = READ_ONCE\(sta->session\);\n\t\*gen = preorder_ctrl->ba_gen;\n)/$2$1/'
 negative "the idle check stops reordering before it sends its DELBA" \
 	's/(\t\t\t\t\t\tif \(!from_timer\)\n.*?issue_del_ba\(padapter,  psta->cmn.mac_addr, i, 39, 0\);\n)(\t\t\t\t\t\t\/\*\n\t\t\t\t\t\t \* as at a DELBA received:.*?\t\t\t\t\t\tif \(ret != _FAIL\)\n\t\t\t\t\t\t\trtw_rx_reorder_stop_ba\([^\n]*\n)/$2$1/s' core/rtw_mlme_ext.c
+negative "the note after the delivery reads the frame's TID" \
+	's/\trecv_set_iseq_after_mpdu_process\(preorder_ctrl, seq_num, __func__\);/\trecv_set_iseq_after_mpdu_process(prframe->u.hdr.preorder_ctrl, seq_num, __func__);/'
+negative "the note after the delivery reads the frame's number" \
+	's/\trecv_set_iseq_after_mpdu_process\(preorder_ctrl, seq_num, __func__\);/\trecv_set_iseq_after_mpdu_process(preorder_ctrl, pattrib->seq_num, __func__);/'
+negative "the TID is taken after the delivery" \
+	's/\tpreorder_ctrl = prframe->u\.hdr\.preorder_ctrl;\n(.*?\tret = recv_process_mpdu\(padapter, prframe\);\n)/$1\tpreorder_ctrl = prframe->u.hdr.preorder_ctrl;\n/s'
+negative "the frame is counted after the delivery" \
+	's/(\tret = recv_process_mpdu\(padapter, prframe\);\n)/$1\tcount_rx_stats(padapter, prframe, NULL);\n/'
+negative "no note before the delivery" \
+	's/\trecv_set_iseq_before_mpdu_process\(preorder_ctrl, seq_num, __func__\);\n//'
 
 echo "rx-reorder audit: $((total - fail)) of $total negative tests fail the audit"
 [ "$fail" = 0 ]

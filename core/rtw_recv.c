@@ -4731,13 +4731,13 @@ void rtw_rx_key_switch_end(_adapter *adapter, struct sta_info *psta, struct rtw_
  * going through a reorder window, noted for the debug dump (ap_info and the
  * station dumps): before the delivery its own number, after it the next.
  * Written from the RX walk without the queue lock, so in a field of its own:
- * the window's start belongs to the session and its lock.
+ * the window's start belongs to the session and its lock. The TID and the
+ * number are the frame's, taken before the delivery: the delivery frees the
+ * frame.
  */
-static void recv_set_iseq_before_mpdu_process(union recv_frame *rframe, u16 seq_num, const char *caller)
+static void recv_set_iseq_before_mpdu_process(struct recv_reorder_ctrl *reorder_ctrl, u16 seq_num, const char *caller)
 {
 #if defined(CONFIG_80211N_HT) && defined(CONFIG_RECV_REORDERING_CTRL)
-	struct recv_reorder_ctrl *reorder_ctrl = rframe->u.hdr.preorder_ctrl;
-
 	if (reorder_ctrl) {
 		reorder_ctrl->plain_seq = seq_num;
 		#ifdef DBG_RX_SEQ
@@ -4749,11 +4749,9 @@ static void recv_set_iseq_before_mpdu_process(union recv_frame *rframe, u16 seq_
 #endif
 }
 
-static void recv_set_iseq_after_mpdu_process(union recv_frame *rframe, u16 seq_num, const char *caller)
+static void recv_set_iseq_after_mpdu_process(struct recv_reorder_ctrl *reorder_ctrl, u16 seq_num, const char *caller)
 {
 #if defined(CONFIG_80211N_HT) && defined(CONFIG_RECV_REORDERING_CTRL)
-	struct recv_reorder_ctrl *reorder_ctrl = rframe->u.hdr.preorder_ctrl;
-
 	if (reorder_ctrl) {
 		reorder_ctrl->plain_seq = (reorder_ctrl->plain_seq + 1) % 4096;
 		#ifdef DBG_RX_SEQ
@@ -5435,6 +5433,8 @@ static int recv_func_posthandle(_adapter *padapter, union recv_frame *prframe)
 	struct rx_pkt_attrib *pattrib = &prframe->u.hdr.attrib;
 	struct recv_priv *precvpriv = &padapter->recvpriv;
 	_queue *pfree_recv_queue = &padapter->recvpriv.free_recv_queue;
+	struct recv_reorder_ctrl *preorder_ctrl;
+	u16 seq_num;
 #ifdef CONFIG_TDLS
 	u8 *psnap_type, *pcategory;
 #endif /* CONFIG_TDLS */
@@ -5533,9 +5533,12 @@ static int recv_func_posthandle(_adapter *padapter, union recv_frame *prframe)
 		goto _exit_recv_func;
 #endif
 
-	recv_set_iseq_before_mpdu_process(prframe, pattrib->seq_num, __func__);
+	/* what the notes need, taken before the delivery frees the frame */
+	preorder_ctrl = prframe->u.hdr.preorder_ctrl;
+	seq_num = pattrib->seq_num;
+	recv_set_iseq_before_mpdu_process(preorder_ctrl, seq_num, __func__);
 	ret = recv_process_mpdu(padapter, prframe);
-	recv_set_iseq_after_mpdu_process(prframe, pattrib->seq_num, __func__);
+	recv_set_iseq_after_mpdu_process(preorder_ctrl, seq_num, __func__);
 	if (ret == _FAIL)
 		goto _recv_data_drop;
 
