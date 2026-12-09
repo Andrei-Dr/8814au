@@ -64,6 +64,8 @@ struct cmd_priv {
 	/* u8 cmdthd_running; */
 	/* firmware reports queued as commands and not yet run or dropped: rtw_c2h_wk_cmd() */
 	ATOMIC_T c2h_pending;
+	/* work asked of the thread without a command of its own (rtw_cmd_request()): bits RTW_CMD_REQ_* */
+	unsigned long requests;
 
 	_adapter *padapter;
 	_mutex sctx_mutex;
@@ -1153,6 +1155,13 @@ u8 rtw_rson_scan_wk_cmd(_adapter *adapter, int op);
 #endif
 
 u8 rtw_run_in_thread_cmd(PADAPTER padapter, void (*func)(void *), void *context);
+
+/* work for the command thread that needs no parameter of its own: rtw_cmd_request() */
+enum rtw_cmd_req {
+	RTW_CMD_REQ_MON_CRC_ERR,	/* rtw_hal_mon_crc_err_update() */
+};
+void rtw_cmd_request(_adapter *adapter, enum rtw_cmd_req req);
+u8 rtw_rcr_am_off_cmd(_adapter *adapter);
 
 struct ssmps_cmd_parm {
 	struct sta_info *sta;

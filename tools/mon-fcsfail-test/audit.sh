@@ -38,9 +38,11 @@
 #      ICV-error frames), and rtw_hal_mon_crc_err_update() adds or clears the
 #      bit only while the monitor filter is the one in the MAC, so that the
 #      filter saved for a station or an AP never holds it;
-#   7. a change of the vif's flag, a new vif and a deleted vif queue that
-#      update to the command thread; the adapter's own interface gets it
-#      from the mode set that follows its request;
+#   7. a change of the vif's flag, a new vif and a deleted vif ask the
+#      command thread for that update by a request it collects
+#      (rtw_cmd_request(): no allocation, so it cannot be lost); the
+#      adapter's own interface gets it from the mode set that follows its
+#      request;
 #   8. an interface that is down takes no frames, so its flag asks the MAC
 #      for none: "up" is the kernel's state of the netdev
 #      (rtw_os_mon_ifaces_up(): the adapter's own, and its vif's through
@@ -72,6 +74,7 @@ audit() {
 	init=$root/hal/rtl8814a/rtl8814a_hal_init.c
 	wext=$root/os_dep/linux/ioctl_linux.c
 	stats=$root/include/rtw_ethtool_stats.h
+	cmd=$root/core/rtw_cmd.c
 
 	# 1. the parser's switches
 	awk '/^int recvbuf2recvframe\(/ { p = 1 }
@@ -294,11 +297,18 @@ audit() {
 	}
 
 	# 7. the vif's changes reach the receive filter
+	# as a request the thread collects (rtw_cmd_request()), which allocates nothing and so cannot be lost
 	awk '/^void rtw_cfg80211_mon_crc_err_sync\(_adapter \*padapter\)$/ { p = 1 }
-	     p && /rtw_run_in_thread_cmd\(padapter, rtw_cfg80211_mon_crc_err_cmd, padapter\);/ { q = NR }
+	     p && /^\trtw_cmd_request\(padapter, RTW_CMD_REQ_MON_CRC_ERR\);$/ { q = NR }
 	     p && /^}/ { exit }
-	     END { exit !q }' "$cfg" && grep -q '^	rtw_hal_mon_crc_err_update(ctx);$' "$cfg" || {
-		echo "ioctl_cfg80211.c: rtw_cfg80211_mon_crc_err_sync() must queue rtw_hal_mon_crc_err_update() to the command thread"
+	     END { exit !q }' "$cfg" &&
+	awk '/^static void rtw_cmd_run_requests\(_adapter \*padapter, struct cmd_priv \*pcmdpriv\)$/ { p = 1 }
+	     p && /^\tif \(rtw_test_and_clear_bit\(RTW_CMD_REQ_MON_CRC_ERR, &pcmdpriv->requests\)\)$/ { a = NR }
+	     p && a && NR == a + 1 && /^\t\trtw_hal_mon_crc_err_update\(padapter\);$/ { q = NR }
+	     p && /^}/ { exit }
+	     END { exit !q }' "$cmd" &&
+	[ "$(grep -c 'RTW_CMD_REQ_MON_CRC_ERR' "$cfg")" = 1 ] && [ "$(grep -c 'rtw_hal_mon_crc_err_update(' "$cfg")" = 0 ] || {
+		echo "ioctl_cfg80211.c: rtw_cfg80211_mon_crc_err_sync() must ask the command thread for rtw_hal_mon_crc_err_update() by rtw_cmd_request(), and the thread must run it (rtw_cmd_run_requests())"
 		bad=1
 	}
 	n=$(awk '/rtw_cfg80211_mon_fcsfail\((padapter|adapter), RTW_MON_FCSFAIL_VIF, (true, true, mntr_given, mntr|true, false, mntr_given, mntr|false, true, false, 0)\);/ { f = NR }
@@ -386,7 +396,7 @@ selftest() {
 	trap 'rm -rf "$t"' EXIT
 	fail=0 total=0
 	src=$here/../..
-	files="hal/rtl8814a/usb/usb_ops_linux.c os_dep/linux/recv_linux.c core/rtw_recv.c os_dep/linux/ioctl_cfg80211.c hal/hal_com.c hal/rtl8814a/rtl8814a_hal_init.c core/rtw_mp.c hal/hal_intf.c os_dep/linux/ioctl_linux.c os_dep/linux/os_intfs.c include/rtw_ethtool_stats.h"
+	files="hal/rtl8814a/usb/usb_ops_linux.c os_dep/linux/recv_linux.c core/rtw_recv.c os_dep/linux/ioctl_cfg80211.c hal/hal_com.c hal/rtl8814a/rtl8814a_hal_init.c core/rtw_mp.c hal/hal_intf.c os_dep/linux/ioctl_linux.c os_dep/linux/os_intfs.c include/rtw_ethtool_stats.h core/rtw_cmd.c"
 	neg() { # neg <name> <file> <perl substitution>: the audit must fail on the changed tree
 		total=$((total + 1))
 		rm -rf "$t/hal" "$t/os_dep" "$t/core" "$t/include"
@@ -439,7 +449,10 @@ selftest() {
 	neg "a new vif's flag does not reach the receive filter" $C 's/(RTW_MON_FCSFAIL_VIF, true, false, mntr_given, mntr\);\n)\t\t\trtw_cfg80211_mon_crc_err_sync\(padapter\);\n/$1/'
 	neg "a request on the vif does not reach the receive filter" $C 's/(RTW_MON_FCSFAIL_VIF, true, true, mntr_given, mntr\);\n)\t\t\trtw_cfg80211_mon_crc_err_sync\(padapter\);\n/$1/'
 	neg "a deleted vif leaves the receive filter open" $C 's/(RTW_MON_FCSFAIL_VIF, false, true, false, 0\);\n)\t\t\trtw_cfg80211_mon_crc_err_sync\(adapter\);\n/$1/'
-	neg "the receive filter is written from the caller's thread" $C 's/\trtw_run_in_thread_cmd\(padapter, rtw_cfg80211_mon_crc_err_cmd, padapter\);/\trtw_hal_mon_crc_err_update(padapter);/'
+	neg "the receive filter is written from the caller's thread" $C 's/\trtw_cmd_request\(padapter, RTW_CMD_REQ_MON_CRC_ERR\);/\trtw_hal_mon_crc_err_update(padapter);/'
+	neg "the receive filter is written from the caller's thread as well" $C 's/(\trtw_cmd_request\(padapter, RTW_CMD_REQ_MON_CRC_ERR\);\n)/$1\trtw_hal_mon_crc_err_update(padapter);\n/'
+	neg "the update is queued as a command an allocation can lose" $C 's/\trtw_cmd_request\(padapter, RTW_CMD_REQ_MON_CRC_ERR\);/\trtw_run_in_thread_cmd(padapter, rtw_cfg80211_mon_crc_err_cmd, padapter);/'
+	neg "the thread never runs the request" core/rtw_cmd.c 's/\tif \(rtw_test_and_clear_bit\(RTW_CMD_REQ_MON_CRC_ERR, &pcmdpriv->requests\)\)\n\t\trtw_hal_mon_crc_err_update\(padapter\);\n//'
 	H=hal/hal_com.c
 	neg "a station's receive filter takes the bit when the vif carries the flag" $H 's/rtw_mon_accept_crc_err\(MLME_IS_MONITOR\(iface\), READ_ONCE\(iface->recvpriv\.mon_fcsfail\),/rtw_mon_accept_crc_err(true, READ_ONCE(iface->recvpriv.mon_fcsfail),/'
 	neg "the receive filter takes every interface as up" $H 's/(\t+ +)rtw_os_mon_ifaces_up\(iface\)\)\)\n/$1RTW_MON_FCSFAIL_IF | RTW_MON_FCSFAIL_VIF))\n/'

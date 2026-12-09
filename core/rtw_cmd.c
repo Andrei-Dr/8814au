@@ -567,6 +567,30 @@ void rtw_stop_cmd_thread(_adapter *adapter)
 	}
 }
 
+/*
+ * Ask the command thread for work that carries no parameter of its own: a
+ * bit in the thread's cmd_priv (the primary adapter's), which the thread
+ * collects before it takes its next command (rtw_cmd_run_requests()).
+ * Nothing is allocated, so the request cannot be lost, and requests that
+ * come before the thread gets to them make one run. A request made while
+ * the thread is stopped waits for it; the work must hold for whatever state
+ * it finds then.
+ */
+void rtw_cmd_request(_adapter *adapter, enum rtw_cmd_req req)
+{
+	struct cmd_priv *pcmdpriv = &GET_PRIMARY_ADAPTER(adapter)->cmdpriv;
+
+	rtw_set_bit(req, &pcmdpriv->requests);
+	_rtw_up_sema(&pcmdpriv->cmd_queue_sema);
+}
+
+/* the requests of rtw_cmd_request(), in the command thread */
+static void rtw_cmd_run_requests(_adapter *padapter, struct cmd_priv *pcmdpriv)
+{
+	if (rtw_test_and_clear_bit(RTW_CMD_REQ_MON_CRC_ERR, &pcmdpriv->requests))
+		rtw_hal_mon_crc_err_update(padapter);
+}
+
 thread_return rtw_cmd_thread(thread_context context)
 {
 	u8 ret;
@@ -603,6 +627,8 @@ thread_return rtw_cmd_thread(thread_context context)
 			break;
 		}
 
+		rtw_cmd_run_requests(padapter, pcmdpriv);
+
 		_enter_critical(&pcmdpriv->cmd_queue.lock, &irqL);
 		if (rtw_is_list_empty(&(pcmdpriv->cmd_queue.queue))) {
 			/* RTW_INFO("%s: cmd queue is empty!\n", __func__); */
@@ -620,6 +646,9 @@ _next:
 				  , __LINE__);
 			break;
 		}
+
+		/* a request made while the commands ahead of this one ran */
+		rtw_cmd_run_requests(padapter, pcmdpriv);
 
 		pcmd = rtw_dequeue_cmd(pcmdpriv);
 		if (!pcmd) {
@@ -1783,6 +1812,20 @@ u8 rtw_setopmode_cmd(_adapter  *adapter, NDIS_802_11_NETWORK_INFRASTRUCTURE netw
 	struct submit_ctx sctx;
 	u8 res = _SUCCESS;
 
+	if (flags & RTW_CMDF_DIRECTLY) {
+		/*
+		 * Run in place, with the parameter on the stack: the direct set
+		 * (rtw_hal_init_opmode() after every init, stop_ap_hdl()) cannot
+		 * be lost to an allocation, which would leave an interface in
+		 * monitor mode with the station filter of the init.
+		 */
+		struct setopmode_parm direct = { .mode = (u8)networktype };
+
+		if (H2C_SUCCESS != setopmode_hdl(adapter, (u8 *)&direct))
+			res = _FAIL;
+		goto exit;
+	}
+
 	/* prepare cmd parameter */
 	parm = (struct setopmode_parm *)rtw_zmalloc(sizeof(*parm));
 	if (parm == NULL) {
@@ -1791,36 +1834,29 @@ u8 rtw_setopmode_cmd(_adapter  *adapter, NDIS_802_11_NETWORK_INFRASTRUCTURE netw
 	}
 	parm->mode = (u8)networktype;
 
-	if (flags & RTW_CMDF_DIRECTLY) {
-		/* no need to enqueue, do the cmd hdl directly and free cmd parameter */
-		if (H2C_SUCCESS != setopmode_hdl(adapter, (u8 *)parm))
-			res = _FAIL;
+	/* need enqueue, prepare cmd_obj and enqueue */
+	cmdobj = (struct cmd_obj *)rtw_zmalloc(sizeof(*cmdobj));
+	if (cmdobj == NULL) {
+		res = _FAIL;
 		rtw_mfree((u8 *)parm, sizeof(*parm));
-	} else {
-		/* need enqueue, prepare cmd_obj and enqueue */
-		cmdobj = (struct cmd_obj *)rtw_zmalloc(sizeof(*cmdobj));
-		if (cmdobj == NULL) {
-			res = _FAIL;
-			rtw_mfree((u8 *)parm, sizeof(*parm));
-			goto exit;
-		}
+		goto exit;
+	}
 
-		init_h2fwcmd_w_parm_no_rsp(cmdobj, parm, _SetOpMode_CMD_);
+	init_h2fwcmd_w_parm_no_rsp(cmdobj, parm, _SetOpMode_CMD_);
 
-		if (flags & RTW_CMDF_WAIT_ACK) {
-			cmdobj->sctx = &sctx;
-			rtw_sctx_init(&sctx, 2000);
-		}
+	if (flags & RTW_CMDF_WAIT_ACK) {
+		cmdobj->sctx = &sctx;
+		rtw_sctx_init(&sctx, 2000);
+	}
 
-		res = rtw_enqueue_cmd(pcmdpriv, cmdobj);
+	res = rtw_enqueue_cmd(pcmdpriv, cmdobj);
 
-		if (res == _SUCCESS && (flags & RTW_CMDF_WAIT_ACK)) {
-			rtw_sctx_wait(&sctx, __func__);
-			_enter_critical_mutex_lock(&pcmdpriv->sctx_mutex, NULL);
-			if (sctx.status == RTW_SCTX_SUBMITTED)
-				cmdobj->sctx = NULL;
-			_exit_critical_mutex(&pcmdpriv->sctx_mutex, NULL);
-		}
+	if (res == _SUCCESS && (flags & RTW_CMDF_WAIT_ACK)) {
+		rtw_sctx_wait(&sctx, __func__);
+		_enter_critical_mutex_lock(&pcmdpriv->sctx_mutex, NULL);
+		if (sctx.status == RTW_SCTX_SUBMITTED)
+			cmdobj->sctx = NULL;
+		_exit_critical_mutex(&pcmdpriv->sctx_mutex, NULL);
 	}
 
 exit:
@@ -5460,6 +5496,29 @@ exit:
 
 
 	return res;
+}
+
+/* of the type rtw_run_in_thread_cmd() calls through (kCFI) */
+static void rtw_rcr_am_off_hdl(void *ctx)
+{
+	rtw_hal_set_hwreg(ctx, HW_VAR_OFF_RCR_AM, NULL);	/* takes no value */
+}
+
+/*
+ * A TKIP or CCMP connect: the MAC takes no multicast frames until the group
+ * key is in (setkey_hdl() takes them again). In the command thread, with
+ * every other change of the RCR: each is a read-modify-write of the
+ * register, and one in the caller's thread could undo another. The command
+ * goes ahead of the join that the connect queues after it. _FAIL when it
+ * cannot be queued with the hardware up; with the hardware down (IPS: a
+ * wext request does not wake it) there is no filter to change, and the init
+ * that brings it up writes its own, as before.
+ */
+u8 rtw_rcr_am_off_cmd(_adapter *adapter)
+{
+	if (rtw_run_in_thread_cmd(adapter, rtw_rcr_am_off_hdl, adapter) == _SUCCESS)
+		return _SUCCESS;
+	return rtw_is_hw_init_completed(adapter) ? _FAIL : _SUCCESS;
 }
 
 #ifdef CONFIG_FW_C2H_REG

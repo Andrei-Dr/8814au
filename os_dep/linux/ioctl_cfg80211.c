@@ -3125,26 +3125,22 @@ static void rtw_cfg80211_mon_fcsfail(_adapter *padapter, u8 who, bool monitor, b
 	WRITE_ONCE(precvpriv->mon_fcsfail, next);
 }
 
-/* of the type rtw_run_in_thread_cmd() calls through (kCFI) */
-static void rtw_cfg80211_mon_crc_err_cmd(void *ctx)
-{
-	rtw_hal_mon_crc_err_update(ctx);
-}
-
 /*
  * The vif's flag changed, the vif came or went, or the interface or the vif
  * went up or down: whether the MAC hands up frames with an FCS error follows
  * (RCR_ACRC32), in the command thread, which works it out from the flags
  * and the interfaces as they are when it runs. A request on the adapter's
  * own interface needs no call: it sets the interface's mode again, which
- * works the bit out. When the command cannot be queued (the hardware is not
- * up) the receive filter is not in the MAC either: bringing the hardware up
- * sets it, with the bit worked out then. A frame that arrives unasked
+ * works the bit out. The request is a flag the thread collects
+ * (rtw_cmd_request()), so it allocates nothing and cannot be lost; a burst
+ * of them makes one update. When the thread runs it with the hardware not
+ * up, the update does nothing, and bringing the hardware up sets the
+ * receive filter with the bit worked out then. A frame that arrives unasked
  * meanwhile is dropped at the hand-over.
  */
 void rtw_cfg80211_mon_crc_err_sync(_adapter *padapter)
 {
-	rtw_run_in_thread_cmd(padapter, rtw_cfg80211_mon_crc_err_cmd, padapter);
+	rtw_cmd_request(padapter, RTW_CMD_REQ_MON_CRC_ERR);
 }
 
 /* Is the adapter's monitor vif up? An interface that is down takes no frames (rtw_os_mon_ifaces_up()). */
@@ -4403,7 +4399,6 @@ static int rtw_cfg80211_set_wpa_ie(_adapter *padapter, u8 *pie, size_t ielen)
 	int wpa_ielen = 0;
 	int wpa2_ielen = 0;
 	u8 *pwpa, *pwpa2;
-	u8 null_addr[] = {0, 0, 0, 0, 0, 0};
 	int user_ie_len;
 
 	padapter->securitypriv.assoc_req_user_ie_len = 0;
@@ -4579,13 +4574,15 @@ static int rtw_cfg80211_set_wpa_ie(_adapter *padapter, u8 *pie, size_t ielen)
 	}
 	#endif /* CONFIG_WFD */
 
-	/* TKIP and AES disallow multicast packets until installing group key */
+	/* TKIP and AES disallow multicast packets until installing group key: in the command thread */
 	if (padapter->securitypriv.dot11PrivacyAlgrthm == _TKIP_
 		|| padapter->securitypriv.dot11PrivacyAlgrthm == _TKIP_WTMIC_
-		|| padapter->securitypriv.dot11PrivacyAlgrthm == _AES_)
+		|| padapter->securitypriv.dot11PrivacyAlgrthm == _AES_) {
 		/* WPS open need to enable multicast */
 		/* || check_fwstate(&padapter->mlmepriv, WIFI_UNDER_WPS) == _TRUE) */
-		rtw_hal_set_hwreg(padapter, HW_VAR_OFF_RCR_AM, null_addr);
+		if (rtw_rcr_am_off_cmd(padapter) != _SUCCESS)
+			ret = -ENOMEM;
+	}
 
 
 exit:
