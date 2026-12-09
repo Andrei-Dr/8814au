@@ -97,7 +97,9 @@ ft-sites: ft_sites.awk $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c
 # what both ends advertise: the station's own mfp_opt and the AP's RSN element
 # as the scan has it (rtw_rsn_mfp_negotiated()). The join calls it with
 # cur_network, after rtw_joinbss_update_network() put the AP's elements there;
-# pnetwork holds the station's own. Nothing else in rtw_mlme.c touches the flag.
+$1 A fast transition is left out: the
+# reassociation response settled the flag (OnAssocRsp()). Nothing else in rtw_mlme.c
+# touches the flag.
 # rtw_hal_mgnt_xmit() hands every management frame it sends to
 # rtw_mgmt_xmitframe_coalesce() (injected ones and a mesh vif without
 # authentication aside), whatever keys are in: there each frame is protected
@@ -202,8 +204,11 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c $(CORE)/rtw
 	     p && /^}/ { exit } \
 	     END { exit !(r && n && s && c) }' $(CORE)/rtw_mlme.c && \
 	 awk '/^static struct sta_info \*rtw_joinbss_update_stainfo\(/ { p = 1 } \
-	     p && /^\t\trtw_sta_mfp_negotiate\(padapter, psta, &padapter->mlmepriv\.cur_network\.network\);$$/ { n++ } \
-	     p && /rtw_parse_wpa2_ie\(|WLAN_STA_MFP/ { bad = 1 } \
+	     p && /^#ifdef CONFIG_RTW_80211R$$/ { g = 1; next } \
+	     p && g == 1 { if (/^\t\tif \(!rtw_ft_roam\(padapter\)\)$$/) { g = 2; next } g = 0 } \
+	     p && g == 2 { if (/^#endif$$/) { g = 3; next } g = 0 } \
+	     p && g == 3 { g = 0; if (/^\t\t\trtw_sta_mfp_negotiate\(padapter, psta, &padapter->mlmepriv\.cur_network\.network\);$$/) { n++; next } } \
+	     p && /rtw_sta_mfp_negotiate\(|rtw_parse_wpa2_ie\(|WLAN_STA_MFP/ { bad = 1 } \
 	     p && /^}/ { exit } \
 	     END { exit !(n == 1 && !bad) }' $(CORE)/rtw_mlme.c && \
 	 awk '/^void rtw_joinbss_event_prehandle\(/ { p = 1 } \
@@ -211,8 +216,10 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c $(CORE)/rtw
 	     p && /rtw_joinbss_update_stainfo\(adapter, pnetwork\);/ { if (net) ok = 1 } \
 	     p && /^}/ { exit } \
 	     END { exit !ok }' $(CORE)/rtw_mlme.c && \
-	 [ "$$(grep -c 'flags.*WLAN_STA_MFP' $(CORE)/rtw_mlme.c)" = 2 ] || \
-		{ echo "wiring: a station takes its AP for a protecting peer by anything but what both advertise (the AP's RSN element from the scan, cur_network), or keeps the flag of an earlier association"; exit 1; }
+	 awk '/^[a-z].*\(/ && !/;$$/ { fn = $$0 } \
+	     /flags.*WLAN_STA_MFP/ { if (fn ~ /^void rtw_sta_mfp_negotiate\(/) a++; else if (fn ~ /^bool rtw_ft_update_stainfo\(/) b++; else x++ } \
+	     END { exit !(a == 2 && b == 2 && !x) }' $(CORE)/rtw_mlme.c || \
+		{ echo "wiring: a station takes its AP for a protecting peer by anything but what both advertise (the AP's RSN element from the scan, cur_network), keeps the flag of an earlier association, or overrides the verdict of a fast transition's reassociation response"; exit 1; }
 	@awk '/^s32\trtw_hal_mgnt_xmit\(/ { p = 1 } \
 	     p && /SEC_IS_BIP_KEY_INSTALLED/ { bad = 1 } \
 	     p && /^\tif \(!pmgntframe->attrib\.inject\.injected &&$$/ { g = 1; next } \

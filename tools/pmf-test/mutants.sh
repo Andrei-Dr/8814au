@@ -291,7 +291,9 @@ mutant "ft mfp: settled after the association is marked done" $M \
 mutant "join: the AP taken for a protecting peer by the station's own element" rtw_mlme.c \
 	's/rtw_sta_mfp_negotiate\(padapter, psta, &padapter->mlmepriv\.cur_network\.network\);/rtw_sta_mfp_negotiate(padapter, psta, \&pnetwork->network);/'
 mutant "join: the protection of the association not decided" rtw_mlme.c \
-	's/\t\trtw_sta_mfp_negotiate\(padapter, psta, &padapter->mlmepriv\.cur_network\.network\);\n//'
+	's/#ifdef CONFIG_RTW_80211R\n\t\tif \(!rtw_ft_roam\(padapter\)\)\n#endif\n\t\t\trtw_sta_mfp_negotiate\(padapter, psta, &padapter->mlmepriv\.cur_network\.network\);\n//'
+mutant "join: a fast transition's verdict overwritten from the scanned entry" rtw_mlme.c \
+	's/#ifdef CONFIG_RTW_80211R\n\t\tif \(!rtw_ft_roam\(padapter\)\)\n#endif\n\t\t\t(rtw_sta_mfp_negotiate)/\t\t$1/'
 mutant "join: the flag of an earlier association kept" rtw_mlme.c \
 	's/\telse\n\t\tpsta->flags &= ~WLAN_STA_MFP;\n//'
 mutant "join: a join that is not an RSN association negotiates protection" rtw_mlme.c \

@@ -2427,9 +2427,14 @@ static struct sta_info *rtw_joinbss_update_stainfo(_adapter *padapter, struct wl
 		 * (rtw_joinbss_update_network()); pnetwork holds the station's
 		 * own, as the join command carried them. Set or cleared on every
 		 * join: an entry kept from an earlier association keeps no flag
-		 * of it.
+		 * of it. Not on a fast transition: its reassociation response
+		 * has settled the flag already (OnAssocRsp(), rtw_ft_mfp_rsp()),
+		 * and the target's scanned entry does not count for it.
 		 */
-		rtw_sta_mfp_negotiate(padapter, psta, &padapter->mlmepriv.cur_network.network);
+#ifdef CONFIG_RTW_80211R
+		if (!rtw_ft_roam(padapter))
+#endif
+			rtw_sta_mfp_negotiate(padapter, psta, &padapter->mlmepriv.cur_network.network);
 
 		/*
 		 * security related. Before update_sta_info() marks the entry as
