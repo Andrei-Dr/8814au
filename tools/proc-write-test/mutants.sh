@@ -21,7 +21,7 @@ only=${MUTANT_ONLY:-}
 
 scratch() {
 	rm -rf "$tmp" && mkdir -p "$tmp/t" "$tmp/src/core" "$tmp/src/os_dep/linux" "$tmp/src/include" || exit 2
-	cp Makefile main.c reject.c shim.h wow_test.c efuse_cmd_test.c efuse_raw_test.c efuse_raw.awk p2p_set_test.c priv_gate_test.c ioctl_entry_test.c "$tmp/t/" || exit 2
+	cp Makefile main.c reject.c shim.h wow_test.c efuse_cmd_test.c efuse_raw_test.c efuse_raw.awk wext_args_test.c wext_args.awk p2p_set_test.c priv_gate_test.c ioctl_entry_test.c "$tmp/t/" || exit 2
 	cp "$drv"/core/rtw_debug.c "$drv"/core/rtw_wlan_util.c "$tmp/src/core/" || exit 2
 	cp "$drv"/os_dep/linux/rtw_proc.c "$drv"/os_dep/linux/ioctl_linux.c "$tmp/src/os_dep/linux/" || exit 2
 	cp "$drv"/include/rtw_proc_write.h "$drv"/include/rtw_pwrctrl.h "$drv"/include/ieee80211.h "$drv"/include/rtw_efuse.h "$tmp/src/include/" || exit 2
@@ -174,6 +174,24 @@ mutant "efuse dump: the last page leaves the dump at a page" $L \
 	's/(\t\t\*order = shift \/ RTW_EFUSE_DUMP_PAGE \+ 1;\n\t\} else\n)\t\t\*order = 0;/$1\t\t*order = 1;/'
 mutant "efuse dump: a page larger than the reply holds" $L \
 	's/^#define RTW_EFUSE_DUMP_PAGE\t0x200$/#define RTW_EFUSE_DUMP_PAGE\t0x400/m'
+
+# the set arguments of a private command by name: the declared count and the block bound the parse
+mutant "wext args: more numbers than the command declares are taken" $L \
+	's/\tu32 max = set_args & IW_PRIV_SIZE_MASK;\n/\tu32 max = size;\n/'
+mutant "wext args: more numbers than the block holds are taken" $L \
+	's/\tif \(max > size \/ elem\)\n\t\tmax = size \/ elem;\n//'
+mutant "wext args: one number past the bound is taken" $L \
+	's/\t\tif \(n == max\)\n\t\t\treturn -E2BIG;\n/\t\tif (n > max)\n\t\t\treturn -E2BIG;\n/'
+mutant "wext args: a token that is not a number is taken" $L \
+	's/(\t\terr = kstrtoint\(str, 0, &temp\);\n)\t\tif \(err\)\n\t\t\treturn err;\n/$1/'
+mutant "wext args: a run of spaces is a token" $L \
+	's/\t\tif \(\*str == .\\0.\)\n\t\t\tcontinue;\n//'
+mutant "wext args: the handler is told another count" $L \
+	's/(\t\t\t\tgoto exit;\n)\t\t\twdata\.data\.length = count;\n/$1\t\t\twdata.data.length = count + 1;\n/'
+mutant "wext args: a refused parse goes on to the handler" $L \
+	's/(\t\t\t\t\t\t  &count, &buffer_len\);\n)\t\t\tif \(err\)\n\t\t\t\tgoto exit;\n/$1/'
+mutant "wext args: the block allocated smaller than the bound" $L \
+	's/\tbuffer = rtw_zmalloc\(RTW_WEXT_PRIV_BUF_SIZE\);\n/\tbuffer = rtw_zmalloc(2048);\n/'
 
 echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"

@@ -58,6 +58,15 @@
 #                       around the page size; and in the source, the blocks
 #                       rtw_mp_efuse_get() frees are the pointers its
 #                       allocations returned
+#                       and the parse of a private command by name
+#                       ("dbg 0 1", the SIOCDEVPRIVATE way in), cut out of
+#                       _rtw_ioctl_wext_private() whole, on the declared
+#                       count of numbers and past it, past the argument
+#                       block, runs of spaces and tokens that are no number,
+#                       the caller's string and the block heap blocks of
+#                       their exact sizes; and in the source, the block is
+#                       allocated and freed at the size that bounds the
+#                       parse, and a refused parse ends the command
 #   make mutants       take one bound or rule at a time out of a scratch
 #                       copy of the handlers' source file; every such run
 #                       of make check must fail
@@ -79,17 +88,20 @@ OSDEP ?= ../../os_dep/linux
 
 PRIV := priv_gate_test
 RAW := efuse_raw_test
+WEXT := wext_args_test
 ENTRY := ioctl_entry_test
 
 .PHONY: check reject sources privgate ioctlentry mutants clean
 
-check: $(OUT) $(WOW) $(EFUSE) $(P2P) $(RAW) reject sources privgate ioctlentry
+check: $(OUT) $(WOW) $(EFUSE) $(P2P) $(RAW) $(WEXT) reject sources privgate ioctlentry
 	./$(OUT)
 	./$(WOW)
 	./$(EFUSE)
 	./$(P2P)
 	./$(RAW)
 	@awk -v check=1 -f efuse_raw.awk $(OSDEP)/ioctl_linux.c
+	./$(WEXT)
+	@awk -v check=1 -f wext_args.awk $(OSDEP)/ioctl_linux.c
 
 $(OUT): main.c shim.h $(INC)/rtw_proc_write.h
 	$(CC) $(CFLAGS) -o $@ main.c
@@ -150,6 +162,14 @@ efuse_raw_extract.h: $(OSDEP)/ioctl_linux.c efuse_raw.awk
 		{ echo "efuse_raw_extract.h: the realraw and btrealraw commands not found in $<"; rm -f $@; exit 1; }
 	@grep -Eq '^#define[[:space:]]+EFUSE_BT_MAX_MAP_LEN[[:space:]]+1024$$' $(INC)/rtw_efuse.h || \
 		{ echo "efuse_raw_extract.h: EFUSE_BT_MAX_MAP_LEN in $(INC)/rtw_efuse.h is not the test's 1024"; rm -f $@; exit 1; }
+
+$(WEXT): wext_args_test.c wext_args_extract.h
+	$(CC) $(CFLAGS) -o $@ wext_args_test.c
+
+# The parse of a private command by name in _rtw_ioctl_wext_private(), cut
+# out of its source file whole, and its helpers (wext_args.awk).
+wext_args_extract.h: $(OSDEP)/ioctl_linux.c wext_args.awk
+	awk -f wext_args.awk $< > $@ || { cat $@; rm -f $@; exit 1; }
 
 $(P2P): p2p_set_test.c p2p_set_extract.h p2p_set_names.h tdls_names.h
 	$(CC) $(CFLAGS) -o $@ p2p_set_test.c
@@ -329,4 +349,4 @@ mutants:
 clean:
 	rm -rf $(OUT) $(OUT).dSYM $(WOW) $(WOW).dSYM wow_extract.h $(EFUSE) $(EFUSE).dSYM efuse_cmd_extract.h \
 		$(P2P) $(P2P).dSYM p2p_set_extract.h p2p_set_names.h tdls_names.h \
-		$(PRIV) $(PRIV).dSYM priv_gate_extract.h $(RAW) $(RAW).dSYM efuse_raw_extract.h $(ENTRY) $(ENTRY).dSYM rtw_ioctl_extract.h mutant.tmp
+		$(PRIV) $(PRIV).dSYM priv_gate_extract.h $(RAW) $(RAW).dSYM efuse_raw_extract.h $(WEXT) $(WEXT).dSYM wext_args_extract.h $(ENTRY) $(ENTRY).dSYM rtw_ioctl_extract.h mutant.tmp

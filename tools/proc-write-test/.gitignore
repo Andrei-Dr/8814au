@@ -14,3 +14,5 @@ ioctl_entry_test
 rtw_ioctl_extract.h
 efuse_raw_test
 efuse_raw_extract.h
+wext_args_test
+wext_args_extract.h

@@ -12812,13 +12812,53 @@ static int get_priv_size(__u16 args)
 }
 /* copy from net/wireless/wext.c end */
 
+/* The block the set arguments of a private command by name are parsed into. */
+#define RTW_WEXT_PRIV_BUF_SIZE	4096
+
+/*
+ * The numbers of a private command by name ("dbg 0 1"), parsed into buffer
+ * (size bytes): each token between spaces as one element, a byte for
+ * IW_PRIV_TYPE_BYTE and an s32 for IW_PRIV_TYPE_INT; a run of spaces
+ * separates like one. The command takes at most the count its set_args
+ * declares, and no more than buffer holds: one number more refuses it
+ * (-E2BIG), as does a token that is not a number (kstrtoint()'s error). On
+ * success *count is the count of numbers and *len their bytes.
+ */
+static int rtw_priv_parse_nums(char *ptr, u16 set_args, u8 *buffer, u32 size, u32 *count, u32 *len)
+{
+	u32 elem = (set_args & IW_PRIV_TYPE_MASK) == IW_PRIV_TYPE_INT ? sizeof(s32) : 1;
+	u32 max = set_args & IW_PRIV_SIZE_MASK;
+	u32 n = 0;
+	char *str;
+	int temp;
+	int err;
+
+	if (max > size / elem)
+		max = size / elem;
+	while ((str = strsep(&ptr, " ")) != NULL) {
+		if (*str == '\0')
+			continue;
+		if (n == max)
+			return -E2BIG;
+		err = kstrtoint(str, 0, &temp);
+		if (err)
+			return err;
+		if (elem == sizeof(s32))
+			((s32 *)buffer)[n] = (s32)temp;
+		else
+			buffer[n] = (u8)temp;
+		n++;
+	}
+	*count = n;
+	*len = n * elem;
+	return 0;
+}
 
 static int _rtw_ioctl_wext_private(struct net_device *dev, union iwreq_data *wrq_data)
 {
 	int err = 0;
 	u8 *input = NULL;
 	u32 input_len = 0;
-	const char delim[] = " ";
 	u8 *output = NULL;
 	u32 output_len = 0;
 	u32 count = 0;
@@ -12838,7 +12878,6 @@ static int _rtw_ioctl_wext_private(struct net_device *dev, union iwreq_data *wrq
 	u32 num_priv_args;			/* Number of descriptions */
 	u32 num_mp_priv_args;			/*Number of MP descriptions */
 	u32 num_sel_priv_args;			/*Number of Selected descriptions */
-	int temp;
 	int subcmd = 0;				/* sub-ioctl index */
 	int offset = 0;				/* Space for sub-ioctl index */
 
@@ -12932,7 +12971,7 @@ static int _rtw_ioctl_wext_private(struct net_device *dev, union iwreq_data *wrq
 		k = j;
 	}
 
-	buffer = rtw_zmalloc(4096);
+	buffer = rtw_zmalloc(RTW_WEXT_PRIV_BUF_SIZE);
 	if (NULL == buffer) {
 		err = -ENOMEM;
 		goto exit;
@@ -12946,45 +12985,15 @@ static int _rtw_ioctl_wext_private(struct net_device *dev, union iwreq_data *wrq
 	/* If we have to set some data */
 	if ((priv_args[k].set_args & IW_PRIV_TYPE_MASK) &&
 	    (priv_args[k].set_args & IW_PRIV_SIZE_MASK)) {
-		u8 *str;
-
 		switch (priv_args[k].set_args & IW_PRIV_TYPE_MASK) {
 		case IW_PRIV_TYPE_BYTE:
-			/* Fetch args */
-			count = 0;
-			do {
-				str = strsep(&ptr, delim);
-				if (NULL == str)
-					break;
-				sscanf(str, "%i", &temp);
-				buffer[count++] = (u8)temp;
-			} while (1);
-			buffer_len = count;
-
-			/* Number of args to fetch */
-			wdata.data.length = count;
-			if (wdata.data.length > (priv_args[k].set_args & IW_PRIV_SIZE_MASK))
-				wdata.data.length = priv_args[k].set_args & IW_PRIV_SIZE_MASK;
-
-			break;
-
 		case IW_PRIV_TYPE_INT:
-			/* Fetch args */
-			count = 0;
-			do {
-				str = strsep(&ptr, delim);
-				if (NULL == str)
-					break;
-				sscanf(str, "%i", &temp);
-				((s32 *)buffer)[count++] = (s32)temp;
-			} while (1);
-			buffer_len = count * sizeof(s32);
-
-			/* Number of args to fetch */
+			/* Fetch args: no more than the command takes and the block holds */
+			err = rtw_priv_parse_nums(ptr, priv_args[k].set_args, buffer, RTW_WEXT_PRIV_BUF_SIZE,
+						  &count, &buffer_len);
+			if (err)
+				goto exit;
 			wdata.data.length = count;
-			if (wdata.data.length > (priv_args[k].set_args & IW_PRIV_SIZE_MASK))
-				wdata.data.length = priv_args[k].set_args & IW_PRIV_SIZE_MASK;
-
 			break;
 
 		case IW_PRIV_TYPE_CHAR:
@@ -13069,7 +13078,7 @@ static int _rtw_ioctl_wext_private(struct net_device *dev, union iwreq_data *wrq
 
 	if (extra_size == 0) {
 		extra = (u8 *)&wdata;
-		rtw_mfree(buffer, 4096);
+		rtw_mfree(buffer, RTW_WEXT_PRIV_BUF_SIZE);
 		buffer = NULL;
 	} else
 		extra = buffer;
@@ -13150,7 +13159,7 @@ exit:
 	if (input)
 		rtw_mfree(input, input_len);
 	if (buffer)
-		rtw_mfree(buffer, 4096);
+		rtw_mfree(buffer, RTW_WEXT_PRIV_BUF_SIZE);
 	if (output)
 		rtw_mfree(output, 4096);
 
