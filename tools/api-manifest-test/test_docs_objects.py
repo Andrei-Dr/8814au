@@ -93,5 +93,40 @@ class Calls(unittest.TestCase):
         self.assertTrue(p[0].startswith('g.md:4: the python block does not parse'), p)
 
 
+class Reference(unittest.TestCase):
+    """docs/API.md and the op table show each op's object-API call and its tool, from objgen.binding."""
+
+    def setUp(self):
+        from test_docs import CATALOG
+        self.cat = CATALOG
+
+    def test_op_table_names_the_python_call(self):
+        rows = dict((r.split('`')[1], r) for r in docs.op_table(self.cat).splitlines() if r.startswith('| `'))
+        self.assertTrue(docs.op_table(self.cat).startswith('| Op | Python | Safety |'))
+        self.assertIn('| `Interface.set_channel` |', rows['iface.set_channel'])
+        self.assertIn('| `Monitor.capture` |', rows['monitor.capture'])
+        self.assertIn('| `Interface.del_` |', rows['iface.del'])
+
+    def test_api_md_rows(self):
+        text = docs.api_md(self.cat)
+        self.assertIn('| Python | `Interface(ifname).set_channel(freq, *, dry_run=False, timeout_ms=None)` |', text)
+        self.assertIn('| Python, client | `client().iface.set_channel(ifname, freq, *, dry_run=False, timeout_ms=None)` |',
+                      text)
+        self.assertIn('| Python | `Monitor(ifname).capture(*, duration_ms=None, max_frames=None, timeout_ms=None)` |',
+                      text)
+        self.assertIn('| Tool | `rtl8814au_iface_set_channel`; options: dry_run, timeout_ms |', text)
+        self.assertIn('| Tool | `rtl8814au_iface_set_type`; options: dry_run, allow, timeout_ms |', text)
+        self.assertIn('| Tool | `rtl8814au_iface_info`; options: timeout_ms |', text)
+
+    def test_a_pending_op_has_no_python_call_or_tool(self):
+        text = docs.api_md(self.cat, held=('monitor.capture',))
+        cap = text[text.index('### monitor.capture'):]
+        cap = cap[:cap.index('\n### ')]
+        self.assertIn('| Python, Tool | none yet: the op is pending in this build (api/pending.json) |', cap)
+        self.assertNotIn('rtl8814au_monitor_capture', cap)
+        rows = dict((r.split('`')[1], r) for r in docs.op_table(self.cat, ('monitor.capture',)).splitlines()
+                    if r.startswith('| `'))
+        self.assertIn('| `monitor.capture` | pending |', rows['monitor.capture'])
+
 if __name__ == '__main__':
     unittest.main()

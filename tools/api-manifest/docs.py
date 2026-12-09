@@ -204,17 +204,31 @@ def requires_text(r):
     return base + ' when `%s`' % compact(when)
 
 
-def op_table(cat):
+def _binds(cat):
+    import objgen
+    return dict((b['op'], b) for b in objgen.binding(cat))
+
+
+def python_name(b):
+    """The short Python name of an op: Interface.set_channel, Interface.counters.read, client().driver.identity."""
+    if b['subject'] is None:
+        return 'client().%s.%s' % (b['group'], b['method'])
+    return '%s.%s%s' % (b['subject'], b['namespace'] + '.' if b['namespace'] else '', b['method'])
+
+
+def op_table(cat, held=()):
     validate(cat)
-    out = ['| Op | Safety | Privilege | Idempotent | Since | Summary |', '|:---|:---|:---|:---|:---|:---|']
+    binds = _binds(cat)
+    out = ['| Op | Python | Safety | Privilege | Idempotent | Since | Summary |',
+           '|:---|:---|:---|:---|:---|:---|:---|']
     for m in cat['methods']:
-        out.append('| `%s` | %s | %s | %s | %s | %s |' % (
-            m['name'], m['x-safety'], m['x-privilege'], 'yes' if m['x-idempotent'] else 'no', m['x-since'],
+        out.append('| `%s` | %s | %s | %s | %s | %s | %s |' % (
+            m['name'], 'pending' if m['name'] in held else '`%s`' % python_name(binds[m['name']]), m['x-safety'], m['x-privilege'], 'yes' if m['x-idempotent'] else 'no', m['x-since'],
             cell(m['summary'])))
     return '\n'.join(out) + '\n'
 
 
-def error_table(cat):
+def error_table(cat, held=()):
     validate(cat)
     out = ['| Code | Meaning | What to do | Usually retryable |', '|:---|:---|:---|:---|']
     for name, v in cat['x-error-codes'].items():
@@ -223,7 +237,7 @@ def error_table(cat):
     return '\n'.join(out) + '\n'
 
 
-def method_md(m, comp):
+def method_md(m, b=None, comp=None, held=()):
     out = ['### %s' % m['name'], '', m['summary'], ''] + ([m['description'], ''] if m.get('description') else []) + [
            '| | |', '|:---|:---|',
            '| Safety | %s |' % m['x-safety'],
@@ -231,6 +245,15 @@ def method_md(m, comp):
            '| Idempotent | %s |' % ('yes' if m['x-idempotent'] else 'no'),
            '| Since | %s |' % m['x-since'],
            '| Conformance case | `%s` |' % m['x-conformance']]
+    if b is not None and m['name'] in held:
+        out.append('| Python, Tool | none yet: the op is pending in this build (api/pending.json) |')
+    elif b is not None:
+        import objgen
+        out.append('| Python | `%s` |' % cell(objgen.call_form(b, comp)))
+        if b['subject'] is not None:
+            out.append('| Python, client | `%s` |' % cell(objgen.call_form(b, comp, client=True)))
+        out.append('| Tool | `rtl8814au_%s`%s |' % (m['name'].replace('.', '_'),
+                                                    '; options: ' + ', '.join(b['options']) if b['options'] else ''))
     for t in m['x-transport']:
         rest = dict((k, v) for k, v in t.items() if k != 'kind')
         out.append('| Transport | %s%s |' % (t.get('kind'), (' `%s`' % cell(compact(rest))) if rest else ''))
@@ -272,7 +295,7 @@ def example_md(m, ex, title):
     return out
 
 
-def examples_block(cat):
+def examples_block(cat, held=()):
     validate(cat)
     by = dict((m['name'], m) for m in cat['methods'])
     out = []
@@ -285,7 +308,7 @@ def examples_block(cat):
     return '\n'.join(out).rstrip('\n') + '\n'
 
 
-def api_md(cat):
+def api_md(cat, held=()):
     validate(cat)
     info = cat.get('info', {})
     out = [HEADER + NOTE, '', '# %s %s' % (info.get('title', ''), info.get('version', '')), '',
@@ -297,9 +320,10 @@ def api_md(cat):
     for k in ('ok', 'error'):
         v = cat['x-envelope'][k]
         out.append('- %s: `%s`' % (k, v if isinstance(v, str) else compact(v)))
-    out += ['', '## Error codes', '', error_table(cat), '## Operations', '', op_table(cat)]
+    out += ['', '## Error codes', '', error_table(cat), '## Operations', '', op_table(cat, held)]
+    binds = _binds(cat)
     for m in cat['methods']:
-        out += method_md(m, cat.get('components', {}).get('schemas', {}))
+        out += method_md(m, binds[m['name']], cat.get('components', {}).get('schemas', {}), held)
     out += ['## Schemas', '']
     for name in sorted(cat.get('components', {}).get('schemas', {})):
         out += ['### %s' % name, '', '```json', pretty(cat['components']['schemas'][name]), '```', '']
@@ -727,7 +751,8 @@ def fixture_files(directory):
 
 
 def pending_ops(root):
-    """The ops api/pending.json lists (the catalog names them ahead of the SDK's code)."""
+    """The ops api/pending.json lists (the catalog names them ahead of the SDK's code): no object-API method, no
+    tool, and hand-written examples only."""
     path = os.path.join(root, PENDING)
     if not os.path.isfile(path):
         return []
@@ -794,13 +819,14 @@ def outputs(root):
         cat = json.load(f)
     with open(os.path.join(root, AGENTS_MD), encoding='utf-8') as f:
         agents = f.read()
+    held = pending_ops(root)
     for name, render in BLOCKS:
-        agents = splice(agents, name, NOTE + '\n\n' + render(cat))
+        agents = splice(agents, name, NOTE + '\n\n' + render(cat, held))
     fx, owed = os.path.join(root, FIXTURES), set()
     if os.path.isfile(os.path.join(root, OWED)):
         with open(os.path.join(root, OWED), encoding='utf-8') as f:
             owed = set(x['id'] for x in json.load(f)['owed'])
-    problems = source_problems(cat, pending_ops(root), fixture_files(fx) if os.path.isdir(fx) else set(), owed)
+    problems = source_problems(cat, list(held), fixture_files(fx) if os.path.isdir(fx) else set(), owed)
     if os.path.isfile(os.path.join(root, PARAMS)) and os.path.isfile(os.path.join(root, 'README.md')):
         with open(os.path.join(root, PARAMS), encoding='utf-8') as f:
             params = json.load(f)
@@ -808,7 +834,7 @@ def outputs(root):
             problems += option_default_problems(params, 'README.md', f.read())
     for rel, text in guide_texts(root):
         problems += call_problems(cat, rel, text) + object_call_problems(cat, rel, text) + install_problems(rel, text)
-    return [(API_MD, api_md(cat)), (AGENTS_MD, agents)], problems
+    return [(API_MD, api_md(cat, held)), (AGENTS_MD, agents)], problems
 
 
 def main(argv=None):

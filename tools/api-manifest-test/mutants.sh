@@ -190,7 +190,7 @@ mutant "docs/API.md is edited by hand" docs/API.md \
 	's/^### iface\.info$/### iface.inf0/m' \
 	'drift: docs/API.md'
 mutant "the op table of AGENTS.md is edited by hand" AGENTS.md \
-	's/^\| `iface\.info` \| read \|/| `iface.info` | reversible |/m' \
+	's/^\| `iface\.info` \| `Interface\.info` \| read \|/| `iface.info` | `Interface.info` | reversible |/m' \
 	'drift: AGENTS.md'
 mutant "an op's summary changes and the docs are not regenerated" api/openrpc.json \
 	's/"summary": "One interface: /"summary": "One network interface: /' \
