@@ -90,7 +90,11 @@ mutant "free leaves the entry on the association list" $S \
 mutant "free does not count the entry out" $S \
 	's/(\t\trtw_list_delete\(&psta->asoc_list\);\n)\t\tpstapriv->asoc_list_cnt--;\n/$1/'
 mutant "free leaves the held SAE frame" $S \
-	's/\tif \(psta->pauth_frame\) \{\n\t\trtw_mfree\(psta->pauth_frame, psta->auth_len\);\n/\tif (0) {\n\t\trtw_mfree(psta->pauth_frame, psta->auth_len);\n/'
+	's/\tif \(psta->pauth_frame\) \{\n\t\theld_auth = psta->pauth_frame;\n/\tif (0) {\n\t\theld_auth = psta->pauth_frame;\n/'
+mutant "free drops the held SAE frame without its TX status" $S \
+	's/\t\trtw_cfg80211_mgmt_tx_verdict\(padapter->rtw_wdev, held_auth_cookie, [^\n]*\n//'
+mutant "free reports the held SAE frame as sent" $S \
+	's/(rtw_cfg80211_mgmt_tx_verdict\(padapter->rtw_wdev, held_auth_cookie, held_auth, held_auth_len, )false/$1true/'
 mutant "free leaves the kept association request" $S \
 	's/\tif \(psta->passoc_req\) \{\n\t\trtw_mfree\(psta->passoc_req, psta->assoc_req_len\);\n/\tif (0) {\n\t\trtw_mfree(psta->passoc_req, psta->assoc_req_len);\n/'
 

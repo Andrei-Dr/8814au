@@ -1080,6 +1080,11 @@ u32	rtw_free_stainfo(_adapter *padapter , struct sta_info *psta)
 
 	int pending_qcnt[4];
 	u8 is_pre_link_sta = _FALSE;
+#ifdef CONFIG_IOCTL_CFG80211
+	u8 *held_auth = NULL;
+	u32 held_auth_len = 0;
+	u64 held_auth_cookie = 0;
+#endif
 
 	if (psta == NULL)
 		goto exit;
@@ -1121,10 +1126,14 @@ u32	rtw_free_stainfo(_adapter *padapter , struct sta_info *psta)
 	 * first, nothing the second; the pool's next allocation zeroes both
 	 * pointers, so an entry freed by the expiry of the authentication list
 	 * or by a refusal lost them (an SAE exchange left unfinished, from any
-	 * address, cost the kernel its Confirm).
+	 * address, cost the kernel its Confirm). A held Confirm is never sent
+	 * now: its TX status says so, after the lock (ap_free_sta()), or the
+	 * cookie hostapd waits on would never be answered.
 	 */
 	if (psta->pauth_frame) {
-		rtw_mfree(psta->pauth_frame, psta->auth_len);
+		held_auth = psta->pauth_frame;
+		held_auth_len = psta->auth_len;
+		held_auth_cookie = psta->auth_cookie;
 		psta->pauth_frame = NULL;
 		psta->auth_len = 0;
 	}
@@ -1135,6 +1144,12 @@ u32	rtw_free_stainfo(_adapter *padapter , struct sta_info *psta)
 	}
 #endif /* CONFIG_IOCTL_CFG80211 */
 	_exit_critical_bh(&psta->lock, &irqL0);
+#ifdef CONFIG_IOCTL_CFG80211
+	if (held_auth) {
+		rtw_cfg80211_mgmt_tx_verdict(padapter->rtw_wdev, held_auth_cookie, held_auth, held_auth_len, false, GFP_ATOMIC);
+		rtw_mfree(held_auth, held_auth_len);
+	}
+#endif
 
 
 	pstaxmitpriv = &psta->sta_xmitpriv;

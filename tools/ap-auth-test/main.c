@@ -562,7 +562,8 @@ static void test_shared_key(void)
  * (OnAssocReq()). rtw_free_stainfo() freed neither and the pool's next
  * allocation zeroed both pointers: an SAE exchange that does not finish,
  * from any address, cost the kernel the Confirm. Over rounds that hand
- * every entry of the pool out again, nothing stays allocated.
+ * every entry of the pool out again, nothing stays allocated, and the
+ * Confirm's cookie gets its TX status once, as not sent: hostapd waits on it.
  */
 static void test_frames_go_with_the_entry(void)
 {
@@ -578,12 +579,15 @@ static void test_frames_go_with_the_entry(void)
 		s = rtw_get_stainfo(sp, mac);
 		CHECK(s && ON_AUTH(s), "round %d: the SAE commit took no entry", round);
 		CHECK(hold_sae_confirm(mac) == 2 && s && s->pauth_frame, "round %d: the Confirm not held", round);
+		shim_verdict_n = 0;
 		if (round & 1)
 			rx_auth(mac, 0, 2);	/* refused, the entry freed (auth_fail) */
 		else
 			expire_auth(AUTH_TO);
 		CHECK(rtw_get_stainfo(sp, mac) == NULL, "round %d: the entry not freed", round);
 		CHECK(live == 0, "round %d: %ld allocations held after the entry was freed", round, live);
+		CHECK(shim_verdict_n == 1 && shim_verdicts[0].cookie == 0x5eed && !shim_verdicts[0].ack,
+		      "round %d: the held Confirm's TX status reported %d times", round, shim_verdict_n);
 	}
 	table_ok("SAE exchanges that do not finish");
 
