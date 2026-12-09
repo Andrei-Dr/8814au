@@ -152,6 +152,8 @@ struct model {
 	bool off;		/* regd_flags_off */
 	bool queued;		/* the work is queued */
 	bool freed;		/* the adapter's state is gone */
+	bool published;		/* the adapter's slot has the wiphy (adapter->wiphy) */
+	bool wfreed;		/* the wiphy is freed */
 	int applied;		/* times the work wrote the flags */
 	int bad;		/* writes to a wiphy cfg80211 does not have, or one that is going away; runs after the free */
 };
@@ -172,6 +174,15 @@ static void m_work(struct model *m)
 	if (m->freed) {
 		m->bad++;
 		return;
+	}
+	/* under RTNL, while the work is on: the wiphy through its slot (rtw_regd_flags_work()) */
+	if (!m->off) {
+		if (!m->published)
+			return;
+		if (m->wfreed) {
+			m->bad++;	/* a freed wiphy is still in its slot */
+			return;
+		}
 	}
 	if (rtw_regd_flags_may_follow(m->off, m->registered)) {
 		m->applied++;
@@ -194,7 +205,14 @@ static void m_free(struct model *m)
 	m->freed = true;
 }
 
-static const struct model up = { .thread = true, .registered = true };
+/* rtw_cfg80211_wiphy_put(): the slot is emptied under RTNL, then the wiphy is freed */
+static void m_put(struct model *m)
+{
+	m->published = false;
+	m->wfreed = true;
+}
+
+static const struct model up = { .thread = true, .registered = true, .published = true };
 
 static void test_work(void)
 {
@@ -244,6 +262,35 @@ static void test_work(void)
 		CHECK(!m.bad, "unload, a change in gap %d: %d bad write(s) or run(s)", gap, m.bad);
 		CHECK(m.applied == before, "unload, a change in gap %d: the flags were written %d time(s) after the stop", gap, m.applied - before);
 	}
+
+	/*
+	 * wiphy_register() fails late (its rfkill_register()) and unregisters the
+	 * wiphy itself: the adapter frees it with no rtw_wiphy_unregister(), so
+	 * nothing stopped the work. A change of the plan and a run of the work
+	 * in every gap, until the rest of the adapter goes.
+	 */
+	for (gap = 0; gap < 4; gap++) {
+		m = up;
+		m.registered = false;
+		m_change(&m);
+		if (gap == 0) m_work(&m);
+		m_put(&m);
+		if (gap == 1) { m_change(&m); m_work(&m); }
+		m.thread = false;
+		if (gap == 2) m_work(&m);
+		m_stop(&m);
+		if (gap == 3) { m_change(&m); m_work(&m); }
+		m_free(&m);
+		m_work(&m);
+		CHECK(!m.bad && m.applied == 0, "a late wiphy_register() failure, a run in gap %d: %d bad, %d written", gap, m.bad, m.applied);
+	}
+	/* the model sees the hazard: a wiphy freed while its slot still has it */
+	m = up;
+	m.registered = false;
+	m_change(&m);
+	m.wfreed = true;
+	m_work(&m);
+	CHECK(m.bad == 1, "a run of the work on a wiphy freed in its slot went unseen");
 
 	/* a suspend stops the thread and nothing else: a work that was queued still writes the flags, the wiphy is there */
 	m = up;

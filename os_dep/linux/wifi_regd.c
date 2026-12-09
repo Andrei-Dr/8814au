@@ -461,14 +461,22 @@ void rtw_regd_apply_flags(struct wiphy *wiphy)
 /*
  * The driver changed its channel set by itself (set_chplan_hdl()): the
  * wiphy's flags follow from here, under RTNL. Scheduled, never waited for.
+ * The wiphy is fetched under RTNL, and only while the work is on: the
+ * adapter lets go of its wiphy under RTNL before it frees it
+ * (rtw_cfg80211_wiphy_put(), ioctl_cfg80211.c), so the work finds the
+ * wiphy whole or none, also when wiphy_register() failed late and no
+ * rtw_wiphy_unregister() stopped the work.
  */
 static void rtw_regd_flags_work(struct work_struct *work)
 {
 	struct rf_ctl_t *rfctl = container_of(work, struct rf_ctl_t, regd_flags_work);
-	struct wiphy *wiphy = adapter_to_wiphy(dvobj_get_primary_adapter(rfctl_to_dvobj(rfctl)));
+	struct wiphy *wiphy;
+	bool off;
 
 	rtnl_lock();
-	if (rtw_regd_flags_may_follow(READ_ONCE(rfctl->regd_flags_off) != 0, wiphy->registered))
+	off = READ_ONCE(rfctl->regd_flags_off) != 0;
+	wiphy = off ? NULL : adapter_to_wiphy(dvobj_get_primary_adapter(rfctl_to_dvobj(rfctl)));
+	if (wiphy && rtw_regd_flags_may_follow(off, wiphy->registered))
 		rtw_regd_apply_flags(wiphy);
 	rtnl_unlock();
 }

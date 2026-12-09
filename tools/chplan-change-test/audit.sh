@@ -18,7 +18,10 @@
 #      and asks rtw_regd_flags_may_follow() first. set_chplan_hdl() schedules
 #      the work and writes no flag;
 #   3. the work stops before wiphy_unregister() and again where the adapter's
-#      RF state is torn down, and only rtw_regd_flags_stop() turns it off;
+#      RF state is torn down, and only rtw_regd_flags_stop() turns it off; it
+#      fetches the wiphy under RTNL and only while it is on, and a wiphy is
+#      freed only after its slot was emptied under RTNL (rtw_cfg80211_wiphy_put(),
+#      also when wiphy_register() failed late);
 #   4. a request that names a channel is held to the driver's own channel set
 #      (remain on channel, monitor channel, a frame to send), and a BSS of ours
 #      (an IBSS, an AP) beacons only where the set lets it transmit first on
@@ -195,11 +198,14 @@ audit() {
 	# 2. who writes the flags, and under what
 	body "$regd" '^static void rtw_regd_flags_work\(struct work_struct \*work\)$' | code | awk '
 		/^\trtnl_lock\(\);$/ { l = NR }
-		/^\tif \(rtw_regd_flags_may_follow\(READ_ONCE\(rfctl->regd_flags_off\) != 0, wiphy->registered\)\)$/ { m = NR }
+		/^\toff = READ_ONCE\(rfctl->regd_flags_off\) != 0;$/ { o = NR }
+		/^\twiphy = off \? NULL : adapter_to_wiphy\(dvobj_get_primary_adapter\(rfctl_to_dvobj\(rfctl\)\)\);$/ { g = NR }
+		/adapter_to_wiphy|dvobj_to_wiphy|->wiphy/ { gn++ }
+		/^\tif \(wiphy && rtw_regd_flags_may_follow\(off, wiphy->registered\)\)$/ { m = NR }
 		/^\t\trtw_regd_apply_flags\(wiphy\);$/ { a = NR }
 		/^\trtnl_unlock\(\);$/ { u = NR }
-		END { exit !(l && m == l + 1 && a == m + 1 && u == a + 1) }' || {
-		echo "wifi_regd.c: rtw_regd_flags_work() must take RTNL, ask rtw_regd_flags_may_follow() with regd_flags_off and the wiphy's registration, and only then write the flags"
+		END { exit !(l && o == l + 1 && g == o + 1 && gn == 1 && m == g + 1 && a == m + 1 && u == a + 1) }' || {
+		echo "wifi_regd.c: rtw_regd_flags_work() must take RTNL, read regd_flags_off, fetch the wiphy only then and only while the work is on, ask rtw_regd_flags_may_follow() for a wiphy that is there, and only then write the flags"
 		bad=1
 	}
 	n=$(code < "$regd" | grep -Ec 'rtnl_lock\(|rtnl_trylock\(')
@@ -243,6 +249,25 @@ audit() {
 		/rtnl_lock/ { r++ }
 		END { exit !(s && u > s && !r) }' || {
 		echo "ioctl_cfg80211.c: rtw_wiphy_unregister() must stop the work that writes the channel flags before wiphy_unregister(), without RTNL"
+		bad=1
+	}
+	body "$cfg" '^static void rtw_cfg80211_wiphy_put\(struct dvobj_priv \*dvobj, struct wiphy \*\*slot\)$' | code | awk '
+		/^\tu8 rtnl_lock_needed = rtw_rtnl_lock_needed\(dvobj\);$/ { n = NR }
+		/^\tif \(rtnl_lock_needed\)$/ { i++; if (i == 1) i1 = NR; else i2 = NR }
+		i1 && NR == i1 + 1 && /^\t\trtnl_lock\(\);$/ { l = NR }
+		/^\t\*slot = NULL;$/ { s = NR }
+		i2 && NR == i2 + 1 && /^\t\trtnl_unlock\(\);$/ { u = NR }
+		/^\trtw_wiphy_free\(wiphy\);$/ { f = NR }
+		END { exit !(n && i == 2 && l && s == l + 1 && i2 == s + 1 && u && f > u) }' || {
+		echo "ioctl_cfg80211.c: rtw_cfg80211_wiphy_put() must empty the slot the work reads the wiphy through under RTNL (taken unless the caller holds it), and free the wiphy only after"
+		bad=1
+	}
+	n=$(code < "$cfg" | grep -c 'rtw_wiphy_free(')
+	n2=$(find "$root/core" "$root/hal" "$root/os_dep" -name '*.c' -exec grep -h 'rtw_wiphy_free(' {} + 2>/dev/null | code | grep -c .)
+	n3=$(code < "$cfg" | grep -cE '(->|^[[:space:]]*)wiphy = NULL;')
+	n4=$(code < "$cfg" | grep -c 'rtw_cfg80211_wiphy_put(')
+	[ "$n" = 2 ] && [ "$n2" = 2 ] && [ "$n3" = 0 ] && [ "$n4" = 4 ] || {
+		echo "ioctl_cfg80211.c: a wiphy must be freed only through rtw_cfg80211_wiphy_put() (rtw_wiphy_free(): $n here, $n2 in all, want its definition and 1 call; a slot emptied elsewhere: $n3, want 0; the put: $n4, want its definition and 3 calls)"
 		bad=1
 	}
 	body "$mlme" '^void rtw_rfctl_deinit\(_adapter \*adapter\)$' | code | grep -q '^	rtw_regd_flags_stop(rfctl);$' || {
@@ -457,9 +482,12 @@ selftest() {
 	neg "the flags are stored whether they change or not" $r 's/\t\t\tif \(ch->flags != flags\)\n\t\t\t\tch->flags = flags;/\t\t\tch->flags = flags;/'
 	neg "the flags are not computed by the rule" $r 's/flags = kernel->flags \| rtw_regd_ch_flags\(rtw_regd_ch_narrow\(kernel->rule, rtw_chset_ch_rule\(dvobj, ch->hw_value, in_set, passive\)\)\);/flags = in_set ? 0 : IEEE80211_CHAN_DISABLED;/'
 	neg "the flags are computed from the channel set in place" $r 's/\tnum = rtw_rfctl_chset_snapshot(_plan)?\(rfctl, set(, &plan)?\);/\tnum = rfctl->max_chan_nums;\n\tset = rfctl->channel_set;/'
-	neg "the work writes the flags without RTNL" $r 's/\trtnl_lock\(\);\n(\tif \(rtw_regd_flags_may_follow)/$1/'
-	neg "the work does not ask whether the wiphy is there" $r 's/\tif \(rtw_regd_flags_may_follow\(READ_ONCE\(rfctl->regd_flags_off\) != 0, wiphy->registered\)\)\n//'
-	neg "the work does not ask whether the wiphy is going away" $r 's/rtw_regd_flags_may_follow\(READ_ONCE\(rfctl->regd_flags_off\) != 0, wiphy->registered\)/rtw_regd_flags_may_follow(false, wiphy->registered)/'
+	neg "the work writes the flags without RTNL" $r 's/\trtnl_lock\(\);\n(\toff = READ_ONCE)/$1/'
+	neg "the work does not ask whether the wiphy is there" $r 's/\tif \(wiphy && rtw_regd_flags_may_follow\(off, wiphy->registered\)\)\n//'
+	neg "the work does not ask whether the wiphy is going away" $r 's/rtw_regd_flags_may_follow\(off, wiphy->registered\)/rtw_regd_flags_may_follow(false, wiphy->registered)/'
+	neg "the work fetches the wiphy before RTNL" $r 's/\tstruct wiphy \*wiphy;\n(\tbool off;\n\n\trtnl_lock\(\);\n\toff = READ_ONCE\(rfctl->regd_flags_off\) != 0;\n)\twiphy = off \? NULL : (adapter_to_wiphy[^\n]*)\n/\tstruct wiphy *wiphy = $2\n$1/'
+	neg "the work fetches the wiphy while it is off" $r 's/\twiphy = off \? NULL : adapter_to_wiphy/\twiphy = adapter_to_wiphy/'
+	neg "the work reads a wiphy that is gone" $r 's/\tif \(wiphy && rtw_regd_flags_may_follow/\tif (rtw_regd_flags_may_follow/'
 	neg "the notifier takes RTNL, which cfg80211 holds" $r 's/(\n\trtw_regd_apply_flags\(wiphy\);\n\}\n\n#if \(LINUX_VERSION_CODE < KERNEL_VERSION\(3, 9, 0\)\))/\n\trtnl_lock();$1/'
 	neg "the stop does not wait for the work" $r 's/\tcancel_work_sync\(&rfctl->regd_flags_work\);\n//'
 	neg "the stop waits for the work but leaves it on" $r 's/\tWRITE_ONCE\(rfctl->regd_flags_off, 1\);\n//'
@@ -493,6 +521,11 @@ selftest() {
 
 	c=os_dep/linux/ioctl_cfg80211.c
 	neg "the work still runs when the wiphy is unregistered" $c 's/\trtw_regd_flags_stop\(dvobj_to_rfctl\(wiphy_to_dvobj\(wiphy\)\)\);\n//'
+	neg "the slot of the wiphy is emptied outside RTNL" $c 's/(\tif \(rtnl_lock_needed\)\n\t\trtnl_lock\(\);\n)\t\*slot = NULL;\n(\tif \(rtnl_lock_needed\)\n\t\trtnl_unlock\(\);\n)/$1$2\t*slot = NULL;\n/'
+	neg "the wiphy is freed before its slot is emptied" $c 's/(\tu8 rtnl_lock_needed = rtw_rtnl_lock_needed\(dvobj\);\n\n)(\tif \(rtnl_lock_needed\)\n\t\trtnl_lock\(\);\n\t\*slot = NULL;\n\tif \(rtnl_lock_needed\)\n\t\trtnl_unlock\(\);\n)\n\trtw_wiphy_free\(wiphy\);\n/$1\trtw_wiphy_free(wiphy);\n$2/'
+	neg "RTNL is taken inside a cfg80211 op that holds it" $c 's/\tu8 rtnl_lock_needed = rtw_rtnl_lock_needed\(dvobj\);/\tu8 rtnl_lock_needed = 1;/'
+	neg "the netdev's wiphy is freed without letting go of it under RTNL" $c 's/\trtw_cfg80211_wiphy_put\(adapter_to_dvobj\(adapter\), &adapter->wiphy\);\n(#endif\n\}\n\nint rtw_cfg80211_ndev_res_register)/\trtw_wiphy_free(adapter_to_wiphy(adapter));\n\tadapter->wiphy = NULL;\n$1/'
+	neg "a wiphy the wdev could not get is freed without letting go of it under RTNL" $c 's/\tif \(ret != _SUCCESS\)\n\t\trtw_cfg80211_wiphy_put\(adapter_to_dvobj\(adapter\), &adapter->wiphy\);\n/\tif (ret != _SUCCESS) {\n\t\trtw_wiphy_free(wiphy);\n\t\tadapter->wiphy = NULL;\n\t}\n/'
 	neg "a remain on channel is not held to the channel set" $c 's/\tif \(!rtw_rfctl_chset_has_ch\(adapter_to_rfctl\(padapter\), remain_ch\)\) \{/\tif (0) {/'
 	neg "a monitor channel is not held to the channel set" $c 's/\tif \(!rtw_rfctl_chset_has_ch\(adapter_to_rfctl\(padapter\), target_channal\)\)\n\t\treturn -EINVAL;\n//'
 	neg "a frame to send on a channel is not held to the channel set" $c 's/\t\tif \(!rtw_rfctl_chset_has_ch\(adapter_to_rfctl\(padapter\), tx_ch\)\) \{\n\t\t\tret = -EINVAL;\n\t\t\tgoto exit;\n\t\t\}\n//'

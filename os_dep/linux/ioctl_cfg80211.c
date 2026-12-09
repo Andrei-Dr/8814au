@@ -11766,6 +11766,29 @@ void rtw_wiphy_free(struct wiphy *wiphy)
 	wiphy_free(wiphy);
 }
 
+/*
+ * Let go of the wiphy in @slot and free it. The work that writes the
+ * channel flags reads the wiphy through this slot under RTNL
+ * (rtw_regd_flags_work(), wifi_regd.c), so the slot is emptied under RTNL
+ * first: a wiphy that wiphy_register() refused late (its rfkill_register()
+ * failed, and it unregistered the wiphy itself) is freed without
+ * rtw_wiphy_unregister(), which is what stops the work otherwise. A caller
+ * inside a cfg80211 op already holds RTNL (rtw_rtnl_lock_needed()).
+ */
+static void rtw_cfg80211_wiphy_put(struct dvobj_priv *dvobj, struct wiphy **slot)
+{
+	struct wiphy *wiphy = *slot;
+	u8 rtnl_lock_needed = rtw_rtnl_lock_needed(dvobj);
+
+	if (rtnl_lock_needed)
+		rtnl_lock();
+	*slot = NULL;
+	if (rtnl_lock_needed)
+		rtnl_unlock();
+
+	rtw_wiphy_free(wiphy);
+}
+
 int rtw_wiphy_register(struct wiphy *wiphy)
 {
 	RTW_INFO(FUNC_WIPHY_FMT"\n", FUNC_WIPHY_ARG(wiphy));
@@ -11991,10 +12014,8 @@ int rtw_cfg80211_ndev_res_alloc(_adapter *adapter)
 		ret = _SUCCESS;
 
 #if !defined(RTW_SINGLE_WIPHY)
-	if (ret != _SUCCESS) {
-		rtw_wiphy_free(wiphy);
-		adapter->wiphy = NULL;
-	}
+	if (ret != _SUCCESS)
+		rtw_cfg80211_wiphy_put(adapter_to_dvobj(adapter), &adapter->wiphy);
 
 exit:
 #endif
@@ -12006,8 +12027,7 @@ void rtw_cfg80211_ndev_res_free(_adapter *adapter)
 	rtw_wdev_free(adapter->rtw_wdev);
 	adapter->rtw_wdev = NULL;
 #if !defined(RTW_SINGLE_WIPHY)
-	rtw_wiphy_free(adapter_to_wiphy(adapter));
-	adapter->wiphy = NULL;
+	rtw_cfg80211_wiphy_put(adapter_to_dvobj(adapter), &adapter->wiphy);
 #endif
 }
 
@@ -12054,8 +12074,7 @@ int rtw_cfg80211_dev_res_alloc(struct dvobj_priv *dvobj)
 void rtw_cfg80211_dev_res_free(struct dvobj_priv *dvobj)
 {
 #if defined(RTW_SINGLE_WIPHY)
-	rtw_wiphy_free(dvobj_to_wiphy(dvobj));
-	dvobj->wiphy = NULL;
+	rtw_cfg80211_wiphy_put(dvobj, &dvobj->wiphy);
 #endif
 }
 
