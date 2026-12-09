@@ -244,9 +244,12 @@ class Capture(object):
     """A running capture. frames() and blocks() read it, stats() says what it did so far, stop() ends a read
     from a signal handler or another thread, close() ends the capture and returns its CaptureReport.
 
-    One reader at a time: frames() or blocks() while an earlier one is still alive is `busy`. A reader that
-    is dropped (a `break`) or that an interrupt ended leaves the capture to the next one, which starts with the
-    frames the last one did not hand out.
+    One reader at a time: frames() or blocks() while an earlier one is still alive is `busy`. A frames()
+    reader that is dropped (a `break`) or that an interrupt ended leaves the capture to the next one: the next
+    frames() starts with the frames the last one did not hand out; a blocks() reader instead gives that block
+    back, its frames that were not handed out counted unread. close() ends a reader that is still alive.
+    stop() is for good: every later read ends at once ("interrupted"). A block the kernel left inconsistent
+    raises RingCorrupt, and so does every later read: close the capture.
 
     The report of a stream does not count cut and malformed frames (it reads None there): the stream hands its
     frames out without looking at them. Its to_json() is therefore not the catalog's CaptureReport."""
@@ -300,6 +303,7 @@ class Capture(object):
         if timeout_ms is not None:
             _whole('timeout_ms', timeout_ms, 1)
         self._free()
+        self.ended = None
         reader = self._frames(max_frames, timeout_ms)
         self._reader = weakref.ref(reader)
         return reader
@@ -310,6 +314,7 @@ class Capture(object):
         if timeout_ms is not None:
             _whole('timeout_ms', timeout_ms, 1)
         self._free()
+        self.ended = None
         reader = self._blocks(timeout_ms)
         self._reader = weakref.ref(reader)
         return reader
@@ -405,6 +410,11 @@ class Capture(object):
         block is still alive; everything is closed even then."""
         if self._report is not None:
             return self._report
+        reader = self._reader() if self._reader is not None else None
+        if reader is not None and reader.gi_frame is not None:
+            if reader.gi_running:
+                raise CaptureError('busy', 'the capture is being read right now; stop() the read, then close')
+            reader.close()              # a reader still alive ends here: it hands out nothing more
         try:
             self._settle()
         except ViewHeld:

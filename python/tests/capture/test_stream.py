@@ -225,6 +225,31 @@ class OpenAndClose(Base):
         self.assertEqual((caught.exception.code, caught.exception.errno), ('kernel', 12))
         self.assertFalse(self.fk.mm is not None and self.fk.alive)
 
+    def test_a_reader_that_is_still_alive_hands_out_nothing_after_the_close(self):
+        self.fk.script.append(arrive(self.fk, 5))
+        cap = self.open()
+        it = cap.frames()
+        self.assertEqual(number(next(it)), 0)
+        report = cap.close()
+        self.assertEqual(list(it), [])                                  # the rest of the block is not handed out
+        self.assertEqual((report.frames_returned, report.frames_unread), (1, 4))
+        self.exact(report, 1)
+        blocks = self.open(FakeKernel())
+        lent = blocks.blocks(timeout_ms=100)
+        blocks.close()
+        self.assertEqual(list(lent), [])
+
+    def test_each_read_says_why_it_ended(self):
+        self.fk.script.extend([arrive(self.fk, 2), lambda: 'idle'])
+        cap = self.open()
+        list(cap.frames(max_frames=1))
+        self.assertEqual(cap.ended, 'max_frames')
+        it = cap.frames(timeout_ms=100)
+        self.assertIsNone(cap.ended)                                    # a new read has not ended yet
+        list(it)
+        self.assertEqual(cap.ended, 'timeout')
+        cap.close()
+
     def test_close_is_said_once_and_a_closed_capture_reads_nothing(self):
         cap = self.open()
         first = cap.close()
