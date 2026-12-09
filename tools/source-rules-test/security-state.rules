@@ -53,7 +53,8 @@ order _enter_critical_bh\(&adapter->security_key_mutex, &irqL\); => rtw_sec_stat
 guard if \(rtw_sec_connect_begin\(&adapter->sec_epoch\)\) => rtw_sec_state_reset\(adapter\);
 in os_dep/linux/mlme_linux.c rtw_sec_next_setting
 order _enter_critical_bh\(&adapter->security_key_mutex, &irqL\); => rtw_sec_state_reset\(adapter\); => _exit_critical_bh\(&adapter->security_key_mutex, &irqL\);
-guard if \(rtw_sec_setting_begin\(&adapter->sec_epoch\)\) => rtw_sec_state_reset\(adapter\);
+guard if \(rtw_sec_setting_begin\(&adapter->sec_epoch, live\)\) => rtw_sec_state_reset\(adapter\);
+count 1 int live = check_fwstate\(&adapter->mlmepriv, _FW_LINKED\) == _TRUE;
 in os_dep/linux/mlme_linux.c rtw_sec_join_by_user
 order _enter_critical_bh\(&adapter->security_key_mutex, &irqL\); => rtw_sec_state_reset\(adapter\); => _exit_critical_bh\(&adapter->security_key_mutex, &irqL\);
 guard if \(rtw_sec_join_asked\(&adapter->sec_epoch, 1\)\) => rtw_sec_state_reset\(adapter\);

@@ -241,14 +241,18 @@ void rtw_sec_next_assoc(_adapter *adapter)
  * request of its own (a WEXT handler: a key, an element, an authentication
  * mode). The first such write since the last join begins the connect, as
  * rtw_sec_next_assoc() does; the ones after it are the same connect's and
- * run no reset, or they would clear what the first ones wrote. Any context.
+ * run no reset, or they would clear what the first ones wrote. On a live
+ * link (a WEP key a dynamic WEP rekey or the user sets on it), a reset owed
+ * is not that link's and is void: it would clear the keys the link is using.
+ * Any context.
  */
 void rtw_sec_next_setting(_adapter *adapter)
 {
 	_irqL irqL;
+	int live = check_fwstate(&adapter->mlmepriv, _FW_LINKED) == _TRUE;
 
 	_enter_critical_bh(&adapter->security_key_mutex, &irqL);
-	if (rtw_sec_setting_begin(&adapter->sec_epoch))
+	if (rtw_sec_setting_begin(&adapter->sec_epoch, live))
 		rtw_sec_state_reset(adapter);
 	_exit_critical_bh(&adapter->security_key_mutex, &irqL);
 }
