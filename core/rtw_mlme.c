@@ -1415,10 +1415,12 @@ void rtw_surveydone_event_callback(_adapter	*adapter, u8 *pbuf)
 				set_fwstate(pmlmepriv, _FW_UNDER_LINKING);
 
 				if (rtw_select_and_join_from_scanned_queue(pmlmepriv) == _SUCCESS)
-					_set_timer(&pmlmepriv->assoc_timer, MAX_JOIN_TIMEOUT);
+					rtw_join_timer_set(adapter, MAX_JOIN_TIMEOUT);
 				else {
 					WLAN_BSSID_EX    *pdev_network = &(adapter->registrypriv.dev_network);
 					u8 *pibss = adapter->registrypriv.dev_network.MacAddress;
+					/* the mode to go back to if no IBSS is started */
+					sint fw_state = get_fwstate(pmlmepriv) & ~(_FW_UNDER_LINKING | _FW_UNDER_SURVEY);
 
 					/* pmlmepriv->fw_state ^= _FW_UNDER_SURVEY; */ /* because don't set assoc_timer */
 					_clr_fwstate_(pmlmepriv, _FW_UNDER_SURVEY);
@@ -1433,8 +1435,14 @@ void rtw_surveydone_event_callback(_adapter	*adapter, u8 *pbuf)
 					/*pmlmepriv->fw_state = WIFI_ADHOC_MASTER_STATE;*/
 					init_fwstate(pmlmepriv, WIFI_ADHOC_MASTER_STATE);
 
-					if (rtw_create_ibss_cmd(adapter, 0) != _SUCCESS)
+					/*
+					 * No IBSS starts: no master mode without a BSS, which
+					 * the next request for this SSID would take as started.
+					 */
+					if (rtw_create_ibss_cmd(adapter, 0) != _SUCCESS) {
 						RTW_ERR("rtw_create_ibss_cmd FAIL\n");
+						init_fwstate(pmlmepriv, fw_state);
+					}
 
 					pmlmepriv->to_join = _FALSE;
 				}
@@ -1445,7 +1453,7 @@ void rtw_surveydone_event_callback(_adapter	*adapter, u8 *pbuf)
 			pmlmepriv->to_join = _FALSE;
 			s_ret = rtw_select_and_join_from_scanned_queue(pmlmepriv);
 			if (_SUCCESS == s_ret)
-				_set_timer(&pmlmepriv->assoc_timer, MAX_JOIN_TIMEOUT);
+				rtw_join_timer_set(adapter, MAX_JOIN_TIMEOUT);
 			else if (s_ret == 2) { /* there is no need to wait for join */
 				_clr_fwstate_(pmlmepriv, _FW_UNDER_LINKING);
 				rtw_indicate_connect(adapter);
@@ -2062,25 +2070,123 @@ void rtw_scan_abort(_adapter *adapter)
 	rtw_scan_abort_timeout(adapter, 200);
 }
 
+/*
+ * Arm assoc_timer, for the timeout of a join that starts or for the answer
+ * of one that ended: its run answers the join (rtw_join_abort.h). With
+ * pmlmepriv->lock held; rtw_join_timer_set_locking() takes it.
+ */
+void rtw_join_timer_set(_adapter *adapter, u32 ms)
+{
+	struct mlme_priv *pmlmepriv = &adapter->mlmepriv;
+
+	rtw_join_answer_armed(&pmlmepriv->join_answer_owed);
+	pmlmepriv->assoc_timer_seq++;
+	pmlmepriv->assoc_timer_ms = ms;
+	_set_timer(&pmlmepriv->assoc_timer, ms);
+}
+
+void rtw_join_timer_set_locking(_adapter *adapter, u32 ms)
+{
+	struct mlme_priv *pmlmepriv = &adapter->mlmepriv;
+	_irqL irqL;
+
+	_enter_critical_bh(&pmlmepriv->lock, &irqL);
+	rtw_join_timer_set(adapter, ms);
+	_exit_critical_bh(&pmlmepriv->lock, &irqL);
+}
+
+/* The arms of assoc_timer so far, for rtw_join_timer_cancel(). */
+u32 rtw_join_timer_seq(_adapter *adapter)
+{
+	struct mlme_priv *pmlmepriv = &adapter->mlmepriv;
+	_irqL irqL;
+	u32 seq;
+
+	_enter_critical_bh(&pmlmepriv->lock, &irqL);
+	seq = pmlmepriv->assoc_timer_seq;
+	_exit_critical_bh(&pmlmepriv->lock, &irqL);
+
+	return seq;
+}
+
+/*
+ * Cancel the arms of assoc_timer up to seq, with no lock held: the cancel
+ * waits out a run of the timer, which takes pmlmepriv->lock. An arm made by
+ * another context since seq was read is not one to cancel: the cancel may
+ * have taken it, so it is made again. Ends a cancel of a successful join
+ * (assoc_timer_canceling) in the same step, so that arm is not taken for a
+ * stale run.
+ */
+void rtw_join_timer_cancel(_adapter *adapter, u32 seq)
+{
+	struct mlme_priv *pmlmepriv = &adapter->mlmepriv;
+	_irqL irqL;
+
+	_cancel_timer_ex(&pmlmepriv->assoc_timer);
+
+	_enter_critical_bh(&pmlmepriv->lock, &irqL);
+	pmlmepriv->assoc_timer_canceling = _FALSE;
+	if (pmlmepriv->assoc_timer_seq == seq)
+		rtw_join_answer_given(&pmlmepriv->join_answer_owed);
+	else
+		_set_timer(&pmlmepriv->assoc_timer, pmlmepriv->assoc_timer_ms);
+	_exit_critical_bh(&pmlmepriv->lock, &irqL);
+}
+
+/*
+ * A stop of the adapter (rtw_cancel_all_timer()): assoc_timer goes and is
+ * not made again, and with it any answer it owed. No lock held.
+ */
+void rtw_join_timer_stop(_adapter *adapter)
+{
+	struct mlme_priv *pmlmepriv = &adapter->mlmepriv;
+	_irqL irqL;
+
+	_cancel_timer_ex(&pmlmepriv->assoc_timer);
+
+	_enter_critical_bh(&pmlmepriv->lock, &irqL);
+	rtw_join_answer_given(&pmlmepriv->join_answer_owed);
+	_exit_critical_bh(&pmlmepriv->lock, &irqL);
+}
+
+/*
+ * A join is under way, or the answer of one is still to come on
+ * assoc_timer (rtw_join_abort.h).
+ */
+static bool rtw_join_pending(_adapter *adapter)
+{
+	struct mlme_priv *pmlmepriv = &adapter->mlmepriv;
+	_irqL irqL;
+	bool pending;
+
+	_enter_critical_bh(&pmlmepriv->lock, &irqL);
+	pending = !rtw_join_wait_over(check_fwstate(pmlmepriv, _FW_UNDER_LINKING),
+		pmlmepriv->join_answer_owed);
+	_exit_critical_bh(&pmlmepriv->lock, &irqL);
+
+	return pending;
+}
+
 static u32 _rtw_wait_join_done(_adapter *adapter, u8 abort, u32 timeout_ms)
 {
 	systime start;
 	u32 pass_ms;
-	struct mlme_priv *pmlmepriv = &(adapter->mlmepriv);
 	struct mlme_ext_priv *pmlmeext = &(adapter->mlmeextpriv);
 
 	start = rtw_get_current_time();
 
-	pmlmeext->join_abort = abort;
-	if (abort)
+	/*
+	 * The mark stays after the wait, timed out or not: it ends the join
+	 * issued before it whenever that join's timer fires, and the next
+	 * join issued clears it (rtw_join_abort.h).
+	 */
+	if (abort) {
+		rtw_join_abort_begin(&pmlmeext->join_abort);
 		set_link_timer(pmlmeext, 1);
+	}
 
 	while (rtw_get_passing_time_ms(start) <= timeout_ms
-		&& (check_fwstate(pmlmepriv, _FW_UNDER_LINKING)
-			#ifdef CONFIG_IOCTL_CFG80211
-			|| rtw_cfg80211_is_connect_requested(adapter)
-			#endif
-			)
+		&& rtw_join_pending(adapter)
 	) {
 		if (RTW_CANNOT_RUN(adapter))
 			break;
@@ -2090,17 +2196,12 @@ static u32 _rtw_wait_join_done(_adapter *adapter, u8 abort, u32 timeout_ms)
 	}
 
 	if (abort) {
-		if (check_fwstate(pmlmepriv, _FW_UNDER_LINKING)
-			#ifdef CONFIG_IOCTL_CFG80211
-			|| rtw_cfg80211_is_connect_requested(adapter)
-			#endif
-		) {
+		if (rtw_join_pending(adapter)) {
 			if (!RTW_CANNOT_RUN(adapter))
 				RTW_INFO(FUNC_ADPT_FMT" waiting for join_abort time out!\n", FUNC_ADPT_ARG(adapter));
 		}
 	}
 
-	pmlmeext->join_abort = 0;
 	pass_ms = rtw_get_passing_time_ms(start);
 
 	return pass_ms;
@@ -2109,6 +2210,37 @@ static u32 _rtw_wait_join_done(_adapter *adapter, u8 abort, u32 timeout_ms)
 u32 rtw_join_abort_timeout(_adapter *adapter, u32 timeout_ms)
 {
 	return _rtw_wait_join_done(adapter, _TRUE, timeout_ms);
+}
+
+/*
+ * The join a request is waiting for is called off: its settings are given
+ * up, or a next request takes their place. A scan that outlived its abort
+ * then finds nothing to join when it ends: rtw_surveydone_event_callback()
+ * reads to_join under the same lock, so it has either issued the join
+ * before this (and the join meets the caller's abort) or issues none.
+ * Without that, the scan joined on whatever settings were in place by then:
+ * the next request's half-written ones, or none at all after they were
+ * cleared, an open association to the strongest BSS of the SSID.
+ *
+ * With end_roam, a driver roam ends too, as its join is gone; the answer
+ * is whether one was going, which the caller reports (cfg80211 still holds
+ * the link a roam replaces). Not with pmlmepriv->lock held.
+ */
+bool rtw_join_call_off(_adapter *adapter, bool end_roam)
+{
+	struct mlme_priv *pmlmepriv = &adapter->mlmepriv;
+	bool roamed = false;
+	_irqL irqL;
+
+	_enter_critical_bh(&pmlmepriv->lock, &irqL);
+	pmlmepriv->to_join = _FALSE;
+	if (end_roam) {
+		roamed = rtw_to_roam(adapter) > 0;
+		rtw_set_to_roam(adapter, 0);
+	}
+	_exit_critical_bh(&pmlmepriv->lock, &irqL);
+
+	return roamed;
 }
 
 static struct sta_info *rtw_joinbss_update_stainfo(_adapter *padapter, struct wlan_network *pnetwork)
@@ -2367,6 +2499,7 @@ void rtw_joinbss_event_prehandle(_adapter *adapter, u8 *pbuf, u16 status,
 	struct wlan_network	*pcur_wlan = NULL, *ptarget_wlan = NULL;
 	unsigned int		the_same_macaddr = _FALSE;
 	u8 cancel_assoc_timer = _FALSE;
+	u32 cancel_seq = 0;
 
 	rtw_get_encrypt_decrypt_from_registrypriv(adapter);
 
@@ -2458,11 +2591,12 @@ void rtw_joinbss_event_prehandle(_adapter *adapter, u8 *pbuf, u16 status,
 			 * cancel here would wait for a callback that waits for
 			 * this lock. Until the cancel is done, a callback that
 			 * gets the lock sees assoc_timer_canceling and returns.
-			 * An arm by another context before the cancel is lost;
-			 * such arms start a new join (rtw_do_join(), survey
-			 * done), and start_clnt_join() arms again when it runs.
+			 * The cancel is of the arms made up to here: an arm by
+			 * another context before the cancel is made again
+			 * (rtw_join_timer_cancel()).
 			 */
 			pmlmepriv->assoc_timer_canceling = _TRUE;
+			cancel_seq = pmlmepriv->assoc_timer_seq;
 			cancel_assoc_timer = _TRUE;
 
 
@@ -2476,7 +2610,7 @@ void rtw_joinbss_event_prehandle(_adapter *adapter, u8 *pbuf, u16 status,
 	} else if (pnetwork->join_res == -4) {
 		rtw_sec_join_failed(adapter);
 		pmlmepriv->join_status = status;
-		_set_timer(&pmlmepriv->assoc_timer, 1);
+		rtw_join_timer_set(adapter, 1);
 
 		/* rtw_free_assoc_resources(adapter, _TRUE); */
 
@@ -2494,7 +2628,7 @@ void rtw_joinbss_event_prehandle(_adapter *adapter, u8 *pbuf, u16 status,
 
 		if (res == _SUCCESS) {
 			/* extend time of assoc_timer */
-			_set_timer(&pmlmepriv->assoc_timer, MAX_JOIN_TIMEOUT);
+			rtw_join_timer_set(adapter, MAX_JOIN_TIMEOUT);
 			retry++;
 		} else if (res == 2) { /* there is no need to wait for join */
 			_clr_fwstate_(pmlmepriv, _FW_UNDER_LINKING);
@@ -2502,7 +2636,7 @@ void rtw_joinbss_event_prehandle(_adapter *adapter, u8 *pbuf, u16 status,
 		} else {
 #endif
 			pmlmepriv->join_status = status;
-			_set_timer(&pmlmepriv->assoc_timer, 1);
+			rtw_join_timer_set(adapter, 1);
 			/* rtw_free_assoc_resources(adapter, _TRUE); */
 			_clr_fwstate_(pmlmepriv, _FW_UNDER_LINKING);
 
@@ -2517,10 +2651,7 @@ ignore_joinbss_callback:
 
 	if (cancel_assoc_timer) {
 		/* No lock held: waits out a callback already running */
-		_cancel_timer_ex(&pmlmepriv->assoc_timer);
-		_enter_critical_bh(&pmlmepriv->lock, &irqL);
-		pmlmepriv->assoc_timer_canceling = _FALSE;
-		_exit_critical_bh(&pmlmepriv->lock, &irqL);
+		rtw_join_timer_cancel(adapter, cancel_seq);
 	}
 
 exit:
@@ -3269,6 +3400,9 @@ void rtw_join_timeout_handler(void *ctx)
 		_exit_critical_bh(&pmlmepriv->lock, &irqL);
 		return;
 	}
+
+	/* this run answers the join: rtw_indicate_disconnect() below, or a roam's next join */
+	rtw_join_answer_given(&pmlmepriv->join_answer_owed);
 
 	/*
 	 * The join timer ran out before any join result (e.g. an SAE join):

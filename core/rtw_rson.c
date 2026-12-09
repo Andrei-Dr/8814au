@@ -548,7 +548,7 @@ void rtw_rson_scan_cmd_hdl(_adapter *padapter, int op)
 				pmlmepriv->to_join = _FALSE;
 				s_ret = rtw_select_and_join_from_scanned_queue(pmlmepriv);
 				if (s_ret == _SUCCESS)
-					_set_timer(&pmlmepriv->assoc_timer, MAX_JOIN_TIMEOUT);
+					rtw_join_timer_set_locking(padapter, MAX_JOIN_TIMEOUT);
 				else if (s_ret == 2) {
 					_clr_fwstate_(pmlmepriv, _FW_UNDER_LINKING);
 					rtw_indicate_connect(padapter);

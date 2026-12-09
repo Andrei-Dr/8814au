@@ -693,9 +693,9 @@ mutant "SAE status lock: the stores behind the lock" ioctl_cfg80211.c \
 mutant "SAE status lock: look and stores with no lock" ioctl_cfg80211.c \
 	's/\t\t_enter_critical_bh\(&padapter->security_key_mutex, &irqL\);\n(\t\tfor_request = )/$1/; s/(\t\t\tpsecuritypriv->extauth_status = params->status;\n\t\t\}\n)\t\t_exit_critical_bh\(&padapter->security_key_mutex, &irqL\);\n/$1/'
 mutant "SAE status lock: a new request clears with no lock" rtw_mlme_ext.c \
-	's/\t\t_enter_critical_bh\(&padapter->security_key_mutex, &irqL\);\n(\t\tpadapter->securitypriv\.extauth_status = WLAN_STATUS_UNSPECIFIED_FAILURE;\n[^\n]*\n)\t\t_exit_critical_bh\(&padapter->security_key_mutex, &irqL\);\n/$1/'
+	's/\t\t_enter_critical_bh\(&padapter->security_key_mutex, &irqL\);\n(\t\tpadapter->securitypriv\.extauth_status = WLAN_STATUS_UNSPECIFIED_FAILURE;\n[^\n]*\n[^\n]*\n)\t\t_exit_critical_bh\(&padapter->security_key_mutex, &irqL\);\n/$1/'
 mutant "SAE status lock: a new request lets the lock go before the BSS is cleared" rtw_mlme_ext.c \
-	's/(\t\t_rtw_memset\(padapter->securitypriv\.extauth_bssid, 0, ETH_ALEN\);\n)(\t\t_exit_critical_bh\(&padapter->security_key_mutex, &irqL\);\n)/$2$1/'
+	's/(\t\t_rtw_memset\(padapter->securitypriv\.extauth_bssid, 0, ETH_ALEN\);\n\t\tpadapter->securitypriv\.extauth_asked = extauth;\n)(\t\t_exit_critical_bh\(&padapter->security_key_mutex, &irqL\);\n)/$2$1/'
 mutant "SAE failure: a success status ends the join" $I \
 	's/return sae_join && status != 0 && linking && auth_stage;/return sae_join \&\& linking \&\& auth_stage;/'
 mutant "SAE failure: status compared in 8 bits" $I \
@@ -718,6 +718,28 @@ mutant "SAE status: one taken before a new request still stands after it" rtw_ml
 	's/\t\t_rtw_memset\(padapter->securitypriv\.extauth_bssid, 0, ETH_ALEN\);\n//'
 mutant "SAE status: acted on for whatever join runs on the command thread" ioctl_cfg80211.c \
 	's/\n\t\t\|\| !rtw_sae_status_for_request\(padapter->securitypriv\.extauth_bssid, get_my_bssid\(&pmlmeinfo->network\)\)\) \{/) {/'
+mutant "SAE asked: a success associates a join that asked for none" ioctl_cfg80211.c \
+	's/rtw_sae_assoc_due\(psecuritypriv->extauth_asked,/rtw_sae_assoc_due(rtw_sec_chk_auth_type(padapter, NL80211_AUTHTYPE_SAE),/'
+mutant "SAE asked: the command thread associates a join that asked for none" ioctl_cfg80211.c \
+	's/\t\t\|\| !padapter->securitypriv\.extauth_asked\n/\t\t|| !rtw_sec_chk_auth_type(padapter, NL80211_AUTHTYPE_SAE)\n/'
+mutant "SAE asked: a failure ends a join that asked for none" ioctl_cfg80211.c \
+	's/rtw_sae_join_failed\(padapter->securitypriv\.extauth_asked,/rtw_sae_join_failed(rtw_sec_chk_auth_type(padapter, NL80211_AUTHTYPE_SAE),/'
+mutant "SAE asked: the command thread ends a join that asked for none" ioctl_cfg80211.c \
+	's/rtw_sae_join_failed\(psecuritypriv->extauth_asked,/rtw_sae_join_failed(rtw_sec_chk_auth_type(padapter, NL80211_AUTHTYPE_SAE),/'
+mutant "SAE asked: the timer never retries the Open System frame of a join with a PMKSA" rtw_mlme_ext.c \
+	's/\t\tif \(padapter->securitypriv\.extauth_asked\)\n\t\t\treturn;/\t\tif (rtw_sec_chk_auth_type(padapter, NL80211_AUTHTYPE_SAE))\n\t\t\treturn;/'
+mutant "SAE asked: the answer to a join's Open System frame goes to user space" rtw_mlme_ext.c \
+	's/\t\tif \(padapter->securitypriv\.extauth_asked\) \{\n(\t\t\trtw_cfg80211_rx_mframe)/\t\tif (rtw_sec_chk_auth_type(padapter, NL80211_AUTHTYPE_SAE)) {\n$1/'
+mutant "SAE asked: decided by the auth type, a PMKSA for the BSS not looked at" rtw_mlme_ext.c \
+	's/\t\textauth = sae && !rtw_join_pmksa_get\([^\n]*\);\n/\t\textauth = sae;\n/'
+mutant "SAE asked: a join with a PMKSA keeps the algorithm of the connect" rtw_mlme_ext.c \
+	's/\t\tif \(sae\)\n\t\t\tpadapter->securitypriv\.auth_alg = extauth \? WLAN_AUTH_SAE : WLAN_AUTH_OPEN;\n//'
+mutant "SAE asked: written after the lock is let go" rtw_mlme_ext.c \
+	's/(\t\tpadapter->securitypriv\.extauth_asked = extauth;\n)(\t\t_exit_critical_bh\(&padapter->security_key_mutex, &irqL\);\n)/$2$1/'
+mutant "SAE asked: written once the join is in its authentication stage" rtw_mlme_ext.c \
+	's/\t\tpadapter->securitypriv\.extauth_asked = extauth;\n//; s/(void start_clnt_auth\([\s\S]*?\tpmlmeinfo->state \|= WIFI_FW_AUTH_STATE;\n)/$1#ifdef CONFIG_IOCTL_CFG80211\n\tpadapter->securitypriv.extauth_asked = extauth;\n#endif\n/'
+mutant "SAE asked: every SAE join asks user space" rtw_mlme_ext.c \
+	's/\tif \(extauth\) \{\n(\t\tRTW_PRINT\("SAE: start external auth)/\tif (sae) {\n$1/'
 
 S=rtw_security.c
 mutant "CCMP: MIC mismatch not reported" $S \

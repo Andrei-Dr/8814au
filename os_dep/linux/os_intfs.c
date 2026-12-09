@@ -3102,7 +3102,7 @@ void rtw_cancel_dynamic_chk_timer(_adapter *padapter)
 void rtw_cancel_all_timer(_adapter *padapter)
 {
 
-	_cancel_timer_ex(&padapter->mlmepriv.assoc_timer);
+	rtw_join_timer_stop(padapter);
 
 	_cancel_timer_ex(&padapter->mlmepriv.scan_to_timer);
 

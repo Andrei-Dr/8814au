@@ -2595,17 +2595,12 @@ unsigned int OnAuthClient(_adapter *padapter, union recv_frame *precv_frame)
 
 #ifdef CONFIG_IOCTL_CFG80211
 	if (GET_CFG80211_REPORT_MGMT(adapter_wdev_data(padapter), IEEE80211_STYPE_AUTH) == _TRUE) {
-		if (rtw_sec_chk_auth_type(padapter, NL80211_AUTHTYPE_SAE)) {
-			if (rtw_join_pmksa_get(padapter, get_my_bssid(&pmlmeinfo->network), NULL)) {
-				RTW_INFO("SAE: PMKSA cache entry found\n");
-				goto normal;
-			}
+		/* the frames of an authentication this join asked user space for (start_clnt_auth()) */
+		if (padapter->securitypriv.extauth_asked) {
 			rtw_cfg80211_rx_mframe(padapter, precv_frame, NULL);
 			return _SUCCESS;
 		}
 	}
-
-normal:
 #endif /* CONFIG_IOCTL_CFG80211 */
 
 	/* check A1 matches or not */
@@ -11806,7 +11801,7 @@ void start_clnt_join(_adapter *padapter)
 		/* and enable a timer */
 		beacon_timeout = decide_wait_for_beacon_timeout(pmlmeinfo->bcn_interval);
 		set_link_timer(pmlmeext, beacon_timeout);
-		_set_timer(&padapter->mlmepriv.assoc_timer,
+		rtw_join_timer_set_locking(padapter,
 			(REAUTH_TO * REAUTH_LIMIT) + (REASSOC_TO * REASSOC_LIMIT) + beacon_timeout);
 
 #ifdef CONFIG_RTW_80211R
@@ -11818,6 +11813,14 @@ void start_clnt_join(_adapter *padapter)
 			rtw_sta_linking_test_set_start();
 			pmlmeinfo->state = WIFI_FW_AUTH_NULL | WIFI_FW_STATION_STATE;
 		}
+
+		/*
+		 * A join issued before an abort that came while it was queued:
+		 * the timer, armed above before the state was in place, ends it
+		 * now that it is (rtw_join_abort.h).
+		 */
+		if (rtw_join_aborted(pmlmeext->join_abort))
+			set_link_timer(pmlmeext, 1);
 	} else if (caps & cap_IBSS) { /* adhoc client */
 		Set_MSR(padapter, WIFI_FW_ADHOC_STATE);
 
@@ -11840,11 +11843,55 @@ void start_clnt_auth(_adapter *padapter)
 {
 	struct mlme_ext_priv	*pmlmeext = &padapter->mlmeextpriv;
 	struct mlme_ext_info	*pmlmeinfo = &(pmlmeext->mlmext_info);
+#ifdef CONFIG_IOCTL_CFG80211
+	bool sae, extauth;
+#endif
 
 	_cancel_timer_ex(&pmlmeext->link_timer);
 
+#ifdef CONFIG_IOCTL_CFG80211
+	{
+		_irqL irqL;
+
+		/*
+		 * An SAE join with a PMKSA for the BSS authenticates with Open
+		 * System by itself; without one it asks user space. The join
+		 * says which (extauth_asked), and the algorithm named in its
+		 * association request follows.
+		 *
+		 * The status that starts the association is this
+		 * authentication's: one taken before, for any BSS, is not acted
+		 * on from here on. Under the lock
+		 * rtw_cfg80211_external_auth_status() looks at the BSS and
+		 * stores under: a status it has found to be for the join before
+		 * this one is in before the clearing, not behind it. Both are
+		 * in place before the join is in its authentication stage, where
+		 * the status rules look.
+		 */
+		sae = rtw_sec_chk_auth_type(padapter, NL80211_AUTHTYPE_SAE);
+		extauth = sae && !rtw_join_pmksa_get(padapter, get_my_bssid(&pmlmeinfo->network), NULL);
+		if (sae)
+			padapter->securitypriv.auth_alg = extauth ? WLAN_AUTH_SAE : WLAN_AUTH_OPEN;
+		_enter_critical_bh(&padapter->security_key_mutex, &irqL);
+		padapter->securitypriv.extauth_status = WLAN_STATUS_UNSPECIFIED_FAILURE;
+		_rtw_memset(padapter->securitypriv.extauth_bssid, 0, ETH_ALEN);
+		padapter->securitypriv.extauth_asked = extauth;
+		_exit_critical_bh(&padapter->security_key_mutex, &irqL);
+	}
+#endif /* CONFIG_IOCTL_CFG80211 */
+
 	pmlmeinfo->state &= (~WIFI_FW_AUTH_NULL);
 	pmlmeinfo->state |= WIFI_FW_AUTH_STATE;
+
+	/*
+	 * The cancel above may have taken an abort's timer, and an abort may
+	 * have come after the caller looked: the timer ends the join, and no
+	 * frame goes out for it (rtw_join_abort.h).
+	 */
+	if (rtw_join_aborted(pmlmeext->join_abort)) {
+		set_link_timer(pmlmeext, 1);
+		return;
+	}
 
 	pmlmeinfo->auth_seq = 1;
 	pmlmeinfo->reauth_count = 0;
@@ -11861,31 +11908,13 @@ void start_clnt_auth(_adapter *padapter)
 		RTW_PRINT("start auth\n");
 
 #ifdef CONFIG_IOCTL_CFG80211
-	if (rtw_sec_chk_auth_type(padapter, NL80211_AUTHTYPE_SAE)) {
-		_irqL irqL;
-
-		if (rtw_join_pmksa_get(padapter, get_my_bssid(&pmlmeinfo->network), NULL)) {
-			RTW_INFO("SAE: PMKSA cache entry found\n");
-			padapter->securitypriv.auth_alg = WLAN_AUTH_OPEN;
-			goto no_external_auth;
-		}
-
+	if (extauth) {
 		RTW_PRINT("SAE: start external auth\n");
-		/*
-		 * The status that starts the association is this authentication's:
-		 * one taken before, for any BSS, is not acted on from here on.
-		 * Under the lock rtw_cfg80211_external_auth_status() looks at the
-		 * BSS and stores under: a status it has found to be for the join
-		 * before this one is in before the clearing, not behind it.
-		 */
-		_enter_critical_bh(&padapter->security_key_mutex, &irqL);
-		padapter->securitypriv.extauth_status = WLAN_STATUS_UNSPECIFIED_FAILURE;
-		_rtw_memset(padapter->securitypriv.extauth_bssid, 0, ETH_ALEN);
-		_exit_critical_bh(&padapter->security_key_mutex, &irqL);
 		rtw_cfg80211_external_auth_request(padapter, NULL);
 		return;
 	}
-no_external_auth:
+	if (sae)
+		RTW_INFO("SAE: PMKSA cache entry found\n");
 #endif /* CONFIG_IOCTL_CFG80211 */
 
 	issue_auth(padapter, NULL, 0);
@@ -11904,6 +11933,12 @@ void start_clnt_assoc(_adapter *padapter)
 
 	pmlmeinfo->state &= (~(WIFI_FW_AUTH_NULL | WIFI_FW_AUTH_STATE));
 	pmlmeinfo->state |= (WIFI_FW_AUTH_SUCCESS | WIFI_FW_ASSOC_STATE);
+
+	/* as in start_clnt_auth(): an aborted join sends no request (rtw_join_abort.h) */
+	if (rtw_join_aborted(pmlmeext->join_abort)) {
+		set_link_timer(pmlmeext, 1);
+		return;
+	}
 
 #ifdef CONFIG_RTW_80211R
 	if (rtw_ft_roam(padapter))
@@ -13666,10 +13701,18 @@ void link_timer_hdl(void *ctx)
 	if (rtw_sta_linking_test_force_fail())
 		RTW_INFO("rtw_sta_linking_test_force_fail\n");
 
-	if (pmlmeext->join_abort && pmlmeinfo->state != WIFI_FW_NULL_STATE) {
-		RTW_INFO(FUNC_ADPT_FMT" join abort\n", FUNC_ADPT_ARG(padapter));
-		pmlmeinfo->state = WIFI_FW_NULL_STATE;
-		report_join_res(padapter, -4, WLAN_STATUS_UNSPECIFIED_FAILURE);
+	/*
+	 * An aborted join goes no further: it ends here if it is under way, a
+	 * linked station or IBSS is no join, and the end is reported once
+	 * (rtw_join_abort.h).
+	 */
+	if (rtw_join_aborted(pmlmeext->join_abort)) {
+		if ((pmlmeinfo->state & WIFI_FW_LINKING_STATE) && !(pmlmeinfo->state & WIFI_FW_ASSOC_SUCCESS)) {
+			RTW_INFO(FUNC_ADPT_FMT" join abort\n", FUNC_ADPT_ARG(padapter));
+			pmlmeinfo->state = WIFI_FW_NULL_STATE;
+			if (rtw_join_abort_report(&pmlmeext->join_abort))
+				report_join_res(padapter, -4, WLAN_STATUS_UNSPECIFIED_FAILURE);
+		}
 		goto exit;
 	}
 
@@ -13680,7 +13723,12 @@ void link_timer_hdl(void *ctx)
 	} else if (pmlmeinfo->state & WIFI_FW_AUTH_STATE) {
 
 #ifdef CONFIG_IOCTL_CFG80211
-		if (rtw_sec_chk_auth_type(padapter, NL80211_AUTHTYPE_SAE))
+		/*
+		 * user space runs this authentication and the join timer ends it;
+		 * a join of an SAE connect that authenticates with Open System by
+		 * itself (a PMKSA for the BSS) is retried as any other
+		 */
+		if (padapter->securitypriv.extauth_asked)
 			return;
 #endif /* CONFIG_IOCTL_CFG80211 */
 

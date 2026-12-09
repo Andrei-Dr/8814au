@@ -825,6 +825,14 @@ struct mlme_priv {
 
 	_timer assoc_timer;
 	/*
+	 * assoc_timer is armed and has not run (rtw_join_abort.h): the arm
+	 * counted, and its delay, for an arm a cancel takes by accident
+	 * (rtw_join_timer_cancel()). Under lock.
+	 */
+	u8 join_answer_owed;
+	u32 assoc_timer_seq;
+	u32 assoc_timer_ms;
+	/*
 	 * Set under lock by a successful join while it cancels assoc_timer
 	 * outside the lock; rtw_join_timeout_handler() returns without
 	 * acting when it finds this set. Read and written under lock only.
@@ -1211,6 +1219,7 @@ u32 rtw_scan_abort_timeout(_adapter *adapter, u32 timeout_ms);
 void rtw_scan_abort_no_wait(_adapter *adapter);
 void rtw_scan_abort(_adapter *adapter);
 u32 rtw_join_abort_timeout(_adapter *adapter, u32 timeout_ms);
+bool rtw_join_call_off(_adapter *adapter, bool end_roam);
 
 void rtw_sec_pmksa_set(_adapter *adapter, const u8 *bssid, const u8 *pmkid);
 int rtw_sec_pmksa_del(_adapter *adapter, const u8 *bssid);
@@ -1233,6 +1242,11 @@ extern void rtw_update_registrypriv_dev_network(_adapter *adapter);
 extern void rtw_get_encrypt_decrypt_from_registrypriv(_adapter *adapter);
 
 extern void rtw_join_timeout_handler(void *ctx);
+void rtw_join_timer_set(_adapter *adapter, u32 ms);
+void rtw_join_timer_set_locking(_adapter *adapter, u32 ms);
+u32 rtw_join_timer_seq(_adapter *adapter);
+void rtw_join_timer_cancel(_adapter *adapter, u32 seq);
+void rtw_join_timer_stop(_adapter *adapter);
 extern void rtw_scan_timeout_handler(void *ctx);
 
 extern void rtw_dynamic_check_timer_handlder(void *ctx);

@@ -3,11 +3,13 @@
 #
 # Proof that the tests can fail: remove one rule at a time from a scratch
 # copy of the header, rebuild, and require the test run to fail (the
-# give-up sites the same way, below). A mutant that survives means that
-# rule is not tested; a pattern that no longer matches the source is an
-# error too, so this list cannot silently rot.
+# give-up sites the same way, below); remove one rule at a time from a
+# scratch copy of the driver source and require `make wiring` to fail on it.
+# A mutant that survives means that rule is not tested; a pattern that no
+# longer matches the source is an error too, so this list cannot silently rot.
 #
-# Each entry: name | perl substitution applied to the whole file.
+# Each entry: name | perl substitution applied to the whole file (a source
+# entry names the file between them).
 set -u
 cd "$(dirname "$0")" || exit 2
 inc=${INC:-../../include}
@@ -34,6 +36,36 @@ mutant() {
 		return
 	fi
 	if "$tmp/t" >"$tmp/run.log" 2>&1; then
+		echo "SURVIVED $name"
+		fail=$((fail + 1))
+	else
+		echo "killed   $name"
+	fi
+}
+
+# The tree the wiring checks read, copied once; each source mutant edits one
+# file of a fresh copy of it.
+src_tree() {
+	rm -rf "$tmp" && mkdir -p "$tmp/root" || exit 2
+	(cd ../.. && tar -cf - core os_dep include) | (cd "$tmp/root" && tar -xf -) || exit 2
+}
+
+src_wiring() {
+	make -s wiring CORE="$tmp/root/core" OSDEP="$tmp/root/os_dep/linux" INC="$tmp/root/include" \
+		>"$tmp/run.log" 2>&1
+}
+
+smutant() {
+	name=$1 src=$2 subst=$3
+	total=$((total + 1))
+	src_tree
+	perl -0pi -e "$subst" "$tmp/root/$src"
+	if cmp -s "../../$src" "$tmp/root/$src"; then
+		echo "STALE    $name: the pattern does not match $src"
+		fail=$((fail + 1))
+		return
+	fi
+	if src_wiring; then
 		echo "SURVIVED $name"
 		fail=$((fail + 1))
 	else
@@ -142,6 +174,52 @@ site_mutant "an IBSS join keeps the settings it wrote when its join cannot be st
 	's/(_FALSE\) \{\n\t\t\/\* no join will follow the settings written above: rtw_sec_epoch.h \*\/\n)\t\trtw_sec_assoc_abandoned\(padapter\);\n/$1/'
 site_mutant "an IBSS join gives its settings up after the join it started too (count kept)" \
 	's/(_FALSE\) \{\n\t\t\/\* no join will follow the settings written above: rtw_sec_epoch.h \*\/\n)\t\trtw_sec_assoc_abandoned\(padapter\);\n(\t\tret = -1;\n\t\tgoto cancel_ps_deny;\n\t\}\n)/$1$2\trtw_sec_assoc_abandoned(padapter);\n/'
+
+# The driver source. The unchanged copy must pass first: a harness that
+# fails by itself would report every mutant killed.
+src_tree
+if ! src_wiring; then
+	echo "the wiring checks fail on an unchanged copy of the tree (see $tmp/run.log)"
+	exit 2
+fi
+
+# calloff-sites: the join a request waits for is called off under the lock
+# the scan's end reads to_join under, wherever its settings are given up or
+# replaced.
+smutant "the join is called off before the lock is taken" core/rtw_mlme.c \
+	's/(bool rtw_join_call_off\([\s\S]*?)(\t_enter_critical_bh\(&pmlmepriv->lock, &irqL\);\n)([\s\S]*?)(\tpmlmepriv->to_join = _FALSE;\n)/$1$4$2$3/'
+smutant "the join is called off after the lock is dropped" core/rtw_mlme.c \
+	's/(bool rtw_join_call_off\([\s\S]*?)\tpmlmepriv->to_join = _FALSE;\n([\s\S]*?\t_exit_critical_bh\(&pmlmepriv->lock, &irqL\);\n)/$1$2\tpmlmepriv->to_join = _FALSE;\n/'
+smutant "calling the join off leaves it armed" core/rtw_mlme.c \
+	's/(bool rtw_join_call_off\([\s\S]*?)\tpmlmepriv->to_join = _FALSE;\n/$1/'
+smutant "the scan's end reads to_join without the lock" core/rtw_mlme.c \
+	's/(_cancel_timer_ex\(&pmlmepriv->scan_to_timer\);\n\n)\t_enter_critical_bh\(&pmlmepriv->lock, &irqL\);\n/$1/'
+smutant "settings given up leave their join armed" os_dep/linux/mlme_linux.c \
+	's/(void rtw_sec_assoc_abandoned\([\s\S]*?)\trtw_join_call_off\(adapter, false\);\n/$1/'
+smutant "settings given up call their join off only after the reset" os_dep/linux/mlme_linux.c \
+	's/(void rtw_sec_assoc_abandoned\([\s\S]*?)\trtw_join_call_off\(adapter, false\);\n\n([\s\S]*?\t_exit_critical_bh\(&adapter->security_key_mutex, &irqL\);\n)/$1$2\trtw_join_call_off(adapter, false);\n/'
+smutant "a connect leaves the earlier request's join armed" os_dep/linux/ioctl_cfg80211.c \
+	's/\trtw_join_call_off\(padapter, false\);\n(\tcalled_off = true;\n)/$1/'
+smutant "a connect calls the earlier join off after the old link's aborts" os_dep/linux/ioctl_cfg80211.c \
+	's/\trtw_join_call_off\(padapter, false\);\n\tcalled_off = true;\n([\s\S]*?\t\t_rtw_disconnect\(wiphy, ndev\);\n)/$1\trtw_join_call_off(padapter, false);\n\tcalled_off = true;\n/'
+smutant "a connect calls the earlier join off after its scan abort" os_dep/linux/ioctl_cfg80211.c \
+	's/\trtw_join_call_off\(padapter, false\);\n\tcalled_off = true;\n([\s\S]*?\trtw_mi_scan_abort\(padapter, _TRUE\);\n)/$1\trtw_join_call_off(padapter, false);\n\tcalled_off = true;\n/'
+smutant "a failed connect takes the old exit (only a held-back link end, never a roam)" os_dep/linux/ioctl_cfg80211.c \
+	's/\tif \(ret < 0 && called_off\) \{\n\t\tbool roam_ended = rtw_join_call_off\(padapter, true\);\n/\tif (ret < 0 && link_ended && rtw_to_roam(padapter) <= 0) {\n\t\tbool roam_ended = false;\n/'
+smutant "a failed connect leaves a driver roam going" os_dep/linux/ioctl_cfg80211.c \
+	's/roam_ended = rtw_join_call_off\(padapter, true\);/roam_ended = rtw_join_call_off(padapter, false);/'
+smutant "a failed connect reports no lost link for the roam it ended" os_dep/linux/ioctl_cfg80211.c \
+	's/if \(link_ended \|\| roam_ended\)/if (link_ended)/'
+smutant "a failed connect keeps the earlier request's connect_req" os_dep/linux/ioctl_cfg80211.c \
+	's/(\tif \(ret < 0 && called_off\) \{[\s\S]*?)\t\trtw_wdev_free_connect_req\(pwdev_priv\);\n/$1/'
+smutant "the disconnect ends the roam without the lock" os_dep/linux/ioctl_cfg80211.c \
+	's/(static int cfg80211_rtw_disconnect\([\s\S]*?)\trtw_join_call_off\(padapter, true\);/$1\trtw_set_to_roam(padapter, 0);/'
+smutant "the disconnect leaves a driver roam going" os_dep/linux/ioctl_cfg80211.c \
+	's/(static int cfg80211_rtw_disconnect\([\s\S]*?)\trtw_join_call_off\(padapter, true\);/$1\trtw_join_call_off(padapter, false);/'
+smutant "the disconnect clears to_join outside the lock as well" os_dep/linux/ioctl_cfg80211.c \
+	's/(static int cfg80211_rtw_disconnect\([\s\S]*?)(\trtw_join_call_off\(padapter, true\);)/$1\tpadapter->mlmepriv.to_join = _FALSE;\n$2/'
+smutant "leaving an IBSS ends the roam without the lock" os_dep/linux/ioctl_cfg80211.c \
+	's/(static int cfg80211_rtw_leave_ibss\([\s\S]*?)\trtw_join_call_off\(padapter, true\);/$1\trtw_set_to_roam(padapter, 0);/'
 
 echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"

@@ -67,8 +67,15 @@ chk_join() {
 }
 chk_join "$root/core/rtw_mlme.c" rtw_restruct_sec_ie
 chk_join "$root/core/rtw_mlme_ext.c" start_clnt_auth
-chk_join "$root/core/rtw_mlme_ext.c" OnAuthClient
 chk_join "$root/core/rtw_mlme_ext.c" _issue_assocreq
+# The authentication frames a join receives go by what start_clnt_auth()
+# decided from the join's copy (extauth_asked), not by another look.
+awk '
+	index($0, "unsigned int OnAuthClient(") == 1 { p = 1 }
+	p && /rtw_join_pmksa_get\(|rtw_sec_pmksa_cached\(|rtw_pmksa_find\(|rtw_pmksa_snap_get\(/ { bad = 1 }
+	p && /^}/ { exit }
+	END { exit bad }' "$root/core/rtw_mlme_ext.c" ||
+	no "OnAuthClient() looks at the PMKSA cache again instead of going by the join's decision (extauth_asked)"
 
 # 5. The unlocked lookup is gone.
 if grep -rnE 'rtw_cached_pmkid|SecIsInPMKIDList' "$root/core" "$root/os_dep" "$root/include" "$root/hal" >/dev/null 2>&1; then

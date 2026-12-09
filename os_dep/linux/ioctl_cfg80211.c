@@ -4827,7 +4827,7 @@ static int cfg80211_rtw_leave_ibss(struct wiphy *wiphy, struct net_device *ndev)
 
 	old_type = rtw_wdev->iftype;
 
-	rtw_set_to_roam(padapter, 0);
+	rtw_join_call_off(padapter, true);
 
 	if (check_fwstate(&padapter->mlmepriv, _FW_LINKED)) {
 		rtw_scan_abort(padapter);
@@ -4849,19 +4849,6 @@ leave_ibss:
 #endif
 
 	return 0;
-}
-
-bool rtw_cfg80211_is_connect_requested(_adapter *adapter)
-{
-	struct rtw_wdev_priv *pwdev_priv = adapter_wdev_data(adapter);
-	_irqL irqL;
-	bool requested;
-
-	_enter_critical_bh(&pwdev_priv->connect_req_lock, &irqL);
-	requested = pwdev_priv->connect_req ? 1 : 0;
-	_exit_critical_bh(&pwdev_priv->connect_req_lock, &irqL);
-
-	return requested;
 }
 
 static int _rtw_disconnect(struct wiphy *wiphy, struct net_device *ndev)
@@ -4945,6 +4932,7 @@ static int cfg80211_rtw_connect(struct wiphy *wiphy, struct net_device *ndev,
 	struct mlme_priv *pmlmepriv = &(padapter->mlmepriv);
 	bool link_ended = false;
 	bool sec_begun = false;
+	bool called_off = false;
 	_irqL irqL;
 
 #if (RTW_CFG80211_BLOCK_STA_DISCON_EVENT & RTW_CFG80211_BLOCK_DISCON_WHEN_CONNECT)
@@ -4966,6 +4954,15 @@ static int cfg80211_rtw_connect(struct wiphy *wiphy, struct net_device *ndev,
 		RTW_INFO("%s wdev_priv.block is set\n", __FUNCTION__);
 		goto exit;
 	}
+
+	/*
+	 * This request takes the place of any earlier one: the join that one
+	 * still waits for (its scan may outlive the abort below) is called
+	 * off before this one's settings are written, so it can never go out
+	 * on them, half written or given up (rtw_join_call_off()).
+	 */
+	rtw_join_call_off(padapter, false);
+	called_off = true;
 
 	if (check_fwstate(pmlmepriv, _FW_LINKED | _FW_UNDER_LINKING) == _TRUE) {
 
@@ -5200,14 +5197,21 @@ exit:
 #endif
 
 	/*
-	 * No join was started, so no result will follow. If the old link was
-	 * ended above with its disconnect event held back, cfg80211 still
-	 * believes in it: say so now. Not while the driver roams: the roam
-	 * reports for itself, and cfg80211 must still be connected for that.
+	 * No join was started, so no result will follow, and the earlier
+	 * request's join was called off above: cfg80211 forgets a connect
+	 * whose successor fails, so that request's stays unanswered, and
+	 * its connect_req goes (the join-abort wait would wait on it). A
+	 * driver roam has nothing left to join with: it ends here. If the
+	 * old link was ended above with its disconnect event held back, or a
+	 * roam was replacing it, cfg80211 still believes in it: say so now.
 	 */
-	if (ret < 0 && link_ended && rtw_to_roam(padapter) <= 0) {
+	if (ret < 0 && called_off) {
+		bool roam_ended = rtw_join_call_off(padapter, true);
+
 		_enter_critical_bh(&pwdev_priv->connect_req_lock, &irqL);
-		rtw_cfg80211_link_lost(padapter, false);
+		if (link_ended || roam_ended)
+			rtw_cfg80211_link_lost(padapter, false);
+		rtw_wdev_free_connect_req(pwdev_priv);
 		_exit_critical_bh(&pwdev_priv->connect_req_lock, &irqL);
 	}
 
@@ -5236,7 +5240,8 @@ static int cfg80211_rtw_disconnect(struct wiphy *wiphy, struct net_device *ndev,
 		rtw_wdev_set_not_indic_disco(adapter_wdev_data(padapter), 1);
 #endif
 
-	rtw_set_to_roam(padapter, 0);
+	/* the join of a connect not answered yet, and a driver roam: under the lock the scan's end reads them */
+	rtw_join_call_off(padapter, true);
 
 	/* if(check_fwstate(&padapter->mlmepriv, _FW_LINKED)) */
 	{
@@ -5407,7 +5412,8 @@ static void _rtw_set_pmksa(struct net_device *ndev,
 /*
  * The association of an SAE join, on the command thread, where the join's
  * end on a timeout runs too (rtw_mlmeext_end_timed_out_join()): it starts
- * only if the join is still in the authentication stage there, and is still
+ * only if the join is not aborted (the abort's timer ends it:
+ * rtw_join_abort.h), is still in the authentication stage there, and is still
  * the join to the BSS the status was reported for: a join to another BSS
  * that was queued ahead of this command is in its own authentication stage
  * by now.
@@ -5417,7 +5423,8 @@ static void rtw_cfg80211_sae_start_assoc(void *ctx)
 	_adapter *padapter = (_adapter *)ctx;
 	struct mlme_ext_info *pmlmeinfo = &padapter->mlmeextpriv.mlmext_info;
 
-	if (!rtw_sec_chk_auth_type(padapter, NL80211_AUTHTYPE_SAE)
+	if (rtw_join_aborted(padapter->mlmeextpriv.join_abort)
+		|| !padapter->securitypriv.extauth_asked
 		|| !check_fwstate(&padapter->mlmepriv, WIFI_UNDER_LINKING)
 		|| !(pmlmeinfo->state & WIFI_FW_AUTH_STATE)
 		|| !rtw_sae_status_for_request(padapter->securitypriv.extauth_bssid, get_my_bssid(&pmlmeinfo->network))) {
@@ -5445,7 +5452,7 @@ static void rtw_cfg80211_sae_assoc_when_done(_adapter *padapter)
 	struct security_priv *psecuritypriv = &padapter->securitypriv;
 	struct mlme_ext_info *pmlmeinfo = &padapter->mlmeextpriv.mlmext_info;
 
-	if (!rtw_sae_assoc_due(rtw_sec_chk_auth_type(padapter, NL80211_AUTHTYPE_SAE),
+	if (!rtw_sae_assoc_due(psecuritypriv->extauth_asked,
 			psecuritypriv->extauth_status,
 			check_fwstate(&padapter->mlmepriv, WIFI_UNDER_LINKING),
 			(pmlmeinfo->state & WIFI_FW_AUTH_STATE) != 0))
@@ -5464,7 +5471,8 @@ static void rtw_cfg80211_sae_assoc_when_done(_adapter *padapter)
  * failed, on the command thread, as its association is
  * (rtw_cfg80211_sae_start_assoc()): the join ends with the reported status
  * as its result, as one whose authentication the AP refused does, if it is
- * still in the authentication stage and still the join to the BSS the
+ * not aborted (the abort's timer ends it and reports that), still in the
+ * authentication stage and still the join to the BSS the
  * status was reported for. If the result cannot be queued the stage stays,
  * for the join timer to end (rtw_mlmeext_end_timed_out_join()).
  */
@@ -5475,7 +5483,8 @@ static void rtw_cfg80211_sae_end_join(void *ctx)
 	struct mlme_ext_info *pmlmeinfo = &padapter->mlmeextpriv.mlmext_info;
 	u16 status = psecuritypriv->extauth_status;
 
-	if (!rtw_sae_join_failed(rtw_sec_chk_auth_type(padapter, NL80211_AUTHTYPE_SAE),
+	if (rtw_join_aborted(padapter->mlmeextpriv.join_abort)
+		|| !rtw_sae_join_failed(psecuritypriv->extauth_asked,
 			status,
 			check_fwstate(&padapter->mlmepriv, WIFI_UNDER_LINKING),
 			(pmlmeinfo->state & WIFI_FW_AUTH_STATE) != 0)
@@ -5497,7 +5506,7 @@ static void rtw_cfg80211_sae_fail_when_done(_adapter *padapter, u16 status)
 {
 	struct mlme_ext_info *pmlmeinfo = &padapter->mlmeextpriv.mlmext_info;
 
-	if (!rtw_sae_join_failed(rtw_sec_chk_auth_type(padapter, NL80211_AUTHTYPE_SAE),
+	if (!rtw_sae_join_failed(padapter->securitypriv.extauth_asked,
 			status,
 			check_fwstate(&padapter->mlmepriv, WIFI_UNDER_LINKING),
 			(pmlmeinfo->state & WIFI_FW_AUTH_STATE) != 0))

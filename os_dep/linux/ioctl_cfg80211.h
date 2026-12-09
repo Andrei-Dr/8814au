@@ -258,7 +258,6 @@ struct rtw_external_auth_params {
 	bool has_pmkid;
 };
 
-bool rtw_cfg80211_is_connect_requested(_adapter *adapter);
 
 #if RTW_CFG80211_BLOCK_STA_DISCON_EVENT
 #define rtw_wdev_not_indic_disco(rtw_wdev_data) ((rtw_wdev_data)->not_indic_disco)

@@ -19,7 +19,7 @@ WARN := -Wall -Wextra -Werror -Wshadow
 CFLAGS := -std=gnu11 -O1 -g -fno-omit-frame-pointer $(WARN) $(SAN) -iquote $(INC)
 OUT := sec_epoch_test
 
-.PHONY: check wiring giveup-sites begin-sites mutants clean
+.PHONY: check wiring giveup-sites begin-sites calloff-sites mutants clean
 
 check: wiring $(OUT)
 	./$(OUT)
@@ -34,7 +34,7 @@ check: wiring $(OUT)
 # test reaches those functions, so a member that drops off the list, a new
 # option copied into the state without it, or a clear that does not use the
 # list fails here.
-wiring: $(OSDEP)/mlme_linux.c $(CORE)/rtw_ap.c $(INC)/rtw_security.h giveup-sites begin-sites
+wiring: $(OSDEP)/mlme_linux.c $(CORE)/rtw_ap.c $(INC)/rtw_security.h giveup-sites begin-sites calloff-sites
 	@n=0; for m in $$(awk '/^struct security_priv \{/ { p = 1 } \
 			p && /from registry_priv/ { sub(/;.*/, "", $$2); print $$2 } \
 			p && /^\};/ { exit }' $(INC)/rtw_security.h); do \
@@ -136,6 +136,59 @@ begin-sites: $(OSDEP)/ioctl_linux.c
 	     p && /^}/ { exit } \
 	     END { exit !(b && n >= 2 && !bad) }' $(OSDEP)/ioctl_linux.c || \
 		{ echo "begin-sites: rtw_set_encryption() writes an AP's default key settings without rtw_sec_next_setting() before them"; exit 1; }
+
+# The join a request waits for is called off where its settings are given up
+# and where a next request takes their place, under the lock the scan's end
+# reads to_join under (rtw_join_call_off()): a scan that outlived its abort
+# joined on the settings in place when it ended, the next request's half
+# written or, after a failed connect cleared them, none at all. The helper
+# clears to_join under pmlmepriv->lock; rtw_sec_assoc_abandoned() calls it
+# before it resets the state; a connect calls it before the scan and join
+# aborts of the old link's disconnect and of its own and, on an error
+# return, ends a driver roam and drops the earlier request's connect_req;
+# the disconnect and the IBSS leave clear to_join
+# through it, not unlocked; and the scan's end reads to_join with the lock
+# held. No host test reaches these kernel paths.
+calloff-sites: $(CORE)/rtw_mlme.c $(OSDEP)/mlme_linux.c $(OSDEP)/ioctl_cfg80211.c
+	@awk '/^bool rtw_join_call_off\(/ { p = 1 } \
+	     p && /_enter_critical_bh\(&pmlmepriv->lock, &irqL\);/ { h = 1 } \
+	     p && /_exit_critical_bh\(&pmlmepriv->lock, &irqL\);/ { h = 0 } \
+	     p && /pmlmepriv->to_join = _FALSE;/ { if (h) ok = 1; else bad = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !(ok && !bad) }' $(CORE)/rtw_mlme.c || \
+		{ echo "calloff-sites: rtw_join_call_off() does not clear to_join under pmlmepriv->lock"; exit 1; }
+	@awk '/^void rtw_surveydone_event_callback\(/ { p = 1 } \
+	     p && /_enter_critical_bh\(&pmlmepriv->lock, &irqL\);/ { h = 1 } \
+	     p && /_exit_critical_bh\(&pmlmepriv->lock, &irqL\);/ { h = 0 } \
+	     p && /if \(pmlmepriv->to_join == _TRUE\)/ { n++; if (!h) bad = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !(n == 1 && !bad) }' $(CORE)/rtw_mlme.c || \
+		{ echo "calloff-sites: rtw_surveydone_event_callback() reads to_join without pmlmepriv->lock"; exit 1; }
+	@awk '/^void rtw_sec_assoc_abandoned\(/ { p = 1 } \
+	     p && /^\trtw_join_call_off\(adapter, false\);$$/ { c = 1 } \
+	     p && /security_key_mutex/ { ok = c; exit } \
+	     END { exit !ok }' $(OSDEP)/mlme_linux.c || \
+		{ echo "calloff-sites: rtw_sec_assoc_abandoned() resets the settings without calling off the join that waited for them"; exit 1; }
+	@awk '/^static int cfg80211_rtw_connect\(/ { p = 1 } \
+	     p && /^\trtw_join_call_off\(padapter, false\);$$/ { c = 1 } \
+	     p && /^\t\t_rtw_disconnect\(wiphy, ndev\);$$/ { n++; d = c } \
+	     p && /^\trtw_mi_scan_abort\(padapter, _TRUE\);$$/ { a = c && n == 1 && d } \
+	     p && /^\tif \(ret < 0 && called_off\) \{$$/ { e = 1 } \
+	     p && e && /roam_ended = rtw_join_call_off\(padapter, true\);/ { r = 1 } \
+	     p && e && /if \(link_ended \|\| roam_ended\)/ { l = 1 } \
+	     p && e && /rtw_wdev_free_connect_req\(pwdev_priv\);/ { f = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !(a && r && l && f) }' $(OSDEP)/ioctl_cfg80211.c || \
+		{ echo "calloff-sites: cfg80211_rtw_connect() does not call off the earlier request's join before the old link's disconnect and its own aborts, or on an error return does not end a roam and drop that request"; exit 1; }
+	@for fn in cfg80211_rtw_disconnect cfg80211_rtw_leave_ibss; do \
+		awk -v fn="$$fn" 'index($$0, "static int " fn "(") == 1 { p = 1 } \
+		     p && /^\trtw_join_call_off\(padapter, true\);$$/ { ok = 1 } \
+		     p && /^}/ { exit } \
+		     END { exit !ok }' $(OSDEP)/ioctl_cfg80211.c || \
+			{ echo "calloff-sites: $$fn() does not call the join off under the lock (rtw_join_call_off())"; exit 1; }; \
+	done
+	@! grep -n 'rtw_set_to_roam(padapter, 0);\|to_join = ' $(OSDEP)/ioctl_cfg80211.c || \
+		{ echo "calloff-sites: ioctl_cfg80211.c clears to_join or a roam outside rtw_join_call_off()"; exit 1; }
 
 $(OUT): main.c $(INC)/rtw_sec_epoch.h
 	$(CC) $(CFLAGS) -o $@ main.c

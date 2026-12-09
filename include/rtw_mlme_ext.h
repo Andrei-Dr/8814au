@@ -17,6 +17,7 @@
 
 #include <rtw_sta_liveness.h>
 #include <rtw_join_width.h>
+#include <rtw_join_abort.h>
 
 
 /*	Commented by Albert 20101105
@@ -534,7 +535,7 @@ struct mlme_ext_priv {
 
 	systime last_scan_time;
 	u8	scan_abort;
-	u8 join_abort;
+	u8 join_abort;	/* the join issued before an abort is to end: rtw_join_abort.h */
 	/*
 	 * How wide the radio is tuned while a join waits for the first beacon
 	 * of its AP (rtw_join_width.h): written by the command thread when a
@@ -1097,10 +1098,18 @@ void reassoc_timer_hdl(_adapter *padapter);
 		_set_timer(&(mlmeext)->survey_timer, (ms)); \
 	} while (0)
 
+/*
+ * An arm of the join's timer that may come after an abort armed it to fire
+ * at once puts the abort's back (rtw_join_abort.h). The abort marks the join
+ * before it arms, and both arms take the timer's lock: an arm that comes
+ * after the abort's sees the mark, one that comes before is replaced.
+ */
 #define set_link_timer(mlmeext, ms) \
 	do { \
 		/*RTW_INFO("%s set_link_timer(%p, %d)\n", __FUNCTION__, (mlmeext), (ms));*/ \
 		_set_timer(&(mlmeext)->link_timer, (ms)); \
+		if (rtw_join_aborted((mlmeext)->join_abort)) \
+			_set_timer(&(mlmeext)->link_timer, 1); \
 	} while (0)
 
 bool rtw_is_cck_rate(u8 rate);

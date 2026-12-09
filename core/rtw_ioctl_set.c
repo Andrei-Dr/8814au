@@ -140,13 +140,15 @@ u8 rtw_do_join(_adapter *padapter)
 		select_ret = rtw_select_and_join_from_scanned_queue(pmlmepriv);
 		if (select_ret == _SUCCESS) {
 			pmlmepriv->to_join = _FALSE;
-			_set_timer(&pmlmepriv->assoc_timer, MAX_JOIN_TIMEOUT);
+			rtw_join_timer_set(padapter, MAX_JOIN_TIMEOUT);
 		} else {
 			if (check_fwstate(pmlmepriv, WIFI_ADHOC_STATE) == _TRUE) {
 				/* submit createbss_cmd to change to a ADHOC_MASTER */
 
 				/* pmlmepriv->lock has been acquired by caller... */
 				WLAN_BSSID_EX    *pdev_network = &(padapter->registrypriv.dev_network);
+				/* the mode to go back to if no IBSS is started */
+				sint fw_state = get_fwstate(pmlmepriv) & ~_FW_UNDER_LINKING;
 
 				/*pmlmepriv->fw_state = WIFI_ADHOC_MASTER_STATE;*/
 				init_fwstate(pmlmepriv, WIFI_ADHOC_MASTER_STATE);
@@ -160,8 +162,15 @@ u8 rtw_do_join(_adapter *padapter)
 
 				rtw_generate_random_ibss(pibss);
 
+				/*
+				 * No IBSS starts and no join follows: the request ends
+				 * here and leaves nothing behind, no master mode
+				 * without a BSS and no join for the next scan's end.
+				 */
 				if (rtw_create_ibss_cmd(padapter, 0) != _SUCCESS) {
-					ret =  _FALSE;
+					init_fwstate(pmlmepriv, fw_state);
+					pmlmepriv->to_join = _FALSE;
+					ret = _FAIL;
 					goto exit;
 				}
 

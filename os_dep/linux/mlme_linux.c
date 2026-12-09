@@ -294,11 +294,18 @@ void rtw_sec_join_by_user(_adapter *adapter)
  * an AP start) returns an error after it began to write, or the user takes
  * a connect back before its join: no join will follow. What it wrote goes
  * now, and a join asked for later with nothing written does not go out on
- * it. Nothing happens when no such settings wait. Any context.
+ * it. Nothing happens when no such settings wait. Any context but one
+ * holding pmlmepriv->lock.
+ *
+ * The join they waited for is called off first, whether or not they were
+ * written: a scan of an earlier request still running would join on what
+ * the reset leaves, no security at all (rtw_join_call_off()).
  */
 void rtw_sec_assoc_abandoned(_adapter *adapter)
 {
 	_irqL irqL;
+
+	rtw_join_call_off(adapter, false);
 
 	_enter_critical_bh(&adapter->security_key_mutex, &irqL);
 	if (rtw_sec_connect_abandoned(&adapter->sec_epoch))
