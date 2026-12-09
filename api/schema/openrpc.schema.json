@@ -80,6 +80,10 @@
                                    "up_ifaces": {"enum": ["monitors_only"]},
                                    "fixed_by": {"type": "string", "pattern": "^[a-z]+\\.[a-z_]+$"}}}
         },
+        "x-previous": {
+          "description": "a write op's `previous` (the state it replaced), as a JSON Schema; every write op has one (rule C3)",
+          "type": "object"
+        },
         "x-effects": {
           "description": "what the op changes besides the radio and the kernel: file = it creates the file its path param names. A dry run of such an op answers what it would write and runs nothing",
           "type": "array", "minItems": 1, "items": {"enum": ["file"]}

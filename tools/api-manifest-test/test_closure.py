@@ -39,7 +39,7 @@ def method(name, **kw):
          'x-transport': [{'kind': 'nl80211', 'cmd': 'NL80211_CMD_SET_INTERFACE', 'attrs': ['NL80211_ATTR_IFINDEX']}],
          'x-privilege': 'CAP_NET_ADMIN', 'x-safety': 'reversible', 'x-idempotent': True,
          'x-requires': [{'cmd': 'NL80211_CMD_SET_INTERFACE'}, {'iftype': 'monitor'}], 'x-since': '1.0',
-         'x-conformance': name.replace('.', '_')}
+         'x-conformance': name.replace('.', '_'), 'x-previous': {'type': 'object'}}
     m.update(kw)
     return m
 
@@ -139,6 +139,15 @@ class Closure(unittest.TestCase):
         self.assertTrue(any('x-effects file needs a path param' in x for x in e), e)
         m['params'].append({'name': 'path', 'required': True, 'schema': {'type': 'string'}})
         self.assertEqual(self.errs(cat={'openrpc': '1.3.2', 'methods': [m]}), [])
+
+    def test_a_write_op_declares_its_previous(self):
+        m = method('a.b')
+        del m['x-previous']
+        e = self.errs(cat={'openrpc': '1.3.2', 'methods': [m]})
+        self.assertTrue(any('a write op needs x-previous' in x for x in e), e)
+        r = method('a.c', **{'x-safety': 'read'})
+        e = self.errs(cat={'openrpc': '1.3.2', 'methods': [r]})
+        self.assertTrue(any('x-previous on a read op' in x for x in e), e)
 
     def test_duplicate_method(self):
         e = self.errs(cat={'openrpc': '1.3.2', 'methods': [method('a.b'), method('a.b')]})

@@ -155,6 +155,10 @@ def check(cat, mp, facts, names, pending, lock):
             errs.append('%s: x-preconditions need an ifname parameter (the interface whose state is checked)' % where)
         for pre in m.get('x-preconditions', []):
             _check_precondition(where, pre, cat, facts, names, mp, errs)
+        if m.get('x-safety', 'read') != 'read' and 'x-previous' not in m:
+            errs.append('%s: a write op needs x-previous (the shape of the state it replaced)' % where)
+        if m.get('x-safety') == 'read' and 'x-previous' in m:
+            errs.append('%s: x-previous on a read op' % where)
         if 'file' in m.get('x-effects', []) and 'path' not in params:
             errs.append('%s: x-effects file needs a path param (the file it creates)' % where)
         for group in m.get('x-params-any-of', []):

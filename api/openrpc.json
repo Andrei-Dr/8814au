@@ -287,6 +287,7 @@
       "x-idempotent": true,
       "x-requires": [],
       "x-since": "1.0",
+      "x-previous": {"type": "object", "required": ["up"], "additionalProperties": false, "properties": {"up": {"type": "boolean"}}},
       "x-conformance": "link_set_state"
     },
     {
@@ -306,6 +307,7 @@
       "x-idempotent": true,
       "x-requires": [{"cmd": "NL80211_CMD_SET_INTERFACE"}, {"iftype": "$param:iftype"}],
       "x-since": "1.0",
+      "x-previous": {"type": "object", "required": ["iftype"], "additionalProperties": false, "properties": {"iftype": {"type": ["string", "null"]}}},
       "x-conformance": "iface_set_type"
     },
     {
@@ -329,6 +331,7 @@
                      {"monitor_flag": "FCSFAIL", "when": {"param": "flags", "contains": "fcsfail"}},
                      {"monitor_flag": "FCSFAIL", "when": {"iface_role": "vif"}}],
       "x-since": "1.0",
+      "x-previous": {"type": "object", "required": ["flags"], "additionalProperties": false, "properties": {"flags": {"anyOf": [{"type": "array", "items": {"$ref": "#/components/schemas/MonitorFlag"}}, {"const": "unknown"}]}}},
       "x-conformance": "iface_set_monitor_flags"
     },
     {
@@ -356,6 +359,7 @@
                           {"up_ifaces": "monitors_only", "fixed_by": "link.set_state"}],
       "x-requires": [{"cmd": "NL80211_CMD_SET_CHANNEL"}, {"iftype": "monitor"}],
       "x-since": "1.0",
+      "x-previous": {"type": "object", "required": ["freq", "width", "center_freq1"], "additionalProperties": false, "properties": {"freq": {"type": ["integer", "null"]}, "width": {"type": ["integer", "string", "null"]}, "center_freq1": {"type": ["integer", "null"]}}},
       "x-conformance": "iface_set_channel"
     },
     {
@@ -378,6 +382,7 @@
       "x-requires": [{"cmd": "NL80211_CMD_NEW_INTERFACE"}, {"iftype": "monitor"},
                      {"monitor_flag": "FCSFAIL", "when": {"param": "flags", "contains": "fcsfail"}}],
       "x-since": "1.0",
+      "x-previous": {"type": "object", "required": ["exists"], "additionalProperties": false, "properties": {"exists": {"type": "boolean"}}},
       "x-conformance": "iface_add_monitor"
     },
     {
@@ -396,6 +401,7 @@
       "x-idempotent": true,
       "x-requires": [{"cmd": "NL80211_CMD_NEW_INTERFACE"}],
       "x-since": "1.0",
+      "x-previous": {"type": "object", "required": ["exists"], "additionalProperties": false, "properties": {"exists": {"type": "boolean"}}},
       "x-conformance": "iface_del"
     }
   ],

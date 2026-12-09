@@ -180,6 +180,10 @@ mutant "a param named like a call option" api/openrpc.json \
 	's/\{"name": "wait_ms"/{"name": "timeout_ms"/' \
 	'param timeout_ms is a call option'
 
+mutant "a write op loses the shape of its previous" api/openrpc.json \
+	's/ *"x-previous": \{"type": "object", "required": \["up"\][^\n]*\n//' \
+	'link.set_state: a write op needs x-previous'
+
 echo "$((total - fail)) of $total mutants killed$([ "$skipped" -gt 0 ] && echo ", $skipped skipped (Python < 3.11)")"
 rm -rf "$tmp"
 [ "$fail" -eq 0 ]
