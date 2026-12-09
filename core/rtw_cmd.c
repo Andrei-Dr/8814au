@@ -2566,6 +2566,45 @@ inline u8 rtw_set_country_cmd(_adapter *adapter, int flags, const char *country_
 	return _rtw_set_chplan_cmd(adapter, flags, RTW_CHPLAN_UNSPECIFIED, ent, swconfig);
 }
 
+/*
+ * The channel plan the user's regulatory hint asks for (rtw_regd_user.h). The
+ * command names no plan: set_chplan_hdl() takes the country the user asked
+ * for last when it runs. It is queued and never waited for: the callers are
+ * cfg80211's notifier, under RTNL, and the start of the command thread. With
+ * RTW_CMDF_DIRECTLY it is carried out here instead, which the notifier asks
+ * for only while there never was a command thread (rtw_regd_user_how()).
+ */
+u8 rtw_set_chplan_user_cmd(_adapter *adapter, int flags)
+{
+	struct SetChannelPlan_param *parm;
+	struct cmd_obj *cmdobj;
+	u8 res;
+
+	if (rtw_hal_is_disable_sw_channel_plan(adapter) == _TRUE)
+		return _FAIL;
+
+	parm = (struct SetChannelPlan_param *)rtw_zmalloc(sizeof(*parm));
+	if (parm == NULL)
+		return _FAIL;
+	parm->user_hint = 1;
+
+	if (flags & RTW_CMDF_DIRECTLY) {
+		res = set_chplan_hdl(adapter, (u8 *)parm) == H2C_SUCCESS ? _SUCCESS : _FAIL;
+		rtw_mfree((u8 *)parm, sizeof(*parm));
+		return res;
+	}
+
+	cmdobj = (struct cmd_obj *)rtw_zmalloc(sizeof(*cmdobj));
+	if (cmdobj == NULL) {
+		rtw_mfree((u8 *)parm, sizeof(*parm));
+		return _FAIL;
+	}
+	init_h2fwcmd_w_parm_no_rsp(cmdobj, parm, GEN_CMD_CODE(_SetChannelPlan));
+
+	/* frees the command when it does not take it */
+	return rtw_enqueue_cmd(&adapter->cmdpriv, cmdobj) == _SUCCESS ? _SUCCESS : _FAIL;
+}
+
 u8 rtw_led_blink_cmd(_adapter *padapter, void *pLed)
 {
 	struct	cmd_obj	*pcmdobj;

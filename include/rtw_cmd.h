@@ -965,6 +965,12 @@ struct SwitchBandwidth_parm {
 struct SetChannelPlan_param {
 	const struct country_chplan *country_ent;
 	u8 channel_plan;
+	/*
+	 * The plan is the one the user's regulatory hint asks for when the
+	 * command runs, not one named here (rtw_regd_user.h); the two fields
+	 * above are not used then.
+	 */
+	u8 user_hint;
 };
 
 /*H2C Handler index: 60 */
@@ -1114,6 +1120,7 @@ u8 rtw_periodic_tsf_update_end_cmd(_adapter *adapter);
 
 u8 rtw_set_chbw_cmd(_adapter *padapter, u8 ch, u8 bw, u8 ch_offset, u8 flags);
 
+u8 rtw_set_chplan_user_cmd(_adapter *adapter, int flags);
 u8 rtw_set_chplan_cmd(_adapter *adapter, int flags, u8 chplan, u8 swconfig);
 u8 rtw_set_country_cmd(_adapter *adapter, int flags, const char *country_code, u8 swconfig);
 

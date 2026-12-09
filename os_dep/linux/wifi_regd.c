@@ -19,6 +19,7 @@
 
 #include <rtw_wifi_regd.h>
 #include <rtw_chplan_rules.h>
+#include <rtw_regd_user.h>
 
 /*
  *Only these channels all allow active
@@ -394,6 +395,86 @@ static const struct ieee80211_regdomain *_rtw_regdomain_select(struct
 #endif
 }
 
+/*
+ * A regulatory hint of the user reaches the adapter's channel plan. The rules
+ * and the state are in rtw_regd_user.h: what a hint asks
+ * (rtw_regd_user_act()), whether a change is owed (rtw_regd_user_pending()),
+ * and how it is carried out (rtw_regd_user_how()).
+ *
+ * cfg80211 calls the notifier under RTNL: from its own work, from a netlink
+ * request, and for a new wiphy from wiphy_register(), with the last request
+ * there was. The plan is changed by the command thread, in step with its
+ * scans, as every other change of it, and nothing here waits for that
+ * thread: cfg80211 ops wait for it under RTNL (a mode change, a start of an
+ * AP), so RTNL comes before the command queue and the thread never takes
+ * RTNL; a wait from here could only add a stall to that order. The wiphy's
+ * channel flags and the TX power limits follow when the thread has applied
+ * the plan (set_chplan_hdl()), a moment after the hint returns.
+ */
+
+/*
+ * Carry out the change a hint is owed, if one is. Called by the notifier
+ * (@notifier, under RTNL) for every hint of the user, also one that asks
+ * nothing new, so that a change that could not be queued is tried again; and
+ * where the command thread starts, for a change that found it stopped or
+ * whose command it never ran.
+ *
+ * The caller's write comes first, a full barrier, then the reads: the
+ * notifier writes the country and reads the state of the thread, the start of
+ * the thread writes that state and reads the country, so at least one of two
+ * that cross sees the other, and a change is not left owed by both.
+ */
+static void rtw_regd_user_sync(_adapter *adapter, bool notifier)
+{
+	struct rf_ctl_t *rfctl = adapter_to_rfctl(adapter);
+	struct cmd_priv *cmdpriv = &GET_PRIMARY_ADAPTER(adapter)->cmdpriv;
+	enum rtw_regd_user_how how;
+	bool pending;
+
+	smp_mb();
+	pending = rtw_regd_user_pending(READ_ONCE(rfctl->regd_user), READ_ONCE(rfctl->regd_user_done));
+	how = rtw_regd_user_how(pending, ATOMIC_READ(&cmdpriv->cmdthd_running) == _TRUE, notifier,
+		READ_ONCE(rfctl->regd_cmdthd_seen) != 0, adapter_to_pwrctl(adapter)->bInSuspend == _TRUE);
+	if (how != RTW_REGD_USER_QUEUE && how != RTW_REGD_USER_HERE)
+		return;
+
+	if (rtw_set_chplan_user_cmd(adapter, how == RTW_REGD_USER_HERE ? RTW_CMDF_DIRECTLY : 0) != _SUCCESS)
+		RTW_WARN("%s: the channel plan the user's country asks for was not set; it stays owed\n", __func__);
+}
+
+/* the command thread has started (rtw_start_drv_threads()): from now on only it changes the plan for a hint */
+void rtw_regd_user_cmdthd_started(_adapter *adapter)
+{
+	WRITE_ONCE(adapter_to_rfctl(adapter)->regd_cmdthd_seen, 1);
+	rtw_regd_user_sync(adapter, false);
+}
+
+static void rtw_regd_follow_user(struct wiphy *wiphy, const char *alpha2)
+{
+	_adapter *adapter = wiphy_to_adapter(wiphy);
+	struct rf_ctl_t *rfctl = adapter_to_rfctl(adapter);
+	const struct country_chplan *ent = NULL;
+	enum rtw_regd_user_act act;
+	unsigned int user = rfctl->regd_user;
+
+	if (rtw_regd_alpha2_is_country(alpha2[0], alpha2[1]))
+		ent = rtw_get_chplan_from_country(alpha2);
+
+	act = rtw_regd_user_act(alpha2[0], alpha2[1], rtw_regd_user_hint != 0,
+		rtw_hal_is_disable_sw_channel_plan(adapter) == _TRUE, user, ent != NULL);
+	if (act != RTW_REGD_USER_KEEP) {
+		/* what the user asks for from now on; the command thread makes it so */
+		WRITE_ONCE(rfctl->regd_user, rtw_regd_user_next(act, alpha2[0], alpha2[1], user));
+		if (act == RTW_REGD_USER_RESTORE)
+			RTW_PRINT("%s: \"00\": back to the channel plan the adapter was loaded with (0x%02x)\n", __func__,
+				rfctl->init_chplan);
+		else
+			RTW_PRINT("%s: \"%c%c\": channel plan 0x%02x\n", __func__, ent->alpha2[0], ent->alpha2[1], ent->chplan);
+	}
+
+	rtw_regd_user_sync(adapter, true);
+}
+
 static void rtw_reg_notifier(struct wiphy *wiphy, struct regulatory_request *request)
 {
 	switch (request->initiator) {
@@ -406,7 +487,7 @@ static void rtw_reg_notifier(struct wiphy *wiphy, struct regulatory_request *req
 	case NL80211_REGDOM_SET_BY_USER:
 		RTW_INFO("%s: %s alpha2:%c%c\n", __func__, "NL80211_REGDOM_SET_BY_USER"
 			, request->alpha2[0], request->alpha2[1]);
-		rtw_set_country(wiphy_to_adapter(wiphy), request->alpha2);
+		rtw_regd_follow_user(wiphy, request->alpha2);
 		break;
 	case NL80211_REGDOM_SET_BY_COUNTRY_IE:
 		RTW_INFO("%s: %s\n", __func__, "NL80211_REGDOM_SET_BY_COUNTRY_IE");

@@ -19,6 +19,7 @@
 	#include <rtw_wifi_regd.h>
 #endif /* CONFIG_IOCTL_CFG80211 */
 #include <rtw_chplan_rules.h>
+#include <rtw_regd_user.h>
 #include <hal_data.h>
 
 
@@ -17305,23 +17306,53 @@ u8 set_chplan_hdl(_adapter *padapter, unsigned char *pbuf)
 {
 	struct SetChannelPlan_param *setChannelPlan_param;
 	struct rf_ctl_t *rfctl = adapter_to_rfctl(padapter);
+#if CONFIG_TXPWR_LIMIT
+	struct dvobj_priv *dvobj = adapter_to_dvobj(padapter);
+#endif
+	const struct country_chplan *country_ent;
+	unsigned int user = 0;
+	u8 chplan;
 	struct rtw_chset_gen *gen;
 
 	if (!pbuf)
 		return H2C_PARAMETERS_ERROR;
 
 	setChannelPlan_param = (struct SetChannelPlan_param *)pbuf;
+	country_ent = setChannelPlan_param->country_ent;
+	chplan = setChannelPlan_param->channel_plan;
 
-	if (!rtw_is_channel_plan_valid(setChannelPlan_param->channel_plan))
+	if (setChannelPlan_param->user_hint) {
+		/*
+		 * A hint of the user (rtw_regd_user.h): the plan of the
+		 * country the user asked for last, as of now and not as of
+		 * the time this was queued, or the plan the adapter was
+		 * loaded with when the user asks for none.
+		 */
+		user = READ_ONCE(rfctl->regd_user);
+		if (user) {
+			char alpha2[2];
+
+			rtw_regd_code_alpha2(user, alpha2);
+			country_ent = rtw_get_chplan_from_country(alpha2);
+			if (!country_ent)
+				return H2C_PARAMETERS_ERROR;
+			chplan = country_ent->chplan;
+		} else {
+			country_ent = rfctl->init_country_ent;
+			chplan = rfctl->init_chplan;
+		}
+	}
+
+	if (!rtw_is_channel_plan_valid(chplan))
 		return H2C_PARAMETERS_ERROR;
 
 	/* the next channel set is built aside, then copied in under its lock (drv_types.h) */
-	gen = rtw_rfctl_chset_build(padapter, setChannelPlan_param->channel_plan);
+	gen = rtw_rfctl_chset_build(padapter, chplan);
 	if (!gen)
 		return H2C_CMD_FAIL;
 
-	rfctl->country_ent = setChannelPlan_param->country_ent;
-	rfctl->ChannelPlan = setChannelPlan_param->channel_plan;
+	rfctl->country_ent = country_ent;
+	rfctl->ChannelPlan = chplan;
 
 	rtw_rfctl_chset_publish(rfctl, gen);
 #if CONFIG_TXPWR_LIMIT
@@ -17330,11 +17361,38 @@ u8 set_chplan_hdl(_adapter *padapter, unsigned char *pbuf)
 
 	rtw_hal_set_odm_var(padapter, HAL_ODM_REGULATION, NULL, _TRUE);
 
+#if CONFIG_TXPWR_LIMIT
+	/*
+	 * The regulatory domain of the TX power limits moved with the plan
+	 * (rtw_txpwr_init_regd()), and a limit is looked up when the power
+	 * indexes are written: they are written again for the channel the
+	 * chip is on, or the limits of the plan before would stay in the chip
+	 * until the next change of channel or bandwidth. Under the channel
+	 * lock, as every write of them (set_channel_bwmode(),
+	 * cfg80211_rtw_set_txpower(), rtw_update_tx_rate_bmp()); no caller
+	 * holds it, and nothing that holds it waits for the command thread.
+	 * A chip that is not up gets its indexes with its first channel.
+	 */
+	_enter_critical_mutex_lock(&dvobj->setch_mutex, NULL);
+	if (rtw_is_hw_init_completed(padapter))
+		rtw_hal_set_tx_power_level(padapter, GET_HAL_DATA(padapter)->current_channel);
+	_exit_critical_mutex(&dvobj->setch_mutex, NULL);
+#endif
+
+	/*
+	 * The user's country counts as in force when the channel set and the
+	 * power above follow it: stored behind them, for whoever reads it on
+	 * another CPU (rtw_regd_user_sync()).
+	 */
+	if (setChannelPlan_param->user_hint)
+		smp_store_release(&rfctl->regd_user_done, user);
+
 #ifdef CONFIG_IOCTL_CFG80211
 	/*
-	 * The wiphy's channel flags are cfg80211's, written under RTNL, and
-	 * this is the command thread, which never takes it (cfg80211 ops
-	 * wait for this thread under it): they follow from a work.
+	 * Last, the wiphy's channel flags. They are cfg80211's, written
+	 * under RTNL, and this is the command thread, which never takes it
+	 * (cfg80211 ops wait for this thread under it): they follow from a
+	 * work (os_dep/linux/wifi_regd.c).
 	 */
 	rtw_regd_flags_follow(rfctl);
 #endif

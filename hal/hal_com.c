@@ -455,6 +455,11 @@ done:
 
 	rfctl->country_ent = country_ent;
 	rfctl->ChannelPlan = chplan;
+	/* what a user regulatory hint of "00" brings back (rtw_regd_user.h) */
+	rfctl->init_country_ent = country_ent;
+	rfctl->init_chplan = chplan;
+	rfctl->regd_user = 0;
+	rfctl->regd_user_done = 0;
 	pHalData->bDisableSWChannelPlan = force_hw_chplan;
 }
 

@@ -28,6 +28,11 @@ enum country_code_type_t {
 	COUNTRY_CODE_MAX
 };
 
+/* the module parameter: a user regulatory hint selects the channel plan (os_intfs.c, rtw_regd_user.h) */
+extern int rtw_regd_user_hint;
+/* the command thread has started: a change a user hint is owed is queued to it (wifi_regd.c) */
+void rtw_regd_user_cmdthd_started(_adapter *adapter);
+
 void rtw_regd_apply_flags(struct wiphy *wiphy);
 /* the wiphy's channel flags follow a channel set the driver changed by itself (wifi_regd.c) */
 void rtw_regd_flags_init(struct rf_ctl_t *rfctl);

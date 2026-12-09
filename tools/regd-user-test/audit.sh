@@ -1,0 +1,362 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
+#
+# Fail when the places that let a user regulatory hint reach the channel plan
+# stop using the rules of include/rtw_regd_user.h, or start waiting under
+# RTNL (main.c tests the rules themselves):
+#   1. cfg80211's notifier hands a hint of the user, and no other request, to
+#      rtw_regd_follow_user(), and still rewrites the wiphy's channel flags
+#      from the plan for every request;
+#   2. rtw_regd_follow_user() decides by rtw_regd_user_act(), from the module
+#      parameter, the EEPROM's lock, the country the user asked for last and
+#      whether the driver has a plan for the country; it writes the country
+#      the user asks for by rtw_regd_user_next(), only for a hint that asks
+#      something new, and then lets rtw_regd_user_sync() carry it out, for
+#      every hint; it queues and changes nothing itself;
+#   3. rtw_regd_user_sync() asks rtw_regd_user_pending() and
+#      rtw_regd_user_how(), behind a full barrier, with the state of the
+#      command thread, its caller, whether the thread ever ran and whether
+#      the adapter is suspended; it queues the change without waiting and
+#      makes it itself only on the answer "here";
+#      on the way of a hint os_dep/linux/wifi_regd.c waits for nothing and
+#      takes no lock: no RTW_CMDF_WAIT_ACK, no wait for a completion, no
+#      mutex, and no rtnl_lock() or wait for a work but the two of the work
+#      that writes the wiphy's channel flags (tools/chplan-change-test);
+#   4. where the command thread starts (rtw_start_drv_threads(), right behind
+#      the wait for it), rtw_regd_user_cmdthd_started() records that it ran
+#      and asks rtw_regd_user_sync() as "not the notifier";
+#   5. the command (rtw_set_chplan_user_cmd()) names no plan, is never waited
+#      for, and is carried out in the caller only with RTW_CMDF_DIRECTLY;
+#   6. its handler (set_chplan_hdl()) takes the country the user asked for
+#      last when it runs, or the plan the adapter was loaded with; for every
+#      change of the plan it writes the TX power indexes of the current
+#      channel again, behind the new regulatory domain of the limits, under
+#      the channel lock and only on a chip that is up; it records the country
+#      as in force for the user behind that, with a release, and only for a
+#      hint's command; the wiphy's channel flags are scheduled last;
+#   7. the plan the adapter was loaded with is recorded where it is chosen
+#      (hal_com_config_channel_plan()), with no country of a hint; nothing
+#      else writes it or the two numbers of the state.
+#
+# Environment: ROOT (the driver source tree, default ../..), so that the
+# negative tests can run the audit on scratch trees.
+set -u
+LC_ALL=C
+export LC_ALL
+
+here=$(cd "$(dirname "$0")" && pwd) || exit 2
+
+audit() {
+	root=$1
+	bad=0
+	regd=$root/os_dep/linux/wifi_regd.c
+	halc=$root/hal/hal_com.c
+	cmd=$root/core/rtw_cmd.c
+	mlme=$root/core/rtw_mlme_ext.c
+	intfs=$root/os_dep/linux/os_intfs.c
+
+	# 1. the notifier
+	awk '/^static void rtw_reg_notifier\(struct wiphy \*wiphy, struct regulatory_request \*request\)$/ { p = 1; next }
+	     p && /^\tcase NL80211_REGDOM_SET_BY_USER:$/ { u = NR }
+	     p && /^\t\trtw_regd_follow_user\(wiphy, request->alpha2\);$/ { f = NR; nf++ }
+	     p && u && !b && NR > u && /^\t\tbreak;$/ { b = NR }
+	     p && /^\trtw_regd_apply_flags\(wiphy\);$/ { a = NR }
+	     p && /^\}/ { e = NR; exit }
+	     END { exit !(u && f > u && b == f + 1 && nf == 1 && a > b && e == a + 1) }' "$regd" || {
+		echo "wifi_regd.c: rtw_reg_notifier() must hand a hint of the user, and only that, to rtw_regd_follow_user(), and rewrite the channel flags last"
+		bad=1
+	}
+	n=$(awk '/rtw_regd_follow_user\(/ { n++ } END { print n + 0 }' "$regd")
+	[ "$n" = 2 ] || {
+		echo "wifi_regd.c: rtw_regd_follow_user() must be called from the notifier user case only ($n uses, want its definition and one call)"
+		bad=1
+	}
+
+	# 2. the hint
+	awk '/^static void rtw_regd_follow_user\(struct wiphy \*wiphy, const char \*alpha2\)$/ { p = 1; next }
+	     p && /^\tunsigned int user = rfctl->regd_user;$/ { u = NR }
+	     p && /^\tif \(rtw_regd_alpha2_is_country\(alpha2\[0\], alpha2\[1\]\)\)$/ { c = NR }
+	     p && /^\t\tent = rtw_get_chplan_from_country\(alpha2\);$/ { g = NR }
+	     p && /^\tact = rtw_regd_user_act\(alpha2\[0\], alpha2\[1\], rtw_regd_user_hint != 0,$/ { r = NR }
+	     p && /^\t\trtw_hal_is_disable_sw_channel_plan\(adapter\) == _TRUE, user, ent != NULL\);$/ { r2 = NR }
+	     p && /^\tif \(act != RTW_REGD_USER_KEEP\) \{$/ { k = NR }
+	     p && /^\t\tWRITE_ONCE\(rfctl->regd_user, rtw_regd_user_next\(act, alpha2\[0\], alpha2\[1\], user\)\);$/ { x = NR }
+	     p && /regd_user(_done)? *=[^=]|WRITE_ONCE\(rfctl->regd_user/ { w++ }
+	     p && /^\t\}$/ { kc = NR }
+	     p && /^\trtw_regd_user_sync\(adapter, true\);$/ { s = NR; ns++ }
+	     p && /rtw_set_chplan|rtw_set_country|set_chplan_hdl\(|RTW_CMDF_|cmdthd_running/ { cmds++ }
+	     p && /^\}/ { e = NR; exit }
+	     END { exit !(u && c > u && g == c + 1 && r > g && r2 == r + 1 && k == r2 + 1 && x > k && x < kc && w == 1 &&
+			  s > kc && ns == 1 && e == s + 1 && !cmds) }' "$regd" || {
+		echo "wifi_regd.c: rtw_regd_follow_user() must decide by rtw_regd_user_act(), write the country the user asks for by rtw_regd_user_next() only for a hint that asks something new, and leave the change to rtw_regd_user_sync(), for every hint"
+		bad=1
+	}
+
+	# 3. how a change that is owed is carried out
+	awk '/^static void rtw_regd_user_sync\(_adapter \*adapter, bool notifier\)$/ { p = 1; next }
+	     p && /^\tsmp_mb\(\);$/ { m = NR }
+	     p && /^\tpending = rtw_regd_user_pending\(READ_ONCE\(rfctl->regd_user\), READ_ONCE\(rfctl->regd_user_done\)\);$/ { q = NR }
+	     p && /^\thow = rtw_regd_user_how\(pending, ATOMIC_READ\(&cmdpriv->cmdthd_running\) == _TRUE, notifier,$/ { h = NR }
+	     p && /^\t\tREAD_ONCE\(rfctl->regd_cmdthd_seen\) != 0, adapter_to_pwrctl\(adapter\)->bInSuspend == _TRUE\);$/ { h2 = NR }
+	     p && /^\tif \(how != RTW_REGD_USER_QUEUE && how != RTW_REGD_USER_HERE\)$/ { g = NR }
+	     p && g && NR == g + 1 && /^\t\treturn;$/ { gr = NR }
+	     p && /^\tif \(rtw_set_chplan_user_cmd\(adapter, how == RTW_REGD_USER_HERE \? RTW_CMDF_DIRECTLY : 0\) != _SUCCESS\)$/ { c = NR }
+	     p && /rtw_set_chplan|set_chplan_hdl\(|rtw_set_country/ { nc++ }
+	     p && /regd_user(_done)? *=[^=]|WRITE_ONCE/ { w++ }
+	     p && /^\}/ { exit }
+	     END { exit !(m && q == m + 1 && h == q + 1 && h2 == h + 1 && g == h2 + 1 && gr && c > gr && nc == 1 && !w) }' "$regd" || {
+		echo "wifi_regd.c: rtw_regd_user_sync() must ask rtw_regd_user_pending() and rtw_regd_user_how() behind a full barrier, queue the change without waiting, make it itself only on the answer here, and write no state"
+		bad=1
+	}
+	n=$(grep -Ev '^[[:space:]]*(/\*|\*)' "$regd" | grep -Ec 'RTW_CMDF_WAIT_ACK|rtw_sctx_wait|wait_for_completion|rtnl_lock|rtnl_trylock|wiphy_lock|mutex_lock|_enter_critical_mutex|msleep|rtw_msleep_os|schedule_timeout|flush_work|cancel_work_sync|rtw_set_country\(|rtw_set_channel_plan\(|rtw_set_chplan_cmd\(')
+	[ "$n" = 2 ] || {
+		echo "wifi_regd.c: $n line(s) wait, sleep or take a lock, want 2 (the rtnl_lock() of the work that writes the wiphy's channel flags and the cancel_work_sync() of its stop): cfg80211 calls the notifier under RTNL, and ops wait for the command thread under it"
+		bad=1
+	}
+	n=$(grep -c 'rtw_regd_user_sync(' "$regd")
+	[ "$n" = 3 ] || {
+		echo "wifi_regd.c: rtw_regd_user_sync() must be called by the hint and by the start of the command thread only ($n uses, want its definition and two calls)"
+		bad=1
+	}
+
+	# 4. the start of the command thread
+	awk '/^void rtw_regd_user_cmdthd_started\(_adapter \*adapter\)$/ { p = 1; next }
+	     p && /^\tWRITE_ONCE\(adapter_to_rfctl\(adapter\)->regd_cmdthd_seen, 1\);$/ { s = NR }
+	     p && /^\trtw_regd_user_sync\(adapter, false\);$/ { y = NR }
+	     p && /^\}/ { e = NR; exit }
+	     END { exit !(s && y == s + 1 && e == y + 1) }' "$regd" || {
+		echo "wifi_regd.c: rtw_regd_user_cmdthd_started() must record that the command thread ran, then ask rtw_regd_user_sync() as not the notifier"
+		bad=1
+	}
+	awk '/^u32 rtw_start_drv_threads\(_adapter \*padapter\)$/ { p = 1; next }
+	     p && /_rtw_down_sema\(&padapter->cmdpriv\.start_cmdthread_sema\);/ { d = NR }
+	     p && /^#ifdef CONFIG_IOCTL_CFG80211$/ && d && NR == d + 1 { i = NR }
+	     p && /^\t\t\t\trtw_regd_user_cmdthd_started\(padapter\);$/ { c = NR; nc++ }
+	     p && /^\}/ { exit }
+	     END { exit !(d && i == d + 1 && c > i && c < i + 8 && nc == 1) }' "$intfs" || {
+		echo "os_intfs.c: rtw_start_drv_threads() must call rtw_regd_user_cmdthd_started() right behind its wait for the command thread"
+		bad=1
+	}
+	n=$(grep -rh 'rtw_regd_user_cmdthd_started(' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | grep -c .)
+	[ "$n" = 2 ] || {
+		echo "rtw_regd_user_cmdthd_started() must be called where the command thread starts only ($n uses in the sources, want its definition and one call)"
+		bad=1
+	}
+
+	# 5. the command
+	awk '/^u8 rtw_set_chplan_user_cmd\(_adapter \*adapter, int flags\)$/ { p = 1; next }
+	     p && /^\tparm->user_hint = 1;$/ { u = NR }
+	     p && /^\tif \(flags & RTW_CMDF_DIRECTLY\) \{$/ { d = NR }
+	     p && d && NR == d + 1 && /set_chplan_hdl\(adapter, \(u8 \*\)parm\)/ { h = NR }
+	     p && /set_chplan_hdl\(/ { nh++ }
+	     p && /init_h2fwcmd_w_parm_no_rsp\(cmdobj, parm, GEN_CMD_CODE\(_SetChannelPlan\)\);/ { i = NR }
+	     p && /rtw_enqueue_cmd\(&adapter->cmdpriv, cmdobj\)/ { q = NR }
+	     p && /RTW_CMDF_WAIT_ACK|sctx|parm->channel_plan|parm->country_ent/ { x++ }
+	     p && /^\}/ { exit }
+	     END { exit !(u && d > u && h && nh == 1 && i > h && q > i && !x) }' "$cmd" || {
+		echo "rtw_cmd.c: rtw_set_chplan_user_cmd() must queue a command that names no plan, never wait for it, and carry it out itself only with RTW_CMDF_DIRECTLY"
+		bad=1
+	}
+
+	# 6. the handler
+	awk '/^u8 set_chplan_hdl\(_adapter \*padapter, unsigned char \*pbuf\)$/ { p = 1; next }
+	     p && /^\tif \(setChannelPlan_param->user_hint\) \{$/ { u = NR }
+	     p && /^\t\tuser = READ_ONCE\(rfctl->regd_user\);$/ { r = NR }
+	     p && /^\t\t\trtw_regd_code_alpha2\(user, alpha2\);$/ { a = NR }
+	     p && /^\t\t\tcountry_ent = rtw_get_chplan_from_country\(alpha2\);$/ { g = NR }
+	     p && /^\t\t\tcountry_ent = rfctl->init_country_ent;$/ { i1 = NR }
+	     p && /^\t\t\tchplan = rfctl->init_chplan;$/ { i2 = NR }
+	     p && /^\trfctl->country_ent = country_ent;$/ { s1 = NR }
+	     p && /^\trfctl->ChannelPlan = chplan;$/ { s2 = NR }
+	     p && /^\trtw_txpwr_init_regd\(rfctl\);$/ { t = NR }
+	     p && /^\t_enter_critical_mutex_lock\(&dvobj->setch_mutex, NULL\);$/ { l = NR }
+	     p && /^\tif \(rtw_is_hw_init_completed\(padapter\)\)$/ { hw = NR }
+	     p && /^\t\trtw_hal_set_tx_power_level\(padapter, GET_HAL_DATA\(padapter\)->current_channel\);$/ { pw = NR }
+	     p && /rtw_hal_set_tx_power_level\(/ { npw++ }
+	     p && /^\t_exit_critical_mutex\(&dvobj->setch_mutex, NULL\);$/ { ul = NR }
+	     p && /^\tif \(setChannelPlan_param->user_hint\)$/ { d = NR }
+	     p && /^\t\tsmp_store_release\(&rfctl->regd_user_done, user\);$/ { w = NR }
+	     p && /regd_user_done/ { nd++ }
+	     p && /^\trtw_regd_flags_follow\(rfctl\);$/ { ff = NR }
+	     p && /^\treturn\tH2C_SUCCESS;$/ { ok = NR }
+	     p && /^\}/ { exit }
+	     END { exit !(u && r > u && a > r && g == a + 1 && i1 > g && i2 == i1 + 1 && s1 > i2 && s2 == s1 + 1 && t > s2 &&
+			  l > t && hw == l + 1 && pw == hw + 1 && ul == pw + 1 && npw == 1 &&
+			  d > ul && w == d + 1 && nd == 1 && ff > w && ok > ff) }' "$mlme" || {
+		echo "rtw_mlme_ext.c: set_chplan_hdl() must take the country of a hint as of its run (or the loaded plan), write the TX power indexes of the current channel again behind rtw_txpwr_init_regd() under the channel lock on a chip that is up, record the country for a hint behind that with a release, and schedule the wiphy's channel flags last"
+		bad=1
+	}
+
+	# 7. the plan the adapter was loaded with, and the writers of the state
+	awk '/^void hal_com_config_channel_plan\($/ { p = 1 }
+	     p && /^\trfctl->country_ent = country_ent;$/ { a = NR }
+	     p && /^\trfctl->ChannelPlan = chplan;$/ { b = NR }
+	     p && /^\trfctl->init_country_ent = country_ent;$/ { c = NR }
+	     p && /^\trfctl->init_chplan = chplan;$/ { d = NR }
+	     p && /^\trfctl->regd_user = 0;$/ { e = NR }
+	     p && /^\trfctl->regd_user_done = 0;$/ { f = NR }
+	     p && /^\}/ { exit }
+	     END { exit !(a && b == a + 1 && c > b && d == c + 1 && e == d + 1 && f == e + 1) }' "$halc" || {
+		echo "hal_com.c: hal_com_config_channel_plan() must record the plan it chooses as the one a hint of \"00\" brings back, with no country of a hint asked for or in force"
+		bad=1
+	}
+	n=$(grep -rhE '(init_country_ent|init_chplan)[[:space:]]*=[^=]' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | grep -Evc '^[[:space:]]*(/\*|\*)')
+	[ "$n" = 2 ] || {
+		echo "the plan the adapter was loaded with is written in $n places, want 2 (both in hal_com_config_channel_plan())"
+		bad=1
+	}
+	n=$(grep -rhE '(regd_user(_done)?[[:space:]]*=[^=]|WRITE_ONCE\([^,]*regd_user(_done)?,|smp_store_release\(&[^,]*regd_user(_done)?,)' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | grep -Evc '^[[:space:]]*(/\*|\*)|unsigned int user = rfctl->regd_user;|user = READ_ONCE\(rfctl->regd_user\);')
+	[ "$n" = 4 ] || {
+		echo "the state of the user hints is written in $n places, want 4 (both numbers in hal_com_config_channel_plan(), the country asked for in rtw_regd_follow_user(), the country in force in set_chplan_hdl())"
+		bad=1
+	}
+	n=$(grep -rhE 'regd_cmdthd_seen' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | grep -Evc '^[[:space:]]*(/\*|\*)')
+	[ "$n" = 2 ] || {
+		echo "regd_cmdthd_seen is used in $n places, want 2 (set where the command thread starts, read by rtw_regd_user_sync())"
+		bad=1
+	}
+
+	# 8. the module parameter takes 0 or 1
+	awk '/^static int rtw_regd_user_hint_set\(const char \*val, const struct kernel_param \*kp\)$/ { p = 1; next }
+	     p && /^\tif \(!rtw_regd_user_hint_valid\(v\)\)$/ { c = NR }
+	     p && c && NR == c + 1 && /^\t\treturn -EINVAL;$/ { r = NR }
+	     p && /^\tWRITE_ONCE\(\*\(int \*\)kp->arg, \(int\)v\);$/ { w = NR }
+	     p && /^\}/ { exit }
+	     END { exit !(c && r && w > r) }' "$intfs" || {
+		echo "os_intfs.c: a write of rtw_regd_user_hint must be refused unless rtw_regd_user_hint_valid() takes the value, before anything is stored"
+		bad=1
+	}
+	n=$(grep -c '^module_param_cb(rtw_regd_user_hint, &rtw_regd_user_hint_ops, &rtw_regd_user_hint, 0644);$' "$intfs")
+	n2=$(grep -c '^	\.set = rtw_regd_user_hint_set,$' "$intfs")
+	[ "$n" = 1 ] && [ "$n2" = 1 ] || {
+		echo "os_intfs.c: rtw_regd_user_hint must be a parameter whose writes go through rtw_regd_user_hint_set() ($n declarations, $n2 setters, want 1 each)"
+		bad=1
+	}
+
+	# 9. the plan's own fields have two writers each: the choice at load time and the handler of a change
+	n=$(grep -rhE 'rfctl->(ChannelPlan|country_ent)[[:space:]]*=[^=]' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | grep -Evc '^[[:space:]]*(/\*|\*)')
+	[ "$n" = 4 ] || {
+		echo "the channel plan and its country are written in $n places, want 4 (both in hal_com_config_channel_plan() and in set_chplan_hdl()): a third writer would leave what a hint of 00 brings back, and what ethtool -S reports, behind"
+		bad=1
+	}
+
+	return $bad
+}
+
+# Negative tests: each plants one defect in a scratch tree; the audit must fail.
+selftest() {
+	tmp=$here/audit.tmp
+	fail=0 total=0
+	files="os_dep/linux/wifi_regd.c hal/hal_com.c core/rtw_cmd.c core/rtw_mlme_ext.c os_dep/linux/os_intfs.c"
+
+	fresh() {
+		rm -rf "$tmp" && mkdir -p "$tmp/os_dep/linux" "$tmp/hal" "$tmp/core" || exit 2
+		for f in $files; do
+			cp "$here/../../$f" "$tmp/$f" || exit 2
+		done
+	}
+
+	neg() { # neg <name> <file> <perl substitution over the whole file>
+		total=$((total + 1))
+		fresh
+		perl -0pi -e "$3" "$tmp/$2"
+		if cmp -s "$here/../../$2" "$tmp/$2"; then
+			echo "STALE    $1: the pattern does not match $2"
+			fail=$((fail + 1))
+		elif audit "$tmp" >/dev/null 2>&1; then
+			echo "MISSED   $1"
+			fail=$((fail + 1))
+		else
+			echo "caught   $1"
+		fi
+	}
+
+	fresh
+	audit "$tmp" >/dev/null 2>&1 || { echo "the audit fails on an unchanged scratch tree"; rm -rf "$tmp"; exit 2; }
+
+	r=os_dep/linux/wifi_regd.c
+	neg "a hint of the user is dropped again" $r 's/\t\trtw_regd_follow_user\(wiphy, request->alpha2\);\n//'
+	neg "a hint goes to the vendor set-country, which waits for the command thread" $r 's/\t\trtw_regd_follow_user\(wiphy, request->alpha2\);/\t\trtw_set_country(wiphy_to_adapter(wiphy), request->alpha2);/'
+	neg "the core requests change the plan too" $r 's/(\t\tRTW_INFO\("%s: %s\\n", __func__, "NL80211_REGDOM_SET_BY_CORE"\);\n)/$1\t\trtw_regd_follow_user(wiphy, request->alpha2);\n/'
+	neg "the notifier no longer rewrites the channel flags" $r 's/\n\trtw_regd_apply_flags\(wiphy\);\n\}\n\n#if \(LINUX_VERSION_CODE < KERNEL_VERSION\(3, 9, 0\)\)/\n}\n\n#if (LINUX_VERSION_CODE < KERNEL_VERSION(3, 9, 0))/'
+	neg "the module parameter is not asked" $r 's/rtw_regd_user_hint != 0,/true,/'
+	neg "the EEPROM lock is not asked" $r 's/rtw_hal_is_disable_sw_channel_plan\(adapter\) == _TRUE, user, ent != NULL\);/false, user, ent != NULL);/'
+	neg "the country the user asked for last is not asked" $r 's/== _TRUE, user, ent != NULL\);/== _TRUE, 0, ent != NULL);/'
+	neg "a country without a plan counts as known" $r 's/== _TRUE, user, ent != NULL\);/== _TRUE, user, true);/'
+	neg "the country the user asks for is not recorded" $r 's/\t\tWRITE_ONCE\(rfctl->regd_user, rtw_regd_user_next\(act, alpha2\[0\], alpha2\[1\], user\)\);\n//'
+	neg "the country the user asks for is recorded without the rule" $r 's/WRITE_ONCE\(rfctl->regd_user, rtw_regd_user_next\(act, alpha2\[0\], alpha2\[1\], user\)\);/WRITE_ONCE(rfctl->regd_user, rtw_regd_alpha2_code(alpha2[0], alpha2[1]));/'
+	neg "the country is recorded for a hint that asks nothing" $r 's/\tif \(act != RTW_REGD_USER_KEEP\) \{\n/\t{\n/'
+	neg "the country is recorded behind the change, where a command that ran already would miss it" $r 's/(\t\tWRITE_ONCE\(rfctl->regd_user, rtw_regd_user_next\(act, alpha2\[0\], alpha2\[1\], user\)\);\n)(.*?)(\trtw_regd_user_sync\(adapter, true\);\n)/$2$3\tif (act != RTW_REGD_USER_KEEP)\n$1/s'
+	neg "the hint records the country as in force itself" $r 's/(\t\tWRITE_ONCE\(rfctl->regd_user, rtw_regd_user_next\(act, alpha2\[0\], alpha2\[1\], user\)\);\n)/$1\t\trfctl->regd_user_done = rfctl->regd_user;\n/'
+	neg "a hint that asks nothing new no longer tries a change that is owed" $r 's/\n\trtw_regd_user_sync\(adapter, true\);\n\}/\n\tif (act != RTW_REGD_USER_KEEP)\n\t\trtw_regd_user_sync(adapter, true);\n}/'
+	neg "the hint queues the plan itself, with a wait" $r 's/(\n\trtw_regd_user_sync\(adapter, true\);\n\})/\n\trtw_set_chplan_cmd(adapter, RTW_CMDF_WAIT_ACK, rfctl->init_chplan, 1);$1/'
+	neg "the hint counts as the start of the thread" $r 's/\trtw_regd_user_sync\(adapter, true\);/\trtw_regd_user_sync(adapter, false);/'
+	neg "the change is waited for under RTNL" $r 's/how == RTW_REGD_USER_HERE \? RTW_CMDF_DIRECTLY : 0\)/how == RTW_REGD_USER_HERE ? RTW_CMDF_DIRECTLY : RTW_CMDF_WAIT_ACK)/'
+	neg "the change is always made in the caller, across a scan" $r 's/how == RTW_REGD_USER_HERE \? RTW_CMDF_DIRECTLY : 0\)/RTW_CMDF_DIRECTLY)/'
+	neg "a change that is to wait is made in the caller" $r 's/\tif \(how != RTW_REGD_USER_QUEUE && how != RTW_REGD_USER_HERE\)\n\t\treturn;\n/\tif (how == RTW_REGD_USER_NOTHING)\n\t\treturn;\n/'
+	neg "the state of the thread is read ahead of the barrier" $r 's/\tsmp_mb\(\);\n(\tpending = [^\n]*\n\thow = [^\n]*\n[^\n]*\n)/$1\tsmp_mb();\n/'
+	neg "no barrier between the write and the reads" $r 's/\tsmp_mb\(\);\n//'
+	neg "whether the thread ever ran is not asked" $r 's/READ_ONCE\(rfctl->regd_cmdthd_seen\) != 0, adapter_to_pwrctl/false, adapter_to_pwrctl/'
+	neg "the suspend is not asked" $r 's/adapter_to_pwrctl\(adapter\)->bInSuspend == _TRUE\);/false);/'
+	neg "the caller is not asked" $r 's/== _TRUE, notifier,\n/== _TRUE, true,\n/'
+	neg "the notifier takes RTNL again" $r 's/(\tif \(act != RTW_REGD_USER_KEEP\) \{\n)/\trtnl_lock();\n$1/'
+	neg "the notifier sleeps until the plan is applied" $r 's/(\n\trtw_regd_user_sync\(adapter, true\);\n\})/$1\n\nstatic void wait_a_bit(void)\n{\n\trtw_msleep_os(100);\n}/'
+	neg "the start of the thread does not record that it ran" $r 's/\tWRITE_ONCE\(adapter_to_rfctl\(adapter\)->regd_cmdthd_seen, 1\);\n//'
+	neg "the start of the thread counts as the notifier" $r 's/\trtw_regd_user_sync\(adapter, false\);/\trtw_regd_user_sync(adapter, true);/'
+	neg "the start of the thread asks before it records that the thread ran" $r 's/(\tWRITE_ONCE\(adapter_to_rfctl\(adapter\)->regd_cmdthd_seen, 1\);\n)(\trtw_regd_user_sync\(adapter, false\);\n)/$2$1/'
+
+	i=os_dep/linux/os_intfs.c
+	neg "the start of the command thread queues nothing that is owed" $i 's/#ifdef CONFIG_IOCTL_CFG80211\n(\t\t\t\t\/\*\n(\t\t\t\t \*[^\n]*\n)+)\t\t\t\trtw_regd_user_cmdthd_started\(padapter\);\n#endif\n//'
+	neg "what is owed is queued before the thread runs" $i 's/(\t\t\telse \{\n)(\t\t\t\t_rtw_down_sema\(&padapter->cmdpriv\.start_cmdthread_sema\);[^\n]*\n)(#ifdef CONFIG_IOCTL_CFG80211\n(?:\t\t\t\t[^\n]*\n)+#endif\n)/$1$3$2/'
+
+	c=core/rtw_cmd.c
+	neg "the command of a hint names a plan" $c 's/\tparm->user_hint = 1;\n/\tparm->channel_plan = adapter_to_rfctl(adapter)->init_chplan;\n/'
+	neg "the command of a hint is waited for" $c 's/(\tinit_h2fwcmd_w_parm_no_rsp\(cmdobj, parm, GEN_CMD_CODE\(_SetChannelPlan\)\);\n)(\n\t\/\* frees the command when it does not take it \*\/)/$1\tif (flags \& RTW_CMDF_WAIT_ACK)\n\t\tcmdobj->sctx = NULL;\n$2/'
+	neg "the command of a hint is always carried out in the caller" $c 's/(u8 rtw_set_chplan_user_cmd\(_adapter \*adapter, int flags\)\n.*?)\tif \(flags & RTW_CMDF_DIRECTLY\) \{/$1\tif (1) {/s'
+
+	m=core/rtw_mlme_ext.c
+	neg "the handler takes the country as of the time the command was queued" $m 's/\t\tuser = READ_ONCE\(rfctl->regd_user\);\n/\t\tuser = setChannelPlan_param->channel_plan;\n/'
+	neg "no country asked for brings back no plan" $m 's/\t\t\tcountry_ent = rfctl->init_country_ent;\n\t\t\tchplan = rfctl->init_chplan;\n//'
+	neg "the loaded plan comes back without its country" $m 's/\t\t\tcountry_ent = rfctl->init_country_ent;\n//'
+	neg "the TX power is not written again with the plan" $m 's/\t_enter_critical_mutex_lock\(&dvobj->setch_mutex, NULL\);\n\tif \(rtw_is_hw_init_completed\(padapter\)\)\n\t\trtw_hal_set_tx_power_level\(padapter, GET_HAL_DATA\(padapter\)->current_channel\);\n\t_exit_critical_mutex\(&dvobj->setch_mutex, NULL\);\n//'
+	neg "the TX power is written outside the channel lock" $m 's/\t_enter_critical_mutex_lock\(&dvobj->setch_mutex, NULL\);\n(\tif \(rtw_is_hw_init_completed\(padapter\)\)\n\t\trtw_hal_set_tx_power_level\(padapter, GET_HAL_DATA\(padapter\)->current_channel\);\n)\t_exit_critical_mutex\(&dvobj->setch_mutex, NULL\);\n/$1/'
+	neg "the TX power is written to a chip that is not up" $m 's/\tif \(rtw_is_hw_init_completed\(padapter\)\)\n(\t\trtw_hal_set_tx_power_level\(padapter, GET_HAL_DATA\(padapter\)->current_channel\);\n)/$1/'
+	neg "the TX power is written ahead of the new domain of the limits" $m 's/(#if CONFIG_TXPWR_LIMIT\n\trtw_txpwr_init_regd\(rfctl\);\n#endif\n)(.*?)(\t_enter_critical_mutex_lock\(&dvobj->setch_mutex, NULL\);\n\tif \(rtw_is_hw_init_completed\(padapter\)\)\n\t\trtw_hal_set_tx_power_level\(padapter, GET_HAL_DATA\(padapter\)->current_channel\);\n\t_exit_critical_mutex\(&dvobj->setch_mutex, NULL\);\n)/$3$1$2/s'
+	neg "the TX power is written for another channel than the chip is on" $m 's/rtw_hal_set_tx_power_level\(padapter, GET_HAL_DATA\(padapter\)->current_channel\);/rtw_hal_set_tx_power_level(padapter, padapter->mlmeextpriv.cur_channel);/'
+	neg "the country is not recorded as in force" $m 's/\tif \(setChannelPlan_param->user_hint\)\n\t\tsmp_store_release\(&rfctl->regd_user_done, user\);\n//'
+	neg "a plan set through another interface of the driver counts as the user country" $m 's/\tif \(setChannelPlan_param->user_hint\)\n(\t\tsmp_store_release\(&rfctl->regd_user_done, user\);\n)/$1/'
+	neg "the country is recorded as in force before the plan is" $m 's/(\tif \(!rtw_is_channel_plan_valid\(chplan\)\)\n\t\treturn H2C_PARAMETERS_ERROR;\n)(.*?)(\tif \(setChannelPlan_param->user_hint\)\n\t\tsmp_store_release\(&rfctl->regd_user_done, user\);\n)/$3$1$2/s'
+	neg "the country is recorded as in force with a plain store" $m 's/smp_store_release\(&rfctl->regd_user_done, user\);/WRITE_ONCE(rfctl->regd_user_done, user);/'
+	neg "the wiphy's channel flags are scheduled before the power is written" $m 's/(\t_enter_critical_mutex_lock\(&dvobj->setch_mutex, NULL\);\n)(.*?)\trtw_regd_flags_follow\(rfctl\);\n/\trtw_regd_flags_follow(rfctl);\n$1$2/s'
+	neg "the country in force is the one asked for when it is recorded, not the one applied" $m 's/\t\tsmp_store_release\(&rfctl->regd_user_done, user\);/\t\tsmp_store_release(&rfctl->regd_user_done, READ_ONCE(rfctl->regd_user));/'
+
+	neg "the parameter takes any number" $i 's/\tif \(!rtw_regd_user_hint_valid\(v\)\)\n\t\treturn -EINVAL;\n//'
+	neg "a value that is refused is stored first" $i 's/(\tif \(!rtw_regd_user_hint_valid\(v\)\)\n\t\treturn -EINVAL;\n)(\tWRITE_ONCE\(\*\(int \*\)kp->arg, \(int\)v\);\n)/$2$1/'
+	neg "the parameter is a plain int again, which takes any number" $i 's/module_param_cb\(rtw_regd_user_hint, &rtw_regd_user_hint_ops, &rtw_regd_user_hint, 0644\);/module_param(rtw_regd_user_hint, int, 0644);/'
+
+	h=hal/hal_com.c
+	neg "the channel plan is written by a third place" $h 's/(\tpHalData->bDisableSWChannelPlan = force_hw_chplan;\n\}\n)/$1\nstatic void elsewhere(struct rf_ctl_t *rfctl)\n{\n\trfctl->ChannelPlan = 0x7f;\n}\n/'
+	neg "the plan the adapter was loaded with is not recorded" $h 's/\trfctl->init_country_ent = country_ent;\n\trfctl->init_chplan = chplan;\n//'
+	neg "the loaded plan is recorded without its country" $h 's/\trfctl->init_country_ent = country_ent;\n//'
+	neg "a country of a hint survives a new choice of the plan" $h 's/\trfctl->regd_user = 0;\n//'
+	neg "a country in force for the user survives a new choice of the plan" $h 's/\trfctl->regd_user_done = 0;\n//'
+	neg "the loaded plan is overwritten elsewhere" $h 's/(\tpHalData->bDisableSWChannelPlan = force_hw_chplan;\n\}\n)/$1\nstatic void elsewhere(struct rf_ctl_t *rfctl)\n{\n\trfctl->init_chplan = 0x7f;\n}\n/'
+	neg "the country the user asked for is written elsewhere" $h 's/(\tpHalData->bDisableSWChannelPlan = force_hw_chplan;\n\}\n)/$1\nstatic void elsewhere(struct rf_ctl_t *rfctl)\n{\n\tWRITE_ONCE(rfctl->regd_user, 0);\n}\n/'
+
+	rm -rf "$tmp"
+	echo "regd-user-test audit: $((total - fail)) of $total negative tests caught"
+	[ "$fail" -eq 0 ]
+}
+
+if [ "${1:-}" = "--selftest" ]; then
+	selftest
+	exit $?
+fi
+
+ROOT=$(cd "${ROOT:-$here/../..}" && pwd) || exit 2
+if audit "$ROOT"; then
+	echo "regd-user-test audit: a hint of the user reaches the channel plan by the rules, the TX power follows the plan, and nothing waits under RTNL"
+else
+	echo "regd-user-test audit: FAILED"
+	exit 1
+fi

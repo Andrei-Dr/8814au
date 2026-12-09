@@ -923,6 +923,22 @@ struct rf_ctl_t {
 	const struct country_chplan *country_ent;
 	u8 ChannelPlan;
 	/*
+	 * The plan the adapter was loaded with (hal_com_config_channel_plan()),
+	 * which a user regulatory hint of "00" brings back, and the state of
+	 * the user's hints (rtw_regd_user.h): the country the user asked for
+	 * last (regd_user, written by cfg80211's notifier under RTNL), the
+	 * country whose plan was put in force for the user last
+	 * (regd_user_done, written where the plan is changed, by the command
+	 * thread), each 0 for none, and whether the command thread was ever
+	 * started (regd_cmdthd_seen, set where it starts). Each is one word,
+	 * read from other threads with READ_ONCE().
+	 */
+	const struct country_chplan *init_country_ent;
+	u8 init_chplan;
+	u8 regd_cmdthd_seen;
+	u16 regd_user;
+	u16 regd_user_done;
+	/*
 	 * The channel set of the plan in force, its count and the P2P channel
 	 * list made from it are one generation. A change of the plan builds
 	 * the next one aside and copies it in under chset_lock

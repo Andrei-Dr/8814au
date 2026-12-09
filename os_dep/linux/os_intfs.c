@@ -15,8 +15,12 @@
 #define _OS_INTFS_C_
 
 #include <drv_types.h>
+#include <rtw_regd_user.h>
 #include <hal_data.h>
 #include <rtw_dig_bcn.h>
+#ifdef CONFIG_IOCTL_CFG80211
+#include <rtw_wifi_regd.h>
+#endif
 
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 8, 0))
 #define strlcpy strscpy
@@ -396,6 +400,27 @@ MODULE_PARM_DESC(rtw_country_code, "The default country code (in alpha2)");
 int rtw_channel_plan = CONFIG_RTW_CHPLAN;
 module_param(rtw_channel_plan, int, 0644);
 MODULE_PARM_DESC(rtw_channel_plan, "The default chplan ID when rtw_alpha2 is not specified or valid");
+
+/* read at every hint (os_dep/linux/wifi_regd.c, rtw_regd_user.h); 0 or 1, a write of anything else is refused */
+int rtw_regd_user_hint = 1;
+static int rtw_regd_user_hint_set(const char *val, const struct kernel_param *kp)
+{
+	long v;
+	int ret = kstrtol(val, 0, &v);
+
+	if (ret)
+		return ret;
+	if (!rtw_regd_user_hint_valid(v))
+		return -EINVAL;
+	WRITE_ONCE(*(int *)kp->arg, (int)v);
+	return 0;
+}
+static const struct kernel_param_ops rtw_regd_user_hint_ops = {
+	.set = rtw_regd_user_hint_set,
+	.get = param_get_int,
+};
+module_param_cb(rtw_regd_user_hint, &rtw_regd_user_hint_ops, &rtw_regd_user_hint, 0644);
+MODULE_PARM_DESC(rtw_regd_user_hint, "1 (default): a user regulatory hint (iw reg set, a supplicant's country=) selects the adapter's channel plan, and 00 brings back the one it was loaded with; 0: hints leave the plan alone");
 
 static uint rtw_excl_chs[MAX_CHANNEL_NUM] = CONFIG_RTW_EXCL_CHS;
 static int rtw_excl_chs_num = 0;
@@ -2378,8 +2403,17 @@ u32 rtw_start_drv_threads(_adapter *padapter)
 				padapter->cmdThread = NULL;
 				_status = _FAIL;
 			}
-			else
+			else {
 				_rtw_down_sema(&padapter->cmdpriv.start_cmdthread_sema); /* wait for cmd_thread to run */
+#ifdef CONFIG_IOCTL_CFG80211
+				/*
+				 * A country the user set that the command thread did not apply
+				 * (the thread was stopped, or it stopped with the command still
+				 * queued: a suspend) is queued to it now that it runs.
+				 */
+				rtw_regd_user_cmdthd_started(padapter);
+#endif
+			}
 		}
 	}
 
