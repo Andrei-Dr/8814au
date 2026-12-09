@@ -6,6 +6,7 @@
     python -m rtl8814au.conformance.record --out DIR --snapshot NAME --ifname IF
     python -m rtl8814au.conformance.record --out DIR --refusals station|monitor|width|vif|unprivileged --ifname IF
     python -m rtl8814au.conformance.record --out DIR --frames N [--wait-ms MS] --ifname IF
+    python -m rtl8814au.conformance.record --out DIR --regulatory COUNTRY --ifname IF
 
 The first form sends only reads: GET_WIPHY as a split and as a plain dump,
 GET_INTERFACE as a dump and for the adapter's interface, GET_PROTOCOL_FEATURES,
@@ -30,6 +31,15 @@ on a request that was not refused.
 The fourth form listens on a monitor (a packet socket, nothing sent) and
 keeps what the SDK's fake packet ring replays: each frame cut at capture to
 its radiotap and 802.11 MAC headers, every address replaced (frames.py).
+
+The fifth form CHANGES THE REGULATORY DOMAIN OF THE WHOLE MACHINE and puts it
+back (Recorder.regulatory): run it only as root on a box whose own network
+does not depend on the domain. It records GET_REG (doit, doit for the
+adapter's wiphy, dumpit), the split wiphy dump, the adapter's channel plan
+rows (ethtool -S reg_chplan, reg_country) and rtw_regd_user_hint before and
+after a user hint to COUNTRY, a repeat of it, a hint to 00, and the hint that
+restores the domain found; it exits 4 when that domain does not come back.
+Only COUNTRY and 00 stay in the fixtures; any other domain becomes ZZ.
 """
 import argparse
 import errno as _errno
@@ -38,6 +48,7 @@ import os
 import re
 import struct
 import sys
+import time
 
 from ..manifest import load
 from .check import Ctx, RealFS
@@ -59,6 +70,11 @@ WATCHED = ('NL80211_ATTR_IFTYPE', 'NL80211_ATTR_IFNAME', 'NL80211_ATTR_MAC', 'NL
 
 
 SECOND_VIF = 'rtwconf1'
+# --regulatory: how long a hint may take to be in force (GET_REG polled every REG_POLL_S), and the settle after it:
+# the driver takes a user's country into its channel plan in its command thread a moment after the kernel applied
+# it, and writes the plan rows last
+REG_WAIT_S, REG_POLL_S, REG_SETTLE_S = 5.0, 0.1, 2.0
+PLAN_ROWS = ('reg_chplan', 'reg_country')
 
 
 def _u32(r, name, v):
@@ -432,6 +448,83 @@ class Recorder(object):
                  'frames': [{'data': d.hex(), 'wire': w, 'sec': (t - t0) // 10 ** 9, 'nsec': (t - t0) % 10 ** 9}
                             for d, w, t in kept]}]
 
+    def _alpha2(self):
+        """The global domain now (GET_REG doit, a read), as the kernel names it: kept in memory, never written."""
+        replies, error = self.genl.request(self.cmd_num['NL80211_CMD_GET_REG'], b'', False)
+        if error is not None or len(replies) != 1:
+            raise SystemExit('GET_REG: %s' % (error or '%d replies' % len(replies)))
+        want = self.attr_num['NL80211_ATTR_REG_ALPHA2']
+        for t, v in attrs_of(replies[0][2]):
+            if t & 0x3fff == want:
+                return v.rstrip(b'\0').decode('ascii', 'replace')
+        raise SystemExit('GET_REG names no domain')
+
+    def _plan(self, name, ifname):
+        """The adapter's channel plan rows (ethtool -S, None for a module without them) and rtw_regd_user_hint."""
+        rows = None
+        if self.ethtool is not None:
+            names, values = self.ethtool(ifname)
+            got = dict(zip(names, values))
+            if any(r in got for r in PLAN_ROWS):
+                rows = dict((r, got.get(r)) for r in PLAN_ROWS)
+        return {'fixture': name, 'source': 'recorded', 'kernel': self.kernel, 'rows': rows,
+                'rtw_regd_user_hint': self._param('rtw_regd_user_hint')}
+
+    def _reg_reads(self, tag, wiphy, ours, ifname):
+        split = self._attr('NL80211_ATTR_SPLIT_WIPHY_DUMP', b'')
+        out = [self.fixture('get_reg_' + tag, 'NL80211_CMD_GET_REG'),
+               self.fixture('get_reg_wiphy_' + tag, 'NL80211_CMD_GET_REG', _u32(self, 'NL80211_ATTR_WIPHY', wiphy)),
+               self.fixture('get_reg_dump_' + tag, 'NL80211_CMD_GET_REG', dump=True),
+               self.fixture('get_wiphy_split_' + tag, 'NL80211_CMD_GET_WIPHY', split, dump=True, ours=ours)]
+        for fx in out:
+            if fx['error'] is not None or not fx['replies']:
+                raise SystemExit('%s: no replies (%s)' % (fx['fixture'], fx['error']))
+        return out + [self._plan('reg_plan_' + tag, ifname)]
+
+    def _hint(self, tag, alpha2, sleep, clock):
+        """REQ_SET_REG ALPHA2 recorded, then GET_REG polled until ALPHA2 is in force (at most REG_WAIT_S) and
+        REG_SETTLE_S more. (fixture, in force)."""
+        fx = self.fixture('req_set_reg_' + tag, 'NL80211_CMD_REQ_SET_REG',
+                          self._attr('NL80211_ATTR_REG_ALPHA2', alpha2.encode('ascii') + b'\0'))
+        if fx['error'] is not None:
+            return fx, False
+        end = clock() + REG_WAIT_S
+        while self._alpha2() != alpha2 and clock() < end:
+            sleep(REG_POLL_S)
+        ok = self._alpha2() == alpha2
+        sleep(REG_SETTLE_S)
+        return fx, ok
+
+    def regulatory(self, country, ifname, sleep=time.sleep, clock=time.monotonic):
+        """The regulatory exchanges of a user hint, and the hint that puts the domain back (the fifth form). Refuses
+        with nothing sent: not root, a COUNTRY that is not two capitals, or a domain in force that no user hint
+        restores (98, an intersection; 99, a driver's own). self.hints: [(step, in force)]; self.restored."""
+        if not (COUNTRY_TEXT.match(country) and country.isupper()):
+            raise SystemExit('--regulatory takes a country in two capitals, not %r; nothing sent' % country)
+        if self.euid != 0:
+            raise SystemExit('--regulatory sends REQ_SET_REG and runs as root; nothing sent')
+        ours = self._ours()
+        wiphy = self.ctx.read('sys/class/net/%s/phy80211/index' % ifname)
+        if wiphy is None or int(wiphy) not in ours:
+            raise SystemExit('%s is not an interface of a wiphy bound to %s; nothing sent' % (ifname, MODULE))
+        wiphy = int(wiphy)
+        self._seed(ours)
+        before = self._alpha2()
+        if before != '00' and not (COUNTRY_TEXT.match(before) and before.isupper()):
+            raise SystemExit('the domain in force is %s, which no user hint restores; nothing sent' % before)
+        self.scrubber.alpha2 = frozenset((country.encode('ascii'), b'00'))
+        fixtures = self._reg_reads('before', wiphy, ours, ifname)
+        self.hints = []
+        for tag, a2 in (('country', country), ('repeat', country), ('world', '00')):
+            fx, ok = self._hint(tag, a2, sleep, clock)
+            self.hints.append((tag, ok))
+            fixtures.append(fx)
+            fixtures.extend(self._reg_reads(tag, wiphy, ours, ifname))
+        fx, self.restored = self._hint('restore', before, sleep, clock)
+        fixtures.append(fx)
+        fixtures.append(self.fixture('get_reg_restore', 'NL80211_CMD_GET_REG'))
+        return fixtures
+
     def _param(self, name):
         """A module parameter's value for the snapshot: None when it cannot be read (a write-only parameter); an
         address becomes its scrubber pseudonym (rtw_initmac is the adapter's: the netlink fixtures' 02:..:01); a
@@ -492,7 +585,8 @@ def write_json(path, obj):
     os.replace(tmp, path)
 
 
-def main(argv=None, genl=None, fs=None, ethtool=None, stdout=None, euid=None, rtnl=None, capture=None):
+def main(argv=None, genl=None, fs=None, ethtool=None, stdout=None, euid=None, rtnl=None, capture=None, sleep=None,
+         clock=None):
     ap = argparse.ArgumentParser(prog='python -m rtl8814au.conformance.record', description=__doc__.split('\n')[0])
     ap.add_argument('--out', required=True, help='directory for the fixtures (created)')
     ap.add_argument('--golden', help='file for the golden (e.g. default-armhf-6.1.json)')
@@ -508,17 +602,21 @@ def main(argv=None, genl=None, fs=None, ethtool=None, stdout=None, euid=None, rt
     mode.add_argument('--frames', type=int, metavar='N',
                       help='instead of the reads: up to N frames heard on IFNAME (a monitor), cut to radiotap and the '
                            '802.11 header with every address replaced, as frames/monitor_sample.json')
+    mode.add_argument('--regulatory', metavar='COUNTRY',
+                      help='instead of the reads: CHANGE THE MACHINE\'S REGULATORY DOMAIN to COUNTRY, repeat it, to 00, '
+                           'and put the domain found back, recording GET_REG, the wiphy, the plan rows around each '
+                           '(as regulatory/*.json); only on a box whose own network does not depend on the domain')
     ap.add_argument('--wait-ms', type=int, default=5000, help='how long --frames listens at most (default 5000)')
     a = ap.parse_args(argv)
-    if (a.refusals or a.snapshot or a.frames) and (not a.ifname or a.golden):
-        ap.error('--refusals, --snapshot and --frames need --ifname and take no --golden')
+    if (a.refusals or a.snapshot or a.frames or a.regulatory) and (not a.ifname or a.golden):
+        ap.error('--refusals, --snapshot, --frames and --regulatory need --ifname and take no --golden')
     if a.frames is not None and not 1 <= a.frames <= 1000:
         ap.error('--frames takes 1 to 1000')
     out = stdout or sys.stdout
     if genl is None:
         from .linux import Genl
         genl = Genl()
-    if ethtool is None and a.golden:
+    if ethtool is None and (a.golden or a.regulatory):
         from .linux import ethtool_stats as ethtool
     if rtnl is None and a.refusals in RTNL_REFUSALS:
         rtnl = linux.Rtnl()
@@ -527,6 +625,8 @@ def main(argv=None, genl=None, fs=None, ethtool=None, stdout=None, euid=None, rt
         fixtures = r.refusals(a.refusals, a.ifname)
     elif a.snapshot:
         fixtures = r.snapshot(a.snapshot, a.ifname)
+    elif a.regulatory:
+        fixtures = r.regulatory(a.regulatory, a.ifname, sleep=sleep or time.sleep, clock=clock or time.monotonic)
     elif a.frames:
         fixtures = r.frames(a.ifname, a.frames, a.wait_ms, capture=capture)
         out.write('frames: %d kept; dropped at capture: %s\n' % (len(fixtures[0]['frames']), ', '.join(
@@ -536,7 +636,8 @@ def main(argv=None, genl=None, fs=None, ethtool=None, stdout=None, euid=None, rt
     for fx in fixtures:
         # an rtnetlink fixture (its request has a message type, not a command) goes to rtnetlink/ under OUT, the
         # frames to frames/
-        d = a.out if 'request' in fx and 'cmd' in fx['request'] else \
+        d = os.path.join(a.out, 'regulatory') if a.regulatory else \
+            a.out if 'request' in fx and 'cmd' in fx['request'] else \
             os.path.join(a.out, 'frames' if 'frames' in fx else 'rtnetlink')
         os.makedirs(d, exist_ok=True)
         write_json(os.path.join(d, fx['fixture'] + '.json'), fx)
@@ -548,9 +649,15 @@ def main(argv=None, genl=None, fs=None, ethtool=None, stdout=None, euid=None, rt
         for sub, fx in (('ethtool', r.ethtool_values), ('files', r.files(ifname))):
             os.makedirs(os.path.join(a.out, sub), exist_ok=True)
             write_json(os.path.join(a.out, sub, fx['fixture'] + '.json'), fx)
+    if a.regulatory:
+        out.write('hints in force: %s; the domain found put back: %s\n' % (
+            ', '.join('%s %s' % (t, 'yes' if ok else 'NO') for t, ok in r.hints), 'yes' if r.restored else 'NO'))
     out.write('recorded %d fixtures%s; dropped at capture: %s\n' % (
         len(fixtures), ' and the golden' if a.golden else '',
         ', '.join('%s x%d' % kv for kv in sorted(r.scrubber.dropped.items())) or 'nothing'))
+    if a.regulatory and not r.restored:
+        out.write('THE DOMAIN FOUND WAS NOT PUT BACK: set it by hand\n')
+        return 4
     return 0
 
 

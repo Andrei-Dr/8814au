@@ -582,5 +582,117 @@ class Refusals(unittest.TestCase):
                 record.main(argv, genl=RefusingGenl(2), fs=RealFS(self.root), stdout=io.StringIO())
 
 
+
+class RegGenl(FakeGenl):
+    """FakeGenl with a kernel's regulatory state: the domain in force (the box's own, FR), a hint applied after
+    APPLY_AFTER GET_REG polls (never with None), GET_REG doit / doit+WIPHY / dumpit."""
+
+    def __init__(self, alpha2='FR', apply_after=2):
+        FakeGenl.__init__(self)
+        self.alpha2, self.pending, self.polls, self.apply_after = alpha2, None, 0, apply_after
+
+    def reg(self):
+        return a('NL80211_ATTR_REG_ALPHA2', self.alpha2.encode() + b'\0') + a('NL80211_ATTR_DFS_REGION', b'\x01')
+
+    def request(self, cmd, attrs=b'', dump=False):
+        if cmd == CMD['NL80211_CMD_REQ_SET_REG']:
+            self.sent.append((cmd, attrs, dump))
+            self.pending, self.polls = attrs[4:6].decode(), 0
+            return [], None
+        if cmd == CMD['NL80211_CMD_GET_REG']:
+            self.sent.append((cmd, attrs, dump))
+            if self.pending is not None and self.apply_after is not None:
+                self.polls += 1
+                if self.polls >= self.apply_after:
+                    self.alpha2, self.pending = self.pending, None
+            body = self.reg() + (attrs if attrs else b'')
+            return [(cmd, 1, body)], None
+        return FakeGenl.request(self, cmd, attrs, dump)
+
+
+class Regulatory(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = os.path.join(self.tmp.name, 'root')
+        sysfs(self.root)
+        with open(os.path.join(self.root, 'sys/module/8814au/parameters/rtw_regd_user_hint'), 'w') as f:
+            f.write('1\n')
+        self.out = os.path.join(self.tmp.name, 'out')
+        self.now = [0.0]
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_reg(self, genl, country='DE', euid=0):
+        def sleep(s):
+            self.now[0] += s
+        out = io.StringIO()
+        try:
+            rc = record.main(['--out', self.out, '--regulatory', country, '--ifname', IFX], genl=genl,
+                             fs=RealFS(self.root), stdout=out, euid=euid, sleep=sleep, clock=lambda: self.now[0],
+                             ethtool=lambda ifname: (['tx_acked', 'reg_chplan', 'reg_country'], [7, 32, 0x4445]))
+        except SystemExit as e:
+            return e.code, out.getvalue()
+        return rc, out.getvalue()
+
+    def hints(self, genl):
+        return [attrs[4:6].decode() for cmd, attrs, _ in genl.sent if cmd == CMD['NL80211_CMD_REQ_SET_REG']]
+
+    def alpha2(self, name):
+        with open(os.path.join(self.out, 'regulatory', name + '.json')) as f:
+            fx = json.load(f)
+        reply = bytes.fromhex(fx['replies'][0]['attrs'])
+        return [v.rstrip(b'\0').decode() for t, v in linux.attrs_of(reply) if t == ATTR['NL80211_ATTR_REG_ALPHA2']]
+
+    def test_the_hints_their_reads_and_the_domain_put_back(self):
+        g = RegGenl()
+        rc, said = self.run_reg(g)
+        self.assertEqual(rc, 0, said)
+        self.assertEqual(self.hints(g), ['DE', 'DE', '00', 'FR'])
+        self.assertEqual(g.alpha2, 'FR')
+        # the box's own domain never reaches a fixture: only the country chosen and 00 stay
+        self.assertEqual([self.alpha2('get_reg_' + t) for t in ('before', 'country', 'repeat', 'world', 'restore')],
+                         [['ZZ'], ['DE'], ['DE'], ['00'], ['ZZ']])
+        names = sorted(os.listdir(os.path.join(self.out, 'regulatory')))
+        for t in ('before', 'country', 'repeat', 'world'):
+            for f in ('get_reg_', 'get_reg_wiphy_', 'get_reg_dump_', 'get_wiphy_split_', 'reg_plan_'):
+                self.assertIn(f + t + '.json', names)
+        with open(os.path.join(self.out, 'regulatory', 'reg_plan_country.json')) as f:
+            plan = json.load(f)
+        self.assertEqual((plan['rows'], plan['rtw_regd_user_hint']), ({'reg_chplan': 32, 'reg_country': 0x4445}, '1'))
+        with open(os.path.join(self.out, 'regulatory', 'req_set_reg_restore.json')) as f:
+            self.assertNotIn(b'FR', bytes.fromhex(json.load(f)['request']['attrs']))
+        self.assertIn('the domain found put back: yes', said)
+
+    def test_a_domain_no_hint_restores_is_refused_with_nothing_sent(self):
+        g = RegGenl(alpha2='98')
+        rc, _ = self.run_reg(g)
+        self.assertIn('98', str(rc))
+        self.assertEqual(self.hints(g), [])
+
+    def test_not_root_or_not_a_country_sends_nothing(self):
+        for g, kw in ((RegGenl(), {'euid': 1000}), (RegGenl(), {'country': 'de'}), (RegGenl(), {'country': '00'})):
+            rc, _ = self.run_reg(g, **kw)
+            self.assertNotEqual(rc, 0)
+            self.assertEqual(self.hints(g), [])
+
+    def test_hints_not_in_force_are_said_and_a_domain_that_does_not_come_back_exits_4(self):
+        g = RegGenl(apply_after=None)  # no hint is ever applied: the domain found stays, so it is back
+        rc, said = self.run_reg(g)
+        self.assertEqual((rc, self.hints(g)), (0, ['DE', 'DE', '00', 'FR']))
+        self.assertIn('hints in force: country NO, repeat NO, world NO', said)
+
+        class NoWayBack(RegGenl):
+            def request(self, cmd, attrs=b'', dump=False):
+                if cmd == CMD['NL80211_CMD_REQ_SET_REG'] and attrs[4:6] == b'FR':
+                    self.sent.append((cmd, attrs, dump))
+                    return [], linux.NetlinkError(errno.EINVAL, None, None)
+                return RegGenl.request(self, cmd, attrs, dump)
+        g = NoWayBack()
+        rc, said = self.run_reg(g)
+        self.assertEqual((rc, g.alpha2), (4, '00'))
+        self.assertIn('NOT PUT BACK', said)
+
+
 if __name__ == '__main__':
     unittest.main()
