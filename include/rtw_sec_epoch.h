@@ -65,11 +65,17 @@ struct rtw_sec_epoch {
 	u32 ask_gen;	/* gen when the last join was asked for */
 	u8 reset_owed;	/* a reset was queued and has not run */
 	u8 writes_open;	/* a connect has begun to write and its join is not issued yet */
+	u8 writes_live;	/* those writes began on a live link, and no join was asked for on them */
 };
 
 /* a disconnect queues the reset: returns the number its command carries */
 static inline u32 rtw_sec_reset_queued(struct rtw_sec_epoch *e)
 {
+	if (e->writes_live) {
+		/* the live link's own settings: they end with it (rtw_sec_setting_begin()) */
+		e->writes_open = 0;
+		e->writes_live = 0;
+	}
 	e->reset_owed = 1;
 	return e->writes_open ? e->gen - 1 : e->gen;
 }
@@ -90,6 +96,7 @@ static inline int rtw_sec_connect_begin(struct rtw_sec_epoch *e)
 
 	e->reset_owed = 0;
 	e->writes_open = 1;
+	e->writes_live = 0;
 	e->gen++;
 	return owed;
 }
@@ -107,12 +114,36 @@ static inline int rtw_sec_connect_begin(struct rtw_sec_epoch *e)
  * user sets on it). Its settings are in use: a reset owed then ends an older
  * link or join, never this one, and it is void instead of run, or it would
  * clear the live link's WEP and group keys under it.
+ *
+ * Whose such a setting is, the live link's (a rekey) or a next connect's (a
+ * key, then a join to another BSS), only what follows tells. Until a join
+ * is asked for on it, it is the live link's (writes_live): when that link
+ * ends with no join (lost, or the user disconnects), its reset is due and
+ * the writes end with it. Left waiting, the link's own reset was void and
+ * every setting after it was the same connect's, so the reset never ran and
+ * the link's keys went into the next association. A join request that ends
+ * the live link itself says so first (rtw_sec_link_left()).
  */
 static inline int rtw_sec_setting_begin(struct rtw_sec_epoch *e, int live)
 {
+	int owed;
+
 	if (e->writes_open)
 		return 0;
-	return rtw_sec_connect_begin(e) && !live;
+	owed = rtw_sec_connect_begin(e);
+	e->writes_live = !!live;
+	return owed && !live;
+}
+
+/*
+ * The user asks for a join that ends the live link first (a set-SSID or
+ * set-BSSID request for another network): what was written on that link is
+ * the join's, and the reset its end queues is void, as for any connect's
+ * writes.
+ */
+static inline void rtw_sec_link_left(struct rtw_sec_epoch *e)
+{
+	e->writes_live = 0;
 }
 
 /*
@@ -126,6 +157,7 @@ static inline int rtw_sec_join_asked(struct rtw_sec_epoch *e, int by_user)
 	int clear = by_user && e->reset_owed && !e->writes_open;
 
 	e->reset_owed = 0;
+	e->writes_live = 0;
 	e->gen++;
 	e->ask_gen = e->gen;
 	return clear;
@@ -136,6 +168,7 @@ static inline void rtw_sec_join_issued(struct rtw_sec_epoch *e)
 {
 	e->reset_owed = 0;
 	e->writes_open = 0;
+	e->writes_live = 0;
 	e->gen++;
 	e->join_gen = e->gen;
 }
@@ -167,6 +200,7 @@ static inline int rtw_sec_connect_abandoned(struct rtw_sec_epoch *e)
 	if (!e->writes_open)
 		return 0;
 	e->writes_open = 0;
+	e->writes_live = 0;
 	e->reset_owed = 0;
 	return 1;
 }
