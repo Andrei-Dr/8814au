@@ -11,6 +11,7 @@ channels, not the global domain, say what the adapter does.
 """
 import time
 
+from .discovery import Live
 from .errors import Rtl8814auError
 from .ops import Result, op
 
@@ -70,9 +71,10 @@ def channels(bands):
     return sorted(out, key=lambda c: c['freq'])
 
 
-def read(ctx, wiphys):
+def read(ctx, wiphys, live=None):
     """{'global': RegDomain, 'adapters': [RegAdapter]} for WIPHYS (indexes of this driver's wiphys), from one
-    GET_REG dump and the split wiphy dump."""
+    GET_REG dump and the split wiphy dump. LIVE: the Live to read the wiphys from (default ctx.live)."""
+    live = live if live is not None else ctx.live
     m = ctx.manifest
     glob = None
     own = {}
@@ -87,7 +89,7 @@ def read(ctx, wiphys):
                              hint='the kernel has not set up its regulatory domain yet; try again')
     adapters = []
     for idx in wiphys:
-        w = ctx.live.wiphys().get(idx)
+        w = live.wiphys().get(idx)
         if w is None:
             ctx.warnings.append('wiphy %d went away while the op ran; it is not in the result' % idx)
             continue
@@ -95,7 +97,7 @@ def read(ctx, wiphys):
         adapters.append({'wiphy': idx, 'phy': w.get('NL80211_ATTR_WIPHY_NAME'),
                          'regdomain': domain(m, mine) if mine is not None else None,
                          'self_managed': bool(mine and mine.get('NL80211_ATTR_WIPHY_SELF_MANAGED_REG')),
-                         'channels': channels(ctx.live.channels(idx))})
+                         'channels': channels(live.channels(idx))})
     return {'global': domain(m, glob), 'adapters': adapters}
 
 
@@ -151,8 +153,8 @@ def reg_set(ctx, alpha2):
             if seen != was or now >= until:
                 break
             time.sleep(min(POLL_S, until - now))
-        live._wiphys = None  # the channels as the kernel's work left them
-        after = read(ctx, wiphys)
+        # a fresh Live: the wiphys as the kernel's work left them, not the ones read before the hint
+        after = read(ctx, wiphys, Live(ctx.transport, ctx.manifest))
     except Rtl8814auError as e:
         if e.code != 'timeout':
             raise

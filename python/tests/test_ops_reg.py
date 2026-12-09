@@ -224,11 +224,11 @@ def test_reg_set_whose_time_runs_out_in_the_read_back_keeps_previous(monkeypatch
     calls = []
     real = op_reg.read
 
-    def slow(ctx, wiphys):
+    def slow(ctx, wiphys, live=None):
         calls.append(1)
         if len(calls) > 1:
             raise Rtl8814auError('timeout', 'the op ran past its timeout', retryable=True)
-        return real(ctx, wiphys)
+        return real(ctx, wiphys, live)
 
     monkeypatch.setattr(op_reg, 'read', slow)
     c, t = caller()
