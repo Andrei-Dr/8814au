@@ -14,7 +14,7 @@
   listed in api/pending.json. A pending entry the facts now carry is stale and
   fails, so that file empties as the driver work lands.
 - x-preconditions (live per-interface state, checked at call time): the
-  iface_type is one the driver sets, and fixed_by is a method of the catalog
+  method takes an ifname, the iface_type is one the driver sets, and fixed_by is a method of the catalog
   whose iftype parameter can set it.
 - api/openrpc.json's x-rtap names, for every key of the Rtap schema, the field
   of api/radiotap.json it is read from ("header" for it_len, "per_chain" for
@@ -135,6 +135,8 @@ def check(cat, mp, facts, names, pending, lock):
         if 'x-since' in m and _ver(m['x-since']) > _ver(lock):
             errs.append('%s: x-since %s is past api.lock %s' % (where, m['x-since'], lock))
         params = {p['name']: p for p in m.get('params', [])}
+        if m.get('x-preconditions') and 'ifname' not in params:
+            errs.append('%s: x-preconditions need an ifname parameter (the interface whose state is checked)' % where)
         for pre in m.get('x-preconditions', []):
             _check_precondition(where, pre, cat, facts, names, mp, errs)
         for r in m.get('x-requires', []):
