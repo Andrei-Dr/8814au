@@ -372,19 +372,23 @@ class EveryWayOut(Base):
         # CPython 3.14 and later call a with statement's __enter__ before its handler is in place: an interrupt
         # that arrives as the call returns skips the __exit__, and a lock taken there stays taken for good
         for ask in (lambda cap: cap.frames(), lambda cap: cap.blocks()):
+            # The reader handed out is kept, and the interrupt is caught outside the trap: a reader dropped inside
+            # it would be finalized under the trap, and a place counted there is not a place of the hand-out.
             cap = self.open(FakeKernel())
             with interrupts.Trap(ENGINE, -1, 'arrival') as count:
-                ask(cap)
+                kept = ask(cap)
             cap.close()
+            del kept
             self.assertGreater(count.count, 0)
             for n in range(count.count):
                 fk = FakeKernel()
                 cap = self.open(fk)
-                with interrupts.Trap(ENGINE, n, 'arrival') as trap:
-                    try:
-                        ask(cap)
-                    except KeyboardInterrupt:
-                        pass
+                try:
+                    with interrupts.Trap(ENGINE, n, 'arrival') as trap:
+                        kept = ask(cap)
+                except KeyboardInterrupt:
+                    kept = None
+                self.assertIsNone(kept, 'place %d: the hand-out was not interrupted' % n)
                 where = 'place %d (%s)' % (n, trap.fired)
                 self.assertIsNotNone(trap.fired, where)
                 again = []
