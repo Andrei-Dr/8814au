@@ -4,10 +4,12 @@
 # defining them in the default build, each decided here, with where that was
 # read (known.sh reads the file; a name the tree starts or stops testing fails
 # it until this file is changed):
-#   CONFIG_X set|unset <provenance>
+#   CONFIG_X set|set:<major.minor>[,...]|unset <provenance>
 # A kernel symbol is "set" only if every kernel the module ships for sets it
 # (the Raspberry Pi 6.1.21 armhf kernel's .config, the 6.12.121 Debian arm64
 # headers' .config and autoconf.h); "=m" defines only CONFIG_X_MODULE, not CONFIG_X.
+# One that some of them set only is "set:<major.minor>[,...]", the kernels
+# that set it: a condition on it is worked out for each kernel on its own.
 # The module's own macros that the default build never defines (Makefile,
 # include/autoconf.h, include/drv_conf.h) are unset; "tested at" is the
 # first #if of the tree that names the symbol.
@@ -38,7 +40,7 @@ CONFIG_BMC_TX_LOW_RATE unset no #define or -D in the default build (Makefile, in
 CONFIG_BMC_TX_RATE_SELECT unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/rtw_ap.c:714
 CONFIG_CHECK_BT_HANG unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at include/rtl8188f_hal.h:235
 CONFIG_CHECK_LEAVE_LPS unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/rtw_pwrctrl.c:412
-CONFIG_COMPAT unset not set in every shipped kernel: pi 6.1.21 .config no entry; debian 6.12.121 arm64 .config CONFIG_COMPAT=y; tested at include/linux/wireless.h:33
+CONFIG_COMPAT set:6.12 set by 6.12 only: pi 6.1.21 .config no entry; debian 6.12.121 arm64 .config CONFIG_COMPAT=y; tested at include/linux/wireless.h:33
 CONFIG_CTRL_TXSS_BY_TP unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/rtw_cmd.c:2913
 CONFIG_CUSTOMER01_SMART_ANTENNA unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/rtw_debug.c:6236
 CONFIG_CUSTOMER_ALIBABA_GENERAL unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/rtw_recv.c:1562
@@ -65,8 +67,8 @@ CONFIG_IOL unset no #define or -D in the default build (Makefile, include/autoco
 CONFIG_IOL_EFUSE_PATCH unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at include/rtl8188e_hal.h:299
 CONFIG_IOL_NEW_GENERATION unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/rtw_iol.c:112
 CONFIG_IPS_MODE unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at include/drv_conf.h:547
-CONFIG_IPV6 unset not set in every shipped kernel: pi 6.1.21 .config CONFIG_IPV6=m; debian 6.12.121 arm64 .config CONFIG_IPV6=y; tested at core/rtw_wlan_util.c:4638
-CONFIG_IPV6_MODULE unset not set in every shipped kernel: pi 6.1.21 .config CONFIG_IPV6=m; debian 6.12.121 arm64 .config CONFIG_IPV6=y (=m defines CONFIG_X_MODULE, =y only CONFIG_X); tested at os_dep/linux/os_intfs.c:4845
+CONFIG_IPV6 set:6.12 set by 6.12 only: pi 6.1.21 .config CONFIG_IPV6=m; debian 6.12.121 arm64 .config CONFIG_IPV6=y; tested at core/rtw_wlan_util.c:4638
+CONFIG_IPV6_MODULE set:6.1 set by 6.1 only: pi 6.1.21 .config CONFIG_IPV6=m; debian 6.12.121 arm64 .config CONFIG_IPV6=y (=m defines CONFIG_X_MODULE, =y only CONFIG_X); tested at os_dep/linux/os_intfs.c:4845
 CONFIG_LOCKDEP unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at hal/phydm/phydm_interface.h:264
 CONFIG_LPS_CHK_BY_TP unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/rtw_cmd.c:3098
 CONFIG_LPS_LCLK_WD_TIMER unset no #define or -D in the default build (Makefile, include/autoconf.h, include/drv_conf.h); in neither pi 6.1.21 .config nor debian 6.12.121 arm64 .config; tested at core/rtw_mlme.c:3399

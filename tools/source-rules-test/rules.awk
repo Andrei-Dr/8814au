@@ -82,10 +82,12 @@
 # of a build that sets X and not Y: an optional feature the module's build
 # (known.sh) leaves out. Otherwise a checked statement under an #if the
 # module's build does not set fails, and so does a guard whose consequence
-# is not under every #if of its header. A condition on LINUX_VERSION_CODE
-# is worked out for each kernel the module ships for (KERNELS, default "6.1.0
-# 6.12.0"), and one that is false for any of them counts as not set: a check
-# that a shipped kernel does not build is not a check it has.
+# is not under every #if of its header. A condition on LINUX_VERSION_CODE,
+# or on a kernel symbol only some of the shipped kernels set (known.sh's
+# "CONFIG_X@6.12"), is worked out for each kernel the module ships for
+# (KERNELS, default "6.1.0 6.12.0"), and one that is false for any of them
+# counts as not set: a check that a shipped kernel does not build is not a
+# check it has.
 #
 # A function or file that is not found fails its rule, and so does a rule
 # without checks: a rule cannot pass because what it names was renamed.
@@ -94,7 +96,8 @@
 # rules: a guard's condition made false or the guard put under if (0), its
 # bound changed by one, each consequence emptied or put under if (0), the
 # guard or call wrapped in #if 0, in an #ifdef the build never sets (one of a
-# kernel symbol no shipped kernel sets included), in an #if of an old kernel,
+# kernel symbol no shipped kernel sets included), in an #ifndef of a kernel
+# symbol one shipped kernel sets, in an #if of an old kernel,
 # in an #elif or #else that an earlier branch of its chain leaves dead, put
 # inside an unrelated block, moved behind what it protects (a call or guard with a "before" or "ahead"), or taken out, and
 # what it protects copied ahead of it; a call also put under if (0) and under
@@ -249,8 +252,11 @@ function kver(v,    a) {
 }
 
 # cond_false for one kernel version, "6.12.0"
-function cond_false_on(e, kv,    t, s, v, p, a, x, y, r, rs, rl) {
+function cond_false_on(e, kv,    t, s, v, p, a, x, y, r, rs, rl, mm) {
 	t = e
+	# a kernel symbol set by some shipped kernels only is "CONFIG_X@6.12" in known
+	split(kv, a, ".")
+	mm = a[1] "." a[2]
 	# the kernel version: KERNEL_VERSION(a, b, c) and LINUX_VERSION_CODE as numbers,
 	# the comparisons of numbers as 0 or 1
 	gsub(/LINUX_VERSION_CODE/, kver(kv), t)
@@ -275,7 +281,7 @@ function cond_false_on(e, kv,    t, s, v, p, a, x, y, r, rs, rl) {
 		s = substr(t, RSTART, RLENGTH)
 		sub(/^defined *\(? */, "", s)
 		sub(/ *\)$/, "", s)
-		v = (s in under) ? under[s] : (s in known) ? "1" : "0"
+		v = (s in under) ? under[s] : (s in known) || ((s "@" mm) in known) ? "1" : "0"
 		t = substr(t, 1, RSTART - 1) v substr(t, RSTART + RLENGTH)
 	}
 	gsub(/[ \t]/, "", t)
@@ -804,6 +810,7 @@ function wraps(a, b, inblock) {
 	mut("wrapped in #if 0", "wrap", a, b, "#if 0~~#endif")
 	mut("wrapped in an #ifdef the build never sets", "wrap", a, b, "#ifdef CONFIG_RTW_NEVER_SET~~#endif")
 	mut("wrapped in an #ifdef of a kernel symbol no shipped kernel sets", "wrap", a, b, "#ifdef CONFIG_HAS_EARLYSUSPEND~~#endif")
+	mut("wrapped in an #ifndef of a kernel symbol one shipped kernel sets", "wrap", a, b, "#ifndef CONFIG_COMPAT~~#endif")
 	mut("wrapped in a branch of an old kernel", "wrap", a, b, "#if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 0)~~#endif")
 	# "\\n" stays two characters here and in the record; edit.awk's -v makes it a new line
 	mut("wrapped in an #elif behind a branch that holds", "wrap", a, b, "#if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0)\\n#elif LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0)~~#endif")

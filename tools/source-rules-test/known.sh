@@ -12,12 +12,15 @@
 #   name), set nowhere in the tree (no #define, no -D; a make variable alone
 #   defines nothing for the C code), and not a Makefile switch set to n. The
 #   tree does not say whether the kernel's configuration sets them, so each is
-#   decided in kernel-assumed.txt, one line a symbol: "CONFIG_X set|unset
+#   decided in kernel-assumed.txt, one line a symbol: "CONFIG_X <verdict>
 #   <provenance>". The module's own macros that no build defines are unset;
-#   a kernel symbol is set only if every kernel the module ships for (the 6.1
-#   Pi build, 6.12) sets it, and the line says where that was read. Only the
-#   "set" ones are in the output. A symbol the tree starts or stops testing
-#   fails here until a person changes the file.
+#   a kernel symbol is "set" if every kernel the module ships for (the 6.1
+#   Pi build, 6.12) sets it, "set:6.12" (major.minor, comma-separated) if
+#   only the kernels named do, "unset" if none does, and the line says where
+#   that was read. The "set" ones are in the output as CONFIG_X, a "set:"
+#   one as CONFIG_X@6.12 for each kernel named (rules.awk takes it as set
+#   for that kernel alone). A symbol the tree starts or stops testing fails
+#   here until a person changes the file.
 # The tree must be the driver's root (its Makefile and include/drv_conf.h):
 # anything else fails, rather than yield a short list.
 here=$(cd "$(dirname "$0")" && pwd) || exit 2
@@ -71,19 +74,26 @@ rm -f /tmp/known.$$
 # the file is changed with it.
 ka="$here/kernel-assumed.txt"
 [ -f "$ka" ] || { echo "known.sh: $ka is missing" >&2; rm -f /tmp/knownk.$$; exit 2; }
-# a line is "CONFIG_X set|unset <provenance>": the provenance is not optional
+# a line is "CONFIG_X set|set:<major.minor>[,...]|unset <provenance>": the
+# provenance is not optional
 LC_ALL=C awk '/^[ \t]*(#|$)/ { next }
-	$1 !~ /^CONFIG_[A-Za-z0-9_]+$/ || ($2 != "set" && $2 != "unset") || NF < 3 {
-		print "known.sh: kernel-assumed.txt line " NR ": want \"CONFIG_X set|unset <provenance>\": " $0 > "/dev/stderr"
+	$1 !~ /^CONFIG_[A-Za-z0-9_]+$/ || $2 !~ /^(set|unset|set:[0-9]+\.[0-9]+(,[0-9]+\.[0-9]+)*)$/ || NF < 3 {
+		print "known.sh: kernel-assumed.txt line " NR ": want \"CONFIG_X set|set:<major.minor>[,...]|unset <provenance>\": " $0 > "/dev/stderr"
 		bad = 1
 	} END { exit bad }' "$ka" || { rm -f /tmp/knownk.$$; exit 2; }
 LC_ALL=C awk '!/^[ \t]*(#|$)/ { print $1 }' "$ka" | LC_ALL=C sort > /tmp/knowna.$$
 if ! cmp -s /tmp/knowna.$$ /tmp/knownk.$$; then
 	echo "known.sh: the symbols the tree tests without defining differ from kernel-assumed.txt (< file, > tree):" >&2
 	diff /tmp/knowna.$$ /tmp/knownk.$$ | grep '^[<>]' >&2
-	echo "known.sh: decide each (a kernel symbol is set only if 6.1 and 6.12 both set it) and change kernel-assumed.txt" >&2
+	echo "known.sh: decide each (set: 6.1 and 6.12 both set it; set:<major.minor>: only that kernel does) and change kernel-assumed.txt" >&2
 	rm -f /tmp/knownk.$$ /tmp/knowna.$$
 	exit 2
 fi
-LC_ALL=C awk '$2 == "set" && !/^[ \t]*#/ { print $1 }' "$ka"
+LC_ALL=C awk '/^[ \t]*(#|$)/ { next }
+	$2 == "set" { print $1 }
+	$2 ~ /^set:/ {
+		n = split(substr($2, 5), v, ",")
+		for (i = 1; i <= n; i++)
+			print $1 "@" v[i]
+	}' "$ka"
 rm -f /tmp/knownk.$$ /tmp/knowna.$$
