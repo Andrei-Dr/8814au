@@ -269,6 +269,13 @@ static inline void rtw_hal_set_hwreg(_adapter *a, int var, u8 *val)
 		a->rcr_am_off++;
 }
 
+/* the clear of RCR_AM a WPA connect queues (rtw_rcr_am_off_cmd(), rtw_cmd.c): counted as the register write was */
+static inline u8 rtw_rcr_am_off_cmd(_adapter *a)
+{
+	a->rcr_am_off++;
+	return _SUCCESS;
+}
+
 static inline u8 rtw_set_802_11_add_wep(_adapter *a, NDIS_802_11_WEP *wep)
 {
 	(void)wep;
@@ -375,6 +382,14 @@ static inline u8 rtw_ap_set_pairwise_key_session(_adapter *a, struct sta_info *s
 	(void)sta;
 	(void)session;
 	return _SUCCESS;
+}
+/* rtw_sta_key_removed() (rtw_sta_mgt.c): the association stands here, so the key is out when its command was made */
+static inline bool rtw_sta_key_removed(struct sta_priv *p, struct sta_info *sta, u32 session, bool made)
+{
+	(void)p;
+	(void)sta;
+	(void)session;
+	return made;
 }
 
 #define smp_wmb()	__atomic_thread_fence(__ATOMIC_RELEASE)	/* rtw_shared_key_remove() orders the flag before the bytes */
