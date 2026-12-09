@@ -8,7 +8,6 @@ and says so; nothing stays open after the close.
 """
 import errno
 import itertools
-import os
 import struct
 import unittest
 
