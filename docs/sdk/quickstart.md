@@ -63,17 +63,20 @@ AGENTS.md.
 python -m rtl8814au link.set_state --allow disruptive --args '{"ifname": "wlan1", "up": false}'
 python -m rtl8814au iface.set_type --allow disruptive --args '{"ifname": "wlan1", "iftype": "monitor"}'
 python -m rtl8814au link.set_state --allow disruptive --args '{"ifname": "wlan1", "up": true}'
-python -m rtl8814au adapter.capabilities --args '{"adapter": "phy0"}'
+python -m rtl8814au adapter.capabilities --args '{"adapter": "phy0"}'   # phy0: a phy adapter.list names
 ```
 
 Take the channel from that answer, never from a table: per band, `freqs` lists the frequencies this adapter
 offers now, `disabled` the ones the regulatory domain in force turns off, `flags` the ones with a restriction
 (`no_ir`, `radar`), and `widths` the widths it offers there. A frequency or a width it does not list is refused
-before anything is sent, and the hint lists what it does offer. With your choice in `FREQ` and `WIDTH`:
+before anything is sent, and the hint lists what it does offer. Without `--width` the channel is 20 MHz wide;
+a wider one must be in that band's `widths`, and the SDK takes the standard block around the frequency (on
+2.4 GHz a 40 MHz channel also needs `--center-freq1`), refusing a block the adapter cannot use. With your choice
+of a frequency in `FREQ`:
 
 ```sh
-python -m rtl8814au iface.set_channel --dry-run --ifname wlan1 --freq "$FREQ" --width "$WIDTH"
-python -m rtl8814au iface.set_channel --ifname wlan1 --freq "$FREQ" --width "$WIDTH"
+python -m rtl8814au iface.set_channel --dry-run --ifname wlan1 --freq "$FREQ"
+python -m rtl8814au iface.set_channel --ifname wlan1 --freq "$FREQ"
 python -m rtl8814au monitor.profile --args '{"ifname": "wlan1"}'
 python -m rtl8814au monitor.sample --args '{"ifname": "wlan1", "max_frames": 20, "wait_ms": 2000}'
 ```
@@ -84,10 +87,10 @@ choice made from the answer:
 
 ```python
 caps = rtl8814au.call("adapter.capabilities", {"adapter": "phy0"})["result"]
-free = [(f, max(b["widths"])) for b in caps["bands"].values() for f in b["freqs"]
+free = [f for b in caps["bands"].values() for f in b["freqs"]
         if f not in b["disabled"] and str(f) not in b["flags"]]
-freq, width = free[0]
-r = rtl8814au.call("iface.set_channel", {"ifname": "wlan1", "freq": freq, "width": width})
+freq = free[0]
+r = rtl8814au.call("iface.set_channel", {"ifname": "wlan1", "freq": freq})
 ```
 
 Every write returns `changed` and `previous`; running the same line twice returns `changed: false` the second
