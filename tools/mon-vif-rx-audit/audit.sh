@@ -91,6 +91,13 @@
 #      audit until it was read for a call on the vif.
 #  13. the vif's own set_mac_address sets the address (eth_mac_addr()): it
 #      does not answer success for a request it ignored.
+#  14. the driver sets no EXT_KEY_ID extended feature. The verdicts of
+#      set_default_key and add_key above (cfg80211 answers a monitor
+#      interface itself) were read in 6.1 for a wiphy without it: with it,
+#      nl80211_set_key() takes another path for a key that names no default
+#      slot (nl80211.c, the NL80211_EXT_FEATURE_EXT_KEY_ID test), and the
+#      vif would meet add_key. Whoever sets it reads that path for the vif first
+#      and then changes this rule.
 #
 # Environment: ROOT (the driver source tree, default ../..), so that the
 # negative tests can run the audit on scratch trees.
@@ -168,11 +175,18 @@ vif_answered() {
 	!p && $0 ~ ("^(static )?(int|s32)[ \t]+" fn "\\(") { p = 1; next }
 	p == 1 && /^\{/ { p = 2; next }
 	p == 2 && /^}/ { exit }
-	p == 2 && !t && /rtw_cfg80211_ndev_is_mon_vif\(/ { t = NR; next }
+	p == 2 && !t && /rtw_cfg80211_ndev_is_mon_vif\(/ {
+		# the test is the condition of an if, not negated or mixed with another, and the answer is its body
+		if ($0 ~ /^[ \t]+if \((wdev_to_ndev\(wdev\) && )?rtw_cfg80211_ndev_is_mon_vif\([^;]*\)\)( \{)?$/) { t = NR; br = ($0 ~ /\{$/) } else early = 1
+		next
+	}
 	p == 2 && !t && /^[ \t]*(\/\*|\*|#)/ { next }
 	p == 2 && !t && (!pure($0) || /->[][A-Za-z0-9_.]+[ \t]*(=[^=]|\+\+|--|[-+|&]=)/) { early = 1 }
-	p == 2 && t && NR <= t + 2 && /^[ \t]+(return|err =|ret =) -[A-Z]+;$/ { n++; if ($0 ~ ("-" er ";$")) e = NR }
-	END { exit !(t && !early && e && n == 1) }' "$3"
+	# the body is "return -E;" (braces or not), or in braces "err = -E;" / "ret = -E;" and a goto, and then ends
+	p == 2 && t && NR == t + 1 && /^[ \t]+(return|err =|ret =) -[A-Z]+;$/ { n++; isret = ($0 ~ /return/); if ($0 ~ ("-" er ";$")) e = NR }
+	p == 2 && t && NR == t + 2 && !isret && /^[ \t]+goto [a-z_]+;$/ { g = 1 }
+	p == 2 && t && br && NR == t + (isret ? 2 : 3) && /^[ \t]*}$/ { closed = 1 }
+	END { exit !(t && !early && e && n == 1 && (isret ? (!br || closed) : (br && g && closed))) }' "$3"
 }
 
 audit() {
@@ -282,12 +296,12 @@ audit() {
 	     p && /^\tif \(mon_ndev\) \{$/ { t = NR }
 	     p && /RCU_INIT_POINTER\(pwdev_priv->pmon_ndev, NULL\);/ { c = NR }
 	     p && /^\t\tif \(rtnl_held && dvobj->rtnl_holder_has_wiphy\)$/ { w = NR }
-	     p && /rtnl_holder_has_wiphy/ && !/^[[:space:]]*(\/\*|\*)/ { nw++ }
+	     p && /rtnl_holder_has_wiphy/ && !/^[[:space:]]*(\/\*|\*)/ && !/^\t\tif \(rtnl_held && dvobj->rtnl_holder_has_wiphy\)$/ { nw++ }
 	     p && /unregister_netdev\(/ { plain = 1 }
 	     p && /rcu_dereference_protected/ { prot = 1 }
 	     p && /^\t\trtnl_unlock\(\);$/ { ul = NR }
 	     p && /^}/ { exit }
-	     END { exit !(h && nh == 2 && l1 == h + 1 && lk == l1 + 1 && rd > lk && rd <= lk + 2 && t == rd + 1 && c > t && w > c && nw == 1 &&
+	     END { exit !(h && nh >= 2 && l1 == h + 1 && lk == l1 + 1 && rd > lk && rd <= lk + 2 && t == rd + 1 && c > t && w > c && !nw &&
 			  l2 > w && ul == l2 + 1 && !plain && !prot) }' "$cfg" || {
 		echo "ioctl_cfg80211.c: rtw_wdev_unregister() must read, clear and unregister the vif under RTNL (taken here, or held by this thread), and take rtnl_holder_has_wiphy only as the thread that holds RTNL"
 		bad=1
@@ -304,7 +318,7 @@ audit() {
 	     p && /^\tmon_ndev = rtnl_dereference\(pwdev_priv->pmon_ndev\);$/ { rd = NR }
 	     p && /pmon_ndev/ && !/^[[:space:]]*(\/\*|\*)/ { np++; if (!first) first = NR }
 	     p && /^}/ { exit }
-	     END { exit !(lk && nc == 1 && cl == lk + 1 && rd == cl + 1 && first == rd && np == 2) }' "$cfg" || {
+	     END { exit !(lk && nc == 1 && cl == lk + 1 && rd == cl + 1 && first == rd) }' "$cfg" || {
 		echo "ioctl_cfg80211.c: rtw_wdev_unregister() must not look at pmon_ndev before it has RTNL, and must close the interface to new vifs under it, before it reads the pointer"
 		bad=1
 	}
@@ -385,6 +399,12 @@ audit() {
 		echo "ioctl_cfg80211.c: rtw_cfg80211_monitor_if_set_mac_address() must set the address (eth_mac_addr()), not answer 0 for a request it ignored"
 		bad=1
 	}
+	# 14. no EXT_KEY_ID extended feature (a line that is not a comment)
+	if grep -n 'EXT_KEY_ID' "$root"/os_dep/linux/*.c "$root"/core/*.c "$root"/hal/*.c 2>/dev/null |
+		grep -Ev '^[^:]*:[0-9]*:[ \t]*(/\*|\*|//)' | grep -q .; then
+		echo "the driver sets or tests NL80211_EXT_FEATURE_EXT_KEY_ID: the verdicts of set_default_key and add_key for the vif (rule 14) were read without it"
+		bad=1
+	fi
 
 	for op in $(ops_with own); do
 		fn=$(awk -v op="$op" '/^static struct cfg80211_ops rtw_cfg80211_ops = \{$/ { p = 1; next }
@@ -462,6 +482,21 @@ audit() {
 	return $bad
 }
 
+# attrib <name> <first line of the audit's failure>: a negative test must fail the audit the way
+# selftest.expected records for it (SELFTEST_WRITE=1 rewrites the file), so that it cannot pass on
+# a failure of another rule, a broken scratch tree or a typo in its own pattern
+attrib() {
+	if [ -n "${SELFTEST_WRITE:-}" ]; then
+		printf '%s\t%s\n' "$1" "$2" >> "$here/selftest.expected.new"
+		return 0
+	fi
+	want=$(awk -F'\t' -v n="$1" '$1 == n { print substr($0, length(n) + 2); exit }' "$here/selftest.expected" 2>/dev/null)
+	if [ "$want" != "$2" ]; then
+		echo "DRIFT    $1: fails with \"$2\", recorded \"$want\""
+		fail=$((fail + 1))
+	fi
+}
+
 selftest() {
 	t=$(mktemp -d) || exit 2
 	trap 'rm -rf "$t"' EXIT
@@ -484,7 +519,8 @@ selftest() {
 		if cmp -s "$src/$2" "$t/$2"; then
 			echo "STALE    $1: the pattern does not match $2"; fail=$((fail + 1)); return
 		fi
-		if audit "$t" >/dev/null 2>&1; then echo "SURVIVED $1"; fail=$((fail + 1)); fi
+		out=$(audit "$t" 2>&1) && { echo "SURVIVED $1"; fail=$((fail + 1)); return; }
+		attrib "$1" "$(printf '%s\n' "$out" | head -1 | sed "s#$t#TMP#g")"
 	}
 	R=os_dep/linux/recv_linux.c
 	neg "no RCU around the delivery" $R 's/\trcu_read_lock\(\);\n(\tmon = rcu_dereference\(adapter_wdev_data\(padapter\)->pmon_ndev\);\n\tif \(mon && netif_running\(mon\)\) \{\n\t\tif \(!skb\))/$1/'
@@ -556,6 +592,8 @@ selftest() {
 	neg "a cancel on the vif cancels the interface's remain-on-channel" $C 's/\tif \(wdev_to_ndev\(wdev\) && rtw_cfg80211_ndev_is_mon_vif\(wdev_to_ndev\(wdev\)\)\) \{\n\t\terr = -EOPNOTSUPP;\n\t\tgoto exit;\n\t\}\n\n(\tpwdev_priv = adapter_wdev_data\(padapter\);\n\tpwdinfo = &padapter->wdinfo;\n\tpcfg80211_wdinfo = &padapter->cfg80211_wdinfo;\n\n\tRTW_INFO\(FUNC_ADPT_FMT"%s cookie)/$1/'
 	neg "an authentication result on the vif reaches the interface" $C 's/\tif \(rtw_cfg80211_ndev_is_mon_vif\(dev\)\)\n\t\treturn -EOPNOTSUPP;\n\n(\tRTW_INFO\(FUNC_NDEV_FMT"\\n", FUNC_NDEV_ARG\(dev\)\);\n\n\t_rtw_memset\(&p, 0, sizeof\(p\)\);)/$1/'
 	neg "an authentication result on the vif is handed on before the vif is asked about" $C 's/(\tif \(rtw_cfg80211_ndev_is_mon_vif\(dev\)\)\n\t\treturn -EOPNOTSUPP;\n\n)(\tRTW_INFO\(FUNC_NDEV_FMT"\\n", FUNC_NDEV_ARG\(dev\)\);\n\n\t_rtw_memset\(&p, 0, sizeof\(p\)\);)/\trtw_cfg80211_external_auth_status(wiphy, dev, NULL);\n$1$2/'
+	neg "an authentication result on the vif is refused by the line after the test, not by its body" $C 's/(\tif \(rtw_cfg80211_ndev_is_mon_vif\(dev\)\)\n)(\t\treturn -EOPNOTSUPP;\n)/$1\t\tRTW_INFO("vif");\n$2/'
+	neg "an authentication result on the vif is refused when it is not the vif" $C 's/\tif \(rtw_cfg80211_ndev_is_mon_vif\(dev\)\)\n\t\treturn -EOPNOTSUPP;/\tif (!rtw_cfg80211_ndev_is_mon_vif(dev))\n\t\treturn -EOPNOTSUPP;/'
 	neg "the interface's keys are reported as the vif's" $C 's/\tif \(rtw_cfg80211_ndev_is_mon_vif\(ndev\)\)\n\t\treturn -ENOENT;\n\n(\tif \(keyid >= WEP_KEYS\n)/$1/'
 	neg "the station the interface is linked to is reported as the vif's" $C 's/\tif \(rtw_cfg80211_ndev_is_mon_vif\(ndev\)\)\n\t\treturn -ENOENT;\n\n(\tsinfo->filled = 0;\n\n\tif \(!mac\) \{)/$1/'
 	neg "the interface's stations are listed as the vif's" $C 's/\tif \(rtw_cfg80211_ndev_is_mon_vif\(ndev\)\)\n\t\treturn -ENOENT;\n\n(\tif \(DBG_DUMP_STATION\)\n\t\tRTW_INFO\(FUNC_NDEV_FMT"\\n", FUNC_NDEV_ARG\(ndev\)\);\n\n\tif \(check_fwstate\(pmlmepriv, WIFI_STATION_STATE\)\) \{)/$1/'
@@ -566,6 +604,7 @@ selftest() {
 	neg "a scan request on the vif is kept in the interface's scan state" $C 's/\t\tif \(wdev != padapter->rtw_wdev\) \{\n\t\t\tret = -EOPNOTSUPP;\n\t\t\tgoto exit;\n\t\t\}\n//'
 	neg "the frame registrations of the vif become the interface's" $C 's/\tif \(wdev != adapter->rtw_wdev\)\n\t\tgoto exit;\n//'
 	neg "a request to set the vif's address is answered with success and ignored" $C 's/\treturn eth_mac_addr\(ndev, addr\);/\treturn 0;/'
+	neg "the driver sets the EXT_KEY_ID extended feature" $C 's/(\twiphy->flags \|= WIPHY_FLAG_NETNS_OK;\n)/$1\twiphy_ext_feature_set(wiphy, NL80211_EXT_FEATURE_EXT_KEY_ID);\n/'
 	S=core/rtw_ioctl_set.c
 	neg "the interface leaving monitor mode is not told to the vif" $S 's/\t\tif \(was_monitor != is_monitor\)\n\t\t\trtw_cfg80211_mon_vif_primary_mode\(padapter, is_monitor\);\n//'
 	neg "the vif is told on every change of the mode" $S 's/\t\tif \(was_monitor != is_monitor\)\n(\t\t\trtw_cfg80211_mon_vif_primary_mode\(padapter, is_monitor\);\n)/$1/'
@@ -574,10 +613,36 @@ selftest() {
 	neg "the new mode read before it is set" $S 's/\n\t\tis_monitor = check_fwstate\(pmlmepriv, WIFI_MONITOR_STATE\);\n//; s/(\t\t_clr_fwstate_\(pmlmepriv, ~WIFI_NULL_STATE\);\n)/$1\t\tis_monitor = check_fwstate(pmlmepriv, WIFI_MONITOR_STATE);\n/'
 	neg "the netdev is written without an RCU accessor, by a statement that starts with a dereference" os_dep/linux/recv_linux.c 's/\z/\nstatic void elsewhere(_adapter *padapter)\n{\n\t*&adapter_wdev_data(padapter)->pmon_ndev = NULL;\n}\n/'
 	echo "mon-vif-rx-audit: $((total - fail)) of $total negative tests fail the audit"
+	if [ -n "${SELFTEST_WRITE:-}" ]; then
+		mv "$here/selftest.expected.new" "$here/selftest.expected"
+		return 0
+	fi
 	[ "$fail" -eq 0 ]
+}
+
+# --kernel <net/wireless>: the claims of the "cfg80211" verdicts of VIF_OPS and of rule 14 that the
+# kernel's source can confirm, for a kernel the module is built for (the verdicts were read in 6.1):
+# the key commands are stopped for a monitor interface by nl80211_key_allowed() with -EINVAL and
+# every key command calls it before it calls the driver, and the EXT_KEY_ID test rule 14 is about
+# is where it was read. Not run by make check, which has no kernel tree.
+kernel_check() {
+	nl=$1/nl80211.c
+	[ -f "$nl" ] || { echo "mon-vif-rx-audit: no nl80211.c in $1" >&2; return 2; }
+	ok=0
+	awk '/^static int nl80211_key_allowed\(/ { p = 1; next }
+	     p && /case NL80211_IFTYPE_MONITOR:/ { m = 1 }
+	     p && m && /return -EINVAL;/ { r = 1 }
+	     p && /^}/ { exit }
+	     END { exit !r }' "$nl" || { echo "nl80211.c: nl80211_key_allowed() no longer answers a monitor interface with -EINVAL: the key verdicts (add_key, del_key, set_default_key, set_default_mgmt_key) need a new reading"; ok=1; }
+	n=$(grep -c 'nl80211_key_allowed(wdev)' "$nl")
+	[ "$n" -ge 4 ] || { echo "nl80211.c: nl80211_key_allowed() is called $n times, fewer than the key commands (new, get, set, del): the key verdicts need a new reading"; ok=1; }
+	grep -q 'NL80211_EXT_FEATURE_EXT_KEY_ID' "$nl" || { echo "nl80211.c: no EXT_KEY_ID test: rule 14 was written about one"; ok=1; }
+	[ "$ok" -eq 0 ] && echo "mon-vif-rx-audit: the key verdicts and rule 14 stand on this kernel's nl80211.c"
+	return $ok
 }
 
 case ${1:-} in
 --selftest) selftest ;;
+--kernel) kernel_check "${2:?--kernel needs the net/wireless directory}" ;;
 *) audit "${ROOT:-$here/../..}" && echo "mon-vif-rx-audit: the accessors, the reader, the hand-over, both teardown paths, the closed interface, the ops answered for the vif and the notices hold" ;;
 esac

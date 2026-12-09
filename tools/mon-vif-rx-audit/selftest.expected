@@ -1,0 +1,76 @@
+no RCU around the delivery	recv_linux.c: rtw_mon_vif_rx() must follow pmon_ndev once, under RCU, deliver only to a running netdev, and free a clone it kept
+the netdev read without the accessor	pmon_ndev is used without an RCU accessor in 1 place(s)
+the netdev read twice	recv_linux.c: rtw_mon_vif_rx() must follow pmon_ndev once, under RCU, deliver only to a running netdev, and free a clone it kept
+delivered to a netdev that is down	recv_linux.c: rtw_mon_vif_rx() must follow pmon_ndev once, under RCU, deliver only to a running netdev, and free a clone it kept
+RCU left before the delivery	recv_linux.c: rtw_mon_vif_rx() must follow pmon_ndev once, under RCU, deliver only to a running netdev, and free a clone it kept
+a clone that was not delivered is not freed	recv_linux.c: rtw_mon_vif_rx() must follow pmon_ndev once, under RCU, deliver only to a running netdev, and free a clone it kept
+the clone taken after the skb was handed over	recv_linux.c: rtw_recv_monitor() must clone (GFP_ATOMIC, no RCU section) before it hands the skb to the stack, and hand the clone to the vif after it
+the clone handed to the vif before the interface gets its frame	recv_linux.c: rtw_recv_monitor() must clone (GFP_ATOMIC, no RCU section) before it hands the skb to the stack, and hand the clone to the vif after it
+the clone allocated by the guess of the context	recv_linux.c: rtw_recv_monitor() must clone (GFP_ATOMIC, no RCU section) before it hands the skb to the stack, and hand the clone to the vif after it
+the clone taken inside an RCU section	recv_linux.c: rtw_recv_monitor() must clone (GFP_ATOMIC, no RCU section) before it hands the skb to the stack, and hand the clone to the vif after it
+vif deleted: unregistered before pmon_ndev is cleared	ioctl_cfg80211.c: both teardown paths must clear pmon_ndev before each unregister of the vif (bad 3 4 2)
+wiphy freed: unregistered before pmon_ndev is cleared	ioctl_cfg80211.c: both teardown paths must clear pmon_ndev before each unregister of the vif (bad 3 4 2)
+wiphy freed: the vif read, cleared and unregistered without RTNL	ioctl_cfg80211.c: rtw_wdev_unregister() must read, clear and unregister the vif under RTNL (taken here, or held by this thread), and take rtnl_holder_has_wiphy only as the thread that holds RTNL
+wiphy freed: the vif read before RTNL is taken	ioctl_cfg80211.c: rtw_wdev_unregister() must read, clear and unregister the vif under RTNL (taken here, or held by this thread), and take rtnl_holder_has_wiphy only as the thread that holds RTNL
+wiphy freed: RTNL taken by a thread that holds it	ioctl_cfg80211.c: rtw_wdev_unregister() must read, clear and unregister the vif under RTNL (taken here, or held by this thread), and take rtnl_holder_has_wiphy only as the thread that holds RTNL
+wiphy freed: RTNL not released	ioctl_cfg80211.c: rtw_wdev_unregister() must read, clear and unregister the vif under RTNL (taken here, or held by this thread), and take rtnl_holder_has_wiphy only as the thread that holds RTNL
+wiphy freed: the vif read with a constant for the lock	pmon_ndev is used without an RCU accessor in 1 place(s)
+wiphy freed: the wiphy mutex taken as held on another thread's word	ioctl_cfg80211.c: rtw_wdev_unregister() must read, clear and unregister the vif under RTNL (taken here, or held by this thread), and take rtnl_holder_has_wiphy only as the thread that holds RTNL
+wiphy freed: the vif unregistered once more when the delete took it first	ioctl_cfg80211.c: rtw_wdev_unregister() must read, clear and unregister the vif under RTNL (taken here, or held by this thread), and take rtnl_holder_has_wiphy only as the thread that holds RTNL
+wiphy freed: the vif looked for before RTNL is taken, so one added after the look stays	ioctl_cfg80211.c: rtw_wdev_unregister() must not look at pmon_ndev before it has RTNL, and must close the interface to new vifs under it, before it reads the pointer
+wiphy freed: the interface is not closed to new vifs	ioctl_cfg80211.c: rtw_wdev_unregister() must not look at pmon_ndev before it has RTNL, and must close the interface to new vifs under it, before it reads the pointer
+wiphy freed: the interface closed to new vifs before RTNL is taken	ioctl_cfg80211.c: rtw_wdev_unregister() must read, clear and unregister the vif under RTNL (taken here, or held by this thread), and take rtnl_holder_has_wiphy only as the thread that holds RTNL
+wiphy freed: the interface closed to new vifs after the vif was looked for	ioctl_cfg80211.c: rtw_wdev_unregister() must read, clear and unregister the vif under RTNL (taken here, or held by this thread), and take rtnl_holder_has_wiphy only as the thread that holds RTNL
+wiphy freed: the interface closed to new vifs only after RTNL was released	ioctl_cfg80211.c: rtw_wdev_unregister() must not look at pmon_ndev before it has RTNL, and must close the interface to new vifs under it, before it reads the pointer
+a vif is added to an interface that is being unregistered	ioctl_cfg80211.c: rtw_cfg80211_add_monitor_if() must refuse with -ENODEV, under RTNL and before it allocates anything, once the interface is closed to new vifs
+the add asks whether the interface is closed after it allocated the netdev	ioctl_cfg80211.c: rtw_cfg80211_add_monitor_if() must refuse with -ENODEV, under RTNL and before it allocates anything, once the interface is closed to new vifs
+the add asks whether the interface is closed after it registered the vif	ioctl_cfg80211.c: rtw_cfg80211_add_monitor_if() must refuse with -ENODEV, under RTNL and before it allocates anything, once the interface is closed to new vifs
+the add refused as busy, which a caller retries	ioctl_cfg80211.c: rtw_cfg80211_add_monitor_if() must refuse with -ENODEV, under RTNL and before it allocates anything, once the interface is closed to new vifs
+the add does not say that it relies on RTNL	ioctl_cfg80211.c: rtw_cfg80211_add_monitor_if() must refuse with -ENODEV, under RTNL and before it allocates anything, once the interface is closed to new vifs
+an interface that is registered again stays closed to vifs	ioctl_cfg80211.c: rtw_wdev_alloc() must open the interface to vifs again
+the interface is opened to vifs again by the delete of a vif	mon_vif_closed must be set by rtw_wdev_unregister(), cleared by rtw_wdev_alloc() and tested by the add of a vif, and used nowhere else (4 uses, want 3)
+mon_vif_closed is not a flag of the interface	ioctl_cfg80211.h: rtw_wdev_priv must have the flag mon_vif_closed
+the interface is opened to vifs again from another file	mon_vif_closed must be set by rtw_wdev_unregister(), cleared by rtw_wdev_alloc() and tested by the add of a vif, and used nowhere else (4 uses, want 3)
+vif deleted: pmon_ndev never cleared	ioctl_cfg80211.c: both teardown paths must clear pmon_ndev before each unregister of the vif (bad 2 4 2)
+the vif published with a plain store	pmon_ndev is used without an RCU accessor in 1 place(s)
+the vif compared with a plain read	pmon_ndev is used without an RCU accessor in 1 place(s)
+pmon_ndev not declared __rcu	ioctl_cfg80211.h: pmon_ndev must be declared __rcu
+the vif brought up beside a station says nothing	ioctl_cfg80211.c: rtw_cfg80211_monitor_if_open() must say that the vif only transmits when the interface is not in monitor mode
+the vif brought up says it whatever the interface's mode	ioctl_cfg80211.c: rtw_cfg80211_monitor_if_open() must say that the vif only transmits when the interface is not in monitor mode
+a vif that is down is spoken for	ioctl_cfg80211.c: rtw_cfg80211_mon_vif_primary_mode() must speak for a vif that is up, followed under RCU
+the vif followed without RCU for the notice	ioctl_cfg80211.c: rtw_cfg80211_mon_vif_primary_mode() must speak for a vif that is up, followed under RCU
+the notices are not rate-limited	ioctl_cfg80211.c: rtw_mon_vif_say() must print both lines, rate-limited
+the interface coming back to monitor mode says nothing	ioctl_cfg80211.c: rtw_mon_vif_say() must print both lines, rate-limited
+a request on the vif opens and retypes the interface	ioctl_cfg80211.c: .change_virtual_intf (cfg80211_rtw_change_iface) must test for the monitor vif: it has the vif's case itself
+the vif takes any type	ioctl_cfg80211.c: cfg80211_rtw_change_iface() must answer a request on the monitor vif before it opens or retypes the interface
+a request on the vif is answered after the interface was opened	ioctl_cfg80211.c: cfg80211_rtw_change_iface() must answer a request on the monitor vif before it opens or retypes the interface
+the vif is known by the pointer that the unregister of the interface clears first	ioctl_cfg80211.c: rtw_cfg80211_ndev_is_mon_vif() must know the vif by the netdev operations it was added with (given to the vif and to no other netdev), not by a pointer that a teardown clears or frees
+the vif is known by not being the adapter's own netdev, a test that leans on the order of the teardown	ioctl_cfg80211.c: rtw_cfg80211_ndev_is_mon_vif() must know the vif by the netdev operations it was added with (given to the vif and to no other netdev), not by a pointer that a teardown clears or frees
+another netdev is given the vif's operations	ioctl_cfg80211.c: rtw_cfg80211_ndev_is_mon_vif() must know the vif by the netdev operations it was added with (given to the vif and to no other netdev), not by a pointer that a teardown clears or frees
+a power save request on the vif sets the interface's	ioctl_cfg80211.c: cfg80211_rtw_set_power_mgmt() must refuse the monitor vif with -EOPNOTSUPP before it calls anything or writes through a pointer
+a power save request on the vif is called a bad argument	ioctl_cfg80211.c: cfg80211_rtw_set_power_mgmt() must refuse the monitor vif with -EOPNOTSUPP before it calls anything or writes through a pointer
+the interface's power save is set before the vif is asked about	ioctl_cfg80211.c: cfg80211_rtw_set_power_mgmt() must refuse the monitor vif with -EOPNOTSUPP before it calls anything or writes through a pointer
+a remain-on-channel request on the vif takes the interface off its channel	ioctl_cfg80211.c: cfg80211_rtw_remain_on_channel() must refuse the monitor vif with -EOPNOTSUPP before it calls anything or writes through a pointer
+a remain-on-channel request on the vif aborts the interface's scan before it is refused	ioctl_cfg80211.c: cfg80211_rtw_remain_on_channel() must refuse the monitor vif with -EOPNOTSUPP before it calls anything or writes through a pointer
+a remain-on-channel request on the vif is not answered: the function goes on	ioctl_cfg80211.c: cfg80211_rtw_remain_on_channel() must refuse the monitor vif with -EOPNOTSUPP before it calls anything or writes through a pointer
+a cancel on the vif cancels the interface's remain-on-channel	ioctl_cfg80211.c: cfg80211_rtw_cancel_remain_on_channel() must refuse the monitor vif with -EOPNOTSUPP before it calls anything or writes through a pointer
+an authentication result on the vif reaches the interface	ioctl_cfg80211.c: cfg80211_rtw_external_auth() must refuse the monitor vif with -EOPNOTSUPP before it calls anything or writes through a pointer
+an authentication result on the vif is handed on before the vif is asked about	ioctl_cfg80211.c: cfg80211_rtw_external_auth() must refuse the monitor vif with -EOPNOTSUPP before it calls anything or writes through a pointer
+an authentication result on the vif is refused by the line after the test, not by its body	ioctl_cfg80211.c: cfg80211_rtw_external_auth() must refuse the monitor vif with -EOPNOTSUPP before it calls anything or writes through a pointer
+an authentication result on the vif is refused when it is not the vif	ioctl_cfg80211.c: cfg80211_rtw_external_auth() must refuse the monitor vif with -EOPNOTSUPP before it calls anything or writes through a pointer
+the interface's keys are reported as the vif's	ioctl_cfg80211.c: cfg80211_rtw_get_key() must answer the monitor vif with -ENOENT before it calls anything or writes through a pointer
+the station the interface is linked to is reported as the vif's	ioctl_cfg80211.c: cfg80211_rtw_get_station() must answer the monitor vif with -ENOENT before it calls anything or writes through a pointer
+the interface's stations are listed as the vif's	ioctl_cfg80211.c: cfg80211_rtw_dump_station() must answer the monitor vif with -ENOENT before it calls anything or writes through a pointer
+the list of the vif's stations fails where it should end	ioctl_cfg80211.c: cfg80211_rtw_dump_station() must answer the monitor vif with -ENOENT before it calls anything or writes through a pointer
+the caller's station info is written before the vif is asked about	ioctl_cfg80211.c: cfg80211_rtw_get_station() must answer the monitor vif with -ENOENT before it calls anything or writes through a pointer
+an op is added to the driver with no verdict for a call on the vif	ioctl_cfg80211.c: the ops of rtw_cfg80211_ops and the audit's verdicts for a call on the monitor vif (VIF_OPS) differ:
+a verdict is kept for an op the driver no longer has	ioctl_cfg80211.c: the ops of rtw_cfg80211_ops and the audit's verdicts for a call on the monitor vif (VIF_OPS) differ:
+a scan request on the vif is kept in the interface's scan state	ioctl_cfg80211.c: .scan (cfg80211_rtw_scan) must test for the monitor vif: it has the vif's case itself
+the frame registrations of the vif become the interface's	ioctl_cfg80211.c: .update_mgmt_frame_registrations (cfg80211_rtw_update_mgmt_frame_register) must test for the monitor vif: it has the vif's case itself
+a request to set the vif's address is answered with success and ignored	ioctl_cfg80211.c: rtw_cfg80211_monitor_if_set_mac_address() must set the address (eth_mac_addr()), not answer 0 for a request it ignored
+the driver sets the EXT_KEY_ID extended feature	the driver sets or tests NL80211_EXT_FEATURE_EXT_KEY_ID: the verdicts of set_default_key and add_key for the vif (rule 14) were read without it
+the interface leaving monitor mode is not told to the vif	rtw_ioctl_set.c: rtw_set_802_11_infrastructure_mode() must tell the monitor vif, after the lock, when monitor mode was entered or left
+the vif is told on every change of the mode	rtw_ioctl_set.c: rtw_set_802_11_infrastructure_mode() must tell the monitor vif, after the lock, when monitor mode was entered or left
+the vif is told under the mlme lock	rtw_ioctl_set.c: rtw_set_802_11_infrastructure_mode() must tell the monitor vif, after the lock, when monitor mode was entered or left
+the old mode read after it was cleared	rtw_ioctl_set.c: rtw_set_802_11_infrastructure_mode() must tell the monitor vif, after the lock, when monitor mode was entered or left
+the new mode read before it is set	rtw_ioctl_set.c: rtw_set_802_11_infrastructure_mode() must tell the monitor vif, after the lock, when monitor mode was entered or left

@@ -78,6 +78,12 @@ extract.h: $(SRC) $(DIG) $(INIT) $(OPS) $(MLME) shim.h $(INC)/Hal8814PhyReg.h $(
 	@# rtw_hal_set_chnl_bw() there is the HAL's entry; its handler must be the function this test compiles.
 	@grep -Eq '^[[:space:]]*pHalFunc->set_chnl_bw_handler = &PHY_SetSwChnlBWMode8814;$$' $(OPS) || \
 		{ echo "rtl8814a_hal_init.c: the channel handler of the 8814A is not PHY_SetSwChnlBWMode8814()"; rm -f $@; exit 1; }
+	@# The wrapper adds nothing the shim leaves out: it hands its five arguments to the handler as they are, and the
+	@# chip's channel code reads none of the center channels the wrapper stores (cch_20, cch_40, cch_80).
+	@grep -Eq '^[[:space:]]+padapter->hal_func\.set_chnl_bw_handler\(padapter, channel, Bandwidth, Offset40, Offset80\);$$' $(HAL)/hal_intf.c || \
+		{ echo "hal_intf.c: rtw_hal_set_chnl_bw() no longer hands its arguments to the handler as they are: the shim of this test is not the HAL's entry"; rm -f $@; exit 1; }
+	@if grep -Eq 'cch_(20|40|80)' $(SRC) $(OPS); then \
+		echo "the chip's channel code reads a center channel rtw_hal_set_chnl_bw() stores, which the shim of this test does not set"; rm -f $@; exit 1; fi
 	@awk 'BEGIN { print "static void init_band_and_channel(PADAPTER Adapter)"; print "{" } \
 	     /^\tPHY_ConfigBB_8814A\(Adapter\);$$/ { p = 1; a++; next } \
 	     p && /^\tHAL_INIT_PROFILE_TAG\(HAL_INIT_STAGES_TURN_ON_BLOCK\);$$/ { p = 0; b++ } \
