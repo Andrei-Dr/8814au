@@ -133,3 +133,26 @@ def test_dispatch_runs_a_tool_call_through_call():
 def test_a_timeout_below_1_ms_is_refused():
     env = caller_over().call('iface.info', {'ifname': 'wlan0'}, timeout_ms=0)
     assert env['error']['code'] == 'invalid_argument' and 'timeout_ms' in env['error']['message']
+
+
+def test_dispatch_runs_only_the_tools_that_were_exported():
+    # an agent given the read tools must not reach a write op by naming its tool, allow or not
+    c = caller_over(fake.world(with_vif=True))
+    env = export.dispatch('rtl8814au_iface_del', {'ifname': 'mon0', 'allow': ['disruptive']}, c, safety='read')
+    assert env['ok'] is False and env['error']['code'] == 'invalid_argument'
+    assert 'not among the tools exported' in env['error']['message']
+    t = caller_over(fake.world(with_vif=True)).t
+    c = ops.Caller(M, ops.REGISTRY, t)
+    export.dispatch('rtl8814au_iface_del', {'ifname': 'mon0', 'allow': ['disruptive']}, c,
+                    names={'rtl8814au_iface_info'})
+    assert t.sent == []
+    assert export.dispatch('rtl8814au_iface_info', {'ifname': 'wlan0'}, c, safety='read')['ok'] is True
+
+
+def test_dispatch_never_raises_on_odd_arguments():
+    c = caller_over()
+    env = export.dispatch('rtl8814au_iface_info', '{"ifname": "wlan0"}', c)  # OpenAI hands JSON text
+    assert env['ok'] is True
+    for bad in ('{not json', '[1]', ['wlan0'], 7):
+        env = export.dispatch('rtl8814au_iface_info', bad, c)
+        assert env['ok'] is False and env['error']['code'] == 'invalid_argument', bad

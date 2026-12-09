@@ -70,19 +70,47 @@ def input_schema(m, components):
             'additionalProperties': False}
 
 
-def dispatch(tool, args, caller):
-    """Run one tool call of an exported tool through CALLER (an ops.Caller): the envelope call() returns. The tool
-    name is looked up in the catalog (never reversed from its text); the call options leave the input before the
-    rest goes to the op as its arguments."""
+def dispatch(tool, args, caller, safety=None, names=None):
+    """Run one tool call through CALLER (an ops.Caller): the envelope call() returns, never an exception.
+
+    Only a tool of the exported set runs: the set tools() made with the same SAFETY filter (and this build's
+    registry), narrowed to NAMES when given. A tool outside it answers invalid_argument with nothing sent, so an
+    agent given the read tools cannot reach a write op by naming its tool. ARGS is the tool input: an object, or
+    its JSON text (OpenAI hands function.arguments over as a string). The tool name is looked up in the catalog,
+    never reversed from its text; the call options leave the input before the rest goes to the op."""
+    import json
     m = caller.m
+
+    def refuse(msg, hint):
+        return error_envelope(m, tool if isinstance(tool, str) else '', Rtl8814auError('invalid_argument', msg,
+                                                                                         hint=hint))
+    exported = set(t['name'] for t in tools(m, 'anthropic', safety=safety, registry=caller.reg))
+    if names is not None:
+        exported &= set(names)
     by = dict((tool_name(n), n) for n in m.methods)
-    op = by.get(tool)
-    if op is None:
-        return error_envelope(m, tool, Rtl8814auError('invalid_argument', 'no tool %r' % tool,
-                                                      hint='tools --format ... lists the tools'))
-    args = dict(args or {})
+    if tool not in by:
+        return refuse('no tool %r' % (tool,), 'tools --format ... lists the tools')
+    if tool not in exported:
+        return refuse('%s is not among the tools exported to this caller; nothing was sent' % tool,
+                      'call only the tools you were given')
+    if isinstance(args, (str, bytes)):
+        try:
+            args = json.loads(args)
+        except ValueError as e:
+            return refuse('the tool input is not JSON: %s' % e, 'pass an object of the tool\'s input schema')
+    if args is None:
+        args = {}
+    if not isinstance(args, dict):
+        return refuse('the tool input must be an object, not %s' % type(args).__name__,
+                      'pass an object of the tool\'s input schema')
+    args = dict(args)
     opts = dict((k, args.pop(k)) for k in ('allow', 'dry_run', 'timeout_ms') if k in args)
-    return caller.call(op, args, **opts)
+    if 'allow' in opts and not isinstance(opts['allow'], (list, tuple)):
+        return refuse('allow must be a list of safety classes', 'for example ["disruptive"]')
+    try:
+        return caller.call(by[tool], args, **opts)
+    except TypeError as e:
+        return refuse(str(e), 'pass the tool\'s input schema')
 
 
 def tools(manifest, fmt, safety=None, registry=None):
