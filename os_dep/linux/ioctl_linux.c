@@ -636,30 +636,27 @@ static inline char *iwe_stream_wps_process(_adapter *padapter,
 		struct iw_request_info *info, struct wlan_network *pnetwork,
 		char *start, char *stop, struct iw_event *iwe)
 {
-	/* parsing WPS IE */
-	uint cnt = 0, total_ielen;
-	u8 *wpsie_ptr = NULL;
-	uint wps_ielen = 0;
-	u8 ie_offset = (pnetwork->network.Reserved[0] == BSS_TYPE_PROB_REQ ? 0 : 12);
+	/*
+	 * Every WPS element of the network, each one whole inside the bytes
+	 * the network has: an element is handed out by its length byte, so
+	 * one that states more than is left (the last bytes of a frame from
+	 * the air) is not handed out, and nothing behind it is read.
+	 */
+	static const u8 wps_oui[4] = {0x00, 0x50, 0xf2, 0x04};
+	u32 ie_offset = pnetwork->network.Reserved[0] == BSS_TYPE_PROB_REQ ? 0 : _FIXED_IE_LENGTH_;
+	struct rtw_ie_iter it;
+	struct rtw_ie ie;
 
-	u8 *ie_ptr = pnetwork->network.IEs + ie_offset;
-	total_ielen = pnetwork->network.IELength - ie_offset;
+	if (pnetwork->network.IELength < ie_offset)
+		return start;
 
-	if (pnetwork->network.Reserved[0] == BSS_TYPE_PROB_REQ) { /* Probe Request */
-		ie_ptr = pnetwork->network.IEs;
-		total_ielen = pnetwork->network.IELength;
-	} else { /* Beacon or Probe Respones */
-		ie_ptr = pnetwork->network.IEs + _FIXED_IE_LENGTH_;
-		total_ielen = pnetwork->network.IELength - _FIXED_IE_LENGTH_;
-	}
-	while (cnt < total_ielen) {
-		if (rtw_is_wps_ie(&ie_ptr[cnt], &wps_ielen) && (wps_ielen > 2)) {
-			wpsie_ptr = &ie_ptr[cnt];
-			iwe->cmd = IWEVGENIE;
-			iwe->u.data.length = (u16)wps_ielen;
-			start = iwe_stream_add_point(info, start, stop, iwe, wpsie_ptr);
-		}
-		cnt += ie_ptr[cnt + 1] + 2; /* goto next */
+	rtw_ie_iter_init(&it, pnetwork->network.IEs + ie_offset, pnetwork->network.IELength - ie_offset);
+	while (rtw_ie_next(&it, &ie)) {
+		if (ie.id != _VENDOR_SPECIFIC_IE_ || !rtw_ie_body_starts(ie.data, ie.len, wps_oui, sizeof(wps_oui)))
+			continue;
+		iwe->cmd = IWEVGENIE;
+		iwe->u.data.length = 2 + ie.len;
+		start = iwe_stream_add_point(info, start, stop, iwe, (char *)ie.start);
 	}
 	return start;
 }

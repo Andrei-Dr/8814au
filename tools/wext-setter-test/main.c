@@ -11,6 +11,7 @@
  *   mfp     an RSN element with an invalid management frame protection
  *   auth    wpa_set_auth_algs() with no algorithm it knows
  *   enc     rtw_wx_set_enc() with a key index past the four keys
+ *   scan    the WPS elements a scanned network's event hands out
  *
  * A request the handler refuses writes no setting and begins none: the
  * setting epoch (rtw_sec_epoch.h) is as it was, so a reset queued for the
@@ -327,15 +328,119 @@ static void test_enc(void)
 	}
 }
 
+/* a scanned network's elements behind the fixed fields of a beacon, in an object that ends with them */
+static struct wlan_network *scanned(const u8 *ies, u32 n, u32 ielength)
+{
+	struct wlan_network *w = calloc(1, sizeof(*w));
 
+	w->network.Reserved[0] = BSS_TYPE_BCN;
+	memcpy(w->network.IEs, ies, n);
+	w->network.IELength = ielength;
+	return w;
+}
 
+static unsigned int scan_points(struct wlan_network *w)
+{
+	struct iw_request_info info = { 0 };
+	struct iw_event iwe = { 0 };
+	char stream[8];
+	unsigned int i;
+
+	t_npoints = 0;
+	iwe_stream_wps_process(&t_dev.priv, &info, w, stream, stream + sizeof(stream), &iwe);
+	for (i = 0; i < t_npoints && i < T_MAX_POINTS; i++)
+		CHECK(t_points[i].at >= w->network.IEs &&
+		      t_points[i].at + t_points[i].len <= w->network.IEs + w->network.IELength,
+		      "an element handed out runs from %td to %td, past the %u bytes the network has",
+		      t_points[i].at - w->network.IEs, t_points[i].at + t_points[i].len - w->network.IEs,
+		      w->network.IELength);
+	return t_npoints;
+}
+
+static void test_scan(void)
+{
+	u8 b[MAX_IE_SZ];
+	struct wlan_network *w;
+	unsigned int n, len, cut;
+
+	fresh();
+	memset(b, 0, sizeof(b));
+	n = _FIXED_IE_LENGTH_;
+	b[n++] = 0;	/* SSID "x" */
+	b[n++] = 1;
+	b[n++] = 'x';
+
+	/* a whole WPS element of every length: handed out once, whole */
+	for (len = 4; len <= 255; len++) {
+		unsigned int m = n + put_wps(b + n, len);
+
+		w = scanned(b, m, m);
+		CHECK(scan_points(w) == 1 && t_points[0].at == w->network.IEs + n && t_points[0].len == 2 + len,
+		      "a WPS element of length %u is not handed out whole", len);
+		free(w);
+
+		/* the same element cut short by every amount: not handed out */
+		for (cut = 1; cut <= len + 1; cut++) {
+			w = scanned(b, m, m - cut);
+			CHECK(scan_points(w) == 0, "a WPS element of length %u cut by %u is handed out", len, cut);
+			free(w);
+		}
+	}
+
+	/* a WPS element that ends the element buffer, claiming more than is left of it */
+	{
+		unsigned int at = n, left = MAX_IE_SZ - 6 - n;
+
+		while (left) {
+			unsigned int e = left > 257 ? (left - 257 >= 2 ? 255 : 200) : left - 2;
+
+			b[at] = 0x7f;	/* extended capabilities: not a vendor element */
+			b[at + 1] = (u8)e;
+			memset(b + at + 2, 0, e);
+			at += 2 + e;
+			left -= 2 + e;
+		}
+		put_wps(b + at, 4);
+		b[at + 1] = 0xff;
+	}
+	w = scanned(b, MAX_IE_SZ, MAX_IE_SZ);
+	CHECK(scan_points(w) == 0, "a WPS element past the end of the element buffer is handed out");
+	free(w);
+
+	/* a vendor element too short for the OUI, followed by bytes that complete it */
+	{
+		static const u8 tail[] = { 0xdd, 0x02, 0x00, 0x50, 0xf2, 0x04, 0x01, 0x02, 0x03, 0x04 };
+
+		memcpy(b + n, tail, sizeof(tail));
+		w = scanned(b, n + sizeof(tail), n + sizeof(tail));
+		CHECK(scan_points(w) == 0, "a 2-byte vendor element is handed out as a WPS element");
+		free(w);
+	}
+
+	/* two whole WPS elements: both handed out */
+	{
+		unsigned int m = n + put_wps(b + n, 10);
+
+		m += put_wps(b + m, 30);
+		w = scanned(b, m, m);
+		CHECK(scan_points(w) == 2 && t_points[1].len == 32, "two WPS elements are not both handed out");
+		free(w);
+	}
+
+	/* fewer bytes than the fixed fields of a beacon: nothing is read */
+	for (len = 0; len < _FIXED_IE_LENGTH_; len++) {
+		w = scanned(b, 0, len);
+		CHECK(scan_points(w) == 0, "a %u-byte beacon hands out an element", len);
+		free(w);
+	}
+}
 
 static const struct {
 	const char *name;
 	void (*run)(void);
 } groups[] = {
 	{ "poc", test_poc }, { "bounds", test_bounds }, { "short", test_short }, { "mfp", test_mfp },
-	{ "auth", test_auth }, { "enc", test_enc }, 
+	{ "auth", test_auth }, { "enc", test_enc }, { "scan", test_scan },
 };
 
 int main(int argc, char **argv)

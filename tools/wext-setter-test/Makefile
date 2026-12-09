@@ -1,16 +1,18 @@
 # SPDX-License-Identifier: GPL-2.0
 #
-# User-space test of the WEXT setters of the security settings
+# User-space test of the WEXT setters of the security settings and of the
+# scan event builder that hands a scanned network's WPS elements out
 # (CONFIG_RTW_LEGACY_IOCTL). It compiles rtw_set_wpa_ie(),
-# wpa_set_auth_algs() and rtw_wx_set_enc() cut out of
-# os_dep/linux/ioctl_linux.c, the setting epoch's entry cut out of
+# wpa_set_auth_algs(), rtw_wx_set_enc() and iwe_stream_wps_process() cut
+# out of os_dep/linux/ioctl_linux.c, the setting epoch's entry cut out of
 # os_dep/linux/mlme_linux.c, and the element getters of
 # core/rtw_ieee80211.c (../rx-parser-test makes those), not copies.
 #
 #   make check          the requests a caller can make, under ASan and UBSan:
 #                       an element run handed over is read only inside its
 #                       buffer, an element that runs past it is refused, a
-#                       refused request begins no setting and writes none;
+#                       refused request begins no setting and writes none,
+#                       a scanned element is handed out only whole;
 #                       and in the source: rtw_set_encryption() refuses a
 #                       key-less WEP key before it begins a setting
 #   make mutants        undo one of those rules at a time in a scratch copy
@@ -83,7 +85,8 @@ setters_extract.h: $(OSDEP)/ioctl_linux.c $(OSDEP)/mlme_linux.c $(INC)/rtw_secur
 	          '^void rtw_sec_next_setting[(]' "$(OSDEP)/mlme_linux.c" \
 	          '^static int rtw_set_wpa_ie[(]' "$(OSDEP)/ioctl_linux.c" \
 	          '^static int wpa_set_auth_algs[(]' "$(OSDEP)/ioctl_linux.c" \
-	          '^static int rtw_wx_set_enc[(]' "$(OSDEP)/ioctl_linux.c"; do \
+	          '^static int rtw_wx_set_enc[(]' "$(OSDEP)/ioctl_linux.c" \
+	          '^static inline char [*]iwe_stream_wps_process[(]' "$(OSDEP)/ioctl_linux.c"; do \
 		if [ -z "$$re" ]; then re=$$f; continue; fi; \
 		awk -v re="$$re" '!n && $$0 ~ re { p = 1; n = 1 } p { print } p && /^}/ { p = 0; print "" } \
 		     END { exit !n }' "$$f" >> $@ || { echo "setters_extract.h: $$re not found in $$f"; rm -f $@; exit 1; }; \

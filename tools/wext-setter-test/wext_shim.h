@@ -197,7 +197,7 @@ struct t_point {
 extern struct t_point t_points[T_MAX_POINTS];
 extern unsigned int t_npoints;
 static inline char *iwe_stream_add_point(struct iw_request_info *info, char *start, char *stop,
-					 struct iw_event *iwe, u8 *extra)
+					 struct iw_event *iwe, const void *extra)
 {
 	(void)info;
 	(void)stop;

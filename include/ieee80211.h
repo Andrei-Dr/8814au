@@ -1965,7 +1965,6 @@ int rtw_get_sec_ie_n(u8 *in_ie, uint in_len, u8 *rsn_ie, size_t rsn_ie_size, u16
 #define rtw_get_sec_ie(in_ie, in_len, rsn_ie, rsn_len, wpa_ie, wpa_len) \
 	rtw_get_sec_ie_n(in_ie, in_len, rsn_ie, RTW_IE_DST_SIZE(rsn_ie), rsn_len, wpa_ie, RTW_IE_DST_SIZE(wpa_ie), wpa_len)
 
-u8 rtw_is_wps_ie(u8 *ie_ptr, uint *wps_ielen);
 u8 *rtw_get_wps_ie_from_scan_queue(u8 *in_ie, uint in_len, u8 *wps_ie, uint *wps_ielen, enum bss_type frame_type);
 u8 *rtw_get_wps_ie_n(const u8 *in_ie, uint in_len, u8 *wps_ie, size_t wps_ie_size, uint *wps_ielen);
 u8 *rtw_get_wps_attr_n(u8 *wps_ie, uint wps_ielen, u16 target_attr_id, u8 *buf_attr, size_t buf_size, u32 *len_attr);

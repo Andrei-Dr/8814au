@@ -86,6 +86,13 @@ mutant "set_encryption: a key-less WEP key is refused after the begin" $L \
 mutant "set_encryption: the key is allocated after the begin" $L \
 	's/\t\tpwep = &wep;\n/\t\tpwep = rtw_malloc(sizeof(wep));\n/'
 
+mutant "wps_process: fewer bytes than the fixed fields are walked" $L \
+	's/\tif \(pnetwork->network\.IELength < ie_offset\)\n\t\treturn start;\n\n//'
+mutant "wps_process: an element is handed out with a byte behind it" $L \
+	's/\t\tiwe->u\.data\.length = 2 \+ ie\.len;\n/\t\tiwe->u.data.length = 3 + ie.len;\n/'
+mutant "wps_process: the OUI is compared past a short element" $L \
+	's/!rtw_ie_body_starts\(ie\.data, ie\.len, wps_oui, sizeof\(wps_oui\)\)/memcmp(ie.data, wps_oui, sizeof(wps_oui))/'
+
 echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"
 [ "$fail" -eq 0 ]
