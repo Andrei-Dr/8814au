@@ -23,7 +23,7 @@ fail=0 total=0
 # The scratch copy: every header the tests include and every source file the
 # build or the source checks ("make wiring") read.
 scratch() {
-	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtl8814a_rxparse.h "$inc"/rtw_rx_frame.h "$inc"/rtw_rx_radiotap.h "$inc"/rtw_rx_pn.h "$inc"/rtw_tx_key.h "$inc"/rtw_rx_msdu.h "$inc"/rtw_rx_ie.h "$inc"/rtl8814a_recv.h "$inc"/rtw_rx_agg.h "$inc"/rtw_pppoe_tag.h "$inc"/rtw_br_frame.h "$inc"/wlan_bssdef.h "$inc"/rtw_security.h "$inc"/wifi.h "$inc"/ieee80211.h "$inc"/basic_types.h "$inc"/rtw_ht.h "$inc"/rtw_vht.h "$inc"/rtw_rf.h "$inc"/osdep_service.h "$core"/rtw_security.c "$core"/rtw_ieee80211.c "$core"/rtw_recv.c "$core"/rtw_br_ext.c "$core"/rtw_mlme_ext.c "$core"/rtw_xmit.c "$core"/rtw_sta_mgt.c "$core"/rtw_debug.c "$core"/rtw_mlme.c "$core"/rtw_cmd.c "$core"/rtw_ap.c "$osdep"/ioctl_cfg80211.c "$osdep"/mlme_linux.c "$osdep"/usb_ops_linux.c test_txkey.c "$tmp"/ || exit 2
+	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtl8814a_rxparse.h "$inc"/rtw_rx_frame.h "$inc"/rtw_rx_radiotap.h "$inc"/rtw_rx_pn.h "$inc"/rtw_tx_key.h "$inc"/rtw_rx_msdu.h "$inc"/rtw_rx_ie.h "$inc"/rtl8814a_recv.h "$inc"/rtw_rx_agg.h "$inc"/rtw_pppoe_tag.h "$inc"/rtw_br_frame.h "$inc"/wlan_bssdef.h "$inc"/rtw_security.h "$inc"/wifi.h "$inc"/ieee80211.h "$inc"/basic_types.h "$inc"/rtw_ht.h "$inc"/rtw_vht.h "$inc"/rtw_rf.h "$inc"/osdep_service.h "$core"/rtw_security.c "$core"/rtw_ieee80211.c "$core"/rtw_recv.c "$core"/rtw_br_ext.c "$core"/rtw_mlme_ext.c "$core"/rtw_xmit.c "$core"/rtw_sta_mgt.c "$core"/rtw_debug.c "$core"/rtw_mlme.c "$core"/rtw_cmd.c "$core"/rtw_tdls.c "$core"/rtw_ap.c "$osdep"/ioctl_cfg80211.c "$osdep"/mlme_linux.c "$osdep"/usb_ops_linux.c test_txkey.c "$tmp"/ || exit 2
 	mkdir "$tmp"/cmn_info && cp "$inc"/cmn_info/rtw_sta_info.h "$tmp"/cmn_info/ || exit 2
 	cp "$osdep"/recv_linux.c "$tmp"/ || exit 2
 }
@@ -1155,6 +1155,13 @@ mutant "walk: the poll gives the walk up without ordering what it wrote" usb_ops
 	's/(\trtw_recv_poll_frame_flush\(precvpriv\);\n\tclear_bit)_unlock\(/$1(/'
 mutant "walk: the tasklet gives the walk up without ordering what it wrote" usb_ops_linux.c \
 	's/(#endif\n\t\}\n\tclear_bit)_unlock\((RTW_RX_URB_WALKING)/$1($2/'
+# a TDLS peer's key, for software decryption (make wiring)
+mutant "no key: a TDLS peer's key not put where RX takes it over" rtw_tdls.c \
+	's/\t_rtw_memcpy\(ptdls_sta->dot118021x_UncstKey\.skey, ptdls_sta->tpk\.tk, sizeof\(ptdls_sta->tpk\.tk\)\);\n//'
+mutant "no key: a TDLS peer's key put there after RX took the zeroes over" rtw_tdls.c \
+	's/(\tspin_lock_bh\(&ptdls_sta->sta_xmitpriv\.tx_key_lock\);\n\t_rtw_memcpy\(ptdls_sta->dot118021x_UncstKey[^\n]*\n\tspin_unlock_bh\([^\n]*\n)(\trtw_rx_key_install\(padapter, &ptdls_sta->rx_key, _AES_, 0, _TRUE\);\n)/$2$1/'
+mutant "no key: a TDLS peer's key put there outside tx_key_lock" rtw_tdls.c \
+	's/\tspin_lock_bh\(&ptdls_sta->sta_xmitpriv\.tx_key_lock\);\n(\t_rtw_memcpy\(ptdls_sta->dot118021x_UncstKey[^\n]*\n)\tspin_unlock_bh\(&ptdls_sta->sta_xmitpriv\.tx_key_lock\);\n/$1/'
 # the install of a station's pairwise key for a call that brings none (nokey_sites.awk)
 site_mutant "no key: a station's none hands RX the BSS cipher over the bytes in place" $C \
 	's/(rtw_rx_key_install_sta\(padapter, psta, sta_session, )sta_open, /$1_TRUE, /'

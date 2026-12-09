@@ -154,12 +154,23 @@ mode-sites:
 # clear_bit_unlock() at its three places, the holder's release, the NAPI
 # poll and the tasklet: what was written during a walk or a hold is ordered
 # before the next one sees the bit clear.
+# rtw_tdls_install_key() (CONFIG_TDLS) copies the peer's TPK-TK into the
+# entry's pairwise key, under tx_key_lock, before rtw_rx_key_install() takes
+# that key over for software decryption: never the zeroes of a new entry.
 # rtw_xmit_tdls_coalesce() (CONFIG_TDLS) draws no packet number: a TDLS frame
 # goes out with the one update_tdls_attrib() drew under the station's
 # tx_key_lock, for the station that function found, and not at all when it
 # found none or bound nothing.
-wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_debug.c $(CORE)/rtw_security.c $(CORE)/rtw_mlme.c $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_xmit.c $(CORE)/rtw_sta_mgt.c $(CORE)/rtw_ieee80211.c $(CORE)/rtw_cmd.c $(CORE)/rtw_ap.c br_sites.awk nokey_sites.awk
+wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_debug.c $(CORE)/rtw_security.c $(CORE)/rtw_mlme.c $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_xmit.c $(CORE)/rtw_sta_mgt.c $(CORE)/rtw_tdls.c $(CORE)/rtw_ieee80211.c $(CORE)/rtw_cmd.c $(CORE)/rtw_ap.c br_sites.awk nokey_sites.awk
 	@awk -f nokey_sites.awk $(CORE)/rtw_mlme.c $(CORE)/rtw_sta_mgt.c $(CORE)/rtw_recv.c
+	@awk '/^void rtw_tdls_install_key\(/ { p = 1 } \
+	     p && /^\tspin_lock_bh\(&ptdls_sta->sta_xmitpriv\.tx_key_lock\);$$/ { l = 1 } \
+	     p && /^\t_rtw_memcpy\(ptdls_sta->dot118021x_UncstKey\.skey, ptdls_sta->tpk\.tk, sizeof\(ptdls_sta->tpk\.tk\)\);$$/ { if (l == 1) c = 1 } \
+	     p && /^\tspin_unlock_bh\(&ptdls_sta->sta_xmitpriv\.tx_key_lock\);$$/ { l = 2 } \
+	     p && /rtw_rx_key_install\(padapter, &ptdls_sta->rx_key, _AES_, 0, _TRUE\);/ { if (c && l == 2) ok = 1; else bad = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !(ok && !bad) }' $(CORE)/rtw_tdls.c || \
+		{ echo "wiring: rtw_tdls_install_key() does not put the peer's TPK-TK into its entry's pairwise key, under tx_key_lock, before RX takes that key over"; exit 1; }
 	@n=$$(grep -c 'clear_bit_unlock(RTW_RX_URB_WALKING, &precvpriv->rx_urb_flags);$$' $(OSDEP)/usb_ops_linux.c); \
 	 b=$$(grep -c 'clear_bit(RTW_RX_URB_WALKING' $(OSDEP)/usb_ops_linux.c); \
 	 [ "$$n" = 3 ] && [ "$$b" = 0 ] || \

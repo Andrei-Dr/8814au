@@ -421,9 +421,22 @@ void rtw_tdls_set_key(_adapter *padapter, struct sta_info *ptdls_sta)
 	rtw_tdls_cmd(padapter, ptdls_sta->cmn.mac_addr, TDLS_SET_KEY);
 }
 
-/* the command thread's half of rtw_tdls_set_key(): the RX replay state, then the hardware key */
+/*
+ * The command thread's half of rtw_tdls_set_key(): the peer's key into its
+ * entry, the RX replay state, then the hardware key.
+ *
+ * RX takes a peer's pairwise key over from its entry
+ * (rtw_rx_key_install()), and a TDLS peer's key is its TPK-TK, which
+ * nothing else puts there. Without the copy, software decrypts the peer's
+ * frames with the zeroes of a new entry while the RX key state says a key
+ * is in place: a frame anyone encrypted under a key of zeroes would pass.
+ * Under tx_key_lock, as every store to that key.
+ */
 void rtw_tdls_install_key(_adapter *padapter, struct sta_info *ptdls_sta)
 {
+	spin_lock_bh(&ptdls_sta->sta_xmitpriv.tx_key_lock);
+	_rtw_memcpy(ptdls_sta->dot118021x_UncstKey.skey, ptdls_sta->tpk.tk, sizeof(ptdls_sta->tpk.tk));
+	spin_unlock_bh(&ptdls_sta->sta_xmitpriv.tx_key_lock);
 	rtw_rx_key_install(padapter, &ptdls_sta->rx_key, _AES_, 0, _TRUE);
 	rtw_setstakey_cmd(padapter, ptdls_sta, TDLS_KEY, _FALSE);
 }
