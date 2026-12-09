@@ -33,9 +33,9 @@
 #      over set_chplan_locked()); its caller makes it only when no command
 #      thread runs, asked under chplan_mutex, which the thread takes to say
 #      that it runs and that it stops; a caller that waits for the command
-#      takes a late one back out of the queue and asks again, waits for one
-#      the thread has in hand, and reports the change made only when it was
-#      (rtw_chplan_after_wait()); dump_cur_chset() reads the plan under it,
+#      waits by rtw_cmd_wait() (tools/cmd-wait-test holds that wait), asks
+#      again for a command nobody runs, and reports the change made only when
+#      it was; dump_cur_chset() reads the plan under it,
 #      and the other readers of its country read the word once;
 #   7. every step of a scan asks rtw_scan_step() with the channel set in
 #      force, the steps of an in-driver P2P scan (the operating channel of an
@@ -501,45 +501,18 @@ audit() {
 		h && !uh && /^\t\t\t_exit_critical_mutex\(&rfctl->chplan_mutex, NULL\);$/ { uh = NR }
 		/^\t\tres = rtw_enqueue_cmd\(pcmdpriv, cmdobj\);$/ { e = NR; ne++ }
 		e && NR == e + 1 && /^\t\t_exit_critical_mutex\(&rfctl->chplan_mutex, NULL\);$/ { ue = NR }
-		/^\t\t\t_enter_critical_mutex_lock\(&pcmdpriv->sctx_mutex, NULL\);$/ { s = NR }
-		s && NR == s + 1 && /^\t\t\tend = rtw_chplan_wait_end\(sctx\.status\);$/ { w = NR }
-		w && NR == w + 1 && /^\t\t\tunqueued = end == RTW_CHPLAN_WAIT_LATE && rtw_cmd_unqueue\(adapter, cmdobj\);$/ { q = NR }
-		q && NR == q + 1 && /^\t\t\t_exit_critical_mutex\(&pcmdpriv->sctx_mutex, NULL\);$/ { su = NR }
-		/^\t\t\tnext = rtw_chplan_after_wait\(end, unqueued\);$/ { n = NR }
-		/^\t\t\} while \(next == RTW_CHPLAN_WAIT_MORE\);$/ { wm = NR }
-		/^\t\tif \(unqueued\) \{$/ { iu = NR }
-		iu && NR == iu + 1 && /^\t\t\ttaken_back = true;$/ { tb = NR }
-		/^\t\tif \(next == RTW_CHPLAN_ASK_AGAIN\) \{$/ { aa = NR }
+		/^\t\tnext = rtw_cmd_wait\(adapter, cmdobj, &sctx, &taken_back\);$/ { w = NR; nw++ }
+		/^\t\tif \(next == RTW_CMD_NOT_RUN\) \{$/ { aa = NR }
 		/^\t\t\tgoto ask;$/ { ga = NR; nga++ }
-		/^\t\tres = next == RTW_CHPLAN_MADE \? _SUCCESS : _FAIL;$/ { rr = NR }
-		/sctx = NULL/ { ns++ }
-		/taken_back = true/ { ntb++ }
+		/^\t\tres = next == RTW_CMD_MADE \? _SUCCESS : _FAIL;$/ { rr = NR }
+		/sctx = NULL|rtw_sctx_wait\(|sctx_mutex/ { ns++ }
+		/taken_back/ { ntb++ }
 		/set_chplan_hdl\(/ { nh++; hh = NR }
 		/set_chplan_locked\(/ { nc++ }
 		END { exit !(nl == 1 && nk == 1 && k < l && a && h > a && uh > h && e > uh && ne == 1 && ue &&
-			su > ue && n > su && wm > n && tb > wm && aa > tb && ga > aa && nga == 1 && rr > ga &&
-			!ns && ntb == 1 && nh == 1 && hh < l && nc == 1) }' || {
-		echo "rtw_cmd.c: _rtw_set_chplan_cmd() must ask who makes the change under chplan_mutex (rtw_chplan_who()), make it there when no command thread runs, queue the command to the one that does before it lets go, and wait for it until it is made, refused, dropped (asked again) or taken back late (asked again, given up while a thread runs) (rtw_chplan_after_wait())"
-		bad=1
-	}
-	body "$cmd" '^static enum rtw_chplan_wait_end rtw_chplan_wait_end\(int status\)$' | code | awk '
-		/^\tcase [A-Z_]+:$/ { c = $2; sub(/:$/, "", c); next }
-		/^\tdefault:$/ { c = "default"; next }
-		c && /^\t\treturn RTW_CHPLAN_WAIT_[A-Z]+;$/ { r = $2; sub(/;$/, "", r); m[c] = r; n++; c = ""; next }
-		END { exit !(n == 4 && m["RTW_SCTX_SUBMITTED"] == "RTW_CHPLAN_WAIT_LATE" &&
-			m["RTW_SCTX_DONE_SUCCESS"] == "RTW_CHPLAN_WAIT_DONE" &&
-			m["RTW_SCTX_DONE_CMD_DROP"] == "RTW_CHPLAN_WAIT_DROPPED" &&
-			m["default"] == "RTW_CHPLAN_WAIT_REFUSED") }' || {
-		echo "rtw_cmd.c: rtw_chplan_wait_end() must read a command still submitted as late, a done one as made, a dropped one as dropped and every other end as refused"
-		bad=1
-	}
-	body "$cmd" '^static bool rtw_cmd_unqueue\(_adapter \*adapter, struct cmd_obj \*obj\)$' | code | awk '
-		/^\t_queue \*queue = &GET_PRIMARY_ADAPTER\(adapter\)->cmdpriv\.cmd_queue;$/ { p = NR }
-		/^\t_enter_critical\(&queue->lock, &irqL\);$/ { l = NR }
-		/^\t\t\trtw_list_delete\(pos\);$/ { d = NR }
-		/^\t_exit_critical\(&queue->lock, &irqL\);$/ { u = NR }
-		END { exit !(p && l > p && d > l && u > d) }' || {
-		echo "rtw_cmd.c: rtw_cmd_unqueue() must take the command out of the queue it was put in (the primary adapter's), under that queue's lock"
+			w > ue && nw == 1 && aa > w && ga > aa && nga == 1 && rr > ga &&
+			!ns && ntb == 3 && nh == 1 && hh < l && nc == 1) }' || {
+		echo "rtw_cmd.c: _rtw_set_chplan_cmd() must ask who makes the change under chplan_mutex (rtw_chplan_who()), make it there when no command thread runs, queue the command to the one that does before it lets go, and wait for it by rtw_cmd_wait() until it is made, refused, or run by nobody (asked again; given up while a thread runs after a take-back)"
 		bad=1
 	}
 	body "$mlme" '^void dump_cur_chset\(void \*sel, struct rf_ctl_t \*rfctl\)$' | code | awk '
@@ -733,8 +706,8 @@ EOF
 		echo "ioctl_cfg80211.c: a listen the handler refuses must fail with -EFAULT, unmarked, and never be reported ready"
 		bad=1
 	}
-	body "$cmd" '^u8 rtw_set_chbw_cmd\(' | code | awk '/^\t\t\tif \(sctx\.status != RTW_SCTX_DONE_SUCCESS\)$/ { c = NR }
-		c && NR == c + 1 && /^\t\t\t\tres = _FAIL;$/ { f = NR } END { exit !f }' || {
+	body "$cmd" '^u8 rtw_set_chbw_cmd\(' | code |
+		grep -qx '			res = rtw_cmd_wait(padapter, pcmdobj, &sctx, NULL) == RTW_CMD_MADE ? _SUCCESS : _FAIL;' || {
 		echo "rtw_cmd.c: rtw_set_chbw_cmd() must answer _FAIL for a command its handler refused"
 		bad=1
 	}
@@ -985,15 +958,10 @@ selftest() {
 	neg "the caller queues the command after it let go of chplan_mutex" $d 's/(\t\tres = rtw_enqueue_cmd\(pcmdpriv, cmdobj\);\n)(\t\t_exit_critical_mutex\(&rfctl->chplan_mutex, NULL\);\n)/$2$1/'
 	neg "the caller makes the change by the handler, which takes the mutex it holds" $d 's/H2C_SUCCESS == set_chplan_locked\(adapter, \(u8 \*\)parm\)\)/H2C_SUCCESS == set_chplan_hdl(adapter, (u8 *)parm))/'
 	neg "the caller asks its own adapter whether the thread runs" $d 's/GET_PRIMARY_ADAPTER\(adapter\)->cmdpriv\.cmdthd_running/adapter->cmdpriv.cmdthd_running/'
-	neg "a late command is forgotten while it stays in the queue" $d 's/\t\t\tunqueued = end == RTW_CHPLAN_WAIT_LATE && rtw_cmd_unqueue\(adapter, cmdobj\);\n/\t\t\tif (end == RTW_CHPLAN_WAIT_LATE)\n\t\t\t\tcmdobj->sctx = NULL;\n\t\t\tunqueued = false;\n/'
-	neg "the late command is looked for outside the submit lock" $d 's/(\t\t\tend = rtw_chplan_wait_end\(sctx\.status\);\n)(\t\t\tunqueued = [^\n]*\n)(\t\t\t_exit_critical_mutex\(&pcmdpriv->sctx_mutex, NULL\);\n)/$1$3$2/'
-	neg "a dropped or taken back command is reported as not made" $d 's/\t\tif \(next == RTW_CHPLAN_ASK_AGAIN\) \{/\t\tif (0) {/'
-	neg "a request that took its command back queues it again" $d 's/\t\t\ttaken_back = true;\n//'
+	neg "the caller waits for its command by hand" $d 's/\t\tnext = rtw_cmd_wait\(adapter, cmdobj, &sctx, &taken_back\);\n/\t\trtw_sctx_wait(&sctx, __func__);\n\t\tnext = sctx.status == RTW_SCTX_DONE_SUCCESS ? RTW_CMD_MADE : RTW_CMD_NOT_MADE;\n/'
+	neg "a command nobody runs is reported as not made" $d 's/\t\tif \(next == RTW_CMD_NOT_RUN\) \{/\t\tif (0) {/'
+	neg "a request that took its command back queues it again" $d 's/next = rtw_cmd_wait\(adapter, cmdobj, &sctx, &taken_back\);/next = rtw_cmd_wait(adapter, cmdobj, \&sctx, NULL);/'
 	neg "the caller makes the change where it gives up" $d 's/if \(who == RTW_CHPLAN_HERE && H2C_SUCCESS == set_chplan_locked/if (H2C_SUCCESS == set_chplan_locked/'
-	neg "the wait reads a dropped command as refused" $d 's/(\tcase RTW_SCTX_DONE_CMD_DROP:\n)\t\treturn RTW_CHPLAN_WAIT_DROPPED;/$1\t\treturn RTW_CHPLAN_WAIT_REFUSED;/'
-	neg "the wait reads a late command as refused" $d 's/(\tcase RTW_SCTX_SUBMITTED:\n)\t\treturn RTW_CHPLAN_WAIT_LATE;/$1\t\treturn RTW_CHPLAN_WAIT_REFUSED;/'
-	neg "the late command is looked for in its own adapter's queue" $d 's/&GET_PRIMARY_ADAPTER\(adapter\)->cmdpriv\.cmd_queue;/&adapter->cmdpriv.cmd_queue;/'
-	neg "the queue is walked without its lock" $d 's/(\tbool found = false;\n\n)\t_enter_critical\(&queue->lock, &irqL\);\n/$1/'
 	neg "a monitor's channel is tuned without a second look at the set" core/rtw_mlme_ext.c 's/\tif \(!rtw_rfctl_chset_has_ch\(adapter_to_rfctl\(padapter\), set_ch_parm->ch\)\)\n\t\treturn H2C_PARAMETERS_ERROR;\n//'
 	neg "a join goes to its BSS without a second look at the set" core/rtw_mlme_ext.c 's/\tif \(!rtw_rfctl_chset_has_ch\(adapter_to_rfctl\(padapter\), pnetwork->Configuration\.DSConfig\)\) \{\n\t\treport_join_res\(padapter, \(-4\), WLAN_STATUS_UNSPECIFIED_FAILURE\);\n\t\treturn H2C_SUCCESS;\n\t\}\n//'
 	neg "an IBSS starts without a second look at the set" core/rtw_mlme_ext.c 's/\t\tif \(!rtw_rfctl_chset_has_ch\(adapter_to_rfctl\(padapter\), pnetwork->Configuration\.DSConfig\)\) \{\n\t\t\tret = H2C_PARAMETERS_ERROR;\n\t\t\tgoto ibss_post_hdl;\n\t\t\}\n//'
@@ -1001,7 +969,7 @@ selftest() {
 	neg "a frame is sent without a second look at the set" os_dep/linux/ioctl_cfg80211.c 's/\tif \(!rtw_rfctl_chset_has_ch\(adapter_to_rfctl\(adapter\), mgnt_parm->tx_ch\)\)\n\t\treturn H2C_PARAMETERS_ERROR;\n//'
 	neg "a monitor channel the handler refused is reported as set" os_dep/linux/ioctl_cfg80211.c 's/\tif \(rtw_set_chbw_cmd\(padapter, target_channal, target_width, target_offset, RTW_CMDF_WAIT_ACK\) != _SUCCESS\)\n\t\treturn -EINVAL;\n/\trtw_set_chbw_cmd(padapter, target_channal, target_width, target_offset, RTW_CMDF_WAIT_ACK);\n/'
 	neg "a listen the handler refused is reported ready" os_dep/linux/ioctl_cfg80211.c 's/\t\trtw_cfg80211_set_is_roch\(padapter, _FALSE\);\n\t\terr = -EFAULT;\n\t\tgoto exit;\n/\t\t;\n/'
-	neg "the channel command answers success for a refused channel" core/rtw_cmd.c 's/\t\t\tif \(sctx\.status != RTW_SCTX_DONE_SUCCESS\)\n\t\t\t\tres = _FAIL;\n\t\t\}\n\t\}\n\n\t\/\* do something based on res\.\.\. \*\//\t\t}\n\t}\n\n\t\/* do something based on res... *\//'
+	neg "the channel command answers success for a refused channel" core/rtw_cmd.c 's/\t\t\tres = rtw_cmd_wait\(padapter, pcmdobj, &sctx, NULL\) == RTW_CMD_MADE \? _SUCCESS : _FAIL;\n/\t\t\trtw_cmd_wait(padapter, pcmdobj, \&sctx, NULL);\n/'
 	neg "a change of the plan leaves its users where they are" core/rtw_mlme_ext.c 's/\trtw_chplan_end_users\(padapter\);\n//'
 	neg "the users are ended before the new set is in force" core/rtw_mlme_ext.c 's/(\trtw_rfctl_chset_publish\(rfctl, gen\);\n)/\trtw_chplan_end_users(padapter);\n$1/'
 	neg "a listen on a removed channel goes on" core/rtw_mlme_ext.c 's/\t\t\t\tp2p_cancel_roch_cmd\(iface, 0, NULL, RTW_CMDF_DIRECTLY\);\n//'

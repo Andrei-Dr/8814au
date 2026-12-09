@@ -28,6 +28,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "rtw_cmd_rules.h"
 #include "rtw_chplan_rules.h"
 
 static int failures;
@@ -426,17 +427,13 @@ static void test_plan_named(void)
 	CHECK(pchange(false) > 0, "the parent's order ends right: the model does not reach Dc-2");
 }
 
-/* ---- what the caller of a queued change does when its wait ends ---- */
-static void test_after_wait(void)
+/*
+ * ---- who makes a change of the plan ----
+ * (How a wait for the queued command ends is rtw_cmd_after_wait(),
+ * tools/cmd-wait-test; the model below runs this caller over it.)
+ */
+static void test_who(void)
 {
-	/* made by the thread: made */
-	CHECK(rtw_chplan_after_wait(RTW_CHPLAN_WAIT_DONE, false) == RTW_CHPLAN_MADE, "done is not made");
-	/* refused by the thread: not made, and not asked again (the plan is no better the second time) */
-	CHECK(rtw_chplan_after_wait(RTW_CHPLAN_WAIT_REFUSED, false) == RTW_CHPLAN_NOT_MADE, "a refused plan is not reported as not made");
-	/* dropped by a stopping thread: nobody made it, so it is asked for again */
-	CHECK(rtw_chplan_after_wait(RTW_CHPLAN_WAIT_DROPPED, false) == RTW_CHPLAN_ASK_AGAIN, "a dropped command is lost");
-	/* late, taken back: it never runs; asked again (made here if the thread stopped meanwhile) */
-	CHECK(rtw_chplan_after_wait(RTW_CHPLAN_WAIT_LATE, true) == RTW_CHPLAN_ASK_AGAIN, "a command taken back is not asked for again");
 	/* who: no thread, the caller; a thread, the queue; a thread that let the command go late, nobody */
 	CHECK(rtw_chplan_who(false, false) == RTW_CHPLAN_HERE, "no thread, and the caller does not make the change");
 	CHECK(rtw_chplan_who(false, true) == RTW_CHPLAN_HERE, "no thread after a late command, and the caller does not make the change");
@@ -444,11 +441,6 @@ static void test_after_wait(void)
 	CHECK(rtw_chplan_who(true, true) == RTW_CHPLAN_GIVE_UP, "a held-up thread gets the command again");
 	CHECK(RTW_CHPLAN_HERE != RTW_CHPLAN_QUEUE && RTW_CHPLAN_QUEUE != RTW_CHPLAN_GIVE_UP && RTW_CHPLAN_HERE != RTW_CHPLAN_GIVE_UP,
 	      "the answers of who are not three");
-	/* late, in the thread's hands: the thread ends it */
-	CHECK(rtw_chplan_after_wait(RTW_CHPLAN_WAIT_LATE, false) == RTW_CHPLAN_WAIT_MORE, "a command the thread holds is given up on");
-	CHECK(RTW_CHPLAN_MADE != RTW_CHPLAN_NOT_MADE && RTW_CHPLAN_NOT_MADE != RTW_CHPLAN_ASK_AGAIN &&
-	      RTW_CHPLAN_ASK_AGAIN != RTW_CHPLAN_WAIT_MORE && RTW_CHPLAN_MADE != RTW_CHPLAN_WAIT_MORE &&
-	      RTW_CHPLAN_MADE != RTW_CHPLAN_ASK_AGAIN && RTW_CHPLAN_NOT_MADE != RTW_CHPLAN_WAIT_MORE, "the next steps are not four");
 }
 
 /*
@@ -474,7 +466,7 @@ struct proto {
 	bool lock_body;		/* the body runs under chplan_mutex */
 	bool ask_locked;	/* the caller asks whether the thread runs, and acts on it, under it */
 	bool flag_locked;	/* the thread says it runs, and that it stops, under it */
-	bool after_wait;	/* the caller follows rtw_chplan_after_wait() (else: anything but done is a failure) */
+	bool after_wait;	/* the caller follows rtw_cmd_after_wait() (else: anything but done is a failure) */
 	bool unqueue;		/* a late command is taken back out of the queue if it is still there */
 };
 
@@ -634,17 +626,17 @@ static bool mwriter_step(const struct proto *p, struct mworld *s, int id, int ch
 		}
 		return true;
 	case W_WAIT: {
-		enum rtw_chplan_wait_end end;
+		enum rtw_cmd_wait_end end;
 
 		if (choice == 0) {	/* the wait completes */
 			if (s->status[id] == S_SUBMITTED)
 				return false;
-			end = s->status[id] == S_DONE ? RTW_CHPLAN_WAIT_DONE : RTW_CHPLAN_WAIT_DROPPED;
+			end = s->status[id] == S_DONE ? RTW_CMD_WAIT_DONE : RTW_CMD_WAIT_DROPPED;
 		} else if (choice == 1) {	/* the time runs out */
 			if (s->status[id] != S_SUBMITTED || !w->timeouts)
 				return false;
 			w->timeouts--;
-			end = RTW_CHPLAN_WAIT_LATE;
+			end = RTW_CMD_WAIT_LATE;
 		} else {
 			return false;
 		}
@@ -652,7 +644,7 @@ static bool mwriter_step(const struct proto *p, struct mworld *s, int id, int ch
 			bool unqueued = false;
 			int i;
 
-			if (end == RTW_CHPLAN_WAIT_LATE && p->unqueue && min_queue(s, id)) {
+			if (end == RTW_CMD_WAIT_LATE && p->unqueue && min_queue(s, id)) {
 				for (i = 0; s->q[i] != id; i++)
 					;
 				for (; i + 1 < s->qn; i++)
@@ -660,27 +652,27 @@ static bool mwriter_step(const struct proto *p, struct mworld *s, int id, int ch
 				s->qn--;
 				unqueued = true;
 			}
-			switch (rtw_chplan_after_wait(end, unqueued)) {
-			case RTW_CHPLAN_MADE:
+			switch (rtw_cmd_after_wait(end, unqueued)) {
+			case RTW_CMD_MADE:
 				w->result = R_MADE;
 				w->pc = W_DONE;
 				break;
-			case RTW_CHPLAN_NOT_MADE:
+			case RTW_CMD_NOT_MADE:
 				w->result = R_NOT_MADE;
 				w->report_running = s->running;
 				w->pc = W_DONE;
 				break;
-			case RTW_CHPLAN_ASK_AGAIN:
+			case RTW_CMD_NOT_RUN:
 				s->status[id] = S_NONE;
 				if (unqueued)
 					w->taken_back = true;
 				w->pc = W_ASK;
 				break;
-			case RTW_CHPLAN_WAIT_MORE:
+			case RTW_CMD_WAIT_MORE:
 				break;
 			}
 		} else {
-			w->result = end == RTW_CHPLAN_WAIT_DONE ? R_MADE : R_NOT_MADE;
+			w->result = end == RTW_CMD_WAIT_DONE ? R_MADE : R_NOT_MADE;
 			w->report_running = s->running;
 			w->pc = W_DONE;
 		}
@@ -1036,7 +1028,7 @@ int main(void)
 	test_work();
 	test_scan_step();
 	test_plan_named();
-	test_after_wait();
+	test_who();
 	test_who_changes();
 	test_ch_user_after_plan();
 	test_ch_users();

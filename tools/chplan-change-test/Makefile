@@ -34,7 +34,7 @@ check: $(OUT) $(SCAN)
 	sh ./audit.sh
 	sh ./audit.sh --selftest
 
-$(OUT): main.c $(INC)/rtw_chplan_rules.h
+$(OUT): main.c $(INC)/rtw_chplan_rules.h $(INC)/rtw_cmd_rules.h
 	$(CC) $(CFLAGS) -o $@ main.c
 
 # What the scan does with the channel set in force, on the driver's own functions cut

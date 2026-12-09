@@ -124,7 +124,8 @@ static inline bool rtw_regd_plan_named(unsigned int plan)
  * thread runs. @taken_back: this request queued a command before, that was
  * late, and took it back out of the queue: a thread that runs and did not
  * take it within the wait is held up, and the request is not queued to it
- * again.
+ * again. A queued command that nobody runs (RTW_CMD_NOT_RUN, rtw_cmd_rules.h:
+ * dropped by a stopping thread, or taken back) is asked for again here.
  */
 enum rtw_chplan_who {
 	RTW_CHPLAN_HERE,	/* the caller makes the change */
@@ -137,44 +138,6 @@ static inline enum rtw_chplan_who rtw_chplan_who(bool thread, bool taken_back)
 	if (!thread)
 		return RTW_CHPLAN_HERE;
 	return taken_back ? RTW_CHPLAN_GIVE_UP : RTW_CHPLAN_QUEUE;
-}
-
-/* how the wait for a queued command ended */
-enum rtw_chplan_wait_end {
-	RTW_CHPLAN_WAIT_DONE,		/* the thread made the change */
-	RTW_CHPLAN_WAIT_REFUSED,	/* the thread ran the command and refused the plan */
-	RTW_CHPLAN_WAIT_DROPPED,	/* the thread stopped before it ran the command, and dropped it */
-	RTW_CHPLAN_WAIT_LATE,		/* the time ran out with the command not done */
-};
-
-/* what the caller does next */
-enum rtw_chplan_next {
-	RTW_CHPLAN_MADE,	/* report the change as made */
-	RTW_CHPLAN_NOT_MADE,	/* report it as not made */
-	RTW_CHPLAN_ASK_AGAIN,	/* nobody will run the command: ask again who makes the change */
-	RTW_CHPLAN_WAIT_MORE,	/* the thread has the command in hand: it ends it, made or dropped */
-};
-
-/*
- * @unqueued (asked for a late command only): the caller took the command
- * back out of the queue before the thread took it, so it never runs. A
- * dropped command and one taken back are asked for again: no thread may run
- * by now (it stopped, and its drain has not reached the command yet), and
- * then the caller makes the change.
- */
-static inline enum rtw_chplan_next rtw_chplan_after_wait(enum rtw_chplan_wait_end end, bool unqueued)
-{
-	switch (end) {
-	case RTW_CHPLAN_WAIT_DONE:
-		return RTW_CHPLAN_MADE;
-	case RTW_CHPLAN_WAIT_DROPPED:
-		return RTW_CHPLAN_ASK_AGAIN;
-	case RTW_CHPLAN_WAIT_LATE:
-		return unqueued ? RTW_CHPLAN_ASK_AGAIN : RTW_CHPLAN_WAIT_MORE;
-	case RTW_CHPLAN_WAIT_REFUSED:
-	default:
-		return RTW_CHPLAN_NOT_MADE;
-	}
 }
 
 /*

@@ -24,7 +24,7 @@ run() {
 }
 
 fresh() {
-	rm -rf "$tmp" && mkdir -p "$tmp/core" && cp Makefile main.c scan_test.c scan_shim.h "$inc/$hdr" "$tmp"/ || exit 2
+	rm -rf "$tmp" && mkdir -p "$tmp/core" && cp Makefile main.c scan_test.c scan_shim.h "$inc/$hdr" "$inc/rtw_cmd_rules.h" "$tmp"/ || exit 2
 	cp "$core"/rtw_mlme_ext.c "$core"/rtw_cmd.c "$tmp/core"/ || exit 2
 }
 
@@ -148,18 +148,6 @@ mutant "a request that took its command back queues it again" \
 	's/\treturn taken_back \? RTW_CHPLAN_GIVE_UP : RTW_CHPLAN_QUEUE;/\treturn RTW_CHPLAN_QUEUE;/'
 mutant "a request gives up before it ever queued" \
 	's/\treturn taken_back \? RTW_CHPLAN_GIVE_UP : RTW_CHPLAN_QUEUE;/\treturn RTW_CHPLAN_GIVE_UP;/'
-mutant "a dropped command is reported as not made" \
-	's/(\tcase RTW_CHPLAN_WAIT_DROPPED:\n)\t\treturn RTW_CHPLAN_ASK_AGAIN;/$1\t\treturn RTW_CHPLAN_NOT_MADE;/'
-mutant "a late command taken back is reported as not made" \
-	's/\t\treturn unqueued \? RTW_CHPLAN_ASK_AGAIN : RTW_CHPLAN_WAIT_MORE;/\t\treturn unqueued ? RTW_CHPLAN_NOT_MADE : RTW_CHPLAN_WAIT_MORE;/'
-mutant "a late command in the thread's hand is reported as not made" \
-	's/\t\treturn unqueued \? RTW_CHPLAN_ASK_AGAIN : RTW_CHPLAN_WAIT_MORE;/\t\treturn unqueued ? RTW_CHPLAN_ASK_AGAIN : RTW_CHPLAN_NOT_MADE;/'
-mutant "a late command is waited for even when it was taken back" \
-	's/\t\treturn unqueued \? RTW_CHPLAN_ASK_AGAIN : RTW_CHPLAN_WAIT_MORE;/\t\treturn RTW_CHPLAN_WAIT_MORE;/'
-mutant "a refused plan is reported as made" \
-	's/(\tcase RTW_CHPLAN_WAIT_REFUSED:\n\tdefault:\n)\t\treturn RTW_CHPLAN_NOT_MADE;/$1\t\treturn RTW_CHPLAN_MADE;/'
-mutant "a made change is reported as not made" \
-	's/(\tcase RTW_CHPLAN_WAIT_DONE:\n)\t\treturn RTW_CHPLAN_MADE;/$1\t\treturn RTW_CHPLAN_NOT_MADE;/'
 
 mutant "a change of the plan ends the users of a channel it keeps" \
 	's/\tif \(in_set\)\n\t\treturn RTW_CH_USER_STAYS;\n//'

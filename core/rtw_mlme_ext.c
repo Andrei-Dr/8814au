@@ -17145,13 +17145,8 @@ u8 set_tx_beacon_cmd(_adapter *padapter, u8 flags)
 
 	res = rtw_enqueue_cmd(pcmdpriv, ph2c);
 
-	if (res == _SUCCESS && (flags & RTW_CMDF_WAIT_ACK)) {
-		rtw_sctx_wait(&sctx, __func__);
-		_enter_critical_mutex_lock(&pcmdpriv->sctx_mutex, NULL);
-		if (sctx.status == RTW_SCTX_SUBMITTED)
-			ph2c->sctx = NULL;
-		_exit_critical_mutex(&pcmdpriv->sctx_mutex, NULL);
-	}
+	if (res == _SUCCESS && (flags & RTW_CMDF_WAIT_ACK))
+		res = rtw_cmd_wait(padapter, ph2c, &sctx, NULL) == RTW_CMD_MADE ? _SUCCESS : _FAIL;
 	
 
 exit:

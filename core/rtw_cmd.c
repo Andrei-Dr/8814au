@@ -399,27 +399,46 @@ void rtw_free_cmd_priv(struct	cmd_priv *pcmdpriv)
 
 /*
  * A queued command will not get to its handler: the filter refuses it at
- * its turn (the hardware is not initialized, the thread is stopping), or
- * the thread empties its queue on the way out. A set-key command carries the
- * replacement of an RX key that waits for it (struct rtw_rx_key), and only
- * its handler, or the failure to queue it, ended that wait. Without this the
+ * its turn (the hardware is not initialized, the thread is stopping), the
+ * thread empties its queue on the way out, or its waiting caller takes it
+ * back late (rtw_cmd_wait()). What the command holds beyond its parameters
+ * is let go here, once, for all three; rtw_free_cmd_obj() frees the rest.
+ * A set-key command carries the replacement of an RX key that waits for it
+ * (struct rtw_rx_key), and only its handler, or the failure to queue it,
+ * ended that wait. Without this the
  * replacement stayed pending and the old key's replay state went on judging
  * the new key's frames until the next association. No command will write
  * the key now: the software paths use it already, so does its replay state.
- * Command thread; rtw_rx_key_switch_end() may sleep.
+ * Command thread, or a waiting caller; rtw_rx_key_switch_end() may sleep.
  */
 static void rtw_cmd_not_run(struct cmd_obj *pcmd)
 {
 	_adapter *adapter = pcmd->padapter;
 
+#ifdef CONFIG_DFS
+	/* the channel switch it was to make is not made (it has no parameters) */
+	if (pcmd->cmdcode == GEN_CMD_CODE(_SetChannelSwitch)) {
+		rtw_csa_ch_clear(adapter);
+		return;
+	}
+#endif
+
 	if (!pcmd->parmbuf)
 		return;
 
-	/* a firmware report that waited: it waits no longer (rtw_c2h_wk_cmd()) */
-	if (pcmd->cmdcode == GEN_CMD_CODE(_Set_Drv_Extra)
-	    && ((struct drvextra_cmd_parm *)pcmd->parmbuf)->ec_id == C2H_WK_CID) {
-		ATOMIC_DEC(&adapter->cmdpriv.c2h_pending);
-		rtw_rx_drop(&adapter->recvpriv, RTW_RX_SKIP_C2H_QUEUE);
+	if (pcmd->cmdcode == GEN_CMD_CODE(_Set_Drv_Extra)) {
+		struct drvextra_cmd_parm *extra_parm = (struct drvextra_cmd_parm *)pcmd->parmbuf;
+
+		/* a firmware report that waited: it waits no longer (rtw_c2h_wk_cmd()) */
+		if (extra_parm->ec_id == C2H_WK_CID) {
+			ATOMIC_DEC(&adapter->cmdpriv.c2h_pending);
+			rtw_rx_drop(&adapter->recvpriv, RTW_RX_SKIP_C2H_QUEUE);
+		}
+		/* its buffer is its own; rtw_free_cmd_obj() frees only the parameters */
+		if (extra_parm->pbuf && extra_parm->size > 0) {
+			rtw_mfree(extra_parm->pbuf, extra_parm->size);
+			extra_parm->pbuf = NULL;
+		}
 		return;
 	}
 
@@ -439,6 +458,93 @@ static void rtw_cmd_not_run(struct cmd_obj *pcmd)
 			rtw_rx_key_switch_end(adapter, NULL,
 				&adapter->securitypriv.grp_rx_key[parm->keyid & 3], parm->rx_key_gen);
 	}
+}
+
+/* how the wait for a command ended, from its submit context (read under sctx_mutex) */
+static enum rtw_cmd_wait_end rtw_cmd_wait_end(int status)
+{
+	switch (status) {
+	case RTW_SCTX_SUBMITTED:
+		return RTW_CMD_WAIT_LATE;
+	case RTW_SCTX_DONE_SUCCESS:
+		return RTW_CMD_WAIT_DONE;
+	case RTW_SCTX_DONE_CMD_DROP:
+		return RTW_CMD_WAIT_DROPPED;
+	default:
+		return RTW_CMD_WAIT_REFUSED;
+	}
+}
+
+/*
+ * Take @obj back out of the command queue if the command thread has not
+ * taken it yet; true when it was there (the caller owns it again). The queue
+ * is the one rtw_enqueue_cmd() put it in: the primary adapter's.
+ */
+static bool rtw_cmd_unqueue(_adapter *adapter, struct cmd_obj *obj)
+{
+	_queue *queue = &GET_PRIMARY_ADAPTER(adapter)->cmdpriv.cmd_queue;
+	_list *head, *pos;
+	_irqL irqL;
+	bool found = false;
+
+	_enter_critical(&queue->lock, &irqL);
+	head = get_list_head(queue);
+	for (pos = get_next(head); pos != head; pos = get_next(pos)) {
+		if (LIST_CONTAINOR(pos, struct cmd_obj, list) == obj) {
+			rtw_list_delete(pos);
+			found = true;
+			break;
+		}
+	}
+	_exit_critical(&queue->lock, &irqL);
+
+	return found;
+}
+
+/*
+ * Wait for @obj, which the caller queued with @sctx on @adapter's command
+ * private (rtw_enqueue_cmd(&adapter->cmdpriv, ...), so the thread ends it
+ * under that sctx_mutex), until it ran or it never runs (rtw_cmd_rules.h).
+ * A late command still in the queue is taken back, and let go the way the
+ * thread lets go of one it never ran (rtw_cmd_not_run()); one the thread has
+ * in hand is waited for, as the thread ends it: no handler takes RTNL or the
+ * wiphy mutex, which a waiting cfg80211 op may hold, so that wait ends. This
+ * returns only once the thread is done with @sctx, or never had it, and the
+ * command does not run after it. On the command thread itself the command
+ * cannot run before this returns: it is taken back at once.
+ * @taken_back (or NULL): set when the command was taken back.
+ * Returns RTW_CMD_MADE, RTW_CMD_NOT_MADE or RTW_CMD_NOT_RUN.
+ */
+enum rtw_cmd_next rtw_cmd_wait(_adapter *adapter, struct cmd_obj *obj, struct submit_ctx *sctx, bool *taken_back)
+{
+	struct cmd_priv *pcmdpriv = &adapter->cmdpriv;
+	bool on_thread = GET_PRIMARY_ADAPTER(adapter)->cmdThread == current;
+	enum rtw_cmd_wait_end end;
+	enum rtw_cmd_next next;
+	bool unqueued;
+
+	if (on_thread)
+		RTW_WARN(FUNC_ADPT_FMT" "CMD_FMT" is waited for on the command thread: it does not run\n",
+			FUNC_ADPT_ARG(adapter), CMD_ARG(obj));
+
+	do {
+		if (!on_thread)
+			rtw_sctx_wait(sctx, __func__);
+		_enter_critical_mutex_lock(&pcmdpriv->sctx_mutex, NULL);
+		end = rtw_cmd_wait_end(sctx->status);
+		unqueued = end == RTW_CMD_WAIT_LATE && rtw_cmd_unqueue(adapter, obj);
+		_exit_critical_mutex(&pcmdpriv->sctx_mutex, NULL);
+		next = rtw_cmd_after_wait(end, unqueued);
+	} while (next == RTW_CMD_WAIT_MORE);
+
+	if (unqueued) {
+		rtw_cmd_not_run(obj);
+		rtw_free_cmd_obj(obj);
+	}
+	if (taken_back)
+		*taken_back = unqueued;
+
+	return next;
 }
 
 int rtw_cmd_filter(struct cmd_priv *pcmdpriv, struct cmd_obj *cmd_obj);
@@ -607,7 +713,6 @@ thread_return rtw_cmd_thread(thread_context context)
 	PADAPTER padapter = (PADAPTER)context;
 	struct cmd_priv *pcmdpriv = &(padapter->cmdpriv);
 	struct rf_ctl_t *rfctl = adapter_to_rfctl(padapter);
-	struct drvextra_cmd_parm *extra_parm = NULL;
 	_irqL irqL;
 
 	thread_enter("RTW_CMD_THREAD");
@@ -691,15 +796,6 @@ _next:
 		if (_FAIL == rtw_cmd_filter(pcmdpriv, pcmd)) {
 			pcmd->res = H2C_DROPPED;
 			rtw_cmd_not_run(pcmd);
-			if (pcmd->cmdcode == GEN_CMD_CODE(_Set_Drv_Extra)) {
-				extra_parm = (struct drvextra_cmd_parm *)pcmd->parmbuf;
-				if (extra_parm && extra_parm->pbuf && extra_parm->size > 0)
-					rtw_mfree(extra_parm->pbuf, extra_parm->size);
-			}
-			#ifdef CONFIG_DFS
-			else if (pcmd->cmdcode == GEN_CMD_CODE(_SetChannelSwitch))
-				rtw_csa_ch_clear(padapter);
-			#endif
 			goto post_process;
 		}
 
@@ -798,16 +894,6 @@ post_process:
 			RTW_INFO("%s: leaving... drop "CMD_FMT"\n", __func__, CMD_ARG(pcmd));
 
 		rtw_cmd_not_run(pcmd);
-
-		if (pcmd->cmdcode == GEN_CMD_CODE(_Set_Drv_Extra)) {
-			extra_parm = (struct drvextra_cmd_parm *)pcmd->parmbuf;
-			if (extra_parm->pbuf && extra_parm->size > 0)
-				rtw_mfree(extra_parm->pbuf, extra_parm->size);
-		}
-		#ifdef CONFIG_DFS
-		else if (pcmd->cmdcode == GEN_CMD_CODE(_SetChannelSwitch))
-			rtw_csa_ch_clear(padapter);
-		#endif
 
 		_enter_critical_mutex_lock(&(pcmd->padapter->cmdpriv.sctx_mutex), NULL);
 		if (pcmd->sctx) {
@@ -1363,13 +1449,8 @@ static u8 rtw_createbss_cmd(_adapter  *adapter, int flags, bool adhoc
 
 		res = rtw_enqueue_cmd(pcmdpriv, cmdobj);
 
-		if (res == _SUCCESS && (flags & RTW_CMDF_WAIT_ACK)) {
-			rtw_sctx_wait(&sctx, __func__);
-			_enter_critical_mutex_lock(&pcmdpriv->sctx_mutex, NULL);
-			if (sctx.status == RTW_SCTX_SUBMITTED)
-				cmdobj->sctx = NULL;
-			_exit_critical_mutex(&pcmdpriv->sctx_mutex, NULL);
-		}
+		if (res == _SUCCESS && (flags & RTW_CMDF_WAIT_ACK))
+			res = rtw_cmd_wait(adapter, cmdobj, &sctx, NULL) == RTW_CMD_MADE ? _SUCCESS : _FAIL;
 	}
 
 exit:
@@ -1689,13 +1770,8 @@ u8 rtw_disassoc_cmd(_adapter *padapter, u32 deauth_timeout_ms, int flags) /* for
 			rtw_sctx_init(&sctx, 2000);
 		}
 		res = rtw_enqueue_cmd(cmdpriv, cmdobj);
-		if (res == _SUCCESS && (flags & RTW_CMDF_WAIT_ACK)) {
-			rtw_sctx_wait(&sctx, __func__);
-			_enter_critical_mutex_lock(&pcmdpriv->sctx_mutex, NULL);
-			if (sctx.status == RTW_SCTX_SUBMITTED)
-				cmdobj->sctx = NULL;
-			_exit_critical_mutex(&pcmdpriv->sctx_mutex, NULL);
-		}
+		if (res == _SUCCESS && (flags & RTW_CMDF_WAIT_ACK))
+			res = rtw_cmd_wait(padapter, cmdobj, &sctx, NULL) == RTW_CMD_MADE ? _SUCCESS : _FAIL;
 	}
 
 exit:
@@ -1750,13 +1826,8 @@ u8 rtw_flush_all_cam_cmd(_adapter *adapter, u8 flags)
 
 	res = rtw_enqueue_cmd(pcmdpriv, cmdobj);
 
-	if (res == _SUCCESS && (flags & RTW_CMDF_WAIT_ACK)) {
-		rtw_sctx_wait(&sctx, __func__);
-		_enter_critical_mutex_lock(&pcmdpriv->sctx_mutex, NULL);
-		if (sctx.status == RTW_SCTX_SUBMITTED)
-			cmdobj->sctx = NULL;
-		_exit_critical_mutex(&pcmdpriv->sctx_mutex, NULL);
-	}
+	if (res == _SUCCESS && (flags & RTW_CMDF_WAIT_ACK))
+		res = rtw_cmd_wait(adapter, cmdobj, &sctx, NULL) == RTW_CMD_MADE ? _SUCCESS : _FAIL;
 
 exit:
 	return res;
@@ -1804,13 +1875,8 @@ u8 rtw_stop_ap_cmd(_adapter  *adapter, u8 flags)
 
 		res = rtw_enqueue_cmd(pcmdpriv, cmdobj);
 
-		if (res == _SUCCESS && (flags & RTW_CMDF_WAIT_ACK)) {
-			rtw_sctx_wait(&sctx, __func__);
-			_enter_critical_mutex_lock(&pcmdpriv->sctx_mutex, NULL);
-			if (sctx.status == RTW_SCTX_SUBMITTED)
-				cmdobj->sctx = NULL;
-			_exit_critical_mutex(&pcmdpriv->sctx_mutex, NULL);
-		}
+		if (res == _SUCCESS && (flags & RTW_CMDF_WAIT_ACK))
+			res = rtw_cmd_wait(adapter, cmdobj, &sctx, NULL) == RTW_CMD_MADE ? _SUCCESS : _FAIL;
 	}
 
 exit:
@@ -1865,13 +1931,8 @@ u8 rtw_setopmode_cmd(_adapter  *adapter, NDIS_802_11_NETWORK_INFRASTRUCTURE netw
 
 	res = rtw_enqueue_cmd(pcmdpriv, cmdobj);
 
-	if (res == _SUCCESS && (flags & RTW_CMDF_WAIT_ACK)) {
-		rtw_sctx_wait(&sctx, __func__);
-		_enter_critical_mutex_lock(&pcmdpriv->sctx_mutex, NULL);
-		if (sctx.status == RTW_SCTX_SUBMITTED)
-			cmdobj->sctx = NULL;
-		_exit_critical_mutex(&pcmdpriv->sctx_mutex, NULL);
-	}
+	if (res == _SUCCESS && (flags & RTW_CMDF_WAIT_ACK))
+		res = rtw_cmd_wait(adapter, cmdobj, &sctx, NULL) == RTW_CMD_MADE ? _SUCCESS : _FAIL;
 
 exit:
 	return res;
@@ -2377,13 +2438,8 @@ u8 rtw_free_assoc_resources_cmd(_adapter *padapter, u8 lock_scanned_queue, int f
 
 		res = rtw_enqueue_cmd(pcmdpriv, cmd);
 
-		if (res == _SUCCESS && (flags & RTW_CMDF_WAIT_ACK)) {
-			rtw_sctx_wait(&sctx, __func__);
-			_enter_critical_mutex_lock(&pcmdpriv->sctx_mutex, NULL);
-			if (sctx.status == RTW_SCTX_SUBMITTED)
-				cmd->sctx = NULL;
-			_exit_critical_mutex(&pcmdpriv->sctx_mutex, NULL);
-		}
+		if (res == _SUCCESS && (flags & RTW_CMDF_WAIT_ACK))
+			res = rtw_cmd_wait(padapter, cmd, &sctx, NULL) == RTW_CMD_MADE ? _SUCCESS : _FAIL;
 	}
 exit:
 	return res;
@@ -2478,16 +2534,8 @@ u8 rtw_set_chbw_cmd(_adapter *padapter, u8 ch, u8 bw, u8 ch_offset, u8 flags)
 
 		res = rtw_enqueue_cmd(pcmdpriv, pcmdobj);
 
-		if (res == _SUCCESS && (flags & RTW_CMDF_WAIT_ACK)) {
-			rtw_sctx_wait(&sctx, __func__);
-			_enter_critical_mutex_lock(&pcmdpriv->sctx_mutex, NULL);
-			if (sctx.status == RTW_SCTX_SUBMITTED)
-				pcmdobj->sctx = NULL;
-			_exit_critical_mutex(&pcmdpriv->sctx_mutex, NULL);
-			/* the handler refused the channel (rtw_set_chbw_hdl()), or did not run in time */
-			if (sctx.status != RTW_SCTX_DONE_SUCCESS)
-				res = _FAIL;
-		}
+		if (res == _SUCCESS && (flags & RTW_CMDF_WAIT_ACK))
+			res = rtw_cmd_wait(padapter, pcmdobj, &sctx, NULL) == RTW_CMD_MADE ? _SUCCESS : _FAIL;
 	}
 
 	/* do something based on res... */
@@ -2504,47 +2552,6 @@ exit:
 static bool rtw_cmd_thread_runs(_adapter *adapter)
 {
 	return ATOMIC_READ(&GET_PRIMARY_ADAPTER(adapter)->cmdpriv.cmdthd_running) == _TRUE;
-}
-
-/* how the wait for a command ended, from its submit context (read under sctx_mutex) */
-static enum rtw_chplan_wait_end rtw_chplan_wait_end(int status)
-{
-	switch (status) {
-	case RTW_SCTX_SUBMITTED:
-		return RTW_CHPLAN_WAIT_LATE;
-	case RTW_SCTX_DONE_SUCCESS:
-		return RTW_CHPLAN_WAIT_DONE;
-	case RTW_SCTX_DONE_CMD_DROP:
-		return RTW_CHPLAN_WAIT_DROPPED;
-	default:
-		return RTW_CHPLAN_WAIT_REFUSED;
-	}
-}
-
-/*
- * Take @obj back out of the command queue if the command thread has not
- * taken it yet; true when it was there (the caller owns it again). The queue
- * is the one rtw_enqueue_cmd() put it in: the primary adapter's.
- */
-static bool rtw_cmd_unqueue(_adapter *adapter, struct cmd_obj *obj)
-{
-	_queue *queue = &GET_PRIMARY_ADAPTER(adapter)->cmdpriv.cmd_queue;
-	_list *head, *pos;
-	_irqL irqL;
-	bool found = false;
-
-	_enter_critical(&queue->lock, &irqL);
-	head = get_list_head(queue);
-	for (pos = get_next(head); pos != head; pos = get_next(pos)) {
-		if (LIST_CONTAINOR(pos, struct cmd_obj, list) == obj) {
-			rtw_list_delete(pos);
-			found = true;
-			break;
-		}
-	}
-	_exit_critical(&queue->lock, &irqL);
-
-	return found;
 }
 
 u8 _rtw_set_chplan_cmd(_adapter *adapter, int flags, u8 chplan, const struct country_chplan *country_ent, u8 swconfig)
@@ -2587,10 +2594,9 @@ u8 _rtw_set_chplan_cmd(_adapter *adapter, int flags, u8 chplan, const struct cou
 			res = _FAIL;
 		rtw_mfree((u8 *)parm, sizeof(*parm));
 	} else {
-		enum rtw_chplan_wait_end end;
-		enum rtw_chplan_next next;
+		enum rtw_cmd_next next;
 		enum rtw_chplan_who who;
-		bool taken_back = false, unqueued;
+		bool taken_back = false;
 
 ask:
 		/*
@@ -2637,27 +2643,13 @@ ask:
 			goto exit;
 
 		/*
-		 * The change is made once, or reported as not made
-		 * (rtw_chplan_after_wait()). A late command still in the queue
-		 * is taken back, so it never runs; one the thread has in hand
-		 * is waited for, as the thread ends it (made, refused, or
-		 * dropped by its stop). The wait ends only when the thread is
-		 * done with sctx, or never had it.
+		 * The change is made once, or reported as not made: a command
+		 * that nobody runs (dropped, or taken back late) is asked for
+		 * again (rtw_cmd_wait(), rtw_chplan_who()). Once one was taken
+		 * back it is never queued again, so taken_back stays set.
 		 */
-		do {
-			rtw_sctx_wait(&sctx, __func__);
-			_enter_critical_mutex_lock(&pcmdpriv->sctx_mutex, NULL);
-			end = rtw_chplan_wait_end(sctx.status);
-			unqueued = end == RTW_CHPLAN_WAIT_LATE && rtw_cmd_unqueue(adapter, cmdobj);
-			_exit_critical_mutex(&pcmdpriv->sctx_mutex, NULL);
-			next = rtw_chplan_after_wait(end, unqueued);
-		} while (next == RTW_CHPLAN_WAIT_MORE);
-
-		if (unqueued) {
-			taken_back = true;
-			rtw_free_cmd_obj(cmdobj);
-		}
-		if (next == RTW_CHPLAN_ASK_AGAIN) {
+		next = rtw_cmd_wait(adapter, cmdobj, &sctx, &taken_back);
+		if (next == RTW_CMD_NOT_RUN) {
 			parm = (struct SetChannelPlan_param *)rtw_zmalloc(sizeof(*parm));
 			if (parm == NULL) {
 				res = _FAIL;
@@ -2667,7 +2659,7 @@ ask:
 			parm->channel_plan = chplan;
 			goto ask;
 		}
-		res = next == RTW_CHPLAN_MADE ? _SUCCESS : _FAIL;
+		res = next == RTW_CMD_MADE ? _SUCCESS : _FAIL;
 	}
 
 exit:
@@ -3143,15 +3135,8 @@ u8 rtw_ctrl_txss_wk_cmd(_adapter *adapter, struct sta_info *sta, bool tx_1ss, u8
 		}
 
 		res = rtw_enqueue_cmd(pcmdpriv, cmdobj);
-		if (res == _SUCCESS && (flag & RTW_CMDF_WAIT_ACK)) {
-			rtw_sctx_wait(&sctx, __func__);
-			_enter_critical_mutex_lock(&pcmdpriv->sctx_mutex, NULL);
-			if (sctx.status == RTW_SCTX_SUBMITTED)
-				cmdobj->sctx = NULL;
-			_exit_critical_mutex(&pcmdpriv->sctx_mutex, NULL);
-			if (sctx.status != RTW_SCTX_DONE_SUCCESS)
-				res = _FAIL;
-		}
+		if (res == _SUCCESS && (flag & RTW_CMDF_WAIT_ACK))
+			res = rtw_cmd_wait(adapter, cmdobj, &sctx, NULL) == RTW_CMD_MADE ? _SUCCESS : _FAIL;
 	}
 
 exit:
@@ -3864,15 +3849,8 @@ static u8 _rtw_lps_ctrl_wk_cmd(_adapter *adapter, u8 lps_ctrl_type, s8 lps_level
 
 		res = rtw_enqueue_cmd(pcmdpriv, cmdobj);
 
-		if (res == _SUCCESS && (flags & RTW_CMDF_WAIT_ACK)) {
-			rtw_sctx_wait(&sctx, __func__);
-			_enter_critical_mutex_lock(&pcmdpriv->sctx_mutex, NULL);
-			if (sctx.status == RTW_SCTX_SUBMITTED)
-				cmdobj->sctx = NULL;
-			_exit_critical_mutex(&pcmdpriv->sctx_mutex, NULL);
-			if (sctx.status != RTW_SCTX_DONE_SUCCESS)
-				res = _FAIL;
-		}
+		if (res == _SUCCESS && (flags & RTW_CMDF_WAIT_ACK))
+			res = rtw_cmd_wait(adapter, cmdobj, &sctx, NULL) == RTW_CMD_MADE ? _SUCCESS : _FAIL;
 	}
 
 exit:
@@ -4277,15 +4255,8 @@ static u8 _p2p_roch_cmd(_adapter *adapter
 
 		res = rtw_enqueue_cmd(pcmdpriv, cmdobj);
 
-		if (res == _SUCCESS && (flags & RTW_CMDF_WAIT_ACK)) {
-			rtw_sctx_wait(&sctx, __func__);
-			_enter_critical_mutex_lock(&pcmdpriv->sctx_mutex, NULL);
-			if (sctx.status == RTW_SCTX_SUBMITTED)
-				cmdobj->sctx = NULL;
-			_exit_critical_mutex(&pcmdpriv->sctx_mutex, NULL);
-			if (sctx.status != RTW_SCTX_DONE_SUCCESS)
-				res = _FAIL;
-		}
+		if (res == _SUCCESS && (flags & RTW_CMDF_WAIT_ACK))
+			res = rtw_cmd_wait(adapter, cmdobj, &sctx, NULL) == RTW_CMD_MADE ? _SUCCESS : _FAIL;
 	}
 
 exit:
@@ -4319,6 +4290,16 @@ inline u8 rtw_mgnt_tx_cmd(_adapter *adapter, u8 tx_ch, u8 no_cck, const u8 *buf,
 	struct cmd_priv *pcmdpriv = &adapter->cmdpriv;
 	struct submit_ctx sctx;
 	u8	res = _SUCCESS;
+
+	/*
+	 * @buf is the caller's (nl80211's message, freed once the caller
+	 * returns): the command runs before this returns, or never
+	 * (rtw_cmd_wait()), so it is never queued without a wait.
+	 */
+	if (!(flags & (RTW_CMDF_DIRECTLY | RTW_CMDF_WAIT_ACK))) {
+		rtw_warn_on(1);
+		return _FAIL;
+	}
 
 	mgnt_parm = (struct mgnt_tx_parm *)rtw_zmalloc(sizeof(struct mgnt_tx_parm));
 	if (mgnt_parm == NULL) {
@@ -4368,15 +4349,8 @@ inline u8 rtw_mgnt_tx_cmd(_adapter *adapter, u8 tx_ch, u8 no_cck, const u8 *buf,
 
 		res = rtw_enqueue_cmd(pcmdpriv, cmdobj);
 
-		if (res == _SUCCESS && (flags & RTW_CMDF_WAIT_ACK)) {
-			rtw_sctx_wait(&sctx, __func__);
-			_enter_critical_mutex_lock(&pcmdpriv->sctx_mutex, NULL);
-			if (sctx.status == RTW_SCTX_SUBMITTED)
-				cmdobj->sctx = NULL;
-			_exit_critical_mutex(&pcmdpriv->sctx_mutex, NULL);
-			if (sctx.status != RTW_SCTX_DONE_SUCCESS)
-				res = _FAIL;
-		}
+		if (res == _SUCCESS && (flags & RTW_CMDF_WAIT_ACK))
+			res = rtw_cmd_wait(adapter, cmdobj, &sctx, NULL) == RTW_CMD_MADE ? _SUCCESS : _FAIL;
 	}
 
 exit:
@@ -5377,15 +5351,8 @@ u8 rtw_mp_cmd(_adapter *adapter, u8 mp_cmd_id, u8 flags)
 
 		res = rtw_enqueue_cmd(pcmdpriv, cmdobj);
 
-		if (res == _SUCCESS && (flags & RTW_CMDF_WAIT_ACK)) {
-			rtw_sctx_wait(&sctx, __func__);
-			_enter_critical_mutex_lock(&pcmdpriv->sctx_mutex, NULL);
-			if (sctx.status == RTW_SCTX_SUBMITTED)
-				cmdobj->sctx = NULL;
-			_exit_critical_mutex(&pcmdpriv->sctx_mutex, NULL);
-			if (sctx.status != RTW_SCTX_DONE_SUCCESS)
-				res = _FAIL;
-		}
+		if (res == _SUCCESS && (flags & RTW_CMDF_WAIT_ACK))
+			res = rtw_cmd_wait(adapter, cmdobj, &sctx, NULL) == RTW_CMD_MADE ? _SUCCESS : _FAIL;
 	}
 
 exit:
@@ -5455,15 +5422,8 @@ static u8 rtw_customer_str_cmd(_adapter *adapter, u8 write, const u8 *cstr)
 
 	res = rtw_enqueue_cmd(pcmdpriv, cmdobj);
 
-	if (res == _SUCCESS) {
-		rtw_sctx_wait(&sctx, __func__);
-		_enter_critical_mutex_lock(&pcmdpriv->sctx_mutex, NULL);
-		if (sctx.status == RTW_SCTX_SUBMITTED)
-			cmdobj->sctx = NULL;
-		_exit_critical_mutex(&pcmdpriv->sctx_mutex, NULL);
-		if (sctx.status != RTW_SCTX_DONE_SUCCESS)
-			res = _FAIL;
-	}
+	if (res == _SUCCESS)
+		res = rtw_cmd_wait(adapter, cmdobj, &sctx, NULL) == RTW_CMD_MADE ? _SUCCESS : _FAIL;
 
 exit:
 	return res;
