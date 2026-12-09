@@ -10,7 +10,10 @@ Steps (each in a fresh venv made by PY with pip, cwd outside any checkout):
             it carries rtl8814au/_api, and as license files python/LICENSE (MIT) and LICENSES/ISC.txt (api/vendor); the sdist carries no driver file; a wheel built from
             the sdist has the same members as the direct one
   git       pip install "git+file://DIR@REV": imports, the manifest comes from rtl8814au/_api, and the
-            installed `rtl8814au` script and `python -m rtl8814au` start (--version, describe, tools)
+            installed `rtl8814au` script and `python -m rtl8814au` start (--version, describe, tools),
+            driver.doctor, `ops` and a dry-run op answer the envelope this host must answer (judge_answers),
+            and the installed CLI and object API dry-run an op over the commit's recorded fake transport and
+            send nothing
   editable  pip install -e <clone>: the manifest comes from <clone>/api
 
 Needs network (pip fetches hatchling and pyroute2). One line per step, "install-check: N of M
@@ -35,7 +38,7 @@ import rtl8814au
 from rtl8814au import manifest
 m = manifest.load()
 print(json.dumps({"root": manifest.api_dir(), "methods": len(m.methods), "version": rtl8814au.__version__,
-                  "file": rtl8814au.__file__}))
+                  "file": rtl8814au.__file__, "names": sorted(m.methods)}))
 '''
 
 
@@ -135,12 +138,24 @@ def step_git(a, work):
     p = probe(vpy, work)
     if not p['root'].endswith(os.path.join('rtl8814au', '_api')) or 'site-packages' not in p['root']:
         raise Failed('manifest not from the installed package: %s' % p['root'])
+    tests = os.path.join(work, 'tests-of-rev')
+    os.mkdir(tests)
+    arch = os.path.join(work, 'tests.tar')
+    run(['git', '-C', a.repo, 'archive', '-o', arch, a.rev, 'python/tests'])
+    with tarfile.open(arch) as t:
+        if hasattr(tarfile, 'data_filter'):
+            t.extractall(tests, filter='data')
+        else:
+            t.extractall(tests)
     return 'manifest %s, %d methods; %s' % (p['root'].split('site-packages/')[1], p['methods'],
-                                            entry_points(vpy, work, p))
+                                            entry_points(vpy, work, p, os.path.join(tests, 'python', 'tests')))
 
 
-def entry_points(vpy, cwd, p):
-    """The installed console script and `python -m rtl8814au` start and answer in JSON, from the catalog alone."""
+def entry_points(vpy, cwd, p, tests):
+    """The installed console script and `python -m rtl8814au` start and answer in JSON: --version, describe and
+    tools from the catalog alone; `ops` and a dry-run op through the call path with this host's kernel (pinned per
+    host by judge_answers); and, with the checkout's recorded fake transport (TESTS: python/tests of the same
+    commit), a dry run through the installed CLI and object API that says what it would send and sends nothing."""
     import json
     script = os.path.join(os.path.dirname(vpy), 'rtl8814au')
     v = json.loads(run([script, '--version'], cwd=cwd))
@@ -152,7 +167,104 @@ def entry_points(vpy, cwd, p):
     tools = json.loads(run([script, 'tools', '--format', 'anthropic'], cwd=cwd))
     if not tools:
         raise Failed('rtl8814au tools --format anthropic exported no tool')
-    return 'rtl8814au --version %s, describe and tools (%d) answer' % (v['package'], len(tools))
+    kernel = judge_answers(sys.platform, v['rtw_api'], p['names'], answer([script, 'driver.doctor'], cwd),
+                           answer([script, 'ops'], cwd), answer([script] + DRY_RUN, cwd))
+    fake = judge_fake(json.loads(run([vpy, '-I', '-c', FAKE_PROBE, tests], cwd=cwd).strip().splitlines()[-1]))
+    return 'rtl8814au --version %s, describe and tools (%d) answer; %s; %s' % (v['package'], len(tools), kernel, fake)
+
+
+# a dry run on an interface no host has: it reaches the call path and sends nothing anywhere
+NO_IFACE = 'rtl8814au-none'
+DRY_RUN = ['iface.set_type', '--ifname', NO_IFACE, '--iftype', 'monitor', '--dry-run']
+
+
+def answer(cmd, cwd):
+    """(exit code, the one JSON document on stdout) of an entry point that may answer an op error (exit 1)."""
+    import json
+    p = subprocess.run(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+    lines = p.stdout.splitlines()
+    if p.returncode not in (0, 1) or len(lines) != 1 or p.stderr.strip():
+        raise Failed('%s: rc=%d, %d stdout lines, stderr %r' % (' '.join(cmd[1:3]), p.returncode, len(lines),
+                                                                 p.stderr.strip()[-200:]))
+    return p.returncode, json.loads(lines[0])
+
+
+def _envelope(what, rc, doc, op, rtw_api):
+    if doc.get('op') != op:
+        raise Failed('%s answered op %r, not %s' % (what, doc.get('op'), op))
+    if rc != (0 if doc.get('ok') else 1):
+        raise Failed('%s: exit code %d with ok %r' % (what, rc, doc.get('ok')))
+    if (doc.get('api') or {}).get('sdk') != rtw_api:
+        raise Failed('%s: api.sdk %r is not the package\'s %s' % (what, (doc.get('api') or {}).get('sdk'), rtw_api))
+
+
+def _code(doc):
+    e = doc.get('error') or {}
+    return e.get('code'), e.get('errno_name')
+
+
+def judge_answers(platform, rtw_api, methods, doctor_ans, ops_ans, dry_ans):
+    """What `rtl8814au driver.doctor`, `rtl8814au ops` and the dry run must answer on PLATFORM. Off Linux all three
+    refuse with unsupported (EOPNOTSUPP: the SDK reaches the driver through Linux kernel interfaces). On Linux the
+    doctor answers with the process's capabilities, ops lists every catalog method (available or with its
+    reason), and the dry run of iface.set_type on an interface no host has answers not_found when the process
+    holds CAP_NET_ADMIN, and permission when it does not (the privilege is checked first, dry run or not)."""
+    _envelope('the doctor', doctor_ans[0], doctor_ans[1], 'driver.doctor', rtw_api)
+    _envelope('ops', ops_ans[0], ops_ans[1], 'ops.list', rtw_api)
+    _envelope('the dry run', dry_ans[0], dry_ans[1], 'iface.set_type', rtw_api)
+    doc_doc, ops_doc, dry_doc = doctor_ans[1], ops_ans[1], dry_ans[1]
+    if not platform.startswith('linux'):
+        for what, doc in (('the doctor', doc_doc), ('ops', ops_doc), ('the dry run', dry_doc)):
+            if doc.get('ok') or _code(doc) != ('unsupported', 'EOPNOTSUPP'):
+                raise Failed('off Linux %s answered %s, not unsupported EOPNOTSUPP' % (what, str(doc)[:160]))
+        return 'the doctor, ops and the dry run answer unsupported EOPNOTSUPP off Linux'
+    if not doc_doc.get('ok'):
+        raise Failed('on Linux the doctor answered %s' % str(doc_doc)[:160])
+    if not ops_doc.get('ok'):
+        raise Failed('on Linux ops answered %s' % str(ops_doc)[:160])
+    listed = sorted(o['name'] for o in ops_doc['result']['ops'])
+    if listed != sorted(methods):
+        raise Failed('ops lists %d ops, the catalog has %d' % (len(listed), len(methods)))
+    want = 'not_found' if doc_doc['result']['capabilities'].get('CAP_NET_ADMIN') else 'permission'
+    if dry_doc.get('ok') or _code(dry_doc)[0] != want:
+        raise Failed('on Linux the dry run answered %s, not %s' % (str(dry_doc)[:160], want))
+    return 'ops lists %d ops and the dry run answers %s on Linux (CAP_NET_ADMIN %s)' % (
+        len(listed), want, 'held' if want == 'not_found' else 'not held')
+
+
+FAKE_PROBE = r'''
+import io, json, sys
+sys.path.insert(0, sys.argv[1])
+import fake
+import rtl8814au
+from rtl8814au import cli, ops
+from rtl8814au.manifest import load
+t = fake.FakeTransport(fake.world(iftype="station"))
+caller = ops.Caller(load(), ops.REGISTRY, t)
+out = io.StringIO()
+rc = cli.main(["iface.set_type", "--ifname", "wlan0", "--iftype", "monitor", "--dry-run"], caller=caller, stdout=out)
+r = rtl8814au.Interface("wlan0", client=rtl8814au.Client(caller)).set_type("monitor", dry_run=True)
+print(json.dumps({"rc": rc, "env": json.loads(out.getvalue()), "object_would_send": r.would_send, "sent": t.sent,
+                  "file": rtl8814au.__file__}))
+'''
+
+
+def judge_fake(d):
+    """The installed package (not the checkout) dry-runs iface.set_type over the recorded fake: the CLI and the
+    object API both say what they would send, the same requests, and nothing reaches the transport."""
+    if 'site-packages' not in d['file']:
+        raise Failed('the fake half imported %s, not the installed package' % d['file'])
+    env = d['env']
+    if d['rc'] != 0 or not env.get('ok'):
+        raise Failed('the fake dry run: exit code %d, %s' % (d['rc'], str(env)[:160]))
+    if not env.get('dry_run') or not env.get('would_send'):
+        raise Failed('the fake dry run says nothing it would send: %s' % str(env)[:160])
+    if d['object_would_send'] != env['would_send']:
+        raise Failed('the object API would send %r, the CLI %r' % (d['object_would_send'], env['would_send']))
+    if d['sent']:
+        raise Failed('the fake dry run sent %r' % d['sent'])
+    return 'over the recorded fake the installed CLI and object API dry run would send %d request(s), sent none' % (
+        len(env['would_send']))
 
 
 def step_editable(a, work):
