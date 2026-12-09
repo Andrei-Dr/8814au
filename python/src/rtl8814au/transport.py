@@ -42,6 +42,10 @@ class Transport(object):
         """The effective capabilities of this process, as CAP_* names."""
         raise NotImplementedError
 
+    def euid(self):
+        """The effective user id of this process."""
+        raise NotImplementedError
+
     # nl80211
     def nl80211(self, cmd, attrs=None, dump=False):
         """Send CMD with ATTRS; the reply messages (a dump: all of them; a set: [])."""

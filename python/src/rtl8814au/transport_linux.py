@@ -121,3 +121,12 @@ class LinuxTransport(Transport):
             if line.startswith('CapEff:'):
                 return cap_names(line.split(':', 1)[1].strip())
         raise TransportError(None, '/proc/self/status has no CapEff line')
+
+    def euid(self):
+        if self.root == '/' and not LINUX:
+            raise _not_linux('reading the process user')
+        status = self.read('/proc/self/status')
+        for line in (status or '').splitlines():
+            if line.startswith('Uid:'):
+                return int(line.split()[2])  # real, effective, saved, filesystem
+        raise TransportError(None, '/proc/self/status has no Uid line')

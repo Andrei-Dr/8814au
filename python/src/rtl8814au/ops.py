@@ -164,6 +164,9 @@ class Caller(object):
             if need in CAPS and need not in self.t.caps():
                 raise Rtl8814auError('permission', '%s needs %s' % (op, need),
                                      hint='run it with %s (or as root)' % need)
+            if need == 'root' and self.t.euid() != 0:
+                raise Rtl8814auError('permission', '%s needs root (effective uid 0); nothing was sent' % op,
+                                     hint='run it as root')
             match = ctx.live.match()
             if match == 'other_major' and writes:
                 msg = ('the module was built from API %s, another MAJOR than this SDK\'s %s'
@@ -201,7 +204,11 @@ class Caller(object):
             return env
         except Rtl8814auError as e:
             return self._error(op, ctx, e)
-        except TransportError as e:
+        except Exception as e:  # last resort: call() answers an envelope, never an exception
+            if not isinstance(e, TransportError):
+                return self._error(op, ctx, Rtl8814auError('kernel', 'internal error in the SDK: %s: %s'
+                                                           % (type(e).__name__, e),
+                                                           hint='a bug of the SDK: report it with this message'))
             err = from_errno(e.errno, e.message, extack=e.extack)
             need = method['x-privilege'] if method else None
             if err.code == 'permission' and need in CAPS and ctx is not None:

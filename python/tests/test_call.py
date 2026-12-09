@@ -324,3 +324,38 @@ def test_a_dry_run_of_an_op_that_writes_a_file_creates_none():
                                                          'max_frames': 1}, dry_run=True)
     assert env['ok'] is True and env['dry_run'] is True and env['result'] is None and ran == []
     assert env['would_send'] == [{'kind': 'file', 'path': '/tmp/x.pcapng'}]
+
+
+def test_a_root_op_is_refused_to_another_user_before_anything_runs():
+    reg = registry()
+    ran = []
+    reg.ops['x.root'] = lambda ctx, **kw: ran.append(kw) or {}
+    import copy
+    m = copy.copy(load())
+    meth = dict(m.methods['manifest.get'], name='x.root', **{'x-privilege': 'root', 'params': []})
+    m.methods = dict(m.methods, **{'x.root': meth})
+    w = fake.world()
+    w['uid'] = 1000
+    env = ops.Caller(m, reg, fake.FakeTransport(w)).call('x.root', {})
+    assert env['error']['code'] == 'permission' and 'root' in env['error']['message'] and ran == []
+    w['uid'] = 0
+    assert ops.Caller(m, reg, fake.FakeTransport(w)).call('x.root', {})['ok'] is True
+
+
+def test_an_explicit_null_for_an_optional_param_is_its_default():
+    # tool-calling models send null for a param they leave out
+    env, _ = call('iface.info', {'ifname': 'wlan0'})
+    from rtl8814au import _schema
+    out, errs = _schema.bind_params(M.methods['monitor.sample'], {'ifname': 'wlan0', 'max_frames': None,
+                                                                  'payload': None}, M.schemas)
+    assert errs == [] and out['max_frames'] == 16 and out['payload'] is False
+
+
+def test_nothing_escapes_call_as_an_exception():
+    reg = registry()
+
+    def broken(ctx, ifname):
+        raise TypeError('a bug')
+    reg.ops['iface.info'] = broken
+    env = ops.Caller(M, reg, fake.FakeTransport()).call('iface.info', {'ifname': 'wlan0'})
+    assert env['ok'] is False and env['error']['code'] == 'kernel' and 'TypeError' in env['error']['message']

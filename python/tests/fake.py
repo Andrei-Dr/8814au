@@ -149,6 +149,11 @@ class FakeTransport(Transport):
         self.calls.append(('procfs', '/proc/self/status'))
         return set(self.w['caps'])
 
+    def euid(self):
+        self.calls.append(('procfs', '/proc/self/status'))
+        self.model('files_links_stats')
+        return self.w.get('uid', 0)
+
     # nl80211: wiphys
     def _wiphy_msgs(self, idx, p):
         if p.get('recorded'):

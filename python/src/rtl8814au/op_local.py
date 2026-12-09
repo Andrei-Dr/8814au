@@ -75,6 +75,8 @@ def availability(ctx):
             reason = NOT_BUILT
         elif need in CAPS and need not in caps:
             reason = 'this process lacks %s' % need
+        elif need == 'root' and ctx.transport.euid() != 0:
+            reason = 'this process is not root'
         elif match == 'other_major' and m['x-safety'] != 'read':
             reason = ('the module was built from API %s, another MAJOR than this SDK\'s %s: writes are refused in '
                       'strict mode' % (live.module()['rtw_api'], ctx.manifest.rtw_api))

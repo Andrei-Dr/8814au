@@ -119,7 +119,9 @@ def bind_params(method, args, components):
             errs.append("$.%s: no such parameter (has: %s)" % (k, ', '.join(sorted(params)) or 'none'))
     out = {}
     for name, p in params.items():
-        if name in args:
+        # a null for an optional param is the param left out (tool-calling models send them)
+        given = name in args and not (args[name] is None and not p.get('required'))
+        if given:
             errs.extend(validate(args[name], p['schema'], components, '$.' + name))
             out[name] = args[name]
         elif p.get('required'):
@@ -133,6 +135,6 @@ def bind_params(method, args, components):
             else:
                 out[name] = None
     for group in method.get('x-params-any-of', []):
-        if not any(name in args for name in group):
+        if not any(args.get(name) is not None for name in group):
             errs.append('$: give at least one of %s' % ', '.join(group))
     return out, errs
