@@ -1607,6 +1607,18 @@ static int rtw_cfg80211_ap_set_encryption(struct net_device *dev, struct ieee_pa
 			goto exit;
 		}
 
+		/*
+		 * A default key for a BSS that is not up yet is a setting of
+		 * the BSS about to start (rtw_sec_epoch.h): hostapd sets its
+		 * static WEP keys before it starts the beacon. The reset still
+		 * queued for the station link before it runs here, before the
+		 * key is written, not after it, and the start that follows is
+		 * the same start's (cfg80211_rtw_start_ap()). For a BSS that is
+		 * up it is that BSS's key.
+		 */
+		if (!padapter->mlmeextpriv.bstart_bss)
+			rtw_sec_next_setting(padapter);
+
 		if (psecuritypriv->bWepDefaultKeyIdxSet == 0) {
 			/* wep default key has not been set, so use this key index as default key. */
 
@@ -6291,7 +6303,7 @@ static int cfg80211_rtw_add_beacon(struct wiphy *wiphy, struct net_device *ndev,
 		goto exit;
 	}
 	/* the BSS's security settings are written from here: as in the start_ap variant below */
-	rtw_sec_next_assoc(adapter);
+	rtw_sec_next_setting(adapter);
 	rtw_mi_scan_abort(adapter, _TRUE);
 	rtw_mi_buddy_set_scan_deny(adapter, 300);
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 7, 0)
@@ -6356,9 +6368,12 @@ static int cfg80211_rtw_start_ap(struct wiphy *wiphy, struct net_device *ndev,
 	 * The BSS's security settings are written from here. A station link
 	 * that the change to AP mode ended has queued the reset of the
 	 * security state behind its own commands; run after these writes it
-	 * would clear them. It runs now instead: rtw_sec_epoch.h.
+	 * would clear them. It runs before the first of them instead
+	 * (rtw_sec_epoch.h): here, or at the static WEP key hostapd set before
+	 * this start (rtw_cfg80211_ap_set_encryption()), whose key this start
+	 * is one more setting of and must not clear.
 	 */
-	rtw_sec_next_assoc(adapter);
+	rtw_sec_next_setting(adapter);
 
 	/*
 	Kernel < v5.1, the auth_type set as NL80211_AUTHTYPE_AUTOMATIC.

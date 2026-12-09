@@ -168,6 +168,27 @@ site_mutant() {
 	fi
 }
 
+# The begin sites (make begin-sites): one rule at a time out of a scratch
+# copy of the handler's file; the check must fail.
+site() {
+	name=$1 sfile=$2 subst=$3
+	total=$((total + 1))
+	rm -rf "$tmp" && mkdir "$tmp" || exit 2
+	cp "$osdep/ioctl_linux.c" "$osdep/ioctl_cfg80211.c" "$tmp"/ || exit 2
+	perl -0pi -e "$subst" "$tmp/$sfile"
+	if cmp -s "$osdep/$sfile" "$tmp/$sfile"; then
+		echo "STALE    $name: the pattern does not match $sfile"
+		fail=$((fail + 1))
+		return
+	fi
+	if make -s OSDEP="$tmp" begin-sites >"$tmp/run.log" 2>&1; then
+		echo "SURVIVED $name"
+		fail=$((fail + 1))
+	else
+		echo "killed   $name"
+	fi
+}
+
 site_mutant "an IBSS join keeps the settings it wrote when a static WEP key is refused" \
 	's/(\tret = rtw_cfg80211_ibss_wep_keys\(padapter, params\);\n\tif \(ret\) \{\n)\t\trtw_sec_assoc_abandoned\(padapter\);\n/$1/'
 site_mutant "an IBSS join gives its settings up before its static WEP keys go in (count kept)" \
@@ -224,6 +245,26 @@ smutant "the disconnect clears to_join outside the lock as well" os_dep/linux/io
 	's/(static int cfg80211_rtw_disconnect\([\s\S]*?)(\trtw_join_call_off\(padapter, true\);)/$1\tpadapter->mlmepriv.to_join = _FALSE;\n$2/'
 smutant "leaving an IBSS ends the roam without the lock" os_dep/linux/ioctl_cfg80211.c \
 	's/(static int cfg80211_rtw_leave_ibss\([\s\S]*?)\trtw_join_call_off\(padapter, true\);/$1\trtw_set_to_roam(padapter, 0);/'
+
+C=ioctl_cfg80211.c
+site "cfg80211 default key: no begin" $C \
+	's/\t\tif \(!padapter->mlmeextpriv\.bstart_bss\)\n\t\t\trtw_sec_next_setting\(padapter\);\n//'
+site "cfg80211 default key: a begin for a BSS that is up" $C \
+	's/\t\tif \(!padapter->mlmeextpriv\.bstart_bss\)\n(\t\t\trtw_sec_next_setting\(padapter\);\n)/$1/'
+site "cfg80211 default key: begun after the key is written" $C \
+	's/\t\tif \(!padapter->mlmeextpriv\.bstart_bss\)\n\t\t\trtw_sec_next_setting\(padapter\);\n//; s/(\t\tpsecuritypriv->dot11DefKeylen\[wep_key_idx\] = wep_key_len;\n)/$1\t\tif (!padapter->mlmeextpriv.bstart_bss)\n\t\t\trtw_sec_next_setting(padapter);\n/'
+site "cfg80211 default key: a start of its own" $C \
+	's/\t\t\trtw_sec_next_setting\(padapter\);\n/\t\t\trtw_sec_next_assoc(padapter);\n/'
+site "start_ap: a start of its own over the keys" $C \
+	's/(\t \* is one more setting of and must not clear\.\n\t \*\/\n)\trtw_sec_next_setting\(adapter\);/$1\trtw_sec_next_assoc(adapter);/'
+site "start_ap: no begin" $C \
+	's/(\t \* is one more setting of and must not clear\.\n\t \*\/\n)\trtw_sec_next_setting\(adapter\);\n//'
+site "start_ap: a refused start leaves its settings waiting" $C \
+	's/(ret = rtw_add_beacon\(adapter, settings->beacon\.head, [^\n]*\n[^\n]*\n[^\n]*\n\tif \(ret\)\n)\t\trtw_sec_assoc_abandoned\(adapter\);\n/$1\t\t;\n/'
+site "add_beacon: a start of its own over the keys" $C \
+	's/(as in the start_ap variant below \*\/\n)\trtw_sec_next_setting\(adapter\);/$1\trtw_sec_next_assoc(adapter);/'
+site "add_beacon: no begin" $C \
+	's/(as in the start_ap variant below \*\/\n)\trtw_sec_next_setting\(adapter\);\n//'
 
 echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"

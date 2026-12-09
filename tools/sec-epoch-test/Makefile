@@ -111,16 +111,18 @@ giveup-sites: $(OSDEP)/ioctl_cfg80211.c $(CORE)/rtw_mlme.c
 # Every request that starts a BSS writes that BSS's security settings, and
 # says so before the first of them, or the reset still queued for the
 # station link the interface had before runs after them and the BSS starts
-# without its settings. cfg80211's start hands them over in one request
-# (rtw_sec_next_assoc()). The legacy hostapd interface
-# (CONFIG_RTW_LEGACY_IOCTL) hands them over one request at a time, the
-# default keys first and the beacon after them, so each of those requests
-# is a setting of the same start (rtw_sec_next_setting()): a beacon that
-# began a new start by itself would run the owed reset over the keys just
-# written. A key or a beacon for a BSS that is up is that BSS's and begins
-# nothing; a first beacon that is refused gives its settings up. No host
-# test reaches these handlers.
-begin-sites: $(OSDEP)/ioctl_linux.c
+# without its settings. Both hostapd interfaces hand them over one request
+# at a time, the static WEP keys first and the beacon after them (hostapd
+# sets its keys before it starts the beacon: hostapd_setup_bss()), so each
+# of those requests is a setting of the same start
+# (rtw_sec_next_setting()): a beacon that began a new start by itself would
+# run the owed reset over the keys just written, and the WEP BSS would
+# beacon privacy with no cipher. That holds for cfg80211 (a default key,
+# then start_ap or add_beacon) and for the legacy interface
+# (CONFIG_RTW_LEGACY_IOCTL). A key or a beacon for a BSS that is up is that
+# BSS's and begins nothing; a first beacon that is refused gives its
+# settings up. No host test reaches these handlers.
+begin-sites: $(OSDEP)/ioctl_linux.c $(OSDEP)/ioctl_cfg80211.c
 	@awk '/^static int rtw_set_beacon\(/ { p = 1 } \
 	     p && /^\tif \(!padapter->mlmeextpriv\.bstart_bss\)$$/ { g = NR } \
 	     p && g && NR == g + 1 && /^\t\trtw_sec_next_setting\(padapter\);$$/ { b = 1 } \
@@ -136,6 +138,24 @@ begin-sites: $(OSDEP)/ioctl_linux.c
 	     p && /^}/ { exit } \
 	     END { exit !(b && n >= 2 && !bad) }' $(OSDEP)/ioctl_linux.c || \
 		{ echo "begin-sites: rtw_set_encryption() writes an AP's default key settings without rtw_sec_next_setting() before them"; exit 1; }
+	@awk '/^static int rtw_cfg80211_ap_set_encryption\(/ { p = 1 } \
+	     p && /^\t\tif \(!padapter->mlmeextpriv\.bstart_bss\)$$/ { g = NR } \
+	     p && g && NR == g + 1 && /^\t\t\trtw_sec_next_setting\(padapter\);$$/ { b = 1 } \
+	     p && /rtw_sec_next_assoc\(/ { bad = 1 } \
+	     p && (/psecuritypriv->dot11AuthAlgrthm = / || /_rtw_memcpy\(&\(psecuritypriv->dot11DefKey\[/) { if (!b) bad = 1; n++ } \
+	     p && /^}/ { exit } \
+	     END { exit !(b && n == 2 && !bad) }' $(OSDEP)/ioctl_cfg80211.c || \
+		{ echo "begin-sites: rtw_cfg80211_ap_set_encryption() writes a default key of a BSS that is not up without rtw_sec_next_setting() before it"; exit 1; }
+	@for f in cfg80211_rtw_add_beacon cfg80211_rtw_start_ap; do \
+	awk -v f="$$f" '$$0 ~ "^static int " f "\\(" { p = 1 } \
+	     p && /^\trtw_sec_next_setting\(adapter\);$$/ { b = 1 } \
+	     p && /rtw_sec_next_assoc\(/ { bad = 1 } \
+	     p && /^\trtw_cfg80211_set_auth_type\(|= rtw_add_beacon\(/ { if (!b) bad = 1; n++ } \
+	     p && /^\t\trtw_sec_assoc_abandoned\(adapter\);$$/ { if (n) ab = 1; else bad = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !(b && n && ab && !bad) }' $(OSDEP)/ioctl_cfg80211.c || \
+		{ echo "begin-sites: $$f() does not write a new BSS's security settings as one more setting of its start (rtw_sec_next_setting() before them, given up when the BSS does not start)"; exit 1; }; \
+	done
 
 # The join a request waits for is called off where its settings are given up
 # and where a next request takes their place, under the lock the scan's end
