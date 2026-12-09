@@ -319,25 +319,29 @@ static void test_init(u8 ch)
  * The band the driver names (current_band_type: the TX power read-back, the
  * response rates and the gain control read it) after the chip is brought up.
  * The chip's init (the lines of usb_halinit.c) sets rtw_channel = @first;
- * init_hw_mlme_ext() then forgets the channel and the width, names no band
- * (BAND_MAX), so that its channel set is made in full, and sets the MLME's
- * channel, which is rtw_channel again (init_mlme_ext_priv_value(); the
- * Makefile holds those lines). The baseband is on the band of @first already
- * and does not move, on 2.4 GHz and on 5 GHz alike: that set must still name
- * the band. A later change to @ch (0: none) must leave the band of @ch named,
- * also when it stays inside the band.
+ * init_hw_mlme_ext() then forgets the channel and the width, so that its
+ * channel set is made in full, keeps the band, and sets the MLME's channel,
+ * which is rtw_channel again (init_mlme_ext_priv_value(); the Makefile holds
+ * those lines). The baseband is on the band of @first already and does not
+ * move, on 2.4 GHz and on 5 GHz alike: that set must name the band, from the
+ * record the init left (@rec 0), and from one that names no band (1) or the
+ * other band (2). A later change to @ch (0: none) must leave the band of @ch
+ * named, also when it stays inside the band.
  */
-static void test_band_after_init(u8 first, u8 ch)
+static void test_band_after_init_rec(u8 first, u8 ch, int rec)
 {
-	char what[40];
+	char what[64];
 
-	snprintf(what, sizeof(what), "init on %u, then %u", first, ch);
+	snprintf(what, sizeof(what), "init on %u (record %d), then %u", first, rec, ch);
 	reset();
 	ad.registrypriv.channel = first;
 	init_band_and_channel(&ad);
 	ad.hal.current_channel = 0;
 	ad.hal.current_channel_bw = CHANNEL_WIDTH_MAX;
-	ad.hal.current_band_type = BAND_MAX;
+	if (rec == 1)
+		ad.hal.current_band_type = BAND_MAX;
+	else if (rec == 2)
+		ad.hal.current_band_type = first > 14 ? BAND_ON_2_4G : BAND_ON_5G;
 	start_log();
 	PHY_SetSwChnlBWMode8814(&ad, first, CHANNEL_WIDTH_20, 0, 0);
 
@@ -359,6 +363,14 @@ static void test_band_after_init(u8 first, u8 ch)
 	      ad.hal.current_band_type);
 	CHECK(count(EV_BAND) == ((first > 14) != (ch > 14)), "%s: %u baseband band switches", what, count(EV_BAND));
 	check_rf18(ch, what);
+}
+
+static void test_band_after_init(u8 first, u8 ch)
+{
+	int rec;
+
+	for (rec = 0; rec < 3; rec++)
+		test_band_after_init_rec(first, ch, rec);
 }
 
 /*

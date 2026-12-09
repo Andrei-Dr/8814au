@@ -29,7 +29,7 @@ run() {
 fresh() {
 	rm -rf "$tmp" && mkdir -p "$tmp/rtl8814a/usb" "$tmp/phydm" && cp Makefile main.c shim.h "$inc"/rtw_rx_rearm.h \
 		"$inc"/Hal8814PhyReg.h "$inc"/rtl8814a_spec.h "$inc"/rtw_rf.h \
-		"$core"/rtw_mlme_ext.c "$tmp"/ &&
+		"$core"/rtw_mlme_ext.c "$hal"/hal_intf.c "$tmp"/ &&
 		cp "$hal"/rtl8814a/rtl8814a_phycfg.c "$hal"/rtl8814a/rtl8814a_hal_init.c "$tmp"/rtl8814a/ &&
 		cp "$hal"/rtl8814a/usb/usb_halinit.c "$tmp"/rtl8814a/usb/ &&
 		cp "$hal"/phydm/phydm_dig.c "$tmp"/phydm/ || exit 2
@@ -141,8 +141,8 @@ mutant "the module's band switch no longer names the band (shim.h does)" $P \
 mutant "the band named only on the way to 5 GHz" $P \
 	's/\telse\n(\t\t\/\*\n\t\t \* The baseband is on the channel)/\telse if (BandToSW == BAND_ON_5G)\n$1/'
 M=rtw_mlme_ext.c
-mutant "init_hw_mlme_ext() leaves the band the chip's init named (the test would start from another state)" $M \
-	's/\tpHalData->current_band_type = BAND_MAX;\n(\t#else)/$1/'
+mutant "init_hw_mlme_ext() names no band again (the test would start from another state)" $M \
+	's/(\tpHalData->current_channel_bw = CHANNEL_WIDTH_MAX;\n)/$1\tpHalData->current_band_type = BAND_MAX;\n/'
 mutant "the MLME's first channel is not rtw_channel (the test would set another channel)" $M \
 	's/\tpmlmeext->cur_channel = padapter->registrypriv\.channel;/\tpmlmeext->cur_channel = 1;/'
 

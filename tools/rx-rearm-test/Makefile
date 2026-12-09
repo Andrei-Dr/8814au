@@ -50,19 +50,19 @@ extract.h: $(SRC) $(DIG) $(INIT) $(OPS) $(MLME) shim.h $(INC)/Hal8814PhyReg.h $(
 	@for c in 'BAND_ON_2_4G = 0,' 'BAND_ON_5G = 1,' 'BAND_ON_BOTH = 2,' 'BAND_MAX = 3,'; do \
 		grep -Eq "^[[:space:]]+$$c$$" $(INC)/rtw_rf.h || { echo "shim.h: $$c differs from rtw_rf.h"; exit 1; }; done
 	@# The band the driver names: the module's band switch names the band it moves the baseband to (the shim does
-	@# the same). After the chip's init, init_hw_mlme_ext() forgets the channel and the width, names no band
-	@# (BAND_MAX) and then sets the MLME's channel, which init_mlme_ext_priv_value() took from rtw_channel: the
-	@# start test_band_after_init() models, in that order.
+	@# the same). After the chip's init, init_hw_mlme_ext() forgets the channel and the width, keeps the band
+	@# and then sets the MLME's channel, which init_mlme_ext_priv_value() took from rtw_channel: the start
+	@# test_band_after_init() models, in that order.
 	@awk '/^PHY_SwitchWirelessBand8814A\($$/ { p = 1 } p && /^\tpHalData->current_band_type = \(BAND_TYPE\)Band;$$/ { n++ } \
 	     p && /^}/ { exit } END { exit n != 1 }' $(SRC) || \
 		{ echo "rtl8814a_phycfg.c: PHY_SwitchWirelessBand8814A() no longer names the band as shim.h does"; exit 1; }
 	@awk '/^int init_hw_mlme_ext\(/ { p = 1 } \
 	     p && s == 0 && /^\tpHalData->current_channel = 0;$$/ { s = 1 } \
 	     p && s == 1 && /^\tpHalData->current_channel_bw = CHANNEL_WIDTH_MAX;$$/ { s = 2 } \
-	     p && s == 2 && /^\tpHalData->current_band_type = BAND_MAX;$$/ { s = 3 } \
-	     p && s == 3 && /^\tset_channel_bwmode\(padapter, pmlmeext->cur_channel, / { s = 4 } \
-	     p && /^}/ { exit } END { exit s != 4 }' $(MLME) || \
-		{ echo "rtw_mlme_ext.c: init_hw_mlme_ext() no longer forgets the channel, names no band and sets the MLME's channel, in that order: the start of test_band_after_init()"; exit 1; }
+	     p && /current_band_type/ { b = 1 } \
+	     p && s == 2 && /^\tset_channel_bwmode\(padapter, pmlmeext->cur_channel, / { s = 3 } \
+	     p && /^}/ { exit } END { exit s != 3 || b }' $(MLME) || \
+		{ echo "rtw_mlme_ext.c: init_hw_mlme_ext() no longer forgets the channel and the width, keeps the band and sets the MLME's channel, in that order: the start of test_band_after_init()"; exit 1; }
 	@awk '/^static void init_mlme_ext_priv_value\(/ { p = 1 } \
 	     p && /^\tpmlmeext->cur_channel = padapter->registrypriv\.channel;$$/ { n++ } \
 	     p && /^}/ { exit } END { exit n != 1 }' $(MLME) || \
