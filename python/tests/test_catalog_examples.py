@@ -26,18 +26,50 @@ def test_rule_c6_reads_every_description_the_runs_write():
     assert ce.docs.source_problems(cat, ce.docs.pending_ops(ce.ROOT), fixtures, owed) == []
 
 
-def test_the_channel_comes_from_the_adapters_bands():
-    caps = {'bands': {
-        'b1': {'freqs': [10, 20, 30], 'disabled': [40], 'flags': {'10': ['no_ir']}, 'widths': [20, 40]},
-        'b2': {'freqs': [100, 110], 'disabled': [], 'flags': {}, 'widths': [20]}}}
-    ch = ce.channel_choice(caps)
-    assert (ch['freq'], ch['width'], ch['disabled'], ch['too_wide']) == (20, 40, 40, 80)
-    assert ch['unlisted'] not in (10, 20, 30, 40)
+CAPS = {'bands': {
+    'b1': {'freqs': [10, 20, 30], 'disabled': [40], 'flags': {'10': ['no_ir']}, 'widths': [20, 40]},
+    'b2': {'freqs': [21, 110], 'disabled': [], 'flags': {}, 'widths': [20]}}}
 
 
-def test_no_usable_frequency_is_an_error():
+def test_the_channel_is_one_the_sdk_accepts_from_the_adapters_bands():
+    ch = ce.channel_choice(CAPS, lambda f, w: True)
+    assert (ch['freq'], ch['width'], ch['band'], ch['disabled'], ch['too_wide']) == (20, 40, 'b1', 40, 80)
+    ch = ce.channel_choice(CAPS, lambda f, w: (f, w) != (20, 40))
+    assert (ch['freq'], ch['width']) == (30, 40)
+    ch = ce.channel_choice(CAPS, lambda f, w: w == 20)
+    assert (ch['freq'], ch['width'], ch['band']) == (20, 20, 'b1')
+
+
+def test_the_unlisted_frequency_is_in_no_band():
+    assert ce.channel_choice(CAPS, lambda f, w: True)['unlisted'] == 22
+
+
+def test_no_channel_the_sdk_accepts_is_an_error():
     with pytest.raises(ce.ExampleError):
-        ce.channel_choice({'bands': {'b': {'freqs': [10], 'disabled': [10], 'flags': {}, 'widths': [20]}}})
+        ce.channel_choice(CAPS, lambda f, w: False)
+
+
+def test_a_run_that_breaks_its_promise_fails_the_generator(monkeypatch):
+    real = ce.recipes
+
+    def broken():
+        return [r[:5] + ('busy',) if r[1] == 'take the link down' else r for r in real()]
+    monkeypatch.setattr(ce, 'recipes', broken)
+    with pytest.raises(ce.ExampleError, match='take the link down'):
+        ce.examples(json.loads(catalog_text()))
+
+
+def test_the_recordings_named_are_the_ones_the_call_replayed():
+    env, used, modeled = ce.run('manifest.get', {}, ce.lone())
+    assert env['ok'] and used == []
+
+
+def test_render_keeps_the_layout_around_an_examples_block():
+    lines = catalog_text().split('\n')
+    i = next(n for n, x in enumerate(lines) if x.strip() == '"examples": [')
+    j = next(n for n in range(i, len(lines)) if lines[n].strip() in (']', '],'))
+    variant = lines[:i] + [lines[i].replace('[', '[]')] + lines[j + 1:]
+    assert ce.render('\n'.join(variant)) == ce.render(catalog_text())
 
 
 def test_a_method_without_a_recipe_fails_the_render():
