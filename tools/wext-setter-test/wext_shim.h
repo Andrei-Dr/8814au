@@ -218,6 +218,10 @@ typedef struct _adapter {
 	unsigned int rcr_am_off;
 	unsigned int add_wep_calls;
 	unsigned int set_key_calls;
+	/* rtw_wep_tx_key_refresh(): how often, and the TX key ID and cipher in force at the last call */
+	unsigned int tx_key_refreshes;
+	u32 tx_key_refresh_idx;
+	u32 tx_key_refresh_alg;
 	unsigned int keys_set;
 	struct t_set_key key_set[T_MAX_CAM];
 	unsigned int rx_key_removes;
@@ -235,6 +239,14 @@ struct net_device {
 
 #define _enter_critical_bh(l, i)	do { (void)(l); (void)(i); } while (0)
 #define _exit_critical_bh(l, i)		do { (void)(l); (void)(i); } while (0)
+
+/* the AP's broadcast CAM entry follows the TX key ID (core/rtw_mlme.c): the call is recorded with the state it saw */
+static inline void rtw_wep_tx_key_refresh(_adapter *a)
+{
+	a->tx_key_refreshes++;
+	a->tx_key_refresh_idx = a->securitypriv.dot11PrivacyKeyIndex;
+	a->tx_key_refresh_alg = a->securitypriv.dot11PrivacyAlgrthm;
+}
 
 /* the clear of the security state (mlme_linux.c): counted, and the members the tests look at zeroed */
 static inline void rtw_sec_state_reset(_adapter *a)

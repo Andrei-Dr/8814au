@@ -2680,6 +2680,9 @@ static int cfg80211_rtw_set_default_key(struct wiphy *wiphy,
 		}
 
 		psecuritypriv->bWepDefaultKeyIdxSet = 1; /* set the flag to represent that wep default key has been set */
+
+		/* an AP's group-addressed frames go out under the new TX key */
+		rtw_wep_tx_key_refresh(padapter);
 	}
 
 	return 0;

@@ -2965,6 +2965,9 @@ static int rtw_wx_set_enc(struct net_device *dev,
 				break;
 			}
 
+			/* an AP's group-addressed frames go out under the new TX key */
+			rtw_wep_tx_key_refresh(padapter);
+
 			goto exit;
 
 		}

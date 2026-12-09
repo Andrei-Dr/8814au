@@ -444,7 +444,27 @@ static void test_enc(void)
 		_adapter *a = fresh();
 
 		CHECK(set_enc((u16)idx | IW_ENCODE_OPEN, 5, "abcde") == 0 && a->add_wep_calls == 1 &&
-		      a->sec_epoch.writes_open, "key index %u is not taken as a setting of the next association", idx);
+		      a->sec_epoch.writes_open && a->tx_key_refreshes == 0,
+		      "key index %u is not taken as a setting of the next association", idx);
+	}
+
+	/*
+	 * a key ID given alone (no key bytes) names the TX key: an AP's broadcast CAM entry follows it
+	 * (rtw_wep_tx_key_refresh(), once, after the key ID and the cipher it holds are in place)
+	 */
+	for (idx = 1; idx <= WEP_KEYS; idx++) {
+		static const u8 lens[] = { 5, 13 };
+		unsigned int l;
+
+		for (l = 0; l < sizeof(lens); l++) {
+			_adapter *a = fresh();
+
+			a->securitypriv.dot11DefKeylen[idx - 1] = lens[l];
+			CHECK(set_enc((u16)idx | IW_ENCODE_OPEN, 0, "") == 0 && a->tx_key_refreshes == 1 &&
+			      a->tx_key_refresh_idx == idx - 1 && a->tx_key_refresh_alg == (lens[l] == 5 ? _WEP40_ : _WEP104_),
+			      "key ID %u given alone (a %u-byte key) does not refresh the TX key (%u calls, ID %u, cipher %u)",
+			      idx, lens[l], a->tx_key_refreshes, a->tx_key_refresh_idx, a->tx_key_refresh_alg);
+		}
 	}
 
 	/* a key index with the encryption turned off is not looked at */

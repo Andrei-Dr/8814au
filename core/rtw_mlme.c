@@ -4607,6 +4607,27 @@ exit:
 }
 
 /*
+ * The TX key ID of static WEP (dot11PrivacyKeyIndex) was set without a key
+ * being written. With CONFIG_CONCURRENT_MODE a BSS of our own sends its
+ * group-addressed frames with one CAM entry, which holds the WEP key of the
+ * TX key ID alone (setkey_hdl()): the key that key ID holds goes there now.
+ * A station's WEP keys each have their entry already.
+ */
+void rtw_wep_tx_key_refresh(_adapter *adapter)
+{
+#ifdef CONFIG_CONCURRENT_MODE
+	struct security_priv *sec = &adapter->securitypriv;
+	struct mlme_ext_info *pmlmeinfo = &adapter->mlmeextpriv.mlmext_info;
+	u32 idx = sec->dot11PrivacyKeyIndex;
+
+	if (((pmlmeinfo->state & 0x03) != WIFI_FW_AP_STATE) && ((pmlmeinfo->state & 0x03) != WIFI_FW_ADHOC_STATE))
+		return;
+	if (idx < WEP_KEYS && is_wep_enc(rtw_shared_key_cam_cipher(sec, idx)))
+		rtw_set_key(adapter, sec, idx, 1, _TRUE);
+#endif
+}
+
+/*
  * The command for the keys of key ID keyid that were taken away (user space
  * deleted the key ID): its group key (grp_algorithm: the cipher it had;
  * _NO_PRIVACY_ when the key ID held none) and its WEP default key (wep). The

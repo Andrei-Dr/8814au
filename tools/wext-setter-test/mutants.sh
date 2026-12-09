@@ -101,6 +101,10 @@ mutant "auth_algs: no algorithm it knows begins the setting" $L \
 	's/\tif \(!\(value & \(AUTH_ALG_SHARED_KEY \| AUTH_ALG_OPEN_SYSTEM \| AUTH_ALG_LEAP\)\)\) \{\n\t\tRTW_INFO\("wpa_set_auth_algs, error!\\n"\);\n\t\treturn -EINVAL;\n\t\}\n//'
 mutant "set_enc: a key index past the four keys begins the setting" $L \
 	's/(\tif \(!\(erq->flags & IW_ENCODE_DISABLED\) && key > WEP_KEYS\)\n\t\treturn -EINVAL;\n)(.*?\trtw_sec_next_setting\(padapter\);\n)/$2$1/s'
+mutant "set_enc: a key ID given alone does not refresh the TX key" $L \
+	's/\t\t\t\/\* an AP.s group-addressed frames go out under the new TX key \*\/\n\t\t\trtw_wep_tx_key_refresh\(padapter\);\n\n//'
+mutant "set_enc: the TX key is refreshed before the cipher is set" $L \
+	's/\t\t\t\/\* an AP.s group-addressed frames go out under the new TX key \*\/\n\t\t\trtw_wep_tx_key_refresh\(padapter\);\n\n//; s/(\t\t\tswitch \(padapter->securitypriv\.dot11DefKeylen\[key\]\) \{)/\t\t\trtw_wep_tx_key_refresh(padapter);\n$1/'
 mutant "set_encryption: a key-less WEP key is refused after the begin" $L \
 	's/(\t\/\* a default WEP key with no key bytes: refused before a setting is begun, so nothing waits for the start \*\/\n\tif \(!psta && strcmp\(param->u\.crypt\.alg, "WEP"\) == 0 && param->u\.crypt\.key_len == 0\) \{\n\t\tret = -EINVAL;\n\t\tgoto exit;\n\t\}\n\n)(.*?strcmp\(param->u\.crypt\.alg, "WEP"\) == 0\)\n\t\trtw_sec_next_setting\(padapter\);\n)/$2$1/s'
 mutant "set_encryption: the key is allocated after the begin" $L \

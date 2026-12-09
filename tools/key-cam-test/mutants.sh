@@ -16,7 +16,7 @@ only=${MUTANT_ONLY:-}
 
 scratch() {
 	rm -rf "$tmp" && mkdir -p "$tmp/t" "$tmp/src" || exit 2
-	cp Makefile main.c cam_shim.h wep_sites.awk cam_writers.awk "$tmp/t/" || exit 2
+	cp Makefile main.c cam_shim.h mi_test.c mi_shim.h wep_sites.awk cam_writers.awk "$tmp/t/" || exit 2
 	for d in core hal os_dep platform include; do
 		cp -R "$drv/$d" "$tmp/src/" || exit 2
 	done
@@ -193,6 +193,28 @@ mutant "search: the cipher is read from the wrong bits" $U \
 	's/u8 type = \(dvobj->cam_cache\[i\]\.ctrl >> 2\) & 0x07;/u8 type = dvobj->cam_cache[i].ctrl \& 0x07;/'
 mutant "search: the lock stays held" $U \
 	's/(\t\t\tbreak;\n\t\t\}\n\t\}\n)\t_exit_critical_bh\(&cam_ctl->lock, &irqL\);\n(\n\treturn cam_id;\n\}\n\ns16 rtw_get_camid\()/$1$2/'
+
+# CONFIG_CONCURRENT_MODE (key_cam_mi_test): an interface's broadcast entry
+A=core/rtw_ap.c
+L=os_dep/linux/ioctl_linux.c
+mutant "mi: an interface names CAM entry 0 as its broadcast entry before it has a broadcast station" $U \
+	's/\t\tmacid_ctl->iface_bmc\[i\] = INVALID_SEC_MAC_CAM_ID;\n//'
+mutant "mi: a free lets an interface's broadcast entry go while its station stays" $U \
+	's/\t\tif \(macid_ctl->iface_bmc\[i\] == cam_id\)\n\t\t\treturn;\n//'
+mutant "mi: the broadcast station's release frees the entry before the interface lets it go" $A \
+	's/(\t\trtw_iface_bcmc_id_set\(padapter, INVALID_SEC_MAC_CAM_ID\);\t\/\*init default value\*\/\n)(\t\trtw_camid_free\(padapter, cam_id\);\n)/$2$1/'
+mutant "mi: an AP without a broadcast entry writes past the table" $E \
+	's/\t\tif \(cam_id >= adapter_to_dvobj\(padapter\)->cam_ctl\.num\)\n\t\t\tcam_id = -1;\n//'
+mutant "mi: every WEP key ID of an AP writes its broadcast entry" $E \
+	's/\t\tif \(is_wep_enc\(pparm->algorithm\) && pparm->keyid != padapter->securitypriv\.dot11PrivacyKeyIndex\)\n\t\t\tgoto enable_mc;\n//'
+mutant "mi: the TX key ID change writes nothing" $M \
+	's/\t\trtw_set_key\(adapter, sec, idx, 1, _TRUE\);\n/\t\t(void)sec;\n/'
+mutant "mi: a station's TX key ID change writes a key" $M \
+	's/\tif \(\(\(pmlmeinfo->state & 0x03\) != WIFI_FW_AP_STATE\) && \(\(pmlmeinfo->state & 0x03\) != WIFI_FW_ADHOC_STATE\)\)\n\t\treturn;\n//'
+mutant "mi: cfg80211 sets the TX key ID without the AP's broadcast entry" $O \
+	's/\n\t\t\/\* an AP.s group-addressed frames go out under the new TX key \*\/\n\t\trtw_wep_tx_key_refresh\(padapter\);\n//'
+mutant "mi: wext sets the TX key ID without the AP's broadcast entry" $L \
+	's/\t\t\t\/\* an AP.s group-addressed frames go out under the new TX key \*\/\n\t\t\trtw_wep_tx_key_refresh\(padapter\);\n\n//'
 
 echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"

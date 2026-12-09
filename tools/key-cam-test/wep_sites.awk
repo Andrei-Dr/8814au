@@ -12,6 +12,11 @@
 # The lines are matched whole, in order, between the start of the WEP branch
 # and the first write of a cipher; each AP write once, after the line that
 # completes the state it is written from.
+#
+# The TX key ID of static WEP set alone (cfg80211_rtw_set_default_key(), and
+# rtw_wx_set_enc() of os_dep/linux/ioctl_linux.c with a key ID and no key):
+# an AP's group-addressed frames follow it, rtw_wep_tx_key_refresh() after the
+# TX key ID and the cipher are set (key_cam_mi_test).
 
 function want(site, n, line) {
 	text[site, n] = line
@@ -40,11 +45,28 @@ BEGIN {
 	wr["wep"] = "\t\trtw_set_key(padapter, psecuritypriv, wep_key_idx, 1, _TRUE);"
 	after["grp"] = "\t\t\tpsecuritypriv->dot11PrivacyAlgrthm = psecuritypriv->dot118021XGrpPrivacy;/* !!! */"
 	wr["grp"] = "\t\t\trtw_set_key(padapter, psecuritypriv, param->u.crypt.idx, 1, _TRUE);"
+
+	# the TX key ID set alone, then the AP's broadcast entry written from it
+	set_line["defkey"] = "\t\tpsecuritypriv->bWepDefaultKeyIdxSet = 1;"
+	refresh_line["defkey"] = "\t\trtw_wep_tx_key_refresh(padapter);"
+	set_line["wxenc"] = "\t\t\t\tpadapter->securitypriv.dot11PrivacyAlgrthm = _NO_PRIVACY_;"
+	refresh_line["wxenc"] = "\t\t\trtw_wep_tx_key_refresh(padapter);"
 }
 
 $0 == fn["sta"] { site = "sta"; inb = 0; next }
 $0 == fn["ap"] { site = "ap"; inb = 0; next }
+/^static int cfg80211_rtw_set_default_key\(/ { site = "defkey"; next }
+/^static int rtw_wx_set_enc\(struct net_device \*dev,/ { site = "wxenc"; next }
 /^}/ { site = ""; inb = 0; next }
+
+# the TX key ID set alone: the AP's broadcast entry follows (rtw_wep_tx_key_refresh())
+site == "defkey" || site == "wxenc" {
+	if (index($0, set_line[site]) == 1)
+		tx_set[site] = 1
+	else if ($0 == refresh_line[site] && tx_set[site])
+		refreshed[site]++
+	next
+}
 
 site == "ap" {
 	for (w in wr) {
@@ -90,6 +112,14 @@ END {
 	}
 	if (wrote["grp"] != 1 || early["grp"]) {
 		print "wiring: rtw_cfg80211_ap_set_encryption() does not write its group key once through rtw_set_key(), after the key ID and the ciphers hold it"
+		bad = 1
+	}
+	if (refreshed["defkey"] != 1) {
+		print "wiring: cfg80211_rtw_set_default_key() sets the TX key ID of an AP's static WEP without rtw_wep_tx_key_refresh()"
+		bad = 1
+	}
+	if (refreshed["wxenc"] != 1) {
+		print "wiring: rtw_wx_set_enc() sets the TX key ID of an AP's static WEP without rtw_wep_tx_key_refresh()"
 		bad = 1
 	}
 	exit bad
