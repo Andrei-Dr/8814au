@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 #
-# Release of the rtl8814au Python SDK, on a v* tag only (the first tag is the maintainer's call).
+# Release of the rtl8814au Python SDK, on a version tag only (vMAJOR.MINOR.PATCH, optionally with a suffix such
+# as rc1); the tag must equal the version __init__.py writes.
 #
 # Build jobs each upload one artifact named dist-<job>; `release` waits for all of them, attaches every file
 # to the GitHub Release of the tag (pip install rtl8814au --find-links <the release's assets>), and `publish`
@@ -11,7 +12,7 @@ name: release
 
 on:
   push:
-    tags: ['v*']
+    tags: ['v[0-9]+.[0-9]+.[0-9]+*']
 
 permissions:
   contents: read

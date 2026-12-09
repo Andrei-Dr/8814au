@@ -35,7 +35,8 @@ def jobs(t):
 def test_runs_only_for_version_tags():
     t = text()
     on = t.split('\non:\n', 1)[1].split('\n\n', 1)[0]
-    assert re.search(r"tags:\s*\[\s*'v\*'\s*\]", on), on
+    # a version tag only: v1.0.0, v1.0.0rc1; never a work tag that happens to start with v
+    assert re.search(r"tags:\s*\[\s*'v\[0-9\]\+\.\[0-9\]\+\.\[0-9\]\+\*'\s*\]", on), on
     assert 'branches' not in on and 'pull_request' not in on and 'schedule' not in on
 
 
