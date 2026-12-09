@@ -20,7 +20,7 @@
     "not_our_driver": "the interface or wiphy is not bound to this driver (module 8814au)",
     "permission": "the process lacks the capability the error names",
     "unsupported": "a requirement of the op (x-requires) does not hold for the loaded module; nothing was sent",
-    "invalid_argument": "an argument fails its schema, or the kernel answered EINVAL (extack attached)",
+    "invalid_argument": "an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), or the kernel answered EINVAL (extack attached)",
     "busy": "the kernel answered EBUSY (for one: a second monitor vif on one adapter)",
     "no_device": "the device went away (ENODEV)",
     "timeout": "the op did not finish within its timeout",
@@ -317,7 +317,7 @@
     },
     {
       "name": "iface.set_channel",
-      "summary": "Tune a monitor interface: frequency in MHz, width in MHz and, where the frequency alone does not say it, the center frequency; the frequencies and widths this adapter offers now are in adapter.capabilities, and any other is refused before sending (a disabled channel with wrong_state). The result is the channel read back from the driver.",
+      "summary": "Tune a monitor interface: frequency in MHz, width in MHz and, where the frequency alone does not say it, the center frequency; the frequencies and widths this adapter offers now are in adapter.capabilities, and any other is refused before sending with invalid_argument (a channel the regulatory domain disables too, as the kernel would answer EINVAL). The result is the channel read back from the driver.",
       "params": [
         {"name": "ifname", "required": true, "schema": {"$ref": "#/components/schemas/Ifname"}},
         {"name": "freq", "required": true, "schema": {"$ref": "#/components/schemas/Freq"}},

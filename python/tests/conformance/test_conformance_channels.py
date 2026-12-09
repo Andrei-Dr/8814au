@@ -74,7 +74,7 @@ class Helpers(unittest.TestCase):
         c = ctx({'5ghz': b}, info={'ifname': 'wlan0', 'iftype': 'monitor', 'up': True, 'freq': 5180, 'width': 20})
         c.cap_net_admin = True
         with self.assertRaises(NotApplicable):
-            iface_set_channel.case_a_disabled_channel_is_wrong_state(c)
+            iface_set_channel.case_a_disabled_channel_is_an_invalid_argument(c)
 
     def test_listen_freq_keeps_the_labs_channel(self):
         """iface.info says '20_noht' for a monitor tuned without HT (iw's default): still the lab's channel."""

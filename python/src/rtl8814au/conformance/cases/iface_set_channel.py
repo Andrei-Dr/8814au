@@ -77,15 +77,15 @@ def case_frequency_the_adapter_does_not_list_is_refused(ctx):
     ctx.expect(str(a_freq(ctx)[1]) in hint, 'hint %r does not name the adapter\'s channels' % hint)
 
 
-def case_a_disabled_channel_is_wrong_state(ctx):
+def case_a_disabled_channel_is_an_invalid_argument(ctx):
     """A channel the adapter lists as disabled under the domain in force (and not can_monitor, which v6.12 lets a
-    monitor use): wrong_state, nothing sent."""
+    monitor use): invalid_argument (the kernel answers EINVAL), nothing sent."""
     monitor(ctx)
     off = sorted(f for b in bands(ctx).values() for f in b['disabled']
                  if 'can_monitor' not in b.get('flags', {}).get(str(f), []))
     ctx.only_when(off, 'the domain in force disables no listed channel')
     before = ctx.result('iface.info', {'ifname': ctx.ifname})
-    ctx.error(OP, {'ifname': ctx.ifname, 'freq': off[0]}, 'wrong_state')
+    ctx.error(OP, {'ifname': ctx.ifname, 'freq': off[0]}, 'invalid_argument')
     after = ctx.result('iface.info', {'ifname': ctx.ifname})
     ctx.expect(after.get('freq') == before.get('freq'), 'a refused call moved the channel to %r' % after.get('freq'))
 

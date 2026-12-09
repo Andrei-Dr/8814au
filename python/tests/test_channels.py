@@ -51,12 +51,14 @@ def test_a_frequency_the_adapter_does_not_list_is_refused_before_sending():
     assert '2300' in e['message'] and '2412' in e['hint'] and '5180' in e['hint']
 
 
-def test_a_disabled_channel_is_wrong_state_before_sending():
+def test_a_disabled_channel_is_an_invalid_argument_before_sending():
+    # not interface state, and no op fixes it: the argument is not a channel this adapter may use now (the kernel's
+    # own answer to such a channel is EINVAL), so the refusal is invalid_argument with the usable channels in the hint
     env, t = call('iface.set_channel', {'ifname': 'wlan0', 'freq': 2484})
-    assert env['error']['code'] == 'wrong_state' and t.sent == [] and 'disabled' in env['error']['message']
+    assert env['error']['code'] == 'invalid_argument' and t.sent == [] and 'disabled' in env['error']['message']
     # a block one of whose channels is disabled: 5700 at 80 MHz spans 5680..5740, and 5720 is disabled
     env, t = call('iface.set_channel', {'ifname': 'wlan0', 'freq': 5700, 'width': 80})
-    assert env['error']['code'] == 'wrong_state' and '5720' in env['error']['message'] and t.sent == []
+    assert env['error']['code'] == 'invalid_argument' and '5720' in env['error']['message'] and t.sent == []
 
 
 def test_a_width_the_adapter_does_not_offer_is_refused_before_sending():
@@ -115,7 +117,7 @@ def test_no_ht40_is_judged_on_the_control_channel_only(monkeypatch):
     assert env['ok'] is True, env
     _with_channels(monkeypatch, {'5ghz': _band([5180, 5200], flags={5180: ['no_ht40_plus']})})
     env, t = call('iface.set_channel', {'ifname': 'wlan0', 'freq': 5180, 'width': 40})
-    assert env['error']['code'] == 'wrong_state' and t.sent == []
+    assert env['error']['code'] == 'invalid_argument' and t.sent == []
 
 
 def test_a_disabled_channel_a_monitor_may_use_is_tuned(monkeypatch):
