@@ -49,6 +49,9 @@ def parse_args(argv):
     ap.add_argument('--change-regulatory-domain', action='store_true',
                     help='let reg.set cases change the regulatory domain (every adapter of the machine, its uplink '
                          'too) and put it back; without it they only repeat the domain in force')
+    ap.add_argument('--not-here', action='append', default=[], metavar='OP',
+                    help="an op this host must not exercise (repeatable): its cases are rows n/a with that reason, "
+                         "and none of them runs or sends anything")
     ap.add_argument('--sample-budget-ms', type=int,
                     help='the wall-time budget of a 100-frame monitor.sample on this box; unset, its case skips')
     return ap.parse_args(argv)
@@ -165,6 +168,10 @@ def main(argv=None, call=None, root='/', modules=None, stdout=None, stderr=None,
     if unknown:
         print('--only names ops without cases: %s' % ', '.join(unknown), file=err)
         return 2
+    unknown = sorted(set(a.not_here) - set(m.OP for m in modules))
+    if unknown:
+        print('--not-here names ops without cases: %s' % ', '.join(unknown), file=err)
+        return 2
     if call is None:
         call = default_call()
     call = allowing(call)
@@ -185,6 +192,8 @@ def main(argv=None, call=None, root='/', modules=None, stdout=None, stderr=None,
             stop = None
             try:
                 try:
+                    if mod.OP in a.not_here:
+                        raise NotApplicable('%s is not exercised on this host (--not-here)' % mod.OP)
                     fn(ctx)
                     verdict, detail = 'pass', ''
                 except Fail as e:
