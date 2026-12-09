@@ -381,9 +381,19 @@
                                     "srcversion": {"type": ["string", "null"]}, "rtw_api": {"type": ["string", "null"]}}},
           "kernel": {"type": ["string", "null"]},
           "match": {"enum": ["exact", "same_major", "other_major", "absent", "not_loaded"]},
-          "adapters": {"type": "array", "items": {"type": "object"}}
+          "adapters": {"type": "array", "items": {"$ref": "#/components/schemas/AdapterIdentity"}}
         }
       },
+      "AdapterIdentity": {"type": "object", "required": ["phy", "wiphy", "usb", "firmware", "chip_cut"], "additionalProperties": false,
+                          "description": "An adapter of this driver: its wiphy, its USB device (null when sysfs does not show it), and firmware and chip_cut, null in this version: the driver reports neither through drvinfo or the wiphy",
+                          "properties": {"phy": {"type": "string"}, "wiphy": {"type": "integer"},
+                                         "usb": {"anyOf": [{"type": "null"},
+                                                           {"type": "object", "additionalProperties": false,
+                                                            "required": ["id_vendor", "id_product", "bcd_device", "speed_mbps", "busnum", "devnum"],
+                                                            "properties": {"id_vendor": {"type": "string"}, "id_product": {"type": "string"},
+                                                                           "bcd_device": {"type": "string"}, "speed_mbps": {"type": "integer"},
+                                                                           "busnum": {"type": "integer"}, "devnum": {"type": "integer"}}}]},
+                                         "firmware": {"type": "null"}, "chip_cut": {"type": "null"}}},
       "Doctor": {"type": "object", "required": ["capabilities", "module", "ops"],
                  "properties": {"capabilities": {"type": "object"}, "module": {"type": "object"},
                                 "ops": {"type": "object"}, "problems": {"type": "array", "items": {"type": "string"}}}},

@@ -13,3 +13,4 @@ __author__ = 'Andrei'
 __url__ = 'https://github.com/Andrei-Dr/8814au'
 
 from . import op_local  # noqa: E402,F401  (registers its ops)
+from . import op_driver  # noqa: E402,F401  (registers its ops)
