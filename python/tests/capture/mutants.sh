@@ -24,6 +24,8 @@ rm -rf "$tmp" && mkdir -p "$tmp/tree/python" "$tmp/tree/include" "$tmp/tree/tool
 cp -R "$root/api" "$tmp/tree/api" || exit 2
 cp -R "$root/python/src" "$tmp/tree/python/src" || exit 2
 mkdir -p "$tmp/tree/python/tests" && cp "$root"/python/tests/*.py "$root"/python/tests/*.txt "$tmp/tree/python/tests/" || exit 2
+# the capture tests and their helpers, beside the others: one flat directory of test modules
+cp "$root"/python/tests/capture/*.py "$tmp/tree/python/tests/" || exit 2
 # the oracle of the radiotap tests: the driver's builder and the program that prints its headers
 cp "$root/include/rtw_rx_radiotap.h" "$tmp/tree/include/" || exit 2
 cp "$root/tools/rx-parser-test/Makefile" "$root/tools/rx-parser-test/rtap_vectors.c" \
@@ -187,6 +189,43 @@ mutant "fuzz alone: a remembered layout serves a buffer shorter than the header"
 mutant "fuzz alone: the memo is keyed without it_len" radiotap.py \
 	's/\Qkey = _KEY(buf, off)[0]\E\n/key = _KEY(buf, off)[0] & ~0xffff0000\n/' \
 	test_a_warm_memo_and_the_rule_agree test_radiotap_fuzz
+
+# ---- the capture filter ----
+if ! run_tests test_bpf; then
+	echo "BASELINE the unmutated scratch tree fails test_bpf:"
+	tail -30 "$tmp/test.log"
+	exit 1
+fi
+mutant "the filter reads it_len big-endian" _capture/bpf.py \
+	's/\Q(_LDB_ABS, 0, 0, 3)\E/(_LDB_ABS, 0, 0, 7)/; s/\Q(_LDB_ABS, 0, 0, 2)\E/(_LDB_ABS, 0, 0, 3)/; s/\Q(_LDB_ABS, 0, 0, 7)\E/(_LDB_ABS, 0, 0, 2)/' \
+	test_what_is_stored_is_what_the_definition_says test_bpf
+mutant "a frame the filter cannot follow is dropped" _capture/bpf.py \
+	's/(\(.keep_all.,\),\n\s*\(_RET_K, 0, 0, )SNAP_ALL\)/${1}0)/' \
+	test_a_frame_the_filter_cannot_follow_is_kept_whole test_bpf
+mutant "the first load is not behind a length test" _capture/bpf.py \
+	's/(\(_LD_LEN, 0, 0, 0\),\n\s*\(_JGE_K, 0, .keep_all., )8\)/${1}0)/' \
+	test_no_load_can_fall_outside_a_frame test_bpf
+mutant "the radiotap version is not tested" _capture/bpf.py \
+	's/\Q(_JEQ_K, 0, \E.keep_all.\Q, 0),\E/(_JEQ_K, 0, 0, 0),/' \
+	test_what_is_stored_is_what_the_definition_says test_bpf
+mutant "an it_len below the header is followed" _capture/bpf.py \
+	's/(\(_OR_X, 0, 0, 0\),[^\n]*\n\s*\(_JGE_K, 0, .keep_all., )8\)/${1}0)/' \
+	test_what_is_stored_is_what_the_definition_says test_bpf
+mutant "a header that runs past the frame is followed" _capture/bpf.py \
+	's/\Q(_JGE_X, 0, \E.keep_all.\Q, 0),\E/(_JGE_X, 0, 0, 0),/' \
+	test_a_frame_the_filter_cannot_follow_is_kept_whole test_bpf
+mutant "the guard accepts any link type" _capture/bpf.py \
+	's/\Q(_JEQ_K, 0, \E.reject.\Q, linktype),\E/(_JEQ_K, 0, 0, linktype),/' \
+	test_the_guard_rejects_other_link_types_our_own_frames_and_frames_without_a_device test_bpf
+mutant "the guard keeps only our own transmissions" _capture/bpf.py \
+	's/\Q(_JEQ_K, \E.reject.\Q, 0, _PACKET_OUTGOING),\E/(_JEQ_K, 0, "reject", _PACKET_OUTGOING),/' \
+	test_the_guard_rejects_other_link_types_our_own_frames_and_frames_without_a_device test_bpf
+mutant "sock_fprog is packed for one pointer size" _capture/bpf.py \
+	's/\Qstruct.pack(\E.HP./struct.pack("=HI"/' \
+	test_fprog_points_at_the_encoded_program test_bpf
+mutant "drop-all stores frames" _capture/bpf.py \
+	's/\QDROP_ALL = ((_RET_K, 0, 0, 0),)\E/DROP_ALL = ((_RET_K, 0, 0, SNAP_ALL),)/' \
+	test_drop_all_stores_nothing test_bpf
 
 echo "capture mutants: $((total - fail)) of $total killed"
 [ "$fail" -eq 0 ] || exit 1
