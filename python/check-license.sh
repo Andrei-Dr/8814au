@@ -15,7 +15,10 @@ tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 sed -i.bak -e '/SPDX-License-Identifier: MIT/d' -e '/Copyright (c) 2026 Andrei/d' "$tmp/python/src/rtl8814au/errors.py"
 rm -f "$tmp/python/src/rtl8814au/errors.py.bak"
 out=$("$V/bin/python" -B "$here/license_check.py" --root "$tmp" --reuse "$V/bin/reuse"); rc=$?
-if [ $rc -ne 0 ] && echo "$out" | grep -q 'python/src/rtl8814au/errors.py'; then
+# a case, not `echo | grep -q`: grep -q exits at the first match and the echo writing the rest dies of SIGPIPE
+named=0
+case $out in *python/src/rtl8814au/errors.py*) named=1 ;; esac
+if [ $rc -ne 0 ] && [ $named = 1 ]; then
 	echo "killed   license mutant: errors.py without its header fails"
 else
 	echo "SURVIVED license mutant: rc=$rc"; exit 1
