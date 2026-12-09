@@ -14,6 +14,7 @@ CC ?= cc
 INC ?= ../../include
 CORE ?= ../../core
 OSDEP ?= ../../os_dep/linux
+HAL ?= ../../hal
 
 SAN := -fsanitize=address,undefined -fno-sanitize-recover=all
 WARN := -Wall -Wextra -Werror -Wshadow
@@ -97,7 +98,15 @@ ft-sites: ft_sites.awk $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c
 # as the scan has it (rtw_rsn_mfp_negotiated()). The join calls it with
 # cur_network, after rtw_joinbss_update_network() put the AP's elements there;
 # pnetwork holds the station's own. Nothing else in rtw_mlme.c touches the flag.
-wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c $(CORE)/rtw_sta_mgt.c $(OSDEP)/ioctl_cfg80211.c
+# rtw_hal_mgnt_xmit() hands every management frame it sends to
+# rtw_mgmt_xmitframe_coalesce() (injected ones and a mesh vif without
+# authentication aside), whatever keys are in: there each frame is protected
+# by the inputs the receive side goes by, the peer's protection flag and its
+# pairwise key for a unicast frame, the BIP key for a group-addressed one.
+# Sent only with the BIP key in, a protecting peer's link between its
+# pairwise key and the BIP key (and for good where no BIP key comes) sent its
+# robust frames in the clear while it refused the peer's.
+wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c $(CORE)/rtw_sta_mgt.c $(CORE)/rtw_xmit.c $(OSDEP)/ioctl_cfg80211.c $(HAL)/hal_intf.c
 	@awk '/^void issue_action_SA_Query\(/ { p = 1 } \
 	     p && /^\t\treq_tid = pmlmeext->sa_query_seq\+\+;$$/ { c = 1; next } \
 	     p && c == 1 { c = /rtw_set_fixed_ie\(pframe, 2, \(unsigned char \*\)&req_tid, &pattrib->pktlen\);/ ? 2 : 0; next } \
@@ -203,6 +212,22 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c $(CORE)/rtw
 	     END { exit !ok }' $(CORE)/rtw_mlme.c && \
 	 [ "$$(grep -c 'flags.*WLAN_STA_MFP' $(CORE)/rtw_mlme.c)" = 2 ] || \
 		{ echo "wiring: a station takes its AP for a protecting peer by anything but what both advertise (the AP's RSN element from the scan, cur_network), or keeps the flag of an earlier association"; exit 1; }
+	@awk '/^s32\trtw_hal_mgnt_xmit\(/ { p = 1 } \
+	     p && /SEC_IS_BIP_KEY_INSTALLED/ { bad = 1 } \
+	     p && /^\tif \(!pmgntframe->attrib\.inject\.injected &&$$/ { g = 1; next } \
+	     p && g == 1 { g = /^\t    \(!MLME_IS_MESH\(padapter\)$$/ ? 2 : 0; next } \
+	     p && /^\t\tif \(rtw_mgmt_xmitframe_coalesce\(padapter, pmgntframe->pkt, pmgntframe\)$$/ { if (g == 2) c = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !(c && !bad) }' $(HAL)/hal_intf.c && \
+	 awk '/^enum rtw_mgmt_protect rtw_mgmt_xmitframe_coalesce\(/ { p = 1 } \
+	     p && /^\t\tif \(!\(psta->flags & WLAN_STA_MFP\)\) \{$$/ { m = 1; next } \
+	     p && m == 1 { m = /^\t\t\t\/\* peer is not MFP capable, no need to encrypt \*\/$$/ ? 2 : 0; next } \
+	     p && m == 2 { m = /^\t\t\treturn RTW_MGMT_UNPROTECTED;$$/ ? 3 : 0; next } \
+	     p && /^\t\tif \(psta->bpairwise_key_installed != _TRUE\) \{$$/ { k = 1 } \
+	     p && /^\t+if \(SEC_IS_BIP_KEY_INSTALLED\(&padapter->securitypriv\) != _TRUE\) \{$$/ { b = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !(m == 3 && k && b) }' $(CORE)/rtw_xmit.c || \
+		{ echo "wiring: management frames that go out are protected by another rule than the one received frames are checked by (the BIP key alone gates rtw_mgmt_xmitframe_coalesce())"; exit 1; }
 	@awk '/^static sint validate_mgmt_protect\(/ { p = 1 } \
 	     p && /^\tif \(!rtw_pmf_rx_checked\(SEC_IS_BIP_KEY_INSTALLED\(sec\) != _FALSE,$$/ { c = 1; next } \
 	     p && c == 1 { c = /^\t\t\tpsta && \(psta->flags & WLAN_STA_MFP\),$$/ ? 2 : 0; next } \
