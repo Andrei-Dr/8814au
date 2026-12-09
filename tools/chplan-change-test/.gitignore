@@ -1,0 +1,8 @@
+chplan_change_test
+*.dSYM
+mutant.tmp
+audit.tmp
+scan.tmp
+fence.tmp
+mk.tmp
+mkall.tmp

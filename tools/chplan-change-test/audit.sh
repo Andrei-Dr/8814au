@@ -1,0 +1,410 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
+#
+# Fail when the places that carry out a change of the channel plan stop
+# holding to the rules of include/rtw_chplan_rules.h (main.c tests the rules
+# themselves) and of struct rf_ctl_t's chset_lock (include/drv_types.h):
+#   1. rtw_regd_apply_flags() computes every channel's flags from a copy of
+#      the channel set, by rtw_regd_ch_rule(), and stores a word once and
+#      only where it changes; nothing disables the channels first;
+#   2. the wiphy's flags are written under RTNL only: by the notifier, by the
+#      wiphy's setup, and by the work, which is the one place that takes RTNL
+#      and asks rtw_regd_flags_may_follow() first. set_chplan_hdl() schedules
+#      the work and writes no flag;
+#   3. the work stops before wiphy_unregister() and again where the adapter's
+#      RF state is torn down, and only rtw_regd_flags_stop() turns it off;
+#   4. a request that names a channel is held to the driver's own channel set
+#      (remain on channel, monitor channel, a frame to send, an IBSS);
+#   5. set_chplan_hdl() builds the next channel set aside and publishes it:
+#      it fills nothing in place, and the count has no other writer;
+#   6. a channel plan command is carried out by its caller only when it was
+#      not queued;
+#   7. every step of a scan asks rtw_scan_step() with the channel set in
+#      force;
+#   8. every function that names the channel set, its count or the P2P list
+#      is in ./table with its class, and is what its row says; no source file
+#      names them outside a function, and the headers name them in one place,
+#      the definition of adapter_to_chset(); the symbols of the rows that no
+#      configuration builds are defined nowhere, and no makefile of the tree
+#      passes them or builds their objects.
+#
+# Environment: ROOT (the driver source tree, default ../..), so that the
+# negative tests can run the audit on scratch trees.
+set -u
+LC_ALL=C
+export LC_ALL
+
+here=$(cd "$(dirname "$0")" && pwd) || exit 2
+
+# the lines of a function's body: body <file> <regex of its first line>
+body() {
+	START=$2 awk '$0 ~ ENVIRON["START"] { p = 1; next } p && /^\}/ { exit } p { print }' "$1"
+}
+
+code() { # stdin without comment lines; a line that starts with a dereference ("*p = ...") is not one
+	grep -Ev '^[[:space:]]*(/\*|\*([[:space:]/]|$))'
+}
+
+# the text of every makefile of the tree: the fragments the top one can include (with "all": and the top one).
+# A file that cannot be read is an error, never an empty answer.
+makefiles() { # makefiles <root> all|fragments
+	if [ "$2" = all ]; then
+		cat "$1/Makefile" || return 1
+	fi
+	find "$1" \( -name .git -o -path "$1/tools" \) -prune -o -name '*.mk' -print | sort > "$here/mk.tmp" || return 1
+	while IFS= read -r mk; do
+		cat "$mk" || return 1
+	done < "$here/mk.tmp"
+	rm -f "$here/mk.tmp"
+}
+
+# is the symbol (or @object) of a fence row defined by no configuration? fence_holds <root> <row...>
+fence_holds() {
+	root=$1 sym=$3 defines= via= mkvar=
+	shift 3
+	for kv in "$@"; do
+		case "$kv" in
+		defines=*) defines=${kv#defines=} ;;
+		via=*) via=${kv#via=} ;;
+		makefile=*) mkvar=${kv#makefile=} ;;
+		*) echo "table: fence $sym: unknown field $kv"; return 1 ;;
+		esac
+	done
+	case "$sym" in
+	@*)
+		makefiles "$root" all > "$here/mkall.tmp" || { echo "the makefiles of $root cannot be read"; rm -f "$here/mkall.tmp"; return 1; }
+		n=$(grep -c -- "${sym#@}" "$here/mkall.tmp")
+		rm -f "$here/mkall.tmp"
+		[ "$n" = 0 ] || { echo "a makefile builds ${sym#@} ($n line(s)): its channel set readers are not under the lock"; return 1; }
+		return 0 ;;
+	esac
+	[ -n "$defines" ] && [ -n "$mkvar" ] || { echo "table: fence $sym needs defines= and makefile="; return 1; }
+	sites=$(cd "$root" && grep -rlE "^[[:space:]]*#[[:space:]]*define[[:space:]]+$sym([[:space:]]|\$)" include core hal os_dep 2>/dev/null |
+		xargs awk -v SYM="$sym" -v VIA="$via" -f "$here/defsites.awk" /dev/null)
+	n=$(printf '%s\n' "$sites" | grep -c .)
+	[ "$n" = "$defines" ] || { echo "$sym has $n #define line(s), the table says $defines: $(printf '%s' "$sites" | tr '\n' ' ')"; return 1; }
+	if printf '%s\n' "$sites" | grep -q ' bare$'; then
+		echo "$sym is defined outside a conditional on ${via:-a fenced symbol}: $(printf '%s\n' "$sites" | grep ' bare$' | tr '\n' ' ')"
+		return 1
+	fi
+	for v in $(printf '%s' "$via" | tr ',' ' '); do
+		grep -Eq "^fence $v " "$here/table" || { echo "table: $sym is fenced via $v, which has no fence row"; return 1; }
+	done
+	if [ "$mkvar" = none ]; then
+		makefiles "$root" all > "$here/mkall.tmp" || { echo "the makefiles of $root cannot be read"; rm -f "$here/mkall.tmp"; return 1; }
+		n=$(grep -Ec -- "-D$sym([[:space:]=]|\$)|^$sym[[:space:]]*[?:+]?=" "$here/mkall.tmp")
+		rm -f "$here/mkall.tmp"
+		[ "$n" = 0 ] || { echo "a makefile names $sym ($n line(s)), the table says none does"; return 1; }
+	else
+		makefiles "$root" fragments > "$here/mkall.tmp" || { echo "the makefiles of $root cannot be read"; rm -f "$here/mkall.tmp"; return 1; }
+		n=$(grep -Ec -- "-D$sym([[:space:]=]|\$)" "$here/mkall.tmp")
+		rm -f "$here/mkall.tmp"
+		[ "$n" = 0 ] || { echo "a makefile fragment passes -D$sym ($n line(s)), outside the switch $mkvar"; return 1; }
+		grep -qx "$mkvar = n" "$root/Makefile" || { echo "the Makefile's default of $mkvar is not n: $sym would be defined"; return 1; }
+		awk -v sym="$sym" -v var="$mkvar" '
+			$0 ~ ("-D" sym "([ \t=]|$)") { n++; if (prev != "ifeq ($(" var "), y)") bad++ }
+			{ prev = $0 }
+			END { exit !(n >= 1 && !bad) }' "$root/Makefile" || {
+			echo "the Makefile passes -D$sym outside \"ifeq (\$($mkvar), y)\""; return 1; }
+	fi
+	return 0
+}
+
+audit() {
+	root=$1
+	bad=0
+	regd=$root/os_dep/linux/wifi_regd.c
+	cfg=$root/os_dep/linux/ioctl_cfg80211.c
+	mlme=$root/core/rtw_mlme_ext.c
+	cmd=$root/core/rtw_cmd.c
+
+	# 1. the flags of a channel
+	body "$regd" '^void rtw_regd_apply_flags\(struct wiphy \*wiphy\)$' | code | awk '
+		/^\tnum = rtw_rfctl_chset_snapshot(_plan)?\(rfctl, set(, &plan)?\);$/ { s++ }
+		/^\t\t\tflags = rtw_regd_ch_flags\(rtw_regd_ch_rule\(in_set, passive, dfs\)\);$/ { r = NR }
+		/^\t\t\tif \(ch->flags != flags\)$/ { g = NR }
+		/^\t\t\t\tch->flags = flags;$/ { w = NR }
+		/->flags[ \t]*[|&]?=[^=]/ { nw++ }
+		/IEEE80211_CHAN_|->channel_set|->max_chan_nums/ { raw++ }
+		END { exit !(s == 1 && r && g == r + 1 && w == g + 1 && nw == 1 && !raw) }' || {
+		echo "wifi_regd.c: rtw_regd_apply_flags() must compute each channel's flags from a copy of the channel set by rtw_regd_ch_rule() and store the word once, only where it changes"
+		bad=1
+	}
+
+	# 2. who writes the flags, and under what
+	body "$regd" '^static void rtw_regd_flags_work\(struct work_struct \*work\)$' | code | awk '
+		/^\trtnl_lock\(\);$/ { l = NR }
+		/^\tif \(rtw_regd_flags_may_follow\(READ_ONCE\(rfctl->regd_flags_off\) != 0, wiphy->registered\)\)$/ { m = NR }
+		/^\t\trtw_regd_apply_flags\(wiphy\);$/ { a = NR }
+		/^\trtnl_unlock\(\);$/ { u = NR }
+		END { exit !(l && m == l + 1 && a == m + 1 && u == a + 1) }' || {
+		echo "wifi_regd.c: rtw_regd_flags_work() must take RTNL, ask rtw_regd_flags_may_follow() with regd_flags_off and the wiphy's registration, and only then write the flags"
+		bad=1
+	}
+	n=$(code < "$regd" | grep -Ec 'rtnl_lock\(|rtnl_trylock\(')
+	n2=$(code < "$regd" | grep -c 'schedule_work(&rfctl->regd_flags_work);')
+	[ "$n" = 1 ] && [ "$n2" = 1 ] || {
+		echo "wifi_regd.c: RTNL must be taken by the work only ($n place(s)), and the work scheduled by rtw_regd_flags_follow() only ($n2): cfg80211 calls the notifier under RTNL"
+		bad=1
+	}
+	n=$(code < "$regd" | grep -c 'rtw_regd_apply_flags(')
+	n2=$(grep -rh 'rtw_regd_apply_flags(' "$root/core" "$root/hal" 2>/dev/null | code | grep -c .)
+	n3=$(code < "$regd" | grep -c '^	rtw_regd_apply_flags(wiphy);$')
+	[ "$n" = 4 ] && [ "$n2" = 0 ] && [ "$n3" = 2 ] || {
+		echo "the wiphy's flags must be written by the notifier, the wiphy's setup and the work only (wifi_regd.c: $n uses of rtw_regd_apply_flags(), want its definition and 3 calls; outside it: $n2, want 0)"
+		bad=1
+	}
+	body "$mlme" '^u8 set_chplan_hdl\(_adapter \*padapter, unsigned char \*pbuf\)$' | code | awk '
+		/^\trtw_regd_flags_follow\(rfctl\);$/ { f++ }
+		/rtw_regd_apply_flags|->flags/ { w++ }
+		/^\tgen = rtw_rfctl_chset_build\(padapter, / { b = NR }
+		b && NR == b + 1 && /^\tif \(!gen\)$/ { c = NR }
+		/^\trfctl->country_ent = / { e = NR }
+		/^\trfctl->ChannelPlan = / { p = NR }
+		/^\trtw_rfctl_chset_publish\(rfctl, gen\);$/ { q = NR; nq++ }
+		/init_channel_set\(|init_channel_list\(|->channel_set|->max_chan_nums|->channel_list/ { raw++ }
+		END { exit !(f == 1 && !w && b && c && e > c && p > c && q > e && q > p && nq == 1 && !raw) }' || {
+		echo "rtw_mlme_ext.c: set_chplan_hdl() must build the next channel set aside, name the plan, publish the set in one step, and leave the wiphy's flags to the work it schedules"
+		bad=1
+	}
+
+	# 3. the work against the teardown
+	body "$regd" '^void rtw_regd_flags_stop\(struct rf_ctl_t \*rfctl\)$' | code | awk '
+		/^\tWRITE_ONCE\(rfctl->regd_flags_off, 1\);$/ { o = NR }
+		/^\tcancel_work_sync\(&rfctl->regd_flags_work\);$/ { c = NR }
+		END { exit !(o && c == o + 1) }' || {
+		echo "wifi_regd.c: rtw_regd_flags_stop() must turn the work off, then wait for it"
+		bad=1
+	}
+	body "$cfg" '^void rtw_wiphy_unregister\(struct wiphy \*wiphy\)$' | code | awk '
+		/^\trtw_regd_flags_stop\(dvobj_to_rfctl\(wiphy_to_dvobj\(wiphy\)\)\);$/ { s = NR }
+		/^\treturn wiphy_unregister\(wiphy\);$/ { u = NR }
+		/rtnl_lock/ { r++ }
+		END { exit !(s && u > s && !r) }' || {
+		echo "ioctl_cfg80211.c: rtw_wiphy_unregister() must stop the work that writes the channel flags before wiphy_unregister(), without RTNL"
+		bad=1
+	}
+	body "$mlme" '^void rtw_rfctl_deinit\(_adapter \*adapter\)$' | code | grep -q '^	rtw_regd_flags_stop(rfctl);$' || {
+		echo "rtw_mlme_ext.c: rtw_rfctl_deinit() must stop the work that writes the channel flags: the command thread could schedule it after the wiphy was unregistered"
+		bad=1
+	}
+	n=$(grep -rh 'rtw_regd_flags_stop(' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | code | grep -c .)
+	n2=$(grep -rh 'regd_flags_off' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | code | grep -c .)
+	n3=$(grep -rh 'cancel_work_sync(&rfctl->regd_flags_work)' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | code | grep -c .)
+	[ "$n" = 3 ] && [ "$n2" = 2 ] && [ "$n3" = 1 ] || {
+		echo "the work that writes the channel flags must be stopped in two places by rtw_regd_flags_stop() and turned off nowhere else (uses of the stop: $n of 3, of regd_flags_off: $n2 of 2, of the cancel: $n3 of 1)"
+		bad=1
+	}
+
+	# 4. a request that names a channel
+	for arg in 'remain_ch' 'target_channal' 'chan_target' 'tx_ch' 'rtw_freq2ch(pch->center_freq)'; do
+		n=$(grep -cF "if (!rtw_rfctl_chset_has_ch(adapter_to_rfctl(padapter), $arg))" "$cfg")
+		[ "$n" = 1 ] || {
+			echo "ioctl_cfg80211.c: the request with the channel $arg must be refused when the driver's channel set does not have it ($n checks, want 1)"
+			bad=1
+		}
+	done
+
+	# 5. the count has two writers: the setup and the publish
+	n=$(grep -rhE -- '->max_chan_nums[[:space:]]*=[^=]' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | code | grep -c .)
+	[ "$n" = 2 ] || {
+		echo "the count of the channel set is written in $n places, want 2 (rtw_rfctl_init() and rtw_rfctl_chset_publish())"
+		bad=1
+	}
+
+	# 6. the command
+	body "$cmd" '^u8 _rtw_set_chplan_cmd\(' | code | awk '
+		/^\t\tres = rtw_enqueue_cmd\(pcmdpriv, cmdobj\);$/ { e = NR }
+		/^\t\tqueued = res == _SUCCESS;$/ { q = NR; nq++ }
+		/queued[ \t]*=[^=]/ { aq++ }
+		/^\t\tif \(!queued && \(flags & RTW_CMDF_WAIT_ACK\)\) \{$/ { f = NR }
+		/if \(res != _SUCCESS && \(flags & RTW_CMDF_WAIT_ACK\)\)/ { old++ }
+		/set_chplan_hdl\(/ { h[++nh] = NR }
+		END { exit !(e && q == e + 1 && nq == 1 && aq == 1 && f > q && !old && nh == 2 && h[1] < e && h[2] > f) }' || {
+		echo "rtw_cmd.c: _rtw_set_chplan_cmd() must change the plan in the caller only with RTW_CMDF_DIRECTLY or when the command was not queued"
+		bad=1
+	}
+
+	# 7. a step of a scan
+	body "$mlme" '^static u8 sitesurvey_pick_ch_behavior\(' | code | awk '
+		/^\t\twhile \(ss->channel_idx < ss->ch_num\) \{$/ { w = NR }
+		/^\t\t\tch_set_idx = rtw_chset_search_ch\(rfctl->channel_set, ch->hw_value\);$/ { x = NR }
+		/^\t\t\tstep = rtw_scan_step\(ch_set_idx >= 0,$/ { s = NR }
+		/^\t\t\t\tch_set_idx >= 0 && rfctl->channel_set\[ch_set_idx\]\.ScanType == SCAN_PASSIVE,$/ { s2 = NR }
+		/^\t\t\t\t\(ch->flags & RTW_IEEE80211_CHAN_PASSIVE_SCAN\) != 0\);$/ { s3 = NR }
+		/^\t\t\tif \(step != RTW_SCAN_STEP_SKIP\)$/ { k = NR }
+		/^\t\t\t\tbreak;$/ && k && NR == k + 1 { b = NR }
+		/^\t\t\tss->channel_idx\+\+;$/ && b && NR == b + 1 { i = NR }
+		/^\t\t\t\tscan_type = step == RTW_SCAN_STEP_PASSIVE \? SCAN_PASSIVE : SCAN_ACTIVE;$/ { t = NR }
+		/scan_type = \(ch->flags & RTW_IEEE80211_CHAN_PASSIVE_SCAN\)/ { old++ }
+		END { exit !(w && x > w && s == x + 1 && s2 == s + 1 && s3 == s2 + 1 && k == s3 + 1 && b && i && t > i && !old) }' || {
+		echo "rtw_mlme_ext.c: sitesurvey_pick_ch_behavior() must pass over a channel the set in force does not have and take the scan type from rtw_scan_step(), at every step"
+		bad=1
+	}
+
+	# 8. the table
+	( cd "$root" && find core hal os_dep -name '*.c' | sort | xargs awk -f "$here/scan.awk" ) > "$here/scan.tmp" || bad=1
+	awk -v T="$here/table" '
+		BEGIN {
+			while ((getline line < T) > 0) {
+				if (line ~ /^#/ || line ~ /^[ \t]*$/ || line ~ /^fence /)
+					continue
+				split(line, f, /[ \t]+/)
+				k = f[2] " " f[3]
+				if (k in cls) { print "table: " k " is listed twice"; bad = 1 }
+				cls[k] = f[1]; sym[k] = f[4]
+				if (f[1] != "locked" && f[1] != "thread-only" && f[1] != "before-registration" && f[1] != "not-built") {
+					print "table: " k ": unknown class " f[1]; bad = 1 }
+				if ((f[1] == "not-built") != (f[4] != "")) { print "table: " k ": a not-built row, and only that, names its symbols"; bad = 1 }
+			}
+		}
+		{
+			k = $1 " " $2
+			if (!(k in cls)) { print k "() names the channel set and is not in the table (" $3 ")"; bad = 1; next }
+			seen[k] = 1
+			want = cls[k] == "locked" ? "locked" : "unlocked"
+			if (cls[k] != "not-built" && $3 != want) { print k "() is " $3 ", its row says " cls[k]; bad = 1 }
+		}
+		END {
+			for (k in cls)
+				if (!(k in seen)) { print "table: " k "() no longer names the channel set, or is gone"; bad = 1 }
+			exit bad
+		}' "$here/scan.tmp" || bad=1
+	rm -f "$here/scan.tmp"
+	# the headers: one line names them, the definition of adapter_to_chset(), whose users the scan finds by its name
+	n=$( (cd "$root" && find include -name '*.h' | sort | xargs awk -f "$here/scan.awk" /dev/null) | grep -c .)
+	n2=$(grep -c '^#define adapter_to_chset(adapter) (adapter_to_rfctl((adapter))->channel_set)$' "$root/include/drv_types.h")
+	n3=$(grep -rhE -- '->channel_set[^A-Za-z0-9_]|->max_chan_nums[^A-Za-z0-9_]|adapter_to_chset\(|->channel_list[^A-Za-z0-9_]|->reg_plan[^A-Za-z0-9_]' "$root/include" | code | grep -c .)
+	[ "$n" = 1 ] && [ "$n2" = 1 ] && [ "$n3" = 1 ] || {
+		echo "the headers must name the channel set in one place, the definition of adapter_to_chset() (headers with a use: $n, the definition: $n2, lines: $n3; want 1 each): a macro or an inline function there reads the set in whoever uses it"
+		bad=1
+	}
+	# every symbol of a not-built row, and CONFIG_DFS_MASTER (scan.awk passes over the non-occupancy helpers), is fenced
+	for s in CONFIG_DFS_MASTER $(awk '$1 == "not-built" { n = split($4, a, ","); for (i = 1; i <= n; i++) print a[i] }' "$here/table" | sort -u); do
+		grep -Eq "^fence $s( |\$)" "$here/table" || { echo "table: $s has no fence row"; bad=1; }
+	done
+	grep -E '^fence ' "$here/table" > "$here/fence.tmp"
+	while read -r row; do
+		# shellcheck disable=SC2086
+		fence_holds "$root" $row || bad=1
+	done < "$here/fence.tmp"
+	rm -f "$here/fence.tmp"
+
+	return $bad
+}
+
+# Negative tests: each plants one defect in a scratch tree; the audit must fail.
+selftest() {
+	tmp=$here/audit.tmp
+	fail=0 total=0
+	files="Makefile hal/phydm/phydm.mk include/drv_conf.h include/autoconf.h include/drv_types.h os_dep/linux/wifi_regd.c
+		os_dep/linux/ioctl_cfg80211.c os_dep/linux/ioctl_linux.c
+		core/rtw_mlme_ext.c core/rtw_cmd.c core/rtw_mlme.c core/rtw_debug.c core/rtw_p2p.c core/rtw_recv.c core/rtw_rm.c core/rtw_tdls.c
+		core/mesh/rtw_mesh.c hal/hal_com.c hal/hal_dm_acs.c hal/hal_halmac.c"
+
+	fresh() {
+		rm -rf "$tmp" && mkdir -p "$tmp/os_dep/linux" "$tmp/hal/phydm" "$tmp/core/mesh" "$tmp/include" || exit 2
+		for f in $files; do
+			cp "$here/../../$f" "$tmp/$f" || exit 2
+		done
+	}
+
+	neg() { # neg <name> <file> <perl substitution over the whole file>
+		total=$((total + 1))
+		fresh
+		perl -0pi -e "$3" "$tmp/$2"
+		if cmp -s "$here/../../$2" "$tmp/$2"; then
+			echo "STALE    $1: the pattern does not match $2"
+			fail=$((fail + 1))
+		elif audit "$tmp" >/dev/null 2>&1; then
+			echo "MISSED   $1"
+			fail=$((fail + 1))
+		else
+			echo "caught   $1"
+		fi
+	}
+
+	fresh
+	audit "$tmp" >/dev/null 2>&1 || { echo "the audit fails on an unchanged scratch tree"; rm -rf "$tmp"; exit 2; }
+
+	r=os_dep/linux/wifi_regd.c
+	neg "every channel is disabled before the flags are written" $r 's/(\t\t\tch = &sband->channels\[j\];\n)(\n\t\t\tin_set = passive = dfs = false;)/$1\t\t\tch->flags = IEEE80211_CHAN_DISABLED;\n$2/'
+	neg "the flags are stored whether they change or not" $r 's/\t\t\tif \(ch->flags != flags\)\n\t\t\t\tch->flags = flags;/\t\t\tch->flags = flags;/'
+	neg "the flags are not computed by the rule" $r 's/flags = rtw_regd_ch_flags\(rtw_regd_ch_rule\(in_set, passive, dfs\)\);/flags = in_set ? 0 : IEEE80211_CHAN_DISABLED;/'
+	neg "the flags are computed from the channel set in place" $r 's/\tnum = rtw_rfctl_chset_snapshot(_plan)?\(rfctl, set(, &plan)?\);/\tnum = rfctl->max_chan_nums;\n\tset = rfctl->channel_set;/'
+	neg "the work writes the flags without RTNL" $r 's/\trtnl_lock\(\);\n(\tif \(rtw_regd_flags_may_follow)/$1/'
+	neg "the work does not ask whether the wiphy is there" $r 's/\tif \(rtw_regd_flags_may_follow\(READ_ONCE\(rfctl->regd_flags_off\) != 0, wiphy->registered\)\)\n//'
+	neg "the work does not ask whether the wiphy is going away" $r 's/rtw_regd_flags_may_follow\(READ_ONCE\(rfctl->regd_flags_off\) != 0, wiphy->registered\)/rtw_regd_flags_may_follow(false, wiphy->registered)/'
+	neg "the notifier takes RTNL, which cfg80211 holds" $r 's/(\n\trtw_regd_apply_flags\(wiphy\);\n\}\n\n#if \(LINUX_VERSION_CODE < KERNEL_VERSION\(3, 9, 0\)\))/\n\trtnl_lock();$1/'
+	neg "the stop does not wait for the work" $r 's/\tcancel_work_sync\(&rfctl->regd_flags_work\);\n//'
+	neg "the stop waits for the work but leaves it on" $r 's/\tWRITE_ONCE\(rfctl->regd_flags_off, 1\);\n//'
+	neg "the work is turned on again elsewhere" $r 's/(void rtw_regd_flags_follow\(struct rf_ctl_t \*rfctl\)\n\{\n)/$1\tWRITE_ONCE(rfctl->regd_flags_off, 0);\n/'
+
+	m=core/rtw_mlme_ext.c
+	neg "the handler writes the flags itself, in the command thread" $m 's/\trtw_regd_flags_follow\(rfctl\);\n/\trtw_regd_apply_flags(adapter_to_wiphy(padapter));\n/'
+	neg "the handler leaves the flags on the plan before" $m 's/\trtw_regd_flags_follow\(rfctl\);\n//'
+	neg "the handler fills the channel set in place" $m 's/\trtw_rfctl_chset_publish\(rfctl, gen\);\n/\trfctl->max_chan_nums = init_channel_set(padapter, rfctl->ChannelPlan, rfctl->channel_set);\n\trtw_rfctl_chset_publish(rfctl, gen);\n/'
+	neg "the handler names the plan before the next set could be built" $m 's/(\tgen = rtw_rfctl_chset_build\(padapter, [^\n]*\n\tif \(!gen\)\n\t\treturn H2C_CMD_FAIL;\n\n)(\trfctl->country_ent = [^\n]*\n\trfctl->ChannelPlan = [^\n]*\n\n)/$2$1/'
+	neg "the work is not stopped where the RF state is torn down" $m 's/\trtw_regd_flags_stop\(rfctl\);\n//'
+	neg "the publish copies the set outside the lock" $m 's/(void rtw_rfctl_chset_publish\(struct rf_ctl_t \*rfctl, struct rtw_chset_gen \*gen\)\n\{\n\t_irqL irqL;\n\n)\t_enter_critical_bh\(&rfctl->chset_lock, &irqL\);\n(.*?)\t_exit_critical_bh\(&rfctl->chset_lock, &irqL\);\n/$1$2/s'
+	neg "the publish frees the next set under the lock" $m 's/(\trfctl->channel_list = gen->list;\n)(\t_exit_critical_bh\(&rfctl->chset_lock, &irqL\);\n)\n(\trtw_mfree\(\(u8 \*\)gen, sizeof\(\*gen\)\);\n)/$1$3$2/'
+	neg "the beacon of a scan flips a channel to active outside the lock" $m 's/(\t\t\/\* the search and the entry it finds are of one channel set only under its lock \(drv_types\.h\) \*\/\n)\t\t_enter_critical_bh\(&rfctl->chset_lock, &irqL\);\n(\t\tch_set_idx = rtw_chset_search_ch\(rfctl->channel_set, bss_ch\);\n)/$1$2\t\t_enter_critical_bh(&rfctl->chset_lock, &irqL);\n/'
+	neg "the beacon of a scan prints under the lock" $m 's/(\t\t\t\trfctl->channel_set\[ch_set_idx\]\.ScanType = SCAN_ACTIVE;\n)/$1\t\t\t\tRTW_INFO("active\\n");\n/'
+	neg "a reader outside the command thread reads the set without the lock" $m 's/(bool rtw_rfctl_chset_has_ch\(struct rf_ctl_t \*rfctl, u32 ch\)\n\{\n\t_irqL irqL;\n\tbool has;\n\n)\t_enter_critical_bh\(&rfctl->chset_lock, &irqL\);\n(\thas = [^\n]*\n)\t_exit_critical_bh\(&rfctl->chset_lock, &irqL\);\n/$1$2/'
+	neg "a statement that starts with a dereference reads the set behind the lock" $m 's/(u8 rtw_rfctl_chset_snapshot\(struct rf_ctl_t \*rfctl, RT_CHANNEL_INFO \*out\)\n.*?\t_exit_critical_bh\(&rfctl->chset_lock, &irqL\);\n)/$1\t*out = rfctl->channel_set[0];\n/s'
+	neg "a use of the set behind a comment on its line, outside the lock" $m 's/(bool rtw_rfctl_chset_has_ch\(struct rf_ctl_t \*rfctl, u32 ch\)\n.*?\t_exit_critical_bh\(&rfctl->chset_lock, &irqL\);\n)/$1\t\/* once more *\/ has = rtw_chset_search_ch(rfctl->channel_set, ch) >= 0;\n/s'
+	neg "a macro of a source file reads the set" $m 's/(\nbool rtw_rfctl_chset_has_ch\(struct rf_ctl_t \*rfctl, u32 ch\)\n)/\n#define RTW_RFCTL_FIRST_CH(rfctl) ((rfctl)->channel_set[0].ChannelNum)\n$1/'
+	neg "a step of the scan takes the lock, and its row says it needs none" $m 's/(\t\t\tch_set_idx = rtw_chset_search_ch\(rfctl->channel_set, ch->hw_value\);\n)/\t\t\t_enter_critical_bh(&rfctl->chset_lock, &irqL);\n$1\t\t\t_exit_critical_bh(&rfctl->chset_lock, &irqL);\n/'
+	neg "a new function reads the channel set and is in no row" $m 's/(\nbool rtw_rfctl_chset_has_ch\(struct rf_ctl_t \*rfctl, u32 ch\)\n)/\nu8 rtw_rfctl_first_ch(struct rf_ctl_t *rfctl)\n{\n\treturn rfctl->channel_set[0].ChannelNum;\n}\n$1/'
+	neg "a function of a row is gone" $m 's/\nu8 rtw_rfctl_chset_snapshot\(struct rf_ctl_t \*rfctl, RT_CHANNEL_INFO \*out\)\n/\nu8 rtw_rfctl_chset_copy(struct rf_ctl_t *rfctl, RT_CHANNEL_INFO *out)\n/'
+	neg "a scan steps on a channel the set in force does not have" $m 's/\t\t\tif \(step != RTW_SCAN_STEP_SKIP\)\n\t\t\t\tbreak;\n\t\t\tss->channel_idx\+\+;\n/\t\t\tbreak;\n/'
+	neg "a step of the scan goes by the scan type of its start" $m 's/scan_type = step == RTW_SCAN_STEP_PASSIVE \? SCAN_PASSIVE : SCAN_ACTIVE;/scan_type = (ch->flags & RTW_IEEE80211_CHAN_PASSIVE_SCAN) ? SCAN_PASSIVE : SCAN_ACTIVE;/'
+	neg "a step of the scan does not ask the set in force for the scan type" $m 's/\t\t\t\tch_set_idx >= 0 && rfctl->channel_set\[ch_set_idx\]\.ScanType == SCAN_PASSIVE,\n/\t\t\t\tfalse,\n/'
+
+	c=os_dep/linux/ioctl_cfg80211.c
+	neg "the work still runs when the wiphy is unregistered" $c 's/\trtw_regd_flags_stop\(dvobj_to_rfctl\(wiphy_to_dvobj\(wiphy\)\)\);\n//'
+	neg "a remain on channel is not held to the channel set" $c 's/\tif \(!rtw_rfctl_chset_has_ch\(adapter_to_rfctl\(padapter\), remain_ch\)\) \{/\tif (0) {/'
+	neg "a monitor channel is not held to the channel set" $c 's/\tif \(!rtw_rfctl_chset_has_ch\(adapter_to_rfctl\(padapter\), target_channal\)\)\n\t\treturn -EINVAL;\n//'
+	neg "a frame to send on a channel is not held to the channel set" $c 's/\t\tif \(!rtw_rfctl_chset_has_ch\(adapter_to_rfctl\(padapter\), tx_ch\)\) \{\n\t\t\tret = -EINVAL;\n\t\t\tgoto exit;\n\t\t\}\n//'
+	neg "an IBSS is not held to the channel set" $c 's/\tif \(!rtw_rfctl_chset_has_ch\(adapter_to_rfctl\(padapter\), rtw_freq2ch\(pch->center_freq\)\)\) \{\n\t\tret = -EINVAL;\n\t\tgoto cancel_ps_deny;\n\t\}\n//'
+
+	d=core/rtw_cmd.c
+	neg "a command that is late is carried out by its caller as well" $d 's/\t\tif \(!queued && \(flags & RTW_CMDF_WAIT_ACK\)\) \{/\t\tif (res != _SUCCESS \&\& (flags \& RTW_CMDF_WAIT_ACK)) {/'
+	neg "whether the command was queued is taken after the wait" $d 's/(\t\tres = rtw_enqueue_cmd\(pcmdpriv, cmdobj\);\n)\t\tqueued = res == _SUCCESS;\n(.*?)(\t\t\tif \(sctx\.status != RTW_SCTX_DONE_SUCCESS\)\n\t\t\t\tres = _FAIL;\n\t\t\}\n)(.*?\t\tif \(!queued && )/$1$2$3\t\tqueued = res == _SUCCESS;\n$4/s'
+
+	neg "the receive path counts a frame outside the lock" core/rtw_recv.c 's/\t\t_enter_critical_bh\(&rfctl->chset_lock, &irqL\);\n(\t\tch_set_idx = rtw_chset_search_ch\(rfctl->channel_set, oper_ch\);\n)/$1\t\t_enter_critical_bh(&rfctl->chset_lock, &irqL);\n/'
+	neg "the P2P negotiation walks the set without the lock" core/rtw_p2p.c 's/\t_enter_critical_bh\(&rfctl->chset_lock, &irqL\);\n(\tfor \(i = 0; i < peer_ch_num; i\+\+\) \{\n)/$1/'
+	neg "a debug write clears the counts without the lock" core/rtw_debug.c 's/\t\t_enter_critical_bh\(&rfctl->chset_lock, &irqL\);\n(\t\tfor \(i = 0; i < rfctl->max_chan_nums && rfctl->channel_set\[i\]\.ChannelNum != 0; i\+\+\)\n\t\t\trfctl->channel_set\[i\]\.rx_count = 0;\n)\t\t_exit_critical_bh\(&rfctl->chset_lock, &irqL\);\n/$1/'
+
+	neg "802.11d is turned on with its reader outside the lock" include/autoconf.h 's/\z/\n#define CONFIG_80211D\n/'
+	neg "the ACS code is turned on outside its conditionals" include/drv_conf.h 's/\z/\n#define CONFIG_RTW_ACS\n/'
+	neg "DFS master is turned on" include/autoconf.h 's/\z/\n#define CONFIG_DFS_SLAVE_WITH_RADAR_DETECT\n/'
+	neg "TDLS is on by default" Makefile 's/^CONFIG_TDLS = n$/CONFIG_TDLS = y/m'
+	neg "TDLS is passed whatever its switch says" Makefile 's/\nifeq \(\$\(CONFIG_TDLS\), y\)\n(ccflags-y \+= -DCONFIG_TDLS\n)endif\n/\n$1/'
+	neg "the Makefile turns mesh on" Makefile 's/\z/\nccflags-y += -DCONFIG_RTW_MESH\n/'
+	neg "the Makefile builds the HalMAC code" Makefile 's/\z/\n8814au-y += hal\/hal_halmac.o\n/'
+	neg "a makefile fragment builds the HalMAC code" hal/phydm/phydm.mk 's/\z/\n_HAL_INTFS_FILES += hal\/hal_halmac.o\n/'
+	neg "a makefile fragment turns mesh on" hal/phydm/phydm.mk 's/\z/\nccflags-y += -DCONFIG_RTW_MESH\n/'
+	neg "a makefile fragment passes TDLS past its switch" hal/phydm/phydm.mk 's/\z/\nccflags-y += -DCONFIG_TDLS\n/'
+
+	t=include/drv_types.h
+	neg "a macro of a header reads the count of the set" $t 's/(#define adapter_to_chset\(adapter\) \(adapter_to_rfctl\(\(adapter\)\)->channel_set\)\n)/$1#define adapter_to_chset_num(adapter) (adapter_to_rfctl((adapter))->max_chan_nums)\n/'
+	neg "adapter_to_chset() is another expression" $t 's/#define adapter_to_chset\(adapter\) \(adapter_to_rfctl\(\(adapter\)\)->channel_set\)\n/#define adapter_to_chset(adapter) (\&adapter_to_rfctl((adapter))->channel_set[0])\n/'
+
+	rm -rf "$tmp"
+	echo "chplan-change-test audit: $((total - fail)) of $total negative tests caught"
+	[ "$fail" -eq 0 ]
+}
+
+if [ "${1:-}" = "--selftest" ]; then
+	selftest
+	exit $?
+fi
+
+ROOT=$(cd "${ROOT:-$here/../..}" && pwd) || exit 2
+if audit "$ROOT"; then
+	echo "chplan-change-test audit: the wiphy's flags are written under RTNL once per channel, the channel set changes in one step under its lock, and every reader of it is in its class"
+else
+	echo "chplan-change-test audit: FAILED"
+	exit 1
+fi
