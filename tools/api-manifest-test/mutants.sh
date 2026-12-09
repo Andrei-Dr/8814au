@@ -130,6 +130,9 @@ mutant "an Rtap key reads a radiotap field the driver does not write" api/openrp
 mutant "a precondition is fixed by an op that cannot set the type" api/openrpc.json \
 	's/"fixed_by": "iface.set_type"/"fixed_by": "iface.set_channel"/' \
 	'fixed_by iface.set_channel cannot set iftype monitor'
+mutant "a cipher the driver offers has no suite selector" api/nl80211.map.json \
+	's/, "WLAN_CIPHER_SUITE_SMS4": "00-14-72:1"//' \
+	'WLAN_CIPHER_SUITE_SMS4 and ciphers has no suite selector'
 mutant "a radiotap field no Rtap key reads" api/openrpc.json \
 	's/"rx_flags": "rx_flags"/"rx_flags": "flags"/' \
 	'the driver writes rx_flags and no Rtap key reads it'
