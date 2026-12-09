@@ -823,43 +823,6 @@ u32	rtw_tkip_encrypt(_adapter *padapter, u8 *pxmitframe)
 
 }
 
-/*
- * Software decrypts a unicast frame with the pairwise key of its
- * transmitter's entry as RX took it over (rx_key.sw_key). Until a key is
- * taken over those bytes are zeroes: in a new entry, and from the moment a
- * join zeroes rx_key for the handshake to come until that handshake's key
- * is installed. A frame encrypted under an all-zero key would decrypt, and
- * the 802.1X port, which RX reads only after decryption, can be open by
- * then. So a unicast frame is decrypted, and taken, only while the entry's
- * RX key is installed (rx_key.installed): read before the key's bytes and
- * again after them.
- *
- * Before: installed goes from 0 to 1 only in the install
- * (rtw_rx_key_install()), which takes the key over in the same step, with
- * the RX walk held: behind the fully ordered test_and_set_bit() of the
- * hold, and no frame is in here until the release. The smp_rmb() here
- * pairs with it: a frame that reads 1 reads the whole key.
- */
-static int rtw_rx_pairwise_key_ready(struct sta_info *sta)
-{
-	if (!READ_ONCE(sta->rx_key.installed))
-		return 0;
-	smp_rmb();
-	return 1;
-}
-
-/*
- * After: a join, which does not hold the walk, stores installed = 0, then
- * smp_wmb(), then zeroes rx_key and the key in it
- * (rtw_joinbss_update_stainfo(), rtw_ft_update_stainfo()). The smp_rmb()
- * here pairs with it: a frame that read a zeroed byte of the key reads 0.
- */
-static int rtw_rx_pairwise_key_kept(struct sta_info *sta)
-{
-	smp_rmb();
-	return READ_ONCE(sta->rx_key.installed);
-}
-
 /* The hlen isn't include the IV */
 u32 rtw_tkip_decrypt(_adapter *padapter, u8 *precvframe)
 {
@@ -933,11 +896,6 @@ u32 rtw_tkip_decrypt(_adapter *padapter, u8 *precvframe)
 				prwskey = psecuritypriv->dot118021XGrpKey[prxattrib->key_index].skey;
 				prwskeylen = 16;
 			} else {
-				/* no pairwise key in place: nothing to decrypt with */
-				if (!rtw_rx_pairwise_key_ready(stainfo)) {
-					res = _FAIL;
-					goto exit;
-				}
 				/* the pairwise key as RX took it over (rtw_rx_key_install()) */
 				prwskey = &stainfo->rx_key.sw_key[0];
 				prwskeylen = 16;
@@ -965,9 +923,6 @@ u32 rtw_tkip_decrypt(_adapter *padapter, u8 *precvframe)
 			if (crc[3] != payload[length - 1] || crc[2] != payload[length - 2] || crc[1] != payload[length - 3] || crc[0] != payload[length - 4]) {
 				res = _FAIL;
 			}
-			/* the key was not zeroed while it was read */
-			if (!IS_MCAST(prxattrib->ra) && !rtw_rx_pairwise_key_kept(stainfo))
-				res = _FAIL;
 
 			TKIP_SW_DEC_CNT_INC(psecuritypriv, prxattrib->ra);
 		} else {
@@ -2020,11 +1975,6 @@ u32	rtw_aes_decrypt(_adapter *padapter, u8 *precvframe)
 					}
 				}
 			} else {
-				/* no pairwise key in place: nothing to decrypt with */
-				if (!rtw_rx_pairwise_key_ready(stainfo)) {
-					res = _FAIL;
-					goto exit;
-				}
 				/* the pairwise key as RX took it over (rtw_rx_key_install()) */
 				prwskey = &stainfo->rx_key.sw_key[0];
 			}
@@ -2060,9 +2010,6 @@ u32	rtw_aes_decrypt(_adapter *padapter, u8 *precvframe)
 			}
 
 			res = aes_decipher(prwskey, prxattrib->hdrlen, pframe, length);
-			/* the key was not zeroed while it was read */
-			if (!IS_MCAST(prxattrib->ra) && !rtw_rx_pairwise_key_kept(stainfo))
-				res = _FAIL;
 
 			AES_SW_DEC_CNT_INC(psecuritypriv, prxattrib->ra);
 		} else {

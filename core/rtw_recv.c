@@ -4323,8 +4323,8 @@ void rtw_rx_shared_key_remove(_adapter *adapter, u32 idx)
  * keyed says whether the call brings a key. The station side stores the
  * BSS's cipher in its entry whatever the call names, and "none" copies no
  * key in: with keyed false no key is in place afterwards (installed 0),
- * whatever bytes are, and software decryption takes none
- * (rtw_rx_pairwise_key_ready()).
+ * whatever bytes are, and no unicast frame is decrypted or taken
+ * (rtw_rx_pairwise_verdict()).
  *
  * It is also the step where software decryption changes keys, as in
  * rtw_rx_key_install(): the station's key and TKIP MIC key are taken over

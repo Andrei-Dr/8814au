@@ -1133,31 +1133,7 @@ site_mutant "sites: a group key opens the station's port" $C \
 site_mutant "sites: the AP port written twice in one install" $L \
 	's/(\t+psta->ieee8021x_blocked = rtw_tx_key_ap_blocked\([^\n]*\n[^\n]*\n)/$1$1/'
 
-# software decryption of a unicast frame, while no pairwise key is in place (nokey_sites.awk)
-mutant "no key: a unicast TKIP frame decrypted with no pairwise key in place" rtw_security.c \
-	's/\t+\/\* no pairwise key in place: nothing to decrypt with \*\/\n\t+if \(!rtw_rx_pairwise_key_ready\(stainfo\)\) \{\n\t+res = _FAIL;\n\t+goto exit;\n\t+\}\n(\t+\/\* the pairwise key as RX took it over[^\n]*\n\t+prwskey = &stainfo->rx_key\.sw_key\[0\];\n\t+prwskeylen = 16;)/$1/'
-mutant "no key: a unicast CCMP frame decrypted with no pairwise key in place" rtw_security.c \
-	's/\t+\/\* no pairwise key in place: nothing to decrypt with \*\/\n\t+if \(!rtw_rx_pairwise_key_ready\(stainfo\)\) \{\n\t+res = _FAIL;\n\t+goto exit;\n\t+\}\n(\t+\/\* the pairwise key as RX took it over[^\n]*\n\t+prwskey = &stainfo->rx_key\.sw_key\[0\];\n\t+\})/$1/'
-mutant "no key: no key in place found and the frame decrypted anyway" rtw_security.c \
-	's/(if \(!rtw_rx_pairwise_key_ready\(stainfo\)\) \{\n\t+)res = _FAIL;\n\t+goto exit;/$1;/'
-mutant "no key: a TKIP key zeroed while it was read goes unnoticed" rtw_security.c \
-	's/\t+\/\* the key was not zeroed while it was read \*\/\n\t+if \(!IS_MCAST\(prxattrib->ra\) && !rtw_rx_pairwise_key_kept\(stainfo\)\)\n\t+res = _FAIL;\n(\n\t+TKIP_SW_DEC_CNT_INC)/$1/'
-mutant "no key: a CCMP key zeroed while it was read goes unnoticed" rtw_security.c \
-	's/\t+\/\* the key was not zeroed while it was read \*\/\n\t+if \(!IS_MCAST\(prxattrib->ra\) && !rtw_rx_pairwise_key_kept\(stainfo\)\)\n\t+res = _FAIL;\n(\n\t+AES_SW_DEC_CNT_INC)/$1/'
-mutant "no key: the check after the key made before the CCMP frame is decrypted" rtw_security.c \
-	's/(\t+res = aes_decipher\(prwskey[^\n]*\n)(\t+\/\* the key was not zeroed[^\n]*\n[^\n]*\n[^\n]*\n)/$2$1/'
-mutant "no key: the CCMP check after the key not heeded" rtw_security.c \
-	's/(\t+if \(!IS_MCAST\(prxattrib->ra\) && !rtw_rx_pairwise_key_kept\(stainfo\)\)\n\t+)res = _FAIL;(\n\n\t+AES_SW_DEC_CNT_INC)/$1;$2/'
-mutant "no key: the key read before the flag that says it is in place" rtw_security.c \
-	's/(\t\treturn 0;\n)\tsmp_rmb\(\);\n(\treturn 1;)/$1$2/'
-mutant "no key: the flag read before the key bytes it vouches for" rtw_security.c \
-	's/(rtw_rx_pairwise_key_kept\(struct sta_info \*sta\)\n\{\n)\tsmp_rmb\(\);\n/$1/'
-mutant "no key: the joins' zeroing of rx_key with no barrier behind installed" rtw_sta_mgt.c \
-	's/(\n\tWRITE_ONCE\(psta->rx_key\.installed, 0\);\n)\tsmp_wmb\(\);\n/$1/'
-mutant "no key: the joins zero rx_key, installed and the key in one memset" rtw_sta_mgt.c \
-	's/\n\t\/\* no key in place before its bytes go[^\n]*\n\tWRITE_ONCE\(psta->rx_key\.installed, 0\);\n\tsmp_wmb\(\);\n/\n/'
-mutant "no key: the joins store installed behind the memset that zeroes the key" rtw_sta_mgt.c \
-	's/(\n\tWRITE_ONCE\(psta->rx_key\.installed, 0\);\n\tsmp_wmb\(\);\n)(\t_rtw_memset\(&psta->rx_key, 0, sizeof\(psta->rx_key\)\);\n)/\n$2$1/'
+# the join shuts the port and zeroes the key TX reads under the key lock, before the entry is linked (nokey_sites.awk)
 mutant "join: the port is shut and the key TX reads zeroed outside the key lock" rtw_sta_mgt.c \
 	's/\tspin_lock\(&psta->sta_xmitpriv\.tx_key_lock\);\n(\tpsta->ieee8021x_blocked = _TRUE;\n(?:\t[^\n]*\n)*?)\tspin_unlock\(&psta->sta_xmitpriv\.tx_key_lock\);\n/$1/'
 mutant "join: a join stores the cipher outside the key lock" rtw_mlme.c \
@@ -1170,6 +1146,7 @@ mutant "join: the port is shut before the key lock is taken" rtw_sta_mgt.c \
 	's/(\tspin_lock\(&psta->sta_xmitpriv\.tx_key_lock\);\n)(\tpsta->ieee8021x_blocked = _TRUE;\n)/$2$1/'
 mutant "join: the entry is marked as linked before the port of the new association is shut" rtw_mlme.c \
 	's/(\t\tpsta->cmn\.aid  = pnetwork->join_res;\n)(.*?)(\t\tupdate_sta_info\(padapter, psta\);\n\n)/$1$3$2/s'
+# the install of a station's pairwise key for a call that brings none (nokey_sites.awk)
 site_mutant "no key: a station's none hands RX the BSS cipher over the bytes in place" $C \
 	's/(rtw_rx_key_install_sta\(padapter, psta, sta_session, )sta_open, /$1_TRUE, /'
 site_mutant "no key: a WEXT station's none hands RX the BSS cipher over the bytes in place" $L \

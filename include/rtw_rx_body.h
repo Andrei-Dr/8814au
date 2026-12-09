@@ -215,6 +215,11 @@ enum rtw_rx_pairwise_verdict {
  * make, so it is dropped whatever decryption said, and so is a frame the MAC
  * decrypted then: its key, if any, is not this association's.
  *
+ * A key is put in place with the RX walk held (rtw_rx_key_install(),
+ * rtw_rx_key_install_sta()): keyed and the key's bytes change in one step
+ * between two walks, so a frame that reads keyed set reads that key whole,
+ * and this is the one place that asks.
+ *
  * The zeroing does not keep the RX walk out. It ends the session before its
  * first byte and begins it again after its last, so a frame bound before or
  * during it whose key read saw a zeroed byte reads a session that moved, and

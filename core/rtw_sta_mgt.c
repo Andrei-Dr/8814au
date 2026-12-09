@@ -730,9 +730,6 @@ void rtw_sta_pairwise_key_forget(_adapter *padapter, struct sta_info *psta)
 	/* the end before the first byte zeroed */
 	smp_wmb();
 
-	/* no key in place before its bytes go (rx_key.sw_key): rtw_rx_pairwise_key_kept() */
-	WRITE_ONCE(psta->rx_key.installed, 0);
-	smp_wmb();
 	_rtw_memset(&psta->rx_key, 0, sizeof(psta->rx_key));
 	_rtw_memset(&psta->dot11tkiprxmickey, 0, sizeof(psta->dot11tkiprxmickey));
 

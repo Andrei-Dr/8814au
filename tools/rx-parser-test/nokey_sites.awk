@@ -1,22 +1,13 @@
 # SPDX-License-Identifier: GPL-2.0
 #
-# Software decryption of a unicast frame, the pairwise key it reads: the one
-# RX took over, rx_key.sw_key (core/rtw_security.c), and the joins that zero
-# that key through rtw_sta_pairwise_key_forget() (core/rtw_sta_mgt.c, core/rtw_mlme.c).
-# No host test compiles them. Run over both files by "make wiring".
-#
-# rtw_tkip_decrypt() and rtw_aes_decrypt(): the unicast branch takes the key
-# of the transmitter's entry only behind rtw_rx_pairwise_key_ready(), which
-# leaves the function failed while no key is in place; after decryption the
-# frame fails when rtw_rx_pairwise_key_kept() says the key went while it was
-# read. rtw_rx_pairwise_key_ready() reads installed, then smp_rmb();
-# rtw_rx_pairwise_key_kept() runs smp_rmb(), then reads installed.
+# The joins of a station (core/rtw_mlme.c), the helper through which they
+# forget the pairwise key (core/rtw_sta_mgt.c), and the install of a
+# station's pairwise key for a call that brings none (core/rtw_recv.c).
+# No host test compiles them. Run over the three files by "make wiring".
 #
 # rtw_sta_pairwise_key_forget(), through which rtw_joinbss_update_stainfo()
-# and rtw_ft_update_stainfo() forget the pairwise key: installed is stored
-# 0, then smp_wmb(), then rx_key is zeroed, and the key with it. One memset
-# of rx_key does not order the two.
-# The same helper shuts the 802.1X port of the new association and zeroes
+# and rtw_ft_update_stainfo() forget the pairwise key:
+# it shuts the 802.1X port of the new association and zeroes
 # the key TX reads (the entry's own bytes and the TKIP TX MIC key) in one
 # hold of tx_key_lock, the lock a frame's port and key are read under
 # (update_attrib_sec_info()): no frame is bound to the open port with the
@@ -29,7 +20,9 @@
 #
 # rtw_rx_key_install_sta() (core/rtw_recv.c): the cipher it read in the
 # entry counts for none when the caller brings no key, before the replay
-# state, and installed with it, is set from it.
+# state, and installed with it, is set from it. With installed 0 no unicast
+# frame of the station is decrypted or taken (decryptor(),
+# validate_mgmt_protect(): tools/rx-body-test holds them to that).
 
 function bad(msg)
 {
@@ -44,24 +37,10 @@ function trim(s)
 	return s
 }
 
-BEGIN {
-	want["ready"] = "{|if (!READ_ONCE(sta->rx_key.installed))|return 0;|smp_rmb();|return 1;|}"
-	want["kept"] = "{|smp_rmb();|return READ_ONCE(sta->rx_key.installed);|}"
-}
-
 FNR == 1 {
 	fn = ""
 }
 
-/^static int rtw_rx_pairwise_key_ready\(struct sta_info \*sta\)$/ {
-	fn = "ready"; body = ""; next
-}
-/^static int rtw_rx_pairwise_key_kept\(struct sta_info \*sta\)$/ {
-	fn = "kept"; body = ""; next
-}
-/^u32[ \t]+rtw_(tkip|aes)_decrypt\(/ {
-	fn = "dec"; r = 0; taken = 0; dec = 0; k = 0; next
-}
 /^bool rtw_rx_key_install_sta\(_adapter \*adapter, struct sta_info \*sta, u32 session, bool keyed, u64 rsc\)$/ {
 	fn = "inst"; c = 0; next
 }
@@ -69,60 +48,7 @@ FNR == 1 {
 	fn = "join"; lk = 0; pk = 0; shut = 0; prev = ""; next
 }
 /^void rtw_sta_pairwise_key_forget\(_adapter \*padapter, struct sta_info \*psta\)$/ {
-	fn = "forget"; z = 0; w = 0; zeroed = 0; lk = 0; hp = 0; hk = 0; hm = 0; next
-}
-
-fn == "ready" || fn == "kept" {
-	body = body (body == "" ? "" : "|") trim($0)
-	if ($0 == "}") {
-		if (body != want[fn])
-			bad("rtw_rx_pairwise_key_" fn "() is not: " want[fn])
-		else
-			helpers[fn] = 1
-		fn = ""
-	}
-	next
-}
-
-fn == "dec" {
-	t = trim($0)
-	if (t == "if (!rtw_rx_pairwise_key_ready(stainfo)) {")
-		r = 1
-	else if (r == 1 && t == "res = _FAIL;")
-		r = 2
-	else if (r == 2 && t == "goto exit;")
-		r = 3
-	else if (r == 3 && t == "}")
-		r = 4
-	else if (r == 4 && t == "/* the pairwise key as RX took it over (rtw_rx_key_install()) */")
-		;
-	else if (t == "prwskey = &stainfo->rx_key.sw_key[0];") {
-		if (r != 4)
-			bad("the pairwise key taken without rtw_rx_pairwise_key_ready() leaving first")
-		taken = 1
-		r = 0
-	} else if (index(t, "arcfour_encrypt(&mycontext, payload, payload, length);") || index(t, "res = aes_decipher(prwskey,")) {
-		if (taken)
-			dec = 1
-	} else if (t == "if (!IS_MCAST(prxattrib->ra) && !rtw_rx_pairwise_key_kept(stainfo))") {
-		if (!dec)
-			bad("rtw_rx_pairwise_key_kept() asked before the frame is decrypted")
-		k = 1
-	} else if (k == 1) {
-		if (t == "res = _FAIL;")
-			k = 2
-		else
-			bad("rtw_rx_pairwise_key_kept() asked and not heeded")
-	} else if (r)
-		r = 0
-	if ($0 == "}") {
-		if (!taken || k != 2)
-			bad("a software decryption that does not take the pairwise key between rtw_rx_pairwise_key_ready() and rtw_rx_pairwise_key_kept()")
-		else
-			decs++
-		fn = ""
-	}
-	next
+	fn = "forget"; lk = 0; hp = 0; hk = 0; hm = 0; next
 }
 
 fn == "inst" {
@@ -149,16 +75,6 @@ fn == "inst" {
 
 fn == "forget" {
 	t = trim($0)
-	if (t == "WRITE_ONCE(psta->rx_key.installed, 0);")
-		z = FNR
-	else if (t == "smp_wmb();")
-		w = FNR
-	else if (t == "_rtw_memset(&psta->rx_key, 0, sizeof(psta->rx_key));") {
-		if (z != FNR - 2 || w != FNR - 1)
-			bad("rtw_sta_pairwise_key_forget() zeroes rx_key, and the pairwise key in it, without storing installed = 0, then smp_wmb(), first")
-		else
-			zeroed = 1
-	}
 	# the port and the key TX reads: in one hold of tx_key_lock
 	if (t == "spin_lock(&psta->sta_xmitpriv.tx_key_lock);")
 		lk = 1
@@ -182,11 +98,8 @@ fn == "forget" {
 		else
 			bad("a join gives the entry its cipher or zeroes its key outside tx_key_lock, the lock a frame's port and key are read under")
 	}
-	if ($0 == "}") {
-		if (zeroed)
-			joins++
+	if ($0 == "}")
 		fn = ""
-	}
 	next
 }
 
@@ -241,9 +154,8 @@ END {
 			locked, hshut, ordered > "/dev/stderr"
 		failed = 1
 	}
-	if (!helpers["ready"] || !helpers["kept"] || decs != 2 || joins != 1 || insts != 1) {
-		printf "FAIL nokey-sites: %d of 2 helpers, %d of 2 software decryptions of a unicast frame, %d of 1 helper through which the joins zero the key, %d of 1 install that takes a station's session found as they should be\n", \
-			helpers["ready"] + helpers["kept"], decs, joins, insts > "/dev/stderr"
+	if (insts != 1) {
+		printf "FAIL nokey-sites: %d of 1 install that takes a station's session found as it should be\n", insts > "/dev/stderr"
 		failed = 1
 	}
 	exit failed

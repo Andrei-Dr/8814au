@@ -86,14 +86,13 @@ mode-sites:
 # flush and before the walk is let in again, and the two software ciphers and
 # the MIC check read them there and not in the station entry, where the key
 # is written before the hand-over.
-# Software decryption takes that key only while one is in place, read before
-# and after the key's bytes, and a join stores that none is in place before
-# it zeroes the RX key state, the key in it (rtw_sta_pairwise_key_forget());
-# the install that takes a
-# station's session leaves none in place for a call that brings no key
-# (nokey_sites.awk). The joins also shut the port of the new association and
-# zero the key TX reads in one hold of tx_key_lock, the lock a frame's port
-# and key are read under, before the entry is marked as linked.
+# The install that takes a station's session leaves no key in place for a
+# call that brings none (nokey_sites.awk); that a unicast frame is decrypted
+# and taken only while a key is in place is held by tools/rx-body-test.
+# The joins shut the port of the new association and zero the key TX reads
+# in one hold of tx_key_lock, the lock a frame's port and key are read
+# under, through rtw_sta_pairwise_key_forget(), before the entry is marked
+# as linked (nokey_sites.awk).
 # rtw_cfg80211_sae_assoc_when_done() starts the association of an SAE join by
 # rtw_sae_assoc_due() and by nothing else: a join that also waited for a
 # PMKSA never associated with a supplicant that sets none.
@@ -156,7 +155,7 @@ mode-sites:
 # tx_key_lock, for the station that function found, and not at all when it
 # found none or bound nothing.
 wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_debug.c $(CORE)/rtw_security.c $(CORE)/rtw_mlme.c $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_xmit.c $(CORE)/rtw_sta_mgt.c $(CORE)/rtw_ieee80211.c $(CORE)/rtw_cmd.c $(CORE)/rtw_ap.c br_sites.awk nokey_sites.awk
-	@awk -f nokey_sites.awk $(CORE)/rtw_security.c $(CORE)/rtw_mlme.c $(CORE)/rtw_sta_mgt.c $(CORE)/rtw_recv.c
+	@awk -f nokey_sites.awk $(CORE)/rtw_mlme.c $(CORE)/rtw_sta_mgt.c $(CORE)/rtw_recv.c
 	@n=$$(grep -c 'goes_on = rtl8814a_rx_xfer_goes_on(&precvpriv->rx_urb_prev_full, purb->actual_length,' $(OSDEP)/usb_ops_linux.c); \
 	 c=$$(grep -c '^void usb_read_port_complete(struct urb \*purb, struct pt_regs \*regs)$$' $(OSDEP)/usb_ops_linux.c); \
 	 w=$$(grep -c 'if (goes_on) {$$' $(OSDEP)/usb_ops_linux.c); \
