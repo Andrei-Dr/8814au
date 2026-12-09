@@ -12,6 +12,9 @@
  *   multi   WPA, RSN and WPS elements in one run, in either order
  *   auth    wpa_set_auth_algs() with no algorithm it knows
  *   enc     rtw_wx_set_enc() with a key index past the four keys
+ *   setenc  rtw_set_encryption() (the legacy hostapd interface): the clear of
+ *           a default key takes it out of the table and the CAM; the key a
+ *           BSS that is up transmits with, and its ciphers, stay
  *   scan    the WPS elements a scanned network's event hands out
  *
  * A request the handler refuses writes no setting and begins none: the
@@ -454,6 +457,183 @@ static void test_enc(void)
 	}
 }
 
+/* the legacy hostapd interface's set-key request for a default key (broadcast address) */
+static int set_key(const char *alg, u8 idx, u8 set_tx, const char *key, u16 key_len)
+{
+	struct ieee_param *p = calloc(1, sizeof(*p) + key_len);
+	int ret;
+
+	memset(p->sta_addr, 0xff, ETH_ALEN);
+	snprintf((char *)p->u.crypt.alg, sizeof(p->u.crypt.alg), "%s", alg);
+	p->u.crypt.idx = idx;
+	p->u.crypt.set_tx = set_tx;
+	p->u.crypt.key_len = key_len;
+	memcpy(p->u.crypt.key, key, key_len);
+	ret = rtw_set_encryption(&t_dev, p, sizeof(*p) + key_len);
+	free(p);
+	return ret;
+}
+
+/* key ID idx holds no WEP key: no length, no bytes, out of the mask of keys to restore */
+static int wep_slot_empty(const _adapter *a, u32 idx)
+{
+	static const union Keytype zero;
+
+	return a->securitypriv.dot11DefKeylen[idx] == 0 && !(a->securitypriv.key_mask & BIT(idx)) &&
+	       !memcmp(&a->securitypriv.dot11DefKey[idx], &zero, sizeof(zero));
+}
+
+/* the CAM command for key ID idx, the n-th made, says WEP */
+static int cam_removed(const _adapter *a, unsigned int n, sint idx)
+{
+	return n < a->cam_removes && n < T_MAX_CAM && a->cam[n].keyid == idx && is_wep_enc(a->cam[n].algorithm);
+}
+
+/* an AP whose BSS is up (up) or about to start, with WEP keys at key IDs 0-3, 0 the transmit key */
+static _adapter *wep_ap(bool up)
+{
+	static const char *const keys[WEP_KEYS] = { "abcde", "fghij", "klmno", "pqrst" };
+	_adapter *a = fresh();
+	u8 i;
+
+	set_fwstate(&a->mlmepriv, WIFI_AP_STATE);
+	for (i = 0; i < WEP_KEYS; i++)
+		CHECK(set_key("WEP", i, i == 0, keys[i], 5) == 0, "WEP key %u is refused", i);
+	a->mlmeextpriv.bstart_bss = up;
+	return a;
+}
+
+static void test_setenc(void)
+{
+	u8 i;
+
+	/*
+	 * A BSS about to start: hostapd clears key IDs 0-3 one request at a
+	 * time (hostapd_broadcast_wep_clear()). Every one is gone from the
+	 * table and from the CAM, the transmit key too; the ciphers are open
+	 * once no WEP key is left.
+	 */
+	{
+		_adapter *a = wep_ap(false);
+
+		for (i = 0; i < WEP_KEYS; i++) {
+			CHECK(set_key("none", i, 0, "", 0) == 0, "the clear of key ID %u is refused", i);
+			CHECK(wep_slot_empty(a, i), "key ID %u keeps its WEP key after its clear", i);
+			CHECK(cam_removed(a, i, i), "no CAM command takes key ID %u away", i);
+			if (i < WEP_KEYS - 1)
+				CHECK(a->securitypriv.dot11PrivacyAlgrthm == _WEP40_,
+				      "the cipher is not WEP with key IDs %u-3 still holding WEP keys", i + 1);
+		}
+		CHECK(a->cam_removes == WEP_KEYS && a->rx_key_removes == WEP_KEYS,
+		      "%u CAM commands and %u removals for four keys", a->cam_removes, a->rx_key_removes);
+		CHECK(a->securitypriv.dot11PrivacyAlgrthm == _NO_PRIVACY_ &&
+		      a->securitypriv.dot118021XGrpPrivacy == _NO_PRIVACY_ &&
+		      a->securitypriv.dot11AuthAlgrthm == dot11AuthAlgrthm_Open &&
+		      a->securitypriv.ndisencryptstatus == Ndis802_11EncryptionDisabled,
+		      "the ciphers are not open once every WEP key is cleared");
+	}
+
+	/* one key ID cleared, the transmit key: the others stay, and so does WEP */
+	{
+		_adapter *a = wep_ap(false);
+
+		CHECK(set_key("none", 0, 0, "", 0) == 0 && wep_slot_empty(a, 0) && cam_removed(a, 0, 0),
+		      "the transmit key of a BSS that is not up is not cleared");
+		for (i = 1; i < WEP_KEYS; i++)
+			CHECK(a->securitypriv.dot11DefKeylen[i] == 5, "key ID %u lost its key to the clear of key ID 0", i);
+		CHECK(a->cam_removes == 1 && a->securitypriv.dot11PrivacyAlgrthm == _WEP40_,
+		      "the clear of one key ID took more (%u CAM commands, cipher %u)",
+		      a->cam_removes, a->securitypriv.dot11PrivacyAlgrthm);
+	}
+
+	/*
+	 * A BSS that is up: the key it transmits with stays, the clear is
+	 * refused; another key ID's key goes. No clear switches it to
+	 * plaintext: its ciphers stay as they are.
+	 */
+	{
+		_adapter *a = wep_ap(true);
+		struct snap s;
+
+		snap(a, &s);
+		CHECK(set_key("none", 0, 0, "", 0) == -EOPNOTSUPP, "the transmit key of a BSS that is up is cleared");
+		CHECK(unchanged(a, &s) && a->cam_removes == 0 && a->rx_key_removes == 0,
+		      "the refused clear of the transmit key changed something");
+		CHECK(set_key("none", 2, 0, "", 0) == 0 && wep_slot_empty(a, 2) && cam_removed(a, 0, 2),
+		      "key ID 2 of a BSS that is up is not cleared");
+		CHECK(a->securitypriv.dot11DefKeylen[0] == 5 && a->securitypriv.dot11PrivacyAlgrthm == _WEP40_ &&
+		      a->securitypriv.dot118021XGrpPrivacy == _WEP40_ &&
+		      a->securitypriv.dot11AuthAlgrthm == dot11AuthAlgrthm_Auto &&
+		      a->securitypriv.ndisencryptstatus == Ndis802_11Encryption1Enabled,
+		      "a key clear switched a BSS that is up to plaintext");
+	}
+
+	/* a BSS that is up with a WPA cipher: a clear of a key ID that holds nothing changes nothing */
+	{
+		_adapter *a = fresh();
+		struct snap s;
+
+		set_fwstate(&a->mlmepriv, WIFI_AP_STATE);
+		a->mlmeextpriv.bstart_bss = 1;
+		a->securitypriv.dot11AuthAlgrthm = dot11AuthAlgrthm_8021X;
+		a->securitypriv.dot11PrivacyAlgrthm = _AES_;
+		a->securitypriv.dot118021XGrpPrivacy = _AES_;
+		a->securitypriv.ndisencryptstatus = Ndis802_11Encryption3Enabled;
+		snap(a, &s);
+		for (i = 0; i < WEP_KEYS; i++)
+			CHECK(set_key("none", i, 0, "", 0) == 0, "the clear of empty key ID %u is refused", i);
+		CHECK(unchanged(a, &s) && a->cam_removes == 0, "a clear switched a WPA BSS that is up to plaintext");
+
+		/* its current group key is what it transmits with: refused; an older group key goes */
+		a->securitypriv.binstallGrpkey = _TRUE;
+		a->securitypriv.dot118021XGrpKeyid = 1;
+		a->securitypriv.grp_key_in_place = BIT(1) | BIT(2);
+		memset(a->securitypriv.dot118021XGrpKey[1].skey, 0x11, 16);
+		memset(a->securitypriv.dot118021XGrpKey[2].skey, 0x22, 16);
+		snap(a, &s);
+		CHECK(set_key("none", 1, 0, "", 0) == -EOPNOTSUPP && unchanged(a, &s) && a->cam_removes == 0,
+		      "the current group key of a BSS that is up is cleared");
+		CHECK(set_key("none", 2, 0, "", 0) == 0 && !(a->securitypriv.grp_key_in_place & BIT(2)) &&
+		      a->securitypriv.dot118021XGrpKey[2].skey[0] == 0 && a->cam_removes == 1 &&
+		      a->cam[0].keyid == 2 && a->cam[0].algorithm == _AES_,
+		      "an older group key of a BSS that is up is not taken away");
+		CHECK(a->securitypriv.binstallGrpkey == _TRUE && a->securitypriv.dot118021XGrpKey[1].skey[0] == 0x11 &&
+		      a->securitypriv.dot11PrivacyAlgrthm == _AES_ && a->securitypriv.dot118021XGrpPrivacy == _AES_,
+		      "the clear of an older group key took the current one or the ciphers");
+	}
+
+	/* no CAM command can be made: nothing is taken away, no setting is begun, the same clear can be asked again */
+	{
+		_adapter *a = wep_ap(false);
+		struct snap s;
+		u32 stamp;
+
+		a->sec_epoch = (struct rtw_sec_epoch){ 0 };
+		stamp = link_ended(a);
+		snap(a, &s);
+		a->cam_cmd_fails = true;
+		CHECK(set_key("none", 1, 0, "", 0) == -EAGAIN, "a clear whose CAM command was not made is answered");
+		CHECK(unchanged(a, &s) && a->rx_key_removes == 0, "a clear that failed changed something");
+		CHECK(rtw_sec_reset_due(&a->sec_epoch, stamp), "the last link's reset is void after a clear that failed");
+		a->cam_cmd_fails = false;
+		CHECK(set_key("none", 1, 0, "", 0) == 0 && wep_slot_empty(a, 1) && cam_removed(a, 0, 1),
+		      "the clear asked again does not take the key away");
+	}
+
+	/* nothing to clear: the ciphers of a BSS about to start are open, as before */
+	{
+		_adapter *a = fresh();
+
+		set_fwstate(&a->mlmepriv, WIFI_AP_STATE);
+		a->securitypriv.dot11PrivacyAlgrthm = _WEP104_;
+		a->securitypriv.dot11AuthAlgrthm = dot11AuthAlgrthm_Auto;
+		CHECK(set_key("none", 3, 0, "", 0) == 0 && a->cam_removes == 0 && a->rx_key_removes == 0 &&
+		      a->securitypriv.dot11PrivacyAlgrthm == _NO_PRIVACY_ &&
+		      a->securitypriv.dot11AuthAlgrthm == dot11AuthAlgrthm_Open && a->sec_epoch.writes_open,
+		      "the clear of an empty key ID does not open the ciphers of the next start");
+	}
+}
+
 /* a scanned network's elements behind the fixed fields of a beacon, in an object that ends with them */
 static struct wlan_network *scanned(const u8 *ies, u32 n, u32 ielength)
 {
@@ -566,7 +746,8 @@ static const struct {
 	void (*run)(void);
 } groups[] = {
 	{ "poc", test_poc }, { "bounds", test_bounds }, { "short", test_short }, { "mfp", test_mfp },
-	{ "multi", test_multi }, { "auth", test_auth }, { "enc", test_enc }, { "scan", test_scan },
+	{ "multi", test_multi }, { "auth", test_auth }, { "enc", test_enc }, { "setenc", test_setenc },
+	{ "scan", test_scan },
 };
 
 int main(int argc, char **argv)

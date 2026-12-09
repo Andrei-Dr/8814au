@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 /*
- * What the WEXT setters and the scan event builder of
- * os_dep/linux/ioctl_linux.c need from the kernel and the driver, for the
+ * What the WEXT setters, the scan event builder and the legacy hostapd
+ * set-key of os_dep/linux/ioctl_linux.c need from the kernel and the driver, for the
  * host build of setters_extract.h. Every constant whose value matters is
  * cut out of the header that defines it (setters_defs.h, see the Makefile);
  * what is here is the kernel's side, and the parts of the driver's structs
@@ -52,6 +52,9 @@ static inline void t_info_dump(const char *prefix, const u8 *buf, size_t len)
 	(void)sink;
 }
 #define RTW_INFO_DUMP(prefix, buf, len)	t_info_dump((prefix), (const u8 *)(buf), (len))
+
+#undef RTW_WARN
+#define RTW_WARN(...)	t_info(__VA_ARGS__)
 
 #define FUNC_ADPT_FMT		"%s"
 #define FUNC_ADPT_ARG(a)	__func__
@@ -107,13 +110,36 @@ struct mlme_priv {
 #define _clr_fwstate_(m, s)	((m)->fw_state &= ~(u32)(s))
 #define check_fwstate(m, s)	(((m)->fw_state & (s)) ? _TRUE : _FALSE)
 
+#define MLME_IS_MESH(a)		check_fwstate(&(a)->mlmepriv, WIFI_MESH_STATE)
+
+/* include/rtw_mlme_ext.h */
+struct mlme_ext_priv {
+	unsigned char bstart_bss;
+};
+
 /* include/rtw_security.h: the members the handlers write */
+union Keytype {
+	u8 skey[16];
+	u32 lkey[4];
+};
+union pn48 {
+	u64 val;
+};
 struct security_priv {
 	u32 dot11AuthAlgrthm;
 	u32 dot11PrivacyAlgrthm;
 	u32 dot11PrivacyKeyIndex;
+	union Keytype dot11DefKey[6];
 	u32 dot11DefKeylen[6];
+	u8 key_mask;
 	u32 dot118021XGrpPrivacy;
+	u32 dot118021XGrpKeyid;
+	union Keytype dot118021XGrpKey[6];
+	union Keytype dot118021XGrptxmickey[6];
+	union Keytype dot118021XGrprxmickey[6];
+	u8 grp_key_in_place;
+	u8 binstallGrpkey;
+	u8 busetkipkey;
 	u8 mfp_opt;
 	u8 wps_ie[MAX_WPS_IE_LEN];
 	int wps_ie_len;
@@ -140,9 +166,37 @@ struct wlan_network {
 typedef int _irqL;
 typedef int _lock;
 
+/* include/sta_info.h: the members the legacy set-key handler writes for a station */
+struct sta_info {
+	struct {
+		u8 mac_addr[ETH_ALEN];
+	} cmn;
+	union Keytype dot118021x_UncstKey;
+	union Keytype dot11tkiptxmickey;
+	union Keytype dot11tkiprxmickey;
+	u32 dot118021XPrivacy;
+	union pn48 dot11txpn;
+	union pn48 dot11rxpn;
+	u8 ieee8021x_blocked;
+	u8 bpairwise_key_installed;
+	u32 state;
+};
+struct sta_priv {
+	int unused;
+};
+
+/* the CAM commands for a deleted key (rtw_shared_key_cam_remove_cmd()), in order */
+#define T_MAX_CAM	16
+struct t_cam_remove {
+	sint keyid;
+	u8 algorithm;
+};
+
 typedef struct _adapter {
 	struct security_priv securitypriv;
 	struct mlme_priv mlmepriv;
+	struct mlme_ext_priv mlmeextpriv;
+	struct sta_priv stapriv;
 	struct rtw_sec_epoch sec_epoch;
 	_lock security_key_mutex;
 	struct pwrctrl_priv pwrctl;
@@ -150,6 +204,12 @@ typedef struct _adapter {
 	unsigned int state_resets;
 	unsigned int rcr_am_off;
 	unsigned int add_wep_calls;
+	unsigned int ap_wep_keys;
+	unsigned int rx_key_removes;
+	unsigned int cam_removes;
+	struct t_cam_remove cam[T_MAX_CAM];
+	/* the next CAM command is not made (no memory for it) */
+	bool cam_cmd_fails;
 } _adapter;
 
 struct net_device {
@@ -187,6 +247,135 @@ static inline u8 rtw_set_802_11_add_wep(_adapter *a, NDIS_802_11_WEP *wep)
 	(void)wep;
 	a->add_wep_calls++;
 	return _TRUE;
+}
+
+/*
+ * The legacy hostapd set-key handler (rtw_set_encryption()): a default key
+ * (broadcast address) only. A station named by address is never found, so
+ * the pairwise steps below are not reached; they are here to compile.
+ */
+static inline struct sta_info *rtw_get_stainfo_session(struct sta_priv *p, const u8 *addr, u32 *session)
+{
+	(void)p;
+	(void)addr;
+	*session = 0;
+	return NULL;
+}
+static inline struct sta_info *rtw_get_bcmc_stainfo(_adapter *a)
+{
+	(void)a;
+	return NULL;
+}
+/* core/rtw_ap.c: a WEP key is marked in the mask of keys to restore when its command is made */
+static inline int rtw_ap_set_wep_key(_adapter *a, u8 *key, u8 keylen, int keyid, u8 set_tx)
+{
+	(void)key;
+	(void)keylen;
+	(void)set_tx;
+	a->securitypriv.key_mask |= BIT(keyid);
+	a->ap_wep_keys++;
+	return _SUCCESS;
+}
+static inline int rtw_ap_set_group_key(_adapter *a, u8 *key, u8 alg, int keyid)
+{
+	(void)a;
+	(void)key;
+	(void)alg;
+	(void)keyid;
+	return _SUCCESS;
+}
+static inline bool rtw_group_key_reinstall(struct security_priv *sec, u32 idx, u8 cipher, const u8 *key, u32 key_len)
+{
+	(void)sec;
+	(void)idx;
+	(void)cipher;
+	(void)key;
+	(void)key_len;
+	return false;
+}
+static inline bool rtw_pairwise_key_reinstall(struct sta_info *psta, u8 cipher, const u8 *key, u32 key_len)
+{
+	(void)psta;
+	(void)cipher;
+	(void)key;
+	(void)key_len;
+	return false;
+}
+static inline struct sta_info *rtw_tx_key_handover_begin(_adapter *a, struct sta_info *sta, u32 session, bool has_key)
+{
+	(void)a;
+	(void)session;
+	(void)has_key;
+	return sta;
+}
+static inline void rtw_tx_key_handover_end(_adapter *a, struct sta_info *sta)
+{
+	(void)a;
+	(void)sta;
+}
+static inline u64 rtw_tx_key_first_pn(u64 seq, u64 old_pn)
+{
+	(void)old_pn;
+	return seq;
+}
+static inline int rtw_tx_key_ap_blocked(int has_key, int uses_8021x)
+{
+	return !has_key && uses_8021x;
+}
+static inline bool rtw_rx_key_install_sta(_adapter *a, struct sta_info *sta, u32 session, bool keyed, u64 rsc)
+{
+	(void)a;
+	(void)sta;
+	(void)session;
+	(void)keyed;
+	(void)rsc;
+	return true;
+}
+static inline u8 rtw_ap_set_pairwise_key_session(_adapter *a, struct sta_info *sta, u32 session)
+{
+	(void)a;
+	(void)sta;
+	(void)session;
+	return _SUCCESS;
+}
+
+#define smp_wmb()	__atomic_thread_fence(__ATOMIC_RELEASE)	/* rtw_shared_key_remove() orders the flag before the bytes */
+
+/*
+ * A TKIP group key's RX MIC key (core/rtw_recv.c): the bytes are copied in;
+ * the RX walk hold and the key ID's RX key state are left out.
+ */
+static inline void rtw_rx_group_key_install(_adapter *a, u8 idx, u8 cipher, u64 rsc, const u8 *mic, bool rx_state)
+{
+	(void)cipher;
+	(void)rsc;
+	(void)rx_state;
+	if (mic)
+		memcpy(a->securitypriv.dot118021XGrprxmickey[idx].skey, mic, 8);
+}
+
+/*
+ * The removal of a deleted group or WEP default key: from the table with the
+ * RX walk held (core/rtw_recv.c; the table part is the driver's own
+ * rtw_shared_key_remove(), cut out of core/rtw_security.c), and the command
+ * that takes it out of the CAM (core/rtw_mlme.c), recorded.
+ */
+void rtw_shared_key_remove(struct security_priv *sec, u32 idx);
+static inline void rtw_rx_shared_key_remove(_adapter *a, u32 idx)
+{
+	a->rx_key_removes++;
+	rtw_shared_key_remove(&a->securitypriv, idx);
+}
+static inline sint rtw_shared_key_cam_remove_cmd(_adapter *a, sint keyid, u8 algorithm)
+{
+	if (a->cam_cmd_fails)
+		return _FAIL;
+	if (a->cam_removes < T_MAX_CAM) {
+		a->cam[a->cam_removes].keyid = keyid;
+		a->cam[a->cam_removes].algorithm = algorithm;
+	}
+	a->cam_removes++;
+	return _SUCCESS;
 }
 
 /* net/iw_handler.h: the scan event builder's output, recorded */

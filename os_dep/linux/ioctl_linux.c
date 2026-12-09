@@ -7137,12 +7137,35 @@ static int rtw_set_encryption(struct net_device *dev, struct ieee_param *param, 
 		goto exit;
 	}
 
-	if (!psta && !padapter->mlmeextpriv.bstart_bss
-	    && (strcmp(param->u.crypt.alg, "none") == 0 || strcmp(param->u.crypt.alg, "WEP") == 0))
-		rtw_sec_next_setting(padapter);
-
 	if (strcmp(param->u.crypt.alg, "none") == 0 && (psta == NULL)) {
-		/* todo:clear default encryption keys */
+		bool up = padapter->mlmeextpriv.bstart_bss ? true : false;
+		u32 i;
+
+		/*
+		 * The key of that key ID is deleted, the whole of it, as
+		 * cfg80211 deletes one (rtw_shared_key_delete()). hostapd clears
+		 * key IDs 0-3 one request at a time (hostapd_broadcast_wep_clear()):
+		 * each key goes before the ciphers are written, while it is still
+		 * found under the WEP cipher. Before a setting is begun: a removal
+		 * that fails begins none.
+		 *
+		 * A BSS that is up keeps the key it transmits with (-EOPNOTSUPP)
+		 * and its ciphers: transmit takes the cipher of a frame from them
+		 * (GET_ENCRY_ALGO()), so a key clear never switches it to
+		 * plaintext. Nothing transmits for a BSS that is not up yet: the
+		 * clear is a setting of the start, and its ciphers are open once
+		 * no WEP key is left.
+		 */
+		ret = rtw_shared_key_delete(padapter, param->u.crypt.idx,
+					    check_fwstate(pmlmepriv, WIFI_AP_STATE) == _TRUE, up);
+		if (ret || up)
+			goto exit;
+
+		rtw_sec_next_setting(padapter);
+		for (i = 0; i < WEP_KEYS; i++) {
+			if (is_wep_enc(psecuritypriv->dot11PrivacyAlgrthm) && psecuritypriv->dot11DefKeylen[i] != 0)
+				goto exit;
+		}
 
 		psecuritypriv->dot11AuthAlgrthm = dot11AuthAlgrthm_Open;
 		psecuritypriv->ndisencryptstatus = Ndis802_11EncryptionDisabled;
@@ -7153,6 +7176,9 @@ static int rtw_set_encryption(struct net_device *dev, struct ieee_param *param, 
 
 		goto exit;
 	}
+
+	if (!psta && !padapter->mlmeextpriv.bstart_bss && strcmp(param->u.crypt.alg, "WEP") == 0)
+		rtw_sec_next_setting(padapter);
 
 
 	if (strcmp(param->u.crypt.alg, "WEP") == 0 && (psta == NULL)) {

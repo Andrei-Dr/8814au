@@ -102,9 +102,36 @@ mutant "auth_algs: no algorithm it knows begins the setting" $L \
 mutant "set_enc: a key index past the four keys begins the setting" $L \
 	's/(\tif \(!\(erq->flags & IW_ENCODE_DISABLED\) && key > WEP_KEYS\)\n\t\treturn -EINVAL;\n)(.*?\trtw_sec_next_setting\(padapter\);\n)/$2$1/s'
 mutant "set_encryption: a key-less WEP key is refused after the begin" $L \
-	's/(\t\/\* a default WEP key with no key bytes: refused before a setting is begun, so nothing waits for the start \*\/\n\tif \(!psta && strcmp\(param->u\.crypt\.alg, "WEP"\) == 0 && param->u\.crypt\.key_len == 0\) \{\n\t\tret = -EINVAL;\n\t\tgoto exit;\n\t\}\n\n)(.*?\t\trtw_sec_next_setting\(padapter\);\n)/$2$1/s'
+	's/(\t\/\* a default WEP key with no key bytes: refused before a setting is begun, so nothing waits for the start \*\/\n\tif \(!psta && strcmp\(param->u\.crypt\.alg, "WEP"\) == 0 && param->u\.crypt\.key_len == 0\) \{\n\t\tret = -EINVAL;\n\t\tgoto exit;\n\t\}\n\n)(.*?strcmp\(param->u\.crypt\.alg, "WEP"\) == 0\)\n\t\trtw_sec_next_setting\(padapter\);\n)/$2$1/s'
 mutant "set_encryption: the key is allocated after the begin" $L \
 	's/\t\tpwep = &wep;\n/\t\tpwep = rtw_malloc(sizeof(wep));\n/'
+# the clear of a default key (alg "none", broadcast address): rtw_shared_key_delete() of core/rtw_mlme.c
+mutant "set_encryption: the clear leaves the key in place" $L \
+	's/\t\tret = rtw_shared_key_delete\(padapter, param->u\.crypt\.idx,\n\t\t\t\t\t    check_fwstate\(pmlmepriv, WIFI_AP_STATE\) == _TRUE, up\);\n//'
+mutant "set_encryption: the clear of a BSS that is up writes its ciphers" $L \
+	's/\t\tif \(ret \|\| up\)\n\t\t\tgoto exit;/\t\tif (ret)\n\t\t\tgoto exit;/'
+mutant "set_encryption: a clear that fails begins the setting" $L \
+	's/(\t\tret = rtw_shared_key_delete\(padapter, param->u\.crypt\.idx,\n)/\t\tif (!up)\n\t\t\trtw_sec_next_setting(padapter);\n$1/'
+mutant "set_encryption: the ciphers are open with WEP keys left" $L \
+	's/\t\t\tif \(is_wep_enc\(psecuritypriv->dot11PrivacyAlgrthm\) && psecuritypriv->dot11DefKeylen\[i\] != 0\)\n\t\t\t\tgoto exit;\n//'
+mutant "set_encryption: a BSS that is up loses the key it transmits with" $L \
+	's/check_fwstate\(pmlmepriv, WIFI_AP_STATE\) == _TRUE, up\);/check_fwstate(pmlmepriv, WIFI_AP_STATE) == _TRUE, false);/'
+mutant "set_encryption: the transmit key of a BSS that is not up stays" $L \
+	's/check_fwstate\(pmlmepriv, WIFI_AP_STATE\) == _TRUE, up\);/check_fwstate(pmlmepriv, WIFI_AP_STATE) == _TRUE, true);/'
+mutant "set_encryption: an AP's current group key is cleared as a station's" $L \
+	's/check_fwstate\(pmlmepriv, WIFI_AP_STATE\) == _TRUE, up\);/false, up);/'
+mutant "shared_key_delete: the table keeps the key" core/rtw_mlme.c \
+	's/\trtw_rx_shared_key_remove\(adapter, idx\);\n(\treturn 0;\n\}\n)/$1/'
+mutant "shared_key_delete: the CAM keeps the key" core/rtw_mlme.c \
+	's/\tif \(idx < WEP_KEYS && rtw_shared_key_cam_remove_cmd\(adapter, idx, alg\) != _SUCCESS\)\n\t\treturn -EAGAIN;\n//'
+mutant "shared_key_delete: a CAM command not made is answered 0" core/rtw_mlme.c \
+	's/(\tif \(idx < WEP_KEYS && rtw_shared_key_cam_remove_cmd\(adapter, idx, alg\) != _SUCCESS\)\n)\t\treturn -EAGAIN;/$1\t\treturn 0;/'
+mutant "shared_key_delete: the table goes before the CAM command is made" core/rtw_mlme.c \
+	's/(\tif \(idx < WEP_KEYS && rtw_shared_key_cam_remove_cmd\(adapter, idx, alg\) != _SUCCESS\)\n\t\treturn -EAGAIN;\n)(\trtw_rx_shared_key_remove\(adapter, idx\);\n)/$2$1/'
+mutant "shared_key_delete: the key in use is taken away" core/rtw_mlme.c \
+	's/\tif \(live && rtw_shared_key_tx_in_use\(sec, idx, ap\)\)\n\t\treturn -EOPNOTSUPP;\n//'
+mutant "shared_key_delete: the key in use is refused while nothing transmits" core/rtw_mlme.c \
+	's/\tif \(live && rtw_shared_key_tx_in_use\(sec, idx, ap\)\)/\tif (rtw_shared_key_tx_in_use(sec, idx, ap))/'
 
 mutant "wps_process: fewer bytes than the fixed fields are walked" $L \
 	's/\tif \(pnetwork->network\.IELength < ie_offset\)\n\t\treturn start;\n\n//'

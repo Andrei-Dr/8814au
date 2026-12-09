@@ -1326,16 +1326,24 @@ mutant "delete key: the AP side's removal is not the AP's set-key of none" $C \
 	's/\treturn rtw_cfg80211_ap_set_encryption\(ndev, param\);\n#else/\treturn 0;\n#else/'
 mutant "delete key: user space is told 0 whatever the removal answers" $C \
 	's/(\t\trtw_mfree\(param, sizeof\(\*param\)\);\n)\t\treturn ret;/$1\t\treturn 0;/'
-mutant "delete key: a group key that is deleted stays in the table" $C \
-	's/\t\trtw_rx_shared_key_remove\(padapter, key_index\);\n//'
-mutant "delete key: a key the interface encrypts with is zeroed under its frames" $C \
-	's/\t\tif \(rtw_shared_key_tx_in_use\(psecuritypriv, key_index, ap_mode\)\)\n\t\t\treturn -EOPNOTSUPP;\n//'
-mutant "delete key: a key the interface encrypts with is answered as removed" $C \
-	's/(\t\tif \(rtw_shared_key_tx_in_use\(psecuritypriv, key_index, ap_mode\)\)\n)\t\t\treturn -EOPNOTSUPP;/$1\t\t\treturn 0;/'
-mutant "delete key: a deleted group key stays in the CAM" $C \
-	's/\t\tif \(key_index < WEP_KEYS\n\t\t    && rtw_shared_key_cam_remove_cmd\(padapter, key_index, alg\) != _SUCCESS\)\n\t\t\treturn -EAGAIN;\n//'
-mutant "delete key: a CAM removal that was not made is answered 0" $C \
-	's/(\t\t    && rtw_shared_key_cam_remove_cmd\(padapter, key_index, alg\) != _SUCCESS\)\n)\t\t\treturn -EAGAIN;/$1\t\t\treturn 0;/'
+mutant "delete key: a group key that is deleted stays in place" $C \
+	's/\t\treturn rtw_shared_key_delete\(padapter, key_index, ap_mode, _TRUE\);/\t\treturn 0;/'
+mutant "delete key: a station's key is deleted as an AP's" $C \
+	's/rtw_shared_key_delete\(padapter, key_index, ap_mode, _TRUE\)/rtw_shared_key_delete(padapter, key_index, _TRUE, _TRUE)/'
+mutant "delete key: a key the interface encrypts with is taken away" $C \
+	's/rtw_shared_key_delete\(padapter, key_index, ap_mode, _TRUE\)/rtw_shared_key_delete(padapter, key_index, ap_mode, _FALSE)/'
+mutant "delete key: a group key that is deleted stays in the table" rtw_mlme.c \
+	's/\trtw_rx_shared_key_remove\(adapter, idx\);\n(\treturn 0;\n\}\n)/$1/'
+mutant "delete key: a key the interface encrypts with is zeroed under its frames" rtw_mlme.c \
+	's/\tif \(live && rtw_shared_key_tx_in_use\(sec, idx, ap\)\)\n\t\treturn -EOPNOTSUPP;\n//'
+mutant "delete key: a key the interface encrypts with is answered as removed" rtw_mlme.c \
+	's/(\tif \(live && rtw_shared_key_tx_in_use\(sec, idx, ap\)\)\n)\t\treturn -EOPNOTSUPP;/$1\t\treturn 0;/'
+mutant "delete key: a deleted group key stays in the CAM" rtw_mlme.c \
+	's/\tif \(idx < WEP_KEYS && rtw_shared_key_cam_remove_cmd\(adapter, idx, alg\) != _SUCCESS\)\n\t\treturn -EAGAIN;\n//'
+mutant "delete key: a CAM removal that was not made is answered 0" rtw_mlme.c \
+	's/(\tif \(idx < WEP_KEYS && rtw_shared_key_cam_remove_cmd\(adapter, idx, alg\) != _SUCCESS\)\n)\t\treturn -EAGAIN;/$1\t\treturn 0;/'
+mutant "delete key: the table goes before the CAM command is made" rtw_mlme.c \
+	's/(\tif \(idx < WEP_KEYS && rtw_shared_key_cam_remove_cmd\(adapter, idx, alg\) != _SUCCESS\)\n\t\treturn -EAGAIN;\n)(\trtw_rx_shared_key_remove\(adapter, idx\);\n)/$2$1/'
 mutant "delete key: the table is emptied without the RX walk held" rtw_recv.c \
 	's/(\tmutex_lock\(&rtw_rx_key_mutex\);\n)\trtw_rx_walker_hold\(adapter\);\n(\t_enter_critical_bh\(&adapter->security_key_mutex, &irqL\);\n\trtw_shared_key_remove)/$1$2/'
 mutant "delete key: the replay state of a deleted group key is reset (a key given again is a first key)" rtw_recv.c \

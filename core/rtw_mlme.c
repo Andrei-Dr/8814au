@@ -4277,6 +4277,47 @@ sint rtw_shared_key_cam_remove_cmd(_adapter *adapter, sint keyid, u8 algorithm)
 	return rtw_enqueue_cmd(&adapter->cmdpriv, pcmd);
 }
 
+/*
+ * User space deleted key ID idx: a group key, a management group key or a
+ * WEP default key (cfg80211_rtw_del_key(), and the legacy hostapd
+ * interface's set-key of "none", rtw_set_encryption()). ap: the interface
+ * runs a BSS of its own or a mesh point; live: it may be transmitting.
+ *
+ * Returns 0 once nothing of the key is left in place, also when key ID idx
+ * holds none (rtw_shared_key_in_place()). -EOPNOTSUPP for the key the
+ * interface encrypts with while it may transmit (rtw_shared_key_tx_in_use()):
+ * transmit reads that key where a frame is encrypted, and a frame queued
+ * earlier would be encrypted with what the removal leaves; it goes with the
+ * BSS or the association, or once another key is the one to transmit with.
+ * -EAGAIN when the command that takes the key out of the CAM could not be
+ * made: then nothing was taken away, so the same request again does the
+ * whole removal.
+ *
+ * The CAM command is made first, the table follows (rtw_rx_shared_key_remove()):
+ * RX reads these keys only in its walk, and the walk is held, under
+ * rtw_rx_key_mutex, while they go; the CAM is written by the command thread
+ * alone (setkey_hdl()), in the order the commands were queued. The
+ * security_key_mutex spinlock cannot be held across the sleeping RX key mutex,
+ * and is not needed: two removals at once both find the key or one finds
+ * nothing, and a removal of a key ID with no CAM entry clears none. A
+ * management group key has no CAM entry. Process context.
+ */
+int rtw_shared_key_delete(_adapter *adapter, u32 idx, bool ap, bool live)
+{
+	struct security_priv *sec = &adapter->securitypriv;
+	/* what the key's CAM entries were written as: read before the key goes */
+	u8 alg = (u8)(is_wep_enc(sec->dot11PrivacyAlgrthm) ? sec->dot11PrivacyAlgrthm : sec->dot118021XGrpPrivacy);
+
+	if (!rtw_shared_key_in_place(sec, idx))
+		return 0;
+	if (live && rtw_shared_key_tx_in_use(sec, idx, ap))
+		return -EOPNOTSUPP;
+	if (idx < WEP_KEYS && rtw_shared_key_cam_remove_cmd(adapter, idx, alg) != _SUCCESS)
+		return -EAGAIN;
+	rtw_rx_shared_key_remove(adapter, idx);
+	return 0;
+}
+
 #ifdef CONFIG_WMMPS_STA
 /*
  * rtw_uapsd_use_default_setting

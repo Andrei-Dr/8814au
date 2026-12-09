@@ -1085,6 +1085,7 @@ extern void rtw_free_mlme_priv(struct mlme_priv *pmlmepriv);
 extern sint rtw_select_and_join_from_scanned_queue(struct mlme_priv *pmlmepriv);
 extern sint rtw_set_key(_adapter *adapter, struct security_priv *psecuritypriv, sint keyid, u8 set_tx, bool enqueue);
 sint rtw_shared_key_cam_remove_cmd(_adapter *adapter, sint keyid, u8 algorithm);
+int rtw_shared_key_delete(_adapter *adapter, u32 idx, bool ap, bool live);
 extern sint rtw_set_auth(_adapter *adapter, struct security_priv *psecuritypriv);
 
 __inline static u8 *get_bssid(struct mlme_priv *pmlmepriv)
