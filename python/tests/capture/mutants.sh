@@ -564,6 +564,20 @@ mutant "a bound on the frames is counted per block" _capture/session.py \
 	's/\Qleft -= before - length_hint(it)\E/left -= before/' \
 	test_the_next_call_takes_up_where_the_last_one_stopped test_stream
 
+# ---- the spool: whole blocks only, converted through the capture's record writer ----
+mutant "a block whose write failed stays in the spool" _capture/spool.py \
+	's/\Q_quietly(os.ftruncate, fd, size)\E/pass/' \
+	test_a_write_that_fails_cuts_the_spool_back_to_its_last_whole_block test_spool
+mutant "a block that runs past the end of the spool is read" _capture/spool.py \
+	's/\Qif nxt > end:\E/if False:/' \
+	test_a_spool_cut_short_ends_with_the_blocks_before test_spool
+mutant "a conversion that failed leaves its file" _capture/spool.py \
+	's/\Q_quietly(os.unlink, out)\E/pass/' \
+	test_a_block_that_lies_is_refused_and_no_file_is_left test_spool
+mutant "the record total is summed over the slices" _capture/spool.py \
+	's/\Q_py._send(fd, iov, _RECORD.size + used + _pad(used))\E/_py._send(fd, iov, sum(b.nbytes for b in iov))/' \
+	test_an_interrupt_wherever_one_can_arrive test_spool
+
 echo "capture mutants: $((total - fail)) of $total killed"
 [ "$fail" -eq 0 ] || exit 1
 rm -rf "$tmp"
