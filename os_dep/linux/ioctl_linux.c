@@ -12907,9 +12907,13 @@ static int _rtw_ioctl_wext_private(struct net_device *dev, union iwreq_data *wrq
 	cmdlen = strlen(cmdname);
 	RTW_DBG("%s: cmd=%s\n", __func__, cmdname);
 
-	/* skip command string */
-	if (cmdlen > 0)
-		cmdlen += 1; /* skip one space */
+	/*
+	 * Skip the command string and the space behind it. A command that ends
+	 * at its name has its terminator there, which can be the last byte of
+	 * input: ptr stays on it.
+	 */
+	if (cmdlen > 0 && ptr[cmdlen] != '\0')
+		cmdlen += 1;
 	ptr += cmdlen;
 	len -= cmdlen;
 	RTW_DBG("%s: parameters=%s\n", __func__, ptr);

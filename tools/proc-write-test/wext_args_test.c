@@ -182,6 +182,13 @@ int main(void)
 	struct result r;
 	char *s;
 
+	/* a command that ends at its name: nothing is read past the string */
+	r = run_len("dbg", 4, INT_ARGS(2));
+	expect_ok("\"dbg\" with nothing behind", r, 0, 4);
+	r = run_len("rfw", 4, IW_PRIV_TYPE_CHAR | 64);
+	if (r.err || r.length != 1 || r.buffer_len != 1)
+		fail("\"rfw\" as a string with nothing behind", "not the empty string");
+	checks++;
 
 	/* the declared count of numbers, in the forms %i reads */
 	r = run("dbg 1 2", INT_ARGS(2));
