@@ -470,6 +470,7 @@ class FakeTransport(Transport):
                 if not r['ignore'] and a2 in r['domains']:
                     r['global'] = copy.deepcopy(r['domains'][a2])
                     self._apply_domain(r['global'], self.w.get('reg_flags', {}).get(a2))
+                    self._plan_hint(a2)
         glob = {'cmd': 'NL80211_CMD_GET_REG', 'attrs': copy.deepcopy(r['global'])}
         if dump:
             out = [glob]
@@ -515,6 +516,26 @@ class FakeTransport(Transport):
                             e['NL80211_FREQUENCY_ATTR_DFS_STATE'] = 0
                     if flags_by_freq and f in flags_by_freq:
                         e['flags'] = flags_by_freq[f]
+
+    def _plan_hint(self, a2):
+        """The driver's reg notifier with a user hint the kernel applied (D4, owed: reg_plan_rows): two letters
+        with a plan -> that plan, 00 -> the load-time plan, the country in force -> nothing; nothing either when
+        rtw_regd_user_hint is 0, the plan is EEPROM-enforced (follow 'locked') or there is no plan for the country.
+        A suspended adapter owes the change (follow 'suspended'). The rows change `lag` ethtool reads later (the
+        command thread applies it, rows last)."""
+        p = self.w.get('plan')
+        if p is None:
+            return
+        self.model('reg_plan_rows')
+        if (self.w['files'].get(SYS_MODULE + '/parameters/rtw_regd_user_hint') == '0\n'
+                or p['follow'] == 'locked' or (a2 != '00' and a2 not in p['plans'])):
+            return
+        target = p['load'] if a2 == '00' else (p['plans'][a2], ord(a2[0]) * 256 + ord(a2[1]))
+        if p['follow'] == 'suspended':
+            p['owed'] = target
+            return
+        if target != (p['chplan'], p['country']):
+            p['pending'], p['reads'] = target, 0
 
     def write(self, path, text):
         """A module parameter's store (owed: sysfs_param_write): ENOENT for a file that is not there (never
@@ -567,6 +588,15 @@ class FakeTransport(Transport):
     def ethtool_stats(self, ifname):
         self.ethtool_drvinfo(ifname)
         names, values = list(self.w['ethtool']['names']), list(self.w['ethtool']['values'])
+        p = self.w.get('plan')
+        if p is not None:
+            self.model('reg_plan_rows')
+            if p['pending'] is not None:
+                p['reads'] += 1
+                if p['reads'] >= p['lag']:
+                    (p['chplan'], p['country']), p['pending'] = p['pending'], None
+            names += ['reg_chplan', 'reg_country']
+            values += [p['chplan'], p['country']]
         if self.w.get('live_gauges'):
             self.model('fcsfail_gauges')
             wiphy = self.w['ifaces'][ifname]['wiphy']
@@ -575,6 +605,18 @@ class FakeTransport(Transport):
             values += [int(any(i['fcsfail'] for i in on if not i.get('vif'))),
                        int(any(i['fcsfail'] for i in on if i.get('vif')))]
         return names, values
+
+
+def with_plan_rows(w, chplan, plans, country='', follow='running', user_hint='1', lag=2):
+    """W whose module has the D4 plan rows (owed: reg_plan_rows): ethtool -S reg_chplan and reg_country of the
+    adapter's netdev (country = first letter * 256 + second, 0 for a plan chosen by ID) and the parameter
+    rtw_regd_user_hint. PLANS: {country: plan id} the driver has. FOLLOW:
+    running, suspended (the change is owed until resume) or locked (EEPROM-enforced plan)."""
+    code = ord(country[0]) * 256 + ord(country[1]) if country else 0
+    w['plan'] = {'chplan': chplan, 'country': code, 'load': (chplan, code), 'plans': dict(plans), 'follow': follow,
+                 'lag': lag, 'pending': None, 'reads': 0, 'owed': None}
+    w['files'][SYS_MODULE + '/parameters/rtw_regd_user_hint'] = user_hint + '\n'
+    return w
 
 
 def with_live_gauges(w):

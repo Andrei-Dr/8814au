@@ -108,8 +108,13 @@
     },
     {
       "id": "sysfs_param_write",
-      "models": "a write to /sys/module/8814au/parameters/NAME: ENOENT for no such file, EACCES unless root, then param_set_int/_uint's parse (EINVAL, ERANGE) and the stored value read back",
+      "models": "a write to /sys/module/MODULE/parameters/NAME: ENOENT for no such file, then param_set_int/_uint's parse (EINVAL, ERANGE) and the stored value read back",
       "record": "params.set of a live parameter as root (a change and its restore) and as an unprivileged user, and a value that does not parse (conformance, on a module with rtw_api)"
+    },
+    {
+      "id": "reg_plan_rows",
+      "models": "ethtool -S reg_chplan and reg_country of the adapter's netdev on a module whose reg notifier takes a user's country into its channel plan: they follow an applied hint a few reads later (two letters with a plan: that plan; 00: the load-time plan), or stay when rtw_regd_user_hint is 0, the plan is EEPROM-enforced, there is no plan for the country or the adapter is suspended (owed until resume); plus rtw_regd_user_hint",
+      "record": "on a module with the rows: ethtool -S before and after reg.set to a country, to 00 and to a country with rtw_regd_user_hint 0, with the parameter read beside them"
     }
   ]
 }

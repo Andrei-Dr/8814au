@@ -307,3 +307,134 @@ def test_reg_set_00_brings_back_the_world_domain(monkeypatch):
     r = valid(env)
     assert r['global']['alpha2'] == '00' and r['in_force'] is True and env['changed'] is True
     assert env['previous'] == {'alpha2': 'DE'}
+
+
+# the channel plan rows of a module whose reg notifier takes a user's country into its plan (owed: reg_plan_rows);
+# plan ids here are opaque numbers of the fake's plan table, never asserted as facts of any driver
+PLANS = {'US': 0x76, 'DE': 0x5e}
+LOAD = 0x7f
+
+
+def rows(**kw):
+    return fake.with_plan_rows(fake.world(), LOAD, PLANS, **kw)
+
+
+def test_reg_get_reports_the_plan_in_force_from_the_rows():
+    r = valid(caller(rows())[0].call('reg.get'))
+    assert r['adapters'][0]['plan'] == {'chplan': LOAD, 'country': None}
+    r = valid(caller(rows(country='JP'))[0].call('reg.get'))
+    assert r['adapters'][0]['plan'] == {'chplan': LOAD, 'country': 'JP'}
+
+
+def test_reg_get_without_the_rows_has_no_plan():
+    assert valid(caller()[0].call('reg.get'))['adapters'][0]['plan'] is None
+
+
+def test_reg_set_waits_for_the_rows_then_reads_the_channels(monkeypatch):
+    # the rows change last (after the channels and the power followed), a few reads after the domain moved
+    fast(monkeypatch)
+    w = rows(lag=4)
+    env = caller(w)[0].call('reg.set', {'alpha2': 'US'}, allow=PER)
+    r = valid(env)
+    assert r['in_force'] is True and env['changed'] is True
+    assert r['adapters'][0]['plan'] == {'chplan': PLANS['US'], 'country': 'US'}
+    # the driver followed: no warning about the channel flags or the plan
+    assert env['warnings'] == []
+
+
+def test_reg_set_00_takes_the_plan_back_to_the_load_time_one(monkeypatch):
+    fast(monkeypatch)
+    c, t = caller(rows())
+    assert valid(c.call('reg.set', {'alpha2': 'DE'}, allow=PER))['adapters'][0]['plan']['country'] == 'DE'
+    env = c.call('reg.set', {'alpha2': '00'}, allow=PER)
+    assert valid(env)['adapters'][0]['plan'] == {'chplan': LOAD, 'country': None}
+    assert env['warnings'] == []
+
+
+def plan_warning(env):
+    w = [x for x in env['warnings'] if 'channel plan' in x]
+    assert len(w) == 1, env['warnings']
+    return w[0]
+
+
+def test_reg_set_an_adapter_that_does_not_follow_names_why(monkeypatch):
+    # the wait for the rows is bounded from the moment the domain moved, not by the op's whole timeout
+    from rtl8814au import op_reg
+    c, t = caller(rows(follow='locked'))
+    clock = Clock(monkeypatch, t)
+    t0 = clock.now
+    env = c.call('reg.set', {'alpha2': 'US'}, allow=PER)
+    r = valid(env)
+    assert r['in_force'] is True and env['changed'] is True
+    assert r['adapters'][0]['plan'] == {'chplan': LOAD, 'country': None}
+    assert clock.now - t0 < op_reg.ROWS_WAIT_S + 0.5
+    w = plan_warning(env)
+    assert fake.PHY in w and 'EEPROM' in w and 'no channel plan for US' in w and 'resume' in w
+    assert 'rtw_country_code' not in w  # the load-time warning is for modules without the rows
+
+
+def test_reg_set_with_rtw_regd_user_hint_0_names_it_and_does_not_wait(monkeypatch):
+    # the parameter is read before the hint: at 0 the driver keeps its plan, so there is nothing to wait for
+    c, t = caller(rows(user_hint='0'))
+    clock = Clock(monkeypatch, t)
+    t0 = clock.now
+    env = c.call('reg.set', {'alpha2': 'US'}, allow=PER)
+    w = plan_warning(env)
+    assert 'rtw_regd_user_hint is 0' in w and 'params.set' in w
+    assert clock.now - t0 < 0.5
+
+
+def test_reg_set_on_a_suspended_adapter_names_both_causes(monkeypatch):
+    # the default build has no USB autosuspend (CONFIG_AUTOSUSPEND), so nothing the SDK reads tells a suspended
+    # adapter from one that does not follow: the warning names both
+    c, t = caller(rows(follow='suspended'))
+    Clock(monkeypatch, t)
+    w = plan_warning(c.call('reg.set', {'alpha2': 'US'}, allow=PER))
+    assert 'resume' in w and 'EEPROM' in w
+
+
+def test_reg_set_whose_adapter_goes_away_while_it_waits_keeps_previous(monkeypatch):
+    import errno
+    from rtl8814au.transport import TransportError
+    c, t = caller(rows(lag=50))
+    Clock(monkeypatch, t)
+    real, n = t.ethtool_stats, []
+
+    def gone(ifname):
+        n.append(1)
+        if len(n) > 1:
+            raise TransportError(errno.ENODEV, 'No such device')
+        return real(ifname)
+    monkeypatch.setattr(t, 'ethtool_stats', gone)
+    env = c.call('reg.set', {'alpha2': 'US'}, allow=PER)
+    assert env['ok'] is True, env
+    assert env['previous'] == {'alpha2': '00'} and env['result']['global']['alpha2'] == 'US'
+
+
+def test_reg_set_whose_read_back_fails_after_the_hint_keeps_previous(monkeypatch):
+    import errno
+    from rtl8814au.transport import TransportError
+    c, t = caller(rows(lag=50))
+    Clock(monkeypatch, t)
+    real, n = t.ethtool_stats, []
+
+    def broken(ifname):
+        n.append(1)
+        if len(n) > 1:
+            raise TransportError(errno.EIO, 'Input/output error')
+        return real(ifname)
+    monkeypatch.setattr(t, 'ethtool_stats', broken)
+    env = c.call('reg.set', {'alpha2': 'US'}, allow=PER)
+    r = valid(env)
+    assert env['previous'] == {'alpha2': '00'} and r['global']['alpha2'] == 'US' and r['adapters'] == []
+    assert any('failed' in x and 'reg.get' in x for x in env['warnings'])
+
+
+def test_reg_set_does_not_wait_for_rows_when_the_domain_is_another(monkeypatch):
+    # 98 (an intersection) is no country the driver takes into its plan: no wait for the rows, no plan warning
+    fast(monkeypatch)
+    w = rows()
+    w['reg']['domains']['DE'] = dict(w['reg']['domains']['DE'], NL80211_ATTR_REG_ALPHA2='98')
+    env = caller(w)[0].call('reg.set', {'alpha2': 'DE'}, allow=PER)
+    assert valid(env)['in_force'] is False
+    assert not [x for x in env['warnings'] if 'channel plan' in x]

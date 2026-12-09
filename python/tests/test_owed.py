@@ -27,7 +27,10 @@ PINNED = {'get_interface_by_ifindex', 'get_interface_enodev', 'get_interface_sta
           # iface.set_txpower: a write; recorded only by its conformance case, which needs a module with rtw_api
           'set_wiphy_txpower',
           # params.set: a sysfs write; recorded only by its conformance case, which needs a module with rtw_api
-          'sysfs_param_write'}
+          'sysfs_param_write',
+          # reg.get, reg.set: the channel plan rows of a module with the driver's user-hint change (not on the recorded
+          # module); recorded by the reg.set conformance case on such a module
+          'reg_plan_rows'}
 
 
 def owed():

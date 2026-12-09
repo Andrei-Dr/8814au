@@ -9,16 +9,28 @@ the kernel has them now (the split wiphy dump): this driver re-applies its
 own channel plan to its channels' flags whenever the domain changes, so the
 channels, not the global domain, say what the adapter does.
 """
+import errno
 import time
 
-from .discovery import Live
+from .discovery import Live, sys_module
 from .errors import Rtl8814auError
 from .ops import Result, op
+from .transport import TransportError
 
 # how often reg.set reads the global domain back while the kernel's work applies a hint
 POLL_S = 0.05
 # how long it waits for a hint whose country is in force already (the kernel may change nothing visible)
 SETTLE_S = 1.0
+# how long it waits, from the moment the global domain moved, for an adapter's plan rows to take the country: the
+# driver's command thread applies it a moment after the hint (rows last); a 00 hint brings back the load-time plan,
+# which the rows do not name ahead, so rows that do not move by then may be that plan already
+ROWS_WAIT_S = 2.0
+# the ethtool -S rows of the channel plan in force and its country (first letter * 256 + second, 0 for a plan chosen
+# by id), device scope, written last after a user's country was applied; and the module parameter that lets a
+# user's country select the plan (os_dep/linux/os_intfs.c rtw_regd_user_hint, include/rtw_ethtool_stats.h rows of
+# the driver's user-hint change). A module without them is read as before: no plan, the load-time warning.
+PLAN_ROWS = ('reg_chplan', 'reg_country')
+USER_HINT = 'rtw_regd_user_hint'
 
 
 def _bits(manifest, enum, prefix, value):
@@ -71,9 +83,39 @@ def channels(bands):
     return sorted(out, key=lambda c: c['freq'])
 
 
+def _plan_rows(ctx, live, wiphy):
+    """(RegPlan, the netdev read) of WIPHY's adapter from its ethtool -S rows reg_chplan and reg_country, or
+    (None, None) when no interface of the adapter answers ethtool -S or the module has no such rows (a build
+    without the driver's user-hint change). The rows are device scope: any netdev of the adapter that answers."""
+    for x in sorted((x for x in live.ifaces().values() if x['wiphy'] == wiphy), key=lambda x: x['ifindex']):
+        p = _plan_of(ctx, x['ifname'])
+        if p is not _NO_ETHTOOL:
+            return p, (x['ifname'] if p is not None else None)
+    return None, None
+
+
+_NO_ETHTOOL = object()
+
+
+def _plan_of(ctx, ifname):
+    """IFNAME's RegPlan, None without the rows, _NO_ETHTOOL when IFNAME answers no ethtool -S (a monitor vif)."""
+    try:
+        names, values = ctx.transport.ethtool_stats(ifname)
+    except TransportError as e:
+        if e.errno in (errno.EOPNOTSUPP, errno.ENODEV):
+            return _NO_ETHTOOL
+        raise
+    rows = dict(zip(names, values))
+    if not all(r in rows for r in PLAN_ROWS):
+        return None
+    c = rows[PLAN_ROWS[1]]
+    return {'chplan': rows[PLAN_ROWS[0]], 'country': chr(c >> 8) + chr(c & 0xff) if c else None}
+
+
 def read(ctx, wiphys, live=None):
     """{'global': RegDomain, 'adapters': [RegAdapter]} for WIPHYS (indexes of this driver's wiphys), from one
-    GET_REG dump and the split wiphy dump. LIVE: the Live to read the wiphys from (default ctx.live)."""
+    GET_REG dump, the split wiphy dump and each adapter's plan rows. LIVE: the Live to read the wiphys from
+    (default ctx.live). Returns (that, {wiphy: the netdev its plan rows were read from, or None})."""
     live = live if live is not None else ctx.live
     m = ctx.manifest
     glob = None
@@ -88,17 +130,19 @@ def read(ctx, wiphys, live=None):
         raise Rtl8814auError('kernel', 'GET_REG answered no global regulatory domain',
                              hint='the kernel has not set up its regulatory domain yet; try again')
     adapters = []
+    netdevs = {}
     for idx in wiphys:
         w = live.wiphys().get(idx)
         if w is None:
             ctx.warnings.append('wiphy %d went away while the op ran; it is not in the result' % idx)
             continue
         mine = own.get(idx)
+        plan, netdevs[idx] = _plan_rows(ctx, live, idx)
         adapters.append({'wiphy': idx, 'phy': w.get('NL80211_ATTR_WIPHY_NAME'),
                          'regdomain': domain(m, mine) if mine is not None else None,
                          'self_managed': bool(mine and mine.get('NL80211_ATTR_WIPHY_SELF_MANAGED_REG')),
-                         'channels': channels(live.channels(idx))})
-    return {'global': domain(m, glob), 'adapters': adapters}
+                         'channels': channels(live.channels(idx)), 'plan': plan})
+    return {'global': domain(m, glob), 'adapters': adapters}, netdevs
 
 
 def ours(live):
@@ -108,7 +152,7 @@ def ours(live):
 @op('reg.get')
 def reg_get(ctx, adapter=None):
     wiphys = [ctx.live.adapter(adapter)] if adapter is not None else ours(ctx.live)
-    return read(ctx, wiphys)
+    return read(ctx, wiphys)[0]
 
 
 def _global(ctx):
@@ -121,20 +165,49 @@ def _flags(adapter):
     return [(c['freq'], c['flags']) for c in adapter['channels']]
 
 
+def _followed(now, before, alpha2):
+    """Whether an adapter's plan rows show the hint taken: the country asked; for 00 (the load-time plan, which
+    the rows do not name ahead) rows that moved."""
+    if now is None:
+        return False
+    return now != before if alpha2 == '00' else now['country'] == alpha2
+
+
+def _not_followed(a, alpha2, hint_off):
+    """The warning for adapter A whose plan rows did not take ALPHA2, with the cause the module shows when it shows
+    one (HINT_OFF: its rtw_regd_user_hint read 0 before the hint). Nothing the SDK reads tells a suspended adapter
+    (the change is owed until it resumes) from one that does not follow, so the warning names both."""
+    plan = a['plan'] or {}
+    head = ('%s did not take %s into its channel plan before the op\'s wait ended (its rows read plan %s, country %s)'
+            % (a['phy'], alpha2, plan.get('chplan'), plan.get('country') or 'none: a plan chosen by id'))
+    if hint_off:
+        return head + ': %s is 0, so the driver keeps its plan on a user\'s country; params.set %s 1 lets the next ' \
+            'hint through' % (USER_HINT, USER_HINT)
+    return head + ': its EEPROM enforces its channel plan, or the driver has no channel plan for %s; or the adapter ' \
+        'is suspended, and the driver applies the country when it resumes (reg.get shows the plan in force)' % alpha2
+
+
 @op('reg.set')
 def reg_set(ctx, alpha2):
     """A user regulatory hint (REQ_SET_REG), sent always: the kernel queues it and answers at once
     (regulatory_hint_user), and its regulatory work applies it later, intersects it with a country an AP announced,
     or drops it (__reg_process_hint_user, reg_query_database); a hint whose country is in force already is dropped
     as already set unless an AP's country was intersected (98). So the op reads the global domain back until it
-    differs from the one before or its wait ends, and reports what is in force."""
+    differs from the one before or its wait ends. An adapter whose module reports its channel plan (the rows
+    reg_chplan, reg_country, which the driver writes last, after the channels and the TX power followed a hint) is
+    then read until its rows show the country, so the channels read after are the ones the driver applied."""
     live = ctx.live
     t0 = time.monotonic()
     wiphys = ours(live)
-    before = read(ctx, wiphys)
+    before, netdevs = read(ctx, wiphys)
     cost = time.monotonic() - t0  # what one read-back takes here (the split wiphy dump is the slow part)
     was = before['global']
     previous = {'alpha2': was['alpha2']}
+    plans = dict((a['wiphy'], a['plan']) for a in before['adapters'] if a['plan'] is not None)
+    # read before the hint: at 0 the driver keeps its plan on a user's country, so there is nothing to wait for
+    hint_off = bool(plans) and (ctx.transport.read(sys_module(ctx.manifest) + '/parameters/' + USER_HINT)
+                                or '').strip() == '0'
+    waiting = {} if hint_off else dict(plans)
     ctx.nl80211('NL80211_CMD_REQ_SET_REG', {'NL80211_ATTR_REG_ALPHA2': alpha2})
     if ctx.dry_run:
         return Result(dict(before, requested=alpha2, in_force=was['alpha2'] == alpha2), changed=None,
@@ -146,24 +219,38 @@ def reg_set(ctx, alpha2):
     if was['alpha2'] == alpha2:
         until = min(until, start + SETTLE_S)
     seen = was
+    moved_at = None
     try:
         while True:
             seen = _global(ctx) or seen
             now = time.monotonic()
-            if seen != was or now >= until:
+            if seen != was and moved_at is None:
+                moved_at = now
+            if moved_at is not None:
+                if seen['alpha2'] != alpha2:
+                    break  # another domain (98, a hint from elsewhere): no plan takes it
+                for w in list(waiting):
+                    p = _plan_of(ctx, netdevs[w])
+                    if p is _NO_ETHTOOL or _followed(p, waiting[w], alpha2):
+                        del waiting[w]  # followed, or its netdev went away (the read-back says which)
+                if not waiting or now >= moved_at + ROWS_WAIT_S:
+                    break
+            if now >= until:
                 break
             time.sleep(min(POLL_S, until - now))
         # a fresh Live: the wiphys as the kernel's work left them, not the ones read before the hint
-        after = read(ctx, wiphys, Live(ctx.transport, ctx.manifest))
-    except Rtl8814auError as e:
-        if e.code != 'timeout':
-            raise
+        after = read(ctx, wiphys, Live(ctx.transport, ctx.manifest))[0]
+    except (Rtl8814auError, TransportError) as e:
         # the hint is sent: never lose what was read and `previous` to an error envelope
+        if isinstance(e, Rtl8814auError) and e.code == 'timeout':
+            why = ('the op\'s time ran out before the domain and the adapters\' channels were read back: global is '
+                   'the last domain read (%s), adapters were not read; reg.get shows both, and a larger timeout_ms '
+                   'gives the read-back room' % seen['alpha2'])
+        else:
+            why = ('reading the domain and the adapters back after the hint failed (%s): global is the last domain '
+                   'read (%s), adapters were not read; reg.get shows both' % (e.message, seen['alpha2']))
         return Result({'requested': alpha2, 'in_force': seen['alpha2'] == alpha2, 'global': seen, 'adapters': []},
-                      changed=True if seen != was else None, previous=previous,
-                      warnings=['the op\'s time ran out before the domain and the adapters\' channels were read '
-                                'back: global is the last domain read (%s), adapters were not read; reg.get shows '
-                                'both, and a larger timeout_ms gives the read-back room' % seen['alpha2']])
+                      changed=True if seen != was else None, previous=previous, warnings=[why])
     got = after['global']['alpha2']
     moved = after['global'] != was
     in_force = got == alpha2
@@ -182,13 +269,20 @@ def reg_set(ctx, alpha2):
         warnings.append('the kernel\'s regulatory domain changed to %s, not the %s asked%s; a hint from elsewhere '
                         'at the same time reads the same' % (got, alpha2, ' (98: the country asked intersected with '
                                                              'one an AP announced)' if got == '98' else ''))
-    if moved:
-        old = dict((a['wiphy'], a) for a in before['adapters'])
-        for a in after['adapters']:
-            if a['wiphy'] in old and _flags(a) == _flags(old[a['wiphy']]):
-                warnings.append('the channel flags of %s did not change (only the kernel\'s power limits follow '
-                                'the domain): this driver applies the channel plan of its module parameters '
-                                'rtw_country_code and rtw_channel_plan, which it reads at load (set them with '
-                                'modprobe and reload the module to change them)' % a['phy'])
-    return Result(dict(after, requested=alpha2, in_force=in_force), changed=True if moved else None,
+    old = dict((a['wiphy'], a) for a in before['adapters'])
+    replanned = False
+    for a in after['adapters']:
+        prev = old.get(a['wiphy'])
+        if prev is None:
+            continue
+        if prev['plan'] is not None:
+            replanned = replanned or a['plan'] != prev['plan']
+            if moved and in_force and alpha2 != '00' and not _followed(a['plan'], prev['plan'], alpha2):
+                warnings.append(_not_followed(a, alpha2, hint_off))
+        elif moved and _flags(a) == _flags(prev):
+            warnings.append('the channel flags of %s did not change (only the kernel\'s power limits follow '
+                            'the domain): this driver applies the channel plan of its module parameters '
+                            'rtw_country_code and rtw_channel_plan, which it reads at load (set them with '
+                            'modprobe and reload the module to change them)' % a['phy'])
+    return Result(dict(after, requested=alpha2, in_force=in_force), changed=True if moved or replanned else None,
                   previous=previous, warnings=warnings)
