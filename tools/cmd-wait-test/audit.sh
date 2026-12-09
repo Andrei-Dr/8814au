@@ -28,6 +28,8 @@
 #   7. rtw_mgnt_tx_cmd() is given the caller's frame, which nl80211 frees
 #      once the caller returns: it refuses to queue it without a wait, and
 #      every caller waits or runs it directly.
+#   8. a command the thread ran is freed once, by its callback where the
+#      command code has one (rtw_cmd_callback[]), on every path of it.
 #
 # Environment: ROOT (the driver source tree, default ../..), so that the
 # negative tests can run the audit on scratch trees.
@@ -216,6 +218,25 @@ audit() {
 		bad=1
 	}
 
+	# 8. a callback frees the command it was handed, once, on every path
+	cbs=$(awk '/^struct _cmd_callback\trtw_cmd_callback\[\] = \{$/ { p = 1; next } p && /^\};/ { exit } p' "$root/include/rtw_cmd.h" |
+		sed -nE 's/.*, &?([A-Za-z_][A-Za-z0-9_]*)\},.*/\1/p' | grep -vx NULL | sort -u)
+	[ "$(echo "$cbs" | grep -c .)" -ge 5 ] || {
+		echo "the callbacks of rtw_cmd_callback[] (include/rtw_cmd.h) were not found"
+		bad=1
+	}
+	for f in $cbs; do
+		body "$cmd" "^void $f\\(_adapter[[:space:]]*\\*padapter[[:space:]]*,[[:space:]]*struct cmd_obj \\*pcmd\\)\$" | code | awk '
+			/^\trtw_free_cmd_obj\(pcmd\);$/ || /^\trtw_mfree\(\(unsigned char \*\) pcmd, sizeof\(struct cmd_obj\)\);$/ { f = NR; n++ }
+			/rtw_free_cmd_obj\(|pcmd, sizeof\(struct cmd_obj\)/ { all++ }
+			/^[A-Za-z_][A-Za-z0-9_]*:$/ { l = NR }
+			/(^|[^A-Za-z0-9_])return([^A-Za-z0-9_]|$)/ { r++ }
+			END { exit !(n == 1 && all == 1 && l < f && !r) }' || {
+			echo "rtw_cmd.c: $f() must free the command it is handed once, at its end, on every path"
+			bad=1
+		}
+	done
+
 	return $bad
 }
 
@@ -224,7 +245,7 @@ selftest() {
 	tmp=$here/audit.tmp
 	fail=0 total=0
 	rm -rf "$tmp" && mkdir -p "$tmp" || exit 2
-	(cd "$here/../.." && find core hal os_dep platform -name '*.c' && echo include/rtw_mlme_ext.h) | while read -r f; do
+	(cd "$here/../.." && find core hal os_dep platform -name '*.c' && echo include/rtw_mlme_ext.h && echo include/rtw_cmd.h) | while read -r f; do
 		mkdir -p "$tmp/$(dirname "$f")" && cp "$here/../../$f" "$tmp/$f" || exit 2
 	done || exit 2
 
@@ -283,6 +304,11 @@ selftest() {
 	neg "a management TX may be queued without a wait" $c 's/\tif \(!\(flags & \(RTW_CMDF_DIRECTLY \| RTW_CMDF_WAIT_ACK\)\)\) \{\n\t\trtw_warn_on\(1\);\n\t\treturn _FAIL;\n\t\}\n//'
 	neg "a caller queues a management TX without a wait" os_dep/linux/ioctl_cfg80211.c 's/(tx_ret = rtw_mgnt_tx_cmd\(padapter, tx_ch, no_cck, dump_buf, dump_len, wait_ack, )RTW_CMDF_WAIT_ACK\);/${1}0);/'
 
+	# 8
+	neg "a failed disconnect's callback keeps the command" $c 's/(\t\tset_fwstate\(pmlmepriv, _FW_LINKED\);\n\t\t_exit_critical_bh\(&pmlmepriv->lock, &irqL\);\n)\t\}\n/$1\t\treturn;\n\t}\n/'
+	neg "a callback frees the command twice" $c 's/(\nvoid rtw_survey_cmd_callback\(_adapter\s*\*padapter\s*,\s*struct cmd_obj \*pcmd\)\n\{\n)/$1\tif (!pcmd->res)\n\t\trtw_free_cmd_obj(pcmd);\n/'
+	neg "the callback table is not read" include/rtw_cmd.h 's/^struct _cmd_callback\trtw_cmd_callback\[\] = \{$/struct _cmd_callback\trtw_cmd_callback_[] = {/m'
+
 	rm -rf "$tmp"
 	echo "cmd-wait-test audit: $((total - fail)) of $total negative tests caught"
 	[ "$fail" -eq 0 ]
@@ -295,7 +321,7 @@ fi
 
 ROOT=$(cd "${ROOT:-$here/../..}" && pwd) || exit 2
 if audit "$ROOT"; then
-	echo "cmd-wait-test audit: the 15 waiters wait by rtw_cmd_wait(), a late command is taken back and let go once, and nothing the command thread runs takes RTNL or the wiphy mutex"
+	echo "cmd-wait-test audit: the 15 waiters wait by rtw_cmd_wait(), a late command is taken back and let go once, nothing the command thread runs takes RTNL or the wiphy mutex, and every callback frees its command once"
 else
 	echo "cmd-wait-test audit: FAILED"
 	exit 1
