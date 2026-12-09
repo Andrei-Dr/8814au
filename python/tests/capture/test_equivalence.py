@@ -1,0 +1,283 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
+"""equivalence(): the installed C helper and the Python implementation, asked the same things.
+
+Two halves. The check itself must be able to fail: a helper that lies in any one way is caught, named, and
+the input that caught it can be run again. And the helper that is built here must pass it, over the inputs the
+package makes, the inputs it keeps, and every radiotap header the driver's own builder can emit.
+"""
+import array
+import os
+import sys
+import tempfile
+import types
+import unittest
+
+import withhelper
+from rtl8814au import _capture
+from rtl8814au._capture import _equiv, _impl, _py
+from rtl8814au._capture.frame import PyFrame
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir))     # rtap_oracle is one up
+import rtap_oracle  # noqa: E402
+
+FAST = 'rtl8814au._capture._fast'
+KEYS = ['differences', 'first', 'inputs', 'status', 'verdict']
+
+
+class PyBase(object):
+    __slots__ = ('ts_ns', 'len', 'cap_len', 'data', '_rtap')
+
+
+def twin(**replaced):
+    """A stand-in helper that answers exactly as the Python implementation does, except where replaced."""
+    mod = types.ModuleType(FAST)
+    mod.ABI, mod.VERSION, mod.FrameBase = _impl.ABI, 'twin', PyBase
+    mod.harvest, mod.frames = _py.harvest, _py.frames
+    for name, value in replaced.items():
+        setattr(mod, name, value)
+    return mod
+
+
+def shape_off_by_one(ring, base, block_bytes, table):
+    count = _py.harvest(ring, base, block_bytes, table)
+    for row in range(count):
+        if table[row * _py.WORDS + 6]:
+            table[row * _py.WORDS + 6] += 1
+    return count
+
+
+def one_frame_short(ring, base, block_bytes, start, limit, cls):
+    return _py.frames(ring, base, block_bytes, start, limit, cls)[:-1]
+
+
+def another_reason(ring, base, block_bytes, table):
+    try:
+        return _py.harvest(ring, base, block_bytes, table)
+    except _py.RingCorrupt as error:
+        raise _py.RingCorrupt('chain' if error.reason != 'chain' else 'block_len', 'said otherwise') from None
+
+
+def another_sentence(ring, base, block_bytes, start, limit, cls):
+    try:
+        return _py.frames(ring, base, block_bytes, start, limit, cls)
+    except _py.RingCorrupt as error:
+        raise _py.RingCorrupt(error.reason, 'the same reason in other words') from None
+
+
+def never_refuses(ring, base, block_bytes, table):
+    try:
+        return _py.harvest(ring, base, block_bytes, table)
+    except _py.RingCorrupt:
+        return 0
+
+
+def a_view_for_the_bytes(ring, base, block_bytes, start, limit, cls):
+    made = _py.frames(ring, base, block_bytes, start, limit, cls)
+    for frame in made:
+        frame.data = bytearray(frame.data)
+    return made
+
+
+def the_wrong_class(ring, base, block_bytes, start, limit, cls):
+    made = _py.frames(ring, base, block_bytes, start, limit, PyBase)
+    return made
+
+
+def a_second_late(ring, base, block_bytes, start, limit, cls):
+    made = _py.frames(ring, base, block_bytes, start, limit, cls)
+    for frame in made[:1]:
+        frame.ts_ns += 1
+    return made
+
+
+def blows_up(*args):
+    raise RuntimeError('the helper fell over')
+
+
+def rows_not_written(ring, base, block_bytes, table):
+    scratch = array.array('I', bytes(table))
+    try:
+        count = _py.harvest(ring, base, block_bytes, scratch)
+    except _py.RingCorrupt:
+        raise                                   # the rows of the good frames before it stay unwritten
+    table[:] = scratch
+    return count
+
+
+LIARS = {'shape off by one': dict(harvest=shape_off_by_one), 'one frame short': dict(frames=one_frame_short),
+         'another reason': dict(harvest=another_reason), 'another sentence': dict(frames=another_sentence),
+         'never refuses': dict(harvest=never_refuses), 'bytes that are a bytearray': dict(frames=a_view_for_the_bytes),
+         'frames of the wrong class': dict(frames=the_wrong_class), 'a time off by one': dict(frames=a_second_late),
+         'harvest raises': dict(harvest=blows_up), 'frames raises': dict(frames=blows_up),
+         'rows before a refusal missing': dict(harvest=rows_not_written)}
+
+
+class Installed(unittest.TestCase):
+    """equivalence() over stand-in helpers put where the real one is looked for."""
+
+    def setUp(self):
+        self.env = os.environ.pop('RTL8814AU_FORCE_PY', None)
+        self.mod = sys.modules.pop(FAST, None)
+        self.attr = _capture.__dict__.pop('_fast', None)
+        _impl.forget()
+
+    def tearDown(self):
+        os.environ.pop('RTL8814AU_FORCE_PY', None)
+        if self.env is not None:
+            os.environ['RTL8814AU_FORCE_PY'] = self.env
+        sys.modules.pop(FAST, None)
+        _capture.__dict__.pop('_fast', None)
+        if self.mod is not None:
+            sys.modules[FAST] = self.mod
+        if self.attr is not None:
+            _capture._fast = self.attr
+        _impl.forget()
+
+    def install(self, mod):
+        sys.modules[FAST] = mod         # None makes "from . import _fast" raise ImportError
+        _impl.forget()
+
+    def test_without_a_helper_there_is_nothing_to_compare_and_that_passes(self):
+        self.install(None)
+        self.assertEqual(_capture.equivalence(), {
+            'status': 'absent', 'inputs': 0, 'differences': 0, 'first': None,
+            'verdict': 'c_extension absent: nothing to compare'})
+
+    def test_a_helper_that_answers_as_python_does_passes(self):
+        self.install(twin())
+        result = _capture.equivalence()
+        self.assertEqual(sorted(result), KEYS)
+        self.assertEqual((result['status'], result['differences'], result['first']), ('pass', 0, None))
+        self.assertGreaterEqual(result['inputs'], _equiv.ROUNDS)
+        self.assertIn('agree on %d inputs' % result['inputs'], result['verdict'])
+
+    def test_every_way_of_lying_is_caught_and_its_first_input_runs_again(self):
+        for name, replaced in LIARS.items():
+            liar = twin(**replaced)
+            self.install(liar)
+            result = _capture.equivalence()
+            self.assertEqual(sorted(result), KEYS, name)
+            self.assertEqual(result['status'], 'fail', name)
+            self.assertGreater(result['differences'], 0, name)
+            self.assertLessEqual(result['differences'], result['inputs'], name)
+            self.assertRegex(result['verdict'], r'^capture broken: the C and Python parsers disagree on %d inputs '
+                             r'\(first: (kept )?input \d+\)$' % result['differences'], name)
+            # "first" is a line for equiv_inputs.txt: it holds the input whole
+            case = _equiv.parse(result['first'])
+            self.assertEqual(_equiv.line_of(case), result['first'], name)
+            self.assertTrue(_equiv.differs(liar, case), name)
+            self.assertFalse(_equiv.differs(twin(), case), name)
+
+    def test_the_answer_is_about_what_is_installed_not_about_what_is_switched_off(self):
+        self.install(twin(frames=one_frame_short))
+        os.environ['RTL8814AU_FORCE_PY'] = '1'
+        self.assertEqual(_capture.equivalence()['status'], 'fail')
+        self.install(twin())
+        self.assertEqual(_capture.equivalence()['status'], 'pass')
+
+    def test_it_never_raises_whatever_the_helper_is(self):
+        broken = twin()
+        del broken.frames, broken.FrameBase         # then it does not do the harvest job at all
+        for mod in (broken, twin(harvest=None), twin(frames=5), twin(FrameBase=int)):
+            self.install(mod)
+            result = _capture.equivalence()
+            self.assertEqual(result['status'], 'fail', result)
+            self.assertTrue(result['verdict'].startswith('capture broken: '), result['verdict'])
+
+    def test_a_helper_with_a_job_this_version_cannot_compare_is_not_vouched_for(self):
+        self.install(twin(apply=lambda *a: None))
+        result = _capture.equivalence()
+        self.assertEqual((result['status'], result['inputs']), ('fail', 0))
+        self.assertIn('parser', result['verdict'])
+
+    def test_the_number_of_inputs_can_be_asked_for(self):
+        self.install(twin())
+        self.assertEqual(_capture.equivalence(rounds=50)['inputs'], 50 + len(list(_equiv.kept())))
+        os.environ['RTL8814AU_EQUIV_N'] = '70'
+        self.addCleanup(os.environ.pop, 'RTL8814AU_EQUIV_N', None)
+        self.assertEqual(_capture.equivalence()['inputs'], 70 + len(list(_equiv.kept())))
+
+    def test_a_kept_input_is_run_and_named(self):
+        liar = twin(frames=one_frame_short)
+        case = next(case for _, case in _equiv.corpus(200) if _equiv.differs(liar, case))
+        path = os.path.join(self.enterContext(tempfile.TemporaryDirectory()), 'kept.txt')
+        with open(path, 'w', encoding='ascii') as f:
+            f.write('# a comment\n\n%s\n' % _equiv.line_of(case))
+        self.assertEqual(list(_equiv.kept(path)), [('kept input 3', case)])
+        self.assertEqual(_equiv.compare(liar, _equiv.kept(path)), (1, 1, ('kept input 3', _equiv.line_of(case))))
+
+
+class Inputs(unittest.TestCase):
+    """The inputs must keep reaching everything the two sides can say: a corpus that was all refusals, or
+    had none, would compare nothing."""
+
+    def test_the_same_inputs_everywhere(self):
+        first = [_equiv.line_of(case) for _, case in _equiv.corpus(40)]
+        self.assertEqual([_equiv.line_of(case) for _, case in _equiv.corpus(40)], first)
+        self.assertEqual(len(set(first)), 40)
+        self.assertNotEqual([_equiv.line_of(case) for _, case in _equiv.corpus(40, seed=1)], first)
+
+    def test_they_reach_every_answer(self):
+        harvests, frame_answers, windows = {}, {}, set()
+        for _, case in _equiv.corpus(_equiv.ROUNDS):
+            (answer, _), framed = _equiv.answers(None, case)
+            kind = answer[:2] if isinstance(answer, tuple) else 'read'
+            harvests[kind] = harvests.get(kind, 0) + 1
+            kind = framed[:2] if isinstance(framed, tuple) else 'made'
+            frame_answers[kind] = frame_answers.get(kind, 0) + 1
+            if isinstance(framed, list):
+                windows.add(min(len(framed), 3))
+        reasons = ('block_len', 'first_offset', 'chain', 'frame_header', 'frame_data', 'frame_lengths')
+        for reason in reasons:
+            self.assertGreaterEqual(harvests.get(('RingCorrupt', reason), 0), 10, (reason, harvests))
+            self.assertGreaterEqual(frame_answers.get(('RingCorrupt', reason), 0), 10, (reason, frame_answers))
+        self.assertGreaterEqual(harvests.get(('ValueError', None), 0), 10, harvests)
+        self.assertGreaterEqual(harvests['read'], _equiv.ROUNDS // 5, harvests)
+        self.assertGreaterEqual(frame_answers['made'], _equiv.ROUNDS // 5, frame_answers)
+        self.assertEqual(windows, {0, 1, 2, 3})
+        self.assertEqual(set(harvests) | set(frame_answers),
+                         set(('RingCorrupt', r) for r in reasons) | {('ValueError', None), 'read', 'made'})
+
+    def test_a_block_as_the_test_kernel_lays_it(self):
+        import fakekernel
+        frames = [(b'\x00\x00\x12\x00' + bytes(14), 40, 7, 9), (b'', 3, 8, 1)]
+        ours, theirs = bytearray(4096), bytearray(4096)
+        self.assertEqual(_equiv.lay_block(ours, 0, frames, 82), fakekernel.write_block(theirs, 0, frames, tp_mac=82))
+        self.assertEqual(ours, theirs)
+
+    def test_blocks_of_payloads_hold_each_payload_once_in_order(self):
+        payloads = [bytes([i % 256]) * (i % 90) for i in range(300)]
+        got = []
+        for case in _equiv.blocks_of(payloads, block_bytes=1024):
+            ring, base, block_bytes, start, limit, rows = case
+            got += [frame.data for frame in _py.frames(ring, base, block_bytes, start, limit, PyFrame)]
+        self.assertEqual(got, payloads)
+
+
+class TheHelperBuiltHere(unittest.TestCase):
+    def setUp(self):
+        self.fast = withhelper.helper(self)
+
+    def test_it_passes_the_packages_own_check(self):
+        result = _capture.equivalence()
+        self.assertEqual((result['status'], result['differences']), ('pass', 0), result['verdict'])
+        self.assertGreaterEqual(result['inputs'], _equiv.ROUNDS)
+
+    def test_it_agrees_on_every_header_the_drivers_builder_emits(self):
+        headers = [header for header, _ in rtap_oracle.vectors()]
+        self.assertEqual(len(headers), rtap_oracle.LINES)
+        # whole, as a frame with a body behind it, and cut inside the header
+        payloads = headers + [h + bytes(24) for h in headers[::7]] + [h[:len(h) - 1 - i % 9] for i, h in enumerate(headers[::5])]
+        inputs, differences, first = _equiv.compare(self.fast, (('header block', case) for case in _equiv.blocks_of(payloads)))
+        self.assertEqual((differences, first), (0, None))
+        self.assertGreater(inputs, 500)
+
+    def test_more_inputs_than_a_box_runs(self):
+        rounds = int(os.environ.get('RTL8814AU_FUZZ_N', '20000'))
+        inputs, differences, first = _equiv.compare(self.fast, _equiv.corpus(rounds, seed=20261209))
+        self.assertEqual((inputs, differences, first), (rounds, 0, None))
+
+
+if __name__ == '__main__':
+    unittest.main()

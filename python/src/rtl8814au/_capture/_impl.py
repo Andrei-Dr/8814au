@@ -92,20 +92,26 @@ def record_writer():
     return _py.write_records
 
 
-def equivalence():
+def equivalence(rounds=None):
     """Do the installed C helper and the pure-Python implementation agree on this box?
 
-    What a conformance run prints before it trusts a capture. Returns {status, inputs, differences, first,
-    verdict}: status is absent (no helper is installed: nothing to compare, and that passes), pass, or fail;
-    verdict is the line to print. It never raises, opens no socket and needs no privilege. It asks about the
-    helper that is installed, so RTL8814AU_FORCE_PY does not change the answer."""
-    if _installed() is None:
+    What a conformance run prints before it trusts a capture. Both are put through the same inputs (ring
+    blocks, sound and damaged, made from a fixed seed: _equiv says how; rounds is how many, 2000 unless
+    RTL8814AU_EQUIV_N says otherwise) and must give the same tables, the same frames and the same refusals.
+    Returns {status, inputs, differences, first, verdict}: status is absent (no helper is installed: nothing
+    to compare, and that passes), pass, or fail; first is the first input that differed, as a line that can
+    be run again (_equiv.parse); verdict is the line to print. It never raises, opens no socket and needs no
+    privilege. It asks about the helper that is installed, so RTL8814AU_FORCE_PY does not change the answer."""
+    mod = _installed()
+    if mod is None:
         return {'status': 'absent', 'inputs': 0, 'differences': 0, 'first': None,
                 'verdict': 'c_extension absent: nothing to compare'}
-    # The comparison lands with the helper it compares. Until then an installed helper is not vouched for.
-    return {'status': 'fail', 'inputs': 0, 'differences': 0, 'first': None,
-            'verdict': 'capture broken: a C helper is installed and this version of the SDK cannot compare '
-                       'it with the Python implementation'}
+    from . import _equiv
+    jobs = []
+    for job, _ in _JOBS:
+        if _does(mod, job):
+            jobs.append(job)
+    return _equiv.run(mod, jobs, rounds)
 
 
 def engine_info():

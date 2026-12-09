@@ -156,25 +156,6 @@ class EngineInfo(unittest.TestCase):
         _capture.engine_info()
         self.assertEqual(set(sys.modules) - before, set())
 
-    # equivalence(): the check a conformance run makes on the box, "do the helper and pure Python agree"
-
-    def test_without_a_helper_there_is_nothing_to_compare_and_that_passes(self):
-        self.block()
-        self.assertEqual(_capture.equivalence(), {
-            'status': 'absent', 'inputs': 0, 'differences': 0, 'first': None,
-            'verdict': 'c_extension absent: nothing to compare'})
-
-    def test_a_helper_that_cannot_be_checked_is_not_vouched_for(self):
-        # Until the comparison exists for a job, an installed helper is not called equivalent: also when
-        # RTL8814AU_FORCE_PY=1 has switched it off, because the question is about what is installed.
-        for force in (None, '1'):
-            self.install(fake_helper())
-            if force:
-                os.environ['RTL8814AU_FORCE_PY'] = force
-            result = _capture.equivalence()
-            self.assertEqual((result['status'], result['inputs']), ('fail', 0))
-            self.assertTrue(result['verdict'].startswith('capture broken: '), result['verdict'])
-
 
 if __name__ == '__main__':
     unittest.main()
