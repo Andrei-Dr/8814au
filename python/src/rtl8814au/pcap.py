@@ -16,11 +16,18 @@ caller knows, which module captured it: the interface block's description carrie
 
 A capture writes its records straight from the kernel's ring (rtl8814au._capture); the layouts it uses are the
 ones defined here.
+
+read() and parse() go the other way: a pcap file in either byte order with microsecond or nanosecond
+timestamps, or a pcapng file, back to its frames (rtl8814au._capture.frame.Frame objects: ts_ns, len, cap_len,
+data, and the radiotap fields when asked). A file the SDK wrote reads back to what the writers above take, so
+it can be written again to the same bytes.
 """
 import struct
 
-__all__ = ['LINKTYPE_RADIOTAP', 'SNAP_ALL', 'FORMATS', 'pcap_header', 'pcap_record', 'pcapng_header',
-           'pcapng_record', 'describe', 'parse_description']
+from .errors import CaptureError
+
+__all__ = ['LINKTYPE_RADIOTAP', 'SNAP_ALL', 'FORMATS', 'OTHER_LINKTYPE_CODE', 'pcap_header', 'pcap_record',
+           'pcapng_header', 'pcapng_record', 'describe', 'parse_description', 'read', 'parse', 'FileRead']
 
 LINKTYPE_RADIOTAP = 127                 # LINKTYPE_IEEE802_11_RADIOTAP
 SNAP_ALL = 262144                       # the snap length of a file whose frames are not cut (tcpdump's default)
@@ -128,3 +135,234 @@ def pcapng_record(ts_ns, wire_len, data):
     total = PACKET_OVERHEAD + cap + pad
     return (PACKET.pack(PACKET_BLOCK, total, 0, ts_ns >> 32, ts_ns & 0xffffffff, cap, wire_len) + bytes(data)
             + bytes(pad) + _U32.pack(total))
+
+
+# ---- reading ----
+
+# The error code of a file whose link type is not radiotap. A file says nothing about the adapter or the host,
+# so it is not a capability that is missing: the file is the wrong argument.
+OTHER_LINKTYPE_CODE = 'invalid_argument'
+_PCAP_MAGIC_US = 0xa1b2c3d4             # timestamps in seconds and microseconds
+_LINKTYPE_MASK = 0xffff                 # pcap: the link type is the low 16 bits; the bits above say FCS lengths,
+#                                         which a reader here takes from the radiotap flags only
+
+
+class FileRead(object):
+    """What read() and parse() found in a capture file.
+
+    path        the file's path (None for parse())
+    format      "pcap" or "pcapng"
+    linktype    the file's link type (127, unless the file was reported rather than refused)
+    snaplen     the snap length the file states (of its first interface, for pcapng)
+    frames      the frames, in file order: Frame objects whose len is the record's original length and
+                cap_len its stored length, uncorrected
+    ended       end_of_file, file_truncated (a record runs past the end: the frames before it are here) or
+                other_linktype (on_other_linktype="report": no frame is returned)
+    about       pcapng only: userappl (the writing application), if_name, if_description, info (the
+                description as describe() wrote it, else None) and filter; None where the file says nothing
+    """
+    __slots__ = ('path', 'format', 'linktype', 'snaplen', 'frames', 'ended', 'about')
+
+    def __init__(self, format, linktype, snaplen, frames, ended, about):
+        self.path = None
+        self.format = format
+        self.linktype = linktype
+        self.snaplen = snaplen
+        self.frames = frames
+        self.ended = ended
+        self.about = about
+
+    def __repr__(self):
+        return '<FileRead %s %s link type %s, %d frames, %s>' % (self.path, self.format, self.linktype,
+                                                               len(self.frames), self.ended)
+
+
+def _refuse(text):
+    return CaptureError('invalid_argument', 'not a capture file this SDK reads: %s' % text)
+
+
+def _frame(cls, ts_ns, wire_len, data):
+    frame = cls()
+    frame.ts_ns = ts_ns
+    frame.len = wire_len
+    frame.cap_len = len(data)
+    frame.data = data
+    return frame
+
+
+def _other(linktype, on_other_linktype):
+    if on_other_linktype == 'report':
+        return True
+    raise CaptureError(OTHER_LINKTYPE_CODE, 'the file has link type %d (not radiotap); this SDK reads radiotap '
+                       'captures (link type %d) only' % (linktype, LINKTYPE_RADIOTAP),
+                       hint='pass on_other_linktype="report" to learn the link type without an error')
+
+
+def _read_pcap(data, on_other_linktype, cls):
+    for order in '<>':
+        magic = struct.unpack_from(order + 'I', data)[0]
+        if magic in (_PCAP_MAGIC_NS, _PCAP_MAGIC_US):
+            break
+    else:
+        raise _refuse('it starts with %s' % bytes(data[:4]).hex())
+    if len(data) < _PCAP_FILE.size:
+        raise _refuse('the file ends inside its %d-byte header' % _PCAP_FILE.size)
+    snaplen, linktype = struct.unpack_from(order + 'II', data, 16)
+    linktype &= _LINKTYPE_MASK
+    if linktype != LINKTYPE_RADIOTAP and _other(linktype, on_other_linktype):
+        return FileRead('pcap', linktype, snaplen, [], 'other_linktype', {})
+    per = 1 if magic == _PCAP_MAGIC_NS else 1000
+    record = struct.Struct(order + 'IIII')
+    frames, at, end = [], _PCAP_FILE.size, len(data)
+    while at < end:
+        if at + record.size > end:
+            return FileRead('pcap', linktype, snaplen, frames, 'file_truncated', {})
+        sec, frac, incl, orig = record.unpack_from(data, at)
+        at += record.size
+        if at + incl > end:
+            return FileRead('pcap', linktype, snaplen, frames, 'file_truncated', {})
+        frames.append(_frame(cls, sec * 1000000000 + frac * per, orig, bytes(data[at:at + incl])))
+        at += incl
+    return FileRead('pcap', linktype, snaplen, frames, 'end_of_file', {})
+
+
+def _ns(ticks, tsresol):
+    """Nanoseconds of a pcapng timestamp in the units if_tsresol gives: 10^-n, or 2^-n with the top bit set."""
+    if tsresol & 0x80:
+        return (ticks * 1000000000) >> (tsresol & 0x7f)
+    if tsresol <= 9:
+        return ticks * 10 ** (9 - tsresol)
+    return ticks // 10 ** (tsresol - 9)
+
+
+def _parse_options(body, order):
+    out, at = {}, 0
+    head = struct.Struct(order + 'HH')
+    while at + head.size <= len(body):
+        code, size = head.unpack_from(body, at)
+        at += head.size
+        if code == _OPT_END:
+            break
+        out.setdefault(code, bytes(body[at:at + size]))
+        at += size + (-size % 4)
+    return out
+
+
+def _text(value):
+    return None if value is None else value.decode('utf-8', 'replace')
+
+
+def _about(about, opts):
+    """What the first interface block says, in the terms pcapng_header() takes."""
+    description = _text(opts.get(_IF_DESCRIPTION))
+    info = None
+    if description is not None:
+        try:
+            info = parse_description(description)
+            if describe(info) != description:
+                info = None
+        except ValueError:
+            info = None
+    filter = opts.get(_IF_FILTER)
+    about.update(if_name=_text(opts.get(_IF_NAME)), if_description=description, info=info,
+                 filter=_text(filter[1:]) if filter and filter[:1] == b'\x00' else None)
+
+
+def _read_pcapng(data, on_other_linktype, cls):
+    order = None
+    interfaces = []                     # per interface of the current section: its if_tsresol
+    linktype = snaplen = None
+    about = {'userappl': None, 'if_name': None, 'if_description': None, 'info': None, 'filter': None}
+    frames, at, end = [], 0, len(data)
+    while at < end:
+        if at + 12 > end:
+            return FileRead('pcapng', linktype, snaplen, frames, 'file_truncated', about)
+        if bytes(data[at:at + 4]) == b'\x0a\x0d\x0d\x0a':
+            # a section header says the byte order of everything up to the next one
+            for order in '<>':
+                if struct.unpack_from(order + 'I', data, at + 8)[0] == _BYTE_ORDER:
+                    break
+            else:
+                raise _refuse('the section header at %d has no byte-order mark' % at)
+            interfaces = []
+        elif order is None:
+            raise _refuse('it starts with %s' % bytes(data[:4]).hex())
+        kind, total = struct.unpack_from(order + 'II', data, at)
+        if total < 12 or total % 4:
+            raise _refuse('a block of %d bytes at %d' % (total, at))
+        if at + total > end:
+            return FileRead('pcapng', linktype, snaplen, frames, 'file_truncated', about)
+        if struct.unpack_from(order + 'I', data, at + total - 4)[0] != total:
+            raise _refuse('the two lengths of the block at %d differ' % at)
+        body = data[at + 8:at + total - 4]
+        if kind == _SECTION:
+            if len(body) < _SECTION_BODY.size:
+                raise _refuse('a section header of %d bytes at %d' % (total, at))
+            if about['userappl'] is None:
+                about['userappl'] = _text(_parse_options(body[_SECTION_BODY.size:], order).get(_SHB_USERAPPL))
+        elif kind == _INTERFACE:
+            if len(body) < _INTERFACE_BODY.size:
+                raise _refuse('an interface block of %d bytes at %d' % (total, at))
+            its_type, _, its_snaplen = struct.unpack_from(order + 'HHI', body)
+            if its_type != LINKTYPE_RADIOTAP and _other(its_type, on_other_linktype):
+                return FileRead('pcapng', its_type, its_snaplen, [], 'other_linktype', about)
+            opts = _parse_options(body[_INTERFACE_BODY.size:], order)
+            if linktype is None:
+                linktype, snaplen = its_type, its_snaplen
+                _about(about, opts)
+            interfaces.append((opts.get(_IF_TSRESOL) or b'\x06')[0])            # 10^-6 unless it says
+        elif kind == PACKET_BLOCK:
+            if len(body) < 20:
+                raise _refuse('a packet block of %d bytes at %d' % (total, at))
+            ifid, high, low, cap, orig = struct.unpack_from(order + 'IIIII', body)
+            if ifid >= len(interfaces):
+                raise _refuse('the packet block at %d names interface %d, and the section describes %d'
+                              % (at, ifid, len(interfaces)))
+            if 20 + cap > len(body):
+                raise _refuse('the packet block at %d stores %d bytes in a body of %d' % (at, cap, len(body)))
+            frames.append(_frame(cls, _ns(high << 32 | low, interfaces[ifid]), orig, bytes(body[20:20 + cap])))
+        # every other block (name resolution, interface statistics, simple packets, custom) is stepped over
+        at += total
+    if order is None:
+        raise _refuse('the file is empty')
+    return FileRead('pcapng', linktype, snaplen, frames, 'end_of_file', about)
+
+
+def parse(data, on_other_linktype='refuse'):
+    """The frames of a capture file's bytes (see FileRead).
+
+    The link type must be radiotap (127). Any other is refused with CaptureError(OTHER_LINKTYPE_CODE), or with
+    on_other_linktype="report" returns no frame and names it, so that a file without radiotap headers never
+    reads as frames with empty radiotap fields. Records are stepped by their stored length only; a record that
+    runs past the end ends the walk (ended "file_truncated"). A file that is no capture file, or whose blocks
+    contradict each other, is refused with CaptureError("invalid_argument")."""
+    if on_other_linktype not in ('refuse', 'report'):
+        raise CaptureError('invalid_argument', 'on_other_linktype must be "refuse" or "report", not %r'
+                           % (on_other_linktype,))
+    from ._capture.frame import PyFrame
+    view = memoryview(data)
+    try:
+        if len(view) < 4:
+            raise _refuse('it has %d bytes' % len(view))
+        if bytes(view[:4]) == b'\x0a\x0d\x0d\x0a':
+            return _read_pcapng(view, on_other_linktype, PyFrame)
+        return _read_pcap(view, on_other_linktype, PyFrame)
+    finally:
+        view.release()
+
+
+def read(path, on_other_linktype='refuse'):
+    """The frames of the capture file at path: parse() of its bytes, with .path set."""
+    try:
+        with open(path, 'rb') as f:
+            data = f.read()
+    except OSError as error:
+        text = error.strerror or str(error)
+        if isinstance(error, PermissionError):
+            raise CaptureError('permission', 'cannot read %s: %s' % (path, text), errno=error.errno) from None
+        if isinstance(error, (FileNotFoundError, IsADirectoryError, NotADirectoryError)):
+            raise CaptureError('invalid_argument', 'cannot read %s: %s' % (path, text), errno=error.errno) from None
+        raise CaptureError('kernel', 'cannot read %s: %s' % (path, text), errno=error.errno) from None
+    got = parse(data, on_other_linktype)
+    got.path = path
+    return got
