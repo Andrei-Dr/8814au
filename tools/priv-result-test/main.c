@@ -237,6 +237,32 @@ static int rtw_atoi(u8 *s) { return atoi((const char *)s); }
 static u8 key_2char2num(u8 hch, u8 lch) { return (u8)(hch ^ lch); }
 static void set_channel_bwmode(_adapter *a, u8 ch, u8 offset, u8 bw) { (void)a; (void)ch; (void)offset; (void)bw; }
 
+/*
+ * The subcommands of rtw_priv_set() and rtw_priv_get() above MP_NULL, with
+ * the options that build them: WoWLAN (CONFIG_WOWLAN, CONFIG_AP_WOWLAN) and
+ * the indirect SDIO access (CONFIG_SDIO_INDIRECT_ACCESS, an SDIO-only
+ * option no build of this USB driver sets), handed on to stubs.
+ */
+#define CONFIG_WOWLAN
+#define CONFIG_AP_WOWLAN
+#define CONFIG_SDIO_INDIRECT_ACCESS
+enum { MP_WOW_ENABLE = MP_NULL + 4, MP_WOW_SET_PATTERN, MP_AP_WOW_ENABLE, MP_SD_IREAD, MP_SD_IWRITE };
+P2P_STUB(rtw_wowlan_ctrl)
+P2P_STUB(rtw_wowlan_set_pattern)
+P2P_STUB(rtw_ap_wowlan_ctrl)
+static int rtw_mp_sd_iread(struct net_device *dev, struct iw_request_info *info, struct iw_point *wrqu, char *extra)
+{
+	(void)dev; (void)info; (void)wrqu; (void)extra;
+	t_sub_calls++;
+	return t_sub_ret;
+}
+static int rtw_mp_sd_iwrite(struct net_device *dev, struct iw_request_info *info, struct iw_point *wrqu, char *extra)
+{
+	(void)dev; (void)info; (void)wrqu; (void)extra;
+	t_sub_calls++;
+	return t_sub_ret;
+}
+
 #ifdef CONFIG_MP_INCLUDED
 static int t_mp_ret;
 static unsigned int t_mp_calls;
@@ -458,11 +484,11 @@ static void test_rtw_test(void)
 	dev_reset();
 	CHECK(run_test("h2c,1,2") == 0);
 	CHECK(run_test("other") == 0);
-	/* the parameter errors free the block too */
-	CHECK(run_test("") != 0);
-	CHECK(run_test(",") != 0);
-	CHECK(run_test("h2c") != 0);
-	CHECK(run_test("h2c,") != 0);
+	/* a parameter error is an invalid request, and frees the block too */
+	CHECK(run_test("") == -EINVAL);
+	CHECK(run_test(",") == -EINVAL);
+	CHECK(run_test("h2c") == -EINVAL);
+	CHECK(run_test("h2c,") == -EINVAL);
 }
 
 static int priv(int set, u16 subcmd)
@@ -498,6 +524,24 @@ static void test_priv(void)
 #endif
 		/* a command no build here knows */
 		CHECK(priv(set, MP_NULL + 50) == -EIO);
+	}
+
+	/* the WoWLAN and indirect SDIO subcommands: what they were handed on to answers */
+	{
+		static const struct { int set; u16 subcmd; } sub[] = {
+			{ 1, MP_WOW_ENABLE }, { 1, MP_WOW_SET_PATTERN }, { 1, MP_AP_WOW_ENABLE },
+			{ 0, MP_SD_IREAD }, { 0, MP_SD_IWRITE },
+		};
+		unsigned int i;
+
+		for (i = 0; i < sizeof(sub) / sizeof(sub[0]); i++) {
+			t_sub_calls = 0;
+			t_sub_ret = -EINVAL;
+			CHECK(priv(sub[i].set, sub[i].subcmd) == -EINVAL);
+			t_sub_ret = 0;
+			CHECK(priv(sub[i].set, sub[i].subcmd) == 0);
+			CHECK(t_sub_calls == 2);
+		}
 	}
 	ndev.priv.bup = 0;
 	CHECK(priv(1, 0) == -ENETDOWN && priv(0, 0) == -ENETDOWN);

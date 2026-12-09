@@ -61,7 +61,7 @@ mutant "p2p_set: invite's answer dropped" \
 mutant "test: a parameter error frees the block one byte short" \
 	's/(\t\trtw_mfree\(pbuf, len) \+ 1\);(\n\t\tRTW_INFO\("%s: parameter error\(level 1\)!)/$1);$2/'
 mutant "test: the h2c parameter error frees the block one byte short" \
-	's/(\t\t\trtw_mfree\(pbuf, len) \+ 1\);(\n\t\t\tRTW_INFO\("%s: parameter error\(level 2\)!\\n", __func__\);\n\t\t\treturn -EFAULT;\n\t\t\}\n\n\t\tret = rtw_test_h2c_cmd)/$1);$2/'
+	's/(\t\t\trtw_mfree\(pbuf, len) \+ 1\);(\n\t\t\tRTW_INFO\("%s: parameter error\(level 2\)!\\n", __func__\);\n\t\t\treturn -EINVAL;\n\t\t\}\n\n\t\tret = rtw_test_h2c_cmd)/$1);$2/'
 mutant "test: the end frees the block one byte short" \
 	's/free_buf:\n\trtw_mfree\(pbuf, len \+ 1\);/free_buf:\n\trtw_mfree(pbuf, len);/'
 mutant "p2p_set: enable's answer dropped" \
@@ -102,6 +102,20 @@ mutant "profilefound: a full table taken as success" \
 	's/\t\t\t\tret = -ENOSPC;/\t\t\t\tret = 0;/'
 mutant "profilefound: P2P off taken as success" \
 	's/\t\} else \{\n\t\tret = -ENETDOWN;\n\t\}\n/\t}\n/'
+mutant "priv_set: WoWLAN enable's answer dropped" \
+	's/\t\treturn rtw_wowlan_ctrl\(dev, info, wdata, extra\);/\t\trtw_wowlan_ctrl(dev, info, wdata, extra);\n\t\tbreak;/'
+mutant "priv_set: the WoWLAN pattern's answer dropped" \
+	's/\t\treturn rtw_wowlan_set_pattern\(dev, info, wdata, extra\);/\t\trtw_wowlan_set_pattern(dev, info, wdata, extra);\n\t\tbreak;/'
+mutant "priv_set: AP WoWLAN's answer dropped" \
+	's/\t\treturn rtw_ap_wowlan_ctrl\(dev, info, wdata, extra\);/\t\trtw_ap_wowlan_ctrl(dev, info, wdata, extra);\n\t\tbreak;/'
+mutant "priv_get: the indirect SDIO read's answer dropped" \
+	's/\t\t\t\treturn rtw_mp_sd_iread\(dev, info, wrqu, extra\);/\t\t\t\trtw_mp_sd_iread(dev, info, wrqu, extra);\n\t\t\t\tbreak;/'
+mutant "priv_get: the indirect SDIO write's answer dropped" \
+	's/\t\t\t\treturn rtw_mp_sd_iwrite\(dev, info, wrqu, extra\);/\t\t\t\trtw_mp_sd_iwrite(dev, info, wrqu, extra);\n\t\t\t\tbreak;/'
+mutant "test: a first-word error answered as a fault" \
+	's/(parameter error\(level 1\)!\\n", __func__\);\n\t\treturn )-EINVAL;/${1}-EFAULT;/'
+mutant "test: an h2c parameter error answered as a fault" \
+	's/(parameter error\(level 2\)!\\n", __func__\);\n\t\t\treturn )-EINVAL;(\n\t\t\}\n\n\t\tret = rtw_test_h2c_cmd)/${1}-EFAULT;$2/'
 mutant "priv_set: the MP handler's answer dropped" \
 	's/\t\treturn rtw_priv_mp_set\(dev, info, wdata, extra\);/\t\trtw_priv_mp_set(dev, info, wdata, extra);\n\t\treturn 0;/'
 mutant "priv_set: an MP command in a build without MP done as nothing" \

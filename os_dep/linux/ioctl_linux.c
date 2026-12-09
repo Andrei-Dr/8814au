@@ -10773,18 +10773,15 @@ static int rtw_priv_set(struct net_device *dev,
 	case MP_WOW_ENABLE:
 		RTW_INFO("set case MP_WOW_ENABLE: %s\n", extra);
 
-		rtw_wowlan_ctrl(dev, info, wdata, extra);
-		break;
+		return rtw_wowlan_ctrl(dev, info, wdata, extra);
 	case MP_WOW_SET_PATTERN:
 		RTW_INFO("set case MP_WOW_SET_PATTERN: %s\n", extra);
-		rtw_wowlan_set_pattern(dev, info, wdata, extra);
-		break;
+		return rtw_wowlan_set_pattern(dev, info, wdata, extra);
 #endif
 #ifdef CONFIG_AP_WOWLAN
 	case MP_AP_WOW_ENABLE:
 		RTW_INFO("set case MP_AP_WOW_ENABLE: %s\n", extra);
-		rtw_ap_wowlan_ctrl(dev, info, wdata, extra);
-		break;
+		return rtw_ap_wowlan_ctrl(dev, info, wdata, extra);
 #endif
 #ifdef CONFIG_APPEND_VENDOR_IE_ENABLE
 	case VENDOR_IE_SET:
@@ -10846,11 +10843,9 @@ static int rtw_priv_get(struct net_device *dev,
 #endif
 #ifdef CONFIG_SDIO_INDIRECT_ACCESS
 			case MP_SD_IREAD:
-				rtw_mp_sd_iread(dev, info, wrqu, extra);
-				break;
+				return rtw_mp_sd_iread(dev, info, wrqu, extra);
 			case MP_SD_IWRITE:
-				rtw_mp_sd_iwrite(dev, info, wrqu, extra);
-				break;
+				return rtw_mp_sd_iwrite(dev, info, wrqu, extra);
 #endif
 #ifdef CONFIG_APPEND_VENDOR_IE_ENABLE
 			case VENDOR_IE_GET:
@@ -12332,7 +12327,7 @@ static int rtw_test(
 	if ((pch == NULL) || (strlen(pch) == 0)) {
 		rtw_mfree(pbuf, len + 1);
 		RTW_INFO("%s: parameter error(level 1)!\n", __func__);
-		return -EFAULT;
+		return -EINVAL;
 	}
 
 #ifdef CONFIG_MAC_LOOPBACK_DRIVER
@@ -12344,7 +12339,7 @@ static int rtw_test(
 		if ((pch == NULL) || (strlen(pch) == 0)) {
 			rtw_mfree(pbuf, len + 1);
 			RTW_INFO("%s: parameter error(level 2)!\n", __func__);
-			return -EFAULT;
+			return -EINVAL;
 		}
 
 		sscanf(pch, "%d", &cnt);
@@ -12354,7 +12349,7 @@ static int rtw_test(
 		if ((pch == NULL) || (strlen(pch) == 0)) {
 			rtw_mfree(pbuf, len + 1);
 			RTW_INFO("%s: parameter error(level 2)!\n", __func__);
-			return -EFAULT;
+			return -EINVAL;
 		}
 
 		sscanf(pch, "%d", &size);
@@ -12398,7 +12393,7 @@ static int rtw_test(
 		if (count == 0) {
 			rtw_mfree(pbuf, len + 1);
 			RTW_INFO("%s: parameter error(level 2)!\n", __func__);
-			return -EFAULT;
+			return -EINVAL;
 		}
 
 		ret = rtw_test_h2c_cmd(padapter, param, count);
