@@ -85,7 +85,33 @@ expect 1 "op-has: ndo_select_queue read from net_device_ops (sb_dev)" op-has "$d
 expect 0 "op-has: header_ops' ndo_select_queue does not answer" op-has "$d" ndo_select_queue fallback
 expect 0 "op-has: a header that does not exist keeps the fallback" op-has "$tmp/net/none.h" add_key link_id
 expect_error "op-has: a header with no known ops structure is an error" op-has "$tmp/other/mac80211.h" add_key link_id
-expect 0 "op-has: ...that still prints 0, so a Makefile macro is never left empty" op-has "$tmp/other/mac80211.h" add_key link_id
+expect "" "op-has: ...and prints nothing on stdout, so no caller takes a value from it" op-has "$tmp/other/mac80211.h" add_key link_id
+
+# The Makefile calls the probe through rtw_kapi, which must stop the build on a failed probe
+# rather than define the macro from nothing. The definition is taken from the Makefile itself.
+mk=$(cd "$(dirname "$0")/../.." && pwd)/Makefile
+grep '^rtw_kapi =' "$mk" > "$tmp/def.mk"
+[ -s "$tmp/def.mk" ] || { echo "FAIL the Makefile has no rtw_kapi definition"; exit 1; }
+expect_mk() { # expect_mk <want> <description> <probe args...>: what make prints for the macro value
+	want=$1 what=$2; shift 2
+	n=$((n + 1))
+	{
+		echo "RTW_KAPI := sh $probe"
+		cat "$tmp/def.mk"
+		echo "X := \$(call rtw_kapi,$*)"
+		echo 'all: ; @echo X=$(X)'
+	} > "$tmp/t.mk"
+	got=$(make -s -f "$tmp/t.mk" 2>/dev/null)
+	if [ "$got" = "$want" ]; then
+		echo "ok   $what"
+	else
+		echo "FAIL $what: got '$got', want '$want'"
+		fail=$((fail + 1))
+	fi
+}
+expect_mk "X=1" "Makefile: a probe that answers gives its answer" op-has "$c" add_key link_id
+expect_mk "X=0" "Makefile: a probe that finds nothing gives 0" op-has "$c" no_such_op wiphy
+expect_mk "" "Makefile: a failed probe stops the build" op-has "$tmp/other/mac80211.h" add_key link_id
 
 echo "kernel-api-probe-test: $((n - fail)) of $n passed"
 [ "$fail" -eq 0 ]
