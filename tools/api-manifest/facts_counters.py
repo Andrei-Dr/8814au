@@ -132,10 +132,11 @@ def _collect(root):
 
 TABLE = 'include/rtw_ethtool_stats.h'
 COLUMNS = ('kind', 'scope', 'unit', 'domain')
-# the typed row forms and what they fix (the table's own #defines say the same; a row of another form fails)
-TYPED = {'RTW_STAT_RX_DROP': ('rx_drop_', 'counter', 'interface'),
-         'RTW_STAT_RX_SKIP': ('rx_skip_', 'counter', 'interface'),
-         'RTW_STAT_RX_URB': ('rx_urb_', 'counter', 'device')}
+# the typed row forms: name prefix, the kind they fix, the scope they fix (None: the row gives it), the arguments
+# after the name (the table's own #defines say the same; a row of another form fails)
+TYPED = {'RTW_STAT_RX_DROP': ('rx_drop_', 'counter', None, ('id', 'name', 'scope', 'unit', 'domain')),
+         'RTW_STAT_RX_SKIP': ('rx_skip_', 'counter', None, ('id', 'name', 'scope', 'unit', 'domain')),
+         'RTW_STAT_RX_URB': ('rx_urb_', 'counter', 'device', ('name', 'unit', 'domain'))}
 
 
 def _args(text):
@@ -178,12 +179,12 @@ def _collect_table(root):
                 raise FactsError('%s:%d: RTW_STAT takes name, kind, scope, unit, domain, value' % (TABLE, ln + 1))
             row = dict(zip(('name',) + COLUMNS, args[:5]))
         else:
-            prefix, kind, scope = TYPED[form]
-            want = 4 if form != 'RTW_STAT_RX_URB' else 3
-            if len(args) != want:
-                raise FactsError('%s:%d: %s takes %d arguments' % (TABLE, ln + 1, form, want))
-            name, unit, domain = args[-3:]
-            row = {'name': prefix + name, 'kind': kind, 'scope': scope, 'unit': unit, 'domain': domain}
+            prefix, kind, scope, cols = TYPED[form]
+            if len(args) != len(cols):
+                raise FactsError('%s:%d: %s takes %s' % (TABLE, ln + 1, form, ', '.join(cols)))
+            a = dict(zip(cols, args))
+            row = {'name': prefix + a['name'], 'kind': kind, 'scope': a.get('scope', scope), 'unit': a['unit'],
+                   'domain': a['domain']}
         doc_m = re.search(r'/\*(.*?)\*/\s*$', rl)
         row.update(guard=guards[ln], doc=doc_m.group(1).strip() if doc_m else '', src=(TABLE, ln + 1))
         rows.append(row)
