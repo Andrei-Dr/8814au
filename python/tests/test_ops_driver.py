@@ -24,7 +24,7 @@ def test_identity_of_the_module_of_this_tree():
     assert r['module'] == {'loaded': True, 'version': 'v5.8.5.1_35583.20191029',
                            'srcversion': '0123456789ABCDEF0123456', 'rtw_api': M.rtw_api}
     assert r['kernel'] == '6.1.21+' and r['match'] == 'exact'
-    assert r['adapters'] == [{'phy': 'phy0', 'wiphy': 0,
+    assert r['adapters'] == [{'phy': 'phy0', 'wiphy': 85,
                               'usb': {'id_vendor': '0bda', 'id_product': '8813', 'bcd_device': '0000',
                                       'speed_mbps': 5000, 'busnum': 2, 'devnum': 3},
                               'firmware': None, 'chip_cut': None}]
@@ -34,7 +34,8 @@ def test_identity_of_the_module_of_this_tree():
 def test_identity_without_the_module():
     w = fake.world()
     w['files'] = {k: v for k, v in w['files'].items() if not k.startswith('/sys/module/8814au')}
-    del w['wiphys'][0]
+    del w['wiphys'][fake.WIPHY]
+    w['ifaces'] = {k: v for k, v in w['ifaces'].items() if v['wiphy'] != fake.WIPHY}
     r = valid(call('driver.identity', w=w))
     assert r['module'] == {'loaded': False, 'version': None, 'srcversion': None, 'rtw_api': None}
     assert r['match'] == 'not_loaded' and r['adapters'] == []

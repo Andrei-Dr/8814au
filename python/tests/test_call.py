@@ -68,7 +68,7 @@ def test_ok_envelope():
     assert env['ok'] is True
     assert env['op'] == 'iface.info'
     assert env['api'] == {'sdk': M.rtw_api, 'driver': M.rtw_api, 'match': 'exact'}
-    assert env['result'] == {'ifname': 'wlan0', 'seen': 5}
+    assert env['result'] == {'ifname': 'wlan0', 'seen': 152}
     assert env['warnings'] == []
     assert 'changed' not in env
 
@@ -128,7 +128,7 @@ def test_permission_checked_before_sending():
 def test_dry_run_sends_nothing_and_shows_the_request():
     env, t = call('link.set_state', {'ifname': 'wlan0', 'up': False}, dry_run=True)
     assert env['ok'] is True and env['dry_run'] is True
-    assert env['would_send'] == [{'kind': 'rtnetlink', 'msg': 'RTM_NEWLINK', 'ifindex': 5, 'up': False}]
+    assert env['would_send'] == [{'kind': 'rtnetlink', 'msg': 'RTM_NEWLINK', 'ifindex': 152, 'up': False}]
     assert t.sent == []
     env, t = call('iface.set_monitor_flags', {'ifname': 'wlan0', 'flags': []}, w=monitor_world(), dry_run=True)
     assert env['would_send'][0]['cmd'] == 'NL80211_CMD_SET_INTERFACE'
@@ -217,7 +217,7 @@ def test_preconditions_come_from_the_catalog():
 
 def test_wrong_state_on_a_station_with_nothing_sent():
     for op, args in PRECONDITIONED:
-        env, t = call(op, args)
+        env, t = call(op, args, w=fake.world(iftype='station'))
         assert env['ok'] is False, (op, env)
         e = env['error']
         assert e['code'] == 'wrong_state' and e['retryable'] is False, (op, e)
@@ -227,7 +227,8 @@ def test_wrong_state_on_a_station_with_nothing_sent():
 
 
 def test_a_dry_run_is_refused_the_same_way():
-    env, t = call('iface.set_channel', {'ifname': 'wlan0', 'freq': 2437}, dry_run=True)
+    env, t = call('iface.set_channel', {'ifname': 'wlan0', 'freq': 2437}, w=fake.world(iftype='station'),
+                  dry_run=True)
     assert env['error']['code'] == 'wrong_state' and t.sent == []
 
 
@@ -247,8 +248,7 @@ def test_the_live_type_is_read_at_call_time():
 
 
 def test_a_missing_capability_is_still_unsupported_not_wrong_state():
-    w = fake.world()
-    w['wiphys'][0]['commands'] = [c for c in w['wiphys'][0]['commands'] if c != 'NL80211_CMD_SET_CHANNEL']
+    w = fake.edit_wiphy(fake.world(iftype='station'), drop_commands=['NL80211_CMD_SET_CHANNEL'])
     env, _ = call('iface.set_channel', {'ifname': 'wlan0', 'freq': 2437}, w=w)
     assert env['error']['code'] == 'unsupported'
 

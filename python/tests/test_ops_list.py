@@ -37,8 +37,7 @@ def test_a_missing_capability_is_the_reason():
 
 
 def test_a_requirement_the_module_lacks_is_the_reason():
-    w = fake.world()
-    w['wiphys'][0]['commands'] = [c for c in w['wiphys'][0]['commands'] if c != 'NL80211_CMD_SET_CHANNEL']
+    w = fake.edit_wiphy(fake.world(), drop_commands=['NL80211_CMD_SET_CHANNEL'])
     by, _ = listing(w=w)
     assert by['iface.set_channel']['available'] is False
     assert 'NL80211_CMD_SET_CHANNEL' in by['iface.set_channel']['reason']
@@ -52,8 +51,8 @@ def test_writes_are_unavailable_across_an_api_major():
 
 def test_no_adapter_of_this_driver():
     w = fake.world()
-    del w['wiphys'][0]
-    w['ifaces'] = {k: v for k, v in w['ifaces'].items() if v['wiphy'] != 0}
+    del w['wiphys'][fake.WIPHY]
+    w['ifaces'] = {k: v for k, v in w['ifaces'].items() if v['wiphy'] != fake.WIPHY}
     by, _ = listing(w=w)
     assert by['iface.set_channel']['available'] is False and '8814au' in by['iface.set_channel']['reason']
     assert by['manifest.get']['available'] is True

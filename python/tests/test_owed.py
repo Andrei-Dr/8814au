@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
+"""tests/owed.json: the answers the fake still models, each with what to record. The list may only shrink."""
+import json
+import os
+
+import pytest
+
+import fake
+from rtl8814au import ops
+from rtl8814au.manifest import load
+
+M = load()
+HERE = os.path.dirname(os.path.abspath(__file__))
+# The modeled answers as of the first recordings. An id leaves this set when its recording lands; one is never
+# added here without a review saying why no recording can cover it.
+PINNED = {'get_interface_by_ifindex', 'get_interface_enodev', 'get_interface_station', 'get_interface_channel',
+          'get_interface_no_channel', 'get_interface_vif', 'wiphy_variant', 'foreign_wiphy', 'write_ack',
+          'write_eperm', 'new_interface_ebusy', 'files_links_stats', 'del_interface_adapter'}
+
+
+def owed():
+    with open(os.path.join(HERE, 'owed.json'), encoding='utf-8') as f:
+        return json.load(f)['owed']
+
+
+def test_the_list_only_shrinks():
+    ids = [x['id'] for x in owed()]
+    assert len(ids) == len(set(ids))
+    assert set(ids) <= PINNED, set(ids) - PINNED
+
+
+def test_each_entry_says_what_it_models_and_what_to_record():
+    for x in owed():
+        assert sorted(x) == ['id', 'models', 'record'] and x['models'] and x['record'], x
+
+
+def test_an_answer_neither_recorded_nor_owed_fails():
+    with pytest.raises(AssertionError, match='owed.json has no'):
+        fake.FakeTransport().model('get_scan')
+
+
+def test_the_recorded_adapter_reads_with_nothing_modeled_in_nl80211():
+    t = fake.FakeTransport()
+    c = ops.Caller(M, ops.REGISTRY, t)
+    for op, args in (('adapter.list', {}), ('adapter.capabilities', {'adapter': 'phy0'}),
+                     ('iface.list', {'adapter': 'phy0'})):
+        assert c.call(op, args)['ok'] is True, op
+    # the other driver's wiphy is in every dump (foreign_wiphy); the rest came from recordings
+    assert t.modeled <= {'files_links_stats', 'foreign_wiphy'}, t.modeled
+
+
+def test_a_station_is_modeled_and_says_so():
+    t = fake.FakeTransport(fake.world(iftype='station'))
+    assert ops.Caller(M, ops.REGISTRY, t).call('iface.list', {})['ok'] is True
+    assert 'get_interface_station' in t.modeled
