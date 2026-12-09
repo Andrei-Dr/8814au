@@ -508,13 +508,12 @@ static void test_parse_rsn(void)
 		0x00, 0x0f, 0xac, 0x06,				/* group management suite */
 	};
 	/*
-	 * A cut is taken where a field ends, and right behind a count of
-	 * suites whose list is not there at all; anywhere else the element is
-	 * refused. A count of PMKIDs is not such a count: behind it the list
-	 * is there in full (24 is refused, the count here is 1).
+	 * A cut is taken where a field ends; anywhere else the element is
+	 * refused. Behind a count, of suites or of PMKIDs, the list is there
+	 * in full: 10, 16 and 24 are refused, each count here is 1.
 	 */
 	static const u8 cut_ok[sizeof(full) + 1] = {
-		[4] = 1, [8] = 1, [10] = 1, [14] = 1, [16] = 1, [20] = 1, [22] = 1, [40] = 1, [44] = 1,
+		[4] = 1, [8] = 1, [14] = 1, [20] = 1, [22] = 1, [40] = 1, [44] = 1,
 	};
 	u8 tmp[sizeof(full)];
 	struct rsne_info info;
@@ -623,6 +622,53 @@ static void test_parse_rsn(void)
 			CHECK(rtw_parse_wpa2_ie(b, 24, &group, &pairwise, &akm, &mfp) == want,
 			      "PMKID count %u with no list behind it, through rtw_parse_wpa2_ie()", counts[i]);
 			t_exact_free(b, 24);
+		}
+	}
+
+	/*
+	 * The same for a count of suites, pairwise and AKM: an element that
+	 * ends behind one holds an empty list for a count of 0, and is no RSN
+	 * element for any other count. Taken, it went out as it was, in an
+	 * association request, and from a beacon it was an RSN BSS with no
+	 * pairwise cipher and no AKM.
+	 */
+	{
+		static const u16 counts[] = { 0, 1, 2, 16, 255, 256, 0xffff };
+		static const struct { unsigned int at; const char *what; } list[] = {
+			{ 8, "pairwise" }, { 14, "AKM" },
+		};
+		unsigned int i, k;
+
+		for (k = 0; k < sizeof(list) / sizeof(list[0]); k++) {
+			unsigned int at = list[k].at, len = at + 2;
+
+			for (i = 0; i < sizeof(counts) / sizeof(counts[0]); i++) {
+				int want = counts[i] == 0 ? _SUCCESS : _FAIL;
+
+				memcpy(tmp, full, sizeof(full));
+				tmp[at] = (u8)counts[i];
+				tmp[at + 1] = (u8)(counts[i] >> 8);
+				tmp[1] = (u8)(len - 2);
+				b = t_exact(tmp, len);
+				CHECK(rtw_rsne_info_parse(b, len, &info) == want && info.err == (want == _FAIL),
+				      "%s count %u with no list behind it", list[k].what, counts[i]);
+				if (want == _SUCCESS && at == 8)
+					CHECK(info.pcs_cnt == 0 && info.pcs_list == b + len && info.akm_list == NULL,
+					      "an empty pairwise list at the end of the element");
+				else if (want == _SUCCESS)
+					CHECK(info.pcs_cnt == 1 && info.akm_cnt == 0 && info.akm_list == b + len
+					      && info.cap == NULL, "an empty AKM list at the end of the element");
+				else
+					CHECK((at == 8 ? info.pcs_cnt == 0 && info.pcs_list == NULL
+					       : info.akm_cnt == 0 && info.akm_list == NULL),
+					      "no %s list handed out for a count of %u the element does not hold",
+					      list[k].what, counts[i]);
+				group = pairwise = -1;
+				CHECK(rtw_parse_wpa2_ie(b, len, &group, &pairwise, &akm, &mfp) == want,
+				      "%s count %u with no list behind it, through rtw_parse_wpa2_ie()",
+				      list[k].what, counts[i]);
+				t_exact_free(b, len);
+			}
 		}
 	}
 }
@@ -767,10 +813,14 @@ static void test_rsne_set_pmkid(void)
 		t_set_pmkid("a PMKID into an empty list, no room", in, n, n, b, NULL, n);
 	}
 
-	/* an element that ends before its capabilities has no place for a count */
+	/*
+	 * An element that ends before its capabilities has no place for a
+	 * count; one cut right behind a count of suites, 10 or 16, is no
+	 * element and stays as it is too.
+	 */
 	n = t_rsne(in, 1, -1, "", 0, 0);
 	for (w = 4; w < n; w++) {
-		static const u8 cut_ok[22] = { [4] = 1, [8] = 1, [10] = 1, [14] = 1, [16] = 1, [20] = 1 };
+		static const u8 cut_ok[22] = { [4] = 1, [8] = 1, [14] = 1, [20] = 1 };
 
 		memcpy(want, in, w);
 		want[1] = (u8)(w - 2);

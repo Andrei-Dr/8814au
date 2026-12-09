@@ -795,10 +795,15 @@ int rtw_rsne_info_parse(const u8 *ie, uint ie_len, struct rsne_info *info)
 	}
 	cnt = RTW_GET_LE16(pos);
 	pos += 2;
+	/*
+	 * The list the count states is there in full, or this is no RSN
+	 * element: one that ends behind a count of suites it does not hold is
+	 * refused, not taken as one without a list (as for the PMKIDs below).
+	 * It would go out as it is in an association request, and from a
+	 * beacon it would be an RSN BSS with no pairwise cipher and no AKM.
+	 */
 	if (ie + ie_len < pos + 4 * cnt) {
-		if (ie + ie_len != pos)
-			goto err;
-		goto exit;
+		goto err;
 	}
 	info->pcs_cnt = cnt;
 	info->pcs_list = (u8 *)pos;
@@ -812,10 +817,9 @@ int rtw_rsne_info_parse(const u8 *ie, uint ie_len, struct rsne_info *info)
 	}
 	cnt = RTW_GET_LE16(pos);
 	pos += 2;
+	/* the same for the AKM suites */
 	if (ie + ie_len < pos + 4 * cnt) {
-		if (ie + ie_len != pos)
-			goto err;
-		goto exit;
+		goto err;
 	}
 	info->akm_cnt = cnt;
 	info->akm_list = (u8 *)pos;

@@ -312,7 +312,7 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_debug.c $(CORE)/rtw_
 
 	@awk '/^static void rtw_cfg80211_sae_assoc_when_done\(/ { p = 1 } \
 	     p && /rtw_sae_assoc_due\(/ { h = 1 } \
-	     p && /rtw_cached_pmkid\(/ { bad = 1 } \
+	     p && /rtw_join_pmksa_get\(|rtw_sec_pmksa_cached\(/ { bad = 1 } \
 	     p && /^}/ { exit } \
 	     END { exit !(h && !bad) }' $(OSDEP)/ioctl_cfg80211.c || \
 		{ echo "wiring: rtw_cfg80211_sae_assoc_when_done() does not decide by rtw_sae_assoc_due() alone (an SAE join associates on the status of its external authentication, with or without a PMKSA)"; exit 1; }
@@ -378,7 +378,7 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_debug.c $(CORE)/rtw_
 	@awk '/^void _issue_assocreq\(/ { p = 1 } \
 	     p && /u8 rsne_buf\[2 \+ 255\];/ { b = 1 } \
 	     p && /rtw_rsn_sync_pmkid\(/ { n++; \
-	          if (index($$0, "rtw_rsn_sync_pmkid(padapter, rsne_buf, pIE->Length + 2, sizeof(rsne_buf), entry)")) c = 1 } \
+	          if (index($$0, "rtw_rsn_sync_pmkid(padapter, rsne_buf, pIE->Length + 2, sizeof(rsne_buf), cached ? pmkid : NULL)")) c = 1 } \
 	     p && /rtw_set_ie\(pframe, EID_WPA2, / { m++; \
 	          if (index($$0, "rtw_set_ie(pframe, EID_WPA2, rsne[1], rsne + 2, ")) s = 1 } \
 	     p && /^}/ { exit } \

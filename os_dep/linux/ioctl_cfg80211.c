@@ -5401,10 +5401,7 @@ static int cfg80211_rtw_set_power_mgmt(struct wiphy *wiphy,
 static void _rtw_set_pmksa(struct net_device *ndev,
 	u8 *bssid, u8 *pmkid)
 {
-	_adapter *padapter = (_adapter *)rtw_netdev_priv(ndev);
-	struct security_priv *psecuritypriv = &padapter->securitypriv;
-
-	rtw_pmksa_store(psecuritypriv->PMKIDList, &psecuritypriv->PMKIDIndex, bssid, pmkid);
+	rtw_sec_pmksa_set((_adapter *)rtw_netdev_priv(ndev), bssid, pmkid);
 }
 
 /*
@@ -5546,9 +5543,8 @@ static int cfg80211_rtw_del_pmksa(struct wiphy *wiphy,
 				  struct net_device *ndev,
 				  struct cfg80211_pmksa *pmksa)
 {
-	u8	index, bMatched = _FALSE;
 	_adapter *padapter = (_adapter *)rtw_netdev_priv(ndev);
-	struct security_priv	*psecuritypriv = &padapter->securitypriv;
+	int index;
 
 	/* a PMKSA named by SSID and FILS cache identifier has no BSSID: none is kept here */
 	if (!pmksa->bssid)
@@ -5557,19 +5553,10 @@ static int cfg80211_rtw_del_pmksa(struct wiphy *wiphy,
 	RTW_INFO(FUNC_NDEV_FMT" "MAC_FMT" "KEY_FMT"\n", FUNC_NDEV_ARG(ndev)
 		, MAC_ARG(pmksa->bssid), KEY_ARG(pmksa->pmkid));
 
-	for (index = 0 ; index < NUM_PMKID_CACHE; index++) {
-		if (_rtw_memcmp(psecuritypriv->PMKIDList[index].Bssid, (u8 *)pmksa->bssid, ETH_ALEN) == _TRUE) {
-			/* BSSID is matched, the same AP => Remove this PMKID information and reset it. */
-			_rtw_memset(psecuritypriv->PMKIDList[index].Bssid, 0x00, ETH_ALEN);
-			_rtw_memset(psecuritypriv->PMKIDList[index].PMKID, 0x00, WLAN_PMKID_LEN);
-			psecuritypriv->PMKIDList[index].bUsed = _FALSE;
-			bMatched = _TRUE;
-			RTW_INFO(FUNC_NDEV_FMT" clear id:%hhu\n", FUNC_NDEV_ARG(ndev), index);
-			break;
-		}
-	}
-
-	if (_FALSE == bMatched) {
+	index = rtw_sec_pmksa_del(padapter, pmksa->bssid);
+	if (index >= 0)
+		RTW_INFO(FUNC_NDEV_FMT" clear id:%d\n", FUNC_NDEV_ARG(ndev), index);
+	else {
 		RTW_INFO(FUNC_NDEV_FMT" do not have matched BSSID\n"
 			, FUNC_NDEV_ARG(ndev));
 		return -EINVAL;
@@ -5582,12 +5569,10 @@ static int cfg80211_rtw_flush_pmksa(struct wiphy *wiphy,
 				    struct net_device *ndev)
 {
 	_adapter *padapter = (_adapter *)rtw_netdev_priv(ndev);
-	struct security_priv	*psecuritypriv = &padapter->securitypriv;
 
 	RTW_INFO(FUNC_NDEV_FMT"\n", FUNC_NDEV_ARG(ndev));
 
-	_rtw_memset(&psecuritypriv->PMKIDList[0], 0x00, sizeof(RT_PMKID_LIST) * NUM_PMKID_CACHE);
-	psecuritypriv->PMKIDIndex = 0;
+	rtw_sec_pmksa_flush(padapter);
 
 	return 0;
 }

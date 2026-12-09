@@ -1645,9 +1645,7 @@ static int rtw_wx_set_pmkid(struct net_device *dev,
 			    union iwreq_data *wrqu, char *extra)
 {
 	_adapter *padapter = (_adapter *)rtw_netdev_priv(dev);
-	u8          j;
 	int         intReturn = _FALSE;
-	struct security_priv *psecuritypriv = &padapter->securitypriv;
 	struct iw_pmksa  *pPMK = (struct iw_pmksa *) extra;
 	u8     strZeroMacAddress[ETH_ALEN] = { 0x00 };
 	u8     strIssueBssid[ETH_ALEN] = { 0x00 };
@@ -1671,22 +1669,14 @@ static int rtw_wx_set_pmkid(struct net_device *dev,
 			return intReturn ;
 		else
 			intReturn = _TRUE;
-		rtw_pmksa_store(psecuritypriv->PMKIDList, &psecuritypriv->PMKIDIndex, strIssueBssid, pPMK->pmkid);
+		rtw_sec_pmksa_set(padapter, strIssueBssid, pPMK->pmkid);
 	} else if (pPMK->cmd == IW_PMKSA_REMOVE) {
 		RTW_INFO("[rtw_wx_set_pmkid] IW_PMKSA_REMOVE!\n");
 		intReturn = _TRUE;
-		for (j = 0 ; j < NUM_PMKID_CACHE; j++) {
-			if (_rtw_memcmp(psecuritypriv->PMKIDList[j].Bssid, strIssueBssid, ETH_ALEN) == _TRUE) {
-				/* BSSID is matched, the same AP => Remove this PMKID information and reset it. */
-				_rtw_memset(psecuritypriv->PMKIDList[j].Bssid, 0x00, ETH_ALEN);
-				psecuritypriv->PMKIDList[j].bUsed = _FALSE;
-				break;
-			}
-		}
+		rtw_sec_pmksa_del(padapter, strIssueBssid);
 	} else if (pPMK->cmd == IW_PMKSA_FLUSH) {
 		RTW_INFO("[rtw_wx_set_pmkid] IW_PMKSA_FLUSH!\n");
-		_rtw_memset(&psecuritypriv->PMKIDList[0], 0x00, sizeof(RT_PMKID_LIST) * NUM_PMKID_CACHE);
-		psecuritypriv->PMKIDIndex = 0;
+		rtw_sec_pmksa_flush(padapter);
 		intReturn = _TRUE;
 	}
 	return intReturn ;

@@ -4176,6 +4176,8 @@ void stop_ap_mode(_adapter *padapter)
 	padapter->securitypriv.binstallGrpkey = _FALSE;
 	_rtw_memset(padapter->securitypriv.dot11DefKeylen, 0, sizeof(padapter->securitypriv.dot11DefKeylen));
 	smp_wmb();
+	/* the PMKSA cache only under its lock (rtw_pmksa.h): emptied there, then left alone */
+	rtw_sec_pmksa_flush(padapter);
 	{
 		/*
 		 * group_key_in_hw says what the key table holds: the table wipe
@@ -4186,6 +4188,8 @@ void stop_ap_mode(_adapter *padapter)
 		struct rtw_zero_keep keep[] = {
 			RTW_SEC_KEEP(grp_rx_key),
 			RTW_SEC_KEEP(group_key_in_hw),
+			RTW_SEC_KEEP(PMKIDList),
+			RTW_SEC_KEEP(pmksa_clock),
 			RTW_SEC_KEEP_ALWAYS
 		};
 
@@ -5234,7 +5238,7 @@ u16 rtw_ap_parse_sta_security_ie(_adapter *adapter, struct sta_info *sta, struct
 		(CHECK_BIT(WLAN_AKM_TYPE_SAE, sta->akm_suite_type)) &&
 		(WLAN_AUTH_OPEN == sta->authalg)) {
 		/* WPA3-SAE, PMK caching */
-		if (rtw_cached_pmkid(adapter, sta->cmn.mac_addr) == -1) {
+		if (!rtw_sec_pmksa_cached(adapter, sta->cmn.mac_addr)) {
 			RTW_INFO("SAE: No PMKSA cache entry found\n");
 			status = WLAN_STATUS_INVALID_PMKID;
 		} else {

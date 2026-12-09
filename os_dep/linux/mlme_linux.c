@@ -149,7 +149,7 @@ static void rtw_sec_state_reset(_adapter *adapter)
 			RTW_SEC_KEEP(btkip_countermeasure),
 			RTW_SEC_KEEP(btkip_countermeasure_time),
 			RTW_SEC_KEEP(PMKIDList),
-			RTW_SEC_KEEP(PMKIDIndex),
+			RTW_SEC_KEEP(pmksa_clock),
 			RTW_SEC_KEEP_ALWAYS
 		};
 

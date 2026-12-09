@@ -798,6 +798,8 @@ struct mlme_priv {
 
 	NDIS_802_11_SSID	assoc_ssid;
 	u8	assoc_bssid[6];
+	/* the PMKSA cache as the join began, for its BSS (rtw_pmksa.h); under security_key_mutex */
+	struct rtw_pmksa_snap	join_pmksa;
 
 	struct wlan_network	cur_network;
 	struct wlan_network *cur_network_scanned;
@@ -1202,8 +1204,13 @@ void rtw_scan_abort_no_wait(_adapter *adapter);
 void rtw_scan_abort(_adapter *adapter);
 u32 rtw_join_abort_timeout(_adapter *adapter, u32 timeout_ms);
 
-int rtw_cached_pmkid(_adapter *Adapter, u8 *bssid);
-int rtw_rsn_sync_pmkid(_adapter *adapter, u8 *ie, uint ie_len, uint ie_max, int i_ent);
+void rtw_sec_pmksa_set(_adapter *adapter, const u8 *bssid, const u8 *pmkid);
+int rtw_sec_pmksa_del(_adapter *adapter, const u8 *bssid);
+void rtw_sec_pmksa_flush(_adapter *adapter);
+bool rtw_sec_pmksa_cached(_adapter *adapter, const u8 *bssid);
+void rtw_join_pmksa_take(_adapter *adapter, const u8 *bssid);
+bool rtw_join_pmksa_get(_adapter *adapter, const u8 *bssid, u8 *pmkid);
+int rtw_rsn_sync_pmkid(_adapter *adapter, u8 *ie, uint ie_len, uint ie_max, const u8 *pmkid);
 
 extern int rtw_restruct_sec_ie(_adapter *adapter, u8 *out_ie, uint out_max);
 #ifdef CONFIG_WMMPS_STA

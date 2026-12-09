@@ -39,6 +39,27 @@ mutant() {
 	fi
 }
 
+# A rule of the driver source: wiring.sh must fail on a scratch copy of the
+# tree with the rule taken out of one file.
+smutant() {
+	name=$1 src=$2 subst=$3
+	total=$((total + 1))
+	rm -rf "$tmp" && mkdir -p "$tmp/root" || exit 2
+	(cd ../.. && tar -cf - core os_dep include hal platform) | (cd "$tmp/root" && tar -xf -) || exit 2
+	perl -0pi -e "$subst" "$tmp/root/$src"
+	if cmp -s "../../$src" "$tmp/root/$src"; then
+		echo "STALE    $name: the pattern does not match $src"
+		fail=$((fail + 1))
+		return
+	fi
+	if sh ./wiring.sh "$tmp/root" >"$tmp/run.log" 2>&1; then
+		echo "SURVIVED $name"
+		fail=$((fail + 1))
+	else
+		echo "killed   $name"
+	fi
+}
+
 # The scratch copy must pass before any rule is removed: a harness that
 # fails by itself would report every mutant killed.
 rm -rf "$tmp" && mkdir "$tmp" || exit 2
@@ -48,32 +69,77 @@ if ! make -s OUT="$tmp/t" INC="$tmp" WARN=-w "$tmp/t" >"$tmp/build.log" 2>&1 || 
 	exit 2
 fi
 
-mutant "the index after the last entry is one past the cache" \
-	's/return index % NUM_PMKID_CACHE;/return index;/'
-mutant "the index goes around one entry early" \
-	's/return index % NUM_PMKID_CACHE;/return index % (NUM_PMKID_CACHE - 1);/'
-mutant "an index that names no entry is followed" \
-	's/i = rtw_pmksa_entry\(\*next\);/i = *next;/'
-mutant "a rewritten last entry leaves the index one past the cache" \
-	's/\*next = rtw_pmksa_entry\(i \+ 1\);/*next = i + 1;/'
-mutant "the index does not move" \
-	's/\t\*next = rtw_pmksa_entry\(i \+ 1\);\n//'
-mutant "the index stays on the entry written" \
-	's/\*next = rtw_pmksa_entry\(i \+ 1\);/*next = rtw_pmksa_entry(i);/'
+mutant "an entry not in use is found for its BSSID" \
+	's/if \(list\[i\]\.bUsed && !memcmp\(list\[i\]\.Bssid, bssid, sizeof\(list\[i\]\.Bssid\)\)\)/if (!memcmp(list[i].Bssid, bssid, sizeof(list[i].Bssid)))/'
 mutant "a BSSID the cache has takes a new entry" \
-	's/if \(!memcmp\(list\[i\]\.Bssid, bssid, sizeof\(list\[i\]\.Bssid\)\)\)\n\t\t\tbreak;/if (0)\n\t\t\tbreak;/'
+	's/int i = rtw_pmksa_find\(list, bssid\);\n\n\tif \(i < 0\) \{/int i = -1;\n\n\tif (i < 0) {/'
+mutant "half of the BSSID names the entry" \
+	's/!memcmp\(list\[i\]\.Bssid, bssid, sizeof\(list\[i\]\.Bssid\)\)/!memcmp(list[i].Bssid, bssid, 3)/'
 mutant "the last entry is not looked at" \
-	's/for \(i = 0; i < NUM_PMKID_CACHE; i\+\+\)/for (i = 0; i < NUM_PMKID_CACHE - 1; i++)/'
+	's/(rtw_pmksa_find\(const[\s\S]*?)for \(i = 0; i < NUM_PMKID_CACHE; i\+\+\)/$1for (i = 0; i < NUM_PMKID_CACHE - 1; i++)/'
 mutant "the search runs past the last entry" \
-	's/for \(i = 0; i < NUM_PMKID_CACHE; i\+\+\)/for (i = 0; i <= NUM_PMKID_CACHE; i++)/'
+	's/(rtw_pmksa_find\(const[\s\S]*?)for \(i = 0; i < NUM_PMKID_CACHE; i\+\+\)/$1for (i = 0; i <= NUM_PMKID_CACHE; i++)/'
+mutant "a free entry is not taken before one in use" \
+	's/\t\tif \(!list\[i\]\.bUsed\)\n\t\t\treturn i;\n//'
+mutant "the last entry is not offered" \
+	's/(rtw_pmksa_slot\(const[\s\S]*?)for \(i = 0; i < NUM_PMKID_CACHE; i\+\+\)/$1for (i = 0; i < NUM_PMKID_CACHE - 1; i++)/'
+mutant "the newest entry is given up" \
+	's/if \(clock - list\[i\]\.stamp > clock - list\[oldest\]\.stamp\)/if (clock - list[i].stamp < clock - list[oldest].stamp)/'
+mutant "the age is the stamp, not its distance from the clock (wrong across a wrap)" \
+	's/if \(clock - list\[i\]\.stamp > clock - list\[oldest\]\.stamp\)/if (list[i].stamp < list[oldest].stamp)/'
+mutant "the first entry is always given up" \
+	's/\t\tif \(clock - list\[i\]\.stamp > clock - list\[oldest\]\.stamp\)\n\t\t\toldest = i;\n//'
 mutant "a new entry does not get its BSSID" \
 	's/\t\tmemcpy\(list\[i\]\.Bssid, bssid, sizeof\(list\[i\]\.Bssid\)\);\n//'
 mutant "the PMKID is not written" \
 	's/\tmemcpy\(list\[i\]\.PMKID, pmkid, sizeof\(list\[i\]\.PMKID\)\);\n//'
 mutant "the entry is not marked in use" \
 	's/\tlist\[i\]\.bUsed = 1;\n//'
-mutant "half of the BSSID names the entry" \
-	's/if \(!memcmp\(list\[i\]\.Bssid, bssid, sizeof\(list\[i\]\.Bssid\)\)\)/if (!memcmp(list[i].Bssid, bssid, 3))/'
+mutant "the entry is not stamped" \
+	's/\tlist\[i\]\.stamp = \+\+\*clock;\n//'
+mutant "the clock does not move" \
+	's/list\[i\]\.stamp = \+\+\*clock;/list[i].stamp = *clock;/'
+mutant "a removal leaves the entry in use" \
+	's/\tif \(i >= 0\)\n\t\tmemset\(&list\[i\], 0, sizeof\(list\[i\]\)\);\n//'
+mutant "a removal answers no entry" \
+	's/(memset\(&list\[i\], 0, sizeof\(list\[i\]\)\);\n)\treturn i;/$1\treturn -1;/'
+mutant "a flush leaves the last entry" \
+	's/memset\(list, 0, sizeof\(\*list\) \* NUM_PMKID_CACHE\);/memset(list, 0, sizeof(*list) * (NUM_PMKID_CACHE - 1));/'
+mutant "a flush leaves the clock" \
+	's/\t\*clock = 0;\n//'
+mutant "a join's copy says no PMKSA where the cache has one" \
+	's/\t\tsnap->found = 1;\n//'
+mutant "a join's copy keeps what an earlier one held" \
+	's/\tmemset\(snap, 0, sizeof\(\*snap\)\);\n//'
+mutant "a join's copy does not name its BSS" \
+	's/\tmemcpy\(snap->bssid, bssid, sizeof\(snap->bssid\)\);\n//'
+mutant "a join's copy does not hold the PMKID" \
+	's/\t\tmemcpy\(snap->pmkid, list\[i\]\.PMKID, sizeof\(snap->pmkid\)\);\n//'
+mutant "a join's copy answers for any BSS" \
+	's/if \(!snap->found \|\| memcmp\(snap->bssid, bssid, sizeof\(snap->bssid\)\)\)/if (!snap->found)/'
+mutant "a join's copy answers with no PMKSA in it" \
+	's/if \(!snap->found \|\| memcmp\(snap->bssid, bssid, sizeof\(snap->bssid\)\)\)/if (memcmp(snap->bssid, bssid, sizeof(snap->bssid)))/'
+mutant "a join's copy does not hand the PMKID out" \
+	's/\tif \(pmkid\)\n\t\tmemcpy\(pmkid, snap->pmkid, sizeof\(snap->pmkid\)\);\n//'
+
+# The driver source: each rule taken out of a scratch copy of the tree must
+# fail wiring.sh.
+smutant "a store into the cache without the lock" core/rtw_mlme.c \
+	's/(void rtw_sec_pmksa_set\([\s\S]*?)\t_enter_critical_bh\(&adapter->security_key_mutex, &irqL\);\n/$1/'
+smutant "the join's copy read without the lock" core/rtw_mlme.c \
+	's/(bool rtw_join_pmksa_get\([\s\S]*?)\t_enter_critical_bh\(&adapter->security_key_mutex, &irqL\);\n/$1/'
+smutant "a join that takes no copy of its own" core/rtw_cmd.c \
+	's/\trtw_join_pmksa_take\(padapter, pnetwork->network\.MacAddress\);\n//'
+smutant "the authentication decided by the cache, not the join's copy" core/rtw_mlme_ext.c \
+	's/(void start_clnt_auth\([\s\S]*?)rtw_join_pmksa_get\(padapter, get_my_bssid\(&pmlmeinfo->network\), NULL\)/$1rtw_sec_pmksa_cached(padapter, get_my_bssid(\&pmlmeinfo->network))/'
+smutant "the association request's PMKID taken from the cache" core/rtw_mlme_ext.c \
+	's/bool cached = rtw_join_pmksa_get\(padapter, pmlmepriv->assoc_bssid, pmkid\);/bool cached = rtw_sec_pmksa_cached(padapter, pmlmepriv->assoc_bssid);/'
+smutant "a removal straight on the cache" os_dep/linux/ioctl_cfg80211.c \
+	's/index = rtw_sec_pmksa_del\(padapter, pmksa->bssid\);/index = rtw_pmksa_remove(padapter->securitypriv.PMKIDList, pmksa->bssid);/'
+smutant "stopping an AP zeroes the cache without the lock" core/rtw_ap.c \
+	's/\t\t\tRTW_SEC_KEEP\(PMKIDList\),\n//'
+smutant "the unlocked lookup back" core/rtw_ap.c \
+	's/if \(!rtw_sec_pmksa_cached\(adapter, sta->cmn\.mac_addr\)\)/if (rtw_cached_pmkid(adapter, sta->cmn.mac_addr) == -1)/'
 
 echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"
