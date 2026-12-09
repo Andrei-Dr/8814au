@@ -38,12 +38,19 @@ static void pairwise_store(struct sta_info *sta, u8 cipher, const u8 *k)
 	sta->bpairwise_key_installed = _TRUE;
 }
 
+/*
+ * A group key put in place after its guard said it is a new one, as the
+ * set-key handlers and rtw_rx_group_key_install() do: the bytes, then the
+ * mark that the key ID holds a key (key IDs 0-3 only).
+ */
 static void group_store(struct security_priv *sec, u32 idx, u8 cipher, const u8 *k)
 {
 	sec->dot118021XGrpPrivacy = cipher;
 	memcpy(sec->dot118021XGrpKey[idx].skey, k, 16);
 	memcpy(sec->dot118021XGrptxmickey[idx].skey, k + 16, 8);
 	memcpy(sec->dot118021XGrprxmickey[idx].skey, k + 24, 8);
+	if (idx < 4)
+		sec->grp_key_in_place |= (u8)BIT(idx);
 }
 
 static bool pairwise_same(struct sta_info *sta, u8 cipher, const u8 *k, u32 len)
@@ -187,8 +194,9 @@ static void test_group(void)
 		key_fill(k, (u8)(10 + idx));
 
 		CHECK(!group_same(&sec, idx, _AES_, k, 16), "key ID %u: the first key taken as a reinstall", idx);
-		CHECK(sec.grp_key_in_place == BIT(idx), "key ID %u: a new key not remembered (mask %02x)", idx,
-		      sec.grp_key_in_place);
+		/* the guard marks nothing: the key ID holds a key once its bytes are in place */
+		CHECK(sec.grp_key_in_place == 0, "key ID %u: marked as holding a key before its bytes are in place (mask %02x)",
+		      idx, sec.grp_key_in_place);
 		group_store(&sec, idx, _AES_, k);
 		CHECK(group_same(&sec, idx, _AES_, k, 16), "key ID %u: the key in place not recognized", idx);
 		CHECK(sec.grp_key_in_place == BIT(idx), "key ID %u: a reinstall changed the mask", idx);
@@ -234,16 +242,21 @@ static void test_group(void)
 	sec.grp_key_in_place = 0;
 	CHECK(!group_same(&sec, 0, _TKIP_, k, 32), "the key of the last association counts as in place");
 
-	/* key IDs 4 and 5 are not group (data) key IDs: no answer, no bookkeeping */
+	/*
+	 * key IDs 4 and 5 are not group (data) key IDs: no answer, no
+	 * bookkeeping. Their bits of the mask are the BIP keys' (set here, as
+	 * with both BIP key IDs in place), which a group key's removal there
+	 * must not clear.
+	 */
 	memset(&sec, 0, sizeof(sec));
 	key_fill(k, 40);
 	for (idx = 4; idx <= BIP_MAX_KEYID; idx++) {
 		group_store(&sec, idx, _AES_, k);
-		sec.grp_key_in_place = 0x0f;
+		sec.grp_key_in_place = 0x3f;
 		CHECK(!group_same(&sec, idx, _AES_, k, 16), "key ID %u: a group key reinstall", idx);
-		CHECK(sec.grp_key_in_place == 0x0f, "key ID %u changed the mask to %02x", idx, sec.grp_key_in_place);
+		CHECK(sec.grp_key_in_place == 0x3f, "key ID %u changed the mask to %02x", idx, sec.grp_key_in_place);
 		CHECK(!group_same(&sec, idx, _NO_PRIVACY_, k, 0), "key ID %u: removal", idx);
-		CHECK(sec.grp_key_in_place == 0x0f, "key ID %u removal changed the mask to %02x", idx,
+		CHECK(sec.grp_key_in_place == 0x3f, "key ID %u removal changed the mask to %02x", idx,
 		      sec.grp_key_in_place);
 	}
 }
@@ -564,6 +577,8 @@ static void test_shared_slot(void)
 
 	/* a group key and a management group key, as their guards record them */
 	CHECK(!group_same(&sec, 2, _AES_, k, 16), "a first group key is the one in place");
+	CHECK(!rtw_shared_key_in_place(&sec, 2), "a group key ID holds a key before its bytes are in place");
+	group_store(&sec, 2, _AES_, k);
 	CHECK(!bip_same(&sec, 5, k, 16), "a first BIP key is the one in place");
 	for (idx = 0; idx < 8; idx++)
 		CHECK(rtw_shared_key_in_place(&sec, idx) == (idx == 2 || idx == 5), "key ID %u after a group key at 2 and a BIP key at 5", idx);
@@ -613,13 +628,21 @@ static void test_group_slot_ready(void)
 
 	/* one group key, at key ID 1: the other key IDs hold none */
 	CHECK(!group_same(&sec, 1, _TKIP_, k, 32), "a first group key is the one in place");
-	CHECK(!rtw_group_key_slot_ready(&sec, 1), "key ID 1 is ready before a group key is installed");
 	sec.binstallGrpkey = _TRUE;
+	CHECK(!rtw_group_key_slot_ready(&sec, 1), "key ID 1 is ready before its bytes are in place");
+	group_store(&sec, 1, _TKIP_, k);
 	for (idx = 0; idx < 8; idx++)
 		CHECK(rtw_group_key_slot_ready(&sec, idx) == (idx == 1), "key ID %u with one group key, at key ID 1", idx);
 
-	/* a second one after a rekey: both key IDs hold a key */
+	/*
+	 * A second one after a rekey, into the other key ID: that key ID holds
+	 * zeroes until the key's bytes are in place, and a frame anyone made
+	 * under them would pass. Ready only from then on, both key IDs after.
+	 */
 	CHECK(!group_same(&sec, 2, _TKIP_, k, 32), "a group key at another key ID is the one in place");
+	CHECK(rtw_group_key_slot_ready(&sec, 1) && !rtw_group_key_slot_ready(&sec, 2),
+	      "a rekey into key ID 2 makes it ready before its bytes are in place");
+	group_store(&sec, 2, _TKIP_, k);
 	CHECK(rtw_group_key_slot_ready(&sec, 1) && rtw_group_key_slot_ready(&sec, 2), "two group keys, one not ready");
 	CHECK(!rtw_group_key_slot_ready(&sec, 0) && !rtw_group_key_slot_ready(&sec, 3), "an empty key ID beside two group keys is ready");
 

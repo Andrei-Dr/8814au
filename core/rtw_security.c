@@ -3488,9 +3488,12 @@ void rtw_pairwise_key_remove(struct sta_info *psta)
 }
 
 /*
- * The same for the group key of one key ID. A key ID that gets another key
- * than it had is remembered as holding one, one whose key is taken away as
- * empty.
+ * The same for the group key of one key ID. A key ID whose key is taken
+ * away is remembered as empty. One that gets another key than it had is
+ * not marked here: RX takes a key ID that holds a key as one it may decrypt
+ * a group-addressed frame with (rtw_group_key_slot_ready()), so the mark
+ * goes in only after the key's bytes, with them, in the step that puts them
+ * in place (rtw_rx_group_key_install()).
  */
 bool rtw_group_key_reinstall(struct security_priv *sec, u32 idx, u8 cipher, const u8 *key, u32 key_len)
 {
@@ -3504,8 +3507,6 @@ bool rtw_group_key_reinstall(struct security_priv *sec, u32 idx, u8 cipher, cons
 
 	if (cipher == _NO_PRIVACY_)
 		sec->grp_key_in_place &= ~BIT(idx);
-	else
-		sec->grp_key_in_place |= BIT(idx);
 	return _FALSE;
 }
 
