@@ -515,11 +515,21 @@ class Recorder(object):
         self.scrubber.alpha2 = frozenset((country.encode('ascii'), b'00'))
         fixtures = self._reg_reads('before', wiphy, ours, ifname)
         self.hints = []
-        for tag, a2 in (('country', country), ('repeat', country), ('world', '00')):
-            fx, ok = self._hint(tag, a2, sleep, clock)
-            self.hints.append((tag, ok))
-            fixtures.append(fx)
-            fixtures.extend(self._reg_reads(tag, wiphy, ours, ifname))
+        try:
+            for tag, a2 in (('country', country), ('repeat', country), ('world', '00')):
+                fx, ok = self._hint(tag, a2, sleep, clock)
+                self.hints.append((tag, ok))
+                fixtures.append(fx)
+                fixtures.extend(self._reg_reads(tag, wiphy, ours, ifname))
+        except BaseException as e:
+            # a run that stops after a hint (a read that fails, an interrupt) still puts the domain found back;
+            # main exits 4 when that fails too
+            try:
+                self.restored = self._hint('restore', before, sleep, clock)[1]
+            except SystemExit:
+                self.restored = False
+            raise SystemExit('%s; the domain found put back: %s' % (str(e) or type(e).__name__,
+                                                                   'yes' if self.restored else 'NO'))
         fx, self.restored = self._hint('restore', before, sleep, clock)
         fixtures.append(fx)
         fixtures.append(self.fixture('get_reg_restore', 'NL80211_CMD_GET_REG'))
@@ -626,7 +636,13 @@ def main(argv=None, genl=None, fs=None, ethtool=None, stdout=None, euid=None, rt
     elif a.snapshot:
         fixtures = r.snapshot(a.snapshot, a.ifname)
     elif a.regulatory:
-        fixtures = r.regulatory(a.regulatory, a.ifname, sleep=sleep or time.sleep, clock=clock or time.monotonic)
+        try:
+            fixtures = r.regulatory(a.regulatory, a.ifname, sleep=sleep or time.sleep, clock=clock or time.monotonic)
+        except SystemExit as e:
+            if getattr(r, 'restored', None) is not False:
+                raise
+            out.write('%s\nTHE DOMAIN FOUND WAS NOT PUT BACK: set it by hand\n' % e.code)
+            return 4
     elif a.frames:
         fixtures = r.frames(a.ifname, a.frames, a.wait_ms, capture=capture)
         out.write('frames: %d kept; dropped at capture: %s\n' % (len(fixtures[0]['frames']), ', '.join(

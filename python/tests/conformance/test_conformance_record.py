@@ -693,6 +693,35 @@ class Regulatory(unittest.TestCase):
         self.assertEqual((rc, g.alpha2), (4, '00'))
         self.assertIn('NOT PUT BACK', said)
 
+    def test_a_run_that_fails_after_a_hint_still_puts_the_domain_back(self):
+        class FailsAfterHint(RegGenl):
+            """GET_REG's dumpit fails once a hint was sent: the run stops in the middle."""
+
+            def request(self, cmd, attrs=b'', dump=False):
+                if cmd == CMD['NL80211_CMD_GET_REG'] and dump and \
+                        any(c == CMD['NL80211_CMD_REQ_SET_REG'] for c, _, _ in self.sent):
+                    self.sent.append((cmd, attrs, dump))
+                    return [], linux.NetlinkError(errno.EIO, None, None)
+                return RegGenl.request(self, cmd, attrs, dump)
+        g = FailsAfterHint()
+        rc, said = self.run_reg(g)
+        self.assertEqual((self.hints(g), g.alpha2), (['DE', 'FR'], 'FR'))
+        self.assertIn('get_reg_dump_country', str(rc))
+        self.assertIn('the domain found put back: yes', str(rc))
+        self.assertFalse(os.path.exists(os.path.join(self.out, 'regulatory')))
+
+        class FailsWithNoWayBack(FailsAfterHint):
+            def request(self, cmd, attrs=b'', dump=False):
+                if cmd == CMD['NL80211_CMD_REQ_SET_REG'] and attrs[4:6] == b'FR':
+                    self.sent.append((cmd, attrs, dump))
+                    return [], linux.NetlinkError(errno.EINVAL, None, None)
+                return FailsAfterHint.request(self, cmd, attrs, dump)
+        g = FailsWithNoWayBack()
+        rc, said = self.run_reg(g)
+        self.assertEqual((rc, self.hints(g), g.alpha2), (4, ['DE', 'FR'], 'DE'))
+        self.assertIn('get_reg_dump_country', said)
+        self.assertIn('NOT PUT BACK', said)
+
 
 if __name__ == '__main__':
     unittest.main()
