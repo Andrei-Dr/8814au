@@ -375,6 +375,36 @@ class HandWrittenCalls(unittest.TestCase):
         p = self.problems("python -m rtl8814au iface.info --args '{ifname: wlan1}'\n")
         self.assertIn('JSON', p[0])
 
+    # A value the reader takes from the adapter (decision 44) is written as a shell or Python variable: the
+    # parameter names are still checked, the value is not.
+    def test_parameter_flags_with_shell_variables_pass(self):
+        self.assertEqual(self.problems(
+            'python -m rtl8814au iface.set_channel --dry-run --ifname wlan1 --freq "$FREQ"\n'), [])
+
+    def test_a_parameter_flag_the_op_does_not_have(self):
+        p = self.problems('python -m rtl8814au iface.set_channel --dry-run --ifname wlan1 --freq "$F" --band 5\n')
+        self.assertEqual(len(p), 1)
+        self.assertIn('unknown parameter band', p[0])
+
+    def test_a_literal_flag_value_against_its_schema(self):
+        p = self.problems('python -m rtl8814au iface.info --ifname "WLAN 1"\n')
+        self.assertIn('pattern', p[0])
+
+    def test_flags_and_args_together(self):
+        p = self.problems("python -m rtl8814au iface.info --ifname wlan1 --args '{\"ifname\": \"wlan1\"}'\n")
+        self.assertIn('not both', p[0])
+
+    def test_a_variable_inside_cli_args_is_not_json(self):
+        p = self.problems("python -m rtl8814au iface.set_channel --dry-run --args '{\"ifname\": \"wlan1\", \"freq\": f}'\n")
+        self.assertIn('JSON', p[0])
+
+    def test_python_call_with_variables_checks_the_names(self):
+        self.assertEqual(self.problems(
+            'rtl8814au.call("iface.set_channel", {"ifname": "wlan1", "freq": freq}, dry_run=True)\n'), [])
+        p = self.problems('rtl8814au.call("iface.set_channel", {"ifname": "wlan1", "frequency": freq}, '
+                          'dry_run=True)\n')
+        self.assertIn('unknown parameter frequency', p[0])
+
 
 class InstallLines(unittest.TestCase):
     def test_the_three_supported_forms_pass(self):

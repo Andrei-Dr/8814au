@@ -202,6 +202,12 @@ mutant "a generated block loses its end marker" AGENTS.md \
 mutant "a guide calls an op with a parameter the catalog does not have" docs/sdk/quickstart.md \
 	's/"iftype": "monitor"/"type": "monitor"/' \
 	'iface.set_type: unknown parameter type'
+mutant "a guide sets a parameter flag the op does not have" docs/sdk/quickstart.md \
+	's/^(## When something fails\n)/python -m rtl8814au iface.set_channel --dry-run --ifname wlan1 --frequency "\$F"\n\n$1/m' \
+	'iface.set_channel: unknown parameter frequency'
+mutant "a guide's Python call names a parameter the op does not have next to a variable" docs/sdk/quickstart.md \
+	's/^(## When something fails\n)/rtl8814au.call("iface.info", {"name": n})\n\n$1/m' \
+	'iface.info: unknown parameter name'
 mutant "AGENTS.md names an op the catalog does not have" AGENTS.md \
 	's/^(## Idempotency and dry runs\n)/$1\npython -m rtl8814au iface.set_txpower --args \x27{"ifname": "wlan1"}\x27\n/m' \
 	'iface.set_txpower is not an op of the catalog'

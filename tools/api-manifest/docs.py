@@ -23,6 +23,7 @@ whose Python is 3.9, so it stays 3.9-compatible (no match, no `X | Y` types); th
 SDK's own 3.11 floor does not apply to it.
 """
 import argparse
+import ast
 import json
 import os
 import re
@@ -299,8 +300,13 @@ def api_md(cat):
 
 
 BLOCKS = (('ops', op_table), ('errors', error_table), ('examples', examples_block))
-CLI_CALL = re.compile(r"python -m rtl8814au (\w+\.[\w.]+)((?: --(?!args )[a-z-]+(?: (?!--)[^\s']+)?)*)"
+CLI_CALL = re.compile(r"python -m rtl8814au (\w+\.[\w.]+)((?: --(?!args )[a-z-]+(?: (?!--)(?:\"[^\"]*\"|[^\s'\"]+))?)*)"
                       r"(?: --args '([^']*)')?")
+CLI_FLAG = re.compile(r'--([a-z-]+)(?: ((?!--)(?:"[^"]*"|[^\s\'"]+)))?')
+CLI_OPTIONS = ('dry-run', 'no-strict', 'timeout-ms', 'allow')
+# A value the reader takes from the adapter at run time (decision 44): a shell variable ("$FREQ") or a Python name.
+# Its parameter's name is checked; the value is the reader's.
+VARIABLE = object()
 PY_CALL = re.compile(r'rtl8814au\.call\("([^"]+)"(?:, (\{[^{}]*\}))?([^)]*)\)?')
 GUIDES = (AGENTS_MD, 'README.md', 'python/README.md', 'docs/sdk')
 
@@ -317,8 +323,74 @@ def param_problems(cat, op, args):
     out += ['%s: give at least one of %s' % (op, ', '.join(g))
             for g in m.get('x-params-any-of', []) if not set(g) & set(args)]
     for k in sorted(set(args) & set(params)):
-        out += ['%s: %s' % (op, e.replace('$', k, 1)) for e in schema_problems(cat, args[k], params[k].get('schema', {}))]
+        if args[k] is not VARIABLE:
+            out += ['%s: %s' % (op, e.replace('$', k, 1))
+                    for e in schema_problems(cat, args[k], params[k].get('schema', {}))]
     return out
+
+
+def resolved(cat, s):
+    while isinstance(s, dict) and '$ref' in s and s['$ref'].startswith(REF):
+        s = cat.get('components', {}).get('schemas', {}).get(s['$ref'][len(REF):], {})
+    return s
+
+
+def flag_value(cat, s, text):
+    """TEXT of a `--<param> VALUE` flag as the command line reads it for schema S: a comma list for an array,
+    true/false for a boolean, a number for an integer, else the text; a shell variable is VARIABLE."""
+    if text.startswith('$'):
+        return VARIABLE
+    s = resolved(cat, s)
+    if s.get('type') == 'array':
+        return [flag_value(cat, s.get('items', {}), x) for x in text.split(',') if x != '']
+    if s.get('type') == 'boolean' and text in ('true', 'false'):
+        return text == 'true'
+    if s.get('type') == 'integer':
+        try:
+            return int(text)
+        except ValueError:
+            return text
+    return text
+
+
+def cli_flags(cat, op, flags):
+    """The parameters given as flags in FLAGS (the text after the op name), the --allow classes and --dry-run."""
+    m = dict((x['name'], x) for x in cat['methods']).get(op)
+    params = dict((p['name'], p) for p in (m['params'] if m else []))
+    args, allowed, dry = {}, [], False
+    for name, value in CLI_FLAG.findall(flags):
+        value = value[1:-1] if value.startswith('"') and value.endswith('"') and len(value) > 1 else value
+        if name == 'dry-run':
+            dry = True
+        elif name == 'allow':
+            allowed.append(value)
+        elif name not in CLI_OPTIONS:
+            p = name.replace('-', '_')
+            args[p] = flag_value(cat, params[p].get('schema', {}), value) if p in params else value
+    return args, allowed, dry
+
+
+def python_args(raw):
+    """The dict literal RAW of an rtl8814au.call, its names (variables) read as VARIABLE."""
+    try:
+        return json.loads(raw)
+    except ValueError as first:
+        try:
+            node = ast.parse(raw, mode='eval').body
+        except SyntaxError:
+            raise first
+        if not isinstance(node, ast.Dict) or not all(isinstance(k, ast.Constant) and isinstance(k.value, str)
+                                                      for k in node.keys):
+            raise first
+        out = {}
+        for k, v in zip(node.keys, node.values):
+            try:
+                out[k.value] = ast.literal_eval(v)
+            except ValueError:
+                if not isinstance(v, (ast.Name, ast.Attribute, ast.Subscript, ast.Call)):
+                    raise first
+                out[k.value] = VARIABLE
+        return out
 
 
 def schema_problems(cat, value, s):
@@ -347,17 +419,21 @@ def call_problems(cat, rel, text):
     for n, line in enumerate(text.splitlines(), 1):
         found = []
         for m in CLI_CALL.finditer(line):
-            flags = m.group(2)
-            found.append((m.group(1), m.group(3), re.findall(r'--allow (\w+)', flags), '--dry-run' in flags,
+            flag_args, allowed, dry = cli_flags(cat, m.group(1), m.group(2))
+            if flag_args and m.group(3) is not None:
+                out.append('%s:%d: %s: give the parameters either as --args JSON or as flags, not both'
+                           % (rel, n, m.group(1)))
+                continue
+            found.append((m.group(1), m.group(3) if m.group(3) is not None else flag_args, json.loads, allowed, dry,
                           '--allow %s (or --dry-run)'))
         for m in PY_CALL.finditer(line):
             kw = m.group(3) or ''
             al = re.search(r'allow=[\[(]([^\])]*)', kw)
-            found.append((m.group(1), m.group(2), re.findall(r'\w+', al.group(1)) if al else [],
+            found.append((m.group(1), m.group(2), python_args, re.findall(r'\w+', al.group(1)) if al else [],
                           'dry_run=True' in kw, "allow=['%s'] (or dry_run=True)"))
-        for op, raw, allowed, dry, how in found:
+        for op, raw, parse, allowed, dry, how in found:
             try:
-                args = json.loads(raw) if raw else {}
+                args = raw if isinstance(raw, dict) else (parse(raw) if raw else {})
             except ValueError as e:
                 out.append('%s:%d: %s: the arguments are not JSON (%s)' % (rel, n, op, e))
                 continue
