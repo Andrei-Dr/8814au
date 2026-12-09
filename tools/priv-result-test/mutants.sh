@@ -137,8 +137,20 @@ mutant "vendor_ie_set: slot WLAN_MAX_VENDOR_IE_NUM taken" \
 	's/if \(vendor_ie_num >= WLAN_MAX_VENDOR_IE_NUM\) \{\n(\t\tRTW_INFO\("\[%s\] Fail, only support)/if (vendor_ie_num > WLAN_MAX_VENDOR_IE_NUM) {\n$1/'
 mutant "vendor_ie_set: no such slot answered as a fault" \
 	's/(Fail, only support %d vendor ie\\n", __func__ , WLAN_MAX_VENDOR_IE_NUM\);\n\t\treturn )-EINVAL;/${1}-EFAULT;/'
-mutant "vendor_ie_set: text after the mask taken" \
-	's/\telse if \(\*hex != .\\0.\)\n\t\treturn -EINVAL;\n//'
+mutant "vendor_ie: a number that is not one taken (kstrtou32's answer dropped)" \
+	's/\treturn kstrtou32\(num, base, val\) \? -EINVAL : 0;/\tkstrtou32(num, base, val);\n\treturn 0;/'
+mutant "vendor_ie: more digits than the number's buffer copied" \
+	's/if \(len == 0 \|\| len >= sizeof\(num\)\)/if (len == 0 || len > sizeof(num))/'
+mutant "vendor_ie_set: the slot wrapped by sscanf" \
+	's/rtw_vendor_ie_u32\(extra, comma - extra, 10, &vendor_ie_num\)/sscanf(extra, "%u", &vendor_ie_num) != 1/'
+mutant "vendor_ie_set: the slot read in hex" \
+	's/rtw_vendor_ie_u32\(extra, comma - extra, 10, &vendor_ie_num\)/rtw_vendor_ie_u32(extra, comma - extra, 16, &vendor_ie_num)/'
+mutant "vendor_ie_set: the mask wrapped by sscanf" \
+	's/rtw_vendor_ie_u32\(mask, \(comma \? comma : hex\) - mask, 16, &vendor_ie_mask\)/sscanf(mask, "%x", &vendor_ie_mask) != 1/'
+mutant "vendor_ie_set: the mask read in decimal" \
+	's/(rtw_vendor_ie_u32\(mask, \(comma \? comma : hex\) - mask, )16,/${1}10,/'
+mutant "vendor_ie_get: the slot wrapped by sscanf" \
+	's/rtw_vendor_ie_u32\(\(char \*\)ptmp, strlen\(\(char \*\)ptmp\), 10, &vendor_ie_num\)/sscanf((char *)ptmp, "%u", &vendor_ie_num) != 1/'
 mutant "vendor_ie_set: no limit on the element's digits" \
 	's/\tif \(hex_len > WLAN_MAX_VENDOR_IE_LEN\) \{/\tif (0) {/'
 mutant "vendor_ie_set: a mask over the frames it has taken" \

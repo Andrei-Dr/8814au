@@ -289,6 +289,35 @@ static u8 key_char2num(u8 ch)
 }
 static u8 key_2char2num(u8 hch, u8 lch) { return (u8)((key_char2num(hch) << 4) | key_char2num(lch)); }
 
+/*
+ * The kernel's (lib/kstrtox.c): an optional '+', "0x" in base 16, at least
+ * one digit, one optional '\n', nothing else; -ERANGE past U32_MAX.
+ */
+static int kstrtou32(const char *s, unsigned int base, u32 *res)
+{
+	unsigned long long v = 0;
+	const char *d;
+	u8 c;
+
+	if (*s == '+')
+		s++;
+	if (base == 16 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X'))
+		s += 2;
+	for (d = s; (c = key_char2num(*d)) < base; d++) {
+		v = v * base + c;
+		if (v > 0xffffffffULL)
+			return -ERANGE;
+	}
+	if (d == s)
+		return -EINVAL;
+	if (*d == '\n')
+		d++;
+	if (*d)
+		return -EINVAL;
+	*res = (u32)v;
+	return 0;
+}
+
 /* the kernel's (lib/hexdump.c): count bytes from 2 * count hex digits, -EINVAL at a non-digit */
 static int hex2bin(u8 *dst, const char *src, size_t count)
 {
@@ -714,6 +743,15 @@ static void test_vendor_ie_set(void)
 		"1,80,dd0400e04c01",		/* a frame the mask does not have */
 		"1,3x,dd0400e04c01",		/* text after the mask */
 		"1,0;dd0400e04c01",		/* text after a clearing mask */
+		"4294967297,1,dd0400e04c01",	/* 2^32 + 1: no slot, not slot 1 */
+		"1,100000003,dd0400e04c01",	/* 2^32 + 3: not mask 3 */
+		"1, 3,dd0400e04c01",		/* a mask that is not all digits */
+		" 1,3,dd0400e04c01",
+		"00000000001,1,dd0400e04c01",	/* more digits than a u32 has */
+		"1,000000000003,dd0400e04c01",
+		"0x1,1,dd0400e04c01",		/* the slot is decimal */
+		",3,dd0400e04c01",		/* no number */
+		"1,,dd0400e04c01",		/* no mask */
 		"1,1,",				/* a mask with no element */
 		"1,1,dd0400e04c0",		/* half a byte */
 		"1,1,dd0300e04c0",		/* half a byte after a whole element */
@@ -794,6 +832,11 @@ static void test_vendor_ie_get(void)
 	CHECK(vie_get("5", reply, &len) == -EINVAL);
 	CHECK(vie_get("-1", reply, &len) == -EINVAL);
 	CHECK(vie_get("x", reply, &len) == -EINVAL);
+	CHECK(vie_get("4294967298", reply, &len) == -EINVAL);	/* 2^32 + 2: not slot 2 */
+	CHECK(vie_get("2x", reply, &len) == -EINVAL);
+	CHECK(vie_get(" 2", reply, &len) == -EINVAL);
+	/* the kernel's number: a trailing newline is taken */
+	CHECK(vie_get("2\n", reply, &len) == 0 && strstr(reply, "dd0400e04c01"));
 	CHECK(vie_get_raw("2", 0, 1, reply, &len) == -EINVAL);
 	/* the number is not in the caller's memory */
 	CHECK(vie_get_raw("2", 2, 0, reply, &len) == -EFAULT);

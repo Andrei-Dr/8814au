@@ -8686,6 +8686,23 @@ int rtw_vendor_ie_get_data(struct net_device *dev, int vendor_ie_num, char *extr
 }
 
 /*
+ * The unsigned number that is the len bytes at s, in base, within a u32:
+ * kstrtou32()'s rules, so no sign, no blank, nothing after the digits but
+ * one newline. -EINVAL for anything else, an out-of-range number included,
+ * which sscanf() would have wrapped onto a small one.
+ */
+static int rtw_vendor_ie_u32(const char *s, size_t len, unsigned int base, u32 *val)
+{
+	char num[11];
+
+	if (len == 0 || len >= sizeof(num))
+		return -EINVAL;
+	_rtw_memcpy(num, s, len);
+	num[len] = '\0';
+	return kstrtou32(num, base, val) ? -EINVAL : 0;
+}
+
+/*
  * "vendor_ie_get": the slot's number, read from wrqu->data.pointer (the
  * request is a get, so the kernel copies nothing in) into a zeroed block one
  * byte longer, since the caller's bytes need not hold a terminator; the slot
@@ -8711,7 +8728,7 @@ int rtw_vendor_ie_get(struct net_device *dev, struct iw_request_info *info, unio
 		ret = -EFAULT;
 		goto exit;
 	}
-	if (sscanf(ptmp, "%u", &vendor_ie_num) != 1 ||
+	if (rtw_vendor_ie_u32((char *)ptmp, strlen((char *)ptmp), 10, &vendor_ie_num) ||
 	    vendor_ie_num >= WLAN_MAX_VENDOR_IE_NUM) {
 		ret = -EINVAL;
 		goto exit;
@@ -8726,12 +8743,13 @@ exit:
 }
 
 /*
- * "vendor_ie_set" (and rtw_vendor_ie_set_api()): "num,mask,element", the
- * element in hex. A mask of 0 clears slot num; any other mask stores the
- * element in it for the frames the mask names. The element has to be one:
- * a vendor specific ID, a length that matches the bytes that follow, room
- * for an OUI. It is checked whole before the slot is touched, so a request
- * it refuses (-EINVAL) leaves the slot as it was. 0 when done.
+ * "vendor_ie_set" (and rtw_vendor_ie_set_api()): "num,mask,element", num in
+ * decimal, mask and the element in hex, each number read whole and within a
+ * u32 (rtw_vendor_ie_u32()). A mask of 0 clears slot num; any other mask
+ * stores the element in it for the frames the mask names. The element has
+ * to be one: a vendor specific ID, a length that matches the bytes that
+ * follow, room for an OUI. It is checked whole before the slot is touched,
+ * so a request it refuses (-EINVAL) leaves the slot as it was. 0 when done.
  *
  * The limit counts hex digits, as it always has: WLAN_MAX_VENDOR_IE_LEN of
  * them, so at most 127 bytes an element.
@@ -8744,15 +8762,15 @@ int rtw_vendor_ie_set(struct net_device *dev, struct iw_request_info *info, unio
 	u32 vendor_ie_num, vendor_ie_mask;
 	u8 ie[WLAN_MAX_VENDOR_IE_LEN / 2];
 	size_t hex_len, ie_len;
-	char *hex;
-	int n = 0;
+	const char *mask, *comma, *hex;
 
-	if (sscanf(extra, "%u,%x%n", &vendor_ie_num, &vendor_ie_mask, &n) != 2)
+	comma = strchr(extra, ',');
+	if (!comma || rtw_vendor_ie_u32(extra, comma - extra, 10, &vendor_ie_num))
 		return -EINVAL;
-	hex = extra + n;
-	if (*hex == ',')
-		hex++;
-	else if (*hex != '\0')
+	mask = comma + 1;
+	comma = strchr(mask, ',');
+	hex = comma ? comma + 1 : mask + strlen(mask);
+	if (rtw_vendor_ie_u32(mask, (comma ? comma : hex) - mask, 16, &vendor_ie_mask))
 		return -EINVAL;
 	hex_len = strlen(hex);
 	RTW_INFO("[%s] vendor_ie_num = %u , vendor_ie_mask = 0x%x , vendor_ie = %s , len = %zu\n", __func__ , vendor_ie_num , vendor_ie_mask , hex , hex_len);
