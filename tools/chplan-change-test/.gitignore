@@ -6,3 +6,5 @@ scan.tmp
 fence.tmp
 mk.tmp
 mkall.tmp
+scan_test
+*_extract.h

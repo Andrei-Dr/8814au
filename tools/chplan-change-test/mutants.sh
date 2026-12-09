@@ -10,6 +10,7 @@
 set -u
 cd "$(dirname "$0")" || exit 2
 inc=${INC:-../../include}
+core=${CORE:-../../core}
 tmp=mutant.tmp
 hdr=rtw_chplan_rules.h
 fail=0 total=0
@@ -20,7 +21,8 @@ run() {
 }
 
 fresh() {
-	rm -rf "$tmp" && mkdir -p "$tmp" && cp Makefile main.c "$inc/$hdr" "$tmp"/ || exit 2
+	rm -rf "$tmp" && mkdir -p "$tmp/core" && cp Makefile main.c scan_test.c scan_shim.h "$inc/$hdr" "$tmp"/ || exit 2
+	cp "$core"/rtw_mlme_ext.c "$core"/rtw_cmd.c "$tmp/core"/ || exit 2
 }
 
 mutant() {
@@ -39,6 +41,31 @@ mutant() {
 	else
 		echo "killed   $name"
 	fi
+}
+
+# the scan test on the driver's own functions: the same scratch copy, with the
+# functions' files mutated instead of the header
+srun() {
+	make -s -C "$tmp" INC=. CORE=core WARN=-w scan_test >"$tmp/build.log" 2>&1 || return 2
+	sh -c '"$0" >"$1" 2>&1' "$tmp/scan_test" "$tmp/run.log" 2>/dev/null
+}
+
+dmutant() {
+	name=$1 file=$2 subst=$3
+	total=$((total + 1))
+	fresh
+	perl -0pi -e "$subst" "$tmp/core/$file"
+	if cmp -s "$core/$file" "$tmp/core/$file"; then
+		echo "STALE    $name: the pattern does not match $file"
+		fail=$((fail + 1))
+		return
+	fi
+	srun
+	case $? in
+	0) echo "SURVIVED $name"; fail=$((fail + 1)) ;;
+	2) echo "NOBUILD  $name (see $tmp/build.log)"; fail=$((fail + 1)) ;;
+	*) echo "killed   $name" ;;
+	esac
 }
 
 # the scratch copy itself must pass, or every mutant would look killed
@@ -111,6 +138,22 @@ mutant "no word of a plan is ever given to ethtool" \
 	's/\treturn plan != RTW_REGD_PLAN_UNNAMED;/\treturn false;/'
 mutant "the unnamed word is one a plan can have" \
 	's/#define RTW_REGD_PLAN_UNNAMED\t0xffffffffu/#define RTW_REGD_PLAN_UNNAMED\t0x00ffffffu/'
+
+M=rtw_mlme_ext.c
+dmutant "site_survey() sends probe requests on a passive step" $M \
+	's/\t\tif \(ScanType == SCAN_ACTIVE\) \{\n/\t\tif (ScanType == SCAN_ACTIVE || ScanType == SCAN_PASSIVE) {\n/'
+dmutant "the scan type of a step is the request's again, behind rtw_scan_step()" $M \
+	's/(\t+scan_type = step == RTW_SCAN_STEP_PASSIVE \? SCAN_PASSIVE : SCAN_ACTIVE;\n)/$1\t\t\tif (!(ch->flags & RTW_IEEE80211_CHAN_PASSIVE_SCAN))\n\t\t\t\tscan_type = SCAN_ACTIVE;\n/'
+dmutant "the P2P scan loop has no break" $M \
+	's/(\t+scan_type = p2p_step == RTW_SCAN_STEP_PASSIVE \? SCAN_PASSIVE : SCAN_ACTIVE;\n)\t+break;\n/$1/'
+dmutant "the P2P scan step takes the first channel of the list" $M \
+	's/\tscan_ch = p2p_ch\[ss->channel_idx\];/\tscan_ch = p2p_ch[0];/'
+dmutant "a plan command not done in time counts as done" rtw_cmd.c \
+	's/\t\t\tif \(sctx\.status != RTW_SCTX_DONE_SUCCESS\)\n\t\t\t\tres = _FAIL;\n//'
+dmutant "a plan command that was queued is also run here" rtw_cmd.c \
+	's/if \(!queued && \(flags & RTW_CMDF_WAIT_ACK\)\)/if (flags \& RTW_CMDF_WAIT_ACK)/'
+dmutant "a scan step does not pass over a channel the set lost" $M \
+	's/(\t+step = rtw_scan_step\(ch_set_idx >= 0,)/\tch_set_idx = 0;\n$1/'
 
 rm -rf "$tmp"
 echo "$((total - fail)) of $total mutants killed"
