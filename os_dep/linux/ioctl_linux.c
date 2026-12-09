@@ -963,6 +963,16 @@ static int wpa_set_encryption(struct net_device *dev, struct ieee_param *param, 
 		goto exit;
 	}
 
+	/*
+	 * An ad-hoc network: the static WEP keys above are the only keys this
+	 * driver puts in place there. Any other key is refused, not taken and
+	 * left unused while the data goes out in the clear.
+	 */
+	if (check_fwstate(pmlmepriv, WIFI_ADHOC_STATE | WIFI_ADHOC_MASTER_STATE) == _TRUE) {
+		ret = -EOPNOTSUPP;
+		goto exit;
+	}
+
 	if (padapter->securitypriv.dot11AuthAlgrthm == dot11AuthAlgrthm_8021X) { /* 802_1x */
 		struct sta_info *psta, *pbcmc_sta;
 		struct sta_priv *pstapriv = &padapter->stapriv;

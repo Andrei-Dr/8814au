@@ -23,7 +23,7 @@ fail=0 total=0
 # The scratch copy: every header the tests include and every source file the
 # build or the source checks ("make wiring") read.
 scratch() {
-	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtl8814a_rxparse.h "$inc"/rtw_rx_frame.h "$inc"/rtw_rx_radiotap.h "$inc"/rtw_rx_pn.h "$inc"/rtw_tx_key.h "$inc"/rtw_rx_msdu.h "$inc"/rtw_rx_ie.h "$inc"/rtl8814a_recv.h "$inc"/rtw_rx_agg.h "$inc"/rtw_pppoe_tag.h "$inc"/rtw_br_frame.h "$inc"/wlan_bssdef.h "$inc"/rtw_security.h "$inc"/wifi.h "$inc"/ieee80211.h "$inc"/basic_types.h "$inc"/rtw_ht.h "$inc"/rtw_vht.h "$inc"/rtw_rf.h "$inc"/osdep_service.h "$core"/rtw_security.c "$core"/rtw_ieee80211.c "$core"/rtw_recv.c "$core"/rtw_br_ext.c "$core"/rtw_mlme_ext.c "$core"/rtw_xmit.c "$core"/rtw_sta_mgt.c "$core"/rtw_debug.c "$core"/rtw_mlme.c "$core"/rtw_cmd.c "$core"/rtw_tdls.c "$core"/rtw_ap.c "$osdep"/ioctl_cfg80211.c "$osdep"/mlme_linux.c "$osdep"/usb_ops_linux.c test_txkey.c "$tmp"/ || exit 2
+	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtl8814a_rxparse.h "$inc"/rtw_rx_frame.h "$inc"/rtw_rx_radiotap.h "$inc"/rtw_rx_pn.h "$inc"/rtw_tx_key.h "$inc"/rtw_rx_msdu.h "$inc"/rtw_rx_ie.h "$inc"/rtl8814a_recv.h "$inc"/rtw_rx_agg.h "$inc"/rtw_pppoe_tag.h "$inc"/rtw_br_frame.h "$inc"/wlan_bssdef.h "$inc"/rtw_security.h "$inc"/wifi.h "$inc"/ieee80211.h "$inc"/basic_types.h "$inc"/rtw_ht.h "$inc"/rtw_vht.h "$inc"/rtw_rf.h "$inc"/osdep_service.h "$core"/rtw_security.c "$core"/rtw_ieee80211.c "$core"/rtw_recv.c "$core"/rtw_br_ext.c "$core"/rtw_mlme_ext.c "$core"/rtw_xmit.c "$core"/rtw_sta_mgt.c "$core"/rtw_debug.c "$core"/rtw_mlme.c "$core"/rtw_cmd.c "$core"/rtw_ioctl_set.c "$core"/rtw_tdls.c "$core"/rtw_ap.c "$osdep"/ioctl_cfg80211.c "$osdep"/ioctl_linux.c "$osdep"/mlme_linux.c "$osdep"/usb_ops_linux.c test_txkey.c "$tmp"/ || exit 2
 	mkdir "$tmp"/cmn_info && cp "$inc"/cmn_info/rtw_sta_info.h "$tmp"/cmn_info/ || exit 2
 	cp "$osdep"/recv_linux.c "$tmp"/ || exit 2
 }
@@ -54,7 +54,7 @@ mutant() {
 	scratch
 	perl -0pi -e "$subst" "$tmp/$file"
 	orig=$inc/$file
-	case $file in test_*.c) orig=$file ;; ioctl_cfg80211.c|mlme_linux.c|recv_linux.c) orig=$osdep/$file ;; *.c) orig=$core/$file ;; esac
+	case $file in test_*.c) orig=$file ;; ioctl_cfg80211.c|ioctl_linux.c|mlme_linux.c|recv_linux.c) orig=$osdep/$file ;; *.c) orig=$core/$file ;; esac
 	if cmp -s "$orig" "$tmp/$file"; then
 		echo "STALE    $name: the pattern does not match $file"
 		fail=$((fail + 1))
@@ -1162,6 +1162,33 @@ mutant "no key: a TDLS peer's key put there after RX took the zeroes over" rtw_t
 	's/(\tspin_lock_bh\(&ptdls_sta->sta_xmitpriv\.tx_key_lock\);\n\t_rtw_memcpy\(ptdls_sta->dot118021x_UncstKey[^\n]*\n\tspin_unlock_bh\([^\n]*\n)(\trtw_rx_key_install\(padapter, &ptdls_sta->rx_key, _AES_, 0, _TRUE\);\n)/$2$1/'
 mutant "no key: a TDLS peer's key put there outside tx_key_lock" rtw_tdls.c \
 	's/\tspin_lock_bh\(&ptdls_sta->sta_xmitpriv\.tx_key_lock\);\n(\t_rtw_memcpy\(ptdls_sta->dot118021x_UncstKey[^\n]*\n)\tspin_unlock_bh\(&ptdls_sta->sta_xmitpriv\.tx_key_lock\);\n/$1/'
+# an ad-hoc network gets no key but static WEP keys: what asks for more is refused (ibss_sites.awk)
+mutant "ibss: a join that asks for privacy without WEP keys goes on, open" ioctl_cfg80211.c \
+	's/\t\/\* an encrypted network this driver would join open[^\n]*\n\tif \(params->privacy && !rtw_ibss_privacy_keyed\(params\)\) \{\n\t\tret = -EOPNOTSUPP;\n\t\tgoto exit;\n\t\}\n\n//'
+mutant "ibss: every join that asks for privacy is taken for one with WEP keys" ioctl_cfg80211.c \
+	's/(#else\n)\treturn false;(\n#endif\n\}\n\nstatic int cfg80211_rtw_join_ibss)/$1\treturn true;$2/'
+mutant "ibss: the refusal of a join that asks for privacy not heeded" ioctl_cfg80211.c \
+	's/(\tif \(params->privacy && !rtw_ibss_privacy_keyed\(params\)\) \{\n\t\tret = -EOPNOTSUPP;\n)\t\tgoto exit;\n/$1/'
+mutant "ibss: an ad-hoc network with WPA selected joined by its SSID" rtw_ioctl_set.c \
+	's/\tif \(rtw_adhoc_wpa\(padapter\)\) \{\n\t\tstatus = _FAIL;\n\t\tgoto exit;\n\t\}\n\n(\t_enter_critical_bh\(&pmlmepriv->lock, &irqL\);\n\n\tRTW_INFO\("Set SSID)/$1/'
+mutant "ibss: an ad-hoc network with WPA selected joined by its BSSID" rtw_ioctl_set.c \
+	's/\tif \(rtw_adhoc_wpa\(padapter\)\) \{\n\t\tstatus = _FAIL;\n\t\tgoto exit;\n\t\}\n\n(\t_enter_critical_bh\(&pmlmepriv->lock, &irqL\);\n\n\n\tRTW_INFO\("Set BSSID)/$1/'
+mutant "ibss: WPA in an ad-hoc network told by the open authentication only" rtw_ioctl_set.c \
+	's/(\t       && padapter->securitypriv\.dot11AuthAlgrthm )== dot11AuthAlgrthm_8021X;/$1== dot11AuthAlgrthm_Open;/'
+mutant "ibss: a key that is not WEP taken for an ad-hoc network and left unused" ioctl_cfg80211.c \
+	's/\tif \(check_fwstate\(pmlmepriv, WIFI_ADHOC_STATE \| WIFI_ADHOC_MASTER_STATE\) == _TRUE\) \{\n\t\tret = -EOPNOTSUPP;\n\t\tgoto exit;\n\t\}\n\n//'
+mutant "ibss: a WEXT key that is not WEP taken for an ad-hoc network and left unused" ioctl_linux.c \
+	's/\tif \(check_fwstate\(pmlmepriv, WIFI_ADHOC_STATE \| WIFI_ADHOC_MASTER_STATE\) == _TRUE\) \{\n\t\tret = -EOPNOTSUPP;\n\t\tgoto exit;\n\t\}\n\n//'
+mutant "ibss: a join that brings an RSN or a WPA element goes on, open" ioctl_cfg80211.c \
+	's/\tif \(rtw_ies_have_wpa\(params->ie, params->ie_len\)\) \{\n\t\tret = -EOPNOTSUPP;\n\t\tgoto exit;\n\t\}\n\n//'
+mutant "ibss: the refusal of a join that brings an RSN or a WPA element not heeded" ioctl_cfg80211.c \
+	's/(\tif \(rtw_ies_have_wpa\(params->ie, params->ie_len\)\) \{\n\t\tret = -EOPNOTSUPP;\n)\t\tgoto exit;\n/$1/'
+mutant "ibss: an RSN element is not WPA selected" rtw_rx_ie.h \
+	's/\treturn rtw_ie_find\(buf, len, RTW_EID_RSN, NULL, 0, &ie\)\n\t       \|\| (rtw_ie_find\(buf, len, RTW_EID_VENDOR, wpa_oui_type, sizeof\(wpa_oui_type\), &ie\);)/\treturn $1/'
+mutant "ibss: the WPA element is not WPA selected" rtw_rx_ie.h \
+	's/(\treturn rtw_ie_find\(buf, len, RTW_EID_RSN, NULL, 0, &ie\))\n\t       \|\| rtw_ie_find\(buf, len, RTW_EID_VENDOR, wpa_oui_type, sizeof\(wpa_oui_type\), &ie\);/$1;/'
+mutant "ibss: every element of the WPA element's vendor taken for it" rtw_rx_ie.h \
+	's/(RTW_EID_VENDOR, wpa_oui_type, )sizeof\(wpa_oui_type\)/${1}3/'
 # the install of a station's pairwise key for a call that brings none (nokey_sites.awk)
 site_mutant "no key: a station's none hands RX the BSS cipher over the bytes in place" $C \
 	's/(rtw_rx_key_install_sta\(padapter, psta, sta_session, )sta_open, /$1_TRUE, /'

@@ -728,6 +728,49 @@ static void test_ie_whole(void)
 	}
 }
 
+/* rtw_ies_have_wpa() on exactly the n first bytes of src */
+static int have_wpa(const u8 *src, size_t n)
+{
+	u8 *b = t_exact(src, n);
+	int r = rtw_ies_have_wpa(b, (u32)n);
+
+	t_exact_free(b, n);
+	return r;
+}
+
+/*
+ * The elements of a network with WPA or WPA2 selected: an RSN element or
+ * the WPA vendor element (00-50-F2, type 1), whole, wherever it stands.
+ */
+static void test_ies_have_wpa(void)
+{
+	static const u8 open[] = { 0, 3, 'a', 'b', 'c', 1, 2, 0x82, 0x84, 127, 1, 0 };
+	static const u8 rsn[] = { 0, 3, 'a', 'b', 'c', 48, 4, 1, 0, 0x00, 0x0f, 127, 1, 0 };
+	static const u8 wpa[] = { 0, 3, 'a', 'b', 'c', 221, 6, 0x00, 0x50, 0xf2, 0x01, 1, 0, 127, 1, 0 };
+	/* the WPA element's OUI under the other types: WMM (2) and WPS (4) */
+	static const u8 wmm[] = { 221, 7, 0x00, 0x50, 0xf2, 0x02, 0, 1, 0, 221, 4, 0x00, 0x50, 0xf2, 0x04 };
+	/* a vendor element that ends with the OUI, and one of another vendor with type 1 */
+	static const u8 near[] = { 221, 3, 0x00, 0x50, 0xf2, 221, 4, 0x00, 0x50, 0xf3, 0x01, 221, 0 };
+	static const u8 empty_rsn[] = { 48, 0 };
+	static const u8 wpa_last[] = { 221, 4, 0x00, 0x50, 0xf2, 0x04, 221, 4, 0x00, 0x50, 0xf2, 0x01 };
+	size_t n;
+
+	CHECK(!rtw_ies_have_wpa(NULL, 0) && !rtw_ies_have_wpa(NULL, 64), "WPA found in no buffer");
+	CHECK(!have_wpa(open, 0), "WPA found in no elements");
+	CHECK(!have_wpa(open, sizeof(open)), "WPA found in an open network's elements");
+	CHECK(!have_wpa(wmm, sizeof(wmm)), "a WMM or WPS element taken for the WPA one");
+	CHECK(!have_wpa(near, sizeof(near)), "a vendor element without the WPA type taken for the WPA one");
+	CHECK(have_wpa(rsn, sizeof(rsn)), "RSN element not found");
+	CHECK(have_wpa(wpa, sizeof(wpa)), "WPA element not found");
+	CHECK(have_wpa(empty_rsn, sizeof(empty_rsn)), "empty RSN element not found");
+	CHECK(have_wpa(wpa_last, sizeof(wpa_last)), "WPA element behind a WPS one not found");
+	/* cut short, the element is not there: nothing is read past the n bytes */
+	for (n = 0; n < sizeof(rsn); n++)
+		CHECK(have_wpa(rsn, n) == (n >= 5 + 2 + 4), "RSN element in the first %zu bytes", n);
+	for (n = 0; n < sizeof(wpa); n++)
+		CHECK(have_wpa(wpa, n) == (n >= 5 + 2 + 6), "WPA element in the first %zu bytes", n);
+}
+
 /* beacon data of exactly n bytes, the first of src */
 static int bcn_data_ok(const u8 *src, int n, u32 max_len)
 {
@@ -1229,6 +1272,7 @@ void test_ie(unsigned long iters, u64 seed)
 	test_sec_types_kept();
 	test_bcn_data();
 	test_ie_whole();
+	test_ies_have_wpa();
 	test_bcn_ie_put(&r, iters / 8 + 2000);
 	test_bcn_ie_del();
 	test_bcn_log();

@@ -157,12 +157,16 @@ mode-sites:
 # rtw_tdls_install_key() (CONFIG_TDLS) copies the peer's TPK-TK into the
 # entry's pairwise key, under tx_key_lock, before rtw_rx_key_install() takes
 # that key over for software decryption: never the zeroes of a new entry.
+# An ad-hoc network that asks for keys the driver does not put in place (it
+# has static WEP keys there and no others) is refused at the cfg80211 join,
+# at the common join entries and at the set-key handlers (ibss_sites.awk).
 # rtw_xmit_tdls_coalesce() (CONFIG_TDLS) draws no packet number: a TDLS frame
 # goes out with the one update_tdls_attrib() drew under the station's
 # tx_key_lock, for the station that function found, and not at all when it
 # found none or bound nothing.
-wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_debug.c $(CORE)/rtw_security.c $(CORE)/rtw_mlme.c $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_xmit.c $(CORE)/rtw_sta_mgt.c $(CORE)/rtw_tdls.c $(CORE)/rtw_ieee80211.c $(CORE)/rtw_cmd.c $(CORE)/rtw_ap.c br_sites.awk nokey_sites.awk
+wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_debug.c $(CORE)/rtw_security.c $(CORE)/rtw_mlme.c $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_xmit.c $(CORE)/rtw_sta_mgt.c $(CORE)/rtw_tdls.c $(CORE)/rtw_ieee80211.c $(CORE)/rtw_cmd.c $(CORE)/rtw_ap.c br_sites.awk nokey_sites.awk ibss_sites.awk $(CORE)/rtw_ioctl_set.c $(OSDEP)/ioctl_cfg80211.c $(OSDEP)/ioctl_linux.c
 	@awk -f nokey_sites.awk $(CORE)/rtw_mlme.c $(CORE)/rtw_sta_mgt.c $(CORE)/rtw_recv.c
+	@awk -f ibss_sites.awk $(OSDEP)/ioctl_cfg80211.c $(OSDEP)/ioctl_linux.c $(CORE)/rtw_ioctl_set.c
 	@awk '/^void rtw_tdls_install_key\(/ { p = 1 } \
 	     p && /^\tspin_lock_bh\(&ptdls_sta->sta_xmitpriv\.tx_key_lock\);$$/ { l = 1 } \
 	     p && /^\t_rtw_memcpy\(ptdls_sta->dot118021x_UncstKey\.skey, ptdls_sta->tpk\.tk, sizeof\(ptdls_sta->tpk\.tk\)\);$$/ { if (l == 1) c = 1 } \

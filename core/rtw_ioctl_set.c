@@ -205,6 +205,20 @@ exit:
 	return ret;
 }
 
+/*
+ * An ad-hoc network with WPA or WPA2 selected. This driver puts no pairwise
+ * and no group key in place for an ad-hoc network (the set-key handlers
+ * refuse them; static WEP keys are the only ones it has there), and opens
+ * the port of every ad-hoc peer (rtw_stassoc_event_callback()): joined,
+ * such a network would send its data under keys of zeroes. The join is
+ * refused instead.
+ */
+static bool rtw_adhoc_wpa(_adapter *padapter)
+{
+	return check_fwstate(&padapter->mlmepriv, WIFI_ADHOC_STATE | WIFI_ADHOC_MASTER_STATE) == _TRUE
+	       && padapter->securitypriv.dot11AuthAlgrthm == dot11AuthAlgrthm_8021X;
+}
+
 u8 rtw_set_802_11_bssid(_adapter *padapter, u8 *bssid)
 {
 	_irqL irqL;
@@ -217,6 +231,11 @@ u8 rtw_set_802_11_bssid(_adapter *padapter, u8 *bssid)
 
 	if ((bssid[0] == 0x00 && bssid[1] == 0x00 && bssid[2] == 0x00 && bssid[3] == 0x00 && bssid[4] == 0x00 && bssid[5] == 0x00) ||
 	    (bssid[0] == 0xFF && bssid[1] == 0xFF && bssid[2] == 0xFF && bssid[3] == 0xFF && bssid[4] == 0xFF && bssid[5] == 0xFF)) {
+		status = _FAIL;
+		goto exit;
+	}
+
+	if (rtw_adhoc_wpa(padapter)) {
 		status = _FAIL;
 		goto exit;
 	}
@@ -291,6 +310,11 @@ u8 rtw_set_802_11_ssid(_adapter *padapter, NDIS_802_11_SSID *ssid)
 		  ssid->Ssid, get_fwstate(pmlmepriv));
 
 	if (!rtw_is_hw_init_completed(padapter)) {
+		status = _FAIL;
+		goto exit;
+	}
+
+	if (rtw_adhoc_wpa(padapter)) {
 		status = _FAIL;
 		goto exit;
 	}

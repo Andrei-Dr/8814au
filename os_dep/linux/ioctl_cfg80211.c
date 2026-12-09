@@ -1892,6 +1892,16 @@ static int rtw_cfg80211_set_encryption(struct net_device *dev, struct ieee_param
 		goto exit;
 	}
 
+	/*
+	 * An ad-hoc network: the static WEP keys above are the only keys this
+	 * driver puts in place there. Any other key is refused, not taken and
+	 * left unused while the data goes out in the clear.
+	 */
+	if (check_fwstate(pmlmepriv, WIFI_ADHOC_STATE | WIFI_ADHOC_MASTER_STATE) == _TRUE) {
+		ret = -EOPNOTSUPP;
+		goto exit;
+	}
+
 	if (padapter->securitypriv.dot11AuthAlgrthm == dot11AuthAlgrthm_8021X) { /* 802_1x */
 		struct sta_info *psta, *pbcmc_sta;
 		/* the session of the association the station is looked up in: a key is handed over to that one only */
@@ -4532,6 +4542,23 @@ exit:
 	return ret;
 }
 
+/*
+ * Whether an IBSS join that asks for privacy brings keys this driver puts in
+ * place. For an ad-hoc network those are static WEP keys and no others:
+ * nothing installs a pairwise or a group key there (rtw_cfg80211_set_encryption()
+ * refuses them), so an RSN or WPA-None network would be joined open and its
+ * data sent in the clear. Where the kernel does not hand the WEP keys over
+ * with the request, the request cannot be told from one of those.
+ */
+static bool rtw_ibss_privacy_keyed(const struct cfg80211_ibss_params *params)
+{
+#if defined(RTW_IBSS_PARAMS_HAS_WEP_KEYS) && RTW_IBSS_PARAMS_HAS_WEP_KEYS
+	return params->wep_keys != NULL;
+#else
+	return false;
+#endif
+}
+
 static int cfg80211_rtw_join_ibss(struct wiphy *wiphy, struct net_device *ndev,
 				  struct cfg80211_ibss_params *params)
 {
@@ -4559,6 +4586,24 @@ static int cfg80211_rtw_join_ibss(struct wiphy *wiphy, struct net_device *ndev,
 
 	if (params->ssid_len > IW_ESSID_MAX_SIZE) {
 		ret = -E2BIG;
+		goto exit;
+	}
+
+	/* an encrypted network this driver would join open: refused, not joined in the clear */
+	if (params->privacy && !rtw_ibss_privacy_keyed(params)) {
+		ret = -EOPNOTSUPP;
+		goto exit;
+	}
+
+	/*
+	 * The same for a network whose own elements say WPA or WPA2: the
+	 * privacy flag is not the whole request. wpa_supplicant sends a
+	 * WPA-None network's join without the flag (its pairwise cipher is
+	 * "none") and with the WPA element for the beacon; the kernel takes
+	 * that network's key only once it is joined.
+	 */
+	if (rtw_ies_have_wpa(params->ie, params->ie_len)) {
+		ret = -EOPNOTSUPP;
 		goto exit;
 	}
 

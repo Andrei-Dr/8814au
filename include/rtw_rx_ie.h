@@ -85,6 +85,23 @@ static inline int rtw_ie_find(const u8 *buf, u32 len, u8 id, const u8 *oui, u32 
 }
 
 /*
+ * 1 when a run of elements holds an RSN element or the WPA one (the vendor
+ * element 00-50-F2 of type 1): the elements of a network with WPA or WPA2
+ * selected, whatever they go on to say.
+ */
+#define RTW_EID_RSN		48
+#define RTW_EID_VENDOR		221
+
+static inline int rtw_ies_have_wpa(const u8 *buf, u32 len)
+{
+	static const u8 wpa_oui_type[4] = { 0x00, 0x50, 0xf2, 0x01 };
+	struct rtw_ie ie;
+
+	return rtw_ie_find(buf, len, RTW_EID_RSN, NULL, 0, &ie)
+	       || rtw_ie_find(buf, len, RTW_EID_VENDOR, wpa_oui_type, sizeof(wpa_oui_type), &ie);
+}
+
+/*
  * 1 when a buffer of len bytes starts with a whole element: its ID and
  * length bytes and the body the length byte states. An element that was
  * saved as handed over is copied on by that length byte, which need not

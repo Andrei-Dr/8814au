@@ -2364,6 +2364,8 @@ ccflags-y += -DRTW_CH_SWITCH_STARTED_NOTIFY_ARGS=$(shell $(RTW_KAPI) fn-args $(R
 ccflags-y += -DRTW_CH_SWITCH_NOTIFY_ARGS=$(shell $(RTW_KAPI) fn-args $(RTW_CFG80211_H) cfg80211_ch_switch_notify)
 ccflags-y += -DRTW_WDEV_HAS_MTX=$(shell $(RTW_KAPI) struct-has $(RTW_CFG80211_H) wireless_dev 'struct mutex mtx;')
 ccflags-y += -DRTW_KEY_OPS_HAVE_LINK_ID=$(shell $(RTW_KAPI) op-has $(RTW_CFG80211_H) add_key link_id)
+# an IBSS join that asks for privacy is taken only with the static WEP keys in the request
+ccflags-y += -DRTW_IBSS_PARAMS_HAS_WEP_KEYS=$(shell $(RTW_KAPI) struct-has $(RTW_CFG80211_H) cfg80211_ibss_params wep_keys)
 ccflags-y += -DRTW_STOP_AP_HAS_LINK_ID=$(shell $(RTW_KAPI) op-has $(RTW_CFG80211_H) stop_ap link_id)
 ccflags-y += -DRTW_GET_CHANNEL_HAS_LINK_ID=$(shell $(RTW_KAPI) op-has $(RTW_CFG80211_H) get_channel link_id)
 ccflags-y += -DRTW_TDLS_MGMT_HAS_LINK_ID=$(shell $(RTW_KAPI) op-has $(RTW_CFG80211_H) tdls_mgmt link_id)
