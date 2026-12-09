@@ -79,3 +79,10 @@ order mutex_lock\(&rtw_rx_key_mutex\); => rtw_rx_walker_hold\(adapter\); => rtw_
 rule an AP or mesh stop clears its settings inside security_key_mutex and ends the wait of settings begun for a start that never came
 in core/rtw_ap.c stop_ap_mode
 order _enter_critical_bh\(&padapter->security_key_mutex, &irqL\); => padapter->securitypriv\.binstallGrpkey = _FALSE; => rtw_zero_keep\(&padapter->securitypriv, sizeof\(struct security_priv\), keep, ARRAY_SIZE\(keep\)\); => rtw_sec_connect_abandoned\(&padapter->sec_epoch\); => _exit_critical_bh\(&padapter->security_key_mutex, &irqL\);
+
+rule IW_AUTH_DROP_UNENCRYPTED writes nothing into the settings of a live link
+in os_dep/linux/ioctl_linux.c rtw_wx_drop_unencrypted
+guard if \(check_fwstate\(&padapter->mlmepriv, _FW_LINKED\)\) => return; before psecuritypriv->[a-zA-Z0-9_]+ =
+in os_dep/linux/ioctl_linux.c rtw_wx_set_auth
+call rtw_wx_drop_unencrypted\(padapter, param->value\);
+never ndisencryptstatus = Ndis802_11EncryptionDisabled;

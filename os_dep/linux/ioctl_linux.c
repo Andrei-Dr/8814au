@@ -3098,6 +3098,41 @@ static int rtw_wx_set_gen_ie(struct net_device *dev,
 	return ret;
 }
 
+/*
+ * IW_AUTH_DROP_UNENCRYPTED. wpa_supplicant sends it when it is loaded and
+ * unloaded and at the start of every association's settings, with 1 when
+ * the association will be protected: nothing earlier tells whether it will
+ * be. With 1, and no WEP key in place (ndisencryptstatus
+ * Encryption1Enabled is the initial value or WEP's), the settings start
+ * from open with no privacy, and the requests after it set them up, so the
+ * CAP_PRIVACY of the join follows them.
+ *
+ * Not while a link is up: these are then the settings its frames are
+ * protected by, and "open, no privacy" sent them in the clear. Nothing is
+ * lost by leaving them: the next request, the authentication algorithm,
+ * ends the link (rtw_wx_set_auth()) and its first write runs the reset that
+ * end owes (rtw_sec_next_setting()), which writes the same. Nor is this a
+ * setting of the next association for rtw_sec_epoch.h: as one, written
+ * while the link is up, it would void that reset.
+ */
+static void rtw_wx_drop_unencrypted(_adapter *padapter, u32 value)
+{
+	struct security_priv *psecuritypriv = &padapter->securitypriv;
+
+	if (check_fwstate(&padapter->mlmepriv, _FW_LINKED))
+		return;
+	if (psecuritypriv->ndisencryptstatus == Ndis802_11Encryption1Enabled)
+		return;
+	if (!value)
+		return;
+
+	psecuritypriv->ndisencryptstatus = Ndis802_11EncryptionDisabled;
+	psecuritypriv->dot11PrivacyAlgrthm = _NO_PRIVACY_;
+	psecuritypriv->dot118021XGrpPrivacy = _NO_PRIVACY_;
+	psecuritypriv->dot11AuthAlgrthm = dot11AuthAlgrthm_Open;
+	psecuritypriv->ndisauthtype = Ndis802_11AuthModeOpen;
+}
+
 static int rtw_wx_set_auth(struct net_device *dev,
 			   struct iw_request_info *info,
 			   union iwreq_data *wrqu, char *extra)
@@ -3164,40 +3199,9 @@ static int rtw_wx_set_auth(struct net_device *dev,
 		}
 		break;
 	}
-	case IW_AUTH_DROP_UNENCRYPTED: {
-		/* HACK:
-		 *
-		 * wpa_supplicant calls set_wpa_enabled when the driver
-		 * is loaded and unloaded, regardless of if WPA is being
-		 * used.  No other calls are made which can be used to
-		 * determine if encryption will be used or not prior to
-		 * association being expected.  If encryption is not being
-		 * used, drop_unencrypted is set to false, else true -- we
-		 * can use this to determine if the CAP_PRIVACY_ON bit should
-		 * be set.
-		 */
-
-		if (padapter->securitypriv.ndisencryptstatus == Ndis802_11Encryption1Enabled) {
-			break;/* it means init value, or using wep, ndisencryptstatus = Ndis802_11Encryption1Enabled, */
-			/* then it needn't reset it; */
-		}
-
-		/*
-		 * Not a setting of the next association for rtw_sec_epoch.h:
-		 * wpa_supplicant sends this before the authentication algorithm,
-		 * on a link that is still up, and what it writes is what the
-		 * reset of a link writes.
-		 */
-		if (param->value) {
-			padapter->securitypriv.ndisencryptstatus = Ndis802_11EncryptionDisabled;
-			padapter->securitypriv.dot11PrivacyAlgrthm = _NO_PRIVACY_;
-			padapter->securitypriv.dot118021XGrpPrivacy = _NO_PRIVACY_;
-			padapter->securitypriv.dot11AuthAlgrthm = dot11AuthAlgrthm_Open; /* open system */
-			padapter->securitypriv.ndisauthtype = Ndis802_11AuthModeOpen;
-		}
-
+	case IW_AUTH_DROP_UNENCRYPTED:
+		rtw_wx_drop_unencrypted(padapter, param->value);
 		break;
-	}
 
 	case IW_AUTH_80211_AUTH_ALG:
 
