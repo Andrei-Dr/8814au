@@ -32,8 +32,11 @@
 #   6. a change of the plan runs whole under chplan_mutex (set_chplan_hdl()
 #      over set_chplan_locked()); its caller makes it only when no command
 #      thread runs, asked under chplan_mutex, which the thread takes to say
-#      that it runs and that it stops; dump_cur_chset() reads the plan under
-#      it, and the other readers of its country read the word once;
+#      that it runs and that it stops; a caller that waits for the command
+#      takes a late one back out of the queue and asks again, waits for one
+#      the thread has in hand, and reports the change made only when it was
+#      (rtw_chplan_after_wait()); dump_cur_chset() reads the plan under it,
+#      and the other readers of its country read the word once;
 #   7. every step of a scan asks rtw_scan_step() with the channel set in
 #      force, the steps of an in-driver P2P scan (the operating channel of an
 #      invitation, the social channels) too;
@@ -484,15 +487,51 @@ audit() {
 	}
 	body "$cmd" '^u8 _rtw_set_chplan_cmd\(' | code | awk '
 		/^\t\t_enter_critical_mutex_lock\(&rfctl->chplan_mutex, NULL\);$/ { l = NR; nl++ }
-		l && NR == l + 1 && /^\t\tif \(!rtw_cmd_thread_runs\(adapter\)\) \{$/ { a = NR }
-		/^\t\t\tif \(H2C_SUCCESS != set_chplan_locked\(adapter, \(u8 \*\)parm\)\)$/ { h = NR }
+		/^ask:$/ { k = NR; nk++ }
+		l && NR == l + 1 && /^\t\twho = rtw_chplan_who\(rtw_cmd_thread_runs\(adapter\), taken_back\);$/ { a = NR }
+		/^\t\t\tif \(who == RTW_CHPLAN_HERE && H2C_SUCCESS == set_chplan_locked\(adapter, \(u8 \*\)parm\)\)$/ { h = NR }
 		h && !uh && /^\t\t\t_exit_critical_mutex\(&rfctl->chplan_mutex, NULL\);$/ { uh = NR }
 		/^\t\tres = rtw_enqueue_cmd\(pcmdpriv, cmdobj\);$/ { e = NR; ne++ }
 		e && NR == e + 1 && /^\t\t_exit_critical_mutex\(&rfctl->chplan_mutex, NULL\);$/ { ue = NR }
+		/^\t\t\t_enter_critical_mutex_lock\(&pcmdpriv->sctx_mutex, NULL\);$/ { s = NR }
+		s && NR == s + 1 && /^\t\t\tend = rtw_chplan_wait_end\(sctx\.status\);$/ { w = NR }
+		w && NR == w + 1 && /^\t\t\tunqueued = end == RTW_CHPLAN_WAIT_LATE && rtw_cmd_unqueue\(adapter, cmdobj\);$/ { q = NR }
+		q && NR == q + 1 && /^\t\t\t_exit_critical_mutex\(&pcmdpriv->sctx_mutex, NULL\);$/ { su = NR }
+		/^\t\t\tnext = rtw_chplan_after_wait\(end, unqueued\);$/ { n = NR }
+		/^\t\t\} while \(next == RTW_CHPLAN_WAIT_MORE\);$/ { wm = NR }
+		/^\t\tif \(unqueued\) \{$/ { iu = NR }
+		iu && NR == iu + 1 && /^\t\t\ttaken_back = true;$/ { tb = NR }
+		/^\t\tif \(next == RTW_CHPLAN_ASK_AGAIN\) \{$/ { aa = NR }
+		/^\t\t\tgoto ask;$/ { ga = NR; nga++ }
+		/^\t\tres = next == RTW_CHPLAN_MADE \? _SUCCESS : _FAIL;$/ { rr = NR }
+		/sctx = NULL/ { ns++ }
+		/taken_back = true/ { ntb++ }
 		/set_chplan_hdl\(/ { nh++; hh = NR }
 		/set_chplan_locked\(/ { nc++ }
-		END { exit !(nl == 1 && a && h > a && uh > h && e > uh && ne == 1 && ue && nh == 1 && hh < l && nc == 1) }' || {
-		echo "rtw_cmd.c: _rtw_set_chplan_cmd() must ask whether the command thread runs under chplan_mutex, make the change there when none does, and queue the command to the one that does before it lets go"
+		END { exit !(nl == 1 && nk == 1 && k < l && a && h > a && uh > h && e > uh && ne == 1 && ue &&
+			su > ue && n > su && wm > n && tb > wm && aa > tb && ga > aa && nga == 1 && rr > ga &&
+			!ns && ntb == 1 && nh == 1 && hh < l && nc == 1) }' || {
+		echo "rtw_cmd.c: _rtw_set_chplan_cmd() must ask who makes the change under chplan_mutex (rtw_chplan_who()), make it there when no command thread runs, queue the command to the one that does before it lets go, and wait for it until it is made, refused, dropped (asked again) or taken back late (asked again, given up while a thread runs) (rtw_chplan_after_wait())"
+		bad=1
+	}
+	body "$cmd" '^static enum rtw_chplan_wait_end rtw_chplan_wait_end\(int status\)$' | code | awk '
+		/^\tcase [A-Z_]+:$/ { c = $2; sub(/:$/, "", c); next }
+		/^\tdefault:$/ { c = "default"; next }
+		c && /^\t\treturn RTW_CHPLAN_WAIT_[A-Z]+;$/ { r = $2; sub(/;$/, "", r); m[c] = r; n++; c = ""; next }
+		END { exit !(n == 4 && m["RTW_SCTX_SUBMITTED"] == "RTW_CHPLAN_WAIT_LATE" &&
+			m["RTW_SCTX_DONE_SUCCESS"] == "RTW_CHPLAN_WAIT_DONE" &&
+			m["RTW_SCTX_DONE_CMD_DROP"] == "RTW_CHPLAN_WAIT_DROPPED" &&
+			m["default"] == "RTW_CHPLAN_WAIT_REFUSED") }' || {
+		echo "rtw_cmd.c: rtw_chplan_wait_end() must read a command still submitted as late, a done one as made, a dropped one as dropped and every other end as refused"
+		bad=1
+	}
+	body "$cmd" '^static bool rtw_cmd_unqueue\(_adapter \*adapter, struct cmd_obj \*obj\)$' | code | awk '
+		/^\t_queue \*queue = &GET_PRIMARY_ADAPTER\(adapter\)->cmdpriv\.cmd_queue;$/ { p = NR }
+		/^\t_enter_critical\(&queue->lock, &irqL\);$/ { l = NR }
+		/^\t\t\trtw_list_delete\(pos\);$/ { d = NR }
+		/^\t_exit_critical\(&queue->lock, &irqL\);$/ { u = NR }
+		END { exit !(p && l > p && d > l && u > d) }' || {
+		echo "rtw_cmd.c: rtw_cmd_unqueue() must take the command out of the queue it was put in (the primary adapter's), under that queue's lock"
 		bad=1
 	}
 	body "$mlme" '^void dump_cur_chset\(void \*sel, struct rf_ctl_t \*rfctl\)$' | code | awk '
@@ -829,10 +868,19 @@ selftest() {
 	neg "the thread says it runs outside chplan_mutex" $d 's/\t_enter_critical_mutex_lock\(&rfctl->chplan_mutex, NULL\);\n(\tATOMIC_SET\(&\(pcmdpriv->cmdthd_running\), _TRUE\);\n)/$1/'
 	neg "the thread says it stops outside chplan_mutex" $d 's/\t_enter_critical_mutex_lock\(&rfctl->chplan_mutex, NULL\);\n(\tATOMIC_SET\(&\(pcmdpriv->cmdthd_running\), _FALSE\);\n)/$1/'
 	neg "the flag of the thread is cleared elsewhere" $d 's/\z/\nvoid rtw_cmd_thread_gone(struct cmd_priv *pcmdpriv)\n{\n\tATOMIC_SET(&(pcmdpriv->cmdthd_running), _FALSE);\n}\n/'
-	neg "the caller asks whether the thread runs before it takes chplan_mutex" $d 's/(\t\t_enter_critical_mutex_lock\(&rfctl->chplan_mutex, NULL\);\n)(\t\tif \(!rtw_cmd_thread_runs\(adapter\)\) \{\n)/$2$1/'
+	neg "the caller asks whether the thread runs before it takes chplan_mutex" $d 's/(\t\t_enter_critical_mutex_lock\(&rfctl->chplan_mutex, NULL\);\n)(\t\twho = rtw_chplan_who\(rtw_cmd_thread_runs\(adapter\), taken_back\);\n)/$2$1/'
 	neg "the caller queues the command after it let go of chplan_mutex" $d 's/(\t\tres = rtw_enqueue_cmd\(pcmdpriv, cmdobj\);\n)(\t\t_exit_critical_mutex\(&rfctl->chplan_mutex, NULL\);\n)/$2$1/'
-	neg "the caller makes the change by the handler, which takes the mutex it holds" $d 's/\t\t\tif \(H2C_SUCCESS != set_chplan_locked\(adapter, \(u8 \*\)parm\)\)/\t\t\tif (H2C_SUCCESS != set_chplan_hdl(adapter, (u8 *)parm))/'
+	neg "the caller makes the change by the handler, which takes the mutex it holds" $d 's/H2C_SUCCESS == set_chplan_locked\(adapter, \(u8 \*\)parm\)\)/H2C_SUCCESS == set_chplan_hdl(adapter, (u8 *)parm))/'
 	neg "the caller asks its own adapter whether the thread runs" $d 's/GET_PRIMARY_ADAPTER\(adapter\)->cmdpriv\.cmdthd_running/adapter->cmdpriv.cmdthd_running/'
+	neg "a late command is forgotten while it stays in the queue" $d 's/\t\t\tunqueued = end == RTW_CHPLAN_WAIT_LATE && rtw_cmd_unqueue\(adapter, cmdobj\);\n/\t\t\tif (end == RTW_CHPLAN_WAIT_LATE)\n\t\t\t\tcmdobj->sctx = NULL;\n\t\t\tunqueued = false;\n/'
+	neg "the late command is looked for outside the submit lock" $d 's/(\t\t\tend = rtw_chplan_wait_end\(sctx\.status\);\n)(\t\t\tunqueued = [^\n]*\n)(\t\t\t_exit_critical_mutex\(&pcmdpriv->sctx_mutex, NULL\);\n)/$1$3$2/'
+	neg "a dropped or taken back command is reported as not made" $d 's/\t\tif \(next == RTW_CHPLAN_ASK_AGAIN\) \{/\t\tif (0) {/'
+	neg "a request that took its command back queues it again" $d 's/\t\t\ttaken_back = true;\n//'
+	neg "the caller makes the change where it gives up" $d 's/if \(who == RTW_CHPLAN_HERE && H2C_SUCCESS == set_chplan_locked/if (H2C_SUCCESS == set_chplan_locked/'
+	neg "the wait reads a dropped command as refused" $d 's/(\tcase RTW_SCTX_DONE_CMD_DROP:\n)\t\treturn RTW_CHPLAN_WAIT_DROPPED;/$1\t\treturn RTW_CHPLAN_WAIT_REFUSED;/'
+	neg "the wait reads a late command as refused" $d 's/(\tcase RTW_SCTX_SUBMITTED:\n)\t\treturn RTW_CHPLAN_WAIT_LATE;/$1\t\treturn RTW_CHPLAN_WAIT_REFUSED;/'
+	neg "the late command is looked for in its own adapter's queue" $d 's/&GET_PRIMARY_ADAPTER\(adapter\)->cmdpriv\.cmd_queue;/&adapter->cmdpriv.cmd_queue;/'
+	neg "the queue is walked without its lock" $d 's/(\tbool found = false;\n\n)\t_enter_critical\(&queue->lock, &irqL\);\n/$1/'
 	neg "the proc file prints the plan outside chplan_mutex" $m 's/(\t\/\* the words of the plan, its TX power regd and its set, of one change[^\n]*\n)\t_enter_critical_mutex_lock\(&rfctl->chplan_mutex, NULL\);\n/$1/'
 	neg "a reader tests the country of the plan and then uses it again" $m 's/rtw_rfctl_country_en_11ac\(rfctl\)/(!rfctl->country_ent || COUNTRY_CHPLAN_EN_11AC(rfctl->country_ent))/'
 	neg "a scan resets the hidden BSS counters outside the lock" $m 's/(static void rtw_rfctl_chset_hidden_reset\(struct rf_ctl_t \*rfctl\)\n\{\n\t_irqL irqL;\n\tint i;\n\n)\t_enter_critical_bh\(&rfctl->chset_lock, &irqL\);\n(.*?)\t_exit_critical_bh\(&rfctl->chset_lock, &irqL\);\n/$1$2/s'

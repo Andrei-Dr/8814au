@@ -142,6 +142,25 @@ mutant "no word of a plan is ever given to ethtool" \
 mutant "the unnamed word is one a plan can have" \
 	's/#define RTW_REGD_PLAN_UNNAMED\t0xffffffffu/#define RTW_REGD_PLAN_UNNAMED\t0x00ffffffu/'
 
+mutant "the caller makes the change while a command thread runs" \
+	's/\tif \(!thread\)\n\t\treturn RTW_CHPLAN_HERE;/\treturn RTW_CHPLAN_HERE;/'
+mutant "a request that took its command back queues it again" \
+	's/\treturn taken_back \? RTW_CHPLAN_GIVE_UP : RTW_CHPLAN_QUEUE;/\treturn RTW_CHPLAN_QUEUE;/'
+mutant "a request gives up before it ever queued" \
+	's/\treturn taken_back \? RTW_CHPLAN_GIVE_UP : RTW_CHPLAN_QUEUE;/\treturn RTW_CHPLAN_GIVE_UP;/'
+mutant "a dropped command is reported as not made" \
+	's/(\tcase RTW_CHPLAN_WAIT_DROPPED:\n)\t\treturn RTW_CHPLAN_ASK_AGAIN;/$1\t\treturn RTW_CHPLAN_NOT_MADE;/'
+mutant "a late command taken back is reported as not made" \
+	's/\t\treturn unqueued \? RTW_CHPLAN_ASK_AGAIN : RTW_CHPLAN_WAIT_MORE;/\t\treturn unqueued ? RTW_CHPLAN_NOT_MADE : RTW_CHPLAN_WAIT_MORE;/'
+mutant "a late command in the thread's hand is reported as not made" \
+	's/\t\treturn unqueued \? RTW_CHPLAN_ASK_AGAIN : RTW_CHPLAN_WAIT_MORE;/\t\treturn unqueued ? RTW_CHPLAN_ASK_AGAIN : RTW_CHPLAN_NOT_MADE;/'
+mutant "a late command is waited for even when it was taken back" \
+	's/\t\treturn unqueued \? RTW_CHPLAN_ASK_AGAIN : RTW_CHPLAN_WAIT_MORE;/\t\treturn RTW_CHPLAN_WAIT_MORE;/'
+mutant "a refused plan is reported as made" \
+	's/(\tcase RTW_CHPLAN_WAIT_REFUSED:\n\tdefault:\n)\t\treturn RTW_CHPLAN_NOT_MADE;/$1\t\treturn RTW_CHPLAN_MADE;/'
+mutant "a made change is reported as not made" \
+	's/(\tcase RTW_CHPLAN_WAIT_DONE:\n)\t\treturn RTW_CHPLAN_MADE;/$1\t\treturn RTW_CHPLAN_NOT_MADE;/'
+
 M=rtw_mlme_ext.c
 dmutant "site_survey() sends probe requests on a passive step" $M \
 	's/\t\tif \(ScanType == SCAN_ACTIVE\) \{\n/\t\tif (ScanType == SCAN_ACTIVE || ScanType == SCAN_PASSIVE) {\n/'

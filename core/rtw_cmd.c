@@ -16,6 +16,7 @@
 
 #include <drv_types.h>
 #include <hal_data.h>
+#include <rtw_chplan_rules.h>
 
 #ifndef DBG_CMD_EXECUTE
 	#define DBG_CMD_EXECUTE 0
@@ -2502,6 +2503,47 @@ static bool rtw_cmd_thread_runs(_adapter *adapter)
 	return ATOMIC_READ(&GET_PRIMARY_ADAPTER(adapter)->cmdpriv.cmdthd_running) == _TRUE;
 }
 
+/* how the wait for a command ended, from its submit context (read under sctx_mutex) */
+static enum rtw_chplan_wait_end rtw_chplan_wait_end(int status)
+{
+	switch (status) {
+	case RTW_SCTX_SUBMITTED:
+		return RTW_CHPLAN_WAIT_LATE;
+	case RTW_SCTX_DONE_SUCCESS:
+		return RTW_CHPLAN_WAIT_DONE;
+	case RTW_SCTX_DONE_CMD_DROP:
+		return RTW_CHPLAN_WAIT_DROPPED;
+	default:
+		return RTW_CHPLAN_WAIT_REFUSED;
+	}
+}
+
+/*
+ * Take @obj back out of the command queue if the command thread has not
+ * taken it yet; true when it was there (the caller owns it again). The queue
+ * is the one rtw_enqueue_cmd() put it in: the primary adapter's.
+ */
+static bool rtw_cmd_unqueue(_adapter *adapter, struct cmd_obj *obj)
+{
+	_queue *queue = &GET_PRIMARY_ADAPTER(adapter)->cmdpriv.cmd_queue;
+	_list *head, *pos;
+	_irqL irqL;
+	bool found = false;
+
+	_enter_critical(&queue->lock, &irqL);
+	head = get_list_head(queue);
+	for (pos = get_next(head); pos != head; pos = get_next(pos)) {
+		if (LIST_CONTAINOR(pos, struct cmd_obj, list) == obj) {
+			rtw_list_delete(pos);
+			found = true;
+			break;
+		}
+	}
+	_exit_critical(&queue->lock, &irqL);
+
+	return found;
+}
+
 u8 _rtw_set_chplan_cmd(_adapter *adapter, int flags, u8 chplan, const struct country_chplan *country_ent, u8 swconfig)
 {
 	struct cmd_obj *cmdobj;
@@ -2542,20 +2584,31 @@ u8 _rtw_set_chplan_cmd(_adapter *adapter, int flags, u8 chplan, const struct cou
 			res = _FAIL;
 		rtw_mfree((u8 *)parm, sizeof(*parm));
 	} else {
+		enum rtw_chplan_wait_end end;
+		enum rtw_chplan_next next;
+		enum rtw_chplan_who who;
+		bool taken_back = false, unqueued;
+
+ask:
 		/*
 		 * Who makes the change is asked under chplan_mutex, which the
 		 * command thread takes to say that it runs and that it stops
 		 * (drv_types.h): with no thread, it is made here before the
 		 * mutex is let go, so no thread starts beside it; with one, the
 		 * command is queued before that thread can stop, so the thread
-		 * runs it or its drain drops it.
+		 * runs it or its drain drops it (rtw_chplan_rules.h).
 		 */
 		_enter_critical_mutex_lock(&rfctl->chplan_mutex, NULL);
-		if (!rtw_cmd_thread_runs(adapter)) {
-			if (H2C_SUCCESS != set_chplan_locked(adapter, (u8 *)parm))
+		who = rtw_chplan_who(rtw_cmd_thread_runs(adapter), taken_back);
+		if (who != RTW_CHPLAN_QUEUE) {
+			if (who == RTW_CHPLAN_HERE && H2C_SUCCESS == set_chplan_locked(adapter, (u8 *)parm))
+				res = _SUCCESS;
+			else
 				res = _FAIL;
 			_exit_critical_mutex(&rfctl->chplan_mutex, NULL);
 			rtw_mfree((u8 *)parm, sizeof(*parm));
+			if (who == RTW_CHPLAN_GIVE_UP)
+				RTW_WARN("%s: the command thread did not take the channel plan command in time; the plan in force stays\n", __func__);
 			goto exit;
 		}
 
@@ -2576,16 +2629,42 @@ u8 _rtw_set_chplan_cmd(_adapter *adapter, int flags, u8 chplan, const struct cou
 
 		res = rtw_enqueue_cmd(pcmdpriv, cmdobj);
 		_exit_critical_mutex(&rfctl->chplan_mutex, NULL);
+		/* parm is the command's from here on: the thread frees it, or rtw_enqueue_cmd() did */
+		if (res != _SUCCESS || !(flags & RTW_CMDF_WAIT_ACK))
+			goto exit;
 
-		if (res == _SUCCESS && (flags & RTW_CMDF_WAIT_ACK)) {
+		/*
+		 * The change is made once, or reported as not made
+		 * (rtw_chplan_after_wait()). A late command still in the queue
+		 * is taken back, so it never runs; one the thread has in hand
+		 * is waited for, as the thread ends it (made, refused, or
+		 * dropped by its stop). The wait ends only when the thread is
+		 * done with sctx, or never had it.
+		 */
+		do {
 			rtw_sctx_wait(&sctx, __func__);
 			_enter_critical_mutex_lock(&pcmdpriv->sctx_mutex, NULL);
-			if (sctx.status == RTW_SCTX_SUBMITTED)
-				cmdobj->sctx = NULL;
+			end = rtw_chplan_wait_end(sctx.status);
+			unqueued = end == RTW_CHPLAN_WAIT_LATE && rtw_cmd_unqueue(adapter, cmdobj);
 			_exit_critical_mutex(&pcmdpriv->sctx_mutex, NULL);
-			if (sctx.status != RTW_SCTX_DONE_SUCCESS)
-				res = _FAIL;
+			next = rtw_chplan_after_wait(end, unqueued);
+		} while (next == RTW_CHPLAN_WAIT_MORE);
+
+		if (unqueued) {
+			taken_back = true;
+			rtw_free_cmd_obj(cmdobj);
 		}
+		if (next == RTW_CHPLAN_ASK_AGAIN) {
+			parm = (struct SetChannelPlan_param *)rtw_zmalloc(sizeof(*parm));
+			if (parm == NULL) {
+				res = _FAIL;
+				goto exit;
+			}
+			parm->country_ent = country_ent;
+			parm->channel_plan = chplan;
+			goto ask;
+		}
+		res = next == RTW_CHPLAN_MADE ? _SUCCESS : _FAIL;
 	}
 
 exit:
