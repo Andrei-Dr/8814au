@@ -22,7 +22,7 @@ def registry():
     @reg.op('iface.set_monitor_flags')
     def setflags(ctx, ifname, flags):
         i = ctx.live.iface(ifname)
-        ctx.nl80211('NL80211_CMD_SET_INTERFACE', {'NL80211_ATTR_IFINDEX': i['ifindex'], 'NL80211_ATTR_IFTYPE': 6,
+        ctx.nl80211('NL80211_CMD_SET_INTERFACE', {'NL80211_ATTR_IFINDEX': i['ifindex'], 'NL80211_ATTR_IFTYPE': fake.IFTYPE['monitor'],
                                                   'NL80211_ATTR_MNTR_FLAGS': ['NL80211_MNTR_FLAG_' + f.upper()
                                                                               for f in flags]})
         return ops.Result({'ifname': ifname, 'flags': flags, 'active': {}}, changed=True, previous={'flags': None})
@@ -373,7 +373,7 @@ def test_a_kernel_error_names_the_request_it_answered():
     env = ops.Caller(M, ops.REGISTRY, Refusing(fake.world(iftype='station'))).call(
         'iface.set_type', {'ifname': 'wlan0', 'iftype': 'monitor'}, allow=['disruptive'])
     assert env['error']['transport'] == {'kind': 'nl80211', 'cmd': 'NL80211_CMD_SET_INTERFACE',
-                                         'attrs': {'NL80211_ATTR_IFINDEX': fake.IFINDEX, 'NL80211_ATTR_IFTYPE': 6}}
+                                         'attrs': {'NL80211_ATTR_IFINDEX': fake.IFINDEX, 'NL80211_ATTR_IFTYPE': fake.IFTYPE['monitor']}}
 
 
 def test_a_timeout_after_a_write_says_the_write_was_sent(monkeypatch):

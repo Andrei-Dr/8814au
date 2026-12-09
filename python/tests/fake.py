@@ -146,14 +146,14 @@ def world(rtw_api=_M.rtw_api, with_vif=False, caps=('CAP_NET_ADMIN', 'CAP_NET_RA
         # this driver's wiphy is the recording; `edits` (wiphy_variant) change what a test needs changed
         'wiphys': {
             WIPHY: {'name': PHY, 'recorded': True, 'edits': {}},
-            1: {'name': 'phy1', 'iftypes': [2], 'software_iftypes': [], 'commands': [], 'ciphers': [], 'features': 0},
+            1: {'name': 'phy1', 'iftypes': [IFTYPE['station']], 'software_iftypes': [], 'commands': [], 'ciphers': [], 'features': 0},
         },
         'ifaces': {
             'wlan0': _recorded_iface(),
-            'wlan9': {'ifindex': 9, 'wiphy': 1, 'iftype': 2, 'mac': '02:00:00:00:00:09', 'up': True, 'freq': 2437,
+            'wlan9': {'ifindex': 9, 'wiphy': 1, 'iftype': IFTYPE['station'], 'mac': '02:00:00:00:00:09', 'up': True, 'freq': 2437,
                       'width': 0, 'center_freq1': 2437, 'fcsfail': False},
         },
-        'ethtool': {'driver': 'rtl8814au', 'names': ['rx_drop_agg_chain', 'rx_skip_crc_err', 'tx_acked'],
+        'ethtool': {'names': ['rx_drop_agg_chain', 'rx_skip_crc_err', 'tx_acked'],
                     'values': [1, 2, 3]},
     }
     w['ifaces']['wlan0']['iftype'] = IFTYPE[iftype]
@@ -186,11 +186,12 @@ def reg_rule(start_mhz, end_mhz, bw_mhz, gain_dbi, eirp_dbm, flags=0, cac_ms=0):
             'NL80211_ATTR_POWER_RULE_MAX_EIRP': eirp_dbm * 100, 'NL80211_ATTR_DFS_CAC_TIME': cac_ms}
 
 
-# a channel's flag attributes (NL80211_FREQUENCY_ATTR_*) the map types
-CHANNEL_FLAGS = ('DISABLED', 'NO_IR', 'RADAR', 'NO_HT40_MINUS', 'NO_HT40_PLUS', 'NO_80MHZ', 'NO_160MHZ',
-                 'INDOOR_ONLY', 'NO_20MHZ', 'NO_10MHZ')
-# NL80211_RRF_*; NL80211_RRF_PASSIVE_SCAN and NL80211_RRF_NO_IBSS are #defines of NL80211_RRF_NO_IR
-RRF_NO_OFDM, RRF_DFS, RRF_NO_IR, RRF_AUTO_BW = 0x1, 0x10, 0x80, 0x800
+# a channel's flag attributes (NL80211_FREQUENCY_ATTR_*), as the map types them
+CHANNEL_FLAGS = tuple(n[len('NL80211_FREQUENCY_ATTR_'):] for n, t in _M.map['sets']['nl80211_frequency_attr'].items()
+                      if t == 'flag')
+# NL80211_RRF_* (NL80211_RRF_PASSIVE_SCAN and NL80211_RRF_NO_IBSS are #defines of NL80211_RRF_NO_IR)
+RRF_NO_OFDM, RRF_DFS, RRF_NO_IR, RRF_AUTO_BW = (_M.value('nl80211_reg_rule_flags', 'NL80211_RRF_' + f)
+                                              for f in ('NO_OFDM', 'DFS', 'NO_IR', 'AUTO_BW'))
 
 
 def regulatory():
@@ -214,10 +215,10 @@ def regulatory():
             reg_rule(5140, 5860, 40, 0, 30, RRF_NO_IR)]}},
         'domains': {
             '00': world,
-            'DE': {'NL80211_ATTR_REG_ALPHA2': 'DE', 'NL80211_ATTR_DFS_REGION': 2, 'NL80211_ATTR_REG_RULES': [
+            'DE': {'NL80211_ATTR_REG_ALPHA2': 'DE', 'NL80211_ATTR_DFS_REGION': _M.value('nl80211_dfs_regions', 'NL80211_DFS_ETSI'), 'NL80211_ATTR_REG_RULES': [
                 reg_rule(2400, 2483, 40, 0, 20), reg_rule(5150, 5250, 80, 0, 23, RRF_AUTO_BW),
                 reg_rule(5250, 5350, 80, 0, 20, RRF_DFS | RRF_AUTO_BW), reg_rule(5470, 5725, 160, 0, 26, RRF_DFS)]},
-            'US': {'NL80211_ATTR_REG_ALPHA2': 'US', 'NL80211_ATTR_DFS_REGION': 1, 'NL80211_ATTR_REG_RULES': [
+            'US': {'NL80211_ATTR_REG_ALPHA2': 'US', 'NL80211_ATTR_DFS_REGION': _M.value('nl80211_dfs_regions', 'NL80211_DFS_FCC'), 'NL80211_ATTR_REG_RULES': [
                 reg_rule(2400, 2472, 40, 0, 30), reg_rule(5170, 5250, 80, 0, 30, RRF_AUTO_BW),
                 reg_rule(5490, 5730, 160, 0, 24, RRF_DFS), reg_rule(5735, 5895, 160, 0, 30)]}},
         'pending': None, 'polls': 0, 'apply_after': 2, 'ignore': False,
@@ -465,7 +466,7 @@ class FakeTransport(Transport):
             n, i = self._iface(attrs['NL80211_ATTR_IFINDEX'])
             self.model('write_ack_set_interface')
             was = i['iftype']
-            if 'NL80211_ATTR_MNTR_FLAGS' in attrs and attrs.get('NL80211_ATTR_IFTYPE', was) != 6:
+            if 'NL80211_ATTR_MNTR_FLAGS' in attrs and attrs.get('NL80211_ATTR_IFTYPE', was) != IFTYPE['monitor']:
                 # nl80211_parse_mon_options answers EINVAL: the op's precondition keeps it from being sent
                 raise AssertionError('fake: monitor flags on a non-monitor have no recorded kernel answer')
             i['iftype'] = attrs.get('NL80211_ATTR_IFTYPE', was)
@@ -473,16 +474,16 @@ class FakeTransport(Transport):
                 i.update(freq=None, width=None, center_freq1=None)  # recorded: a station reports no channel
             if 'NL80211_ATTR_MNTR_FLAGS' in attrs:
                 i['fcsfail'] = 'NL80211_MNTR_FLAG_FCSFAIL' in attrs['NL80211_ATTR_MNTR_FLAGS']
-            elif i['iftype'] != 6 or was != 6:
+            elif i['iftype'] != IFTYPE['monitor'] or was != IFTYPE['monitor']:
                 i['fcsfail'] = False
             return []
         if cmd == 'NL80211_CMD_SET_CHANNEL':
             n, i = self._iface(attrs['NL80211_ATTR_IFINDEX'])
-            if i['iftype'] != 6:
+            if i['iftype'] != IFTYPE['monitor']:
                 # no recorded kernel answer for this case: the op's precondition must keep it from being sent
                 raise AssertionError('fake: SET_CHANNEL on a non-monitor interface has no recorded kernel answer')
             up = [x for x in self.w['ifaces'].values() if x['wiphy'] == i['wiphy'] and x['up']]
-            if not up or any(x['iftype'] != 6 for x in up):
+            if not up or any(x['iftype'] != IFTYPE['monitor'] for x in up):
                 # cfg80211_has_monitors_only fails (EBUSY in the kernel): the op's precondition keeps it from being sent
                 raise AssertionError('fake: SET_CHANNEL unless monitors only are up has no recorded kernel answer')
             self.model('write_ack_set_channel')
@@ -671,17 +672,17 @@ class FakeTransport(Transport):
         self._iface(ifindex)[1]['up'] = up
 
     # ethtool
-    def ethtool_drvinfo(self, ifname):
+    def _ethtool_reachable(self, ifname):
+        """The ethtool ioctl's answer for IFNAME: ENODEV without the interface, EOPNOTSUPP on a monitor vif."""
         self.calls.append(('ethtool', ifname))
         self.model('ethtool_values')
         if ifname not in self.w['ifaces']:
             raise TransportError(errno.ENODEV, 'No such device')
         if self.w['ifaces'][ifname].get('vif'):
             raise TransportError(errno.EOPNOTSUPP, 'Operation not supported')
-        return {'driver': self.w['ethtool']['driver'], 'version': 'v5.8.5.1', 'bus_info': '2-1:1.0'}
 
     def ethtool_stats(self, ifname):
-        self.ethtool_drvinfo(ifname)
+        self._ethtool_reachable(ifname)
         names, values = list(self.w['ethtool']['names']), list(self.w['ethtool']['values'])
         p = self.w.get('plan')
         if p is not None:
