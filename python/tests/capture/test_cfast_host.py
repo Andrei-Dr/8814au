@@ -15,10 +15,13 @@ import os
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
+import time
 import unittest
 import zlib
 
+import bounded
 from rtl8814au import radiotap
 from rtl8814au._capture import _equiv, _py
 from rtl8814au._capture.frame import PyFrame
@@ -34,22 +37,33 @@ PROBE = 'int main(void) { return 0; }\n'
 
 
 RUN_SECONDS = 900               # no run of the program may wait for ever (a gate must end)
+OUTPUT_CAP = 64 << 20           # nor fill the test's memory: the most kept of a stream (the inputs print ~4 MiB)
+STARTS = 3                      # tries of a run whose sanitizer runtime faulted before the program began
 
 
 def run(cmd, seconds):
-    """The finished process, or None when it did not end in time."""
-    try:
-        return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=seconds)
-    except subprocess.TimeoutExpired:
+    """The finished compiler, its stderr after its stdout, or None when it did not end in time."""
+    ran = bounded.run(cmd, seconds, OUTPUT_CAP)
+    if ran.stopped == 'time':
         return None
+    return subprocess.CompletedProcess(cmd, ran.returncode, ran.stdout + ran.stderr)
 
 
 def started(cmd):
     """Did this sanitized program start, run and end, promptly?"""
-    try:
-        return subprocess.run(cmd, env=ENV, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20).returncode == 0
-    except subprocess.TimeoutExpired:
+    ran = bounded.run(cmd, 20, 1 << 16, env=ENV)
+    return ran.stopped is None and ran.returncode == 0
+
+
+def runtime_fault(ran):
+    """Did the sanitizer runtime fail before the program began? Its own SEGV handler faulting again prints
+    "AddressSanitizer:DEADLYSIGNAL" without end and never a report; a shadow that collides with a mapping
+    aborts with "ASan cannot proceed correctly". Both come from an address layout the runtime cannot use
+    (an older runtime under a kernel's random layout), not from the program: a finding in the program prints
+    an "ERROR: AddressSanitizer" report."""
+    if b'ERROR: AddressSanitizer:' in ran.stderr:
         return False
+    return b'AddressSanitizer:DEADLYSIGNAL' in ran.stderr or b'ASan cannot proceed correctly' in ran.stderr
 
 
 def unavailable(test, why):
@@ -100,12 +114,49 @@ def alone(case):
     return (ring[base:base + block_bytes], 0, block_bytes) + case[3:]
 
 
+FLOOD = 'import sys\nwhile True:\n    sys.stderr.write("==1==AddressSanitizer:DEADLYSIGNAL\\n")\n'
+
+
+class Bounds(unittest.TestCase):
+    """What a run of the program may cost the test: its time and the memory its output takes, both bounded,
+    whatever the program does (it is a child here that floods, hangs or ends)."""
+
+    def test_a_program_that_prints_without_end_is_stopped_at_the_cap(self):
+        began = time.monotonic()
+        ran = bounded.run([sys.executable, '-c', FLOOD], 120, 1 << 20)
+        self.assertLess(time.monotonic() - began, 60)
+        self.assertEqual(ran.stopped, 'output')
+        self.assertEqual(len(ran.stderr), 1 << 20)
+        self.assertIsNotNone(ran.returncode)                    # killed and reaped
+        self.assertTrue(runtime_fault(ran))
+
+    def test_a_program_that_never_ends_is_stopped_at_the_deadline(self):
+        began = time.monotonic()
+        ran = bounded.run([sys.executable, '-c', 'import time; time.sleep(600)'], 1, 1 << 20)
+        self.assertLess(time.monotonic() - began, 30)
+        self.assertEqual((ran.stopped, ran.stdout, ran.stderr), ('time', b'', b''))
+
+    def test_a_program_that_ends_gives_all_it_printed(self):
+        code = 'import os, sys\nos.write(1, b"x" * 300000)\nos.write(2, b"e")\nsys.exit(3)\n'
+        ran = bounded.run([sys.executable, '-c', code], 120, 1 << 20)
+        self.assertEqual((ran.stopped, ran.returncode, len(ran.stdout), ran.stderr), (None, 3, 300000, b'e'))
+
+    def test_a_report_of_the_program_is_never_taken_for_a_runtime_that_did_not_start(self):
+        report = (b'AddressSanitizer:DEADLYSIGNAL\n=================================================================\n'
+                  b'==7==ERROR: AddressSanitizer: SEGV on unknown address 0x000000000000\n')
+        self.assertFalse(runtime_fault(bounded.Ran(1, b'', report, None)))
+        self.assertTrue(runtime_fault(bounded.Ran(1, b'', b'==7==Shadow memory range interleaves with an existing '
+                                                  b'memory mapping. ASan cannot proceed correctly. ABORTING.\n', None)))
+        self.assertFalse(runtime_fault(bounded.Ran(0, b'H 1\n', b'', None)))
+
+
 class UnderTheSanitizers(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.mkdtemp(prefix='rtl8814au-cfast-host-')
         cls.addClassCleanup(shutil.rmtree, cls.tmp, True)
         cls.why = cls.program = None
+        cls.fixed = False
         cc = os.environ.get('CC', 'cc').split()
         if shutil.which(cc[0]) is None:
             cls.why = 'no C compiler (%s)' % cc[0]
@@ -129,6 +180,7 @@ class UnderTheSanitizers(unittest.TestCase):
             if all(started(launch + [probe]) for _ in range(3)):
                 cls.launch = launch
                 break
+        cls.fixed = bool(cls.launch)            # the address layout is fixed (setarch -R): one start, no retry
         if cls.launch is None:
             cls.why = 'sanitized programs do not start on this system'
             return
@@ -139,6 +191,25 @@ class UnderTheSanitizers(unittest.TestCase):
         assert built is not None and built.returncode == 0, built and built.stdout.decode('utf-8', 'replace')[-2000:]
         cls.program = program
 
+    def run_program(self, path):
+        """The program over the file at path, bounded in time and output (bounded.run), and passed: it ended
+        by itself, with 0 and nothing on stderr. Under a random address layout an older sanitizer runtime can
+        fault before the program begins (runtime_fault): that start is tried again, STARTS times in all, and
+        is then "sanitizers that do not start here", not a finding in the program."""
+        for _ in range(1 if self.fixed else STARTS):
+            done = bounded.run(self.launch + [self.program, path], RUN_SECONDS, OUTPUT_CAP, env=ENV)
+            if self.fixed or not runtime_fault(done):
+                break
+        else:
+            unavailable(self, 'the sanitizer runtime faulted before the program began in %d of %d starts under '
+                        'a random address layout (setarch -R is not allowed here): %s' % (
+                            STARTS, STARTS, done.stderr[:200].decode('utf-8', 'replace')))
+        said = done.stderr.decode('utf-8', 'replace')[-3000:]
+        self.assertIsNone(done.stopped, 'the run was stopped (%s): %s' % (done.stopped, said))
+        self.assertEqual(done.returncode, 0, said)
+        self.assertEqual(done.stderr, b'')
+        return done
+
     def run_inputs(self, cases):
         if self.program is None:
             unavailable(self, self.why)
@@ -146,10 +217,7 @@ class UnderTheSanitizers(unittest.TestCase):
         with open(path, 'w', encoding='ascii') as f:
             f.write('# a comment line, and an empty one\n\n')
             f.write(''.join(_equiv.line_of(case) + '\n' for case in cases))
-        done = subprocess.run(self.launch + [self.program, path], env=ENV, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                              timeout=RUN_SECONDS)
-        self.assertEqual(done.returncode, 0, done.stderr.decode('utf-8', 'replace')[-3000:])
-        self.assertEqual(done.stderr, b'')
+        done = self.run_program(path)
         got = [line.rstrip() for line in done.stdout.decode('ascii').splitlines()]
         self.assertEqual(len(got), 3 * len(cases))
         sink = _equiv.Sink()
@@ -170,10 +238,7 @@ class UnderTheSanitizers(unittest.TestCase):
         path = os.path.join(self.tmp, 'headers.txt')
         with open(path, 'w', encoding='ascii') as f:
             f.write(''.join(line + '\n' for line in lines))
-        done = subprocess.run(self.launch + [self.program, path], env=ENV, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                              timeout=RUN_SECONDS)
-        self.assertEqual(done.returncode, 0, done.stderr.decode('utf-8', 'replace')[-3000:])
-        self.assertEqual(done.stderr, b'')
+        done = self.run_program(path)
         got = done.stdout.decode('ascii').splitlines()
         self.assertEqual(len(got), len(lines))
         return got

@@ -471,17 +471,23 @@ mutant "a byte count stores frames the guard rejects" _capture/bpf.py \
 mutant "a byte count of zero is taken" _capture/bpf.py \
 	's/\Qif not 1 <= store <= 0xffffffff:\E/if not 0 <= store <= 0xffffffff:/' \
 	test_an_unknown_store_is_an_invalid_argument test_bpf
+mutant "a byte count too large is told only the lower bound" _capture/bpf.py \
+	's/\Qmust be 1 to %d, not %d\E. % \(0xffffffff, store\)/must be at least 1, not %d%.0s\x27 % (store, 0xffffffff)/' \
+	test_an_unknown_store_is_an_invalid_argument test_bpf
 
 # ---- capture(): frames into a new file ----
 mutant "the file is made by a plain call, whose result an interrupt can lose" _capture/session.py \
-	's/_impl\.land\(made, open, path, .xb., 0\)/made.append(open(path, "xb", 0))/' \
+	's/_impl\.land\(made, open, path, .xb., 0, None, None, None, True, _PRIVATE\)/made.append(open(path, "xb", 0, opener=_PRIVATE))/' \
 	test_an_interrupt_wherever_one_can_arrive test_capture_file
 mutant "land appends after the call has returned" _capture/_impl.py \
 	's/\Qout.extend(map(call, *[(arg,) for arg in args]))\E/out.append(call(*args))/' \
 	test_an_interrupt_wherever_one_can_arrive test_capture_file
 mutant "an existing file is overwritten" _capture/session.py \
-	's/_impl\.land\(made, open, path, .xb., 0\)/_impl.land(made, open, path, "wb", 0)/; s/\Qif os.path.lexists(path):\E/if False:/' \
+	's/_impl\.land\(made, open, path, .xb., 0, /_impl.land(made, open, path, "wb", 0, /; s/\Qif os.path.lexists(path):\E/if False:/' \
 	test_an_existing_file_is_never_overwritten test_capture_file
+mutant "a capture file takes the mode the umask leaves" _capture/session.py \
+	's/\Qpartial(os.open, mode=0o600)\E/partial(os.open, mode=0o666)/' \
+	test_the_file_is_its_owners_alone_whatever_the_umask test_capture_file
 mutant "an existing file is not looked for before the capture opens" _capture/session.py \
 	's/\Qif os.path.lexists(path):\E/if False:/' \
 	test_an_existing_file_is_never_overwritten test_capture_file
@@ -597,6 +603,9 @@ mutant "a block whose write failed stays in the spool" _capture/spool.py \
 mutant "a block that runs past the end of the spool is read" _capture/spool.py \
 	's/\Qif nxt > end:\E/if False:/' \
 	test_a_spool_cut_short_ends_with_the_blocks_before test_spool
+mutant "a block read short from a spool cut during the conversion is converted" _capture/spool.py \
+	's/\Qif len(data) < n:\E/if False:/' \
+	test_a_spool_cut_short_while_it_converts_is_refused_and_the_interpreter_lives test_spool
 mutant "a conversion that failed leaves its file" _capture/spool.py \
 	's/\Q_quietly(os.unlink, out)\E/pass/' \
 	test_a_block_that_lies_is_refused_and_no_file_is_left test_spool
@@ -606,6 +615,27 @@ mutant "the record total is summed over the slices" _capture/spool.py \
 mutant "a spool block that does not rise is read" _capture/spool.py \
 	's/\Qif blocks and seq <= blocks[-1][0]:\E/if False:/' \
 	test_a_spool_whose_blocks_do_not_rise_is_refused test_spool
+mutant "a spool's info text is read without its round trip through describe()" _capture/spool.py \
+	's/\Qif pcap.describe(info) != description:\E/if False:/' \
+	test_a_spool_whose_info_text_no_capture_file_can_carry_is_refused test_spool
+mutant "a spool's info text that is not UTF-8 is read as U+FFFD" _capture/spool.py \
+	"s/\\Qdescription = texts[name:].decode('utf-8')\\E/description = texts[name:].decode('utf-8', 'replace')/" \
+	test_a_spool_whose_info_text_no_capture_file_can_carry_is_refused test_spool
+mutant "a spool's info text that describe() would not write leaves as a ValueError" _capture/spool.py \
+	"s/\\Qraise _refuse('an info text\\E/raise ValueError('an info text/" \
+	test_a_spool_whose_info_text_no_capture_file_can_carry_is_refused test_spool
+mutant "a spool's interface name that is not UTF-8 is read as U+FFFD" _capture/spool.py \
+	"s/\\Qifname = texts[:name].decode('utf-8')\\E/ifname = texts[:name].decode('utf-8', 'replace')/" \
+	test_a_spool_whose_interface_name_create_would_not_take_is_refused test_spool
+mutant "a spool's interface name is read without the test create() makes" _capture/spool.py \
+	's/\Qif not _an_ifname(ifname):\E\n(\s+raise _refuse)/if False:\n$1/' \
+	test_a_spool_whose_interface_name_create_would_not_take_is_refused test_spool
+mutant "an interface name with a NUL is one create() takes" _capture/spool.py \
+	's/ and '"'"'\\0'"'"' not in ifname//' \
+	test_arguments test_spool
+mutant "an interface name over 255 characters is one create() takes" _capture/spool.py \
+	's/\Q0 < len(ifname) <= 255\E/0 < len(ifname)/' \
+	test_arguments test_spool
 mutant "the spool writer takes a block that does not rise" _capture/spool.py \
 	's/\Qif last is not None and seq <= last:\E/if False:/' \
 	test_the_writer_refuses_a_block_that_does_not_rise test_spool

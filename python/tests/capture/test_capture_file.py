@@ -333,6 +333,35 @@ class Refused(Base):
         self.assertEqual(self.data(), b'theirs')
         self.assertFalse(self.fk.alive)
 
+    def test_the_file_is_its_owners_alone_whatever_the_umask(self):
+        # it holds other people's frames: no other user may read it, even under a umask of 0 (a capture runs as
+        # root, so a file of mode 0644 would hand every local user the payloads)
+        self.fk.script.append(arrive(self.fk, 2))
+        old = os.umask(0)
+        try:
+            self.run_capture(max_frames=2)
+        finally:
+            os.umask(old)
+        self.assertEqual(stat.S_IMODE(os.lstat(self.path).st_mode), 0o600)
+
+    def test_a_link_that_appears_while_the_capture_opens_is_not_followed(self):
+        real = os.path.lexists
+        target = self.dir + '/target'
+
+        def appears(path):
+            os.symlink(target, path)
+            return False
+        session.os.path.lexists = appears
+        try:
+            with self.assertRaises(CaptureError) as caught:
+                self.run_capture(max_frames=1)
+        finally:
+            session.os.path.lexists = real
+        self.assertEqual(caught.exception.code, 'invalid_argument')
+        self.assertFalse(os.path.lexists(target))               # nothing was made through the link
+        self.assertTrue(os.path.islink(self.path))
+        self.assertFalse(self.fk.alive)
+
     def test_a_directory_that_is_not_there(self):
         with self.assertRaises(CaptureError) as caught:
             self.run_capture(path=self.dir + '/no/such/dir/out.pcapng', max_frames=1)
@@ -345,14 +374,14 @@ class Refused(Base):
                               (errno.EIO, 'kernel'), (errno.ENOSPC, 'kernel')):
             fk = self.fk = FakeKernel()
 
-            def refuse(path, mode, buffering, refusal=refusal):
+            def refuse(path, flags, refusal=refusal):    # the opener: the call that asks the kernel
                 raise OSError(refusal, os.strerror(refusal), path)
-            session.open = refuse               # a module's own name comes before the built-in one
+            real, session._PRIVATE = session._PRIVATE, refuse
             try:
                 with self.assertRaises(CaptureError) as caught:
                     self.run_capture(max_frames=1)
             finally:
-                del session.open
+                session._PRIVATE = real
             self.assertEqual((caught.exception.code, caught.exception.errno), (code, refusal))
             self.assertFalse(fk.alive)
             self.assertFalse(os.path.lexists(self.path))

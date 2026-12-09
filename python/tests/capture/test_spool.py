@@ -9,7 +9,10 @@ converts to exactly the file capture() would have written from the same blocks.
 import errno
 import os
 import shutil
+import stat
 import struct
+import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -114,6 +117,42 @@ class Spool(Base):
             _impl.record_writer = real
         self.assertEqual(calls, [1])
 
+    def test_a_spool_cut_short_while_it_converts_is_refused_and_the_interpreter_lives(self):
+        # Another process cuts the spool after the conversion has read its first block. A conversion that read
+        # through a mapping of the file would touch pages past the new end, and SIGBUS would kill the
+        # interpreter: so the conversion runs in a child, whose death the test can see.
+        script = '\n'.join([
+            'import os, sys',
+            'sys.path.insert(0, sys.argv[1])',
+            'import test_spool',
+            'from rtl8814au._capture import _impl, spool',
+            'from rtl8814au.errors import CaptureError',
+            'case = test_spool.Base("setUp")',
+            'case.setUp()',
+            'case.spooled(sizes=(3, 4, 2))',
+            'real = _impl.record_writer',
+            'def writer():',
+            '    write = real()',
+            '    def cut(fd, data, *rest):',
+            '        done = write(fd, data, *rest)',
+            '        os.truncate(case.path, 64)',
+            '        return done',
+            '    return cut',
+            '_impl.record_writer = writer',
+            'out = case.dir + "/cut.pcapng"',
+            'try:',
+            '    spool.convert(case.path, out)',
+            '    print("converted")',
+            'except CaptureError as error:',
+            '    print("refused", error.code, os.path.lexists(out))',
+            'case.doCleanups()',
+        ])
+        env = dict(os.environ, PYTHONPATH=os.pathsep.join(p for p in sys.path if p))
+        done = subprocess.run([sys.executable, '-c', script, os.path.dirname(os.path.abspath(__file__))], env=env,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
+        self.assertEqual(done.returncode, 0, done.stderr.decode('utf-8', 'replace')[-2000:])
+        self.assertEqual(done.stdout.split(), [b'refused', b'invalid_argument', b'False'])
+
     def test_a_spool_cut_short_ends_with_the_blocks_before(self):
         self.spooled()
         data = self.data(self.path)
@@ -139,6 +178,44 @@ class Spool(Base):
             spool.convert(self.path, out)
         self.assertEqual(caught.exception.reason, 'chain')
         self.assertFalse(os.path.lexists(out))
+
+    def test_a_spool_whose_info_text_no_capture_file_can_carry_is_refused(self):
+        # the info text is the spool's own bytes: one that describe() would not write (a key with a space, a
+        # pair without "=", bytes that are not UTF-8) is refused as the spool's fault, not met later as a ValueError
+        # out of the header or carried on as U+FFFD
+        for good, bad in ((b'rtw_api=', b'rtw api='), (b'; srcversion=', b'; srcversion '),
+                          (b'srcversion=0123', b'srcversion=\xff123')):
+            self.spooled(info=INFO)
+            data = self.data(self.path)
+            self.assertEqual(data.count(good), 1)
+            with open(self.path, 'wb') as f:
+                f.write(data.replace(good, bad))
+            out = self.dir + '/info.pcapng'
+            for call in (spool.read, lambda p: spool.convert(p, out)):
+                with self.assertRaises(CaptureError) as caught:
+                    call(self.path)
+                self.assertEqual(caught.exception.code, 'invalid_argument', bad)
+                self.assertIn('info text', caught.exception.message)
+            self.assertFalse(os.path.lexists(out))
+            os.unlink(self.path)
+
+    def test_a_spool_whose_interface_name_create_would_not_take_is_refused(self):
+        # read() hands back the ifname create() was given; a NUL or a byte that is not UTF-8 is not one, and would
+        # otherwise be carried into the capture file as written (or as U+FFFD)
+        for bad in (b'wl\x00n1', b'wl\xffn1'):
+            self.spooled(ifname='wlan1', info=INFO)
+            data = self.data(self.path)
+            self.assertEqual(data.count(b'wlan1'), 1)
+            with open(self.path, 'wb') as f:
+                f.write(data.replace(b'wlan1', bad))
+            out = self.dir + '/name.pcapng'
+            for call in (spool.read, lambda p: spool.convert(p, out)):
+                with self.assertRaises(CaptureError) as caught:
+                    call(self.path)
+                self.assertEqual(caught.exception.code, 'invalid_argument', bad)
+                self.assertIn('interface name', caught.exception.message)
+            self.assertFalse(os.path.lexists(out))
+            os.unlink(self.path)
 
     def test_a_spool_whose_blocks_do_not_rise_is_refused(self):
         # a block repeated (or out of order) would hand its frames out twice; the ring's sequence numbers rise
@@ -193,6 +270,18 @@ class Spool(Base):
             spool.convert(self.path, target, 'pcap')
         self.assertEqual(self.data(target), b'theirs')
 
+    def test_a_spool_and_its_conversion_are_their_owners_alone_whatever_the_umask(self):
+        # both hold other people's frames: no other user may read them, even under a umask of 0
+        old = os.umask(0)
+        try:
+            self.spooled()
+            out = self.dir + '/a.pcapng'
+            spool.convert(self.path, out)
+        finally:
+            os.umask(old)
+        for path in (self.path, out):
+            self.assertEqual(stat.S_IMODE(os.lstat(path).st_mode), 0o600, path)
+
     def test_a_block_that_was_given_back_cannot_be_written(self):
         self.fk.script.extend([arrive(self.fk, 2), arrive(self.fk, 2, start=2)])
         cap = session._open(self.fk, 'full', 65536, 4, 100, self.fk.clock)
@@ -207,7 +296,8 @@ class Spool(Base):
         cap.close()
 
     def test_arguments(self):
-        for kw in (dict(path='relative.spool'), dict(snaplen=0), dict(info={'a b': 'x'}), dict(ifname=3)):
+        for kw in (dict(path='relative.spool'), dict(snaplen=0), dict(info={'a b': 'x'}), dict(ifname=3),
+                   dict(ifname=''), dict(ifname='wl\0n1'), dict(ifname='w' * 256)):
             args = dict(path=self.dir + '/n.spool')
             args.update(kw)
             with self.assertRaises(CaptureError, msg=repr(kw)) as caught:

@@ -96,7 +96,8 @@ def _shape(store):
         # A byte count, as `tcpdump -s N`: the kernel stores min(the frame's length, N) of every frame. No
         # byte of the frame is looked at, so nothing can be misread and no frame is treated differently.
         if not 1 <= store <= 0xffffffff:
-            raise CaptureError('invalid_argument', 'a byte count to store must be at least 1, not %d' % store)
+            raise CaptureError('invalid_argument',
+                               'a byte count to store must be 1 to %d, not %d' % (0xffffffff, store))
         return [(_RET_K, 0, 0, store), ('reject',), (_RET_K, 0, 0, 0)]
     if store == 'radiotap':
         accept = [(_LD_MEM, 0, 0, 0), (_RET_A, 0, 0, 0)]                # the header's own length
