@@ -7196,6 +7196,23 @@ exit:
 }
 #endif
 
+#ifdef CONFIG_RTW_80211R
+/*
+ * A line about an FT Action frame that is not taken: one per 5 s at most.
+ * Every such frame is the air's to send, and each would print.
+ */
+static bool rtw_ft_rx_log_ok(void)
+{
+#ifdef CONFIG_RTW_DEBUG
+	static DEFINE_RATELIMIT_STATE(rs, 5 * HZ, 1);
+
+	return _DRV_ERR_ <= rtw_drv_log_level && __ratelimit(&rs);
+#else
+	return false;
+#endif
+}
+#endif
+
 unsigned int OnAction_ft(_adapter *padapter, union recv_frame *precv_frame)
 {
 #ifdef CONFIG_RTW_80211R
@@ -7236,18 +7253,21 @@ unsigned int OnAction_ft(_adapter *padapter, union recv_frame *precv_frame)
 		if (frame_len < sizeof(struct rtw_ieee80211_hdr_3addr) + 16)
 			goto exit;
 		if (!_rtw_memcmp(adapter_mac_addr(padapter), &pframe_body[2], ETH_ALEN)) {
-			RTW_ERR("FT: Unmatched STA MAC Address "MAC_FMT"\n", MAC_ARG(&pframe_body[2]));
+			if (rtw_ft_rx_log_ok())
+				RTW_ERR("FT: Unmatched STA MAC Address "MAC_FMT"\n", MAC_ARG(&pframe_body[2]));
 			goto exit;
 		}
 
 		status_code = le16_to_cpu(*(u16 *)((SIZE_PTR)pframe +  sizeof(struct rtw_ieee80211_hdr_3addr) + 14));
 		if (status_code != 0) {
-			RTW_ERR("FT: WLAN ACTION FT RESPONSE fail, status: %d\n", status_code);
+			if (rtw_ft_rx_log_ok())
+				RTW_ERR("FT: WLAN ACTION FT RESPONSE fail, status: %d\n", status_code);
 			goto exit;
 		}
 
 		if (is_zero_mac_addr(&pframe_body[8]) || is_broadcast_mac_addr(&pframe_body[8])) {
-			RTW_ERR("FT: Invalid Target MAC Address "MAC_FMT"\n", MAC_ARG(padapter->mlmepriv.roam_tgt_addr));
+			if (rtw_ft_rx_log_ok())
+				RTW_ERR("FT: Invalid Target MAC Address "MAC_FMT"\n", MAC_ARG(padapter->mlmepriv.roam_tgt_addr));
 			goto exit;
 		}
 
@@ -7257,7 +7277,8 @@ unsigned int OnAction_ft(_adapter *padapter, union recv_frame *precv_frame)
 		if (pie) {
 			/* the MDID is the first two bytes of the element's body */
 			if (ft_ie_len < 2 || !_rtw_memcmp(&pft_roam->mdid, pie+2, 2)) {
-				RTW_ERR("FT: Invalid MDID\n");
+				if (rtw_ft_rx_log_ok())
+					RTW_ERR("FT: Invalid MDID\n");
 				goto exit;
 			}
 		}
@@ -7266,19 +7287,32 @@ unsigned int OnAction_ft(_adapter *padapter, union recv_frame *precv_frame)
 		{
 			u8 *cur_bssid = pmlmepriv->cur_network.network.MacAddress;
 			struct sta_info *ap_sta = rtw_get_stainfo(&padapter->stapriv, cur_bssid);
-			struct wlan_network *asked = pmlmepriv->roam_network;
+			bool target_asked;
 			enum rtw_ft_rsp verdict;
+
+			/* the target asked for, read under the lock it is written under (rtw_select_roaming_candidate()) */
+			_enter_critical_bh(&pmlmepriv->scanned_queue.lock, &irqL);
+			target_asked = pmlmepriv->roam_network
+				&& _rtw_memcmp(&pframe_body[8], pmlmepriv->roam_network->network.MacAddress, ETH_ALEN);
+			_exit_critical_bh(&pmlmepriv->scanned_queue.lock, &irqL);
 
 			verdict = rtw_ft_rsp_check(rtw_ft_chk_status(padapter, RTW_FT_REQUESTING_STA),
 				ap_sta && _rtw_memcmp(get_addr2_ptr(pframe), cur_bssid, ETH_ALEN)
 					&& _rtw_memcmp(GetAddr3Ptr(pframe), cur_bssid, ETH_ALEN),
 				ap_sta && (ap_sta->flags & WLAN_STA_MFP),
-				precv_frame->u.hdr.attrib.privacy,
-				asked && _rtw_memcmp(&pframe_body[8], asked->network.MacAddress, ETH_ALEN),
+				/*
+				 * received protected and decrypted (by the MAC, or by
+				 * validate_mgmt_protect()): "decrypted" with no cipher is
+				 * a frame the MAC left alone
+				 */
+				precv_frame->u.hdr.attrib.privacy && precv_frame->u.hdr.attrib.bdecrypted
+					&& precv_frame->u.hdr.attrib.encrypt != _NO_PRIVACY_,
+				target_asked,
 				frame_len, sizeof(pft_roam->ft_action));
 			if (verdict != RTW_FT_RSP_TAKE) {
-				RTW_ERR("FT: FT Action response from "MAC_FMT" not taken (%d)\n",
-					MAC_ARG(get_addr2_ptr(pframe)), verdict);
+				if (rtw_ft_rx_log_ok())
+					RTW_ERR("FT: FT Action response from "MAC_FMT" not taken (%d)\n",
+						MAC_ARG(get_addr2_ptr(pframe)), verdict);
 				goto exit;
 			}
 		}
@@ -7298,7 +7332,8 @@ unsigned int OnAction_ft(_adapter *padapter, union recv_frame *precv_frame)
 	case RTW_WLAN_ACTION_FT_CONF:
 	case RTW_WLAN_ACTION_FT_ACK:
 	default:
-		RTW_ERR("FT: Unsupported FT Action!\n");
+		if (rtw_ft_rx_log_ok())
+			RTW_ERR("FT: Unsupported FT Action!\n");
 		break;
 	}
 

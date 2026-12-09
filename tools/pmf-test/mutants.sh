@@ -218,7 +218,7 @@ mutant "ft rsp: a response longer than its copy taken" $H \
 mutant "ft rsp: a response that fills its copy refused" $H \
 	's/if \(len > room\)/if (len >= room)/'
 mutant "ft rsp: the verdict not asked before the response is acted on" $M \
-	's/\t\t\tif \(verdict != RTW_FT_RSP_TAKE\) \{\n\t\t\t\tRTW_ERR\("FT: FT Action response from "MAC_FMT" not taken \(%d\)\\n",\n\t\t\t\t\tMAC_ARG\(get_addr2_ptr\(pframe\)\), verdict\);\n\t\t\t\tgoto exit;\n\t\t\t\}\n//'
+	's/\t\t\tif \(verdict != RTW_FT_RSP_TAKE\) \{\n\t\t\t\tif \(rtw_ft_rx_log_ok\(\)\)\n\t\t\t\t\tRTW_ERR\("FT: FT Action response from "MAC_FMT" not taken \(%d\)\\n",\n\t\t\t\t\t\tMAC_ARG\(get_addr2_ptr\(pframe\)\), verdict\);\n\t\t\t\tgoto exit;\n\t\t\t\}\n//'
 mutant "ft rsp: the state of the FT request not handed in" $M \
 	's/rtw_ft_rsp_check\(rtw_ft_chk_status\(padapter, RTW_FT_REQUESTING_STA\),/rtw_ft_rsp_check(1,/'
 mutant "ft rsp: the BSSID of the response not compared" $M \
@@ -226,9 +226,23 @@ mutant "ft rsp: the BSSID of the response not compared" $M \
 mutant "ft rsp: the link's protection not handed in" $M \
 	's/\t\t\t\tap_sta && \(ap_sta->flags & WLAN_STA_MFP\),/\t\t\t\t0,/'
 mutant "ft rsp: the target not compared with the one asked" $M \
-	's/\t\t\t\tasked && _rtw_memcmp\(&pframe_body\[8\], asked->network\.MacAddress, ETH_ALEN\),/\t\t\t\t1,/'
+	's/\t\t\t\ttarget_asked,\n/\t\t\t\t1,\n/'
 mutant "ft rsp: the state changed before the verdict" $M \
 	's/(\t\t\/\* only the answer to this station.s request)/\t\trtw_ft_set_status(padapter, RTW_FT_REQUESTED_STA);\n$1/'
+mutant "ft rsp: the Protected bit alone taken for protection" $M \
+	's/\t\t\t\tprecv_frame->u\.hdr\.attrib\.privacy && precv_frame->u\.hdr\.attrib\.bdecrypted\n\t\t\t\t\t&& precv_frame->u\.hdr\.attrib\.encrypt != _NO_PRIVACY_,\n/\t\t\t\tprecv_frame->u.hdr.attrib.privacy,\n/'
+mutant "ft rsp: the descriptor's decrypted taken without a cipher" $M \
+	's/precv_frame->u\.hdr\.attrib\.bdecrypted\n\t\t\t\t\t&& precv_frame->u\.hdr\.attrib\.encrypt != _NO_PRIVACY_,/precv_frame->u.hdr.attrib.bdecrypted,/'
+mutant "ft rsp: a cipher taken for a frame not decrypted" $M \
+	's/ && precv_frame->u\.hdr\.attrib\.bdecrypted\n/\n/'
+mutant "ft rsp: the asked target read without its lock" $M \
+	's/\t\t\t_enter_critical_bh\(&pmlmepriv->scanned_queue\.lock, &irqL\);\n(\t\t\ttarget_asked = )/$1/'
+mutant "ft rsp: the asked target's lock released before the read" $M \
+	's/(\t\t\t_enter_critical_bh\(&pmlmepriv->scanned_queue\.lock, &irqL\);\n)(\t\t\ttarget_asked = pmlmepriv->roam_network\n\t\t\t\t&& _rtw_memcmp\(&pframe_body\[8\], pmlmepriv->roam_network->network\.MacAddress, ETH_ALEN\);\n)/$1\t\t\t_exit_critical_bh(&pmlmepriv->scanned_queue.lock, &irqL);\n$2/'
+mutant "ft rsp: a refusal printed without the limit" $M \
+	's/\t\t\t\tif \(rtw_ft_rx_log_ok\(\)\)\n(\t\t\t\t\tRTW_ERR\("FT: FT Action response from )/$1/'
+mutant "ft rsp: a bad status printed without the limit" $M \
+	's/\t\t\tif \(rtw_ft_rx_log_ok\(\)\)\n(\t\t\t\tRTW_ERR\("FT: WLAN ACTION FT RESPONSE fail)/$1/'
 mutant "ft mfp: a transition's entry left without the station's part" rtw_mlme.c \
 	's/\t\tif \(padapter->securitypriv\.mfp_opt >= MFP_OPTIONAL\)\n\t\t\tpsta->flags \|= WLAN_STA_MFP;\n\t\telse\n\t\t\tpsta->flags &= ~WLAN_STA_MFP;\n//'
 mutant "ft mfp: a flag an earlier association left kept" rtw_mlme.c \
