@@ -114,3 +114,6 @@ A capture does not control the radio, so `tcpdump`, Wireshark or Kismet can capt
 while the SDK samples or watches counters. Channel, type and flags take one controller: see "Who owns the
 radio" in AGENTS.md. `counters.read` in a loop (receive drops by domain: air, USB, host, firmware, policy) is the
 cheap way to watch an adapter that another tool is capturing on.
+
+Filters for those tools on Debian 11 or Raspberry Pi OS 11 (libpcap 1.10.0) need one care: see "Capturing frames"
+in AGENTS.md.

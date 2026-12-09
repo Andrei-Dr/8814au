@@ -178,6 +178,13 @@ a monitor interface (`wrong_state` otherwise, naming `iface.set_type`):
 Every capture report says how the capture ended and whether its frame accounting is exact, including frames the
 kernel dropped because the ring was full. Read `capture.kernel_dropped` before trusting a frame count.
 
+Reading those files with `tcpdump` or `tshark` on Debian 11 or Raspberry Pi OS 11 (libpcap 1.10.0): that libpcap
+cannot compile a filter of the form `type T subtype NAME`. `tcpdump 'type mgt subtype beacon'` stops with
+"unknown 802.11 type" and exit status 1 before it reads a frame; libpcap 1.10.1 fixed it. Write `subtype beacon`
+(or `type mgt and subtype beacon`), and check a tool's exit status and stderr before trusting a count from it, or
+the failed filter reads as zero frames. The SDK's own captures build their kernel filter themselves and never go
+through libpcap.
+
 ## Who owns the radio
 
 A phy takes one controller for its channel, type and flags. Two programs writing them race, and the loser's
