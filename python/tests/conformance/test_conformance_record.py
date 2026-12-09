@@ -743,9 +743,10 @@ class TxGenl(FakeGenl):
     the power in force (BASE at automatic, capped by a limit, the fixed level) on GET_INTERFACE, none without a base.
     UP_AT: the interface comes up (sysfs flags) after that many SET_WIPHY."""
 
-    def __init__(self, root, base=1800, up_at=None):
+    def __init__(self, root, base=1800, up_at=None, freq=None):
         FakeGenl.__init__(self)
         self.root, self.base, self.up_at, self.request_now = root, base, up_at, (0, None)
+        self.freq = freq  # the channel the interface is on (GET_INTERFACE's WIPHY_FREQ), None: on none
 
     def sets(self):
         out = []
@@ -786,6 +787,7 @@ class TxGenl(FakeGenl):
             return [(CMD['NL80211_CMD_NEW_INTERFACE'], 1, a('NL80211_ATTR_IFINDEX', u32(4))
                      + a('NL80211_ATTR_IFNAME', IFX.encode() + b'\0') + a('NL80211_ATTR_WIPHY', u32(0))
                      + a('NL80211_ATTR_MAC', bytes.fromhex('001122334455'))
+                     + (a('NL80211_ATTR_WIPHY_FREQ', u32(self.freq)) if self.freq is not None else b'')
                      + (a('NL80211_ATTR_WIPHY_TX_POWER_LEVEL', struct.pack('=i', p)) if p is not None else b''))], None
         if cmd == CMD['NL80211_CMD_SET_WIPHY']:
             self.sent.append((cmd, attrs, dump))
@@ -799,13 +801,16 @@ class TxGenl(FakeGenl):
         return FakeGenl.request(self, cmd, attrs, dump)
 
 
-class TxPower(unittest.TestCase):
+class TxBase(unittest.TestCase):
+    """A tree with rtw_api, IFX with FLAGS; KIND is the recorder's flag and its directory under OUT."""
+    FLAGS, KIND = IFF_DOWN, 'txpower'
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = os.path.join(self.tmp.name, 'root')
         sysfs(self.root)
         self.put('sys/module/8814au/parameters/rtw_api', '1.0\n')
-        self.put('sys/class/net/%s/flags' % IFX, IFF_DOWN)
+        self.put('sys/class/net/%s/flags' % IFX, self.FLAGS)
         self.out = os.path.join(self.tmp.name, 'out')
 
     def tearDown(self):
@@ -818,14 +823,14 @@ class TxPower(unittest.TestCase):
     def run_txp(self, genl, euid=0, iw=None):
         out = io.StringIO()
         try:
-            rc = record.main(['--out', self.out, '--txpower', '--ifname', IFX], genl=genl, fs=RealFS(self.root),
-                             stdout=out, euid=euid, iw=iw or (lambda ifname: None))
+            rc = record.main(['--out', self.out, '--' + self.KIND.replace('_', '-'), '--ifname', IFX], genl=genl,
+                             fs=RealFS(self.root), stdout=out, euid=euid, iw=iw or (lambda ifname: None))
         except SystemExit as e:
             return e.code, out.getvalue()
         return rc, out.getvalue()
 
     def load(self, name):
-        with open(os.path.join(self.out, 'txpower', name + '.json')) as f:
+        with open(os.path.join(self.out, self.KIND, name + '.json')) as f:
             return json.load(f)
 
     def level_of(self, name):
@@ -834,6 +839,8 @@ class TxPower(unittest.TestCase):
         lvl = got.get(ATTR['NL80211_ATTR_WIPHY_TX_POWER_LEVEL'])
         return None if lvl is None else struct.unpack('=i', lvl)[0]
 
+
+class TxPower(TxBase):
     def test_each_setting_its_read_back_and_automatic_put_back(self):
         g = TxGenl(self.root)
         rc, said = self.run_txp(g)
@@ -950,6 +957,56 @@ class TxPower(unittest.TestCase):
         rc, said = self.run_txp(NoWayBack(self.root))
         self.assertEqual(rc, 4, said)
         self.assertIn('restore (automatic): EIO', said)
+
+
+class TxPowerUp(TxBase):
+    """--txpower-up: one level at or below the maximum of the channel an up interface is on, read back, automatic
+    back and read back."""
+    FLAGS, KIND = IFF_UP, 'txpower_up'
+    run_up = TxBase.run_txp
+
+    def test_a_level_below_the_channels_maximum_is_read_back_and_automatic_comes_back(self):
+        g = TxGenl(self.root, freq=5180)  # 5180 MHz allows 2300 mBm, more than the lowest channel's 2000
+        rc, said = self.run_up(g)
+        self.assertEqual(rc, 0, said)
+        self.assertEqual([s[:2] for s in g.sets()], [(2, 2000), (0, None)])
+        self.assertEqual(sorted(os.listdir(os.path.join(self.out, 'txpower_up'))), sorted(
+            ['get_interface_txpower_up_%s.json' % t for t in ('before', 'fixed', 'restore')]
+            + ['set_wiphy_txpower_up_%s.json' % t for t in ('fixed', 'restore')] + ['iw_txpower.json', 'provenance.json']))
+        self.assertEqual([self.level_of('get_interface_txpower_up_' + t) for t in ('before', 'fixed', 'restore')],
+                         [1800, 2000, 1800])
+        self.assertIn('read back after fixed 2000 mBm (5180 MHz, maximum 2300 mBm): 2000 mBm', said)
+        self.assertIn('before 1800 mBm, after the restore 1800 mBm: compared, the same', said)
+        self.assertNotIn('stayed down', said)
+
+    def test_refused_with_nothing_sent(self):
+        for g, flags, want in ((TxGenl(self.root, freq=5180), IFF_DOWN, 'is down'),
+                               (TxGenl(self.root), IFF_UP, 'no channel'),
+                               (TxGenl(self.root, freq=5500), IFF_UP, 'no maximum'),  # disabled
+                               (TxGenl(self.root, freq=5200), IFF_UP, 'no maximum')):  # not listed
+            self.put('sys/class/net/%s/flags' % IFX, flags)
+            rc, _ = self.run_up(g)
+            self.assertIn(want, str(rc))
+            self.assertEqual(g.sets(), [])
+        rc, _ = self.run_up(TxGenl(self.root, freq=5180), euid=1000)
+        self.assertIn('root', str(rc))
+
+    def test_no_level_read_back_is_said_and_not_compared(self):
+        g = TxGenl(self.root, base=None, freq=5180)
+        rc, said = self.run_up(g)
+        self.assertEqual(rc, 0, said)
+        self.assertEqual([s[:2] for s in g.sets()], [(2, 2000), (0, None)])
+        self.assertIn('2300 mBm): none', said)
+        self.assertIn('not compared', said)
+
+    def test_a_restore_the_driver_refuses_exits_4(self):
+        class NoWayBack(TxGenl):
+            def set_txpower(self, kind, mbm):
+                return linux.NetlinkError(errno.EIO) if kind == 0 else TxGenl.set_txpower(self, kind, mbm)
+        rc, said = self.run_up(NoWayBack(self.root, freq=5180))
+        self.assertEqual(rc, 4, said)
+        self.assertIn('restore (automatic): EIO', said)
+        self.assertIn('NOT RESTORED', said)
 
 
 if __name__ == '__main__':
