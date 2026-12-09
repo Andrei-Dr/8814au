@@ -37,6 +37,7 @@ import sys
 from ..manifest import load
 from .check import Ctx, RealFS
 from .kernel import MODULE, SYS_MOD, adapter_ifname, bound_phys
+from . import linux
 from .linux import attrs_of, nla
 from .scrub import Scrubber
 
@@ -95,7 +96,20 @@ REFUSALS = {
     'unprivileged': [
         ('refuse_set_channel_unprivileged', 'NL80211_CMD_SET_CHANNEL', _freq),
         ('refuse_set_interface_unprivileged', 'NL80211_CMD_SET_INTERFACE', lambda r, i, w: _ix(r, i, w) + _flags(r)),
+        # the privilege check comes before any lookup: both name nobody, so a kernel that let one through would
+        # answer ENODEV and create or delete nothing
+        ('refuse_new_interface_unprivileged', 'NL80211_CMD_NEW_INTERFACE',
+         lambda r, i, w: _u32(r, 'NL80211_ATTR_WIPHY', NOBODY)
+         + r._attr('NL80211_ATTR_IFNAME', SECOND_VIF.encode() + b'\0')
+         + _u32(r, 'NL80211_ATTR_IFTYPE', r.iftype['monitor'])),
+        ('refuse_del_interface_unprivileged', 'NL80211_CMD_DEL_INTERFACE', lambda r, i, w: _ix(r, NOBODY, w)),
     ],
+}
+# kind -> [(fixture, rtnetlink message type, ifinfomsg fields)]: link.set_state's RTM_NEWLINK (pyroute2's link('set',
+# state='up'): IFF_UP in flags and change), at nobody for the same reason
+RTNL_REFUSALS = {
+    'unprivileged': [('refuse_newlink_unprivileged', 'RTM_NEWLINK',
+                      {'family': 0, 'type': 0, 'index': NOBODY, 'flags': 1, 'change': 1})],
 }
 # the interface type a kind needs before anything is sent
 KIND_IFTYPE = {'station': 'station', 'monitor': 'monitor', 'width': 'monitor'}
@@ -153,10 +167,11 @@ def wide_160(ch, m):
 
 
 class Recorder(object):
-    def __init__(self, genl, fs, manifest=None, ethtool=None, euid=None):
+    def __init__(self, genl, fs, manifest=None, ethtool=None, euid=None, rtnl=None):
         m = manifest or load()
         self.euid = os.geteuid() if euid is None else euid
         self.genl = genl
+        self.rtnl = rtnl  # an rtnetlink socket (linux.Rtnl), opened by main only for a kind that sends on one
         self.ctx = Ctx(None, fs, argparse.Namespace(ifname=None))
         self.names = m.names
         self.cmd_num = dict((n, v) for n, v in m.enums['nl80211_commands'])
@@ -199,6 +214,19 @@ class Recorder(object):
                 'extack': {'msg': error.extack_msg, 'offset': error.extack_offset}},
         }
         return fx
+
+    def rtnl_fixture(self, name, typ, fields):
+        """One rtnetlink request (an ifinfomsg, no attributes) and the kernel's answer. Nothing in it is the
+        machine's: the index is nobody's, the flags are the request's."""
+        _, error = self.rtnl.request(getattr(linux, typ), linux.ifinfomsg(**fields))
+        return {
+            'fixture': name, 'source': 'recorded', 'kernel': self.kernel,
+            'request': {'type': typ, 'flags': ['request', 'ack'], 'ifinfomsg': dict(fields), 'attrs': ''},
+            'replies': [],
+            'error': None if error is None else {
+                'errno': error.errno, 'errno_name': _errno.errorcode.get(error.errno),
+                'extack': {'msg': error.extack_msg, 'offset': error.extack_offset}},
+        }
 
     def _ours(self):
         ours = set(i for i in bound_phys(self.ctx).values() if i is not None)
@@ -313,7 +341,11 @@ class Recorder(object):
                         offer no 160 MHz: cfg80211_chandef_usable fails inside nl80211_parse_chandef (EINVAL)
           vif          with this driver's monitor vif present, a second NEW_INTERFACE monitor is refused by the
                         driver (one vif per adapter: EBUSY)
-          unprivileged  SET_CHANNEL and SET_INTERFACE from a user without CAP_NET_ADMIN (genl's admin check)
+          unprivileged  SET_CHANNEL and SET_INTERFACE from a user without CAP_NET_ADMIN (genl's admin check), and
+                        NEW_INTERFACE, DEL_INTERFACE and rtnetlink's RTM_NEWLINK at nobody's index (the privilege
+                        check comes before any lookup: EPERM, and anything else fails the run). Only as a user
+                        without CAP_NET_ADMIN, and with the adapter's monitor vif present, so the refused second
+                        vif's name is wlan2 beside the adapter (wlan0) and its vif (wlan1) in every session.
         IFNAME's type, channel and address and the names of this driver's interfaces are read before and
         after; any difference, or a request that was not refused, ends the run with nothing written (and a
         second vif that was created anyway is deleted)."""
@@ -328,15 +360,25 @@ class Recorder(object):
             raise SystemExit('%s is not a %s (iftype %d); nothing sent' % (ifname, need, have))
         if kind == 'vif' and len(before[1]) < 2:
             raise SystemExit('no monitor vif beside %s (interfaces %s); nothing sent' % (ifname, before[1]))
-        if kind == 'unprivileged' and self.euid == 0:
-            raise SystemExit('the unprivileged refusals run as a user other than root; nothing sent')
+        if kind == 'unprivileged':
+            if self.euid == 0:
+                raise SystemExit('the unprivileged refusals run as a user other than root; nothing sent')
+            if self.ctx.cap_net_admin:
+                raise SystemExit('the unprivileged refusals run without CAP_NET_ADMIN (CapEff has it); nothing sent')
+            if len(before[1]) < 2:
+                raise SystemExit('the unprivileged refusals run with the adapter\'s monitor vif present (interfaces '
+                                 '%s); nothing sent' % before[1])
         if kind != 'vif':
             self.chan = self._channels(wiphy)
             if kind == 'width' and self.chan['wide_160'][2]:
                 raise SystemExit('%s; nothing sent' % self.chan['wide_160'][2])
         fixtures = [self.fixture(name, cmd, extra(self, ifindex, wiphy)) for name, cmd, extra in REFUSALS[kind]]
+        fixtures += [self.rtnl_fixture(name, typ, fields) for name, typ, fields in RTNL_REFUSALS.get(kind, ())]
         after = self._state(ifindex), self._names(ours)
         problems = ['the kernel did not refuse %s' % fx['fixture'] for fx in fixtures if fx['error'] is None]
+        if kind == 'unprivileged':
+            problems += ['%s: %s, not EPERM' % (fx['fixture'], fx['error']['errno_name']) for fx in fixtures
+                         if fx['error'] is not None and fx['error']['errno_name'] != 'EPERM']
         changed = sorted(k for k in set(before[0]) | set(after[0]) if before[0].get(k) != after[0].get(k))
         if changed:
             problems.append('%s CHANGED: %s (put it back by hand)' % (ifname, ', '.join(changed)))
@@ -374,7 +416,7 @@ def write_json(path, obj):
     os.replace(tmp, path)
 
 
-def main(argv=None, genl=None, fs=None, ethtool=None, stdout=None, euid=None):
+def main(argv=None, genl=None, fs=None, ethtool=None, stdout=None, euid=None, rtnl=None):
     ap = argparse.ArgumentParser(prog='python -m rtl8814au.conformance.record', description=__doc__.split('\n')[0])
     ap.add_argument('--out', required=True, help='directory for the fixtures (created)')
     ap.add_argument('--golden', help='file for the golden (e.g. default-armhf-6.1.json)')
@@ -396,16 +438,20 @@ def main(argv=None, genl=None, fs=None, ethtool=None, stdout=None, euid=None):
         genl = Genl()
     if ethtool is None and a.golden:
         from .linux import ethtool_stats as ethtool
-    r = Recorder(genl, fs or RealFS('/'), ethtool=ethtool, euid=euid)
+    if rtnl is None and a.refusals in RTNL_REFUSALS:
+        rtnl = linux.Rtnl()
+    r = Recorder(genl, fs or RealFS('/'), ethtool=ethtool, euid=euid, rtnl=rtnl)
     if a.refusals:
         fixtures = r.refusals(a.refusals, a.ifname)
     elif a.snapshot:
         fixtures = r.snapshot(a.snapshot, a.ifname)
     else:
         fixtures = r.record(a.ifname or adapter_ifname(r.ctx))
-    os.makedirs(a.out, exist_ok=True)
     for fx in fixtures:
-        write_json(os.path.join(a.out, fx['fixture'] + '.json'), fx)
+        # an rtnetlink fixture (its request has a message type, not a command) goes to rtnetlink/ under OUT
+        d = os.path.join(a.out, 'rtnetlink') if 'type' in fx['request'] else a.out
+        os.makedirs(d, exist_ok=True)
+        write_json(os.path.join(d, fx['fixture'] + '.json'), fx)
     if a.golden:
         ifname = a.ifname or adapter_ifname(r.ctx)
         if not ifname:

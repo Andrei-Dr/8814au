@@ -13,6 +13,7 @@ from rtl8814au.manifest import load
 HERE = os.path.dirname(os.path.abspath(__file__))
 # recursive: per world-state recordings live in fixtures/nl80211/<state>/
 FIXTURES = sorted(glob.glob(os.path.join(HERE, '..', 'fixtures', 'nl80211', '**', '*.json'), recursive=True))
+RTNL = sorted(glob.glob(os.path.join(HERE, '..', 'fixtures', 'rtnetlink', '**', '*.json'), recursive=True))
 FMT = {'u8': '=B', 'u16': '=H', 'u32': '=I', 'u64': '=Q', 's32': '=i'}
 # interface labels a session's fixtures may use: the adapter, its vif, a name refused as a second vif, one spare
 SEEDED = 4
@@ -45,6 +46,19 @@ class Fixtures(unittest.TestCase):
             self.assertEqual(sorted(fx['request']), ['attrs', 'cmd', 'dump'], p)
             for r in fx['replies']:
                 self.assertEqual(sorted(r), ['attrs', 'cmd', 'version'], p)
+            self.assertTrue(fx['error'] is None or sorted(fx['error']) == ['errno', 'errno_name', 'extack'], p)
+
+    def test_rtnetlink_shape(self):
+        """An rtnetlink fixture (fixtures/rtnetlink/) is one request of an ifinfomsg and no attributes, as the
+        recorder writes it: what it carries is the request's own numbers, nothing of the machine."""
+        for p in RTNL:
+            with open(p) as f:
+                fx = json.load(f)
+            self.assertEqual(fx['fixture'], os.path.basename(p)[:-len('.json')], p)
+            self.assertEqual(sorted(fx), ['error', 'fixture', 'kernel', 'replies', 'request', 'source'], p)
+            self.assertEqual(sorted(fx['request']), ['attrs', 'flags', 'ifinfomsg', 'type'], p)
+            self.assertEqual(sorted(fx['request']['ifinfomsg']), ['change', 'family', 'flags', 'index', 'type'], p)
+            self.assertEqual((fx['request']['attrs'], fx['replies']), ('', []), p)
             self.assertTrue(fx['error'] is None or sorted(fx['error']) == ['errno', 'errno_name', 'extack'], p)
 
     def test_every_fixture_is_a_fixed_point_of_the_scrubber(self):
