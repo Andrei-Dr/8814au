@@ -235,6 +235,12 @@ mutant "ft rsp: the descriptor's decrypted taken without a cipher" $M \
 	's/precv_frame->u\.hdr\.attrib\.bdecrypted\n\t\t\t\t\t&& precv_frame->u\.hdr\.attrib\.encrypt != _NO_PRIVACY_,/precv_frame->u.hdr.attrib.bdecrypted,/'
 mutant "ft rsp: a cipher taken for a frame not decrypted" $M \
 	's/ && precv_frame->u\.hdr\.attrib\.bdecrypted\n/\n/'
+mutant "ft rsp: every response taken as protected" $M \
+	's/\t\t\t\tprecv_frame->u\.hdr\.attrib\.privacy && precv_frame->u\.hdr\.attrib\.bdecrypted\n\t\t\t\t\t&& precv_frame->u\.hdr\.attrib\.encrypt != _NO_PRIVACY_,\n/\t\t\t\t1,\n/'
+mutant "ft rsp: the response's length not handed in" $M \
+	's/\t\t\t\tframe_len, sizeof\(pft_roam->ft_action\)\);/\t\t\t\t0, sizeof(pft_roam->ft_action));/'
+mutant "ft rsp: the room of the copy not handed in" $M \
+	's/\t\t\t\tframe_len, sizeof\(pft_roam->ft_action\)\);/\t\t\t\tframe_len, RTW_FT_MAX_IE_SZ + frame_len);/'
 mutant "ft rsp: the asked target read without its lock" $M \
 	's/\t\t\t_enter_critical_bh\(&pmlmepriv->scanned_queue\.lock, &irqL\);\n(\t\t\ttarget_asked = )/$1/'
 mutant "ft rsp: the asked target's lock released before the read" $M \
