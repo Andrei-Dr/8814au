@@ -8,6 +8,10 @@
     {"requires": {"counter": "mon_fcsfail_vif"},
      "until": "the driver's stat table has the fcsfail gauges (rule C3 then finds them in api/counters.json)"},
     {"requires": {"op": "monitor.capture"},
-     "until": "the capture engine's capture() is merged (rule C4 lists it until then)"}
+     "until": "the capture engine's capture() is merged (rule C4 lists it until then)"},
+    {"requires": {"op": "iface.set_txpower"}, "until": "the SDK implements iface.set_txpower (rule C4 lists it until then)"},
+    {"requires": {"op": "reg.get"}, "until": "the SDK implements reg.get (rule C4 lists it until then)"},
+    {"requires": {"op": "reg.set"}, "until": "the SDK implements reg.set (rule C4 lists it until then)"},
+    {"requires": {"op": "params.set"}, "until": "the SDK implements params.set (rule C4 lists it until then)"}
   ]
 }

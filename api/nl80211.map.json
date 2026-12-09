@@ -91,6 +91,7 @@
       "NL80211_ATTR_CHANNEL_WIDTH": "u32",
       "NL80211_ATTR_CENTER_FREQ1": "u32",
       "NL80211_ATTR_CENTER_FREQ2": "u32",
+      "NL80211_ATTR_WIPHY_TX_POWER_SETTING": "u32",
       "NL80211_ATTR_WIPHY_TX_POWER_LEVEL": "s32",
       "NL80211_ATTR_MNTR_FLAGS": "flags:nl80211_mntr_flags",
       "NL80211_ATTR_SPLIT_WIPHY_DUMP": "flag",
@@ -111,7 +112,12 @@
       "NL80211_ATTR_WIPHY_FRAG_THRESHOLD": "u32",
       "NL80211_ATTR_WIPHY_RTS_THRESHOLD": "u32",
       "NL80211_ATTR_ROAM_SUPPORT": "flag",
-      "NL80211_ATTR_VENDOR_DATA": "binary"
+      "NL80211_ATTR_VENDOR_DATA": "binary",
+      "NL80211_ATTR_REG_ALPHA2": "string",
+      "NL80211_ATTR_REG_RULES": "list:nl80211_reg_rule_attr",
+      "NL80211_ATTR_DFS_REGION": "u8",
+      "NL80211_ATTR_USER_REG_HINT_TYPE": "u32",
+      "NL80211_ATTR_WIPHY_SELF_MANAGED_REG": "flag"
     },
     "nl80211_band_attr": {
       "NL80211_BAND_ATTR_FREQS": "list:nl80211_frequency_attr",
@@ -126,6 +132,8 @@
       "NL80211_FREQUENCY_ATTR_RADAR": "flag",
       "NL80211_FREQUENCY_ATTR_MAX_TX_POWER": "u32",
       "NL80211_FREQUENCY_ATTR_DFS_STATE": "u32",
+      "NL80211_FREQUENCY_ATTR_DFS_TIME": "u32",
+      "NL80211_FREQUENCY_ATTR_DFS_CAC_TIME": "u32",
       "NL80211_FREQUENCY_ATTR_NO_HT40_MINUS": "flag",
       "NL80211_FREQUENCY_ATTR_NO_HT40_PLUS": "flag",
       "NL80211_FREQUENCY_ATTR_NO_80MHZ": "flag",
@@ -143,6 +151,15 @@
     "nl80211_iface_limit_attrs": {
       "NL80211_IFACE_LIMIT_MAX": "u32",
       "NL80211_IFACE_LIMIT_TYPES": "flags:nl80211_iftype"
+    },
+    "nl80211_reg_rule_attr": {
+      "NL80211_ATTR_REG_RULE_FLAGS": "bitmask:nl80211_reg_rule_flags",
+      "NL80211_ATTR_FREQ_RANGE_START": "u32",
+      "NL80211_ATTR_FREQ_RANGE_END": "u32",
+      "NL80211_ATTR_FREQ_RANGE_MAX_BW": "u32",
+      "NL80211_ATTR_POWER_RULE_MAX_ANT_GAIN": "u32",
+      "NL80211_ATTR_POWER_RULE_MAX_EIRP": "u32",
+      "NL80211_ATTR_DFS_CAC_TIME": "u32"
     }
   }
 }
