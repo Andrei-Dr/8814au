@@ -38,14 +38,15 @@ class FS(object):
         return None
 
 
-def ident_call(engine, frames=100):
+def ident_call(engine, frames=100, duration_ms=150):
     def call(op, args, **kw):
         res = {'driver.identity': {'capture_engine': engine},
                'iface.info': {'ifname': 'wlan0', 'iftype': 'monitor', 'up': True, 'freq': 2437, 'width': 20},
                'adapter.capabilities': {'bands': {'2ghz': {'freqs': [2412, 2437], 'disabled': [], 'widths': [20, 40],
                                                           'flags': {}}}},
                'link.set_state': {}, 'iface.set_channel': {}, 'iface.set_type': {},
-               'monitor.sample': {'frames': [{'ts_ns': 1}] * frames}}[op]
+               'monitor.sample': {'frames': [{'ts_ns': 1}] * frames,
+                                  'capture': {'duration_ms': duration_ms, 'frames_returned': frames}}}[op]
         return {'ok': True, 'op': op, 'result': res, 'changed': False, 'previous': {}, 'warnings': []}
     return call
 
@@ -81,35 +82,39 @@ class Declared(unittest.TestCase):
             driver_identity.case_capture_engine_is_the_one_expected(ctx(ident_call(PURE)))
 
 
-class SelfCheck(unittest.TestCase):
+class Equivalence(unittest.TestCase):
+    """The engine's own step: _capture.equivalence() -> {status absent|pass|fail, inputs, differences, first,
+    verdict}; absent and pass pass, the verdict line is what a failure says."""
+
     def setUp(self):
-        self.had = hasattr(_capture, 'self_check')
-        self.old = getattr(_capture, 'self_check', None)
+        self.had = hasattr(_capture, 'equivalence')
+        self.old = getattr(_capture, 'equivalence', None)
 
     def tearDown(self):
         if self.had:
-            _capture.self_check = self.old
-        elif hasattr(_capture, 'self_check'):
-            del _capture.self_check
+            _capture.equivalence = self.old
+        elif hasattr(_capture, 'equivalence'):
+            del _capture.equivalence
 
-    def run_case(self, result):
-        _capture.self_check = lambda: result
-        driver_identity.case_capture_engine_self_check(ctx(ident_call(PURE)))
+    def run_case(self, status, verdict):
+        _capture.equivalence = lambda: {'status': status, 'inputs': 27840, 'differences': 0, 'first': None,
+                                        'verdict': verdict}
+        driver_identity.case_capture_engine_equivalence(ctx(ident_call(PURE)))
 
     def test_pass_and_absent_pass(self):
-        self.run_case({'verdict': 'pass', 'line': 'C and Python agree on 27840 inputs'})
-        self.run_case({'verdict': 'absent', 'line': 'c_extension absent: nothing to compare'})
+        self.run_case('pass', 'C and Python agree on 27840 inputs')
+        self.run_case('absent', 'c_extension absent: nothing to compare')
 
-    def test_a_difference_fails_with_the_engines_line(self):
-        line = 'capture broken: the C and Python parsers disagree on 3 inputs (first: 00000800)'
+    def test_a_difference_fails_with_the_engines_verdict(self):
+        verdict = 'capture broken: the C and Python parsers disagree on 3 inputs (first: 00000800)'
         with self.assertRaisesRegex(Fail, 'capture broken: the C and Python parsers disagree on 3 inputs'):
-            self.run_case({'verdict': 'fail', 'line': line})
+            self.run_case('fail', verdict)
 
-    def test_an_engine_without_a_self_check_is_not_proven(self):
-        if hasattr(_capture, 'self_check'):
-            del _capture.self_check
-        with self.assertRaisesRegex(Skip, 'exports no self_check'):
-            driver_identity.case_capture_engine_self_check(ctx(ident_call(PURE)))
+    def test_an_engine_without_equivalence_is_not_proven(self):
+        if hasattr(_capture, 'equivalence'):
+            del _capture.equivalence
+        with self.assertRaisesRegex(Skip, r'exports no equivalence\(\)'):
+            driver_identity.case_capture_engine_equivalence(ctx(ident_call(PURE)))
 
 
 class Timing(unittest.TestCase):
@@ -121,7 +126,15 @@ class Timing(unittest.TestCase):
     def test_over_the_budget_fails(self):
         c = ctx(ident_call(PURE), sample_budget_ms=0)
         c.cap_net_raw = c.cap_net_admin = True
-        with self.assertRaisesRegex(Fail, r'100 frames: wall [0-9.]+ ms, cpu [0-9.]+ ms, budget 0 ms'):
+        with self.assertRaisesRegex(Fail, r'100 frames: wall 150 ms, cpu [0-9.]+ ms, budget 0 ms'):
+            monitor_sample.case_timing_100_frames(c)
+
+    def test_wall_time_is_the_captures_own_duration(self):
+        """Wall time is capture.duration_ms (the engine's clock around the capture), not a stopwatch around the
+        call: a capture that says it took 70 s fails a 60 s budget however fast the call returned."""
+        c = ctx(ident_call(PURE, duration_ms=70000), sample_budget_ms=60000)
+        c.cap_net_raw = c.cap_net_admin = True
+        with self.assertRaisesRegex(Fail, r'wall 70000 ms'):
             monitor_sample.case_timing_100_frames(c)
 
     def test_no_budget_is_reported_not_proven(self):
