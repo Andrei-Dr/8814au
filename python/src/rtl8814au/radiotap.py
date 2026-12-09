@@ -1,0 +1,369 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
+"""Radiotap headers of received frames: one rule, and values read only when asked for.
+
+The driver parses a frame once (its RX descriptor and PHY status) and writes the result in front of the frame
+as a radiotap header. This module reads that result; it computes no value again. Where each value lies
+follows from the header's presence words by the radiotap rule, and that rule lives here once (_plan). It
+reads no value: its outcome is a layout, the offsets of the fields of one header shape.
+
+    rtap = radiotap.parse_rx(frame_bytes)     # finds the layout; decodes nothing yet
+    rtap['signal_dbm'], rtap['freq']          # each key is read at its offset when asked for
+    rtap.to_dict()                            # all keys at once: the catalog's Rtap
+
+The keys are the catalog's (api/openrpc.json, schema Rtap); a key whose field the header did not carry is
+None, never 0. A header the rule cannot follow raises RadiotapError with one of a closed list of reasons and
+is never read by guesswork. Limits: no vendor namespace, no field above VHT (21), no bytes behind the last
+field.
+"""
+import struct
+from collections.abc import Mapping
+from operator import itemgetter
+
+__all__ = ['KEYS', 'SOURCE', 'DECODED', 'RadiotapError', 'RadiotapRx', 'parse_rx', 'length']
+
+KEYS = ('it_len', 'flags', 'fcs_included', 'fcs_ok', 'wep', 'frag', 'freq', 'band', 'modulation', 'rate_kbps',
+        'mcs', 'vht', 'signal_dbm', 'antenna', 'chains', 'ampdu_ref', 'rx_flags')
+
+# key -> the radiotap field it is read from (the catalog's x-rtap says the same)
+SOURCE = {'it_len': 'header', 'flags': 'flags', 'fcs_included': 'flags', 'fcs_ok': 'flags', 'wep': 'flags',
+          'frag': 'flags', 'freq': 'channel', 'band': 'channel', 'modulation': 'channel', 'rate_kbps': 'rate',
+          'mcs': 'mcs', 'vht': 'vht', 'signal_dbm': 'dbm_antsignal', 'antenna': 'antenna', 'chains': 'per_chain',
+          'ampdu_ref': 'ampdu_status', 'rx_flags': 'rx_flags'}
+
+# presence bit -> name, for the fields that are decoded (the ones the driver writes: api/radiotap.json)
+DECODED = {1: 'flags', 2: 'rate', 3: 'channel', 5: 'dbm_antsignal', 11: 'antenna', 14: 'rx_flags', 19: 'mcs',
+           20: 'ampdu_status', 21: 'vht'}
+
+# Radiotap fields 0..21 as (size, alignment): TSFT, flags, rate, channel, FHSS, dBm antenna signal, dBm antenna
+# noise, lock quality, TX attenuation, dB TX attenuation, dBm TX power, antenna, dB antenna signal, dB antenna
+# noise, RX flags, TX flags, RTS retries, data retries, XChannel, MCS, A-MPDU status, VHT.
+_FIELDS = ((8, 8), (1, 1), (1, 1), (4, 2), (2, 2), (1, 1), (1, 1), (2, 2), (2, 2), (2, 2), (1, 1), (1, 1),
+           (1, 1), (1, 1), (2, 2), (2, 2), (1, 1), (1, 1), (8, 4), (3, 1), (8, 4), (12, 2))
+_EXT, _VENDOR, _NAMESPACE = 0x80000000, 0x40000000, 0x20000000
+_FIELD_BITS = 0x1fffffff
+_MAX_WORDS = 16
+
+# The raw record: one slot per value taken from a header, None when its field is absent. Per-chain values
+# follow the fixed slots as (signal, antenna) pairs.
+(_FLAGS, _RATE, _FREQ, _CHAN, _SIGNAL, _ANTENNA, _RX_FLAGS, _MCS_KNOWN, _MCS_FLAGS, _MCS_INDEX, _AMPDU_REF,
+ _VHT_KNOWN, _VHT_FLAGS, _VHT_BW, _VHT_USER0) = range(15)
+_FIXED = 15
+
+# decoded field (presence bit) -> its raw values as (slot, offset inside the field, struct code)
+_RAW = {
+    1: ((_FLAGS, 0, 'B'),),
+    2: ((_RATE, 0, 'B'),),
+    3: ((_FREQ, 0, 'H'), (_CHAN, 2, 'H')),
+    5: ((_SIGNAL, 0, 'b'),),
+    11: ((_ANTENNA, 0, 'B'),),
+    14: ((_RX_FLAGS, 0, 'H'),),
+    19: ((_MCS_KNOWN, 0, 'B'), (_MCS_FLAGS, 1, 'B'), (_MCS_INDEX, 2, 'B')),
+    20: ((_AMPDU_REF, 0, 'I'),),
+    21: ((_VHT_KNOWN, 0, 'H'), (_VHT_FLAGS, 2, 'B'), (_VHT_BW, 3, 'B'), (_VHT_USER0, 4, 'B')),
+}
+_SIZE = {'B': 1, 'b': 1, 'H': 2, 'I': 4}
+_U32 = struct.Struct('<I').unpack_from
+_S8 = struct.Struct('<b').unpack_from
+_NONE = (None,)
+
+
+class RadiotapError(ValueError):
+    """A header the rule cannot follow. reason is one of: short, version, length, truncated, presence,
+    vendor_namespace, ext_without_namespace, unknown_field, field_past_header, length_mismatch."""
+
+    def __init__(self, reason, detail):
+        ValueError.__init__(self, '%s: %s' % (reason, detail))
+        self.reason = reason
+
+
+# ---- what a raw value means: one definition each, used by the single-key readers and by to_dict() ----
+
+def _fcs_included(flags):
+    return bool(flags & 0x10)
+
+
+def _fcs_ok(flags):
+    return not flags & 0x40
+
+
+def _wep(flags):
+    return bool(flags & 0x04)
+
+
+def _frag(flags):
+    return bool(flags & 0x08)
+
+
+_BAND = {0x0080: '2ghz', 0x0100: '5ghz'}
+_MODULATION = {0x0020: 'cck', 0x0040: 'ofdm', 0x0400: 'dyn'}
+
+
+def _band(chan_flags):
+    return _BAND.get(chan_flags & 0x0180)
+
+
+def _modulation(chan_flags):
+    return _MODULATION.get(chan_flags & 0x0460)
+
+
+def _rate_kbps(rate):
+    return rate * 500
+
+
+_MCS_BW_MHZ = (20, 40, 20, 20)          # 20, 40, 20L, 20U
+
+
+def _mcs(known, flags, index):
+    if not known & 0x02:                # the index itself is not known
+        return None
+    return {'index': index,
+            'bw': _MCS_BW_MHZ[flags & 0x03] if known & 0x01 else None,
+            'sgi': bool(flags & 0x04) if known & 0x04 else None}
+
+
+_VHT_BW_MHZ = {0: 20, 1: 40, 4: 80, 11: 160}        # the codes without a sideband
+
+
+def _vht(known, flags, bw, user0):
+    nss = user0 & 0x0f
+    if not nss:                         # user 0 carries no stream
+        return None
+    return {'mcs': user0 >> 4, 'nss': nss,
+            'bw': _VHT_BW_MHZ.get(bw) if known & 0x0040 else None,
+            'sgi': bool(flags & 0x04) if known & 0x0004 else None}
+
+
+def _named(it_len, r):
+    """A raw record as the catalog's Rtap."""
+    flags, chan, rate, n = r[_FLAGS], r[_CHAN], r[_RATE], len(r)
+    return {
+        'it_len': it_len,
+        'flags': flags,
+        'fcs_included': None if flags is None else _fcs_included(flags),
+        'fcs_ok': None if flags is None else _fcs_ok(flags),
+        'wep': None if flags is None else _wep(flags),
+        'frag': None if flags is None else _frag(flags),
+        'freq': r[_FREQ],
+        'band': None if chan is None else _band(chan),
+        'modulation': None if chan is None else _modulation(chan),
+        'rate_kbps': None if rate is None else _rate_kbps(rate),
+        'mcs': None if r[_MCS_KNOWN] is None else _mcs(r[_MCS_KNOWN], r[_MCS_FLAGS], r[_MCS_INDEX]),
+        'vht': None if r[_VHT_KNOWN] is None else _vht(r[_VHT_KNOWN], r[_VHT_FLAGS], r[_VHT_BW], r[_VHT_USER0]),
+        'signal_dbm': r[_SIGNAL],
+        'antenna': r[_ANTENNA],
+        'chains': None if n == _FIXED else [{'antenna': r[i + 1], 'signal_dbm': r[i]} for i in range(_FIXED, n, 2)],
+        'ampdu_ref': r[_AMPDU_REF],
+        'rx_flags': r[_RX_FLAGS],
+    }
+
+
+# key -> (first raw slot, struct code of the raw values it needs, value function or None for the value as is)
+_WIRING = (
+    ('flags', _FLAGS, 'B', None),
+    ('fcs_included', _FLAGS, 'B', _fcs_included),
+    ('fcs_ok', _FLAGS, 'B', _fcs_ok),
+    ('wep', _FLAGS, 'B', _wep),
+    ('frag', _FLAGS, 'B', _frag),
+    ('freq', _FREQ, 'H', None),
+    ('band', _CHAN, 'H', _band),
+    ('modulation', _CHAN, 'H', _modulation),
+    ('rate_kbps', _RATE, 'B', _rate_kbps),
+    ('mcs', _MCS_KNOWN, 'BBB', _mcs),
+    ('vht', _VHT_KNOWN, 'HBBB', _vht),
+    ('signal_dbm', _SIGNAL, 'b', None),
+    ('antenna', _ANTENNA, 'B', None),
+    ('ampdu_ref', _AMPDU_REF, 'I', None),
+    ('rx_flags', _RX_FLAGS, 'H', None),
+)
+_UNPACK = dict((code, struct.Struct('<' + code).unpack_from) for code in set(w[2] for w in _WIRING))
+
+
+def _absent(buf, off):
+    return None
+
+
+def _reader(at, code, fn):
+    """Read one key: the raw values at `at` bytes into the header, through the key's value function."""
+    if code == 'B':
+        if fn is None:
+            return lambda buf, off: buf[off + at]
+        return lambda buf, off: fn(buf[off + at])
+    unpack = _UNPACK[code]
+    if fn is None:
+        return lambda buf, off: unpack(buf, off + at)[0]
+    return lambda buf, off: fn(*unpack(buf, off + at))
+
+
+def _chain_reader(pairs):
+    return lambda buf, off: [{'antenna': buf[off + ant], 'signal_dbm': _S8(buf, off + sig)[0]} for sig, ant in pairs]
+
+
+# ---- the rule ----
+
+def length(buf, off=0):
+    """The length of the radiotap header at buf[off:], after the shape check: at least 8 bytes there, version 0,
+    8 <= it_len <= the bytes there. Splits a frame into header and 802.11 part without decoding anything."""
+    if off < 0:
+        raise ValueError('off is negative')
+    avail = len(buf) - off
+    if avail < 8:
+        raise RadiotapError('short', '%d bytes, a radiotap header has at least 8' % max(avail, 0))
+    if buf[off]:
+        raise RadiotapError('version', 'version %d, only 0 exists' % buf[off])
+    it_len = buf[off + 2] | buf[off + 3] << 8
+    if it_len < 8:
+        raise RadiotapError('length', 'it_len %d is below the 8 bytes of the header itself' % it_len)
+    if it_len > avail:
+        raise RadiotapError('truncated', 'it_len %d, %d bytes available' % (it_len, avail))
+    return it_len
+
+
+def _plan(buf, off):
+    """THE radiotap rule: (it_len, length of the presence prefix, [(word, bit, offset)]) for the header at
+    buf[off:], offsets counted from the header's start. It reads the presence words and no value."""
+    it_len = length(buf, off)
+    words = []
+    at = 4
+    while True:
+        if len(words) == _MAX_WORDS or at + 4 > it_len:
+            raise RadiotapError('presence', 'presence word %d does not lie inside it_len %d (at most %d words)'
+                                % (len(words), it_len, _MAX_WORDS))
+        word = _U32(buf, off + at)[0]
+        at += 4
+        if word & _VENDOR:
+            raise RadiotapError('vendor_namespace', 'presence word %d opens a vendor namespace' % len(words))
+        words.append(word)
+        if not word & _EXT:
+            break
+        if not word & _NAMESPACE:
+            raise RadiotapError('ext_without_namespace',
+                                'presence word %d continues without restarting the field numbers' % (len(words) - 1))
+    prefix = at
+    items = []
+    for w, word in enumerate(words):
+        bits = word & _FIELD_BITS
+        while bits:
+            low = bits & -bits
+            bits ^= low
+            bit = low.bit_length() - 1
+            if bit >= len(_FIELDS):
+                raise RadiotapError('unknown_field', 'field %d in presence word %d has no known size' % (bit, w))
+            size, align = _FIELDS[bit]
+            at = (at + align - 1) & -align
+            if at + size > it_len:
+                raise RadiotapError('field_past_header', 'field %d of presence word %d ends at %d, it_len is %d'
+                                    % (bit, w, at + size, it_len))
+            items.append((w, bit, at))
+            at += size
+    if at != it_len:
+        raise RadiotapError('length_mismatch', 'the fields end at %d, it_len is %d' % (at, it_len))
+    return it_len, prefix, items
+
+
+class _Layout(object):
+    """One header shape, compiled from the rule once: where each raw value lies.
+
+    table is the whole truth, a flat tuple of (slot, offset, struct code) in offset order. The single-key
+    readers and the one-call unpack of the raw record are both made from it.
+    """
+    __slots__ = ('it_len', 'prefix', 'tail', 'undecoded', 'table', 'readers', '_unpack', '_pick')
+
+    def __init__(self, buf, off):
+        it_len, prefix, items = _plan(buf, off)
+        by_word = {}
+        for w, bit, at in items:
+            by_word.setdefault(w, []).append((bit, at))
+        table, undecoded, chains = [], [], []
+        for w in sorted(by_word):
+            fields = by_word[w]
+            if w == 0:
+                for bit, at in fields:
+                    if bit in _RAW:
+                        table.extend((slot, at + rel, code) for slot, rel, code in _RAW[bit])
+                    else:
+                        undecoded.append((0, bit))
+            elif [bit for bit, _ in fields] == [5, 11]:
+                # a later word with exactly signal and antenna: one chain
+                slot = _FIXED + 2 * len(chains)
+                table.append((slot, fields[0][1], 'b'))
+                table.append((slot + 1, fields[1][1], 'B'))
+                chains.append((fields[0][1], fields[1][1]))
+            else:
+                undecoded.extend((w, bit) for bit, _ in fields)
+        self.it_len = it_len
+        self.prefix = prefix
+        self.tail = bytes(buf[off + 8:off + prefix]) if prefix > 8 else None
+        self.undecoded = tuple(undecoded)
+        self.table = tuple(table)
+
+        # the raw record in one unpack: pad bytes between the values, then every slot picked (None if absent)
+        fmt, pos = ['<'], prefix
+        for _, at, code in table:
+            if at > pos:
+                fmt.append('%dx' % (at - pos))
+            fmt.append(code)
+            pos = at + _SIZE[code]
+        self._unpack = struct.Struct(''.join(fmt)).unpack_from
+        position = dict((slot, i) for i, (slot, _, _) in enumerate(table))
+        self._pick = itemgetter(*[position.get(slot, len(table)) for slot in range(_FIXED + 2 * len(chains))])
+
+        where = dict((slot, at) for slot, at, _ in table)
+        readers = {'it_len': lambda buf, off: it_len}
+        for key, slot, code, fn in _WIRING:
+            readers[key] = _reader(where[slot], code, fn) if slot in where else _absent
+        readers['chains'] = _chain_reader(tuple(chains)) if chains else _absent
+        self.readers = readers
+
+    def record(self, buf, off):
+        return self._pick(self._unpack(buf, off + self.prefix) + _NONE)
+
+
+class RadiotapRx(Mapping):
+    """The radiotap fields of one received frame, as a read-only mapping with the catalog's keys.
+
+    A key is decoded when it is read. to_dict() reads all of them at once and is the cheaper way to get every
+    key. undecoded lists the fields the header carries that this module steps over, as (presence word, bit).
+    The mapping reads from the buffer it was made over, so that buffer must stay as it is.
+    """
+    __slots__ = ('_layout', '_buf', '_off')
+
+    def __init__(self, layout, buf, off):
+        self._layout = layout
+        self._buf = buf
+        self._off = off
+
+    def __getitem__(self, key):
+        return self._layout.readers[key](self._buf, self._off)
+
+    def __iter__(self):
+        return iter(KEYS)
+
+    def __len__(self):
+        return len(KEYS)
+
+    def to_dict(self):
+        layout = self._layout
+        return _named(layout.it_len, layout.record(self._buf, self._off))
+
+    @property
+    def it_len(self):
+        return self._layout.it_len
+
+    @property
+    def undecoded(self):
+        return self._layout.undecoded
+
+    def __repr__(self):
+        return 'RadiotapRx(%r)' % (self.to_dict(),)
+
+
+def _parse_uncached(buf, off=0):
+    """The rule applied to this one header, nothing remembered."""
+    return RadiotapRx(_Layout(buf, off), buf, off)
+
+
+def parse_rx(buf, off=0):
+    """The radiotap header at buf[off:] as a RadiotapRx. Raises RadiotapError for a header the rule cannot
+    follow; once this has returned, reading a key cannot fail."""
+    return _parse_uncached(buf, off)
