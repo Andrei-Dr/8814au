@@ -3281,10 +3281,13 @@ static int rtw_wx_set_enc_ext(struct net_device *dev,
 	 * 802.1X dynamic WEP is not supported: a WEP key of one station (its
 	 * address, not a group key) is refused. It would be taken as a default
 	 * key, and unicast frames would go out under the TX key ID's key.
+	 * -EINVAL, not -EOPNOTSUPP: wpa_supplicant -Dwext reads -EOPNOTSUPP as
+	 * "try SIOCSIWENCODE", which installs the same key as default key 0 and
+	 * makes it the TX key.
 	 */
 	if (pext->alg == IW_ENCODE_ALG_WEP && !(pext->ext_flags & IW_ENCODE_EXT_GROUP_KEY) &&
 	    !is_broadcast_mac_addr((u8 *)pext->addr.sa_data) && !is_zero_mac_addr((u8 *)pext->addr.sa_data))
-		return -EOPNOTSUPP;
+		return -EINVAL;
 
 	param_len = sizeof(struct ieee_param) + pext->key_len;
 	param = (struct ieee_param *)rtw_malloc(param_len);
@@ -7119,10 +7122,11 @@ static int rtw_set_encryption(struct net_device *dev, struct ieee_param *param, 
 
 	/*
 	 * 802.1X dynamic WEP is not supported: a WEP key of one station is
-	 * refused, not dropped with an answer of 0.
+	 * refused, not dropped with an answer of 0. -EINVAL, as the station's
+	 * refusals: no client takes it for "try another request".
 	 */
 	if (psta && strcmp(param->u.crypt.alg, "WEP") == 0) {
-		ret = -EOPNOTSUPP;
+		ret = -EINVAL;
 		goto exit;
 	}
 

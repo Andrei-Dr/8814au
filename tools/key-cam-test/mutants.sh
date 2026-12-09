@@ -218,17 +218,23 @@ mutant "mi: wext sets the TX key ID without the AP's broadcast entry" $L \
 
 # 802.1X dynamic WEP: a WEP key of one station is refused; static WEP is not
 mutant "dynamic WEP: cfg80211 takes a WEP key of one station" $O \
-	's/\tif \(strcmp\(alg_name, "WEP"\) == 0 && param->u\.crypt\.set_tx == 1\) \{\n\t\tret = -EOPNOTSUPP;\n\t\tgoto addkey_end;\n\t\}\n//'
+	's/\tif \(strcmp\(alg_name, "WEP"\) == 0 && param->u\.crypt\.set_tx == 1\) \{\n\t\tret = -EINVAL;\n\t\tgoto addkey_end;\n\t\}\n//'
 mutant "dynamic WEP: cfg80211 refuses static WEP too" $O \
 	's/\tif \(strcmp\(alg_name, "WEP"\) == 0 && param->u\.crypt\.set_tx == 1\) \{/\tif (strcmp(alg_name, "WEP") == 0) {/'
 mutant "dynamic WEP: cfg80211 refuses it after the request is handed on" $O \
-	's/(\tif \(strcmp\(alg_name, "WEP"\) == 0 && param->u\.crypt\.set_tx == 1\) \{\n\t\tret = -EOPNOTSUPP;\n\t\tgoto addkey_end;\n\t\}\n)((?:.*\n)*?\t\tret = rtw_cfg80211_set_encryption\(ndev, param\);\n)/$2$1/'
+	's/(\tif \(strcmp\(alg_name, "WEP"\) == 0 && param->u\.crypt\.set_tx == 1\) \{\n\t\tret = -EINVAL;\n\t\tgoto addkey_end;\n\t\}\n)((?:.*\n)*?\t\tret = rtw_cfg80211_set_encryption\(ndev, param\);\n)/$2$1/'
 mutant "dynamic WEP: WEXT takes a WEP key of one station" $L \
-	's/\tif \(pext->alg == IW_ENCODE_ALG_WEP && !\(pext->ext_flags & IW_ENCODE_EXT_GROUP_KEY\) &&\n[^\n]*\n\t\treturn -EOPNOTSUPP;\n//'
+	's/\tif \(pext->alg == IW_ENCODE_ALG_WEP && !\(pext->ext_flags & IW_ENCODE_EXT_GROUP_KEY\) &&\n[^\n]*\n\t\treturn -EINVAL;\n//'
 mutant "dynamic WEP: WEXT refuses a group WEP key too" $L \
 	's/\tif \(pext->alg == IW_ENCODE_ALG_WEP && !\(pext->ext_flags & IW_ENCODE_EXT_GROUP_KEY\) &&/\tif (pext->alg == IW_ENCODE_ALG_WEP \&\&/'
 mutant "dynamic WEP: the AP's private ioctl takes a WEP key of one station" $L \
-	's/\tif \(psta && strcmp\(param->u\.crypt\.alg, "WEP"\) == 0\) \{\n\t\tret = -EOPNOTSUPP;\n\t\tgoto exit;\n\t\}\n//'
+	's/\tif \(psta && strcmp\(param->u\.crypt\.alg, "WEP"\) == 0\) \{\n\t\tret = -EINVAL;\n\t\tgoto exit;\n\t\}\n//'
+mutant "dynamic WEP: cfg80211 refuses it with -EOPNOTSUPP (a WEXT client falls back to SIOCSIWENCODE)" $O \
+	's/(\tif \(strcmp\(alg_name, "WEP"\) == 0 && param->u\.crypt\.set_tx == 1\) \{\n\t\tret = )-EINVAL;/$1-EOPNOTSUPP;/'
+mutant "dynamic WEP: WEXT refuses it with -EOPNOTSUPP (the client falls back to SIOCSIWENCODE)" $L \
+	's/(\t    !is_broadcast_mac_addr\(\(u8 \*\)pext->addr\.sa_data\) && !is_zero_mac_addr\(\(u8 \*\)pext->addr\.sa_data\)\)\n\t\treturn )-EINVAL;/$1-EOPNOTSUPP;/'
+mutant "dynamic WEP: the AP's private ioctl refuses it with -EOPNOTSUPP" $L \
+	's/(\tif \(psta && strcmp\(param->u\.crypt\.alg, "WEP"\) == 0\) \{\n\t\tret = )-EINVAL;/$1-EOPNOTSUPP;/'
 
 echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"
