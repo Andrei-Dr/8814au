@@ -10,6 +10,10 @@ in os_dep/linux/ioctl_linux.c _rtw_ioctl_wext_private
 order err = rtw_private_call\(dev, NULL, priv_args\[k\]\.cmd, &wdata, extra\); => if \(err\)
 guard if \(err\) => goto exit; ahead wrq_data->data
 
+rule a private ioctl called by name answers a malformed number argument with the parser's error, before the handler runs
+in os_dep/linux/ioctl_linux.c _rtw_ioctl_wext_private
+order err = rtw_priv_parse_nums\(ptr, priv_args\[k\]\.set_args, buffer, RTW_WEXT_PRIV_BUF_SIZE, &count, &buffer_len\); => if \(err\)
+
 rule SIOCSIWPRIV refuses a command of no bytes as invalid, before it copies anything
 in os_dep/linux/ioctl_linux.c rtw_wx_set_priv
 guard if \(dwrq->length == 0\) => return -EINVAL; before copy_from_user\(
