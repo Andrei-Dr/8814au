@@ -26,7 +26,7 @@ ARRAY = 'rtw_ethtool_stat_names'
 
 
 def _tables(root):
-    """{TABLE: (params, [(macro, args, doc)])} for every X-macro table #define in include/."""
+    """{TABLE: (params, [(macro, args, doc, line)], file)} for every X-macro table #define in include/."""
     tables = {}
     for rel in ctext.source_files(root):
         if not rel.startswith('include/'):
@@ -36,7 +36,8 @@ def _tables(root):
             params = [p.strip() for p in m.group(2).split(',')]
             rows = []
             ok = True
-            for line in m.group(3).split('\n'):
+            first = raw.count('\n', 0, m.start(3)) + 1
+            for k, line in enumerate(m.group(3).split('\n')):
                 line = line.rstrip('\\').strip()
                 if not line:
                     continue
@@ -44,9 +45,10 @@ def _tables(root):
                 if not r or r.group(1) not in params:
                     ok = False
                     break
-                rows.append((r.group(1), [a.strip() for a in r.group(2).split(',')], (r.group(3) or '').strip()))
+                rows.append((r.group(1), [a.strip() for a in r.group(2).split(',')], (r.group(3) or '').strip(),
+                             first + k))
             if ok and rows:
-                tables[m.group(1)] = (params, rows)
+                tables[m.group(1)] = (params, rows, rel)
     return tables
 
 
@@ -60,7 +62,8 @@ def _body(raw):
     return m.end(), end
 
 
-def generate(root):
+def _collect(root):
+    """[{name, guard, doc, src: (file, line)}] in ethtool order."""
     raw = ctext.read(root, INTFS)
     text = ctext.strip_comments(raw)
     guards = ctext.line_guards(text)
@@ -94,25 +97,25 @@ def generate(root):
             continue
         m = re.fullmatch(r'"(\w+)"\s*,', s)
         if m:
-            out.append({'name': m.group(1), 'guard': guards[ln], 'doc': doc})
+            out.append({'name': m.group(1), 'guard': guards[ln], 'doc': doc, 'src': (INTFS, ln + 1)})
             continue
         m = re.fullmatch(r'(\w+)\(([\w\s,]*)\)', s)
         if m:
             tname, args = m.group(1), [x.strip() for x in m.group(2).split(',')]
             if tname not in tables:
                 raise FactsError('%s:%d: %s is not an X-macro table this reader found' % (INTFS, ln + 1, tname))
-            params, rows = tables[tname]
+            params, rows, trel = tables[tname]
             if len(args) != len(params):
                 raise FactsError('%s:%d: %s takes %d macros' % (INTFS, ln + 1, tname, len(params)))
             slot = dict(zip(params, args))
-            for macro, rargs, rdoc in rows:
+            for macro, rargs, rdoc, rline in rows:
                 namer = slot[macro]
                 if namer not in namers:
                     raise FactsError('%s:%d: %s is not a naming macro defined here' % (INTFS, ln + 1, namer))
                 if namers[namer] is None:
                     continue
                 prefix, idx = namers[namer]
-                out.append({'name': prefix + rargs[idx], 'guard': guards[ln], 'doc': rdoc})
+                out.append({'name': prefix + rargs[idx], 'guard': guards[ln], 'doc': rdoc, 'src': (trel, rline)})
             continue
         raise FactsError('%s:%d: %r is not a line this reader knows' % (INTFS, ln + 1, s))
     names = [c['name'] for c in out]
@@ -122,6 +125,16 @@ def generate(root):
     for c in out:
         if len(c['name']) > 31:
             raise FactsError('%s: %s is longer than ETH_GSTRING_LEN - 1' % (ARRAY, c['name']))
+    return out
+
+
+def sources(root):
+    """[(counter, file, line)] of the source line each counter's name and doc are copied from."""
+    return [(c['name'], c['src'][0], c['src'][1]) for c in _collect(root)]
+
+
+def generate(root):
+    out = _collect(root)
     counters = [{'name': c['name'], 'guard': c['guard'], 'kind': None, 'scope': None, 'unit': None,
                  'domain': None, 'doc': c['doc']} for c in out]
     return {'source': 'names-initializer', 'count': len(counters), 'counters': counters}

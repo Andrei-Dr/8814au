@@ -31,8 +31,10 @@ LOADPARAM_FILE = 'os_dep/linux/os_intfs.c'
 
 def _conf(root):
     docs = {}
-    for m in CONF_LINE.finditer(ctext.read(root, '8814au.conf')):
+    conf = ctext.read(root, '8814au.conf')
+    for m in CONF_LINE.finditer(conf):
         name, default, text = m.group(1), m.group(2), m.group(3).strip()
+        line = conf.count('\n', 0, m.start()) + 1
         live = False
         build = None
         while True:
@@ -44,8 +46,13 @@ def _conf(root):
             else:
                 build = mm.group(1)
             text = text[mm.end():]
-        docs[name] = {'default': default, 'build_option': build, 'live': live, 'doc': text}
+        docs[name] = {'default': default, 'build_option': build, 'live': live, 'doc': text, 'line': line}
     return docs
+
+
+def sources(root):
+    """[(parameter, file, line)] of the 8814au.conf line each parameter's documentation is copied from."""
+    return [(name, '8814au.conf', d['line']) for name, d in sorted(_conf(root).items(), key=lambda kv: kv[1]['line'])]
 
 
 def _sites(root):

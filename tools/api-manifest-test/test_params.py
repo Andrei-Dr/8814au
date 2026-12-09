@@ -114,5 +114,15 @@ class Params(unittest.TestCase):
             facts_params.generate(root)
 
 
+class Sources(unittest.TestCase):
+    """Where each parameter's documentation is copied from (the provenance gate blames these lines)."""
+
+    def test_each_parameter_names_its_conf_line(self):
+        root = tree({'os_dep/linux/os_intfs.c': INTFS, 'core/use.c': USE, 'include/x.h': HDR, '8814au.conf': CONF})
+        src = facts_params.sources(root)
+        self.assertEqual(src, [('rtw_a', '8814au.conf', 3), ('rtw_b', '8814au.conf', 4), ('rtw_arr', '8814au.conf', 5),
+                               ('rtw_s', '8814au.conf', 6)])
+
+
 if __name__ == '__main__':
     unittest.main()

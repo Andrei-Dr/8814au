@@ -88,5 +88,20 @@ class Counters(unittest.TestCase):
             facts_counters.generate(root)
 
 
+class Sources(unittest.TestCase):
+    """Where each counter's name and doc are copied from (the provenance gate blames these lines)."""
+
+    def test_each_counter_names_its_source_line(self):
+        root = tree({'include/rtw_recv.h': RECV_H, 'os_dep/linux/os_intfs.c': INTFS})
+        src = dict((n, (p, ln)) for n, p, ln in facts_counters.sources(root))
+        self.assertEqual(sorted(src), sorted(c['name'] for c in facts_counters.generate(root)['counters']))
+        self.assertEqual(src['tx_acked'], ('os_dep/linux/os_intfs.c', INTFS.split('\n').index(
+            '\t"tx_acked",\t\t/* frames a peer acknowledged */') + 1))
+        self.assertEqual(src['rx_drop_runt'], ('include/rtw_recv.h', RECV_H.split('\n').index(
+            '\tDROP(RUNT, runt)\t\t/* shorter than an ACK */ \\') + 1))
+        self.assertEqual(src['rx_skip_crc_err'][0], 'include/rtw_recv.h')
+        self.assertEqual(src['rx_urb_skbq_drop'], ('include/rtw_recv.h', 4))
+
+
 if __name__ == '__main__':
     unittest.main()
