@@ -22,6 +22,7 @@ GENL_ID = 0x1c  # any family id: the codec decodes by command and attributes, ne
 # the message the live socket carries when the kernel sent no extack: Linux's strerror (os.strerror differs on macOS)
 LINUX_STRERROR = {'ENODEV': 'No such device', 'EOPNOTSUPP': 'Operation not supported', 'EINVAL': 'Invalid argument',
                   'EBUSY': 'Device or resource busy', 'EPERM': 'Operation not permitted',
+                  'ENOTSUP': 'Operation not supported',
                   'ENOENT': 'No such file or directory'}
 
 

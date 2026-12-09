@@ -20,7 +20,9 @@ def rec():
 
 def test_the_recordings_are_there(rec):
     assert sorted(rec.names) == ['error_get_interface_enodev', 'error_get_wiphy_enodev', 'get_interface',
-                                 'get_protocol_features', 'get_wiphy', 'get_wiphy_split']
+                                 'get_protocol_features', 'get_wiphy', 'get_wiphy_split',
+                                 'refuse_set_channel_no_channel', 'refuse_set_channel_station',
+                                 'refuse_set_interface_flags_station']
 
 
 def test_the_sdk_sends_the_recorded_requests(rec):
@@ -40,7 +42,8 @@ def test_every_reply_decodes(rec):
         if fx['error']:
             with pytest.raises(TransportError) as e:
                 rec.replay(fx)
-            assert e.value.errno == errno.ENODEV and e.value.message == 'No such device' and e.value.extack is None
+            assert e.value.errno == fx['error']['errno'], name
+            assert e.value.extack == fx['error']['extack']['msg'], name
         else:
             msgs = rec.replay(fx)
             assert len(msgs) == len(fx['replies']) and all(m['attrs'] for m in msgs), name
@@ -77,3 +80,19 @@ def test_the_adapter_advertises_only_commands_of_the_kernels_list(rec):
     for m in msgs:
         have |= set(M.name('nl80211_commands', c) for c in m['attrs'].get('NL80211_ATTR_SUPPORTED_COMMANDS', []))
     assert have and have <= set(M.map['advertised_commands']), have - set(M.map['advertised_commands'])
+
+
+def test_the_kernel_refusals_as_recorded(rec):
+    # the refusals the ops now prevent before sending; kept as the kernel's own answers (v6.1)
+    by = dict((f['fixture'], f) for f in rec.by_request.values())
+    # Linux errno numbers (the recordings are Linux's; the host running the tests may number them otherwise)
+    cases = {'refuse_set_channel_no_channel': (22, 'Channel is disabled'),
+             'refuse_set_channel_station': (95, None),
+             'refuse_set_interface_flags_station': (22, None)}
+    for name, (err, extack) in cases.items():
+        with pytest.raises(TransportError) as e:
+            rec.replay(by[name])
+        assert (e.value.errno, e.value.extack) == (err, extack), name
+    with pytest.raises(TransportError) as e:
+        rec.replay(by['error_get_interface_enodev'])
+    assert e.value.message == 'No such device'
