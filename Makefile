@@ -2511,7 +2511,9 @@ uninstall:
 # check target: the host tests of the rules that can run off the target, and
 # tools/timer-teardown-audit, which fails when a timer, work, tasklet or NAPI
 # context has no stop on the teardown path, and tools/zero-length-array-audit,
-# which fails when a structure tail is declared "name[0]" instead of "name[]".
+# which fails when a structure tail is declared "name[0]" instead of "name[]",
+# and tools/ssid-print-audit, which fails when an SSID buffer (no terminator)
+# is printed with a plain "%s".
 # Every tool runs, also after one fails, so one failure early in the list
 # hides none of the rest; the run fails when any did, and names them.
 # tools/make-check-test holds this.

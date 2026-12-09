@@ -1415,8 +1415,8 @@ static int retrieve_scan_result(struct rm_obj *prm)
 
 			/* match condition */
 			if (rm_bcn_req_cond_mach(prm, pnetwork) == _FALSE) {
-				RTW_INFO("RM: condition mismatch ch %u ssid %s bssid "MAC_FMT"\n",
-					pch_set[i].hw_value, pbss->Ssid.Ssid,
+				RTW_INFO("RM: condition mismatch ch %u ssid %.*s bssid "MAC_FMT"\n",
+					pch_set[i].hw_value, (int)pbss->Ssid.SsidLength, pbss->Ssid.Ssid,
 					MAC_ARG(pbss->MacAddress));
 				RTW_INFO("RM: condition %u:%u\n",
 					prm->q.opt.bcn.rep_cond.cond,
@@ -1427,8 +1427,8 @@ static int retrieve_scan_result(struct rm_obj *prm)
 			/* Found a matched SSID */
 			matched_network++;
 
-			RTW_INFO("RM: ch %u Found %s bssid "MAC_FMT"\n",
-				pch_set[i].hw_value, pbss->Ssid.Ssid,
+			RTW_INFO("RM: ch %u Found %.*s bssid "MAC_FMT"\n",
+				pch_set[i].hw_value, (int)pbss->Ssid.SsidLength, pbss->Ssid.Ssid,
 				MAC_ARG(pbss->MacAddress));
 
 			len = 0;
@@ -1466,8 +1466,8 @@ fail:
 	if (tmp_buf)
 		rtw_mfree(tmp_buf, MAX_XMIT_EXTBUF_SZ);
 
-	RTW_INFO("RM: Found %d matched %s\n", matched_network,
-		prm->q.opt.bcn.ssid.Ssid);
+	RTW_INFO("RM: Found %d matched %.*s\n", matched_network,
+		(int)prm->q.opt.bcn.ssid.SsidLength, prm->q.opt.bcn.ssid.Ssid);
 
 	if (prm->buf[buf_idx].pbuf)
 		return buf_idx+1;
@@ -1555,9 +1555,9 @@ int issue_nb_req(struct rm_obj *prm)
 		u8 sub_ie[64] = {0};
 		u8 *pie = &sub_ie[2];
 
-		RTW_INFO("RM: Send NB Req to "MAC_FMT" for(SSID) %s searching\n",
+		RTW_INFO("RM: Send NB Req to "MAC_FMT" for(SSID) %.*s searching\n",
 			MAC_ARG(pmlmepriv->cur_network.network.MacAddress),
-			pmlmepriv->cur_network.network.Ssid.Ssid);
+			(int)pmlmepriv->cur_network.network.Ssid.SsidLength, pmlmepriv->cur_network.network.Ssid.Ssid);
 
 		val8 = strlen(prm->q.pssid);
 		sub_ie[0] = 0; /*SSID*/
@@ -1576,9 +1576,9 @@ int issue_nb_req(struct rm_obj *prm)
 			u8 sub_ie[64] = {0};
 			u8 *pie = &sub_ie[2];
 
-			RTW_INFO("RM: Send NB Req to "MAC_FMT" for(SSID) %s searching\n",
+			RTW_INFO("RM: Send NB Req to "MAC_FMT" for(SSID) %.*s searching\n",
 				MAC_ARG(pmlmepriv->cur_network.network.MacAddress),
-				pmlmepriv->cur_network.network.Ssid.Ssid);
+				(int)pmlmepriv->cur_network.network.Ssid.SsidLength, pmlmepriv->cur_network.network.Ssid.Ssid);
 
 			sub_ie[0] = 0; /*SSID*/
 			sub_ie[1] = pmlmepriv->cur_network.network.Ssid.SsidLength;

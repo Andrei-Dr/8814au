@@ -1456,7 +1456,7 @@ static void rtw_ap_check_scan(_adapter *padapter)
 						ATOMIC_SET(&pmlmepriv->olbc_ht, _TRUE);
 					
 					if (padapter->registrypriv.wifi_spec)
-						RTW_INFO("%s: %s is a/b/g ap\n", __func__, pnetwork->network.Ssid.Ssid);
+						RTW_INFO("%s: %.*s is a/b/g ap\n", __func__, (int)pnetwork->network.Ssid.SsidLength, pnetwork->network.Ssid.Ssid);
 				}
 			}
 		}

@@ -678,7 +678,7 @@ static inline char *iwe_stream_wapi_process(_adapter *padapter,
 
 		out_len_wapi = rtw_get_wapi_ie(pnetwork->network.IEs , pnetwork->network.IELength, wapi_ie, &wapi_len);
 
-		RTW_INFO("rtw_wx_get_scan: %s ", pnetwork->network.Ssid.Ssid);
+		RTW_INFO("rtw_wx_get_scan: %.*s ", (int)pnetwork->network.Ssid.SsidLength, pnetwork->network.Ssid.Ssid);
 		RTW_INFO("rtw_wx_get_scan: ssid = %d ", wapi_len);
 
 
@@ -4519,11 +4519,11 @@ static int rtw_p2p_get_groupid(struct net_device *dev,
 	_adapter *padapter = (_adapter *)rtw_netdev_priv(dev);
 	struct wifidirect_info	*pwdinfo = &(padapter->wdinfo);
 
-	sprintf(extra, "\n%.2X:%.2X:%.2X:%.2X:%.2X:%.2X %s",
+	sprintf(extra, "\n%.2X:%.2X:%.2X:%.2X:%.2X:%.2X %.*s",
 		pwdinfo->groupid_info.go_device_addr[0], pwdinfo->groupid_info.go_device_addr[1],
 		pwdinfo->groupid_info.go_device_addr[2], pwdinfo->groupid_info.go_device_addr[3],
 		pwdinfo->groupid_info.go_device_addr[4], pwdinfo->groupid_info.go_device_addr[5],
-		pwdinfo->groupid_info.ssid);
+		(int)sizeof(pwdinfo->groupid_info.ssid), pwdinfo->groupid_info.ssid);
 	wrqu->data.length = strlen(extra);
 	return ret;
 
@@ -6358,7 +6358,7 @@ static int rtw_dbg_port(struct net_device *dev,
 		case 0x05:
 			psta = rtw_get_stainfo(pstapriv, cur_network->network.MacAddress);
 			if (psta) {
-				RTW_INFO("SSID=%s\n", cur_network->network.Ssid.Ssid);
+				RTW_INFO("SSID=%.*s\n", (int)cur_network->network.Ssid.SsidLength, cur_network->network.Ssid.Ssid);
 				RTW_INFO("sta's macaddr:" MAC_FMT "\n", MAC_ARG(psta->cmn.mac_addr));
 				RTW_INFO("cur_channel=%d, cur_bwmode=%d, cur_ch_offset=%d\n", pmlmeext->cur_channel, pmlmeext->cur_bwmode, pmlmeext->cur_ch_offset);
 				RTW_INFO("rtsen=%d, cts2slef=%d\n", psta->rtsen, psta->cts2self);
@@ -7912,7 +7912,7 @@ static int rtw_set_hidden_ssid(struct net_device *dev, struct ieee_param *param,
 	struct mlme_ext_info	*mlmeinfo = &(mlmeext->mlmext_info);
 	int ie_len;
 	u8 *ssid_ie;
-	char ssid[NDIS_802_11_LENGTH_SSID + 1];
+	char ssid[NDIS_802_11_LENGTH_SSID + 1] = "";	/* printed below when no SSID element was taken */
 	sint ssid_len = 0;
 	u8 ignore_broadcast_ssid;
 
@@ -7935,10 +7935,10 @@ static int rtw_set_hidden_ssid(struct net_device *dev, struct ieee_param *param,
 		ssid[ssid_len] = 0x0;
 
 		if (0)
-			RTW_INFO(FUNC_ADPT_FMT" ssid:(%s,%d), from ie:(%s,%d), (%s,%d)\n", FUNC_ADPT_ARG(adapter),
+			RTW_INFO(FUNC_ADPT_FMT" ssid:(%s,%d), from ie:(%.*s,%d), (%.*s,%d)\n", FUNC_ADPT_ARG(adapter),
 				ssid, ssid_len,
-				pbss_network->Ssid.Ssid, pbss_network->Ssid.SsidLength,
-				pbss_network_ext->Ssid.Ssid, pbss_network_ext->Ssid.SsidLength);
+				(int)pbss_network->Ssid.SsidLength, pbss_network->Ssid.Ssid, pbss_network->Ssid.SsidLength,
+				(int)pbss_network_ext->Ssid.SsidLength, pbss_network_ext->Ssid.Ssid, pbss_network_ext->Ssid.SsidLength);
 
 		_rtw_memcpy(pbss_network->Ssid.Ssid, (void *)ssid, ssid_len);
 		pbss_network->Ssid.SsidLength = ssid_len;
@@ -7946,9 +7946,9 @@ static int rtw_set_hidden_ssid(struct net_device *dev, struct ieee_param *param,
 		pbss_network_ext->Ssid.SsidLength = ssid_len;
 
 		if (0)
-			RTW_INFO(FUNC_ADPT_FMT" after ssid:(%s,%d), (%s,%d)\n", FUNC_ADPT_ARG(adapter),
-				pbss_network->Ssid.Ssid, pbss_network->Ssid.SsidLength,
-				pbss_network_ext->Ssid.Ssid, pbss_network_ext->Ssid.SsidLength);
+			RTW_INFO(FUNC_ADPT_FMT" after ssid:(%.*s,%d), (%.*s,%d)\n", FUNC_ADPT_ARG(adapter),
+				(int)pbss_network->Ssid.SsidLength, pbss_network->Ssid.Ssid, pbss_network->Ssid.SsidLength,
+				(int)pbss_network_ext->Ssid.SsidLength, pbss_network_ext->Ssid.Ssid, pbss_network_ext->Ssid.SsidLength);
 	}
 
 	RTW_INFO(FUNC_ADPT_FMT" ignore_broadcast_ssid:%d, %s,%d\n", FUNC_ADPT_ARG(adapter),

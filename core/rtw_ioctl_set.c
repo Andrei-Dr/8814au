@@ -315,8 +315,8 @@ u8 rtw_set_802_11_ssid(_adapter *padapter, NDIS_802_11_SSID *ssid)
 	struct wlan_network *pnetwork = &pmlmepriv->cur_network;
 
 
-	RTW_PRINT("set ssid [%s] fw_state=0x%08x\n",
-		  ssid->Ssid, get_fwstate(pmlmepriv));
+	RTW_PRINT("set ssid [%.*s] fw_state=0x%08x\n",
+		  (int)ssid->SsidLength, ssid->Ssid, get_fwstate(pmlmepriv));
 
 	if (!rtw_is_hw_init_completed(padapter)) {
 		status = _FAIL;
