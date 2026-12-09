@@ -48,6 +48,12 @@ struct security_priv {
 	u8 grp_key_in_place;
 	union Keytype dot11wBIPKey[6];
 	u8 binstallGrpkey;
+	u8 binstallBIPkey;
+	u8 key_mask;
+	u32 dot11PrivacyKeyIndex;
+	u32 dot118021XGrpKeyid;
+	u32 dot11wBIPKeyid;
+	union Keytype dot11DefKey[6];
 };
 
 struct sta_info {

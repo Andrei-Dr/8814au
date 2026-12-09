@@ -590,8 +590,8 @@ static inline bool rtw_key_alg_pairwise(const char *alg)
  * Whether key ID idx holds a key that is not a station's pairwise key: a
  * group key or a management group key of this association or BSS
  * (grp_key_in_place, kept by the same-key guards), or a WEP key while WEP is
- * the cipher. For a delete-key request the driver does not carry out: a key
- * that stays in use is not answered as removed.
+ * the cipher. For a delete-key request: the key it names is in place, and is
+ * taken away (rtw_shared_key_remove()).
  */
 static inline bool rtw_shared_key_in_place(const struct security_priv *sec, u32 idx)
 {
@@ -616,8 +616,26 @@ static inline bool rtw_group_key_slot_ready(const struct security_priv *sec, u32
 	return idx < WEP_KEYS && (sec->grp_key_in_place & BIT(idx)) != 0;
 }
 
+/*
+ * Whether key ID idx holds a key the interface itself encrypts with: the WEP
+ * default key that is the transmit key, or (ap) the current group key of an
+ * AP. Transmit reads these where a frame is encrypted, not where it is bound
+ * to its cipher, and keeps no copy with the frame: bytes that go to zero
+ * under a frame that waits in a queue would be what it is encrypted with. A
+ * station in a BSS sends nothing under its group keys; they only decrypt.
+ */
+static inline bool rtw_shared_key_tx_in_use(const struct security_priv *sec, u32 idx, bool ap)
+{
+	if (idx >= WEP_KEYS)
+		return false;
+	if (is_wep_enc(sec->dot11PrivacyAlgrthm) && sec->dot11DefKeylen[idx] != 0)
+		return idx == sec->dot11PrivacyKeyIndex;
+	return ap && rtw_group_key_slot_ready(sec, idx) && idx == sec->dot118021XGrpKeyid;
+}
+
 bool rtw_pairwise_key_reinstall(struct sta_info *psta, u8 cipher, const u8 *key, u32 key_len);
 void rtw_pairwise_key_remove(struct sta_info *psta);
+void rtw_shared_key_remove(struct security_priv *sec, u32 idx);
 bool rtw_group_key_reinstall(struct security_priv *sec, u32 idx, u8 cipher, const u8 *key, u32 key_len);
 #ifdef CONFIG_IEEE80211W
 bool rtw_bip_key_reinstall(struct security_priv *sec, u32 idx, const u8 *key, u32 key_len);

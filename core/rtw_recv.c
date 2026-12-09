@@ -4228,6 +4228,29 @@ void rtw_rx_key_install(_adapter *adapter, struct rtw_rx_key *key, u8 cipher, u6
 }
 
 /*
+ * A group key, a management group key or a WEP default key is taken away
+ * (user space deleted key ID idx). RX reads these keys where it decrypts
+ * and verifies, in its walk: the walk is held while the key goes, so no
+ * frame is halfway through RX with bytes that turn to zeroes under it, and
+ * every frame walked afterwards finds no key (rtw_group_key_slot_ready(),
+ * the flag of the management group key, a WEP key's length). The replay
+ * state of a group key ID is left without a key, as the next first key
+ * expects to find it. Process context.
+ */
+void rtw_rx_shared_key_remove(_adapter *adapter, u32 idx)
+{
+	struct security_priv *sec = &adapter->securitypriv;
+
+	mutex_lock(&rtw_rx_key_mutex);
+	rtw_rx_walker_hold(adapter);
+	if (idx < 4)
+		rtw_rx_key_set(&sec->grp_rx_key[idx], 0, 0, 0);
+	rtw_shared_key_remove(sec, idx);
+	rtw_rx_walker_release(adapter);
+	mutex_unlock(&rtw_rx_key_mutex);
+}
+
+/*
  * rtw_rx_key_install() of a station's pairwise key, for a set-key request
  * that looked the station up with its session (rtw_get_stainfo_session())
  * and has slept since (the transmit hand-over): the station's pool entry

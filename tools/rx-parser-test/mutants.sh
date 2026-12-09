@@ -1241,8 +1241,76 @@ mutant "delete key: the AP side's removal is not the AP's set-key of none" $C \
 	's/\treturn rtw_cfg80211_ap_set_encryption\(ndev, param\);\n#else/\treturn 0;\n#else/'
 mutant "delete key: user space is told 0 whatever the removal answers" $C \
 	's/(\t\trtw_mfree\(param, sizeof\(\*param\)\);\n)\t\treturn ret;/$1\t\treturn 0;/'
-mutant "delete key: a group key that stays in use is answered as removed" $C \
-	's/(\t    && rtw_shared_key_in_place\(psecuritypriv, key_index\)\)\n)\t\treturn -EOPNOTSUPP;/$1\t\treturn 0;/'
+mutant "delete key: a group key that is deleted stays in the table" $C \
+	's/\t\trtw_rx_shared_key_remove\(padapter, key_index\);\n//'
+mutant "delete key: a key the interface encrypts with is zeroed under its frames" $C \
+	's/\t\tif \(rtw_shared_key_tx_in_use\(psecuritypriv, key_index, ap_mode\)\)\n\t\t\treturn -EOPNOTSUPP;\n//'
+mutant "delete key: a key the interface encrypts with is answered as removed" $C \
+	's/(\t\tif \(rtw_shared_key_tx_in_use\(psecuritypriv, key_index, ap_mode\)\)\n)\t\t\treturn -EOPNOTSUPP;/$1\t\t\treturn 0;/'
+mutant "delete key: a deleted group key stays in the CAM" $C \
+	's/\t\tif \(key_index < WEP_KEYS\n\t\t    && rtw_shared_key_cam_remove_cmd\(padapter, key_index, alg\) != _SUCCESS\)\n\t\t\treturn -EAGAIN;\n//'
+mutant "delete key: a CAM removal that was not made is answered 0" $C \
+	's/(\t\t    && rtw_shared_key_cam_remove_cmd\(padapter, key_index, alg\) != _SUCCESS\)\n)\t\t\treturn -EAGAIN;/$1\t\t\treturn 0;/'
+mutant "delete key: the table is emptied without the RX walk held" rtw_recv.c \
+	's/(\tmutex_lock\(&rtw_rx_key_mutex\);\n)\trtw_rx_walker_hold\(adapter\);\n(\tif \(idx < 4\)\n\t\trtw_rx_key_set\(&sec->grp_rx_key\[idx\], 0, 0, 0\);)/$1$2/'
+mutant "delete key: the replay state of a deleted group key stays installed" rtw_recv.c \
+	's/\tif \(idx < 4\)\n\t\trtw_rx_key_set\(&sec->grp_rx_key\[idx\], 0, 0, 0\);\n//'
+mutant "delete key: the removal command writes the key back" rtw_mlme.c \
+	's/\tpsetkeyparm->remove = 1;\n//'
+mutant "delete key: the key handler writes a key for a removal" rtw_mlme_ext.c \
+	's/\tif \(pparm->remove\) \{\n\t\tsetkey_remove\(padapter, pparm\);\n\t\treturn H2C_SUCCESS;\n\t\}\n//'
+mutant "delete key: the removal clears every group key of the interface" rtw_mlme_ext.c \
+	's/rtw_camid_search\(padapter, addr, pparm->keyid, 1\)\) >= 0\) \{/rtw_camid_search(padapter, addr, -1, 1)) >= 0) {/'
+mutant "delete key: a group key's removal clears the pairwise entry of key ID 0" rtw_mlme_ext.c \
+	's/\tif \(is_wep_enc\(pparm->algorithm\) && !own\) \{/\tif (!own) {/'
+mutant "remove: the WEP keys of an association that ended keep their lengths" mlme_linux.c \
+	's/\t\t_rtw_memset\(sec->dot11DefKeylen, 0, sizeof\(sec->dot11DefKeylen\)\);\n//'
+mutant "remove: the WEP keys of an association that ended stay in the table" mlme_linux.c \
+	's/\t\t_rtw_memset\(sec->dot11DefKey, 0, sizeof\(sec->dot11DefKey\)\);\n//'
+mutant "remove: a group key's bytes stay" $S \
+	's/\t\t\t_rtw_memset\(&sec->dot118021XGrpKey\[idx\], 0, sizeof\(sec->dot118021XGrpKey\[idx\]\)\);\n//'
+mutant "remove: a group key's TX MIC key stays" $S \
+	's/\t\t\t_rtw_memset\(&sec->dot118021XGrptxmickey\[idx\], 0, sizeof\(sec->dot118021XGrptxmickey\[idx\]\)\);\n//'
+mutant "remove: a group key's RX MIC key stays" $S \
+	's/\t\t\t_rtw_memset\(&sec->dot118021XGrprxmickey\[idx\], 0, sizeof\(sec->dot118021XGrprxmickey\[idx\]\)\);\n//'
+mutant "remove: a group key's mark stays" $S \
+	's/(\t\t\t\tsec->binstallGrpkey = _FALSE;\n)\t\t\tsec->grp_key_in_place &= \(u8\)~BIT\(idx\);\n/$1/'
+mutant "remove: a group key is installed after the current one went" $S \
+	's/\t\t\tif \(sec->dot118021XGrpKeyid == idx\)\n\t\t\t\tsec->binstallGrpkey = _FALSE;\n//'
+mutant "remove: another key ID's removal takes the current group key" $S \
+	's/\t\t\tif \(sec->dot118021XGrpKeyid == idx\)\n(\t\t\t\tsec->binstallGrpkey = _FALSE;)/$1/'
+mutant "remove: the bytes go before the flag a reader asks" $S \
+	's/(\t\t\tif \(sec->dot118021XGrpKeyid == idx\)\n\t\t\t\tsec->binstallGrpkey = _FALSE;\n)(\t\t\tsec->grp_key_in_place &= \(u8\)~BIT\(idx\);\n)(\t\t\t_rtw_memset\(&sec->dot118021XGrpKey\[idx\], 0, sizeof\(sec->dot118021XGrpKey\[idx\]\)\);\n)/$3$1$2/'
+mutant "remove: a WEP key keeps its length" $S \
+	's/\t\t\tsec->dot11DefKeylen\[idx\] = 0;\n//'
+mutant "remove: a WEP key's bytes stay" $S \
+	's/\t\t\t_rtw_memset\(&sec->dot11DefKey\[idx\], 0, sizeof\(sec->dot11DefKey\[idx\]\)\);\n//'
+mutant "remove: a WEP key stays in the mask of keys to restore" $S \
+	's/\t\t\tsec->key_mask &= \(u8\)~BIT\(idx\);\n//'
+mutant "remove: a WEP slot is emptied whatever the cipher" $S \
+	's/\t\tif \(is_wep_enc\(sec->dot11PrivacyAlgrthm\) && sec->dot11DefKeylen\[idx\] != 0\) \{\n(\t\t\tsec->dot11DefKeylen\[idx\] = 0;)/\t\tif (sec->dot11DefKeylen[idx] != 0) {\n$1/'
+mutant "remove: a BIP key's bytes stay" $S \
+	's/\t\t_rtw_memset\(&sec->dot11wBIPKey\[idx\], 0, sizeof\(sec->dot11wBIPKey\[idx\]\)\);\n//'
+mutant "remove: a BIP key's mark stays" $S \
+	's/(\t\t\tsec->binstallBIPkey = _FALSE;\n)\t\tsec->grp_key_in_place &= \(u8\)~BIT\(idx\);\n/$1/'
+mutant "remove: a BIP key is installed after the current one went" $S \
+	's/\t\tif \(sec->dot11wBIPKeyid == idx\)\n\t\t\tsec->binstallBIPkey = _FALSE;\n//'
+mutant "remove: the other BIP key ID's removal takes the current one" $S \
+	's/\t\tif \(sec->dot11wBIPKeyid == idx\)\n(\t\t\tsec->binstallBIPkey = _FALSE;)/$1/'
+mutant "tx key: the WEP transmit key is not in use" rtw_security.h \
+	's/\t\treturn idx == sec->dot11PrivacyKeyIndex;/\t\treturn false;/'
+mutant "tx key: every WEP key is in use" rtw_security.h \
+	's/\t\treturn idx == sec->dot11PrivacyKeyIndex;/\t\treturn true;/'
+mutant "tx key: a WEP slot is a transmit key whatever the cipher" rtw_security.h \
+	's/\tif \(is_wep_enc\(sec->dot11PrivacyAlgrthm\) && sec->dot11DefKeylen\[idx\] != 0\)\n(\t\treturn idx == sec->dot11PrivacyKeyIndex;)/\tif (sec->dot11DefKeylen[idx] != 0)\n$1/'
+mutant "tx key: an AP's current group key is not in use" rtw_security.h \
+	's/\treturn ap && rtw_group_key_slot_ready\(sec, idx\) && idx == sec->dot118021XGrpKeyid;/\treturn false;/'
+mutant "tx key: a station's current group key is in use" rtw_security.h \
+	's/\treturn ap && rtw_group_key_slot_ready\(sec, idx\) && idx == sec->dot118021XGrpKeyid;/\treturn rtw_group_key_slot_ready(sec, idx) \&\& idx == sec->dot118021XGrpKeyid;/'
+mutant "tx key: every group key of an AP is in use" rtw_security.h \
+	's/\treturn ap && rtw_group_key_slot_ready\(sec, idx\) && idx == sec->dot118021XGrpKeyid;/\treturn ap \&\& rtw_group_key_slot_ready(sec, idx);/'
+mutant "tx key: an AP transmits with a key ID that holds no key" rtw_security.h \
+	's/\treturn ap && rtw_group_key_slot_ready\(sec, idx\) && idx == sec->dot118021XGrpKeyid;/\treturn ap \&\& idx == sec->dot118021XGrpKeyid;/'
 mutant "delete key: a station's group key is refused after its association ended" $C \
 	's/\(ap_mode \|\| \(sta_mode && check_fwstate\(pmlmepriv, _FW_LINKED\) == _TRUE\)\)/(ap_mode || sta_mode)/'
 mutant "slot: a group key in place is not found" rtw_security.h \

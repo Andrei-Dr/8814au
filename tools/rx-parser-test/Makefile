@@ -118,7 +118,13 @@ mode-sites:
 # is taken away (a station's for the AP it is associated with, an AP's for a
 # station that is there, both as a set-key of "none"), a key of a peer that is
 # not there is not in use, and a group, management group or WEP key in place
-# (rtw_shared_key_in_place()) is refused.
+# (rtw_shared_key_in_place()) is taken away: out of the table with the RX walk
+# held (rtw_rx_shared_key_remove(), rtw_shared_key_remove(): the flag a reader
+# asks first, then the bytes), and out of the CAM by a set-key command that
+# removes (rtw_shared_key_cam_remove_cmd(), setkey_hdl(): the entries of that
+# key ID, a station's second WEP entry only for a WEP key). A command that was
+# not made is answered as an error. Only a key the interface itself encrypts
+# with (rtw_shared_key_tx_in_use()) is refused instead.
 # Software decrypts a group-addressed frame, and checks its Michael MIC, only
 # with a key ID that holds a group key (rtw_group_key_slot_ready()): the frame
 # names the key ID, and an empty one holds zeroes. rtw_tkip_decrypt(),
@@ -358,15 +364,65 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_debug.c $(CORE)/rtw_
 	     p && c == 5 && /^\t\t\tret = rtw_cfg80211_ap_del_pairwise\(ndev, param\);$$/ { if (a && t) ap = 1 } \
 	     p && c == 5 && /^\t\treturn ret;$$/ { if (s && ap) c = 6; next } \
 	     p && c == 6 && /^\tif \(\(ap_mode \|\| \(sta_mode && check_fwstate\(pmlmepriv, _FW_LINKED\) == _TRUE\)\)$$/ { c = 7; next } \
-	     p && c == 7 { c = /^\t    && rtw_shared_key_in_place\(psecuritypriv, key_index\)\)$$/ ? 8 : 0; next } \
-	     p && c == 8 { if (/^\t\treturn -EOPNOTSUPP;$$/) ok = 1; c = 0 } \
+	     p && c == 7 { c = /^\t    && rtw_shared_key_in_place\(psecuritypriv, key_index\)\) \{$$/ ? 8 : 0; next } \
+	     p && c == 8 && /^\t\tif \(rtw_shared_key_tx_in_use\(psecuritypriv, key_index, ap_mode\)\)$$/ { c = 9; next } \
+	     p && c == 9 { c = /^\t\t\treturn -EOPNOTSUPP;$$/ ? 10 : 0; next } \
+	     p && c == 10 && /^\t\trtw_rx_shared_key_remove\(padapter, key_index\);$$/ { c = 11; next } \
+	     p && c == 11 && /^\t\tif \(key_index < WEP_KEYS$$/ { c = 12; next } \
+	     p && c == 12 { c = /^\t\t    && rtw_shared_key_cam_remove_cmd\(padapter, key_index, alg\) != _SUCCESS\)$$/ ? 13 : 0; next } \
+	     p && c == 13 { if (/^\t\t\treturn -EAGAIN;$$/) ok = 1; c = 0 } \
+	     p && c >= 8 && /^\t\}$$/ { c = 0 } \
 	     p && /^}/ { exit } \
 	     END { exit !ok }' $(OSDEP)/ioctl_cfg80211.c && \
 	 awk '/^static int rtw_cfg80211_ap_del_pairwise\(/ { p = 1 } \
 	     p && /^\treturn rtw_cfg80211_ap_set_encryption\(ndev, param\);$$/ { ok = 1 } \
 	     p && /^}/ { exit } \
 	     END { exit !ok }' $(OSDEP)/ioctl_cfg80211.c || \
-		{ echo "wiring: cfg80211_rtw_del_key() answers 0 for a key that stays in use: a pairwise key is taken away (the station's for its AP, the AP's for a station that is there, a set-key of none), and a group, management group or WEP key in place is refused"; exit 1; }
+		{ echo "wiring: cfg80211_rtw_del_key() answers 0 for a key that stays in use: a pairwise key is taken away (the station's for its AP, the AP's for a station that is there, a set-key of none), and a group, management group or WEP key in place is taken away (table, then CAM command; -EAGAIN when the command was not made) unless the interface encrypts with it (-EOPNOTSUPP)"; exit 1; }
+	@awk '/^void rtw_rx_shared_key_remove\(/ { p = 1 } \
+	     p && /^\trtw_rx_walker_hold\(adapter\);$$/ { if (!n) n = 1 } \
+	     p && /^\t\trtw_rx_key_set\(&sec->grp_rx_key\[idx\], 0, 0, 0\);$$/ { if (n == 1) n = 2 } \
+	     p && /^\trtw_shared_key_remove\(sec, idx\);$$/ { if (n == 2) n = 3 } \
+	     p && /^\trtw_rx_walker_release\(adapter\);$$/ { if (n == 3) n = 4 } \
+	     p && /^}/ { exit } \
+	     END { exit !(n == 4) }' $(CORE)/rtw_recv.c && \
+	 awk '/^void rtw_shared_key_remove\(/ { p = 1 } \
+	     p && /^\t\t\tsec->dot11DefKeylen\[idx\] = 0;$$/ { if (!w) w = 1 } \
+	     p && index($$0, "_rtw_memset(&sec->dot11DefKey[idx], 0, sizeof(sec->dot11DefKey[idx]));") { if (w == 1) w = 2 } \
+	     p && /^\t\t\t\tsec->binstallGrpkey = _FALSE;$$/ { if (!g) g = 1 } \
+	     p && index($$0, "_rtw_memset(&sec->dot118021XGrpKey[idx], 0, sizeof(sec->dot118021XGrpKey[idx]));") { if (g == 1) g = 2 } \
+	     p && /^\t\t\tsec->binstallBIPkey = _FALSE;$$/ { if (!b) b = 1 } \
+	     p && index($$0, "_rtw_memset(&sec->dot11wBIPKey[idx], 0, sizeof(sec->dot11wBIPKey[idx]));") { if (b == 1) b = 2 } \
+	     p && /^}/ { exit } \
+	     END { exit !(w == 2 && g == 2 && b == 2) }' $(CORE)/rtw_security.c && \
+	 awk '/^sint rtw_shared_key_cam_remove_cmd\(/ { p = 1 } \
+	     p && /^\tpsetkeyparm->remove = 1;$$/ { r = 1 } \
+	     p && /^\tpcmd->cmdcode = _SetKey_CMD_;$$/ { k = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !(r && k) }' $(CORE)/rtw_mlme.c && \
+	 awk '/^u8 setkey_hdl\(/ { p = 1 } \
+	     p && /^\tif \(pparm->keyid > 3\)$$/ { c = 1 } \
+	     p && c == 1 && /^\tif \(pparm->remove\) \{$$/ { c = 2; next } \
+	     p && c == 2 { c = /^\t\tsetkey_remove\(padapter, pparm\);$$/ ? 3 : 0; next } \
+	     p && c == 3 { if (/^\t\treturn H2C_SUCCESS;$$/) ok = 1; c = 0 } \
+	     p && !ok && index($$0, "rtw_rx_key_switch_begin(") { exit } \
+	     p && /^}/ { exit } \
+	     END { exit !ok }' $(CORE)/rtw_mlme_ext.c && \
+	 awk '/^static void setkey_remove\(/ { p = 1 } \
+	     p && index($$0, "rtw_camid_search(padapter, addr, pparm->keyid, 1)) >= 0) {") { g = 1 } \
+	     p && /^\tif \(is_wep_enc\(pparm->algorithm\) && !own\) \{$$/ { w = 1; next } \
+	     p && index($$0, "rtw_camid_search(padapter, get_bssid(&padapter->mlmepriv), pparm->keyid, 0)") { if (w == 1) w = 2; else bad = 1 } \
+	     p && index($$0, ", -1, ") { bad = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !(g && w == 2 && !bad) }' $(CORE)/rtw_mlme_ext.c || \
+		{ echo "wiring: a group, management group or WEP key that is deleted is taken away with the RX walk held, the flag a reader asks before the bytes; its command removes (setkey_parm.remove), and setkey_hdl() clears the group entries of that key ID alone, a station's second WEP entry only for a WEP key"; exit 1; }
+	@awk '/^static void rtw_sec_state_reset\(/ { p = 1 } \
+	     p && /^\t\tsec->dot11PrivacyAlgrthm = _NO_PRIVACY_;$$/ { c = 1 } \
+	     p && c == 1 && index($$0, "_rtw_memset(sec->dot11DefKeylen, 0, sizeof(sec->dot11DefKeylen));") { c = 2; next } \
+	     p && c == 2 && index($$0, "_rtw_memset(sec->dot11DefKey, 0, sizeof(sec->dot11DefKey));") { c = 3 } \
+	     p && /^}/ { exit } \
+	     END { exit !(c == 3) }' $(OSDEP)/mlme_linux.c || \
+		{ echo "wiring: rtw_sec_state_reset() leaves no WEP key of an association that ended without 802.1X: the lengths, then the bytes"; exit 1; }
 	@awk '/^u32 rtw_tkip_decrypt\(/ { p = 1 } /^u32\trtw_aes_decrypt\(/ { p = 2 } \
 	     p && index($$0, "binstallGrpkey") { bad = 1 } \
 	     p && index($$0, "!rtw_group_key_slot_ready(psecuritypriv, prxattrib->key_index)") { n[p]++ } \
@@ -491,7 +547,7 @@ getters_extract.h: $(CORE)/rtw_ieee80211.c getters_shim.h $(GETTER_MACRO_HDRS) $
 # The constants of keys_shim.h are checked against the headers that define
 # them.
 KEYFNS := rtw_key_alg_cipher rtw_wep_key_len rtw_key_len_covers rtw_key_idx_ok rtw_key_reinstall rtw_pairwise_key_reinstall rtw_group_key_reinstall \
-	rtw_bip_key_reinstall rtw_pairwise_key_remove rtw_shared_key_in_place rtw_group_key_slot_ready
+	rtw_bip_key_reinstall rtw_pairwise_key_remove rtw_shared_key_in_place rtw_group_key_slot_ready rtw_shared_key_tx_in_use rtw_shared_key_remove
 keys_extract.h: $(PARSER_INC)/rtw_security.h $(CORE)/rtw_security.c keys_shim.h
 	@for c in '_NO_PRIVACY_[[:space:]]+0x0 rtw_security.h' '_WEP40_[[:space:]]+0x1 rtw_security.h' \
 	          '_TKIP_[[:space:]]+0x2 rtw_security.h' '_AES_[[:space:]]+0x4 rtw_security.h' \

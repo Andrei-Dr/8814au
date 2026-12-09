@@ -4173,6 +4173,45 @@ exit:
 
 }
 
+/*
+ * The command for a group key or a WEP default key that was taken away
+ * (user space deleted key ID keyid; algorithm: the cipher it had): the
+ * set-key handler clears the entries of that key ID from the security CAM
+ * instead of writing one (setkey_hdl()). Returns _FAIL when no command was
+ * made: the entries stay, and the MAC goes on decrypting with them.
+ */
+sint rtw_shared_key_cam_remove_cmd(_adapter *adapter, sint keyid, u8 algorithm)
+{
+	struct cmd_obj *pcmd;
+	struct setkey_parm *psetkeyparm;
+
+	/* key IDs 0-3: the key ID of the CAM control word */
+	if (keyid < 0 || keyid > 3)
+		return _FAIL;
+
+	pcmd = (struct cmd_obj *)rtw_zmalloc(sizeof(struct cmd_obj));
+	if (pcmd == NULL)
+		return _FAIL;
+	psetkeyparm = (struct setkey_parm *)rtw_zmalloc(sizeof(struct setkey_parm));
+	if (psetkeyparm == NULL) {
+		rtw_mfree((unsigned char *)pcmd, sizeof(struct cmd_obj));
+		return _FAIL;
+	}
+
+	psetkeyparm->algorithm = algorithm;
+	psetkeyparm->keyid = (u8)keyid;
+	psetkeyparm->remove = 1;
+
+	pcmd->cmdcode = _SetKey_CMD_;
+	pcmd->parmbuf = (u8 *)psetkeyparm;
+	pcmd->cmdsz = (sizeof(struct setkey_parm));
+	pcmd->rsp = NULL;
+	pcmd->rspsz = 0;
+	_rtw_init_listhead(&pcmd->list);
+
+	return rtw_enqueue_cmd(&adapter->cmdpriv, pcmd);
+}
+
 #ifdef CONFIG_WMMPS_STA
 /*
  * rtw_uapsd_use_default_setting

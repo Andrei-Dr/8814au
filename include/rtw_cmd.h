@@ -431,6 +431,7 @@ struct setkey_parm {
 	u8	set_tx;		/* 1: main tx key for wep. 0: other key. */
 	u8	key[16];	/* this could be 40 or 104 */
 	u8	rx_key_gen;	/* station mode: the RX key replacement this command carries (struct rtw_rx_key), 0 if none */
+	u8	remove;		/* the key of keyid was taken away: its entries leave the CAM, none is written (algorithm: what it was) */
 };
 
 /*

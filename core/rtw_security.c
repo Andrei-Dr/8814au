@@ -3545,8 +3545,8 @@ bool rtw_group_key_reinstall(struct security_priv *sec, u32 idx, u8 cipher, cons
 /*
  * The same for the management group key (BIP) of key ID 4 or 5, asked where
  * the key is stored: it has a store of its own and one cipher, and bit 4 or
- * 5 of grp_key_in_place says the key ID holds one of this association. No
- * path takes a management group key away. Another key ID gets no answer
+ * 5 of grp_key_in_place says the key ID holds one of this association
+ * (rtw_shared_key_remove() takes it away). Another key ID gets no answer
  * and no mark.
  */
 bool rtw_bip_key_reinstall(struct security_priv *sec, u32 idx, const u8 *key, u32 key_len)
@@ -3562,4 +3562,50 @@ bool rtw_bip_key_reinstall(struct security_priv *sec, u32 idx, const u8 *key, u3
 	return _FALSE;
 }
 #endif /* CONFIG_IEEE80211W */
+
+/*
+ * A group key, a management group key or a WEP default key is taken away:
+ * user space deleted key ID idx. Nothing of it stays in the table. First
+ * what a reader asks before it takes the bytes (a WEP key's length; that a
+ * group key, or a management group key, is installed, when the key ID is
+ * the current one), then the mark of the same-key guard, then the bytes: a
+ * reader finds no key, never zeroes for a key, and the same key handed over
+ * again is a first key. The other key IDs keep what they hold. A key ID
+ * that holds nothing is left alone.
+ *
+ * RX reads these keys in its walk; the caller holds the walk
+ * (rtw_rx_shared_key_remove()). Not for a key the interface encrypts with
+ * (rtw_shared_key_tx_in_use()).
+ */
+void rtw_shared_key_remove(struct security_priv *sec, u32 idx)
+{
+	if (idx > BIP_MAX_KEYID)
+		return;
+
+	if (idx < WEP_KEYS) {
+		if (is_wep_enc(sec->dot11PrivacyAlgrthm) && sec->dot11DefKeylen[idx] != 0) {
+			sec->dot11DefKeylen[idx] = 0;
+			sec->key_mask &= (u8)~BIT(idx);
+			_rtw_memset(&sec->dot11DefKey[idx], 0, sizeof(sec->dot11DefKey[idx]));
+		}
+		if (sec->grp_key_in_place & BIT(idx)) {
+			if (sec->dot118021XGrpKeyid == idx)
+				sec->binstallGrpkey = _FALSE;
+			sec->grp_key_in_place &= (u8)~BIT(idx);
+			_rtw_memset(&sec->dot118021XGrpKey[idx], 0, sizeof(sec->dot118021XGrpKey[idx]));
+			_rtw_memset(&sec->dot118021XGrptxmickey[idx], 0, sizeof(sec->dot118021XGrptxmickey[idx]));
+			_rtw_memset(&sec->dot118021XGrprxmickey[idx], 0, sizeof(sec->dot118021XGrprxmickey[idx]));
+		}
+		return;
+	}
+
+#ifdef CONFIG_IEEE80211W
+	if (sec->grp_key_in_place & BIT(idx)) {
+		if (sec->dot11wBIPKeyid == idx)
+			sec->binstallBIPkey = _FALSE;
+		sec->grp_key_in_place &= (u8)~BIT(idx);
+		_rtw_memset(&sec->dot11wBIPKey[idx], 0, sizeof(sec->dot11wBIPKey[idx]));
+	}
+#endif
+}
 

@@ -630,8 +630,163 @@ static void test_group_slot_ready(void)
 	CHECK(rtw_group_key_slot_ready(&sec, 1) && !rtw_group_key_slot_ready(&sec, 2), "a key ID whose key was taken away is ready");
 }
 
+static int all_zero(const void *p, size_t len)
+{
+	const u8 *b = p;
+	size_t i;
+
+	for (i = 0; i < len; i++)
+		if (b[i])
+			return 0;
+	return 1;
+}
+
+/* a table with a group key at key IDs 1 and 2 (2 the current one), a BIP key at 4 and 5 (5 current) */
+static void shared_fill(struct security_priv *sec)
+{
+	u32 idx;
+
+	memset(sec, 0, sizeof(*sec));
+	sec->dot11PrivacyAlgrthm = _AES_;
+	sec->dot118021XGrpPrivacy = _TKIP_;
+	for (idx = 0; idx < 6; idx++) {
+		memset(&sec->dot118021XGrpKey[idx], 0x10 + (int)idx, 16);
+		memset(&sec->dot118021XGrptxmickey[idx], 0x20 + (int)idx, 16);
+		memset(&sec->dot118021XGrprxmickey[idx], 0x30 + (int)idx, 16);
+		memset(&sec->dot11wBIPKey[idx], 0x40 + (int)idx, 16);
+		memset(&sec->dot11DefKey[idx], 0x50 + (int)idx, 16);
+	}
+	sec->grp_key_in_place = (u8)(BIT(1) | BIT(2) | BIT(4) | BIT(5));
+	sec->dot118021XGrpKeyid = 2;
+	sec->binstallGrpkey = _TRUE;
+	sec->dot11wBIPKeyid = 5;
+	sec->binstallBIPkey = _TRUE;
+}
+
+/*
+ * A group key, a management group key or a WEP default key that user space
+ * deletes is taken away: nothing of it stays in the table, and the other
+ * key IDs keep what they hold.
+ */
+static void test_shared_remove(void)
+{
+	struct security_priv sec, before;
+	u32 idx;
+
+	/* a group key that is not the current one */
+	shared_fill(&sec);
+	before = sec;
+	rtw_shared_key_remove(&sec, 1);
+	CHECK(all_zero(&sec.dot118021XGrpKey[1], 16), "a removed group key's bytes stay");
+	CHECK(all_zero(&sec.dot118021XGrptxmickey[1], 16), "a removed group key's TX MIC key stays");
+	CHECK(all_zero(&sec.dot118021XGrprxmickey[1], 16), "a removed group key's RX MIC key stays");
+	CHECK(sec.grp_key_in_place == (u8)(BIT(2) | BIT(4) | BIT(5)), "mask %02x after key ID 1 went", sec.grp_key_in_place);
+	CHECK(sec.binstallGrpkey == _TRUE, "the current group key went with another key ID's");
+	CHECK(!rtw_shared_key_in_place(&sec, 1) && !rtw_group_key_slot_ready(&sec, 1), "a removed group key is in place");
+	CHECK(rtw_group_key_slot_ready(&sec, 2), "the current group key is not ready after another key ID's removal");
+	CHECK(!memcmp(&sec.dot118021XGrpKey[2], &before.dot118021XGrpKey[2], 16)
+	      && !memcmp(&sec.dot118021XGrptxmickey[2], &before.dot118021XGrptxmickey[2], 16)
+	      && !memcmp(&sec.dot118021XGrprxmickey[2], &before.dot118021XGrprxmickey[2], 16)
+	      && !memcmp(sec.dot11wBIPKey, before.dot11wBIPKey, sizeof(sec.dot11wBIPKey)), "another key ID's key changed");
+	CHECK(sec.binstallBIPkey == _TRUE, "a group key's removal took the BIP key");
+	/* the same key handed over again is a first key */
+	CHECK(!group_same(&sec, 1, _TKIP_, (const u8 *)&before.dot118021XGrpKey[1], 16), "a removed group key is still the one in place");
+
+	/* the current group key: no group key is installed afterwards */
+	shared_fill(&sec);
+	rtw_shared_key_remove(&sec, 2);
+	CHECK(sec.binstallGrpkey == _FALSE, "a group key is installed after the current one went");
+	CHECK(all_zero(&sec.dot118021XGrpKey[2], 16) && all_zero(&sec.dot118021XGrptxmickey[2], 16)
+	      && all_zero(&sec.dot118021XGrprxmickey[2], 16), "the current group key's bytes stay");
+	CHECK(sec.grp_key_in_place == (u8)(BIT(1) | BIT(4) | BIT(5)), "mask %02x after the current group key went", sec.grp_key_in_place);
+	for (idx = 0; idx < 4; idx++)
+		CHECK(!rtw_group_key_slot_ready(&sec, idx), "key ID %u decrypts after the current group key went", idx);
+
+	/* a key ID that holds nothing: nothing changes */
+	shared_fill(&sec);
+	before = sec;
+	rtw_shared_key_remove(&sec, 0);
+	rtw_shared_key_remove(&sec, 3);
+	rtw_shared_key_remove(&sec, 6);
+	rtw_shared_key_remove(&sec, 40);
+	CHECK(!memcmp(&sec, &before, sizeof(sec)), "the removal of a key ID without a key changed the table");
+
+	/* management group keys: the old one, then the current one */
+	shared_fill(&sec);
+	before = sec;
+	rtw_shared_key_remove(&sec, 4);
+	CHECK(all_zero(&sec.dot11wBIPKey[4], 16), "a removed BIP key's bytes stay");
+	CHECK(sec.grp_key_in_place == (u8)(BIT(1) | BIT(2) | BIT(5)), "mask %02x after BIP key ID 4 went", sec.grp_key_in_place);
+	CHECK(sec.binstallBIPkey == _TRUE, "the current BIP key went with the other key ID's");
+	CHECK(!memcmp(&sec.dot11wBIPKey[5], &before.dot11wBIPKey[5], 16)
+	      && !memcmp(sec.dot118021XGrpKey, before.dot118021XGrpKey, sizeof(sec.dot118021XGrpKey)), "another key changed with BIP key ID 4");
+	CHECK(sec.binstallGrpkey == _TRUE, "a BIP key's removal took the group key");
+	rtw_shared_key_remove(&sec, 5);
+	CHECK(sec.binstallBIPkey == _FALSE, "a BIP key is installed after the current one went");
+	CHECK(all_zero(&sec.dot11wBIPKey[5], 16), "the current BIP key's bytes stay");
+	CHECK(sec.grp_key_in_place == (u8)(BIT(1) | BIT(2)), "mask %02x after both BIP keys went", sec.grp_key_in_place);
+	CHECK(!bip_same(&sec, 5, (const u8 *)&before.dot11wBIPKey[5], 16), "a removed BIP key is still the one in place");
+
+	/* WEP default keys: only while WEP is the cipher */
+	shared_fill(&sec);
+	sec.grp_key_in_place = 0;
+	sec.dot11DefKeylen[0] = 13;
+	sec.dot11DefKeylen[3] = 13;
+	sec.key_mask = (u8)(BIT(0) | BIT(3));
+	before = sec;
+	rtw_shared_key_remove(&sec, 3);
+	CHECK(!memcmp(&sec, &before, sizeof(sec)), "a WEP slot is emptied while the cipher is CCMP");
+	sec.dot11PrivacyAlgrthm = _WEP104_;
+	before = sec;
+	rtw_shared_key_remove(&sec, 3);
+	CHECK(sec.dot11DefKeylen[3] == 0, "a removed WEP key keeps its length");
+	CHECK(all_zero(&sec.dot11DefKey[3], 16), "a removed WEP key's bytes stay");
+	CHECK(sec.key_mask == (u8)BIT(0), "key mask %02x after WEP key 3 went", sec.key_mask);
+	CHECK(sec.dot11DefKeylen[0] == 13 && !memcmp(&sec.dot11DefKey[0], &before.dot11DefKey[0], 16), "another WEP key changed");
+	CHECK(!rtw_shared_key_in_place(&sec, 3) && rtw_shared_key_in_place(&sec, 0), "the wrong WEP slot is empty");
+}
+
+/*
+ * The keys an interface itself encrypts with are read when a frame is sent:
+ * the WEP default key that is the transmit key, and an AP's current group
+ * key. A station's group keys only decrypt.
+ */
+static void test_shared_tx_in_use(void)
+{
+	struct security_priv sec;
+	u32 idx;
+
+	shared_fill(&sec);
+	for (idx = 0; idx < 8; idx++) {
+		CHECK(!rtw_shared_key_tx_in_use(&sec, idx, 0), "a station transmits with group key ID %u", idx);
+		CHECK(rtw_shared_key_tx_in_use(&sec, idx, 1) == (idx == 2), "an AP and group key ID %u, the current one being 2", idx);
+	}
+	/* a current key ID that holds no key, or no group key installed */
+	sec.grp_key_in_place = (u8)BIT(1);
+	CHECK(!rtw_shared_key_tx_in_use(&sec, 2, 1), "an AP transmits with an empty key ID");
+	sec.grp_key_in_place = (u8)(BIT(1) | BIT(2));
+	sec.binstallGrpkey = _FALSE;
+	CHECK(!rtw_shared_key_tx_in_use(&sec, 2, 1), "an AP transmits with a group key that is not installed");
+
+	/* WEP: the transmit key, station or AP; not the other slots, not without the cipher */
+	shared_fill(&sec);
+	sec.grp_key_in_place = 0;
+	sec.dot11DefKeylen[0] = 5;
+	sec.dot11DefKeylen[1] = 5;
+	sec.dot11PrivacyKeyIndex = 1;
+	CHECK(!rtw_shared_key_tx_in_use(&sec, 1, 0) && !rtw_shared_key_tx_in_use(&sec, 1, 1), "a WEP slot is a transmit key under CCMP");
+	sec.dot11PrivacyAlgrthm = _WEP40_;
+	CHECK(rtw_shared_key_tx_in_use(&sec, 1, 0) && rtw_shared_key_tx_in_use(&sec, 1, 1), "the WEP transmit key is not in use");
+	CHECK(!rtw_shared_key_tx_in_use(&sec, 0, 0) && !rtw_shared_key_tx_in_use(&sec, 0, 1), "a WEP key that is not the transmit key is in use");
+	sec.dot11DefKeylen[1] = 0;
+	CHECK(!rtw_shared_key_tx_in_use(&sec, 1, 0), "an empty WEP transmit slot is in use");
+	CHECK(!rtw_shared_key_tx_in_use(&sec, 5, 1) && !rtw_shared_key_tx_in_use(&sec, 40, 1), "a key ID above 3 is a transmit key");
+}
+
 void test_keys(void)
 {
+	test_shared_remove();
+	test_shared_tx_in_use();
 	test_group_slot_ready();
 	test_alg_cipher();
 	test_wep_key_len();

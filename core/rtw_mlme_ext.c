@@ -15947,6 +15947,61 @@ DW6 - RSVD
 DW7 - RSVD
 */
 
+/*
+ * A group key or a WEP default key that was taken away
+ * (rtw_shared_key_cam_remove_cmd()): the entries of its key ID leave the
+ * CAM. The group entry is under the address setkey_hdl() writes it with: the
+ * BSSID on a station; for a BSS of our own the null address of the default
+ * key entries (the interface's address with CONFIG_CONCURRENT_MODE). Only
+ * that key ID's: the other group keys stay in use. A station's WEP key has
+ * a second entry, under the AP's address and not marked as a group key; for
+ * any other cipher the entry of that description is the pairwise key's, and
+ * stays.
+ */
+static void setkey_remove(_adapter *padapter, struct setkey_parm *pparm)
+{
+	struct mlme_ext_info *pmlmeinfo = &padapter->mlmeextpriv.mlmext_info;
+	struct security_priv *sec = &padapter->securitypriv;
+#ifndef CONFIG_CONCURRENT_MODE
+	unsigned char null_addr[] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+#endif
+	bool own = ((pmlmeinfo->state & 0x03) == WIFI_FW_AP_STATE) || ((pmlmeinfo->state & 0x03) == WIFI_FW_ADHOC_STATE);
+	u8 *addr = get_bssid(&padapter->mlmepriv);
+	s16 cam_id;
+
+	if (own) {
+#ifdef CONFIG_CONCURRENT_MODE
+		addr = adapter_mac_addr(padapter);
+#else
+		addr = null_addr;
+#endif
+	}
+
+	/* the interface's current group key leaves the MAC for TX with its entry, as where the table is wiped */
+	if (!is_wep_enc(pparm->algorithm) && pparm->keyid == sec->dot118021XGrpKeyid
+	    && sec->group_key_in_hw == _TRUE) {
+		struct sta_info *bcmc_sta = rtw_get_bcmc_stainfo(padapter);
+
+		sec->group_key_in_hw = _FALSE;
+		if (bcmc_sta)
+			rtw_tx_key_group_leave_hw(bcmc_sta);
+	}
+
+	while ((cam_id = rtw_camid_search(padapter, addr, pparm->keyid, 1)) >= 0) {
+		RTW_PRINT("clear group key camid:%d, kid:%u\n", cam_id, pparm->keyid);
+		clear_cam_entry(padapter, cam_id);
+		rtw_camid_free(padapter, cam_id);
+	}
+
+	if (is_wep_enc(pparm->algorithm) && !own) {
+		while ((cam_id = rtw_camid_search(padapter, get_bssid(&padapter->mlmepriv), pparm->keyid, 0)) >= 0) {
+			RTW_PRINT("clear WEP key camid:%d, kid:%u\n", cam_id, pparm->keyid);
+			clear_cam_entry(padapter, cam_id);
+			rtw_camid_free(padapter, cam_id);
+		}
+	}
+}
+
 /*Set WEP key or Group Key*/
 u8 setkey_hdl(_adapter *padapter, u8 *pbuf)
 {
@@ -15967,6 +16022,12 @@ u8 setkey_hdl(_adapter *padapter, u8 *pbuf)
 	 */
 	if (pparm->keyid > 3)
 		return H2C_PARAMETERS_ERROR;
+
+	/* a key that was taken away: its entries leave the CAM, nothing is written */
+	if (pparm->remove) {
+		setkey_remove(padapter, pparm);
+		return H2C_SUCCESS;
+	}
 
 	/* a group key that replaces one: its RX replay state follows the hardware */
 	rtw_rx_key_switch_begin(padapter, rx_key, pparm->rx_key_gen);

@@ -2465,9 +2465,19 @@ static int cfg80211_rtw_del_key(struct wiphy *wiphy, struct net_device *ndev,
 	 * stations (the AP side's removal). A peer that is not there has no
 	 * key in use.
 	 *
-	 * A group key, a management group key and a WEP key are not taken
-	 * away before the association or the BSS ends: a request that names
-	 * one that is in place is refused, not answered 0.
+	 * A group key, a management group key or a WEP key in place, of a
+	 * station's association or of a BSS of our own, is taken away too:
+	 * out of the table, with RX held off it, and out of the CAM by a
+	 * command of the key handler. A command that was not made left the
+	 * MAC decrypting with the key: the caller is not told it is gone.
+	 *
+	 * Only a key this interface itself encrypts with is refused: an AP's
+	 * current group key, and the WEP default key that is the transmit
+	 * key. Transmit reads them when a frame is encrypted, not when it is
+	 * bound, and a frame bound earlier would be encrypted with what the
+	 * removal leaves. They go with the BSS or the association
+	 * (stop_ap_mode(), flush_all_cam_entry(), rtw_sec_state_reset()), or
+	 * once another key is the one to transmit with.
 	 */
 	sta_mode = check_fwstate(pmlmepriv, WIFI_STATION_STATE) == _TRUE;
 	ap_mode = MLME_IS_AP(padapter) || MLME_IS_MESH(padapter);
@@ -2496,8 +2506,19 @@ static int cfg80211_rtw_del_key(struct wiphy *wiphy, struct net_device *ndev,
 		return ret;
 	}
 	if ((ap_mode || (sta_mode && check_fwstate(pmlmepriv, _FW_LINKED) == _TRUE))
-	    && rtw_shared_key_in_place(psecuritypriv, key_index))
-		return -EOPNOTSUPP;
+	    && rtw_shared_key_in_place(psecuritypriv, key_index)) {
+		/* what the key's CAM entries were written as: read before the key goes */
+		u8 alg = (u8)(is_wep_enc(psecuritypriv->dot11PrivacyAlgrthm)
+			      ? psecuritypriv->dot11PrivacyAlgrthm : psecuritypriv->dot118021XGrpPrivacy);
+
+		if (rtw_shared_key_tx_in_use(psecuritypriv, key_index, ap_mode))
+			return -EOPNOTSUPP;
+		rtw_rx_shared_key_remove(padapter, key_index);
+		/* a management group key has no CAM entry */
+		if (key_index < WEP_KEYS
+		    && rtw_shared_key_cam_remove_cmd(padapter, key_index, alg) != _SUCCESS)
+			return -EAGAIN;
+	}
 #endif
 
 	return 0;

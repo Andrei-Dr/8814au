@@ -161,6 +161,9 @@ static void rtw_sec_state_reset(_adapter *adapter)
 		sec->dot11AuthAlgrthm = dot11AuthAlgrthm_Open; /* open system */
 		sec->dot11PrivacyAlgrthm = _NO_PRIVACY_;
 		sec->dot11PrivacyKeyIndex = 0;
+		/* the WEP keys of that association: the lengths first, a slot is read by its length */
+		_rtw_memset(sec->dot11DefKeylen, 0, sizeof(sec->dot11DefKeylen));
+		_rtw_memset(sec->dot11DefKey, 0, sizeof(sec->dot11DefKey));
 
 		sec->dot118021XGrpPrivacy = _NO_PRIVACY_;
 		sec->dot118021XGrpKeyid = 1;
