@@ -506,8 +506,9 @@ struct recv_priv {
 	 * mode (RTW_MON_FCSFAIL_*, rtw_mon_flags.h). Written under RTNL by
 	 * the requests that carry or reset monitor flags (cfg80211's, and a
 	 * mode set through the legacy wext ioctl); read once for each frame
-	 * where the receive path hands it to the stack, and by ethtool -S
-	 * (mon_fcsfail_if, mon_fcsfail_vif), which reports them.
+	 * by rtw_mon_rx_to(), whose answer both the A-MPDU rule and the
+	 * delivery go by, and by ethtool -S (mon_fcsfail_if, mon_fcsfail_vif),
+	 * which reports them.
 	 */
 	u8	mon_fcsfail;
 
@@ -515,18 +516,22 @@ struct recv_priv {
 	 * Monitor radiotap: the MAC appends PHY status to the first MPDU of a
 	 * PPDU only. What that MPDU measured is kept here, to tell the MPDUs
 	 * that match it and, where rtw_mon_ampdu_reuse asks, to give them its
-	 * fields (rtw_mon_ampdu.h). Written by fill_radiotap_hdr() only.
-	 * mon_ampdu_cnt counts the frames by what became of them there
-	 * (enum rtw_mon_ampdu_cnt, rtw_mon_ampdu_count()); ethtool -S reads
-	 * it from another context, hence atomic64_t, as rx_drop_cnt.
+	 * fields (rtw_mon_ampdu.h): one state for each interface that takes
+	 * the frames (enum rtw_mon_ampdu_if), each holding what that
+	 * interface's capture holds. Written by fill_radiotap_hdr() only.
+	 * mon_ampdu_cnt counts the frames the adapter's interface takes by
+	 * what became of them there (enum rtw_mon_ampdu_cnt,
+	 * rtw_mon_ampdu_count()); ethtool -S reads it from another context,
+	 * hence atomic64_t, as rx_drop_cnt.
 	 */
-	struct rtw_mon_ampdu mon_ampdu;
+	struct rtw_mon_ampdu mon_ampdu[RTW_MON_AMPDU_IFS];
 	atomic64_t	mon_ampdu_cnt[RTW_MON_AMPDU_CNT_NUM];
 	/*
 	 * The monitor session: changed by rtw_mon_ampdu_new_session() where
 	 * one begins or ends (a mode change, open and close, a reset of the
 	 * driver's state), from process context; read by fill_radiotap_hdr(),
-	 * which starts mon_ampdu afresh when it changed (rtw_mon_ampdu_begin()).
+	 * which starts every mon_ampdu state afresh when it changed
+	 * (rtw_mon_ampdu_begin()).
 	 */
 	atomic_t	mon_ampdu_session;
 

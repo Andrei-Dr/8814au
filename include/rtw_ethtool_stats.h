@@ -250,10 +250,12 @@ RTW_STAT(mon_fcsfail_vif, gauge, interface, flag, policy, rtw_mon_fcsfail_asked(
  * no row but head; a good MPDU behind a first MPDU whose FCS failed is a
  * match once one carries that MPDU's address, and in no row while none has.
  * Counted the same way whatever the parameter says, where the radiotap
- * header is made, on the adapter's interface, for every frame monitor mode
- * delivers: one dropped before (no memory for the header, the adapter
- * stopping) is in no row, and the A-MPDU whose first MPDU it was counts as
- * one whose first MPDU did not arrive. Raw counts: the share of A-MPDUs
+ * header is made, for every frame monitor mode delivers to the adapter's
+ * interface, as that interface's capture holds them: a frame it does not
+ * take (an FCS error it did not ask for, which a vif may have asked for) is
+ * in no row, nor is one dropped before (no memory for the header, the
+ * adapter stopping), and the A-MPDU whose first MPDU it was counts as one
+ * whose first MPDU did not arrive. Raw counts: the share of A-MPDUs
  * that lost their first MPDU (or its PHY status) is at least
  * orphan_burst / (orphan_burst + head).
  */

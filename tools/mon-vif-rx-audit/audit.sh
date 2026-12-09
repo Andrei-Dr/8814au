@@ -4,22 +4,29 @@
 # Fail when the receive path of the monitor vif (iw phy ... interface add ...
 # type monitor) loses one of the things it stands on.
 #
-# The vif has no receiver of its own: rtw_recv_monitor() takes a clone of
-# each frame the interface receives in monitor mode and hands it to
-# rtw_mon_vif_rx(), which follows pmon_ndev to the vif's netdev in the
-# receive context. The netdev can be deleted at any time. What keeps the
+# The vif has no receiver of its own: the monitor path gives it its frame of
+# each one the adapter receives in monitor mode and rtw_recv_monitor() hands
+# that to rtw_mon_vif_rx(), which follows pmon_ndev to the vif's netdev in
+# the receive context. The netdev can be deleted at any time. What keeps the
 # reader off a freed netdev, and the frame path sound:
 #   1. pmon_ndev is an __rcu pointer and every use of it goes through an RCU
 #      accessor. rtw_mon_vif_rx() follows it once, inside rcu_read_lock() ...
 #      rcu_read_unlock(), delivers only to a netdev that is running, and
-#      frees a clone it did not deliver;
+#      frees a frame it did not deliver, the driver's own skb as the driver
+#      allocated it;
 #   2. both teardown paths in ioctl_cfg80211.c clear pmon_ndev before they
 #      unregister the netdev, so that the wait for readers inside
 #      unregistering (synchronize_net()) covers every reader that saw it;
-#   3. rtw_recv_monitor() takes the clone before it hands the skb to the
-#      stack (after that the skb may be freed), with GFP_ATOMIC and outside
-#      any RCU section, and hands the clone to the vif after the interface's
-#      own frame, which so comes first in the backlog.
+#   3. the vif's frame is allocated only where both interfaces take the
+#      frame: fill_radiotap_hdr() takes one clone, or one copy where the
+#      vif's radiotap header differs, and recv_frame_monitor() without a
+#      radiotap header one clone; no other allocation is on the monitor path,
+#      so a frame only one interface takes costs none (where the vif alone
+#      takes it, it gets the skb itself). Each is taken before
+#      rtw_recv_monitor() hands the skb to the stack (after that the skb may
+#      be freed), with GFP_ATOMIC and outside any RCU section, and handed to
+#      the vif after the interface's own frame, which so comes first in the
+#      backlog.
 #
 # The vif receives only while the adapter's interface is in monitor mode. A
 # capture on it must not go silent without a line in the kernel log:
@@ -192,29 +199,63 @@ audit() {
 	}
 
 	# 1. the reader
-	awk '/^static void rtw_mon_vif_rx\(_adapter \*padapter, struct sk_buff \*clone, unsigned int len\)$/ { p = 1; next }
+	awk '/^static void rtw_mon_vif_rx\(_adapter \*padapter, struct sk_buff \*skb, unsigned int len, bool drv_skb\)$/ { p = 1; next }
 	     p && /rcu_read_lock\(\);/ { lock = NR; nl++ }
 	     p && /mon = rcu_dereference\(adapter_wdev_data\(padapter\)->pmon_ndev\);/ { rd = NR; n++ }
 	     p && /pmon_ndev/ && !/mon = rcu_dereference\(/ { other = 1 }
 	     p && /if \(mon && netif_running\(mon\)\) \{/ { run = NR }
-	     p && /netif_rx\(clone\)/ { rx = NR }
+	     p && /^\t\t\tif \(drv_skb\) \{$/ { d = NR }
+	     p && d && NR == d + 1 && /^\t\t\t\trc = rtw_netif_rx\(mon, skb\);$/ { rx1 = NR }
+	     p && /^\t\t\t\trc = netif_rx\(skb\);$/ { rx2 = NR }
+	     p && /netif_rx\(/ { nx++ }
 	     p && /rcu_read_unlock\(\);/ { unlock = NR; nu++ }
-	     p && /dev_kfree_skb_any\(clone\);/ { fr = NR }
+	     p && /^\tif \(skb && drv_skb\)$/ { f1 = NR }
+	     p && f1 && NR == f1 + 1 && /^\t\trtw_skb_free\(skb\);$/ { f2 = NR }
+	     p && f2 && NR == f2 + 1 && /^\telse if \(skb\)$/ { f3 = NR }
+	     p && f3 && NR == f3 + 1 && /^\t\tdev_kfree_skb_any\(skb\);$/ { fr = NR }
 	     p && /^}/ { exit }
-	     END { exit !(nl == 1 && nu == 1 && n == 1 && !other && lock < rd && rd < run && run < rx && rx < unlock && unlock < fr) }' "$recv" || {
-		echo "recv_linux.c: rtw_mon_vif_rx() must follow pmon_ndev once, under RCU, deliver only to a running netdev, and free a clone it kept"
+	     END { exit !(nl == 1 && nu == 1 && n == 1 && !other && lock < rd && rd < run && run < d && rx1 && rx2 > rx1 && nx == 2 &&
+			  rx2 < unlock && unlock < f1 && fr) }' "$recv" || {
+		echo "recv_linux.c: rtw_mon_vif_rx() must follow pmon_ndev once, under RCU, deliver only to a running netdev, and free a frame it kept, the driver's skb as the driver's"
 		bad=1
 	}
 
-	# 3. the clone: before the skb is handed over, GFP_ATOMIC, no RCU section; delivered after the interface's frame
-	awk '/^int rtw_recv_monitor\(/ { p = 1 }
-	     p && /mon_skb = skb_clone\(skb, GFP_ATOMIC\);/ { c = NR }
-	     p && /rtw_netif_rx\(padapter->pnetdev, skb\)/ { r = NR }
-	     p && /rtw_mon_vif_rx\(padapter, mon_skb, len\);/ { m = NR }
-	     p && /rcu_read_lock|rtw_skb_clone/ { no = 1 }
+	# 3. the vif's frame: allocated only where both take the frame, once, GFP_ATOMIC, no RCU section, before the
+	# skb is handed over; delivered after the interface's frame
+	alloc='(skb_clone|skb_copy|skb_copy_expand|pskb_copy|pskb_copy_for_clone|skb_realloc_headroom|alloc_skb|__alloc_skb|netdev_alloc_skb|__netdev_alloc_skb|dev_alloc_skb|skb_unshare|skb_share_check|rtw_skb_alloc|rtw_skb_clone|rtw_skb_copy|rtw_skb_alloc_f)\('
+	core=$root/core/rtw_recv.c
+	ALLOC=$alloc awk '/^static sint fill_radiotap_hdr\(/ { p = 1 }
+	     p && /rcu_read_lock/ { no = 1 }
+	     p && $0 ~ ENVIRON["ALLOC"] { na++ }
+	     p && /^\t\tcopy = skb_copy_expand\(skb, rt_len, 0, GFP_ATOMIC\);$/ { c = NR }
+	     p && /^\t\t\*vif_skb = skb_clone\(skb, GFP_ATOMIC\);$/ { k = NR }
 	     p && /^}/ { exit }
-	     END { exit !(c && r && m && c < r && r < m && !no) }' "$recv" || {
-		echo "recv_linux.c: rtw_recv_monitor() must clone (GFP_ATOMIC, no RCU section) before it hands the skb to the stack, and hand the clone to the vif after it"
+	     END { exit !(c && k && na == 2 && !no) }' "$core" || {
+		echo "rtw_recv.c: fill_radiotap_hdr() must take the vif's frame (one copy or one clone, GFP_ATOMIC, no RCU section) and allocate nothing else"
+		bad=1
+	}
+	ALLOC=$alloc awk '/^int recv_frame_monitor\(_adapter \*padapter, union recv_frame \*rframe\)$/ { p = 1 }
+	     p && /rcu_read_lock/ { no = 1 }
+	     p && $0 ~ ENVIRON["ALLOC"] { na++ }
+	     p && /^\t\tvif_skb = skb_clone\(pskb, GFP_ATOMIC\);$/ { k = NR }
+	     p && /fill_radiotap_hdr\(padapter, rframe, \(u8 \*\)pskb, to, &vif_skb\)/ { f = NR }
+	     p && /^\tret = rtw_recv_monitor\(padapter, rframe, to, vif_skb\);$/ { r = NR }
+	     p && /^}/ { exit }
+	     END { exit !(k && na == 1 && f && r > f && r > k && !no) }' "$core" || {
+		echo "rtw_recv.c: recv_frame_monitor() must take the vif's frame (the radiotap header's, or one clone without it, GFP_ATOMIC, no RCU section) before rtw_recv_monitor() hands the skb over, and allocate nothing else"
+		bad=1
+	}
+	ALLOC=$alloc awk '/^int rtw_recv_monitor\(/ { p = 1 }
+	     p && /rcu_read_lock/ { no = 1 }
+	     p && $0 ~ ENVIRON["ALLOC"] { na++ }
+	     p && /rtw_netif_rx\(padapter->pnetdev, skb\)/ { r = NR }
+	     p && /^\tif \(\(to & RTW_MON_FCSFAIL_IF\) && \(to & RTW_MON_FCSFAIL_VIF\)\) \{$/ { b = NR }
+	     p && b && NR == b + 1 && /^\t\trtw_mon_vif_rx\(padapter, mon_skb, mon_len, false\);$/ { m = NR }
+	     p && /^\t\t\trtw_mon_vif_rx\(padapter, skb, len, true\);$/ { s = NR }
+	     p && /rtw_mon_vif_rx\(/ { nm++ }
+	     p && /^}/ { exit }
+	     END { exit !(r && m > r && s && nm == 2 && !na && !no) }' "$recv" || {
+		echo "recv_linux.c: rtw_recv_monitor() must allocate nothing, hand the vif its frame after the interface got the skb, and the skb itself where the vif alone takes the frame"
 		bad=1
 	}
 
@@ -426,13 +467,19 @@ selftest() {
 	trap 'rm -rf "$t"' EXIT
 	fail=0 total=0
 	src=$here/../..
-	neg() { # neg <name> <file> <perl substitution>: the audit must fail on the changed tree
-		total=$((total + 1))
+	scratch() {
 		rm -rf "$t/os_dep" "$t/core" && mkdir -p "$t/os_dep/linux" "$t/core" &&
 			cp "$src/os_dep/linux/recv_linux.c" "$src/os_dep/linux/ioctl_cfg80211.c" "$src/os_dep/linux/ioctl_cfg80211.h" \
 				"$t/os_dep/linux/" &&
 			cp "$src/os_dep/linux/os_intfs.c" "$t/os_dep/linux/" &&
-			cp "$src/core/rtw_ioctl_set.c" "$t/core/" || exit 2
+			cp "$src/core/rtw_ioctl_set.c" "$src/core/rtw_recv.c" "$t/core/" || exit 2
+	}
+	# the scratch copy itself must pass, or every negative test would look caught
+	scratch
+	audit "$t" >/dev/null 2>&1 || { echo "the unchanged scratch copy fails the audit"; exit 2; }
+	neg() { # neg <name> <file> <perl substitution>: the audit must fail on the changed tree
+		total=$((total + 1))
+		scratch
 		perl -0pi -e "$3" "$t/$2"
 		if cmp -s "$src/$2" "$t/$2"; then
 			echo "STALE    $1: the pattern does not match $2"; fail=$((fail + 1)); return
@@ -440,16 +487,26 @@ selftest() {
 		if audit "$t" >/dev/null 2>&1; then echo "SURVIVED $1"; fail=$((fail + 1)); fi
 	}
 	R=os_dep/linux/recv_linux.c
-	neg "no RCU around the delivery" $R 's/\trcu_read_lock\(\);\n(\tmon = rcu_dereference\(adapter_wdev_data\(padapter\)->pmon_ndev\);\n\tif \(mon && netif_running\(mon\)\) \{\n\t\tif \(!clone\))/$1/'
-	neg "the netdev read without the accessor" $R 's/(\tmon = )rcu_dereference\((adapter_wdev_data\(padapter\)->pmon_ndev)\);(\n\tif \(mon && netif_running\(mon\)\) \{\n\t\tif \(!clone\))/$1READ_ONCE($2);$3/'
-	neg "the netdev read twice" $R 's/(\tif \(mon && netif_running\()mon(\)\) \{\n\t\tif \(!clone\))/$1rcu_dereference(adapter_wdev_data(padapter)->pmon_ndev)$2/'
-	neg "delivered to a netdev that is down" $R 's/\tif \(mon && netif_running\(mon\)\) \{(\n\t\tif \(!clone\))/\tif (mon) {$1/'
-	neg "RCU left before the delivery" $R 's/(\tif \(mon && netif_running\(mon\)\) \{\n\t\tif \(!clone\))/\trcu_read_unlock();\n$1/'
-	neg "a clone that was not delivered is not freed" $R 's/\n\tif \(clone\)\n\t\tdev_kfree_skb_any\(clone\);\n/\n/'
-	neg "the clone taken after the skb was handed over" $R 's/(\tmon_vif = rtw_mon_vif_up\(padapter\)[^\n]*\n\tif \(mon_vif\)\n\t\tmon_skb = skb_clone\(skb, GFP_ATOMIC\);\n)(.*?)(\n\tif \(mon_vif\)\n\t\trtw_mon_vif_rx)/$2\n$1$3/s'
-	neg "the clone handed to the vif before the interface gets its frame" $R 's/(\t\tmon_skb = skb_clone\(skb, GFP_ATOMIC\);\n)(.*?)\n(\tif \(mon_vif\)\n\t\trtw_mon_vif_rx\(padapter, mon_skb, len\);\n)/$1$3$2/s'
-	neg "the clone allocated by the guess of the context" $R 's/mon_skb = skb_clone\(skb, GFP_ATOMIC\);/mon_skb = rtw_skb_clone(skb);/'
-	neg "the clone taken inside an RCU section" $R 's/(\tif \(mon_vif\)\n)(\t\tmon_skb = skb_clone\(skb, GFP_ATOMIC\);\n)/$1\t\trcu_read_lock();\n$2\t\trcu_read_unlock();\n/'
+	neg "no RCU around the delivery" $R 's/\trcu_read_lock\(\);\n(\tmon = rcu_dereference\(adapter_wdev_data\(padapter\)->pmon_ndev\);\n\tif \(mon && netif_running\(mon\)\) \{\n\t\tif \(!skb\))/$1/'
+	neg "the netdev read without the accessor" $R 's/(\tmon = )rcu_dereference\((adapter_wdev_data\(padapter\)->pmon_ndev)\);(\n\tif \(mon && netif_running\(mon\)\) \{\n\t\tif \(!skb\))/$1READ_ONCE($2);$3/'
+	neg "the netdev read twice" $R 's/(\tif \(mon && netif_running\()mon(\)\) \{\n\t\tif \(!skb\))/$1rcu_dereference(adapter_wdev_data(padapter)->pmon_ndev)$2/'
+	neg "delivered to a netdev that is down" $R 's/\tif \(mon && netif_running\(mon\)\) \{(\n\t\tif \(!skb\))/\tif (mon) {$1/'
+	neg "RCU left before the delivery" $R 's/(\tif \(mon && netif_running\(mon\)\) \{\n\t\tif \(!skb\))/\trcu_read_unlock();\n$1/'
+	neg "a frame that was not delivered is not freed" $R 's/\n\tif \(skb && drv_skb\)\n\t\trtw_skb_free\(skb\);\n\telse if \(skb\)\n\t\tdev_kfree_skb_any\(skb\);\n/\n/'
+	neg "the driver's skb that was not delivered is freed behind the driver's statistics" $R 's/\n\tif \(skb && drv_skb\)\n\t\trtw_skb_free\(skb\);\n\telse if \(skb\)\n/\n\tif (skb)\n/'
+	neg "the driver's skb is handed to the vif behind the driver's statistics" $R 's/\t\t\tif \(drv_skb\) \{\n\t\t\t\trc = rtw_netif_rx\(mon, skb\);\n\t\t\t\} else \{\n(\t\t\t\tskb->dev = mon;\n\t\t\t\trc = netif_rx\(skb\);\n)\t\t\t\}\n/$1/'
+	neg "a vif's clone is handed over as the driver's skb" $R 's/\t\trtw_mon_vif_rx\(padapter, mon_skb, mon_len, false\);/\t\trtw_mon_vif_rx(padapter, mon_skb, mon_len, true);/'
+	neg "the vif's frame is handed to the vif before the interface gets its frame" $R 's/(\tif \(!\(to & RTW_MON_FCSFAIL_IF\)\) \{\n.*?\n\t\}\n)\n(\t\/\*[^\n]*\*\/\n\tif \(\(to & RTW_MON_FCSFAIL_IF\) && \(to & RTW_MON_FCSFAIL_VIF\)\) \{\n\t\trtw_mon_vif_rx\(padapter, mon_skb, mon_len, false\);\n\t\tmon_skb = NULL;\n\t\}\n)/$2$1/s'
+	neg "the delivery takes a clone of its own" $R 's/(\tif \(mon_skb\) \{\n)/\tif (!mon_skb \&\& (to \& RTW_MON_FCSFAIL_VIF))\n\t\tmon_skb = skb_clone(skb, GFP_ATOMIC);\n$1/'
+	neg "the vif alone gets a clone of the skb" $R 's/\t\t\trtw_mon_vif_rx\(padapter, skb, len, true\);\n\t\telse\n\t\t\trtw_skb_free\(skb\);\n/\t\t\trtw_mon_vif_rx(padapter, skb_clone(skb, GFP_ATOMIC), len, false);\n\t\trtw_skb_free(skb);\n/'
+	K=core/rtw_recv.c
+	neg "the vif's copy allocated by the guess of the context" $K 's/copy = skb_copy_expand\(skb, rt_len, 0, GFP_ATOMIC\);/copy = skb_copy_expand(skb, rt_len, 0, in_interrupt() ? GFP_ATOMIC : GFP_KERNEL);/'
+	neg "the vif's clone allocated by the guess of the context" $K 's/\*vif_skb = skb_clone\(skb, GFP_ATOMIC\);/*vif_skb = rtw_skb_clone(skb);/'
+	neg "the clone without a radiotap header allocated by the guess of the context" $K 's/\tvif_skb = skb_clone\(pskb, GFP_ATOMIC\);/\tvif_skb = rtw_skb_clone(pskb);/'
+	neg "the vif's clone taken inside an RCU section" $K 's/(\t\t\*vif_skb = skb_clone\(skb, GFP_ATOMIC\);\n)/\t\trcu_read_lock();\n$1\t\trcu_read_unlock();\n/'
+	neg "the radiotap header allocates a second frame" $K 's/(\tptr = skb_push\(skb, rt_len\);\n)/\tskb = skb_copy(skb, GFP_ATOMIC);\n$1/'
+	neg "the clone without a radiotap header taken after the skb was handed over" $K 's/(#else\n)\tif \(([^\n]*)\)\n\t\tvif_skb = skb_clone\(pskb, GFP_ATOMIC\);\n(.*?\tret = rtw_recv_monitor\(padapter, rframe, to, vif_skb\);\n)/$1$3\tif ($2)\n\t\tvif_skb = skb_clone(pskb, GFP_ATOMIC);\n/s'
+	neg "recv_frame_monitor() allocates a second vif frame" $K 's/(\tret = rtw_recv_monitor\(padapter, rframe, to, vif_skb\);)/\tif (!vif_skb)\n\t\tvif_skb = skb_clone(pskb, GFP_ATOMIC);\n$1/'
 	C=os_dep/linux/ioctl_cfg80211.c
 	neg "vif deleted: unregistered before pmon_ndev is cleared" $C 's/\t\t\tRCU_INIT_POINTER\(pwdev_priv->pmon_ndev, NULL\);\n(#if \(LINUX_VERSION_CODE >= KERNEL_VERSION\(5, 12, 0\)\)\n\t\t\t\/\* wiphy mutex held.*?#endif\n)/$1\t\t\tRCU_INIT_POINTER(pwdev_priv->pmon_ndev, NULL);\n/s'
 	neg "wiphy freed: unregistered before pmon_ndev is cleared" $C 's/\t\tRCU_INIT_POINTER\(pwdev_priv->pmon_ndev, NULL\);\n(#if \(LINUX_VERSION_CODE >= KERNEL_VERSION\(5, 12, 0\)\)\n\t\tif \(rtnl_held && dvobj->rtnl_holder_has_wiphy\).*?\t\t\tunregister_netdevice\(mon_ndev\);\n)/$1\t\tRCU_INIT_POINTER(pwdev_priv->pmon_ndev, NULL);\n/s'

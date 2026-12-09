@@ -7,11 +7,14 @@
 #   1. recvbuf2recvframe() still lets the aggregate parser hand error frames
 #      on in monitor mode: an interface that asked must get the ones the MAC
 #      hands up;
-#   2. rtw_recv_monitor() asks rtw_mon_fcs_wanted() for the interface and for
-#      the vif, each with its own flag, the flags read once; a frame the
-#      interface did not ask for is counted as rx_skip_crc_err and freed, not
-#      handed to the stack; one a vif that is up did not ask for is counted
-#      in the vif's own statistics (rx_crc_errors and rx_errors,
+#   2. rtw_mon_rx_to() asks rtw_mon_fcs_wanted() for the interface and for a
+#      vif that is up, each with its own flag, the flags read once; the
+#      monitor path asks it once for each frame, and the radiotap header and
+#      rtw_recv_monitor() go by that answer, which reads no flag of its own:
+#      a frame the interface does not take is counted as rx_skip_crc_err and
+#      not handed to the interface (freed, or given to the vif where the vif
+#      alone takes it); one with an FCS error a vif that is up does not take
+#      is counted in the vif's own statistics (rx_crc_errors and rx_errors,
 #      rtw_mon_vif_crc_err());
 #   3. fill_radiotap_hdr() flags a frame with an FCS error as BADFCS whenever
 #      it is delivered;
@@ -81,21 +84,55 @@ audit() {
 		bad=1
 	}
 
-	# 2. per interface
+	# 2. per interface: asked once, in one place, and the delivery goes by the answer
+	awk '/^u8 rtw_mon_rx_to\(_adapter \*padapter, bool bad_fcs\)$/ { p = 1; next }
+	     p && /^\tu8 fcsfail = READ_ONCE\(padapter->recvpriv\.mon_fcsfail\);$/ { f = NR }
+	     p && /mon_fcsfail/ { nf++ }
+	     p && /^\tu8 to = 0;$/ { z = NR }
+	     p && /^\tif \(rtw_mon_fcs_wanted\(fcsfail, RTW_MON_FCSFAIL_IF, bad_fcs\)\)$/ { i = NR }
+	     p && i && NR == i + 1 && /^\t\tto \|= RTW_MON_FCSFAIL_IF;$/ { i2 = NR }
+	     p && /^\tif \(rtw_mon_vif_up\(padapter\) && rtw_mon_fcs_wanted\(fcsfail, RTW_MON_FCSFAIL_VIF, bad_fcs\)\)$/ { v = NR }
+	     p && v && NR == v + 1 && /^\t\tto \|= RTW_MON_FCSFAIL_VIF;$/ { v2 = NR }
+	     p && /to (\|)?= / { nt++ }
+	     p && /^\treturn to;$/ { r = NR }
+	     p && /^}/ { exit }
+	     END { exit !(f && nf == 1 && z && i > z && i2 && v > i2 && v2 && nt == 3 && r > v2) }' "$recv" || {
+		echo "recv_linux.c: rtw_mon_rx_to() must read the flags once and name the interface and a vif that is up each by its own flag"
+		bad=1
+	}
+	dirs=
+	for d in core os_dep hal include; do
+		[ -d "$root/$d" ] && dirs="$dirs $root/$d"
+	done
+	# shellcheck disable=SC2086
+	all=$(grep -rhE 'rtw_mon_rx_to\(' $dirs); rc=$?
+	[ $rc -le 1 ] || {
+		echo "grep failed over the driver tree (rc $rc): the callers of rtw_mon_rx_to() are not known"
+		return 1
+	}
+	n=$(printf '%s\n' "$all" | grep -Ev '^[[:space:]]*(/\*|\*)' | grep -Evc '^$|^u8 rtw_mon_rx_to\(_adapter \*padapter, bool bad_fcs\)$|^extern u8 rtw_mon_rx_to\(_adapter \*padapter, bool bad_fcs\);$|^	to = rtw_mon_rx_to\(padapter, rframe->u\.hdr\.attrib\.crc_err\);$')
+	m=$(grep -c '^	to = rtw_mon_rx_to(padapter, rframe->u\.hdr\.attrib\.crc_err);$' "$core")
+	f=$(grep -cE 'mon_fcsfail|rtw_mon_fcs_wanted\(' "$core")
+	[ "$n" = 0 ] && [ "$m" = 1 ] && [ "$f" = 0 ] || {
+		echo "rtw_recv.c: the monitor path must ask rtw_mon_rx_to() once for each frame, with its FCS, and read no flag of its own ($n unknown calls, $m calls, $f reads)"
+		bad=1
+	}
 	awk '/^int rtw_recv_monitor\(/ { p = 1 }
-	     p && /bad_fcs = pattrib->crc_err;/ { b = NR }
-	     p && /fcsfail = READ_ONCE\(precvpriv->mon_fcsfail\);/ { f = NR; nf++ }
-	     p && /mon_vif = rtw_mon_vif_up\(padapter\) && rtw_mon_fcs_wanted\(fcsfail, RTW_MON_FCSFAIL_VIF, bad_fcs\);/ { v = NR }
-	     p && /if \(!rtw_mon_fcs_wanted\(fcsfail, RTW_MON_FCSFAIL_IF, bad_fcs\)\) \{$/ { i = NR }
-	     p && /rtw_rx_drop\(precvpriv, RTW_RX_SKIP_CRC_ERR\);/ { d = NR }
-	     p && /rtw_skb_free\(skb\);/ { k = NR }
-	     p && /\} else if \(rtw_netif_rx\(padapter->pnetdev, skb\) == NET_RX_SUCCESS\) \{$/ { r = NR }
+	     p && /^\tbad_fcs = pattrib->crc_err;$/ { b = NR }
+	     p && /mon_fcsfail|rtw_mon_fcs_wanted\(|rtw_mon_rx_to\(|rtw_mon_vif_up\(/ { ask++ }
+	     p && /^\tif \(!\(to & RTW_MON_FCSFAIL_VIF\) && bad_fcs\)$/ { e = NR }
+	     p && e && NR == e + 1 && /^\t\trtw_mon_vif_crc_err\(padapter\);$/ { x = NR }
+	     p && /^\tif \(!\(to & RTW_MON_FCSFAIL_IF\)\) \{$/ { i = NR }
+	     p && i && NR == i + 2 && /^\t\trtw_rx_drop\(precvpriv, RTW_RX_SKIP_CRC_ERR\);$/ { d = NR }
+	     p && d && NR == d + 1 && /^\t\tif \(to & RTW_MON_FCSFAIL_VIF\)$/ { d1 = NR }
+	     p && d1 && NR == d1 + 1 && /^\t\t\trtw_mon_vif_rx\(padapter, skb, len, true\);$/ { d2 = NR }
+	     p && d2 && NR == d2 + 1 && /^\t\telse$/ { d3 = NR }
+	     p && d3 && NR == d3 + 1 && /^\t\t\trtw_skb_free\(skb\);$/ { k = NR }
+	     p && k && NR == k + 1 && /^\t\} else if \(rtw_netif_rx\(padapter->pnetdev, skb\) == NET_RX_SUCCESS\) \{$/ { r = NR }
 	     p && /rtw_netif_rx\(padapter->pnetdev, skb\)/ { nr++ }
 	     p && /^}/ { exit }
-	     p && /^\telse if \(bad_fcs\)$/ { e = NR }
-	     p && /^\t\trtw_mon_vif_crc_err\(padapter\);$/ { x = NR }
-	     END { exit !(b && f > b && nf == 1 && v > f && e == v + 3 && x == e + 1 && i > v && d > i && k == d + 1 && r == k + 1 && nr == 1) }' "$recv" || {
-		echo "recv_linux.c: rtw_recv_monitor() must give a frame with an FCS error only to the interface and the vif that asked, count and free the one the interface did not ask for, and count the one the vif did not ask for"
+	     END { exit !(b && e > b && x && i > x && k && r && nr == 1 && !ask) }' "$recv" || {
+		echo "recv_linux.c: rtw_recv_monitor() must go by the answer of rtw_mon_rx_to(): count the frame the interface does not take and give it only to a vif that takes it alone, and count the frame with an FCS error a vif does not take"
 		bad=1
 	}
 	awk '/^static void rtw_mon_vif_crc_err\(_adapter \*padapter\)$/ { p = 1; next }
@@ -198,7 +235,7 @@ audit() {
 
 	# 5. one writer, the reader of the receive path, the reader of the receive filter
 	n=$(grep -rhE 'mon_fcsfail\b' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | grep -Ev '^[[:space:]]*(/\*|\*([[:space:]/]|$))' |
-		grep -Evc 'fcsfail = READ_ONCE\(precvpriv->mon_fcsfail\);|WRITE_ONCE\(precvpriv->mon_fcsfail, next\);|u8 cur = precvpriv->mon_fcsfail;|rtw_cfg80211_mon_fcsfail\(|rtw_wx_mon_fcsfail\(|rtw_mon_accept_crc_err\(MLME_IS_MONITOR\(iface\), READ_ONCE\(iface->recvpriv\.mon_fcsfail\),$')
+		grep -Evc '^	u8 fcsfail = READ_ONCE\(padapter->recvpriv\.mon_fcsfail\);$|WRITE_ONCE\(precvpriv->mon_fcsfail, next\);|u8 cur = precvpriv->mon_fcsfail;|rtw_cfg80211_mon_fcsfail\(|rtw_wx_mon_fcsfail\(|rtw_mon_accept_crc_err\(MLME_IS_MONITOR\(iface\), READ_ONCE\(iface->recvpriv\.mon_fcsfail\),$')
 	[ "$n" = 0 ] || {
 		echo "the flags (recv_priv.mon_fcsfail) are used in $n place(s) the audit does not know"
 		bad=1
@@ -364,15 +401,25 @@ selftest() {
 	neg "the parser keeps error frames from monitor mode" $U 's/\t\tmonitor \|\| padapter->registrypriv\.mp_mode != 0\);/\t\tpadapter->registrypriv.mp_mode != 0);/'
 	neg "the parser hands error frames on by the flags, before the radiotap code" $U 's/\t\tmonitor \|\| padapter->registrypriv\.mp_mode != 0\);/\t\t(monitor \&\& READ_ONCE(precvpriv->mon_fcsfail)) || padapter->registrypriv.mp_mode != 0);/'
 	R=os_dep/linux/recv_linux.c
-	neg "the interface gets FCS-error frames only the vif asked for" $R 's/\tif \(!rtw_mon_fcs_wanted\(fcsfail, RTW_MON_FCSFAIL_IF, bad_fcs\)\) \{\n.*?\n\t\} else if \(rtw_netif_rx/\tif (rtw_netif_rx/s'
-	neg "the vif gets FCS-error frames only the interface asked for" $R 's/ && rtw_mon_fcs_wanted\(fcsfail, RTW_MON_FCSFAIL_VIF, bad_fcs\);/;/'
+	K=core/rtw_recv.c
+	neg "the interface gets FCS-error frames only the vif asked for" $R 's/\tif \(rtw_mon_fcs_wanted\(fcsfail, RTW_MON_FCSFAIL_IF, bad_fcs\)\)\n\t(\tto \|= RTW_MON_FCSFAIL_IF;)/$1/'
+	neg "the interface is handed frames it does not take" $R 's/\tif \(!\(to & RTW_MON_FCSFAIL_IF\)\) \{/\tif (0) {/'
+	neg "the vif gets FCS-error frames only the interface asked for" $R 's/ && rtw_mon_fcs_wanted\(fcsfail, RTW_MON_FCSFAIL_VIF, bad_fcs\)\)/)/'
+	neg "a vif that is down is named" $R 's/\tif \(rtw_mon_vif_up\(padapter\) && /\tif (/'
 	neg "the vif is asked with the interface's flag" $R 's/rtw_mon_fcs_wanted\(fcsfail, RTW_MON_FCSFAIL_VIF, bad_fcs\)/rtw_mon_fcs_wanted(fcsfail, RTW_MON_FCSFAIL_IF, bad_fcs)/'
-	neg "the interface is asked with the vif's flag" $R 's/if \(!rtw_mon_fcs_wanted\(fcsfail, RTW_MON_FCSFAIL_IF, bad_fcs\)\) \{/if (!rtw_mon_fcs_wanted(fcsfail, RTW_MON_FCSFAIL_VIF, bad_fcs)) {/'
-	neg "a frame the interface did not ask for is not counted" $R 's/\t\trtw_rx_drop\(precvpriv, RTW_RX_SKIP_CRC_ERR\);\n(\t\trtw_skb_free\(skb\);)/$1/'
-	neg "a frame the interface did not ask for is leaked" $R 's/(\t\trtw_rx_drop\(precvpriv, RTW_RX_SKIP_CRC_ERR\);\n)\t\trtw_skb_free\(skb\);\n/$1/'
-	neg "the flags are read twice for one frame" $R 's/rtw_mon_fcs_wanted\(fcsfail, RTW_MON_FCSFAIL_VIF, bad_fcs\);/rtw_mon_fcs_wanted(READ_ONCE(precvpriv->mon_fcsfail), RTW_MON_FCSFAIL_VIF, bad_fcs);/'
-	neg "an FCS-error frame the vif did not ask for is counted nowhere" $R 's/\n\telse if \(bad_fcs\)\n\t\trtw_mon_vif_crc_err\(padapter\);//'
-	neg "a frame the vif does not get counts as an FCS error whatever its FCS" $R 's/\n\telse if \(bad_fcs\)\n(\t\trtw_mon_vif_crc_err\(padapter\);)/\n\telse\n$1/'
+	neg "the interface is asked with the vif's flag" $R 's/\tif \(rtw_mon_fcs_wanted\(fcsfail, RTW_MON_FCSFAIL_IF, bad_fcs\)\)/\tif (rtw_mon_fcs_wanted(fcsfail, RTW_MON_FCSFAIL_VIF, bad_fcs))/'
+	neg "the vif's answer names the interface" $R 's/\t\tto \|= RTW_MON_FCSFAIL_VIF;/\t\tto |= RTW_MON_FCSFAIL_IF;/'
+	neg "a frame the interface did not ask for is not counted" $R 's/\t\trtw_rx_drop\(precvpriv, RTW_RX_SKIP_CRC_ERR\);\n(\t\tif \(to & RTW_MON_FCSFAIL_VIF\)\n)/$1/'
+	neg "a frame the interface did not ask for is leaked" $R 's/(\t\t\trtw_mon_vif_rx\(padapter, skb, len, true\);\n)\t\telse\n\t\t\trtw_skb_free\(skb\);\n/$1/'
+	neg "a frame the vif alone asked for is freed" $R 's/(\t\tif \(to & RTW_MON_FCSFAIL_VIF\)\n)\t\t\trtw_mon_vif_rx\(padapter, skb, len, true\);\n\t\telse\n(\t\t\trtw_skb_free\(skb\);\n)/$2/'
+	neg "the flags are read twice for one frame" $R 's/rtw_mon_fcs_wanted\(fcsfail, RTW_MON_FCSFAIL_VIF, bad_fcs\)/rtw_mon_fcs_wanted(READ_ONCE(padapter->recvpriv.mon_fcsfail), RTW_MON_FCSFAIL_VIF, bad_fcs)/'
+	neg "the delivery asks the flags itself" $R 's/(\tbad_fcs = pattrib->crc_err;\n)/$1\tto = rtw_mon_rx_to(padapter, bad_fcs);\n/'
+	neg "the interfaces are asked twice for one frame" $K 's/(\tret = rtw_recv_monitor\(padapter, rframe, to, vif_skb\);)/\tto = rtw_mon_rx_to(padapter, rframe->u.hdr.attrib.crc_err);\n$1/'
+	neg "the interfaces are asked as if every frame had a good FCS" $K 's/\tto = rtw_mon_rx_to\(padapter, rframe->u\.hdr\.attrib\.crc_err\);/\tto = rtw_mon_rx_to(padapter, false);/'
+	neg "the monitor path reads the flags of its own" $K 's/(\tto = rtw_mon_rx_to\([^\n]*\n)/$1\tif (READ_ONCE(padapter->recvpriv.mon_fcsfail))\n\t\tto |= RTW_MON_FCSFAIL_IF;\n/'
+	neg "an FCS-error frame the vif did not ask for is counted nowhere" $R 's/\tif \(!\(to & RTW_MON_FCSFAIL_VIF\) && bad_fcs\)\n\t\trtw_mon_vif_crc_err\(padapter\);\n//'
+	neg "a frame the vif does not get counts as an FCS error whatever its FCS" $R 's/\tif \(!\(to & RTW_MON_FCSFAIL_VIF\) && bad_fcs\)/\tif (!(to \& RTW_MON_FCSFAIL_VIF))/'
+	neg "the vif counts as FCS errors the frames it takes" $R 's/\tif \(!\(to & RTW_MON_FCSFAIL_VIF\) && bad_fcs\)/\tif ((to \& RTW_MON_FCSFAIL_VIF) \&\& bad_fcs)/'
 	neg "a vif that is down counts FCS errors" $R 's/\tif \(mon && netif_running\(mon\)\) \{\n(\t\tmon->stats\.rx_crc_errors\+\+;)/\tif (mon) {\n$1/'
 	neg "the vif's skipped frame is counted as a dropped one" $R 's/\t\tmon->stats\.rx_crc_errors\+\+;\n\t\tmon->stats\.rx_errors\+\+;/\t\tmon->stats.rx_dropped++;/'
 	neg "the vif followed without RCU for its count" $R 's/\trcu_read_lock\(\);\n(\tmon = rcu_dereference\(adapter_wdev_data\(padapter\)->pmon_ndev\);\n\tif \(mon && netif_running\(mon\)\) \{\n\t\tmon->stats\.rx_crc_errors)/$1/'

@@ -57,9 +57,11 @@
  * another address, or none, is neither a match nor an orphan. So an A-MPDU
  * whose first MPDU arrived is never counted as one whose first MPDU did not.
  *
- * The state is per interface and has one writer, the monitor delivery path
- * (fill_radiotap_hdr()), one step per frame in the order of delivery. A new
- * monitor session starts it afresh (rtw_mon_ampdu_begin()).
+ * An adapter holds one state for each interface that can take its monitor
+ * frames (enum rtw_mon_ampdu_if), each holding what that interface's capture
+ * holds (rtw_mon_ampdu_step_all()). They have one writer, the monitor
+ * delivery path (fill_radiotap_hdr()), one step per frame in the order of
+ * delivery. A new monitor session starts them afresh (rtw_mon_ampdu_begin()).
  *
  * Like the RX parser headers this one uses no driver or kernel API, so that
  * tools/mon-ampdu-test compiles and runs what the module is built from.
