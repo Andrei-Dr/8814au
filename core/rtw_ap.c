@@ -4244,6 +4244,15 @@ void stop_ap_mode(_adapter *padapter)
 	 * (rtw_mgmt_xmitframe_coalesce()): the state is zeroed under the same
 	 * lock, so such a frame is signed with the key before or finds none
 	 * after, never zeroes.
+	 *
+	 * The settings are whose the epoch says (rtw_sec_epoch.h), and they
+	 * are cleared under its lock, as every reset is. A start whose
+	 * settings were handed over one request at a time (the legacy
+	 * hostapd interface: default keys, then the beacon) and whose beacon
+	 * never came left them waiting for that start; they are cleared here,
+	 * and so the wait ends with them. Left open, it made every later reset
+	 * void and kept the next connect's first setting from running the
+	 * reset owed for the link before it.
 	 */
 	_enter_critical_bh(&padapter->security_key_mutex, &irqL);
 	padapter->securitypriv.binstallGrpkey = _FALSE;
@@ -4256,9 +4265,10 @@ void stop_ap_mode(_adapter *padapter)
 
 		rtw_zero_keep(&padapter->securitypriv, sizeof(struct security_priv), keep, ARRAY_SIZE(keep));
 	}
-	_exit_critical_bh(&padapter->security_key_mutex, &irqL);
 	padapter->securitypriv.ndisauthtype = Ndis802_11AuthModeOpen;
 	padapter->securitypriv.ndisencryptstatus = Ndis802_11WEPDisabled;
+	rtw_sec_connect_abandoned(&padapter->sec_epoch);
+	_exit_critical_bh(&padapter->security_key_mutex, &irqL);
 
 #ifdef CONFIG_DFS_MASTER
 	rtw_dfs_rd_en_decision(padapter, self_action, 0);

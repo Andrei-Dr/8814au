@@ -1516,7 +1516,7 @@ mutant "bip lock: a station's management group key is written without the lock (
 mutant "bip lock: stop_ap_mode() zeroes the security state without the lock" rtw_ap.c \
 	's/\t_enter_critical_bh\(&padapter->security_key_mutex, &irqL\);\n(\tpadapter->securitypriv\.binstallGrpkey = _FALSE;)/$1/'
 mutant "bip lock: stop_ap_mode() leaves the lock before it zeroes" rtw_ap.c \
-	's/(\t\trtw_zero_keep\(&padapter->securitypriv, [^\n]*\n\t\}\n)\t_exit_critical_bh\(&padapter->security_key_mutex, &irqL\);\n/\t_exit_critical_bh(&padapter->security_key_mutex, &irqL);\n$1/'
+	's/(\t\trtw_zero_keep\(&padapter->securitypriv, [^\n]*\n\t\}\n)((?:\t[^\n]*\n)*?)\t_exit_critical_bh\(&padapter->security_key_mutex, &irqL\);\n/\t_exit_critical_bh(&padapter->security_key_mutex, &irqL);\n$1$2/'
 mutant "bip lock: a deleted key leaves the table without the lock" rtw_recv.c \
 	's/\t_enter_critical_bh\(&adapter->security_key_mutex, &irqL\);\n(\trtw_shared_key_remove\(sec, idx\);\n)\t_exit_critical_bh\(&adapter->security_key_mutex, &irqL\);\n/$1/'
 # a group-addressed frame is encrypted, and its Michael MIC made, with the key of the key ID its IV names, copied once

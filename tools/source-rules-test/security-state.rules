@@ -67,3 +67,7 @@ need RTW_SEC_KEEP\(grp_rx_key\),
 need RTW_SEC_KEEP\(group_key_in_hw\),
 call rtw_zero_keep\(sec, sizeof\(\*sec\), keep, ARRAY_SIZE\(keep\)\);
 never group_key_in_hw *=[^=]|grp_rx_key[^,)]* =[^=]|(_rtw_memset|memset|memcpy)\((sec,|&?sec->(grp_rx_key|group_key_in_hw))
+
+rule an AP or mesh stop clears its settings inside security_key_mutex and ends the wait of settings begun for a start that never came
+in core/rtw_ap.c stop_ap_mode
+order _enter_critical_bh\(&padapter->security_key_mutex, &irqL\); => padapter->securitypriv\.binstallGrpkey = _FALSE; => rtw_zero_keep\(&padapter->securitypriv, sizeof\(struct security_priv\), keep, ARRAY_SIZE\(keep\)\); => rtw_sec_connect_abandoned\(&padapter->sec_epoch\); => _exit_critical_bh\(&padapter->security_key_mutex, &irqL\);

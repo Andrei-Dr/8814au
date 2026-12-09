@@ -149,8 +149,10 @@ static inline int rtw_sec_join_failed_due(struct rtw_sec_epoch *e)
 
 /*
  * The connect whose settings wait for their join gives up: a setting was
- * refused, the join could not be started, or the user took the request
- * back. No join will follow, so its writes are over, and what it wrote is
+ * refused, the join could not be started, the user took the request back,
+ * or the AP the settings were for stops before its start came
+ * (stop_ap_mode(), which clears them whole itself). No join will follow,
+ * so its writes are over, and what it wrote is
  * nobody's. Returns whether the state is cleared, there and then: no reset
  * is queued for a connect that never had a link, and one queued for an
  * older link meanwhile was stamped past.
