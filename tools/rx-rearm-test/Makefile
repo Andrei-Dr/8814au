@@ -16,6 +16,7 @@
 CC ?= cc
 INC ?= ../../include
 HAL ?= ../../hal
+CORE ?= ../../core
 
 SAN := -fsanitize=address,undefined -fno-sanitize-recover=all
 WARN := -Wall -Wextra -Werror -Wshadow
@@ -25,6 +26,7 @@ SRC := $(HAL)/rtl8814a/rtl8814a_phycfg.c
 DIG := $(HAL)/phydm/phydm_dig.c
 INIT := $(HAL)/rtl8814a/usb/usb_halinit.c
 OPS := $(HAL)/rtl8814a/rtl8814a_hal_init.c
+MLME := $(CORE)/rtw_mlme_ext.c
 
 .PHONY: check mutants clean
 
@@ -38,13 +40,33 @@ $(OUT): main.c shim.h extract.h $(INC)/rtw_rx_rearm.h
 # three in the vendor's style have their return type on the line above the
 # name, so it is written here. The registers of shim.h are checked against
 # the headers that define them.
-extract.h: $(SRC) $(DIG) $(INIT) $(OPS) shim.h $(INC)/Hal8814PhyReg.h $(INC)/rtl8814a_spec.h
+extract.h: $(SRC) $(DIG) $(INIT) $(OPS) $(MLME) shim.h $(INC)/Hal8814PhyReg.h $(INC)/rtl8814a_spec.h $(INC)/rtw_rf.h
 	@for c in 'rA_IGI_Jaguar[[:space:]]+0xc50' 'rB_IGI_Jaguar[[:space:]]+0xe50' 'rC_IGI_Jaguar2[[:space:]]+0x1850' \
 		'rD_IGI_Jaguar2[[:space:]]+0x1A50' 'RF_CHNLBW_Jaguar[[:space:]]+0x18'; do \
 		grep -Eq "^#define[[:space:]]+$$c([[:space:]]|$$)" $(INC)/Hal8814PhyReg.h || \
 			{ echo "shim.h: $$c differs from Hal8814PhyReg.h"; exit 1; }; done
 	@grep -Eq '^#define[[:space:]]+REG_CCK_CHECK_8814A[[:space:]]+0x0454([[:space:]]|$$)' $(INC)/rtl8814a_spec.h || \
 		{ echo "shim.h: REG_CCK_CHECK_8814A differs from rtl8814a_spec.h"; exit 1; }
+	@for c in 'BAND_ON_2_4G = 0,' 'BAND_ON_5G = 1,' 'BAND_ON_BOTH = 2,' 'BAND_MAX = 3,'; do \
+		grep -Eq "^[[:space:]]+$$c$$" $(INC)/rtw_rf.h || { echo "shim.h: $$c differs from rtw_rf.h"; exit 1; }; done
+	@# The band the driver names: the module's band switch names the band it moves the baseband to (the shim does
+	@# the same). After the chip's init, init_hw_mlme_ext() forgets the channel and the width, names no band
+	@# (BAND_MAX) and then sets the MLME's channel, which init_mlme_ext_priv_value() took from rtw_channel: the
+	@# start test_band_after_init() models, in that order.
+	@awk '/^PHY_SwitchWirelessBand8814A\($$/ { p = 1 } p && /^\tpHalData->current_band_type = \(BAND_TYPE\)Band;$$/ { n++ } \
+	     p && /^}/ { exit } END { exit n != 1 }' $(SRC) || \
+		{ echo "rtl8814a_phycfg.c: PHY_SwitchWirelessBand8814A() no longer names the band as shim.h does"; exit 1; }
+	@awk '/^int init_hw_mlme_ext\(/ { p = 1 } \
+	     p && s == 0 && /^\tpHalData->current_channel = 0;$$/ { s = 1 } \
+	     p && s == 1 && /^\tpHalData->current_channel_bw = CHANNEL_WIDTH_MAX;$$/ { s = 2 } \
+	     p && s == 2 && /^\tpHalData->current_band_type = BAND_MAX;$$/ { s = 3 } \
+	     p && s == 3 && /^\tset_channel_bwmode\(padapter, pmlmeext->cur_channel, / { s = 4 } \
+	     p && /^}/ { exit } END { exit s != 4 }' $(MLME) || \
+		{ echo "rtw_mlme_ext.c: init_hw_mlme_ext() no longer forgets the channel, names no band and sets the MLME's channel, in that order: the start of test_band_after_init()"; exit 1; }
+	@awk '/^static void init_mlme_ext_priv_value\(/ { p = 1 } \
+	     p && /^\tpmlmeext->cur_channel = padapter->registrypriv\.channel;$$/ { n++ } \
+	     p && /^}/ { exit } END { exit n != 1 }' $(MLME) || \
+		{ echo "rtw_mlme_ext.c: the MLME's first channel is no longer rtw_channel: the channel test_band_after_init() sets"; exit 1; }
 	awk '/^static u8 phy_bb_band_8814a\(/ || /^static u8 phy_ch_band_8814a\(/ || \
 	     /^static void phy_rf_set_channel_8814a\(/ || /^static void phy_rx_rearm_8814a\(/ { p = 1 } \
 	     /^phy_SwBand8814A\($$/ { print "static BOOLEAN"; p = 1 } \

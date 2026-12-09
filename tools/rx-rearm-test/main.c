@@ -16,7 +16,9 @@
  *   - the re-arm and the gain control's own write of those registers
  *     (phydm_write_dig_reg(), cut out of hal/phydm/phydm_dig.c) exclude each
  *     other: with the gain control writing in the middle of a re-arm, the
- *     registers end up with what the gain control wrote.
+ *     registers end up with what the gain control wrote;
+ *   - after every change the driver names the band of the channel it is on
+ *     (current_band_type), also when the baseband did not have to move.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -237,6 +239,8 @@ static void test_band_change(u8 from, u8 to, enum channel_width bw)
 	CHECK(ad.hal.current_channel == to && ad.hal.current_channel_bw == bw, "%s: on %u", what, ad.hal.current_channel);
 	CHECK(count(EV_BAND) == 1, "%s: %u baseband band switches", what, count(EV_BAND));
 	CHECK(evlog[first(EV_BAND)].a == (to > 14 ? BAND_ON_5G : BAND_ON_2_4G), "%s: wrong band", what);
+	CHECK(ad.hal.current_band_type == (to > 14 ? BAND_ON_5G : BAND_ON_2_4G), "%s: the band is named %u", what,
+	      ad.hal.current_band_type);
 	check_rf18(to, what);
 	CHECK(last(EV_RF_W) < first(EV_BAND), "%s: RF 0x18 written after the baseband changed band", what);
 	check_bw_follows(bw, what);
@@ -257,6 +261,8 @@ static void test_same_band(u8 from, u8 to)
 	PHY_SetSwChnlBWMode8814(&ad, to, CHANNEL_WIDTH_20, 0, 0);
 
 	CHECK(count(EV_BAND) == 0, "%s: baseband band switch inside a band", what);
+	CHECK(ad.hal.current_band_type == (to > 14 ? BAND_ON_5G : BAND_ON_2_4G), "%s: the band is named %u", what,
+	      ad.hal.current_band_type);
 	check_rf18(to, what);
 	check_bw_follows(CHANNEL_WIDTH_20, what);
 	for (i = 0; i < nev; i++) {
@@ -307,6 +313,52 @@ static void test_init(u8 ch)
 	check_bw_follows(CHANNEL_WIDTH_20, what);
 	CHECK(count(EV_TXPWR) == 1 && last(EV_TXPWR) < rearm_at(), "%s: transmit power set after the re-arm", what);
 	check_rearm_last(igi, what);
+}
+
+/*
+ * The band the driver names (current_band_type: the TX power read-back, the
+ * response rates and the gain control read it) after the chip is brought up.
+ * The chip's init (the lines of usb_halinit.c) sets rtw_channel = @first;
+ * init_hw_mlme_ext() then forgets the channel and the width, names no band
+ * (BAND_MAX), so that its channel set is made in full, and sets the MLME's
+ * channel, which is rtw_channel again (init_mlme_ext_priv_value(); the
+ * Makefile holds those lines). The baseband is on the band of @first already
+ * and does not move, on 2.4 GHz and on 5 GHz alike: that set must still name
+ * the band. A later change to @ch (0: none) must leave the band of @ch named,
+ * also when it stays inside the band.
+ */
+static void test_band_after_init(u8 first, u8 ch)
+{
+	char what[40];
+
+	snprintf(what, sizeof(what), "init on %u, then %u", first, ch);
+	reset();
+	ad.registrypriv.channel = first;
+	init_band_and_channel(&ad);
+	ad.hal.current_channel = 0;
+	ad.hal.current_channel_bw = CHANNEL_WIDTH_MAX;
+	ad.hal.current_band_type = BAND_MAX;
+	start_log();
+	PHY_SetSwChnlBWMode8814(&ad, first, CHANNEL_WIDTH_20, 0, 0);
+
+	CHECK(ad.hal.current_channel == first && ad.hal.current_channel_bw == CHANNEL_WIDTH_20, "%s: on %u", what,
+	      ad.hal.current_channel);
+	CHECK(ad.hal.current_band_type == (first > 14 ? BAND_ON_5G : BAND_ON_2_4G),
+	      "%s: after init_hw_mlme_ext() the band is named %u", what, ad.hal.current_band_type);
+	CHECK(count(EV_BAND) == 0, "%s: %u baseband band switches in init_hw_mlme_ext()", what, count(EV_BAND));
+	check_rf18(first, what);
+	if (!ch)
+		return;
+
+	start_log();
+	PHY_SetSwChnlBWMode8814(&ad, ch, CHANNEL_WIDTH_20, 0, 0);
+
+	CHECK(ad.hal.current_channel == ch && ad.hal.current_channel_bw == CHANNEL_WIDTH_20, "%s: on %u", what,
+	      ad.hal.current_channel);
+	CHECK(ad.hal.current_band_type == (ch > 14 ? BAND_ON_5G : BAND_ON_2_4G), "%s: the band is named %u", what,
+	      ad.hal.current_band_type);
+	CHECK(count(EV_BAND) == ((first > 14) != (ch > 14)), "%s: %u baseband band switches", what, count(EV_BAND));
+	check_rf18(ch, what);
 }
 
 /*
@@ -466,6 +518,10 @@ int main(void)
 	};
 	/* rtw_channel: the first channel the chip's init sets */
 	static const u8 first_ch[] = { 1, 6, 14, 36, 64, 104, 140, 149, 165 };
+	/* rtw_channel, then the first change after init_hw_mlme_ext() (0: none) */
+	static const u8 after_init[][2] = {
+		{ 1, 0 }, { 6, 11 }, { 14, 1 }, { 36, 0 }, { 104, 149 }, { 165, 36 }, { 1, 36 }, { 149, 6 },
+	};
 	unsigned int i;
 
 	test_rule();
@@ -477,6 +533,8 @@ int main(void)
 		test_same_band(inside[i][0], inside[i][1]);
 	for (i = 0; i < ARRAY_SIZE(first_ch); i++)
 		test_init(first_ch[i]);
+	for (i = 0; i < ARRAY_SIZE(after_init); i++)
+		test_band_after_init(after_init[i][0], after_init[i][1]);
 	test_fw_offload();
 	test_pseudo_rf();
 	test_bw_only_and_iqk();
@@ -490,7 +548,7 @@ int main(void)
 		printf("rx-rearm-test: %d checks failed\n", failures);
 		return 1;
 	}
-	printf("rx-rearm-test: %zu band changes, %zu moves inside a band, the chip's init on %zu first channels, 6 special cases, the gain rule over its whole field, the gain control writing at each of the 8 writes of a re-arm: ok\n",
-	       ARRAY_SIZE(cross) + ARRAY_SIZE(wide), ARRAY_SIZE(inside), ARRAY_SIZE(first_ch));
+	printf("rx-rearm-test: %zu band changes, %zu moves inside a band, the chip's init on %zu first channels, the band named after it on %zu, 6 special cases, the gain rule over its whole field, the gain control writing at each of the 8 writes of a re-arm: ok\n",
+	       ARRAY_SIZE(cross) + ARRAY_SIZE(wide), ARRAY_SIZE(inside), ARRAY_SIZE(first_ch), ARRAY_SIZE(after_init));
 	return 0;
 }

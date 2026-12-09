@@ -12,19 +12,21 @@ set -u
 cd "$(dirname "$0")" || exit 2
 inc=${INC:-../../include}
 hal=${HAL:-../../hal}
+core=${CORE:-../../core}
 tmp=mutant.tmp
 fail=0 total=0
 
 # the scratch directory holds the test and the sources it reads, so nothing
 # built from a mutant is left where the real test would pick it up
 run() {
-	make -s -C "$tmp" INC=. HAL=. WARN=-w rx_rearm_test >"$tmp/build.log" 2>&1 &&
+	make -s -C "$tmp" INC=. HAL=. CORE=. WARN=-w rx_rearm_test >"$tmp/build.log" 2>&1 &&
 		sh -c '"$0" >"$1" 2>&1' "$tmp/rx_rearm_test" "$tmp/run.log" 2>/dev/null
 }
 
 fresh() {
 	rm -rf "$tmp" && mkdir -p "$tmp/rtl8814a/usb" "$tmp/phydm" && cp Makefile main.c shim.h "$inc"/rtw_rx_rearm.h \
-		"$inc"/Hal8814PhyReg.h "$inc"/rtl8814a_spec.h "$tmp"/ &&
+		"$inc"/Hal8814PhyReg.h "$inc"/rtl8814a_spec.h "$inc"/rtw_rf.h \
+		"$core"/rtw_mlme_ext.c "$tmp"/ &&
 		cp "$hal"/rtl8814a/rtl8814a_phycfg.c "$hal"/rtl8814a/rtl8814a_hal_init.c "$tmp"/rtl8814a/ &&
 		cp "$hal"/rtl8814a/usb/usb_halinit.c "$tmp"/rtl8814a/usb/ &&
 		cp "$hal"/phydm/phydm_dig.c "$tmp"/phydm/ || exit 2
@@ -36,7 +38,7 @@ mutant() {
 	fresh
 	perl -0pi -e "$subst" "$tmp/$file"
 	orig=$inc/$file
-	case $file in rtl8814a/* | phydm/*) orig=$hal/$file ;; esac
+	case $file in rtl8814a/* | phydm/*) orig=$hal/$file ;; rtw_mlme_ext.c) orig=$core/$file ;; esac
 	if cmp -s "$orig" "$tmp/$file"; then
 		echo "STALE    $name: the pattern does not match $file"
 		fail=$((fail + 1))
@@ -127,6 +129,19 @@ mutant "the init sets a fixed first channel, not rtw_channel" $U \
 	's/(\trtw_hal_set_chnl_bw\(Adapter, )Adapter->registrypriv\.channel,/$1 1,/'
 mutant "the channel handler of the chip is another function than the one under test" rtl8814a/rtl8814a_hal_init.c \
 	's/pHalFunc->set_chnl_bw_handler = &PHY_SetSwChnlBWMode8814;/pHalFunc->set_chnl_bw_handler = \&PHY_SetSwChnlBWMode8814_other;/'
+
+# the band the driver names after init_hw_mlme_ext() and after a change inside a band (test_band_after_init)
+mutant "the band left unnamed when the baseband does not move" $P \
+	's/\telse\n\t\t\/\*\n\t\t \* The baseband is on the channel.*?\t\tGET_HAL_DATA\(pAdapter\)->current_band_type = \(BAND_TYPE\)BandToSW;\n//s'
+mutant "the module's band switch no longer names the band (shim.h does)" $P \
+	's/\tpHalData->current_band_type = \(BAND_TYPE\)Band;\n//'
+mutant "the band named only on the way to 5 GHz" $P \
+	's/\telse\n(\t\t\/\*\n\t\t \* The baseband is on the channel)/\telse if (BandToSW == BAND_ON_5G)\n$1/'
+M=rtw_mlme_ext.c
+mutant "init_hw_mlme_ext() leaves the band the chip's init named (the test would start from another state)" $M \
+	's/\tpHalData->current_band_type = BAND_MAX;\n(\t#else)/$1/'
+mutant "the MLME's first channel is not rtw_channel (the test would set another channel)" $M \
+	's/\tpmlmeext->cur_channel = padapter->registrypriv\.channel;/\tpmlmeext->cur_channel = 1;/'
 
 D=phydm/phydm_dig.c
 mutant "the gain control writes its registers without the lock" $D \

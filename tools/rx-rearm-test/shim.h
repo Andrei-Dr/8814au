@@ -49,9 +49,9 @@ typedef int BOOLEAN;
 #define H2C_CHNL_SWITCH_OFFLOAD 0x1c
 #define RF_PSEUDO_11N 5
 
-typedef enum { BAND_ON_2_4G = 0, BAND_ON_5G = 1 } BAND_TYPE;
+typedef enum { BAND_ON_2_4G = 0, BAND_ON_5G = 1, BAND_ON_BOTH = 2, BAND_MAX = 3 } BAND_TYPE;
 enum rf_path { RF_PATH_A, RF_PATH_B, RF_PATH_C, RF_PATH_D };
-enum channel_width { CHANNEL_WIDTH_20, CHANNEL_WIDTH_40, CHANNEL_WIDTH_80 };
+enum channel_width { CHANNEL_WIDTH_20, CHANNEL_WIDTH_40, CHANNEL_WIDTH_80, CHANNEL_WIDTH_MAX = 7 };
 
 /* phydm_write_dig_reg() is cut out of hal/phydm/phydm_dig.c: what it needs */
 #define ODM_CE 0x04
@@ -69,6 +69,7 @@ struct dm_struct {
 typedef struct {
 	u8 current_channel;
 	enum channel_width current_channel_bw;
+	BAND_TYPE current_band_type;
 	u8 nCur40MhzPrimeSC, nCur80MhzPrimeSC, CurrentCenterFrequencyIndex1;
 	u8 rf_chip;
 	u8 RegFWOffload;
@@ -225,10 +226,13 @@ static u8 rtw_read8(PADAPTER a, u32 reg)
 	return reg == REG_CCK_CHECK_8814A ? bb_band_reg : 0;
 }
 
-/* the baseband's side of a band change: it is what moves REG_CCK_CHECK */
+/*
+ * the baseband's side of a band change: it is what moves REG_CCK_CHECK, and it
+ * names the band as the module's does (the Makefile holds that line)
+ */
 static int PHY_SwitchWirelessBand8814A(PADAPTER a, u8 band)
 {
-	(void)a;
+	a->hal.current_band_type = (BAND_TYPE)band;
 	bb_band_reg = band == BAND_ON_5G ? BIT7 : 0;
 	ev_add(EV_BAND, band, 0, 0, 0);
 	return 1;
