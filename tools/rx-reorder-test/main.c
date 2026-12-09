@@ -1218,6 +1218,43 @@ static void test_next(void)
 }
 
 
+static void test_session_before_the_handshake(void)
+{
+	struct link l, b;
+
+	/*
+	 * The AP opens a session on the TID of the key handshake before the
+	 * handshake: the window begins at 0. Messages 1 and 3 (numbers 0 and
+	 * 1) are not protected: they go past the window to the gate and do
+	 * not move it (rtw_rx_in_session()). The first protected frame, 2,
+	 * carries the first number of the new key (1, CCMP): the number the
+	 * key expects. It goes up at once; the rule before let it wait the
+	 * hole time behind 0 and 1, which never come into the window.
+	 */
+	link_init(&l, 64);
+	rtw_rx_win_begin(&l.start, &l.started, 0);
+	link_init(&b, 64);
+	b.old_rule = 1;
+	rtw_rx_win_begin(&b.start, &b.started, 0);
+	CHECK(link_rx(&l, 2, 1) == RTW_RX_WIN_IN);
+	CHECK(l.delivered == 1 && l.start == 3);
+	link_run(&l, 3, 2, 10);
+	CHECK(l.delivered == 11 && l.start == 13 && l.old == 0);
+	CHECK(link_rx(&b, 2, 1) == RTW_RX_WIN_IN);
+	CHECK(b.delivered == 0 && b.start == 0 && b.waits[2]);
+
+	/*
+	 * What it does not cover: the AP's first protected frames went to
+	 * another TID (its packet numbers are one counter for all TIDs), so
+	 * this TID's first frame carries a number above the one its slot
+	 * expects. That frame waits the hole time, as before.
+	 */
+	link_init(&l, 64);
+	rtw_rx_win_begin(&l.start, &l.started, 0);
+	CHECK(link_rx(&l, 2, 4) == RTW_RX_WIN_IN);
+	CHECK(l.delivered == 0 && l.start == 0 && l.waits[2]);
+}
+
 int main(void)
 {
 	test_fresh_every_state(64, 1, RTW_RX_PN_NONE);
@@ -1260,6 +1297,7 @@ int main(void)
 	test_copy_legit_streams();
 	test_late();
 	test_next();
+	test_session_before_the_handshake();
 	printf("rx-reorder-test: %lu checks, %lu failed\n", t_checks, t_failures);
 	return t_failures ? 1 : 0;
 }
