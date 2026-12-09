@@ -130,6 +130,50 @@ class Walk(unittest.TestCase):
         self.assertTrue(p and 'IFNAME' in p[0], p)
 
 
+RTAP = struct.pack('<BBHI', 0, 0, 12, 0x6) + b'\x10\x02\x00\x00'  # version 0, 12 bytes, flags + rate
+BEACON = struct.pack('<H', 0x0080) + b'\0\0' + b'\xff' * 6 + bytes.fromhex('020000000001') * 2 + b'\x10\x00'
+
+
+def frames(*data):
+    return {'fixture': 'monitor_sample', 'linktype': 803,
+            'frames': [{'data': d.hex(), 'wire': 99, 'sec': 0, 'nsec': i} for i, d in enumerate(data)]}
+
+
+class Frames(unittest.TestCase):
+    """A frames fixture: radiotap and the 802.11 MAC header only, every address a scrubber address."""
+
+    def setUp(self):
+        self.s = leakscan.Scanner(NAMES, MAP, POLICY)
+
+    def problems(self, obj):
+        return self.s.scan_json(obj, 'f.json')
+
+    def test_header_only_frames_with_scrubber_addresses_pass(self):
+        qos4 = struct.pack('<H', 0x0388) + b'\0\0' + bytes.fromhex('020000000001') + bytes.fromhex('030000000001') \
+            + bytes.fromhex('020000000002') + b'\0\0' + bytes.fromhex('020000000003') + b'\0\0'
+        ack = struct.pack('<H', 0x00d4) + b'\0\0' + bytes.fromhex('020000000002')
+        self.assertEqual(self.problems(frames(RTAP + BEACON, RTAP + qos4, RTAP + ack)), [])
+        self.assertEqual(self.s.frames, 3)
+
+    def test_a_kept_body_or_fcs_fails(self):
+        out = self.problems(frames(RTAP + BEACON + b'\x00\x07HomeNet'))
+        self.assertTrue(out and 'a body or FCS was kept' in out[0], out)
+
+    def test_a_real_address_fails(self):
+        bad = BEACON[:10] + bytes.fromhex('001122334455') + BEACON[16:]
+        out = self.problems(frames(RTAP + bad))
+        self.assertTrue(out and 'not a scrubber address' in out[0], out)
+
+    def test_vendor_namespace_extension_frames_and_odd_keys_fail(self):
+        vendor = struct.pack('<BBHI', 0, 0, 8, 1 << 30)
+        self.assertIn('vendor namespace', self.problems(frames(vendor + BEACON))[0])
+        self.assertIn('no frame a fixture keeps', self.problems(frames(RTAP + struct.pack('<H', 0x000c) + b'\0' * 8))[0])
+        odd = frames(RTAP + BEACON)
+        odd['frames'][0]['extra'] = 1
+        self.assertIn('a frame is {data, wire, sec, nsec}', self.problems(odd)[0])
+        self.assertIn('not a hex string', self.problems({'frames': [{'data': 'zz', 'wire': 1, 'sec': 0, 'nsec': 0}]})[0])
+
+
 class RealManifest(unittest.TestCase):
     """Over the real names and map: enum aliases placed after their canonical name never win."""
 

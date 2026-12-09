@@ -87,6 +87,7 @@ class Scanner:
                 self.opaque.setdefault(st, set()).add(name)
         self.attrs = 0
         self.messages = 0
+        self.frames = 0
 
     # -- text -----------------------------------------------------------------
     def scan_text(self, text, where, key=None):
@@ -192,12 +193,80 @@ class Scanner:
                 return ['%s: type %r is not one this scan knows' % (where, typ)]
         return out
 
+    # -- 802.11 frames -------------------------------------------------------
+    def frame(self, data, where):
+        """A captured frame must be a radiotap header (version 0, no vendor namespace) and an 802.11 MAC header of
+        exactly the length its frame control gives, nothing after it, every address field a scrubber address
+        (02:00:00:xx:xx:xx individual, 03:00:00:xx:xx:xx group), broadcast or zero."""
+        self.frames += 1
+        if len(data) < 8 or data[0] != 0:
+            return ['%s: not a radiotap version 0 header' % where]
+        rt = struct.unpack_from('<H', data, 2)[0]
+        off = 4
+        while True:
+            if off + 4 > rt or off + 4 > len(data):
+                return ['%s: radiotap present words overrun the header' % where]
+            word = struct.unpack_from('<I', data, off)[0]
+            if word & (1 << 30):
+                return ['%s: a radiotap vendor namespace (opaque bytes)' % where]
+            off += 4
+            if not word & (1 << 31):
+                break
+        if len(data) < rt + 2:
+            return ['%s: no 802.11 header after radiotap' % where]
+        fc = struct.unpack_from('<H', data, rt)[0]
+        ftype, sub, ds, order = (fc >> 2) & 3, (fc >> 4) & 15, (fc >> 8) & 3, (fc >> 15) & 1
+        if fc & 3 or ftype == 3:
+            return ['%s: frame control %04x is no frame a fixture keeps' % (where, fc)]
+        if ftype == 0:
+            n, addrs = 24 + 4 * order, (4, 10, 16)
+        elif ftype == 1:
+            n = {12: 10, 13: 10}.get(sub, 16 if 8 <= sub <= 15 else None)
+            if n is None:
+                return ['%s: control subtype %d is no frame a fixture keeps' % (where, sub)]
+            addrs = (4,) if n == 10 else (4, 10)
+        else:
+            qos = sub >> 3 & 1
+            n = 24 + (6 if ds == 3 else 0) + 2 * qos + 4 * (qos & order)
+            addrs = (4, 10, 16, 24) if ds == 3 else (4, 10, 16)
+        if len(data) != rt + n:
+            return ['%s: %d bytes after radiotap, the header is %d: a body or FCS was kept' % (where, len(data) - rt, n)]
+        out = []
+        for a in addrs:
+            mac = data[rt + a:rt + a + 6]
+            if not (mac[:3] in (b'\x02\x00\x00', b'\x03\x00\x00') or mac in (b'\xff' * 6, b'\0' * 6)):
+                out.append('%s: address at %d is %s, not a scrubber address' % (where, a, mac.hex(':')))
+        return out
+
+    def _frames(self, obj, where):
+        out = []
+        for k, v in obj.items():
+            if k != 'frames':
+                out += self.scan_json(v, '%s.%s' % (where, k), k)
+        for i, f in enumerate(obj['frames']):
+            w = '%s.frames[%d]' % (where, i)
+            if not isinstance(f, dict) or sorted(f) != ['data', 'nsec', 'sec', 'wire']:
+                out.append('%s: a frame is {data, wire, sec, nsec}' % w)
+                continue
+            try:
+                data = bytes.fromhex(f['data']) if isinstance(f['data'], str) else None
+            except ValueError:
+                data = None
+            if data is None:
+                out.append('%s.data: not a hex string' % w)
+                continue
+            out += self.frame(data, w)
+            out += [('%s.%s: not an integer' % (w, k)) for k in ('wire', 'sec', 'nsec') if not isinstance(f[k], int)]
+        return out
+
     # -- JSON -----------------------------------------------------------------
     def scan_json(self, obj, where, key=None):
         if isinstance(obj, dict):
             cmd = obj.get('cmd')
             if isinstance(cmd, str) and cmd.startswith('NL80211_CMD_') and 'attrs' in obj:
                 return self._message(obj, where)
+            if isinstance(obj.get('frames'), list):
+                return self._frames(obj, where)
             out = []
             for k, v in obj.items():
                 out += self.scan_text(k, '%s: key' % where)
@@ -263,7 +332,8 @@ def scan_tree(root):
                         continue
                     for i, line in enumerate(lines, 1):
                         out += s.scan_text(line, '%s:%d' % (rel, i))
-    return out, '%d files, %d netlink messages, %d attributes decoded, nothing leaks' % (files, s.messages, s.attrs)
+    return out, '%d files, %d netlink messages, %d attributes decoded, %d frames, nothing leaks' % (
+        files, s.messages, s.attrs, s.frames)
 
 
 def main(argv=None):

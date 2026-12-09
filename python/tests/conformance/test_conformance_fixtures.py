@@ -7,6 +7,7 @@ import os
 import struct
 import unittest
 
+from rtl8814au.conformance.frames import FrameScrubber
 from rtl8814au.conformance.scrub import Scrubber, build
 from rtl8814au.manifest import load
 
@@ -14,6 +15,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 # recursive: per world-state recordings live in fixtures/nl80211/<state>/
 FIXTURES = sorted(glob.glob(os.path.join(HERE, '..', 'fixtures', 'nl80211', '**', '*.json'), recursive=True))
 RTNL = sorted(glob.glob(os.path.join(HERE, '..', 'fixtures', 'rtnetlink', '**', '*.json'), recursive=True))
+FRAMES = sorted(glob.glob(os.path.join(HERE, '..', 'fixtures', 'frames', '**', '*.json'), recursive=True))
 FMT = {'u8': '=B', 'u16': '=H', 'u32': '=I', 'u64': '=Q', 's32': '=i'}
 # interface labels a session's fixtures may use: the adapter, its vif, a name refused as a second vif, one spare
 SEEDED = 4
@@ -60,6 +62,24 @@ class Fixtures(unittest.TestCase):
             self.assertEqual(sorted(fx['request']['ifinfomsg']), ['change', 'family', 'flags', 'index', 'type'], p)
             self.assertEqual((fx['request']['attrs'], fx['replies']), ('', []), p)
             self.assertTrue(fx['error'] is None or sorted(fx['error']) == ['errno', 'errno_name', 'extack'], p)
+
+    def test_frames_shape_and_scrubbed_form(self):
+        """A frames fixture (fixtures/frames/) is what fakekernel.deliver() takes, one frame per entry, and every
+        frame is a fixed point of the frame scrubber: cut to its headers, its addresses already pseudonyms."""
+        self.assertTrue(FRAMES)
+        for p in FRAMES:
+            with open(p) as f:
+                fx = json.load(f)
+            self.assertEqual(fx['fixture'], os.path.basename(p)[:-len('.json')], p)
+            self.assertEqual(sorted(fx), ['fixture', 'frames', 'kernel', 'linktype', 'source'], p)
+            self.assertIn(fx['source'], ('recorded', 'synthetic'), p)
+            s = FrameScrubber()
+            for fr in fx['frames']:
+                self.assertEqual(sorted(fr), ['data', 'nsec', 'sec', 'wire'], p)
+                data = bytes.fromhex(fr['data'])
+                self.assertEqual(s.scrub(data), data, p)
+                self.assertGreaterEqual(fr['wire'], len(data), p)
+            self.assertEqual(s.dropped, {}, p)
 
     def test_every_fixture_is_a_fixed_point_of_the_scrubber(self):
         """The recorder seeds its scrubber with a session's interfaces by ifindex (Scrubber.seed), so a fixture may
