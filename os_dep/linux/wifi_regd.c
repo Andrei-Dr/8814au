@@ -354,7 +354,8 @@ static int rtw_regd_kernel_rule_of(struct wiphy *wiphy, struct ieee80211_channel
  * country the user names. The bits that relax NO_IR or RADAR
  * (IEEE80211_CHAN_IR_CONCURRENT, _DFS_CONCURRENT) count only for a wiphy that
  * claims the relaxation, and this one claims none. Called by the notifier,
- * under RTNL.
+ * under RTNL and regd_mutex. One table for every wiphy of the device: they
+ * have the same bands, and the kernel's domain is the same for each.
  */
 static void rtw_regd_kernel_read(struct wiphy *wiphy, enum nl80211_reg_initiator initiator)
 {
@@ -408,22 +409,22 @@ static const struct rtw_regd_kernel_ch *rtw_regd_kernel_at(struct rf_ctl_t *rfct
 	return idx < ARRAY_SIZE(rfctl->regd_kernel) ? &rfctl->regd_kernel[idx] : &past;
 }
 
-/* The caller holds RTNL, or the wiphy is not registered yet. */
-void rtw_regd_apply_flags(struct wiphy *wiphy)
+/*
+ * The flags of @wiphy's channels from the copy of the channel set in
+ * rfctl->regd_set (@num entries) and what the kernel allows
+ * (rfctl->regd_kernel). The caller holds regd_mutex, and RTNL or a wiphy
+ * that is not registered yet.
+ */
+static void rtw_regd_flags_write(struct wiphy *wiphy, struct rf_ctl_t *rfctl, u8 num)
 {
-	struct dvobj_priv *dvobj = wiphy_to_dvobj(wiphy);
-	struct rf_ctl_t *rfctl = dvobj_to_rfctl(dvobj);
-	/* the copy the flags are computed from: the callers run one at a time */
-	RT_CHANNEL_INFO *set = rfctl->regd_set;
+	struct dvobj_priv *dvobj = rfctl_to_dvobj(rfctl);
+	const RT_CHANNEL_INFO *set = rfctl->regd_set;
 	const struct rtw_regd_kernel_ch *kernel;
 	struct ieee80211_supported_band *sband;
 	struct ieee80211_channel *ch;
 	unsigned int i, j, k, idx = 0;
 	bool in_set, passive;
-	u32 flags, plan;
-	u8 num;
-
-	num = rtw_rfctl_chset_snapshot_plan(rfctl, set, &plan);
+	u32 flags;
 
 	for (i = 0; i < NUM_NL80211_BANDS; i++) {
 		sband = wiphy->bands[i];
@@ -448,41 +449,111 @@ void rtw_regd_apply_flags(struct wiphy *wiphy)
 				ch->flags = flags;
 		}
 	}
+}
 
-	/*
-	 * Behind the flags: what ethtool -S reports of the plan (reg_chplan,
-	 * reg_country) is the plan of the set they were just made from. The
-	 * handler of a change names its plan only when the channel set and
-	 * the TX power follow it, so the two rows change last.
-	 */
-	smp_store_release(&rfctl->reg_applied, plan);
+/*
+ * The wiphys of the device whose flags follow the channel set, into @w
+ * (room for CONFIG_IFACE_NUMBER + 1): @self if given (the notifier's, which
+ * cfg80211 may still be registering), then every other wiphy of an
+ * interface that is registered, each once (one wiphy serves every
+ * interface with RTW_SINGLE_WIPHY). None while the work is off, and
+ * regd_flags_off is read before any wiphy is fetched. The caller holds
+ * RTNL: an adapter lets go of its wiphy under RTNL before it frees it
+ * (rtw_cfg80211_wiphy_put(), ioctl_cfg80211.c), so a wiphy found here is
+ * whole, also when wiphy_register() failed late and no
+ * rtw_wiphy_unregister() stopped the work; and the interfaces are torn
+ * down only after their wiphys were unregistered, which stops the work
+ * first. Returns how many it put in @w.
+ */
+static unsigned int rtw_regd_wiphys(struct dvobj_priv *dvobj, struct wiphy *self, struct wiphy **w)
+{
+	bool off = READ_ONCE(dvobj_to_rfctl(dvobj)->regd_flags_off) != 0;
+	struct wiphy *wiphy;
+	unsigned int i, k, n = 0;
+
+	if (self)
+		w[n++] = self;
+	for (i = 0; !off && i < dvobj->iface_nums && i < CONFIG_IFACE_NUMBER; i++) {
+		wiphy = dvobj->padapters[i] ? adapter_to_wiphy(dvobj->padapters[i]) : NULL;
+		if (!wiphy || !rtw_regd_flags_may_follow(off, wiphy->registered))
+			continue;
+		for (k = 0; k < n && w[k] != wiphy; k++)
+			;
+		if (k == n)
+			w[n++] = wiphy;
+	}
+
+	return n;
+}
+
+/*
+ * Under RTNL: the flags of every wiphy rtw_regd_wiphys() names, all from
+ * one copy of the channel set, and behind the last of them what ethtool -S
+ * reports of the plan (reg_chplan, reg_country): the plan of that copy.
+ * The handler of a change names its plan only when the channel set and the
+ * TX power follow it, so the two rows change last. A copy taken between
+ * the publish of a set and the naming of its plan has no word
+ * (rtw_regd_plan_named()): the flags follow its set, and the rows are left
+ * to the work the change schedules last.
+ */
+static void rtw_regd_apply_flags(struct dvobj_priv *dvobj, struct wiphy *self)
+{
+	struct rf_ctl_t *rfctl = dvobj_to_rfctl(dvobj);
+	struct wiphy *wiphys[CONFIG_IFACE_NUMBER + 1];
+	unsigned int i, n;
+	u32 plan;
+	u8 num;
+
+	n = rtw_regd_wiphys(dvobj, self, wiphys);
+	if (!n)
+		return;
+
+	_enter_critical_mutex_lock(&rfctl->regd_mutex, NULL);
+	num = rtw_rfctl_chset_snapshot_plan(rfctl, rfctl->regd_set, &plan);
+	for (i = 0; i < n; i++)
+		rtw_regd_flags_write(wiphys[i], rfctl, num);
+	_exit_critical_mutex(&rfctl->regd_mutex, NULL);
+
+	if (rtw_regd_plan_named(plan))
+		smp_store_release(&rfctl->reg_applied, plan);
+}
+
+/*
+ * The setup of a wiphy, before its registration (rtw_regd_init(), maybe
+ * without RTNL): its own flags only, and nothing for ethtool -S, which
+ * holds the plan of load time from the probe on
+ * (hal_com_record_channel_plan()) and every later one from
+ * rtw_regd_apply_flags().
+ */
+static void rtw_regd_apply_flags_setup(struct wiphy *wiphy)
+{
+	struct rf_ctl_t *rfctl = dvobj_to_rfctl(wiphy_to_dvobj(wiphy));
+	u8 num;
+
+	_enter_critical_mutex_lock(&rfctl->regd_mutex, NULL);
+	num = rtw_rfctl_chset_snapshot(rfctl, rfctl->regd_set);
+	rtw_regd_flags_write(wiphy, rfctl, num);
+	_exit_critical_mutex(&rfctl->regd_mutex, NULL);
 }
 
 /*
  * The driver changed its channel set by itself (set_chplan_hdl()): the
- * wiphy's flags follow from here, under RTNL. Scheduled, never waited for.
- * The wiphy is fetched under RTNL, and only while the work is on: the
- * adapter lets go of its wiphy under RTNL before it frees it
- * (rtw_cfg80211_wiphy_put(), ioctl_cfg80211.c), so the work finds the
- * wiphy whole or none, also when wiphy_register() failed late and no
- * rtw_wiphy_unregister() stopped the work.
+ * flags of every registered wiphy of the device follow from here, under
+ * RTNL (rtw_regd_wiphys() says why that keeps the wiphys whole).
+ * Scheduled, never waited for.
  */
 static void rtw_regd_flags_work(struct work_struct *work)
 {
 	struct rf_ctl_t *rfctl = container_of(work, struct rf_ctl_t, regd_flags_work);
-	struct wiphy *wiphy;
-	bool off;
 
 	rtnl_lock();
-	off = READ_ONCE(rfctl->regd_flags_off) != 0;
-	wiphy = off ? NULL : adapter_to_wiphy(dvobj_get_primary_adapter(rfctl_to_dvobj(rfctl)));
-	if (wiphy && rtw_regd_flags_may_follow(off, wiphy->registered))
-		rtw_regd_apply_flags(wiphy);
+	rtw_regd_apply_flags(rfctl_to_dvobj(rfctl), NULL);
 	rtnl_unlock();
 }
 
 void rtw_regd_flags_init(struct rf_ctl_t *rfctl)
 {
+	_rtw_mutex_init(&rfctl->regd_mutex);
 	INIT_WORK(&rfctl->regd_flags_work, rtw_regd_flags_work);
 }
 
@@ -611,6 +682,8 @@ static void rtw_regd_follow_user(struct wiphy *wiphy, const char *alpha2)
 
 static void rtw_reg_notifier(struct wiphy *wiphy, struct regulatory_request *request)
 {
+	struct rf_ctl_t *rfctl = dvobj_to_rfctl(wiphy_to_dvobj(wiphy));
+
 	switch (request->initiator) {
 	case NL80211_REGDOM_SET_BY_DRIVER:
 		RTW_INFO("%s: %s\n", __func__, "NL80211_REGDOM_SET_BY_DRIVER");
@@ -628,8 +701,10 @@ static void rtw_reg_notifier(struct wiphy *wiphy, struct regulatory_request *req
 		break;
 	}
 
+	_enter_critical_mutex_lock(&rfctl->regd_mutex, NULL);
 	rtw_regd_kernel_read(wiphy, request->initiator);
-	rtw_regd_apply_flags(wiphy);
+	_exit_critical_mutex(&rfctl->regd_mutex, NULL);
+	rtw_regd_apply_flags(wiphy_to_dvobj(wiphy), wiphy);
 }
 
 #if (LINUX_VERSION_CODE < KERNEL_VERSION(3, 9, 0))
@@ -663,7 +738,7 @@ static void _rtw_regd_init_wiphy(struct rtw_regulatory *reg, struct wiphy *wiphy
 	regd = _rtw_regdomain_select(reg);
 	wiphy_apply_custom_regulatory(wiphy, regd);
 
-	rtw_regd_apply_flags(wiphy);
+	rtw_regd_apply_flags_setup(wiphy);
 }
 
 int rtw_regd_init(struct wiphy *wiphy)

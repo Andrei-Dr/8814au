@@ -101,4 +101,18 @@ static inline enum rtw_scan_step rtw_scan_step(bool in_set, bool set_passive, bo
 	return set_passive || req_passive ? RTW_SCAN_STEP_PASSIVE : RTW_SCAN_STEP_ACTIVE;
 }
 
+/*
+ * reg_plan (drv_types.h) between the publish of a channel set and the naming
+ * of its plan: rtw_regd_applied() never makes it (its top byte is 0). A copy
+ * of the set taken in that window is of the new plan while the TX power is
+ * still of the old one: what ethtool -S reports is left as it is, and the
+ * work the change schedules last names the plan.
+ */
+#define RTW_REGD_PLAN_UNNAMED	0xffffffffu
+
+static inline bool rtw_regd_plan_named(unsigned int plan)
+{
+	return plan != RTW_REGD_PLAN_UNNAMED;
+}
+
 #endif /* __RTW_CHPLAN_RULES_H__ */

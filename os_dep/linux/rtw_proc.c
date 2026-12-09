@@ -1370,9 +1370,10 @@ static int proc_get_country_code(struct seq_file *m, void *v)
 	struct net_device *dev = m->private;
 	_adapter *adapter = (_adapter *)rtw_netdev_priv(dev);
 	struct rf_ctl_t *rfctl = adapter_to_rfctl(adapter);
+	const struct country_chplan *ent = READ_ONCE(rfctl->country_ent);	/* one read: a plan set by number has none */
 
-	if (rfctl->country_ent)
-		dump_country_chplan(m, rfctl->country_ent);
+	if (ent)
+		dump_country_chplan(m, ent);
 	else
 		RTW_PRINT_SEL(m, "unspecified\n");
 
