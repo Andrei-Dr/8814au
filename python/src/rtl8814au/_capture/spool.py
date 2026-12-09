@@ -1,0 +1,269 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
+"""The spool: blocks of the ring written to a file as the kernel filled them, without looking at a frame.
+
+The cheapest way to keep a capture: per block one write of the bytes the kernel already laid out, no work per
+frame. read() gives the blocks back; convert() turns a spool into a pcap or pcapng file through the same record
+writer a capture into a file uses, so the file is the one capture() would have written from those blocks.
+
+    with _capture.open('wlan1') as cap, spool.create('/data/a.spool', ifname='wlan1') as out:
+        for block in cap.blocks():
+            out.write_block(block)
+    spool.convert('/data/a.spool', '/data/a.pcapng')
+
+A spool file: a header (magic, byte-order mark, version, its own length, the snap length and link type its
+frames have in a capture file, the interface name, the info text), padded to 16 bytes; then per block a 16-byte
+record header (the block's length, its sequence number, 8 reserved bytes), the block's bytes as the ring held
+them, padding to 16. Everything in the byte order of the machine that wrote it (the ring's own): a spool is
+converted on a machine of the same byte order.
+"""
+import mmap
+import os
+import struct
+
+from . import _impl, _py
+from .session import _exists, _file_error, _quietly, _whole
+from .. import pcap
+from ..errors import CaptureError
+
+__all__ = ['create', 'read', 'convert', 'SpoolWriter', 'SpoolRead']
+
+_MAGIC = b'RTL8814S'
+_VERSION = 1
+_BYTE_ORDER = 0x1a2b3c4d
+_HEAD = struct.Struct('=8sIHHIIHH')     # magic, byte-order mark, version, header length, snap length, link type,
+#                                         interface name length, info text length; the two texts follow
+_RECORD = struct.Struct('=IIQ')         # block length, sequence number, reserved
+_ALIGN = 16
+_BLOCK_HDR = 48                         # struct tpacket_block_desc
+_NO_LIMIT = 1 << 62
+
+
+def _pad(n):
+    return -n % _ALIGN
+
+
+def _absolute(name, path):
+    if not isinstance(path, str) or not os.path.isabs(path) or '\0' in path:
+        raise CaptureError('invalid_argument', '%s must be an absolute path, not %r' % (name, path))
+
+
+def _make(path, made):
+    """A new file at path (mode "x": never one that exists), landed in the list made inside the call that
+    makes it: the caller's handler around this call knows the file from the instruction it exists."""
+    if os.path.lexists(path):
+        raise _exists(path)
+    try:
+        _impl.land(made, open, path, 'xb', 0)
+    except OSError as error:
+        raise _file_error(error, path) from None
+
+
+def _send(fd, data):
+    _py._send(fd, [memoryview(data)], len(data))
+
+
+def create(path, snaplen=None, ifname=None, info=None):
+    """A new spool file at path (absolute; an existing file is never overwritten). snaplen, ifname and info are
+    what a capture file converted from it will say: the snap length (None: whole frames), the interface name
+    and the info text of capture() (text to text)."""
+    _absolute('path', path)
+    if snaplen is not None:
+        _whole('snaplen', snaplen, 1)
+    if ifname is not None and (not isinstance(ifname, str) or not ifname or '\0' in ifname or len(ifname) > 255):
+        raise CaptureError('invalid_argument', 'ifname must be an interface name, not %r' % (ifname,))
+    text = ''
+    if info is not None:
+        try:
+            if not isinstance(info, dict):
+                raise ValueError('info must be a dict of text to text, not %r' % (info,))
+            text = pcap.describe(info)
+        except ValueError as error:
+            raise CaptureError('invalid_argument', str(error)) from None
+    name, text = (ifname or '').encode(), text.encode()
+    if len(text) > 0xffff:
+        raise CaptureError('invalid_argument', 'info is %d bytes of text; a spool holds at most 65535' % len(text))
+    size = _HEAD.size + len(name) + len(text)
+    header = (_HEAD.pack(_MAGIC, _BYTE_ORDER, _VERSION, size + _pad(size), snaplen or 0, pcap.LINKTYPE_RADIOTAP,
+                         len(name), len(text)) + name + text + bytes(_pad(size)))
+    made = []
+    try:
+        _make(path, made)
+        _send(made[0].fileno(), header)
+        return SpoolWriter(made[0])
+    except BaseException as error:
+        if made:                        # the file is this call's own and holds no block: take it away
+            _quietly(made[0].close)
+            _quietly(os.unlink, path)
+        if isinstance(error, OSError):
+            raise _file_error(error, path) from None
+        raise
+
+
+class SpoolWriter(object):
+    """A spool being written: write_block() per block, then close() (or use it in a `with` block)."""
+
+    def __init__(self, f):
+        self._f = f
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, kind, error, trace):
+        self.close()
+
+    def write_block(self, block):
+        """Append one block of a capture (a Block that blocks() lent) as the ring holds it."""
+        self._record(block.seq, block._lease, block.base, block.used)
+
+    def write_bytes(self, seq, data):
+        """Append one block given as its bytes (a block of a spool that was read back)."""
+        self._record(seq, memoryview(data), 0, len(data))
+
+    def _record(self, seq, buf, base, used):
+        if used < _BLOCK_HDR:
+            raise CaptureError('invalid_argument', 'a block of %d bytes; a ring block has at least its %d-byte '
+                               'header' % (used, _BLOCK_HDR))
+        if self._f.closed:
+            raise CaptureError('invalid_argument', 'the spool is closed')
+        fd = self._f.fileno()
+        size = os.lseek(fd, 0, os.SEEK_END)
+        # The slice of the ring lives in this list only, and the list is emptied on every way out: a traceback
+        # keeps the locals of the frames it passed through, and a slice left in one would pin the ring.
+        iov = []
+        try:
+            iov.append(memoryview(_RECORD.pack(used, seq, 0)))
+            iov.append(buf[base:base + used])
+            iov.append(memoryview(bytes(_pad(used))))
+            # the total is counted, not summed over the list: a name bound to the slice in a frame that a
+            # traceback keeps would pin the ring
+            _py._send(fd, iov, _RECORD.size + used + _pad(used))
+        except BaseException as error:
+            del iov[:]
+            # a block whose write did not finish is cut off again: the spool holds whole blocks only
+            _quietly(os.ftruncate, fd, size)
+            if isinstance(error, OSError):
+                raise CaptureError('kernel', 'writing the spool failed: %s; it holds the blocks written before'
+                                   % (error.strerror or error), errno=error.errno) from None
+            raise
+        finally:
+            del iov[:]
+
+    def close(self):
+        self._f.close()
+
+
+class SpoolRead(object):
+    """What read() found: snaplen, ifname and info as create() was given them, blocks as (sequence number,
+    the block's bytes), and ended: end_of_file, or file_truncated when the last block runs past the end."""
+    __slots__ = ('snaplen', 'ifname', 'info', 'blocks', 'ended')
+
+    def __init__(self, snaplen, ifname, info, blocks, ended):
+        self.snaplen = snaplen
+        self.ifname = ifname
+        self.info = info
+        self.blocks = blocks
+        self.ended = ended
+
+
+def _refuse(text):
+    return CaptureError('invalid_argument', 'not a spool this SDK reads: %s' % text)
+
+
+def _parse(buf):
+    """(snaplen, ifname, info, [(sequence number, offset, length)], ended) of a spool's bytes."""
+    if len(buf) < _HEAD.size or bytes(buf[:len(_MAGIC)]) != _MAGIC:
+        raise _refuse('it starts with %s' % bytes(buf[:8]).hex())
+    _, order, version, size, snaplen, _, name, text = _HEAD.unpack_from(buf)
+    if order != _BYTE_ORDER:
+        raise _refuse('it was written on a machine of the other byte order')
+    if version != _VERSION:
+        raise _refuse('version %d (this SDK reads %d)' % (version, _VERSION))
+    if size > len(buf) or size < _HEAD.size + name + text or size % _ALIGN:
+        raise _refuse('a header of %d bytes' % size)
+    at = _HEAD.size
+    ifname = bytes(buf[at:at + name]).decode('utf-8', 'replace') if name else None
+    info = pcap.parse_description(bytes(buf[at + name:at + name + text]).decode('utf-8', 'replace')) if text else None
+    blocks = []
+    ended = _walk(buf, size, blocks)
+    return snaplen or None, ifname, info, blocks, ended
+
+
+def _walk(buf, at, blocks):
+    end = len(buf)
+    while at < end:
+        if at + _RECORD.size > end:
+            return 'file_truncated'
+        used, seq, _ = _RECORD.unpack_from(buf, at)
+        if used < _BLOCK_HDR:
+            raise _refuse('a block of %d bytes at %d' % (used, at))
+        nxt = at + _RECORD.size + used + _pad(used)
+        if nxt > end:
+            return 'file_truncated'
+        blocks.append((seq, at + _RECORD.size, used))
+        at = nxt
+    return 'end_of_file'
+
+
+def _load(path):
+    _absolute('path', path)
+    try:
+        with open(path, 'rb') as f:
+            return f.read()
+    except OSError as error:
+        raise CaptureError('permission' if isinstance(error, PermissionError) else 'invalid_argument',
+                           'cannot read %s: %s' % (path, error.strerror or error), errno=error.errno) from None
+
+
+def read(path):
+    """The blocks of the spool at path (SpoolRead)."""
+    data = _load(path)
+    snaplen, ifname, info, blocks, ended = _parse(data)
+    return SpoolRead(snaplen, ifname, info, [(seq, data[at:at + used]) for seq, at, used in blocks], ended)
+
+
+def convert(path, out, format='pcapng'):
+    """Write the frames of the spool at path into the new capture file out (absolute; never overwritten) as
+    format, "pcapng" or "pcap", through the record writer of a capture into a file. Returns {path, format,
+    frames, bytes, blocks, cut, malformed, ended}; ended says whether the spool ended whole or cut short. A block
+    that is inconsistent raises CaptureError (its reason says how) and leaves no file at out, as does any
+    failure or interrupt before the file is whole."""
+    _absolute('out', out)
+    if format not in pcap.FORMATS:
+        raise CaptureError('invalid_argument', 'format must be one of %s, not %r' % (', '.join(pcap.FORMATS), format))
+    data = _load(path)
+    snaplen, ifname, info, blocks, ended = _parse(data)
+    stored = pcap.SNAP_ALL if snaplen is None else snaplen
+    if format == 'pcap':
+        kind, header = _py.PCAP, pcap.pcap_header(stored)
+    else:
+        kind, header = _py.PCAPNG, pcap.pcapng_header(stored, ifname, info)
+    write = _impl.record_writer()               # asked once per file
+    made = []
+    done = False
+    try:
+        _make(out, made)
+        fd = made[0].fileno()
+        _send(fd, header)
+        totals = _convert(fd, data, blocks, write, kind, [len(header), 0, 0, 0])
+        made[0].close()
+        done = True
+    except BaseException as error:
+        if made and not done:
+            _quietly(made[0].close)
+            _quietly(os.unlink, out)
+        if isinstance(error, OSError) and not isinstance(error, CaptureError):
+            raise CaptureError('kernel', 'writing %s failed: %s' % (out, error.strerror or error),
+                               errno=error.errno) from None
+        raise
+    size, frames, cut, malformed = totals
+    return {'path': out, 'format': format, 'frames': frames, 'bytes': size, 'blocks': len(blocks), 'cut': cut,
+            'malformed': malformed, 'ended': ended}
+
+
+def _convert(fd, data, blocks, write, kind, totals):
+    # The loop of convert(), a function of its own: a loop is never put directly inside a block that cleans up.
+    for _, at, used in blocks:
+        n, nbytes, cut, malformed = write(fd, data, at, used, kind, _NO_LIMIT, _NO_LIMIT)
+        totals = [totals[0] + nbytes, totals[1] + n, totals[2] + cut, totals[3] + malformed]
+    return totals
