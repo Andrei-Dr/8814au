@@ -21,9 +21,10 @@ import zlib
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir))     # rtap_oracle is one up
 
 import capdiff  # noqa: E402
+import hand_tshark  # noqa: E402
 import rtap_oracle  # noqa: E402
 from onlinux import packet_socket  # noqa: E402
-from rtl8814au import pcap  # noqa: E402
+from rtl8814au import pcap, radiotap  # noqa: E402
 from rtl8814au._capture import session  # noqa: E402
 from rtl8814au._capture.backend import PacketBackend  # noqa: E402
 from test_ring_real import LO, frame, sender  # noqa: E402
@@ -179,6 +180,69 @@ class ReadBack(unittest.TestCase):
             self.assertEqual([row for row in back if row['verdict'] != 'pass'], [])
             self.assertEqual((fields['verdict'], fields['differ'], fields['undecodable'], fields['layouts']),
                              ('pass', 0, 0, rtap_oracle.LAYOUTS), fields)
+
+
+def hand_header(freq=5180, chan_flags=0x0140, mcs=None, vht=None):
+    """A header of this driver's fields (flags with the FCS bit, channel, signal, antenna, RX flags) plus an MCS
+    field (known, flags, index) or a VHT field (known, flags, bandwidth, mcs_nss of user 0), written byte by byte
+    as test_radiotap_rx.py writes its vectors: the values the builder never emits."""
+    present = (1 << 1) | (1 << 3) | (1 << 5) | (1 << 11) | (1 << 14)
+    body = struct.pack('<BxHHbBH', 0x10, freq, chan_flags, -52, 1, 0)        # flags, pad, channel, signal, antenna, rx
+    if mcs is not None:
+        present |= 1 << 19
+        body += bytes(mcs)
+    if vht is not None:
+        present |= 1 << 21
+        known, flags, bw, user0 = vht
+        body += struct.pack('<HBB', known, flags, bw) + bytes([user0, 0, 0, 0]) + bytes([0, 0]) + struct.pack('<H', 0)
+    return bytes([0, 0]) + struct.pack('<HI', 8 + len(body), present) + body
+
+
+# Each null-by-rule case of the parser (capdiff.RULES), the short guard interval and the two 20 MHz halves of a
+# 40 MHz channel: (what it is, header, the rule it must count, or None)
+HAND = (
+    ('no band flag', hand_header(5955, 0x0040), capdiff.RULES[0]),
+    ('both band flags', hand_header(2412, 0x0180 | 0x0020), capdiff.RULES[0]),
+    ('no modulation flag', hand_header(5180, 0x0100), capdiff.RULES[1]),
+    ('two modulation flags', hand_header(2412, 0x0080 | 0x0420), capdiff.RULES[1]),
+    ('MCS index not known', hand_header(mcs=(0x05, 0x05, 3)), capdiff.RULES[2]),
+    ('VHT user 0 without streams', hand_header(vht=(0x0044, 0x04, 4, 0x90)), capdiff.RULES[3]),
+    ('VHT bandwidth with a sideband', hand_header(vht=(0x0044, 0x00, 5, 0x11)), capdiff.RULES[4]),
+    ('MCS short guard interval', hand_header(mcs=(0x07, 0x05, 15)), None),
+    ('MCS 20L', hand_header(mcs=(0x07, 0x02, 3)), None),
+    ('MCS 20U', hand_header(mcs=(0x07, 0x03, 3)), None),
+    ('VHT short guard interval', hand_header(vht=(0x0044, 0x04, 4, 0x93)), None),
+)
+
+
+class HandVectors(unittest.TestCase):
+    """The hand-written headers the builder never emits, through tshark: where the parser says null by one of
+    its rules, tshark must print something the rule names, and everywhere else the 17 keys must agree."""
+
+    def test_every_null_rule_sgi_and_the_20_mhz_halves_agree_with_tshark(self):
+        need_tools(self, 'tshark')
+        tmp = tempfile.mkdtemp(prefix='rtl8814au-hand-')
+        self.addCleanup(shutil.rmtree, tmp)
+        path = tmp + '/hand.pcap'
+        frames = [header + ACK + struct.pack('<I', zlib.crc32(ACK)) for _, header, _ in HAND]
+        with open(path, 'wb') as f:
+            f.write(pcap.pcap_header() + b''.join(pcap.pcap_record(10**9 + i, len(d), d) for i, d in enumerate(frames)))
+        row = capdiff.fields_row(path)
+        print('hand vectors through tshark: %s | %s' % (capdiff.versions().get('tshark'), row))
+        self.assertEqual((row['verdict'], row['differ'], row['undecodable'], row['records']),
+                         ('pass', 0, 0, len(HAND)), row)
+        counted = dict((rule, sum(1 for _, _, r in HAND if r == rule)) for rule in capdiff.RULES)
+        self.assertEqual(row['null_by_rule'], counted)
+
+    def test_the_recorded_tshark_rows_agree_without_tshark(self):
+        # hand_tshark.py holds what tshark printed for HAND: the same judgment on a box without the tool
+        self.assertEqual([name for name, _ in hand_tshark.ROWS], [name for name, _, _ in HAND])
+        rules = dict.fromkeys(capdiff.RULES, 0)
+        for (name, fields), (_, header, rule) in zip(hand_tshark.ROWS, HAND):
+            before = dict(rules)
+            seen = capdiff.as_rtap(dict((f, fields.get(f, [])) for f in capdiff.FIELDS), rules)
+            self.assertEqual(radiotap.parse_rx(header).to_dict(), seen, name)
+            self.assertEqual([r for r in rules if rules[r] != before[r]], [rule] if rule else [], name)
 
 
 class Judge(unittest.TestCase):

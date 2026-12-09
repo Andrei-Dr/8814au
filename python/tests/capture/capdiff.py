@@ -211,7 +211,10 @@ def as_rtap(row, rules):
         'wep': flag('radiotap.flags.wep'),
         'frag': flag('radiotap.flags.frag'),
         'freq': int(one('radiotap.channel.freq')),
-        'rate_kbps': None if one('radiotap.datarate') is None else int(round(float(one('radiotap.datarate')) * 1000)),
+        # the Rate field only: tshark also prints a data rate it works out from a known MCS index, bandwidth and
+        # guard interval, which is not a field of the header
+        'rate_kbps': (None if not words[0] & 1 << 2 or one('radiotap.datarate') is None
+                      else int(round(float(one('radiotap.datarate')) * 1000))),
         'signal_dbm': signals[0] if has_signal else None,
         'antenna': antennas[0] if has_antenna else None,
         'chains': None,

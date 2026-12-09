@@ -578,6 +578,14 @@ mutant "the record total is summed over the slices" _capture/spool.py \
 	's/\Q_py._send(fd, iov, _RECORD.size + used + _pad(used))\E/_py._send(fd, iov, sum(b.nbytes for b in iov))/' \
 	test_an_interrupt_wherever_one_can_arrive test_spool
 
+# ---- the hand vectors through tshark: what the builder never emits ----
+mutant "the two 20 MHz halves of a 40 MHz channel read as 40" radiotap.py \
+	's/\Q_MCS_BW_MHZ = (20, 40, 20, 20)\E/_MCS_BW_MHZ = (20, 40, 40, 40)/' \
+	test_the_recorded_tshark_rows_agree_without_tshark test_capture_real
+mutant "tshark's worked-out MCS rate is compared as the Rate field" ../../tests/capdiff.py \
+	's/\QNone if not words[0] & 1 << 2 or one(\E/None if one(/' \
+	test_the_recorded_tshark_rows_agree_without_tshark test_capture_real
+
 echo "capture mutants: $((total - fail)) of $total killed"
 [ "$fail" -eq 0 ] || exit 1
 rm -rf "$tmp"
