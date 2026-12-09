@@ -1,9 +1,10 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0
 #
-# Proof that step_unwind.c can fail: take one line of a step's taking back
-# out of a scratch copy of the sources at a time, cut the steps out of that
-# copy, rebuild, and require the run to fail. A mutant that survives means
+# Proof that the tests can fail: take one line of a step's taking back, or of
+# rtw_init_drv_sw()'s, out of a scratch copy of the sources at a time, cut
+# the functions out of that copy, rebuild both tests, and require a run to
+# fail. A mutant that survives means
 # that line is not tested; a pattern that no longer matches the source is an
 # error too, so this list cannot silently rot.
 #
@@ -18,25 +19,28 @@ only=${MUTANT_ONLY:-}
 tmp=mutant.tmp
 fail=0 total=0
 
-# the cut-out header is made in this directory: the real one is made again by the next "make check"
-trap 'rm -rf "$tmp" steps_extract.h' EXIT
+# the cut-out headers are made in this directory: the real ones are made again by the next "make check"
+trap 'rm -rf "$tmp" steps_extract.h init_extract.h' EXIT
 
 src() {
 	case $1 in
 	hal_usb.c) echo "$hal/hal_hci/$1" ;;
-	xmit_linux.c|recv_linux.c) echo "$osdep/$1" ;;
+	xmit_linux.c|recv_linux.c|os_intfs.c) echo "$osdep/$1" ;;
 	*) echo "$core/$1" ;;
 	esac
 }
 scratch() {
 	rm -rf "$tmp" && mkdir -p "$tmp/hal_hci" &&
-	cp "$core"/rtw_cmd.c "$core"/rtw_recv.c "$core"/rtw_xmit.c "$core"/rtw_sta_mgt.c "$osdep"/xmit_linux.c "$osdep"/recv_linux.c "$tmp"/ &&
+	cp "$core"/rtw_cmd.c "$core"/rtw_recv.c "$core"/rtw_xmit.c "$core"/rtw_sta_mgt.c "$core"/rtw_pwrctrl.c \
+		"$osdep"/xmit_linux.c "$osdep"/recv_linux.c "$osdep"/os_intfs.c "$tmp"/ &&
 	cp "$hal"/hal_hci/hal_usb.c "$tmp"/hal_hci/
 }
 passes() {
-	rm -f steps_extract.h
-	make -s CORE="$tmp" OSDEP="$tmp" HAL="$tmp" STEPS="$tmp/t" "$tmp/t" >"$tmp/build.log" 2>&1 || return 2
+	rm -f steps_extract.h init_extract.h
+	make -s CORE="$tmp" OSDEP="$tmp" HAL="$tmp" STEPS="$tmp/t" OUT="$tmp/m" "$tmp/t" "$tmp/m" >"$tmp/build.log" 2>&1 ||
+		return 2
 	"$tmp/t" >"$tmp/run.log" 2>&1 || return 1
+	"$tmp/m" >>"$tmp/run.log" 2>&1 || return 1
 	return 0
 }
 
@@ -142,6 +146,24 @@ mutant "sta: the power-save bitmap kept" rtw_sta_mgt.c \
 	's/\t\t\trtw_mfree\(pstapriv->sta_dz_bitmap, [^\n]*\n//'
 mutant "sta: the pointer left on the power-save bitmap that went back" rtw_sta_mgt.c \
 	's/\t\t\tpstapriv->sta_dz_bitmap = NULL;\n//'
+
+mutant "bcmc: no station from the table goes unnoticed" rtw_sta_mgt.c \
+	's/(\tpsta = rtw_alloc_stainfo\(pstapriv, bcast_addr\);\n\n\tif \(psta == NULL\) \{\n)\t\tres = _FAIL;\n/$1/'
+mutant "bcmc: the step succeeds whatever it got" rtw_sta_mgt.c \
+	's/(\t\*\/\n\nexit:\n\treturn )res;(\n\n\}\n\n\nstruct sta_info \*rtw_get_bcmc_stainfo)/$1_SUCCESS;$2/'
+mutant "pwrctrl: the step goes on without its workqueue" rtw_pwrctrl.c \
+	's/\tif \(!pwrctrlpriv->rtw_workqueue\)\n\t\treturn _FAIL;\n//'
+mutant "pwrctrl: the step of a second interface fails" rtw_pwrctrl.c \
+	's/(\tif \(!is_primary_adapter\(padapter\)\)\n\t\treturn )_SUCCESS;(\n#endif\n\n\t_init_pwrlock\(&pwrctrlpriv->lock\);)/$1_FAIL;$2/'
+mutant "pwrctrl: the step fails when it got through" rtw_pwrctrl.c \
+	's/(\tpwrctrlpriv->lps_ack_status = -1;\n#endif \/\* CONFIG_LPS_ACK \*\/\n\n\treturn )_SUCCESS;/$1_FAIL;/'
+
+mutant "init: a failed broadcast station goes unnoticed" os_intfs.c \
+	's/\tif \(rtw_init_bcmc_stainfo\(padapter\) == _FAIL\) \{\n[^\n]*\n\t\tgoto free_sta;\n\t\}\n/\trtw_init_bcmc_stainfo(padapter);\n/'
+mutant "init: a failed power control goes unnoticed" os_intfs.c \
+	's/\tif \(rtw_init_pwrctrl_priv\(padapter\) == _FAIL\) \{\n[^\n]*\n\t\tgoto free_sta;\n\t\}\n/\trtw_init_pwrctrl_priv(padapter);\n/'
+mutant "init: the station table kept when a later step fails" os_intfs.c \
+	's/\n\t_rtw_free_sta_priv\(&padapter->stapriv\);\nfree_recv:/\nfree_recv:/'
 
 echo "$((total - fail)) of $total mutants killed"
 [ "$fail" -eq 0 ]

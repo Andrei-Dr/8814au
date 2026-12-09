@@ -3,9 +3,11 @@
  * The steps of the adapter's software init that allocate, each run until one
  * of its allocations fails: _rtw_init_cmd_priv(), _rtw_init_evt_priv(),
  * _rtw_init_recv_priv() with usb_init_recv_priv(), _rtw_init_xmit_priv(),
- * _rtw_init_sta_priv(), and the buffer functions they call, cut out of the
- * driver's own source files (steps_extract.h), against stand-ins for the
- * types and an allocator that counts.
+ * _rtw_init_sta_priv(), rtw_init_bcmc_stainfo() (its station from the table
+ * counts as an allocation), rtw_init_pwrctrl_priv() (its workqueue), and the
+ * buffer functions they call, cut out of the driver's own source files
+ * (steps_extract.h), against stand-ins for the types and an allocator that
+ * counts.
  *
  * A step that goes on without an allocation it needs is an error: it
  * succeeds only when the allocations that failed are optional ones.
@@ -48,6 +50,9 @@ typedef uintptr_t SIZE_PTR;
 /* and the queue of C2H events, on by default (include/rtw_cmd.h) */
 #define CONFIG_C2H_WK
 #define C2H_QUEUE_MAX_LEN 10
+/* and the build that makes the power control's own workqueue, with a second interface (include/drv_conf.h) */
+#define CONFIG_RESUME_IN_WORKQUEUE
+#define CONFIG_CONCURRENT_MODE
 
 /* small pools: every allocation is failed in turn */
 #define NR_XMITFRAME 4
@@ -341,10 +346,19 @@ struct recv_priv {
 	u8 *int_in_buf;
 };
 
+struct tx_servq {
+	int qcnt;
+};
+
 struct sta_info {
 	_list list;
 	int lock;
+	struct {
+		struct tx_servq be_q;
+	} sta_xmitpriv;
 };
+
+typedef u8 NDIS_802_11_MAC_ADDRESS[6];
 
 struct sta_priv {
 	_adapter *padapter;
@@ -365,14 +379,34 @@ struct macid_ctl_t {
 	u8 num;
 };
 
+/* the fields rtw_init_pwrctrl_priv() sets in this build; it is the device object's in the driver */
+struct pwrctrl_priv {
+	int lock, check_32k_lock, pwr_state_check_timer, resume_work;
+	int rf_pwrstate, ips_enter_cnts, ips_leave_cnts, lps_enter_cnts, lps_leave_cnts, bips_processing;
+	int ips_mode, ips_mode_req, lps_level, pwr_state_check_interval, pwr_state_check_cnts;
+	int bInSuspend, bkeepfwalive, LpsIdleCount, power_mgnt, bLeisurePs, bFwCurrentInPSMode;
+	int rpwm, cpwm, pwr_mode, smart_ps, bcn_ant_mode, dtim, tog, rpwm_retry;
+	int wowlan_mode, wowlan_ap_mode, wowlan_p2p_mode, wowlan_in_resume, wowlan_last_wake_reason;
+	unsigned long ips_deny_time, lps_deny_time;
+	void *rtw_workqueue;
+};
+
+struct registry_priv {
+	int ips_mode, lps_level, mp_mode, power_mgnt, smart_ps;
+};
+
 struct adapter {
 	struct cmd_priv cmdpriv;
 	struct evt_priv evtpriv;
 	struct xmit_priv xmitpriv;
 	struct recv_priv recvpriv;
 	struct sta_priv stapriv;
+	struct pwrctrl_priv pwrctl;
+	struct registry_priv registrypriv;
+	u8 virtual_iface;
 	void *pnetdev;
 };
+typedef _adapter *PADAPTER;
 
 /* the station table's helpers: none of them allocates */
 static struct macid_ctl_t t_macid_ctl = { MACID_NUM };
@@ -382,6 +416,25 @@ static struct macid_ctl_t t_macid_ctl = { MACID_NUM };
 #define rtw_stainfo_setup_deferred(a, psta) ((void)(psta))
 #define rtw_macaddr_acl_init(a, period) ((void)(a))
 #define rtw_set_rx_chk_limit(a, limit) ((void)(a))
+
+/* a station taken from the table, which can run out: an allocation that can fail, kept by the table */
+static struct sta_info *rtw_alloc_stainfo(struct sta_priv *pstapriv, const u8 *hwaddr)
+{
+	(void)pstapriv;
+	(void)hwaddr;
+	return (struct sta_info *)t_alloc(sizeof(struct sta_info), 'm');
+}
+
+/* the power control's helpers: none of them allocates but the workqueue */
+#define adapter_to_pwrctl(a) (&(a)->pwrctl)
+#define is_primary_adapter(a) (!(a)->virtual_iface)
+#define _init_pwrlock(l) ((void)(l))
+#define rtw_get_current_time() 0UL
+#define rf_on 0
+#define RTW_PWR_STATE_CHK_INTERVAL 2000
+#define PS_MODE_ACTIVE 0
+#define PS_STATE_S4 4
+#define create_singlethread_workqueue(name) t_alloc(1, 'w')
 
 int rtw_os_xmit_resource_alloc(_adapter *padapter, struct xmit_buf *pxmitbuf, u32 alloc_sz, u8 flag);
 void rtw_os_xmit_resource_free(_adapter *padapter, struct xmit_buf *pxmitbuf, u32 free_sz, u8 flag);
@@ -393,6 +446,8 @@ sint _rtw_init_evt_priv(struct evt_priv *pevtpriv);
 sint _rtw_init_recv_priv(struct recv_priv *precvpriv, _adapter *padapter);
 s32 _rtw_init_xmit_priv(struct xmit_priv *pxmitpriv, _adapter *padapter);
 u32 _rtw_init_sta_priv(struct sta_priv *pstapriv);
+u32 rtw_init_bcmc_stainfo(_adapter *padapter);
+u8 rtw_init_pwrctrl_priv(PADAPTER padapter);
 
 static s32 rtw_hal_init_recv_priv(_adapter *padapter)
 {
@@ -441,6 +496,16 @@ static int step_sta(_adapter *a)
 	return _rtw_init_sta_priv(&a->stapriv);
 }
 
+static int step_bcmc(_adapter *a)
+{
+	return rtw_init_bcmc_stainfo(a);
+}
+
+static int step_pwr(_adapter *a)
+{
+	return rtw_init_pwrctrl_priv(a);
+}
+
 /* a queue that lists nothing: empty, or never set up by the step (still zero) */
 static int empty(const _queue *q)
 {
@@ -487,6 +552,35 @@ static int no_sta_blocks(const _adapter *a)
 static int clean_sta(const _adapter *a)
 {
 	return no_sta_blocks(a) && empty(&a->stapriv.free_sta_queue);
+}
+
+/* the broadcast station that could not be had leaves nothing behind but the failure */
+static int clean_bcmc(const _adapter *a)
+{
+	(void)a;
+	return 1;
+}
+
+static int clean_pwr(const _adapter *a)
+{
+	return !a->pwrctl.rtw_workqueue;
+}
+
+/*
+ * The power control is the device object's, set up by the primary adapter
+ * alone: on a second interface the step does nothing and succeeds.
+ */
+static void test_pwr_virtual(void)
+{
+	static _adapter vir;
+
+	memset(&vir, 0, sizeof(vir));
+	vir.virtual_iface = 1;
+	owner = OTHER;
+	alloc_no = fail_from = fail_once = 0;
+	CHECK(rtw_init_pwrctrl_priv(&vir) == _SUCCESS && alloc_no == 0 && vir.pwrctl.tog == 0,
+	      "rtw_init_pwrctrl_priv (second interface): result, %lu allocations, or the power control set up", alloc_no);
+	release(OTHER);
 }
 
 /*
@@ -568,6 +662,9 @@ int main(void)
 	test_step("_rtw_init_recv_priv", step_recv, clean_recv, NULL, NR_PREALLOC_RECV_SKB);
 	test_step("_rtw_init_xmit_priv", step_xmit, clean_xmit, NULL, 0);
 	test_step("_rtw_init_sta_priv", step_sta, clean_sta, no_sta_blocks, 0);
+	test_step("rtw_init_bcmc_stainfo", step_bcmc, clean_bcmc, NULL, 0);
+	test_step("rtw_init_pwrctrl_priv", step_pwr, clean_pwr, clean_pwr, 0);
+	test_pwr_virtual();
 
 	printf("step-unwind-test: %lu checks, %lu failures\n", t_checks, t_failures);
 	return t_failures ? 1 : 0;

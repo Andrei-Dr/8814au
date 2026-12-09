@@ -2118,7 +2118,14 @@ void rtw_unregister_rx_alive(PADAPTER padapter)
 	static void resume_workitem_callback(struct work_struct *work);
 #endif /* CONFIG_RESUME_IN_WORKQUEUE */
 
-void rtw_init_pwrctrl_priv(PADAPTER padapter)
+/*
+ * _FAIL when the step cannot get what it needs (its workqueue). Before that
+ * point it sets up nothing that has to be taken back: fields, locks, work
+ * items, timers it does not arm and, with CONFIG_LPS_LCLK, the RPWM value
+ * written to the chip. So a failed step leaves nothing behind, and the
+ * caller does not call rtw_free_pwrctrl_priv() for it.
+ */
+u8 rtw_init_pwrctrl_priv(PADAPTER padapter)
 {
 #ifdef CONFIG_LPS_1T1R
 #define LPS_1T1R_FMT ", LPS_1T1R=%d"
@@ -2138,7 +2145,7 @@ void rtw_init_pwrctrl_priv(PADAPTER padapter)
 
 #if defined(CONFIG_CONCURRENT_MODE)
 	if (!is_primary_adapter(padapter))
-		return;
+		return _SUCCESS;
 #endif
 
 	_init_pwrlock(&pwrctrlpriv->lock);
@@ -2242,6 +2249,8 @@ void rtw_init_pwrctrl_priv(PADAPTER padapter)
 #ifdef CONFIG_RESUME_IN_WORKQUEUE
 	_init_workitem(&pwrctrlpriv->resume_work, resume_workitem_callback, NULL);
 	pwrctrlpriv->rtw_workqueue = create_singlethread_workqueue("rtw_workqueue");
+	if (!pwrctrlpriv->rtw_workqueue)
+		return _FAIL;
 #endif /* CONFIG_RESUME_IN_WORKQUEUE */
 
 #if defined(CONFIG_HAS_EARLYSUSPEND) || defined(CONFIG_ANDROID_POWER)
@@ -2317,6 +2326,8 @@ void rtw_init_pwrctrl_priv(PADAPTER padapter)
 	_rtw_mutex_init(&pwrctrlpriv->lps_ack_mutex);
 	pwrctrlpriv->lps_ack_status = -1;
 #endif /* CONFIG_LPS_ACK */
+
+	return _SUCCESS;
 }
 
 

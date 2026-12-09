@@ -3026,9 +3026,15 @@ u8 rtw_init_drv_sw(_adapter *padapter)
 	padapter->drv_rx_cnt_crcerror = 0;
 	padapter->drv_rx_cnt_drop = 0;
 #endif
-	rtw_init_bcmc_stainfo(padapter);
+	if (rtw_init_bcmc_stainfo(padapter) == _FAIL) {
+		RTW_INFO("Can't rtw_init_bcmc_stainfo\n");
+		goto free_sta;
+	}
 
-	rtw_init_pwrctrl_priv(padapter);
+	if (rtw_init_pwrctrl_priv(padapter) == _FAIL) {
+		RTW_INFO("Can't rtw_init_pwrctrl_priv\n");
+		goto free_sta;
+	}
 
 	/* _rtw_memset((u8 *)&padapter->qospriv, 0, sizeof (struct qos_priv)); */ /* move to mlme_priv */
 
@@ -3093,7 +3099,17 @@ u8 rtw_init_drv_sw(_adapter *padapter)
 	 * The one timer a step arms is the signal timer, armed by
 	 * _rtw_init_recv_priv() only when it succeeds: it is stopped where that
 	 * step is taken back, and nowhere before.
+	 *
+	 * The broadcast station and the power control come after the station
+	 * table: the station comes from the table and goes with it, and the
+	 * power control sets up nothing that has to be taken back when it fails.
+	 * What the station set in the device object (its MAC ID, the interface
+	 * status) stays: only a primary's power control can fail (a second
+	 * interface's does nothing), and the device object goes with a primary
+	 * that fails.
 	 */
+free_sta:
+	_rtw_free_sta_priv(&padapter->stapriv);
 free_recv:
 #ifdef CONFIG_NEW_SIGNAL_STAT_PROCESS
 	_shutdown_timer(&padapter->recvpriv.signal_stat_timer);

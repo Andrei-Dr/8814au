@@ -118,11 +118,12 @@ static unsigned long t_checks, t_failures;
 	} while (0)
 
 /* the steps, in the order rtw_init_drv_sw() takes them; the first two are rtw_drv_add_vir_if()'s own */
-enum step { S_NONE, S_LOADPARAM, S_IO, S_CMD, S_EVT, S_RFPATH, S_TRXNSS, S_MLME, S_MLME_EXT, S_XMIT, S_RECV, S_STA, S_END };
+enum step { S_NONE, S_LOADPARAM, S_IO, S_CMD, S_EVT, S_RFPATH, S_TRXNSS, S_MLME, S_MLME_EXT, S_XMIT, S_RECV, S_STA, S_BCMC, S_PWR,
+	S_END };
 
 static const char *const step_name[] = {
 	"none", "loadparam", "io_priv", "cmd_priv", "evt_priv", "rfpath", "trxnss", "mlme_priv", "mlme_ext_priv",
-	"xmit_priv", "recv_priv", "sta_priv",
+	"xmit_priv", "recv_priv", "sta_priv", "bcmc_stainfo", "pwrctrl_priv",
 };
 
 static enum step fail_at;
@@ -167,8 +168,9 @@ static int init_mlme_ext_priv(_adapter *a) { return part_init(&a->mlmeextpriv.p,
 static int _rtw_init_xmit_priv(struct xmit_priv *x, _adapter *a) { return part_init(&x->p, a, S_XMIT); }
 static int _rtw_init_sta_priv(struct sta_priv *s) { return part_init(&s->p, adapter_of(s, stapriv), S_STA); }
 static void _rtw_spinlock_init(int *l) { *l = 1; }
-static void rtw_init_bcmc_stainfo(_adapter *a) { a->late++; }
-static void rtw_init_pwrctrl_priv(_adapter *a) { a->late++; }
+/* the late steps count themselves as they get through; the first two can fail */
+static u32 rtw_init_bcmc_stainfo(_adapter *a) { return fail_at == S_BCMC ? _FAIL : (a->late++, _SUCCESS); }
+static u8 rtw_init_pwrctrl_priv(_adapter *a) { return fail_at == S_PWR ? _FAIL : (a->late++, _SUCCESS); }
 static void rtw_hal_dm_init(_adapter *a) { a->late++; }
 
 /* as the driver's: the signal timer is this adapter's from here, and runs once the init succeeded */
@@ -196,6 +198,9 @@ static void rtw_free_mlme_priv(struct mlme_priv *m) { part_free(&m->p, adapter_o
 static void free_mlme_ext_priv(struct mlme_ext_priv *m) { part_free(&m->p, adapter_of(m, mlmeextpriv), "mlme_ext_priv"); }
 static void _rtw_free_xmit_priv(struct xmit_priv *x) { part_free(&x->p, adapter_of(x, xmitpriv), "xmit_priv"); }
 static void _rtw_free_recv_priv(struct recv_priv *r) { part_free(&r->p, adapter_of(r, recvpriv), "recv_priv"); }
+/* not static: a build of an init that never takes the station table back still runs, and fails */
+void _rtw_free_sta_priv(struct sta_priv *s);
+void _rtw_free_sta_priv(struct sta_priv *s) { part_free(&s->p, adapter_of(s, stapriv), "sta_priv"); }
 
 /* the full teardown is for an adapter whose init succeeded: on a failed one it frees through the copy */
 u8 rtw_free_drv_sw(_adapter *a);
@@ -280,7 +285,8 @@ static void test_primary(void)
 			CHECK(parts(a, i)->buf == NULL, "%s: %s left set up", scene, step_name[part_step[i]]);
 		CHECK(!a->recvpriv.signal_stat_timer.armed, "%s: the signal timer left armed", scene);
 		CHECK(d.rfctl == 0, "%s: the RF control state left set up", scene);
-		CHECK(a->late == 0, "%s: steps behind the failed one ran", scene);
+		/* of the late steps, those before the failed one ran and no others */
+		CHECK(a->late == (s > S_BCMC ? (int)(s - S_BCMC) : 0), "%s: steps behind the failed one ran", scene);
 		free(a);
 	}
 

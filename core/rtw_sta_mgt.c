@@ -1406,7 +1406,7 @@ u32 rtw_init_bcmc_stainfo(_adapter *padapter)
 	*/
 
 exit:
-	return _SUCCESS;
+	return res;
 
 }
 
