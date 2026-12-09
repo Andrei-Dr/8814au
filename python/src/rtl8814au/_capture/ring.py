@@ -20,18 +20,26 @@ however many slices hang off that one, and falls back only when the last of them
 makes a release safe to repeat: one that was interrupted after the hand-back finds the block either the
 kernel's or refilled under a new sequence number, and does not write.
 
+An interrupt may arrive between any two instructions. So whatever is counted per block is replaced in one
+store (the tally), a lease becomes visible in one store (.held), and every step of a release or a close can
+run again. The exception is a read of the kernel's counters, which clears them: _fold() says what happens. What must be let go in the end (the mapping, the socket, the lease, the views) sits in one object
+that a finalizer holds, so a capture that is dropped without a close is still closed.
+
 A Ring talks to the kernel through a backend (backend.py for a real socket, a fake in the tests).
 """
 import errno
+import os
 import struct
 import sys
 import time
+import warnings
+import weakref
 
 from . import _py, bpf
 from .frame import Block
 from ..errors import CaptureError
 
-__all__ = ['Ring', 'ViewHeld', 'check_geometry']
+__all__ = ['Ring', 'ViewHeld', 'CaptureForked', 'check_geometry']
 
 # linux/if_packet.h
 _USER, _LOSING, _TMO = 1, 4, 32             # TP_STATUS_USER, TP_STATUS_LOSING, TP_STATUS_BLK_TMO
@@ -45,8 +53,8 @@ _POLL_SLICE_MS = 250                        # the longest sleep: a stop request 
 _NS_PER_MS = 1000000
 _SETTLE_TRIES = 8                           # looks at the blocks around the last statistics read
 
-_OPEN, _CLOSING, _CLOSED = range(3)
-_QUIESCE, _DRAIN, _UNMAP, _SHUT = range(4)   # the steps of a close, in order
+_OPEN, _CLOSING, _CLOSED, _FORKED = range(4)
+_QUIESCE, _DRAIN, _UNMAP, _SHUT = range(4)  # the steps of a close, in order
 
 # The leak check needs reference counts that mean what CPython's mean.
 _REFCOUNTS = sys.implementation.name == 'cpython' and getattr(sys, '_is_gil_enabled', lambda: True)()
@@ -66,6 +74,14 @@ class ViewHeld(CaptureError):
         self.seq = seq
 
 
+class CaptureForked(CaptureError):
+    """This capture was opened by the parent process. Its socket and its ring are the parent's."""
+
+    def __init__(self):
+        CaptureError.__init__(self, 'busy', 'this capture belongs to the process that opened it; a forked '
+                              'child can only close its copy. Open a capture of its own in the child.')
+
+
 def check_geometry(block_bytes, blocks, retire_ms, page_size, mem_available):
     """Refuse a ring the kernel should not be asked for."""
     if block_bytes <= 0 or block_bytes % page_size:
@@ -82,7 +98,8 @@ def check_geometry(block_bytes, blocks, retire_ms, page_size, mem_available):
 
 
 class _Hold(object):
-    """What must be let go when a capture ends, kept apart from the Ring so that a finalizer can hold it."""
+    """What must be let go when a capture ends. Kept apart from the Ring so that the Ring's finalizer can
+    hold it: a finalizer cannot hold the object it watches."""
     __slots__ = ('mm', 'backend', 'lease', 'views')
 
     def __init__(self, backend):
@@ -92,8 +109,48 @@ class _Hold(object):
         self.views = []
 
 
+def _let_go(hold, complain):
+    """Unmap and close without a word to the kernel beyond that: what a finalizer, a forked child and a
+    failed open do. With both descriptors gone the kernel frees the socket and the ring by itself."""
+    try:
+        while hold.views:
+            hold.views.pop().release()
+        if hold.lease is not None:
+            hold.lease.release()
+        if hold.mm is not None:
+            hold.mm.close()
+    except BufferError:
+        pass                            # a consumer still holds a slice: the mapping goes when the slice does
+    hold.lease = hold.mm = None
+    try:
+        hold.backend.close()
+    finally:
+        if complain:
+            warnings.warn('rtl8814au: a capture was never closed; it was closed when the last reference to '
+                          'it went away. Use it in a `with` block, or call close().', ResourceWarning,
+                          stacklevel=2)
+
+
+def _summed(sums, packets, drops, freezes):
+    # tp_packets includes the drops
+    return sums[0] + packets - drops, sums[1] + drops, sums[2] + freezes
+
+
+_LIVE = weakref.WeakSet()
+
+
+def _in_child():
+    for ring in list(_LIVE):
+        ring._state = _FORKED
+
+
+if hasattr(os, 'register_at_fork'):
+    os.register_at_fork(after_in_child=_in_child)
+
+
 class Ring(object):
-    """One capture's ring. next() leases the next closed block, release() gives the held one back."""
+    """One capture's ring. next() leases the next closed block, release() gives the held one back, close()
+    ends the capture. .held is the leased Block, or None."""
 
     def __init__(self, backend, block_bytes, blocks, retire_ms, program, clock=time.monotonic_ns):
         check_geometry(block_bytes, blocks, retire_ms, backend.page_size, backend.mem_available())
@@ -103,30 +160,41 @@ class Ring(object):
         self.ended = None               # why no further block will come: 'iface_down'
         self.stopped = False
         self.held = None                # the leased Block
-        self.blocks_seen = 0
-        self.blocks_timed_out = 0
         self.pinned = False             # a slice a consumer kept outlived the close
         self.accounting = None          # after close: exact, inexact or not_drained
         self.netdev_rx_dropped = None   # after a counted close: what the interface itself dropped meanwhile
         self._clock = clock
-        self._seq = 0                   # sequence number of the last block leased; the kernel starts at 1
-        self._tally = (0, 0, 0, 0)      # frames returned, frames unread, cursor, last block counted: one store
+        # Everything counted per block, replaced in one store when a block is counted: frames returned,
+        # frames unread, cursor, sequence number of the last block counted, blocks, blocks closed by the
+        # timer, the drop sum when that block was leased.
+        self._tally = (0, 0, 0, 0, 0, 0, 0)
         self._sums = (0, 0, 0)          # frames stored, frames dropped, queue freezes, since open: one store
-        self._lost_mark = 0             # the drop sum at the last block leased
         self._held_since = 0
         self._max_hold_ns = 0
         self._taken = None              # frames of the held block the consumer was handed; None = all
         self._unseen = 0                # frames found at close in blocks nobody leased
         self._quiet = False             # the kernel was told to store nothing more
         self._broken = False            # a block header was inconsistent: no count of this ring is exact
+        self._reads_begun = self._reads_done = 0
         self._pin_reported = False
         self._done = [False] * 4
         self._state = _CLOSED
-        self._hold = _Hold(backend)
-        self._hold.mm = backend.open(block_bytes, blocks, retire_ms, program)
         self._refs0 = 0
-        self._refs0 = self.exports()
-        self._state = _OPEN
+        self._hold = _Hold(backend)
+        self._finalizer = None
+        try:
+            self._hold.mm = backend.open(block_bytes, blocks, retire_ms, program)
+            self._refs0 = self.exports()
+            self._finalizer = weakref.finalize(self, _let_go, self._hold, True)
+            _LIVE.add(self)
+            self._state = _OPEN
+        except BaseException:
+            # nobody was handed this capture, so nobody can close it: undo the open here, without complaint
+            self._state = _CLOSED
+            if self._finalizer is not None:
+                self._finalizer.detach()
+            _let_go(self._hold, False)
+            raise
 
     # ---- what was counted -------------------------------------------------------------------------------
 
@@ -137,6 +205,14 @@ class Ring(object):
     @property
     def frames_unread(self):
         return self._tally[1] + self._unseen
+
+    @property
+    def blocks_seen(self):
+        return self._tally[4]
+
+    @property
+    def blocks_timed_out(self):
+        return self._tally[5]
 
     @property
     def kernel_stored(self):
@@ -153,25 +229,34 @@ class Ring(object):
         """Times the kernel ran into a block the consumer had not given back."""
         return self._sums[2]
 
-    def stats(self):
-        """Bring the three kernel counts up to date. The kernel clears its counters on every read and its
-        packet count includes the drops, so the sums are kept here."""
-        if self._state != _OPEN:
-            raise CaptureError('invalid_argument', 'the capture is closed')
-        self._fold()
-
-    def _fold(self):
-        packets, drops, freezes = self._hold.backend.stats()
-        stored, dropped, frozen = self._sums
-        self._sums = (stored + packets - drops, dropped + drops, frozen + freezes)
-
     @property
     def max_block_hold_ms(self):
         return self._max_hold_ns // _NS_PER_MS
 
+    def stats(self):
+        """Bring the three kernel counts up to date. The kernel clears its counters on every read and its
+        packet count includes the drops, so the sums are kept here."""
+        self._usable()
+        self._fold()
+
+    def _fold(self):
+        # The one thing here that cannot be repeated: the kernel clears its counters when they are read, so
+        # an interrupt between that read and the store of the sums loses those counts for good. A read is
+        # therefore marked as begun first, and a capture with a read that began and did not finish never
+        # calls its numbers exact.
+        self._reads_begun += 1
+        self._sums = _summed(self._sums, *self._hold.backend.stats())
+        self._reads_done += 1
+
     def exports(self):
         """Views of the mapping that are alive now: 1 while a block is leased, else 0."""
         return sys.getrefcount(self._hold.mm) - self._refs0
+
+    def _usable(self):
+        if self._state != _OPEN:
+            if self._state == _FORKED:
+                raise CaptureForked()
+            raise CaptureError('invalid_argument', 'the capture is closed')
 
     # ---- lease ------------------------------------------------------------------------------------------
 
@@ -182,8 +267,7 @@ class Ring(object):
     def next(self, wait_ms):
         """Give the held block back and lease the next closed one. None when none closed within wait_ms,
         when stop() was called, or when the capture ended (see .ended)."""
-        if self._state != _OPEN:
-            raise CaptureError('invalid_argument', 'the capture is closed')
+        self._usable()
         if self.held is not None:
             self.release()
         hold = self._hold
@@ -205,7 +289,8 @@ class Ring(object):
                 self.ended = 'iface_down'
             elif not event and hold.backend.lost():
                 self.ended = 'iface_down'
-        return self._lease(at - _STATUS_AT)
+        self._lease(at - _STATUS_AT)
+        return self.held
 
     def _lease(self, base):
         hold = self._hold
@@ -215,8 +300,20 @@ class Ring(object):
         try:
             (_, _, status, count, first, used, seq, sec0, nsec0, sec1, nsec1) = _HDR.unpack_from(hold.lease, base)
             _py.check_block(count, first, used, self.block_bytes)
-            if seq != self._seq + 1:
-                raise _py.RingCorrupt('sequence', 'block %d follows block %d' % (seq, self._seq))
+            if seq != self._tally[3] + 1:
+                raise _py.RingCorrupt('sequence', 'block %d follows block %d' % (seq, self._tally[3]))
+            if status & _LOSING:
+                # The flag only says when to look. The number comes from the sums: a stats() call between
+                # two blocks clears the kernel's flag and has already counted those drops.
+                self._fold()
+            self._taken = None
+            self._held_since = self._clock()
+            # The one store that makes the lease visible. Before it, a repeated next() starts this lease
+            # over; after it, the block is held and next() releases it.
+            self.held = Block(seq, count, used, bool(status & _TMO), bool(status & _LOSING),
+                              sec0 * 1000000000 + nsec0, sec1 * 1000000000 + nsec1,
+                              self._sums[1] - self._tally[6], base, hold.lease,
+                              hold.views if _REFCOUNTS else None)
         except _py.RingCorrupt:
             self._broken = True
             hold.lease.release()
@@ -224,22 +321,6 @@ class Ring(object):
         except BaseException:
             hold.lease.release()
             raise
-        self._seq = seq
-        self.blocks_seen += 1
-        if status & _TMO:
-            self.blocks_timed_out += 1
-        if status & _LOSING:
-            # The flag only says when to look. The number comes from the sums: a stats() call between two
-            # blocks clears the kernel's flag and has already counted those drops.
-            self._fold()
-        dropped = self._sums[1]
-        self.held = Block(seq, count, used, bool(status & _TMO), bool(status & _LOSING),
-                          sec0 * 1000000000 + nsec0, sec1 * 1000000000 + nsec1, dropped - self._lost_mark,
-                          base, hold.lease, hold.views if _REFCOUNTS else None)
-        self._lost_mark = dropped
-        self._taken = None
-        self._held_since = self._clock()
-        return self.held
 
     # ---- release ----------------------------------------------------------------------------------------
 
@@ -252,6 +333,9 @@ class Ring(object):
             return
         hold = self._hold
         self._taken = taken
+        if self._state == _FORKED:
+            self.held = None                                    # the block is the parent's to give back
+            return
         try:
             while hold.views:                                   # 1
                 hold.views[-1].release()
@@ -274,10 +358,11 @@ class Ring(object):
     def _count_held(self):
         """Count the held block's frames and move the cursor past it: once per block, in one store."""
         block = self.held
-        returned, unread, cursor, counted = self._tally
+        returned, unread, cursor, counted, seen, timed_out, lost_mark = self._tally
         if block is not None and counted != block.seq:
             n = block.frames if self._taken is None else min(self._taken, block.frames)
-            self._tally = (returned + n, unread + block.frames - n, (cursor + 1) % self.blocks, block.seq)
+            self._tally = (returned + n, unread + block.frames - n, (cursor + 1) % self.blocks, block.seq,
+                           seen + 1, timed_out + block.timed_out, lost_mark + block.lost_before)
 
     # ---- close ------------------------------------------------------------------------------------------
 
@@ -290,6 +375,12 @@ class Ring(object):
         and .accounting then reads not_drained. Raises ViewHeld when a slice a consumer kept pins the
         mapping; everything else is closed even then."""
         if self._state == _CLOSED:
+            return
+        if self._state == _FORKED:
+            self.held = None
+            _let_go(self._hold, False)
+            self._finalizer.detach()
+            self._state = _CLOSED
             return
         self._state = _CLOSING
         errors = []
@@ -304,9 +395,11 @@ class Ring(object):
                 errors.append(error)
                 continue
             self._done[step] = True
-        if self.accounting is None and self._done[_DRAIN]:
+        closed = self._done[_UNMAP] and self._done[_SHUT]
+        if self.accounting is None and (closed or self._done[_DRAIN]):
             self.accounting = 'not_drained'
-        if self._done[_UNMAP] and self._done[_SHUT]:
+        if closed:
+            self._finalizer.detach()
             self._state = _CLOSED
         if self.pinned and not self._pin_reported:
             self._pin_reported = True
@@ -344,17 +437,18 @@ class Ring(object):
             settled = False
         self.netdev_rx_dropped = self._hold.backend.rx_dropped()
         returned, unread = self._tally[:2]
-        exact = settled and not self._broken and self._sums[0] == returned + unread + self._unseen
+        exact = (settled and not self._broken and self._reads_begun == self._reads_done
+                 and self._sums[0] == returned + unread + self._unseen)
         self.accounting = 'exact' if exact else 'inexact'
 
     def _pending(self):
         """Frames in the blocks from the cursor on: the closed ones in order, then the kernel's open one.
         The sequence number tells a block of this pass from a released one that still shows its old count."""
-        mm = self._hold.mm
-        cursor, seq = self._tally[2:]
+        cursor, seq = self._tally[2:4]
         total = 0
         for _ in range(self.blocks):
-            status, count, first, used, block_seq = _STATE.unpack_from(mm, cursor * self.block_bytes + _STATUS_AT)
+            status, count, first, used, block_seq = _STATE.unpack_from(self._hold.mm,
+                                                                       cursor * self.block_bytes + _STATUS_AT)
             if block_seq != seq + 1:
                 break
             try:

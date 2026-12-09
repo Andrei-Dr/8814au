@@ -50,7 +50,8 @@ class FakeKernel(object):
     before / after the effect of call number k.
 
     Kernel half (what a test calls): deliver() is a frame reaching the socket, tick() the retire timer.
-    .script holds things that happen while the engine waits in poll(), one per wait.
+    .script holds things that happen while the engine waits in poll(), one per wait; one that returns 'idle'
+    is a wait in which nothing happens.
     """
 
     page_size = 4096
@@ -91,7 +92,13 @@ class FakeKernel(object):
         return self.now_ns
 
     def open(self, block_bytes, blocks, retire_ms, program):
-        return self._call('open', self._open, block_bytes, blocks, retire_ms, program)
+        try:
+            return self._call('open', self._open, block_bytes, blocks, retire_ms, program)
+        except BaseException:
+            if self.mm is not None:         # a backend's open hands over a mapping or leaves nothing behind
+                self.mm.close()
+                self.socket_closed = True
+            raise
 
     def _open(self, block_bytes, blocks, retire_ms, program):
         self.block_bytes, self.blocks, self.retire_ms = block_bytes, blocks, retire_ms
@@ -113,10 +120,9 @@ class FakeKernel(object):
             # packet_poll: readable while the block before the kernel's current one is not the kernel's
             if self._status((self._kactive - 1) % self.blocks) & USER:
                 return 1
-            if not self.script:
+            if not self.script or self.script.popleft()() == 'idle':
                 self.now_ns += timeout_ms * 1000000
                 return 0
-            self.script.popleft()()
 
     def stats(self):
         return self._call('stats', self._stats)
