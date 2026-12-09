@@ -182,6 +182,12 @@ class Programs(unittest.TestCase):
             with self.assertRaises(CaptureError) as caught:
                 bpf.capture_program(RADIOTAP, store)
             self.assertEqual(caught.exception.code, 'invalid_argument')
+        # a byte count out of range at either end is told the whole range it must fall in
+        for store in (0, 1 << 32):
+            with self.assertRaises(CaptureError) as caught:
+                bpf.capture_program(RADIOTAP, store)
+            self.assertEqual(caught.exception.message,
+                             'a byte count to store must be 1 to 4294967295, not %d' % store)
 
     def test_what_is_stored_is_what_the_definition_says(self):
         for store in STORES:

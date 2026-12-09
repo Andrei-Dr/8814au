@@ -471,6 +471,9 @@ mutant "a byte count stores frames the guard rejects" _capture/bpf.py \
 mutant "a byte count of zero is taken" _capture/bpf.py \
 	's/\Qif not 1 <= store <= 0xffffffff:\E/if not 0 <= store <= 0xffffffff:/' \
 	test_an_unknown_store_is_an_invalid_argument test_bpf
+mutant "a byte count too large is told only the lower bound" _capture/bpf.py \
+	's/\Qmust be 1 to %d, not %d\E. % \(0xffffffff, store\)/must be at least 1, not %d%.0s\x27 % (store, 0xffffffff)/' \
+	test_an_unknown_store_is_an_invalid_argument test_bpf
 
 # ---- capture(): frames into a new file ----
 mutant "the file is made by a plain call, whose result an interrupt can lose" _capture/session.py \
