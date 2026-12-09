@@ -197,7 +197,7 @@ audit() {
 	}
 
 	# 5. one writer, the reader of the receive path, the reader of the receive filter
-	n=$(grep -rhE 'mon_fcsfail\b' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | grep -Ev '^[[:space:]]*(/\*|\*)' |
+	n=$(grep -rhE 'mon_fcsfail\b' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | grep -Ev '^[[:space:]]*(/\*|\*([[:space:]/]|$))' |
 		grep -Evc 'fcsfail = READ_ONCE\(precvpriv->mon_fcsfail\);|WRITE_ONCE\(precvpriv->mon_fcsfail, next\);|u8 cur = precvpriv->mon_fcsfail;|rtw_cfg80211_mon_fcsfail\(|rtw_wx_mon_fcsfail\(|rtw_mon_accept_crc_err\(MLME_IS_MONITOR\(iface\), READ_ONCE\(iface->recvpriv\.mon_fcsfail\),$')
 	[ "$n" = 0 ] || {
 		echo "the flags (recv_priv.mon_fcsfail) are used in $n place(s) the audit does not know"
@@ -327,7 +327,7 @@ audit() {
 	k=$(grep -c 'rtw_cfg80211_mon_crc_err_sync(' "$osi")
 	# the function is exported: every use in the driver, its declaration aside
 	a=$(grep -rh 'rtw_cfg80211_mon_crc_err_sync(' "$root/core" "$root/os_dep" "$root/hal" "$root/include" 2>/dev/null |
-		grep -Ev '^[[:space:]]*(/\*|\*)' | grep -Evc '^void rtw_cfg80211_mon_crc_err_sync\(_adapter \*padapter\);$')
+		grep -Ev '^[[:space:]]*(/\*|\*([[:space:]/]|$))' | grep -Evc '^void rtw_cfg80211_mon_crc_err_sync\(_adapter \*padapter\);$')
 	[ "$m" = 6 ] && [ "$k" = 2 ] && [ "$a" = 8 ] || {
 		echo "the update of the receive filter is queued from a place the audit does not know (ioctl_cfg80211.c: $m uses of the function, want 6; os_intfs.c: $k, want 2; the whole driver: $a, want 8)"
 		bad=1
@@ -446,6 +446,7 @@ selftest() {
 	neg "ethtool -S does not report the vif's flag" $S 's/RTW_STAT\(mon_fcsfail_vif,[^\n]*\n//'
 	neg "ethtool -S does not report the interface's flag" $S 's/RTW_STAT\(mon_fcsfail_if,[^\n]*\n//'
 	neg "a third row reads the flags" $S 's/(RTW_STAT\(mon_fcsfail_vif,[^\n]*\n)/$1RTW_STAT(mon_fcsfail, gauge, interface, state, policy, READ_ONCE(rx->mon_fcsfail))\t\/* both *\/\n/'
+	neg "the flags are written elsewhere, by a statement that starts with a dereference" core/rtw_recv.c 's/\z/\nstatic void elsewhere(struct recv_priv *precvpriv)\n{\n\t*&precvpriv->mon_fcsfail = 0;\n}\n/'
 	echo "mon-fcsfail-test: $((total - fail)) of $total negative tests fail the audit"
 	[ "$fail" -eq 0 ]
 }

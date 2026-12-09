@@ -180,7 +180,7 @@ audit() {
 		echo "ioctl_cfg80211.h: pmon_ndev must be declared __rcu"
 		bad=1
 	}
-	n=$(grep -hE 'pmon_ndev' "$recv" "$cfg" | grep -Ev '^[[:space:]]*(/\*|\*)' |
+	n=$(grep -hE 'pmon_ndev' "$recv" "$cfg" | grep -Ev '^[[:space:]]*(/\*|\*([[:space:]/]|$))' |
 		grep -Evc '(rcu_access_pointer|rcu_dereference|rtnl_dereference|rcu_assign_pointer|RCU_INIT_POINTER)\([^;]*pmon_ndev')
 	[ "$n" = 0 ] || {
 		echo "pmon_ndev is used without an RCU accessor in $n place(s)"
@@ -287,7 +287,7 @@ audit() {
 		bad=1
 	}
 	n=$(grep -rhE 'mon_vif_closed' "$root/core" "$root/os_dep" "$root/hal" "$root/include" 2>/dev/null |
-		grep -Ev '^[[:space:]]*(/\*|\*)' | grep -Evc '^[[:space:]]*bool mon_vif_closed;$')
+		grep -Ev '^[[:space:]]*(/\*|\*([[:space:]/]|$))' | grep -Evc '^[[:space:]]*bool mon_vif_closed;$')
 	[ "$n" = 3 ] || {
 		echo "mon_vif_closed must be set by rtw_wdev_unregister(), cleared by rtw_wdev_alloc() and tested by the add of a vif, and used nowhere else ($n uses, want 3)"
 		bad=1
@@ -515,6 +515,7 @@ selftest() {
 	neg "the vif is told under the mlme lock" $S 's/(\t\t_exit_critical_bh\(&pmlmepriv->lock, &irqL\);\n\n)(#ifdef CONFIG_IOCTL_CFG80211\n.*?#endif\n)/$2$1/s'
 	neg "the old mode read after it was cleared" $S 's/(\t\twas_monitor = check_fwstate\(pmlmepriv, WIFI_MONITOR_STATE\);\n)(\t\t_clr_fwstate_\(pmlmepriv, ~WIFI_NULL_STATE\);\n)/$2$1/'
 	neg "the new mode read before it is set" $S 's/\n\t\tis_monitor = check_fwstate\(pmlmepriv, WIFI_MONITOR_STATE\);\n//; s/(\t\t_clr_fwstate_\(pmlmepriv, ~WIFI_NULL_STATE\);\n)/$1\t\tis_monitor = check_fwstate(pmlmepriv, WIFI_MONITOR_STATE);\n/'
+	neg "the netdev is written without an RCU accessor, by a statement that starts with a dereference" os_dep/linux/recv_linux.c 's/\z/\nstatic void elsewhere(_adapter *padapter)\n{\n\t*&adapter_wdev_data(padapter)->pmon_ndev = NULL;\n}\n/'
 	echo "mon-vif-rx-audit: $((total - fail)) of $total negative tests fail the audit"
 	[ "$fail" -eq 0 ]
 }

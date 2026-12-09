@@ -114,7 +114,7 @@ audit() {
 		echo "wifi_regd.c: rtw_regd_user_sync() must ask rtw_regd_user_pending() and rtw_regd_user_how() behind a full barrier, queue the change without waiting, make it itself only on the answer here, and write no state"
 		bad=1
 	}
-	n=$(grep -Ev '^[[:space:]]*(/\*|\*)' "$regd" | grep -Ec 'RTW_CMDF_WAIT_ACK|rtw_sctx_wait|wait_for_completion|rtnl_lock|rtnl_trylock|wiphy_lock|mutex_lock|_enter_critical_mutex|msleep|rtw_msleep_os|schedule_timeout|flush_work|cancel_work_sync|rtw_set_country\(|rtw_set_channel_plan\(|rtw_set_chplan_cmd\(')
+	n=$(grep -Ev '^[[:space:]]*(/\*|\*([[:space:]/]|$))' "$regd" | grep -Ec 'RTW_CMDF_WAIT_ACK|rtw_sctx_wait|wait_for_completion|rtnl_lock|rtnl_trylock|wiphy_lock|mutex_lock|_enter_critical_mutex|msleep|rtw_msleep_os|schedule_timeout|flush_work|cancel_work_sync|rtw_set_country\(|rtw_set_channel_plan\(|rtw_set_chplan_cmd\(')
 	[ "$n" = 2 ] || {
 		echo "wifi_regd.c: $n line(s) wait, sleep or take a lock, want 2 (the rtnl_lock() of the work that writes the wiphy's channel flags and the cancel_work_sync() of its stop): cfg80211 calls the notifier under RTNL, and ops wait for the command thread under it"
 		bad=1
@@ -221,22 +221,22 @@ audit() {
 		echo "hal_com.c: hal_com_config_channel_plan() must record the plan it chooses as the one a hint of \"00\" brings back, with no country of a hint asked for or in force"
 		bad=1
 	}
-	n=$(grep -rhE '(init_country_ent|init_chplan)[[:space:]]*=[^=]' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | grep -Evc '^[[:space:]]*(/\*|\*)')
+	n=$(grep -rhE '(init_country_ent|init_chplan)[[:space:]]*=[^=]' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | grep -Evc '^[[:space:]]*(/\*|\*([[:space:]/]|$))')
 	[ "$n" = 2 ] || {
 		echo "the plan the adapter was loaded with is written in $n places, want 2 (both in hal_com_config_channel_plan())"
 		bad=1
 	}
-	n=$(grep -rhE '(regd_user(_done)?[[:space:]]*=[^=]|WRITE_ONCE\([^,]*regd_user(_done)?,|smp_store_release\(&[^,]*regd_user(_done)?,)' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | grep -Evc '^[[:space:]]*(/\*|\*)|unsigned int user = rfctl->regd_user;|user = READ_ONCE\(rfctl->regd_user\);')
+	n=$(grep -rhE '(regd_user(_done)?[[:space:]]*=[^=]|WRITE_ONCE\([^,]*regd_user(_done)?,|smp_store_release\(&[^,]*regd_user(_done)?,)' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | grep -Evc '^[[:space:]]*(/\*|\*([[:space:]/]|$))|unsigned int user = rfctl->regd_user;|user = READ_ONCE\(rfctl->regd_user\);')
 	[ "$n" = 4 ] || {
 		echo "the state of the user hints is written in $n places, want 4 (both numbers in hal_com_config_channel_plan(), the country asked for in rtw_regd_follow_user(), the country in force in set_chplan_hdl())"
 		bad=1
 	}
-	n=$(grep -rhE 'reg_applied[[:space:]]*=[^=]|WRITE_ONCE\([^,]*reg_applied,|smp_store_release\(&[^,]*reg_applied,' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | grep -Evc '^[[:space:]]*(/\*|\*)|unsigned int reg = READ_ONCE')
+	n=$(grep -rhE 'reg_applied[[:space:]]*=[^=]|WRITE_ONCE\([^,]*reg_applied,|smp_store_release\(&[^,]*reg_applied,' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | grep -Evc '^[[:space:]]*(/\*|\*([[:space:]/]|$))|unsigned int reg = READ_ONCE')
 	[ "$n" = 3 ] || {
 		echo "what ethtool -S reports of the plan is written in $n places, want 3 (hal_com_config_channel_plan(), rtw_regd_apply_flags(), and set_chplan_hdl() in a build without a wiphy)"
 		bad=1
 	}
-	n=$(grep -rhE 'reg_plan[[:space:]]*=[^=]' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | grep -Evc '^[[:space:]]*(/\*|\*)')
+	n=$(grep -rhE 'reg_plan[[:space:]]*=[^=]' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | grep -Evc '^[[:space:]]*(/\*|\*([[:space:]/]|$))')
 	[ "$n" = 2 ] || {
 		echo "the plan of the channel set is written in $n places, want 2 (hal_com_config_channel_plan() and rtw_rfctl_chset_plan())"
 		bad=1
@@ -266,7 +266,7 @@ audit() {
 		echo "wifi_regd.c: rtw_regd_apply_flags() must take the channel set and its plan as one copy and store the plan for ethtool -S as its last step, behind the flags, with a release"
 		bad=1
 	}
-	n=$(grep -rhE 'regd_cmdthd_seen' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | grep -Evc '^[[:space:]]*(/\*|\*)')
+	n=$(grep -rhE 'regd_cmdthd_seen' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | grep -Evc '^[[:space:]]*(/\*|\*([[:space:]/]|$))')
 	[ "$n" = 2 ] || {
 		echo "regd_cmdthd_seen is used in $n places, want 2 (set where the command thread starts, read by rtw_regd_user_sync())"
 		bad=1
@@ -290,7 +290,7 @@ audit() {
 	}
 
 	# 9. the plan's own fields have two writers each: the choice at load time and the handler of a change
-	n=$(grep -rhE 'rfctl->(ChannelPlan|country_ent)[[:space:]]*=[^=]' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | grep -Evc '^[[:space:]]*(/\*|\*)')
+	n=$(grep -rhE 'rfctl->(ChannelPlan|country_ent)[[:space:]]*=[^=]' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | grep -Evc '^[[:space:]]*(/\*|\*([[:space:]/]|$))')
 	[ "$n" = 4 ] || {
 		echo "the channel plan and its country are written in $n places, want 4 (both in hal_com_config_channel_plan() and in set_chplan_hdl()): a third writer would leave what a hint of 00 brings back, and what ethtool -S reports, behind"
 		bad=1
@@ -418,6 +418,7 @@ selftest() {
 	neg "the read of the word does not wait for the stores before it" $i 's/smp_load_acquire\(&adapter_to_rfctl\(self\)->reg_applied\)/READ_ONCE(adapter_to_rfctl(self)->reg_applied)/'
 	neg "reg_country is called a state" $s 's/^RTW_STAT\(reg_country, gauge, device, code, policy,/RTW_STAT(reg_country, gauge, device, state, policy,/m'
 
+	neg "the country the user asked for is written elsewhere, by a statement that starts with a dereference" hal/hal_com.c 's/\z/\nstatic void elsewhere(struct rf_ctl_t *rfctl)\n{\n\t*&rfctl->regd_user = 0;\n}\n/'
 	rm -rf "$tmp"
 	echo "regd-user-test audit: $((total - fail)) of $total negative tests caught"
 	[ "$fail" -eq 0 ]

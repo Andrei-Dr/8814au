@@ -110,7 +110,7 @@ audit() {
 		echo "grep failed over the driver tree (rc $rc): the count of uses is not known"
 		return 1
 	}
-	n=$(printf '%s\n' "$all" | grep -Ev '^[[:space:]]*(/\*|\*)' | grep -Evc '^$|^	struct rtw_mon_ampdu mon_ampdu;$|^	rtw_mon_ampdu_count\(precvpriv, rtw_mon_ampdu_step\(&precvpriv->mon_ampdu, &mf, rtw_mon_ampdu_reuse != 0, &mo\)\);$')
+	n=$(printf '%s\n' "$all" | grep -Ev '^[[:space:]]*(/\*|\*([[:space:]/]|$))' | grep -Evc '^$|^	struct rtw_mon_ampdu mon_ampdu;$|^	rtw_mon_ampdu_count\(precvpriv, rtw_mon_ampdu_step\(&precvpriv->mon_ampdu, &mf, rtw_mon_ampdu_reuse != 0, &mo\)\);$')
 	k=$(grep -c '^	struct rtw_mon_ampdu mon_ampdu;$' "$hdr")
 	[ "$n" = 0 ] && [ "$k" = 1 ] || {
 		echo "the state (recv_priv.mon_ampdu) is used in $n place(s) the audit does not know, or is not a member of recv_priv once ($k)"
@@ -134,7 +134,7 @@ audit() {
 		echo "grep failed over the driver tree (rc $rc): the uses of the counters are not known"
 		return 1
 	}
-	code=$(printf '%s\n' "$all" | grep -Ev '^[[:space:]]*(/\*|\*)')
+	code=$(printf '%s\n' "$all" | grep -Ev '^[[:space:]]*(/\*|\*([[:space:]/]|$))')
 	w=$(printf '%s\n' "$code" | grep -Ec '(->|[[:space:]])mon_ampdu_cnt\[')
 	c=$(printf '%s\n' "$code" | grep -c 'rtw_mon_ampdu_count(')
 	r=$(printf '%s\n' "$code" | grep -c 'rtw_mon_ampdu_read(')
@@ -175,7 +175,7 @@ audit() {
 		echo "grep failed over the driver tree (rc $rc): the uses of the parameter are not known"
 		return 1
 	}
-	n=$(printf '%s\n' "$all" | grep -Ev '^[[:space:]]*(/\*|\*)' | grep -Evc '^$|^int rtw_mon_ampdu_reuse;$|^module_param\(rtw_mon_ampdu_reuse, int, 0444\);$|^MODULE_PARM_DESC\(rtw_mon_ampdu_reuse, |^extern int rtw_mon_ampdu_reuse;$|^	rtw_mon_ampdu_count\(precvpriv, rtw_mon_ampdu_step\(&precvpriv->mon_ampdu, &mf, rtw_mon_ampdu_reuse != 0, &mo\)\);$|^RTW_STAT\(rx_mon_ampdu_orphan, ')
+	n=$(printf '%s\n' "$all" | grep -Ev '^[[:space:]]*(/\*|\*([[:space:]/]|$))' | grep -Evc '^$|^int rtw_mon_ampdu_reuse;$|^module_param\(rtw_mon_ampdu_reuse, int, 0444\);$|^MODULE_PARM_DESC\(rtw_mon_ampdu_reuse, |^extern int rtw_mon_ampdu_reuse;$|^	rtw_mon_ampdu_count\(precvpriv, rtw_mon_ampdu_step\(&precvpriv->mon_ampdu, &mf, rtw_mon_ampdu_reuse != 0, &mo\)\);$|^RTW_STAT\(rx_mon_ampdu_orphan, ')
 	[ "$a" = 1 ] && [ "$b" = 1 ] && [ "$n" = 0 ] || {
 		echo "the parameter rtw_mon_ampdu_reuse must be defined once without a value (off: $a), read-only after the load ($b), and used by the rule's one call only ($n other uses)"
 		bad=1
@@ -252,6 +252,7 @@ selftest() {
 	neg "the state is reset from another function of rtw_recv.c" $C 's/(int recv_frame_monitor\(_adapter \*padapter, union recv_frame \*rframe\)\n\{\n)/$1\tpadapter->recvpriv.mon_ampdu.valid = 0;\n/'
 	neg "the state is written from another file" os_dep/linux/recv_linux.c 's/\A/static void elsewhere(struct recv_priv *precvpriv)\n{\n\tprecvpriv->mon_ampdu.valid = 0;\n}\n\n/'
 	neg "the sizes of the rule are not held to radiotap's" $C 's/\t\tBUILD_BUG_ON\(RTW_RX_RTAP_CHAINS != RTW_MON_AMPDU_CHAINS\);\n//'
+	neg "the state is used elsewhere, by a statement that starts with a dereference" core/rtw_recv.c 's/\z/\nstatic void elsewhere(struct recv_priv *precvpriv)\n{\n\t*&precvpriv->mon_ampdu.valid = 0;\n}\n/'
 	echo "mon-ampdu-test: $((total - fail)) of $total negative tests fail the audit"
 	[ "$fail" -eq 0 ]
 }
