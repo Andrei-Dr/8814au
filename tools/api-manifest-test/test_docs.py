@@ -1,0 +1,571 @@
+# SPDX-License-Identifier: GPL-2.0
+"""docs.py: docs/API.md and the generated blocks of AGENTS.md come from api/openrpc.json (rule C6)."""
+import contextlib
+import copy
+import io
+import json
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'api-manifest'))
+import docs  # noqa: E402
+
+
+def method(name, safety='read', privilege='none', errors=(), **extra):
+    m = {
+        'name': name,
+        'summary': 'Summary of %s.' % name,
+        'params': [{'name': 'ifname', 'required': True, 'schema': {'$ref': '#/components/schemas/Ifname'}}],
+        'result': {'name': 'out', 'schema': {'type': 'object'}},
+        'errors': [{'code': c, 'message': n} for c, n in errors],
+        'x-transport': [{'kind': 'sysfs', 'paths': ['/sys/module/8814au/version']}],
+        'x-privilege': privilege,
+        'x-safety': safety,
+        'x-idempotent': True,
+        'x-requires': [],
+        'x-since': '1.0',
+        'x-conformance': name.replace('.', '_'),
+    }
+    m.update(extra)
+    return m
+
+
+GEN = docs.source_text([], [])
+
+CATALOG = {
+    'openrpc': '1.3.2',
+    'info': {'title': 'rtl8814au control API', 'version': '1.0', 'description': 'The catalog.'},
+    'x-envelope': {'ok': '{ok: true, op, result}', 'error': '{ok: false, op, error: {code}}'},
+    'x-error-codes': {
+        'not_found': {'meaning': 'the interface does not exist', 'hint': 'run iface.list', 'retryable': False},
+        'busy': {'meaning': 'the kernel answered EBUSY', 'hint': 'delete the other monitor vif', 'retryable': True},
+        'timeout': {'meaning': 'the op did not finish', 'hint': 'raise timeout_ms', 'retryable': True},
+        'wrong_state': {'meaning': 'a precondition does not hold', 'hint': 'run the op it names', 'retryable': False},
+    },
+    'methods': [
+        method('iface.info', errors=[(1, 'not_found')]),
+        method('iface.set_channel', safety='reversible', privilege='CAP_NET_ADMIN',
+               errors=[(1, 'not_found'), (6, 'busy'), (11, 'wrong_state')],
+               params=[{'name': 'ifname', 'required': True, 'schema': {'$ref': '#/components/schemas/Ifname'}},
+                       {'name': 'freq', 'required': True, 'schema': {'type': 'integer'}}],
+               examples=[{'description': GEN, 'name': 'channel 36',
+                          'params': [{'name': 'ifname', 'value': 'wlan1'}, {'name': 'freq', 'value': 5180}],
+                          'result': {'name': 'channel', 'value': {'freq': 5180}}},
+                         {'description': GEN, 'name': 'on a station interface',
+                          'params': [{'name': 'ifname', 'value': 'wlan1'}, {'name': 'freq', 'value': 5180}],
+                          'x-error': {'code': 'wrong_state', 'hint': 'make it a monitor with iface.set_type'}}],
+               **{'x-preconditions': [{'iface_type': 'monitor', 'fixed_by': 'iface.set_type'}]}),
+        method('iface.set_type', safety='disruptive', privilege='CAP_NET_ADMIN'),
+        method('monitor.capture', params=[
+            {'name': 'ifname', 'required': True, 'schema': {'$ref': '#/components/schemas/Ifname'}},
+            {'name': 'duration_ms', 'required': False, 'schema': {'type': 'integer'}},
+            {'name': 'max_frames', 'required': False, 'schema': {'type': 'integer'}}],
+            examples=[{'description': GEN, 'name': 'ten frames', 'params': [{'name': 'ifname', 'value': 'wlan1'},
+                                                        {'name': 'max_frames', 'value': 10}],
+                       'result': {'name': 'out', 'value': {}}}],
+            **{'x-params-any-of': [['duration_ms', 'max_frames']]}),
+        method('iface.del', safety='disruptive', privilege='CAP_NET_ADMIN',
+               examples=[{'description': GEN, 'name': 'gone', 'params': [{'name': 'ifname', 'value': 'mon0'}],
+                          'result': {'name': 'out', 'value': {}}}]),
+    ],
+    'components': {'schemas': {'Ifname': {'type': 'string', 'pattern': '^[a-z0-9]{1,15}$'}}},
+}
+
+AGENTS = ('# AGENTS\n\nprose before\n\n<!-- examples:begin -->\n<!-- examples:end -->\n\n'
+          '<!-- ops:begin -->\nstale\n<!-- ops:end -->\n\nprose between\n\n'
+          '<!-- errors:begin -->\n<!-- errors:end -->\n\nprose after\n')
+
+
+class Render(unittest.TestCase):
+    def test_api_md_names_every_op_and_schema(self):
+        text = docs.api_md(CATALOG)
+        for name in ('iface.info', 'iface.set_channel'):
+            self.assertIn('\n### %s\n' % name, text)
+        self.assertIn('\n### Ifname\n', text)
+
+    def test_api_md_is_deterministic(self):
+        self.assertEqual(docs.api_md(CATALOG), docs.api_md(copy.deepcopy(CATALOG)))
+
+    def test_op_table_has_one_row_per_method_in_catalog_order(self):
+        rows = [l for l in docs.op_table(CATALOG).splitlines() if l.startswith('| `')]
+        self.assertEqual([r.split('`')[1] for r in rows], ['iface.info', 'iface.set_channel', 'iface.set_type', 'monitor.capture', 'iface.del'])
+        self.assertIn('reversible', rows[1])
+        self.assertIn('CAP_NET_ADMIN', rows[1])
+
+    def test_error_table_lists_every_code_even_those_no_method_names(self):
+        rows = [l for l in docs.error_table(CATALOG).splitlines() if l.startswith('| `')]
+        self.assertEqual([r.split('`')[1] for r in rows], ['not_found', 'busy', 'timeout', 'wrong_state'])
+        self.assertIn('raise timeout_ms', rows[2])
+        self.assertTrue(rows[1].rstrip().endswith('| yes |'))
+        self.assertTrue(rows[0].rstrip().endswith('| no |'))
+
+    def test_pipe_in_a_summary_is_escaped(self):
+        c = copy.deepcopy(CATALOG)
+        c['methods'][0]['summary'] = 'a | b'
+        self.assertIn('a \\| b', docs.op_table(c))
+
+    def test_example_renders_cli_line_and_result(self):
+        text = docs.api_md(CATALOG)
+        self.assertIn('python -m rtl8814au iface.set_channel --args \'{"freq": 5180, "ifname": "wlan1"}\'', text)
+        self.assertIn('"freq": 5180', text)
+
+    def test_a_parameter_says_who_decides_its_values(self):
+        c = copy.deepcopy(CATALOG)
+        c['methods'][1]['params'][1]['schema'] = {'type': 'integer', 'x-live': 'the frequencies it lists now'}
+        self.assertIn('| `freq` | yes | `{"type": "integer", "x-live": "the frequencies it lists now"}` | '
+                      'valid values: the frequencies it lists now |', docs.api_md(c))
+
+    def test_example_says_where_its_values_come_from(self):
+        text = docs.api_md(CATALOG)
+        self.assertIn('Example: channel 36\n\n' + GEN + '\n\n```sh', text)
+
+    def test_param_ref_names_its_schema(self):
+        self.assertIn('[Ifname](#ifname)', docs.api_md(CATALOG))
+
+    def test_the_catalogs_method_fields_are_rendered(self):
+        c = copy.deepcopy(CATALOG)
+        c['methods'][1].update({'description': 'Why it reads as it does.', 'x-effects': ['file'],
+                                'x-previous': {'$ref': '#/components/schemas/Ifname'}})
+        text = docs.api_md(c)
+        self.assertIn('Why it reads as it does.', text)
+        self.assertIn('| Effects | `file` |', text)
+        self.assertIn('What it replaced (`previous`): [Ifname](#ifname)', text)
+
+
+class Requires(unittest.TestCase):
+    def test_a_requirement_with_a_role_condition_reads_as_text(self):
+        self.assertEqual(docs.requires_text({'monitor_flag': 'FCSFAIL', 'when': {'iface_role': 'vif'}}),
+                         '`{"monitor_flag": "FCSFAIL"}` when the target is the monitor vif')
+
+    def test_a_requirement_with_a_param_condition(self):
+        self.assertEqual(docs.requires_text({'monitor_flag': 'FCSFAIL', 'when': {'param': 'flags', 'contains': 'fcsfail'}}),
+                         '`{"monitor_flag": "FCSFAIL"}` when `{"contains": "fcsfail", "param": "flags"}`')
+
+    def test_a_plain_requirement(self):
+        self.assertEqual(docs.requires_text({'cmd': 'NL80211_CMD_SET_CHANNEL'}), '`{"cmd": "NL80211_CMD_SET_CHANNEL"}`')
+
+
+class Examples(unittest.TestCase):
+    def setUp(self):
+        self.worked = docs.WORKED
+        docs.WORKED = ('iface.set_channel', 'iface.del')
+
+    def tearDown(self):
+        docs.WORKED = self.worked
+
+    def test_refusal_example_renders_its_code_and_hint(self):
+        text = docs.api_md(CATALOG)
+        self.assertIn('"code": "wrong_state"', text)
+        self.assertIn('make it a monitor with iface.set_type', text)
+
+    def test_cli_line_of_a_disruptive_op_carries_allow(self):
+        self.assertIn("python -m rtl8814au iface.del --allow disruptive --args '{\"ifname\": \"mon0\"}'",
+                      docs.api_md(CATALOG))
+
+    def test_examples_block_renders_the_worked_ops_in_order(self):
+        text = docs.examples_block(CATALOG)
+        self.assertLess(text.index('iface.set_channel'), text.index('iface.del'))
+        self.assertIn('make it a monitor with iface.set_type', text)
+
+    def test_examples_block_fails_on_a_worked_op_without_examples(self):
+        docs.WORKED = ('iface.info',)
+        with self.assertRaises(docs.DocsError):
+            docs.examples_block(CATALOG)
+
+
+class FailClosed(unittest.TestCase):
+    def bad(self, mutate, want):
+        c = copy.deepcopy(CATALOG)
+        mutate(c)
+        with self.assertRaises(docs.DocsError) as e:
+            docs.api_md(c)
+        self.assertIn(want, str(e.exception))
+
+    def test_unknown_method_key(self):
+        self.bad(lambda c: c['methods'][0].__setitem__('x-new', 1), 'x-new')
+
+    def test_missing_x_field(self):
+        self.bad(lambda c: c['methods'][0].pop('x-safety'), 'x-safety')
+
+    def test_unknown_safety_class(self):
+        self.bad(lambda c: c['methods'][0].__setitem__('x-safety', 'dangerous'), 'dangerous')
+
+    def test_error_name_not_in_x_error_codes(self):
+        self.bad(lambda c: c['methods'][0]['errors'].append({'code': 9, 'message': 'drift'}), 'drift')
+
+    def test_one_name_two_numbers(self):
+        self.bad(lambda c: c['methods'][1]['errors'].__setitem__(0, {'code': 7, 'message': 'not_found'}),
+                 'not_found')
+
+    def test_error_code_without_hint(self):
+        self.bad(lambda c: c['x-error-codes']['busy'].pop('hint'), 'hint')
+
+    def test_error_code_without_retryable(self):
+        self.bad(lambda c: c['x-error-codes']['busy'].pop('retryable'), 'retryable')
+
+    def test_example_with_an_unknown_parameter(self):
+        self.bad(lambda c: c['methods'][1]['examples'][0]['params'].append({'name': 'bogus', 'value': 1}),
+                 'unknown parameter bogus')
+
+    def test_example_result_against_the_result_schema(self):
+        def m(c):
+            c['methods'][1]['result']['schema'] = {'type': 'object', 'required': ['freq', 'width']}
+        self.bad(m, "missing 'width'")
+
+    def test_example_with_result_and_error(self):
+        self.bad(lambda c: c['methods'][1]['examples'][1].__setitem__('result', {'name': 'x', 'value': {}}),
+                 'exactly one of result and x-error')
+
+    def test_example_error_code_the_method_does_not_declare(self):
+        self.bad(lambda c: c['methods'][1]['examples'][1]['x-error'].__setitem__('code', 'timeout'),
+                 'does not declare timeout')
+
+    def test_precondition_refusal_the_method_does_not_declare(self):
+        def m(c):
+            c['methods'][1]['errors'] = [e for e in c['methods'][1]['errors'] if e['message'] != 'wrong_state']
+        self.bad(m, 'wrong_state')
+
+    def test_precondition_refusal_with_another_code(self):
+        def m(c):
+            c['methods'][1]['examples'][1]['x-error']['code'] = 'not_found'
+        self.bad(m, 'wrong_state')
+
+    def test_precondition_without_fixed_by(self):
+        self.bad(lambda c: c['methods'][1]['x-preconditions'][0].pop('fixed_by'), 'fixed_by')
+
+    def test_fixed_by_names_no_op(self):
+        self.bad(lambda c: c['methods'][1]['x-preconditions'][0].__setitem__('fixed_by', 'iface.set_tpye'),
+                 'iface.set_tpye')
+
+    def test_precondition_shown_in_api_md(self):
+        self.assertIn('| Precondition | `{"fixed_by": "iface.set_type", "iface_type": "monitor"}` |', docs.api_md(CATALOG))
+
+    def test_monitor_only_op_without_a_refusal_example(self):
+        self.bad(lambda c: c['methods'][1]['examples'].pop(1), 'iface.set_type')
+
+    def test_refusal_hint_that_does_not_name_set_type(self):
+        self.bad(lambda c: c['methods'][1]['examples'][1]['x-error'].__setitem__('hint', 'make it a monitor'),
+                 'iface.set_type')
+
+    def test_dangling_ref(self):
+        self.bad(lambda c: c['components']['schemas'].pop('Ifname'), 'Ifname')
+
+
+class AnyOf(unittest.TestCase):
+    def test_api_md_names_the_group(self):
+        self.assertIn('Give at least one of `duration_ms`, `max_frames`.', docs.api_md(CATALOG))
+
+    def test_a_call_without_any_of_the_group(self):
+        p = docs.call_problems(CATALOG, 'x.md', "python -m rtl8814au monitor.capture --args '{\"ifname\": \"wlan1\"}'\n")
+        self.assertEqual(len(p), 1)
+        self.assertIn('give at least one of duration_ms, max_frames', p[0])
+
+    def test_an_example_without_any_of_the_group(self):
+        c = copy.deepcopy(CATALOG)
+        c['methods'][3]['examples'][0]['params'].pop()
+        with self.assertRaises(docs.DocsError) as e:
+            docs.api_md(c)
+        self.assertIn('give at least one of', str(e.exception))
+
+    def test_a_group_member_that_is_no_param(self):
+        c = copy.deepcopy(CATALOG)
+        c['methods'][3]['x-params-any-of'] = [['duration_ms', 'max_bytes']]
+        with self.assertRaises(docs.DocsError) as e:
+            docs.api_md(c)
+        self.assertIn('max_bytes', str(e.exception))
+
+
+class ExampleSources(unittest.TestCase):
+    """Every catalog example is a run over the recorded adapter (python/tests/catalog_examples.py), named in its
+    description; an op the SDK does not implement yet keeps hand-written examples until it lands."""
+    FX = {'get_wiphy_split.json', 'get_interface.json'}
+    OWED = {'files', 'link_state'}
+
+    def problems(self, description, op='iface.set_channel', pending=()):
+        c = copy.deepcopy(CATALOG)
+        m = [x for x in c['methods'] if x['name'] == op][0]
+        for ex in m['examples']:
+            if description is None:
+                ex.pop('description', None)
+            else:
+                ex['description'] = description
+        return docs.source_problems(c, list(pending), self.FX, self.OWED)
+
+    def test_generated_examples_naming_recordings_that_exist_pass(self):
+        self.assertEqual(self.problems(docs.source_text(['get_interface.json', 'get_wiphy_split.json'],
+                                                        ['files', 'link_state'])), [])
+
+    def test_a_recording_in_a_state_directory(self):
+        self.FX = self.FX | {'station_up/get_interface.json'}
+        self.assertEqual(self.problems(docs.source_text(['station_up/get_interface.json'], [])), [])
+        self.assertIn('with_vif/get_interface.json',
+                      self.problems(docs.source_text(['with_vif/get_interface.json'], []))[0])
+
+    def test_the_fixtures_are_listed_with_their_state_directory(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        os.makedirs(os.path.join(d, 'station_up'))
+        for rel in ('get_wiphy.json', 'station_up/get_interface.json', 'station_up/notes.txt'):
+            open(os.path.join(d, rel), 'w').close()
+        self.assertEqual(docs.fixture_files(d), {'get_wiphy.json', 'station_up/get_interface.json'})
+
+    def test_the_description_is_the_generators_whole_text(self):
+        self.assertTrue(self.problems(docs.GENERATED + '. Hand typed.'))
+        self.assertTrue(self.problems(docs.source_text(['get_interface.json'], []) + ' And more.'))
+
+    def test_a_modeled_answer_that_owed_json_does_not_list_fails(self):
+        p = self.problems(docs.source_text(['get_interface.json'], ['invented']))
+        self.assertIn('invented', p[0])
+
+    def test_an_example_typed_by_hand_fails(self):
+        p = self.problems(None)
+        self.assertEqual(len(p), 2)
+        self.assertIn('catalog_examples.py --write', p[0])
+
+    def test_a_recording_that_does_not_exist_fails(self):
+        p = self.problems(docs.source_text(['get_scan.json'], []))
+        self.assertIn('get_scan.json', p[0])
+
+    def test_a_pending_op_keeps_hand_written_examples(self):
+        self.assertEqual(self.problems(docs.WRITTEN % 'monitor.capture', op='monitor.capture',
+                                       pending=['monitor.capture']), [])
+
+    def test_hand_written_examples_of_an_op_that_landed_fail(self):
+        self.assertIn('monitor.capture', self.problems(docs.WRITTEN % 'monitor.capture', op='monitor.capture')[0])
+
+    def test_a_pending_op_without_the_hand_written_note_fails(self):
+        self.assertTrue(self.problems(GEN, op='monitor.capture', pending=['monitor.capture']))
+
+
+class OptionDefaults(unittest.TestCase):
+    """README.md's option table: each row of a module parameter starts its Default cell with the default
+    api/params.json generates from the driver source (8814au.conf), so a changed default cannot leave it behind."""
+    PARAMS = {'params': [{'name': 'rtw_led_ctrl', 'default': '1'}, {'name': 'rtw_channel_plan', 'default': '0xFF'}]}
+
+    def problems(self, text):
+        return docs.option_default_problems(self.PARAMS, 'README.md', text)
+
+    def test_rows_that_match_pass(self):
+        self.assertEqual(self.problems('| `rtw_led_ctrl` | 1 | LED |\n| `rtw_channel_plan` | 0xFF (not set) | plan |\n'
+                                       '| `iw dev <if> set txpower auto` | auto | not a module option |\n'), [])
+
+    def test_a_default_the_source_does_not_have(self):
+        p = self.problems('| `rtw_led_ctrl` | 2 | LED |\n')
+        self.assertEqual(len(p), 1)
+        self.assertIn('README.md:1: rtw_led_ctrl', p[0])
+        self.assertIn("api/params.json says 1", p[0])
+
+    def test_a_row_of_a_parameter_the_source_does_not_have(self):
+        self.assertIn('rtw_gone', self.problems('| `rtw_gone` | 0 | removed |\n')[0])
+
+
+class Splice(unittest.TestCase):
+    def test_replaces_only_between_markers(self):
+        out = docs.splice(AGENTS, 'ops', 'NEW\n')
+        self.assertIn('<!-- ops:begin -->\nNEW\n<!-- ops:end -->', out)
+        self.assertNotIn('stale', out)
+        self.assertTrue(out.startswith('# AGENTS\n\nprose before\n'))
+        self.assertTrue(out.endswith('prose after\n'))
+
+    def test_missing_marker_fails(self):
+        with self.assertRaises(docs.DocsError):
+            docs.splice(AGENTS.replace('<!-- ops:end -->\n', ''), 'ops', 'x\n')
+
+    def test_twice_marked_block_fails(self):
+        with self.assertRaises(docs.DocsError):
+            docs.splice(AGENTS + '<!-- ops:begin -->\n<!-- ops:end -->\n', 'ops', 'x\n')
+
+
+class HandWrittenCalls(unittest.TestCase):
+    def problems(self, text):
+        return docs.call_problems(CATALOG, 'x.md', text)
+
+    def test_good_cli_and_python_calls_pass(self):
+        self.assertEqual(self.problems(
+            "python -m rtl8814au iface.info --args '{\"ifname\": \"wlan1\"}'\n"
+            'r = rtl8814au.call("iface.info", {"ifname": "wlan1"})\n'
+            'python -m rtl8814au ops --available\n'), [])
+
+    def test_unknown_op(self):
+        p = self.problems("python -m rtl8814au iface.inf0 --args '{\"ifname\": \"wlan1\"}'\n")
+        self.assertEqual(len(p), 1)
+        self.assertIn('x.md:1', p[0])
+        self.assertIn('iface.inf0', p[0])
+
+    def test_unknown_parameter(self):
+        p = self.problems("python -m rtl8814au iface.info --args '{\"ifname\": \"wlan1\", \"type\": 1}'\n")
+        self.assertIn('type', p[0])
+
+    def test_missing_required_parameter(self):
+        p = self.problems('python -m rtl8814au iface.info\n')
+        self.assertIn('ifname', p[0])
+
+    def test_value_against_its_schema(self):
+        p = self.problems('x = rtl8814au.call("iface.info", {"ifname": "WLAN 1"})\n')
+        self.assertIn('pattern', p[0])
+
+    def test_disruptive_op_without_allow(self):
+        p = self.problems("python -m rtl8814au iface.del --args '{\"ifname\": \"mon0\"}'\n")
+        self.assertEqual(len(p), 1)
+        self.assertIn('--allow disruptive', p[0])
+
+    def test_disruptive_op_with_allow_or_dry_run(self):
+        self.assertEqual(self.problems(
+            "python -m rtl8814au iface.del --allow disruptive --args '{\"ifname\": \"mon0\"}'\n"
+            "python -m rtl8814au iface.del --dry-run --timeout-ms 2000 --args '{\"ifname\": \"mon0\"}'\n"
+            'rtl8814au.call("iface.del", {"ifname": "mon0"}, allow=["disruptive"])\n'), [])
+
+    def test_python_disruptive_call_without_allow(self):
+        p = self.problems('rtl8814au.call("iface.del", {"ifname": "mon0"})\n')
+        self.assertIn('allow=', p[0])
+
+    def test_flag_with_a_value_before_args(self):
+        p = self.problems("python -m rtl8814au iface.info --timeout-ms 2000 --args '{\"ifname\": \"wlan1\", \"x\": 1}'\n")
+        self.assertIn('unknown parameter x', p[0])
+
+    def test_args_that_are_not_json(self):
+        p = self.problems("python -m rtl8814au iface.info --args '{ifname: wlan1}'\n")
+        self.assertIn('JSON', p[0])
+
+    # A value the reader takes from the adapter (decision 44) is written as a shell or Python variable: the
+    # parameter names are still checked, the value is not.
+    def test_parameter_flags_with_shell_variables_pass(self):
+        self.assertEqual(self.problems(
+            'python -m rtl8814au iface.set_channel --dry-run --ifname wlan1 --freq "$FREQ"\n'), [])
+
+    def test_a_parameter_flag_the_op_does_not_have(self):
+        p = self.problems('python -m rtl8814au iface.set_channel --dry-run --ifname wlan1 --freq "$F" --band 5\n')
+        self.assertEqual(len(p), 1)
+        self.assertIn('unknown parameter band', p[0])
+
+    def test_a_literal_flag_value_against_its_schema(self):
+        p = self.problems('python -m rtl8814au iface.info --ifname "WLAN 1"\n')
+        self.assertIn('pattern', p[0])
+
+    def test_flags_and_args_together(self):
+        p = self.problems("python -m rtl8814au iface.info --ifname wlan1 --args '{\"ifname\": \"wlan1\"}'\n")
+        self.assertIn('not both', p[0])
+
+    def test_a_variable_inside_cli_args_is_not_json(self):
+        p = self.problems("python -m rtl8814au iface.set_channel --dry-run --args '{\"ifname\": \"wlan1\", \"freq\": f}'\n")
+        self.assertIn('JSON', p[0])
+
+    def test_flags_after_args_are_read_too(self):
+        p = self.problems("python -m rtl8814au iface.info --args '{\"ifname\": \"wlan1\"}' --ifname wlan1\n")
+        self.assertIn('not both', p[0])
+        self.assertEqual(self.problems(
+            "python -m rtl8814au iface.del --args '{\"ifname\": \"mon0\"}' --allow disruptive\n"), [])
+
+    def test_flag_values_as_the_command_line_reads_them(self):
+        cat = copy.deepcopy(CATALOG)
+        cat['methods'][0]['params'].append({'name': 'names', 'required': False,
+                                            'schema': {'type': 'array', 'items': {'type': 'string'}}})
+        self.assertEqual(docs.cli_flags(cat, 'iface.info', ' --names a,b --names c')[0], {'names': ['a', 'b', 'c']})
+        self.assertEqual(docs.flag_value(cat, {'enum': [1, 2]}, '2'), 2)
+        self.assertEqual(docs.flag_value(cat, {'enum': [True, False]}, 'true'), True)
+        self.assertEqual(docs.cli_flags(cat, 'iface.info', " --ifname 'wlan1'")[0], {'ifname': 'wlan1'})
+
+    def test_inline_code_around_a_command_line(self):
+        self.assertEqual(self.problems('Run `python -m rtl8814au iface.info --ifname wlan1`.\n'), [])
+
+    def test_python_call_forms(self):
+        p = self.problems("rtl8814au.call('iface.info', {'nme': 'x'})\n")
+        self.assertIn('unknown parameter nme', p[0])
+        self.assertEqual(self.problems('rtl8814au.call("iface.info", {"ifname": prefix + "1"})\n'), [])
+        self.assertEqual(self.problems('rtl8814au.call("iface.del", {"ifname": "mon0"}, allow=ALLOW)\n'), [])
+
+    def test_python_call_with_variables_checks_the_names(self):
+        self.assertEqual(self.problems(
+            'rtl8814au.call("iface.set_channel", {"ifname": "wlan1", "freq": freq}, dry_run=True)\n'), [])
+        p = self.problems('rtl8814au.call("iface.set_channel", {"ifname": "wlan1", "frequency": freq}, '
+                          'dry_run=True)\n')
+        self.assertIn('unknown parameter frequency', p[0])
+
+
+class InstallLines(unittest.TestCase):
+    def test_the_three_supported_forms_pass(self):
+        self.assertEqual(docs.install_problems('x.md', (
+            'pip install "git+https://github.com/Andrei-Dr/8814au.git"\n'
+            '~/.venvs/r/bin/pip install "git+https://github.com/Andrei-Dr/8814au.git@v1.0.0"\n'
+            'pip install rtl8814au --find-links https://github.com/Andrei-Dr/8814au/releases/expanded_assets/v1.0.0\n'
+            'pip install -e .\n'
+            'pip install "git+https://github.com/Andrei-Dr/8814au.git"   # or @v<version> to pin\n')), [])
+
+    def test_the_old_subdirectory_form_fails(self):
+        p = docs.install_problems('x.md', 'pip install "rtl8814au @ git+https://github.com/Andrei-Dr/8814au'
+                                          '#subdirectory=python"\n')
+        self.assertEqual(len(p), 1)
+        self.assertIn('x.md:1', p[0])
+
+    def test_a_pypi_install_fails_while_unpublished(self):
+        self.assertEqual(len(docs.install_problems('x.md', 'pip install rtl8814au\n')), 1)
+
+    def test_a_pypi_install_marked_not_yet_published_passes(self):
+        self.assertEqual(docs.install_problems(
+            'x.md', '- PyPI: not yet published; when it is, `pip install rtl8814au`.\n'), [])
+
+    def test_unrelated_pip_lines_are_not_checked(self):
+        self.assertEqual(docs.install_problems('x.md', 'pip install pytest\n'), [])
+
+
+class WriteCheck(unittest.TestCase):
+    def setUp(self):
+        self.root = tempfile.mkdtemp()
+        os.makedirs(os.path.join(self.root, 'api'))
+        with open(os.path.join(self.root, 'api', 'openrpc.json'), 'w') as f:
+            json.dump(CATALOG, f)
+        with open(os.path.join(self.root, 'AGENTS.md'), 'w') as f:
+            f.write(AGENTS)
+
+    def tearDown(self):
+        shutil.rmtree(self.root)
+
+    def run_main(self, *args):
+        worked, docs.WORKED = docs.WORKED, ('iface.set_channel',)
+        self.addCleanup(setattr, docs, 'WORKED', worked)
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            rc = docs.main(list(args) + ['--root', self.root])
+        self.out = out.getvalue()
+        return rc
+
+    def test_write_then_check_passes(self):
+        self.assertEqual(self.run_main('--write'), 0)
+        self.assertEqual(self.run_main('--check'), 0)
+
+    def test_hand_edit_of_api_md_fails_check(self):
+        self.run_main('--write')
+        with open(os.path.join(self.root, 'docs', 'API.md'), 'a') as f:
+            f.write('hand edit\n')
+        self.assertEqual(self.run_main('--check'), 1)
+
+    def test_hand_edit_inside_agents_block_fails_check(self):
+        self.run_main('--write')
+        p = os.path.join(self.root, 'AGENTS.md')
+        with open(p) as f:
+            text = f.read()
+        with open(p, 'w') as f:
+            f.write(text.replace('| `iface.info`', '| `iface.inf0`'))
+        self.assertEqual(self.run_main('--check'), 1)
+
+    def test_wrong_call_in_a_guide_fails_check(self):
+        self.run_main('--write')
+        os.makedirs(os.path.join(self.root, 'docs', 'sdk'))
+        with open(os.path.join(self.root, 'docs', 'sdk', 'guide.md'), 'w') as f:
+            f.write("python -m rtl8814au iface.info --args '{\"ifname\": \"wlan1\", \"bogus\": 1}'\n")
+        self.assertEqual(self.run_main('--check'), 1)
+
+    def test_prose_edit_outside_blocks_keeps_check_green(self):
+        self.run_main('--write')
+        p = os.path.join(self.root, 'AGENTS.md')
+        with open(p) as f:
+            text = f.read()
+        with open(p, 'w') as f:
+            f.write(text.replace('prose between', 'other prose'))
+        self.assertEqual(self.run_main('--check'), 0)
+
+
+if __name__ == '__main__':
+    unittest.main()

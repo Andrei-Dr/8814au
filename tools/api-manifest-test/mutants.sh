@@ -18,12 +18,18 @@ PYTHON=${PYTHON:-python3}
 fail=0 total=0
 
 rm -rf "$tmp" && mkdir -p "$tmp/tree/tools" || exit 2
-for d in core hal include os_dep platform api; do
+for d in core hal include os_dep platform api docs; do
 	cp -R "$root/$d" "$tmp/tree/$d" || exit 2
 done
-cp "$root/8814au.conf" "$root/Makefile" "$tmp/tree/" || exit 2
-mkdir -p "$tmp/tree/python" && cp -R "$root/python/src" "$tmp/tree/python/src" || exit 2
+cp "$root/Makefile" "$tmp/tree/" || exit 2
+mkdir -p "$tmp/tree/python/tests" && cp -R "$root/python/src" "$tmp/tree/python/src" || exit 2
+cp -R "$root/python/tests/fixtures" "$tmp/tree/python/tests/fixtures" || exit 2
+cp "$root/python/tests/owed.json" "$tmp/tree/python/tests/owed.json" || exit 2
+cp "$root/python/README.md" "$tmp/tree/python/README.md" || exit 2
 find "$tmp/tree/python" -name __pycache__ -type d -prune -exec rm -rf {} +
+for f in 8814au.conf AGENTS.md README.md; do
+	cp "$root/$f" "$tmp/tree/" || exit 2
+done
 for d in api-manifest api-manifest-test param-docs-test; do
 	mkdir -p "$tmp/tree/tools/$d" && cp "$root/tools/$d"/*.* "$tmp/tree/tools/$d/" 2>/dev/null
 done
@@ -205,6 +211,76 @@ mutant311 "pyroute2 imported outside its socket modules" python/src/rtl8814au/op
 mutant "a radiotap field no Rtap key reads" api/openrpc.json \
 	's/"rx_flags": "rx_flags"/"rx_flags": "flags"/' \
 	'the driver writes rx_flags and no Rtap key reads it'
+# C6: docs that say something else than the catalog
+mutant "docs/API.md is edited by hand" docs/API.md \
+	's/^### iface\.info$/### iface.inf0/m' \
+	'drift: docs/API.md'
+mutant "the op table of AGENTS.md is edited by hand" AGENTS.md \
+	's/^\| `iface\.info` \| read \|/| `iface.info` | reversible |/m' \
+	'drift: AGENTS.md'
+mutant "an op's summary changes and the docs are not regenerated" api/openrpc.json \
+	's/"summary": "One interface: /"summary": "One network interface: /' \
+	'drift: docs/API.md'
+mutant "an error code's hint changes and AGENTS.md is not regenerated" api/openrpc.json \
+	's/("busy": \{"meaning": "[^"]*", "hint": ")The adapter is/${1}An adapter is/' \
+	'drift: AGENTS.md'
+mutant "a generated block loses its end marker" AGENTS.md \
+	's/^<!-- errors:end -->\n//m' \
+	'the block errors needs one'
+mutant "a guide calls an op with a parameter the catalog does not have" docs/sdk/quickstart.md \
+	's/"iftype": "monitor"/"type": "monitor"/' \
+	'iface.set_type: unknown parameter type'
+mutant "a guide sets a parameter flag the op does not have" docs/sdk/quickstart.md \
+	's/^(## When something fails\n)/python -m rtl8814au iface.set_channel --dry-run --ifname wlan1 --frequency "\$F"\n\n$1/m' \
+	'iface.set_channel: unknown parameter frequency'
+mutant "a guide's Python call names a parameter the op does not have next to a variable" docs/sdk/quickstart.md \
+	's/^(## When something fails\n)/rtl8814au.call("iface.info", {"name": n})\n\n$1/m' \
+	'iface.info: unknown parameter name'
+mutant "a guide gives a parameter both as --args and as a flag" docs/sdk/quickstart.md \
+	's/^(## When something fails\n)/python -m rtl8814au iface.info --args \x27{"ifname": "wlan1"}\x27 --ifname wlan1\n\n$1/m' \
+	'iface.info: give the parameters either as --args JSON or as flags, not both'
+mutant "a guide gives a flag a value of the wrong type" docs/sdk/quickstart.md \
+	's/^(## When something fails\n)/python -m rtl8814au iface.set_channel --dry-run --ifname wlan1 --freq abc\n\n$1/m' \
+	"is not of type integer"
+mutant "the README's option table keeps a default the source no longer has" README.md \
+	's/^(\| `rtw_led_ctrl` \| )1 /${1}2 /m' \
+	"rtw_led_ctrl: the default column says '2"
+mutant "AGENTS.md names an op the catalog does not have" AGENTS.md \
+	's/^(## Idempotency and dry runs\n)/$1\npython -m rtl8814au iface.set_power_save --args \x27{"ifname": "wlan1"}\x27\n/m' \
+	'iface.set_power_save is not an op of the catalog'
+mutant "a monitor-only op's refusal hint stops naming the op that fixes it" api/openrpc.json \
+	's/("x-error": \{"code": "wrong_state", "hint": "make it a monitor interface first with )iface\.set_type/${1}the type op/' \
+	'whose hint names iface.set_type (decision 30)'
+mutant "a precondition refusal is shown as unsupported instead of wrong_state" api/openrpc.json \
+	's/"x-error": \{"code": "wrong_state", "hint": "make it a monitor/"x-error": {"code": "unsupported", "hint": "make it a monitor/' \
+	'needs an example of its refusal (wrong_state, nothing sent)'
+mutant "an example gives none of an x-params-any-of group" api/openrpc.json \
+	's/, \{"name": "duration_ms", "value": 10000\}//' \
+	'give at least one of duration_ms, max_frames, max_bytes'
+mutant "an example's result no longer fits the result schema" api/openrpc.json \
+	's/("result": \{"name": "channel", "value": \{"freq": )(\d+)/$1"$2"/' \
+	"result: \$.freq: '"
+mutant "an example typed by hand (no generated description)" api/openrpc.json \
+	's/\{"name": "take the link down", "description": "[^"]*", /{"name": "take the link down", /' \
+	"link.set_state: example 'take the link down': typed by hand"
+mutant "a description that only starts like the generator's" api/openrpc.json \
+	's/(\{"name": "take the link down", "description": "[^"]*)\./$1 and more./' \
+	"link.set_state: example 'take the link down': typed by hand"
+mutant "an example names a modeled answer owed.json does not list" api/openrpc.json \
+	's/(modeled, not yet recorded: files, )link_state( \()/${1}invented$2/' \
+	'names the modeled answer invented'
+mutant "a pending op's example claims to be generated" api/openrpc.json \
+	's/"description": "Written by hand while monitor\.capture is pending[^"]*"/"description": "Generated by python\/tests\/catalog_examples.py from no kernel answer. One adapter\x27s answer: yours reports its own."/' \
+	'monitor.capture is pending, so its description must start'
+mutant "an op leaves api/pending.json and keeps its hand-written examples" api/pending.json \
+	's/\{"requires": \{"op": "monitor\.capture"\}/{"requires": {"op": "monitor.capturing"}/' \
+	'monitor.capture is no longer in api/pending.json'
+mutant "an example names a recording the fixtures do not have" api/openrpc.json \
+	's/(Generated by python\/tests\/catalog_examples\.py from the recordings )get_interface\.json/$1get_scan.json/' \
+	'names the recording get_scan.json'
+mutant "the README installs from a form the package does not support" README.md \
+	's|pip install "git\+https://github\.com/Andrei-Dr/8814au\.git"|pip install "git+https://github.com/Andrei-Dr/8814au.git#subdirectory=python"|' \
+	'install line is not a supported form'
 # C5: a catalog method without its conformance cases, and the reverse
 mutant "an op's conformance case module is emptied" python/src/rtl8814au/conformance/cases/iface_del.py \
 	's/.*//s' \

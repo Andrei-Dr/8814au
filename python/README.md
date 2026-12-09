@@ -1,15 +1,49 @@
-# rtl8814au: Python control API for the rtl8814au driver
+<!-- SPDX-License-Identifier: MIT -->
+<!-- Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors -->
 
-A low-level client for this driver: nl80211, ethtool, sysfs and monitor
-calls from Python, with no `iw`, `ethtool` or `ip` subprocess. Every call
-goes through `rtl8814au.call(op, args)` and returns a JSON envelope; the
-operations are the catalog `api/openrpc.json` of this repository.
+# rtl8814au: the Python client of the rtl8814au driver
 
-Install from the repository URL, or editable from a checkout. The package is
-built from the repository root and carries the driver's `api/` manifest as
-`rtl8814au/_api`; nothing of the driver itself goes into a wheel or an sdist.
+A low-level client for USB WiFi adapters driven by the driver module of
+[github.com/Andrei-Dr/8814au](https://github.com/Andrei-Dr/8814au). It talks nl80211, rtnetlink, ethtool, sysfs and
+AF_PACKET itself (no `iw`, `ethtool` or `ip` behind it), says what the loaded build supports before anything is
+sent, and returns one JSON envelope per call. Every operation is an entry of the catalog `api/openrpc.json`,
+which the package carries.
 
-    pip install "git+https://github.com/Andrei-Dr/8814au.git"
-    pip install -e .
+## Install
 
-Requires Linux, Python 3.11 or newer and pyroute2 0.9. License: MIT (this package and the api/ manifest); the driver keeps GPL-2.0.
+Linux, Python 3.11 or newer, pyroute2 0.9.
+
+```sh
+pip install "git+https://github.com/Andrei-Dr/8814au.git"
+```
+
+Pin a release with `@v<version>`; from a checkout, `pip install -e .` at the repository root. A source install
+works in pure Python everywhere; the optional compiled capture helper is built only when a C compiler is
+present. Release wheels and the other install forms are in the repository's `docs/sdk/quickstart.md`.
+
+## Use
+
+```python
+import rtl8814au
+
+r = rtl8814au.call("iface.info", {"ifname": "wlan1"})
+print(r["result"] if r["ok"] else r["error"]["code"])
+```
+
+```sh
+python -m rtl8814au driver.identity
+python -m rtl8814au ops --available
+python -m rtl8814au adapter.capabilities --args '{"adapter": "phy0"}'   # its bands: freqs, widths, disabled
+python -m rtl8814au iface.set_channel --dry-run --ifname wlan1 --freq "$FREQ"
+```
+
+Start with `driver.identity`, `driver.doctor` and `ops.list`; branch on `error.code`; writes are idempotent and
+report `changed` and `previous`; disruptive ops need `--allow disruptive` (`allow=["disruptive"]`). The
+repository's `AGENTS.md` is the full contract for scripts and LLM agents, `docs/API.md` the reference of every op,
+and `docs/sdk/` the guides.
+
+## License
+
+MIT, Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors: this package and the `api/`
+manifest it carries, except the nl80211 names under `api/vendor/`, which keep the ISC license of the kernel
+header they come from. The package's license expression is `MIT AND ISC`. The driver itself is GPL-2.0.

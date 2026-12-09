@@ -24,6 +24,10 @@
 #   C9  the SDK's core imports the standard library and pyroute2 only, pyroute2
 #       from its three socket modules, and no adapter under ext/ is an @op
 #       (tools/api-manifest/imports.py, policy tools/api-manifest/imports.json)
+#   C6  tools/api-manifest/docs.py --check: docs/API.md and the generated blocks
+#       of AGENTS.md equal what the catalog makes now, and every op call written
+#       in AGENTS.md, README.md, python/README.md and docs/sdk/*.md names an op of
+#       the catalog with parameters its schemas accept
 #   C5  every catalog method's x-conformance names a case module of
 #       python/src/rtl8814au/conformance/cases that declares the method as its
 #       OP and has cases; every case module belongs to a method
@@ -77,6 +81,7 @@ rule C3 $PYTHON -B -I $here/../api-manifest/closure.py $ROOT
 rule C4 $PYTHON -B -I $here/../api-manifest/opset.py $ROOT
 rule C10 $PYTHON -B -I $here/../api-manifest/provenance.py --code-fields $ROOT
 rule C9 $PYTHON -B -I $here/../api-manifest/imports.py $ROOT
+rule C6 $PYTHON -B -I $here/../api-manifest/docs.py --check --root $ROOT
 rule C5 $PYTHON -B -I $here/../api-manifest/conformance_cases.py $ROOT
 rule C7 $PYTHON -B -I $here/../api-manifest/leakscan.py --root $ROOT
 [ "$fail" -eq 0 ] || { echo "api-manifest-test: FAILED"; exit 1; }

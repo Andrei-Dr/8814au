@@ -22,10 +22,11 @@
       "required": ["not_found", "not_our_driver", "permission", "unsupported", "invalid_argument", "busy", "no_device",
                    "timeout", "drift", "kernel", "wrong_state", "unavailable"],
       "properties": {
-        "not_found": {"type": "string"}, "not_our_driver": {"type": "string"}, "permission": {"type": "string"},
-        "unsupported": {"type": "string"}, "invalid_argument": {"type": "string"}, "busy": {"type": "string"},
-        "no_device": {"type": "string"}, "timeout": {"type": "string"}, "drift": {"type": "string"},
-        "kernel": {"type": "string"}, "wrong_state": {"type": "string"}, "unavailable": {"type": "string"}
+        "not_found": {"$ref": "#/definitions/errorCode"}, "not_our_driver": {"$ref": "#/definitions/errorCode"}, "permission": {"$ref": "#/definitions/errorCode"},
+        "unsupported": {"$ref": "#/definitions/errorCode"}, "invalid_argument": {"$ref": "#/definitions/errorCode"}, "busy": {"$ref": "#/definitions/errorCode"},
+        "no_device": {"$ref": "#/definitions/errorCode"}, "timeout": {"$ref": "#/definitions/errorCode"}, "drift": {"$ref": "#/definitions/errorCode"},
+        "kernel": {"$ref": "#/definitions/errorCode"}, "wrong_state": {"$ref": "#/definitions/errorCode"},
+        "unavailable": {"$ref": "#/definitions/errorCode"}
       }
     },
     "methods": {"type": "array", "minItems": 1, "items": {"$ref": "#/definitions/method"}},
@@ -35,6 +36,10 @@
     }
   },
   "definitions": {
+    "errorCode": {
+      "type": "object", "required": ["meaning", "hint", "retryable"], "additionalProperties": false,
+      "properties": {"meaning": {"type": "string"}, "hint": {"type": "string"}, "retryable": {"type": "boolean"}}
+    },
     "method": {
       "type": "object",
       "required": ["name", "summary", "params", "result", "errors", "x-transport", "x-privilege", "x-safety",
@@ -98,11 +103,11 @@
         },
         "x-since": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+$"},
         "x-conformance": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
-        "examples": {"type": "array", "items": {"$ref": "#/definitions/example"}}
+        "examples": {"type": "array", "minItems": 1, "items": {"$ref": "#/definitions/example"}}
       }
     },
     "example": {
-      "description": "an OpenRPC example pairing: the params of one call and the result it returns",
+      "description": "an OpenRPC example pairing: the params of one call and the result it returns, or (x-error) the refusal it gets",
       "type": "object", "required": ["name", "params"], "additionalProperties": false,
       "properties": {
         "name": {"type": "string"}, "summary": {"type": "string"}, "description": {"type": "string"},
@@ -112,7 +117,9 @@
                     "properties": {"name": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"}, "value": {}}}
         },
         "result": {"type": "object", "required": ["name", "value"], "additionalProperties": false,
-                   "properties": {"name": {"type": "string"}, "value": {}}}
+                   "properties": {"name": {"type": "string"}, "value": {}}},
+        "x-error": {"type": "object", "required": ["code", "hint"], "additionalProperties": false,
+                    "properties": {"code": {"type": "string"}, "hint": {"type": "string"}}}
       }
     },
     "param": {

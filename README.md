@@ -519,6 +519,28 @@ See `supported-device-IDs` for full list.
 
 ---
 
+## Python SDK
+
+`python/` holds `rtl8814au`, a Python client for this driver: one call per operation, JSON in and out, no `iw`,
+`ethtool` or other program behind it. It reads and sets what scripts used to get from `iw` and `ethtool -S`
+(adapters, interfaces, types, channels, monitor flags, counters, module parameters), says what the loaded build
+supports before anything is sent, and reads monitor-mode frames with their radiotap fields or writes them to
+pcap and pcapng files. It needs Python 3.11 or newer and pyroute2.
+
+```sh
+pip install "git+https://github.com/Andrei-Dr/8814au.git"   # or @v<version> to pin a release
+python -m rtl8814au driver.identity
+python -m rtl8814au iface.info --args '{"ifname": "wlan1"}'
+```
+
+- [AGENTS.md](AGENTS.md): the contract for LLM agents and scripts (discovery, errors, safety classes, who owns the
+  radio, tool export for LLM harnesses).
+- [docs/sdk/quickstart.md](docs/sdk/quickstart.md), [privileges.md](docs/sdk/privileges.md),
+  [monitor.md](docs/sdk/monitor.md): the guides.
+- [docs/API.md](docs/API.md): every operation, generated from the catalog `api/openrpc.json`.
+
+---
+
 ## Installation
 
 <details>
@@ -671,9 +693,9 @@ the source has, with its default and one line on what it does, is in [`8814au.co
 | `rtw_tx_pwr_lmt_enable` | 0 (off) | The regulatory power limit tables: 0 off, 1 on, 2 as the adapter's EEPROM says. Off, no regulatory limit is applied to the TX power. |
 | `iw dev <if> set txpower auto`, `limit <mBm>` or `fixed <mBm>` | auto | Not a module option: the TX power at run time, in dBm per transmit path (2000 is 20 dBm). `auto` is the calibrated power of each rate plus 1 dB, as this driver has always set it (with `rtw_tx_pwr_lmt_enable` on, that 1 dB is over the regulatory limit). `limit` keeps every rate at or under the value. `fixed` sets every rate to the value, also above its calibrated power, as far as the chip's power index goes. `iw dev` shows the power in force: that of the strongest rate on the current channel, as the calibration tables give it. |
 | **Channels and country** | | |
-| `rtw_country_code` | not set | Two-letter country code. It selects the driver's channel plan, unless the adapter's EEPROM enforces its own. |
+| `rtw_country_code` | unset (no code) | Two-letter country code. It selects the driver's channel plan, unless the adapter's EEPROM enforces its own. |
 | `rtw_channel_plan` | 0xFF (not set) | A Realtek channel plan ID, used when no country code is given. Not set, the plan is the one in the adapter's EEPROM, or the driver's default when it holds none. |
-| `rtw_excl_chs` | none | Channels the driver never uses, as a comma-separated list. |
+| `rtw_excl_chs` | 0 (none) | Channels the driver never uses, as a comma-separated list. |
 | **Radio** | | |
 | `rtw_switch_usb_mode` | 0 | 0 stay in the mode the adapter came up in, 1 switch from USB 2 to USB 3, 2 switch from USB 3 to USB 2. |
 | `rtw_vht_enable` | 1 | 802.11ac: 0 off, 1 on, 2 forced on (the setting `8814au.conf` gives for an 80 MHz AP on 5 GHz). |
@@ -870,6 +892,24 @@ KVM guests on mainline 6.18 and 7.3, and on x86 bare metal with Ubuntu 24.04's 6
 | Void Linux | 5.18 |
 
 </details>
+
+---
+
+## License and credits
+
+- **The driver** (everything outside the SDK's files below) is licensed under the GNU General Public License,
+  version 2; see [LICENSE](LICENSE). It is Realtek's driver, carried by
+  [@morrownr](https://github.com/morrownr)'s [8814au](https://github.com/morrownr/8814au), with earlier fork work
+  by [@joseguzman1337](https://github.com/joseguzman1337).
+- **The Python SDK** (`python/`, `api/`, `tools/api-manifest/`, AGENTS.md, docs/API.md and docs/sdk/) is
+  licensed under the MIT License, Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors; see
+  [python/LICENSE](python/LICENSE).
+- **Except `api/vendor/`**: the nl80211 command and attribute names there are extracted from the kernel's
+  `include/uapi/linux/nl80211.h` and keep that header's ISC license and copyright holders
+  ([LICENSES/ISC.txt](LICENSES/ISC.txt), [REUSE.toml](REUSE.toml)). The Python package, which carries them, is
+  `MIT AND ISC`.
+- Each SDK file states its license: an SPDX header where the file can carry one, an entry in REUSE.toml where it
+  cannot (generated JSON, for one).
 
 ---
 
