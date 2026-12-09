@@ -11,7 +11,7 @@ def link(ifname):
     from pyroute2 import IPRoute
     from pyroute2.netlink.exceptions import NetlinkError
     try:
-        with IPRoute() as ipr:
+        with IPRoute(ext_ack=True) as ipr:
             idx = ipr.link_lookup(ifname=ifname)
             if not idx:
                 return None
@@ -25,7 +25,7 @@ def set_link(ifindex, up):
     from pyroute2 import IPRoute
     from pyroute2.netlink.exceptions import NetlinkError
     try:
-        with IPRoute() as ipr:
+        with IPRoute(ext_ack=True) as ipr:
             ipr.link('set', index=ifindex, state='up' if up else 'down')
     except NetlinkError as e:
         raise transport_error(e)

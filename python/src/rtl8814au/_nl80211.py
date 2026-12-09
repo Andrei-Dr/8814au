@@ -188,7 +188,7 @@ class Socket(object):
     def _open(self):
         if self.sock is None:
             from pyroute2.netlink.generic import GenericNetlinkSocket
-            s = GenericNetlinkSocket()
+            s = GenericNetlinkSocket(ext_ack=True)  # NETLINK_EXT_ACK: the kernel's error text reaches the envelope
             try:
                 s.bind('nl80211', self.codec.msg)
             except Exception:

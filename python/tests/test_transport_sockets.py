@@ -10,6 +10,7 @@ import sys
 
 import pytest
 
+from rtl8814au import _nl80211
 from rtl8814au.manifest import load
 from rtl8814au.transport import TransportError
 from rtl8814au.transport_linux import LinuxTransport
@@ -81,3 +82,36 @@ def test_codec_finish_is_decode():
     msg = c.msg(raw)
     msg.decode()
     assert c.finish(msg) == c.decode(raw)
+
+
+def test_the_sockets_ask_the_kernel_for_extended_acks(monkeypatch):
+    # pyroute2 sets NETLINK_EXT_ACK only when asked; without it error.extack can never be filled
+    import pyroute2
+    import pyroute2.netlink.generic as generic
+    from rtl8814au import _rtnl
+    seen = []
+
+    class Sock(object):
+        def __init__(self, *a, **kw):
+            seen.append(('genl', kw))
+
+        def bind(self, *a, **kw):
+            raise RuntimeError('stop here')
+
+        def close(self):
+            pass
+
+    class Ipr(object):
+        def __init__(self, *a, **kw):
+            seen.append(('rtnl', kw))
+            raise RuntimeError('stop here')
+
+    monkeypatch.setattr(generic, 'GenericNetlinkSocket', Sock)
+    monkeypatch.setattr(pyroute2, 'IPRoute', Ipr)
+    with pytest.raises(RuntimeError):
+        _nl80211.Socket(_nl80211.Codec(load()))._open()
+    with pytest.raises(RuntimeError):
+        _rtnl.link('lo')
+    with pytest.raises(RuntimeError):
+        _rtnl.set_link(1, True)
+    assert seen == [('genl', {'ext_ack': True}), ('rtnl', {'ext_ack': True}), ('rtnl', {'ext_ack': True})]
