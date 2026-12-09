@@ -108,7 +108,7 @@ static int _rtw_memcmp(const void *a, const void *b, u32 n)
 	return memcmp(a, b, n) ? _FALSE : _TRUE;
 }
 
-static void _rtw_memcpy(void *d, const void *s, u32 n)
+__attribute__((unused)) static void _rtw_memcpy(void *d, const void *s, u32 n)
 {
 	memcpy(d, s, n);
 }
@@ -141,12 +141,12 @@ static void rtw_vmfree(void *p, u32 sz)
 	free(p);
 }
 
-static void *rtw_malloc(u32 sz)
+__attribute__((unused)) static void *rtw_malloc(u32 sz)
 {
 	return malloc(sz);
 }
 
-static void rtw_mfree(void *p, u32 sz)
+__attribute__((unused)) static void rtw_mfree(void *p, u32 sz)
 {
 	(void)sz;
 	free(p);
@@ -174,6 +174,23 @@ static unsigned long copy_to_user(void __user *to, const void *from, unsigned lo
 	memcpy(to, from, n);
 	copied = (long)n;
 	return 0;
+}
+
+#define _SUCCESS	1
+#define _FAIL	0
+#define rtw_min(a, b)	((a) < (b) ? (a) : (b))
+enum { RTW_MLME_IE_WPS_PROBE_REQ };
+/* the driver's copy-in of an element (rtw_mlme_set_ie()); here one static slot, the size of the driver's bound */
+static int rtw_mlme_set_ie(struct mlme_priv *m, int which, const u8 *ie, u32 len)
+{
+	static u8 slot[MAX_WPS_IE_LEN];
+
+	if (which != RTW_MLME_IE_WPS_PROBE_REQ || len > sizeof(slot))
+		return _FAIL;
+	memcpy(slot, ie, len);
+	m->wps_probe_req_ie = slot;
+	m->wps_probe_req_ie_len = len;
+	return _SUCCESS;
 }
 
 #include "set_priv_extract.h"
