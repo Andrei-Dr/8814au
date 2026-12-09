@@ -16,7 +16,7 @@ only=${MUTANT_ONLY:-}
 
 scratch() {
 	rm -rf "$tmp" && mkdir -p "$tmp/t" "$tmp/src" || exit 2
-	cp Makefile main.c cam_shim.h wep_sites.awk cam_writers.awk "$tmp/t/" || exit 2
+	cp Makefile main.c cam_shim.h mi_test.c mi_shim.h wep_sites.awk cam_writers.awk "$tmp/t/" || exit 2
 	for d in core hal os_dep platform include; do
 		cp -R "$drv/$d" "$tmp/src/" || exit 2
 	done
@@ -193,6 +193,58 @@ mutant "search: the cipher is read from the wrong bits" $U \
 	's/u8 type = \(dvobj->cam_cache\[i\]\.ctrl >> 2\) & 0x07;/u8 type = dvobj->cam_cache[i].ctrl \& 0x07;/'
 mutant "search: the lock stays held" $U \
 	's/(\t\t\tbreak;\n\t\t\}\n\t\}\n)\t_exit_critical_bh\(&cam_ctl->lock, &irqL\);\n(\n\treturn cam_id;\n\}\n\ns16 rtw_get_camid\()/$1$2/'
+
+# CONFIG_CONCURRENT_MODE (key_cam_mi_test): an interface's broadcast entry
+A=core/rtw_ap.c
+L=os_dep/linux/ioctl_linux.c
+mutant "mi: an interface names CAM entry 0 as its broadcast entry before it has a broadcast station" $U \
+	's/\t\tmacid_ctl->iface_bmc\[i\] = INVALID_SEC_MAC_CAM_ID;\n//'
+mutant "mi: a free lets an interface's broadcast entry go while its station stays" $U \
+	's/\t\tif \(macid_ctl->iface_bmc\[i\] == cam_id\)\n\t\t\treturn;\n//'
+mutant "mi: the broadcast station's release frees the entry before the interface lets it go" $A \
+	's/(\t\trtw_iface_bcmc_id_set\(padapter, INVALID_SEC_MAC_CAM_ID\);\t\/\*init default value\*\/\n)(\t\trtw_camid_free\(padapter, cam_id\);\n)/$2$1/'
+mutant "mi: an AP without a broadcast entry writes past the table" $E \
+	's/\t\tif \(cam_id >= adapter_to_dvobj\(padapter\)->cam_ctl\.num\)\n\t\t\tcam_id = -1;\n//'
+mutant "mi: every WEP key ID of an AP writes its broadcast entry" $E \
+	's/\t\tif \(is_wep_enc\(pparm->algorithm\) && pparm->keyid != padapter->securitypriv\.dot11PrivacyKeyIndex\)\n\t\t\tgoto enable_mc;\n//'
+mutant "mi: the TX key ID change writes nothing" $M \
+	's/\t\trtw_set_key\(adapter, sec, idx, 1, _TRUE\);\n/\t\t(void)sec;\n/'
+mutant "mi: a station's TX key ID change writes a key" $M \
+	's/\tif \(\(\(pmlmeinfo->state & 0x03\) != WIFI_FW_AP_STATE\) && \(\(pmlmeinfo->state & 0x03\) != WIFI_FW_ADHOC_STATE\)\)\n\t\treturn;\n//'
+mutant "mi: cfg80211 sets the TX key ID without the AP's broadcast entry" $O \
+	's/\n\t\t\/\* an AP.s group-addressed frames go out under the new TX key \*\/\n\t\trtw_wep_tx_key_refresh\(padapter\);\n//'
+mutant "mi: wext sets the TX key ID without the AP's broadcast entry" $L \
+	's/\t\t\t\/\* an AP.s group-addressed frames go out under the new TX key \*\/\n\t\t\trtw_wep_tx_key_refresh\(padapter\);\n\n//'
+
+# 802.1X dynamic WEP: a WEP key of one station is refused; static WEP is not
+mutant "dynamic WEP: cfg80211 takes a WEP key of one station" $O \
+	's/\tif \(strcmp\(alg_name, "WEP"\) == 0 && param->u\.crypt\.set_tx == 1\) \{\n\t\tret = -EINVAL;\n\t\tgoto addkey_end;\n\t\}\n//'
+mutant "dynamic WEP: cfg80211 refuses static WEP too" $O \
+	's/\tif \(strcmp\(alg_name, "WEP"\) == 0 && param->u\.crypt\.set_tx == 1\) \{/\tif (strcmp(alg_name, "WEP") == 0) {/'
+mutant "dynamic WEP: cfg80211 refuses it after the request is handed on" $O \
+	's/(\tif \(strcmp\(alg_name, "WEP"\) == 0 && param->u\.crypt\.set_tx == 1\) \{\n\t\tret = -EINVAL;\n\t\tgoto addkey_end;\n\t\}\n)((?:.*\n)*?\t\tret = rtw_cfg80211_set_encryption\(ndev, param\);\n)/$2$1/'
+mutant "dynamic WEP: WEXT takes a WEP key of one station" $L \
+	's/\tif \(pext->alg == IW_ENCODE_ALG_WEP && !\(pext->ext_flags & IW_ENCODE_EXT_GROUP_KEY\) &&\n[^\n]*\n\t\treturn -EINVAL;\n//'
+mutant "dynamic WEP: WEXT refuses a group WEP key too" $L \
+	's/\tif \(pext->alg == IW_ENCODE_ALG_WEP && !\(pext->ext_flags & IW_ENCODE_EXT_GROUP_KEY\) &&/\tif (pext->alg == IW_ENCODE_ALG_WEP \&\&/'
+mutant "dynamic WEP: the AP's private ioctl takes a WEP key of one station" $L \
+	's/\tif \(strcmp\(param->u\.crypt\.alg, "WEP"\) == 0 && !is_broadcast_mac_addr\(param->sta_addr\)\) \{\n\t\tret = -EINVAL;\n\t\tgoto exit;\n\t\}\n//'
+mutant "dynamic WEP: the AP's private ioctl refuses static WEP too" $L \
+	's/\tif \(strcmp\(param->u\.crypt\.alg, "WEP"\) == 0 && !is_broadcast_mac_addr\(param->sta_addr\)\) \{/\tif (strcmp(param->u.crypt.alg, "WEP") == 0) {/'
+mutant "dynamic WEP: the AP's private ioctl refuses it after the station lookup (an unknown station ends with 0)" $L \
+	's/(\tif \(strcmp\(param->u\.crypt\.alg, "WEP"\) == 0 && !is_broadcast_mac_addr\(param->sta_addr\)\) \{\n\t\tret = -EINVAL;\n\t\tgoto exit;\n\t\}\n\n)((?:.*\n)*?\t\tpsta = rtw_get_stainfo_session\(pstapriv, param->sta_addr, &sta_session\);\n(?:.*\n)*?\t\t\}\n\t\}\n)/$2$1/'
+mutant "dynamic WEP: cfg80211 refuses it with -EOPNOTSUPP (a WEXT client falls back to SIOCSIWENCODE)" $O \
+	's/(\tif \(strcmp\(alg_name, "WEP"\) == 0 && param->u\.crypt\.set_tx == 1\) \{\n\t\tret = )-EINVAL;/$1-EOPNOTSUPP;/'
+mutant "dynamic WEP: WEXT refuses it with -EOPNOTSUPP (the client falls back to SIOCSIWENCODE)" $L \
+	's/(\t    !is_broadcast_mac_addr\(\(u8 \*\)pext->addr\.sa_data\) && !is_zero_mac_addr\(\(u8 \*\)pext->addr\.sa_data\)\)\n\t\treturn )-EINVAL;/$1-EOPNOTSUPP;/'
+mutant "dynamic WEP: the AP's private ioctl refuses it with -EOPNOTSUPP" $L \
+	's/(\tif \(strcmp\(param->u\.crypt\.alg, "WEP"\) == 0 && !is_broadcast_mac_addr\(param->sta_addr\)\) \{\n\t\tret = )-EINVAL;/$1-EOPNOTSUPP;/'
+
+# the WEXT supplicant interface: a WEP key on a WPA or RSN link is refused before a setting is begun
+mutant "WPA link: wpa_set_encryption() takes a WEP key" $L \
+	's/\t\tif \(rtw_wx_wep_refused\(padapter\)\) \{\n\t\t\tret = -EOPNOTSUPP;\n\t\t\tgoto exit;\n\t\t\}\n//'
+mutant "WPA link: wpa_set_encryption() refuses a WEP key after it began a setting" $L \
+	's/(\t\tif \(rtw_wx_wep_refused\(padapter\)\) \{\n\t\t\tret = -EOPNOTSUPP;\n\t\t\tgoto exit;\n\t\t\}\n)((?:.*\n)*?\t\trtw_sec_next_setting\(padapter\);\n)/$2$1/'
 
 echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"

@@ -14,7 +14,8 @@
  *   enc     rtw_wx_set_enc() with a key index past the four keys
  *   setenc  rtw_set_encryption() (the legacy hostapd interface): the clear of
  *           a default key takes it out of the table and the CAM; the key a
- *           BSS that is up transmits with, and its ciphers, stay
+ *           BSS that is up transmits with, and its ciphers, stay; a WEP key
+ *           of one station is refused, a station that is not there too
  *   scan    the WPS elements a scanned network's event hands out
  *
  * A request the handler refuses writes no setting and begins none: the
@@ -440,11 +441,84 @@ static void test_enc(void)
 		CHECK(a->add_wep_calls == 0, "a key of index %u is installed", idx);
 	}
 
+	/*
+	 * A WPA or RSN association joined or being joined, or a WPA or RSN BSS
+	 * that is up: no request is taken (a key, a key ID alone, encryption
+	 * off). Each would switch the link's ciphers to WEP or to none and write
+	 * key ID 0 under the BSSID over the pairwise key's CAM entry. Nothing
+	 * written, no setting begun.
+	 */
+	{
+		static const u32 states[] = { WIFI_STATION_STATE | _FW_LINKED, WIFI_STATION_STATE | _FW_UNDER_LINKING,
+					      WIFI_AP_STATE };
+		static const struct { u16 flags, len; const char *what; } reqs[] = {
+			{ 1 | IW_ENCODE_OPEN, 5, "a key" },
+			{ 1 | IW_ENCODE_RESTRICTED, 13, "a shared-key key" },
+			{ 0, 5, "a key of the TX key ID" },
+			{ 2 | IW_ENCODE_OPEN, 0, "a key ID alone" },
+			{ IW_ENCODE_DISABLED, 0, "encryption off" },
+		};
+		unsigned int st, r;
+
+		for (st = 0; st < sizeof(states) / sizeof(states[0]); st++)
+			for (r = 0; r < sizeof(reqs) / sizeof(reqs[0]); r++) {
+				_adapter *a = fresh();
+				struct snap s;
+				int ret;
+
+				a->mlmepriv.fw_state = states[st];
+				a->mlmeextpriv.bstart_bss = (states[st] & WIFI_AP_STATE) != 0;
+				a->securitypriv.dot11AuthAlgrthm = dot11AuthAlgrthm_8021X;
+				a->securitypriv.dot11PrivacyAlgrthm = _AES_;
+				a->securitypriv.dot118021XGrpPrivacy = _AES_;
+				a->securitypriv.dot11DefKeylen[1] = 5;
+				snap(a, &s);
+				ret = set_enc(reqs[r].flags, reqs[r].len, "abcdefghijklm");
+				CHECK(ret == -EOPNOTSUPP, "%s on a WPA or RSN link (state 0x%x) is answered %d",
+				      reqs[r].what, states[st], ret);
+				CHECK(unchanged(a, &s) && a->add_wep_calls == 0 && a->tx_key_refreshes == 0,
+				      "%s on a WPA or RSN link (state 0x%x) changed something", reqs[r].what, states[st]);
+			}
+	}
+
+	/* a WEP link takes a key as before: static WEP is set on a link of its own */
+	{
+		_adapter *a = fresh();
+		int ret;
+
+		a->mlmepriv.fw_state = WIFI_STATION_STATE | _FW_LINKED;
+		a->securitypriv.dot11PrivacyAlgrthm = _WEP40_;
+		a->securitypriv.dot118021XGrpPrivacy = _WEP40_;
+		ret = set_enc(1 | IW_ENCODE_OPEN, 5, "abcde");
+		CHECK(ret == 0 && a->add_wep_calls == 1, "a key on a WEP link is answered %d (%u keys added)",
+		      ret, a->add_wep_calls);
+	}
+
 	for (idx = 0; idx <= WEP_KEYS; idx++) {
 		_adapter *a = fresh();
 
 		CHECK(set_enc((u16)idx | IW_ENCODE_OPEN, 5, "abcde") == 0 && a->add_wep_calls == 1 &&
-		      a->sec_epoch.writes_open, "key index %u is not taken as a setting of the next association", idx);
+		      a->sec_epoch.writes_open && a->tx_key_refreshes == 0,
+		      "key index %u is not taken as a setting of the next association", idx);
+	}
+
+	/*
+	 * a key ID given alone (no key bytes) names the TX key: an AP's broadcast CAM entry follows it
+	 * (rtw_wep_tx_key_refresh(), once, after the key ID and the cipher it holds are in place)
+	 */
+	for (idx = 1; idx <= WEP_KEYS; idx++) {
+		static const u8 lens[] = { 5, 13 };
+		unsigned int l;
+
+		for (l = 0; l < sizeof(lens); l++) {
+			_adapter *a = fresh();
+
+			a->securitypriv.dot11DefKeylen[idx - 1] = lens[l];
+			CHECK(set_enc((u16)idx | IW_ENCODE_OPEN, 0, "") == 0 && a->tx_key_refreshes == 1 &&
+			      a->tx_key_refresh_idx == idx - 1 && a->tx_key_refresh_alg == (lens[l] == 5 ? _WEP40_ : _WEP104_),
+			      "key ID %u given alone (a %u-byte key) does not refresh the TX key (%u calls, ID %u, cipher %u)",
+			      idx, lens[l], a->tx_key_refreshes, a->tx_key_refresh_idx, a->tx_key_refresh_alg);
+		}
 	}
 
 	/* a key index with the encryption turned off is not looked at */
@@ -457,13 +531,16 @@ static void test_enc(void)
 	}
 }
 
-/* the legacy hostapd interface's set-key request for a default key (broadcast address) */
-static int set_key(const char *alg, u8 idx, u8 set_tx, const char *key, u16 key_len)
+/* the legacy hostapd interface's set-key request for station sta (NULL: a default key, broadcast address) */
+static int set_key_sta(const u8 *sta, const char *alg, u8 idx, u8 set_tx, const char *key, u16 key_len)
 {
 	struct ieee_param *p = calloc(1, sizeof(*p) + key_len);
 	int ret;
 
-	memset(p->sta_addr, 0xff, ETH_ALEN);
+	if (sta)
+		memcpy(p->sta_addr, sta, ETH_ALEN);
+	else
+		memset(p->sta_addr, 0xff, ETH_ALEN);
 	snprintf((char *)p->u.crypt.alg, sizeof(p->u.crypt.alg), "%s", alg);
 	p->u.crypt.idx = idx;
 	p->u.crypt.set_tx = set_tx;
@@ -472,6 +549,11 @@ static int set_key(const char *alg, u8 idx, u8 set_tx, const char *key, u16 key_
 	ret = rtw_set_encryption(&t_dev, p, sizeof(*p) + key_len);
 	free(p);
 	return ret;
+}
+
+static int set_key(const char *alg, u8 idx, u8 set_tx, const char *key, u16 key_len)
+{
+	return set_key_sta(NULL, alg, idx, set_tx, key, key_len);
 }
 
 /* key ID idx holds no WEP key: no length, no bytes, out of the mask of keys to restore */
@@ -507,6 +589,27 @@ static _adapter *wep_ap(bool up)
 static void test_setenc(void)
 {
 	u8 i;
+
+	/*
+	 * 802.1X dynamic WEP is not supported: a WEP key of one station is
+	 * refused with -EINVAL before the station is looked up, so a station
+	 * that is not there (the shim finds none) is refused too, not answered
+	 * 0; nothing is written and no setting begun. Up or not.
+	 */
+	for (i = 0; i < 2; i++) {
+		static const u8 sta[ETH_ALEN] = { 0x00, 0x11, 0x22, 0x33, 0x44, 0x55 };
+		_adapter *a = fresh();
+		struct snap s;
+		int ret;
+
+		set_fwstate(&a->mlmepriv, WIFI_AP_STATE);
+		a->mlmeextpriv.bstart_bss = i;
+		snap(a, &s);
+		ret = set_key_sta(sta, "WEP", 0, 1, "abcde", 5);
+		CHECK(ret == -EINVAL, "a WEP key of one station (BSS %s) is answered %d", i ? "up" : "not up", ret);
+		CHECK(unchanged(a, &s) && a->set_key_calls == 0 && a->cam_removes == 0,
+		      "the refused WEP key of one station changed something");
+	}
 
 	/*
 	 * A BSS about to start: hostapd clears key IDs 0-3 one request at a

@@ -101,6 +101,10 @@ mutant "auth_algs: no algorithm it knows begins the setting" $L \
 	's/\tif \(!\(value & \(AUTH_ALG_SHARED_KEY \| AUTH_ALG_OPEN_SYSTEM \| AUTH_ALG_LEAP\)\)\) \{\n\t\tRTW_INFO\("wpa_set_auth_algs, error!\\n"\);\n\t\treturn -EINVAL;\n\t\}\n//'
 mutant "set_enc: a key index past the four keys begins the setting" $L \
 	's/(\tif \(!\(erq->flags & IW_ENCODE_DISABLED\) && key > WEP_KEYS\)\n\t\treturn -EINVAL;\n)(.*?\trtw_sec_next_setting\(padapter\);\n)/$2$1/s'
+mutant "set_enc: a key ID given alone does not refresh the TX key" $L \
+	's/\t\t\t\/\* an AP.s group-addressed frames go out under the new TX key \*\/\n\t\t\trtw_wep_tx_key_refresh\(padapter\);\n\n//'
+mutant "set_enc: the TX key is refreshed before the cipher is set" $L \
+	's/\t\t\t\/\* an AP.s group-addressed frames go out under the new TX key \*\/\n\t\t\trtw_wep_tx_key_refresh\(padapter\);\n\n//; s/(\t\t\tswitch \(padapter->securitypriv\.dot11DefKeylen\[key\]\) \{)/\t\t\trtw_wep_tx_key_refresh(padapter);\n$1/'
 mutant "set_encryption: a key-less WEP key is refused after the begin" $L \
 	's/(\t\/\* a default WEP key with no key bytes: refused before a setting is begun, so nothing waits for the start \*\/\n\tif \(!psta && strcmp\(param->u\.crypt\.alg, "WEP"\) == 0 && param->u\.crypt\.key_len == 0\) \{\n\t\tret = -EINVAL;\n\t\tgoto exit;\n\t\}\n\n)(.*?strcmp\(param->u\.crypt\.alg, "WEP"\) == 0\)\n\t\trtw_sec_next_setting\(padapter\);\n)/$2$1/s'
 mutant "set_encryption: the key is allocated after the begin" $L \
@@ -176,6 +180,26 @@ mutant "AP keys: a WEP key given after the transmit key gets no entry" $L \
 	's/\n\t\t\trtw_set_key\(padapter, psecuritypriv, wep_key_idx, 0, _TRUE\);\n/\n/'
 mutant "AP keys: the group key gets no entry" $L \
 	's/\n\t\t\trtw_set_key\(padapter, psecuritypriv, param->u\.crypt\.idx, 1, _TRUE\);\n/\n/'
+
+# 802.1X dynamic WEP: a WEP key of one station is refused with -EINVAL before the station is looked up
+mutant "dynamic WEP: the AP's private ioctl looks the station up first (one not there ends with 0)" $L \
+	's/(\tif \(strcmp\(param->u\.crypt\.alg, "WEP"\) == 0 && )!is_broadcast_mac_addr\(param->sta_addr\)\) \{/${1}psta) {/'
+mutant "dynamic WEP: the AP's private ioctl refuses it with -EOPNOTSUPP" $L \
+	's/(\tif \(strcmp\(param->u\.crypt\.alg, "WEP"\) == 0 && !is_broadcast_mac_addr\(param->sta_addr\)\) \{\n\t\tret = )-EINVAL;/$1-EOPNOTSUPP;/'
+
+# rtw_wx_set_enc() on a WPA or RSN link: refused whatever the request, before a setting is begun
+mutant "WPA link: rtw_wx_set_enc() takes its request" $L \
+	's/\tif \(rtw_wx_wep_refused\(padapter\)\)\n\t\treturn -EOPNOTSUPP;\n//'
+mutant "WPA link: rtw_wx_set_enc() refuses after it began a setting" $L \
+	's/(\tif \(rtw_wx_wep_refused\(padapter\)\)\n\t\treturn -EOPNOTSUPP;\n)((?:.*\n)*?\trtw_sec_next_setting\(padapter\);\n)/$2$1/'
+mutant "WPA link: a link being joined is not looked at" $L \
+	's/check_fwstate\(&padapter->mlmepriv, _FW_LINKED \| _FW_UNDER_LINKING\)/check_fwstate(\&padapter->mlmepriv, _FW_LINKED)/'
+mutant "WPA link: a joined link is not looked at" $L \
+	's/check_fwstate\(&padapter->mlmepriv, _FW_LINKED \| _FW_UNDER_LINKING\)/check_fwstate(\&padapter->mlmepriv, _FW_UNDER_LINKING)/'
+mutant "WPA link: a BSS that is up is not looked at" $L \
+	's/ \|\|\n\t\tpadapter->mlmeextpriv\.bstart_bss\) &&/) \&\&/'
+mutant "WPA link: a WEP link refuses too" $L \
+	's/\) &&\n\t       rtw_wep_key_add_refused\(&padapter->securitypriv\);/);/'
 
 echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"

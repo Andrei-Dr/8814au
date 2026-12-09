@@ -1423,11 +1423,27 @@ void rtw_camid_set(_adapter *adapter, u8 cam_id)
 	_exit_critical_bh(&cam_ctl->lock, &irqL);
 }
 
+/*
+ * The entry is free for any key to take again. With CONFIG_CONCURRENT_MODE
+ * not one that an interface's broadcast station reserved (rtw_alloc_macid()):
+ * that interface sends its group-addressed frames with it and writes its next
+ * group key there (setkey_hdl()), so it stays reserved, whatever key left it,
+ * until the station goes (rtw_release_macid(), rtw_ap_bcmc_sta_flush()).
+ */
 void rtw_camid_free(_adapter *adapter, u8 cam_id)
 {
 	struct dvobj_priv *dvobj = adapter_to_dvobj(adapter);
 	struct cam_ctl_t *cam_ctl = &dvobj->cam_ctl;
 	_irqL irqL;
+#ifdef CONFIG_CONCURRENT_MODE
+	struct macid_ctl_t *macid_ctl = dvobj_to_macidctl(dvobj);
+	int i;
+
+	for (i = 0; i < CONFIG_IFACE_NUMBER; i++) {
+		if (macid_ctl->iface_bmc[i] == cam_id)
+			return;
+	}
+#endif
 
 	_enter_critical_bh(&cam_ctl->lock, &irqL);
 
@@ -4260,8 +4276,11 @@ inline void rtw_macid_ctl_init(struct macid_ctl_t *macid_ctl)
 
 	rtw_macid_map_set(&macid_ctl->used, id);
 	rtw_macid_map_set(&macid_ctl->bmc, id);
-	for (i = 0; i < CONFIG_IFACE_NUMBER; i++)
+	for (i = 0; i < CONFIG_IFACE_NUMBER; i++) {
 		rtw_macid_map_set(&macid_ctl->if_g[i], id);
+		/* no broadcast station yet: no CAM entry is an interface's (rtw_camid_free()) */
+		macid_ctl->iface_bmc[i] = INVALID_SEC_MAC_CAM_ID;
+	}
 	macid_ctl->sta[id] = NULL;
 
 	_rtw_spinlock_init(&macid_ctl->lock);

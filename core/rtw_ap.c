@@ -4085,8 +4085,9 @@ void rtw_ap_bcmc_sta_flush(_adapter *padapter)
 			ADPT_ARG(padapter), MAC_ARG(addr), cam_id);
 		padapter->securitypriv.group_key_in_hw = _FALSE;
 		clear_cam_entry(padapter, cam_id);
-		rtw_camid_free(padapter, cam_id);
+		/* the interface lets the entry go first: rtw_camid_free() keeps an interface's broadcast entry */
 		rtw_iface_bcmc_id_set(padapter, INVALID_SEC_MAC_CAM_ID);	/*init default value*/
+		rtw_camid_free(padapter, cam_id);
 	}
 #else
 	invalidate_cam_all(padapter);

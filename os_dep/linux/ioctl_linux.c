@@ -873,6 +873,21 @@ static int wpa_set_auth_algs(struct net_device *dev, u32 value)
 
 }
 
+/*
+ * Whether a WEXT request that sets WEP (a key, the TX key ID, WEP or no
+ * encryption at all) is refused: a WPA or RSN association is joined or being
+ * joined, or a WPA or RSN BSS is up (rtw_wep_key_add_refused()). Taken, it
+ * would switch the ciphers the link's frames go out under to WEP or to none,
+ * and write key ID 0 under the BSSID over the pairwise key's CAM entry.
+ * cfg80211 refuses the same (rtw_cfg80211_set_encryption()).
+ */
+static bool rtw_wx_wep_refused(_adapter *padapter)
+{
+	return (check_fwstate(&padapter->mlmepriv, _FW_LINKED | _FW_UNDER_LINKING) == _TRUE ||
+		padapter->mlmeextpriv.bstart_bss) &&
+	       rtw_wep_key_add_refused(&padapter->securitypriv);
+}
+
 static int wpa_set_encryption(struct net_device *dev, struct ieee_param *param, u32 param_len)
 {
 	int ret = 0;
@@ -930,6 +945,12 @@ static int wpa_set_encryption(struct net_device *dev, struct ieee_param *param, 
 
 		/* the slot takes 5 or 13 bytes, also when a default key is set */
 		wep_key_len = rtw_wep_key_len(wep_key_len);
+
+		/* not on a WPA or RSN link: before a setting is begun */
+		if (rtw_wx_wep_refused(padapter)) {
+			ret = -EOPNOTSUPP;
+			goto exit;
+		}
 
 		/*
 		 * A WEP key is a setting of the next association, not a key of
@@ -2869,6 +2890,10 @@ static int rtw_wx_set_enc(struct net_device *dev,
 	if (!(erq->flags & IW_ENCODE_DISABLED) && key > WEP_KEYS)
 		return -EINVAL;
 
+	/* not on a WPA or RSN link, whatever the request: each writes the link's ciphers */
+	if (rtw_wx_wep_refused(padapter))
+		return -EOPNOTSUPP;
+
 	/*
 	 * The key, the cipher and the authentication mode written here are the
 	 * next association's (rtw_sec_epoch.h): a join the user asks for after
@@ -2964,6 +2989,9 @@ static int rtw_wx_set_enc(struct net_device *dev,
 				padapter->securitypriv.dot11PrivacyAlgrthm = _NO_PRIVACY_;
 				break;
 			}
+
+			/* an AP's group-addressed frames go out under the new TX key */
+			rtw_wep_tx_key_refresh(padapter);
 
 			goto exit;
 
@@ -3272,6 +3300,18 @@ static int rtw_wx_set_enc_ext(struct net_device *dev,
 
 	/* the key is copied from behind the iw_encode_ext: it must be inside what was handed over */
 	if (pencoding->length < sizeof(*pext) || pext->key_len > pencoding->length - sizeof(*pext))
+		return -EINVAL;
+
+	/*
+	 * 802.1X dynamic WEP is not supported: a WEP key of one station (its
+	 * address, not a group key) is refused. It would be taken as a default
+	 * key, and unicast frames would go out under the TX key ID's key.
+	 * -EINVAL, not -EOPNOTSUPP: wpa_supplicant -Dwext reads -EOPNOTSUPP as
+	 * "try SIOCSIWENCODE", which installs the same key as default key 0 and
+	 * makes it the TX key.
+	 */
+	if (pext->alg == IW_ENCODE_ALG_WEP && !(pext->ext_flags & IW_ENCODE_EXT_GROUP_KEY) &&
+	    !is_broadcast_mac_addr((u8 *)pext->addr.sa_data) && !is_zero_mac_addr((u8 *)pext->addr.sa_data))
 		return -EINVAL;
 
 	param_len = sizeof(struct ieee_param) + pext->key_len;
@@ -7085,6 +7125,18 @@ static int rtw_set_encryption(struct net_device *dev, struct ieee_param *param, 
 
 	/* a TKIP key is copied with the two MIC keys behind its 16 key bytes */
 	if (!rtw_key_len_covers(param->u.crypt.alg, param->u.crypt.key_len)) {
+		ret = -EINVAL;
+		goto exit;
+	}
+
+	/*
+	 * 802.1X dynamic WEP is not supported: a WEP key of one station (its
+	 * address, not the broadcast one) is refused, not dropped with an answer
+	 * of 0. Before the station is looked up: one that is not there would end
+	 * the request with 0 below. -EINVAL, as the station's refusals: no
+	 * client takes it for "try another request".
+	 */
+	if (strcmp(param->u.crypt.alg, "WEP") == 0 && !is_broadcast_mac_addr(param->sta_addr)) {
 		ret = -EINVAL;
 		goto exit;
 	}

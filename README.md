@@ -444,6 +444,7 @@ than the ranges is not a difference.
 
 ## Known limitations
 
+- 802.1X dynamic WEP is not supported: per-station WEP keys are refused with EINVAL on every path (nl80211, WEXT through cfg80211, the legacy ioctls), so a WEXT client does not fall back to installing one as a shared default key.
 - An AP that falls back to 20 MHz for a legacy client does not switch back to 40/80 MHz.
 - Little-endian hosts only. The build always defines `CONFIG_LITTLE_ENDIAN`, so a big-endian host would decode the PHY status bitfields in the wrong order. No big-endian target is supported or tested.
 - Monitor captures carry no radiotap TSFT: the TSF the RX descriptor reports does not advance in monitor mode.

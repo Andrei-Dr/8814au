@@ -2268,6 +2268,23 @@ static int cfg80211_rtw_add_key(struct wiphy *wiphy, struct net_device *ndev
 		param->u.crypt.set_tx = 1; /* for wpa/wpa2 pairwise key */
 	}
 
+	/*
+	 * 802.1X dynamic WEP is not supported: a WEP key of one station (a
+	 * pairwise key, with that station's address) is refused, by a station
+	 * and by an AP. A station took it as a default key and sent unicast
+	 * frames under the key of the TX key ID, the broadcast key every station
+	 * of the BSS holds (set_default_key does not tell unicast from
+	 * multicast); an AP dropped it and answered 0. Static WEP, default keys
+	 * with no station address, is not refused. -EINVAL, not -EOPNOTSUPP:
+	 * a WEXT client reaches this through cfg80211's wext-compat, and
+	 * wpa_supplicant -Dwext reads -EOPNOTSUPP as "try SIOCSIWENCODE", which
+	 * installs the same key as default key 0 and makes it the TX key.
+	 */
+	if (strcmp(alg_name, "WEP") == 0 && param->u.crypt.set_tx == 1) {
+		ret = -EINVAL;
+		goto addkey_end;
+	}
+
 	param->u.crypt.idx = key_index;
 
 	if (params->seq_len && params->seq) {
@@ -2680,6 +2697,9 @@ static int cfg80211_rtw_set_default_key(struct wiphy *wiphy,
 		}
 
 		psecuritypriv->bWepDefaultKeyIdxSet = 1; /* set the flag to represent that wep default key has been set */
+
+		/* an AP's group-addressed frames go out under the new TX key */
+		rtw_wep_tx_key_refresh(padapter);
 	}
 
 	return 0;

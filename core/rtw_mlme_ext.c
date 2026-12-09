@@ -16634,9 +16634,22 @@ u8 setkey_hdl(_adapter *padapter, u8 *pbuf)
 		pmlmeinfo->key_index = pparm->keyid;
 
 #ifdef CONFIG_CONCURRENT_MODE
-	if (((pmlmeinfo->state & 0x03) == WIFI_FW_AP_STATE) || ((pmlmeinfo->state & 0x03) == WIFI_FW_ADHOC_STATE))
+	if (((pmlmeinfo->state & 0x03) == WIFI_FW_AP_STATE) || ((pmlmeinfo->state & 0x03) == WIFI_FW_ADHOC_STATE)) {
+		/*
+		 * A BSS of our own sends its group-addressed frames with one entry,
+		 * the one its broadcast station reserved (rtw_alloc_macid()), and
+		 * that entry holds the key they are sent with: the group key, or
+		 * the WEP key of the TX key ID. A WEP key of another key ID is not
+		 * written there (nothing receives with that entry); it is when its
+		 * key ID becomes the TX key ID (rtw_wep_tx_key_refresh()).
+		 */
+		if (is_wep_enc(pparm->algorithm) && pparm->keyid != padapter->securitypriv.dot11PrivacyKeyIndex)
+			goto enable_mc;
 		cam_id = rtw_iface_bcmc_id_get(padapter);
-	else
+		/* none reserved (INVALID_SEC_MAC_CAM_ID), or none the table has: the key is not in the hardware */
+		if (cam_id >= adapter_to_dvobj(padapter)->cam_ctl.num)
+			cam_id = -1;
+	} else
 #endif
 		cam_id = rtw_camid_alloc(padapter, NULL, pparm->keyid, 1, &used);
 

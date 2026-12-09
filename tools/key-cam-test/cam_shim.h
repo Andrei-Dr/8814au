@@ -125,6 +125,9 @@ struct security_priv {
 	u8 grp_key_in_place;
 	u8 binstallGrpkey;
 	u8 group_key_in_hw;
+	/* CONFIG_CONCURRENT_MODE: the entry an AP's group-addressed frames are sent with (setkey_hdl()) */
+	u8 dot11Def_camid[4];
+	u8 dot118021x_bmc_cam_id;
 	struct rtw_rx_key grp_rx_key[4];
 };
 
@@ -146,6 +149,7 @@ static inline u8 *get_bssid(struct mlme_priv *pmlmepriv)
 /* include/rtw_mlme_ext.h */
 struct mlme_ext_info {
 	u32 state;
+	u8 key_index;
 };
 struct mlme_ext_priv {
 	struct mlme_ext_info mlmext_info;
@@ -155,12 +159,38 @@ struct mlme_ext_priv {
 struct sta_info {
 	struct {
 		u8 mac_addr[ETH_ALEN];
+		u8 mac_id;
 	} cmn;
 };
+
+#ifdef CONFIG_CONCURRENT_MODE
+/* include/drv_conf.h: two interfaces; include/drv_types.h: the macids, as far as their allocation reads them */
+#define CONFIG_IFACE_NUMBER	2
+#define T_MACID_NUM		32	/* MACID_NUM_SW_LIMIT */
+struct macid_bmp {
+	u32 m0;
+};
+struct macid_ctl_t {
+	_lock lock;
+	u8 num;
+	struct macid_bmp used;
+	struct macid_bmp bmc;
+	struct macid_bmp if_g[CONFIG_IFACE_NUMBER];
+	u8 iface_bmc[CONFIG_IFACE_NUMBER];
+	struct sta_info *sta[T_MACID_NUM];
+};
+/* include/sta_info.h: not read here */
+struct sta_priv {
+	u8 unused;
+};
+#endif
 
 /* include/drv_types.h: the CAM cache */
 struct dvobj_priv {
 	struct cam_ctl_t cam_ctl;
+#ifdef CONFIG_CONCURRENT_MODE
+	struct macid_ctl_t macid_ctl;
+#endif
 	struct sec_cam_ent cam_cache[SEC_CAM_ENT_NUM_SW_LIMIT];
 };
 
@@ -190,6 +220,10 @@ typedef struct _adapter {
 	struct mlme_priv mlmepriv;
 	struct mlme_ext_priv mlmeextpriv;
 	struct cmd_priv cmdpriv;
+	u8 iface_id;
+#ifdef CONFIG_CONCURRENT_MODE
+	struct sta_priv stapriv;
+#endif
 	struct dvobj_priv *dvobj;
 	u8 mac_addr[ETH_ALEN];
 	/* what the stand-ins below saw */
@@ -254,6 +288,10 @@ static inline void rtw_rx_key_switch_end(_adapter *adapter, struct sta_info *pst
 	adapter->rx_switch_ends++;
 }
 
+#ifdef CONFIG_CONCURRENT_MODE
+/* core/rtw_mlme_ext.c: the handler itself (key_cam_mi_test) */
+u8 setkey_hdl(_adapter *padapter, u8 *pbuf);
+#else
 /* core/rtw_mlme_ext.c: the set-key handler run in place of a queued command (not modeled) */
 static inline u8 setkey_hdl(_adapter *adapter, u8 *pbuf)
 {
@@ -261,6 +299,7 @@ static inline u8 setkey_hdl(_adapter *adapter, u8 *pbuf)
 	adapter->setkey_direct++;
 	return H2C_SUCCESS;
 }
+#endif
 
 /* core/rtw_recv.c: the table side, with the RX walk held (not modeled) */
 void rtw_shared_key_remove(struct security_priv *sec, u32 idx);
