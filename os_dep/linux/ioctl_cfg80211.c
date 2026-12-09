@@ -3024,16 +3024,33 @@ static void rtw_cfg80211_mon_crc_err_cmd(void *ctx)
 }
 
 /*
- * The vif's flag changed, or the vif came or went: whether the MAC hands up
- * frames with an FCS error follows (RCR_ACRC32), in the command thread. A
- * request on the adapter's own interface needs no call: it sets the
- * interface's mode again, which works the bit out. When the command cannot
- * be queued (the interface is down) the next mode set does it too, and a
- * frame that arrives unasked meanwhile is dropped at the hand-over.
+ * The vif's flag changed, the vif came or went, or the interface or the vif
+ * went up or down: whether the MAC hands up frames with an FCS error follows
+ * (RCR_ACRC32), in the command thread, which works it out from the flags
+ * and the interfaces as they are when it runs. A request on the adapter's
+ * own interface needs no call: it sets the interface's mode again, which
+ * works the bit out. When the command cannot be queued (the hardware is not
+ * up) the receive filter is not in the MAC either: bringing the hardware up
+ * sets it, with the bit worked out then. A frame that arrives unasked
+ * meanwhile is dropped at the hand-over.
  */
-static void rtw_cfg80211_mon_vif_crc_err_sync(_adapter *padapter)
+void rtw_cfg80211_mon_crc_err_sync(_adapter *padapter)
 {
 	rtw_run_in_thread_cmd(padapter, rtw_cfg80211_mon_crc_err_cmd, padapter);
+}
+
+/* Is the adapter's monitor vif up? An interface that is down takes no frames (rtw_os_mon_ifaces_up()). */
+bool rtw_cfg80211_mon_vif_running(_adapter *padapter)
+{
+	struct net_device *mon;
+	bool running;
+
+	rcu_read_lock();
+	mon = rcu_dereference(adapter_wdev_data(padapter)->pmon_ndev);
+	running = mon && netif_running(mon);
+	rcu_read_unlock();
+
+	return running;
 }
 
 static int cfg80211_rtw_change_iface(struct wiphy *wiphy,
@@ -3096,7 +3113,7 @@ static int cfg80211_rtw_change_iface(struct wiphy *wiphy,
 			ret = -EOPNOTSUPP;
 		} else {
 			rtw_cfg80211_mon_fcsfail(padapter, RTW_MON_FCSFAIL_VIF, true, true, mntr_given, mntr);
-			rtw_cfg80211_mon_vif_crc_err_sync(padapter);
+			rtw_cfg80211_mon_crc_err_sync(padapter);
 		}
 		goto exit;
 	}
@@ -5514,6 +5531,9 @@ static int rtw_cfg80211_monitor_if_open(struct net_device *ndev)
 
 	rtw_netif_start_queue(ndev);
 
+	/* up: if it asked for frames with an FCS error, the MAC is asked now */
+	rtw_cfg80211_mon_crc_err_sync(padapter);
+
 	return ret;
 }
 
@@ -5532,6 +5552,9 @@ static int rtw_cfg80211_monitor_if_close(struct net_device *ndev)
 	 * (rtw_mon_pend_add()).
 	 */
 	rtw_mon_pend_purge(padapter, ndev);
+
+	/* down: its flag asks the MAC for no frames with an FCS error until it is up again */
+	rtw_cfg80211_mon_crc_err_sync(padapter);
 
 	return ret;
 }
@@ -5792,7 +5815,7 @@ static int
 			wdev = ndev->ieee80211_ptr;
 			/* a new vif: the flags it is given, or none */
 			rtw_cfg80211_mon_fcsfail(padapter, RTW_MON_FCSFAIL_VIF, true, false, mntr_given, mntr);
-			rtw_cfg80211_mon_vif_crc_err_sync(padapter);
+			rtw_cfg80211_mon_crc_err_sync(padapter);
 		}
 		break;
 
@@ -5898,7 +5921,7 @@ static int cfg80211_rtw_del_virtual_intf(struct wiphy *wiphy,
 			pwdev_priv->ifname_mon[0] = '\0';
 			/* its monitor flags go with it */
 			rtw_cfg80211_mon_fcsfail(adapter, RTW_MON_FCSFAIL_VIF, false, true, false, 0);
-			rtw_cfg80211_mon_vif_crc_err_sync(adapter);
+			rtw_cfg80211_mon_crc_err_sync(adapter);
 			RTW_INFO(FUNC_NDEV_FMT" remove monitor ndev\n", FUNC_NDEV_ARG(ndev));
 		} else {
 #if !defined(RTW_SINGLE_WIPHY)

@@ -4316,7 +4316,7 @@ u8 rtw_hal_monitor_rx_open(_adapter *adapter)
 /*
  * Does an interface in monitor mode, or the monitor vif of one, ask for
  * frames with an FCS error (cfg80211's monitor flag fcsfail,
- * rtw_mon_flags.h)?
+ * rtw_mon_flags.h), and is the one that asks up to take them?
  */
 bool rtw_hal_mon_want_crc_err(_adapter *adapter)
 {
@@ -4326,15 +4326,17 @@ bool rtw_hal_mon_want_crc_err(_adapter *adapter)
 	for (i = 0; i < dvobj->iface_nums; i++) {
 		_adapter *iface = dvobj->padapters[i];
 
-		if (iface && rtw_mon_accept_crc_err(MLME_IS_MONITOR(iface), READ_ONCE(iface->recvpriv.mon_fcsfail)))
+		if (iface && rtw_mon_accept_crc_err(MLME_IS_MONITOR(iface), READ_ONCE(iface->recvpriv.mon_fcsfail),
+						    rtw_os_mon_ifaces_up(iface)))
 			return true;
 	}
 	return false;
 }
 
 /*
- * The monitor flags changed, or a monitor vif came or went: RCR_ACRC32
- * follows. Only while the monitor receive filters are the ones in the MAC
+ * The monitor flags changed, a monitor vif came or went, or an interface
+ * went up or down: RCR_ACRC32 follows. Only while the monitor receive
+ * filters are the ones in the MAC
  * (monitor_iface): setting them works the bit out itself (the chip's
  * HW_VAR_SET_OPMODE), and before that the filters are a station's or an
  * AP's, which never get the bit and are what is saved for the way back.

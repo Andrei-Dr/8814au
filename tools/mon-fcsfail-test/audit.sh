@@ -29,14 +29,22 @@
 #   5. nothing else writes the flags;
 #   6. the MAC is asked for frames with an FCS error (RCR_ACRC32) by the rule
 #      rtw_mon_accept_crc_err() and nowhere else: rtw_hal_mon_want_crc_err()
-#      applies it to every interface with that interface's mode, the monitor
-#      receive filter takes the bit only from it (hw_var_set_monitor(), which
-#      still asks for ICV-error frames), and rtw_hal_mon_crc_err_update()
-#      adds or clears the bit only while the monitor filter is the one in the
-#      MAC, so that the filter saved for a station or an AP never holds it;
+#      applies it to every interface with that interface's mode, its flags
+#      and its interfaces that are up; the monitor receive filter takes the
+#      bit only from it (hw_var_set_monitor(), which still asks for
+#      ICV-error frames), and rtw_hal_mon_crc_err_update() adds or clears the
+#      bit only while the monitor filter is the one in the MAC, so that the
+#      filter saved for a station or an AP never holds it;
 #   7. a change of the vif's flag, a new vif and a deleted vif queue that
 #      update to the command thread; the adapter's own interface gets it
-#      from the mode set that follows its request.
+#      from the mode set that follows its request;
+#   8. an interface that is down takes no frames, so its flag asks the MAC
+#      for none: "up" is the kernel's state of the netdev
+#      (rtw_os_mon_ifaces_up(): the adapter's own, and its vif's through
+#      rtw_cfg80211_mon_vif_running(), followed under RCU), and each of the
+#      four places where one of the two goes up or down queues the update:
+#      netdev_open() when it succeeded, netdev_close(), the vif's open and
+#      its stop.
 #
 # Environment: ROOT (the driver source tree, default ../..), so that the
 # negative tests can run the audit on scratch trees.
@@ -54,6 +62,7 @@ audit() {
 	core=$root/core/rtw_recv.c
 	cfg=$root/os_dep/linux/ioctl_cfg80211.c
 	halc=$root/hal/hal_com.c
+	osi=$root/os_dep/linux/os_intfs.c
 	init=$root/hal/rtl8814a/rtl8814a_hal_init.c
 	wext=$root/os_dep/linux/ioctl_linux.c
 
@@ -185,7 +194,7 @@ audit() {
 
 	# 5. one writer, the reader of the receive path, the reader of the receive filter
 	n=$(grep -rhE 'mon_fcsfail\b' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | grep -Ev '^[[:space:]]*(/\*|\*)' |
-		grep -Evc 'fcsfail = READ_ONCE\(precvpriv->mon_fcsfail\);|WRITE_ONCE\(precvpriv->mon_fcsfail, next\);|u8 cur = precvpriv->mon_fcsfail;|rtw_cfg80211_mon_fcsfail\(|rtw_wx_mon_fcsfail\(|rtw_mon_accept_crc_err\(MLME_IS_MONITOR\(iface\), READ_ONCE\(iface->recvpriv\.mon_fcsfail\)\)')
+		grep -Evc 'fcsfail = READ_ONCE\(precvpriv->mon_fcsfail\);|WRITE_ONCE\(precvpriv->mon_fcsfail, next\);|u8 cur = precvpriv->mon_fcsfail;|rtw_cfg80211_mon_fcsfail\(|rtw_wx_mon_fcsfail\(|rtw_mon_accept_crc_err\(MLME_IS_MONITOR\(iface\), READ_ONCE\(iface->recvpriv\.mon_fcsfail\),$')
 	[ "$n" = 0 ] || {
 		echo "the flags (recv_priv.mon_fcsfail) are used in $n place(s) the audit does not know"
 		bad=1
@@ -194,12 +203,13 @@ audit() {
 	# 6. the receive filter
 	awk '/^bool rtw_hal_mon_want_crc_err\(_adapter \*adapter\)$/ { p = 1 }
 	     p && /for \(i = 0; i < dvobj->iface_nums; i\+\+\) \{/ { l = NR }
-	     p && /if \(iface && rtw_mon_accept_crc_err\(MLME_IS_MONITOR\(iface\), READ_ONCE\(iface->recvpriv\.mon_fcsfail\)\)\)$/ { r = NR }
-	     p && r && NR == r + 1 && /^\t\t\treturn true;$/ { t = NR }
+	     p && /if \(iface && rtw_mon_accept_crc_err\(MLME_IS_MONITOR\(iface\), READ_ONCE\(iface->recvpriv\.mon_fcsfail\),$/ { r = NR }
+	     p && r && NR == r + 1 && /^\t+ +rtw_os_mon_ifaces_up\(iface\)\)\)$/ { u = NR }
+	     p && u && NR == u + 1 && /^\t\t\treturn true;$/ { t = NR }
 	     p && /^\treturn false;$/ { f = NR }
 	     p && /^}/ { exit }
-	     END { exit !(l && r > l && t && f > t) }' "$halc" || {
-		echo "hal_com.c: rtw_hal_mon_want_crc_err() must apply rtw_mon_accept_crc_err() to every interface, with its own mode"
+	     END { exit !(l && r > l && u && t && f > t) }' "$halc" || {
+		echo "hal_com.c: rtw_hal_mon_want_crc_err() must apply rtw_mon_accept_crc_err() to every interface, with its own mode, its flags and its interfaces that are up"
 		bad=1
 	}
 	awk '/^void rtw_hal_mon_crc_err_update\(_adapter \*adapter\)$/ { p = 1 }
@@ -243,19 +253,76 @@ audit() {
 	}
 
 	# 7. the vif's changes reach the receive filter
-	awk '/^static void rtw_cfg80211_mon_vif_crc_err_sync\(_adapter \*padapter\)$/ { p = 1 }
+	awk '/^void rtw_cfg80211_mon_crc_err_sync\(_adapter \*padapter\)$/ { p = 1 }
 	     p && /rtw_run_in_thread_cmd\(padapter, rtw_cfg80211_mon_crc_err_cmd, padapter\);/ { q = NR }
 	     p && /^}/ { exit }
 	     END { exit !q }' "$cfg" && grep -q '^	rtw_hal_mon_crc_err_update(ctx);$' "$cfg" || {
-		echo "ioctl_cfg80211.c: rtw_cfg80211_mon_vif_crc_err_sync() must queue rtw_hal_mon_crc_err_update() to the command thread"
+		echo "ioctl_cfg80211.c: rtw_cfg80211_mon_crc_err_sync() must queue rtw_hal_mon_crc_err_update() to the command thread"
 		bad=1
 	}
 	n=$(awk '/rtw_cfg80211_mon_fcsfail\((padapter|adapter), RTW_MON_FCSFAIL_VIF, (true, true, mntr_given, mntr|true, false, mntr_given, mntr|false, true, false, 0)\);/ { f = NR }
-	     f && NR == f + 1 && /rtw_cfg80211_mon_vif_crc_err_sync\((padapter|adapter)\);/ { n++ }
+	     f && NR == f + 1 && /rtw_cfg80211_mon_crc_err_sync\((padapter|adapter)\);/ { n++ }
 	     END { print n + 0 }' "$cfg")
-	m=$(grep -c 'rtw_cfg80211_mon_vif_crc_err_sync(' "$cfg")
-	[ "$n" = 3 ] && [ "$m" = 4 ] || {
-		echo "ioctl_cfg80211.c: the update must be queued after the vif's flag is set by a request on it, by its add and by its delete ($n of 3; $m uses of the function, want 4)"
+	[ "$n" = 3 ] || {
+		echo "ioctl_cfg80211.c: the update must be queued after the vif's flag is set by a request on it, by its add and by its delete ($n of 3)"
+		bad=1
+	}
+
+	# 8. which interfaces are up, and the update when one goes up or down
+	awk '/^unsigned int rtw_os_mon_ifaces_up\(_adapter \*adapter\)$/ { p = 1; next }
+	     p && /^\tif \(adapter->pnetdev && netif_running\(adapter->pnetdev\)\)$/ { a = NR }
+	     p && a && NR == a + 1 && /^\t\tup \|= RTW_MON_FCSFAIL_IF;$/ { b = NR }
+	     p && /^\tif \(rtw_cfg80211_mon_vif_running\(adapter\)\)$/ { c = NR }
+	     p && c && NR == c + 1 && /^\t\tup \|= RTW_MON_FCSFAIL_VIF;$/ { d = NR }
+	     p && /up \|=/ { n++ }
+	     p && /^\treturn up;$/ { e = NR }
+	     p && /^}/ { exit }
+	     END { exit !(b && d > b && e > d && n == 2) }' "$osi" || {
+		echo "os_intfs.c: rtw_os_mon_ifaces_up() must name the adapter's interface as up only when its netdev runs, and the vif only when the vif runs"
+		bad=1
+	}
+	awk '/^bool rtw_cfg80211_mon_vif_running\(_adapter \*padapter\)$/ { p = 1; next }
+	     p && /^\trcu_read_lock\(\);$/ { l = NR }
+	     p && /^\tmon = rcu_dereference\(adapter_wdev_data\(padapter\)->pmon_ndev\);$/ { r = NR }
+	     p && /^\trunning = mon && netif_running\(mon\);$/ { t = NR }
+	     p && /^\trcu_read_unlock\(\);$/ { u = NR }
+	     p && /^\treturn running;$/ { e = NR }
+	     p && /^}/ { exit }
+	     END { exit !(l && r == l + 1 && t == r + 1 && u == t + 1 && e > u) }' "$cfg" || {
+		echo "ioctl_cfg80211.c: rtw_cfg80211_mon_vif_running() must follow the vif under RCU and say whether its netdev runs"
+		bad=1
+	}
+	awk '/^static int rtw_cfg80211_monitor_if_open\(struct net_device \*ndev\)$/ { p = 1; next }
+	     p && /^\trtw_netif_start_queue\(ndev\);$/ { q = NR }
+	     p && /^\trtw_cfg80211_mon_crc_err_sync\(padapter\);$/ { s = NR }
+	     p && /^}/ { exit }
+	     END { exit !(q && s > q) }' "$cfg" &&
+	awk '/^static int rtw_cfg80211_monitor_if_close\(struct net_device \*ndev\)$/ { p = 1; next }
+	     p && /^\trtw_cfg80211_mon_crc_err_sync\(padapter\);$/ { s = NR }
+	     p && /^}/ { exit }
+	     END { exit !s }' "$cfg" || {
+		echo "ioctl_cfg80211.c: the vif's open and its stop must queue the update of the receive filter"
+		bad=1
+	}
+	awk '/^int netdev_open\(struct net_device \*pnetdev\)$/ { p = 1; next }
+	     p && /_exit_critical_mutex\(&\(adapter_to_dvobj\(padapter\)->hw_init_mutex\), NULL\);/ { x = NR }
+	     p && /^\tif \(ret == 0\)$/ { c = NR }
+	     p && c && NR == c + 1 && /^\t\trtw_cfg80211_mon_crc_err_sync\(padapter\);$/ { s = NR }
+	     p && /rtw_cfg80211_mon_crc_err_sync\(/ { n++ }
+	     p && /^}/ { exit }
+	     END { exit !(x && c > x && s && n == 1) }' "$osi" &&
+	awk '/^static int netdev_close\(struct net_device \*pnetdev\)$/ { p = 1; next }
+	     p && /^\trtw_cfg80211_mon_crc_err_sync\(padapter\);$/ { s = NR; n++ }
+	     p && /^\treturn 0;$/ { r = NR }
+	     p && /^}/ { exit }
+	     END { exit !(n == 1 && r > s) }' "$osi" || {
+		echo "os_intfs.c: netdev_open(), when it succeeded and outside hw_init_mutex, and netdev_close() must queue the update of the receive filter"
+		bad=1
+	}
+	m=$(grep -c 'rtw_cfg80211_mon_crc_err_sync(' "$cfg")
+	k=$(grep -c 'rtw_cfg80211_mon_crc_err_sync(' "$osi")
+	[ "$m" = 6 ] && [ "$k" = 2 ] || {
+		echo "the update of the receive filter is queued from a place the audit does not know (ioctl_cfg80211.c: $m uses of the function, want 6; os_intfs.c: $k, want 2)"
 		bad=1
 	}
 	return $bad
@@ -266,7 +333,7 @@ selftest() {
 	trap 'rm -rf "$t"' EXIT
 	fail=0 total=0
 	src=$here/../..
-	files="hal/rtl8814a/usb/usb_ops_linux.c os_dep/linux/recv_linux.c core/rtw_recv.c os_dep/linux/ioctl_cfg80211.c hal/hal_com.c hal/rtl8814a/rtl8814a_hal_init.c core/rtw_mp.c hal/hal_intf.c os_dep/linux/ioctl_linux.c"
+	files="hal/rtl8814a/usb/usb_ops_linux.c os_dep/linux/recv_linux.c core/rtw_recv.c os_dep/linux/ioctl_cfg80211.c hal/hal_com.c hal/rtl8814a/rtl8814a_hal_init.c core/rtw_mp.c hal/hal_intf.c os_dep/linux/ioctl_linux.c os_dep/linux/os_intfs.c"
 	neg() { # neg <name> <file> <perl substitution>: the audit must fail on the changed tree
 		total=$((total + 1))
 		rm -rf "$t/hal" "$t/os_dep" "$t/core"
@@ -306,12 +373,29 @@ selftest() {
 	neg "a new vif inherits the flag of the one before" $C 's/RTW_MON_FCSFAIL_VIF, true, false, mntr_given, mntr\);/RTW_MON_FCSFAIL_VIF, true, true, mntr_given, mntr);/'
 	neg "a deleted vif leaves its flag" $C 's/\t\t\t\/\* its monitor flags go with it \*\/\n\t\t\trtw_cfg80211_mon_fcsfail\(adapter, RTW_MON_FCSFAIL_VIF, false, true, false, 0\);\n//'
 	neg "the flags are written without the rule" $C 's/(\t\tnext \|= who;\n\tWRITE_ONCE\(precvpriv->mon_fcsfail, next\);\n)/$1\tprecvpriv->mon_fcsfail |= who;\n/'
-	neg "a new vif's flag does not reach the receive filter" $C 's/(RTW_MON_FCSFAIL_VIF, true, false, mntr_given, mntr\);\n)\t\t\trtw_cfg80211_mon_vif_crc_err_sync\(padapter\);\n/$1/'
-	neg "a request on the vif does not reach the receive filter" $C 's/(RTW_MON_FCSFAIL_VIF, true, true, mntr_given, mntr\);\n)\t\t\trtw_cfg80211_mon_vif_crc_err_sync\(padapter\);\n/$1/'
-	neg "a deleted vif leaves the receive filter open" $C 's/(RTW_MON_FCSFAIL_VIF, false, true, false, 0\);\n)\t\t\trtw_cfg80211_mon_vif_crc_err_sync\(adapter\);\n/$1/'
+	neg "a new vif's flag does not reach the receive filter" $C 's/(RTW_MON_FCSFAIL_VIF, true, false, mntr_given, mntr\);\n)\t\t\trtw_cfg80211_mon_crc_err_sync\(padapter\);\n/$1/'
+	neg "a request on the vif does not reach the receive filter" $C 's/(RTW_MON_FCSFAIL_VIF, true, true, mntr_given, mntr\);\n)\t\t\trtw_cfg80211_mon_crc_err_sync\(padapter\);\n/$1/'
+	neg "a deleted vif leaves the receive filter open" $C 's/(RTW_MON_FCSFAIL_VIF, false, true, false, 0\);\n)\t\t\trtw_cfg80211_mon_crc_err_sync\(adapter\);\n/$1/'
 	neg "the receive filter is written from the caller's thread" $C 's/\trtw_run_in_thread_cmd\(padapter, rtw_cfg80211_mon_crc_err_cmd, padapter\);/\trtw_hal_mon_crc_err_update(padapter);/'
 	H=hal/hal_com.c
-	neg "a station's receive filter takes the bit when the vif carries the flag" $H 's/rtw_mon_accept_crc_err\(MLME_IS_MONITOR\(iface\), READ_ONCE\(iface->recvpriv\.mon_fcsfail\)\)/rtw_mon_accept_crc_err(true, READ_ONCE(iface->recvpriv.mon_fcsfail))/'
+	neg "a station's receive filter takes the bit when the vif carries the flag" $H 's/rtw_mon_accept_crc_err\(MLME_IS_MONITOR\(iface\), READ_ONCE\(iface->recvpriv\.mon_fcsfail\),/rtw_mon_accept_crc_err(true, READ_ONCE(iface->recvpriv.mon_fcsfail),/'
+	neg "the receive filter takes every interface as up" $H 's/(\t+ +)rtw_os_mon_ifaces_up\(iface\)\)\)\n/$1RTW_MON_FCSFAIL_IF | RTW_MON_FCSFAIL_VIF))\n/'
+	neg "the receive filter asks which interfaces of the first adapter are up, for every adapter" $H 's/(\t+ +)rtw_os_mon_ifaces_up\(iface\)\)\)\n/$1rtw_os_mon_ifaces_up(adapter)))\n/'
+	O=os_dep/linux/os_intfs.c
+	neg "an interface that is down counts as up" $O 's/\tif \(adapter->pnetdev && netif_running\(adapter->pnetdev\)\)\n(\t\tup \|= RTW_MON_FCSFAIL_IF;)/\tif (adapter->pnetdev)\n$1/'
+	neg "an interface that was opened for a request, and is down, counts as up" $O 's/\tif \(adapter->pnetdev && netif_running\(adapter->pnetdev\)\)\n(\t\tup \|= RTW_MON_FCSFAIL_IF;)/\tif (adapter->netif_up)\n$1/'
+	neg "the vif that is up counts for the interface" $O 's/(\tif \(rtw_cfg80211_mon_vif_running\(adapter\)\)\n\t\tup \|= )RTW_MON_FCSFAIL_VIF;/$1RTW_MON_FCSFAIL_IF;/'
+	neg "the interface that is up counts for the vif too" $O 's/(\tif \(adapter->pnetdev && netif_running\(adapter->pnetdev\)\)\n\t\tup \|= RTW_MON_FCSFAIL_IF);/$1 | RTW_MON_FCSFAIL_VIF;/'
+	neg "the vif is never up for the receive filter" $O 's/\tif \(rtw_cfg80211_mon_vif_running\(adapter\)\)\n\t\tup \|= RTW_MON_FCSFAIL_VIF;\n//'
+	neg "the interface going up does not reach the receive filter" $O 's/\tif \(ret == 0\)\n\t\trtw_cfg80211_mon_crc_err_sync\(padapter\);\n//'
+	neg "the update is queued for an open that failed" $O 's/\tif \(ret == 0\)\n(\t\trtw_cfg80211_mon_crc_err_sync\(padapter\);\n)/$1/'
+	neg "the update is queued with hw_init_mutex held" $O 's/(\t_exit_critical_mutex\(&\(adapter_to_dvobj\(padapter\)->hw_init_mutex\), NULL\);\n)(.*?)(\tif \(ret == 0\)\n\t\trtw_cfg80211_mon_crc_err_sync\(padapter\);\n)/$3$1$2/s'
+	neg "the interface going down leaves the MAC handing up FCS-error frames for it" $O 's/\t\/\* down: its request[^\n]*\n\trtw_cfg80211_mon_crc_err_sync\(padapter\);\n//'
+	neg "a vif that is down counts as up" $C 's/\trunning = mon && netif_running\(mon\);/\trunning = mon != NULL;/'
+	neg "the vif followed without RCU for its state" $C 's/\trcu_read_lock\(\);\n(\tmon = rcu_dereference\(adapter_wdev_data\(padapter\)->pmon_ndev\);\n\trunning = )/$1/'
+	neg "the vif going up does not reach the receive filter" $C 's/(\trtw_netif_start_queue\(ndev\);\n\n)\t\/\*[^\n]*\n\trtw_cfg80211_mon_crc_err_sync\(padapter\);\n\n/$1/'
+	neg "the vif going down leaves the MAC handing up FCS-error frames for it" $C 's/(\trtw_mon_pend_purge\(padapter, ndev\);\n\n)\t\/\*[^\n]*\n\trtw_cfg80211_mon_crc_err_sync\(padapter\);\n\n/$1/'
+	neg "the update of the receive filter is queued from one more place" $C 's/(\trtw_netif_start_queue\(ndev\);\n)/$1\trtw_cfg80211_mon_crc_err_sync(padapter);\n/'
 	neg "the bit is added before the monitor filter is set (and saved for the station)" $H 's/if \(!hal->monitor_iface \|\| !rtw_is_hw_init_completed\(adapter\)/if (!rtw_is_hw_init_completed(adapter)/'
 	neg "the bit is never cleared again" $H 's/\tif \(rtw_hal_mon_want_crc_err\(adapter\)\)\n\t\trtw_hal_rcr_add\(adapter, RCR_ACRC32\);\n\telse\n\t\trtw_hal_rcr_clear\(adapter, RCR_ACRC32\);\n/\tif (rtw_hal_mon_want_crc_err(adapter))\n\t\trtw_hal_rcr_add(adapter, RCR_ACRC32);\n/'
 	neg "the bit is added whatever the flags say" $H 's/\tif \(rtw_hal_mon_want_crc_err\(adapter\)\)\n(\t\trtw_hal_rcr_add\(adapter, RCR_ACRC32\);\n)\telse\n\t\trtw_hal_rcr_clear\(adapter, RCR_ACRC32\);\n/$1/'

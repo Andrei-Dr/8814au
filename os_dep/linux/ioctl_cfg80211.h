@@ -345,6 +345,8 @@ void rtw_cfg80211_dev_res_unregister(struct dvobj_priv *dvobj);
 
 void rtw_cfg80211_init_wdev_data(_adapter *padapter);
 void rtw_cfg80211_init_wiphy(_adapter *padapter);
+void rtw_cfg80211_mon_crc_err_sync(_adapter *padapter);
+bool rtw_cfg80211_mon_vif_running(_adapter *padapter);
 
 void rtw_cfg80211_unlink_bss(_adapter *padapter, struct wlan_network *pnetwork);
 void rtw_cfg80211_surveydone_event_callback(_adapter *padapter);

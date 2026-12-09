@@ -48,15 +48,21 @@ if ! run; then
 fi
 
 mutant "a station's receive filter takes FCS-error frames when the vif carries the flag" \
-	's/return monitor && fcsfail != 0;/return fcsfail != 0;/'
+	's/return monitor && \(fcsfail & up\) != 0;/return (fcsfail \& up) != 0;/'
 mutant "monitor mode asks the MAC for FCS-error frames unasked" \
-	's/return monitor && fcsfail != 0;/return monitor;/'
+	's/return monitor && \(fcsfail & up\) != 0;/return monitor;/'
 mutant "the MAC is never asked for FCS-error frames" \
-	's/return monitor && fcsfail != 0;/return false;/'
+	's/return monitor && \(fcsfail & up\) != 0;/return false;/'
 mutant "only the interface's flag asks the MAC, not the vif's" \
-	's/return monitor && fcsfail != 0;/return monitor \&\& (fcsfail \& RTW_MON_FCSFAIL_IF) != 0;/'
+	's/return monitor && \(fcsfail & up\) != 0;/return monitor \&\& (fcsfail \& up \& RTW_MON_FCSFAIL_IF) != 0;/'
 mutant "only the vif's flag asks the MAC, not the interface's" \
-	's/return monitor && fcsfail != 0;/return monitor \&\& (fcsfail \& RTW_MON_FCSFAIL_VIF) != 0;/'
+	's/return monitor && \(fcsfail & up\) != 0;/return monitor \&\& (fcsfail \& up \& RTW_MON_FCSFAIL_VIF) != 0;/'
+mutant "an interface that is down still asks the MAC for FCS-error frames" \
+	's/return monitor && \(fcsfail & up\) != 0;/return monitor \&\& fcsfail != 0;/'
+mutant "the request of an interface that is down counts while the other one is up" \
+	's/return monitor && \(fcsfail & up\) != 0;/return monitor \&\& fcsfail != 0 \&\& up != 0;/'
+mutant "an interface that is up asks the MAC without having asked" \
+	's/return monitor && \(fcsfail & up\) != 0;/return monitor \&\& up != 0;/'
 mutant "a good frame needs the flag" \
 	's/return !bad_fcs \|\| \(fcsfail & who\) != 0;/return (fcsfail \& who) != 0;/'
 mutant "either flag serves both interfaces" \

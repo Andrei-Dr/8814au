@@ -6,8 +6,10 @@
  *
  * What it holds:
  *   - the MAC is asked for such frames only for an adapter whose interface
- *     is in monitor mode and that has a request, from the interface or from
- *     its vif; never for a station or an AP, whatever flag the vif carries;
+ *     is in monitor mode and that has a request from an interface that is
+ *     up, the interface itself or its vif: a request of one that is down
+ *     asks for nothing, whatever the other does; and never for a station or
+ *     an AP, whatever flag the vif carries;
  *   - each interface gets such a frame by its own flag only: the adapter's
  *     interface by its flag, the monitor vif by its own;
  *   - a frame with a good FCS goes to every monitor interface, flag or not;
@@ -34,16 +36,35 @@ static int failures;
 
 #define BOTH (RTW_MON_FCSFAIL_IF | RTW_MON_FCSFAIL_VIF)
 
-/* the MAC's receive filter: frames with an FCS error only for an adapter in monitor mode with a request */
+/*
+ * the MAC's receive filter: frames with an FCS error only for an adapter in
+ * monitor mode with a request from an interface that is up
+ */
 static void test_accept(void)
 {
-	unsigned int f;
+	unsigned int f, up;
 
 	for (f = 0; f <= BOTH; f++) {
-		CHECK(!rtw_mon_accept_crc_err(false, f), "flags 0x%x: a station's or an AP's receive filter takes FCS-error frames", f);
-		CHECK(rtw_mon_accept_crc_err(true, f) == (f != 0), "flags 0x%x: monitor mode, the MAC %s", f,
-		      f ? "is not asked for FCS-error frames" : "is asked for FCS-error frames nobody wants");
+		for (up = 0; up <= BOTH; up++) {
+			/* spelled out per interface: it asked, and it is up */
+			bool want = ((f & RTW_MON_FCSFAIL_IF) && (up & RTW_MON_FCSFAIL_IF)) ||
+				    ((f & RTW_MON_FCSFAIL_VIF) && (up & RTW_MON_FCSFAIL_VIF));
+
+			CHECK(!rtw_mon_accept_crc_err(false, f, up),
+			      "flags 0x%x, up 0x%x: a station's or an AP's receive filter takes FCS-error frames", f, up);
+			CHECK(rtw_mon_accept_crc_err(true, f, up) == want, "flags 0x%x, up 0x%x: monitor mode, the MAC %s", f, up,
+			      want ? "is not asked for the FCS-error frames an interface that is up asked for" :
+				     "is asked for FCS-error frames no interface that is up wants");
+		}
 	}
+	/* the cases by name: each interface's request counts only while that interface is up */
+	CHECK(!rtw_mon_accept_crc_err(true, RTW_MON_FCSFAIL_VIF, RTW_MON_FCSFAIL_IF),
+	      "the vif asked and is down, the interface is up without the flag: the MAC is asked");
+	CHECK(!rtw_mon_accept_crc_err(true, RTW_MON_FCSFAIL_IF, RTW_MON_FCSFAIL_VIF),
+	      "the interface asked and is down, the vif is up without the flag: the MAC is asked");
+	CHECK(rtw_mon_accept_crc_err(true, RTW_MON_FCSFAIL_VIF, RTW_MON_FCSFAIL_VIF),
+	      "the vif asked and is up beside an interface in monitor mode that is down: the MAC is not asked");
+	CHECK(!rtw_mon_accept_crc_err(true, BOTH, 0), "both asked and both are down: the MAC is asked");
 }
 
 static void test_wanted(void)

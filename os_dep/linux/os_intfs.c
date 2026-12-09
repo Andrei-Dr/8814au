@@ -4241,6 +4241,15 @@ int netdev_open(struct net_device *pnetdev)
 #endif
 	_exit_critical_mutex(&(adapter_to_dvobj(padapter)->hw_init_mutex), NULL);
 
+#ifdef CONFIG_IOCTL_CFG80211
+	/*
+	 * Up (or opened for a request while the netdev is down, which changes
+	 * nothing): if a monitor interface that asked for frames with an FCS
+	 * error is up now, the MAC is asked (rtw_os_mon_ifaces_up()).
+	 */
+	if (ret == 0)
+		rtw_cfg80211_mon_crc_err_sync(padapter);
+#endif
 
 #ifdef CONFIG_AUTO_AP_MODE
 	if (padapter->iface_id == IFACE_ID2)
@@ -4248,6 +4257,28 @@ int netdev_open(struct net_device *pnetdev)
 #endif
 
 	return ret;
+}
+
+/*
+ * Which of the adapter's interfaces are up: its own (RTW_MON_FCSFAIL_IF) and
+ * its monitor vif (RTW_MON_FCSFAIL_VIF). Only one that is up takes frames,
+ * so only its request for frames with an FCS error reaches the MAC
+ * (rtw_mon_accept_crc_err()). The kernel's own state, which is already the
+ * new one inside ndo_open and ndo_stop: netdev_open() is also called for a
+ * request on a netdev that is down, and that is not "up".
+ */
+unsigned int rtw_os_mon_ifaces_up(_adapter *adapter)
+{
+	unsigned int up = 0;
+
+	if (adapter->pnetdev && netif_running(adapter->pnetdev))
+		up |= RTW_MON_FCSFAIL_IF;
+#ifdef CONFIG_IOCTL_CFG80211
+	if (rtw_cfg80211_mon_vif_running(adapter))
+		up |= RTW_MON_FCSFAIL_VIF;
+#endif
+
+	return up;
 }
 
 #ifdef CONFIG_IPS
@@ -4585,6 +4616,11 @@ static int netdev_close(struct net_device *pnetdev)
 	rtw_sdio_set_power(0);
 
 #endif /* !CONFIG_PLATFORM_INTEL_BYT */
+
+#ifdef CONFIG_IOCTL_CFG80211
+	/* down: its request for frames with an FCS error asks the MAC for nothing until it is up again */
+	rtw_cfg80211_mon_crc_err_sync(padapter);
+#endif
 
 	RTW_INFO("-871x_drv - drv_close, bup=%d\n", padapter->bup);
 

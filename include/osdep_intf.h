@@ -108,6 +108,7 @@ void rtw_inetaddr_notifier_unregister(void);
 #endif /* CONFIG_IOCTL_CFG80211 */
 
 u8 rtw_rtnl_lock_needed(struct dvobj_priv *dvobj);
+unsigned int rtw_os_mon_ifaces_up(_adapter *adapter);
 void rtw_set_rtnl_lock_holder(struct dvobj_priv *dvobj, _thread_hdl_ thd_hdl);
 
 #endif /* PLATFORM_LINUX */

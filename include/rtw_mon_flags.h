@@ -9,10 +9,11 @@
  * them or not by their own flag.
  *
  * The MAC is asked for such frames (RCR_ACRC32) only while an interface
- * that asked is there to take them, as rtw88 sets the bit only under
- * FIF_FCSFAIL: without a request they cost no USB transfer and no CPU. With
- * a request they arrive for the adapter as a whole, and it is at the
- * hand-over to the stack that each interface gets them or not
+ * that asked is up to take them, as mac80211 asks its driver only for the
+ * monitor interfaces that run (rtw88 then sets the bit, under FIF_FCSFAIL):
+ * without a request from an interface that is up they cost no USB transfer
+ * and no CPU. With one they arrive for the adapter as a whole, and it is at
+ * the hand-over to the stack that each interface gets them or not
  * (rtw_recv_monitor()).
  *
  * The rules are in a header of their own so that the host test in
@@ -21,19 +22,21 @@
 #ifndef __RTW_MON_FLAGS_H__
 #define __RTW_MON_FLAGS_H__
 
-/* recv_priv.mon_fcsfail: the interfaces that asked */
+/* recv_priv.mon_fcsfail: the interfaces that asked. The same bits name the interfaces that are up. */
 #define RTW_MON_FCSFAIL_IF	0x1	/* the adapter's interface */
 #define RTW_MON_FCSFAIL_VIF	0x2	/* its monitor vif */
 
 /*
  * Does the MAC hand up frames with an FCS error for this adapter? Only while
- * its interface is in monitor mode (@monitor) and the interface or its vif
- * asked. The vif can carry its flag beside a station or an AP: then never,
- * the receive filter of a station or an AP does not get the bit.
+ * its interface is in monitor mode (@monitor) and one that asked (@fcsfail:
+ * the interface, its vif) is up (@up) to take them. One that is down gets no
+ * frame, so its flag asks the MAC for nothing until it is up again. The vif
+ * can carry its flag, up, beside a station or an AP: then never, the receive
+ * filter of a station or an AP does not get the bit.
  */
-static inline bool rtw_mon_accept_crc_err(bool monitor, unsigned int fcsfail)
+static inline bool rtw_mon_accept_crc_err(bool monitor, unsigned int fcsfail, unsigned int up)
 {
-	return monitor && fcsfail != 0;
+	return monitor && (fcsfail & up) != 0;
 }
 
 /* Monitor mode: does the interface @who get this frame? */
