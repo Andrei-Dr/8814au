@@ -1,0 +1,377 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * Tests of the result private ioctl handlers give back, cut out of
+ * os_dep/linux/ioctl_linux.c whole (gen/priv_extract.h): an error a handler
+ * runs into is the caller's answer, not 0; a block is freed with the size it
+ * was allocated with; an argument is read from where the wireless extensions
+ * put it. The functions the handlers hand a request on to are stubs that
+ * say what they were given. See the Makefile.
+ */
+#include <errno.h>
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef uint8_t u8;
+typedef uint16_t u16;
+typedef uint32_t u32;
+typedef int32_t s32;
+
+#define _TRUE			1
+#define _FALSE			0
+#define _FAIL			0
+#define CONFIG_P2P
+#define WPS_MAX_DEVICE_NAME_LEN	32
+
+enum { LED_CTL_NONE, LED_CTL_START_WPS = 13, LED_CTL_STOP_WPS, LED_CTL_STOP_WPS_FAIL = 16 };
+
+struct iw_request_info {
+	u16 cmd;
+	u16 flags;
+};
+
+struct iw_point {
+	void *pointer;
+	u16 length;
+	u16 flags;
+};
+
+union iwreq_data {
+	char name[16];
+	struct iw_point data;
+};
+
+struct wifidirect_info {
+	u8 device_name[WPS_MAX_DEVICE_NAME_LEN];
+	u16 device_name_len;
+};
+
+typedef struct {
+	int bup;
+	int cannot_run;
+	struct wifidirect_info wdinfo;
+} _adapter, *PADAPTER;
+
+struct net_device {
+	_adapter priv;
+};
+
+#define rtw_netdev_priv(dev)		(&(dev)->priv)
+#define RTW_CANNOT_RUN(adapter)		((adapter)->cannot_run)
+
+static unsigned long t_checks, t_failures;
+
+#define CHECK(cond) \
+	do { \
+		t_checks++; \
+		if (!(cond)) { \
+			t_failures++; \
+			if (t_failures <= 20) \
+				fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); \
+		} \
+	} while (0)
+
+/* every argument of a log line is read, as when the line is printed */
+static void t_info(const char *fmt, ...)
+{
+	char line[512];
+	va_list ap;
+
+	va_start(ap, fmt);
+	vsnprintf(line, sizeof(line), fmt, ap);
+	va_end(ap);
+}
+#define RTW_INFO(...)	t_info(__VA_ARGS__)
+
+static void _rtw_memset(void *p, int c, size_t n) { memset(p, c, n); }
+static void _rtw_memcpy(void *d, const void *s, size_t n) { memcpy(d, s, n); }
+static int _rtw_memcmp(const void *a, const void *b, size_t n)
+{
+	return memcmp(a, b, n) ? _FALSE : _TRUE;
+}
+
+/* The blocks handed out, each with its size: a free must name that size. */
+#define T_BLOCKS 8
+static struct { void *p; size_t n; } t_block[T_BLOCKS];
+static unsigned int t_free_mismatch, t_leaked;
+
+static void *rtw_zmalloc(size_t n)
+{
+	unsigned int i;
+
+	for (i = 0; i < T_BLOCKS; i++)
+		if (!t_block[i].p) {
+			t_block[i].p = calloc(1, n);
+			t_block[i].n = n;
+			return t_block[i].p;
+		}
+	return NULL;
+}
+
+static void rtw_mfree(void *p, size_t n)
+{
+	unsigned int i;
+
+	for (i = 0; i < T_BLOCKS; i++)
+		if (t_block[i].p == p) {
+			if (t_block[i].n != n)
+				t_free_mismatch++;
+			free(p);
+			t_block[i].p = NULL;
+			return;
+		}
+	t_free_mismatch++;
+}
+
+static void blocks_reset(void)
+{
+	unsigned int i;
+
+	for (i = 0; i < T_BLOCKS; i++)
+		if (t_block[i].p) {
+			t_leaked++;
+			free(t_block[i].p);
+			t_block[i].p = NULL;
+		}
+	t_free_mismatch = 0;
+}
+
+/* User space: the one buffer a test lays out; a copy from anywhere else faults. */
+static const char *t_user;
+static size_t t_user_len;
+static unsigned int t_copies;
+
+static unsigned long copy_from_user(void *to, const void *from, unsigned long n)
+{
+	const char *f = from;
+
+	t_copies++;
+	if (!t_user || f < t_user || n > t_user_len || f + n > t_user + t_user_len)
+		return n;
+	memcpy(to, from, n);
+	return 0;
+}
+
+static void user_set(const char *buf, size_t len)
+{
+	t_user = buf;
+	t_user_len = len;
+	t_copies = 0;
+}
+
+static u8 rtw_read8(_adapter *a, u32 addr) { (void)a; (void)addr; return 0x12; }
+static u16 rtw_read16(_adapter *a, u32 addr) { (void)a; (void)addr; return 0x1234; }
+static u32 rtw_read32(_adapter *a, u32 addr) { (void)a; (void)addr; return 0x12345678; }
+
+static int t_led;
+static unsigned int t_leds;
+static void rtw_led_control(_adapter *a, int action)
+{
+	(void)a;
+	t_led = action;
+	t_leds++;
+}
+
+static u8 rtw_test_h2c_cmd(_adapter *a, u8 *buf, u8 len)
+{
+	(void)a; (void)buf; (void)len;
+	return 1;
+}
+
+/* What p2p_set hands a command on to, with what the stub answers. */
+static int t_sub_ret;
+static unsigned int t_sub_calls;
+#define P2P_STUB(name) \
+	static int name(struct net_device *dev, struct iw_request_info *info, \
+			union iwreq_data *wrqu, char *extra) \
+	{ \
+		(void)dev; (void)info; (void)wrqu; (void)extra; \
+		t_sub_calls++; \
+		return t_sub_ret; \
+	}
+P2P_STUB(rtw_wext_p2p_enable)
+P2P_STUB(rtw_p2p_profilefound)
+P2P_STUB(rtw_p2p_prov_disc)
+P2P_STUB(rtw_p2p_connect)
+P2P_STUB(rtw_p2p_set_intent)
+P2P_STUB(rtw_p2p_set_go_nego_ssid)
+P2P_STUB(rtw_p2p_got_wpsinfo)
+P2P_STUB(rtw_p2p_set_listen_ch)
+P2P_STUB(rtw_p2p_set_op_ch)
+P2P_STUB(rtw_p2p_invite_req)
+P2P_STUB(rtw_p2p_set_persistent)
+P2P_STUB(rtw_p2p_set_wps_uuid)
+
+#include "priv_extract.h"
+
+static struct net_device ndev;
+static struct iw_request_info info;
+
+static void dev_reset(void)
+{
+	memset(&ndev, 0, sizeof(ndev));
+	ndev.priv.bup = 1;
+}
+
+/* "read": the command at wrqu->data.pointer, the reply in extra (16 bytes in the request) */
+static int read32(const char *cmd, int in_user, char *reply)
+{
+	union iwreq_data w;
+	char buf[64];
+	size_t len = strlen(cmd);
+	int ret;
+
+	memcpy(buf, cmd, len);
+	user_set(in_user ? buf : NULL, len);
+	memset(&w, 0, sizeof(w));
+	w.data.pointer = buf;
+	w.data.length = (u16)len;
+	memset(reply, 0, 16);
+	ret = rtw_wx_read32(&ndev, &info, &w, reply);
+	CHECK(t_free_mismatch == 0);
+	blocks_reset();
+	return ret;
+}
+
+static void test_read32(void)
+{
+	char reply[16];
+
+	dev_reset();
+	CHECK(read32("4,10", 1, reply) == 0);
+	CHECK(!strcmp(reply, "0x12345678"));
+	CHECK(read32("1,10", 1, reply) == 0);
+	CHECK(!strcmp(reply, "0x12"));
+	CHECK(read32("2,10", 1, reply) == 0);
+	CHECK(!strcmp(reply, "0x1234"));
+	/* a width the handler does not read */
+	CHECK(read32("3,10", 1, reply) == -EINVAL);
+	CHECK(read32("x", 1, reply) == -EINVAL);
+	/* the command is not in the caller's memory */
+	CHECK(read32("4,10", 0, reply) == -EFAULT);
+	CHECK(read32("", 1, reply) == -EINVAL);
+}
+
+/*
+ * "wps_start": one int, which fits in the request; the wireless extensions
+ * (and _rtw_ioctl_wext_private()) put it there and hand the request over as
+ * extra. wrqu->data.pointer is then that int, not an address.
+ */
+static int wps_start(s32 value, int *led)
+{
+	union iwreq_data w;
+	int ret;
+
+	memset(&w, 0, sizeof(w));
+	memcpy(w.name, &value, sizeof(value));
+	user_set(NULL, 0);
+	t_leds = 0;
+	t_led = LED_CTL_NONE;
+	ret = rtw_wps_start(&ndev, &info, &w, w.name);
+	CHECK(t_copies == 0);
+	*led = t_leds ? t_led : LED_CTL_NONE;
+	return ret;
+}
+
+static void test_wps_start(void)
+{
+	int led;
+
+	dev_reset();
+	CHECK(wps_start(1, &led) == 0 && led == LED_CTL_START_WPS);
+	CHECK(wps_start(2, &led) == 0 && led == LED_CTL_STOP_WPS);
+	CHECK(wps_start(3, &led) == 0 && led == LED_CTL_STOP_WPS_FAIL);
+	CHECK(wps_start(0, &led) == 0 && led == LED_CTL_NONE);
+	CHECK(wps_start(4, &led) == 0 && led == LED_CTL_NONE);
+	/* the int, not its low byte */
+	CHECK(wps_start(0x102, &led) == 0 && led == LED_CTL_NONE);
+	CHECK(wps_start(-255, &led) == 0 && led == LED_CTL_NONE);
+}
+
+/* "p2p_set": the command string in a block of the size the ioctl declares */
+static int p2p_set(const char *cmd)
+{
+	union iwreq_data w;
+	char *extra = calloc(1, 1024);
+	size_t len = strlen(cmd) + 1;
+	int ret;
+
+	if (!extra)
+		abort();
+	memcpy(extra, cmd, len);
+	memset(&w, 0, sizeof(w));
+	w.data.length = (u16)len;
+	t_sub_calls = 0;
+	ret = rtw_p2p_set(&ndev, &info, &w, extra);
+	free(extra);
+	return ret;
+}
+
+static void test_p2p_set(void)
+{
+	char cmd[64];
+
+	dev_reset();
+	/* a device name of WPS_MAX_DEVICE_NAME_LEN bytes, then one more */
+	snprintf(cmd, sizeof(cmd), "setDN=%.32s", "0123456789abcdef0123456789abcdef");
+	CHECK(p2p_set(cmd) == 0);
+	CHECK(ndev.priv.wdinfo.device_name_len == 32 &&
+	      !memcmp(ndev.priv.wdinfo.device_name, "0123456789abcdef0123456789abcdef", 32));
+	dev_reset();
+	snprintf(cmd, sizeof(cmd), "setDN=%.33s", "0123456789abcdef0123456789abcdefX");
+	CHECK(p2p_set(cmd) == -EINVAL);
+	CHECK(ndev.priv.wdinfo.device_name_len == 0);
+
+	/* the invitation's own answer */
+	t_sub_ret = -EINVAL;
+	CHECK(p2p_set("invite=00:11:22") == -EINVAL);
+	CHECK(t_sub_calls == 1);
+	t_sub_ret = 0;
+	CHECK(p2p_set("invite=00:11:22") == 0);
+	CHECK(t_sub_calls == 1);
+}
+
+/* "test": the command at wrqu->data.pointer */
+static int run_test(const char *cmd)
+{
+	union iwreq_data w;
+	char buf[64], reply[2048];
+	size_t len = strlen(cmd);
+	int ret;
+
+	memcpy(buf, cmd, len);
+	user_set(buf, len);
+	memset(&w, 0, sizeof(w));
+	w.data.pointer = buf;
+	w.data.length = (u16)len;
+	ret = rtw_test(&ndev, &info, &w, reply);
+	CHECK(t_free_mismatch == 0);
+	blocks_reset();
+	return ret;
+}
+
+static void test_rtw_test(void)
+{
+	dev_reset();
+	CHECK(run_test("h2c,1,2") == 0);
+	CHECK(run_test("other") == 0);
+	/* the parameter errors free the block too */
+	CHECK(run_test("") != 0);
+	CHECK(run_test(",") != 0);
+	CHECK(run_test("h2c") != 0);
+	CHECK(run_test("h2c,") != 0);
+}
+
+int main(void)
+{
+	test_read32();
+	test_wps_start();
+	test_p2p_set();
+	test_rtw_test();
+	CHECK(t_leaked == 0);
+
+	printf("priv-result-test: %lu checks, %lu failures\n", t_checks, t_failures);
+	return t_failures ? 1 : 0;
+}

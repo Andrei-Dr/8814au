@@ -1,0 +1,4 @@
+priv_result_test
+gen/
+*.dSYM/
+mutant.tmp/

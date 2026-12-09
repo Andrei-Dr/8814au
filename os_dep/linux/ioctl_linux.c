@@ -3522,7 +3522,7 @@ static int rtw_wx_read32(struct net_device *dev,
 exit:
 	rtw_mfree(ptmp, len + 1);
 
-	return 0;
+	return ret;
 }
 
 /*
@@ -4076,16 +4076,18 @@ static int rtw_wps_start(struct net_device *dev,
 	_adapter *padapter = (_adapter *)rtw_netdev_priv(dev);
 	struct iw_point *pdata = &wrqu->data;
 	u32   u32wps_start = 0;
-	unsigned int uintRet = 0;
 
 	if (RTW_CANNOT_RUN(padapter) || (NULL == pdata)) {
 		ret = -EINVAL;
 		goto exit;
 	}
 
-	uintRet = copy_from_user((void *) &u32wps_start, pdata->pointer, 4);
-	if (u32wps_start == 0)
-		u32wps_start = *extra;
+	/*
+	 * One int, which fits in the request: the wireless extensions (and
+	 * _rtw_ioctl_wext_private()) put it there and hand the request over as
+	 * extra. wrqu->data.pointer is that int, not an address.
+	 */
+	_rtw_memcpy(&u32wps_start, extra, sizeof(u32wps_start));
 
 	RTW_INFO("[%s] wps_start = %d\n", __FUNCTION__, u32wps_start);
 
@@ -5110,7 +5112,7 @@ static int rtw_p2p_invite_req(struct net_device *dev,
 	/* two addresses of 17 characters, a space behind each, and an SSID of at most the 32 bytes go_ssid[] has */
 	if (wrqu->data.length <=  37 || wrqu->data.length - 36 > sizeof(pinvite_req_info->go_ssid)) {
 		RTW_INFO("[%s] Wrong format!\n", __FUNCTION__);
-		return ret;
+		return -EINVAL;
 	}
 
 	if (rtw_p2p_chk_state(pwdinfo, P2P_STATE_NONE)) {
@@ -5815,7 +5817,7 @@ static int rtw_p2p_set(struct net_device *dev,
 		rtw_wext_p2p_enable(dev, info, wrqu, &extra[7]);
 	else if (_rtw_memcmp(extra, "setDN=", 6)) {
 		wrqu->data.length -= 6;
-		rtw_p2p_setDN(dev, info, wrqu, &extra[6]);
+		ret = rtw_p2p_setDN(dev, info, wrqu, &extra[6]);
 	} else if (_rtw_memcmp(extra, "profilefound=", 13)) {
 		wrqu->data.length -= 13;
 		rtw_p2p_profilefound(dev, info, wrqu, &extra[13]);
@@ -5851,7 +5853,7 @@ static int rtw_p2p_set(struct net_device *dev,
 		rtw_p2p_set_op_ch(dev, info, wrqu, &extra[6]);
 	} else if (_rtw_memcmp(extra, "invite=", 7)) {
 		wrqu->data.length -= 8;
-		rtw_p2p_invite_req(dev, info, wrqu, &extra[7]);
+		ret = rtw_p2p_invite_req(dev, info, wrqu, &extra[7]);
 	} else if (_rtw_memcmp(extra, "persistent=", 11)) {
 		wrqu->data.length -= 11;
 		rtw_p2p_set_persistent(dev, info, wrqu, &extra[11]);
@@ -12321,7 +12323,7 @@ static int rtw_test(
 	ptmp = (char *)pbuf;
 	pch = strsep(&ptmp, delim);
 	if ((pch == NULL) || (strlen(pch) == 0)) {
-		rtw_mfree(pbuf, len);
+		rtw_mfree(pbuf, len + 1);
 		RTW_INFO("%s: parameter error(level 1)!\n", __func__);
 		return -EFAULT;
 	}
@@ -12333,7 +12335,7 @@ static int rtw_test(
 
 		pch = strsep(&ptmp, delim);
 		if ((pch == NULL) || (strlen(pch) == 0)) {
-			rtw_mfree(pbuf, len);
+			rtw_mfree(pbuf, len + 1);
 			RTW_INFO("%s: parameter error(level 2)!\n", __func__);
 			return -EFAULT;
 		}
@@ -12343,7 +12345,7 @@ static int rtw_test(
 
 		pch = strsep(&ptmp, delim);
 		if ((pch == NULL) || (strlen(pch) == 0)) {
-			rtw_mfree(pbuf, len);
+			rtw_mfree(pbuf, len + 1);
 			RTW_INFO("%s: parameter error(level 2)!\n", __func__);
 			return -EFAULT;
 		}
@@ -12387,7 +12389,7 @@ static int rtw_test(
 		} while (count < 8);
 
 		if (count == 0) {
-			rtw_mfree(pbuf, len);
+			rtw_mfree(pbuf, len + 1);
 			RTW_INFO("%s: parameter error(level 2)!\n", __func__);
 			return -EFAULT;
 		}
@@ -12407,7 +12409,7 @@ static int rtw_test(
 	}
 
 free_buf:
-	rtw_mfree(pbuf, len);
+	rtw_mfree(pbuf, len + 1);
 	return 0;
 }
 
@@ -13160,6 +13162,8 @@ static int _rtw_ioctl_wext_private(struct net_device *dev, union iwreq_data *wrq
 		extra = buffer;
 
 	err = rtw_private_call(dev, NULL, priv_args[k].cmd, &wdata, extra);
+	if (err)
+		goto exit;
 
 	/* If we have to get some data */
 	if ((priv_args[k].get_args & IW_PRIV_TYPE_MASK) &&

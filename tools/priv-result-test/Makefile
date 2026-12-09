@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: GPL-2.0
+#
+# User-space test of the result private ioctl handlers give back. It compiles
+# rtw_wx_read32(), rtw_wps_start(), rtw_p2p_setDN(), rtw_p2p_set(), rtw_test()
+# and rtw_priv_set_str() cut out of the driver's own source file, not copies,
+# with stubs for what they call.
+#
+#   make check          under ASan and UBSan: an error a handler runs into (a
+#                       failed copy, a command it refuses, the answer of the
+#                       handler it hands the command on to) is what it returns; every block is freed
+#                       with the size it was allocated with; "wps_start"
+#                       takes its int from the request, where the wireless
+#                       extensions put it, and reads no user memory
+#   make mutants        take one of those rules at a time out of a scratch
+#                       copy of the source; every such run must fail
+#
+CC ?= cc
+OSDEP ?= ../../os_dep/linux
+GEN ?= gen
+
+SAN := -fsanitize=address,undefined -fno-sanitize-recover=all
+WARN := -Wall -Wextra -Werror -Wshadow -Wno-unused-parameter -Wno-unused-variable -Wno-unused-function \
+	-Wno-pointer-sign -Wno-format -Wno-sign-compare \
+	-Wno-deprecated-declarations -Wno-unused-but-set-variable
+CFLAGS := -std=gnu11 -O1 -g -fno-omit-frame-pointer $(WARN) $(SAN) -iquote $(GEN)
+OUT := priv_result_test
+HANDLERS := rtw_wx_read32|rtw_wps_start|rtw_p2p_setDN|rtw_p2p_set|rtw_test|rtw_priv_set_str
+
+.PHONY: check mutants clean
+
+check: $(OUT)
+	./$(OUT)
+
+$(GEN)/priv_extract.h: $(OSDEP)/ioctl_linux.c
+	@mkdir -p $(GEN)
+	@awk '/^#define RTW_P2P_SET_SIZE\t/ { print } /^static int ($(HANDLERS))\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $< > $@
+	@[ "$$(grep -cE '^static int ($(HANDLERS))\(' $@)" = 6 ] && [ "$$(grep -c '^#define RTW_P2P_SET_SIZE' $@)" = 1 ] || \
+		{ echo "priv_extract.h: the six handlers and RTW_P2P_SET_SIZE are not each defined once in $<"; rm -f $@; exit 1; }
+
+$(OUT): main.c $(GEN)/priv_extract.h
+	$(CC) $(CFLAGS) -o $@ main.c
+
+mutants:
+	sh ./mutants.sh
+
+clean:
+	rm -rf $(OUT) $(GEN) *.dSYM mutant.tmp
