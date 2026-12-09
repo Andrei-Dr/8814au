@@ -28,6 +28,10 @@
 #       of AGENTS.md equal what the catalog makes now, and every op call written
 #       in AGENTS.md, README.md, python/README.md and docs/sdk/*.md names an op of
 #       the catalog with parameters its schemas accept
+#   C11 the object API (python/src/rtl8814au/_objects.py) is what
+#       tools/api-manifest/objgen.py generates from the catalog now, byte for
+#       byte: a hand edit, or a catalog change without objgen.py --write, fails;
+#       so does a catalog the binding rule cannot map (objgen.py fails closed)
 #
 # Environment: ROOT (the tree, default ../..) and PYTHON, so that mutants.sh can
 # run it on scratch copies.
@@ -67,5 +71,6 @@ rule C4 $PYTHON -B -I $here/../api-manifest/opset.py $ROOT
 rule C10 $PYTHON -B -I $here/../api-manifest/provenance.py --code-fields $ROOT
 rule C9 $PYTHON -B -I $here/../api-manifest/imports.py $ROOT
 rule C6 $PYTHON -B -I $here/../api-manifest/docs.py --check --root $ROOT
+rule C11 $PYTHON -B -I $here/../api-manifest/objgen.py --root $ROOT --check
 [ "$fail" -eq 0 ] || { echo "api-manifest-test: FAILED"; exit 1; }
 echo "api-manifest-test: all rules pass"

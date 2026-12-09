@@ -290,6 +290,19 @@ mutant "a method stops declaring an error the call path returns" api/openrpc.jso
 	's/(\{"code": 8, "message": "timeout"\}, )//' \
 	'errors does not declare timeout'
 
+# C11: the object API is the catalog's
+mutant "the object API is edited by hand" python/src/rtl8814au/_objects.py \
+	"s/'iface.set_channel', \\{'ifname': self._subject/'iface.set_type', {'ifname': self._subject/" \
+	'_objects.py differs from the catalog: run python3 tools/api-manifest/objgen.py --write'
+mutant "a catalog summary changes, the object API not regenerated" api/openrpc.json \
+	's/"summary": "One interface: /"summary": "An interface: /' \
+	'_objects.py differs from the catalog: run python3 tools/api-manifest/objgen.py --write'
+mutant "a catalog param is renamed, the object API not regenerated" api/openrpc.json \
+	's/"name": "center_freq1"/"name": "center_freq"/' \
+	'C11: python/src/rtl8814au/_objects.py differs from the catalog'
+mutant "a catalog param takes the name of a call option" api/openrpc.json \
+	's/"name": "payload"/"name": "strict"/' \
+	"monitor.sample: param 'strict' is a call option"
 mutant "a hand range on a frequency" api/openrpc.json \
 	's/"Freq": \{"type": "integer", "description": "MHz"/"Freq": {"type": "integer", "minimum": 2300, "description": "MHz"/' \
 	'param freq bounds its values by hand'
