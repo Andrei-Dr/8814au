@@ -284,3 +284,12 @@ mutant regression 68 (keys.rules)
 file core/rtw_security.c
 perl s/return psta->bpairwise_key_installed == _TRUE && psta->dot118021XPrivacy != _NO_PRIVACY_;/return psta->bpairwise_key_installed == _TRUE;/
 
+# a reset station writes its pairwise key back before the 4-way handshake
+mutant regression 69 (keys.rules)
+file core/rtw_sreset.c
+perl s/\t\t\tif \(rtw_pairwise_key_in_place\(psta\)\)\n\t\t\t\t(rtw_setstakey_cmd)/\t\t\t$1/
+
+# a reset station writes the group key back to a key ID that holds none
+mutant regression 70 (keys.rules)
+file core/rtw_sreset.c
+perl s/\t\t\tif \(rtw_group_key_slot_ready\([^\n]*\n\t\t\t\t(rtw_set_key)/\t\t\t$1/

@@ -129,10 +129,15 @@ void sreset_restore_security_station(_adapter *padapter)
 		if (psta == NULL) {
 			/* DEBUG_ERR( ("Set wpa_set_encryption: Obtain Sta_info fail\n")); */
 		} else {
-			/* pairwise key */
-			rtw_setstakey_cmd(padapter, psta, UNICAST_KEY, _FALSE);
-			/* group key */
-			rtw_set_key(padapter, &padapter->securitypriv, padapter->securitypriv.dot118021XGrpKeyid, 0, _FALSE);
+			/*
+			 * Only the keys in place: before the 4-way handshake the
+			 * pairwise key, and before its group key a key ID, holds
+			 * zeroes, which the CAM would then take for the key.
+			 */
+			if (rtw_pairwise_key_in_place(psta))
+				rtw_setstakey_cmd(padapter, psta, UNICAST_KEY, _FALSE);
+			if (rtw_group_key_slot_ready(&padapter->securitypriv, padapter->securitypriv.dot118021XGrpKeyid))
+				rtw_set_key(padapter, &padapter->securitypriv, padapter->securitypriv.dot118021XGrpKeyid, 0, _FALSE);
 		}
 	}
 }
