@@ -666,6 +666,10 @@ class Regulatory(unittest.TestCase):
         with open(os.path.join(self.out, 'regulatory', 'req_set_reg_restore.json')) as f:
             self.assertNotIn(b'FR', bytes.fromhex(json.load(f)['request']['attrs']))
         self.assertIn('the domain found put back: yes', said)
+        # which build recorded them
+        with open(os.path.join(self.out, 'regulatory', 'provenance.json')) as f:
+            prov = json.load(f)
+        self.assertEqual((prov['srcversion'], prov['rtw_api'], prov['kernel']), ('0123456789ABCDEF01234567', None, '6.1'))
 
     def test_a_domain_no_hint_restores_is_refused_with_nothing_sent(self):
         g = RegGenl(alpha2='98')

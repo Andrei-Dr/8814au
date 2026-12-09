@@ -835,9 +835,12 @@ def main(argv=None, genl=None, fs=None, ethtool=None, stdout=None, euid=None, rt
             os.path.join(a.out, 'frames' if 'frames' in fx else 'rtnetlink')
         os.makedirs(d, exist_ok=True)
         write_json(os.path.join(d, fx['fixture'] + '.json'), fx)
+    if a.regulatory or a.txpower:
+        # which module build recorded the fixtures beside it
+        write_json(os.path.join(a.out, 'regulatory' if a.regulatory else 'txpower', 'provenance.json'),
+                   r.provenance())
     if a.txpower:
         d = os.path.join(a.out, 'txpower')
-        write_json(os.path.join(d, 'provenance.json'), r.provenance())
         # iw's txpower line after each read, or null when iw is not installed
         write_json(os.path.join(d, 'iw_txpower.json'), {'fixture': 'iw_txpower', 'source': 'recorded',
                                                          'kernel': r.kernel, 'lines': r.iw_lines})
