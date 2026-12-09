@@ -48,7 +48,7 @@ def _recorded_iface():
             'fcsfail': False}
 
 
-def world(rtw_api='1.0+6145f1643d3b', with_vif=False, caps=('CAP_NET_ADMIN', 'CAP_NET_RAW'), fcsfail_gauges=None,
+def world(rtw_api=_M.rtw_api, with_vif=False, caps=('CAP_NET_ADMIN', 'CAP_NET_RAW'), fcsfail_gauges=None,
           iftype='monitor'):
     """The recorded adapter; iftype='station' makes wlan0 a station (modeled: get_interface_station)."""
     w = {
