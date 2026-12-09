@@ -3688,14 +3688,13 @@ static int rtw_check_roaming_candidate(struct mlme_priv *mlme
 	int updated = _FALSE;
 	_adapter *adapter = container_of(mlme, _adapter, mlmepriv);
 	struct rf_ctl_t *rfctl = adapter_to_rfctl(adapter);
-	RT_CHANNEL_INFO *chset = rfctl->channel_set;
 	u8 ch = competitor->network.Configuration.DSConfig;
 
-	if (rtw_chset_search_ch(chset, ch) < 0)
+	if (!rtw_rfctl_chset_has_ch(rfctl, ch))
 		goto exit;
 	if (IS_DFS_SLAVE_WITH_RD(rfctl)
 		&& !rtw_odm_dfs_domain_unknown(rfctl_to_dvobj(rfctl))
-		&& rtw_chset_is_ch_non_ocp(chset, ch))
+		&& rtw_chset_is_ch_non_ocp(rfctl->channel_set, ch))
 		goto exit;
 
 #if defined(CONFIG_RTW_REPEATER_SON) &&  (!defined(CONFIG_RTW_REPEATER_SON_ROOT))
@@ -3865,14 +3864,13 @@ static int rtw_check_join_candidate(struct mlme_priv *mlme
 	int updated = _FALSE;
 	_adapter *adapter = container_of(mlme, _adapter, mlmepriv);
 	struct rf_ctl_t *rfctl = adapter_to_rfctl(adapter);
-	RT_CHANNEL_INFO *chset = rfctl->channel_set;
 	u8 ch = competitor->network.Configuration.DSConfig;
 
-	if (rtw_chset_search_ch(chset, ch) < 0)
+	if (!rtw_rfctl_chset_has_ch(rfctl, ch))
 		goto exit;
 	if (IS_DFS_SLAVE_WITH_RD(rfctl)
 		&& !rtw_odm_dfs_domain_unknown(rfctl_to_dvobj(rfctl))
-		&& rtw_chset_is_ch_non_ocp(chset, ch))
+		&& rtw_chset_is_ch_non_ocp(rfctl->channel_set, ch))
 		goto exit;
 
 #if defined(CONFIG_RTW_REPEATER_SON) &&  (!defined(CONFIG_RTW_REPEATER_SON_ROOT))
@@ -4766,7 +4764,6 @@ unsigned int rtw_restructure_ht_ie(_adapter *padapter, u8 *in_ie, u8 *out_ie, ui
 
 	if (cbw40_enable) {
 		struct rf_ctl_t *rfctl = adapter_to_rfctl(padapter);
-		RT_CHANNEL_INFO *chset = rfctl->channel_set;
 		u8 oper_bw = CHANNEL_WIDTH_20, oper_offset = HAL_PRIME_CHNL_OFFSET_DONT_CARE;
 
 		if (in_ie == NULL) {
@@ -4808,17 +4805,17 @@ unsigned int rtw_restructure_ht_ie(_adapter *padapter, u8 *in_ie, u8 *out_ie, ui
 		/* adjust bw to fit in channel plan setting */
 		if (oper_bw == CHANNEL_WIDTH_40
 			&& oper_offset != HAL_PRIME_CHNL_OFFSET_DONT_CARE /* check this because TDLS has no info to set offset */
-			&& (!rtw_chset_is_chbw_valid(chset, channel, oper_bw, oper_offset)
+			&& (!rtw_rfctl_chset_is_chbw_valid(rfctl, channel, oper_bw, oper_offset)
 				|| (IS_DFS_SLAVE_WITH_RD(rfctl)
 					&& !rtw_odm_dfs_domain_unknown(rfctl_to_dvobj(rfctl))
-					&& rtw_chset_is_chbw_non_ocp(chset, channel, oper_bw, oper_offset))
+					&& rtw_chset_is_chbw_non_ocp(rfctl->channel_set, channel, oper_bw, oper_offset))
 				)
 		) {
 			oper_bw = CHANNEL_WIDTH_20;
 			oper_offset = HAL_PRIME_CHNL_OFFSET_DONT_CARE;
-			rtw_warn_on(!rtw_chset_is_chbw_valid(chset, channel, oper_bw, oper_offset));
+			rtw_warn_on(!rtw_rfctl_chset_is_chbw_valid(rfctl, channel, oper_bw, oper_offset));
 			if (IS_DFS_SLAVE_WITH_RD(rfctl) && !rtw_odm_dfs_domain_unknown(rfctl_to_dvobj(rfctl)))
-				rtw_warn_on(rtw_chset_is_chbw_non_ocp(chset, channel, oper_bw, oper_offset));
+				rtw_warn_on(rtw_chset_is_chbw_non_ocp(rfctl->channel_set, channel, oper_bw, oper_offset));
 		}
 
 		if (oper_bw == CHANNEL_WIDTH_40) {

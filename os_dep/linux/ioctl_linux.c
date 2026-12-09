@@ -1402,7 +1402,7 @@ static int rtw_wx_set_freq(struct net_device *dev,
 		goto exit;
 	if (wrqu->freq.m <= 1000) {
 		if (wrqu->freq.flags == IW_FREQ_AUTO) {
-			if (rtw_chset_search_ch(adapter_to_chset(padapter), wrqu->freq.m) > 0) {
+			if (rtw_rfctl_chset_has_ch(adapter_to_rfctl(padapter), wrqu->freq.m)) {
 				padapter->mlmeextpriv.cur_channel = wrqu->freq.m;
 				RTW_INFO("%s: channel is auto, set to channel %d\n", __func__, wrqu->freq.m);
 			} else {
@@ -1716,6 +1716,7 @@ static int rtw_wx_get_range(struct net_device *dev,
 	struct rf_ctl_t *rfctl = adapter_to_rfctl(padapter);
 	u16 val;
 	int i;
+	_irqL irqL;
 
 
 
@@ -1813,6 +1814,8 @@ static int rtw_wx_get_range(struct net_device *dev,
 	 *	range->min_r_time;	 Minimal retry lifetime
 	 *	range->max_r_time;	 Maximal retry lifetime  */
 
+	/* one generation of the channel set (drv_types.h, chset_lock) */
+	_enter_critical_bh(&rfctl->chset_lock, &irqL);
 	for (i = 0, val = 0; i < rfctl->max_chan_nums; i++) {
 
 		/* Include only legal frequencies for some countries */
@@ -1826,6 +1829,7 @@ static int rtw_wx_get_range(struct net_device *dev,
 		if (val == IW_MAX_FREQUENCIES)
 			break;
 	}
+	_exit_critical_bh(&rfctl->chset_lock, &irqL);
 
 	range->num_channels = val;
 	range->num_frequency = val;
@@ -2329,7 +2333,6 @@ static int rtw_wx_get_scan(struct net_device *dev, struct iw_request_info *a,
 	_list					*plist, *phead;
 	_adapter *padapter = (_adapter *)rtw_netdev_priv(dev);
 	struct rf_ctl_t *rfctl = adapter_to_rfctl(padapter);
-	RT_CHANNEL_INFO *chset = rfctl->channel_set;
 	struct	mlme_priv	*pmlmepriv = &(padapter->mlmepriv);
 	_queue				*queue	= &(pmlmepriv->scanned_queue);
 	struct	wlan_network	*pnetwork = NULL;
@@ -2413,12 +2416,12 @@ static int rtw_wx_get_scan(struct net_device *dev, struct iw_request_info *a,
 		ch = pnetwork->network.Configuration.DSConfig;
 
 		/* report network only if the current channel set contains the channel to which this network belongs */
-		if (rtw_chset_search_ch(chset, ch) >= 0
+		if (rtw_rfctl_chset_has_ch(rfctl, ch)
 			&& rtw_mlme_band_check(padapter, ch) == _TRUE
 			&& _TRUE == rtw_validate_ssid(&(pnetwork->network.Ssid))
 			&& (!IS_DFS_SLAVE_WITH_RD(rfctl)
 				|| rtw_odm_dfs_domain_unknown(rfctl_to_dvobj(rfctl))
-				|| !rtw_chset_is_ch_non_ocp(chset, ch))
+				|| !rtw_chset_is_ch_non_ocp(rfctl->channel_set, ch))
 		)
 			ev = translate_scan(padapter, a, pnetwork, ev, stop);
 

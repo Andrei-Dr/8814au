@@ -4025,48 +4025,58 @@ int proc_get_best_channel(struct seq_file *m, void *v)
 	_adapter *padapter = (_adapter *)rtw_netdev_priv(dev);
 	struct rf_ctl_t *rfctl = adapter_to_rfctl(padapter);
 	u32 i, best_channel_24G = 1, best_channel_5G = 36, index_24G = 0, index_5G = 0;
+	RT_CHANNEL_INFO *chset;
+	u8 num;
 
-	for (i = 0; i < rfctl->max_chan_nums && rfctl->channel_set[i].ChannelNum != 0; i++) {
-		if (rfctl->channel_set[i].ChannelNum == 1)
+	/* a copy: nothing prints under the lock of the set (drv_types.h, chset_lock) */
+	chset = rtw_malloc(sizeof(RT_CHANNEL_INFO) * MAX_CHANNEL_NUM);
+	if (!chset)
+		return -ENOMEM;
+	num = rtw_rfctl_chset_snapshot(rfctl, chset);
+
+	for (i = 0; i < num && chset[i].ChannelNum != 0; i++) {
+		if (chset[i].ChannelNum == 1)
 			index_24G = i;
-		if (rfctl->channel_set[i].ChannelNum == 36)
+		if (chset[i].ChannelNum == 36)
 			index_5G = i;
 	}
 
-	for (i = 0; i < rfctl->max_chan_nums && rfctl->channel_set[i].ChannelNum != 0; i++) {
+	for (i = 0; i < num && chset[i].ChannelNum != 0; i++) {
 		/* 2.4G */
-		if (rfctl->channel_set[i].ChannelNum == 6) {
-			if (rfctl->channel_set[i].rx_count < rfctl->channel_set[index_24G].rx_count) {
+		if (chset[i].ChannelNum == 6) {
+			if (chset[i].rx_count < chset[index_24G].rx_count) {
 				index_24G = i;
-				best_channel_24G = rfctl->channel_set[i].ChannelNum;
+				best_channel_24G = chset[i].ChannelNum;
 			}
 		}
 
 		/* 5G */
-		if (rfctl->channel_set[i].ChannelNum >= 36
-		    && rfctl->channel_set[i].ChannelNum < 140) {
+		if (chset[i].ChannelNum >= 36
+		    && chset[i].ChannelNum < 140) {
 			/* Find primary channel */
-			if (((rfctl->channel_set[i].ChannelNum - 36) % 8 == 0)
-			    && (rfctl->channel_set[i].rx_count < rfctl->channel_set[index_5G].rx_count)) {
+			if (((chset[i].ChannelNum - 36) % 8 == 0)
+			    && (chset[i].rx_count < chset[index_5G].rx_count)) {
 				index_5G = i;
-				best_channel_5G = rfctl->channel_set[i].ChannelNum;
+				best_channel_5G = chset[i].ChannelNum;
 			}
 		}
 
-		if (rfctl->channel_set[i].ChannelNum >= 149
-		    && rfctl->channel_set[i].ChannelNum < 165) {
+		if (chset[i].ChannelNum >= 149
+		    && chset[i].ChannelNum < 165) {
 			/* find primary channel */
-			if (((rfctl->channel_set[i].ChannelNum - 149) % 8 == 0)
-			    && (rfctl->channel_set[i].rx_count < rfctl->channel_set[index_5G].rx_count)) {
+			if (((chset[i].ChannelNum - 149) % 8 == 0)
+			    && (chset[i].rx_count < chset[index_5G].rx_count)) {
 				index_5G = i;
-				best_channel_5G = rfctl->channel_set[i].ChannelNum;
+				best_channel_5G = chset[i].ChannelNum;
 			}
 		}
 #if 1 /* debug */
 		RTW_PRINT_SEL(m, "The rx cnt of channel %3d = %d\n",
-			rfctl->channel_set[i].ChannelNum, rfctl->channel_set[i].rx_count);
+			chset[i].ChannelNum, chset[i].rx_count);
 #endif
 	}
+
+	rtw_mfree((u8 *)chset, sizeof(RT_CHANNEL_INFO) * MAX_CHANNEL_NUM);
 
 	RTW_PRINT_SEL(m, "best_channel_5G = %d\n", best_channel_5G);
 	RTW_PRINT_SEL(m, "best_channel_24G = %d\n", best_channel_24G);
@@ -4091,8 +4101,12 @@ ssize_t proc_set_best_channel(struct file *file, const char __user *buffer, size
 
 	if (rtw_proc_write_str(tmp, buffer, count)) {
 		int i;
+		_irqL irqL;
+
+		_enter_critical_bh(&rfctl->chset_lock, &irqL);
 		for (i = 0; i < rfctl->max_chan_nums && rfctl->channel_set[i].ChannelNum != 0; i++)
 			rfctl->channel_set[i].rx_count = 0;
+		_exit_critical_bh(&rfctl->chset_lock, &irqL);
 
 		RTW_INFO("set %s\n", "Clean Best Channel Count");
 	}

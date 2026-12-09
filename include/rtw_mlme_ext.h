@@ -436,8 +436,17 @@ void dump_chset(void *sel, RT_CHANNEL_INFO *ch_set);
 void dump_cur_chset(void *sel, struct rf_ctl_t *rfctl);
 
 int rtw_chset_search_ch(RT_CHANNEL_INFO *ch_set, const u32 ch);
+/* the channel set in force, for whoever can run outside the command thread (drv_types.h, chset_lock) */
+struct p2p_channels;
+struct rtw_chset_gen;
+bool rtw_rfctl_chset_has_ch(struct rf_ctl_t *rfctl, u32 ch);
+u8 rtw_rfctl_chset_is_chbw_valid(struct rf_ctl_t *rfctl, u8 ch, u8 bw, u8 offset);
+u8 rtw_rfctl_chset_snapshot(struct rf_ctl_t *rfctl, RT_CHANNEL_INFO *out);
+struct p2p_channels rtw_rfctl_chlist(struct rf_ctl_t *rfctl);
+struct rtw_chset_gen *rtw_rfctl_chset_build(_adapter *adapter, u8 chplan);
+void rtw_rfctl_chset_publish(struct rf_ctl_t *rfctl, struct rtw_chset_gen *gen);
 u8 rtw_chset_is_chbw_valid(RT_CHANNEL_INFO *ch_set, u8 ch, u8 bw, u8 offset);
-void rtw_chset_sync_chbw(RT_CHANNEL_INFO *ch_set, u8 *req_ch, u8 *req_bw, u8 *req_offset
+void rtw_rfctl_chset_sync_chbw(struct rf_ctl_t *rfctl, u8 *req_ch, u8 *req_bw, u8 *req_offset
 	, u8 *g_ch, u8 *g_bw, u8 *g_offset);
 
 bool rtw_mlme_band_check(_adapter *adapter, const u32 ch);

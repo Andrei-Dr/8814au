@@ -3462,7 +3462,6 @@ exit:
 static void _rtw_cfg80211_surveydone_event_callback(_adapter *padapter, struct cfg80211_scan_request *scan_req)
 {
 	struct rf_ctl_t *rfctl = adapter_to_rfctl(padapter);
-	RT_CHANNEL_INFO *chset = rfctl->channel_set;
 	_irqL	irqL;
 	_list					*plist, *phead;
 	struct	mlme_priv	*pmlmepriv = &(padapter->mlmepriv);
@@ -3499,12 +3498,12 @@ static void _rtw_cfg80211_surveydone_event_callback(_adapter *padapter, struct c
 		ch = pnetwork->network.Configuration.DSConfig;
 
 		/* report network only if the current channel set contains the channel to which this network belongs */
-		if (rtw_chset_search_ch(chset, ch) >= 0
+		if (rtw_rfctl_chset_has_ch(rfctl, ch)
 			&& rtw_mlme_band_check(padapter, ch) == _TRUE
 			&& _TRUE == rtw_validate_ssid(&(pnetwork->network.Ssid))
 			&& (!IS_DFS_SLAVE_WITH_RD(rfctl)
 				|| rtw_odm_dfs_domain_unknown(rfctl_to_dvobj(rfctl))
-				|| !rtw_chset_is_ch_non_ocp(chset, ch))
+				|| !rtw_chset_is_ch_non_ocp(rfctl->channel_set, ch))
 		) {
 			if (target_wps_scan)
 				rtw_cfg80211_clear_wps_sr_of_non_target_bss(padapter, pnetwork, &target_ssid);
@@ -4745,7 +4744,7 @@ static int cfg80211_rtw_join_ibss(struct wiphy *wiphy, struct net_device *ndev,
 
 	RTW_INFO("%s: center_freq = %d\n", __func__, pch->center_freq);
 	/* the wiphy's flags can still be those of the plan before (wifi_regd.c): the driver's channel set decides */
-	if (rtw_chset_search_ch(adapter_to_chset(padapter), rtw_freq2ch(pch->center_freq)) < 0) {
+	if (!rtw_rfctl_chset_has_ch(adapter_to_rfctl(padapter), rtw_freq2ch(pch->center_freq))) {
 		ret = -EINVAL;
 		goto cancel_ps_deny;
 	}
@@ -7334,7 +7333,7 @@ static int	cfg80211_rtw_set_channel(struct wiphy *wiphy
 		, FUNC_ADPT_ARG(padapter), chan_target, chan_width, chan_offset);
 
 	/* the wiphy's flags can still be those of the plan before (wifi_regd.c): the driver's channel set decides */
-	if (rtw_chset_search_ch(adapter_to_chset(padapter), chan_target) < 0)
+	if (!rtw_rfctl_chset_has_ch(adapter_to_rfctl(padapter), chan_target))
 		return -EINVAL;
 
 	rtw_set_chbw_cmd(padapter, chan_target, chan_width, chan_offset, RTW_CMDF_WAIT_ACK);
@@ -7455,7 +7454,7 @@ static int cfg80211_rtw_set_monitor_channel(struct wiphy *wiphy
 		, FUNC_ADPT_ARG(padapter), target_channal, target_width, target_offset);
 
 	/* the wiphy's flags can still be those of the plan before (wifi_regd.c): the driver's channel set decides */
-	if (rtw_chset_search_ch(adapter_to_chset(padapter), target_channal) < 0)
+	if (!rtw_rfctl_chset_has_ch(adapter_to_rfctl(padapter), target_channal))
 		return -EINVAL;
 
 	rtw_set_chbw_cmd(padapter, target_channal, target_width, target_offset, RTW_CMDF_WAIT_ACK);
@@ -8141,7 +8140,7 @@ static s32 cfg80211_rtw_remain_on_channel(struct wiphy *wiphy,
 		, FUNC_ADPT_ARG(padapter), wdev == wiphy_to_pd_wdev(wiphy) ? " PD" : ""
 		, remain_ch, duration, *cookie);
 
-	if (rtw_chset_search_ch(adapter_to_chset(padapter), remain_ch) < 0) {
+	if (!rtw_rfctl_chset_has_ch(adapter_to_rfctl(padapter), remain_ch)) {
 		RTW_WARN(FUNC_ADPT_FMT" invalid ch:%u\n", FUNC_ADPT_ARG(padapter), remain_ch);
 		err = -EFAULT;
 		goto exit;
@@ -8823,7 +8822,7 @@ static int cfg80211_rtw_mgmt_tx(struct wiphy *wiphy,
 	if (chan) {
 		tx_ch = (u8)ieee80211_frequency_to_channel(chan->center_freq);
 		/* the wiphy's flags can still be those of the plan before (wifi_regd.c): the driver's channel set decides */
-		if (rtw_chset_search_ch(adapter_to_chset(padapter), tx_ch) < 0) {
+		if (!rtw_rfctl_chset_has_ch(adapter_to_rfctl(padapter), tx_ch)) {
 			ret = -EINVAL;
 			goto exit;
 		}

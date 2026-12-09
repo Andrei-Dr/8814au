@@ -1415,7 +1415,7 @@ static void rtw_ap_check_scan(_adapter *padapter)
 
 		pnetwork = LIST_CONTAINOR(plist, struct wlan_network, list);
 
-		if (rtw_chset_search_ch(adapter_to_chset(padapter), pnetwork->network.Configuration.DSConfig) >= 0
+		if (rtw_rfctl_chset_has_ch(adapter_to_rfctl(padapter), pnetwork->network.Configuration.DSConfig)
 		    && rtw_mlme_band_check(padapter, pnetwork->network.Configuration.DSConfig) == _TRUE
 		    && _TRUE == rtw_validate_ssid(&(pnetwork->network.Ssid))) {
 			delta_time = (u32) rtw_get_passing_time_ms(pnetwork->last_scanned);
@@ -4518,10 +4518,10 @@ static u8 rtw_ap_update_chbw_by_ifbmp(struct dvobj_priv *dvobj, u8 ifbmp
 static u8 rtw_ap_ch_specific_chk(_adapter *adapter, u8 ch, u8 *bw, u8 *offset, const char *caller)
 {
 	struct dvobj_priv *dvobj = adapter_to_dvobj(adapter);
-	RT_CHANNEL_INFO *chset = adapter_to_chset(adapter);
+	struct rf_ctl_t *rfctl = adapter_to_rfctl(adapter);
 	u8 ret = _SUCCESS;
 
-	if (rtw_chset_search_ch(chset, ch) < 0) {
+	if (!rtw_rfctl_chset_has_ch(rfctl, ch)) {
 		RTW_WARN("%s ch:%u doesn't fit in chplan\n", caller, ch);
 		ret = _FAIL;
 		goto exit;
@@ -4535,7 +4535,7 @@ static u8 rtw_ap_ch_specific_chk(_adapter *adapter, u8 ch, u8 *bw, u8 *offset, c
 		goto exit;
 	}
 
-	while (!rtw_chset_is_chbw_valid(chset, ch, *bw, *offset)
+	while (!rtw_rfctl_chset_is_chbw_valid(rfctl, ch, *bw, *offset)
 		|| (rtw_odm_dfs_domain_unknown(dvobj) && rtw_is_dfs_chbw(ch, *bw, *offset))
 	) {
 		if (*bw > CHANNEL_WIDTH_20)
@@ -4622,7 +4622,6 @@ u8 rtw_ap_chbw_decision(_adapter *adapter, u8 ifbmp, u8 excl_ifbmp
 	, u8 *ch, u8 *bw, u8 *offset, u8 *chbw_allow)
 {
 	struct dvobj_priv *dvobj = adapter_to_dvobj(adapter);
-	RT_CHANNEL_INFO *chset = adapter_to_chset(adapter);
 	struct rf_ctl_t *rfctl = adapter_to_rfctl(adapter);
 	bool ch_avail = _FALSE;
 	u8 cur_ie_ch[CONFIG_IFACE_NUMBER] = {0};
@@ -4742,7 +4741,7 @@ u8 rtw_ap_chbw_decision(_adapter *adapter, u8 ifbmp, u8 excl_ifbmp
 			#endif
 
 			if (rtw_is_chbw_grouped(u_ch, u_bw, u_offset, dec_ch[i], dec_bw[i], dec_offset[i])) {
-				rtw_chset_sync_chbw(chset
+				rtw_rfctl_chset_sync_chbw(rfctl
 					, &dec_ch[i], &dec_bw[i], &dec_offset[i]
 					, &u_ch, &u_bw, &u_offset);
 				set_u_ch = _TRUE;
@@ -4814,7 +4813,7 @@ u8 rtw_ap_chbw_decision(_adapter *adapter, u8 ifbmp, u8 excl_ifbmp
 			}
 
 			/* follow */
-			rtw_chset_sync_chbw(chset
+			rtw_rfctl_chset_sync_chbw(rfctl
 				, &dec_ch[i], &dec_bw[i], &dec_offset[i]
 				, &u_ch, &u_bw, &u_offset);
 		}
@@ -4871,7 +4870,7 @@ u8 rtw_ap_chbw_decision(_adapter *adapter, u8 ifbmp, u8 excl_ifbmp
 				goto exit;
 			}
 			goto choose_chbw;
-		} else if (rtw_chset_is_chbw_non_ocp(chset, u_ch, u_bw, u_offset)) {
+		} else if (rtw_chset_is_chbw_non_ocp(rfctl->channel_set, u_ch, u_bw, u_offset)) {
 			RTW_WARN("%s DFS channel %u,%u under non ocp\n", __func__, u_ch, u_bw);
 			if (req_ch > 0 && req_bw > REQ_BW_NONE) {
 				/* change_chbw with specific channel and specific bw, goto update_bss_chbw directly */

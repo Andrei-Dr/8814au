@@ -2479,9 +2479,16 @@ sint validate_recv_frame(_adapter *adapter, union recv_frame *precv_frame)
 
 #ifdef CONFIG_FIND_BEST_CHANNEL
 	if (pmlmeext->sitesurvey_res.state == SCAN_PROCESS) {
-		int ch_set_idx = rtw_chset_search_ch(rfctl->channel_set, rtw_get_oper_ch(adapter));
+		u8 oper_ch = rtw_get_oper_ch(adapter);
+		int ch_set_idx;
+		_irqL irqL;
+
+		/* the search and the entry it finds are of one channel set only under its lock (drv_types.h) */
+		_enter_critical_bh(&rfctl->chset_lock, &irqL);
+		ch_set_idx = rtw_chset_search_ch(rfctl->channel_set, oper_ch);
 		if (ch_set_idx >= 0)
 			rfctl->channel_set[ch_set_idx].rx_count++;
+		_exit_critical_bh(&rfctl->chset_lock, &irqL);
 	}
 #endif
 

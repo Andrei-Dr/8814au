@@ -1272,7 +1272,7 @@ static u8 rtw_createbss_cmd(_adapter  *adapter, int flags, bool adhoc
 	u8 res = _SUCCESS;
 
 	if (req_ch > 0 && req_bw >= 0 && req_offset >= 0) {
-		if (!rtw_chset_is_chbw_valid(adapter_to_chset(adapter), req_ch, req_bw, req_offset)) {
+		if (!rtw_rfctl_chset_is_chbw_valid(adapter_to_rfctl(adapter), req_ch, req_bw, req_offset)) {
 			res = _FAIL;
 			goto exit;
 		}
@@ -4265,7 +4265,7 @@ void rtw_dfs_ch_switch_hdl(struct dvobj_priv *dvobj)
 
 	rtw_hal_macid_sleep_all_used(pri_adapter);
 
-	if (rtw_chset_search_ch(rfctl->channel_set, rfctl->csa_ch) >= 0
+	if (rtw_rfctl_chset_has_ch(rfctl, rfctl->csa_ch)
 		&& !rtw_chset_is_ch_non_ocp(rfctl->channel_set, rfctl->csa_ch)
 	) {
 		/* CSA channel available and valid */

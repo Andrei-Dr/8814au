@@ -930,7 +930,6 @@ u32	rtw_build_vht_cap_ie(_adapter *padapter, u8 *pbuf)
 u32 rtw_restructure_vht_ie(_adapter *padapter, u8 *in_ie, u8 *out_ie, uint in_len, uint *pout_len)
 {
 	struct rf_ctl_t *rfctl = adapter_to_rfctl(padapter);
-	RT_CHANNEL_INFO *chset = rfctl->channel_set;
 	u32	ielen;
 	u8 max_bw;
 	u8 oper_ch, oper_bw = CHANNEL_WIDTH_20, oper_offset = HAL_PRIME_CHNL_OFFSET_DONT_CARE;
@@ -992,10 +991,10 @@ u32 rtw_restructure_vht_ie(_adapter *padapter, u8 *in_ie, u8 *out_ie, uint in_le
 			oper_bw = rtw_min(oper_bw, max_bw);
 
 			/* try downgrage bw to fit in channel plan setting */
-			while (!rtw_chset_is_chbw_valid(chset, oper_ch, oper_bw, oper_offset)
+			while (!rtw_rfctl_chset_is_chbw_valid(rfctl, oper_ch, oper_bw, oper_offset)
 				|| (IS_DFS_SLAVE_WITH_RD(rfctl)
 					&& !rtw_odm_dfs_domain_unknown(rfctl_to_dvobj(rfctl))
-					&& rtw_chset_is_chbw_non_ocp(chset, oper_ch, oper_bw, oper_offset))
+					&& rtw_chset_is_chbw_non_ocp(rfctl->channel_set, oper_ch, oper_bw, oper_offset))
 			) {
 				oper_bw--;
 				if (oper_bw == CHANNEL_WIDTH_20) {
@@ -1006,9 +1005,9 @@ u32 rtw_restructure_vht_ie(_adapter *padapter, u8 *in_ie, u8 *out_ie, uint in_le
 		}
 	}
 
-	rtw_warn_on(!rtw_chset_is_chbw_valid(chset, oper_ch, oper_bw, oper_offset));
+	rtw_warn_on(!rtw_rfctl_chset_is_chbw_valid(rfctl, oper_ch, oper_bw, oper_offset));
 	if (IS_DFS_SLAVE_WITH_RD(rfctl) && !rtw_odm_dfs_domain_unknown(rfctl_to_dvobj(rfctl)))
-		rtw_warn_on(rtw_chset_is_chbw_non_ocp(chset, oper_ch, oper_bw, oper_offset));
+		rtw_warn_on(rtw_chset_is_chbw_non_ocp(rfctl->channel_set, oper_ch, oper_bw, oper_offset));
 
 	/* update VHT_OP_IE */
 	if (oper_bw < CHANNEL_WIDTH_80) {

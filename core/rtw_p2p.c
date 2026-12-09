@@ -2539,7 +2539,10 @@ u8 rtw_p2p_ch_inclusion(_adapter *adapter, u8 *peer_ch_list, u8 peer_ch_num, u8 
 	struct rf_ctl_t *rfctl = adapter_to_rfctl(adapter);
 	int	i = 0, j = 0, temp = 0;
 	u8 ch_no = 0;
+	_irqL irqL;
 
+	/* the peer's list against one generation of the channel set (drv_types.h, chset_lock) */
+	_enter_critical_bh(&rfctl->chset_lock, &irqL);
 	for (i = 0; i < peer_ch_num; i++) {
 		for (j = temp; j < rfctl->max_chan_nums; j++) {
 			if (*(peer_ch_list + i) == rfctl->channel_set[j].ChannelNum) {
@@ -2549,6 +2552,7 @@ u8 rtw_p2p_ch_inclusion(_adapter *adapter, u8 *peer_ch_list, u8 peer_ch_num, u8 
 			}
 		}
 	}
+	_exit_critical_bh(&rfctl->chset_lock, &irqL);
 
 	return ch_no;
 }

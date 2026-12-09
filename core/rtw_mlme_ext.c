@@ -275,6 +275,8 @@ void rtw_rfctl_init(_adapter *adapter)
 {
 	struct rf_ctl_t *rfctl = adapter_to_rfctl(adapter);
 
+	/* before anything is registered: nobody reads the set yet */
+	_rtw_spinlock_init(&rfctl->chset_lock);
 	rfctl->max_chan_nums = init_channel_set(adapter, rfctl->ChannelPlan, rfctl->channel_set);
 	init_channel_list(adapter, rfctl->channel_set, &rfctl->channel_list);
 
@@ -309,6 +311,7 @@ void rtw_rfctl_deinit(_adapter *adapter)
 	rtw_regd_flags_stop(rfctl);
 #endif
 	_rtw_mutex_free(&rfctl->offch_mutex);
+	_rtw_spinlock_free(&rfctl->chset_lock);
 
 #if CONFIG_TXPWR_LIMIT
 	rtw_regd_exc_list_free(rfctl);
@@ -654,23 +657,31 @@ bool rtw_choose_shortest_waiting_ch(struct rf_ctl_t *rfctl, u8 sel_ch, u8 max_bw
 	u8 ch_c = 0, bw_c = 0, offset_c = 0;
 	int i;
 	u32 min_waiting_ms = 0;
+	RT_CHANNEL_INFO *chset;
+	u8 chset_num;
 
 	if (!dec_ch || !dec_bw || !dec_offset) {
 		rtw_warn_on(1);
 		return _FALSE;
 	}
 
+	/* one generation of the channel set for the whole choice, read outside its lock (drv_types.h) */
+	chset = rtw_malloc(sizeof(RT_CHANNEL_INFO) * MAX_CHANNEL_NUM);
+	if (!chset)
+		return _FALSE;
+	chset_num = rtw_rfctl_chset_snapshot(rfctl, chset);
+
 	/* full search and narrow bw judegement first to avoid potetial judegement timing issue */
 	for (bw = CHANNEL_WIDTH_20; bw <= max_bw; bw++) {
 		if (!hal_is_bw_support(dvobj_get_primary_adapter(dvobj), bw))
 			continue;
 
-		for (i = 0; i < rfctl->max_chan_nums; i++) {
+		for (i = 0; i < chset_num; i++) {
 			u32 non_ocp_ms = 0;
 			u32 cac_ms = 0;
 			u32 waiting_ms = 0;
 
-			ch = rfctl->channel_set[i].ChannelNum;
+			ch = chset[i].ChannelNum;
 			if (sel_ch > 0 && ch != sel_ch)
 				continue;
 
@@ -694,7 +705,7 @@ bool rtw_choose_shortest_waiting_ch(struct rf_ctl_t *rfctl, u8 sel_ch, u8 max_bw
 			if (!rtw_get_offset_by_chbw(ch, bw, &offset))
 				continue;
 
-			if (!rtw_chset_is_chbw_valid(rfctl->channel_set, ch, bw, offset))
+			if (!rtw_chset_is_chbw_valid(chset, ch, bw, offset))
 				continue;
 
 			if ((d_flags & RTW_CHF_NON_OCP) && rtw_chset_is_chbw_non_ocp(rfctl->channel_set, ch, bw, offset))
@@ -736,6 +747,8 @@ bool rtw_choose_shortest_waiting_ch(struct rf_ctl_t *rfctl, u8 sel_ch, u8 max_bw
 			}
 		}
 	}
+
+	rtw_mfree((u8 *)chset, sizeof(RT_CHANNEL_INFO) * MAX_CHANNEL_NUM);
 
 	if (ch_c != 0) {
 		RTW_INFO("%s: d_flags:0x%02x cur_ch:%u sb_prefer:%u%s %u,%u,%u waiting_ms:%u\n"
@@ -791,6 +804,7 @@ void dump_cur_chset(void *sel, struct rf_ctl_t *rfctl)
 {
 	struct dvobj_priv *dvobj = rfctl_to_dvobj(rfctl);
 	struct registry_priv *regsty = dvobj_to_regsty(dvobj);
+	RT_CHANNEL_INFO *chset;
 	int i;
 
 	if (rfctl->country_ent)
@@ -820,7 +834,13 @@ void dump_cur_chset(void *sel, struct rf_ctl_t *rfctl)
 		_RTW_PRINT_SEL(sel, "\n");
 	}
 
-	dump_chset(sel, rfctl->channel_set);
+	/* a copy: nothing prints under the lock of the set (drv_types.h) */
+	chset = rtw_malloc(sizeof(RT_CHANNEL_INFO) * MAX_CHANNEL_NUM);
+	if (chset) {
+		rtw_rfctl_chset_snapshot(rfctl, chset);
+		dump_chset(sel, chset);
+		rtw_mfree((u8 *)chset, sizeof(RT_CHANNEL_INFO) * MAX_CHANNEL_NUM);
+	}
 }
 
 /*
@@ -881,9 +901,130 @@ exit:
 	return valid;
 }
 
+/*
+ * The channel set in force, for whoever can run outside the command thread
+ * (drv_types.h, chset_lock). Each call answers from one generation of the
+ * set, and what it returns is true of that generation. None hands out an
+ * index into the set: it would outlive the lock.
+ */
+bool rtw_rfctl_chset_has_ch(struct rf_ctl_t *rfctl, u32 ch)
+{
+	_irqL irqL;
+	bool has;
+
+	_enter_critical_bh(&rfctl->chset_lock, &irqL);
+	has = rtw_chset_search_ch(rfctl->channel_set, ch) >= 0;
+	_exit_critical_bh(&rfctl->chset_lock, &irqL);
+
+	return has;
+}
+
+u8 rtw_rfctl_chset_is_chbw_valid(struct rf_ctl_t *rfctl, u8 ch, u8 bw, u8 offset)
+{
+	_irqL irqL;
+	u8 valid;
+
+	_enter_critical_bh(&rfctl->chset_lock, &irqL);
+	valid = rtw_chset_is_chbw_valid(rfctl->channel_set, ch, bw, offset);
+	_exit_critical_bh(&rfctl->chset_lock, &irqL);
+
+	return valid;
+}
+
+/* a copy of the set for a reader that walks it, prints it or sleeps: @out has room for MAX_CHANNEL_NUM entries */
+u8 rtw_rfctl_chset_snapshot(struct rf_ctl_t *rfctl, RT_CHANNEL_INFO *out)
+{
+	_irqL irqL;
+	u8 num;
+
+	_enter_critical_bh(&rfctl->chset_lock, &irqL);
+	_rtw_memcpy(out, rfctl->channel_set, sizeof(rfctl->channel_set));
+	num = rfctl->max_chan_nums;
+	_exit_critical_bh(&rfctl->chset_lock, &irqL);
+
+	return num;
+}
+
+/* the P2P channel list of the set in force: one generation for a whole frame */
+struct p2p_channels rtw_rfctl_chlist(struct rf_ctl_t *rfctl)
+{
+	struct p2p_channels list;
+	_irqL irqL;
+
+	_enter_critical_bh(&rfctl->chset_lock, &irqL);
+	list = rfctl->channel_list;
+	_exit_critical_bh(&rfctl->chset_lock, &irqL);
+
+	return list;
+}
+
+#ifdef CONFIG_DFS
+/*
+ * The content of a Supported Channels element from the set in force, into
+ * @sup_ch behind the two bytes of the 2.4 GHz band; returns its length.
+ */
+static u8 rtw_rfctl_sup_ch(struct rf_ctl_t *rfctl, u8 *sup_ch)
+{
+	u8 sup_ch_idx = 0, idx_5g = 2;
+	_irqL irqL;
+
+	_enter_critical_bh(&rfctl->chset_lock, &irqL);
+	while (sup_ch_idx < rfctl->max_chan_nums && rfctl->channel_set[sup_ch_idx].ChannelNum != 0) {
+		if (rfctl->channel_set[sup_ch_idx].ChannelNum <= 14) {
+			/* TODO: fix 2.4G supported channel when channel doesn't start from 1 and continuous */
+			sup_ch[0] = 1;	/* First channel number */
+			sup_ch[1] = rfctl->channel_set[sup_ch_idx].ChannelNum;	/* Number of channel */
+		} else {
+			sup_ch[idx_5g++] = rfctl->channel_set[sup_ch_idx].ChannelNum;
+			sup_ch[idx_5g++] = 1;
+		}
+		sup_ch_idx++;
+	}
+	_exit_critical_bh(&rfctl->chset_lock, &irqL);
+
+	return idx_5g;
+}
+#endif
+
+/*
+ * The next generation of the channel set (drv_types.h, chset_lock): built
+ * aside from the plan, where it can take its time, then copied in.
+ */
+struct rtw_chset_gen {
+	RT_CHANNEL_INFO set[MAX_CHANNEL_NUM];
+	struct p2p_channels list;
+	u8 num;
+};
+
+struct rtw_chset_gen *rtw_rfctl_chset_build(_adapter *adapter, u8 chplan)
+{
+	struct rtw_chset_gen *gen = (struct rtw_chset_gen *)rtw_zmalloc(sizeof(*gen));
+
+	if (gen) {
+		gen->num = init_channel_set(adapter, chplan, gen->set);
+		init_channel_list(adapter, gen->set, &gen->list);
+	}
+
+	return gen;
+}
+
+/* the set, its count and the P2P list change as one; frees @gen */
+void rtw_rfctl_chset_publish(struct rf_ctl_t *rfctl, struct rtw_chset_gen *gen)
+{
+	_irqL irqL;
+
+	_enter_critical_bh(&rfctl->chset_lock, &irqL);
+	_rtw_memcpy(rfctl->channel_set, gen->set, sizeof(rfctl->channel_set));
+	rfctl->max_chan_nums = gen->num;
+	rfctl->channel_list = gen->list;
+	_exit_critical_bh(&rfctl->chset_lock, &irqL);
+
+	rtw_mfree((u8 *)gen, sizeof(*gen));
+}
+
 /**
- * rtw_chset_sync_chbw - obey g_ch, adjust g_bw, g_offset, bw, offset to fit in channel plan
- * @ch_set: channel plan to check
+ * rtw_rfctl_chset_sync_chbw - obey g_ch, adjust g_bw, g_offset, bw, offset to fit in channel plan
+ * @rfctl: its channel set in force is the plan to check, one generation per check
  * @req_ch: pointer of the request ch, may be modified further
  * @req_bw: pointer of the request bw, may be modified further
  * @req_offset: pointer of the request offset, may be modified further
@@ -891,7 +1032,7 @@ exit:
  * @g_bw: pointer of the ongoing group bw, may be modified further
  * @g_offset: pointer of the ongoing group offset, may be modified further
  */
-void rtw_chset_sync_chbw(RT_CHANNEL_INFO *ch_set, u8 *req_ch, u8 *req_bw, u8 *req_offset
+void rtw_rfctl_chset_sync_chbw(struct rf_ctl_t *rfctl, u8 *req_ch, u8 *req_bw, u8 *req_offset
 	, u8 *g_ch, u8 *g_bw, u8 *g_offset)
 {
 	u8 r_ch, r_bw, r_offset;
@@ -908,7 +1049,7 @@ void rtw_chset_sync_chbw(RT_CHANNEL_INFO *ch_set, u8 *req_ch, u8 *req_bw, u8 *re
 
 		rtw_sync_chbw(&r_ch, &r_bw, &r_offset, &u_ch, &u_bw, &u_offset);
 
-		if (rtw_chset_is_chbw_valid(ch_set, r_ch, r_bw, r_offset))
+		if (rtw_rfctl_chset_is_chbw_valid(rfctl, r_ch, r_bw, r_offset))
 			break;
 		if (cur_bw == CHANNEL_WIDTH_20) {
 			rtw_warn_on(1);
@@ -3875,7 +4016,8 @@ int get_reg_classes_full_count(struct p2p_channels *channel_list)
 
 void issue_p2p_GO_request(_adapter *padapter, u8 *raddr)
 {
-	struct p2p_channels *ch_list = &(adapter_to_rfctl(padapter)->channel_list);
+	/* one generation of the list for the whole frame (drv_types.h, chset_lock) */
+	struct p2p_channels ch_list_now = rtw_rfctl_chlist(adapter_to_rfctl(padapter)), *ch_list = &ch_list_now;
 	unsigned char category = RTW_WLAN_CATEGORY_PUBLIC;
 	u8			action = P2P_PUB_ACTION_ACTION;
 	u32			p2poui = cpu_to_be32(P2POUI);
@@ -4271,7 +4413,8 @@ void issue_p2p_GO_request(_adapter *padapter, u8 *raddr)
 
 void issue_p2p_GO_response(_adapter *padapter, u8 *raddr, u8 *frame_body, uint len, u8 result)
 {
-	struct p2p_channels *ch_list = &(adapter_to_rfctl(padapter)->channel_list);
+	/* one generation of the list for the whole frame (drv_types.h, chset_lock) */
+	struct p2p_channels ch_list_now = rtw_rfctl_chlist(adapter_to_rfctl(padapter)), *ch_list = &ch_list_now;
 	unsigned char category = RTW_WLAN_CATEGORY_PUBLIC;
 	u8			action = P2P_PUB_ACTION_ACTION;
 	u32			p2poui = cpu_to_be32(P2POUI);
@@ -4922,7 +5065,8 @@ void issue_p2p_GO_confirm(_adapter *padapter, u8 *raddr, u8 result)
 
 void issue_p2p_invitation_request(_adapter *padapter, u8 *raddr)
 {
-	struct p2p_channels *ch_list = &(adapter_to_rfctl(padapter)->channel_list);
+	/* one generation of the list for the whole frame (drv_types.h, chset_lock) */
+	struct p2p_channels ch_list_now = rtw_rfctl_chlist(adapter_to_rfctl(padapter)), *ch_list = &ch_list_now;
 	unsigned char category = RTW_WLAN_CATEGORY_PUBLIC;
 	u8			action = P2P_PUB_ACTION_ACTION;
 	u32			p2poui = cpu_to_be32(P2POUI);
@@ -5220,7 +5364,8 @@ void issue_p2p_invitation_request(_adapter *padapter, u8 *raddr)
 
 void issue_p2p_invitation_response(_adapter *padapter, u8 *raddr, u8 dialogToken, u8 status_code)
 {
-	struct p2p_channels *ch_list = &(adapter_to_rfctl(padapter)->channel_list);
+	/* one generation of the list for the whole frame (drv_types.h, chset_lock) */
+	struct p2p_channels ch_list_now = rtw_rfctl_chlist(adapter_to_rfctl(padapter)), *ch_list = &ch_list_now;
 	unsigned char category = RTW_WLAN_CATEGORY_PUBLIC;
 	u8			action = P2P_PUB_ACTION_ACTION;
 	u32			p2poui = cpu_to_be32(P2POUI);
@@ -6468,7 +6613,7 @@ unsigned int on_action_public_p2p(union recv_frame *precv_frame)
 									u8 operatingch_info[5] = { 0x00 };
 									if (rtw_get_p2p_attr_content_from_attrs(merged_p2pie + 6, merged_p2p_ielen - 4, P2P_ATTR_OPERATING_CH, operatingch_info,
 										&attr_contentlen)) {
-										if (rtw_chset_search_ch(adapter_to_chset(padapter), (u32)operatingch_info[4]) >= 0) {
+										if (rtw_rfctl_chset_has_ch(adapter_to_rfctl(padapter), (u32)operatingch_info[4])) {
 											/*	The operating channel is acceptable for this device. */
 											pwdinfo->rx_invitereq_info.operation_ch[0] = operatingch_info[4];
 #ifdef CONFIG_P2P_OP_CHK_SOCIAL_CH
@@ -9140,7 +9285,7 @@ void _issue_assocreq(_adapter *padapter, u8 is_reassoc)
 
 	/* Dot H */
 	u8 pow_cap_ele[2] = { 0x00 };
-	u8 sup_ch[30 * 2] = {0x00 }, sup_ch_idx = 0, idx_5g = 2;	/* For supported channel */
+	u8 sup_ch[30 * 2] = {0x00 }, idx_5g;	/* For supported channel */
 #endif /* CONFIG_DFS */
 
 	if (rtw_rfctl_is_tx_blocked_by_ch_waiting(adapter_to_rfctl(padapter)))
@@ -9214,17 +9359,7 @@ void _issue_assocreq(_adapter *padapter, u8 is_reassoc)
 		pframe = rtw_set_ie(pframe, EID_PowerCap, 2, pow_cap_ele, &(pattrib->pktlen));
 
 		/* supported channels */
-		while (sup_ch_idx < rfctl->max_chan_nums && rfctl->channel_set[sup_ch_idx].ChannelNum != 0) {
-			if (rfctl->channel_set[sup_ch_idx].ChannelNum <= 14) {
-				/* TODO: fix 2.4G supported channel when channel doesn't start from 1 and continuous */
-				sup_ch[0] = 1;	/* First channel number */
-				sup_ch[1] = rfctl->channel_set[sup_ch_idx].ChannelNum;	/* Number of channel */
-			} else {
-				sup_ch[idx_5g++] = rfctl->channel_set[sup_ch_idx].ChannelNum;
-				sup_ch[idx_5g++] = 1;
-			}
-			sup_ch_idx++;
-		}
+		idx_5g = rtw_rfctl_sup_ch(rfctl, sup_ch);
 		pframe = rtw_set_ie(pframe, EID_SupportedChannels, idx_5g, sup_ch, &(pattrib->pktlen));
 	}
 #endif /* CONFIG_DFS */
@@ -11949,7 +12084,7 @@ void report_survey_event(_adapter *padapter, union recv_frame *precv_frame)
 	struct cmd_priv *pcmdpriv;
 	/* u8 *pframe = precv_frame->u.hdr.rx_data; */
 	/* uint len = precv_frame->u.hdr.len; */
-	RT_CHANNEL_INFO *chset;
+	struct rf_ctl_t *rfctl;
 	int ch_set_idx = -1;
 
 	if (!padapter)
@@ -11957,7 +12092,7 @@ void report_survey_event(_adapter *padapter, union recv_frame *precv_frame)
 
 	pmlmeext = &padapter->mlmeextpriv;
 	pcmdpriv = &padapter->cmdpriv;
-	chset = adapter_to_chset(padapter);
+	rfctl = adapter_to_rfctl(padapter);
 
 	pcmd_obj = (struct cmd_obj *)rtw_zmalloc(sizeof(struct cmd_obj));
 	if (pcmd_obj == NULL)
@@ -11996,20 +12131,32 @@ void report_survey_event(_adapter *padapter, union recv_frame *precv_frame)
 	process_80211d(padapter, &psurvey_evt->bss);
 #endif
 
-	ch_set_idx = rtw_chset_search_ch(chset, psurvey_evt->bss.Configuration.DSConfig);
-	if (ch_set_idx >= 0) {
-		if (psurvey_evt->bss.InfrastructureMode == Ndis802_11Infrastructure) {
-			if (chset[ch_set_idx].ScanType == SCAN_PASSIVE
-				&& !rtw_is_dfs_ch(psurvey_evt->bss.Configuration.DSConfig)
-			) {
-				RTW_INFO("%s: change ch:%d to active\n", __func__, psurvey_evt->bss.Configuration.DSConfig);
-				chset[ch_set_idx].ScanType = SCAN_ACTIVE;
+	if (psurvey_evt->bss.InfrastructureMode == Ndis802_11Infrastructure) {
+		u32 bss_ch = psurvey_evt->bss.Configuration.DSConfig;
+		bool dfs_ch = rtw_is_dfs_ch(bss_ch) ? _TRUE : _FALSE;
+		#ifdef CONFIG_DFS
+		bool hidden = hidden_ssid_ap(&psurvey_evt->bss) ? _TRUE : _FALSE;
+		#endif
+		bool to_active = _FALSE;
+		_irqL irqL;
+
+		/* the search and the entry it finds are of one channel set only under its lock (drv_types.h) */
+		_enter_critical_bh(&rfctl->chset_lock, &irqL);
+		ch_set_idx = rtw_chset_search_ch(rfctl->channel_set, bss_ch);
+		if (ch_set_idx >= 0) {
+			if (rfctl->channel_set[ch_set_idx].ScanType == SCAN_PASSIVE && !dfs_ch) {
+				rfctl->channel_set[ch_set_idx].ScanType = SCAN_ACTIVE;
+				to_active = _TRUE;
 			}
 			#ifdef CONFIG_DFS
-			if (hidden_ssid_ap(&psurvey_evt->bss))
-				chset[ch_set_idx].hidden_bss_cnt++;
+			if (hidden)
+				rfctl->channel_set[ch_set_idx].hidden_bss_cnt++;
 			#endif
 		}
+		_exit_critical_bh(&rfctl->chset_lock, &irqL);
+
+		if (to_active)
+			RTW_INFO("%s: change ch:%d to active\n", __func__, bss_ch);
 	}
 
 	rtw_enqueue_cmd(pcmdpriv, pcmd_obj);
@@ -16820,7 +16967,7 @@ void rtw_join_done_chk_ch(_adapter *adapter, int join_res)
 						rtw_mesh_adjust_chbw(mlmeext->cur_channel, &mlmeext->cur_bwmode, &mlmeext->cur_ch_offset);
 					#endif
 
-					rtw_chset_sync_chbw(adapter_to_chset(adapter)
+					rtw_rfctl_chset_sync_chbw(adapter_to_rfctl(adapter)
 						, &mlmeext->cur_channel, &mlmeext->cur_bwmode, &mlmeext->cur_ch_offset
 						, &u_ch, &u_bw, &u_offset);
 
@@ -17137,6 +17284,7 @@ u8 set_chplan_hdl(_adapter *padapter, unsigned char *pbuf)
 {
 	struct SetChannelPlan_param *setChannelPlan_param;
 	struct rf_ctl_t *rfctl = adapter_to_rfctl(padapter);
+	struct rtw_chset_gen *gen;
 
 	if (!pbuf)
 		return H2C_PARAMETERS_ERROR;
@@ -17146,11 +17294,15 @@ u8 set_chplan_hdl(_adapter *padapter, unsigned char *pbuf)
 	if (!rtw_is_channel_plan_valid(setChannelPlan_param->channel_plan))
 		return H2C_PARAMETERS_ERROR;
 
+	/* the next channel set is built aside, then copied in under its lock (drv_types.h) */
+	gen = rtw_rfctl_chset_build(padapter, setChannelPlan_param->channel_plan);
+	if (!gen)
+		return H2C_CMD_FAIL;
+
 	rfctl->country_ent = setChannelPlan_param->country_ent;
 	rfctl->ChannelPlan = setChannelPlan_param->channel_plan;
 
-	rfctl->max_chan_nums = init_channel_set(padapter, rfctl->ChannelPlan, rfctl->channel_set);
-	init_channel_list(padapter, rfctl->channel_set, &rfctl->channel_list);
+	rtw_rfctl_chset_publish(rfctl, gen);
 #if CONFIG_TXPWR_LIMIT
 	rtw_txpwr_init_regd(rfctl);
 #endif

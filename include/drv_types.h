@@ -922,6 +922,26 @@ struct macid_ctl_t {
 struct rf_ctl_t {
 	const struct country_chplan *country_ent;
 	u8 ChannelPlan;
+	/*
+	 * The channel set of the plan in force, its count and the P2P channel
+	 * list made from it are one generation. A change of the plan builds
+	 * the next one aside and copies it in under chset_lock
+	 * (rtw_rfctl_chset_publish()): nobody sees a set that is half the old
+	 * plan and half the new one.
+	 *
+	 * Whoever can run outside the command thread reads them, and writes
+	 * an entry's counters, under chset_lock for as long as it uses what it
+	 * found: a search and the entry it returned are of one generation only
+	 * inside the lock (the rtw_rfctl_chset_*() calls of rtw_mlme_ext.c do
+	 * that; none hands out an index). The steps of a scan, which only the
+	 * command thread runs, read without it: that thread is the one that
+	 * changes the plan. Nothing sleeps, allocates or prints while it holds
+	 * the lock, and no other lock is taken inside it.
+	 *
+	 * tools/chplan-change-test holds every function that names these
+	 * fields to its class.
+	 */
+	_lock chset_lock;
 	u8 max_chan_nums;
 	RT_CHANNEL_INFO channel_set[MAX_CHANNEL_NUM];
 	struct p2p_channels channel_list;

@@ -309,8 +309,7 @@ void rtw_regd_apply_flags(struct wiphy *wiphy)
 	u32 flags;
 	u8 num;
 
-	num = rfctl->max_chan_nums;
-	_rtw_memcpy(set, rfctl->channel_set, sizeof(rfctl->regd_set));
+	num = rtw_rfctl_chset_snapshot(rfctl, set);
 
 	for (i = 0; i < NUM_NL80211_BANDS; i++) {
 		sband = wiphy->bands[i];
