@@ -39,10 +39,11 @@ class ApiId(unittest.TestCase):
             f[path[0]][path[1]][path[2]][path[3]] = edit
             self.assertNotEqual(api_id.compute(f, '1.0'), api_id.compute(FACTS, '1.0'), path)
 
-    def test_the_module_name_moves_the_id(self):
+    def test_the_module_name_does_not_move_the_id(self):
+        # the name says where the module is found, not what it offers: the id (and the module sha) stay
         f = copy.deepcopy(FACTS)
         f['api/params.json']['module']['name'] = '8814au_x'
-        self.assertNotEqual(api_id.compute(f, '1.0'), api_id.compute(FACTS, '1.0'))
+        self.assertEqual(api_id.compute(f, '1.0'), api_id.compute(FACTS, '1.0'))
 
     def test_version_from_the_lock(self):
         self.assertEqual(api_id.version({'api': '1.2'}), '1.2')

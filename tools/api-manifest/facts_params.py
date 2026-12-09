@@ -310,5 +310,7 @@ STRUCTURAL = ('name', 'type', 'perm', 'array', 'file', 'guard', 'default', 'buil
 
 
 def structural(facts):
-    """The part of params.json the API id hashes: everything but the doc text."""
-    return {'module': facts['module'], 'params': [{k: p[k] for k in STRUCTURAL} for p in facts['params']]}
+    """The part of params.json the API id hashes: everything but the doc text and the module's name. The name is
+    where the SDK finds the module, not part of its surface: a build renamed by its Makefile keeps its id, and so
+    the module sha the landing gates key on."""
+    return [{k: p[k] for k in STRUCTURAL} for p in facts['params']]
