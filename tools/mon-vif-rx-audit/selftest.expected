@@ -1,13 +1,22 @@
-no RCU around the delivery	recv_linux.c: rtw_mon_vif_rx() must follow pmon_ndev once, under RCU, deliver only to a running netdev, and free a clone it kept
+no RCU around the delivery	recv_linux.c: rtw_mon_vif_rx() must follow pmon_ndev once, under RCU, deliver only to a running netdev, and free a frame it kept, the driver's skb as the driver's
 the netdev read without the accessor	pmon_ndev is used without an RCU accessor in 1 place(s)
-the netdev read twice	recv_linux.c: rtw_mon_vif_rx() must follow pmon_ndev once, under RCU, deliver only to a running netdev, and free a clone it kept
-delivered to a netdev that is down	recv_linux.c: rtw_mon_vif_rx() must follow pmon_ndev once, under RCU, deliver only to a running netdev, and free a clone it kept
-RCU left before the delivery	recv_linux.c: rtw_mon_vif_rx() must follow pmon_ndev once, under RCU, deliver only to a running netdev, and free a clone it kept
-a clone that was not delivered is not freed	recv_linux.c: rtw_mon_vif_rx() must follow pmon_ndev once, under RCU, deliver only to a running netdev, and free a clone it kept
-the clone taken after the skb was handed over	recv_linux.c: rtw_recv_monitor() must clone (GFP_ATOMIC, no RCU section) before it hands the skb to the stack, and hand the clone to the vif after it
-the clone handed to the vif before the interface gets its frame	recv_linux.c: rtw_recv_monitor() must clone (GFP_ATOMIC, no RCU section) before it hands the skb to the stack, and hand the clone to the vif after it
-the clone allocated by the guess of the context	recv_linux.c: rtw_recv_monitor() must clone (GFP_ATOMIC, no RCU section) before it hands the skb to the stack, and hand the clone to the vif after it
-the clone taken inside an RCU section	recv_linux.c: rtw_recv_monitor() must clone (GFP_ATOMIC, no RCU section) before it hands the skb to the stack, and hand the clone to the vif after it
+the netdev read twice	recv_linux.c: rtw_mon_vif_rx() must follow pmon_ndev once, under RCU, deliver only to a running netdev, and free a frame it kept, the driver's skb as the driver's
+delivered to a netdev that is down	recv_linux.c: rtw_mon_vif_rx() must follow pmon_ndev once, under RCU, deliver only to a running netdev, and free a frame it kept, the driver's skb as the driver's
+RCU left before the delivery	recv_linux.c: rtw_mon_vif_rx() must follow pmon_ndev once, under RCU, deliver only to a running netdev, and free a frame it kept, the driver's skb as the driver's
+a frame that was not delivered is not freed	recv_linux.c: rtw_mon_vif_rx() must follow pmon_ndev once, under RCU, deliver only to a running netdev, and free a frame it kept, the driver's skb as the driver's
+the driver's skb that was not delivered is freed behind the driver's statistics	recv_linux.c: rtw_mon_vif_rx() must follow pmon_ndev once, under RCU, deliver only to a running netdev, and free a frame it kept, the driver's skb as the driver's
+the driver's skb is handed to the vif behind the driver's statistics	recv_linux.c: rtw_mon_vif_rx() must follow pmon_ndev once, under RCU, deliver only to a running netdev, and free a frame it kept, the driver's skb as the driver's
+a vif's clone is handed over as the driver's skb	recv_linux.c: rtw_recv_monitor() must allocate nothing, hand the vif its frame after the interface got the skb, and the skb itself where the vif alone takes the frame
+the vif's frame is handed to the vif before the interface gets its frame	recv_linux.c: rtw_recv_monitor() must allocate nothing, hand the vif its frame after the interface got the skb, and the skb itself where the vif alone takes the frame
+the delivery takes a clone of its own	recv_linux.c: rtw_recv_monitor() must allocate nothing, hand the vif its frame after the interface got the skb, and the skb itself where the vif alone takes the frame
+the vif alone gets a clone of the skb	recv_linux.c: rtw_recv_monitor() must allocate nothing, hand the vif its frame after the interface got the skb, and the skb itself where the vif alone takes the frame
+the vif's copy allocated by the guess of the context	rtw_recv.c: fill_radiotap_hdr() must take the vif's frame (one copy or one clone, GFP_ATOMIC, no RCU section) and allocate nothing else
+the vif's clone allocated by the guess of the context	rtw_recv.c: fill_radiotap_hdr() must take the vif's frame (one copy or one clone, GFP_ATOMIC, no RCU section) and allocate nothing else
+the clone without a radiotap header allocated by the guess of the context	rtw_recv.c: recv_frame_monitor() must take the vif's frame (the radiotap header's, or one clone without it, GFP_ATOMIC, no RCU section) before rtw_recv_monitor() hands the skb over, and allocate nothing else
+the vif's clone taken inside an RCU section	rtw_recv.c: fill_radiotap_hdr() must take the vif's frame (one copy or one clone, GFP_ATOMIC, no RCU section) and allocate nothing else
+the radiotap header allocates a second frame	rtw_recv.c: fill_radiotap_hdr() must take the vif's frame (one copy or one clone, GFP_ATOMIC, no RCU section) and allocate nothing else
+the clone without a radiotap header taken after the skb was handed over	rtw_recv.c: recv_frame_monitor() must take the vif's frame (the radiotap header's, or one clone without it, GFP_ATOMIC, no RCU section) before rtw_recv_monitor() hands the skb over, and allocate nothing else
+recv_frame_monitor() allocates a second vif frame	rtw_recv.c: recv_frame_monitor() must take the vif's frame (the radiotap header's, or one clone without it, GFP_ATOMIC, no RCU section) before rtw_recv_monitor() hands the skb over, and allocate nothing else
 vif deleted: unregistered before pmon_ndev is cleared	ioctl_cfg80211.c: both teardown paths must clear pmon_ndev before each unregister of the vif (bad 3 4 2)
 wiphy freed: unregistered before pmon_ndev is cleared	ioctl_cfg80211.c: both teardown paths must clear pmon_ndev before each unregister of the vif (bad 3 4 2)
 wiphy freed: the vif read, cleared and unregistered without RTNL	ioctl_cfg80211.c: rtw_wdev_unregister() must read, clear and unregister the vif under RTNL (taken here, or held by this thread), and take rtnl_holder_has_wiphy only as the thread that holds RTNL
@@ -74,3 +83,4 @@ the vif is told on every change of the mode	rtw_ioctl_set.c: rtw_set_802_11_infr
 the vif is told under the mlme lock	rtw_ioctl_set.c: rtw_set_802_11_infrastructure_mode() must tell the monitor vif, after the lock, when monitor mode was entered or left
 the old mode read after it was cleared	rtw_ioctl_set.c: rtw_set_802_11_infrastructure_mode() must tell the monitor vif, after the lock, when monitor mode was entered or left
 the new mode read before it is set	rtw_ioctl_set.c: rtw_set_802_11_infrastructure_mode() must tell the monitor vif, after the lock, when monitor mode was entered or left
+the netdev is written without an RCU accessor, by a statement that starts with a dereference	pmon_ndev is used without an RCU accessor in 1 place(s)
