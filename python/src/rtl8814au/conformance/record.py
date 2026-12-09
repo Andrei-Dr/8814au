@@ -926,6 +926,24 @@ def _subdir(d, top, parts):
     return d
 
 
+def _open_out(path):
+    """An fd of the directory PATH (--out), made when missing (with the directories above it) and opened without
+    following a link at its own name, with trailing slashes or '/.' or without: whoever owns the directory that holds
+    it may have planted one there, to a directory or to nothing, and a link there stops the run (SystemExit) with
+    nothing written. A PATH ending in '..' is refused as named (O_NOFOLLOW never applies to '..', so a link at the
+    component before it would take it anywhere). The directories above it are taken as named."""
+    # trailing '/' and '/.' dropped, since either makes the kernel follow a link at the name before them; '/' and '/.'
+    # stay '/'; '' stays '' (refused below), never the root
+    name = re.sub(r'(/+\.?)+$', '', path) or path[:1]
+    if os.path.basename(name) == '..':
+        raise SystemExit('%s ends in ..: name the output directory itself; nothing written there' % name)
+    try:
+        os.makedirs(name, exist_ok=True)
+        return os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except OSError as e:
+        raise SystemExit('%s is not a directory of its own (%s, a link?): nothing written there' % (name, e.strerror))
+
+
 def write_json(top, rel, obj, name=None):
     """TOP/REL holds OBJ as JSON, whole or not at all, readable by its owner only (0600). The recorder runs as root in a
     directory it may not own. TOP is the directory the user named (--out, or the golden's): a path, taken as named,
@@ -1063,10 +1081,10 @@ def main(argv=None, genl=None, fs=None, ethtool=None, stdout=None, euid=None, rt
             '%s x%d' % kv for kv in sorted(r.frames_dropped.items())) or 'nothing'))
     else:
         fixtures = r.record(a.ifname or adapter_ifname(r.ctx))
-    # OUT as the user named it, opened once: every fixture goes below the directory opened then (through write_json),
-    # none through a link planted at its name later
-    os.makedirs(a.out, exist_ok=True)
-    od = os.open(a.out, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    # OUT as the user named it, opened once: a link at its own name stops the write with nothing written, and every
+    # fixture goes below the directory opened then (through write_json), none through a link planted at its name
+    # later
+    od = _open_out(a.out)
     try:
         for fx in fixtures:
             # an rtnetlink fixture (its request has a message type, not a command) goes to rtnetlink/ under OUT, the

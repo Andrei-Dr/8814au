@@ -1322,11 +1322,74 @@ class WriteJson(unittest.TestCase):
         self.assertEqual(os.listdir(elsewhere), [])
         self.assertIn('files', os.listdir(out + '.moved'))
 
+    def test_a_link_named_as_out_is_refused_with_nothing_written(self):
+        # OUT's own name is opened without following a link: whoever owns the directory it sits in can plant one at
+        # that name, to a directory or to nothing, before the recorder (as root) starts. Nothing is written through
+        # it, nothing is made at its target, and the golden is not written either. A trailing slash or '/.' on the
+        # name (either makes the kernel follow the link) changes none of it
+        root = os.path.join(self.d, 'root')
+        sysfs(root)
+        out, elsewhere = os.path.join(self.d, 'out'), os.path.join(self.d, 'elsewhere')
+        os.mkdir(elsewhere)
+        for to, named in ((elsewhere, out), (elsewhere, out + '/'), (elsewhere, out + '//'),
+                          (elsewhere, out + '/.'), (elsewhere, out + '/./'), (elsewhere, out + '/.//.'),
+                          (os.path.join(self.d, 'nothing'), out), (os.path.join(self.d, 'nothing'), out + '/.')):
+            os.symlink(to, out)
+            with self.assertRaises(SystemExit) as e:
+                record.main(['--out', named, '--golden', os.path.join(self.d, 'g.json')], genl=FakeGenl(),
+                            fs=RealFS(root), stdout=io.StringIO(), ethtool=lambda ifname: (['tx_acked'], [1]))
+            self.assertIn(out, str(e.exception.code))
+            self.assertIn('nothing written', str(e.exception.code))
+            self.assertEqual(os.listdir(elsewhere), [])
+            self.assertFalse(os.path.exists(os.path.join(self.d, 'nothing')))
+            self.assertFalse(os.path.exists(os.path.join(self.d, 'g.json')))
+            os.unlink(out)
+
+    def test_out_ending_in_dotdot_is_refused(self):
+        # X/.. names the directory above wherever X leads: a link planted at X takes it anywhere, and O_NOFOLLOW
+        # never applies to '..'. Refused as named, a link at X or not, with nothing written and nothing made
+        root = os.path.join(self.d, 'root')
+        sysfs(root)
+        x, elsewhere = os.path.join(self.d, 'x'), os.path.join(self.d, 'elsewhere')
+        os.makedirs(os.path.join(elsewhere, 'inner'))
+        os.symlink(os.path.join(elsewhere, 'inner'), x)
+        for named in (x + '/..', x + '/../', x + '/..//.', os.path.join(self.d, 'plain', '..')):
+            with self.assertRaises(SystemExit) as e:
+                record.main(['--out', named, '--golden', os.path.join(self.d, 'g.json')], genl=FakeGenl(),
+                            fs=RealFS(root), stdout=io.StringIO(), ethtool=lambda ifname: (['tx_acked'], [1]))
+            self.assertIn('..', str(e.exception.code), named)
+            self.assertIn('nothing written', str(e.exception.code), named)
+            self.assertEqual(os.listdir(elsewhere), ['inner'], named)
+            self.assertEqual(os.listdir(os.path.join(elsewhere, 'inner')), [], named)
+            self.assertFalse(os.path.exists(os.path.join(self.d, 'plain')), named)
+            self.assertFalse(os.path.exists(os.path.join(self.d, 'g.json')), named)
+
+    def test_an_empty_out_is_refused_not_taken_as_the_root(self):
+        # dropping the trailing slashes of '' must not leave '/': a root recorder would write there
+        root = os.path.join(self.d, 'root')
+        sysfs(root)
+        with self.assertRaises(SystemExit) as e:
+            record.main(['--out', '', '--golden', os.path.join(self.d, 'g.json')], genl=FakeGenl(),
+                        fs=RealFS(root), stdout=io.StringIO(), ethtool=lambda ifname: (['tx_acked'], [1]))
+        self.assertIn('nothing written', str(e.exception.code))
+        self.assertFalse(os.path.exists(os.path.join(self.d, 'g.json')))
+
+    def test_out_named_with_a_trailing_slash_is_made_and_written(self):
+        root = os.path.join(self.d, 'root')
+        sysfs(root)
+        out = os.path.join(self.d, 'new', 'out')
+        rc = record.main(['--out', out + '/', '--golden', os.path.join(self.d, 'g.json')], genl=FakeGenl(),
+                         fs=RealFS(root), stdout=io.StringIO(), ethtool=lambda ifname: (['tx_acked'], [1]))
+        self.assertEqual(rc, 0)
+        self.assertFalse(os.path.islink(out))
+        self.assertIn('files', os.listdir(out))
+
     def test_every_write_below_out_goes_through_the_fd_opened_once(self):
         # the regulatory and txpower writes too: main never names OUT by its path to write_json
         src = inspect.getsource(record.main)
         self.assertNotIn('write_json(a.out', src)
-        self.assertEqual(src.count('os.open(a.out,'), 1)
+        self.assertEqual(src.count('_open_out(a.out)'), 1)
+        self.assertNotIn('os.open(a.out', src)
 
 
 if __name__ == '__main__':
