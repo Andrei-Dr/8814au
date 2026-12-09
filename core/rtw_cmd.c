@@ -2447,6 +2447,7 @@ u8 _rtw_set_chplan_cmd(_adapter *adapter, int flags, u8 chplan, const struct cou
 	struct cmd_priv *pcmdpriv = &adapter->cmdpriv;
 	struct submit_ctx sctx;
 	u8 res = _SUCCESS;
+	bool queued;
 
 
 	/* check if allow software config */
@@ -2496,6 +2497,7 @@ u8 _rtw_set_chplan_cmd(_adapter *adapter, int flags, u8 chplan, const struct cou
 		}
 
 		res = rtw_enqueue_cmd(pcmdpriv, cmdobj);
+		queued = res == _SUCCESS;
 
 		if (res == _SUCCESS && (flags & RTW_CMDF_WAIT_ACK)) {
 			rtw_sctx_wait(&sctx, __func__);
@@ -2507,8 +2509,15 @@ u8 _rtw_set_chplan_cmd(_adapter *adapter, int flags, u8 chplan, const struct cou
 				res = _FAIL;
 		}
 
-		/* allow set channel plan when cmd_thread is not running */
-		if (res != _SUCCESS && (flags & RTW_CMDF_WAIT_ACK)) {
+		/*
+		 * allow set channel plan when cmd_thread is not running: only
+		 * then is the command refused (rtw_cmd_filter()), and only then
+		 * is the plan changed here. A command that was queued and not
+		 * done within the wait is still queued: the command thread
+		 * will carry it out, and it is the one that changes the plan
+		 * while it runs (drv_types.h, chset_lock).
+		 */
+		if (!queued && (flags & RTW_CMDF_WAIT_ACK)) {
 			parm = (struct SetChannelPlan_param *)rtw_zmalloc(sizeof(*parm));
 			if (parm == NULL) {
 				res = _FAIL;
