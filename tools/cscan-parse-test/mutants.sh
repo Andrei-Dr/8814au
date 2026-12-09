@@ -67,6 +67,8 @@ mutant "cscan: a zero length names an SSID" $L \
 	's/\t\t\tif \(width\) \{\n(\t\t\t\tif \(ssid_num)/\t\t\tif (1) {\n$1/'
 mutant "cscan: an unknown section is skipped" $L \
 	's/(\t\t\twidth = 2;\n\t\t\tbreak;\n\t\tdefault:\n)\t\t\tgoto out;/$1\t\t\twidth = 0;\n\t\t\tbreak;/'
+mutant "this_essid: the requested SSID is printed up to a NUL" $L \
+	's/ssid=%\.\*s, len=%d\\n", len, req->essid/ssid=%s, len=%d\\n", req->essid/'
 
 echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"

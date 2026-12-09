@@ -2270,7 +2270,7 @@ static int rtw_wx_set_scan(struct net_device *dev, struct iw_request_info *a,
 			parm.ssid[0].SsidLength = len;
 			parm.ssid_num = 1;
 
-			RTW_INFO("IW_SCAN_THIS_ESSID, ssid=%s, len=%d\n", req->essid, req->essid_len);
+			RTW_INFO("IW_SCAN_THIS_ESSID, ssid=%.*s, len=%d\n", len, req->essid, req->essid_len);
 
 			_status = rtw_set_802_11_bssid_list_scan(padapter, &parm);
 

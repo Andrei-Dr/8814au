@@ -7,7 +7,8 @@
 #   make check          every kind of section, every length byte, SSIDs over
 #                       the size and the count a scan holds, under ASan and
 #                       UBSan, built once with a signed and once with an
-#                       unsigned char
+#                       unsigned char; and in the source: the SSID of an
+#                       IW_SCAN_THIS_ESSID request is printed bounded
 #   make mutants        take one of those rules at a time out of a scratch
 #                       copy of the source; every such run of make check
 #                       must fail
@@ -21,9 +22,9 @@ WARN := -Wall -Wextra -Werror -Wshadow -Wno-unused-parameter
 CFLAGS := -std=gnu11 -O1 -g -fno-omit-frame-pointer $(WARN) $(SAN) -iquote .
 OUT := cscan_parse_test_signed cscan_parse_test_unsigned
 
-.PHONY: check mutants clean
+.PHONY: check sources mutants clean
 
-check: $(OUT)
+check: $(OUT) sources
 	./cscan_parse_test_signed
 	./cscan_parse_test_unsigned
 
@@ -46,6 +47,16 @@ cscan_extract.h: $(OSDEP)/ioctl_linux.c $(INC)/rtw_cmd.h $(INC)/wlan_bssdef.h
 	awk '/^static void rtw_wx_cscan_parse\(/ { p = 1 } p { print } p && /^}/ { exit }' $< >> $@
 	@grep -q '^static void rtw_wx_cscan_parse' $@ || \
 		{ echo "cscan_extract.h: rtw_wx_cscan_parse() not found in $<"; rm -f $@; exit 1; }
+
+# The SSID of an IW_SCAN_THIS_ESSID request is 32 bytes that nothing ends: a
+# print of it is bounded by its clamped length.
+sources:
+	@awk '/^static int rtw_wx_set_scan\(/ { p = 1 } \
+	     p && /req->essid/ && /RTW_(INFO|DBG|WARN|ERR|PRINT)/ { n++; if ($$0 !~ /%\.\*s/ || $$0 !~ /len, req->essid/) bad = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !(n == 1 && !bad) }' $(OSDEP)/ioctl_linux.c || \
+		{ echo "sources: rtw_wx_set_scan() prints the requested SSID without a bound"; exit 1; }
+	@echo "sources: the requested SSID is printed bounded"
 
 mutants:
 	sh ./mutants.sh
