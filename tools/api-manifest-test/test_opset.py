@@ -61,6 +61,16 @@ class OpSet(unittest.TestCase):
         e = self.errs(OPS + "\n\n@op('iface.info')\ndef again(ctx, ifname):\n    pass\n")
         self.assertTrue(any('twice' in x for x in e), e)
 
+    def test_an_interpreter_too_old_to_parse_the_sdk_says_not_run(self):
+        # a rule that did not run is never reported as a pass: its own exit status, NOT_RUN, which check.sh prints
+        saved = sys.version_info
+        try:
+            sys.version_info = (3, 9, 0)
+            self.assertEqual(opset.main(['.']), opset.NOT_RUN)
+        finally:
+            sys.version_info = saved
+        self.assertNotIn(opset.NOT_RUN, (0, 1))
+
 
 if __name__ == '__main__':
     unittest.main()

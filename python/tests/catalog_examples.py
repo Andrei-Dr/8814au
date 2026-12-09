@@ -31,6 +31,7 @@ import docs  # noqa: E402  (rule C6 reads the descriptions this file writes)
 import fake  # noqa: E402
 import rtl8814au  # noqa: E402,F401  (registers the ops)
 from rtl8814au import ops  # noqa: E402
+from rtl8814au._capture import _impl as capture_impl  # noqa: E402
 from rtl8814au.manifest import load  # noqa: E402
 
 GENERATED, WRITTEN = docs.GENERATED, docs.WRITTEN
@@ -60,6 +61,18 @@ def a_parameter():
     if not names:
         raise ExampleError('the fake module exposes no parameter of api/params.json')
     return names[0]
+
+
+def a_parameter_value(live):
+    """(name, value) of the first parameter (by name) the fake module exposes whose api/params.json live flag is
+    LIVE, with the value params.read answers for it."""
+    env, _, _ = run('params.read', {}, lone())
+    if not env['ok']:
+        raise ExampleError('params.read over the fake: %s' % env['error']['code'])
+    for x in sorted(env['result']['params'], key=lambda x: x['name']):
+        if x.get('live') is live:
+            return x['name'], x['value']
+    raise ExampleError('the fake module exposes no parameter with live %s' % live)
 
 
 def alone(w):
@@ -116,10 +129,15 @@ def run(op, params, w, allow=(), dry_run=False):
         used.append(PATHS[content_key(fx)])
         return replay(fx)
     fake.REC.replay = note
+    # Whether this host built the optional C capture helper is a fact of the host, not of the recorded adapter:
+    # the runs see the pure-Python engine every install has, so the examples read the same on every host.
+    installed = capture_impl._installed
+    capture_impl._installed = lambda: None
     try:
         env = ops.Caller(M, ops.REGISTRY, t).call(op, dict(params), allow=allow, dry_run=dry_run)
     finally:
         fake.REC.replay = replay
+        capture_impl._installed = installed
     return env, sorted(set(used)), sorted(t.modeled)
 
 
@@ -152,6 +170,10 @@ def recipes():
         env, _, _ = run('iface.set_channel', {'ifname': IF, 'freq': freq, 'width': width}, lone(), dry_run=True)
         return env['ok']
     ch = channel_choice(caps['result'], accepts)
+    reg, _, _ = run('reg.get', {}, lone())
+    if not reg['ok']:
+        raise ExampleError('reg.get over the fake: %s' % json.dumps(reg['error']))
+    live, cold = a_parameter_value(True), a_parameter_value(False)
     on = {'ifname': IF, 'freq': ch['freq'], 'width': ch['width']}
     out = [
         ('driver.identity', 'the module, loaded', lone(), {}, (), OK),
@@ -167,6 +189,7 @@ def recipes():
         ('monitor.profile', 'the module of this tree', lone(), {'ifname': IF}, (), OK),
         ('monitor.profile', 'a module that reports no rtw_api', lone(rtw_api=None), {'ifname': IF}, (), OK),
         ('monitor.sample', 'on a station interface', station(lone()), {'ifname': IF}, (), 'wrong_state'),
+        ('monitor.sample', 'a monitor interface whose link is down', down(lone()), {'ifname': IF}, (), 'wrong_state'),
         ('link.set_state', 'take the link down', lone(), {'ifname': IF, 'up': False}, ('disruptive',), OK),
         ('iface.set_type', 'make a station interface a monitor (its link down first)', down(station(lone())),
          {'ifname': IF, 'iftype': 'monitor'}, ('disruptive',), OK),
@@ -187,11 +210,18 @@ def recipes():
          {'adapter': fake.PHY, 'name': 'mon1'}, (), 'busy'),
         ('iface.del', 'delete the monitor vif', lone(with_vif=True), {'ifname': 'mon0'}, ('disruptive',), OK),
         ('iface.del', 'it is already gone', lone(), {'ifname': 'mon0'}, ('disruptive',), OK),
+        ('iface.set_txpower', 'the automatic power', lone(), {'ifname': IF, 'mode': 'automatic'}, (), OK),
+        ('reg.get', 'the domain in force', lone(), {}, (), OK),
+        ('reg.set', 'the domain already in force', lone(), {'alpha2': reg['result']['global']['alpha2']},
+         ('persistent',), OK),
+        ('params.set', 'a live parameter, to the value it has', lone(), {'name': live[0], 'value': live[1]}, (), OK),
+        ('params.set', 'a parameter read only at load time', lone(), {'name': cold[0], 'value': cold[1]}, (),
+         'wrong_state'),
     ]
     if ch['disabled'] is not None:
         at = [r[1] for r in out].index('a width wider than the band offers') + 1
         out.insert(at, ('iface.set_channel', 'a channel the adapter lists as disabled', lone(),
-                        dict(on, freq=ch['disabled']), (), 'wrong_state'))
+                        dict(on, freq=ch['disabled']), (), 'invalid_argument'))
     return out
 
 

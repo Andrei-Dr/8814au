@@ -41,7 +41,7 @@ def test_an_op_this_build_does_not_implement_is_unavailable():
     for n in pending:
         assert by[n]['available'] is False and 'not implemented in this SDK build' in by[n]['reason'], by[n]
     env = ops.Caller(M, ops.REGISTRY, fake.FakeTransport()).call(pending[0], {'ifname': 'wlan0'})
-    assert env['error']['code'] == 'unsupported' and 'not implemented in this SDK build' in env['error']['message']
+    assert env['error']['code'] == 'unavailable' and 'not implemented in this SDK build' in env['error']['message']
 
 
 def test_a_missing_capability_is_the_reason():
@@ -76,6 +76,17 @@ def test_no_adapter_of_this_driver():
     by, _ = listing(w=w)
     assert by['iface.set_channel']['available'] is False and '8814au' in by['iface.set_channel']['reason']
     assert by['manifest.get']['available'] is True
+
+
+def test_an_op_on_the_module_itself_is_judged_by_the_module_without_an_adapter():
+    # params.set acts on no interface or adapter: its requirement is the module's own (it reports rtw_api)
+    w = fake.world()
+    del w['wiphys'][fake.WIPHY]
+    w['ifaces'] = {k: v for k, v in w['ifaces'].items() if v['wiphy'] != fake.WIPHY}
+    by, _ = listing(w=w)
+    assert by['params.set']['available'] is True, by['params.set']
+    by, _ = listing(w=fake.world(rtw_api=None))
+    assert by['params.set']['available'] is False and 'rtw_api' in by['params.set']['reason'], by['params.set']
 
 
 def test_filters():

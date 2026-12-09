@@ -22,7 +22,7 @@ def registry():
     @reg.op('iface.set_monitor_flags')
     def setflags(ctx, ifname, flags):
         i = ctx.live.iface(ifname)
-        ctx.nl80211('NL80211_CMD_SET_INTERFACE', {'NL80211_ATTR_IFINDEX': i['ifindex'], 'NL80211_ATTR_IFTYPE': 6,
+        ctx.nl80211('NL80211_CMD_SET_INTERFACE', {'NL80211_ATTR_IFINDEX': i['ifindex'], 'NL80211_ATTR_IFTYPE': fake.IFTYPE['monitor'],
                                                   'NL80211_ATTR_MNTR_FLAGS': ['NL80211_MNTR_FLAG_' + f.upper()
                                                                               for f in flags]})
         return ops.Result({'ifname': ifname, 'flags': flags, 'active': {}}, changed=True, previous={'flags': None})
@@ -68,7 +68,7 @@ def test_ok_envelope():
     assert env['ok'] is True
     assert env['op'] == 'iface.info'
     assert env['api'] == {'sdk': M.rtw_api, 'driver': M.rtw_api, 'match': 'exact'}
-    assert env['result'] == {'ifname': 'wlan0', 'seen': 152}
+    assert env['result'] == {'ifname': 'wlan0', 'seen': fake.IFINDEX}
     assert env['warnings'] == []
     assert 'changed' not in env
 
@@ -128,7 +128,7 @@ def test_permission_checked_before_sending():
 def test_dry_run_sends_nothing_and_shows_the_request():
     env, t = call('link.set_state', {'ifname': 'wlan0', 'up': False}, dry_run=True)
     assert env['ok'] is True and env['dry_run'] is True
-    assert env['would_send'] == [{'kind': 'rtnetlink', 'msg': 'RTM_NEWLINK', 'ifindex': 152, 'up': False}]
+    assert env['would_send'] == [{'kind': 'rtnetlink', 'msg': 'RTM_NEWLINK', 'ifindex': fake.IFINDEX, 'up': False}]
     assert t.sent == []
     env, t = call('iface.set_monitor_flags', {'ifname': 'wlan0', 'flags': []}, w=monitor_world(), dry_run=True)
     assert env['would_send'][0]['cmd'] == 'NL80211_CMD_SET_INTERFACE'
@@ -373,7 +373,7 @@ def test_a_kernel_error_names_the_request_it_answered():
     env = ops.Caller(M, ops.REGISTRY, Refusing(fake.world(iftype='station'))).call(
         'iface.set_type', {'ifname': 'wlan0', 'iftype': 'monitor'}, allow=['disruptive'])
     assert env['error']['transport'] == {'kind': 'nl80211', 'cmd': 'NL80211_CMD_SET_INTERFACE',
-                                         'attrs': {'NL80211_ATTR_IFINDEX': 152, 'NL80211_ATTR_IFTYPE': 6}}
+                                         'attrs': {'NL80211_ATTR_IFINDEX': fake.IFINDEX, 'NL80211_ATTR_IFTYPE': fake.IFTYPE['monitor']}}
 
 
 def test_a_timeout_after_a_write_says_the_write_was_sent(monkeypatch):
@@ -390,3 +390,22 @@ def test_a_timeout_after_a_write_says_the_write_was_sent(monkeypatch):
     env = ops.Caller(M, ops.REGISTRY, SlowAfter(fake.world(iftype='station'))).call(
         'iface.set_type', {'ifname': 'wlan0', 'iftype': 'monitor'}, allow=['disruptive'], timeout_ms=1000)
     assert env['error']['code'] == 'timeout' and 'NL80211_CMD_SET_INTERFACE was sent' in env['error']['message']
+
+
+def test_a_kernel_eopnotsupp_after_sending_is_kernel_and_names_the_mismatch():
+    # x-requires already held when the request went out, so the module's EOPNOTSUPP is a catalog/driver mismatch,
+    # not "the driver cannot do this": kernel, with the errno, and a hint that says so and names the op
+    class Refuses(fake.FakeTransport):
+        def nl80211(self, cmd, attrs=None, dump=False):
+            if cmd == 'NL80211_CMD_SET_INTERFACE':
+                self.sent.append({'cmd': cmd, 'attrs': attrs})
+                raise TransportError(errno.EOPNOTSUPP, 'Operation not supported')
+            return fake.FakeTransport.nl80211(self, cmd, attrs, dump)
+
+    env = ops.Caller(M, ops.REGISTRY, Refuses(fake.world(iftype='station'))).call(
+        'iface.set_type', {'ifname': 'wlan0', 'iftype': 'monitor'}, allow=['disruptive'])
+    e = env['error']
+    # errno 95's name is the host's (Linux Python calls it ENOTSUP, macOS EOPNOTSUPP)
+    assert e['code'] == 'kernel' and e['errno'] == errno.EOPNOTSUPP, e
+    assert e['errno_name'] == errno.errorcode[e['errno']], e
+    assert 'iface.set_type' in e['hint'] and 'catalog' in e['hint'], e['hint']

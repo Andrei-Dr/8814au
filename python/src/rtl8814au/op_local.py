@@ -4,7 +4,7 @@
 from . import __version__
 from .discovery import module_name, sys_module
 from .errors import Rtl8814auError
-from .ops import CAPS, NOT_BUILT, op
+from .ops import CAPS, NOT_BUILT, on_module, op
 
 @op('manifest.get')
 def manifest_get(ctx, part='versions'):
@@ -78,13 +78,25 @@ def availability(ctx):
         elif match == 'other_major' and m['x-safety'] != 'read':
             reason = ('the module was built from API %s, another MAJOR than this SDK\'s %s: writes are refused in '
                       'strict mode' % (live.module()['rtw_api'], ctx.manifest.rtw_api))
+        elif m.get('x-requires') and on_module(m):
+            ok, why = live.evaluate(dict(m, **{'x-requires': _unconditional(m)}), {}, None)
+            reason = None if ok else why
         elif m.get('x-requires'):
             if not ours:
                 reason = 'no adapter of module %s is present' % module_name(ctx.manifest)
             else:
+                # judged on every adapter of the driver: available when it holds on one of them (a call acts on
+                # the adapter its ifname or adapter names); a warning names each adapter it does not hold on
                 held = dict(m, **{'x-requires': _unconditional(m)})
-                ok, why = live.evaluate(held, {}, ours[0])
-                reason = None if ok else why
+                fails = []
+                for i in ours:
+                    ok, why = live.evaluate(held, {}, i)
+                    if not ok:
+                        fails.append('%s: %s' % (live.wiphys()[i].get('NL80211_ATTR_WIPHY_NAME'), why))
+                if len(fails) == len(ours):
+                    reason = '; '.join(fails)
+                else:
+                    ctx.warnings.extend('%s is not available on %s' % (m['name'], f) for f in fails)
         out.append((m, reason))
     return out
 

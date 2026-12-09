@@ -2,11 +2,15 @@
 """api_id.py: RTW_API_ID = "MAJOR.MINOR+<12 hex>" over the structure of the facts, not their doc text."""
 import copy
 import os
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'api-manifest'))
 import api_id  # noqa: E402
+import gen  # noqa: E402
 
 FACTS = {
     'api/params.json': {'module': {'name': '8814au', 'override': None}, 'count': 1, 'params': [{
@@ -132,6 +136,43 @@ class CatalogBump(unittest.TestCase):
         back = copy.deepcopy(CAT)
         back['info']['version'] = '0.9'
         self.assertTrue(any('goes back' in x for x in api_id.catalog_bump_errors(CAT, back)))
+
+
+@unittest.skipUnless(shutil.which('git'), 'rule C8 reads git; this host has no git')
+class AtRef(unittest.TestCase):
+    """C8 reads the base's files with git: a file absent at the base is its first landing; a git that fails is an
+    error, never read as "absent"."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp)
+
+    def git(self, *args):
+        env = dict(os.environ, GIT_AUTHOR_NAME='t', GIT_AUTHOR_EMAIL='t@t', GIT_COMMITTER_NAME='t',
+                   GIT_COMMITTER_EMAIL='t@t')
+        subprocess.run(['git', '-C', self.tmp] + list(args), check=True, env=env, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL)
+
+    def test_absent_present_and_a_git_error(self):
+        self.git('init', '-q')
+        with open(os.path.join(self.tmp, 'README'), 'w') as f:
+            f.write('x\n')
+        self.git('add', 'README')
+        self.git('commit', '-q', '-m', 'one')
+        self.assertIsNone(gen.at_ref(self.tmp, 'HEAD', 'api/id.json'))
+        os.makedirs(os.path.join(self.tmp, 'api'))
+        with open(os.path.join(self.tmp, 'api', 'id.json'), 'w') as f:
+            f.write('{"rtw_api": "1.0+aaaaaaaaaaaa"}\n')
+        self.git('add', 'api/id.json')
+        self.git('commit', '-q', '-m', 'two')
+        self.assertEqual(gen.at_ref(self.tmp, 'HEAD', 'api/id.json'), {'rtw_api': '1.0+aaaaaaaaaaaa'})
+        self.assertIsNone(gen.at_ref(self.tmp, 'HEAD~1', 'api/id.json'))
+        not_a_repo = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, not_a_repo)
+        with self.assertRaises(gen.BumpError):
+            gen.at_ref(not_a_repo, 'HEAD', 'api/id.json')
+        with self.assertRaises(gen.BumpError):
+            gen.at_ref(self.tmp, 'no-such-ref', 'api/id.json')
 
 
 if __name__ == '__main__':

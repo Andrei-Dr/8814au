@@ -27,8 +27,13 @@ jobs:
         with:
           python-version: '3.11'
       - run: make -C tools/api-manifest-test check
+      # every drift rule still bites (Python 3.11 here, so the C4/C9 mutants run too)
+      - run: make -C tools/api-manifest-test mutants PYTHON=python
+      # the radiotap oracles: without tshark the tshark one would skip, so its absence fails the run; the driver's
+      # own header builder is compiled with make and gcc (make rtap-vectors), named here, not taken from the image
+      - run: sudo apt-get update && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends tshark make gcc libc6-dev
       - run: python -m pip install 'pyroute2>=0.9.1,<0.10' pytest
-      - run: RTL8814AU_REQUIRE_LINUX=1 python -m pytest -q -p no:cacheprovider python/tests
+      - run: RTL8814AU_REQUIRE_LINUX=1 RTL8814AU_REQUIRE_TSHARK=1 python -m pytest -q -p no:cacheprovider python/tests
 
   sdist:
     needs: [check]
@@ -74,8 +79,75 @@ jobs:
           path: dist/*.whl
           if-no-files-found: error
 
+  # The wheels with the C capture helper, one per architecture. The helper uses CPython's limited API of 3.11,
+  # so a wheel built once (with 3.11) serves 3.11 and every later version: it is tried on 3.11 and on the
+  # newest. A wheel without the helper is an error here (RTL8814AU_BUILD_C=require), and so is a helper that
+  # does not pass the engine's own comparison with the Python implementation on the box it was built for.
+  wheels-abi3:
+    needs: [check]
+    strategy:
+      matrix:
+        include:
+          - name: x86-64
+            runner: ubuntu-24.04
+            archs: x86_64
+          - name: arm
+            runner: ubuntu-24.04-arm
+            archs: aarch64 armv7l
+    runs-on: ${{ matrix.runner }}
+    env:
+      CIBW_ARCHS_LINUX: ${{ matrix.archs }}
+      CIBW_BUILD: cp311-manylinux_* cp314-manylinux_*
+      CIBW_ENVIRONMENT: RTL8814AU_BUILD_C=require CFLAGS=-Werror
+      CIBW_TEST_REQUIRES: pytest
+      # against the installed wheel, not the source tree: no project configuration is read
+      CIBW_TEST_COMMAND: >-
+        python -c "from rtl8814au import _capture as c; e, r = c.engine_info(), c.equivalence(); print(e, r['verdict']);
+        assert (e['c_extension'], e['parser'], e['harvest'], e['writer']) == ('present', 'c', 'c', 'c') and r['status'] == 'pass'"
+        && RTL8814AU_REQUIRE_C=1 python -m pytest -q -p no:cacheprovider -c /dev/null
+        --rootdir {project}/python/tests {project}/python/tests/capture
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: pypa/cibuildwheel@8d2b08b68458a16aeb24b64e68a09ab1c8e82084 # v3.4.1
+        with:
+          output-dir: dist
+      - name: one abi3 wheel per architecture, and nothing else in it than the limited API
+        run: |
+          ls -l dist
+          for arch in ${{ matrix.archs }}; do ls dist/*-cp311-abi3-*_"$arch".whl; done
+          test "$(ls dist | wc -l)" = "$(echo ${{ matrix.archs }} | wc -w)"
+          pipx run abi3audit==0.0.26 --strict --report dist/*.whl
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: dist-wheels-abi3-${{ matrix.name }}
+          path: dist/*.whl
+          if-no-files-found: error
+
+  # The same wheel for ARMv6 boards (Raspberry Pi 1 and Zero), tag cp311-abi3-linux_armv6l. No manylinux image
+  # exists for them: python/armv6/build.sh builds it in a Raspbian userland under emulation with the board's
+  # CPU model, checks the helper's ELF attributes, and runs the comparison and the capture tests on the
+  # installed wheel there. The userland and the CPython built in it are kept between releases.
+  wheel-armv6:
+    needs: [check]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
+        with:
+          platforms: arm
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: armv6-cache
+          key: armv6-${{ hashFiles('python/armv6/build.sh', 'python/armv6/rootfs-in.sh', 'python/armv6/python-in.sh') }}
+      - run: sh python/armv6/build.sh dist armv6-cache
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: dist-wheel-armv6
+          path: dist/*.whl
+          if-no-files-found: error
+
   release:
-    needs: [sdist, wheel-pure]
+    needs: [sdist, wheel-pure, wheels-abi3, wheel-armv6]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -108,8 +180,6 @@ jobs:
           pattern: dist-*
           merge-multiple: true
           path: dist
-      - name: the armv6 wheel stays on the GitHub Release (PyPI's acceptance of linux_armv6l is unverified)
-        run: rm -f dist/*linux_armv6l*.whl && ls -l dist
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
         with:
           packages-dir: dist/

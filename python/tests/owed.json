@@ -2,19 +2,9 @@
   "$comment": "What the fake transport (tests/fake.py) still models because no recording covers it (kernel answers are recorded, never invented). Each entry names the exchange to record; when a recording lands in tests/fixtures/nl80211, the fake replays it and the entry goes. tests/test_owed.py keeps this list from growing: a new modeled answer needs a reason in review, not a quiet line here.",
   "owed": [
     {
-      "id": "get_interface_by_ifindex",
-      "models": "GET_INTERFACE for one ifindex answers with that interface's message from the dump",
-      "record": "GET_INTERFACE with NL80211_ATTR_IFINDEX of the adapter's interface (and of its monitor vif)"
-    },
-    {
       "id": "get_interface_enodev",
       "models": "GET_INTERFACE for any ifindex that does not exist answers ENODEV as recorded for one",
       "record": "nothing more: nl80211_get_interface has one not-found path; kept listed so the generalization is visible"
-    },
-    {
-      "id": "get_interface_station",
-      "models": "the adapter's interface in station mode: the recorded monitor message with IFTYPE station",
-      "record": "GET_INTERFACE dump with the adapter's interface a station, up and down, not associated"
     },
     {
       "id": "get_interface_channel",
@@ -23,13 +13,8 @@
     },
     {
       "id": "get_interface_no_channel",
-      "models": "an interface with no channel: the recorded message without the channel attributes",
-      "record": "GET_INTERFACE dump with the monitor vif present and down"
-    },
-    {
-      "id": "get_interface_vif",
-      "models": "the monitor vif: the recorded message with the vif's name, ifindex and IFTYPE monitor",
-      "record": "GET_INTERFACE dump with the monitor vif present (both interfaces)"
+      "models": "an interface of the adapter with no channel where its recording has one (a monitor again after a station, no channel set since): the recorded message without the channel attributes",
+      "record": "GET_INTERFACE dump after SET_INTERFACE of the adapter's interface from a station back to a monitor, before any SET_CHANNEL"
     },
     {
       "id": "wiphy_variant",
@@ -57,24 +42,19 @@
       "record": "NEW_INTERFACE on the adapter with the GET_INTERFACE dump before and after (conformance proves it on the adapter)"
     },
     {
-      "id": "new_interface_ebusy",
-      "models": "NEW_INTERFACE of a monitor while the adapter has its monitor vif answers EBUSY and creates nothing (rtw_cfg80211_add_monitor_if)",
-      "record": "with the adapter's monitor vif present, NEW_INTERFACE iftype monitor on the same wiphy: the EBUSY reply, and the GET_INTERFACE dump before and after (unchanged)"
-    },
-    {
       "id": "write_ack_del_interface",
       "models": "DEL_INTERFACE succeeds with an empty ACK and changes the fake's state as the op asked",
       "record": "DEL_INTERFACE on the adapter with the GET_INTERFACE dump before and after (conformance proves it on the adapter)"
     },
     {
       "id": "write_eperm",
-      "models": "an nl80211 write without CAP_NET_ADMIN answers EPERM",
-      "record": "SET_INTERFACE as an unprivileged user (errno and extack)"
+      "models": "RTM_NEWLINK as an unprivileged user (EPERM): the nl80211 writes replay the recorded EPERM of SET_INTERFACE and SET_CHANNEL, which genetlink gives every GENL_ADMIN_PERM command alike",
+      "record": "RTM_NEWLINK as an unprivileged user (errno and extack), as the recorder's unprivileged refusals do"
     },
     {
       "id": "files",
-      "models": "sysfs and procfs files: module identity, parameters, USB ids, boot id, capabilities and uid",
-      "record": "a scrubbed snapshot of /sys/module/8814au and the phy's USB attributes beside the golden"
+      "models": "sysfs and procfs files: module identity, parameters, USB ids, boot id, capabilities and uid, and the link type and flags of /sys/class/net/IF the capture engine checks",
+      "record": "a scrubbed snapshot of /sys/module/8814au, the phy's USB attributes and /sys/class/net/IF/type and flags of a monitor up and down, beside the golden"
     },
     {
       "id": "link_state",
@@ -88,8 +68,48 @@
     },
     {
       "id": "fcsfail_gauges",
-      "models": "the mon_fcsfail_if / mon_fcsfail_vif gauges following the interfaces' flags (D3, not on the recorded module)",
-      "record": "ethtool -S of a module with D3, before and after set_monitor_flags on each interface"
+      "models": "the mon_fcsfail_if / mon_fcsfail_vif gauges following the interfaces' flags (the driver's fcsfail gauges, not on the recorded module)",
+      "record": "ethtool -S of a module with the fcsfail gauges, before and after set_monitor_flags on each interface"
+    },
+    {
+      "id": "packet_ring",
+      "models": "monitor.sample's packet socket: the real capture engine over tests/capture/fakekernel.py's TPACKET_V3 ring (the uAPI's rules), on a channel where nothing is heard",
+      "record": "a monitor.sample capture on the adapter (radiotap headers and 802.11 headers, addresses scrubbed), replayed into that ring as the frames heard"
+    },
+    {
+      "id": "get_reg",
+      "models": "GET_REG doit and dumpit: the kernel's world domain (world_regdom, net/wireless/reg.c) in force and this driver's custom domain 99 (rtw_regdom_rd) as its wiphy's own, built as nl80211_put_regdom writes them",
+      "record": "GET_REG doit with no attrs, doit with NL80211_ATTR_WIPHY of the adapter, and dumpit (REG_ALPHA2 scrubbed at capture)"
+    },
+    {
+      "id": "req_set_reg",
+      "models": "REQ_SET_REG queues a user hint (EINVAL for a code that is no alpha2), the kernel's work applies it a few reads later or drops it, and the adapter's channels take the new rule's power and a usable DFS state while their flags stay the driver's plan; a hint for the country in force is dropped (ALREADY_SET) unless an AP's country was intersected; a test may give a driver variant whose notifier sets channel flags for a country (reg_flags)",
+      "record": "reg.set to the domain in force and to 00, each with GET_REG and the split wiphy dump read back (conformance with persistent allowed, the domain restored after)"
+    },
+    {
+      "id": "set_wiphy_txpower",
+      "models": "SET_WIPHY with a TX power setting answers an empty ACK (EINVAL past -10000..10000 mBm or without a level, EOPNOTSUPP without a base power, cfg80211_rtw_set_txpower), and the interface messages then carry the power in force as phy_get_tx_power_mbm and cfg80211_rtw_get_txpower work it out",
+      "record": "on a module with rtw_api: record.py --txpower (interface down: automatic, limited and fixed below every channel's maximum, fixed at INT32 max and at 10001 mBm for the driver's EINVAL, automatic again, GET_INTERFACE after each) for the requests, and record.py --txpower-up --level MBM (interface up, not associated, nothing queued: fixed at the level given per transmit path, never above its channel's maximum, automatic again, read back after each) for the power in force; the read-back half stays owed until a recording carries NL80211_ATTR_WIPHY_TX_POWER_LEVEL. No accepted level above the chip's index range is recorded: any level up to 10000 mBm is taken and set on the radio, and the EINVAL rows already record the boundary"
+    },
+    {
+      "id": "sysfs_param_write",
+      "models": "a write to /sys/module/MODULE/parameters/NAME: ENOENT for no such file, then param_set_int/_uint's parse (EINVAL, ERANGE) and the stored value read back",
+      "record": "params.set of a live parameter as root (a change and its restore) and as an unprivileged user, and a value that does not parse (conformance, on a module with rtw_api)"
+    },
+    {
+      "id": "reg_plan_rows",
+      "models": "ethtool -S reg_chplan and reg_country of the adapter's netdev on a module whose reg notifier takes a user's country into its channel plan: they follow an applied hint a few reads later (two letters with a plan: that plan; 00: the load-time plan), or stay when rtw_regd_user_hint is 0, the plan is EEPROM-enforced, there is no plan for the country or the adapter is suspended (owed until resume); plus rtw_regd_user_hint",
+      "record": "on a module with the rows: ethtool -S before and after reg.set to a country, to 00, to a country the driver has no plan for and to a country with rtw_regd_user_hint 0, with the parameter read beside them"
+    },
+    {
+      "id": "base_tx_power",
+      "models": "a driver that knows a base TX power (world(base_mbm=fake.MODELED_BASE_MBM), a model parameter): the recorded interface reply carries no NL80211_ATTR_WIPHY_TX_POWER_LEVEL, so the tests that need a power in force model one",
+      "record": "GET_INTERFACE of the adapter's interface carrying NL80211_ATTR_WIPHY_TX_POWER_LEVEL, from a module with the driver's TX power read-back fix (record.py --txpower-up --level MBM, on an up interface: a down chip reports none); once it is in the set, world() refuses base_mbm and this entry goes"
+    },
+    {
+      "id": "second_adapter",
+      "models": "a second adapter of this driver (fake.with_second_adapter): the recorded split wiphy dump and interface message again, derived under a wiphy index, phy name, ifindex and ifname of their own and a locally administered MAC",
+      "record": "the split wiphy dump and the interface dump with two adapters of this driver plugged in; none was present when the fixtures were recorded"
     }
   ]
 }

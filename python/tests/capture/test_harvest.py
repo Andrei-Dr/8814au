@@ -4,11 +4,13 @@
 import array
 import random
 import struct
+import tracemalloc
 import unittest
 
 import fakekernel
 from fakekernel import BLOCK_HDR, FRAME_HDR
 from rtl8814au._capture import _py
+from rtl8814au._capture.frame import PyFrame
 from rtl8814au.errors import CaptureError
 
 BLOCK = 4096
@@ -130,6 +132,34 @@ class Corrupt(unittest.TestCase):
     def test_a_count_no_block_could_hold(self):
         self.block_field(3, 0xffffffff)
         self.refuse('chain')                            # refused before any table is sized by it
+
+    def test_frames_checks_the_whole_block_before_sizing_anything_by_its_count(self):
+        # a block of 48 MiB in a ring of one page, its header claiming as many frames as such a block could hold
+        # or more than any could: frames() refuses with harvest()'s own reason and sentence, and makes nothing
+        # the size of that count first
+        block_bytes = 48 << 20
+        for count in (1 << 20, 0xffffffff):
+            self.block_field(3, count)
+            with self.assertRaises(_py.RingCorrupt) as want:
+                _py.harvest(self.buf, 0, block_bytes, table_for(0))
+            tracemalloc.start()
+            try:
+                with self.assertRaises(_py.RingCorrupt) as caught:
+                    _py.frames(self.buf, 0, block_bytes, 0, 1, PyFrame)
+                peak = tracemalloc.get_traced_memory()[1]
+            finally:
+                tracemalloc.stop()
+            self.assertEqual((caught.exception.reason, str(caught.exception)), ('block_len', str(want.exception)))
+            self.assertLess(peak, 1 << 20, count)
+
+    def test_a_window_below_zero_is_refused_by_name_before_the_ring_is_read(self):
+        for buf in (self.buf, self.buf[:40]):
+            for start, limit, said in ((0, -1, 'limit must be 0 or more, not -1'),
+                                       (-1, 1, 'start must be 0 or more, not -1'),
+                                       (-(1 << 62), -(1 << 62), 'start must be 0 or more, not %d' % -(1 << 62))):
+                with self.assertRaises(ValueError) as caught:
+                    _py.frames(buf, 0, BLOCK, start, limit, PyFrame)
+                self.assertEqual(str(caught.exception), said)
 
     def test_a_chain_that_ends_early(self):
         self.frame_field(48, 0, 0)

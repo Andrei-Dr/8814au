@@ -20,6 +20,7 @@ SDK_PATHS = ('python', 'api', 'tools/api-manifest', 'docs/sdk', 'docs/API.md', '
              '.github/workflows/release.yml')
 SKIP_DIRS = ('__pycache__', '.pytest_cache', 'build', 'dist')
 SKIP_NAMES = ('LICENSE',)
+BUILT = ('.pyc', '.abi3.so')       # what a run or a build leaves in the tree: bytecode, the compiled capture helper
 
 
 def sdk_files(root):
@@ -33,7 +34,7 @@ def sdk_files(root):
             dirs[:] = sorted(x for x in dirs if x not in SKIP_DIRS and not x.startswith('.venv')
                              and not x.endswith('.egg-info'))
             for f in sorted(files):
-                if f in SKIP_NAMES or f.endswith('.pyc'):
+                if f in SKIP_NAMES or f.endswith(BUILT):
                     continue
                 out.append(os.path.relpath(os.path.join(d, f), root))
     return out

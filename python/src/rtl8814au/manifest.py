@@ -45,6 +45,7 @@ class Manifest(object):
         self.methods = dict((m['name'], m) for m in self.catalog['methods'])
         self.schemas = self.catalog['components']['schemas']
         self._by_value = {}
+        self._words = {}
 
     def _load(self, rel):
         try:
@@ -69,6 +70,43 @@ class Manifest(object):
                     table[v] = n
             self._by_value[enum] = table
         return table.get(value)
+
+    def uapi_word(self, enum, value, warnings=None, field=None):
+        """The word the catalog writes for VALUE of the closed uAPI enum ENUM (the x-uapi-enum component that mirrors
+        it), or 'unknown:<VALUE>' for a value the vendored names do not have: a kernel newer than them may send
+        one. The unknown case appends to WARNINGS, once per FIELD and value, the warning that names both."""
+        table = self._words.get(enum)
+        if table is None:
+            table = self._words[enum] = self._word_table(enum)
+        word = table.get(value)
+        return word if word is not None else self.unknown(enum, value, warnings, field)
+
+    @staticmethod
+    def unknown(enum, value, warnings=None, field=None):
+        """'unknown:<VALUE>', what a result reports for a kernel VALUE of the uAPI enum ENUM that the vendored names
+        lack; appends to WARNINGS, once per FIELD and value, the warning that names both."""
+        word = 'unknown:%d' % value
+        if warnings is not None:
+            msg = ('%s: the kernel sent %s value %d, which the uAPI names this SDK vendors do not have; it reads %s'
+                   % (field, enum, value, word))
+            if msg not in warnings:
+                warnings.append(msg)
+        return word
+
+    def _word_table(self, enum):
+        comps = [s for s in self.schemas.values() if isinstance(s, dict) and s.get('x-uapi-enum') == enum]
+        if len(comps) != 1:
+            raise ManifestError('%s: %d catalog components mirror it (x-uapi-enum), not one' % (enum, len(comps)))
+        words = comps[0]['enum']
+        # the names rule C3 compares the words with (closure.uapi_words): sentinels left out, in uAPI order
+        names = [(n, v) for n, v in self.enums.get(enum, ()) if not n.startswith(('__', 'NUM_'))
+                 and not n.endswith(('_MAX', '_AFTER_LAST'))]
+        if len(names) != len(words):
+            raise ManifestError('%s: the catalog has %d words for %d vendored names' % (enum, len(words), len(names)))
+        table = {}
+        for (_, v), w in zip(names, words):
+            table.setdefault(v, w)
+        return table
 
     def part(self, name):
         return {'params': self.params, 'counters': self.counters, 'nl80211': self.nl80211,

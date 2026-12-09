@@ -19,14 +19,15 @@
     "not_found": {"meaning": "the interface, adapter or name does not exist", "hint": "Run iface.list or adapter.list and use a name they return; names change when an adapter is replugged.", "retryable": false},
     "not_our_driver": {"meaning": "the interface or wiphy is not bound to this driver (the module api/params.json names)", "hint": "Use an interface of this driver (iface.list lists only those); the SDK does not manage other drivers' adapters.", "retryable": false},
     "permission": {"meaning": "the process lacks the capability the error names", "hint": "Run with the capability the error names (the op's x-privilege; driver.doctor shows what this process has).", "retryable": false},
-    "unsupported": {"meaning": "the op cannot run here: a requirement (x-requires) does not hold for the loaded module, the host is not Linux, or this SDK build lacks the op (nothing was sent); or the kernel answered EOPNOTSUPP (errno set: the request was sent and refused)", "hint": "Do not retry unchanged. The message names what is missing; ops.list and monitor.profile show what the loaded module and this build offer. Off Linux, run on the adapter's Linux host.", "retryable": false},
-    "invalid_argument": {"meaning": "an argument fails its schema or the op's rules (also a command-line usage error), or the kernel answered EINVAL (extack attached)", "hint": "Fix the argument the message or extack names (the op's parameter schemas are in docs/API.md). Do not retry unchanged.", "retryable": false},
+    "unsupported": {"meaning": "a requirement of the op (x-requires) does not hold for the loaded module: the driver cannot do this; nothing was sent", "hint": "Do not retry unchanged. The message names the requirement that does not hold; ops.list and monitor.profile show what the loaded module offers.", "retryable": false},
+    "invalid_argument": {"meaning": "an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)", "hint": "Fix the argument the message, the hint or extack names (the op's parameter schemas are in docs/API.md). Do not retry unchanged.", "retryable": false},
     "busy": {"meaning": "the kernel answered EBUSY, or the SDK saw beforehand that it would (one monitor vif more than the build takes per adapter: api/nl80211.json monitor_vif)", "hint": "The adapter is in a state that refuses this (it has every monitor vif the build takes, or another program holds it); change that state (iface.del for a vif), then call again.", "retryable": false},
     "no_device": {"meaning": "the device went away (ENODEV)", "hint": "The adapter or interface went away (unplugged, module reloaded). Run adapter.list again before any other call.", "retryable": false},
     "timeout": {"meaning": "the op did not finish within its timeout", "hint": "Read the state back before retrying; writes are idempotent, so repeating the call is safe.", "retryable": true},
     "drift": {"meaning": "strict mode: the module's API MAJOR differs from the SDK's, writes refused", "hint": "The module was built from another API major than this SDK. Use the SDK from the module's source tree; reads still work.", "retryable": false},
-    "kernel": {"meaning": "any other errno, including EPERM after the privilege check passed (the driver refused); errno and errno_name say which", "hint": "An errno the SDK does not classify; errno, errno_name and extack say which. Report it with the output of driver.identity.", "retryable": false},
-    "wrong_state": {"meaning": "the interface's live state does not meet the op's x-preconditions; nothing was sent; the hint names the op that fixes it", "hint": "Nothing was sent. Run the op this error's own hint names (the fixed_by of the op's x-preconditions, such as iface.set_type), then repeat the call.", "retryable": false}
+    "kernel": {"meaning": "any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which", "hint": "An errno the SDK does not classify; errno, errno_name and extack say which. Report it with the output of driver.identity.", "retryable": false},
+    "wrong_state": {"meaning": "a live state refuses the op: the interface's (the op's x-preconditions) or the loaded module's (a parameter it reads only at load); nothing was sent; the hint names the op, or the module reload, that fixes it", "hint": "Nothing was sent. Do what this error's own hint names (the op of the x-preconditions' fixed_by, such as iface.set_type, or a module reload with the parameter), then repeat the call.", "retryable": false},
+    "unavailable": {"meaning": "this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent", "hint": "Do not retry here. Off Linux, run on the adapter's Linux host; ops.list shows which ops this build runs.", "retryable": false}
   },
   "methods": [
     {
@@ -34,7 +35,7 @@
       "summary": "Which module is loaded and which manifest it was built from: version, srcversion, rtw_api, kernel release, and per adapter its USB identity.",
       "params": [],
       "result": {"name": "identity", "schema": {"$ref": "#/components/schemas/Identity"}},
-      "errors": [{"code": 4, "message": "unsupported"}, {"code": 5, "message": "invalid_argument"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 10, "message": "kernel"}],
+      "errors": [{"code": 5, "message": "invalid_argument"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 10, "message": "kernel"}, {"code": 12, "message": "unavailable"}],
       "x-transport": [{"kind": "sysfs", "paths": ["/sys/module/MODULE/{version,srcversion,parameters/rtw_api}", "/sys/class/ieee80211/*/device", "/sys/class/ieee80211/*/device/driver/module", "/sys/class/ieee80211/*/device/../idVendor", "/sys/class/ieee80211/*/device/../idProduct", "/sys/class/ieee80211/*/device/../bcdDevice", "/sys/class/ieee80211/*/device/../speed", "/sys/class/ieee80211/*/device/../busnum", "/sys/class/ieee80211/*/device/../devnum"]}, {"kind": "procfs", "paths": ["/proc/sys/kernel/osrelease"]}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_WIPHY", "attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"]}],
       "x-privilege": "none",
       "x-safety": "read",
@@ -43,7 +44,7 @@
       "x-since": "1.0",
       "x-conformance": "driver_identity",
       "examples": [
-        {"name": "the module, loaded", "description": "Generated by python/tests/catalog_examples.py from the recordings get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files (python/tests/owed.json). One adapter's answer: yours reports its own.", "params": [], "result": {"name": "identity", "value": {"module": {"loaded": true, "version": "v5.8.5.1_35583.20191029", "srcversion": "0123456789ABCDEF0123456", "rtw_api": "1.0+499a6a11d726"}, "kernel": "6.1.21+", "match": "exact", "adapters": [{"phy": "phy0", "wiphy": 85, "usb": {"id_vendor": "0bda", "id_product": "8813", "bcd_device": "0000", "speed_mbps": 5000, "busnum": 2, "devnum": 3}, "firmware": null, "chip_cut": null}], "capture_engine": {"c_extension": "absent", "c_extension_version": null, "parser": "python", "harvest": "python", "writer": "python"}}}}
+        {"name": "the module, loaded", "description": "Generated by python/tests/catalog_examples.py from the recordings get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files (python/tests/owed.json). One adapter's answer: yours reports its own.", "params": [], "result": {"name": "identity", "value": {"module": {"loaded": true, "version": "v5.8.5.1_35583.20191029", "srcversion": "0123456789ABCDEF0123456", "rtw_api": "1.0+499a6a11d726"}, "kernel": "6.1.21+", "match": "exact", "adapters": [{"phy": "phy0", "wiphy": 207, "usb": {"id_vendor": "0bda", "id_product": "8813", "bcd_device": "0000", "speed_mbps": 5000, "busnum": 2, "devnum": 3}, "firmware": null, "chip_cut": null}], "capture_engine": {"c_extension": "absent", "c_extension_version": null, "parser": "python", "harvest": "python", "writer": "python"}}}}
       ]
     },
     {
@@ -51,7 +52,7 @@
       "summary": "What this process can do here: its capabilities, the module, the pyroute2 in use, and for each op whether it may run or why not.",
       "params": [],
       "result": {"name": "doctor", "schema": {"$ref": "#/components/schemas/Doctor"}},
-      "errors": [{"code": 4, "message": "unsupported"}, {"code": 5, "message": "invalid_argument"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 10, "message": "kernel"}],
+      "errors": [{"code": 5, "message": "invalid_argument"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 10, "message": "kernel"}, {"code": 12, "message": "unavailable"}],
       "x-transport": [{"kind": "local"}, {"kind": "sysfs", "paths": ["/sys/module/MODULE", "/sys/class/ieee80211/*/device/driver/module"]}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_WIPHY", "attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"]}, {"kind": "procfs", "paths": ["/proc/self/status"]}],
       "x-privilege": "none",
       "x-safety": "read",
@@ -60,7 +61,7 @@
       "x-since": "1.0",
       "x-conformance": "driver_doctor",
       "examples": [
-        {"name": "a process without privileges", "description": "Generated by python/tests/catalog_examples.py from the recordings get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files (python/tests/owed.json). One adapter's answer: yours reports its own.", "params": [], "result": {"name": "doctor", "value": {"capabilities": {"CAP_NET_ADMIN": false, "CAP_NET_RAW": false}, "module": {"loaded": true, "rtw_api": "1.0+499a6a11d726", "match": "exact"}, "ops": {"driver.identity": {"may_run": true, "reason": null}, "driver.doctor": {"may_run": true, "reason": null}, "ops.list": {"may_run": true, "reason": null}, "manifest.get": {"may_run": true, "reason": null}, "adapter.list": {"may_run": true, "reason": null}, "adapter.capabilities": {"may_run": true, "reason": null}, "iface.list": {"may_run": true, "reason": null}, "iface.info": {"may_run": true, "reason": null}, "counters.read": {"may_run": true, "reason": null}, "params.read": {"may_run": true, "reason": null}, "monitor.profile": {"may_run": true, "reason": null}, "monitor.sample": {"may_run": false, "reason": "this process lacks CAP_NET_RAW"}, "monitor.capture": {"may_run": false, "reason": "not implemented in this SDK build: the catalog lists it ahead of its code (api/pending.json); nothing was sent"}, "link.set_state": {"may_run": false, "reason": "this process lacks CAP_NET_ADMIN"}, "iface.set_type": {"may_run": false, "reason": "this process lacks CAP_NET_ADMIN"}, "iface.set_monitor_flags": {"may_run": false, "reason": "this process lacks CAP_NET_ADMIN"}, "iface.set_channel": {"may_run": false, "reason": "this process lacks CAP_NET_ADMIN"}, "iface.add_monitor": {"may_run": false, "reason": "this process lacks CAP_NET_ADMIN"}, "iface.del": {"may_run": false, "reason": "this process lacks CAP_NET_ADMIN"}}, "problems": ["this process lacks CAP_NET_ADMIN: the ops that need it are refused (run them with it, or as root)", "this process lacks CAP_NET_RAW: the ops that need it are refused (run them with it, or as root)"]}}}
+        {"name": "a process without privileges", "description": "Generated by python/tests/catalog_examples.py from the recordings get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files (python/tests/owed.json). One adapter's answer: yours reports its own.", "params": [], "result": {"name": "doctor", "value": {"capabilities": {"CAP_NET_ADMIN": false, "CAP_NET_RAW": false}, "module": {"loaded": true, "rtw_api": "1.0+499a6a11d726", "match": "exact"}, "ops": {"driver.identity": {"may_run": true, "reason": null}, "driver.doctor": {"may_run": true, "reason": null}, "ops.list": {"may_run": true, "reason": null}, "manifest.get": {"may_run": true, "reason": null}, "adapter.list": {"may_run": true, "reason": null}, "adapter.capabilities": {"may_run": true, "reason": null}, "iface.list": {"may_run": true, "reason": null}, "iface.info": {"may_run": true, "reason": null}, "counters.read": {"may_run": true, "reason": null}, "params.read": {"may_run": true, "reason": null}, "monitor.profile": {"may_run": true, "reason": null}, "monitor.sample": {"may_run": false, "reason": "this process lacks CAP_NET_RAW"}, "monitor.capture": {"may_run": false, "reason": "not implemented in this SDK build: the catalog lists it ahead of its code (api/pending.json); nothing was sent"}, "link.set_state": {"may_run": false, "reason": "this process lacks CAP_NET_ADMIN"}, "iface.set_type": {"may_run": false, "reason": "this process lacks CAP_NET_ADMIN"}, "iface.set_monitor_flags": {"may_run": false, "reason": "this process lacks CAP_NET_ADMIN"}, "iface.set_channel": {"may_run": false, "reason": "this process lacks CAP_NET_ADMIN"}, "iface.add_monitor": {"may_run": false, "reason": "this process lacks CAP_NET_ADMIN"}, "iface.del": {"may_run": false, "reason": "this process lacks CAP_NET_ADMIN"}, "iface.set_txpower": {"may_run": false, "reason": "this process lacks CAP_NET_ADMIN"}, "reg.get": {"may_run": true, "reason": null}, "reg.set": {"may_run": false, "reason": "this process lacks CAP_NET_ADMIN"}, "params.set": {"may_run": true, "reason": null}}, "problems": ["this process lacks CAP_NET_ADMIN: the ops that need it are refused (run them with it, or as root)", "this process lacks CAP_NET_RAW: the ops that need it are refused (run them with it, or as root)"]}}}
       ]
     },
     {
@@ -72,7 +73,7 @@
          "description": "Only ops of this safety class."}
       ],
       "result": {"name": "ops", "schema": {"$ref": "#/components/schemas/OpsList"}},
-      "errors": [{"code": 4, "message": "unsupported"}, {"code": 5, "message": "invalid_argument"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 10, "message": "kernel"}],
+      "errors": [{"code": 5, "message": "invalid_argument"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 10, "message": "kernel"}, {"code": 12, "message": "unavailable"}],
       "x-transport": [{"kind": "local"}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_WIPHY", "attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"]}, {"kind": "sysfs", "paths": ["/sys/class/ieee80211/*/device/driver/module"]}],
       "x-privilege": "none",
       "x-safety": "read",
@@ -81,7 +82,7 @@
       "x-since": "1.0",
       "x-conformance": "ops_list",
       "examples": [
-        {"name": "the read ops, for a process without privileges", "description": "Generated by python/tests/catalog_examples.py from the recordings get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files (python/tests/owed.json). One adapter's answer: yours reports its own.", "params": [{"name": "safety", "value": "read"}], "result": {"name": "ops", "value": {"ops": [{"name": "driver.identity", "summary": "Which module is loaded and which manifest it was built from: version, srcversion, rtw_api, kernel release, and per adapter its USB identity.", "safety": "read", "privilege": "none", "available": true, "reason": null}, {"name": "driver.doctor", "summary": "What this process can do here: its capabilities, the module, the pyroute2 in use, and for each op whether it may run or why not.", "safety": "read", "privilege": "none", "available": true, "reason": null}, {"name": "ops.list", "summary": "Every op of this catalog with its safety class, privilege and, against the loaded module and this process, available true or the reason it is not.", "safety": "read", "privilege": "none", "available": true, "reason": null}, {"name": "manifest.get", "summary": "The manifest the SDK carries: its API id and versions, or one of its files (params, counters, nl80211, radiotap, catalog).", "safety": "read", "privilege": "none", "available": true, "reason": null}, {"name": "adapter.list", "summary": "The wiphys bound to this driver, each with its interfaces; wiphys of other drivers are counted, not described.", "safety": "read", "privilege": "none", "available": true, "reason": null}, {"name": "adapter.capabilities", "summary": "What the loaded module tells cfg80211 about one adapter (split wiphy dump): interface types, commands, ciphers, feature flags, bands and channels, combinations, limits.", "safety": "read", "privilege": "none", "available": true, "reason": null}, {"name": "iface.list", "summary": "The network interfaces of this driver's adapters: name, index, wiphy, type, MAC.", "safety": "read", "privilege": "none", "available": true, "reason": null}, {"name": "iface.info", "summary": "One interface: type, MAC, operating frequency and width, TX power level, link state.", "safety": "read", "privilege": "none", "available": true, "reason": null}, {"name": "counters.read", "summary": "The driver's ethtool -S counters of an interface, each with kind, scope, unit and domain from the manifest, and the epoch they count in.", "safety": "read", "privilege": "none", "available": true, "reason": null}, {"name": "params.read", "summary": "The module parameters of the loaded module as /sys/module/MODULE/parameters shows them, with type, perm, live, read_after_load, default and text from the manifest.", "safety": "read", "privilege": "none", "available": true, "reason": null}, {"name": "monitor.profile", "summary": "The capture profile of an interface: which monitor flags the driver honors, which are active, and which radiotap fields this build always, sometimes and never delivers on receive, and honors on injection.", "safety": "read", "privilege": "none", "available": true, "reason": null}, {"name": "monitor.sample", "summary": "Read a bounded number of frames from a monitor interface and return each one's radiotap fields as parsed against the manifest, with the kernel's receive timestamp; the raw header and 802.11 bytes on request; a capture report says how the capture ended, what the kernel stored and dropped, and which engine ran.", "safety": "read", "privilege": "CAP_NET_RAW", "available": false, "reason": "this process lacks CAP_NET_RAW"}, {"name": "monitor.capture", "summary": "Capture frames from a monitor interface into a new pcap or pcapng file until a bound is reached (a duration, a frame count or a file size; at least one is required), and return what was written with the capture report. The frames go from the kernel's ring to the file unparsed; a pcapng file names the module that captured it (rtw_api, srcversion, capture profile) in its interface block.", "safety": "read", "privilege": "CAP_NET_RAW", "available": false, "reason": "not implemented in this SDK build: the catalog lists it ahead of its code (api/pending.json); nothing was sent"}]}}}
+        {"name": "the read ops, for a process without privileges", "description": "Generated by python/tests/catalog_examples.py from the recordings get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files (python/tests/owed.json). One adapter's answer: yours reports its own.", "params": [{"name": "safety", "value": "read"}], "result": {"name": "ops", "value": {"ops": [{"name": "driver.identity", "summary": "Which module is loaded and which manifest it was built from: version, srcversion, rtw_api, kernel release, and per adapter its USB identity.", "safety": "read", "privilege": "none", "available": true, "reason": null}, {"name": "driver.doctor", "summary": "What this process can do here: its capabilities, the module, the pyroute2 in use, and for each op whether it may run or why not.", "safety": "read", "privilege": "none", "available": true, "reason": null}, {"name": "ops.list", "summary": "Every op of this catalog with its safety class, privilege and, against the loaded module and this process, available true or the reason it is not.", "safety": "read", "privilege": "none", "available": true, "reason": null}, {"name": "manifest.get", "summary": "The manifest the SDK carries: its API id and versions, or one of its files (params, counters, nl80211, radiotap, catalog).", "safety": "read", "privilege": "none", "available": true, "reason": null}, {"name": "adapter.list", "summary": "The wiphys bound to this driver, each with its interfaces; wiphys of other drivers are counted, not described.", "safety": "read", "privilege": "none", "available": true, "reason": null}, {"name": "adapter.capabilities", "summary": "What the loaded module tells cfg80211 about one adapter (split wiphy dump): interface types, commands, ciphers, feature flags, bands and channels, combinations, limits.", "safety": "read", "privilege": "none", "available": true, "reason": null}, {"name": "iface.list", "summary": "The network interfaces of this driver's adapters: name, index, wiphy, type, MAC.", "safety": "read", "privilege": "none", "available": true, "reason": null}, {"name": "iface.info", "summary": "One interface: type, MAC, operating frequency and width, TX power level, link state.", "safety": "read", "privilege": "none", "available": true, "reason": null}, {"name": "counters.read", "summary": "The driver's ethtool -S counters of an interface, each with kind, scope, unit and domain from the manifest, and the epoch they count in.", "safety": "read", "privilege": "none", "available": true, "reason": null}, {"name": "params.read", "summary": "The module parameters of the loaded module as /sys/module/MODULE/parameters shows them, with type, perm, live, read_after_load, default and text from the manifest.", "safety": "read", "privilege": "none", "available": true, "reason": null}, {"name": "monitor.profile", "summary": "The capture profile of an interface: which monitor flags the driver honors, which are active, and which radiotap fields this build always, sometimes and never delivers on receive, and honors on injection.", "safety": "read", "privilege": "none", "available": true, "reason": null}, {"name": "monitor.sample", "summary": "Read a bounded number of frames from a monitor interface and return each one's radiotap fields as parsed against the manifest, with the kernel's receive timestamp; the raw header and 802.11 bytes on request; a capture report says how the capture ended, what the kernel stored and dropped, and which engine ran.", "safety": "read", "privilege": "CAP_NET_RAW", "available": false, "reason": "this process lacks CAP_NET_RAW"}, {"name": "monitor.capture", "summary": "Capture frames from a monitor interface into a new pcap or pcapng file until a bound is reached (a duration, a frame count or a file size; at least one is required), and return what was written with the capture report. The frames go from the kernel's ring to the file unparsed; a pcapng file names the module that captured it (rtw_api, srcversion, capture profile) in its interface block.", "safety": "read", "privilege": "CAP_NET_RAW", "available": false, "reason": "not implemented in this SDK build: the catalog lists it ahead of its code (api/pending.json); nothing was sent"}, {"name": "reg.get", "summary": "The regulatory domain in force, as iw reg get: the kernel's global domain (alpha2, DFS region, rules), and per adapter of this driver the domain the wiphy holds of its own (this driver registers a custom domain) and its channels as the kernel has them now (disabled, no_ir, radar, the limit flags, max TX power, DFS state), with the driver's channel plan in force (plan) when the module reports it.", "safety": "read", "privilege": "none", "available": true, "reason": null}]}}}
       ]
     },
     {
@@ -109,7 +110,7 @@
       "summary": "The wiphys bound to this driver, each with its interfaces; wiphys of other drivers are counted, not described.",
       "params": [],
       "result": {"name": "adapters", "schema": {"$ref": "#/components/schemas/AdapterList"}},
-      "errors": [{"code": 3, "message": "permission"}, {"code": 4, "message": "unsupported"}, {"code": 5, "message": "invalid_argument"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 10, "message": "kernel"}],
+      "errors": [{"code": 3, "message": "permission"}, {"code": 5, "message": "invalid_argument"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 10, "message": "kernel"}, {"code": 12, "message": "unavailable"}],
       "x-transport": [{"kind": "nl80211", "cmd": "NL80211_CMD_GET_WIPHY", "attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"]}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_INTERFACE", "attrs": []}, {"kind": "sysfs", "paths": ["/sys/class/ieee80211/*/device/driver", "/sys/class/ieee80211/*/device/driver/module"]}],
       "x-privilege": "none",
       "x-safety": "read",
@@ -118,7 +119,7 @@
       "x-since": "1.0",
       "x-conformance": "adapter_list",
       "examples": [
-        {"name": "an adapter of this driver beside one of another", "description": "Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, foreign_wiphy (python/tests/owed.json). One adapter's answer: yours reports its own.", "params": [], "result": {"name": "adapters", "value": {"adapters": [{"wiphy": 85, "phy": "phy0", "interfaces": ["wlan0"]}], "other_drivers": 1}}}
+        {"name": "an adapter of this driver beside one of another", "description": "Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, foreign_wiphy (python/tests/owed.json). One adapter's answer: yours reports its own.", "params": [], "result": {"name": "adapters", "value": {"adapters": [{"wiphy": 207, "phy": "phy0", "interfaces": ["wlan0"]}], "other_drivers": 1}}}
       ]
     },
     {
@@ -128,7 +129,7 @@
         {"name": "adapter", "required": true, "schema": {"$ref": "#/components/schemas/AdapterRef"}}
       ],
       "result": {"name": "capabilities", "schema": {"$ref": "#/components/schemas/Capabilities"}},
-      "errors": [{"code": 1, "message": "not_found"}, {"code": 2, "message": "not_our_driver"}, {"code": 4, "message": "unsupported"}, {"code": 5, "message": "invalid_argument"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 10, "message": "kernel"}],
+      "errors": [{"code": 1, "message": "not_found"}, {"code": 2, "message": "not_our_driver"}, {"code": 5, "message": "invalid_argument"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 10, "message": "kernel"}, {"code": 12, "message": "unavailable"}],
       "x-transport": [{"kind": "nl80211", "cmd": "NL80211_CMD_GET_WIPHY", "attrs": ["NL80211_ATTR_WIPHY", "NL80211_ATTR_SPLIT_WIPHY_DUMP"]}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_PROTOCOL_FEATURES", "attrs": []}, {"kind": "sysfs", "paths": ["/sys/class/ieee80211/*/device/driver/module"]}],
       "x-privilege": "none",
       "x-safety": "read",
@@ -137,7 +138,7 @@
       "x-since": "1.0",
       "x-conformance": "adapter_capabilities",
       "examples": [
-        {"name": "what the adapter offers now", "description": "Generated by python/tests/catalog_examples.py from the recordings get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files (python/tests/owed.json). One adapter's answer: yours reports its own.", "params": [{"name": "adapter", "value": "phy0"}], "result": {"name": "capabilities", "value": {"wiphy": 85, "phy": "phy0", "iftypes": ["adhoc", "station", "ap", "monitor", "p2p_client", "p2p_go"], "software_iftypes": ["monitor"], "commands": ["NL80211_CMD_CONNECT", "NL80211_CMD_DEL_PMKSA", "NL80211_CMD_DISCONNECT", "NL80211_CMD_FLUSH_PMKSA", "NL80211_CMD_FRAME", "NL80211_CMD_JOIN_IBSS", "NL80211_CMD_NEW_INTERFACE", "NL80211_CMD_NEW_KEY", "NL80211_CMD_NEW_STATION", "NL80211_CMD_REMAIN_ON_CHANNEL", "NL80211_CMD_SET_BSS", "NL80211_CMD_SET_CHANNEL", "NL80211_CMD_SET_INTERFACE", "NL80211_CMD_SET_PMKSA", "NL80211_CMD_SET_WIPHY_NETNS", "NL80211_CMD_START_AP"], "ciphers": ["WEP40", "WEP104", "TKIP", "CCMP", "AES_CMAC"], "features": ["SAE", "SCAN_FLUSH", "ADVERTISE_CHAN_LIMITS"], "bands": {"2ghz": {"freqs": [2412, 2417, 2422, 2427, 2432, 2437, 2442, 2447, 2452, 2457, 2462, 2467, 2472, 2484], "disabled": [], "widths": [20, 40], "flags": {}}, "5ghz": {"freqs": [5180, 5200, 5220, 5240, 5260, 5280, 5300, 5320, 5500, 5520, 5540, 5560, 5580, 5600, 5620, 5640, 5660, 5680, 5700, 5720, 5745, 5765, 5785, 5805, 5825, 5845, 5865, 5885], "disabled": [], "widths": [20, 40, 80], "flags": {}}}}}}
+        {"name": "what the adapter offers now", "description": "Generated by python/tests/catalog_examples.py from the recordings get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files (python/tests/owed.json). One adapter's answer: yours reports its own.", "params": [{"name": "adapter", "value": "phy0"}], "result": {"name": "capabilities", "value": {"wiphy": 207, "phy": "phy0", "iftypes": ["adhoc", "station", "ap", "monitor", "p2p_client", "p2p_go"], "software_iftypes": ["monitor"], "commands": ["NL80211_CMD_CONNECT", "NL80211_CMD_DEL_PMKSA", "NL80211_CMD_DISCONNECT", "NL80211_CMD_FLUSH_PMKSA", "NL80211_CMD_FRAME", "NL80211_CMD_JOIN_IBSS", "NL80211_CMD_NEW_INTERFACE", "NL80211_CMD_NEW_KEY", "NL80211_CMD_NEW_STATION", "NL80211_CMD_REMAIN_ON_CHANNEL", "NL80211_CMD_SET_BSS", "NL80211_CMD_SET_CHANNEL", "NL80211_CMD_SET_INTERFACE", "NL80211_CMD_SET_PMKSA", "NL80211_CMD_SET_WIPHY_NETNS", "NL80211_CMD_START_AP"], "ciphers": ["WEP40", "WEP104", "TKIP", "CCMP", "AES_CMAC"], "features": ["SAE", "SCAN_FLUSH", "ADVERTISE_CHAN_LIMITS"], "bands": {"2ghz": {"freqs": [2412, 2417, 2422, 2427, 2432, 2437, 2442, 2447, 2452, 2457, 2462, 2467, 2472, 2484], "disabled": [], "widths": [20, 40], "flags": {}}, "5ghz": {"freqs": [5180, 5200, 5220, 5240, 5260, 5280, 5300, 5320, 5500, 5520, 5540, 5560, 5580, 5600, 5620, 5640, 5660, 5680, 5700, 5720, 5745, 5765, 5785, 5805, 5825, 5845, 5865, 5885], "disabled": [], "widths": [20, 40, 80], "flags": {}}}}}}
       ]
     },
     {
@@ -147,7 +148,7 @@
         {"name": "adapter", "required": false, "schema": {"$ref": "#/components/schemas/AdapterRef"}}
       ],
       "result": {"name": "interfaces", "schema": {"$ref": "#/components/schemas/IfaceList"}},
-      "errors": [{"code": 1, "message": "not_found"}, {"code": 2, "message": "not_our_driver"}, {"code": 4, "message": "unsupported"}, {"code": 5, "message": "invalid_argument"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 10, "message": "kernel"}],
+      "errors": [{"code": 1, "message": "not_found"}, {"code": 2, "message": "not_our_driver"}, {"code": 5, "message": "invalid_argument"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 10, "message": "kernel"}, {"code": 12, "message": "unavailable"}],
       "x-transport": [{"kind": "nl80211", "cmd": "NL80211_CMD_GET_INTERFACE", "attrs": []}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_WIPHY", "attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"]}, {"kind": "sysfs", "paths": ["/sys/class/ieee80211/*/device/driver/module"]}],
       "x-privilege": "none",
       "x-safety": "read",
@@ -156,7 +157,7 @@
       "x-since": "1.0",
       "x-conformance": "iface_list",
       "examples": [
-        {"name": "the adapter's interface", "description": "Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files (python/tests/owed.json). One adapter's answer: yours reports its own.", "params": [], "result": {"name": "interfaces", "value": {"interfaces": [{"ifname": "wlan0", "ifindex": 152, "wiphy": 85, "iftype": "monitor", "mac": "02:00:00:00:00:01"}]}}}
+        {"name": "the adapter's interface", "description": "Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files (python/tests/owed.json). One adapter's answer: yours reports its own.", "params": [], "result": {"name": "interfaces", "value": {"interfaces": [{"ifname": "wlan0", "ifindex": 319, "wiphy": 207, "iftype": "monitor", "mac": "02:00:00:00:00:01"}]}}}
       ]
     },
     {
@@ -166,7 +167,7 @@
         {"name": "ifname", "required": true, "schema": {"$ref": "#/components/schemas/Ifname"}}
       ],
       "result": {"name": "interface", "schema": {"$ref": "#/components/schemas/IfaceInfo"}},
-      "errors": [{"code": 1, "message": "not_found"}, {"code": 2, "message": "not_our_driver"}, {"code": 4, "message": "unsupported"}, {"code": 5, "message": "invalid_argument"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 10, "message": "kernel"}],
+      "errors": [{"code": 1, "message": "not_found"}, {"code": 2, "message": "not_our_driver"}, {"code": 5, "message": "invalid_argument"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 10, "message": "kernel"}, {"code": 12, "message": "unavailable"}],
       "x-transport": [{"kind": "nl80211", "cmd": "NL80211_CMD_GET_INTERFACE", "attrs": ["NL80211_ATTR_IFINDEX"]}, {"kind": "rtnetlink"}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_WIPHY", "attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"]}, {"kind": "sysfs", "paths": ["/sys/class/ieee80211/*/device/driver/module"]}],
       "x-privilege": "none",
       "x-safety": "read",
@@ -175,7 +176,7 @@
       "x-since": "1.0",
       "x-conformance": "iface_info",
       "examples": [
-        {"name": "a monitor interface", "description": "Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, get_interface_by_ifindex, link_state (python/tests/owed.json). One adapter's answer: yours reports its own.", "params": [{"name": "ifname", "value": "wlan0"}], "result": {"name": "interface", "value": {"ifname": "wlan0", "ifindex": 152, "wiphy": 85, "iftype": "monitor", "mac": "02:00:00:00:00:01", "freq": 2437, "width": "20_noht", "center_freq1": 2437, "tx_power_mbm": 1800, "up": true}}}
+        {"name": "a monitor interface", "description": "Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, link_state (python/tests/owed.json). One adapter's answer: yours reports its own.", "params": [{"name": "ifname", "value": "wlan0"}], "result": {"name": "interface", "value": {"ifname": "wlan0", "ifindex": 319, "wiphy": 207, "iftype": "monitor", "mac": "02:00:00:00:00:01", "freq": 2437, "width": "20_noht", "center_freq1": 2437, "tx_power_mbm": null, "up": true}}}
       ]
     },
     {
@@ -189,7 +190,7 @@
          "description": "Only counters of this domain (needs the stat table: kind columns)."}
       ],
       "result": {"name": "counters", "schema": {"$ref": "#/components/schemas/Counters"}},
-      "errors": [{"code": 1, "message": "not_found"}, {"code": 2, "message": "not_our_driver"}, {"code": 4, "message": "unsupported"}, {"code": 5, "message": "invalid_argument"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 10, "message": "kernel"}],
+      "errors": [{"code": 1, "message": "not_found"}, {"code": 2, "message": "not_our_driver"}, {"code": 5, "message": "invalid_argument"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 10, "message": "kernel"}, {"code": 12, "message": "unavailable"}],
       "x-transport": [{"kind": "ethtool", "requests": ["ETHTOOL_GDRVINFO", "ETHTOOL_GSSET_INFO", "ETHTOOL_GSTRINGS", "ETHTOOL_GSTATS"]}, {"kind": "sysfs", "paths": ["/sys/module/MODULE/srcversion", "/sys/class/ieee80211/*/device/driver/module", "/sys/class/ieee80211/*/device/../devnum"]}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_INTERFACE", "attrs": ["NL80211_ATTR_IFINDEX"]}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_WIPHY", "attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"]}, {"kind": "procfs", "paths": ["/proc/sys/kernel/random/boot_id"]}],
       "x-privilege": "none",
       "x-safety": "read",
@@ -198,7 +199,7 @@
       "x-since": "1.0",
       "x-conformance": "counters_read",
       "examples": [
-        {"name": "the counters of an interface", "description": "Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: ethtool_values, files (python/tests/owed.json). One adapter's answer: yours reports its own.", "params": [{"name": "ifname", "value": "wlan0"}], "result": {"name": "counters", "value": {"read_from": "wlan0", "labeled": true, "counters": [{"name": "rx_drop_agg_chain", "value": 1, "kind": null, "scope": null, "unit": null, "domain": null}, {"name": "rx_skip_crc_err", "value": 2, "kind": null, "scope": null, "unit": null, "domain": null}, {"name": "tx_acked", "value": 3, "kind": null, "scope": null, "unit": null, "domain": null}], "epoch": {"boot_id": "00000000-0000-4000-8000-000000000000", "ifindex": 152, "srcversion": "0123456789ABCDEF0123456", "rtw_api": "1.0+499a6a11d726", "usb_devnum": 3}}}}
+        {"name": "the counters of an interface", "description": "Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: ethtool_values, files (python/tests/owed.json). One adapter's answer: yours reports its own.", "params": [{"name": "ifname", "value": "wlan0"}], "result": {"name": "counters", "value": {"read_from": "wlan0", "labeled": true, "counters": [{"name": "rx_drop_agg_chain", "value": 1, "kind": null, "scope": null, "unit": null, "domain": null}, {"name": "rx_skip_crc_err", "value": 2, "kind": null, "scope": null, "unit": null, "domain": null}, {"name": "tx_acked", "value": 3, "kind": null, "scope": null, "unit": null, "domain": null}], "epoch": {"boot_id": "00000000-0000-4000-8000-000000000000", "ifindex": 319, "srcversion": "0123456789ABCDEF0123456", "rtw_api": "1.0+499a6a11d726", "usb_devnum": 3}}}}
       ]
     },
     {
@@ -208,7 +209,7 @@
         {"name": "names", "required": false, "schema": {"type": "array", "items": {"type": "string"}}}
       ],
       "result": {"name": "params", "schema": {"$ref": "#/components/schemas/Params"}},
-      "errors": [{"code": 1, "message": "not_found"}, {"code": 5, "message": "invalid_argument"}, {"code": 8, "message": "timeout"}, {"code": 10, "message": "kernel"}],
+      "errors": [{"code": 1, "message": "not_found"}, {"code": 5, "message": "invalid_argument"}, {"code": 8, "message": "timeout"}, {"code": 10, "message": "kernel"}, {"code": 12, "message": "unavailable"}],
       "x-transport": [{"kind": "sysfs", "paths": ["/sys/module/MODULE/parameters/*", "/sys/module/MODULE/parameters"]}],
       "x-privilege": "none",
       "x-safety": "read",
@@ -217,7 +218,7 @@
       "x-since": "1.0",
       "x-conformance": "params_read",
       "examples": [
-        {"name": "one parameter", "description": "Generated by python/tests/catalog_examples.py from no kernel answer; modeled, not yet recorded: files (python/tests/owed.json). One adapter's answer: yours reports its own.", "params": [{"name": "names", "value": ["rtw_inject_hold_us"]}], "result": {"name": "params", "value": {"labeled": true, "params": [{"name": "rtw_inject_hold_us", "value": "0", "type": "uint", "perm": "0644", "live": true, "read_after_load": true, "default": "0", "text": "Monitor injection: hold a frame up to this many us so that the next ones share its USB transfer (see above)"}]}}}
+        {"name": "one parameter", "description": "Generated by python/tests/catalog_examples.py from no kernel answer; modeled, not yet recorded: files (python/tests/owed.json). One adapter's answer: yours reports its own.", "params": [{"name": "names", "value": ["rtw_drv_log_level"]}], "result": {"name": "params", "value": {"labeled": true, "params": [{"name": "rtw_drv_log_level", "value": "1", "type": "uint", "perm": "0644", "live": true, "read_after_load": true, "default": "1", "text": "Log level: 0 = none, 1 = always ... 5 = debug; 6 and above count as 5 (see above)"}]}}}
       ]
     },
     {
@@ -227,7 +228,7 @@
         {"name": "ifname", "required": true, "schema": {"$ref": "#/components/schemas/Ifname"}}
       ],
       "result": {"name": "profile", "schema": {"$ref": "#/components/schemas/MonitorProfile"}},
-      "errors": [{"code": 1, "message": "not_found"}, {"code": 2, "message": "not_our_driver"}, {"code": 4, "message": "unsupported"}, {"code": 5, "message": "invalid_argument"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 10, "message": "kernel"}],
+      "errors": [{"code": 1, "message": "not_found"}, {"code": 2, "message": "not_our_driver"}, {"code": 5, "message": "invalid_argument"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 10, "message": "kernel"}, {"code": 12, "message": "unavailable"}],
       "x-transport": [{"kind": "local"}, {"kind": "ethtool", "requests": ["ETHTOOL_GSTRINGS", "ETHTOOL_GSTATS"]}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_INTERFACE", "attrs": ["NL80211_ATTR_IFINDEX"]}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_WIPHY", "attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"]}, {"kind": "sysfs", "paths": ["/sys/class/ieee80211/*/device/driver/module"]}],
       "x-privilege": "none",
       "x-safety": "read",
@@ -237,7 +238,7 @@
       "x-conformance": "monitor_profile",
       "examples": [
         {"name": "the module of this tree", "description": "Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: ethtool_values, files (python/tests/owed.json). One adapter's answer: yours reports its own.", "params": [{"name": "ifname", "value": "wlan0"}], "result": {"name": "profile", "value": {"flags": {"fcsfail": "accepted_ignored", "plcpfail": "accepted_ignored", "control": "accepted_ignored", "other_bss": "accepted_ignored", "cook_frames": "accepted_ignored", "active": "refused"}, "active": {"fcsfail_if": "unknown", "fcsfail_vif": "unknown"}, "radiotap_rx": {"always": ["it_len", "flags", "fcs_included", "fcs_ok", "wep", "frag", "freq", "band", "modulation", "rx_flags"], "conditional": [{"field": "rate_kbps", "condition": "in->rate <= RTW_RTAP_RATE_OFDM_LAST"}, {"field": "mcs", "condition": "in->rate >= RTW_RTAP_RATE_HT_FIRST && in->rate <= RTW_RTAP_RATE_HT_LAST"}, {"field": "vht", "condition": "in->rate >= RTW_RTAP_RATE_VHT_FIRST && in->rate <= RTW_RTAP_RATE_VHT_LAST"}, {"field": "signal_dbm", "condition": "in->have_signal"}, {"field": "antenna", "condition": "!chains"}, {"field": "chains", "condition": "per-chain words present"}, {"field": "ampdu_ref", "condition": "in->in_ampdu"}], "never": []}, "radiotap_tx": {"fields": ["flags", "tx_flags", "data_retries", "rate", "mcs", "vht"]}, "tx_status": "absent", "tsft": "absent", "capture_engine": {"c_extension": "absent", "c_extension_version": null, "parser": "python", "harvest": "python", "writer": "python"}}}},
-        {"name": "a module that reports no rtw_api", "description": "Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: ethtool_values, files (python/tests/owed.json). One adapter's answer: yours reports its own.", "params": [{"name": "ifname", "value": "wlan0"}], "result": {"name": "profile", "value": {"flags": {"fcsfail": "unknown", "plcpfail": "unknown", "control": "unknown", "other_bss": "unknown", "cook_frames": "unknown", "active": "refused"}, "active": {"fcsfail_if": "unknown", "fcsfail_vif": "unknown"}, "radiotap_rx": {"always": ["it_len", "flags", "fcs_included", "fcs_ok", "wep", "frag", "freq", "band", "modulation", "rx_flags"], "conditional": [{"field": "rate_kbps", "condition": "in->rate <= RTW_RTAP_RATE_OFDM_LAST"}, {"field": "mcs", "condition": "in->rate >= RTW_RTAP_RATE_HT_FIRST && in->rate <= RTW_RTAP_RATE_HT_LAST"}, {"field": "vht", "condition": "in->rate >= RTW_RTAP_RATE_VHT_FIRST && in->rate <= RTW_RTAP_RATE_VHT_LAST"}, {"field": "signal_dbm", "condition": "in->have_signal"}, {"field": "antenna", "condition": "!chains"}, {"field": "chains", "condition": "per-chain words present"}, {"field": "ampdu_ref", "condition": "in->in_ampdu"}], "never": []}, "radiotap_tx": {"fields": ["flags", "tx_flags", "data_retries", "rate", "mcs", "vht"]}, "tx_status": "absent", "tsft": "absent", "capture_engine": {"c_extension": "absent", "c_extension_version": null, "parser": "python", "harvest": "python", "writer": "python"}}}}
+        {"name": "a module that reports no rtw_api", "description": "Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: ethtool_values, files (python/tests/owed.json). One adapter's answer: yours reports its own.", "params": [{"name": "ifname", "value": "wlan0"}], "result": {"name": "profile", "value": {"flags": {"fcsfail": "unknown", "plcpfail": "unknown", "control": "unknown", "other_bss": "unknown", "cook_frames": "unknown", "active": "refused"}, "active": {"fcsfail_if": "unknown", "fcsfail_vif": "unknown"}, "radiotap_rx": null, "radiotap_tx": null, "tx_status": "unknown", "tsft": "unknown", "capture_engine": {"c_extension": "absent", "c_extension_version": null, "parser": "python", "harvest": "python", "writer": "python"}}}}
       ]
     },
     {
@@ -247,22 +248,23 @@
         {"name": "ifname", "required": true, "schema": {"$ref": "#/components/schemas/Ifname"}},
         {"name": "max_frames", "required": false, "schema": {"x-policy": "an SDK bound on one call's work", "type": "integer", "minimum": 1, "maximum": 1000, "default": 16}},
         {"name": "wait_ms", "required": false, "schema": {"x-policy": "an SDK bound on one call's wait", "type": "integer", "minimum": 1, "maximum": 60000, "default": 2000},
-         "description": "How long to wait for max_frames frames; the sample ends with capture.ended timeout after it."},
+         "description": "How long to wait for max_frames frames; the sample ends with capture.ended timeout after it. The call's timeout_ms bounds it: a longer wait is cut to the time the call has left, with a warning."},
         {"name": "payload", "required": false, "schema": {"type": "boolean", "default": false},
          "description": "Also return rtap_raw, dot11 (hex) and fcs_len per frame."}
       ],
       "result": {"name": "sample", "schema": {"$ref": "#/components/schemas/Sample"}},
-      "errors": [{"code": 1, "message": "not_found"}, {"code": 2, "message": "not_our_driver"}, {"code": 3, "message": "permission"}, {"code": 4, "message": "unsupported"}, {"code": 5, "message": "invalid_argument"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 10, "message": "kernel"}, {"code": 11, "message": "wrong_state"}],
-      "x-transport": [{"kind": "packet", "socket": "AF_PACKET SOCK_RAW ETH_P_ALL"}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_INTERFACE", "attrs": ["NL80211_ATTR_IFINDEX"]}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_WIPHY", "attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"]}, {"kind": "sysfs", "paths": ["/sys/class/ieee80211/*/device/driver/module"]}],
+      "errors": [{"code": 1, "message": "not_found"}, {"code": 2, "message": "not_our_driver"}, {"code": 3, "message": "permission"}, {"code": 4, "message": "unsupported"}, {"code": 5, "message": "invalid_argument"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 10, "message": "kernel"}, {"code": 11, "message": "wrong_state"}, {"code": 12, "message": "unavailable"}],
+      "x-transport": [{"kind": "packet", "socket": "AF_PACKET SOCK_RAW ETH_P_ALL"}, {"kind": "rtnetlink"}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_INTERFACE", "attrs": ["NL80211_ATTR_IFINDEX"]}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_WIPHY", "attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"]}, {"kind": "sysfs", "paths": ["/sys/class/ieee80211/*/device/driver/module"]}],
       "x-privilege": "CAP_NET_RAW",
       "x-safety": "read",
       "x-idempotent": true,
-      "x-preconditions": [{"iface_type": "monitor", "fixed_by": "iface.set_type"}],
+      "x-preconditions": [{"iface_type": "monitor", "fixed_by": "iface.set_type"}, {"link": "up", "fixed_by": "link.set_state"}],
       "x-requires": [{"iftype": "monitor"}],
       "x-since": "1.0",
       "x-conformance": "monitor_sample",
       "examples": [
-        {"name": "on a station interface", "description": "Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, get_interface_by_ifindex, get_interface_station (python/tests/owed.json). One adapter's answer: yours reports its own.", "params": [{"name": "ifname", "value": "wlan0"}], "x-error": {"code": "wrong_state", "hint": "make it a monitor interface first with iface.set_type {\"ifname\": \"wlan0\", \"iftype\": \"monitor\"}, which is disruptive: allow=['disruptive'] (--allow disruptive)"}}
+        {"name": "on a station interface", "description": "Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, get_interface_channel (python/tests/owed.json). One adapter's answer: yours reports its own.", "params": [{"name": "ifname", "value": "wlan0"}], "x-error": {"code": "wrong_state", "hint": "make it a monitor interface first with iface.set_type {\"ifname\": \"wlan0\", \"iftype\": \"monitor\"}, which is disruptive: allow=['disruptive'] (--allow disruptive)"}},
+        {"name": "a monitor interface whose link is down", "description": "Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, link_state (python/tests/owed.json). One adapter's answer: yours reports its own.", "params": [{"name": "ifname", "value": "wlan0"}], "x-error": {"code": "wrong_state", "hint": "bring it up first with link.set_state {\"ifname\": \"wlan0\", \"up\": true}, which is disruptive: allow=['disruptive'] (--allow disruptive)"}}
       ]
     },
     {
@@ -283,19 +285,20 @@
          "description": "Bounds the file size, headers included; the record that would cross it is not written."}
       ],
       "result": {"name": "file", "schema": {"$ref": "#/components/schemas/CaptureFile"}},
-      "errors": [{"code": 1, "message": "not_found"}, {"code": 2, "message": "not_our_driver"}, {"code": 3, "message": "permission"}, {"code": 4, "message": "unsupported"}, {"code": 5, "message": "invalid_argument"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 10, "message": "kernel"}, {"code": 11, "message": "wrong_state"}],
-      "x-transport": [{"kind": "packet", "socket": "AF_PACKET SOCK_RAW ETH_P_ALL"}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_INTERFACE", "attrs": ["NL80211_ATTR_IFINDEX"]}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_WIPHY", "attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"]}, {"kind": "sysfs", "paths": ["/sys/class/ieee80211/*/device/driver/module"]}],
+      "errors": [{"code": 1, "message": "not_found"}, {"code": 2, "message": "not_our_driver"}, {"code": 3, "message": "permission"}, {"code": 4, "message": "unsupported"}, {"code": 5, "message": "invalid_argument"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 10, "message": "kernel"}, {"code": 11, "message": "wrong_state"}, {"code": 12, "message": "unavailable"}],
+      "x-transport": [{"kind": "packet", "socket": "AF_PACKET SOCK_RAW ETH_P_ALL"}, {"kind": "rtnetlink"}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_INTERFACE", "attrs": ["NL80211_ATTR_IFINDEX"]}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_WIPHY", "attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"]}, {"kind": "sysfs", "paths": ["/sys/class/ieee80211/*/device/driver/module"]}],
       "x-privilege": "CAP_NET_RAW",
       "x-safety": "read",
       "x-idempotent": false,
-      "x-preconditions": [{"iface_type": "monitor", "fixed_by": "iface.set_type"}],
+      "x-preconditions": [{"iface_type": "monitor", "fixed_by": "iface.set_type"}, {"link": "up", "fixed_by": "link.set_state"}],
       "x-params-any-of": [["duration_ms", "max_frames", "max_bytes"]],
       "x-effects": ["file"],
       "x-requires": [{"iftype": "monitor"}],
       "x-since": "1.0",
       "x-conformance": "monitor_capture",
       "examples": [
-        {"name": "on a station interface: refused, nothing sent", "description": "Written by hand while monitor.capture is pending (api/pending.json): it states no adapter value; generated once the op lands.", "params": [{"name": "ifname", "value": "wlan1"}, {"name": "path", "value": "/var/tmp/wlan1.pcapng"}, {"name": "duration_ms", "value": 10000}], "x-error": {"code": "wrong_state", "hint": "make it a monitor interface first with iface.set_type {\"ifname\": \"wlan1\", \"iftype\": \"monitor\"}, which is disruptive: allow=['disruptive'] (--allow disruptive)"}}
+        {"name": "on a station interface: refused, nothing sent", "description": "Written by hand while monitor.capture is pending (api/pending.json): it states no adapter value; generated once the op lands.", "params": [{"name": "ifname", "value": "wlan1"}, {"name": "path", "value": "/var/tmp/wlan1.pcapng"}, {"name": "duration_ms", "value": 10000}], "x-error": {"code": "wrong_state", "hint": "make it a monitor interface first with iface.set_type {\"ifname\": \"wlan1\", \"iftype\": \"monitor\"}, which is disruptive: allow=['disruptive'] (--allow disruptive)"}},
+        {"name": "a monitor interface whose link is down: refused, nothing sent", "description": "Written by hand while monitor.capture is pending (api/pending.json): it states no adapter value; generated once the op lands.", "params": [{"name": "ifname", "value": "wlan1"}, {"name": "path", "value": "/var/tmp/wlan1.pcapng"}, {"name": "duration_ms", "value": 10000}], "x-error": {"code": "wrong_state", "hint": "bring it up first with link.set_state {\"ifname\": \"wlan1\", \"up\": true}, which is disruptive: allow=['disruptive'] (--allow disruptive)"}}
       ]
     },
     {
@@ -306,7 +309,7 @@
         {"name": "up", "required": true, "schema": {"type": "boolean"}}
       ],
       "result": {"name": "link", "schema": {"$ref": "#/components/schemas/LinkState"}},
-      "errors": [{"code": 1, "message": "not_found"}, {"code": 2, "message": "not_our_driver"}, {"code": 3, "message": "permission"}, {"code": 4, "message": "unsupported"}, {"code": 5, "message": "invalid_argument"}, {"code": 6, "message": "busy"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 9, "message": "drift"}, {"code": 10, "message": "kernel"}],
+      "errors": [{"code": 1, "message": "not_found"}, {"code": 2, "message": "not_our_driver"}, {"code": 3, "message": "permission"}, {"code": 5, "message": "invalid_argument"}, {"code": 6, "message": "busy"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 9, "message": "drift"}, {"code": 10, "message": "kernel"}, {"code": 12, "message": "unavailable"}],
       "x-transport": [{"kind": "rtnetlink", "msg": "RTM_NEWLINK", "attrs": ["IFF_UP"]}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_INTERFACE", "attrs": ["NL80211_ATTR_IFINDEX"]}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_WIPHY", "attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"]}, {"kind": "sysfs", "paths": ["/sys/class/ieee80211/*/device/driver/module"]}],
       "x-privilege": "CAP_NET_ADMIN",
       "x-safety": "disruptive",
@@ -327,7 +330,7 @@
         {"name": "iftype", "required": true, "schema": {"$ref": "#/components/schemas/Iftype"}}
       ],
       "result": {"name": "interface", "schema": {"$ref": "#/components/schemas/IfaceType"}},
-      "errors": [{"code": 1, "message": "not_found"}, {"code": 2, "message": "not_our_driver"}, {"code": 3, "message": "permission"}, {"code": 4, "message": "unsupported"}, {"code": 5, "message": "invalid_argument"}, {"code": 6, "message": "busy"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 9, "message": "drift"}, {"code": 10, "message": "kernel"}],
+      "errors": [{"code": 1, "message": "not_found"}, {"code": 2, "message": "not_our_driver"}, {"code": 3, "message": "permission"}, {"code": 4, "message": "unsupported"}, {"code": 5, "message": "invalid_argument"}, {"code": 6, "message": "busy"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 9, "message": "drift"}, {"code": 10, "message": "kernel"}, {"code": 12, "message": "unavailable"}],
       "x-transport": [{"kind": "nl80211", "cmd": "NL80211_CMD_SET_INTERFACE", "attrs": ["NL80211_ATTR_IFINDEX", "NL80211_ATTR_IFTYPE"]}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_INTERFACE", "attrs": ["NL80211_ATTR_IFINDEX"]}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_WIPHY", "attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"]}, {"kind": "sysfs", "paths": ["/sys/class/ieee80211/*/device/driver/module"]}],
       "x-privilege": "CAP_NET_ADMIN",
       "x-safety": "disruptive",
@@ -337,18 +340,18 @@
       "x-previous": {"type": "object", "required": ["iftype"], "additionalProperties": false, "properties": {"iftype": {"type": ["string", "null"]}}},
       "x-conformance": "iface_set_type",
       "examples": [
-        {"name": "make a station interface a monitor (its link down first)", "description": "Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, get_interface_by_ifindex, get_interface_station, write_ack_set_interface (python/tests/owed.json). One adapter's answer: yours reports its own.", "params": [{"name": "ifname", "value": "wlan0"}, {"name": "iftype", "value": "monitor"}], "result": {"name": "interface", "value": {"ifname": "wlan0", "ifindex": 152, "wiphy": 85, "iftype": "monitor", "mac": "02:00:00:00:00:01"}}}
+        {"name": "make a station interface a monitor (its link down first)", "description": "Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, get_interface_channel, write_ack_set_interface (python/tests/owed.json). One adapter's answer: yours reports its own.", "params": [{"name": "ifname", "value": "wlan0"}, {"name": "iftype", "value": "monitor"}], "result": {"name": "interface", "value": {"ifname": "wlan0", "ifindex": 319, "wiphy": 207, "iftype": "monitor", "mac": "02:00:00:00:00:01"}}}
       ]
     },
     {
       "name": "iface.set_monitor_flags",
-      "summary": "Set the monitor flags of a monitor interface, as iw dev IF set monitor FLAGS: the flags given replace the old ones ([] clears them). v1 offers fcsfail only, the one flag this driver reads; it is refused (nothing sent) on a module that does not read it, and so is any request on the monitor vif of such a module (its driver would apply it to the adapter's interface).",
+      "summary": "Set the monitor flags of a monitor interface, as iw dev IF set monitor FLAGS: the flags given replace the old ones ([] clears them). v1 offers fcsfail only, the one flag this driver reads; it is refused (nothing sent) on a module that does not read it, and so is any request on the monitor vif of such a module (its driver would apply it to the adapter's interface). On a module that reads no flag, [] is already in force: nothing is sent (the driver would re-open the interface for it).",
       "params": [
         {"name": "ifname", "required": true, "schema": {"$ref": "#/components/schemas/Ifname"}},
         {"name": "flags", "required": true, "schema": {"type": "array", "items": {"$ref": "#/components/schemas/MonitorFlag"}}}
       ],
       "result": {"name": "monitor", "schema": {"$ref": "#/components/schemas/MonitorFlagsState"}},
-      "errors": [{"code": 1, "message": "not_found"}, {"code": 2, "message": "not_our_driver"}, {"code": 3, "message": "permission"}, {"code": 4, "message": "unsupported"}, {"code": 5, "message": "invalid_argument"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 9, "message": "drift"}, {"code": 10, "message": "kernel"}, {"code": 11, "message": "wrong_state"}],
+      "errors": [{"code": 1, "message": "not_found"}, {"code": 2, "message": "not_our_driver"}, {"code": 3, "message": "permission"}, {"code": 4, "message": "unsupported"}, {"code": 5, "message": "invalid_argument"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 9, "message": "drift"}, {"code": 10, "message": "kernel"}, {"code": 11, "message": "wrong_state"}, {"code": 12, "message": "unavailable"}],
       "x-transport": [{"kind": "nl80211", "cmd": "NL80211_CMD_SET_INTERFACE", "attrs": ["NL80211_ATTR_IFINDEX", "NL80211_ATTR_MNTR_FLAGS"]}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_INTERFACE", "attrs": ["NL80211_ATTR_IFINDEX"]}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_WIPHY", "attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"]}, {"kind": "sysfs", "paths": ["/sys/class/ieee80211/*/device/driver/module"]}, {"kind": "ethtool"}],
       "x-privilege": "CAP_NET_ADMIN",
       "x-safety": "reversible",
@@ -358,16 +361,16 @@
                      {"monitor_flag": "$param:flags"},
                      {"monitor_flag": "FCSFAIL", "when": {"iface_role": "vif"}}],
       "x-since": "1.0",
-      "x-previous": {"type": "object", "required": ["flags"], "additionalProperties": false, "properties": {"flags": {"anyOf": [{"type": "array", "items": {"$ref": "#/components/schemas/MonitorFlag"}}, {"const": "unknown"}]}}},
+      "x-previous": {"type": "object", "required": ["flags"], "additionalProperties": false, "properties": {"flags": {"anyOf": [{"type": "array", "items": {"$ref": "#/components/schemas/MonitorFlagResult"}}, {"const": "unknown"}]}}},
       "x-conformance": "iface_set_monitor_flags",
       "examples": [
         {"name": "ask for frames with a bad FCS", "description": "Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files (python/tests/owed.json). One adapter's answer: yours reports its own.", "params": [{"name": "ifname", "value": "wlan0"}, {"name": "flags", "value": ["fcsfail"]}], "x-error": {"code": "unsupported", "hint": "monitor.profile and ops.list show what holds"}},
-        {"name": "clear the flags of a station interface", "description": "Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, get_interface_by_ifindex, get_interface_station (python/tests/owed.json). One adapter's answer: yours reports its own.", "params": [{"name": "ifname", "value": "wlan0"}, {"name": "flags", "value": []}], "x-error": {"code": "wrong_state", "hint": "make it a monitor interface first with iface.set_type {\"ifname\": \"wlan0\", \"iftype\": \"monitor\"}, which is disruptive: allow=['disruptive'] (--allow disruptive)"}}
+        {"name": "clear the flags of a station interface", "description": "Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, get_interface_channel (python/tests/owed.json). One adapter's answer: yours reports its own.", "params": [{"name": "ifname", "value": "wlan0"}, {"name": "flags", "value": []}], "x-error": {"code": "wrong_state", "hint": "make it a monitor interface first with iface.set_type {\"ifname\": \"wlan0\", \"iftype\": \"monitor\"}, which is disruptive: allow=['disruptive'] (--allow disruptive)"}}
       ]
     },
     {
       "name": "iface.set_channel",
-      "summary": "Tune a monitor interface: frequency in MHz, width in MHz and, where the frequency alone does not say it, the center frequency; the frequencies and widths this adapter offers now are in adapter.capabilities, and any other is refused before sending (a disabled channel with wrong_state). The result is the channel read back from the driver.",
+      "summary": "Tune a monitor interface: frequency in MHz, width in MHz and, where the frequency alone does not say it, the center frequency; the frequencies and widths this adapter offers now are in adapter.capabilities, and any other is refused before sending with invalid_argument (a channel the regulatory domain disables too, as the kernel would answer EINVAL). The result is the channel read back from the driver.",
       "params": [
         {"name": "ifname", "required": true, "schema": {"$ref": "#/components/schemas/Ifname"}},
         {"name": "freq", "required": true, "schema": {"$ref": "#/components/schemas/Freq"}},
@@ -376,7 +379,7 @@
          "description": "Needed for 40 MHz on 2.4 GHz; on 5 GHz the SDK takes the standard 40, 80 and 160 MHz blocks (IEEE 802.11 channelization)."}
       ],
       "result": {"name": "channel", "schema": {"$ref": "#/components/schemas/Channel"}},
-      "errors": [{"code": 1, "message": "not_found"}, {"code": 2, "message": "not_our_driver"}, {"code": 3, "message": "permission"}, {"code": 4, "message": "unsupported"}, {"code": 5, "message": "invalid_argument"}, {"code": 6, "message": "busy"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 9, "message": "drift"}, {"code": 10, "message": "kernel"}, {"code": 11, "message": "wrong_state"}],
+      "errors": [{"code": 1, "message": "not_found"}, {"code": 2, "message": "not_our_driver"}, {"code": 3, "message": "permission"}, {"code": 4, "message": "unsupported"}, {"code": 5, "message": "invalid_argument"}, {"code": 6, "message": "busy"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 9, "message": "drift"}, {"code": 10, "message": "kernel"}, {"code": 11, "message": "wrong_state"}, {"code": 12, "message": "unavailable"}],
       "x-transport": [{"kind": "nl80211", "cmd": "NL80211_CMD_SET_CHANNEL", "attrs": ["NL80211_ATTR_IFINDEX", "NL80211_ATTR_WIPHY_FREQ", "NL80211_ATTR_CHANNEL_WIDTH", "NL80211_ATTR_CENTER_FREQ1"]}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_INTERFACE", "attrs": ["NL80211_ATTR_IFINDEX"]}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_WIPHY", "attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"]}, {"kind": "sysfs", "paths": ["/sys/class/ieee80211/*/device/driver/module"]}, {"kind": "rtnetlink"}],
       "x-privilege": "CAP_NET_ADMIN",
       "x-safety": "reversible",
@@ -385,14 +388,14 @@
                           {"up_ifaces": "monitors_only", "fixed_by": "link.set_state"}],
       "x-requires": [{"cmd": "NL80211_CMD_SET_CHANNEL"}, {"iftype": "monitor"}],
       "x-since": "1.0",
-      "x-previous": {"type": "object", "required": ["freq", "width", "center_freq1"], "additionalProperties": false, "properties": {"freq": {"type": ["integer", "null"]}, "width": {"type": ["integer", "string", "null"]}, "center_freq1": {"type": ["integer", "null"]}}},
+      "x-previous": {"type": "object", "required": ["freq", "width", "center_freq1"], "additionalProperties": false, "properties": {"freq": {"type": ["integer", "null"]}, "width": {"anyOf": [{"type": "integer"}, {"$ref": "#/components/schemas/ChanWidthResult"}, {"type": "null"}]}, "center_freq1": {"type": ["integer", "null"]}}},
       "x-conformance": "iface_set_channel",
       "examples": [
-        {"name": "the widest width the adapter offers on a free channel", "description": "Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, get_interface_by_ifindex, get_interface_channel, link_state, write_ack_set_channel (python/tests/owed.json). One adapter's answer: yours reports its own.", "params": [{"name": "ifname", "value": "wlan0"}, {"name": "freq", "value": 5180}, {"name": "width", "value": 80}], "result": {"name": "channel", "value": {"freq": 5180, "width": 80, "center_freq1": 5210, "ifname": "wlan0"}}},
-        {"name": "a frequency the adapter does not list", "description": "Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, get_interface_by_ifindex, link_state (python/tests/owed.json). One adapter's answer: yours reports its own.", "params": [{"name": "ifname", "value": "wlan0"}, {"name": "freq", "value": 5181}, {"name": "width", "value": 80}], "x-error": {"code": "invalid_argument", "hint": "its channels now (adapter.capabilities): 2ghz: 2412, 2417, 2422, 2427, 2432, 2437, 2442, 2447, 2452, 2457, 2462, 2467, 2472, 2484; 5ghz: 5180, 5200, 5220, 5240, 5260, 5280, 5300, 5320, 5500, 5520, 5540, 5560, 5580, 5600, 5620, 5640, 5660, 5680, 5700, 5720, 5745, 5765, 5785, 5805, 5825, 5845, 5865, 5885"}},
-        {"name": "a width wider than the band offers", "description": "Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, get_interface_by_ifindex, link_state (python/tests/owed.json). One adapter's answer: yours reports its own.", "params": [{"name": "ifname", "value": "wlan0"}, {"name": "freq", "value": 5180}, {"name": "width", "value": 160}], "x-error": {"code": "invalid_argument", "hint": "it offers 20, 40, 80 MHz there"}},
-        {"name": "on a station interface", "description": "Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, get_interface_by_ifindex, get_interface_station (python/tests/owed.json). One adapter's answer: yours reports its own.", "params": [{"name": "ifname", "value": "wlan0"}, {"name": "freq", "value": 5180}, {"name": "width", "value": 80}], "x-error": {"code": "wrong_state", "hint": "make it a monitor interface first with iface.set_type {\"ifname\": \"wlan0\", \"iftype\": \"monitor\"}, which is disruptive: allow=['disruptive'] (--allow disruptive)"}},
-        {"name": "a monitor interface whose link is down", "description": "Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, get_interface_by_ifindex, link_state (python/tests/owed.json). One adapter's answer: yours reports its own.", "params": [{"name": "ifname", "value": "wlan0"}, {"name": "freq", "value": 5180}, {"name": "width", "value": 80}], "x-error": {"code": "wrong_state", "hint": "bring wlan0 up first with link.set_state {\"ifname\": \"wlan0\", \"up\": true}, which is disruptive: allow=['disruptive'] (--allow disruptive)"}}
+        {"name": "the widest width the adapter offers on a free channel", "description": "Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, get_interface_channel, link_state, write_ack_set_channel (python/tests/owed.json). One adapter's answer: yours reports its own.", "params": [{"name": "ifname", "value": "wlan0"}, {"name": "freq", "value": 5180}, {"name": "width", "value": 80}], "result": {"name": "channel", "value": {"freq": 5180, "width": 80, "center_freq1": 5210, "ifname": "wlan0"}}},
+        {"name": "a frequency the adapter does not list", "description": "Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, link_state (python/tests/owed.json). One adapter's answer: yours reports its own.", "params": [{"name": "ifname", "value": "wlan0"}, {"name": "freq", "value": 5181}, {"name": "width", "value": 80}], "x-error": {"code": "invalid_argument", "hint": "its channels now (adapter.capabilities): 2ghz: 2412, 2417, 2422, 2427, 2432, 2437, 2442, 2447, 2452, 2457, 2462, 2467, 2472, 2484; 5ghz: 5180, 5200, 5220, 5240, 5260, 5280, 5300, 5320, 5500, 5520, 5540, 5560, 5580, 5600, 5620, 5640, 5660, 5680, 5700, 5720, 5745, 5765, 5785, 5805, 5825, 5845, 5865, 5885"}},
+        {"name": "a width wider than the band offers", "description": "Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, link_state (python/tests/owed.json). One adapter's answer: yours reports its own.", "params": [{"name": "ifname", "value": "wlan0"}, {"name": "freq", "value": 5180}, {"name": "width", "value": 160}], "x-error": {"code": "invalid_argument", "hint": "it offers 20, 40, 80 MHz there"}},
+        {"name": "on a station interface", "description": "Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, get_interface_channel (python/tests/owed.json). One adapter's answer: yours reports its own.", "params": [{"name": "ifname", "value": "wlan0"}, {"name": "freq", "value": 5180}, {"name": "width", "value": 80}], "x-error": {"code": "wrong_state", "hint": "make it a monitor interface first with iface.set_type {\"ifname\": \"wlan0\", \"iftype\": \"monitor\"}, which is disruptive: allow=['disruptive'] (--allow disruptive)"}},
+        {"name": "a monitor interface whose link is down", "description": "Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, link_state (python/tests/owed.json). One adapter's answer: yours reports its own.", "params": [{"name": "ifname", "value": "wlan0"}, {"name": "freq", "value": 5180}, {"name": "width", "value": 80}], "x-error": {"code": "wrong_state", "hint": "bring wlan0 up first with link.set_state {\"ifname\": \"wlan0\", \"up\": true}, which is disruptive: allow=['disruptive'] (--allow disruptive)"}}
       ]
     },
     {
@@ -404,8 +407,8 @@
         {"name": "flags", "required": false, "schema": {"type": "array", "items": {"$ref": "#/components/schemas/MonitorFlag"}, "default": []}}
       ],
       "result": {"name": "interface", "schema": {"$ref": "#/components/schemas/IfaceType"}},
-      "errors": [{"code": 1, "message": "not_found"}, {"code": 2, "message": "not_our_driver"}, {"code": 3, "message": "permission"}, {"code": 4, "message": "unsupported"}, {"code": 5, "message": "invalid_argument"}, {"code": 6, "message": "busy"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 9, "message": "drift"}, {"code": 10, "message": "kernel"}],
-      "x-transport": [{"kind": "nl80211", "cmd": "NL80211_CMD_NEW_INTERFACE", "attrs": ["NL80211_ATTR_WIPHY", "NL80211_ATTR_IFNAME", "NL80211_ATTR_IFTYPE", "NL80211_ATTR_MNTR_FLAGS"]}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_WIPHY", "attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"]}, {"kind": "sysfs", "paths": ["/sys/class/ieee80211/*/device/driver/module"]}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_INTERFACE", "attrs": ["NL80211_ATTR_IFINDEX"]}],
+      "errors": [{"code": 1, "message": "not_found"}, {"code": 2, "message": "not_our_driver"}, {"code": 3, "message": "permission"}, {"code": 4, "message": "unsupported"}, {"code": 5, "message": "invalid_argument"}, {"code": 6, "message": "busy"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 9, "message": "drift"}, {"code": 10, "message": "kernel"}, {"code": 12, "message": "unavailable"}],
+      "x-transport": [{"kind": "nl80211", "cmd": "NL80211_CMD_NEW_INTERFACE", "attrs": ["NL80211_ATTR_WIPHY", "NL80211_ATTR_IFNAME", "NL80211_ATTR_IFTYPE", "NL80211_ATTR_MNTR_FLAGS"]}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_WIPHY", "attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"]}, {"kind": "sysfs", "paths": ["/sys/class/ieee80211/*/device/driver/module"]}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_INTERFACE", "attrs": ["NL80211_ATTR_IFINDEX"]}, {"kind": "ethtool"}],
       "x-privilege": "CAP_NET_ADMIN",
       "x-safety": "reversible",
       "x-idempotent": true,
@@ -415,8 +418,8 @@
       "x-previous": {"type": "object", "required": ["exists"], "additionalProperties": false, "properties": {"exists": {"type": "boolean"}}},
       "x-conformance": "iface_add_monitor",
       "examples": [
-        {"name": "a monitor vif beside the interface", "description": "Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, get_interface_no_channel, get_interface_vif, write_ack_new_interface (python/tests/owed.json). One adapter's answer: yours reports its own.", "params": [{"name": "adapter", "value": "phy0"}, {"name": "name", "value": "mon0"}], "result": {"name": "interface", "value": {"ifname": "mon0", "ifindex": 153, "wiphy": 85, "iftype": "monitor", "mac": "02:00:00:00:00:01"}}},
-        {"name": "a second monitor vif on the same adapter", "description": "Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, get_interface_no_channel, get_interface_vif (python/tests/owed.json). One adapter's answer: yours reports its own.", "params": [{"name": "adapter", "value": "phy0"}, {"name": "name", "value": "mon1"}], "x-error": {"code": "busy", "hint": "use mon0, or remove it first with iface.del {\"ifname\": \"mon0\"}"}}
+        {"name": "a monitor vif beside the interface", "description": "Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, write_ack_new_interface (python/tests/owed.json). One adapter's answer: yours reports its own.", "params": [{"name": "adapter", "value": "phy0"}, {"name": "name", "value": "mon0"}], "result": {"name": "interface", "value": {"ifname": "mon0", "ifindex": 320, "wiphy": 207, "iftype": "monitor", "mac": "02:00:00:00:00:02"}}},
+        {"name": "a second monitor vif on the same adapter", "description": "Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files (python/tests/owed.json). One adapter's answer: yours reports its own.", "params": [{"name": "adapter", "value": "phy0"}, {"name": "name", "value": "mon1"}], "x-error": {"code": "busy", "hint": "use mon0, or remove it first with iface.del {\"ifname\": \"mon0\"}"}}
       ]
     },
     {
@@ -427,7 +430,7 @@
         {"name": "ifname", "required": true, "schema": {"$ref": "#/components/schemas/Ifname"}}
       ],
       "result": {"name": "interface", "schema": {"$ref": "#/components/schemas/IfaceDeleted"}},
-      "errors": [{"code": 1, "message": "not_found"}, {"code": 2, "message": "not_our_driver"}, {"code": 3, "message": "permission"}, {"code": 4, "message": "unsupported"}, {"code": 5, "message": "invalid_argument"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 9, "message": "drift"}, {"code": 10, "message": "kernel"}],
+      "errors": [{"code": 1, "message": "not_found"}, {"code": 2, "message": "not_our_driver"}, {"code": 3, "message": "permission"}, {"code": 4, "message": "unsupported"}, {"code": 5, "message": "invalid_argument"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 9, "message": "drift"}, {"code": 10, "message": "kernel"}, {"code": 12, "message": "unavailable"}],
       "x-transport": [{"kind": "nl80211", "cmd": "NL80211_CMD_DEL_INTERFACE", "attrs": ["NL80211_ATTR_IFINDEX"]}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_INTERFACE", "attrs": ["NL80211_ATTR_IFINDEX"]}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_WIPHY", "attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"]}, {"kind": "sysfs", "paths": ["/sys/class/ieee80211/*/device/driver/module"]}],
       "x-privilege": "CAP_NET_ADMIN",
       "x-safety": "disruptive",
@@ -437,8 +440,126 @@
       "x-previous": {"type": "object", "required": ["exists"], "additionalProperties": false, "properties": {"exists": {"type": "boolean"}}},
       "x-conformance": "iface_del",
       "examples": [
-        {"name": "delete the monitor vif", "description": "Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, get_interface_no_channel, get_interface_vif, write_ack_del_interface (python/tests/owed.json). One adapter's answer: yours reports its own.", "params": [{"name": "ifname", "value": "mon0"}], "result": {"name": "interface", "value": {"ifname": "mon0", "deleted": true}}},
+        {"name": "delete the monitor vif", "description": "Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, write_ack_del_interface (python/tests/owed.json). One adapter's answer: yours reports its own.", "params": [{"name": "ifname", "value": "mon0"}], "result": {"name": "interface", "value": {"ifname": "mon0", "deleted": true}}},
         {"name": "it is already gone", "description": "Generated by python/tests/catalog_examples.py from the recordings get_interface.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files (python/tests/owed.json). One adapter's answer: yours reports its own.", "params": [{"name": "ifname", "value": "mon0"}], "result": {"name": "interface", "value": {"ifname": "mon0", "deleted": false}}}
+      ]
+    },
+    {
+      "name": "iface.set_txpower",
+      "summary": "Set the TX power, as iw dev IF set txpower auto | limit MBM | fixed MBM, in nl80211's words: automatic = the power the calibration, the power-by-rate table and the driver's default offset give each rate; limited = the same, no rate above mbm; fixed = every rate at mbm. The power is per transmit path, in mBm (1/100 dBm). This driver keeps one power per adapter (scope adapter): every interface of the adapter changes. The result reads back the power in force (tx_power_mbm, as iface.info shows it), never echoes the request.",
+      "description": "Regulatory limits: with the driver's limit tables on, fixed stays under the regulatory limit, while automatic and limited keep the driver's default offset above it (include/rtw_txpwr_user.h); with the tables off nothing but the chip's index range bounds a request, and a request the driver cannot take at all is its own refusal (invalid_argument, from the kernel). The op reads the maximum of the channel the interface is on (max_tx_power_mbm, as reg.get shows it) from the adapter: a power above it is sent all the same (the driver bounds it) with a warning naming it, and a missing power is refused with that maximum in the hint. The driver sets a power in its own steps and reports the power in force, not the request; a warning says when the power read back differs from a limited or fixed request. So changed is true when the power in force moved and null when it did not (a limit above the power in force changes the request, not the power). A module without rtw_api is refused: before this tree a fixed request moved an index offset instead of setting a power in dBm, and a request in dBm without a known base power is refused by the driver (kernel, errno EOPNOTSUPP).",
+      "params": [
+        {"name": "ifname", "required": true, "schema": {"$ref": "#/components/schemas/Ifname"}},
+        {"name": "mode", "required": true, "schema": {"$ref": "#/components/schemas/TxPowerMode"}},
+        {"name": "mbm", "required": false, "schema": {"$ref": "#/components/schemas/Mbm"},
+         "description": "The power for limited and fixed (required with them; automatic takes none)."}
+      ],
+      "result": {"name": "txpower", "schema": {"$ref": "#/components/schemas/TxPower"}},
+      "errors": [{"code": 1, "message": "not_found"}, {"code": 2, "message": "not_our_driver"},
+                 {"code": 3, "message": "permission"}, {"code": 4, "message": "unsupported"},
+                 {"code": 5, "message": "invalid_argument"}, {"code": 7, "message": "no_device"},
+                 {"code": 8, "message": "timeout"}, {"code": 9, "message": "drift"}, {"code": 10, "message": "kernel"},
+                 {"code": 12, "message": "unavailable"}],
+      "x-previous": {"type": "object", "required": ["tx_power_mbm"], "additionalProperties": false,
+                     "properties": {"tx_power_mbm": {"type": ["integer", "null"]}}},
+      "x-transport": [{"kind": "nl80211", "cmd": "NL80211_CMD_SET_WIPHY",
+                       "attrs": ["NL80211_ATTR_IFINDEX", "NL80211_ATTR_WIPHY_TX_POWER_SETTING", "NL80211_ATTR_WIPHY_TX_POWER_LEVEL"]},
+                      {"kind": "nl80211", "cmd": "NL80211_CMD_GET_INTERFACE", "attrs": ["NL80211_ATTR_IFINDEX"]},
+                      {"kind": "nl80211", "cmd": "NL80211_CMD_GET_WIPHY", "attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"]},
+                      {"kind": "sysfs", "paths": ["/sys/class/ieee80211/*/device/driver/module"]}],
+      "x-privilege": "CAP_NET_ADMIN",
+      "x-safety": "reversible",
+      "x-idempotent": true,
+      "x-requires": [{"api": ">=1.0"}],
+      "x-since": "1.0",
+      "x-conformance": "iface_set_txpower",
+      "examples": [
+        {"name": "the automatic power", "description": "Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, set_wiphy_txpower (python/tests/owed.json). One adapter's answer: yours reports its own.", "params": [{"name": "ifname", "value": "wlan0"}, {"name": "mode", "value": "automatic"}], "result": {"name": "txpower", "value": {"ifname": "wlan0", "mode": "automatic", "mbm": null, "scope": "adapter", "interfaces": ["wlan0"], "tx_power_mbm": null}}}
+      ]
+    },
+    {
+      "name": "reg.get",
+      "summary": "The regulatory domain in force, as iw reg get: the kernel's global domain (alpha2, DFS region, rules), and per adapter of this driver the domain the wiphy holds of its own (this driver registers a custom domain) and its channels as the kernel has them now (disabled, no_ir, radar, the limit flags, max TX power, DFS state), with the driver's channel plan in force (plan) when the module reports it.",
+      "description": "This driver applies its own channel plan to its channels. A module that reports its plan (the ethtool -S rows reg_chplan and reg_country) takes a country a user tells the kernel into that plan, unless its EEPROM enforces one, it has no plan for the country, or its parameter rtw_regd_user_hint is 0; a module without the rows keeps the plan of its load-time parameters (rtw_country_code, rtw_channel_plan), and only the kernel's limits follow a later country. The channels list is therefore what to read for what an adapter may use.",
+      "params": [
+        {"name": "adapter", "required": false, "schema": {"$ref": "#/components/schemas/AdapterRef"},
+         "description": "Only this adapter (default: every adapter of this driver)."}
+      ],
+      "result": {"name": "regulatory", "schema": {"$ref": "#/components/schemas/Regulatory"}},
+      "errors": [{"code": 1, "message": "not_found"}, {"code": 2, "message": "not_our_driver"},
+                 {"code": 5, "message": "invalid_argument"}, {"code": 7, "message": "no_device"},
+                 {"code": 8, "message": "timeout"}, {"code": 10, "message": "kernel"}, {"code": 12, "message": "unavailable"}],
+      "x-transport": [{"kind": "nl80211", "cmd": "NL80211_CMD_GET_REG", "attrs": []},
+                      {"kind": "nl80211", "cmd": "NL80211_CMD_GET_WIPHY", "attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"]},
+                      {"kind": "nl80211", "cmd": "NL80211_CMD_GET_INTERFACE", "attrs": []},
+                      {"kind": "ethtool", "requests": ["ETHTOOL_GDRVINFO", "ETHTOOL_GSSET_INFO", "ETHTOOL_GSTRINGS", "ETHTOOL_GSTATS"]},
+                      {"kind": "sysfs", "paths": ["/sys/class/ieee80211/*/device/driver/module"]}],
+      "x-privilege": "none",
+      "x-safety": "read",
+      "x-idempotent": true,
+      "x-requires": [],
+      "x-since": "1.0",
+      "x-conformance": "reg_get",
+      "examples": [
+        {"name": "the domain in force", "description": "Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: ethtool_values, files, get_reg (python/tests/owed.json). One adapter's answer: yours reports its own.", "params": [], "result": {"name": "regulatory", "value": {"global": {"alpha2": "00", "dfs_region": "unset", "rules": [{"start_khz": 2402000, "end_khz": 2472000, "max_bw_khz": 40000, "max_ant_gain_mbi": 600, "max_eirp_mbm": 2000, "max_psd_dbm_mhz": null, "cac_ms": 0, "flags": []}, {"start_khz": 2457000, "end_khz": 2482000, "max_bw_khz": 20000, "max_ant_gain_mbi": 600, "max_eirp_mbm": 2000, "max_psd_dbm_mhz": null, "cac_ms": 0, "flags": ["no_ir", "auto_bw"]}, {"start_khz": 2474000, "end_khz": 2494000, "max_bw_khz": 20000, "max_ant_gain_mbi": 600, "max_eirp_mbm": 2000, "max_psd_dbm_mhz": null, "cac_ms": 0, "flags": ["no_ofdm", "no_ir"]}, {"start_khz": 5170000, "end_khz": 5250000, "max_bw_khz": 80000, "max_ant_gain_mbi": 600, "max_eirp_mbm": 2000, "max_psd_dbm_mhz": null, "cac_ms": 0, "flags": ["no_ir", "auto_bw"]}, {"start_khz": 5250000, "end_khz": 5330000, "max_bw_khz": 80000, "max_ant_gain_mbi": 600, "max_eirp_mbm": 2000, "max_psd_dbm_mhz": null, "cac_ms": 0, "flags": ["dfs", "no_ir", "auto_bw"]}, {"start_khz": 5490000, "end_khz": 5730000, "max_bw_khz": 160000, "max_ant_gain_mbi": 600, "max_eirp_mbm": 2000, "max_psd_dbm_mhz": null, "cac_ms": 0, "flags": ["dfs", "no_ir"]}, {"start_khz": 5735000, "end_khz": 5835000, "max_bw_khz": 80000, "max_ant_gain_mbi": 600, "max_eirp_mbm": 2000, "max_psd_dbm_mhz": null, "cac_ms": 0, "flags": ["no_ir"]}, {"start_khz": 57240000, "end_khz": 63720000, "max_bw_khz": 2160000, "max_ant_gain_mbi": 0, "max_eirp_mbm": 0, "max_psd_dbm_mhz": null, "cac_ms": 0, "flags": []}]}, "adapters": [{"wiphy": 207, "phy": "phy0", "regdomain": {"alpha2": "99", "dfs_region": "unset", "rules": [{"start_khz": 2402000, "end_khz": 2472000, "max_bw_khz": 40000, "max_ant_gain_mbi": 0, "max_eirp_mbm": 2000, "max_psd_dbm_mhz": null, "cac_ms": 0, "flags": []}, {"start_khz": 2457000, "end_khz": 2482000, "max_bw_khz": 40000, "max_ant_gain_mbi": 0, "max_eirp_mbm": 2000, "max_psd_dbm_mhz": null, "cac_ms": 0, "flags": ["no_ir"]}, {"start_khz": 5140000, "end_khz": 5860000, "max_bw_khz": 40000, "max_ant_gain_mbi": 0, "max_eirp_mbm": 3000, "max_psd_dbm_mhz": null, "cac_ms": 0, "flags": ["no_ir"]}]}, "self_managed": false, "channels": [{"freq": 2412, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 2417, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 2422, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 2427, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 2432, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 2437, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 2442, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 2447, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 2452, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 2457, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 2462, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 2467, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 2472, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 2484, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 5180, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 5200, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 5220, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 5240, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 5260, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 5280, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 5300, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 5320, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 5500, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 5520, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 5540, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 5560, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 5580, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 5600, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 5620, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 5640, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 5660, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 5680, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 5700, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 5720, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 5745, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 5765, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 5785, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 5805, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 5825, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 5845, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 5865, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 5885, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}], "plan": null}]}}}
+      ]
+    },
+    {
+      "name": "reg.set",
+      "summary": "Tell the kernel the country to use, as iw reg set ALPHA2 (00 = world): a user regulatory hint, system-wide, for every wireless adapter of the machine. The kernel applies a hint asynchronously and may drop it (a code its regulatory database lacks, a hint that comes while an earlier one is not yet applied); the op sends it, waits for the global domain to change and for each adapter that reports its channel plan to take the country, then reads the domain back with the adapters' channels. The result says what the kernel has in force, not what was asked.",
+      "description": "The hint is always sent, also when its country is in force already: the kernel decides (it drops a hint for the country in force as already set, unless an AP's country was intersected), and the op reports what is in force after it. in_force says whether the global domain read back is the one asked; changed is true when the domain read back differs from the one before and null when it does not (the hint was dropped, or changed nothing visible), with a warning. A change by the deadline that is not the one asked (98, an intersection with an AP's country, or another hint at the same time) is reported, not taken for the one asked. An adapter whose module reports its channel plan (the ethtool -S rows reg_chplan and reg_country, written last, after the channels and the TX power followed) is read until its rows show the country, so the channels read after are the ones the driver applied; the wait for the rows is bounded from the moment the domain moved. When they do not take the country, a warning names why: rtw_regd_user_hint at 0 (read before the hint; the op then does not wait for the rows, and the warning says how to let the driver follow: the parameter at 1, then the country again after another one, since the kernel drops a hint for the country in force), or else an EEPROM-enforced plan, no plan for the country, or the adapter suspended (the driver applies the country when it resumes; nothing the SDK reads tells this from the others). A warning also says when the country asked is in force already but an adapter's plan is not it (the same sequence fixes it), and when an adapter's rows could not be read back. A 00 hint brings back the load-time plan. For an adapter whose module has no such rows, a warning says when its channel flags did not change: the driver keeps the channel plan of its load-time parameters (rtw_country_code, rtw_channel_plan) and only the kernel's power limits follow the hint. changed is also true when an adapter's plan moved. The wait leaves room for the read-back, and a hint whose read-back the time left cannot cover is not sent (timeout, nothing sent); if the op's time still runs out after the hint was sent, the result carries the last domain read and no adapters, with a warning, never an error that loses previous.",
+      "params": [
+        {"name": "alpha2", "required": true, "schema": {"$ref": "#/components/schemas/Alpha2"}}
+      ],
+      "result": {"name": "regulatory", "schema": {"$ref": "#/components/schemas/RegulatorySet"}},
+      "errors": [{"code": 3, "message": "permission"}, {"code": 5, "message": "invalid_argument"},
+                 {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 9, "message": "drift"},
+                 {"code": 10, "message": "kernel"}, {"code": 12, "message": "unavailable"}],
+      "x-previous": {"type": "object", "required": ["alpha2"], "additionalProperties": false,
+                     "properties": {"alpha2": {"type": "string"}}},
+      "x-transport": [{"kind": "nl80211", "cmd": "NL80211_CMD_REQ_SET_REG", "attrs": ["NL80211_ATTR_REG_ALPHA2"]},
+                      {"kind": "nl80211", "cmd": "NL80211_CMD_GET_REG", "attrs": []},
+                      {"kind": "nl80211", "cmd": "NL80211_CMD_GET_WIPHY", "attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"]},
+                      {"kind": "nl80211", "cmd": "NL80211_CMD_GET_INTERFACE", "attrs": []},
+                      {"kind": "ethtool", "requests": ["ETHTOOL_GDRVINFO", "ETHTOOL_GSSET_INFO", "ETHTOOL_GSTRINGS", "ETHTOOL_GSTATS"]},
+                      {"kind": "sysfs", "paths": ["/sys/class/ieee80211/*/device/driver/module",
+                                                  "/sys/module/MODULE/parameters/rtw_regd_user_hint"]}],
+      "x-privilege": "CAP_NET_ADMIN",
+      "x-safety": "persistent",
+      "x-idempotent": true,
+      "x-requires": [],
+      "x-since": "1.0",
+      "x-conformance": "reg_set",
+      "examples": [
+        {"name": "the domain already in force", "description": "Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: ethtool_values, files, get_reg, req_set_reg (python/tests/owed.json). One adapter's answer: yours reports its own.", "params": [{"name": "alpha2", "value": "00"}], "result": {"name": "regulatory", "value": {"global": {"alpha2": "00", "dfs_region": "unset", "rules": [{"start_khz": 2402000, "end_khz": 2472000, "max_bw_khz": 40000, "max_ant_gain_mbi": 600, "max_eirp_mbm": 2000, "max_psd_dbm_mhz": null, "cac_ms": 0, "flags": []}, {"start_khz": 2457000, "end_khz": 2482000, "max_bw_khz": 20000, "max_ant_gain_mbi": 600, "max_eirp_mbm": 2000, "max_psd_dbm_mhz": null, "cac_ms": 0, "flags": ["no_ir", "auto_bw"]}, {"start_khz": 2474000, "end_khz": 2494000, "max_bw_khz": 20000, "max_ant_gain_mbi": 600, "max_eirp_mbm": 2000, "max_psd_dbm_mhz": null, "cac_ms": 0, "flags": ["no_ofdm", "no_ir"]}, {"start_khz": 5170000, "end_khz": 5250000, "max_bw_khz": 80000, "max_ant_gain_mbi": 600, "max_eirp_mbm": 2000, "max_psd_dbm_mhz": null, "cac_ms": 0, "flags": ["no_ir", "auto_bw"]}, {"start_khz": 5250000, "end_khz": 5330000, "max_bw_khz": 80000, "max_ant_gain_mbi": 600, "max_eirp_mbm": 2000, "max_psd_dbm_mhz": null, "cac_ms": 0, "flags": ["dfs", "no_ir", "auto_bw"]}, {"start_khz": 5490000, "end_khz": 5730000, "max_bw_khz": 160000, "max_ant_gain_mbi": 600, "max_eirp_mbm": 2000, "max_psd_dbm_mhz": null, "cac_ms": 0, "flags": ["dfs", "no_ir"]}, {"start_khz": 5735000, "end_khz": 5835000, "max_bw_khz": 80000, "max_ant_gain_mbi": 600, "max_eirp_mbm": 2000, "max_psd_dbm_mhz": null, "cac_ms": 0, "flags": ["no_ir"]}, {"start_khz": 57240000, "end_khz": 63720000, "max_bw_khz": 2160000, "max_ant_gain_mbi": 0, "max_eirp_mbm": 0, "max_psd_dbm_mhz": null, "cac_ms": 0, "flags": []}]}, "adapters": [{"wiphy": 207, "phy": "phy0", "regdomain": {"alpha2": "99", "dfs_region": "unset", "rules": [{"start_khz": 2402000, "end_khz": 2472000, "max_bw_khz": 40000, "max_ant_gain_mbi": 0, "max_eirp_mbm": 2000, "max_psd_dbm_mhz": null, "cac_ms": 0, "flags": []}, {"start_khz": 2457000, "end_khz": 2482000, "max_bw_khz": 40000, "max_ant_gain_mbi": 0, "max_eirp_mbm": 2000, "max_psd_dbm_mhz": null, "cac_ms": 0, "flags": ["no_ir"]}, {"start_khz": 5140000, "end_khz": 5860000, "max_bw_khz": 40000, "max_ant_gain_mbi": 0, "max_eirp_mbm": 3000, "max_psd_dbm_mhz": null, "cac_ms": 0, "flags": ["no_ir"]}]}, "self_managed": false, "channels": [{"freq": 2412, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 2417, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 2422, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 2427, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 2432, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 2437, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 2442, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 2447, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 2452, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 2457, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 2462, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 2467, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 2472, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 2484, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 5180, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 5200, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 5220, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 5240, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 5260, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 5280, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 5300, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 5320, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 5500, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 5520, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 5540, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 5560, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 5580, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 5600, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 5620, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 5640, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 5660, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 5680, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 5700, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 5720, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 5745, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 5765, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 5785, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 5805, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 5825, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 5845, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 5865, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}, {"freq": 5885, "flags": [], "max_tx_power_mbm": null, "dfs_state": null, "dfs_cac_ms": null}], "plan": null}], "requested": "00", "in_force": true}}}
+      ]
+    },
+    {
+      "name": "params.set",
+      "summary": "Write a module parameter the driver reads after load (params.read shows it as live: true) through /sys/module/MODULE/parameters, and read it back. A parameter read only at load, or read-only, is refused with nothing written (wrong_state: the module is loaded); its hint says how to set it at load. In force until the module is reloaded.",
+      "description": "Only a module built from this SDK's manifest (its rtw_api equal to the SDK's) is written: which parameters a module reads after load is a fact of the tree it was built from, so a module with no rtw_api is refused by the op's requirement (x-requires: the module reports an API; unsupported, before any name is looked up) and one built from another rtw_api is drift, and the hint names the SDK of the module's tree. A name this SDK's manifest does not know is an invalid_argument whose hint names the manifest's closest parameters; a name the manifest knows and the loaded module lacks is not_found; a parameter of a type params.set does not write is unavailable (this SDK build cannot, nothing about the driver). The value is checked against the parameter's type (int, uint) before anything is written; the kernel's own parse then decides (invalid_argument). Nothing is written when the parameter already has the value (changed false).",
+      "params": [
+        {"name": "name", "required": true, "schema": {"$ref": "#/components/schemas/ParamName"}},
+        {"name": "value", "required": true, "schema": {"type": ["integer", "string"]},
+         "description": "An integer for an int or uint parameter, text for a charp parameter."}
+      ],
+      "result": {"name": "param", "schema": {"$ref": "#/components/schemas/ParamSet"}},
+      "errors": [{"code": 1, "message": "not_found"}, {"code": 3, "message": "permission"},
+                 {"code": 4, "message": "unsupported"}, {"code": 5, "message": "invalid_argument"},
+                 {"code": 8, "message": "timeout"}, {"code": 9, "message": "drift"}, {"code": 10, "message": "kernel"},
+                 {"code": 11, "message": "wrong_state"}, {"code": 12, "message": "unavailable"}],
+      "x-previous": {"type": "object", "required": ["value"], "additionalProperties": false,
+                     "properties": {"value": {"type": "string"}}},
+      "x-transport": [{"kind": "sysfs", "paths": ["/sys/module/MODULE/parameters/*"]}],
+      "x-privilege": "root",
+      "x-safety": "reversible",
+      "x-idempotent": true,
+      "x-requires": [{"api": ">=1.0"}],
+      "x-since": "1.0",
+      "x-conformance": "params_set",
+      "examples": [
+        {"name": "a live parameter, to the value it has", "description": "Generated by python/tests/catalog_examples.py from no kernel answer; modeled, not yet recorded: files (python/tests/owed.json). One adapter's answer: yours reports its own.", "params": [{"name": "name", "value": "rtw_drv_log_level"}, {"name": "value", "value": "1"}], "result": {"name": "param", "value": {"name": "rtw_drv_log_level", "value": "1", "requested": "1"}}},
+        {"name": "a parameter read only at load time", "description": "Generated by python/tests/catalog_examples.py from no kernel answer; modeled, not yet recorded: files (python/tests/owed.json). One adapter's answer: yours reports its own.", "params": [{"name": "name", "value": "rtw_led_ctrl"}, {"name": "value", "value": "1"}], "x-error": {"code": "wrong_state", "hint": "set it when the module loads: modprobe 8814au rtw_led_ctrl=1, or a line \"options 8814au rtw_led_ctrl=1\" in /etc/modprobe.d/8814au.conf; the module must be unloaded first (modprobe -r 8814au), and every adapter of this driver goes away until it loads again"}}
       ]
     }
   ],
@@ -452,9 +573,15 @@
       "Iftype": {"enum": ["unspecified", "adhoc", "station", "ap", "ap_vlan", "wds", "monitor", "mesh_point",
                           "p2p_client", "p2p_go", "p2p_device", "ocb", "nan"], "x-uapi-enum": "nl80211_iftype",
                  "description": "nl80211's interface types; which ones an adapter takes is its own to say (adapter.capabilities iftypes, checked at call time)"},
+      "IftypeResult": {"anyOf": [{"$ref": "#/components/schemas/Iftype"}, {"type": "string", "pattern": "^unknown:[0-9]+$"}],
+                     "description": "Iftype as a result reports it: a value the vendored uAPI names do not have reads unknown:<the kernel's number>, with a warning"},
       "ChanWidth": {"enum": ["20_noht", "20", "40", "80", "80p80", "160", "5", "10", "1", "2", "4", "8", "16", "320"], "x-uapi-enum": "nl80211_chan_width", "description": "nl80211's channel widths as iface.info writes a word (MHz where the name is a number); which ones an adapter offers is its own to say (adapter.capabilities bands.<band>.widths)"},
+      "ChanWidthResult": {"anyOf": [{"$ref": "#/components/schemas/ChanWidth"}, {"type": "string", "pattern": "^unknown:[0-9]+$"}],
+                        "description": "ChanWidth as a result reports it: a value the vendored uAPI names do not have reads unknown:<the kernel's number>, with a warning"},
       "MonitorFlag": {"enum": ["fcsfail", "plcpfail", "control", "other_bss", "cook_frames", "active"], "x-uapi-enum": "nl80211_mntr_flags",
                       "description": "nl80211's monitor flags; which ones the loaded driver reads is its build's to say (monitor.profile flags, checked at call time)"},
+      "MonitorFlagResult": {"anyOf": [{"$ref": "#/components/schemas/MonitorFlag"}, {"type": "string", "pattern": "^unknown:[0-9]+$"}],
+                          "description": "MonitorFlag as a result reports it: a value the vendored uAPI names do not have reads unknown:<the kernel's number>, with a warning"},
       "Identity": {
         "type": "object", "additionalProperties": false,
         "required": ["module", "kernel", "match", "adapters", "capture_engine"],
@@ -525,8 +652,8 @@
                                      "other_drivers": {"type": "integer", "minimum": 0}}},
       "Capabilities": {"type": "object", "additionalProperties": false, "required": ["wiphy", "phy", "iftypes", "software_iftypes", "commands", "ciphers", "features", "bands"],
                        "properties": {"wiphy": {"type": "integer"}, "phy": {"type": "string"},
-                                      "iftypes": {"type": "array", "items": {"$ref": "#/components/schemas/Iftype"}},
-                                      "software_iftypes": {"type": "array", "items": {"$ref": "#/components/schemas/Iftype"}},
+                                      "iftypes": {"type": "array", "items": {"$ref": "#/components/schemas/IftypeResult"}},
+                                      "software_iftypes": {"type": "array", "items": {"$ref": "#/components/schemas/IftypeResult"}},
                                       "commands": {"type": "array", "items": {"type": "string"}},
                                       "ciphers": {"type": "array", "items": {"type": "string"}},
                                       "features": {"type": "array", "items": {"type": "string"}},
@@ -535,12 +662,14 @@
                     "properties": {"interfaces": {"type": "array", "items": {"$ref": "#/components/schemas/IfaceType"}}}},
       "IfaceType": {"type": "object", "additionalProperties": false, "required": ["ifname", "ifindex", "wiphy", "iftype"],
                     "properties": {"ifname": {"type": "string"}, "ifindex": {"type": "integer"}, "wiphy": {"type": "integer"},
-                                   "iftype": {"$ref": "#/components/schemas/Iftype"}, "mac": {"type": ["string", "null"]}}},
+                                   "iftype": {"$ref": "#/components/schemas/IftypeResult"}, "mac": {"type": ["string", "null"]}}},
       "IfaceInfo": {"type": "object", "additionalProperties": false, "required": ["ifname", "ifindex", "wiphy", "iftype", "up"],
                     "properties": {"ifname": {"type": "string"}, "ifindex": {"type": "integer"}, "wiphy": {"type": "integer"},
-                                   "iftype": {"$ref": "#/components/schemas/Iftype"}, "mac": {"type": ["string", "null"]},
-                                   "freq": {"type": ["integer", "null"]}, "width": {"type": ["integer", "string", "null"]},
-                                   "center_freq1": {"type": ["integer", "null"]}, "tx_power_mbm": {"type": ["integer", "null"]},
+                                   "iftype": {"$ref": "#/components/schemas/IftypeResult"}, "mac": {"type": ["string", "null"]},
+                                   "freq": {"type": ["integer", "null"]}, "width": {"anyOf": [{"type": "integer"}, {"$ref": "#/components/schemas/ChanWidthResult"}, {"type": "null"}]},
+                                   "center_freq1": {"type": ["integer", "null"]},
+                                   "tx_power_mbm": {"type": ["integer", "null"],
+                                                    "description": "the TX power in force, mBm per transmit path: as the driver reports it now (GET_INTERFACE); null when it reports none (the chip is not up, or no base power is known). iface.set_txpower sets it."},
                                    "up": {"type": "boolean"}}},
       "IfaceDeleted": {"type": "object", "additionalProperties": false, "required": ["ifname", "deleted"],
                        "properties": {"ifname": {"type": "string"}, "deleted": {"type": "boolean"}}},
@@ -564,15 +693,16 @@
                          "required": ["flags", "active", "radiotap_rx", "radiotap_tx", "tx_status", "tsft", "capture_engine"],
                          "properties": {"flags": {"type": "object", "additionalProperties": {"$ref": "#/components/schemas/FlagVerdict"}, "description": "per monitor flag cfg80211 accepts: honored (the driver reads it), accepted_ignored (cfg80211 takes it, this driver does not read it), refused (cfg80211 refuses it on this wiphy), unknown (the module names no manifest) One key per nl80211 monitor flag (MonitorFlag)."},
                                         "active": {"$ref": "#/components/schemas/FcsfailActive"},
-                                        "radiotap_rx": {"type": "object", "additionalProperties": false, "required": ["always", "conditional", "never"],
-                                                        "description": "Rtap keys this build fills on every frame, on some (with the condition from api/radiotap.json), or never",
+                                        "radiotap_rx": {"type": ["object", "null"], "additionalProperties": false, "required": ["always", "conditional", "never"],
+                                                        "description": "Rtap keys this build fills on every frame, on some (with the condition from api/radiotap.json), or never; null when the module names no manifest of this SDK's MAJOR (no rtw_api, or another MAJOR), with a warning",
                                                         "properties": {"always": {"type": "array", "items": {"type": "string"}},
                                                                        "conditional": {"type": "array", "items": {"type": "object", "required": ["field", "condition"], "additionalProperties": false,
                                                                                                                  "properties": {"field": {"type": "string"}, "condition": {"type": "string"}}}},
                                                                        "never": {"type": "array", "items": {"type": "string"}}}},
-                                        "radiotap_tx": {"type": "object", "additionalProperties": false, "required": ["fields"],
+                                        "radiotap_tx": {"type": ["object", "null"], "additionalProperties": false, "required": ["fields"],
+                                                        "description": "the radiotap fields this build reads on injection; null as radiotap_rx",
                                                         "properties": {"fields": {"type": "array", "items": {"type": "string"}}}},
-                                        "tx_status": {"enum": ["absent", "present"], "x-policy": "a verdict", "description": "present when the driver reports an injected frame's TX status (api/radiotap.json tx.status_reports)"}, "tsft": {"enum": ["absent", "present"], "x-policy": "a verdict", "description": "present when the driver's radiotap builder writes TSFT (api/radiotap.json)"},
+                                        "tx_status": {"enum": ["absent", "present", "unknown"], "x-policy": "a verdict", "description": "present when the driver reports an injected frame's TX status (api/radiotap.json tx.status_reports); unknown when radiotap_rx is null"}, "tsft": {"enum": ["absent", "present", "unknown"], "x-policy": "a verdict", "description": "present when the driver's radiotap builder writes TSFT (api/radiotap.json); unknown when radiotap_rx is null"},
                                         "capture_engine": {"$ref": "#/components/schemas/CaptureEngine"}}},
       "FlagVerdict": {"enum": ["honored", "accepted_ignored", "refused", "unknown"]},
       "Sample": {"type": "object", "required": ["frames", "capture"], "additionalProperties": false,
@@ -645,11 +775,89 @@
                         "properties": {"fcsfail_if": {"enum": [true, false, "unknown"]}, "fcsfail_vif": {"enum": [true, false, "unknown"]}}},
       "MonitorFlagsState": {"type": "object", "additionalProperties": false, "required": ["ifname", "flags", "active"],
                             "properties": {"ifname": {"type": "string"},
-                                           "flags": {"type": "array", "items": {"$ref": "#/components/schemas/MonitorFlag"}},
+                                           "flags": {"type": "array", "items": {"$ref": "#/components/schemas/MonitorFlagResult"}},
                                            "active": {"$ref": "#/components/schemas/FcsfailActive"}}},
       "Channel": {"type": "object", "additionalProperties": false, "required": ["ifname", "freq", "width"],
                   "properties": {"ifname": {"type": "string"}, "freq": {"type": "integer"}, "width": {"type": "integer"},
-                                 "center_freq1": {"type": ["integer", "null"]}}}
+                                 "center_freq1": {"type": ["integer", "null"]}}},
+      "TxPowerMode": {"enum": ["automatic", "limited", "fixed"], "x-uapi-enum": "nl80211_tx_power_setting",
+                      "description": "nl80211's TX power settings (iw's auto, limit, fixed)"},
+      "TxPowerModeResult": {"anyOf": [{"$ref": "#/components/schemas/TxPowerMode"}, {"type": "string", "pattern": "^unknown:[0-9]+$"}],
+                          "description": "TxPowerMode as a result reports it: a value the vendored uAPI names do not have reads unknown:<the kernel's number>, with a warning"},
+      "Mbm": {"type": "integer",
+              "description": "A power in mBm (1/100 dBm) per transmit path; what the adapter may use on a channel is that channel's max_tx_power_mbm (reg.get)."},
+      "TxPower": {"type": "object", "additionalProperties": false,
+                  "required": ["ifname", "mode", "mbm", "scope", "interfaces", "tx_power_mbm"],
+                  "properties": {"ifname": {"type": "string"}, "mode": {"$ref": "#/components/schemas/TxPowerModeResult"},
+                                 "mbm": {"type": ["integer", "null"], "description": "the power asked for (null for automatic)"},
+                                 "scope": {"enum": ["adapter", "interface"],
+                                           "description": "adapter: the wiphy has no per-interface TX power (no NL80211_FEATURE_VIF_TXPOWER), so the request applies to every interface of the adapter"},
+                                 "interfaces": {"type": "array", "items": {"type": "string"},
+                                                "description": "the interfaces the request applies to"},
+                                 "tx_power_mbm": {"type": ["integer", "null"],
+                                                  "description": "the power in force read back after the request (GET_INTERFACE); null when the driver reports none (the chip is not up, or no base power is known)"}}},
+      "DfsRegion": {"enum": ["unset", "fcc", "etsi", "jp"], "x-uapi-enum": "nl80211_dfs_regions",
+                    "description": "nl80211's DFS regions"},
+      "DfsRegionResult": {"anyOf": [{"$ref": "#/components/schemas/DfsRegion"}, {"type": "string", "pattern": "^unknown:[0-9]+$"}],
+                        "description": "DfsRegion as a result reports it: a value the vendored uAPI names do not have reads unknown:<the kernel's number>, with a warning"},
+      "DfsState": {"enum": ["usable", "unavailable", "available"], "x-uapi-enum": "nl80211_dfs_state",
+                   "description": "nl80211's DFS states of a channel"},
+      "DfsStateResult": {"anyOf": [{"$ref": "#/components/schemas/DfsState"}, {"type": "string", "pattern": "^unknown:[0-9]+$"}],
+                       "description": "DfsState as a result reports it: a value the vendored uAPI names do not have reads unknown:<the kernel's number>, with a warning"},
+      "Alpha2": {"type": "string", "pattern": "^([A-Z]{2}|00)$",
+                 "x-policy": "the SDK takes a country in capitals, the regulatory database's own form (the kernel's check also lets lowercase letters through)",
+                 "description": "An ISO 3166-1 alpha-2 country code in capitals, or 00 for the world domain."},
+      "RegRule": {"type": "object", "additionalProperties": false,
+                  "required": ["start_khz", "end_khz", "max_bw_khz", "max_ant_gain_mbi", "max_eirp_mbm", "max_psd_dbm_mhz",
+                               "cac_ms", "flags"],
+                  "properties": {"start_khz": {"type": "integer"}, "end_khz": {"type": "integer"},
+                                 "max_bw_khz": {"type": "integer"}, "max_ant_gain_mbi": {"type": "integer"},
+                                 "max_eirp_mbm": {"type": "integer"},
+                                 "max_psd_dbm_mhz": {"type": ["integer", "null"],
+                                                     "description": "the rule's power spectral density limit in dBm/MHz (v6.12 sends it for a rule with the psd flag, v6.1 has none); null when the kernel sent none"},
+                                 "cac_ms": {"type": ["integer", "null"]},
+                                 "flags": {"type": "array", "items": {"type": "string"},
+                                           "description": "the rule's NL80211_RRF_* flags in lowercase without the prefix (no_ir, dfs, auto_bw, ...); a bit the vendored uAPI names do not name is bitN"}}},
+      "RegDomain": {"type": "object", "additionalProperties": false, "required": ["alpha2", "dfs_region", "rules"],
+                    "properties": {"alpha2": {"type": "string",
+                                              "description": "the country, 00 for the world domain, 99 for a domain a driver built, 98 for an intersection"},
+                                   "dfs_region": {"$ref": "#/components/schemas/DfsRegionResult"},
+                                   "rules": {"type": "array", "items": {"$ref": "#/components/schemas/RegRule"}}}},
+      "RegChannel": {"type": "object", "additionalProperties": false,
+                     "required": ["freq", "flags", "max_tx_power_mbm", "dfs_state", "dfs_cac_ms"],
+                     "properties": {"freq": {"type": "integer"},
+                                    "flags": {"type": "array", "items": {"type": "string"},
+                                              "description": "the channel's flags as the kernel has them: each NL80211_FREQUENCY_ATTR_* flag attribute the map types (disabled, no_ir, radar, the limit flags, ...), lowercase without the prefix, in uAPI order"},
+                                    "max_tx_power_mbm": {"type": ["integer", "null"]},
+                                    "dfs_state": {"anyOf": [{"$ref": "#/components/schemas/DfsStateResult"}, {"type": "null"}]},
+                                    "dfs_cac_ms": {"type": ["integer", "null"]}}},
+      "RegAdapter": {"type": "object", "additionalProperties": false,
+                     "required": ["wiphy", "phy", "regdomain", "self_managed", "channels", "plan"],
+                     "properties": {"wiphy": {"type": "integer"}, "phy": {"type": ["string", "null"]},
+                                    "regdomain": {"anyOf": [{"$ref": "#/components/schemas/RegDomain"}, {"type": "null"}],
+                                                  "description": "the domain the wiphy holds of its own (the kernel keeps the custom domain a driver registers), null when it has none"},
+                                    "self_managed": {"type": "boolean"},
+                                    "channels": {"type": "array", "items": {"$ref": "#/components/schemas/RegChannel"}},
+                                    "plan": {"anyOf": [{"$ref": "#/components/schemas/RegPlan"}, {"type": "null"}],
+                                             "description": "the driver's channel plan in force, from its ethtool -S rows reg_chplan and reg_country; null when the module has no such rows (it keeps the plan of its load-time parameters)"}}},
+      "RegPlan": {"type": "object", "additionalProperties": false, "required": ["chplan", "country"],
+                  "properties": {"chplan": {"type": "integer", "description": "the driver's channel plan id in force"},
+                                 "country": {"type": ["string", "null"],
+                                             "description": "the country the plan was chosen by (a user's hint or the load-time country), null when it was chosen by plan id"}}},
+      "Regulatory": {"type": "object", "additionalProperties": false, "required": ["global", "adapters"],
+                     "properties": {"global": {"$ref": "#/components/schemas/RegDomain"},
+                                    "adapters": {"type": "array", "items": {"$ref": "#/components/schemas/RegAdapter"}}}},
+      "RegulatorySet": {"type": "object", "additionalProperties": false, "required": ["requested", "in_force", "global", "adapters"],
+                        "properties": {"requested": {"$ref": "#/components/schemas/Alpha2"},
+                                       "in_force": {"type": "boolean",
+                                                    "description": "the global domain read back is the one asked for"},
+                                       "global": {"$ref": "#/components/schemas/RegDomain"},
+                                       "adapters": {"type": "array", "items": {"$ref": "#/components/schemas/RegAdapter"}}}},
+      "ParamName": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$"},
+      "ParamSet": {"type": "object", "additionalProperties": false, "required": ["name", "value", "requested"],
+                   "properties": {"name": {"type": "string"},
+                                  "value": {"type": ["string", "null"], "description": "the value read back from the module after the write, as params.read shows it; null when the read-back failed (a warning says why)"},
+                                  "requested": {"type": "string", "description": "the text written (or, with nothing to write, the value asked for)"}}}
     }
   }
 }

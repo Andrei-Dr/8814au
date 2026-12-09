@@ -39,10 +39,11 @@ def test_set_type_changes_only_the_type():
     c, t = caller(fake.world(iftype='station'))
     env = c.call('iface.set_type', {'ifname': 'wlan0', 'iftype': 'monitor'}, allow=DIS)
     r = valid(env)
-    assert r == {'ifname': 'wlan0', 'ifindex': 152, 'wiphy': 85, 'iftype': 'monitor', 'mac': '02:00:00:00:00:01'}
+    assert r == {'ifname': 'wlan0', 'ifindex': fake.IFINDEX, 'wiphy': fake.WIPHY, 'iftype': 'monitor',
+                 'mac': '02:00:00:00:00:01'}
     assert env['changed'] is True and env['previous'] == {'iftype': 'station'}
     assert t.sent == [{'cmd': 'NL80211_CMD_SET_INTERFACE',
-                       'attrs': {'NL80211_ATTR_IFINDEX': 152, 'NL80211_ATTR_IFTYPE': 6}}]
+                       'attrs': {'NL80211_ATTR_IFINDEX': fake.IFINDEX, 'NL80211_ATTR_IFTYPE': 6}}]
     env = c.call('iface.set_type', {'ifname': 'wlan0', 'iftype': 'monitor'}, allow=DIS)
     assert env['changed'] is False and len(t.sent) == 1
 
@@ -58,15 +59,26 @@ def test_set_monitor_flags_with_gauges():
     assert valid(env) == {'ifname': 'wlan0', 'flags': [], 'active': {'fcsfail_if': False, 'fcsfail_vif': False}}
 
 
-def test_set_monitor_flags_without_gauges_says_unknown():
+def test_set_monitor_flags_without_gauges_says_unknown(monkeypatch):
+    # a build that reads fcsfail but reports no gauges: the request goes out and its effect cannot be read back
+    monkeypatch.setattr(M, 'nl80211', dict(M.nl80211, monitor_flags_read=['FCSFAIL']))
     c, t = caller(monitor_world())
     env = c.call('iface.set_monitor_flags', {'ifname': 'wlan0', 'flags': []})
     r = valid(env)
     assert r['active'] == {'fcsfail_if': 'unknown', 'fcsfail_vif': 'unknown'}
     assert env['changed'] is None and env['previous'] == {'flags': 'unknown'}
     # no IFTYPE: the kernel itself refuses monitor flags on a non-monitor (EINVAL), so no type can change on the side
-    assert t.sent[0]['attrs'] == {'NL80211_ATTR_IFINDEX': 152, 'NL80211_ATTR_MNTR_FLAGS': []}
+    assert t.sent[0]['attrs'] == {'NL80211_ATTR_IFINDEX': fake.IFINDEX, 'NL80211_ATTR_MNTR_FLAGS': []}
     assert any('unknown' in x for x in env['warnings'])
+
+
+def test_clearing_the_flags_of_a_build_that_reads_none_sends_nothing():
+    # this tree's manifest reads no monitor flag (monitor_flags_read []): none is in force, so [] changes nothing,
+    # and sending it would still make the driver re-open the interface (its change_iface runs netdev_open)
+    c, t = caller(monitor_world())
+    env = c.call('iface.set_monitor_flags', {'ifname': 'wlan0', 'flags': []})
+    assert valid(env)['flags'] == [] and env['changed'] is False and env['previous'] == {'flags': []}
+    assert t.sent == []
 
 
 def test_set_channel_5ghz_blocks_and_idempotency():
@@ -120,8 +132,9 @@ def test_set_channel_needs_a_center_for_40_on_2ghz_and_a_real_block():
 def test_add_monitor_and_del_are_idempotent():
     c, t = caller()
     env = c.call('iface.add_monitor', {'adapter': 'phy0', 'name': 'mon0'})
-    assert valid(env) == {'ifname': 'mon0', 'ifindex': 153, 'wiphy': 85, 'iftype': 'monitor',
-                          'mac': '02:00:00:00:00:01'}
+    vif = fake.recorded_vif()
+    assert valid(env) == {'ifname': 'mon0', 'ifindex': vif['ifindex'], 'wiphy': fake.WIPHY, 'iftype': 'monitor',
+                          'mac': vif['mac']}
     assert env['changed'] is True and env['previous'] == {'exists': False}
     env = c.call('iface.add_monitor', {'adapter': 'phy0', 'name': 'mon0'})
     assert env['changed'] is False and len(t.sent) == 1
@@ -234,12 +247,61 @@ def test_set_channel_needs_monitors_only_up_on_the_adapter():
     assert env['error']['code'] == 'wrong_state' and 'no interface of' in env['error']['message']
 
 
-def test_a_dry_run_result_is_null_and_says_what_would_change():
+def test_set_channel_reads_the_interface_once_before_and_once_after_its_write():
+    # the preconditions, the monitors-only check and the op share one GET_INTERFACE of the interface; the write
+    # forgets it, so the read-back after the write is a fresh one
+    w = fake.world(with_vif=True, iftype='station')
+    w['ifaces']['mon0']['up'] = True
+    w['ifaces']['wlan0']['up'] = False
+    c, t = caller(w)
+    assert valid(c.call('iface.set_channel', {'ifname': 'mon0', 'freq': 2412}))['freq'] == 2412
+    gets = [x for x in t.calls if x == ('nl80211', 'NL80211_CMD_GET_INTERFACE')]
+    assert len(gets) == 3, t.calls      # the dump, the one read before the write, the read-back after it
+    t.calls[:] = []
+    env = c.call('iface.set_channel', {'ifname': 'mon0', 'freq': 2437}, dry_run=True)
+    assert env['ok'] is True and t.sent[-1]['cmd'] == 'NL80211_CMD_SET_CHANNEL'
+    gets = [x for x in t.calls if x == ('nl80211', 'NL80211_CMD_GET_INTERFACE')]
+    assert len(gets) == 2, t.calls      # a dry run sends nothing, so there is no read-back
+
+
+def test_the_channels_are_decoded_once_per_wiphy_view():
+    # Live.channels decodes the GET_WIPHY dump Live holds for the call; a second ask reuses that decode, and the
+    # next call (a new Live) decodes its own dump
+    c, t = caller(fake.world(iftype='monitor'))
+    ctx = ops.Context(M, t, False, 5000)
+    wiphy = ctx.live.iface('wlan0')['wiphy']
+    first = ctx.live.channels(wiphy)
+    assert first and ctx.live.channels(wiphy) is first
+    again = ops.Context(M, t, False, 5000).live.channels(wiphy)
+    assert again is not first and again == first
+
+
+def test_the_monitors_only_hint_names_the_type_fix_the_catalog_gives(monkeypatch):
+    # "or make it a monitor with X" comes from the method's own iface_type monitor precondition (fixed_by),
+    # with the allow that op needs; a method without one gets no such clause
+    w = fake.world(with_vif=True, iftype='station')
+    w['ifaces']['mon0']['up'] = True
+    c, t = caller(w)
+    hint = c.call('iface.set_channel', {'ifname': 'mon0', 'freq': 2412})['error']['hint']
+    fix = M.methods[[p for p in M.methods['iface.set_channel']['x-preconditions']
+                     if p.get('iface_type') == 'monitor'][0]['fixed_by']]
+    assert "make it a monitor with %s {\"ifname\": \"wlan0\", \"iftype\": \"monitor\"}" % fix['name'] in hint
+    assert hint.endswith("allow=['%s'] (--allow %s)" % (fix['x-safety'], fix['x-safety'])), hint
+    only = dict(M.methods['iface.set_channel'])
+    only['x-preconditions'] = [p for p in only['x-preconditions'] if 'up_ifaces' in p]
+    monkeypatch.setitem(M.methods, 'iface.set_channel', only)
+    hint = c.call('iface.set_channel', {'ifname': 'mon0', 'freq': 2412})['error']['hint']
+    assert 'make it a monitor' not in hint and 'link.set_state' in hint and t.sent == []
+
+
+def test_a_dry_run_result_is_null_and_says_what_would_change(monkeypatch):
     # nothing happened, so there is no result to describe; changed and previous say what the write would do
     c, t = caller()
     env = c.call('iface.add_monitor', {'adapter': 'phy0', 'name': 'mon0'}, dry_run=True)
     assert env['ok'] is True and env['result'] is None and env['changed'] is True and t.sent == []
     assert env['would_send'][0]['cmd'] == 'NL80211_CMD_NEW_INTERFACE' and env['previous'] == {'exists': False}
+    # a build that reads fcsfail and reports no gauges: the request would go out, its effect unknown
+    monkeypatch.setattr(M, 'nl80211', dict(M.nl80211, monitor_flags_read=['FCSFAIL']))
     env = c.call('iface.set_monitor_flags', {'ifname': 'wlan0', 'flags': []}, dry_run=True)
     assert env['result'] is None and not any('was sent' in x for x in env['warnings']), env['warnings']
     assert any('would be sent' in x for x in env['warnings'])

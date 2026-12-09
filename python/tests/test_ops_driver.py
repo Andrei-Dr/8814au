@@ -24,7 +24,7 @@ def test_identity_of_the_module_of_this_tree():
     assert r['module'] == {'loaded': True, 'version': 'v5.8.5.1_35583.20191029',
                            'srcversion': '0123456789ABCDEF0123456', 'rtw_api': M.rtw_api}
     assert r['kernel'] == '6.1.21+' and r['match'] == 'exact'
-    assert r['adapters'] == [{'phy': 'phy0', 'wiphy': 85,
+    assert r['adapters'] == [{'phy': fake.PHY, 'wiphy': fake.WIPHY,
                               'usb': {'id_vendor': '0bda', 'id_product': '8813', 'bcd_device': '0000',
                                       'speed_mbps': 5000, 'busnum': 2, 'devnum': 3},
                               'firmware': None, 'chip_cut': None}]

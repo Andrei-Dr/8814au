@@ -5,7 +5,9 @@
 A frame owns a copy of its stored bytes and is valid forever. Its contract is attribute access. Nothing of the
 radiotap header is decoded until it is asked for, and then once.
 """
+import gc
 import struct
+import sys
 import unittest
 import zlib
 
@@ -97,7 +99,7 @@ class OnARing(unittest.TestCase):
             fk.deliver(data, wire, sec, nsec)
         fk.tick()
         block = ring.next(10)
-        out = _py.frames(block.lease, block.base, BLOCK, 0, 10, PyFrame)
+        out = _py.frames(block._lease, block.base, BLOCK, 0, 10, PyFrame)
         self.assertEqual(ring.exports(), 1)                     # the lease, and nothing the frames hold on to
         ring.release()                                          # so the block goes back without a complaint
         self.assertEqual([f.data for f in out], [f[0] for f in FRAMES])
@@ -113,7 +115,7 @@ class OnARing(unittest.TestCase):
         block = ring.next(10)
         struct.pack_into('=I', fk.mm, 48, 16)                   # the first frame's next offset: into itself
         try:
-            _py.frames(block.lease, block.base, BLOCK, 0, 10, PyFrame)
+            _py.frames(block._lease, block.base, BLOCK, 0, 10, PyFrame)
         except _py.RingCorrupt as error:
             kept = error                                        # the traceback keeps the walk's locals alive
         self.assertEqual(kept.reason, 'chain')
@@ -178,6 +180,32 @@ class Parts(unittest.TestCase):
     def test_fcs_len_comes_from_the_flag_alone(self):
         no_flag = made(frames=[(LEGACY + with_fcs(BEACON), 18 + 40, 0, 0)])[0]
         self.assertEqual(no_flag.fcs_len, 0)
+
+
+class Dropped(unittest.TestCase):
+    """A frame is freed the moment the last reference to it goes, without the cycle collector, whatever was
+    read from it: nothing a frame keeps leads back to the frame."""
+
+    def freed_at_once(self, frames, read):
+        data = frames[0].data
+        gc.disable()
+        self.addCleanup(gc.enable)
+        before = sys.getrefcount(data)
+        read(frames[0])
+        del frames[:]
+        self.assertEqual(sys.getrefcount(data), before - 1)
+
+    def test_a_frame_nobody_read(self):
+        self.freed_at_once(made(), lambda frame: None)
+
+    def test_a_frame_whose_header_was_read(self):
+        self.freed_at_once(made(), lambda frame: (frame.rtap['freq'], frame.rtap, frame.fcs_len, frame.to_json(True)))
+
+    def test_a_frame_whose_header_was_refused(self):
+        vendor = bytes.fromhex('00000c00' '00000040' '00000000')
+        for data in (vendor + ACK, LEGACY[:17], b'\x01' + LEGACY[1:]):
+            self.freed_at_once(made(frames=[(data, 46, 0, 0)]),
+                               lambda frame: (frame.rtap, frame.rtap_error, frame.fcs_len, frame.to_json()))
 
 
 class Json(unittest.TestCase):

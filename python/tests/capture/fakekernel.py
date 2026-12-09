@@ -19,6 +19,8 @@ BLOCK_HDR = struct.Struct('=IIIIIIQIIII')   # version, offset_to_priv, status, n
 FRAME_HDR = struct.Struct('=IIIIIIHH')      # next, sec, nsec, snaplen, len, status, mac, net
 FIRST = 48
 _U32 = struct.Struct('=I')
+_STATS = struct.Struct('=III')          # tpacket_stats_v3: tp_packets (drops included), tp_drops, tp_freeze_q_cnt
+_NO_COUNTS = bytes(_STATS.size)
 _STATUS, _NUM_PKTS, _BLK_LEN, _TS_LAST = 8, 12, 20, 40
 _DROP_ALL = ((0x06, 0, 0, 0),)          # ret #0
 
@@ -42,10 +44,25 @@ def write_block(buf, base, frames, seq=1, status=USER, tp_mac=96):
     return off
 
 
+def _counter(i):
+    """One of the fake's three counters (frames stored, frames dropped, queue freezes) as an attribute. They
+    live together in one packed value, in the kernel's layout, so that one call can read and clear them."""
+    def get(self):
+        packets, drops, freezes = _STATS.unpack(self._counts.get('stats', _NO_COUNTS))
+        return (packets - drops, drops, freezes)[i]
+
+    def put(self, value):
+        packets, drops, freezes = _STATS.unpack(self._counts.get('stats', _NO_COUNTS))
+        now = [packets - drops, drops, freezes]
+        now[i] = value
+        self._counts['stats'] = _STATS.pack(now[0] + now[1], now[1], now[2])
+    return property(get, put)
+
+
 class FakeKernel(object):
     """A packet socket with a mapped ring, without a kernel.
 
-    Backend half (what a Ring calls): open, poll, stats, attach, lost, rx_dropped, close, plus the facts
+    Backend half (what a Ring calls): open, poll, stats_into, attach, lost, rx_dropped, close, plus the facts
     page_size and mem_available(). Every call is appended to .calls; .fail[k] / .fail_after[k] is raised
     before / after the effect of call number k.
 
@@ -56,7 +73,8 @@ class FakeKernel(object):
 
     page_size = 4096
 
-    def __init__(self, tp_mac=96, linktype=803, mem=1 << 30):
+    def __init__(self, tp_mac=96, linktype=803, mem=1 << 30, ifname='wlan0'):
+        self.ifname = ifname
         self.tp_mac = tp_mac
         self.linktype = self.expected = self.type = linktype    # what the capture wants; the interface's now
         self.program = None
@@ -72,7 +90,10 @@ class FakeKernel(object):
         self.socket_closed = False
         self.netdev_rx_dropped = 0
         self.delivered = collections.Counter()
-        self._packets = self._drops = self._freezes = 0
+        self.patience = 20000           # waits with nothing left to happen before the fake gives up (5,000 s)
+        self._quiet = 0
+        self._asked = 0                 # looks at the clock since the last wait
+        self._counts = {}
 
     # ---- backend half -----------------------------------------------------------------------------------
 
@@ -90,6 +111,9 @@ class FakeKernel(object):
         return self.mem
 
     def clock(self):
+        # an engine that asks for the time again and again without ever waiting would spin for good
+        self._asked += 1
+        assert self._asked < 200000, 'the engine spins: it looks at the clock and never waits'
         return self.now_ns
 
     def open(self, block_bytes, blocks, retire_ms, program):
@@ -114,6 +138,7 @@ class FakeKernel(object):
 
     def _poll(self, timeout_ms):
         assert 0 < timeout_ms <= 250, timeout_ms       # the engine never sleeps longer than one slice
+        self._asked = 0
         while True:
             if self.error:
                 err, self.error = self.error, 0
@@ -121,18 +146,27 @@ class FakeKernel(object):
             # packet_poll: readable while the block before the kernel's current one is not the kernel's
             if self._status((self._kactive - 1) % self.blocks) & USER:
                 return 1
-            if not self.script or self.script.popleft()() == 'idle':
+            if not self.script:
+                # nothing more will ever happen in this test: an engine that goes on waiting must not hang it
+                self._quiet += 1
+                assert self._quiet < self.patience, 'the engine waits for traffic that will never come'
+                self.now_ns += timeout_ms * 1000000
+                return 0
+            if self.script.popleft()() == 'idle':
                 self.now_ns += timeout_ms * 1000000
                 return 0
 
-    def stats(self):
-        return self._call('stats', self._stats)
+    _packets, _drops, _freezes = _counter(0), _counter(1), _counter(2)
 
-    def _stats(self):
-        # packet_getsockopt(PACKET_STATISTICS): clear on read, and tp_packets includes the drops
-        out = (self._packets + self._drops, self._drops, self._freezes)
-        self._packets = self._drops = self._freezes = 0
-        return out
+    def stats_into(self, log):
+        return self._call('stats', self._stats, log)
+
+    def _stats(self, log):
+        # packet_getsockopt(PACKET_STATISTICS): clear on read, and tp_packets includes the drops. As with the
+        # real call, the read and the clearing happen inside one call into C code (dict.pop here), and what
+        # it returns is appended to log inside that same call: no instruction of Python lies between the
+        # three. A fake that did this in Python would give an interrupt places to arrive that do not exist.
+        log.extend(map(self._counts.pop, ('stats',), (_NO_COUNTS,)))
 
     def attach(self, program):
         return self._call('attach', self._attach, program)
