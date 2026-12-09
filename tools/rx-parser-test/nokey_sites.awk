@@ -49,7 +49,7 @@ FNR == 1 {
 /^bool rtw_rx_key_install_sta\(_adapter \*adapter, struct sta_info \*sta, u32 session, bool keyed, u64 rsc\)$/ {
 	fn = "inst"; c = 0; next
 }
-/^static struct sta_info \*rtw_joinbss_update_stainfo\(/ || /^void rtw_ft_update_stainfo\(/ {
+/^static struct sta_info \*rtw_joinbss_update_stainfo\(/ || /^bool rtw_ft_update_stainfo\(/ {
 	fn = "join"; lk = 0; pk = 0; shut = 0; prev = ""; ob = 0; wpsfn = 0
 	jn = $0 ~ /rtw_joinbss_update_stainfo/ ? "joinbss" : "ft"
 	next
