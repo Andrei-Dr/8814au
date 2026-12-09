@@ -81,7 +81,7 @@ def test_a_parameter_the_module_does_not_have():
 def test_a_parameter_the_manifest_does_not_know_is_refused():
     c, t = caller(world())
     env = c.call('params.set', {'name': 'rtw_unknown_one', 'value': 'x'})
-    assert env['error']['code'] == 'unsupported' and t.sent == []
+    assert env['error']['code'] == 'unavailable' and t.sent == []
 
 
 def test_a_module_without_rtw_api_is_refused():

@@ -1,0 +1,14 @@
+{
+  "$comment": "Policy of rule C7 (tools/api-manifest/leakscan.py). scan: the directories of fixtures and goldens. ssid_attrs: attributes that hold an SSID; ssids: the only SSIDs they may hold. opaque: per attribute set, the binary or untyped attributes a reviewer has read and found to carry capability bits only, each with its reason. never_opaque: a regex over attribute names that may never be opaque-listed (information elements, frames, beacons, keys). hex_keys: JSON keys whose values are hex identities, not raw bytes.",
+  "scan": ["python/tests/fixtures", "python/tests/golden"],
+  "ssid_attrs": ["NL80211_ATTR_SSID"],
+  "ssids": ["rtl8814au-test"],
+  "opaque": {
+    "nl80211_attrs": {
+      "NL80211_ATTR_EXT_FEATURES": "a bitmap indexed by enum nl80211_ext_feature_index: what the wiphy supports, no address or name",
+      "NL80211_ATTR_VENDOR_DATA": "in a wiphy dump, an array of struct nl80211_vendor_cmd_info (vendor OUI and subcommand of each vendor command the driver registers): public constants of the driver source"
+    }
+  },
+  "never_opaque": "(_IE$|_IE_|_IES$|IES_|FRAME|BEACON|PROBE_RESP|ASSOC_RESP|_KEY|PMK|SAE|PASSWORD|BSS$|_BSS_)",
+  "hex_keys": ["srcversion", "rtw_api", "module_sha"]
+}

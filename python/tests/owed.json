@@ -73,8 +73,8 @@
     },
     {
       "id": "files",
-      "models": "sysfs and procfs files: module identity, parameters, USB ids, boot id, capabilities and uid",
-      "record": "a scrubbed snapshot of /sys/module/8814au and the phy's USB attributes beside the golden"
+      "models": "sysfs and procfs files: module identity, parameters, USB ids, boot id, capabilities and uid, and the link type and flags of /sys/class/net/IF the capture engine checks",
+      "record": "a scrubbed snapshot of /sys/module/8814au, the phy's USB attributes and /sys/class/net/IF/type and flags of a monitor up and down, beside the golden"
     },
     {
       "id": "link_state",
@@ -88,8 +88,13 @@
     },
     {
       "id": "fcsfail_gauges",
-      "models": "the mon_fcsfail_if / mon_fcsfail_vif gauges following the interfaces' flags (D3, not on the recorded module)",
-      "record": "ethtool -S of a module with D3, before and after set_monitor_flags on each interface"
+      "models": "the mon_fcsfail_if / mon_fcsfail_vif gauges following the interfaces' flags (the driver's fcsfail gauges, not on the recorded module)",
+      "record": "ethtool -S of a module with the fcsfail gauges, before and after set_monitor_flags on each interface"
+    },
+    {
+      "id": "packet_ring",
+      "models": "monitor.sample's packet socket: the real capture engine over tests/capture/fakekernel.py's TPACKET_V3 ring (the uAPI's rules), on a channel where nothing is heard",
+      "record": "a monitor.sample capture on the adapter (radiotap headers and 802.11 headers, addresses scrubbed), replayed into that ring as the frames heard"
     },
     {
       "id": "get_reg",

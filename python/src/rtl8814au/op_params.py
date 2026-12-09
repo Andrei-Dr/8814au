@@ -40,7 +40,7 @@ def _text(module, p, value):
             raise Rtl8814auError('invalid_argument', '%s takes one line of text; nothing was written' % p['name'],
                                  hint='give it as a JSON string without a newline')
         return value
-    raise Rtl8814auError('unsupported', '%s is a %s parameter, which params.set does not write; nothing was written'
+    raise Rtl8814auError('unavailable', '%s is a %s parameter, which params.set does not write; nothing was written'
                          % (p['name'], kind), hint=_load_time_hint(module, p['name'], value))
 
 
@@ -79,7 +79,7 @@ def params_set(ctx, name, value):
                                   'ids), or ' + _load_time_hint(module, name, value))
     p = dict((x['name'], x) for x in ctx.manifest.params['params']).get(name)
     if p is None:
-        raise Rtl8814auError('unsupported', 'the module has a parameter %s that this SDK\'s manifest does not know, '
+        raise Rtl8814auError('unavailable', 'the module has a parameter %s that this SDK\'s manifest does not know, '
                              'so whether it is read after load cannot be known; nothing was written' % name,
                              hint='use the SDK of the module\'s tree (manifest.get and driver.identity show both)')
     if not p['live']:

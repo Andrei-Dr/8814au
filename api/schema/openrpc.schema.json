@@ -20,12 +20,12 @@
     "x-error-codes": {
       "type": "object", "additionalProperties": false,
       "required": ["not_found", "not_our_driver", "permission", "unsupported", "invalid_argument", "busy", "no_device",
-                   "timeout", "drift", "kernel", "wrong_state"],
+                   "timeout", "drift", "kernel", "wrong_state", "unavailable"],
       "properties": {
         "not_found": {"type": "string"}, "not_our_driver": {"type": "string"}, "permission": {"type": "string"},
         "unsupported": {"type": "string"}, "invalid_argument": {"type": "string"}, "busy": {"type": "string"},
         "no_device": {"type": "string"}, "timeout": {"type": "string"}, "drift": {"type": "string"},
-        "kernel": {"type": "string"}, "wrong_state": {"type": "string"}
+        "kernel": {"type": "string"}, "wrong_state": {"type": "string"}, "unavailable": {"type": "string"}
       }
     },
     "methods": {"type": "array", "minItems": 1, "items": {"$ref": "#/definitions/method"}},
@@ -53,10 +53,10 @@
           "type": "array",
           "items": {
             "type": "object", "required": ["code", "message"], "additionalProperties": false,
-            "properties": {"code": {"type": "integer", "minimum": 1, "maximum": 11},
+            "properties": {"code": {"type": "integer", "minimum": 1, "maximum": 12},
                            "message": {"enum": ["not_found", "not_our_driver", "permission", "unsupported",
                                                 "invalid_argument", "busy", "no_device", "timeout", "drift", "kernel",
-                                                "wrong_state"]}}
+                                                "wrong_state", "unavailable"]}}
           }
         },
         "x-transport": {
@@ -75,11 +75,12 @@
         "x-idempotent": {"type": "boolean"},
         "x-requires": {"type": "array", "items": {"type": "object"}},
         "x-preconditions": {
-          "description": "live state the call checks before sending anything (x-requires is a capability of the module); a miss is wrong_state, and fixed_by names the op that changes the state. iface_type: the interface's type; up_ifaces monitors_only: at least one interface of the adapter is up and every up one is a monitor (cfg80211's rule for a monitor channel). Exactly one of the two per entry (rule C3).",
+          "description": "live state the call checks before sending anything (x-requires is a capability of the module); a miss is wrong_state, and fixed_by names the op that changes the state. iface_type: the interface's type; up_ifaces monitors_only: at least one interface of the adapter is up and every up one is a monitor (cfg80211's rule for a monitor channel); link up: the interface itself is up. Exactly one of the three per entry (rule C3).",
           "type": "array",
           "items": {"type": "object", "required": ["fixed_by"], "additionalProperties": false,
                     "properties": {"iface_type": {"type": "string", "pattern": "^[a-z_]+$"},
                                    "up_ifaces": {"enum": ["monitors_only"]},
+                                   "link": {"enum": ["up"]},
                                    "fixed_by": {"type": "string", "pattern": "^[a-z]+\\.[a-z_]+$"}}}
         },
         "x-previous": {

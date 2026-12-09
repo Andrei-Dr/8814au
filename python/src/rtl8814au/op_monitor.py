@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 """monitor.profile: what this build declares about monitor mode (the capture engine, rtl8814au._capture, owns the
-ring and the radiotap reader; monitor.sample joins this file with the engine's sample())."""
+ring and the radiotap reader); monitor.sample: the engine's sample(), reached through the transport's packet socket
+(Transport.sample), so a test transport answers it like the other kernel calls."""
+import time
+
 from . import _capture
 from .op_write import _gauges
 from .ops import op
@@ -68,4 +71,9 @@ def monitor_profile(ctx, ifname):
 @op('monitor.sample')
 def monitor_sample(ctx, ifname, max_frames=16, wait_ms=2000, payload=False):
     ctx.live.iface(ifname)
-    return _capture.sample(ifname, max_frames, wait_ms, payload=payload).to_json()
+    # the call's timeout_ms bounds the whole op: the capture waits no longer than the time the call has left
+    left_ms = max(1, int((ctx.deadline - time.monotonic()) * 1000))
+    if left_ms < wait_ms:
+        ctx.warnings.append('wait_ms %d is cut to %d ms, the time left of the call''s timeout_ms; give a larger '
+                            'timeout_ms to wait longer' % (wait_ms, left_ms))
+    return ctx.transport.sample(ifname, max_frames, min(wait_ms, left_ms), payload=payload).to_json()

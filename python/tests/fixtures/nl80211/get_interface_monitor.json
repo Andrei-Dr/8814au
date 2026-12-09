@@ -1,0 +1,83 @@
+{
+ "comment": "Built from \"values\", not recorded: a monitor interface on channel 6 in the attribute order of nl80211_send_iface. Recorded fixtures carry \"source\": \"recorded\" and no \"values\".",
+ "error": null,
+ "fixture": "get_interface_monitor",
+ "kernel": null,
+ "replies": [
+  {
+   "attrs": "08000300030000000a000400776c616e30000000080005000600000008000100000000000c00990001000000000000000a000600020000000001000008002e000500000005005300000000000800260085090000080027000100000008009f00010000000800a0008509000008006200d0070000",
+   "cmd": "NL80211_CMD_NEW_INTERFACE",
+   "version": 1
+  }
+ ],
+ "request": {
+  "attrs": "0800030003000000",
+  "cmd": "NL80211_CMD_GET_INTERFACE",
+  "dump": false
+ },
+ "source": "synthetic",
+ "values": {
+  "replies": [
+   [
+    [
+     "NL80211_ATTR_IFINDEX",
+     3
+    ],
+    [
+     "NL80211_ATTR_IFNAME",
+     "wlan0"
+    ],
+    [
+     "NL80211_ATTR_IFTYPE",
+     6
+    ],
+    [
+     "NL80211_ATTR_WIPHY",
+     0
+    ],
+    [
+     "NL80211_ATTR_WDEV",
+     1
+    ],
+    [
+     "NL80211_ATTR_MAC",
+     "02:00:00:00:00:01"
+    ],
+    [
+     "NL80211_ATTR_GENERATION",
+     5
+    ],
+    [
+     "NL80211_ATTR_4ADDR",
+     0
+    ],
+    [
+     "NL80211_ATTR_WIPHY_FREQ",
+     2437
+    ],
+    [
+     "NL80211_ATTR_WIPHY_CHANNEL_TYPE",
+     1
+    ],
+    [
+     "NL80211_ATTR_CHANNEL_WIDTH",
+     1
+    ],
+    [
+     "NL80211_ATTR_CENTER_FREQ1",
+     2437
+    ],
+    [
+     "NL80211_ATTR_WIPHY_TX_POWER_LEVEL",
+     2000
+    ]
+   ]
+  ],
+  "request": [
+   [
+    "NL80211_ATTR_IFINDEX",
+    3
+   ]
+  ]
+ }
+}

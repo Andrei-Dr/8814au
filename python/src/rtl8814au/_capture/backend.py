@@ -111,7 +111,7 @@ class PacketBackend(object):
     def open(self, block_bytes, blocks, retire_ms, program):
         """The six steps. Returns the mapping of the ring; the caller owns it and closes it before close()."""
         if not sys.platform.startswith('linux'):
-            raise CaptureError('unsupported', 'a live capture needs Linux: it reads the kernel\'s packet ring',
+            raise CaptureError('unavailable', 'a live capture needs Linux: it reads the kernel\'s packet ring',
                                hint='run it on the Linux host the adapter is plugged into')
         self._check_interface()
         geometry = '%d blocks of %d bytes' % (blocks, block_bytes)
@@ -127,7 +127,7 @@ class PacketBackend(object):
             except OSError as error:
                 if error.errno not in (errno.EINVAL, errno.ENOPROTOOPT):
                     raise
-                raise _refused('unsupported', 'this kernel has no TPACKET_V3 packet ring', error) from None
+                raise _refused('unavailable', 'this kernel has no TPACKET_V3 packet ring', error) from None
             try:
                 sock.setsockopt(_SOL_PACKET, _PACKET_IGNORE_OUTGOING, 1)
                 self.ignore_outgoing = True
@@ -140,7 +140,7 @@ class PacketBackend(object):
                                mmap.PROT_READ | mmap.PROT_WRITE)
             except OSError as error:
                 if error.errno == errno.ENOPROTOOPT:
-                    raise _refused('unsupported', 'this kernel has no packet ring', error) from None
+                    raise _refused('unavailable', 'this kernel has no packet ring', error) from None
                 raise _refused('kernel', 'the kernel refused a ring of %s' % geometry, error,
                                'ask for a smaller ring; none is ever substituted') from None
             try:

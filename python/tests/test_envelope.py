@@ -80,8 +80,10 @@ def test_every_write_op_declares_and_keeps_the_shape_of_previous():
     assert seen == set(m['name'] for m in writes)
 
 
-def test_what_a_write_op_sends_is_what_its_x_transport_declares():
+def test_what_a_write_op_sends_is_what_its_x_transport_declares(monkeypatch):
     import fake as F
+    # a build that reads fcsfail, so set_monitor_flags sends (one reading none answers [] without sending)
+    monkeypatch.setattr(M, 'nl80211', dict(M.nl80211, monitor_flags_read=['FCSFAIL']))
     runs = [('link.set_state', {'ifname': 'wlan0', 'up': False}, F.world()),
             ('iface.set_type', {'ifname': 'wlan0', 'iftype': 'monitor'}, F.world(iftype='station')),
             ('iface.set_monitor_flags', {'ifname': 'wlan0', 'flags': []}, F.world()),
@@ -125,17 +127,17 @@ READS = [('driver.identity', {}), ('driver.doctor', {}), ('ops.list', {}), ('man
          ('reg.get', {})]
 
 
-def test_every_call_an_op_makes_is_one_its_x_transport_declares(monkeypatch):
+def test_every_call_an_op_makes_is_one_its_x_transport_declares():
     import fake as F
-    from rtl8814au import _capture
-    from test_ops_monitor_sample import SAMPLE, Engine
-    monkeypatch.setattr(_capture, 'sample', Engine(SAMPLE))  # the packet socket is the engine's, not the transport's
-    runs = [(op, args, F.world()) for op, args in READS] + [('monitor.sample', {'ifname': 'wlan0'}, F.world())] + [
+    runs = [(op, args, F.world()) for op, args in READS] + [
+        ('monitor.sample', {'ifname': 'wlan0', 'wait_ms': 100}, F.world())] + [
         ('link.set_state', {'ifname': 'wlan0', 'up': False}, F.world()),
         ('iface.set_type', {'ifname': 'wlan0', 'iftype': 'monitor'}, F.world(iftype='station')),
         ('iface.set_monitor_flags', {'ifname': 'wlan0', 'flags': []}, F.world()),
         ('iface.set_channel', {'ifname': 'wlan0', 'freq': 5180, 'width': 80}, F.world()),
         ('iface.add_monitor', {'adapter': 'phy0', 'name': 'mon0'}, F.world()),
+        # the branch where the vif exists already (its answer reads the gauges over ethtool)
+        ('iface.add_monitor', {'adapter': 'phy0', 'name': 'mon0'}, F.world(with_vif=True)),
         ('iface.del', {'ifname': 'mon0'}, F.world(with_vif=True)),
         ('iface.set_txpower', {'ifname': 'wlan0', 'mode': 'fixed', 'mbm': 1500}, F.world()),
         ('reg.set', {'alpha2': 'DE'}, F.world()),

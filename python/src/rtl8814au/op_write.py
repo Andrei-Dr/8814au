@@ -62,6 +62,11 @@ def iface_set_monitor_flags(ctx, ifname, flags):
     want = sorted(set(flags))
     src, active = _gauges(ctx, i)
     mine = active['fcsfail_if' if src['ifname'] == ifname else 'fcsfail_vif']
+    if (mine == 'unknown' and ctx.live.match() in ('exact', 'same_major')
+            and not ctx.manifest.nl80211.get('monitor_flags_read')):
+        # the build reads no monitor flag (x-requires already refused any flag asked for), so none is in force and
+        # [] changes nothing; sending it anyway would not be harmless: the driver's change_iface re-opens the netdev
+        return Result({'ifname': ifname, 'flags': want, 'active': active}, changed=False, previous={'flags': []})
     if mine == 'unknown':
         before = 'unknown'
         ctx.warnings.append('the module reports no fcsfail gauges, so the flags in force before and after are '
@@ -118,9 +123,9 @@ def _offered(bands):
 
 def _live_channel(ctx, wiphy, freq, width, center_freq1):
     """FREQ at WIDTH against the adapter's channels now (Live.channels): its center, or the refusal, nothing sent.
-    Not listed, or a width the band's capabilities do not offer: invalid_argument. Listed but disabled under the
-    regulatory domain in force, or a block over a disabled channel or one the kernel flags against this width:
-    wrong_state. A monitor may listen on a radar or no-IR channel (nl80211 refuses only a disabled one there), so
+    Not listed, a width the band's capabilities do not offer, listed but disabled under the regulatory domain in
+    force, or a block over a disabled channel or one the kernel flags against this width: invalid_argument (the
+    kernel answers EINVAL to each; none is interface state an op could fix). A monitor may listen on a radar or no-IR channel (nl80211 refuses only a disabled one there), so
     those only warn."""
     bands = ctx.live.channels(wiphy)
     band = [k for k, b in bands.items() if freq in b['freqs']]
@@ -139,7 +144,7 @@ def _live_channel(ctx, wiphy, freq, width, center_freq1):
     gone = [f for f in span if f not in b['freqs'] or (b['freqs'][f]['disabled']
                                                        and 'can_monitor' not in b['freqs'][f]['flags'])]
     if gone:
-        raise Rtl8814auError('wrong_state', 'the %d MHz channel at %d MHz takes %s MHz, which this adapter %s now; '
+        raise Rtl8814auError('invalid_argument', 'the %d MHz channel at %d MHz takes %s MHz, which this adapter %s now; '
                              'nothing was sent' % (width, freq, ', '.join(str(f) for f in gone),
                                                    'lists as disabled' if all(f in b['freqs'] for f in gone)
                                                    else 'does not list'),
@@ -153,7 +158,7 @@ def _live_channel(ctx, wiphy, freq, width, center_freq1):
         no = {20: 'no_20mhz', 80: 'no_80mhz', 160: 'no_160mhz'}.get(width)
         flagged = [f for f in span if no and no in b['freqs'][f]['flags']]
     if flagged:
-        raise Rtl8814auError('wrong_state', 'the kernel flags %s MHz %s, so this %d MHz channel cannot be used now; '
+        raise Rtl8814auError('invalid_argument', 'the kernel flags %s MHz %s, so this %d MHz channel cannot be used now; '
                              'nothing was sent' % (', '.join(str(f) for f in flagged), no, width),
                              hint='a narrower width, or another channel')
     radar = [f for f in span if set(b['freqs'][f]['flags']) & {'radar', 'no_ir'}]

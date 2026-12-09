@@ -8,16 +8,25 @@ answers with the recorded replies, decoded by the SDK's codec (tests/recorded.py
 interface dump while wlan0 is in its recorded state (a monitor on 2437 MHz), the protocol features. Whatever no
 recording covers is modeled, and every modeled answer names its entry in tests/owed.json, which says what to
 record; an answer that is neither recorded nor listed there fails the test. Writes change the world, so
-idempotency and `previous` can be tested; every write is recorded in `sent`.
+idempotency and `previous` can be tested; every write is recorded in `sent`. The packet socket (monitor.sample)
+is the real capture engine over the engine tests' kernel ring, on which nothing is heard (packet_ring).
 """
 import copy
 import errno
 import json
 import os
+import sys
+import tempfile
 
 import recorded
+from rtl8814au._capture import backend as _backend
+from rtl8814au._capture import session as _session
 from rtl8814au.manifest import load
 from rtl8814au.transport import Transport, TransportError
+
+# the kernel's half of a TPACKET_V3 ring, as the capture engine's own tests play it (tests/capture/fakekernel.py)
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'capture'))
+from fakekernel import FakeKernel  # noqa: E402
 
 WIPHY, PHY, IFINDEX = 85, 'phy0', 152  # the recorded adapter
 _M = load()
@@ -25,6 +34,7 @@ _M = load()
 IFTYPE = dict((n[len('NL80211_IFTYPE_'):].lower(), v) for n, v in _M.enums['nl80211_iftype']
               if n.startswith('NL80211_IFTYPE_'))
 REC = recorded.Recordings(_M)
+ARPHRD_ETHER = 1  # include/uapi/linux/if_arp.h: the link type of a station's netdev
 # the module's sysfs directory, under the name its build gives it (api/params.json module)
 SYS_MODULE = '/sys/module/' + _M.params['module']['name']
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'owed.json'), encoding='utf-8') as _f:
@@ -608,6 +618,30 @@ class FakeTransport(Transport):
             values += [int(any(i['fcsfail'] for i in on if not i.get('vif'))),
                        int(any(i['fcsfail'] for i in on if i.get('vif')))]
         return names, values
+
+    # the packet socket: the real capture engine, over a kernel ring on which nothing is heard (packet_ring)
+    def sample(self, ifname, max_frames, timeout_ms, payload=False):
+        self.calls.append(('packet', ifname))
+        self.model('packet_ring')
+        _session._whole('max_frames', max_frames, 1)
+        _session._whole('timeout_ms', timeout_ms, 1)
+        self._engine_checks(ifname)
+        fk = FakeKernel()
+        return _session._sample(fk, max_frames, timeout_ms, bool(payload), fk.clock)
+
+    def _engine_checks(self, ifname):
+        """The engine's own interface check (PacketBackend._check_interface), run on the world's state written as
+        the sysfs files it reads: type (the link type) and flags (IFF_UP)."""
+        self.model('files')
+        i = self.w['ifaces'].get(ifname)
+        with tempfile.TemporaryDirectory() as d:
+            if i is not None:
+                os.mkdir(os.path.join(d, ifname))
+                kind = _backend.ARPHRD_IEEE80211_RADIOTAP if i['iftype'] == IFTYPE['monitor'] else ARPHRD_ETHER
+                for name, v in (('type', '%d' % kind), ('flags', '0x%x' % (_backend._IFF_UP if i['up'] else 0))):
+                    with open(os.path.join(d, ifname, name), 'w') as f:
+                        f.write(v + '\n')
+            _backend.PacketBackend(ifname, sysfs=d)._check_interface()
 
 
 def with_plan_rows(w, chplan, plans, country='', follow='running', user_hint='1', lag=2):

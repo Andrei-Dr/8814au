@@ -127,8 +127,9 @@ def test_without_a_base_power_the_driver_refuses():
     w['wiphys'][fake.WIPHY]['txpower']['base_known'] = False
     c, t = caller(w)
     env = c.call('iface.set_txpower', {'ifname': 'wlan0', 'mode': 'fixed', 'mbm': 1000})
+    # after sending, the driver's EOPNOTSUPP is kernel with its errno (the module's requirements had checked out);
     # by number: Linux names 95 ENOTSUP (errno.errorcode), macOS names its own value EOPNOTSUPP
-    assert env['error']['code'] == 'unsupported' and env['error']['errno'] == errno.EOPNOTSUPP
+    assert env['error']['code'] == 'kernel' and env['error']['errno'] == errno.EOPNOTSUPP
 
 
 def test_no_power_in_force_is_null_with_a_warning():

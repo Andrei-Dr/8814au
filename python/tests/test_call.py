@@ -390,3 +390,20 @@ def test_a_timeout_after_a_write_says_the_write_was_sent(monkeypatch):
     env = ops.Caller(M, ops.REGISTRY, SlowAfter(fake.world(iftype='station'))).call(
         'iface.set_type', {'ifname': 'wlan0', 'iftype': 'monitor'}, allow=['disruptive'], timeout_ms=1000)
     assert env['error']['code'] == 'timeout' and 'NL80211_CMD_SET_INTERFACE was sent' in env['error']['message']
+
+
+def test_a_kernel_eopnotsupp_after_sending_is_kernel_and_names_the_mismatch():
+    # x-requires already held when the request went out, so the module's EOPNOTSUPP is a catalog/driver mismatch,
+    # not "the driver cannot do this": kernel, with the errno, and a hint that says so and names the op
+    class Refuses(fake.FakeTransport):
+        def nl80211(self, cmd, attrs=None, dump=False):
+            if cmd == 'NL80211_CMD_SET_INTERFACE':
+                self.sent.append({'cmd': cmd, 'attrs': attrs})
+                raise TransportError(errno.EOPNOTSUPP, 'Operation not supported')
+            return fake.FakeTransport.nl80211(self, cmd, attrs, dump)
+
+    env = ops.Caller(M, ops.REGISTRY, Refuses(fake.world(iftype='station'))).call(
+        'iface.set_type', {'ifname': 'wlan0', 'iftype': 'monitor'}, allow=['disruptive'])
+    e = env['error']
+    assert e['code'] == 'kernel' and e['errno_name'] == 'EOPNOTSUPP', e
+    assert 'iface.set_type' in e['hint'] and 'catalog' in e['hint'], e['hint']

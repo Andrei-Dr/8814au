@@ -126,7 +126,7 @@ class Interface(Case):
 
     def test_only_linux_has_the_ring(self):
         self.world.sys.platform = 'darwin'
-        error = self.refused('unsupported')
+        error = self.refused('unavailable')
         self.assertIn('Linux', error.message)
         self.assertEqual(self.world.log, [])
 
@@ -182,10 +182,10 @@ class Open(Case):
 
     def test_what_each_refusal_is_called(self):
         cases = [('socket', PermissionError(errno.EPERM, 'x'), 'permission', 'CAP_NET_RAW'),
-                 ('version', OSError(errno.EINVAL, 'x'), 'unsupported', 'TPACKET_V3'),
-                 ('version', OSError(errno.ENOPROTOOPT, 'x'), 'unsupported', 'TPACKET_V3'),
+                 ('version', OSError(errno.EINVAL, 'x'), 'unavailable', 'TPACKET_V3'),
+                 ('version', OSError(errno.ENOPROTOOPT, 'x'), 'unavailable', 'TPACKET_V3'),
                  ('rx_ring', OSError(errno.ENOMEM, 'x'), 'kernel', '4 blocks of 65536 bytes'),
-                 ('rx_ring', OSError(errno.ENOPROTOOPT, 'x'), 'unsupported', 'packet ring'),
+                 ('rx_ring', OSError(errno.ENOPROTOOPT, 'x'), 'unavailable', 'packet ring'),
                  ('mmap', OSError(errno.ENOMEM, 'x'), 'kernel', '4 blocks of 65536 bytes'),
                  ('attach', OSError(errno.EINVAL, 'x'), 'kernel', 'filter'),
                  ('bind', OSError(errno.ENODEV, 'x'), 'no_device', 'went away')]

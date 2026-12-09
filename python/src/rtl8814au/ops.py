@@ -12,6 +12,7 @@ disruptive, transmit or persistent op runs only when its class is in `allow`. Wi
 dry_run a write op records the requests it would send and sends none. The
 answer is always an envelope dict, never an exception.
 """
+import errno
 import time
 
 from . import _schema
@@ -150,7 +151,7 @@ class Caller(object):
             if method is None:
                 raise Rtl8814auError('invalid_argument', 'no op %r' % op, hint='ops.list names every op')
             if op not in self.reg.ops:
-                raise Rtl8814auError('unsupported', '%s is %s' % (op, NOT_BUILT),
+                raise Rtl8814auError('unavailable', '%s is %s' % (op, NOT_BUILT),
                                      hint='ops.list shows which ops this build runs')
             bound, errs = _schema.bind_params(method, args, self.m.schemas)
             if errs:
@@ -219,7 +220,15 @@ class Caller(object):
                 return self._error(op, ctx, Rtl8814auError('kernel', 'internal error in the SDK: %s: %s'
                                                            % (type(e).__name__, e),
                                                            hint='a bug of the SDK: report it with this message'))
-            err = from_errno(e.errno, e.message, extack=e.extack)
+            if e.code is not None:
+                err = Rtl8814auError(e.code, e.message, errno=e.errno, extack=e.extack)
+            else:
+                err = from_errno(e.errno, e.message, extack=e.extack)
+            if err.code == 'kernel' and e.errno == errno.EOPNOTSUPP:
+                # the module's x-requires held before the request went out (Live.evaluate), so this refusal is a
+                # mismatch between the catalog and the driver, not "the driver cannot do this" (unsupported)
+                err.hint = ('the module refused %s after its requirements (x-requires) checked out: the catalog and '
+                            'the driver disagree; report it with this op and the module\'s rtw_api' % op)
             need = method['x-privilege'] if method else None
             if err.code == 'permission' and need in CAPS and ctx is not None:
                 # the privilege gate passed: this is the driver's own refusal, not a missing capability
@@ -241,6 +250,9 @@ class Caller(object):
             if 'up_ifaces' in pre:
                 self._monitors_only(op, pre, ifname, ctx)
                 continue
+            if 'link' in pre:
+                self._link_up(op, pre, ifname, ctx)
+                continue
             now = ctx.live.refresh_iface(ifname)
             if now is None:
                 raise Rtl8814auError('not_found', 'no interface %s' % ifname,
@@ -255,6 +267,20 @@ class Caller(object):
                 hint += ", which is %s: allow=['%s'] (--allow %s)" % (fix['x-safety'], fix['x-safety'], fix['x-safety'])
             raise Rtl8814auError('wrong_state', '%s is a %s interface and %s needs a %s interface; nothing was sent'
                                  % (ifname, now['iftype'], op, want), hint=hint)
+
+    def _guard(self, pre):
+        """The fixing op's name and, when its safety class is guarded, the allow it needs (for a hint)."""
+        fix = self.m.methods[pre['fixed_by']]
+        return fix['name'], (", which is %s: allow=['%s'] (--allow %s)" % ((fix['x-safety'],) * 3)
+                             if fix['x-safety'] in GUARDED else '')
+
+    def _link_up(self, op, pre, ifname, ctx):
+        """link up: IFNAME itself is up (rtnetlink); a capture on a down interface would start and hear nothing."""
+        if (ctx.transport.link(ifname) or {}).get('up'):
+            return
+        name, guard = self._guard(pre)
+        raise Rtl8814auError('wrong_state', '%s is down, and %s needs it up; nothing was sent' % (ifname, op),
+                             hint='bring it up first with %s {"ifname": "%s", "up": true}%s' % (name, ifname, guard))
 
     def _monitors_only(self, op, pre, ifname, ctx):
         """up_ifaces monitors_only: at least one interface of IFNAME's adapter is up and every up one is a monitor

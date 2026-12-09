@@ -78,10 +78,24 @@ def test_caps_off_linux_says_linux_is_needed():
     assert e.value.errno == errno.EOPNOTSUPP and 'needs Linux' in e.value.message
 
 
-@pytest.mark.skipif(transport_linux.LINUX, reason='the off-Linux answer')
-def test_an_op_off_linux_says_to_run_it_on_linux():
+def test_an_op_off_linux_says_to_run_it_on_linux(monkeypatch):
+    # off Linux is the host, not the driver: unavailable (unsupported would say the driver cannot)
+    monkeypatch.setattr(transport_linux, 'LINUX', False)
     from rtl8814au import ops
     from rtl8814au.manifest import load
     env = ops.Caller(load(), ops.REGISTRY, transport_linux.LinuxTransport()).call('ops.list', {})
-    assert env['error']['code'] == 'unsupported' and 'needs Linux' in env['error']['message']
+    assert env['error']['code'] == 'unavailable' and 'needs Linux' in env['error']['message']
     assert 'Linux host of the adapter' in env['error']['hint'], env['error']['hint']
+
+
+def test_sample_is_the_capture_engines_sample(monkeypatch):
+    # the one line joining monitor.sample to the engine on a real host: every argument passes through unchanged
+    from rtl8814au import _capture
+    seen = []
+
+    def engine(ifname, max_frames, timeout_ms, payload=False):
+        seen.append((ifname, max_frames, timeout_ms, payload))
+        return seen
+    monkeypatch.setattr(_capture, 'sample', engine)
+    assert transport_linux.LinuxTransport().sample('wlan0', 5, 300, payload=True) is seen
+    assert seen == [('wlan0', 5, 300, True)]

@@ -41,7 +41,7 @@ def test_an_op_this_build_does_not_implement_is_unavailable():
     for n in pending:
         assert by[n]['available'] is False and 'not implemented in this SDK build' in by[n]['reason'], by[n]
     env = ops.Caller(M, ops.REGISTRY, fake.FakeTransport()).call(pending[0], {'ifname': 'wlan0'})
-    assert env['error']['code'] == 'unsupported' and 'not implemented in this SDK build' in env['error']['message']
+    assert env['error']['code'] == 'unavailable' and 'not implemented in this SDK build' in env['error']['message']
 
 
 def test_a_missing_capability_is_the_reason():

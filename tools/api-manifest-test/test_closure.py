@@ -169,7 +169,7 @@ class Closure(unittest.TestCase):
         e = self.errs(cat={'openrpc': '1.3.2', 'methods': [m]})
         miss = [x for x in e if 'does not declare' in x]
         self.assertTrue(miss, e)
-        for code in ('invalid_argument', 'timeout', 'permission', 'drift', 'not_our_driver', 'unsupported',
+        for code in ('invalid_argument', 'timeout', 'permission', 'drift', 'not_our_driver', 'unavailable',
                      'kernel', 'no_device'):
             self.assertTrue(any(code in x for x in miss), (code, miss))
 
@@ -200,7 +200,7 @@ class Closure(unittest.TestCase):
         cat['x-gauges']['fcsfail_vif'] = 'mon_fcsfail_vif'
         e = self.errs(cat=cat)
         self.assertTrue(any('x-gauges fcsfail_vif names counter mon_fcsfail_vif' in x for x in e), e)
-        pend = {'pending': [{'requires': {'counter': 'mon_fcsfail_vif'}, 'until': 'D3'}]}
+        pend = {'pending': [{'requires': {'counter': 'mon_fcsfail_vif'}, 'until': 'the driver reports the fcsfail gauges'}]}
         self.assertEqual(closure.check(cat, MAP, FACTS, NAMES, pend, '1.0')[0], [])
 
     def test_a_root_op_declares_permission(self):
@@ -275,7 +275,24 @@ class Preconditions(unittest.TestCase):
         e = self.errs([{'up_ifaces': 'monitors_only', 'fixed_by': 'iface.set_type'}])
         self.assertTrue(any('up_ifaces is fixed_by link.set_state' in x for x in e), e)
         e = self.errs([{'up_ifaces': 'monitors_only', 'iface_type': 'station', 'fixed_by': 'iface.set_type'}])
-        self.assertTrue(any('exactly one of iface_type, up_ifaces' in x for x in e), e)
+        self.assertTrue(any('exactly one of iface_type, up_ifaces, link' in x for x in e), e)
+
+    def test_up_ifaces_names_the_one_value_the_call_path_checks(self):
+        cat = self.cat([{'up_ifaces': 'all', 'fixed_by': 'link.set_state'}])
+        cat['methods'].append(method('link.set_state'))
+        e = closure.check(cat, MAP, FACTS, NAMES, {}, '1.0')[0]
+        self.assertTrue(any('up_ifaces all: the call path checks monitors_only only' in x for x in e), e)
+
+    def test_link_up_is_fixed_by_link_set_state(self):
+        cat = self.cat([{'link': 'up', 'fixed_by': 'link.set_state'}])
+        cat['methods'].append(method('link.set_state'))
+        self.assertEqual(closure.check(cat, MAP, FACTS, NAMES, {}, '1.0')[0], [])
+        e = self.errs([{'link': 'up', 'fixed_by': 'iface.set_type'}])
+        self.assertTrue(any('link up is fixed_by link.set_state' in x for x in e), e)
+        cat = self.cat([{'link': 'down', 'fixed_by': 'link.set_state'}])
+        cat['methods'].append(method('link.set_state'))
+        e = closure.check(cat, MAP, FACTS, NAMES, {}, '1.0')[0]
+        self.assertTrue(any('link down: the call path checks up only' in x for x in e), e)
 
     def test_a_fix_that_cannot_set_the_type(self):
         e = self.errs([{'iface_type': 'station', 'fixed_by': 'iface.set_channel'}])

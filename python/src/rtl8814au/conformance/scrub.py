@@ -1,0 +1,110 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
+"""Scrub at capture: what the recorder does to every nl80211 attribute stream before it is written.
+
+Walks the stream typed by api/nl80211.map.json and numbered by the vendored
+uAPI names, and rebuilds it:
+  - a MAC-typed attribute becomes 02:00:00:00:00:NN, numbered in order of
+    first sight within one recording (no hash: a hash of a 6-byte address
+    with a known vendor prefix can be reversed);
+  - an SSID becomes the allowlisted "rtl8814au-test";
+  - interface and wiphy names become wlanN and phyN in order of first sight;
+    any other string attribute is dropped;
+  - a binary attribute is kept only when KEEP_BINARY names it (capability
+    bitmaps), an attribute the map does not type or an unnamed number is
+    dropped; every drop is counted in `dropped` by set and name;
+  - containers are rebuilt with their scrubbed children, scalars and flags
+    pass unchanged.
+tools/api-manifest/leakscan.py (rule C7) checks the result independently.
+"""
+import struct
+
+NLA_TYPE_MASK = 0x3fff
+SSID = b'rtl8814au-test'
+SSID_ATTRS = frozenset(('NL80211_ATTR_SSID',))
+NAME_ATTRS = {'NL80211_ATTR_IFNAME': 'wlan', 'NL80211_ATTR_WIPHY_NAME': 'phy'}
+KEEP_BINARY = {'nl80211_attrs': frozenset(('NL80211_ATTR_EXT_FEATURES', 'NL80211_ATTR_VENDOR_DATA'))}
+CONTAINERS = ('nested', 'list', 'indexed')
+
+
+def parse(data):
+    """[(type with flags, value)] of an attribute stream; ValueError when it is malformed."""
+    off, out = 0, []
+    while off < len(data):
+        if len(data) - off < 4:
+            raise ValueError('%d trailing bytes, not an attribute' % (len(data) - off))
+        n, t = struct.unpack_from('=HH', data, off)
+        if n < 4 or off + n > len(data):
+            raise ValueError('attribute length %d overruns the stream at offset %d' % (n, off))
+        out.append((t, bytes(data[off + 4:off + n])))
+        off += (n + 3) & ~3
+    return out
+
+
+def by_value(rows):
+    """{value: name} of an enum's [name, value] rows, first name first (as rtl8814au.manifest names them): an
+    alias placed after its canonical name (MAX_NL80211_IFACE_LIMIT after NL80211_IFACE_LIMIT_TYPES) never wins,
+    and the __ and NUM_ bookkeeping names are never names."""
+    out = {}
+    for n, v in rows:
+        if not n.startswith(('__', 'NUM_')):
+            out.setdefault(int(v), n)
+    return out
+
+
+def build(t, value):
+    n = 4 + len(value)
+    return struct.pack('=HH', n, t) + value + b'\0' * (-n % 4)
+
+
+class Scrubber:
+    def __init__(self, names, nlmap):
+        self.enums = dict((e, by_value(rows)) for e, rows in names['enums'].items())
+        self.sets = nlmap['sets']
+        self.macs = {}
+        self.labels = {}
+        self.dropped = {}
+
+    def name(self, st, t):
+        return self.enums.get(st, {}).get(t & NLA_TYPE_MASK)
+
+    def _drop(self, st, label):
+        key = '%s.%s' % (st, label)
+        self.dropped[key] = self.dropped.get(key, 0) + 1
+
+    def scrub(self, data, st='nl80211_attrs'):
+        out = b''
+        for t, v in parse(data):
+            name = self.name(st, t)
+            if name is None:
+                self._drop(st, '#%d' % (t & NLA_TYPE_MASK))
+                continue
+            v = self._value(st, name, self.sets.get(st, {}).get(name), v)
+            if v is not None:
+                out += build(t, v)
+        return out
+
+    def _value(self, st, name, typ, v):
+        if name in SSID_ATTRS:
+            return SSID
+        if name in NAME_ATTRS:
+            return self._label(NAME_ATTRS[name], v)
+        if typ is None or typ == 'string' or (typ == 'binary' and name not in KEEP_BINARY.get(st, ())):
+            self._drop(st, name)
+            return None
+        if typ == 'mac':
+            if v not in self.macs:
+                self.macs[v] = b'\x02\x00\x00' + struct.pack('>I', len(self.macs) + 1)[1:]
+            return self.macs[v]
+        kind, _, sub = typ.partition(':')
+        if kind == 'nested':
+            return self.scrub(v, sub)
+        if kind in ('list', 'indexed'):
+            return b''.join(build(ct, self.scrub(cv, sub)) for ct, cv in parse(v))
+        return v
+
+    def _label(self, prefix, v):
+        key = (prefix, v.rstrip(b'\0'))
+        if key not in self.labels:
+            self.labels[key] = '%s%d' % (prefix, sum(1 for p, _ in self.labels if p == prefix))
+        return self.labels[key].encode() + b'\0'

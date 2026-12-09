@@ -14,14 +14,15 @@ a fake of the same shape.
 
 class TransportError(Exception):
     """A kernel error (errno, message, extack), or one the transport raises itself; hint, when given, is what
-    the caller should do (it replaces the hint of the errno's code)."""
+    the caller should do (it replaces the hint of the errno's code); code, when given, replaces the errno's code."""
 
-    def __init__(self, errno, message, extack=None, hint=None):
+    def __init__(self, errno, message, extack=None, hint=None, code=None):
         Exception.__init__(self, message)
         self.errno = errno
         self.message = message
         self.extack = extack
         self.hint = hint
+        self.code = code  # an error code that replaces the errno's (the transport's own refusal, e.g. unavailable)
 
 
 class Transport(object):
@@ -67,6 +68,13 @@ class Transport(object):
     # ethtool
     def ethtool_stats(self, ifname):
         """(names, values) of ethtool -S, in order."""
+        raise NotImplementedError
+
+    # packet socket
+    def sample(self, ifname, max_frames, timeout_ms, payload=False):
+        """Up to MAX_FRAMES frames heard on monitor IFNAME within TIMEOUT_MS, read from a packet socket's ring by
+        the capture engine: its SampleResult (.to_json() is the catalog's Sample). A CaptureError when the capture
+        cannot start or the kernel reports an error."""
         raise NotImplementedError
 
     def close(self):

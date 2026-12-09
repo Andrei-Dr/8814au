@@ -38,6 +38,8 @@ def description(m):
         if 'up_ifaces' in p:
             text += (' Needs at least one interface of the adapter up and every up one a monitor, else wrong_state '
                      'with nothing sent (fix it with %s).' % p['fixed_by'])
+        elif 'link' in p:
+            text += (' Needs the interface up, else wrong_state with nothing sent (fix it with %s).' % p['fixed_by'])
         else:
             text += (' Needs a %s interface now, else wrong_state with nothing sent (fix it with %s).'
                      % (p['iface_type'], p['fixed_by']))
