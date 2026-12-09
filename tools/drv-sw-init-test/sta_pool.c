@@ -96,10 +96,17 @@ static void t_lock(int *l, int d)
 
 typedef struct adapter _adapter;
 
+/* the driver's own duplicate record, as the entry's receive state holds it */
+#include "rtw_rx_trust.h"
+
 struct recv_reorder_ctrl {
 	_adapter *padapter;
 	u8 tid, enable, ampdu_size;
-	u16 indicate_seq, wend_b, wsize_b;
+	u16 indicate_seq;
+	u8 started;
+	u16 plain_seq, trusted_seq, bar_reach;
+	u16 wend_b;
+	u8 wsize_b;
 	_queue pending_recvframe_queue;
 	unsigned long rec_abba_rsp_ack;
 };
@@ -119,9 +126,11 @@ struct sta_info {
 	} cmn;
 	struct {
 		struct {
-			u16 tid_rxseq[16];
+			struct rtw_rx_dup tid_rxseq[16];
 		} rxcache;
-		u16 bmc_tid_rxseq[16];
+		struct rtw_rx_dup bmc_tid_rxseq[16];
+		struct rtw_rx_dup nonqos_rxseq;
+		struct rtw_rx_dup nonqos_bmc_rxseq;
 	} sta_recvpriv;
 	struct recv_reorder_ctrl recvreorder_ctrl[16];
 	u16 RxMgmtFrameSeqNum;

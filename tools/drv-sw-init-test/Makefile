@@ -56,7 +56,7 @@ check: $(OUT) $(STEPS) $(POOL)
 	./$(POOL)
 
 $(POOL): sta_pool.c pool_extract.h
-	$(CC) -std=gnu11 -O1 -g -fno-omit-frame-pointer $(STEPS_WARN) $(SAN) -iquote . -o $@ sta_pool.c
+	$(CC) -std=gnu11 -O1 -g -fno-omit-frame-pointer $(STEPS_WARN) $(SAN) -iquote . -iquote ../../include -o $@ sta_pool.c
 
 # The station table's allocation, cut out whole.
 pool_extract.h: $(CORE)/rtw_sta_mgt.c
