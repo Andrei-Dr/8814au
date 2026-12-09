@@ -1656,7 +1656,9 @@ static int rtw_cfg80211_ap_set_encryption(struct net_device *dev, struct ieee_pa
 			if (strcmp(param->u.crypt.alg, "WEP") == 0) {
 				RTW_INFO(FUNC_ADPT_FMT" set WEP TX GTK idx:%u, len:%u\n"
 					, FUNC_ADPT_ARG(padapter), param->u.crypt.idx, param->u.crypt.key_len);
-				_rtw_memcpy(psecuritypriv->dot118021XGrpKey[param->u.crypt.idx].skey,  param->u.crypt.key, (param->u.crypt.key_len > 16 ? 16 : param->u.crypt.key_len));
+				/* the key, then the mark that the key ID holds one, with the RX walk held; the AP keeps no RX state for its group key */
+				rtw_rx_group_key_install(padapter, param->u.crypt.idx, param->u.crypt.key_len == 13 ? _WEP104_ : _WEP40_, 0
+					, param->u.crypt.key, param->u.crypt.key_len, NULL, _FALSE);
 				psecuritypriv->dot118021XGrpPrivacy = _WEP40_;
 				if (param->u.crypt.key_len == 13)
 					psecuritypriv->dot118021XGrpPrivacy = _WEP104_;
@@ -1665,18 +1667,20 @@ static int rtw_cfg80211_ap_set_encryption(struct net_device *dev, struct ieee_pa
 				RTW_INFO(FUNC_ADPT_FMT" set TKIP TX GTK idx:%u, len:%u\n"
 					, FUNC_ADPT_ARG(padapter), param->u.crypt.idx, param->u.crypt.key_len);
 				psecuritypriv->dot118021XGrpPrivacy = _TKIP_;
-				_rtw_memcpy(psecuritypriv->dot118021XGrpKey[param->u.crypt.idx].skey,  param->u.crypt.key, (param->u.crypt.key_len > 16 ? 16 : param->u.crypt.key_len));
 				/* set mic key */
 				_rtw_memcpy(psecuritypriv->dot118021XGrptxmickey[param->u.crypt.idx].skey, &(param->u.crypt.key[16]), 8);
-				/* RX's, with the RX walk held; the AP keeps no RX state for its group key */
-				rtw_rx_group_key_install(padapter, param->u.crypt.idx, _TKIP_, 0, &(param->u.crypt.key[24]), _FALSE);
+				/* the key, RX's MIC key, then the mark, with the RX walk held; the AP keeps no RX state for its group key */
+				rtw_rx_group_key_install(padapter, param->u.crypt.idx, _TKIP_, 0
+					, param->u.crypt.key, param->u.crypt.key_len, &(param->u.crypt.key[24]), _FALSE);
 				psecuritypriv->busetkipkey = _TRUE;
 
 			} else if (strcmp(param->u.crypt.alg, "CCMP") == 0) {
 				RTW_INFO(FUNC_ADPT_FMT" set CCMP TX GTK idx:%u, len:%u\n"
 					, FUNC_ADPT_ARG(padapter), param->u.crypt.idx, param->u.crypt.key_len);
 				psecuritypriv->dot118021XGrpPrivacy = _AES_;
-				_rtw_memcpy(psecuritypriv->dot118021XGrpKey[param->u.crypt.idx].skey,  param->u.crypt.key, (param->u.crypt.key_len > 16 ? 16 : param->u.crypt.key_len));
+				/* the key, then the mark, with the RX walk held; the AP keeps no RX state for its group key */
+				rtw_rx_group_key_install(padapter, param->u.crypt.idx, _AES_, 0
+					, param->u.crypt.key, param->u.crypt.key_len, NULL, _FALSE);
 
 			#ifdef CONFIG_IEEE80211W
 			} else if (strcmp(param->u.crypt.alg, "BIP") == 0) {
@@ -2091,18 +2095,18 @@ static int rtw_cfg80211_set_encryption(struct net_device *dev, struct ieee_param
 									     , rtw_key_alg_cipher(param->u.crypt.alg, param->u.crypt.key_len)
 									     , param->u.crypt.key, param->u.crypt.key_len))
 							goto exit;
-						_rtw_memcpy(padapter->securitypriv.dot118021XGrpKey[param->u.crypt.idx].skey,  param->u.crypt.key,
-							(param->u.crypt.key_len > 16 ? 16 : param->u.crypt.key_len));
-						/* the MIC keys of a TKIP key, which nl80211 hands over 32 bytes long; RX's goes in with the walk held */
+						/* the MIC keys of a TKIP key, which nl80211 hands over 32 bytes long */
 						if (strcmp(param->u.crypt.alg, "TKIP") == 0) {
 							_rtw_memcpy(padapter->securitypriv.dot118021XGrptxmickey[param->u.crypt.idx].skey, &(param->u.crypt.key[16]), 8);
 							grp_rxmic = &(param->u.crypt.key[24]);
 						}
 						padapter->securitypriv.binstallGrpkey = _TRUE;
+						/* the key, RX's MIC key, then the mark that the key ID holds a key: with the walk held */
 						if (param->u.crypt.idx < 4)
 							rtw_rx_group_key_install(padapter, param->u.crypt.idx
 								, strcmp(param->u.crypt.alg, "TKIP") == 0 ? _TKIP_ : _AES_
-								, RTW_GET_LE64(param->u.crypt.seq), grp_rxmic, _TRUE);
+								, RTW_GET_LE64(param->u.crypt.seq), param->u.crypt.key, param->u.crypt.key_len
+								, grp_rxmic, _TRUE);
 						padapter->securitypriv.dot118021XGrpKeyid = param->u.crypt.idx;
 						rtw_set_key(padapter, &padapter->securitypriv, param->u.crypt.idx, 1, _TRUE);
 

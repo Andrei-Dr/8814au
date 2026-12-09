@@ -6172,26 +6172,22 @@ static void rtw_hal_update_gtk_offload_info(_adapter *adapter)
 		}
 
 		/*update key into related sw variable and sec-cam cache*/
-		psecuritypriv->dot118021XGrpKeyid = gtk_id;
-		_rtw_memcpy(&psecuritypriv->dot118021XGrpKey[gtk_id],
-				get_key, 16);
-		/* the key ID holds a group key of this association (rtw_group_key_slot_ready()) */
-		if (gtk_id < 4)
-			psecuritypriv->grp_key_in_place |= BIT(gtk_id);
-		/* update SW TKIP TX/RX MIC value */
+		/* update SW TKIP TX MIC value */
 		if (psecuritypriv->dot118021XGrpPrivacy == _TKIP_) {
 			offset = RTW_KEK_LEN + RTW_TKIP_MIC_LEN;
 			_rtw_memcpy(
 				&psecuritypriv->dot118021XGrptxmickey[gtk_id],
 				&(paoac_rpt->group_key[offset]),
 				RTW_TKIP_MIC_LEN);
-
-			offset = RTW_KEK_LEN;
-			_rtw_memcpy(
-				&psecuritypriv->dot118021XGrprxmickey[gtk_id],
-				&(paoac_rpt->group_key[offset]),
-				RTW_TKIP_MIC_LEN);
 		}
+		/*
+		 * The key, its TKIP RX MIC key, then the mark that the key ID
+		 * holds a group key of this association (rtw_group_key_slot_ready()),
+		 * with the RX walk held, as a set-key handler puts them in place
+		 */
+		rtw_rx_group_key_install(adapter, gtk_id, (u8)psecuritypriv->dot118021XGrpPrivacy, 0, get_key, 16,
+			psecuritypriv->dot118021XGrpPrivacy == _TKIP_ ? &(paoac_rpt->group_key[RTW_KEK_LEN]) : NULL, _FALSE);
+		psecuritypriv->dot118021XGrpKeyid = gtk_id;
 		RTW_PRINT("GTK (%d) "KEY_FMT"\n", gtk_id,
 			KEY_ARG(psecuritypriv->dot118021XGrpKey[gtk_id].skey));
 	}

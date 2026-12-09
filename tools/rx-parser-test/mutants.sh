@@ -975,8 +975,8 @@ mutant "same key: RX MIC key not compared" $K \
 	's/ & rtw_key_bytes_same\(rxmic, key \+ 24, 8\)//'
 mutant "same key: only 15 key bytes compared" $K \
 	's/u32 len = key_len > 16 \? 16 : key_len;/u32 len = key_len > 15 ? 15 : key_len;/'
-mutant "group: a new key not remembered" $K \
-	's/\telse\n\t\tsec->grp_key_in_place \|= BIT\(idx\);/\telse\n\t\tsec->grp_key_in_place |= 0;/'
+mutant "group: the guard marks a new key ID before its bytes are in place" $K \
+	's/(\tif \(cipher == _NO_PRIVACY_\)\n\t\tsec->grp_key_in_place &= ~BIT\(idx\);\n)/$1\telse\n\t\tsec->grp_key_in_place |= BIT(idx);\n/'
 mutant "group: a removed key still remembered" $K \
 	's/sec->grp_key_in_place &= ~BIT\(idx\);/sec->grp_key_in_place \&= 0xff;/'
 mutant "group: key IDs 4 and 5 taken as group key IDs" $K \
@@ -1289,23 +1289,43 @@ mutant "ibss: a WEP-104 TX key made the default one with the WEP-40 cipher" ioct
 	's/(\tpsecuritypriv->dot11PrivacyAlgrthm = psecuritypriv->dot11DefKeylen\[i\] == 13 \? )_WEP104_ : _WEP40_;/$1_WEP40_ : _WEP40_;/'
 mutant "ibss: a WEP-40 TX key made the default one with the WEP-104 cipher" ioctl_cfg80211.c \
 	's/(\tpsecuritypriv->dot11PrivacyAlgrthm = psecuritypriv->dot11DefKeylen\[i\] == 13 \? _WEP104_ : )_WEP40_;/$1_WEP104_;/'
-# the group RX MIC key of a TKIP group key changes with the RX walk held (grpmic_sites.awk)
+# a group key, its RX MIC key and its key ID's mark change with the RX walk held, the mark after the bytes (grpmic_sites.awk)
 mutant "grpmic: a station's set-key copies the group RX MIC key itself again" ioctl_cfg80211.c \
 	's/(\t+)grp_rxmic = &\(param->u\.crypt\.key\[24\]\);/$1_rtw_memcpy(padapter->securitypriv.dot118021XGrprxmickey[param->u.crypt.idx].skey, &(param->u.crypt.key[24]), 8);\n$1grp_rxmic = &(param->u.crypt.key[24]);/'
+mutant "grpmic: a station's set-key zeroes the group RX MIC key outside the RX walk" ioctl_cfg80211.c \
+	's/(\n(\t+), grp_rxmic, _TRUE\);\n)/$1$2_rtw_memset(padapter->securitypriv.dot118021XGrprxmickey[param->u.crypt.idx].skey, 0, 8);\n/'
+mutant "grpmic: a station's set-key copies the group RX MIC key over three lines outside the RX walk" ioctl_cfg80211.c \
+	's/(\n(\t+), grp_rxmic, _TRUE\);\n)/$1$2_rtw_memcpy(\n$2\t&padapter->securitypriv.dot118021XGrprxmickey[param->u.crypt.idx],\n$2\t&(param->u.crypt.key[24]), 8);\n/'
 mutant "grpmic: a WEXT AP's set-key copies the group RX MIC key itself" ioctl_linux.c \
-	's/rtw_rx_group_key_install\(padapter, param->u\.crypt\.idx, _TKIP_, 0, &\(param->u\.crypt\.key\[24\]\), _FALSE\);/_rtw_memcpy(psecuritypriv->dot118021XGrprxmickey[param->u.crypt.idx].skey, &(param->u.crypt.key[24]), 8);/'
+	's/rtw_rx_group_key_install\(padapter, param->u\.crypt\.idx, _TKIP_, 0\n\t+, param->u\.crypt\.key, param->u\.crypt\.key_len, &\(param->u\.crypt\.key\[24\]\), _FALSE\);/_rtw_memcpy(psecuritypriv->dot118021XGrprxmickey[param->u.crypt.idx].skey, &(param->u.crypt.key[24]), 8);/'
 mutant "grpmic: the group RX MIC key copied after the RX walk is let go" rtw_recv.c \
 	's/(void rtw_rx_group_key_install\([^\n]*\n(?:[^\n]*\n)*?)(\tif \(mic\)\n\t\t_rtw_memcpy\(sec->dot118021XGrprxmickey\[idx\]\.skey, mic, 8\);\n)((?:[^\n]*\n)*?)(\trtw_rx_walker_release\(adapter\);\n)/$1$3$4$2/'
 mutant "grpmic: a group key's RX state set before the RX walk is held" rtw_recv.c \
-	's/(\tmutex_lock\(&rtw_rx_key_mutex\);\n)(\trtw_rx_walker_hold\(adapter\);\n\tif \(mic\)\n[^\n]*\n)(\tif \(rx_state\)\n[^\n]*\n)/$1$3$2/'
+	's/(\tmutex_lock\(&rtw_rx_key_mutex\);\n)(\trtw_rx_walker_hold\(adapter\);\n\t_rtw_memcpy\(sec->dot118021XGrpKey(?:[^\n]*\n)*?)(\tif \(rx_state\)\n[^\n]*\n)/$1$3$2/'
 mutant "grpmic: a station's set-key hands over no RX MIC key" ioctl_cfg80211.c \
 	's/, grp_rxmic, _TRUE\);/, NULL, _TRUE);/'
 mutant "grpmic: a WEXT station's set-key leaves the key ID's RX state out" ioctl_linux.c \
 	's/, grp_rxmic, _TRUE\);/, grp_rxmic, _FALSE);/'
 mutant "grpmic: an AP's set-key puts no RX MIC key in place" ioctl_cfg80211.c \
-	's/\t+\/\* RX.s, with the RX walk held; the AP keeps no RX state for its group key \*\/\n\t+rtw_rx_group_key_install\(padapter, param->u\.crypt\.idx, _TKIP_, 0, &\(param->u\.crypt\.key\[24\]\), _FALSE\);\n//'
+	's/(param->u\.crypt\.key, param->u\.crypt\.key_len, )&\(param->u\.crypt\.key\[24\]\)(, _FALSE\);)/$1NULL$2/'
 mutant "grpmic: an AP takes the TX half of the MIC keys for RX" ioctl_cfg80211.c \
-	's/(rtw_rx_group_key_install\(padapter, param->u\.crypt\.idx, _TKIP_, 0, &\(param->u\.crypt\.key\[)24/${1}16/'
+	's/(param->u\.crypt\.key_len, &\(param->u\.crypt\.key\[)24(\]\), _FALSE\);)/${1}16$2/'
+mutant "grpmic: the installer marks the key ID before its key is in place" rtw_recv.c \
+	's/(\trtw_rx_walker_hold\(adapter\);\n)(\t_rtw_memcpy\(sec->dot118021XGrpKey\[idx\]\.skey, key, [^\n]*\n\tif \(mic\)\n[^\n]*\n)(\tsec->grp_key_in_place \|= BIT\(idx\);\n)/$1$3$2/'
+mutant "grpmic: the installer marks the key ID after the RX walk is let go" rtw_recv.c \
+	's/(\tsec->grp_key_in_place \|= BIT\(idx\);\n)((?:\t[^\n]*\n)*?\trtw_rx_walker_release\(adapter\);\n)/$2$1/'
+mutant "grpmic: the installer marks no key ID" rtw_recv.c \
+	's/\tsec->grp_key_in_place \|= BIT\(idx\);\n//'
+mutant "grpmic: the installer takes a key ID above 3" rtw_recv.c \
+	's/(void rtw_rx_group_key_install\([^\n]*\n(?:[^\n]*\n)*?)\tif \(idx >= 4\)\n\t\treturn;\n/$1/'
+mutant "grpmic: a station's set-key copies the group key itself again" ioctl_cfg80211.c \
+	's/(\n(\t+))(padapter->securitypriv\.binstallGrpkey = _TRUE;\n)/$1_rtw_memcpy(padapter->securitypriv.dot118021XGrpKey[param->u.crypt.idx].skey, param->u.crypt.key, 16);$1$3/'
+mutant "grpmic: a WEXT station's set-key hands over no key" ioctl_linux.c \
+	's/RTW_GET_LE64\(param->u\.crypt\.seq\), param->u\.crypt\.key, param->u\.crypt\.key_len\n/RTW_GET_LE64(param->u.crypt.seq), NULL, 0\n/'
+mutant "grpmic: a WEXT AP's CCMP set-key copies the group key itself" ioctl_linux.c \
+	's/rtw_rx_group_key_install\(padapter, param->u\.crypt\.idx, _AES_, 0\n\t+, param->u\.crypt\.key, param->u\.crypt\.key_len, NULL, _FALSE\);/_rtw_memcpy(psecuritypriv->dot118021XGrpKey[param->u.crypt.idx].skey, param->u.crypt.key, 16);/'
+mutant "grpmic: an AP's WEP set-key marks the key ID itself" ioctl_cfg80211.c \
+	's/(\n(\t+))(psecuritypriv->dot118021XGrpPrivacy = _WEP40_;\n\t+if \(param->u\.crypt\.key_len == 13\)\n\t+psecuritypriv->dot118021XGrpPrivacy = _WEP104_;\n\n\t+\} else if \(strcmp\(param->u\.crypt\.alg, "TKIP"\) == 0\) \{\n\t+RTW_INFO\(FUNC_ADPT_FMT" set TKIP TX GTK)/$1psecuritypriv->grp_key_in_place |= BIT(param->u.crypt.idx);$1$3/'
 # the install of a station's pairwise key for a call that brings none (nokey_sites.awk)
 site_mutant "no key: a station's none hands RX the BSS cipher over the bytes in place" $C \
 	's/(rtw_rx_key_install_sta\(padapter, psta, sta_session, )sta_open, /$1_TRUE, /'

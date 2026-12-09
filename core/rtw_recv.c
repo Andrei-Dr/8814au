@@ -4548,27 +4548,40 @@ void rtw_rx_shared_key_remove(_adapter *adapter, u32 idx)
 }
 
 /*
- * A group key's TKIP RX MIC key (mic: its 8 bytes, NULL for a key without
- * one), for key ID idx. RX reads that MIC key (dot118021XGrprxmickey[]) for
- * a group-addressed frame's MIC check while it walks a transfer, so it
- * changes here with the RX walk held, as the pairwise one does
- * (rtw_rx_key_sw_take()): a frame is checked against the old MIC key or the
- * new one, never against eight bytes half written. Without that, an AP that
- * rekeys its TKIP group key into the key ID in use could have a frame of the
- * old key reported as a MIC failure.
+ * A group key put in place at key ID idx (0-3; another is refused): its
+ * bytes (key, key_len; the first 16 are kept), its TKIP RX MIC key (mic: its
+ * 8 bytes, NULL for a key without one), and the mark that the key ID holds
+ * a key (grp_key_in_place), in that order and in one step with the RX walk
+ * held. RX reads all three for a group-addressed frame while it walks a
+ * transfer: a key ID it finds marked holds a key (rtw_group_key_slot_ready()),
+ * and software decrypts and checks the frame with these bytes. A key ID
+ * marked before its bytes are in place holds zeroes, or the bytes of the key
+ * before, and a frame anyone made under zeroes would decrypt and pass.
+ * Changed with the walk held, a frame is checked against the old key and
+ * MIC key or the new ones, never against bytes half written, as the
+ * pairwise key's (rtw_rx_key_sw_take()). Without that, an AP that rekeys its
+ * TKIP group key into the key ID in use could have a frame of the old key
+ * reported as a MIC failure.
  *
  * rx_state: also put the key ID's RX key state in place (rtw_rx_key_install()
- * of a group key), in the same held step; idx is then below 4. The AP side
- * keeps no RX state for its group key and says false. Process context.
+ * of a group key), in the same held step. The AP side keeps no RX state for
+ * its group key and says false. Process context.
  */
-void rtw_rx_group_key_install(_adapter *adapter, u8 idx, u8 cipher, u64 rsc, const u8 *mic, bool rx_state)
+void rtw_rx_group_key_install(_adapter *adapter, u8 idx, u8 cipher, u64 rsc, const u8 *key, u32 key_len,
+			      const u8 *mic, bool rx_state)
 {
 	struct security_priv *sec = &adapter->securitypriv;
 
+	/* the group key IDs: dot118021XGrpKey[], grp_rx_key[] and their bits of grp_key_in_place */
+	if (idx >= 4)
+		return;
+
 	mutex_lock(&rtw_rx_key_mutex);
 	rtw_rx_walker_hold(adapter);
+	_rtw_memcpy(sec->dot118021XGrpKey[idx].skey, key, key_len > 16 ? 16 : key_len);
 	if (mic)
 		_rtw_memcpy(sec->dot118021XGrprxmickey[idx].skey, mic, 8);
+	sec->grp_key_in_place |= BIT(idx);
 	if (rx_state)
 		rtw_rx_key_set(&sec->grp_rx_key[idx], cipher == _AES_ || cipher == _TKIP_, cipher == _TKIP_, rsc & 0xffffffffffffULL);
 	rtw_rx_walker_release(adapter);

@@ -1159,7 +1159,8 @@ void rtw_rx_reorder_bar(_adapter *adapter, struct recv_reorder_ctrl *preorder_ct
 void rtw_rx_reorder_begin(struct recv_reorder_ctrl *preorder_ctrl, u16 ssn);
 void rtw_rx_key_install(_adapter *adapter, struct rtw_rx_key *key, u8 cipher, u64 rsc, bool pairwise);
 void rtw_rx_shared_key_remove(_adapter *adapter, u32 idx);
-void rtw_rx_group_key_install(_adapter *adapter, u8 idx, u8 cipher, u64 rsc, const u8 *mic, bool rx_state);
+void rtw_rx_group_key_install(_adapter *adapter, u8 idx, u8 cipher, u64 rsc, const u8 *key, u32 key_len,
+			      const u8 *mic, bool rx_state);
 void rtw_rx_group_keys_reset(_adapter *adapter);
 bool rtw_rx_key_install_sta(_adapter *adapter, struct sta_info *sta, u32 session, bool keyed, u64 rsc);
 void rtw_rx_reorder_release(_adapter *adapter, struct recv_reorder_ctrl *preorder_ctrl);
