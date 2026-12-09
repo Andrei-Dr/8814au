@@ -29,7 +29,12 @@
 #      trust of the first fragment queued), under the queue's lock,
 #      before a first fragment may abandon the queue or a later one is held
 #      against it; a fragment that does not join is counted for what it is
-#      (a replay, or unprotected data) and freed, and the queue is left.
+#      (a replay, or unprotected data) and freed, and the queue is left;
+#   6. after that and before the queue can be abandoned, a fragment that
+#      recvframe_defrag_copy() finds to be a copy of one of the peer's MSDU
+#      (rtw_rx_frag_copy() of the queue's last fragment, asked only for a
+#      protected fragment, a trusted queue, the same key and the same packet
+#      number slot) is counted as a replay and freed, and the queue is left.
 #
 # Environment: ROOT (the driver source tree, default ../..), so that the
 # negative tests can run the audit on scratch trees.
@@ -186,6 +191,42 @@ audit() {
 		bad=1
 	fi
 
+	# 6. a copy of a fragment of the peer's MSDU: refused under the lock, the queue stays
+	b=$(body "$recv" recvframe_chk_defrag)
+	echo "$b" | awk '
+		/if \(!rtw_rx_frag_joins\(/ { if (!j) j = NR }
+		/^\tif \(recvframe_defrag_copy\(pdefrag_q, pfhdr, fragnum, psta->sta_recvpriv.defrag_start\)\) \{$/ { k = NR; in_k = 1; next }
+		in_k && /^\t\t_exit_critical_bh\(&pdefrag_q->lock, &irqL\);$/ { x = 1 }
+		in_k && /^\t\trtw_rx_drop\(&padapter->recvpriv, RTW_RX_DROP_REPLAY\);$/ { d = 1 }
+		in_k && /^\t\trtw_free_recvframe\(precv_frame, pfree_recv_queue\);$/ { f = 1 }
+		in_k && /^\t\treturn NULL;$/ { r = 1 }
+		in_k && /recvframe_defrag_q_drop\(/ { q = 1 }
+		in_k && /^\t\}$/ { in_k = 0 }
+		/recvframe_defrag_q_drop\(padapter, pdefrag_q\);/ { if (!a) a = NR }
+		/recvframe_defrag_continues\(/ { if (!c) c = NR }
+		END { exit !(j && k && a && c && j < k && k < a && k < c && x && d && f && r && !q) }' || {
+		echo "recvframe_chk_defrag(): a copy of a fragment of the peer's MSDU must be counted as a replay, freed and leave the queue alone, after the join check and before the queue can be abandoned"
+		bad=1
+	}
+	b=$(body "$recv" recvframe_defrag_copy)
+	for want in \
+		'if (!pfhdr->rx_key || !recvframe_defrag_q_trusted(defrag_q))' \
+		'ptail = &LIST_CONTAINOR(get_list_head(defrag_q)->prev, union recv_frame, u)->u.hdr;' \
+		'if (ptail->rx_key != pfhdr->rx_key' \
+		'|| rtw_rx_pn_slot(ptail->attrib.qos, ptail->attrib.priority) != rtw_rx_pn_slot(pfhdr->attrib.qos, pfhdr->attrib.priority))' \
+		'return rtw_rx_frag_copy(ptail->attrib.encrypt == _AES_, ptail->attrib.pn, pfhdr->attrib.pn, fragnum == 0,' \
+		'fragnum != 0 && recvframe_defrag_continues(defrag_q, pfhdr, start));'; do
+		echo "$b" | grep -Fq -- "$want" || {
+			echo "recvframe_defrag_copy(): missing: $want"
+			bad=1
+		}
+	done
+	n=$(code "$recv" | grep -Fc 'rtw_rx_frag_copy(')
+	[ "$n" = 1 ] || {
+		echo "rtw_rx_frag_copy() must be asked in one place of rtw_recv.c, found $n"
+		bad=1
+	}
+
 	return $bad
 }
 
@@ -284,7 +325,7 @@ guard='\tif \(!rtw_rx_frag_joins\(pfhdr->trust, recvframe_defrag_q_trusted\(pdef
 negative "any fragment may end the MSDU being reassembled" \
 	"s/$guard//"
 negative "a first fragment abandons the queue before it is asked" \
-	"s/($guard)(\tif \(fragnum == 0\) \{\n.*?\n\t\}\n)/\$2\$1/s"
+	"s/($guard)(.*?)(\tif \(fragnum == 0\) \{\n.*?\n\t\}\n)/\$2\$3\$1/s"
 negative "a refused fragment takes the queue with it" \
 	's/(recvframe_defrag_q_trusted\(pdefrag_q\)\)\) \{\n)/$1\t\trecvframe_defrag_q_drop(padapter, pdefrag_q);\n/'
 negative "a refused fragment is counted nowhere" \
@@ -305,6 +346,29 @@ negative "the queue is judged by its first fragment'\''s cipher, not its trust" 
 	's/u.hdr.trust == RTW_RX_TRUSTED;/u.hdr.attrib.encrypt != _NO_PRIVACY_;/'
 negative "a queue that began with a recorded fragment is taken for the peer'\''s" \
 	's/u.hdr.trust == RTW_RX_TRUSTED;/u.hdr.trust != RTW_RX_UNVOUCHED;/'
+copy='\tif \(recvframe_defrag_copy\(pdefrag_q, pfhdr, fragnum, psta->sta_recvpriv.defrag_start\)\) \{\n\t\t_exit_critical_bh\(&pdefrag_q->lock, &irqL\);\n\t\trtw_rx_drop\(&padapter->recvpriv, RTW_RX_DROP_REPLAY\);\n\t\trtw_free_recvframe\(precv_frame, pfree_recv_queue\);\n\t\treturn NULL;\n\t\}\n\n'
+negative "a copy of a fragment of the peer's MSDU ends it" \
+	"s/$copy//"
+negative "a first fragment abandons the queue before the copy check" \
+	"s/($copy)(\tif \(fragnum == 0\) \{\n.*?\n\t\}\n)/\$2\$1/s"
+negative "a copy takes the queue with it" \
+	's/(defrag_start\)\) \{\n)/$1\t\trecvframe_defrag_q_drop(padapter, pdefrag_q);\n/'
+negative "a copy is counted as something else" \
+	's/(defrag_start\)\) \{\n\t\t_exit_critical_bh\(&pdefrag_q->lock, &irqL\);\n\t\trtw_rx_drop\(&padapter->recvpriv,) RTW_RX_DROP_REPLAY\);/$1 RTW_RX_DROP_DEFRAG);/'
+negative "a copy is not freed" \
+	's/(RTW_RX_DROP_REPLAY\);\n)\t\trtw_free_recvframe\(precv_frame, pfree_recv_queue\);\n(\t\treturn NULL;\n\t\}\n\n\tif \(fragnum == 0\))/$1$2/'
+negative "the copy check gives the lock back first" \
+	's/(\tif \(recvframe_defrag_copy\([^\n]*\n)(\t\t_exit_critical_bh\(&pdefrag_q->lock, &irqL\);\n)/$2$1/'
+negative "fragments of another key are held against the queue" \
+	's/\tif \(ptail->rx_key != pfhdr->rx_key\n\t    \|\| /\tif (/'
+negative "fragments of another slot are held against the queue" \
+	's/\n\t    \|\| rtw_rx_pn_slot\(ptail->attrib.qos, ptail->attrib.priority\) != rtw_rx_pn_slot\(pfhdr->attrib.qos, pfhdr->attrib.priority\)\)/)/'
+negative "a queue that is not the peer's is guarded" \
+	's/if \(!pfhdr->rx_key \|\| !recvframe_defrag_q_trusted\(defrag_q\)\)/if (!pfhdr->rx_key)/'
+negative "the copy check reads the first fragment, not the last" \
+	's/(ptail = &LIST_CONTAINOR\(get_list_head\(defrag_q\))->prev(, union recv_frame, u\)->u.hdr;\n\tif \(ptail->rx_key != pfhdr)/$1->next$2/'
+negative "every later fragment is said to continue" \
+	's/fragnum != 0 && recvframe_defrag_continues\(defrag_q, pfhdr, start\)\);/fragnum != 0);/'
 
 echo "rx-trust audit: $((total - fail)) of $total negative tests fail the audit"
 [ "$fail" = 0 ]

@@ -2962,6 +2962,28 @@ static u8 recvframe_defrag_continues(_queue *defrag_q, struct recv_frame_hdr *pf
 }
 
 /*
+ * Whether a protected fragment is a copy of one of the peer's MSDU queued in
+ * defrag_q (rtw_rx_frag_copy()): asked only where what waits is trusted and
+ * the fragment has the queued fragments' key and packet number slot. The
+ * caller holds defrag_q->lock.
+ */
+static int recvframe_defrag_copy(_queue *defrag_q, struct recv_frame_hdr *pfhdr, u8 fragnum, systime start)
+{
+	struct recv_frame_hdr *ptail;
+
+	if (!pfhdr->rx_key || !recvframe_defrag_q_trusted(defrag_q))
+		return 0;
+
+	ptail = &LIST_CONTAINOR(get_list_head(defrag_q)->prev, union recv_frame, u)->u.hdr;
+	if (ptail->rx_key != pfhdr->rx_key
+	    || rtw_rx_pn_slot(ptail->attrib.qos, ptail->attrib.priority) != rtw_rx_pn_slot(pfhdr->attrib.qos, pfhdr->attrib.priority))
+		return 0;
+
+	return rtw_rx_frag_copy(ptail->attrib.encrypt == _AES_, ptail->attrib.pn, pfhdr->attrib.pn, fragnum == 0,
+				fragnum != 0 && recvframe_defrag_continues(defrag_q, pfhdr, start));
+}
+
+/*
  * Data path only. Consumes precv_frame: returns it, or the reassembled
  * MSDU, for the caller to deliver; or NULL once the frame is queued on the
  * station's defrag queue or freed. The caller must not free it after NULL.
@@ -3047,6 +3069,18 @@ union recv_frame *recvframe_chk_defrag(PADAPTER padapter, union recv_frame *prec
 	if (!rtw_rx_frag_joins(pfhdr->trust, recvframe_defrag_q_trusted(pdefrag_q))) {
 		_exit_critical_bh(&pdefrag_q->lock, &irqL);
 		rtw_rx_drop(&padapter->recvpriv, pfhdr->trust == RTW_RX_STALE ? RTW_RX_DROP_REPLAY : RTW_RX_DROP_PLAINTEXT);
+		rtw_free_recvframe(precv_frame, pfree_recv_queue);
+		return NULL;
+	}
+
+	/*
+	 * A copy of a fragment of the peer's MSDU (recvframe_defrag_copy()):
+	 * a replay, and the MSDU's fragments wait on. Below it would end that
+	 * MSDU like a fragment that is not the peer's.
+	 */
+	if (recvframe_defrag_copy(pdefrag_q, pfhdr, fragnum, psta->sta_recvpriv.defrag_start)) {
+		_exit_critical_bh(&pdefrag_q->lock, &irqL);
+		rtw_rx_drop(&padapter->recvpriv, RTW_RX_DROP_REPLAY);
 		rtw_free_recvframe(precv_frame, pfree_recv_queue);
 		return NULL;
 	}

@@ -117,4 +117,32 @@ static inline int rtw_rx_frag_joins(enum rtw_rx_trust trust, int queued_trusted)
 	return trust == RTW_RX_TRUSTED || !queued_trusted;
 }
 
+/*
+ * Whether a protected fragment is a copy of a fragment of the peer's MSDU
+ * being reassembled, asked where the queued MSDU is trusted and the fragment
+ * has the same key and packet number slot. A copy is trusted like the
+ * original: nothing of that MSDU has been delivered, so its packet number is
+ * not behind on the key, and without Retry it is no duplicate. Let in, a
+ * copy of the first fragment abandons the MSDU, and a copy of a later one
+ * does not continue it and ends it.
+ *
+ * What gives a copy away is its packet number. The peer numbers the
+ * fragments of an MSDU one after the other and every later frame of the slot
+ * above them, so a number at or below the last queued fragment's (tail_pn)
+ * has been used by this MSDU already. Under CCMP the fragment number is
+ * authenticated and each fragment's packet number is the one after the
+ * previous fragment's: a later fragment (first 0) with the next number that
+ * does not continue the MSDU (continues 0) is the next fragment sent under
+ * another sequence number, and the real one is still to come. TKIP numbers
+ * only rise, and such a fragment is left to the queue.
+ *
+ * A copy is refused as a replay and the queue stays as it is.
+ */
+static inline int rtw_rx_frag_copy(int ccmp, u64 tail_pn, u64 pn, int first, int continues)
+{
+	if (pn <= tail_pn)
+		return 1;
+	return ccmp && !first && pn == tail_pn + 1 && !continues;
+}
+
 #endif /* __RTW_RX_TRUST_H__ */

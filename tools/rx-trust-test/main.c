@@ -288,6 +288,54 @@ static void test_fragment_joins(void)
 	CHECK(rtw_rx_frag_joins(rtw_rx_trust(1, 1, 0), 1));
 }
 
+/*
+ * A copy of a fragment of the MSDU being reassembled. While the peer's MSDU
+ * waits for its next fragment, none of its fragments is delivered, so a
+ * copy of one decrypts and is not behind on the key: only its packet number
+ * gives it away. tail is the number of the last fragment queued.
+ */
+static void test_fragment_copy(void)
+{
+	const u64 tail = 1000;
+	u64 pn;
+	int ccmp, first, cont;
+
+	/* every input against the rule spelled out per number */
+	for (ccmp = 0; ccmp < 2; ccmp++)
+		for (first = 0; first < 2; first++)
+			for (cont = 0; cont < 2; cont++)
+				for (pn = tail - 3; pn <= tail + 3; pn++) {
+					/* a number this MSDU has used already */
+					int used = pn <= tail;
+					/*
+					 * CCMP numbers the fragments of an MSDU one after the
+					 * other, and the fragment number is authenticated:
+					 * the next number on a later fragment is the next
+					 * fragment, or a copy of it under another sequence
+					 * number. TKIP only rises.
+					 */
+					int claims_next = ccmp && !first && pn == tail + 1 && !cont;
+
+					CHECK(rtw_rx_frag_copy(ccmp, tail, pn, first, cont) == (used || claims_next));
+				}
+
+	/* review3 M1: f0 or f1 taken off the air while f0 and f1 wait, Retry cleared */
+	CHECK(rtw_rx_frag_copy(1, 1001, 1000, 1, 0));
+	CHECK(rtw_rx_frag_copy(1, 1001, 1001, 0, 0));
+	CHECK(rtw_rx_frag_copy(0, 1001, 1000, 1, 0));
+	CHECK(rtw_rx_frag_copy(0, 1001, 1001, 0, 0));
+	/* the real f2, and the first fragment of the peer's next MSDU after it gave this one up */
+	CHECK(!rtw_rx_frag_copy(1, 1001, 1002, 0, 1));
+	CHECK(!rtw_rx_frag_copy(1, 1001, 1002, 1, 0));
+	CHECK(!rtw_rx_frag_copy(0, 1001, 1005, 1, 0));
+	/* the real f2 sent ahead of itself under another sequence number */
+	CHECK(rtw_rx_frag_copy(1, 1001, 1002, 0, 0));
+	/* TKIP: a later fragment that does not continue is no copy, the queue judges it */
+	CHECK(!rtw_rx_frag_copy(0, 1001, 1002, 0, 0));
+	/* far ahead: never a copy */
+	CHECK(!rtw_rx_frag_copy(1, 1001, 5000, 0, 0));
+}
+
 int main(void)
 {
 	int a, b;
@@ -295,6 +343,7 @@ int main(void)
 	test_trust_every_input();
 	test_session();
 	test_fragment_joins();
+	test_fragment_copy();
 	test_dup_every_state();
 	test_init();
 	for (a = 0; a < 2; a++) {

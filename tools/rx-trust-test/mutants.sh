@@ -95,6 +95,22 @@ mutant "a stale fragment joins an MSDU of the peer" \
 	's/return trust == RTW_RX_TRUSTED \|\| !queued_trusted;/return trust != RTW_RX_UNVOUCHED || !queued_trusted;/'
 mutant "an unvouched fragment joins an MSDU of the peer" \
 	's/return trust == RTW_RX_TRUSTED \|\| !queued_trusted;/return trust != RTW_RX_STALE || !queued_trusted;/'
+mutant "no fragment is a copy" \
+	's/(int first, int continues\)\n\{\n)/$1\treturn 0;\n/'
+mutant "the tail'\''s own number is no copy" \
+	's/if \(pn <= tail_pn\)/if (pn < tail_pn)/'
+mutant "a number the MSDU used is no copy" \
+	's/\tif \(pn <= tail_pn\)\n\t\treturn 1;\n//'
+mutant "the next number under another sequence number is let in" \
+	's/return ccmp && !first && pn == tail_pn \+ 1 && !continues;/return 0;/'
+mutant "TKIP is held to consecutive numbers" \
+	's/return ccmp && !first && pn == tail_pn/return !first \&\& pn == tail_pn/'
+mutant "the peer'\''s next MSDU is a copy" \
+	's/return ccmp && !first && pn/return ccmp \&\& pn/'
+mutant "the real next fragment is a copy" \
+	's/pn == tail_pn \+ 1 && !continues;/pn == tail_pn + 1;/'
+mutant "every later number is held to the next" \
+	's/pn == tail_pn \+ 1 && !continues;/pn >= tail_pn + 1 \&\& !continues;/'
 
 rm -rf "$tmp"
 echo "mutants: $((total - fail)) of $total killed"
