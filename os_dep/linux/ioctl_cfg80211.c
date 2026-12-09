@@ -5520,6 +5520,9 @@ static int cfg80211_rtw_set_pmksa(struct wiphy *wiphy,
 	/* a PMKSA named by SSID and FILS cache identifier has no BSSID: not kept here */
 	if (!pmksa->bssid)
 		return -EOPNOTSUPP;
+	/* nl80211 sends no set without a PMKID; none is kept without one either */
+	if (!pmksa->pmkid)
+		return -EINVAL;
 
 	RTW_INFO(FUNC_NDEV_FMT" "MAC_FMT" "KEY_FMT"\n", FUNC_NDEV_ARG(ndev)
 		, MAC_ARG(pmksa->bssid), KEY_ARG(pmksa->pmkid));
@@ -5550,8 +5553,8 @@ static int cfg80211_rtw_del_pmksa(struct wiphy *wiphy,
 	if (!pmksa->bssid)
 		return -EOPNOTSUPP;
 
-	RTW_INFO(FUNC_NDEV_FMT" "MAC_FMT" "KEY_FMT"\n", FUNC_NDEV_ARG(ndev)
-		, MAC_ARG(pmksa->bssid), KEY_ARG(pmksa->pmkid));
+	/* the entry goes by its BSSID; nl80211 may leave the PMKID out of a delete */
+	RTW_INFO(FUNC_NDEV_FMT" "MAC_FMT"\n", FUNC_NDEV_ARG(ndev), MAC_ARG(pmksa->bssid));
 
 	index = rtw_sec_pmksa_del(padapter, pmksa->bssid);
 	if (index >= 0)

@@ -60,11 +60,41 @@ smutant() {
 	fi
 }
 
-# The scratch copy must pass before any rule is removed: a harness that
+# A rule of the cfg80211 PMKSA operations: ops_test, built from a scratch
+# copy of ioctl_cfg80211.c with the rule taken out, must fail.
+osdep=${OSDEP:-../../os_dep/linux}
+ofile=ioctl_cfg80211.c
+omutant() {
+	name=$1 subst=$2
+	total=$((total + 1))
+	rm -rf "$tmp" && mkdir -p "$tmp/osdep" || exit 2
+	cp "$osdep/$ofile" "$tmp/osdep"/
+	perl -0pi -e "$subst" "$tmp/osdep/$ofile"
+	if cmp -s "$osdep/$ofile" "$tmp/osdep/$ofile"; then
+		echo "STALE    $name: the pattern does not match $ofile"
+		fail=$((fail + 1))
+		return
+	fi
+	if ! make -s OPS="$tmp/o" OSDEP="$tmp/osdep" GEN="$tmp/gen" WARN=-w "$tmp/o" >"$tmp/build.log" 2>&1; then
+		echo "NOBUILD  $name (see $tmp/build.log)"
+		fail=$((fail + 1))
+		return
+	fi
+	if "$tmp/o" >"$tmp/run.log" 2>&1; then
+		echo "SURVIVED $name"
+		fail=$((fail + 1))
+	else
+		echo "killed   $name"
+	fi
+}
+
+# The scratch copies must pass before any rule is removed: a harness that
 # fails by itself would report every mutant killed.
-rm -rf "$tmp" && mkdir "$tmp" || exit 2
+rm -rf "$tmp" && mkdir -p "$tmp/osdep" || exit 2
 cp "$inc/$file" "$tmp"/
-if ! make -s OUT="$tmp/t" INC="$tmp" WARN=-w "$tmp/t" >"$tmp/build.log" 2>&1 || ! "$tmp/t" >"$tmp/run.log" 2>&1; then
+cp "$osdep/$ofile" "$tmp/osdep"/
+if ! make -s OUT="$tmp/t" INC="$tmp" WARN=-w "$tmp/t" >"$tmp/build.log" 2>&1 || ! "$tmp/t" >"$tmp/run.log" 2>&1 ||
+   ! make -s OPS="$tmp/o" OSDEP="$tmp/osdep" GEN="$tmp/gen" WARN=-w "$tmp/o" >>"$tmp/build.log" 2>&1 || ! "$tmp/o" >>"$tmp/run.log" 2>&1; then
 	echo "the scratch copy fails with no rule removed (see $tmp/build.log, $tmp/run.log)"
 	exit 2
 fi
@@ -121,6 +151,23 @@ mutant "a join's copy answers with no PMKSA in it" \
 	's/if \(!snap->found \|\| memcmp\(snap->bssid, bssid, sizeof\(snap->bssid\)\)\)/if (memcmp(snap->bssid, bssid, sizeof(snap->bssid)))/'
 mutant "a join's copy does not hand the PMKID out" \
 	's/\tif \(pmkid\)\n\t\tmemcpy\(pmkid, snap->pmkid, sizeof\(snap->pmkid\)\);\n//'
+
+omutant "a set without a BSSID read through NULL" \
+	's/(cfg80211_rtw_set_pmksa\([\s\S]*?)\tif \(!pmksa->bssid\)\n\t\treturn -EOPNOTSUPP;\n/$1/'
+omutant "a set without a PMKID read through NULL" \
+	's/\tif \(!pmksa->pmkid\)\n\t\treturn -EINVAL;\n//'
+omutant "a set with the zero BSSID kept" \
+	's/(cfg80211_rtw_set_pmksa\([\s\S]*?)if \(_rtw_memcmp\(\(u8 \*\)pmksa->bssid, strZeroMacAddress, ETH_ALEN\) == _TRUE\)\n\t\treturn -EINVAL;\n/$1/'
+omutant "a set while not linked kept outside an SAE join" \
+	's/if \(check_fwstate\(mlme, _FW_LINKED\) == _FALSE && !sae_auth\) \{/if (0) {/'
+omutant "a delete without a BSSID read through NULL" \
+	's/(cfg80211_rtw_del_pmksa\([\s\S]*?)\tif \(!pmksa->bssid\)\n\t\treturn -EOPNOTSUPP;\n/$1/'
+omutant "a delete logs the PMKID it may not have" \
+	's/RTW_INFO\(FUNC_NDEV_FMT" "MAC_FMT"\\n", FUNC_NDEV_ARG\(ndev\), MAC_ARG\(pmksa->bssid\)\);/RTW_INFO(FUNC_NDEV_FMT" "MAC_FMT" "KEY_FMT"\\n", FUNC_NDEV_ARG(ndev), MAC_ARG(pmksa->bssid), KEY_ARG(pmksa->pmkid));/'
+omutant "a delete of a BSSID the cache does not have succeeds" \
+	's/(do not have matched BSSID\\n"\n\t\t\t, FUNC_NDEV_ARG\(ndev\)\);\n\t\treturn )-EINVAL;/${1}0;/'
+omutant "a flush that does not flush" \
+	's/\trtw_sec_pmksa_flush\(padapter\);\n//'
 
 # The driver source: each rule taken out of a scratch copy of the tree must
 # fail wiring.sh.
