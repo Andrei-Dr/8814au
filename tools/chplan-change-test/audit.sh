@@ -444,7 +444,7 @@ audit() {
 	# the plan of load time is recorded by the probe alone (hal_com_record_channel_plan(), a before-registration
 	# row: it writes reg_plan without the lock, called by rtw_rfctl_init()); it is chosen
 	# (hal_com_config_channel_plan(), into the HAL data only) by the read of the chip info, which only the MP
-	# test mode, not built, makes again
+	# test mode (a make switch, off by default) makes again
 	n6=$(grep -rh 'hal_com_record_channel_plan(' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | code | grep -c .)
 	n7=$(grep -c '^	hal_com_record_channel_plan(adapter);$' "$root/core/rtw_mlme_ext.c")
 	n=$(grep -rh 'hal_com_config_channel_plan(' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | code | grep -c .)
@@ -458,6 +458,18 @@ audit() {
 		bad=1
 	}
 	grep -q '^fence CONFIG_MP_INCLUDED ' "$table" || { echo "table: CONFIG_MP_INCLUDED has no fence row"; bad=1; }
+	# and the HAL's read of the chip info is called by rtw_hal_read_chip_info() and, in the MP test mode's own object
+	# (os_dep/linux/ioctl_mp.o, built under the switch only), by its BT "down" (rtw_mp_SetBT()): nothing else reads
+	# the chip info again past the caller list above
+	n=$(grep -rh 'read_adapter_info(' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | code | grep -c .)
+	n2=$(body "$root/hal/hal_intf.c" '^u8 rtw_hal_read_chip_info\(' | code | grep -c '^	rtn = padapter->hal_func\.read_adapter_info(padapter);$')
+	n3=$(body "$root/os_dep/linux/ioctl_mp.c" '^int rtw_mp_SetBT\(' | code | grep -c '^		pHalFunc->read_adapter_info(padapter);$')
+	n4=$(makefiles "$root" all | grep -c 'ioctl_mp\.o')
+	n5=$(awk '/^[ \t]*#/ { next } /ioctl_mp\.o/ { n++; if (prev != "ifeq ($(CONFIG_MP_INCLUDED), y)") bad++ } { prev = $0 } END { print (n == 1 && !bad) ? 1 : 0 }' "$root/Makefile")
+	[ "$n" = 2 ] && [ "$n2" = 1 ] && [ "$n3" = 1 ] && [ "$n4" = 1 ] && [ "$n5" = 1 ] || {
+		echo "the HAL's read of the chip info must be called by rtw_hal_read_chip_info() ($n2 of 1) and by rtw_mp_SetBT() ($n3 of 1) only ($n calls of 2), and ioctl_mp.o built by the Makefile under CONFIG_MP_INCLUDED only (makefile lines: $n4 of 1, under the switch: $n5 of 1)"
+		bad=1
+	}
 	# the RX path takes no lock of the set and walks none for a frame: a scan step's frames are counted with one
 	# atomic increment and added to the set once per step, by the command thread (sitesurvey_rx_count_flush())
 	n=$(code <"$root/core/rtw_recv.c" | grep -Ec 'chset_lock|channel_set|rtw_chset_|max_chan_nums')
@@ -509,7 +521,7 @@ selftest() {
 	tmp=$here/audit.tmp
 	fail=0 total=0
 	files="Makefile hal/phydm/phydm.mk include/drv_conf.h include/autoconf.h include/drv_types.h os_dep/linux/wifi_regd.c
-		os_dep/linux/ioctl_cfg80211.c os_dep/linux/ioctl_linux.c os_dep/linux/usb_intf.c
+		os_dep/linux/ioctl_cfg80211.c os_dep/linux/ioctl_linux.c os_dep/linux/ioctl_mp.c os_dep/linux/usb_intf.c
 		core/rtw_mlme_ext.c core/rtw_cmd.c core/rtw_ap.c core/rtw_mlme.c core/rtw_debug.c core/rtw_p2p.c core/rtw_recv.c core/rtw_rm.c core/rtw_tdls.c
 		core/mesh/rtw_mesh.c hal/hal_com.c hal/hal_intf.c hal/hal_dm_acs.c hal/hal_halmac.c hal/rtl8814a/rtl8814a_hal_init.c"
 
@@ -643,6 +655,8 @@ selftest() {
 	neg "a received frame walks the channel set under its lock again" core/rtw_recv.c 's/(\t\tATOMIC_INC\(&pmlmeext->sitesurvey_res\.rx_count\);\n)/$1\t{\n\t\tstruct rf_ctl_t *rfctl = adapter_to_rfctl(adapter);\n\t\t_irqL irqL;\n\t\t_enter_critical_bh(\&rfctl->chset_lock, \&irqL);\n\t\trtw_chset_search_ch(rfctl->channel_set, 1);\n\t\t_exit_critical_bh(\&rfctl->chset_lock, \&irqL);\n\t}\n/'
 	neg "the scan's frames are never added to the set" core/rtw_mlme_ext.c 's/\tsitesurvey_rx_count_flush\(padapter\);\n//'
 	neg "the plan of load time is recorded again by another caller" hal/hal_intf.c 's/\z/\nvoid rtw_hal_rerecord_plan(_adapter *adapter)\n{\n\thal_com_record_channel_plan(adapter);\n}\n/'
+	neg "the chip info is read again through the HAL function by another caller" hal/hal_intf.c 's/\z/\nvoid rtw_hal_reread_adapter_info(_adapter *padapter)\n{\n\tpadapter->hal_func.read_adapter_info(padapter);\n}\n/'
+	neg "the MP test mode's object is built into every module" Makefile 's/ifeq \(\$\(CONFIG_MP_INCLUDED\), y\)\n(_OS_INTFS_FILES \+= os_dep\/linux\/ioctl_mp\.o\n)endif\n/$1/'
 
 	neg "the P2P negotiation walks the set without the lock" core/rtw_p2p.c 's/\t_enter_critical_bh\(&rfctl->chset_lock, &irqL\);\n(\tfor \(i = 0; i < peer_ch_num; i\+\+\) \{\n)/$1/'
 	neg "a debug write clears the counts without the lock" core/rtw_debug.c 's/\t\t_enter_critical_bh\(&rfctl->chset_lock, &irqL\);\n(\t\tfor \(i = 0; i < rfctl->max_chan_nums && rfctl->channel_set\[i\]\.ChannelNum != 0; i\+\+\)\n\t\t\trfctl->channel_set\[i\]\.rx_count = 0;\n)\t\t_exit_critical_bh\(&rfctl->chset_lock, &irqL\);\n/$1/'

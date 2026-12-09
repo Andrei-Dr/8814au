@@ -81,7 +81,7 @@ not-built             os_dep/linux/ioctl_cfg80211.c   rtw_hostapd_acs_dump_surve
 # lines.
 #
 # CONFIG_MP_INCLUDED is here for the MP test mode's second read of the chip
-# info while the adapter runs (an efuse "update"): it chooses a plan again
+# info while the adapter runs (an efuse "update", a BT "down"): it chooses a plan again
 # (hal_com_config_channel_plan(), into the HAL data only), and the plan of
 # load time is recorded by the probe alone (hal_com_record_channel_plan(), a
 # before-registration row). audit.sh holds that re-read to this symbol.
