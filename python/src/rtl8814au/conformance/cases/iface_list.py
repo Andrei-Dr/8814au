@@ -2,6 +2,7 @@
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 """iface.list: the interfaces sysfs puts on this driver's wiphys, with their index, wiphy and type."""
 from ..kernel import ARPHRD_IEEE80211_RADIOTAP, bound_phys, our_ifaces
+from ._words import expect_uapi_words
 
 OP = 'iface.list'
 
@@ -31,3 +32,8 @@ def case_filtered_by_adapter(ctx):
 
 def case_missing_adapter(ctx):
     ctx.error(OP, {'adapter': 'nosuchphy99'}, 'not_found')
+
+
+def case_interface_types_are_uapi_words(ctx):
+    """Each interface type is a word of nl80211_iftype, or unknown:<N> (a newer kernel's type) that a warning names."""
+    expect_uapi_words(ctx, OP, ctx.ok(OP))

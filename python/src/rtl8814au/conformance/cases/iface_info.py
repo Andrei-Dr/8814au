@@ -3,6 +3,7 @@
 """iface.info: index, wiphy, link state, address and monitor-ness agree with sysfs."""
 from ..kernel import ARPHRD_IEEE80211_RADIOTAP, net_iface, other_phys
 from ._setup import bands
+from ._words import expect_uapi_words
 
 OP = 'iface.info'
 
@@ -34,3 +35,9 @@ def case_other_driver_interface(ctx):
     names = [n for n in ctx.listdir('sys/class/net') if (net_iface(ctx, n) or {}).get('phy') in others]
     ctx.only_when(names, 'no interface of another driver on this machine')
     ctx.error(OP, {'ifname': names[0]}, 'not_our_driver')
+
+
+def case_type_and_width_are_uapi_words(ctx):
+    """The interface type and a width that is no plain MHz number are words of their uAPI enums, or unknown:<N>
+    (a newer kernel's value) that a warning names."""
+    expect_uapi_words(ctx, OP, ctx.ok(OP, {'ifname': ctx.need_iface()}))

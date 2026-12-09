@@ -4,6 +4,7 @@
 (from sysfs, not from the SDK); each adapter's channels are the ones adapter.capabilities lists; one adapter can be
 asked for alone."""
 from ..kernel import MODULE, bound_phys
+from ._words import expect_uapi_words
 
 OP = 'reg.get'
 
@@ -54,3 +55,9 @@ def case_one_adapter(ctx):
 
 def case_missing_adapter(ctx):
     ctx.error(OP, {'adapter': 'phy999'}, 'not_found')
+
+
+def case_dfs_region_and_state_are_uapi_words(ctx):
+    """Each DFS region and channel DFS state is a word of its uAPI enum, or unknown:<N> (a newer kernel's value)
+    that a warning names."""
+    expect_uapi_words(ctx, OP, ctx.ok(OP))
