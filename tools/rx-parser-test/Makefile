@@ -269,6 +269,14 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_debug.c $(CORE)/rtw_
 	     p && /^}/ { exit } \
 	     END { exit !(ok && !bad) }' $(CORE)/rtw_sta_mgt.c || \
 		{ echo "wiring: rtw_sta_cipher_set() sets a station's cipher outside tx_key_lock, the lock a frame's cipher and port are decided under, or touches the station's 802.1X port, which only the hand-over of a pairwise key opens"; exit 1; }
+	@awk '/^bool rtw_sta_key_removed\(/ { p = 1 } \
+	     p && /_enter_critical_bh\(&pstapriv->sta_hash_lock, &irqL\);/ { h = 1 } \
+	     p && /there = rtw_sta_session_is_locked\(pstapriv, psta, session\);/ { if (h) s = 1; else bad = 1 } \
+	     p && /_exit_critical_bh\(&pstapriv->sta_hash_lock, &irqL\);/ { if (s) x = 1; h = 0 } \
+	     p && /return rtw_sta_key_removal_done\(made, there\);/ { if (x) ok = 1; else bad = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !(ok && !bad) }' $(CORE)/rtw_sta_mgt.c || \
+		{ echo "wiring: rtw_sta_key_removed() answers a removal without looking, under the lock a session ends under, whether the association of the lookup still stands (rtw_sta_key_removal_done())"; exit 1; }
 	@awk '/^struct sta_info \*rtw_tx_key_handover_begin\(/ { p = 1 } \
 	     p && /rtw_tx_key_lock_sta\(adapter, sta, addr, session\)/ { n++ } \
 	     p && /spin_lock(_bh)?\(/ { bad = 1 } \

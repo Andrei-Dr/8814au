@@ -280,6 +280,12 @@ mutant "an entry given back keeps its session" $S \
 	's/return \(s & 1\) \? s \+ 1 : s;/return s;/'
 mutant "a record from a free entry counts" $S \
 	's/return now == then && rtw_sta_session_live\(then\);/return now == then;/'
+mutant "a removal whose command was not made is not done, the association over or not" $S \
+	's/return made \|\| !there;/return made;/'
+mutant "a removal whose command was not made is done, the association standing or not" $S \
+	's/return made \|\| !there;/return 1;/'
+mutant "a removal is done only once its association is over" $S \
+	's/return made \|\| !there;/return !there;/'
 mutant "any live session is the same" $S \
 	's/return now == then && rtw_sta_session_live\(then\);/return rtw_sta_session_live(then) \&\& rtw_sta_session_live(now);/'
 

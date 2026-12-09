@@ -196,6 +196,10 @@ mutant "cipher set: the store of a cipher opens the station's 802.1X port" $S \
 	's/(\t\tif \(cipher\)\n\t\t\tpsta->dot118021XPrivacy = \*cipher;\n)(\t\tspin_unlock\(&psta->sta_xmitpriv\.tx_key_lock\);\n)/\t\tpsta->ieee8021x_blocked = _FALSE;\n$1$2/'
 mutant "cipher set: the cipher is stored after the key lock is let go" $S \
 	's/(\t\tif \(cipher\)\n\t\t\tpsta->dot118021XPrivacy = \*cipher;\n)(\t\tspin_unlock\(&psta->sta_xmitpriv\.tx_key_lock\);\n)/$2$1/'
+mutant "key removed: the association is looked at outside the lock a session ends under" $S \
+	's/\t_enter_critical_bh\(&pstapriv->sta_hash_lock, &irqL\);\n(\tthere = rtw_sta_session_is_locked\(pstapriv, psta, session\);\n)\t_exit_critical_bh\(&pstapriv->sta_hash_lock, &irqL\);\n\n(\treturn rtw_sta_key_removal_done\(made, there\);)/$1\n$2/'
+mutant "key removed: a removal is answered by its command alone" $S \
+	's/\treturn rtw_sta_key_removal_done\(made, there\);/\treturn made;/'
 
 # The same for the source checks of the set-key handlers (make pn-sites
 # key-sites), which no host test compiles: one step of a key install changed
@@ -1623,9 +1627,19 @@ mutant "join: a fast transition opens the port" rtw_mlme.c \
 site_mutant "none: the answer of a station's removal command is dropped (cfg80211)" $C \
 	's/sta_cmd = (rtw_setstakey_cmd_session\(padapter, psta, sta_session, sta_open\);)/$1/'
 site_mutant "none: a station's removal whose command was not made is answered as done (WEXT)" $L \
-	's/\t+if \(!sta_open && sta_cmd != _SUCCESS\)\n\t+ret = -EAGAIN;\n//'
+	's/\t+if \(!sta_open && !rtw_sta_key_removed\(pstapriv, psta, sta_session, sta_cmd == _SUCCESS\)\)\n\t+ret = -EAGAIN;\n//'
 site_mutant "none: a station's key install whose command was not made is answered as failed" $C \
-	's/if \(!sta_open && sta_cmd != _SUCCESS\)/if (sta_cmd != _SUCCESS)/'
+	's/if \(!sta_open && !rtw_sta_key_removed\(/if (!rtw_sta_key_removed(/'
+site_mutant "none: a station's removal for an association that ended is answered -EAGAIN (cfg80211)" $C \
+	's/if \(!sta_open && !rtw_sta_key_removed\(pstapriv, psta, sta_session, sta_cmd == _SUCCESS\)\)/if (!sta_open && sta_cmd != _SUCCESS)/'
+site_mutant "none: a station's removal for an association that ended is answered -EAGAIN (WEXT)" $L \
+	's/if \(!sta_open && !rtw_sta_key_removed\(pstapriv, psta, sta_session, sta_cmd == _SUCCESS\)\)/if (!sta_open && sta_cmd != _SUCCESS)/'
+site_mutant "none: the answer of an AP's removal command is dropped (cfg80211)" $C \
+	's/sta_cmd = (rtw_ap_set_pairwise_key_session\(padapter, psta, sta_session\);)/$1/'
+site_mutant "none: an AP's removal whose command was not made is answered as done (WEXT)" $L \
+	's/\t+if \(!keyed && !rtw_sta_key_removed\(pstapriv, psta, sta_session, sta_cmd == _SUCCESS\)\)\n\t+ret = -EAGAIN;\n//'
+site_mutant "none: an AP's key install whose command was not made is answered as failed (cfg80211)" $C \
+	's/if \(!keyed && !rtw_sta_key_removed\(/if (!rtw_sta_key_removed(/'
 site_mutant "sites: the MIC keys of a WEXT station group key read for any key over 16 bytes" $L \
 	's/if \(strcmp\(param->u\.crypt\.alg, "TKIP"\) == 0\) \{\n(\t+_rtw_memcpy\(padapter->securitypriv\.dot118021XGrptxmickey)/if (param->u.crypt.key_len > 16) {\n$1/'
 site_mutant "sites: the MIC keys of a cfg80211 station group key read for every cipher" $C \
