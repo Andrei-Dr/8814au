@@ -247,6 +247,35 @@ def test_set_channel_needs_monitors_only_up_on_the_adapter():
     assert env['error']['code'] == 'wrong_state' and 'no interface of' in env['error']['message']
 
 
+def test_set_channel_reads_the_interface_once_before_and_once_after_its_write():
+    # the preconditions, the monitors-only check and the op share one GET_INTERFACE of the interface; the write
+    # forgets it, so the read-back after the write is a fresh one
+    w = fake.world(with_vif=True, iftype='station')
+    w['ifaces']['mon0']['up'] = True
+    w['ifaces']['wlan0']['up'] = False
+    c, t = caller(w)
+    assert valid(c.call('iface.set_channel', {'ifname': 'mon0', 'freq': 2412}))['freq'] == 2412
+    gets = [x for x in t.calls if x == ('nl80211', 'NL80211_CMD_GET_INTERFACE')]
+    assert len(gets) == 3, t.calls      # the dump, the one read before the write, the read-back after it
+    t.calls[:] = []
+    env = c.call('iface.set_channel', {'ifname': 'mon0', 'freq': 2437}, dry_run=True)
+    assert env['ok'] is True and t.sent[-1]['cmd'] == 'NL80211_CMD_SET_CHANNEL'
+    gets = [x for x in t.calls if x == ('nl80211', 'NL80211_CMD_GET_INTERFACE')]
+    assert len(gets) == 2, t.calls      # a dry run sends nothing, so there is no read-back
+
+
+def test_the_channels_are_decoded_once_per_wiphy_view():
+    # Live.channels decodes the GET_WIPHY dump Live holds for the call; a second ask reuses that decode, and the
+    # next call (a new Live) decodes its own dump
+    c, t = caller(fake.world(iftype='monitor'))
+    ctx = ops.Context(M, t, False, 5000)
+    wiphy = ctx.live.iface('wlan0')['wiphy']
+    first = ctx.live.channels(wiphy)
+    assert first and ctx.live.channels(wiphy) is first
+    again = ops.Context(M, t, False, 5000).live.channels(wiphy)
+    assert again is not first and again == first
+
+
 def test_the_monitors_only_hint_names_the_type_fix_the_catalog_gives(monkeypatch):
     # "or make it a monitor with X" comes from the method's own iface_type monitor precondition (fixed_by),
     # with the allow that op needs; a method without one gets no such clause

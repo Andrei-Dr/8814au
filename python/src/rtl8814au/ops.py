@@ -115,7 +115,11 @@ class Context(object):
             self.would_send.append(req)
             return None
         self.in_flight = req
-        out = thunk()
+        try:
+            out = thunk()
+        finally:
+            # sent or failed half way, the kernel's state may have moved: the next read of an interface is fresh
+            self.live.forget()
         self.sent.append(req)
         self.in_flight = None
         return out

@@ -66,6 +66,12 @@ class Live(object):
         self._module = None
         self._wiphys = None
         self._ifaces = None
+        self._channels = {}     # wiphy -> its decoded channels, from the _wiphys dump this Live holds
+        self._fresh = {}        # ifname -> its view from one GET_INTERFACE, until a write (forget)
+
+    def forget(self):
+        """Drop the per-interface reads: a write may have changed what the kernel would answer now."""
+        self._fresh = {}
 
     # identity
     def module(self):
@@ -159,12 +165,16 @@ class Live(object):
         return 'adapter' if mine == min(x & 0xffffffff for x in ids) else 'vif'
 
     def refresh_iface(self, ifname):
-        """IFNAME as the kernel has it now (one GET_INTERFACE), or None."""
+        """IFNAME as the kernel has it now, or None: one GET_INTERFACE, shared by every check of the call until a
+        write (forget), after which the next ask reads it again."""
+        if ifname in self._fresh:
+            return self._fresh[ifname]
         i = self.ifaces().get(ifname)
         if i is None:
             return None
         msgs = self.t.nl80211('NL80211_CMD_GET_INTERFACE', {'NL80211_ATTR_IFINDEX': i['ifindex']})
-        return self._iface_view(msgs[0]['attrs']) if msgs else None
+        self._fresh[ifname] = self._iface_view(msgs[0]['attrs']) if msgs else None
+        return self._fresh[ifname]
 
     def adapter(self, ref):
         """The wiphy index of a phy name or of an interface on it; not_found / not_our_driver."""
@@ -182,7 +192,12 @@ class Live(object):
         lowercase, in uAPI order; dfs_state is the nl80211_dfs_state word (usable, unavailable, available) or None;
         widths come from the band's capabilities as cfg80211_chandef_usable reads them (IEEE 802.11-2020: HT
         Capability Information B1 = 40 MHz unless B14, 40 MHz intolerant; a VHT Capabilities element = 80 MHz,
-        its Supported Channel Width Set B2-B3 = 160 MHz)."""
+        its Supported Channel Width Set B2-B3 = 160 MHz). Decoded once per wiphy for the dump this Live holds."""
+        if wiphy not in self._channels:
+            self._channels[wiphy] = self._decode_channels(wiphy)
+        return self._channels[wiphy]
+
+    def _decode_channels(self, wiphy):
         m = self.m
         typed = m.map['sets']['nl80211_frequency_attr']
         order = [n for n, _ in m.enums['nl80211_frequency_attr']]
