@@ -2732,6 +2732,9 @@ void rtw_ft_update_stainfo(_adapter *padapter, WLAN_BSSID_EX *pnetwork)
 	psta = rtw_get_stainfo(pstapriv, pnetwork->MacAddress);
 	if (psta == NULL)
 		psta = rtw_alloc_stainfo(pstapriv, pnetwork->MacAddress);
+	/* no room for the AP's entry: nothing to update, and no entry to dereference */
+	if (!psta)
+		return;
 
 	if (padapter->securitypriv.dot11AuthAlgrthm == dot11AuthAlgrthm_8021X) {
 
