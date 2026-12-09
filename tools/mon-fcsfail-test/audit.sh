@@ -45,8 +45,11 @@
 #      request;
 #   8. an interface that is down takes no frames, so its flag asks the MAC
 #      for none: "up" is the kernel's state of the netdev
-#      (rtw_os_mon_ifaces_up(): the adapter's own, and its vif's through
-#      rtw_cfg80211_mon_vif_running(), followed under RCU), and each of the
+#      (rtw_os_mon_ifaces_up(): the adapter's own netdev, read once under RCU,
+#      since the command thread asks it of every adapter and a new interface
+#      frees an adapter's old netdev after a grace period
+#      (rtw_os_ndev_free()); and its vif's, through
+#      rtw_cfg80211_mon_vif_running(), followed under RCU too), and each of the
 #      four places where one of the two goes up or down queues the update:
 #      netdev_open() when it succeeded, netdev_close(), the vif's open and
 #      its stop;
@@ -321,15 +324,19 @@ audit() {
 
 	# 8. which interfaces are up, and the update when one goes up or down
 	awk '/^unsigned int rtw_os_mon_ifaces_up\(_adapter \*adapter\)$/ { p = 1; next }
-	     p && /^\tif \(adapter->pnetdev && netif_running\(adapter->pnetdev\)\)$/ { a = NR }
+	     p && /^\trcu_read_lock\(\);$/ { l = NR }
+	     p && l && NR == l + 1 && /^\tndev = READ_ONCE\(adapter->pnetdev\);$/ { r = NR }
+	     p && r && NR == r + 1 && /^\tif \(ndev && netif_running\(ndev\)\)$/ { a = NR }
 	     p && a && NR == a + 1 && /^\t\tup \|= RTW_MON_FCSFAIL_IF;$/ { b = NR }
+	     p && b && NR == b + 1 && /^\trcu_read_unlock\(\);$/ { u = NR }
+	     p && /pnetdev/ { m++ }
 	     p && /^\tif \(rtw_cfg80211_mon_vif_running\(adapter\)\)$/ { c = NR }
 	     p && c && NR == c + 1 && /^\t\tup \|= RTW_MON_FCSFAIL_VIF;$/ { d = NR }
 	     p && /up \|=/ { n++ }
 	     p && /^\treturn up;$/ { e = NR }
 	     p && /^}/ { exit }
-	     END { exit !(b && d > b && e > d && n == 2) }' "$osi" || {
-		echo "os_intfs.c: rtw_os_mon_ifaces_up() must name the adapter's interface as up only when its netdev runs, and the vif only when the vif runs"
+	     END { exit !(u && d > u && e > d && n == 2 && m == 1) }' "$osi" || {
+		echo "os_intfs.c: rtw_os_mon_ifaces_up() must name the adapter's interface as up only when its netdev runs, that netdev read once under RCU, and the vif only when the vif runs"
 		bad=1
 	}
 	awk '/^bool rtw_cfg80211_mon_vif_running\(_adapter \*padapter\)$/ { p = 1; next }
@@ -458,10 +465,14 @@ selftest() {
 	neg "the receive filter takes every interface as up" $H 's/(\t+ +)rtw_os_mon_ifaces_up\(iface\)\)\)\n/$1RTW_MON_FCSFAIL_IF | RTW_MON_FCSFAIL_VIF))\n/'
 	neg "the receive filter asks which interfaces of the first adapter are up, for every adapter" $H 's/(\t+ +)rtw_os_mon_ifaces_up\(iface\)\)\)\n/$1rtw_os_mon_ifaces_up(adapter)))\n/'
 	O=os_dep/linux/os_intfs.c
-	neg "an interface that is down counts as up" $O 's/\tif \(adapter->pnetdev && netif_running\(adapter->pnetdev\)\)\n(\t\tup \|= RTW_MON_FCSFAIL_IF;)/\tif (adapter->pnetdev)\n$1/'
-	neg "an interface that was opened for a request, and is down, counts as up" $O 's/\tif \(adapter->pnetdev && netif_running\(adapter->pnetdev\)\)\n(\t\tup \|= RTW_MON_FCSFAIL_IF;)/\tif (adapter->netif_up)\n$1/'
+	neg "an interface that is down counts as up" $O 's/\tif \(ndev && netif_running\(ndev\)\)\n(\t\tup \|= RTW_MON_FCSFAIL_IF;)/\tif (ndev)\n$1/'
+	neg "an interface that was opened for a request, and is down, counts as up" $O 's/\tif \(ndev && netif_running\(ndev\)\)\n(\t\tup \|= RTW_MON_FCSFAIL_IF;)/\tif (adapter->netif_up)\n$1/'
 	neg "the vif that is up counts for the interface" $O 's/(\tif \(rtw_cfg80211_mon_vif_running\(adapter\)\)\n\t\tup \|= )RTW_MON_FCSFAIL_VIF;/$1RTW_MON_FCSFAIL_IF;/'
-	neg "the interface that is up counts for the vif too" $O 's/(\tif \(adapter->pnetdev && netif_running\(adapter->pnetdev\)\)\n\t\tup \|= RTW_MON_FCSFAIL_IF);/$1 | RTW_MON_FCSFAIL_VIF;/'
+	neg "the interface that is up counts for the vif too" $O 's/(\tif \(ndev && netif_running\(ndev\)\)\n\t\tup \|= RTW_MON_FCSFAIL_IF);/$1 | RTW_MON_FCSFAIL_VIF;/'
+	neg "another adapter's netdev followed without RCU" $O 's/\trcu_read_lock\(\);\n(\tndev = READ_ONCE\(adapter->pnetdev\);\n)/$1/'
+	neg "another adapter's netdev followed past the grace period" $O 's/(\tif \(ndev && netif_running\(ndev\)\)\n\t\tup \|= RTW_MON_FCSFAIL_IF;\n)\trcu_read_unlock\(\);\n/\trcu_read_unlock();\n$1/'
+	neg "another adapter's netdev read a second time" $O 's/\tif \(ndev && netif_running\(ndev\)\)\n(\t\tup \|= RTW_MON_FCSFAIL_IF;)/\tif (ndev \&\& netif_running(adapter->pnetdev))\n$1/'
+	neg "another adapter's netdev read as the compiler likes" $O 's/\tndev = READ_ONCE\(adapter->pnetdev\);/\tndev = adapter->pnetdev;/'
 	neg "the vif is never up for the receive filter" $O 's/\tif \(rtw_cfg80211_mon_vif_running\(adapter\)\)\n\t\tup \|= RTW_MON_FCSFAIL_VIF;\n//'
 	neg "the interface going up does not reach the receive filter" $O 's/\tif \(ret == 0\)\n\t\trtw_cfg80211_mon_crc_err_sync\(padapter\);\n//'
 	neg "the update is queued for an open that failed" $O 's/\tif \(ret == 0\)\n(\t\trtw_cfg80211_mon_crc_err_sync\(padapter\);\n)/$1/'
