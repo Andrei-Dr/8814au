@@ -27,8 +27,10 @@ SETTLE_S = 1.0
 ROWS_WAIT_S = 2.0
 # the ethtool -S rows of the channel plan in force and its country (first letter * 256 + second, 0 for a plan chosen
 # by id), device scope, written last after a user's country was applied; and the module parameter that lets a
-# user's country select the plan (os_dep/linux/os_intfs.c rtw_regd_user_hint, include/rtw_ethtool_stats.h rows of
-# the driver's user-hint change). A module without them is read as before: no plan, the load-time warning.
+# user's country select the plan. They are named by the driver's user-hint change (its stat table rows reg_chplan,
+# reg_country and its parameter rtw_regd_user_hint), which this tree's facts do not carry yet: tests hold these
+# names to api/counters.json and api/params.json once they do. A module without them is read as before: no plan,
+# the load-time warning.
 PLAN_ROWS = ('reg_chplan', 'reg_country')
 USER_HINT = 'rtw_regd_user_hint'
 

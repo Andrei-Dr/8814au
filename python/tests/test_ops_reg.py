@@ -528,3 +528,18 @@ def test_reg_set_of_the_country_in_force_says_when_the_plan_is_not_it(monkeypatc
     env = c.call('reg.set', {'alpha2': 'DE'}, allow=PER)
     w = plan_warning(env)
     assert fake.PHY in w and 'reg.set 00' in w and 'reg.set DE' in w
+
+
+# the plan rows reg.set reads, named by the driver's user-hint change, which this tree's facts do not carry yet; when
+# api/counters.json has them this test fails until the entry goes, and from then on the facts pin the names
+ROWS_NOT_YET = {'reg_chplan', 'reg_country'}
+
+
+def test_the_plan_rows_and_their_parameter_are_the_facts_or_listed_as_not_yet():
+    from rtl8814au import op_reg
+    counters = set(c['name'] for c in M.counters['counters'])
+    params = set(p['name'] for p in M.params['params'])
+    assert not ROWS_NOT_YET & counters, 'api/counters.json has %s now: drop it from ROWS_NOT_YET' % (
+        ROWS_NOT_YET & counters)
+    assert set(op_reg.PLAN_ROWS) <= counters | ROWS_NOT_YET
+    assert op_reg.USER_HINT in params | NOT_YET
