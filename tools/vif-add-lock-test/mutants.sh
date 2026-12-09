@@ -66,7 +66,7 @@ mutant() {
 }
 
 mutant "op: no refusal, an unregistered adapter is taken from the pool" ioctl_cfg80211.c \
-	's/#if !defined\(RTW_SINGLE_WIPHY\)\n\t\t\/\*\n\t\t \* Each adapter owns its wiphy here.*?#else\n(\t\tpadapter = dvobj_get_unregisterd_adapter)/$1/s; s/(\t\twdev = ndev->ieee80211_ptr;\n\t\tbreak;\n)#endif\n/$1/'
+	's/#if !defined\(RTW_SINGLE_WIPHY\)\n\t\t\/\*\n\t\t \* Each adapter owns its wiphy here.*?\t\tret = -EOPNOTSUPP;\n\t\tbreak;\n#else\n//s; s/(\t\twdev = ndev->ieee80211_ptr;\n\t\tbreak;\n)#endif\n/$1/'
 mutant "op: the refusal in the single-wiphy build instead" ioctl_cfg80211.c \
 	's/#if !defined\(RTW_SINGLE_WIPHY\)(\n\t\t\/\*\n\t\t \* Each adapter owns its wiphy here)/#if defined(RTW_SINGLE_WIPHY)$1/'
 mutant "op: refused with -ENODEV" ioctl_cfg80211.c \
@@ -75,6 +75,14 @@ mutant "op: the refusal does not stop the case" ioctl_cfg80211.c \
 	's/(wiphy of its own\\n", FUNC_WIPHY_ARG\(wiphy\)\);\n)\t\tret = -EOPNOTSUPP;\n\t\tbreak;\n/$1/'
 mutant "op: the monitor interface refused too" ioctl_cfg80211.c \
 	's/(\tcase NL80211_IFTYPE_MONITOR:\n)(\t\tpadapter = wiphy_to_adapter\(wiphy\); \/\* TODO: get ap iface \? \*\/\n\t\tret = rtw_cfg80211_add_monitor_if\()/$1\t\tret = -EOPNOTSUPP;\n\t\tbreak;\n$2/'
+mutant "single wiphy: no gate on the primary adapter's registration" ioctl_cfg80211.c \
+	's/\t\tif \(!dvobj_get_primary_adapter\(dvobj\)->registered\) \{\n\t\t\tRTW_INFO\([^\n]*\n[^\n]*\n\t\t\tret = -ENODEV;\n\t\t\tbreak;\n\t\t\}\n//'
+mutant "single wiphy: the gate reads the last adapter, not the primary" ioctl_cfg80211.c \
+	's/\t\tif \(!dvobj_get_primary_adapter\(dvobj\)->registered\) \{/\t\tif (!dvobj->padapters[dvobj->iface_nums - 1]->registered) {/'
+mutant "single wiphy: the gate refuses with -EOPNOTSUPP" ioctl_cfg80211.c \
+	's/(primary adapter not registered: no interface added\\n",\n\t\t\t\tFUNC_WIPHY_ARG\(wiphy\)\);\n\t\t\tret = )-ENODEV;/$1-EOPNOTSUPP;/'
+mutant "single wiphy: the gate does not stop the case" ioctl_cfg80211.c \
+	's/(primary adapter not registered: no interface added\\n",\n\t\t\t\tFUNC_WIPHY_ARG\(wiphy\)\);\n\t\t\tret = -ENODEV;\n)\t\t\tbreak;\n/$1/'
 mutant "monitor: a second monitor interface refused with -EOPNOTSUPP" ioctl_cfg80211.c \
 	's/(\t\t\tFUNC_ADPT_ARG\(padapter\), pwdev_priv->ifname_mon\);\n\t\tret = )-EBUSY;/$1-EOPNOTSUPP;/'
 mutant "monitor: a second monitor interface added over the first" ioctl_cfg80211.c \

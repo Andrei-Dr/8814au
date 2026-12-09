@@ -132,6 +132,7 @@ static struct task_struct nl80211_task = { "nl80211", 1 };
 #define adapter_to_wiphy(a) ((a)->wiphy)
 #endif
 #define adapter_mac_addr(a) ((a)->mac)
+#define dvobj_get_primary_adapter(d) ((d)->padapters[0])
 #define adapter_wdev_data(a) (&(a)->wdev_priv)
 #define netdev_priv(n) ((void *)(n)->priv)
 #define rcu_access_pointer(p) (p)
@@ -419,10 +420,15 @@ static void setup(const int *registered)
 		/* the probe registers the wiphy before the netdev and the flag */
 		a->wiphy->registered = 1;
 #endif
+		a->registered = registered[i];
+#if defined(RTW_SINGLE_WIPHY)
+		/* the probe allocates only the primary adapter's netdev (CONFIG_RTW_DYNAMIC_NDEV) */
+		if (i && !registered[i])
+			continue;
+#endif
 		a->pnetdev = model_ndev(a);
 		a->pnetdev->registered = registered[i];
 		a->rtw_wdev = a->pnetdev->ieee80211_ptr;
-		a->registered = registered[i];
 	}
 	deadlocks = misuse = warns = 0;
 }
@@ -513,6 +519,38 @@ static void monitor_twice(const char *scene, const int *registered, struct wiphy
 	CHECK(deadlocks == 0 && misuse == 0, "%s: second monitor add: a lock taken again or missing", scene);
 }
 
+#if defined(RTW_SINGLE_WIPHY)
+/*
+ * One wiphy for all adapters, registered by the probe before the primary
+ * adapter's netdev and unregistered by the teardown after it: while the
+ * primary adapter is not registered, a station interface is refused with
+ * -ENODEV and no adapter is taken from the pool, neither the primary (its
+ * netdev would be allocated again under the probe) nor one the teardown has
+ * passed (its netdev would stay registered on a freed adapter).
+ */
+static void single_refused(const char *scene, const int *registered)
+{
+	struct wireless_dev *wdev;
+	struct net_device *nbefore[CONFIG_IFACE_NUMBER];
+	int i;
+
+	setup(registered);
+	for (i = 0; i < CONFIG_IFACE_NUMBER; i++)
+		nbefore[i] = adapters[i].pnetdev;
+	wdev = nl80211_add(dvobj.wiphy, NL80211_IFTYPE_STATION);
+	CHECK(deadlocks == 0 && misuse == 0 && warns == 0, "%s: %d lock(s) taken again, %d missing, %d warning(s)",
+	      scene, deadlocks, misuse, warns);
+	CHECK(IS_ERR(wdev) && PTR_ERR(wdev) == -ENODEV, "%s: not refused with -ENODEV (%ld)", scene,
+	      IS_ERR(wdev) ? PTR_ERR(wdev) : 0L);
+	for (i = 0; i < CONFIG_IFACE_NUMBER; i++) {
+		CHECK(adapters[i].allocs == 0 && adapters[i].pnetdev == nbefore[i],
+		      "%s: adapter %d's netdev allocated again", scene, i);
+		CHECK(adapters[i].registered == registered[i], "%s: adapter %d's registration changed", scene, i);
+	}
+	CHECK(wiphy_used == 1, "%s: a wiphy made", scene);
+}
+#endif
+
 static struct wiphy *adapter0_wiphy(void)
 {
 	return adapter_to_wiphy(&adapters[0]);
@@ -557,6 +595,11 @@ int main(void)
 	CHECK(misuse == 0 && warns == 0, "single wiphy: a lock missing (%d) or a warning (%d)", misuse, warns);
 	CHECK(dvobj.wiphy->registered == 1 && wiphy_used == 1, "single wiphy: a wiphy made or registered again");
 	monitor_twice("single wiphy: monitor, adapter 0 up", dyn, adapter0_wiphy);
+
+	/* the probe between wiphy_register() and the primary netdev; the teardown once the loop has passed adapter 1 */
+	single_refused("single wiphy, probe: primary adapter not yet registered", (const int[2]){ 0, 0 });
+	/* the teardown after the primary adapter, before adapter 1 */
+	single_refused("single wiphy, teardown: primary adapter unregistered, adapter 1 not yet", (const int[2]){ 0, 1 });
 #endif
 	printf("%s: %d of %d checks passed\n", VARIANT, checks - failures, checks);
 	return failures != 0;

@@ -6045,6 +6045,25 @@ static int
 		ret = -EOPNOTSUPP;
 		break;
 #else
+		/*
+		 * One wiphy for all adapters: the probe registers it before the
+		 * primary adapter's netdev, and the teardown unregisters that
+		 * netdev first and the wiphy last. While the primary adapter is
+		 * not registered, the pool would hand out the primary adapter
+		 * itself (its netdev allocated again under the probe) or one
+		 * the teardown has passed (its netdev left registered on an
+		 * adapter that is freed next). The flag is set after its netdev
+		 * is registered and cleared after it is unregistered, so either
+		 * value seen at those edges is safe: a refusal, or an adapter
+		 * the teardown has yet to reach. Refused as the monitor
+		 * interface of an adapter being unregistered is.
+		 */
+		if (!dvobj_get_primary_adapter(dvobj)->registered) {
+			RTW_INFO(FUNC_WIPHY_FMT" primary adapter not registered: no interface added\n",
+				FUNC_WIPHY_ARG(wiphy));
+			ret = -ENODEV;
+			break;
+		}
 		padapter = dvobj_get_unregisterd_adapter(dvobj);
 		if (!padapter) {
 			RTW_WARN("adapter pool empty!\n");

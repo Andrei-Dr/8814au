@@ -19,7 +19,10 @@
 #                       the teardown is part way through the adapters (one
 #                       of them not registered); with one wiphy for all
 #                       adapters, a station interface is added and
-#                       registered without taking a lock again; in every
+#                       registered without taking a lock again, and refused
+#                       with -ENODEV, taking no adapter from the pool, while
+#                       the primary adapter is not registered (the probe or
+#                       the teardown part way through); in every
 #                       build, a monitor interface is added and a second one
 #                       on the same adapter is refused with -EBUSY
 #   make mutants        break the op, the monitor interface, the RTNL holder
