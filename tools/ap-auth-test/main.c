@@ -103,8 +103,24 @@ void report_add_sta_event(_adapter *padapter, unsigned char *MacAddr) { asoc.add
 void bss_cap_update_on_sta_join(_adapter *padapter, struct sta_info *psta) { }
 void sta_info_update(_adapter *padapter, struct sta_info *psta) { asoc.updated++; }
 u16 rtw_ap_linking_test_force_asoc_fail(void) { return 0; }
-void *rtw_zmalloc(u32 sz) { return calloc(1, sz); }
-void rtw_mfree(void *pbuf, u32 sz) { free(pbuf); }
+/* the module's allocations that are not freed yet */
+static long live;
+
+void *rtw_zmalloc(u32 sz)
+{
+	void *p = calloc(1, sz);
+
+	if (p)
+		live++;
+	return p;
+}
+
+void rtw_mfree(void *pbuf, u32 sz)
+{
+	if (pbuf)
+		live--;
+	free(pbuf);
+}
 
 ParseRes rtw_ieee802_11_parse_elems(u8 *start, uint len, struct rtw_ieee802_11_elems *elems, int show_errors)
 {
@@ -157,8 +173,12 @@ static void world(void)
 {
 	int i;
 
-	for (i = 0; i < POOL; i++)
+	/* what a case left held, so that the next one starts from none */
+	for (i = 0; i < POOL; i++) {
+		free(pool[i].pauth_frame);
 		free(pool[i].passoc_req);
+	}
+	live = 0;
 	memset(&ad, 0, sizeof(ad));
 	memset(pool, 0, sizeof(pool));
 	memset(&asoc, 0, sizeof(asoc));
@@ -312,6 +332,13 @@ static void rx_assoc(const u8 *ta, int reassoc)
 	free(b);
 }
 
+/* the expiry walk of the authentication list, run n times (expire_timeout_chk() runs it every 2 s) */
+static void expire_auth(int n)
+{
+	while (n-- > 0)
+		expire_auth_list(&ad);
+}
+
 struct snap {
 	u32 state;
 	int expire_to, authalg;
@@ -374,6 +401,7 @@ static void test_pmf_seq1(void)
 	a = associated(STA_A, 1, 1);
 	before = snap(a);
 	rx_auth(STA_A, 0, 1);
+	expire_auth(AUTH_TO + ASSOC_TO + 1);
 	CHECK(rtw_get_stainfo(sp, STA_A) == a, "PMF station: freed by sequence 1");
 	CHECK(same(before, snap(a)), "PMF station: entry changed by sequence 1 (expire_to %d, was %d; state %x, was %x)",
 	      a->expire_to, before.expire_to, a->state, before.state);
@@ -407,10 +435,14 @@ static void test_pmf_alg_and_sae(void)
 }
 
 /*
- * A station without management frame protection: a frame out of sequence is
- * refused and leaves the association alone (taking the entry off the list
- * and freeing it told neither hostapd nor the key table). The first frame of
- * an exchange starts it over, as it did.
+ * A station without management frame protection. An Authentication frame
+ * does not end its association, whatever the frame: one out of sequence is
+ * refused, the first frame of an exchange is answered, and the entry stays
+ * on the association list with its state, its timeout and its algorithm.
+ * Neither a refused frame after it nor the expiry of the authentication
+ * list frees it (both did, with rtw_free_stainfo() alone, so neither hostapd
+ * nor the key table heard of it). A station that restarted associates
+ * again: the request of an associated station is taken.
  */
 static void test_open_station(void)
 {
@@ -419,6 +451,7 @@ static void test_open_station(void)
 
 	world();
 	b = associated(STA_B, 0, 0);
+	rtw_aid_alloc(&ad, b);
 	before = snap(b);
 	rx_auth(STA_B, 0, 2);
 	CHECK(rtw_get_stainfo(sp, STA_B) == b && same(before, snap(b)), "station: association ended by a frame out of sequence");
@@ -427,18 +460,84 @@ static void test_open_station(void)
 	table_ok("station, sequence 2");
 
 	rx_auth(STA_B, 0, 1);
-	CHECK(rtw_get_stainfo(sp, STA_B) == b && !ON_ASOC(b) && ON_AUTH(b) && sp->asoc_list_cnt == 0,
-	      "station: sequence 1 did not start the exchange over");
-	CHECK((b->state & WIFI_FW_AUTH_SUCCESS) && b->expire_to == ASSOC_TO && b->auth_seq == 0,
-	      "station: sequence 1 state %x expire %d", b->state, b->expire_to);
+	CHECK(rtw_get_stainfo(sp, STA_B) == b && same(before, snap(b)) && sp->asoc_list_cnt == 1 && sp->auth_list_cnt == 0,
+	      "station: sequence 1 changed the association (state %x, expire %d, association list %d, authentication list %d)",
+	      b->state, b->expire_to, ON_ASOC(b), ON_AUTH(b));
 	CHECK(out.auth == 2 && out.auth_status == _STATS_SUCCESSFUL_ && out.auth_sta == b, "station: sequence 1 answered");
 	table_ok("station, sequence 1");
+
+	rx_auth(STA_B, 0, 2);
+	CHECK(rtw_get_stainfo(sp, STA_B) == b && same(before, snap(b)),
+	      "station: a frame out of sequence after sequence 1 ended the association");
+	CHECK(out.auth == 3 && out.auth_status == _STATS_OUT_OF_AUTH_SEQ_ && out.auth_sta != b, "station: second refusal");
+	rx_auth(STA_B, 0, 1);
+	expire_auth(AUTH_TO + ASSOC_TO + 1);
+	CHECK(rtw_get_stainfo(sp, STA_B) == b && same(before, snap(b)),
+	      "station: the expiry of the authentication list ended the association");
+	table_ok("station, sequences 1 and 2, the expiry");
+
+	rx_assoc(STA_B, 1);
+	CHECK(asoc.rsp == 1 && asoc.rsp_status == _STATS_SUCCESSFUL_ && asoc.added == 1 && rtw_get_stainfo(sp, STA_B) == b
+	      && ON_ASOC(b) && (b->state & WIFI_FW_ASSOC_SUCCESS),
+	      "station: reassociation after its authentication not taken (status %u, deauth %d)", asoc.rsp_status, asoc.deauth);
+	table_ok("station, reassociation");
+}
+
+/*
+ * Shared key, a station that is associated: its exchange is answered and
+ * runs to the challenge (its sequence number stays 2 after the first frame;
+ * it went back to 0 for any associated entry, so the answer was refused as
+ * out of sequence), and a first frame starts a new exchange over one left
+ * half done. The association stays, the expiry included. A station that is
+ * not associated starts over as well and expires as before.
+ */
+static void test_shared_key(void)
+{
+	struct sta_info *b, *c;
+	struct snap before;
+
+	world();
+	ad.securitypriv.dot11AuthAlgrthm = dot11AuthAlgrthm_Shared;
+	ad.securitypriv.dot11PrivacyAlgrthm = _WEP40_;
+	b = associated(STA_B, 0, 0);
+	before = snap(b);
+	/* an answer to no challenge: out of sequence */
+	rx_auth(STA_B, 1, 3);
+	CHECK(out.auth == 1 && out.auth_status == _STATS_OUT_OF_AUTH_SEQ_ && same(before, snap(b)),
+	      "associated station, shared key sequence 3 first: answered %u", out.auth_status);
+	memset(&out, 0, sizeof(out));
+	rx_auth(STA_B, 1, 1);
+	CHECK(out.auth == 1 && out.auth_status == _STATS_SUCCESSFUL_ && out.auth_sta == b,
+	      "associated station, shared key sequence 1: answered %d status %u", out.auth, out.auth_status);
+	CHECK(b->auth_seq == 2 && ON_ASOC(b) && !ON_AUTH(b) && b->state == before.state && b->expire_to == before.expire_to,
+	      "associated station, shared key sequence 1: sequence %u, state %x, expire %d", b->auth_seq, b->state, b->expire_to);
+	rx_auth(STA_B, 1, 1);
+	CHECK(out.auth == 2 && out.auth_status == _STATS_SUCCESSFUL_ && b->auth_seq == 2,
+	      "associated station, shared key: a new sequence 1 refused (%u)", out.auth_status);
+	/* not under WEP: the challenge is not answered, and that is what refuses it */
+	rx_auth(STA_B, 1, 3);
+	CHECK(out.auth == 3 && out.auth_status == _STATS_CHALLENGE_FAIL_,
+	      "associated station, shared key sequence 3: refused with %u, not for its challenge", out.auth_status);
+	expire_auth(AUTH_TO + ASSOC_TO + 1);
+	CHECK(rtw_get_stainfo(sp, STA_B) == b && ON_ASOC(b) && b->state == before.state && b->expire_to == before.expire_to,
+	      "associated station, shared key: association ended");
+	table_ok("associated station, shared key");
+
+	rx_auth(STA_C, 1, 1);
+	c = rtw_get_stainfo(sp, STA_C);
+	rx_auth(STA_C, 1, 1);
+	CHECK(c && rtw_get_stainfo(sp, STA_C) == c && ON_AUTH(c) && !ON_ASOC(c) && c->auth_seq == 2 && sp->auth_list_cnt == 1
+	      && out.auth_status == _STATS_SUCCESSFUL_, "new station, shared key: a second sequence 1 not taken (%u)", out.auth_status);
+	expire_auth(AUTH_TO);
+	CHECK(rtw_get_stainfo(sp, STA_C) == NULL, "new station, shared key: not expired");
+	table_ok("new station, shared key");
 }
 
 /*
  * A station that asked for PMF but has no pairwise key yet (its handshake
  * did not finish): nothing protects its association, so it is a station
- * like any other one. No SA Query; sequence 1 starts the exchange over.
+ * like any other one. No SA Query; sequence 1 is answered and the
+ * association stays, the expiry included.
  */
 static void test_pmf_unkeyed(void)
 {
@@ -451,8 +550,9 @@ static void test_pmf_unkeyed(void)
 	rx_auth(STA_A, 0, 2);
 	CHECK(rtw_get_stainfo(sp, STA_A) == a && same(before, snap(a)), "unkeyed PMF station: changed by sequence 2");
 	rx_auth(STA_A, 0, 1);
-	CHECK(rtw_get_stainfo(sp, STA_A) == a && !ON_ASOC(a) && ON_AUTH(a) && (a->state & WIFI_FW_AUTH_SUCCESS),
-	      "unkeyed PMF station: sequence 1 did not start the exchange over");
+	expire_auth(AUTH_TO + ASSOC_TO + 1);
+	CHECK(rtw_get_stainfo(sp, STA_A) == a && same(before, snap(a)) && out.auth == 2 && out.auth_status == _STATS_SUCCESSFUL_,
+	      "unkeyed PMF station: sequence 1 changed the association or was refused (%u)", out.auth_status);
 	CHECK(out.sa_query_start == 0, "unkeyed PMF station: SA Query (%d)", out.sa_query_start);
 	table_ok("unkeyed PMF station");
 }
@@ -670,6 +770,7 @@ int main(void)
 	test_pmf_alg_and_sae();
 	test_pmf_unkeyed();
 	test_open_station();
+	test_shared_key();
 	test_refused_assoc_request();
 	test_new_station();
 	test_free_unlinks();

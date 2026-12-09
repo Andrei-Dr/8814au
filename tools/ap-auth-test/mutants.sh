@@ -17,7 +17,7 @@ fail=0 total=0
 
 scratch() {
 	rm -rf "$tmp" && mkdir -p "$tmp/core" || exit 2
-	cp main.c shim.h Makefile "$tmp"/ && cp "$core"/rtw_mlme_ext.c "$core"/rtw_sta_mgt.c "$tmp/core"/ || exit 2
+	cp main.c shim.h Makefile "$tmp"/ && cp "$core"/rtw_mlme_ext.c "$core"/rtw_sta_mgt.c "$core"/rtw_ap.c "$tmp/core"/ || exit 2
 }
 # a removed rule may leave a variable unused: warnings are not the point here
 passes() {
@@ -61,9 +61,17 @@ mutant "a PMF station is kept before its key is in place" $M \
 mutant "a kept station is not asked (no SA Query)" $M \
 	's/\t\tkeep = _TRUE;\n\t\trtw_sa_query_start\(padapter, pstat\);\n/\t\tkeep = _TRUE;\n/'
 mutant "sequence checked only after the list moves" $M \
-	's/\tif \(!sae_up && \(pstat->auth_seq \+ 1\) != seq\) \{\n.*?\t\tgoto auth_fail;\n\t\}\n//s'
+	's/\tif \(!sae_up && seq != 1 && \(pstat->auth_seq \+ 1\) != seq\) \{\n.*?\t\tgoto auth_fail;\n\t\}\n//s'
 mutant "SAE sequence checked by the driver" $M \
-	's/if \(!sae_up && \(pstat->auth_seq/if ((pstat->auth_seq/'
+	's/if \(!sae_up && seq != 1 && /if (seq != 1 \&\& /'
+mutant "a first frame does not start an exchange over" $M \
+	's/if \(!sae_up && seq != 1 && /if (!sae_up \&\& /'
+mutant "an associated station without PMF not kept" $M \
+	's/\tkeep = associated;\n/\tkeep = _FALSE;\n/'
+mutant "the end of an exchange read from the state" $M \
+	's/\tif \(algorithm == 0 \|\| seq == 3\)\n\t\tpstat->auth_seq = 0;/\tif ((pstat->state \& WIFI_FW_AUTH_SUCCESS) || (pstat->state \& WIFI_FW_ASSOC_SUCCESS))\n\t\tpstat->auth_seq = 0;/'
+mutant "the sequence not reset when an exchange ends" $M \
+	's/\tif \(algorithm == 0 \|\| seq == 3\)\n\t\tpstat->auth_seq = 0;\n//'
 mutant "a kept station moved off the association list" $M \
 	's/\tif \(!keep\) \{\n\t\t_enter_critical_bh\(&pstapriv->asoc_list_lock/\tif (1) {\n\t\t_enter_critical_bh(&pstapriv->asoc_list_lock/'
 mutant "SAE algorithm written to a kept station" $M \
@@ -71,7 +79,7 @@ mutant "SAE algorithm written to a kept station" $M \
 mutant "open sequence 1 changes a kept station" $M \
 	's/\t\t\tif \(!keep\) \{\n(\t\t\t\tpstat->state &= ~WIFI_FW_AUTH_NULL;\n\t\t\t\tpstat->state \|= WIFI_FW_AUTH_SUCCESS;)/\t\t\tif (1) {\n$1/'
 mutant "a refusal frees an associated entry" $M \
-	's/\t\tif \(!associated\)\n\t\t\trtw_free_stainfo/\t\tif (1)\n\t\t\trtw_free_stainfo/'
+	's/\tif \(pstat && !associated\)\n\t\trtw_free_stainfo/\tif (pstat)\n\t\trtw_free_stainfo/'
 mutant "associated read from the state, not the list" $M \
 	's/associated = !rtw_is_list_empty\(&pstat->asoc_list\);/associated = !!(pstat->state & WIFI_FW_ASSOC_SUCCESS);/'
 mutant "free leaves the entry on the association list" $S \
