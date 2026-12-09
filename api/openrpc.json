@@ -436,7 +436,7 @@
                                     "properties": {"name": {"type": "string"}, "value": {"type": "integer", "minimum": 0},
                                                    "kind": {"type": ["string", "null"]}, "scope": {"type": ["string", "null"]},
                                                    "unit": {"type": ["string", "null"]}, "domain": {"type": ["string", "null"]}}}},
-                                  "epoch": {"type": "object"}}},
+                                  "epoch": {"type": "object", "additionalProperties": false, "description": "what the counters count from: a changed epoch means they restarted", "required": ["boot_id", "ifindex", "srcversion", "rtw_api", "usb_devnum"], "properties": {"boot_id": {"type": ["string", "null"]}, "ifindex": {"type": "integer"}, "srcversion": {"type": ["string", "null"]}, "rtw_api": {"type": ["string", "null"]}, "usb_devnum": {"type": ["integer", "null"]}}}}},
       "Params": {"type": "object", "required": ["labeled", "params"],
                  "properties": {"labeled": {"type": "boolean"},
                                 "params": {"type": "array", "items": {"type": "object", "required": ["name", "value"],
