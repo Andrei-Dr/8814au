@@ -81,7 +81,10 @@
 # of a build that sets X and not Y: an optional feature the module's build
 # (known.sh) leaves out. Otherwise a checked statement under an #if the
 # module's build does not set fails, and so does a guard whose consequence
-# is not under every #if of its header.
+# is not under every #if of its header. A condition on LINUX_VERSION_CODE
+# is worked out for each kernel the module ships for (KERNELS, default "6.1.0
+# 6.12.0"), and one that is false for any of them counts as not set: a check
+# that a shipped kernel does not build is not a check it has.
 #
 # A function or file that is not found fails its rule, and so does a rule
 # without checks: a rule cannot pass because what it names was renamed.
@@ -89,9 +92,11 @@
 # The mutants (GEN=1), one or more per check, each of which must fail the
 # rules: a guard's condition made false or the guard put under if (0), its
 # bound changed by one, each consequence emptied or put under if (0), the
-# guard or call wrapped in #if 0 or in an #ifdef the build never sets, put
-# inside an unrelated block, moved behind what it protects, or taken out,
-# and what it protects copied ahead of it; an ordered statement taken out or
+# guard or call wrapped in #if 0, in an #ifdef the build never sets or in an
+# #if of an old kernel, put inside an unrelated block, moved behind what it
+# protects (a call or guard with a "before" or "ahead"), or taken out, and
+# what it protects copied ahead of it; a call also put under if (0) and under
+# an unrelated if; an ordered statement taken out or
 # moved past its neighbor, and the first one let go and taken again around
 # the middle one; the statement a then, need or count check stands on taken
 # out, its constant changed by one, a counted statement doubled.
@@ -223,10 +228,47 @@ function condin(a, b) {
 
 # 1 when the #if condition e is false in the module's build (the CONFIG_
 # symbols of known.sh), 0 when it is true or cannot be told
-function cond_false(e,    t, s, v, p) {
+function cond_false(e,    i, n, ks) {
 	if (!known_loaded)
 		load_known()
+	# false for any kernel the module ships for: a check the build of one of
+	# them leaves out is a check that kernel does not have
+	n = split(kernels, ks, " ")
+	for (i = 1; i <= n; i++)
+		if (cond_false_on(e, ks[i]))
+			return 1
+	return 0
+}
+
+# the number of LINUX_VERSION_CODE for "6.12" (6.12.0), as KERNEL_VERSION makes it
+function kver(v,    a) {
+	split(v, a, ".")
+	return a[1] * 65536 + a[2] * 256 + a[3]
+}
+
+# cond_false for one kernel version, "6.12.0"
+function cond_false_on(e, kv,    t, s, v, p, a, x, y, r, rs, rl) {
 	t = e
+	# the kernel version: KERNEL_VERSION(a, b, c) and LINUX_VERSION_CODE as numbers,
+	# the comparisons of numbers as 0 or 1
+	gsub(/LINUX_VERSION_CODE/, kver(kv), t)
+	while (match(t, /KERNEL_VERSION *\( *[0-9]+ *, *[0-9]+ *, *[0-9]+ *\)/)) {
+		s = substr(t, RSTART, RLENGTH)
+		gsub(/[^0-9,]/, "", s)
+		split(s, a, ",")
+		t = substr(t, 1, RSTART - 1) (a[1] * 65536 + a[2] * 256 + a[3]) substr(t, RSTART + RLENGTH)
+	}
+	while (match(t, /[0-9]+ *(<=|>=|==|!=|<|>) *[0-9]+/)) {
+		rs = RSTART
+		rl = RLENGTH
+		s = substr(t, rs, rl)
+		match(s, /<=|>=|==|!=|<|>/)
+		v = substr(s, RSTART, RLENGTH)
+		x = substr(s, 1, RSTART - 1) + 0
+		y = substr(s, RSTART + RLENGTH) + 0
+		r = v == "<" ? x < y : v == ">" ? x > y : v == "<=" ? x <= y : v == ">=" ? x >= y : v == "==" ? x == y : x != y
+		t = substr(t, 1, rs - 1) (r ? "1" : "0") substr(t, rs + rl)
+	}
 	while (match(t, /defined *\( *CONFIG_[A-Za-z0-9_]+ *\)|defined +CONFIG_[A-Za-z0-9_]+|CONFIG_[A-Za-z0-9_]+/)) {
 		s = substr(t, RSTART, RLENGTH)
 		sub(/^defined *\(? */, "", s)
@@ -747,6 +789,7 @@ function mut(kind, op, a, b, c) {
 function wraps(a, b, inblock) {
 	mut("wrapped in #if 0", "wrap", a, b, "#if 0~~#endif")
 	mut("wrapped in an #ifdef the build never sets", "wrap", a, b, "#ifdef CONFIG_RTW_NEVER_SET~~#endif")
+	mut("wrapped in a branch of an old kernel", "wrap", a, b, "#if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 0)~~#endif")
 	if (inblock)
 		mut("put inside an unrelated block", "wrap", a, b, "if (rtw_unrelated_flag) {~~}")
 }
@@ -775,6 +818,9 @@ BEGIN {
 	only = ENVIRON["ONLY"]
 	gen = ENVIRON["GEN"] != ""
 	nblk = 0
+	# the kernels the module is built for (KERNELS: "major.minor.patch ..."): the
+	# LINUX_VERSION_CODE of an #if condition is each of them in turn
+	kernels = ENVIRON["KERNELS"] != "" ? ENVIRON["KERNELS"] : "6.1.0 6.12.0"
 }
 
 /^[ \t]*(#|$)/ { next }

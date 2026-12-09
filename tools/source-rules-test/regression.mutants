@@ -371,3 +371,8 @@ perl s/(rtw_zero_keep\(sec, sizeof\(\*sec\), keep, ARRAY_SIZE\(keep\)\);\n)/$1\t
 mutant regression 88 (bridge.rules)
 file core/rtw_br_ext.c
 perl s/\t\t\t__network_hash_unlink\(f\);\n(\t\t\tpriv->nethash_num--;)/$1/
+
+# NETNS_OK set only under a branch no shipped kernel builds (LINUX_VERSION_CODE is the target's)
+mutant regression 89 (teardown-tx.rules)
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(\twiphy->flags \|= WIPHY_FLAG_NETNS_OK;\n)/#if (LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 0))\n$1#endif\n/
