@@ -3,3 +3,4 @@ gen/
 *.dSYM/
 mutant.tmp/
 priv_result_test_mp
+priv_result_test_tsan

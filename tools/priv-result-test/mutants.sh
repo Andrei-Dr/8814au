@@ -2,29 +2,35 @@
 # SPDX-License-Identifier: GPL-2.0
 #
 # Proof that the tests can fail: take one rule at a time out of a scratch
-# copy of ioctl_linux.c, rebuild, and require the test run to fail. A mutant
+# copy of the source, rebuild, and require the test run to fail. A mutant
 # that survives means that rule is not tested; a pattern that no longer
 # matches the source is an error too, so this list cannot silently rot.
 #
-# Each entry: name | perl substitution applied to the whole file.
+# Each entry, a perl substitution applied to the whole file: name | perl substitution | the file, os_dep/linux/ioctl_linux.c
+# unless a third field names core/rtw_mlme.c or core/rtw_mlme_ext.c.
 set -u
 cd "$(dirname "$0")" || exit 2
-osdep=${OSDEP:-../../os_dep/linux}
-file=ioctl_linux.c
+src=../..
 tmp=mutant.tmp
 fail=0 total=0
 
 runs() {
-	make -s OSDEP="$tmp/osdep" GEN="$tmp/gen" OUT="$tmp/t" OUT_MP="$tmp/m" check >"$tmp/run.log" 2>&1
+	make -s OSDEP="$tmp/os_dep/linux" CORE="$tmp/core" GEN="$tmp/gen" OUT="$tmp/t" OUT_MP="$tmp/m" OUT_TSAN="$tmp/s" \
+		check >"$tmp/run.log" 2>&1
+}
+
+scratch() {
+	rm -rf "$tmp" && mkdir -p "$tmp/os_dep/linux" "$tmp/core" || exit 2
+	cp "$src/os_dep/linux/ioctl_linux.c" "$tmp/os_dep/linux"/
+	cp "$src/core/rtw_mlme.c" "$src/core/rtw_mlme_ext.c" "$tmp/core"/
 }
 
 mutant() {
-	name=$1 subst=$2
+	name=$1 subst=$2 file=${3:-os_dep/linux/ioctl_linux.c}
 	total=$((total + 1))
-	rm -rf "$tmp" && mkdir -p "$tmp/osdep" || exit 2
-	cp "$osdep/$file" "$tmp/osdep"/
-	perl -0pi -e "$subst" "$tmp/osdep/$file"
-	if cmp -s "$osdep/$file" "$tmp/osdep/$file"; then
+	scratch
+	perl -0pi -e "$subst" "$tmp/$file"
+	if cmp -s "$src/$file" "$tmp/$file"; then
 		echo "STALE    $name: the pattern does not match $file"
 		fail=$((fail + 1))
 		return
@@ -39,8 +45,7 @@ mutant() {
 
 # The scratch copy must pass before any rule is removed: a harness that
 # fails by itself would report every mutant killed.
-rm -rf "$tmp" && mkdir -p "$tmp/osdep" || exit 2
-cp "$osdep/$file" "$tmp/osdep"/
+scratch
 if ! runs; then
 	echo "the scratch copy fails with no rule removed (see $tmp/run.log)"
 	exit 2
@@ -126,13 +131,31 @@ mutant "priv_get: an MP command in a build without MP done as nothing" \
 	's/(\t\treturn ret;\n#else\n\t\treturn )-EOPNOTSUPP;/${1}0;/'
 
 mutant "vendor_ie_set: success answered with sscanf's count" \
-	's/(\tpmlmepriv->vendor_ie_mask\[vendor_ie_num\] = vendor_ie_mask;\n\n\treturn )0;/${1}2;/'
+	's/(\trtw_vendor_ie_publish\(pmlmepriv, vendor_ie_num, ie, ie_len, vendor_ie_mask\);\n\n\treturn )0;/${1}2;/'
 mutant "vendor_ie_set: a clear answered as a fault" \
-	's/(Clear vendor_ie_num[^\n]*\n(?:[^\n]*\n){3}\t\treturn )0;/${1}-EFAULT;/'
-mutant "vendor_ie_set: a clear zeroes four times the slot" \
-	's/sizeof\(pmlmepriv->vendor_ie\[vendor_ie_num\]\)\);/sizeof(u32) * WLAN_MAX_VENDOR_IE_LEN);/'
-mutant "vendor_ie_set: a clear leaves the element's bytes" \
-	's/\t\t_rtw_memset\(pmlmepriv->vendor_ie\[vendor_ie_num\], 0, sizeof\(pmlmepriv->vendor_ie\[vendor_ie_num\]\)\);\n//'
+	's/(Clear vendor_ie_num[^\n]*\n[^\n]*\n\t\treturn )0;/${1}-EFAULT;/'
+mutant "vendor_ie_publish: a clear zeroes four times the slot" \
+	's/sizeof\(mlme->vendor_ie\[num\]\)\);/sizeof(u32) * WLAN_MAX_VENDOR_IE_LEN);/' core/rtw_mlme.c
+mutant "vendor_ie_publish: a clear leaves the element's bytes" \
+	's/\t\t_rtw_memset\(mlme->vendor_ie\[num\], 0, sizeof\(mlme->vendor_ie\[num\]\)\);\n//' core/rtw_mlme.c
+mutant "vendor_ie_set: a clear never published" \
+	's/\t\trtw_vendor_ie_publish\(pmlmepriv, vendor_ie_num, NULL, 0, 0\);\n//'
+mutant "vendor_ie_publish: a slot written outside its lock" \
+	's/(void rtw_vendor_ie_publish\([^\n]*\n\{\n\t_irqL irqL;\n\n)\t_enter_critical\(&mlme->vendor_ie_lock, &irqL\);\n([\s\S]*?)\t_exit_critical\(&mlme->vendor_ie_lock, &irqL\);\n/$1$2/' core/rtw_mlme.c
+mutant "vendor_ie_publish: the length set before the bytes, the bytes after the lock" \
+	's/(\t\t_rtw_memcpy\(mlme->vendor_ie\[num\], ie, ie_len\);\n)(\t\tmlme->vendor_ielen\[num\] = ie_len;\n)([\s\S]*?\t_exit_critical\(&mlme->vendor_ie_lock, &irqL\);\n)/$2$3$1/' core/rtw_mlme.c
+mutant "vendor_ie_copy: a slot read outside its lock" \
+	's/(u32 rtw_vendor_ie_copy\([^\n]*\n\{\n\t_irqL irqL;\n\tu32 len;\n\n)\t_enter_critical\(&mlme->vendor_ie_lock, &irqL\);\n([\s\S]*?)\t_exit_critical\(&mlme->vendor_ie_lock, &irqL\);\n/$1$2/' core/rtw_mlme.c
+mutant "vendor_ie_copy: the mask read after the lock" \
+	's/(\t\*mask = mlme->vendor_ie_mask\[num\];\n)(\t_exit_critical\(&mlme->vendor_ie_lock, &irqL\);\n)/$2$1/' core/rtw_mlme.c
+mutant "vendor_ie_append: the slots read outside their lock" \
+	's/(u32 rtw_vendor_ie_append\([^\n]*\n\{\n\t_irqL irqL;\n\tu32 num, len, total = 0;\n\n)\t_enter_critical\(&mlme->vendor_ie_lock, &irqL\);\n([\s\S]*?)\t_exit_critical\(&mlme->vendor_ie_lock, &irqL\);\n/$1$2/' core/rtw_mlme.c
+mutant "vendor_ie_append: a slot for other frames appended" \
+	's/if \(len && \(mlme->vendor_ie_mask\[num\] & frame_bit\)\) \{/if (len) {/' core/rtw_mlme.c
+mutant "vendor_ie_append: the frame pointer left where it was" \
+	's/\t\t\t\*pframe \+= len;\n//' core/rtw_mlme.c
+mutant "build_vendor_ie: the frame bit not handed on" \
+	's/return rtw_vendor_ie_append\(&padapter->mlmepriv, pframe, mgmt_frame_tyte\);/return rtw_vendor_ie_append(&padapter->mlmepriv, pframe, 0x7f);/' core/rtw_mlme_ext.c
 mutant "vendor_ie_set: slot WLAN_MAX_VENDOR_IE_NUM taken" \
 	's/if \(vendor_ie_num >= WLAN_MAX_VENDOR_IE_NUM\) \{\n(\t\tRTW_INFO\("\[%s\] Fail, only support)/if (vendor_ie_num > WLAN_MAX_VENDOR_IE_NUM) {\n$1/'
 mutant "vendor_ie_set: no such slot answered as a fault" \
@@ -182,7 +205,7 @@ mutant "vendor_ie_get: the block freed one byte short" \
 mutant "priv_get: the vendor IE get's answer dropped" \
 	's/\t\t\t\treturn rtw_vendor_ie_get\(dev, info, wdata, extra\);/\t\t\t\trtw_vendor_ie_get(dev, info, wdata, extra);\n\t\t\t\tbreak;/'
 mutant "vendor_ie_get_raw_data: no room kept for the terminator" \
-	's/(\t\t     2 \* pmlmepriv->vendor_ielen\[vendor_ie_num\]) \+ 1\) \{/$1) {/'
+	's/(vendor_ie_num, vendor_ie_mask\) \+ 2 \* ie_len) \+ 1\) \{/$1) {/'
 mutant "vendor_ie_get_raw_data: no such slot answered as a fault" \
 	's/(\[%s\] only support %d vendor ie\\n", __func__ ,\n\t\t\t\t WLAN_MAX_VENDOR_IE_NUM\);\n\t\treturn )-EINVAL;/${1}-EFAULT;/'
 mutant "vendor_ie_get_raw_data: an empty slot answered as a fault" \

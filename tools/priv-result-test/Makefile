@@ -4,8 +4,10 @@
 # rtw_wx_read32(), rtw_wps_start(), rtw_p2p_setDN(), rtw_p2p_set(),
 # rtw_priv_set(), rtw_priv_get(), rtw_test(), rtw_priv_set_str() and the
 # vendor IE handlers (rtw_vendor_ie_set(), rtw_vendor_ie_get() and the two
-# they read the slots with) cut out of the driver's own source file, not
-# copies, with stubs for what they call.
+# they read the slots with) cut out of the driver's own source file, and the
+# vendor IE slot functions and rtw_build_vendor_ie() cut out of
+# core/rtw_mlme.c and core/rtw_mlme_ext.c, not copies, with stubs for what
+# they call (the driver's spinlock is a mutex).
 #
 #   make check          under ASan and UBSan, built with CONFIG_MP_INCLUDED
 #                       and without: an error a handler runs into (a failed
@@ -20,28 +22,47 @@
 #                       slot alone; a vendor IE get answers its error, and
 #                       reads a slot number and writes a reply only within
 #                       their blocks; both read each number whole and refuse
-#                       one past a u32 rather than wrap it
+#                       one past a u32 rather than wrap it; a frame gets the
+#                       slots its bit names. Then once more under
+#                       ThreadSanitizer, where a slot set and cleared on one
+#                       thread while frames are built and the slot is read
+#                       back on two others must give whole states only, and
+#                       a slot access outside its lock fails the run
 #   make mutants        take one of those rules at a time out of a scratch
 #                       copy of the source; every such run must fail
 #
 CC ?= cc
 OSDEP ?= ../../os_dep/linux
 GEN ?= gen
+CORE ?= ../../core
 
 SAN := -fsanitize=address,undefined -fno-sanitize-recover=all
+TSAN := -fsanitize=thread
 WARN := -Wall -Wextra -Werror -Wshadow -Wno-unused-parameter -Wno-unused-variable -Wno-unused-function \
 	-Wno-pointer-sign -Wno-format -Wno-sign-compare \
 	-Wno-deprecated-declarations -Wno-unused-but-set-variable
-CFLAGS := -std=gnu11 -O1 -g -fno-omit-frame-pointer $(WARN) $(SAN) -iquote $(GEN)
+BASE := -std=gnu11 -O1 -g -fno-omit-frame-pointer $(WARN) -iquote $(GEN) -pthread
+CFLAGS := $(BASE) $(SAN)
 OUT := priv_result_test
 OUT_MP := priv_result_test_mp
+OUT_TSAN := priv_result_test_tsan
 HANDLERS := rtw_wx_read32|rtw_wps_start|rtw_p2p_set_intent|rtw_p2p_set_listen_ch|rtw_p2p_set_op_ch|rtw_p2p_profilefound|rtw_p2p_setDN|rtw_p2p_set|rtw_priv_set|rtw_priv_get|rtw_test|rtw_priv_set_str|rtw_vendor_ie_u32|rtw_vendor_ie_get_raw_data|rtw_vendor_ie_get_data|rtw_vendor_ie_get|rtw_vendor_ie_set
+# the vendor IE slots' own functions (core/rtw_mlme.c) and the frame builders' one (core/rtw_mlme_ext.c)
+VIE_FNS := rtw_vendor_ie_publish|rtw_vendor_ie_copy|rtw_vendor_ie_append|rtw_build_vendor_ie
+VIE_COUNT := 4
 
 .PHONY: check mutants clean
 
-check: $(OUT) $(OUT_MP)
+check: $(OUT) $(OUT_MP) $(OUT_TSAN)
 	./$(OUT)
 	./$(OUT_MP)
+	TSAN_OPTIONS=halt_on_error=1:exitcode=66 ./$(OUT_TSAN)
+
+$(GEN)/vendor_ie_extract.h: $(CORE)/rtw_mlme.c $(CORE)/rtw_mlme_ext.c
+	@mkdir -p $(GEN)
+	@awk '/^(void|u32) ($(VIE_FNS))\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $^ > $@
+	@[ "$$(grep -cE '^(void|u32) ($(VIE_FNS))\(' $@)" = $(VIE_COUNT) ] || \
+		{ echo "vendor_ie_extract.h: $(VIE_FNS) are not each defined once in $^"; rm -f $@; exit 1; }
 
 $(GEN)/priv_extract.h: $(OSDEP)/ioctl_linux.c
 	@mkdir -p $(GEN)
@@ -49,14 +70,17 @@ $(GEN)/priv_extract.h: $(OSDEP)/ioctl_linux.c
 	@[ "$$(grep -cE '^(static )?int ($(HANDLERS))\(' $@)" = 17 ] && [ "$$(grep -cE '^#define RTW_(P2P|PRIV)_SET_SIZE' $@)" = 2 ] || \
 		{ echo "priv_extract.h: the seventeen functions, RTW_P2P_SET_SIZE and RTW_PRIV_SET_SIZE are not each defined once in $<"; rm -f $@; exit 1; }
 
-$(OUT): main.c $(GEN)/priv_extract.h
+$(OUT): main.c $(GEN)/priv_extract.h $(GEN)/vendor_ie_extract.h
 	$(CC) $(CFLAGS) -o $@ main.c
 
-$(OUT_MP): main.c $(GEN)/priv_extract.h
+$(OUT_MP): main.c $(GEN)/priv_extract.h $(GEN)/vendor_ie_extract.h
 	$(CC) $(CFLAGS) -DCONFIG_MP_INCLUDED -o $@ main.c
+
+$(OUT_TSAN): main.c $(GEN)/priv_extract.h $(GEN)/vendor_ie_extract.h
+	$(CC) $(BASE) $(TSAN) -o $@ main.c
 
 mutants:
 	sh ./mutants.sh
 
 clean:
-	rm -rf $(OUT) $(OUT_MP) $(GEN) *.dSYM mutant.tmp
+	rm -rf $(OUT) $(OUT_MP) $(OUT_TSAN) $(GEN) *.dSYM mutant.tmp

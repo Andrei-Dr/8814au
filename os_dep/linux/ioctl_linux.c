@@ -8604,7 +8604,8 @@ static int rtw_pm_set(struct net_device *dev,
  * Slot vendor_ie_num as "num,mask,element", the element in hex, ended within
  * the length bytes at extra; the string's length, or -EINVAL for no such
  * slot, -ENODATA for an empty one, -ENOSPC for a buffer that cannot hold it
- * with its terminator (then nothing is written).
+ * with its terminator (then nothing is written). It prints a copy of the
+ * slot (rtw_vendor_ie_copy()), so the slot may change meanwhile.
  */
 int rtw_vendor_ie_get_raw_data(struct net_device *dev, u32 vendor_ie_num,
 							   char *extra, u32 length)
@@ -8612,7 +8613,8 @@ int rtw_vendor_ie_get_raw_data(struct net_device *dev, u32 vendor_ie_num,
 	int j;
 	_adapter *padapter = (_adapter *)rtw_netdev_priv(dev);
 	struct mlme_priv *pmlmepriv = &(padapter->mlmepriv);
-	u32 vendor_ie_mask = 0;
+	u8 ie[WLAN_MAX_VENDOR_IE_LEN];
+	u32 vendor_ie_mask, ie_len;
 	char *pstring;
 
 	if (vendor_ie_num >= WLAN_MAX_VENDOR_IE_NUM) {
@@ -8621,15 +8623,14 @@ int rtw_vendor_ie_get_raw_data(struct net_device *dev, u32 vendor_ie_num,
 		return -EINVAL;
 	}
 
-	if (pmlmepriv->vendor_ielen[vendor_ie_num] == 0) {
+	ie_len = rtw_vendor_ie_copy(pmlmepriv, vendor_ie_num, ie, &vendor_ie_mask);
+	if (ie_len == 0) {
 		RTW_INFO("[%s]  Fail, vendor_ie_num: %u is not set\n", __func__,
 				 vendor_ie_num);
 		return -ENODATA;
 	}
 
-	vendor_ie_mask = pmlmepriv->vendor_ie_mask[vendor_ie_num];
-	if (length < snprintf(NULL, 0, "%u,%x,", vendor_ie_num, vendor_ie_mask) +
-		     2 * pmlmepriv->vendor_ielen[vendor_ie_num] + 1) {
+	if (length < snprintf(NULL, 0, "%u,%x,", vendor_ie_num, vendor_ie_mask) + 2 * ie_len + 1) {
 		RTW_INFO("[%s]  Fail, buffer size is too small\n", __func__);
 		return -ENOSPC;
 	}
@@ -8639,23 +8640,25 @@ int rtw_vendor_ie_get_raw_data(struct net_device *dev, u32 vendor_ie_num,
 	pstring = extra;
 	pstring += sprintf(pstring, "%u,%x,", vendor_ie_num, vendor_ie_mask);
 
-	for (j = 0; j < pmlmepriv->vendor_ielen[vendor_ie_num]; j++)
-		pstring += sprintf(pstring, "%02x", pmlmepriv->vendor_ie[vendor_ie_num][j]);
+	for (j = 0; j < ie_len; j++)
+		pstring += sprintf(pstring, "%02x", ie[j]);
 
 	length = pstring - extra;
 	return length;
 }
 
+/* Slot vendor_ie_num (in range) as text at extra, from a copy of it: the text's length. */
 int rtw_vendor_ie_get_data(struct net_device *dev, int vendor_ie_num, char *extra)
 {
 	int j;
 	char *pstring;
 	_adapter *padapter = (_adapter *)rtw_netdev_priv(dev);
 	struct mlme_priv *pmlmepriv = &(padapter->mlmepriv);
-	u32 vendor_ie_mask = 0;
+	u8 ie[WLAN_MAX_VENDOR_IE_LEN];
+	u32 vendor_ie_mask, ie_len;
 	__u16 length = 0;
 
-	vendor_ie_mask = pmlmepriv->vendor_ie_mask[vendor_ie_num];
+	ie_len = rtw_vendor_ie_copy(pmlmepriv, vendor_ie_num, ie, &vendor_ie_mask);
 	pstring = extra;
 	pstring += sprintf(pstring , "\nVendor IE num %d , Mask:%x " , vendor_ie_num , vendor_ie_mask);
 
@@ -8677,8 +8680,8 @@ int rtw_vendor_ie_get_data(struct net_device *dev, int vendor_ie_num, char *extr
 #endif
 
 	pstring += sprintf(pstring , "\nVendor IE:\n");
-	for (j = 0 ; j < pmlmepriv->vendor_ielen[vendor_ie_num]  ; j++)
-		pstring += sprintf(pstring , "%02x" , pmlmepriv->vendor_ie[vendor_ie_num][j]);
+	for (j = 0 ; j < ie_len ; j++)
+		pstring += sprintf(pstring , "%02x" , ie[j]);
 
 	length = pstring - extra;
 	return length;
@@ -8792,9 +8795,7 @@ int rtw_vendor_ie_set(struct net_device *dev, struct iw_request_info *info, unio
 
 	if (vendor_ie_mask == 0) {
 		RTW_INFO("[%s] Clear vendor_ie_num %u group\n", __func__ , vendor_ie_num);
-		_rtw_memset(pmlmepriv->vendor_ie[vendor_ie_num], 0, sizeof(pmlmepriv->vendor_ie[vendor_ie_num]));
-		pmlmepriv->vendor_ielen[vendor_ie_num] = 0;
-		pmlmepriv->vendor_ie_mask[vendor_ie_num] = 0;
+		rtw_vendor_ie_publish(pmlmepriv, vendor_ie_num, NULL, 0, 0);
 		return 0;
 	}
 
@@ -8838,9 +8839,7 @@ int rtw_vendor_ie_set(struct net_device *dev, struct iw_request_info *info, unio
 		RTW_INFO("[%s] P2P Probe Resp append vendor ie\n", __func__);
 #endif
 
-	_rtw_memcpy(pmlmepriv->vendor_ie[vendor_ie_num], ie, ie_len);
-	pmlmepriv->vendor_ielen[vendor_ie_num] = ie_len;
-	pmlmepriv->vendor_ie_mask[vendor_ie_num] = vendor_ie_mask;
+	rtw_vendor_ie_publish(pmlmepriv, vendor_ie_num, ie, ie_len, vendor_ie_mask);
 
 	return 0;
 }

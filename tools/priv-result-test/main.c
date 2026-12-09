@@ -9,6 +9,7 @@
  * without. See the Makefile.
  */
 #include <errno.h>
+#include <pthread.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -86,11 +87,18 @@ struct wifidirect_info {
 #define WIFI_P2P_PROBERESP_VENDOR_IE_BIT	BIT(6)
 #define WLAN_MAX_VENDOR_IE_MASK_MAX	7
 
+/* the driver's spinlock: a mutex, so that ThreadSanitizer sees what it orders */
+typedef pthread_mutex_t _lock;
+typedef unsigned long _irqL;
+static void _enter_critical(_lock *plock, _irqL *pirqL) { (void)pirqL; pthread_mutex_lock(plock); }
+static void _exit_critical(_lock *plock, _irqL *pirqL) { (void)pirqL; pthread_mutex_unlock(plock); }
+
 /* the vendor IE fields of include/rtw_mlme.h, in their order */
 struct mlme_priv {
 	u32 vendor_ie_mask[WLAN_MAX_VENDOR_IE_NUM];
 	u8 vendor_ie[WLAN_MAX_VENDOR_IE_NUM][WLAN_MAX_VENDOR_IE_LEN];
 	u32 vendor_ielen[WLAN_MAX_VENDOR_IE_NUM];
+	_lock vendor_ie_lock;
 };
 
 /* what follows mlmepriv: a write past its end changes it */
@@ -385,6 +393,7 @@ static int rtw_priv_mp_get(struct net_device *dev, struct iw_request_info *info,
 }
 #endif
 
+#include "vendor_ie_extract.h"
 #include "priv_extract.h"
 
 static struct net_device ndev;
@@ -392,8 +401,14 @@ static struct iw_request_info info;
 
 static void dev_reset(void)
 {
+	static int lock_made;
+
+	if (lock_made)
+		pthread_mutex_destroy(&ndev.priv.mlmepriv.vendor_ie_lock);
 	memset(&ndev, 0, sizeof(ndev));
 	ndev.priv.bup = 1;
+	pthread_mutex_init(&ndev.priv.mlmepriv.vendor_ie_lock, NULL);
+	lock_made = 1;
 }
 
 /* "read": the command at wrqu->data.pointer, the reply in extra (16 bytes in the request) */
@@ -890,6 +905,133 @@ static void test_vendor_ie_unended(void)
 	free(reply);
 }
 
+/* a frame gets the slots whose mask names it, in slot order, and its pointer moves past them */
+static void test_vendor_ie_frames(void)
+{
+	static const u8 ie3[] = { 0xdd, 0x03, 0x00, 0xe0, 0x4c };
+	u8 frame[64], *p;
+	u32 len;
+
+	vie_reset();
+	CHECK(vie_set("1,2,dd0400e04c01") == 0);	/* probe requests */
+	CHECK(vie_set("3,5,dd0300e04c") == 0);		/* beacons, probe responses */
+	p = frame;
+	len = rtw_build_vendor_ie(&ndev.priv, &p, WIFI_BEACON_VENDOR_IE_BIT);
+	CHECK(len == sizeof(ie3) && p == frame + len && !memcmp(frame, ie3, len));
+	p = frame;
+	len = rtw_build_vendor_ie(&ndev.priv, &p, WIFI_PROBEREQ_VENDOR_IE_BIT);
+	CHECK(len == sizeof(t_ie) && p == frame + len && !memcmp(frame, t_ie, len));
+	p = frame;
+	len = rtw_build_vendor_ie(&ndev.priv, &p, WIFI_ASSOCREQ_VENDOR_IE_BIT);
+	CHECK(len == 0 && p == frame);
+	CHECK(vie_set("0,4,dd0400e04c01") == 0);	/* probe responses too */
+	p = frame;
+	len = rtw_build_vendor_ie(&ndev.priv, &p, WIFI_PROBERESP_VENDOR_IE_BIT);
+	CHECK(len == sizeof(t_ie) + sizeof(ie3) && p == frame + len &&
+	      !memcmp(frame, t_ie, sizeof(t_ie)) && !memcmp(frame + sizeof(t_ie), ie3, sizeof(ie3)));
+}
+
+/*
+ * A slot rewritten while it is read: one thread sets slot 0 to one element,
+ * another, then clears it, over and over, while one thread builds beacons
+ * from the slots (rtw_build_vendor_ie()) and one reads slot 0 back as text
+ * (rtw_vendor_ie_get_raw_data(), rtw_vendor_ie_get_data()). Every frame and
+ * every reply is one of the three states whole: never the bytes of one
+ * element with the length or the mask of another. Under ThreadSanitizer, an
+ * access to a slot outside its lock fails the run on its own.
+ */
+#define T_RACE_ROUNDS	20000
+
+static const char *const t_race_cmd[] = {
+	"0,1,dd0400e04c01", "0,1,dd0a00e04c02112233445566", "0,0",
+};
+static const u8 t_race_ie_b[] = { 0xdd, 0x0a, 0x00, 0xe0, 0x4c, 0x02, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66 };
+static char t_race_text[3][T_VIE_GET_SIZE];
+static unsigned int t_race_bad_frame, t_race_bad_raw, t_race_bad_text;
+
+static void *race_set(void *arg)
+{
+	char cmd[64];
+	unsigned int i;
+
+	(void)arg;
+	for (i = 0; i < T_RACE_ROUNDS; i++) {
+		snprintf(cmd, sizeof(cmd), "%s", t_race_cmd[i % 3]);
+		rtw_vendor_ie_set(&ndev, NULL, NULL, cmd);
+	}
+	return NULL;
+}
+
+static void *race_frame(void *arg)
+{
+	u8 frame[WLAN_MAX_VENDOR_IE_NUM * WLAN_MAX_VENDOR_IE_LEN], *p;
+	unsigned int i;
+	u32 len;
+
+	(void)arg;
+	for (i = 0; i < T_RACE_ROUNDS; i++) {
+		p = frame;
+		len = rtw_build_vendor_ie(&ndev.priv, &p, WIFI_BEACON_VENDOR_IE_BIT);
+		if (p != frame + len ||
+		    !(len == 0 || (len == sizeof(t_ie) && !memcmp(frame, t_ie, len)) ||
+		      (len == sizeof(t_race_ie_b) && !memcmp(frame, t_race_ie_b, len))))
+			t_race_bad_frame++;
+	}
+	return NULL;
+}
+
+static void *race_read(void *arg)
+{
+	char *text = malloc(T_VIE_GET_SIZE), raw[64];
+	unsigned int i;
+	int ret, n;
+
+	(void)arg;
+	if (!text)
+		abort();
+	for (i = 0; i < T_RACE_ROUNDS; i++) {
+		ret = rtw_vendor_ie_get_raw_data(&ndev, 0, raw, sizeof(raw));
+		if (!(ret == -ENODATA ||
+		      (ret == (int)strlen(t_race_cmd[0]) && !strcmp(raw, t_race_cmd[0])) ||
+		      (ret == (int)strlen(t_race_cmd[1]) && !strcmp(raw, t_race_cmd[1]))))
+			t_race_bad_raw++;
+		memset(text, 0, T_VIE_GET_SIZE);
+		n = rtw_vendor_ie_get_data(&ndev, 0, text);
+		if (!((n == (int)strlen(t_race_text[0]) && !strcmp(text, t_race_text[0])) ||
+		      (n == (int)strlen(t_race_text[1]) && !strcmp(text, t_race_text[1])) ||
+		      (n == (int)strlen(t_race_text[2]) && !strcmp(text, t_race_text[2]))))
+			t_race_bad_text++;
+	}
+	free(text);
+	return NULL;
+}
+
+static void test_vendor_ie_race(void)
+{
+	pthread_t t_set, t_frame, t_read;
+	unsigned int i;
+
+	vie_reset();
+	/* the text of each state, read alone */
+	for (i = 0; i < 3; i++) {
+		CHECK(vie_set(t_race_cmd[i]) == 0);
+		CHECK(rtw_vendor_ie_get_data(&ndev, 0, t_race_text[i]) == (int)strlen(t_race_text[i]));
+	}
+	if (pthread_create(&t_set, NULL, race_set, NULL) ||
+	    pthread_create(&t_frame, NULL, race_frame, NULL) ||
+	    pthread_create(&t_read, NULL, race_read, NULL))
+		abort();
+	pthread_join(t_set, NULL);
+	pthread_join(t_frame, NULL);
+	pthread_join(t_read, NULL);
+	CHECK(t_race_bad_frame == 0);
+	CHECK(t_race_bad_raw == 0);
+	CHECK(t_race_bad_text == 0);
+	if (t_race_bad_frame || t_race_bad_raw || t_race_bad_text)
+		fprintf(stderr, "  torn: %u frames, %u raw replies, %u texts of %u\n",
+			t_race_bad_frame, t_race_bad_raw, t_race_bad_text, T_RACE_ROUNDS);
+}
+
 int main(void)
 {
 	test_read32();
@@ -903,6 +1045,8 @@ int main(void)
 	test_vendor_ie_get();
 	test_vendor_ie_raw();
 	test_vendor_ie_unended();
+	test_vendor_ie_frames();
+	test_vendor_ie_race();
 	CHECK(t_leaked == 0);
 
 	printf("priv-result-test%s: %lu checks, %lu failures\n",

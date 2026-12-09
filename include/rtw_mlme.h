@@ -1008,11 +1008,19 @@ struct mlme_priv {
 #endif
 
 #ifdef CONFIG_APPEND_VENDOR_IE_ENABLE
+	/* named only by the rtw_vendor_ie_*() functions of core/rtw_mlme.c, under vendor_ie_lock */
 	u32 vendor_ie_mask[WLAN_MAX_VENDOR_IE_NUM];
 	u8 vendor_ie[WLAN_MAX_VENDOR_IE_NUM][WLAN_MAX_VENDOR_IE_LEN];
 	u32 vendor_ielen[WLAN_MAX_VENDOR_IE_NUM];
+	_lock vendor_ie_lock;
 #endif
 };
+
+#ifdef CONFIG_APPEND_VENDOR_IE_ENABLE
+void rtw_vendor_ie_publish(struct mlme_priv *mlme, u32 num, const u8 *ie, u32 ie_len, u32 mask);
+u32 rtw_vendor_ie_copy(struct mlme_priv *mlme, u32 num, u8 *ie, u32 *mask);
+u32 rtw_vendor_ie_append(struct mlme_priv *mlme, u8 **pframe, u32 frame_bit);
+#endif
 
 #define mlme_set_scan_to_timer(mlme, ms) \
 	do { \
