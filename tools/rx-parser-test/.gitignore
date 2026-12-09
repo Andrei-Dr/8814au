@@ -5,6 +5,7 @@ mutant.tmp/
 radiotap.pcap
 rxparse_fuzz
 rxparse_test
+rtap_vectors
 ccmp_extract.h
 __pycache__/
 getters_extract.h
