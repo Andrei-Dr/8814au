@@ -14,19 +14,24 @@ import warnings
 from rtl8814au import _capture
 from rtl8814au import _schema
 from rtl8814au import manifest
-from rtl8814au._capture import _impl
+from rtl8814au._capture import _impl, _py
+from rtl8814au._capture.frame import Frame, PyFrame
 
 FAST = 'rtl8814au._capture._fast'
 PURE = {'c_extension': 'absent', 'c_extension_version': None, 'parser': 'python', 'harvest': 'python',
         'writer': 'python'}
 
 
-def fake_helper(abi=None, jobs=('apply', 'harvest', 'write_records')):
+class FakeBase(object):
+    __slots__ = ('ts_ns', 'len', 'cap_len', 'data', '_rtap')
+
+
+def fake_helper(abi=None, jobs=('apply', 'harvest', 'frames', 'FrameBase', 'write_records')):
     mod = types.ModuleType(FAST)
     mod.ABI = _impl.ABI if abi is None else abi
     mod.VERSION = '9.9'
     for name in jobs:
-        setattr(mod, name, lambda *a: None)
+        setattr(mod, name, FakeBase if name == 'FrameBase' else lambda *a: None)
     return mod
 
 
@@ -79,10 +84,42 @@ class EngineInfo(unittest.TestCase):
         self.assertIs(_impl.helper(), sys.modules[FAST])
 
     def test_a_job_the_helper_lacks_is_python(self):
-        self.install(fake_helper(jobs=('harvest',)))
+        self.install(fake_helper(jobs=('harvest', 'frames', 'FrameBase')))
         info = _capture.engine_info()
         self.assertEqual((info['c_extension'], info['parser'], info['harvest'], info['writer']),
                          ('present', 'python', 'c', 'python'))
+
+    def test_a_job_the_helper_has_only_a_part_of_is_python(self):
+        for part in (('harvest',), ('frames', 'FrameBase'), ('harvest', 'frames')):
+            self.install(fake_helper(jobs=part))
+            self.assertEqual(_capture.engine_info()['harvest'], 'python', part)
+            self.assertEqual(_impl.frame_maker(), (_py.frames, PyFrame), part)
+
+    # what a capture is handed is what engine_info() names, job by job
+
+    def test_the_frame_maker_is_the_helpers_when_the_helper_does_the_harvest(self):
+        mod = fake_helper(jobs=('harvest', 'frames', 'FrameBase'))
+        self.install(mod)
+        make, cls = _impl.frame_maker()
+        self.assertEqual(_capture.engine_info()['harvest'], 'c')
+        self.assertIs(make, mod.frames)
+        self.assertTrue(issubclass(cls, FakeBase) and issubclass(cls, Frame), cls.__mro__)
+        self.assertFalse(issubclass(cls, PyFrame))
+        self.assertIs(_impl.frame_maker()[1], cls)             # the class is made once per helper
+
+    def test_the_frame_maker_is_pythons_without_a_helper_and_when_it_is_switched_off(self):
+        self.block()
+        self.assertEqual(_impl.frame_maker(), (_py.frames, PyFrame))
+        self.install(fake_helper())
+        os.environ['RTL8814AU_FORCE_PY'] = '1'
+        self.assertEqual(_capture.engine_info()['harvest'], 'python')
+        self.assertEqual(_impl.frame_maker(), (_py.frames, PyFrame))
+
+    def test_the_record_writer_is_what_the_writer_job_names(self):
+        for jobs in (('harvest', 'frames', 'FrameBase'), ()):
+            self.install(fake_helper(jobs=jobs))
+            self.assertEqual(_capture.engine_info()['writer'], 'python')
+            self.assertIs(_impl.record_writer(), _py.write_records)
 
     def test_force_py_disables_a_present_helper(self):
         self.install(fake_helper())

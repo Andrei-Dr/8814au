@@ -13,8 +13,11 @@ import warnings
 # shape). A helper built for another number is not loaded: a stale binary can never read with an old layout.
 ABI = 1
 
-# job name in engine_info() -> the helper function that does it
-_JOBS = (('parser', 'apply'), ('harvest', 'harvest'), ('writer', 'write_records'))
+# job name in engine_info() -> what a helper must have to do it. A helper does a job with all of these or
+# not at all, and engine_info() and the two functions below that hand out the implementation ask the same
+# question (_does), so a capture's report names what served it.
+_JOBS = (('parser', ('apply',)), ('harvest', ('harvest', 'frames', 'FrameBase')), ('writer', ('write_records',)))
+_NEEDS = dict(_JOBS)
 
 _UNSET = object()
 _found = _UNSET          # the helper module when one is installed and its layout matches, else None
@@ -52,10 +55,23 @@ def helper():
     return mod
 
 
+def _does(mod, job):
+    """Does the helper mod (or None) do this job of engine_info()?"""
+    if mod is None:
+        return False
+    for name in _NEEDS[job]:
+        if not hasattr(mod, name):
+            return False
+    return True
+
+
 def frame_maker():
     """(the function that makes a block's frames, the frame class it makes) for a capture that opens now."""
     from . import _py
-    from .frame import PyFrame
+    from .frame import PyFrame, helper_frame
+    mod = helper()
+    if _does(mod, 'harvest'):
+        return mod.frames, helper_frame(mod.FrameBase)
     return _py.frames, PyFrame
 
 
@@ -100,6 +116,6 @@ def engine_info():
         'c_extension': 'absent' if mod is None else ('present' if used is not None else 'present-but-disabled'),
         'c_extension_version': None if mod is None else str(getattr(mod, 'VERSION', '')),
     }
-    for job, function in _JOBS:
-        info[job] = 'c' if used is not None and hasattr(used, function) else 'python'
+    for job, _ in _JOBS:
+        info[job] = 'c' if _does(used, job) else 'python'
     return info

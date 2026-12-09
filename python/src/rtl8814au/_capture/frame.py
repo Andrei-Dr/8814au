@@ -94,6 +94,26 @@ class PyFrame(Frame):
     __slots__ = ('ts_ns', 'len', 'cap_len', 'data', '_rtap')
 
 
+_HELPER_FRAMES = {}
+
+
+def helper_frame(base):
+    """The frame class for a C helper whose storage type is base (its FrameBase): the same contract as
+    PyFrame, with the four values and the place for the radiotap fields held by the helper's type. The
+    public attributes of such a frame cannot be set."""
+    try:
+        return _HELPER_FRAMES[base]
+    except KeyError:
+        pass
+
+    class CFrame(base, Frame):
+        """The frame the C helper makes."""
+        __slots__ = ()
+
+    _HELPER_FRAMES[base] = CFrame
+    return CFrame
+
+
 class Block(object):
     """One closed block of the ring. It is the consumer's from the moment it is handed out until the capture
     moves on to the next one; after that nothing taken from it can be read.
