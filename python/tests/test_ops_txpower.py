@@ -148,3 +148,34 @@ def test_it_needs_cap_net_admin():
     c, t = caller(fake.world(caps=()))
     env = c.call('iface.set_txpower', {'ifname': 'wlan0', 'mode': 'automatic'})
     assert env['error']['code'] == 'permission' and t.sent == []
+
+
+def channel_max(w=None):
+    """(freq, max_tx_power_mbm) of wlan0's current channel, as the live adapter reports it."""
+    from rtl8814au.discovery import Live
+    live = Live(fake.FakeTransport(w or fake.world()), M)
+    f = live.iface('wlan0')['attrs']['NL80211_ATTR_WIPHY_FREQ']
+    return f, [b['freqs'][f] for b in live.channels(fake.WIPHY).values() if f in b['freqs']][0]['max_tx_power_mbm']
+
+
+def test_a_power_above_the_channels_maximum_is_sent_with_a_warning_naming_it():
+    # the caller may ask for more (the driver bounds it); the warning names what this adapter allows here
+    f, top = channel_max()
+    c, t = caller()
+    env = c.call('iface.set_txpower', {'ifname': 'wlan0', 'mode': 'fixed', 'mbm': top + 100})
+    assert env['ok'] is True and [s['cmd'] for s in t.sent] == ['NL80211_CMD_SET_WIPHY']
+    w = [x for x in env['warnings'] if 'maximum' in x]
+    assert len(w) == 1 and str(top) in w[0] and str(f) in w[0] and 'reg.get' in w[0]
+
+
+def test_a_power_at_or_below_the_channels_maximum_has_no_such_warning():
+    f, top = channel_max()
+    env = caller()[0].call('iface.set_txpower', {'ifname': 'wlan0', 'mode': 'limited', 'mbm': top})
+    assert not [x for x in env['warnings'] if 'maximum' in x]
+
+
+def test_a_missing_power_names_this_channels_maximum_not_an_example():
+    f, top = channel_max()
+    env = caller()[0].call('iface.set_txpower', {'ifname': 'wlan0', 'mode': 'fixed'})
+    hint = env['error']['hint']
+    assert env['error']['code'] == 'invalid_argument' and str(top) in hint and str(f) in hint and '1500' not in hint

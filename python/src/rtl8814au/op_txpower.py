@@ -23,6 +23,16 @@ def _power(live, ifname):
     return now['attrs'].get('NL80211_ATTR_WIPHY_TX_POWER_LEVEL') if now else None
 
 
+def _channel_max(live, i):
+    """(MHz, max_tx_power_mbm) of the channel interface I is on, as the kernel has it now (Live.channels), or
+    (None, None) when it is on none."""
+    f = i['attrs'].get('NL80211_ATTR_WIPHY_FREQ')
+    for b in live.channels(i['wiphy']).values():
+        if f in b['freqs']:
+            return f, b['freqs'][f]['max_tx_power_mbm']
+    return None, None
+
+
 def _scope(m, live, wiphy):
     feats = live.wiphys().get(wiphy, {}).get('NL80211_ATTR_FEATURE_FLAGS') or 0
     return 'interface' if feats & m.value('nl80211_feature_flags', 'NL80211_FEATURE_VIF_TXPOWER') else 'adapter'
@@ -35,11 +45,19 @@ def iface_set_txpower(ctx, ifname, mode, mbm=None):
     if mode == 'automatic' and mbm is not None:
         raise Rtl8814auError('invalid_argument', 'automatic takes no power (mbm); nothing was sent',
                              hint='drop mbm, or use limited or fixed with it')
-    if mode != 'automatic' and mbm is None:
-        raise Rtl8814auError('invalid_argument', '%s needs a power: mbm (1/100 dBm); nothing was sent' % mode,
-                             hint='for example {"ifname": "%s", "mode": "%s", "mbm": 1500} for 15 dBm'
-                                  % (ifname, mode))
     i = live.iface(ifname)
+    freq, top = _channel_max(live, i)
+    if mode != 'automatic' and mbm is None:
+        here = ('%s is on %d MHz, whose maximum is %d mBm: {"ifname": "%s", "mode": "%s", "mbm": %d} asks for it'
+                % (ifname, freq, top, ifname, mode, top)) if top is not None else (
+            '%s is on no channel now; reg.get shows each channel\'s max_tx_power_mbm' % ifname)
+        raise Rtl8814auError('invalid_argument', '%s needs a power: mbm (1/100 dBm); nothing was sent' % mode,
+                             hint=here)
+    if mbm is not None and top is not None and mbm > top:
+        # asked for anyway (the caller may override; the driver bounds it): said, never refused
+        ctx.warnings.append('%d mBm is above the maximum of the channel %s is on (%d MHz: %d mBm, as reg.get shows '
+                            'each channel\'s max_tx_power_mbm); the driver bounds a request by its own regulatory '
+                            'limit, and tx_power_mbm is what it took' % (mbm, ifname, freq, top))
     scope = _scope(m, live, i['wiphy'])
     if scope == 'adapter':
         names = [x['ifname'] for x in sorted(live.ifaces().values(), key=lambda x: x['ifindex'])
