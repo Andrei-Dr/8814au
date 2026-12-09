@@ -1,0 +1,33 @@
+# The answer a private ioctl gives: the error it ran into, not 0, and no reply
+# behind an error. (tools/priv-result-test runs the handlers it can compile.)
+
+rule the legacy "p2p_set invite" command refuses a malformed invitation with -EINVAL
+in os_dep/linux/ioctl_linux.c rtw_p2p_invite_req
+guard if \(wrqu->data\.length <= 37 \|\| wrqu->data\.length - 36 > sizeof\(pinvite_req_info->go_ssid\)\) \{ => return -EINVAL; before rtw_p2p_chk_state\(
+
+rule a private ioctl called by name answers with its handler's error and no reply
+in os_dep/linux/ioctl_linux.c _rtw_ioctl_wext_private
+order err = rtw_private_call\(dev, NULL, priv_args\[k\]\.cmd, &wdata, extra\); => if \(err\)
+guard if \(err\) => goto exit; before wrq_data->data
+
+rule SIOCSIWPRIV refuses a command of no bytes as invalid, before it copies anything
+in os_dep/linux/ioctl_linux.c rtw_wx_set_priv
+guard if \(dwrq->length == 0\) => return -EINVAL; before copy_from_user\(
+
+rule a legacy P2P command refuses to act while P2P is off with -ENETDOWN, as nl80211 does for a wdev that is not running
+in os_dep/linux/ioctl_linux.c rtw_p2p_connect
+guard if \(pwdinfo->p2p_state == P2P_STATE_NONE\) \{ => return -ENETDOWN;
+in os_dep/linux/ioctl_linux.c rtw_p2p_invite_req
+guard if \(rtw_p2p_chk_state\(pwdinfo, P2P_STATE_NONE\)\) \{ => return -ENETDOWN;
+in os_dep/linux/ioctl_linux.c rtw_p2p_set_persistent
+guard if \(rtw_p2p_chk_state\(pwdinfo, P2P_STATE_NONE\)\) \{ => return -ENETDOWN;
+in os_dep/linux/ioctl_linux.c rtw_p2p_set_pc
+guard if \(rtw_p2p_chk_state\(pwdinfo, P2P_STATE_NONE\)\) \{ => return -ENETDOWN;
+in os_dep/linux/ioctl_linux.c rtw_p2p_prov_disc
+guard if \(pwdinfo->p2p_state == P2P_STATE_NONE\) \{ => return -ENETDOWN;
+
+rule the legacy "p2p_set nego" command answers a missing WPS method with -EINVAL and a peer it has not scanned with -ENOENT
+in os_dep/linux/ioctl_linux.c rtw_p2p_connect
+guard if \(pwdinfo->ui_got_wps_info == P2P_NO_WPSINFO\) => return -EINVAL;
+need ^ret = -ENOENT;$
+never ^(return|ret =) -1;$

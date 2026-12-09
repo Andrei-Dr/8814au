@@ -1,0 +1,47 @@
+# The vendor IE slots (CONFIG_APPEND_VENDOR_IE_ENABLE): vendor_ie_set and
+# rtw_vendor_ie_set_api() write them in process context while beacons, probe
+# and association frames are built from them in whatever context sends those.
+# A slot's bytes, length and mask are written and read together, only under
+# vendor_ie_lock, by the rtw_vendor_ie_*() functions of core/rtw_mlme.c
+# (tested in tools/priv-result-test, under ThreadSanitizer too); every other
+# site calls them.
+
+rule the vendor IE slots are published, copied and appended only under their lock
+in core/rtw_mlme.c rtw_vendor_ie_publish under CONFIG_APPEND_VENDOR_IE_ENABLE
+held _rtw_memcpy\(mlme->vendor_ie\[num\], ie, ie_len\); => _enter_critical\(&mlme->vendor_ie_lock, &irqL\); => _exit_critical\(&mlme->vendor_ie_lock, &irqL\);
+held mlme->vendor_ielen\[num\] = ie_len; => _enter_critical\(&mlme->vendor_ie_lock, &irqL\); => _exit_critical\(&mlme->vendor_ie_lock, &irqL\);
+held _rtw_memset\(mlme->vendor_ie\[num\], 0, sizeof\(mlme->vendor_ie\[num\]\)\); => _enter_critical\(&mlme->vendor_ie_lock, &irqL\); => _exit_critical\(&mlme->vendor_ie_lock, &irqL\);
+held mlme->vendor_ielen\[num\] = 0; => _enter_critical\(&mlme->vendor_ie_lock, &irqL\); => _exit_critical\(&mlme->vendor_ie_lock, &irqL\);
+held mlme->vendor_ie_mask\[num\] = mask; => _enter_critical\(&mlme->vendor_ie_lock, &irqL\); => _exit_critical\(&mlme->vendor_ie_lock, &irqL\);
+in core/rtw_mlme.c rtw_vendor_ie_copy under CONFIG_APPEND_VENDOR_IE_ENABLE
+held len = mlme->vendor_ielen\[num\]; => _enter_critical\(&mlme->vendor_ie_lock, &irqL\); => _exit_critical\(&mlme->vendor_ie_lock, &irqL\);
+held _rtw_memcpy\(ie, mlme->vendor_ie\[num\], len\); => _enter_critical\(&mlme->vendor_ie_lock, &irqL\); => _exit_critical\(&mlme->vendor_ie_lock, &irqL\);
+held \*mask = mlme->vendor_ie_mask\[num\]; => _enter_critical\(&mlme->vendor_ie_lock, &irqL\); => _exit_critical\(&mlme->vendor_ie_lock, &irqL\);
+in core/rtw_mlme.c rtw_vendor_ie_append under CONFIG_APPEND_VENDOR_IE_ENABLE
+held len = mlme->vendor_ielen\[num\]; => _enter_critical\(&mlme->vendor_ie_lock, &irqL\); => _exit_critical\(&mlme->vendor_ie_lock, &irqL\);
+held _rtw_memcpy\(\*pframe, mlme->vendor_ie\[num\], len\); => _enter_critical\(&mlme->vendor_ie_lock, &irqL\); => _exit_critical\(&mlme->vendor_ie_lock, &irqL\);
+
+rule the vendor IE slots are named only by their lock's functions
+in core/rtw_mlme.c under CONFIG_APPEND_VENDOR_IE_ENABLE
+count 11 (->|\.)vendor_ie(len|_mask)?\[
+in core/rtw_mlme_ext.c
+never (->|\.)vendor_ie(len|_mask)?\[
+in os_dep/linux/ioctl_linux.c
+never (->|\.)vendor_ie(len|_mask)?\[
+in os_dep/linux/os_intfs.c
+never (->|\.)vendor_ie(len|_mask)?\[
+in os_dep/linux/ioctl_cfg80211.c
+never (->|\.)vendor_ie(len|_mask)?\[
+in hal/hal_com.c
+never (->|\.)vendor_ie(len|_mask)?\[
+
+# The repeater SON element (CONFIG_RTW_REPEATER_SON) is written at the
+# builder's frame pointer and counted in its length: the pointer has to move
+# past it with the length, or the next element overwrites it and the frame
+# ends in bytes nobody wrote.
+rule the repeater SON element moves the frame pointer past it as it counts it in the length
+in core/rtw_rson.c rtw_rson_append_ie under CONFIG_RTW_REPEATER_SON
+order ptr = ori = \*pframe; => \*pframe = ori \+ ie_len \+ 2; => \*len \+= \(ie_len\+2\);
+in core/rtw_mlme_ext.c under CONFIG_RTW_REPEATER_SON
+count 3 rtw_rson_append_ie\(padapter, &pframe, &pattrib->pktlen\);
+never rtw_rson_append_ie\(padapter, pframe,

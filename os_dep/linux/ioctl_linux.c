@@ -3522,13 +3522,14 @@ static int rtw_wx_read32(struct net_device *dev,
 exit:
 	rtw_mfree(ptmp, len + 1);
 
-	return 0;
+	return ret;
 }
 
 /*
- * A "write", "p2p_set", "tdls" or "pm_set" command is a string in extra: the
- * block of the size the private ioctl declares (RTW_WRITE_SET_SIZE for
- * SIOCIWFIRSTPRIV + 0x0, RTW_P2P_SET_SIZE for + 0x10, RTW_TDLS_SET_SIZE for
+ * A "write", "p2p_set", "tdls", "pm_set" or "vendor_ie_set" command is a string
+ * in extra: the block of the size the private ioctl declares
+ * (RTW_WRITE_SET_SIZE for SIOCIWFIRSTPRIV + 0x0, RTW_PRIV_SET_SIZE for + 0x0E
+ * and its subcommands, RTW_P2P_SET_SIZE for + 0x10, RTW_TDLS_SET_SIZE for
  * + 0x14, RTW_PM_SET_SIZE for + 0x16), which the kernel fills from user space
  * to its end whatever length the caller states, so nothing in it ends the
  * string. The stated length
@@ -3544,6 +3545,7 @@ exit:
 #define RTW_WRITE_SET_SIZE	0x7FF
 #define RTW_P2P_SET_SIZE	1024
 #define RTW_TDLS_SET_SIZE	64
+#define RTW_PRIV_SET_SIZE	1024
 #define RTW_PM_SET_SIZE		64
 
 static int rtw_priv_set_str(char *extra, u16 length, u16 size)
@@ -4076,16 +4078,18 @@ static int rtw_wps_start(struct net_device *dev,
 	_adapter *padapter = (_adapter *)rtw_netdev_priv(dev);
 	struct iw_point *pdata = &wrqu->data;
 	u32   u32wps_start = 0;
-	unsigned int uintRet = 0;
 
 	if (RTW_CANNOT_RUN(padapter) || (NULL == pdata)) {
 		ret = -EINVAL;
 		goto exit;
 	}
 
-	uintRet = copy_from_user((void *) &u32wps_start, pdata->pointer, 4);
-	if (u32wps_start == 0)
-		u32wps_start = *extra;
+	/*
+	 * One int, which fits in the request: the wireless extensions (and
+	 * _rtw_ioctl_wext_private()) put it there and hand the request over as
+	 * extra. wrqu->data.pointer is that int, not an address.
+	 */
+	_rtw_memcpy(&u32wps_start, extra, sizeof(u32wps_start));
 
 	RTW_INFO("[%s] wps_start = %d\n", __FUNCTION__, u32wps_start);
 
@@ -4207,7 +4211,7 @@ static int rtw_p2p_set_intent(struct net_device *dev,
 	if (intent <= 15)
 		pwdinfo->intent = intent;
 	else
-		ret = -1;
+		ret = -EINVAL;
 
 	RTW_INFO("[%s] intent = %d\n", __FUNCTION__, intent);
 
@@ -4232,7 +4236,7 @@ static int rtw_p2p_set_listen_ch(struct net_device *dev,
 		pwdinfo->listen_channel = listen_ch;
 		set_channel_bwmode(padapter, pwdinfo->listen_channel, HAL_PRIME_CHNL_OFFSET_DONT_CARE, CHANNEL_WIDTH_20);
 	} else
-		ret = -1;
+		ret = -EINVAL;
 
 	RTW_INFO("[%s] listen_ch = %d\n", __FUNCTION__, pwdinfo->listen_channel);
 
@@ -4258,7 +4262,7 @@ static int rtw_p2p_set_op_ch(struct net_device *dev,
 	if (op_ch > 0)
 		pwdinfo->operating_channel = op_ch;
 	else
-		ret = -1;
+		ret = -EINVAL;
 
 	RTW_INFO("[%s] op_ch = %d\n", __FUNCTION__, pwdinfo->operating_channel);
 
@@ -4297,7 +4301,7 @@ static int rtw_p2p_profilefound(struct net_device *dev,
 			pwdinfo->profileindex = 0;
 		} else {
 			if (pwdinfo->profileindex >= P2P_MAX_PERSISTENT_GROUP_NUM)
-				ret = -1;
+				ret = -ENOSPC;
 			else {
 				int jj, kk;
 
@@ -4311,6 +4315,8 @@ static int rtw_p2p_profilefound(struct net_device *dev,
 				pwdinfo->profileindex++;
 			}
 		}
+	} else {
+		ret = -ENETDOWN;
 	}
 
 	return ret;
@@ -4988,11 +4994,11 @@ static int rtw_p2p_connect(struct net_device *dev,
 
 	if (pwdinfo->p2p_state == P2P_STATE_NONE) {
 		RTW_INFO("[%s] WiFi Direct is disable!\n", __FUNCTION__);
-		return ret;
+		return -ENETDOWN;
 	}
 
 	if (pwdinfo->ui_got_wps_info == P2P_NO_WPSINFO)
-		return -1;
+		return -EINVAL;
 
 	for (jj = 0, kk = 0; jj < ETH_ALEN; jj++, kk += 3)
 		peerMAC[jj] = key_2char2num(extra[kk], extra[kk + 1]);
@@ -5072,7 +5078,7 @@ static int rtw_p2p_connect(struct net_device *dev,
 
 	} else {
 		RTW_INFO("[%s] Not Found in Scanning Queue~\n", __FUNCTION__);
-		ret = -1;
+		ret = -ENOENT;
 	}
 
 	return ret;
@@ -5110,12 +5116,12 @@ static int rtw_p2p_invite_req(struct net_device *dev,
 	/* two addresses of 17 characters, a space behind each, and an SSID of at most the 32 bytes go_ssid[] has */
 	if (wrqu->data.length <=  37 || wrqu->data.length - 36 > sizeof(pinvite_req_info->go_ssid)) {
 		RTW_INFO("[%s] Wrong format!\n", __FUNCTION__);
-		return ret;
+		return -EINVAL;
 	}
 
 	if (rtw_p2p_chk_state(pwdinfo, P2P_STATE_NONE)) {
 		RTW_INFO("[%s] WiFi Direct is disable!\n", __FUNCTION__);
-		return ret;
+		return -ENETDOWN;
 	} else {
 		/*	Reset the content of struct tx_invite_req_info */
 		pinvite_req_info->benable = _FALSE;
@@ -5278,7 +5284,7 @@ static int rtw_p2p_set_persistent(struct net_device *dev,
 
 	if (rtw_p2p_chk_state(pwdinfo, P2P_STATE_NONE)) {
 		RTW_INFO("[%s] WiFi Direct is disable!\n", __FUNCTION__);
-		return ret;
+		return -ENETDOWN;
 	} else {
 		if (extra[0] == '0')	/*	Disable the persistent group function. */
 			pwdinfo->persistent_supported = _FALSE;
@@ -5379,7 +5385,7 @@ static int rtw_p2p_set_pc(struct net_device *dev,
 
 	if (rtw_p2p_chk_state(pwdinfo, P2P_STATE_NONE)) {
 		RTW_INFO("[%s] WiFi Direct is disable!\n", __FUNCTION__);
-		return ret;
+		return -ENETDOWN;
 	}
 
 	for (jj = 0, kk = 0; jj < ETH_ALEN; jj++, kk += 3)
@@ -5593,7 +5599,7 @@ static int rtw_p2p_prov_disc(struct net_device *dev,
 
 	if (pwdinfo->p2p_state == P2P_STATE_NONE) {
 		RTW_INFO("[%s] WiFi Direct is disable!\n", __FUNCTION__);
-		return ret;
+		return -ENETDOWN;
 	} else {
 		/*	Reset the content of struct tx_provdisc_req_info excluded the wps_config_method_request. */
 		_rtw_memset(pwdinfo->tx_prov_disc_info.peerDevAddr, 0x00, ETH_ALEN);
@@ -5812,49 +5818,49 @@ static int rtw_p2p_set(struct net_device *dev,
 	RTW_INFO("[%s] extra = %s\n", __FUNCTION__, extra);
 
 	if (_rtw_memcmp(extra, "enable=", 7))
-		rtw_wext_p2p_enable(dev, info, wrqu, &extra[7]);
+		ret = rtw_wext_p2p_enable(dev, info, wrqu, &extra[7]);
 	else if (_rtw_memcmp(extra, "setDN=", 6)) {
 		wrqu->data.length -= 6;
-		rtw_p2p_setDN(dev, info, wrqu, &extra[6]);
+		ret = rtw_p2p_setDN(dev, info, wrqu, &extra[6]);
 	} else if (_rtw_memcmp(extra, "profilefound=", 13)) {
 		wrqu->data.length -= 13;
-		rtw_p2p_profilefound(dev, info, wrqu, &extra[13]);
+		ret = rtw_p2p_profilefound(dev, info, wrqu, &extra[13]);
 	} else if (_rtw_memcmp(extra, "prov_disc=", 10)) {
 		wrqu->data.length -= 10;
-		rtw_p2p_prov_disc(dev, info, wrqu, &extra[10]);
+		ret = rtw_p2p_prov_disc(dev, info, wrqu, &extra[10]);
 	} else if (_rtw_memcmp(extra, "nego=", 5)) {
 		wrqu->data.length -= 5;
-		rtw_p2p_connect(dev, info, wrqu, &extra[5]);
+		ret = rtw_p2p_connect(dev, info, wrqu, &extra[5]);
 	} else if (_rtw_memcmp(extra, "intent=", 7)) {
 		/*	Commented by Albert 2011/03/23 */
 		/*	The wrqu->data.length will include the null character */
 		/*	So, we will decrease 7 + 1 */
 		wrqu->data.length -= 8;
-		rtw_p2p_set_intent(dev, info, wrqu, &extra[7]);
+		ret = rtw_p2p_set_intent(dev, info, wrqu, &extra[7]);
 	} else if (_rtw_memcmp(extra, "ssid=", 5)) {
 		wrqu->data.length -= 5;
 		ret = rtw_p2p_set_go_nego_ssid(dev, info, wrqu, &extra[5]);
 	} else if (_rtw_memcmp(extra, "got_wpsinfo=", 12)) {
 		wrqu->data.length -= 12;
-		rtw_p2p_got_wpsinfo(dev, info, wrqu, &extra[12]);
+		ret = rtw_p2p_got_wpsinfo(dev, info, wrqu, &extra[12]);
 	} else if (_rtw_memcmp(extra, "listen_ch=", 10)) {
 		/*	Commented by Albert 2011/05/24 */
 		/*	The wrqu->data.length will include the null character */
 		/*	So, we will decrease (10 + 1)	 */
 		wrqu->data.length -= 11;
-		rtw_p2p_set_listen_ch(dev, info, wrqu, &extra[10]);
+		ret = rtw_p2p_set_listen_ch(dev, info, wrqu, &extra[10]);
 	} else if (_rtw_memcmp(extra, "op_ch=", 6)) {
 		/*	Commented by Albert 2011/05/24 */
 		/*	The wrqu->data.length will include the null character */
 		/*	So, we will decrease (6 + 1)	 */
 		wrqu->data.length -= 7;
-		rtw_p2p_set_op_ch(dev, info, wrqu, &extra[6]);
+		ret = rtw_p2p_set_op_ch(dev, info, wrqu, &extra[6]);
 	} else if (_rtw_memcmp(extra, "invite=", 7)) {
 		wrqu->data.length -= 8;
-		rtw_p2p_invite_req(dev, info, wrqu, &extra[7]);
+		ret = rtw_p2p_invite_req(dev, info, wrqu, &extra[7]);
 	} else if (_rtw_memcmp(extra, "persistent=", 11)) {
 		wrqu->data.length -= 11;
-		rtw_p2p_set_persistent(dev, info, wrqu, &extra[11]);
+		ret = rtw_p2p_set_persistent(dev, info, wrqu, &extra[11]);
 	} else if (_rtw_memcmp(extra, "uuid=", 5)) {
 		wrqu->data.length -= 5;
 		ret = rtw_p2p_set_wps_uuid(dev, info, wrqu, &extra[5]);
@@ -5865,20 +5871,20 @@ static int rtw_p2p_set(struct net_device *dev,
 		if (_rtw_memcmp(extra, "sa=", 3)) {
 			/* sa: WFD Session Available information */
 			wrqu->data.length -= 3;
-			rtw_p2p_set_sa(dev, info, wrqu, &extra[3]);
+			ret = rtw_p2p_set_sa(dev, info, wrqu, &extra[3]);
 		} else if (_rtw_memcmp(extra, "pc=", 3)) {
 			/* pc: WFD Preferred Connection */
 			wrqu->data.length -= 3;
-			rtw_p2p_set_pc(dev, info, wrqu, &extra[3]);
+			ret = rtw_p2p_set_pc(dev, info, wrqu, &extra[3]);
 		} else if (_rtw_memcmp(extra, "wfd_type=", 9)) {
 			wrqu->data.length -= 9;
-			rtw_p2p_set_wfd_device_type(dev, info, wrqu, &extra[9]);
+			ret = rtw_p2p_set_wfd_device_type(dev, info, wrqu, &extra[9]);
 		} else if (_rtw_memcmp(extra, "wfd_enable=", 11)) {
 			wrqu->data.length -= 11;
-			rtw_p2p_set_wfd_enable(dev, info, wrqu, &extra[11]);
+			ret = rtw_p2p_set_wfd_enable(dev, info, wrqu, &extra[11]);
 		} else if (_rtw_memcmp(extra, "driver_iface=", 13)) {
 			wrqu->data.length -= 13;
-			rtw_p2p_set_driver_iface(dev, info, wrqu, &extra[13]);
+			ret = rtw_p2p_set_driver_iface(dev, info, wrqu, &extra[13]);
 		}
 	}
 #endif /* CONFIG_WFD */
@@ -8199,7 +8205,7 @@ static int rtw_wx_set_priv(struct net_device *dev,
 	struct iw_point *dwrq = (struct iw_point *)awrq;
 
 	if (dwrq->length == 0)
-		return -EFAULT;
+		return -EINVAL;
 
 	len = dwrq->length;
 	ext = rtw_vmalloc(len);
@@ -8594,55 +8600,65 @@ static int rtw_pm_set(struct net_device *dev,
 #endif /* CONFIG_RTW_LEGACY_IOCTL */
 #ifdef CONFIG_APPEND_VENDOR_IE_ENABLE
 
+/*
+ * Slot vendor_ie_num as "num,mask,element", the element in hex, ended within
+ * the length bytes at extra; the string's length, or -EINVAL for no such
+ * slot, -ENODATA for an empty one, -ENOSPC for a buffer that cannot hold it
+ * with its terminator (then nothing is written). It prints a copy of the
+ * slot (rtw_vendor_ie_copy()), so the slot may change meanwhile.
+ */
 int rtw_vendor_ie_get_raw_data(struct net_device *dev, u32 vendor_ie_num,
 							   char *extra, u32 length)
 {
 	int j;
 	_adapter *padapter = (_adapter *)rtw_netdev_priv(dev);
 	struct mlme_priv *pmlmepriv = &(padapter->mlmepriv);
-	u32 vendor_ie_mask = 0;
+	u8 ie[WLAN_MAX_VENDOR_IE_LEN];
+	u32 vendor_ie_mask, ie_len;
 	char *pstring;
 
 	if (vendor_ie_num >= WLAN_MAX_VENDOR_IE_NUM) {
 		RTW_INFO("[%s] only support %d vendor ie\n", __func__ ,
 				 WLAN_MAX_VENDOR_IE_NUM);
-		return -EFAULT;
+		return -EINVAL;
 	}
 
-	if (pmlmepriv->vendor_ielen[vendor_ie_num] == 0) {
-		RTW_INFO("[%s]  Fail, vendor_ie_num: %d is not set\n", __func__,
+	ie_len = rtw_vendor_ie_copy(pmlmepriv, vendor_ie_num, ie, &vendor_ie_mask);
+	if (ie_len == 0) {
+		RTW_INFO("[%s]  Fail, vendor_ie_num: %u is not set\n", __func__,
 				 vendor_ie_num);
-		return -EFAULT;
+		return -ENODATA;
 	}
 
-	if (length < 2 * pmlmepriv->vendor_ielen[vendor_ie_num] + 5) {
+	if (length < snprintf(NULL, 0, "%u,%x,", vendor_ie_num, vendor_ie_mask) + 2 * ie_len + 1) {
 		RTW_INFO("[%s]  Fail, buffer size is too small\n", __func__);
-		return -EFAULT;
+		return -ENOSPC;
 	}
 
-	vendor_ie_mask = pmlmepriv->vendor_ie_mask[vendor_ie_num];
 	_rtw_memset(extra, 0, length);
 
 	pstring = extra;
-	pstring += sprintf(pstring, "%d,%x,", vendor_ie_num, vendor_ie_mask);
+	pstring += sprintf(pstring, "%u,%x,", vendor_ie_num, vendor_ie_mask);
 
-	for (j = 0; j < pmlmepriv->vendor_ielen[vendor_ie_num]; j++)
-		pstring += sprintf(pstring, "%02x", pmlmepriv->vendor_ie[vendor_ie_num][j]);
+	for (j = 0; j < ie_len; j++)
+		pstring += sprintf(pstring, "%02x", ie[j]);
 
 	length = pstring - extra;
 	return length;
 }
 
+/* Slot vendor_ie_num (in range) as text at extra, from a copy of it: the text's length. */
 int rtw_vendor_ie_get_data(struct net_device *dev, int vendor_ie_num, char *extra)
 {
 	int j;
 	char *pstring;
 	_adapter *padapter = (_adapter *)rtw_netdev_priv(dev);
 	struct mlme_priv *pmlmepriv = &(padapter->mlmepriv);
-	u32 vendor_ie_mask = 0;
+	u8 ie[WLAN_MAX_VENDOR_IE_LEN];
+	u32 vendor_ie_mask, ie_len;
 	__u16 length = 0;
 
-	vendor_ie_mask = pmlmepriv->vendor_ie_mask[vendor_ie_num];
+	ie_len = rtw_vendor_ie_copy(pmlmepriv, vendor_ie_num, ie, &vendor_ie_mask);
 	pstring = extra;
 	pstring += sprintf(pstring , "\nVendor IE num %d , Mask:%x " , vendor_ie_num , vendor_ie_mask);
 
@@ -8664,17 +8680,41 @@ int rtw_vendor_ie_get_data(struct net_device *dev, int vendor_ie_num, char *extr
 #endif
 
 	pstring += sprintf(pstring , "\nVendor IE:\n");
-	for (j = 0 ; j < pmlmepriv->vendor_ielen[vendor_ie_num]  ; j++)
-		pstring += sprintf(pstring , "%02x" , pmlmepriv->vendor_ie[vendor_ie_num][j]);
+	for (j = 0 ; j < ie_len ; j++)
+		pstring += sprintf(pstring , "%02x" , ie[j]);
 
 	length = pstring - extra;
 	return length;
 
 }
 
+/*
+ * The unsigned number that is the len bytes at s, in base, within a u32:
+ * kstrtou32()'s rules, so no sign, no blank, nothing after the digits but
+ * one newline. -EINVAL for anything else, an out-of-range number included,
+ * which sscanf() would have wrapped onto a small one.
+ */
+static int rtw_vendor_ie_u32(const char *s, size_t len, unsigned int base, u32 *val)
+{
+	char num[11];
+
+	if (len == 0 || len >= sizeof(num))
+		return -EINVAL;
+	_rtw_memcpy(num, s, len);
+	num[len] = '\0';
+	return kstrtou32(num, base, val) ? -EINVAL : 0;
+}
+
+/*
+ * "vendor_ie_get": the slot's number, read from wrqu->data.pointer (the
+ * request is a get, so the kernel copies nothing in) into a zeroed block one
+ * byte longer, since the caller's bytes need not hold a terminator; the slot
+ * as text in extra.
+ */
 int rtw_vendor_ie_get(struct net_device *dev, struct iw_request_info *info, union iwreq_data *wrqu, char *extra)
 {
-	int ret = 0, vendor_ie_num = 0, cmdlen;
+	int ret = 0, cmdlen;
+	u32 vendor_ie_num;
 	struct iw_point *p;
 	u8 *ptmp;
 
@@ -8683,7 +8723,7 @@ int rtw_vendor_ie_get(struct net_device *dev, struct iw_request_info *info, unio
 	if (0 == cmdlen)
 		return -EINVAL;
 
-	ptmp = (u8 *)rtw_malloc(cmdlen);
+	ptmp = (u8 *)rtw_zmalloc(cmdlen + 1);
 	if (NULL == ptmp)
 		return -ENOMEM;
 
@@ -8691,88 +8731,96 @@ int rtw_vendor_ie_get(struct net_device *dev, struct iw_request_info *info, unio
 		ret = -EFAULT;
 		goto exit;
 	}
-	ret = sscanf(ptmp , "%d", &vendor_ie_num);
-	if (vendor_ie_num > WLAN_MAX_VENDOR_IE_NUM - 1) {
-		ret = -EFAULT;
+	if (rtw_vendor_ie_u32((char *)ptmp, strlen((char *)ptmp), 10, &vendor_ie_num) ||
+	    vendor_ie_num >= WLAN_MAX_VENDOR_IE_NUM) {
+		ret = -EINVAL;
 		goto exit;
 	}
 
 	wrqu->data.length = rtw_vendor_ie_get_data(dev, vendor_ie_num, extra);
 
 exit:
-	rtw_mfree(ptmp, cmdlen);
+	rtw_mfree(ptmp, cmdlen + 1);
 
-	return 0;
+	return ret;
 }
 
+/*
+ * "vendor_ie_set" (and rtw_vendor_ie_set_api()): "num,mask,element", num in
+ * decimal, mask and the element in hex, each number read whole and within a
+ * u32 (rtw_vendor_ie_u32()). A mask of 0 clears slot num; any other mask
+ * stores the element in it for the frames the mask names. The element has
+ * to be one: a vendor specific ID, a length that matches the bytes that
+ * follow, room for an OUI. It is checked whole before the slot is touched,
+ * so a request it refuses (-EINVAL) leaves the slot as it was. 0 when done.
+ *
+ * The limit counts hex digits, as it always has: WLAN_MAX_VENDOR_IE_LEN of
+ * them, so at most 127 bytes an element.
+ */
 int rtw_vendor_ie_set(struct net_device *dev, struct iw_request_info *info, union iwreq_data *wrqu, char *extra)
 {
-	int ret = 0, i , len = 0 , totoal_ie_len = 0 , total_ie_len_byte = 0;
 	_adapter *padapter = (_adapter *)rtw_netdev_priv(dev);
 	struct mlme_priv *pmlmepriv = &(padapter->mlmepriv);
-	u32 vendor_ie_mask = 0;
-	u32 vendor_ie_num = 0;
 	u32 vendor_ie_mask_max = BIT(WLAN_MAX_VENDOR_IE_MASK_MAX) - 1;
-	u32 id, elen;
+	u32 vendor_ie_num, vendor_ie_mask;
+	u8 ie[WLAN_MAX_VENDOR_IE_LEN / 2];
+	size_t hex_len, ie_len;
+	const char *mask, *comma, *hex;
 
-	ret = sscanf(extra, "%d,%x,%*s", &vendor_ie_num , &vendor_ie_mask);
-	if (strrchr(extra , ','))
-		extra = strrchr(extra , ',') + 1;
-	else
+	comma = strchr(extra, ',');
+	if (!comma || rtw_vendor_ie_u32(extra, comma - extra, 10, &vendor_ie_num))
 		return -EINVAL;
-	totoal_ie_len = strlen(extra);
-	RTW_INFO("[%s] vendor_ie_num = %d , vendor_ie_mask = 0x%x , vendor_ie = %s , len = %d\n", __func__ , vendor_ie_num , vendor_ie_mask , extra  , totoal_ie_len);
+	mask = comma + 1;
+	comma = strchr(mask, ',');
+	hex = comma ? comma + 1 : mask + strlen(mask);
+	if (rtw_vendor_ie_u32(mask, (comma ? comma : hex) - mask, 16, &vendor_ie_mask))
+		return -EINVAL;
+	hex_len = strlen(hex);
+	RTW_INFO("[%s] vendor_ie_num = %u , vendor_ie_mask = 0x%x , vendor_ie = %s , len = %zu\n", __func__ , vendor_ie_num , vendor_ie_mask , hex , hex_len);
 
-	if (vendor_ie_num  > WLAN_MAX_VENDOR_IE_NUM - 1) {
+	if (vendor_ie_num >= WLAN_MAX_VENDOR_IE_NUM) {
 		RTW_INFO("[%s] Fail, only support %d vendor ie\n", __func__ , WLAN_MAX_VENDOR_IE_NUM);
-		return -EFAULT;
+		return -EINVAL;
 	}
 
-	if (totoal_ie_len > WLAN_MAX_VENDOR_IE_LEN) {
+	if (hex_len > WLAN_MAX_VENDOR_IE_LEN) {
 		RTW_INFO("[%s] Fail , not support ie length extend %d\n", __func__ , WLAN_MAX_VENDOR_IE_LEN);
-		return -EFAULT;
+		return -EINVAL;
 	}
 
 	if (vendor_ie_mask > vendor_ie_mask_max) {
 		RTW_INFO("[%s] Fail, not support vendor_ie_mask more than 0x%x\n", __func__ , vendor_ie_mask_max);
-		return -EFAULT;
+		return -EINVAL;
 	}
 
 	if (vendor_ie_mask == 0) {
-		RTW_INFO("[%s] Clear vendor_ie_num %d group\n", __func__ , vendor_ie_num);
-		goto _clear_path;
+		RTW_INFO("[%s] Clear vendor_ie_num %u group\n", __func__ , vendor_ie_num);
+		rtw_vendor_ie_publish(pmlmepriv, vendor_ie_num, NULL, 0, 0);
+		return 0;
 	}
 
-	if (totoal_ie_len % 2 != 0) {
-		RTW_INFO("[%s]  Fail , IE length = %zu is odd\n" , __func__ , strlen(extra));
-		return -EFAULT;
+	if (hex_len % 2 != 0) {
+		RTW_INFO("[%s]  Fail , IE length = %zu is odd\n" , __func__ , hex_len);
+		return -EINVAL;
 	}
-
-	if (totoal_ie_len > 0) {
-		for (i = 0  ; i < strlen(extra) ; i += 2) {
-			pmlmepriv->vendor_ie[vendor_ie_num][len] = key_2char2num(extra[i] , extra[i + 1]);
-			if (len == 0) {
-				id = pmlmepriv->vendor_ie[vendor_ie_num][len];
-				if (id != WLAN_EID_VENDOR_SPECIFIC) {
-					RTW_INFO("[%s] Fail , VENDOR SPECIFIC IE ID \"%x\" was not correct\n", __func__ , id);
-					goto _clear_path;
-				}
-			} else if (len == 1) {
-				total_ie_len_byte = (totoal_ie_len / 2) - 2;
-				elen = pmlmepriv->vendor_ie[vendor_ie_num][len];
-				if (elen != total_ie_len_byte) {
-					RTW_INFO("[%s] Fail , Input IE length = \"%d\"(hex:%x) bytes , not match input total IE context length \"%d\" bytes\n", __func__ , elen , elen ,
-						 total_ie_len_byte);
-					goto _clear_path;
-				}
-			}
-			len++;
-		}
-		pmlmepriv->vendor_ielen[vendor_ie_num] = len;
-	} else
-		pmlmepriv->vendor_ielen[vendor_ie_num] = 0;
-
-
+	ie_len = hex_len / 2;
+	if (hex2bin(ie, hex, ie_len)) {
+		RTW_INFO("[%s] Fail , IE \"%s\" is not hex\n", __func__ , hex);
+		return -EINVAL;
+	}
+	if (ie_len < 2 || ie[0] != WLAN_EID_VENDOR_SPECIFIC) {
+		RTW_INFO("[%s] Fail , not a VENDOR SPECIFIC IE\n", __func__);
+		return -EINVAL;
+	}
+	if (ie[1] != ie_len - 2) {
+		RTW_INFO("[%s] Fail , Input IE length = \"%d\"(hex:%x) bytes , not match input total IE context length \"%zu\" bytes\n", __func__ , ie[1] , ie[1] ,
+			 ie_len - 2);
+		return -EINVAL;
+	}
+	if (ie[1] < 3) {
+		RTW_INFO("[%s] Fail , IE length %d leaves no room for an OUI\n", __func__ , ie[1]);
+		return -EINVAL;
+	}
 
 	if (vendor_ie_mask & WIFI_BEACON_VENDOR_IE_BIT)
 		RTW_INFO("[%s] Beacon append vendor ie\n", __func__);
@@ -8791,15 +8839,9 @@ int rtw_vendor_ie_set(struct net_device *dev, struct iw_request_info *info, unio
 		RTW_INFO("[%s] P2P Probe Resp append vendor ie\n", __func__);
 #endif
 
-	pmlmepriv->vendor_ie_mask[vendor_ie_num] = vendor_ie_mask;
+	rtw_vendor_ie_publish(pmlmepriv, vendor_ie_num, ie, ie_len, vendor_ie_mask);
 
-	return ret;
-
-_clear_path:
-	_rtw_memset(pmlmepriv->vendor_ie[vendor_ie_num] , 0 , sizeof(u32) * WLAN_MAX_VENDOR_IE_LEN);
-	pmlmepriv->vendor_ielen[vendor_ie_num] = 0;
-	pmlmepriv->vendor_ie_mask[vendor_ie_num] = 0;
-	return -EFAULT;
+	return 0;
 }
 #endif
 #ifdef CONFIG_RTW_LEGACY_IOCTL
@@ -10758,9 +10800,10 @@ static int rtw_priv_set(struct net_device *dev,
 
 	if (subcmd < MP_NULL) {
 #ifdef CONFIG_MP_INCLUDED
-		rtw_priv_mp_set(dev, info, wdata, extra);
+		return rtw_priv_mp_set(dev, info, wdata, extra);
+#else
+		return -EOPNOTSUPP;
 #endif
-		return 0;
 	}
 
 	switch (subcmd) {
@@ -10768,24 +10811,25 @@ static int rtw_priv_set(struct net_device *dev,
 	case MP_WOW_ENABLE:
 		RTW_INFO("set case MP_WOW_ENABLE: %s\n", extra);
 
-		rtw_wowlan_ctrl(dev, info, wdata, extra);
-		break;
+		return rtw_wowlan_ctrl(dev, info, wdata, extra);
 	case MP_WOW_SET_PATTERN:
 		RTW_INFO("set case MP_WOW_SET_PATTERN: %s\n", extra);
-		rtw_wowlan_set_pattern(dev, info, wdata, extra);
-		break;
+		return rtw_wowlan_set_pattern(dev, info, wdata, extra);
 #endif
 #ifdef CONFIG_AP_WOWLAN
 	case MP_AP_WOW_ENABLE:
 		RTW_INFO("set case MP_AP_WOW_ENABLE: %s\n", extra);
-		rtw_ap_wowlan_ctrl(dev, info, wdata, extra);
-		break;
+		return rtw_ap_wowlan_ctrl(dev, info, wdata, extra);
 #endif
 #ifdef CONFIG_APPEND_VENDOR_IE_ENABLE
-	case VENDOR_IE_SET:
+	case VENDOR_IE_SET: {
+		int ret = rtw_priv_set_str(extra, wrqu->length, RTW_PRIV_SET_SIZE);
+
 		RTW_INFO("set case VENDOR_IE_SET\n");
-		rtw_vendor_ie_set(dev , info , wdata , extra);
-		break;
+		if (ret)
+			return ret;
+		return rtw_vendor_ie_set(dev, info, wdata, extra);
+	}
 #endif
 	default:
 		return -EIO;
@@ -10824,8 +10868,12 @@ static int rtw_priv_get(struct net_device *dev,
 
 	if (subcmd < MP_NULL) {
 #ifdef CONFIG_MP_INCLUDED
-		rtw_priv_mp_get(dev, info, wdata, extra);
+		int ret = rtw_priv_mp_get(dev, info, wdata, extra);
+
 		rtw_msleep_os(10); /* delay 5ms for sending pkt before exit adb shell operation */
+		return ret;
+#else
+		return -EOPNOTSUPP;
 #endif
 	} else {
 			switch (subcmd) {
@@ -10837,17 +10885,14 @@ static int rtw_priv_get(struct net_device *dev,
 #endif
 #ifdef CONFIG_SDIO_INDIRECT_ACCESS
 			case MP_SD_IREAD:
-				rtw_mp_sd_iread(dev, info, wrqu, extra);
-				break;
+				return rtw_mp_sd_iread(dev, info, wrqu, extra);
 			case MP_SD_IWRITE:
-				rtw_mp_sd_iwrite(dev, info, wrqu, extra);
-				break;
+				return rtw_mp_sd_iwrite(dev, info, wrqu, extra);
 #endif
 #ifdef CONFIG_APPEND_VENDOR_IE_ENABLE
 			case VENDOR_IE_GET:
 				RTW_INFO("get case VENDOR_IE_GET\n");
-				rtw_vendor_ie_get(dev , info , wdata , extra);
-				break;
+				return rtw_vendor_ie_get(dev, info, wdata, extra);
 #endif
 			default:
 				return -EIO;
@@ -12321,9 +12366,9 @@ static int rtw_test(
 	ptmp = (char *)pbuf;
 	pch = strsep(&ptmp, delim);
 	if ((pch == NULL) || (strlen(pch) == 0)) {
-		rtw_mfree(pbuf, len);
+		rtw_mfree(pbuf, len + 1);
 		RTW_INFO("%s: parameter error(level 1)!\n", __func__);
-		return -EFAULT;
+		return -EINVAL;
 	}
 
 #ifdef CONFIG_MAC_LOOPBACK_DRIVER
@@ -12333,9 +12378,9 @@ static int rtw_test(
 
 		pch = strsep(&ptmp, delim);
 		if ((pch == NULL) || (strlen(pch) == 0)) {
-			rtw_mfree(pbuf, len);
+			rtw_mfree(pbuf, len + 1);
 			RTW_INFO("%s: parameter error(level 2)!\n", __func__);
-			return -EFAULT;
+			return -EINVAL;
 		}
 
 		sscanf(pch, "%d", &cnt);
@@ -12343,9 +12388,9 @@ static int rtw_test(
 
 		pch = strsep(&ptmp, delim);
 		if ((pch == NULL) || (strlen(pch) == 0)) {
-			rtw_mfree(pbuf, len);
+			rtw_mfree(pbuf, len + 1);
 			RTW_INFO("%s: parameter error(level 2)!\n", __func__);
-			return -EFAULT;
+			return -EINVAL;
 		}
 
 		sscanf(pch, "%d", &size);
@@ -12387,9 +12432,9 @@ static int rtw_test(
 		} while (count < 8);
 
 		if (count == 0) {
-			rtw_mfree(pbuf, len);
+			rtw_mfree(pbuf, len + 1);
 			RTW_INFO("%s: parameter error(level 2)!\n", __func__);
-			return -EFAULT;
+			return -EINVAL;
 		}
 
 		ret = rtw_test_h2c_cmd(padapter, param, count);
@@ -12407,7 +12452,7 @@ static int rtw_test(
 	}
 
 free_buf:
-	rtw_mfree(pbuf, len);
+	rtw_mfree(pbuf, len + 1);
 	return 0;
 }
 
@@ -13160,6 +13205,8 @@ static int _rtw_ioctl_wext_private(struct net_device *dev, union iwreq_data *wrq
 		extra = buffer;
 
 	err = rtw_private_call(dev, NULL, priv_args[k].cmd, &wdata, extra);
+	if (err)
+		goto exit;
 
 	/* If we have to get some data */
 	if ((priv_args[k].get_args & IW_PRIV_TYPE_MASK) &&

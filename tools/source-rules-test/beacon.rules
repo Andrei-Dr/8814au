@@ -49,3 +49,7 @@ guard if \(!rtw_ie_whole\(pwps_ie_src, pmlmepriv->wps_beacon_ie_len\)\) => retur
 rule filtering the supported rates of a beacon keeps no more rates than a rate set holds
 in core/rtw_ieee80211.c rtw_filter_suppport_rateie
 call for \(i = 0; i < ie_orilen && idx < NDIS_802_11_LENGTH_RATES_EX; i\+\+\) \{ before p\[1\] = idx;
+
+rule a beacon refused past MAX_BEACON_LEN gives its xmit buffer and frame back before it returns
+in core/rtw_mlme_ext.c issue_beacon
+guard if \(\(pattrib->pktlen \+ TXDESC_SIZE\) > MAX_BEACON_LEN\) \{ => rtw_free_xmitbuf\(pxmitpriv, pmgntframe->pxmitbuf\); => rtw_free_xmitframe\(pxmitpriv, pmgntframe\); => return; before dump_mgntframe

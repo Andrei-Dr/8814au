@@ -245,16 +245,21 @@ int rtw_get_rson_struct(WLAN_BSSID_EX *bssid, struct  rtw_rson_struct *rson_data
 	return -EBADMSG;
 }
 
-u32 rtw_rson_append_ie(_adapter *padapter, unsigned char *pframe, u32 *len)
+/*
+ * The repeater SON element, written at *pframe: *pframe moves past it and
+ * *len grows by it, together, so the next element goes behind it and the
+ * frame's length counts only bytes written. Its body length.
+ */
+u32 rtw_rson_append_ie(_adapter *padapter, unsigned char **pframe, u32 *len)
 {
 	u8 *ptr, *ori, ie_len = 0;
 	struct dvobj_priv *pdvobj = adapter_to_dvobj(padapter);
 	struct mlme_priv *pmlmepriv = &(padapter->mlmepriv);
 /*	static int iii = 0;*/
 
-	if ((!pdvobj) || (!pframe))
+	if ((!pdvobj) || (!pframe) || (!*pframe))
 		return 0;
-	ptr = ori = pframe;
+	ptr = ori = *pframe;
 	*ptr++ = _VENDOR_SPECIFIC_IE_;
 	*ptr++ = ie_len = sizeof(RTW_RSON_OUI)+sizeof(pdvobj->rson_data);
 	_rtw_memcpy(ptr, RTW_RSON_OUI, sizeof(RTW_RSON_OUI));
@@ -266,7 +271,7 @@ u32 rtw_rson_append_ie(_adapter *padapter, unsigned char *pframe, u32 *len)
 	*ptr++ = pdvobj->rson_data.connectible;
 	*ptr++ = pdvobj->rson_data.loading;
 	_rtw_memcpy(ptr, pdvobj->rson_data.res, sizeof(pdvobj->rson_data.res));
-	pframe = ptr;
+	*pframe = ori + ie_len + 2;
 /*
 	iii = iii % 20;
 	if (iii++ == 0)

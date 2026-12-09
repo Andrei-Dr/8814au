@@ -73,6 +73,9 @@ sint	_rtw_init_mlme_priv(_adapter *padapter)
 	set_scanned_network_val(pmlmepriv, 0);
 
 	_rtw_memset(&pmlmepriv->assoc_ssid, 0, sizeof(NDIS_802_11_SSID));
+#ifdef CONFIG_APPEND_VENDOR_IE_ENABLE
+	_rtw_spinlock_init(&pmlmepriv->vendor_ie_lock);
+#endif
 
 	if (padapter->registrypriv.max_bss_cnt != 0)
 		pmlmepriv->max_bss_cnt = padapter->registrypriv.max_bss_cnt;
@@ -307,6 +310,9 @@ void _rtw_free_mlme_priv(struct mlme_priv *pmlmepriv)
 
 	if (pmlmepriv) {
 		rtw_mfree_mlme_priv_lock(pmlmepriv);
+#ifdef CONFIG_APPEND_VENDOR_IE_ENABLE
+		_rtw_spinlock_free(&pmlmepriv->vendor_ie_lock);
+#endif
 
 		if (pmlmepriv->free_bss_buf)
 			rtw_vmfree(pmlmepriv->free_bss_buf, pmlmepriv->max_bss_cnt * sizeof(struct wlan_network));
@@ -314,6 +320,77 @@ void _rtw_free_mlme_priv(struct mlme_priv *pmlmepriv)
 exit:
 	return;
 }
+
+#ifdef CONFIG_APPEND_VENDOR_IE_ENABLE
+/*
+ * The vendor IE slots (vendor_ie_set, rtw_vendor_ie_set_api()) are written
+ * in process context while beacons, probe and association frames are built
+ * from them in whatever context sends those. A slot is its bytes, their
+ * length and its mask: all three are written and read together, here only,
+ * under vendor_ie_lock. That is an irqsave lock, since a frame may be built
+ * with interrupts off; nothing is allocated or locked under it. A writer
+ * checks and decodes its element first and publishes it whole; a reader
+ * copies what it needs, reading each length once, and works on the copy.
+ */
+
+/* Publish slot num: ie_len bytes at ie, for the frames mask names. A mask of 0 clears the slot. */
+void rtw_vendor_ie_publish(struct mlme_priv *mlme, u32 num, const u8 *ie, u32 ie_len, u32 mask)
+{
+	_irqL irqL;
+
+	_enter_critical(&mlme->vendor_ie_lock, &irqL);
+	if (mask) {
+		_rtw_memcpy(mlme->vendor_ie[num], ie, ie_len);
+		mlme->vendor_ielen[num] = ie_len;
+	} else {
+		_rtw_memset(mlme->vendor_ie[num], 0, sizeof(mlme->vendor_ie[num]));
+		mlme->vendor_ielen[num] = 0;
+	}
+	mlme->vendor_ie_mask[num] = mask;
+	_exit_critical(&mlme->vendor_ie_lock, &irqL);
+}
+
+/* Slot num copied to ie (WLAN_MAX_VENDOR_IE_LEN bytes), its mask to *mask: its length. */
+u32 rtw_vendor_ie_copy(struct mlme_priv *mlme, u32 num, u8 *ie, u32 *mask)
+{
+	_irqL irqL;
+	u32 len;
+
+	_enter_critical(&mlme->vendor_ie_lock, &irqL);
+	len = mlme->vendor_ielen[num];
+	_rtw_memcpy(ie, mlme->vendor_ie[num], len);
+	*mask = mlme->vendor_ie_mask[num];
+	_exit_critical(&mlme->vendor_ie_lock, &irqL);
+
+	return len;
+}
+
+/*
+ * Every slot whose mask has frame_bit and that fits whole between *pframe and
+ * end, appended at *pframe, which moves past them: their length. A slot that
+ * does not fit is left out, never cut, and the slots after it still go in if
+ * they fit; nothing is written at or past end.
+ */
+u32 rtw_vendor_ie_append(struct mlme_priv *mlme, u8 **pframe, const u8 *end, u32 frame_bit)
+{
+	_irqL irqL;
+	u32 num, len, total = 0;
+	u32 room = *pframe < end ? end - *pframe : 0;
+
+	_enter_critical(&mlme->vendor_ie_lock, &irqL);
+	for (num = 0; num < WLAN_MAX_VENDOR_IE_NUM; num++) {
+		len = mlme->vendor_ielen[num];
+		if (len && (mlme->vendor_ie_mask[num] & frame_bit) && len <= room - total) {
+			_rtw_memcpy(*pframe, mlme->vendor_ie[num], len);
+			*pframe += len;
+			total += len;
+		}
+	}
+	_exit_critical(&mlme->vendor_ie_lock, &irqL);
+
+	return total;
+}
+#endif /* CONFIG_APPEND_VENDOR_IE_ENABLE */
 
 sint	_rtw_enqueue_network(_queue *queue, struct wlan_network *pnetwork)
 {
