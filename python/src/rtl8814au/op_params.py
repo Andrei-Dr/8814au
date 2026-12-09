@@ -9,6 +9,8 @@ The manifest (api/params.json) says which ones it reads after load (`live`),
 and only a module built from that manifest (its rtw_api equal to this
 SDK's) can be held to it.
 """
+import re
+
 from .discovery import module_name, sys_module
 from .errors import Rtl8814auError
 from .ops import Result, op
@@ -21,6 +23,8 @@ def _text(module, p, value):
     kind = p['type']
     if kind in RANGE:
         lo, hi = RANGE[kind]
+        if isinstance(value, str) and re.fullmatch(r'-?[0-9]+', value):
+            value = int(value)  # decimal text, as the command line gives every value of an untyped param
         if isinstance(value, bool) or not isinstance(value, int):
             raise Rtl8814auError('invalid_argument', '%s is an %s parameter: give an integer, not %r; nothing was '
                                  'written' % (p['name'], kind, value), hint='for example {"name": "%s", "value": %s}'

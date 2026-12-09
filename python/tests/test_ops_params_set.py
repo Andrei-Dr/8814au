@@ -115,7 +115,7 @@ def test_every_refusal_says_what_to_do():
 
 def test_values_are_checked_against_the_type_before_anything_is_written():
     c, t = caller(world())
-    for v in ('250', -1, 2 ** 32, True, 'x'):
+    for v in ('0x10', ' 250', '2.5', -1, 2 ** 32, True, 'x'):
         env = c.call('params.set', {'name': LIVE, 'value': v})
         assert env['error']['code'] == 'invalid_argument', v
     assert t.sent == []
