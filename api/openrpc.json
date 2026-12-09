@@ -348,7 +348,7 @@
       ],
       "result": {"name": "interface", "schema": {"$ref": "#/components/schemas/IfaceType"}},
       "errors": [{"code": 1, "message": "not_found"}, {"code": 2, "message": "not_our_driver"}, {"code": 3, "message": "permission"}, {"code": 4, "message": "unsupported"}, {"code": 5, "message": "invalid_argument"}, {"code": 6, "message": "busy"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 9, "message": "drift"}, {"code": 10, "message": "kernel"}],
-      "x-transport": [{"kind": "nl80211", "cmd": "NL80211_CMD_NEW_INTERFACE", "attrs": ["NL80211_ATTR_WIPHY", "NL80211_ATTR_IFNAME", "NL80211_ATTR_IFTYPE", "NL80211_ATTR_MNTR_FLAGS"]}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_WIPHY", "attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"]}, {"kind": "sysfs", "paths": ["/sys/class/ieee80211/*/device/driver/module"]}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_INTERFACE", "attrs": ["NL80211_ATTR_IFINDEX"]}],
+      "x-transport": [{"kind": "nl80211", "cmd": "NL80211_CMD_NEW_INTERFACE", "attrs": ["NL80211_ATTR_WIPHY", "NL80211_ATTR_IFNAME", "NL80211_ATTR_IFTYPE", "NL80211_ATTR_MNTR_FLAGS"]}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_WIPHY", "attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"]}, {"kind": "sysfs", "paths": ["/sys/class/ieee80211/*/device/driver/module"]}, {"kind": "nl80211", "cmd": "NL80211_CMD_GET_INTERFACE", "attrs": ["NL80211_ATTR_IFINDEX"]}, {"kind": "ethtool"}],
       "x-privilege": "CAP_NET_ADMIN",
       "x-safety": "reversible",
       "x-idempotent": true,

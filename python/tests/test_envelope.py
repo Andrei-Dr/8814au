@@ -125,6 +125,8 @@ def test_every_call_an_op_makes_is_one_its_x_transport_declares():
         ('iface.set_monitor_flags', {'ifname': 'wlan0', 'flags': []}, F.world()),
         ('iface.set_channel', {'ifname': 'wlan0', 'freq': 5180, 'width': 80}, F.world()),
         ('iface.add_monitor', {'adapter': 'phy0', 'name': 'mon0'}, F.world()),
+        # the branch where the vif exists already (its answer reads the gauges over ethtool)
+        ('iface.add_monitor', {'adapter': 'phy0', 'name': 'mon0'}, F.world(with_vif=True)),
         ('iface.del', {'ifname': 'mon0'}, F.world(with_vif=True))]
     assert set(op for op, _, _ in runs) == set(ops.REGISTRY.ops)
     for op, args, w in runs:
