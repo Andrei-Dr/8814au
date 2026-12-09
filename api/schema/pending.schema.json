@@ -25,7 +25,9 @@
               {"type": "object", "required": ["cmd"], "additionalProperties": false,
                "properties": {"cmd": {"type": "string", "pattern": "^NL80211_CMD_[A-Z0-9_]+$"}}},
               {"type": "object", "required": ["iftype"], "additionalProperties": false,
-               "properties": {"iftype": {"type": "string", "pattern": "^[a-z_0-9]+$"}}}
+               "properties": {"iftype": {"type": "string", "pattern": "^[a-z_0-9]+$"}}},
+              {"type": "object", "required": ["op"], "additionalProperties": false,
+               "properties": {"op": {"type": "string", "pattern": "^[a-z]+\\.[a-z_]+$"}}}
             ]
           },
           "until": {"type": "string"}

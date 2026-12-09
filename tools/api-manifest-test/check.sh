@@ -15,6 +15,9 @@
 #       facts and the vendored uAPI names have; requirements the driver does
 #       not have yet are listed in api/pending.json and printed; a stale entry
 #       fails (tools/api-manifest/closure.py)
+#   C4  the SDK's @op functions are exactly the catalog's methods, each with the
+#       catalog's parameters and required-ness; a method not implemented yet is
+#       listed in api/pending.json (tools/api-manifest/opset.py)
 #   C9  the SDK's core imports the standard library and pyroute2 only, pyroute2
 #       from its three socket modules, and no adapter under ext/ is an @op
 #       (tools/api-manifest/imports.py, policy tools/api-manifest/imports.json)
@@ -53,6 +56,7 @@ rule C1 $GEN --check
 rule C1-count count
 rule C2 $PYTHON -B -I $here/../api-manifest/schema.py $ROOT
 rule C3 $PYTHON -B -I $here/../api-manifest/closure.py $ROOT
+rule C4 $PYTHON -B -I $here/../api-manifest/opset.py $ROOT
 rule C9 $PYTHON -B -I $here/../api-manifest/imports.py $ROOT
 [ "$fail" -eq 0 ] || { echo "api-manifest-test: FAILED"; exit 1; }
 echo "api-manifest-test: all rules pass"

@@ -135,6 +135,12 @@ mutant "a precondition is fixed by an op that cannot set the type" api/openrpc.j
 mutant "a cipher the driver offers has no suite selector" api/nl80211.map.json \
 	's/, "WLAN_CIPHER_SUITE_SMS4": "00-14-72:1"//' \
 	'WLAN_CIPHER_SUITE_SMS4 and ciphers has no suite selector'
+mutant "an @op without a catalog method" python/src/rtl8814au/op_local.py \
+	"s/\@op\('manifest.get'\)/\@op('manifest.got')/" \
+	'@op manifest.got is not a method of the catalog'
+mutant "an @op whose parameter differs from the catalog's" python/src/rtl8814au/op_iface.py \
+	's/def iface_info\(ctx, ifname\):/def iface_info(ctx, name):/' \
+	'@op iface.info takes name'
 mutant "the core imports a third-party module" python/src/rtl8814au/ops.py \
 	's/^import time$/import time\nimport requests/m' \
 	'ops.py:16: imports requests'

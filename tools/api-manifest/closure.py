@@ -113,6 +113,8 @@ def check(cat, mp, facts, names, pending, lock):
     pend = {}
     for p in pending.get('pending', []):
         (k, v), = [(k, v) for k, v in p['requires'].items()]
+        if k == 'op':
+            continue  # rule C4's (an op the SDK does not implement yet)
         pend[(k, v)] = False
     attrs = set(mp.get('sets', {}).get('nl80211_attrs', {}))
     cmds = _names(names, 'nl80211_commands')
