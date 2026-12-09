@@ -31,3 +31,14 @@ in core/rtw_recv.c recvframe_defrag
 never memcpy\(
 call max_len = rtw_rx_defrag_max_len\(pfhdr->attrib\.hdrlen, pfhdr->attrib\.iv_len\); before rtw_rx_defrag_append\(
 guard if \(!rtw_rx_defrag_append\(pfhdr->rx_tail, \(u32\)\(pfhdr->rx_end - pfhdr->rx_tail\), pfhdr->len, max_len, pnfhdr->rx_data, pnfhdr->len\)\) => goto drop; before recvframe_put\(prframe, pnfhdr->len\);
+
+# The association request echoes the joined AP's HT capabilities element
+# through the driver's own 26-byte copy (pmlmeinfo->HT_caps): the AP's
+# length byte bounds neither the copy nor what is sent from it.
+rule an association request takes and sends no more of the AP's HT capabilities element than the driver's copy holds
+in core/rtw_mlme_ext.c _issue_assocreq
+need ^u8 ht_len = pIE->Length < sizeof\(struct HT_caps_element\) \? pIE->Length : sizeof\(struct HT_caps_element\);$
+need ^_rtw_memcpy\(&\(pmlmeinfo->HT_caps\), pIE->data, ht_len\);$
+need ^pframe = rtw_set_ie\(pframe, EID_HTCapability, ht_len, \(u8 \*\)\(&\(pmlmeinfo->HT_caps\)\), &\(pattrib->pktlen\)\);$
+never EID_HTCapability, pIE->Length
+never _rtw_memcpy\(&\(pmlmeinfo->HT_caps\), pIE->data, sizeof

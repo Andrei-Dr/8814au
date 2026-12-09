@@ -9640,11 +9640,15 @@ void _issue_assocreq(_adapter *padapter, u8 is_reassoc)
 		case EID_HTCapability:
 			if (padapter->mlmepriv.htpriv.ht_option == _TRUE) {
 				if (!(is_ap_in_tkip(padapter))) {
-					_rtw_memcpy(&(pmlmeinfo->HT_caps), pIE->data, sizeof(struct HT_caps_element));
+					/* the AP's element as far as the driver's goes: never past either */
+					u8 ht_len = pIE->Length < sizeof(struct HT_caps_element) ? pIE->Length : sizeof(struct HT_caps_element);
+
+					_rtw_memset(&(pmlmeinfo->HT_caps), 0, sizeof(struct HT_caps_element));
+					_rtw_memcpy(&(pmlmeinfo->HT_caps), pIE->data, ht_len);
 
 					pmlmeinfo->HT_caps.u.HT_cap_element.HT_caps_info = cpu_to_le16(pmlmeinfo->HT_caps.u.HT_cap_element.HT_caps_info);
 
-					pframe = rtw_set_ie(pframe, EID_HTCapability, pIE->Length , (u8 *)(&(pmlmeinfo->HT_caps)), &(pattrib->pktlen));
+					pframe = rtw_set_ie(pframe, EID_HTCapability, ht_len, (u8 *)(&(pmlmeinfo->HT_caps)), &(pattrib->pktlen));
 				}
 			}
 			break;
