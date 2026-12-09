@@ -47,18 +47,24 @@ static inline int rtw_pmf_bip_verifiable(int bip_key)
 /*
  * Whether a group-addressed robust frame the driver sends is protected
  * (rtw_mgmt_xmitframe_coalesce()): from the BIP key on, as a receiver
- * verifies it; an Action frame of a group privacy category goes by the group
- * key instead. Every other one goes as given.
+ * verifies it. Every other one goes as given.
  *
- * group_privacy: an Action frame of a group privacy category
- * (CATEGORY_IS_GROUP_PRIVACY()). bip_key: a BIP key (IGTK) is installed.
+ * The Action categories with group addressed privacy (IEEE Std 802.11-2020
+ * 9.4.1.11, Table 9-51: Mesh and Multihop, CATEGORY_IS_GROUP_PRIVACY()) are
+ * a mesh's frames, encrypted with its group key, not BIP: a mesh vif
+ * protects them whatever the BIP key. A vif that is not a mesh protects them
+ * as any other robust frame, from the BIP key on (then with its group key,
+ * as before b8c3859e); without one they go as given, as they did.
+ *
+ * group_privacy: an Action frame of such a category. mesh: the vif is a
+ * mesh. bip_key: a BIP key (IGTK) is installed.
  *
  * The sender asks before it allocates or takes the key lock: a frame that
  * goes as given cannot be dropped on either.
  */
-static inline int rtw_pmf_tx_group_protected(int group_privacy, int bip_key)
+static inline int rtw_pmf_tx_group_protected(int group_privacy, int mesh, int bip_key)
 {
-	return group_privacy || bip_key;
+	return (group_privacy && mesh) || bip_key;
 }
 
 /*

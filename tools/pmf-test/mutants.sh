@@ -21,12 +21,12 @@ trap 'exit 130' HUP INT TERM
 fail=0 total=0
 
 scratch() {
-	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtw_pmf.h "$core"/rtw_recv.c "$core"/rtw_mlme_ext.c "$core"/rtw_mlme.c "$core"/rtw_sta_mgt.c "$core"/rtw_xmit.c "$osdep"/ioctl_cfg80211.c "$hal"/hal_intf.c "$tmp"/ || exit 2
+	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtw_pmf.h "$inc"/ieee80211.h "$core"/rtw_recv.c "$core"/rtw_mlme_ext.c "$core"/rtw_mlme.c "$core"/rtw_sta_mgt.c "$core"/rtw_xmit.c "$osdep"/ioctl_cfg80211.c "$hal"/hal_intf.c "$tmp"/ || exit 2
 }
 # a removed rule may leave a variable unused: warnings are not the point here
 passes() {
 	make -s OUT="$tmp/t" INC="$tmp" CORE="$tmp" WARN=-w "$tmp/t" >"$tmp/build.log" 2>&1 || return 2
-	make -s CORE="$tmp" OSDEP="$tmp" HAL="$tmp" wiring ft-sites >"$tmp/run.log" 2>&1 || return 1
+	make -s INC="$tmp" CORE="$tmp" OSDEP="$tmp" HAL="$tmp" wiring ft-sites >"$tmp/run.log" 2>&1 || return 1
 	"$tmp/t" >>"$tmp/run.log" 2>&1 || return 1
 	return 0
 }
@@ -306,17 +306,29 @@ mutant "tx: a unicast robust frame protected for a peer that does not protect" r
 mutant "tx: a group-addressed robust frame refused without the BIP key" rtw_xmit.c \
 	's/(\t+)if \(SEC_IS_BIP_KEY_INSTALLED\(&padapter->securitypriv\) != _TRUE\) \{\n\t+res = RTW_MGMT_UNPROTECTED;\n\t+goto xmitframe_coalesce_exit;\n\t+\}\n//'
 mutant "tx group: a robust frame protected without the BIP key" $H \
-	's/return group_privacy \|\| bip_key;/return 1;/'
-mutant "tx group: a group privacy frame goes by the BIP key" $H \
-	's/return group_privacy \|\| bip_key;/return bip_key;/'
+	's/return \(group_privacy && mesh\) \|\| bip_key;/return 1;/'
+mutant "tx group: a group privacy frame goes by the BIP key on a mesh too" $H \
+	's/return \(group_privacy && mesh\) \|\| bip_key;/return bip_key;/'
+mutant "tx group: the group privacy frames of any vif protected without the BIP key" $H \
+	's/return \(group_privacy && mesh\) \|\| bip_key;/return group_privacy || bip_key;/'
+mutant "tx group: every frame of a mesh protected" $H \
+	's/return \(group_privacy && mesh\) \|\| bip_key;/return mesh || bip_key;/'
 mutant "tx group: the BIP key protects nothing" $H \
-	's/return group_privacy \|\| bip_key;/return group_privacy;/'
+	's/return \(group_privacy && mesh\) \|\| bip_key;/return group_privacy \&\& mesh;/'
 mutant "tx: a group-addressed frame without protection allocates and locks first" rtw_xmit.c \
-	's/\tif \(bmcst && !rtw_pmf_tx_group_protected\(\n[^\n]*\n[^\n]*\n\t\treturn RTW_MGMT_UNPROTECTED;\n//'
+	's/\tif \(bmcst && !rtw_pmf_tx_group_protected\(\n[^\n]*\n[^\n]*\n[^\n]*\n\t\treturn RTW_MGMT_UNPROTECTED;\n//'
 mutant "tx: a group privacy frame taken for a BIP one before the allocation" rtw_xmit.c \
 	's/\t\t\tsubtype == WIFI_ACTION && CATEGORY_IS_GROUP_PRIVACY\(category\),\n/\t\t\t0,\n/'
+mutant "tx: every vif taken for a mesh" rtw_xmit.c \
+	's/\t\t\tMLME_IS_MESH\(padapter\),\n/\t\t\t1,\n/'
 mutant "tx: the group-addressed verdict asked after the allocation" rtw_xmit.c \
-	's/(\tif \(bmcst && !rtw_pmf_tx_group_protected\(\n[^\n]*\n[^\n]*\n\t\treturn RTW_MGMT_UNPROTECTED;\n)(\n\tori_len = [^\n]*\n\ttmp_buf = BIP_AAD = rtw_zmalloc\(ori_len\);\n)/$2$1/'
+	's/(\tif \(bmcst && !rtw_pmf_tx_group_protected\(\n[^\n]*\n[^\n]*\n[^\n]*\n\t\treturn RTW_MGMT_UNPROTECTED;\n)(\n\tori_len = [^\n]*\n\ttmp_buf = BIP_AAD = rtw_zmalloc\(ori_len\);\n)/$2$1/'
+mutant "categories: Robust AV Streaming taken for a group privacy one" ieee80211.h \
+	's/\t\(cat == RTW_WLAN_CATEGORY_MESH \|\| cat == RTW_WLAN_CATEGORY_MULTIHOP\)\n/\t(cat == RTW_WLAN_CATEGORY_MESH || cat == RTW_WLAN_CATEGORY_MULTIHOP || cat == 19)\n/'
+mutant "categories: Multihop not a group privacy one" ieee80211.h \
+	's/\t\(cat == RTW_WLAN_CATEGORY_MESH \|\| cat == RTW_WLAN_CATEGORY_MULTIHOP\)\n/\t(cat == RTW_WLAN_CATEGORY_MESH)\n/'
+mutant "categories: Mesh renumbered" ieee80211.h \
+	's/\tRTW_WLAN_CATEGORY_MESH = 13,/\tRTW_WLAN_CATEGORY_MESH = 12,/'
 
 echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"

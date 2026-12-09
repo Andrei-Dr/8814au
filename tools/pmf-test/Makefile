@@ -242,12 +242,19 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c $(CORE)/rtw
 	@awk '/^enum rtw_mgmt_protect rtw_mgmt_xmitframe_coalesce\(/ { p = 1 } \
 	     p && /^\tif \(bmcst && !rtw_pmf_tx_group_protected\($$/ { if (!a) g = 1; next } \
 	     p && g == 1 { g = /^\t\t\tsubtype == WIFI_ACTION && CATEGORY_IS_GROUP_PRIVACY\(category\),$$/ ? 2 : 0; next } \
-	     p && g == 2 { g = /^\t\t\tSEC_IS_BIP_KEY_INSTALLED\(&padapter->securitypriv\) == _TRUE\)\)$$/ ? 3 : 0; next } \
-	     p && g == 3 { if (/^\t\treturn RTW_MGMT_UNPROTECTED;$$/) ok = 1; g = 0 } \
+	     p && g == 2 { g = /^\t\t\tMLME_IS_MESH\(padapter\),$$/ ? 3 : 0; next } \
+	     p && g == 3 { g = /^\t\t\tSEC_IS_BIP_KEY_INSTALLED\(&padapter->securitypriv\) == _TRUE\)\)$$/ ? 4 : 0; next } \
+	     p && g == 4 { if (/^\t\treturn RTW_MGMT_UNPROTECTED;$$/) ok = 1; g = 0 } \
 	     p && /rtw_zmalloc\(|_enter_critical_bh\(&padapter->security_key_mutex/ { a = 1 } \
 	     p && /^}/ { exit } \
 	     END { exit !(ok && a) }' $(CORE)/rtw_xmit.c || \
-		{ echo "wiring: rtw_mgmt_xmitframe_coalesce() allocates or takes the key lock for a group-addressed frame before it knows the frame goes as given (rtw_pmf_tx_group_protected())"; exit 1; }
+		{ echo "wiring: rtw_mgmt_xmitframe_coalesce() allocates or takes the key lock for a group-addressed frame before it knows the frame goes as given, or protects the group privacy frames of a vif that is not a mesh without an IGTK (rtw_pmf_tx_group_protected())"; exit 1; }
+	@awk '/^#define CATEGORY_IS_GROUP_PRIVACY\(cat\) \\$$/ { d++; c = 1; next } \
+	     c == 1 { if (/^\t\(cat == RTW_WLAN_CATEGORY_MESH \|\| cat == RTW_WLAN_CATEGORY_MULTIHOP\)$$/) ok = 1; c = 0 } \
+	     /^\tRTW_WLAN_CATEGORY_MESH = 13,$$/ { m = 1 } \
+	     /^\tRTW_WLAN_CATEGORY_MULTIHOP = 14,$$/ { h = 1 } \
+	     END { exit !(d == 1 && ok && m && h) }' $(INC)/ieee80211.h || \
+		{ echo "wiring: the group privacy categories are not Mesh (13) and Multihop (14), the two IEEE Std 802.11-2020 Table 9-51 gives group addressed privacy (CATEGORY_IS_GROUP_PRIVACY())"; exit 1; }
 	@awk '/^static sint validate_mgmt_protect\(/ { p = 1 } \
 	     p && /^\tif \(!rtw_pmf_rx_checked\(SEC_IS_BIP_KEY_INSTALLED\(sec\) != _FALSE,$$/ { c = 1; next } \
 	     p && c == 1 { c = /^\t\t\tpsta && \(psta->flags & WLAN_STA_MFP\),$$/ ? 2 : 0; next } \

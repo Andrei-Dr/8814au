@@ -3252,6 +3252,7 @@ enum rtw_mgmt_protect rtw_mgmt_xmitframe_coalesce(_adapter *padapter, _pkt *pkt,
 	 */
 	if (bmcst && !rtw_pmf_tx_group_protected(
 			subtype == WIFI_ACTION && CATEGORY_IS_GROUP_PRIVACY(category),
+			MLME_IS_MESH(padapter),
 			SEC_IS_BIP_KEY_INSTALLED(&padapter->securitypriv) == _TRUE))
 		return RTW_MGMT_UNPROTECTED;
 
