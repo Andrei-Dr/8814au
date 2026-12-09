@@ -74,3 +74,34 @@ def test_every_write_op_declares_and_keeps_the_shape_of_previous():
         assert errs == [], (op, env['previous'], errs)
         seen.add(op)
     assert seen == set(m['name'] for m in writes)
+
+
+def test_what_a_write_op_sends_is_what_its_x_transport_declares():
+    import fake as F
+    runs = [('link.set_state', {'ifname': 'wlan0', 'up': False}, F.world()),
+            ('iface.set_type', {'ifname': 'wlan0', 'iftype': 'monitor'}, F.world(iftype='station')),
+            ('iface.set_monitor_flags', {'ifname': 'wlan0', 'flags': []}, F.world()),
+            ('iface.set_channel', {'ifname': 'wlan0', 'freq': 5180, 'width': 80}, F.world()),
+            ('iface.add_monitor', {'adapter': 'phy0', 'name': 'mon0'}, F.world()),
+            ('iface.del', {'ifname': 'mon0'}, F.world(with_vif=True))]
+    for op, args, w in runs:
+        t = F.FakeTransport(w)
+        assert ops.Caller(M, ops.REGISTRY, t).call(op, args, allow=['disruptive'])['ok'] is True, op
+        decl = M.methods[op]['x-transport']
+        assert t.sent, op
+        for s in t.sent:
+            if 'rtnl' in s:
+                assert any(d['kind'] == 'rtnetlink' for d in decl), (op, s)
+                continue
+            d = [x for x in decl if x.get('cmd') == s['cmd']]
+            assert d, (op, s['cmd'], decl)
+            assert set(s['attrs']) <= set(d[0].get('attrs', [])), (op, set(s['attrs']) - set(d[0].get('attrs', [])))
+
+
+def test_the_registry_is_the_catalog_minus_what_is_pending():
+    import json
+    import os
+    from rtl8814au import manifest
+    with open(os.path.join(manifest.api_dir(), 'pending.json'), encoding='utf-8') as f:
+        pending = set(p['requires']['op'] for p in json.load(f)['pending'] if 'op' in p['requires'])
+    assert set(ops.REGISTRY.ops) == set(M.methods) - pending
