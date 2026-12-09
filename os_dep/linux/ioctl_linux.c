@@ -1577,26 +1577,18 @@ static int rtw_wx_set_mode(struct net_device *dev, struct iw_request_info *a,
 		goto exit;
 	}
 
-#ifdef CONFIG_AP_MODE
 	/*
-	 * Leaving AP mode wipes the key table (stop_ap_mode()). The AP is
-	 * stopped as cfg80211 stops it, by stop_ap_hdl() in the command
-	 * thread: there the stations' keys leave the MAC for TX first, what
-	 * it may still encrypt with them leaves while the table holds them,
-	 * and no set-key command can put a key back in between, because the
-	 * same thread runs those. The interface is a station when the
-	 * command has run, and the mode change below goes on from there.
-	 * This handler holds no spinlock, so it can wait.
+	 * Leaving AP or mesh mode wipes the key table (stop_ap_mode()): the
+	 * command thread stops the BSS first, as cfg80211 stops an AP, and
+	 * the mode change below goes on from the station it leaves. Still an
+	 * AP or a mesh point: the command was not queued, or its turn has not
+	 * come. No mode change beside it. This handler holds no spinlock, so
+	 * it can wait.
 	 */
-	if (MLME_IS_AP(padapter) && networkType != Ndis802_11APMode) {
-		rtw_stop_ap_cmd(padapter, RTW_CMDF_WAIT_ACK);
-		/* still an AP: the command was not queued, or its turn has not come. No mode change beside it. */
-		if (MLME_IS_AP(padapter)) {
-			ret = -EBUSY;
-			goto exit;
-		}
+	if (!rtw_leave_ap_mode(padapter, networkType)) {
+		ret = -EBUSY;
+		goto exit;
 	}
-#endif
 
 	was_monitor = MLME_IS_MONITOR(padapter);
 	if (rtw_set_802_11_infrastructure_mode(padapter, networkType, 0) == _FALSE) {
@@ -2517,7 +2509,13 @@ static int rtw_wx_set_essid(struct net_device *dev,
 		goto cancel_ps_deny;
 	}
 
-	if (check_fwstate(pmlmepriv, WIFI_AP_STATE)) {
+	/*
+	 * An AP joins no BSS. Nor does a mesh point from here: the mode
+	 * change below, for the kind of network the SSID was last seen as,
+	 * runs with the scan queue's spinlock held, and it cannot wait there
+	 * for the command thread to stop the mesh (rtw_leave_ap_mode()).
+	 */
+	if (check_fwstate(pmlmepriv, WIFI_AP_STATE | WIFI_MESH_STATE)) {
 		ret = -1;
 		goto cancel_ps_deny;
 	}

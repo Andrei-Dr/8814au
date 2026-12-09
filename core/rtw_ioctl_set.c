@@ -489,6 +489,16 @@ u8 rtw_set_802_11_infrastructure_mode(_adapter *padapter,
 		if (*pold_state == Ndis802_11APMode
 			|| *pold_state == Ndis802_11_mesh
 		) {
+			/*
+			 * Leaving AP or mesh mode stops the BSS here, and the stop
+			 * wipes the key table: that runs in the command thread
+			 * only (stop_ap_hdl()), where the set-key commands write
+			 * the table. A request elsewhere has the stop run there
+			 * first (rtw_leave_ap_mode()).
+			 */
+			if (!(flags & RTW_CMDF_DIRECTLY))
+				return _FALSE;
+
 			/* change to other mode from Ndis802_11APMode/Ndis802_11_mesh */
 			cur_network->join_res = -1;
 			ap2sta_mode = _TRUE;
@@ -584,6 +594,33 @@ u8 rtw_set_802_11_infrastructure_mode(_adapter *padapter,
 	}
 
 	return ret;
+}
+
+/*
+ * A request is about to change the mode to networktype. When that takes an
+ * AP or a mesh point out of its mode, the BSS is stopped first the one way
+ * that holds: the AP stop command, in the command thread (stop_ap_hdl()).
+ * There the stations' keys leave the MAC for TX first, what it may still
+ * encrypt with them leaves while the table holds them, no set-key command
+ * puts a key back in between (the same thread runs those), and the
+ * interface is a station when the command has run.
+ *
+ * Waits for the command: the caller may sleep and holds no spinlock.
+ * Returns _TRUE when the mode change may go on (nothing to stop, or the
+ * stop has run), _FALSE when the command was not queued or its turn has
+ * not come in time: the caller refuses (-EBUSY) instead of changing the
+ * mode beside it.
+ */
+u8 rtw_leave_ap_mode(_adapter *padapter, NDIS_802_11_NETWORK_INFRASTRUCTURE networktype)
+{
+	NDIS_802_11_NETWORK_INFRASTRUCTURE *mode = &padapter->mlmepriv.cur_network.network.InfrastructureMode;
+
+	if ((*mode != Ndis802_11APMode && *mode != Ndis802_11_mesh) || *mode == networktype)
+		return _TRUE;
+
+	rtw_stop_ap_cmd(padapter, RTW_CMDF_WAIT_ACK);
+
+	return *mode != Ndis802_11APMode && *mode != Ndis802_11_mesh;
 }
 
 

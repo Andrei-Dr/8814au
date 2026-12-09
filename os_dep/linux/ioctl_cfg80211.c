@@ -898,6 +898,10 @@ static int rtw_cfg80211_sync_iftype(_adapter *adapter)
 				return _FAIL;
 			}
 
+			/* an AP or a mesh point is stopped by the command thread first: rtw_leave_ap_mode() */
+			if (!rtw_leave_ap_mode(adapter, network_type))
+				return _FAIL;
+
 			rtw_set_802_11_infrastructure_mode(adapter, network_type, 0);
 			rtw_setopmode_cmd(adapter, network_type, RTW_CMDF_WAIT_ACK);
 		} else {
@@ -3307,6 +3311,17 @@ static int cfg80211_rtw_change_iface(struct wiphy *wiphy,
 		break;
 	default:
 		ret = -EOPNOTSUPP;
+		goto exit;
+	}
+
+	/*
+	 * An AP or a mesh point leaves its mode through the command thread
+	 * (rtw_leave_ap_mode()). cfg80211 stops only an AP it knows as
+	 * beaconing, and leaves no mesh first; and its stop may have timed
+	 * out. Still one: no mode change beside the stop.
+	 */
+	if (!rtw_leave_ap_mode(padapter, networkType)) {
+		ret = -EBUSY;
 		goto exit;
 	}
 
@@ -10039,6 +10054,10 @@ static int cfg80211_rtw_leave_mesh(struct wiphy *wiphy, struct net_device *dev)
 	RTW_INFO(FUNC_ADPT_FMT"\n", FUNC_ADPT_ARG(adapter));
 
 	rtw_mesh_deinit_mesh_info(adapter);
+
+	/* the mesh is stopped by the command thread, as an AP is: rtw_leave_ap_mode() */
+	if (!rtw_leave_ap_mode(adapter, Ndis802_11Infrastructure))
+		return -EBUSY;
 
 	rtw_set_802_11_infrastructure_mode(adapter, Ndis802_11Infrastructure, 0);
 	rtw_setopmode_cmd(adapter, Ndis802_11Infrastructure, RTW_CMDF_WAIT_ACK);

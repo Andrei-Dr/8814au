@@ -4259,7 +4259,14 @@ void stop_ap_mode(_adapter *padapter)
 	_rtw_memset(padapter->securitypriv.dot11DefKeylen, 0, sizeof(padapter->securitypriv.dot11DefKeylen));
 	smp_wmb();
 	{
+		/*
+		 * group_key_in_hw says what the key table holds: the table wipe
+		 * below (rtw_ap_bcmc_sta_flush()) reads it to make the
+		 * group-addressed frames the MAC was to encrypt stale, and
+		 * clears it itself (rtw_sec_hw_keys_all_gone()).
+		 */
 		struct rtw_zero_keep keep[] = {
+			RTW_SEC_KEEP(group_key_in_hw),
 			RTW_SEC_KEEP_ALWAYS
 		};
 
