@@ -8493,6 +8493,8 @@ _issue_bcn:
 		RTW_ERR("beacon frame too large ,len(%d,%d)\n",
 			(pattrib->pktlen + TXDESC_SIZE), MAX_BEACON_LEN);
 		rtw_warn_on(1);
+		rtw_free_xmitbuf(pxmitpriv, pmgntframe->pxmitbuf);
+		rtw_free_xmitframe(pxmitpriv, pmgntframe);
 		return;
 	}
 
