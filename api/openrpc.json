@@ -843,7 +843,7 @@
       "RegPlan": {"type": "object", "additionalProperties": false, "required": ["chplan", "country"],
                   "properties": {"chplan": {"type": "integer", "description": "the driver's channel plan id in force"},
                                  "country": {"type": ["string", "null"],
-                                             "description": "the country the plan was chosen by (a user's hint or the load-time country), null when it was chosen by plan id"}}},
+                                             "description": "the country the plan was chosen by (a user's hint or the load-time country), null when it was chosen by plan id; unknown:<N> (N the raw row value) when the row spells no two-letter code"}}},
       "Regulatory": {"type": "object", "additionalProperties": false, "required": ["global", "adapters"],
                      "properties": {"global": {"$ref": "#/components/schemas/RegDomain"},
                                     "adapters": {"type": "array", "items": {"$ref": "#/components/schemas/RegAdapter"}}}},

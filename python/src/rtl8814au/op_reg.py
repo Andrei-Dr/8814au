@@ -110,8 +110,28 @@ def _plan_of(ctx, ifname):
     rows = dict(zip(names, values))
     if not all(r in rows for r in PLAN_ROWS):
         return None
-    c = rows[PLAN_ROWS[1]]
-    return {'chplan': rows[PLAN_ROWS[0]], 'country': chr(c >> 8) + chr(c & 0xff) if c else None}
+    return {'chplan': rows[PLAN_ROWS[0]], 'country': _country(rows[PLAN_ROWS[1]])}
+
+
+def _country(c):
+    """The country row C (first letter * 256 + second, 0 for a plan chosen by id) as its two letters, None for 0;
+    a value that spells no two ASCII uppercase letters is 'unknown:<C>' (the raw value, never a guess)."""
+    if not c:
+        return None
+    hi, lo = c >> 8, c & 0xff
+    if 0x41 <= hi <= 0x5a and 0x41 <= lo <= 0x5a:
+        return chr(hi) + chr(lo)
+    return 'unknown:%d' % c
+
+
+def _unknown_country(ctx, phy, plan):
+    """One warning per adapter whose country row reads unknown (read() runs before and after a hint)."""
+    if plan is None or not (plan['country'] or '').startswith('unknown:'):
+        return
+    w = ('the %s row of %s reads %s, which spells no two-letter country code: the plan\'s country is reported as '
+         '%s' % (PLAN_ROWS[1], phy, plan['country'][len('unknown:'):], plan['country']))
+    if w not in ctx.warnings:
+        ctx.warnings.append(w)
 
 
 def read(ctx, wiphys, live=None):
@@ -140,6 +160,7 @@ def read(ctx, wiphys, live=None):
             continue
         mine = own.get(idx)
         plan, netdevs[idx] = _plan_rows(ctx, live, idx)
+        _unknown_country(ctx, w.get('NL80211_ATTR_WIPHY_NAME'), plan)
         adapters.append({'wiphy': idx, 'phy': w.get('NL80211_ATTR_WIPHY_NAME'),
                          'regdomain': domain(m, mine, ctx.warnings, w.get('NL80211_ATTR_WIPHY_NAME'))
                          if mine is not None else None,

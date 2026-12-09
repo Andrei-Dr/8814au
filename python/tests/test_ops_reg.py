@@ -336,6 +336,35 @@ def test_reg_get_reports_the_plan_in_force_from_the_rows():
     assert r['adapters'][0]['plan'] == {'chplan': LOAD, 'country': 'JP'}
 
 
+def test_a_country_row_that_is_not_two_uppercase_letters_reads_unknown_with_a_warning():
+    # the row is a number the driver writes; one no country code spells (past chr()'s range, lowercase, a NUL, one
+    # letter) is reported as the raw value, never decoded into a string that looks like a country or an SDK error
+    for code in (0x110041, 0x6465, 0x0041, 0x4100, 0x41ff, 0x7fffffff):
+        w = rows()
+        w['plan']['country'] = code
+        env = caller(w)[0].call('reg.get')
+        r = valid(env)
+        assert r['adapters'][0]['plan'] == {'chplan': LOAD, 'country': 'unknown:%d' % code}, (code, env)
+        warned = [x for x in env['warnings'] if 'reg_country' in x]
+        assert len(warned) == 1 and 'unknown:%d' % code in warned[0] and fake.PHY in warned[0], (code, env)
+    w = rows()
+    w['plan']['country'] = 0x5553
+    env = caller(w)[0].call('reg.get')
+    assert valid(env)['adapters'][0]['plan']['country'] == 'US'
+    assert not [x for x in env['warnings'] if 'reg_country' in x]
+
+
+def test_reg_set_warns_once_for_an_unknown_country_row(monkeypatch):
+    # the rows are read before the hint, in the wait and after: the warning names the row once
+    fast(monkeypatch)
+    w = rows(follow='locked')
+    w['plan']['country'] = 0x110041
+    w['plan']['load'] = (LOAD, 0x110041)
+    env = caller(w)[0].call('reg.set', {'alpha2': 'US'}, allow=PER)
+    valid(env)
+    assert len([x for x in env['warnings'] if 'reg_country' in x and 'unknown:%d' % 0x110041 in x]) == 1, env
+
+
 def test_reg_get_without_the_rows_has_no_plan():
     assert valid(caller()[0].call('reg.get'))['adapters'][0]['plan'] is None
 

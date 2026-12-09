@@ -4680,7 +4680,7 @@ Refused, nothing sent; the error envelope (abridged):
       "type": "integer"
     },
     "country": {
-      "description": "the country the plan was chosen by (a user's hint or the load-time country), null when it was chosen by plan id",
+      "description": "the country the plan was chosen by (a user's hint or the load-time country), null when it was chosen by plan id; unknown:<N> (N the raw row value) when the row spells no two-letter code",
       "type": [
         "string",
         "null"
