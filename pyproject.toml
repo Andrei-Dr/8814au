@@ -13,7 +13,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "rtl8814au"
-version = "1.0.0.dev0"
+# the one place the version is written: python/src/rtl8814au/__init__.py (see [tool.hatch.version])
+dynamic = ["version"]
 description = "Low-level control API for the rtl8814au Wi-Fi driver: nl80211, ethtool, sysfs and monitor calls from Python, one manifest shared with the driver"
 readme = "python/README.md"
 # MIT, except api/vendor/ (names extracted from the kernel's ISC-licensed uapi nl80211.h), which keeps ISC
@@ -35,6 +36,9 @@ Issues = "https://github.com/Andrei-Dr/8814au/issues"
 
 [project.scripts]
 rtl8814au = "rtl8814au.cli:main"
+
+[tool.hatch.version]
+path = "python/src/rtl8814au/__init__.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["python/src/rtl8814au"]

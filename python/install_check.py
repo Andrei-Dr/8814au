@@ -6,8 +6,8 @@
   install_check.py --repo DIR --rev REV --python PY [--only STEP ...]
 
 Steps (each in a fresh venv made by PY with pip, cwd outside any checkout):
-  build     wheel and sdist from a clone of REV: the wheel carries rtl8814au/_api, and as
-            license files python/LICENSE (MIT) and LICENSES/ISC.txt (api/vendor); the sdist carries no driver file; a wheel built from
+  build     wheel and sdist from a clone of REV: the wheel's version is the one __init__.py writes,
+            it carries rtl8814au/_api, and as license files python/LICENSE (MIT) and LICENSES/ISC.txt (api/vendor); the sdist carries no driver file; a wheel built from
             the sdist has the same members as the direct one
   git       pip install "git+file://DIR@REV": imports, the manifest comes from rtl8814au/_api
   editable  pip install -e <clone>: the manifest comes from <clone>/api
@@ -17,6 +17,7 @@ steps passed" at the end, exit 1 on any failure. Standard library only.
 """
 import argparse
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -63,6 +64,15 @@ def probe(vpy, cwd):
     return json.loads(out.strip().splitlines()[-1])
 
 
+def source_version(src):
+    """The version python/src/rtl8814au/__init__.py writes: the one place it is written."""
+    with open(os.path.join(src, 'python', 'src', 'rtl8814au', '__init__.py'), encoding='utf-8') as f:
+        m = re.search(r"^__version__ = '([^']+)'$", f.read(), re.M)
+    if not m:
+        raise Failed('python/src/rtl8814au/__init__.py writes no __version__')
+    return m.group(1)
+
+
 def wheel_members(path):
     with zipfile.ZipFile(path) as z:
         return sorted(z.namelist())
@@ -101,6 +111,9 @@ def step_build(a, work):
         meta = z.read(metaname).decode()
     if 'License-Expression: MIT AND ISC' not in meta:
         raise Failed('METADATA has no "License-Expression: MIT AND ISC"')
+    want = source_version(src)
+    if 'Version: %s\n' % want not in meta:
+        raise Failed('METADATA does not carry the version __init__.py writes (%s)' % want)
     with tarfile.open(os.path.join(dist, sd[0])) as t:
         members = [m.name.split('/', 1)[1] for m in t.getmembers() if '/' in m.name]
     bad = [m for m in members if m.startswith(DRIVER_TOPS) or m in DRIVER_FILES]

@@ -54,7 +54,22 @@ def test_the_pure_wheel_is_built_without_the_c_helper():
 
 
 def test_the_tag_must_equal_the_package_version():
-    assert 'v$version' in jobs(text())['sdist']
+    sdist = jobs(text())['sdist']
+    assert 'v$version' in sdist
+    # the version is read where it is written (python/src/rtl8814au/__init__.py), not from pyproject.toml
+    assert 'python/src/rtl8814au/__init__.py' in sdist and 'pyproject' not in sdist
+
+
+def test_the_version_is_written_once():
+    with open(os.path.join(ROOT, 'pyproject.toml'), encoding='utf-8') as f:
+        py = f.read()
+    project = py.split('\n[project]\n', 1)[1].split('\n[', 1)[0]
+    assert not re.search(r'^version\s*=', project, re.M), 'pyproject.toml writes a version of its own'
+    assert re.search(r'^dynamic\s*=\s*\["version"\]', project, re.M)
+    hv = py.split('\n[tool.hatch.version]\n', 1)[1].split('\n[', 1)[0]
+    assert re.search(r'^path\s*=\s*"python/src/rtl8814au/__init__.py"', hv, re.M)
+    with open(os.path.join(ROOT, 'python', 'src', 'rtl8814au', '__init__.py'), encoding='utf-8') as f:
+        assert len(re.findall(r'^__version__ = ', f.read(), re.M)) == 1
 
 
 def test_release_collects_every_dist_artifact_after_every_build():
