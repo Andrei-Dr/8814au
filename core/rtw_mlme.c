@@ -2340,6 +2340,31 @@ static void rtw_joinbss_bind_sec(_adapter *padapter, struct sta_info *psta)
 	spin_unlock_irqrestore(&psta->sta_xmitpriv.tx_key_lock, flags);
 }
 
+/*
+ * WLAN_STA_MFP of a station's AP entry: whether the association protects its
+ * management frames, as both ends advertise it (rtw_rsn_mfp_negotiated()):
+ * this station by the RSN element it associates with (securitypriv.mfp_opt),
+ * the AP by the one of its beacon or probe response, the elements of bss as
+ * the scan has them. Not an RSN association (dot11AuthAlgrthm_8021X): none.
+ * Set or cleared, never left as an earlier association had it.
+ *
+ * Decided from the station's own element alone, as it was, a profile that
+ * can protect (ieee80211w=1) held an AP without MFPC to the protection
+ * rules: its unprotected deauthentication, disassociation and robust action
+ * frames (Block Ack included) were refused once the pairwise key was in.
+ */
+void rtw_sta_mfp_negotiate(_adapter *padapter, struct sta_info *psta, WLAN_BSSID_EX *bss)
+{
+	struct security_priv *sec = &padapter->securitypriv;
+
+	if (sec->dot11AuthAlgrthm == dot11AuthAlgrthm_8021X && bss->IELength > _BEACON_IE_OFFSET_
+		&& rtw_rsn_mfp_negotiated(sec->mfp_opt, bss->IEs + _BEACON_IE_OFFSET_,
+			rtw_min(bss->IELength, (u32)MAX_IE_SZ) - _BEACON_IE_OFFSET_))
+		psta->flags |= WLAN_STA_MFP;
+	else
+		psta->flags &= ~WLAN_STA_MFP;
+}
+
 static struct sta_info *rtw_joinbss_update_stainfo(_adapter *padapter, struct wlan_network *pnetwork)
 {
 	int i;
@@ -2395,6 +2420,17 @@ static struct sta_info *rtw_joinbss_update_stainfo(_adapter *padapter, struct wl
 		}
 
 		/*
+		 * The association's management frame protection, before any
+		 * frame of it is bound to the entry: what both ends advertise.
+		 * cur_network holds the AP's elements from the scan now
+		 * (rtw_joinbss_update_network()); pnetwork holds the station's
+		 * own, as the join command carried them. Set or cleared on every
+		 * join: an entry kept from an earlier association keeps no flag
+		 * of it.
+		 */
+		rtw_sta_mfp_negotiate(padapter, psta, &padapter->mlmepriv.cur_network.network);
+
+		/*
 		 * security related. Before update_sta_info() marks the entry as
 		 * linked: a frame is bound only to an entry that is
 		 * (update_attrib()), and by then the port of a new 802.1X
@@ -2408,9 +2444,6 @@ static struct sta_info *rtw_joinbss_update_stainfo(_adapter *padapter, struct wl
 #else
 		if (padapter->securitypriv.dot11AuthAlgrthm == dot11AuthAlgrthm_8021X) {
 #endif
-			u8 *ie;
-			sint ie_len;
-			u8 mfp_opt = MFP_NO;
 			unsigned long flags;
 
 			padapter->securitypriv.binstallGrpkey = _FALSE;
@@ -2422,15 +2455,6 @@ static struct sta_info *rtw_joinbss_update_stainfo(_adapter *padapter, struct wl
 			/* the port closed with the key zeroed, under the locks a frame is bound and its session ends under */
 			rtw_sta_pairwise_key_forget(padapter, psta);
 			_rtw_memset(padapter->securitypriv.grp_rx_key, 0, sizeof(padapter->securitypriv.grp_rx_key));
-
-			ie = rtw_get_ie(pnetwork->network.IEs + _BEACON_IE_OFFSET_, WLAN_EID_RSN
-				, &ie_len, (pnetwork->network.IELength - _BEACON_IE_OFFSET_));
-			if (ie && ie_len > 0
-				&& rtw_parse_wpa2_ie(ie, ie_len + 2, NULL, NULL, NULL, &mfp_opt) == _SUCCESS
-			) {
-				if (padapter->securitypriv.mfp_opt >= MFP_OPTIONAL && mfp_opt >= MFP_OPTIONAL)
-					psta->flags |= WLAN_STA_MFP;
-			}
 
 			/*
 			 * The cipher under tx_key_lock, the lock a frame's cipher and

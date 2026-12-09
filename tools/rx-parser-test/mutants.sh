@@ -23,7 +23,7 @@ fail=0 total=0
 # The scratch copy: every header the tests include and every source file the
 # build or the source checks ("make wiring") read.
 scratch() {
-	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtl8814a_rxparse.h "$inc"/rtw_rx_frame.h "$inc"/rtw_rx_radiotap.h "$inc"/rtw_rx_pn.h "$inc"/rtw_tx_key.h "$inc"/rtw_rx_msdu.h "$inc"/rtw_rx_ie.h "$inc"/rtl8814a_recv.h "$inc"/rtw_rx_agg.h "$inc"/rtw_pppoe_tag.h "$inc"/rtw_br_frame.h "$inc"/wlan_bssdef.h "$inc"/rtw_security.h "$inc"/wifi.h "$inc"/ieee80211.h "$inc"/basic_types.h "$inc"/rtw_ht.h "$inc"/rtw_vht.h "$inc"/rtw_rf.h "$inc"/osdep_service.h "$core"/rtw_security.c "$core"/rtw_ieee80211.c "$core"/rtw_recv.c "$core"/rtw_br_ext.c "$core"/rtw_mlme_ext.c "$core"/rtw_xmit.c "$core"/rtw_sta_mgt.c "$core"/rtw_debug.c "$core"/rtw_mlme.c "$core"/rtw_cmd.c "$core"/rtw_ioctl_set.c "$core"/rtw_tdls.c "$core"/rtw_ap.c "$osdep"/ioctl_cfg80211.c "$osdep"/ioctl_linux.c "$osdep"/mlme_linux.c "$osdep"/usb_ops_linux.c test_txkey.c "$tmp"/ || exit 2
+	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtl8814a_rxparse.h "$inc"/rtw_rx_frame.h "$inc"/rtw_rx_radiotap.h "$inc"/rtw_rx_pn.h "$inc"/rtw_tx_key.h "$inc"/rtw_rx_msdu.h "$inc"/rtw_rx_ie.h "$inc"/rtl8814a_recv.h "$inc"/rtw_rx_agg.h "$inc"/rtw_pppoe_tag.h "$inc"/rtw_br_frame.h "$inc"/rtw_pmf.h "$inc"/wlan_bssdef.h "$inc"/rtw_security.h "$inc"/wifi.h "$inc"/ieee80211.h "$inc"/basic_types.h "$inc"/rtw_ht.h "$inc"/rtw_vht.h "$inc"/rtw_rf.h "$inc"/osdep_service.h "$core"/rtw_security.c "$core"/rtw_ieee80211.c "$core"/rtw_recv.c "$core"/rtw_br_ext.c "$core"/rtw_mlme_ext.c "$core"/rtw_xmit.c "$core"/rtw_sta_mgt.c "$core"/rtw_debug.c "$core"/rtw_mlme.c "$core"/rtw_cmd.c "$core"/rtw_ioctl_set.c "$core"/rtw_tdls.c "$core"/rtw_ap.c "$osdep"/ioctl_cfg80211.c "$osdep"/ioctl_linux.c "$osdep"/mlme_linux.c "$osdep"/usb_ops_linux.c test_txkey.c "$tmp"/ || exit 2
 	mkdir "$tmp"/cmn_info && cp "$inc"/cmn_info/rtw_sta_info.h "$tmp"/cmn_info/ || exit 2
 	cp "$osdep"/recv_linux.c "$tmp"/ || exit 2
 }
@@ -829,6 +829,14 @@ mutant "WPA parser: AKM suite read from a rest shorter than it" $G \
 	's/\t\tif \(left >= 6\) \{/\t\tif (left >= 2) {/'
 mutant "RSN parser: element read at a length no element has" $G \
 	's/if \(ie_len < 4 \|\| ie_len > 2 \+ 255\)/if (0)/'
+mutant "MFP negotiation: the station's own capability not asked" $G \
+	's/if \(own_mfp_opt < MFP_OPTIONAL \|\| !ies/if (!ies/'
+mutant "MFP negotiation: MFPR alone taken for the station's capability" $G \
+	's/if \(own_mfp_opt < MFP_OPTIONAL \|\|/if (own_mfp_opt < MFP_INVALID ||/'
+mutant "MFP negotiation: the AP's capability not asked" $G \
+	's/\treturn ap_mfp_opt >= MFP_OPTIONAL;/\treturn _TRUE;/'
+mutant "MFP negotiation: MFPR alone taken for the AP's capability" $G \
+	's/\treturn ap_mfp_opt >= MFP_OPTIONAL;/\treturn ap_mfp_opt != MFP_NO;/'
 mutant "RSN parser: length byte not compared with the length" $G \
 	's/\*ie != WLAN_EID_RSN \|\| \*\(ie \+ 1\) != ie_len - 2/*ie != WLAN_EID_RSN/'
 mutant "RSN parser: group suite taken from an element that ends before it" $G \

@@ -15,6 +15,7 @@ unsigned long t_getter_warnings;
 #pragma GCC diagnostic ignored "-Wunused-function"
 #include "getters_extract.h"
 #pragma GCC diagnostic pop
+#include "rtw_pmf.h"
 
 static const u8 wpa_body[] = { 0x00, 0x50, 0xf2, 0x01, 0x01, 0x00 };	/* OUI, type, version 1 */
 static const u8 p2p_oui[] = { 0x50, 0x6f, 0x9a, 0x09 };
@@ -674,6 +675,109 @@ static void test_parse_rsn(void)
 }
 
 /*
+ * rtw_rsn_mfp_negotiated(): an association protects its management frames
+ * when both ends advertise MFPC, this station in the RSN element it
+ * associates with (own) and the AP in the one of its beacon or probe
+ * response. The AP's elements are built here: an SSID element, an RSN
+ * element with the given capabilities (its first len bytes; 0: none) and a
+ * supported rates element.
+ */
+static u32 t_ap_ies(u8 *buf, u16 cap, int len)
+{
+	u8 rsn[] = {
+		0x30, 0, 0x01, 0x00,				/* header, version */
+		0x00, 0x0f, 0xac, 0x04,				/* group: CCMP */
+		0x01, 0x00, 0x00, 0x0f, 0xac, 0x04,		/* 1 pairwise: CCMP */
+		0x01, 0x00, 0x00, 0x0f, 0xac, 0x02,		/* 1 AKM: PSK */
+		(u8)cap, (u8)(cap >> 8),			/* capabilities */
+	};
+	static const u8 rates[] = { 0x82, 0x84, 0x8b, 0x96 };
+	u32 pos;
+
+	pos = put_ie(buf, 0, 0, (const u8 *)"ap", 2);
+	if (len) {
+		rsn[1] = (u8)(len - 2);
+		memcpy(buf + pos, rsn, len);
+		pos += len;
+	}
+	return put_ie(buf, pos, 1, rates, sizeof(rates));
+}
+
+static void test_rsn_mfp_negotiated(void)
+{
+	static const u8 own[] = { MFP_NO, MFP_INVALID, MFP_OPTIONAL, MFP_REQUIRED };
+	/* capabilities of the AP: MFPR is bit 6, MFPC bit 7 */
+	static const u16 caps[] = { 0x0000, 0x0040, 0x0080, 0x00c0, 0x0c80, 0x000c };
+	u8 buf[64];
+	unsigned int i, j;
+	u32 n;
+	u8 *b;
+
+	for (i = 0; i < sizeof(own); i++) {
+		for (j = 0; j < sizeof(caps) / sizeof(caps[0]); j++) {
+			int want = own[i] >= MFP_OPTIONAL && (caps[j] & 0x0080);
+
+			n = t_ap_ies(buf, caps[j], 22);
+			b = t_exact(buf, n);
+			CHECK(rtw_rsn_mfp_negotiated(own[i], b, n) == want,
+			      "station %u, AP capabilities %04x: protection %d", own[i], caps[j], want);
+			t_exact_free(b, n);
+		}
+	}
+
+	/*
+	 * The link of C3-2: a profile that can protect (ieee80211w=1, MFPC in
+	 * the station's own element) with an AP that cannot. Nothing is
+	 * negotiated: the AP's unprotected deauthentication and its Block Ack
+	 * action frames are taken, its pairwise key in place or not.
+	 */
+	n = t_ap_ies(buf, 0x0000, 22);
+	b = t_exact(buf, n);
+	{
+		int mfp = rtw_rsn_mfp_negotiated(MFP_OPTIONAL, b, n);
+
+		CHECK(!mfp, "an AP without MFPC and a station that can protect: nothing negotiated");
+		/* validate_mgmt_protect(): held to the rules, and an unprotected robust frame of a protecting peer refused */
+		CHECK(!(rtw_pmf_rx_checked(0, mfp, 1) && mfp),
+		      "an AP without MFPC: its unprotected deauthentication and ADDBA are taken");
+	}
+	t_exact_free(b, n);
+	/* and an AP that requires it: its unprotected deauthentication is refused from the pairwise key on */
+	n = t_ap_ies(buf, 0x00c0, 22);
+	b = t_exact(buf, n);
+	{
+		int mfp = rtw_rsn_mfp_negotiated(MFP_OPTIONAL, b, n);
+
+		CHECK(mfp, "an AP that requires protection and a station that can protect: negotiated");
+		CHECK(rtw_pmf_rx_checked(0, mfp, 1) && mfp,
+		      "an AP that requires protection: its unprotected deauthentication is refused");
+	}
+	t_exact_free(b, n);
+
+	/* an AP without an RSN element, or with one that ends before its capabilities, negotiates nothing */
+	n = t_ap_ies(buf, 0x00c0, 0);
+	b = t_exact(buf, n);
+	CHECK(!rtw_rsn_mfp_negotiated(MFP_REQUIRED, b, n), "an AP without an RSN element");
+	t_exact_free(b, n);
+	n = t_ap_ies(buf, 0x00c0, 20);
+	b = t_exact(buf, n);
+	CHECK(!rtw_rsn_mfp_negotiated(MFP_REQUIRED, b, n), "an AP whose RSN element ends before its capabilities");
+	t_exact_free(b, n);
+	/* one that does not parse: a pairwise count of 2 with one suite */
+	n = t_ap_ies(buf, 0x00c0, 22);
+	buf[4 + 8] = 2;
+	b = t_exact(buf, n);
+	CHECK(!rtw_rsn_mfp_negotiated(MFP_REQUIRED, b, n), "an AP whose RSN element does not parse");
+	t_exact_free(b, n);
+	/* the elements end inside the RSN element: nothing behind them is read */
+	n = t_ap_ies(buf, 0x00c0, 22);
+	b = t_exact(buf, 4 + 21);
+	CHECK(!rtw_rsn_mfp_negotiated(MFP_REQUIRED, b, 4 + 21), "elements that end inside the RSN element");
+	t_exact_free(b, 4 + 21);
+	CHECK(!rtw_rsn_mfp_negotiated(MFP_REQUIRED, buf, 0), "no elements");
+}
+
+/*
  * rtw_rsne_set_pmkid(). The elements are built here: version, group suite,
  * one pairwise suite, akms AKM suites and the capabilities; behind them a
  * PMKID count (cnt < 0: the element ends without one) with the PMKIDs named
@@ -869,5 +973,6 @@ void test_getters(void)
 	test_action_parse();
 	test_parse_wpa();
 	test_parse_rsn();
+	test_rsn_mfp_negotiated();
 	test_rsne_set_pmkid();
 }

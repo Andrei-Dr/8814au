@@ -282,6 +282,15 @@ mutant "ft mfp: the flag not cleared by the response" $M \
 mutant "ft mfp: settled after the association is marked done" $M \
 	's/(\n#ifdef CONFIG_RTW_80211R\n\t\/\*\n\t \* A fast transition.s link: the response settles.*?\n#endif\n)(.*?\tpmlmeinfo->state \|= WIFI_FW_ASSOC_SUCCESS;\n)/\n$2$1/s'
 
+mutant "join: the AP taken for a protecting peer by the station's own element" rtw_mlme.c \
+	's/rtw_sta_mfp_negotiate\(padapter, psta, &padapter->mlmepriv\.cur_network\.network\);/rtw_sta_mfp_negotiate(padapter, psta, \&pnetwork->network);/'
+mutant "join: the protection of the association not decided" rtw_mlme.c \
+	's/\t\trtw_sta_mfp_negotiate\(padapter, psta, &padapter->mlmepriv\.cur_network\.network\);\n//'
+mutant "join: the flag of an earlier association kept" rtw_mlme.c \
+	's/\telse\n\t\tpsta->flags &= ~WLAN_STA_MFP;\n//'
+mutant "join: a join that is not an RSN association negotiates protection" rtw_mlme.c \
+	's/if \(sec->dot11AuthAlgrthm == dot11AuthAlgrthm_8021X && bss->IELength/if (bss->IELength/'
+
 echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"
 [ "$fail" -eq 0 ]
