@@ -1065,8 +1065,8 @@ static int wpa_set_encryption(struct net_device *dev, struct ieee_param *param, 
 					 */
 					if (rtw_rx_key_install_sta(padapter, psta, sta_session, sta_open, RTW_GET_LE64(param->u.crypt.seq)))
 						sta_cmd = rtw_setstakey_cmd_session(padapter, psta, sta_session, sta_open);
-					/* a removal whose command was not made left the key in the CAM: the caller is not told it is gone */
-					if (!sta_open && sta_cmd != _SUCCESS)
+					/* a removal whose command was not made, for an association that stands, left the key in the CAM */
+					if (!sta_open && !rtw_sta_key_removed(pstapriv, psta, sta_session, sta_cmd == _SUCCESS))
 						ret = -EAGAIN;
 
 				} else { /* group key */
@@ -7332,6 +7332,10 @@ static int rtw_set_encryption(struct net_device *dev, struct ieee_param *param, 
 	if (psecuritypriv->dot11AuthAlgrthm == dot11AuthAlgrthm_8021X && psta) { /* psk/802_1x */
 		if (check_fwstate(pmlmepriv, WIFI_AP_STATE)) {
 			if (param->u.crypt.set_tx == 1) {
+				/* "none" takes the station's pairwise key away, and is answered by whether it went */
+				bool keyed = strcmp(param->u.crypt.alg, "none") != 0;
+				u8 sta_cmd = _SUCCESS;
+
 				/* a cipher the slot does not take changes nothing: no wait, the key stays */
 				if (!rtw_key_alg_pairwise(param->u.crypt.alg)) {
 					RTW_WARN(FUNC_ADPT_FMT" set pairwise key of "MAC_FMT", not support\n"
@@ -7402,7 +7406,10 @@ static int rtw_set_encryption(struct net_device *dev, struct ieee_param *param, 
 				rtw_tx_key_handover_end(padapter, psta);
 				/* the two steps that sleep: for the association that was looked up, or not at all */
 				if (rtw_rx_key_install_sta(padapter, psta, sta_session, _TRUE, RTW_GET_LE64(param->u.crypt.seq)))
-					rtw_ap_set_pairwise_key_session(padapter, psta, sta_session);
+					sta_cmd = rtw_ap_set_pairwise_key_session(padapter, psta, sta_session);
+				/* a removal whose command was not made, for an association that stands, left the key in the CAM */
+				if (!keyed && !rtw_sta_key_removed(pstapriv, psta, sta_session, sta_cmd == _SUCCESS))
+					ret = -EAGAIN;
 			} else {
 				RTW_WARN(FUNC_ADPT_FMT" set group key of "MAC_FMT", not support\n"
 					, FUNC_ADPT_ARG(padapter), MAC_ARG(psta->cmn.mac_addr));

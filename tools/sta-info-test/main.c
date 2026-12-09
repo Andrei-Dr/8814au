@@ -972,6 +972,24 @@ static void test_session_pool_fixed(void)
 }
 
 /*
+ * A request that took a station's pairwise key away ("none") is done once
+ * its set-key command was made, or once the association it was made for is
+ * over: the key went with it. It is not done, and is asked again, only when
+ * the command was not made for an association that still stands: then the
+ * key is still in the CAM.
+ */
+static void test_key_removal(void)
+{
+	/* the command was made: done, whatever the association does after */
+	CHECK(rtw_sta_key_removal_done(1, 1));
+	CHECK(rtw_sta_key_removal_done(1, 0));
+	/* not made, the association is over: done, not "try again" */
+	CHECK(rtw_sta_key_removal_done(0, 0));
+	/* not made, the association stands: the key is still in the CAM */
+	CHECK(!rtw_sta_key_removal_done(0, 1));
+}
+
+/*
  * A Block Ack Request moves the reorder window only forward, by less than
  * half the sequence space, on a TID whose session is on and whose window a
  * frame has placed: every start and request number, against the distance
@@ -1155,6 +1173,7 @@ int main(void)
 	test_session_random(200000);
 	test_session_pool_fixed();
 	test_session_pool(200000);
+	test_key_removal();
 	test_bar();
 	test_sta_flags_values();
 	test_sta_flags_fixed();

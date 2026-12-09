@@ -80,4 +80,21 @@ static inline int rtw_sta_session_same(u32 now, u32 then)
 	return now == then && rtw_sta_session_live(then);
 }
 
+/*
+ * Whether a request that took a station's pairwise key away ("none"), for
+ * the association whose session its lookup recorded, is done: its set-key
+ * command was made (made), and takes the key out of the CAM; or that
+ * association no longer stands (there), and its key is no longer the
+ * request's to take: its CAM entry goes with the station's entry
+ * (ap_free_sta(), the CAM flush of a station's disconnect), and an entry
+ * that stays for a next association gets that association's key from its
+ * own handshake, which a retry would take away. A command that was not made
+ * for an association that stands left the key in the CAM: the caller asks
+ * again.
+ */
+static inline int rtw_sta_key_removal_done(int made, int there)
+{
+	return made || !there;
+}
+
 #endif /* __RTW_STA_SESSION_H__ */

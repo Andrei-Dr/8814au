@@ -857,6 +857,28 @@ bool rtw_sta_cipher_set(struct sta_priv *pstapriv, struct sta_info *psta, u32 se
 }
 
 /*
+ * The answer to a set-key request that took a station's pairwise key away
+ * ("none") for the association its lookup recorded (session), once its
+ * set-key command was made or not (made): whether the removal is done
+ * (rtw_sta_key_removal_done()). A command that was not made was either
+ * refused by its own look at the session, for an association that ended
+ * since the lookup, or could not be allocated: the look here, under the
+ * lock a session ends under, tells the two apart. Only an association that
+ * still stands keeps the key in the CAM, and its removal is asked again.
+ */
+bool rtw_sta_key_removed(struct sta_priv *pstapriv, struct sta_info *psta, u32 session, bool made)
+{
+	_irqL irqL;
+	bool there;
+
+	_enter_critical_bh(&pstapriv->sta_hash_lock, &irqL);
+	there = rtw_sta_session_is_locked(pstapriv, psta, session);
+	_exit_critical_bh(&pstapriv->sta_hash_lock, &irqL);
+
+	return rtw_sta_key_removal_done(made, there);
+}
+
+/*
  * Arm one of a station's own timers (ADDBA, SA Query). Under sta_hash_lock,
  * and only while the entry is still hashed as the station of addr:
  * rtw_free_stainfo() unhashes under that lock before it cancels the
