@@ -3248,6 +3248,15 @@ unsigned int OnDeAuth(_adapter *padapter, union recv_frame *precv_frame)
 #endif /* CONFIG_P2P */
 
 	reason = le16_to_cpu(*(unsigned short *)(pframe + WLAN_HDR_A3_LEN));
+	/*
+	 * The reasons 65532-65535 are the driver's own (WLAN_REASON_IS_PRIVATE()),
+	 * for the ends it starts itself: its link check, a roam, an SA Query. A
+	 * peer has none of them to give. Taken as sent, a forged 65535
+	 * (WLAN_REASON_EXPIRATION_CHK) made the end of the link a roam the driver
+	 * starts on its own, hidden from user space (rtw_stadel_event_callback()).
+	 */
+	if (WLAN_REASON_IS_PRIVATE(reason))
+		reason = WLAN_REASON_UNSPECIFIED;
 
 #ifdef CONFIG_AP_MODE
 	if (MLME_IS_AP(padapter)) {
@@ -3336,6 +3345,15 @@ unsigned int OnDisassoc(_adapter *padapter, union recv_frame *precv_frame)
 #endif /* CONFIG_P2P */
 
 	reason = le16_to_cpu(*(unsigned short *)(pframe + WLAN_HDR_A3_LEN));
+	/*
+	 * The reasons 65532-65535 are the driver's own (WLAN_REASON_IS_PRIVATE()),
+	 * for the ends it starts itself: its link check, a roam, an SA Query. A
+	 * peer has none of them to give. Taken as sent, a forged 65535
+	 * (WLAN_REASON_EXPIRATION_CHK) made the end of the link a roam the driver
+	 * starts on its own, hidden from user space (rtw_stadel_event_callback()).
+	 */
+	if (WLAN_REASON_IS_PRIVATE(reason))
+		reason = WLAN_REASON_UNSPECIFIED;
 
 #ifdef CONFIG_AP_MODE
 	if (MLME_IS_AP(padapter)) {
