@@ -1,0 +1,148 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
+"""The C core of the capture helper under the address and undefined-behavior sanitizers.
+
+The core has no Python in it, so it is built here as a plain program (cfast_host.c), as strict C99 with every
+warning an error, and run over the same inputs equivalence() uses. Each ring is allocated at exactly its
+size, and each block is also run alone, cut out of its ring: a read one byte outside it stops the run. What
+the program prints for every input is held against the Python implementation, so this is a second comparison
+of the two, made without the Python binding in between.
+
+    RTL8814AU_REQUIRE_SANITIZERS=1   no compiler, or sanitizers that do not start, fail instead of skipping
+"""
+import array
+import os
+import shutil
+import struct
+import subprocess
+import tempfile
+import unittest
+import zlib
+
+from rtl8814au._capture import _equiv, _py
+from rtl8814au._capture.frame import PyFrame
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+CORE = os.path.join(HERE, os.pardir, os.pardir, 'src', 'rtl8814au', '_capture', '_cfast')
+FLAGS = ['-std=c99', '-pedantic', '-Wall', '-Wextra', '-Werror', '-Wconversion', '-Wshadow', '-g', '-O1',
+         '-fno-omit-frame-pointer', '-fsanitize=address,undefined', '-fno-sanitize-recover=all']
+ENV = dict(os.environ, ASAN_OPTIONS='detect_leaks=0:abort_on_error=0', UBSAN_OPTIONS='print_stacktrace=1')
+PROBE = 'int main(void) { return 0; }\n'
+
+
+def unavailable(test, why):
+    if os.environ.get('RTL8814AU_REQUIRE_SANITIZERS') == '1':
+        test.fail('%s, and RTL8814AU_REQUIRE_SANITIZERS=1 forbids skipping this run' % why)
+    test.skipTest(why)
+
+
+def expected(case):
+    """The two lines cfast_host prints for an input, from the Python implementation."""
+    ring, base, block_bytes, _, _, rows = case
+    table = array.array('I', b'\xee' * (4 * _py.WORDS * rows))
+    try:
+        count, reason, said = _py.harvest(ring, base, block_bytes, table), '-', ''
+    except _py.RingCorrupt as error:
+        count, reason, said = -1, error.reason, str(error).split('): ', 1)[1]
+    except ValueError as error:
+        count, reason, said = -1, '', str(error)
+    lines = ['H %d %s %08x | %s' % (count, reason, zlib.crc32(table.tobytes()), said)]
+    try:
+        frames = _py.frames(ring, base, block_bytes, 0, 1 << 62, PyFrame)
+    except _py.RingCorrupt as error:
+        lines.append('W -1 %s 00000000 | %s' % (error.reason, str(error).split('): ', 1)[1]))
+    else:
+        table = array.array('I', bytes(4 * _py.WORDS * len(frames)))
+        _py.harvest(ring, base, block_bytes, table)
+        crc = 0
+        for i, frame in enumerate(frames):
+            at, cap, wire, sec, nsec = table[i * _py.WORDS:i * _py.WORDS + 5]
+            crc = zlib.crc32(struct.pack('<QIIII', at, cap, wire, sec, nsec) + frame.data, crc)
+        lines.append('W %d - %08x | ' % (len(frames), crc))
+    return [line.rstrip() for line in lines]
+
+
+def alone(case):
+    """The input's block cut out of its ring, when it has one that lies inside it: the block and nothing
+    around it."""
+    ring, base, block_bytes, start, limit, rows = case
+    if base < 0 or block_bytes < 48 or base + block_bytes > len(ring):
+        return None
+    return ring[base:base + block_bytes], 0, block_bytes, start, limit, rows
+
+
+class UnderTheSanitizers(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp(prefix='rtl8814au-cfast-host-')
+        cls.addClassCleanup(shutil.rmtree, cls.tmp, True)
+        cls.why = cls.program = None
+        cc = os.environ.get('CC', 'cc').split()
+        if shutil.which(cc[0]) is None:
+            cls.why = 'no C compiler (%s)' % cc[0]
+            return
+        # do sanitized programs start here at all? (an old runtime can fail under a kernel's address layout)
+        probe = os.path.join(cls.tmp, 'probe')
+        with open(probe + '.c', 'w') as f:
+            f.write(PROBE)
+        built = subprocess.run(cc + FLAGS + ['-o', probe, probe + '.c'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        cls.launch = []
+        if built.returncode == 0 and subprocess.run([probe], env=ENV, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode != 0:
+            setarch = shutil.which('setarch')
+            cls.launch = [setarch, os.uname().machine, '-R'] if setarch else []
+            if not setarch or subprocess.run(cls.launch + [probe], env=ENV, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode != 0:
+                cls.why = 'sanitized programs do not start on this system'
+                return
+        if built.returncode != 0:
+            cls.why = 'the compiler cannot build with the sanitizers: %s' % built.stdout.decode('utf-8', 'replace')[-300:]
+            return
+        program = os.path.join(cls.tmp, 'cfast_host')
+        built = subprocess.run(cc + FLAGS + ['-I' + CORE, '-o', program, os.path.join(HERE, 'cfast_host.c'),
+                                             os.path.join(CORE, 'core.c')], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        # with the sanitizers there, the core must build: as C99, without a warning
+        assert built.returncode == 0, built.stdout.decode('utf-8', 'replace')[-2000:]
+        cls.program = program
+
+    def run_inputs(self, cases):
+        if self.program is None:
+            unavailable(self, self.why)
+        path = os.path.join(self.tmp, 'inputs.txt')
+        with open(path, 'w', encoding='ascii') as f:
+            f.write('# a comment line, and an empty one\n\n')
+            f.write(''.join(_equiv.line_of(case) + '\n' for case in cases))
+        done = subprocess.run(self.launch + [self.program, path], env=ENV, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.assertEqual(done.returncode, 0, done.stderr.decode('utf-8', 'replace')[-3000:])
+        self.assertEqual(done.stderr, b'')
+        got = [line.rstrip() for line in done.stdout.decode('ascii').splitlines()]
+        self.assertEqual(len(got), 2 * len(cases))
+        for i, case in enumerate(cases):
+            self.assertEqual(got[2 * i:2 * i + 2], expected(case), 'input %d: %s' % (i, _equiv.line_of(case)[:200]))
+
+    def test_the_packages_inputs_in_their_rings_and_alone(self):
+        rounds = int(os.environ.get('RTL8814AU_FUZZ_N', '6000'))
+        cases = [case for _, case in _equiv.kept()] + [case for _, case in _equiv.corpus(rounds)]
+        cut = [c for c in (alone(case) for case in cases) if c is not None]
+        self.assertGreater(len(cut), rounds // 2)
+        self.run_inputs(cases + cut)
+
+    def test_edges_of_the_arguments(self):
+        block = bytearray(1024)
+        _equiv.lay_block(block, 0, [(b'\x00\x00\x08\x00' + bytes(4), 8, 1, 2), (b'', 0, 3, 4)], 48)
+        full = bytearray(1024)
+        frames, room = [], 1024 - 48
+        while room >= 48:                           # frames with no bytes, up to the block's last byte
+            frames.append((b'', 0, 5, 6))
+            room -= 48
+        _equiv.lay_block(full, 0, frames, 48)
+        ring = bytes(block)
+        cases = [(ring, 0, 1024, 0, 1, 64), (ring, 0, 1024, 0, 1, 2), (ring, 0, 1024, 0, 1, 1), (ring, 0, 1024, 0, 1, 0),
+                 (b'', 0, 1024, 0, 1, 4), (b'', 0, 0, 0, 1, 0), (ring[:47], 0, 47, 0, 1, 4), (ring[:48], 0, 48, 0, 1, 4),
+                 (ring, 1, 1023, 0, 1, 4), (ring, 1024, 1024, 0, 1, 4), (ring, 1024 - 48, 48, 0, 1, 4),
+                 (ring, -(1 << 62), 1 << 62, 0, 1, 4), (ring, 1 << 62, 1 << 62, 0, 1, 4),
+                 (ring, 0, -(1 << 62), 0, 1, 4), (ring, 0, -1, 0, 1, 4), (ring, 0, -48, 0, 1, 4), (ring, 0, -49, 0, 1, 4),
+                 (bytes(full), 0, 1024, 0, 1, len(frames)), (bytes(full), 0, 1024, 0, 1, len(frames) - 1)]
+        self.run_inputs(cases)
+
+
+if __name__ == '__main__':
+    unittest.main()
