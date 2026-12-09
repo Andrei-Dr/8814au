@@ -58,6 +58,16 @@ def monitor_profile(ctx, ifname):
     i = ctx.live.iface(ifname)
     m = ctx.manifest
     _, active = _gauges(ctx, i)
+    match = ctx.live.match()
+    if match in ('absent', 'not_loaded', 'other_major'):
+        # this SDK's api/radiotap.json describes a build of its own MAJOR: never another module's fields as facts
+        ctx.warnings.append('the module %s: its radiotap fields, TX status reports and TSFT are unknown to this SDK '
+                            '(radiotap_rx and radiotap_tx null, tx_status and tsft unknown)'
+                            % ('reports no rtw_api' if match != 'other_major' else
+                               'was built from API %s, another MAJOR than this SDK\'s %s'
+                               % (ctx.live.module()['rtw_api'], m.rtw_api)))
+        return {'flags': _flags(ctx, i['wiphy']), 'active': active, 'radiotap_rx': None, 'radiotap_tx': None,
+                'tx_status': 'unknown', 'tsft': 'unknown', 'capture_engine': _capture.engine_info()}
     return {'flags': _flags(ctx, i['wiphy']), 'active': active, 'radiotap_rx': _radiotap_rx(m),
             'radiotap_tx': {'fields': list(m.radiotap['tx']['fields'])},
             # both from the generated api/radiotap.json: a TX status when the driver completes a frame's status
