@@ -25,14 +25,23 @@ SETTLE_S = 1.0
 # driver's command thread applies it a moment after the hint (rows last); a 00 hint brings back the load-time plan,
 # which the rows do not name ahead, so rows that do not move by then may be that plan already
 ROWS_WAIT_S = 2.0
-# the ethtool -S rows of the channel plan in force and its country (first letter * 256 + second, 0 for a plan chosen
-# by id), device scope, written last after a user's country was applied; and the module parameter that lets a
-# user's country select the plan. They are named by the driver's user-hint change (its stat table rows reg_chplan,
-# reg_country and its parameter rtw_regd_user_hint), which this tree's facts do not carry yet: tests hold these
-# names to api/counters.json and api/params.json once they do. A module without them is read as before: no plan,
-# the load-time warning.
-PLAN_ROWS = ('reg_chplan', 'reg_country')
-USER_HINT = 'rtw_regd_user_hint'
+
+
+def plan_names(m):
+    """(chplan row, country row, user-hint parameter) as the catalog's x-regplan names them, and the facts of
+    those names this SDK's manifest lacks ('counter NAME', 'param NAME'). The rows are the ethtool -S rows of the
+    channel plan in force and of its country (first letter * 256 + second, 0 for a plan chosen by id), device
+    scope, which the driver writes last after a user's country was applied; the parameter lets a user's country
+    select the plan. Rule C3 holds each name to api/counters.json, api/params.json or api/pending.json; a name the
+    manifest lacks is one this SDK cannot vouch for, so no plan is read under it."""
+    rp = m.catalog.get('x-regplan') or {}
+    want = [(role, kind, (rp.get(role) or {}).get(kind)) for role, kind in
+            (('chplan', 'counter'), ('country', 'counter'), ('user_hint', 'param'))]
+    have = {'counter': set(c['name'] for c in m.counters['counters']),
+            'param': set(p['name'] for p in m.params['params'])}
+    missing = ['%s %s' % (kind, name) if name else 'x-regplan %s' % role
+               for role, kind, name in want if name not in have[kind]]
+    return tuple(name for _, _, name in want), missing
 
 
 def _bits(manifest, enum, prefix, value):
@@ -85,32 +94,41 @@ def channels(bands):
     return sorted(out, key=lambda c: c['freq'])
 
 
-def _plan_rows(ctx, live, wiphy):
-    """(RegPlan, the netdev read) of WIPHY's adapter from its ethtool -S rows reg_chplan and reg_country, or
-    (None, None) when no interface of the adapter answers ethtool -S or the module has no such rows (a build
-    without the driver's user-hint change). The rows are device scope: any netdev of the adapter that answers."""
+def _plan_rows(ctx, live, wiphy, rows):
+    """(RegPlan, the netdev read, why) of WIPHY's adapter from its ethtool -S ROWS (the chplan and country rows'
+    names). The rows are device scope: any netdev of the adapter that answers. Without them RegPlan and the netdev
+    are None and WHY says what was missing: no interface of the adapter answers ethtool -S (a monitor vif answers
+    none), or the module reports no such rows (a build without the driver's channel plan rows)."""
+    answered = None
     for x in sorted((x for x in live.ifaces().values() if x['wiphy'] == wiphy), key=lambda x: x['ifindex']):
-        p = _plan_of(ctx, x['ifname'])
-        if p is not _NO_ETHTOOL:
-            return p, (x['ifname'] if p is not None else None)
-    return None, None
+        p = _plan_of(ctx, x['ifname'], rows)
+        if p is _NO_ETHTOOL:
+            continue
+        if p is not None:
+            return p, x['ifname'], None
+        answered = x['ifname']
+        break
+    if answered is None:
+        return None, None, 'no interface of it answers ethtool -S (a monitor interface answers none)'
+    return None, None, 'the module reports no rows %s on %s' % (', '.join(rows), answered)
 
 
 _NO_ETHTOOL = object()
 
 
-def _plan_of(ctx, ifname):
-    """IFNAME's RegPlan, None without the rows, _NO_ETHTOOL when IFNAME answers no ethtool -S (a monitor vif)."""
+def _plan_of(ctx, ifname, rows):
+    """IFNAME's RegPlan from its ethtool -S ROWS (chplan, country), None without the rows, _NO_ETHTOOL when IFNAME
+    answers no ethtool -S (a monitor vif)."""
     try:
         names, values = ctx.transport.ethtool_stats(ifname)
     except TransportError as e:
         if e.errno in (errno.EOPNOTSUPP, errno.ENODEV):
             return _NO_ETHTOOL
         raise
-    rows = dict(zip(names, values))
-    if not all(r in rows for r in PLAN_ROWS):
+    got = dict(zip(names, values))
+    if not all(r in got for r in rows):
         return None
-    return {'chplan': rows[PLAN_ROWS[0]], 'country': _country(rows[PLAN_ROWS[1]])}
+    return {'chplan': got[rows[0]], 'country': _country(got[rows[1]])}
 
 
 def _country(c):
@@ -124,22 +142,28 @@ def _country(c):
     return 'unknown:%d' % c
 
 
-def _unknown_country(ctx, phy, plan):
-    """One warning per adapter whose country row reads unknown (read() runs before and after a hint)."""
-    if plan is None or not (plan['country'] or '').startswith('unknown:'):
-        return
-    w = ('the %s row of %s reads %s, which spells no two-letter country code: the plan\'s country is reported as '
-         '%s' % (PLAN_ROWS[1], phy, plan['country'][len('unknown:'):], plan['country']))
+def _warn_once(ctx, w):
+    """read() runs before and after a hint: each warning once."""
     if w not in ctx.warnings:
         ctx.warnings.append(w)
+
+
+def _unknown_country(ctx, phy, plan, row):
+    """The warning for an adapter whose country ROW reads unknown."""
+    if plan is None or not (plan['country'] or '').startswith('unknown:'):
+        return
+    _warn_once(ctx, 'the %s row of %s reads %s, which spells no two-letter country code: the plan\'s country is '
+               'reported as %s' % (row, phy, plan['country'][len('unknown:'):], plan['country']))
 
 
 def read(ctx, wiphys, live=None):
     """{'global': RegDomain, 'adapters': [RegAdapter]} for WIPHYS (indexes of this driver's wiphys), from one
     GET_REG dump, the split wiphy dump and each adapter's plan rows. LIVE: the Live to read the wiphys from
-    (default ctx.live). Returns (that, {wiphy: the netdev its plan rows were read from, or None})."""
+    (default ctx.live). Returns (that, {wiphy: the netdev its plan rows were read from, or None}). A plan that is
+    not read is null with a warning that says why, never silently."""
     live = live if live is not None else ctx.live
     m = ctx.manifest
+    names, missing = plan_names(m)
     glob = None
     own = {}
     for msg in ctx.transport.nl80211('NL80211_CMD_GET_REG', {}, dump=True):
@@ -159,11 +183,19 @@ def read(ctx, wiphys, live=None):
             ctx.warnings.append('wiphy %d went away while the op ran; it is not in the result' % idx)
             continue
         mine = own.get(idx)
-        plan, netdevs[idx] = _plan_rows(ctx, live, idx)
-        _unknown_country(ctx, w.get('NL80211_ATTR_WIPHY_NAME'), plan)
-        adapters.append({'wiphy': idx, 'phy': w.get('NL80211_ATTR_WIPHY_NAME'),
-                         'regdomain': domain(m, mine, ctx.warnings, w.get('NL80211_ATTR_WIPHY_NAME'))
-                         if mine is not None else None,
+        phy = w.get('NL80211_ATTR_WIPHY_NAME')
+        if missing:
+            plan, netdevs[idx] = None, None
+            _warn_once(ctx, 'the plan of %s is not read: this SDK\'s manifest has no %s (api/counters.json, '
+                       'api/params.json), so it cannot vouch for the names the driver reports its channel plan '
+                       'under' % (phy, ', '.join(missing)))
+        else:
+            plan, netdevs[idx], why = _plan_rows(ctx, live, idx, names[:2])
+            if why:
+                _warn_once(ctx, 'the plan of %s is not read: %s' % (phy, why))
+            _unknown_country(ctx, phy, plan, names[1])
+        adapters.append({'wiphy': idx, 'phy': phy,
+                         'regdomain': domain(m, mine, ctx.warnings, phy) if mine is not None else None,
                          'self_managed': bool(mine and mine.get('NL80211_ATTR_WIPHY_SELF_MANAGED_REG')),
                          'channels': channels(live.channels(idx)), 'plan': plan})
     return {'global': domain(m, glob, ctx.warnings, 'the global domain'), 'adapters': adapters}, netdevs
@@ -213,16 +245,17 @@ def _hint_off(ctx, a, alpha2):
     """The warning for adapter A whose module's rtw_regd_user_hint read 0 before the hint: the driver keeps its plan
     on a user's country. The fix sets the parameter (params.set only when this SDK's manifest has it as live) and
     sends the country again after another one."""
-    p = dict((x['name'], x) for x in ctx.manifest.params['params']).get(USER_HINT)
+    hint = plan_names(ctx.manifest)[0][2]
+    p = dict((x['name'], x) for x in ctx.manifest.params['params']).get(hint)
     module = module_name(ctx.manifest)
     if p is not None and p['live']:
-        how = 'params.set %s 1' % USER_HINT
+        how = 'params.set %s 1' % hint
     else:
         how = ('as root, write 1 to %s/parameters/%s, or load the module with modprobe %s %s=1'
-               % (sys_module(ctx.manifest), USER_HINT, module, USER_HINT))
+               % (sys_module(ctx.manifest), hint, module, hint))
     return ('%s keeps its channel plan (%s): %s is 0, so the driver does not take a user\'s country into its plan. '
             'To let it: set %s to 1 (%s), then send the country again after another one, since the kernel drops a '
-            'hint for the country in force (%s)' % (a['phy'], _rows(a), USER_HINT, USER_HINT, how, _again(alpha2)))
+            'hint for the country in force (%s)' % (a['phy'], _rows(a), hint, hint, how, _again(alpha2)))
 
 
 def _not_followed(a, alpha2):
@@ -253,7 +286,8 @@ def reg_set(ctx, alpha2):
     previous = {'alpha2': was['alpha2']}
     plans = dict((a['wiphy'], a['plan']) for a in before['adapters'] if a['plan'] is not None)
     # read before the hint: at 0 the driver keeps its plan on a user's country, so there is nothing to wait for
-    hint_off = bool(plans) and (ctx.transport.read(sys_module(ctx.manifest) + '/parameters/' + USER_HINT)
+    names = plan_names(ctx.manifest)[0]
+    hint_off = bool(plans) and (ctx.transport.read(sys_module(ctx.manifest) + '/parameters/' + names[2])
                                 or '').strip() == '0'
     waiting = {} if hint_off else dict(plans)
     # the wait ends where the time left still covers the read-back twice over (one read-back took `cost`); when it
@@ -285,7 +319,7 @@ def reg_set(ctx, alpha2):
                 if seen['alpha2'] != alpha2:
                     break  # another domain (98, a hint from elsewhere): no plan takes it
                 for w in list(waiting):
-                    p = _plan_of(ctx, netdevs[w])
+                    p = _plan_of(ctx, netdevs[w], names[:2])
                     if p is _NO_ETHTOOL or _followed(p, waiting[w], alpha2):
                         del waiting[w]  # followed, or its netdev went away (the read-back says which)
                 now = time.monotonic()  # the rows reads took time
