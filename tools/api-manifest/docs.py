@@ -308,14 +308,15 @@ def api_md(cat):
 
 
 BLOCKS = (('ops', op_table), ('errors', error_table), ('examples', examples_block))
-CLI_CALL = re.compile(r"python -m rtl8814au (\w+\.[\w.]+)((?: --(?!args )[a-z-]+(?: (?!--)(?:\"[^\"]*\"|[^\s'\"]+))?)*)"
-                      r"(?: --args '([^']*)')?")
-CLI_FLAG = re.compile(r'--([a-z-]+)(?: ((?!--)(?:"[^"]*"|[^\s\'"]+)))?')
+# A flag value as a shell passes it: double- or single-quoted, or a bare word (inline code's backtick ends it).
+_FLAG = r"--(?!args )[a-z-]+(?: (?!--)(?:\"[^\"]*\"|'[^']*'|[^\s'\"`]+))?"
+CLI_CALL = re.compile(r"python -m rtl8814au (\w+\.[\w.]+)((?: %s)*)(?: --args '([^']*)')?((?: %s)*)" % (_FLAG, _FLAG))
+CLI_FLAG = re.compile(r'--([a-z-]+)(?: ((?!--)(?:"[^"]*"|\'[^\']*\'|[^\s\'"`]+)))?')
 CLI_OPTIONS = ('dry-run', 'no-strict', 'timeout-ms', 'allow')
 # A value the reader takes from the adapter at run time (decision 44): a shell variable ("$FREQ") or a Python name.
 # Its parameter's name is checked; the value is the reader's.
 VARIABLE = object()
-PY_CALL = re.compile(r'rtl8814au\.call\("([^"]+)"(?:, (\{[^{}]*\}))?([^)]*)\)?')
+PY_CALL = re.compile(r'rtl8814au\.call\((?P<q>["\'])(?P<op>[^"\']+)(?P=q)(?:, (?P<args>\{[^{}]*\}))?(?P<kw>[^)]*)\)?')
 GUIDES = (AGENTS_MD, 'README.md', 'python/README.md', 'docs/sdk')
 
 
@@ -344,16 +345,18 @@ def resolved(cat, s):
 
 
 def flag_value(cat, s, text):
-    """TEXT of a `--<param> VALUE` flag as the command line reads it for schema S: a comma list for an array,
-    true/false for a boolean, a number for an integer, else the text; a shell variable is VARIABLE."""
+    """TEXT of a `--<param> VALUE` flag as the command line reads it for schema S (cli.py's _value): a comma list
+    for an array, true/false for a boolean (or an enum of booleans), a number for an integer (or an enum of
+    integers), else the text; a shell variable is VARIABLE."""
     if text.startswith('$'):
         return VARIABLE
     s = resolved(cat, s)
-    if s.get('type') == 'array':
+    t, enum = s.get('type'), s.get('enum')
+    if t == 'array':
         return [flag_value(cat, s.get('items', {}), x) for x in text.split(',') if x != '']
-    if s.get('type') == 'boolean' and text in ('true', 'false'):
-        return text == 'true'
-    if s.get('type') == 'integer':
+    if t == 'boolean' or (t is None and enum and all(isinstance(e, bool) for e in enum)):
+        return text == 'true' if text in ('true', 'false') else text
+    if t == 'integer' or (t is None and enum and all(isinstance(e, int) for e in enum)):
         try:
             return int(text)
         except ValueError:
@@ -367,14 +370,16 @@ def cli_flags(cat, op, flags):
     params = dict((p['name'], p) for p in (m['params'] if m else []))
     args, allowed, dry = {}, [], False
     for name, value in CLI_FLAG.findall(flags):
-        value = value[1:-1] if value.startswith('"') and value.endswith('"') and len(value) > 1 else value
+        if len(value) > 1 and value[0] == value[-1] and value[0] in '"\'':
+            value = value[1:-1]
         if name == 'dry-run':
             dry = True
         elif name == 'allow':
             allowed.append(value)
         elif name not in CLI_OPTIONS:
             p = name.replace('-', '_')
-            args[p] = flag_value(cat, params[p].get('schema', {}), value) if p in params else value
+            v = flag_value(cat, params[p].get('schema', {}), value) if p in params else value
+            args[p] = args[p] + v if isinstance(v, list) and isinstance(args.get(p), list) else v
     return args, allowed, dry
 
 
@@ -395,9 +400,7 @@ def python_args(raw):
             try:
                 out[k.value] = ast.literal_eval(v)
             except ValueError:
-                if not isinstance(v, (ast.Name, ast.Attribute, ast.Subscript, ast.Call)):
-                    raise first
-                out[k.value] = VARIABLE
+                out[k.value] = VARIABLE  # an expression: the reader's value at run time
         return out
 
 
@@ -427,7 +430,7 @@ def call_problems(cat, rel, text):
     for n, line in enumerate(text.splitlines(), 1):
         found = []
         for m in CLI_CALL.finditer(line):
-            flag_args, allowed, dry = cli_flags(cat, m.group(1), m.group(2))
+            flag_args, allowed, dry = cli_flags(cat, m.group(1), m.group(2) + m.group(4))
             if flag_args and m.group(3) is not None:
                 out.append('%s:%d: %s: give the parameters either as --args JSON or as flags, not both'
                            % (rel, n, m.group(1)))
@@ -435,10 +438,12 @@ def call_problems(cat, rel, text):
             found.append((m.group(1), m.group(3) if m.group(3) is not None else flag_args, json.loads, allowed, dry,
                           '--allow %s (or --dry-run)'))
         for m in PY_CALL.finditer(line):
-            kw = m.group(3) or ''
+            kw = m.group('kw') or ''
             al = re.search(r'allow=[\[(]([^\])]*)', kw)
-            found.append((m.group(1), m.group(2), python_args, re.findall(r'\w+', al.group(1)) if al else [],
-                          'dry_run=True' in kw, "allow=['%s'] (or dry_run=True)"))
+            given = re.search(r'allow=(?![\[(\'"])', kw)  # allow from a variable: the reader's choice
+            found.append((m.group('op'), m.group('args'), python_args,
+                          re.findall(r'\w+', al.group(1)) if al else [], 'dry_run=True' in kw or bool(given),
+                          "allow=['%s'] (or dry_run=True)"))
         for op, raw, parse, allowed, dry, how in found:
             try:
                 args = raw if isinstance(raw, dict) else (parse(raw) if raw else {})

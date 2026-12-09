@@ -210,6 +210,12 @@ mutant "a guide sets a parameter flag the op does not have" docs/sdk/quickstart.
 mutant "a guide's Python call names a parameter the op does not have next to a variable" docs/sdk/quickstart.md \
 	's/^(## When something fails\n)/rtl8814au.call("iface.info", {"name": n})\n\n$1/m' \
 	'iface.info: unknown parameter name'
+mutant "a guide gives a parameter both as --args and as a flag" docs/sdk/quickstart.md \
+	's/^(## When something fails\n)/python -m rtl8814au iface.info --args \x27{"ifname": "wlan1"}\x27 --ifname wlan1\n\n$1/m' \
+	'iface.info: give the parameters either as --args JSON or as flags, not both'
+mutant "a guide gives a flag a value of the wrong type" docs/sdk/quickstart.md \
+	's/^(## When something fails\n)/python -m rtl8814au iface.set_channel --dry-run --ifname wlan1 --freq abc\n\n$1/m' \
+	"is not of type integer"
 mutant "AGENTS.md names an op the catalog does not have" AGENTS.md \
 	's/^(## Idempotency and dry runs\n)/$1\npython -m rtl8814au iface.set_txpower --args \x27{"ifname": "wlan1"}\x27\n/m' \
 	'iface.set_txpower is not an op of the catalog'

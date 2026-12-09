@@ -417,6 +417,30 @@ class HandWrittenCalls(unittest.TestCase):
         p = self.problems("python -m rtl8814au iface.set_channel --dry-run --args '{\"ifname\": \"wlan1\", \"freq\": f}'\n")
         self.assertIn('JSON', p[0])
 
+    def test_flags_after_args_are_read_too(self):
+        p = self.problems("python -m rtl8814au iface.info --args '{\"ifname\": \"wlan1\"}' --ifname wlan1\n")
+        self.assertIn('not both', p[0])
+        self.assertEqual(self.problems(
+            "python -m rtl8814au iface.del --args '{\"ifname\": \"mon0\"}' --allow disruptive\n"), [])
+
+    def test_flag_values_as_the_command_line_reads_them(self):
+        cat = copy.deepcopy(CATALOG)
+        cat['methods'][0]['params'].append({'name': 'names', 'required': False,
+                                            'schema': {'type': 'array', 'items': {'type': 'string'}}})
+        self.assertEqual(docs.cli_flags(cat, 'iface.info', ' --names a,b --names c')[0], {'names': ['a', 'b', 'c']})
+        self.assertEqual(docs.flag_value(cat, {'enum': [1, 2]}, '2'), 2)
+        self.assertEqual(docs.flag_value(cat, {'enum': [True, False]}, 'true'), True)
+        self.assertEqual(docs.cli_flags(cat, 'iface.info', " --ifname 'wlan1'")[0], {'ifname': 'wlan1'})
+
+    def test_inline_code_around_a_command_line(self):
+        self.assertEqual(self.problems('Run `python -m rtl8814au iface.info --ifname wlan1`.\n'), [])
+
+    def test_python_call_forms(self):
+        p = self.problems("rtl8814au.call('iface.info', {'nme': 'x'})\n")
+        self.assertIn('unknown parameter nme', p[0])
+        self.assertEqual(self.problems('rtl8814au.call("iface.info", {"ifname": prefix + "1"})\n'), [])
+        self.assertEqual(self.problems('rtl8814au.call("iface.del", {"ifname": "mon0"}, allow=ALLOW)\n'), [])
+
     def test_python_call_with_variables_checks_the_names(self):
         self.assertEqual(self.problems(
             'rtl8814au.call("iface.set_channel", {"ifname": "wlan1", "freq": freq}, dry_run=True)\n'), [])
