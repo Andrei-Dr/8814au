@@ -329,3 +329,7 @@ perl s/\tBUILD_BUG_ON\(RTW_STA_FLAG_ASSOCIATED != NL80211_STA_FLAG_ASSOCIATED\);
 mutant regression 79 (station.rules)
 file os_dep/linux/ioctl_cfg80211.c
 perl s/(BUILD_BUG_ON\(RTW_STA_FLAG_MFP) != (NL80211_STA_FLAG_MFP\);)/$1 == $2/
+
+mutant regression 80 (keys.rules)
+file os_dep/linux/ioctl_cfg80211.c
+perl s/if \(sme->key_idx >= WEP_KEYS\)/if (sme->key_idx > WEP_KEYS)/

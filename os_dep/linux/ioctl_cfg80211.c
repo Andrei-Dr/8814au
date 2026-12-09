@@ -5060,7 +5060,7 @@ static int cfg80211_rtw_connect(struct wiphy *wiphy, struct net_device *ndev,
 		wep_key_idx = sme->key_idx;
 		wep_key_len = sme->key_len;
 
-		if (sme->key_idx > WEP_KEYS) {
+		if (sme->key_idx >= WEP_KEYS) {
 			ret = -EINVAL;
 			goto cancel_ps_deny;
 		}
