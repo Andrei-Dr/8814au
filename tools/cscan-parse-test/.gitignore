@@ -1,0 +1,5 @@
+*.dSYM/
+cscan_parse_test_signed
+cscan_parse_test_unsigned
+cscan_extract.h
+mutant.tmp

@@ -2081,6 +2081,61 @@ static int rtw_wx_set_mlme(struct net_device *dev,
 	return ret;
 }
 
+/*
+ * The sections of a CSCAN request after its header, into the SSIDs of a
+ * scan. An SSID section is its letter, a length byte and that many bytes of
+ * SSID (a length of 0 names none); the other sections are their letter and a
+ * fixed number of bytes this driver does not use. Every byte is the caller's,
+ * so the length is a byte read unsigned (as a signed char a length over 127
+ * moved the parse backward, or held it in place for good), and the parse
+ * stops at a section it does not know, one that runs past the end of the
+ * request, an SSID longer than an SSID is, or one SSID more than a scan holds.
+ */
+static void rtw_wx_cscan_parse(struct sitesurvey_parm *parm, const u8 *pos, int len)
+{
+	const int ssid_max = sizeof(parm->ssid[0].Ssid);
+	u8 ssid_num = 0;
+
+	while (len >= 1) {
+		u8 section = *pos++;
+		int width;
+
+		len--;
+		switch (section) {
+		case WEXT_CSCAN_SSID_SECTION:
+			if (len < 1)
+				goto out;
+			width = *pos++;
+			len--;
+			if (width > len || width > ssid_max)
+				goto out;
+			if (width) {
+				if (ssid_num >= RTW_SSID_SCAN_AMOUNT)
+					goto out;
+				parm->ssid[ssid_num].SsidLength = width;
+				_rtw_memcpy(parm->ssid[ssid_num].Ssid, pos, width);
+				ssid_num++;
+			}
+			break;
+		case WEXT_CSCAN_CHANNEL_SECTION:
+		case WEXT_CSCAN_TYPE_SECTION:
+			width = 1;
+			break;
+		case WEXT_CSCAN_ACTV_DWELL_SECTION:
+		case WEXT_CSCAN_PASV_DWELL_SECTION:
+		case WEXT_CSCAN_HOME_DWELL_SECTION:
+			width = 2;
+			break;
+		default:
+			goto out;
+		}
+		pos += width;
+		len -= width;
+	}
+out:
+	parm->ssid_num = ssid_num;
+}
+
 static int rtw_wx_set_scan(struct net_device *dev, struct iw_request_info *a,
 			   union iwreq_data *wrqu, char *extra)
 {
@@ -2228,84 +2283,9 @@ static int rtw_wx_set_scan(struct net_device *dev, struct iw_request_info *a,
 		if (wrqu->data.length >= WEXT_CSCAN_HEADER_SIZE
 		    && _rtw_memcmp(extra, WEXT_CSCAN_HEADER, WEXT_CSCAN_HEADER_SIZE) == _TRUE
 		   ) {
-			int len = wrqu->data.length - WEXT_CSCAN_HEADER_SIZE;
-			char *pos = extra + WEXT_CSCAN_HEADER_SIZE;
-			char section;
-			char sec_len;
-			int ssid_index = 0;
-
-			/* RTW_INFO("%s COMBO_SCAN header is recognized\n", __FUNCTION__); */
 			rtw_init_sitesurvey_parm(padapter, &parm);
-
-			while (len >= 1) {
-				section = *(pos++);
-				len -= 1;
-
-				switch (section) {
-				case WEXT_CSCAN_SSID_SECTION:
-					/* RTW_INFO("WEXT_CSCAN_SSID_SECTION\n"); */
-					if (len < 1) {
-						len = 0;
-						break;
-					}
-
-					sec_len = *(pos++);
-					len -= 1;
-
-					if (sec_len > 0 && sec_len <= len) {
-
-						parm.ssid[ssid_index].SsidLength = sec_len;
-						_rtw_memcpy(&parm.ssid[ssid_index].Ssid, pos, sec_len);
-
-						/* RTW_INFO("%s COMBO_SCAN with specific parm.ssid:%s, %d\n", __FUNCTION__ */
-						/*	, parm.ssid[ssid_index].Ssid, parm.ssid[ssid_index].SsidLength); */
-						ssid_index++;
-					}
-
-					pos += sec_len;
-					len -= sec_len;
-					break;
-
-
-				case WEXT_CSCAN_CHANNEL_SECTION:
-					/* RTW_INFO("WEXT_CSCAN_CHANNEL_SECTION\n"); */
-					pos += 1;
-					len -= 1;
-					break;
-				case WEXT_CSCAN_ACTV_DWELL_SECTION:
-					/* RTW_INFO("WEXT_CSCAN_ACTV_DWELL_SECTION\n"); */
-					pos += 2;
-					len -= 2;
-					break;
-				case WEXT_CSCAN_PASV_DWELL_SECTION:
-					/* RTW_INFO("WEXT_CSCAN_PASV_DWELL_SECTION\n"); */
-					pos += 2;
-					len -= 2;
-					break;
-				case WEXT_CSCAN_HOME_DWELL_SECTION:
-					/* RTW_INFO("WEXT_CSCAN_HOME_DWELL_SECTION\n"); */
-					pos += 2;
-					len -= 2;
-					break;
-				case WEXT_CSCAN_TYPE_SECTION:
-					/* RTW_INFO("WEXT_CSCAN_TYPE_SECTION\n"); */
-					pos += 1;
-					len -= 1;
-					break;
-#if 0
-				case WEXT_CSCAN_NPROBE_SECTION:
-					RTW_INFO("WEXT_CSCAN_NPROBE_SECTION\n");
-					break;
-#endif
-
-				default:
-					/* RTW_INFO("Unknown CSCAN section %c\n", section); */
-					len = 0; /* stop parsing */
-				}
-				/* RTW_INFO("len:%d\n", len); */
-
-			}
-			parm.ssid_num = ssid_index;
+			rtw_wx_cscan_parse(&parm, (const u8 *)extra + WEXT_CSCAN_HEADER_SIZE,
+					   wrqu->data.length - WEXT_CSCAN_HEADER_SIZE);
 
 			/* jeff: it has still some scan paramater to parse, we only do this now... */
 			_status = rtw_set_802_11_bssid_list_scan(padapter, &parm);

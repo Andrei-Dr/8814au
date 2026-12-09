@@ -1,0 +1,73 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
+#
+# Proof that the checks can fail: take one rule at a time out of a scratch
+# copy of the driver's source, and require "make check" on that copy to fail.
+# A mutant that survives means the rule is not held by anything; a pattern
+# that no longer matches the source is an error too.
+#
+# Each entry: name | file | perl substitution applied to the whole file.
+set -u
+cd "$(dirname "$0")" || exit 2
+drv=${DRV:-../..}
+tmp=mutant.tmp
+fail=0 total=0
+only=${MUTANT_ONLY:-}
+
+scratch() {
+	case "$tmp" in mutant.tmp) ;; *) exit 2 ;; esac
+	rm -rf "$tmp" && mkdir -p "$tmp/t" "$tmp/src/os_dep/linux" "$tmp/src/include" || exit 2
+	cp Makefile main.c "$tmp/t/" || exit 2
+	cp "$drv"/os_dep/linux/ioctl_linux.c "$tmp/src/os_dep/linux/" || exit 2
+	cp "$drv"/include/rtw_cmd.h "$drv"/include/wlan_bssdef.h "$tmp/src/include/" || exit 2
+}
+passes() {
+	make -s -C "$tmp/t" INC=../src/include OSDEP=../src/os_dep/linux check >"$tmp/run.log" 2>&1
+}
+
+# The scratch copy must pass before anything is taken out of it.
+scratch
+if ! passes; then
+	echo "the scratch copy fails with nothing taken out (see $tmp/run.log)"
+	exit 2
+fi
+
+mutant() {
+	name=$1 file=$2 subst=$3
+	case $name in *"$only"*) ;; *) return ;; esac
+	total=$((total + 1))
+	scratch
+	perl -0pi -e "$subst" "$tmp/src/$file"
+	if cmp -s "$drv/$file" "$tmp/src/$file"; then
+		echo "STALE    $name: the pattern does not match $file"
+		fail=$((fail + 1))
+		return
+	fi
+	if passes; then
+		echo "SURVIVED $name"
+		fail=$((fail + 1))
+	else
+		echo "killed   $name"
+	fi
+}
+
+L=os_dep/linux/ioctl_linux.c
+
+mutant "cscan: an SSID longer than 32 bytes is taken" $L \
+	's/if \(width > len \|\| width > ssid_max\)/if (width > len)/'
+mutant "cscan: an SSID that runs past the request is taken" $L \
+	's/if \(width > len \|\| width > ssid_max\)/if (width > ssid_max)/'
+mutant "cscan: a tenth SSID is taken" $L \
+	's/\t\t\t\tif \(ssid_num >= RTW_SSID_SCAN_AMOUNT\)\n\t\t\t\t\tgoto out;\n//'
+mutant "cscan: the count is bounded one past the array" $L \
+	's/if \(ssid_num >= RTW_SSID_SCAN_AMOUNT\)/if (ssid_num > RTW_SSID_SCAN_AMOUNT)/'
+mutant "cscan: the length byte is read as a char" $L \
+	's/(static void rtw_wx_cscan_parse\(struct sitesurvey_parm \*parm, )const u8 \*pos/$1const char *pos/'
+mutant "cscan: a zero length names an SSID" $L \
+	's/\t\t\tif \(width\) \{\n(\t\t\t\tif \(ssid_num)/\t\t\tif (1) {\n$1/'
+mutant "cscan: an unknown section is skipped" $L \
+	's/(\t\t\twidth = 2;\n\t\t\tbreak;\n\t\tdefault:\n)\t\t\tgoto out;/$1\t\t\twidth = 0;\n\t\t\tbreak;/'
+
+echo "$((total - fail)) of $total mutants killed"
+rm -rf "$tmp"
+[ "$fail" -eq 0 ]
