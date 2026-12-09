@@ -209,6 +209,42 @@ audit() {
 		exit err
 	}' "$walk" "$tab" || bad=1
 
+	# 4b. and the other way, as far as it holds: a reason of the transfer walk (usb_ops_linux.c) is
+	# counted on the primary's receive state (precvpriv) only if the table says "primary", and every
+	# other site counts on the receive state of an adapter. A "primary" reason is also counted later on
+	# the frame's interface (no skb, an FCS error at the hand-over), so only those two are held.
+	for f in "$root"/core/*.c "$root"/hal/hal_com.c "$root"/os_dep/linux/recv_linux.c "$walk"; do
+		[ -f "$f" ] && echo "$f"
+	done | xargs awk '{ print FILENAME "\t" FNR "\t" $0 }' |
+	awk -F'\t' -v tab="$tab" '
+	BEGIN {
+		while ((getline l < tab) > 0)
+			if (l ~ /^RTW_STAT_RX_(DROP|SKIP)\(/) {
+				k = (l ~ /^RTW_STAT_RX_DROP/) ? "DROP" : "SKIP"
+				s = l; sub(/^RTW_STAT_RX_(DROP|SKIP)\(/, "", s); split(s, c, ", ")
+				scope[k "_" c[1]] = c[3]
+			}
+	}
+	{
+		s = $0; sub(/^[^\t]*\t[^\t]*\t/, "", s)
+		if (s !~ /rtw_rx_drop\(/ || s ~ /^[ \t]*(\/\*|\*)/) next
+		arg = s; sub(/^.*rtw_rx_drop\(/, "", arg); sub(/,.*$/, "", arg)
+		while (match(s, /RTW_RX_(DROP|SKIP)_[A-Z0-9_]+/)) {
+			r = substr(s, RSTART + 7, RLENGTH - 7)
+			s = substr(s, RSTART + RLENGTH)
+			n++
+			if (!(r in scope)) { printf "%s:%d: %s is no row of the table\n", $1, $2, r; err = 1; continue }
+			if (arg == "precvpriv" && $1 ~ /usb_ops_linux\.c$/ && scope[r] != "primary") {
+				printf "%s:%d: %s is counted on the primary'"'"'s receive state, and the table says it belongs to the interface of its packet\n", $1, $2, r; err = 1
+			} else if ($1 ~ /usb_ops_linux\.c$/ && arg != "precvpriv") {
+				printf "%s:%d: %s is counted in the walk of a transfer on %s, not on the primary receive state (precvpriv)\n", $1, $2, r, arg; err = 1
+			} else if (arg != "precvpriv" && arg !~ /^&(adapter|padapter)->recvpriv$/) {
+				printf "%s:%d: %s is counted on %s, which is neither the primary'"'"'s receive state nor an adapter'"'"'s\n", $1, $2, r, arg; err = 1
+			}
+		}
+	}
+	END { if (!n) err = 1; exit err }' || bad=1
+
 	return $bad
 }
 
@@ -231,10 +267,10 @@ attrib() {
 selftest() {
 	tmp=$here/audit.tmp
 	fail=0 total=0
-	files="include/rtw_ethtool_stats.h os_dep/linux/os_intfs.c include/rtw_recv.h hal/rtl8814a/usb/usb_ops_linux.c"
+	files="include/rtw_ethtool_stats.h os_dep/linux/os_intfs.c include/rtw_recv.h hal/rtl8814a/usb/usb_ops_linux.c core/rtw_recv.c"
 
 	fresh() {
-		rm -rf "$tmp" && mkdir -p "$tmp/include" "$tmp/os_dep/linux" "$tmp/hal/rtl8814a/usb" || exit 2
+		rm -rf "$tmp" && mkdir -p "$tmp/include" "$tmp/os_dep/linux" "$tmp/hal/rtl8814a/usb" "$tmp/core" || exit 2
 		for f in $files; do
 			cp "$here/../../$f" "$tmp/$f" || exit 2
 		done
@@ -309,6 +345,8 @@ selftest() {
 	neg "the options are called decided under a condition" $r 's/^#define RTW_RECV_STAT_OPTIONS_DECIDED$/#ifdef CONFIG_USB_HCI\n#define RTW_RECV_STAT_OPTIONS_DECIDED\n#endif/m'
 	neg "the options are called decided twice" $r 's/^(#define RTW_RECV_STAT_OPTIONS_DECIDED)$/$1\n#undef RTW_RECV_STAT_OPTIONS_DECIDED\n$1/m'
 
+	neg "an interface reason counted in the walk of a transfer, on the primary's receive state" $w 's/rtw_rx_drop\(precvpriv, RTW_RX_DROP_NO_RECVFRAME\)/rtw_rx_drop(precvpriv, RTW_RX_DROP_NO_KEY)/'
+	neg "a reason of the transfer walk counted on an adapter's receive state" $w 's/rtw_rx_drop\(precvpriv, RTW_RX_DROP_NO_SKB\)/rtw_rx_drop(&padapter->recvpriv, RTW_RX_DROP_NO_SKB)/'
 	rm -rf "$tmp"
 	echo "ethtool-stats-test audit: $((total - fail)) of $total negative tests caught"
 	if [ -n "${SELFTEST_WRITE:-}" ]; then
