@@ -52,7 +52,8 @@
 # the mark (which it takes back), rtw_pairwise_key_remove() shuts the port,
 # clears the mark and zeroes the key in the entry; and the set-key command is
 # told that no key came, so that it removes the CAM entry instead of writing
-# the entry's key back.
+# the entry's key back. The command's answer is kept (sta_cmd), and a removal
+# whose command was not made answers -EAGAIN: the key is still in the CAM.
 #
 # A management group key (four places): its packet number is written only
 # behind its same-key guard. A group key (four places): the guard leaves.
@@ -155,13 +156,30 @@ FNR == 1 {
 
 	# step 7: the line after step 6, and nowhere else
 	if (cmd_line && FNR == cmd_line) {
-		if ($0 ~ /^\t+(rtw_setstakey_cmd_session\(padapter, psta, sta_session, sta_open\)|rtw_ap_set_pairwise_key_session\(padapter, psta, sta_session\));$/)
+		if ($0 ~ /^\t+(sta_cmd = rtw_setstakey_cmd_session\(padapter, psta, sta_session, sta_open\)|rtw_ap_set_pairwise_key_session\(padapter, psta, sta_session\));$/)
 			pairs++
 		else
 			bad("the set-key command does not follow the receive replay state, with the same session and, on the station side, the answer to whether the call brings a key")
 		cmd_line = 0
+		ans_line = index($0, "sta_cmd = ") ? FNR + 2 : 0
 	} else if ($0 ~ /rtw_(setstakey_cmd|ap_set_pairwise_key)_session\(/)
 		bad("a pairwise set-key command that does not hang on the receive replay state's answer")
+
+	# the station's command answers: a removal whose command was not made is an error for the caller
+	if (ans_line && FNR == ans_line) {
+		if ($0 ~ /^\t+if \(!sta_open && sta_cmd != _SUCCESS\)$/)
+			ans_line = -(FNR + 1)
+		else {
+			bad("the answer of a station's set-key command is dropped: a removal whose command was not made is answered as done")
+			ans_line = 0
+		}
+	} else if (ans_line && FNR == -ans_line) {
+		if ($0 ~ /^\t+ret = -EAGAIN;$/)
+			answers++
+		else
+			bad("a station's removal whose command was not made is not answered with an error")
+		ans_line = 0
+	}
 
 	if (st == 1) {
 		if (leaves && tok < 0)
@@ -282,6 +300,11 @@ END {
 	if (shut != 2 || opens != 2) {
 		printf "FAIL key-sites: %d of 2 station handlers leave the port shut for a key that is not a pairwise key, %d of 2 take a call that does not say \"none\" for one that brings a key\n", \
 			shut, opens > "/dev/stderr"
+		failed = 1
+	}
+	if (answers != 2) {
+		printf "FAIL key-sites: %d of 2 station handlers answer an error for a removal whose command was not made\n", \
+			answers > "/dev/stderr"
 		failed = 1
 	}
 	if (removes != 2) {

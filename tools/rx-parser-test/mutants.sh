@@ -1264,6 +1264,13 @@ mutant "mgmt key: a frame whose key is gone is sent all the same" rtw_xmit.c \
 	's/(\t\tif \(pn_uc && pn_sta->bpairwise_key_installed != _TRUE\) \{\n[^\n]*\n)\t\t\tgoto xmitframe_coalesce_fail;\n/$1\t\t\t;\n/'
 mutant "join: a WPS join marks the entry as linked before its port is shut" rtw_mlme.c \
 	's/(\t\tif \(padapter->securitypriv\.wps_ie_len != 0\) \{\n\t\t\tpsta->ieee8021x_blocked = _TRUE;\n\t\t\tpadapter->securitypriv\.wps_ie_len = 0;\n\t\t\}\n\n)(\t\tupdate_sta_info\(padapter, psta\);\n\n)/$2$1/'
+# the answer of the station's set-key command
+site_mutant "none: the answer of a station's removal command is dropped (cfg80211)" $C \
+	's/sta_cmd = (rtw_setstakey_cmd_session\(padapter, psta, sta_session, sta_open\);)/$1/'
+site_mutant "none: a station's removal whose command was not made is answered as done (WEXT)" $L \
+	's/\t+if \(!sta_open && sta_cmd != _SUCCESS\)\n\t+ret = -EAGAIN;\n//'
+site_mutant "none: a station's key install whose command was not made is answered as failed" $C \
+	's/if \(!sta_open && sta_cmd != _SUCCESS\)/if (sta_cmd != _SUCCESS)/'
 site_mutant "sites: the MIC keys of a WEXT station group key read for any key over 16 bytes" $L \
 	's/if \(strcmp\(param->u\.crypt\.alg, "TKIP"\) == 0\) \{\n(\t+_rtw_memcpy\(padapter->securitypriv\.dot118021XGrptxmickey)/if (param->u.crypt.key_len > 16) {\n$1/'
 site_mutant "sites: the MIC keys of a cfg80211 station group key read for every cipher" $C \

@@ -1897,6 +1897,8 @@ static int rtw_cfg80211_set_encryption(struct net_device *dev, struct ieee_param
 		/* the session of the association the station is looked up in: a key is handed over to that one only */
 		u32 sta_session = 0;
 		bool sta_open, sta_cipher;
+		/* the answer of the station's set-key command; none was made for an association that is over */
+		u8 sta_cmd = _SUCCESS;
 		struct sta_priv *pstapriv = &padapter->stapriv;
 
 		/* RTW_INFO("%s, : dot11AuthAlgrthm == dot11AuthAlgrthm_8021X\n", __func__); */
@@ -2008,7 +2010,10 @@ static int rtw_cfg80211_set_encryption(struct net_device *dev, struct ieee_param
 					 * for a key (rx_key.installed), so both are told.
 					 */
 					if (rtw_rx_key_install_sta(padapter, psta, sta_session, sta_open, RTW_GET_LE64(param->u.crypt.seq)))
-						rtw_setstakey_cmd_session(padapter, psta, sta_session, sta_open);
+						sta_cmd = rtw_setstakey_cmd_session(padapter, psta, sta_session, sta_open);
+					/* a removal whose command was not made left the key in the CAM: the caller is not told it is gone */
+					if (!sta_open && sta_cmd != _SUCCESS)
+						ret = -EAGAIN;
 
 				} else { /* group key */
 					if (strcmp(param->u.crypt.alg, "TKIP") == 0 || strcmp(param->u.crypt.alg, "CCMP") == 0) {
