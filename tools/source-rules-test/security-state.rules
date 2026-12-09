@@ -53,7 +53,8 @@ order _enter_critical_bh\(&adapter->security_key_mutex, &irqL\); => rtw_sec_stat
 guard if \(rtw_sec_connect_begin\(&adapter->sec_epoch\)\) => rtw_sec_state_reset\(adapter\);
 in os_dep/linux/mlme_linux.c rtw_sec_next_setting
 order _enter_critical_bh\(&adapter->security_key_mutex, &irqL\); => rtw_sec_state_reset\(adapter\); => _exit_critical_bh\(&adapter->security_key_mutex, &irqL\);
-guard if \(rtw_sec_setting_begin\(&adapter->sec_epoch\)\) => rtw_sec_state_reset\(adapter\);
+guard if \(rtw_sec_setting_begin\(&adapter->sec_epoch, live\)\) => rtw_sec_state_reset\(adapter\);
+count 1 int live = check_fwstate\(&adapter->mlmepriv, _FW_LINKED\) == _TRUE;
 in os_dep/linux/mlme_linux.c rtw_sec_join_by_user
 order _enter_critical_bh\(&adapter->security_key_mutex, &irqL\); => rtw_sec_state_reset\(adapter\); => _exit_critical_bh\(&adapter->security_key_mutex, &irqL\);
 guard if \(rtw_sec_join_asked\(&adapter->sec_epoch, 1\)\) => rtw_sec_state_reset\(adapter\);
@@ -79,3 +80,34 @@ order mutex_lock\(&rtw_rx_key_mutex\); => rtw_rx_walker_hold\(adapter\); => rtw_
 rule an AP or mesh stop clears its settings inside security_key_mutex and ends the wait of settings begun for a start that never came
 in core/rtw_ap.c stop_ap_mode
 order _enter_critical_bh\(&padapter->security_key_mutex, &irqL\); => padapter->securitypriv\.binstallGrpkey = _FALSE; => rtw_zero_keep\(&padapter->securitypriv, sizeof\(struct security_priv\), keep, ARRAY_SIZE\(keep\)\); => rtw_sec_connect_abandoned\(&padapter->sec_epoch\); => _exit_critical_bh\(&padapter->security_key_mutex, &irqL\);
+
+rule IW_AUTH_DROP_UNENCRYPTED writes nothing into the settings of a live link
+in os_dep/linux/ioctl_linux.c rtw_wx_drop_unencrypted
+guard if \(check_fwstate\(&padapter->mlmepriv, _FW_LINKED\)\) => return; before psecuritypriv->[a-zA-Z0-9_]+ =
+in os_dep/linux/ioctl_linux.c rtw_wx_set_auth
+call rtw_wx_drop_unencrypted\(padapter, param->value\);
+never ndisencryptstatus = Ndis802_11EncryptionDisabled;
+
+rule a station side's link is bound to the settings it is made with, and its frames' cipher and port are taken from them
+in core/rtw_mlme.c
+held psta->sec_bound = 1; => spin_lock_irqsave\(&psta->sta_xmitpriv\.tx_key_lock, flags\); => spin_unlock_irqrestore\(&psta->sta_xmitpriv\.tx_key_lock, flags\);
+in core/rtw_mlme.c rtw_joinbss_bind_sec
+call psta->sec_auth_algo = \(u8\)psec->dot11AuthAlgrthm;
+call psta->sec_grp_privacy = \(u8\)psec->dot118021XGrpPrivacy;
+guard if \(psec->dot11AuthAlgrthm != dot11AuthAlgrthm_8021X\) => psta->dot118021XPrivacy = psec->dot11PrivacyAlgrthm;
+in core/rtw_mlme.c rtw_joinbss_update_stainfo
+call rtw_joinbss_bind_sec\(padapter, psta\); before update_sta_info\(padapter, psta\);
+in core/rtw_sta_mgt.c
+held psta->sec_bound = 0; => spin_lock_irqsave\(&psta->sta_xmitpriv\.tx_key_lock, flags\); => spin_unlock_irqrestore\(&psta->sta_xmitpriv\.tx_key_lock, flags\);
+in core/rtw_xmit.c update_attrib_sec_info
+call switch \(RTW_STA_AUTH_ALGO\(psecuritypriv, psta\)\) \{
+never psecuritypriv->dot11AuthAlgrthm
+in core/rtw_recv.c rtw_rx_gate
+call port_open = !\(RTW_STA_AUTH_ALGO\(psecuritypriv, psta\) == dot11AuthAlgrthm_8021X && psta->ieee8021x_blocked\);
+never psecuritypriv->dot11AuthAlgrthm
+in core/rtw_cmd.c rtw_setstakey_cmd
+only check_fwstate\(pmlmepriv, WIFI_STATION_STATE\) => && !sta->sec_bound\)$
+in core/rtw_cmd.c rtw_setstakey_cmd_session
+only check_fwstate\(pmlmepriv, WIFI_STATION_STATE\) => && !sta->sec_bound\)$
+in core/rtw_sta_mgt.c rtw_sta_session_restart
+call psta->sec_bound = 0;

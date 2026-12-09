@@ -7079,14 +7079,16 @@ static void rtw_hal_construct_P2PBeacon(_adapter *padapter, u8 *pframe, u32 *pLe
 
 #ifdef CONFIG_IOCTL_CFG80211
 			if (pwdinfo->driver_interface == DRIVER_CFG80211) {
-				if (pmlmepriv->wps_beacon_ie && pmlmepriv->wps_beacon_ie_len > 0) {
+				/* the saved WPS IE goes where the beacon's own one is */
+				u32 wps_bcn_len = rtw_mlme_copy_ies(pmlmepriv, BIT(RTW_MLME_IE_WPS_BEACON), pframe + wps_offset);
+
+				if (wps_bcn_len) {
 					_rtw_memcpy(pframe, cur_network->IEs, wps_offset);
 					pframe += wps_offset;
 					pktlen += wps_offset;
 
-					_rtw_memcpy(pframe, pmlmepriv->wps_beacon_ie, pmlmepriv->wps_beacon_ie_len);
-					pframe += pmlmepriv->wps_beacon_ie_len;
-					pktlen += pmlmepriv->wps_beacon_ie_len;
+					pframe += wps_bcn_len;
+					pktlen += wps_bcn_len;
 
 					/* copy remainder_ie to pframe */
 					_rtw_memcpy(pframe, premainder_ie, remainder_ielen);
@@ -7188,9 +7190,7 @@ static void rtw_hal_construct_P2PBeacon(_adapter *padapter, u8 *pframe, u32 *pLe
 			u32 len;
 #ifdef CONFIG_IOCTL_CFG80211
 			if (pwdinfo->driver_interface == DRIVER_CFG80211) {
-				len = pmlmepriv->p2p_beacon_ie_len;
-				if (pmlmepriv->p2p_beacon_ie && len > 0)
-					_rtw_memcpy(pframe, pmlmepriv->p2p_beacon_ie, len);
+				len = rtw_mlme_copy_ies(pmlmepriv, BIT(RTW_MLME_IE_P2P_BEACON), pframe);
 			} else
 #endif /* CONFIG_IOCTL_CFG80211 */
 			{
@@ -7367,17 +7367,11 @@ static void rtw_hal_construct_P2PProbeRsp(_adapter *padapter, u8 *pframe, u32 *p
 
 #ifdef CONFIG_IOCTL_CFG80211
 	if (pwdinfo->driver_interface == DRIVER_CFG80211) {
-		if (pmlmepriv->wps_probe_resp_ie != NULL && pmlmepriv->p2p_probe_resp_ie != NULL) {
-			/* WPS IE */
-			_rtw_memcpy(pframe, pmlmepriv->wps_probe_resp_ie, pmlmepriv->wps_probe_resp_ie_len);
-			pktlen += pmlmepriv->wps_probe_resp_ie_len;
-			pframe += pmlmepriv->wps_probe_resp_ie_len;
+		/* the WPS IE, then the P2P IE: both, or neither */
+		u32 ies_len = rtw_mlme_copy_ies(pmlmepriv, BIT(RTW_MLME_IE_WPS_PROBE_RESP) | BIT(RTW_MLME_IE_P2P_PROBE_RESP), pframe);
 
-			/* P2P IE */
-			_rtw_memcpy(pframe, pmlmepriv->p2p_probe_resp_ie, pmlmepriv->p2p_probe_resp_ie_len);
-			pktlen += pmlmepriv->p2p_probe_resp_ie_len;
-			pframe += pmlmepriv->p2p_probe_resp_ie_len;
-		}
+		pktlen += ies_len;
+		pframe += ies_len;
 	} else
 #endif /* CONFIG_IOCTL_CFG80211		 */
 	{

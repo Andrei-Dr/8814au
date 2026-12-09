@@ -102,12 +102,17 @@ static inline int rtw_sec_connect_begin(struct rtw_sec_epoch *e)
  * ends an older link (rtw_sec_reset_queued() stamped it past), and to run
  * it here would clear what the first ones wrote. Returns whether the state
  * is cleared first.
+ *
+ * live: the interface has a link up (a WEP key a dynamic WEP rekey or the
+ * user sets on it). Its settings are in use: a reset owed then ends an older
+ * link or join, never this one, and it is void instead of run, or it would
+ * clear the live link's WEP and group keys under it.
  */
-static inline int rtw_sec_setting_begin(struct rtw_sec_epoch *e)
+static inline int rtw_sec_setting_begin(struct rtw_sec_epoch *e, int live)
 {
 	if (e->writes_open)
 		return 0;
-	return rtw_sec_connect_begin(e);
+	return rtw_sec_connect_begin(e) && !live;
 }
 
 /*

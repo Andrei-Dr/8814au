@@ -1,0 +1,5 @@
+*.dSYM/
+mlme_ie_test_asan
+mlme_ie_test_tsan
+mlme_ie_extract.h
+mutant.tmp

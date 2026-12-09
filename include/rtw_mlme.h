@@ -756,6 +756,39 @@ enum rtw_join_timeout {
 	RTW_JOIN_TIMEOUT_ASSOC,		/* no association response */
 };
 
+/*
+ * The IEs user space hands an interface (hostapd, wpa_supplicant) to add to
+ * its beacons, probe requests and responses, and association requests and
+ * responses (rtw_mlme.c).
+ */
+enum rtw_mlme_ie_id {
+	RTW_MLME_IE_WPS_PROBE_REQ,
+	RTW_MLME_IE_P2P_PROBE_REQ,
+	RTW_MLME_IE_WFD_PROBE_REQ,
+	RTW_MLME_IE_WPS_BEACON,
+	RTW_MLME_IE_P2P_BEACON,
+	RTW_MLME_IE_WFD_BEACON,
+	RTW_MLME_IE_WPS_PROBE_RESP,
+	RTW_MLME_IE_P2P_PROBE_RESP,
+	RTW_MLME_IE_WFD_PROBE_RESP,
+	RTW_MLME_IE_P2P_GO_PROBE_RESP,
+	RTW_MLME_IE_WFD_GO_PROBE_RESP,
+	RTW_MLME_IE_WPS_ASSOC_RESP,
+	RTW_MLME_IE_P2P_ASSOC_RESP,
+	RTW_MLME_IE_WFD_ASSOC_RESP,
+	RTW_MLME_IE_P2P_ASSOC_REQ,
+	RTW_MLME_IE_WFD_ASSOC_REQ,
+	RTW_MLME_IE_NUM
+};
+#define RTW_MLME_IE_ALL (BIT(RTW_MLME_IE_NUM) - 1)
+
+/* one saved IE: never written after it is published; freed by its last holder */
+struct rtw_mlme_ie {
+	ATOMIC_T ref;
+	u32 len;
+	u8 data[];
+};
+
 struct mlme_priv {
 
 	_lock	lock;
@@ -893,8 +926,9 @@ struct mlme_priv {
 	u8	acm_mask; /* for wmm acm mask */
 	RT_SCAN_TYPE	scan_mode; /* active: 1, passive: 0 */
 
-	u8 *wps_probe_req_ie;
-	u32 wps_probe_req_ie_len;
+	/* the IEs user space hands this interface: read and replaced only under it (rtw_mlme.c) */
+	_lock ie_lock;
+	struct rtw_mlme_ie *ie[RTW_MLME_IE_NUM];
 
 	u8 ext_capab_ie_data[8];/*currently for ap mode only*/
 	u8 ext_capab_ie_len;
@@ -947,33 +981,6 @@ struct mlme_priv {
 	/* u8 *wps_probe_req_ie; */
 	/* u32 wps_probe_req_ie_len; */
 
-	u8 *wps_beacon_ie;
-	u32 wps_beacon_ie_len;
-
-	u8 *wps_probe_resp_ie;
-	u32 wps_probe_resp_ie_len;
-
-	u8 *wps_assoc_resp_ie;
-	u32 wps_assoc_resp_ie_len;
-
-	u8 *p2p_beacon_ie;
-	u32 p2p_beacon_ie_len;
-
-	u8 *p2p_probe_req_ie;
-	u32 p2p_probe_req_ie_len;
-
-	u8 *p2p_probe_resp_ie;
-	u32 p2p_probe_resp_ie_len;
-
-	u8 *p2p_go_probe_resp_ie;		/* for GO */
-	u32 p2p_go_probe_resp_ie_len;	/* for GO */
-
-	u8 *p2p_assoc_req_ie;
-	u32 p2p_assoc_req_ie_len;
-
-	u8 *p2p_assoc_resp_ie;
-	u32 p2p_assoc_resp_ie_len;
-
 	_lock	bcn_update_lock;
 	u8		update_bcn;
 
@@ -986,23 +993,7 @@ struct mlme_priv {
 #endif /* #if defined (CONFIG_AP_MODE) && defined (CONFIG_NATIVEAP_MLME) */
 
 #if defined(CONFIG_WFD) && defined(CONFIG_IOCTL_CFG80211)
-	u8 *wfd_beacon_ie;
-	u32 wfd_beacon_ie_len;
 
-	u8 *wfd_probe_req_ie;
-	u32 wfd_probe_req_ie_len;
-
-	u8 *wfd_probe_resp_ie;
-	u32 wfd_probe_resp_ie_len;
-
-	u8 *wfd_go_probe_resp_ie;		/* for GO */
-	u32 wfd_go_probe_resp_ie_len;	/* for GO */
-
-	u8 *wfd_assoc_req_ie;
-	u32 wfd_assoc_req_ie_len;
-
-	u8 *wfd_assoc_resp_ie;
-	u32 wfd_assoc_resp_ie_len;
 #endif
 
 #ifdef RTK_DMP_PLATFORM
@@ -1287,6 +1278,11 @@ void rtw_set_scan_deny(_adapter *adapter, u32 ms);
 #endif
 
 void rtw_free_mlme_priv_ie_data(struct mlme_priv *pmlmepriv);
+
+int rtw_mlme_set_ie(struct mlme_priv *mlme, u32 id, const u8 *ie, u32 ie_len);
+u32 rtw_mlme_copy_ies(struct mlme_priv *mlme, u32 ids, u8 *dst);
+struct rtw_mlme_ie *rtw_mlme_get_ie(struct mlme_priv *mlme, u32 id);
+void rtw_mlme_put_ie(struct rtw_mlme_ie *blk);
 
 #define MLME_BEACON_IE			0
 #define MLME_PROBE_REQ_IE		1

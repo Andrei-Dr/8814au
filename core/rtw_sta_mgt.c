@@ -667,12 +667,18 @@ void rtw_sta_session_restart(_adapter *padapter, struct sta_info *psta)
 {
 	struct sta_priv *pstapriv = &padapter->stapriv;
 	_irqL irqL;
+	unsigned long flags;
 	int tid;
 
 	_enter_critical_bh(&pstapriv->sta_hash_lock, &irqL);
 	if (rtw_sta_session_live(psta->session))
 		WRITE_ONCE(psta->session, rtw_sta_session_issue(&pstapriv->session_last));
 	_exit_critical_bh(&pstapriv->sta_hash_lock, &irqL);
+
+	/* the settings bound to the entry were those of the association that is over */
+	spin_lock_irqsave(&psta->sta_xmitpriv.tx_key_lock, flags);
+	psta->sec_bound = 0;
+	spin_unlock_irqrestore(&psta->sta_xmitpriv.tx_key_lock, flags);
 
 	for (tid = 0; tid < TID_NUM; tid++)
 		rtw_rx_reorder_end_drop(padapter, &psta->recvreorder_ctrl[tid]);

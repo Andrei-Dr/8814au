@@ -56,3 +56,11 @@ order sint fw_state = get_fwstate\(pmlmepriv\) & ~_FW_UNDER_LINKING; => init_fws
 in core/rtw_mlme.c rtw_surveydone_event_callback
 guard if \(rtw_create_ibss_cmd\(adapter, 0\) != _SUCCESS\) \{ => init_fwstate\(pmlmepriv, fw_state\);
 order sint fw_state = get_fwstate\(pmlmepriv\) & ~\(_FW_UNDER_LINKING \| _FW_UNDER_SURVEY\); => init_fwstate\(pmlmepriv, WIFI_ADHOC_MASTER_STATE\); => if \(rtw_create_ibss_cmd\(adapter, 0\) != _SUCCESS\) \{
+
+rule a station-delete event that waited in the queue drops what is gone by its turn: a station's unless its link is up, to mlmeext's AP, with the AP's station; an IBSS peer's for a deleted peer; before its mac_id is reported; and tears down only the live link to the AP it names
+in core/rtw_mlme.c rtw_stadel_event_callback
+guard if \(check_fwstate\(pmlmepriv, WIFI_STATION_STATE\) && \(!_rtw_memcmp\(pstadel->macaddr, get_my_bssid\(&pmlmeinfo->network\), ETH_ALEN\) \|\| !check_fwstate\(pmlmepriv, _FW_LINKED\) \|\| psta == NULL\)\) \{ => goto exit; before rtw_sta_mstatus_disc_rpt\(|mlmeext_sta_del_event_callback\(|rtw_free_|rtw_indicate_disconnect\(
+guard if \(\(check_fwstate\(pmlmepriv, WIFI_ADHOC_MASTER_STATE\) \|\| check_fwstate\(pmlmepriv, WIFI_ADHOC_STATE\)\) && psta == NULL\) \{ => goto exit; before rtw_sta_mstatus_disc_rpt\(|mlmeext_sta_del_event_callback\(|rtw_free_|rtw_create_ibss_cmd\(
+guard if \(check_fwstate\(pmlmepriv, WIFI_STATION_STATE\) && check_fwstate\(pmlmepriv, _FW_LINKED\) && _rtw_memcmp\(pstadel->macaddr, tgt_network->network\.MacAddress, ETH_ALEN\)\) \{ => rtw_free_assoc_resources\(adapter, _TRUE\); => rtw_indicate_disconnect\(adapter, \*\(u16 \*\)pstadel->rsvd, pstadel->locally_generated\);
+count 1 rtw_free_assoc_resources\(
+count 1 rtw_indicate_disconnect\(

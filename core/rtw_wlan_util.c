@@ -4809,7 +4809,6 @@ int rtw_parse_ssid_list_tlv(char **list_str, pno_ssid_t *ssid,
 			    int max, int *bytes_left)
 {
 	char *str;
-
 	int idx = 0;
 
 	if ((list_str == NULL) || (*list_str == NULL) || (*bytes_left < 0)) {
@@ -4817,8 +4816,15 @@ int rtw_parse_ssid_list_tlv(char **list_str, pno_ssid_t *ssid,
 		return -1;
 	}
 
+	/*
+	 * Each SSID is its letter, a length byte and that many bytes; a length
+	 * of 0 is the broadcast SSID. The bytes are the caller's: the length
+	 * is read unsigned, and an SSID that does not fit the command, an
+	 * SSID or the table fails the list.
+	 */
 	str = *list_str;
 	while (*bytes_left > 0) {
+		u8 ssid_len;
 
 		if (str[0] != CSCAN_TLV_TYPE_SSID_IE) {
 			*list_str = str;
@@ -4826,47 +4832,29 @@ int rtw_parse_ssid_list_tlv(char **list_str, pno_ssid_t *ssid,
 			return idx;
 		}
 
-		/* Get proper CSCAN_TLV_TYPE_SSID_IE */
-		*bytes_left -= 1;
-		str += 1;
+		if (idx >= max) {
+			RTW_INFO("%s number of SSIDs more than %d\n", __func__, max);
+			return -1;
+		}
+		if (*bytes_left < 2) {
+			RTW_INFO("%s SSID length missing\n", __func__);
+			return -1;
+		}
+		ssid_len = (u8)str[1];
+		*bytes_left -= 2;
+		str += 2;
 
-		if (str[0] == 0) {
-			/* Broadcast SSID */
-			ssid[idx].SSID_len = 0;
-			memset((char *)ssid[idx].SSID, 0x0, WLAN_SSID_MAXLEN);
-			*bytes_left -= 1;
-			str += 1;
-
-			RTW_INFO("BROADCAST SCAN  left=%d\n", *bytes_left);
-		} else if (str[0] <= WLAN_SSID_MAXLEN) {
-			/* Get proper SSID size */
-			ssid[idx].SSID_len = str[0];
-			*bytes_left -= 1;
-			str += 1;
-
-			/* Get SSID */
-			if (ssid[idx].SSID_len > *bytes_left) {
-				RTW_INFO("%s out of memory range len=%d but left=%d\n",
-					__func__, ssid[idx].SSID_len, *bytes_left);
-				return -1;
-			}
-
-			memcpy((char *)ssid[idx].SSID, str, ssid[idx].SSID_len);
-
-			*bytes_left -= ssid[idx].SSID_len;
-			str += ssid[idx].SSID_len;
-
-			RTW_INFO("%s :size=%d left=%d\n",
-				(char *)ssid[idx].SSID, ssid[idx].SSID_len, *bytes_left);
-		} else {
-			RTW_INFO("### SSID size more that %d\n", str[0]);
+		if (ssid_len > WLAN_SSID_MAXLEN || ssid_len > *bytes_left) {
+			RTW_INFO("%s SSID size %u, %d bytes left\n", __func__, ssid_len, *bytes_left);
 			return -1;
 		}
 
-		if (idx++ >  max) {
-			RTW_INFO("%s number of SSIDs more that %d\n", __func__, idx);
-			return -1;
-		}
+		ssid[idx].SSID_len = ssid_len;
+		memset(ssid[idx].SSID, 0, WLAN_SSID_MAXLEN);
+		memcpy(ssid[idx].SSID, str, ssid_len);
+		*bytes_left -= ssid_len;
+		str += ssid_len;
+		idx++;
 	}
 
 	*list_str = str;

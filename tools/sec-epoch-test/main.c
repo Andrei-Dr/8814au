@@ -211,7 +211,7 @@ static void test_fixed(void)
 	 */
 	memset(&e, 0, sizeof(e));
 	rtw_sec_join_issued(&e);
-	CHECK(!rtw_sec_setting_begin(&e));
+	CHECK(!rtw_sec_setting_begin(&e, 0));
 	s = rtw_sec_reset_queued(&e);
 	CHECK(!rtw_sec_join_asked(&e, 1));
 	CHECK(!rtw_sec_reset_due(&e, s));
@@ -219,25 +219,51 @@ static void test_fixed(void)
 	memset(&e, 0, sizeof(e));
 	rtw_sec_join_issued(&e);
 	s = rtw_sec_reset_queued(&e);
-	CHECK(rtw_sec_setting_begin(&e));
+	CHECK(rtw_sec_setting_begin(&e, 0));
 	CHECK(!rtw_sec_join_asked(&e, 1));
 	CHECK(!rtw_sec_reset_due(&e, s));
 	/* a second setting is the same connect's: a reset that came to be owed after the first does not clear the first */
 	memset(&e, 0, sizeof(e));
-	CHECK(!rtw_sec_setting_begin(&e));
+	CHECK(!rtw_sec_setting_begin(&e, 0));
 	s = rtw_sec_reset_queued(&e);
-	CHECK(!rtw_sec_setting_begin(&e));
+	CHECK(!rtw_sec_setting_begin(&e, 0));
 	CHECK(e.reset_owed);
 	CHECK(!rtw_sec_join_asked(&e, 1));
 	CHECK(!rtw_sec_reset_due(&e, s));
 	/* once the join is issued, the next setting begins the next connect */
 	rtw_sec_join_issued(&e);
 	s = rtw_sec_reset_queued(&e);
-	CHECK(rtw_sec_setting_begin(&e));
+	CHECK(rtw_sec_setting_begin(&e, 0));
 	CHECK(!rtw_sec_reset_due(&e, s));
+	/*
+	 * A setting a live link takes (a WEP key a dynamic WEP rekey or the user
+	 * sets on it) while a reset is owed: what is owed ends an older link or
+	 * join, not the live one, whose keys are in use. It clears nothing,
+	 * there or when its turn comes; the setting still begins the next
+	 * connect.
+	 */
+	memset(&e, 0, sizeof(e));
+	rtw_sec_join_issued(&e);
+	s = rtw_sec_reset_queued(&e);
+	CHECK(!rtw_sec_setting_begin(&e, 1));
+	CHECK(!e.reset_owed && e.writes_open);
+	CHECK(!rtw_sec_reset_due(&e, s));
+	/* the same with the link's end owed from before its join was issued */
+	memset(&e, 0, sizeof(e));
+	s = rtw_sec_reset_queued(&e);
+	rtw_sec_join_issued(&e);
+	e.reset_owed = 1;
+	CHECK(!rtw_sec_setting_begin(&e, 1));
+	CHECK(!rtw_sec_reset_due(&e, s));
+	/* with no link up, the owed reset runs before the setting, as above */
+	memset(&e, 0, sizeof(e));
+	rtw_sec_join_issued(&e);
+	s = rtw_sec_reset_queued(&e);
+	CHECK(rtw_sec_setting_begin(&e, 0));
+
 	/* with nothing written since the link ended, the user's join clears: the settings are the old link's */
 	memset(&e, 0, sizeof(e));
-	CHECK(!rtw_sec_setting_begin(&e));
+	CHECK(!rtw_sec_setting_begin(&e, 0));
 	rtw_sec_join_issued(&e);
 	s = rtw_sec_reset_queued(&e);
 	CHECK(rtw_sec_join_asked(&e, 1));
@@ -272,7 +298,7 @@ static void test_fixed(void)
 	s = rtw_sec_reset_queued(&e);
 	CHECK(rtw_sec_reset_due(&e, s));
 	/* a setting written after it begins the next connect */
-	CHECK(!rtw_sec_setting_begin(&e));
+	CHECK(!rtw_sec_setting_begin(&e, 0));
 	CHECK(e.writes_open);
 
 	/*
@@ -361,7 +387,7 @@ static void test_random(unsigned long rounds)
 	u32 stamp[MAX_PENDING];
 	unsigned long hands_at[MAX_PENDING], hands = 0, join_hands = 0, ask_hands = 0;
 	int void_at[MAX_PENDING];	/* queued while a connect's settings waited for their join */
-	int pending = 0, owed = 0, writes = 0, by_user;
+	int pending = 0, owed = 0, writes = 0, by_user, live;
 	unsigned long r;
 
 	memset(&e, 0, sizeof(e));
@@ -429,8 +455,9 @@ static void test_random(unsigned long rounds)
 			hands++;
 			join_hands = hands;
 			break;
-		case 7: /* one setting is written by a request of its own */
-			CHECK(rtw_sec_setting_begin(&e) == (writes ? 0 : owed));
+		case 7: /* one setting is written by a request of its own, maybe on a live link */
+			live = rnd() & 1;
+			CHECK(rtw_sec_setting_begin(&e, live) == (writes ? 0 : owed && !live));
 			if (!writes) {
 				owed = 0;
 				writes = 1;

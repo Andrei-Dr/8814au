@@ -2081,6 +2081,61 @@ static int rtw_wx_set_mlme(struct net_device *dev,
 	return ret;
 }
 
+/*
+ * The sections of a CSCAN request after its header, into the SSIDs of a
+ * scan. An SSID section is its letter, a length byte and that many bytes of
+ * SSID (a length of 0 names none); the other sections are their letter and a
+ * fixed number of bytes this driver does not use. Every byte is the caller's,
+ * so the length is a byte read unsigned (as a signed char a length over 127
+ * moved the parse backward, or held it in place for good), and the parse
+ * stops at a section it does not know, one that runs past the end of the
+ * request, an SSID longer than an SSID is, or one SSID more than a scan holds.
+ */
+static void rtw_wx_cscan_parse(struct sitesurvey_parm *parm, const u8 *pos, int len)
+{
+	const int ssid_max = sizeof(parm->ssid[0].Ssid);
+	u8 ssid_num = 0;
+
+	while (len >= 1) {
+		u8 section = *pos++;
+		int width;
+
+		len--;
+		switch (section) {
+		case WEXT_CSCAN_SSID_SECTION:
+			if (len < 1)
+				goto out;
+			width = *pos++;
+			len--;
+			if (width > len || width > ssid_max)
+				goto out;
+			if (width) {
+				if (ssid_num >= RTW_SSID_SCAN_AMOUNT)
+					goto out;
+				parm->ssid[ssid_num].SsidLength = width;
+				_rtw_memcpy(parm->ssid[ssid_num].Ssid, pos, width);
+				ssid_num++;
+			}
+			break;
+		case WEXT_CSCAN_CHANNEL_SECTION:
+		case WEXT_CSCAN_TYPE_SECTION:
+			width = 1;
+			break;
+		case WEXT_CSCAN_ACTV_DWELL_SECTION:
+		case WEXT_CSCAN_PASV_DWELL_SECTION:
+		case WEXT_CSCAN_HOME_DWELL_SECTION:
+			width = 2;
+			break;
+		default:
+			goto out;
+		}
+		pos += width;
+		len -= width;
+	}
+out:
+	parm->ssid_num = ssid_num;
+}
+
 static int rtw_wx_set_scan(struct net_device *dev, struct iw_request_info *a,
 			   union iwreq_data *wrqu, char *extra)
 {
@@ -2215,7 +2270,7 @@ static int rtw_wx_set_scan(struct net_device *dev, struct iw_request_info *a,
 			parm.ssid[0].SsidLength = len;
 			parm.ssid_num = 1;
 
-			RTW_INFO("IW_SCAN_THIS_ESSID, ssid=%s, len=%d\n", req->essid, req->essid_len);
+			RTW_INFO("IW_SCAN_THIS_ESSID, ssid=%.*s, len=%d\n", len, req->essid, req->essid_len);
 
 			_status = rtw_set_802_11_bssid_list_scan(padapter, &parm);
 
@@ -2228,84 +2283,9 @@ static int rtw_wx_set_scan(struct net_device *dev, struct iw_request_info *a,
 		if (wrqu->data.length >= WEXT_CSCAN_HEADER_SIZE
 		    && _rtw_memcmp(extra, WEXT_CSCAN_HEADER, WEXT_CSCAN_HEADER_SIZE) == _TRUE
 		   ) {
-			int len = wrqu->data.length - WEXT_CSCAN_HEADER_SIZE;
-			char *pos = extra + WEXT_CSCAN_HEADER_SIZE;
-			char section;
-			char sec_len;
-			int ssid_index = 0;
-
-			/* RTW_INFO("%s COMBO_SCAN header is recognized\n", __FUNCTION__); */
 			rtw_init_sitesurvey_parm(padapter, &parm);
-
-			while (len >= 1) {
-				section = *(pos++);
-				len -= 1;
-
-				switch (section) {
-				case WEXT_CSCAN_SSID_SECTION:
-					/* RTW_INFO("WEXT_CSCAN_SSID_SECTION\n"); */
-					if (len < 1) {
-						len = 0;
-						break;
-					}
-
-					sec_len = *(pos++);
-					len -= 1;
-
-					if (sec_len > 0 && sec_len <= len) {
-
-						parm.ssid[ssid_index].SsidLength = sec_len;
-						_rtw_memcpy(&parm.ssid[ssid_index].Ssid, pos, sec_len);
-
-						/* RTW_INFO("%s COMBO_SCAN with specific parm.ssid:%s, %d\n", __FUNCTION__ */
-						/*	, parm.ssid[ssid_index].Ssid, parm.ssid[ssid_index].SsidLength); */
-						ssid_index++;
-					}
-
-					pos += sec_len;
-					len -= sec_len;
-					break;
-
-
-				case WEXT_CSCAN_CHANNEL_SECTION:
-					/* RTW_INFO("WEXT_CSCAN_CHANNEL_SECTION\n"); */
-					pos += 1;
-					len -= 1;
-					break;
-				case WEXT_CSCAN_ACTV_DWELL_SECTION:
-					/* RTW_INFO("WEXT_CSCAN_ACTV_DWELL_SECTION\n"); */
-					pos += 2;
-					len -= 2;
-					break;
-				case WEXT_CSCAN_PASV_DWELL_SECTION:
-					/* RTW_INFO("WEXT_CSCAN_PASV_DWELL_SECTION\n"); */
-					pos += 2;
-					len -= 2;
-					break;
-				case WEXT_CSCAN_HOME_DWELL_SECTION:
-					/* RTW_INFO("WEXT_CSCAN_HOME_DWELL_SECTION\n"); */
-					pos += 2;
-					len -= 2;
-					break;
-				case WEXT_CSCAN_TYPE_SECTION:
-					/* RTW_INFO("WEXT_CSCAN_TYPE_SECTION\n"); */
-					pos += 1;
-					len -= 1;
-					break;
-#if 0
-				case WEXT_CSCAN_NPROBE_SECTION:
-					RTW_INFO("WEXT_CSCAN_NPROBE_SECTION\n");
-					break;
-#endif
-
-				default:
-					/* RTW_INFO("Unknown CSCAN section %c\n", section); */
-					len = 0; /* stop parsing */
-				}
-				/* RTW_INFO("len:%d\n", len); */
-
-			}
-			parm.ssid_num = ssid_index;
+			rtw_wx_cscan_parse(&parm, (const u8 *)extra + WEXT_CSCAN_HEADER_SIZE,
+					   wrqu->data.length - WEXT_CSCAN_HEADER_SIZE);
 
 			/* jeff: it has still some scan paramater to parse, we only do this now... */
 			_status = rtw_set_802_11_bssid_list_scan(padapter, &parm);
@@ -3118,6 +3098,41 @@ static int rtw_wx_set_gen_ie(struct net_device *dev,
 	return ret;
 }
 
+/*
+ * IW_AUTH_DROP_UNENCRYPTED. wpa_supplicant sends it when it is loaded and
+ * unloaded and at the start of every association's settings, with 1 when
+ * the association will be protected: nothing earlier tells whether it will
+ * be. With 1, and no WEP key in place (ndisencryptstatus
+ * Encryption1Enabled is the initial value or WEP's), the settings start
+ * from open with no privacy, and the requests after it set them up, so the
+ * CAP_PRIVACY of the join follows them.
+ *
+ * Not while a link is up: these are then the settings its frames are
+ * protected by, and "open, no privacy" sent them in the clear. Nothing is
+ * lost by leaving them: the next request, the authentication algorithm,
+ * ends the link (rtw_wx_set_auth()) and its first write runs the reset that
+ * end owes (rtw_sec_next_setting()), which writes the same. Nor is this a
+ * setting of the next association for rtw_sec_epoch.h: as one, written
+ * while the link is up, it would void that reset.
+ */
+static void rtw_wx_drop_unencrypted(_adapter *padapter, u32 value)
+{
+	struct security_priv *psecuritypriv = &padapter->securitypriv;
+
+	if (check_fwstate(&padapter->mlmepriv, _FW_LINKED))
+		return;
+	if (psecuritypriv->ndisencryptstatus == Ndis802_11Encryption1Enabled)
+		return;
+	if (!value)
+		return;
+
+	psecuritypriv->ndisencryptstatus = Ndis802_11EncryptionDisabled;
+	psecuritypriv->dot11PrivacyAlgrthm = _NO_PRIVACY_;
+	psecuritypriv->dot118021XGrpPrivacy = _NO_PRIVACY_;
+	psecuritypriv->dot11AuthAlgrthm = dot11AuthAlgrthm_Open;
+	psecuritypriv->ndisauthtype = Ndis802_11AuthModeOpen;
+}
+
 static int rtw_wx_set_auth(struct net_device *dev,
 			   struct iw_request_info *info,
 			   union iwreq_data *wrqu, char *extra)
@@ -3184,40 +3199,9 @@ static int rtw_wx_set_auth(struct net_device *dev,
 		}
 		break;
 	}
-	case IW_AUTH_DROP_UNENCRYPTED: {
-		/* HACK:
-		 *
-		 * wpa_supplicant calls set_wpa_enabled when the driver
-		 * is loaded and unloaded, regardless of if WPA is being
-		 * used.  No other calls are made which can be used to
-		 * determine if encryption will be used or not prior to
-		 * association being expected.  If encryption is not being
-		 * used, drop_unencrypted is set to false, else true -- we
-		 * can use this to determine if the CAP_PRIVACY_ON bit should
-		 * be set.
-		 */
-
-		if (padapter->securitypriv.ndisencryptstatus == Ndis802_11Encryption1Enabled) {
-			break;/* it means init value, or using wep, ndisencryptstatus = Ndis802_11Encryption1Enabled, */
-			/* then it needn't reset it; */
-		}
-
-		/*
-		 * Not a setting of the next association for rtw_sec_epoch.h:
-		 * wpa_supplicant sends this before the authentication algorithm,
-		 * on a link that is still up, and what it writes is what the
-		 * reset of a link writes.
-		 */
-		if (param->value) {
-			padapter->securitypriv.ndisencryptstatus = Ndis802_11EncryptionDisabled;
-			padapter->securitypriv.dot11PrivacyAlgrthm = _NO_PRIVACY_;
-			padapter->securitypriv.dot118021XGrpPrivacy = _NO_PRIVACY_;
-			padapter->securitypriv.dot11AuthAlgrthm = dot11AuthAlgrthm_Open; /* open system */
-			padapter->securitypriv.ndisauthtype = Ndis802_11AuthModeOpen;
-		}
-
+	case IW_AUTH_DROP_UNENCRYPTED:
+		rtw_wx_drop_unencrypted(padapter, param->value);
 		break;
-	}
 
 	case IW_AUTH_80211_AUTH_ALG:
 
@@ -7776,20 +7760,13 @@ static int rtw_set_wps_beacon(struct net_device *dev, struct ieee_param *param, 
 	if (ie_len > MAX_WPS_IE_LEN)
 		return -EINVAL;
 
-	if (pmlmepriv->wps_beacon_ie) {
-		rtw_mfree(pmlmepriv->wps_beacon_ie, pmlmepriv->wps_beacon_ie_len);
-		pmlmepriv->wps_beacon_ie = NULL;
-	}
+	rtw_mlme_set_ie(pmlmepriv, RTW_MLME_IE_WPS_BEACON, NULL, 0);
 
 	if (ie_len > 0) {
-		pmlmepriv->wps_beacon_ie = rtw_malloc(ie_len);
-		pmlmepriv->wps_beacon_ie_len = ie_len;
-		if (pmlmepriv->wps_beacon_ie == NULL) {
+		if (rtw_mlme_set_ie(pmlmepriv, RTW_MLME_IE_WPS_BEACON, param->u.bcn_ie.buf, ie_len) != _SUCCESS) {
 			RTW_INFO("%s()-%d: rtw_malloc() ERROR!\n", __FUNCTION__, __LINE__);
 			return -EINVAL;
 		}
-
-		_rtw_memcpy(pmlmepriv->wps_beacon_ie, param->u.bcn_ie.buf, ie_len);
 
 		update_beacon(padapter, _VENDOR_SPECIFIC_IE_, wps_oui, _TRUE, 0);
 
@@ -7820,19 +7797,13 @@ static int rtw_set_wps_probe_resp(struct net_device *dev, struct ieee_param *par
 	if (ie_len > MAX_WPS_IE_LEN)
 		return -EINVAL;
 
-	if (pmlmepriv->wps_probe_resp_ie) {
-		rtw_mfree(pmlmepriv->wps_probe_resp_ie, pmlmepriv->wps_probe_resp_ie_len);
-		pmlmepriv->wps_probe_resp_ie = NULL;
-	}
+	rtw_mlme_set_ie(pmlmepriv, RTW_MLME_IE_WPS_PROBE_RESP, NULL, 0);
 
 	if (ie_len > 0) {
-		pmlmepriv->wps_probe_resp_ie = rtw_malloc(ie_len);
-		pmlmepriv->wps_probe_resp_ie_len = ie_len;
-		if (pmlmepriv->wps_probe_resp_ie == NULL) {
+		if (rtw_mlme_set_ie(pmlmepriv, RTW_MLME_IE_WPS_PROBE_RESP, param->u.bcn_ie.buf, ie_len) != _SUCCESS) {
 			RTW_INFO("%s()-%d: rtw_malloc() ERROR!\n", __FUNCTION__, __LINE__);
 			return -EINVAL;
 		}
-		_rtw_memcpy(pmlmepriv->wps_probe_resp_ie, param->u.bcn_ie.buf, ie_len);
 	}
 
 
@@ -7858,20 +7829,13 @@ static int rtw_set_wps_assoc_resp(struct net_device *dev, struct ieee_param *par
 	if (ie_len > MAX_WPS_IE_LEN)
 		return -EINVAL;
 
-	if (pmlmepriv->wps_assoc_resp_ie) {
-		rtw_mfree(pmlmepriv->wps_assoc_resp_ie, pmlmepriv->wps_assoc_resp_ie_len);
-		pmlmepriv->wps_assoc_resp_ie = NULL;
-	}
+	rtw_mlme_set_ie(pmlmepriv, RTW_MLME_IE_WPS_ASSOC_RESP, NULL, 0);
 
 	if (ie_len > 0) {
-		pmlmepriv->wps_assoc_resp_ie = rtw_malloc(ie_len);
-		pmlmepriv->wps_assoc_resp_ie_len = ie_len;
-		if (pmlmepriv->wps_assoc_resp_ie == NULL) {
+		if (rtw_mlme_set_ie(pmlmepriv, RTW_MLME_IE_WPS_ASSOC_RESP, param->u.bcn_ie.buf, ie_len) != _SUCCESS) {
 			RTW_INFO("%s()-%d: rtw_malloc() ERROR!\n", __FUNCTION__, __LINE__);
 			return -EINVAL;
 		}
-
-		_rtw_memcpy(pmlmepriv->wps_assoc_resp_ie, param->u.bcn_ie.buf, ie_len);
 	}
 
 
@@ -8207,26 +8171,32 @@ static int rtw_wx_set_priv(struct net_device *dev,
 	if (dwrq->length == 0)
 		return -EINVAL;
 
+	/*
+	 * The request is the caller's bytes, with no NUL it has to end in, and
+	 * the reply is written over it: one byte more for the NUL that ends
+	 * both, and every reply bounded to the block.
+	 */
 	len = dwrq->length;
-	ext = rtw_vmalloc(len);
+	ext = rtw_vmalloc(len + 1);
 	if (!ext)
 		return -ENOMEM;
 
 	if (copy_from_user(ext, dwrq->pointer, len)) {
-		rtw_vmfree(ext, len);
+		rtw_vmfree(ext, len + 1);
 		return -EFAULT;
 	}
+	ext[len] = '\0';
 
 
 
 #ifdef CONFIG_DEBUG_RTW_WX_SET_PRIV
-	ext_dbg = rtw_vmalloc(len);
+	ext_dbg = rtw_vmalloc(len + 1);
 	if (!ext_dbg) {
-		rtw_vmfree(ext, len);
+		rtw_vmfree(ext, len + 1);
 		return -ENOMEM;
 	}
 
-	_rtw_memcpy(ext_dbg, ext, len);
+	_rtw_memcpy(ext_dbg, ext, len + 1);
 #endif
 
 	/* added for wps2.0 @20110524 */
@@ -8241,23 +8211,11 @@ static int rtw_wx_set_priv(struct net_device *dev,
 		    (_rtw_memcmp(&probereq_wpsie[2], wps_oui, 4) == _TRUE)) {
 			cp_sz = probereq_wpsie_len > MAX_WPS_IE_LEN ? MAX_WPS_IE_LEN : probereq_wpsie_len;
 
-			if (pmlmepriv->wps_probe_req_ie) {
-				u32 free_len = pmlmepriv->wps_probe_req_ie_len;
-				pmlmepriv->wps_probe_req_ie_len = 0;
-				rtw_mfree(pmlmepriv->wps_probe_req_ie, free_len);
-				pmlmepriv->wps_probe_req_ie = NULL;
-			}
-
-			pmlmepriv->wps_probe_req_ie = rtw_malloc(cp_sz);
-			if (pmlmepriv->wps_probe_req_ie == NULL) {
+			if (rtw_mlme_set_ie(pmlmepriv, RTW_MLME_IE_WPS_PROBE_REQ, probereq_wpsie, cp_sz) != _SUCCESS) {
 				printk("%s()-%d: rtw_malloc() ERROR!\n", __FUNCTION__, __LINE__);
 				ret =  -EINVAL;
 				goto FREE_EXT;
-
 			}
-
-			_rtw_memcpy(pmlmepriv->wps_probe_req_ie, probereq_wpsie, cp_sz);
-			pmlmepriv->wps_probe_req_ie_len = cp_sz;
 
 		}
 
@@ -8289,27 +8247,30 @@ static int rtw_wx_set_priv(struct net_device *dev,
 		struct	wlan_network	*pcur_network = &pmlmepriv->cur_network;
 
 		if (check_fwstate(pmlmepriv, _FW_LINKED) == _TRUE)
-			sprintf(ext, "%s rssi %d", pcur_network->network.Ssid.Ssid, padapter->recvpriv.rssi);
+			snprintf(ext, len + 1, "%.*s rssi %d",
+				 (int)rtw_min(pcur_network->network.Ssid.SsidLength,
+					      sizeof(pcur_network->network.Ssid.Ssid)),
+				 pcur_network->network.Ssid.Ssid, padapter->recvpriv.rssi);
 		else
-			sprintf(ext, "OK");
+			snprintf(ext, len + 1, "OK");
 	}
 		break;
 	case ANDROID_WIFI_CMD_LINKSPEED: {
 		u16 mbps = rtw_get_cur_max_rate(padapter) / 10;
-		sprintf(ext, "LINKSPEED %d", mbps);
+		snprintf(ext, len + 1, "LINKSPEED %d", mbps);
 	}
 		break;
 	case ANDROID_WIFI_CMD_MACADDR:
-		sprintf(ext, "MACADDR = " MAC_FMT, MAC_ARG(dev->dev_addr));
+		snprintf(ext, len + 1, "MACADDR = " MAC_FMT, MAC_ARG(dev->dev_addr));
 		break;
 	case ANDROID_WIFI_CMD_SCAN_ACTIVE: {
 		/* rtw_set_scan_mode(padapter, SCAN_ACTIVE); */
-		sprintf(ext, "OK");
+		snprintf(ext, len + 1, "OK");
 	}
 		break;
 	case ANDROID_WIFI_CMD_SCAN_PASSIVE: {
 		/* rtw_set_scan_mode(padapter, SCAN_PASSIVE); */
-		sprintf(ext, "OK");
+		snprintf(ext, len + 1, "OK");
 	}
 		break;
 
@@ -8317,7 +8278,7 @@ static int rtw_wx_set_priv(struct net_device *dev,
 		char country_code[10] = "";
 		sscanf(ext, "%*s %9s", country_code);
 		rtw_set_country(padapter, country_code);
-		sprintf(ext, "OK");
+		snprintf(ext, len + 1, "OK");
 	}
 		break;
 	default:
@@ -8326,7 +8287,7 @@ static int rtw_wx_set_priv(struct net_device *dev,
 			dev->name, ext_dbg);
 		#endif
 
-		sprintf(ext, "OK");
+		snprintf(ext, len + 1, "OK");
 
 	}
 
@@ -8342,9 +8303,9 @@ static int rtw_wx_set_priv(struct net_device *dev,
 
 FREE_EXT:
 
-	rtw_vmfree(ext, len);
+	rtw_vmfree(ext, len + 1);
 	#ifdef CONFIG_DEBUG_RTW_WX_SET_PRIV
-	rtw_vmfree(ext_dbg, len);
+	rtw_vmfree(ext_dbg, len + 1);
 	#endif
 
 	/* RTW_INFO("rtw_wx_set_priv: (SIOCSIWPRIV) %s ret=%d\n",  */

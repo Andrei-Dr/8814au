@@ -3019,6 +3019,7 @@ static void update_bcn_wmm_ie(_adapter *padapter)
 static void update_bcn_wps_ie(_adapter *padapter)
 {
 	u8 *pwps_ie = NULL, *pwps_ie_src, *premainder_ie, *pbackup_remainder_ie = NULL;
+	struct rtw_mlme_ie *wps_src;
 	uint wps_ielen = 0, wps_offset, remainder_ielen;
 	struct mlme_priv *pmlmepriv = &(padapter->mlmepriv);
 	struct mlme_ext_priv	*pmlmeext = &(padapter->mlmeextpriv);
@@ -3035,17 +3036,18 @@ static void update_bcn_wps_ie(_adapter *padapter)
 	if (pwps_ie == NULL || wps_ielen == 0)
 		return;
 
-	pwps_ie_src = pmlmepriv->wps_beacon_ie;
-	if (pwps_ie_src == NULL)
+	wps_src = rtw_mlme_get_ie(pmlmepriv, RTW_MLME_IE_WPS_BEACON);
+	if (wps_src == NULL)
 		return;
+	pwps_ie_src = wps_src->data;
 
 	/*
 	 * The saved element is copied below by the length it states in its
 	 * second byte. The legacy hostapd ioctl saves whatever it was handed:
 	 * the element must have that byte, and lie inside what was saved.
 	 */
-	if (!rtw_ie_whole(pwps_ie_src, pmlmepriv->wps_beacon_ie_len))
-		return;
+	if (!rtw_ie_whole(pwps_ie_src, wps_src->len))
+		goto put;
 
 	wps_offset = (uint)(pwps_ie - ie);
 
@@ -3089,6 +3091,9 @@ static void update_bcn_wps_ie(_adapter *padapter)
 		}
 	}
 #endif
+
+put:
+	rtw_mlme_put_ie(wps_src);
 }
 
 static void update_bcn_p2p_ie(_adapter *padapter)
@@ -5276,11 +5281,13 @@ u16 rtw_ap_parse_sta_security_ie(_adapter *adapter, struct sta_info *sta, struct
 			&& (sta->flags & (WLAN_STA_WPS | WLAN_STA_MAYBE_WPS))
 		) {
 			struct mlme_priv *mlme = &adapter->mlmepriv;
+			struct rtw_mlme_ie *wps_bcn = rtw_mlme_get_ie(mlme, RTW_MLME_IE_WPS_BEACON);
 
-			if (mlme->wps_beacon_ie) {
+			if (wps_bcn) {
 				u8 selected_registrar = 0;
 
-				rtw_get_wps_attr_content(mlme->wps_beacon_ie, mlme->wps_beacon_ie_len, WPS_ATTR_SELECTED_REGISTRAR, &selected_registrar, NULL);
+				rtw_get_wps_attr_content(wps_bcn->data, wps_bcn->len, WPS_ATTR_SELECTED_REGISTRAR, &selected_registrar, NULL);
+				rtw_mlme_put_ie(wps_bcn);
 
 				if (!selected_registrar) {
 					RTW_INFO("selected_registrar is _FALSE , or AP is not ready to do WPS\n");

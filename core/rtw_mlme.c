@@ -67,6 +67,7 @@ sint	_rtw_init_mlme_priv(_adapter *padapter)
 	pmlmepriv->scan_mode = SCAN_ACTIVE; /* 1: active, 0: pasive. Maybe someday we should rename this varable to "active_mode" (Jeff) */
 
 	_rtw_spinlock_init(&(pmlmepriv->lock));
+	_rtw_spinlock_init(&pmlmepriv->ie_lock);
 	_rtw_init_queue(&(pmlmepriv->free_bss_pool));
 	_rtw_init_queue(&(pmlmepriv->scanned_queue));
 
@@ -156,10 +157,12 @@ void rtw_mfree_mlme_priv_lock(struct mlme_priv *pmlmepriv);
 void rtw_mfree_mlme_priv_lock(struct mlme_priv *pmlmepriv)
 {
 	_rtw_spinlock_free(&pmlmepriv->lock);
+	_rtw_spinlock_free(&pmlmepriv->ie_lock);
 	_rtw_spinlock_free(&(pmlmepriv->free_bss_pool.lock));
 	_rtw_spinlock_free(&(pmlmepriv->scanned_queue.lock));
 }
 
+#ifdef CONFIG_RTW_80211R
 static void rtw_free_mlme_ie_data(u8 **ppie, u32 *plen)
 {
 	if (*ppie) {
@@ -168,32 +171,126 @@ static void rtw_free_mlme_ie_data(u8 **ppie, u32 *plen)
 		*ppie = NULL;
 	}
 }
+#endif
+
+/*
+ * The IEs user space hands an interface (enum rtw_mlme_ie_id) are replaced
+ * from process context (cfg80211 operations, private ioctls) while the
+ * command thread and the receive path build beacons, probe requests and
+ * responses, and association requests and responses from them, and the
+ * command thread drops them at a disconnect or when the AP stops. Each one is
+ * a counted block that is never written after it is published:
+ * rtw_mlme_set_ie() publishes a new one and retires the old one under
+ * ie_lock; a reader copies blocks under the lock (rtw_mlme_copy_ies()) or
+ * holds one (rtw_mlme_get_ie()) and lets it go (rtw_mlme_put_ie()); the last
+ * holder frees it. Nothing else touches mlme->ie[].
+ */
+
+/*
+ * Replace one IE with a copy of (ie, ie_len), or drop it (ie NULL or ie_len
+ * 0). The block is made before the lock is taken, and the old one let go
+ * after the lock is. An allocation failure drops the IE: _FAIL.
+ */
+int rtw_mlme_set_ie(struct mlme_priv *mlme, u32 id, const u8 *ie, u32 ie_len)
+{
+	_irqL irqL;
+	struct rtw_mlme_ie *blk = NULL;
+	struct rtw_mlme_ie *old;
+	int ret = _SUCCESS;
+
+	if (id >= RTW_MLME_IE_NUM)
+		return _FAIL;
+
+	if (ie && ie_len) {
+		blk = rtw_malloc(sizeof(*blk) + ie_len);
+		if (blk) {
+			ATOMIC_SET(&blk->ref, 1);
+			blk->len = ie_len;
+			_rtw_memcpy(blk->data, ie, ie_len);
+		} else
+			ret = _FAIL;
+	}
+
+	_enter_critical_bh(&mlme->ie_lock, &irqL);
+	old = mlme->ie[id];
+	mlme->ie[id] = blk;
+	_exit_critical_bh(&mlme->ie_lock, &irqL);
+
+	rtw_mlme_put_ie(old);
+	return ret;
+}
+
+/* Hold one IE (NULL: it is not set) until rtw_mlme_put_ie(). */
+struct rtw_mlme_ie *rtw_mlme_get_ie(struct mlme_priv *mlme, u32 id)
+{
+	_irqL irqL;
+	struct rtw_mlme_ie *blk;
+
+	if (id >= RTW_MLME_IE_NUM)
+		return NULL;
+
+	_enter_critical_bh(&mlme->ie_lock, &irqL);
+	blk = mlme->ie[id];
+	if (blk)
+		ATOMIC_INC(&blk->ref);
+	_exit_critical_bh(&mlme->ie_lock, &irqL);
+	return blk;
+}
+
+/* Let a held IE go (NULL: nothing); the last holder frees it. */
+void rtw_mlme_put_ie(struct rtw_mlme_ie *blk)
+{
+	if (blk && ATOMIC_DEC_RETURN(&blk->ref) == 0)
+		rtw_mfree(blk, sizeof(*blk) + blk->len);
+}
+
+/*
+ * Copy the IEs named in ids (BIT(id) each), in id order, to dst (NULL: count
+ * them only) when every one of them is set. Their total length; 0 when one
+ * of them is not set, or ids names none or one there is not.
+ */
+u32 rtw_mlme_copy_ies(struct mlme_priv *mlme, u32 ids, u8 *dst)
+{
+	_irqL irqL;
+	u32 id, len = 0;
+
+	if (!ids || (ids & ~RTW_MLME_IE_ALL))
+		return 0;
+
+	_enter_critical_bh(&mlme->ie_lock, &irqL);
+	for (id = 0; id < RTW_MLME_IE_NUM; id++) {
+		if (!(ids & BIT(id)))
+			continue;
+		if (!mlme->ie[id]) {
+			len = 0;
+			goto unlock;
+		}
+		len += mlme->ie[id]->len;
+	}
+	if (dst) {
+		u32 off = 0;
+
+		for (id = 0; id < RTW_MLME_IE_NUM; id++) {
+			if (!(ids & BIT(id)))
+				continue;
+			_rtw_memcpy(dst + off, mlme->ie[id]->data, mlme->ie[id]->len);
+			off += mlme->ie[id]->len;
+		}
+	}
+unlock:
+	_exit_critical_bh(&mlme->ie_lock, &irqL);
+	return len;
+}
 
 void rtw_free_mlme_priv_ie_data(struct mlme_priv *pmlmepriv)
 {
+	u32 id;
+
+	for (id = 0; id < RTW_MLME_IE_NUM; id++)
+		rtw_mlme_set_ie(pmlmepriv, id, NULL, 0);
 #if defined(CONFIG_AP_MODE) && defined (CONFIG_NATIVEAP_MLME)
 	rtw_buf_free(&pmlmepriv->assoc_req, &pmlmepriv->assoc_req_len);
 	rtw_buf_free(&pmlmepriv->assoc_rsp, &pmlmepriv->assoc_rsp_len);
-	rtw_free_mlme_ie_data(&pmlmepriv->wps_beacon_ie, &pmlmepriv->wps_beacon_ie_len);
-	rtw_free_mlme_ie_data(&pmlmepriv->wps_probe_req_ie, &pmlmepriv->wps_probe_req_ie_len);
-	rtw_free_mlme_ie_data(&pmlmepriv->wps_probe_resp_ie, &pmlmepriv->wps_probe_resp_ie_len);
-	rtw_free_mlme_ie_data(&pmlmepriv->wps_assoc_resp_ie, &pmlmepriv->wps_assoc_resp_ie_len);
-
-	rtw_free_mlme_ie_data(&pmlmepriv->p2p_beacon_ie, &pmlmepriv->p2p_beacon_ie_len);
-	rtw_free_mlme_ie_data(&pmlmepriv->p2p_probe_req_ie, &pmlmepriv->p2p_probe_req_ie_len);
-	rtw_free_mlme_ie_data(&pmlmepriv->p2p_probe_resp_ie, &pmlmepriv->p2p_probe_resp_ie_len);
-	rtw_free_mlme_ie_data(&pmlmepriv->p2p_go_probe_resp_ie, &pmlmepriv->p2p_go_probe_resp_ie_len);
-	rtw_free_mlme_ie_data(&pmlmepriv->p2p_assoc_req_ie, &pmlmepriv->p2p_assoc_req_ie_len);
-	rtw_free_mlme_ie_data(&pmlmepriv->p2p_assoc_resp_ie, &pmlmepriv->p2p_assoc_resp_ie_len);
-#endif
-
-#if defined(CONFIG_WFD) && defined(CONFIG_IOCTL_CFG80211)
-	rtw_free_mlme_ie_data(&pmlmepriv->wfd_beacon_ie, &pmlmepriv->wfd_beacon_ie_len);
-	rtw_free_mlme_ie_data(&pmlmepriv->wfd_probe_req_ie, &pmlmepriv->wfd_probe_req_ie_len);
-	rtw_free_mlme_ie_data(&pmlmepriv->wfd_probe_resp_ie, &pmlmepriv->wfd_probe_resp_ie_len);
-	rtw_free_mlme_ie_data(&pmlmepriv->wfd_go_probe_resp_ie, &pmlmepriv->wfd_go_probe_resp_ie_len);
-	rtw_free_mlme_ie_data(&pmlmepriv->wfd_assoc_req_ie, &pmlmepriv->wfd_assoc_req_ie_len);
-	rtw_free_mlme_ie_data(&pmlmepriv->wfd_assoc_resp_ie, &pmlmepriv->wfd_assoc_resp_ie_len);
 #endif
 
 #ifdef CONFIG_RTW_80211R
@@ -207,8 +304,7 @@ int rtw_mlme_update_wfd_ie_data(struct mlme_priv *mlme, u8 type, u8 *ie, u32 ie_
 	_adapter *adapter = mlme_to_adapter(mlme);
 	struct wifi_display_info *wfd_info = &adapter->wfd_info;
 	u8 clear = 0;
-	u8 **t_ie = NULL;
-	u32 *t_ie_len = NULL;
+	u32 id;
 	int ret = _FAIL;
 
 	if (!hal_chk_wl_func(adapter, WL_FUNC_MIRACAST))
@@ -228,28 +324,22 @@ int rtw_mlme_update_wfd_ie_data(struct mlme_priv *mlme, u8 type, u8 *ie, u32 ie_
 
 	switch (type) {
 	case MLME_BEACON_IE:
-		t_ie = &mlme->wfd_beacon_ie;
-		t_ie_len = &mlme->wfd_beacon_ie_len;
+		id = RTW_MLME_IE_WFD_BEACON;
 		break;
 	case MLME_PROBE_REQ_IE:
-		t_ie = &mlme->wfd_probe_req_ie;
-		t_ie_len = &mlme->wfd_probe_req_ie_len;
+		id = RTW_MLME_IE_WFD_PROBE_REQ;
 		break;
 	case MLME_PROBE_RESP_IE:
-		t_ie = &mlme->wfd_probe_resp_ie;
-		t_ie_len = &mlme->wfd_probe_resp_ie_len;
+		id = RTW_MLME_IE_WFD_PROBE_RESP;
 		break;
 	case MLME_GO_PROBE_RESP_IE:
-		t_ie = &mlme->wfd_go_probe_resp_ie;
-		t_ie_len = &mlme->wfd_go_probe_resp_ie_len;
+		id = RTW_MLME_IE_WFD_GO_PROBE_RESP;
 		break;
 	case MLME_ASSOC_REQ_IE:
-		t_ie = &mlme->wfd_assoc_req_ie;
-		t_ie_len = &mlme->wfd_assoc_req_ie_len;
+		id = RTW_MLME_IE_WFD_ASSOC_REQ;
 		break;
 	case MLME_ASSOC_RESP_IE:
-		t_ie = &mlme->wfd_assoc_resp_ie;
-		t_ie_len = &mlme->wfd_assoc_resp_ie_len;
+		id = RTW_MLME_IE_WFD_ASSOC_RESP;
 		break;
 	default:
 		RTW_PRINT(FUNC_ADPT_FMT" unsupported type:%u"
@@ -258,29 +348,17 @@ int rtw_mlme_update_wfd_ie_data(struct mlme_priv *mlme, u8 type, u8 *ie, u32 ie_
 		goto exit;
 	}
 
-	if (*t_ie) {
-		u32 free_len = *t_ie_len;
-		*t_ie_len = 0;
-		rtw_mfree(*t_ie, free_len);
-		*t_ie = NULL;
+	if (rtw_mlme_set_ie(mlme, id, ie, ie_len) != _SUCCESS) {
+		RTW_ERR(FUNC_ADPT_FMT" type:%u, rtw_malloc() fail\n"
+			, FUNC_ADPT_ARG(adapter), type);
+		goto exit;
 	}
 
 	if (!clear) {
-		*t_ie = rtw_malloc(ie_len);
-		if (*t_ie == NULL) {
-			RTW_ERR(FUNC_ADPT_FMT" type:%u, rtw_malloc() fail\n"
-				, FUNC_ADPT_ARG(adapter), type);
-			goto exit;
-		}
-		_rtw_memcpy(*t_ie, ie, ie_len);
-		*t_ie_len = ie_len;
-	}
-
-	if (*t_ie && *t_ie_len) {
 		u8 *attr_content;
 		u32 attr_contentlen = 0;
 
-		attr_content = rtw_get_wfd_attr_content(*t_ie, *t_ie_len, WFD_ATTR_DEVICE_INFO, NULL, &attr_contentlen);
+		attr_content = rtw_get_wfd_attr_content(ie, ie_len, WFD_ATTR_DEVICE_INFO, NULL, &attr_contentlen);
 		/* device information (2), RTSP port (2), throughput (2) */
 		if (attr_content && attr_contentlen >= 4) {
 			if (RTW_GET_BE16(attr_content + 2) != wfd_info->rtsp_ctrlport) {
@@ -1385,12 +1463,7 @@ void rtw_surveydone_event_callback(_adapter	*adapter, u8 *pbuf)
 
 
 	_enter_critical_bh(&pmlmepriv->lock, &irqL);
-	if (pmlmepriv->wps_probe_req_ie) {
-		u32 free_len = pmlmepriv->wps_probe_req_ie_len;
-		pmlmepriv->wps_probe_req_ie_len = 0;
-		rtw_mfree(pmlmepriv->wps_probe_req_ie, free_len);
-		pmlmepriv->wps_probe_req_ie = NULL;
-	}
+	rtw_mlme_set_ie(pmlmepriv, RTW_MLME_IE_WPS_PROBE_REQ, NULL, 0);
 
 
 	if (check_fwstate(pmlmepriv, _FW_UNDER_SURVEY) == _FALSE) {
@@ -2243,6 +2316,30 @@ bool rtw_join_call_off(_adapter *adapter, bool end_roam)
 	return roamed;
 }
 
+/*
+ * A station side's association is made on the settings in place: they are
+ * bound to the AP's entry, and its frames take their cipher from there
+ * (GET_ENCRY_ALGO()). The interface's settings stop being this link's once
+ * WEXT begins to write the next association's while it is up; a frame
+ * bound with them would go out in the clear. An 802.1X link's pairwise
+ * cipher is set before this (or by the fast transition's key); an open or
+ * WEP link's is its privacy. Under tx_key_lock, the lock a frame's cipher
+ * and port are read under (update_attrib_sec_info()).
+ */
+static void rtw_joinbss_bind_sec(_adapter *padapter, struct sta_info *psta)
+{
+	struct security_priv *psec = &padapter->securitypriv;
+	unsigned long flags;
+
+	spin_lock_irqsave(&psta->sta_xmitpriv.tx_key_lock, flags);
+	psta->sec_auth_algo = (u8)psec->dot11AuthAlgrthm;
+	if (psec->dot11AuthAlgrthm != dot11AuthAlgrthm_8021X)
+		psta->dot118021XPrivacy = psec->dot11PrivacyAlgrthm;
+	psta->sec_grp_privacy = (u8)psec->dot118021XGrpPrivacy;
+	psta->sec_bound = 1;
+	spin_unlock_irqrestore(&psta->sta_xmitpriv.tx_key_lock, flags);
+}
+
 static struct sta_info *rtw_joinbss_update_stainfo(_adapter *padapter, struct wlan_network *pnetwork)
 {
 	int i;
@@ -2371,6 +2468,9 @@ static struct sta_info *rtw_joinbss_update_stainfo(_adapter *padapter, struct wl
 			psta->ieee8021x_blocked = _FALSE;
 			spin_unlock_irqrestore(&psta->sta_xmitpriv.tx_key_lock, flags);
 		}
+
+		/* before the entry is marked as linked, like the cipher above */
+		rtw_joinbss_bind_sec(padapter, psta);
 
 		update_sta_info(padapter, psta);
 
@@ -3208,15 +3308,47 @@ void rtw_stadel_event_callback(_adapter *adapter, u8 *pbuf)
 	struct	mlme_priv	*pmlmepriv = &(adapter->mlmepriv);
 	struct	stadel_event *pstadel	= (struct stadel_event *)pbuf;
 	struct wlan_network *tgt_network = &(pmlmepriv->cur_network);
+	struct mlme_ext_info *pmlmeinfo = &(adapter->mlmeextpriv.mlmext_info);
 
 	RTW_INFO("%s(mac_id=%d)=" MAC_FMT "\n", __func__, pstadel->mac_id, MAC_ARG(pstadel->macaddr));
+
+	psta = rtw_get_stainfo(&adapter->stapriv, pstadel->macaddr);
+
+	/*
+	 * The event runs when its turn in the command queue comes, and what it
+	 * names may be gone by then. A connect issued while linked frees the
+	 * link and queues its join; a deauthentication from the old AP taken
+	 * in before the command thread ran the disassociation queues the old
+	 * AP's event behind that join, where it would tear the join down
+	 * (mlmeext's part too, once a join to the same AP is associated). A
+	 * station's event is about a link that is up, to the AP of the BSS
+	 * mlmeext is on, with that AP's station: the join's event makes both
+	 * before any event of the link runs, and a connect or a disconnect
+	 * clears both before the link's own disassociation. An IBSS peer's
+	 * event is about a peer that is still there (a second one for a
+	 * deleted peer would make the IBSS anew). Anything else is dropped
+	 * whole, before its mac_id, which another station may hold by now,
+	 * is reported disconnected.
+	 */
+	if (check_fwstate(pmlmepriv, WIFI_STATION_STATE)
+	    && (!_rtw_memcmp(pstadel->macaddr, get_my_bssid(&pmlmeinfo->network), ETH_ALEN)
+		|| !check_fwstate(pmlmepriv, _FW_LINKED) || psta == NULL)) {
+		RTW_INFO(FUNC_ADPT_FMT" "MAC_FMT" is not the AP of a link that is up, dropped\n"
+			, FUNC_ADPT_ARG(adapter), MAC_ARG(pstadel->macaddr));
+		goto exit;
+	}
+	if ((check_fwstate(pmlmepriv, WIFI_ADHOC_MASTER_STATE) || check_fwstate(pmlmepriv, WIFI_ADHOC_STATE))
+	    && psta == NULL) {
+		RTW_INFO(FUNC_ADPT_FMT" peer "MAC_FMT" is already deleted, dropped\n"
+			, FUNC_ADPT_ARG(adapter), MAC_ARG(pstadel->macaddr));
+		goto exit;
+	}
+
 	rtw_sta_mstatus_disc_rpt(adapter, pstadel->mac_id);
 
 #ifdef CONFIG_MCC_MODE
 	rtw_hal_mcc_update_macid_bitmap(adapter, pstadel->mac_id, _FALSE);
 #endif /* CONFIG_MCC_MODE */
-
-	psta = rtw_get_stainfo(&adapter->stapriv, pstadel->macaddr);
 
 	if (psta == NULL) {
 		RTW_INFO("%s(mac_id=%d)=" MAC_FMT " psta == NULL\n", __func__, pstadel->mac_id, MAC_ARG(pstadel->macaddr));
@@ -3249,7 +3381,14 @@ void rtw_stadel_event_callback(_adapter *adapter, u8 *pbuf)
 
 	_enter_critical_bh(&pmlmepriv->lock, &irqL2);
 
-	if (check_fwstate(pmlmepriv, WIFI_STATION_STATE)) {
+	/*
+	 * The link's teardown, only for the link that is up and to the AP the
+	 * event names, checked again under the lock: a link that went down
+	 * meanwhile was torn down by what took it down.
+	 */
+	if (check_fwstate(pmlmepriv, WIFI_STATION_STATE)
+	    && check_fwstate(pmlmepriv, _FW_LINKED)
+	    && _rtw_memcmp(pstadel->macaddr, tgt_network->network.MacAddress, ETH_ALEN)) {
 		u16 reason = *((unsigned short *)(pstadel->rsvd));
 		bool roam = _FALSE;
 		struct wlan_network *roam_target = NULL;
@@ -3286,7 +3425,9 @@ void rtw_stadel_event_callback(_adapter *adapter, u8 *pbuf)
 		rtw_indicate_disconnect(adapter, *(u16 *)pstadel->rsvd, pstadel->locally_generated);
 
 		_rtw_roaming(adapter, roam_target);
-	}
+	} else if (check_fwstate(pmlmepriv, WIFI_STATION_STATE))
+		RTW_INFO(FUNC_ADPT_FMT" no link to "MAC_FMT" is up, its teardown is not run\n"
+			, FUNC_ADPT_ARG(adapter), MAC_ARG(pstadel->macaddr));
 
 	if (check_fwstate(pmlmepriv, WIFI_ADHOC_MASTER_STATE) ||
 	    check_fwstate(pmlmepriv, WIFI_ADHOC_STATE)) {

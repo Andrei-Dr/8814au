@@ -309,6 +309,20 @@ struct sta_info {
 
 	uint	ieee8021x_blocked;	/* 0: allowed, 1:blocked */
 	uint	dot118021XPrivacy; /* aes, tkip... */
+	/*
+	 * The settings the station's association was made with, bound to the
+	 * entry when the link is made (sec_bound), under tx_key_lock: the
+	 * authentication algorithm (a dot11AuthAlgrthm_*), the group cipher,
+	 * and, in dot118021XPrivacy, the pairwise one (an open or WEP link's
+	 * privacy). Its frames take their cipher from these
+	 * (RTW_STA_AUTH_ALGO(), GET_ENCRY_ALGO()), not from the interface's
+	 * settings, which WEXT writes for the next association while this one
+	 * is still up. An entry with nothing bound (a station of an AP or an
+	 * IBSS this interface runs, a TDLS peer) follows the interface's.
+	 */
+	u8	sec_bound;
+	u8	sec_auth_algo;
+	u8	sec_grp_privacy;
 	union Keytype	dot11tkiptxmickey;
 	union Keytype	dot11tkiprxmickey;
 	union Keytype	dot118021x_UncstKey;

@@ -1,0 +1,462 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * What a station-delete event does when its turn in the command queue comes:
+ * rtw_stadel_event_callback() from ../../core/rtw_mlme.c, compiled as it is
+ * (stadel_extract.h), over a model of the state it reads. What it calls is
+ * written to a trace, and every case wants one trace exactly.
+ *
+ * The event is queued when it is reported and runs later. A station's link
+ * may have ended by then: a connect issued while linked frees the link and
+ * queues its join, and a deauthentication from the old AP taken in before
+ * the command thread ran the disassociation queues the old AP's event behind
+ * that join. Such an event must not tear down the join, and must not report
+ * the mac_id it carries, which another station may hold by now. An IBSS
+ * peer's event for a peer that is already deleted must not delete it again
+ * (that would re-create the IBSS).
+ */
+#include <stdarg.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef unsigned char u8;
+typedef unsigned short u16;
+typedef unsigned int u32;
+typedef int sint;
+typedef unsigned long _irqL;
+typedef struct { int held; } _lock;
+typedef struct { _lock lock; } _queue;
+
+#define _TRUE 1
+#define _FALSE 0
+#define _SUCCESS 1
+#define _FAIL 0
+#define ETH_ALEN 6
+
+#define WIFI_NULL_STATE 0x00000000
+#define _FW_LINKED 0x00000001
+#define WIFI_STATION_STATE 0x00000008
+#define WIFI_AP_STATE 0x00000010
+#define WIFI_ADHOC_STATE 0x00000020
+#define WIFI_ADHOC_MASTER_STATE 0x00000040
+#define _FW_UNDER_LINKING 0x00000080
+#define WIFI_MESH_STATE 0x00000100
+
+#define WLAN_REASON_ACTIVE_ROAM 65533
+#define WLAN_REASON_EXPIRATION_CHK 65535
+#define RTW_ROAM_ON_EXPIRED 0x2
+#define RTW_ROAM_ACTIVE 0x4
+
+/* the default build's roaming code is compiled with the rest */
+#define CONFIG_LAYER2_ROAMING
+
+typedef struct {
+	u32 SsidLength;
+	u8 Ssid[33];
+} NDIS_802_11_SSID;
+
+typedef struct {
+	u8 MacAddress[ETH_ALEN];
+	NDIS_802_11_SSID Ssid;
+} WLAN_BSSID_EX;
+
+struct wlan_network {
+	WLAN_BSSID_EX network;
+	int fixed;
+};
+
+struct mlme_priv {
+	_lock lock;
+	sint fw_state;
+	struct wlan_network cur_network;
+	_queue scanned_queue;
+	NDIS_802_11_SSID assoc_ssid;
+	struct wlan_network *roam_network;
+};
+
+struct sta_info {
+	u8 mac[ETH_ALEN];
+	int in_use;
+};
+
+#define NSTA 4
+struct sta_priv {
+	struct sta_info sta[NSTA];
+	int asoc_sta_count;
+};
+
+struct registry_priv {
+	WLAN_BSSID_EX dev_network;
+	u8 wifi_spec;
+	u8 max_roaming_times;
+};
+
+struct mlme_ext_info {
+	WLAN_BSSID_EX network;
+};
+
+struct mlme_ext_priv {
+	struct mlme_ext_info mlmext_info;
+};
+
+typedef struct _ADAPTER {
+	struct mlme_priv mlmepriv;
+	struct sta_priv stapriv;
+	struct registry_priv registrypriv;
+	struct mlme_ext_priv mlmeextpriv;
+} _adapter;
+
+static __attribute__((format(printf, 1, 2))) void RTW_INFO(const char *fmt, ...) { (void)fmt; }
+static __attribute__((format(printf, 1, 2))) void RTW_ERR(const char *fmt, ...) { (void)fmt; }
+#define MAC_FMT "%02x:%02x:%02x:%02x:%02x:%02x"
+#define MAC_ARG(x) ((const u8 *)(x))[0], ((const u8 *)(x))[1], ((const u8 *)(x))[2], \
+	((const u8 *)(x))[3], ((const u8 *)(x))[4], ((const u8 *)(x))[5]
+#define FUNC_ADPT_FMT "%s(%s)"
+#define FUNC_ADPT_ARG(adapter) __func__, ((adapter) ? "wlan0" : "")
+
+/* --- the trace ------------------------------------------------------------ */
+
+static char trace[512];
+static int locks;
+/*
+ * A disconnect in process context that holds the mlme lock when the event
+ * asks for it: it takes the link down before the event gets the lock.
+ */
+static struct mlme_priv *unlink_at_lock;
+
+static void rec(const char *what)
+{
+	if (strlen(trace) + strlen(what) + 2 >= sizeof(trace))
+		abort();
+	if (trace[0])
+		strcat(trace, " ");
+	strcat(trace, what);
+}
+
+/* --- what the function calls --------------------------------------------- */
+
+static sint check_fwstate(struct mlme_priv *pmlmepriv, sint state)
+{
+	if (state == WIFI_NULL_STATE && pmlmepriv->fw_state == WIFI_NULL_STATE)
+		return _TRUE;
+	return (pmlmepriv->fw_state & state) ? _TRUE : _FALSE;
+}
+
+static void set_fwstate(struct mlme_priv *pmlmepriv, sint state)
+{
+	pmlmepriv->fw_state |= state;
+}
+
+static void _clr_fwstate_(struct mlme_priv *pmlmepriv, sint state)
+{
+	pmlmepriv->fw_state &= ~state;
+}
+
+#define MLME_IS_AP(adapter) check_fwstate(&(adapter)->mlmepriv, WIFI_AP_STATE)
+#define MLME_IS_MESH(adapter) check_fwstate(&(adapter)->mlmepriv, WIFI_MESH_STATE)
+
+static void _enter_critical_bh(_lock *plock, _irqL *pirqL)
+{
+	(void)pirqL;
+	if (unlink_at_lock && plock == &unlink_at_lock->lock) {
+		_clr_fwstate_(unlink_at_lock, _FW_LINKED);
+		unlink_at_lock = NULL;
+	}
+	plock->held++;
+	locks++;
+}
+
+static void _exit_critical_bh(_lock *plock, _irqL *pirqL)
+{
+	(void)pirqL;
+	if (plock->held <= 0)
+		abort();
+	plock->held--;
+	locks--;
+}
+
+static void _rtw_memcpy(void *dst, const void *src, u32 sz)
+{
+	memcpy(dst, src, sz);
+}
+
+static void _rtw_memset(void *pbuf, int c, u32 sz)
+{
+	memset(pbuf, c, sz);
+}
+
+/* the driver's: _TRUE when the bytes are the same */
+static int _rtw_memcmp(const void *dst, const void *src, u32 sz)
+{
+	return memcmp(dst, src, sz) == 0 ? _TRUE : _FALSE;
+}
+
+static u8 *get_my_bssid(WLAN_BSSID_EX *pnetwork)
+{
+	return pnetwork->MacAddress;
+}
+
+static u32 get_WLAN_BSSID_EX_sz(WLAN_BSSID_EX *bss)
+{
+	(void)bss;
+	return sizeof(WLAN_BSSID_EX);
+}
+
+static struct sta_info *rtw_get_stainfo(struct sta_priv *pstapriv, const u8 *hwaddr)
+{
+	int i;
+
+	for (i = 0; i < NSTA; i++)
+		if (pstapriv->sta[i].in_use && !memcmp(pstapriv->sta[i].mac, hwaddr, ETH_ALEN))
+			return &pstapriv->sta[i];
+	return NULL;
+}
+
+static void rtw_sta_mstatus_disc_rpt(_adapter *adapter, u8 mac_id)
+{
+	rec("disc_rpt");
+}
+
+static void rtw_wfd_st_switch(struct sta_info *psta, int on)
+{
+}
+
+static u32 rtw_free_stainfo(_adapter *adapter, struct sta_info *psta)
+{
+	rec("free_sta");
+	if (psta) {
+		psta->in_use = 0;
+		adapter->stapriv.asoc_sta_count--;
+	}
+	return _SUCCESS;
+}
+
+static void mlmeext_sta_del_event_callback(_adapter *padapter)
+{
+	rec("mlmeext");
+}
+
+static int rtw_chk_roam_flags(_adapter *adapter, int flags)
+{
+	return 0;
+}
+
+static int rtw_to_roam(_adapter *adapter)
+{
+	return 0;
+}
+
+static void rtw_dec_to_roam(_adapter *adapter)
+{
+}
+
+static void rtw_set_to_roam(_adapter *adapter, u8 to_roam)
+{
+}
+
+static void rtw_free_uc_swdec_pending_queue(_adapter *adapter)
+{
+	rec("swdec");
+}
+
+static void rtw_free_assoc_resources(_adapter *adapter, u8 lock_scanned_queue)
+{
+	if (!adapter->mlmepriv.lock.held)
+		abort();
+	rec("free_assoc");
+}
+
+static void rtw_free_mlme_priv_ie_data(struct mlme_priv *pmlmepriv)
+{
+	rec("free_ies");
+}
+
+static void rtw_indicate_disconnect(_adapter *padapter, u16 reason, u8 locally_generated)
+{
+	rec("indicate");
+	_clr_fwstate_(&padapter->mlmepriv, _FW_LINKED | _FW_UNDER_LINKING);
+}
+
+static void _rtw_roaming(_adapter *padapter, struct wlan_network *tgt_network)
+{
+	rec("roaming");
+}
+
+static struct wlan_network *_rtw_find_network(_queue *scanned_queue, const u8 *addr)
+{
+	return NULL;
+}
+
+static void rtw_free_network_nolock(_adapter *padapter, struct wlan_network *pnetwork)
+{
+	rec("free_network");
+}
+
+static void rtw_update_registrypriv_dev_network(_adapter *adapter)
+{
+}
+
+static void rtw_generate_random_ibss(u8 *pibss)
+{
+}
+
+static u8 rtw_create_ibss_cmd(_adapter *adapter, int flags)
+{
+	rec("create_ibss");
+	return _SUCCESS;
+}
+
+#include "stadel_extract.h"
+
+/* --- the cases ------------------------------------------------------------ */
+
+static const u8 AP_A[ETH_ALEN] = { 0x02, 0x00, 0x00, 0x00, 0x00, 0x0a };
+static const u8 AP_B[ETH_ALEN] = { 0x02, 0x00, 0x00, 0x00, 0x00, 0x0b };
+static const u8 PEER_P[ETH_ALEN] = { 0x02, 0x00, 0x00, 0x00, 0x00, 0x1c };
+static const u8 PEER_Q[ETH_ALEN] = { 0x02, 0x00, 0x00, 0x00, 0x00, 0x1d };
+
+static _adapter ad;
+static int failed;
+
+static void setup(sint fw_state, const u8 *cur, const u8 *ext)
+{
+	memset(&ad, 0, sizeof(ad));
+	unlink_at_lock = NULL;
+	ad.mlmepriv.fw_state = fw_state;
+	memcpy(ad.mlmepriv.cur_network.network.MacAddress, cur, ETH_ALEN);
+	memcpy(ad.mlmeextpriv.mlmext_info.network.MacAddress, ext, ETH_ALEN);
+	/* the broadcast/multicast station */
+	ad.stapriv.asoc_sta_count = 1;
+}
+
+static void add_sta(const u8 *mac)
+{
+	int i;
+
+	for (i = 0; i < NSTA; i++)
+		if (!ad.stapriv.sta[i].in_use) {
+			memcpy(ad.stapriv.sta[i].mac, mac, ETH_ALEN);
+			ad.stapriv.sta[i].in_use = 1;
+			ad.stapriv.asoc_sta_count++;
+			return;
+		}
+	abort();
+}
+
+static void event(const char *name, const u8 *mac, u16 reason, const char *want)
+{
+	struct stadel_event ev;
+
+	memset(&ev, 0, sizeof(ev));
+	memcpy(ev.macaddr, mac, ETH_ALEN);
+	memcpy(ev.rsvd, &reason, sizeof(reason));
+	ev.mac_id = 3;
+	trace[0] = 0;
+	locks = 0;
+	rtw_stadel_event_callback(&ad, (u8 *)&ev);
+	if (strcmp(trace, want) || locks) {
+		printf("FAIL %s\n     want \"%s\"\n     got  \"%s\"%s\n", name, want, trace,
+		       locks ? " (a lock is still held)" : "");
+		failed++;
+	} else
+		printf("ok   %s\n", name);
+}
+
+#define TEARDOWN "disc_rpt mlmeext swdec free_assoc free_ies indicate roaming"
+
+int main(void)
+{
+	/* a station */
+	setup(WIFI_STATION_STATE | _FW_LINKED, AP_A, AP_A);
+	add_sta(AP_A);
+	event("sta: the AP of the live link ends it", AP_A, 7, TEARDOWN);
+	if (check_fwstate(&ad.mlmepriv, _FW_LINKED))
+		printf("FAIL sta: the link is still up after its AP's event\n"), failed++;
+
+	setup(WIFI_STATION_STATE | _FW_LINKED, AP_A, AP_A);
+	add_sta(AP_A);
+	event("sta: an expiry of the live link ends it", AP_A, WLAN_REASON_EXPIRATION_CHK, TEARDOWN);
+
+	/* a connect to B replaced the link to A; A's event waited behind the join */
+	setup(WIFI_STATION_STATE | _FW_UNDER_LINKING, AP_A, AP_B);
+	event("sta: the old AP's event behind a join to another AP does nothing", AP_A, 7, "");
+	if (!check_fwstate(&ad.mlmepriv, _FW_UNDER_LINKING))
+		printf("FAIL sta: the join to another AP is no longer under way\n"), failed++;
+
+	/*
+	 * A connect to the same AP: mlmeext's BSS is that AP again, the link is
+	 * not up and the AP has no station until the join's event. Should the
+	 * join already be associated when the old event's turn comes, mlmeext's
+	 * part would disconnect it: the old event is dropped whole.
+	 */
+	setup(WIFI_STATION_STATE | _FW_UNDER_LINKING, AP_A, AP_A);
+	event("sta: the old link's event behind a join to the same AP does nothing", AP_A, 7, "");
+	if (!check_fwstate(&ad.mlmepriv, _FW_UNDER_LINKING))
+		printf("FAIL sta: the join to the same AP is no longer under way\n"), failed++;
+
+	/* a disconnect took the link down before the event's turn; it runs its own disassociation */
+	setup(WIFI_STATION_STATE, AP_A, AP_A);
+	event("sta: the AP's event after the link is down does nothing", AP_A, 7, "");
+
+	/* the link is down, the AP's station still there */
+	setup(WIFI_STATION_STATE, AP_A, AP_A);
+	add_sta(AP_A);
+	event("sta: the AP's event while no link is up does nothing", AP_A, 7, "");
+
+	/* the link is up, the AP's station already freed */
+	setup(WIFI_STATION_STATE | _FW_LINKED, AP_A, AP_A);
+	event("sta: the AP's event without the AP's station does nothing", AP_A, 7, "");
+	if (!check_fwstate(&ad.mlmepriv, _FW_LINKED))
+		printf("FAIL sta: the link went down for an event without the AP's station\n"), failed++;
+
+	/* linked, but the event names another station than the link's AP */
+	setup(WIFI_STATION_STATE | _FW_LINKED, AP_A, AP_A);
+	add_sta(AP_A);
+	add_sta(AP_B);
+	event("sta: an event for a station that is not the link's AP does nothing", AP_B, 7, "");
+
+	/* linked to the BSS mlmeext is on, the link's network another one */
+	setup(WIFI_STATION_STATE | _FW_LINKED, AP_B, AP_A);
+	add_sta(AP_A);
+	event("sta: an event for mlmeext's AP that is not the link's network's leaves the link", AP_A, 7,
+	      "disc_rpt mlmeext");
+	if (!check_fwstate(&ad.mlmepriv, _FW_LINKED))
+		printf("FAIL sta: the link went down for another network's AP\n"), failed++;
+
+	/* a disconnect takes the link down while the event waits for the mlme lock */
+	setup(WIFI_STATION_STATE | _FW_LINKED, AP_A, AP_A);
+	add_sta(AP_A);
+	unlink_at_lock = &ad.mlmepriv;
+	event("sta: a link that goes down while the event waits for the lock is not torn down again", AP_A, 7,
+	      "disc_rpt mlmeext");
+
+	/* an IBSS */
+	setup(WIFI_ADHOC_STATE, AP_B, AP_B);
+	add_sta(PEER_P);
+	add_sta(PEER_Q);
+	event("ibss: a peer's event deletes it", PEER_P, WLAN_REASON_EXPIRATION_CHK, "disc_rpt mlmeext free_sta");
+	event("ibss: a second event for the deleted peer does nothing", PEER_P, WLAN_REASON_EXPIRATION_CHK, "");
+	event("ibss: the last peer's event deletes it and makes the IBSS anew", PEER_Q,
+	      WLAN_REASON_EXPIRATION_CHK, "disc_rpt mlmeext free_sta create_ibss");
+	if (!check_fwstate(&ad.mlmepriv, WIFI_ADHOC_MASTER_STATE) || check_fwstate(&ad.mlmepriv, WIFI_ADHOC_STATE))
+		printf("FAIL ibss: the IBSS made anew is not its master's\n"), failed++;
+	event("ibss: a second event for the last peer does not make the IBSS anew again", PEER_Q,
+	      WLAN_REASON_EXPIRATION_CHK, "");
+
+	setup(WIFI_ADHOC_MASTER_STATE, AP_B, AP_B);
+	event("ibss master: an event for a peer that is not there does nothing", PEER_P,
+	      WLAN_REASON_EXPIRATION_CHK, "");
+
+	/* an AP: its own branch, as it was */
+	setup(WIFI_AP_STATE, AP_B, AP_B);
+	add_sta(PEER_P);
+	event("ap: a client's event deletes it", PEER_P, 3, "disc_rpt free_sta");
+
+	if (failed) {
+		printf("%d case(s) failed\n", failed);
+		return 1;
+	}
+	printf("all cases passed\n");
+	return 0;
+}

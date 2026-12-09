@@ -1574,15 +1574,14 @@ u32 p2p_listen_state_process(_adapter *padapter, unsigned char *da)
 		if (rtw_cfg80211_get_is_roch(padapter) == _FALSE
 			|| rtw_get_oper_ch(padapter) != padapter->wdinfo.listen_channel
 			|| adapter_wdev_data(padapter)->p2p_enabled == _FALSE
-			|| padapter->mlmepriv.wps_probe_resp_ie == NULL
-			|| padapter->mlmepriv.p2p_probe_resp_ie == NULL
+			|| !rtw_mlme_copy_ies(&padapter->mlmepriv, BIT(RTW_MLME_IE_WPS_PROBE_RESP) | BIT(RTW_MLME_IE_P2P_PROBE_RESP), NULL)
 		) {
 #ifdef CONFIG_DEBUG_CFG80211
-			RTW_INFO(ADPT_FMT" DON'T issue_probersp_p2p: p2p_enabled:%d, wps_probe_resp_ie:%p, p2p_probe_resp_ie:%p\n"
+			RTW_INFO(ADPT_FMT" DON'T issue_probersp_p2p: p2p_enabled:%d, wps_probe_resp_ie:%u, p2p_probe_resp_ie:%u\n"
 				, ADPT_ARG(padapter)
 				, adapter_wdev_data(padapter)->p2p_enabled
-				, padapter->mlmepriv.wps_probe_resp_ie
-				, padapter->mlmepriv.p2p_probe_resp_ie);
+				, rtw_mlme_copy_ies(&padapter->mlmepriv, BIT(RTW_MLME_IE_WPS_PROBE_RESP), NULL)
+				, rtw_mlme_copy_ies(&padapter->mlmepriv, BIT(RTW_MLME_IE_P2P_PROBE_RESP), NULL));
 			RTW_INFO(ADPT_FMT" DON'T issue_probersp_p2p: is_ro_ch:%d, op_ch:%d, p2p_listen_channel:%d\n"
 				, ADPT_ARG(padapter)
 				, rtw_cfg80211_get_is_roch(padapter)
@@ -5902,17 +5901,11 @@ void issue_probersp_p2p(_adapter *padapter, unsigned char *da)
 
 #ifdef CONFIG_IOCTL_CFG80211
 	if (adapter_wdev_data(padapter)->p2p_enabled && pwdinfo->driver_interface == DRIVER_CFG80211) {
-		if (pmlmepriv->wps_probe_resp_ie != NULL && pmlmepriv->p2p_probe_resp_ie != NULL) {
-			/* WPS IE */
-			_rtw_memcpy(pframe, pmlmepriv->wps_probe_resp_ie, pmlmepriv->wps_probe_resp_ie_len);
-			pattrib->pktlen += pmlmepriv->wps_probe_resp_ie_len;
-			pframe += pmlmepriv->wps_probe_resp_ie_len;
+		/* the WPS IE, then the P2P IE: both, or neither */
+		u32 ies_len = rtw_mlme_copy_ies(pmlmepriv, BIT(RTW_MLME_IE_WPS_PROBE_RESP) | BIT(RTW_MLME_IE_P2P_PROBE_RESP), pframe);
 
-			/* P2P IE */
-			_rtw_memcpy(pframe, pmlmepriv->p2p_probe_resp_ie, pmlmepriv->p2p_probe_resp_ie_len);
-			pattrib->pktlen += pmlmepriv->p2p_probe_resp_ie_len;
-			pframe += pmlmepriv->p2p_probe_resp_ie_len;
-		}
+		pattrib->pktlen += ies_len;
+		pframe += ies_len;
 	} else
 #endif /* CONFIG_IOCTL_CFG80211		 */
 	{
@@ -6185,17 +6178,11 @@ int _issue_probereq_p2p(_adapter *padapter, u8 *da, int wait_ack)
 
 #ifdef CONFIG_IOCTL_CFG80211
 	if (adapter_wdev_data(padapter)->p2p_enabled && pwdinfo->driver_interface == DRIVER_CFG80211) {
-		if (pmlmepriv->wps_probe_req_ie != NULL && pmlmepriv->p2p_probe_req_ie != NULL) {
-			/* WPS IE */
-			_rtw_memcpy(pframe, pmlmepriv->wps_probe_req_ie, pmlmepriv->wps_probe_req_ie_len);
-			pattrib->pktlen += pmlmepriv->wps_probe_req_ie_len;
-			pframe += pmlmepriv->wps_probe_req_ie_len;
+		/* the WPS IE, then the P2P IE: both, or neither */
+		u32 ies_len = rtw_mlme_copy_ies(pmlmepriv, BIT(RTW_MLME_IE_WPS_PROBE_REQ) | BIT(RTW_MLME_IE_P2P_PROBE_REQ), pframe);
 
-			/* P2P IE */
-			_rtw_memcpy(pframe, pmlmepriv->p2p_probe_req_ie, pmlmepriv->p2p_probe_req_ie_len);
-			pattrib->pktlen += pmlmepriv->p2p_probe_req_ie_len;
-			pframe += pmlmepriv->p2p_probe_req_ie_len;
-		}
+		pattrib->pktlen += ies_len;
+		pframe += ies_len;
 	} else
 #endif /* CONFIG_IOCTL_CFG80211 */
 	{
@@ -6221,7 +6208,7 @@ int _issue_probereq_p2p(_adapter *padapter, u8 *da, int wait_ack)
 		/*	Value: */
 		wpsie[wpsielen++] = WPS_VERSION_1;	/*	Version 1.0 */
 
-		if (pmlmepriv->wps_probe_req_ie == NULL) {
+		if (!rtw_mlme_copy_ies(pmlmepriv, BIT(RTW_MLME_IE_WPS_PROBE_REQ), NULL)) {
 			/*	UUID-E */
 			/*	Type: */
 			*(u16 *)(wpsie + wpsielen) = cpu_to_be16(WPS_ATTR_UUID_E);
@@ -8273,14 +8260,16 @@ void issue_beacon(_adapter *padapter, int timeout_ms)
 
 #ifdef CONFIG_IOCTL_CFG80211
 			if (adapter_wdev_data(padapter)->p2p_enabled && pwdinfo->driver_interface == DRIVER_CFG80211) {
-				if (pmlmepriv->wps_beacon_ie && pmlmepriv->wps_beacon_ie_len > 0) {
+				/* the saved WPS IE goes where the beacon's own one is */
+				u32 wps_bcn_len = rtw_mlme_copy_ies(pmlmepriv, BIT(RTW_MLME_IE_WPS_BEACON), pframe + wps_offset);
+
+				if (wps_bcn_len) {
 					_rtw_memcpy(pframe, cur_network->IEs, wps_offset);
 					pframe += wps_offset;
 					pattrib->pktlen += wps_offset;
 
-					_rtw_memcpy(pframe, pmlmepriv->wps_beacon_ie, pmlmepriv->wps_beacon_ie_len);
-					pframe += pmlmepriv->wps_beacon_ie_len;
-					pattrib->pktlen += pmlmepriv->wps_beacon_ie_len;
+					pframe += wps_bcn_len;
+					pattrib->pktlen += wps_bcn_len;
 
 					/* copy remainder_ie to pframe */
 					_rtw_memcpy(pframe, premainder_ie, remainder_ielen);
@@ -8388,9 +8377,7 @@ void issue_beacon(_adapter *padapter, int timeout_ms)
 			u32 len;
 #ifdef CONFIG_IOCTL_CFG80211
 			if (adapter_wdev_data(padapter)->p2p_enabled && pwdinfo->driver_interface == DRIVER_CFG80211) {
-				len = pmlmepriv->p2p_beacon_ie_len;
-				if (pmlmepriv->p2p_beacon_ie && len > 0)
-					_rtw_memcpy(pframe, pmlmepriv->p2p_beacon_ie, len);
+				len = rtw_mlme_copy_ies(pmlmepriv, BIT(RTW_MLME_IE_P2P_BEACON), pframe);
 			} else
 #endif /* CONFIG_IOCTL_CFG80211 */
 			{
@@ -8572,15 +8559,17 @@ void issue_probersp(_adapter *padapter, unsigned char *da, u8 is_valid_p2p_probe
 
 #if defined(CONFIG_AP_MODE) && defined (CONFIG_NATIVEAP_MLME)
 	if ((pmlmeinfo->state & 0x03) == WIFI_FW_AP_STATE) {
+		struct rtw_mlme_ie *wps_resp = rtw_mlme_get_ie(pmlmepriv, RTW_MLME_IE_WPS_PROBE_RESP);
+
 		pwps_ie = rtw_get_wps_ie(cur_network->IEs + _FIXED_IE_LENGTH_, cur_network->IELength - _FIXED_IE_LENGTH_, NULL, &wps_ielen);
 
 		/*
-		 * inerset & update wps_probe_resp_ie: it is copied below by
+		 * insert the saved WPS probe response IE: it is copied below by
 		 * the length its second byte states, so only an element that
 		 * lies inside what was saved (the legacy hostapd ioctl saves
 		 * whatever it was handed)
 		 */
-		if (rtw_ie_whole(pmlmepriv->wps_probe_resp_ie, pmlmepriv->wps_probe_resp_ie_len)
+		if (wps_resp && rtw_ie_whole(wps_resp->data, wps_resp->len)
 		    && pwps_ie && (wps_ielen > 0)) {
 			uint wps_offset, remainder_ielen;
 			u8 *premainder_ie;
@@ -8595,9 +8584,9 @@ void issue_probersp(_adapter *padapter, unsigned char *da, u8 is_valid_p2p_probe
 			pframe += wps_offset;
 			pattrib->pktlen += wps_offset;
 
-			wps_ielen = (uint)pmlmepriv->wps_probe_resp_ie[1];/* to get ie data len */
+			wps_ielen = (uint)wps_resp->data[1];/* to get ie data len */
 			if ((wps_offset + wps_ielen + 2) <= MAX_IE_SZ) {
-				_rtw_memcpy(pframe, pmlmepriv->wps_probe_resp_ie, wps_ielen + 2);
+				_rtw_memcpy(pframe, wps_resp->data, wps_ielen + 2);
 				pframe += wps_ielen + 2;
 				pattrib->pktlen += wps_ielen + 2;
 			}
@@ -8612,6 +8601,7 @@ void issue_probersp(_adapter *padapter, unsigned char *da, u8 is_valid_p2p_probe
 			pframe += cur_network->IELength;
 			pattrib->pktlen += cur_network->IELength;
 		}
+		rtw_mlme_put_ie(wps_resp);
 
 		/* retrieve SSID IE from cur_network->Ssid */
 		{
@@ -8719,9 +8709,7 @@ void issue_probersp(_adapter *padapter, unsigned char *da, u8 is_valid_p2p_probe
 #ifdef CONFIG_IOCTL_CFG80211
 		if (adapter_wdev_data(padapter)->p2p_enabled && pwdinfo->driver_interface == DRIVER_CFG80211) {
 			/* if pwdinfo->role == P2P_ROLE_DEVICE will call issue_probersp_p2p() */
-			len = pmlmepriv->p2p_go_probe_resp_ie_len;
-			if (pmlmepriv->p2p_go_probe_resp_ie && len > 0)
-				_rtw_memcpy(pframe, pmlmepriv->p2p_go_probe_resp_ie, len);
+			len = rtw_mlme_copy_ies(pmlmepriv, BIT(RTW_MLME_IE_P2P_GO_PROBE_RESP), pframe);
 		} else
 #endif /* CONFIG_IOCTL_CFG80211 */
 		{
@@ -8901,12 +8889,10 @@ int _issue_probereq(_adapter *padapter, const NDIS_802_11_SSID *pssid, const u8 
 
 	if (append_wps) {
 		/* add wps_ie for wps2.0 */
-		if (pmlmepriv->wps_probe_req_ie_len > 0 && pmlmepriv->wps_probe_req_ie) {
-			_rtw_memcpy(pframe, pmlmepriv->wps_probe_req_ie, pmlmepriv->wps_probe_req_ie_len);
-			pframe += pmlmepriv->wps_probe_req_ie_len;
-			pattrib->pktlen += pmlmepriv->wps_probe_req_ie_len;
-			/* pmlmepriv->wps_probe_req_ie_len = 0 ; */ /* reset to zero */
-		}
+		u32 wps_len = rtw_mlme_copy_ies(pmlmepriv, BIT(RTW_MLME_IE_WPS_PROBE_REQ), pframe);
+
+		pframe += wps_len;
+		pattrib->pktlen += wps_len;
 	}
 #ifdef CONFIG_RTL8812A 
 	pframe = rtw_hal_set_8812a_vendor_ie(padapter, pframe, &pattrib->pktlen );
@@ -9329,11 +9315,11 @@ void issue_asocrsp(_adapter *padapter, unsigned short status, struct sta_info *p
 		pframe = rtw_set_ie(pframe, _VENDOR_SPECIFIC_IE_, 6 , REALTEK_96B_IE, &(pattrib->pktlen));
 
 	/* add WPS IE ie for wps 2.0 */
-	if (pmlmepriv->wps_assoc_resp_ie && pmlmepriv->wps_assoc_resp_ie_len > 0) {
-		_rtw_memcpy(pframe, pmlmepriv->wps_assoc_resp_ie, pmlmepriv->wps_assoc_resp_ie_len);
+	{
+		u32 wps_len = rtw_mlme_copy_ies(pmlmepriv, BIT(RTW_MLME_IE_WPS_ASSOC_RESP), pframe);
 
-		pframe += pmlmepriv->wps_assoc_resp_ie_len;
-		pattrib->pktlen += pmlmepriv->wps_assoc_resp_ie_len;
+		pframe += wps_len;
+		pattrib->pktlen += wps_len;
 	}
 
 #ifdef CONFIG_P2P
@@ -9341,11 +9327,7 @@ void issue_asocrsp(_adapter *padapter, unsigned short status, struct sta_info *p
 		u32 len;
 
 		if (padapter->wdinfo.driver_interface == DRIVER_CFG80211) {
-			len = 0;
-			if (pmlmepriv->p2p_assoc_resp_ie && pmlmepriv->p2p_assoc_resp_ie_len > 0) {
-				len = pmlmepriv->p2p_assoc_resp_ie_len;
-				_rtw_memcpy(pframe, pmlmepriv->p2p_assoc_resp_ie, len);
-			}
+			len = rtw_mlme_copy_ies(pmlmepriv, BIT(RTW_MLME_IE_P2P_ASSOC_RESP), pframe);
 		} else
 			len = build_assoc_resp_p2p_ie(pwdinfo, pframe, pstat->p2p_status_code);
 		pframe += len;
@@ -9691,11 +9673,10 @@ void _issue_assocreq(_adapter *padapter, u8 is_reassoc)
 
 #ifdef CONFIG_IOCTL_CFG80211
 	if (adapter_wdev_data(padapter)->p2p_enabled && pwdinfo->driver_interface == DRIVER_CFG80211) {
-		if (pmlmepriv->p2p_assoc_req_ie && pmlmepriv->p2p_assoc_req_ie_len > 0) {
-			_rtw_memcpy(pframe, pmlmepriv->p2p_assoc_req_ie, pmlmepriv->p2p_assoc_req_ie_len);
-			pframe += pmlmepriv->p2p_assoc_req_ie_len;
-			pattrib->pktlen += pmlmepriv->p2p_assoc_req_ie_len;
-		}
+		u32 p2p_len = rtw_mlme_copy_ies(pmlmepriv, BIT(RTW_MLME_IE_P2P_ASSOC_REQ), pframe);
+
+		pframe += p2p_len;
+		pattrib->pktlen += p2p_len;
 	} else
 #endif /* CONFIG_IOCTL_CFG80211 */
 	{

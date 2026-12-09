@@ -44,7 +44,7 @@ guard if \(len\) => snetwork->IELength = ie_offset \+ len;
 
 rule the saved WPS element is copied into the beacon only when it is whole
 in core/rtw_ap.c update_bcn_wps_ie
-guard if \(!rtw_ie_whole\(pwps_ie_src, pmlmepriv->wps_beacon_ie_len\)\) => return; before _rtw_memcpy\(pwps_ie, pwps_ie_src, wps_ielen \+ 2\);
+guard if \(!rtw_ie_whole\(pwps_ie_src, wps_src->len\)\) => goto put; before _rtw_memcpy\(pwps_ie, pwps_ie_src, wps_ielen \+ 2\);
 
 rule filtering the supported rates of a beacon keeps no more rates than a rate set holds
 in core/rtw_ieee80211.c rtw_filter_suppport_rateie
