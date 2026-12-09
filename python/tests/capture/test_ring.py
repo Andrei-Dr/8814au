@@ -399,6 +399,7 @@ class Close(unittest.TestCase):
     def setUp(self):
         self.fk, self.ring = opened()
         self.addCleanup(self.ring.close, drain=False)
+        self.addCleanup(self.fk.fail.clear)         # first: a failed test must not leave an injection armed
 
     def test_the_order(self):
         self.ring.close()

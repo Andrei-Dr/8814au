@@ -267,6 +267,136 @@ mutant "the shape word accepts an it_len past the stored bytes" _capture/_py.py 
 	's/\Qif 8 <= it_len <= cap:\E/if 8 <= it_len:/' \
 	test_the_shape_word_is_it_len_or_0 test_harvest
 
+# ---- the ring: one leased block at a time, counted once, given back once ----
+RING="test_ring test_ring_exits"
+if ! run_tests $RING test_frame test_backend test_sample; then
+	echo "BASELINE the unmutated scratch tree fails the ring, frame, backend or sample tests:"
+	tail -30 "$tmp/test.log"
+	exit 1
+fi
+mutant "a ring over the free memory is asked for" _capture/ring.py \
+	's/\Qif block_bytes * blocks > mem_available \/\/ 4:\E/if False:/' \
+	test_a_ring_over_a_quarter_of_the_free_memory $RING
+mutant "a wait does not see a stop request" _capture/ring.py \
+	's/\Qif self.stopped or self.ended:\E/if self.ended:/' \
+	test_stop_ends_the_wait $RING
+mutant "an interface that went down is an error" _capture/ring.py \
+	's/\Qif event != -errno.ENETDOWN:\E/if True:/' \
+	test_the_interface_went_down $RING
+mutant "a gap in the block sequence is accepted" _capture/ring.py \
+	's/\Qif seq != self._tally[3] + 1:\E/if False:/' \
+	test_a_sequence_gap $RING
+mutant "a block goes back while a slice of it is held" _capture/ring.py \
+	's/\Qif _REFCOUNTS and self.exports() > 0:\E/if False:/' \
+	test_a_kept_slice $RING
+mutant "a release does not look at the sequence number" _capture/ring.py \
+	's/\Qif seq == block.seq and status & _USER:\E/if status & _USER:/' \
+	test_a_release_resumed_after_the_kernel_refilled_the_block $RING
+mutant "frames left in a block are counted as returned" _capture/ring.py \
+	's/\Qn = block.frames if self._taken is None else min(self._taken, block.frames)\E/n = block.frames/' \
+	test_frames_taken_and_frames_left_in_a_block $RING
+mutant "the kernel's counters are assigned, not summed" _capture/ring.py \
+	's/\Qreturn sums[0] + packets - drops, sums[1] + drops, sums[2] + freezes\E/return packets - drops, drops, freezes/' \
+	test_the_sums_survive_the_kernel_clearing_its_own $RING
+mutant "drops are counted as stored" _capture/ring.py \
+	's/\Qreturn sums[0] + packets - drops,\E/return sums[0] + packets,/' \
+	test_stored_does_not_count_the_drops $RING
+mutant "an unfinished statistics read still counts as exact" _capture/ring.py \
+	's/\Q and not self._broken and self._reads_begun == self._reads_done\E/ and not self._broken/' \
+	test_an_interrupt_at_every_line_and_the_reader_goes_on $RING
+
+# ---- close: stop the kernel, count, unmap, close the socket ----
+mutant "a close does not stop the kernel first" _capture/ring.py \
+	's/\Qself._hold.backend.attach(bpf.DROP_ALL)\E/pass/' \
+	test_the_order $RING
+mutant "a close does not count" _capture/ring.py \
+	's/\Qif not drain or not self._quiet or self._done[_UNMAP] or self._done[_SHUT]:\E/if True:/' \
+	test_the_order $RING
+mutant "the kernel's open block is not counted" _capture/ring.py \
+	's/(            total \+= count\n)(            if not status & _USER:\n                break\n)/$2$1/' \
+	test_every_stored_frame_is_returned_or_unread $RING
+mutant "a released block's old count is counted again" _capture/ring.py \
+	's/\Qif block_seq != seq + 1:\E/if False:/' \
+	test_released_blocks_are_not_counted_again $RING
+mutant "the blocks are looked at once, not around the last read" _capture/ring.py \
+	's/\Qif self._unseen == before:\E/if True:/' \
+	test_a_frame_that_was_already_past_the_filter $RING
+mutant "a close unmaps while the lease is alive" _capture/ring.py \
+	's/            if hold\.lease is not None:\n                hold\.lease\.release\(\)\n                hold\.lease = None\n//' \
+	test_a_block_still_held_was_handed_out $RING
+mutant "a failed step ends the close" _capture/ring.py \
+	's/\Qexcept Exception as error:                          # failed for good: go on\E\n\s*errors.append\(error\)/except Exception as error:\n                raise/' \
+	test_every_step_runs_when_an_earlier_one_failed $RING
+mutant "an error in a close is swallowed" _capture/ring.py \
+	's/\n            raise first\n/\n            pass\n/' \
+	test_every_step_runs_when_an_earlier_one_failed $RING
+mutant "another error hides an interrupt" _capture/ring.py \
+	's/\Qfirst = next((e for e in errors if not isinstance(e, Exception)), errors[0])\E/first = errors[0]/' \
+	test_an_interrupt_is_raised_before_any_other_error $RING
+mutant "a capture that was dropped is not closed" _capture/ring.py \
+	's/\Qweakref.finalize(self, _let_go, self._hold, True)\E/weakref.finalize(self, int)/' \
+	test_dropped_while_a_block_and_a_view_are_out $RING
+mutant "a forked child may use the parent's capture" _capture/ring.py \
+	's/\Qring._state = _FORKED\E/pass/' \
+	test_the_child_cannot_touch_the_parents_capture $RING
+mutant "an interrupted open keeps what it opened" _capture/ring.py \
+	's/\Q            _let_go(self._hold, False)\E\n            raise/            raise/' \
+	test_an_interrupt_at_every_line_of_an_open $RING
+
+# ---- frames: owned copies, decoded when asked ----
+mutant "a frame keeps a view of the ring" _capture/_py.py \
+	's/\Qframe.data = view[at:at + cap].tobytes()\E/frame.data = view[at:at + cap]/' \
+	test_making_frames_leaves_no_view_of_the_ring test_frame
+mutant "the header is looked up at every read" _capture/frame.py \
+	's/            return self\._rtap\n        except AttributeError:/            raise AttributeError\n        except AttributeError:/' \
+	test_the_header_is_looked_up_once_per_frame test_frame
+mutant "fcs_len does not come from the flag" _capture/frame.py \
+	's/\Qreturn 4 if rtap is not None and rtap[\E.fcs_included.\Q] else 0\E/return 4 if rtap is not None else 0/' \
+	test_fcs_len_comes_from_the_flag_alone test_frame
+mutant "a header that fails the shape check is split anyway" _capture/frame.py \
+	's/\Qreturn len(self.data)           # not a header\E/return 8                        # not a header/' \
+	test_a_header_that_fails_the_shape_check_cannot_be_split test_frame
+
+# ---- the capture socket ----
+mutant "the socket delivers before it has its filter" _capture/backend.py \
+	's/\Qsocket.socket(socket.AF_PACKET, socket.SOCK_RAW, 0)\E/socket.socket(socket.AF_PACKET, socket.SOCK_RAW, 3)/' \
+	test_the_steps_in_order test_backend
+mutant "a failed open leaves its socket open" _capture/backend.py \
+	's/            if sock is not None:\n                sock\.close\(\)\n            self\._sock = self\._poller = None/            self._sock = self._poller = None/' \
+	test_a_step_that_fails_undoes_the_steps_before_it test_backend
+mutant "a failed open leaves its mapping" _capture/backend.py \
+	's/            if mm is not None:\n                mm\.close\(\)\n            if sock is not None:/            if sock is not None:/' \
+	test_a_step_that_fails_undoes_the_steps_before_it test_backend
+mutant "an interface that is down is captured from" _capture/backend.py \
+	's/\Qif not flags & _IFF_UP:\E/if False:/' \
+	test_an_interface_that_is_down test_backend
+mutant "an interface of any link type is captured from" _capture/backend.py \
+	's/\Qif kind != self.linktype:\E/if False:/' \
+	test_not_a_monitor_interface test_backend
+mutant "a ring the kernel refused is not named" _capture/backend.py \
+	's/.the kernel refused a ring of %s. % geometry/"the kernel refused a ring"/' \
+	test_what_each_refusal_is_called test_backend
+
+# ---- sample ----
+mutant "sample counts the frames it left in a block as returned" _capture/session.py \
+	's/\Qring.release(taken=len(got))\E/ring.release()/' \
+	test_frames_up_to_the_limit test_sample
+mutant "sample's deadline is per block" _capture/session.py \
+	's/\Qblock = ring.next(-(-left \/\/ _NS_PER_MS))\E/block = ring.next(timeout_ms)/' \
+	test_the_deadline_is_for_the_whole_sample test_sample
+mutant "sample copies frame bodies when no payload was asked" _capture/session.py \
+	's/\Qstore = \E.full. if payload else .radiotap./store = "full"/' \
+	test_without_the_payload_the_kernel_cuts_to_the_header test_sample
+mutant "an interrupted sample does not stop the kernel" _capture/session.py \
+	's/\Qring.close(drain=False)\E/pass/' \
+	test_an_interrupt_closes_the_capture_and_goes_on_up test_sample
+mutant "a socket error leaves sample as an OSError" _capture/session.py \
+	's/        if isinstance\(error, OSError\):\n            raise _kernel\(error\) from None\n        raise\n/        raise\n/' \
+	test_a_socket_error_is_a_capture_error test_sample
+mutant "sample reports no malformed frame" _capture/frame.py \
+	's/\Qself.malformed = sum(1 for frame in frames if frame.rtap is None)\E/self.malformed = 0/' \
+	test_frames_whose_header_cannot_be_followed_are_delivered_and_counted test_sample
+
 echo "capture mutants: $((total - fail)) of $total killed"
 [ "$fail" -eq 0 ] || exit 1
 rm -rf "$tmp"
