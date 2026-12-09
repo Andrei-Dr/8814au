@@ -35,7 +35,8 @@ works by. The full reference of every op is [docs/API.md](docs/API.md), generate
    possible. When the interface is not in the state an op needs (its `x-preconditions`, for example a monitor
    interface for `iface.set_channel`, `iface.set_monitor_flags` and `monitor.sample`), the op is refused with
    `wrong_state`, nothing is sent, and the hint names the op that fixes it (`iface.set_type`). Run that op
-   yourself, then repeat the call. `unsupported` is different: the loaded module cannot do it at all.
+   yourself, then repeat the call. `unsupported` is different: the op cannot run here at all (the loaded module
+   lacks what it needs, the host is not Linux, or this SDK build does not have the op yet).
 
 ## Discovery
 
@@ -52,7 +53,8 @@ works by. The full reference of every op is [docs/API.md](docs/API.md), generate
 How the module's `rtw_api` id is used:
 - equal to the SDK's: every op of the catalog applies as written;
 - same MAJOR: each op checks the MINOR it needs (`x-since`);
-- other MAJOR: reads work, writes are refused with `drift` (strict mode);
+- other MAJOR: reads work, writes are refused with `drift` (strict mode); `monitor.profile` reports every flag
+  `unknown`, and counters and parameters come back without the manifest's labels, with a warning;
 - absent (the stock driver, or a build of this fork from before the id existed): only ops whose requirements
   the live module proves are available, and counters and parameters come back without the manifest's labels,
   with a warning.
@@ -71,7 +73,8 @@ How the module's `rtw_api` id is used:
 ```
 
 `changed` and `previous` are present on write ops. `previous` is the value the write replaced, so a caller can
-always set it back. `warnings` is a list of strings; an empty list means none.
+always set it back. `warnings` is a list of strings; an empty list means none. `extack` is the kernel's own
+error text when it sends one, else `null`.
 
 ## Error codes
 
@@ -86,13 +89,13 @@ Whether repeating the same call can succeed depends on the cause, so each error 
 | `not_found` | the interface, adapter or name does not exist | Run iface.list or adapter.list and use a name they return; names change when an adapter is replugged. | no |
 | `not_our_driver` | the interface or wiphy is not bound to this driver (module 8814au) | Use an interface of this driver (iface.list lists only those); the SDK does not manage other drivers' adapters. | no |
 | `permission` | the process lacks the capability the error names | Run with the capability the error names (the op's x-privilege; driver.doctor shows what this process has). | no |
-| `unsupported` | a requirement of the op (x-requires) does not hold for the loaded module; nothing was sent | Nothing was sent. The error names the requirement that failed; ops.list and monitor.profile show what the loaded module offers. Do not retry unchanged. | no |
-| `invalid_argument` | an argument fails its schema, or the kernel answered EINVAL (extack attached) | Fix the argument the message or extack names (the op's parameter schemas are in docs/API.md). Do not retry unchanged. | no |
-| `busy` | the kernel answered EBUSY (for one: a second monitor vif on one adapter) | Something else holds the interface or adapter (another monitor vif, another program). Free it, then retry; take the link down before a type change. | yes |
+| `unsupported` | the op cannot run here: a requirement (x-requires) does not hold for the loaded module, the host is not Linux, or this SDK build lacks the op (nothing was sent); or the kernel answered EOPNOTSUPP (errno set: the request was sent and refused) | Do not retry unchanged. The message names what is missing; ops.list and monitor.profile show what the loaded module and this build offer. Off Linux, run on the adapter's Linux host. | no |
+| `invalid_argument` | an argument fails its schema or the op's rules (also a command-line usage error), or the kernel answered EINVAL (extack attached) | Fix the argument the message or extack names (the op's parameter schemas are in docs/API.md). Do not retry unchanged. | no |
+| `busy` | the kernel answered EBUSY, or the SDK saw beforehand that it would (a second monitor vif on one adapter) | The adapter is in a state that refuses this (a monitor vif already exists, another program holds it); change that state (iface.del for the other vif), then call again. | no |
 | `no_device` | the device went away (ENODEV) | The adapter or interface went away (unplugged, module reloaded). Run adapter.list again before any other call. | no |
 | `timeout` | the op did not finish within its timeout | Read the state back before retrying; writes are idempotent, so repeating the call is safe. | yes |
 | `drift` | strict mode: the module's API MAJOR differs from the SDK's, writes refused | The module was built from another API major than this SDK. Use the SDK from the module's source tree; reads still work. | no |
-| `kernel` | any other errno; errno and errno_name say which | An errno the SDK does not classify; errno and errno_name say which. Report it with the output of driver.identity. | no |
+| `kernel` | any other errno, including EPERM after the privilege check passed (the driver refused); errno and errno_name say which | An errno the SDK does not classify; errno, errno_name and extack say which. Report it with the output of driver.identity. | no |
 | `wrong_state` | the interface's live state does not meet the op's x-preconditions; nothing was sent; the hint names the op that fixes it | Nothing was sent. Run the op this error's own hint names (the fixed_by of the op's x-preconditions, such as iface.set_type), then repeat the call. | no |
 <!-- errors:end -->
 
@@ -188,7 +191,10 @@ capture silently covers the wrong channel.
 ## Idempotency and dry runs
 
 Every write op is idempotent: calling it again with the same arguments leaves the state as it is and returns
-`changed: false`. Deleting an interface that is not there returns `changed: false`. A retry after `timeout` is
+`changed: false`. Deleting an interface that is not there returns `changed: false`. An adapter's own interface
+(its lowest wdev) and its monitor vif are not interchangeable: `iface.del` takes only the vif (the adapter's own
+interface is refused with `invalid_argument`, nothing sent), and `iface.set_type` takes only the adapter's own
+interface (on the vif it is `invalid_argument`, hint `iface.del`). A retry after `timeout` is
 therefore safe: read the state back (or simply call again). `--dry-run` runs the same checks as a real call
 (arguments against their schema, the op's requirements against the loaded module, the privilege) and returns the
 request it would send; nothing reaches the kernel. Its envelope adds `"dry_run": true` and `would_send`, the list
@@ -728,7 +734,8 @@ python -m rtl8814au --version
 ```
 
 Output is always JSON on stdout with sorted keys, with no prompts and no color. Exit codes: 0 the op succeeded,
-1 the op returned an error envelope, 2 a usage error. `describe <op>` prints the op's catalog entry, and
+1 the op returned an error envelope, 2 a usage error (printed as an error envelope with code
+`invalid_argument`). `describe <op>` prints the op's catalog entry, and
 `--version` prints `{"package", "rtw_api", "url"}`.
 `--no-strict` lets writes run against a module of another API major (strict mode is on by default). The Python
 form of an op is `rtl8814au.call(op, args=None, *, dry_run=False, strict=True, timeout_ms=5000, allow=())`.
@@ -743,9 +750,15 @@ python -m rtl8814au tools --format openai
 python -m rtl8814au tools --format mcp
 ```
 
-Each tool's description carries the op's summary, safety class, privilege and idempotency; its input schema is
-the op's parameters with `additionalProperties: false`. The tool result is the envelope above. Give an agent the
-read-only set first; add write tools only for an adapter the agent owns (see "Who owns the radio").
+Each tool's description carries the op's summary, safety class, privilege and idempotency. Its input schema is
+the op's parameters plus the call options, with `additionalProperties: false`: `timeout_ms` on every tool,
+`dry_run` on write tools, and `allow` (with the op's one safety class as its only value) on disruptive, transmit
+and persistent tools. Only ops this SDK build implements are exported.
+
+The harness loop: export the tools, hand them to the model, and run each tool call the model makes with
+`rtl8814au.export.dispatch(tool_name, tool_input, rtl8814au.default_caller())`. It looks the tool up in the catalog, takes the call
+options out of the input, and returns the envelope above as the tool result. Give an agent the read-only set
+first; add write tools only for an adapter the agent owns (see "Who owns the radio").
 
 ## What the SDK does not do (v1)
 

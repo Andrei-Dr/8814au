@@ -193,7 +193,7 @@ mutant "an op's summary changes and the docs are not regenerated" api/openrpc.js
 	's/"summary": "One interface: /"summary": "One network interface: /' \
 	'drift: docs/API.md'
 mutant "an error code's hint changes and AGENTS.md is not regenerated" api/openrpc.json \
-	's/("busy": \{"meaning": "[^"]*", "hint": ")Something else/${1}Another program/' \
+	's/("busy": \{"meaning": "[^"]*", "hint": ")The adapter is/${1}An adapter is/' \
 	'drift: AGENTS.md'
 mutant "a generated block loses its end marker" AGENTS.md \
 	's/^<!-- errors:end -->\n//m' \
