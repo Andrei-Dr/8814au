@@ -182,6 +182,29 @@ class ReadBack(unittest.TestCase):
                              ('pass', 0, 0, rtap_oracle.LAYOUTS), fields)
 
 
+class LargeSnapLength(unittest.TestCase):
+    """capture() takes a snap length up to 2^32 - 1 and writes it into the file's header; libpcap's own bound is
+    262144. A file that states more must still read back whole, by every tool."""
+
+    def test_a_snap_length_above_libpcaps_bound_reads_back(self):
+        need_tools(self, *capdiff.TOOLS)
+        from fakekernel import FakeKernel
+        tmp = tempfile.mkdtemp(prefix='rtl8814au-snap-')
+        self.addCleanup(shutil.rmtree, tmp)
+        for fmt in pcap.FORMATS:
+            fk = FakeKernel()
+            sent = [frame(i, size=60 + i * 100) for i in range(5)]
+            fk.script.append(lambda fk=fk, sent=sent: [fk.deliver(d, sec=1765238400, nsec=i) for i, d in enumerate(sent)]
+                             and fk.tick())
+            path = '%s/big.%s' % (tmp, fmt)
+            result = session._capture(fk, path, fmt, 1000000, None, 5, None, None, fk.clock)
+            ours = capdiff.read(path)
+            self.assertEqual((ours['snaplen'], result.capture.snaplen, result.frames_written), (1000000, 1000000, 5))
+            self.assertEqual([data for _, _, data in ours['records']], sent)
+            back = capdiff.readback_rows(path, 5)
+            self.assertEqual([row for row in back if row['verdict'] != 'pass'], [], back)
+
+
 def hand_header(freq=5180, chan_flags=0x0140, mcs=None, vht=None):
     """A header of this driver's fields (flags with the FCS bit, channel, signal, antenna, RX flags) plus an MCS
     field (known, flags, index) or a VHT field (known, flags, bandwidth, mcs_nss of user 0), written byte by byte

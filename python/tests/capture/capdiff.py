@@ -303,8 +303,9 @@ def readback_rows(path, frames):
             ('capinfos', ['capinfos', '-c', '-M', path],
              lambda text: int((re.search(r'Number of packets:\s*(\d+)', text) or [0, -1])[1]))):
         rc, stdout, said = run(command)
-        if tool == 'tcpdump':               # its one line of its own: which file it reads, and of what link type
-            said = [line for line in said if not line.startswith('reading from file ')]
+        if tool == 'tcpdump':               # its one line of its own: which file it reads ("reading from file
+            # NAME, link-type ..."; Apple's build: "reading from PCAP-NG file NAME")
+            said = [line for line in said if not line.startswith('reading from ')]
         got = count(stdout) if rc == 0 else None
         ok = rc == 0 and not said and got == frames
         out.append({'row': 'D3', 'file': os.path.basename(path), 'tool': tool, 'rc': rc, 'said': said[:3],
