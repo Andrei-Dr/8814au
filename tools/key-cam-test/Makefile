@@ -1,20 +1,25 @@
 # SPDX-License-Identifier: GPL-2.0
 #
-# User-space test of what a deleted group key or WEP default key takes out of
-# the security CAM. It compiles rtw_shared_key_delete() and
-# rtw_shared_key_cam_remove_cmd() cut out of core/rtw_mlme.c,
-# rtw_shared_key_remove() of core/rtw_security.c and the key ID tests of
-# include/rtw_security.h, setkey_remove() of core/rtw_mlme_ext.c (what the
-# set-key handler does with the removal command) and the CAM cache's
-# allocation and search of core/rtw_wlan_util.c, not copies, over a CAM cache
-# filled as the set-key handlers fill it.
+# User-space test of what a group key or WEP default key puts into the
+# security CAM, and what a deleted one takes out. It compiles rtw_set_key(),
+# rtw_shared_key_delete() and rtw_shared_key_cam_remove_cmd() cut out of
+# core/rtw_mlme.c, rtw_shared_key_remove() and rtw_shared_key_cam_cipher() of
+# core/rtw_security.c and the key ID tests of include/rtw_security.h,
+# setkey_remove() of core/rtw_mlme_ext.c (what the set-key handler does with
+# the removal command) and the CAM cache's allocation and search of
+# core/rtw_wlan_util.c, not copies, over a CAM cache filled as the set-key
+# handlers fill it.
 #
-#   make check          under ASan and UBSan: a key ID's group key and WEP
+#   make check          under ASan and UBSan: an entry is written for a key
+#                       a key ID holds, of that key's cipher, never from a key
+#                       ID that holds none; a key ID's group key and WEP
 #                       default key leave the table and the CAM whatever the
 #                       cipher is now, each CAM entry found by the cipher it
 #                       was written with; the pairwise entry under the same
 #                       address and key ID, and an entry of another cipher,
-#                       stay, on a station (dynamic WEP too) and on an AP
+#                       stay, on a station (dynamic WEP too) and on an AP. The
+#                       WEP key requests of cfg80211 refuse a key for a WPA or
+#                       RSN association or BSS in place (wep_sites.awk)
 #   make mutants        undo one of those rules at a time in a scratch copy
 #                       of the source; every such run of make check must fail
 #
@@ -22,6 +27,7 @@ CC ?= cc
 export LC_ALL := C
 INC ?= ../../include
 CORE ?= ../../core
+OSDEP ?= ../../os_dep/linux
 
 SAN := -fsanitize=address,undefined -fno-sanitize-recover=all
 WARN := -Wall -Wextra -Werror -Wshadow -Wno-unused-parameter -Wno-missing-field-initializers \
@@ -30,10 +36,14 @@ WARN := -Wall -Wextra -Werror -Wshadow -Wno-unused-parameter -Wno-missing-field-
 CFLAGS := -std=gnu11 -fgnu89-inline -O1 -g -fno-omit-frame-pointer -fno-inline $(WARN) $(SAN) -iquote .
 OUT := key_cam_test
 
-.PHONY: check mutants clean
+.PHONY: check wiring mutants clean
 
-check: $(OUT)
+check: $(OUT) wiring
 	./$(OUT)
+
+# the WEP key requests of cfg80211, which are not compiled here (wep_sites.awk)
+wiring:
+	@awk -f wep_sites.awk $(OSDEP)/ioctl_cfg80211.c
 
 $(OUT): main.c cam_shim.h cam_defs.h cam_extract.h
 	$(CC) $(CFLAGS) -o $@ main.c
@@ -71,7 +81,8 @@ cam_extract.h: $(INC)/rtw_security.h $(CORE)/rtw_security.c $(CORE)/rtw_wlan_uti
 	@for f in '^static inline bool rtw_group_key_slot_ready[(]' "$(INC)/rtw_security.h" \
 	          '^static inline bool rtw_shared_key_in_place[(]' "$(INC)/rtw_security.h" \
 	          '^static inline bool rtw_shared_key_tx_in_use[(]' "$(INC)/rtw_security.h" \
-	          '^void rtw_shared_key_remove[(]' "$(CORE)/rtw_security.c"; do \
+	          '^void rtw_shared_key_remove[(]' "$(CORE)/rtw_security.c" \
+	          '^u8 rtw_shared_key_cam_cipher[(]' "$(CORE)/rtw_security.c"; do \
 		if [ -z "$$re" ]; then re=$$f; continue; fi; \
 		awk -v re="$$re" '!n && $$0 ~ re { p = 1; n = 1 } p { print } p && /^}/ { p = 0; print "" } \
 		     END { exit !n }' "$$f" >> $@ || { echo "cam_extract.h: $$re not found in $$f"; rm -f $@; exit 1; }; \
@@ -83,6 +94,7 @@ cam_extract.h: $(INC)/rtw_security.h $(CORE)/rtw_security.c $(CORE)/rtw_wlan_uti
 			{ echo "cam_extract.h: $$re not found in $(CORE)/rtw_wlan_util.c"; rm -f $@; exit 1; }; \
 	done
 	@for f in '^static void setkey_remove[(]' "$(CORE)/rtw_mlme_ext.c" \
+	          '^sint rtw_set_key[(]' "$(CORE)/rtw_mlme.c" \
 	          '^sint rtw_shared_key_cam_remove_cmd[(]' "$(CORE)/rtw_mlme.c" \
 	          '^int rtw_shared_key_delete[(]' "$(CORE)/rtw_mlme.c"; do \
 		if [ -z "$$re" ]; then re=$$f; continue; fi; \

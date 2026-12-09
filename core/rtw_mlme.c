@@ -4169,12 +4169,8 @@ sint rtw_set_key(_adapter *adapter, struct security_priv *psecuritypriv, sint ke
 	_rtw_memset(psetkeyparm, 0, sizeof(struct setkey_parm));
 	psetkeyparm->rx_key_gen = rx_key_gen;
 
-	if (psecuritypriv->dot11AuthAlgrthm == dot11AuthAlgrthm_8021X) {
-		psetkeyparm->algorithm = (unsigned char)psecuritypriv->dot118021XGrpPrivacy;
-	} else {
-		psetkeyparm->algorithm = (u8)psecuritypriv->dot11PrivacyAlgrthm;
-
-	}
+	/* the cipher of the key the slot holds; none for a slot without a key, and no entry is written from it */
+	psetkeyparm->algorithm = rtw_shared_key_cam_cipher(psecuritypriv, keyid);
 	psetkeyparm->keyid = (u8)keyid;/* 0~3 */
 	psetkeyparm->set_tx = set_tx;
 	if (is_wep_enc(psetkeyparm->algorithm))

@@ -3587,3 +3587,36 @@ void rtw_shared_key_remove(struct security_priv *sec, u32 idx)
 #endif
 }
 
+/*
+ * The cipher a CAM entry of key ID idx is written with (rtw_set_key()): that
+ * of the key the slot holds, _NO_PRIVACY_ when it holds none. Under 802.1X
+ * the group cipher names the slot (a group key, or a WEP key of dynamic WEP),
+ * else the interface's cipher does. A WEP key is typed by its own length,
+ * not by the default key's. A slot that holds no key holds zeroes, or bytes
+ * of a key that went: an entry written from it would decrypt what anyone
+ * made under them, and the MAC hands such frames up as decrypted.
+ */
+u8 rtw_shared_key_cam_cipher(const struct security_priv *sec, u32 idx)
+{
+	u32 cipher = sec->dot11AuthAlgrthm == dot11AuthAlgrthm_8021X ?
+		     sec->dot118021XGrpPrivacy : sec->dot11PrivacyAlgrthm;
+
+	if (idx >= WEP_KEYS)
+		return _NO_PRIVACY_;
+
+	switch (cipher) {
+	case _WEP40_:
+	case _WEP104_:
+		if (sec->dot11DefKeylen[idx] == 5)
+			return _WEP40_;
+		if (sec->dot11DefKeylen[idx] == 13)
+			return _WEP104_;
+		return _NO_PRIVACY_;
+	case _TKIP_:
+	case _AES_:
+		return (sec->grp_key_in_place & BIT(idx)) ? (u8)cipher : _NO_PRIVACY_;
+	default:
+		return _NO_PRIVACY_;
+	}
+}
+

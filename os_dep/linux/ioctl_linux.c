@@ -7177,6 +7177,16 @@ static int rtw_set_encryption(struct net_device *dev, struct ieee_param *param, 
 		goto exit;
 	}
 
+	/*
+	 * A WPA or RSN BSS that is up keeps its ciphers and its authentication:
+	 * a WEP key is not one of its keys. Before anything is begun.
+	 */
+	if (!psta && padapter->mlmeextpriv.bstart_bss && strcmp(param->u.crypt.alg, "WEP") == 0 &&
+	    rtw_wep_key_add_refused(psecuritypriv)) {
+		ret = -EOPNOTSUPP;
+		goto exit;
+	}
+
 	if (!psta && !padapter->mlmeextpriv.bstart_bss && strcmp(param->u.crypt.alg, "WEP") == 0)
 		rtw_sec_next_setting(padapter);
 

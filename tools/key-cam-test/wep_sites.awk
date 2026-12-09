@@ -1,0 +1,66 @@
+# SPDX-License-Identifier: GPL-2.0
+#
+# The WEP key requests of cfg80211 (os_dep/linux/ioctl_cfg80211.c), which the
+# host build does not compile: each refuses a WEP key for a WPA or RSN
+# association or BSS in place (rtw_wep_key_add_refused(), -EOPNOTSUPP)
+# before it writes anything, the station's while it is joined or being
+# joined, the AP's while its BSS is up. A key it takes is written by
+# rtw_set_key() (the station) from the slot it filled.
+#
+# The lines are matched whole, in order, between the start of the WEP branch
+# and the first write of a cipher.
+
+function want(site, n, line) {
+	text[site, n] = line
+	if (n > len[site])
+		len[site] = n
+}
+
+BEGIN {
+	fn["sta"] = "static int rtw_cfg80211_set_encryption(struct net_device *dev, struct ieee_param *param)"
+	br["sta"] = "\tif (strcmp(param->u.crypt.alg, \"WEP\") == 0) {"
+	want("sta", 1, "\t\tif (check_fwstate(pmlmepriv, _FW_LINKED | _FW_UNDER_LINKING) == _TRUE &&")
+	want("sta", 2, "\t\t    rtw_wep_key_add_refused(psecuritypriv)) {")
+	want("sta", 3, "\t\t\tret = -EOPNOTSUPP;")
+	want("sta", 4, "\t\t\tgoto exit;")
+
+	fn["ap"] = "static int rtw_cfg80211_ap_set_encryption(struct net_device *dev, struct ieee_param *param)"
+	br["ap"] = "\tif (strcmp(param->u.crypt.alg, \"WEP\") == 0 && (psta == NULL)) {"
+	want("ap", 1, "\t\tif (padapter->mlmeextpriv.bstart_bss && rtw_wep_key_add_refused(psecuritypriv)) {")
+	want("ap", 2, "\t\t\tret = -EOPNOTSUPP;")
+	want("ap", 3, "\t\t\tgoto exit;")
+
+	first_write = "\t\tif (psecuritypriv->bWepDefaultKeyIdxSet == 0) {"
+}
+
+$0 == fn["sta"] { site = "sta"; inb = 0; next }
+$0 == fn["ap"] { site = "ap"; inb = 0; next }
+/^}/ { site = ""; inb = 0; next }
+
+site != "" && !inb && $0 == br[site] { inb = 1; at = 1; next }
+
+site != "" && inb {
+	if (at <= len[site] && $0 == text[site, at]) {
+		at++
+		if (at > len[site])
+			ok[site] = 1
+		next
+	}
+	if (at > 1 && at <= len[site])
+		at = 1
+	if ($0 == first_write || index($0, "psecuritypriv->dot11") || index($0, "psecuritypriv->ndis"))
+		inb = 0
+}
+
+END {
+	bad = 0
+	if (!ok["sta"]) {
+		print "wiring: rtw_cfg80211_set_encryption() takes a WEP key for a WPA or RSN association that is joined or being joined"
+		bad = 1
+	}
+	if (!ok["ap"]) {
+		print "wiring: rtw_cfg80211_ap_set_encryption() takes a WEP key for a WPA or RSN BSS that is up"
+		bad = 1
+	}
+	exit bad
+}

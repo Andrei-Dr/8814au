@@ -84,6 +84,24 @@ static inline void t_print(const char *fmt, ...)
 
 #include "cam_defs.h"
 
+/* include/rtw_mlme.h: an enum, which the cut of the constants (cam_defs.h) does not take; its order */
+enum dot11AuthAlgrthmNum {
+	dot11AuthAlgrthm_Open = 0,
+	dot11AuthAlgrthm_Shared,
+	dot11AuthAlgrthm_8021X,
+	dot11AuthAlgrthm_Auto,
+};
+
+/* include/rtw_rx_pn.h: the RX key state of a group key ID, as far as the set-key request reads it */
+struct rtw_rx_key {
+	u8 gen;
+	u8 pending;
+};
+static inline u8 rtw_rx_key_cmd_gen(const struct rtw_rx_key *key)
+{
+	return key->pending ? key->gen : 0;
+}
+
 /* include/rtw_security.h: the members the removal reads and writes */
 union Keytype {
 	u8 skey[16];
@@ -107,6 +125,7 @@ struct security_priv {
 	u8 grp_key_in_place;
 	u8 binstallGrpkey;
 	u8 group_key_in_hw;
+	struct rtw_rx_key grp_rx_key[4];
 };
 
 /* include/rtw_mlme.h: the BSSID is the current network's address */
@@ -177,6 +196,8 @@ typedef struct _adapter {
 	struct sta_info bcmc_sta;
 	unsigned int group_leaves;
 	unsigned int rx_key_removes;
+	unsigned int rx_switch_ends;
+	unsigned int setkey_direct;
 	/* the next allocation fails */
 	bool alloc_fails;
 } _adapter;
@@ -222,6 +243,23 @@ static inline struct sta_info *rtw_get_bcmc_stainfo(_adapter *adapter)
 static inline void rtw_tx_key_group_leave_hw(struct sta_info *sta)
 {
 	t_adapter->group_leaves++;
+}
+
+/* core/rtw_recv.c: a group key's RX replacement that no command will carry ends here */
+static inline void rtw_rx_key_switch_end(_adapter *adapter, struct sta_info *psta, struct rtw_rx_key *key, u8 gen)
+{
+	(void)psta;
+	(void)key;
+	(void)gen;
+	adapter->rx_switch_ends++;
+}
+
+/* core/rtw_mlme_ext.c: the set-key handler run in place of a queued command (not modeled) */
+static inline u8 setkey_hdl(_adapter *adapter, u8 *pbuf)
+{
+	(void)pbuf;
+	adapter->setkey_direct++;
+	return H2C_SUCCESS;
 }
 
 /* core/rtw_recv.c: the table side, with the RX walk held (not modeled) */

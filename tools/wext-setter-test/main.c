@@ -603,6 +603,63 @@ static void test_setenc(void)
 		      "the clear of an older group key took the current one or the ciphers");
 	}
 
+	/*
+	 * A WEP key for a WPA or RSN BSS that is up: refused before a setting
+	 * is begun, its ciphers, authentication and keys as they were, whether
+	 * its group key names the cipher or its beacon's elements alone do
+	 * (before the group key is there). A WEP BSS that is up takes one, and
+	 * so does a BSS about to start: the key is a setting of the start.
+	 */
+	{
+		static const unsigned int ciphers[] = { _AES_, _TKIP_ };
+		_adapter *a;
+		struct snap s;
+		u8 c, el;
+
+		for (c = 0; c < 2; c++) {
+			/* each one names the cipher alone: the pairwise and group key's, the elements' four */
+			for (el = 0; el < 6; el++) {
+				a = fresh();
+				set_fwstate(&a->mlmepriv, WIFI_AP_STATE);
+				a->mlmeextpriv.bstart_bss = 1;
+				a->securitypriv.dot11AuthAlgrthm = dot11AuthAlgrthm_8021X;
+				switch (el) {
+				case 0:
+					a->securitypriv.dot11PrivacyAlgrthm = ciphers[c];
+					break;
+				case 1:
+					a->securitypriv.dot118021XGrpPrivacy = ciphers[c];
+					break;
+				case 2:
+					a->securitypriv.wpa_group_cipher = ciphers[c];
+					break;
+				case 3:
+					a->securitypriv.wpa2_group_cipher = ciphers[c];
+					break;
+				case 4:
+					a->securitypriv.wpa_pairwise_cipher = ciphers[c];
+					break;
+				default:
+					a->securitypriv.wpa2_pairwise_cipher = ciphers[c];
+					break;
+				}
+				snap(a, &s);
+				CHECK(set_key("WEP", 1, 1, "abcde", 5) == -EOPNOTSUPP && set_key("WEP", 2, 0, "fghij", 5) == -EOPNOTSUPP &&
+				      unchanged(a, &s) && a->ap_wep_keys == 0,
+				      "a WEP key switched a WPA or RSN BSS that is up to WEP (cipher %u, named by %u)", ciphers[c], el);
+				a->mlmeextpriv.bstart_bss = 0;
+				CHECK(set_key("WEP", 1, 1, "abcde", 5) == 0 && a->ap_wep_keys == 1 &&
+				      a->securitypriv.dot11DefKeylen[1] == 5,
+				      "a WEP key of a BSS about to start is refused (cipher %u, named by %u)", ciphers[c], el);
+			}
+		}
+
+		a = wep_ap(true);
+		CHECK(set_key("WEP", 1, 0, "zzzzz", 5) == 0 && a->ap_wep_keys == WEP_KEYS + 1 &&
+		      a->securitypriv.dot11DefKey[1].skey[0] == 'z',
+		      "a WEP key of a WEP BSS that is up is refused");
+	}
+
 	/* no CAM command can be made: nothing is taken away, no setting is begun, the same clear can be asked again */
 	{
 		_adapter *a = wep_ap(false);

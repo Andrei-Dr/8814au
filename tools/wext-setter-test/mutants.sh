@@ -140,6 +140,29 @@ mutant "wps_process: an element is handed out with a byte behind it" $L \
 mutant "wps_process: the OUI is compared past a short element" $L \
 	's/!rtw_ie_body_starts\(ie\.data, ie\.len, wps_oui, sizeof\(wps_oui\)\)/memcmp(ie.data, wps_oui, sizeof(wps_oui))/'
 
+# a WEP key for a WPA or RSN BSS that is up (rtw_wep_key_add_refused())
+H=include/rtw_security.h
+mutant "WEP add: a WEP cipher counts as WPA or RSN" $H \
+	's/return cipher != _NO_PRIVACY_ && !is_wep_enc\(cipher\);/return cipher != _NO_PRIVACY_;/'
+mutant "WEP add: no cipher counts as WPA or RSN" $H \
+	's/return cipher != _NO_PRIVACY_ && !is_wep_enc\(cipher\);/return !is_wep_enc(cipher);/'
+mutant "WEP add: the pairwise key's cipher is not looked at" $H \
+	's/return rtw_cipher_rsn\(sec->dot11PrivacyAlgrthm\) \|\|/return 0 ||/'
+mutant "WEP add: the group key's cipher is not looked at" $H \
+	's/rtw_cipher_rsn\(sec->dot118021XGrpPrivacy\) \|\|/0 ||/'
+mutant "WEP add: the WPA element's group cipher is not looked at" $H \
+	's/rtw_cipher_rsn\(sec->wpa_group_cipher\) \|\|/0 ||/'
+mutant "WEP add: the RSN element's group cipher is not looked at" $H \
+	's/rtw_cipher_rsn\(sec->wpa2_group_cipher\) \|\|/0 ||/'
+mutant "WEP add: the WPA element's pairwise cipher is not looked at" $H \
+	's/rtw_cipher_rsn\(sec->wpa_pairwise_cipher\) \|\|/0 ||/'
+mutant "WEP add: the RSN element's pairwise cipher is not looked at" $H \
+	's/rtw_cipher_rsn\(sec->wpa2_pairwise_cipher\);/0;/'
+mutant "WEP add: an AP that is up takes a WEP key under WPA or RSN" $L \
+	's/\tif \(!psta && padapter->mlmeextpriv\.bstart_bss && strcmp\(param->u\.crypt\.alg, "WEP"\) == 0 &&\n\t    rtw_wep_key_add_refused\(psecuritypriv\)\) \{/\tif (0) {/'
+mutant "WEP add: an AP about to start refuses a WEP key under the last ciphers" $L \
+	's/\tif \(!psta && padapter->mlmeextpriv\.bstart_bss && strcmp\(param->u\.crypt\.alg, "WEP"\) == 0 &&/\tif (!psta \&\& strcmp(param->u.crypt.alg, "WEP") == 0 \&\&/'
+
 echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"
 [ "$fail" -eq 0 ]

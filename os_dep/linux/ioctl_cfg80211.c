@@ -1601,6 +1601,12 @@ static int rtw_cfg80211_ap_set_encryption(struct net_device *dev, struct ieee_pa
 		if (wep_key_len > 0)
 			wep_key_len = rtw_wep_key_len(wep_key_len);
 
+		/* a WPA or RSN BSS that is up keeps its ciphers and its authentication: a WEP key is not one of its keys */
+		if (padapter->mlmeextpriv.bstart_bss && rtw_wep_key_add_refused(psecuritypriv)) {
+			ret = -EOPNOTSUPP;
+			goto exit;
+		}
+
 		if (psecuritypriv->bWepDefaultKeyIdxSet == 0) {
 			/* wep default key has not been set, so use this key index as default key. */
 
@@ -1885,6 +1891,17 @@ static int rtw_cfg80211_set_encryption(struct net_device *dev, struct ieee_param
 
 		/* the slot takes 5 or 13 bytes, also when a default key is set */
 		wep_key_len = rtw_wep_key_len(wep_key_len);
+
+		/*
+		 * A WPA or RSN association, joined or being joined, keeps its
+		 * ciphers and its keys' CAM entries: a WEP key is not one of its
+		 * keys (cfg80211 offers it to none but a WEP association).
+		 */
+		if (check_fwstate(pmlmepriv, _FW_LINKED | _FW_UNDER_LINKING) == _TRUE &&
+		    rtw_wep_key_add_refused(psecuritypriv)) {
+			ret = -EOPNOTSUPP;
+			goto exit;
+		}
 
 		if (psecuritypriv->bWepDefaultKeyIdxSet == 0) {
 			/* wep default key has not been set, so use this key index as default key. */

@@ -684,10 +684,33 @@ static inline bool rtw_tx_shared_key_there(const struct security_priv *sec, u8 e
 	}
 }
 
+/* a cipher other than none and WEP: one that WPA or RSN negotiates */
+static inline bool rtw_cipher_rsn(u32 cipher)
+{
+	return cipher != _NO_PRIVACY_ && !is_wep_enc(cipher);
+}
+
+/*
+ * Whether a WEP key may not be added: the association or BSS in place has a
+ * WPA or RSN cipher, from its keys or (an AP) from the WPA and RSN elements
+ * of its beacon. A WEP key is a setting of a WEP association: added to this
+ * one it would switch the cipher its frames go out and are taken in under,
+ * with a key the handshake never gave, and its CAM entries would take the
+ * place of the pairwise key's. The caller says whether such an association
+ * or BSS is there at all.
+ */
+static inline bool rtw_wep_key_add_refused(const struct security_priv *sec)
+{
+	return rtw_cipher_rsn(sec->dot11PrivacyAlgrthm) || rtw_cipher_rsn(sec->dot118021XGrpPrivacy) ||
+	       rtw_cipher_rsn(sec->wpa_group_cipher) || rtw_cipher_rsn(sec->wpa2_group_cipher) ||
+	       rtw_cipher_rsn(sec->wpa_pairwise_cipher) || rtw_cipher_rsn(sec->wpa2_pairwise_cipher);
+}
+
 bool rtw_pairwise_key_reinstall(struct sta_info *psta, u8 cipher, const u8 *key, u32 key_len);
 bool rtw_pairwise_key_in_place(const struct sta_info *psta);
 void rtw_pairwise_key_remove(struct sta_info *psta);
 void rtw_shared_key_remove(struct security_priv *sec, u32 idx);
+u8 rtw_shared_key_cam_cipher(const struct security_priv *sec, u32 idx);
 bool rtw_group_key_reinstall(struct security_priv *sec, u32 idx, u8 cipher, const u8 *key, u32 key_len);
 #ifdef CONFIG_IEEE80211W
 bool rtw_bip_key_reinstall(struct security_priv *sec, u32 idx, const u8 *key, u32 key_len);

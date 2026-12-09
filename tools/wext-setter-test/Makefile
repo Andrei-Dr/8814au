@@ -99,6 +99,8 @@ setters_extract.h: $(OSDEP)/ioctl_linux.c $(OSDEP)/mlme_linux.c $(INC)/rtw_secur
 	          '^static inline bool rtw_shared_key_in_place[(]' "$(INC)/rtw_security.h" \
 	          '^static inline bool rtw_group_key_slot_ready[(]' "$(INC)/rtw_security.h" \
 	          '^static inline bool rtw_shared_key_tx_in_use[(]' "$(INC)/rtw_security.h" \
+	          '^static inline bool rtw_cipher_rsn[(]' "$(INC)/rtw_security.h" \
+	          '^static inline bool rtw_wep_key_add_refused[(]' "$(INC)/rtw_security.h" \
 	          '^void rtw_shared_key_remove[(]' "$(CORE)/rtw_security.c" \
 	          '^int rtw_shared_key_delete[(]' "$(CORE)/rtw_mlme.c" \
 	          '^void rtw_sec_next_setting[(]' "$(OSDEP)/mlme_linux.c" \

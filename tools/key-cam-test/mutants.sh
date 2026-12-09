@@ -15,13 +15,14 @@ fail=0 total=0
 only=${MUTANT_ONLY:-}
 
 scratch() {
-	rm -rf "$tmp" && mkdir -p "$tmp/t" "$tmp/src/core" || exit 2
-	cp Makefile main.c cam_shim.h "$tmp/t/" || exit 2
+	rm -rf "$tmp" && mkdir -p "$tmp/t" "$tmp/src/core" "$tmp/src/os_dep/linux" || exit 2
+	cp Makefile main.c cam_shim.h wep_sites.awk "$tmp/t/" || exit 2
 	cp "$drv"/core/*.c "$tmp/src/core/" || exit 2
+	cp "$drv"/os_dep/linux/ioctl_cfg80211.c "$tmp/src/os_dep/linux/" || exit 2
 	cp -R "$drv"/include "$tmp/src/" || exit 2
 }
 passes() {
-	make -s -C "$tmp/t" INC=../src/include CORE=../src/core check >"$tmp/run.log" 2>&1
+	make -s -C "$tmp/t" INC=../src/include CORE=../src/core OSDEP=../src/os_dep/linux check >"$tmp/run.log" 2>&1
 }
 
 # The scratch copy must pass before anything is taken out of it.
@@ -55,6 +56,31 @@ E=core/rtw_mlme_ext.c
 U=core/rtw_wlan_util.c
 H=include/rtw_security.h
 S=core/rtw_security.c
+O=os_dep/linux/ioctl_cfg80211.c
+
+# the set-key request: an entry of the key the key ID holds, of its cipher, none from a key ID without one
+mutant "set key: the entry takes the cipher of the interface again" $M \
+	's/\tpsetkeyparm->algorithm = rtw_shared_key_cam_cipher\(psecuritypriv, keyid\);/\tpsetkeyparm->algorithm = psecuritypriv->dot11AuthAlgrthm == dot11AuthAlgrthm_8021X ? (u8)psecuritypriv->dot118021XGrpPrivacy : (u8)psecuritypriv->dot11PrivacyAlgrthm;/'
+mutant "set key: a group key ID without a key gets the group cipher" $S \
+	's/return \(sec->grp_key_in_place & BIT\(idx\)\) \? \(u8\)cipher : _NO_PRIVACY_;/return (u8)cipher;/'
+mutant "set key: a WEP key ID without a key gets the WEP cipher" $S \
+	's/(\t\t\treturn _WEP104_;\n)\t\treturn _NO_PRIVACY_;/$1\t\treturn (u8)cipher;/'
+mutant "set key: a WEP key is typed by the default key" $S \
+	's/\t\tif \(sec->dot11DefKeylen\[idx\] == 5\)\n\t\t\treturn _WEP40_;\n\t\tif \(sec->dot11DefKeylen\[idx\] == 13\)\n\t\t\treturn _WEP104_;/\t\tif (sec->dot11DefKeylen[idx] != 0)\n\t\t\treturn (u8)cipher;/'
+mutant "set key: the group cipher names the key ID without 802.1X" $S \
+	's/u32 cipher = sec->dot11AuthAlgrthm == dot11AuthAlgrthm_8021X \?/u32 cipher = 1 ?/'
+mutant "set key: the interface's cipher names the key ID under 802.1X" $S \
+	's/u32 cipher = sec->dot11AuthAlgrthm == dot11AuthAlgrthm_8021X \?/u32 cipher = 0 ?/'
+mutant "set key: a management group key ID gets a CAM cipher" $S \
+	's/(u8 rtw_shared_key_cam_cipher\(.*?\n)\tif \(idx >= WEP_KEYS\)\n\t\treturn _NO_PRIVACY_;\n/$1/s'
+
+# cfg80211's WEP key requests (wep_sites.awk)
+mutant "wiring: a station joined under WPA or RSN takes a WEP key" $O \
+	's/\t\t    rtw_wep_key_add_refused\(psecuritypriv\)\) \{/\t\t    0) {/'
+mutant "wiring: an AP that is up under WPA or RSN takes a WEP key" $O \
+	's/\t\tif \(padapter->mlmeextpriv\.bstart_bss && rtw_wep_key_add_refused\(psecuritypriv\)\) \{/\t\tif (0) {/'
+mutant "wiring: a station refuses a WEP key after its cipher is switched" $O \
+	's/(\t\tif \(check_fwstate\(pmlmepriv, _FW_LINKED \| _FW_UNDER_LINKING\) == _TRUE &&\n\t\t    rtw_wep_key_add_refused\(psecuritypriv\)\) \{\n\t\t\tret = -EOPNOTSUPP;\n\t\t\tgoto exit;\n\t\t\}\n)\n(\t\tif \(psecuritypriv->bWepDefaultKeyIdxSet == 0\) \{\n(?:.*\n)*?\t\t\}\n)/$2\n$1/'
 
 # the request: what the key ID holds, each key for itself, not by the cipher of the interface
 mutant "delete: a WEP key is in place only under a WEP cipher" $H \

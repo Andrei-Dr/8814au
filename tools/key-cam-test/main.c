@@ -152,7 +152,11 @@ static unsigned int cam_used(_adapter *a)
 	return n;
 }
 
-/* the command thread: setkey_hdl() with each removal command, in the order queued */
+/*
+ * The command thread: setkey_hdl() with each set-key command, in the order
+ * queued. A removal is setkey_remove(); a key is written as setkey_hdl()
+ * writes one (put_shared()).
+ */
 static unsigned int t_cmd_run(_adapter *a)
 {
 	unsigned int i, n = a->cmdpriv.n;
@@ -161,10 +165,11 @@ static unsigned int t_cmd_run(_adapter *a)
 		struct cmd_obj *c = a->cmdpriv.queued[i];
 		struct setkey_parm *p = (struct setkey_parm *)c->parmbuf;
 
-		CHECK(c->cmdcode == _SetKey_CMD_ && c->cmdsz == sizeof(*p) && p->remove,
-		      "command %u is not a set-key removal", i);
+		CHECK(c->cmdcode == _SetKey_CMD_ && c->cmdsz == sizeof(*p), "command %u is not a set-key command", i);
 		if (p->keyid <= 3 && p->remove)
 			setkey_remove(a, p);
+		else if (p->keyid <= 3)
+			put_shared(a, p->keyid, p->algorithm, p->key);
 		rtw_mfree(p, sizeof(*p));
 		rtw_mfree(c, sizeof(*c));
 	}
@@ -457,8 +462,128 @@ static void test_ap_wep(void)
 	      "the WEP AP's transmit key is taken away");
 }
 
+/* the set-key command queued n-th, before the command thread runs it */
+static struct setkey_parm *queued_key(_adapter *a, unsigned int n)
+{
+	return n < a->cmdpriv.n ? (struct setkey_parm *)a->cmdpriv.queued[n]->parmbuf : NULL;
+}
+
+/* rtw_set_key() for key ID kid wrote nothing: no command, none run in place, the replacement's RX switch ended */
+static bool set_key_refused(_adapter *a, sint kid, bool enqueue)
+{
+	unsigned int ends = a->rx_switch_ends, direct = a->setkey_direct;
+	u8 mask = a->securitypriv.key_mask;
+
+	return rtw_set_key(a, &a->securitypriv, kid, 0, enqueue) == _FAIL && a->cmdpriv.n == 0 &&
+	       a->setkey_direct == direct && a->rx_switch_ends == ends + 1 && a->securitypriv.key_mask == mask;
+}
+
+/*
+ * A station under CCMP, its group key at key ID 1, WEP keys left in the
+ * table at key IDs 0 and 2. Key IDs 0, 2 and 3 hold no group key: no entry
+ * is written for them, under CCMP, from bytes that are not a key of it (the
+ * zeroes of an empty key ID would decrypt group frames anyone made). Key ID
+ * 3 is the case of a WEP key added to that association with the default key
+ * flag left set: it holds a WEP key, not a CCMP key.
+ */
+static void test_set_key_empty(void)
+{
+	u8 w0[16], w2[16], ptk[16], gtk[16], k[16];
+	_adapter *a = sta_ccmp(w0, w2, ptk, gtk);
+	struct security_priv *sec = &a->securitypriv;
+	unsigned int used = cam_used(a);
+	struct setkey_parm *p;
+
+	sec->dot11AuthAlgrthm = dot11AuthAlgrthm_8021X;
+	key_fill(k, 5);
+	memcpy(sec->dot11DefKey[3].skey, k, 13);
+	sec->dot11DefKeylen[3] = 13;
+
+	CHECK(set_key_refused(a, 0, true), "an entry is written for key ID 0, which holds no CCMP key");
+	CHECK(set_key_refused(a, 2, true), "an entry is written for key ID 2, which holds no CCMP key");
+	CHECK(set_key_refused(a, 3, true), "an entry is written for key ID 3, which holds a WEP key and no CCMP key");
+	CHECK(set_key_refused(a, 3, false), "an entry is written in place for key ID 3, which holds no CCMP key");
+	CHECK(cam_count(a, bssid, 3, true) == 0 && cam_used(a) == used, "the CAM took an entry for an empty key ID");
+
+	/* the group key in place: its entry, of its cipher, with its bytes */
+	CHECK(rtw_set_key(a, sec, 1, 0, _TRUE) == _SUCCESS && a->cmdpriv.n == 1, "no command for the group key");
+	p = queued_key(a, 0);
+	CHECK(p && p->keyid == 1 && p->algorithm == _AES_ && !p->remove && !memcmp(p->key, gtk, 16),
+	      "the group key's command is not its key");
+	CHECK(t_cmd_run(a) == 1 && cam_has(a, bssid, 1, true, _AES_, gtk) && cam_used(a) == used,
+	      "the group key's entry is not as written");
+
+	/* a management group key ID is no key ID of the CAM */
+	sec->grp_key_in_place |= (u8)BIT(4);
+	CHECK(rtw_shared_key_cam_cipher(sec, 4) == _NO_PRIVACY_, "key ID 4 has a CAM cipher");
+	sec->dot118021XGrpPrivacy = _TKIP_;
+	CHECK(rtw_shared_key_cam_cipher(sec, 1) == _TKIP_ && rtw_shared_key_cam_cipher(sec, 2) == _NO_PRIVACY_,
+	      "a TKIP group key's key ID is not typed TKIP, or an empty one is");
+	sec->dot118021XGrpPrivacy = _NO_PRIVACY_;
+	CHECK(rtw_shared_key_cam_cipher(sec, 1) == _NO_PRIVACY_, "an entry has a cipher with no group cipher");
+}
+
+/*
+ * WEP: each key's entry is of the key's own length, whatever the default
+ * key's is, and a key ID without a key gets none. Static WEP goes by the
+ * interface's cipher, dynamic WEP (802.1X) by the group cipher.
+ */
+static void test_set_key_wep(void)
+{
+	u8 k[16], w0[16], w1[16], w2[16];
+	_adapter *a;
+	struct security_priv *sec;
+	struct setkey_parm *p;
+	unsigned int dyn;
+
+	for (dyn = 0; dyn < 2; dyn++) {
+		a = fresh(STA_STATE);
+		sec = &a->securitypriv;
+		if (dyn) {
+			sec->dot11AuthAlgrthm = dot11AuthAlgrthm_8021X;
+			sec->dot118021XGrpPrivacy = _WEP104_;
+			sec->dot11PrivacyAlgrthm = _NO_PRIVACY_;
+		} else {
+			sec->dot11AuthAlgrthm = dot11AuthAlgrthm_Open;
+			sec->dot11PrivacyAlgrthm = _WEP40_;
+			sec->dot118021XGrpPrivacy = _NO_PRIVACY_;
+		}
+		key_fill(k, 6);
+		wep_cam_key(w0, k, 5);
+		key_fill(k, 7);
+		wep_cam_key(w1, k, 13);
+		key_fill(k, 8);
+		wep_cam_key(w2, k, 5);
+		memcpy(sec->dot11DefKey[0].skey, w0, 5);
+		sec->dot11DefKeylen[0] = 5;
+		memcpy(sec->dot11DefKey[1].skey, w1, 13);
+		sec->dot11DefKeylen[1] = 13;
+		memcpy(sec->dot11DefKey[2].skey, w2, 5);
+		sec->dot11DefKeylen[2] = 5;
+
+		CHECK(rtw_set_key(a, sec, 0, 1, _TRUE) == _SUCCESS && rtw_set_key(a, sec, 1, 0, _TRUE) == _SUCCESS &&
+		      rtw_set_key(a, sec, 2, 0, _TRUE) == _SUCCESS && a->cmdpriv.n == 3, "no command for a WEP key (%u)", dyn);
+		p = queued_key(a, 0);
+		CHECK(p && p->algorithm == _WEP40_ && p->set_tx && !memcmp(p->key, w0, 16), "WEP key 0 is not WEP-40 (%u)", dyn);
+		p = queued_key(a, 1);
+		CHECK(p && p->algorithm == _WEP104_ && !memcmp(p->key, w1, 16), "WEP key 1 is not WEP-104 (%u)", dyn);
+		p = queued_key(a, 2);
+		CHECK(p && p->algorithm == _WEP40_ && !memcmp(p->key, w2, 16), "WEP key 2 is not WEP-40 (%u)", dyn);
+		CHECK(sec->key_mask == (BIT(0) | BIT(1) | BIT(2)), "the keys to restore are 0x%x (%u)", sec->key_mask, dyn);
+		CHECK(t_cmd_run(a) == 3 && cam_has(a, bssid, 1, true, _WEP104_, w1) &&
+		      cam_has(a, bssid, 1, false, _WEP104_, w1) && cam_has(a, bssid, 2, true, _WEP40_, w2),
+		      "the WEP entries are not as written (%u)", dyn);
+
+		CHECK(set_key_refused(a, 3, true), "an entry is written for key ID 3, which holds no WEP key (%u)", dyn);
+		CHECK(cam_count(a, bssid, 3, true) == 0 && cam_count(a, bssid, 3, false) == 0,
+		      "the CAM took an entry for an empty WEP key ID (%u)", dyn);
+	}
+}
+
 int main(void)
 {
+	test_set_key_empty();
+	test_set_key_wep();
 	test_sta_stale_wep();
 	test_sta_other_cipher_entry();
 	test_sta_dynamic_wep();

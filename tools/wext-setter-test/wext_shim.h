@@ -139,6 +139,11 @@ struct security_priv {
 	union Keytype dot118021XGrprxmickey[6];
 	u8 grp_key_in_place;
 	u8 binstallGrpkey;
+	/* an AP: the ciphers of the WPA and RSN elements of its beacon */
+	unsigned int wpa_group_cipher;
+	unsigned int wpa2_group_cipher;
+	unsigned int wpa_pairwise_cipher;
+	unsigned int wpa2_pairwise_cipher;
 	u8 busetkipkey;
 	u8 mfp_opt;
 	u8 wps_ie[MAX_WPS_IE_LEN];
