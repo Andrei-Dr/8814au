@@ -7,11 +7,14 @@ harvest() turns one closed block of a TPACKET_V3 ring into a table of its frames
 says: every length and offset is checked against the block before it is used, the frame count bounds the
 loop, and a block that lies is refused with RingCorrupt instead of being read past its end or walked forever.
 
-frames() makes the frame objects of a block. It walks nothing itself: harvest() is the one walk.
+frames() makes the frame objects of a block, and write_records() writes its frames to a file as pcap or
+pcapng records. Neither walks anything itself: harvest() is the one walk.
 """
 import array
+import os
 import struct
 
+from .. import pcap
 from ..errors import CaptureError
 
 # One row per frame in the harvest table, WORDS unsigned 32-bit values:
@@ -29,6 +32,7 @@ _BLOCK_HDR = 48
 _FRAME_HDR = 48
 _IT_LEN = struct.Struct('<H')
 _ROW = struct.Struct('=8I')                # one table row, written in place
+_CLOSING = struct.Struct('=I')              # the length that closes a pcapng block
 
 
 class RingCorrupt(CaptureError):
@@ -110,3 +114,109 @@ def frames(ring, base, block_bytes, start, limit, cls):
                 frame.data = view[at:at + cap].tobytes()
                 add(frame)
     return out
+
+
+PCAP, PCAPNG = 0, 1                         # the kinds of record write_records() writes
+
+try:
+    _IOV_MAX = os.sysconf('SC_IOV_MAX')     # buffers one writev call takes
+except (AttributeError, ValueError, OSError):
+    _IOV_MAX = 16
+if _IOV_MAX < 16:
+    _IOV_MAX = 16                           # POSIX guarantees this many
+_PACKET_ROOM = (pcap.PACKET_OVERHEAD + 3 + 3) & ~3      # scratch bytes per pcapng record: its head, up to 3
+#                                                         bytes of padding and the closing length
+
+
+def _send(fd, iov, total):
+    """Write every buffer of iov, total bytes in all, and empty the list. A write call that takes only a
+    part is followed by one for the rest."""
+    while iov:
+        sent = os.writev(fd, iov)
+        if sent >= total:
+            break
+        total -= sent
+        done = 0
+        while sent >= iov[done].nbytes:
+            sent -= iov[done].nbytes
+            done += 1
+        del iov[:done]
+        if sent:
+            iov[0] = iov[0][sent:]
+    del iov[:]
+
+
+def write_records(fd, ring, base, block_bytes, kind, limit, room):
+    """Write the frames of the block at ring[base:] to the file descriptor fd as records of kind (PCAP or
+    PCAPNG), from the block's first frame on: at most limit frames, and at most room bytes, stopping before
+    the record that would cross it. Returns (frames written, bytes written, cut, malformed), the last two
+    counted over the frames written: cut = fewer bytes were stored than the frame had; malformed = the stored
+    bytes do not begin a radiotap header (version not 0, it_len below 8 or beyond the frame's own length),
+    judged only where at least 4 bytes were stored.
+
+    The frame bytes go from the ring to the file without a copy in between (writev); only the record headers
+    are laid out here. Raises RingCorrupt as harvest() does, before a byte is written, and OSError when a
+    write fails: how much of the block reached the file is then unknown, and the caller cuts the file back to
+    where it was. No view of the ring outlives the call, however it ends."""
+    if kind != PCAP and kind != PCAPNG:
+        raise ValueError('kind must be PCAP or PCAPNG, not %r' % (kind,))
+    if base < 0 or base + _BLOCK_HDR > len(ring):
+        raise RingCorrupt('block_len', 'a block at %d in a ring of %d' % (base, len(ring)))
+    count = _BLOCK.unpack_from(ring, base)[3]
+    if count > block_bytes // _FRAME_HDR:
+        raise RingCorrupt('chain', '%d frames in a block of %d bytes' % (count, block_bytes))
+    table = array.array('I', bytes(4 * WORDS * count))
+    harvest(ring, base, block_bytes, table)
+    n = min(count, limit)
+    step = pcap.RECORD.size if kind == PCAP else _PACKET_ROOM
+    heads = bytearray(step * n)
+    record, packet, closing = pcap.RECORD.pack_into, pcap.PACKET.pack_into, _CLOSING.pack_into
+    overhead, block_type = pcap.PACKET_OVERHEAD, pcap.PACKET_BLOCK
+    frames = written = pending = cut = malformed = 0
+    at_head = 0
+    # Every slice of the ring made here is in this one list, and the list is emptied on every way out: an
+    # exception's traceback keeps this function's locals alive, and a slice left in one would pin the ring.
+    iov = []
+    try:
+        with memoryview(ring) as view, memoryview(heads) as head, memoryview(table) as rows:
+            with rows.cast('B') as raw:
+                for at, cap, wire, sec, nsec, _, shape, _ in _ROW.iter_unpack(raw[:4 * WORDS * n]):
+                    if kind == PCAP:
+                        size = 16 + cap
+                        if written + pending + size > room:
+                            break
+                        record(heads, at_head, sec, nsec, cap, wire)
+                        iov.append(head[at_head:at_head + 16])
+                        if cap:
+                            iov.append(view[at:at + cap])
+                    else:
+                        pad = -cap & 3
+                        size = overhead + cap + pad
+                        if written + pending + size > room:
+                            break
+                        ts = sec * 1000000000 + nsec
+                        packet(heads, at_head, block_type, size, 0, ts >> 32, ts & 0xffffffff, cap, wire)
+                        closing(heads, at_head + 28 + pad, size)
+                        iov.append(head[at_head:at_head + 28])
+                        if cap:
+                            iov.append(view[at:at + cap])
+                        iov.append(head[at_head + 28:at_head + 32 + pad])
+                    at_head += step
+                    pending += size
+                    frames += 1
+                    if cap < wire:
+                        cut += 1
+                    if not shape and cap >= 4:
+                        it_len = view[at + 2] | view[at + 3] << 8
+                        if view[at] or it_len < 8 or it_len > wire:
+                            malformed += 1
+                    if len(iov) + 3 > _IOV_MAX:
+                        _send(fd, iov, pending)
+                        written += pending
+                        pending = 0
+                if iov:
+                    _send(fd, iov, pending)
+                    written += pending
+    finally:
+        del iov[:]
+    return frames, written, cut, malformed
