@@ -138,19 +138,19 @@ def reg_set(ctx, alpha2):
         return Result(dict(before, requested=alpha2, in_force=was['alpha2'] == alpha2), changed=None,
                       previous=previous)
     start = time.monotonic()
-    # wait until what is left covers the read-back twice over (and a fifth of the time left at least); a hint
-    # whose country is in force may change nothing visible, so its wait is short
-    left = max(0.0, ctx.deadline - start)
-    until = start + max(0.0, left - max(2 * cost, 0.2 * left))
+    # the wait ends where the time left still covers the read-back twice over (one read-back took `cost`), and no
+    # sleep runs past that point; a hint whose country is in force may change nothing visible, so its wait is short
+    until = ctx.deadline - 2 * cost
     if was['alpha2'] == alpha2:
         until = min(until, start + SETTLE_S)
     seen = was
     try:
         while True:
             seen = _global(ctx) or seen
-            if seen != was or time.monotonic() >= until:
+            now = time.monotonic()
+            if seen != was or now >= until:
                 break
-            time.sleep(POLL_S)
+            time.sleep(min(POLL_S, until - now))
         live._wiphys = None  # the channels as the kernel's work left them
         after = read(ctx, wiphys)
     except Rtl8814auError as e:

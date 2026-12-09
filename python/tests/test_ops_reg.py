@@ -159,6 +159,7 @@ def test_reg_set_that_the_kernel_drops_says_so_with_the_domain_in_force(monkeypa
     w = fake.world()
     w['reg']['ignore'] = True
     c, t = caller(w)
+    Clock(monkeypatch, t)
     env = c.call('reg.set', {'alpha2': 'DE'}, allow=PER, timeout_ms=400)
     r = valid(env)
     assert r['in_force'] is False and r['global']['alpha2'] == '00'
@@ -235,3 +236,42 @@ def test_reg_set_whose_time_runs_out_in_the_read_back_keeps_previous(monkeypatch
     assert env['previous'] == {'alpha2': '00'} and env['changed'] is True
     assert r['global']['alpha2'] == 'US' and r['in_force'] is True and r['adapters'] == []
     assert any('time ran out' in x and 'reg.get' in x for x in env['warnings'])
+
+
+class Clock(object):
+    """time.monotonic and time.sleep on a clock that only sleeps and the transport's calls advance (READ_S per
+    nl80211, ethtool or file call), so a case that ends on the op's wait does not depend on the box's load."""
+    READ_S = 0.004
+
+    def __init__(self, monkeypatch, transport):
+        import time
+        self.now = 1000.0
+        monkeypatch.setattr(time, 'monotonic', lambda: self.now)
+        monkeypatch.setattr(time, 'sleep', self.sleep)
+        for name in ('nl80211', 'ethtool_stats', 'read', 'realpath', 'listdir'):
+            monkeypatch.setattr(transport, name, self.timed(getattr(transport, name)))
+
+    def timed(self, real):
+        def call(*a, **kw):
+            self.now += self.READ_S
+            return real(*a, **kw)
+        return call
+
+    def sleep(self, s):
+        assert s >= 0
+        self.now += s
+
+
+def test_reg_set_with_the_real_poll_and_a_short_timeout_still_reads_the_adapters_back(monkeypatch):
+    # the real POLL_S; a hint the kernel drops: the wait ends where the read-back still fits (the poll's sleep never
+    # runs past that point), so the result has the adapters read back, previous, and no time-ran-out warning
+    for ms in (60, 100, 140, 150, 200, 260):
+        w = fake.world()
+        w['reg']['ignore'] = True
+        c, t = caller(w)
+        Clock(monkeypatch, t)
+        env = c.call('reg.set', {'alpha2': 'DE'}, allow=PER, timeout_ms=ms)
+        r = valid(env)
+        assert env['previous'] == {'alpha2': '00'} and env['changed'] is None, (ms, env)
+        assert [a['phy'] for a in r['adapters']] == [fake.PHY], (ms, env['warnings'])
+        assert not any('time ran out' in x for x in env['warnings']), (ms, env['warnings'])
