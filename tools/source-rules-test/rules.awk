@@ -19,7 +19,8 @@
 # is a statement of its own (up to its closing parenthesis), so "if (x)
 # return;" is two. Preprocessor lines: "#if 0" regions (and the dead branch
 # of "#if 1") are dropped; a statement under "#if X" or "#ifdef X" carries
-# that condition; a directive inside a statement is left out of it; braces
+# that condition, one under an #elif or #else the negation of each earlier
+# branch too; a directive inside a statement is left out of it; braces
 # count from one branch of an #if/#else. Patterns match the statement text
 # with its whitespace squeezed to single spaces; patterns marked ^$ below are
 # anchored at both ends, the others match anywhere in a statement.
@@ -93,8 +94,9 @@
 # rules: a guard's condition made false or the guard put under if (0), its
 # bound changed by one, each consequence emptied or put under if (0), the
 # guard or call wrapped in #if 0, in an #ifdef the build never sets (one of a
-# kernel symbol no shipped kernel sets included) or in an #if of an old kernel, put inside an unrelated block, moved behind what it
-# protects (a call or guard with a "before" or "ahead"), or taken out, and
+# kernel symbol no shipped kernel sets included), in an #if of an old kernel,
+# in an #elif or #else that an earlier branch of its chain leaves dead, put
+# inside an unrelated block, moved behind what it protects (a call or guard with a "before" or "ahead"), or taken out, and
 # what it protects copied ahead of it; a call also put under if (0) and under
 # an unrelated if; an ordered statement taken out or
 # moved past its neighbor, and the first one let go and taken again around
@@ -496,6 +498,10 @@ function directive(d, first,    w, e) {
 			fdead[nif] = 0
 			fcond[nif] = w == "ifdef" ? e : w == "ifndef" ? "!" e : e
 		}
+		# the negations of the branches so far, one " @@ " term each: what
+		# a later #elif or the #else holds besides its own condition ("#if 0"
+		# adds none)
+		fnot[nif] = ftype[nif] == "cond" ? "!(" fcond[nif] ")" : ""
 		return
 	}
 	if (!nif && (w == "else" || w == "elif" || w == "endif"))
@@ -514,16 +520,24 @@ function directive(d, first,    w, e) {
 		# the other branch goes on from the statement the #if cut into
 		if (ftype[nif] == "cond")
 			acc = facc[nif]
+		# an #elif holds when every earlier branch is false and its own
+		# condition is true, an #else when every earlier branch is false:
+		# each a term of its own, so a false one counts even where another
+		# cannot be told
 		if (ftype[nif] == "zero") {
 			fdead[nif] = 0
 			if (w == "elif") {
 				ftype[nif] = "cond"
 				fcond[nif] = e
+				fnot[nif] = "!(" e ")"
 			}
 		} else if (ftype[nif] == "one")
 			fdead[nif] = 1
-		else
-			fcond[nif] = w == "elif" ? e : "!(" fcond[nif] ")"
+		else if (w == "elif") {
+			fcond[nif] = fnot[nif] " @@ " e
+			fnot[nif] = fnot[nif] " @@ !(" e ")"
+		} else
+			fcond[nif] = fnot[nif]
 		return
 	}
 	if (w == "endif") {
@@ -791,6 +805,9 @@ function wraps(a, b, inblock) {
 	mut("wrapped in an #ifdef the build never sets", "wrap", a, b, "#ifdef CONFIG_RTW_NEVER_SET~~#endif")
 	mut("wrapped in an #ifdef of a kernel symbol no shipped kernel sets", "wrap", a, b, "#ifdef CONFIG_HAS_EARLYSUSPEND~~#endif")
 	mut("wrapped in a branch of an old kernel", "wrap", a, b, "#if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 0)~~#endif")
+	# "\\n" stays two characters here and in the record; edit.awk's -v makes it a new line
+	mut("wrapped in an #elif behind a branch that holds", "wrap", a, b, "#if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0)\\n#elif LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0)~~#endif")
+	mut("wrapped in the #else of a chain whose #if holds", "wrap", a, b, "#if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0)\\n#elif LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 0)\\n#else~~#endif")
 	if (inblock)
 		mut("put inside an unrelated block", "wrap", a, b, "if (rtw_unrelated_flag) {~~}")
 }
