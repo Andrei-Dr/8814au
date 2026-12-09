@@ -7,14 +7,18 @@ from ..kernel import SYS_MOD
 OP = 'monitor.profile'
 
 
-def case_tsft_follows_the_radiotap_facts(ctx):
-    """tsft is present only when the driver's radiotap builder fills TSFT (api/radiotap.json, generated from it);
-    tx_status keeps the catalog's shape (no generated fact names it yet)."""
+def case_tsft_and_tx_status_follow_the_radiotap_facts(ctx):
+    """tsft is present only when the driver's radiotap builder fills TSFT, tx_status only when the driver sends
+    per-frame TX status reports (api/radiotap.json rx.fields and tx.status_reports, generated from its source)."""
     r = ctx.result(OP, {'ifname': ctx.need_iface()})
-    fills = any(x['field'] == 'tsft' for x in load().radiotap['rx']['fields'])
+    rt = load().radiotap
+    fills = any(x['field'] == 'tsft' for x in rt['rx']['fields'])
     ctx.expect(r['tsft'] == ('present' if fills else 'absent'), 'tsft %r, the radiotap facts %s it'
                % (r['tsft'], 'fill' if fills else 'never fill'))
-    ctx.expect(r['tx_status'] in ('absent', 'present'), 'tx_status %r' % r['tx_status'])
+    reports = rt['tx'].get('status_reports')
+    ctx.expect(reports is not None, 'api/radiotap.json has no tx.status_reports fact')
+    ctx.expect(r['tx_status'] == ('present' if reports else 'absent'), 'tx_status %r, the facts list %r'
+               % (r['tx_status'], reports))
 
 
 def _proven(ctx, m):
