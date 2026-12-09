@@ -45,6 +45,13 @@ class Shape(unittest.TestCase):
         written = dict((bit, name) for name, bit in bits.items() if name not in ('namespace', 'ext'))
         self.assertEqual(radiotap.DECODED, written)
 
+    def test_exactly_the_declared_fields_have_raw_values(self):
+        # a field decoded without being declared would escape the catalog's closure over api/radiotap.json
+        self.assertEqual(set(radiotap._RAW), set(radiotap.DECODED))
+        chains = {'chains': 'per_chain', 'it_len': 'header'}
+        for key in radiotap.KEYS:
+            self.assertIn(radiotap.SOURCE[key], set(radiotap.DECODED.values()) | set(chains.values()), key)
+
     def test_a_parsed_header_is_a_read_only_mapping(self):
         rtap = radiotap.parse_rx(hdr([1 << 1], B('10')))
         self.assertEqual(len(rtap), len(radiotap.KEYS))
