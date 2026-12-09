@@ -61,7 +61,7 @@ def case_declared_fields_and_only_those(ctx):
 def case_not_monitor_is_refused(ctx):
     ctx.only_when(ctx.cap_net_raw, 'needs CAP_NET_RAW')
     station(ctx)
-    ctx.error(OP, dict(ARGS, ifname=ctx.ifname), 'unsupported')
+    ctx.error(OP, dict(ARGS, ifname=ctx.ifname), 'wrong_state')
 
 
 def case_unprivileged_is_refused(ctx):

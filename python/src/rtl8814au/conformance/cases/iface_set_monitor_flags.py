@@ -63,7 +63,7 @@ def case_unknown_flag_is_refused(ctx):
 
 def case_not_monitor_is_refused(ctx):
     station(ctx)
-    ctx.error(OP, {'ifname': ctx.ifname, 'flags': []}, 'unsupported')
+    ctx.error(OP, {'ifname': ctx.ifname, 'flags': []}, 'wrong_state')
 
 
 def case_unprivileged_is_refused(ctx):

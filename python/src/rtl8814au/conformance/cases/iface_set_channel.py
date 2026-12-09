@@ -45,7 +45,7 @@ def case_frequency_without_a_channel_is_refused(ctx):
 
 def case_not_monitor_is_refused(ctx):
     station(ctx)
-    ctx.error(OP, {'ifname': ctx.ifname, 'freq': 2437}, 'unsupported')
+    ctx.error(OP, {'ifname': ctx.ifname, 'freq': 2437}, 'wrong_state')
 
 
 def case_unprivileged_is_refused(ctx):
