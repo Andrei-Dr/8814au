@@ -32,8 +32,11 @@
 #   6. a change of the plan runs whole under chplan_mutex (set_chplan_hdl()
 #      over set_chplan_locked()); its caller makes it only when no command
 #      thread runs, asked under chplan_mutex, which the thread takes to say
-#      that it runs and that it stops; dump_cur_chset() reads the plan under
-#      it, and the other readers of its country read the word once;
+#      that it runs and that it stops; a caller that waits for the command
+#      waits by rtw_cmd_wait() (tools/cmd-wait-test holds that wait), asks
+#      again for a command nobody runs, and reports the change made only when
+#      it was; dump_cur_chset() reads the plan under it,
+#      and the other readers of its country read the word once;
 #   7. every step of a scan asks rtw_scan_step() with the channel set in
 #      force, the steps of an in-driver P2P scan (the operating channel of an
 #      invitation, the social channels) too;
@@ -52,6 +55,14 @@
 #      works on the device's own copy of the set, one choice at a time: it
 #      allocates nothing, so it never answers "no channel" for want of
 #      memory.
+#  10. nothing transmits on a channel the plan in force lacks: the handlers
+#      of a monitor's channel, a join, an IBSS, a listen and a frame to send
+#      check the set again before they use the channel, and their waiting
+#      callers report a refusal with their own errno; set_chplan_locked()
+#      ends what stands on a channel the new set lacks
+#      (rtw_chplan_end_users(), by rtw_ch_user_after_plan()), and a monitor
+#      injects only while the chip's channel is in the set (oper_ch_in_set,
+#      written where the chip is tuned and by the change, under setch_mutex).
 #
 # Environment: ROOT (the driver source tree, default ../..), so that the
 # negative tests can run the audit on scratch trees.
@@ -484,15 +495,24 @@ audit() {
 	}
 	body "$cmd" '^u8 _rtw_set_chplan_cmd\(' | code | awk '
 		/^\t\t_enter_critical_mutex_lock\(&rfctl->chplan_mutex, NULL\);$/ { l = NR; nl++ }
-		l && NR == l + 1 && /^\t\tif \(!rtw_cmd_thread_runs\(adapter\)\) \{$/ { a = NR }
-		/^\t\t\tif \(H2C_SUCCESS != set_chplan_locked\(adapter, \(u8 \*\)parm\)\)$/ { h = NR }
+		/^ask:$/ { k = NR; nk++ }
+		l && NR == l + 1 && /^\t\twho = rtw_chplan_who\(rtw_cmd_thread_runs\(adapter\), taken_back\);$/ { a = NR }
+		/^\t\t\tif \(who == RTW_CHPLAN_HERE && H2C_SUCCESS == set_chplan_locked\(adapter, \(u8 \*\)parm\)\)$/ { h = NR }
 		h && !uh && /^\t\t\t_exit_critical_mutex\(&rfctl->chplan_mutex, NULL\);$/ { uh = NR }
 		/^\t\tres = rtw_enqueue_cmd\(pcmdpriv, cmdobj\);$/ { e = NR; ne++ }
 		e && NR == e + 1 && /^\t\t_exit_critical_mutex\(&rfctl->chplan_mutex, NULL\);$/ { ue = NR }
+		/^\t\tnext = rtw_cmd_wait\(adapter, cmdobj, &sctx, &taken_back\);$/ { w = NR; nw++ }
+		/^\t\tif \(next == RTW_CMD_NOT_RUN\) \{$/ { aa = NR }
+		/^\t\t\tgoto ask;$/ { ga = NR; nga++ }
+		/^\t\tres = next == RTW_CMD_MADE \? _SUCCESS : _FAIL;$/ { rr = NR }
+		/sctx = NULL|rtw_sctx_wait\(|sctx_mutex/ { ns++ }
+		/taken_back/ { ntb++ }
 		/set_chplan_hdl\(/ { nh++; hh = NR }
 		/set_chplan_locked\(/ { nc++ }
-		END { exit !(nl == 1 && a && h > a && uh > h && e > uh && ne == 1 && ue && nh == 1 && hh < l && nc == 1) }' || {
-		echo "rtw_cmd.c: _rtw_set_chplan_cmd() must ask whether the command thread runs under chplan_mutex, make the change there when none does, and queue the command to the one that does before it lets go"
+		END { exit !(nl == 1 && nk == 1 && k < l && a && h > a && uh > h && e > uh && ne == 1 && ue &&
+			w > ue && nw == 1 && aa > w && ga > aa && nga == 1 && rr > ga &&
+			!ns && ntb == 3 && nh == 1 && hh < l && nc == 1) }' || {
+		echo "rtw_cmd.c: _rtw_set_chplan_cmd() must ask who makes the change under chplan_mutex (rtw_chplan_who()), make it there when no command thread runs, queue the command to the one that does before it lets go, and wait for it by rtw_cmd_wait() until it is made, refused, or run by nobody (asked again; given up while a thread runs after a take-back)"
 		bad=1
 	}
 	body "$mlme" '^void dump_cur_chset\(void \*sel, struct rf_ctl_t \*rfctl\)$' | code | awk '
@@ -648,6 +668,111 @@ audit() {
 	done < "$here/fence.tmp"
 	rm -f "$here/fence.tmp"
 
+	# 9. nothing transmits on a channel the plan in force lacks
+	p2p=$root/core/rtw_p2p.c
+	xmit=$root/core/rtw_xmit.c
+	wlan=$root/core/rtw_wlan_util.c
+	# the handlers check the set again, before they tune or send: name | file | first line | check | refusal | the use it comes before
+	while IFS='|' read -r name file first check refuse use; do
+		body "$file" "$first" | code | awk -v ck="$check" -v rf="$refuse" -v use="$use" '
+			$0 == ck { c = NR; n++ }
+			c && NR == c + 1 && index($0, rf) { r = NR }
+			index($0, use) && !u { u = NR }
+			END { exit !(n == 1 && r && u > r) }' || {
+			echo "$name must check the channel set in force again before it uses the channel, and refuse a channel the set lacks"
+			bad=1
+		}
+	done <<EOF
+rtw_mlme_ext.c: rtw_set_chbw_hdl()|$mlme|^u8 rtw_set_chbw_hdl\(_adapter \*padapter, u8 \*pbuf\)$|	if (!rtw_rfctl_chset_has_ch(adapter_to_rfctl(padapter), set_ch_parm->ch))|		return H2C_PARAMETERS_ERROR;|set_channel_bwmode(
+rtw_mlme_ext.c: join_cmd_hdl()|$mlme|^u8 join_cmd_hdl\(_adapter \*padapter, u8 \*pbuf\)$|	if (!rtw_rfctl_chset_has_ch(adapter_to_rfctl(padapter), pnetwork->Configuration.DSConfig)) {|		report_join_res(padapter, (-4), WLAN_STATUS_UNSPECIFIED_FAILURE);|rtw_chk_start_clnt_join(
+rtw_mlme_ext.c: createbss_hdl() (an IBSS)|$mlme|^u8 createbss_hdl\(_adapter \*padapter, u8 \*pbuf\)$|		if (!rtw_rfctl_chset_has_ch(adapter_to_rfctl(padapter), pnetwork->Configuration.DSConfig)) {|			ret = H2C_PARAMETERS_ERROR;|start_create_ibss(
+rtw_p2p.c: ro_ch_handler()|$p2p|^static int ro_ch_handler\(_adapter \*adapter, u8 \*buf\)$|	if (!rtw_rfctl_chset_has_ch(adapter_to_rfctl(adapter), remain_ch)) {|		ret = H2C_PARAMETERS_ERROR;|roch_stay_in_cur_chan(
+ioctl_cfg80211.c: rtw_mgnt_tx_handler()|$cfg|^u8 rtw_mgnt_tx_handler\(_adapter \*adapter, u8 \*buf\)$|	if (!rtw_rfctl_chset_has_ch(adapter_to_rfctl(adapter), mgnt_parm->tx_ch))|		return H2C_PARAMETERS_ERROR;|_cfg80211_rtw_mgmt_tx(
+EOF
+	# the callers that wait for those handlers report a refusal with their own errno
+	n=$(code < "$cfg" | awk '/^\tif \(rtw_set_chbw_cmd\(padapter, [a-z_]+, [a-z_]+, [a-z_]+, RTW_CMDF_WAIT_ACK\) != _SUCCESS\)$/ { c = NR }
+		c && NR == c + 1 && /^\t\treturn -EINVAL;$/ { n++ } END { print n + 0 }')
+	ncb=$(code < "$cfg" | grep -c 'rtw_set_chbw_cmd(')
+	[ "$n" = 2 ] && [ "$ncb" = 2 ] || {
+		echo "ioctl_cfg80211.c: a channel the handler refuses must fail the request with -EINVAL ($n of $ncb callers)"
+		bad=1
+	}
+	code < "$cfg" | awk '/^\tif \(p2p_roch_cmd\(padapter, \*cookie, wdev, channel, pcfg80211_wdinfo->remain_on_ch_type,$/ { c = NR }
+		c && NR == c + 1 && /^\t\tduration, RTW_CMDF_WAIT_ACK\) != _SUCCESS\) \{$/ { d = NR }
+		d && NR == d + 1 && /^\t\trtw_cfg80211_set_is_roch\(padapter, _FALSE\);$/ { s = NR }
+		s && NR == s + 1 && /^\t\terr = -EFAULT;$/ { e = NR }
+		/rtw_cfg80211_ready_on_channel\(wdev, \*cookie/ { y = NR }
+		END { exit !(e && y > e) }' || {
+		echo "ioctl_cfg80211.c: a listen the handler refuses must fail with -EFAULT, unmarked, and never be reported ready"
+		bad=1
+	}
+	body "$cmd" '^u8 rtw_set_chbw_cmd\(' | code |
+		grep -qx '			res = rtw_cmd_wait(padapter, pcmdobj, &sctx, NULL) == RTW_CMD_MADE ? _SUCCESS : _FAIL;' || {
+		echo "rtw_cmd.c: rtw_set_chbw_cmd() must answer _FAIL for a command its handler refused"
+		bad=1
+	}
+	# a change of the plan ends what stands on a channel it removed
+	body "$mlme" '^u8 set_chplan_locked\(_adapter \*padapter, unsigned char \*pbuf\)$' | code | awk '
+		/^\trtw_rfctl_chset_publish\(rfctl, gen\);$/ { p = NR }
+		/^\trtw_chplan_end_users\(padapter\);$/ { e = NR; n++ }
+		END { exit !(p && e > p && n == 1) }' || {
+		echo "rtw_mlme_ext.c: set_chplan_locked() must end the users of a removed channel (rtw_chplan_end_users()) once, after the new set is published"
+		bad=1
+	}
+	n=$(grep -rh 'rtw_chplan_end_users(' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | code | grep -c .)
+	[ "$n" = 2 ] || {
+		echo "rtw_chplan_end_users() is named $n times, want 2 (its definition and set_chplan_locked())"
+		bad=1
+	}
+	body "$mlme" '^static void rtw_chplan_end_users\(_adapter \*padapter\)$' | code | awk '
+		/^\t_enter_critical_mutex_lock\(&dvobj->setch_mutex, NULL\);$/ { l = NR }
+		l && NR == l + 1 && /^\tWRITE_ONCE\(rfctl->oper_ch_in_set, rtw_ch_user_after_plan\(RTW_CH_USER_MONITOR,$/ { w = NR }
+		/^\t_exit_critical_mutex\(&dvobj->setch_mutex, NULL\);$/ { u = NR }
+		/rtw_ch_user_after_plan\(RTW_CH_USER_ROC, / { r = NR }
+		r && /^\t\t\t\tp2p_cancel_roch_cmd\(iface, 0, NULL, RTW_CMDF_DIRECTLY\);$/ { x = NR }
+		/^\t\tif \(rtw_ch_user_after_plan\(user, rtw_rfctl_chset_has_ch\(rfctl, ch\)\) == RTW_CH_USER_LEAVES\) \{$/ { a = NR }
+		a && /^\t\t\trtw_chplan_iface_leave\(iface, user\);$/ { v = NR }
+		/^\tfor \(i = 0; i < dvobj->iface_nums; i\+\+\) \{$/ { f = NR }
+		END { exit !(w && u > w && x > r && f < r && v > a && a > f) }' || {
+		echo "rtw_mlme_ext.c: rtw_chplan_end_users() must refuse a monitor's injection on a removed channel (under setch_mutex), end a listen on one and stop every station, IBSS and AP on one, by rtw_ch_user_after_plan()"
+		bad=1
+	}
+	body "$mlme" '^static void rtw_chplan_iface_leave\(_adapter \*iface, enum rtw_ch_user user\)$' | code | awk '
+		/^\tif \(rtw_cfg80211_stop_iface\(iface\)\)$/ { s = NR }
+		s && NR == s + 1 && /^\t\treturn;$/ { r = NR }
+		END { exit !r }' || {
+		echo "rtw_mlme_ext.c: rtw_chplan_iface_leave() must have cfg80211 stop the interface where it can (its own leave, userspace told)"
+		bad=1
+	}
+	body "$cfg" '^bool rtw_cfg80211_stop_iface\(_adapter \*adapter\)$' | code | grep -qx '		cfg80211_stop_iface(adapter_to_wiphy(adapter), adapter->rtw_wdev, GFP_KERNEL);' || {
+		echo "ioctl_cfg80211.c: rtw_cfg80211_stop_iface() must ask cfg80211_stop_iface() for the adapter's own wdev"
+		bad=1
+	}
+	# a monitor injects only on a channel of the set in force; the word has two writers, each under setch_mutex
+	body "$xmit" '^static int rtw_monitor_xmit_one\(struct sk_buff \*skb, struct net_device \*ndev\)$' | code | awk '
+		/^\tif \(unlikely\(!READ_ONCE\(adapter_to_rfctl\(padapter\)->oper_ch_in_set\)\)\)$/ { g = NR }
+		g && NR == g + 1 && /^\t\tgoto fail;$/ { f = NR }
+		/alloc_mgtxmitframe\(/ && !a { a = NR }
+		END { exit !(f && a > f) }' || {
+		echo "rtw_xmit.c: rtw_monitor_xmit_one() must refuse a frame while the chip is on a channel the plan in force lacks"
+		bad=1
+	}
+	body "$wlan" '^void set_channel_bwmode\(_adapter \*padapter, unsigned char channel, unsigned char channel_offset, unsigned short bwmode\)$' | code | awk '
+		/^\t_enter_critical_mutex_lock\(&\(adapter_to_dvobj\(padapter\)->setch_mutex\), NULL\);$/ { l = NR }
+		/rtw_hal_set_chnl_bw\(padapter, / { h = NR }
+		/^\tWRITE_ONCE\(adapter_to_rfctl\(padapter\)->oper_ch_in_set,$/ { w = NR }
+		w && NR == w + 1 && /^\t\t   rtw_rfctl_chset_has_ch\(adapter_to_rfctl\(padapter\), channel\)\);$/ { c = NR }
+		/^\t_exit_critical_mutex\(&\(adapter_to_dvobj\(padapter\)->setch_mutex\), NULL\);$/ { u = NR }
+		END { exit !(l && h > l && c > h && u > c) }' || {
+		echo "rtw_wlan_util.c: set_channel_bwmode() must say, under setch_mutex and after it tuned, whether the chip's channel is in the set in force"
+		bad=1
+	}
+	n=$(grep -rh 'oper_ch_in_set' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | code | grep -Evc 'READ_ONCE\(adapter_to_rfctl\(padapter\)->oper_ch_in_set\)')
+	[ "$n" = 2 ] || {
+		echo "the word of the chip's channel (oper_ch_in_set) is written in $n places, want 2 (set_channel_bwmode() and rtw_chplan_end_users())"
+		bad=1
+	}
+
 	return $bad
 }
 
@@ -657,7 +782,7 @@ selftest() {
 	fail=0 total=0
 	files="Makefile hal/phydm/phydm.mk include/drv_conf.h include/autoconf.h include/drv_types.h os_dep/linux/wifi_regd.c
 		os_dep/linux/ioctl_cfg80211.c os_dep/linux/os_intfs.c os_dep/linux/ioctl_linux.c os_dep/linux/ioctl_mp.c os_dep/linux/usb_intf.c
-		core/rtw_mlme_ext.c core/rtw_cmd.c core/rtw_ap.c core/rtw_mlme.c core/rtw_debug.c core/rtw_p2p.c core/rtw_recv.c core/rtw_rm.c core/rtw_tdls.c
+		core/rtw_mlme_ext.c core/rtw_cmd.c core/rtw_ap.c core/rtw_mlme.c core/rtw_debug.c core/rtw_p2p.c core/rtw_recv.c core/rtw_rm.c core/rtw_tdls.c core/rtw_xmit.c core/rtw_wlan_util.c
 		core/mesh/rtw_mesh.c hal/hal_com.c hal/hal_intf.c hal/hal_dm_acs.c hal/hal_halmac.c hal/rtl8814a/rtl8814a_hal_init.c"
 
 	fresh() {
@@ -829,10 +954,31 @@ selftest() {
 	neg "the thread says it runs outside chplan_mutex" $d 's/\t_enter_critical_mutex_lock\(&rfctl->chplan_mutex, NULL\);\n(\tATOMIC_SET\(&\(pcmdpriv->cmdthd_running\), _TRUE\);\n)/$1/'
 	neg "the thread says it stops outside chplan_mutex" $d 's/\t_enter_critical_mutex_lock\(&rfctl->chplan_mutex, NULL\);\n(\tATOMIC_SET\(&\(pcmdpriv->cmdthd_running\), _FALSE\);\n)/$1/'
 	neg "the flag of the thread is cleared elsewhere" $d 's/\z/\nvoid rtw_cmd_thread_gone(struct cmd_priv *pcmdpriv)\n{\n\tATOMIC_SET(&(pcmdpriv->cmdthd_running), _FALSE);\n}\n/'
-	neg "the caller asks whether the thread runs before it takes chplan_mutex" $d 's/(\t\t_enter_critical_mutex_lock\(&rfctl->chplan_mutex, NULL\);\n)(\t\tif \(!rtw_cmd_thread_runs\(adapter\)\) \{\n)/$2$1/'
+	neg "the caller asks whether the thread runs before it takes chplan_mutex" $d 's/(\t\t_enter_critical_mutex_lock\(&rfctl->chplan_mutex, NULL\);\n)(\t\twho = rtw_chplan_who\(rtw_cmd_thread_runs\(adapter\), taken_back\);\n)/$2$1/'
 	neg "the caller queues the command after it let go of chplan_mutex" $d 's/(\t\tres = rtw_enqueue_cmd\(pcmdpriv, cmdobj\);\n)(\t\t_exit_critical_mutex\(&rfctl->chplan_mutex, NULL\);\n)/$2$1/'
-	neg "the caller makes the change by the handler, which takes the mutex it holds" $d 's/\t\t\tif \(H2C_SUCCESS != set_chplan_locked\(adapter, \(u8 \*\)parm\)\)/\t\t\tif (H2C_SUCCESS != set_chplan_hdl(adapter, (u8 *)parm))/'
+	neg "the caller makes the change by the handler, which takes the mutex it holds" $d 's/H2C_SUCCESS == set_chplan_locked\(adapter, \(u8 \*\)parm\)\)/H2C_SUCCESS == set_chplan_hdl(adapter, (u8 *)parm))/'
 	neg "the caller asks its own adapter whether the thread runs" $d 's/GET_PRIMARY_ADAPTER\(adapter\)->cmdpriv\.cmdthd_running/adapter->cmdpriv.cmdthd_running/'
+	neg "the caller waits for its command by hand" $d 's/\t\tnext = rtw_cmd_wait\(adapter, cmdobj, &sctx, &taken_back\);\n/\t\trtw_sctx_wait(&sctx, __func__);\n\t\tnext = sctx.status == RTW_SCTX_DONE_SUCCESS ? RTW_CMD_MADE : RTW_CMD_NOT_MADE;\n/'
+	neg "a command nobody runs is reported as not made" $d 's/\t\tif \(next == RTW_CMD_NOT_RUN\) \{/\t\tif (0) {/'
+	neg "a request that took its command back queues it again" $d 's/next = rtw_cmd_wait\(adapter, cmdobj, &sctx, &taken_back\);/next = rtw_cmd_wait(adapter, cmdobj, \&sctx, NULL);/'
+	neg "the caller makes the change where it gives up" $d 's/if \(who == RTW_CHPLAN_HERE && H2C_SUCCESS == set_chplan_locked/if (H2C_SUCCESS == set_chplan_locked/'
+	neg "a monitor's channel is tuned without a second look at the set" core/rtw_mlme_ext.c 's/\tif \(!rtw_rfctl_chset_has_ch\(adapter_to_rfctl\(padapter\), set_ch_parm->ch\)\)\n\t\treturn H2C_PARAMETERS_ERROR;\n//'
+	neg "a join goes to its BSS without a second look at the set" core/rtw_mlme_ext.c 's/\tif \(!rtw_rfctl_chset_has_ch\(adapter_to_rfctl\(padapter\), pnetwork->Configuration\.DSConfig\)\) \{\n\t\treport_join_res\(padapter, \(-4\), WLAN_STATUS_UNSPECIFIED_FAILURE\);\n\t\treturn H2C_SUCCESS;\n\t\}\n//'
+	neg "an IBSS starts without a second look at the set" core/rtw_mlme_ext.c 's/\t\tif \(!rtw_rfctl_chset_has_ch\(adapter_to_rfctl\(padapter\), pnetwork->Configuration\.DSConfig\)\) \{\n\t\t\tret = H2C_PARAMETERS_ERROR;\n\t\t\tgoto ibss_post_hdl;\n\t\t\}\n//'
+	neg "a listen starts without a second look at the set" core/rtw_p2p.c 's/\tif \(!rtw_rfctl_chset_has_ch\(adapter_to_rfctl\(adapter\), remain_ch\)\) \{\n\t\tret = H2C_PARAMETERS_ERROR;\n\t\tgoto exit;\n\t\}\n//'
+	neg "a frame is sent without a second look at the set" os_dep/linux/ioctl_cfg80211.c 's/\tif \(!rtw_rfctl_chset_has_ch\(adapter_to_rfctl\(adapter\), mgnt_parm->tx_ch\)\)\n\t\treturn H2C_PARAMETERS_ERROR;\n//'
+	neg "a monitor channel the handler refused is reported as set" os_dep/linux/ioctl_cfg80211.c 's/\tif \(rtw_set_chbw_cmd\(padapter, target_channal, target_width, target_offset, RTW_CMDF_WAIT_ACK\) != _SUCCESS\)\n\t\treturn -EINVAL;\n/\trtw_set_chbw_cmd(padapter, target_channal, target_width, target_offset, RTW_CMDF_WAIT_ACK);\n/'
+	neg "a listen the handler refused is reported ready" os_dep/linux/ioctl_cfg80211.c 's/\t\trtw_cfg80211_set_is_roch\(padapter, _FALSE\);\n\t\terr = -EFAULT;\n\t\tgoto exit;\n/\t\t;\n/'
+	neg "the channel command answers success for a refused channel" core/rtw_cmd.c 's/\t\t\tres = rtw_cmd_wait\(padapter, pcmdobj, &sctx, NULL\) == RTW_CMD_MADE \? _SUCCESS : _FAIL;\n/\t\t\trtw_cmd_wait(padapter, pcmdobj, \&sctx, NULL);\n/'
+	neg "a change of the plan leaves its users where they are" core/rtw_mlme_ext.c 's/\trtw_chplan_end_users\(padapter\);\n//'
+	neg "the users are ended before the new set is in force" core/rtw_mlme_ext.c 's/(\trtw_rfctl_chset_publish\(rfctl, gen\);\n)/\trtw_chplan_end_users(padapter);\n$1/'
+	neg "a listen on a removed channel goes on" core/rtw_mlme_ext.c 's/\t\t\t\tp2p_cancel_roch_cmd\(iface, 0, NULL, RTW_CMDF_DIRECTLY\);\n//'
+	neg "an interface on a removed channel stays" core/rtw_mlme_ext.c 's/\t\t\trtw_chplan_iface_leave\(iface, user\);\n//'
+	neg "the word of the chip's channel is written outside setch_mutex" core/rtw_mlme_ext.c 's/\t_enter_critical_mutex_lock\(&dvobj->setch_mutex, NULL\);\n(\tWRITE_ONCE\(rfctl->oper_ch_in_set)/$1/'
+	neg "the driver stops the interface behind cfg80211's back" core/rtw_mlme_ext.c 's/\tif \(rtw_cfg80211_stop_iface\(iface\)\)\n\t\treturn;\n//'
+	neg "a monitor injects on a channel the plan in force lacks" core/rtw_xmit.c 's/\tif \(unlikely\(!READ_ONCE\(adapter_to_rfctl\(padapter\)->oper_ch_in_set\)\)\)\n\t\tgoto fail;\n//'
+	neg "a tune does not say whether its channel is in the set" core/rtw_wlan_util.c 's/\tWRITE_ONCE\(adapter_to_rfctl\(padapter\)->oper_ch_in_set,\n\t\t   rtw_rfctl_chset_has_ch\(adapter_to_rfctl\(padapter\), channel\)\);\n//'
+	neg "a third writer of the word of the chip's channel" core/rtw_xmit.c 's/\z/\nvoid rtw_oper_ch_any(_adapter *padapter)\n{\n\tWRITE_ONCE(adapter_to_rfctl(padapter)->oper_ch_in_set, 1);\n}\n/'
 	neg "the proc file prints the plan outside chplan_mutex" $m 's/(\t\/\* the words of the plan, its TX power regd and its set, of one change[^\n]*\n)\t_enter_critical_mutex_lock\(&rfctl->chplan_mutex, NULL\);\n/$1/'
 	neg "a reader tests the country of the plan and then uses it again" $m 's/rtw_rfctl_country_en_11ac\(rfctl\)/(!rfctl->country_ent || COUNTRY_CHPLAN_EN_11AC(rfctl->country_ent))/'
 	neg "a scan resets the hidden BSS counters outside the lock" $m 's/(static void rtw_rfctl_chset_hidden_reset\(struct rf_ctl_t \*rfctl\)\n\{\n\t_irqL irqL;\n\tint i;\n\n)\t_enter_critical_bh\(&rfctl->chset_lock, &irqL\);\n(.*?)\t_exit_critical_bh\(&rfctl->chset_lock, &irqL\);\n/$1$2/s'

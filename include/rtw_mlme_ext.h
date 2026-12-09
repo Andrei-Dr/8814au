@@ -1203,7 +1203,7 @@ u8 tdls_hdl(_adapter *padapter, unsigned char *pbuf);
 u8 run_in_thread_hdl(_adapter *padapter, u8 *pbuf);
 u8 rtw_getmacreg_hdl(_adapter *padapter, u8 *pbuf);
 
-int rtw_sae_preprocess(_adapter *adapter, const u8 *buf, u32 len, u8 tx);
+int rtw_sae_preprocess(_adapter *adapter, const u8 *buf, u32 len, u8 tx, u64 cookie);
 
 #define GEN_DRV_CMD_HANDLER(size, cmd)	{size, &cmd ## _hdl},
 #define GEN_MLME_EXT_HANDLER(size, cmd)	{size, cmd},

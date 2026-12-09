@@ -28,6 +28,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "rtw_cmd_rules.h"
 #include "rtw_chplan_rules.h"
 
 static int failures;
@@ -427,6 +428,22 @@ static void test_plan_named(void)
 }
 
 /*
+ * ---- who makes a change of the plan ----
+ * (How a wait for the queued command ends is rtw_cmd_after_wait(),
+ * tools/cmd-wait-test; the model below runs this caller over it.)
+ */
+static void test_who(void)
+{
+	/* who: no thread, the caller; a thread, the queue; a thread that let the command go late, nobody */
+	CHECK(rtw_chplan_who(false, false) == RTW_CHPLAN_HERE, "no thread, and the caller does not make the change");
+	CHECK(rtw_chplan_who(false, true) == RTW_CHPLAN_HERE, "no thread after a late command, and the caller does not make the change");
+	CHECK(rtw_chplan_who(true, false) == RTW_CHPLAN_QUEUE, "a thread runs, and the command is not queued to it");
+	CHECK(rtw_chplan_who(true, true) == RTW_CHPLAN_GIVE_UP, "a held-up thread gets the command again");
+	CHECK(RTW_CHPLAN_HERE != RTW_CHPLAN_QUEUE && RTW_CHPLAN_QUEUE != RTW_CHPLAN_GIVE_UP && RTW_CHPLAN_HERE != RTW_CHPLAN_GIVE_UP,
+	      "the answers of who are not three");
+}
+
+/*
  * ---- who changes the plan, and when: every interleaving ----
  *
  * A model of the three ways into set_chplan_hdl()'s body (the command thread;
@@ -441,13 +458,16 @@ static void test_plan_named(void)
  *
  * A wrong end: the words of the plan (country, set, TX power regd, reg_plan)
  * are of two plans; a step of a scan read the set across a change made outside
- * the thread; a change reported made that was not made once, or made twice;
- * a caller that never returns.
+ * the thread; a change reported made that was not made once, or reported not
+ * made that was made, is still queued, or was refused while no thread could
+ * take it; a caller that never returns.
  */
 struct proto {
 	bool lock_body;		/* the body runs under chplan_mutex */
 	bool ask_locked;	/* the caller asks whether the thread runs, and acts on it, under it */
 	bool flag_locked;	/* the thread says it runs, and that it stops, under it */
+	bool after_wait;	/* the caller follows rtw_cmd_after_wait() (else: anything but done is a failure) */
+	bool unqueue;		/* a late command is taken back out of the queue if it is still there */
 };
 
 enum { W_NONE, W_CALLER, W_NOTIFIER };				/* writer kind */
@@ -460,7 +480,7 @@ enum { LOCK_FREE, LOCK_T = 3 };					/* lock holder: a writer id (1, 2) or the th
 /* chars only: no padding, so a state compares and hashes as bytes */
 struct mwriter {
 	unsigned char kind, pc, bstep, timeouts, result;
-	bool held, report_running;
+	bool held, report_running, taken_back;
 };
 
 struct mworld {
@@ -512,6 +532,16 @@ static void mbody(struct mworld *s, char plan, unsigned char step)
 	}
 }
 
+static bool min_queue(const struct mworld *s, int id)
+{
+	int i;
+
+	for (i = 0; i < s->qn; i++)
+		if (s->q[i] == id)
+			return true;
+	return false;
+}
+
 static void menqueue(struct mworld *s, int id)
 {
 	s->q[s->qn++] = id;
@@ -542,20 +572,28 @@ static bool mwriter_step(const struct proto *p, struct mworld *s, int id, int ch
 		}
 		if (p->ask_locked && s->lock != LOCK_FREE)
 			return false;
-		if (!s->running) {
+		switch (rtw_chplan_who(s->running, w->taken_back)) {
+		case RTW_CHPLAN_HERE:
 			if (p->ask_locked) {
 				s->lock = id;
 				w->held = true;
 			}
 			w->pc = W_BODY;
 			w->bstep = 0;
-		} else {
+			break;
+		case RTW_CHPLAN_QUEUE:
 			if (p->ask_locked) {
 				menqueue(s, id);
 				w->pc = W_WAIT;
 			} else {
 				w->pc = W_ENQ;	/* rtw_cmd_filter() read the flag; the command is queued later */
 			}
+			break;
+		case RTW_CHPLAN_GIVE_UP:
+			w->result = R_NOT_MADE;
+			w->report_running = s->running;
+			w->pc = W_DONE;
+			break;
 		}
 		return true;
 	case W_ENQ:
@@ -587,22 +625,59 @@ static bool mwriter_step(const struct proto *p, struct mworld *s, int id, int ch
 			w->pc = W_DONE;
 		}
 		return true;
-	case W_WAIT:
+	case W_WAIT: {
+		enum rtw_cmd_wait_end end;
+
 		if (choice == 0) {	/* the wait completes */
 			if (s->status[id] == S_SUBMITTED)
 				return false;
-			w->result = s->status[id] == S_DONE ? R_MADE : R_NOT_MADE;
-		} else if (choice == 1) {	/* the time runs out: a failure */
+			end = s->status[id] == S_DONE ? RTW_CMD_WAIT_DONE : RTW_CMD_WAIT_DROPPED;
+		} else if (choice == 1) {	/* the time runs out */
 			if (s->status[id] != S_SUBMITTED || !w->timeouts)
 				return false;
 			w->timeouts--;
-			w->result = R_NOT_MADE;
+			end = RTW_CMD_WAIT_LATE;
 		} else {
 			return false;
 		}
-		w->report_running = s->running;
-		w->pc = W_DONE;
+		if (p->after_wait) {
+			bool unqueued = false;
+			int i;
+
+			if (end == RTW_CMD_WAIT_LATE && p->unqueue && min_queue(s, id)) {
+				for (i = 0; s->q[i] != id; i++)
+					;
+				for (; i + 1 < s->qn; i++)
+					s->q[i] = s->q[i + 1];
+				s->qn--;
+				unqueued = true;
+			}
+			switch (rtw_cmd_after_wait(end, unqueued)) {
+			case RTW_CMD_MADE:
+				w->result = R_MADE;
+				w->pc = W_DONE;
+				break;
+			case RTW_CMD_NOT_MADE:
+				w->result = R_NOT_MADE;
+				w->report_running = s->running;
+				w->pc = W_DONE;
+				break;
+			case RTW_CMD_NOT_RUN:
+				s->status[id] = S_NONE;
+				if (unqueued)
+					w->taken_back = true;
+				w->pc = W_ASK;
+				break;
+			case RTW_CMD_WAIT_MORE:
+				break;
+			}
+		} else {
+			w->result = end == RTW_CMD_WAIT_DONE ? R_MADE : R_NOT_MADE;
+			w->report_running = s->running;
+			w->pc = W_DONE;
+		}
 		return true;
+	}
 	}
 	return false;
 }
@@ -717,7 +792,9 @@ static bool mwrong(const struct mworld *s)
 			if (s->runs[id] != 1)
 				return true;
 			break;
-		case R_NOT_MADE:	/* made later, or never: what the caller is told is not judged here */
+		case R_NOT_MADE:
+			if (s->runs[id] || min_queue(s, id) || !w->report_running)
+				return true;
 			break;
 		default:
 			if (s->runs[id])
@@ -788,11 +865,13 @@ static unsigned int mrun(const struct proto *p, unsigned int *ends)
 
 static void test_who_changes(void)
 {
-	static const struct proto all = { true, true, true };
+	static const struct proto all = { true, true, true, true, true };
 	static const char *const names[] = {
 		"the body is not under chplan_mutex",
 		"the caller asks whether the thread runs outside chplan_mutex",
 		"the thread says it runs and stops outside chplan_mutex",
+		"the caller reads its wait as the parent did (anything but done fails)",
+		"a late command is left in the queue",
 	};
 	struct proto p;
 	unsigned int wrong, ends, i;
@@ -808,12 +887,19 @@ static void test_who_changes(void)
 	CHECK(ends > 0 && wrong == 0, "the protocol: %u of %u end states wrong", wrong, ends);
 
 	/* each piece is needed: without it, some interleaving ends wrong */
-	for (i = 0; i < 3; i++) {
+	for (i = 0; i < 5; i++) {
 		p = all;
 		((bool *)&p)[i] = false;
 		wrong = mrun(&p, &ends);
 		CHECK(wrong > 0, "without \"%s\" no end state is wrong (%u ends): the model does not test it", names[i], ends);
 	}
+
+	/* one writer at a time, and the wait read as before (anything but done fails, a late command stays queued) */
+	p = all;
+	p.after_wait = p.unqueue = false;
+	wrong = mrun(&p, &ends);
+	CHECK(wrong > 0, "one writer with the old wait ends right everywhere: the model does not reach Da-2");
+	printf("chplan-change-test: one writer with the old wait: %u of %u end states wrong\n", wrong, ends);
 
 	/* the parent (af7cc31d): none of them */
 	memset(&p, 0, sizeof(p));
@@ -825,6 +911,116 @@ static void test_who_changes(void)
 	free(mused);
 }
 
+/* ---- nothing transmits on a channel the plan in force lacks (decision 61) ---- */
+
+static void test_ch_user_after_plan(void)
+{
+	static const enum rtw_ch_user users[] = {
+		RTW_CH_USER_STA, RTW_CH_USER_IBSS, RTW_CH_USER_AP, RTW_CH_USER_ROC, RTW_CH_USER_MONITOR,
+	};
+	unsigned int i;
+
+	for (i = 0; i < sizeof(users) / sizeof(users[0]); i++)
+		CHECK(rtw_ch_user_after_plan(users[i], true) == RTW_CH_USER_STAYS,
+		      "user %u on a channel the new set keeps is ended", i);
+	CHECK(rtw_ch_user_after_plan(RTW_CH_USER_STA, false) == RTW_CH_USER_LEAVES, "a station stays on a removed channel");
+	CHECK(rtw_ch_user_after_plan(RTW_CH_USER_IBSS, false) == RTW_CH_USER_LEAVES, "an IBSS stays on a removed channel");
+	CHECK(rtw_ch_user_after_plan(RTW_CH_USER_AP, false) == RTW_CH_USER_LEAVES, "an AP stays on a removed channel");
+	CHECK(rtw_ch_user_after_plan(RTW_CH_USER_ROC, false) == RTW_CH_USER_ROC_ENDS, "a listen stays on a removed channel");
+	CHECK(rtw_ch_user_after_plan(RTW_CH_USER_MONITOR, false) == RTW_CH_USER_TX_OFF,
+	      "a monitor on a removed channel is not kept receiving with its injection refused");
+}
+
+/*
+ * The model: one request of each user for one channel, which the change of
+ * the plan keeps or removes, with the change before the caller's check,
+ * between the check and the handler, or after the handler; then one try to
+ * transmit. The pieces: the handler checks the set again (recheck), the
+ * change ends what stands (end), a monitor's injection asks whether the chip's
+ * channel is in the set (gate). Wrong: a transmission on a channel the set in
+ * force lacks; a user kept from a channel the set keeps; a monitor that
+ * was tuned and stopped receiving.
+ */
+struct ch_proto {
+	bool recheck, end, gate;
+};
+
+static unsigned int ch_users_run(const struct ch_proto *p, unsigned int *ends)
+{
+	static const enum rtw_ch_user users[] = {
+		RTW_CH_USER_STA, RTW_CH_USER_IBSS, RTW_CH_USER_AP, RTW_CH_USER_ROC, RTW_CH_USER_MONITOR,
+	};
+	unsigned int u, kept, at, wrong = 0;
+
+	*ends = 0;
+	for (u = 0; u < sizeof(users) / sizeof(users[0]); u++)
+		for (kept = 0; kept < 2; kept++)
+			for (at = 0; at < 3; at++) {
+				enum rtw_ch_user user = users[u];
+				bool in_set = true;	/* the channel is in the set before the change */
+				bool active = false, ran = false, flag = false, tx;
+
+				if (at == 0)
+					in_set = kept;
+				if (in_set) {			/* the caller's check */
+					if (at == 1)
+						in_set = kept;
+					if (!p->recheck || in_set) {	/* the handler */
+						active = true;
+						ran = true;
+						flag = in_set;	/* set_channel_bwmode() */
+					}
+				}
+				if (at == 2) {
+					in_set = kept;
+					if (active && p->end)
+						switch (rtw_ch_user_after_plan(user, in_set)) {
+						case RTW_CH_USER_LEAVES:
+						case RTW_CH_USER_ROC_ENDS:
+							active = false;
+							break;
+						case RTW_CH_USER_TX_OFF:
+						case RTW_CH_USER_STAYS:
+							flag = in_set;
+							break;
+						}
+				}
+				tx = active && (user != RTW_CH_USER_MONITOR || !p->gate || flag);
+				(*ends)++;
+				if ((tx && !in_set) || (kept && !tx) || (user == RTW_CH_USER_MONITOR && ran && !active))
+					wrong++;
+			}
+	return wrong;
+}
+
+static void test_ch_users(void)
+{
+	static const struct ch_proto all = { true, true, true };
+	static const char *const names[] = {
+		"the handler does not check the set again",
+		"a change does not end what stands on a removed channel",
+		"a monitor's injection does not ask the chip's channel",
+	};
+	struct ch_proto p;
+	unsigned int wrong, ends, i;
+
+	wrong = ch_users_run(&all, &ends);
+	CHECK(ends > 0 && wrong == 0, "the users of a channel: %u of %u end states wrong", wrong, ends);
+
+	for (i = 0; i < 3; i++) {
+		p = all;
+		((bool *)&p)[i] = false;
+		wrong = ch_users_run(&p, &ends);
+		CHECK(wrong > 0, "without \"%s\" no end state is wrong (%u ends): the model does not test it", names[i], ends);
+	}
+
+	memset(&p, 0, sizeof(p));
+	wrong = ch_users_run(&p, &ends);
+	CHECK(wrong > 0, "the users of a channel end right without any piece: the model does not reach Da-3");
+	printf("chplan-change-test: the users of a channel, the parent's way: %u of %u end states wrong; this one: 0\n",
+	       wrong, ends);
+}
+
 int main(void)
 {
 	test_ch_rule();
@@ -832,7 +1028,10 @@ int main(void)
 	test_work();
 	test_scan_step();
 	test_plan_named();
+	test_who();
 	test_who_changes();
+	test_ch_user_after_plan();
+	test_ch_users();
 
 	if (failures) {
 		printf("chplan-change-test: %d of %d checks FAILED\n", failures, checks);

@@ -24,7 +24,7 @@ run() {
 }
 
 fresh() {
-	rm -rf "$tmp" && mkdir -p "$tmp/core" && cp Makefile main.c scan_test.c scan_shim.h "$inc/$hdr" "$tmp"/ || exit 2
+	rm -rf "$tmp" && mkdir -p "$tmp/core" && cp Makefile main.c scan_test.c scan_shim.h "$inc/$hdr" "$inc/rtw_cmd_rules.h" "$tmp"/ || exit 2
 	cp "$core"/rtw_mlme_ext.c "$core"/rtw_cmd.c "$tmp/core"/ || exit 2
 }
 
@@ -141,6 +141,28 @@ mutant "no word of a plan is ever given to ethtool" \
 	's/\treturn plan != RTW_REGD_PLAN_UNNAMED;/\treturn false;/'
 mutant "the unnamed word is one a plan can have" \
 	's/#define RTW_REGD_PLAN_UNNAMED\t0xffffffffu/#define RTW_REGD_PLAN_UNNAMED\t0x00ffffffu/'
+
+mutant "the caller makes the change while a command thread runs" \
+	's/\tif \(!thread\)\n\t\treturn RTW_CHPLAN_HERE;/\treturn RTW_CHPLAN_HERE;/'
+mutant "a request that took its command back queues it again" \
+	's/\treturn taken_back \? RTW_CHPLAN_GIVE_UP : RTW_CHPLAN_QUEUE;/\treturn RTW_CHPLAN_QUEUE;/'
+mutant "a request gives up before it ever queued" \
+	's/\treturn taken_back \? RTW_CHPLAN_GIVE_UP : RTW_CHPLAN_QUEUE;/\treturn RTW_CHPLAN_GIVE_UP;/'
+
+mutant "a change of the plan ends the users of a channel it keeps" \
+	's/\tif \(in_set\)\n\t\treturn RTW_CH_USER_STAYS;\n//'
+mutant "a station on a removed channel is not stopped" \
+	's/(\tswitch \(user\) \{\n)\tcase RTW_CH_USER_STA:\n/$1/'
+mutant "an IBSS stays on a removed channel" \
+	's/\tcase RTW_CH_USER_IBSS:\n\tcase RTW_CH_USER_AP:\n\t\treturn RTW_CH_USER_LEAVES;/\tcase RTW_CH_USER_AP:\n\t\treturn RTW_CH_USER_LEAVES;\n\tcase RTW_CH_USER_IBSS:\n\t\treturn RTW_CH_USER_STAYS;/'
+mutant "an AP stays on a removed channel" \
+	's/\tcase RTW_CH_USER_AP:\n\t\treturn RTW_CH_USER_LEAVES;/\t\treturn RTW_CH_USER_LEAVES;\n\tcase RTW_CH_USER_AP:\n\t\treturn RTW_CH_USER_STAYS;/'
+mutant "a listen stays on a removed channel" \
+	's/\t\treturn RTW_CH_USER_ROC_ENDS;/\t\treturn RTW_CH_USER_STAYS;/'
+mutant "a monitor on a removed channel stops receiving" \
+	's/\tcase RTW_CH_USER_MONITOR:\n\tdefault:\n\t\treturn RTW_CH_USER_TX_OFF;/\tcase RTW_CH_USER_MONITOR:\n\tdefault:\n\t\treturn RTW_CH_USER_LEAVES;/'
+mutant "a monitor on a removed channel keeps injecting" \
+	's/\tcase RTW_CH_USER_MONITOR:\n\tdefault:\n\t\treturn RTW_CH_USER_TX_OFF;/\tcase RTW_CH_USER_MONITOR:\n\tdefault:\n\t\treturn RTW_CH_USER_STAYS;/'
 
 M=rtw_mlme_ext.c
 dmutant "site_survey() sends probe requests on a passive step" $M \

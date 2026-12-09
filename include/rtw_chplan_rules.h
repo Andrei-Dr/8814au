@@ -115,4 +115,75 @@ static inline bool rtw_regd_plan_named(unsigned int plan)
 	return plan != RTW_REGD_PLAN_UNNAMED;
 }
 
+/*
+ * A change of the plan that names its plan (_rtw_set_chplan_cmd()) is made
+ * once, or reported as not made. Who makes it is asked under chplan_mutex
+ * (drv_types.h), which the command thread takes to say that it runs and
+ * that it stops: with no thread, the caller makes it there and then; with
+ * one, the command is queued to it and waited for. @thread: the command
+ * thread runs. @taken_back: this request queued a command before, that was
+ * late, and took it back out of the queue: a thread that runs and did not
+ * take it within the wait is held up, and the request is not queued to it
+ * again. A queued command that nobody runs (RTW_CMD_NOT_RUN, rtw_cmd_rules.h:
+ * dropped by a stopping thread, or taken back) is asked for again here.
+ */
+enum rtw_chplan_who {
+	RTW_CHPLAN_HERE,	/* the caller makes the change */
+	RTW_CHPLAN_QUEUE,	/* queue the command and wait for it */
+	RTW_CHPLAN_GIVE_UP,	/* report it as not made */
+};
+
+static inline enum rtw_chplan_who rtw_chplan_who(bool thread, bool taken_back)
+{
+	if (!thread)
+		return RTW_CHPLAN_HERE;
+	return taken_back ? RTW_CHPLAN_GIVE_UP : RTW_CHPLAN_QUEUE;
+}
+
+/*
+ * Nothing transmits on a channel the plan in force lacks. A request that
+ * names a channel is checked by its caller, and again by its handler when
+ * the command thread runs it (rtw_set_chbw_hdl(), ro_ch_handler(),
+ * rtw_mgnt_tx_handler(), join_cmd_hdl(), createbss_hdl(), the AP's start):
+ * while the thread runs it is the one writer of the plan
+ * (_rtw_set_chplan_cmd()), so a change queued between the caller's check and
+ * the handler is seen. What already stands on a channel when a change
+ * removes it is ended by the change (set_chplan_locked()), by this rule.
+ * cfg80211 ends a stale station, IBSS or AP only after a change of the
+ * regulatory domain it processed itself, and 60 s later (reg_check_channels(),
+ * REG_ENFORCE_GRACE_MS): never after a change of the driver's own plan.
+ */
+enum rtw_ch_user {
+	RTW_CH_USER_STA,	/* a station on a BSS, or joining one */
+	RTW_CH_USER_IBSS,
+	RTW_CH_USER_AP,		/* an AP, a P2P GO, a mesh point */
+	RTW_CH_USER_ROC,	/* a remain on channel: a P2P listen answers probe requests */
+	RTW_CH_USER_MONITOR,	/* injects on the channel the chip is on */
+};
+
+enum rtw_ch_user_end {
+	RTW_CH_USER_STAYS,	/* its channel is in the set in force */
+	RTW_CH_USER_LEAVES,	/* cfg80211 is told to stop the interface, its own leave */
+	RTW_CH_USER_ROC_ENDS,	/* the listen ends now, reported as expired */
+	RTW_CH_USER_TX_OFF,	/* receive stays up (listening is not regulated); what it would send is refused */
+};
+
+/* what a change of the plan does to a user of a channel; @in_set: the channel is in the new set */
+static inline enum rtw_ch_user_end rtw_ch_user_after_plan(enum rtw_ch_user user, bool in_set)
+{
+	if (in_set)
+		return RTW_CH_USER_STAYS;
+	switch (user) {
+	case RTW_CH_USER_STA:
+	case RTW_CH_USER_IBSS:
+	case RTW_CH_USER_AP:
+		return RTW_CH_USER_LEAVES;
+	case RTW_CH_USER_ROC:
+		return RTW_CH_USER_ROC_ENDS;
+	case RTW_CH_USER_MONITOR:
+	default:
+		return RTW_CH_USER_TX_OFF;
+	}
+}
+
 #endif /* __RTW_CHPLAN_RULES_H__ */

@@ -3304,6 +3304,12 @@ static int ro_ch_handler(_adapter *adapter, u8 *buf)
 	remain_ch = (u8)ieee80211_frequency_to_channel(roch_parm->ch.center_freq);
 	duration = roch_parm->duration;
 
+	/* the channel set in force decides, as at the caller: a change may have come between (rtw_chplan_rules.h, rtw_ch_user) */
+	if (!rtw_rfctl_chset_has_ch(adapter_to_rfctl(adapter), remain_ch)) {
+		ret = H2C_PARAMETERS_ERROR;
+		goto exit;
+	}
+
 	RTW_INFO(FUNC_ADPT_FMT" ch:%u duration:%d, cookie:0x%llx\n"
 		, FUNC_ADPT_ARG(adapter), remain_ch, roch_parm->duration, roch_parm->cookie);
 

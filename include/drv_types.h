@@ -993,6 +993,14 @@ struct rf_ctl_t {
 	 * fields to its class.
 	 */
 	_mutex chplan_mutex;
+	/*
+	 * The channel the chip is on is in the channel set in force: what a
+	 * monitor injects asks this (rtw_monitor_xmit_one()), once per frame
+	 * and without a lock. Written under setch_mutex, where the chip is
+	 * tuned (set_channel_bwmode()) and where a change of the plan ends
+	 * the users of a channel it removed (rtw_chplan_end_users()).
+	 */
+	u8 oper_ch_in_set;
 	_lock chset_lock;
 	u8 max_chan_nums;
 	RT_CHANNEL_INFO channel_set[MAX_CHANNEL_NUM];

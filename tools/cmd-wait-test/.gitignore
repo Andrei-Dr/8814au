@@ -1,0 +1,4 @@
+cmd_wait_test
+*.dSYM
+mutant.tmp
+audit.tmp

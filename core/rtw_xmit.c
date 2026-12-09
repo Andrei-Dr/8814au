@@ -5444,6 +5444,10 @@ static int rtw_monitor_xmit_one(struct sk_buff *skb, struct net_device *ndev)
 	if (unlikely(!padapter->bup || !rtw_is_hw_init_completed(padapter)))
 		goto fail;
 
+	/* nothing is sent on a channel the plan in force lacks; receive stays up (drv_types.h, oper_ch_in_set) */
+	if (unlikely(!READ_ONCE(adapter_to_rfctl(padapter)->oper_ch_in_set)))
+		goto fail;
+
 #ifndef CONFIG_CUSTOMER_ALIBABA_GENERAL
 	if (unlikely(!pskb_may_pull(skb, sizeof(struct ieee80211_radiotap_header))))
 		goto fail;
