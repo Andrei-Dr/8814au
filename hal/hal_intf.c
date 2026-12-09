@@ -1749,6 +1749,13 @@ void rtw_hal_fw_correct_bcn(_adapter *padapter)
 
 void rtw_hal_set_tx_power_level(_adapter *adapter, u8 channel)
 {
+	/*
+	 * Channel 0: the chip has no channel yet (init_hw_mlme_ext() forgot it);
+	 * its first channel set writes the indexes of that channel.
+	 */
+	if (channel == 0)
+		return;
+
 	adapter->hal_func.set_tx_power_level_handler(adapter, channel);
 	rtw_hal_set_txpwr_done(adapter);
 }

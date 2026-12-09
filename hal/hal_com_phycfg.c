@@ -2410,30 +2410,35 @@ exit:
 	return;
 }
 
-BOOLEAN
+/*
+ * The row of a channel in the tables of the TX power indexes, and its band.
+ * _FALSE for a channel they have no row for: 0 (the chip has no channel yet,
+ * init_hw_mlme_ext()), the numbers between the bands and 5 GHz numbers
+ * outside center_ch_5g_all[].
+ */
+static BOOLEAN
 phy_GetChnlIndex(
 		u8	Channel,
-		u8	*ChannelIdx
+		u8	*ChannelIdx,
+		BOOLEAN	*bIn24G
 )
 {
 	u8  i = 0;
-	BOOLEAN bIn24G = _TRUE;
 
-	if (Channel <= 14) {
-		bIn24G = _TRUE;
+	*bIn24G = Channel <= 14;
+	if (Channel >= 1 && Channel <= CENTER_CH_2G_NUM) {
 		*ChannelIdx = Channel - 1;
-	} else {
-		bIn24G = _FALSE;
+		return _TRUE;
+	}
 
-		for (i = 0; i < CENTER_CH_5G_ALL_NUM; ++i) {
-			if (center_ch_5g_all[i] == Channel) {
-				*ChannelIdx = i;
-				return bIn24G;
-			}
+	for (i = 0; i < CENTER_CH_5G_ALL_NUM; ++i) {
+		if (center_ch_5g_all[i] == Channel) {
+			*ChannelIdx = i;
+			return _TRUE;
 		}
 	}
 
-	return bIn24G;
+	return _FALSE;
 }
 
 #ifndef CONFIG_USE_TSSI
@@ -2450,14 +2455,14 @@ u8 phy_get_pg_txpwr_idx(
 	PHAL_DATA_TYPE		pHalData = GET_HAL_DATA(pAdapter);
 	u8					i = 0;	/* default set to 1S */
 	u8					txPower = 0;
-	u8					chnlIdx = (Channel - 1);
+	u8					chnlIdx = 0;
 
-	if (HAL_IsLegalChannel(pAdapter, Channel) == _FALSE) {
-		chnlIdx = 0;
+	/* a channel the tables have no row for gets no power: never a row of another one, never past one */
+	if (phy_GetChnlIndex(Channel, &chnlIdx, bIn24G) == _FALSE
+	    || HAL_IsLegalChannel(pAdapter, Channel) == _FALSE) {
 		RTW_INFO("Illegal channel!!\n");
+		goto exit;
 	}
-
-	*bIn24G = phy_GetChnlIndex(Channel, &chnlIdx);
 
 	if (0)
 		RTW_INFO("[%s] Channel Index: %d\n", (*bIn24G ? "2.4G" : "5G"), chnlIdx);

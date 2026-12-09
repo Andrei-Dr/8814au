@@ -1225,9 +1225,15 @@ int init_hw_mlme_ext(_adapter *padapter)
 	 * CCK TX power of a channel on 2.4 GHz was not written, and the next
 	 * init's band switch moved the TX power tracking's base index as if
 	 * from 5 GHz, again at each init.
+	 *
+	 * In one step under the channel lock, which every writer of the TX power
+	 * indexes holds: such a writer sees the channel and the width of one
+	 * state, and writes nothing for channel 0 (rtw_hal_set_tx_power_level()).
 	 */
+	_enter_critical_mutex_lock(&adapter_to_dvobj(padapter)->setch_mutex, NULL);
 	pHalData->current_channel = 0;
 	pHalData->current_channel_bw = CHANNEL_WIDTH_MAX;
+	_exit_critical_mutex(&adapter_to_dvobj(padapter)->setch_mutex, NULL);
 
 	/* set_opmode_cmd(padapter, infra_client_with_mlme); */ /* removed */
 	rtw_hal_set_hwreg(padapter, HW_VAR_ENABLE_RX_BAR, &rx_bar_enble);
