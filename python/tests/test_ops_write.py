@@ -247,6 +247,24 @@ def test_set_channel_needs_monitors_only_up_on_the_adapter():
     assert env['error']['code'] == 'wrong_state' and 'no interface of' in env['error']['message']
 
 
+def test_the_monitors_only_hint_names_the_type_fix_the_catalog_gives(monkeypatch):
+    # "or make it a monitor with X" comes from the method's own iface_type monitor precondition (fixed_by),
+    # with the allow that op needs; a method without one gets no such clause
+    w = fake.world(with_vif=True, iftype='station')
+    w['ifaces']['mon0']['up'] = True
+    c, t = caller(w)
+    hint = c.call('iface.set_channel', {'ifname': 'mon0', 'freq': 2412})['error']['hint']
+    fix = M.methods[[p for p in M.methods['iface.set_channel']['x-preconditions']
+                     if p.get('iface_type') == 'monitor'][0]['fixed_by']]
+    assert "make it a monitor with %s {\"ifname\": \"wlan0\", \"iftype\": \"monitor\"}" % fix['name'] in hint
+    assert hint.endswith("allow=['%s'] (--allow %s)" % (fix['x-safety'], fix['x-safety'])), hint
+    only = dict(M.methods['iface.set_channel'])
+    only['x-preconditions'] = [p for p in only['x-preconditions'] if 'up_ifaces' in p]
+    monkeypatch.setitem(M.methods, 'iface.set_channel', only)
+    hint = c.call('iface.set_channel', {'ifname': 'mon0', 'freq': 2412})['error']['hint']
+    assert 'make it a monitor' not in hint and 'link.set_state' in hint and t.sent == []
+
+
 def test_a_dry_run_result_is_null_and_says_what_would_change(monkeypatch):
     # nothing happened, so there is no result to describe; changed and previous say what the write would do
     c, t = caller()

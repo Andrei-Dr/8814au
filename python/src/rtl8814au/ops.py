@@ -264,7 +264,7 @@ class Caller(object):
             ifname = args['ifname']
             ctx.live.iface(ifname)
             if 'up_ifaces' in pre:
-                self._monitors_only(op, pre, ifname, ctx)
+                self._monitors_only(op, method, pre, ifname, ctx)
                 continue
             if 'link' in pre:
                 self._link_up(op, pre, ifname, ctx)
@@ -276,11 +276,9 @@ class Caller(object):
             want = pre['iface_type']
             if now['iftype'] == want:
                 continue
-            fix = self.m.methods[pre['fixed_by']]
-            hint = 'make it a %s interface first with %s {"ifname": "%s", "iftype": "%s"}' % (
-                want, fix['name'], ifname, want)
-            if fix['x-safety'] in GUARDED:
-                hint += ", which is %s: allow=['%s'] (--allow %s)" % (fix['x-safety'], fix['x-safety'], fix['x-safety'])
+            name, guard = self._guard(pre)
+            hint = 'make it a %s interface first with %s {"ifname": "%s", "iftype": "%s"}%s' % (
+                want, name, ifname, want, guard)
             raise Rtl8814auError('wrong_state', '%s is a %s interface and %s needs a %s interface; nothing was sent'
                                  % (ifname, now['iftype'], op, want), hint=hint)
 
@@ -298,28 +296,31 @@ class Caller(object):
         raise Rtl8814auError('wrong_state', '%s is down, and %s needs it up; nothing was sent' % (ifname, op),
                              hint='bring it up first with %s {"ifname": "%s", "up": true}%s' % (name, ifname, guard))
 
-    def _monitors_only(self, op, pre, ifname, ctx):
+    def _monitors_only(self, op, method, pre, ifname, ctx):
         """up_ifaces monitors_only: at least one interface of IFNAME's adapter is up and every up one is a monitor
-        (cfg80211_has_monitors_only; otherwise the kernel answers EBUSY)."""
+        (cfg80211_has_monitors_only; otherwise the kernel answers EBUSY). The second way out of an up non-monitor
+        (make it a monitor) is the op the method's own iface_type monitor precondition names, when it has one."""
         live = ctx.live
         wiphy = live.iface(ifname)['wiphy']
         mine = sorted(n for n, x in live.ifaces().items() if x['wiphy'] == wiphy)
         up = [n for n in mine if (ctx.transport.link(n) or {}).get('up')]
         others = [n for n in up if live.refresh_iface(n)['iftype'] != 'monitor']
-        fix = self.m.methods[pre['fixed_by']]
-        guard = (", which is %s: allow=['%s'] (--allow %s)" % ((fix['x-safety'],) * 3)
-                 if fix['x-safety'] in GUARDED else '')
+        name, guard = self._guard(pre)
         if not up:
             raise Rtl8814auError('wrong_state', 'no interface of %s\'s adapter is up (%s), and %s needs a monitor '
                                  'interface of the adapter up; nothing was sent' % (ifname, ', '.join(mine), op),
                                  hint='bring %s up first with %s {"ifname": "%s", "up": true}%s'
-                                 % (ifname, fix['name'], ifname, guard))
+                                 % (ifname, name, ifname, guard))
         if others:
+            hint = 'take %s down with %s {"ifname": "%s", "up": false}%s' % (others[0], name, others[0], guard)
+            typed = [p for p in method.get('x-preconditions', []) if p.get('iface_type') == 'monitor']
+            if typed:
+                tname, tguard = self._guard(typed[0])
+                hint += ', or make it a monitor with %s {"ifname": "%s", "iftype": "monitor"}%s' % (
+                    tname, others[0], tguard)
             raise Rtl8814auError('wrong_state', '%s of %s\'s adapter %s up and not a monitor, and %s needs every up '
                                  'interface of the adapter to be a monitor; nothing was sent'
-                                 % (', '.join(others), ifname, 'is' if len(others) == 1 else 'are', op),
-                                 hint='take %s down with %s {"ifname": "%s", "up": false}%s, or make it a monitor with '
-                                 'iface.set_type' % (others[0], fix['name'], others[0], guard))
+                                 % (', '.join(others), ifname, 'is' if len(others) == 1 else 'are', op), hint=hint)
 
     def _api(self, ctx):
         if ctx is None:
