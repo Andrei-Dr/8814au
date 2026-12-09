@@ -3,3 +3,6 @@ cscan_parse_test_signed
 cscan_parse_test_unsigned
 cscan_extract.h
 mutant.tmp
+pno_tlv_test_signed
+pno_tlv_test_unsigned
+pno_extract.h
