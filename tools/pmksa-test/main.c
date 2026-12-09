@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * Tests of include/rtw_pmksa.h: where the PMKSA cache keeps a PMKID and which
- * entry the next new BSSID takes. See the Makefile.
+ * Tests of include/rtw_pmksa.h: where the PMKSA cache keeps a PMKID, which
+ * entry a new BSSID takes, what a removal and a flush leave. See the Makefile.
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -10,6 +10,7 @@
 
 typedef uint8_t u8;
 typedef uint16_t u16;
+typedef uint32_t u32;
 
 #include "rtw_pmksa.h"
 
@@ -29,14 +30,14 @@ static unsigned long t_checks, t_failures;
 #define BEHIND 0xa5
 
 /*
- * The cache as the driver's state has it: the entries, the index right
+ * The cache as the driver's state has it: the entries, the clock right
  * behind them, and more state behind that. A write past the last entry lands
- * in the index and in what follows, inside the same object, where no
+ * in the clock and in what follows, inside the same object, where no
  * sanitizer sees it: the tests look at those bytes themselves.
  */
 struct cache {
 	RT_PMKID_LIST list[N];
-	u8 next;
+	u32 clock;
 	u8 behind[4 * sizeof(RT_PMKID_LIST)];
 };
 
@@ -80,7 +81,23 @@ static void store(struct cache *c, unsigned int bssid_n, unsigned int pmkid_n)
 
 	bssid_of(bssid, bssid_n);
 	pmkid_of(pmkid, pmkid_n);
-	rtw_pmksa_store(c->list, &c->next, bssid, pmkid);
+	rtw_pmksa_store(c->list, &c->clock, bssid, pmkid);
+}
+
+static int remove_bssid(struct cache *c, unsigned int bssid_n)
+{
+	u8 bssid[6];
+
+	bssid_of(bssid, bssid_n);
+	return rtw_pmksa_remove(c->list, bssid);
+}
+
+static int find_bssid(const struct cache *c, unsigned int bssid_n)
+{
+	u8 bssid[6];
+
+	bssid_of(bssid, bssid_n);
+	return rtw_pmksa_find(c->list, bssid);
 }
 
 /* entry i holds this BSSID with this PMKID, in use */
@@ -94,27 +111,54 @@ static int entry_is(const struct cache *c, unsigned int i, unsigned int bssid_n,
 	       && !memcmp(c->list[i].PMKID, pmkid, 16);
 }
 
+static int entry_zero(const struct cache *c, unsigned int i)
+{
+	static const RT_PMKID_LIST zero;
+
+	return !memcmp(&c->list[i], &zero, sizeof(zero));
+}
+
+static int holds(const struct cache *c, unsigned int bssid_n, unsigned int pmkid_n)
+{
+	unsigned int i;
+
+	for (i = 0; i < N; i++)
+		if (entry_is(c, i, bssid_n, pmkid_n))
+			return 1;
+	return 0;
+}
+
+static void fill(struct cache *c)
+{
+	unsigned int i;
+
+	for (i = 0; i < N; i++)
+		store(c, 100 + i, i);
+}
+
 static void test_fill(void)
 {
 	struct cache c;
 	unsigned int i;
 
-	/* new BSSIDs take the entries in order, and the index goes around */
+	/* new BSSIDs take the free entries in order */
 	cache_init(&c);
 	for (i = 0; i < N; i++) {
-		CHECK(c.next == i);
 		store(&c, 100 + i, i);
 		CHECK(entry_is(&c, i, 100 + i, i));
+		CHECK(find_bssid(&c, 100 + i) == (int)i);
+		CHECK(c.clock == i + 1);
 	}
-	CHECK(c.next == 0);
 	CHECK(behind_intact(&c));
 
-	/* the cache is full: the next new BSSID replaces the oldest one */
+	/* the cache is full: a new BSSID replaces the one stored longest ago, then the next */
 	store(&c, 200, 50);
 	CHECK(entry_is(&c, 0, 200, 50));
-	CHECK(c.next == 1);
-	for (i = 1; i < N; i++)
+	store(&c, 201, 51);
+	CHECK(entry_is(&c, 1, 201, 51));
+	for (i = 2; i < N; i++)
 		CHECK(entry_is(&c, i, 100 + i, i));
+	CHECK(find_bssid(&c, 100) == -1 && find_bssid(&c, 101) == -1);
 	CHECK(behind_intact(&c));
 }
 
@@ -133,59 +177,146 @@ static void test_rewrite(void)
 		if (i != 3)
 			CHECK(entry_is(&c, i, 100 + i, i));
 	for (i = 8; i < N; i++)
-		CHECK(c.list[i].bUsed == 0);
-	/* the next new BSSID takes the entry after the one rewritten */
-	CHECK(c.next == 4);
+		CHECK(entry_zero(&c, i));
+	/* a new BSSID takes the first free entry, not one behind the rewrite */
 	store(&c, 300, 9);
-	CHECK(entry_is(&c, 4, 300, 9));
-	CHECK(c.next == 5);
+	CHECK(entry_is(&c, 8, 300, 9));
+	CHECK(behind_intact(&c));
+
+	/* a PMKSA stored again is the newest: a full cache gives up the next oldest */
+	cache_init(&c);
+	fill(&c);
+	store(&c, 100, 60);
+	store(&c, 400, 61);
+	CHECK(entry_is(&c, 0, 100, 60));
+	CHECK(entry_is(&c, 1, 400, 61));
+	store(&c, 100 + N - 1, 62);
+	store(&c, 401, 63);
+	CHECK(entry_is(&c, 2, 401, 63));
+	CHECK(entry_is(&c, N - 1, 100 + N - 1, 62));
 	CHECK(behind_intact(&c));
 }
 
-/*
- * The last entry is rewritten in a full cache, then a new BSSID comes: the
- * index goes around to the first entry, it does not name one past the last.
- */
-static void test_rewrite_last(void)
+/* no entry in use is given up while the cache has a free one */
+static void test_no_live_eviction(void)
+{
+	struct cache c;
+
+	/* a rewrite, then a new BSSID: all three kept */
+	cache_init(&c);
+	store(&c, 1, 1);
+	store(&c, 2, 2);
+	store(&c, 1, 3);
+	store(&c, 3, 4);
+	CHECK(holds(&c, 1, 3) && holds(&c, 2, 2) && holds(&c, 3, 4));
+
+	/* a removed entry is taken again before any entry in use */
+	cache_init(&c);
+	store(&c, 1, 1);
+	store(&c, 2, 2);
+	store(&c, 3, 3);
+	store(&c, 1, 4);
+	CHECK(remove_bssid(&c, 3) == 2);
+	store(&c, 4, 5);
+	CHECK(holds(&c, 1, 4) && holds(&c, 2, 2) && holds(&c, 4, 5));
+	CHECK(entry_is(&c, 2, 4, 5));
+}
+
+static void test_remove(void)
+{
+	static const u8 zero[6];
+	struct cache c;
+	unsigned int i;
+
+	/* an empty cache has no entry for any BSSID, the zero one included */
+	cache_init(&c);
+	CHECK(rtw_pmksa_find(c.list, zero) == -1);
+	CHECK(rtw_pmksa_remove(c.list, zero) == -1);
+	CHECK(remove_bssid(&c, 5) == -1);
+
+	/* a removal zeroes its entry; the free entries are taken in order, then the oldest */
+	fill(&c);
+	CHECK(remove_bssid(&c, 100 + 9) == 9);
+	CHECK(remove_bssid(&c, 100 + 5) == 5);
+	CHECK(entry_zero(&c, 9) && entry_zero(&c, 5));
+	CHECK(remove_bssid(&c, 100 + 5) == -1);
+	CHECK(find_bssid(&c, 100 + 5) == -1);
+	CHECK(rtw_pmksa_find(c.list, zero) == -1);
+	store(&c, 500, 1);
+	CHECK(entry_is(&c, 5, 500, 1));
+	store(&c, 501, 2);
+	CHECK(entry_is(&c, 9, 501, 2));
+	store(&c, 502, 3);
+	CHECK(entry_is(&c, 0, 502, 3));
+	for (i = 1; i < N; i++)
+		if (i != 5 && i != 9)
+			CHECK(entry_is(&c, i, 100 + i, i));
+	CHECK(behind_intact(&c));
+}
+
+static void test_flush(void)
 {
 	struct cache c;
 	unsigned int i;
 
 	cache_init(&c);
+	fill(&c);
+	rtw_pmksa_flush(c.list, &c.clock);
 	for (i = 0; i < N; i++)
-		store(&c, 100 + i, i);
-	store(&c, 100 + N - 1, 60);
-	CHECK(entry_is(&c, N - 1, 100 + N - 1, 60));
-	CHECK(c.next == 0);
+		CHECK(entry_zero(&c, i));
+	CHECK(c.clock == 0);
 	CHECK(behind_intact(&c));
-
-	store(&c, 400, 61);
-	CHECK(entry_is(&c, 0, 400, 61));
-	CHECK(c.next == 1);
-	CHECK(behind_intact(&c));
-	for (i = 1; i < N - 1; i++)
-		CHECK(entry_is(&c, i, 100 + i, i));
-	CHECK(entry_is(&c, N - 1, 100 + N - 1, 60));
+	store(&c, 7, 7);
+	CHECK(entry_is(&c, 0, 7, 7));
 }
 
-/* an index that names no entry is not followed: the store stays inside */
-static void test_index_out_of_range(void)
+/* the clock wraps: the entry stored longest ago is still the one given up */
+static void test_clock_wrap(void)
 {
-	static const u8 bad[] = { N, N + 1, 2 * N + 3, 200, 255 };
 	struct cache c;
-	unsigned int i, k;
+	unsigned int i;
 
-	for (k = 0; k < sizeof(bad); k++) {
-		cache_init(&c);
-		c.next = bad[k];
-		store(&c, 500, 5);
-		CHECK(c.next < N);
-		CHECK(behind_intact(&c));
-		CHECK(entry_is(&c, bad[k] % N, 500, 5));
-		for (i = 0; i < N; i++)
-			if (i != bad[k] % N)
-				CHECK(c.list[i].bUsed == 0);
+	cache_init(&c);
+	c.clock = 0xfffffff8u;
+	fill(&c);
+	CHECK(c.clock == 0xfffffff8u + N);
+	store(&c, 600, 1);
+	CHECK(entry_is(&c, 0, 600, 1));
+	store(&c, 601, 2);
+	CHECK(entry_is(&c, 1, 601, 2));
+	for (i = 2; i < N; i++)
+		CHECK(entry_is(&c, i, 100 + i, i));
+}
+
+/*
+ * A cache in an allocation of its own size: a read past the last entry, which
+ * the struct above hides inside itself, is the sanitizer's to report here.
+ */
+static void test_exact_bounds(void)
+{
+	RT_PMKID_LIST *list = calloc(N, sizeof(*list));
+	u8 bssid[6], pmkid[16];
+	u32 clock = 0;
+	unsigned int i;
+
+	if (!list) {
+		CHECK(list != NULL);
+		return;
 	}
+	bssid_of(bssid, 900);
+	CHECK(rtw_pmksa_find(list, bssid) == -1);
+	CHECK(rtw_pmksa_remove(list, bssid) == -1);
+	for (i = 0; i < N; i++) {
+		bssid_of(bssid, 100 + i);
+		pmkid_of(pmkid, i);
+		rtw_pmksa_store(list, &clock, bssid, pmkid);
+	}
+	bssid_of(bssid, 900);
+	CHECK(rtw_pmksa_find(list, bssid) == -1);
+	rtw_pmksa_store(list, &clock, bssid, pmkid);
+	CHECK(rtw_pmksa_find(list, bssid) == 0);
+	rtw_pmksa_flush(list, &clock);
+	free(list);
 }
 
 /* a small deterministic generator: the run is the same everywhere */
@@ -200,47 +331,62 @@ static uint32_t rnd(void)
 }
 
 /*
- * Random stores against a model that is written the long way: a table of
- * what each entry holds, and the entry due next.
+ * Random stores and removals against a model that is written the long way:
+ * a table of what each entry holds and when it was last written, with a
+ * counter that does not wrap. The cache's clock starts close to its wrap.
  */
 static void test_random(void)
 {
-	struct { int used; unsigned int bssid_n, pmkid_n; } model[N];
-	unsigned int due = 0, op, i, bssid_n, pmkid_n;
+	struct { int used; unsigned int bssid_n, pmkid_n; unsigned long long at; } model[N];
+	unsigned long long now = 0;
+	unsigned int op, i, bssid_n, pmkid_n;
 	struct cache c;
-	int at;
+	int at, want;
 
 	cache_init(&c);
+	c.clock = 0xffff0000u;
 	memset(model, 0, sizeof(model));
 	for (op = 0; op < 200000; op++) {
+		bssid_n = 1 + rnd() % 40;
 		/* now and then the cache is emptied, as a flush does */
 		if (rnd() % 5000 == 0) {
-			memset(c.list, 0, sizeof(c.list));
-			c.next = 0;
+			rtw_pmksa_flush(c.list, &c.clock);
 			memset(model, 0, sizeof(model));
-			due = 0;
+		} else if (rnd() % 4 == 0) {
+			want = -1;
+			for (i = 0; i < N; i++)
+				if (model[i].used && model[i].bssid_n == bssid_n)
+					want = (int)i;
+			if (want >= 0)
+				model[want].used = 0;
+			CHECK(remove_bssid(&c, bssid_n) == want);
+		} else {
+			pmkid_n = rnd() % 1000;
+			at = -1;
+			for (i = 0; i < N; i++)
+				if (model[i].used && model[i].bssid_n == bssid_n)
+					at = (int)i;
+			for (i = 0; at < 0 && i < N; i++)
+				if (!model[i].used)
+					at = (int)i;
+			if (at < 0) {
+				at = 0;
+				for (i = 1; i < N; i++)
+					if (model[i].at < model[at].at)
+						at = (int)i;
+			}
+			model[at].used = 1;
+			model[at].bssid_n = bssid_n;
+			model[at].pmkid_n = pmkid_n;
+			model[at].at = ++now;
+			store(&c, bssid_n, pmkid_n);
 		}
-		bssid_n = 1 + rnd() % 40;
-		pmkid_n = rnd() % 1000;
-		at = -1;
-		for (i = 0; i < N; i++)
-			if (model[i].used && model[i].bssid_n == bssid_n)
-				at = (int)i;
-		if (at < 0)
-			at = (int)due;
-		model[at].used = 1;
-		model[at].bssid_n = bssid_n;
-		model[at].pmkid_n = pmkid_n;
-		due = (unsigned int)at + 1 == N ? 0 : (unsigned int)at + 1;
 
-		store(&c, bssid_n, pmkid_n);
-		CHECK(c.next == due);
-		CHECK(c.next < N);
 		for (i = 0; i < N; i++) {
 			if (model[i].used)
 				CHECK(entry_is(&c, i, model[i].bssid_n, model[i].pmkid_n));
 			else
-				CHECK(c.list[i].bUsed == 0);
+				CHECK(entry_zero(&c, i));
 		}
 		CHECK(behind_intact(&c));
 		if (t_failures)
@@ -252,8 +398,11 @@ int main(void)
 {
 	test_fill();
 	test_rewrite();
-	test_rewrite_last();
-	test_index_out_of_range();
+	test_no_live_eviction();
+	test_remove();
+	test_flush();
+	test_clock_wrap();
+	test_exact_bounds();
 	test_random();
 
 	printf("pmksa-test: %lu checks, %lu failures\n", t_checks, t_failures);

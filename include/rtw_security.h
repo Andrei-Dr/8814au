@@ -227,7 +227,7 @@ struct security_priv {
 	/* u8				RegEnablePreAuth;				 */ /* Default value: Pre-Authentication enabled or not, from registry "EnablePreAuth". Added by Annie, 2005-11-01. */
 	/* u8				EnablePreAuthentication;			 */ /* Current Value: Pre-Authentication enabled or not. */
 	RT_PMKID_LIST		PMKIDList[NUM_PMKID_CACHE];	/* Renamed from PreAuthKey[NUM_PRE_AUTH_KEY]. Annie, 2006-10-13. */
-	u8				PMKIDIndex;
+	u32				pmksa_clock;	/* the stamp of the last store (rtw_pmksa.h) */
 	/* u32				PMKIDCount;						 */ /* Added by Annie, 2006-10-13. */
 	/* u8				szCapability[256];				 */ /* For WPA2-PSK using zero-config, by Annie, 2005-09-20. */
 
