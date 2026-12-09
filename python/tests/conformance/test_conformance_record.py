@@ -223,13 +223,16 @@ BANDS_5_ONLY = {1: {'freqs': [(f, False) for f in range(5180, 5321, 20)], 'vht':
 
 
 def wiphy_bands(bands):
-    """NL80211_ATTR_WIPHY_BANDS as the kernel nests it: band -> FREQS (an indexed list) and VHT_CAPA."""
+    """NL80211_ATTR_WIPHY_BANDS as the kernel nests it: band -> FREQS (an indexed list of (MHz, disabled[, max
+    mBm])) and VHT_CAPA."""
     out = b''
     for band, b in sorted(bands.items()):
-        freqs = b''.join(linux.nla(i, linux.nla(enum('nl80211_frequency_attr', 'NL80211_FREQUENCY_ATTR_FREQ'), u32(f))
+        freqs = b''.join(linux.nla(i, linux.nla(enum('nl80211_frequency_attr', 'NL80211_FREQUENCY_ATTR_FREQ'), u32(f[0]))
                                    + (linux.nla(enum('nl80211_frequency_attr', 'NL80211_FREQUENCY_ATTR_DISABLED'), b'')
-                                      if off else b''))
-                         for i, (f, off) in enumerate(b['freqs']))
+                                      if f[1] else b'')
+                                   + (linux.nla(enum('nl80211_frequency_attr', 'NL80211_FREQUENCY_ATTR_MAX_TX_POWER'),
+                                                u32(f[2])) if len(f) > 2 else b''))
+                         for i, f in enumerate(b['freqs']))
         body = linux.nla(enum('nl80211_band_attr', 'NL80211_BAND_ATTR_FREQS'), freqs)
         if b.get('vht') is not None:
             body += linux.nla(enum('nl80211_band_attr', 'NL80211_BAND_ATTR_VHT_CAPA'), u32(b['vht']))
@@ -721,6 +724,228 @@ class Regulatory(unittest.TestCase):
         self.assertEqual((rc, self.hints(g), g.alpha2), (4, ['DE', 'FR'], 'DE'))
         self.assertIn('get_reg_dump_country', said)
         self.assertIn('NOT PUT BACK', said)
+
+
+IFF_DOWN, IFF_UP = '0x1002\n', '0x1003\n'
+# enabled channels' maxima 2000, 2000 and 2300 mBm; the disabled 5500 MHz has a lower one, which must not count
+BANDS_TXP = {0: {'freqs': [(2412, False, 2000), (2437, False, 2000)]},
+             1: {'freqs': [(5180, False, 2300), (5500, True, 1000)], 'vht': VHT_NO_160}}
+INT32_MAX = 0x7fffffff
+
+
+class TxGenl(FakeGenl):
+    """Interface 4 on wiphy 0 (BANDS_TXP) and the driver's TX power as cfg80211_rtw_set_txpower/_get_txpower answer:
+    automatic always taken; limited and fixed EINVAL outside -10000..10000 mBm and EOPNOTSUPP without a base power;
+    the power in force (BASE at automatic, capped by a limit, the fixed level) on GET_INTERFACE, none without a base.
+    UP_AT: the interface comes up (sysfs flags) after that many SET_WIPHY."""
+
+    def __init__(self, root, base=1800, up_at=None):
+        FakeGenl.__init__(self)
+        self.root, self.base, self.up_at, self.request_now = root, base, up_at, (0, None)
+
+    def sets(self):
+        out = []
+        for cmd, attrs, _ in self.sent:
+            if cmd == CMD['NL80211_CMD_SET_WIPHY']:
+                got = dict(linux.attrs_of(attrs))
+                lvl = got.get(ATTR['NL80211_ATTR_WIPHY_TX_POWER_LEVEL'])
+                out.append((struct.unpack('=I', got[ATTR['NL80211_ATTR_WIPHY_TX_POWER_SETTING']])[0],
+                            None if lvl is None else struct.unpack('=I', lvl)[0],
+                            got.get(ATTR['NL80211_ATTR_IFINDEX'])))
+        return out
+
+    def power(self):
+        kind, mbm = self.request_now
+        if self.base is None:
+            return None
+        return {0: self.base, 1: min(self.base, mbm or 0), 2: mbm}[kind]
+
+    def set_txpower(self, kind, mbm):
+        if kind != 0:
+            if mbm is None or not -10000 <= mbm <= 10000:
+                return linux.NetlinkError(errno.EINVAL)
+            if self.base is None:
+                return linux.NetlinkError(errno.EOPNOTSUPP)
+        self.request_now = (kind, mbm)
+        return None
+
+    def request(self, cmd, attrs=b'', dump=False):
+        got = dict(linux.attrs_of(attrs))
+        if cmd == CMD['NL80211_CMD_GET_WIPHY'] and dump:
+            self.sent.append((cmd, attrs, dump))
+            w0 = a('NL80211_ATTR_WIPHY', u32(0)) + a('NL80211_ATTR_WIPHY_NAME', b'phy3\0') + wiphy_bands(BANDS_TXP)
+            w1 = a('NL80211_ATTR_WIPHY', u32(1)) + wiphy_bands(BANDS_24_5)  # another driver's
+            return [(CMD['NL80211_CMD_NEW_WIPHY'], 1, w0), (CMD['NL80211_CMD_NEW_WIPHY'], 1, w1)], None
+        if cmd == CMD['NL80211_CMD_GET_INTERFACE'] and not dump and got.get(ATTR['NL80211_ATTR_IFINDEX']) == u32(4):
+            self.sent.append((cmd, attrs, dump))
+            p = self.power()
+            return [(CMD['NL80211_CMD_NEW_INTERFACE'], 1, a('NL80211_ATTR_IFINDEX', u32(4))
+                     + a('NL80211_ATTR_IFNAME', IFX.encode() + b'\0') + a('NL80211_ATTR_WIPHY', u32(0))
+                     + a('NL80211_ATTR_MAC', bytes.fromhex('001122334455'))
+                     + (a('NL80211_ATTR_WIPHY_TX_POWER_LEVEL', struct.pack('=i', p)) if p is not None else b''))], None
+        if cmd == CMD['NL80211_CMD_SET_WIPHY']:
+            self.sent.append((cmd, attrs, dump))
+            lvl = got.get(ATTR['NL80211_ATTR_WIPHY_TX_POWER_LEVEL'])
+            err = self.set_txpower(struct.unpack('=I', got[ATTR['NL80211_ATTR_WIPHY_TX_POWER_SETTING']])[0],
+                                   None if lvl is None else struct.unpack('=i', lvl)[0])
+            if self.up_at is not None and len(self.sets()) == self.up_at:
+                with open(os.path.join(self.root, 'sys/class/net/%s/flags' % IFX), 'w') as f:
+                    f.write(IFF_UP)
+            return [], err
+        return FakeGenl.request(self, cmd, attrs, dump)
+
+
+class TxPower(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = os.path.join(self.tmp.name, 'root')
+        sysfs(self.root)
+        self.put('sys/module/8814au/parameters/rtw_api', '1.0\n')
+        self.put('sys/class/net/%s/flags' % IFX, IFF_DOWN)
+        self.out = os.path.join(self.tmp.name, 'out')
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def put(self, rel, text):
+        with open(os.path.join(self.root, rel), 'w') as f:
+            f.write(text)
+
+    def run_txp(self, genl, euid=0, iw=None):
+        out = io.StringIO()
+        try:
+            rc = record.main(['--out', self.out, '--txpower', '--ifname', IFX], genl=genl, fs=RealFS(self.root),
+                             stdout=out, euid=euid, iw=iw or (lambda ifname: None))
+        except SystemExit as e:
+            return e.code, out.getvalue()
+        return rc, out.getvalue()
+
+    def load(self, name):
+        with open(os.path.join(self.out, 'txpower', name + '.json')) as f:
+            return json.load(f)
+
+    def level_of(self, name):
+        fx = self.load(name)
+        got = dict(linux.attrs_of(bytes.fromhex(fx['replies'][0]['attrs'])))
+        lvl = got.get(ATTR['NL80211_ATTR_WIPHY_TX_POWER_LEVEL'])
+        return None if lvl is None else struct.unpack('=i', lvl)[0]
+
+    def test_each_setting_its_read_back_and_automatic_put_back(self):
+        g = TxGenl(self.root)
+        rc, said = self.run_txp(g)
+        self.assertEqual(rc, 0, said)
+        # limited and fixed at the lowest enabled channel's maximum less 3 dB (2000 - 300), read from the wiphy
+        self.assertEqual([s[:2] for s in g.sets()],
+                         [(0, None), (1, 1700), (2, 1700), (2, INT32_MAX), (2, 10001), (0, None)])
+        self.assertTrue(all(s[2] == u32(4) for s in g.sets()))  # the interface's index, as iface.set_txpower sends
+        tags = ('automatic', 'limited', 'fixed', 'fixed_int32_max', 'fixed_10001', 'restore')
+        self.assertEqual(sorted(os.listdir(os.path.join(self.out, 'txpower'))), sorted(
+            ['set_wiphy_txpower_%s.json' % t for t in tags] + ['get_interface_txpower_%s.json' % t for t in tags]
+            + ['get_interface_txpower_before.json', 'iw_txpower.json', 'provenance.json']))
+        self.assertEqual([self.level_of('get_interface_txpower_' + t) for t in ('before',) + tags],
+                         [1800, 1800, 1700, 1700, 1700, 1700, 1800])
+        for t, mbm in (('fixed_int32_max', INT32_MAX), ('fixed_10001', 10001)):
+            fx = self.load('set_wiphy_txpower_' + t)
+            self.assertEqual(fx['error']['errno_name'], 'EINVAL')
+            req = dict(linux.attrs_of(bytes.fromhex(fx['request']['attrs'])))  # the request survives the scrubber
+            self.assertEqual((req[ATTR['NL80211_ATTR_WIPHY_TX_POWER_SETTING']], req[ATTR['NL80211_ATTR_WIPHY_TX_POWER_LEVEL']]),
+                             (u32(2), u32(mbm)))
+        self.assertIsNone(self.load('set_wiphy_txpower_restore')['error'])
+        text = json.dumps([self.load('get_interface_txpower_' + t) for t in ('before',) + tags])
+        self.assertNotIn(IFX, text)
+        self.assertNotIn('001122334455', text)
+        prov = self.load('provenance')
+        self.assertEqual((prov['srcversion'], prov['rtw_api']), ('0123456789ABCDEF01234567', '1.0'))
+        self.assertIn('before 1800 mBm, after the restore 1800 mBm: compared, the same', said)
+        self.assertIn('%s stayed down: yes' % IFX, said)
+
+    def test_iw_keeps_only_its_txpower_line_and_a_failed_iw_is_a_failure(self):
+        seen = []
+
+        def iw(ifname):
+            seen.append(ifname)
+            if len(seen) == 3:
+                return 1, 'command failed: No such device (-19)\n'
+            # the address is built, so that no source line is one
+            return 0, ('Interface %s\n\tifindex 4\n\taddr %s\n\ttype monitor\n\twiphy 3\n\ttxpower 18.00 dBm\n'
+                       % (IFX, ':'.join(['00', '11', '22', '33', '44', '55'])))
+        rc, said = self.run_txp(TxGenl(self.root), iw=iw)
+        self.assertEqual(rc, 0, said)
+        got = self.load('iw_txpower')
+        self.assertEqual(got['lines']['before'], {'rc': 0, 'txpower': 'txpower 18.00 dBm'})
+        self.assertEqual(got['lines']['limited'], {'rc': 1, 'txpower': None})
+        self.assertEqual(len(got['lines']), 7)
+        self.assertNotIn('00:11:22', json.dumps(got))
+
+    def test_no_iw_is_said(self):
+        rc, said = self.run_txp(TxGenl(self.root))
+        self.assertEqual((rc, self.load('iw_txpower')['lines']), (0, None))
+
+    def test_refused_with_nothing_sent(self):
+        def no_set(g):
+            self.assertEqual(g.sets(), [])
+        g = TxGenl(self.root)
+        rc, _ = self.run_txp(g, euid=1000)
+        self.assertIn('root', str(rc))
+        no_set(g)
+        self.put('sys/class/net/%s/flags' % IFX, IFF_UP)
+        g = TxGenl(self.root)
+        rc, _ = self.run_txp(g)
+        self.assertIn('is up', str(rc))
+        no_set(g)
+        self.put('sys/class/net/%s/flags' % IFX, IFF_DOWN)
+        os.remove(os.path.join(self.root, 'sys/module/8814au/parameters/rtw_api'))
+        g = TxGenl(self.root)
+        rc, _ = self.run_txp(g)
+        self.assertIn('rtw_api', str(rc))
+        no_set(g)
+
+    def test_an_interface_that_comes_up_stops_the_run_puts_automatic_back_and_exits_4(self):
+        g = TxGenl(self.root, up_at=2)
+        rc, said = self.run_txp(g)
+        self.assertEqual(rc, 4, said)
+        self.assertEqual([s[:2] for s in g.sets()], [(0, None), (1, 1700), (0, None)])
+        self.assertIn('%s stayed down: NO' % IFX, said)
+        self.assertIn('NOT RESTORED', said)
+
+    def test_levels_are_compared_only_when_both_reads_carry_one(self):
+        g = TxGenl(self.root, base=None)  # no base power: the driver reports no level, limited and fixed EOPNOTSUPP
+        rc, said = self.run_txp(g)
+        self.assertEqual(rc, 0, said)
+        self.assertEqual(self.load('set_wiphy_txpower_fixed')['error']['errno_name'], 'EOPNOTSUPP')
+        self.assertIn('not compared: the driver reports no level before and after the restore', said)
+
+    def test_a_power_that_does_not_come_back_exits_4(self):
+        class Sticky(TxGenl):
+            def set_txpower(self, kind, mbm):
+                err = TxGenl.set_txpower(self, kind, mbm)
+                if kind == 0 and len(self.sets()) > 1:
+                    self.base = 1500  # automatic taken, but not the power it had
+                return err
+        rc, said = self.run_txp(Sticky(self.root))
+        self.assertEqual(rc, 4, said)
+        self.assertIn('before 1800 mBm, after the restore 1500 mBm', said)
+        self.assertIn('NOT RESTORED', said)
+
+    def test_a_driver_that_refuses_automatic_gets_nothing_else(self):
+        class NoAuto(TxGenl):
+            def set_txpower(self, kind, mbm):
+                return linux.NetlinkError(errno.EOPNOTSUPP) if kind == 0 else TxGenl.set_txpower(self, kind, mbm)
+        g = NoAuto(self.root)
+        rc, said = self.run_txp(g)
+        self.assertEqual([s[:2] for s in g.sets()], [(0, None)])
+        self.assertIn('automatic', str(rc))
+        self.assertIn('nothing else sent', str(rc))
+
+    def test_a_restore_the_driver_refuses_exits_4(self):
+        class NoWayBack(TxGenl):
+            def set_txpower(self, kind, mbm):
+                if kind == 0 and len(self.sets()) > 1:
+                    return linux.NetlinkError(errno.EIO)
+                return TxGenl.set_txpower(self, kind, mbm)
+        rc, said = self.run_txp(NoWayBack(self.root))
+        self.assertEqual(rc, 4, said)
+        self.assertIn('restore (automatic): EIO', said)
 
 
 if __name__ == '__main__':

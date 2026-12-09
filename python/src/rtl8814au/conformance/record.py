@@ -7,6 +7,7 @@
     python -m rtl8814au.conformance.record --out DIR --refusals station|monitor|width|vif|unprivileged --ifname IF
     python -m rtl8814au.conformance.record --out DIR --frames N [--wait-ms MS] --ifname IF
     python -m rtl8814au.conformance.record --out DIR --regulatory COUNTRY --ifname IF
+    python -m rtl8814au.conformance.record --out DIR --txpower --ifname IF
 
 The first form sends only reads: GET_WIPHY as a split and as a plain dump,
 GET_INTERFACE as a dump and for the adapter's interface, GET_PROTOCOL_FEATURES,
@@ -40,13 +41,25 @@ rows (ethtool -S reg_chplan, reg_country) and rtw_regd_user_hint before and
 after a user hint to COUNTRY, a repeat of it, a hint to 00, and the hint that
 restores the domain found; it exits 4 when that domain does not come back.
 Only COUNTRY and 00 stay in the fixtures; any other domain becomes ZZ.
+
+The sixth form SETS THE ADAPTER'S TX POWER and puts automatic back
+(Recorder.txpower): run it only as root, on a module with rtw_api, with IF
+down for the whole run, so that nothing is sent while a power is set. It
+records SET_WIPHY automatic, limited, fixed and two levels the driver must
+refuse, each followed by GET_INTERFACE (the power in force, when the driver
+reports one) and the txpower line of `iw dev IF info` when iw is installed,
+then automatic again. It never brings IF up; it exits 4 when automatic is not
+taken back, IF came up, or the power in force after differs from before (the
+two are compared only when both reads carry a level, and the output says so).
 """
 import argparse
 import errno as _errno
 import json
 import os
 import re
+import shutil
 import struct
+import subprocess
 import sys
 import time
 
@@ -75,6 +88,15 @@ SECOND_VIF = 'rtwconf1'
 # it, and writes the plan rows last
 REG_WAIT_S, REG_POLL_S, REG_SETTLE_S = 5.0, 0.1, 2.0
 PLAN_ROWS = ('reg_chplan', 'reg_country')
+# --txpower: limited and fixed ask for the lowest maximum of the adapter's enabled channels (its GET_WIPHY) less 3 dB,
+# a level every channel allows; then two levels the driver must refuse (cfg80211_rtw_set_txpower: EINVAL outside
+# -10000..10000 mBm): the largest NL80211_ATTR_WIPHY_TX_POWER_LEVEL carries (the kernel reads it as an int) and the
+# first one past the driver's range
+TXP_BELOW_MAX_MBM = 300
+TXP_OUT_OF_RANGE = (('fixed_int32_max', 0x7fffffff), ('fixed_10001', 10001))
+IFF_UP = 0x1  # include/uapi/linux/if.h
+# the one line of `iw dev IF info` kept beside the fixtures (iw prints the interface's level as dBm with two decimals)
+IW_TXPOWER = re.compile(r'^\s*(txpower -?\d+\.\d{2} dBm)\s*$', re.M)
 
 
 def _u32(r, name, v):
@@ -149,12 +171,13 @@ VHT_EXT_NSS_BW_CAPABLE = 1 << 13
 
 
 def wiphy_channels(replies, m):
-    """{'freqs': {band: [(MHz, disabled)]}, 'vht': {band: (VHT_CAPA, VHT_MCS_SET bytes or None)}} from the
-    attribute streams of one wiphy's GET_WIPHY (a split dump spreads a band over several messages)."""
+    """{'freqs': {band: [(MHz, disabled)]}, 'vht': {band: (VHT_CAPA, VHT_MCS_SET bytes or None)}, 'max': {MHz:
+    max_tx_power mBm}} from the attribute streams of one wiphy's GET_WIPHY (a split dump spreads a band over several
+    messages)."""
     battr = dict((n, v) for n, v in m.enums['nl80211_band_attr'])
     fattr = dict((n, v) for n, v in m.enums['nl80211_frequency_attr'])
     bands_at = m.value('nl80211_attrs', 'NL80211_ATTR_WIPHY_BANDS')
-    freqs, vht = {}, {}
+    freqs, vht, top = {}, {}, {}
     for attrs in replies:
         for t, bands in attrs_of(attrs):
             if t != bands_at:
@@ -164,13 +187,14 @@ def wiphy_channels(replies, m):
                 for _, f in attrs_of(inner.get(battr['NL80211_BAND_ATTR_FREQS'], b'')):
                     fa = dict(attrs_of(f))
                     if fattr['NL80211_FREQUENCY_ATTR_FREQ'] in fa:
-                        freqs.setdefault(band, []).append(
-                            (struct.unpack('=I', fa[fattr['NL80211_FREQUENCY_ATTR_FREQ']][:4])[0],
-                             fattr['NL80211_FREQUENCY_ATTR_DISABLED'] in fa))
+                        mhz = struct.unpack('=I', fa[fattr['NL80211_FREQUENCY_ATTR_FREQ']][:4])[0]
+                        freqs.setdefault(band, []).append((mhz, fattr['NL80211_FREQUENCY_ATTR_DISABLED'] in fa))
+                        if fattr['NL80211_FREQUENCY_ATTR_MAX_TX_POWER'] in fa:
+                            top[mhz] = struct.unpack('=I', fa[fattr['NL80211_FREQUENCY_ATTR_MAX_TX_POWER']][:4])[0]
                 capa = inner.get(battr['NL80211_BAND_ATTR_VHT_CAPA'])
                 if capa is not None:
                     vht[band] = (struct.unpack('=I', capa[:4])[0], inner.get(battr['NL80211_BAND_ATTR_VHT_MCS_SET']))
-    return {'freqs': freqs, 'vht': vht}
+    return {'freqs': freqs, 'vht': vht, 'max': top}
 
 
 def wide_160(ch, m):
@@ -535,6 +559,133 @@ class Recorder(object):
         fixtures.append(self.fixture('get_reg_restore', 'NL80211_CMD_GET_REG'))
         return fixtures
 
+    def _up(self, ifname):
+        """Whether IFNAME is up (IFF_UP in its sysfs flags); also True when the flags cannot be read (an interface
+        that went away), so that nothing more is sent."""
+        v = self.ctx.read('sys/class/net/%s/flags' % ifname)
+        try:
+            return v is None or bool(int(v, 16) & IFF_UP)
+        except ValueError:
+            return True
+
+    def _txp_level(self, fx):
+        """The power in force (mBm) a GET_INTERFACE fixture carries, or None (the driver's get_tx_power failed)."""
+        want = self.attr_num['NL80211_ATTR_WIPHY_TX_POWER_LEVEL']
+        for r in fx['replies']:
+            for t, v in attrs_of(bytes.fromhex(r['attrs'])):
+                if t & 0x3fff == want:
+                    return struct.unpack('=i', v[:4])[0]
+        return None
+
+    def txpower(self, ifname, iw):
+        """The TX power exchanges of iface.set_txpower on IFNAME, which stays down throughout (the sixth form):
+        GET_INTERFACE before; SET_WIPHY automatic, limited and fixed at the lowest maximum of the wiphy's enabled
+        channels less TXP_BELOW_MAX_MBM (GET_WIPHY, read live), then the levels TXP_OUT_OF_RANGE, each followed by
+        GET_INTERFACE and IW's txpower line; then automatic again and GET_INTERFACE. Refuses with nothing sent: not
+        root, a module without rtw_api (its request has no automatic to go back to), IFNAME up or not this driver's,
+        or no enabled channel with a maximum. A driver that refuses the first automatic gets nothing else. An
+        interface found up before a request stops the run; automatic is put back on every path. self.txp: the
+        report; self.restored: automatic taken, IFNAME still down, and the power in force as before when both
+        reads carry one."""
+        if self.euid != 0:
+            raise SystemExit('--txpower sends SET_WIPHY and runs as root; nothing sent')
+        if self.ctx.read(SYS_MOD + '/parameters/rtw_api') is None:
+            raise SystemExit('module %s has no rtw_api: its TX power request has no automatic to go back to; nothing '
+                             'sent' % MODULE)
+        ours = self._ours()
+        wiphy = self.ctx.read('sys/class/net/%s/phy80211/index' % ifname)
+        if wiphy is None or int(wiphy) not in ours:
+            raise SystemExit('%s is not an interface of a wiphy bound to %s; nothing sent' % (ifname, MODULE))
+        wiphy = int(wiphy)
+        ifindex = self._ifindex(ifname)
+        if self._up(ifname):
+            raise SystemExit('%s is up (or its flags cannot be read): --txpower runs on a down interface, so that '
+                             'nothing is sent while a power is set; bring it down first; nothing sent' % ifname)
+        split = self._attr('NL80211_ATTR_SPLIT_WIPHY_DUMP', b'')
+        replies, error = self.genl.request(self.cmd_num['NL80211_CMD_GET_WIPHY'], split, True)
+        if error is not None:
+            raise SystemExit('GET_WIPHY dump: %s; nothing sent' % error)
+        ch = wiphy_channels([a for _, _, a in replies if self._wiphy_of(a) == wiphy], self.manifest)
+        tops = [ch['max'][f] for fs in ch['freqs'].values() for f, off in fs if not off and f in ch['max']]
+        if not tops:
+            raise SystemExit('wiphy %d reports no maximum TX power for an enabled channel; nothing sent' % wiphy)
+        level = min(tops) - TXP_BELOW_MAX_MBM
+        self._seed(ours)
+        ix = _u32(self, 'NL80211_ATTR_IFINDEX', ifindex)
+        self.iw_lines = {}
+
+        def read(tag):
+            fx = self.fixture('get_interface_txpower_' + tag, 'NL80211_CMD_GET_INTERFACE', ix)
+            if self.iw_lines is not None:
+                got = iw(ifname)
+                if got is None:
+                    self.iw_lines = None  # no iw on this machine
+                else:
+                    m = IW_TXPOWER.search(got[1] or '') if got[0] == 0 else None
+                    self.iw_lines[tag] = {'rc': got[0], 'txpower': m.group(1) if m else None}
+            return fx
+
+        def send(tag, kind, mbm):
+            # what iface.set_txpower sends: the interface's index, the setting and, unless automatic, the level
+            attrs = ix + _u32(self, 'NL80211_ATTR_WIPHY_TX_POWER_SETTING',
+                              self.manifest.value('nl80211_tx_power_setting', 'NL80211_TX_POWER_' + kind))
+            if mbm is not None:
+                attrs += self._attr('NL80211_ATTR_WIPHY_TX_POWER_LEVEL', struct.pack('=i', mbm))
+            return self.fixture('set_wiphy_txpower_' + tag, 'NL80211_CMD_SET_WIPHY', attrs)
+
+        before = read('before')
+        if before['error'] is not None or len(before['replies']) != 1:
+            raise SystemExit('get_interface_txpower_before: %s; nothing sent' % (
+                before['error'] or '%d replies' % len(before['replies'])))
+        fixtures = [before]
+        fx = send('automatic', 'AUTOMATIC', None)
+        fixtures.append(fx)
+        if fx['error'] is not None:
+            raise SystemExit('the driver refuses automatic (%s), so a power it took could not be put back; nothing '
+                             'else sent' % fx['error']['errno_name'])
+        fixtures.append(read('automatic'))
+        stayed_down = True
+        self.restored = None
+        try:
+            for tag, kind, mbm in [('limited', 'LIMITED', level), ('fixed', 'FIXED', level)] + \
+                    [(t, 'FIXED', v) for t, v in TXP_OUT_OF_RANGE]:
+                if self._up(ifname):
+                    stayed_down = False
+                    break
+                fixtures.append(send(tag, kind, mbm))
+                fixtures.append(read(tag))
+        except BaseException as e:
+            # a run that stops in the middle (a read that fails, an interrupt) still puts automatic back
+            try:
+                self.restored = send('restore', 'AUTOMATIC', None)['error'] is None and not self._up(ifname)
+            except BaseException:
+                self.restored = False
+            raise SystemExit('%s; automatic put back: %s' % (str(e) or type(e).__name__,
+                                                           'yes' if self.restored else 'NO'))
+        restore = send('restore', 'AUTOMATIC', None)
+        after = read('restore')
+        fixtures += [restore, after]
+        stayed_down = stayed_down and not self._up(ifname)
+        p0, p1 = self._txp_level(before), self._txp_level(after)
+        if p0 is not None and p1 is not None:
+            compared = 'before %d mBm, after the restore %d mBm: compared, %s' % (
+                p0, p1, 'the same' if p0 == p1 else 'DIFFERENT')
+        else:
+            compared = 'not compared: the driver reports no level %s' % (
+                'before and after the restore' if p0 is None and p1 is None else
+                'before the run' if p0 is None else 'after the restore')
+        self.txp = {'sets': [(f['fixture'][len('set_wiphy_txpower_'):], f['error']) for f in fixtures
+                             if f['fixture'].startswith('set_wiphy_txpower_') and f is not restore],
+                    'restore': restore['error'], 'compared': compared, 'stayed_down': stayed_down}
+        self.restored = restore['error'] is None and stayed_down and (p0 is None or p1 is None or p0 == p1)
+        return fixtures
+
+    def provenance(self):
+        """Which module build a recording came from: the module's srcversion and rtw_api, and the kernel."""
+        return {'fixture': 'provenance', 'source': 'recorded', 'kernel': self.kernel,
+                'srcversion': self.ctx.read(SYS_MOD + '/srcversion'),
+                'rtw_api': self.ctx.read(SYS_MOD + '/parameters/rtw_api')}
+
     def _param(self, name):
         """A module parameter's value for the snapshot: None when it cannot be read (a write-only parameter); an
         address becomes its scrubber pseudonym (rtw_initmac is the adapter's: the netlink fixtures' 02:..:01); a
@@ -595,8 +746,21 @@ def write_json(path, obj):
     os.replace(tmp, path)
 
 
+def iw_info(ifname):
+    """(rc, stdout) of `iw dev IFNAME info`, or None when iw is not installed: a second reader of the interface's
+    GET_INTERFACE, of which --txpower keeps only the txpower line."""
+    path = shutil.which('iw')
+    if path is None:
+        return None
+    try:
+        p = subprocess.run([path, 'dev', ifname, 'info'], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10)
+    except subprocess.TimeoutExpired:
+        return 124, ''
+    return p.returncode, p.stdout.decode('ascii', 'replace')
+
+
 def main(argv=None, genl=None, fs=None, ethtool=None, stdout=None, euid=None, rtnl=None, capture=None, sleep=None,
-         clock=None):
+         clock=None, iw=None):
     ap = argparse.ArgumentParser(prog='python -m rtl8814au.conformance.record', description=__doc__.split('\n')[0])
     ap.add_argument('--out', required=True, help='directory for the fixtures (created)')
     ap.add_argument('--golden', help='file for the golden (e.g. default-armhf-6.1.json)')
@@ -616,10 +780,15 @@ def main(argv=None, genl=None, fs=None, ethtool=None, stdout=None, euid=None, rt
                       help='instead of the reads: CHANGE THE MACHINE\'S REGULATORY DOMAIN to COUNTRY, repeat it, to 00, '
                            'and put the domain found back, recording GET_REG, the wiphy, the plan rows around each '
                            '(as regulatory/*.json); only on a box whose own network does not depend on the domain')
+    mode.add_argument('--txpower', action='store_true',
+                      help='instead of the reads: SET THE ADAPTER\'S TX POWER on IFNAME, which must be and stay down: '
+                           'automatic, limited and fixed below every channel\'s maximum, two levels the driver must '
+                           'refuse, and automatic again, with GET_INTERFACE after each (as txpower/*.json); exits 4 '
+                           'unless automatic is back, IFNAME stayed down and the power in force is as before')
     ap.add_argument('--wait-ms', type=int, default=5000, help='how long --frames listens at most (default 5000)')
     a = ap.parse_args(argv)
-    if (a.refusals or a.snapshot or a.frames or a.regulatory) and (not a.ifname or a.golden):
-        ap.error('--refusals, --snapshot, --frames and --regulatory need --ifname and take no --golden')
+    if (a.refusals or a.snapshot or a.frames or a.regulatory or a.txpower) and (not a.ifname or a.golden):
+        ap.error('--refusals, --snapshot, --frames, --regulatory and --txpower need --ifname and take no --golden')
     if a.frames is not None and not 1 <= a.frames <= 1000:
         ap.error('--frames takes 1 to 1000')
     out = stdout or sys.stdout
@@ -643,6 +812,14 @@ def main(argv=None, genl=None, fs=None, ethtool=None, stdout=None, euid=None, rt
                 raise
             out.write('%s\nTHE DOMAIN FOUND WAS NOT PUT BACK: set it by hand\n' % e.code)
             return 4
+    elif a.txpower:
+        try:
+            fixtures = r.txpower(a.ifname, iw or iw_info)
+        except SystemExit as e:
+            if getattr(r, 'restored', None) is not False:
+                raise
+            out.write('%s\nTX POWER NOT RESTORED: set automatic by hand before %s goes up\n' % (e.code, a.ifname))
+            return 4
     elif a.frames:
         fixtures = r.frames(a.ifname, a.frames, a.wait_ms, capture=capture)
         out.write('frames: %d kept; dropped at capture: %s\n' % (len(fixtures[0]['frames']), ', '.join(
@@ -653,10 +830,23 @@ def main(argv=None, genl=None, fs=None, ethtool=None, stdout=None, euid=None, rt
         # an rtnetlink fixture (its request has a message type, not a command) goes to rtnetlink/ under OUT, the
         # frames to frames/
         d = os.path.join(a.out, 'regulatory') if a.regulatory else \
+            os.path.join(a.out, 'txpower') if a.txpower else \
             a.out if 'request' in fx and 'cmd' in fx['request'] else \
             os.path.join(a.out, 'frames' if 'frames' in fx else 'rtnetlink')
         os.makedirs(d, exist_ok=True)
         write_json(os.path.join(d, fx['fixture'] + '.json'), fx)
+    if a.txpower:
+        d = os.path.join(a.out, 'txpower')
+        write_json(os.path.join(d, 'provenance.json'), r.provenance())
+        # iw's txpower line after each read, or null when iw is not installed
+        write_json(os.path.join(d, 'iw_txpower.json'), {'fixture': 'iw_txpower', 'source': 'recorded',
+                                                         'kernel': r.kernel, 'lines': r.iw_lines})
+        t = r.txp
+        out.write('set: %s; restore (automatic): %s\n' % (
+            ', '.join('%s %s' % (tag, err['errno_name'] if err else 'ok') for tag, err in t['sets']),
+            t['restore']['errno_name'] if t['restore'] else 'ok'))
+        out.write('power in force: %s\n' % t['compared'])
+        out.write('%s stayed down: %s\n' % (a.ifname, 'yes' if t['stayed_down'] else 'NO'))
     if a.golden:
         ifname = a.ifname or adapter_ifname(r.ctx)
         if not ifname:
@@ -673,6 +863,9 @@ def main(argv=None, genl=None, fs=None, ethtool=None, stdout=None, euid=None, rt
         ', '.join('%s x%d' % kv for kv in sorted(r.scrubber.dropped.items())) or 'nothing'))
     if a.regulatory and not r.restored:
         out.write('THE DOMAIN FOUND WAS NOT PUT BACK: set it by hand\n')
+        return 4
+    if a.txpower and not r.restored:
+        out.write('TX POWER NOT RESTORED: set automatic by hand before %s goes up\n' % a.ifname)
         return 4
     return 0
 
