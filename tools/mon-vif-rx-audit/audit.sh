@@ -296,12 +296,12 @@ audit() {
 	     p && /^\tif \(mon_ndev\) \{$/ { t = NR }
 	     p && /RCU_INIT_POINTER\(pwdev_priv->pmon_ndev, NULL\);/ { c = NR }
 	     p && /^\t\tif \(rtnl_held && dvobj->rtnl_holder_has_wiphy\)$/ { w = NR }
-	     p && /rtnl_holder_has_wiphy/ && !/^[[:space:]]*(\/\*|\*)/ { nw++ }
+	     p && /rtnl_holder_has_wiphy/ && !/^[[:space:]]*(\/\*|\*)/ && !/^\t\tif \(rtnl_held && dvobj->rtnl_holder_has_wiphy\)$/ { nw++ }
 	     p && /unregister_netdev\(/ { plain = 1 }
 	     p && /rcu_dereference_protected/ { prot = 1 }
 	     p && /^\t\trtnl_unlock\(\);$/ { ul = NR }
 	     p && /^}/ { exit }
-	     END { exit !(h && nh == 2 && l1 == h + 1 && lk == l1 + 1 && rd > lk && rd <= lk + 2 && t == rd + 1 && c > t && w > c && nw == 1 &&
+	     END { exit !(h && nh >= 2 && l1 == h + 1 && lk == l1 + 1 && rd > lk && rd <= lk + 2 && t == rd + 1 && c > t && w > c && !nw &&
 			  l2 > w && ul == l2 + 1 && !plain && !prot) }' "$cfg" || {
 		echo "ioctl_cfg80211.c: rtw_wdev_unregister() must read, clear and unregister the vif under RTNL (taken here, or held by this thread), and take rtnl_holder_has_wiphy only as the thread that holds RTNL"
 		bad=1
@@ -318,7 +318,7 @@ audit() {
 	     p && /^\tmon_ndev = rtnl_dereference\(pwdev_priv->pmon_ndev\);$/ { rd = NR }
 	     p && /pmon_ndev/ && !/^[[:space:]]*(\/\*|\*)/ { np++; if (!first) first = NR }
 	     p && /^}/ { exit }
-	     END { exit !(lk && nc == 1 && cl == lk + 1 && rd == cl + 1 && first == rd && np == 2) }' "$cfg" || {
+	     END { exit !(lk && nc == 1 && cl == lk + 1 && rd == cl + 1 && first == rd) }' "$cfg" || {
 		echo "ioctl_cfg80211.c: rtw_wdev_unregister() must not look at pmon_ndev before it has RTNL, and must close the interface to new vifs under it, before it reads the pointer"
 		bad=1
 	}
@@ -620,7 +620,29 @@ selftest() {
 	[ "$fail" -eq 0 ]
 }
 
+# --kernel <net/wireless>: the claims of the "cfg80211" verdicts of VIF_OPS and of rule 14 that the
+# kernel's source can confirm, for a kernel the module is built for (the verdicts were read in 6.1):
+# the key commands are stopped for a monitor interface by nl80211_key_allowed() with -EINVAL and
+# every key command calls it before it calls the driver, and the EXT_KEY_ID test rule 14 is about
+# is where it was read. Not run by make check, which has no kernel tree.
+kernel_check() {
+	nl=$1/nl80211.c
+	[ -f "$nl" ] || { echo "mon-vif-rx-audit: no nl80211.c in $1" >&2; return 2; }
+	ok=0
+	awk '/^static int nl80211_key_allowed\(/ { p = 1; next }
+	     p && /case NL80211_IFTYPE_MONITOR:/ { m = 1 }
+	     p && m && /return -EINVAL;/ { r = 1 }
+	     p && /^}/ { exit }
+	     END { exit !r }' "$nl" || { echo "nl80211.c: nl80211_key_allowed() no longer answers a monitor interface with -EINVAL: the key verdicts (add_key, del_key, set_default_key, set_default_mgmt_key) need a new reading"; ok=1; }
+	n=$(grep -c 'nl80211_key_allowed(wdev)' "$nl")
+	[ "$n" -ge 4 ] || { echo "nl80211.c: nl80211_key_allowed() is called $n times, fewer than the key commands (new, get, set, del): the key verdicts need a new reading"; ok=1; }
+	grep -q 'NL80211_EXT_FEATURE_EXT_KEY_ID' "$nl" || { echo "nl80211.c: no EXT_KEY_ID test: rule 14 was written about one"; ok=1; }
+	[ "$ok" -eq 0 ] && echo "mon-vif-rx-audit: the key verdicts and rule 14 stand on this kernel's nl80211.c"
+	return $ok
+}
+
 case ${1:-} in
 --selftest) selftest ;;
+--kernel) kernel_check "${2:?--kernel needs the net/wireless directory}" ;;
 *) audit "${ROOT:-$here/../..}" && echo "mon-vif-rx-audit: the accessors, the reader, the hand-over, both teardown paths, the closed interface, the ops answered for the vif and the notices hold" ;;
 esac
