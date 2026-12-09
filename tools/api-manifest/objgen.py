@@ -39,11 +39,12 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from closure import CALL_OPTIONS as OPTIONS  # noqa: E402  (rule C3 keeps param names off them)
+import schematext  # noqa: E402  (who decides a value: the same phrase as docs/API.md)
 
 OUT = os.path.join('python', 'src', 'rtl8814au', '_objects.py')
 CATALOG = os.path.join('api', 'openrpc.json')
 PENDING = os.path.join('api', 'pending.json')
-REF = '#/components/schemas/'
+REF = schematext.REF
 GUARDED = ('disruptive', 'transmit', 'persistent')
 # subject class -> (subject parameter, home group); checked in this order
 SUBJECTS = (('Monitor', 'ifname', 'monitor'), ('Interface', 'ifname', 'iface'), ('Adapter', 'adapter', 'adapter'))
@@ -77,16 +78,10 @@ def camel(word):
 
 
 def resolve(s, comp):
-    seen = 0
-    while isinstance(s, dict) and '$ref' in s:
-        ref = s['$ref']
-        if not ref.startswith(REF) or ref[len(REF):] not in comp:
-            raise ObjGenError('$ref %r does not resolve' % ref)
-        s = comp[ref[len(REF):]]
-        seen += 1
-        if seen > 32:
-            raise ObjGenError('$ref %r loops' % ref)
-    return s
+    try:
+        return schematext.resolve(s, comp)
+    except schematext.SchemaTextError as e:
+        raise ObjGenError(str(e))
 
 
 def admits_null(s, comp):
@@ -166,7 +161,12 @@ def schema_text(s, comp):
         words.append(name + (': ' + target['description'].rstrip('.') if target.get('description') else ''))
         s = target
     shape = []
-    if 'enum' in s:
+    values = '' if s.get('type') == 'array' else schematext.values_text(s, comp)
+    if values and 'x-live' not in s:  # an SDK bound or a uAPI enum: the phrase carries the values themselves
+        if s.get('type'):
+            shape.append('/'.join(s['type']) if isinstance(s['type'], list) else s['type'])
+        shape.append(values)
+    elif 'enum' in s:
         shape.append('one of ' + ', '.join(json.dumps(e) for e in s['enum']))
     else:
         t = s.get('type')
@@ -179,6 +179,8 @@ def schema_text(s, comp):
             shape[-1:] = [(shape[-1] + ' ' if shape else '') + rng]
         if 'items' in s:
             shape.append('of ' + schema_text(s['items'], comp).rstrip('.'))
+        if values:
+            shape.append(values)
     if 'default' in s:
         shape.append('default %s' % json.dumps(s['default']))
     text = ', '.join(words + ['; '.join(shape)] if shape else words)

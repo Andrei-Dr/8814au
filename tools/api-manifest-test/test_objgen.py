@@ -308,6 +308,14 @@ class Render(unittest.TestCase):
         self.assertEqual(objgen.schema_text({'type': 'integer', 'minimum': 1}, {}), 'integer >= 1.')
         self.assertEqual(objgen.schema_text({'type': 'integer', 'maximum': 9}, {}), 'integer <= 9.')
 
+    def test_schema_text_says_who_decides_the_values(self):
+        self.assertEqual(objgen.schema_text({'type': 'integer', 'x-live': 'from the adapter'}, {}),
+                         'integer; valid values: from the adapter.')
+        self.assertEqual(objgen.schema_text({'type': 'integer', 'minimum': 1, 'maximum': 9, 'x-policy': 'one call'}, {}),
+                         'integer; set by the SDK (one call): 1..9.')
+        self.assertEqual(objgen.schema_text({'enum': ['a', 'b'], 'x-uapi-enum': 'nl80211_x'}, {}),
+                         "one of nl80211_x's names: a, b.")
+
     def test_examples_in_docstrings(self):
         ex = copy.deepcopy(BASE)
         for x in ex:

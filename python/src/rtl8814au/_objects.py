@@ -178,7 +178,7 @@ class ClientOps(Namespace):
 
         Args:
             available_only: boolean; default false.
-            safety: Only ops of this safety class. Safety, one of \"read\", \"reversible\", \"disruptive\", \"transmit\", \"persistent\".
+            safety: Only ops of this safety class. Safety, set by the SDK (the SDK's safety classes): one of \"read\", \"reversible\", \"disruptive\", \"transmit\", \"persistent\".
             timeout_ms: stop the op once it has run this long (None: the client's timeout_ms).
 
         Returns:
@@ -207,7 +207,7 @@ class ClientManifest(Namespace):
         Op manifest.get. Safety: read. Privilege: none. Idempotent: yes.
 
         Args:
-            part: one of \"versions\", \"params\", \"counters\", \"nl80211\", \"radiotap\", \"catalog\"; default \"versions\".
+            part: set by the SDK (the manifest's own parts): one of \"versions\", \"params\", \"counters\", \"nl80211\", \"radiotap\", \"catalog\"; default \"versions\".
             timeout_ms: stop the op once it has run this long (None: the client's timeout_ms).
 
         Returns:
@@ -344,7 +344,7 @@ class ClientIface(Namespace):
 
         Args:
             ifname: Ifname, string.
-            iftype: Iftype: nl80211's interface types; which ones an adapter takes is its own to say (adapter.capabilities iftypes, checked at call time), one of \"unspecified\", \"adhoc\", \"station\", \"ap\", \"ap_vlan\", \"wds\", \"monitor\", \"mesh_point\", \"p2p_client\", \"p2p_go\", \"p2p_device\", \"ocb\", \"nan\".
+            iftype: Iftype: nl80211's interface types; which ones an adapter takes is its own to say (adapter.capabilities iftypes, checked at call time), one of nl80211_iftype's names: unspecified, adhoc, station, ap, ap_vlan, wds, monitor, mesh_point, p2p_client, p2p_go, p2p_device, ocb, nan.
             dry_run: return the requests it would send (Reply.would_send) and send none.
             allow: 'disruptive', or the op refuses with InvalidArgument and sends nothing (a dry run needs none).
             timeout_ms: stop the op once it has run this long (None: the client's timeout_ms).
@@ -377,7 +377,7 @@ class ClientIface(Namespace):
 
         Args:
             ifname: Ifname, string.
-            flags: array; of MonitorFlag: nl80211's monitor flags; which ones the loaded driver reads is its build's to say (monitor.profile flags, checked at call time), one of \"fcsfail\", \"plcpfail\", \"control\", \"other_bss\", \"cook_frames\", \"active\".
+            flags: array; of MonitorFlag: nl80211's monitor flags; which ones the loaded driver reads is its build's to say (monitor.profile flags, checked at call time), one of nl80211_mntr_flags's names: fcsfail, plcpfail, control, other_bss, cook_frames, active.
             dry_run: return the requests it would send (Reply.would_send) and send none.
             timeout_ms: stop the op once it has run this long (None: the client's timeout_ms).
 
@@ -411,9 +411,9 @@ class ClientIface(Namespace):
 
         Args:
             ifname: Ifname, string.
-            freq: Freq: MHz, integer.
-            width: default 20.
-            center_freq1: Needed for 40 MHz on 2.4 GHz; on 5 GHz the SDK takes the standard 40, 80 and 160 MHz blocks (IEEE 802.11 channelization). Freq: MHz, integer.
+            freq: Freq: MHz, integer; valid values: the frequencies this adapter lists now: adapter.capabilities bands.<band>.freqs (an op refuses any other before sending).
+            width: valid values: the widths this adapter offers on the band: adapter.capabilities bands.<band>.widths; default 20.
+            center_freq1: Needed for 40 MHz on 2.4 GHz; on 5 GHz the SDK takes the standard 40, 80 and 160 MHz blocks (IEEE 802.11 channelization). Freq: MHz, integer; valid values: the frequencies this adapter lists now: adapter.capabilities bands.<band>.freqs (an op refuses any other before sending).
             dry_run: return the requests it would send (Reply.would_send) and send none.
             timeout_ms: stop the op once it has run this long (None: the client's timeout_ms).
 
@@ -455,7 +455,7 @@ class ClientIface(Namespace):
         Args:
             adapter: AdapterRef: A wiphy name (phy0) or the name of any interface on the adapter, string.
             name: Ifname, string.
-            flags: array; of MonitorFlag: nl80211's monitor flags; which ones the loaded driver reads is its build's to say (monitor.profile flags, checked at call time), one of \"fcsfail\", \"plcpfail\", \"control\", \"other_bss\", \"cook_frames\", \"active\"; default [].
+            flags: array; of MonitorFlag: nl80211's monitor flags; which ones the loaded driver reads is its build's to say (monitor.profile flags, checked at call time), one of nl80211_mntr_flags's names: fcsfail, plcpfail, control, other_bss, cook_frames, active; default [].
             dry_run: return the requests it would send (Reply.would_send) and send none.
             timeout_ms: stop the op once it has run this long (None: the client's timeout_ms).
 
@@ -527,7 +527,7 @@ class ClientCounters(Namespace):
         Args:
             ifname: Ifname, string.
             names: Only these counters (default all). array; of string.
-            domain: Only counters of this domain (needs the stat table: kind columns). string.
+            domain: Only counters of this domain (needs the stat table: kind columns). string; valid values: a domain api/counters.json labels a counter with (the driver's stat table); counters.read refuses any other.
             timeout_ms: stop the op once it has run this long (None: the client's timeout_ms).
 
         Returns:
@@ -616,8 +616,8 @@ class ClientMonitor(Namespace):
 
         Args:
             ifname: Ifname, string.
-            max_frames: integer 1..1000; default 16.
-            wait_ms: How long to wait for max_frames frames; the sample ends with capture.ended timeout after it. integer 1..60000; default 2000.
+            max_frames: integer; set by the SDK (an SDK bound on one call's work): 1..1000; default 16.
+            wait_ms: How long to wait for max_frames frames; the sample ends with capture.ended timeout after it. integer; set by the SDK (an SDK bound on one call's wait): 1..60000; default 2000.
             payload: Also return rtap_raw, dot11 (hex) and fcs_len per frame. boolean; default false.
             timeout_ms: stop the op once it has run this long (None: the client's timeout_ms).
 
@@ -735,8 +735,8 @@ class Monitor(MonitorBase):
         Op monitor.sample. Safety: read. Privilege: CAP_NET_RAW. Idempotent: yes. Needs a monitor interface now, else WrongState with nothing sent (fix it with iface.set_type).
 
         Args:
-            max_frames: integer 1..1000; default 16.
-            wait_ms: How long to wait for max_frames frames; the sample ends with capture.ended timeout after it. integer 1..60000; default 2000.
+            max_frames: integer; set by the SDK (an SDK bound on one call's work): 1..1000; default 16.
+            wait_ms: How long to wait for max_frames frames; the sample ends with capture.ended timeout after it. integer; set by the SDK (an SDK bound on one call's wait): 1..60000; default 2000.
             payload: Also return rtap_raw, dot11 (hex) and fcs_len per frame. boolean; default false.
             timeout_ms: stop the op once it has run this long (None: the client's timeout_ms).
 
@@ -771,7 +771,7 @@ class InterfaceCounters(Namespace):
 
         Args:
             names: Only these counters (default all). array; of string.
-            domain: Only counters of this domain (needs the stat table: kind columns). string.
+            domain: Only counters of this domain (needs the stat table: kind columns). string; valid values: a domain api/counters.json labels a counter with (the driver's stat table); counters.read refuses any other.
             timeout_ms: stop the op once it has run this long (None: the client's timeout_ms).
 
         Returns:
@@ -870,7 +870,7 @@ class Interface(InterfaceBase):
         Op iface.set_type. Safety: disruptive. Privilege: CAP_NET_ADMIN. Idempotent: yes.
 
         Args:
-            iftype: Iftype: nl80211's interface types; which ones an adapter takes is its own to say (adapter.capabilities iftypes, checked at call time), one of \"unspecified\", \"adhoc\", \"station\", \"ap\", \"ap_vlan\", \"wds\", \"monitor\", \"mesh_point\", \"p2p_client\", \"p2p_go\", \"p2p_device\", \"ocb\", \"nan\".
+            iftype: Iftype: nl80211's interface types; which ones an adapter takes is its own to say (adapter.capabilities iftypes, checked at call time), one of nl80211_iftype's names: unspecified, adhoc, station, ap, ap_vlan, wds, monitor, mesh_point, p2p_client, p2p_go, p2p_device, ocb, nan.
             dry_run: return the requests it would send (Reply.would_send) and send none.
             allow: 'disruptive', or the op refuses with InvalidArgument and sends nothing (a dry run needs none).
             timeout_ms: stop the op once it has run this long (None: the client's timeout_ms).
@@ -902,7 +902,7 @@ class Interface(InterfaceBase):
         Op iface.set_monitor_flags. Safety: reversible. Privilege: CAP_NET_ADMIN. Idempotent: yes. Needs a monitor interface now, else WrongState with nothing sent (fix it with iface.set_type).
 
         Args:
-            flags: array; of MonitorFlag: nl80211's monitor flags; which ones the loaded driver reads is its build's to say (monitor.profile flags, checked at call time), one of \"fcsfail\", \"plcpfail\", \"control\", \"other_bss\", \"cook_frames\", \"active\".
+            flags: array; of MonitorFlag: nl80211's monitor flags; which ones the loaded driver reads is its build's to say (monitor.profile flags, checked at call time), one of nl80211_mntr_flags's names: fcsfail, plcpfail, control, other_bss, cook_frames, active.
             dry_run: return the requests it would send (Reply.would_send) and send none.
             timeout_ms: stop the op once it has run this long (None: the client's timeout_ms).
 
@@ -935,9 +935,9 @@ class Interface(InterfaceBase):
         Op iface.set_channel. Safety: reversible. Privilege: CAP_NET_ADMIN. Idempotent: yes. Needs a monitor interface now, else WrongState with nothing sent (fix it with iface.set_type). Needs at least one interface of the adapter up and every up one a monitor, else WrongState with nothing sent (fix it with link.set_state).
 
         Args:
-            freq: Freq: MHz, integer.
-            width: default 20.
-            center_freq1: Needed for 40 MHz on 2.4 GHz; on 5 GHz the SDK takes the standard 40, 80 and 160 MHz blocks (IEEE 802.11 channelization). Freq: MHz, integer.
+            freq: Freq: MHz, integer; valid values: the frequencies this adapter lists now: adapter.capabilities bands.<band>.freqs (an op refuses any other before sending).
+            width: valid values: the widths this adapter offers on the band: adapter.capabilities bands.<band>.widths; default 20.
+            center_freq1: Needed for 40 MHz on 2.4 GHz; on 5 GHz the SDK takes the standard 40, 80 and 160 MHz blocks (IEEE 802.11 channelization). Freq: MHz, integer; valid values: the frequencies this adapter lists now: adapter.capabilities bands.<band>.freqs (an op refuses any other before sending).
             dry_run: return the requests it would send (Reply.would_send) and send none.
             timeout_ms: stop the op once it has run this long (None: the client's timeout_ms).
 
@@ -1040,7 +1040,7 @@ class AdapterIface(Namespace):
 
         Args:
             name: Ifname, string.
-            flags: array; of MonitorFlag: nl80211's monitor flags; which ones the loaded driver reads is its build's to say (monitor.profile flags, checked at call time), one of \"fcsfail\", \"plcpfail\", \"control\", \"other_bss\", \"cook_frames\", \"active\"; default [].
+            flags: array; of MonitorFlag: nl80211's monitor flags; which ones the loaded driver reads is its build's to say (monitor.profile flags, checked at call time), one of nl80211_mntr_flags's names: fcsfail, plcpfail, control, other_bss, cook_frames, active; default [].
             dry_run: return the requests it would send (Reply.would_send) and send none.
             timeout_ms: stop the op once it has run this long (None: the client's timeout_ms).
 
