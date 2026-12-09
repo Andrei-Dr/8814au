@@ -17,6 +17,8 @@
 - x-preconditions (live per-interface state, checked at call time): the
   method takes an ifname, the iface_type is one the driver sets, and fixed_by
   is a method of the catalog whose iftype parameter can set it.
+- no param takes the name of a call option (allow, dry_run, timeout_ms,
+  strict): an exported tool carries both in one input object.
 - x-params-any-of (a call gives at least one param of each group): every group
   has two or more params, each one an optional param of the method with no
   default.
@@ -35,6 +37,8 @@ import sys
 X_FIELDS = ('x-transport', 'x-privilege', 'x-safety', 'x-idempotent', 'x-requires', 'x-since', 'x-conformance')
 SCALARS = ('u8', 'u16', 'u32', 'u64', 's32', 'flag', 'string', 'binary', 'mac', 'u32-list', 'u32-items')
 REQ_KEYS = ('cmd', 'iftype', 'monitor_flag', 'counter', 'param', 'api')
+# the options of call(), the CLI and an exported tool's input, beside an op's own params
+CALL_OPTIONS = ('allow', 'dry_run', 'timeout_ms', 'strict')
 
 
 def _names(names, enum):
@@ -144,6 +148,9 @@ def check(cat, mp, facts, names, pending, lock):
         if 'x-since' in m and _ver(m['x-since']) > _ver(lock):
             errs.append('%s: x-since %s is past api.lock %s' % (where, m['x-since'], lock))
         params = {p['name']: p for p in m.get('params', [])}
+        for n in sorted(set(params) & set(CALL_OPTIONS)):
+            errs.append('%s: param %s is a call option of call(), the CLI and the tool export; name it otherwise'
+                        % (where, n))
         if m.get('x-preconditions') and 'ifname' not in params:
             errs.append('%s: x-preconditions need an ifname parameter (the interface whose state is checked)' % where)
         for pre in m.get('x-preconditions', []):

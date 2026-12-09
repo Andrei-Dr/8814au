@@ -125,6 +125,13 @@ class Closure(unittest.TestCase):
         for want in ('x-safety', 'NL80211_ATTR_WIPHY', 'x-since 1.1'):
             self.assertTrue(any(want in x for x in e), (want, e))
 
+    def test_a_param_named_like_a_call_option(self):
+        for name in ('allow', 'dry_run', 'timeout_ms', 'strict'):
+            m = method('a.b')
+            m['params'].append({'name': name, 'required': False, 'schema': {'type': 'integer'}})
+            e = self.errs(cat={'openrpc': '1.3.2', 'methods': [m]})
+            self.assertTrue(any('param %s is a call option' % name in x for x in e), (name, e))
+
     def test_duplicate_method(self):
         e = self.errs(cat={'openrpc': '1.3.2', 'methods': [method('a.b'), method('a.b')]})
         self.assertTrue(any('twice' in x for x in e), e)

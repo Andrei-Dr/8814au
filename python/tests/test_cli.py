@@ -95,3 +95,37 @@ def test_tools_export_by_safety_and_its_text():
     assert t['input_schema']['properties']['iftype'] == {'enum': ['station', 'monitor', 'ap', 'adhoc']}
     c = [x for x in export.tools(M, 'anthropic') if x['name'] == 'rtl8814au_iface_set_channel'][0]
     assert 'wrong_state' in c['description'] and 'iface.set_type' in c['description']
+
+
+def caller_over(w=None):
+    return ops.Caller(M, ops.REGISTRY, fake.FakeTransport(w))
+
+
+def test_tool_schemas_carry_the_call_options():
+    by = dict((t['name'], t['input_schema']) for t in export.tools(M, 'anthropic'))
+    s = by['rtl8814au_iface_set_type']
+    assert s['properties']['allow'] == {'type': 'array', 'items': {'enum': ['disruptive']},
+                                        'description': export.OPTION_TEXT['allow']}
+    assert s['properties']['dry_run']['type'] == 'boolean'
+    assert s['properties']['timeout_ms']['minimum'] == 1
+    assert 'allow' not in s['required'] and 'dry_run' not in s['required']
+    r = by['rtl8814au_iface_info']
+    assert 'allow' not in r['properties'] and 'dry_run' not in r['properties'] and 'timeout_ms' in r['properties']
+
+
+def test_dispatch_runs_a_tool_call_through_call():
+    c = caller_over(fake.world(iftype='station'))
+    env = export.dispatch('rtl8814au_iface_set_type', {'ifname': 'wlan0', 'iftype': 'monitor', 'dry_run': True}, c)
+    assert env['ok'] is True and env['dry_run'] is True and env['op'] == 'iface.set_type'
+    env = export.dispatch('rtl8814au_iface_set_type', {'ifname': 'wlan0', 'iftype': 'monitor'}, c)
+    assert env['error']['code'] == 'invalid_argument' and 'allow' in env['error']['message']
+    env = export.dispatch('rtl8814au_iface_set_type',
+                          {'ifname': 'wlan0', 'iftype': 'monitor', 'allow': ['disruptive'], 'timeout_ms': 2000}, c)
+    assert env['ok'] is True and env['changed'] is True
+    env = export.dispatch('rtl8814au_no_such_tool', {}, c)
+    assert env['ok'] is False and env['error']['code'] == 'invalid_argument' and 'tools' in env['error']['hint']
+
+
+def test_a_timeout_below_1_ms_is_refused():
+    env = caller_over().call('iface.info', {'ifname': 'wlan0'}, timeout_ms=0)
+    assert env['error']['code'] == 'invalid_argument' and 'timeout_ms' in env['error']['message']

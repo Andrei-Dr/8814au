@@ -43,7 +43,7 @@ def registry():
         return ops.Result({'ifname': ifname}, changed=True, previous={})
 
     @reg.op('monitor.sample')
-    def sample(ctx, ifname, max_frames=16, timeout_ms=2000, payload=False):
+    def sample(ctx, ifname, max_frames=16, wait_ms=2000, payload=False):
         return {'sampled': ifname}
 
     @reg.op('iface.del')

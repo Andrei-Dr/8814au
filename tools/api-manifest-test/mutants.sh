@@ -162,6 +162,10 @@ mutant "an up_ifaces precondition fixed by an op that cannot change it" api/open
 	's/"up_ifaces": "monitors_only", "fixed_by": "link.set_state"/"up_ifaces": "monitors_only", "fixed_by": "iface.set_type"/' \
 	'x-preconditions up_ifaces is fixed_by link.set_state'
 
+mutant "a param named like a call option" api/openrpc.json \
+	's/\{"name": "wait_ms"/{"name": "timeout_ms"/' \
+	'param timeout_ms is a call option'
+
 echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"
 [ "$fail" -eq 0 ]

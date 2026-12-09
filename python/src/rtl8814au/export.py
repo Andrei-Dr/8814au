@@ -43,15 +43,46 @@ def description(m):
     return text
 
 
+OPTION_TEXT = {
+    'allow': 'The safety class this call may run in; without it the op is refused and nothing is sent.',
+    'dry_run': 'Return the requests the op would send (would_send) and send none.',
+    'timeout_ms': 'Stop the op (answer timeout, send nothing more) once it has run this long. Default 5000.',
+}
+
+
 def input_schema(m, components):
+    """The op's params, plus the call options that apply to it: timeout_ms always, dry_run for a write, allow
+    (its one safety class) for an op that needs it. Rule C3 keeps param names off those three."""
     props = {}
     for p in m['params']:
         s = inline(p['schema'], components)
         if p.get('description'):
             s = dict(s, description=p['description'])
         props[p['name']] = s
+    if m['x-safety'] in GUARDED:
+        props['allow'] = {'type': 'array', 'items': {'enum': [m['x-safety']]}, 'description': OPTION_TEXT['allow']}
+    if m['x-safety'] != 'read':
+        props['dry_run'] = {'type': 'boolean', 'description': OPTION_TEXT['dry_run']}
+    props['timeout_ms'] = {'type': 'integer', 'minimum': 1, 'description': OPTION_TEXT['timeout_ms']}
     return {'type': 'object', 'properties': props, 'required': [p['name'] for p in m['params'] if p['required']],
             'additionalProperties': False}
+
+
+def dispatch(tool, args, caller):
+    """Run one tool call of an exported tool through CALLER (an ops.Caller): the envelope call() returns. The tool
+    name is looked up in the catalog (never reversed from its text); the call options leave the input before the
+    rest goes to the op as its arguments."""
+    m = caller.m
+    by = dict((tool_name(n), n) for n in m.methods)
+    op = by.get(tool)
+    if op is None:
+        return {'ok': False, 'op': tool, 'api': {'sdk': m.rtw_api, 'driver': None, 'match': None},
+                'error': {'code': 'invalid_argument', 'errno': None, 'errno_name': None, 'extack': None,
+                          'message': 'no tool %r' % tool, 'hint': 'tools --format ... lists the tools',
+                          'retryable': False, 'transport': None}}
+    args = dict(args or {})
+    opts = dict((k, args.pop(k)) for k in ('allow', 'dry_run', 'timeout_ms') if k in args)
+    return caller.call(op, args, **opts)
 
 
 def tools(manifest, fmt, safety=None, registry=None):
