@@ -348,3 +348,8 @@ perl s/(\t+)(if \(rtw_mlme_set_ie\(pmlmepriv, RTW_MLME_IE_WPS_BEACON, wps_ie, wp
 mutant regression 83 (security-state.rules)
 file os_dep/linux/mlme_linux.c
 perl s/\tint live = check_fwstate\(&adapter->mlmepriv, _FW_LINKED\) == _TRUE;/\tint live = 0;/
+
+# a station's event checked against the link's network, which still names the old AP while the join runs
+mutant regression 84 (commands.rules)
+file core/rtw_mlme.c
+perl s/(\t    && !_rtw_memcmp\(pstadel->macaddr, )get_my_bssid\(&pmlmeinfo->network\)/$1tgt_network->network.MacAddress/

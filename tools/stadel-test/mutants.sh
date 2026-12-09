@@ -1,0 +1,82 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
+#
+# Proof that the checks can fail: take one rule at a time out of a scratch
+# copy of the driver's source, and require "make check" on that copy to fail.
+# A mutant that survives means the rule is not held by anything; a pattern
+# that no longer matches the source is an error too.
+#
+# Each entry: name | file | perl substitution applied to the whole file.
+set -u
+cd "$(dirname "$0")" || exit 2
+drv=${DRV:-../..}
+tmp=mutant.tmp
+fail=0 total=0
+only=${MUTANT_ONLY:-}
+
+scratch() {
+	case "$tmp" in mutant.tmp) ;; *) exit 2 ;; esac
+	rm -rf "$tmp" && mkdir -p "$tmp/t" "$tmp/src/core" "$tmp/src/include" || exit 2
+	cp Makefile main.c "$tmp/t/" || exit 2
+	cp "$drv"/core/rtw_mlme.c "$tmp/src/core/" || exit 2
+	cp "$drv"/include/rtw_event.h "$tmp/src/include/" || exit 2
+}
+passes() {
+	make -s -C "$tmp/t" INC=../src/include CORE=../src/core check >"$tmp/run.log" 2>&1
+}
+
+# The scratch copy must pass before anything is taken out of it.
+scratch
+if ! passes; then
+	echo "the scratch copy fails with nothing taken out (see $tmp/run.log)"
+	exit 2
+fi
+
+mutant() {
+	name=$1 file=$2 subst=$3
+	case $name in *"$only"*) ;; *) return ;; esac
+	total=$((total + 1))
+	scratch
+	perl -0pi -e "$subst" "$tmp/src/$file"
+	if cmp -s "$drv/$file" "$tmp/src/$file"; then
+		echo "STALE    $name: the pattern does not match $file"
+		fail=$((fail + 1))
+		return
+	fi
+	if passes; then
+		echo "SURVIVED $name"
+		fail=$((fail + 1))
+	else
+		echo "killed   $name"
+	fi
+}
+
+C=core/rtw_mlme.c
+STA='\tif \(check_fwstate\(pmlmepriv, WIFI_STATION_STATE\)\n\t    && !_rtw_memcmp\(pstadel->macaddr, get_my_bssid\(&pmlmeinfo->network\), ETH_ALEN\)\) \{\n'
+IBSS='\tif \(\(check_fwstate\(pmlmepriv, WIFI_ADHOC_MASTER_STATE\) \|\| check_fwstate\(pmlmepriv, WIFI_ADHOC_STATE\)\)\n\t    && psta == NULL\) \{\n'
+LINK='\tif \(check_fwstate\(pmlmepriv, WIFI_STATION_STATE\)\n\t    && check_fwstate\(pmlmepriv, _FW_LINKED\)\n\t    && _rtw_memcmp\(pstadel->macaddr, tgt_network->network\.MacAddress, ETH_ALEN\)\) \{\n'
+
+mutant "sta: an event for another AP than mlmeext's is run" $C \
+	"s/${STA}/\tif (0) {\n/"
+mutant "sta: the event's AP is taken from the link's network, not mlmeext's BSS" $C \
+	's/(\t    && !_rtw_memcmp\(pstadel->macaddr, )get_my_bssid\(&pmlmeinfo->network\)/$1tgt_network->network.MacAddress/'
+mutant "sta: a dropped event still goes on" $C \
+	's/(is not the AP of this BSS, dropped\\n"\n\t\t\t, FUNC_ADPT_ARG\(adapter\), MAC_ARG\(pstadel->macaddr\)\);\n)\t\tgoto exit;\n/$1/'
+mutant "sta: a dropped event reports its mac_id first" $C \
+	's/(\t\/\*\n\t \* The event runs when its turn in the command queue comes.*?\n)(\trtw_sta_mstatus_disc_rpt\(adapter, pstadel->mac_id\);\n)/$2$1/s'
+mutant "ibss: an event for a deleted peer is run" $C \
+	"s/${IBSS}/\tif (0) {\n/"
+mutant "ibss: an event for a deleted peer of the IBSS's master is run" $C \
+	's/\tif \(\(check_fwstate\(pmlmepriv, WIFI_ADHOC_MASTER_STATE\) \|\| (check_fwstate\(pmlmepriv, WIFI_ADHOC_STATE\))\)\n(\t    && psta == NULL\) \{)/\tif ($1\n$2/'
+mutant "ibss: an event for a deleted peer of a joined IBSS is run" $C \
+	's/\tif \(\((check_fwstate\(pmlmepriv, WIFI_ADHOC_MASTER_STATE\)) \|\| check_fwstate\(pmlmepriv, WIFI_ADHOC_STATE\)\)\n(\t    && psta == NULL\) \{)/\tif ($1\n$2/'
+mutant "sta: a link that is down is torn down again" $C \
+	's/\n\t    && check_fwstate\(pmlmepriv, _FW_LINKED\)(\n\t    && _rtw_memcmp\(pstadel->macaddr, tgt_network)/$1/'
+mutant "sta: the link is torn down for another AP than its network's" $C \
+	's/(\t    && check_fwstate\(pmlmepriv, _FW_LINKED\))\n\t    && _rtw_memcmp\(pstadel->macaddr, tgt_network->network\.MacAddress, ETH_ALEN\)\) \{/$1) {/'
+mutant "sta: the link's teardown is never run" $C \
+	"s/${LINK}/\tif (0) {\n/"
+
+echo "$((total - fail)) of $total mutants killed"
+rm -rf "$tmp"
+[ "$fail" -eq 0 ]
