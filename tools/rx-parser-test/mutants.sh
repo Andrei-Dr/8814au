@@ -272,6 +272,16 @@ mutant "action: action code of a one-byte body read" $H \
 	's/return body_len >= 2 && body_len >= rtw_rx_action_min_body/return body_len >= rtw_rx_action_min_body/'
 mutant "action: fixed part of the category not required" $H \
 	's/return body_len >= 2 && body_len >= rtw_rx_action_min_body\(body\[0\], body\[1\]\);/return body_len >= 2;/'
+mutant "action: radio measurement request one byte short" $H \
+	's/return 10;\t\/\* request: repetitions;/return 9;\t\/* request: repetitions;/'
+mutant "action: radio measurement report one byte short" $H \
+	's/return 8;\t\/\* report: a measurement report/return 7;\t\/* report: a measurement report/'
+mutant "action: link measurement request one byte short" $H \
+	's/return 5;\t\/\* link measurement request:/return 4;\t\/* link measurement request:/'
+mutant "action: link measurement report one byte short" $H \
+	's/return 11;\t\/\* link measurement report:/return 10;\t\/* link measurement report:/'
+mutant "action: radio measurement without its own case" $H \
+	's/\tcase 5:\t\t\/\* radio measurement: dialog token, then per action \*\/\n(?:[^\n]*\n){9}//'
 
 R=rtw_rx_radiotap.h
 mutant "radiotap: RX flags not aligned" $R \

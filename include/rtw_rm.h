@@ -58,6 +58,20 @@ struct rm_event {
  */
 #define RM_DBG_REPLY_SIZE	1024
 
+/*
+ * A field of a received element or subelement, len bytes at src as the frame
+ * gives them, into dst of size bytes: what fits, the rest of dst zero. A
+ * longer field's trailing octets are ignored (an element may grow); a shorter
+ * one leaves its missing bits 0. Callers pass sizeof(dst), never a literal.
+ */
+static inline void rtw_rm_copy_field(void *dst, u32 size, const u8 *src, u32 len)
+{
+	u32 n = len < size ? len : size;
+
+	memcpy(dst, src, n);
+	memset((u8 *)dst + n, 0, size - n);
+}
+
 struct rm_clock {
 	struct rm_obj *prm;
 	ATOMIC_T counter;

@@ -113,6 +113,16 @@ static inline u8 rtw_rx_action_min_body(u8 category, u8 action)
 		if (action == 9)
 			return 8;	/* vendor specific: OUI and type, subtype, dialog token */
 		return 3;		/* dialog token */
+	case 5:		/* radio measurement: dialog token, then per action */
+		if (action == 0)
+			return 10;	/* request: repetitions; a measurement request element's id, length, token, mode, type */
+		if (action == 1)
+			return 8;	/* report: a measurement report element's id, length, token, mode, type */
+		if (action == 2)
+			return 5;	/* link measurement request: transmit power used, max transmit power */
+		if (action == 3)
+			return 11;	/* link measurement report: TPC report element, antennas, RCPI, RSNI */
+		return 3;		/* neighbor report request and response */
 	case 7:		/* HT: one byte behind the action code */
 	case 21:	/* VHT: the same */
 		return 3;

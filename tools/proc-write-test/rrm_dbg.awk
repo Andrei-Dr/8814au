@@ -19,7 +19,7 @@ FILENAME ~ /rtw_rm\.h$/ && !check && e { print; if ($0 ~ /^};$/) { e = 0; print 
 FILENAME ~ /rtw_rm\.h$/ && !check && /^#define (RM_CAP_ARG|RM_CAP_FMT|RM_DBG_REPLY_SIZE)[ \t(]/ { print; next }
 FILENAME ~ /rtw_rm\.h$/ && /^#define RM_DBG_REPLY_SIZE\t1024$/ { size++ }
 
-FILENAME ~ /rtw_rm\.c$/ && !check && /^#define / { print; next }
+FILENAME ~ /rtw_rm\.c$/ && !check && (/^#define / || def) { print; def = /\\$/; next }
 FILENAME ~ /rtw_rm\.c$/ && !check && !p && !cmds && (/^static __printf\(2, 3\) void rm_dbg_print\(/ || /^#if \(RM_SUPPORT_IWPRIV_DBG\)$/) { p = 1 }
 FILENAME ~ /rtw_rm\.c$/ && !check && p {
 	print

@@ -162,6 +162,12 @@ static void test_action_min(void)
 	CHECK(rtw_rx_action_min_body(4, 0) == 5, "20/40 coexistence needs 5 bytes of body");
 	CHECK(rtw_rx_action_min_body(4, 9) == 8, "public vendor action needs 8 bytes of body");
 	CHECK(rtw_rx_action_min_body(4, 10) == 3 && rtw_rx_action_min_body(4, 4) == 3, "public action needs its dialog token");
+	CHECK(rtw_rx_action_min_body(5, 0) == 10, "radio measurement request needs its repetitions and a measurement request element's header");
+	CHECK(rtw_rx_action_min_body(5, 1) == 8, "radio measurement report needs a measurement report element's header");
+	CHECK(rtw_rx_action_min_body(5, 2) == 5, "link measurement request needs its two transmit powers");
+	CHECK(rtw_rx_action_min_body(5, 3) == 11, "link measurement report needs its TPC report, antennas, RCPI and RSNI");
+	CHECK(rtw_rx_action_min_body(5, 4) == 3 && rtw_rx_action_min_body(5, 5) == 3 && rtw_rx_action_min_body(5, 9) == 3,
+	      "every other radio measurement action needs its dialog token");
 	CHECK(rtw_rx_action_min_body(7, 1) == 3 && rtw_rx_action_min_body(21, 2) == 3, "HT and VHT actions need one byte behind the action code");
 	CHECK(rtw_rx_action_min_body(8, 0) == 4, "SA query needs its transaction ID");
 	CHECK(rtw_rx_action_min_body(0x7f, 0) == 7, "vendor action needs OUI, subtype and dialog token");
@@ -169,7 +175,7 @@ static void test_action_min(void)
 	/* no category gets by with the category byte alone, and none asks for more than a short frame can hold */
 	for (cat = 0; cat < 256; cat++)
 		for (act = 0; act < 256; act++)
-			CHECK(rtw_rx_action_min_body((u8)cat, (u8)act) >= 2 && rtw_rx_action_min_body((u8)cat, (u8)act) <= 9,
+			CHECK(rtw_rx_action_min_body((u8)cat, (u8)act) >= 2 && rtw_rx_action_min_body((u8)cat, (u8)act) <= 11,
 			      "category %u action %u: minimum body %u", cat, act, rtw_rx_action_min_body((u8)cat, (u8)act));
 }
 
@@ -189,7 +195,7 @@ static void test_action_body_ok(void)
 
 	for (cat = 0; cat < 256; cat++)
 		for (act = 0; act < 16; act++)
-			for (n = 0; n <= 10; n++) {
+			for (n = 0; n <= 12; n++) {
 				int want = n >= 2 && n >= rtw_rx_action_min_body((u8)cat, (u8)act);
 
 				memset(src, 0, sizeof(src));

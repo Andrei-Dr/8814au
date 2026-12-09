@@ -401,7 +401,8 @@ int rm_sitesurvey(struct rm_obj *prm)
 	_rtw_memcpy(parm.ch, pch_set,
 		sizeof(struct rtw_ieee80211_channel) * MAX_OP_CHANNEL_SET_NUM);
 
-	_rtw_memcpy(&parm.ssid[0], &prm->q.opt.bcn.ssid, IW_ESSID_MAX_SIZE);
+	/* the whole SSID: its length and its 32 bytes */
+	_rtw_memcpy(&parm.ssid[0], &prm->q.opt.bcn.ssid, sizeof(parm.ssid[0]));
 
 	parm.ssid_num = 1;
 	parm.scan_mode = prm->q.m_mode;
@@ -416,6 +417,24 @@ int rm_sitesurvey(struct rm_obj *prm)
 	return _SUCCESS;
 }
 
+/*
+ * The fields of a measurement request element before its subelements:
+ * token, mode, type, operating class, channel, randomization interval and
+ * duration; a beacon request then has its measurement mode and BSSID.
+ */
+#define RM_MEAS_REQ_FIXED_LEN	9
+#define RM_BCN_REQ_FIXED_LEN	16
+
+/*
+ * 1 when the subelement at p of the len bytes at pbody lies wholly inside
+ * them, its header and its body; 0 at their end, or when it is cut off there
+ * (then it and anything behind it are not read).
+ */
+static int rm_s_elem_ok(const u8 *pbody, int p, int len)
+{
+	return len - p >= 2 && len - p - 2 >= pbody[p + 1];
+}
+
 static int rm_parse_ch_load_s_elem(struct rm_obj *prm, u8 *pbody, int req_len)
 {
 	u8 *popt_id;
@@ -427,15 +446,15 @@ static int rm_parse_ch_load_s_elem(struct rm_obj *prm, u8 *pbody, int req_len)
 #if (RM_MORE_DBG_MSG)
 	RTW_INFO("RM: opt_s_elem_len=%d\n", len);
 #endif
-	while (len) {
+	while (rm_s_elem_ok(pbody, p, req_len)) {
 
 		switch (pbody[p]) {
 		case ch_load_rep_info:
 			/* check RM_EN */
 			rm_en_cap_chk_and_set(prm, RM_CH_LOAD_CAP_EN);
 
-			_rtw_memcpy(&(prm->q.opt.clm.rep_cond),
-				&pbody[p+2], sizeof(prm->q.opt.clm.rep_cond));
+			rtw_rm_copy_field(&(prm->q.opt.clm.rep_cond),
+				sizeof(prm->q.opt.clm.rep_cond), &pbody[p+2], pbody[p+1]);
 
 			RTW_INFO("RM: ch_load_rep_info=%u:%u\n",
 				prm->q.opt.clm.rep_cond.cond,
@@ -467,15 +486,15 @@ static int rm_parse_noise_histo_s_elem(struct rm_obj *prm,
 	RTW_INFO("RM: opt_s_elem_len=%d\n", len);
 #endif
 
-	while (len) {
+	while (rm_s_elem_ok(pbody, p, req_len)) {
 
 		switch (pbody[p]) {
 		case noise_histo_rep_info:
 			/* check RM_EN */
 			rm_en_cap_chk_and_set(prm, RM_NOISE_HISTO_CAP_EN);
 
-			_rtw_memcpy(&(prm->q.opt.nhm.rep_cond),
-				&pbody[p+2], sizeof(prm->q.opt.nhm.rep_cond));
+			rtw_rm_copy_field(&(prm->q.opt.nhm.rep_cond),
+				sizeof(prm->q.opt.nhm.rep_cond), &pbody[p+2], pbody[p+1]);
 
 			RTW_INFO("RM: noise_histo_rep_info=%u:%u\n",
 				prm->q.opt.nhm.rep_cond.cond,
@@ -510,7 +529,8 @@ static int rm_parse_bcn_req_s_elem(struct rm_obj *prm, u8 *pbody, int req_len)
 #endif
 
 	popt_id = prm->q.opt.bcn.opt_id;
-	while (len && prm->q.opt.bcn.opt_id_num < BCN_REQ_OPT_MAX_NUM) {
+	while (rm_s_elem_ok(pbody, p, req_len)
+		&& prm->q.opt.bcn.opt_id_num < BCN_REQ_OPT_MAX_NUM) {
 
 		switch (pbody[p]) {
 		case bcn_req_ssid:
@@ -527,14 +547,15 @@ static int rm_parse_bcn_req_s_elem(struct rm_obj *prm, u8 *pbody, int req_len)
 				DBG_BCN_REQ_SSID_NAME, i);
 
 #else /* original */
-			prm->q.opt.bcn.ssid.SsidLength = pbody[p+1];
-			_rtw_memcpy(&(prm->q.opt.bcn.ssid.Ssid),
-				&pbody[p+2], pbody[p+1]);
+			rtw_rm_copy_field(prm->q.opt.bcn.ssid.Ssid,
+				sizeof(prm->q.opt.bcn.ssid.Ssid), &pbody[p+2], pbody[p+1]);
+			prm->q.opt.bcn.ssid.SsidLength = pbody[p+1] < sizeof(prm->q.opt.bcn.ssid.Ssid) ?
+				pbody[p+1] : sizeof(prm->q.opt.bcn.ssid.Ssid);
 #endif
 #endif
 
-			RTW_INFO("RM: bcn_req_ssid=%s\n",
-				prm->q.opt.bcn.ssid.Ssid);
+			RTW_INFO("RM: bcn_req_ssid=%.*s\n",
+				(int)prm->q.opt.bcn.ssid.SsidLength, prm->q.opt.bcn.ssid.Ssid);
 
 			popt_id[prm->q.opt.bcn.opt_id_num++] = pbody[p];
 			break;
@@ -543,8 +564,8 @@ static int rm_parse_bcn_req_s_elem(struct rm_obj *prm, u8 *pbody, int req_len)
 			/* check RM_EN */
 			rm_en_cap_chk_and_set(prm, RM_BCN_MEAS_REP_COND_CAP_EN);
 
-			_rtw_memcpy(&(prm->q.opt.bcn.rep_cond),
-				&pbody[p+2], sizeof(prm->q.opt.bcn.rep_cond));
+			rtw_rm_copy_field(&(prm->q.opt.bcn.rep_cond),
+				sizeof(prm->q.opt.bcn.rep_cond), &pbody[p+2], pbody[p+1]);
 
 			RTW_INFO("bcn_req_rep_info=%u:%u\n",
 				prm->q.opt.bcn.rep_cond.cond,
@@ -557,7 +578,8 @@ static int rm_parse_bcn_req_s_elem(struct rm_obj *prm, u8 *pbody, int req_len)
 #if DBG_BCN_REQ_DETAIL
 			prm->q.opt.bcn.rep_detail = 2; /* all IE in beacon */
 #else
-			prm->q.opt.bcn.rep_detail = pbody[p+2];
+			rtw_rm_copy_field(&prm->q.opt.bcn.rep_detail,
+				sizeof(prm->q.opt.bcn.rep_detail), &pbody[p+2], pbody[p+1]);
 #endif
 			popt_id[prm->q.opt.bcn.opt_id_num++] = pbody[p];
 
@@ -570,6 +592,12 @@ static int rm_parse_bcn_req_s_elem(struct rm_obj *prm, u8 *pbody, int req_len)
 		case bcn_req_req:
 			RTW_INFO("RM: bcn_req_req\n");
 
+			if (prm->q.opt.bcn.req_start) {
+				rtw_mfree(prm->q.opt.bcn.req_start,
+					prm->q.opt.bcn.req_len);
+				prm->q.opt.bcn.req_start = NULL;
+				prm->q.opt.bcn.req_len = 0;
+			}
 			prm->q.opt.bcn.req_start = rtw_malloc(pbody[p+1]);
 
 			if (prm->q.opt.bcn.req_start == NULL) {
@@ -613,13 +641,17 @@ static int rm_parse_meas_req(struct rm_obj *prm, u8 *pbody)
 
 
 	req_len = (int)pbody[1];
+	/* the fields read below lie inside the element (its length is checked against the frame) */
+	if (req_len < (prm->q.m_type == bcn_req ?
+		RM_BCN_REQ_FIXED_LEN : RM_MEAS_REQ_FIXED_LEN))
+		return _FAIL;
 	p = 5;
 
 	prm->q.op_class = pbody[p++];
 	prm->q.ch_num = pbody[p++];
-	prm->q.rand_intvl = le16_to_cpu(*(u16*)(&pbody[p]));
+	prm->q.rand_intvl = RTW_GET_LE16(&pbody[p]);
 	p+=2;
-	prm->q.meas_dur = le16_to_cpu(*(u16*)(&pbody[p]));
+	prm->q.meas_dur = RTW_GET_LE16(&pbody[p]);
 	p+=2;
 
 	if (prm->q.m_type == bcn_req) {
@@ -670,8 +702,21 @@ int rm_recv_radio_mens_req(_adapter *padapter,
 	u8 *pdiag_body = (u8 *)(precv_frame->u.hdr.rx_data +
 		sizeof(struct rtw_ieee80211_hdr_3addr));
 	u8 *pmeas_body = &pdiag_body[5];
+	u32 body_len = precv_frame->u.hdr.len -
+		sizeof(struct rtw_ieee80211_hdr_3addr);
 	u8 rmid, update = 0;
 
+
+	/*
+	 * OnAction() let through a body that holds the element's header
+	 * (rtw_rx_action_min_body()); the element must lie inside it whole,
+	 * be a measurement request and hold its token, mode and type, before
+	 * anything is taken from it.
+	 */
+	if ((u32)(pmeas_body - pdiag_body) + 2 + pmeas_body[1] > body_len
+		|| pmeas_body[0] != _MEAS_REQ_IE_
+		|| pmeas_body[1] < 3)
+		return _FALSE;
 
 #if 0
 	/* search existing rm_obj */
@@ -694,7 +739,7 @@ int rm_recv_radio_mens_req(_adapter *padapter,
 
 	prm->psta = psta;
 	prm->q.diag_token = pdiag_body[2];
-	prm->q.rpt = le16_to_cpu(*(u16*)(&pdiag_body[3]));
+	prm->q.rpt = RTW_GET_LE16(&pdiag_body[3]);
 
 	/* Figure 8-104 Measurement Requested format */
 	prm->q.e_id = pmeas_body[0];
@@ -716,9 +761,6 @@ int rm_recv_radio_mens_req(_adapter *padapter,
 	RTW_INFO("RM: meas_mode = %d\n", prm->q.m_mode);
 	RTW_INFO("RM: meas_type = %d\n", prm->q.m_type);
 #endif
-
-	if (prm->q.e_id != _MEAS_REQ_IE_) /* 38 */
-		return _FALSE;
 
 	switch (prm->q.m_type) {
 	case bcn_req:
@@ -752,7 +794,10 @@ int rm_recv_radio_mens_req(_adapter *padapter,
 		rm_set_rep_mode(prm, MEAS_REP_MOD_INCAP);
 		goto done;
        }
-	rm_parse_meas_req(prm, pmeas_body);
+	if (rm_parse_meas_req(prm, pmeas_body) == _FAIL) {
+		rm_free_rmobj(prm);
+		return _FALSE;
+	}
 done:
 	if (!update)
 		rm_enqueue_rmobj(padapter, prm, _FALSE);
@@ -910,7 +955,8 @@ int rm_radio_mens_nb_rep(_adapter *padapter,
 	u8 *pdiag_body = (u8 *)(precv_frame->u.hdr.rx_data +
 		sizeof(struct rtw_ieee80211_hdr_3addr));
 	u8 *pmeas_body = &pdiag_body[3];
-	u32 len = precv_frame->u.hdr.len;
+	/* the body: the category, action and dialog token OnAction() let through, then the elements */
+	u32 len = precv_frame->u.hdr.len - sizeof(struct rtw_ieee80211_hdr_3addr);
 	u32 rmid;
 	struct rm_obj *prm;
 
@@ -925,21 +971,23 @@ int rm_radio_mens_nb_rep(_adapter *padapter,
 
 	prm->p.action_code = pdiag_body[1];
 	prm->p.diag_token = pdiag_body[2];
-	prm->p.e_id = pmeas_body[0];
+	/* a response may hold no neighbor report at all */
+	prm->p.e_id = len > 3 ? pmeas_body[0] : 0;
 
 	RTW_INFO("RM: rmid=%x, bssid " MAC_FMT "\n", prm->rmid,
 		MAC_ARG(prm->psta->cmn.mac_addr));
 
 #if (RM_MORE_DBG_MSG)
 	RTW_INFO("RM: element_id = %d\n", prm->p.e_id);
-	RTW_INFO("RM: length = %d\n", (int)pmeas_body[1]);
+	if (len > 4)
+		RTW_INFO("RM: length = %d\n", (int)pmeas_body[1]);
 #endif
 	rm_post_event(padapter, prm->rmid, RM_EV_recv_rep);
 
 #ifdef CONFIG_LAYER2_ROAMING
 	if (rtw_wnm_btm_candidates_survey(padapter
 			,(pdiag_body + 3)
-			,(len - sizeof(struct rtw_ieee80211_hdr_3addr))
+			,(len - 3)
 			,_FALSE) == _FAIL)
 		return _FALSE;
 #endif
@@ -1031,6 +1079,16 @@ exit:
 	return ret;
 }
 
+/*
+ * The Reported Frame Body subelement of a beacon report holds what the
+ * measurement report element leaves room for, its length being one byte:
+ * 255 less the element's token, mode and type (3), the report's fixed
+ * fields (26) and the subelement's header (2). The frame's fixed fields
+ * always fit; its elements go in whole, while they fit (IEEE 802.11-2020
+ * 9.4.2.21.7: the body is truncated so that its last element is whole).
+ */
+#define RM_BCN_REP_FRAME_BODY_MAX	(255 - 3 - 26 - 2)
+
 static u8 *rm_gen_bcn_detail_elem(_adapter *padapter, u8 *pframe,
 	struct rm_obj *prm, struct wlan_network *pnetwork,
 	unsigned int *fr_len)
@@ -1038,6 +1096,7 @@ static u8 *rm_gen_bcn_detail_elem(_adapter *padapter, u8 *pframe,
 	WLAN_BSSID_EX *pbss = &pnetwork->network;
 	unsigned int my_len;
 	int j, k, len;
+	u32 pos, end;
 	u8 *plen;
 	u8 *ptr;
 	u8 val8, eid;
@@ -1068,8 +1127,15 @@ static u8 *rm_gen_bcn_detail_elem(_adapter *padapter, u8 *pframe,
 
 	/* report_detail = 2 */
 	if (prm->q.opt.bcn.rep_detail == 2) {
-		pframe = rtw_set_fixed_ie(pframe, pbss->IELength - 4,
-			pbss->IEs, &my_len); /* -4 remove FCS */
+		end = pbss->IELength > 4 ? pbss->IELength - 4 : 0; /* -4 remove FCS */
+		pos = end < _FIXED_IE_LENGTH_ ? end : _FIXED_IE_LENGTH_;
+		pframe = rtw_set_fixed_ie(pframe, pos, pbss->IEs, &my_len);
+		while (pos + 2 <= end && pos + 2 + pbss->IEs[pos + 1] <= end
+			&& my_len + pbss->IEs[pos + 1] <= RM_BCN_REP_FRAME_BODY_MAX) {
+			pframe = rtw_set_fixed_ie(pframe, 2 + pbss->IEs[pos + 1],
+				pbss->IEs + pos, &my_len);
+			pos += 2 + pbss->IEs[pos + 1];
+		}
 		goto done;
 	}
 
@@ -1085,6 +1151,8 @@ static u8 *rm_gen_bcn_detail_elem(_adapter *padapter, u8 *pframe,
 #if (RM_MORE_DBG_MSG)
 			RTW_INFO("RM: bcn_req_ssid\n");
 #endif
+			if (my_len + pbss->Ssid.SsidLength > RM_BCN_REP_FRAME_BODY_MAX)
+				break;
 			pframe = rtw_set_ie(pframe, _SSID_IE_,
 				pbss->Ssid.SsidLength,
 				pbss->Ssid.Ssid, &my_len);
@@ -1102,6 +1170,8 @@ static u8 *rm_gen_bcn_detail_elem(_adapter *padapter, u8 *pframe,
 					eid, &len, pbss->IELength - _FIXED_IE_LENGTH_);
 
 				if (!ptr)
+					continue;
+				if (my_len + len > RM_BCN_REP_FRAME_BODY_MAX)
 					continue;
 #if (RM_MORE_DBG_MSG)
 				switch (eid) {
@@ -1252,6 +1322,14 @@ static u8 *rm_gen_bcn_rep_ie (struct rm_obj *prm,
 	return pframe;
 }
 
+/*
+ * The reports one beacon report frame carries: issue_beacon_rep() builds it
+ * in an extension xmit buffer (MAX_XMIT_EXTBUF_SZ), behind the TX descriptor,
+ * the 802.11 header and the category, action and dialog token.
+ */
+#define RM_BCN_REP_PKT_MAX	((int)(MAX_XMIT_EXTBUF_SZ - TXDESC_OFFSET \
+	- sizeof(struct rtw_ieee80211_hdr_3addr) - 3))
+
 static int retrieve_scan_result(struct rm_obj *prm)
 {
 	_irqL irqL;
@@ -1364,12 +1442,14 @@ new_packet:
 				prm->buf[buf_idx].pbuf = pbuf;
 			}
 
-			if ((MAX_XMIT_EXTBUF_SZ - (my_len+len+24+4)) > 0) {
+			if (my_len + len <= RM_BCN_REP_PKT_MAX) {
 				pbuf = rtw_set_fixed_ie(pbuf,
 					len, tmp_buf, &my_len);
 				prm->buf[buf_idx].len = my_len;
 			} else {
 				if (my_len == 0) /* not enough space */
+					goto fail;
+				if (buf_idx + 1 >= MAX_BUF_NUM) /* no frame left */
 					goto fail;
 
 				my_len = 0;
@@ -1959,10 +2039,10 @@ void rtw_ap_parse_sta_rm_en_cap(_adapter *padapter,
 	struct sta_info *psta, struct rtw_ieee802_11_elems *elem)
 {
 	if (elem->rm_en_cap) {
+		rtw_rm_copy_field(psta->rm_en_cap, sizeof(psta->rm_en_cap),
+			elem->rm_en_cap, elem->rm_en_cap_len);
 		RTW_INFO("assoc.rm_en_cap="RM_CAP_FMT"\n",
-			RM_CAP_ARG(elem->rm_en_cap));
-		_rtw_memcpy(psta->rm_en_cap,
-			(elem->rm_en_cap), elem->rm_en_cap_len);
+			RM_CAP_ARG(psta->rm_en_cap));
 	}
 }
 
@@ -1970,8 +2050,10 @@ void RM_IE_handler(_adapter *padapter, PNDIS_802_11_VARIABLE_IEs pIE)
 {
 	int i;
 
-	_rtw_memcpy(&padapter->rmpriv.rm_en_cap_assoc, pIE->data, pIE->Length);
-	RTW_INFO("assoc.rm_en_cap="RM_CAP_FMT"\n", RM_CAP_ARG(pIE->data));
+	rtw_rm_copy_field(padapter->rmpriv.rm_en_cap_assoc,
+		sizeof(padapter->rmpriv.rm_en_cap_assoc), pIE->data, pIE->Length);
+	RTW_INFO("assoc.rm_en_cap="RM_CAP_FMT"\n",
+		RM_CAP_ARG(padapter->rmpriv.rm_en_cap_assoc));
 }
 
 /* Debug command */

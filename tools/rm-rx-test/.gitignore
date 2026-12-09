@@ -1,0 +1,5 @@
+*.dSYM/
+rm_rx_test
+rm_rx_extract_types.h
+rm_rx_extract.h
+mutant.tmp/
