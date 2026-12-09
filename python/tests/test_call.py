@@ -292,3 +292,21 @@ def test_a_timeout_before_the_module_is_read_is_still_an_envelope(monkeypatch):
     env = ops.Caller(M, ops.REGISTRY, Stuck()).call('iface.info', {'ifname': 'wlan0'}, timeout_ms=5)
     assert env['ok'] is False and env['error']['code'] == 'timeout'
     assert env['api'] == {'sdk': M.rtw_api, 'driver': None, 'match': None}
+
+
+def test_eperm_after_the_privilege_gate_is_the_drivers_refusal():
+    # the driver's change_iface answers -EPERM for its own failures (device removed, netdev_open failed, ...)
+    import errno as E
+
+    class Refusing(fake.FakeTransport):
+        def nl80211(self, cmd, attrs=None, dump=False):
+            if cmd == 'NL80211_CMD_SET_INTERFACE':
+                self.sent.append({'cmd': cmd, 'attrs': attrs})
+                raise TransportError(E.EPERM, 'Operation not permitted')
+            return fake.FakeTransport.nl80211(self, cmd, attrs, dump)
+
+    env = ops.Caller(M, ops.REGISTRY, Refusing(fake.world(iftype='station'))).call(
+        'iface.set_type', {'ifname': 'wlan0', 'iftype': 'monitor'}, allow=['disruptive'])
+    e = env['error']
+    assert e['code'] == 'kernel' and e['errno_name'] == 'EPERM'
+    assert 'CAP_NET_ADMIN' in e['hint'] and 'driver' in e['hint']

@@ -191,6 +191,12 @@ class Caller(object):
             return self._error(op, ctx, e)
         except TransportError as e:
             err = from_errno(e.errno, e.message, extack=e.extack)
+            need = method['x-privilege'] if method else None
+            if err.code == 'permission' and need in CAPS and ctx is not None:
+                # the privilege gate passed: this is the driver's own refusal, not a missing capability
+                err = Rtl8814auError('kernel', e.message, errno=e.errno, extack=e.extack,
+                                     hint='the process has %s; the driver refused the request (its log says why)'
+                                     % need)
             if e.hint:
                 err.hint = e.hint
             return self._error(op, ctx, err)
