@@ -656,7 +656,7 @@ selftest() {
 	tmp=$here/audit.tmp
 	fail=0 total=0
 	files="Makefile hal/phydm/phydm.mk include/drv_conf.h include/autoconf.h include/drv_types.h os_dep/linux/wifi_regd.c
-		os_dep/linux/ioctl_cfg80211.c os_dep/linux/ioctl_linux.c os_dep/linux/ioctl_mp.c os_dep/linux/usb_intf.c
+		os_dep/linux/ioctl_cfg80211.c os_dep/linux/os_intfs.c os_dep/linux/ioctl_linux.c os_dep/linux/ioctl_mp.c os_dep/linux/usb_intf.c
 		core/rtw_mlme_ext.c core/rtw_cmd.c core/rtw_ap.c core/rtw_mlme.c core/rtw_debug.c core/rtw_p2p.c core/rtw_recv.c core/rtw_rm.c core/rtw_tdls.c
 		core/mesh/rtw_mesh.c hal/hal_com.c hal/hal_intf.c hal/hal_dm_acs.c hal/hal_halmac.c hal/rtl8814a/rtl8814a_hal_init.c"
 
@@ -703,6 +703,21 @@ selftest() {
 		table=$here/table
 	}
 
+	pos() { # pos <name> <file> <perl substitution>: a change the audit must let through
+		total=$((total + 1))
+		fresh
+		perl -0pi -e "$3" "$tmp/$2"
+		if cmp -s "$here/../../$2" "$tmp/$2"; then
+			echo "STALE    $1: the pattern does not match $2"
+			fail=$((fail + 1))
+		elif audit "$tmp" >/dev/null 2>&1; then
+			echo "passed   $1"
+		else
+			echo "REFUSED  $1"
+			fail=$((fail + 1))
+		fi
+	}
+
 	fresh
 	audit "$tmp" >/dev/null 2>&1 || { echo "the audit fails on an unchanged scratch tree"; rm -rf "$tmp"; exit 2; }
 
@@ -745,7 +760,10 @@ selftest() {
 
 	c=os_dep/linux/ioctl_cfg80211.c
 	neg "the flags are written from os_dep, outside wifi_regd.c" $c 's/(\nvoid rtw_cfg80211_dev_res_unregister\(struct dvobj_priv \*dvobj\)\n\{\n)/$1\trtw_regd_apply_flags(dvobj_to_wiphy(dvobj));\n/'
-	neg "a caller of rtw_wiphy_unregister() holds RTNL, which the work it stops waits for" $c 's/(\trtw_wiphy_unregister\(dvobj_to_wiphy\(dvobj\)\);)/\trtnl_lock();\n$1/'
+	pos "RTNL taken in the single-wiphy resource unregister, which is not built" $c 's/(\trtw_wiphy_unregister\(dvobj_to_wiphy\(dvobj\)\);)/\trtnl_lock();\n$1/'
+
+	neg "the unregister of an adapter's netdev, which the device stop calls, holds RTNL" os_dep/linux/os_intfs.c 's/(\n\trtw_wiphy_unregister\(adapter_to_wiphy\(adapter\)\);\n#endif)/\n\trtnl_lock();$1/'
+	pos "RTNL taken only where one wiphy is shared, which is not built" $c 's/(\t\t\tRTW_INFO\(FUNC_NDEV_FMT" unregister ndev\\n")/\t\t\trtnl_lock();\n$1/'
 
 	m=core/rtw_mlme_ext.c
 	neg "the handler writes the flags itself, in the command thread" $m 's/\trtw_regd_flags_follow\(rfctl\);\n/\trtw_regd_apply_flags(adapter_to_wiphy(padapter));\n/'

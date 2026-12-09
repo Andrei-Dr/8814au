@@ -15,22 +15,26 @@
 #
 # Comments and string contents are cut out first (../strip-comments.awk is
 # put in front of this file).
-# The build has one wiphy for the device (RTW_SINGLE_WIPHY, which the Makefile's
-# RTW_P2P_GROUP_INTERFACE=1 turns on): what is under "!defined(RTW_SINGLE_WIPHY)" is not built, and
-# is not looked at (a condition with "||" is not read: both branches are).
+# Every adapter has its own wiphy in this build: RTW_SINGLE_WIPHY is defined
+# nowhere (include/drv_types.h tests !defined(RTW_SINGLE_WIPHY) for the built
+# side; only the RTD299X_LG and Android platform blocks of the Makefile turn
+# RTW_P2P_GROUP_INTERFACE on). So what is under "!defined(RTW_SINGLE_WIPHY)" or
+# "ifndef RTW_SINGLE_WIPHY" is built, and what is under "defined(RTW_SINGLE_WIPHY)"
+# or "ifdef RTW_SINGLE_WIPHY" is not built and is not looked at (a condition with
+# "||" is not read: both branches are).
 /^[ \t]*#[ \t]*(if|ifdef|ifndef)[ \t(]/ {
 	d++
 	kind[d] = ""
 	if ($0 !~ /\|\|/) {
 		if ($0 ~ /![ \t]*defined[ \t]*\([ \t]*RTW_SINGLE_WIPHY[ \t]*\)/ || $0 ~ /^[ \t]*#[ \t]*ifndef[ \t]+RTW_SINGLE_WIPHY[ \t]*$/)
-			kind[d] = "not"
+			kind[d] = "built"
 		else if ($0 ~ /defined[ \t]*\([ \t]*RTW_SINGLE_WIPHY[ \t]*\)/ || $0 ~ /^[ \t]*#[ \t]*ifdef[ \t]+RTW_SINGLE_WIPHY[ \t]*$/)
-			kind[d] = "is"
+			kind[d] = "single"
 	}
-	off[d] = kind[d] == "not"
+	off[d] = kind[d] == "single"
 	next
 }
-/^[ \t]*#[ \t]*(else|elif)/ { if (d > 0 && kind[d] != "") off[d] = (kind[d] == "is"); next }
+/^[ \t]*#[ \t]*(else|elif)/ { if (d > 0 && kind[d] != "") off[d] = (kind[d] == "built"); next }
 /^[ \t]*#[ \t]*endif/ { if (d > 0) d--; next }
 function skipped(    i) {
 	for (i = 1; i <= d; i++)
