@@ -16,8 +16,9 @@ name = "rtl8814au"
 version = "1.0.0.dev0"
 description = "Low-level control API for the rtl8814au Wi-Fi driver: nl80211, ethtool, sysfs and monitor calls from Python, one manifest shared with the driver"
 readme = "python/README.md"
-license = "MIT"
-license-files = ["python/LICENSE"]
+# MIT, except api/vendor/ (names extracted from the kernel's ISC-licensed uapi nl80211.h), which keeps ISC
+license = "MIT AND ISC"
+license-files = ["python/LICENSE", "LICENSES/ISC.txt"]
 authors = [{name = "Andrei"}]
 requires-python = ">=3.11"
 dependencies = ["pyroute2>=0.9.1,<0.10"]
@@ -43,7 +44,7 @@ packages = ["python/src/rtl8814au"]
 
 # The sdist carries the SDK and its manifest, nothing of the driver; a wheel built from it is the same wheel.
 [tool.hatch.build.targets.sdist]
-only-include = ["pyproject.toml", "api", "python/LICENSE", "python/README.md", "python/Makefile", "python/src", "python/tests"]
+only-include = ["pyproject.toml", "api", "python/LICENSE", "LICENSES/ISC.txt", "python/README.md", "python/Makefile", "python/src", "python/tests"]
 
 [tool.pytest.ini_options]
 pythonpath = ["python/src"]

@@ -6,8 +6,8 @@
   install_check.py --repo DIR --rev REV --python PY [--only STEP ...]
 
 Steps (each in a fresh venv made by PY with pip, cwd outside any checkout):
-  build     wheel and sdist from a clone of REV: the wheel carries rtl8814au/_api and
-            python/LICENSE only; the sdist carries no driver file; a wheel built from
+  build     wheel and sdist from a clone of REV: the wheel carries rtl8814au/_api, and as
+            license files python/LICENSE (MIT) and LICENSES/ISC.txt (api/vendor); the sdist carries no driver file; a wheel built from
             the sdist has the same members as the direct one
   git       pip install "git+file://DIR@REV": imports, the manifest comes from rtl8814au/_api
   editable  pip install -e <clone>: the manifest comes from <clone>/api
@@ -74,8 +74,8 @@ def check_wheel(names):
     if 'rtl8814au/__init__.py' not in names:
         raise Failed('wheel has no rtl8814au/__init__.py')
     lic = [n for n in names if '.dist-info/licenses/' in n]
-    if [n.split('.dist-info/licenses/', 1)[1] for n in lic] != ['python/LICENSE']:
-        raise Failed('wheel license files are %s, not python/LICENSE alone' % lic)
+    if sorted(n.split('.dist-info/licenses/', 1)[1] for n in lic) != ['LICENSES/ISC.txt', 'python/LICENSE']:
+        raise Failed('wheel license files are %s, not python/LICENSE (MIT) and LICENSES/ISC.txt' % lic)
     stray = [n for n in names if not (n.startswith('rtl8814au/') or '.dist-info/' in n)]
     if stray:
         raise Failed('wheel has files outside the package: %s' % stray[:5])
@@ -99,8 +99,8 @@ def step_build(a, work):
     metaname = check_wheel(names)
     with zipfile.ZipFile(os.path.join(dist, whl[0])) as z:
         meta = z.read(metaname).decode()
-    if 'License-Expression: MIT' not in meta:
-        raise Failed('METADATA has no "License-Expression: MIT"')
+    if 'License-Expression: MIT AND ISC' not in meta:
+        raise Failed('METADATA has no "License-Expression: MIT AND ISC"')
     with tarfile.open(os.path.join(dist, sd[0])) as t:
         members = [m.name.split('/', 1)[1] for m in t.getmembers() if '/' in m.name]
     bad = [m for m in members if m.startswith(DRIVER_TOPS) or m in DRIVER_FILES]
