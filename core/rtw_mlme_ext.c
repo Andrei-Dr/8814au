@@ -12797,6 +12797,9 @@ void mlmeext_joinbss_event_callback(_adapter *padapter, int join_res)
 		if ((pmlmeinfo->state & 0x03) == WIFI_FW_STATION_STATE)
 			rtw_hal_rcr_set_chk_bssid(padapter, MLME_STA_DISCONNECTED);
 
+		/* the join is over without the link: what it made for its target goes */
+		rtw_free_join_target_stainfo(padapter);
+
 		goto exit_mlmeext_joinbss_event_callback;
 	}
 
@@ -13553,11 +13556,6 @@ void link_timer_hdl(void *ctx)
 	struct mlme_ext_priv	*pmlmeext = &padapter->mlmeextpriv;
 	struct mlme_ext_info	*pmlmeinfo = &(pmlmeext->mlmext_info);
 	/* struct sta_priv		*pstapriv = &padapter->stapriv; */
-#ifdef CONFIG_RTW_80211R
-	struct	sta_priv		*pstapriv = &padapter->stapriv;
-	struct	sta_info		*psta = NULL;
-	WLAN_BSSID_EX		*pnetwork = (WLAN_BSSID_EX *)(&(pmlmeinfo->network));
-#endif
 
 	if (rtw_sta_linking_test_force_fail())
 		RTW_INFO("rtw_sta_linking_test_force_fail\n");
@@ -13607,13 +13605,7 @@ void link_timer_hdl(void *ctx)
 		/* re-assoc timer */
 		if (++pmlmeinfo->reassoc_count > REASSOC_LIMIT) {
 			pmlmeinfo->state = WIFI_FW_NULL_STATE;
-#ifdef CONFIG_RTW_80211R
-			if (rtw_ft_roam(padapter)) {
-				psta = rtw_get_stainfo(pstapriv, pmlmeinfo->network.MacAddress);
-				if (psta)
-					rtw_free_stainfo(padapter,  psta);
-			}
-#endif
+			/* the target's entry ends with the join (rtw_free_join_target_stainfo()) */
 			report_join_timeout(padapter, -2, RTW_JOIN_TIMEOUT_ASSOC);
 			return;
 		}
@@ -14635,6 +14627,8 @@ u8 join_cmd_hdl(_adapter *padapter, u8 *pbuf)
 	pmlmeinfo->ht_vht_received = 0;
 	_rtw_memset(pmlmeinfo->SupportedRates_infra_ap, 0, NDIS_802_11_LENGTH_RATES_EX);
 #endif /* ROKU_PRIVATE */
+	/* a join that ended without a result leaves no entry behind, before its target is replaced */
+	rtw_free_join_target_stainfo(padapter);
 	_rtw_memcpy(pnetwork, pbuf, FIELD_OFFSET(WLAN_BSSID_EX, IELength));
 	pnetwork->IELength = ((WLAN_BSSID_EX *)pbuf)->IELength;
 

@@ -1653,6 +1653,39 @@ void rtw_reset_rx_info(_adapter *adapter)
 }
 
 /*
+ * The entry a station's join made for its target before the join's end (a
+ * fast transition makes it at the target's FT Authentication or FT Action
+ * response: rtw_ft_update_stainfo()) is the join's. Any party that answers
+ * the FT Authentication gets one, so it must not outlive the join: it is
+ * freed when the join ends without the link (mlmeext_joinbss_event_callback(),
+ * which every failed, timed out or aborted join reaches on the command
+ * thread), when the next join starts (join_cmd_hdl(), before the target is
+ * replaced) and when the link it was for ends (rtw_free_assoc_resources()).
+ * The target is mlmeext_info.network, which only join_cmd_hdl() sets in
+ * station mode. The entry of the AP the station is linked to is not a join's
+ * and stays, and so does the broadcast entry. The entry's end goes through
+ * rtw_free_stainfo(): its session ends under sta_hash_lock, so the frames and
+ * the key commands made for it find it gone (set_stakey_hdl() looks it up by
+ * address and session).
+ */
+void rtw_free_join_target_stainfo(_adapter *adapter)
+{
+	struct mlme_priv *mlme = &adapter->mlmepriv;
+	const u8 *target = adapter->mlmeextpriv.mlmext_info.network.MacAddress;
+	struct sta_info *psta;
+
+	if (!check_fwstate(mlme, WIFI_STATION_STATE))
+		return;
+	if (check_fwstate(mlme, _FW_LINKED) && _rtw_memcmp(target, mlme->cur_network.network.MacAddress, ETH_ALEN))
+		return;
+	psta = rtw_get_stainfo(&adapter->stapriv, target);
+	if (!psta || psta == rtw_get_bcmc_stainfo(adapter))
+		return;
+	RTW_INFO(FUNC_ADPT_FMT" the join's entry for "MAC_FMT" ends with it\n", FUNC_ADPT_ARG(adapter), MAC_ARG(target));
+	rtw_free_stainfo(adapter, psta);
+}
+
+/*
 *rtw_free_assoc_resources: the caller has to lock pmlmepriv->lock
 */
 void rtw_free_assoc_resources(_adapter *adapter, u8 lock_scanned_queue)
@@ -1688,6 +1721,8 @@ void rtw_free_assoc_resources(_adapter *adapter, u8 lock_scanned_queue)
 		rtw_free_stainfo(adapter, psta);
 		/* _exit_critical_bh(&(pstapriv->sta_hash_lock), &irqL); */
 
+		/* a join cut short by the end of the link: its entry ends here too */
+		rtw_free_join_target_stainfo(adapter);
 	}
 
 	if (check_fwstate(pmlmepriv, WIFI_ADHOC_STATE | WIFI_ADHOC_MASTER_STATE)) {
