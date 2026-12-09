@@ -1258,7 +1258,7 @@ static s32 update_attrib_sec_info(_adapter *padapter, struct pkt_attrib *pattrib
 		 * the IV names. 802.1X names key ID 0, or the group key ID, in the
 		 * IV, and encrypts with the transmit index as before.
 		 */
-		if (psecuritypriv->dot11AuthAlgrthm == dot11AuthAlgrthm_8021X)
+		if (RTW_STA_AUTH_ALGO(psecuritypriv, psta) == dot11AuthAlgrthm_8021X)
 			pattrib->wep_keyid = (u8)psecuritypriv->dot11PrivacyKeyIndex;
 		else
 			pattrib->wep_keyid = pattrib->key_idx;
