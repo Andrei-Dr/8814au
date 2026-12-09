@@ -23,7 +23,7 @@ run() {
 
 fresh() {
 	rm -rf "$tmp" && mkdir -p "$tmp/linux" && cp Makefile main.c shim.h "$core"/rtw_cmd.c "$tmp"/ &&
-		cp "$osdep"/linux/ioctl_cfg80211.c "$tmp"/linux/ || exit 2
+		cp "$osdep"/linux/ioctl_cfg80211.c "$osdep"/linux/ioctl_linux.c "$tmp"/linux/ || exit 2
 }
 
 mutant() {
@@ -76,6 +76,23 @@ mutant "the direct mode set gives the handler another mode" $C \
 	's/struct setopmode_parm direct = \{ \.mode = \(u8\)networktype \};/struct setopmode_parm direct = { .mode = 0 };/'
 mutant "the direct mode set reports success when the handler fails" $C \
 	's/(\t\tif \(H2C_SUCCESS != setopmode_hdl\(adapter, \(u8 \*\)&direct\)\)\n)\t\t\tres = _FAIL;/$1\t\t\t;/'
+W=linux/ioctl_linux.c
+mutant "a cfg80211 connect clears RCR_AM in the caller's thread (R-4's race)" $G \
+	's/\t\tif \(rtw_rcr_am_off_cmd\(padapter\) != _SUCCESS\)\n\t\t\tret = -ENOMEM;/\t\trtw_hal_set_hwreg(padapter, HW_VAR_OFF_RCR_AM, NULL);/'
+mutant "a wext WPA IE clears RCR_AM in the caller's thread" $W \
+	's/\t\tif \(rtw_rcr_am_off_cmd\(padapter\) != _SUCCESS\)\n\t\t\tret = -ENOMEM;/\t\trtw_hal_set_hwreg(padapter, HW_VAR_OFF_RCR_AM, NULL);/'
+mutant "a cfg80211 connect goes on when the clear could not be queued" $G \
+	's/\t\tif \(rtw_rcr_am_off_cmd\(padapter\) != _SUCCESS\)\n\t\t\tret = -ENOMEM;/\t\trtw_rcr_am_off_cmd(padapter);/'
+mutant "a wext WPA IE goes on when the clear could not be queued" $W \
+	's/\t\tif \(rtw_rcr_am_off_cmd\(padapter\) != _SUCCESS\)\n\t\t\tret = -ENOMEM;/\t\trtw_rcr_am_off_cmd(padapter);/'
+mutant "a cfg80211 connect clears RCR_AM for every cipher" $G \
+	's/\tif \(padapter->securitypriv\.dot11PrivacyAlgrthm == _TKIP_\n\t\t\|\| padapter->securitypriv\.dot11PrivacyAlgrthm == _TKIP_WTMIC_\n\t\t\|\| padapter->securitypriv\.dot11PrivacyAlgrthm == _AES_\) \{/\tif (1) {/'
+mutant "the queued clear does nothing" $C \
+	's/\trtw_hal_set_hwreg\(ctx, HW_VAR_OFF_RCR_AM, NULL\);/\t(void)ctx;/'
+mutant "the clear runs in the caller's thread after all" $C \
+	's/\treturn rtw_run_in_thread_cmd\(adapter, rtw_rcr_am_off_hdl, adapter\);/\trtw_rcr_am_off_hdl(adapter);\n\treturn _SUCCESS;/'
+mutant "a second adapter's command is not handed to the primary's thread" $C \
+	's/\tif \(!is_primary_adapter\(padapter\)\)\n\t\tpcmdpriv = &\(GET_PRIMARY_ADAPTER\(padapter\)->cmdpriv\);\n//'
 
 rm -rf "$tmp"
 echo "$((total - fail)) of $total mutants killed"

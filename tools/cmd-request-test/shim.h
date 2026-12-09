@@ -62,12 +62,28 @@ struct dvobj_priv {
 	struct _ADAPTER *padapters[2];
 };
 
+struct security_priv {
+	u32 dot11PrivacyAlgrthm;
+};
+
 typedef struct _ADAPTER {
 	struct dvobj_priv *dvobj;
 	int adapter_type;
 	struct cmd_priv cmdpriv;
+	struct security_priv securitypriv;
 	const char *name;
 } _adapter, ADAPTER, *PADAPTER;
+
+/* the clear of RCR_AM in the requests that set a WPA IE: as include/rtw_security.h and hal_intf.h have them */
+#include <errno.h>
+#define _NO_PRIVACY_ 0x0
+#define _TKIP_ 0x2
+#define _TKIP_WTMIC_ 0x3
+#define _AES_ 0x4
+#define _WEP40_ 0x1
+enum { HW_VAR_OFF_RCR_AM = 7 };
+extern u8 null_addr[6];
+u8 rtw_hal_set_hwreg(_adapter *padapter, u8 variable, u8 *val);
 
 #ifdef CONFIG_CONCURRENT_MODE
 #define is_primary_adapter(adapter) ((adapter)->adapter_type == PRIMARY_ADAPTER)

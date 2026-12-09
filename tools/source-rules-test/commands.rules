@@ -70,3 +70,13 @@ in core/rtw_cmd.c rtw_cmd_thread
 count 2 ^rtw_cmd_run_requests\(padapter, pcmdpriv\);$
 order rtw_cmd_run_requests\(padapter, pcmdpriv\); => if \(rtw_is_list_empty\(&\(pcmdpriv->cmd_queue\.queue\)\)\) \{
 order rtw_cmd_run_requests\(padapter, pcmdpriv\); => pcmd = rtw_dequeue_cmd\(pcmdpriv\);
+
+rule a WPA connect stops multicast until the group key in the command thread, with every other change of the RCR, never in the caller's thread, and fails when it cannot queue that
+in os_dep/linux/ioctl_cfg80211.c
+never HW_VAR_OFF_RCR_AM
+in os_dep/linux/ioctl_linux.c
+never HW_VAR_OFF_RCR_AM
+in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_set_wpa_ie
+guard if \(rtw_rcr_am_off_cmd\(padapter\) != _SUCCESS\) => ret = -ENOMEM;
+in core/rtw_cmd.c rtw_rcr_am_off_cmd
+call return rtw_run_in_thread_cmd\(adapter, rtw_rcr_am_off_hdl, adapter\);

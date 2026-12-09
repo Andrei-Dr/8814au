@@ -4399,7 +4399,6 @@ static int rtw_cfg80211_set_wpa_ie(_adapter *padapter, u8 *pie, size_t ielen)
 	int wpa_ielen = 0;
 	int wpa2_ielen = 0;
 	u8 *pwpa, *pwpa2;
-	u8 null_addr[] = {0, 0, 0, 0, 0, 0};
 	int user_ie_len;
 
 	padapter->securitypriv.assoc_req_user_ie_len = 0;
@@ -4575,13 +4574,15 @@ static int rtw_cfg80211_set_wpa_ie(_adapter *padapter, u8 *pie, size_t ielen)
 	}
 	#endif /* CONFIG_WFD */
 
-	/* TKIP and AES disallow multicast packets until installing group key */
+	/* TKIP and AES disallow multicast packets until installing group key: in the command thread */
 	if (padapter->securitypriv.dot11PrivacyAlgrthm == _TKIP_
 		|| padapter->securitypriv.dot11PrivacyAlgrthm == _TKIP_WTMIC_
-		|| padapter->securitypriv.dot11PrivacyAlgrthm == _AES_)
+		|| padapter->securitypriv.dot11PrivacyAlgrthm == _AES_) {
 		/* WPS open need to enable multicast */
 		/* || check_fwstate(&padapter->mlmepriv, WIFI_UNDER_WPS) == _TRUE) */
-		rtw_hal_set_hwreg(padapter, HW_VAR_OFF_RCR_AM, null_addr);
+		if (rtw_rcr_am_off_cmd(padapter) != _SUCCESS)
+			ret = -ENOMEM;
+	}
 
 
 exit:

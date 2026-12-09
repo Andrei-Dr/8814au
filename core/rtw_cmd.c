@@ -5498,6 +5498,25 @@ exit:
 	return res;
 }
 
+/* of the type rtw_run_in_thread_cmd() calls through (kCFI) */
+static void rtw_rcr_am_off_hdl(void *ctx)
+{
+	rtw_hal_set_hwreg(ctx, HW_VAR_OFF_RCR_AM, NULL);	/* takes no value */
+}
+
+/*
+ * A TKIP or CCMP connect: the MAC takes no multicast frames until the group
+ * key is in (setkey_hdl() takes them again). In the command thread, with
+ * every other change of the RCR: each is a read-modify-write of the
+ * register, and one in the caller's thread could undo another. The command
+ * goes ahead of the join that the connect queues after it. _FAIL when it
+ * cannot be queued.
+ */
+u8 rtw_rcr_am_off_cmd(_adapter *adapter)
+{
+	return rtw_run_in_thread_cmd(adapter, rtw_rcr_am_off_hdl, adapter);
+}
+
 #ifdef CONFIG_FW_C2H_REG
 s32 c2h_evt_hdl(_adapter *adapter, u8 *c2h_evt, c2h_id_filter filter)
 {

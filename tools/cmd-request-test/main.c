@@ -110,6 +110,21 @@ void rtw_hal_mon_crc_err_update(_adapter *adapter)
 	record("update", adapter);
 }
 
+/* the thread is running work now; a change of the RCR outside it is the race of R-4 */
+static bool in_thread;
+static int rcr_outside;
+u8 null_addr[6];
+
+u8 rtw_hal_set_hwreg(_adapter *padapter, u8 variable, u8 *val)
+{
+	(void)val;
+	if (variable == HW_VAR_OFF_RCR_AM)
+		record("am_off", padapter);
+	if (!in_thread)
+		rcr_outside++;
+	return _SUCCESS;
+}
+
 /* the mode the handler was given last */
 static int opmode = -1;
 static bool hdl_fails;
@@ -156,6 +171,7 @@ static void thread_runs(void)
 
 	if (!thread_running)
 		return;
+	in_thread = true;
 	while (pcmdpriv->cmd_queue_sema > 0) {
 		pcmdpriv->cmd_queue_sema--;
 		for (;;) {
@@ -175,6 +191,7 @@ static void thread_runs(void)
 			rtw_free_cmd_obj(c);
 		}
 	}
+	in_thread = false;
 }
 
 static int failures;
@@ -197,6 +214,8 @@ static void reset(void)
 	mem.fail = false;
 	hw_up = thread_running = true;
 	nran = 0;
+	rcr_outside = 0;
+	primary.securitypriv.dot11PrivacyAlgrthm = second.securitypriv.dot11PrivacyAlgrthm = _NO_PRIVACY_;
 }
 
 static int updates(void)
@@ -315,6 +334,60 @@ static void case_direct_opmode(void)
 	mem.fail = false;
 }
 
+/*
+ * R-4: the clear of RCR_AM in a WPA connect (cfg80211 and wext) runs in the
+ * command thread, with the monitor update and every other change of the
+ * RCR, ahead of the join the connect queues after it
+ */
+static void am_case(int (*tail)(_adapter *), const char *which, _adapter *a)
+{
+	static const u32 algs[] = { _TKIP_, _TKIP_WTMIC_, _AES_ };
+	unsigned int i;
+	int ret;
+
+	for (i = 0; i < 3; i++) {
+		reset();
+		a->securitypriv.dot11PrivacyAlgrthm = algs[i];
+		rtw_cfg80211_mon_crc_err_sync(a);
+		ret = tail(a);
+		rtw_run_in_thread_cmd(a, probe_cmd, a);	/* the join the connect queues next */
+		CHECK(ret == 0, "%s %s: the request failed (%d)", which, a->name, ret);
+		CHECK(rcr_outside == 0, "%s %s: RCR_AM cleared in the caller's thread", which, a->name);
+		thread_runs();
+		CHECK(nran == 3 && !strcmp(ran[0], "update") && !strcmp(ran[1], "am_off") && ran_on[1] == a
+		      && !strcmp(ran[2], "probe"),
+		      "%s %s (cipher %u): the thread ran %d items: %s, %s, %s", which, a->name, algs[i], nran,
+		      nran > 0 ? ran[0] : "-", nran > 1 ? ran[1] : "-", nran > 2 ? ran[2] : "-");
+		CHECK(rcr_outside == 0, "%s %s: a change of the RCR outside the thread", which, a->name);
+	}
+
+	/* an open or WEP connect keeps multicast */
+	reset();
+	a->securitypriv.dot11PrivacyAlgrthm = _WEP40_;
+	CHECK(tail(a) == 0, "%s: a WEP request failed", which);
+	thread_runs();
+	CHECK(nran == 0, "%s: a WEP connect cleared RCR_AM", which);
+
+	/* the command cannot be queued: the request fails instead of leaving multicast on unasked */
+	reset();
+	a->securitypriv.dot11PrivacyAlgrthm = _AES_;
+	mem.fail = true;
+	ret = tail(a);
+	mem.fail = false;
+	CHECK(ret == -ENOMEM, "%s: a clear that could not be queued returned %d, want -ENOMEM", which, ret);
+	CHECK(rcr_outside == 0, "%s: a clear that could not be queued ran in the caller's thread", which);
+}
+
+static void case_rcr_am(void)
+{
+	am_case(am_tail_cfg, "rtw_cfg80211_set_wpa_ie", &primary);
+	am_case(am_tail_wext, "rtw_set_wpa_ie", &primary);
+#ifdef CONFIG_CONCURRENT_MODE
+	am_case(am_tail_cfg, "rtw_cfg80211_set_wpa_ie", &second);
+	am_case(am_tail_wext, "rtw_set_wpa_ie", &second);
+#endif
+}
+
 int main(void)
 {
 	dvobj.padapters[0] = &primary;
@@ -325,6 +398,7 @@ int main(void)
 	case_thread_stopped();
 	case_order();
 	case_direct_opmode();
+	case_rcr_am();
 #ifdef CONFIG_CONCURRENT_MODE
 	case_second_adapter();
 #endif
