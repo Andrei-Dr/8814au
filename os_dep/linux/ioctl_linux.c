@@ -873,6 +873,21 @@ static int wpa_set_auth_algs(struct net_device *dev, u32 value)
 
 }
 
+/*
+ * Whether a WEXT request that sets WEP (a key, the TX key ID, WEP or no
+ * encryption at all) is refused: a WPA or RSN association is joined or being
+ * joined, or a WPA or RSN BSS is up (rtw_wep_key_add_refused()). Taken, it
+ * would switch the ciphers the link's frames go out under to WEP or to none,
+ * and write key ID 0 under the BSSID over the pairwise key's CAM entry.
+ * cfg80211 refuses the same (rtw_cfg80211_set_encryption()).
+ */
+static bool rtw_wx_wep_refused(_adapter *padapter)
+{
+	return (check_fwstate(&padapter->mlmepriv, _FW_LINKED | _FW_UNDER_LINKING) == _TRUE ||
+		padapter->mlmeextpriv.bstart_bss) &&
+	       rtw_wep_key_add_refused(&padapter->securitypriv);
+}
+
 static int wpa_set_encryption(struct net_device *dev, struct ieee_param *param, u32 param_len)
 {
 	int ret = 0;
@@ -930,6 +945,12 @@ static int wpa_set_encryption(struct net_device *dev, struct ieee_param *param, 
 
 		/* the slot takes 5 or 13 bytes, also when a default key is set */
 		wep_key_len = rtw_wep_key_len(wep_key_len);
+
+		/* not on a WPA or RSN link: before a setting is begun */
+		if (rtw_wx_wep_refused(padapter)) {
+			ret = -EOPNOTSUPP;
+			goto exit;
+		}
 
 		/*
 		 * A WEP key is a setting of the next association, not a key of
@@ -2868,6 +2889,10 @@ static int rtw_wx_set_enc(struct net_device *dev,
 	/* a key index past the four keys: refused before a setting is begun, so nothing waits for a join */
 	if (!(erq->flags & IW_ENCODE_DISABLED) && key > WEP_KEYS)
 		return -EINVAL;
+
+	/* not on a WPA or RSN link, whatever the request: each writes the link's ciphers */
+	if (rtw_wx_wep_refused(padapter))
+		return -EOPNOTSUPP;
 
 	/*
 	 * The key, the cipher and the authentication mode written here are the

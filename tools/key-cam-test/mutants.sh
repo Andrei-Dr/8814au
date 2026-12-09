@@ -240,6 +240,12 @@ mutant "dynamic WEP: WEXT refuses it with -EOPNOTSUPP (the client falls back to 
 mutant "dynamic WEP: the AP's private ioctl refuses it with -EOPNOTSUPP" $L \
 	's/(\tif \(strcmp\(param->u\.crypt\.alg, "WEP"\) == 0 && !is_broadcast_mac_addr\(param->sta_addr\)\) \{\n\t\tret = )-EINVAL;/$1-EOPNOTSUPP;/'
 
+# the WEXT supplicant interface: a WEP key on a WPA or RSN link is refused before a setting is begun
+mutant "WPA link: wpa_set_encryption() takes a WEP key" $L \
+	's/\t\tif \(rtw_wx_wep_refused\(padapter\)\) \{\n\t\t\tret = -EOPNOTSUPP;\n\t\t\tgoto exit;\n\t\t\}\n//'
+mutant "WPA link: wpa_set_encryption() refuses a WEP key after it began a setting" $L \
+	's/(\t\tif \(rtw_wx_wep_refused\(padapter\)\) \{\n\t\t\tret = -EOPNOTSUPP;\n\t\t\tgoto exit;\n\t\t\}\n)((?:.*\n)*?\t\trtw_sec_next_setting\(padapter\);\n)/$2$1/'
+
 echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"
 [ "$fail" -eq 0 ]

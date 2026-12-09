@@ -29,6 +29,10 @@
 # -EOPNOTSUPP: a WEXT client (wpa_supplicant -Dwext, through cfg80211's
 # wext-compat in the default build) reads -EOPNOTSUPP as "try SIOCSIWENCODE"
 # and installs the key as default key 0, then makes it the TX key.
+#
+# The WEXT supplicant interface's WEP key (wpa_set_encryption(), legacy
+# ioctls) is refused on a WPA or RSN link (rtw_wx_wep_refused()) before it
+# begins a setting: it would switch the link's ciphers to WEP.
 
 function want(site, n, line) {
 	text[site, n] = line
@@ -90,6 +94,15 @@ BEGIN {
 	g_want("apenc", 3, "\t\tgoto exit;")
 	g_after["apenc"] = "\tif (!rtw_key_len_covers(param->u.crypt.alg, param->u.crypt.key_len)) {"
 	g_before["apenc"] = "\t\tpsta = rtw_get_stainfo_session(pstapriv, param->sta_addr, &sta_session);"
+
+	# a WEP key through the WEXT supplicant interface on a WPA or RSN link: refused before a setting is begun
+	# (rtw_wx_set_enc(), which the host test compiles, is held by ../wext-setter-test)
+	g_fn["wpaset"] = "static int wpa_set_encryption(struct net_device *dev, struct ieee_param *param, u32 param_len)"
+	g_want("wpaset", 1, "\t\tif (rtw_wx_wep_refused(padapter)) {")
+	g_want("wpaset", 2, "\t\t\tret = -EOPNOTSUPP;")
+	g_want("wpaset", 3, "\t\t\tgoto exit;")
+	g_after["wpaset"] = "\t\twep_key_len = rtw_wep_key_len(wep_key_len);"
+	g_before["wpaset"] = "\t\trtw_sec_next_setting(padapter);"
 }
 
 $0 == fn["sta"] { site = "sta"; inb = 0; next }
@@ -99,10 +112,11 @@ $0 == fn["ap"] { site = "ap"; inb = 0; next }
 $0 == g_fn["addkey"] { site = "addkey"; next }
 $0 == g_fn["wxext"] { site = "wxext"; next }
 $0 == g_fn["apenc"] { site = "apenc"; next }
+$0 == g_fn["wpaset"] { site = "wpaset"; next }
 /^}/ { site = ""; inb = 0; next }
 
-# a WEP key of one station: the refusal, whole, after the request is known for one and before it is handed on
-site == "addkey" || site == "wxext" || site == "apenc" {
+# a refusal, whole, after the request is known for one it refuses and before it is handed on or a setting begun
+site == "addkey" || site == "wxext" || site == "apenc" || site == "wpaset" {
 	if ($0 == g_after[site])
 		g_ready[site] = 1
 	if (g_ready[site] && !g_done[site]) {
@@ -190,6 +204,10 @@ END {
 	}
 	if (!g_ok["apenc"]) {
 		print "wiring: rtw_set_encryption() does not refuse a WEP key of one station with -EINVAL before it hands the request on (802.1X dynamic WEP)"
+		bad = 1
+	}
+	if (!g_ok["wpaset"]) {
+		print "wiring: wpa_set_encryption() takes a WEP key on a WPA or RSN link, or refuses it after it began a setting"
 		bad = 1
 	}
 	exit bad

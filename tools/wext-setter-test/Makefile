@@ -3,8 +3,8 @@
 # User-space test of the WEXT setters of the security settings and of the
 # scan event builder that hands a scanned network's WPS elements out
 # (CONFIG_RTW_LEGACY_IOCTL), and of the legacy hostapd interface's set-key.
-# It compiles rtw_set_wpa_ie(), wpa_set_auth_algs(), rtw_wx_set_enc(),
-# iwe_stream_wps_process() and rtw_set_encryption() cut out of
+# It compiles rtw_set_wpa_ie(), wpa_set_auth_algs(), rtw_wx_set_enc() (with
+# rtw_wx_wep_refused()), iwe_stream_wps_process() and rtw_set_encryption() cut out of
 # os_dep/linux/ioctl_linux.c, the setting epoch's entry cut out of
 # os_dep/linux/mlme_linux.c, the removal of a deleted key cut out of
 # core/rtw_mlme.c and core/rtw_security.c, the cipher a key ID's CAM entry
@@ -73,7 +73,8 @@ DEF_MACROS := MAX_WPA_IE_LEN MAX_WPS_IE_LEN RSN_HEADER_LEN WEP_KEYS AUTH_ALG_OPE
 	AUTH_ALG_LEAP MFP_INVALID MFP_OPTIONAL MFP_REQUIRED WIFI_UNDER_WPS _NO_PRIVACY_ _WEP40_ _TKIP_ \
 	_TKIP_WTMIC_ _AES_ _WEP104_ Ndis802_11AuthModeWPA2PSK _BEACON_IE_OFFSET_ _FIXED_IE_LENGTH_ \
 	RTW_IE_DST_SIZE rtw_get_wps_ie IEEE_CRYPT_ALG_NAME_LEN ETH_ALEN BIP_MAX_KEYID is_wep_enc WIFI_AP_STATE \
-	WIFI_MESH_STATE WIFI_UNDER_KEY_HANDSHAKE MAC_FMT MAC_ARG RTW_GET_LE64
+	WIFI_MESH_STATE WIFI_UNDER_KEY_HANDSHAKE MAC_FMT MAC_ARG RTW_GET_LE64 WIFI_STATION_STATE \
+	WIFI_UNDER_LINKING WIFI_ASOC_STATE _FW_UNDER_LINKING _FW_LINKED
 DEF_HDRS := $(addprefix $(INC)/,ieee80211.h rtw_mlme.h rtw_security.h wifi.h osdep_service.h)
 DEF_BLOCKS := 'typedef enum _NDIS_802_11_AUTHENTICATION_MODE {' 'typedef enum _NDIS_802_11_WEP_STATUS {' \
 	'typedef struct _NDIS_802_11_WEP {' 'enum dot11AuthAlgrthmNum {' 'typedef enum _rt_rf_power_state {' 'enum bss_type {' \
@@ -109,6 +110,7 @@ setters_extract.h: $(OSDEP)/ioctl_linux.c $(OSDEP)/mlme_linux.c $(INC)/rtw_secur
 	          '^u8 rtw_shared_key_cam_cipher[(]' "$(CORE)/rtw_security.c" \
 	          '^int rtw_shared_key_delete[(]' "$(CORE)/rtw_mlme.c" \
 	          '^void rtw_sec_next_setting[(]' "$(OSDEP)/mlme_linux.c" \
+	          '^static bool rtw_wx_wep_refused[(]' "$(OSDEP)/ioctl_linux.c" \
 	          '^static int rtw_set_wpa_ie[(]' "$(OSDEP)/ioctl_linux.c" \
 	          '^static int wpa_set_auth_algs[(]' "$(OSDEP)/ioctl_linux.c" \
 	          '^static int rtw_wx_set_enc[(]' "$(OSDEP)/ioctl_linux.c" \

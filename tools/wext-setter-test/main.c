@@ -441,6 +441,59 @@ static void test_enc(void)
 		CHECK(a->add_wep_calls == 0, "a key of index %u is installed", idx);
 	}
 
+	/*
+	 * A WPA or RSN association joined or being joined, or a WPA or RSN BSS
+	 * that is up: no request is taken (a key, a key ID alone, encryption
+	 * off). Each would switch the link's ciphers to WEP or to none and write
+	 * key ID 0 under the BSSID over the pairwise key's CAM entry. Nothing
+	 * written, no setting begun.
+	 */
+	{
+		static const u32 states[] = { WIFI_STATION_STATE | _FW_LINKED, WIFI_STATION_STATE | _FW_UNDER_LINKING,
+					      WIFI_AP_STATE };
+		static const struct { u16 flags, len; const char *what; } reqs[] = {
+			{ 1 | IW_ENCODE_OPEN, 5, "a key" },
+			{ 1 | IW_ENCODE_RESTRICTED, 13, "a shared-key key" },
+			{ 0, 5, "a key of the TX key ID" },
+			{ 2 | IW_ENCODE_OPEN, 0, "a key ID alone" },
+			{ IW_ENCODE_DISABLED, 0, "encryption off" },
+		};
+		unsigned int st, r;
+
+		for (st = 0; st < sizeof(states) / sizeof(states[0]); st++)
+			for (r = 0; r < sizeof(reqs) / sizeof(reqs[0]); r++) {
+				_adapter *a = fresh();
+				struct snap s;
+				int ret;
+
+				a->mlmepriv.fw_state = states[st];
+				a->mlmeextpriv.bstart_bss = (states[st] & WIFI_AP_STATE) != 0;
+				a->securitypriv.dot11AuthAlgrthm = dot11AuthAlgrthm_8021X;
+				a->securitypriv.dot11PrivacyAlgrthm = _AES_;
+				a->securitypriv.dot118021XGrpPrivacy = _AES_;
+				a->securitypriv.dot11DefKeylen[1] = 5;
+				snap(a, &s);
+				ret = set_enc(reqs[r].flags, reqs[r].len, "abcdefghijklm");
+				CHECK(ret == -EOPNOTSUPP, "%s on a WPA or RSN link (state 0x%x) is answered %d",
+				      reqs[r].what, states[st], ret);
+				CHECK(unchanged(a, &s) && a->add_wep_calls == 0 && a->tx_key_refreshes == 0,
+				      "%s on a WPA or RSN link (state 0x%x) changed something", reqs[r].what, states[st]);
+			}
+	}
+
+	/* a WEP link takes a key as before: static WEP is set on a link of its own */
+	{
+		_adapter *a = fresh();
+		int ret;
+
+		a->mlmepriv.fw_state = WIFI_STATION_STATE | _FW_LINKED;
+		a->securitypriv.dot11PrivacyAlgrthm = _WEP40_;
+		a->securitypriv.dot118021XGrpPrivacy = _WEP40_;
+		ret = set_enc(1 | IW_ENCODE_OPEN, 5, "abcde");
+		CHECK(ret == 0 && a->add_wep_calls == 1, "a key on a WEP link is answered %d (%u keys added)",
+		      ret, a->add_wep_calls);
+	}
+
 	for (idx = 0; idx <= WEP_KEYS; idx++) {
 		_adapter *a = fresh();
 

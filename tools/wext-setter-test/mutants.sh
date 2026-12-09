@@ -187,6 +187,20 @@ mutant "dynamic WEP: the AP's private ioctl looks the station up first (one not 
 mutant "dynamic WEP: the AP's private ioctl refuses it with -EOPNOTSUPP" $L \
 	's/(\tif \(strcmp\(param->u\.crypt\.alg, "WEP"\) == 0 && !is_broadcast_mac_addr\(param->sta_addr\)\) \{\n\t\tret = )-EINVAL;/$1-EOPNOTSUPP;/'
 
+# rtw_wx_set_enc() on a WPA or RSN link: refused whatever the request, before a setting is begun
+mutant "WPA link: rtw_wx_set_enc() takes its request" $L \
+	's/\tif \(rtw_wx_wep_refused\(padapter\)\)\n\t\treturn -EOPNOTSUPP;\n//'
+mutant "WPA link: rtw_wx_set_enc() refuses after it began a setting" $L \
+	's/(\tif \(rtw_wx_wep_refused\(padapter\)\)\n\t\treturn -EOPNOTSUPP;\n)((?:.*\n)*?\trtw_sec_next_setting\(padapter\);\n)/$2$1/'
+mutant "WPA link: a link being joined is not looked at" $L \
+	's/check_fwstate\(&padapter->mlmepriv, _FW_LINKED \| _FW_UNDER_LINKING\)/check_fwstate(\&padapter->mlmepriv, _FW_LINKED)/'
+mutant "WPA link: a joined link is not looked at" $L \
+	's/check_fwstate\(&padapter->mlmepriv, _FW_LINKED \| _FW_UNDER_LINKING\)/check_fwstate(\&padapter->mlmepriv, _FW_UNDER_LINKING)/'
+mutant "WPA link: a BSS that is up is not looked at" $L \
+	's/ \|\|\n\t\tpadapter->mlmeextpriv\.bstart_bss\) &&/) \&\&/'
+mutant "WPA link: a WEP link refuses too" $L \
+	's/\) &&\n\t       rtw_wep_key_add_refused\(&padapter->securitypriv\);/);/'
+
 echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"
 [ "$fail" -eq 0 ]
