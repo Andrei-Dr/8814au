@@ -709,6 +709,7 @@
       "DfsState": {"enum": ["usable", "unavailable", "available"], "x-uapi-enum": "nl80211_dfs_state",
                    "description": "nl80211's DFS states of a channel"},
       "Alpha2": {"type": "string", "pattern": "^([A-Z]{2}|00)$",
+                 "x-policy": "the SDK takes a country in capitals, the regulatory database's own form (the kernel's check also lets lowercase letters through)",
                  "description": "An ISO 3166-1 alpha-2 country code in capitals, or 00 for the world domain."},
       "RegRule": {"type": "object", "additionalProperties": false,
                   "required": ["start_khz", "end_khz", "max_bw_khz", "max_ant_gain_mbi", "max_eirp_mbm", "max_psd_dbm_mhz",
