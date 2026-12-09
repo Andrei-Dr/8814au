@@ -651,16 +651,19 @@ static inline bool rtw_shared_key_tx_in_use(const struct security_priv *sec, u32
 /*
  * Whether the key a frame is encrypted with in software is there now. A
  * unicast TKIP or CCMP frame carries a copy of its pairwise key, taken when
- * the frame was bound to it. Every other frame is encrypted with a key of
- * the interface as it is when the frame is sent: a WEP frame with the
- * default key of the transmit index, a group-addressed TKIP or CCMP frame
- * with the current group key. The frame waits in a queue between the two
+ * the frame was bound to it. Every other frame takes its key from the
+ * interface when it is sent: a WEP frame the default key of the transmit
+ * index, a group-addressed TKIP or CCMP frame (and its Michael MIC) the
+ * group key of keyid, the key ID the frame was bound to and its IV names
+ * (pkt_attrib.key_idx). The frame waits in a queue between the two
  * moments, and the key may have gone meanwhile (the BSS stopped, the
- * association ended): a key ID without a key holds zeroes, and a WEP slot
- * without a length keys RC4 with the frame's own IV alone. Such a frame is
- * not encrypted and not sent (xmitframe_swencrypt()).
+ * association ended, the key ID was deleted after a rekey): a key ID
+ * without a key holds zeroes, and a WEP slot without a length keys RC4 with
+ * the frame's own IV alone. Such a frame is not encrypted and not sent
+ * (xmitframe_swencrypt(), xmitframe_addmic()). keyid is not read for a WEP
+ * frame or a unicast one.
  */
-static inline bool rtw_tx_shared_key_there(const struct security_priv *sec, u8 encrypt, bool group)
+static inline bool rtw_tx_shared_key_there(const struct security_priv *sec, u8 encrypt, bool group, u32 keyid)
 {
 	u32 len;
 
@@ -673,7 +676,7 @@ static inline bool rtw_tx_shared_key_there(const struct security_priv *sec, u8 e
 		return len == 5 || len == 13;
 	case _TKIP_:
 	case _AES_:
-		return !group || rtw_group_key_slot_ready(sec, sec->dot118021XGrpKeyid);
+		return !group || rtw_group_key_slot_ready(sec, keyid);
 	default:
 		return true;
 	}

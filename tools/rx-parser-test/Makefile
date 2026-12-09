@@ -466,7 +466,47 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_debug.c $(CORE)/rtw_
 	 awk -v fn=rtw_rx_shared_key_remove -v lock='adapter->security_key_mutex' -v extra='rtw_shared_key_remove(sec, idx);' -f bip_lock.awk $(CORE)/rtw_recv.c || \
 		{ echo "wiring: a write of the management group key's state (key, key ID, packet number, installed, the same-key mark) is made without security_key_mutex, under which rtw_mgmt_xmitframe_coalesce() signs with it"; exit 1; }
 	@awk '/^static s32 xmitframe_swencrypt\(/ { p = 1 } \
-	     p && /^\t\tif \(!rtw_tx_shared_key_there\(psecuritypriv, pattrib->encrypt, group\)\)$$/ { a++; w = 1; next } \
+	     p && /^\t\tif \(!rtw_tx_shared_key_there\(psecuritypriv, pattrib->encrypt, group, pattrib->key_idx\)\)$$/ { a++ } \
+	     p && /^\t\tif \(group && \(pattrib->encrypt == _TKIP_ \|\| pattrib->encrypt == _AES_\)\)$$/ { if (a == 1) c = 1; next } \
+	     p && c == 1 { c = index($$0, "_rtw_memcpy(pattrib->dot118021x_UncstKey.skey, psecuritypriv->dot118021XGrpKey[pattrib->key_idx].skey, 16);") ? 2 : 0; next } \
+	     p && /^\t\tswitch \(pattrib->encrypt\) \{$$/ { if (c == 2) sw = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !sw }' $(CORE)/rtw_xmit.c && \
+	 awk '/^u32\trtw_tkip_encrypt\(/ { p = 1; n++ } /^u32\trtw_aes_encrypt\(/ { p = 1; n++ } \
+	     p && !/^[ \t]*(\/\*|\*)/ && index($$0, "dot118021XGrpKey") { bad = 1 } \
+	     p && /^\t\t\tprwskey = pattrib->dot118021x_UncstKey\.skey;$$/ { k++ } \
+	     p && /^}/ { p = 0 } \
+	     END { exit !(n == 2 && k == 2 && !bad) }' $(CORE)/rtw_security.c && \
+	 awk '/^static s32 xmitframe_addmic\(/ { p = 1 } \
+	     p && index($$0, "dot118021XGrpKeyid") && !/^[ \t]*(\/\*|\*)/ { bad = 1 } \
+	     p && /^\t\t\tif \(bmcst\) \{$$/ { c = 1; next } \
+	     p && c == 1 { c = /^\t\t\t\tif \(!rtw_tx_shared_key_there\(psecuritypriv, _TKIP_, true, pattrib->key_idx\)\)$$/ ? 2 : 0; next } \
+	     p && c == 2 { c = /^\t\t\t\t\treturn _FAIL;$$/ ? 3 : 0; next } \
+	     p && c == 3 { c = index($$0, "_rtw_memcpy(pattrib->dot11tkiptxmickey.skey, psecuritypriv->dot118021XGrptxmickey[pattrib->key_idx].skey, 16);") ? 4 : 0; next } \
+	     p && c == 4 { c = /^\t\t\t\tsmp_rmb\(\);$$/ ? 5 : 0; next } \
+	     p && c == 5 { c = /^\t\t\t\tif \(!rtw_tx_shared_key_there\(psecuritypriv, _TKIP_, true, pattrib->key_idx\)\)$$/ ? 6 : 0; next } \
+	     p && c == 6 { c = /^\t\t\t\t\treturn _FAIL;$$/ ? 7 : 0; next } \
+	     p && c == 7 { c = /^\t\t\t\}$$/ ? 8 : 0; next } \
+	     p && c == 8 && /^\t\t\trtw_secmicsetkey\(&micdata, &pattrib->dot11tkiptxmickey\.skey\[0\]\);$$/ { ok = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !(ok && !bad) }' $(CORE)/rtw_xmit.c && \
+	 awk '/^enum rtw_mgmt_protect rtw_mgmt_xmitframe_coalesce\(/ { p = 1 } \
+	     p && /^\t\tAES_IV\(pattrib->iv, \(\*pn\), kid\);$$/ { c = 1; next } \
+	     p && c == 1 && /^\t\t\/\*/ { next } \
+	     p && c == 1 { if (/^\t\tpattrib->key_idx = kid;$$/) ok = 1; c = 0 } \
+	     p && /^}/ { exit } \
+	     END { exit !ok }' $(CORE)/rtw_xmit.c && \
+	 awk '/^void rtw_shared_key_remove\(/ { p = 1 } \
+	     p && /^\t\t\tsec->dot11DefKeylen\[idx\] = 0;$$/ { w = 1 } \
+	     p && /^\t\t\tsec->grp_key_in_place &= \(u8\)~BIT\(idx\);$$/ { g = 1 } \
+	     p && /^\t\t\tsmp_wmb\(\);$$/ { if (w == 1) w = 2; if (g == 1) g = 2 } \
+	     p && index($$0, "_rtw_memset(&sec->dot11DefKey[idx], ") { if (w == 2) w = 3; else bad = 1 } \
+	     p && index($$0, "_rtw_memset(&sec->dot118021XGrpKey[idx], ") { if (g == 2) g = 3; else bad = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !(w == 3 && g == 3 && !bad) }' $(CORE)/rtw_security.c || \
+		{ echo "wiring: a group-addressed TKIP or CCMP frame is encrypted, and its Michael MIC made, with the group key of the key ID it was bound to (key_idx, what its IV names; a management frame sets it), copied once into the frame between a look and a look behind smp_rmb(); rtw_tkip_encrypt() and rtw_aes_encrypt() read the frame's copy only; rtw_shared_key_remove() clears a key ID's mark and length, then smp_wmb(), then the bytes"; exit 1; }
+	@awk '/^static s32 xmitframe_swencrypt\(/ { p = 1 } \
+	     p && /^\t\tif \(!rtw_tx_shared_key_there\(psecuritypriv, pattrib->encrypt, group, pattrib->key_idx\)\)$$/ { a++; w = 1; next } \
 	     p && w { if (/^\t\t\treturn _FAIL;$$/) f++; w = 0 } \
 	     p && /^\t\tswitch \(pattrib->encrypt\) \{$$/ { if (a == 1 && f == 1) sw = 1 } \
 	     p && /^\t\tsmp_rmb\(\);$$/ { if (sw && a == 1) rb = 1 } \

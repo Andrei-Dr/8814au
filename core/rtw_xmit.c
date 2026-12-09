@@ -1915,23 +1915,33 @@ static s32 xmitframe_addmic(_adapter *padapter, struct xmit_frame *pxmitframe)
 
 			pframe = pxmitframe->buf_addr + hw_hdr_offset;
 
+			/*
+			 * A group-addressed frame: the MIC key of the group key of
+			 * the key ID the frame was bound to, which its IV names
+			 * (key_idx), copied once into the frame, as a unicast frame
+			 * carries its pairwise MIC key. Whether the MAC or software
+			 * encrypts the frame, its MIC is made here. The key ID is
+			 * asked before the copy and again behind smp_rmb() after
+			 * it: whoever takes the key away clears that first, then
+			 * smp_wmb(), then the bytes (rtw_shared_key_remove(),
+			 * stop_ap_mode(), rtw_sec_state_reset()), so a copy that
+			 * took a zeroed byte finds no key.
+			 */
 			if (bmcst) {
-				if (_rtw_memcmp(psecuritypriv->dot118021XGrptxmickey[psecuritypriv->dot118021XGrpKeyid].skey, null_key, 16) == _TRUE) {
-					/* DbgPrint("\nxmitframe_addmic:stainfo->dot11tkiptxmickey==0\n"); */
-					/* rtw_msleep_os(10); */
+				if (!rtw_tx_shared_key_there(psecuritypriv, _TKIP_, true, pattrib->key_idx))
 					return _FAIL;
-				}
-				/* start to calculate the mic code */
-				rtw_secmicsetkey(&micdata, psecuritypriv->dot118021XGrptxmickey[psecuritypriv->dot118021XGrpKeyid].skey);
-			} else {
-				if (_rtw_memcmp(&pattrib->dot11tkiptxmickey.skey[0], null_key, 16) == _TRUE) {
-					/* DbgPrint("\nxmitframe_addmic:stainfo->dot11tkiptxmickey==0\n"); */
-					/* rtw_msleep_os(10); */
+				_rtw_memcpy(pattrib->dot11tkiptxmickey.skey, psecuritypriv->dot118021XGrptxmickey[pattrib->key_idx].skey, 16);
+				smp_rmb();
+				if (!rtw_tx_shared_key_there(psecuritypriv, _TKIP_, true, pattrib->key_idx))
 					return _FAIL;
-				}
-				/* start to calculate the mic code */
-				rtw_secmicsetkey(&micdata, &pattrib->dot11tkiptxmickey.skey[0]);
 			}
+			if (_rtw_memcmp(&pattrib->dot11tkiptxmickey.skey[0], null_key, 16) == _TRUE) {
+				/* DbgPrint("\nxmitframe_addmic:stainfo->dot11tkiptxmickey==0\n"); */
+				/* rtw_msleep_os(10); */
+				return _FAIL;
+			}
+			/* start to calculate the mic code */
+			rtw_secmicsetkey(&micdata, &pattrib->dot11tkiptxmickey.skey[0]);
 
 			if (pframe[1] & 1) { /* ToDS==1 */
 				rtw_secmicappend(&micdata, &pframe[16], 6);  /* DA */
@@ -2010,8 +2020,21 @@ static s32 xmitframe_swencrypt(_adapter *padapter, struct xmit_frame *pxmitframe
 		 * under the frame's own IV: the frame fails instead, and its
 		 * caller does not send it.
 		 */
-		if (!rtw_tx_shared_key_there(psecuritypriv, pattrib->encrypt, group))
+		if (!rtw_tx_shared_key_there(psecuritypriv, pattrib->encrypt, group, pattrib->key_idx))
 			return _FAIL;
+
+		/*
+		 * A group-addressed TKIP or CCMP frame is encrypted with the
+		 * group key of the key ID it was bound to, which its IV names
+		 * (key_idx), not with the current one: across a group rekey the
+		 * two differ, and a receiver decrypts with the key its IV
+		 * names. The key is copied once into the frame, as a unicast
+		 * frame carries its pairwise key, and every fragment is
+		 * encrypted with that copy (rtw_tkip_encrypt(),
+		 * rtw_aes_encrypt()).
+		 */
+		if (group && (pattrib->encrypt == _TKIP_ || pattrib->encrypt == _AES_))
+			_rtw_memcpy(pattrib->dot118021x_UncstKey.skey, psecuritypriv->dot118021XGrpKey[pattrib->key_idx].skey, 16);
 
 		switch (pattrib->encrypt) {
 		case _WEP40_:
@@ -2035,11 +2058,12 @@ static s32 xmitframe_swencrypt(_adapter *padapter, struct xmit_frame *pxmitframe
 		/*
 		 * The key may have gone while it was read. Whoever zeroes it
 		 * stores "no key" first, then smp_wmb(), then the zeroes
-		 * (stop_ap_mode(), rtw_sec_state_reset()): an encryption that
-		 * read a zeroed byte finds no key here.
+		 * (stop_ap_mode(), rtw_sec_state_reset(),
+		 * rtw_shared_key_remove()): an encryption, or a copy, that read
+		 * a zeroed byte finds no key here.
 		 */
 		smp_rmb();
-		if (!rtw_tx_shared_key_there(psecuritypriv, pattrib->encrypt, group))
+		if (!rtw_tx_shared_key_there(psecuritypriv, pattrib->encrypt, group, pattrib->key_idx))
 			return _FAIL;
 	}
 
@@ -3417,6 +3441,8 @@ enum rtw_mgmt_protect rtw_mgmt_xmitframe_coalesce(_adapter *padapter, _pkt *pkt,
 		if (pn_uc && pattrib->key_type != IEEE80211W_WRONG_KEY)
 			_rtw_memcpy(pattrib->dot118021x_UncstKey.skey, pn_sta->dot118021x_UncstKey.skey, 16);
 		AES_IV(pattrib->iv, (*pn), kid);
+		/* the key ID the IV names: a group-addressed frame is encrypted with its key (xmitframe_swencrypt()) */
+		pattrib->key_idx = kid;
 		if (pn_sta)
 			spin_unlock_bh(&pn_sta->sta_xmitpriv.tx_key_lock);
 		break;

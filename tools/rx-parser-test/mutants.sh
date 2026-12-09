@@ -1347,21 +1347,21 @@ mutant "tx shared key: a WEP frame is encrypted with a slot that holds no key" r
 mutant "tx shared key: a WEP frame is encrypted with a transmit index outside the table" rtw_security.h \
 	's/\t\tif \(sec->dot11PrivacyKeyIndex >= WEP_KEYS\)\n\t\t\treturn false;\n/\t\tif (sec->dot11PrivacyKeyIndex >= 6)\n\t\t\treturn false;\n/'
 mutant "tx shared key: a group frame is encrypted whatever the group key" rtw_security.h \
-	's/\t\treturn !group \|\| rtw_group_key_slot_ready\(sec, sec->dot118021XGrpKeyid\);/\t\treturn true;/'
+	's/\t\treturn !group \|\| rtw_group_key_slot_ready\(sec, keyid\);/\t\treturn true;/'
 mutant "tx shared key: a unicast frame is refused without a group key" rtw_security.h \
-	's/\t\treturn !group \|\| rtw_group_key_slot_ready\(sec, sec->dot118021XGrpKeyid\);/\t\treturn rtw_group_key_slot_ready(sec, sec->dot118021XGrpKeyid);/'
+	's/\t\treturn !group \|\| rtw_group_key_slot_ready\(sec, keyid\);/\t\treturn rtw_group_key_slot_ready(sec, keyid);/'
 mutant "tx shared key: a group frame goes by the installed flag alone" rtw_security.h \
-	's/\t\treturn !group \|\| rtw_group_key_slot_ready\(sec, sec->dot118021XGrpKeyid\);/\t\treturn !group || sec->binstallGrpkey != _FALSE;/'
+	's/\t\treturn !group \|\| rtw_group_key_slot_ready\(sec, keyid\);/\t\treturn !group || sec->binstallGrpkey != _FALSE;/'
 mutant "tx shared key: a frame without a cipher is refused" rtw_security.h \
-	's/(\t\treturn !group \|\| rtw_group_key_slot_ready\(sec, sec->dot118021XGrpKeyid\);\n\tdefault:\n)\t\treturn true;/$1\t\treturn false;/'
+	's/(\t\treturn !group \|\| rtw_group_key_slot_ready\(sec, keyid\);\n\tdefault:\n)\t\treturn true;/$1\t\treturn false;/'
 mutant "tx shared key: a frame is encrypted without a look at its key" rtw_xmit.c \
-	's/\t\tif \(!rtw_tx_shared_key_there\(psecuritypriv, pattrib->encrypt, group\)\)\n\t\t\treturn _FAIL;\n(\n\t\tswitch \(pattrib->encrypt\) \{)/$1/'
+	's/\t\tif \(!rtw_tx_shared_key_there\(psecuritypriv, pattrib->encrypt, group, pattrib->key_idx\)\)\n\t\t\treturn _FAIL;\n(\n\t\t\/\*\n\t\t \* A group-addressed TKIP or CCMP frame is encrypted with the)/$1/'
 mutant "tx shared key: a key that went while the frame was encrypted is not noticed" rtw_xmit.c \
-	's/\t\tsmp_rmb\(\);\n\t\tif \(!rtw_tx_shared_key_there\(psecuritypriv, pattrib->encrypt, group\)\)\n\t\t\treturn _FAIL;\n//'
+	's/\t\tsmp_rmb\(\);\n\t\tif \(!rtw_tx_shared_key_there\(psecuritypriv, pattrib->encrypt, group, pattrib->key_idx\)\)\n\t\t\treturn _FAIL;\n//'
 mutant "tx shared key: the second look has no barrier" rtw_xmit.c \
 	's/\t\tsmp_rmb\(\);\n(\t\tif \(!rtw_tx_shared_key_there)/$1/'
 mutant "tx shared key: a frame without its key is answered as encrypted" rtw_xmit.c \
-	's/(\t\tif \(!rtw_tx_shared_key_there\(psecuritypriv, pattrib->encrypt, group\)\)\n)\t\t\treturn _FAIL;(\n\n\t\tswitch)/$1\t\t\treturn _SUCCESS;$2/'
+	's/(\t\tif \(!rtw_tx_shared_key_there\(psecuritypriv, pattrib->encrypt, group, pattrib->key_idx\)\)\n)\t\t\treturn _FAIL;(\n\n\t\t\/\*\n\t\t \* A group-addressed TKIP)/$1\t\t\treturn _SUCCESS;$2/'
 mutant "tx shared key: a data frame that was not encrypted is sent" rtw_xmit.c \
 	's/\tif \(xmitframe_swencrypt\(padapter, pxmitframe\) == _FAIL\) \{\n\t\tres = _FAIL;\n\t\tgoto exit;\n\t\}\n\n(\tif \(bmcst == _FALSE\))/\txmitframe_swencrypt(padapter, pxmitframe);\n\n$1/'
 mutant "tx shared key: a management frame that was not encrypted is sent" rtw_xmit.c \
@@ -1391,7 +1391,7 @@ mutant "remove: a group key is installed after the current one went" $S \
 mutant "remove: another key ID's removal takes the current group key" $S \
 	's/\t\t\tif \(sec->dot118021XGrpKeyid == idx\)\n(\t\t\t\tsec->binstallGrpkey = _FALSE;)/$1/'
 mutant "remove: the bytes go before the flag a reader asks" $S \
-	's/(\t\t\tif \(sec->dot118021XGrpKeyid == idx\)\n\t\t\t\tsec->binstallGrpkey = _FALSE;\n)(\t\t\tsec->grp_key_in_place &= \(u8\)~BIT\(idx\);\n)(\t\t\t_rtw_memset\(&sec->dot118021XGrpKey\[idx\], 0, sizeof\(sec->dot118021XGrpKey\[idx\]\)\);\n)/$3$1$2/'
+	's/(\t\t\tif \(sec->dot118021XGrpKeyid == idx\)\n\t\t\t\tsec->binstallGrpkey = _FALSE;\n)(\t\t\tsec->grp_key_in_place &= \(u8\)~BIT\(idx\);\n)\t\t\tsmp_wmb\(\);\n(\t\t\t_rtw_memset\(&sec->dot118021XGrpKey\[idx\], 0, sizeof\(sec->dot118021XGrpKey\[idx\]\)\);\n)/$3$1$2/'
 mutant "remove: a WEP key keeps its length" $S \
 	's/\t\t\tsec->dot11DefKeylen\[idx\] = 0;\n//'
 mutant "remove: a WEP key's bytes stay" $S \
@@ -1483,6 +1483,33 @@ mutant "bip lock: stop_ap_mode() leaves the lock before it zeroes" rtw_ap.c \
 	's/(\t\trtw_zero_keep\(&padapter->securitypriv, [^\n]*\n\t\}\n)\t_exit_critical_bh\(&padapter->security_key_mutex, &irqL\);\n/\t_exit_critical_bh(&padapter->security_key_mutex, &irqL);\n$1/'
 mutant "bip lock: a deleted key leaves the table without the lock" rtw_recv.c \
 	's/\t_enter_critical_bh\(&adapter->security_key_mutex, &irqL\);\n(\trtw_shared_key_remove\(sec, idx\);\n)\t_exit_critical_bh\(&adapter->security_key_mutex, &irqL\);\n/$1/'
+# a group-addressed frame is encrypted, and its Michael MIC made, with the key of the key ID its IV names, copied once
+mutant "group key id: the look at the key goes by the current key ID" rtw_security.h \
+	's/\t\treturn !group \|\| rtw_group_key_slot_ready\(sec, keyid\);/\t\treturn !group || rtw_group_key_slot_ready(sec, sec->dot118021XGrpKeyid);/'
+mutant "group key id: a group frame is encrypted with the current key ID's key" rtw_xmit.c \
+	's/psecuritypriv->dot118021XGrpKey\[pattrib->key_idx\]\.skey, 16\);/psecuritypriv->dot118021XGrpKey[psecuritypriv->dot118021XGrpKeyid].skey, 16);/'
+mutant "group key id: a group frame is not given its own key" rtw_xmit.c \
+	's/\t\tif \(group && \(pattrib->encrypt == _TKIP_ \|\| pattrib->encrypt == _AES_\)\)\n\t\t\t_rtw_memcpy\([^\n]*\n//'
+mutant "group key id: rtw_tkip_encrypt() reads the current group key" rtw_security.c \
+	's/(\t\t\t \* xmitframe_swencrypt\(\) before this call\.\n\t\t\t \*\/\n)\t\t\tprwskey = pattrib->dot118021x_UncstKey\.skey;/$1\t\t\tprwskey = IS_MCAST(pattrib->ra) ? psecuritypriv->dot118021XGrpKey[psecuritypriv->dot118021XGrpKeyid].skey : pattrib->dot118021x_UncstKey.skey;/'
+mutant "group key id: rtw_aes_encrypt() reads the current group key" rtw_security.c \
+	's/(\t\t\t\/\* the frame\x27s own key, as in rtw_tkip_encrypt\(\) \*\/\n)\t\t\tprwskey = pattrib->dot118021x_UncstKey\.skey;/$1\t\t\tprwskey = IS_MCAST(pattrib->ra) ? psecuritypriv->dot118021XGrpKey[psecuritypriv->dot118021XGrpKeyid].skey : pattrib->dot118021x_UncstKey.skey;/'
+mutant "group key id: a management frame keeps a key ID its IV does not name" rtw_xmit.c \
+	's/\t\tpattrib->key_idx = kid;\n//'
+mutant "group mic: the MIC key is taken from the current key ID" rtw_xmit.c \
+	's/psecuritypriv->dot118021XGrptxmickey\[pattrib->key_idx\]\.skey, 16\);/psecuritypriv->dot118021XGrptxmickey[psecuritypriv->dot118021XGrpKeyid].skey, 16);/'
+mutant "group mic: the MIC key is copied without a look at its key ID" rtw_xmit.c \
+	's/(\t\t\tif \(bmcst\) \{\n)\t\t\t\tif \(!rtw_tx_shared_key_there\(psecuritypriv, _TKIP_, true, pattrib->key_idx\)\)\n\t\t\t\t\treturn _FAIL;\n/$1/'
+mutant "group mic: a MIC key that went while it was copied is not noticed" rtw_xmit.c \
+	's/\t\t\t\tsmp_rmb\(\);\n\t\t\t\tif \(!rtw_tx_shared_key_there\(psecuritypriv, _TKIP_, true, pattrib->key_idx\)\)\n\t\t\t\t\treturn _FAIL;\n//'
+mutant "group mic: the second look has no barrier" rtw_xmit.c \
+	's/\t\t\t\tsmp_rmb\(\);\n(\t\t\t\tif \(!rtw_tx_shared_key_there\(psecuritypriv, _TKIP_)/$1/'
+mutant "group mic: a group frame's MIC is made with the frame's empty copy" rtw_xmit.c \
+	's/\t\t\t\t_rtw_memcpy\(pattrib->dot11tkiptxmickey\.skey, [^\n]*\n//'
+mutant "remove: a group key's bytes go with no barrier behind its mark" $S \
+	's/(\t\t\tsec->grp_key_in_place &= \(u8\)~BIT\(idx\);\n)\t\t\tsmp_wmb\(\);\n/$1/'
+mutant "remove: a WEP key's bytes go with no barrier behind its length" $S \
+	's/(\t\t\tsec->key_mask &= \(u8\)~BIT\(idx\);\n)\t\t\tsmp_wmb\(\);\n/$1/'
 mutant "join: a WPS join marks the entry as linked before its port is shut" rtw_mlme.c \
 	's/(\t\tif \(padapter->securitypriv\.wps_ie_len != 0\) \{\n\t\t\tpsta->ieee8021x_blocked = _TRUE;\n\t\t\tpadapter->securitypriv\.wps_ie_len = 0;\n.*?\n\t\t\}\n\n)(\t\tupdate_sta_info\(padapter, psta\);\n\n)/$2$1/s'
 # a join that is neither WPS nor 802.1X opens the port a reassociation may have kept shut (nokey_sites.awk)

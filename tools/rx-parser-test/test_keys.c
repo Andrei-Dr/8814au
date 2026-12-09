@@ -815,57 +815,69 @@ static void test_tx_shared_key(void)
 	struct security_priv sec;
 	u32 idx;
 
-	/* an AP with its current group key at key ID 2 */
+	/*
+	 * An AP with group keys at key IDs 1 and 2, the current one 2. A group
+	 * frame is encrypted with the key of the key ID it was bound to, which
+	 * its IV names: after a rekey, a frame bound before it still names the
+	 * key ID of the key before, and that key is there until it is deleted.
+	 */
 	shared_fill(&sec);
-	CHECK(rtw_tx_shared_key_there(&sec, _AES_, 1) && rtw_tx_shared_key_there(&sec, _TKIP_, 1), "a group frame finds no key with the group key in place");
-	CHECK(rtw_tx_shared_key_there(&sec, _AES_, 0) && rtw_tx_shared_key_there(&sec, _TKIP_, 0), "a unicast frame is refused with the group key in place");
-	/* the BSS stopped: the state is zeroed, the flag first */
-	sec.binstallGrpkey = _FALSE;
-	CHECK(!rtw_tx_shared_key_there(&sec, _AES_, 1) && !rtw_tx_shared_key_there(&sec, _TKIP_, 1), "a group frame is encrypted with no group key installed");
-	CHECK(rtw_tx_shared_key_there(&sec, _AES_, 0) && rtw_tx_shared_key_there(&sec, _TKIP_, 0), "a unicast frame, which carries its key, is refused without a group key");
-	memset(&sec, 0, sizeof(sec));
-	CHECK(!rtw_tx_shared_key_there(&sec, _AES_, 1) && !rtw_tx_shared_key_there(&sec, _TKIP_, 1), "a group frame is encrypted under a zeroed state");
-	CHECK(rtw_tx_shared_key_there(&sec, _AES_, 0), "a unicast frame is refused under a zeroed state");
-	/* installed, but the current key ID holds no key */
+	CHECK(rtw_tx_shared_key_there(&sec, _AES_, 1, 2) && rtw_tx_shared_key_there(&sec, _TKIP_, 1, 2), "a group frame bound to the current key ID finds no key");
+	CHECK(rtw_tx_shared_key_there(&sec, _AES_, 1, 1) && rtw_tx_shared_key_there(&sec, _TKIP_, 1, 1), "a group frame bound to the key ID before a rekey finds no key");
+	CHECK(!rtw_tx_shared_key_there(&sec, _AES_, 1, 3) && !rtw_tx_shared_key_there(&sec, _TKIP_, 1, 0), "a group frame is encrypted with a key ID that holds no key");
+	CHECK(!rtw_tx_shared_key_there(&sec, _AES_, 1, 4) && !rtw_tx_shared_key_there(&sec, _AES_, 1, 5), "a group frame is encrypted with a management group key's ID");
+	CHECK(!rtw_tx_shared_key_there(&sec, _AES_, 1, 40), "a group frame is encrypted with a key ID outside the table");
+	CHECK(rtw_tx_shared_key_there(&sec, _AES_, 0, 3) && rtw_tx_shared_key_there(&sec, _TKIP_, 0, 3), "a unicast frame is refused with the group key in place");
+	/* the key ID the frame was bound to is deleted after the rekey: its mark goes first */
+	sec.grp_key_in_place &= (u8)~BIT(1);
+	CHECK(!rtw_tx_shared_key_there(&sec, _AES_, 1, 1), "a group frame is encrypted under a deleted key ID");
+	CHECK(rtw_tx_shared_key_there(&sec, _AES_, 1, 2), "a group frame bound to the current key ID is refused after another key ID went");
+	/* the current key ID changes: a frame is not moved to it */
 	shared_fill(&sec);
 	sec.dot118021XGrpKeyid = 3;
-	CHECK(!rtw_tx_shared_key_there(&sec, _AES_, 1), "a group frame is encrypted with a current key ID that holds no key");
-	sec.dot118021XGrpKeyid = 5;
-	CHECK(!rtw_tx_shared_key_there(&sec, _AES_, 1), "a group frame is encrypted with a management group key's ID");
+	CHECK(rtw_tx_shared_key_there(&sec, _AES_, 1, 2), "a group frame bound to key ID 2 is refused because the current key ID holds no key");
+	/* the BSS stopped: the state is zeroed, the flag first */
+	shared_fill(&sec);
+	sec.binstallGrpkey = _FALSE;
+	CHECK(!rtw_tx_shared_key_there(&sec, _AES_, 1, 2) && !rtw_tx_shared_key_there(&sec, _TKIP_, 1, 1), "a group frame is encrypted with no group key installed");
+	CHECK(rtw_tx_shared_key_there(&sec, _AES_, 0, 2) && rtw_tx_shared_key_there(&sec, _TKIP_, 0, 2), "a unicast frame, which carries its key, is refused without a group key");
+	memset(&sec, 0, sizeof(sec));
+	CHECK(!rtw_tx_shared_key_there(&sec, _AES_, 1, 0) && !rtw_tx_shared_key_there(&sec, _TKIP_, 1, 1), "a group frame is encrypted under a zeroed state");
+	CHECK(rtw_tx_shared_key_there(&sec, _AES_, 0, 0), "a unicast frame is refused under a zeroed state");
 
 	/* WEP: the default key of the transmit index, group-addressed or not */
 	shared_fill(&sec);
 	sec.dot11PrivacyAlgrthm = _WEP104_;
 	for (idx = 0; idx < 4; idx++) {
 		sec.dot11PrivacyKeyIndex = idx;
-		CHECK(!rtw_tx_shared_key_there(&sec, _WEP104_, 0) && !rtw_tx_shared_key_there(&sec, _WEP40_, 1), "a WEP frame is encrypted with empty slot %u", idx);
+		CHECK(!rtw_tx_shared_key_there(&sec, _WEP104_, 0, 0) && !rtw_tx_shared_key_there(&sec, _WEP40_, 1, 0), "a WEP frame is encrypted with empty slot %u", idx);
 		sec.dot11DefKeylen[idx] = 13;
-		CHECK(rtw_tx_shared_key_there(&sec, _WEP104_, 0) && rtw_tx_shared_key_there(&sec, _WEP104_, 1), "a WEP frame finds no key in slot %u", idx);
+		CHECK(rtw_tx_shared_key_there(&sec, _WEP104_, 0, 0) && rtw_tx_shared_key_there(&sec, _WEP104_, 1, 0), "a WEP frame finds no key in slot %u", idx);
 		sec.dot11DefKeylen[idx] = 5;
-		CHECK(rtw_tx_shared_key_there(&sec, _WEP40_, 0), "a WEP40 frame finds no key in slot %u", idx);
+		CHECK(rtw_tx_shared_key_there(&sec, _WEP40_, 0, 0), "a WEP40 frame finds no key in slot %u", idx);
 		sec.dot11DefKeylen[idx] = 0;
 	}
 	/* a length no key has, and a transmit index no slot has */
 	sec.dot11PrivacyKeyIndex = 1;
 	sec.dot11DefKeylen[1] = 3;
-	CHECK(!rtw_tx_shared_key_there(&sec, _WEP40_, 0), "a WEP frame is encrypted with a 3-byte key");
+	CHECK(!rtw_tx_shared_key_there(&sec, _WEP40_, 0, 0), "a WEP frame is encrypted with a 3-byte key");
 	sec.dot11DefKeylen[1] = 16;
-	CHECK(!rtw_tx_shared_key_there(&sec, _WEP104_, 0), "a WEP frame is encrypted with a 16-byte key");
+	CHECK(!rtw_tx_shared_key_there(&sec, _WEP104_, 0, 0), "a WEP frame is encrypted with a 16-byte key");
 	sec.dot11DefKeylen[4] = 13;
 	sec.dot11DefKeylen[5] = 13;
 	sec.dot11PrivacyKeyIndex = 4;
-	CHECK(!rtw_tx_shared_key_there(&sec, _WEP104_, 0), "a WEP frame is encrypted with transmit index 4");
+	CHECK(!rtw_tx_shared_key_there(&sec, _WEP104_, 0, 0), "a WEP frame is encrypted with transmit index 4");
 	sec.dot11PrivacyKeyIndex = 0x7fffffff;
-	CHECK(!rtw_tx_shared_key_there(&sec, _WEP104_, 0), "a WEP frame is encrypted with a transmit index outside the table");
+	CHECK(!rtw_tx_shared_key_there(&sec, _WEP104_, 0, 0), "a WEP frame is encrypted with a transmit index outside the table");
 	/* a WEP slot does not stand in for the group key, nor the group key for a WEP slot */
 	shared_fill(&sec);
-	CHECK(!rtw_tx_shared_key_there(&sec, _WEP104_, 1), "a WEP frame is encrypted because a group key is installed");
+	CHECK(!rtw_tx_shared_key_there(&sec, _WEP104_, 1, 0), "a WEP frame is encrypted because a group key is installed");
 	sec.binstallGrpkey = _FALSE;
 	sec.dot11DefKeylen[0] = 13;
-	CHECK(!rtw_tx_shared_key_there(&sec, _AES_, 1), "a group CCMP frame is encrypted because a WEP slot holds a key");
+	CHECK(!rtw_tx_shared_key_there(&sec, _AES_, 1, 0), "a group CCMP frame is encrypted because a WEP slot holds a key");
 	/* a frame that is not encrypted, or by a cipher with its own keys, is not this rule's */
 	memset(&sec, 0, sizeof(sec));
-	CHECK(rtw_tx_shared_key_there(&sec, _NO_PRIVACY_, 1) && rtw_tx_shared_key_there(&sec, _NO_PRIVACY_, 0), "a frame without a cipher is refused");
+	CHECK(rtw_tx_shared_key_there(&sec, _NO_PRIVACY_, 1, 0) && rtw_tx_shared_key_there(&sec, _NO_PRIVACY_, 0, 0), "a frame without a cipher is refused");
 }
 
 void test_keys(void)

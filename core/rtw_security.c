@@ -766,12 +766,13 @@ u32	rtw_tkip_encrypt(_adapter *padapter, u8 *pxmitframe)
 						}
 			*/
 
-			if (IS_MCAST(pattrib->ra))
-				prwskey = psecuritypriv->dot118021XGrpKey[psecuritypriv->dot118021XGrpKeyid].skey;
-			else {
-				/* prwskey=&stainfo->dot118021x_UncstKey.skey[0]; */
-				prwskey = pattrib->dot118021x_UncstKey.skey;
-			}
+			/*
+			 * The frame's own key: a unicast frame's pairwise key, copied
+			 * when it was bound; a group-addressed frame's group key, of
+			 * the key ID its IV names, copied once by
+			 * xmitframe_swencrypt() before this call.
+			 */
+			prwskey = pattrib->dot118021x_UncstKey.skey;
 
 			prwskeylen = 16;
 
@@ -1633,12 +1634,8 @@ u32	rtw_aes_encrypt(_adapter *padapter, u8 *pxmitframe)
 						}
 			*/
 
-			if (IS_MCAST(pattrib->ra))
-				prwskey = psecuritypriv->dot118021XGrpKey[psecuritypriv->dot118021XGrpKeyid].skey;
-			else {
-				/* prwskey=&stainfo->dot118021x_UncstKey.skey[0]; */
-				prwskey = pattrib->dot118021x_UncstKey.skey;
-			}
+			/* the frame's own key, as in rtw_tkip_encrypt() */
+			prwskey = pattrib->dot118021x_UncstKey.skey;
 
 #ifdef CONFIG_TDLS
 			{
@@ -3539,7 +3536,13 @@ bool rtw_bip_key_reinstall(struct security_priv *sec, u32 idx, const u8 *key, u3
  *
  * RX reads these keys in its walk; the caller holds the walk
  * (rtw_rx_shared_key_remove()). Not for a key the interface encrypts with
- * (rtw_shared_key_tx_in_use()).
+ * (rtw_shared_key_tx_in_use()). Transmit does read a group key that is not
+ * the current one, for a frame bound to its key ID before a rekey, and it
+ * does so outside any lock this function's caller holds: it looks at the
+ * key ID's mark before it copies the key, and again behind smp_rmb() after
+ * (xmitframe_swencrypt(), xmitframe_addmic()). So the marks and lengths are
+ * cleared, then smp_wmb(), then the bytes: a copy that took a zeroed byte
+ * finds the mark gone.
  */
 void rtw_shared_key_remove(struct security_priv *sec, u32 idx)
 {
@@ -3550,12 +3553,14 @@ void rtw_shared_key_remove(struct security_priv *sec, u32 idx)
 		if (is_wep_enc(sec->dot11PrivacyAlgrthm) && sec->dot11DefKeylen[idx] != 0) {
 			sec->dot11DefKeylen[idx] = 0;
 			sec->key_mask &= (u8)~BIT(idx);
+			smp_wmb();
 			_rtw_memset(&sec->dot11DefKey[idx], 0, sizeof(sec->dot11DefKey[idx]));
 		}
 		if (sec->grp_key_in_place & BIT(idx)) {
 			if (sec->dot118021XGrpKeyid == idx)
 				sec->binstallGrpkey = _FALSE;
 			sec->grp_key_in_place &= (u8)~BIT(idx);
+			smp_wmb();
 			_rtw_memset(&sec->dot118021XGrpKey[idx], 0, sizeof(sec->dot118021XGrpKey[idx]));
 			_rtw_memset(&sec->dot118021XGrptxmickey[idx], 0, sizeof(sec->dot118021XGrptxmickey[idx]));
 			_rtw_memset(&sec->dot118021XGrprxmickey[idx], 0, sizeof(sec->dot118021XGrprxmickey[idx]));
