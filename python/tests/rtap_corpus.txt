@@ -1,0 +1,3 @@
+# Radiotap headers that once made two readers disagree (the rule, the second reader of rtap_ref.py, or the
+# memo), one per line as hex; "#" starts a comment. test_radiotap_fuzz.py replays them before it mutates
+# anything. Add the header a failing run prints; never remove one.
