@@ -268,7 +268,7 @@ mutant "set_priv: the RSSI reply written into the caller's block" $I \
 mutant "set_priv: the reply copied back past the caller's length" $I \
 	's/min_t\(size_t, len, strlen\(reply\) \+ 1\)/strlen(reply) + 1/'
 mutant "set_priv: the SSID printed with a plain %s" $I \
-	's/"%\.\*s rssi %d", \(int\)pcur_network->network\.Ssid\.SsidLength, /"%s rssi %d", /'
+	's/"%\.\*s rssi %d",\n\t\t\t\t \(int\)rtw_min\(pcur_network->network\.Ssid\.SsidLength,\n\t\t\t\t\t      sizeof\(pcur_network->network\.Ssid\.Ssid\)\),\n/"%s rssi %d",\n/'
 
 
 echo "$((total - fail)) of $total mutants killed"
