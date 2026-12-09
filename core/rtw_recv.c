@@ -4145,6 +4145,20 @@ void rtw_rx_reorder_release(_adapter *adapter, struct recv_reorder_ctrl *preorde
  * it queues a frame, so no frame of the TID is delivered ahead of one that
  * waited (its packet number would make the waiting ones replays).
  */
+#if defined(CONFIG_80211N_HT) && defined(CONFIG_RECV_REORDERING_CTRL)
+/* rtw_rx_reorder_stop() with the queue lock held: the caller cancels the timer after it gives the lock back */
+static void rtw_rx_reorder_stop_locked(_adapter *adapter, struct recv_reorder_ctrl *preorder_ctrl)
+{
+	_queue *ppending_recvframe_queue = &preorder_ctrl->pending_recvframe_queue;
+
+	while (!rtw_is_list_empty(get_list_head(ppending_recvframe_queue)))
+		recv_indicatepkts_in_order(adapter, preorder_ctrl, _TRUE);
+	preorder_ctrl->bReorderWaiting = _FALSE;
+	/* after the deliveries: pairs with the acquire in recv_indicatepkt_reorder() */
+	smp_store_release(&preorder_ctrl->enable, _FALSE);
+}
+#endif
+
 void rtw_rx_reorder_stop(_adapter *adapter, struct recv_reorder_ctrl *preorder_ctrl)
 {
 #if defined(CONFIG_80211N_HT) && defined(CONFIG_RECV_REORDERING_CTRL)
@@ -4152,16 +4166,67 @@ void rtw_rx_reorder_stop(_adapter *adapter, struct recv_reorder_ctrl *preorder_c
 	_irqL irql;
 
 	_enter_critical_bh(&ppending_recvframe_queue->lock, &irql);
-	while (!rtw_is_list_empty(get_list_head(ppending_recvframe_queue)))
-		recv_indicatepkts_in_order(adapter, preorder_ctrl, _TRUE);
-	preorder_ctrl->bReorderWaiting = _FALSE;
-	/* after the deliveries: pairs with the acquire in recv_indicatepkt_reorder() */
-	smp_store_release(&preorder_ctrl->enable, _FALSE);
+	rtw_rx_reorder_stop_locked(adapter, preorder_ctrl);
 	_exit_critical_bh(&ppending_recvframe_queue->lock, &irql);
 	_cancel_timer_ex(&preorder_ctrl->reordering_ctrl_timer);
 #else
 	preorder_ctrl->enable = _FALSE;
 #endif
+}
+
+/*
+ * The block ack agreement on one TID of a station: its association
+ * (session) and which agreement of it (gen: add_ba_rsp_hdl() moves it for
+ * every request it accepts). Taken before a DELBA the station sends itself,
+ * which sleeps while it waits for the ACK; rtw_rx_reorder_stop_ba() then
+ * ends only that agreement.
+ */
+void rtw_rx_reorder_ba_of(struct sta_info *sta, u8 tid, u32 *session, u32 *gen)
+{
+	struct recv_reorder_ctrl *preorder_ctrl = &sta->recvreorder_ctrl[tid];
+	_irqL irql;
+
+	_enter_critical_bh(&preorder_ctrl->pending_recvframe_queue.lock, &irql);
+	*session = READ_ONCE(sta->session);
+	*gen = preorder_ctrl->ba_gen;
+	_exit_critical_bh(&preorder_ctrl->pending_recvframe_queue.lock, &irql);
+}
+
+/*
+ * End the reordering of a block ack agreement the station ends itself, after
+ * the DELBA for it, as rtw_rx_reorder_stop() does; and with forget_size,
+ * forget the size it was agreed with. Only while it is still the agreement
+ * rtw_rx_reorder_ba_of() took: while the DELBA waited for its ACK, the
+ * station may have left and its entry gone to another association, or the
+ * peer may have asked again and had a new agreement accepted, which this
+ * DELBA did not end. Both are checked under the queue lock, where the
+ * session's end and add_ba_rsp_hdl() write them. Returns whether it ended.
+ */
+int rtw_rx_reorder_stop_ba(_adapter *adapter, struct sta_info *sta, u8 tid, u32 session, u32 gen, int forget_size)
+{
+	struct recv_reorder_ctrl *preorder_ctrl = &sta->recvreorder_ctrl[tid];
+#if defined(CONFIG_80211N_HT) && defined(CONFIG_RECV_REORDERING_CTRL)
+	_queue *ppending_recvframe_queue = &preorder_ctrl->pending_recvframe_queue;
+	_irqL irql;
+
+	_enter_critical_bh(&ppending_recvframe_queue->lock, &irql);
+	if (!rtw_sta_session_same(READ_ONCE(sta->session), session) || preorder_ctrl->ba_gen != gen) {
+		_exit_critical_bh(&ppending_recvframe_queue->lock, &irql);
+		return 0;
+	}
+	rtw_rx_reorder_stop_locked(adapter, preorder_ctrl);
+	if (forget_size)
+		preorder_ctrl->ampdu_size = RX_AMPDU_SIZE_INVALID;
+	_exit_critical_bh(&ppending_recvframe_queue->lock, &irql);
+	_cancel_timer_ex(&preorder_ctrl->reordering_ctrl_timer);
+#else
+	if (!rtw_sta_session_same(READ_ONCE(sta->session), session) || preorder_ctrl->ba_gen != gen)
+		return 0;
+	preorder_ctrl->enable = _FALSE;
+	if (forget_size)
+		preorder_ctrl->ampdu_size = RX_AMPDU_SIZE_INVALID;
+#endif
+	return 1;
 }
 
 /*

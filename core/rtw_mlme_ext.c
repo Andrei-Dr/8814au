@@ -11292,13 +11292,18 @@ static unsigned int _send_delba_sta_tid(_adapter *adapter, u8 initiator, struct 
 	if (initiator == 0) {
 		/* recipient */
 		if (force || sta->recvreorder_ctrl[tid].enable == _TRUE) {
+			u32 session, gen;
+
 			/*
 			 * The peer is told first and reordering stops after
 			 * that: it aggregates until it has the DELBA, and
 			 * what it sends meanwhile still needs the window (a
 			 * retransmission that comes after its successors is
-			 * a replay without it).
+			 * a replay without it). The wait for the ACK sleeps:
+			 * what stops after it is the agreement the DELBA was
+			 * sent for, taken before it (rtw_rx_reorder_ba_of()).
 			 */
+			rtw_rx_reorder_ba_of(sta, tid, &session, &gen);
 			if (rtw_del_rx_ampdu_test_trigger_no_tx_fail())
 				ret = _FAIL;
 			else if (wait_ack)
@@ -11306,11 +11311,12 @@ static unsigned int _send_delba_sta_tid(_adapter *adapter, u8 initiator, struct 
 			else
 				issue_del_ba(adapter, sta->cmn.mac_addr, tid, 37, initiator);
 
-			/* as at a DELBA received: what waits goes first */
-			rtw_rx_reorder_stop(adapter, &sta->recvreorder_ctrl[tid]);
-			/* the size it was agreed with stays on record when the DELBA could not be sent */
-			if (ret != _FAIL)
-				sta->recvreorder_ctrl[tid].ampdu_size = RX_AMPDU_SIZE_INVALID;
+			/*
+			 * as at a DELBA received: what waits goes first; the size
+			 * it was agreed with stays on record when the DELBA could
+			 * not be sent
+			 */
+			rtw_rx_reorder_stop_ba(adapter, sta, tid, session, gen, ret != _FAIL);
 		}
 	} else if (initiator == 1) {
 		/* originator */
@@ -13291,16 +13297,18 @@ void rtw_delba_check(_adapter *padapter, struct sta_info *psta, u8 from_timer)
 		for (i = 0; i < TID_NUM ; i++) {
 			if ((psta->recvreorder_ctrl[i].enable) && 
                         (sta_rx_data_qos_pkts(psta, i) == sta_last_rx_data_qos_pkts(psta, i)) ) {			
-					if (_TRUE == rtw_inc_and_chk_continual_no_rx_packet(psta, i)) {					
+					if (_TRUE == rtw_inc_and_chk_continual_no_rx_packet(psta, i)) {
+						u32 session, gen;
+
+						/* the agreement the DELBA is sent for (_send_delba_sta_tid() says why) */
+						rtw_rx_reorder_ba_of(psta, i, &session, &gen);
 						/* send a DELBA frame to the peer STA with the Reason Code field set to TIMEOUT */
 						if (!from_timer)
 							ret = issue_del_ba_ex(padapter, psta->cmn.mac_addr, i, 39, 0, 3, 1);
 						else
 							issue_del_ba(padapter,  psta->cmn.mac_addr, i, 39, 0);
 						/* as at a DELBA received: what waits goes first */
-						rtw_rx_reorder_stop(padapter, &psta->recvreorder_ctrl[i]);
-						if (ret != _FAIL)
-							psta->recvreorder_ctrl[i].ampdu_size = RX_AMPDU_SIZE_INVALID;
+						rtw_rx_reorder_stop_ba(padapter, psta, i, session, gen, ret != _FAIL);
 						rtw_reset_continual_no_rx_packet(psta, i);
 					}				
 			} else {
@@ -17013,7 +17021,7 @@ u8 add_ba_rsp_hdl(_adapter *padapter, unsigned char *pbuf)
 	struct sta_priv *pstapriv = &padapter->stapriv;
 	struct sta_info *psta;
 	_queue *ppending_recvframe_queue;
-	u32 session;
+	u32 session, gen;
 	_irqL irqL;
 	u8 ret = _TRUE;
 
@@ -17047,10 +17055,13 @@ u8 add_ba_rsp_hdl(_adapter *padapter, unsigned char *pbuf)
 		goto exit;
 	}
 	if (pparm->status == 0) {
+		/* a new agreement, or one asked for again: a DELBA sent for the one before does not end it */
+		preorder_ctrl->ba_gen++;
 		preorder_ctrl->ampdu_size = pparm->size;
 		if (preorder_ctrl->enable == _FALSE)
 			rtw_rx_reorder_begin(preorder_ctrl, pparm->start_seq);
 	}
+	gen = preorder_ctrl->ba_gen;
 	_exit_critical_bh(&ppending_recvframe_queue->lock, &irqL);
 
 	/* sleeps: 50 ms a try (a build without CONFIG_XMIT_ACK has no report of the answer's ACK and waits that long) */
@@ -17062,10 +17073,12 @@ u8 add_ba_rsp_hdl(_adapter *padapter, unsigned char *pbuf)
 	 *
 	 * A refused ADDBA for a running session ends it: what waits goes
 	 * first (takes the queue lock itself). Not for a station that left
-	 * during the wait: this entry is no longer its own.
+	 * during the wait (this entry is no longer its own), and not for an
+	 * agreement accepted since: rtw_rx_reorder_stop_ba() checks both
+	 * under the queue lock.
 	 */
-	if (pparm->status == 37 && rtw_sta_session_same(READ_ONCE(psta->session), session))
-		rtw_rx_reorder_stop(padapter, preorder_ctrl);
+	if (pparm->status == 37)
+		rtw_rx_reorder_stop_ba(padapter, psta, pparm->tid, session, gen, 0);
 
 exit:
 	return H2C_SUCCESS;

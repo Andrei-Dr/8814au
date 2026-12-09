@@ -42,7 +42,13 @@
 #  10. a session the station ends itself is ended on the air first: both
 #      places that send a DELBA for the receive side (_send_delba_sta_tid()
 #      and rtw_delba_check(), core/rtw_mlme_ext.c) send it before they stop
-#      the TID's reordering;
+#      the TID's reordering; they take the agreement (rtw_rx_reorder_ba_of():
+#      the session and ba_gen, under the queue lock) before the DELBA, and
+#      rtw_rx_reorder_stop_ba() stops it, and forgets the size only when the
+#      DELBA went out, only while both are unchanged under the queue lock;
+#      add_ba_rsp_hdl() moves ba_gen (the one place) for every request it
+#      accepts, under the queue lock after its session check, and a refusal
+#      stops only the agreement it took there;
 #  11. a block ack request moves the start no further than the reach:
 #      check_indicate_seq() raises preorder_ctrl->bar_reach with
 #      rtw_rx_bar_reach() for every frame the window takes in (IN or SHIFT),
@@ -181,7 +187,7 @@ audit() {
 		echo "a forced release is asked for in $n places of rtw_recv.c, this audit knows 3 (the timer, the end of reordering, the end of a session)"
 		bad=1
 	}
-	for f in rtw_rx_reorder_release rtw_rx_reorder_stop; do
+	for f in rtw_rx_reorder_release rtw_rx_reorder_stop_locked; do
 		body "$recv" $f | grep -Fq 'recv_indicatepkts_in_order(adapter, preorder_ctrl, _TRUE);' || {
 			echo "$f() no longer empties the queue with a forced release"
 			bad=1
@@ -245,17 +251,63 @@ audit() {
 	echo "$b" | awk '
 		/if \(initiator == 0\) \{/ { r = NR }
 		/else if \(initiator == 1\) \{/ { o = NR }
+		r && !o && /^\t\t\trtw_rx_reorder_ba_of\(sta, tid, &session, &gen\);$/ { g = NR }
 		r && !o && /issue_del_ba(_ex)?\(adapter, sta->cmn.mac_addr, tid, 37, initiator/ { d = NR; nd++ }
-		r && !o && /rtw_rx_reorder_stop\(adapter, &sta->recvreorder_ctrl\[tid\]\);/ { s = NR; ns++ }
-		END { exit !(r && o && nd == 2 && ns == 1 && d < s) }' || {
-		echo "_send_delba_sta_tid() must send the DELBA of the receive side before it stops the TID's reordering"
+		r && !o && /^\t\t\trtw_rx_reorder_stop_ba\(adapter, sta, tid, session, gen, ret != _FAIL\);$/ { s = NR; ns++ }
+		/rtw_rx_reorder_stop\(|ampdu_size = / { x = 1 }
+		END { exit !(r && o && g && nd == 2 && ns == 1 && g < d && d < s && !x) }' || {
+		echo "_send_delba_sta_tid() must take the agreement (rtw_rx_reorder_ba_of()) before it sends the DELBA of the receive side, and stop only that agreement after it (rtw_rx_reorder_stop_ba())"
 		bad=1
 	}
 	body "$mlme" rtw_delba_check | awk '
+		/^\t+rtw_rx_reorder_ba_of\(psta, i, &session, &gen\);$/ { g = NR }
 		/issue_del_ba(_ex)?\(padapter, +psta->cmn.mac_addr, i, 39, 0/ { d = NR; nd++ }
-		/rtw_rx_reorder_stop\(padapter, &psta->recvreorder_ctrl\[i\]\);/ { s = NR; ns++ }
-		END { exit !(nd == 2 && ns == 1 && d < s) }' || {
-		echo "rtw_delba_check() must send its DELBA before it stops the TID's reordering"
+		/^\t+rtw_rx_reorder_stop_ba\(padapter, psta, i, session, gen, ret != _FAIL\);$/ { s = NR; ns++ }
+		/rtw_rx_reorder_stop\(|ampdu_size = / { x = 1 }
+		END { exit !(g && nd == 2 && ns == 1 && g < d && d < s && !x) }' || {
+		echo "rtw_delba_check() must take the agreement before it sends its DELBA and stop only that agreement after it"
+		bad=1
+	}
+	body "$mlme" add_ba_rsp_hdl | awk '
+		/_enter_critical_bh\(&ppending_recvframe_queue->lock, &irqL\);/ { if (!l) l = NR }
+		/if \(!rtw_sta_session_same\(READ_ONCE\(psta->session\), session\)\) \{/ { if (!c) c = NR }
+		/^\tif \(pparm->status == 0\) \{$/ { a = NR; in_a = 1 }
+		in_a && /^\t\tpreorder_ctrl->ba_gen\+\+;$/ { i = NR }
+		in_a && /^\t\}$/ { in_a = 0 }
+		/^\tgen = preorder_ctrl->ba_gen;$/ { g = NR }
+		/_exit_critical_bh\(&ppending_recvframe_queue->lock, &irqL\);/ { u = NR }
+		/issue_addba_rsp_wait_ack\(/ { w = NR }
+		/^\tif \(pparm->status == 37\)$/ { r = NR; getline; if ($0 ~ /^\t\trtw_rx_reorder_stop_ba\(padapter, psta, pparm->tid, session, gen, 0\);$/) s = NR }
+		/rtw_rx_reorder_stop\(/ { x = 1 }
+		END { exit !(l && c && a && i && g && u && w && s && l < c && c < a && a < i && i < g && g < u && u < w && w < r && !x) }' || {
+		echo "add_ba_rsp_hdl(): an accepted request must move the TID's agreement (ba_gen++) under the queue lock after the session check, take it for the answer, and a refusal must stop only that agreement (rtw_rx_reorder_stop_ba()) after the answer"
+		bad=1
+	}
+	b=$(body "$recv" rtw_rx_reorder_stop_ba)
+	echo "$b" | awk '
+		/_enter_critical_bh\(&ppending_recvframe_queue->lock, &irql\);/ { if (!l) l = NR }
+		/if \(!rtw_sta_session_same\(READ_ONCE\(sta->session\), session\) \|\| preorder_ctrl->ba_gen != gen\) \{/ { c = NR }
+		c && !e && /return 0;/ { z = NR }
+		/rtw_rx_reorder_stop_locked\(adapter, preorder_ctrl\);/ { e = NR }
+		/^\tif \(forget_size\)$/ { if (!fs) fs = NR }
+		/^\t\tpreorder_ctrl->ampdu_size = RX_AMPDU_SIZE_INVALID;$/ { if (!f) f = NR }
+		e && /_exit_critical_bh\(&ppending_recvframe_queue->lock, &irql\);/ { if (!u) u = NR }
+		END { exit !(l && c && z && e && f && u && fs && fs == f - 1 && l < c && c < z && z < e && e < f && f < u) }' || {
+		echo "rtw_rx_reorder_stop_ba(): the session and the agreement must be checked under the queue lock, and the stop and the size cleared under it only when both are unchanged"
+		bad=1
+	}
+	body "$recv" rtw_rx_reorder_ba_of | awk '
+		/_enter_critical_bh\(&preorder_ctrl->pending_recvframe_queue.lock, &irql\);/ { l = NR }
+		/\*session = READ_ONCE\(sta->session\);/ { s = NR }
+		/\*gen = preorder_ctrl->ba_gen;/ { g = NR }
+		/_exit_critical_bh\(&preorder_ctrl->pending_recvframe_queue.lock, &irql\);/ { u = NR }
+		END { exit !(l && s && g && u && l < s && l < g && s < u && g < u) }' || {
+		echo "rtw_rx_reorder_ba_of() must read the session and the agreement under the queue lock"
+		bad=1
+	}
+	n=$(cat "$root"/core/*.c | grep -c 'ba_gen++')
+	[ "$n" = 1 ] || {
+		echo "the agreement must move in one place (add_ba_rsp_hdl()), found $n"
 		bad=1
 	}
 
@@ -386,13 +438,13 @@ negative "a frame that begins to wait sets the timer itself" \
 negative "another place forces a release" \
 	's/(\tif \(!enqueue_reorder_recvframe\(preorder_ctrl, prframe\)\) \{\n)/\trecv_indicatepkts_in_order(padapter, preorder_ctrl, _TRUE);\n$1/'
 negative "the answer is sent before the session begins" \
-	's/(\tif \(pparm->status == 0\) \{\n\t\tpreorder_ctrl->ampdu_size = pparm->size;\n\t\tif \(preorder_ctrl->enable == _FALSE\)\n\t\t\trtw_rx_reorder_begin\(preorder_ctrl, pparm->start_seq\);\n\t\}\n\t_exit_critical_bh\(&ppending_recvframe_queue->lock, &irqL\);\n)(.*?)(\tret = issue_addba_rsp_wait_ack\([^\n]*\n)/$3\t_enter_critical_bh(\&ppending_recvframe_queue->lock, \&irqL);\n$1$2/s' core/rtw_mlme_ext.c
+	's/(\tif \(pparm->status == 0\) \{\n.*?\tgen = preorder_ctrl->ba_gen;\n\t_exit_critical_bh\(&ppending_recvframe_queue->lock, &irqL\);\n)(.*?)(\tret = issue_addba_rsp_wait_ack\([^\n]*\n)/$3\t_enter_critical_bh(\&ppending_recvframe_queue->lock, \&irqL);\n$1$2/s' core/rtw_mlme_ext.c
 negative "the session begins outside the queue lock" \
-	's/(\tif \(pparm->status == 0\) \{\n\t\tpreorder_ctrl->ampdu_size = pparm->size;\n\t\tif \(preorder_ctrl->enable == _FALSE\)\n\t\t\trtw_rx_reorder_begin\(preorder_ctrl, pparm->start_seq\);\n\t\}\n)(\t_exit_critical_bh\(&ppending_recvframe_queue->lock, &irqL\);\n)/$2$1/' core/rtw_mlme_ext.c
+	's/(\tif \(pparm->status == 0\) \{\n.*?\n\t\}\n\tgen = preorder_ctrl->ba_gen;\n)(\t_exit_critical_bh\(&ppending_recvframe_queue->lock, &irqL\);\n)/$2$1/s' core/rtw_mlme_ext.c
 negative "a request for a session that runs starts its window over" \
 	's/\t\tif \(preorder_ctrl->enable == _FALSE\)\n\t\t\t(rtw_rx_reorder_begin\(preorder_ctrl, pparm->start_seq\);)/\t\t$1/' core/rtw_mlme_ext.c
 negative "a refused request begins a session" \
-	's/(\tif \(pparm->status == 0\) \{\n\t\tpreorder_ctrl->ampdu_size = pparm->size;\n)(\t\tif \(preorder_ctrl->enable == _FALSE\)\n\t\t\trtw_rx_reorder_begin\(preorder_ctrl, pparm->start_seq\);\n)(\t\}\n)/$1$3$2/' core/rtw_mlme_ext.c
+	's/(\tif \(pparm->status == 0\) \{\n.*?\t\tpreorder_ctrl->ampdu_size = pparm->size;\n)(\t\tif \(preorder_ctrl->enable == _FALSE\)\n\t\t\trtw_rx_reorder_begin\(preorder_ctrl, pparm->start_seq\);\n)(\t\}\n)/$1$3$2/s' core/rtw_mlme_ext.c
 negative "the session begins at a number of the driver's" \
 	's/rtw_rx_reorder_begin\(preorder_ctrl, pparm->start_seq\);/rtw_rx_reorder_begin(preorder_ctrl, 0);/' core/rtw_mlme_ext.c
 negative "the session never begins" \
@@ -414,9 +466,35 @@ negative "the note of a TID without a session writes the window's start" \
 negative "a frame of the session is declared its first by hand" \
 	's/(\tif \(!enqueue_reorder_recvframe\(preorder_ctrl, prframe\)\) \{\n)/\tpreorder_ctrl->started = 1;\n$1/'
 negative "the station stops reordering before it sends its DELBA" \
-	's/(\t\t\tif \(rtw_del_rx_ampdu_test_trigger_no_tx_fail\(\)\)\n.*?issue_del_ba\(adapter, sta->cmn.mac_addr, tid, 37, initiator\);\n\n)(\t\t\t\/\* as at a DELBA received: what waits goes first \*\/\n\t\t\trtw_rx_reorder_stop\(adapter, &sta->recvreorder_ctrl\[tid\]\);\n)/$2$1/s' core/rtw_mlme_ext.c
+	's/(\t\t\tif \(rtw_del_rx_ampdu_test_trigger_no_tx_fail\(\)\)\n.*?issue_del_ba\(adapter, sta->cmn.mac_addr, tid, 37, initiator\);\n\n)(\t\t\t\/\*\n\t\t\t \* as at a DELBA received:.*?\t\t\trtw_rx_reorder_stop_ba\([^\n]*\n)/$2$1/s' core/rtw_mlme_ext.c
+negative "the DELBA stop ignores a new agreement" \
+	's/ \|\| preorder_ctrl->ba_gen != gen\) \{/) {/'
+negative "the DELBA stop ignores the association" \
+	's/if \(!rtw_sta_session_same\(READ_ONCE\(sta->session\), session\) \|\| preorder_ctrl->ba_gen != gen\) \{/if (preorder_ctrl->ba_gen != gen) {/'
+negative "the DELBA stop checks outside the queue lock" \
+	's/(\t_enter_critical_bh\(&ppending_recvframe_queue->lock, &irql\);\n)(\tif \(!rtw_sta_session_same\(READ_ONCE\(sta->session\), session\) \|\| preorder_ctrl->ba_gen != gen\) \{\n\t\t_exit_critical_bh\(&ppending_recvframe_queue->lock, &irql\);\n\t\treturn 0;\n\t\}\n)/\tif (!rtw_sta_session_same(READ_ONCE(sta->session), session) || preorder_ctrl->ba_gen != gen)\n\t\treturn 0;\n$1/'
+negative "the size is cleared whatever the DELBA did" \
+	's/\tif \(forget_size\)\n(\t\tpreorder_ctrl->ampdu_size = RX_AMPDU_SIZE_INVALID;\n\t_exit_critical_bh)/$1/'
+negative "the size is cleared outside the queue lock" \
+	's/(\tif \(forget_size\)\n\t\tpreorder_ctrl->ampdu_size = RX_AMPDU_SIZE_INVALID;\n)(\t_exit_critical_bh\(&ppending_recvframe_queue->lock, &irql\);\n)/$2$1/'
+negative "the DELBA clears the size it could not send" \
+	's/rtw_rx_reorder_stop_ba\(adapter, sta, tid, session, gen, ret != _FAIL\);/rtw_rx_reorder_stop_ba(adapter, sta, tid, session, gen, 1);/' core/rtw_mlme_ext.c
+negative "the agreement is taken after the DELBA" \
+	's/(\t\t\trtw_rx_reorder_ba_of\(sta, tid, &session, &gen\);\n)(.*?issue_del_ba\(adapter, sta->cmn.mac_addr, tid, 37, initiator\);\n)/$2$1/s' core/rtw_mlme_ext.c
+negative "the station stops reordering with no agreement check" \
+	's/\t\t\trtw_rx_reorder_stop_ba\(adapter, sta, tid, session, gen, ret != _FAIL\);/\t\t\trtw_rx_reorder_stop(adapter, \&sta->recvreorder_ctrl[tid]);/' core/rtw_mlme_ext.c
+negative "the idle check stops reordering with no agreement check" \
+	's/rtw_rx_reorder_stop_ba\(padapter, psta, i, session, gen, ret != _FAIL\);/rtw_rx_reorder_stop(padapter, \&psta->recvreorder_ctrl[i]);/' core/rtw_mlme_ext.c
+negative "an accepted request leaves the agreement as it was" \
+	's/\t\tpreorder_ctrl->ba_gen\+\+;\n//' core/rtw_mlme_ext.c
+negative "the agreement moves outside the queue lock" \
+	's/\t\tpreorder_ctrl->ba_gen\+\+;\n//; s/(\t_enter_critical_bh\(&ppending_recvframe_queue->lock, &irqL\);\n\tif \(!rtw_sta_session_same)/\tpreorder_ctrl->ba_gen++;\n$1/' core/rtw_mlme_ext.c
+negative "a refused request stops whatever runs (review3 L3)" \
+	's/rtw_rx_reorder_stop_ba\(padapter, psta, pparm->tid, session, gen, 0\);/rtw_rx_reorder_stop(padapter, preorder_ctrl);/' core/rtw_mlme_ext.c
+negative "the agreement is read without the queue lock" \
+	's/(\t_enter_critical_bh\(&preorder_ctrl->pending_recvframe_queue.lock, &irql\);\n)(\t\*session = READ_ONCE\(sta->session\);\n\t\*gen = preorder_ctrl->ba_gen;\n)/$2$1/'
 negative "the idle check stops reordering before it sends its DELBA" \
-	's/(\t\t\t\t\t\tif \(!from_timer\)\n.*?issue_del_ba\(padapter,  psta->cmn.mac_addr, i, 39, 0\);\n)(\t\t\t\t\t\t\/\* as at a DELBA received: what waits goes first \*\/\n\t\t\t\t\t\trtw_rx_reorder_stop\(padapter, &psta->recvreorder_ctrl\[i\]\);\n)/$2$1/s' core/rtw_mlme_ext.c
+	's/(\t\t\t\t\t\tif \(!from_timer\)\n.*?issue_del_ba\(padapter,  psta->cmn.mac_addr, i, 39, 0\);\n)(\t\t\t\t\t\t\/\* as at a DELBA received: what waits goes first \*\/\n\t\t\t\t\t\trtw_rx_reorder_stop_ba\([^\n]*\n)/$2$1/s' core/rtw_mlme_ext.c
 
 echo "rx-reorder audit: $((total - fail)) of $total negative tests fail the audit"
 [ "$fail" = 0 ]

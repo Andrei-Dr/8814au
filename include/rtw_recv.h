@@ -98,6 +98,7 @@ struct recv_reorder_ctrl {
 	u8 started;		/* a frame of the session has entered its window */
 	u16 plain_seq;		/* the number after the last frame delivered outside a session; 0xffff: none */
 	u16 bar_reach;		/* how far a block ack request may move the start (rtw_rx_bar_reach()); 0xffff: no frame yet */
+	u32 ba_gen;		/* moves with every block ack agreement accepted on the TID (add_ba_rsp_hdl()); under the queue lock */
 	u16 wend_b;
 	u8 wsize_b;
 	u8 ampdu_size;
@@ -1162,6 +1163,9 @@ void rtw_rx_group_keys_reset(_adapter *adapter);
 bool rtw_rx_key_install_sta(_adapter *adapter, struct sta_info *sta, u32 session, bool keyed, u64 rsc);
 void rtw_rx_reorder_release(_adapter *adapter, struct recv_reorder_ctrl *preorder_ctrl);
 void rtw_rx_reorder_stop(_adapter *adapter, struct recv_reorder_ctrl *preorder_ctrl);
+struct sta_info;
+void rtw_rx_reorder_ba_of(struct sta_info *sta, u8 tid, u32 *session, u32 *gen);
+int rtw_rx_reorder_stop_ba(_adapter *adapter, struct sta_info *sta, u8 tid, u32 session, u32 gen, int forget_size);
 void rtw_rx_key_switch_begin(_adapter *adapter, struct rtw_rx_key *key, u8 gen);
 void rtw_rx_key_switch_end(_adapter *adapter, struct sta_info *psta, struct rtw_rx_key *key, u8 gen);
 s32 pre_recv_entry(union recv_frame *precvframe, u8 *pphy_status);
