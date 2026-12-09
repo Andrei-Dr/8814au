@@ -204,6 +204,12 @@ mutant "a generated block loses its end marker" AGENTS.md \
 mutant "a guide calls an op with a parameter the catalog does not have" docs/sdk/quickstart.md \
 	's/"iftype": "monitor"/"type": "monitor"/' \
 	'iface.set_type: unknown parameter type'
+mutant "a guide calls an object-API method objgen.py does not bind" docs/sdk/quickstart.md \
+	's/\z/\n```python\nrtl8814au.Interface("wlan0").set_chan(5180)\n```\n/' \
+	'Interface has no method set_chan'
+mutant "a guide runs a disruptive object-API method without allow" docs/sdk/quickstart.md \
+	's/\z/\n```python\nrtl8814au.Interface("wlan0").set_type("monitor")\n```\n/' \
+	"iface.set_type is disruptive: it needs allow='disruptive' (or dry_run=True)"
 mutant "a guide sets a parameter flag the op does not have" docs/sdk/quickstart.md \
 	's/^(## When something fails\n)/python -m rtl8814au iface.set_channel --dry-run --ifname wlan1 --frequency "\$F"\n\n$1/m' \
 	'iface.set_channel: unknown parameter frequency'

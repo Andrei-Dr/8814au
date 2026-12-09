@@ -320,17 +320,19 @@ PY_CALL = re.compile(r'rtl8814au\.call\((?P<q>["\'])(?P<op>[^"\']+)(?P=q)(?:, (?
 GUIDES = (AGENTS_MD, 'README.md', 'python/README.md', 'docs/sdk')
 
 
-def param_problems(cat, op, args):
-    """What is wrong with calling OP with ARGS (a dict), by the catalog's params."""
+def param_problems(cat, op, args, present=()):
+    """What is wrong with calling OP with ARGS (a dict), by the catalog's params. PRESENT names params that are
+    given with a value the text does not spell out (a variable): they count as given, unchecked."""
     m = dict((x['name'], x) for x in cat['methods']).get(op)
     if m is None:
         return ['%s is not an op of the catalog' % op]
     params = dict((p['name'], p) for p in m['params'])
-    out = ['%s: unknown parameter %s' % (op, k) for k in sorted(set(args) - set(params))]
+    given = set(args) | set(present)
+    out = ['%s: unknown parameter %s' % (op, k) for k in sorted(given - set(params))]
     out += ['%s: required parameter %s missing' % (op, p['name'])
-            for p in m['params'] if p.get('required') and p['name'] not in args]
+            for p in m['params'] if p.get('required') and p['name'] not in given]
     out += ['%s: give at least one of %s' % (op, ', '.join(g))
-            for g in m.get('x-params-any-of', []) if not set(g) & set(args)]
+            for g in m.get('x-params-any-of', []) if not set(g) & given]
     for k in sorted(set(args) & set(params)):
         if args[k] is not VARIABLE:
             out += ['%s: %s' % (op, e.replace('$', k, 1))
@@ -453,6 +455,204 @@ def call_problems(cat, rel, text):
                 continue
             out += ['%s:%d: %s' % (rel, n, p)
                     for p in param_problems(cat, op, args) + allow_problem(cat, op, allowed, dry, how)]
+    return out
+
+
+PY_BLOCK = re.compile(r'^```python\n(.*?)^```', re.M | re.S)
+INLINE_CODE = re.compile(r'`([^`\n]*\b(?:Interface|Monitor|Adapter|Client|client)\([^`\n]*\))`')
+SUBJECTS = ('Interface', 'Monitor', 'Adapter')
+UNKNOWN = object()
+
+
+def _literal(node):
+    try:
+        return ast.literal_eval(node)
+    except ValueError:
+        return UNKNOWN
+
+
+def _root_name(func):
+    """'Interface' for Interface(...) and rtl8814au.Interface(...), likewise Monitor, Adapter, Client, client."""
+    if isinstance(func, ast.Name):
+        return func.id
+    if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name) and func.value.id == 'rtl8814au':
+        return func.attr
+    return None
+
+
+class _Objects(object):
+    """Resolve the receiver of each call in a piece of Python to the object API: ('subject', cls, ns, subject value)
+    or ('client', None, group, None); assignments and for loops over discovery bind names."""
+
+    def __init__(self, binds):
+        self.binds = binds
+        self.names = {}
+
+    def resolve(self, e):
+        if isinstance(e, ast.Name):
+            return self.names.get(e.id)
+        if isinstance(e, ast.Call):
+            root = _root_name(e.func)
+            if root in SUBJECTS:
+                return ('subject', root, None, _literal(e.args[0]) if e.args else UNKNOWN)
+            if root in ('client', 'Client'):
+                return ('client', None, None, None)
+            return None
+        if isinstance(e, ast.Attribute):
+            base = self.resolve(e.value)
+            if base is None:
+                return None
+            kind, cls, ns, subj = base
+            if kind == 'client' and ns is None and any(b['group'] == e.attr for b in self.binds):
+                return ('client', None, e.attr, None)
+            if kind == 'subject' and ns is None:
+                if cls == 'Interface' and e.attr == 'monitor':
+                    return ('subject', 'Monitor', None, subj)
+                if cls == 'Monitor' and e.attr == 'interface':
+                    return ('subject', 'Interface', None, subj)
+                if any(b['subject'] == cls and b['namespace'] == e.attr for b in self.binds):
+                    return ('subject', cls, e.attr, subj)
+        return None
+
+    def element(self, it):
+        """What iterating IT yields: interfaces() -> Interface, adapters() -> Adapter."""
+        if not (isinstance(it, ast.Call) and isinstance(it.func, (ast.Attribute, ast.Name))):
+            return None
+        attr = it.func.attr if isinstance(it.func, ast.Attribute) else it.func.id
+        cls = {'interfaces': 'Interface', 'adapters': 'Adapter'}.get(attr)
+        if cls is None:
+            return None
+        if isinstance(it.func, ast.Attribute) and not (_root_name(it.func) == attr or self.resolve(it.func.value)):
+            return None
+        return ('subject', cls, None, UNKNOWN)
+
+
+def _call_problem(cat, objgen_mod, binds, base, call):
+    """The problems of CALL (an ast.Call on an object API receiver BASE)."""
+    kind, cls, ns, subj = base
+    meth = call.func.attr
+    if kind == 'client':
+        if ns is None:
+            if meth != 'call':
+                return [] if meth in objgen_mod.FIXED['Client'] else ['Client has no method %s' % meth]
+            op = _literal(call.args[0]) if call.args else UNKNOWN
+            args = _literal(call.args[1]) if len(call.args) > 1 else {}
+            if op is UNKNOWN or args is UNKNOWN:
+                return []
+            return param_problems(cat, op, args)
+        label = 'client().%s.%s' % (ns, meth)
+        b = [x for x in binds if x['group'] == ns and x['method'] == meth]
+        pos, kw = (b[0]['client_positional'], b[0]['client_keyword']) if b else ([], [])
+    else:
+        where = cls + ('.' + ns if ns else '')
+        b = [x for x in binds if x['subject'] == cls and x['namespace'] == ns and x['method'] == meth]
+        if not b:
+            if ns is None and meth in objgen_mod.FIXED[cls]:
+                return []
+            return ['%s has no method %s' % (where, meth)]
+        label = '%s.%s' % (where, meth)
+        pos, kw = b[0]['positional'], b[0]['keyword']
+    if not b:
+        return ['%s has no method %s' % ('client().' + ns, meth)]
+    b = b[0]
+    op = b['op']
+    out = []
+    if len(call.args) > len(pos):
+        n = len(pos)
+        out.append('%s: %s takes %d positional argument%s, not %d' % (op, label, n, '' if n == 1 else 's',
+                                                                     len(call.args)))
+    args, present = {}, set()
+
+    def put(name, node):
+        v = _literal(node)
+        if v is UNKNOWN:
+            present.add(name)
+        else:
+            args[name] = list(v) if isinstance(v, tuple) else v
+
+    if kind == 'subject':
+        if subj is UNKNOWN:
+            present.add(b['subject_param'])
+        else:
+            args[b['subject_param']] = subj
+    for p, node in zip(pos, call.args):
+        put(p['name'], node)
+    opts = {}
+    names = set(p['name'] for p in pos + kw)
+    for k in call.keywords:
+        if k.arg in objgen_mod.OPTIONS:
+            if k.arg not in b['options']:
+                out.append('%s: %s takes no %s' % (op, label, k.arg))
+            opts[k.arg] = _literal(k.value)
+        elif k.arg in names:
+            put(k.arg, k.value)
+        else:
+            args[k.arg] = None
+    allowed = opts.get('allow')
+    allowed = [allowed] if isinstance(allowed, str) else list(allowed or ())
+    out += param_problems(cat, op, args, present)
+    out += allow_problem(cat, op, allowed, opts.get('dry_run') is True, "allow='%s' (or dry_run=True)")
+    return out
+
+
+def _walk_calls(tree, objs):
+    """(receiver, call) of every attribute call in TREE, in source order, binding names on the way."""
+    out = []
+
+    def visit(node):
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            visit(node.value)
+            r = objs.resolve(node.value)
+            if r is not None:
+                objs.names[node.targets[0].id] = r
+            return
+        if isinstance(node, ast.For) and isinstance(node.target, ast.Name):
+            visit(node.iter)
+            r = objs.element(node.iter)
+            if r is not None:
+                objs.names[node.target.id] = r
+            for x in node.body + node.orelse:
+                visit(x)
+            return
+        if isinstance(node, ast.Call):
+            for x in [node.func] + node.args + [k.value for k in node.keywords]:
+                visit(x)
+            if isinstance(node.func, ast.Attribute):
+                base = objs.resolve(node.func.value)
+                if base is not None:
+                    out.append((base, node))
+            return
+        for x in ast.iter_child_nodes(node):
+            visit(x)
+
+    visit(tree)
+    return out
+
+
+def object_call_problems(cat, rel, text):
+    """Every object-API call written in TEXT (```python blocks, and inline code that calls Interface, Monitor,
+    Adapter or client()) against the binding of tools/api-manifest/objgen.py and the catalog's params. A python
+    block must parse."""
+    import objgen
+    binds = objgen.binding(cat)
+    out = []
+    pieces = []
+    for m in PY_BLOCK.finditer(text):
+        pieces.append((text.count('\n', 0, m.start(1)) + 1, m.group(1), 'exec'))
+    for n, line in enumerate(text.splitlines(), 1):
+        for m in INLINE_CODE.finditer(line):
+            pieces.append((n, m.group(1), 'eval'))
+    for first, src, mode in pieces:
+        try:
+            tree = ast.parse(src, mode=mode)
+        except SyntaxError as e:
+            out.append('%s:%d: the python %s does not parse: %s' % (
+                rel, first + (e.lineno or 1) - 1, 'block' if mode == 'exec' else 'code', e.msg))
+            continue
+        objs = _Objects(binds)
+        for base, call in _walk_calls(tree, objs):
+            line = first + call.lineno - 1
+            out += ['%s:%d: %s' % (rel, line, p) for p in _call_problem(cat, objgen, binds, base, call)]
     return out
 
 
@@ -607,7 +807,7 @@ def outputs(root):
         with open(os.path.join(root, 'README.md'), encoding='utf-8') as f:
             problems += option_default_problems(params, 'README.md', f.read())
     for rel, text in guide_texts(root):
-        problems += call_problems(cat, rel, text) + install_problems(rel, text)
+        problems += call_problems(cat, rel, text) + object_call_problems(cat, rel, text) + install_problems(rel, text)
     return [(API_MD, api_md(cat)), (AGENTS_MD, agents)], problems
 
 
