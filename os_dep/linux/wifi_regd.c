@@ -546,6 +546,9 @@ static const struct ieee80211_regdomain *_rtw_regdomain_select(struct
  * notifier writes the country and reads the state of the thread, the start of
  * the thread writes that state and reads the country, so at least one of two
  * that cross sees the other, and a change is not left owed by both.
+ * A command queued already is not queued again (regd_user_queued): the
+ * handler clears the mark before it reads the country, behind a barrier,
+ * so a hint that finds the mark set is read by that command.
  */
 static void rtw_regd_user_sync(_adapter *adapter, bool notifier)
 {
@@ -560,14 +563,22 @@ static void rtw_regd_user_sync(_adapter *adapter, bool notifier)
 		READ_ONCE(rfctl->regd_cmdthd_seen) != 0, adapter_to_pwrctl(adapter)->bInSuspend == _TRUE);
 	if (how != RTW_REGD_USER_QUEUE && how != RTW_REGD_USER_HERE)
 		return;
+	/* a command queued already takes the country asked for last when it runs: one is enough */
+	if (how == RTW_REGD_USER_QUEUE && test_and_set_bit(RTW_REGD_USER_QUEUED, &rfctl->regd_user_queued))
+		return;
 
-	if (rtw_set_chplan_user_cmd(adapter, how == RTW_REGD_USER_HERE ? RTW_CMDF_DIRECTLY : 0) != _SUCCESS)
+	if (rtw_set_chplan_user_cmd(adapter, how == RTW_REGD_USER_HERE ? RTW_CMDF_DIRECTLY : 0) != _SUCCESS) {
+		if (how == RTW_REGD_USER_QUEUE)
+			clear_bit(RTW_REGD_USER_QUEUED, &rfctl->regd_user_queued);
 		RTW_WARN("%s: the channel plan the user's country asks for was not set; it stays owed\n", __func__);
+	}
 }
 
 /* the command thread has started (rtw_start_drv_threads()): from now on only it changes the plan for a hint */
 void rtw_regd_user_cmdthd_started(_adapter *adapter)
 {
+	/* a command of a hint the thread dropped when it stopped left the mark set */
+	clear_bit(RTW_REGD_USER_QUEUED, &adapter_to_rfctl(adapter)->regd_user_queued);
 	WRITE_ONCE(adapter_to_rfctl(adapter)->regd_cmdthd_seen, 1);
 	rtw_regd_user_sync(adapter, false);
 }

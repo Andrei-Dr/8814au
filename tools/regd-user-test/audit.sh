@@ -110,12 +110,16 @@ audit() {
 	     p && /^\t\tREAD_ONCE\(rfctl->regd_cmdthd_seen\) != 0, adapter_to_pwrctl\(adapter\)->bInSuspend == _TRUE\);$/ { h2 = NR }
 	     p && /^\tif \(how != RTW_REGD_USER_QUEUE && how != RTW_REGD_USER_HERE\)$/ { g = NR }
 	     p && g && NR == g + 1 && /^\t\treturn;$/ { gr = NR }
-	     p && /^\tif \(rtw_set_chplan_user_cmd\(adapter, how == RTW_REGD_USER_HERE \? RTW_CMDF_DIRECTLY : 0\) != _SUCCESS\)$/ { c = NR }
+	     p && /^\tif \(how == RTW_REGD_USER_QUEUE && test_and_set_bit\(RTW_REGD_USER_QUEUED, &rfctl->regd_user_queued\)\)$/ { ts = NR }
+	     p && ts && NR == ts + 1 && /^\t\treturn;$/ { tr = NR }
+	     p && /^\tif \(rtw_set_chplan_user_cmd\(adapter, how == RTW_REGD_USER_HERE \? RTW_CMDF_DIRECTLY : 0\) != _SUCCESS\) \{$/ { c = NR }
+	     p && c && NR == c + 1 && /^\t\tif \(how == RTW_REGD_USER_QUEUE\)$/ { cq = NR }
+	     p && cq && NR == cq + 1 && /^\t\t\tclear_bit\(RTW_REGD_USER_QUEUED, &rfctl->regd_user_queued\);$/ { cc = NR }
 	     p && /rtw_set_chplan|set_chplan_hdl\(|rtw_set_country/ { nc++ }
 	     p && /regd_user(_done)? *=[^=]|WRITE_ONCE/ { w++ }
 	     p && /^\}/ { exit }
-	     END { exit !(m && q == m + 1 && h == q + 1 && h2 == h + 1 && g == h2 + 1 && gr && c > gr && nc == 1 && !w) }' "$regd" || {
-		echo "wifi_regd.c: rtw_regd_user_sync() must ask rtw_regd_user_pending() and rtw_regd_user_how() behind a full barrier, queue the change without waiting, make it itself only on the answer here, and write no state"
+	     END { exit !(m && q == m + 1 && h == q + 1 && h2 == h + 1 && g == h2 + 1 && gr && ts == gr + 2 && tr && c > tr && cc && nc == 1 && !w) }' "$regd" || {
+		echo "wifi_regd.c: rtw_regd_user_sync() must ask rtw_regd_user_pending() and rtw_regd_user_how() behind a full barrier, queue the change without waiting, make it itself only on the answer here, write no state, and queue none while one of a hint is queued (test_and_set_bit() of regd_user_queued; a refused command clears it)"
 		bad=1
 	}
 	n=$(grep -Ev '^[[:space:]]*(/\*|\*([[:space:]/]|$))' "$regd" | grep -Ec 'RTW_CMDF_WAIT_ACK|rtw_sctx_wait|wait_for_completion|rtnl_lock|rtnl_trylock|wiphy_lock|mutex_lock|_enter_critical_mutex|msleep|rtw_msleep_os|schedule_timeout|flush_work|cancel_work_sync|rtw_set_country\(|rtw_set_channel_plan\(|rtw_set_chplan_cmd\(')
@@ -131,11 +135,12 @@ audit() {
 
 	# 4. the start of the command thread
 	awk '/^void rtw_regd_user_cmdthd_started\(_adapter \*adapter\)$/ { p = 1; next }
+	     p && /^\tclear_bit\(RTW_REGD_USER_QUEUED, &adapter_to_rfctl\(adapter\)->regd_user_queued\);$/ { cl = NR }
 	     p && /^\tWRITE_ONCE\(adapter_to_rfctl\(adapter\)->regd_cmdthd_seen, 1\);$/ { s = NR }
 	     p && /^\trtw_regd_user_sync\(adapter, false\);$/ { y = NR }
 	     p && /^\}/ { e = NR; exit }
-	     END { exit !(s && y == s + 1 && e == y + 1) }' "$regd" || {
-		echo "wifi_regd.c: rtw_regd_user_cmdthd_started() must record that the command thread ran, then ask rtw_regd_user_sync() as not the notifier"
+	     END { exit !(cl && s == cl + 1 && y == s + 1 && e == y + 1) }' "$regd" || {
+		echo "wifi_regd.c: rtw_regd_user_cmdthd_started() must clear the mark of a queued command of a hint (one the stopping thread dropped), record that the command thread ran, then ask rtw_regd_user_sync() as not the notifier"
 		bad=1
 	}
 	awk '/^u32 rtw_start_drv_threads\(_adapter \*padapter\)$/ { p = 1; next }
@@ -171,6 +176,10 @@ audit() {
 	# 6. the handler
 	awk '/^u8 set_chplan_hdl\(_adapter \*padapter, unsigned char \*pbuf\)$/ { p = 1; next }
 	     p && /^\tif \(setChannelPlan_param->user_hint\) \{$/ { u = NR }
+	     p && /^\t\tclear_bit\(RTW_REGD_USER_QUEUED, &rfctl->regd_user_queued\);$/ { qc = NR }
+	     p && qc && NR == qc + 1 && /^\t\tsmp_mb__after_atomic\(\);$/ { qb = NR }
+	     p && /^\t\tif \(!rtw_regd_user_pending\(user, READ_ONCE\(rfctl->regd_user_done\)\)\)$/ { ip = NR }
+	     p && ip && NR == ip + 1 && /^\t\t\treturn H2C_SUCCESS;/ { ir = NR }
 	     p && /^\t\tuser = READ_ONCE\(rfctl->regd_user\);$/ { r = NR }
 	     p && /^\t\t\trtw_regd_code_alpha2\(user, alpha2\);$/ { a = NR }
 	     p && /^\t\t\tcountry_ent = rtw_get_chplan_from_country\(alpha2\);$/ { g = NR }
@@ -200,10 +209,10 @@ audit() {
 	     p && /^\tsmp_store_release\(&rfctl->reg_applied, rtw_regd_applied\(chplan,$/ { rs = NR }
 	     p && /^\treturn\tH2C_SUCCESS;$/ { ok = NR }
 	     p && /^\}/ { exit }
-	     END { exit !(u && r > u && a > r && g == a + 1 && g2 && i1 > g2 && i2 == i1 + 1 && v1 && nrf == 2 && s1 > v1 && s2 == s1 + 1 && t > s2 &&
+	     END { exit !(u && qc > u && qb && r == qb + 1 && ip == r + 1 && ir && a > ir && g == a + 1 && g2 && i1 > g2 && i2 == i1 + 1 && v1 && nrf == 2 && s1 > v1 && s2 == s1 + 1 && t > s2 &&
 			  l > t && hw == l + 1 && pw == hw + 1 && ul == pw + 1 && npw == 1 &&
-			  d > ul && w == d + 1 && nd == 1 && ra > w && rb && ff > rb && el == ff + 1 && rs == el + 2 && nra == 1 && ok > rs) }' "$mlme" || {
-		echo "rtw_mlme_ext.c: set_chplan_hdl() must take the country of a hint as of its run (or the loaded plan), refuse one whose plan it cannot follow by set_chplan_user_refuse() (no plan; a plan that does not validate), write the TX power indexes of the current channel again behind rtw_txpwr_init_regd() under the channel lock on a chip that is up, record the country for a hint behind that with a release, then name the plan of the channel set, and schedule the wiphy's channel flags last (without a wiphy: report the plan itself)"
+			  d > ul && w == d + 1 && nd == 2 && ra > w && rb && ff > rb && el == ff + 1 && rs == el + 2 && nra == 1 && ok > rs) }' "$mlme" || {
+		echo "rtw_mlme_ext.c: set_chplan_hdl() must take the country of a hint as of its run (or the loaded plan) behind clearing the mark of its queued command and a barrier, do nothing when no change is owed any more (rtw_regd_user_pending()), refuse one whose plan it cannot follow by set_chplan_user_refuse() (no plan; a plan that does not validate), write the TX power indexes of the current channel again behind rtw_txpwr_init_regd() under the channel lock on a chip that is up, record the country for a hint behind that with a release, then name the plan of the channel set, and schedule the wiphy's channel flags last (without a wiphy: report the plan itself)"
 		bad=1
 	}
 	awk '/^static u8 set_chplan_user_refuse\(struct rf_ctl_t \*rfctl, unsigned int user\)$/ { p = 1; next }
@@ -221,6 +230,13 @@ audit() {
 	n3=$(grep -c '^	unsigned int reg = smp_load_acquire(&adapter_to_rfctl(self)->reg_applied);$' "$intfs")
 	[ "$n" = 1 ] && [ "$n2" = 1 ] && [ "$n3" = 1 ] || {
 		echo "ethtool -S must report reg_chplan and reg_country in the unit code, from the one word that is written behind the wiphy's flags, read once per read of the statistics with an acquire (rows $n and $n2 of 1 each, reads $n3 of 1)"
+		bad=1
+	}
+
+	n=$(grep -rh 'regd_user_queued' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | grep -Ev '^[[:space:]]*(/\*|\*([[:space:]/]|$))' | grep -c .)
+	n2=$(grep -rhE '(test_and_set_bit|clear_bit)\(RTW_REGD_USER_QUEUED, ' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | grep -c .)
+	[ "$n" = 4 ] && [ "$n2" = 4 ] || {
+		echo "the mark of a queued command of a hint must be set by rtw_regd_user_sync() and cleared by its refusal, the start of the command thread and the handler only ($n uses of regd_user_queued, $n2 bit operations, want 4 each)"
 		bad=1
 	}
 
@@ -379,6 +395,11 @@ selftest() {
 	neg "the start of the thread does not record that it ran" $r 's/\tWRITE_ONCE\(adapter_to_rfctl\(adapter\)->regd_cmdthd_seen, 1\);\n//'
 	neg "the start of the thread counts as the notifier" $r 's/\trtw_regd_user_sync\(adapter, false\);/\trtw_regd_user_sync(adapter, true);/'
 	neg "the start of the thread asks before it records that the thread ran" $r 's/(\tWRITE_ONCE\(adapter_to_rfctl\(adapter\)->regd_cmdthd_seen, 1\);\n)(\trtw_regd_user_sync\(adapter, false\);\n)/$2$1/'
+	neg "a hint queues a command while one of a hint is queued" $r 's/\t\/\* a command queued already[^\n]*\n\tif \(how == RTW_REGD_USER_QUEUE && test_and_set_bit\(RTW_REGD_USER_QUEUED, &rfctl->regd_user_queued\)\)\n\t\treturn;\n//'
+	neg "a change made in the notifier sets the mark" $r 's/\tif \(how == RTW_REGD_USER_QUEUE && test_and_set_bit\(/\tif (test_and_set_bit(/'
+	neg "a refused command leaves the mark set" $r 's/\t\tif \(how == RTW_REGD_USER_QUEUE\)\n\t\t\tclear_bit\(RTW_REGD_USER_QUEUED, &rfctl->regd_user_queued\);\n//'
+	neg "the start of the thread keeps the mark of a dropped command" $r 's/\t\/\* a command of a hint the thread dropped[^\n]*\n\tclear_bit\(RTW_REGD_USER_QUEUED, &adapter_to_rfctl\(adapter\)->regd_user_queued\);\n//'
+	neg "the start of the thread clears the mark behind its ask" $r 's/(\tclear_bit\(RTW_REGD_USER_QUEUED, &adapter_to_rfctl\(adapter\)->regd_user_queued\);\n)(\tWRITE_ONCE\(adapter_to_rfctl\(adapter\)->regd_cmdthd_seen, 1\);\n\trtw_regd_user_sync\(adapter, false\);\n)/$2$1/'
 
 	i=os_dep/linux/os_intfs.c
 	neg "the start of the command thread queues nothing that is owed" $i 's/#ifdef CONFIG_IOCTL_CFG80211\n(\t\t\t\t\/\*\n(\t\t\t\t \*[^\n]*\n)+)\t\t\t\trtw_regd_user_cmdthd_started\(padapter\);\n#endif\n//'
@@ -390,6 +411,12 @@ selftest() {
 	neg "the command of a hint is always carried out in the caller" $c 's/(u8 rtw_set_chplan_user_cmd\(_adapter \*adapter, int flags\)\n.*?)\tif \(flags & RTW_CMDF_DIRECTLY\) \{/$1\tif (1) {/s'
 
 	m=core/rtw_mlme_ext.c
+	neg "the handler of a hint keeps the mark" $m 's/\t\tclear_bit\(RTW_REGD_USER_QUEUED, &rfctl->regd_user_queued\);\n//'
+	neg "the handler of a hint reads the country before it clears the mark" $m 's/(\t\tclear_bit\(RTW_REGD_USER_QUEUED, &rfctl->regd_user_queued\);\n\t\tsmp_mb__after_atomic\(\);\n)(\t\tuser = READ_ONCE\(rfctl->regd_user\);\n)/$2$1/'
+	neg "no barrier between the clear of the mark and the read of the country" $m 's/(\t\tclear_bit\(RTW_REGD_USER_QUEUED, &rfctl->regd_user_queued\);\n)\t\tsmp_mb__after_atomic\(\);\n/$1/'
+	neg "a command with nothing owed puts the plan in force again" $m 's/\t\tif \(!rtw_regd_user_pending\(user, READ_ONCE\(rfctl->regd_user_done\)\)\)\n\t\t\treturn H2C_SUCCESS;[^\n]*\n//'
+	neg "a command with nothing owed fails" $m 's/(\t\tif \(!rtw_regd_user_pending\(user, READ_ONCE\(rfctl->regd_user_done\)\)\)\n)\t\t\treturn H2C_SUCCESS;/$1\t\t\treturn H2C_PARAMETERS_ERROR;/'
+	neg "the mark is cleared by another function" $m 's/\z/\nvoid rtw_regd_user_unmark(struct rf_ctl_t *rfctl)\n{\n\tclear_bit(RTW_REGD_USER_QUEUED, &rfctl->regd_user_queued);\n}\n/'
 	neg "the handler takes the country as of the time the command was queued" $m 's/\t\tuser = READ_ONCE\(rfctl->regd_user\);\n/\t\tuser = setChannelPlan_param->channel_plan;\n/'
 	neg "no country asked for brings back no plan" $m 's/\t\t\tcountry_ent = rfctl->init_country_ent;\n\t\t\tchplan = rfctl->init_chplan;\n//'
 	neg "the loaded plan comes back without its country" $m 's/\t\t\tcountry_ent = rfctl->init_country_ent;\n//'

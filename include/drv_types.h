@@ -932,12 +932,17 @@ struct rf_ctl_t {
 	 * thread), each 0 for none, and whether the command thread was ever
 	 * started (regd_cmdthd_seen, set where it starts). Each is one word,
 	 * read from other threads with READ_ONCE().
+	 * regd_user_queued: bit RTW_REGD_USER_QUEUED is set while a command of a
+	 * hint is queued (rtw_regd_user_sync() sets it, its handler and the start
+	 * of the command thread clear it), so a hint loop queues one command.
 	 */
 	const struct country_chplan *init_country_ent;
 	u8 init_chplan;
 	u8 regd_cmdthd_seen;
 	u16 regd_user;
 	u16 regd_user_done;
+	unsigned long regd_user_queued;
+#define RTW_REGD_USER_QUEUED	0
 	/*
 	 * The plan in force and its country as one word, for ethtool -S
 	 * (rtw_regd_applied()). reg_plan is the word of the channel set in

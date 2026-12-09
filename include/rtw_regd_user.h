@@ -33,6 +33,12 @@
  * wrong order, and one that never runs (the thread stopped with it queued:
  * a suspend) loses nothing, because the change is still owed when the
  * thread starts again.
+ * One such command is queued at a time (regd_user_queued, drv_types.h): a
+ * hint while one is queued queues none, since the one queued takes the
+ * country asked for last. Its handler lets the next hint queue again before
+ * it reads regd_user, and does nothing when no change is owed any more. A
+ * command the stopping thread drops leaves the mark set; the start of the
+ * thread clears it before it asks what is owed.
  *
  * What is set past cfg80211 is not a hint and moves neither number: a plan
  * by its number (rtw_set_channel_plan(): a debug build's /proc, a private

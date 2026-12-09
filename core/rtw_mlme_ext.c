@@ -17689,9 +17689,14 @@ u8 set_chplan_hdl(_adapter *padapter, unsigned char *pbuf)
 		 * A hint of the user (rtw_regd_user.h): the plan of the
 		 * country the user asked for last, as of now and not as of
 		 * the time this was queued, or the plan the adapter was
-		 * loaded with when the user asks for none.
+		 * loaded with when the user asks for none. The next hint
+		 * may queue another from here on (rtw_regd_user_sync()).
 		 */
+		clear_bit(RTW_REGD_USER_QUEUED, &rfctl->regd_user_queued);
+		smp_mb__after_atomic();
 		user = READ_ONCE(rfctl->regd_user);
+		if (!rtw_regd_user_pending(user, READ_ONCE(rfctl->regd_user_done)))
+			return H2C_SUCCESS;	/* in force already, or settled */
 		if (user) {
 			char alpha2[2];
 
