@@ -379,6 +379,7 @@
     {
       "name": "iface.del",
       "summary": "Delete a virtual interface (a monitor vif), as iw dev IF del. Deleting one that is not there reports changed false.",
+      "description": "x-requires names NL80211_CMD_NEW_INTERFACE although the op sends DEL_INTERFACE: a wiphy dump advertises NEW_INTERFACE and SET_INTERFACE and never DEL_INTERFACE, so the command that adds the vif is the one the module can prove it has.",
       "params": [
         {"name": "ifname", "required": true, "schema": {"$ref": "#/components/schemas/Ifname"}}
       ],
