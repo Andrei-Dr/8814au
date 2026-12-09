@@ -123,8 +123,8 @@ def _flags(adapter):
 def reg_set(ctx, alpha2):
     """A user regulatory hint (REQ_SET_REG), sent always: the kernel queues it and answers at once
     (regulatory_hint_user), and its regulatory work applies it later, intersects it with a country an AP announced,
-    or drops it (__reg_process_hint_user, reg_query_database); a hint whose country is in force already is still
-    recorded as the user's country when the kernel processes it. So the op reads the global domain back until it
+    or drops it (__reg_process_hint_user, reg_query_database); a hint whose country is in force already is dropped
+    as already set unless an AP's country was intersected (98). So the op reads the global domain back until it
     differs from the one before or its wait ends, and reports what is in force."""
     live = ctx.live
     t0 = time.monotonic()
@@ -167,8 +167,10 @@ def reg_set(ctx, alpha2):
     in_force = got == alpha2
     warnings = []
     if not moved and in_force:
-        warnings.append('regulatory domain %s was in force already and reads back unchanged; the kernel records '
-                        'the hint as the user\'s country when it processes it, which no read shows' % got)
+        warnings.append('regulatory domain %s was in force already and reads back unchanged: the hint changed '
+                        'nothing visible, and the kernel most likely dropped it as already set (it processes a hint '
+                        'for the country in force only after an AP\'s country was intersected, which reads back '
+                        'as 98)' % got)
     elif not moved:
         warnings.append('the kernel\'s regulatory domain did not change before the op\'s wait ended: it is still %s, '
                         'not the %s asked. The kernel drops a hint for a code its regulatory database does not '

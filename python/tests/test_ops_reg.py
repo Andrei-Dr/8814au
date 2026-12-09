@@ -151,7 +151,9 @@ def test_reg_set_of_the_domain_in_force_still_sends_the_hint(monkeypatch):
     r = valid(env)
     assert t.sent == [{'cmd': 'NL80211_CMD_REQ_SET_REG', 'attrs': {'NL80211_ATTR_REG_ALPHA2': '00'}}]
     assert r['in_force'] is True and env['changed'] is None and env['previous'] == {'alpha2': '00'}
-    assert any('in force already' in x for x in env['warnings'])
+    # the kernel drops a hint for the country in force (ALREADY_SET, __reg_process_hint_user): it records nothing
+    w, = env['warnings']
+    assert 'in force already' in w and 'already set' in w and 'record' not in w
 
 
 def test_reg_set_that_the_kernel_drops_says_so_with_the_domain_in_force(monkeypatch):
