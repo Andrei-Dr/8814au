@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
-"""iface.add_monitor: the vif appears in sysfs as a radiotap device of the adapter; a second one is refused (busy)
-before anything is sent, as the recorded module refuses it."""
+"""iface.add_monitor: the vif appears in sysfs as a radiotap device of the adapter; one past the driver's vif limit
+(a generated fact) is refused (busy)."""
+from ...manifest import load
 from ..kernel import ARPHRD_IEEE80211_RADIOTAP, net_iface, our_ifaces
 from ._setup import VIF, fcsfail_honored, gauges
 
@@ -30,19 +31,33 @@ def case_add_then_repeat(ctx):
     ctx.expect(again['changed'] is False, 'a repeat reports changed %r' % again['changed'])
 
 
-def case_a_second_vif_is_busy_before_anything_is_sent(ctx):
-    """The recorded module answers a second monitor vif with EBUSY (fixture refuse_new_interface_second_vif); the
-    SDK knows it and refuses with busy before sending: no errno and no transport in the error (nothing reached the
-    kernel), the hint names the vif the adapter has, and no second vif exists."""
+def case_a_vif_past_the_limit_is_busy(ctx):
+    """How many monitor vifs an adapter takes is a fact of the driver source (api/nl80211.json monitor_vif; the
+    recorded module answers the one past it with EBUSY, fixture refuse_new_interface_second_vif). One more than
+    the limit is busy: refused before anything is sent (no errno, no transport, the hint naming a vif the adapter
+    has) on a module this manifest describes (match exact or same_major); any other module gets the request and its
+    kernel answers. No extra vif exists afterwards."""
+    limit = (load().nl80211.get('monitor_vif') or {}).get('max_per_adapter')
+    ctx.only_when(limit, 'the facts name no monitor vif limit for this driver')
     ifname, phy = _adapter(ctx)
-    ctx.ok(OP, {'adapter': phy, 'name': VIF})
-    ctx.defer(lambda: ctx.ok('iface.del', {'ifname': VIF + 'b'}))
-    err = ctx.error(OP, {'adapter': phy, 'name': VIF + 'b'}, 'busy')['error']
-    ctx.expect(err.get('errno') is None and err.get('transport') is None,
-               'busy came from the kernel (errno %r, transport %r), not before sending'
-               % (err.get('errno'), err.get('transport')))
-    ctx.expect(VIF in (err.get('hint') or ''), 'hint %r does not name %s' % (err.get('hint'), VIF))
-    ctx.expect(net_iface(ctx, VIF + 'b') is None, 'the refused vif exists in sysfs')
+    names = [VIF] + ['%s%d' % (VIF, k) for k in range(1, limit + 1)]
+    for n in names:
+        ctx.defer(lambda n=n: ctx.ok('iface.del', {'ifname': n}))
+    for n in names[:limit]:
+        ctx.ok(OP, {'adapter': phy, 'name': n})
+    extra = names[limit]
+    err = ctx.error(OP, {'adapter': phy, 'name': extra}, 'busy')['error']
+    if ctx.result('driver.identity')['match'] in ('exact', 'same_major'):
+        ctx.expect(err.get('errno') is None and err.get('transport') is None,
+                   'busy came from the kernel (errno %r, transport %r), not before sending'
+                   % (err.get('errno'), err.get('transport')))
+        ctx.expect(any(n in (err.get('hint') or '') for n in names[:limit]),
+                   'hint %r names no vif the adapter has' % err.get('hint'))
+    else:
+        ctx.expect(err.get('errno_name') == load().nl80211['monitor_vif'].get('refusal'),
+                   'the kernel answered %r, the facts say %r' % (err.get('errno_name'),
+                                                                 load().nl80211['monitor_vif'].get('refusal')))
+    ctx.expect(net_iface(ctx, extra) is None, 'the refused vif %s exists in sysfs' % extra)
 
 
 def case_with_fcsfail(ctx):
