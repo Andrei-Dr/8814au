@@ -106,6 +106,17 @@ class Closure(unittest.TestCase):
         self.assertTrue(any("iftype 'ap'" in x for x in e), e)
         self.assertTrue(any("'nope'" in x for x in e), e)
 
+    def test_when_iface_role(self):
+        pend = {'pending': [{'requires': {'monitor_flag': 'FCSFAIL'}, 'until': 'x'}]}
+        ok = {'openrpc': '1.3.2', 'methods': [method('a.b', **{'x-requires': [
+            {'monitor_flag': 'FCSFAIL', 'when': {'iface_role': 'vif'}}]})]}
+        self.assertEqual(closure.check(ok, MAP, FACTS, NAMES, pend, '1.0')[0], [])
+        for bad in ({'iface_role': 'primary'}, {'iface_role': 'vif', 'param': 'flags'}):
+            cat = {'openrpc': '1.3.2', 'methods': [method('a.b', **{'x-requires': [
+                {'monitor_flag': 'FCSFAIL', 'when': bad}]})]}
+            e = closure.check(cat, MAP, FACTS, NAMES, pend, '1.0')[0]
+            self.assertTrue(any('iface_role is adapter or vif' in x for x in e), (bad, e))
+
     def test_x_fields_transport_and_since(self):
         m = method('a.b', **{'x-since': '1.1'})
         del m['x-safety']

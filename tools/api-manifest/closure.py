@@ -158,7 +158,11 @@ def check(cat, mp, facts, names, pending, lock):
             kind, value = keys[0], r[keys[0]]
             if 'when' in r:
                 w = r['when']
-                if w.get('param') not in params:
+                if 'iface_role' in w:
+                    if set(w) != {'iface_role'} or w['iface_role'] not in ('adapter', 'vif') or 'ifname' not in params:
+                        errs.append("%s: x-requires when %r: iface_role is adapter or vif, alone, on a method that "
+                                    "takes an ifname" % (where, w))
+                elif w.get('param') not in params:
                     errs.append("%s: x-requires when names param %r, which the method does not have" % (where, w.get('param')))
             if kind == 'api':
                 if not re.fullmatch(r'>=\d+\.\d+', value):

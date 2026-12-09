@@ -202,7 +202,9 @@ class FakeTransport(Transport):
         elif i['iftype'] != self._recorded_wlan0['iftype']:
             self.model('get_interface_station')
         a.update({'NL80211_ATTR_IFNAME': n, 'NL80211_ATTR_IFINDEX': i['ifindex'], 'NL80211_ATTR_WIPHY': i['wiphy'],
-                  'NL80211_ATTR_IFTYPE': i['iftype'], 'NL80211_ATTR_MAC': i['mac']})
+                  'NL80211_ATTR_IFTYPE': i['iftype'], 'NL80211_ATTR_MAC': i['mac'],
+                  # cfg80211 numbers a wiphy's wdevs in registration order: the adapter's netdev is 1, the vif after
+                  'NL80211_ATTR_WDEV': (i['wiphy'] << 32) | (2 if i.get('vif') else 1)})
         if not i.get('freq'):
             self.model('get_interface_no_channel')
             for k in CHANNEL_ATTRS:

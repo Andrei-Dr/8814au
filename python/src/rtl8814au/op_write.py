@@ -33,6 +33,10 @@ def link_set_state(ctx, ifname, up):
 def iface_set_type(ctx, ifname, iftype):
     live = ctx.live
     live.iface(ifname)
+    if live.role(ifname) == 'vif':
+        raise Rtl8814auError('invalid_argument', '%s is the adapter\'s monitor vif, which stays a monitor; nothing '
+                             'was sent' % ifname, hint='iface.del removes the vif; iface.set_type changes the type of '
+                             'the adapter\'s own interface (iface.list)')
     now = live.refresh_iface(ifname)
     if now['iftype'] == iftype:
         return Result(_iface_item(now), changed=False, previous={'iftype': iftype})
@@ -130,7 +134,19 @@ def iface_add_monitor(ctx, adapter, name, flags=()):
     idx = live.adapter(adapter)
     have = live.ifaces().get(name)
     if have is not None:
-        if have['wiphy'] == idx and have['iftype'] == 'monitor':
+        if have['wiphy'] == idx and have['iftype'] == 'monitor' and live.role(name) == 'vif':
+            src, active = _gauges(ctx, have)
+            now = active['fcsfail_vif']
+            want = 'fcsfail' in flags
+            if now == 'unknown' and want:
+                raise Rtl8814auError('invalid_argument', '%s exists, and the module reports no fcsfail gauges, so '
+                                     'whether its flags hold cannot be read; nothing was sent' % name,
+                                     hint='iface.set_monitor_flags sets the flags of an existing vif')
+            if now != 'unknown' and now != want:
+                raise Rtl8814auError('invalid_argument', '%s exists with fcsfail %s; nothing was sent'
+                                     % (name, 'on' if now else 'off'),
+                                     hint='iface.set_monitor_flags {"ifname": "%s", "flags": %s} changes them'
+                                     % (name, '["fcsfail"]' if want else '[]'))
             return Result(_iface_item(have), changed=False, previous={'exists': True})
         raise Rtl8814auError('invalid_argument', '%s already exists as a %s interface' % (name, have['iftype']),
                              hint='pick another name, or delete it first with iface.del')
@@ -153,5 +169,10 @@ def iface_del(ctx, ifname):
     if ifname not in live.ifaces():
         return Result({'ifname': ifname, 'deleted': False}, changed=False, previous={'exists': False})
     i = live.iface(ifname)
+    if live.role(ifname) != 'vif':
+        # nl80211 closes the netdev before the driver refuses, so a request would leave the adapter down
+        raise Rtl8814auError('invalid_argument', '%s is the adapter\'s own interface; iface.del removes the monitor '
+                             'vif only, and nothing was sent' % ifname,
+                             hint='iface.list shows the vif (the adapter\'s second interface), if any')
     ctx.nl80211('NL80211_CMD_DEL_INTERFACE', {'NL80211_ATTR_IFINDEX': i['ifindex']})
     return Result({'ifname': ifname, 'deleted': True}, changed=True, previous={'exists': True})

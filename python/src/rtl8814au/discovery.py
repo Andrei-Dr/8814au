@@ -117,6 +117,18 @@ class Live(object):
             raise Rtl8814auError('not_our_driver', '%s is not an interface of module %s' % (ifname, MODULE))
         return i
 
+    def role(self, ifname):
+        """'adapter' for the adapter's own interface, 'vif' for its monitor vif. Each adapter of this driver owns
+        its wiphy, whose first registered wdev is the adapter's netdev; cfg80211 numbers wdevs in registration
+        order (the low 32 bits of NL80211_ATTR_WDEV), so any later one on the wiphy is the vif."""
+        i = self.iface(ifname)
+        ids = [x['attrs'].get('NL80211_ATTR_WDEV') for x in self.ifaces().values() if x['wiphy'] == i['wiphy']]
+        if None in ids:
+            raise Rtl8814auError('kernel', 'GET_INTERFACE gave no NL80211_ATTR_WDEV for an interface of %s\'s adapter'
+                                 % ifname)
+        mine = i['attrs']['NL80211_ATTR_WDEV'] & 0xffffffff
+        return 'adapter' if mine == min(x & 0xffffffff for x in ids) else 'vif'
+
     def refresh_iface(self, ifname):
         """IFNAME as the kernel has it now (one GET_INTERFACE), or None."""
         i = self.ifaces().get(ifname)
@@ -153,7 +165,10 @@ class Live(object):
     def evaluate(self, method, args, wiphy, ifname=None):
         for r in method.get('x-requires', []):
             w = r.get('when')
-            if w and w.get('contains') not in (args.get(w['param']) or []):
+            if w and 'iface_role' in w:
+                if ifname is None or self.role(ifname) != w['iface_role']:
+                    continue
+            elif w and w.get('contains') not in (args.get(w['param']) or []):
                 continue
             ok, why = self._holds(r, method, args, wiphy, ifname)
             if not ok:

@@ -128,3 +128,38 @@ def test_set_channel_at_20_on_a_no_ht_channel_sends_nothing():
     env = c.call('iface.set_channel', {'ifname': 'wlan0', 'freq': 2437, 'width': 20})
     assert valid(env) == {'ifname': 'wlan0', 'freq': 2437, 'width': 20, 'center_freq1': 2437}
     assert env['changed'] is False and t.sent == []
+
+
+def test_del_refuses_the_adapters_own_interface_before_sending():
+    # the kernel closes the netdev before the driver refuses (it stays down): never send it
+    c, t = caller()
+    env = c.call('iface.del', {'ifname': 'wlan0'}, allow=DIS)
+    assert env['error']['code'] == 'invalid_argument' and t.sent == []
+    assert 'monitor vif' in env['error']['message'] and 'iface.list' in env['error']['hint']
+
+
+def test_set_type_refuses_the_monitor_vif():
+    c, t = caller(fake.world(with_vif=True))
+    env = c.call('iface.set_type', {'ifname': 'mon0', 'iftype': 'station'}, allow=DIS)
+    assert env['error']['code'] == 'invalid_argument' and t.sent == []
+    assert 'iface.del' in env['error']['hint']
+
+
+def test_set_monitor_flags_on_the_vif_needs_a_module_that_reads_them():
+    # a module that does not read fcsfail has no per-interface monitor state for its vif: the request would
+    # retype the adapter's interface (the vif's netdev private data is the adapter's)
+    c, t = caller(fake.world(with_vif=True))
+    env = c.call('iface.set_monitor_flags', {'ifname': 'mon0', 'flags': []})
+    assert env['error']['code'] == 'unsupported' and t.sent == []
+
+
+def test_add_monitor_on_an_existing_vif_with_other_flags_is_refused():
+    w = fake.with_live_gauges(fake.world(with_vif=True))
+    w['ifaces']['mon0']['fcsfail'] = True
+    c, t = caller(w)
+    env = c.call('iface.add_monitor', {'adapter': 'phy0', 'name': 'mon0'})
+    assert env['error']['code'] == 'invalid_argument' and t.sent == []
+    assert 'iface.set_monitor_flags' in env['error']['hint']
+    w['ifaces']['mon0']['fcsfail'] = False
+    env = c.call('iface.add_monitor', {'adapter': 'phy0', 'name': 'mon0'})
+    assert env['changed'] is False and t.sent == []
