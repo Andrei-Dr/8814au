@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
-"""iface.add_monitor: the vif appears in sysfs as a radiotap device of the adapter; a second one is busy."""
+"""iface.add_monitor: the vif appears in sysfs as a radiotap device of the adapter; a second one is refused (busy)
+before anything is sent, as the recorded module refuses it."""
 from ..kernel import ARPHRD_IEEE80211_RADIOTAP, net_iface, our_ifaces
 from ._setup import VIF, fcsfail_honored, gauges
 
@@ -29,11 +30,18 @@ def case_add_then_repeat(ctx):
     ctx.expect(again['changed'] is False, 'a repeat reports changed %r' % again['changed'])
 
 
-def case_a_second_vif_is_busy(ctx):
+def case_a_second_vif_is_busy_before_anything_is_sent(ctx):
+    """The recorded module answers a second monitor vif with EBUSY (fixture refuse_new_interface_second_vif); the
+    SDK knows it and refuses with busy before sending: no errno and no transport in the error (nothing reached the
+    kernel), the hint names the vif the adapter has, and no second vif exists."""
     ifname, phy = _adapter(ctx)
     ctx.ok(OP, {'adapter': phy, 'name': VIF})
     ctx.defer(lambda: ctx.ok('iface.del', {'ifname': VIF + 'b'}))
-    ctx.error(OP, {'adapter': phy, 'name': VIF + 'b'}, 'busy')
+    err = ctx.error(OP, {'adapter': phy, 'name': VIF + 'b'}, 'busy')['error']
+    ctx.expect(err.get('errno') is None and err.get('transport') is None,
+               'busy came from the kernel (errno %r, transport %r), not before sending'
+               % (err.get('errno'), err.get('transport')))
+    ctx.expect(VIF in (err.get('hint') or ''), 'hint %r does not name %s' % (err.get('hint'), VIF))
     ctx.expect(net_iface(ctx, VIF + 'b') is None, 'the refused vif exists in sysfs')
 
 
