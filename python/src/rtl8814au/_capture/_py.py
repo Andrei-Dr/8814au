@@ -30,11 +30,21 @@ _ROW = struct.Struct('=8I')                # one table row, written in place
 
 class RingCorrupt(CaptureError):
     """A ring block whose own header or frame chain is inconsistent. reason is one of: block_len, first_offset,
-    chain, frame_header, frame_data, frame_lengths."""
+    chain, frame_header, frame_data, frame_lengths, sequence."""
 
     def __init__(self, reason, detail):
         CaptureError.__init__(self, 'kernel', 'ring block is inconsistent (%s): %s' % (reason, detail))
         self.reason = reason
+
+
+def check_block(count, first, used, block_bytes):
+    """What a block header must satisfy before anything else in the block is believed."""
+    if used > block_bytes:
+        raise RingCorrupt('block_len', 'blk_len %d in a block of %d bytes' % (used, block_bytes))
+    if first < _BLOCK_HDR or first > used:
+        raise RingCorrupt('first_offset', 'first frame at %d, block header %d, blk_len %d' % (first, _BLOCK_HDR, used))
+    if count > (used - first) // _FRAME_HDR:
+        raise RingCorrupt('chain', '%d frames in %d bytes' % (count, used - first))
 
 
 def harvest(ring, base, block_bytes, table):
@@ -44,12 +54,7 @@ def harvest(ring, base, block_bytes, table):
     if base < 0 or base + block_bytes > len(ring) or block_bytes < _BLOCK_HDR:
         raise RingCorrupt('block_len', 'a block of %d bytes at %d in a ring of %d' % (block_bytes, base, len(ring)))
     _, _, _, count, first, used = _BLOCK.unpack_from(ring, base)
-    if used > block_bytes:
-        raise RingCorrupt('block_len', 'blk_len %d in a block of %d bytes' % (used, block_bytes))
-    if first < _BLOCK_HDR or first > used:
-        raise RingCorrupt('first_offset', 'first frame at %d, block header %d, blk_len %d' % (first, _BLOCK_HDR, used))
-    if count > (used - first) // _FRAME_HDR:
-        raise RingCorrupt('chain', '%d frames in %d bytes' % (count, used - first))
+    check_block(count, first, used, block_bytes)
     if table.itemsize != 4 or len(table) < WORDS * count:
         raise ValueError('the table holds %d words, %d frames need %d' % (len(table), count, WORDS * count))
     unpack, pack = _FRAME.unpack_from, _ROW.pack_into

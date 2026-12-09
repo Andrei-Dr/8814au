@@ -1,0 +1,343 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
+"""The ring, read one leased block at a time, against the fake kernel.
+
+A block is the consumer's from the lease to the release and at no other time; what the consumer was handed can
+be read only in between; a block goes back to the kernel exactly once.
+"""
+import array
+import errno
+import pickle
+import struct
+import unittest
+
+from fakekernel import FakeKernel, USER, TMO
+from rtl8814au._capture import _py, bpf
+from rtl8814au._capture.ring import Ring, ViewHeld
+from rtl8814au.errors import CaptureError
+
+BLOCK = 4096
+PER_BLOCK = 28                              # 46-byte frames at tp_mac 96 take 144 bytes each
+PROGRAM = bpf.capture_program(803, 'radiotap')
+
+
+def frame(tag=0, it_len=18, body=28):
+    return bytes([0, 0]) + struct.pack('<H', it_len) + bytes([tag & 255]) * (it_len - 4 + body)
+
+
+def opened(blocks=4, **kw):
+    fk = FakeKernel(**kw)
+    return fk, Ring(fk, block_bytes=BLOCK, blocks=blocks, retire_ms=25, program=PROGRAM, clock=fk.clock)
+
+
+def close_block(fk, n, tag=0):
+    """n frames arrive and the retire timer closes their block."""
+    for i in range(n):
+        assert fk.deliver(frame(tag), sec=1765238400 + tag, nsec=i) == 'stored'
+    fk.tick()
+
+
+def status(fk, i):
+    return fk.header(i)[2]
+
+
+class Geometry(unittest.TestCase):
+    def refuse(self, text, **kw):
+        fk = FakeKernel(mem=kw.pop('mem', 1 << 30))
+        args = dict(block_bytes=BLOCK, blocks=4, retire_ms=25, program=PROGRAM)
+        args.update(kw)
+        with self.assertRaises(CaptureError) as caught:
+            Ring(fk, **args)
+        self.assertEqual(caught.exception.code, 'invalid_argument')
+        self.assertIn(text, caught.exception.message)
+        self.assertEqual(fk.calls, [])                  # refused before the kernel is asked
+
+    def test_a_block_is_whole_pages(self):
+        self.refuse('page', block_bytes=BLOCK + 512)
+        self.refuse('page', block_bytes=0)
+
+    def test_one_block_would_stall_on_every_lease(self):
+        self.refuse('2 blocks', blocks=1)
+
+    def test_a_ring_over_a_quarter_of_the_free_memory(self):
+        self.refuse('memory', mem=4 * 4 * BLOCK - 1)
+        fk = FakeKernel(mem=4 * 4 * BLOCK)
+        Ring(fk, block_bytes=BLOCK, blocks=4, retire_ms=25, program=PROGRAM).close()
+
+    def test_a_retire_time_the_kernel_would_replace(self):
+        self.refuse('retire_ms', retire_ms=0)           # 0 = "computed from the link speed"
+
+    def test_the_ring_that_runs_is_the_ring_that_was_asked_for(self):
+        fk, ring = opened(blocks=8)
+        self.assertEqual((fk.block_bytes, fk.blocks, fk.retire_ms, fk.filter), (BLOCK, 8, 25, PROGRAM))
+        self.assertEqual((ring.block_bytes, ring.blocks, ring.retire_ms), (BLOCK, 8, 25))
+        self.assertEqual(len(fk.mm), 8 * BLOCK)
+        ring.close()
+
+
+class Lease(unittest.TestCase):
+    def setUp(self):
+        self.fk, self.ring = opened()
+        self.addCleanup(self.ring.close)
+
+    def test_no_block_within_the_wait(self):
+        t0 = self.fk.now_ns
+        self.assertIsNone(self.ring.next(600))
+        self.assertEqual(self.fk.now_ns - t0, 600 * 1000000)
+        self.assertEqual(self.fk.calls.count('poll'), 3)        # slices of 250, 250, 100 ms
+        self.fk.deliver(frame())                                # an open block is not a closed one
+        self.assertIsNone(self.ring.next(10))
+
+    def test_a_closed_block_is_leased_with_what_its_header_says(self):
+        close_block(self.fk, 3, tag=7)
+        block = self.ring.next(100)
+        self.assertEqual((block.seq, block.frames, block.used), (1, 3, 48 + 3 * 144))
+        self.assertTrue(block.timed_out)
+        self.assertFalse(block.losing)
+        self.assertEqual((block.ts_first_ns, block.ts_last_ns), (1765238407 * 10**9, 1765238407 * 10**9 + 2))
+        self.assertEqual(block.lost_before, 0)
+        self.assertNotIn('poll', self.fk.calls)                 # a block that is there costs no system call
+        table = array.array('I', bytes(4 * _py.WORDS * 3))
+        self.assertEqual(_py.harvest(block.lease, block.base, BLOCK, table), 3)
+        self.assertEqual(bytes(block.lease[table[0]:table[0] + table[1]]), frame(7))
+
+    def test_a_block_that_closes_during_the_wait(self):
+        self.fk.script.extend([lambda: self.fk.deliver(frame()), self.fk.tick])
+        block = self.ring.next(1000)
+        self.assertEqual((block.seq, block.frames), (1, 1))
+        self.assertEqual(self.fk.calls.count('poll'), 1)
+
+    def test_a_block_filled_to_its_end_is_not_a_timeout(self):
+        for _ in range(PER_BLOCK + 1):
+            self.fk.deliver(frame())
+        block = self.ring.next(10)
+        self.assertEqual(block.frames, PER_BLOCK)
+        self.assertFalse(block.timed_out)
+
+    def test_blocks_come_in_ring_order_and_the_ring_wraps(self):
+        seen = []
+        for n in range(1, 11):                                  # 10 blocks through a ring of 4
+            close_block(self.fk, n, tag=n)
+            block = self.ring.next(10)
+            seen.append((block.seq, block.frames, block.base))
+        self.assertEqual(seen, [(n, n, (n - 1) % 4 * BLOCK) for n in range(1, 11)])
+
+    def test_next_gives_the_held_block_back_to_the_kernel(self):
+        close_block(self.fk, 2)
+        self.ring.next(10)
+        self.assertEqual(status(self.fk, 0), USER | TMO)
+        close_block(self.fk, 1)
+        self.ring.next(10)
+        self.assertEqual(status(self.fk, 0), 0)                 # TP_STATUS_KERNEL
+        self.assertEqual(status(self.fk, 1), USER | TMO)
+        self.ring.release()
+        self.assertEqual(status(self.fk, 1), 0)
+
+    def test_what_a_block_handed_out_cannot_be_read_after_its_release(self):
+        close_block(self.fk, 2)
+        block = self.ring.next(10)
+        lease, view = block.lease, block.view()
+        self.assertTrue(view.readonly)
+        self.assertEqual(len(view), block.used)
+        self.assertEqual(bytes(view[48 + 96:48 + 96 + 46]), frame())
+        self.ring.release()
+        for dead in (lease, view):
+            with self.assertRaises(ValueError):
+                dead[0]
+        with self.assertRaises(CaptureError):
+            block.view()
+
+    def test_frames_taken_and_frames_left_in_a_block(self):
+        close_block(self.fk, 5)
+        self.ring.next(10)
+        self.ring.release(taken=2)                              # a reader that stopped inside the block
+        close_block(self.fk, 3)
+        self.ring.next(10)
+        self.ring.release()
+        self.assertEqual((self.ring.frames_returned, self.ring.frames_unread), (5, 3))
+        self.assertEqual(self.ring.blocks_seen, 2)
+        self.assertEqual(self.ring.blocks_timed_out, 2)
+
+    def test_the_longest_hold_is_kept(self):
+        for hold_ms in (3, 40, 7):
+            close_block(self.fk, 1)
+            self.ring.next(10)
+            self.fk.now_ns += hold_ms * 1000000
+            self.ring.release()
+        self.assertEqual(self.ring.max_block_hold_ms, 40)
+
+    def test_stop_ends_the_wait(self):
+        self.fk.script.append(self.ring.stop)                   # as a signal handler would, during the wait
+        self.assertIsNone(self.ring.next(60000))
+        self.assertEqual(self.fk.calls.count('poll'), 1)
+        self.assertTrue(self.ring.stopped)
+        close_block(self.fk, 1)
+        self.assertEqual(self.ring.next(10).frames, 1)          # a block that is there is still handed out
+
+
+class ReleaseGuard(unittest.TestCase):
+    """A block goes back to the kernel once. A release that is repeated, or resumed after an interrupt,
+    must not hand back a block the kernel has filled again in the meantime."""
+
+    def setUp(self):
+        self.fk, self.ring = opened(blocks=2)
+        self.addCleanup(self.ring.close)
+
+    def test_a_second_release_does_nothing(self):
+        close_block(self.fk, 2)
+        self.ring.next(10)
+        self.ring.release()
+        before = bytes(self.fk.mm)
+        self.ring.release()
+        self.assertEqual(bytes(self.fk.mm), before)
+        self.assertEqual(self.ring.frames_returned, 2)
+
+    def test_a_release_resumed_after_the_kernel_refilled_the_block(self):
+        close_block(self.fk, 2, tag=1)
+        self.ring.next(10)
+        # the interrupted release got as far as the status write: the block is the kernel's again ...
+        struct.pack_into('=I', self.fk.mm, 8, 0)
+        # ... and the kernel fills block 1, then block 0 again, and closes it with unread frames
+        close_block(self.fk, 1, tag=2)
+        close_block(self.fk, 3, tag=3)
+        self.assertEqual(self.fk.header(0)[2:4] + (self.fk.header(0)[6],), (USER | TMO, 3, 3))
+        self.ring.release()                                     # the resumed release
+        self.assertEqual(status(self.fk, 0), USER | TMO)        # not handed back unread
+        self.assertEqual(self.ring.frames_returned, 2)
+        self.assertEqual([self.ring.next(10).seq, self.ring.next(10).seq], [2, 3])
+
+    def test_a_status_the_kernel_did_not_write(self):
+        close_block(self.fk, 2)
+        self.ring.next(10)
+        struct.pack_into('=I', self.fk.mm, 8, 0)                # already the kernel's: nothing to write
+        before = bytes(self.fk.mm)
+        self.ring.release()
+        self.assertEqual(bytes(self.fk.mm), before)
+
+
+class Lies(unittest.TestCase):
+    def setUp(self):
+        self.fk, self.ring = opened()
+        self.addCleanup(self.ring.close)
+        close_block(self.fk, 3)
+
+    def refuse(self, reason):
+        with self.assertRaises(_py.RingCorrupt) as caught:
+            self.ring.next(10)
+        self.assertEqual(caught.exception.reason, reason)
+        self.assertIsNone(self.ring.held)
+        self.assertEqual(self.ring.exports(), 0)               # the refused block left no lease behind
+
+    def test_a_sequence_gap(self):
+        struct.pack_into('=Q', self.fk.mm, 24, 2)
+        self.refuse('sequence')
+
+    def test_a_block_longer_than_a_block(self):
+        struct.pack_into('=I', self.fk.mm, 20, BLOCK + 16)
+        self.refuse('block_len')
+
+    def test_a_first_frame_inside_the_block_header(self):
+        struct.pack_into('=I', self.fk.mm, 16, 40)
+        self.refuse('first_offset')
+
+    def test_a_count_no_block_could_hold(self):
+        struct.pack_into('=I', self.fk.mm, 12, 0xffffffff)
+        self.refuse('chain')
+
+
+class Views(unittest.TestCase):
+    """What the engine cannot release is something the consumer made from a view. It is detected when the
+    block is given back: the block stays the consumer's, and the line that advances says why."""
+
+    def setUp(self):
+        self.fk, self.ring = opened()
+        self.addCleanup(self.ring.close)
+        close_block(self.fk, 2)
+        close_block(self.fk, 1)
+        self.block = self.ring.next(10)
+
+    def held(self):
+        with self.assertRaises(ViewHeld) as caught:
+            self.ring.next(10)
+        self.assertEqual(caught.exception.code, 'busy')
+        self.assertIn('block 1', caught.exception.message)
+        self.assertEqual(status(self.fk, 0), USER | TMO)        # the block is still the consumer's
+        self.assertIs(self.ring.held, self.block)
+        self.assertEqual(self.ring.frames_returned, 0)
+
+    def freed(self):
+        self.assertEqual(self.ring.next(10).seq, 2)
+        self.assertEqual(status(self.fk, 0), 0)
+        self.assertEqual(self.ring.frames_returned, 2)
+
+    def test_no_view_no_complaint(self):
+        self.block.view()
+        self.block.view()
+        self.freed()
+
+    def test_a_kept_slice(self):
+        kept = self.block.view()[48:60]
+        self.held()
+        self.assertEqual(len(bytes(kept)), 12)                  # still readable: the mapping is pinned, not gone
+        self.held()                                             # and again, for as long as it is kept
+        del kept
+        self.freed()
+
+    def test_a_memoryview_of_a_view(self):
+        kept = memoryview(self.block.view())
+        self.held()
+        kept.release()
+        self.freed()
+
+    def test_a_buffer_taken_from_a_view(self):
+        kept = pickle.PickleBuffer(self.block.view())           # as numpy.frombuffer would hold it
+        self.held()
+        kept.release()
+        self.freed()
+
+    def test_a_copy_is_not_a_view(self):
+        kept = bytes(self.block.view()[48:60])
+        self.freed()
+        self.assertEqual(len(kept), 12)
+
+    def test_the_count_of_exports(self):
+        self.assertEqual(self.ring.exports(), 1)                # the lease
+        a = self.block.view()
+        b = a[10:20]
+        self.assertEqual(self.ring.exports(), 1)                # views and slices hang on the one lease
+        del a, b
+        self.ring.release()
+        self.assertEqual(self.ring.exports(), 0)
+
+
+class Ends(unittest.TestCase):
+    def setUp(self):
+        self.fk, self.ring = opened()
+        self.addCleanup(self.ring.close)
+
+    def test_the_interface_went_down(self):
+        close_block(self.fk, 2)
+        self.fk.error = errno.ENETDOWN
+        self.assertEqual(self.ring.next(1000).frames, 2)        # what was closed before is still delivered
+        self.assertIsNone(self.ring.ended)
+        self.assertIsNone(self.ring.next(1000))
+        self.assertEqual(self.ring.ended, 'iface_down')
+        polls = self.fk.calls.count('poll')
+        self.assertIsNone(self.ring.next(1000))                 # ended: no further wait
+        self.assertEqual(self.fk.calls.count('poll'), polls)
+
+    def test_the_interface_left_monitor_mode(self):
+        self.fk.type = 1                                        # ARPHRD_ETHER: a station interface again
+        self.assertIsNone(self.ring.next(1000))
+        self.assertEqual(self.ring.ended, 'iface_down')
+        self.assertEqual(self.fk.calls.count('poll'), 1)        # seen at the first idle slice
+
+    def test_any_other_socket_error_is_an_error(self):
+        self.fk.error = errno.ENOBUFS
+        with self.assertRaises(CaptureError) as caught:
+            self.ring.next(1000)
+        self.assertEqual((caught.exception.code, caught.exception.errno), ('kernel', errno.ENOBUFS))
+
+
+if __name__ == '__main__':
+    unittest.main()
