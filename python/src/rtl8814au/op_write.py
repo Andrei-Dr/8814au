@@ -62,6 +62,11 @@ def iface_set_monitor_flags(ctx, ifname, flags):
     want = sorted(set(flags))
     src, active = _gauges(ctx, i)
     mine = active['fcsfail_if' if src['ifname'] == ifname else 'fcsfail_vif']
+    if (mine == 'unknown' and ctx.live.match() in ('exact', 'same_major')
+            and not ctx.manifest.nl80211.get('monitor_flags_read')):
+        # the build reads no monitor flag (x-requires already refused any flag asked for), so none is in force and
+        # [] changes nothing; sending it anyway would not be harmless: the driver's change_iface re-opens the netdev
+        return Result({'ifname': ifname, 'flags': want, 'active': active}, changed=False, previous={'flags': []})
     if mine == 'unknown':
         before = 'unknown'
         ctx.warnings.append('the module reports no fcsfail gauges, so the flags in force before and after are '

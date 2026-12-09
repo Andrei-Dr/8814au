@@ -296,7 +296,7 @@
     },
     {
       "name": "iface.set_monitor_flags",
-      "summary": "Set the monitor flags of a monitor interface, as iw dev IF set monitor FLAGS: the flags given replace the old ones ([] clears them). v1 offers fcsfail only, the one flag this driver reads; it is refused (nothing sent) on a module that does not read it, and so is any request on the monitor vif of such a module (its driver would apply it to the adapter's interface).",
+      "summary": "Set the monitor flags of a monitor interface, as iw dev IF set monitor FLAGS: the flags given replace the old ones ([] clears them). v1 offers fcsfail only, the one flag this driver reads; it is refused (nothing sent) on a module that does not read it, and so is any request on the monitor vif of such a module (its driver would apply it to the adapter's interface). On a module that reads no flag, [] is already in force: nothing is sent (the driver would re-open the interface for it).",
       "params": [
         {"name": "ifname", "required": true, "schema": {"$ref": "#/components/schemas/Ifname"}},
         {"name": "flags", "required": true, "schema": {"type": "array", "items": {"$ref": "#/components/schemas/MonitorFlag"}}}

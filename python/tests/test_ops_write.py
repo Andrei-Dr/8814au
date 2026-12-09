@@ -58,7 +58,9 @@ def test_set_monitor_flags_with_gauges():
     assert valid(env) == {'ifname': 'wlan0', 'flags': [], 'active': {'fcsfail_if': False, 'fcsfail_vif': False}}
 
 
-def test_set_monitor_flags_without_gauges_says_unknown():
+def test_set_monitor_flags_without_gauges_says_unknown(monkeypatch):
+    # a build that reads fcsfail but reports no gauges: the request goes out and its effect cannot be read back
+    monkeypatch.setattr(M, 'nl80211', dict(M.nl80211, monitor_flags_read=['FCSFAIL']))
     c, t = caller(monitor_world())
     env = c.call('iface.set_monitor_flags', {'ifname': 'wlan0', 'flags': []})
     r = valid(env)
@@ -67,6 +69,15 @@ def test_set_monitor_flags_without_gauges_says_unknown():
     # no IFTYPE: the kernel itself refuses monitor flags on a non-monitor (EINVAL), so no type can change on the side
     assert t.sent[0]['attrs'] == {'NL80211_ATTR_IFINDEX': 152, 'NL80211_ATTR_MNTR_FLAGS': []}
     assert any('unknown' in x for x in env['warnings'])
+
+
+def test_clearing_the_flags_of_a_build_that_reads_none_sends_nothing():
+    # this tree's manifest reads no monitor flag (monitor_flags_read []): none is in force, so [] changes nothing,
+    # and sending it would still make the driver re-open the interface (its change_iface runs netdev_open)
+    c, t = caller(monitor_world())
+    env = c.call('iface.set_monitor_flags', {'ifname': 'wlan0', 'flags': []})
+    assert valid(env)['flags'] == [] and env['changed'] is False and env['previous'] == {'flags': []}
+    assert t.sent == []
 
 
 def test_set_channel_5ghz_blocks_and_idempotency():
@@ -234,12 +245,14 @@ def test_set_channel_needs_monitors_only_up_on_the_adapter():
     assert env['error']['code'] == 'wrong_state' and 'no interface of' in env['error']['message']
 
 
-def test_a_dry_run_result_is_null_and_says_what_would_change():
+def test_a_dry_run_result_is_null_and_says_what_would_change(monkeypatch):
     # nothing happened, so there is no result to describe; changed and previous say what the write would do
     c, t = caller()
     env = c.call('iface.add_monitor', {'adapter': 'phy0', 'name': 'mon0'}, dry_run=True)
     assert env['ok'] is True and env['result'] is None and env['changed'] is True and t.sent == []
     assert env['would_send'][0]['cmd'] == 'NL80211_CMD_NEW_INTERFACE' and env['previous'] == {'exists': False}
+    # a build that reads fcsfail and reports no gauges: the request would go out, its effect unknown
+    monkeypatch.setattr(M, 'nl80211', dict(M.nl80211, monitor_flags_read=['FCSFAIL']))
     env = c.call('iface.set_monitor_flags', {'ifname': 'wlan0', 'flags': []}, dry_run=True)
     assert env['result'] is None and not any('was sent' in x for x in env['warnings']), env['warnings']
     assert any('would be sent' in x for x in env['warnings'])

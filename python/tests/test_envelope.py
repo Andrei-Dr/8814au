@@ -76,8 +76,10 @@ def test_every_write_op_declares_and_keeps_the_shape_of_previous():
     assert seen == set(m['name'] for m in writes)
 
 
-def test_what_a_write_op_sends_is_what_its_x_transport_declares():
+def test_what_a_write_op_sends_is_what_its_x_transport_declares(monkeypatch):
     import fake as F
+    # a build that reads fcsfail, so set_monitor_flags sends (one reading none answers [] without sending)
+    monkeypatch.setattr(M, 'nl80211', dict(M.nl80211, monitor_flags_read=['FCSFAIL']))
     runs = [('link.set_state', {'ifname': 'wlan0', 'up': False}, F.world()),
             ('iface.set_type', {'ifname': 'wlan0', 'iftype': 'monitor'}, F.world(iftype='station')),
             ('iface.set_monitor_flags', {'ifname': 'wlan0', 'flags': []}, F.world()),
