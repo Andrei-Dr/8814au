@@ -168,55 +168,64 @@ def write_records(fd, ring, base, block_bytes, kind, limit, room):
     table = array.array('I', bytes(4 * WORDS * count))
     harvest(ring, base, block_bytes, table)
     n = min(count, limit)
-    step = pcap.RECORD.size if kind == PCAP else _PACKET_ROOM
-    heads = bytearray(step * n)
-    record, packet, closing = pcap.RECORD.pack_into, pcap.PACKET.pack_into, _CLOSING.pack_into
-    overhead, block_type = pcap.PACKET_OVERHEAD, pcap.PACKET_BLOCK
-    frames = written = pending = cut = malformed = 0
-    at_head = 0
+    heads = bytearray((pcap.RECORD.size if kind == PCAP else _PACKET_ROOM) * n)
     # Every slice of the ring made here is in this one list, and the list is emptied on every way out: an
-    # exception's traceback keeps this function's locals alive, and a slice left in one would pin the ring.
+    # exception's traceback keeps the locals of the functions it passed through alive, and a slice left in one
+    # would pin the ring.
     iov = []
     try:
         with memoryview(ring) as view, memoryview(heads) as head, memoryview(table) as rows:
             with rows.cast('B') as raw:
-                for at, cap, wire, sec, nsec, _, shape, _ in _ROW.iter_unpack(raw[:4 * WORDS * n]):
-                    if kind == PCAP:
-                        size = 16 + cap
-                        if written + pending + size > room:
-                            break
-                        record(heads, at_head, sec, nsec, cap, wire)
-                        iov.append(head[at_head:at_head + 16])
-                        if cap:
-                            iov.append(view[at:at + cap])
-                    else:
-                        pad = -cap & 3
-                        size = overhead + cap + pad
-                        if written + pending + size > room:
-                            break
-                        ts = sec * 1000000000 + nsec
-                        packet(heads, at_head, block_type, size, 0, ts >> 32, ts & 0xffffffff, cap, wire)
-                        closing(heads, at_head + 28 + pad, size)
-                        iov.append(head[at_head:at_head + 28])
-                        if cap:
-                            iov.append(view[at:at + cap])
-                        iov.append(head[at_head + 28:at_head + 32 + pad])
-                    at_head += step
-                    pending += size
-                    frames += 1
-                    if cap < wire:
-                        cut += 1
-                    if not shape and cap >= 4:
-                        it_len = view[at + 2] | view[at + 3] << 8
-                        if view[at] or it_len < 8 or it_len > wire:
-                            malformed += 1
-                    if len(iov) + 3 > _IOV_MAX:
-                        _send(fd, iov, pending)
-                        written += pending
-                        pending = 0
-                if iov:
-                    _send(fd, iov, pending)
-                    written += pending
+                return _records(fd, kind, view, heads, head, raw[:4 * WORDS * n], room, iov)
     finally:
         del iov[:]
+
+
+def _records(fd, kind, view, heads, head, rows, room, iov):
+    # The loop of write_records(), a function of its own: CPython 3.12 to 3.14 leave the closing jump of a loop
+    # whose body ends in an `if` outside the handlers of the blocks around it, and an interrupt that arrives
+    # there would pass the release of the views and the clearing of iov by. Here no block is around the loop;
+    # the caller's blocks are around this call.
+    step = pcap.RECORD.size if kind == PCAP else _PACKET_ROOM
+    record, packet, closing = pcap.RECORD.pack_into, pcap.PACKET.pack_into, _CLOSING.pack_into
+    overhead, block_type = pcap.PACKET_OVERHEAD, pcap.PACKET_BLOCK
+    frames = written = pending = cut = malformed = 0
+    at_head = 0
+    for at, cap, wire, sec, nsec, _, shape, _ in _ROW.iter_unpack(rows):
+        if kind == PCAP:
+            size = 16 + cap
+            if written + pending + size > room:
+                break
+            record(heads, at_head, sec, nsec, cap, wire)
+            iov.append(head[at_head:at_head + 16])
+            if cap:
+                iov.append(view[at:at + cap])
+        else:
+            pad = -cap & 3
+            size = overhead + cap + pad
+            if written + pending + size > room:
+                break
+            ts = sec * 1000000000 + nsec
+            packet(heads, at_head, block_type, size, 0, ts >> 32, ts & 0xffffffff, cap, wire)
+            closing(heads, at_head + 28 + pad, size)
+            iov.append(head[at_head:at_head + 28])
+            if cap:
+                iov.append(view[at:at + cap])
+            iov.append(head[at_head + 28:at_head + 32 + pad])
+        at_head += step
+        pending += size
+        frames += 1
+        if cap < wire:
+            cut += 1
+        if not shape and cap >= 4:
+            it_len = view[at + 2] | view[at + 3] << 8
+            if view[at] or it_len < 8 or it_len > wire:
+                malformed += 1
+        if len(iov) + 3 > _IOV_MAX:
+            _send(fd, iov, pending)
+            written += pending
+            pending = 0
+    if iov:
+        _send(fd, iov, pending)
+        written += pending
     return frames, written, cut, malformed

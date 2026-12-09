@@ -13,6 +13,7 @@ import tempfile
 import unittest
 
 import fakekernel
+import interrupts
 from rtl8814au import pcap
 from rtl8814au._capture import _py
 from rtl8814au.errors import CaptureError
@@ -203,6 +204,30 @@ class Writer(unittest.TestCase):
             _py.os.writev = real
         self.assertIsNotNone(kept.__traceback__)
         mm.close()
+
+    def test_an_interrupt_wherever_one_can_arrive_leaves_no_view_of_the_ring(self):
+        # CPython 3.12 to 3.14 leave the closing jump of a loop whose body ends in an `if` outside the handlers of
+        # the blocks around it: an interrupt there would pass the view releases and the clearing of the list by
+        # and leave slices of the ring alive in its traceback
+        files = (_py.__file__,)
+        for kind in (_py.PCAP, _py.PCAPNG):
+            total = interrupts.places(files, 'arrival', lambda: _py.write_records(self.fd, self.ring(), 0, BLOCK,
+                                                                                   kind, ALL, ALL))
+            self.assertGreater(total, 10)
+            for n in range(total):
+                mm = self.ring()
+                kept = None
+                with interrupts.Trap(files, n, 'arrival') as trap:
+                    try:
+                        _py.write_records(self.fd, mm, 0, BLOCK, kind, ALL, ALL)
+                    except KeyboardInterrupt as error:
+                        kept = error
+                self.assertIsNotNone(kept, (kind, n))
+                try:
+                    mm.close()                  # BufferError while anything in the traceback holds the mapping
+                except BufferError:
+                    self.fail('place %d (%s): a view of the ring outlived the call' % (n, trap.fired))
+                del kept
 
 
 if __name__ == '__main__':

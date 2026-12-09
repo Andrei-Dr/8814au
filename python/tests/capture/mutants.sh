@@ -443,7 +443,7 @@ mutant "a write that took only a part is not finished" _capture/_py.py \
 	's/\Qif sent >= total:\E/if True:/' \
 	test_a_write_that_takes_only_part_is_finished test_write_records
 mutant "slices of the ring stay in the list when a write fails" _capture/_py.py \
-	's/    finally:\n        del iov\[:\]\n    return frames, written/    finally:\n        pass\n    return frames, written/' \
+	's/    finally:\n        del iov\[:\]\n\n\ndef _records/    finally:\n        pass\n\n\ndef _records/' \
 	test_a_failed_write_goes_up_and_leaves_no_view_of_the_ring test_write_records
 mutant "a header cut short on purpose counts as malformed" _capture/_py.py \
 	's/\Qor it_len > wire:\E/or it_len > cap:/' \
