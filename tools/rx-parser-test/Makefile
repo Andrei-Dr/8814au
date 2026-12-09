@@ -119,6 +119,11 @@ mode-sites:
 # station that is there, both as a set-key of "none"), a key of a peer that is
 # not there is not in use, and a group, management group or WEP key in place
 # (rtw_shared_key_in_place()) is refused.
+# Software decrypts a group-addressed frame, and checks its Michael MIC, only
+# with a key ID that holds a group key (rtw_group_key_slot_ready()): the frame
+# names the key ID, and an empty one holds zeroes. rtw_tkip_decrypt(),
+# rtw_aes_decrypt() and recvframe_chkmic() ask it for the frame's key ID; none
+# of them goes by "a group key is installed" alone.
 # rtw_mgmt_xmitframe_coalesce() reads the mark that the peer's pairwise key is
 # installed before it takes tx_key_lock: it reads it again under the lock,
 # ahead of the copy of the key, and refuses the frame when the key is gone (a
@@ -362,6 +367,17 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_debug.c $(CORE)/rtw_
 	     p && /^}/ { exit } \
 	     END { exit !ok }' $(OSDEP)/ioctl_cfg80211.c || \
 		{ echo "wiring: cfg80211_rtw_del_key() answers 0 for a key that stays in use: a pairwise key is taken away (the station's for its AP, the AP's for a station that is there, a set-key of none), and a group, management group or WEP key in place is refused"; exit 1; }
+	@awk '/^u32 rtw_tkip_decrypt\(/ { p = 1 } /^u32\trtw_aes_decrypt\(/ { p = 2 } \
+	     p && index($$0, "binstallGrpkey") { bad = 1 } \
+	     p && index($$0, "!rtw_group_key_slot_ready(psecuritypriv, prxattrib->key_index)") { n[p]++ } \
+	     p && /^}/ { p = 0 } \
+	     END { exit !(n[1] == 1 && n[2] == 1 && !bad) }' $(CORE)/rtw_security.c && \
+	 awk '/^sint recvframe_chkmic\(.*\)$$/ { p = 1 } \
+	     p && index($$0, "binstallGrpkey") { bad = 1 } \
+	     p && index($$0, "if (!rtw_group_key_slot_ready(psecuritypriv, prxattrib->key_index)) {") { n++ } \
+	     p && /^}/ { p = 0 } \
+	     END { exit !(n == 1 && !bad) }' $(CORE)/rtw_recv.c || \
+		{ echo "wiring: rtw_tkip_decrypt(), rtw_aes_decrypt() and recvframe_chkmic() take a group-addressed frame only with a key ID that holds a group key (rtw_group_key_slot_ready() of the frame's key ID)"; exit 1; }
 	@awk '/^enum rtw_mgmt_protect rtw_mgmt_xmitframe_coalesce\(/ { p = 1 } \
 	     p && /^\t\t\tspin_lock_bh\(&pn_sta->sta_xmitpriv\.tx_key_lock\);$$/ { c = 1; next } \
 	     p && c == 1 && /^\t\tif \(pn_uc && pn_sta->bpairwise_key_installed != _TRUE\) \{$$/ { c = 2; next } \
@@ -475,7 +491,7 @@ getters_extract.h: $(CORE)/rtw_ieee80211.c getters_shim.h $(GETTER_MACRO_HDRS) $
 # The constants of keys_shim.h are checked against the headers that define
 # them.
 KEYFNS := rtw_key_alg_cipher rtw_wep_key_len rtw_key_len_covers rtw_key_idx_ok rtw_key_reinstall rtw_pairwise_key_reinstall rtw_group_key_reinstall \
-	rtw_bip_key_reinstall rtw_pairwise_key_remove rtw_shared_key_in_place
+	rtw_bip_key_reinstall rtw_pairwise_key_remove rtw_shared_key_in_place rtw_group_key_slot_ready
 keys_extract.h: $(PARSER_INC)/rtw_security.h $(CORE)/rtw_security.c keys_shim.h
 	@for c in '_NO_PRIVACY_[[:space:]]+0x0 rtw_security.h' '_WEP40_[[:space:]]+0x1 rtw_security.h' \
 	          '_TKIP_[[:space:]]+0x2 rtw_security.h' '_AES_[[:space:]]+0x4 rtw_security.h' \

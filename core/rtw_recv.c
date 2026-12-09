@@ -607,7 +607,8 @@ sint recvframe_chkmic(_adapter *adapter,  union recv_frame *precvframe)
 				/* RTW_INFO("\n recvframe_chkmic: bcmc key psecuritypriv->dot118021XGrpKeyid(%d),pmlmeinfo->key_index(%d) ,recv key_id(%d)\n", */
 				/*								psecuritypriv->dot118021XGrpKeyid,pmlmeinfo->key_index,rxdata_key_idx); */
 
-				if (psecuritypriv->binstallGrpkey == _FALSE) {
+				/* the MIC key of a key ID that holds no group key is zeroes */
+				if (!rtw_group_key_slot_ready(psecuritypriv, prxattrib->key_index)) {
 					res = _FAIL;
 					RTW_INFO("\n recvframe_chkmic:didn't install group key!!!!!!!!!!\n");
 					goto exit;

@@ -602,6 +602,20 @@ static inline bool rtw_shared_key_in_place(const struct security_priv *sec, u32 
 	return idx < WEP_KEYS && is_wep_enc(sec->dot11PrivacyAlgrthm) && sec->dot11DefKeylen[idx] != 0;
 }
 
+/*
+ * Whether software may decrypt, and check the Michael MIC of, a
+ * group-addressed frame that names key ID idx: a group key is installed, and
+ * that key ID holds one of this association or BSS (grp_key_in_place). The
+ * frame names the key ID, and a key ID that holds no key holds zeroes: a
+ * frame anyone made under them would decrypt and pass its integrity check.
+ */
+static inline bool rtw_group_key_slot_ready(const struct security_priv *sec, u32 idx)
+{
+	if (sec->binstallGrpkey == _FALSE)
+		return false;
+	return idx < WEP_KEYS && (sec->grp_key_in_place & BIT(idx)) != 0;
+}
+
 bool rtw_pairwise_key_reinstall(struct sta_info *psta, u8 cipher, const u8 *key, u32 key_len);
 void rtw_pairwise_key_remove(struct sta_info *psta);
 bool rtw_group_key_reinstall(struct security_priv *sec, u32 idx, u8 cipher, const u8 *key, u32 key_len);

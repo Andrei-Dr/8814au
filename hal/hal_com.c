@@ -6127,6 +6127,9 @@ static void rtw_hal_update_gtk_offload_info(_adapter *adapter)
 		psecuritypriv->dot118021XGrpKeyid = gtk_id;
 		_rtw_memcpy(&psecuritypriv->dot118021XGrpKey[gtk_id],
 				get_key, 16);
+		/* the key ID holds a group key of this association (rtw_group_key_slot_ready()) */
+		if (gtk_id < 4)
+			psecuritypriv->grp_key_in_place |= BIT(gtk_id);
 		/* update SW TKIP TX/RX MIC value */
 		if (psecuritypriv->dot118021XGrpPrivacy == _TKIP_) {
 			offset = RTW_KEK_LEN + RTW_TKIP_MIC_LEN;

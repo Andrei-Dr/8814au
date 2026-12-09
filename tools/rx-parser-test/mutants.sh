@@ -1255,6 +1255,21 @@ mutant "slot: key IDs 4 and 5 are WEP slots" rtw_security.h \
 	's/return idx < WEP_KEYS && is_wep_enc/return is_wep_enc/'
 mutant "slot: a key ID above 5 holds a key" rtw_security.h \
 	's/\tif \(idx > BIP_MAX_KEYID\)\n\t\treturn false;\n(\tif \(sec->grp_key_in_place)/$1/'
+# a group-addressed frame and the key ID it names (rtw_group_key_slot_ready()): software takes none with an empty one
+mutant "group slot: a frame that names an empty key ID is decrypted with its zeroes" rtw_security.h \
+	's/\treturn idx < WEP_KEYS && \(sec->grp_key_in_place & BIT\(idx\)\) != 0;/\treturn idx < WEP_KEYS;/'
+mutant "group slot: a key ID is ready before a group key is installed" rtw_security.h \
+	's/\tif \(sec->binstallGrpkey == _FALSE\)\n\t\treturn false;\n(\treturn idx < WEP_KEYS && \(sec->grp_key_in_place)/$1/'
+mutant "group slot: a management group key's mark decrypts data frames" rtw_security.h \
+	's/\treturn idx < WEP_KEYS && \(sec->grp_key_in_place & BIT\(idx\)\) != 0;/\treturn (sec->grp_key_in_place \& BIT(idx \& 7)) != 0;/'
+mutant "group slot: TKIP decrypts a group frame by the installed flag alone" rtw_security.c \
+	's/\t\t\t\tif \(!rtw_group_key_slot_ready\(psecuritypriv, prxattrib->key_index\)\) \{/\t\t\t\tif (psecuritypriv->binstallGrpkey == _FALSE) {/'
+mutant "group slot: TKIP asks for the current key ID, not the frame's" rtw_security.c \
+	's/\t\t\t\tif \(!rtw_group_key_slot_ready\(psecuritypriv, prxattrib->key_index\)\) \{/\t\t\t\tif (!rtw_group_key_slot_ready(psecuritypriv, psecuritypriv->dot118021XGrpKeyid)) {/'
+mutant "group slot: CCMP decrypts a group frame by the installed flag alone" rtw_security.c \
+	's/&& !rtw_group_key_slot_ready\(psecuritypriv, prxattrib->key_index\)\)/\&\& psecuritypriv->binstallGrpkey == _FALSE)/'
+mutant "group slot: the Michael MIC of a group frame is checked by the installed flag alone" rtw_recv.c \
+	's/\t\t\t\tif \(!rtw_group_key_slot_ready\(psecuritypriv, prxattrib->key_index\)\) \{/\t\t\t\tif (psecuritypriv->binstallGrpkey == _FALSE) {/'
 # a robust management frame and the pairwise key it is protected with (rtw_mgmt_xmitframe_coalesce())
 mutant "mgmt key: a frame is encrypted under a key that was taken away after the mark was read" rtw_xmit.c \
 	's/\t\tif \(pn_uc && pn_sta->bpairwise_key_installed != _TRUE\) \{\n\t\t\tspin_unlock_bh\(&pn_sta->sta_xmitpriv\.tx_key_lock\);\n\t\t\tgoto xmitframe_coalesce_fail;\n\t\t\}\n//'

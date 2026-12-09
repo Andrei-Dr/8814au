@@ -590,8 +590,49 @@ static void test_shared_slot(void)
 	      "a key ID above 5 holds a key");
 }
 
+/*
+ * A group-addressed frame names its key ID. Software decrypts it, and checks
+ * its Michael MIC, only with a key ID that holds a key: an empty one holds
+ * zeroes, which anyone can make a frame under.
+ */
+static void test_group_slot_ready(void)
+{
+	struct security_priv sec;
+	u8 k[32];
+	u32 idx;
+
+	key_fill(k, 11);
+	memset(&sec, 0, sizeof(sec));
+	for (idx = 0; idx < 8; idx++)
+		CHECK(!rtw_group_key_slot_ready(&sec, idx), "key ID %u is ready with no group key at all", idx);
+
+	/* one group key, at key ID 1: the other key IDs hold none */
+	CHECK(!group_same(&sec, 1, _TKIP_, k, 32), "a first group key is the one in place");
+	CHECK(!rtw_group_key_slot_ready(&sec, 1), "key ID 1 is ready before a group key is installed");
+	sec.binstallGrpkey = _TRUE;
+	for (idx = 0; idx < 8; idx++)
+		CHECK(rtw_group_key_slot_ready(&sec, idx) == (idx == 1), "key ID %u with one group key, at key ID 1", idx);
+
+	/* a second one after a rekey: both key IDs hold a key */
+	CHECK(!group_same(&sec, 2, _TKIP_, k, 32), "a group key at another key ID is the one in place");
+	CHECK(rtw_group_key_slot_ready(&sec, 1) && rtw_group_key_slot_ready(&sec, 2), "two group keys, one not ready");
+	CHECK(!rtw_group_key_slot_ready(&sec, 0) && !rtw_group_key_slot_ready(&sec, 3), "an empty key ID beside two group keys is ready");
+
+	/* a management group key is no key for data frames, and its mark is no group key's */
+	CHECK(!bip_same(&sec, 4, k, 16) && !bip_same(&sec, 5, k, 16), "a first BIP key is the one in place");
+	CHECK(!rtw_group_key_slot_ready(&sec, 4) && !rtw_group_key_slot_ready(&sec, 5), "a BIP key ID decrypts data frames");
+	sec.grp_key_in_place = 0xff;
+	CHECK(!rtw_group_key_slot_ready(&sec, 6) && !rtw_group_key_slot_ready(&sec, 40), "a key ID above 3 is ready");
+
+	/* taken away through the guard: empty again */
+	sec.grp_key_in_place = (u8)(BIT(1) | BIT(2));
+	CHECK(!group_same(&sec, 2, _NO_PRIVACY_, k, 0), "a group key's removal is a reinstall");
+	CHECK(rtw_group_key_slot_ready(&sec, 1) && !rtw_group_key_slot_ready(&sec, 2), "a key ID whose key was taken away is ready");
+}
+
 void test_keys(void)
 {
+	test_group_slot_ready();
 	test_alg_cipher();
 	test_wep_key_len();
 	test_key_len_covers();

@@ -47,6 +47,7 @@ struct security_priv {
 	union Keytype dot118021XGrprxmickey[6];
 	u8 grp_key_in_place;
 	union Keytype dot11wBIPKey[6];
+	u8 binstallGrpkey;
 };
 
 struct sta_info {

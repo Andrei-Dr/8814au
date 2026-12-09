@@ -895,7 +895,8 @@ u32 rtw_tkip_decrypt(_adapter *padapter, u8 *precvframe)
 				static u32 no_gkey_bc_cnt = 0;
 				static u32 no_gkey_mc_cnt = 0;
 
-				if (psecuritypriv->binstallGrpkey == _FALSE) {
+				/* the key ID the frame names must hold a group key: an empty one holds zeroes */
+				if (!rtw_group_key_slot_ready(psecuritypriv, prxattrib->key_index)) {
 					res = _FAIL;
 
 					if (start == 0)
@@ -1964,7 +1965,8 @@ u32	rtw_aes_decrypt(_adapter *padapter, u8 *precvframe)
 
 				/* RTW_INFO("rx bc/mc packets, to perform sw rtw_aes_decrypt\n"); */
 				/* prwskey = psecuritypriv->dot118021XGrpKey[psecuritypriv->dot118021XGrpKeyid].skey; */
-				if ((!MLME_IS_MESH(padapter) && psecuritypriv->binstallGrpkey == _FALSE)
+				/* the key ID the frame names must hold a group key: an empty one holds zeroes */
+				if ((!MLME_IS_MESH(padapter) && !rtw_group_key_slot_ready(psecuritypriv, prxattrib->key_index))
 					#ifdef CONFIG_RTW_MESH
 					|| !(stainfo->gtk_bmp | BIT(prxattrib->key_index))
 					#endif
