@@ -16,6 +16,7 @@ import struct
 import tempfile
 import unittest
 
+import capdiff
 import interrupts
 from fakekernel import FakeKernel
 from rtl8814au import _capture, _schema, manifest, pcap
@@ -173,6 +174,28 @@ class Capture(Base):
                                                pcap.pcapng_header(40, 'wlan0')) + want)
             self.assertEqual((result.capture.snaplen, result.capture.cut, result.capture.malformed), (40, 4, 0))
             self.assertEqual(self.valid(result)['capture']['snaplen'], 40)
+
+    def test_the_files_read_back_through_the_sdks_reader_as_the_tests_own_readers_see_them(self):
+        # capdiff's readers are a second pair of eyes, written apart from pcap.py: both must see the same file
+        for fmt in pcap.FORMATS:
+            for snaplen in (None, 40):
+                fk = FakeKernel()
+                path = '%s/back-%s-%s' % (self.dir, fmt, snaplen)
+                data = [frame(i, 60 + i) for i in range(6)]
+                fk.script.append(lambda fk=fk, data=data, snaplen=snaplen:
+                                 [fk.deliver(d[:snaplen], len(d), sec=SEC, nsec=i) for i, d in enumerate(data)]
+                                 and fk.tick())
+                self.run_capture(fk, path, format=fmt, snaplen=snaplen, max_frames=6, info=INFO)
+                ours, theirs = pcap.read(path), capdiff.read(path)
+                self.assertEqual((ours.format, ours.linktype, ours.snaplen, ours.ended),
+                                 (theirs['format'], theirs['linktype'], theirs['snaplen'], 'end_of_file'))
+                self.assertEqual([(f.ts_ns, f.len, f.data) for f in ours.frames], theirs['records'])
+                self.assertEqual(len(ours.frames), 6)
+                if fmt == 'pcapng':
+                    self.assertEqual((ours.about['userappl'], ours.about['if_name'], ours.about['if_description']),
+                                     (theirs['about']['userappl'], theirs['about']['if_name'],
+                                      theirs['about']['if_description']))
+                    self.assertEqual(ours.about['info'], INFO)
 
     def test_frames_that_are_not_radiotap_are_written_and_counted(self):
         def traffic():
