@@ -1,7 +1,95 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 """What a capture hands out: blocks of the ring, and the frames in them."""
+from .. import radiotap
 from ..errors import CaptureError
+from ..radiotap import RadiotapError
+
+__all__ = ['Block', 'Frame', 'PyFrame']
+
+
+class Frame(object):
+    """One received frame. It owns a copy of its stored bytes and stays valid forever.
+
+    ts_ns        when the frame reached the capture socket, nanoseconds since the epoch (the kernel's clock,
+                 not the air's: ts_source says so)
+    len          bytes of the frame on the interface: radiotap header + 802.11 frame, with the FCS when the
+                 header says the FCS is included
+    cap_len      bytes of it this capture stored; less than len when the capture cut it
+    data         the stored bytes
+    rtap         the radiotap fields, a read-only mapping with the catalog's keys, or None when the header
+                 cannot be followed (rtap_error then says why). Nothing is decoded until this is read; the
+                 frame keeps what it found, and a key is decoded when it is read.
+    rtap_raw, dot11   the header and the 802.11 bytes as delivered
+    fcs_len      4 when the header says the frame carries its FCS, else 0
+
+    The contract is these attributes. A frame is not a tuple and is to be treated as read-only. The class a
+    capture hands out is a subclass of this one (which one depends on whether the C helper serves it).
+    """
+    __slots__ = ()
+    ts_source = 'kernel-rx'
+
+    def _found(self):
+        try:
+            return self._rtap
+        except AttributeError:
+            pass
+        try:
+            self._rtap = radiotap.parse_rx(self.data)
+        except RadiotapError as error:
+            self._rtap = error
+        return self._rtap
+
+    @property
+    def rtap(self):
+        found = self._found()
+        return None if found.__class__ is RadiotapError else found
+
+    @property
+    def rtap_error(self):
+        found = self._found()
+        return found.reason if found.__class__ is RadiotapError else None
+
+    def _header_len(self):
+        try:
+            return radiotap.length(self.data)
+        except RadiotapError:
+            return len(self.data)           # not a header that can be told from what follows it
+
+    @property
+    def rtap_raw(self):
+        return self.data[:self._header_len()]
+
+    @property
+    def dot11(self):
+        return self.data[self._header_len():]
+
+    @property
+    def fcs_len(self):
+        rtap = self.rtap
+        return 4 if rtap is not None and rtap['fcs_included'] else 0
+
+    def to_json(self, payload=False):
+        """The catalog's Frame. payload=True adds the bytes, as hex."""
+        rtap = self.rtap
+        doc = {'ts_ns': self.ts_ns, 'ts_source': self.ts_source, 'len': self.len, 'cap_len': self.cap_len,
+               'rtap': None if rtap is None else rtap.to_dict()}
+        if rtap is None:
+            doc['rtap_error'] = self.rtap_error
+        if payload:
+            n = self._header_len()
+            doc['rtap_raw'] = self.data[:n].hex()
+            doc['dot11'] = self.data[n:].hex()
+            doc['fcs_len'] = self.fcs_len
+        return doc
+
+    def __repr__(self):
+        return '<Frame ts_ns=%d len=%d cap_len=%d>' % (self.ts_ns, self.len, self.cap_len)
+
+
+class PyFrame(Frame):
+    """The frame the pure-Python path makes."""
+    __slots__ = ('ts_ns', 'len', 'cap_len', 'data', '_rtap')
 
 
 class Block(object):

@@ -6,7 +6,10 @@ against.
 harvest() turns one closed block of a TPACKET_V3 ring into a table of its frames. It trusts nothing the block
 says: every length and offset is checked against the block before it is used, the frame count bounds the
 loop, and a block that lies is refused with RingCorrupt instead of being read past its end or walked forever.
+
+frames() makes the frame objects of a block. It walks nothing itself: harvest() is the one walk.
 """
+import array
 import struct
 
 from ..errors import CaptureError
@@ -82,3 +85,28 @@ def harvest(ring, base, block_bytes, table):
             off += nxt
     return count
 
+
+def frames(ring, base, block_bytes, start, limit, cls):
+    """Frames start to start + limit of the block at ring[base:], as instances of cls. Each owns a copy of its
+    stored bytes, so it stays valid when the block goes back to the kernel. Raises RingCorrupt as harvest()
+    does, and then makes no frame at all."""
+    if base < 0 or base + _BLOCK_HDR > len(ring):
+        raise RingCorrupt('block_len', 'a block at %d in a ring of %d' % (base, len(ring)))
+    count = _BLOCK.unpack_from(ring, base)[3]
+    if count > block_bytes // _FRAME_HDR:
+        raise RingCorrupt('chain', '%d frames in a block of %d bytes' % (count, block_bytes))
+    table = array.array('I', bytes(4 * WORDS * count))
+    harvest(ring, base, block_bytes, table)
+    out = []
+    new, add = cls.__new__, out.append
+    # Both views end with this block of code, also when it raises: a view left alive would pin the ring.
+    with memoryview(ring) as view, memoryview(table) as rows:
+        with rows.cast('B') as raw:
+            for at, cap, wire, sec, nsec, _, _, _ in _ROW.iter_unpack(raw[4 * WORDS * start:4 * WORDS * (start + limit)]):
+                frame = new(cls)
+                frame.ts_ns = sec * 1000000000 + nsec
+                frame.len = wire
+                frame.cap_len = cap
+                frame.data = view[at:at + cap].tobytes()
+                add(frame)
+    return out
