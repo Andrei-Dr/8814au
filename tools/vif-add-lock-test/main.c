@@ -13,6 +13,9 @@
  *                     netdev's wiphy mutex from 5.12 (NETDEV_REGISTER)
  *   cfg80211_register_netdevice()  wants RTNL and the wiphy mutex held
  *
+ * The monitor interface is added by the driver's own
+ * rtw_cfg80211_add_monitor_if(), against pools of netdevs and wdevs.
+ *
  * Neither lock is recursive: a lock taken by the thread that holds it is
  * counted as a self-deadlock instead of hanging the test.
  */
@@ -35,30 +38,6 @@ typedef unsigned char u8;
 typedef unsigned int u32;
 typedef void *_thread_hdl_;
 
-/* the model's objects */
-struct dvobj_priv;
-struct wiphy {
-	int id;
-	int registered;
-	int mutex;		/* holders of the wiphy mutex */
-	struct dvobj_priv *dvobj;
-	struct _ADAPTER *adapter;	/* the adapter it was made for */
-};
-struct wireless_dev {
-	struct wiphy *wiphy;
-	struct net_device *netdev;
-};
-struct net_device {
-	char name[16];
-	int registered;
-	struct wireless_dev *ieee80211_ptr;
-	struct wireless_dev wdev;
-};
-struct vif_params {
-	u32 flags;
-};
-#define MONITOR_FLAG_CHANGED (1u << 7)
-
 enum nl80211_iftype {
 	NL80211_IFTYPE_UNSPECIFIED,
 	NL80211_IFTYPE_ADHOC,
@@ -73,6 +52,47 @@ enum nl80211_iftype {
 	NL80211_IFTYPE_P2P_DEVICE,
 };
 
+/* the model's objects */
+typedef long atomic_long_t;
+struct dvobj_priv;
+struct wiphy {
+	int id;
+	int registered;
+	int mutex;		/* holders of the wiphy mutex */
+	struct dvobj_priv *dvobj;
+	struct _ADAPTER *adapter;	/* the adapter it was made for */
+};
+struct wireless_dev {
+	struct wiphy *wiphy;
+	struct net_device *netdev;
+	enum nl80211_iftype iftype;
+};
+struct net_device {
+	char name[16];
+	int registered;
+	int type;
+	unsigned int priv_flags;
+	const void *netdev_ops;
+	void (*priv_destructor)(struct net_device *ndev);
+	struct wireless_dev *ieee80211_ptr;
+	struct wireless_dev wdev;
+	long priv[4];		/* netdev_priv() */
+};
+struct vif_params {
+	u32 flags;
+};
+#define MONITOR_FLAG_CHANGED (1u << 7)
+
+struct rtw_netdev_priv_indicator {
+	void *priv;
+	u32 sizeof_priv;
+};
+struct rtw_wdev_priv {
+	int mon_vif_closed;
+	struct net_device *pmon_ndev;
+	char ifname_mon[16];
+};
+
 typedef struct _ADAPTER {
 	int iface_id;
 	int registered;
@@ -81,6 +101,11 @@ typedef struct _ADAPTER {
 	struct dvobj_priv *dvobj;
 	struct net_device *pnetdev;
 	struct wiphy *wiphy;
+	struct wireless_dev *rtw_wdev;
+	struct rtw_wdev_priv wdev_priv;
+	struct {
+		atomic_long_t mon_vif_tx_drop;
+	} xmitpriv;
 } _adapter;
 
 struct dvobj_priv {
@@ -107,6 +132,17 @@ static struct task_struct nl80211_task = { "nl80211", 1 };
 #define adapter_to_wiphy(a) ((a)->wiphy)
 #endif
 #define adapter_mac_addr(a) ((a)->mac)
+#define adapter_wdev_data(a) (&(a)->wdev_priv)
+#define netdev_priv(n) ((void *)(n)->priv)
+#define rcu_access_pointer(p) (p)
+#define rcu_assign_pointer(p, v) ((p) = (v))
+#define atomic_long_set(p, v) (*(p) = (v))
+#define strscpy(d, s, n) snprintf((d), (n), "%s", (s))
+#define ARPHRD_IEEE80211_RADIOTAP 803
+#define IFF_NO_QUEUE (1u << 21)
+#define EINVAL 22
+#define ENOMEM 12
+#define EBUSY 16
 
 #define ERR_PTR(e) ((void *)(intptr_t)(e))
 #define IS_ERR(p) ((uintptr_t)(p) >= (uintptr_t)-4095)
@@ -116,6 +152,8 @@ static struct task_struct nl80211_task = { "nl80211", 1 };
 #define FUNC_WIPHY_ARG(w) __func__, (w)->id
 #define FUNC_NDEV_FMT "%s(%s)"
 #define FUNC_NDEV_ARG(n) __func__, (n)->name
+#define FUNC_ADPT_FMT "%s(adapter%d)"
+#define FUNC_ADPT_ARG(a) __func__, (a)->iface_id
 #define RTW_INFO(fmt, ...) do { if (0) printf(fmt, ##__VA_ARGS__); } while (0)
 #define RTW_WARN(fmt, ...) do { if (0) printf(fmt, ##__VA_ARGS__); } while (0)
 
@@ -124,9 +162,9 @@ static int rtnl_depth;
 static int deadlocks;
 static int misuse;	/* a lock that should have been held was not */
 static int warns;
-static int monitor_adds;
 
 #define rtw_warn_on(c) do { if (c) warns++; } while (0)
+#define ASSERT_RTNL() do { if (!rtnl_depth) misuse++; } while (0)
 
 static void rtnl_lock(void)
 {
@@ -282,17 +320,37 @@ static void rtw_regd_init(struct wiphy *wiphy)
 {
 }
 
-/* the monitor interface: its own path, not under test here */
+/* the monitor interface's allocations, from pools the test resets */
 #define RTW_MON_FCSFAIL_VIF 1
-static struct net_device mon_ndev;
+static const int rtw_cfg80211_monitor_if_ops;
+static struct net_device mon_pool[4];
+static struct wireless_dev mon_wdev_pool[4];
+static int mon_used, mon_wdev_used;
 
-static int rtw_cfg80211_add_monitor_if(_adapter *padapter, char *name, struct net_device **ndev)
+static struct net_device *alloc_etherdev(size_t priv)
 {
-	monitor_adds++;
-	mon_ndev.wdev.wiphy = adapter_to_wiphy(padapter);
-	mon_ndev.ieee80211_ptr = &mon_ndev.wdev;
-	*ndev = &mon_ndev;
-	return 0;
+	if (priv > sizeof(mon_pool[0].priv) || mon_used == 4)
+		return NULL;
+	return &mon_pool[mon_used++];
+}
+
+static void free_netdev(struct net_device *ndev)
+{
+}
+
+static void *rtw_zmalloc(size_t sz)
+{
+	if (sz != sizeof(struct wireless_dev) || mon_wdev_used == 4)
+		return NULL;
+	return &mon_wdev_pool[mon_wdev_used++];
+}
+
+static void rtw_mfree(u8 *p, size_t sz)
+{
+}
+
+static void rtw_ndev_destructor(struct net_device *ndev)
+{
 }
 
 static void rtw_cfg80211_mon_fcsfail(_adapter *padapter, int what, bool on, bool off, bool given, u32 flags)
@@ -303,6 +361,7 @@ static void rtw_cfg80211_mon_crc_err_sync(_adapter *padapter)
 {
 }
 
+static int rtw_cfg80211_add_monitor_if(_adapter *padapter, char *name, struct net_device **ndev);
 __attribute__((unused)) static _adapter *dvobj_get_unregisterd_adapter(struct dvobj_priv *dvobj);
 __attribute__((unused)) static int rtw_os_ndev_register(_adapter *adapter, const char *name);
 __attribute__((unused)) static int rtw_os_ndev_init(_adapter *adapter, const char *name);
@@ -341,7 +400,9 @@ static void setup(const int *registered)
 	memset(adapters, 0, sizeof(adapters));
 	memset(ndev_pool, 0, sizeof(ndev_pool));
 	memset(wiphy_pool, 0, sizeof(wiphy_pool));
-	ndev_used = wiphy_used = 0;
+	memset(mon_pool, 0, sizeof(mon_pool));
+	memset(mon_wdev_pool, 0, sizeof(mon_wdev_pool));
+	ndev_used = wiphy_used = mon_used = mon_wdev_used = 0;
 #if defined(RTW_SINGLE_WIPHY)
 	dvobj.wiphy = model_wiphy(&dvobj, &adapters[0]);
 	dvobj.wiphy->registered = 1;
@@ -360,9 +421,10 @@ static void setup(const int *registered)
 #endif
 		a->pnetdev = model_ndev(a);
 		a->pnetdev->registered = registered[i];
+		a->rtw_wdev = a->pnetdev->ieee80211_ptr;
 		a->registered = registered[i];
 	}
-	deadlocks = misuse = warns = monitor_adds = 0;
+	deadlocks = misuse = warns = 0;
 }
 
 /* nl80211_new_interface(): the op on @w, with nl80211's locks held */
@@ -419,17 +481,42 @@ static void refused(const char *scene, const int *registered, int on, enum nl802
 	}
 }
 
-static void monitor_added(const char *scene, const int *registered)
+#endif
+
+/*
+ * The monitor interface (rtw_cfg80211_add_monitor_if(), the driver's own):
+ * the first is added and registered on the op's wiphy; a second on the same
+ * adapter is refused with -EBUSY, never -EOPNOTSUPP.
+ */
+static void monitor_twice(const char *scene, const int *registered, struct wiphy *(*op_wiphy)(void))
 {
 	struct wireless_dev *wdev;
+	struct net_device *first;
+	_adapter *a;
 
 	setup(registered);
-	wdev = nl80211_add(adapters[0].wiphy, NL80211_IFTYPE_MONITOR);
-	CHECK(!IS_ERR(wdev) && wdev == &mon_ndev.wdev && monitor_adds == 1, "%s: the monitor interface not added",
+	a = wiphy_to_adapter(op_wiphy());
+	wdev = nl80211_add(op_wiphy(), NL80211_IFTYPE_MONITOR);
+	first = a->wdev_priv.pmon_ndev;
+	CHECK(!IS_ERR(wdev) && first && wdev == first->ieee80211_ptr && first->registered,
+	      "%s: the first monitor interface not added (%ld)", scene, IS_ERR(wdev) ? PTR_ERR(wdev) : 0L);
+	CHECK(first && wdev == first->ieee80211_ptr && wdev->wiphy == op_wiphy() &&
+	      wdev->iftype == NL80211_IFTYPE_MONITOR, "%s: the monitor interface not on the op's wiphy", scene);
+	CHECK(deadlocks == 0 && misuse == 0 && warns == 0,
+	      "%s: first monitor add: %d lock(s) taken again, %d missing, %d warning(s)", scene, deadlocks, misuse,
+	      warns);
+	wdev = nl80211_add(op_wiphy(), NL80211_IFTYPE_MONITOR);
+	CHECK(IS_ERR(wdev) && PTR_ERR(wdev) == -EBUSY, "%s: a second monitor interface not refused with -EBUSY (%ld)",
+	      scene, IS_ERR(wdev) ? PTR_ERR(wdev) : 0L);
+	CHECK(a->wdev_priv.pmon_ndev == first && mon_used == 1, "%s: the second monitor add replaced the first",
 	      scene);
-	CHECK(deadlocks == 0, "%s: a lock taken again (self-deadlock)", scene);
+	CHECK(deadlocks == 0 && misuse == 0, "%s: second monitor add: a lock taken again or missing", scene);
 }
-#endif
+
+static struct wiphy *adapter0_wiphy(void)
+{
+	return adapter_to_wiphy(&adapters[0]);
+}
 
 int main(void)
 {
@@ -444,7 +531,7 @@ int main(void)
 		refused("probe: wiphy up, netdev not yet", probe, 0, types[t]);
 		refused("adapter up", up, 0, types[t]);
 	}
-	monitor_added("monitor, adapter up", up);
+	monitor_twice("monitor, adapter up", up, adapter0_wiphy);
 #else
 	static const int probe[2] = { 1, 0 }, teardown[2] = { 0, 1 }, up[2] = { 1, 1 };
 
@@ -453,7 +540,7 @@ int main(void)
 		refused("teardown: adapter 0 unregistered, op on adapter 1's wiphy", teardown, 1, types[t]);
 		refused("both adapters up", up, 0, types[t]);
 	}
-	monitor_added("monitor, both adapters up", up);
+	monitor_twice("monitor, both adapters up", up, adapter0_wiphy);
 #endif
 #else
 	/* one wiphy for all adapters: adapter 1's station netdev is added on it */
@@ -469,6 +556,7 @@ int main(void)
 	      "single wiphy: the new netdev not registered");
 	CHECK(misuse == 0 && warns == 0, "single wiphy: a lock missing (%d) or a warning (%d)", misuse, warns);
 	CHECK(dvobj.wiphy->registered == 1 && wiphy_used == 1, "single wiphy: a wiphy made or registered again");
+	monitor_twice("single wiphy: monitor, adapter 0 up", dyn, adapter0_wiphy);
 #endif
 	printf("%s: %d of %d checks passed\n", VARIANT, checks - failures, checks);
 	return failures != 0;

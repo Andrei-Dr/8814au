@@ -1,10 +1,10 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0
 #
-# Proof that the lock model can fail: break the op, or the RTNL holder and
-# netdev registration it relies on, one way at a time in a scratch copy of
-# the source files, cut the functions out of that copy, rebuild every
-# variant, and require the run to fail. A mutant that survives means that
+# Proof that the lock model can fail: break the op, the monitor interface, or
+# the RTNL holder and netdev registration it relies on, one way at a time in
+# a scratch copy of the source files, cut the functions out of that copy,
+# rebuild every variant, and require the run to fail. A mutant that survives means that
 # line is not tested; a pattern that no longer matches the source is an
 # error too, so this list cannot silently rot.
 #
@@ -75,6 +75,12 @@ mutant "op: the refusal does not stop the case" ioctl_cfg80211.c \
 	's/(wiphy of its own\\n", FUNC_WIPHY_ARG\(wiphy\)\);\n)\t\tret = -EOPNOTSUPP;\n\t\tbreak;\n/$1/'
 mutant "op: the monitor interface refused too" ioctl_cfg80211.c \
 	's/(\tcase NL80211_IFTYPE_MONITOR:\n)(\t\tpadapter = wiphy_to_adapter\(wiphy\); \/\* TODO: get ap iface \? \*\/\n\t\tret = rtw_cfg80211_add_monitor_if\()/$1\t\tret = -EOPNOTSUPP;\n\t\tbreak;\n$2/'
+mutant "monitor: a second monitor interface refused with -EOPNOTSUPP" ioctl_cfg80211.c \
+	's/(\t\t\tFUNC_ADPT_ARG\(padapter\), pwdev_priv->ifname_mon\);\n\t\tret = )-EBUSY;/$1-EOPNOTSUPP;/'
+mutant "monitor: a second monitor interface added over the first" ioctl_cfg80211.c \
+	's/\tif \(rcu_access_pointer\(pwdev_priv->pmon_ndev\)\) \{\n\t\tRTW_INFO\(FUNC_ADPT_FMT" monitor interface exist: %s\\n",\n\t\t\tFUNC_ADPT_ARG\(padapter\), pwdev_priv->ifname_mon\);\n\t\tret = -EBUSY;\n\t\tgoto out;\n\t\}\n//'
+mutant "monitor: registered with plain register_netdevice() under the wiphy mutex" ioctl_cfg80211.c \
+	's/(#if \(LINUX_VERSION_CODE >= KERNEL_VERSION\(5, 12, 0\)\)\n\t\/\*\n\t \* nl80211 calls add_virtual_intf with the wiphy mutex held; plain\n(?:\t \*[^\n]*\n)*\t \*\/\n\t)ret = cfg80211_register_netdevice\(mon_ndev\);/${1}ret = register_netdevice(mon_ndev);/'
 mutant "holder: the thread inside the op not seen as the RTNL holder" os_intfs.c \
 	's/(inline u8 rtw_rtnl_lock_needed\(struct dvobj_priv \*dvobj\)\n\{\n\tif \()dvobj->rtnl_lock_holder && dvobj->rtnl_lock_holder == current\)/${1}0)/'
 mutant "register: the netdev registered with plain register_netdevice() under the wiphy mutex" os_intfs.c \
