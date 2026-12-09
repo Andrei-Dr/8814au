@@ -218,6 +218,39 @@ class Failing(Base):
         self.assertEqual(([seq for seq, _ in got.blocks], got.ended), ([1], 'end_of_file'))
 
 
+class CutFails(Base):
+    def test_a_spool_that_cannot_be_cut_back_takes_no_more_blocks(self):
+        fk = self.fk
+        fk.script.extend([arrive(fk, 3), arrive(fk, 4, start=3), arrive(fk, 2, start=7)])
+        cap = session._open(fk, 'full', 65536, 4, 100, fk.clock)
+        it = cap.blocks(timeout_ms=300)
+        out = spool.create(self.path)
+        out.write_block(next(it))
+        real_writev, real_ftruncate = os.writev, os.ftruncate
+
+        def torn(fd, buffers):
+            os.write(fd, bytes(buffers[0])[:5])
+            raise OSError(errno.EIO, 'Input/output error')
+
+        def refused(fd, size):
+            raise OSError(errno.EIO, 'Input/output error')
+        spool.os.writev, spool.os.ftruncate = torn, refused
+        try:
+            with self.assertRaises(CaptureError):
+                out.write_block(next(it))
+        finally:
+            spool.os.writev, spool.os.ftruncate = real_writev, real_ftruncate
+        # the torn bytes stay: a block written behind them could never be read back, so none is taken
+        with self.assertRaises(CaptureError) as caught:
+            out.write_block(next(it))
+        self.assertEqual(caught.exception.code, 'kernel')
+        self.assertIn('takes no more blocks', caught.exception.message)
+        out.close()
+        cap.close()
+        got = spool.read(self.path)
+        self.assertEqual(([seq for seq, _ in got.blocks], got.ended), ([1], 'file_truncated'))
+
+
 class EveryWayOut(Base):
     """A stream into a spool, then the spool into pcapng, with an interrupt wherever one can arrive. However it
     went: nothing is left open, a spool is whole blocks, and a conversion that did not finish leaves no file."""

@@ -105,6 +105,8 @@ class SpoolWriter(object):
 
     def __init__(self, f):
         self._f = f
+        self._size = os.lseek(f.fileno(), 0, os.SEEK_END)     # the bytes that are whole blocks (and the header)
+        self._broken = None             # why the spool takes no more blocks
 
     def __enter__(self):
         return self
@@ -133,7 +135,10 @@ class SpoolWriter(object):
         if self._f.closed:
             raise CaptureError('invalid_argument', 'the spool is closed')
         fd = self._f.fileno()
-        size = os.lseek(fd, 0, os.SEEK_END)
+        if self._broken is not None:
+            raise CaptureError('kernel', 'the spool takes no more blocks: %s' % self._broken)
+        size = self._size
+        total = _RECORD.size + used + _pad(used)
         # The slice of the ring lives in this list only, and the list is emptied on every way out: a traceback
         # keeps the locals of the frames it passed through, and a slice left in one would pin the ring.
         iov = []
@@ -143,17 +148,25 @@ class SpoolWriter(object):
             iov.append(memoryview(bytes(_pad(used))))
             # the total is counted, not summed over the list: a name bound to the slice in a frame that a
             # traceback keeps would pin the ring
-            _py._send(fd, iov, _RECORD.size + used + _pad(used))
+            _py._send(fd, iov, total)
         except BaseException as error:
             del iov[:]
-            # a block whose write did not finish is cut off again: the spool holds whole blocks only
-            _quietly(os.ftruncate, fd, size)
+            # A block whose write did not finish is cut off again: the spool holds whole blocks only. Until the
+            # cut is done the spool takes no block (an interrupt or a failure in the cut leaves it so), since a
+            # block written behind torn bytes could never be read back.
+            self._broken = 'a write did not finish and the spool could not be cut back to its last whole block'
+            try:
+                os.ftruncate(fd, size)
+                self._broken = None
+            except OSError:
+                pass
             if isinstance(error, OSError):
                 raise CaptureError('kernel', 'writing the spool failed: %s; it holds the blocks written before'
                                    % (error.strerror or error), errno=error.errno) from None
             raise
         finally:
             del iov[:]
+        self._size = size + total
 
     def close(self):
         self._f.close()

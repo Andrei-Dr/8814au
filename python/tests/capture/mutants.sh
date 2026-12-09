@@ -566,7 +566,7 @@ mutant "a bound on the frames is counted per block" _capture/session.py \
 
 # ---- the spool: whole blocks only, converted through the capture's record writer ----
 mutant "a block whose write failed stays in the spool" _capture/spool.py \
-	's/\Q_quietly(os.ftruncate, fd, size)\E/pass/' \
+	's/\Q                os.ftruncate(fd, size)\E/                pass/' \
 	test_a_write_that_fails_cuts_the_spool_back_to_its_last_whole_block test_spool
 mutant "a block that runs past the end of the spool is read" _capture/spool.py \
 	's/\Qif nxt > end:\E/if False:/' \
