@@ -52,16 +52,20 @@ mutant() {
 }
 
 C=core/rtw_mlme.c
-STA='\tif \(check_fwstate\(pmlmepriv, WIFI_STATION_STATE\)\n\t    && !_rtw_memcmp\(pstadel->macaddr, get_my_bssid\(&pmlmeinfo->network\), ETH_ALEN\)\) \{\n'
+STA='\tif \(check_fwstate\(pmlmepriv, WIFI_STATION_STATE\)\n\t    && \(!_rtw_memcmp\(pstadel->macaddr, get_my_bssid\(&pmlmeinfo->network\), ETH_ALEN\)\n\t\t\|\| !check_fwstate\(pmlmepriv, _FW_LINKED\) \|\| psta == NULL\)\) \{\n'
 IBSS='\tif \(\(check_fwstate\(pmlmepriv, WIFI_ADHOC_MASTER_STATE\) \|\| check_fwstate\(pmlmepriv, WIFI_ADHOC_STATE\)\)\n\t    && psta == NULL\) \{\n'
 LINK='\tif \(check_fwstate\(pmlmepriv, WIFI_STATION_STATE\)\n\t    && check_fwstate\(pmlmepriv, _FW_LINKED\)\n\t    && _rtw_memcmp\(pstadel->macaddr, tgt_network->network\.MacAddress, ETH_ALEN\)\) \{\n'
 
 mutant "sta: an event for another AP than mlmeext's is run" $C \
 	"s/${STA}/\tif (0) {\n/"
 mutant "sta: the event's AP is taken from the link's network, not mlmeext's BSS" $C \
-	's/(\t    && !_rtw_memcmp\(pstadel->macaddr, )get_my_bssid\(&pmlmeinfo->network\)/$1tgt_network->network.MacAddress/'
+	's/(\t    && \(!_rtw_memcmp\(pstadel->macaddr, )get_my_bssid\(&pmlmeinfo->network\)/$1tgt_network->network.MacAddress/'
+mutant "sta: an event while no link is up is run" $C \
+	's/(get_my_bssid\(&pmlmeinfo->network\), ETH_ALEN\)\n\t\t)\|\| !check_fwstate\(pmlmepriv, _FW_LINKED\) (\|\| psta == NULL\)\) \{)/$1$2/'
+mutant "sta: an event without the AP's station is run" $C \
+	's/(\t\t\|\| !check_fwstate\(pmlmepriv, _FW_LINKED\)) \|\| psta == NULL(\)\) \{)/$1$2/'
 mutant "sta: a dropped event still goes on" $C \
-	's/(is not the AP of this BSS, dropped\\n"\n\t\t\t, FUNC_ADPT_ARG\(adapter\), MAC_ARG\(pstadel->macaddr\)\);\n)\t\tgoto exit;\n/$1/'
+	's/(is not the AP of a link that is up, dropped\\n"\n\t\t\t, FUNC_ADPT_ARG\(adapter\), MAC_ARG\(pstadel->macaddr\)\);\n)\t\tgoto exit;\n/$1/'
 mutant "sta: a dropped event reports its mac_id first" $C \
 	's/(\t\/\*\n\t \* The event runs when its turn in the command queue comes.*?\n)(\trtw_sta_mstatus_disc_rpt\(adapter, pstadel->mac_id\);\n)/$2$1/s'
 mutant "ibss: an event for a deleted peer is run" $C \
@@ -70,7 +74,7 @@ mutant "ibss: an event for a deleted peer of the IBSS's master is run" $C \
 	's/\tif \(\(check_fwstate\(pmlmepriv, WIFI_ADHOC_MASTER_STATE\) \|\| (check_fwstate\(pmlmepriv, WIFI_ADHOC_STATE\))\)\n(\t    && psta == NULL\) \{)/\tif ($1\n$2/'
 mutant "ibss: an event for a deleted peer of a joined IBSS is run" $C \
 	's/\tif \(\((check_fwstate\(pmlmepriv, WIFI_ADHOC_MASTER_STATE\)) \|\| check_fwstate\(pmlmepriv, WIFI_ADHOC_STATE\)\)\n(\t    && psta == NULL\) \{)/\tif ($1\n$2/'
-mutant "sta: a link that is down is torn down again" $C \
+mutant "sta: a link that went down while the event waited for the lock is torn down again" $C \
 	's/\n\t    && check_fwstate\(pmlmepriv, _FW_LINKED\)(\n\t    && _rtw_memcmp\(pstadel->macaddr, tgt_network)/$1/'
 mutant "sta: the link is torn down for another AP than its network's" $C \
 	's/(\t    && check_fwstate\(pmlmepriv, _FW_LINKED\))\n\t    && _rtw_memcmp\(pstadel->macaddr, tgt_network->network\.MacAddress, ETH_ALEN\)\) \{/$1) {/'

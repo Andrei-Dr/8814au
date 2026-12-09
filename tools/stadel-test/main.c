@@ -119,6 +119,11 @@ static __attribute__((format(printf, 1, 2))) void RTW_ERR(const char *fmt, ...) 
 
 static char trace[512];
 static int locks;
+/*
+ * A disconnect in process context that holds the mlme lock when the event
+ * asks for it: it takes the link down before the event gets the lock.
+ */
+static struct mlme_priv *unlink_at_lock;
 
 static void rec(const char *what)
 {
@@ -154,6 +159,10 @@ static void _clr_fwstate_(struct mlme_priv *pmlmepriv, sint state)
 static void _enter_critical_bh(_lock *plock, _irqL *pirqL)
 {
 	(void)pirqL;
+	if (unlink_at_lock && plock == &unlink_at_lock->lock) {
+		_clr_fwstate_(unlink_at_lock, _FW_LINKED);
+		unlink_at_lock = NULL;
+	}
 	plock->held++;
 	locks++;
 }
@@ -313,6 +322,7 @@ static int failed;
 static void setup(sint fw_state, const u8 *cur, const u8 *ext)
 {
 	memset(&ad, 0, sizeof(ad));
+	unlink_at_lock = NULL;
 	ad.mlmepriv.fw_state = fw_state;
 	memcpy(ad.mlmepriv.cur_network.network.MacAddress, cur, ETH_ALEN);
 	memcpy(ad.mlmeextpriv.mlmext_info.network.MacAddress, ext, ETH_ALEN);
@@ -374,16 +384,31 @@ int main(void)
 	if (!check_fwstate(&ad.mlmepriv, _FW_UNDER_LINKING))
 		printf("FAIL sta: the join to another AP is no longer under way\n"), failed++;
 
-	/* a connect to the same AP: mlmeext's BSS is that AP again, the link is not up */
+	/*
+	 * A connect to the same AP: mlmeext's BSS is that AP again, the link is
+	 * not up and the AP has no station until the join's event. Should the
+	 * join already be associated when the old event's turn comes, mlmeext's
+	 * part would disconnect it: the old event is dropped whole.
+	 */
 	setup(WIFI_STATION_STATE | _FW_UNDER_LINKING, AP_A, AP_A);
-	event("sta: the old link's event behind a join to the same AP leaves the link's state", AP_A, 7,
-	      "disc_rpt mlmeext");
+	event("sta: the old link's event behind a join to the same AP does nothing", AP_A, 7, "");
 	if (!check_fwstate(&ad.mlmepriv, _FW_UNDER_LINKING))
 		printf("FAIL sta: the join to the same AP is no longer under way\n"), failed++;
 
-	/* a disconnect took the link down before the event's turn */
+	/* a disconnect took the link down before the event's turn; it runs its own disassociation */
 	setup(WIFI_STATION_STATE, AP_A, AP_A);
-	event("sta: the AP's event after the link is down leaves the link's state", AP_A, 7, "disc_rpt mlmeext");
+	event("sta: the AP's event after the link is down does nothing", AP_A, 7, "");
+
+	/* the link is down, the AP's station still there */
+	setup(WIFI_STATION_STATE, AP_A, AP_A);
+	add_sta(AP_A);
+	event("sta: the AP's event while no link is up does nothing", AP_A, 7, "");
+
+	/* the link is up, the AP's station already freed */
+	setup(WIFI_STATION_STATE | _FW_LINKED, AP_A, AP_A);
+	event("sta: the AP's event without the AP's station does nothing", AP_A, 7, "");
+	if (!check_fwstate(&ad.mlmepriv, _FW_LINKED))
+		printf("FAIL sta: the link went down for an event without the AP's station\n"), failed++;
 
 	/* linked, but the event names another station than the link's AP */
 	setup(WIFI_STATION_STATE | _FW_LINKED, AP_A, AP_A);
@@ -398,6 +423,13 @@ int main(void)
 	      "disc_rpt mlmeext");
 	if (!check_fwstate(&ad.mlmepriv, _FW_LINKED))
 		printf("FAIL sta: the link went down for another network's AP\n"), failed++;
+
+	/* a disconnect takes the link down while the event waits for the mlme lock */
+	setup(WIFI_STATION_STATE | _FW_LINKED, AP_A, AP_A);
+	add_sta(AP_A);
+	unlink_at_lock = &ad.mlmepriv;
+	event("sta: a link that goes down while the event waits for the lock is not torn down again", AP_A, 7,
+	      "disc_rpt mlmeext");
 
 	/* an IBSS */
 	setup(WIFI_ADHOC_STATE, AP_B, AP_B);

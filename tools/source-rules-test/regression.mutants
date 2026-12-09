@@ -352,4 +352,9 @@ perl s/\tint live = check_fwstate\(&adapter->mlmepriv, _FW_LINKED\) == _TRUE;/\t
 # a station's event checked against the link's network, which still names the old AP while the join runs
 mutant regression 84 (commands.rules)
 file core/rtw_mlme.c
-perl s/(\t    && !_rtw_memcmp\(pstadel->macaddr, )get_my_bssid\(&pmlmeinfo->network\)/$1tgt_network->network.MacAddress/
+perl s/(\t    && \(!_rtw_memcmp\(pstadel->macaddr, )get_my_bssid\(&pmlmeinfo->network\)/$1tgt_network->network.MacAddress/
+
+# a station's event behind a join to the same AP is run while no link is up, and disconnects the join once associated
+mutant regression 85 (commands.rules)
+file core/rtw_mlme.c
+perl s/(get_my_bssid\(&pmlmeinfo->network\), ETH_ALEN\)\n\t\t)\|\| !check_fwstate\(pmlmepriv, _FW_LINKED\) (\|\| psta == NULL\)\) \{)/$1$2/

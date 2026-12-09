@@ -3319,16 +3319,21 @@ void rtw_stadel_event_callback(_adapter *adapter, u8 *pbuf)
 	 * names may be gone by then. A connect issued while linked frees the
 	 * link and queues its join; a deauthentication from the old AP taken
 	 * in before the command thread ran the disassociation queues the old
-	 * AP's event behind that join, where it would tear the join down. A
-	 * station's event is about the AP of the BSS mlmeext is on now, or
-	 * about nothing; an IBSS peer's event about a peer that is still
-	 * there (a second one for a deleted peer would make the IBSS anew).
-	 * Anything else is dropped before its mac_id, which another station
-	 * may hold by now, is reported disconnected.
+	 * AP's event behind that join, where it would tear the join down
+	 * (mlmeext's part too, once a join to the same AP is associated). A
+	 * station's event is about a link that is up, to the AP of the BSS
+	 * mlmeext is on, with that AP's station: the join's event makes both
+	 * before any event of the link runs, and a connect or a disconnect
+	 * clears both before the link's own disassociation. An IBSS peer's
+	 * event is about a peer that is still there (a second one for a
+	 * deleted peer would make the IBSS anew). Anything else is dropped
+	 * whole, before its mac_id, which another station may hold by now,
+	 * is reported disconnected.
 	 */
 	if (check_fwstate(pmlmepriv, WIFI_STATION_STATE)
-	    && !_rtw_memcmp(pstadel->macaddr, get_my_bssid(&pmlmeinfo->network), ETH_ALEN)) {
-		RTW_INFO(FUNC_ADPT_FMT" "MAC_FMT" is not the AP of this BSS, dropped\n"
+	    && (!_rtw_memcmp(pstadel->macaddr, get_my_bssid(&pmlmeinfo->network), ETH_ALEN)
+		|| !check_fwstate(pmlmepriv, _FW_LINKED) || psta == NULL)) {
+		RTW_INFO(FUNC_ADPT_FMT" "MAC_FMT" is not the AP of a link that is up, dropped\n"
 			, FUNC_ADPT_ARG(adapter), MAC_ARG(pstadel->macaddr));
 		goto exit;
 	}
@@ -3378,9 +3383,8 @@ void rtw_stadel_event_callback(_adapter *adapter, u8 *pbuf)
 
 	/*
 	 * The link's teardown, only for the link that is up and to the AP the
-	 * event names. A link that is down was torn down already: by a
-	 * disconnect, or by the connect behind which this event waited, now
-	 * joining the same AP again.
+	 * event names, checked again under the lock: a link that went down
+	 * meanwhile was torn down by what took it down.
 	 */
 	if (check_fwstate(pmlmepriv, WIFI_STATION_STATE)
 	    && check_fwstate(pmlmepriv, _FW_LINKED)
