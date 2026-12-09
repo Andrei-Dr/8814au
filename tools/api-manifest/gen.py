@@ -71,6 +71,27 @@ def outputs(root):
     return out
 
 
+class BumpError(Exception):
+    pass
+
+
+def _git(root, *args):
+    p = subprocess.run(['git', '-C', root] + list(args), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                       universal_newlines=True)
+    if p.returncode != 0:
+        raise BumpError('git %s failed (%d): %s' % (' '.join(args), p.returncode, p.stderr.strip()))
+    return p.stdout
+
+
+def at_ref(root, ref, rel):
+    """REL as it is at git REF, parsed; None when REF has no such file (its first landing). Any git failure (no
+    repository, no such commit, a damaged object) is a BumpError, never read as an absent file."""
+    _git(root, 'rev-parse', '--verify', '--quiet', ref + '^{commit}')
+    if not _git(root, 'ls-tree', '--name-only', ref, '--', rel).strip():
+        return None
+    return json.loads(_git(root, 'show', '%s:%s' % (ref, rel)))
+
+
 def check_bump(root, ref):
     """Rule C8 against git REF: api/id.json there and here (C1 keeps this one current)."""
     q = subprocess.run(['git', '-C', root, 'rev-parse', '--verify', '--quiet', ref + '^{commit}'],
@@ -79,18 +100,18 @@ def check_bump(root, ref):
         print('api-manifest: C8: %s is not a commit' % ref)
         return 2
 
-    def at_ref(rel):
-        p = subprocess.run(['git', '-C', root, 'show', '%s:%s' % (ref, rel)],
-                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
-        return json.loads(p.stdout) if p.returncode == 0 else None
-
     def here(rel):
         with open(os.path.join(root, rel), encoding='utf-8') as f:
             return json.load(f)
-    base = at_ref(api_id.ID_FILE)
+    try:
+        base = at_ref(root, ref, api_id.ID_FILE)
+        base_catalog = at_ref(root, ref, CATALOG)
+    except (BumpError, ValueError) as e:
+        print('api-manifest: C8: cannot read the base %s: %s' % (ref, e))
+        return 2
     now = here(api_id.ID_FILE)
     errs = api_id.bump_errors(base, now)
-    errs += api_id.catalog_bump_errors(at_ref(CATALOG), here(CATALOG))
+    errs += api_id.catalog_bump_errors(base_catalog, here(CATALOG))
     for e in errs:
         print('api-manifest: %s' % e)
     if not errs:
