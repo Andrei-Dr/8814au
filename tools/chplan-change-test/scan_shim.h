@@ -52,7 +52,7 @@ typedef struct { u32 SsidLength; u8 Ssid[32]; } NDIS_802_11_SSID;
 
 typedef struct { u8 ChannelNum; RT_SCAN_TYPE ScanType; } RT_CHANNEL_INFO;
 
-struct rf_ctl_t { RT_CHANNEL_INFO channel_set[MAX_CHANNEL_NUM]; };
+struct rf_ctl_t { RT_CHANNEL_INFO channel_set[MAX_CHANNEL_NUM]; int chplan_mutex; };
 
 struct ss_res {
 	int channel_idx;
@@ -125,5 +125,11 @@ void rtw_sctx_init(struct submit_ctx *sctx, int timeout_ms);
 u8 rtw_enqueue_cmd(struct cmd_priv *pcmdpriv, struct cmd_obj *cmdobj);
 void rtw_sctx_wait(struct submit_ctx *sctx, const char *msg);
 u8 set_chplan_hdl(_adapter *a, u8 *pbuf);
+/* the plan change made here, under chplan_mutex, when no command thread runs */
+u8 set_chplan_locked(_adapter *a, u8 *pbuf);
+bool rtw_cmd_thread_runs(_adapter *a);
+#include "rtw_cmd_rules.h"
+enum rtw_cmd_next rtw_cmd_wait(_adapter *a, struct cmd_obj *obj, struct submit_ctx *sctx, bool *taken_back);
+#define RTW_WARN(...) do { } while (0)
 
 #endif

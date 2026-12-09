@@ -174,9 +174,9 @@ dmutant "the P2P scan loop has no break" $M \
 dmutant "the P2P scan step takes the first channel of the list" $M \
 	's/\tscan_ch = p2p_ch\[ss->channel_idx\];/\tscan_ch = p2p_ch[0];/'
 dmutant "a plan command not done in time counts as done" rtw_cmd.c \
-	's/\t\t\tif \(sctx\.status != RTW_SCTX_DONE_SUCCESS\)\n\t\t\t\tres = _FAIL;\n//'
+	's/if \(who == RTW_CHPLAN_HERE && (H2C_SUCCESS == set_chplan_locked\(adapter, \(u8 \*\)parm\))\)/if (who == RTW_CHPLAN_GIVE_UP || (who == RTW_CHPLAN_HERE \&\& $1))/'
 dmutant "a plan command that was queued is also run here" rtw_cmd.c \
-	's/if \(!queued && \(flags & RTW_CMDF_WAIT_ACK\)\)/if (flags \& RTW_CMDF_WAIT_ACK)/'
+	's/(\t\tres = rtw_enqueue_cmd\(pcmdpriv, cmdobj\);\n\t\t_exit_critical_mutex\(&rfctl->chplan_mutex, NULL\);\n)/\t\tset_chplan_locked(adapter, (u8 *)parm);\n$1/'
 dmutant "a scan step does not pass over a channel the set lost" $M \
 	's/(\t+step = rtw_scan_step\(ch_set_idx >= 0,)/\tch_set_idx = 0;\n$1/'
 
