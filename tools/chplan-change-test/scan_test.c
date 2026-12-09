@@ -22,8 +22,12 @@
 #include "rtw_chplan_rules.h"
 
 int warn_on_count;
-static int probes, p2p_probes, hdl_calls, enqueue_result = _SUCCESS, wait_status, hdl_result = H2C_SUCCESS, sw_disabled;
-static bool thread_runs = true;
+int give_up_warns;
+static int probes, p2p_probes, hdl_calls, locked_calls, enqueues, enqueue_result = _SUCCESS, hdl_result = H2C_SUCCESS, sw_disabled;
+static bool thread_runs;
+/* rtw_cmd_wait(): how each wait for the queued command ends, in turn; the next step is the driver's own rule (rtw_cmd_after_wait()) */
+static struct { enum rtw_cmd_wait_end end; bool unqueued; } wait_script[4];
+static int waits;
 static u8 set_ch;
 
 int rtw_chset_search_ch(RT_CHANNEL_INFO *ch_set, const u32 ch)
@@ -46,27 +50,33 @@ void issue_probereq_ex(_adapter *a, NDIS_802_11_SSID *ssid, u8 *da, u8 ch, bool 
 u8 rtw_hal_is_disable_sw_channel_plan(_adapter *a) { (void)a; return sw_disabled; }
 bool rtw_is_channel_plan_valid(u8 chplan) { return chplan < 0x80; }
 void rtw_sctx_init(struct submit_ctx *sctx, int timeout_ms) { (void)timeout_ms; sctx->status = RTW_SCTX_SUBMITTED; }
-u8 rtw_enqueue_cmd(struct cmd_priv *p, struct cmd_obj *c) { (void)p; (void)c; return enqueue_result; }
-void rtw_sctx_wait(struct submit_ctx *sctx, const char *msg) { (void)msg; sctx->status = wait_status; }
-u8 set_chplan_hdl(_adapter *a, u8 *pbuf) { (void)a; (void)pbuf; hdl_calls++; return hdl_result; }
-u8 set_chplan_locked(_adapter *a, u8 *pbuf) { (void)a; (void)pbuf; hdl_calls++; return hdl_result; }
-bool rtw_cmd_thread_runs(_adapter *a) { (void)a; return thread_runs; }
-/*
- * rtw_cmd_wait(): done is made, done with a failure is not made; still
- * waiting when the wait ends, the command is taken back and runs nowhere.
- */
-enum rtw_cmd_next rtw_cmd_wait(_adapter *a, struct cmd_obj *obj, struct submit_ctx *sctx, bool *taken_back)
+u8 rtw_enqueue_cmd(struct cmd_priv *p, struct cmd_obj *c) { (void)p; (void)c; enqueues++; return enqueue_result; }
+static int thread_runs_asks_left = -1;
+bool rtw_cmd_thread_runs(_adapter *a)
 {
+	bool r = thread_runs;
+
 	(void)a;
-	rtw_sctx_wait(sctx, __func__);
-	*taken_back = sctx->status == RTW_SCTX_SUBMITTED;
-	if (*taken_back) {
-		free(obj->parmbuf);
-		free(obj);
-		return RTW_CMD_NOT_RUN;
-	}
-	return sctx->status == RTW_SCTX_DONE_SUCCESS ? RTW_CMD_MADE : RTW_CMD_NOT_MADE;
+	/* a thread that stops between two asks: asked about with a number of asks left, it runs for them and then it does not */
+	if (thread_runs_asks_left == 0)
+		r = false;
+	else if (thread_runs_asks_left > 0)
+		thread_runs_asks_left--;
+	return r;
 }
+u8 set_chplan_locked(_adapter *a, u8 *pbuf) { (void)a; (void)pbuf; locked_calls++; return hdl_result; }
+enum rtw_cmd_next rtw_cmd_wait(_adapter *adapter, struct cmd_obj *obj, struct submit_ctx *sctx, bool *taken_back)
+{
+	enum rtw_cmd_next next;
+
+	(void)adapter; (void)obj; (void)sctx;
+	next = rtw_cmd_after_wait(wait_script[waits].end, wait_script[waits].unqueued);
+	if (taken_back)
+		*taken_back = wait_script[waits].unqueued;
+	waits++;
+	return next;
+}
+u8 set_chplan_hdl(_adapter *a, u8 *pbuf) { (void)a; (void)pbuf; hdl_calls++; return hdl_result; }
 
 #include "pick_extract.h"
 #include "survey_extract.h"
@@ -287,44 +297,70 @@ static void test_plan_cmd(void)
 
 	memset(&a, 0, sizeof(a));
 
-	enqueue_result = _SUCCESS; wait_status = RTW_SCTX_DONE_SUCCESS; hdl_calls = 0;
-	r = _rtw_set_chplan_cmd(&a, RTW_CMDF_WAIT_ACK, 1, NULL, 0);
-	CHECK(r == _SUCCESS && hdl_calls == 0, "a command done by the thread: %d, handler run here %d times", r, hdl_calls);
+#define PLAN(flags, plan, sw) (hdl_calls = locked_calls = enqueues = waits = give_up_warns = 0, \
+		_rtw_set_chplan_cmd(&a, (flags), (plan), NULL, (sw)))
+#define WAIT(n, e, u) (wait_script[n].end = (e), wait_script[n].unqueued = (u))
 
-	/* not done within the wait: taken back, not queued again, and the caller is told so */
-	enqueue_result = _SUCCESS; wait_status = RTW_SCTX_SUBMITTED; hdl_calls = 0;
-	r = _rtw_set_chplan_cmd(&a, RTW_CMDF_WAIT_ACK, 1, NULL, 0);
-	CHECK(r == _FAIL && hdl_calls == 0, "a command not done in time: %d, handler run here %d times", r, hdl_calls);
+	/* a thread that runs: the command is queued and waited for, the handler is not run here */
+	thread_runs = true; enqueue_result = _SUCCESS; WAIT(0, RTW_CMD_WAIT_DONE, false);
+	r = PLAN(RTW_CMDF_WAIT_ACK, 1, 0);
+	CHECK(r == _SUCCESS && hdl_calls == 0 && locked_calls == 0 && enqueues == 1 && waits == 1,
+	      "a command done by the thread: %d, handler run here %d, %d times queued", r, hdl_calls + locked_calls, enqueues);
 
-	/* done with a failure */
-	enqueue_result = _SUCCESS; wait_status = RTW_SCTX_DONE_UNKNOWN; hdl_calls = 0;
-	r = _rtw_set_chplan_cmd(&a, RTW_CMDF_WAIT_ACK, 1, NULL, 0);
-	CHECK(r == _FAIL && hdl_calls == 0, "a command that failed: %d, handler run here %d times", r, hdl_calls);
+	/* ended otherwise by the thread: not made, and not asked for again */
+	WAIT(0, RTW_CMD_WAIT_REFUSED, false);
+	r = PLAN(RTW_CMDF_WAIT_ACK, 1, 0);
+	CHECK(r == _FAIL && locked_calls == 0 && enqueues == 1 && waits == 1, "a command that failed: %d, %d times queued", r, enqueues);
 
-	/* refused at the queue while the thread runs: dropped, not made here */
-	enqueue_result = _FAIL; hdl_calls = 0; hdl_result = H2C_SUCCESS;
-	r = _rtw_set_chplan_cmd(&a, RTW_CMDF_WAIT_ACK, 1, NULL, 0);
-	CHECK(r == _FAIL && hdl_calls == 0, "a command refused at the queue: %d, handler run here %d times", r, hdl_calls);
+	/* queued without waiting for the thread: the result of queueing */
+	r = PLAN(0, 1, 0);
+	CHECK(r == _SUCCESS && enqueues == 1 && waits == 0 && locked_calls == 0, "a command queued, not waited for: %d, %d waits", r, waits);
+
+	/* the queue refuses it (the thread ends): reported as not made, once */
+	enqueue_result = _FAIL;
+	r = PLAN(RTW_CMDF_WAIT_ACK, 1, 0);
+	CHECK(r == _FAIL && enqueues == 1 && waits == 0 && locked_calls == 0, "a command refused at the queue: %d", r);
 	enqueue_result = _SUCCESS;
 
-	/* no command thread: the plan is changed here, once */
-	thread_runs = false; hdl_calls = 0;
-	r = _rtw_set_chplan_cmd(&a, RTW_CMDF_WAIT_ACK, 1, NULL, 0);
-	CHECK(r == _SUCCESS && hdl_calls == 1, "no command thread: %d, handler run here %d times", r, hdl_calls);
+	/* dropped by a stopping thread: asked for again; the thread has stopped, so it is made here, once */
+	WAIT(0, RTW_CMD_WAIT_DROPPED, false);
+	{
+		/* the thread runs for the first ask, and not for the second */
+		thread_runs = true;
+		hdl_result = H2C_SUCCESS;
+		hdl_calls = locked_calls = enqueues = waits = give_up_warns = 0;
+		/* the shim flips the thread off once it is asked about it twice */
+		thread_runs_asks_left = 1;
+		r = _rtw_set_chplan_cmd(&a, RTW_CMDF_WAIT_ACK, 1, NULL, 0);
+		CHECK(r == _SUCCESS && enqueues == 1 && waits == 1 && locked_calls == 1 && hdl_calls == 0,
+		      "a command dropped by a stopping thread: %d, queued %d, made here %d times", r, enqueues, locked_calls);
+		thread_runs_asks_left = -1;
+	}
 
-	hdl_calls = 0; hdl_result = 1;
-	r = _rtw_set_chplan_cmd(&a, RTW_CMDF_WAIT_ACK, 1, NULL, 0);
-	CHECK(r == _FAIL && hdl_calls == 1, "no command thread, a handler that fails: %d", r);
-	hdl_result = H2C_SUCCESS;
+	/* taken back late: never queued again; the plan in force stays, and it is said */
 	thread_runs = true;
+	WAIT(0, RTW_CMD_WAIT_LATE, true);
+	r = PLAN(RTW_CMDF_WAIT_ACK, 1, 0);
+	CHECK(r == _FAIL && enqueues == 1 && waits == 1 && locked_calls == 0 && give_up_warns == 1,
+	      "a command taken back late: %d, queued %d times, made here %d times, warned %d times", r, enqueues, locked_calls, give_up_warns);
 
-	/* an invalid plan and a refused software configuration never reach the queue */
-	enqueue_result = _SUCCESS; wait_status = RTW_SCTX_DONE_SUCCESS; hdl_calls = 0;
-	r = _rtw_set_chplan_cmd(&a, RTW_CMDF_WAIT_ACK, 0x90, NULL, 0);
-	CHECK(r == _FAIL && hdl_calls == 0, "an invalid plan: %d", r);
+	/* no thread: made here, under the mutex, never queued */
+	thread_runs = false; hdl_result = H2C_SUCCESS;
+	r = PLAN(RTW_CMDF_WAIT_ACK, 1, 0);
+	CHECK(r == _SUCCESS && enqueues == 0 && locked_calls == 1 && hdl_calls == 0, "no thread: %d, queued %d, made here %d times", r, enqueues, locked_calls);
+
+	hdl_result = 1;
+	r = PLAN(RTW_CMDF_WAIT_ACK, 1, 0);
+	CHECK(r == _FAIL && enqueues == 0 && locked_calls == 1, "no thread, the handler fails: %d", r);
+	hdl_result = H2C_SUCCESS;
+
+	/* an invalid plan and a refused software configuration never reach the queue or the handler */
+	thread_runs = true;
+	r = PLAN(RTW_CMDF_WAIT_ACK, 0x90, 0);
+	CHECK(r == _FAIL && enqueues == 0 && locked_calls == 0 && hdl_calls == 0, "an invalid plan: %d", r);
 	sw_disabled = 1;
-	r = _rtw_set_chplan_cmd(&a, RTW_CMDF_WAIT_ACK, 1, NULL, 1);
-	CHECK(r == _FAIL, "a software configuration the chip refuses: %d", r);
+	r = PLAN(RTW_CMDF_WAIT_ACK, 1, 1);
+	CHECK(r == _FAIL && enqueues == 0 && locked_calls == 0, "a software configuration the chip refuses: %d", r);
 	sw_disabled = 0;
 
 	/* directly: the handler, here, and its result */

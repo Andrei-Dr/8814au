@@ -18,6 +18,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "rtw_cmd_rules.h"
+
 #define CONFIG_P2P 1
 #define CONFIG_IOCTL_CFG80211 1
 
@@ -89,10 +91,12 @@ typedef struct _ADAPTER {
 #define rtw_p2p_findphase_ex_is_social(wd) ((wd)->findphase_social)
 #define rtw_p2p_findphase_ex_is_needed(wd) 0
 #define rtw_warn_on(x) (warn_on_count += (x) ? 1 : 0)
+#define RTW_WARN(...) (give_up_warns++)
 
 int rtw_chset_search_ch(RT_CHANNEL_INFO *ch_set, const u32 ch);
 
 extern int warn_on_count;
+extern int give_up_warns;
 void scan_abort_hdl(_adapter *a);
 void set_channel_bwmode(_adapter *a, u8 ch, int off, int bw);
 bool rtw_cfg80211_is_p2p_scan(_adapter *a);
@@ -123,13 +127,9 @@ u8 rtw_hal_is_disable_sw_channel_plan(_adapter *a);
 bool rtw_is_channel_plan_valid(u8 chplan);
 void rtw_sctx_init(struct submit_ctx *sctx, int timeout_ms);
 u8 rtw_enqueue_cmd(struct cmd_priv *pcmdpriv, struct cmd_obj *cmdobj);
-void rtw_sctx_wait(struct submit_ctx *sctx, const char *msg);
 u8 set_chplan_hdl(_adapter *a, u8 *pbuf);
-/* the plan change made here, under chplan_mutex, when no command thread runs */
 u8 set_chplan_locked(_adapter *a, u8 *pbuf);
 bool rtw_cmd_thread_runs(_adapter *a);
-#include "rtw_cmd_rules.h"
-enum rtw_cmd_next rtw_cmd_wait(_adapter *a, struct cmd_obj *obj, struct submit_ctx *sctx, bool *taken_back);
-#define RTW_WARN(...) do { } while (0)
+enum rtw_cmd_next rtw_cmd_wait(_adapter *adapter, struct cmd_obj *obj, struct submit_ctx *sctx, bool *taken_back);
 
 #endif

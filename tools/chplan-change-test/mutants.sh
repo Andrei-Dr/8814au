@@ -173,10 +173,14 @@ dmutant "the P2P scan loop has no break" $M \
 	's/(\t+scan_type = p2p_step == RTW_SCAN_STEP_PASSIVE \? SCAN_PASSIVE : SCAN_ACTIVE;\n)\t+break;\n/$1/'
 dmutant "the P2P scan step takes the first channel of the list" $M \
 	's/\tscan_ch = p2p_ch\[ss->channel_idx\];/\tscan_ch = p2p_ch[0];/'
-dmutant "a plan command not done in time counts as done" rtw_cmd.c \
-	's/if \(who == RTW_CHPLAN_HERE && (H2C_SUCCESS == set_chplan_locked\(adapter, \(u8 \*\)parm\))\)/if (who == RTW_CHPLAN_GIVE_UP || (who == RTW_CHPLAN_HERE \&\& $1))/'
-dmutant "a plan command that was queued is also run here" rtw_cmd.c \
-	's/(\t\tres = rtw_enqueue_cmd\(pcmdpriv, cmdobj\);\n\t\t_exit_critical_mutex\(&rfctl->chplan_mutex, NULL\);\n)/\t\tset_chplan_locked(adapter, (u8 *)parm);\n$1/'
+dmutant "a plan command that was not made counts as made" rtw_cmd.c \
+	's/\t\tres = next == RTW_CMD_MADE \? _SUCCESS : _FAIL;/\t\tres = _SUCCESS;/'
+dmutant "a command thread that runs is not given the plan command" rtw_cmd.c \
+	's/who = rtw_chplan_who\(rtw_cmd_thread_runs\(adapter\), taken_back\);/who = rtw_chplan_who(false, taken_back);/'
+dmutant "a plan command taken back late is queued again" rtw_cmd.c \
+	's/who = rtw_chplan_who\(rtw_cmd_thread_runs\(adapter\), taken_back\);/who = rtw_chplan_who(rtw_cmd_thread_runs(adapter), false);/'
+dmutant "a plan command nobody runs is not asked for again" rtw_cmd.c \
+	's/\t\tif \(next == RTW_CMD_NOT_RUN\) \{/\t\tif (0) {/'
 dmutant "a scan step does not pass over a channel the set lost" $M \
 	's/(\t+step = rtw_scan_step\(ch_set_idx >= 0,)/\tch_set_idx = 0;\n$1/'
 
