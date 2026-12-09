@@ -267,7 +267,8 @@ class Installed(unittest.TestCase):
         broken = twin()
         del broken.frames, broken.FrameBase, broken.write_records     # then it does no job at all
         for mod in (broken, twin(harvest=None), twin(frames=5), twin(FrameBase=int), twin(write_records=None),
-                    twin(write_records=lambda *a: None), twin(apply=None), twin(apply=lambda *a: None)):
+                    twin(write_records=lambda *a: None), twin(apply=None), twin(apply=lambda *a: None),
+                    twin(FrameBase=5)):                 # this one cannot even be asked: no frame class can be made
             self.install(mod)
             result = _capture.equivalence()
             self.assertEqual(result['status'], 'fail', result)
@@ -294,6 +295,13 @@ class Installed(unittest.TestCase):
         os.environ['RTL8814AU_EQUIV_N'] = '70'
         self.addCleanup(os.environ.pop, 'RTL8814AU_EQUIV_N', None)
         self.assertEqual(_capture.equivalence()['inputs'], 70 + 70 + kept)
+        # the kept inputs are part of every run
+        block, header = next(c for _, c in _equiv.corpus(1)), next(c for _, c in _equiv.headers(1))
+        self.addCleanup(setattr, _equiv, 'kept', _equiv.kept)
+        self.addCleanup(setattr, _equiv, 'kept_headers', _equiv.kept_headers)
+        _equiv.kept = lambda: iter([('kept input 9', block)])
+        _equiv.kept_headers = lambda: iter([('kept input 10', header), ('kept input 11', header)])
+        self.assertEqual(_capture.equivalence(rounds=50)['inputs'], 50 + 50 + 3)
 
     def test_a_kept_input_is_run_and_named(self):
         liar = twin(frames=one_frame_short)

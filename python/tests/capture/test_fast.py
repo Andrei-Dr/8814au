@@ -155,6 +155,42 @@ class Writer(Twin, test_write_records.Writer):
             self.assertEqual(got, want)
         self.assertTrue(seen)                           # the handler ran
 
+    def test_a_signal_while_the_writer_waits_does_not_end_the_write(self):
+        # nobody reads the pipe at first: the writer fills it and waits. Signals arrive every 20 ms; the first
+        # ends a write call that had written a part, the next ones a call that had written nothing. The
+        # handler returns, so the writer must go on, and finish once the reader starts.
+        frames = [(test_write_records.rtap(18) + bytes([i % 251]) * 110, 128, 1765238400, i) for i in range(3000)]
+        size = 65536 * 10
+        buf = self.block(frames, size=size, tp_mac=48)
+        want = test_write_records.expected(_py.PCAP, frames)
+        r, w = os.pipe()
+        got, seen = [], []
+
+        def reader():
+            signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGALRM])
+            time.sleep(0.2)
+            while True:
+                chunk = os.read(r, 65536)
+                if not chunk:
+                    return
+                got.append(chunk)
+        signal.signal(signal.SIGALRM, lambda *a: seen.append(1))
+        self.addCleanup(signal.signal, signal.SIGALRM, signal.SIG_DFL)
+        self.addCleanup(signal.setitimer, signal.ITIMER_REAL, 0)
+        thread = threading.Thread(target=reader)
+        thread.start()
+        signal.setitimer(signal.ITIMER_REAL, 0.02, 0.02)
+        try:
+            result = self.fast.write_records(w, buf, 0, size, _py.PCAP, test_write_records.ALL, test_write_records.ALL)
+        finally:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            os.close(w)
+            thread.join()
+            os.close(r)
+        self.assertEqual(result[:2], (3000, len(want)))
+        self.assertEqual(b''.join(got), want)
+        self.assertGreaterEqual(len(seen), 3)           # the handler ran while the writer waited
+
     def test_an_interrupt_in_the_middle_goes_up_and_leaves_no_view_of_the_ring(self):
         size = 65536 * 10
         mm = mmap.mmap(-1, size)

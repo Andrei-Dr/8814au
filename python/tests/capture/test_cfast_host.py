@@ -24,7 +24,9 @@ from rtl8814au._capture import _equiv, _py
 from rtl8814au._capture.frame import PyFrame
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-CORE = os.path.join(HERE, os.pardir, os.pardir, 'src', 'rtl8814au', '_capture', '_cfast')
+# the helper's sources: two directories up in the repository; one up where the tests lie in one flat directory
+CORE = [d for d in (os.path.join(HERE, up, 'src', 'rtl8814au', '_capture', '_cfast')
+                    for up in (os.path.join(os.pardir, os.pardir), os.pardir)) if os.path.isdir(d)][0]
 FLAGS = ['-std=c99', '-pedantic', '-Wall', '-Wextra', '-Werror', '-Wconversion', '-Wshadow', '-g', '-O1',
          '-fno-omit-frame-pointer', '-fsanitize=address,undefined', '-fno-sanitize-recover=all']
 ENV = dict(os.environ, ASAN_OPTIONS='detect_leaks=0:abort_on_error=0', UBSAN_OPTIONS='print_stacktrace=1')
