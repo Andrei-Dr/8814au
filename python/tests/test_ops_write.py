@@ -64,7 +64,8 @@ def test_set_monitor_flags_without_gauges_says_unknown():
     r = valid(env)
     assert r['active'] == {'fcsfail_if': 'unknown', 'fcsfail_vif': 'unknown'}
     assert env['changed'] is None and env['previous'] == {'flags': 'unknown'}
-    assert t.sent[0]['attrs'] == {'NL80211_ATTR_IFINDEX': 152, 'NL80211_ATTR_IFTYPE': 6, 'NL80211_ATTR_MNTR_FLAGS': []}
+    # no IFTYPE: the kernel itself refuses monitor flags on a non-monitor (EINVAL), so no type can change on the side
+    assert t.sent[0]['attrs'] == {'NL80211_ATTR_IFINDEX': 152, 'NL80211_ATTR_MNTR_FLAGS': []}
     assert any('unknown' in x for x in env['warnings'])
 
 

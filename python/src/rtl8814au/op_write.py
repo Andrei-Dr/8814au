@@ -69,8 +69,10 @@ def iface_set_monitor_flags(ctx, ifname, flags):
         if before == want:
             return Result({'ifname': ifname, 'flags': want, 'active': active}, changed=False,
                           previous={'flags': before})
+    # no NL80211_ATTR_IFTYPE: nl80211 keeps the interface's type and refuses monitor flags on any other type
+    # (nl80211_parse_mon_options, EINVAL), so a type can never change on the side, whatever happened since the check
     ctx.nl80211('NL80211_CMD_SET_INTERFACE', {
-        'NL80211_ATTR_IFINDEX': i['ifindex'], 'NL80211_ATTR_IFTYPE': _iftype(ctx.manifest, 'monitor'),
+        'NL80211_ATTR_IFINDEX': i['ifindex'],
         'NL80211_ATTR_MNTR_FLAGS': ['NL80211_MNTR_FLAG_' + f.upper() for f in want]})
     if not ctx.dry_run:
         src, active = _gauges(ctx, i)

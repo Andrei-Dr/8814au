@@ -242,7 +242,10 @@ class FakeTransport(Transport):
             n, i = self._iface(attrs['NL80211_ATTR_IFINDEX'])
             self.model('write_ack')
             was = i['iftype']
-            i['iftype'] = attrs['NL80211_ATTR_IFTYPE']
+            if 'NL80211_ATTR_MNTR_FLAGS' in attrs and attrs.get('NL80211_ATTR_IFTYPE', was) != 6:
+                # nl80211_parse_mon_options answers EINVAL: the op's precondition keeps it from being sent
+                raise AssertionError('fake: monitor flags on a non-monitor have no recorded kernel answer')
+            i['iftype'] = attrs.get('NL80211_ATTR_IFTYPE', was)
             if 'NL80211_ATTR_MNTR_FLAGS' in attrs:
                 i['fcsfail'] = 'NL80211_MNTR_FLAG_FCSFAIL' in attrs['NL80211_ATTR_MNTR_FLAGS']
             elif i['iftype'] != 6 or was != 6:

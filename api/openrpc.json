@@ -319,7 +319,7 @@
                  {"code": 3, "message": "permission"}, {"code": 4, "message": "unsupported"},
                  {"code": 5, "message": "invalid_argument"}, {"code": 11, "message": "wrong_state"}],
       "x-transport": [{"kind": "nl80211", "cmd": "NL80211_CMD_SET_INTERFACE",
-                       "attrs": ["NL80211_ATTR_IFINDEX", "NL80211_ATTR_IFTYPE", "NL80211_ATTR_MNTR_FLAGS"]}],
+                       "attrs": ["NL80211_ATTR_IFINDEX", "NL80211_ATTR_MNTR_FLAGS"]}],
       "x-privilege": "CAP_NET_ADMIN",
       "x-safety": "reversible",
       "x-idempotent": true,
