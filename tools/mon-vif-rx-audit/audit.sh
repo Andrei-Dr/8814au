@@ -91,6 +91,13 @@
 #      audit until it was read for a call on the vif.
 #  13. the vif's own set_mac_address sets the address (eth_mac_addr()): it
 #      does not answer success for a request it ignored.
+#  14. the driver sets no EXT_KEY_ID extended feature. The verdicts of
+#      set_default_key and add_key above (cfg80211 answers a monitor
+#      interface itself) were read in 6.1 for a wiphy without it: with it,
+#      nl80211_set_key() takes another path for a key that names no default
+#      slot (nl80211.c, the NL80211_EXT_FEATURE_EXT_KEY_ID test), and the
+#      vif would meet add_key. Whoever sets it reads that path for the vif first
+#      and then changes this rule.
 #
 # Environment: ROOT (the driver source tree, default ../..), so that the
 # negative tests can run the audit on scratch trees.
@@ -385,6 +392,12 @@ audit() {
 		echo "ioctl_cfg80211.c: rtw_cfg80211_monitor_if_set_mac_address() must set the address (eth_mac_addr()), not answer 0 for a request it ignored"
 		bad=1
 	}
+	# 14. no EXT_KEY_ID extended feature (a line that is not a comment)
+	if grep -n 'EXT_KEY_ID' "$root"/os_dep/linux/*.c "$root"/core/*.c "$root"/hal/*.c 2>/dev/null |
+		grep -Ev '^[^:]*:[0-9]*:[ \t]*(/\*|\*|//)' | grep -q .; then
+		echo "the driver sets or tests NL80211_EXT_FEATURE_EXT_KEY_ID: the verdicts of set_default_key and add_key for the vif (rule 14) were read without it"
+		bad=1
+	fi
 
 	for op in $(ops_with own); do
 		fn=$(awk -v op="$op" '/^static struct cfg80211_ops rtw_cfg80211_ops = \{$/ { p = 1; next }
@@ -566,6 +579,7 @@ selftest() {
 	neg "a scan request on the vif is kept in the interface's scan state" $C 's/\t\tif \(wdev != padapter->rtw_wdev\) \{\n\t\t\tret = -EOPNOTSUPP;\n\t\t\tgoto exit;\n\t\t\}\n//'
 	neg "the frame registrations of the vif become the interface's" $C 's/\tif \(wdev != adapter->rtw_wdev\)\n\t\tgoto exit;\n//'
 	neg "a request to set the vif's address is answered with success and ignored" $C 's/\treturn eth_mac_addr\(ndev, addr\);/\treturn 0;/'
+	neg "the driver sets the EXT_KEY_ID extended feature" $C 's/(\twiphy->flags \|= WIPHY_FLAG_NETNS_OK;\n)/$1\twiphy_ext_feature_set(wiphy, NL80211_EXT_FEATURE_EXT_KEY_ID);\n/'
 	S=core/rtw_ioctl_set.c
 	neg "the interface leaving monitor mode is not told to the vif" $S 's/\t\tif \(was_monitor != is_monitor\)\n\t\t\trtw_cfg80211_mon_vif_primary_mode\(padapter, is_monitor\);\n//'
 	neg "the vif is told on every change of the mode" $S 's/\t\tif \(was_monitor != is_monitor\)\n(\t\t\trtw_cfg80211_mon_vif_primary_mode\(padapter, is_monitor\);\n)/$1/'
