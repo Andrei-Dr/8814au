@@ -13,6 +13,7 @@ inc=${INC:-../../include}
 file=rtw_pmksa.h
 tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
 # MUTANT_KEEP=1 keeps the scratch directory, with the logs the messages name
+# MUTANT_WHY=1 prints, under each mutant of the driver source, what wiring.sh said of it
 trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
 trap 'exit 130' HUP INT TERM
 fail=0 total=0
@@ -60,6 +61,7 @@ smutant() {
 		fail=$((fail + 1))
 	else
 		echo "killed   $name"
+		[ -z "${MUTANT_WHY:-}" ] || sed 's/^/           /' "$tmp/run.log"
 	fi
 }
 
@@ -192,6 +194,21 @@ smutant "stopping an AP zeroes the cache without the lock" core/rtw_ap.c \
 	's/\t\t\tRTW_SEC_KEEP\(PMKIDList\),\n//'
 smutant "the unlocked lookup back" core/rtw_ap.c \
 	's/if \(!rtw_sec_pmksa_cached\(adapter, sta->cmn\.mac_addr\)\)/if (rtw_cached_pmkid(adapter, sta->cmn.mac_addr) == -1)/'
+# the lock is a spinlock: what holds it calls nothing that takes it (key_lock.awk)
+smutant "stopping an AP empties the cache inside the section of the lock it holds" core/rtw_ap.c \
+	's/(void stop_ap_mode\([\s\S]*?)\trtw_sec_pmksa_flush\(padapter\);\n([\s\S]*?\tsmp_wmb\(\);\n)/$1$2\trtw_sec_pmksa_flush(padapter);\n/'
+smutant "stopping an AP empties the cache once more inside the section, through a function of its own" core/rtw_ap.c \
+	's/(void stop_ap_mode\([\s\S]*?\tsmp_wmb\(\);\n)/static void stop_ap_flush(_adapter *padapter)\n{\n\trtw_sec_pmksa_flush(padapter);\n}\n\n$1\tstop_ap_flush(padapter);\n/'
+smutant "the lock taken a second time inside its section" core/rtw_ap.c \
+	's/(void stop_ap_mode\([\s\S]*?\tsmp_wmb\(\);\n)/$1\t_enter_critical_bh(&padapter->security_key_mutex, &irqL);\n/'
+smutant "a call through a pointer inside a section of the lock" core/rtw_ap.c \
+	's/(void stop_ap_mode\([\s\S]*?\tsmp_wmb\(\);\n)/$1\tpadapter->hal_func.set_hw_reg_handler(padapter, 0, NULL);\n/'
+smutant "a section of the lock left open where its function ends" os_dep/linux/mlme_linux.c \
+	's/(void rtw_sec_leave_link\(_adapter \*adapter\)\n\{[\s\S]*?)\t_exit_critical_bh\(&adapter->security_key_mutex, &irqL\);\n/$1/'
+smutant "the lock taken in a way the rule does not read" os_dep/linux/mlme_linux.c \
+	's/(void rtw_sec_leave_link\(_adapter \*adapter\)\n\{[\s\S]*?)\t_enter_critical_bh\(&adapter->security_key_mutex, &irqL\);\n/$1\tspin_lock_bh(&adapter->security_key_mutex);\n/'
+smutant "the lock under a name the rule does not read" os_dep/linux/mlme_linux.c \
+	's/security_key_mutex/security_key_lock/g'
 
 echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"

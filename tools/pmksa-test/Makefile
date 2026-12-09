@@ -7,7 +7,9 @@
 #
 #   make check          fixed cases and random stores and removals against a model; ASan and UBSan
 #   make wiring         the driver reads and writes the cache under security_key_mutex
-#                       only, and a join decides every step by its one copy of it
+#                       only, and a join decides every step by its one copy of it;
+#                       nothing that runs while that lock, a spinlock, is held
+#                       takes it again
 #   make mutants        remove each rule from a scratch copy of the header in
 #                       turn; every such build must fail the tests
 #

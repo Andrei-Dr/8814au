@@ -2,9 +2,10 @@
 # SPDX-License-Identifier: GPL-2.0
 #
 # The PMKSA cache is read and written under security_key_mutex only, and a
-# join decides every step by its one copy of the cache (rtw_pmksa.h). These
-# checks read the driver's source; each failure names the rule it found
-# broken. Usage: wiring.sh [source root, default ../..]
+# join decides every step by its one copy of the cache (rtw_pmksa.h). The
+# lock is a spinlock: nothing that runs while it is held takes it again.
+# These checks read the driver's source; each failure names the rule it
+# found broken. Usage: wiring.sh [source root, default ../..]
 set -u
 cd "$(dirname "$0")" || exit 2
 root=${1:-../..}
@@ -81,6 +82,15 @@ awk '
 if grep -rnE 'rtw_cached_pmkid|SecIsInPMKIDList' "$root/core" "$root/os_dep" "$root/include" "$root/hal" >/dev/null 2>&1; then
 	no "the unlocked lookup (rtw_cached_pmkid(), SecIsInPMKIDList()) is still there"
 fi
+
+# 6. The lock is a spinlock: nothing called while it is held takes it again,
+#    itself or through what it calls (key_lock.awk). The wrappers of rule 1
+#    take it themselves, so the cache is emptied, read or written from
+#    outside every section of the lock.
+srcs=$(find "$root/core" "$root/os_dep" "$root/hal" "$root/platform" "$root/include" \( -name '*.c' -o -name '*.h' \) -print 2>/dev/null | sort)
+# one awk for the whole tree: xargs would hand a long list over in parts
+[ -n "$srcs" ] && awk -f ../strip-comments.awk -f key_lock.awk $srcs 2>&1 >/dev/null ||
+	no "security_key_mutex is taken, or may be, by what runs while it is held (above)"
 
 [ "$fail" -eq 0 ] && echo "pmksa wiring: ok"
 exit "$fail"
