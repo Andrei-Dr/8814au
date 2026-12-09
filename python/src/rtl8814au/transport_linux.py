@@ -77,7 +77,7 @@ class LinuxTransport(Transport):
         from . import _ethtool
         return _ethtool.stats(ifname)
 
-    # the packet socket: the capture engine opens and owns it (off Linux it raises CaptureError unsupported itself)
+    # the packet socket: the capture engine opens and owns it (off Linux it raises CaptureError unavailable itself)
     def sample(self, ifname, max_frames, timeout_ms, payload=False):
         from . import _capture
         return _capture.sample(ifname, max_frames, timeout_ms, payload=payload)
