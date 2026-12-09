@@ -76,6 +76,27 @@ class Helpers(unittest.TestCase):
         with self.assertRaises(NotApplicable):
             iface_set_channel.case_a_disabled_channel_is_an_invalid_argument(c)
 
+    def test_the_restore_writes_back_the_width_word_iface_info_read(self):
+        """iface.set_channel takes the width words iface.info reports, so a no-HT channel comes back as it was."""
+        state = {'ifname': 'wlan0', 'iftype': 'monitor', 'up': True, 'freq': 2462, 'width': '20_noht',
+                 'center_freq1': 2462}
+        sent = []
+
+        def call(op, args, **kw):
+            if op == 'iface.set_channel':
+                sent.append(dict(args))
+                state.update(freq=args['freq'], width=args.get('width', 20))
+            elif op == 'link.set_state':
+                state['up'] = args['up']
+            res = dict(state) if op == 'iface.info' else {}
+            return {'ok': True, 'op': op, 'result': res, 'changed': True, 'previous': {}, 'warnings': []}
+        c = Ctx(call, FS(), argparse.Namespace(ifname='wlan0'), 'iface.set_channel')
+        c.cap_net_admin = True
+        _setup.monitor(c)
+        call('iface.set_channel', {'ifname': 'wlan0', 'freq': 2412, 'width': 20})
+        self.assertEqual(c.run_cleanups(), [])
+        self.assertEqual(sent[-1], {'ifname': 'wlan0', 'freq': 2462, 'width': '20_noht', 'center_freq1': 2462})
+
     def test_listen_freq_keeps_the_labs_channel(self):
         """iface.info says '20_noht' for a monitor tuned without HT (iw's default): still the lab's channel."""
         for width in ('20_noht', 20, 80):

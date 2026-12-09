@@ -11,8 +11,11 @@ from rtl8814au.conformance.scrub import Scrubber, build
 from rtl8814au.manifest import load
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-FIXTURES = sorted(glob.glob(os.path.join(HERE, '..', 'fixtures', 'nl80211', '*.json')))
+# recursive: per world-state recordings live in fixtures/nl80211/<state>/
+FIXTURES = sorted(glob.glob(os.path.join(HERE, '..', 'fixtures', 'nl80211', '**', '*.json'), recursive=True))
 FMT = {'u8': '=B', 'u16': '=H', 'u32': '=I', 'u64': '=Q', 's32': '=i'}
+# interface labels a session's fixtures may use: the adapter, its vif, a name refused as a second vif, one spare
+SEEDED = 4
 
 
 def messages(fx):
@@ -45,10 +48,14 @@ class Fixtures(unittest.TestCase):
             self.assertTrue(fx['error'] is None or sorted(fx['error']) == ['errno', 'errno_name', 'extack'], p)
 
     def test_every_fixture_is_a_fixed_point_of_the_scrubber(self):
+        """The recorder seeds its scrubber with a session's interfaces by ifindex (Scrubber.seed), so a fixture may
+        name wlan1 before wlan0 (a dump that lists the vif first); a scrubber seeded with the labels themselves, in
+        order, must leave it unchanged. A name or address that was never scrubbed gets a new label and fails."""
         for p in FIXTURES:
             with open(p) as f:
                 fx = json.load(f)
             s = Scrubber(self.names, self.map)
+            s.seed([(k, b'wlan%d\0' % k, bytes.fromhex('0200000000%02x' % (k + 1))) for k in range(SEEDED)])
             for msg in messages(fx):
                 raw = bytes.fromhex(msg['attrs'])
                 self.assertEqual(s.scrub(raw).hex(), msg['attrs'], '%s %s' % (p, msg['cmd']))

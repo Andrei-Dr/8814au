@@ -57,14 +57,15 @@ def case_capture_engine_is_the_one_expected(ctx):
         ctx.expect(not c, '%s report c without the helper in use: %s' % (c, e))
 
 
-def case_capture_engine_self_check(ctx):
-    """The engine's own equivalence step on this box: the C helper and the pure-Python twin give the same answers
-    over the engine's corpus. Its line is the engine's (capture broken: ... on a difference)."""
+def case_capture_engine_equivalence(ctx):
+    """The engine's own equivalence step on this box (_capture.equivalence()): the installed C helper and the
+    pure-Python implementation give the same answers. absent (no helper) and pass pass; its verdict line is what a
+    failure says (capture broken: ...)."""
     from ... import _capture
-    check = getattr(_capture, 'self_check', None)
-    ctx.require(check is not None, 'the capture engine exports no self_check()')
+    check = getattr(_capture, 'equivalence', None)
+    ctx.require(check is not None, 'the capture engine exports no equivalence()')
     r = check()
-    ctx.expect(r['verdict'] in ('pass', 'absent'), r.get('line') or 'self_check verdict %r' % r.get('verdict'))
+    ctx.expect(r.get('status') in ('pass', 'absent'), r.get('verdict') or 'equivalence status %r' % r.get('status'))
 
 
 def case_adapters_are_the_bound_wiphys(ctx):
