@@ -206,6 +206,22 @@ class Recorder(object):
             raise SystemExit('no wiphy bound to module %s' % MODULE)
         return ours
 
+    def _seed(self, ours):
+        """Seed the scrubber with this driver's interfaces as a GET_INTERFACE dump lists them now (a read), so
+        their labels follow ifindex, not the dump's order (Scrubber.seed). Kept in memory, never written."""
+        replies, error = self.genl.request(self.cmd_num['NL80211_CMD_GET_INTERFACE'], b'', True)
+        if error is not None:
+            raise SystemExit('GET_INTERFACE dump: %s; nothing sent' % error)
+        at = dict((self.attr_num[n], n) for n in ('NL80211_ATTR_IFINDEX', 'NL80211_ATTR_IFNAME', 'NL80211_ATTR_MAC'))
+        found = []
+        for _, _, attrs in replies:
+            if self._wiphy_of(attrs) in ours:
+                d = dict((at[t], v) for t, v in attrs_of(attrs) if t in at)
+                if 'NL80211_ATTR_IFINDEX' in d:
+                    found.append((struct.unpack('=I', d['NL80211_ATTR_IFINDEX'][:4])[0], d.get('NL80211_ATTR_IFNAME'),
+                                  d.get('NL80211_ATTR_MAC')))
+        self.scrubber.seed(found)
+
     def _ifindex(self, ifname):
         ifindex = self.ctx.read('sys/class/net/%s/ifindex' % ifname)
         if ifindex is None:
@@ -217,7 +233,9 @@ class Recorder(object):
         named get_interface_NAME and get_interface_ifindex_NAME. Reads only."""
         if not re.match(r'^[a-z0-9_]{1,32}$', name):
             raise SystemExit('a snapshot name is [a-z0-9_]: %r' % name)
-        fixtures = [self.fixture('get_interface_' + name, 'NL80211_CMD_GET_INTERFACE', dump=True, ours=self._ours()),
+        ours = self._ours()
+        self._seed(ours)
+        fixtures = [self.fixture('get_interface_' + name, 'NL80211_CMD_GET_INTERFACE', dump=True, ours=ours),
                     self.fixture('get_interface_ifindex_' + name, 'NL80211_CMD_GET_INTERFACE',
                                  _u32(self, 'NL80211_ATTR_IFINDEX', self._ifindex(ifname)))]
         for fx in fixtures:
@@ -227,6 +245,7 @@ class Recorder(object):
 
     def record(self, ifname=None):
         ours = self._ours()
+        self._seed(ours)
         split = self._attr('NL80211_ATTR_SPLIT_WIPHY_DUMP', b'')
         fixtures = [
             self.fixture('get_wiphy_split', 'NL80211_CMD_GET_WIPHY', split, dump=True, ours=ours),
@@ -299,6 +318,7 @@ class Recorder(object):
         after; any difference, or a request that was not refused, ends the run with nothing written (and a
         second vif that was created anyway is deleted)."""
         ours = self._ours()
+        self._seed(ours)
         ifindex = self._ifindex(ifname)
         before = self._state(ifindex), self._names(ours)
         have = struct.unpack('=I', before[0].get('NL80211_ATTR_IFTYPE', b'\0\0\0\0'))[0]

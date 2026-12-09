@@ -63,6 +63,17 @@ class Scrub(unittest.TestCase):
         self.assertEqual([v for _, v in parse(out)], [b'wlan0\0', b'phy0\0', b'wlan1\0'])
         self.assertEqual([v for _, v in parse(self.s.scrub(nla(4, b'wl' b'x001122334455\0')))], [b'wlan0\0'])
 
+    def test_seeded_interfaces_are_numbered_by_ifindex_not_by_the_order_seen(self):
+        """The recorder seeds the scrubber from the interface dump before anything is scrubbed: the adapter's
+        interface (the lowest ifindex; a vif is created after it) is wlan0 and 02:00:00:00:00:01 in every fixture of
+        a session, whatever order a dump lists them in; a name seen later gets the next label."""
+        adapter, vif = ('wl' 'x001122334455\0').encode(), b'mon0\0'
+        self.s.seed([(9, vif, bytes.fromhex('021122334455')), (4, adapter, bytes.fromhex('001122334455'))])
+        out = self.s.scrub(nla(4, vif) + nla(6, bytes.fromhex('021122334455')) + nla(4, adapter)
+                           + nla(6, bytes.fromhex('001122334455')) + nla(4, b'rtwconf1\0'))
+        self.assertEqual([v for _, v in parse(out)], [b'wlan1\0', bytes.fromhex('020000000002'), b'wlan0\0',
+                                                      bytes.fromhex('020000000001'), b'wlan2\0'])
+
     def test_untyped_and_unkept_binary_attributes_are_dropped_and_reported(self):
         data = nla(1, u32(0)) + nla(148, b'\xff' * 8) + nla(42, b'\xdd\x05abcde') + nla(217, b'\x01')
         out = self.s.scrub(data)

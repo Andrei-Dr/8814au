@@ -425,6 +425,18 @@ class Refusals(unittest.TestCase):
         gets = set(v for n, v in CMD.items() if n.startswith('NL80211_CMD_GET_'))
         self.assertTrue(g.sent and all(c in gets for c, _, _ in g.sent))
 
+    def test_the_adapter_is_wlan0_whatever_order_the_dump_lists_it_in(self):
+        """The kernel may dump a vif before the adapter's interface; the scrubber is seeded by ifindex first, so the
+        adapter (ifindex 4) is wlan0 in the dump and in its own GET_INTERFACE, and the vif (6) is wlan1."""
+        g = RefusingGenl(2, vif=True)
+        g._dump = lambda: list(reversed(RefusingGenl._dump(g)))
+        self.assertEqual(self.run_kind('with_vif', g, mode='--snapshot')[0], 0)
+        names = lambda fx: [(struct.unpack('=I', d[ATTR['NL80211_ATTR_IFINDEX']])[0],  # noqa: E731
+                             d[ATTR['NL80211_ATTR_IFNAME']]) for d in
+                            (dict(linux.attrs_of(bytes.fromhex(r['attrs']))) for r in fx['replies'])]
+        self.assertEqual(names(self.load('get_interface_with_vif')), [(6, b'wlan1\0'), (4, b'wlan0\0')])
+        self.assertEqual(names(self.load('get_interface_ifindex_with_vif')), [(4, b'wlan0\0')])
+
     def test_refusals_need_the_interface_and_take_no_golden(self):
         for argv in (['--out', self.out, '--refusals', 'station'],
                      ['--out', self.out, '--refusals', 'station', '--ifname', IFX, '--golden', 'g.json']):

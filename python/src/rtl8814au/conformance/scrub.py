@@ -10,6 +10,9 @@ uAPI names, and rebuilds it:
   - an SSID becomes the allowlisted "rtl8814au-test";
   - interface and wiphy names become wlanN and phyN in order of first sight;
     any other string attribute is dropped;
+  - seed() numbers this driver's interfaces (name and MAC) first, by
+    ascending ifindex, so the adapter is wlan0 and ...:01 in every fixture
+    of a session whatever order a dump lists the interfaces in;
   - a binary attribute is kept only when KEEP_BINARY names it (capability
     bitmaps), an attribute the map does not type or an unnamed number is
     dropped; every drop is counted in `dropped` by set and name;
@@ -93,15 +96,29 @@ class Scrubber:
             self._drop(st, name)
             return None
         if typ == 'mac':
-            if v not in self.macs:
-                self.macs[v] = b'\x02\x00\x00' + struct.pack('>I', len(self.macs) + 1)[1:]
-            return self.macs[v]
+            return self._mac(v)
         kind, _, sub = typ.partition(':')
         if kind == 'nested':
             return self.scrub(v, sub)
         if kind in ('list', 'indexed'):
             return b''.join(build(ct, self.scrub(cv, sub)) for ct, cv in parse(v))
         return v
+
+    def seed(self, interfaces):
+        """Number this driver's interfaces before anything is scrubbed: INTERFACES [(ifindex, name, mac)] (name and
+        mac as the kernel sends them, either may be None), from a GET_INTERFACE dump in any order, get their labels in
+        ascending ifindex. The adapter's own interface has the lowest (a vif is created after it), so it is wlan0
+        and 02:00:00:00:00:01 in every fixture of a session; a name or address seen later gets the next label."""
+        for _, name, mac in sorted(interfaces, key=lambda i: i[0]):
+            if name is not None:
+                self._label(NAME_ATTRS['NL80211_ATTR_IFNAME'], name)
+            if mac is not None:
+                self._mac(mac)
+
+    def _mac(self, v):
+        if v not in self.macs:
+            self.macs[v] = b'\x02\x00\x00' + struct.pack('>I', len(self.macs) + 1)[1:]
+        return self.macs[v]
 
     def _label(self, prefix, v):
         key = (prefix, v.rstrip(b'\0'))
