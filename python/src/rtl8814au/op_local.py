@@ -85,9 +85,18 @@ def availability(ctx):
             if not ours:
                 reason = 'no adapter of module %s is present' % module_name(ctx.manifest)
             else:
+                # judged on every adapter of the driver: available when it holds on one of them (a call acts on
+                # the adapter its ifname or adapter names); a warning names each adapter it does not hold on
                 held = dict(m, **{'x-requires': _unconditional(m)})
-                ok, why = live.evaluate(held, {}, ours[0])
-                reason = None if ok else why
+                fails = []
+                for i in ours:
+                    ok, why = live.evaluate(held, {}, i)
+                    if not ok:
+                        fails.append('%s: %s' % (live.wiphys()[i].get('NL80211_ATTR_WIPHY_NAME'), why))
+                if len(fails) == len(ours):
+                    reason = '; '.join(fails)
+                else:
+                    ctx.warnings.extend('%s is not available on %s' % (m['name'], f) for f in fails)
         out.append((m, reason))
     return out
 

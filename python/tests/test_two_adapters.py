@@ -49,3 +49,30 @@ def test_an_op_judges_x_requires_on_the_adapter_it_acts_on():
     env = c.call('iface.set_channel', {'ifname': ifname, 'freq': 2412})
     assert env['error']['code'] == 'unsupported' and t.sent == []
     assert ok(c.call('iface.set_channel', {'ifname': 'wlan0', 'freq': 2412}))['freq'] == 2412
+
+
+def listing(w):
+    c, _ = caller(w)
+    env = c.call('ops.list', {})
+    assert env['ok'] is True, env
+    assert _schema.validate(env['result'], M.methods['ops.list']['result']['schema'], M.schemas) == []
+    return dict((o['name'], o) for o in env['result']['ops']), env['warnings']
+
+
+def test_ops_list_judges_x_requires_on_every_adapter():
+    # available when the op holds on any adapter of the driver; a warning names each adapter it does not hold on
+    w, phy, _ = fake.with_second_adapter(fake.edit_wiphy(fake.world(), drop_commands=['NL80211_CMD_SET_CHANNEL']))
+    by, warnings = listing(w)
+    for name in NEEDS_SET_CHANNEL:
+        assert by[name]['available'] is True and by[name]['reason'] is None, by[name]
+        assert any(name in x and fake.PHY in x and 'NL80211_CMD_SET_CHANNEL' in x for x in warnings), warnings
+        assert not any(name in x and phy in x for x in warnings), warnings
+
+
+def test_ops_list_names_every_adapter_when_none_holds():
+    w, phy, _ = fake.with_second_adapter(fake.edit_wiphy(fake.world(), drop_commands=['NL80211_CMD_SET_CHANNEL']),
+                                         drop_commands=['NL80211_CMD_SET_CHANNEL'])
+    by, _ = listing(w)
+    for name in NEEDS_SET_CHANNEL:
+        o = by[name]
+        assert o['available'] is False and fake.PHY in o['reason'] and phy in o['reason'], o
