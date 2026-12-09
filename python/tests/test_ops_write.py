@@ -120,3 +120,11 @@ def test_dry_run_of_a_write_sends_nothing():
     c, t = caller(fake.world(iftype='station'))
     env = c.call('iface.set_type', {'ifname': 'wlan0', 'iftype': 'monitor'}, dry_run=True)
     assert env['ok'] is True and env['would_send'][0]['cmd'] == 'NL80211_CMD_SET_INTERFACE' and t.sent == []
+
+
+def test_set_channel_at_20_on_a_no_ht_channel_sends_nothing():
+    # the driver reports a monitor channel as 20 MHz no-HT and programs 20 and 20_noht alike
+    c, t = caller(monitor_world())
+    env = c.call('iface.set_channel', {'ifname': 'wlan0', 'freq': 2437, 'width': 20})
+    assert valid(env) == {'ifname': 'wlan0', 'freq': 2437, 'width': 20, 'center_freq1': 2437}
+    assert env['changed'] is False and t.sent == []

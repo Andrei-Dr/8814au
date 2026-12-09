@@ -113,7 +113,9 @@ def iface_set_channel(ctx, ifname, freq, width=20, center_freq1=None):
               'width': _width(m, a.get('NL80211_ATTR_CHANNEL_WIDTH')) if 'NL80211_ATTR_WIPHY_FREQ' in a else None,
               'center_freq1': a.get('NL80211_ATTR_CENTER_FREQ1')}
     result = {'ifname': ifname, 'freq': freq, 'width': width, 'center_freq1': center}
-    if before == {'freq': freq, 'width': width, 'center_freq1': center}:
+    # the driver reports a monitor channel as no-HT and programs 20 MHz and 20 MHz no-HT the same way
+    held = dict(before, width=20 if before['width'] == '20_noht' else before['width'])
+    if held == {'freq': freq, 'width': width, 'center_freq1': center}:
         return Result(result, changed=False, previous=before)
     ctx.nl80211('NL80211_CMD_SET_CHANNEL', {
         'NL80211_ATTR_IFINDEX': now['ifindex'], 'NL80211_ATTR_WIPHY_FREQ': freq,
