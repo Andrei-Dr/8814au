@@ -127,8 +127,10 @@ def reg_set(ctx, alpha2):
     recorded as the user's country when the kernel processes it. So the op reads the global domain back until it
     differs from the one before or its wait ends, and reports what is in force."""
     live = ctx.live
+    t0 = time.monotonic()
     wiphys = ours(live)
     before = read(ctx, wiphys)
+    cost = time.monotonic() - t0  # what one read-back takes here (the split wiphy dump is the slow part)
     was = before['global']
     previous = {'alpha2': was['alpha2']}
     ctx.nl80211('NL80211_CMD_REQ_SET_REG', {'NL80211_ATTR_REG_ALPHA2': alpha2})
@@ -136,18 +138,30 @@ def reg_set(ctx, alpha2):
         return Result(dict(before, requested=alpha2, in_force=was['alpha2'] == alpha2), changed=None,
                       previous=previous)
     start = time.monotonic()
-    # most of what is left of the op's time, the rest for the read-back; a hint whose country is in force may
-    # change nothing visible, so its wait is short
-    until = start + max(0.0, ctx.deadline - start) * 0.8
+    # wait until what is left covers the read-back twice over (and a fifth of the time left at least); a hint
+    # whose country is in force may change nothing visible, so its wait is short
+    left = max(0.0, ctx.deadline - start)
+    until = start + max(0.0, left - max(2 * cost, 0.2 * left))
     if was['alpha2'] == alpha2:
         until = min(until, start + SETTLE_S)
-    while True:
-        now = _global(ctx)
-        if now != was or time.monotonic() >= until:
-            break
-        time.sleep(POLL_S)
-    live._wiphys = None  # the channels as the kernel's work left them
-    after = read(ctx, wiphys)
+    seen = was
+    try:
+        while True:
+            seen = _global(ctx) or seen
+            if seen != was or time.monotonic() >= until:
+                break
+            time.sleep(POLL_S)
+        live._wiphys = None  # the channels as the kernel's work left them
+        after = read(ctx, wiphys)
+    except Rtl8814auError as e:
+        if e.code != 'timeout':
+            raise
+        # the hint is sent: never lose what was read and `previous` to an error envelope
+        return Result({'requested': alpha2, 'in_force': seen['alpha2'] == alpha2, 'global': seen, 'adapters': []},
+                      changed=True if seen != was else None, previous=previous,
+                      warnings=['the op\'s time ran out before the domain and the adapters\' channels were read '
+                                'back: global is the last domain read (%s), adapters were not read; reg.get shows '
+                                'both, and a larger timeout_ms gives the read-back room' % seen['alpha2']])
     got = after['global']['alpha2']
     moved = after['global'] != was
     in_force = got == alpha2

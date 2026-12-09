@@ -159,7 +159,7 @@ def test_reg_set_that_the_kernel_drops_says_so_with_the_domain_in_force(monkeypa
     w = fake.world()
     w['reg']['ignore'] = True
     c, t = caller(w)
-    env = c.call('reg.set', {'alpha2': 'DE'}, allow=PER, timeout_ms=100)
+    env = c.call('reg.set', {'alpha2': 'DE'}, allow=PER, timeout_ms=400)
     r = valid(env)
     assert r['in_force'] is False and r['global']['alpha2'] == '00'
     assert env['changed'] is None and env['previous'] == {'alpha2': '00'}
@@ -212,3 +212,26 @@ def test_reg_set_dry_run_sends_nothing():
     assert env['ok'] is True and env['result'] is None
     assert t.sent == [] and env['would_send'] == [dict(HINT[0], kind='nl80211')]
     assert env['previous'] == {'alpha2': '00'} and env['changed'] is None
+
+
+def test_reg_set_whose_time_runs_out_in_the_read_back_keeps_previous(monkeypatch):
+    from rtl8814au import op_reg
+    from rtl8814au.errors import Rtl8814auError
+    fast(monkeypatch)
+    calls = []
+    real = op_reg.read
+
+    def slow(ctx, wiphys):
+        calls.append(1)
+        if len(calls) > 1:
+            raise Rtl8814auError('timeout', 'the op ran past its timeout', retryable=True)
+        return real(ctx, wiphys)
+
+    monkeypatch.setattr(op_reg, 'read', slow)
+    c, t = caller()
+    env = c.call('reg.set', {'alpha2': 'US'}, allow=PER)
+    r = valid(env)
+    assert t.sent == [{'cmd': 'NL80211_CMD_REQ_SET_REG', 'attrs': {'NL80211_ATTR_REG_ALPHA2': 'US'}}]
+    assert env['previous'] == {'alpha2': '00'} and env['changed'] is True
+    assert r['global']['alpha2'] == 'US' and r['in_force'] is True and r['adapters'] == []
+    assert any('time ran out' in x and 'reg.get' in x for x in env['warnings'])
