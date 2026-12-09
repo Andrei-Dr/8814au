@@ -1112,6 +1112,28 @@ u32	rtw_free_stainfo(_adapter *padapter , struct sta_info *psta)
 
 	_enter_critical_bh(&psta->lock, &irqL0);
 	psta->state &= ~_FW_LINKED;
+#ifdef CONFIG_IOCTL_CFG80211
+	/*
+	 * The frames the entry holds go with it, on every path that frees it:
+	 * the SAE Confirm held until the external authentication ends
+	 * (rtw_sae_preprocess()) and the association request kept for hostapd
+	 * until the add event (OnAssocReq()). Only ap_free_sta() freed the
+	 * first, nothing the second; the pool's next allocation zeroes both
+	 * pointers, so an entry freed by the expiry of the authentication list
+	 * or by a refusal lost them (an SAE exchange left unfinished, from any
+	 * address, cost the kernel its Confirm).
+	 */
+	if (psta->pauth_frame) {
+		rtw_mfree(psta->pauth_frame, psta->auth_len);
+		psta->pauth_frame = NULL;
+		psta->auth_len = 0;
+	}
+	if (psta->passoc_req) {
+		rtw_mfree(psta->passoc_req, psta->assoc_req_len);
+		psta->passoc_req = NULL;
+		psta->assoc_req_len = 0;
+	}
+#endif /* CONFIG_IOCTL_CFG80211 */
 	_exit_critical_bh(&psta->lock, &irqL0);
 
 

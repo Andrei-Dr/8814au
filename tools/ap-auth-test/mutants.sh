@@ -86,6 +86,10 @@ mutant "free leaves the entry on the association list" $S \
 	's/\t_enter_critical_bh\(&pstapriv->asoc_list_lock, &irqL0\);\n\tif \(!rtw_is_list_empty\(&psta->asoc_list\)\) \{\n\t\trtw_list_delete\(&psta->asoc_list\);\n\t\tpstapriv->asoc_list_cnt--;\n\t\}\n\t_exit_critical_bh\(&pstapriv->asoc_list_lock, &irqL0\);\n//'
 mutant "free does not count the entry out" $S \
 	's/(\t\trtw_list_delete\(&psta->asoc_list\);\n)\t\tpstapriv->asoc_list_cnt--;\n/$1/'
+mutant "free leaves the held SAE frame" $S \
+	's/\tif \(psta->pauth_frame\) \{\n\t\trtw_mfree\(psta->pauth_frame, psta->auth_len\);\n/\tif (0) {\n\t\trtw_mfree(psta->pauth_frame, psta->auth_len);\n/'
+mutant "free leaves the kept association request" $S \
+	's/\tif \(psta->passoc_req\) \{\n\t\trtw_mfree\(psta->passoc_req, psta->assoc_req_len\);\n/\tif (0) {\n\t\trtw_mfree(psta->passoc_req, psta->assoc_req_len);\n/'
 
 mutant "an SA Query request answered whoever sent it" $M \
 	's/if \(psta && \(psta->flags & WLAN_STA_MFP\) && psta->bpairwise_key_installed == _TRUE\)\n\t\t\tissue_action_SA_Query/if (1)\n\t\t\tissue_action_SA_Query/'

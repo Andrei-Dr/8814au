@@ -339,6 +339,19 @@ static void expire_auth(int n)
 		expire_auth_list(&ad);
 }
 
+/* hostapd's SAE Confirm to a station, handed over to be sent: the module holds it (2) until the external authentication ends */
+static int hold_sae_confirm(const u8 *ra)
+{
+	u8 f[24 + 6 + 2 + 32] = { 0xb0, 0x00, 0x00, 0x00 };
+
+	memcpy(f + 4, ra, ETH_ALEN);
+	memcpy(f + 10, AP, ETH_ALEN);
+	memcpy(f + 16, AP, ETH_ALEN);
+	f[24] = WLAN_AUTH_SAE;
+	f[26] = 2;
+	return rtw_sae_preprocess(&ad, f, sizeof(f), _TRUE);
+}
+
 struct snap {
 	u32 state;
 	int expire_to, authalg;
@@ -531,6 +544,51 @@ static void test_shared_key(void)
 	expire_auth(AUTH_TO);
 	CHECK(rtw_get_stainfo(sp, STA_C) == NULL, "new station, shared key: not expired");
 	table_ok("new station, shared key");
+}
+
+/*
+ * The frames an entry holds go with it, on every path that frees it: the
+ * SAE Confirm held for hostapd until the external authentication ends
+ * (rtw_sae_preprocess()) and the association request kept for hostapd
+ * (OnAssocReq()). rtw_free_stainfo() freed neither and the pool's next
+ * allocation zeroed both pointers: an SAE exchange that does not finish,
+ * from any address, cost the kernel the Confirm. Over rounds that hand
+ * every entry of the pool out again, nothing stays allocated.
+ */
+static void test_frames_go_with_the_entry(void)
+{
+	u8 mac[ETH_ALEN] = { 0x02, 0, 0, 0, 0x01, 0 };
+	struct sta_info *s;
+	int round;
+
+	world();
+	ad.wdev_data.report_mgmt = 1u << (IEEE80211_STYPE_AUTH >> 4);
+	for (round = 0; round < 3 * POOL; round++) {
+		mac[5] = 0x20 + round;
+		rx_auth(mac, WLAN_AUTH_SAE, 1);
+		s = rtw_get_stainfo(sp, mac);
+		CHECK(s && ON_AUTH(s), "round %d: the SAE commit took no entry", round);
+		CHECK(hold_sae_confirm(mac) == 2 && s && s->pauth_frame, "round %d: the Confirm not held", round);
+		if (round & 1)
+			rx_auth(mac, 0, 2);	/* refused, the entry freed (auth_fail) */
+		else
+			expire_auth(AUTH_TO);
+		CHECK(rtw_get_stainfo(sp, mac) == NULL, "round %d: the entry not freed", round);
+		CHECK(live == 0, "round %d: %ld allocations held after the entry was freed", round, live);
+	}
+	table_ok("SAE exchanges that do not finish");
+
+	for (round = 0; round < 2 * POOL; round++) {
+		mac[5] = 0x60 + round;
+		rx_auth(mac, 0, 1);
+		rx_assoc(mac, 0);
+		s = rtw_get_stainfo(sp, mac);
+		CHECK(s && s->passoc_req && ON_ASOC(s), "round %d: the association request not kept", round);
+		/* the station's delete event, before its add event took the request (rtw_stadel_event_callback()) */
+		rtw_free_stainfo(&ad, s);
+		CHECK(live == 0, "round %d: %ld allocations held after the associated entry was freed", round, live);
+	}
+	table_ok("associations freed before their add event");
 }
 
 /*
@@ -771,6 +829,7 @@ int main(void)
 	test_pmf_unkeyed();
 	test_open_station();
 	test_shared_key();
+	test_frames_go_with_the_entry();
 	test_refused_assoc_request();
 	test_new_station();
 	test_free_unlinks();
