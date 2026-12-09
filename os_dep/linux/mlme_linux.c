@@ -132,6 +132,16 @@ static void rtw_sec_state_reset(_adapter *adapter)
 {
 	struct security_priv *sec = &adapter->securitypriv;
 
+	/*
+	 * A frame bound to a WEP key or the group key may still be in a queue,
+	 * and software encrypts it with the key as it is when the frame is
+	 * sent: "no key" first, the bytes behind a barrier
+	 * (xmitframe_swencrypt()).
+	 */
+	sec->binstallGrpkey = _FALSE;
+	_rtw_memset(sec->dot11DefKeylen, 0, sizeof(sec->dot11DefKeylen));
+	smp_wmb();
+
 	if (sec->dot11AuthAlgrthm == dot11AuthAlgrthm_8021X) { /* 802.1x */
 		struct rtw_zero_keep keep[] = {
 			RTW_SEC_KEEP(grp_rx_key),
@@ -161,8 +171,7 @@ static void rtw_sec_state_reset(_adapter *adapter)
 		sec->dot11AuthAlgrthm = dot11AuthAlgrthm_Open; /* open system */
 		sec->dot11PrivacyAlgrthm = _NO_PRIVACY_;
 		sec->dot11PrivacyKeyIndex = 0;
-		/* the WEP keys of that association: the lengths first, a slot is read by its length */
-		_rtw_memset(sec->dot11DefKeylen, 0, sizeof(sec->dot11DefKeylen));
+		/* the WEP keys of that association; their lengths went first (above) */
 		_rtw_memset(sec->dot11DefKey, 0, sizeof(sec->dot11DefKey));
 
 		sec->dot118021XGrpPrivacy = _NO_PRIVACY_;

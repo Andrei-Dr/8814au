@@ -1990,7 +1990,8 @@ static s32 xmitframe_swencrypt(_adapter *padapter, struct xmit_frame *pxmitframe
 {
 
 	struct	pkt_attrib	*pattrib = &pxmitframe->attrib;
-	/* struct 	security_priv	*psecuritypriv=&padapter->securitypriv; */
+	struct	security_priv	*psecuritypriv = &padapter->securitypriv;
+	bool group = IS_MCAST(pattrib->ra) ? true : false;
 
 
 	/* if((psecuritypriv->sw_encrypt)||(pattrib->bswenc))	 */
@@ -1999,6 +2000,18 @@ static s32 xmitframe_swencrypt(_adapter *padapter, struct xmit_frame *pxmitframe
 		RTW_INFO(ADPT_FMT" - sec_type:%s DO SW encryption\n",
 			ADPT_ARG(padapter), security_type_str(pattrib->encrypt));
 #endif
+
+		/*
+		 * A WEP frame and a group-addressed TKIP or CCMP frame are
+		 * encrypted with a key of the interface as it is now, not as
+		 * it was when the frame was bound, and the frame may have
+		 * waited in a queue since (rtw_tx_shared_key_there()). With
+		 * the key gone, the encryption below would be under zeroes or
+		 * under the frame's own IV: the frame fails instead, and its
+		 * caller does not send it.
+		 */
+		if (!rtw_tx_shared_key_there(psecuritypriv, pattrib->encrypt, group))
+			return _FAIL;
 
 		switch (pattrib->encrypt) {
 		case _WEP40_:
@@ -2019,6 +2032,15 @@ static s32 xmitframe_swencrypt(_adapter *padapter, struct xmit_frame *pxmitframe
 			break;
 		}
 
+		/*
+		 * The key may have gone while it was read. Whoever zeroes it
+		 * stores "no key" first, then smp_wmb(), then the zeroes
+		 * (stop_ap_mode(), rtw_sec_state_reset()): an encryption that
+		 * read a zeroed byte finds no key here.
+		 */
+		smp_rmb();
+		if (!rtw_tx_shared_key_there(psecuritypriv, pattrib->encrypt, group))
+			return _FAIL;
 	}
 
 
@@ -2545,7 +2567,10 @@ s32 rtw_xmit_tdls_coalesce(_adapter *padapter, struct xmit_frame *pxmitframe, st
 		goto exit;
 	}
 
-	xmitframe_swencrypt(padapter, pxmitframe);
+	if (xmitframe_swencrypt(padapter, pxmitframe) == _FAIL) {
+		res = _FAIL;
+		goto exit;
+	}
 
 	update_attrib_vcs_info(padapter, pxmitframe);
 
@@ -2813,7 +2838,10 @@ s32 rtw_xmitframe_coalesce_amsdu(_adapter *padapter, struct xmit_frame *pxmitfra
 		goto exit;
 	}
 
-	xmitframe_swencrypt(padapter, pxmitframe);
+	if (xmitframe_swencrypt(padapter, pxmitframe) == _FAIL) {
+		res = _FAIL;
+		goto exit;
+	}
 
 	update_attrib_vcs_info(padapter, pxmitframe);
 
@@ -3040,7 +3068,10 @@ s32 rtw_xmitframe_coalesce(_adapter *padapter, _pkt *pkt, struct xmit_frame *pxm
 		goto exit;
 	}
 
-	xmitframe_swencrypt(padapter, pxmitframe);
+	if (xmitframe_swencrypt(padapter, pxmitframe) == _FAIL) {
+		res = _FAIL;
+		goto exit;
+	}
 
 	if (bmcst == _FALSE)
 		update_attrib_vcs_info(padapter, pxmitframe);
@@ -3438,7 +3469,8 @@ enum rtw_mgmt_protect rtw_mgmt_xmitframe_coalesce(_adapter *padapter, _pkt *pkt,
 	#endif
 
 	/* software encrypt */
-	xmitframe_swencrypt(padapter, pxmitframe);
+	if (xmitframe_swencrypt(padapter, pxmitframe) == _FAIL)
+		goto xmitframe_coalesce_fail;
 
 xmitframe_coalesce_success:
 	res = RTW_MGMT_PROTECTED;

@@ -4224,7 +4224,17 @@ void stop_ap_mode(_adapter *padapter)
 	 * the state holds that is no BSS's stays (RTW_SEC_KEEP_ALWAYS: the
 	 * software-crypto options and counters), as it does when an 802.1X
 	 * association ends (rtw_sec_state_reset()).
+	 *
+	 * A group-addressed frame or a WEP frame bound before the ports
+	 * shut may still be in a queue, and software encrypts it with the
+	 * key as it is when the frame is sent. So what says "no key" goes
+	 * first, and the bytes behind a barrier: such a frame finds no key
+	 * and is not sent, before or after its encryption
+	 * (xmitframe_swencrypt()), instead of leaving under zeroes.
 	 */
+	padapter->securitypriv.binstallGrpkey = _FALSE;
+	_rtw_memset(padapter->securitypriv.dot11DefKeylen, 0, sizeof(padapter->securitypriv.dot11DefKeylen));
+	smp_wmb();
 	{
 		struct rtw_zero_keep keep[] = {
 			RTW_SEC_KEEP_ALWAYS

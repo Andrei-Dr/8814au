@@ -23,7 +23,7 @@ fail=0 total=0
 # The scratch copy: every header the tests include and every source file the
 # build or the source checks ("make wiring") read.
 scratch() {
-	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtl8814a_rxparse.h "$inc"/rtw_rx_frame.h "$inc"/rtw_rx_radiotap.h "$inc"/rtw_rx_pn.h "$inc"/rtw_tx_key.h "$inc"/rtw_rx_msdu.h "$inc"/rtw_rx_ie.h "$inc"/rtl8814a_recv.h "$inc"/rtw_rx_agg.h "$inc"/rtw_pppoe_tag.h "$inc"/rtw_br_frame.h "$inc"/wlan_bssdef.h "$inc"/rtw_security.h "$inc"/wifi.h "$inc"/ieee80211.h "$inc"/basic_types.h "$inc"/rtw_ht.h "$inc"/rtw_vht.h "$inc"/rtw_rf.h "$inc"/osdep_service.h "$core"/rtw_security.c "$core"/rtw_ieee80211.c "$core"/rtw_recv.c "$core"/rtw_br_ext.c "$core"/rtw_mlme_ext.c "$core"/rtw_xmit.c "$core"/rtw_sta_mgt.c "$core"/rtw_debug.c "$core"/rtw_mlme.c "$core"/rtw_cmd.c "$osdep"/ioctl_cfg80211.c "$osdep"/mlme_linux.c "$osdep"/usb_ops_linux.c test_txkey.c "$tmp"/ || exit 2
+	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtl8814a_rxparse.h "$inc"/rtw_rx_frame.h "$inc"/rtw_rx_radiotap.h "$inc"/rtw_rx_pn.h "$inc"/rtw_tx_key.h "$inc"/rtw_rx_msdu.h "$inc"/rtw_rx_ie.h "$inc"/rtl8814a_recv.h "$inc"/rtw_rx_agg.h "$inc"/rtw_pppoe_tag.h "$inc"/rtw_br_frame.h "$inc"/wlan_bssdef.h "$inc"/rtw_security.h "$inc"/wifi.h "$inc"/ieee80211.h "$inc"/basic_types.h "$inc"/rtw_ht.h "$inc"/rtw_vht.h "$inc"/rtw_rf.h "$inc"/osdep_service.h "$core"/rtw_security.c "$core"/rtw_ieee80211.c "$core"/rtw_recv.c "$core"/rtw_br_ext.c "$core"/rtw_mlme_ext.c "$core"/rtw_xmit.c "$core"/rtw_sta_mgt.c "$core"/rtw_debug.c "$core"/rtw_mlme.c "$core"/rtw_cmd.c "$core"/rtw_ap.c "$osdep"/ioctl_cfg80211.c "$osdep"/mlme_linux.c "$osdep"/usb_ops_linux.c test_txkey.c "$tmp"/ || exit 2
 	mkdir "$tmp"/cmn_info && cp "$inc"/cmn_info/rtw_sta_info.h "$tmp"/cmn_info/ || exit 2
 }
 # a removed guard may leave a variable unused: warnings are not the point here
@@ -1264,7 +1264,42 @@ mutant "delete key: the removal clears every group key of the interface" rtw_mlm
 mutant "delete key: a group key's removal clears the pairwise entry of key ID 0" rtw_mlme_ext.c \
 	's/\tif \(is_wep_enc\(pparm->algorithm\) && !own\) \{/\tif (!own) {/'
 mutant "remove: the WEP keys of an association that ended keep their lengths" mlme_linux.c \
-	's/\t\t_rtw_memset\(sec->dot11DefKeylen, 0, sizeof\(sec->dot11DefKeylen\)\);\n//'
+	's/\t_rtw_memset\(sec->dot11DefKeylen, 0, sizeof\(sec->dot11DefKeylen\)\);\n//'
+# a frame that waited in a queue and the interface's key software encrypts it with (xmitframe_swencrypt())
+mutant "tx shared key: a WEP frame is encrypted with a slot that holds no key" rtw_security.h \
+	's/\t\treturn len == 5 \|\| len == 13;/\t\treturn true;/'
+mutant "tx shared key: a WEP frame is encrypted with a transmit index outside the table" rtw_security.h \
+	's/\t\tif \(sec->dot11PrivacyKeyIndex >= WEP_KEYS\)\n\t\t\treturn false;\n/\t\tif (sec->dot11PrivacyKeyIndex >= 6)\n\t\t\treturn false;\n/'
+mutant "tx shared key: a group frame is encrypted whatever the group key" rtw_security.h \
+	's/\t\treturn !group \|\| rtw_group_key_slot_ready\(sec, sec->dot118021XGrpKeyid\);/\t\treturn true;/'
+mutant "tx shared key: a unicast frame is refused without a group key" rtw_security.h \
+	's/\t\treturn !group \|\| rtw_group_key_slot_ready\(sec, sec->dot118021XGrpKeyid\);/\t\treturn rtw_group_key_slot_ready(sec, sec->dot118021XGrpKeyid);/'
+mutant "tx shared key: a group frame goes by the installed flag alone" rtw_security.h \
+	's/\t\treturn !group \|\| rtw_group_key_slot_ready\(sec, sec->dot118021XGrpKeyid\);/\t\treturn !group || sec->binstallGrpkey != _FALSE;/'
+mutant "tx shared key: a frame without a cipher is refused" rtw_security.h \
+	's/(\t\treturn !group \|\| rtw_group_key_slot_ready\(sec, sec->dot118021XGrpKeyid\);\n\tdefault:\n)\t\treturn true;/$1\t\treturn false;/'
+mutant "tx shared key: a frame is encrypted without a look at its key" rtw_xmit.c \
+	's/\t\tif \(!rtw_tx_shared_key_there\(psecuritypriv, pattrib->encrypt, group\)\)\n\t\t\treturn _FAIL;\n(\n\t\tswitch \(pattrib->encrypt\) \{)/$1/'
+mutant "tx shared key: a key that went while the frame was encrypted is not noticed" rtw_xmit.c \
+	's/\t\tsmp_rmb\(\);\n\t\tif \(!rtw_tx_shared_key_there\(psecuritypriv, pattrib->encrypt, group\)\)\n\t\t\treturn _FAIL;\n//'
+mutant "tx shared key: the second look has no barrier" rtw_xmit.c \
+	's/\t\tsmp_rmb\(\);\n(\t\tif \(!rtw_tx_shared_key_there)/$1/'
+mutant "tx shared key: a frame without its key is answered as encrypted" rtw_xmit.c \
+	's/(\t\tif \(!rtw_tx_shared_key_there\(psecuritypriv, pattrib->encrypt, group\)\)\n)\t\t\treturn _FAIL;(\n\n\t\tswitch)/$1\t\t\treturn _SUCCESS;$2/'
+mutant "tx shared key: a data frame that was not encrypted is sent" rtw_xmit.c \
+	's/\tif \(xmitframe_swencrypt\(padapter, pxmitframe\) == _FAIL\) \{\n\t\tres = _FAIL;\n\t\tgoto exit;\n\t\}\n\n(\tif \(bmcst == _FALSE\))/\txmitframe_swencrypt(padapter, pxmitframe);\n\n$1/'
+mutant "tx shared key: a management frame that was not encrypted is sent" rtw_xmit.c \
+	's/\tif \(xmitframe_swencrypt\(padapter, pxmitframe\) == _FAIL\)\n\t\tgoto xmitframe_coalesce_fail;\n/\txmitframe_swencrypt(padapter, pxmitframe);\n/'
+mutant "tx shared key: an AP that stops zeroes the group key before it says there is none" rtw_ap.c \
+	's/\tpadapter->securitypriv\.binstallGrpkey = _FALSE;\n(\t_rtw_memset\(padapter->securitypriv\.dot11DefKeylen)/$1/'
+mutant "tx shared key: an AP that stops zeroes the WEP keys before their lengths" rtw_ap.c \
+	's/\t_rtw_memset\(padapter->securitypriv\.dot11DefKeylen, 0, sizeof\(padapter->securitypriv\.dot11DefKeylen\)\);\n(\tsmp_wmb\(\);)/$1/'
+mutant "tx shared key: an AP that stops zeroes its keys with no barrier behind the flags" rtw_ap.c \
+	's/(\t_rtw_memset\(padapter->securitypriv\.dot11DefKeylen, 0, sizeof\(padapter->securitypriv\.dot11DefKeylen\)\);\n)\tsmp_wmb\(\);\n/$1/'
+mutant "tx shared key: a reset zeroes the group key before it says there is none" mlme_linux.c \
+	's/\tsec->binstallGrpkey = _FALSE;\n(\t_rtw_memset\(sec->dot11DefKeylen)/$1/'
+mutant "tx shared key: a reset zeroes its keys with no barrier behind the flags" mlme_linux.c \
+	's/(\t_rtw_memset\(sec->dot11DefKeylen, 0, sizeof\(sec->dot11DefKeylen\)\);\n)\tsmp_wmb\(\);\n/$1/'
 mutant "remove: the WEP keys of an association that ended stay in the table" mlme_linux.c \
 	's/\t\t_rtw_memset\(sec->dot11DefKey, 0, sizeof\(sec->dot11DefKey\)\);\n//'
 mutant "remove: a group key's bytes stay" $S \

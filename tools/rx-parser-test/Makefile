@@ -130,6 +130,13 @@ mode-sites:
 # names the key ID, and an empty one holds zeroes. rtw_tkip_decrypt(),
 # rtw_aes_decrypt() and recvframe_chkmic() ask it for the frame's key ID; none
 # of them goes by "a group key is installed" alone.
+# A group-addressed TKIP or CCMP frame and every WEP frame are encrypted in
+# software with a key of the interface as it is when the frame is sent, and a
+# frame waits in a queue after it was bound. xmitframe_swencrypt() asks
+# rtw_tx_shared_key_there() before it encrypts and again behind an smp_rmb()
+# after, and fails; its four callers fail the frame with it. Where the whole
+# security state is zeroed (stop_ap_mode(), rtw_sec_state_reset()), "no group
+# key" and the WEP lengths are stored first, then smp_wmb(), then the bytes.
 # rtw_mgmt_xmitframe_coalesce() reads the mark that the peer's pairwise key is
 # installed before it takes tx_key_lock: it reads it again under the lock,
 # ahead of the copy of the key, and refuses the frame when the key is gone (a
@@ -147,7 +154,7 @@ mode-sites:
 # goes out with the one update_tdls_attrib() drew under the station's
 # tx_key_lock, for the station that function found, and not at all when it
 # found none or bound nothing.
-wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_debug.c $(CORE)/rtw_security.c $(CORE)/rtw_mlme.c $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_xmit.c $(CORE)/rtw_sta_mgt.c $(CORE)/rtw_ieee80211.c $(CORE)/rtw_cmd.c br_sites.awk nokey_sites.awk
+wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_debug.c $(CORE)/rtw_security.c $(CORE)/rtw_mlme.c $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_xmit.c $(CORE)/rtw_sta_mgt.c $(CORE)/rtw_ieee80211.c $(CORE)/rtw_cmd.c $(CORE)/rtw_ap.c br_sites.awk nokey_sites.awk
 	@awk -f nokey_sites.awk $(CORE)/rtw_security.c $(CORE)/rtw_mlme.c $(CORE)/rtw_recv.c
 	@n=$$(grep -c 'goes_on = rtl8814a_rx_xfer_goes_on(&precvpriv->rx_urb_prev_full, purb->actual_length,' $(OSDEP)/usb_ops_linux.c); \
 	 c=$$(grep -c '^void usb_read_port_complete(struct urb \*purb, struct pt_regs \*regs)$$' $(OSDEP)/usb_ops_linux.c); \
@@ -416,13 +423,38 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_debug.c $(CORE)/rtw_
 	     p && /^}/ { exit } \
 	     END { exit !(g && w == 2 && !bad) }' $(CORE)/rtw_mlme_ext.c || \
 		{ echo "wiring: a group, management group or WEP key that is deleted is taken away with the RX walk held, the flag a reader asks before the bytes; its command removes (setkey_parm.remove), and setkey_hdl() clears the group entries of that key ID alone, a station's second WEP entry only for a WEP key"; exit 1; }
-	@awk '/^static void rtw_sec_state_reset\(/ { p = 1 } \
-	     p && /^\t\tsec->dot11PrivacyAlgrthm = _NO_PRIVACY_;$$/ { c = 1 } \
-	     p && c == 1 && index($$0, "_rtw_memset(sec->dot11DefKeylen, 0, sizeof(sec->dot11DefKeylen));") { c = 2; next } \
-	     p && c == 2 && index($$0, "_rtw_memset(sec->dot11DefKey, 0, sizeof(sec->dot11DefKey));") { c = 3 } \
+	@awk '/^static s32 xmitframe_swencrypt\(/ { p = 1 } \
+	     p && /^\t\tif \(!rtw_tx_shared_key_there\(psecuritypriv, pattrib->encrypt, group\)\)$$/ { a++; w = 1; next } \
+	     p && w { if (/^\t\t\treturn _FAIL;$$/) f++; w = 0 } \
+	     p && /^\t\tswitch \(pattrib->encrypt\) \{$$/ { if (a == 1 && f == 1) sw = 1 } \
+	     p && /^\t\tsmp_rmb\(\);$$/ { if (sw && a == 1) rb = 1 } \
 	     p && /^}/ { exit } \
-	     END { exit !(c == 3) }' $(OSDEP)/mlme_linux.c || \
-		{ echo "wiring: rtw_sec_state_reset() leaves no WEP key of an association that ended without 802.1X: the lengths, then the bytes"; exit 1; }
+	     END { exit !(a == 2 && f == 2 && sw && rb) }' $(CORE)/rtw_xmit.c && \
+	 awk '/^[ \t]+xmitframe_swencrypt\(padapter, pxmitframe\);$$/ { bad = 1 } \
+	     /^\tif \(xmitframe_swencrypt\(padapter, pxmitframe\) == _FAIL\) \{$$/ { d = 1; next } \
+	     d == 1 { d = /^\t\tres = _FAIL;$$/ ? 2 : 0; next } \
+	     d == 2 { if (/^\t\tgoto exit;$$/) nd++; d = 0; next } \
+	     /^\tif \(xmitframe_swencrypt\(padapter, pxmitframe\) == _FAIL\)$$/ { m = 1; next } \
+	     m == 1 { if (/^\t\tgoto xmitframe_coalesce_fail;$$/) nm++; m = 0 } \
+	     END { exit !(nd == 3 && nm == 1 && !bad) }' $(CORE)/rtw_xmit.c && \
+	 awk '/^void stop_ap_mode\(/ { p = 1 } \
+	     p && /^\tpadapter->securitypriv\.binstallGrpkey = _FALSE;$$/ { if (!c) c = 1; next } \
+	     p && c == 1 { c = /^\t_rtw_memset\(padapter->securitypriv\.dot11DefKeylen, 0, sizeof\(padapter->securitypriv\.dot11DefKeylen\)\);$$/ ? 2 : -1; next } \
+	     p && c == 2 { c = /^\tsmp_wmb\(\);$$/ ? 3 : -1; next } \
+	     p && index($$0, "rtw_zero_keep(&padapter->securitypriv, ") { if (c == 3) c = 4; else bad = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !(c == 4 && !bad) }' $(CORE)/rtw_ap.c || \
+		{ echo "wiring: xmitframe_swencrypt() asks rtw_tx_shared_key_there() before and after it encrypts and fails; its callers fail the frame; stop_ap_mode() stores no group key and no WEP length, then smp_wmb(), before it zeroes the security state"; exit 1; }
+	@awk '/^static void rtw_sec_state_reset\(/ { p = 1 } \
+	     p && /^\tsec->binstallGrpkey = _FALSE;$$/ { if (!c) c = 1; next } \
+	     p && c == 1 { c = /^\t_rtw_memset\(sec->dot11DefKeylen, 0, sizeof\(sec->dot11DefKeylen\)\);$$/ ? 2 : -1; next } \
+	     p && c == 2 { c = /^\tsmp_wmb\(\);$$/ ? 3 : -1; next } \
+	     p && index($$0, "rtw_zero_keep(sec, ") { if (c != 3) bad = 1 } \
+	     p && /^\t\tsec->dot11PrivacyAlgrthm = _NO_PRIVACY_;$$/ { if (c == 3) c = 4; else bad = 1 } \
+	     p && c == 4 && index($$0, "_rtw_memset(sec->dot11DefKey, 0, sizeof(sec->dot11DefKey));") { c = 5 } \
+	     p && /^}/ { exit } \
+	     END { exit !(c == 5 && !bad) }' $(OSDEP)/mlme_linux.c || \
+		{ echo "wiring: rtw_sec_state_reset() stores no group key and no WEP length, then smp_wmb(), before it zeroes anything, and leaves no WEP key of an association that ended without 802.1X"; exit 1; }
 	@awk '/^u32 rtw_tkip_decrypt\(/ { p = 1 } /^u32\trtw_aes_decrypt\(/ { p = 2 } \
 	     p && index($$0, "binstallGrpkey") { bad = 1 } \
 	     p && index($$0, "!rtw_group_key_slot_ready(psecuritypriv, prxattrib->key_index)") { n[p]++ } \
@@ -547,7 +579,7 @@ getters_extract.h: $(CORE)/rtw_ieee80211.c getters_shim.h $(GETTER_MACRO_HDRS) $
 # The constants of keys_shim.h are checked against the headers that define
 # them.
 KEYFNS := rtw_key_alg_cipher rtw_wep_key_len rtw_key_len_covers rtw_key_idx_ok rtw_key_reinstall rtw_pairwise_key_reinstall rtw_group_key_reinstall \
-	rtw_bip_key_reinstall rtw_pairwise_key_remove rtw_shared_key_in_place rtw_group_key_slot_ready rtw_shared_key_tx_in_use rtw_shared_key_remove
+	rtw_bip_key_reinstall rtw_pairwise_key_remove rtw_shared_key_in_place rtw_group_key_slot_ready rtw_shared_key_tx_in_use rtw_shared_key_remove rtw_tx_shared_key_there
 keys_extract.h: $(PARSER_INC)/rtw_security.h $(CORE)/rtw_security.c keys_shim.h
 	@for c in '_NO_PRIVACY_[[:space:]]+0x0 rtw_security.h' '_WEP40_[[:space:]]+0x1 rtw_security.h' \
 	          '_TKIP_[[:space:]]+0x2 rtw_security.h' '_AES_[[:space:]]+0x4 rtw_security.h' \

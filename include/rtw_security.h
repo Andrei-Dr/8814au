@@ -633,6 +633,37 @@ static inline bool rtw_shared_key_tx_in_use(const struct security_priv *sec, u32
 	return ap && rtw_group_key_slot_ready(sec, idx) && idx == sec->dot118021XGrpKeyid;
 }
 
+/*
+ * Whether the key a frame is encrypted with in software is there now. A
+ * unicast TKIP or CCMP frame carries a copy of its pairwise key, taken when
+ * the frame was bound to it. Every other frame is encrypted with a key of
+ * the interface as it is when the frame is sent: a WEP frame with the
+ * default key of the transmit index, a group-addressed TKIP or CCMP frame
+ * with the current group key. The frame waits in a queue between the two
+ * moments, and the key may have gone meanwhile (the BSS stopped, the
+ * association ended): a key ID without a key holds zeroes, and a WEP slot
+ * without a length keys RC4 with the frame's own IV alone. Such a frame is
+ * not encrypted and not sent (xmitframe_swencrypt()).
+ */
+static inline bool rtw_tx_shared_key_there(const struct security_priv *sec, u8 encrypt, bool group)
+{
+	u32 len;
+
+	switch (encrypt) {
+	case _WEP40_:
+	case _WEP104_:
+		if (sec->dot11PrivacyKeyIndex >= WEP_KEYS)
+			return false;
+		len = sec->dot11DefKeylen[sec->dot11PrivacyKeyIndex];
+		return len == 5 || len == 13;
+	case _TKIP_:
+	case _AES_:
+		return !group || rtw_group_key_slot_ready(sec, sec->dot118021XGrpKeyid);
+	default:
+		return true;
+	}
+}
+
 bool rtw_pairwise_key_reinstall(struct sta_info *psta, u8 cipher, const u8 *key, u32 key_len);
 void rtw_pairwise_key_remove(struct sta_info *psta);
 void rtw_shared_key_remove(struct security_priv *sec, u32 idx);

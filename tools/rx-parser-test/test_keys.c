@@ -783,8 +783,72 @@ static void test_shared_tx_in_use(void)
 	CHECK(!rtw_shared_key_tx_in_use(&sec, 5, 1) && !rtw_shared_key_tx_in_use(&sec, 40, 1), "a key ID above 3 is a transmit key");
 }
 
+/*
+ * Software encryption of a frame that waited in a queue: a group-addressed
+ * TKIP or CCMP frame and every WEP frame are encrypted with a key of the
+ * interface as it is when the frame is sent. Whether that key is there.
+ */
+static void test_tx_shared_key(void)
+{
+	struct security_priv sec;
+	u32 idx;
+
+	/* an AP with its current group key at key ID 2 */
+	shared_fill(&sec);
+	CHECK(rtw_tx_shared_key_there(&sec, _AES_, 1) && rtw_tx_shared_key_there(&sec, _TKIP_, 1), "a group frame finds no key with the group key in place");
+	CHECK(rtw_tx_shared_key_there(&sec, _AES_, 0) && rtw_tx_shared_key_there(&sec, _TKIP_, 0), "a unicast frame is refused with the group key in place");
+	/* the BSS stopped: the state is zeroed, the flag first */
+	sec.binstallGrpkey = _FALSE;
+	CHECK(!rtw_tx_shared_key_there(&sec, _AES_, 1) && !rtw_tx_shared_key_there(&sec, _TKIP_, 1), "a group frame is encrypted with no group key installed");
+	CHECK(rtw_tx_shared_key_there(&sec, _AES_, 0) && rtw_tx_shared_key_there(&sec, _TKIP_, 0), "a unicast frame, which carries its key, is refused without a group key");
+	memset(&sec, 0, sizeof(sec));
+	CHECK(!rtw_tx_shared_key_there(&sec, _AES_, 1) && !rtw_tx_shared_key_there(&sec, _TKIP_, 1), "a group frame is encrypted under a zeroed state");
+	CHECK(rtw_tx_shared_key_there(&sec, _AES_, 0), "a unicast frame is refused under a zeroed state");
+	/* installed, but the current key ID holds no key */
+	shared_fill(&sec);
+	sec.dot118021XGrpKeyid = 3;
+	CHECK(!rtw_tx_shared_key_there(&sec, _AES_, 1), "a group frame is encrypted with a current key ID that holds no key");
+	sec.dot118021XGrpKeyid = 5;
+	CHECK(!rtw_tx_shared_key_there(&sec, _AES_, 1), "a group frame is encrypted with a management group key's ID");
+
+	/* WEP: the default key of the transmit index, group-addressed or not */
+	shared_fill(&sec);
+	sec.dot11PrivacyAlgrthm = _WEP104_;
+	for (idx = 0; idx < 4; idx++) {
+		sec.dot11PrivacyKeyIndex = idx;
+		CHECK(!rtw_tx_shared_key_there(&sec, _WEP104_, 0) && !rtw_tx_shared_key_there(&sec, _WEP40_, 1), "a WEP frame is encrypted with empty slot %u", idx);
+		sec.dot11DefKeylen[idx] = 13;
+		CHECK(rtw_tx_shared_key_there(&sec, _WEP104_, 0) && rtw_tx_shared_key_there(&sec, _WEP104_, 1), "a WEP frame finds no key in slot %u", idx);
+		sec.dot11DefKeylen[idx] = 5;
+		CHECK(rtw_tx_shared_key_there(&sec, _WEP40_, 0), "a WEP40 frame finds no key in slot %u", idx);
+		sec.dot11DefKeylen[idx] = 0;
+	}
+	/* a length no key has, and a transmit index no slot has */
+	sec.dot11PrivacyKeyIndex = 1;
+	sec.dot11DefKeylen[1] = 3;
+	CHECK(!rtw_tx_shared_key_there(&sec, _WEP40_, 0), "a WEP frame is encrypted with a 3-byte key");
+	sec.dot11DefKeylen[1] = 16;
+	CHECK(!rtw_tx_shared_key_there(&sec, _WEP104_, 0), "a WEP frame is encrypted with a 16-byte key");
+	sec.dot11DefKeylen[4] = 13;
+	sec.dot11DefKeylen[5] = 13;
+	sec.dot11PrivacyKeyIndex = 4;
+	CHECK(!rtw_tx_shared_key_there(&sec, _WEP104_, 0), "a WEP frame is encrypted with transmit index 4");
+	sec.dot11PrivacyKeyIndex = 0x7fffffff;
+	CHECK(!rtw_tx_shared_key_there(&sec, _WEP104_, 0), "a WEP frame is encrypted with a transmit index outside the table");
+	/* a WEP slot does not stand in for the group key, nor the group key for a WEP slot */
+	shared_fill(&sec);
+	CHECK(!rtw_tx_shared_key_there(&sec, _WEP104_, 1), "a WEP frame is encrypted because a group key is installed");
+	sec.binstallGrpkey = _FALSE;
+	sec.dot11DefKeylen[0] = 13;
+	CHECK(!rtw_tx_shared_key_there(&sec, _AES_, 1), "a group CCMP frame is encrypted because a WEP slot holds a key");
+	/* a frame that is not encrypted, or by a cipher with its own keys, is not this rule's */
+	memset(&sec, 0, sizeof(sec));
+	CHECK(rtw_tx_shared_key_there(&sec, _NO_PRIVACY_, 1) && rtw_tx_shared_key_there(&sec, _NO_PRIVACY_, 0), "a frame without a cipher is refused");
+}
+
 void test_keys(void)
 {
+	test_tx_shared_key();
 	test_shared_remove();
 	test_shared_tx_in_use();
 	test_group_slot_ready();
