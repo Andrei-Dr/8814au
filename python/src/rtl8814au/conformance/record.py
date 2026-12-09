@@ -5,6 +5,7 @@
     python -m rtl8814au.conformance.record --out DIR [--golden FILE] [--ifname IF]
     python -m rtl8814au.conformance.record --out DIR --snapshot NAME --ifname IF
     python -m rtl8814au.conformance.record --out DIR --refusals station|monitor|width|vif|unprivileged --ifname IF
+    python -m rtl8814au.conformance.record --out DIR --frames N [--wait-ms MS] --ifname IF
 
 The first form sends only reads: GET_WIPHY as a split and as a plain dump,
 GET_INTERFACE as a dump and for the adapter's interface, GET_PROTOCOL_FEATURES,
@@ -25,6 +26,10 @@ refuse (Recorder.refusals): the errors the SDK's fake transport answers with.
 It changes no type, channel or interface; it proves that by reading them
 before and after, and exits non-zero with nothing written on a difference or
 on a request that was not refused.
+
+The fourth form listens on a monitor (a packet socket, nothing sent) and
+keeps what the SDK's fake packet ring replays: each frame cut at capture to
+its radiotap and 802.11 MAC headers, every address replaced (frames.py).
 """
 import argparse
 import errno as _errno
@@ -36,7 +41,8 @@ import sys
 
 from ..manifest import load
 from .check import Ctx, RealFS
-from .kernel import MODULE, SYS_MOD, adapter_ifname, bound_phys
+from .frames import FrameScrubber
+from .kernel import ARPHRD_IEEE80211_RADIOTAP, MODULE, SYS_MOD, adapter_ifname, bound_phys
 from . import linux
 from .linux import attrs_of, nla
 from .scrub import Scrubber
@@ -393,6 +399,35 @@ class Recorder(object):
             raise SystemExit('; '.join(problems))
         return fixtures
 
+    def frames(self, ifname, max_frames, wait_ms, capture=None):
+        """The frames a monitor hears, for the packet ring of the SDK's fake: up to MAX_FRAMES within WAIT_MS on
+        IFNAME, which must be this driver's interface, a monitor (GET_INTERFACE) with radiotap headers (sysfs type
+        803), on the channel the lab gave it. Each frame is cut and scrubbed at capture (frames.FrameScrubber);
+        times are kept as gaps from the first frame. Only reads: nothing is sent to the adapter."""
+        ours = self._ours()
+        ifindex = self._ifindex(ifname)
+        st = self._state(ifindex)
+        if struct.unpack('=I', st.get('NL80211_ATTR_WIPHY', b'\xff\xff\xff\xff'))[0] not in ours:
+            raise SystemExit('%s is not on a wiphy of %s; nothing captured' % (ifname, MODULE))
+        have = struct.unpack('=I', st.get('NL80211_ATTR_IFTYPE', b'\0\0\0\0'))[0]
+        if have != self.iftype['monitor']:
+            raise SystemExit('%s is not a monitor (iftype %d); nothing captured' % (ifname, have))
+        linktype = int(self.ctx.read('sys/class/net/%s/type' % ifname) or 0)
+        if linktype != ARPHRD_IEEE80211_RADIOTAP:
+            raise SystemExit('%s has link type %d, not radiotap (803); nothing captured' % (ifname, linktype))
+        got = (capture or linux.capture)(ifname, max_frames, wait_ms / 1000.0)
+        fs = FrameScrubber()
+        kept = []
+        for data, wire, t in got:
+            cut = fs.scrub(data)
+            if cut is not None:
+                kept.append((cut, wire, t))
+        t0 = kept[0][2] if kept else 0
+        self.frames_dropped = dict(fs.dropped)
+        return [{'fixture': 'monitor_sample', 'source': 'recorded', 'kernel': self.kernel, 'linktype': linktype,
+                 'frames': [{'data': d.hex(), 'wire': w, 'sec': (t - t0) // 10 ** 9, 'nsec': (t - t0) % 10 ** 9}
+                            for d, w, t in kept]}]
+
     def golden(self, fixtures, ifname):
         by = dict((fx['fixture'], fx) for fx in fixtures)
         params = self.ctx.listdir(SYS_MOD + '/parameters')
@@ -416,7 +451,7 @@ def write_json(path, obj):
     os.replace(tmp, path)
 
 
-def main(argv=None, genl=None, fs=None, ethtool=None, stdout=None, euid=None, rtnl=None):
+def main(argv=None, genl=None, fs=None, ethtool=None, stdout=None, euid=None, rtnl=None, capture=None):
     ap = argparse.ArgumentParser(prog='python -m rtl8814au.conformance.record', description=__doc__.split('\n')[0])
     ap.add_argument('--out', required=True, help='directory for the fixtures (created)')
     ap.add_argument('--golden', help='file for the golden (e.g. default-armhf-6.1.json)')
@@ -429,9 +464,15 @@ def main(argv=None, genl=None, fs=None, ethtool=None, stdout=None, euid=None, rt
     mode.add_argument('--snapshot', metavar='NAME',
                       help='instead of the reads: record the GET_INTERFACE dump and IFNAME\'s own GET_INTERFACE as '
                            'they are now, as get_interface_NAME and get_interface_ifindex_NAME')
+    mode.add_argument('--frames', type=int, metavar='N',
+                      help='instead of the reads: up to N frames heard on IFNAME (a monitor), cut to radiotap and the '
+                           '802.11 header with every address replaced, as frames/monitor_sample.json')
+    ap.add_argument('--wait-ms', type=int, default=5000, help='how long --frames listens at most (default 5000)')
     a = ap.parse_args(argv)
-    if (a.refusals or a.snapshot) and (not a.ifname or a.golden):
-        ap.error('--refusals and --snapshot need --ifname and take no --golden')
+    if (a.refusals or a.snapshot or a.frames) and (not a.ifname or a.golden):
+        ap.error('--refusals, --snapshot and --frames need --ifname and take no --golden')
+    if a.frames is not None and not 1 <= a.frames <= 1000:
+        ap.error('--frames takes 1 to 1000')
     out = stdout or sys.stdout
     if genl is None:
         from .linux import Genl
@@ -445,11 +486,17 @@ def main(argv=None, genl=None, fs=None, ethtool=None, stdout=None, euid=None, rt
         fixtures = r.refusals(a.refusals, a.ifname)
     elif a.snapshot:
         fixtures = r.snapshot(a.snapshot, a.ifname)
+    elif a.frames:
+        fixtures = r.frames(a.ifname, a.frames, a.wait_ms, capture=capture)
+        out.write('frames: %d kept; dropped at capture: %s\n' % (len(fixtures[0]['frames']), ', '.join(
+            '%s x%d' % kv for kv in sorted(r.frames_dropped.items())) or 'nothing'))
     else:
         fixtures = r.record(a.ifname or adapter_ifname(r.ctx))
     for fx in fixtures:
-        # an rtnetlink fixture (its request has a message type, not a command) goes to rtnetlink/ under OUT
-        d = os.path.join(a.out, 'rtnetlink') if 'type' in fx['request'] else a.out
+        # an rtnetlink fixture (its request has a message type, not a command) goes to rtnetlink/ under OUT, the
+        # frames to frames/
+        d = a.out if 'request' in fx and 'cmd' in fx['request'] else \
+            os.path.join(a.out, 'frames' if 'frames' in fx else 'rtnetlink')
         os.makedirs(d, exist_ok=True)
         write_json(os.path.join(d, fx['fixture'] + '.json'), fx)
     if a.golden:

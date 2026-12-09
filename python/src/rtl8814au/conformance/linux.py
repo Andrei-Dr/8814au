@@ -181,6 +181,33 @@ class Rtnl(object):
                 off += (n + 3) & ~3
 
 
+# -- packet socket ------------------------------------------------------------------------------------------
+ETH_P_ALL = 0x0003
+
+
+def capture(ifname, max_frames, wait_s):
+    """[(bytes, wire length, monotonic ns)] of up to MAX_FRAMES frames heard on IFNAME within WAIT_S seconds, from
+    a raw packet socket (CAP_NET_RAW). A frame longer than the buffer is cut; its wire length stays."""
+    import time
+    s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(ETH_P_ALL))
+    try:
+        s.bind((ifname, ETH_P_ALL))
+        buf, out, end = bytearray(1 << 16), [], time.monotonic() + wait_s
+        while len(out) < max_frames:
+            left = end - time.monotonic()
+            if left <= 0:
+                break
+            s.settimeout(left)
+            try:
+                n = s.recv_into(buf, len(buf), socket.MSG_TRUNC)
+            except socket.timeout:
+                break
+            out.append((bytes(buf[:min(n, len(buf))]), n, time.monotonic_ns()))
+        return out
+    finally:
+        s.close()
+
+
 # -- ethtool ------------------------------------------------------------------------------------------------
 SIOCETHTOOL = 0x8946
 ETHTOOL_GSTRINGS, ETHTOOL_GSTATS, ETHTOOL_GSSET_INFO = 0x1b, 0x1d, 0x37

@@ -503,6 +503,47 @@ class Refusals(unittest.TestCase):
         self.assertEqual(names(self.load('get_interface_with_vif')), [(6, b'wlan1\0'), (4, b'wlan0\0')])
         self.assertEqual(names(self.load('get_interface_ifindex_with_vif')), [(4, b'wlan0\0')])
 
+    def run_frames(self, genl, frames):
+        calls = []
+
+        def capture(ifname, n, wait_s):
+            calls.append((ifname, n, wait_s))
+            return frames
+        try:
+            rc = record.main(['--out', self.out, '--frames', '3', '--wait-ms', '2000', '--ifname', IFX], genl=genl,
+                             fs=RealFS(self.root), stdout=io.StringIO(), capture=capture)
+        except SystemExit as e:
+            rc = e.code
+        return rc, calls
+
+    def test_frames_are_cut_scrubbed_and_timed_from_the_first(self):
+        with open(os.path.join(self.root, 'sys/class/net', IFX, 'type'), 'w') as f:
+            f.write('803\n')
+        rtap = struct.pack('<BBHI', 0, 0, 8, 0)
+        hdr = struct.pack('<H', 0x80) + b'\0\0' + b'\xff' * 6 + bytes.fromhex('001122334455') * 2 + b'\0\0'
+        body = b'\x00\x07HomeNet'
+        rc, calls = self.run_frames(RefusingGenl(6), [(rtap + hdr + body, 200, 5 * 10 ** 9 + 7),
+                                                      (rtap + b'\x0c\x00', 14, 6 * 10 ** 9),
+                                                      (rtap + hdr, 32, 7 * 10 ** 9 + 9)])
+        self.assertEqual((rc, calls), (0, [(IFX, 3, 2.0)]))
+        with open(os.path.join(self.out, 'frames', 'monitor_sample.json')) as f:
+            fx = json.load(f)
+        self.assertEqual((fx['fixture'], fx['source'], fx['linktype']), ('monitor_sample', 'recorded', 803))
+        cut = (rtap + struct.pack('<H', 0x80) + b'\0\0' + b'\xff' * 6 + bytes.fromhex('020000000001') * 2 + b'\0\0')
+        self.assertEqual(fx['frames'], [{'data': cut.hex(), 'wire': 200, 'sec': 0, 'nsec': 0},
+                                        {'data': cut.hex(), 'wire': 32, 'sec': 2, 'nsec': 2}])
+        self.assertNotIn('001122334455', json.dumps(fx))
+
+    def test_frames_need_a_radiotap_monitor_of_this_driver(self):
+        rc, calls = self.run_frames(RefusingGenl(6), [])
+        self.assertIn('not radiotap', str(rc))
+        with open(os.path.join(self.root, 'sys/class/net', IFX, 'type'), 'w') as f:
+            f.write('803\n')
+        rc2, calls2 = self.run_frames(RefusingGenl(2), [])
+        self.assertIn('not a monitor', str(rc2))
+        self.assertEqual(calls + calls2, [])
+        self.assertFalse(os.path.exists(self.out))
+
     def test_refusals_need_the_interface_and_take_no_golden(self):
         for argv in (['--out', self.out, '--refusals', 'station'],
                      ['--out', self.out, '--refusals', 'station', '--ifname', IFX, '--golden', 'g.json']):
