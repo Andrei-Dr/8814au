@@ -38,7 +38,9 @@ def cap_names(capeff_hex):
 
 
 def _not_linux(what):
-    return TransportError(errno.EOPNOTSUPP, '%s needs Linux (this is %s)' % (what, sys.platform))
+    return TransportError(errno.EOPNOTSUPP, '%s needs Linux (this is %s)' % (what, sys.platform),
+                          hint='the SDK reaches the driver through Linux kernel interfaces: run it on the Linux host '
+                               'of the adapter (describe, tools and manifest.get work anywhere)')
 
 
 class LinuxTransport(Transport):
@@ -112,6 +114,8 @@ class LinuxTransport(Transport):
             raise TransportError(e.errno, '%s: %s' % (path, e.strerror))
 
     def caps(self):
+        if self.root == '/' and not LINUX:
+            raise _not_linux('reading the process capabilities')
         status = self.read('/proc/self/status')
         for line in (status or '').splitlines():
             if line.startswith('CapEff:'):

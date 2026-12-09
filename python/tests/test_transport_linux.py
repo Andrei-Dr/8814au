@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 """transport_linux: the file half (sysfs, procfs, capabilities), over a temporary root on any OS."""
+import errno
 import os
 
 import pytest
@@ -68,3 +69,19 @@ def test_caps_without_capeff_line_is_an_error(root):
     (root / 'proc/self/status').write_text('Name:\tx\n')
     with pytest.raises(TransportError):
         transport_linux.LinuxTransport(root=str(root)).caps()
+
+
+@pytest.mark.skipif(transport_linux.LINUX, reason='the off-Linux answer')
+def test_caps_off_linux_says_linux_is_needed():
+    with pytest.raises(TransportError) as e:
+        transport_linux.LinuxTransport().caps()
+    assert e.value.errno == errno.EOPNOTSUPP and 'needs Linux' in e.value.message
+
+
+@pytest.mark.skipif(transport_linux.LINUX, reason='the off-Linux answer')
+def test_an_op_off_linux_says_to_run_it_on_linux():
+    from rtl8814au import ops
+    from rtl8814au.manifest import load
+    env = ops.Caller(load(), ops.REGISTRY, transport_linux.LinuxTransport()).call('ops.list', {})
+    assert env['error']['code'] == 'unsupported' and 'needs Linux' in env['error']['message']
+    assert 'Linux host of the adapter' in env['error']['hint'], env['error']['hint']

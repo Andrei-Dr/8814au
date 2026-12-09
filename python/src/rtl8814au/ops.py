@@ -156,7 +156,10 @@ class Caller(object):
         except Rtl8814auError as e:
             return self._error(op, ctx, e)
         except TransportError as e:
-            return self._error(op, ctx, from_errno(e.errno, e.message, extack=e.extack))
+            err = from_errno(e.errno, e.message, extack=e.extack)
+            if e.hint:
+                err.hint = e.hint
+            return self._error(op, ctx, err)
 
     def _preconditions(self, op, method, args, ctx):
         """The method's x-preconditions against the interface's live state (one GET_INTERFACE); wrong_state with
