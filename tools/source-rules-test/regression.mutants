@@ -241,3 +241,15 @@ perl s/#define TAG_HDR_LEN\t\t4/#define TAG_HDR_LEN\t\t5/
 mutant regression 59 (private-ioctls.rules)
 file include/rtw_mlme.h
 perl s/u8(\s+)device_name\[WPS_MAX_DEVICE_NAME_LEN\];/u8$1device_name[WPS_MAX_DEVICE_NAME_LEN - 1];/
+
+mutant regression 60 (security-state.rules)
+file os_dep/linux/mlme_linux.c
+perl s/(rtw_zero_keep\(sec, sizeof\(\*sec\), keep, ARRAY_SIZE\(keep\)\);\n)/$1\t\t_rtw_memset(sec, 0, sizeof(*sec));\n/
+
+mutant regression 61 (security-state.rules)
+file os_dep/linux/mlme_linux.c
+perl s/(rtw_zero_keep\(sec, sizeof\(\*sec\), keep, ARRAY_SIZE\(keep\)\);\n)/$1\t\t_rtw_memset(&sec->group_key_in_hw, 0, sizeof(sec->group_key_in_hw));\n/
+
+mutant regression 62 (security-state.rules)
+file os_dep/linux/mlme_linux.c
+perl s/(\t_rtw_memset\(sec->dot11DefKeylen, 0, sizeof\(sec->dot11DefKeylen\)\);\n)/$1\t_rtw_memset(sec, 0, sizeof(*sec));\n/

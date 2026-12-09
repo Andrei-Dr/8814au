@@ -66,4 +66,4 @@ in os_dep/linux/mlme_linux.c rtw_sec_state_reset
 need RTW_SEC_KEEP\(grp_rx_key\),
 need RTW_SEC_KEEP\(group_key_in_hw\),
 call rtw_zero_keep\(sec, sizeof\(\*sec\), keep, ARRAY_SIZE\(keep\)\);
-never group_key_in_hw *=[^=]|grp_rx_key[^,)]* =[^=]|_rtw_memset\(sec|memcpy\(sec
+never group_key_in_hw *=[^=]|grp_rx_key[^,)]* =[^=]|(_rtw_memset|memset|memcpy)\((sec,|&?sec->(grp_rx_key|group_key_in_hw))
