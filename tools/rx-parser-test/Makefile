@@ -142,6 +142,14 @@ mode-sites:
 # installed before it takes tx_key_lock: it reads it again under the lock,
 # ahead of the copy of the key, and refuses the frame when the key is gone (a
 # join or a removal zeroes the key under that lock with the mark cleared).
+# rtw_mgmt_xmitframe_coalesce() signs a group-addressed robust management
+# frame with the management group key with security_key_mutex held from the
+# look at "installed" to the signature. Every write of that key's state (the
+# installs of cfg80211 and the wireless extensions, AP and station side, the
+# zeroing in stop_ap_mode(), a deleted key leaving the table) holds the same
+# lock (bip_lock.awk): a frame is signed with one whole key and carries its
+# key ID, never zeroes or half of a replaced key. An AP's current management
+# group key is refused as a deletion (rtw_shared_key_tx_in_use()).
 # rtw_rsne_set_pmkid() takes the place of the PMKID count from the element's
 # capabilities, and an element that ends before them has none: the function
 # leaves before it reads them. The tests have such elements, but without the
@@ -165,7 +173,7 @@ mode-sites:
 # goes out with the one update_tdls_attrib() drew under the station's
 # tx_key_lock, for the station that function found, and not at all when it
 # found none or bound nothing.
-wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_debug.c $(CORE)/rtw_security.c $(CORE)/rtw_mlme.c $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_xmit.c $(CORE)/rtw_sta_mgt.c $(CORE)/rtw_tdls.c $(CORE)/rtw_ieee80211.c $(CORE)/rtw_cmd.c $(CORE)/rtw_ap.c br_sites.awk nokey_sites.awk ibss_sites.awk grpmic_sites.awk $(CORE)/rtw_ioctl_set.c $(OSDEP)/ioctl_cfg80211.c $(OSDEP)/ioctl_linux.c
+wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_debug.c $(CORE)/rtw_security.c $(CORE)/rtw_mlme.c $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_xmit.c $(CORE)/rtw_sta_mgt.c $(CORE)/rtw_tdls.c $(CORE)/rtw_ieee80211.c $(CORE)/rtw_cmd.c $(CORE)/rtw_ap.c br_sites.awk nokey_sites.awk ibss_sites.awk grpmic_sites.awk bip_lock.awk $(CORE)/rtw_ioctl_set.c $(OSDEP)/ioctl_cfg80211.c $(OSDEP)/ioctl_linux.c
 	@awk -f nokey_sites.awk $(CORE)/rtw_mlme.c $(CORE)/rtw_sta_mgt.c $(CORE)/rtw_recv.c
 	@awk -f ibss_sites.awk $(OSDEP)/ioctl_cfg80211.c $(OSDEP)/ioctl_linux.c $(CORE)/rtw_ioctl_set.c
 	@awk -f grpmic_sites.awk $(OSDEP)/ioctl_cfg80211.c $(OSDEP)/ioctl_linux.c $(CORE)/rtw_recv.c
@@ -448,6 +456,13 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_debug.c $(CORE)/rtw_
 	     p && /^}/ { exit } \
 	     END { exit !(g && w == 2 && !bad) }' $(CORE)/rtw_mlme_ext.c || \
 		{ echo "wiring: a group, management group or WEP key that is deleted is taken away with the RX walk held, the flag a reader asks before the bytes; its command removes (setkey_parm.remove), and setkey_hdl() clears the group entries of that key ID alone, a station's second WEP entry only for a WEP key"; exit 1; }
+	@awk -v fn=rtw_cfg80211_ap_set_encryption -v lock='padapter->security_key_mutex' -f bip_lock.awk $(OSDEP)/ioctl_cfg80211.c && \
+	 awk -v fn=rtw_cfg80211_set_encryption -v lock='padapter->security_key_mutex' -f bip_lock.awk $(OSDEP)/ioctl_cfg80211.c && \
+	 awk -v fn=rtw_set_encryption -v lock='padapter->security_key_mutex' -f bip_lock.awk $(OSDEP)/ioctl_linux.c && \
+	 awk -v fn=wpa_set_encryption -v lock='padapter->security_key_mutex' -f bip_lock.awk $(OSDEP)/ioctl_linux.c && \
+	 awk -v fn=stop_ap_mode -v lock='padapter->security_key_mutex' -v extra='rtw_zero_keep(&padapter->securitypriv, ' -f bip_lock.awk $(CORE)/rtw_ap.c && \
+	 awk -v fn=rtw_rx_shared_key_remove -v lock='adapter->security_key_mutex' -v extra='rtw_shared_key_remove(sec, idx);' -f bip_lock.awk $(CORE)/rtw_recv.c || \
+		{ echo "wiring: a write of the management group key's state (key, key ID, packet number, installed, the same-key mark) is made without security_key_mutex, under which rtw_mgmt_xmitframe_coalesce() signs with it"; exit 1; }
 	@awk '/^static s32 xmitframe_swencrypt\(/ { p = 1 } \
 	     p && /^\t\tif \(!rtw_tx_shared_key_there\(psecuritypriv, pattrib->encrypt, group\)\)$$/ { a++; w = 1; next } \
 	     p && w { if (/^\t\t\treturn _FAIL;$$/) f++; w = 0 } \

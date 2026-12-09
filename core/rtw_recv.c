@@ -4319,16 +4319,23 @@ void rtw_rx_key_install(_adapter *adapter, struct rtw_rx_key *key, u8 cipher, u6
  * the flag of the management group key, a WEP key's length). The replay
  * state of a group key ID is left without a key, as the next first key
  * expects to find it. Process context.
+ *
+ * The table is written under security_key_mutex too, nested in the RX key
+ * mutex and held for no more than the writes: transmit signs with the
+ * management group key under that lock (rtw_mgmt_xmitframe_coalesce()).
  */
 void rtw_rx_shared_key_remove(_adapter *adapter, u32 idx)
 {
 	struct security_priv *sec = &adapter->securitypriv;
+	_irqL irqL;
 
 	mutex_lock(&rtw_rx_key_mutex);
 	rtw_rx_walker_hold(adapter);
 	if (idx < 4)
 		rtw_rx_key_set(&sec->grp_rx_key[idx], 0, 0, 0);
+	_enter_critical_bh(&adapter->security_key_mutex, &irqL);
 	rtw_shared_key_remove(sec, idx);
+	_exit_critical_bh(&adapter->security_key_mutex, &irqL);
 	rtw_rx_walker_release(adapter);
 	mutex_unlock(&rtw_rx_key_mutex);
 }

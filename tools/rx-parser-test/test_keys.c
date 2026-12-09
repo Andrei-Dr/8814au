@@ -759,7 +759,8 @@ static void test_shared_tx_in_use(void)
 	shared_fill(&sec);
 	for (idx = 0; idx < 8; idx++) {
 		CHECK(!rtw_shared_key_tx_in_use(&sec, idx, 0), "a station transmits with group key ID %u", idx);
-		CHECK(rtw_shared_key_tx_in_use(&sec, idx, 1) == (idx == 2), "an AP and group key ID %u, the current one being 2", idx);
+		CHECK(rtw_shared_key_tx_in_use(&sec, idx, 1) == (idx == 2 || idx == 5),
+		      "an AP and key ID %u, the current group key being 2 and the current BIP key 5", idx);
 	}
 	/* a current key ID that holds no key, or no group key installed */
 	sec.grp_key_in_place = (u8)BIT(1);
@@ -780,7 +781,28 @@ static void test_shared_tx_in_use(void)
 	CHECK(!rtw_shared_key_tx_in_use(&sec, 0, 0) && !rtw_shared_key_tx_in_use(&sec, 0, 1), "a WEP key that is not the transmit key is in use");
 	sec.dot11DefKeylen[1] = 0;
 	CHECK(!rtw_shared_key_tx_in_use(&sec, 1, 0), "an empty WEP transmit slot is in use");
-	CHECK(!rtw_shared_key_tx_in_use(&sec, 5, 1) && !rtw_shared_key_tx_in_use(&sec, 40, 1), "a key ID above 3 is a transmit key");
+	CHECK(!rtw_shared_key_tx_in_use(&sec, 40, 1) && !rtw_shared_key_tx_in_use(&sec, 6, 1), "a key ID above 5 is a transmit key");
+
+	/*
+	 * The management group key an AP signs its group-addressed robust
+	 * management frames with: the current one of key IDs 4 and 5. A
+	 * station only verifies with it.
+	 */
+	shared_fill(&sec);
+	for (idx = 4; idx <= BIP_MAX_KEYID; idx++) {
+		CHECK(rtw_shared_key_tx_in_use(&sec, idx, 1) == (idx == 5), "an AP and BIP key ID %u, the current one being 5", idx);
+		CHECK(!rtw_shared_key_tx_in_use(&sec, idx, 0), "a station signs with BIP key ID %u", idx);
+	}
+	sec.grp_key_in_place = (u8)(BIT(1) | BIT(2) | BIT(4));
+	CHECK(!rtw_shared_key_tx_in_use(&sec, 5, 1), "an AP signs with an empty BIP key ID");
+	sec.grp_key_in_place = (u8)(BIT(1) | BIT(2) | BIT(4) | BIT(5));
+	sec.binstallBIPkey = _FALSE;
+	CHECK(!rtw_shared_key_tx_in_use(&sec, 5, 1), "an AP signs with a BIP key that is not installed");
+	/* the group key's checks do not answer for a BIP key ID, nor the other way round */
+	shared_fill(&sec);
+	sec.binstallGrpkey = _FALSE;
+	CHECK(rtw_shared_key_tx_in_use(&sec, 5, 1), "the current BIP key is not in use without a group key");
+	CHECK(!rtw_shared_key_tx_in_use(&sec, 2, 1), "a group key that is not installed is in use beside a BIP key");
 }
 
 /*

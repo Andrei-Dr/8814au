@@ -625,9 +625,22 @@ static inline bool rtw_group_key_slot_ready(const struct security_priv *sec, u32
  * to its cipher, and keeps no copy with the frame: bytes that go to zero
  * under a frame that waits in a queue would be what it is encrypted with. A
  * station in a BSS sends nothing under its group keys; they only decrypt.
+ *
+ * Also (ap) the current management group key of key ID 4 or 5, which an AP
+ * signs its group-addressed robust management frames with
+ * (rtw_mgmt_xmitframe_coalesce()). Taken away, it would leave those frames
+ * to go out unprotected, which a station that uses management frame
+ * protection drops: a deauthentication of all stations would not reach
+ * them. It goes with the BSS (stop_ap_mode()), or once another key ID is
+ * the current one.
  */
 static inline bool rtw_shared_key_tx_in_use(const struct security_priv *sec, u32 idx, bool ap)
 {
+#ifdef CONFIG_IEEE80211W
+	if (idx >= WEP_KEYS && idx <= BIP_MAX_KEYID)
+		return ap && sec->binstallBIPkey == _TRUE && (sec->grp_key_in_place & BIT(idx)) != 0
+		       && idx == sec->dot11wBIPKeyid;
+#endif
 	if (idx >= WEP_KEYS)
 		return false;
 	if (is_wep_enc(sec->dot11PrivacyAlgrthm) && sec->dot11DefKeylen[idx] != 0)

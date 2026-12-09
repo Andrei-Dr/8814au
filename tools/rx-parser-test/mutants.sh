@@ -1454,6 +1454,33 @@ mutant "mgmt key: the second look at the mark is made after the key is copied" r
 	's/(\t\tif \(pn_uc && pn_sta->bpairwise_key_installed != _TRUE\) \{\n(?:[^\n]*\n){3})(\t\tif \(pn_uc && pattrib->key_type != IEEE80211W_WRONG_KEY\)\n[^\n]*\n)/$2$1/'
 mutant "mgmt key: a frame whose key is gone is sent all the same" rtw_xmit.c \
 	's/(\t\tif \(pn_uc && pn_sta->bpairwise_key_installed != _TRUE\) \{\n[^\n]*\n)\t\t\tgoto xmitframe_coalesce_fail;\n/$1\t\t\t;\n/'
+# the management group key an AP signs with: refused as a deletion, and written only under security_key_mutex
+mutant "bip tx: an AP's current management group key is not refused" rtw_security.h \
+	's/#ifdef CONFIG_IEEE80211W\n\tif \(idx >= WEP_KEYS && idx <= BIP_MAX_KEYID\)\n(?:[^\n]*\n){2}#endif\n//'
+mutant "bip tx: a station's management group key is refused" rtw_security.h \
+	's/(\t\treturn )ap && (sec->binstallBIPkey == _TRUE)/$1$2/'
+mutant "bip tx: a management group key that is not installed is refused" rtw_security.h \
+	's/(\t\treturn ap && )sec->binstallBIPkey == _TRUE && /$1/'
+mutant "bip tx: an empty management group key ID is refused" rtw_security.h \
+	's/ && \(sec->grp_key_in_place & BIT\(idx\)\) != 0\n(\t\t       && idx == sec->dot11wBIPKeyid;)/\n$1/'
+mutant "bip tx: the other management group key ID is refused" rtw_security.h \
+	's/\n\t\t       && idx == sec->dot11wBIPKeyid;/;/'
+mutant "bip lock: an AP's management group key is written without the lock" ioctl_cfg80211.c \
+	's/\n\t\t\t\t_enter_critical_bh\(&padapter->security_key_mutex, &bip_irql\);\n/\n/'
+mutant "bip lock: a station's management group key is written without the lock" ioctl_cfg80211.c \
+	's/\n\t\t\t\t\t\t_enter_critical_bh\(&padapter->security_key_mutex, &bip_irql\);\n/\n/'
+mutant "bip lock: the lock is left before the key is written" ioctl_cfg80211.c \
+	's/(\n\t\t\t\t_enter_critical_bh\(&padapter->security_key_mutex, &bip_irql\);\n)/$1\t\t\t\t_exit_critical_bh(&padapter->security_key_mutex, &bip_irql);\n/'
+mutant "bip lock: an AP's management group key is written without the lock (wireless extensions)" ioctl_linux.c \
+	's/\n\t\t\t\t_enter_critical_bh\(&padapter->security_key_mutex, &bip_irql\);\n/\n/'
+mutant "bip lock: a station's management group key is written without the lock (wireless extensions)" ioctl_linux.c \
+	's/\n\t\t\t\t\t\t_enter_critical_bh\(&padapter->security_key_mutex, &bip_irql\);\n/\n/'
+mutant "bip lock: stop_ap_mode() zeroes the security state without the lock" rtw_ap.c \
+	's/\t_enter_critical_bh\(&padapter->security_key_mutex, &irqL\);\n(\tpadapter->securitypriv\.binstallGrpkey = _FALSE;)/$1/'
+mutant "bip lock: stop_ap_mode() leaves the lock before it zeroes" rtw_ap.c \
+	's/(\t\trtw_zero_keep\(&padapter->securitypriv, [^\n]*\n\t\}\n)\t_exit_critical_bh\(&padapter->security_key_mutex, &irqL\);\n/\t_exit_critical_bh(&padapter->security_key_mutex, &irqL);\n$1/'
+mutant "bip lock: a deleted key leaves the table without the lock" rtw_recv.c \
+	's/\t_enter_critical_bh\(&adapter->security_key_mutex, &irqL\);\n(\trtw_shared_key_remove\(sec, idx\);\n)\t_exit_critical_bh\(&adapter->security_key_mutex, &irqL\);\n/$1/'
 mutant "join: a WPS join marks the entry as linked before its port is shut" rtw_mlme.c \
 	's/(\t\tif \(padapter->securitypriv\.wps_ie_len != 0\) \{\n\t\t\tpsta->ieee8021x_blocked = _TRUE;\n\t\t\tpadapter->securitypriv\.wps_ie_len = 0;\n.*?\n\t\t\}\n\n)(\t\tupdate_sta_info\(padapter, psta\);\n\n)/$2$1/s'
 # a join that is neither WPS nor 802.1X opens the port a reassociation may have kept shut (nokey_sites.awk)

@@ -4201,8 +4201,8 @@ void stop_ap_mode(_adapter *padapter)
 	struct mlme_ext_priv *pmlmeext = &padapter->mlmeextpriv;
 #ifdef CONFIG_SUPPORT_MULTI_BCN
 	struct dvobj_priv *pdvobj = padapter->dvobj;
-	_irqL irqL;
 #endif
+	_irqL irqL;
 
 	RTW_INFO("%s -"ADPT_FMT"\n", __func__, ADPT_ARG(padapter));
 
@@ -4238,7 +4238,14 @@ void stop_ap_mode(_adapter *padapter)
 	 * first, and the bytes behind a barrier: such a frame finds no key
 	 * and is not sent, before or after its encryption
 	 * (xmitframe_swencrypt()), instead of leaving under zeroes.
+	 *
+	 * A group-addressed robust management frame is signed with the
+	 * management group key where it is built, under security_key_mutex
+	 * (rtw_mgmt_xmitframe_coalesce()): the state is zeroed under the same
+	 * lock, so such a frame is signed with the key before or finds none
+	 * after, never zeroes.
 	 */
+	_enter_critical_bh(&padapter->security_key_mutex, &irqL);
 	padapter->securitypriv.binstallGrpkey = _FALSE;
 	_rtw_memset(padapter->securitypriv.dot11DefKeylen, 0, sizeof(padapter->securitypriv.dot11DefKeylen));
 	smp_wmb();
@@ -4249,6 +4256,7 @@ void stop_ap_mode(_adapter *padapter)
 
 		rtw_zero_keep(&padapter->securitypriv, sizeof(struct security_priv), keep, ARRAY_SIZE(keep));
 	}
+	_exit_critical_bh(&padapter->security_key_mutex, &irqL);
 	padapter->securitypriv.ndisauthtype = Ndis802_11AuthModeOpen;
 	padapter->securitypriv.ndisencryptstatus = Ndis802_11WEPDisabled;
 
