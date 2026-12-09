@@ -161,6 +161,7 @@ struct model {
 	bool wfreed;		/* the wiphy is freed */
 	int applied;		/* times the work wrote the flags */
 	int bad;		/* writes to a wiphy cfg80211 does not have, or one that is going away; runs after the free */
+	int deadlock;		/* stops that waited for the work with RTNL held */
 };
 
 /* set_chplan_hdl() in the command thread: publishes the set, schedules the work */
@@ -196,9 +197,15 @@ static void m_work(struct model *m)
 	}
 }
 
-/* rtw_regd_flags_stop(): cancel_work_sync() leaves nothing queued or running */
-static void m_stop(struct model *m)
+/*
+ * rtw_regd_flags_stop(): cancel_work_sync() leaves nothing queued or running.
+ * The work takes RTNL, so a stop called with RTNL held while the work is
+ * queued waits for a work that waits for the stop.
+ */
+static void m_stop(struct model *m, bool holds_rtnl)
 {
+	if (holds_rtnl && m->queued)
+		m->deadlock++;
 	m->off = true;
 	m->queued = false;
 }
@@ -253,18 +260,19 @@ static void test_work(void)
 		m_change(&m);			/* one is queued when the unload starts */
 		if (gap == 0) { m_change(&m); m_work(&m); }
 		before = m.applied;
-		m_stop(&m);			/* rtw_wiphy_unregister(): before the wiphy goes */
+		m_stop(&m, false);			/* rtw_wiphy_unregister(): before the wiphy goes */
 		if (gap == 1) { m_change(&m); m_work(&m); }
 		m.registered = false;		/* wiphy_unregister() */
 		if (gap == 2) { m_change(&m); m_work(&m); }
 		m_change(&m);			/* the thread is still there */
 		m.thread = false;		/* rtw_stop_cmd_thread() */
 		if (gap == 3) { m_change(&m); m_work(&m); }
-		m_stop(&m);			/* rtw_rfctl_deinit(): nothing schedules any more */
+		m_stop(&m, false);			/* rtw_rfctl_deinit(): nothing schedules any more */
 		if (gap == 4) { m_change(&m); m_work(&m); }
 		m_free(&m);
 		m_work(&m);
 		CHECK(!m.bad, "unload, a change in gap %d: %d bad write(s) or run(s)", gap, m.bad);
+		CHECK(!m.deadlock, "unload, a change in gap %d: the stop deadlocked", gap);
 		CHECK(m.applied == before, "unload, a change in gap %d: the flags were written %d time(s) after the stop", gap, m.applied - before);
 	}
 
@@ -283,7 +291,7 @@ static void test_work(void)
 		if (gap == 1) { m_change(&m); m_work(&m); }
 		m.thread = false;
 		if (gap == 2) m_work(&m);
-		m_stop(&m);
+		m_stop(&m, false);
 		if (gap == 3) { m_change(&m); m_work(&m); }
 		m_free(&m);
 		m_work(&m);
@@ -296,6 +304,23 @@ static void test_work(void)
 	m.wfreed = true;
 	m_work(&m);
 	CHECK(m.bad == 1, "a run of the work on a wiphy freed in its slot went unseen");
+
+	/*
+	 * A caller of the stop that holds RTNL (an op of cfg80211 or of the net
+	 * device) with the work queued: the work waits for RTNL, the stop for the
+	 * work. Without RTNL, or with nothing queued, the stop returns.
+	 */
+	m = up;
+	m_change(&m);
+	m_stop(&m, true);
+	CHECK(m.deadlock == 1, "a stop under RTNL with the work queued is a deadlock: %d", m.deadlock);
+	m = up;
+	m_change(&m);
+	m_stop(&m, false);
+	CHECK(!m.deadlock, "a stop without RTNL, the work queued, deadlocked");
+	m = up;
+	m_stop(&m, true);
+	CHECK(!m.deadlock, "a stop under RTNL with nothing queued deadlocked");
 
 	/* a suspend stops the thread and nothing else: a work that was queued still writes the flags, the wiphy is there */
 	m = up;

@@ -67,8 +67,16 @@ body() {
 	START=$2 awk '$0 ~ ENVIRON["START"] { p = 1; next } p && /^\}/ { exit } p { print }' "$1"
 }
 
-code() { # stdin without comment lines; a line that starts with a dereference ("*p = ...") is not one
-	grep -Ev '^[[:space:]]*(/\*|\*([[:space:]/]|$))'
+code() { # stdin with its comments cut out (a statement that starts with a dereference, "* p = x;", is code)
+	awk -f "$here/../strip-comments.awk"
+}
+
+# the code of every .c and .h file under the directories given, comments cut out file by file (a
+# line taken out of a block comment by grep would no longer be known for one); SKIP: a file name to leave out
+scode() {
+	find "$@" \( -name '*.c' -o -name '*.h' \) ${SKIP:+! -name "$SKIP"} 2>/dev/null | sort | while IFS= read -r f; do
+		awk -f "$here/../strip-comments.awk" "$f"
+	done
 }
 
 # the text of every makefile of the tree: the fragments the top one can include (with "all": and the top one).
@@ -361,13 +369,23 @@ audit() {
 		echo "ioctl_cfg80211.c: a wiphy must be freed only through rtw_cfg80211_wiphy_put() (rtw_wiphy_free(): $n here, $n2 in all, want its definition and 1 call; a slot emptied elsewhere: $n3, want 0; the put: $n4, want its definition and 3 calls)"
 		bad=1
 	}
+	# ... and no function that reaches it by a call takes RTNL: the stop waits for the work, which waits for RTNL
+	callers=$(scode "$root/core" "$root/os_dep" "$root/hal" | awk -v TARGET=rtw_wiphy_unregister -f "$here/callers.awk")
+	echo "$callers" | grep -q '^caller ' || {
+		echo "the callers of rtw_wiphy_unregister() were not found: the check of their locks has nothing to look at"
+		bad=1
+	}
+	echo "$callers" | grep -q '^rtnl ' && {
+		echo "$(echo "$callers" | grep '^rtnl ' | tr '\n' ' '): takes RTNL and reaches rtw_wiphy_unregister(), whose stop waits for the work that writes the channel flags under RTNL"
+		bad=1
+	}
 	body "$mlme" '^void rtw_rfctl_deinit\(_adapter \*adapter\)$' | code | grep -q '^	rtw_regd_flags_stop(rfctl);$' || {
 		echo "rtw_mlme_ext.c: rtw_rfctl_deinit() must stop the work that writes the channel flags: the command thread could schedule it after the wiphy was unregistered"
 		bad=1
 	}
-	n=$(grep -rh 'rtw_regd_flags_stop(' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | code | grep -c .)
-	n2=$(grep -rh 'regd_flags_off' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | code | grep -c .)
-	n3=$(grep -rh 'cancel_work_sync(&rfctl->regd_flags_work)' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | code | grep -c .)
+	n=$(scode "$root/core" "$root/os_dep" "$root/hal" | grep -c 'rtw_regd_flags_stop(')
+	n2=$(scode "$root/core" "$root/os_dep" "$root/hal" | grep -c 'regd_flags_off')
+	n3=$(scode "$root/core" "$root/os_dep" "$root/hal" | grep -c 'cancel_work_sync(&rfctl->regd_flags_work)')
 	[ "$n" = 3 ] && [ "$n2" = 2 ] && [ "$n3" = 1 ] || {
 		echo "the work that writes the channel flags must be stopped in two places by rtw_regd_flags_stop() and turned off nowhere else (uses of the stop: $n of 3, of regd_flags_off: $n2 of 2, of the cancel: $n3 of 1)"
 		bad=1
@@ -421,7 +439,7 @@ audit() {
 	}
 
 	# 5. the count has two writers: the setup and the publish
-	n=$(grep -rhE -- '->max_chan_nums[[:space:]]*=[^=]' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | code | grep -c .)
+	n=$(scode "$root/core" "$root/os_dep" "$root/hal" | grep -cE -- '->max_chan_nums[[:space:]]*=[^=]')
 	[ "$n" = 2 ] || {
 		echo "the count of the channel set is written in $n places, want 2 (rtw_rfctl_init() and rtw_rfctl_chset_publish())"
 		bad=1
@@ -553,7 +571,7 @@ audit() {
 	# the headers: one line names them, the definition of adapter_to_chset(), whose users the scan finds by its name
 	n=$( (cd "$root" && find include -name '*.h' | sort | xargs awk -f "$here/scan.awk" /dev/null) | grep -c .)
 	n2=$(grep -c '^#define adapter_to_chset(adapter) (adapter_to_rfctl((adapter))->channel_set)$' "$root/include/drv_types.h")
-	n3=$(grep -rhE -- '->channel_set[^A-Za-z0-9_]|->max_chan_nums[^A-Za-z0-9_]|adapter_to_chset\(|->channel_list[^A-Za-z0-9_]|->reg_plan[^A-Za-z0-9_]' "$root/include" | code | grep -c .)
+	n3=$(scode "$root/include" | grep -cE -- '->channel_set[^A-Za-z0-9_]|->max_chan_nums[^A-Za-z0-9_]|adapter_to_chset\(|->channel_list[^A-Za-z0-9_]|->reg_plan[^A-Za-z0-9_]')
 	[ "$n" = 1 ] && [ "$n2" = 1 ] && [ "$n3" = 1 ] || {
 		echo "the headers must name the channel set in one place, the definition of adapter_to_chset() (headers with a use: $n, the definition: $n2, lines: $n3; want 1 each): a macro or an inline function there reads the set in whoever uses it"
 		bad=1
@@ -562,10 +580,10 @@ audit() {
 	# row: it writes reg_plan without the lock, called by rtw_rfctl_init()); it is chosen
 	# (hal_com_config_channel_plan(), into the HAL data only) by the read of the chip info, which only the MP
 	# test mode (a make switch, off by default) makes again
-	n6=$(grep -rh 'hal_com_record_channel_plan(' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | code | grep -c .)
+	n6=$(scode "$root/core" "$root/os_dep" "$root/hal" | grep -c 'hal_com_record_channel_plan(')
 	n7=$(grep -c '^	hal_com_record_channel_plan(adapter);$' "$root/core/rtw_mlme_ext.c")
-	n=$(grep -rh 'hal_com_config_channel_plan(' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | code | grep -c .)
-	n2=$(grep -rh 'rtw_hal_read_chip_info(' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | code | grep -c .)
+	n=$(scode "$root/core" "$root/os_dep" "$root/hal" | grep -c 'hal_com_config_channel_plan(')
+	n2=$(scode "$root/core" "$root/os_dep" "$root/hal" | grep -c 'rtw_hal_read_chip_info(')
 	n3=$(grep -c '^	if (rtw_hal_read_chip_info(padapter) == _FAIL)$' "$root/os_dep/linux/usb_intf.c")
 	mp=$(awk -v LINE='rtw_hal_read_chip_info\\(' -v VIA=CONFIG_MP_INCLUDED -f "$here/defsites.awk" /dev/null "$root/core/rtw_cmd.c" "$root/os_dep/linux/ioctl_linux.c")
 	n4=$(printf '%s\n' "$mp" | grep -c ' fenced$')
@@ -638,7 +656,7 @@ selftest() {
 	tmp=$here/audit.tmp
 	fail=0 total=0
 	files="Makefile hal/phydm/phydm.mk include/drv_conf.h include/autoconf.h include/drv_types.h os_dep/linux/wifi_regd.c
-		os_dep/linux/ioctl_cfg80211.c os_dep/linux/ioctl_linux.c os_dep/linux/ioctl_mp.c os_dep/linux/usb_intf.c
+		os_dep/linux/ioctl_cfg80211.c os_dep/linux/os_intfs.c os_dep/linux/ioctl_linux.c os_dep/linux/ioctl_mp.c os_dep/linux/usb_intf.c
 		core/rtw_mlme_ext.c core/rtw_cmd.c core/rtw_ap.c core/rtw_mlme.c core/rtw_debug.c core/rtw_p2p.c core/rtw_recv.c core/rtw_rm.c core/rtw_tdls.c
 		core/mesh/rtw_mesh.c hal/hal_com.c hal/hal_intf.c hal/hal_dm_acs.c hal/hal_halmac.c hal/rtl8814a/rtl8814a_hal_init.c"
 
@@ -685,6 +703,21 @@ selftest() {
 		table=$here/table
 	}
 
+	pos() { # pos <name> <file> <perl substitution>: a change the audit must let through
+		total=$((total + 1))
+		fresh
+		perl -0pi -e "$3" "$tmp/$2"
+		if cmp -s "$here/../../$2" "$tmp/$2"; then
+			echo "STALE    $1: the pattern does not match $2"
+			fail=$((fail + 1))
+		elif audit "$tmp" >/dev/null 2>&1; then
+			echo "passed   $1"
+		else
+			echo "REFUSED  $1"
+			fail=$((fail + 1))
+		fi
+	}
+
 	fresh
 	audit "$tmp" >/dev/null 2>&1 || { echo "the audit fails on an unchanged scratch tree"; rm -rf "$tmp"; exit 2; }
 
@@ -724,6 +757,13 @@ selftest() {
 	neg "the stop does not wait for the work" $r 's/\tcancel_work_sync\(&rfctl->regd_flags_work\);\n//'
 	neg "the stop waits for the work but leaves it on" $r 's/\tWRITE_ONCE\(rfctl->regd_flags_off, 1\);\n//'
 	neg "the work is turned on again elsewhere" $r 's/(void rtw_regd_flags_follow\(struct rf_ctl_t \*rfctl\)\n\{\n)/$1\tWRITE_ONCE(rfctl->regd_flags_off, 0);\n/'
+
+	c=os_dep/linux/ioctl_cfg80211.c
+	neg "the flags are written from os_dep, outside wifi_regd.c" $c 's/(\nvoid rtw_cfg80211_dev_res_unregister\(struct dvobj_priv \*dvobj\)\n\{\n)/$1\trtw_regd_apply_flags(dvobj_to_wiphy(dvobj));\n/'
+	pos "RTNL taken in the single-wiphy resource unregister, which is not built" $c 's/(\trtw_wiphy_unregister\(dvobj_to_wiphy\(dvobj\)\);)/\trtnl_lock();\n$1/'
+
+	neg "the unregister of an adapter's netdev, which the device stop calls, holds RTNL" os_dep/linux/os_intfs.c 's/(\n\trtw_wiphy_unregister\(adapter_to_wiphy\(adapter\)\);\n#endif)/\n\trtnl_lock();$1/'
+	pos "RTNL taken only where one wiphy is shared, which is not built" $c 's/(\t\t\tRTW_INFO\(FUNC_NDEV_FMT" unregister ndev\\n")/\t\t\trtnl_lock();\n$1/'
 
 	m=core/rtw_mlme_ext.c
 	neg "the handler writes the flags itself, in the command thread" $m 's/\trtw_regd_flags_follow\(rfctl\);\n/\trtw_regd_apply_flags(adapter_to_wiphy(padapter));\n/'

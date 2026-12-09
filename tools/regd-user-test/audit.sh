@@ -129,8 +129,8 @@ audit() {
 	}
 	# regd_mutex guards the copies the flags are computed from, is held for a copy and the writing of the flags
 	# only, and nothing that holds it waits for the command thread: its three takes are counted apart
-	n=$(grep -Ev '^[[:space:]]*(/\*|\*([[:space:]/]|$))' "$regd" | grep -Ev '^	_enter_critical_mutex_lock\(&rfctl->regd_mutex, NULL\);$' | grep -Ec 'RTW_CMDF_WAIT_ACK|rtw_sctx_wait|wait_for_completion|rtnl_lock|rtnl_trylock|wiphy_lock|mutex_lock|_enter_critical_mutex|msleep|rtw_msleep_os|schedule_timeout|flush_work|cancel_work_sync|rtw_set_country\(|rtw_set_channel_plan\(|rtw_set_chplan_cmd\(')
-	n2=$(grep -c '^	_enter_critical_mutex_lock(&rfctl->regd_mutex, NULL);$' "$regd")
+	n=$(awk -f "$here/../strip-comments.awk" "$regd" | grep -Ev '^	_enter_critical_mutex_lock\(&rfctl->regd_mutex, NULL\);$' | grep -Ec 'RTW_CMDF_WAIT_ACK|rtw_sctx_wait|wait_for_completion|rtnl_lock|rtnl_trylock|wiphy_lock|mutex_lock|_enter_critical_mutex|msleep|rtw_msleep_os|schedule_timeout|flush_work|cancel_work_sync|rtw_set_country\(|rtw_set_channel_plan\(|rtw_set_chplan_cmd\(|(^|[^A-Za-z0-9_])(wait_event[A-Za-z_]*|_rtw_down_sema|down_interruptible|down_timeout|down|mdelay|udelay|usleep[A-Za-z_]*|ssleep|rtw_mdelay_os|rtw_usleep_os)[[:space:]]*\(')
+	n2=$(awk -f "$here/../strip-comments.awk" "$regd" | grep -c '^	_enter_critical_mutex_lock(&rfctl->regd_mutex, NULL);$')
 	[ "$n" = 2 ] && [ "$n2" = 3 ] || {
 		echo "wifi_regd.c: $n line(s) wait, sleep or take a lock, want 2 (the rtnl_lock() of the work that writes the wiphys' channel flags and the cancel_work_sync() of its stop), and $n2 take(s) of regd_mutex, want 3 (the notifier's read of the kernel, the flags under RTNL, the flags of a wiphy's setup): cfg80211 calls the notifier under RTNL, and ops wait for the command thread under it"
 		bad=1
@@ -540,6 +540,12 @@ selftest() {
 	neg "a new channel set keeps the word of the plan before it" core/rtw_mlme_ext.c 's/\trfctl->reg_plan = RTW_REGD_PLAN_UNNAMED;[^\n]*\n//'
 	neg "a new channel set unnames its plan outside the lock of the set" core/rtw_mlme_ext.c 's/(\trfctl->reg_plan = RTW_REGD_PLAN_UNNAMED;[^\n]*\n)(\t_exit_critical_bh\(&rfctl->chset_lock, &irqL\);\n)/$2$1/'
 	neg "the flag writer reports a plan that is not named" os_dep/linux/wifi_regd.c 's/\tif \(rtw_regd_plan_named\(plan\)\)\n\t\tsmp_store_release/\tsmp_store_release/'
+
+	# a wait or sleep the notifier can reach, under RTNL, in any spelling of the kernel and of the vendor layer
+	for w in 'wait_event(q, c)' 'wait_event_interruptible(q, c)' 'wait_event_timeout(q, c, 1)' '_rtw_down_sema(&s)' 'down_interruptible(&s)' 'down_timeout(&s, 1)' 'down(&s)' 'mdelay(1)' 'udelay(1)' 'usleep_range(1, 2)' 'ssleep(1)' 'rtw_mdelay_os(1)' 'rtw_usleep_os(1)'; do
+		neg "the notifier waits or sleeps with $w" $r "s/\\z/\\nstatic void rtw_regd_planted(void)\\n{\\n\\t$w;\\n}\\n/"
+	done
+	neg "a sleep after a comment is still code" $r 's/\z/\nstatic void rtw_regd_planted(void)\n{\n\t\/* a *\/ msleep(1);\n}\n/'
 	rm -rf "$tmp"
 	echo "regd-user-test audit: $((total - fail)) of $total negative tests caught"
 	[ "$fail" -eq 0 ]

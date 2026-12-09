@@ -74,25 +74,27 @@ check() {
 		bad=1
 	}
 	n=$(grep -c '^module_param_cb(rtw_api, &rtw_api_param_ops, &rtw_api, 0444);$' "$intfs")
-	a=$(grep -Ec 'module_param[a-z_]*\(rtw_api,' "$intfs")
+	a=$(grep -Ec 'module_param[a-z_]*\(.*(^|[^A-Za-z0-9_])rtw_api([^A-Za-z0-9_]|$)' "$intfs")
 	[ "$n" = 1 ] && [ "$a" = 1 ] || {
 		echo "os_intfs.c: rtw_api must be a parameter with its own operations and the mode 0444, once ($n of $a)"
 		bad=1
 	}
 	awk '/^static int rtw_api_param_set\(const char \*val, const struct kernel_param \*kp\)$/ { p = 1; next }
 	     p && /param_set_|kp->arg|\*\(char \*\*\)|strscpy|strlcpy|strcpy|memcpy|kstrdup/ { w++ }
+	     p && /(^|[^A-Za-z0-9_])return([^A-Za-z0-9_]|$)/ { nr++ }
 	     p && /^\treturn 0;$/ { r = NR }
 	     p && /^\}/ { e = NR; exit }
-	     END { exit !(r && e == r + 1 && !w) }' "$intfs" || {
-		echo "os_intfs.c: rtw_api_param_set() must ignore the value it is given: write nothing, return 0"
+	     END { exit !(r && e == r + 1 && nr == 1 && !w) }' "$intfs" || {
+		echo "os_intfs.c: rtw_api_param_set() must ignore the value it is given: write nothing, return 0, and have no other return"
 		bad=1
 	}
 	awk '/^static const struct kernel_param_ops rtw_api_param_ops = \{$/ { p = 1; next }
 	     p && /^\t\.set = rtw_api_param_set,$/ { s = NR }
 	     p && /^\t\.get = param_get_charp,$/ { g = NR }
+	     p && /^\t\.flags = KERNEL_PARAM_OPS_FL_NOARG,/ { f = NR }
 	     p && /^\};/ { exit }
-	     END { exit !(s && g) }' "$intfs" || {
-		echo "os_intfs.c: rtw_api_param_ops must read the id with param_get_charp and set through rtw_api_param_set()"
+	     END { exit !(s && g && f) }' "$intfs" || {
+		echo "os_intfs.c: rtw_api_param_ops must read the id with param_get_charp and set through rtw_api_param_set(), and carry .flags = KERNEL_PARAM_OPS_FL_NOARG"
 		bad=1
 	}
 
@@ -217,6 +219,9 @@ selftest() {
 	neg "the set operation is the kernel one" $i 's/^\t\.set = rtw_api_param_set,$/\t.set = param_set_charp,/m'
 	neg "the set operation refuses: a stray option keeps the driver from loading" $i 's/(static int rtw_api_param_set\(const char \*val, const struct kernel_param \*kp\)\n\{\n[^\n]*\n)\treturn 0;/$1\treturn -EPERM;/'
 	neg "the id is assigned again later" $i 's/^(MODULE_PARM_DESC\(rtw_api, [^\n]*\n)/$1\nstatic void later(void)\n{\n\trtw_api = "9.9+ffffffffffff";\n}\n/m'
+	neg "the operations take no bare option: \"rtw_api\" without a value is an error" $i 's/^\t\.flags = KERNEL_PARAM_OPS_FL_NOARG,[^\n]*\n//m'
+	neg "the set operation refuses a value before its final return 0" $i 's/(static int rtw_api_param_set\(const char \*val, const struct kernel_param \*kp\)\n\{\n)/$1\tif (val)\n\t\treturn -EPERM;\n/'
+	neg "a second, writable parameter over the same variable" $i 's/^(MODULE_PARM_DESC\(rtw_api, [^\n]*\n)/$1module_param_named(rtw_api_id, rtw_api, charp, 0644);\n/m'
 
 	gd='#ifdef RTW_API_ID_PLACEHOLDER\n#error "[^\n]*"\n#endif\n'
 	neg "the build does not refuse the placeholder: no guard" $i "s/^$gd//m"
