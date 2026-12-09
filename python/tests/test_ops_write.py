@@ -132,8 +132,9 @@ def test_set_channel_needs_a_center_for_40_on_2ghz_and_a_real_block():
 def test_add_monitor_and_del_are_idempotent():
     c, t = caller()
     env = c.call('iface.add_monitor', {'adapter': 'phy0', 'name': 'mon0'})
-    assert valid(env) == {'ifname': 'mon0', 'ifindex': fake.IFINDEX + 1, 'wiphy': fake.WIPHY, 'iftype': 'monitor',
-                          'mac': '02:00:00:00:00:01'}
+    vif = fake.recorded_vif()
+    assert valid(env) == {'ifname': 'mon0', 'ifindex': vif['ifindex'], 'wiphy': fake.WIPHY, 'iftype': 'monitor',
+                          'mac': vif['mac']}
     assert env['changed'] is True and env['previous'] == {'exists': False}
     env = c.call('iface.add_monitor', {'adapter': 'phy0', 'name': 'mon0'})
     assert env['changed'] is False and len(t.sent) == 1

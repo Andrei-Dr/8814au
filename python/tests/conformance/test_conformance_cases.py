@@ -123,7 +123,7 @@ class Cases(unittest.TestCase):
 
     def test_a_driver_that_knows_a_base_tx_power(self):
         """The recorded interface reply has no TX power level, so in the default world the set_txpower cases that
-        need a power in force skip; in a world whose driver knows a base power they run, and pass."""
+        need a power in force skip; in a world whose driver knows a base power (owed: base_tx_power) they run."""
         self.each(base_mbm=fake.MODELED_BASE_MBM)
         mod, = [m for m in runner.discover() if m.OP == 'iface.set_txpower']
         _, rows, _, _ = run_cases(mod, build_world(base_mbm=fake.MODELED_BASE_MBM))

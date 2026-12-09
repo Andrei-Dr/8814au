@@ -20,6 +20,7 @@ def run(argv, w=None):
 
 
 def test_set_txpower_takes_a_negative_power_as_a_flag():
+    # a modeled driver with a base power (owed: base_tx_power)
     rc, env, t = run(['iface.set_txpower', '--ifname', 'wlan0', '--mode', 'fixed', '--mbm', '-500', '--allow',
                       'transmit'], w=fake.world(base_mbm=fake.MODELED_BASE_MBM))
     assert rc == 0 and env['result']['tx_power_mbm'] == -500

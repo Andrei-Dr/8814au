@@ -77,8 +77,15 @@ def test_iface_info():
 
 
 def test_iface_info_without_a_channel_says_null():
+    # recorded: a station reports no channel
+    r = valid(call('iface.info', {'ifname': 'wlan0'}, w=fake.world(iftype='station')))
+    assert (r['iftype'], r['freq'], r['width'], r['center_freq1']) == ('station', None, None, None)
+
+
+def test_iface_info_of_the_vif_down_reports_its_adapters_channel():
+    # recorded: the monitor vif, down, reports the channel its adapter's interface is on
     r = valid(call('iface.info', {'ifname': 'mon0'}, w=fake.world(with_vif=True)))
-    assert (r['freq'], r['width'], r['center_freq1'], r['up']) == (None, None, None, False)
+    assert (r['freq'], r['width'], r['center_freq1'], r['up']) == (2437, '20_noht', 2437, False)
 
 
 def test_iface_info_errors():

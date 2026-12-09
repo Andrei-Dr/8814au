@@ -12,7 +12,7 @@ SET = 'NL80211_ATTR_WIPHY_TX_POWER_SETTING'
 LEVEL = 'NL80211_ATTR_WIPHY_TX_POWER_LEVEL'
 
 
-BASE = fake.MODELED_BASE_MBM  # the base power the modeled driver knows (the recording has none)
+BASE = fake.MODELED_BASE_MBM  # the base power the modeled driver knows (owed: base_tx_power; no recording has one)
 
 
 def world(**kw):

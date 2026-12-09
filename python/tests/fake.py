@@ -4,10 +4,11 @@
 
 World: this driver's wiphy as recorded on a real adapter with its interface wlan0 (their ids are the
 recordings' own), optionally its monitor vif, and another driver's wiphy (phy1, wlan9). An nl80211 call a
-recording covers
-answers with the recorded replies, decoded by the SDK's codec (tests/recorded.py): the split wiphy dump, the
-interface dump while wlan0 is in its recorded state (a monitor on 2437 MHz), the protocol features. Whatever no
-recording covers is modeled, and every modeled answer names its entry in tests/owed.json, which says what to
+recording covers answers with the recorded replies, decoded by the SDK's codec (tests/recorded.py): the split
+wiphy dump, each interface's message as recorded in the state it is in (wlan0 a monitor on 2437 MHz, wlan0 a
+station, the monitor vif present), the protocol features, the refusals of a second vif and of an unprivileged
+write. Whatever no recording covers is modeled, and every modeled answer names its entry in tests/owed.json, which
+says what to
 record; an answer that is neither recorded nor listed there fails the test. Writes change the world, so
 idempotency and `previous` can be tested; every write is recorded in `sent`. The packet socket (monitor.sample)
 is the real capture engine over the engine tests' kernel ring, on which nothing is heard (packet_ring).
@@ -75,18 +76,51 @@ def _recorded_iface():
             'fcsfail': False}
 
 
+def _state_msgs(state):
+    """{ifindex: attrs} of the interface dump recorded in STATE, a directory of the fixtures named for the state the
+    recorder found the adapter in."""
+    r = recorded.Recordings(_M, directory=os.path.join(recorded.FIXTURES, state))
+    return dict((m['attrs']['NL80211_ATTR_IFINDEX'], m['attrs']) for m in r.replay(r.find(*IFACE_DUMP)))
+
+
+# the recorded interface messages by role (tests/test_recorded.py holds the states to these roles): the adapter's
+# interface a station (station_up; station_down is recorded alike, nl80211 carries no link state) and its monitor
+# vif (with_vif; vif_down is recorded alike but for the vif's ids and the generation)
+_STATION, = _state_msgs('station_up').values()
+_VIF, = [a for i, a in _state_msgs('with_vif').items() if i != IFINDEX]
+
+
+def recorded_vif():
+    """The recorded monitor vif, in the world's terms (down: the recorder found it so)."""
+    a = _VIF
+    return {'ifindex': a['NL80211_ATTR_IFINDEX'], 'wiphy': a['NL80211_ATTR_WIPHY'], 'iftype': a['NL80211_ATTR_IFTYPE'],
+            'mac': a['NL80211_ATTR_MAC'], 'up': False, 'freq': a.get('NL80211_ATTR_WIPHY_FREQ'),
+            'width': a.get('NL80211_ATTR_CHANNEL_WIDTH'), 'center_freq1': a.get('NL80211_ATTR_CENTER_FREQ1'),
+            'fcsfail': False, 'vif': True}
+
+
+def _recorded_error(name):
+    """Raise the kernel's error that the fixture NAME recorded."""
+    fx, = [f for f in REC.by_request.values() if f['fixture'] == name]
+    REC.replay(fx)
+    raise AssertionError('fake: %s records no error' % name)
+
+
 # the TX power level of the recorded interface reply (mBm); None: the driver reported none when it was recorded
 RECORDED_POWER = _recorded(IFACE_DUMP)[0]['attrs'].get('NL80211_ATTR_WIPHY_TX_POWER_LEVEL')
 # a model parameter, not a fact of any adapter: the base TX power of a modeled driver that knows one, for the tests
-# that need a power in force (world(base_mbm=...); owed: set_wiphy_txpower, which a recording of a module that
-# reports its power replaces). Any power the modeled chip's steps can express does; the tests read it from here
+# that need a power in force (world(base_mbm=...); owed: base_tx_power, which a recording of an interface reply
+# carrying its power level replaces). Any power the modeled chip's steps can express does; the tests read it here
 MODELED_BASE_MBM = 1800
 
 
 def world(rtw_api=_M.rtw_api, with_vif=False, caps=('CAP_NET_ADMIN', 'CAP_NET_RAW'), fcsfail_gauges=None,
           iftype='monitor', base_mbm=None):
-    """The recorded adapter; iftype='station' makes wlan0 a station (modeled: get_interface_station); base_mbm
-    models a driver that knows a base TX power (owed: set_wiphy_txpower) where the recording has none."""
+    """The recorded adapter; iftype='station' makes wlan0 a station (recorded: station_up, no channel); base_mbm
+    models a driver that knows a base TX power (owed: base_tx_power) where the recording has none."""
+    if base_mbm is not None and RECORDED_POWER is not None:
+        raise AssertionError('fake: the recorded interface reply carries a TX power level, so no base power is '
+                             'modeled: drop base_mbm and the owed entry base_tx_power')
     w = {
         'caps': set(caps),
         'files': {
@@ -123,19 +157,20 @@ def world(rtw_api=_M.rtw_api, with_vif=False, caps=('CAP_NET_ADMIN', 'CAP_NET_RA
                     'values': [1, 2, 3]},
     }
     w['ifaces']['wlan0']['iftype'] = IFTYPE[iftype]
+    if w['ifaces']['wlan0']['iftype'] == _STATION['NL80211_ATTR_IFTYPE']:
+        w['ifaces']['wlan0'].update(freq=None, width=None, center_freq1=None)  # a station reports no channel
     w['reg'] = regulatory()
     # the adapter's TX power (owed: set_wiphy_txpower): the driver's request (auto at load) and what the chip
     # makes of it; auto gives the power of the recorded interface reply. A recording without a power level (the
     # driver reported none) is a driver that knows no base power; a test that needs one models it (base_mbm)
     base = RECORDED_POWER if base_mbm is None else base_mbm
     w['wiphys'][WIPHY]['txpower'] = {'request': ('auto', 0), 'auto_mbm': base, 'limit_mbm': None,
-                                     'chip_up': True, 'base_known': base is not None}
+                                     'chip_up': True, 'base_known': base is not None,
+                                     'modeled_base': base_mbm is not None}
     if rtw_api is not None:
         w['files'][SYS_MODULE + '/parameters/rtw_api'] = rtw_api + '\n'
     if with_vif:
-        w['ifaces']['mon0'] = {'ifindex': IFINDEX + 1, 'wiphy': WIPHY, 'iftype': 6, 'mac': '02:00:00:00:00:01',
-                               'up': False, 'freq': None, 'width': None, 'center_freq1': None, 'fcsfail': False,
-                               'vif': True}
+        w['ifaces']['mon0'] = recorded_vif()
     if fcsfail_gauges is not None:
         w['ethtool']['names'] += ['mon_fcsfail_if', 'mon_fcsfail_vif']
         w['ethtool']['values'] += list(fcsfail_gauges)
@@ -327,6 +362,8 @@ class FakeTransport(Transport):
         if power == msg['attrs'].get('NL80211_ATTR_WIPHY_TX_POWER_LEVEL'):
             return msg
         self.model('set_wiphy_txpower')
+        if p.get('modeled_base'):
+            self.model('base_tx_power')
         a = dict(msg['attrs'])
         a.pop('NL80211_ATTR_WIPHY_TX_POWER_LEVEL', None)
         if power is not None:
@@ -358,23 +395,31 @@ class FakeTransport(Transport):
         if n == 'wlan0' and all(i[k] == self._recorded_wlan0[k] for k in ('ifindex', 'wiphy', 'iftype', 'mac', 'freq',
                                                                          'width', 'center_freq1')):
             return rec
-        a = dict(rec['attrs'])
         if self.w['wiphys'].get(i['wiphy'], {}).get('recorded') is None:
             self.model('foreign_wiphy')
+            base = rec['attrs']
         elif i.get('vif'):
-            self.model('get_interface_vif')
-        elif i['iftype'] != self._recorded_wlan0['iftype']:
-            self.model('get_interface_station')
+            base = _VIF
+        elif i['iftype'] == _STATION['NL80211_ATTR_IFTYPE']:
+            base = _STATION
+        elif i['iftype'] == self._recorded_wlan0['iftype']:
+            base = rec['attrs']
+        else:
+            raise AssertionError('fake: no recording of an interface of type %s' % i['iftype'])
+        a = dict(base)
         a.update({'NL80211_ATTR_IFNAME': n, 'NL80211_ATTR_IFINDEX': i['ifindex'], 'NL80211_ATTR_WIPHY': i['wiphy'],
                   'NL80211_ATTR_IFTYPE': i['iftype'], 'NL80211_ATTR_MAC': i['mac'],
                   # cfg80211 numbers a wiphy's wdevs in registration order: the adapter's netdev is 1, the vif after
                   'NL80211_ATTR_WDEV': (i['wiphy'] << 32) | (2 if i.get('vif') else 1)})
-        if not i.get('freq'):
+        recorded_channel = (base.get('NL80211_ATTR_WIPHY_FREQ'), base.get('NL80211_ATTR_CHANNEL_WIDTH'),
+                            base.get('NL80211_ATTR_CENTER_FREQ1'))
+        if (i['freq'], i['width'], i['center_freq1']) == recorded_channel:
+            pass
+        elif not i.get('freq'):
             self.model('get_interface_no_channel')
             for k in CHANNEL_ATTRS:
                 a.pop(k, None)
-        elif (i['freq'], i['width'], i['center_freq1']) != (self._recorded_wlan0['freq'], self._recorded_wlan0['width'],
-                                                             self._recorded_wlan0['center_freq1']):
+        else:
             self.model('get_interface_channel')
             for k in CHANNEL_ATTRS:
                 a.pop(k, None)
@@ -394,7 +439,7 @@ class FakeTransport(Transport):
             return out
         if cmd == 'NL80211_CMD_GET_INTERFACE':
             if 'NL80211_ATTR_IFINDEX' in attrs:
-                self.model('get_interface_by_ifindex')
+                # recorded: one interface's GET_INTERFACE answers its message of the dump (test_recorded.py)
                 return [self._iface_msg(*self._iface(attrs['NL80211_ATTR_IFINDEX']))]
             return [self._iface_msg(n, i) for n, i in sorted(self.w['ifaces'].items(), key=lambda x: x[1]['ifindex'])]
         if cmd == 'NL80211_CMD_GET_PROTOCOL_FEATURES':
@@ -404,8 +449,10 @@ class FakeTransport(Transport):
             return REC.replay(fx) if fx is not None else self._get_reg(attrs, dump)
         self.sent.append({'cmd': cmd, 'attrs': copy.deepcopy(attrs)})
         if 'CAP_NET_ADMIN' not in self.w['caps']:
-            self.model('write_eperm')
-            raise TransportError(errno.EPERM, 'Operation not permitted')
+            # recorded for SET_INTERFACE and SET_CHANNEL; genetlink refuses every GENL_ADMIN_PERM command alike,
+            # before its handler (net/netlink/genetlink.c, genl_family_rcv_msg_doit), so the answer is the same
+            _recorded_error('refuse_set_channel_unprivileged' if cmd == 'NL80211_CMD_SET_CHANNEL'
+                            else 'refuse_set_interface_unprivileged')
         if cmd == 'NL80211_CMD_SET_INTERFACE':
             n, i = self._iface(attrs['NL80211_ATTR_IFINDEX'])
             self.model('write_ack_set_interface')
@@ -414,6 +461,8 @@ class FakeTransport(Transport):
                 # nl80211_parse_mon_options answers EINVAL: the op's precondition keeps it from being sent
                 raise AssertionError('fake: monitor flags on a non-monitor have no recorded kernel answer')
             i['iftype'] = attrs.get('NL80211_ATTR_IFTYPE', was)
+            if i['iftype'] == _STATION['NL80211_ATTR_IFTYPE']:
+                i.update(freq=None, width=None, center_freq1=None)  # recorded: a station reports no channel
             if 'NL80211_ATTR_MNTR_FLAGS' in attrs:
                 i['fcsfail'] = 'NL80211_MNTR_FLAG_FCSFAIL' in attrs['NL80211_ATTR_MNTR_FLAGS']
             elif i['iftype'] != 6 or was != 6:
@@ -436,14 +485,15 @@ class FakeTransport(Transport):
         if cmd == 'NL80211_CMD_NEW_INTERFACE':
             if any(i.get('vif') for i in self.w['ifaces'].values()):
                 # rtw_cfg80211_add_monitor_if: -EBUSY while the adapter's vif exists, before anything is created
-                self.model('new_interface_ebusy')
-                raise TransportError(errno.EBUSY, 'Device or resource busy')
+                _recorded_error('refuse_new_interface_second_vif')
             self.model('write_ack_new_interface')
             name = attrs['NL80211_ATTR_IFNAME']
-            self.w['ifaces'][name] = {'ifindex': IFINDEX + 1, 'wiphy': attrs['NL80211_ATTR_WIPHY'], 'iftype': 6,
-                                      'mac': '02:00:00:00:00:01', 'up': False, 'freq': None, 'width': None,
-                                      'center_freq1': None, 'vif': True,
-                                      'fcsfail': 'NL80211_MNTR_FLAG_FCSFAIL' in attrs.get('NL80211_ATTR_MNTR_FLAGS', [])}
+            wiphy = attrs['NL80211_ATTR_WIPHY']
+            own, = [x for x in self.w['ifaces'].values() if x['wiphy'] == wiphy and not x.get('vif')]
+            # as recorded (with_vif): the new vif reports the channel its adapter's interface is on
+            fcsfail = 'NL80211_MNTR_FLAG_FCSFAIL' in attrs.get('NL80211_ATTR_MNTR_FLAGS', [])
+            self.w['ifaces'][name] = dict(recorded_vif(), wiphy=wiphy, freq=own['freq'], width=own['width'],
+                                          center_freq1=own['center_freq1'], fcsfail=fcsfail)
             return []
         if cmd == 'NL80211_CMD_DEL_INTERFACE':
             n, i = self._iface(attrs['NL80211_ATTR_IFINDEX'])
@@ -474,6 +524,8 @@ class FakeTransport(Transport):
                 raise TransportError(errno.EINVAL, 'Invalid argument')
             if not p['base_known']:
                 raise TransportError(errno.EOPNOTSUPP, 'Operation not supported')
+            if p.get('modeled_base'):
+                self.model('base_tx_power')
             p['request'] = (kind, mbm)
             return []
         if cmd == 'NL80211_CMD_REQ_SET_REG':

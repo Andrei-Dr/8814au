@@ -12,7 +12,8 @@ ENV = {'$ref': '#/components/schemas/Envelope'}
 
 
 def envelopes():
-    w = fake.world(with_vif=True, base_mbm=fake.MODELED_BASE_MBM)  # set_txpower needs a driver with a base power
+    # set_txpower needs a base power (owed: base_tx_power)
+    w = fake.world(with_vif=True, base_mbm=fake.MODELED_BASE_MBM)
     t = fake.FakeTransport(w)
     c = ops.Caller(M, ops.REGISTRY, t)
     yield c.call('iface.info', {'ifname': 'wlan0'})
