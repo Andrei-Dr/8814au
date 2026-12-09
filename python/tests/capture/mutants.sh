@@ -474,14 +474,17 @@ mutant "a byte count of zero is taken" _capture/bpf.py \
 
 # ---- capture(): frames into a new file ----
 mutant "the file is made by a plain call, whose result an interrupt can lose" _capture/session.py \
-	's/_impl\.land\(made, open, path, .xb., 0\)/made.append(open(path, "xb", 0))/' \
+	's/_impl\.land\(made, open, path, .xb., 0, None, None, None, True, _PRIVATE\)/made.append(open(path, "xb", 0, opener=_PRIVATE))/' \
 	test_an_interrupt_wherever_one_can_arrive test_capture_file
 mutant "land appends after the call has returned" _capture/_impl.py \
 	's/\Qout.extend(map(call, *[(arg,) for arg in args]))\E/out.append(call(*args))/' \
 	test_an_interrupt_wherever_one_can_arrive test_capture_file
 mutant "an existing file is overwritten" _capture/session.py \
-	's/_impl\.land\(made, open, path, .xb., 0\)/_impl.land(made, open, path, "wb", 0)/; s/\Qif os.path.lexists(path):\E/if False:/' \
+	's/_impl\.land\(made, open, path, .xb., 0, /_impl.land(made, open, path, "wb", 0, /; s/\Qif os.path.lexists(path):\E/if False:/' \
 	test_an_existing_file_is_never_overwritten test_capture_file
+mutant "a capture file takes the mode the umask leaves" _capture/session.py \
+	's/\Qpartial(os.open, mode=0o600)\E/partial(os.open, mode=0o666)/' \
+	test_the_file_is_its_owners_alone_whatever_the_umask test_capture_file
 mutant "an existing file is not looked for before the capture opens" _capture/session.py \
 	's/\Qif os.path.lexists(path):\E/if False:/' \
 	test_an_existing_file_is_never_overwritten test_capture_file

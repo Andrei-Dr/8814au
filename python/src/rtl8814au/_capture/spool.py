@@ -22,7 +22,7 @@ import os
 import struct
 
 from . import _impl, _py
-from .session import _exists, _file_error, _quietly, _whole
+from .session import _exists, _file_error, _new_file, _quietly, _whole
 from .. import pcap
 from ..errors import CaptureError
 
@@ -54,7 +54,7 @@ def _make(path, made):
     if os.path.lexists(path):
         raise _exists(path)
     try:
-        _impl.land(made, open, path, 'xb', 0)
+        _new_file(made, path)
     except OSError as error:
         raise _file_error(error, path) from None
 

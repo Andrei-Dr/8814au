@@ -20,6 +20,7 @@ import os
 import threading
 import time
 import weakref
+from functools import partial
 from itertools import islice
 from operator import length_hint
 
@@ -44,6 +45,16 @@ _IDLE_WAIT_MS = 1000                        # one wait for a block when no deadl
 _NO_LIMIT = 1 << 62
 _NS_PER_MS = 1000000
 _ACQUIRE = type(threading.Lock()).acquire   # the lock's acquire, for _impl.land (3.11 and 3.12 have no Lock class)
+# The opener of every file a capture makes: mode 0600, so no other user reads the frames in it, whatever the umask
+# (a capture runs as root). It is called with the flags of mode "x" (O_CREAT|O_EXCL): the call fails if anything,
+# a symbolic link included, is at the path, so a link is never followed. A partial object of os.open, not a
+# function of Python: _impl.land's open() then runs no instruction of Python between making the file and landing it.
+_PRIVATE = partial(os.open, mode=0o600)
+
+
+def _new_file(made, path):
+    """A new file at path (mode "x", 0600, unbuffered), landed in the list made inside the call that makes it."""
+    _impl.land(made, open, path, 'xb', 0, None, None, None, True, _PRIVATE)
 
 
 def _whole(name, value, least):
@@ -167,7 +178,7 @@ def _capture(backend, path, format, snaplen, duration_ms, max_frames, max_bytes,
         # The file is made only now, with the ring open: a capture that cannot start leaves no file behind.
         # Mode "x": the call fails if anything is at that path.
         try:
-            _impl.land(made, open, path, 'xb', 0)
+            _new_file(made, path)
             _write_all(made[0].fileno(), header)
         except OSError as error:
             raise _file_error(error, path) from None

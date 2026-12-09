@@ -9,6 +9,7 @@ converts to exactly the file capture() would have written from the same blocks.
 import errno
 import os
 import shutil
+import stat
 import struct
 import tempfile
 import unittest
@@ -192,6 +193,18 @@ class Spool(Base):
         with self.assertRaises(CaptureError):
             spool.convert(self.path, target, 'pcap')
         self.assertEqual(self.data(target), b'theirs')
+
+    def test_a_spool_and_its_conversion_are_their_owners_alone_whatever_the_umask(self):
+        # both hold other people's frames: no other user may read them, even under a umask of 0
+        old = os.umask(0)
+        try:
+            self.spooled()
+            out = self.dir + '/a.pcapng'
+            spool.convert(self.path, out)
+        finally:
+            os.umask(old)
+        for path in (self.path, out):
+            self.assertEqual(stat.S_IMODE(os.lstat(path).st_mode), 0o600, path)
 
     def test_a_block_that_was_given_back_cannot_be_written(self):
         self.fk.script.extend([arrive(self.fk, 2), arrive(self.fk, 2, start=2)])
