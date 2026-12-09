@@ -14,8 +14,9 @@ import warnings
 from rtl8814au import _capture
 from rtl8814au import _schema
 from rtl8814au import manifest
+from rtl8814au import radiotap
 from rtl8814au._capture import _impl, _py
-from rtl8814au._capture.frame import Frame, PyFrame
+from rtl8814au._capture.frame import Frame, PyFrame, helper_frame
 
 FAST = 'rtl8814au._capture._fast'
 PURE = {'c_extension': 'absent', 'c_extension_version': None, 'parser': 'python', 'harvest': 'python',
@@ -90,10 +91,45 @@ class EngineInfo(unittest.TestCase):
                          ('present', 'python', 'c', 'python'))
 
     def test_a_job_the_helper_has_only_a_part_of_is_python(self):
-        for part in (('harvest',), ('frames', 'FrameBase'), ('harvest', 'frames')):
+        for part in (('harvest',), ('frames', 'FrameBase'), ('harvest', 'frames'), ('apply', 'harvest', 'frames')):
             self.install(fake_helper(jobs=part))
-            self.assertEqual(_capture.engine_info()['harvest'], 'python', part)
+            info = _capture.engine_info()
+            self.assertEqual((info['harvest'], info['parser']), ('python', 'python'), part)
             self.assertEqual(_impl.frame_maker(), (_py.frames, PyFrame), part)
+
+    def test_the_parser_is_the_helpers_only_for_frames_the_helper_makes(self):
+        # apply without the harvest job serves nothing: the frames are Python's, and so is their parser
+        self.install(fake_helper(jobs=('apply', 'write_records')))
+        self.assertEqual(_capture.engine_info()['parser'], 'python')
+        self.assertIsNone(_impl.frame_maker()[1]._apply)
+        # with it, the class a capture is handed reads its frames' full rtap through the helper's apply
+        mod = fake_helper()
+        self.install(mod)
+        self.assertEqual(_capture.engine_info()['parser'], 'c')
+        self.assertIs(_impl.frame_maker()[1]._apply, mod.apply)
+        # a helper that makes frames and has no apply: the helper's frames, Python's parser
+        self.install(fake_helper(jobs=('harvest', 'frames', 'FrameBase')))
+        self.assertEqual(_capture.engine_info()['parser'], 'python')
+        self.assertIsNone(_impl.frame_maker()[1]._apply)
+        self.assertIsNone(PyFrame._apply)
+
+    def test_a_frames_full_rtap_is_read_through_the_class_parser_and_single_keys_are_not(self):
+        calls = []
+
+        def apply(table, buf, off, avail):
+            calls.append((bytes(table), bytes(buf), off, avail))
+            return radiotap._Layout(buf, off).record(buf, off)
+        cls = helper_frame(FakeBase, apply)
+        frame = cls.__new__(cls)
+        frame.data = bytes.fromhex('000012002e480000106c64144001c9000000') + b'body'
+        frame.ts_ns, frame.len, frame.cap_len = 1, 22, 22
+        self.assertEqual((frame.rtap['freq'], frame.rtap['signal_dbm'], frame.fcs_len), (5220, -55, 4))
+        self.assertEqual(calls, [])
+        whole = frame.rtap.to_dict()
+        self.assertEqual(calls, [(radiotap._Layout(frame.data, 0).packed, frame.data, 0, 18)])
+        self.assertEqual(whole, radiotap.parse_rx(frame.data).to_dict())
+        self.assertEqual(frame.to_json()['rtap'], whole)
+        self.assertEqual(len(calls), 2)
 
     # what a capture is handed is what engine_info() names, job by job
 

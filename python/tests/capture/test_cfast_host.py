@@ -19,6 +19,7 @@ import tempfile
 import unittest
 import zlib
 
+from rtl8814au import radiotap
 from rtl8814au._capture import _equiv, _py
 from rtl8814au._capture.frame import PyFrame
 
@@ -133,6 +134,46 @@ class UnderTheSanitizers(unittest.TestCase):
         cut = [c for c in (alone(case) for case in cases) if c is not None]
         self.assertGreater(len(cut), rounds // 2)
         self.run_inputs(cases + cut)
+
+    def run_lines(self, lines):
+        if self.program is None:
+            unavailable(self, self.why)
+        path = os.path.join(self.tmp, 'headers.txt')
+        with open(path, 'w', encoding='ascii') as f:
+            f.write(''.join(line + '\n' for line in lines))
+        done = subprocess.run(self.launch + [self.program, path], env=ENV, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.assertEqual(done.returncode, 0, done.stderr.decode('utf-8', 'replace')[-3000:])
+        self.assertEqual(done.stderr, b'')
+        got = done.stdout.decode('ascii').splitlines()
+        self.assertEqual(len(got), len(lines))
+        return got
+
+    def test_radiotap_values_are_read_where_the_layout_says_and_never_outside_the_header(self):
+        rounds = int(os.environ.get('RTL8814AU_FUZZ_N', '6000')) // 2
+        lines, want, loose = [], [], []
+        rng = _equiv._Rand(312)
+        for _, (buf, off) in _equiv.headers(rounds):
+            layout = radiotap._Layout(buf, off)
+            packed = layout.packed
+            # the header alone, at its exact size: a read behind it_len stops the run
+            header = buf[off:off + layout.it_len]
+            lines.append('A %s 0 %d %s' % (packed.hex(), len(header), header.hex()))
+            want.append('A ' + ' '.join('-' if v is None else str(v) for v in layout.record(header, 0)))
+            # one byte short: a value that reaches the last byte is refused, and nothing is read there
+            lines.append('A %s 0 %d %s' % (packed.hex(), len(header) - 1, header[:-1].hex()))
+            reaches_end = any(at + radiotap._SIZE[code] == layout.it_len for _, at, code in layout.table)
+            want.append('A ! beyond' if reaches_end else want[-1])
+            # a table that lies (a byte of it changed), and bytes that are no table: any answer, never a crash
+            lie = bytearray(packed)
+            lie[rng.below(len(lie))] = rng.below(256)
+            loose.append('A %s 0 %d %s' % (bytes(lie).hex(), len(header), header.hex()))
+            loose.append('A %s %d %d %s' % (bytes(lie[:rng.below(len(lie) + 1)]).hex() or '-', rng.below(4),
+                                            rng.below(len(header) + 2), header.hex()))
+        self.assertGreater(want.count('A ! beyond'), rounds // 4)
+        self.assertEqual(self.run_lines(lines), want)
+        got = self.run_lines(loose)
+        self.assertTrue(all(line.startswith('A') for line in got))
+        self.assertGreater(sum(1 for line in got if line.startswith('A !')), rounds // 4)
 
     def test_edges_of_the_arguments(self):
         block = bytearray(1024)

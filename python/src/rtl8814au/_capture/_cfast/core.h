@@ -160,4 +160,30 @@ int cap_records_next(struct cap_walk *w, struct cap_records *r, struct cap_piece
  */
 int cap_pieces_sent(struct cap_piece *pieces, int first, int n, size_t sent);
 
+/*
+ * Radiotap values read where a layout says, and nothing more: the twin of the raw record radiotap.py unpacks.
+ * There is no field table and no presence walk here. Which fields a header has and where they lie is worked
+ * out by the one rule in radiotap.py, once per header shape, and handed over packed:
+ *
+ *   2 bytes  slots of the record (little-endian), 2 bytes zero
+ *   then per value 4 bytes: its slot, its kind (CAP_U8 ...), its offset from the header's start (16 bits,
+ *   little-endian)
+ *
+ * Values are little-endian, as radiotap is on every machine.
+ */
+#define CAP_U8 0
+#define CAP_S8 1
+#define CAP_U16 2
+#define CAP_U32 3
+
+/* The slots and the number of values of a packed layout: 0, or -1 for bytes that are not one. */
+int cap_layout(const uint8_t *table, uint64_t len, int *slots, int *values);
+
+/*
+ * Value i of a layout cap_layout() accepted, read from a header of which avail bytes are there: 0 with *slot
+ * and *value, -1 when the entry names no slot or kind (the layout lies), -2 when the value lies beyond avail.
+ */
+int cap_value(const uint8_t *table, int i, int slots, const uint8_t *header, uint64_t avail, int *slot,
+	      int64_t *value);
+
 #endif

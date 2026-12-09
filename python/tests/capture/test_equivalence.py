@@ -15,7 +15,7 @@ import types
 import unittest
 
 import withhelper
-from rtl8814au import _capture
+from rtl8814au import _capture, radiotap
 from rtl8814au._capture import _equiv, _impl, _py
 from rtl8814au._capture.frame import PyFrame
 
@@ -35,6 +35,7 @@ def twin(**replaced):
     mod = types.ModuleType(FAST)
     mod.ABI, mod.VERSION, mod.FrameBase = _impl.ABI, 'twin', PyBase
     mod.harvest, mod.frames, mod.write_records = _py.harvest, _py.frames, _py.write_records
+    mod.apply = lambda table, buf, off, avail: radiotap._Layout(buf, off).record(buf, off)
     for name, value in replaced.items():
         setattr(mod, name, value)
     return mod
@@ -106,6 +107,17 @@ def rows_not_written(ring, base, block_bytes, table):
     return count
 
 
+def record_changed(change):
+    def apply(table, buf, off, avail):
+        return change(radiotap._Layout(buf, off).record(buf, off))
+    return apply
+
+
+def reads_one_byte_off(table, buf, off, avail):
+    layout = radiotap._Layout(buf, off)
+    return layout._pick(layout._unpack(bytes(buf[off:off + avail]) + b'\x00', layout.prefix + 1) + (None,))
+
+
 def through(change):
     """A record writer that writes what the Python one writes, changed by change(bytes)."""
     def write(fd, ring, base, block_bytes, kind, limit, room):
@@ -157,6 +169,13 @@ LIARS = {'a record without its last byte': dict(write_records=through(lambda dat
          'the limit ignored': dict(write_records=no_limit), 'any kind taken': dict(write_records=any_kind),
          'bytes written before a refusal': dict(write_records=writes_a_lying_block),
          'the writer raises': dict(write_records=blows_up),
+         'a record in a list': dict(apply=record_changed(list)),
+         'a signed value read unsigned': dict(apply=record_changed(
+             lambda r: tuple(v + 256 if i == 4 and v is not None and v < 0 else v for i, v in enumerate(r)))),
+         'an absent value as 0': dict(apply=record_changed(lambda r: tuple(0 if v is None else v for v in r))),
+         'a record one slot short': dict(apply=record_changed(lambda r: r[:-1])),
+         'values read one byte off': dict(apply=reads_one_byte_off),
+         'apply raises': dict(apply=blows_up),
          'shape off by one': dict(harvest=shape_off_by_one), 'one frame short': dict(frames=one_frame_short),
          'another reason': dict(harvest=another_reason), 'another sentence': dict(frames=another_sentence),
          'never refuses': dict(harvest=never_refuses), 'bytes that are a bytearray': dict(frames=a_view_for_the_bytes),
@@ -222,12 +241,20 @@ class Installed(unittest.TestCase):
             self.assertGreater(result['differences'], 0, name)
             self.assertLessEqual(result['differences'], result['inputs'], name)
             self.assertRegex(result['verdict'], r'^capture broken: the C and Python parsers disagree on %d inputs '
-                             r'\(first: (kept )?input \d+\)$' % result['differences'], name)
+                             r'\(first: (kept input|input|header) \d+\)$' % result['differences'], name)
             # "first" is a line for equiv_inputs.txt: it holds the input whole
-            case = _equiv.parse(result['first'])
-            self.assertEqual(_equiv.line_of(case), result['first'], name)
-            self.assertTrue(differs(liar, case), name)
-            self.assertFalse(differs(twin(), case), name)
+            if result['first'].startswith('rtap '):
+                self.assertIn('apply', replaced, name)
+                case = _equiv.parse_header(result['first'])
+                self.assertEqual(_equiv.header_line(case), result['first'], name)
+                self.assertTrue(_equiv.header_differs(liar, case), name)
+                self.assertFalse(_equiv.header_differs(twin(), case), name)
+            else:
+                self.assertNotIn('apply', replaced, name)
+                case = _equiv.parse(result['first'])
+                self.assertEqual(_equiv.line_of(case), result['first'], name)
+                self.assertTrue(differs(liar, case), name)
+                self.assertFalse(differs(twin(), case), name)
 
     def test_the_answer_is_about_what_is_installed_not_about_what_is_switched_off(self):
         self.install(twin(frames=one_frame_short))
@@ -240,24 +267,33 @@ class Installed(unittest.TestCase):
         broken = twin()
         del broken.frames, broken.FrameBase, broken.write_records     # then it does no job at all
         for mod in (broken, twin(harvest=None), twin(frames=5), twin(FrameBase=int), twin(write_records=None),
-                    twin(write_records=lambda *a: None)):
+                    twin(write_records=lambda *a: None), twin(apply=None), twin(apply=lambda *a: None)):
             self.install(mod)
             result = _capture.equivalence()
             self.assertEqual(result['status'], 'fail', result)
             self.assertTrue(result['verdict'].startswith('capture broken: '), result['verdict'])
 
     def test_a_helper_with_a_job_this_version_cannot_compare_is_not_vouched_for(self):
-        self.install(twin(apply=lambda *a: None))
-        result = _capture.equivalence()
+        result = _equiv.run(twin(), ['harvest', 'a job of a later version'])
         self.assertEqual((result['status'], result['inputs']), ('fail', 0))
-        self.assertIn('parser', result['verdict'])
+        self.assertIn('a job of a later version', result['verdict'])
+        self.assertTrue(result['verdict'].startswith('capture broken: '))
+
+    def test_a_helper_is_compared_in_the_jobs_it_does_and_in_no_other(self):
+        writer_only = twin(harvest=blows_up)
+        del writer_only.frames                      # then it does neither the harvest nor the parser job
+        self.install(writer_only)
+        self.assertEqual(_capture.engine_info(), {'c_extension': 'present', 'c_extension_version': 'twin',
+                                                  'parser': 'python', 'harvest': 'python', 'writer': 'c'})
+        self.assertEqual(_capture.equivalence()['status'], 'pass')
 
     def test_the_number_of_inputs_can_be_asked_for(self):
         self.install(twin())
-        self.assertEqual(_capture.equivalence(rounds=50)['inputs'], 50 + len(list(_equiv.kept())))
+        kept = len(list(_equiv.kept())) + len(list(_equiv.kept_headers()))
+        self.assertEqual(_capture.equivalence(rounds=50)['inputs'], 50 + 50 + kept)     # ring blocks, headers
         os.environ['RTL8814AU_EQUIV_N'] = '70'
         self.addCleanup(os.environ.pop, 'RTL8814AU_EQUIV_N', None)
-        self.assertEqual(_capture.equivalence()['inputs'], 70 + len(list(_equiv.kept())))
+        self.assertEqual(_capture.equivalence()['inputs'], 70 + 70 + kept)
 
     def test_a_kept_input_is_run_and_named(self):
         liar = twin(frames=one_frame_short)
@@ -265,8 +301,14 @@ class Installed(unittest.TestCase):
         path = os.path.join(self.enterContext(tempfile.TemporaryDirectory()), 'kept.txt')
         with open(path, 'w', encoding='ascii') as f:
             f.write('# a comment\n\n%s\n' % _equiv.line_of(case))
+        header = next(case for _, case in _equiv.headers(5))
+        with open(path, 'a', encoding='ascii') as f:
+            f.write('%s\n' % _equiv.header_line(header))
         self.assertEqual(list(_equiv.kept(path)), [('kept input 3', case)])
         self.assertEqual(_equiv.compare(liar, _equiv.kept(path)), (1, 1, ('kept input 3', _equiv.line_of(case))))
+        self.assertEqual(list(_equiv.kept_headers(path)), [('kept input 4', header)])
+        self.assertEqual(_equiv.compare_headers(twin(apply=blows_up), _equiv.kept_headers(path)),
+                         (1, 1, ('kept input 4', _equiv.header_line(header))))
 
 
 class Inputs(unittest.TestCase):
@@ -315,6 +357,21 @@ class Inputs(unittest.TestCase):
         self.assertEqual(set(harvests) | set(frame_answers),
                          set(('RingCorrupt', r) for r in reasons) | {('ValueError', None), 'read', 'made'})
 
+    def test_the_headers_are_headers_the_rule_follows_of_many_shapes(self):
+        shapes, chains, undecoded, values = set(), set(), 0, set()
+        for _, (buf, off) in _equiv.headers(_equiv.ROUNDS):
+            layout = radiotap._Layout(buf, off)             # raises if the rule cannot follow it
+            shapes.add(layout.packed)
+            chains.add((len(layout.record(buf, off)) - radiotap._FIXED) // 2)
+            undecoded += bool(layout.undecoded)
+            values.update(code for _, _, code in layout.table)
+            self.assertEqual(radiotap.parse_rx(buf, off).to_dict()['it_len'], layout.it_len)
+        self.assertGreater(len(shapes), _equiv.ROUNDS // 4)
+        self.assertEqual(chains, {0, 1, 2, 3, 4})
+        self.assertGreater(undecoded, _equiv.ROUNDS // 10)
+        self.assertEqual(values, {'B', 'b', 'H', 'I'})
+        self.assertEqual([c for _, c in _equiv.headers(30)], [c for _, c in _equiv.headers(30)])
+
     def test_a_block_as_the_test_kernel_lays_it(self):
         import fakekernel
         frames = [(b'\x00\x00\x12\x00' + bytes(14), 40, 7, 9), (b'', 3, 8, 1)]
@@ -344,6 +401,9 @@ class TheHelperBuiltHere(unittest.TestCase):
     def test_it_agrees_on_every_header_the_drivers_builder_emits(self):
         headers = [header for header, _ in rtap_oracle.vectors()]
         self.assertEqual(len(headers), rtap_oracle.LINES)
+        inputs, differences, first = _equiv.compare_headers(
+            self.fast, (('builder header', (b'\xee' * (i % 3) + h, i % 3)) for i, h in enumerate(headers)))
+        self.assertEqual((inputs, differences, first), (rtap_oracle.LINES, 0, None))
         # whole, as a frame with a body behind it, and cut inside the header
         payloads = headers + [h + bytes(24) for h in headers[::7]] + [h[:len(h) - 1 - i % 9] for i, h in enumerate(headers[::5])]
         inputs, differences, first = _equiv.compare(self.fast, (('header block', case) for case in _equiv.blocks_of(payloads)))
@@ -353,6 +413,8 @@ class TheHelperBuiltHere(unittest.TestCase):
     def test_more_inputs_than_a_box_runs(self):
         rounds = int(os.environ.get('RTL8814AU_FUZZ_N', '20000'))
         inputs, differences, first = _equiv.compare(self.fast, _equiv.corpus(rounds, seed=20261209))
+        self.assertEqual((inputs, differences, first), (rounds, 0, None))
+        inputs, differences, first = _equiv.compare_headers(self.fast, _equiv.headers(rounds, seed=20261209))
         self.assertEqual((inputs, differences, first), (rounds, 0, None))
 
 

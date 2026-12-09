@@ -392,7 +392,68 @@ done:
 			     (unsigned long long)r.cut, (unsigned long long)r.malformed);
 }
 
+PyDoc_STRVAR(apply_doc,
+"apply(table, buf, off, avail) -> tuple\n\n"
+"The raw radiotap record of the header at buf[off:], of which avail bytes are there: one value per slot of\n"
+"the layout table (radiotap.py packs one per header shape), None for a slot the layout does not have. It\n"
+"reads where the table says and knows no radiotap rule. ValueError for a table that is not one, and for a\n"
+"value that lies beyond avail.");
+
+static PyObject *fast_apply(PyObject *self, PyObject *args)
+{
+	PyObject *table_obj, *buf_obj, *out = NULL, *number;
+	long long off, avail;
+	Py_buffer table, buf;
+	const char *wrong = NULL;
+	int slots, values, i, slot, got;
+	int64_t value;
+
+	(void)self;
+	if (!PyArg_ParseTuple(args, "OOLL:apply", &table_obj, &buf_obj, &off, &avail))
+		return NULL;
+	if (PyObject_GetBuffer(table_obj, &table, PyBUF_SIMPLE) < 0)
+		return NULL;
+	if (take_ring(buf_obj, &buf) < 0) {
+		PyBuffer_Release(&table);
+		return NULL;
+	}
+	if (table.itemsize != 1 || cap_layout(table.buf, (uint64_t)table.len, &slots, &values) < 0)
+		wrong = "the layout table is not one";
+	else if (off < 0 || avail < 0 || off > buf.len || avail > buf.len - off)
+		wrong = "the header does not lie inside the buffer";
+	else
+		out = PyTuple_New(slots);
+	if (out) {
+		for (i = 0; i < slots; i++) {
+			Py_INCREF(Py_None);
+			PyTuple_SetItem(out, i, Py_None);
+		}
+		for (i = 0; i < values; i++) {
+			got = cap_value(table.buf, i, slots, (const uint8_t *)buf.buf + off, (uint64_t)avail, &slot,
+					&value);
+			if (got < 0) {
+				wrong = got == -1 ? "the layout table is not one" :
+					"a value of the layout lies beyond the bytes of the header";
+				break;
+			}
+			number = PyLong_FromLongLong(value);
+			if (!number || PyTuple_SetItem(out, slot, number) < 0) {
+				Py_CLEAR(out);
+				break;
+			}
+		}
+	}
+	PyBuffer_Release(&buf);
+	PyBuffer_Release(&table);
+	if (wrong) {
+		Py_CLEAR(out);
+		PyErr_SetString(PyExc_ValueError, wrong);
+	}
+	return out;
+}
+
 static PyMethodDef fast_methods[] = {
+	{"apply", fast_apply, METH_VARARGS, apply_doc},
 	{"harvest", fast_harvest, METH_VARARGS, harvest_doc},
 	{"frames", fast_frames, METH_VARARGS, frames_doc},
 	{"write_records", fast_write_records, METH_VARARGS, write_records_doc},
@@ -450,7 +511,8 @@ static PyModuleDef_Slot fast_slots[] = {
 static struct PyModuleDef fast_module = {
 	PyModuleDef_HEAD_INIT,
 	"rtl8814au._capture._fast",
-	"The C helper of the rtl8814au capture engine: the twins of _py.harvest, _py.frames and _py.write_records.",
+	"The C helper of the rtl8814au capture engine: the twins of _py.harvest, _py.frames and _py.write_records,\n"
+	"and apply, which reads a radiotap header's raw record where a layout of radiotap.py says.",
 	sizeof(module_state),
 	fast_methods,
 	fast_slots,

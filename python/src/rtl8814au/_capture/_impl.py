@@ -16,7 +16,9 @@ ABI = 1
 # job name in engine_info() -> what a helper must have to do it. A helper does a job with all of these or
 # not at all, and engine_info() and the two functions below that hand out the implementation ask the same
 # question (_does), so a capture's report names what served it.
-_JOBS = (('parser', ('apply',)), ('harvest', ('harvest', 'frames', 'FrameBase')), ('writer', ('write_records',)))
+# The parser job is the raw radiotap record of a frame the helper made, so it needs the harvest job's names too.
+_JOBS = (('parser', ('apply', 'harvest', 'frames', 'FrameBase')), ('harvest', ('harvest', 'frames', 'FrameBase')),
+         ('writer', ('write_records',)))
 _NEEDS = dict(_JOBS)
 
 _UNSET = object()
@@ -71,7 +73,7 @@ def frame_maker():
     from .frame import PyFrame, helper_frame
     mod = helper()
     if _does(mod, 'harvest'):
-        return mod.frames, helper_frame(mod.FrameBase)
+        return mod.frames, helper_frame(mod.FrameBase, mod.apply if _does(mod, 'parser') else None)
     return _py.frames, PyFrame
 
 

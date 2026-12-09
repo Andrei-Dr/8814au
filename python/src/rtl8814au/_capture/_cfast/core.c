@@ -351,3 +351,46 @@ int cap_pieces_sent(struct cap_piece *pieces, int first, int n, size_t sent)
 	}
 	return first;
 }
+
+int cap_layout(const uint8_t *table, uint64_t len, int *slots, int *values)
+{
+	if (len < 4 || (len - 4) % 4 || table[2] || table[3])
+		return -1;
+	if ((len - 4) / 4 > 4096)
+		return -1;
+	*slots = table[0] | table[1] << 8;
+	*values = (int)((len - 4) / 4);
+	return 0;
+}
+
+int cap_value(const uint8_t *table, int i, int slots, const uint8_t *header, uint64_t avail, int *slot,
+	      int64_t *value)
+{
+	static const uint8_t size[] = {1, 1, 2, 4};     /* CAP_U8, CAP_S8, CAP_U16, CAP_U32 */
+	const uint8_t *entry = table + 4 + 4 * (size_t)i, *p;
+	uint32_t at = (uint32_t)entry[2] | (uint32_t)entry[3] << 8;
+	uint32_t v;
+
+	if (entry[0] >= slots || entry[1] > CAP_U32)
+		return -1;
+	if ((uint64_t)at + size[entry[1]] > avail)
+		return -2;
+	p = header + at;
+	*slot = entry[0];
+	switch (entry[1]) {
+	case CAP_U8:
+		*value = p[0];
+		break;
+	case CAP_S8:
+		*value = p[0] < 128 ? p[0] : (int64_t)p[0] - 256;
+		break;
+	case CAP_U16:
+		*value = (int64_t)((uint32_t)p[0] | (uint32_t)p[1] << 8);
+		break;
+	default:
+		v = (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+		*value = (int64_t)v;
+		break;
+	}
+	return 0;
+}

@@ -26,8 +26,12 @@ import test_frame
 import test_harvest
 import test_write_records
 import withhelper
+from rtl8814au import radiotap
 from rtl8814au._capture import _py
 from rtl8814au._capture.frame import Frame, PyFrame, helper_frame
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir))     # rtap_oracle is one up
+import rtap_oracle  # noqa: E402
 
 BLOCK = 4096
 
@@ -38,7 +42,7 @@ class Twin(object):
 
     def setUp(self):
         fast = self.fast = withhelper.helper(self)
-        made = self.made = helper_frame(fast.FrameBase)
+        made = self.made = helper_frame(fast.FrameBase, fast.apply)
 
         def frames(ring, base, block_bytes, start, limit, cls):
             return fast.frames(ring, base, block_bytes, start, limit, made if cls is PyFrame else cls)
@@ -222,6 +226,100 @@ class Writer(Twin, test_write_records.Writer):
     def setUp(self):
         self.pure_write = _py.write_records
         super().setUp()
+
+
+class Apply(unittest.TestCase):
+    """apply(): the raw radiotap record read where a layout says. It must give what the layout's own unpack
+    gives, for every header, and has no say in what a header means."""
+
+    def setUp(self):
+        self.fast = withhelper.helper(self)
+
+    def test_every_header_the_drivers_builder_emits(self):
+        vectors = rtap_oracle.vectors()
+        self.assertEqual(len(vectors), rtap_oracle.LINES)
+        layouts = set()
+        for header, inputs in vectors:
+            layout = radiotap._Layout(header, 0)
+            layouts.add(layout.packed)
+            want = layout.record(header, 0)
+            got = self.fast.apply(layout.packed, header, 0, len(header))
+            self.assertEqual((type(got), got), (tuple, want), header.hex())
+            self.assertEqual([type(v) for v in got], [type(v) for v in want])
+        self.assertEqual(len(layouts), rtap_oracle.LAYOUTS)
+        # and through a frame the helper serves: the catalog's rtap, read through apply, is what the
+        # builder's inputs say
+        cls = helper_frame(self.fast.FrameBase, self.fast.apply)
+        seen = []
+        for header, inputs in vectors[::97]:
+            buf = bytearray(4096)
+            fakekernel.write_block(buf, 0, [(header + bytes(10), len(header) + 10, 1, 2)])
+            frame = self.fast.frames(buf, 0, 4096, 0, 1, cls)[0]
+            self.assertEqual(frame.rtap.to_dict(), rtap_oracle.expected(header, inputs))
+            self.assertEqual(dict(frame.rtap), frame.rtap.to_dict())
+            seen.append(frame.rtap._apply)
+        self.assertEqual(set(seen), {self.fast.apply})
+
+    def test_a_header_anywhere_in_a_buffer_of_any_kind(self):
+        header = test_frame.OFDM
+        layout = radiotap._Layout(header, 0)
+        want = layout.record(header, 0)
+        for buf, off in ((header, 0), (b'\xee' * 7 + header + b'\x77' * 9, 7), (bytearray(b'\xee' + header), 1),
+                         (memoryview(b'\xee' * 100 + header), 100)):
+            self.assertEqual(self.fast.apply(layout.packed, buf, off, len(header)), want)
+        self.assertEqual(want[4], -55)                  # a signed value, and the slots without one
+        self.assertEqual(want[7:], (None,) * 8)
+
+    def test_values_are_never_read_outside_the_bytes_given(self):
+        header = test_frame.OFDM
+        packed = radiotap._Layout(header, 0).packed
+        for buf, off, avail in ((header, 0, 15), (header, 0, 0), (header[:15], 0, 15), (header, 0, 19), (header, 1, 18),
+                                (header, -1, 18), (header, 0, -1), (header, 19, 0), (b'', 0, 18), (header, 1 << 62, 1),
+                                (header, 0, 17), (b'\xee' + header, 1, 17), (b'\xee' + header, 2, 17)):
+            with self.assertRaises(ValueError):
+                self.fast.apply(packed, buf, off, avail)
+        self.assertEqual(len(self.fast.apply(packed, header, 0, 18)), 15)       # its last value ends with it
+
+    def test_a_table_that_is_not_one_is_refused(self):
+        header = test_frame.OFDM
+        packed = radiotap._Layout(header, 0).packed
+        for table in (b'', packed[:3], packed[:-1], packed + b'\x00', b'\x0f\x00\x01\x00', b'\x0f\x00\x00\x01',
+                      packed[:4] + bytes([15, 0, 0, 0]), packed[:4] + bytes([0, 4, 0, 0]), b'\x00\x00\x00\x00' + bytes(4)):
+            with self.assertRaises(ValueError):
+                self.fast.apply(table, header, 0, len(header))
+        self.assertEqual(self.fast.apply(b'\x00\x00\x00\x00', header, 0, len(header)), ())
+        self.assertEqual(self.fast.apply(b'\x02\x00\x00\x00', header, 0, len(header)), (None, None))
+        for bad in (None, 'text', 7):
+            with self.assertRaises(TypeError):
+                self.fast.apply(bad, header, 0, len(header))
+        for bad in (None, 'text', 7, array.array('I', [0])):
+            with self.assertRaises(TypeError):
+                self.fast.apply(packed, bad, 0, 4)
+        with self.assertRaises(ValueError):
+            self.fast.apply(array.array('I', [15]), header, 0, len(header))     # words, not bytes
+
+    def test_random_tables_and_headers_end_in_a_record_or_a_refusal(self):
+        import random
+        rng = random.Random(8814)
+        header = bytes(rng.randrange(256) for _ in range(64))
+        records = refused = 0
+        for _ in range(20000):
+            slots = rng.choice((0, 1, 4, 15, 23, 300))
+            table = struct.pack('<HH', slots, rng.choice((0, 0, 0, 0, 0, 1)))
+            for _ in range(rng.randrange(6)):
+                table += struct.pack('<BBH', rng.choice((0, 1, 3, 14, 22, 23, 255)), rng.choice((0, 1, 2, 3, 3, 2, 4, 255)),
+                                     rng.choice((0, 1, 7, 57, 58, 59, 60, 61, 63, 64, 65535)))
+            table = table[:len(table) - rng.choice((0, 0, 0, 0, 1))]
+            try:
+                got = self.fast.apply(table, header, rng.randrange(3), rng.choice((0, 8, 60, 61)))
+            except ValueError:
+                refused += 1
+                continue
+            records += 1
+            self.assertEqual(len(got), table[0] | table[1] << 8)
+            self.assertTrue(all(v is None or -128 <= v < 1 << 32 for v in got))
+        self.assertGreater(records, 500, (records, refused))
+        self.assertGreater(refused, 500, (records, refused))
 
 
 class ItsOwn(unittest.TestCase):

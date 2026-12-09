@@ -12,6 +12,10 @@
  *   R <frames> <bytes> <cut> <malformed> <crc32 of the records>     or  R -1 <reason> | <sentence>
  *                                                                   or  R ! kind   or   R ! negative
  *
+ * A line `A table-as-hex offset avail buffer-as-hex` is a radiotap header instead: its values are read where
+ * the layout table says, as the helper's apply() does, and printed in slot order (- for a slot without a
+ * value), or `A ! table`, `A ! buffer`, `A ! beyond`.
+ *
  * The ring and the table are allocated at exactly their sizes: a read or a write one byte outside either
  * stops the run. The records are laid out in small shares (two frames' worth of pieces and scratch) and
  * "written" to a sink that takes a few bytes at a time, as a write call may: the pieces must come out whole
@@ -173,6 +177,77 @@ static void records(int64_t base, int64_t block_bytes, int64_t kind, int64_t mos
 		       r.malformed, crc);
 }
 
+static uint8_t *unhex(const char *hex, size_t *n)
+{
+	size_t i, len = strspn(hex, "0123456789abcdef") / 2;
+	uint8_t *out = malloc(len ? len : 1);
+
+	if (!out)
+		exit(3);
+	for (i = 0; i < len; i++)
+		out[i] = (uint8_t)(nibble(hex[2 * i]) << 4 | nibble(hex[2 * i + 1]));
+	*n = len;
+	return out;
+}
+
+/* what apply() does: `A table offset avail buffer` */
+static void apply(char *line)
+{
+	char *table_hex = strtok(line + 2, " \r\n"), *off_text = strtok(NULL, " \r\n");
+	char *avail_text = strtok(NULL, " \r\n"), *buf_hex = strtok(NULL, " \r\n");
+	size_t table_len, buf_len;
+	uint8_t *table, *buf;
+	long long off, avail;
+	int64_t value, *record = NULL;
+	char *seen = NULL;
+	int slots = 0, values = 0, i, slot, got = 0;
+
+	if (!table_hex || !off_text || !avail_text) {
+		fprintf(stderr, "not a header line\n");
+		exit(2);
+	}
+	if (table_hex[0] == '-')                /* an empty table is written as - */
+		table_hex = "";
+	table = unhex(table_hex, &table_len);
+	buf = unhex(buf_hex ? buf_hex : "", &buf_len);
+	off = strtoll(off_text, NULL, 10);
+	avail = strtoll(avail_text, NULL, 10);
+	if (cap_layout(table, table_len, &slots, &values) < 0) {
+		printf("A ! table\n");
+	} else if (off < 0 || avail < 0 || (unsigned long long)off > buf_len ||
+		   (unsigned long long)avail > buf_len - (size_t)off) {
+		printf("A ! buffer\n");
+	} else {
+		record = malloc(slots ? (size_t)slots * sizeof(*record) : 1);
+		seen = calloc(slots ? (size_t)slots : 1, 1);
+		if (!record || !seen)
+			exit(3);
+		for (i = 0; i < values && got == 0; i++) {
+			got = cap_value(table, i, slots, buf + off, (uint64_t)avail, &slot, &value);
+			if (got == 0) {
+				record[slot] = value;
+				seen[slot] = 1;
+			}
+		}
+		if (got < 0) {
+			printf("A ! %s\n", got == -1 ? "table" : "beyond");
+		} else {
+			printf("A");
+			for (i = 0; i < slots; i++) {
+				if (seen[i])
+					printf(" %" PRId64, record[i]);
+				else
+					printf(" -");
+			}
+			printf("\n");
+		}
+	}
+	free(record);
+	free(seen);
+	free(table);
+	free(buf);
+}
+
 int main(int argc, char **argv)
 {
 	FILE *in;
@@ -189,6 +264,10 @@ int main(int argc, char **argv)
 	while (getline(&line, &space, in) > 0) {
 		if (line[0] == '#' || line[0] == '\n')
 			continue;
+		if (line[0] == 'A') {
+			apply(line);
+			continue;
+		}
 		if (sscanf(line, "%lld %lld %lld %lld %lld %lld %lld %lld %n", &base, &block_bytes, &start, &limit, &rows,
 			   &kind, &most, &room, &used) != 8 || rows < 0) {
 			fprintf(stderr, "not an input line: %.60s\n", line);

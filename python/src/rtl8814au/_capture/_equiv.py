@@ -3,8 +3,8 @@
 """The comparison behind equivalence(): the installed C helper against the pure-Python implementation.
 
 Both are given the same inputs and must give the same answers: the same harvest table for a ring block, or
-the same refusal, word for word; the same frames; and the same bytes in a capture file, with the same counts.
-The inputs are made here, so the check runs on any box
+the same refusal, word for word; the same frames; the same bytes in a capture file, with the same counts;
+and the same raw record for a radiotap header. The inputs are made here, so the check runs on any box
 with nothing but the package: ring blocks as the kernel lays them out, most of them then damaged the way a
 block can lie (a length, an offset or a count that is not true), with arguments at and beyond their edges.
 They come from a fixed seed, so "input 153" names the same block everywhere. equiv_inputs.txt beside this
@@ -18,11 +18,12 @@ import os
 import struct
 
 from . import _py
+from .. import radiotap
 from .frame import Frame, PyFrame, helper_frame
 
 SEED = 8814
 ROUNDS = 2000                   # inputs made per run; RTL8814AU_EQUIV_N in the environment says otherwise
-JOBS = ('harvest', 'writer')    # the jobs of engine_info() that compare() covers
+JOBS = ('parser', 'harvest', 'writer')      # the jobs of engine_info() that are compared here
 
 _BLOCK = struct.Struct('=IIIIIIQIIII')      # tpacket_block_desc with tpacket_hdr_v1, as the kernel writes it
 _FRAME = struct.Struct('=IIIIIIHH')         # the start of tpacket3_hdr
@@ -161,9 +162,7 @@ def corpus(rounds, seed=SEED):
         yield 'input %d' % i, _made(_Rand(seed * 1000003 + i))
 
 
-def kept(path=None):
-    """(name, input) for every input in equiv_inputs.txt: one per line, `base block_bytes start limit rows
-    kind most room ring-as-hex`; a line that begins with # is a comment."""
+def _kept_lines(path):
     if path is None:
         path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'equiv_inputs.txt')
     with open(path, encoding='ascii') as file:
@@ -171,7 +170,99 @@ def kept(path=None):
     for number, line in enumerate(lines, 1):
         line = line.strip()
         if line and not line.startswith('#'):
+            yield number, line
+
+
+def kept(path=None):
+    """(name, input) for every ring block in equiv_inputs.txt: one per line, `base block_bytes start limit
+    rows kind most room ring-as-hex`; a line that begins with # is a comment."""
+    for number, line in _kept_lines(path):
+        if not line.startswith('rtap '):
             yield 'kept input %d' % number, parse(line)
+
+
+def kept_headers(path=None):
+    """(name, (buffer, offset)) for every radiotap header in equiv_inputs.txt: `rtap offset buffer-as-hex`."""
+    for number, line in _kept_lines(path):
+        if line.startswith('rtap '):
+            yield 'kept input %d' % number, parse_header(line)
+
+
+def header_line(case):
+    """A radiotap header input as one line of equiv_inputs.txt."""
+    return 'rtap %d %s' % (case[1], bytes(case[0]).hex())
+
+
+def parse_header(line):
+    fields = line.split()
+    return (bytes.fromhex(fields[2]) if len(fields) > 2 else b''), int(fields[1])
+
+
+def _header(rng):
+    """One radiotap header that the rule can follow, of a random shape: any of the fields the rule knows in
+    the first presence word, then up to four further words (a per-chain signal and antenna, now and then
+    other fields), every byte behind the presence words random. Returns (buffer, offset of the header)."""
+    words = [0]
+    for bit in range(len(radiotap._FIELDS)):
+        if rng.below(100) < (55 if bit in radiotap.DECODED else 12):
+            words[0] |= 1 << bit
+    for _ in range(rng.pick((0, 0, 0, 1, 2, 3, 4))):
+        words.append((1 << 5 | 1 << 11) if rng.below(8) else 1 << rng.below(len(radiotap._FIELDS)) | 1 << 5)
+    at = 4 + 4 * len(words)
+    for word in words:
+        for bit in range(len(radiotap._FIELDS)):
+            if word >> bit & 1:
+                size, align = radiotap._FIELDS[bit]
+                at = ((at + align - 1) & -align) + size
+    body = bytes([rng.below(256) for _ in range(at - 4 - 4 * len(words))])
+    last = len(words) - 1
+    head = b''.join([struct.pack('<I', word | (0 if i == last else 0xa0000000)) for i, word in enumerate(words)])
+    header = struct.pack('<BBH', 0, 0, at) + head + body
+    front = bytes([0xee]) * rng.pick((0, 0, 1, 3, 96))
+    return front + header + bytes([0x77]) * rng.pick((0, 0, 4, 40)), len(front)
+
+
+def headers(rounds, seed=SEED):
+    """(name, (buffer, offset)) for the radiotap headers made from the seed."""
+    for i in range(rounds):
+        yield 'header %d' % i, _header(_Rand(seed * 7919 + i))
+
+
+def recorded(mod, case):
+    """The raw record of the header at case = (buffer, offset): through the helper mod's apply, or through
+    the layout's own unpack for mod None. The layout is the rule's, made for this header alone."""
+    buf, off = case
+    try:
+        layout = radiotap._Layout(buf, off)
+    except radiotap.RadiotapError as error:
+        return 'refused', error.reason              # by the rule, before either side reads a value
+    try:
+        if mod is None:
+            record = layout.record(buf, off)
+        else:
+            record = mod.apply(layout.packed, buf, off, layout.it_len)
+        return type(record), [(type(value), value) for value in record]
+    except Exception as error:
+        return _said(error)
+
+
+def header_differs(mod, case):
+    """Do the helper's apply and the Python unpack read this header differently?"""
+    return recorded(mod, case) != recorded(None, case)
+
+
+def compare_headers(mod, cases):
+    """Run every (name, (buffer, offset)) of cases through apply and through the Python unpack. Returns as
+    compare() does."""
+    inputs = differences = 0
+    first = None
+    for name, case in cases:
+        inputs += 1
+        if header_differs(mod, case):
+            differences += 1
+            if first is None:
+                first = name, header_line(case)
+    return inputs, differences, first
 
 
 def line_of(case):
@@ -248,7 +339,8 @@ def _written(write, case, sink):
 
 
 def answers(mod, case, sink, jobs=JOBS):
-    """What the helper mod, or the Python implementation for mod None, answers to one input, job by job."""
+    """What the helper mod, or the Python implementation for mod None, answers to one ring block, job by job
+    (the parser job has inputs of its own: compare_headers)."""
     out = []
     if 'harvest' in jobs:
         if mod is None:
@@ -309,9 +401,13 @@ def run(mod, jobs, rounds=None):
             'does none of the jobs this version of the SDK knows'
         return {'status': 'fail', 'inputs': 0, 'differences': 0, 'first': None,
                 'verdict': 'capture broken: the installed C helper %s' % what}
+    rounds = rounds_wanted() if rounds is None else rounds
     try:
         seen = compare(mod, kept(), jobs)
-        made = compare(mod, corpus(rounds_wanted() if rounds is None else rounds), jobs)
+        made = compare(mod, corpus(rounds), jobs)
+        if 'parser' in jobs:
+            for part in (compare_headers(mod, kept_headers()), compare_headers(mod, headers(rounds))):
+                made = made[0] + part[0], made[1] + part[1], made[2] or part[2]
     except Exception as error:                  # the inputs could not be made or read: nothing was shown
         return {'status': 'fail', 'inputs': 0, 'differences': 0, 'first': None,
                 'verdict': 'capture broken: the C helper could not be compared with the Python '
