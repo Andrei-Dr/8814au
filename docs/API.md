@@ -1201,7 +1201,7 @@ Set the monitor flags of a monitor interface, as iw dev IF set monitor FLAGS: th
 | Requires | `{"cmd": "NL80211_CMD_SET_INTERFACE"}` |
 | Requires | `{"iftype": "monitor"}` |
 | Requires | `{"monitor_flag": "$param:flags"}` |
-| Requires | `{"monitor_flag": "FCSFAIL", "when": {"iface_role": "vif"}}` |
+| Requires | `{"monitor_flag": "FCSFAIL"}` when the target is the monitor vif |
 | Precondition | `{"fixed_by": "iface.set_type", "iface_type": "monitor"}` |
 | Errors | `not_found`, `not_our_driver`, `permission`, `unsupported`, `invalid_argument`, `no_device`, `timeout`, `drift`, `kernel`, `wrong_state` |
 

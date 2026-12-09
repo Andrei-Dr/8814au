@@ -177,6 +177,19 @@ def cli_line(op, params, safety='read'):
     return line
 
 
+def requires_text(r):
+    """An x-requires entry as text: the requirement, then its condition (the target's role, or a parameter test)."""
+    base = '`%s`' % compact(dict((k, v) for k, v in r.items() if k != 'when'))
+    when = r.get('when')
+    if not when:
+        return base
+    if when == {'iface_role': 'vif'}:
+        return base + ' when the target is the monitor vif'
+    if when == {'iface_role': 'adapter'}:
+        return base + " when the target is the adapter's own interface"
+    return base + ' when `%s`' % compact(when)
+
+
 def op_table(cat):
     validate(cat)
     out = ['| Op | Safety | Privilege | Idempotent | Since | Summary |', '|:---|:---|:---|:---|:---|:---|']
@@ -208,7 +221,7 @@ def method_md(m):
         rest = dict((k, v) for k, v in t.items() if k != 'kind')
         out.append('| Transport | %s%s |' % (t.get('kind'), (' `%s`' % cell(compact(rest))) if rest else ''))
     for r in m['x-requires']:
-        out.append('| Requires | `%s` |' % cell(compact(r)))
+        out.append('| Requires | %s |' % cell(requires_text(r)))
     for r in m.get('x-preconditions', []):
         out.append('| Precondition | `%s` |' % cell(compact(r)))
     for e in m.get('x-effects', []):

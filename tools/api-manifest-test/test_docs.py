@@ -123,6 +123,19 @@ class Render(unittest.TestCase):
         self.assertIn('What it replaced (`previous`): [Ifname](#ifname)', text)
 
 
+class Requires(unittest.TestCase):
+    def test_a_requirement_with_a_role_condition_reads_as_text(self):
+        self.assertEqual(docs.requires_text({'monitor_flag': 'FCSFAIL', 'when': {'iface_role': 'vif'}}),
+                         '`{"monitor_flag": "FCSFAIL"}` when the target is the monitor vif')
+
+    def test_a_requirement_with_a_param_condition(self):
+        self.assertEqual(docs.requires_text({'monitor_flag': 'FCSFAIL', 'when': {'param': 'flags', 'contains': 'fcsfail'}}),
+                         '`{"monitor_flag": "FCSFAIL"}` when `{"contains": "fcsfail", "param": "flags"}`')
+
+    def test_a_plain_requirement(self):
+        self.assertEqual(docs.requires_text({'cmd': 'NL80211_CMD_SET_CHANNEL'}), '`{"cmd": "NL80211_CMD_SET_CHANNEL"}`')
+
+
 class Examples(unittest.TestCase):
     def setUp(self):
         self.worked = docs.WORKED
