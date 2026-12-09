@@ -59,6 +59,23 @@ def frame_maker():
     return _py.frames, PyFrame
 
 
+def land(out, call, *args):
+    """Append call(*args) to the list out, with no instruction of Python between the call and the append.
+
+    For a call whose result cannot be asked for twice: one that makes a descriptor, or a read that clears
+    what it read. An interrupt arrives between two instructions of Python. With `x = call()` it can arrive
+    after the call has returned and before x is set, and the result is gone for good. Here the call and the
+    append run inside one call into the interpreter's own code (list.extend over a map object), so the result
+    is in the list before an interrupt can be seen. A call that raises appends nothing."""
+    out.extend(map(call, *[(arg,) for arg in args]))
+
+
+def record_writer():
+    """The function that writes a block's frames to a file as records, for a capture that opens now."""
+    from . import _py
+    return _py.write_records
+
+
 def equivalence():
     """Do the installed C helper and the pure-Python implementation agree on this box?
 

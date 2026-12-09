@@ -20,8 +20,9 @@ import tempfile
 import time
 import unittest
 
+import interrupts
 from onlinux import packet_socket
-from rtl8814au._capture import _py, bpf, session
+from rtl8814au._capture import _impl, _py, backend as backendmod, bpf, ring as ringmod, session
 from rtl8814au._capture.backend import PacketBackend
 from rtl8814au._capture.frame import PyFrame
 from rtl8814au._capture.ring import Ring
@@ -59,7 +60,7 @@ def read(ring, want, wait_ms=2000):
     while len(out) < want and time.monotonic() < deadline:
         block = ring.next(50)
         if block is not None:
-            out += [f for f in _py.frames(block.lease, block.base, ring.block_bytes, 0, block.frames, PyFrame)
+            out += [f for f in _py.frames(block._lease, block.base, ring.block_bytes, 0, block.frames, PyFrame)
                     if number(f.data) is not None or len(f.data) < 60]
     return out
 
@@ -166,6 +167,35 @@ class Real(unittest.TestCase):
         self.assertGreaterEqual(ring.ring_freezes, 1)
         self.assertEqual((ring.frames_returned, ring.frames_unread, ring.accounting),
                          (0, ring.kernel_stored, 'exact'))
+
+    @packet_socket
+    def test_an_interrupt_around_a_statistics_read_loses_no_count(self):
+        # The kernel clears its counters when they are read. Wherever an interrupt arrives in that read, what
+        # the kernel answered is counted: sent == stored + dropped, by the kernel's own numbers.
+        files = (ringmod.__file__, backendmod.__file__, _impl.__file__)
+
+        def run(n):
+            ring = open_ring('full', block_bytes=4096, blocks=2)
+            self.addCleanup(ring.close, drain=False)
+            self.send(300)
+            time.sleep(0.02)
+            with interrupts.Trap(files, n, 'arrival') as trap:
+                try:
+                    ring.stats()
+                except KeyboardInterrupt:
+                    pass
+            self.send(50, start=300)
+            time.sleep(0.02)
+            ring.close()
+            return ring, trap
+        ring, trap = run(-1)
+        self.assertGreaterEqual(trap.count, 5)
+        self.assertGreater(ring.kernel_dropped, 100)            # there was something to lose
+        for n in range(trap.count):
+            ring, trap = run(n)
+            self.assertIsNotNone(trap.fired, n)
+            self.assertEqual((ring.kernel_stored + ring.kernel_dropped, ring.accounting), (350, 'exact'), trap.fired)
+            self.assertEqual(ring.kernel_stored, ring.frames_returned + ring.frames_unread, trap.fired)
 
     @packet_socket
     def test_a_reader_that_falls_behind_and_catches_up(self):

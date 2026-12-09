@@ -97,7 +97,7 @@ class OnARing(unittest.TestCase):
             fk.deliver(data, wire, sec, nsec)
         fk.tick()
         block = ring.next(10)
-        out = _py.frames(block.lease, block.base, BLOCK, 0, 10, PyFrame)
+        out = _py.frames(block._lease, block.base, BLOCK, 0, 10, PyFrame)
         self.assertEqual(ring.exports(), 1)                     # the lease, and nothing the frames hold on to
         ring.release()                                          # so the block goes back without a complaint
         self.assertEqual([f.data for f in out], [f[0] for f in FRAMES])
@@ -113,7 +113,7 @@ class OnARing(unittest.TestCase):
         block = ring.next(10)
         struct.pack_into('=I', fk.mm, 48, 16)                   # the first frame's next offset: into itself
         try:
-            _py.frames(block.lease, block.base, BLOCK, 0, 10, PyFrame)
+            _py.frames(block._lease, block.base, BLOCK, 0, 10, PyFrame)
         except _py.RingCorrupt as error:
             kept = error                                        # the traceback keeps the walk's locals alive
         self.assertEqual(kept.reason, 'chain')

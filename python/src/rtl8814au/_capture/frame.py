@@ -5,7 +5,7 @@ from .. import radiotap
 from ..errors import CaptureError
 from ..radiotap import RadiotapError
 
-__all__ = ['Block', 'Frame', 'PyFrame', 'CaptureReport', 'SampleResult']
+__all__ = ['Block', 'Frame', 'PyFrame', 'CaptureReport', 'SampleResult', 'CaptureFile']
 
 
 class Frame(object):
@@ -106,7 +106,7 @@ class Block(object):
                   count carries no time: the first block read after a drop reports all that is known)
     """
     __slots__ = ('seq', 'frames', 'used', 'timed_out', 'losing', 'ts_first_ns', 'ts_last_ns', 'lost_before',
-                 'base', 'lease', '_views')
+                 'base', '_lease', '_views')
 
     def __init__(self, seq, frames, used, timed_out, losing, ts_first_ns, ts_last_ns, lost_before, base, lease,
                  views):
@@ -119,7 +119,7 @@ class Block(object):
         self.ts_last_ns = ts_last_ns
         self.lost_before = lost_before
         self.base = base                # where the block starts in the ring
-        self.lease = lease              # the engine's own view of the whole ring; never handed to a consumer
+        self._lease = lease             # the engine's own view of the whole ring, writable: never a consumer's
         self._views = views             # every view handed out, so the release can end each one
 
     def view(self):
@@ -130,7 +130,7 @@ class Block(object):
                                'the bytes instead')
         try:
             # recorded before it is returned, so that no view exists that the release does not know
-            self._views.append(self.lease[self.base:self.base + self.used].toreadonly())
+            self._views.append(self._lease[self.base:self.base + self.used].toreadonly())
         except ValueError:
             raise CaptureError('invalid_argument', 'block %d was released; its bytes can no longer be read'
                                % self.seq) from None
@@ -151,7 +151,9 @@ class CaptureReport(object):
     accounting        exact when kernel_stored == frames_returned + frames_unread could be shown, else inexact;
                       the numbers are as measured either way, never adjusted
     cut               returned frames with fewer bytes stored than they had (cap_len < len)
-    malformed         returned frames whose radiotap header could not be followed
+    malformed         returned frames whose radiotap header could not be followed. A sample decodes every
+                      frame and counts each one it cannot decode; a capture into a file decodes nothing and
+                      counts the frames whose stored bytes do not begin a radiotap header at all
     filter, snaplen   what the kernel was told to keep
     ring              the geometry that ran
     engine            which implementation served the capture (engine_info() when it opened)
@@ -166,8 +168,8 @@ class CaptureReport(object):
     _CATALOG = __slots__[:14]
 
     @classmethod
-    def of(cls, ring, ended, duration_ms, frames, filter, snaplen, engine):
-        """The report of a closed ring whose returned frames are `frames`."""
+    def of(cls, ring, ended, duration_ms, cut, malformed, filter, snaplen, engine):
+        """The report of a closed ring, with what was counted over its returned frames."""
         self = cls()
         self.ended = ended
         self.duration_ms = duration_ms
@@ -176,8 +178,8 @@ class CaptureReport(object):
         self.kernel_stored = ring.kernel_stored
         self.kernel_dropped = ring.kernel_dropped
         self.ring_freezes = ring.ring_freezes
-        self.cut = sum(1 for frame in frames if frame.cap_len < frame.len)
-        self.malformed = sum(1 for frame in frames if frame.rtap is None)
+        self.cut = cut
+        self.malformed = malformed
         self.accounting = ring.accounting
         self.filter = filter
         self.snaplen = snaplen
@@ -209,3 +211,23 @@ class SampleResult(object):
     def to_json(self):
         return {'frames': [frame.to_json(self._payload) for frame in self.frames],
                 'capture': self.capture.to_json()}
+
+
+class CaptureFile(object):
+    """What capture() returns: the file it wrote. frames_written == capture.frames_returned, and
+    bytes_written is the file's size, its header included. to_json() is the catalog's CaptureFile."""
+    __slots__ = ('path', 'format', 'frames_written', 'bytes_written', 'capture')
+
+    def __init__(self, path, format, frames_written, bytes_written, capture):
+        self.path = path
+        self.format = format
+        self.frames_written = frames_written
+        self.bytes_written = bytes_written
+        self.capture = capture
+
+    def to_json(self):
+        return {'path': self.path, 'format': self.format, 'frames_written': self.frames_written,
+                'bytes_written': self.bytes_written, 'capture': self.capture.to_json()}
+
+    def __repr__(self):
+        return 'CaptureFile(%r)' % (self.to_json(),)
