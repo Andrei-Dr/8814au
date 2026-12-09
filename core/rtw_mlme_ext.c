@@ -11292,12 +11292,18 @@ static unsigned int _send_delba_sta_tid(_adapter *adapter, u8 initiator, struct 
 	if (initiator == 0) {
 		/* recipient */
 		if (force || sta->recvreorder_ctrl[tid].enable == _TRUE) {
-			u8 ampdu_size_bak = sta->recvreorder_ctrl[tid].ampdu_size;
+			u32 session, gen;
 
-			/* as at a DELBA received: what waits goes first */
-			rtw_rx_reorder_stop(adapter, &sta->recvreorder_ctrl[tid]);
-			sta->recvreorder_ctrl[tid].ampdu_size = RX_AMPDU_SIZE_INVALID;
-
+			/*
+			 * The peer is told first and reordering stops after
+			 * that: it aggregates until it has the DELBA, and
+			 * what it sends meanwhile still needs the window (a
+			 * retransmission that comes after its successors is
+			 * a replay without it). The wait for the ACK sleeps:
+			 * what stops after it is the agreement the DELBA was
+			 * sent for, taken before it (rtw_rx_reorder_ba_of()).
+			 */
+			rtw_rx_reorder_ba_of(sta, tid, &session, &gen);
 			if (rtw_del_rx_ampdu_test_trigger_no_tx_fail())
 				ret = _FAIL;
 			else if (wait_ack)
@@ -11305,8 +11311,16 @@ static unsigned int _send_delba_sta_tid(_adapter *adapter, u8 initiator, struct 
 			else
 				issue_del_ba(adapter, sta->cmn.mac_addr, tid, 37, initiator);
 
-			if (ret == _FAIL && sta->recvreorder_ctrl[tid].enable == _FALSE)
-				sta->recvreorder_ctrl[tid].ampdu_size = ampdu_size_bak;
+			/*
+			 * as at a DELBA received: what waits goes first, and the
+			 * size it was agreed with is forgotten. A DELBA that could
+			 * not be sent ends nothing: the peer may still aggregate
+			 * under the agreement, so its window and size stay (the
+			 * next rtw_rx_ampdu_apply() finds its setting unmet and
+			 * sends it again)
+			 */
+			if (ret != _FAIL)
+				rtw_rx_reorder_stop_ba(adapter, sta, tid, session, gen, 1);
 		}
 	} else if (initiator == 1) {
 		/* originator */
@@ -13287,16 +13301,24 @@ void rtw_delba_check(_adapter *padapter, struct sta_info *psta, u8 from_timer)
 		for (i = 0; i < TID_NUM ; i++) {
 			if ((psta->recvreorder_ctrl[i].enable) && 
                         (sta_rx_data_qos_pkts(psta, i) == sta_last_rx_data_qos_pkts(psta, i)) ) {			
-					if (_TRUE == rtw_inc_and_chk_continual_no_rx_packet(psta, i)) {					
+					if (_TRUE == rtw_inc_and_chk_continual_no_rx_packet(psta, i)) {
+						u32 session, gen;
+
+						/* the agreement the DELBA is sent for (_send_delba_sta_tid() says why) */
+						rtw_rx_reorder_ba_of(psta, i, &session, &gen);
 						/* send a DELBA frame to the peer STA with the Reason Code field set to TIMEOUT */
 						if (!from_timer)
 							ret = issue_del_ba_ex(padapter, psta->cmn.mac_addr, i, 39, 0, 3, 1);
 						else
 							issue_del_ba(padapter,  psta->cmn.mac_addr, i, 39, 0);
-						/* as at a DELBA received: what waits goes first */
-						rtw_rx_reorder_stop(padapter, &psta->recvreorder_ctrl[i]);
+						/*
+						 * as at a DELBA received: what waits goes first; one
+						 * that could not be sent ends nothing (as in
+						 * _send_delba_sta_tid()); the idle count starts
+						 * over, and a TID that stays idle has it sent again
+						 */
 						if (ret != _FAIL)
-							psta->recvreorder_ctrl[i].ampdu_size = RX_AMPDU_SIZE_INVALID;
+							rtw_rx_reorder_stop_ba(padapter, psta, i, session, gen, 1);
 						rtw_reset_continual_no_rx_packet(psta, i);
 					}				
 			} else {
@@ -17009,7 +17031,7 @@ u8 add_ba_rsp_hdl(_adapter *padapter, unsigned char *pbuf)
 	struct sta_priv *pstapriv = &padapter->stapriv;
 	struct sta_info *psta;
 	_queue *ppending_recvframe_queue;
-	u32 session;
+	u32 session, gen;
 	_irqL irqL;
 	u8 ret = _TRUE;
 
@@ -17019,59 +17041,54 @@ u8 add_ba_rsp_hdl(_adapter *padapter, unsigned char *pbuf)
 
 	preorder_ctrl = &psta->recvreorder_ctrl[pparm->tid];
 	ppending_recvframe_queue = &preorder_ctrl->pending_recvframe_queue;
-	/* sleeps: up to three tries of 50 ms each */
-	ret = issue_addba_rsp_wait_ack(padapter, pparm->addr, pparm->tid, pparm->status, pparm->size, 3, 50);
 
 	/*
-	 * The station may have left during the wait, and its entry may be
-	 * another station's by now, or the same peer's next association. The
-	 * session's end moves the number first and ends the TID's reordering
-	 * under the queue lock after that, so under this lock "same session"
-	 * means the end has not been here yet, and it undoes what is written
-	 * now when it comes. The RX walk and the reorder timer read these
-	 * fields under the same lock.
+	 * An accepted request (status 0) arms the TID's window before it is
+	 * answered: the peer aggregates as soon as it has the answer, and a
+	 * frame that comes while the window is not armed is delivered in the
+	 * order of arrival; a retransmission that comes after its successors
+	 * is then refused as a replay. A request for a session that already
+	 * runs (the answer was lost, the peer asks again) is answered again
+	 * and its window stays where it is.
+	 *
+	 * The station may have left since the request was queued, and its
+	 * entry may be another station's by now, or the same peer's next
+	 * association. The session's end moves the number first and ends the
+	 * TID's reordering under the queue lock after that, so under this
+	 * lock "same session" means the end has not been here yet, and it
+	 * undoes what is written now when it comes. The RX walk and the
+	 * reorder timer read these fields under the same lock.
 	 */
 	_enter_critical_bh(&ppending_recvframe_queue->lock, &irqL);
 	if (!rtw_sta_session_same(READ_ONCE(psta->session), session)) {
 		_exit_critical_bh(&ppending_recvframe_queue->lock, &irqL);
 		goto exit;
 	}
-
-#ifdef CONFIG_UPDATE_INDICATE_SEQ_WHILE_PROCESS_ADDBA_REQ
-	/* status = 0 means accept this addba req, so update indicate seq = start_seq under this compile flag */
 	if (pparm->status == 0) {
-		preorder_ctrl->indicate_seq = pparm->start_seq;
-		#ifdef DBG_RX_SEQ
-		RTW_INFO("DBG_RX_SEQ "FUNC_ADPT_FMT" tid:%u SN_UPDATE indicate_seq:%d, start_seq:%d\n"
-			, FUNC_ADPT_ARG(padapter), preorder_ctrl->tid, preorder_ctrl->indicate_seq, pparm->start_seq);
-		#endif
-	}
-#else
-	rtw_set_bit(RTW_RECV_ACK_OR_TIMEOUT, &preorder_ctrl->rec_abba_rsp_ack);
-	#ifdef DBG_RX_SEQ
-	RTW_INFO("DBG_RX_SEQ "FUNC_ADPT_FMT" tid:%u SN_CLEAR indicate_seq:%d, start_seq:%d preorder_ctrl->rec_abba_rsp_ack =%lu \n"
-		, FUNC_ADPT_ARG(padapter)
-		, preorder_ctrl->tid
-		, preorder_ctrl->indicate_seq
-		, pparm->start_seq
-		,preorder_ctrl->rec_abba_rsp_ack
-		);
-	#endif
-#endif
-
-	/*
-	  * status = 0 means accept this addba req
-	  * status = 37 means reject this addba req
-	  */
-	if (pparm->status == 0) {
+		/* a new agreement, or one asked for again: a DELBA sent for the one before does not end it */
+		preorder_ctrl->ba_gen++;
 		preorder_ctrl->ampdu_size = pparm->size;
-		preorder_ctrl->enable = _TRUE;
+		if (preorder_ctrl->enable == _FALSE)
+			rtw_rx_reorder_begin(preorder_ctrl, pparm->start_seq);
 	}
+	gen = preorder_ctrl->ba_gen;
 	_exit_critical_bh(&ppending_recvframe_queue->lock, &irqL);
 
-	/* a refused ADDBA for a running session ends it: what waits goes first (takes the queue lock itself) */
+	/* sleeps: 50 ms a try (a build without CONFIG_XMIT_ACK has no report of the answer's ACK and waits that long) */
+	ret = issue_addba_rsp_wait_ack(padapter, pparm->addr, pparm->tid, pparm->status, pparm->size, 3, 50);
+
+	/*
+	 * status = 0 means accept this addba req
+	 * status = 37 means reject this addba req
+	 *
+	 * A refused ADDBA for a running session ends it: what waits goes
+	 * first (takes the queue lock itself). Not for a station that left
+	 * during the wait (this entry is no longer its own), and not for an
+	 * agreement accepted since: rtw_rx_reorder_stop_ba() checks both
+	 * under the queue lock.
+	 */
 	if (pparm->status == 37)
-		rtw_rx_reorder_stop(padapter, preorder_ctrl);
+		rtw_rx_reorder_stop_ba(padapter, psta, pparm->tid, session, gen, 0);
 
 exit:
 	return H2C_SUCCESS;

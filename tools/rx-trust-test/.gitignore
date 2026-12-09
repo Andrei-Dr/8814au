@@ -1,0 +1,3 @@
+rx_trust_test
+*.dSYM/
+mutant.tmp/

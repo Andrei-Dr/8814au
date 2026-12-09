@@ -51,6 +51,8 @@
 
 #include <rtw_rx_frame.h>
 #include <rtw_rx_bar.h>
+#include <rtw_rx_reorder.h>
+#include <rtw_rx_trust.h>
 #include <rtw_rx_radiotap.h>
 #include <rtw_rx_msdu.h>
 #include <rtw_mon_flags.h>
@@ -86,27 +88,28 @@
 extern u8 rtw_bridge_tunnel_header[];
 extern u8 rtw_rfc1042_header[];
 
-enum addba_rsp_ack_state {
-	RTW_RECV_ACK_OR_TIMEOUT,
-};
 
 /* for Rx reordering buffer control */
 struct recv_reorder_ctrl {
 	_adapter	*padapter;
 	u8 tid;
 	u8 enable;
-	u16 indicate_seq;/* =wstart_b, init_value=0xffff */
+	u16 indicate_seq;	/* the window's start while a session runs (rtw_rx_win_frame()); 0xffff: none */
+	u8 started;		/* a frame of the session has entered its window */
+	u16 plain_seq;		/* the number after the last frame delivered outside a session; 0xffff: none */
+	u16 trusted_seq;	/* the number after the last frame of the peer that went up outside a session (rtw_rx_win_place()); 0xffff: none */
+	u16 bar_reach;		/* how far a block ack request may move the start (rtw_rx_bar_reach()); 0xffff: no frame yet */
+	u32 ba_gen;		/* moves with every block ack agreement accepted on the TID (add_ba_rsp_hdl()); under the queue lock */
 	u16 wend_b;
 	u8 wsize_b;
 	u8 ampdu_size;
 	_queue pending_recvframe_queue;
 	_timer reordering_ctrl_timer;
 	u8 bReorderWaiting;
-	unsigned long rec_abba_rsp_ack;
 };
 
 struct	stainfo_rxcache	{
-	u16	tid_rxseq[16];
+	struct rtw_rx_dup tid_rxseq[16];
 #if 0
 	unsigned short	tid0_rxseq;
 	unsigned short	tid1_rxseq;
@@ -779,9 +782,9 @@ struct sta_recv_priv {
 	systime defrag_start;	/* when defrag_q's first fragment arrived */
 
 	struct	stainfo_rxcache rxcache;
-	u16	bmc_tid_rxseq[16];
-	u16	nonqos_rxseq;
-	u16	nonqos_bmc_rxseq;
+	struct rtw_rx_dup bmc_tid_rxseq[16];
+	struct rtw_rx_dup nonqos_rxseq;
+	struct rtw_rx_dup nonqos_bmc_rxseq;
 
 	/* uint	sta_rx_bytes; */
 	/* uint	sta_rx_pkts; */
@@ -871,9 +874,13 @@ struct recv_frame_hdr {
 
 	/* for A-MPDU Rx reordering buffer control */
 	struct recv_reorder_ctrl *preorder_ctrl;
+	/* when it began to wait in that TID's reorder queue (enqueue_reorder_recvframe()) */
+	systime reorder_since;
 
 	/* data frame protected with CCMP or TKIP: the replay state of its key, else NULL */
 	struct rtw_rx_key *rx_key;
+	/* data frame that has passed decryption: enum rtw_rx_trust, what it may change on its way to the stack */
+	u8 trust;
 
 #ifdef CONFIG_WAPI_SUPPORT
 	u8 UserPriority;
@@ -1149,6 +1156,7 @@ u8 adapter_allow_bmc_data_rx(_adapter *adapter);
 void rtw_rx_defrag_flush(_adapter *adapter, struct sta_info *psta);
 void rtw_rx_reorder_end_drop(_adapter *adapter, struct recv_reorder_ctrl *preorder_ctrl);
 void rtw_rx_reorder_bar(_adapter *adapter, struct recv_reorder_ctrl *preorder_ctrl, u16 start_seq);
+void rtw_rx_reorder_begin(struct recv_reorder_ctrl *preorder_ctrl, u16 ssn);
 void rtw_rx_key_install(_adapter *adapter, struct rtw_rx_key *key, u8 cipher, u64 rsc, bool pairwise);
 void rtw_rx_shared_key_remove(_adapter *adapter, u32 idx);
 void rtw_rx_group_key_install(_adapter *adapter, u8 idx, u8 cipher, u64 rsc, const u8 *mic, bool rx_state);
@@ -1156,6 +1164,9 @@ void rtw_rx_group_keys_reset(_adapter *adapter);
 bool rtw_rx_key_install_sta(_adapter *adapter, struct sta_info *sta, u32 session, bool keyed, u64 rsc);
 void rtw_rx_reorder_release(_adapter *adapter, struct recv_reorder_ctrl *preorder_ctrl);
 void rtw_rx_reorder_stop(_adapter *adapter, struct recv_reorder_ctrl *preorder_ctrl);
+struct sta_info;
+void rtw_rx_reorder_ba_of(struct sta_info *sta, u8 tid, u32 *session, u32 *gen);
+int rtw_rx_reorder_stop_ba(_adapter *adapter, struct sta_info *sta, u8 tid, u32 session, u32 gen, int forget_size);
 void rtw_rx_key_switch_begin(_adapter *adapter, struct rtw_rx_key *key, u8 gen);
 void rtw_rx_key_switch_end(_adapter *adapter, struct sta_info *psta, struct rtw_rx_key *key, u8 gen);
 s32 pre_recv_entry(union recv_frame *precvframe, u8 *pphy_status);

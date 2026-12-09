@@ -935,61 +935,6 @@ static sint rtw_rx_replay_check(_adapter *adapter, union recv_frame *prframe)
 	return _SUCCESS;
 }
 
-sint recv_decache(union recv_frame *precv_frame)
-{
-	struct sta_info *psta = precv_frame->u.hdr.psta;
-	struct rx_pkt_attrib *pattrib = &precv_frame->u.hdr.attrib;
-	_adapter *adapter = psta->padapter;
-	sint tid = pattrib->priority;
-	u16 seq_ctrl = ((precv_frame->u.hdr.attrib.seq_num & 0xffff) << 4) |
-		       (precv_frame->u.hdr.attrib.frag_num & 0xf);
-	u16 *prxseq;
-
-	if (tid > 15)
-		return _FAIL;
-
-	if (pattrib->qos) {
-		if (IS_MCAST(pattrib->ra))
-			prxseq = &psta->sta_recvpriv.bmc_tid_rxseq[tid];
-		else
-			prxseq = &psta->sta_recvpriv.rxcache.tid_rxseq[tid];
-	} else {
-		if (IS_MCAST(pattrib->ra)) {
-			prxseq = &psta->sta_recvpriv.nonqos_bmc_rxseq;
-			#ifdef DBG_RX_SEQ
-			RTW_INFO("DBG_RX_SEQ "FUNC_ADPT_FMT" nonqos bmc seq_num:%d\n"
-				, FUNC_ADPT_ARG(adapter), pattrib->seq_num);
-			#endif
-
-		} else {
-			prxseq = &psta->sta_recvpriv.nonqos_rxseq;
-			#ifdef DBG_RX_SEQ
-			RTW_INFO("DBG_RX_SEQ "FUNC_ADPT_FMT" nonqos seq_num:%d\n"
-				, FUNC_ADPT_ARG(adapter), pattrib->seq_num);
-			#endif
-		}
-	}
-
-	if (seq_ctrl == *prxseq) {
-		/* for non-AMPDU case	*/
-		psta->sta_stats.duplicate_cnt++;
-
-		if (psta->sta_stats.duplicate_cnt % 100 == 0)
-			RTW_INFO("%s: tid=%u seq=%d frag=%d\n", __func__
-				, tid, precv_frame->u.hdr.attrib.seq_num
-				, precv_frame->u.hdr.attrib.frag_num);
-
-		#ifdef DBG_RX_DROP_FRAME
-		RTW_INFO("DBG_RX_DROP_FRAME "FUNC_ADPT_FMT" recv_decache _FAIL for sta="MAC_FMT"\n"
-			, FUNC_ADPT_ARG(adapter), MAC_ARG(psta->cmn.mac_addr));
-		#endif
-		return _FAIL;
-	}
-	*prxseq = seq_ctrl;
-
-	return _SUCCESS;
-}
-
 void process_pwrbit_data(_adapter *padapter, union recv_frame *precv_frame, struct sta_info *psta)
 {
 #ifdef CONFIG_AP_MODE
@@ -2262,14 +2207,13 @@ exit:
 
 sint validate_recv_data_frame(_adapter *adapter, union recv_frame *precv_frame)
 {
-	u8 bretry, a4_shift;
+	u8 a4_shift;
 	struct sta_info *psta = NULL;
 	u8 *ptr = precv_frame->u.hdr.rx_data;
 	struct rx_pkt_attrib	*pattrib = &precv_frame->u.hdr.attrib;
 	struct security_priv	*psecuritypriv = &adapter->securitypriv;
 	sint ret = _SUCCESS;
 
-	bretry = GetRetry(ptr);
 	a4_shift = (pattrib->to_fr_ds == 3) ? ETH_ALEN : 0;
 
 	/*
@@ -2371,11 +2315,6 @@ pre_validate_status_chk:
 	} else {
 		pattrib->priority = 0;
 	}
-
-	/* decache, drop duplicate recv packets */
-	ret = recv_decache(precv_frame);
-	if (ret  == _FAIL)
-		goto exit;
 
 	if (!IS_MCAST(pattrib->ra) && pattrib->qos)
 		precv_frame->u.hdr.preorder_ctrl = &psta->recvreorder_ctrl[pattrib->priority];
@@ -2976,6 +2915,15 @@ static void recvframe_defrag_q_drop(_adapter *adapter, _queue *defrag_q)
 	rtw_rx_drop(&adapter->recvpriv, RTW_RX_DROP_DEFRAG);
 }
 
+/* whether the MSDU being reassembled in defrag_q, if any, began with a trusted fragment (defrag_q->lock held) */
+static int recvframe_defrag_q_trusted(_queue *defrag_q)
+{
+	if (_rtw_queue_empty(defrag_q) == _TRUE)
+		return 0;
+
+	return LIST_CONTAINOR(get_next(get_list_head(defrag_q)), union recv_frame, u)->u.hdr.trust == RTW_RX_TRUSTED;
+}
+
 /*
  * Whether a non-first fragment is the next one of the MSDU queued in
  * defrag_q: same transmitter, frame type, sequence number and protection,
@@ -3011,6 +2959,28 @@ static u8 recvframe_defrag_continues(_queue *defrag_q, struct recv_frame_hdr *pf
 	recvframe_frag_of(pfhdr, &f);
 
 	return rtw_rx_frag_follows(&tail, &f, rtw_get_passing_time_ms(start));
+}
+
+/*
+ * Whether a protected fragment is a copy of one of the peer's MSDU queued in
+ * defrag_q (rtw_rx_frag_copy()): asked only where what waits is trusted and
+ * the fragment has the queued fragments' key and packet number slot. The
+ * caller holds defrag_q->lock.
+ */
+static int recvframe_defrag_copy(_queue *defrag_q, struct recv_frame_hdr *pfhdr, u8 fragnum, systime start)
+{
+	struct recv_frame_hdr *ptail;
+
+	if (!pfhdr->rx_key || !recvframe_defrag_q_trusted(defrag_q))
+		return 0;
+
+	ptail = &LIST_CONTAINOR(get_list_head(defrag_q)->prev, union recv_frame, u)->u.hdr;
+	if (ptail->rx_key != pfhdr->rx_key
+	    || rtw_rx_pn_slot(ptail->attrib.qos, ptail->attrib.priority) != rtw_rx_pn_slot(pfhdr->attrib.qos, pfhdr->attrib.priority))
+		return 0;
+
+	return rtw_rx_frag_copy(ptail->attrib.encrypt == _AES_, ptail->attrib.pn, pfhdr->attrib.pn, fragnum == 0,
+				fragnum != 0 && recvframe_defrag_continues(defrag_q, pfhdr, start));
 }
 
 /*
@@ -3086,6 +3056,31 @@ union recv_frame *recvframe_chk_defrag(PADAPTER padapter, union recv_frame *prec
 	if (!rtw_sta_session_same(READ_ONCE(psta->session), session)) {
 		_exit_critical_bh(&pdefrag_q->lock, &irqL);
 		rtw_rx_drop(&padapter->recvpriv, RTW_RX_DROP_ASSOC_END);
+		rtw_free_recvframe(precv_frame, pfree_recv_queue);
+		return NULL;
+	}
+
+	/*
+	 * Not a fragment of the peer (rtw_rx_frag_joins()), and an MSDU of the
+	 * peer is being reassembled: refused for what it is, and the MSDU's
+	 * fragments wait on. Below it would end that MSDU, as a first fragment
+	 * or as one that does not continue it.
+	 */
+	if (!rtw_rx_frag_joins(pfhdr->trust, recvframe_defrag_q_trusted(pdefrag_q))) {
+		_exit_critical_bh(&pdefrag_q->lock, &irqL);
+		rtw_rx_drop(&padapter->recvpriv, pfhdr->trust == RTW_RX_STALE ? RTW_RX_DROP_REPLAY : RTW_RX_DROP_PLAINTEXT);
+		rtw_free_recvframe(precv_frame, pfree_recv_queue);
+		return NULL;
+	}
+
+	/*
+	 * A copy of a fragment of the peer's MSDU (recvframe_defrag_copy()):
+	 * a replay, and the MSDU's fragments wait on. Below it would end that
+	 * MSDU like a fragment that is not the peer's.
+	 */
+	if (recvframe_defrag_copy(pdefrag_q, pfhdr, fragnum, psta->sta_recvpriv.defrag_start)) {
+		_exit_critical_bh(&pdefrag_q->lock, &irqL);
+		rtw_rx_drop(&padapter->recvpriv, RTW_RX_DROP_REPLAY);
 		rtw_free_recvframe(precv_frame, pfree_recv_queue);
 		return NULL;
 	}
@@ -3637,60 +3632,91 @@ exit:
 	return ret;
 }
 
+/*
+ * Whether the packet number of a frame is already behind on its TID: the
+ * test rtw_rx_replay_check() makes when the frame is delivered, made when it
+ * arrives at the reorder window (rtw_rx_win_frame() says why). Under the
+ * TID's queue lock, as every delivery of a session's frames is.
+ */
+static int rtw_rx_frame_stale(const union recv_frame *prframe)
+{
+	const struct rx_pkt_attrib *pattrib = &prframe->u.hdr.attrib;
+	const struct rtw_rx_key *key = prframe->u.hdr.rx_key;
+
+	return key && !rtw_rx_pn_fresh(&key->pn, rtw_rx_pn_slot(pattrib->qos, pattrib->priority), pattrib->pn);
+}
+
 #if defined(CONFIG_80211N_HT) && defined(CONFIG_RECV_REORDERING_CTRL)
-static int check_indicate_seq(struct recv_reorder_ctrl *preorder_ctrl, u16 seq_num)
+/*
+ * What the packet number of a frame says at its TID's window
+ * (rtw_rx_pn_judge() says how): no key, stale, a copy of a frame that waits
+ * in the queue (rtw_rx_copy_verdict() says how that is told), or neither,
+ * and then whether its numbers come before those of every frame of its key
+ * that waits, or whether it is the number the key expects next. When the frame that waits is the copy, it is dropped from the
+ * queue here, counted as a replay, and the frame goes on. Under the queue
+ * lock, before the window is asked.
+ */
+static enum rtw_rx_pn_verdict rtw_rx_frame_pn(_adapter *padapter, struct recv_reorder_ctrl *preorder_ctrl, const union recv_frame *prframe)
+{
+	const struct rx_pkt_attrib *pattrib = &prframe->u.hdr.attrib;
+	const struct rtw_rx_key *key = prframe->u.hdr.rx_key;
+	_list *phead = get_list_head(&preorder_ctrl->pending_recvframe_queue), *plist;
+	union recv_frame *twin = NULL;
+	struct rtw_rx_copy_walk w;
+	enum rtw_rx_copy copy = RTW_RX_COPY_NONE;
+
+	if (!key)
+		return RTW_RX_PN_NONE;
+	if (rtw_rx_frame_stale(prframe))
+		return RTW_RX_PN_BAD;
+
+	rtw_rx_copy_begin(&w, pattrib->seq_num, pattrib->pn, pattrib->pn + pattrib->pn_span);
+	for (plist = get_next(phead); plist != phead; plist = get_next(plist)) {
+		union recv_frame *q = LIST_CONTAINOR(plist, union recv_frame, u);
+		const struct rx_pkt_attrib *qa = &q->u.hdr.attrib;
+
+		if (rtw_rx_copy_scan(&w, qa->seq_num, q->u.hdr.rx_key == key, qa->pn, qa->pn + qa->pn_span))
+			twin = q;
+	}
+	if (twin) {
+		for (plist = get_next(phead); plist != phead; plist = get_next(plist)) {
+			const union recv_frame *q = LIST_CONTAINOR(plist, union recv_frame, u);
+			const struct rx_pkt_attrib *qa = &q->u.hdr.attrib;
+
+			rtw_rx_copy_place(&w, qa->seq_num, q->u.hdr.rx_key == key, qa->pn, qa->pn + qa->pn_span);
+		}
+		copy = rtw_rx_copy_verdict(&w);
+	}
+	if (copy == RTW_RX_COPY_EVICT) {
+		/* the twin is the copy: out of the queue and freed, under the lock that guards the queue */
+		rtw_rx_drop(&padapter->recvpriv, RTW_RX_DROP_REPLAY);
+		#ifdef DBG_RX_DROP_FRAME
+		RTW_INFO("DBG_RX_DROP_FRAME "FUNC_ADPT_FMT" copy evicted from the reorder queue, seq_num:%d\n"
+			, FUNC_ADPT_ARG(padapter), twin->u.hdr.attrib.seq_num);
+		#endif
+		rtw_free_recvframe(twin, &padapter->recvpriv.free_recv_queue);
+	}
+	return rtw_rx_pn_judge(&w, copy, key->pn.next[rtw_rx_pn_slot(pattrib->qos, pattrib->priority)]);
+}
+
+/* the frame at its TID's window: the rule is rtw_rx_win_frame(), the window's start moves nowhere else on arrival */
+static enum rtw_rx_win_act check_indicate_seq(struct recv_reorder_ctrl *preorder_ctrl, enum rtw_rx_pn_verdict pnv, u16 seq_num)
 {
 	PADAPTER padapter = preorder_ctrl->padapter;
 	struct recv_priv  *precvpriv = &padapter->recvpriv;
-	u8	wsize = preorder_ctrl->wsize_b;
-	u16	wend;
+	enum rtw_rx_win_act act;
 
-	/* Rx Reorder initialize condition. */
-	if (preorder_ctrl->indicate_seq == 0xFFFF) {
-		preorder_ctrl->indicate_seq = seq_num;
-		#ifdef DBG_RX_SEQ
-		RTW_INFO("DBG_RX_SEQ "FUNC_ADPT_FMT" tid:%u SN_INIT indicate_seq:%d, seq_num:%d\n"
-			, FUNC_ADPT_ARG(padapter), preorder_ctrl->tid, preorder_ctrl->indicate_seq, seq_num);
-		#endif
-	}
-	wend = (preorder_ctrl->indicate_seq + wsize - 1) & 0xFFF; /* % 4096; */
-
-	/* Drop out the packet which SeqNum is smaller than WinStart */
-	if (SN_LESS(seq_num, preorder_ctrl->indicate_seq)) {
-		#ifdef DBG_RX_DROP_FRAME
-		RTW_INFO(FUNC_ADPT_FMT" tid:%u indicate_seq:%d > seq_num:%d\n"
-			, FUNC_ADPT_ARG(padapter), preorder_ctrl->tid, preorder_ctrl->indicate_seq, seq_num);
-		#endif
-		return _FALSE;
-	}
-
-	/*
-	* Sliding window manipulation. Conditions includes:
-	* 1. Incoming SeqNum is equal to WinStart =>Window shift 1
-	* 2. Incoming SeqNum is larger than the WinEnd => Window shift N
-	*/
-	if (SN_EQUAL(seq_num, preorder_ctrl->indicate_seq)) {
-		preorder_ctrl->indicate_seq = (preorder_ctrl->indicate_seq + 1) & 0xFFF;
-		#ifdef DBG_RX_SEQ
-		RTW_INFO("DBG_RX_SEQ "FUNC_ADPT_FMT" tid:%u SN_EQUAL indicate_seq:%d, seq_num:%d\n"
-			, FUNC_ADPT_ARG(padapter), preorder_ctrl->tid, preorder_ctrl->indicate_seq, seq_num);
-		#endif
-
-	} else if (SN_LESS(wend, seq_num)) {
-		/* boundary situation, when seq_num cross 0xFFF */
-		if (seq_num >= (wsize - 1))
-			preorder_ctrl->indicate_seq = seq_num + 1 - wsize;
-		else
-			preorder_ctrl->indicate_seq = 0xFFF - (wsize - (seq_num + 1)) + 1;
-
+	act = rtw_rx_win_frame(&preorder_ctrl->indicate_seq, &preorder_ctrl->started, preorder_ctrl->wsize_b, pnv, seq_num);
+	if (act == RTW_RX_WIN_IN || act == RTW_RX_WIN_SHIFT)
+		preorder_ctrl->bar_reach = rtw_rx_bar_reach(preorder_ctrl->indicate_seq, preorder_ctrl->bar_reach, seq_num);
+	if (act == RTW_RX_WIN_SHIFT)
 		precvpriv->dbg_rx_ampdu_window_shift_cnt++;
-		#ifdef DBG_RX_SEQ
-		RTW_INFO("DBG_RX_SEQ "FUNC_ADPT_FMT" tid:%u SN_LESS(wend, seq_num) indicate_seq:%d, seq_num:%d\n"
-			, FUNC_ADPT_ARG(padapter), preorder_ctrl->tid, preorder_ctrl->indicate_seq, seq_num);
-		#endif
-	}
+	#ifdef DBG_RX_SEQ
+	RTW_INFO("DBG_RX_SEQ "FUNC_ADPT_FMT" tid:%u act:%d indicate_seq:%d, seq_num:%d\n"
+		, FUNC_ADPT_ARG(padapter), preorder_ctrl->tid, act, preorder_ctrl->indicate_seq, seq_num);
+	#endif
 
-	return _TRUE;
+	return act;
 }
 
 static int enqueue_reorder_recvframe(struct recv_reorder_ctrl *preorder_ctrl, union recv_frame *prframe)
@@ -3736,6 +3762,7 @@ static int enqueue_reorder_recvframe(struct recv_reorder_ctrl *preorder_ctrl, un
 	rtw_list_delete(&(prframe->u.hdr.list));
 
 	rtw_list_insert_tail(&(prframe->u.hdr.list), plist);
+	prframe->u.hdr.reorder_since = rtw_get_current_time();
 
 	/* _rtw_spinunlock_ex(&ppending_recvframe_queue->lock); */
 	/* _exit_critical_ex(&ppending_recvframe_queue->lock, &irql); */
@@ -3743,6 +3770,34 @@ static int enqueue_reorder_recvframe(struct recv_reorder_ctrl *preorder_ctrl, un
 
 	return _TRUE;
 
+}
+
+/*
+ * How long the frames of a TID's reorder queue (not empty) still wait for
+ * the hole in front of them: the rule is rtw_rx_hole_wait_left(), the clock
+ * runs from the arrival of the frame that has waited longest. Under the
+ * queue lock.
+ */
+static systime rtw_rx_reorder_wait_left(struct recv_reorder_ctrl *preorder_ctrl)
+{
+	_list *phead = get_list_head(&preorder_ctrl->pending_recvframe_queue), *plist;
+	systime now = rtw_get_current_time(), oldest = now;
+
+	for (plist = get_next(phead); plist != phead; plist = get_next(plist)) {
+		union recv_frame *prframe = LIST_CONTAINOR(plist, union recv_frame, u);
+
+		if (now - prframe->u.hdr.reorder_since > now - oldest)
+			oldest = prframe->u.hdr.reorder_since;
+	}
+
+	return rtw_rx_hole_wait_left(now, oldest, rtw_ms_to_systime(REORDER_WAIT_TIME));
+}
+
+/* have the timer ask again after that span; under the queue lock */
+static void rtw_rx_reorder_arm(struct recv_reorder_ctrl *preorder_ctrl, systime left)
+{
+	preorder_ctrl->bReorderWaiting = _TRUE;
+	_set_timer(&preorder_ctrl->reordering_ctrl_timer, rtw_systime_to_ms(left));
 }
 
 static void recv_indicatepkts_pkt_loss_cnt(_adapter *padapter, u64 prev_seq, u64 current_seq)
@@ -3906,11 +3961,21 @@ static int recv_indicatepkt_reorder(_adapter *padapter, union recv_frame *prfram
 	struct recv_reorder_ctrl *preorder_ctrl = prframe->u.hdr.preorder_ctrl;
 	_queue *ppending_recvframe_queue = preorder_ctrl ? &preorder_ctrl->pending_recvframe_queue : NULL;
 	struct recv_priv  *precvpriv = &padapter->recvpriv;
+	enum rtw_rx_win_act act;
 
 	/* acquire: a session that rtw_rx_reorder_stop() ended has delivered its queue */
 	if (!pattrib->qos || !preorder_ctrl || smp_load_acquire(&preorder_ctrl->enable) == _FALSE)
 		goto _success_exit;
 
+	/*
+	 * Not a frame of the session, whatever its address says: the link has
+	 * a key and this frame was not protected with it. It gets no say in
+	 * where the window stands and no place in the queue; it goes on as a
+	 * frame of a TID without a session does, to the gate, which takes it
+	 * only if it is the key handshake.
+	 */
+	if (!rtw_rx_in_session(prframe->u.hdr.trust))
+		goto _success_exit;
 
 	DBG_COUNTER(padapter->rx_logs.core_rx_post_indicate_reoder);
 
@@ -3924,17 +3989,35 @@ static int recv_indicatepkt_reorder(_adapter *padapter, union recv_frame *prfram
 	}
 
 
-	if(rtw_test_and_clear_bit(RTW_RECV_ACK_OR_TIMEOUT, &preorder_ctrl->rec_abba_rsp_ack))
-		preorder_ctrl->indicate_seq = 0xFFFF;
-	#ifdef DBG_RX_SEQ
-	RTW_INFO("DBG_RX_SEQ %s:preorder_ctrl->rec_abba_rsp_ack = %u,indicate_seq = %d\n"
-		, __func__
-		, preorder_ctrl->rec_abba_rsp_ack
-		, preorder_ctrl->indicate_seq);
-	#endif
-
 	/* s2. check if winstart_b(indicate_seq) needs to been updated */
-	if (!check_indicate_seq(preorder_ctrl, pattrib->seq_num)) {
+	act = check_indicate_seq(preorder_ctrl, rtw_rx_frame_pn(padapter, preorder_ctrl, prframe), pattrib->seq_num);
+	if (act == RTW_RX_WIN_STALE) {
+		/* a replay, or a copy of a frame that waits: it has not moved the window and takes no place in the queue */
+		rtw_rx_drop(precvpriv, RTW_RX_DROP_REPLAY);
+		#ifdef DBG_RX_DROP_FRAME
+		RTW_INFO("DBG_RX_DROP_FRAME "FUNC_ADPT_FMT" replay at the reorder window from "MAC_FMT"\n"
+			, FUNC_ADPT_ARG(padapter), MAC_ARG(pattrib->ta));
+		#endif
+		goto _err_exit;
+	}
+	if (act == RTW_RX_WIN_BEFORE) {
+		/* sent before the session: delivered as without one, and the window is left alone */
+		_exit_critical_bh_lazy(&ppending_recvframe_queue->lock, &irql);
+		goto _success_exit;
+	}
+	if (act == RTW_RX_WIN_LATE) {
+		/*
+		 * Behind the window, and its packet numbers come before those of
+		 * every frame of its key that waits (enum rtw_rx_pn_verdict says why
+		 * that loses nothing): delivered now, under the lock, as the
+		 * in-order release delivers.
+		 */
+		if (recv_process_mpdu(padapter, prframe) != _SUCCESS)
+			precvpriv->dbg_rx_drop_count++;
+		_exit_critical_bh_lazy(&ppending_recvframe_queue->lock, &irql);
+		return RTW_RX_HANDLED;
+	}
+	if (act == RTW_RX_WIN_OLD) {
 		precvpriv->dbg_rx_ampdu_drop_count++;
 		/* pHTInfo->RxReorderDropCounter++; */
 		/* ReturnRFDList(Adapter, pRfd); */
@@ -3982,10 +4065,8 @@ static int recv_indicatepkt_reorder(_adapter *padapter, union recv_frame *prfram
 
 	/* recv_indicatepkts_in_order(padapter, preorder_ctrl, _TRUE); */
 	if (recv_indicatepkts_in_order(padapter, preorder_ctrl, _FALSE) == _TRUE) {
-		if (!preorder_ctrl->bReorderWaiting) {
-			preorder_ctrl->bReorderWaiting = _TRUE;
-			_set_timer(&preorder_ctrl->reordering_ctrl_timer, REORDER_WAIT_TIME);
-		}
+		if (!preorder_ctrl->bReorderWaiting)
+			rtw_rx_reorder_arm(preorder_ctrl, rtw_rx_reorder_wait_left(preorder_ctrl));
 		_exit_critical_bh_lazy(&ppending_recvframe_queue->lock, &irql);
 	} else {
 		preorder_ctrl->bReorderWaiting = _FALSE;
@@ -4013,6 +4094,7 @@ void rtw_reordering_ctrl_timeout_handler(void *pcontext)
 	struct recv_reorder_ctrl *preorder_ctrl = (struct recv_reorder_ctrl *)pcontext;
 	_adapter *padapter = NULL;
 	_queue *ppending_recvframe_queue = NULL;
+	systime left;
 
 
 	if (preorder_ctrl == NULL)
@@ -4055,8 +4137,18 @@ void rtw_reordering_ctrl_timeout_handler(void *pcontext)
 		return;
 	}
 
-	if (recv_indicatepkts_in_order(padapter, preorder_ctrl, _TRUE) == _TRUE)
-		_set_timer(&preorder_ctrl->reordering_ctrl_timer, REORDER_WAIT_TIME);
+	/*
+	 * A hole is given up only when a frame has waited the whole time
+	 * behind it; until then the timer asks again. One expiry can give up
+	 * several: the frames behind the first may have waited as long.
+	 */
+	do {
+		left = rtw_rx_reorder_wait_left(preorder_ctrl);
+		if (left) {
+			rtw_rx_reorder_arm(preorder_ctrl, left);
+			break;
+		}
+	} while (recv_indicatepkts_in_order(padapter, preorder_ctrl, _TRUE) == _TRUE);
 
 	_exit_critical_bh(&ppending_recvframe_queue->lock, &irql);
 
@@ -4117,6 +4209,26 @@ void rtw_rx_reorder_release(_adapter *adapter, struct recv_reorder_ctrl *preorde
  * it queues a frame, so no frame of the TID is delivered ahead of one that
  * waited (its packet number would make the waiting ones replays).
  */
+#if defined(CONFIG_80211N_HT) && defined(CONFIG_RECV_REORDERING_CTRL)
+/* rtw_rx_reorder_stop() with the queue lock held: the caller cancels the timer after it gives the lock back */
+static void rtw_rx_reorder_stop_locked(_adapter *adapter, struct recv_reorder_ctrl *preorder_ctrl)
+{
+	_queue *ppending_recvframe_queue = &preorder_ctrl->pending_recvframe_queue;
+
+	while (!rtw_is_list_empty(get_list_head(ppending_recvframe_queue)))
+		recv_indicatepkts_in_order(adapter, preorder_ctrl, _TRUE);
+	preorder_ctrl->bReorderWaiting = _FALSE;
+	/*
+	 * A frame that went up past the session as it began may have noted its
+	 * number after rtw_rx_reorder_begin() cleared it: no note of the time
+	 * before this session places the next one.
+	 */
+	WRITE_ONCE(preorder_ctrl->trusted_seq, 0xffff);
+	/* after the deliveries: pairs with the acquire in recv_indicatepkt_reorder() */
+	smp_store_release(&preorder_ctrl->enable, _FALSE);
+}
+#endif
+
 void rtw_rx_reorder_stop(_adapter *adapter, struct recv_reorder_ctrl *preorder_ctrl)
 {
 #if defined(CONFIG_80211N_HT) && defined(CONFIG_RECV_REORDERING_CTRL)
@@ -4124,16 +4236,67 @@ void rtw_rx_reorder_stop(_adapter *adapter, struct recv_reorder_ctrl *preorder_c
 	_irqL irql;
 
 	_enter_critical_bh(&ppending_recvframe_queue->lock, &irql);
-	while (!rtw_is_list_empty(get_list_head(ppending_recvframe_queue)))
-		recv_indicatepkts_in_order(adapter, preorder_ctrl, _TRUE);
-	preorder_ctrl->bReorderWaiting = _FALSE;
-	/* after the deliveries: pairs with the acquire in recv_indicatepkt_reorder() */
-	smp_store_release(&preorder_ctrl->enable, _FALSE);
+	rtw_rx_reorder_stop_locked(adapter, preorder_ctrl);
 	_exit_critical_bh(&ppending_recvframe_queue->lock, &irql);
 	_cancel_timer_ex(&preorder_ctrl->reordering_ctrl_timer);
 #else
 	preorder_ctrl->enable = _FALSE;
 #endif
+}
+
+/*
+ * The block ack agreement on one TID of a station: its association
+ * (session) and which agreement of it (gen: add_ba_rsp_hdl() moves it for
+ * every request it accepts). Taken before a DELBA the station sends itself,
+ * which sleeps while it waits for the ACK; rtw_rx_reorder_stop_ba() then
+ * ends only that agreement.
+ */
+void rtw_rx_reorder_ba_of(struct sta_info *sta, u8 tid, u32 *session, u32 *gen)
+{
+	struct recv_reorder_ctrl *preorder_ctrl = &sta->recvreorder_ctrl[tid];
+	_irqL irql;
+
+	_enter_critical_bh(&preorder_ctrl->pending_recvframe_queue.lock, &irql);
+	*session = READ_ONCE(sta->session);
+	*gen = preorder_ctrl->ba_gen;
+	_exit_critical_bh(&preorder_ctrl->pending_recvframe_queue.lock, &irql);
+}
+
+/*
+ * End the reordering of a block ack agreement the station ends itself, after
+ * the DELBA for it, as rtw_rx_reorder_stop() does; and with forget_size,
+ * forget the size it was agreed with. Only while it is still the agreement
+ * rtw_rx_reorder_ba_of() took: while the DELBA waited for its ACK, the
+ * station may have left and its entry gone to another association, or the
+ * peer may have asked again and had a new agreement accepted, which this
+ * DELBA did not end. Both are checked under the queue lock, where the
+ * session's end and add_ba_rsp_hdl() write them. Returns whether it ended.
+ */
+int rtw_rx_reorder_stop_ba(_adapter *adapter, struct sta_info *sta, u8 tid, u32 session, u32 gen, int forget_size)
+{
+	struct recv_reorder_ctrl *preorder_ctrl = &sta->recvreorder_ctrl[tid];
+#if defined(CONFIG_80211N_HT) && defined(CONFIG_RECV_REORDERING_CTRL)
+	_queue *ppending_recvframe_queue = &preorder_ctrl->pending_recvframe_queue;
+	_irqL irql;
+
+	_enter_critical_bh(&ppending_recvframe_queue->lock, &irql);
+	if (!rtw_sta_session_same(READ_ONCE(sta->session), session) || preorder_ctrl->ba_gen != gen) {
+		_exit_critical_bh(&ppending_recvframe_queue->lock, &irql);
+		return 0;
+	}
+	rtw_rx_reorder_stop_locked(adapter, preorder_ctrl);
+	if (forget_size)
+		preorder_ctrl->ampdu_size = RX_AMPDU_SIZE_INVALID;
+	_exit_critical_bh(&ppending_recvframe_queue->lock, &irql);
+	_cancel_timer_ex(&preorder_ctrl->reordering_ctrl_timer);
+#else
+	if (!rtw_sta_session_same(READ_ONCE(sta->session), session) || preorder_ctrl->ba_gen != gen)
+		return 0;
+	preorder_ctrl->enable = _FALSE;
+	if (forget_size)
+		preorder_ctrl->ampdu_size = RX_AMPDU_SIZE_INVALID;
+#endif
+	return 1;
 }
 
 /*
@@ -4179,10 +4342,13 @@ void rtw_rx_reorder_end_drop(_adapter *adapter, struct recv_reorder_ctrl *preord
 	}
 
 	preorder_ctrl->indicate_seq = 0xffff;
+	preorder_ctrl->started = 0;
+	preorder_ctrl->plain_seq = 0xffff;
+	WRITE_ONCE(preorder_ctrl->trusted_seq, 0xffff);
+	preorder_ctrl->bar_reach = 0xffff;
 	preorder_ctrl->wend_b = 0xffff;
 	preorder_ctrl->wsize_b = 64;
 	preorder_ctrl->ampdu_size = RX_AMPDU_SIZE_INVALID;
-	rtw_clear_bit(RTW_RECV_ACK_OR_TIMEOUT, &preorder_ctrl->rec_abba_rsp_ack);
 
 	_exit_critical_bh(&ppending_recvframe_queue->lock, &irql);
 
@@ -4191,9 +4357,33 @@ void rtw_rx_reorder_end_drop(_adapter *adapter, struct recv_reorder_ctrl *preord
 }
 
 /*
- * A Block Ack Request for one TID, from the RX walk. Whether it moves the
- * window is rtw_rx_bar_moves_window()'s rule, decided and applied under the
- * queue lock like every other change of the window. When it moves, the
+ * A block ack session begins on a TID that has none: its window is placed
+ * at the number the peer's request names, or after the peer's frames that
+ * went up past that number while the request waited (rtw_rx_win_place()),
+ * and reordering is on, both before the request is answered
+ * (rtw_rx_win_frame() says why). The note of those frames is used once and
+ * cleared. The queue is empty: whatever ended the session before this one
+ * emptied it. Under the queue lock.
+ */
+void rtw_rx_reorder_begin(struct recv_reorder_ctrl *preorder_ctrl, u16 ssn)
+{
+	rtw_rx_win_begin(&preorder_ctrl->indicate_seq, &preorder_ctrl->started, rtw_rx_win_place(ssn, READ_ONCE(preorder_ctrl->trusted_seq)));
+	WRITE_ONCE(preorder_ctrl->trusted_seq, 0xffff);
+	preorder_ctrl->bar_reach = 0xffff;
+#if defined(CONFIG_80211N_HT) && defined(CONFIG_RECV_REORDERING_CTRL)
+	/* pairs with the acquire in recv_indicatepkt_reorder() */
+	smp_store_release(&preorder_ctrl->enable, _TRUE);
+#else
+	preorder_ctrl->enable = _TRUE;
+#endif
+}
+
+/*
+ * A Block Ack Request for one TID, from the RX walk. It names a number no
+ * further than the window's reach (rtw_rx_bar_ssn(): a forged request is not
+ * protected), and whether it moves the window to it is
+ * rtw_rx_bar_moves_window()'s rule, decided and applied under the queue lock
+ * like every other change of the window. When it moves, the
  * frames that waited behind the new start go up in order, and the numbers
  * in between that no frame waited with are counted as skipped: the
  * originator has given them up.
@@ -4210,6 +4400,7 @@ void rtw_rx_reorder_bar(_adapter *adapter, struct recv_reorder_ctrl *preorder_ct
 
 	_enter_critical_bh(&ppending_recvframe_queue->lock, &irql);
 
+	start_seq = rtw_rx_bar_ssn(preorder_ctrl->indicate_seq, preorder_ctrl->bar_reach, start_seq);
 	if (!rtw_rx_bar_moves_window(preorder_ctrl->enable != _FALSE, preorder_ctrl->indicate_seq, start_seq)) {
 		_exit_critical_bh(&ppending_recvframe_queue->lock, &irql);
 		return;
@@ -4229,10 +4420,8 @@ void rtw_rx_reorder_bar(_adapter *adapter, struct recv_reorder_ctrl *preorder_ct
 	preorder_ctrl->indicate_seq = start_seq;
 
 	if (recv_indicatepkts_in_order(adapter, preorder_ctrl, _FALSE) == _TRUE) {
-		if (!preorder_ctrl->bReorderWaiting) {
-			preorder_ctrl->bReorderWaiting = _TRUE;
-			_set_timer(&preorder_ctrl->reordering_ctrl_timer, REORDER_WAIT_TIME);
-		}
+		if (!preorder_ctrl->bReorderWaiting)
+			rtw_rx_reorder_arm(preorder_ctrl, rtw_rx_reorder_wait_left(preorder_ctrl));
 		_exit_critical_bh(&ppending_recvframe_queue->lock, &irql);
 	} else {
 		preorder_ctrl->bReorderWaiting = _FALSE;
@@ -4547,33 +4736,55 @@ void rtw_rx_key_switch_end(_adapter *adapter, struct sta_info *psta, struct rtw_
 	mutex_unlock(&rtw_rx_key_mutex);
 }
 
-static void recv_set_iseq_before_mpdu_process(union recv_frame *rframe, u16 seq_num, const char *caller)
+/*
+ * The sequence number of a frame of a QoS TID that is delivered without
+ * going through a reorder window, noted for the debug dump (ap_info and the
+ * station dumps): before the delivery its own number, after it the next.
+ * Written from the RX walk without the queue lock, so in a field of its own:
+ * the window's start belongs to the session and its lock. The TID and the
+ * number are the frame's, taken before the delivery: the delivery frees the
+ * frame.
+ */
+static void recv_set_iseq_before_mpdu_process(struct recv_reorder_ctrl *reorder_ctrl, u16 seq_num, const char *caller)
 {
 #if defined(CONFIG_80211N_HT) && defined(CONFIG_RECV_REORDERING_CTRL)
-	struct recv_reorder_ctrl *reorder_ctrl = rframe->u.hdr.preorder_ctrl;
-
 	if (reorder_ctrl) {
-		reorder_ctrl->indicate_seq = seq_num;
+		reorder_ctrl->plain_seq = seq_num;
 		#ifdef DBG_RX_SEQ
-		RTW_INFO("DBG_RX_SEQ %s("ADPT_FMT")-B tid:%u indicate_seq:%d, seq_num:%d\n"
+		RTW_INFO("DBG_RX_SEQ %s("ADPT_FMT")-B tid:%u plain_seq:%d, seq_num:%d\n"
 			, caller, ADPT_ARG(reorder_ctrl->padapter)
-			, reorder_ctrl->tid, reorder_ctrl->indicate_seq, seq_num);
+			, reorder_ctrl->tid, reorder_ctrl->plain_seq, seq_num);
 		#endif
 	}
 #endif
 }
 
-static void recv_set_iseq_after_mpdu_process(union recv_frame *rframe, u16 seq_num, const char *caller)
+/*
+ * A frame of the peer (rtw_rx_trust()) went up on a TID without a session:
+ * the number after it is where a session that begins now starts at the
+ * earliest (rtw_rx_win_place()). An unvouched frame notes nothing: its
+ * number is anyone's choice. Nor does a frame that goes past a session that
+ * runs. From the RX walk without the queue lock; rtw_rx_reorder_begin()
+ * reads the note once under that lock and clears it, and the end of a
+ * session or of the association clears it too.
+ */
+static void rtw_rx_reorder_note_trusted(struct recv_reorder_ctrl *preorder_ctrl, u8 trust, u16 seq_num)
 {
 #if defined(CONFIG_80211N_HT) && defined(CONFIG_RECV_REORDERING_CTRL)
-	struct recv_reorder_ctrl *reorder_ctrl = rframe->u.hdr.preorder_ctrl;
+	if (preorder_ctrl && trust == RTW_RX_TRUSTED && READ_ONCE(preorder_ctrl->enable) == _FALSE)
+		WRITE_ONCE(preorder_ctrl->trusted_seq, (seq_num + 1) & 0xfff);
+#endif
+}
 
+static void recv_set_iseq_after_mpdu_process(struct recv_reorder_ctrl *reorder_ctrl, u16 seq_num, const char *caller)
+{
+#if defined(CONFIG_80211N_HT) && defined(CONFIG_RECV_REORDERING_CTRL)
 	if (reorder_ctrl) {
-		reorder_ctrl->indicate_seq = (reorder_ctrl->indicate_seq + 1) % 4096;
+		reorder_ctrl->plain_seq = (reorder_ctrl->plain_seq + 1) % 4096;
 		#ifdef DBG_RX_SEQ
-		RTW_INFO("DBG_RX_SEQ %s("ADPT_FMT")-A tid:%u indicate_seq:%d, seq_num:%d\n"
+		RTW_INFO("DBG_RX_SEQ %s("ADPT_FMT")-A tid:%u plain_seq:%d, seq_num:%d\n"
 			, caller, ADPT_ARG(reorder_ctrl->padapter)
-			, reorder_ctrl->tid, reorder_ctrl->indicate_seq, seq_num);
+			, reorder_ctrl->tid, reorder_ctrl->plain_seq, seq_num);
 		#endif
 	}
 #endif
@@ -5151,6 +5362,94 @@ exit:
 	return ret;
 }
 
+/*
+ * What the link's key says about a data frame (rtw_rx_trust()), asked once
+ * the frame has passed decryption: before that nothing tells a frame of the
+ * peer from one that only carries its address.
+ */
+static enum rtw_rx_trust rtw_rx_frame_trust(_adapter *adapter, union recv_frame *prframe)
+{
+	struct rx_pkt_attrib *pattrib = &prframe->u.hdr.attrib;
+	u8 cipher = _NO_PRIVACY_;
+	int stale;
+#if defined(CONFIG_80211N_HT) && defined(CONFIG_RECV_REORDERING_CTRL)
+	struct recv_reorder_ctrl *preorder_ctrl = prframe->u.hdr.preorder_ctrl;
+	_irqL irql;
+#endif
+
+	/* mesh has rules of its own, as at the gate */
+	if (MLME_IS_MESH(adapter))
+		return RTW_RX_TRUSTED;
+
+	/* not protected: is there a key that should have protected it? */
+	if (pattrib->encrypt == _NO_PRIVACY_) {
+		GET_ENCRY_ALGO((&adapter->securitypriv), prframe->u.hdr.psta, cipher, IS_MCAST(pattrib->ra));
+		return rtw_rx_trust(0, cipher != _NO_PRIVACY_, 0);
+	}
+
+#if defined(CONFIG_80211N_HT) && defined(CONFIG_RECV_REORDERING_CTRL)
+	/*
+	 * The frames a block ack session delivers move their key's packet
+	 * numbers under the TID's queue lock, from the reorder timer too.
+	 * Without a session the RX walk itself is the only one that does.
+	 */
+	if (prframe->u.hdr.rx_key && preorder_ctrl && smp_load_acquire(&preorder_ctrl->enable) != _FALSE) {
+		_enter_critical_bh_lazy(&preorder_ctrl->pending_recvframe_queue.lock, &irql);
+		stale = rtw_rx_frame_stale(prframe);
+		_exit_critical_bh_lazy(&preorder_ctrl->pending_recvframe_queue.lock, &irql);
+	} else
+#endif
+		stale = rtw_rx_frame_stale(prframe);
+
+	return rtw_rx_trust(1, 1, stale);
+}
+
+/*
+ * Duplicate detection (rtw_rx_dup()): _FAIL for the retransmission of the
+ * frame that was received last in its class from its transmitter. After
+ * decryption, because what a frame may be remembered for depends on its
+ * trust; before reassembly and reordering, which must not see a frame twice.
+ * A duplicate is not a lost frame: it has no drop reason.
+ */
+static sint recv_decache(union recv_frame *precv_frame)
+{
+	struct sta_info *psta = precv_frame->u.hdr.psta;
+	struct rx_pkt_attrib *pattrib = &precv_frame->u.hdr.attrib;
+	u16 seq_ctrl = (u16)((pattrib->seq_num << 4) | (pattrib->frag_num & 0xf));
+	struct rtw_rx_dup *prxseq;
+
+	if (pattrib->priority > 15)
+		return _FAIL;
+
+	if (pattrib->qos) {
+		if (IS_MCAST(pattrib->ra))
+			prxseq = &psta->sta_recvpriv.bmc_tid_rxseq[pattrib->priority];
+		else
+			prxseq = &psta->sta_recvpriv.rxcache.tid_rxseq[pattrib->priority];
+	} else {
+		if (IS_MCAST(pattrib->ra))
+			prxseq = &psta->sta_recvpriv.nonqos_bmc_rxseq;
+		else
+			prxseq = &psta->sta_recvpriv.nonqos_rxseq;
+	}
+
+	if (rtw_rx_dup(prxseq, precv_frame->u.hdr.trust, GetRetry(precv_frame->u.hdr.rx_data), seq_ctrl)) {
+		psta->sta_stats.duplicate_cnt++;
+
+		if (psta->sta_stats.duplicate_cnt % 100 == 0)
+			RTW_DBG("%s: tid=%u seq=%d frag=%d\n", __func__
+				, pattrib->priority, pattrib->seq_num, pattrib->frag_num);
+
+		#ifdef DBG_RX_DROP_FRAME
+		RTW_INFO("DBG_RX_DROP_FRAME "FUNC_ADPT_FMT" recv_decache _FAIL for sta="MAC_FMT"\n"
+			, FUNC_ADPT_ARG(psta->padapter), MAC_ARG(psta->cmn.mac_addr));
+		#endif
+		return _FAIL;
+	}
+
+	return _SUCCESS;
+}
+
 /*#define DBG_RX_BMC_FRAME*/
 static int recv_func_posthandle(_adapter *padapter, union recv_frame *prframe)
 {
@@ -5161,6 +5460,9 @@ static int recv_func_posthandle(_adapter *padapter, union recv_frame *prframe)
 	struct rx_pkt_attrib *pattrib = &prframe->u.hdr.attrib;
 	struct recv_priv *precvpriv = &padapter->recvpriv;
 	_queue *pfree_recv_queue = &padapter->recvpriv.free_recv_queue;
+	struct recv_reorder_ctrl *preorder_ctrl;
+	u16 seq_num;
+	u8 trust;
 #ifdef CONFIG_TDLS
 	u8 *psnap_type, *pcategory;
 #endif /* CONFIG_TDLS */
@@ -5176,6 +5478,16 @@ static int recv_func_posthandle(_adapter *padapter, union recv_frame *prframe)
 		ret = _FAIL;
 		DBG_COUNTER(padapter->rx_logs.core_rx_post_decrypt_err);
 		goto _recv_data_drop;
+	}
+
+	/* from here on the frame is held to what its trust allows it */
+	prframe->u.hdr.trust = rtw_rx_frame_trust(padapter, prframe);
+
+	/* a duplicate: freed like the frames the address filters turn away, and not a drop */
+	if (recv_decache(prframe) == _FAIL) {
+		rtw_free_recvframe(prframe, pfree_recv_queue);
+		ret = _FAIL;
+		goto _exit_recv_func;
 	}
 
 #ifdef DBG_RX_BMC_FRAME
@@ -5249,11 +5561,17 @@ static int recv_func_posthandle(_adapter *padapter, union recv_frame *prframe)
 		goto _exit_recv_func;
 #endif
 
-	recv_set_iseq_before_mpdu_process(prframe, pattrib->seq_num, __func__);
+	/* what the notes need, taken before the delivery frees the frame */
+	preorder_ctrl = prframe->u.hdr.preorder_ctrl;
+	seq_num = pattrib->seq_num;
+	trust = prframe->u.hdr.trust;
+	recv_set_iseq_before_mpdu_process(preorder_ctrl, seq_num, __func__);
 	ret = recv_process_mpdu(padapter, prframe);
-	recv_set_iseq_after_mpdu_process(prframe, pattrib->seq_num, __func__);
+	recv_set_iseq_after_mpdu_process(preorder_ctrl, seq_num, __func__);
 	if (ret == _FAIL)
 		goto _recv_data_drop;
+	/* gone up, past the replay check: a session that begins now starts after it */
+	rtw_rx_reorder_note_trusted(preorder_ctrl, trust, seq_num);
 
 _exit_recv_func:
 	return ret;

@@ -960,7 +960,6 @@ static struct sta_info *rtw_alloc_stainfo_entry(struct sta_priv *pstapriv, const
 	struct sta_info	*psta;
 	struct recv_reorder_ctrl *preorder_ctrl;
 	int i = 0;
-	u16  wRxSeqInitialValue = 0xffff;
 
 
 	_enter_critical_bh(&(pstapriv->sta_hash_lock), &irqL2);
@@ -995,15 +994,13 @@ static struct sta_info *rtw_alloc_stainfo_entry(struct sta_priv *pstapriv, const
 
 		/* _exit_critical_bh(&(pstapriv->sta_hash_lock), &irqL2); */
 
-		/* Commented by Albert 2009/08/13
-		 * For the SMC router, the sequence number of first packet of WPS handshake will be 0.
-		 * In this case, this packet will be dropped by recv_decache function if we use the 0x00 as the default value for tid_rxseq variable.
-		 * So, we initialize the tid_rxseq variable as the 0xffff. */
-
+		/* no frame received yet: a first frame with sequence number 0 must not look like a duplicate */
 		for (i = 0; i < 16; i++) {
-			_rtw_memcpy(&psta->sta_recvpriv.rxcache.tid_rxseq[i], &wRxSeqInitialValue, 2);
-			_rtw_memcpy(&psta->sta_recvpriv.bmc_tid_rxseq[i], &wRxSeqInitialValue, 2);
+			rtw_rx_dup_init(&psta->sta_recvpriv.rxcache.tid_rxseq[i]);
+			rtw_rx_dup_init(&psta->sta_recvpriv.bmc_tid_rxseq[i]);
 		}
+		rtw_rx_dup_init(&psta->sta_recvpriv.nonqos_rxseq);
+		rtw_rx_dup_init(&psta->sta_recvpriv.nonqos_bmc_rxseq);
 
 		/* the station's timers and TX queue work were set up with the pool: rtw_stainfo_zero() */
 
@@ -1014,6 +1011,10 @@ static struct sta_info *rtw_alloc_stainfo_entry(struct sta_priv *pstapriv, const
 			preorder_ctrl->tid = i;
 			preorder_ctrl->enable = _FALSE;
 			preorder_ctrl->indicate_seq = 0xffff;
+			preorder_ctrl->started = 0;
+			preorder_ctrl->plain_seq = 0xffff;
+			preorder_ctrl->trusted_seq = 0xffff;
+			preorder_ctrl->bar_reach = 0xffff;
 			#ifdef DBG_RX_SEQ
 			RTW_INFO("DBG_RX_SEQ "FUNC_ADPT_FMT" tid:%u SN_CLEAR indicate_seq:%d\n"
 				, FUNC_ADPT_ARG(pstapriv->padapter), i, preorder_ctrl->indicate_seq);
@@ -1025,7 +1026,6 @@ static struct sta_info *rtw_alloc_stainfo_entry(struct sta_priv *pstapriv, const
 
 			_rtw_init_listhead(&preorder_ctrl->pending_recvframe_queue.queue);
 
-			rtw_clear_bit(RTW_RECV_ACK_OR_TIMEOUT, &preorder_ctrl->rec_abba_rsp_ack);
 
 		}
 
