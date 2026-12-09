@@ -390,8 +390,9 @@ class Capture(object):
     # ---- the rest ---------------------------------------------------------------------------------------
 
     def stop(self):
-        """End the read at its next block or wait. Safe from a signal handler or another thread: it sets a
-        flag."""
+        """End the stream for good: the read in progress ends at its next block or wait, and every later read
+        ends at once (ended "interrupted"); close() still returns the report. Safe from a signal handler or
+        another thread: it sets a flag."""
         self._ring.stop()
 
     def _report_now(self, ended):
