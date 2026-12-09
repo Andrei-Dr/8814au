@@ -438,3 +438,20 @@ def test_reg_set_does_not_wait_for_rows_when_the_domain_is_another(monkeypatch):
     env = caller(w)[0].call('reg.set', {'alpha2': 'DE'}, allow=PER)
     assert valid(env)['in_force'] is False
     assert not [x for x in env['warnings'] if 'channel plan' in x]
+
+
+# module parameters the reg ops name in their text that the manifest does not carry yet: the driver's user-hint
+# change adds rtw_regd_user_hint; when api/params.json has it this test fails until the entry goes
+NOT_YET = {'rtw_regd_user_hint'}
+
+
+def test_every_module_parameter_the_reg_ops_name_is_one_the_manifest_has(monkeypatch):
+    import re
+    known = set(p['name'] for p in M.params['params'])
+    assert not NOT_YET & known, 'the manifest has %s now: drop it from NOT_YET' % (NOT_YET & known)
+    fast(monkeypatch)
+    env = caller()[0].call('reg.set', {'alpha2': 'US'}, allow=PER)  # a module without the plan rows
+    texts = env['warnings'] + [M.methods[n][k] for n in ('reg.get', 'reg.set') for k in ('summary', 'description')]
+    named = set(re.findall(r'\brtw_[a-z0-9_]+', ' '.join(texts)))
+    assert named >= {'rtw_country_code', 'rtw_channel_plan'}
+    assert named - known <= NOT_YET, named - known - NOT_YET
