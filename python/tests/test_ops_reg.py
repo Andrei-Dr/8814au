@@ -94,3 +94,112 @@ def test_reg_get_of_a_wiphy_with_no_domain_of_its_own():
 def test_reg_get_needs_no_privilege():
     r = valid(caller(fake.world(caps=()))[0].call('reg.get'))
     assert r['global']['alpha2'] == '00'
+
+
+PER = ['persistent']
+HINT = [{'cmd': 'NL80211_CMD_REQ_SET_REG', 'attrs': {'NL80211_ATTR_REG_ALPHA2': 'DE'}}]
+
+
+def fast(monkeypatch, poll=0.0, settle=None):
+    from rtl8814au import op_reg
+    monkeypatch.setattr(op_reg, 'POLL_S', poll)
+    if settle is not None:
+        monkeypatch.setattr(op_reg, 'SETTLE_S', settle)
+
+
+def test_reg_set_waits_for_the_kernel_and_reads_back(monkeypatch):
+    fast(monkeypatch)
+    c, t = caller()
+    before = by_freq(valid(c.call('reg.get'))['adapters'][0])
+    env = c.call('reg.set', {'alpha2': 'US'}, allow=PER)
+    r = valid(env)
+    assert t.sent == [{'cmd': 'NL80211_CMD_REQ_SET_REG', 'attrs': {'NL80211_ATTR_REG_ALPHA2': 'US'}}]
+    assert r['requested'] == 'US' and r['in_force'] is True
+    assert r['global']['alpha2'] == 'US' and r['global']['dfs_region'] == 'fcc'
+    assert env['changed'] is True and env['previous'] == {'alpha2': '00'}
+    # the kernel's power limits followed the domain; the driver kept its channel plan's flags, and the result says so
+    after = by_freq(r['adapters'][0])
+    assert after[5180]['max_tx_power_mbm'] == 3000 and after[5700]['max_tx_power_mbm'] == 2400
+    assert any(after[f]['max_tx_power_mbm'] != before[f]['max_tx_power_mbm'] for f in before)
+    assert [(f, c['flags']) for f, c in sorted(after.items())] == [(f, c['flags']) for f, c in sorted(before.items())]
+    assert any('channel flags of %s did not change' % fake.PHY in x and 'rtw_country_code' in x
+               for x in env['warnings'])
+
+
+def test_reg_set_with_a_driver_that_applies_the_country_to_its_plan(monkeypatch):
+    fast(monkeypatch)
+    w = fake.world()
+    w['reg_flags'] = {'DE': {5180: ['NO_IR']}}
+    env = caller(w)[0].call('reg.set', {'alpha2': 'DE'}, allow=PER)
+    assert by_freq(valid(env)['adapters'][0])[5180]['flags'] == ['no_ir']
+    assert env['warnings'] == []
+
+
+def test_reg_set_of_the_domain_in_force_still_sends_the_hint(monkeypatch):
+    fast(monkeypatch, settle=0.01)
+    c, t = caller()
+    env = c.call('reg.set', {'alpha2': '00'}, allow=PER)
+    r = valid(env)
+    assert t.sent == [{'cmd': 'NL80211_CMD_REQ_SET_REG', 'attrs': {'NL80211_ATTR_REG_ALPHA2': '00'}}]
+    assert r['in_force'] is True and env['changed'] is None and env['previous'] == {'alpha2': '00'}
+    assert any('in force already' in x for x in env['warnings'])
+
+
+def test_reg_set_that_the_kernel_drops_says_so_with_the_domain_in_force(monkeypatch):
+    fast(monkeypatch, poll=0.001)
+    w = fake.world()
+    w['reg']['ignore'] = True
+    c, t = caller(w)
+    env = c.call('reg.set', {'alpha2': 'DE'}, allow=PER, timeout_ms=100)
+    r = valid(env)
+    assert r['in_force'] is False and r['global']['alpha2'] == '00'
+    assert env['changed'] is None and env['previous'] == {'alpha2': '00'}
+    assert any('still 00' in x and 'DE' in x and 'reg.get' in x for x in env['warnings'])
+    assert t.sent == HINT
+
+
+def test_reg_set_answered_with_another_domain_says_so(monkeypatch):
+    fast(monkeypatch)
+    w = fake.world()
+    w['reg']['domains']['DE'] = dict(w['reg']['domains']['DE'], NL80211_ATTR_REG_ALPHA2='98')
+    env = caller(w)[0].call('reg.set', {'alpha2': 'DE'}, allow=PER)
+    r = valid(env)
+    assert r['in_force'] is False and r['global']['alpha2'] == '98' and env['changed'] is True
+    assert any('98' in x and 'DE' in x and 'intersected' in x for x in env['warnings'])
+
+
+def test_reg_set_sees_a_change_that_keeps_the_alpha2(monkeypatch):
+    # an intersection replaced by another one: 98 again, with other rules
+    fast(monkeypatch)
+    w = fake.world()
+    w['reg']['global'] = dict(w['reg']['domains']['DE'], NL80211_ATTR_REG_ALPHA2='98')
+    w['reg']['domains']['US'] = dict(w['reg']['domains']['US'], NL80211_ATTR_REG_ALPHA2='98')
+    env = caller(w)[0].call('reg.set', {'alpha2': 'US'}, allow=PER)
+    r = valid(env)
+    assert env['changed'] is True and r['global']['alpha2'] == '98' and r['in_force'] is False
+    assert r['global']['dfs_region'] == 'fcc'
+
+
+def test_reg_set_refuses_what_is_no_country():
+    c, t = caller()
+    for a2 in ('us', 'USA', '1A', ''):
+        env = c.call('reg.set', {'alpha2': a2}, allow=PER)
+        assert env['error']['code'] == 'invalid_argument', a2
+    assert t.sent == []
+
+
+def test_reg_set_needs_allow_persistent_and_cap_net_admin():
+    c, t = caller()
+    env = c.call('reg.set', {'alpha2': 'DE'})
+    assert env['error']['code'] == 'invalid_argument' and 'persistent' in env['error']['message'] and t.sent == []
+    c, t = caller(fake.world(caps=()))
+    env = c.call('reg.set', {'alpha2': 'DE'}, allow=PER)
+    assert env['error']['code'] == 'permission' and t.sent == []
+
+
+def test_reg_set_dry_run_sends_nothing():
+    c, t = caller()
+    env = c.call('reg.set', {'alpha2': 'DE'}, dry_run=True)
+    assert env['ok'] is True and env['result'] is None
+    assert t.sent == [] and env['would_send'] == [dict(HINT[0], kind='nl80211')]
+    assert env['previous'] == {'alpha2': '00'} and env['changed'] is None

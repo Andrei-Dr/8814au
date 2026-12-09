@@ -67,10 +67,11 @@ def test_every_write_op_declares_and_keeps_the_shape_of_previous():
             ('iface.add_monitor', {'adapter': 'phy0', 'name': 'mon0'}, F.world()),
             ('iface.del', {'ifname': 'mon0'}, F.world(with_vif=True)),
             ('iface.del', {'ifname': 'mon9'}, F.world()),
-            ('iface.set_txpower', {'ifname': 'wlan0', 'mode': 'fixed', 'mbm': 1500}, F.world())]
+            ('iface.set_txpower', {'ifname': 'wlan0', 'mode': 'fixed', 'mbm': 1500}, F.world()),
+            ('reg.set', {'alpha2': 'DE'}, F.world())]
     seen = set()
     for op, args, w in runs:
-        env = ops.Caller(M, ops.REGISTRY, F.FakeTransport(w)).call(op, args, allow=['disruptive'])
+        env = ops.Caller(M, ops.REGISTRY, F.FakeTransport(w)).call(op, args, allow=['disruptive', 'persistent'])
         assert env['ok'] is True, (op, env)
         errs = _schema.validate(env['previous'], M.methods[op]['x-previous'], M.schemas)
         assert errs == [], (op, env['previous'], errs)
@@ -86,10 +87,11 @@ def test_what_a_write_op_sends_is_what_its_x_transport_declares():
             ('iface.set_channel', {'ifname': 'wlan0', 'freq': 5180, 'width': 80}, F.world()),
             ('iface.add_monitor', {'adapter': 'phy0', 'name': 'mon0'}, F.world()),
             ('iface.del', {'ifname': 'mon0'}, F.world(with_vif=True)),
-            ('iface.set_txpower', {'ifname': 'wlan0', 'mode': 'fixed', 'mbm': 1500}, F.world())]
+            ('iface.set_txpower', {'ifname': 'wlan0', 'mode': 'fixed', 'mbm': 1500}, F.world()),
+            ('reg.set', {'alpha2': 'DE'}, F.world())]
     for op, args, w in runs:
         t = F.FakeTransport(w)
-        assert ops.Caller(M, ops.REGISTRY, t).call(op, args, allow=['disruptive'])['ok'] is True, op
+        assert ops.Caller(M, ops.REGISTRY, t).call(op, args, allow=['disruptive', 'persistent'])['ok'] is True, op
         decl = M.methods[op]['x-transport']
         assert t.sent, op
         for s in t.sent:
@@ -130,11 +132,12 @@ def test_every_call_an_op_makes_is_one_its_x_transport_declares(monkeypatch):
         ('iface.set_channel', {'ifname': 'wlan0', 'freq': 5180, 'width': 80}, F.world()),
         ('iface.add_monitor', {'adapter': 'phy0', 'name': 'mon0'}, F.world()),
         ('iface.del', {'ifname': 'mon0'}, F.world(with_vif=True)),
-        ('iface.set_txpower', {'ifname': 'wlan0', 'mode': 'fixed', 'mbm': 1500}, F.world())]
+        ('iface.set_txpower', {'ifname': 'wlan0', 'mode': 'fixed', 'mbm': 1500}, F.world()),
+        ('reg.set', {'alpha2': 'DE'}, F.world())]
     assert set(op for op, _, _ in runs) == set(ops.REGISTRY.ops)
     for op, args, w in runs:
         t = F.FakeTransport(w)
-        assert ops.Caller(M, ops.REGISTRY, t).call(op, args, allow=['disruptive'])['ok'] is True, op
+        assert ops.Caller(M, ops.REGISTRY, t).call(op, args, allow=['disruptive', 'persistent'])['ok'] is True, op
         decl = M.methods[op]['x-transport']
         kinds = set(d['kind'] for d in decl)
         cmds = set(d['cmd'] for d in decl if d.get('cmd'))
