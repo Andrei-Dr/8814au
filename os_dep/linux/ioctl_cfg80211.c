@@ -5437,7 +5437,7 @@ static void rtw_cfg80211_sae_start_assoc(void *ctx)
 	struct mlme_ext_info *pmlmeinfo = &padapter->mlmeextpriv.mlmext_info;
 
 	if (rtw_join_aborted(padapter->mlmeextpriv.join_abort)
-		|| !rtw_sec_chk_auth_type(padapter, NL80211_AUTHTYPE_SAE)
+		|| !padapter->securitypriv.extauth_asked
 		|| !check_fwstate(&padapter->mlmepriv, WIFI_UNDER_LINKING)
 		|| !(pmlmeinfo->state & WIFI_FW_AUTH_STATE)
 		|| !rtw_sae_status_for_request(padapter->securitypriv.extauth_bssid, get_my_bssid(&pmlmeinfo->network))) {
@@ -5465,7 +5465,7 @@ static void rtw_cfg80211_sae_assoc_when_done(_adapter *padapter)
 	struct security_priv *psecuritypriv = &padapter->securitypriv;
 	struct mlme_ext_info *pmlmeinfo = &padapter->mlmeextpriv.mlmext_info;
 
-	if (!rtw_sae_assoc_due(rtw_sec_chk_auth_type(padapter, NL80211_AUTHTYPE_SAE),
+	if (!rtw_sae_assoc_due(psecuritypriv->extauth_asked,
 			psecuritypriv->extauth_status,
 			check_fwstate(&padapter->mlmepriv, WIFI_UNDER_LINKING),
 			(pmlmeinfo->state & WIFI_FW_AUTH_STATE) != 0))
@@ -5497,7 +5497,7 @@ static void rtw_cfg80211_sae_end_join(void *ctx)
 	u16 status = psecuritypriv->extauth_status;
 
 	if (rtw_join_aborted(padapter->mlmeextpriv.join_abort)
-		|| !rtw_sae_join_failed(rtw_sec_chk_auth_type(padapter, NL80211_AUTHTYPE_SAE),
+		|| !rtw_sae_join_failed(psecuritypriv->extauth_asked,
 			status,
 			check_fwstate(&padapter->mlmepriv, WIFI_UNDER_LINKING),
 			(pmlmeinfo->state & WIFI_FW_AUTH_STATE) != 0)
@@ -5519,7 +5519,7 @@ static void rtw_cfg80211_sae_fail_when_done(_adapter *padapter, u16 status)
 {
 	struct mlme_ext_info *pmlmeinfo = &padapter->mlmeextpriv.mlmext_info;
 
-	if (!rtw_sae_join_failed(rtw_sec_chk_auth_type(padapter, NL80211_AUTHTYPE_SAE),
+	if (!rtw_sae_join_failed(padapter->securitypriv.extauth_asked,
 			status,
 			check_fwstate(&padapter->mlmepriv, WIFI_UNDER_LINKING),
 			(pmlmeinfo->state & WIFI_FW_AUTH_STATE) != 0))

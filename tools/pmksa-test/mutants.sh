@@ -179,6 +179,8 @@ smutant "a join that takes no copy of its own" core/rtw_cmd.c \
 	's/\trtw_join_pmksa_take\(padapter, pnetwork->network\.MacAddress\);\n//'
 smutant "the authentication decided by the cache, not the join's copy" core/rtw_mlme_ext.c \
 	's/(void start_clnt_auth\([\s\S]*?)rtw_join_pmksa_get\(padapter, get_my_bssid\(&pmlmeinfo->network\), NULL\)/$1rtw_sec_pmksa_cached(padapter, get_my_bssid(\&pmlmeinfo->network))/'
+smutant "the frames of a join's authentication handed out by another look at the cache" core/rtw_mlme_ext.c \
+	's/\t\tif \(padapter->securitypriv\.extauth_asked\) \{\n(\t\t\trtw_cfg80211_rx_mframe)/\t\tif (!rtw_sec_pmksa_cached(padapter, get_my_bssid(\&pmlmeinfo->network))) {\n$1/'
 smutant "the association request's PMKID taken from the cache" core/rtw_mlme_ext.c \
 	's/bool cached = rtw_join_pmksa_get\(padapter, pmlmepriv->assoc_bssid, pmkid\);/bool cached = rtw_sec_pmksa_cached(padapter, pmlmepriv->assoc_bssid);/'
 smutant "a removal straight on the cache" os_dep/linux/ioctl_cfg80211.c \

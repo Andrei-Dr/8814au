@@ -531,7 +531,9 @@ static inline int rtw_auth_challenge_answered(int decrypted, const u8 *body, u32
  * PMKSA cache never does), and the association request that follows an SAE
  * authentication does not carry its PMKID either way.
  *
- * sae_join: the connect authenticates with SAE. status: the status user
+ * sae_join: the join asked user space for this external authentication (not
+ * the connect's auth type: a join with a PMKSA for the BSS authenticates
+ * with Open System by itself and asks for none). status: the status user
  * space reported for the external authentication, not used yet (all 16
  * bits of it). linking: a join is running. auth_stage: that join is in its
  * authentication stage.

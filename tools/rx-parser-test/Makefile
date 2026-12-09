@@ -106,6 +106,14 @@ mode-sites:
 # A status that is no success ends the join (rtw_sae_join_failed()), on the
 # command thread and with that status as the result, instead of leaving it to
 # the join timer.
+# Those rules, the authentication timer (no retry while user space
+# authenticates) and the authentication frames handed to user space go by
+# whether this join asked for an external authentication (extauth_asked), not
+# by the connect's auth type: a join of an SAE connect that has a PMKSA for
+# the BSS authenticates with Open System itself. start_clnt_auth() decides it,
+# with auth_alg for both paths, and stores it under security_key_mutex with
+# the clearing of the earlier status, before the join is in its
+# authentication stage.
 # _issue_assocreq() puts the cached PMKID into its own copy of the RSN
 # element, one with room for the longest element, and sends that copy: the
 # elements of the join are read there and never written.
@@ -352,8 +360,8 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_debug.c $(CORE)/rtw_
 	     p && /^\t\t_enter_critical_bh\(&padapter->security_key_mutex, &irqL\);$$/ { c = 1; next } \
 	     p && c == 1 { c = /^\t\tpadapter->securitypriv\.extauth_status = WLAN_STATUS_UNSPECIFIED_FAILURE;$$/ ? 2 : 0; next } \
 	     p && c == 2 { c = /^\t\t_rtw_memset\(padapter->securitypriv\.extauth_bssid, 0, ETH_ALEN\);$$/ ? 3 : 0; next } \
-	     p && c == 3 { c = /^\t\t_exit_critical_bh\(&padapter->security_key_mutex, &irqL\);$$/ ? 4 : 0; next } \
-	     p && c == 4 { if (/^\t\trtw_cfg80211_external_auth_request\(padapter, NULL\);$$/) ok = 1; c = 0 } \
+	     p && c == 3 { c = /^\t\tpadapter->securitypriv\.extauth_asked = extauth;$$/ ? 4 : 0; next } \
+	     p && c == 4 { if (/^\t\t_exit_critical_bh\(&padapter->security_key_mutex, &irqL\);$$/) ok = 1; c = 0 } \
 	     p && /^}/ { exit } \
 	     END { exit !(ok && n == 1) }' $(CORE)/rtw_mlme_ext.c || \
 		{ echo "wiring: the look at the BSS of an SAE status and its stores, or the clearing a new request does, are not one step under security_key_mutex: a status found to be for one join can be stored behind the next request's clearing"; exit 1; }
@@ -375,6 +383,36 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_debug.c $(CORE)/rtw_
 	     p && /^}/ { exit } \
 	     END { exit !ok }' $(OSDEP)/ioctl_cfg80211.c || \
 		{ echo "wiring: a failure status of an SAE external authentication does not end the join by rtw_sae_join_failed(), on the command thread, for the BSS it was reported for"; exit 1; }
+	@awk '/^void start_clnt_auth\(/ { p = 1 } \
+	     p && /^\t\textauth = sae && !rtw_join_pmksa_get\(padapter, get_my_bssid\(&pmlmeinfo->network\), NULL\);$$/ { x = 1 } \
+	     p && x && /^\t\t\tpadapter->securitypriv\.auth_alg = extauth \? WLAN_AUTH_SAE : WLAN_AUTH_OPEN;$$/ { g = 1 } \
+	     p && /^\t\t_enter_critical_bh\(&padapter->security_key_mutex, &irqL\);$$/ { h = 1 } \
+	     p && /^\t\t_exit_critical_bh\(&padapter->security_key_mutex, &irqL\);$$/ { h = 0 } \
+	     p && /extauth_asked = / { n++; if (h && x && !s && $$0 ~ /^\t\tpadapter->securitypriv\.extauth_asked = extauth;$$/) a = 1 } \
+	     p && /pmlmeinfo->state \|= WIFI_FW_AUTH_STATE;/ { s = 1 } \
+	     p && /^\tif \(extauth\) \{$$/ { e = 1 } \
+	     p && /rtw_cfg80211_external_auth_request\(padapter, NULL\);/ { r = e } \
+	     p && /^}/ { exit } \
+	     END { exit !(x && g && a && n == 1 && s && r) }' $(CORE)/rtw_mlme_ext.c || f=1; \
+	 for fn in rtw_cfg80211_sae_start_assoc rtw_cfg80211_sae_assoc_when_done rtw_cfg80211_sae_end_join rtw_cfg80211_sae_fail_when_done; do \
+		awk -v fn="$$fn" 'index($$0, "static void " fn "(") == 1 { p = 1 } \
+		     p && /rtw_sec_chk_auth_type\(/ { bad = 1 } \
+		     p && /(\(|, |!)(padapter->securitypriv\.|psecuritypriv->)extauth_asked/ { ok = 1 } \
+		     p && /^}/ { exit } \
+		     END { exit !(ok && !bad) }' $(OSDEP)/ioctl_cfg80211.c || f=1; \
+	 done; \
+	 [ -z "$$f" ] && \
+	 awk '/^void link_timer_hdl\(/ { p = 1 } \
+	     p && /rtw_sec_chk_auth_type\(/ { bad = 1 } \
+	     p && /^\t\tif \(padapter->securitypriv\.extauth_asked\)$$/ { ok = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !(ok && !bad) }' $(CORE)/rtw_mlme_ext.c && \
+	 awk '/^unsigned int OnAuthClient\(/ { p = 1 } \
+	     p && /rtw_sec_chk_auth_type\(|rtw_join_pmksa_get\(/ { bad = 1 } \
+	     p && /^\t\tif \(padapter->securitypriv\.extauth_asked\) \{$$/ { ok = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !(ok && !bad) }' $(CORE)/rtw_mlme_ext.c || \
+		{ echo "wiring: the SAE status rules, the authentication timer or the received authentication frames go by the connect's auth type, not by whether this join asked for an external authentication (extauth_asked, set by start_clnt_auth() under security_key_mutex with the status cleared, before the join is in its authentication stage, with auth_alg for both paths)"; exit 1; }
 	@awk '/^void _issue_assocreq\(/ { p = 1 } \
 	     p && /u8 rsne_buf\[2 \+ 255\];/ { b = 1 } \
 	     p && /rtw_rsn_sync_pmkid\(/ { n++; \

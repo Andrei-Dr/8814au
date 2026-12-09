@@ -187,6 +187,16 @@ struct security_priv {
 	u8	auth_type;
 	u16	extauth_status;	/* as nl80211 hands it over: 16 bits */
 	u8	extauth_bssid[ETH_ALEN];	/* the BSS that status was reported for */
+	/*
+	 * The join being authenticated asked user space for an external (SAE)
+	 * authentication: the status rules, the authentication timer and the
+	 * received authentication frames go by this, not by auth_type, as a
+	 * join with a PMKSA for the BSS authenticates with Open System by
+	 * itself. Written by start_clnt_auth() under security_key_mutex with
+	 * the clearing of extauth_status, before the join is in its
+	 * authentication stage.
+	 */
+	u8	extauth_asked;
 	/* u8	packet_cnt; */ /* unused, removed */
 
 	s32	sw_encrypt;/* from registry_priv */
