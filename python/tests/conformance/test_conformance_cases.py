@@ -36,15 +36,22 @@ with open(os.path.join(ROOT, 'api', 'pending.json'), encoding='utf-8') as _f:
     PENDING_OPS = frozenset(p['requires']['op'] for p in json.load(_f)['pending'] if 'op' in p['requires'])
 # rows the fake transport gets wrong against the kernel, each with the kernel source that says so; the row must
 # not pass here (so the gap stays seen) and the entry goes when the fake answers like the kernel
-FAKE_GAPS = {}
+FAKE_GAPS = {
+    ('reg.set', 'round_trip_and_back'):
+        'the fake regulatory database has no 00, so a user hint of 00 never applies; the kernel puts the world '
+        'domain back (net/wireless/reg.c, reg_query_database for 00 answers world_regdom)',
+}
 
 
-def build_world(unknown_param=False, **kw):
+def build_world(unknown_param=False, load_country=False, **kw):
     w = fake.world(**kw)
     if 'caps' in kw and not kw['caps']:
         w['uid'] = 1000  # the unprivileged pass runs as a user, not as root without capabilities
     if not unknown_param:
         del w['files'][PARAMS + 'rtw_unknown_one']
+    if load_country:
+        # a module loaded with a country: the first one the fake's regulatory database has
+        w['files'][PARAMS + 'rtw_country_code'] = sorted(w['reg']['domains'])[0] + '\n'
     return w
 
 
@@ -59,19 +66,20 @@ def expected_failures(w):
             'live parameters the manifest does not know: %s' % unknown}
 
 
-def run_cases(mod, w, ifname='wlan0'):
+def run_cases(mod, w, ifname='wlan0', argv=()):
     t = fake.FakeTransport(w)
     caller = ops.Caller(M, ops.REGISTRY, t)
     srcv = w['files']['/sys/module/8814au/srcversion'].strip()
     out, err = io.StringIO(), io.StringIO()
-    rc = runner.main(['--json', '--srcversion', srcv, '--ifname', ifname], call=caller.call, modules=[mod],
+    rc = runner.main(['--json', '--srcversion', srcv, '--ifname', ifname] + list(argv), call=caller.call,
+                     modules=[mod],
                      stdout=out, stderr=err, fs=FakeFS(t), ops=sorted(M.methods))
     rows = [json.loads(x) for x in out.getvalue().splitlines()]
     return rc, rows, err.getvalue(), t
 
 
 class Cases(unittest.TestCase):
-    def each(self, **world):
+    def each(self, argv=(), **world):
         mods = runner.discover()
         self.assertTrue(mods)
         for mod in mods:
@@ -82,7 +90,7 @@ class Cases(unittest.TestCase):
                     self.skipTest('%s is pending (api/pending.json)' % mod.OP)
                 w = build_world(**world)
                 want = expected_failures(w)
-                rc, rows, err, _ = run_cases(mod, w)
+                rc, rows, err, _ = run_cases(mod, w, argv=argv)
                 self.assertEqual(len(rows), len(runner.case_functions(mod)))
                 pending = [r for r in rows if r['verdict'] == 'fail' and NOT_YET in r['detail']]
                 waits = sorted(set(r['detail'].split(NOT_YET, 1)[1].split("'", 1)[0] for r in pending))
@@ -109,6 +117,18 @@ class Cases(unittest.TestCase):
 
     def test_without_rtw_api(self):
         self.each(rtw_api=None)
+
+    def test_a_module_loaded_with_a_country(self):
+        self.each(argv=['--change-regulatory-domain'], load_country=True)
+
+    def test_a_driver_that_knows_a_base_tx_power(self):
+        """The recorded interface reply has no TX power level, so in the default world the set_txpower cases that
+        need a power in force skip; in a world whose driver knows a base power (owed: base_tx_power) they run."""
+        self.each(base_mbm=fake.MODELED_BASE_MBM)
+        mod, = [m for m in runner.discover() if m.OP == 'iface.set_txpower']
+        _, rows, _, _ = run_cases(mod, build_world(base_mbm=fake.MODELED_BASE_MBM))
+        self.assertEqual([r['case'] for r in rows if r['verdict'] not in ('pass', 'n/a')], [])
+        self.assertGreaterEqual(sum(r['verdict'] == 'pass' for r in rows), 5)
 
     def test_the_readback_and_the_sdk_see_one_user(self):
         """The runner's Uid (fakefs, /proc/self/status) and the SDK's euid (the fake transport) are one fact of the

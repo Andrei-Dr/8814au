@@ -1,0 +1,18 @@
+{
+ "error": null,
+ "fixture": "get_interface_station_down",
+ "kernel": "6.1",
+ "replies": [
+  {
+   "attrs": "080003003f0100000a000400776c616e3000000008000100cf00000008000500020000000c00990001000000cf0000000a000600020000000001000008002e00790600000500530000000000",
+   "cmd": "NL80211_CMD_NEW_INTERFACE",
+   "version": 1
+  }
+ ],
+ "request": {
+  "attrs": "",
+  "cmd": "NL80211_CMD_GET_INTERFACE",
+  "dump": true
+ },
+ "source": "recorded"
+}

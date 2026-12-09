@@ -99,6 +99,21 @@ class LinuxTransport(Transport):
         except OSError as e:
             raise TransportError(e.errno, '%s: %s' % (path, e.strerror))
 
+    def write(self, path, text):
+        data = text.encode('utf-8')
+        try:
+            fd = os.open(self._path(path), os.O_WRONLY | os.O_TRUNC)  # no O_CREAT: as `echo V > file` minus create
+        except OSError as e:
+            raise TransportError(e.errno, '%s: %s' % (path, e.strerror))
+        try:
+            n = os.write(fd, data)
+        except OSError as e:
+            raise TransportError(e.errno, '%s: %s' % (path, e.strerror))
+        finally:
+            os.close(fd)
+        if n != len(data):
+            raise TransportError(errno.EIO, '%s: %d of %d bytes written' % (path, n, len(data)))
+
     def realpath(self, path):
         full = self._path(path)
         if not os.path.exists(full):

@@ -39,10 +39,11 @@ def test_set_type_changes_only_the_type():
     c, t = caller(fake.world(iftype='station'))
     env = c.call('iface.set_type', {'ifname': 'wlan0', 'iftype': 'monitor'}, allow=DIS)
     r = valid(env)
-    assert r == {'ifname': 'wlan0', 'ifindex': 152, 'wiphy': 85, 'iftype': 'monitor', 'mac': '02:00:00:00:00:01'}
+    assert r == {'ifname': 'wlan0', 'ifindex': fake.IFINDEX, 'wiphy': fake.WIPHY, 'iftype': 'monitor',
+                 'mac': '02:00:00:00:00:01'}
     assert env['changed'] is True and env['previous'] == {'iftype': 'station'}
     assert t.sent == [{'cmd': 'NL80211_CMD_SET_INTERFACE',
-                       'attrs': {'NL80211_ATTR_IFINDEX': 152, 'NL80211_ATTR_IFTYPE': 6}}]
+                       'attrs': {'NL80211_ATTR_IFINDEX': fake.IFINDEX, 'NL80211_ATTR_IFTYPE': 6}}]
     env = c.call('iface.set_type', {'ifname': 'wlan0', 'iftype': 'monitor'}, allow=DIS)
     assert env['changed'] is False and len(t.sent) == 1
 
@@ -67,7 +68,7 @@ def test_set_monitor_flags_without_gauges_says_unknown(monkeypatch):
     assert r['active'] == {'fcsfail_if': 'unknown', 'fcsfail_vif': 'unknown'}
     assert env['changed'] is None and env['previous'] == {'flags': 'unknown'}
     # no IFTYPE: the kernel itself refuses monitor flags on a non-monitor (EINVAL), so no type can change on the side
-    assert t.sent[0]['attrs'] == {'NL80211_ATTR_IFINDEX': 152, 'NL80211_ATTR_MNTR_FLAGS': []}
+    assert t.sent[0]['attrs'] == {'NL80211_ATTR_IFINDEX': fake.IFINDEX, 'NL80211_ATTR_MNTR_FLAGS': []}
     assert any('unknown' in x for x in env['warnings'])
 
 
@@ -131,8 +132,9 @@ def test_set_channel_needs_a_center_for_40_on_2ghz_and_a_real_block():
 def test_add_monitor_and_del_are_idempotent():
     c, t = caller()
     env = c.call('iface.add_monitor', {'adapter': 'phy0', 'name': 'mon0'})
-    assert valid(env) == {'ifname': 'mon0', 'ifindex': 153, 'wiphy': 85, 'iftype': 'monitor',
-                          'mac': '02:00:00:00:00:01'}
+    vif = fake.recorded_vif()
+    assert valid(env) == {'ifname': 'mon0', 'ifindex': vif['ifindex'], 'wiphy': fake.WIPHY, 'iftype': 'monitor',
+                          'mac': vif['mac']}
     assert env['changed'] is True and env['previous'] == {'exists': False}
     env = c.call('iface.add_monitor', {'adapter': 'phy0', 'name': 'mon0'})
     assert env['changed'] is False and len(t.sent) == 1
