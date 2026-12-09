@@ -54,6 +54,20 @@ mutant() {
 	cp "$tmp/orig" "$tmp/tree/$file" || exit 2
 }
 
+# C4 and C9 parse the SDK, whose code is Python 3.11: under an older Python (the GNU image has 3.9) they print
+# "not run" and pass, so their mutants are skipped there and killed where a 3.11 runs this file (the Mac, and
+# the Linux python:3.11 container of the gate).
+py311=$($PYTHON -c 'import sys; print(int(sys.version_info >= (3, 11)))') || exit 2
+skipped=0
+mutant311() {
+	if [ "$py311" = 1 ]; then
+		mutant "$@"
+	else
+		echo "skipped  $1: its rule parses the SDK and needs Python 3.11 ($($PYTHON -V 2>&1) here)"
+		skipped=$((skipped + 1))
+	fi
+}
+
 if ! run_check; then
 	echo "BASELINE the unmutated scratch tree fails the check:"
 	cat "$tmp/check.log"
@@ -135,19 +149,19 @@ mutant "a precondition is fixed by an op that cannot set the type" api/openrpc.j
 mutant "a cipher the driver offers has no suite selector" api/nl80211.map.json \
 	's/, "WLAN_CIPHER_SUITE_SMS4": "00-14-72:1"//' \
 	'WLAN_CIPHER_SUITE_SMS4 and ciphers has no suite selector'
-mutant "an @op without a catalog method" python/src/rtl8814au/op_local.py \
+mutant311 "an @op without a catalog method" python/src/rtl8814au/op_local.py \
 	"s/\@op\('manifest.get'\)/\@op('manifest.got')/" \
 	'@op manifest.got is not a method of the catalog'
-mutant "an @op whose parameter differs from the catalog's" python/src/rtl8814au/op_iface.py \
+mutant311 "an @op whose parameter differs from the catalog's" python/src/rtl8814au/op_iface.py \
 	's/def iface_info\(ctx, ifname\):/def iface_info(ctx, name):/' \
 	'@op iface.info takes name'
 mutant "prose in a guard field" api/params.json \
 	's/"guard": \["0"\]/"guard": ["copied upstream prose here"]/' \
 	'is prose in a field for code'
-mutant "the core imports a third-party module" python/src/rtl8814au/ops.py \
+mutant311 "the core imports a third-party module" python/src/rtl8814au/ops.py \
 	's/^import time$/import time\nimport requests/m' \
 	'ops.py:16: imports requests'
-mutant "pyroute2 imported outside its socket modules" python/src/rtl8814au/ops.py \
+mutant311 "pyroute2 imported outside its socket modules" python/src/rtl8814au/ops.py \
 	's/^import time$/import time\nfrom pyroute2 import IPRoute/m' \
 	'imports pyroute2; only'
 mutant "a radiotap field no Rtap key reads" api/openrpc.json \
@@ -166,6 +180,6 @@ mutant "a param named like a call option" api/openrpc.json \
 	's/\{"name": "wait_ms"/{"name": "timeout_ms"/' \
 	'param timeout_ms is a call option'
 
-echo "$((total - fail)) of $total mutants killed"
+echo "$((total - fail)) of $total mutants killed$([ "$skipped" -gt 0 ] && echo ", $skipped skipped (Python < 3.11)")"
 rm -rf "$tmp"
 [ "$fail" -eq 0 ]
