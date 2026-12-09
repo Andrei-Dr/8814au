@@ -872,6 +872,8 @@ struct recv_frame_hdr {
 
 	/* for A-MPDU Rx reordering buffer control */
 	struct recv_reorder_ctrl *preorder_ctrl;
+	/* when it began to wait in that TID's reorder queue (enqueue_reorder_recvframe()) */
+	systime reorder_since;
 
 	/* data frame protected with CCMP or TKIP: the replay state of its key, else NULL */
 	struct rtw_rx_key *rx_key;

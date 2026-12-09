@@ -67,6 +67,20 @@ mutant "the first frame does not place the window" \
 	's/\t\t\*start = seq;\n//'
 mutant "the distance is not folded into 12 bits" \
 	's/ahead = \(u16\)\(seq - \*start\) & 0xfff;/ahead = (u16)(seq - *start);/'
+mutant "a hole is given up whenever the timer asks" \
+	's/\tif \(waited > timeout\)\n\t\treturn 0;\n\treturn timeout \+ 1 - waited;/\treturn 0;/'
+mutant "a hole is given up one tick early" \
+	's/if \(waited > timeout\)/if (waited >= timeout)/'
+mutant "a hole is never given up" \
+	's/\tif \(waited > timeout\)\n\t\treturn 0;\n//'
+mutant "the timer is asked again one tick early" \
+	's/return timeout \+ 1 - waited;/return timeout - waited;/'
+mutant "the timer is asked again one tick late" \
+	's/return timeout \+ 1 - waited;/return timeout + 2 - waited;/'
+mutant "the wait is counted from a clock that does not wrap" \
+	's/unsigned long waited = now - oldest;/unsigned long waited = now > oldest ? now - oldest : 0;/'
+mutant "the timer is asked again after the whole time, whatever has passed" \
+	's/return timeout \+ 1 - waited;/return timeout + 1;/'
 
 rm -rf "$tmp"
 echo "mutants: $((total - fail)) of $total killed"

@@ -3713,6 +3713,7 @@ static int enqueue_reorder_recvframe(struct recv_reorder_ctrl *preorder_ctrl, un
 	rtw_list_delete(&(prframe->u.hdr.list));
 
 	rtw_list_insert_tail(&(prframe->u.hdr.list), plist);
+	prframe->u.hdr.reorder_since = rtw_get_current_time();
 
 	/* _rtw_spinunlock_ex(&ppending_recvframe_queue->lock); */
 	/* _exit_critical_ex(&ppending_recvframe_queue->lock, &irql); */
@@ -3720,6 +3721,34 @@ static int enqueue_reorder_recvframe(struct recv_reorder_ctrl *preorder_ctrl, un
 
 	return _TRUE;
 
+}
+
+/*
+ * How long the frames of a TID's reorder queue (not empty) still wait for
+ * the hole in front of them: the rule is rtw_rx_hole_wait_left(), the clock
+ * runs from the arrival of the frame that has waited longest. Under the
+ * queue lock.
+ */
+static systime rtw_rx_reorder_wait_left(struct recv_reorder_ctrl *preorder_ctrl)
+{
+	_list *phead = get_list_head(&preorder_ctrl->pending_recvframe_queue), *plist;
+	systime now = rtw_get_current_time(), oldest = now;
+
+	for (plist = get_next(phead); plist != phead; plist = get_next(plist)) {
+		union recv_frame *prframe = LIST_CONTAINOR(plist, union recv_frame, u);
+
+		if (now - prframe->u.hdr.reorder_since > now - oldest)
+			oldest = prframe->u.hdr.reorder_since;
+	}
+
+	return rtw_rx_hole_wait_left(now, oldest, rtw_ms_to_systime(REORDER_WAIT_TIME));
+}
+
+/* have the timer ask again after that span; under the queue lock */
+static void rtw_rx_reorder_arm(struct recv_reorder_ctrl *preorder_ctrl, systime left)
+{
+	preorder_ctrl->bReorderWaiting = _TRUE;
+	_set_timer(&preorder_ctrl->reordering_ctrl_timer, rtw_systime_to_ms(left));
 }
 
 static void recv_indicatepkts_pkt_loss_cnt(_adapter *padapter, u64 prev_seq, u64 current_seq)
@@ -3970,10 +3999,8 @@ static int recv_indicatepkt_reorder(_adapter *padapter, union recv_frame *prfram
 
 	/* recv_indicatepkts_in_order(padapter, preorder_ctrl, _TRUE); */
 	if (recv_indicatepkts_in_order(padapter, preorder_ctrl, _FALSE) == _TRUE) {
-		if (!preorder_ctrl->bReorderWaiting) {
-			preorder_ctrl->bReorderWaiting = _TRUE;
-			_set_timer(&preorder_ctrl->reordering_ctrl_timer, REORDER_WAIT_TIME);
-		}
+		if (!preorder_ctrl->bReorderWaiting)
+			rtw_rx_reorder_arm(preorder_ctrl, rtw_rx_reorder_wait_left(preorder_ctrl));
 		_exit_critical_bh_lazy(&ppending_recvframe_queue->lock, &irql);
 	} else {
 		preorder_ctrl->bReorderWaiting = _FALSE;
@@ -4001,6 +4028,7 @@ void rtw_reordering_ctrl_timeout_handler(void *pcontext)
 	struct recv_reorder_ctrl *preorder_ctrl = (struct recv_reorder_ctrl *)pcontext;
 	_adapter *padapter = NULL;
 	_queue *ppending_recvframe_queue = NULL;
+	systime left;
 
 
 	if (preorder_ctrl == NULL)
@@ -4043,8 +4071,18 @@ void rtw_reordering_ctrl_timeout_handler(void *pcontext)
 		return;
 	}
 
-	if (recv_indicatepkts_in_order(padapter, preorder_ctrl, _TRUE) == _TRUE)
-		_set_timer(&preorder_ctrl->reordering_ctrl_timer, REORDER_WAIT_TIME);
+	/*
+	 * A hole is given up only when a frame has waited the whole time
+	 * behind it; until then the timer asks again. One expiry can give up
+	 * several: the frames behind the first may have waited as long.
+	 */
+	do {
+		left = rtw_rx_reorder_wait_left(preorder_ctrl);
+		if (left) {
+			rtw_rx_reorder_arm(preorder_ctrl, left);
+			break;
+		}
+	} while (recv_indicatepkts_in_order(padapter, preorder_ctrl, _TRUE) == _TRUE);
 
 	_exit_critical_bh(&ppending_recvframe_queue->lock, &irql);
 
@@ -4217,10 +4255,8 @@ void rtw_rx_reorder_bar(_adapter *adapter, struct recv_reorder_ctrl *preorder_ct
 	preorder_ctrl->indicate_seq = start_seq;
 
 	if (recv_indicatepkts_in_order(adapter, preorder_ctrl, _FALSE) == _TRUE) {
-		if (!preorder_ctrl->bReorderWaiting) {
-			preorder_ctrl->bReorderWaiting = _TRUE;
-			_set_timer(&preorder_ctrl->reordering_ctrl_timer, REORDER_WAIT_TIME);
-		}
+		if (!preorder_ctrl->bReorderWaiting)
+			rtw_rx_reorder_arm(preorder_ctrl, rtw_rx_reorder_wait_left(preorder_ctrl));
 		_exit_critical_bh(&ppending_recvframe_queue->lock, &irql);
 	} else {
 		preorder_ctrl->bReorderWaiting = _FALSE;

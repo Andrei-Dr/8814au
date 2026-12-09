@@ -254,6 +254,217 @@ static void test_retransmissions(void)
 	CHECK(l.stale == 0 && l.old == 1);
 }
 
+/* ---- how long a hole is waited for */
+
+static void test_hole_wait_every_state(void)
+{
+	static const unsigned long timeouts[] = { 1, 5, 13, 100 };
+	static const unsigned long bases[] = { 0, 1, 1000, (unsigned long)-1 - 3, (unsigned long)-1 };
+	unsigned i, j;
+	unsigned long w;
+
+	for (i = 0; i < sizeof(timeouts) / sizeof(timeouts[0]); i++) {
+		unsigned long t = timeouts[i];
+
+		for (j = 0; j < sizeof(bases) / sizeof(bases[0]); j++) {
+			unsigned long since = bases[j];	/* the clock may wrap between a frame's arrival and now */
+
+			for (w = 0; w <= 3 * t + 2; w++) {
+				unsigned long left = rtw_rx_hole_wait_left(since + w, since, t);
+
+				/* given up only when the oldest frame has waited longer than the time, as mac80211's time_after() */
+				CHECK((left == 0) == (w > t));
+				/* and otherwise the answer is the first moment at which it is given up */
+				if (left) {
+					CHECK(rtw_rx_hole_wait_left(since + w + left, since, t) == 0);
+					CHECK(rtw_rx_hole_wait_left(since + w + left - 1, since, t) != 0);
+				}
+			}
+		}
+	}
+}
+
+/*
+ * A link with loss, as the driver runs the timer: frames arrive in order,
+ * some are lost on the air and come again later, some never. The timer is
+ * armed when frames begin to wait and runs the rule; a hole is skipped only
+ * by it.
+ */
+#define SIM_N 4096
+
+struct sim {
+	u16 start;
+	unsigned long timeout;
+	unsigned long timer_at;
+	int armed;
+	u8 waits[SIM_N];
+	unsigned long since[SIM_N];
+	u8 skipped[SIM_N];		/* the number was given up by the timer */
+	unsigned nwait;
+	unsigned delivered, lost_late, skips;
+};
+
+static unsigned long sim_oldest(const struct sim *s, unsigned long now)
+{
+	unsigned long oldest = now, age = 0;
+	unsigned q;
+
+	for (q = 0; q < SIM_N; q++) {
+		if (s->waits[q] && now - s->since[q] >= age) {
+			age = now - s->since[q];
+			oldest = s->since[q];
+		}
+	}
+	return oldest;
+}
+
+static void sim_deliver(struct sim *s, u16 seq, unsigned long now)
+{
+	s->waits[seq] = 0;
+	s->nwait--;
+	s->delivered++;
+	/* no frame is held longer than the time and the tick the comparison takes */
+	CHECK(now - s->since[seq] <= s->timeout + 1);
+}
+
+static void sim_run(struct sim *s, unsigned long now)
+{
+	while (s->waits[s->start]) {
+		sim_deliver(s, s->start, now);
+		s->start = (s->start + 1) & 0xfff;
+	}
+}
+
+static void sim_timer(struct sim *s, unsigned long now)
+{
+	s->armed = 0;
+	while (s->nwait) {
+		unsigned long oldest = sim_oldest(s, now);
+		unsigned long left = rtw_rx_hole_wait_left(now, oldest, s->timeout);
+
+		if (left) {
+			s->timer_at = now + left;
+			s->armed = 1;
+			return;
+		}
+		/* the hole at the start is given up: only because a frame has waited the whole time behind it */
+		CHECK(now - oldest > s->timeout);
+		while (!s->waits[s->start]) {
+			s->skipped[s->start] = 1;
+			s->skips++;
+			s->start = (s->start + 1) & 0xfff;
+		}
+		sim_run(s, now);
+	}
+}
+
+static void sim_rx(struct sim *s, u16 seq, unsigned long now)
+{
+	enum rtw_rx_win_act a = rtw_rx_win_frame(&s->start, 64, 0, seq);
+
+	if (a == RTW_RX_WIN_OLD) {
+		if (s->skipped[seq])
+			s->lost_late++;
+		return;
+	}
+	if (s->waits[seq])
+		return;
+	/* the driver's in-order release also takes what a moved window left behind it */
+	if (a == RTW_RX_WIN_SHIFT) {
+		unsigned q;
+
+		for (q = 0; q < SIM_N; q++)
+			if (s->waits[q] && ((q - s->start) & 0xfff) >= 0x800)
+				sim_deliver(s, (u16)q, now);
+		sim_run(s, now);
+	}
+	if (seq == ((s->start - 1) & 0xfff)) {	/* it was the start: the next owed */
+		s->delivered++;
+		sim_run(s, now);
+	} else {
+		s->waits[seq] = 1;
+		s->since[seq] = now;
+		s->nwait++;
+	}
+	if (s->nwait && !s->armed) {
+		s->timer_at = now + rtw_rx_hole_wait_left(now, sim_oldest(s, now), s->timeout);
+		s->armed = 1;
+	}
+	if (!s->nwait)
+		s->armed = 0;
+}
+
+static unsigned sim_rand(unsigned *x)
+{
+	*x = *x * 1664525u + 1013904223u;
+	return *x >> 8;
+}
+
+/*
+ * frames per tick, loss in 1/256, and how late a lost frame comes again (in
+ * ticks, up to); the clock starts just before it wraps.
+ */
+static void test_hole_timer_link(unsigned per_tick, unsigned loss, unsigned late_max, unsigned long timeout, unsigned seed)
+{
+	static struct sim s;
+	static unsigned long again_at[SIM_N];
+	unsigned long t0 = (unsigned long)-1 - 50, t;
+	unsigned sent = 0, q, r = seed, in_time = 0, in_time_lost = 0;
+	static unsigned long first_wait[SIM_N];
+
+	memset(&s, 0, sizeof(s));
+	memset(again_at, 0, sizeof(again_at));
+	memset(first_wait, 0, sizeof(first_wait));
+	s.start = RTW_RX_WIN_UNPLACED;
+	s.timeout = timeout;
+
+	for (t = 1; sent < 3000 || t < 3000 / per_tick + 4 * late_max + 4 * timeout; t++) {
+		unsigned long now = t0 + t;
+		unsigned k;
+
+		if (s.armed && now - s.timer_at < (unsigned long)-1 / 2)
+			sim_timer(&s, now);
+		/* frames that come again */
+		for (q = 0; q < SIM_N; q++) {
+			if (again_at[q] == t) {
+				unsigned lost_before = s.lost_late;
+
+				/* in time: no frame behind it has waited the whole time yet */
+				if (first_wait[q] && t - first_wait[q] <= timeout) {
+					in_time++;
+					sim_rx(&s, (u16)q, now);
+					in_time_lost += s.lost_late - lost_before;
+				} else {
+					sim_rx(&s, (u16)q, now);
+				}
+				again_at[q] = 0;
+			}
+		}
+		for (k = 0; k < per_tick && sent < 3000; k++, sent++) {
+			u16 seq = (u16)(sent & 0xfff);
+
+			if (sent > 2 && sim_rand(&r) % 256 < loss) {
+				if (sim_rand(&r) % 16)	/* one lost frame in 16 never comes again */
+					again_at[seq] = t + 1 + sim_rand(&r) % late_max;
+				continue;
+			}
+			/* the first frame that arrives behind a missing one starts the wait for it */
+			for (q = 1; q < 64; q++) {
+				u16 below = (u16)((seq - q) & 0xfff);
+
+				if (again_at[below] && !first_wait[below])
+					first_wait[below] = t;
+			}
+			sim_rx(&s, seq, now);
+		}
+	}
+	/* a frame that came again while nothing behind it had waited the whole time was never given up */
+	CHECK(in_time_lost == 0);
+	CHECK(in_time > 0 || loss == 0);
+	CHECK(s.nwait == 0);
+	CHECK(s.delivered > 2000);
+}
+
 int main(void)
 {
 	test_fresh_every_state(64);
@@ -266,6 +477,12 @@ int main(void)
 	test_replay_just_ahead();
 	test_replay_before_the_first_frame();
 	test_retransmissions();
+	test_hole_wait_every_state();
+	test_hole_timer_link(8, 0, 4, 5, 1);
+	test_hole_timer_link(8, 12, 3, 5, 2);		/* loss, quick retransmission */
+	test_hole_timer_link(8, 40, 12, 5, 3);		/* heavy loss, late ones too: holes all the time */
+	test_hole_timer_link(1, 40, 30, 5, 4);
+	test_hole_timer_link(16, 25, 8, 10, 5);
 	printf("rx-reorder-test: %lu checks, %lu failed\n", t_checks, t_failures);
 	return t_failures ? 1 : 0;
 }

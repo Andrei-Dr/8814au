@@ -19,6 +19,16 @@
 #      that has no session (recv_set_iseq_before_mpdu_process() and
 #      recv_set_iseq_after_mpdu_process(), around a delivery that did not go
 #      through the window).
+#   5. a frame that enters a TID's reorder queue is stamped with the time
+#      (enqueue_reorder_recvframe()), and rtw_rx_reorder_wait_left() asks
+#      rtw_rx_hole_wait_left() with the stamp of the frame that has waited
+#      longest and the driver's reorder time;
+#   6. the reorder timer gives a hole up only on that answer: it asks before
+#      every forced release and, told to wait, asks again after the span it
+#      was given. The two other forced releases empty the queue at the end
+#      of a session or of its reordering;
+#   7. the timer is set in one place, rtw_rx_reorder_arm(), with a span the
+#      rule gave.
 #
 # Environment: ROOT (the driver source tree, default ../..), so that the
 # negative tests can run the audit on scratch trees.
@@ -113,6 +123,53 @@ audit() {
 		}
 	done
 
+	# 5. the stamp, and the rule on the oldest of them
+	body "$recv" enqueue_reorder_recvframe | grep -Fq 'prframe->u.hdr.reorder_since = rtw_get_current_time();' || {
+		echo "enqueue_reorder_recvframe() must stamp the frame it queues"
+		bad=1
+	}
+	b=$(body "$recv" rtw_rx_reorder_wait_left)
+	if ! echo "$b" | grep -Fq 'if (now - prframe->u.hdr.reorder_since > now - oldest)' ||
+		! echo "$b" | grep -Fq 'oldest = prframe->u.hdr.reorder_since;' ||
+		! echo "$b" | grep -Fq 'return rtw_rx_hole_wait_left(now, oldest, rtw_ms_to_systime(REORDER_WAIT_TIME));'; then
+		echo "rtw_rx_reorder_wait_left() must ask rtw_rx_hole_wait_left() with the oldest stamp of the queue and REORDER_WAIT_TIME"
+		bad=1
+	fi
+
+	# 6. the timer asks before it gives a hole up
+	body "$recv" rtw_reordering_ctrl_timeout_handler | tr '\n' '~' | grep -Fq '	do {~		left = rtw_rx_reorder_wait_left(preorder_ctrl);~		if (left) {~			rtw_rx_reorder_arm(preorder_ctrl, left);~			break;~		}~	} while (recv_indicatepkts_in_order(padapter, preorder_ctrl, _TRUE) == _TRUE);~' || {
+		echo "rtw_reordering_ctrl_timeout_handler() must ask rtw_rx_reorder_wait_left() before every forced release and wait when told to"
+		bad=1
+	}
+	n=$(grep -v -E '^[[:space:]]*(/\*|\*)' "$recv" | grep -Ec 'recv_indicatepkts_in_order\([a-z]+, preorder_ctrl, _TRUE\)')
+	[ "$n" = 3 ] || {
+		echo "a forced release is asked for in $n places of rtw_recv.c, this audit knows 3 (the timer, the end of reordering, the end of a session)"
+		bad=1
+	}
+	for f in rtw_rx_reorder_release rtw_rx_reorder_stop; do
+		body "$recv" $f | grep -Fq 'recv_indicatepkts_in_order(adapter, preorder_ctrl, _TRUE);' || {
+			echo "$f() no longer empties the queue with a forced release"
+			bad=1
+		}
+	done
+
+	# 7. one place sets the timer, with the rule's span
+	b=$(body "$recv" rtw_rx_reorder_arm)
+	echo "$b" | grep -Fq '_set_timer(&preorder_ctrl->reordering_ctrl_timer, rtw_systime_to_ms(left));' || {
+		echo "rtw_rx_reorder_arm() must set the timer to the span it was given"
+		bad=1
+	}
+	n=$(grep -v -E '^[[:space:]]*(/\*|\*)' "$recv" | grep -Fc '_set_timer(&preorder_ctrl->reordering_ctrl_timer')
+	[ "$n" = 2 ] || {
+		echo "the reorder timer is set in $((n - 1)) place(s) of rtw_recv.c besides the one inside #if 0, this audit knows 1"
+		bad=1
+	}
+	n=$(grep -v -E '^[[:space:]]*(/\*|\*)' "$recv" | grep -Fc 'rtw_rx_reorder_arm(preorder_ctrl, rtw_rx_reorder_wait_left(preorder_ctrl));')
+	[ "$n" = 2 ] || {
+		echo "frames that begin to wait must arm the timer with rtw_rx_reorder_wait_left() (2 places: a frame, a block ack request), found $n"
+		bad=1
+	}
+
 	return $bad
 }
 
@@ -167,6 +224,26 @@ negative "the stale test comes after the queue" \
 	's/(\tact = check_indicate_seq\(preorder_ctrl, rtw_rx_frame_stale\(prframe\), pattrib->seq_num\);\n)(.*?)(\tif \(!enqueue_reorder_recvframe\(preorder_ctrl, prframe\)\) \{\n.*?\n\t\}\n)/$3$1$2/s'
 negative "another place writes the window's start" \
 	's/(\tif \(!enqueue_reorder_recvframe\(preorder_ctrl, prframe\)\) \{\n)/\tpreorder_ctrl->indicate_seq \&= 0xfff;\n$1/'
+negative "a queued frame is not stamped" \
+	's/\tprframe->u.hdr.reorder_since = rtw_get_current_time\(\);\n//'
+negative "the wait runs from the youngest frame" \
+	's/if \(now - prframe->u.hdr.reorder_since > now - oldest\)/if (now - prframe->u.hdr.reorder_since < now - oldest)/'
+negative "the wait runs from now" \
+	's/\t\tif \(now - prframe->u.hdr.reorder_since > now - oldest\)\n\t\t\toldest = prframe->u.hdr.reorder_since;\n//'
+negative "the wait is not the rule's" \
+	's/return rtw_rx_hole_wait_left\(now, oldest, rtw_ms_to_systime\(REORDER_WAIT_TIME\)\);/return 0;/'
+negative "the timer gives the hole up without asking" \
+	's/\tdo \{\n\t\tleft = rtw_rx_reorder_wait_left\(preorder_ctrl\);\n\t\tif \(left\) \{\n\t\t\trtw_rx_reorder_arm\(preorder_ctrl, left\);\n\t\t\tbreak;\n\t\t\}\n\t\} while \((recv_indicatepkts_in_order\(padapter, preorder_ctrl, _TRUE\) == _TRUE)\);/\tif ($1)\n\t\trtw_rx_reorder_arm(preorder_ctrl, rtw_rx_reorder_wait_left(preorder_ctrl));/'
+negative "the timer asks once and then gives up every hole" \
+	's/(\tdo \{\n)(\t\tleft = rtw_rx_reorder_wait_left\(preorder_ctrl\);\n\t\tif \(left\) \{\n\t\t\trtw_rx_reorder_arm\(preorder_ctrl, left\);\n\t\t\tbreak;\n\t\t\}\n)(\t\} while)/$2$1$3/'
+negative "told to wait, the timer does not ask again" \
+	's/(\t\tif \(left\) \{\n)\t\t\trtw_rx_reorder_arm\(preorder_ctrl, left\);\n/$1/'
+negative "the timer is set to the fixed time again" \
+	's/_set_timer\(&preorder_ctrl->reordering_ctrl_timer, rtw_systime_to_ms\(left\)\);/_set_timer(\&preorder_ctrl->reordering_ctrl_timer, REORDER_WAIT_TIME);/'
+negative "a frame that begins to wait sets the timer itself" \
+	's/(\tif \(recv_indicatepkts_in_order\(padapter, preorder_ctrl, _FALSE\) == _TRUE\) \{\n\t\tif \(!preorder_ctrl->bReorderWaiting\)\n)\t\t\trtw_rx_reorder_arm\(preorder_ctrl, rtw_rx_reorder_wait_left\(preorder_ctrl\)\);/$1\t\t\t_set_timer(\&preorder_ctrl->reordering_ctrl_timer, REORDER_WAIT_TIME);/'
+negative "another place forces a release" \
+	's/(\tif \(!enqueue_reorder_recvframe\(preorder_ctrl, prframe\)\) \{\n)/\trecv_indicatepkts_in_order(padapter, preorder_ctrl, _TRUE);\n$1/'
 
 echo "rx-reorder audit: $((total - fail)) of $total negative tests fail the audit"
 [ "$fail" = 0 ]
