@@ -533,6 +533,15 @@ python -m rtl8814au driver.identity
 python -m rtl8814au iface.info --args '{"ifname": "wlan1"}'
 ```
 
+From Python, the same op is a method of an object (one typed method per op, generated from the catalog; a
+refusal raises the exception class of its error code):
+
+```python
+import rtl8814au
+
+print(rtl8814au.Interface("wlan1").info())
+```
+
 - [AGENTS.md](AGENTS.md): the contract for LLM agents and scripts (discovery, errors, safety classes, who owns the
   radio, tool export for LLM harnesses).
 - [docs/sdk/quickstart.md](docs/sdk/quickstart.md), [privileges.md](docs/sdk/privileges.md),

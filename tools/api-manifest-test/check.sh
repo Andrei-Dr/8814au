@@ -28,6 +28,10 @@
 #       of AGENTS.md equal what the catalog makes now, and every op call written
 #       in AGENTS.md, README.md, python/README.md and docs/sdk/*.md names an op of
 #       the catalog with parameters its schemas accept
+#   C11 the object API (python/src/rtl8814au/_objects.py) is what
+#       tools/api-manifest/objgen.py generates from the catalog now, byte for
+#       byte: a hand edit, or a catalog change without objgen.py --write, fails;
+#       so does a catalog the binding rule cannot map (objgen.py fails closed)
 #   C5  every catalog method's x-conformance names a case module of
 #       python/src/rtl8814au/conformance/cases that declares the method as its
 #       OP and has cases; every case module belongs to a method
@@ -82,6 +86,7 @@ rule C4 $PYTHON -B -I $here/../api-manifest/opset.py $ROOT
 rule C10 $PYTHON -B -I $here/../api-manifest/provenance.py --code-fields $ROOT
 rule C9 $PYTHON -B -I $here/../api-manifest/imports.py $ROOT
 rule C6 $PYTHON -B -I $here/../api-manifest/docs.py --check --root $ROOT
+rule C11 $PYTHON -B -I $here/../api-manifest/objgen.py --root $ROOT --check
 rule C5 $PYTHON -B -I $here/../api-manifest/conformance_cases.py $ROOT
 rule C7 $PYTHON -B -I $here/../api-manifest/leakscan.py --root $ROOT
 [ "$fail" -eq 0 ] || { echo "api-manifest-test: FAILED"; exit 1; }

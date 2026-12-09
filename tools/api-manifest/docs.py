@@ -204,17 +204,31 @@ def requires_text(r):
     return base + ' when `%s`' % compact(when)
 
 
-def op_table(cat):
+def _binds(cat):
+    import objgen
+    return dict((b['op'], b) for b in objgen.binding(cat))
+
+
+def python_name(b):
+    """The short Python name of an op: Interface.set_channel, Interface.counters.read, client().driver.identity."""
+    if b['subject'] is None:
+        return 'client().%s.%s' % (b['group'], b['method'])
+    return '%s.%s%s' % (b['subject'], b['namespace'] + '.' if b['namespace'] else '', b['method'])
+
+
+def op_table(cat, held=()):
     validate(cat)
-    out = ['| Op | Safety | Privilege | Idempotent | Since | Summary |', '|:---|:---|:---|:---|:---|:---|']
+    binds = _binds(cat)
+    out = ['| Op | Python | Safety | Privilege | Idempotent | Since | Summary |',
+           '|:---|:---|:---|:---|:---|:---|:---|']
     for m in cat['methods']:
-        out.append('| `%s` | %s | %s | %s | %s | %s |' % (
-            m['name'], m['x-safety'], m['x-privilege'], 'yes' if m['x-idempotent'] else 'no', m['x-since'],
+        out.append('| `%s` | %s | %s | %s | %s | %s | %s |' % (
+            m['name'], 'pending' if m['name'] in held else '`%s`' % python_name(binds[m['name']]), m['x-safety'], m['x-privilege'], 'yes' if m['x-idempotent'] else 'no', m['x-since'],
             cell(m['summary'])))
     return '\n'.join(out) + '\n'
 
 
-def error_table(cat):
+def error_table(cat, held=()):
     validate(cat)
     out = ['| Code | Meaning | What to do | Usually retryable |', '|:---|:---|:---|:---|']
     for name, v in cat['x-error-codes'].items():
@@ -223,7 +237,7 @@ def error_table(cat):
     return '\n'.join(out) + '\n'
 
 
-def method_md(m, comp):
+def method_md(m, b=None, comp=None, held=()):
     out = ['### %s' % m['name'], '', m['summary'], ''] + ([m['description'], ''] if m.get('description') else []) + [
            '| | |', '|:---|:---|',
            '| Safety | %s |' % m['x-safety'],
@@ -231,6 +245,15 @@ def method_md(m, comp):
            '| Idempotent | %s |' % ('yes' if m['x-idempotent'] else 'no'),
            '| Since | %s |' % m['x-since'],
            '| Conformance case | `%s` |' % m['x-conformance']]
+    if b is not None and m['name'] in held:
+        out.append('| Python, Tool | none yet: the op is pending in this build (api/pending.json) |')
+    elif b is not None:
+        import objgen
+        out.append('| Python | `%s` |' % cell(objgen.call_form(b, comp)))
+        if b['subject'] is not None:
+            out.append('| Python, client | `%s` |' % cell(objgen.call_form(b, comp, client=True)))
+        out.append('| Tool | `rtl8814au_%s`%s |' % (m['name'].replace('.', '_'),
+                                                    '; options: ' + ', '.join(b['options']) if b['options'] else ''))
     for t in m['x-transport']:
         rest = dict((k, v) for k, v in t.items() if k != 'kind')
         out.append('| Transport | %s%s |' % (t.get('kind'), (' `%s`' % cell(compact(rest))) if rest else ''))
@@ -272,7 +295,7 @@ def example_md(m, ex, title):
     return out
 
 
-def examples_block(cat):
+def examples_block(cat, held=()):
     validate(cat)
     by = dict((m['name'], m) for m in cat['methods'])
     out = []
@@ -285,7 +308,7 @@ def examples_block(cat):
     return '\n'.join(out).rstrip('\n') + '\n'
 
 
-def api_md(cat):
+def api_md(cat, held=()):
     validate(cat)
     info = cat.get('info', {})
     out = [HEADER + NOTE, '', '# %s %s' % (info.get('title', ''), info.get('version', '')), '',
@@ -297,9 +320,10 @@ def api_md(cat):
     for k in ('ok', 'error'):
         v = cat['x-envelope'][k]
         out.append('- %s: `%s`' % (k, v if isinstance(v, str) else compact(v)))
-    out += ['', '## Error codes', '', error_table(cat), '## Operations', '', op_table(cat)]
+    out += ['', '## Error codes', '', error_table(cat), '## Operations', '', op_table(cat, held)]
+    binds = _binds(cat)
     for m in cat['methods']:
-        out += method_md(m, cat.get('components', {}).get('schemas', {}))
+        out += method_md(m, binds[m['name']], cat.get('components', {}).get('schemas', {}), held)
     out += ['## Schemas', '']
     for name in sorted(cat.get('components', {}).get('schemas', {})):
         out += ['### %s' % name, '', '```json', pretty(cat['components']['schemas'][name]), '```', '']
@@ -320,17 +344,19 @@ PY_CALL = re.compile(r'rtl8814au\.call\((?P<q>["\'])(?P<op>[^"\']+)(?P=q)(?:, (?
 GUIDES = (AGENTS_MD, 'README.md', 'python/README.md', 'docs/sdk')
 
 
-def param_problems(cat, op, args):
-    """What is wrong with calling OP with ARGS (a dict), by the catalog's params."""
+def param_problems(cat, op, args, present=()):
+    """What is wrong with calling OP with ARGS (a dict), by the catalog's params. PRESENT names params that are
+    given with a value the text does not spell out (a variable): they count as given, unchecked."""
     m = dict((x['name'], x) for x in cat['methods']).get(op)
     if m is None:
         return ['%s is not an op of the catalog' % op]
     params = dict((p['name'], p) for p in m['params'])
-    out = ['%s: unknown parameter %s' % (op, k) for k in sorted(set(args) - set(params))]
+    given = set(args) | set(present)
+    out = ['%s: unknown parameter %s' % (op, k) for k in sorted(given - set(params))]
     out += ['%s: required parameter %s missing' % (op, p['name'])
-            for p in m['params'] if p.get('required') and p['name'] not in args]
+            for p in m['params'] if p.get('required') and p['name'] not in given]
     out += ['%s: give at least one of %s' % (op, ', '.join(g))
-            for g in m.get('x-params-any-of', []) if not set(g) & set(args)]
+            for g in m.get('x-params-any-of', []) if not set(g) & given]
     for k in sorted(set(args) & set(params)):
         if args[k] is not VARIABLE:
             out += ['%s: %s' % (op, e.replace('$', k, 1))
@@ -456,6 +482,297 @@ def call_problems(cat, rel, text):
     return out
 
 
+PY_BLOCK = re.compile(r'^```python\n(.*?)^```', re.M | re.S)
+INLINE_CODE = re.compile(r'`([^`\n]*\b(?:Interface|Monitor|Adapter|Client|client|call)\([^`\n]*\))`')
+SUBJECTS = ('Interface', 'Monitor', 'Adapter')
+UNKNOWN = object()
+SIGNATURE = re.compile(r'[(,]\s*\*\s*,')
+# the members of the runtime bases that are methods, with (positional names, keyword names); the other members
+# objgen.FIXED reserves are properties
+FIXED_METHODS = {
+    ('Client', 'adapters'): ([], []),
+    ('Client', 'interfaces'): (['adapter'], ['adapter']),
+    ('Adapter', 'interfaces'): ([], []),
+}
+
+
+def _literal(node):
+    try:
+        return ast.literal_eval(node)
+    except ValueError:
+        return UNKNOWN
+
+
+class _Objects(object):
+    """Resolve the receiver of each call in a guide's Python to the object API. A receiver is ('subject', cls, ns,
+    subject value), ('client', None, group or None, None) or ('module', ...) for rtl8814au itself. Imports (with
+    aliases), assignments, for loops and indexing over discovery bind names; names live for the whole file."""
+
+    def __init__(self, binds, inline=False):
+        self.binds = binds
+        self.names = {'rtl8814au': ('module', None, None, None)}
+        if inline:  # prose writes the package's names bare: `Interface('wlan0').info()`
+            for n in SUBJECTS + ('Client', 'client', 'call', 'interfaces', 'adapters'):
+                self.names[n] = ('export', n, None, None)
+
+    def root(self, func):
+        """What a called name stands for: 'Interface', 'client', 'call', 'interfaces', ... or None."""
+        if isinstance(func, ast.Name):
+            v = self.names.get(func.id)
+            if v is not None and v[0] == 'export':
+                return v[1]
+            return None
+        if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
+            v = self.names.get(func.value.id)
+            if v is not None and v[0] == 'module':
+                return func.attr
+        return None
+
+    def resolve(self, e):
+        if isinstance(e, ast.Name):
+            v = self.names.get(e.id)
+            return v if v is not None and v[0] in ('subject', 'client') else None
+        if isinstance(e, ast.Subscript):
+            return self.element(e.value)
+        if isinstance(e, ast.Call):
+            root = self.root(e.func)
+            if root in SUBJECTS:
+                return ('subject', root, None, _literal(e.args[0]) if e.args else UNKNOWN)
+            if root in ('client', 'Client'):
+                return ('client', None, None, None)
+            return None
+        if isinstance(e, ast.Attribute):
+            base = self.resolve(e.value)
+            if base is None:
+                return None
+            kind, cls, ns, subj = base
+            if kind == 'client' and ns is None and any(b['group'] == e.attr for b in self.binds):
+                return ('client', None, e.attr, None)
+            if kind == 'subject' and ns is None:
+                if cls == 'Interface' and e.attr == 'monitor':
+                    return ('subject', 'Monitor', None, subj)
+                if cls == 'Monitor' and e.attr == 'interface':
+                    return ('subject', 'Interface', None, subj)
+                if any(b['subject'] == cls and b['namespace'] == e.attr for b in self.binds):
+                    return ('subject', cls, e.attr, subj)
+        return None
+
+    def element(self, it):
+        """What one element of IT is when IT is a discovery call: interfaces() -> Interface, adapters() -> Adapter."""
+        if not isinstance(it, ast.Call):
+            return None
+        if isinstance(it.func, ast.Attribute):
+            attr = it.func.attr
+            if not (self.root(it.func) == attr or self.resolve(it.func.value)):
+                return None
+        else:
+            attr = self.root(it.func)
+        cls = {'interfaces': 'Interface', 'adapters': 'Adapter'}.get(attr)
+        return ('subject', cls, None, UNKNOWN) if cls else None
+
+    def bind_import(self, node):
+        if isinstance(node, ast.Import):
+            for a in node.names:
+                if a.name == 'rtl8814au':
+                    self.names[a.asname or a.name] = ('module', None, None, None)
+        elif isinstance(node, ast.ImportFrom) and node.module == 'rtl8814au':
+            for a in node.names:
+                self.names[a.asname or a.name] = ('export', a.name, None, None)
+
+
+def _allowed(value):
+    """(class names, written as a string) of an allow= value; (None, False) when the text does not spell it out."""
+    if value is UNKNOWN:
+        return None, False
+    if isinstance(value, str):
+        return [value], True
+    return list(value or ()), False
+
+
+def _call_call(cat, call, how, string_ok):
+    """rtl8814au.call(op, args, ...) or Client.call(op, args, ...): the op, its args and its allow."""
+    op = _literal(call.args[0]) if call.args else UNKNOWN
+    args = _literal(call.args[1]) if len(call.args) > 1 else {}
+    if op is UNKNOWN or args is UNKNOWN or not isinstance(args, dict):
+        return []
+    kw = dict((k.arg, _literal(k.value)) for k in call.keywords)
+    allowed, as_string = _allowed(kw.get('allow', ()))
+    out = []
+    if as_string and not string_ok:
+        out.append('rtl8814au.call takes allow as a list of class names, not a string')
+    out += param_problems(cat, op, args)
+    if allowed is not None:
+        out += allow_problem(cat, op, allowed, kw.get('dry_run') is True, how)
+    return out
+
+
+def _fixed_problem(cls, meth, call, objgen_mod):
+    """A call of a member the runtime base defines: only its methods can be called, with their arguments."""
+    if meth not in objgen_mod.FIXED[cls]:
+        return ['%s has no method %s' % (cls, meth)]
+    sig = FIXED_METHODS.get((cls, meth))
+    if sig is None:
+        return ['%s.%s is not a method' % (cls, meth)]
+    pos, kws = sig
+    out = []
+    if len(call.args) > len(pos):
+        out.append('%s.%s takes at most %d positional argument%s, not %d' % (
+            cls, meth, len(pos), '' if len(pos) == 1 else 's', len(call.args)))
+    out += ['%s.%s takes no keyword %s' % (cls, meth, k.arg) for k in call.keywords if k.arg not in kws]
+    return out
+
+
+def _call_problem(cat, objgen_mod, binds, base, call):
+    """The problems of CALL (an ast.Call on an object API receiver BASE)."""
+    kind, cls, ns, subj = base
+    meth = call.func.attr
+    if kind == 'client':
+        if ns is None:
+            if meth == 'call':
+                return _call_call(cat, call, "allow='%s' (or dry_run=True)", True)
+            return _fixed_problem('Client', meth, call, objgen_mod)
+        label = 'client().%s.%s' % (ns, meth)
+        b = [x for x in binds if x['group'] == ns and x['method'] == meth]
+        if not b:
+            return ['client().%s has no method %s' % (ns, meth)]
+        pos, kw = b[0]['client_positional'], b[0]['client_keyword']
+    else:
+        where = cls + ('.' + ns if ns else '')
+        b = [x for x in binds if x['subject'] == cls and x['namespace'] == ns and x['method'] == meth]
+        if not b:
+            if ns is None:
+                return _fixed_problem(cls, meth, call, objgen_mod)
+            return ['%s has no method %s' % (where, meth)]
+        label = '%s.%s' % (where, meth)
+        pos, kw = b[0]['positional'], b[0]['keyword']
+    b = b[0]
+    op = b['op']
+    out = []
+    if len(call.args) > len(pos):
+        n = len(pos)
+        out.append('%s: %s takes %d positional argument%s, not %d' % (op, label, n, '' if n == 1 else 's',
+                                                                     len(call.args)))
+    args, present = {}, set()
+
+    def put(name, node):
+        v = _literal(node)
+        if v is UNKNOWN:
+            present.add(name)
+        else:
+            args[name] = list(v) if isinstance(v, tuple) else v
+
+    if kind == 'subject':
+        if subj is UNKNOWN:
+            present.add(b['subject_param'])
+        else:
+            args[b['subject_param']] = subj
+    for p, node in zip(pos, call.args):
+        put(p['name'], node)
+    opts = {}
+    names = set(p['name'] for p in pos + kw)
+    for k in call.keywords:
+        if k.arg in objgen_mod.OPTIONS:
+            if k.arg not in b['options']:
+                out.append('%s: %s takes no %s' % (op, label, k.arg))
+            opts[k.arg] = _literal(k.value)
+        elif k.arg in names:
+            put(k.arg, k.value)
+        else:
+            args[k.arg] = None
+    out += param_problems(cat, op, args, present)
+    allowed, _ = _allowed(opts.get('allow', ()))
+    if allowed is not None:
+        out += allow_problem(cat, op, allowed, opts.get('dry_run') is True, "allow='%s' (or dry_run=True)")
+    return out
+
+
+def _bound_op(binds, base, call):
+    """The op a method call on BASE runs ([] when it names none)."""
+    kind, cls, ns, _ = base
+    meth = call.func.attr
+    if kind == 'client':
+        return [b['op'] for b in binds if ns is not None and b['group'] == ns and b['method'] == meth]
+    return [b['op'] for b in binds if b['subject'] == cls and b['namespace'] == ns and b['method'] == meth]
+
+
+def _walk_calls(tree, objs):
+    """(receiver, call) of every call in TREE in source order, binding names on the way; the receiver of a module
+    call (rtl8814au.call, or call imported from it) is ('module-call', ...)."""
+    out = []
+
+    def bind(target, value):
+        if isinstance(target, ast.Name) and value is not None:
+            objs.names[target.id] = value
+
+    def visit(node):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            objs.bind_import(node)
+            return
+        if isinstance(node, ast.Assign) and len(node.targets) == 1:
+            visit(node.value)
+            bind(node.targets[0], objs.resolve(node.value))
+            return
+        if isinstance(node, ast.For):
+            visit(node.iter)
+            bind(node.target, objs.element(node.iter))
+            for x in node.body + node.orelse:
+                visit(x)
+            return
+        if isinstance(node, ast.Call):
+            for x in [node.func] + node.args + [k.value for k in node.keywords]:
+                visit(x)
+            if objs.root(node.func) == 'call':
+                out.append((('module-call', None, None, None), node))
+            elif isinstance(node.func, ast.Attribute):
+                base = objs.resolve(node.func.value)
+                if base is not None:
+                    out.append((base, node))
+            return
+        for x in ast.iter_child_nodes(node):
+            visit(x)
+
+    visit(tree)
+    return out
+
+
+def object_call_problems(cat, rel, text, held=()):
+    """Every object-API call written in TEXT (```python blocks, and inline code that calls Interface, Monitor,
+    Adapter, Client, client() or call) against the binding of tools/api-manifest/objgen.py and the catalog's
+    params; rtl8814au.call in any quoting and under any import name too. A python block must parse; the names a
+    block binds hold for the rest of the file. A method of an op HELD (api/pending.json) does not exist in this
+    build, so a guide that calls it fails."""
+    import objgen
+    binds = objgen.binding(cat)
+    out = []
+    pieces = []
+    for m in PY_BLOCK.finditer(text):
+        pieces.append((text.count('\n', 0, m.start(1)) + 1, m.group(1), 'exec'))
+    for n, line in enumerate(text.splitlines(), 1):
+        for m in INLINE_CODE.finditer(line):
+            pieces.append((n, m.group(1), 'eval'))
+    pieces.sort(key=lambda x: x[0])
+    objs = _Objects(binds)
+    for first, src, mode in pieces:
+        try:
+            tree = ast.parse(src, mode=mode)
+        except SyntaxError as e:
+            if mode == 'eval' and SIGNATURE.search(src):
+                continue  # inline code that writes a signature (a bare * marker), not a call
+            out.append('%s:%d: the python %s does not parse: %s' % (
+                rel, first + (e.lineno or 1) - 1, 'block' if mode == 'exec' else 'code', e.msg))
+            continue
+        for base, call in _walk_calls(tree, objs if mode == 'exec' else _Objects(binds, inline=True)):
+            line = first + call.lineno - 1
+            if base[0] == 'module-call':
+                ps = _call_call(cat, call, "allow=['%s'] (or dry_run=True)", False)
+            else:
+                ps = _call_problem(cat, objgen, binds, base, call)
+                ps += ['%s: the op is pending in this build (api/pending.json): it has no method yet' % op
+                       for op in _bound_op(binds, base, call) if op in held]
+            out += ['%s:%d: %s' % (rel, line, p) for p in ps]
+    return out
+
+
 VERSION = r'v(?:<version>|[0-9][\w.+-]*)'
 INSTALL_FORMS = (
     re.compile(r'pip install "git\+https://github\.com/Andrei-Dr/8814au\.git(?:@%s)?"$' % VERSION),
@@ -527,7 +844,8 @@ def fixture_files(directory):
 
 
 def pending_ops(root):
-    """The ops api/pending.json lists (the catalog names them ahead of the SDK's code)."""
+    """The ops api/pending.json lists (the catalog names them ahead of the SDK's code): no object-API method, no
+    tool, and hand-written examples only."""
     path = os.path.join(root, PENDING)
     if not os.path.isfile(path):
         return []
@@ -594,21 +912,24 @@ def outputs(root):
         cat = json.load(f)
     with open(os.path.join(root, AGENTS_MD), encoding='utf-8') as f:
         agents = f.read()
+    held = pending_ops(root)
     for name, render in BLOCKS:
-        agents = splice(agents, name, NOTE + '\n\n' + render(cat))
+        agents = splice(agents, name, NOTE + '\n\n' + render(cat, held))
     fx, owed = os.path.join(root, FIXTURES), set()
     if os.path.isfile(os.path.join(root, OWED)):
         with open(os.path.join(root, OWED), encoding='utf-8') as f:
             owed = set(x['id'] for x in json.load(f)['owed'])
-    problems = source_problems(cat, pending_ops(root), fixture_files(fx) if os.path.isdir(fx) else set(), owed)
+    problems = source_problems(cat, list(held), fixture_files(fx) if os.path.isdir(fx) else set(), owed)
     if os.path.isfile(os.path.join(root, PARAMS)) and os.path.isfile(os.path.join(root, 'README.md')):
         with open(os.path.join(root, PARAMS), encoding='utf-8') as f:
             params = json.load(f)
         with open(os.path.join(root, 'README.md'), encoding='utf-8') as f:
             problems += option_default_problems(params, 'README.md', f.read())
     for rel, text in guide_texts(root):
-        problems += call_problems(cat, rel, text) + install_problems(rel, text)
-    return [(API_MD, api_md(cat)), (AGENTS_MD, agents)], problems
+        problems += call_problems(cat, rel, text) + object_call_problems(cat, rel, text, held) + \
+            install_problems(rel, text)
+    problems = list(dict.fromkeys(problems))  # a double-quoted rtl8814au.call is read by both checks
+    return [(API_MD, api_md(cat, held)), (AGENTS_MD, agents)], problems
 
 
 def main(argv=None):

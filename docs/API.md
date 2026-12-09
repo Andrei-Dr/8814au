@@ -33,31 +33,31 @@ or a tool exported for an LLM harness. AGENTS.md says how to use them; this file
 
 ## Operations
 
-| Op | Safety | Privilege | Idempotent | Since | Summary |
-|:---|:---|:---|:---|:---|:---|
-| `driver.identity` | read | none | yes | 1.0 | Which module is loaded and which manifest it was built from: version, srcversion, rtw_api, kernel release, and per adapter its USB identity. |
-| `driver.doctor` | read | none | yes | 1.0 | What this process can do here: its capabilities, the module, the pyroute2 in use, and for each op whether it may run or why not. |
-| `ops.list` | read | none | yes | 1.0 | Every op of this catalog with its safety class, privilege and, against the loaded module and this process, available true or the reason it is not. |
-| `manifest.get` | read | none | yes | 1.0 | The manifest the SDK carries: its API id and versions, or one of its files (params, counters, nl80211, radiotap, catalog). |
-| `adapter.list` | read | none | yes | 1.0 | The wiphys bound to this driver, each with its interfaces; wiphys of other drivers are counted, not described. |
-| `adapter.capabilities` | read | none | yes | 1.0 | What the loaded module tells cfg80211 about one adapter (split wiphy dump): interface types, commands, ciphers, feature flags, bands and channels, combinations, limits. |
-| `iface.list` | read | none | yes | 1.0 | The network interfaces of this driver's adapters: name, index, wiphy, type, MAC. |
-| `iface.info` | read | none | yes | 1.0 | One interface: type, MAC, operating frequency and width, TX power level, link state. |
-| `counters.read` | read | none | yes | 1.0 | The driver's ethtool -S counters of an interface, each with kind, scope, unit and domain from the manifest, and the epoch they count in. |
-| `params.read` | read | none | yes | 1.0 | The module parameters of the loaded module as /sys/module/MODULE/parameters shows them, with type, perm, live, read_after_load, default and text from the manifest. |
-| `monitor.profile` | read | none | yes | 1.0 | The capture profile of an interface: which monitor flags the driver honors, which are active, and which radiotap fields this build always, sometimes and never delivers on receive, and honors on injection. |
-| `monitor.sample` | read | CAP_NET_RAW | yes | 1.0 | Read a bounded number of frames from a monitor interface and return each one's radiotap fields as parsed against the manifest, with the kernel's receive timestamp; the raw header and 802.11 bytes on request; a capture report says how the capture ended, what the kernel stored and dropped, and which engine ran. |
-| `monitor.capture` | read | CAP_NET_RAW | no | 1.0 | Capture frames from a monitor interface into a new pcap or pcapng file until a bound is reached (a duration, a frame count or a file size; at least one is required), and return what was written with the capture report. The frames go from the kernel's ring to the file unparsed; a pcapng file names the module that captured it (rtw_api, srcversion, capture profile) in its interface block. |
-| `link.set_state` | disruptive | CAP_NET_ADMIN | yes | 1.0 | Bring an interface up or down (rtnetlink, as ip link set up/down). |
-| `iface.set_type` | disruptive | CAP_NET_ADMIN | yes | 1.0 | Change an interface's type (station, monitor, ap, adhoc), as iw dev IF set type. A type change to monitor starts with no monitor flags. |
-| `iface.set_monitor_flags` | reversible | CAP_NET_ADMIN | yes | 1.0 | Set the monitor flags of a monitor interface, as iw dev IF set monitor FLAGS: the flags given replace the old ones ([] clears them). v1 offers fcsfail only, the one flag this driver reads; it is refused (nothing sent) on a module that does not read it, and so is any request on the monitor vif of such a module (its driver would apply it to the adapter's interface). On a module that reads no flag, [] is already in force: nothing is sent (the driver would re-open the interface for it). |
-| `iface.set_channel` | reversible | CAP_NET_ADMIN | yes | 1.0 | Tune a monitor interface: frequency in MHz, width in MHz and, where the frequency alone does not say it, the center frequency; the frequencies and widths this adapter offers now are in adapter.capabilities, and any other is refused before sending with invalid_argument (a channel the regulatory domain disables too, as the kernel would answer EINVAL). The result is the channel read back from the driver. |
-| `iface.add_monitor` | reversible | CAP_NET_ADMIN | yes | 1.0 | Add a monitor vif on an adapter, as iw dev IF interface add NAME type monitor [flags]. One more vif than the driver takes per adapter (api/nl80211.json monitor_vif) is busy: refused before sending on a module this manifest describes, by the kernel on any other. |
-| `iface.del` | disruptive | CAP_NET_ADMIN | yes | 1.0 | Delete a virtual interface (a monitor vif), as iw dev IF del. Deleting one that is not there reports changed false. |
-| `iface.set_txpower` | reversible | CAP_NET_ADMIN | yes | 1.0 | Set the TX power, as iw dev IF set txpower auto \| limit MBM \| fixed MBM, in nl80211's words: automatic = the power the calibration, the power-by-rate table and the driver's default offset give each rate; limited = the same, no rate above mbm; fixed = every rate at mbm. The power is per transmit path, in mBm (1/100 dBm). This driver keeps one power per adapter (scope adapter): every interface of the adapter changes. The result reads back the power in force (tx_power_mbm, as iface.info shows it), never echoes the request. |
-| `reg.get` | read | none | yes | 1.0 | The regulatory domain in force, as iw reg get: the kernel's global domain (alpha2, DFS region, rules), and per adapter of this driver the domain the wiphy holds of its own (this driver registers a custom domain) and its channels as the kernel has them now (disabled, no_ir, radar, the limit flags, max TX power, DFS state), with the driver's channel plan in force (plan) when the module reports it. |
-| `reg.set` | persistent | CAP_NET_ADMIN | yes | 1.0 | Tell the kernel the country to use, as iw reg set ALPHA2 (00 = world): a user regulatory hint, system-wide, for every wireless adapter of the machine. The kernel applies a hint asynchronously and may drop it (a code its regulatory database lacks, a hint that comes while an earlier one is not yet applied); the op sends it, waits for the global domain to change and for each adapter that reports its channel plan to take the country, then reads the domain back with the adapters' channels. The result says what the kernel has in force, not what was asked. |
-| `params.set` | reversible | root | yes | 1.0 | Write a module parameter the driver reads after load (params.read shows it as live: true) through /sys/module/MODULE/parameters, and read it back. A parameter read only at load, or read-only, is refused with nothing written (wrong_state: the module is loaded); its hint says how to set it at load. In force until the module is reloaded. |
+| Op | Python | Safety | Privilege | Idempotent | Since | Summary |
+|:---|:---|:---|:---|:---|:---|:---|
+| `driver.identity` | `client().driver.identity` | read | none | yes | 1.0 | Which module is loaded and which manifest it was built from: version, srcversion, rtw_api, kernel release, and per adapter its USB identity. |
+| `driver.doctor` | `client().driver.doctor` | read | none | yes | 1.0 | What this process can do here: its capabilities, the module, the pyroute2 in use, and for each op whether it may run or why not. |
+| `ops.list` | `client().ops.list` | read | none | yes | 1.0 | Every op of this catalog with its safety class, privilege and, against the loaded module and this process, available true or the reason it is not. |
+| `manifest.get` | `client().manifest.get` | read | none | yes | 1.0 | The manifest the SDK carries: its API id and versions, or one of its files (params, counters, nl80211, radiotap, catalog). |
+| `adapter.list` | `client().adapter.list` | read | none | yes | 1.0 | The wiphys bound to this driver, each with its interfaces; wiphys of other drivers are counted, not described. |
+| `adapter.capabilities` | `Adapter.capabilities` | read | none | yes | 1.0 | What the loaded module tells cfg80211 about one adapter (split wiphy dump): interface types, commands, ciphers, feature flags, bands and channels, combinations, limits. |
+| `iface.list` | `Adapter.iface.list` | read | none | yes | 1.0 | The network interfaces of this driver's adapters: name, index, wiphy, type, MAC. |
+| `iface.info` | `Interface.info` | read | none | yes | 1.0 | One interface: type, MAC, operating frequency and width, TX power level, link state. |
+| `counters.read` | `Interface.counters.read` | read | none | yes | 1.0 | The driver's ethtool -S counters of an interface, each with kind, scope, unit and domain from the manifest, and the epoch they count in. |
+| `params.read` | `client().params.read` | read | none | yes | 1.0 | The module parameters of the loaded module as /sys/module/MODULE/parameters shows them, with type, perm, live, read_after_load, default and text from the manifest. |
+| `monitor.profile` | `Monitor.profile` | read | none | yes | 1.0 | The capture profile of an interface: which monitor flags the driver honors, which are active, and which radiotap fields this build always, sometimes and never delivers on receive, and honors on injection. |
+| `monitor.sample` | `Monitor.sample` | read | CAP_NET_RAW | yes | 1.0 | Read a bounded number of frames from a monitor interface and return each one's radiotap fields as parsed against the manifest, with the kernel's receive timestamp; the raw header and 802.11 bytes on request; a capture report says how the capture ended, what the kernel stored and dropped, and which engine ran. |
+| `monitor.capture` | pending | read | CAP_NET_RAW | no | 1.0 | Capture frames from a monitor interface into a new pcap or pcapng file until a bound is reached (a duration, a frame count or a file size; at least one is required), and return what was written with the capture report. The frames go from the kernel's ring to the file unparsed; a pcapng file names the module that captured it (rtw_api, srcversion, capture profile) in its interface block. |
+| `link.set_state` | `Interface.link.set_state` | disruptive | CAP_NET_ADMIN | yes | 1.0 | Bring an interface up or down (rtnetlink, as ip link set up/down). |
+| `iface.set_type` | `Interface.set_type` | disruptive | CAP_NET_ADMIN | yes | 1.0 | Change an interface's type (station, monitor, ap, adhoc), as iw dev IF set type. A type change to monitor starts with no monitor flags. |
+| `iface.set_monitor_flags` | `Interface.set_monitor_flags` | reversible | CAP_NET_ADMIN | yes | 1.0 | Set the monitor flags of a monitor interface, as iw dev IF set monitor FLAGS: the flags given replace the old ones ([] clears them). v1 offers fcsfail only, the one flag this driver reads; it is refused (nothing sent) on a module that does not read it, and so is any request on the monitor vif of such a module (its driver would apply it to the adapter's interface). On a module that reads no flag, [] is already in force: nothing is sent (the driver would re-open the interface for it). |
+| `iface.set_channel` | `Interface.set_channel` | reversible | CAP_NET_ADMIN | yes | 1.0 | Tune a monitor interface: frequency in MHz, width in MHz and, where the frequency alone does not say it, the center frequency; the frequencies and widths this adapter offers now are in adapter.capabilities, and any other is refused before sending with invalid_argument (a channel the regulatory domain disables too, as the kernel would answer EINVAL). The result is the channel read back from the driver. |
+| `iface.add_monitor` | `Adapter.iface.add_monitor` | reversible | CAP_NET_ADMIN | yes | 1.0 | Add a monitor vif on an adapter, as iw dev IF interface add NAME type monitor [flags]. One more vif than the driver takes per adapter (api/nl80211.json monitor_vif) is busy: refused before sending on a module this manifest describes, by the kernel on any other. |
+| `iface.del` | `Interface.del_` | disruptive | CAP_NET_ADMIN | yes | 1.0 | Delete a virtual interface (a monitor vif), as iw dev IF del. Deleting one that is not there reports changed false. |
+| `iface.set_txpower` | `Interface.set_txpower` | reversible | CAP_NET_ADMIN | yes | 1.0 | Set the TX power, as iw dev IF set txpower auto \| limit MBM \| fixed MBM, in nl80211's words: automatic = the power the calibration, the power-by-rate table and the driver's default offset give each rate; limited = the same, no rate above mbm; fixed = every rate at mbm. The power is per transmit path, in mBm (1/100 dBm). This driver keeps one power per adapter (scope adapter): every interface of the adapter changes. The result reads back the power in force (tx_power_mbm, as iface.info shows it), never echoes the request. |
+| `reg.get` | `Adapter.reg.get` | read | none | yes | 1.0 | The regulatory domain in force, as iw reg get: the kernel's global domain (alpha2, DFS region, rules), and per adapter of this driver the domain the wiphy holds of its own (this driver registers a custom domain) and its channels as the kernel has them now (disabled, no_ir, radar, the limit flags, max TX power, DFS state), with the driver's channel plan in force (plan) when the module reports it. |
+| `reg.set` | `client().reg.set` | persistent | CAP_NET_ADMIN | yes | 1.0 | Tell the kernel the country to use, as iw reg set ALPHA2 (00 = world): a user regulatory hint, system-wide, for every wireless adapter of the machine. The kernel applies a hint asynchronously and may drop it (a code its regulatory database lacks, a hint that comes while an earlier one is not yet applied); the op sends it, waits for the global domain to change and for each adapter that reports its channel plan to take the country, then reads the domain back with the adapters' channels. The result says what the kernel has in force, not what was asked. |
+| `params.set` | `client().params.set` | reversible | root | yes | 1.0 | Write a module parameter the driver reads after load (params.read shows it as live: true) through /sys/module/MODULE/parameters, and read it back. A parameter read only at load, or read-only, is refused with nothing written (wrong_state: the module is loaded); its hint says how to set it at load. In force until the module is reloaded. |
 
 ### driver.identity
 
@@ -70,6 +70,8 @@ Which module is loaded and which manifest it was built from: version, srcversion
 | Idempotent | yes |
 | Since | 1.0 |
 | Conformance case | `driver_identity` |
+| Python | `client().driver.identity(*, timeout_ms=None)` |
+| Tool | `rtl8814au_driver_identity`; options: timeout_ms |
 | Transport | sysfs `{"paths": ["/sys/module/MODULE/{version,srcversion,parameters/rtw_api}", "/sys/class/ieee80211/*/device", "/sys/class/ieee80211/*/device/driver/module", "/sys/class/ieee80211/*/device/../idVendor", "/sys/class/ieee80211/*/device/../idProduct", "/sys/class/ieee80211/*/device/../bcdDevice", "/sys/class/ieee80211/*/device/../speed", "/sys/class/ieee80211/*/device/../busnum", "/sys/class/ieee80211/*/device/../devnum"]}` |
 | Transport | procfs `{"paths": ["/proc/sys/kernel/osrelease"]}` |
 | Transport | nl80211 `{"attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"], "cmd": "NL80211_CMD_GET_WIPHY"}` |
@@ -136,6 +138,8 @@ What this process can do here: its capabilities, the module, the pyroute2 in use
 | Idempotent | yes |
 | Since | 1.0 |
 | Conformance case | `driver_doctor` |
+| Python | `client().driver.doctor(*, timeout_ms=None)` |
+| Tool | `rtl8814au_driver_doctor`; options: timeout_ms |
 | Transport | local |
 | Transport | sysfs `{"paths": ["/sys/module/MODULE", "/sys/class/ieee80211/*/device/driver/module"]}` |
 | Transport | nl80211 `{"attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"], "cmd": "NL80211_CMD_GET_WIPHY"}` |
@@ -279,6 +283,8 @@ Every op of this catalog with its safety class, privilege and, against the loade
 | Idempotent | yes |
 | Since | 1.0 |
 | Conformance case | `ops_list` |
+| Python | `client().ops.list(*, available_only=False, safety=None, timeout_ms=None)` |
+| Tool | `rtl8814au_ops_list`; options: timeout_ms |
 | Transport | local |
 | Transport | nl80211 `{"attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"], "cmd": "NL80211_CMD_GET_WIPHY"}` |
 | Transport | sysfs `{"paths": ["/sys/class/ieee80211/*/device/driver/module"]}` |
@@ -433,6 +439,8 @@ The manifest the SDK carries: its API id and versions, or one of its files (para
 | Idempotent | yes |
 | Since | 1.0 |
 | Conformance case | `manifest_get` |
+| Python | `client().manifest.get(*, part='versions', timeout_ms=None)` |
+| Tool | `rtl8814au_manifest_get`; options: timeout_ms |
 | Transport | local |
 | Errors | `invalid_argument`, `timeout` |
 
@@ -475,6 +483,8 @@ The wiphys bound to this driver, each with its interfaces; wiphys of other drive
 | Idempotent | yes |
 | Since | 1.0 |
 | Conformance case | `adapter_list` |
+| Python | `client().adapter.list(*, timeout_ms=None)` |
+| Tool | `rtl8814au_adapter_list`; options: timeout_ms |
 | Transport | nl80211 `{"attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"], "cmd": "NL80211_CMD_GET_WIPHY"}` |
 | Transport | nl80211 `{"attrs": [], "cmd": "NL80211_CMD_GET_INTERFACE"}` |
 | Transport | sysfs `{"paths": ["/sys/class/ieee80211/*/device/driver", "/sys/class/ieee80211/*/device/driver/module"]}` |
@@ -520,6 +530,9 @@ What the loaded module tells cfg80211 about one adapter (split wiphy dump): inte
 | Idempotent | yes |
 | Since | 1.0 |
 | Conformance case | `adapter_capabilities` |
+| Python | `Adapter(adapter).capabilities(*, timeout_ms=None)` |
+| Python, client | `client().adapter.capabilities(adapter, *, timeout_ms=None)` |
+| Tool | `rtl8814au_adapter_capabilities`; options: timeout_ms |
 | Transport | nl80211 `{"attrs": ["NL80211_ATTR_WIPHY", "NL80211_ATTR_SPLIT_WIPHY_DUMP"], "cmd": "NL80211_CMD_GET_WIPHY"}` |
 | Transport | nl80211 `{"attrs": [], "cmd": "NL80211_CMD_GET_PROTOCOL_FEATURES"}` |
 | Transport | sysfs `{"paths": ["/sys/class/ieee80211/*/device/driver/module"]}` |
@@ -667,6 +680,9 @@ The network interfaces of this driver's adapters: name, index, wiphy, type, MAC.
 | Idempotent | yes |
 | Since | 1.0 |
 | Conformance case | `iface_list` |
+| Python | `Adapter(adapter).iface.list(*, timeout_ms=None)` |
+| Python, client | `client().iface.list(*, adapter=None, timeout_ms=None)` |
+| Tool | `rtl8814au_iface_list`; options: timeout_ms |
 | Transport | nl80211 `{"attrs": [], "cmd": "NL80211_CMD_GET_INTERFACE"}` |
 | Transport | nl80211 `{"attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"], "cmd": "NL80211_CMD_GET_WIPHY"}` |
 | Transport | sysfs `{"paths": ["/sys/class/ieee80211/*/device/driver/module"]}` |
@@ -715,6 +731,9 @@ One interface: type, MAC, operating frequency and width, TX power level, link st
 | Idempotent | yes |
 | Since | 1.0 |
 | Conformance case | `iface_info` |
+| Python | `Interface(ifname).info(*, timeout_ms=None)` |
+| Python, client | `client().iface.info(ifname, *, timeout_ms=None)` |
+| Tool | `rtl8814au_iface_info`; options: timeout_ms |
 | Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX"], "cmd": "NL80211_CMD_GET_INTERFACE"}` |
 | Transport | rtnetlink |
 | Transport | nl80211 `{"attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"], "cmd": "NL80211_CMD_GET_WIPHY"}` |
@@ -765,6 +784,9 @@ The driver's ethtool -S counters of an interface, each with kind, scope, unit an
 | Idempotent | yes |
 | Since | 1.0 |
 | Conformance case | `counters_read` |
+| Python | `Interface(ifname).counters.read(*, names=None, domain=None, timeout_ms=None)` |
+| Python, client | `client().counters.read(ifname, *, names=None, domain=None, timeout_ms=None)` |
+| Tool | `rtl8814au_counters_read`; options: timeout_ms |
 | Transport | ethtool `{"requests": ["ETHTOOL_GDRVINFO", "ETHTOOL_GSSET_INFO", "ETHTOOL_GSTRINGS", "ETHTOOL_GSTATS"]}` |
 | Transport | sysfs `{"paths": ["/sys/module/MODULE/srcversion", "/sys/class/ieee80211/*/device/driver/module", "/sys/class/ieee80211/*/device/../devnum"]}` |
 | Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX"], "cmd": "NL80211_CMD_GET_INTERFACE"}` |
@@ -843,6 +865,8 @@ The module parameters of the loaded module as /sys/module/MODULE/parameters show
 | Idempotent | yes |
 | Since | 1.0 |
 | Conformance case | `params_read` |
+| Python | `client().params.read(*, names=None, timeout_ms=None)` |
+| Tool | `rtl8814au_params_read`; options: timeout_ms |
 | Transport | sysfs `{"paths": ["/sys/module/MODULE/parameters/*", "/sys/module/MODULE/parameters"]}` |
 | Errors | `not_found`, `invalid_argument`, `timeout`, `kernel`, `unavailable` |
 
@@ -893,6 +917,9 @@ The capture profile of an interface: which monitor flags the driver honors, whic
 | Idempotent | yes |
 | Since | 1.0 |
 | Conformance case | `monitor_profile` |
+| Python | `Monitor(ifname).profile(*, timeout_ms=None)` |
+| Python, client | `client().monitor.profile(ifname, *, timeout_ms=None)` |
+| Tool | `rtl8814au_monitor_profile`; options: timeout_ms |
 | Transport | local |
 | Transport | ethtool `{"requests": ["ETHTOOL_GSTRINGS", "ETHTOOL_GSTATS"]}` |
 | Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX"], "cmd": "NL80211_CMD_GET_INTERFACE"}` |
@@ -1048,6 +1075,9 @@ Read a bounded number of frames from a monitor interface and return each one's r
 | Idempotent | yes |
 | Since | 1.0 |
 | Conformance case | `monitor_sample` |
+| Python | `Monitor(ifname).sample(*, max_frames=16, wait_ms=2000, payload=False, timeout_ms=None)` |
+| Python, client | `client().monitor.sample(ifname, *, max_frames=16, wait_ms=2000, payload=False, timeout_ms=None)` |
+| Tool | `rtl8814au_monitor_sample`; options: timeout_ms |
 | Transport | packet `{"socket": "AF_PACKET SOCK_RAW ETH_P_ALL"}` |
 | Transport | rtnetlink |
 | Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX"], "cmd": "NL80211_CMD_GET_INTERFACE"}` |
@@ -1122,6 +1152,7 @@ Capture frames from a monitor interface into a new pcap or pcapng file until a b
 | Idempotent | no |
 | Since | 1.0 |
 | Conformance case | `monitor_capture` |
+| Python, Tool | none yet: the op is pending in this build (api/pending.json) |
 | Transport | packet `{"socket": "AF_PACKET SOCK_RAW ETH_P_ALL"}` |
 | Transport | rtnetlink |
 | Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX"], "cmd": "NL80211_CMD_GET_INTERFACE"}` |
@@ -1202,6 +1233,9 @@ Bring an interface up or down (rtnetlink, as ip link set up/down).
 | Idempotent | yes |
 | Since | 1.0 |
 | Conformance case | `link_set_state` |
+| Python | `Interface(ifname).link.set_state(up, *, dry_run=False, allow=(), timeout_ms=None)` |
+| Python, client | `client().link.set_state(ifname, up, *, dry_run=False, allow=(), timeout_ms=None)` |
+| Tool | `rtl8814au_link_set_state`; options: dry_run, allow, timeout_ms |
 | Transport | rtnetlink `{"attrs": ["IFF_UP"], "msg": "RTM_NEWLINK"}` |
 | Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX"], "cmd": "NL80211_CMD_GET_INTERFACE"}` |
 | Transport | nl80211 `{"attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"], "cmd": "NL80211_CMD_GET_WIPHY"}` |
@@ -1247,6 +1281,9 @@ Change an interface's type (station, monitor, ap, adhoc), as iw dev IF set type.
 | Idempotent | yes |
 | Since | 1.0 |
 | Conformance case | `iface_set_type` |
+| Python | `Interface(ifname).set_type(iftype, *, dry_run=False, allow=(), timeout_ms=None)` |
+| Python, client | `client().iface.set_type(ifname, iftype, *, dry_run=False, allow=(), timeout_ms=None)` |
+| Tool | `rtl8814au_iface_set_type`; options: dry_run, allow, timeout_ms |
 | Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX", "NL80211_ATTR_IFTYPE"], "cmd": "NL80211_CMD_SET_INTERFACE"}` |
 | Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX"], "cmd": "NL80211_CMD_GET_INTERFACE"}` |
 | Transport | nl80211 `{"attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"], "cmd": "NL80211_CMD_GET_WIPHY"}` |
@@ -1297,6 +1334,9 @@ Set the monitor flags of a monitor interface, as iw dev IF set monitor FLAGS: th
 | Idempotent | yes |
 | Since | 1.0 |
 | Conformance case | `iface_set_monitor_flags` |
+| Python | `Interface(ifname).set_monitor_flags(flags, *, dry_run=False, timeout_ms=None)` |
+| Python, client | `client().iface.set_monitor_flags(ifname, flags, *, dry_run=False, timeout_ms=None)` |
+| Tool | `rtl8814au_iface_set_monitor_flags`; options: dry_run, timeout_ms |
 | Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX", "NL80211_ATTR_MNTR_FLAGS"], "cmd": "NL80211_CMD_SET_INTERFACE"}` |
 | Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX"], "cmd": "NL80211_CMD_GET_INTERFACE"}` |
 | Transport | nl80211 `{"attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"], "cmd": "NL80211_CMD_GET_WIPHY"}` |
@@ -1373,6 +1413,9 @@ Tune a monitor interface: frequency in MHz, width in MHz and, where the frequenc
 | Idempotent | yes |
 | Since | 1.0 |
 | Conformance case | `iface_set_channel` |
+| Python | `Interface(ifname).set_channel(freq, *, width=20, center_freq1=None, dry_run=False, timeout_ms=None)` |
+| Python, client | `client().iface.set_channel(ifname, freq, *, width=20, center_freq1=None, dry_run=False, timeout_ms=None)` |
+| Tool | `rtl8814au_iface_set_channel`; options: dry_run, timeout_ms |
 | Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX", "NL80211_ATTR_WIPHY_FREQ", "NL80211_ATTR_CHANNEL_WIDTH", "NL80211_ATTR_CENTER_FREQ1"], "cmd": "NL80211_CMD_SET_CHANNEL"}` |
 | Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX"], "cmd": "NL80211_CMD_GET_INTERFACE"}` |
 | Transport | nl80211 `{"attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"], "cmd": "NL80211_CMD_GET_WIPHY"}` |
@@ -1511,6 +1554,9 @@ Add a monitor vif on an adapter, as iw dev IF interface add NAME type monitor [f
 | Idempotent | yes |
 | Since | 1.0 |
 | Conformance case | `iface_add_monitor` |
+| Python | `Adapter(adapter).iface.add_monitor(name, *, flags=(), dry_run=False, timeout_ms=None)` |
+| Python, client | `client().iface.add_monitor(adapter, name, *, flags=(), dry_run=False, timeout_ms=None)` |
+| Tool | `rtl8814au_iface_add_monitor`; options: dry_run, timeout_ms |
 | Transport | nl80211 `{"attrs": ["NL80211_ATTR_WIPHY", "NL80211_ATTR_IFNAME", "NL80211_ATTR_IFTYPE", "NL80211_ATTR_MNTR_FLAGS"], "cmd": "NL80211_CMD_NEW_INTERFACE"}` |
 | Transport | nl80211 `{"attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"], "cmd": "NL80211_CMD_GET_WIPHY"}` |
 | Transport | sysfs `{"paths": ["/sys/class/ieee80211/*/device/driver/module"]}` |
@@ -1587,6 +1633,9 @@ x-requires names NL80211_CMD_NEW_INTERFACE although the op sends DEL_INTERFACE: 
 | Idempotent | yes |
 | Since | 1.0 |
 | Conformance case | `iface_del` |
+| Python | `Interface(ifname).del_(*, dry_run=False, allow=(), timeout_ms=None)` |
+| Python, client | `client().iface.del_(ifname, *, dry_run=False, allow=(), timeout_ms=None)` |
+| Tool | `rtl8814au_iface_del`; options: dry_run, allow, timeout_ms |
 | Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX"], "cmd": "NL80211_CMD_DEL_INTERFACE"}` |
 | Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX"], "cmd": "NL80211_CMD_GET_INTERFACE"}` |
 | Transport | nl80211 `{"attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"], "cmd": "NL80211_CMD_GET_WIPHY"}` |
@@ -1651,6 +1700,9 @@ Regulatory limits: with the driver's limit tables on, fixed stays under the regu
 | Idempotent | yes |
 | Since | 1.0 |
 | Conformance case | `iface_set_txpower` |
+| Python | `Interface(ifname).set_txpower(mode, *, mbm=None, dry_run=False, timeout_ms=None)` |
+| Python, client | `client().iface.set_txpower(ifname, mode, *, mbm=None, dry_run=False, timeout_ms=None)` |
+| Tool | `rtl8814au_iface_set_txpower`; options: dry_run, timeout_ms |
 | Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX", "NL80211_ATTR_WIPHY_TX_POWER_SETTING", "NL80211_ATTR_WIPHY_TX_POWER_LEVEL"], "cmd": "NL80211_CMD_SET_WIPHY"}` |
 | Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX"], "cmd": "NL80211_CMD_GET_INTERFACE"}` |
 | Transport | nl80211 `{"attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"], "cmd": "NL80211_CMD_GET_WIPHY"}` |
@@ -1706,6 +1758,9 @@ This driver applies its own channel plan to its channels. A module that reports 
 | Idempotent | yes |
 | Since | 1.0 |
 | Conformance case | `reg_get` |
+| Python | `Adapter(adapter).reg.get(*, timeout_ms=None)` |
+| Python, client | `client().reg.get(*, adapter=None, timeout_ms=None)` |
+| Tool | `rtl8814au_reg_get`; options: timeout_ms |
 | Transport | nl80211 `{"attrs": [], "cmd": "NL80211_CMD_GET_REG"}` |
 | Transport | nl80211 `{"attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"], "cmd": "NL80211_CMD_GET_WIPHY"}` |
 | Transport | nl80211 `{"attrs": [], "cmd": "NL80211_CMD_GET_INTERFACE"}` |
@@ -2197,6 +2252,8 @@ The hint is always sent, also when its country is in force already: the kernel d
 | Idempotent | yes |
 | Since | 1.0 |
 | Conformance case | `reg_set` |
+| Python | `client().reg.set(alpha2, *, dry_run=False, allow=(), timeout_ms=None)` |
+| Tool | `rtl8814au_reg_set`; options: dry_run, allow, timeout_ms |
 | Transport | nl80211 `{"attrs": ["NL80211_ATTR_REG_ALPHA2"], "cmd": "NL80211_CMD_REQ_SET_REG"}` |
 | Transport | nl80211 `{"attrs": [], "cmd": "NL80211_CMD_GET_REG"}` |
 | Transport | nl80211 `{"attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"], "cmd": "NL80211_CMD_GET_WIPHY"}` |
@@ -2693,6 +2750,8 @@ Only a module built from this SDK's manifest (its rtw_api equal to the SDK's) is
 | Idempotent | yes |
 | Since | 1.0 |
 | Conformance case | `params_set` |
+| Python | `client().params.set(name, value, *, dry_run=False, timeout_ms=None)` |
+| Tool | `rtl8814au_params_set`; options: dry_run, timeout_ms |
 | Transport | sysfs `{"paths": ["/sys/module/MODULE/parameters/*"]}` |
 | Requires | `{"api": ">=1.0"}` |
 | Errors | `not_found`, `permission`, `unsupported`, `invalid_argument`, `timeout`, `drift`, `kernel`, `wrong_state`, `unavailable` |

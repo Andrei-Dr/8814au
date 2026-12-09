@@ -186,6 +186,13 @@ a monitor interface (`wrong_state` otherwise, naming `iface.set_type`):
 Every capture report says how the capture ended and whether its frame accounting is exact, including frames the
 kernel dropped because the ring was full. Read `capture.kernel_dropped` before trusting a frame count.
 
+Reading those files with `tcpdump` or `tshark` on Debian 11 or Raspberry Pi OS 11 (libpcap 1.10.0): that libpcap
+cannot compile a filter of the form `type T subtype NAME`. `tcpdump 'type mgt subtype beacon'` stops with
+"unknown 802.11 type" and exit status 1 before it reads a frame; libpcap 1.10.1 fixed it. Write `subtype beacon`
+(or `type mgt and subtype beacon`), and check a tool's exit status and stderr before trusting a count from it, or
+the failed filter reads as zero frames. The SDK's own captures build their kernel filter themselves and never go
+through libpcap.
+
 ## Who owns the radio
 
 A phy takes one controller for its channel, type and flags. Two programs writing them race, and the loser's
@@ -219,31 +226,31 @@ of requests the call would have made.
 <!-- ops:begin -->
 <!-- Generated from api/openrpc.json by tools/api-manifest/docs.py --write; rule C6 of make check compares it. -->
 
-| Op | Safety | Privilege | Idempotent | Since | Summary |
-|:---|:---|:---|:---|:---|:---|
-| `driver.identity` | read | none | yes | 1.0 | Which module is loaded and which manifest it was built from: version, srcversion, rtw_api, kernel release, and per adapter its USB identity. |
-| `driver.doctor` | read | none | yes | 1.0 | What this process can do here: its capabilities, the module, the pyroute2 in use, and for each op whether it may run or why not. |
-| `ops.list` | read | none | yes | 1.0 | Every op of this catalog with its safety class, privilege and, against the loaded module and this process, available true or the reason it is not. |
-| `manifest.get` | read | none | yes | 1.0 | The manifest the SDK carries: its API id and versions, or one of its files (params, counters, nl80211, radiotap, catalog). |
-| `adapter.list` | read | none | yes | 1.0 | The wiphys bound to this driver, each with its interfaces; wiphys of other drivers are counted, not described. |
-| `adapter.capabilities` | read | none | yes | 1.0 | What the loaded module tells cfg80211 about one adapter (split wiphy dump): interface types, commands, ciphers, feature flags, bands and channels, combinations, limits. |
-| `iface.list` | read | none | yes | 1.0 | The network interfaces of this driver's adapters: name, index, wiphy, type, MAC. |
-| `iface.info` | read | none | yes | 1.0 | One interface: type, MAC, operating frequency and width, TX power level, link state. |
-| `counters.read` | read | none | yes | 1.0 | The driver's ethtool -S counters of an interface, each with kind, scope, unit and domain from the manifest, and the epoch they count in. |
-| `params.read` | read | none | yes | 1.0 | The module parameters of the loaded module as /sys/module/MODULE/parameters shows them, with type, perm, live, read_after_load, default and text from the manifest. |
-| `monitor.profile` | read | none | yes | 1.0 | The capture profile of an interface: which monitor flags the driver honors, which are active, and which radiotap fields this build always, sometimes and never delivers on receive, and honors on injection. |
-| `monitor.sample` | read | CAP_NET_RAW | yes | 1.0 | Read a bounded number of frames from a monitor interface and return each one's radiotap fields as parsed against the manifest, with the kernel's receive timestamp; the raw header and 802.11 bytes on request; a capture report says how the capture ended, what the kernel stored and dropped, and which engine ran. |
-| `monitor.capture` | read | CAP_NET_RAW | no | 1.0 | Capture frames from a monitor interface into a new pcap or pcapng file until a bound is reached (a duration, a frame count or a file size; at least one is required), and return what was written with the capture report. The frames go from the kernel's ring to the file unparsed; a pcapng file names the module that captured it (rtw_api, srcversion, capture profile) in its interface block. |
-| `link.set_state` | disruptive | CAP_NET_ADMIN | yes | 1.0 | Bring an interface up or down (rtnetlink, as ip link set up/down). |
-| `iface.set_type` | disruptive | CAP_NET_ADMIN | yes | 1.0 | Change an interface's type (station, monitor, ap, adhoc), as iw dev IF set type. A type change to monitor starts with no monitor flags. |
-| `iface.set_monitor_flags` | reversible | CAP_NET_ADMIN | yes | 1.0 | Set the monitor flags of a monitor interface, as iw dev IF set monitor FLAGS: the flags given replace the old ones ([] clears them). v1 offers fcsfail only, the one flag this driver reads; it is refused (nothing sent) on a module that does not read it, and so is any request on the monitor vif of such a module (its driver would apply it to the adapter's interface). On a module that reads no flag, [] is already in force: nothing is sent (the driver would re-open the interface for it). |
-| `iface.set_channel` | reversible | CAP_NET_ADMIN | yes | 1.0 | Tune a monitor interface: frequency in MHz, width in MHz and, where the frequency alone does not say it, the center frequency; the frequencies and widths this adapter offers now are in adapter.capabilities, and any other is refused before sending with invalid_argument (a channel the regulatory domain disables too, as the kernel would answer EINVAL). The result is the channel read back from the driver. |
-| `iface.add_monitor` | reversible | CAP_NET_ADMIN | yes | 1.0 | Add a monitor vif on an adapter, as iw dev IF interface add NAME type monitor [flags]. One more vif than the driver takes per adapter (api/nl80211.json monitor_vif) is busy: refused before sending on a module this manifest describes, by the kernel on any other. |
-| `iface.del` | disruptive | CAP_NET_ADMIN | yes | 1.0 | Delete a virtual interface (a monitor vif), as iw dev IF del. Deleting one that is not there reports changed false. |
-| `iface.set_txpower` | reversible | CAP_NET_ADMIN | yes | 1.0 | Set the TX power, as iw dev IF set txpower auto \| limit MBM \| fixed MBM, in nl80211's words: automatic = the power the calibration, the power-by-rate table and the driver's default offset give each rate; limited = the same, no rate above mbm; fixed = every rate at mbm. The power is per transmit path, in mBm (1/100 dBm). This driver keeps one power per adapter (scope adapter): every interface of the adapter changes. The result reads back the power in force (tx_power_mbm, as iface.info shows it), never echoes the request. |
-| `reg.get` | read | none | yes | 1.0 | The regulatory domain in force, as iw reg get: the kernel's global domain (alpha2, DFS region, rules), and per adapter of this driver the domain the wiphy holds of its own (this driver registers a custom domain) and its channels as the kernel has them now (disabled, no_ir, radar, the limit flags, max TX power, DFS state), with the driver's channel plan in force (plan) when the module reports it. |
-| `reg.set` | persistent | CAP_NET_ADMIN | yes | 1.0 | Tell the kernel the country to use, as iw reg set ALPHA2 (00 = world): a user regulatory hint, system-wide, for every wireless adapter of the machine. The kernel applies a hint asynchronously and may drop it (a code its regulatory database lacks, a hint that comes while an earlier one is not yet applied); the op sends it, waits for the global domain to change and for each adapter that reports its channel plan to take the country, then reads the domain back with the adapters' channels. The result says what the kernel has in force, not what was asked. |
-| `params.set` | reversible | root | yes | 1.0 | Write a module parameter the driver reads after load (params.read shows it as live: true) through /sys/module/MODULE/parameters, and read it back. A parameter read only at load, or read-only, is refused with nothing written (wrong_state: the module is loaded); its hint says how to set it at load. In force until the module is reloaded. |
+| Op | Python | Safety | Privilege | Idempotent | Since | Summary |
+|:---|:---|:---|:---|:---|:---|:---|
+| `driver.identity` | `client().driver.identity` | read | none | yes | 1.0 | Which module is loaded and which manifest it was built from: version, srcversion, rtw_api, kernel release, and per adapter its USB identity. |
+| `driver.doctor` | `client().driver.doctor` | read | none | yes | 1.0 | What this process can do here: its capabilities, the module, the pyroute2 in use, and for each op whether it may run or why not. |
+| `ops.list` | `client().ops.list` | read | none | yes | 1.0 | Every op of this catalog with its safety class, privilege and, against the loaded module and this process, available true or the reason it is not. |
+| `manifest.get` | `client().manifest.get` | read | none | yes | 1.0 | The manifest the SDK carries: its API id and versions, or one of its files (params, counters, nl80211, radiotap, catalog). |
+| `adapter.list` | `client().adapter.list` | read | none | yes | 1.0 | The wiphys bound to this driver, each with its interfaces; wiphys of other drivers are counted, not described. |
+| `adapter.capabilities` | `Adapter.capabilities` | read | none | yes | 1.0 | What the loaded module tells cfg80211 about one adapter (split wiphy dump): interface types, commands, ciphers, feature flags, bands and channels, combinations, limits. |
+| `iface.list` | `Adapter.iface.list` | read | none | yes | 1.0 | The network interfaces of this driver's adapters: name, index, wiphy, type, MAC. |
+| `iface.info` | `Interface.info` | read | none | yes | 1.0 | One interface: type, MAC, operating frequency and width, TX power level, link state. |
+| `counters.read` | `Interface.counters.read` | read | none | yes | 1.0 | The driver's ethtool -S counters of an interface, each with kind, scope, unit and domain from the manifest, and the epoch they count in. |
+| `params.read` | `client().params.read` | read | none | yes | 1.0 | The module parameters of the loaded module as /sys/module/MODULE/parameters shows them, with type, perm, live, read_after_load, default and text from the manifest. |
+| `monitor.profile` | `Monitor.profile` | read | none | yes | 1.0 | The capture profile of an interface: which monitor flags the driver honors, which are active, and which radiotap fields this build always, sometimes and never delivers on receive, and honors on injection. |
+| `monitor.sample` | `Monitor.sample` | read | CAP_NET_RAW | yes | 1.0 | Read a bounded number of frames from a monitor interface and return each one's radiotap fields as parsed against the manifest, with the kernel's receive timestamp; the raw header and 802.11 bytes on request; a capture report says how the capture ended, what the kernel stored and dropped, and which engine ran. |
+| `monitor.capture` | pending | read | CAP_NET_RAW | no | 1.0 | Capture frames from a monitor interface into a new pcap or pcapng file until a bound is reached (a duration, a frame count or a file size; at least one is required), and return what was written with the capture report. The frames go from the kernel's ring to the file unparsed; a pcapng file names the module that captured it (rtw_api, srcversion, capture profile) in its interface block. |
+| `link.set_state` | `Interface.link.set_state` | disruptive | CAP_NET_ADMIN | yes | 1.0 | Bring an interface up or down (rtnetlink, as ip link set up/down). |
+| `iface.set_type` | `Interface.set_type` | disruptive | CAP_NET_ADMIN | yes | 1.0 | Change an interface's type (station, monitor, ap, adhoc), as iw dev IF set type. A type change to monitor starts with no monitor flags. |
+| `iface.set_monitor_flags` | `Interface.set_monitor_flags` | reversible | CAP_NET_ADMIN | yes | 1.0 | Set the monitor flags of a monitor interface, as iw dev IF set monitor FLAGS: the flags given replace the old ones ([] clears them). v1 offers fcsfail only, the one flag this driver reads; it is refused (nothing sent) on a module that does not read it, and so is any request on the monitor vif of such a module (its driver would apply it to the adapter's interface). On a module that reads no flag, [] is already in force: nothing is sent (the driver would re-open the interface for it). |
+| `iface.set_channel` | `Interface.set_channel` | reversible | CAP_NET_ADMIN | yes | 1.0 | Tune a monitor interface: frequency in MHz, width in MHz and, where the frequency alone does not say it, the center frequency; the frequencies and widths this adapter offers now are in adapter.capabilities, and any other is refused before sending with invalid_argument (a channel the regulatory domain disables too, as the kernel would answer EINVAL). The result is the channel read back from the driver. |
+| `iface.add_monitor` | `Adapter.iface.add_monitor` | reversible | CAP_NET_ADMIN | yes | 1.0 | Add a monitor vif on an adapter, as iw dev IF interface add NAME type monitor [flags]. One more vif than the driver takes per adapter (api/nl80211.json monitor_vif) is busy: refused before sending on a module this manifest describes, by the kernel on any other. |
+| `iface.del` | `Interface.del_` | disruptive | CAP_NET_ADMIN | yes | 1.0 | Delete a virtual interface (a monitor vif), as iw dev IF del. Deleting one that is not there reports changed false. |
+| `iface.set_txpower` | `Interface.set_txpower` | reversible | CAP_NET_ADMIN | yes | 1.0 | Set the TX power, as iw dev IF set txpower auto \| limit MBM \| fixed MBM, in nl80211's words: automatic = the power the calibration, the power-by-rate table and the driver's default offset give each rate; limited = the same, no rate above mbm; fixed = every rate at mbm. The power is per transmit path, in mBm (1/100 dBm). This driver keeps one power per adapter (scope adapter): every interface of the adapter changes. The result reads back the power in force (tx_power_mbm, as iface.info shows it), never echoes the request. |
+| `reg.get` | `Adapter.reg.get` | read | none | yes | 1.0 | The regulatory domain in force, as iw reg get: the kernel's global domain (alpha2, DFS region, rules), and per adapter of this driver the domain the wiphy holds of its own (this driver registers a custom domain) and its channels as the kernel has them now (disabled, no_ir, radar, the limit flags, max TX power, DFS state), with the driver's channel plan in force (plan) when the module reports it. |
+| `reg.set` | `client().reg.set` | persistent | CAP_NET_ADMIN | yes | 1.0 | Tell the kernel the country to use, as iw reg set ALPHA2 (00 = world): a user regulatory hint, system-wide, for every wireless adapter of the machine. The kernel applies a hint asynchronously and may drop it (a code its regulatory database lacks, a hint that comes while an earlier one is not yet applied); the op sends it, waits for the global domain to change and for each adapter that reports its channel plan to take the country, then reads the domain back with the adapters' channels. The result says what the kernel has in force, not what was asked. |
+| `params.set` | `client().params.set` | reversible | root | yes | 1.0 | Write a module parameter the driver reads after load (params.read shows it as live: true) through /sys/module/MODULE/parameters, and read it back. A parameter read only at load, or read-only, is refused with nothing written (wrong_state: the module is loaded); its hint says how to set it at load. In force until the module is reloaded. |
 <!-- ops:end -->
 
 ## Worked examples
@@ -898,6 +905,79 @@ Output is always JSON on stdout with sorted keys, with no prompts and no color. 
 `--no-strict` lets writes run against a module of another API major (strict mode is on by default). The Python
 form of an op is `rtl8814au.call(op, args=None, *, dry_run=False, strict=True, timeout_ms=5000, allow=())`.
 
+## Python: the object API
+
+A Python program can work with objects instead of envelopes. The package carries one typed method per op this
+build implements, generated from the catalog by `tools/api-manifest/objgen.py` (rule C11 of `make check` keeps
+the two equal). Every method runs `rtl8814au.call`, so its checks, refusals and dry runs are exactly the
+command line's.
+
+```python
+import rtl8814au
+
+for iface in rtl8814au.interfaces():           # iface.list, as Interface objects
+    print(iface, iface.info()["iftype"])
+
+wlan1 = rtl8814au.Interface("wlan1")
+wlan1.link.set_state(False, allow="disruptive")  # a disruptive op runs only with allow
+wlan1.set_type("monitor", allow="disruptive")
+wlan1.link.set_state(True, allow="disruptive")
+caps = rtl8814au.Adapter("phy0").capabilities()  # what this adapter offers now
+free = [f for b in caps["bands"].values() for f in b["freqs"]
+        if f not in b["disabled"] and str(f) not in b["flags"]]
+freq = free[0]                                   # a frequency taken from the answer (20 MHz by default)
+r = wlan1.set_channel(freq, dry_run=True)
+print(r.would_send)                              # the request it would send; nothing was sent
+r = wlan1.set_channel(freq)
+print(r["freq"], r.changed, r.previous)
+print(wlan1.counters.read()["counters"])
+print(caps["iftypes"])
+```
+
+Which method runs which op follows one rule, with no exceptions:
+
+- An op that takes `ifname` is a method of `Interface(ifname)`. A `monitor.*` op that takes `ifname` is a
+  method of `Monitor(ifname)`, also reached as `Interface(ifname).monitor`. An op that takes `adapter` is a
+  method of `Adapter(ref)`, where `ref` is a phy name or the name of one of the adapter's interfaces.
+- An op of the object's own group is a method named by its verb (`iface.set_channel` is
+  `Interface.set_channel`). An op of another group sits under its group's name (`counters.read` is
+  `Interface.counters.read`, `link.set_state` is `Interface.link.set_state`, `iface.add_monitor` is
+  `Adapter.iface.add_monitor`). A verb that is a Python keyword gets a trailing underscore (`iface.del` is
+  `Interface.del_`).
+- Every op is also on the client, under its group, with every parameter explicit:
+  `rtl8814au.client().iface.set_channel("wlan1", freq)`. The ops that take no interface or adapter
+  (`driver.identity`, `ops.list`, `params.read`, ...) are only there: `rtl8814au.client().driver.identity()`.
+- The Python column of the op table above, and docs/API.md, name the method of every op. An op the table marks
+  `pending` has no method yet (nor a tool): the catalog lists it ahead of this build's code.
+
+Arguments: required parameters are positional, in catalog order; optional ones are keyword-only. An optional
+parameter with a catalog default takes that default; one without a default that you leave out (or pass as
+`None`) is left out of the request. Every method also takes `timeout_ms`, the deadline of that one call (the
+client's when omitted: 5000 ms by default); a long op needs a longer one. A write op takes `dry_run=True`. A
+`disruptive`, `transmit` or `persistent` op runs only with `allow` set to its class, for example
+`allow="disruptive"` (a list of classes works too); a dry run needs none.
+
+Results: a method returns a `Reply`, which is the envelope's `result` as a dict, with the rest of the envelope
+as attributes: `changed`, `previous`, `warnings`, `api`, `dry_run`, `would_send`, and `envelope` itself.
+
+Errors: an error envelope raises an exception. Each code of the error table has its own class, named by the code
+in CamelCase (`wrong_state` raises `rtl8814au.WrongState`, `not_found` raises `rtl8814au.NotFound`), and every
+class is a subclass of `rtl8814au.Rtl8814auError`. The exception carries the error's fields (`code`, `message`,
+`errno`, `extack`, `hint`, `retryable`, `transport`) and the whole `envelope`. Branch on the class or on `code`,
+as rule 2 says.
+
+```python
+try:
+    rtl8814au.Interface("wlan1").set_channel(freq)
+except rtl8814au.WrongState as e:  # wlan1 is not a monitor interface; nothing was sent
+    print(e.hint)                  # names iface.set_type
+```
+
+A `rtl8814au.Client` sets the timeout (`timeout_ms`) and strict mode (`strict`) of every op it runs; objects
+take it as `client=`, and its `call(op, args)` returns the envelope. Each method's docstring
+(`help(rtl8814au.Interface.set_channel)`) holds the op's summary, parameters, safety class, preconditions, the
+errors it can raise and the catalog's examples.
+
 ## Using it from an LLM harness
 
 The catalog exports as tool definitions, one per op, named `rtl8814au_<op with dots as underscores>`:
@@ -917,6 +997,11 @@ The harness loop: export the tools, hand them to the model, and run each tool ca
 `rtl8814au.export.dispatch(tool_name, tool_input, rtl8814au.default_caller())`. It looks the tool up in the catalog, takes the call
 options out of the input, and returns the envelope above as the tool result. Give an agent the read-only set
 first; add write tools only for an adapter the agent owns (see "Who owns the radio").
+
+The package's tests run an agent that knows only this file and these tools, in all three formats, against
+recorded kernel answers: it discovers, dry runs each write first, recovers from `wrong_state` with the op the
+hint names, passes `allow` after the refusal that asks for it, and stops at `unsupported`
+(python/tests/test_llm_smoke.py).
 
 ## What the SDK does not do (v1)
 

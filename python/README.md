@@ -26,7 +26,11 @@ present. Release wheels and the other install forms are in the repository's `doc
 ```python
 import rtl8814au
 
-r = rtl8814au.call("iface.info", {"ifname": "wlan1"})
+wlan1 = rtl8814au.Interface("wlan1")   # one typed method per op, generated from the catalog
+print(wlan1.info())                    # the result; a refusal raises its class (rtl8814au.WrongState, ...)
+print(wlan1.set_type("monitor", dry_run=True).would_send)
+
+r = rtl8814au.call("iface.info", {"ifname": "wlan1"})  # or the envelope, which never raises
 print(r["result"] if r["ok"] else r["error"]["code"])
 ```
 
@@ -38,7 +42,7 @@ python -m rtl8814au iface.set_channel --dry-run --ifname wlan1 --freq "$FREQ"
 ```
 
 Start with `driver.identity`, `driver.doctor` and `ops.list`; branch on `error.code`; writes are idempotent and
-report `changed` and `previous`; disruptive ops need `--allow disruptive` (`allow=["disruptive"]`). The
+report `changed` and `previous`; disruptive ops need `--allow disruptive` (`allow=["disruptive"]`; on an object method `allow="disruptive"`). The
 repository's `AGENTS.md` is the full contract for scripts and LLM agents, `docs/API.md` the reference of every op,
 and `docs/sdk/` the guides.
 
