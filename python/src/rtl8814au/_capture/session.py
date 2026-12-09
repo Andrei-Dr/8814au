@@ -408,7 +408,7 @@ class Capture(object):
     def close(self):
         """Stop the kernel, count, let everything go; returns the CaptureReport (the same one when called
         again; cut and malformed None, so not the catalog's document). Raises ViewHeld when a slice of a lent
-        block is still alive; everything is closed even then."""
+        block is still alive; everything is closed even then, and the ViewHeld carries the report (.report)."""
         if self._report is not None:
             return self._report
         reader = self._reader() if self._reader is not None else None
@@ -420,7 +420,14 @@ class Capture(object):
             self._settle()
         except ViewHeld:
             pass                        # the close below counts the block as it was handed and reports the pin
-        self._ring.close()
+        try:
+            self._ring.close()
+        except ViewHeld as error:
+            # the ring raises ViewHeld only when every step of its close is done: the counts are final, and
+            # the caller gets them now, not only from a second close()
+            self._report = self._report_now(self.ended or 'interrupted')
+            error.report = self._report
+            raise
         if self._report is None:
             self._report = self._report_now(self.ended or 'interrupted')
         return self._report

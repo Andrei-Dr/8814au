@@ -257,6 +257,17 @@ class OpenAndClose(Base):
             with self.assertRaises(CaptureError):
                 call()
 
+    def test_a_close_refused_for_a_kept_slice_still_says_the_report(self):
+        self.fk.script.append(arrive(self.fk, 2))
+        cap = self.open()
+        kept = next(cap.blocks()).view()[0:8]
+        with self.assertRaises(ViewHeld) as caught:
+            cap.close()
+        report = caught.exception.report
+        self.assertEqual((report.frames_returned, report.frames_unread), (2, 0))       # lent whole, as a block
+        self.assertIs(cap.close(), report)                                              # the same one again
+        del kept
+
     def test_stats_while_it_runs(self):
         self.fk.script.extend([arrive(self.fk, 3), arrive(self.fk, 2, start=3)])
         cap = self.open()

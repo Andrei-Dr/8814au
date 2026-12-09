@@ -70,7 +70,10 @@ _REFCOUNTS = sys.implementation.name == 'cpython' and getattr(sys, '_is_gil_enab
 
 
 class ViewHeld(CaptureError):
-    """Something made from a block's view is still alive, so the block cannot be given back."""
+    """Something made from a block's view is still alive, so the block cannot be given back. Raised by a
+    stream's close() (seq None: everything else is closed), it carries the capture's report as .report."""
+
+    report = None
 
     def __init__(self, seq):
         if seq is None:
