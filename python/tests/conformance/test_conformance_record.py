@@ -627,14 +627,15 @@ class Regulatory(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def run_reg(self, genl, country='DE', euid=0):
+    def run_reg(self, genl, country='DE', euid=0, ethtool=None, extra=()):
         def sleep(s):
             self.now[0] += s
         out = io.StringIO()
         try:
-            rc = record.main(['--out', self.out, '--regulatory', country, '--ifname', IFX], genl=genl,
+            rc = record.main(['--out', self.out, '--regulatory', country, '--ifname', IFX] + list(extra), genl=genl,
                              fs=RealFS(self.root), stdout=out, euid=euid, sleep=sleep, clock=lambda: self.now[0],
-                             ethtool=lambda ifname: (['tx_acked', 'reg_chplan', 'reg_country'], [7, 32, 0x4445]))
+                             ethtool=ethtool or (lambda ifname: (['tx_acked', 'reg_chplan', 'reg_country'],
+                                                                 [7, 32, 0x4445])))
         except SystemExit as e:
             return e.code, out.getvalue()
         return rc, out.getvalue()
@@ -729,6 +730,21 @@ class Regulatory(unittest.TestCase):
         self.assertEqual((rc, self.hints(g), g.alpha2), (4, ['DE', 'FR'], 'DE'))
         self.assertIn('get_reg_dump_country', said)
         self.assertIn('NOT PUT BACK', said)
+
+    def test_a_plan_country_other_than_the_one_chosen_or_00_is_scrubbed(self):
+        g = RegGenl()
+
+        def ethtool(ifname):  # the plan rows take the domain in force: its letters, 0 for 00 (a plan by id)
+            c = 0 if g.alpha2 == '00' else ord(g.alpha2[0]) * 256 + ord(g.alpha2[1])
+            return ['tx_acked', 'reg_chplan', 'reg_country'], [7, 32, c]
+        rc, said = self.run_reg(g, ethtool=ethtool)
+        self.assertEqual(rc, 0, said)
+
+        def rows(tag):
+            with open(os.path.join(self.out, 'regulatory', 'reg_plan_%s.json' % tag)) as f:
+                return json.load(f)['rows']['reg_country']
+        # before: the box's own FR (0x4652) becomes ZZ; the country chosen and 00's plan by id stay
+        self.assertEqual([rows(t) for t in ('before', 'country', 'world')], [0x5a5a, 0x4445, 0])
 
 
 IFF_DOWN, IFF_UP = '0x1002\n', '0x1003\n'

@@ -41,7 +41,8 @@ adapter's wiphy, dumpit), the split wiphy dump, the adapter's channel plan
 rows (ethtool -S reg_chplan, reg_country) and rtw_regd_user_hint before and
 after a user hint to COUNTRY, a repeat of it, a hint to 00, and the hint that
 restores the domain found; it exits 4 when that domain does not come back.
-Only COUNTRY and 00 stay in the fixtures; any other domain becomes ZZ.
+Only COUNTRY and 00 stay in the fixtures; any other domain becomes ZZ (in
+REG_ALPHA2 and in the reg_country row).
 
 The sixth form SETS THE ADAPTER'S TX POWER and puts automatic back
 (Recorder.txpower): run it only as root, on a module with rtw_api, with IF
@@ -99,6 +100,8 @@ SECOND_VIF = 'rtwconf1'
 # it, and writes the plan rows last
 REG_WAIT_S, REG_POLL_S, REG_SETTLE_S = 5.0, 0.1, 2.0
 PLAN_ROWS = ('reg_chplan', 'reg_country')
+# a reg_country row naming neither the country chosen nor 00: 'ZZ' (a code ISO 3166 leaves to users, no country)
+REG_COUNTRY_SCRUBBED = ord('Z') * 256 + ord('Z')
 # --txpower: limited and fixed ask for the lowest maximum of the adapter's enabled channels (its GET_WIPHY) less 3 dB,
 # a level every channel allows; then two levels the driver must refuse (cfg80211_rtw_set_txpower: EINVAL outside
 # -10000..10000 mBm): the largest NL80211_ATTR_WIPHY_TX_POWER_LEVEL carries (the kernel reads it as an int) and the
@@ -496,14 +499,27 @@ class Recorder(object):
                 return v.rstrip(b'\0').decode('ascii', 'replace')
         raise SystemExit('GET_REG names no domain')
 
+    def _rows(self, ifname):
+        """The adapter's channel plan rows now (ethtool -S), unscrubbed and kept in memory; None for a module
+        without them."""
+        if self.ethtool is None:
+            return None
+        names, values = self.ethtool(ifname)
+        got = dict(zip(names, values))
+        if not any(r in got for r in PLAN_ROWS):
+            return None
+        return dict((r, got.get(r)) for r in PLAN_ROWS)
+
     def _plan(self, name, ifname):
-        """The adapter's channel plan rows (ethtool -S, None for a module without them) and rtw_regd_user_hint."""
-        rows = None
-        if self.ethtool is not None:
-            names, values = self.ethtool(ifname)
-            got = dict(zip(names, values))
-            if any(r in got for r in PLAN_ROWS):
-                rows = dict((r, got.get(r)) for r in PLAN_ROWS)
+        """The adapter's channel plan rows (ethtool -S, None for a module without them) and rtw_regd_user_hint.
+        reg_country names a country as its letters (first * 256 + second): one other than the country chosen or 00
+        (the box's own) becomes ZZ, as REG_ALPHA2 does; 0 (a plan chosen by id) stays."""
+        rows = self._rows(ifname)
+        if rows is not None and rows.get('reg_country'):
+            c = rows['reg_country']
+            a2 = bytes(((c >> 8) & 0xff, c & 0xff))
+            if a2 not in (self.scrubber.alpha2 or ()):
+                rows['reg_country'] = REG_COUNTRY_SCRUBBED
         return {'fixture': name, 'source': 'recorded', 'kernel': self.kernel, 'rows': rows,
                 'rtw_regd_user_hint': self._param('rtw_regd_user_hint')}
 
