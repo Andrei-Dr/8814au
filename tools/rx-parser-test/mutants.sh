@@ -1442,7 +1442,7 @@ mutant "wep bind: an 802.1X WEP frame is bound to the key ID its IV names" rtw_x
 mutant "wep bind: a static WEP frame reads the transmit index a second time" rtw_xmit.c \
 	's/\t\t\tpattrib->wep_keyid = pattrib->key_idx;/\t\t\tpattrib->wep_keyid = (u8)psecuritypriv->dot11PrivacyKeyIndex;/'
 mutant "wep bind: a WEP data frame is not bound to a slot" rtw_xmit.c \
-	's/\t\tif \(psecuritypriv->dot11AuthAlgrthm == dot11AuthAlgrthm_8021X\)\n\t\t\tpattrib->wep_keyid = [^\n]*\n\t\telse\n\t\t\tpattrib->wep_keyid = [^\n]*\n//'
+	's/\t\tif \(RTW_STA_AUTH_ALGO\(psecuritypriv, psta\) == dot11AuthAlgrthm_8021X\)\n\t\t\tpattrib->wep_keyid = [^\n]*\n\t\telse\n\t\t\tpattrib->wep_keyid = [^\n]*\n//'
 mutant "wep bind: rtw_wep_encrypt() takes the transmit index's length" rtw_security.c \
 	's/keylength = psecuritypriv->dot11DefKeylen\[pattrib->wep_keyid\];/keylength = psecuritypriv->dot11DefKeylen[psecuritypriv->dot11PrivacyKeyIndex];/'
 mutant "wep bind: rtw_wep_encrypt() takes the transmit index's bytes" rtw_security.c \

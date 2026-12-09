@@ -571,7 +571,7 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_debug.c $(CORE)/rtw_
 		{ echo "wiring: a group-addressed TKIP or CCMP frame is encrypted, and its Michael MIC made, with the group key of the key ID it was bound to (key_idx, what its IV names; a management frame sets it), copied once into the frame between a look and a look behind smp_rmb(); rtw_tkip_encrypt() and rtw_aes_encrypt() read the frame's copy only; rtw_shared_key_remove() clears a key ID's mark and length, then smp_wmb(), then the bytes"; exit 1; }
 	@awk '$(NORM) /^static s32 update_attrib_sec_info\(/ { p = 1 } \
 	     p && index($$0, "wep_keyid =") { n++ } \
-	     p && /^\t\tif \(psecuritypriv->dot11AuthAlgrthm == dot11AuthAlgrthm_8021X\)$$/ { c = 1; next } \
+	     p && /^\t\tif \(RTW_STA_AUTH_ALGO\(psecuritypriv, psta\) == dot11AuthAlgrthm_8021X\)$$/ { c = 1; next } \
 	     p && c == 1 { c = /^\t\t\tpattrib->wep_keyid = \(u8\)psecuritypriv->dot11PrivacyKeyIndex;$$/ ? 2 : 0; next } \
 	     p && c == 2 { c = /^\t\telse$$/ ? 3 : 0; next } \
 	     p && c == 3 { c = /^\t\t\tpattrib->wep_keyid = pattrib->key_idx;$$/ ? 4 : 0; next } \
