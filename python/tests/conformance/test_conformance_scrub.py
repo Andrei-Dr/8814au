@@ -10,7 +10,7 @@ NAMES = {'enums': {
     'nl80211_attrs': [['NL80211_ATTR_UNSPEC', 0], ['NL80211_ATTR_WIPHY', 1], ['NL80211_ATTR_WIPHY_NAME', 2],
                       ['NL80211_ATTR_IFINDEX', 3], ['NL80211_ATTR_IFNAME', 4], ['NL80211_ATTR_MAC', 6],
                       ['NL80211_ATTR_WIPHY_BANDS', 22], ['NL80211_ATTR_SUPPORTED_IFTYPES', 32],
-                      ['NL80211_ATTR_IE', 42], ['NL80211_ATTR_SSID', 52],
+                      ['NL80211_ATTR_IE', 42], ['NL80211_ATTR_SSID', 52], ['NL80211_ATTR_REG_ALPHA2', 33],
                       ['NL80211_ATTR_EXT_FEATURES', 217], ['NL80211_ATTR_HT_CAPABILITY_MASK', 148]],
     'nl80211_band_attr': [['__NL80211_BAND_ATTR_INVALID', 0], ['NL80211_BAND_ATTR_FREQS', 1],
                           ['NL80211_BAND_ATTR_HT_MCS_SET', 3]],
@@ -22,6 +22,7 @@ MAP = {'sets': {
     'nl80211_attrs': {'NL80211_ATTR_WIPHY': 'u32', 'NL80211_ATTR_WIPHY_NAME': 'string',
                       'NL80211_ATTR_IFINDEX': 'u32', 'NL80211_ATTR_IFNAME': 'string', 'NL80211_ATTR_MAC': 'mac',
                       'NL80211_ATTR_SSID': 'binary', 'NL80211_ATTR_EXT_FEATURES': 'binary',
+                      'NL80211_ATTR_REG_ALPHA2': 'string',
                       'NL80211_ATTR_SUPPORTED_IFTYPES': 'flags:nl80211_iftype',
                       'NL80211_ATTR_WIPHY_BANDS': 'indexed:nl80211_band_attr'},
     'nl80211_band_attr': {'NL80211_BAND_ATTR_FREQS': 'list:nl80211_frequency_attr'},
@@ -73,6 +74,14 @@ class Scrub(unittest.TestCase):
                            + nla(6, bytes.fromhex('001122334455')) + nla(4, b'rtwconf1\0'))
         self.assertEqual([v for _, v in parse(out)], [b'wlan1\0', bytes.fromhex('020000000002'), b'wlan0\0',
                                                       bytes.fromhex('020000000001'), b'wlan2\0'])
+
+    def test_a_country_is_kept_only_when_the_recorder_chose_it(self):
+        """REG_ALPHA2 is a string: dropped like any other unless the recording kind names the domains it set
+        itself; then those (and 00, the world) stay and any other country (the box's own) becomes ZZ."""
+        self.assertEqual(parse(self.s.scrub(nla(33, b'DE\0'))), [])
+        self.s.alpha2 = frozenset((b'DE', b'00'))
+        out = self.s.scrub(nla(33, b'DE\0') + nla(33, b'00\0') + nla(33, b'FR\0'))
+        self.assertEqual([v for _, v in parse(out)], [b'DE\0', b'00\0', b'ZZ\0'])
 
     def test_untyped_and_unkept_binary_attributes_are_dropped_and_reported(self):
         data = nla(1, u32(0)) + nla(148, b'\xff' * 8) + nla(42, b'\xdd\x05abcde') + nla(217, b'\x01')

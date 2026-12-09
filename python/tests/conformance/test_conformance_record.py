@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 """The recorder: raw generic netlink framing, and fixtures that leave the machine scrubbed."""
+import contextlib
 import errno
 import io
 import json
@@ -56,6 +57,12 @@ class Framing(unittest.TestCase):
         self.assertTrue(done)
         self.assertEqual((err.errno, err.extack_msg, err.extack_offset), (19, 'No such device', 20))
 
+    def test_rtnetlink_request_is_one_ifinfomsg_with_ack(self):
+        raw = linux.pack_rtnl(linux.RTM_NEWLINK, linux.ifinfomsg(index=7, flags=1, change=1), 3)
+        n, typ, flags, seq, pid = linux.NLHDR.unpack_from(raw)
+        self.assertEqual((n, typ, flags, seq, pid), (len(raw), 16, linux.NLM_F_REQUEST | linux.NLM_F_ACK, 3, 0))
+        self.assertEqual(linux.IFINFOMSG.unpack(raw[16:]), (0, 0, 7, 1, 1))
+
     def test_ack_is_done_without_error(self):
         body = struct.pack('=i', 0) + linux.NLHDR.pack(20, 30, 5, 9, 0)
         replies, done, err = linux.parse(kmsg(linux.NLMSG_ERROR, linux.NLM_F_CAPPED, 9, body), 9)
@@ -102,7 +109,15 @@ def sysfs(root):
     put('proc/sys/kernel/osrelease', '6.1.21+\n')
     put('sys/module/8814au/srcversion', '0123456789ABCDEF01234567\n')
     put('sys/module/8814au/parameters/rtw_led_ctrl', '1\n')
+    put('sys/module/8814au/parameters/rtw_country_code', 'DE\n')
+    put('sys/module/8814au/parameters/rtw_hold', '0\n')
+    os.chmod(os.path.join(root, 'sys/module/8814au/parameters/rtw_hold'), 0o200)  # write-only: not readable
     put('sys/module/8814au/parameters/rtw_initmac', ':'.join(['00', '11', '22', '33', '44', '55']) + '\n')
+    put('sys/module/8814au/version', 'v5.8.5.1_test\n')
+    put('proc/sys/kernel/hostname', 'riggy\n')
+    for k, v in (('idVendor', '0bda'), ('idProduct', '8813'), ('bcdDevice', '0000'), ('speed', '5000'),
+                 ('serial', 'SERIAL123'), ('devpath', '1-1.2')):
+        put('sys/class/ieee80211/phy3/%s' % k, v + '\n')  # phy3/device/.. in this tree is phy3
     os.makedirs(os.path.join(root, 'sys/module/other'))
     for phy, idx, mod in (('phy3', 0, '8814au'), ('phy1', 1, 'other')):
         put('sys/class/ieee80211/%s/index' % phy, '%d\n' % idx)
@@ -135,8 +150,9 @@ class Record(unittest.TestCase):
 
     def test_seven_fixtures_and_only_reads_were_sent(self):
         self.assertEqual(sorted(os.listdir(self.out)), sorted(
-            n + '.json' for n in ('get_wiphy_split', 'get_wiphy', 'get_interface', 'get_protocol_features',
-                                  'error_get_interface_enodev', 'error_get_wiphy_enodev', 'get_interface_ifindex')))
+            [n + '.json' for n in ('get_wiphy_split', 'get_wiphy', 'get_interface', 'get_protocol_features',
+                                   'error_get_interface_enodev', 'error_get_wiphy_enodev', 'get_interface_ifindex')]
+            + ['ethtool', 'files']))
         self.assertEqual(len(self.load('get_interface_ifindex')['replies']), 1)
         gets = set(v for n, v in CMD.items() if n.startswith('NL80211_CMD_GET_'))
         self.assertTrue(all(c in gets for c, _, _ in self.genl.sent))
@@ -148,9 +164,10 @@ class Record(unittest.TestCase):
 
     def test_nothing_identifying_reaches_a_file(self):
         blob = ''
-        for n in os.listdir(self.out):
-            with open(os.path.join(self.out, n)) as f:
-                blob += f.read()
+        for d, _, names in os.walk(self.out):
+            for n in names:
+                with open(os.path.join(d, n)) as f:
+                    blob += f.read()
         with open(self.golden) as f:
             blob += f.read()
         for bad in ('001122334455', '00:11:22', 'HomeNet'.encode().hex(), 'wlx', 'phy3'.encode().hex()):
@@ -165,10 +182,31 @@ class Record(unittest.TestCase):
         self.assertEqual((e['replies'], e['error']['errno'], e['error']['errno_name']), ([], 19, 'ENODEV'))
         self.assertEqual(e['error']['extack']['msg'], 'no such wiphy')
 
+    def test_ethtool_values_come_from_the_same_read_as_the_names(self):
+        with open(os.path.join(self.out, 'ethtool', 'ethtool_stats.json')) as f:
+            fx = json.load(f)
+        self.assertEqual((fx['fixture'], fx['source'], fx['kernel'], fx['names'], fx['values']),
+                         ('ethtool_stats', 'recorded', '6.1', ['rx_drop_runt', 'tx_acked'], [1, 2]))
+
+    def test_the_sysfs_snapshot_keeps_what_the_fake_reads_and_nothing_that_identifies_the_rig(self):
+        with open(os.path.join(self.out, 'files', 'sysfs_files.json')) as f:
+            fx = json.load(f)
+        self.assertEqual(sorted(fx), ['fixture', 'kernel', 'module', 'osrelease', 'parameters', 'source', 'usb'])
+        self.assertEqual(fx['module'], {'name': '8814au', 'version': 'v5.8.5.1_test',
+                                        'srcversion': '0123456789ABCDEF01234567'})
+        # rtw_initmac is the adapter's address: the same pseudonym as in the netlink fixtures; a country is ZZ
+        self.assertEqual(fx['parameters'], {'rtw_initmac': '02:00:00:00:00:01', 'rtw_led_ctrl': '1',
+                                            'rtw_country_code': 'ZZ', 'rtw_hold': None})
+        self.assertEqual(fx['usb'], {'idVendor': '0bda', 'idProduct': '8813', 'bcdDevice': '0000', 'speed': '5000'})
+        self.assertEqual(fx['osrelease'], '6.1.21+')
+        blob = json.dumps(fx)
+        for bad in ('SERIAL123', '1-1.2', 'riggy', '"DE"'):
+            self.assertNotIn(bad, blob)
+
     def test_golden_has_names_never_values(self):
         with open(self.golden) as f:
             g = json.load(f)
-        self.assertEqual(g['params'], ['rtw_initmac', 'rtw_led_ctrl'])
+        self.assertEqual(g['params'], ['rtw_country_code', 'rtw_hold', 'rtw_initmac', 'rtw_led_ctrl'])
         self.assertEqual(g['ethtool_stats'], ['rx_drop_runt', 'tx_acked'])
         self.assertEqual(g['kernel'], '6.1')
         self.assertEqual(g['recorded_from']['srcversion'], '0123456789ABCDEF01234567')
@@ -186,13 +224,16 @@ BANDS_5_ONLY = {1: {'freqs': [(f, False) for f in range(5180, 5321, 20)], 'vht':
 
 
 def wiphy_bands(bands):
-    """NL80211_ATTR_WIPHY_BANDS as the kernel nests it: band -> FREQS (an indexed list) and VHT_CAPA."""
+    """NL80211_ATTR_WIPHY_BANDS as the kernel nests it: band -> FREQS (an indexed list of (MHz, disabled[, max
+    mBm])) and VHT_CAPA."""
     out = b''
     for band, b in sorted(bands.items()):
-        freqs = b''.join(linux.nla(i, linux.nla(enum('nl80211_frequency_attr', 'NL80211_FREQUENCY_ATTR_FREQ'), u32(f))
+        freqs = b''.join(linux.nla(i, linux.nla(enum('nl80211_frequency_attr', 'NL80211_FREQUENCY_ATTR_FREQ'), u32(f[0]))
                                    + (linux.nla(enum('nl80211_frequency_attr', 'NL80211_FREQUENCY_ATTR_DISABLED'), b'')
-                                      if off else b''))
-                         for i, (f, off) in enumerate(b['freqs']))
+                                      if f[1] else b'')
+                                   + (linux.nla(enum('nl80211_frequency_attr', 'NL80211_FREQUENCY_ATTR_MAX_TX_POWER'),
+                                                u32(f[2])) if len(f) > 2 else b''))
+                         for i, f in enumerate(b['freqs']))
         body = linux.nla(enum('nl80211_band_attr', 'NL80211_BAND_ATTR_FREQS'), freqs)
         if b.get('vht') is not None:
             body += linux.nla(enum('nl80211_band_attr', 'NL80211_BAND_ATTR_VHT_CAPA'), u32(b['vht']))
@@ -234,6 +275,9 @@ class RefusingGenl(FakeGenl):
         if cmd == CMD['NL80211_CMD_GET_INTERFACE'] and dump:
             self.sent.append((cmd, attrs, dump))
             return self._dump(), None
+        if cmd in (CMD['NL80211_CMD_NEW_INTERFACE'], CMD['NL80211_CMD_DEL_INTERFACE']) and self.user:
+            self.sent.append((cmd, attrs, dump))
+            return [], linux.NetlinkError(errno.EPERM)  # genl's admin check, before any lookup
         if cmd == CMD['NL80211_CMD_NEW_INTERFACE']:
             self.sent.append((cmd, attrs, dump))
             if cmd != self.accept:
@@ -264,12 +308,24 @@ class RefusingGenl(FakeGenl):
         return FakeGenl.request(self, cmd, attrs, dump)
 
 
+class FakeRtnl(object):
+    """rtnetlink as a user without CAP_NET_ADMIN sees it: every write is EPERM (rtnetlink_rcv_msg)."""
+
+    def __init__(self):
+        self.sent = []
+
+    def request(self, typ, body):
+        self.sent.append((typ, body))
+        return [], linux.NetlinkError(errno.EPERM)
+
+
 class Refusals(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = os.path.join(self.tmp.name, 'root')
         sysfs(self.root)
         self.out = os.path.join(self.tmp.name, 'out')
+        self.rtnl = FakeRtnl()
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -278,7 +334,7 @@ class Refusals(unittest.TestCase):
         err = io.StringIO()
         try:
             rc = record.main(['--out', self.out, mode, kind, '--ifname', IFX], genl=genl,
-                             fs=RealFS(self.root), stdout=io.StringIO(), euid=euid)
+                             fs=RealFS(self.root), stdout=io.StringIO(), euid=euid, rtnl=self.rtnl)
         except SystemExit as e:
             rc, err = e.code, e.code
         return rc, err
@@ -320,7 +376,8 @@ class Refusals(unittest.TestCase):
         five = [f for f, _ in BANDS_5_ONLY[1]['freqs']]
         self.assertEqual(self.run_kind('station', RefusingGenl(2, bands=BANDS_5_ONLY))[0], 0)
         self.assertIn(self.freq_of('refuse_set_channel_station'), five)
-        self.assertEqual(self.run_kind('unprivileged', RefusingGenl(2, user=True, bands=BANDS_5_ONLY), euid=1000)[0], 0)
+        self.assertEqual(self.run_kind('unprivileged', RefusingGenl(2, user=True, vif=True, bands=BANDS_5_ONLY),
+                                       euid=1000)[0], 0)
         self.assertIn(self.freq_of('refuse_set_channel_unprivileged'), five)
         self.assertEqual(self.run_kind('monitor', RefusingGenl(6, bands=BANDS_5_ONLY))[0], 0)
         self.assertNotIn(self.freq_of('refuse_set_channel_no_channel'), five)
@@ -409,14 +466,55 @@ class Refusals(unittest.TestCase):
         self.assertFalse(os.path.exists(self.out))
 
     def test_unprivileged_refusals_are_eperm_and_never_run_as_root(self):
-        self.assertEqual(self.run_kind('unprivileged', RefusingGenl(2, user=True), euid=1000)[0], 0)
-        self.assertEqual(sorted(os.listdir(self.out)), ['refuse_set_channel_unprivileged.json',
-                                                        'refuse_set_interface_unprivileged.json'])
-        self.assertEqual(self.load('refuse_set_channel_unprivileged')['error']['errno_name'], 'EPERM')
-        g = RefusingGenl(2)
+        self.assertEqual(self.run_kind('unprivileged', RefusingGenl(2, user=True, vif=True), euid=1000)[0], 0)
+        self.assertEqual(sorted(os.listdir(self.out)), ['refuse_del_interface_unprivileged.json',
+                                                        'refuse_new_interface_unprivileged.json',
+                                                        'refuse_set_channel_unprivileged.json',
+                                                        'refuse_set_interface_unprivileged.json', 'rtnetlink'])
+        for n in ('set_channel', 'set_interface', 'new_interface', 'del_interface'):
+            self.assertEqual(self.load('refuse_%s_unprivileged' % n)['error']['errno_name'], 'EPERM', n)
+        g, self.rtnl = RefusingGenl(2, vif=True), FakeRtnl()
         rc, err = self.run_kind('unprivileged', g, euid=0)
         self.assertIn('other than root', str(err))
         self.assertFalse([c for c, _, _ in g.sent if c != CMD['NL80211_CMD_GET_INTERFACE']])
+        self.assertFalse(self.rtnl.sent)
+
+    def test_unprivileged_writes_aim_at_nobody(self):
+        """NEW_INTERFACE, DEL_INTERFACE and RTM_NEWLINK name the nobody index: the privilege check comes before
+        any lookup, so a kernel that let one through would answer ENODEV and change nothing. The refused name is the
+        second vif's, wlan2 beside the adapter (wlan0) and its vif (wlan1)."""
+        self.assertEqual(self.run_kind('unprivileged', RefusingGenl(2, user=True, vif=True), euid=1000)[0], 0)
+        new = dict(linux.attrs_of(bytes.fromhex(self.load('refuse_new_interface_unprivileged')['request']['attrs'])))
+        self.assertEqual((new[ATTR['NL80211_ATTR_WIPHY']], new[ATTR['NL80211_ATTR_IFNAME']],
+                          new[ATTR['NL80211_ATTR_IFTYPE']]),
+                         (u32(record.NOBODY), b'wlan2\0', u32(enum('nl80211_iftype', 'NL80211_IFTYPE_MONITOR'))))
+        dl = dict(linux.attrs_of(bytes.fromhex(self.load('refuse_del_interface_unprivileged')['request']['attrs'])))
+        self.assertEqual(dl, {ATTR['NL80211_ATTR_IFINDEX']: u32(record.NOBODY)})
+        with open(os.path.join(self.out, 'rtnetlink', 'refuse_newlink_unprivileged.json')) as f:
+            fx = json.load(f)
+        self.assertEqual((fx['fixture'], fx['source'], fx['request']['type'], fx['request']['flags'],
+                          fx['request']['attrs'], fx['replies'], fx['error']['errno_name']),
+                         ('refuse_newlink_unprivileged', 'recorded', 'RTM_NEWLINK', ['request', 'ack'], '', [],
+                          'EPERM'))
+        self.assertEqual(sorted(fx), ['error', 'fixture', 'kernel', 'replies', 'request', 'source'])
+        self.assertEqual(fx['request']['ifinfomsg'], {'family': 0, 'type': 0, 'index': record.NOBODY,
+                                                      'flags': 1, 'change': 1})
+        self.assertEqual([t for t, _ in self.rtnl.sent], [linux.RTM_NEWLINK])
+
+    def test_unprivileged_needs_the_vif_and_no_net_admin(self):
+        g = RefusingGenl(2, user=True)
+        rc, err = self.run_kind('unprivileged', g, euid=1000)
+        self.assertIn('vif', str(err))
+        os.makedirs(os.path.join(self.root, 'proc/self'))
+        with open(os.path.join(self.root, 'proc/self/status'), 'w') as f:
+            f.write('Name:\tpython3\nCapEff:\t%016x\n' % (1 << 12))
+        g2 = RefusingGenl(2, user=True, vif=True)
+        rc, err = self.run_kind('unprivileged', g2, euid=1000)
+        self.assertIn('CAP_NET_ADMIN', str(err))
+        for x in (g, g2):
+            self.assertFalse([c for c, _, _ in x.sent if c != CMD['NL80211_CMD_GET_INTERFACE']])
+        self.assertFalse(self.rtnl.sent)
+        self.assertFalse(os.path.exists(self.out))
 
     def test_snapshot_records_the_interfaces_as_they_are(self):
         g = RefusingGenl(2, vif=True)
@@ -440,11 +538,587 @@ class Refusals(unittest.TestCase):
         self.assertEqual(names(self.load('get_interface_with_vif')), [(6, b'wlan1\0'), (4, b'wlan0\0')])
         self.assertEqual(names(self.load('get_interface_ifindex_with_vif')), [(4, b'wlan0\0')])
 
+    def run_frames(self, genl, frames):
+        calls = []
+
+        def capture(ifname, n, wait_s):
+            calls.append((ifname, n, wait_s))
+            return frames
+        try:
+            rc = record.main(['--out', self.out, '--frames', '3', '--wait-ms', '2000', '--ifname', IFX], genl=genl,
+                             fs=RealFS(self.root), stdout=io.StringIO(), capture=capture)
+        except SystemExit as e:
+            rc = e.code
+        return rc, calls
+
+    def test_frames_are_cut_scrubbed_and_timed_from_the_first(self):
+        with open(os.path.join(self.root, 'sys/class/net', IFX, 'type'), 'w') as f:
+            f.write('803\n')
+        rtap = struct.pack('<BBHI', 0, 0, 8, 0)
+        hdr = struct.pack('<H', 0x80) + b'\0\0' + b'\xff' * 6 + bytes.fromhex('001122334455') * 2 + b'\0\0'
+        body = b'\x00\x07HomeNet'
+        rc, calls = self.run_frames(RefusingGenl(6), [(rtap + hdr + body, 200, 5 * 10 ** 9 + 7),
+                                                      (rtap + b'\x0c\x00', 14, 6 * 10 ** 9),
+                                                      (rtap + hdr, 32, 7 * 10 ** 9 + 9)])
+        self.assertEqual((rc, calls), (0, [(IFX, 3, 2.0)]))
+        with open(os.path.join(self.out, 'frames', 'monitor_sample.json')) as f:
+            fx = json.load(f)
+        self.assertEqual((fx['fixture'], fx['source'], fx['linktype']), ('monitor_sample', 'recorded', 803))
+        cut = (rtap + struct.pack('<H', 0x80) + b'\0\0' + b'\xff' * 6 + bytes.fromhex('020000000001') * 2 + b'\0\0')
+        self.assertEqual(fx['frames'], [{'data': cut.hex(), 'wire': 200, 'sec': 0, 'nsec': 0},
+                                        {'data': cut.hex(), 'wire': 32, 'sec': 2, 'nsec': 2}])
+        self.assertNotIn('001122334455', json.dumps(fx))
+
+    def test_frames_need_a_radiotap_monitor_of_this_driver(self):
+        rc, calls = self.run_frames(RefusingGenl(6), [])
+        self.assertIn('not radiotap', str(rc))
+        with open(os.path.join(self.root, 'sys/class/net', IFX, 'type'), 'w') as f:
+            f.write('803\n')
+        rc2, calls2 = self.run_frames(RefusingGenl(2), [])
+        self.assertIn('not a monitor', str(rc2))
+        self.assertEqual(calls + calls2, [])
+        self.assertFalse(os.path.exists(self.out))
+
     def test_refusals_need_the_interface_and_take_no_golden(self):
         for argv in (['--out', self.out, '--refusals', 'station'],
                      ['--out', self.out, '--refusals', 'station', '--ifname', IFX, '--golden', 'g.json']):
             with self.assertRaises(SystemExit):
                 record.main(argv, genl=RefusingGenl(2), fs=RealFS(self.root), stdout=io.StringIO())
+
+
+
+class RegGenl(FakeGenl):
+    """FakeGenl with a kernel's regulatory state: the domain in force (the box's own, FR), a hint applied after
+    APPLY_AFTER GET_REG polls (never with None), GET_REG doit / doit+WIPHY / dumpit."""
+
+    def __init__(self, alpha2='FR', apply_after=2):
+        FakeGenl.__init__(self)
+        self.alpha2, self.pending, self.polls, self.apply_after = alpha2, None, 0, apply_after
+
+    def reg(self):
+        return a('NL80211_ATTR_REG_ALPHA2', self.alpha2.encode() + b'\0') + a('NL80211_ATTR_DFS_REGION', b'\x01')
+
+    def request(self, cmd, attrs=b'', dump=False):
+        if cmd == CMD['NL80211_CMD_REQ_SET_REG']:
+            self.sent.append((cmd, attrs, dump))
+            self.pending, self.polls = attrs[4:6].decode(), 0
+            return [], None
+        if cmd == CMD['NL80211_CMD_GET_REG']:
+            self.sent.append((cmd, attrs, dump))
+            if self.pending is not None and self.apply_after is not None:
+                self.polls += 1
+                if self.polls >= self.apply_after:
+                    self.alpha2, self.pending = self.pending, None
+            body = self.reg() + (attrs if attrs else b'')
+            return [(cmd, 1, body)], None
+        return FakeGenl.request(self, cmd, attrs, dump)
+
+
+class Regulatory(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = os.path.join(self.tmp.name, 'root')
+        sysfs(self.root)
+        with open(os.path.join(self.root, 'sys/module/8814au/parameters/rtw_regd_user_hint'), 'w') as f:
+            f.write('1\n')
+        self.out = os.path.join(self.tmp.name, 'out')
+        self.now = [0.0]
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_reg(self, genl, country='DE', euid=0, ethtool=None, extra=()):
+        def sleep(s):
+            self.now[0] += s
+        out = io.StringIO()
+        try:
+            rc = record.main(['--out', self.out, '--regulatory', country, '--ifname', IFX] + list(extra), genl=genl,
+                             fs=RealFS(self.root), stdout=out, euid=euid, sleep=sleep, clock=lambda: self.now[0],
+                             ethtool=ethtool or (lambda ifname: (['tx_acked', 'reg_chplan', 'reg_country'],
+                                                                 [7, 32, 0x4445])))
+        except SystemExit as e:
+            return e.code, out.getvalue()
+        return rc, out.getvalue()
+
+    def hints(self, genl):
+        return [attrs[4:6].decode() for cmd, attrs, _ in genl.sent if cmd == CMD['NL80211_CMD_REQ_SET_REG']]
+
+    def alpha2(self, name):
+        with open(os.path.join(self.out, 'regulatory', name + '.json')) as f:
+            fx = json.load(f)
+        reply = bytes.fromhex(fx['replies'][0]['attrs'])
+        return [v.rstrip(b'\0').decode() for t, v in linux.attrs_of(reply) if t == ATTR['NL80211_ATTR_REG_ALPHA2']]
+
+    def test_the_hints_their_reads_and_the_domain_put_back(self):
+        g = RegGenl()
+        rc, said = self.run_reg(g)
+        self.assertEqual(rc, 0, said)
+        self.assertEqual(self.hints(g), ['DE', 'DE', '00', 'FR'])
+        self.assertEqual(g.alpha2, 'FR')
+        # the box's own domain never reaches a fixture: only the country chosen and 00 stay
+        self.assertEqual([self.alpha2('get_reg_' + t) for t in ('before', 'country', 'repeat', 'world', 'restore')],
+                         [['ZZ'], ['DE'], ['DE'], ['00'], ['ZZ']])
+        names = sorted(os.listdir(os.path.join(self.out, 'regulatory')))
+        for t in ('before', 'country', 'repeat', 'world'):
+            for f in ('get_reg_', 'get_reg_wiphy_', 'get_reg_dump_', 'get_wiphy_split_', 'reg_plan_'):
+                self.assertIn(f + t + '.json', names)
+        with open(os.path.join(self.out, 'regulatory', 'reg_plan_country.json')) as f:
+            plan = json.load(f)
+        self.assertEqual((plan['rows'], plan['rtw_regd_user_hint']), ({'reg_chplan': 32, 'reg_country': 0x4445}, '1'))
+        with open(os.path.join(self.out, 'regulatory', 'req_set_reg_restore.json')) as f:
+            self.assertNotIn(b'FR', bytes.fromhex(json.load(f)['request']['attrs']))
+        self.assertIn('the domain found put back: yes', said)
+        # which build recorded them
+        with open(os.path.join(self.out, 'regulatory', 'provenance.json')) as f:
+            prov = json.load(f)
+        self.assertEqual((prov['srcversion'], prov['rtw_api'], prov['kernel']), ('0123456789ABCDEF01234567', None, '6.1'))
+
+    def test_a_domain_no_hint_restores_is_refused_with_nothing_sent(self):
+        g = RegGenl(alpha2='98')
+        rc, _ = self.run_reg(g)
+        self.assertIn('98', str(rc))
+        self.assertEqual(self.hints(g), [])
+
+    def test_not_root_or_not_a_country_sends_nothing(self):
+        for g, kw in ((RegGenl(), {'euid': 1000}), (RegGenl(), {'country': 'de'}), (RegGenl(), {'country': '00'})):
+            rc, _ = self.run_reg(g, **kw)
+            self.assertNotEqual(rc, 0)
+            self.assertEqual(self.hints(g), [])
+
+    def test_hints_not_in_force_are_said_and_a_domain_that_does_not_come_back_exits_4(self):
+        g = RegGenl(apply_after=None)  # no hint is ever applied: the domain found stays, so it is back
+        rc, said = self.run_reg(g)
+        self.assertEqual((rc, self.hints(g)), (0, ['DE', 'DE', '00', 'FR']))
+        self.assertIn('hints in force: country NO, repeat NO, world NO', said)
+
+        class NoWayBack(RegGenl):
+            def request(self, cmd, attrs=b'', dump=False):
+                if cmd == CMD['NL80211_CMD_REQ_SET_REG'] and attrs[4:6] == b'FR':
+                    self.sent.append((cmd, attrs, dump))
+                    return [], linux.NetlinkError(errno.EINVAL, None, None)
+                return RegGenl.request(self, cmd, attrs, dump)
+        g = NoWayBack()
+        rc, said = self.run_reg(g)
+        self.assertEqual((rc, g.alpha2), (4, '00'))
+        self.assertIn('NOT PUT BACK', said)
+
+    def test_a_run_that_fails_after_a_hint_still_puts_the_domain_back(self):
+        class FailsAfterHint(RegGenl):
+            """GET_REG's dumpit fails once a hint was sent: the run stops in the middle."""
+
+            def request(self, cmd, attrs=b'', dump=False):
+                if cmd == CMD['NL80211_CMD_GET_REG'] and dump and \
+                        any(c == CMD['NL80211_CMD_REQ_SET_REG'] for c, _, _ in self.sent):
+                    self.sent.append((cmd, attrs, dump))
+                    return [], linux.NetlinkError(errno.EIO, None, None)
+                return RegGenl.request(self, cmd, attrs, dump)
+        g = FailsAfterHint()
+        rc, said = self.run_reg(g)
+        self.assertEqual((self.hints(g), g.alpha2), (['DE', 'FR'], 'FR'))
+        self.assertIn('get_reg_dump_country', str(rc))
+        self.assertIn('the domain found put back: yes', str(rc))
+        self.assertFalse(os.path.exists(os.path.join(self.out, 'regulatory')))
+
+        class FailsWithNoWayBack(FailsAfterHint):
+            def request(self, cmd, attrs=b'', dump=False):
+                if cmd == CMD['NL80211_CMD_REQ_SET_REG'] and attrs[4:6] == b'FR':
+                    self.sent.append((cmd, attrs, dump))
+                    return [], linux.NetlinkError(errno.EINVAL, None, None)
+                return FailsAfterHint.request(self, cmd, attrs, dump)
+        g = FailsWithNoWayBack()
+        rc, said = self.run_reg(g)
+        self.assertEqual((rc, self.hints(g), g.alpha2), (4, ['DE', 'FR'], 'DE'))
+        self.assertIn('get_reg_dump_country', said)
+        self.assertIn('NOT PUT BACK', said)
+
+    def lagging_rows(self, genl, lag_s=0.3):
+        """ethtool -S whose plan rows take the domain in force LAG_S after the kernel applied it (as the driver's
+        command thread does); reg_country is the letters (first * 256 + second), 0 for 00 (a plan by id)."""
+        seen = {'a2': None, 'at': 0.0, 'rows': None}
+
+        def code(a2):
+            return 0 if a2 == '00' else ord(a2[0]) * 256 + ord(a2[1])
+
+        def ethtool(ifname):
+            now = self.now[0]
+            if genl.alpha2 != seen['a2']:
+                seen['a2'], seen['at'] = genl.alpha2, now
+            if seen['rows'] is None or now - seen['at'] >= lag_s - 1e-9:
+                seen['rows'] = code(seen['a2'])
+            return ['tx_acked', 'reg_chplan', 'reg_country'], [7, 32, seen['rows']]
+        return ethtool
+
+    def latency(self):
+        with open(os.path.join(self.out, 'regulatory', 'reg_latency.json')) as f:
+            return json.load(f)
+
+    def test_each_hint_says_when_the_domain_and_then_the_plan_rows_took_it(self):
+        g = RegGenl()  # a hint is in force at the second GET_REG after it
+        rc, said = self.run_reg(g, ethtool=self.lagging_rows(g))
+        self.assertEqual(rc, 0, said)
+        lat = self.latency()
+        self.assertEqual([h['step'] for h in lat['hints']], ['country', 'repeat', 'world', 'restore'])
+        self.assertEqual((lat['poll_ms'], lat['rows_window_ms']), (20.0, 5000.0))
+        got = dict((h['step'], h) for h in lat['hints'])
+        for step in ('country', 'world', 'restore'):
+            self.assertAlmostEqual(got[step]['in_force_ms'], 20.0, places=0)
+            self.assertTrue(300.0 <= got[step]['rows_moved_ms'] <= 340.0, got[step])
+        # the same country again: in force from the start, and the rows have nothing to take
+        self.assertEqual((got['repeat']['in_force_ms'], got['repeat']['rows_moved_ms']), (0.0, None))
+        self.assertTrue(all(h['rows'] == 'read' for h in lat['hints']))
+        # the box's own domain is named nowhere in it
+        self.assertNotIn('FR', json.dumps(lat))
+        self.assertIn('hint latency (ms, in force / plan rows moved): country 20.0/', said)
+
+    def test_more_rounds_add_hint_latencies_only(self):
+        g = RegGenl()
+        rc, said = self.run_reg(g, ethtool=self.lagging_rows(g), extra=('--rounds', '3'))
+        self.assertEqual(rc, 0, said)
+        self.assertEqual(self.hints(g), ['DE', 'DE', '00', 'DE', '00', 'DE', '00', 'FR'])
+        self.assertEqual([h['step'] for h in self.latency()['hints']],
+                         ['country', 'repeat', 'world', 'country_2', 'world_2', 'country_3', 'world_3', 'restore'])
+        names = os.listdir(os.path.join(self.out, 'regulatory'))
+        self.assertFalse([n for n in names if '_2' in n or '_3' in n], names)
+        self.assertEqual(g.alpha2, 'FR')
+
+    def test_rounds_take_1_to_20_and_only_with_regulatory(self):
+        for extra in (('--rounds', '0'), ('--rounds', '21')):
+            g = RegGenl()
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                rc, _ = self.run_reg(g, extra=extra)
+            self.assertEqual((rc, self.hints(g)), (2, []))
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            rc = None
+            try:
+                record.main(['--out', self.out, '--snapshot', 'x', '--ifname', IFX, '--rounds', '2'], genl=RegGenl(),
+                            fs=RealFS(self.root), stdout=io.StringIO())
+            except SystemExit as e:
+                rc = e.code
+        self.assertEqual(rc, 2)
+        self.assertIn('--rounds', err.getvalue())
+
+    def test_a_plan_country_other_than_the_one_chosen_or_00_is_scrubbed(self):
+        g = RegGenl()
+
+        def ethtool(ifname):  # the plan rows take the domain in force: its letters, 0 for 00 (a plan by id)
+            c = 0 if g.alpha2 == '00' else ord(g.alpha2[0]) * 256 + ord(g.alpha2[1])
+            return ['tx_acked', 'reg_chplan', 'reg_country'], [7, 32, c]
+        rc, said = self.run_reg(g, ethtool=ethtool)
+        self.assertEqual(rc, 0, said)
+
+        def rows(tag):
+            with open(os.path.join(self.out, 'regulatory', 'reg_plan_%s.json' % tag)) as f:
+                return json.load(f)['rows']['reg_country']
+        # before: the box's own FR (0x4652) becomes ZZ; the country chosen and 00's plan by id stay
+        self.assertEqual([rows(t) for t in ('before', 'country', 'world')], [0x5a5a, 0x4445, 0])
+
+
+IFF_DOWN, IFF_UP = '0x1002\n', '0x1003\n'
+# enabled channels' maxima 2000, 2000 and 2300 mBm; the disabled 5500 MHz has a lower one, which must not count
+BANDS_TXP = {0: {'freqs': [(2412, False, 2000), (2437, False, 2000)]},
+             1: {'freqs': [(5180, False, 2300), (5500, True, 1000)], 'vht': VHT_NO_160}}
+INT32_MAX = 0x7fffffff
+
+
+class TxGenl(FakeGenl):
+    """Interface 4 on wiphy 0 (BANDS_TXP) and the driver's TX power as cfg80211_rtw_set_txpower/_get_txpower answer:
+    automatic always taken; limited and fixed EINVAL outside -10000..10000 mBm and EOPNOTSUPP without a base power;
+    the power in force (BASE at automatic, capped by a limit, the fixed level) on GET_INTERFACE, none without a base.
+    UP_AT: the interface comes up (sysfs flags) after that many SET_WIPHY."""
+
+    def __init__(self, root, base=1800, up_at=None, freq=None):
+        FakeGenl.__init__(self)
+        self.root, self.base, self.up_at, self.request_now = root, base, up_at, (0, None)
+        self.freq = freq  # the channel the interface is on (GET_INTERFACE's WIPHY_FREQ), None: on none
+
+    def sets(self):
+        out = []
+        for cmd, attrs, _ in self.sent:
+            if cmd == CMD['NL80211_CMD_SET_WIPHY']:
+                got = dict(linux.attrs_of(attrs))
+                lvl = got.get(ATTR['NL80211_ATTR_WIPHY_TX_POWER_LEVEL'])
+                out.append((struct.unpack('=I', got[ATTR['NL80211_ATTR_WIPHY_TX_POWER_SETTING']])[0],
+                            None if lvl is None else struct.unpack('=I', lvl)[0],
+                            got.get(ATTR['NL80211_ATTR_IFINDEX'])))
+        return out
+
+    def power(self):
+        kind, mbm = self.request_now
+        if self.base is None:
+            return None
+        return {0: self.base, 1: min(self.base, mbm or 0), 2: mbm}[kind]
+
+    def set_txpower(self, kind, mbm):
+        if kind != 0:
+            if mbm is None or not -10000 <= mbm <= 10000:
+                return linux.NetlinkError(errno.EINVAL)
+            if self.base is None:
+                return linux.NetlinkError(errno.EOPNOTSUPP)
+        self.request_now = (kind, mbm)
+        return None
+
+    def request(self, cmd, attrs=b'', dump=False):
+        got = dict(linux.attrs_of(attrs))
+        if cmd == CMD['NL80211_CMD_GET_WIPHY'] and dump:
+            self.sent.append((cmd, attrs, dump))
+            w0 = a('NL80211_ATTR_WIPHY', u32(0)) + a('NL80211_ATTR_WIPHY_NAME', b'phy3\0') + wiphy_bands(BANDS_TXP)
+            w1 = a('NL80211_ATTR_WIPHY', u32(1)) + wiphy_bands(BANDS_24_5)  # another driver's
+            return [(CMD['NL80211_CMD_NEW_WIPHY'], 1, w0), (CMD['NL80211_CMD_NEW_WIPHY'], 1, w1)], None
+        if cmd == CMD['NL80211_CMD_GET_INTERFACE'] and not dump and got.get(ATTR['NL80211_ATTR_IFINDEX']) == u32(4):
+            self.sent.append((cmd, attrs, dump))
+            p = self.power()
+            return [(CMD['NL80211_CMD_NEW_INTERFACE'], 1, a('NL80211_ATTR_IFINDEX', u32(4))
+                     + a('NL80211_ATTR_IFNAME', IFX.encode() + b'\0') + a('NL80211_ATTR_WIPHY', u32(0))
+                     + a('NL80211_ATTR_MAC', bytes.fromhex('001122334455'))
+                     + (a('NL80211_ATTR_WIPHY_FREQ', u32(self.freq)) if self.freq is not None else b'')
+                     + (a('NL80211_ATTR_WIPHY_TX_POWER_LEVEL', struct.pack('=i', p)) if p is not None else b''))], None
+        if cmd == CMD['NL80211_CMD_SET_WIPHY']:
+            self.sent.append((cmd, attrs, dump))
+            lvl = got.get(ATTR['NL80211_ATTR_WIPHY_TX_POWER_LEVEL'])
+            err = self.set_txpower(struct.unpack('=I', got[ATTR['NL80211_ATTR_WIPHY_TX_POWER_SETTING']])[0],
+                                   None if lvl is None else struct.unpack('=i', lvl)[0])
+            if self.up_at is not None and len(self.sets()) == self.up_at:
+                with open(os.path.join(self.root, 'sys/class/net/%s/flags' % IFX), 'w') as f:
+                    f.write(IFF_UP)
+            return [], err
+        return FakeGenl.request(self, cmd, attrs, dump)
+
+
+class TxBase(unittest.TestCase):
+    """A tree with rtw_api, IFX with FLAGS; KIND is the recorder's flag and its directory under OUT."""
+    FLAGS, KIND = IFF_DOWN, 'txpower'
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = os.path.join(self.tmp.name, 'root')
+        sysfs(self.root)
+        self.put('sys/module/8814au/parameters/rtw_api', '1.0\n')
+        self.put('sys/class/net/%s/flags' % IFX, self.FLAGS)
+        self.out = os.path.join(self.tmp.name, 'out')
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def put(self, rel, text):
+        with open(os.path.join(self.root, rel), 'w') as f:
+            f.write(text)
+
+    def run_txp(self, genl, euid=0, iw=None, extra=()):
+        out = io.StringIO()
+        try:
+            rc = record.main(['--out', self.out, '--' + self.KIND.replace('_', '-'), '--ifname', IFX] + list(extra),
+                             genl=genl, fs=RealFS(self.root), stdout=out, euid=euid, iw=iw or (lambda ifname: None))
+        except SystemExit as e:
+            return e.code, out.getvalue()
+        return rc, out.getvalue()
+
+    def load(self, name):
+        with open(os.path.join(self.out, self.KIND, name + '.json')) as f:
+            return json.load(f)
+
+    def level_of(self, name):
+        fx = self.load(name)
+        got = dict(linux.attrs_of(bytes.fromhex(fx['replies'][0]['attrs'])))
+        lvl = got.get(ATTR['NL80211_ATTR_WIPHY_TX_POWER_LEVEL'])
+        return None if lvl is None else struct.unpack('=i', lvl)[0]
+
+
+class TxPower(TxBase):
+    def test_each_setting_its_read_back_and_automatic_put_back(self):
+        g = TxGenl(self.root)
+        rc, said = self.run_txp(g)
+        self.assertEqual(rc, 0, said)
+        # limited and fixed at the lowest enabled channel's maximum less 3 dB (2000 - 300), read from the wiphy
+        self.assertEqual([s[:2] for s in g.sets()],
+                         [(0, None), (1, 1700), (2, 1700), (2, INT32_MAX), (2, 10001), (0, None)])
+        self.assertTrue(all(s[2] == u32(4) for s in g.sets()))  # the interface's index, as iface.set_txpower sends
+        tags = ('automatic', 'limited', 'fixed', 'fixed_int32_max', 'fixed_10001', 'restore')
+        self.assertEqual(sorted(os.listdir(os.path.join(self.out, 'txpower'))), sorted(
+            ['set_wiphy_txpower_%s.json' % t for t in tags] + ['get_interface_txpower_%s.json' % t for t in tags]
+            + ['get_interface_txpower_before.json', 'iw_txpower.json', 'provenance.json']))
+        self.assertEqual([self.level_of('get_interface_txpower_' + t) for t in ('before',) + tags],
+                         [1800, 1800, 1700, 1700, 1700, 1700, 1800])
+        for t, mbm in (('fixed_int32_max', INT32_MAX), ('fixed_10001', 10001)):
+            fx = self.load('set_wiphy_txpower_' + t)
+            self.assertEqual(fx['error']['errno_name'], 'EINVAL')
+            req = dict(linux.attrs_of(bytes.fromhex(fx['request']['attrs'])))  # the request survives the scrubber
+            self.assertEqual((req[ATTR['NL80211_ATTR_WIPHY_TX_POWER_SETTING']], req[ATTR['NL80211_ATTR_WIPHY_TX_POWER_LEVEL']]),
+                             (u32(2), u32(mbm)))
+        self.assertIsNone(self.load('set_wiphy_txpower_restore')['error'])
+        text = json.dumps([self.load('get_interface_txpower_' + t) for t in ('before',) + tags])
+        self.assertNotIn(IFX, text)
+        self.assertNotIn('001122334455', text)
+        prov = self.load('provenance')
+        self.assertEqual((prov['srcversion'], prov['rtw_api']), ('0123456789ABCDEF01234567', '1.0'))
+        self.assertIn('before 1800 mBm, after the restore 1800 mBm: compared, the same', said)
+        self.assertIn('%s stayed down: yes' % IFX, said)
+
+    def test_iw_keeps_only_its_txpower_line_and_a_failed_iw_is_a_failure(self):
+        seen = []
+
+        def iw(ifname):
+            seen.append(ifname)
+            if len(seen) == 3:
+                return 1, 'command failed: No such device (-19)\n'
+            # the address is built, so that no source line is one
+            return 0, ('Interface %s\n\tifindex 4\n\taddr %s\n\ttype monitor\n\twiphy 3\n\ttxpower 18.00 dBm\n'
+                       % (IFX, ':'.join(['00', '11', '22', '33', '44', '55'])))
+        rc, said = self.run_txp(TxGenl(self.root), iw=iw)
+        self.assertEqual(rc, 0, said)
+        got = self.load('iw_txpower')
+        self.assertEqual(got['lines']['before'], {'rc': 0, 'txpower': 'txpower 18.00 dBm'})
+        self.assertEqual(got['lines']['limited'], {'rc': 1, 'txpower': None})
+        self.assertEqual(len(got['lines']), 7)
+        self.assertNotIn('00:11:22', json.dumps(got))
+
+    def test_no_iw_is_said(self):
+        rc, said = self.run_txp(TxGenl(self.root))
+        self.assertEqual((rc, self.load('iw_txpower')['lines']), (0, None))
+
+    def test_refused_with_nothing_sent(self):
+        def no_set(g):
+            self.assertEqual(g.sets(), [])
+        g = TxGenl(self.root)
+        rc, _ = self.run_txp(g, euid=1000)
+        self.assertIn('root', str(rc))
+        no_set(g)
+        self.put('sys/class/net/%s/flags' % IFX, IFF_UP)
+        g = TxGenl(self.root)
+        rc, _ = self.run_txp(g)
+        self.assertIn('is up', str(rc))
+        no_set(g)
+        self.put('sys/class/net/%s/flags' % IFX, IFF_DOWN)
+        os.remove(os.path.join(self.root, 'sys/module/8814au/parameters/rtw_api'))
+        g = TxGenl(self.root)
+        rc, _ = self.run_txp(g)
+        self.assertIn('rtw_api', str(rc))
+        no_set(g)
+
+    def test_an_interface_that_comes_up_stops_the_run_puts_automatic_back_and_exits_4(self):
+        g = TxGenl(self.root, up_at=2)
+        rc, said = self.run_txp(g)
+        self.assertEqual(rc, 4, said)
+        self.assertEqual([s[:2] for s in g.sets()], [(0, None), (1, 1700), (0, None)])
+        self.assertIn('%s stayed down: NO' % IFX, said)
+        self.assertIn('NOT RESTORED', said)
+
+    def test_levels_are_compared_only_when_both_reads_carry_one(self):
+        g = TxGenl(self.root, base=None)  # no base power: the driver reports no level, limited and fixed EOPNOTSUPP
+        rc, said = self.run_txp(g)
+        self.assertEqual(rc, 0, said)
+        self.assertEqual(self.load('set_wiphy_txpower_fixed')['error']['errno_name'], 'EOPNOTSUPP')
+        self.assertIn('not compared: the driver reports no level before and after the restore', said)
+
+    def test_a_power_that_does_not_come_back_exits_4(self):
+        class Sticky(TxGenl):
+            def set_txpower(self, kind, mbm):
+                err = TxGenl.set_txpower(self, kind, mbm)
+                if kind == 0 and len(self.sets()) > 1:
+                    self.base = 1500  # automatic taken, but not the power it had
+                return err
+        rc, said = self.run_txp(Sticky(self.root))
+        self.assertEqual(rc, 4, said)
+        self.assertIn('before 1800 mBm, after the restore 1500 mBm', said)
+        self.assertIn('NOT RESTORED', said)
+
+    def test_a_driver_that_refuses_automatic_gets_nothing_else(self):
+        class NoAuto(TxGenl):
+            def set_txpower(self, kind, mbm):
+                return linux.NetlinkError(errno.EOPNOTSUPP) if kind == 0 else TxGenl.set_txpower(self, kind, mbm)
+        g = NoAuto(self.root)
+        rc, said = self.run_txp(g)
+        self.assertEqual([s[:2] for s in g.sets()], [(0, None)])
+        self.assertIn('automatic', str(rc))
+        self.assertIn('nothing else sent', str(rc))
+
+    def test_a_restore_the_driver_refuses_exits_4(self):
+        class NoWayBack(TxGenl):
+            def set_txpower(self, kind, mbm):
+                if kind == 0 and len(self.sets()) > 1:
+                    return linux.NetlinkError(errno.EIO)
+                return TxGenl.set_txpower(self, kind, mbm)
+        rc, said = self.run_txp(NoWayBack(self.root))
+        self.assertEqual(rc, 4, said)
+        self.assertIn('restore (automatic): EIO', said)
+
+
+class TxPowerUp(TxBase):
+    """--txpower-up --level MBM: the level the kit gives (per path), never above the maximum of the channel an up
+    interface is on, read back, automatic back and read back."""
+    FLAGS, KIND = IFF_UP, 'txpower_up'
+
+    def run_up(self, genl, euid=0, iw=None, level=1500):
+        return self.run_txp(genl, euid=euid, iw=iw, extra=() if level is None else ('--level', str(level)))
+
+    def test_the_level_given_is_read_back_and_automatic_comes_back(self):
+        g = TxGenl(self.root, freq=5180)  # 5180 MHz allows 2300 mBm
+        rc, said = self.run_up(g, level=1500)
+        self.assertEqual(rc, 0, said)
+        self.assertEqual([s[:2] for s in g.sets()], [(2, 1500), (0, None)])
+        self.assertEqual(sorted(os.listdir(os.path.join(self.out, 'txpower_up'))), sorted(
+            ['get_interface_txpower_up_%s.json' % t for t in ('before', 'fixed', 'restore')]
+            + ['set_wiphy_txpower_up_%s.json' % t for t in ('fixed', 'restore')] + ['iw_txpower.json', 'provenance.json']))
+        self.assertEqual([self.level_of('get_interface_txpower_up_' + t) for t in ('before', 'fixed', 'restore')],
+                         [1800, 1500, 1800])
+        self.assertIn('read back after fixed 1500 mBm (5180 MHz, maximum 2300 mBm): 1500 mBm', said)
+        self.assertIn('before 1800 mBm, after the restore 1800 mBm: compared, the same', said)
+        self.assertNotIn('stayed down', said)
+        self.assertEqual(self.load('provenance')['txpower_up_level_mbm'], 1500)
+
+    def test_the_channels_maximum_itself_is_taken(self):
+        g = TxGenl(self.root, freq=5180)
+        rc, said = self.run_up(g, level=2300)
+        self.assertEqual(rc, 0, said)
+        self.assertEqual([s[:2] for s in g.sets()], [(2, 2300), (0, None)])
+
+    def test_refused_with_nothing_sent(self):
+        for g, flags, level, want in ((TxGenl(self.root, freq=5180), IFF_DOWN, 1500, 'is down'),
+                                      (TxGenl(self.root), IFF_UP, 1500, 'no channel'),
+                                      (TxGenl(self.root, freq=5500), IFF_UP, 1500, 'no maximum'),  # disabled
+                                      (TxGenl(self.root, freq=5200), IFF_UP, 1500, 'no maximum'),  # not listed
+                                      (TxGenl(self.root, freq=5180), IFF_UP, 2301, 'above')):  # 5180 allows 2300
+            self.put('sys/class/net/%s/flags' % IFX, flags)
+            rc, _ = self.run_up(g, level=level)
+            self.assertIn(want, str(rc))
+            self.assertEqual(g.sets(), [])
+            self.assertFalse(os.path.exists(os.path.join(self.out, 'txpower_up')))
+        rc, _ = self.run_up(TxGenl(self.root, freq=5180), euid=1000)
+        self.assertIn('root', str(rc))
+
+    def test_the_level_is_required_and_only_with_txpower_up(self):
+        g = TxGenl(self.root, freq=5180)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            rc, _ = self.run_up(g, level=None)
+        self.assertEqual(rc, 2)
+        self.assertIn('--level', err.getvalue())
+        self.KIND = 'txpower'
+        self.put('sys/class/net/%s/flags' % IFX, IFF_DOWN)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            rc, _ = self.run_txp(g, extra=('--level', '1500'))
+        self.assertEqual(rc, 2)
+        self.assertIn('--level', err.getvalue())
+        self.assertEqual(g.sent, [])
+
+    def test_no_level_read_back_is_said_and_not_compared(self):
+        g = TxGenl(self.root, base=None, freq=5180)
+        rc, said = self.run_up(g)
+        self.assertEqual(rc, 0, said)
+        self.assertEqual([s[:2] for s in g.sets()], [(2, 1500), (0, None)])
+        self.assertIn('2300 mBm): none', said)
+        self.assertIn('not compared', said)
+
+    def test_a_restore_the_driver_refuses_exits_4(self):
+        class NoWayBack(TxGenl):
+            def set_txpower(self, kind, mbm):
+                return linux.NetlinkError(errno.EIO) if kind == 0 else TxGenl.set_txpower(self, kind, mbm)
+        rc, said = self.run_up(NoWayBack(self.root, freq=5180))
+        self.assertEqual(rc, 4, said)
+        self.assertIn('restore (automatic): EIO', said)
+        self.assertIn('NOT RESTORED', said)
 
 
 if __name__ == '__main__':

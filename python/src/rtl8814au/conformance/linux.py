@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
-"""Raw kernel interfaces for the recorder and the readbacks: generic netlink bytes and ethtool strings.
+"""Raw kernel interfaces for the recorder and the readbacks: generic netlink and rtnetlink bytes, ethtool strings.
 
 Standard library only, and on purpose not the SDK's transport: the recorder
 must keep the bytes exactly as the kernel sent them (the transport decodes
@@ -130,6 +130,90 @@ class Genl(object):
             error = error or err
             if done:
                 return ([] if error else out), error
+
+
+# -- rtnetlink ----------------------------------------------------------------------------------------------
+NETLINK_ROUTE = 0
+RTM_NEWLINK = 16
+# struct ifinfomsg (include/uapi/linux/rtnetlink.h): family, pad, type, index, flags, change
+IFINFOMSG = struct.Struct('=BxHiII')
+
+
+def ifinfomsg(family=0, type=0, index=0, flags=0, change=0):
+    return IFINFOMSG.pack(family, type, index, flags, change)
+
+
+def pack_rtnl(typ, body, seq):
+    """An rtnetlink request with an ACK asked for, as pyroute2's IPRoute sends a 'req' (no create, no replace)."""
+    return NLHDR.pack(NLHDR.size + len(body), typ, NLM_F_REQUEST | NLM_F_ACK, seq, 0) + body
+
+
+class Rtnl(object):
+    """An rtnetlink socket; request() returns the error (or None for an ACK) of one request."""
+
+    def __init__(self, timeout=5.0):
+        self.sock = socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, NETLINK_ROUTE)
+        self.sock.bind((0, 0))
+        self.sock.settimeout(timeout)
+        try:
+            self.sock.setsockopt(SOL_NETLINK, NETLINK_EXT_ACK, 1)
+        except OSError:
+            pass
+        self.seq = 0
+
+    def close(self):
+        self.sock.close()
+
+    def request(self, typ, body):
+        """([], NetlinkError or None): the requests the recorder sends are writes, answered by an ACK or an
+        error only."""
+        self.seq += 1
+        self.sock.send(pack_rtnl(typ, body, self.seq))
+        while True:
+            off, buf = 0, self.sock.recv(1 << 16)
+            while off + NLHDR.size <= len(buf):
+                n, t, _flags, s, _pid = NLHDR.unpack_from(buf, off)
+                if n < NLHDR.size or off + n > len(buf):
+                    raise ValueError('netlink message length %d at offset %d overruns %d bytes' % (n, off, len(buf)))
+                if s == self.seq and t == NLMSG_ERROR:
+                    _, _, err = parse(buf[off:off + n], s)
+                    return [], err
+                off += (n + 3) & ~3
+
+
+# -- packet socket ------------------------------------------------------------------------------------------
+ETH_P_ALL = 0x0003
+
+
+def capture(ifname, max_frames, wait_s):
+    """[(bytes, wire length, monotonic ns)] of up to MAX_FRAMES frames heard on IFNAME within WAIT_S seconds, from
+    a raw packet socket (CAP_NET_RAW). A frame longer than the buffer is cut; its wire length stays."""
+    import time
+    s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(ETH_P_ALL))
+    try:
+        s.bind((ifname, ETH_P_ALL))
+        return _recv(s, max_frames, time.monotonic() + wait_s)
+    finally:
+        s.close()
+
+
+def _recv(s, max_frames, end):
+    """capture's loop, a function of its own: on CPython 3.12 and 3.13 the closing jump of a loop inside a
+    try/finally lies outside the try's exception table entry, so an interrupt landing there would skip the close;
+    the call is covered."""
+    import time
+    buf, out = bytearray(1 << 16), []
+    while len(out) < max_frames:
+        left = end - time.monotonic()
+        if left <= 0:
+            break
+        s.settimeout(left)
+        try:
+            n = s.recv_into(buf, len(buf), socket.MSG_TRUNC)
+        except socket.timeout:
+            break
+        out.append((bytes(buf[:min(n, len(buf))]), n, time.monotonic_ns()))
+    return out
 
 
 # -- ethtool ------------------------------------------------------------------------------------------------

@@ -9,6 +9,9 @@ uAPI names, and rebuilds it:
     with a known vendor prefix can be reversed);
   - an SSID becomes the allowlisted "rtl8814au-test";
   - interface and wiphy names become wlanN and phyN in order of first sight;
+  - a regulatory domain (REG_ALPHA2) is kept only when the recording set it
+    itself (`alpha2`, given by the kind that sends the hints: its chosen
+    country and 00); any other one, the box's own country, becomes ZZ;
     any other string attribute is dropped;
   - seed() numbers this driver's interfaces (name and MAC) first, by
     ascending ifindex, so the adapter is wlan0 and ...:01 in every fixture
@@ -67,6 +70,7 @@ class Scrubber:
         self.macs = {}
         self.labels = {}
         self.dropped = {}
+        self.alpha2 = None  # the domains a regulatory recording set itself (bytes); None: REG_ALPHA2 is dropped
 
     def name(self, st, t):
         return self.enums.get(st, {}).get(t & NLA_TYPE_MASK)
@@ -92,6 +96,8 @@ class Scrubber:
             return SSID
         if name in NAME_ATTRS:
             return self._label(NAME_ATTRS[name], v)
+        if name == 'NL80211_ATTR_REG_ALPHA2' and self.alpha2 is not None:
+            return v if v.rstrip(b'\0') in self.alpha2 else b'ZZ\0'
         if typ is None or typ == 'string' or (typ == 'binary' and name not in KEEP_BINARY.get(st, ())):
             self._drop(st, name)
             return None
