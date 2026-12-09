@@ -64,3 +64,9 @@ guard if \(\(check_fwstate\(pmlmepriv, WIFI_ADHOC_MASTER_STATE\) \|\| check_fwst
 guard if \(check_fwstate\(pmlmepriv, WIFI_STATION_STATE\) && check_fwstate\(pmlmepriv, _FW_LINKED\) && _rtw_memcmp\(pstadel->macaddr, tgt_network->network\.MacAddress, ETH_ALEN\)\) \{ => rtw_free_assoc_resources\(adapter, _TRUE\); => rtw_indicate_disconnect\(adapter, \*\(u16 \*\)pstadel->rsvd, pstadel->locally_generated\);
 count 1 rtw_free_assoc_resources\(
 count 1 rtw_indicate_disconnect\(
+
+rule the command thread runs the requests of rtw_cmd_request() when it wakes and again ahead of every command it takes, so a request is never left for a later wake
+in core/rtw_cmd.c rtw_cmd_thread
+count 2 ^rtw_cmd_run_requests\(padapter, pcmdpriv\);$
+order rtw_cmd_run_requests\(padapter, pcmdpriv\); => if \(rtw_is_list_empty\(&\(pcmdpriv->cmd_queue\.queue\)\)\) \{
+order rtw_cmd_run_requests\(padapter, pcmdpriv\); => pcmd = rtw_dequeue_cmd\(pcmdpriv\);

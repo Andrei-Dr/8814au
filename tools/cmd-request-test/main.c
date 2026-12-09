@@ -1,0 +1,285 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * Work handed to the command thread, against a model of the thread:
+ *   - the thread is the primary adapter's; it wakes once per count of its
+ *     semaphore, runs the requests of rtw_cmd_request() (rtw_cmd_run_requests())
+ *     and then its queue, the way rtw_cmd_thread() does;
+ *   - the allocator fails on demand (fault injection), the command filter
+ *     refuses while the hardware is down or the thread is stopped.
+ * The functions under test are the module's (extract.h).
+ *
+ * The monitor FCS-error update (rtw_cfg80211_mon_crc_err_sync()) must reach
+ * the thread whatever the allocator does, once per burst, from either
+ * adapter.
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "shim.h"
+
+static struct {
+	bool fail;		/* every allocation fails */
+	long live;		/* allocations not freed */
+} mem;
+static bool hw_up = true, thread_running = true;
+static struct dvobj_priv dvobj;
+static _adapter primary = { .dvobj = &dvobj, .adapter_type = PRIMARY_ADAPTER, .name = "primary" };
+static _adapter second = { .dvobj = &dvobj, .adapter_type = VIRTUAL_ADAPTER, .name = "second" };
+
+/* what the thread ran, in order */
+static const char *ran[64];
+static _adapter *ran_on[64];
+static int nran;
+
+void *rtw_zmalloc(u32 sz)
+{
+	void *p;
+
+	if (mem.fail)
+		return NULL;
+	p = calloc(1, sz);
+	if (p)
+		mem.live++;
+	return p;
+}
+
+void rtw_mfree(void *p, u32 sz)
+{
+	(void)sz;
+	if (p)
+		mem.live--;
+	free(p);
+}
+
+void rtw_free_cmd_obj(struct cmd_obj *pcmd)
+{
+	if (pcmd->parmbuf)
+		rtw_mfree(pcmd->parmbuf, pcmd->cmdsz);
+	rtw_mfree(pcmd, sizeof(*pcmd));
+}
+
+/* the module's filter: the hardware is up and the thread of this cmd_priv runs */
+int rtw_cmd_filter(struct cmd_priv *pcmdpriv, struct cmd_obj *cmd_obj)
+{
+	(void)cmd_obj;
+	return hw_up && thread_running && pcmdpriv == &primary.cmdpriv ? _SUCCESS : _FAIL;
+}
+
+int _rtw_enqueue_cmd(_queue *queue, struct cmd_obj *obj, bool to_head)
+{
+	(void)to_head;
+	obj->next = NULL;
+	if (queue->tail)
+		queue->tail->next = obj;
+	else
+		queue->head = obj;
+	queue->tail = obj;
+	return _SUCCESS;
+}
+
+void _rtw_up_sema(int *sema)
+{
+	(*sema)++;
+}
+
+void rtw_set_bit(int nr, unsigned long *addr)
+{
+	*addr |= 1UL << nr;
+}
+
+int rtw_test_and_clear_bit(int nr, unsigned long *addr)
+{
+	int was = !!(*addr & (1UL << nr));
+
+	*addr &= ~(1UL << nr);
+	return was;
+}
+
+static void record(const char *what, _adapter *adapter)
+{
+	if (nran < 64) {
+		ran[nran] = what;
+		ran_on[nran] = adapter;
+	}
+	nran++;
+}
+
+void rtw_hal_mon_crc_err_update(_adapter *adapter)
+{
+	record("update", adapter);
+}
+
+#include "extract.h"
+
+static struct cmd_obj *dequeue(struct cmd_priv *pcmdpriv)
+{
+	struct cmd_obj *c = pcmdpriv->cmd_queue.head;
+
+	if (c) {
+		pcmdpriv->cmd_queue.head = c->next;
+		if (!c->next)
+			pcmdpriv->cmd_queue.tail = NULL;
+	}
+	return c;
+}
+
+/* rtw_cmd_thread(): one wake per count of the semaphore; requests ahead of every command */
+static void thread_runs(void)
+{
+	struct cmd_priv *pcmdpriv = &primary.cmdpriv;
+	struct cmd_obj *c;
+
+	if (!thread_running)
+		return;
+	while (pcmdpriv->cmd_queue_sema > 0) {
+		pcmdpriv->cmd_queue_sema--;
+		for (;;) {
+#ifdef HAVE_CMD_REQUEST
+			rtw_cmd_run_requests(&primary, pcmdpriv);
+#endif
+			c = dequeue(pcmdpriv);
+			if (!c)
+				break;
+			if (c->cmdcode == _RunInThreadCMD) {
+				struct RunInThread_param *p = (struct RunInThread_param *)c->parmbuf;
+
+				p->func(p->context);
+			}
+			rtw_free_cmd_obj(c);
+		}
+	}
+}
+
+static int failures;
+
+#define CHECK(cond, ...) do { \
+	if (!(cond)) { \
+		printf("FAIL %s:%d: ", __func__, __LINE__); \
+		printf(__VA_ARGS__); \
+		printf("\n"); \
+		failures++; \
+	} \
+} while (0)
+
+static void reset(void)
+{
+	memset(&primary.cmdpriv, 0, sizeof(primary.cmdpriv));
+	memset(&second.cmdpriv, 0, sizeof(second.cmdpriv));
+	primary.cmdpriv.padapter = &primary;
+	second.cmdpriv.padapter = &second;
+	mem.fail = false;
+	hw_up = thread_running = true;
+	nran = 0;
+}
+
+static int updates(void)
+{
+	int i, n = 0;
+
+	for (i = 0; i < nran && i < 64; i++)
+		n += !strcmp(ran[i], "update");
+	return n;
+}
+
+static void probe_cmd(void *ctx)
+{
+	record("probe", ctx);
+}
+
+/* R-1: the allocator fails while the hardware is up; the update must still run */
+static void case_allocation_fails(void)
+{
+	reset();
+	mem.fail = true;
+	rtw_cfg80211_mon_crc_err_sync(&primary);
+	mem.fail = false;
+	thread_runs();
+	CHECK(updates() == 1, "with every allocation failing the update ran %d times, want once", updates());
+}
+
+/* a burst of requests before the thread runs makes one update */
+static void case_burst(void)
+{
+	int i;
+
+	reset();
+	for (i = 0; i < 5; i++)
+		rtw_cfg80211_mon_crc_err_sync(&primary);
+	thread_runs();
+	CHECK(updates() == 1, "five requests before the thread ran made %d updates, want 1", updates());
+	thread_runs();
+	rtw_cfg80211_mon_crc_err_sync(&primary);
+	thread_runs();
+	CHECK(updates() == 2, "a request after the run made %d updates in all, want 2", updates());
+}
+
+/* a request while the thread is stopped waits for it */
+static void case_thread_stopped(void)
+{
+	reset();
+	thread_running = false;
+	rtw_cfg80211_mon_crc_err_sync(&primary);
+	thread_runs();
+	CHECK(updates() == 0, "the update ran with the thread stopped");
+	thread_running = true;
+	thread_runs();
+	CHECK(updates() == 1, "the request made while the thread was stopped ran %d times when it started, want once",
+	      updates());
+}
+
+/* the request runs ahead of a command queued after it */
+static void case_order(void)
+{
+	reset();
+	rtw_cfg80211_mon_crc_err_sync(&primary);
+	rtw_run_in_thread_cmd(&primary, probe_cmd, &primary);
+	thread_runs();
+	CHECK(nran == 2 && !strcmp(ran[0], "update") && !strcmp(ran[1], "probe"),
+	      "a request and a command after it ran as %s, %s", nran > 0 ? ran[0] : "-", nran > 1 ? ran[1] : "-");
+}
+
+#ifdef CONFIG_CONCURRENT_MODE
+/* the second adapter's request reaches the primary's thread, and the update is for the device */
+static void case_second_adapter(void)
+{
+	reset();
+	mem.fail = true;
+	rtw_cfg80211_mon_crc_err_sync(&second);
+	mem.fail = false;
+	CHECK(second.cmdpriv.requests == 0 && second.cmdpriv.cmd_queue_sema == 0,
+	      "the second adapter's request stayed in its own cmd_priv, which has no thread");
+	thread_runs();
+	CHECK(updates() == 1, "the second adapter's request made %d updates, want 1", updates());
+}
+#endif
+
+int main(void)
+{
+	dvobj.padapters[0] = &primary;
+	dvobj.padapters[1] = &second;
+
+	case_allocation_fails();
+	case_burst();
+	case_thread_stopped();
+	case_order();
+#ifdef CONFIG_CONCURRENT_MODE
+	case_second_adapter();
+#endif
+
+	/* nothing the queue took is left behind */
+	reset();
+	thread_runs();
+	CHECK(mem.live == 0, "%ld allocations left", mem.live);
+
+	if (failures) {
+		printf("cmd-request-test: %d failures\n", failures);
+		return 1;
+	}
+#ifdef CONFIG_CONCURRENT_MODE
+	printf("cmd-request-test: every case passes (CONFIG_CONCURRENT_MODE)\n");
+#else
+	printf("cmd-request-test: every case passes\n");
+#endif
+	return 0;
+}

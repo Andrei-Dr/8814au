@@ -567,6 +567,30 @@ void rtw_stop_cmd_thread(_adapter *adapter)
 	}
 }
 
+/*
+ * Ask the command thread for work that carries no parameter of its own: a
+ * bit in the thread's cmd_priv (the primary adapter's), which the thread
+ * collects before it takes its next command (rtw_cmd_run_requests()).
+ * Nothing is allocated, so the request cannot be lost, and requests that
+ * come before the thread gets to them make one run. A request made while
+ * the thread is stopped waits for it; the work must hold for whatever state
+ * it finds then.
+ */
+void rtw_cmd_request(_adapter *adapter, enum rtw_cmd_req req)
+{
+	struct cmd_priv *pcmdpriv = &GET_PRIMARY_ADAPTER(adapter)->cmdpriv;
+
+	rtw_set_bit(req, &pcmdpriv->requests);
+	_rtw_up_sema(&pcmdpriv->cmd_queue_sema);
+}
+
+/* the requests of rtw_cmd_request(), in the command thread */
+static void rtw_cmd_run_requests(_adapter *padapter, struct cmd_priv *pcmdpriv)
+{
+	if (rtw_test_and_clear_bit(RTW_CMD_REQ_MON_CRC_ERR, &pcmdpriv->requests))
+		rtw_hal_mon_crc_err_update(padapter);
+}
+
 thread_return rtw_cmd_thread(thread_context context)
 {
 	u8 ret;
@@ -603,6 +627,8 @@ thread_return rtw_cmd_thread(thread_context context)
 			break;
 		}
 
+		rtw_cmd_run_requests(padapter, pcmdpriv);
+
 		_enter_critical(&pcmdpriv->cmd_queue.lock, &irqL);
 		if (rtw_is_list_empty(&(pcmdpriv->cmd_queue.queue))) {
 			/* RTW_INFO("%s: cmd queue is empty!\n", __func__); */
@@ -620,6 +646,9 @@ _next:
 				  , __LINE__);
 			break;
 		}
+
+		/* a request made while the commands ahead of this one ran */
+		rtw_cmd_run_requests(padapter, pcmdpriv);
 
 		pcmd = rtw_dequeue_cmd(pcmdpriv);
 		if (!pcmd) {
