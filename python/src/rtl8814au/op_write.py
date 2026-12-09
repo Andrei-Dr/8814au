@@ -52,8 +52,8 @@ def _gauges(ctx, i):
     """{'fcsfail_if', 'fcsfail_vif'}: the adapter's two fcsfail gauges, 'unknown' when the module has none."""
     src, names, values = _stats(ctx, i)
     have = dict(zip(names, values))
-    return src, dict((k, bool(have['mon_' + k]) if 'mon_' + k in have else 'unknown')
-                     for k in ('fcsfail_if', 'fcsfail_vif'))
+    names = ctx.manifest.catalog['x-gauges']  # role -> the driver's gauge name (C3 pins each to the facts)
+    return src, dict((k, bool(have[n]) if n in have else 'unknown') for k, n in sorted(names.items()))
 
 
 @op('iface.set_monitor_flags')

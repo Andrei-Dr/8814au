@@ -10,6 +10,7 @@
     "error": "{ok: false, op, api, error: {code, errno, errno_name, extack, message, hint, retryable, transport}}",
     "call_path": "Before any op, the call path reads /sys/module/8814au/{version,srcversion,parameters/rtw_api} (which module, which API) and, for an op that needs a capability, /proc/self/status; each method's x-transport lists every other kernel call the op itself makes, reads included."
   },
+  "x-gauges": {"fcsfail_if": "mon_fcsfail_if", "fcsfail_vif": "mon_fcsfail_vif"},
   "x-rtap": {"it_len": "header", "flags": "flags", "fcs_included": "flags", "fcs_ok": "flags", "wep": "flags", "frag": "flags",
              "freq": "channel", "band": "channel", "modulation": "channel", "rate_kbps": "rate", "mcs": "mcs", "vht": "vht",
              "signal_dbm": "dbm_antsignal", "antenna": "antenna", "chains": "per_chain", "ampdu_ref": "ampdu_status",

@@ -194,6 +194,15 @@ class Closure(unittest.TestCase):
         e = self.errs(cat=cat)
         self.assertTrue(any('Iftype is not the vendored nl80211_iftype' in x for x in e), e)
 
+    def test_gauge_names_are_counters_of_the_facts_or_pending(self):
+        cat = {'openrpc': '1.3.2', 'methods': [method('a.b')], 'x-gauges': {'fcsfail_if': 'rx_x'}}
+        self.assertEqual(self.errs(cat=cat), [])
+        cat['x-gauges']['fcsfail_vif'] = 'mon_fcsfail_vif'
+        e = self.errs(cat=cat)
+        self.assertTrue(any('x-gauges fcsfail_vif names counter mon_fcsfail_vif' in x for x in e), e)
+        pend = {'pending': [{'requires': {'counter': 'mon_fcsfail_vif'}, 'until': 'D3'}]}
+        self.assertEqual(closure.check(cat, MAP, FACTS, NAMES, pend, '1.0')[0], [])
+
     def test_duplicate_method(self):
         e = self.errs(cat={'openrpc': '1.3.2', 'methods': [method('a.b'), method('a.b')]})
         self.assertTrue(any('twice' in x for x in e), e)

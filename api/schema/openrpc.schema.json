@@ -13,6 +13,8 @@
                      "description": {"type": "string"}}
     },
     "x-envelope": {"type": "object", "additionalProperties": {"type": "string"}},
+    "x-gauges": {"type": "object", "additionalProperties": {"type": "string", "pattern": "^[a-z0-9_]{1,31}$"},
+                 "description": "the driver's state gauges the ops read, by the role the result gives them (FcsfailActive keys) -> their ethtool name; rule C3 keeps each a counter of api/counters.json or api/pending.json"},
     "x-rtap": {"type": "object", "additionalProperties": {"type": "string"},
                "description": "Rtap key -> the api/radiotap.json RX field it is read from (header, per_chain for the per-chain words)"},
     "x-error-codes": {

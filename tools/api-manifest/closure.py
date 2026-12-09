@@ -259,6 +259,14 @@ def check(cat, mp, facts, names, pending, lock):
                     errs.append("%s: x-requires cmd %s reaches no cfg80211 op of the driver" % (where, v))
                 else:
                     errs.append("%s: x-requires %s %r: not in the facts and not in api/pending.json" % (where, kind, v))
+    for role, counter in sorted((cat.get('x-gauges') or {}).items()):
+        if _present('counter', counter, facts, names, mp):
+            continue
+        if ('counter', counter) in pend:
+            pend[('counter', counter)] = True
+            continue
+        errs.append('openrpc.json: x-gauges %s names counter %s, which is not in the facts and not in api/pending.json'
+                    % (role, counter))
     for key, sch in sorted(cat.get('components', {}).get('schemas', {}).items()):
         enum = sch.get('x-uapi-enum') if isinstance(sch, dict) else None
         if enum is None:

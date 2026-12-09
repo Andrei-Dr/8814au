@@ -3,6 +3,10 @@
   "pending": [
     {"requires": {"monitor_flag": "FCSFAIL"},
      "until": "the driver reads the fcsfail monitor flag (api/nl80211.json monitor_flags_read)"},
+    {"requires": {"counter": "mon_fcsfail_if"},
+     "until": "the driver's stat table has the fcsfail gauges (rule C3 then finds them in api/counters.json)"},
+    {"requires": {"counter": "mon_fcsfail_vif"},
+     "until": "the driver's stat table has the fcsfail gauges (rule C3 then finds them in api/counters.json)"},
     {"requires": {"op": "monitor.sample"},
      "until": "the capture engine's sample() is merged (rule C4 lists it until then)"},
     {"requires": {"op": "monitor.capture"},
