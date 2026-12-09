@@ -10,7 +10,10 @@
 set -u
 cd "$(dirname "$0")" || exit 2
 drv=${DRV:-../..}
-tmp=mutant.tmp
+tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
+# MUTANT_KEEP=1 keeps the scratch directory, with the logs the messages name
+trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
+trap 'exit 130' HUP INT TERM
 fail=0 total=0
 only=${MUTANT_ONLY:-}
 

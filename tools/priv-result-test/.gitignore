@@ -1,6 +1,6 @@
 priv_result_test
 gen/
 *.dSYM/
-mutant.tmp/
+mutant.*/
 priv_result_test_mp
 priv_result_test_tsan

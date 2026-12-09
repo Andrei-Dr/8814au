@@ -1,4 +1,4 @@
 ap_auth_test
 extract.h
 *.dSYM/
-mutant.tmp/
+mutant.*/

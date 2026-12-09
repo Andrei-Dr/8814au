@@ -1,4 +1,4 @@
 *.dSYM/
 stadel_test
 stadel_extract.h
-mutant.tmp
+mutant.*/

@@ -1,4 +1,4 @@
 vif_add_lock_test-*
 vif_extract.h
 *.dSYM/
-mutant.tmp/
+mutant.*/

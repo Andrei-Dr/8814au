@@ -2,4 +2,4 @@ wext_setter_test
 setters_defs.h
 setters_extract.h
 *.dSYM
-mutant.tmp
+mutant.*/

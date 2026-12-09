@@ -10,12 +10,15 @@
 set -u
 cd "$(dirname "$0")" || exit 2
 drv=${DRV:-../..}
-tmp=mutant.tmp
+tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
+# MUTANT_KEEP=1 keeps the scratch directory, with the logs the messages name
+trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
+trap 'exit 130' HUP INT TERM
 fail=0 total=0
 only=${MUTANT_ONLY:-}
 
 scratch() {
-	case "$tmp" in mutant.tmp) ;; *) exit 2 ;; esac
+	case "$tmp" in "$PWD"/mutant.*) ;; *) exit 2 ;; esac
 	rm -rf "$tmp" && mkdir -p "$tmp/t" "$tmp/src/os_dep/linux" "$tmp/src/include" "$tmp/src/core" || exit 2
 	cp Makefile main.c pno.c "$tmp/t/" || exit 2
 	cp "$drv"/os_dep/linux/ioctl_linux.c "$tmp/src/os_dep/linux/" || exit 2

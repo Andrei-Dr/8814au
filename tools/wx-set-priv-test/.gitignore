@@ -1,4 +1,4 @@
 *.dSYM/
 wx_set_priv_test
 set_priv_extract.h
-mutant.tmp
+mutant.*/

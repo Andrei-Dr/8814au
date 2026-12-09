@@ -14,11 +14,12 @@ set -u
 cd "$(dirname "$0")" || exit 2
 osdep=${OSDEP:-../../os_dep/linux}
 only=${MUTANT_ONLY:-}
-tmp=mutant.tmp
-fail=0 total=0
-
+tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
+# MUTANT_KEEP=1 keeps the scratch directory, with the logs the messages name
 # the cut-out header and the binaries are made in this directory: the real ones are made again by the next "make check"
-trap 'rm -rf "$tmp"; make -s clean >/dev/null 2>&1' EXIT
+trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"; make -s clean >/dev/null 2>&1' EXIT
+trap 'exit 130' HUP INT TERM
+fail=0 total=0
 
 scratch() {
 	rm -rf "$tmp" && mkdir -p "$tmp" &&
