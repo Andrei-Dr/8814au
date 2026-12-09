@@ -365,16 +365,22 @@ u32 rtw_vendor_ie_copy(struct mlme_priv *mlme, u32 num, u8 *ie, u32 *mask)
 	return len;
 }
 
-/* Every slot whose mask has frame_bit, appended at *pframe, which moves past them: their length. */
-u32 rtw_vendor_ie_append(struct mlme_priv *mlme, u8 **pframe, u32 frame_bit)
+/*
+ * Every slot whose mask has frame_bit and that fits whole between *pframe and
+ * end, appended at *pframe, which moves past them: their length. A slot that
+ * does not fit is left out, never cut, and the slots after it still go in if
+ * they fit; nothing is written at or past end.
+ */
+u32 rtw_vendor_ie_append(struct mlme_priv *mlme, u8 **pframe, const u8 *end, u32 frame_bit)
 {
 	_irqL irqL;
 	u32 num, len, total = 0;
+	u32 room = *pframe < end ? end - *pframe : 0;
 
 	_enter_critical(&mlme->vendor_ie_lock, &irqL);
 	for (num = 0; num < WLAN_MAX_VENDOR_IE_NUM; num++) {
 		len = mlme->vendor_ielen[num];
-		if (len && (mlme->vendor_ie_mask[num] & frame_bit)) {
+		if (len && (mlme->vendor_ie_mask[num] & frame_bit) && len <= room - total) {
 			_rtw_memcpy(*pframe, mlme->vendor_ie[num], len);
 			*pframe += len;
 			total += len;

@@ -149,13 +149,25 @@ mutant "vendor_ie_copy: a slot read outside its lock" \
 mutant "vendor_ie_copy: the mask read after the lock" \
 	's/(\t\*mask = mlme->vendor_ie_mask\[num\];\n)(\t_exit_critical\(&mlme->vendor_ie_lock, &irqL\);\n)/$2$1/' core/rtw_mlme.c
 mutant "vendor_ie_append: the slots read outside their lock" \
-	's/(u32 rtw_vendor_ie_append\([^\n]*\n\{\n\t_irqL irqL;\n\tu32 num, len, total = 0;\n\n)\t_enter_critical\(&mlme->vendor_ie_lock, &irqL\);\n([\s\S]*?)\t_exit_critical\(&mlme->vendor_ie_lock, &irqL\);\n/$1$2/' core/rtw_mlme.c
+	's/(u32 rtw_vendor_ie_append\([^\n]*\n\{\n\t_irqL irqL;\n\tu32 num, len, total = 0;\n\tu32 room = [^\n]*;\n\n)\t_enter_critical\(&mlme->vendor_ie_lock, &irqL\);\n([\s\S]*?)\t_exit_critical\(&mlme->vendor_ie_lock, &irqL\);\n/$1$2/' core/rtw_mlme.c
 mutant "vendor_ie_append: a slot for other frames appended" \
-	's/if \(len && \(mlme->vendor_ie_mask\[num\] & frame_bit\)\) \{/if (len) {/' core/rtw_mlme.c
+	's/if \(len && \(mlme->vendor_ie_mask\[num\] & frame_bit\) && /if (len && /' core/rtw_mlme.c
 mutant "vendor_ie_append: the frame pointer left where it was" \
 	's/\t\t\t\*pframe \+= len;\n//' core/rtw_mlme.c
+mutant "vendor_ie_append: a slot that does not fit appended" \
+	's/ && len <= room - total\) \{/) {/' core/rtw_mlme.c
+mutant "vendor_ie_append: a slot one byte longer than the room appended" \
+	's/ && len <= room - total\) \{/ \&\& len <= room - total + 1) {/' core/rtw_mlme.c
+mutant "vendor_ie_append: the slots after one that does not fit left out" \
+	's/(\t\t\ttotal \+= len;\n\t\t\})\n/$1 else if (len \&\& (mlme->vendor_ie_mask[num] \& frame_bit)) {\n\t\t\tbreak;\n\t\t}\n/' core/rtw_mlme.c
+mutant "vendor_ie_append: a frame past the end gets the whole room" \
+	's/u32 room = \*pframe < end \? end - \*pframe : 0;/u32 room = *pframe < end ? end - *pframe : WLAN_MAX_VENDOR_IE_NUM * WLAN_MAX_VENDOR_IE_LEN;/' core/rtw_mlme.c
+mutant "build_vendor_ie: the room one byte past the buffer" \
+	's/\(u8 \*\)pmgntframe->buf_addr \+ XMIT_EXTBUF_ALLOC_SZ,/(u8 *)pmgntframe->buf_addr + XMIT_EXTBUF_ALLOC_SZ + 1,/' core/rtw_mlme_ext.c
+mutant "build_vendor_ie: the room counted from the frame, not its buffer" \
+	's/\(u8 \*\)pmgntframe->buf_addr \+ XMIT_EXTBUF_ALLOC_SZ,/*pframe + XMIT_EXTBUF_ALLOC_SZ,/' core/rtw_mlme_ext.c
 mutant "build_vendor_ie: the frame bit not handed on" \
-	's/return rtw_vendor_ie_append\(&padapter->mlmepriv, pframe, mgmt_frame_tyte\);/return rtw_vendor_ie_append(&padapter->mlmepriv, pframe, 0x7f);/' core/rtw_mlme_ext.c
+	's/\(u8 \*\)pmgntframe->buf_addr \+ XMIT_EXTBUF_ALLOC_SZ, mgmt_frame_tyte\);/(u8 *)pmgntframe->buf_addr + XMIT_EXTBUF_ALLOC_SZ, 0x7f);/' core/rtw_mlme_ext.c
 mutant "vendor_ie_set: slot WLAN_MAX_VENDOR_IE_NUM taken" \
 	's/if \(vendor_ie_num >= WLAN_MAX_VENDOR_IE_NUM\) \{\n(\t\tRTW_INFO\("\[%s\] Fail, only support)/if (vendor_ie_num > WLAN_MAX_VENDOR_IE_NUM) {\n$1/'
 mutant "vendor_ie_set: no such slot answered as a fault" \

@@ -23,7 +23,9 @@
 #                       reads a slot number and writes a reply only within
 #                       their blocks; both read each number whole and refuse
 #                       one past a u32 rather than wrap it; a frame gets the
-#                       slots its bit names. Then once more under
+#                       slots its bit names that fit whole in what is left
+#                       of its xmit buffer, and nothing past it. Then once
+#                       more under
 #                       ThreadSanitizer, where a slot set and cleared on one
 #                       thread while frames are built and the slot is read
 #                       back on two others must give whole states only, and

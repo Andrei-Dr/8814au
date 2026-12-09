@@ -93,6 +93,17 @@ typedef unsigned long _irqL;
 static void _enter_critical(_lock *plock, _irqL *pirqL) { (void)pirqL; pthread_mutex_lock(plock); }
 static void _exit_critical(_lock *plock, _irqL *pirqL) { (void)pirqL; pthread_mutex_unlock(plock); }
 
+/*
+ * As include/rtw_xmit.h has them: the room a frame has in its management
+ * xmit buffer from buf_addr, its TX descriptor included, and that buffer.
+ * A USB build's frame starts T_TXDESC_OFFSET bytes in.
+ */
+#define XMIT_EXTBUF_ALLOC_SZ	(2048)
+#define T_TXDESC_OFFSET		48
+struct xmit_frame {
+	u8 *buf_addr;
+};
+
 /* the vendor IE fields of include/rtw_mlme.h, in their order */
 struct mlme_priv {
 	u32 vendor_ie_mask[WLAN_MAX_VENDOR_IE_NUM];
@@ -909,26 +920,124 @@ static void test_vendor_ie_unended(void)
 static void test_vendor_ie_frames(void)
 {
 	static const u8 ie3[] = { 0xdd, 0x03, 0x00, 0xe0, 0x4c };
-	u8 frame[64], *p;
+	struct xmit_frame xf;
+	u8 *frame, *p;
 	u32 len;
 
+	xf.buf_addr = malloc(XMIT_EXTBUF_ALLOC_SZ);
+	if (!xf.buf_addr)
+		abort();
+	frame = xf.buf_addr + T_TXDESC_OFFSET;
 	vie_reset();
 	CHECK(vie_set("1,2,dd0400e04c01") == 0);	/* probe requests */
 	CHECK(vie_set("3,5,dd0300e04c") == 0);		/* beacons, probe responses */
 	p = frame;
-	len = rtw_build_vendor_ie(&ndev.priv, &p, WIFI_BEACON_VENDOR_IE_BIT);
+	len = rtw_build_vendor_ie(&ndev.priv, &xf, &p, WIFI_BEACON_VENDOR_IE_BIT);
 	CHECK(len == sizeof(ie3) && p == frame + len && !memcmp(frame, ie3, len));
 	p = frame;
-	len = rtw_build_vendor_ie(&ndev.priv, &p, WIFI_PROBEREQ_VENDOR_IE_BIT);
+	len = rtw_build_vendor_ie(&ndev.priv, &xf, &p, WIFI_PROBEREQ_VENDOR_IE_BIT);
 	CHECK(len == sizeof(t_ie) && p == frame + len && !memcmp(frame, t_ie, len));
 	p = frame;
-	len = rtw_build_vendor_ie(&ndev.priv, &p, WIFI_ASSOCREQ_VENDOR_IE_BIT);
+	len = rtw_build_vendor_ie(&ndev.priv, &xf, &p, WIFI_ASSOCREQ_VENDOR_IE_BIT);
 	CHECK(len == 0 && p == frame);
 	CHECK(vie_set("0,4,dd0400e04c01") == 0);	/* probe responses too */
 	p = frame;
-	len = rtw_build_vendor_ie(&ndev.priv, &p, WIFI_PROBERESP_VENDOR_IE_BIT);
+	len = rtw_build_vendor_ie(&ndev.priv, &xf, &p, WIFI_PROBERESP_VENDOR_IE_BIT);
 	CHECK(len == sizeof(t_ie) + sizeof(ie3) && p == frame + len &&
 	      !memcmp(frame, t_ie, sizeof(t_ie)) && !memcmp(frame + sizeof(t_ie), ie3, sizeof(ie3)));
+	free(xf.buf_addr);
+}
+
+/*
+ * Element n (127 bytes, all a frame takes from one slot) as the hex
+ * "vendor_ie_set" takes: its ID, length, an OUI, then 122 bytes of n.
+ */
+static void vie_long(unsigned int n, u8 *ie, char *hex)
+{
+	unsigned int i;
+
+	ie[0] = WLAN_EID_VENDOR_SPECIFIC;
+	ie[1] = 125;
+	ie[2] = 0x00;
+	ie[3] = 0xe0;
+	ie[4] = 0x4c;
+	for (i = 5; i < 127; i++)
+		ie[i] = (u8)(0x10 + n);
+	for (i = 0; i < 127; i++)
+		sprintf(hex + 2 * i, "%02x", ie[i]);
+}
+
+/*
+ * The slots hold up to 5 x 127 bytes, more than is left behind the longest
+ * frames the builders make: a frame gets only the slots that fit whole in
+ * what is left of its xmit buffer (XMIT_EXTBUF_ALLOC_SZ from buf_addr), one
+ * that does not fit is left out and the ones after it still go in, and
+ * nothing is written past the buffer (ASan watches its end; the bytes
+ * behind it in a longer block must stay as they were).
+ */
+#define T_ROOM_SLACK	1024
+
+static void test_vendor_ie_room(void)
+{
+	static const u8 ie5[] = { 0xdd, 0x03, 0x00, 0xe0, 0x4c };
+	u8 ie[WLAN_MAX_VENDOR_IE_NUM][127], *block, *end, *p;
+	char cmd[16 + 2 * 127];
+	struct xmit_frame xf;
+	unsigned int n, i, slack_ok;
+	u32 len;
+
+	vie_reset();
+	for (n = 0; n < WLAN_MAX_VENDOR_IE_NUM; n++) {
+		i = sprintf(cmd, "%u,8,", n);			/* association requests */
+		vie_long(n, ie[n], cmd + i);
+		CHECK(vie_set(cmd) == 0);
+	}
+
+	/* a buffer of its size alone: a byte written past it is a heap overflow */
+	xf.buf_addr = malloc(XMIT_EXTBUF_ALLOC_SZ);
+	if (!xf.buf_addr)
+		abort();
+	end = xf.buf_addr + XMIT_EXTBUF_ALLOC_SZ;
+
+	/* 300 bytes left: the first two slots, whole */
+	p = end - 300;
+	len = rtw_build_vendor_ie(&ndev.priv, &xf, &p, WIFI_ASSOCREQ_VENDOR_IE_BIT);
+	CHECK(len == 2 * 127 && p == end - 300 + len &&
+	      !memcmp(end - 300, ie[0], 127) && !memcmp(end - 300 + 127, ie[1], 127));
+	/* exactly 5 x 127 left: all five, up to the last byte */
+	p = end - 5 * 127;
+	len = rtw_build_vendor_ie(&ndev.priv, &xf, &p, WIFI_ASSOCREQ_VENDOR_IE_BIT);
+	CHECK(len == 5 * 127 && p == end && !memcmp(end - 127, ie[4], 127));
+	/* one byte short of a slot: none */
+	p = end - 126;
+	len = rtw_build_vendor_ie(&ndev.priv, &xf, &p, WIFI_ASSOCREQ_VENDOR_IE_BIT);
+	CHECK(len == 0 && p == end - 126);
+	/* at the end: none */
+	p = end;
+	len = rtw_build_vendor_ie(&ndev.priv, &xf, &p, WIFI_ASSOCREQ_VENDOR_IE_BIT);
+	CHECK(len == 0 && p == end);
+
+	/* slot 3 shortened to 5 bytes: with 10 left, it goes in although slots 0-2 do not fit */
+	CHECK(vie_set("3,8,dd0300e04c") == 0);
+	p = end - 10;
+	len = rtw_build_vendor_ie(&ndev.priv, &xf, &p, WIFI_ASSOCREQ_VENDOR_IE_BIT);
+	CHECK(len == sizeof(ie5) && p == end - 10 + len && !memcmp(end - 10, ie5, len));
+	free(xf.buf_addr);
+
+	/* a frame already past its buffer's end (in a longer block): none, nothing behind it touched */
+	block = malloc(XMIT_EXTBUF_ALLOC_SZ + T_ROOM_SLACK);
+	if (!block)
+		abort();
+	memset(block, T_GUARD, XMIT_EXTBUF_ALLOC_SZ + T_ROOM_SLACK);
+	xf.buf_addr = block;
+	p = block + XMIT_EXTBUF_ALLOC_SZ + 8;
+	len = rtw_build_vendor_ie(&ndev.priv, &xf, &p, WIFI_ASSOCREQ_VENDOR_IE_BIT);
+	slack_ok = 1;
+	for (i = XMIT_EXTBUF_ALLOC_SZ; i < XMIT_EXTBUF_ALLOC_SZ + T_ROOM_SLACK; i++)
+		if (block[i] != T_GUARD)
+			slack_ok = 0;
+	CHECK(len == 0 && p == block + XMIT_EXTBUF_ALLOC_SZ + 8 && slack_ok);
+	free(block);
 }
 
 /*
@@ -964,19 +1073,25 @@ static void *race_set(void *arg)
 
 static void *race_frame(void *arg)
 {
-	u8 frame[WLAN_MAX_VENDOR_IE_NUM * WLAN_MAX_VENDOR_IE_LEN], *p;
+	struct xmit_frame xf;
+	u8 *frame, *p;
 	unsigned int i;
 	u32 len;
 
 	(void)arg;
+	xf.buf_addr = malloc(XMIT_EXTBUF_ALLOC_SZ);
+	if (!xf.buf_addr)
+		abort();
+	frame = xf.buf_addr + T_TXDESC_OFFSET;
 	for (i = 0; i < T_RACE_ROUNDS; i++) {
 		p = frame;
-		len = rtw_build_vendor_ie(&ndev.priv, &p, WIFI_BEACON_VENDOR_IE_BIT);
+		len = rtw_build_vendor_ie(&ndev.priv, &xf, &p, WIFI_BEACON_VENDOR_IE_BIT);
 		if (p != frame + len ||
 		    !(len == 0 || (len == sizeof(t_ie) && !memcmp(frame, t_ie, len)) ||
 		      (len == sizeof(t_race_ie_b) && !memcmp(frame, t_race_ie_b, len))))
 			t_race_bad_frame++;
 	}
+	free(xf.buf_addr);
 	return NULL;
 }
 
@@ -1046,6 +1161,7 @@ int main(void)
 	test_vendor_ie_raw();
 	test_vendor_ie_unended();
 	test_vendor_ie_frames();
+	test_vendor_ie_room();
 	test_vendor_ie_race();
 	CHECK(t_leaked == 0);
 

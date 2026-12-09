@@ -4073,10 +4073,19 @@ unsigned int OnAction_back(_adapter *padapter, union recv_frame *precv_frame)
 }
 
 #ifdef CONFIG_APPEND_VENDOR_IE_ENABLE
-/* the vendor IEs of the frame mgmt_frame_tyte names, appended under their lock (rtw_vendor_ie_append()) */
-u32 rtw_build_vendor_ie(_adapter *padapter , unsigned char **pframe , u8 mgmt_frame_tyte)
+/*
+ * The vendor IEs of the frame mgmt_frame_tyte names, appended under their lock
+ * (rtw_vendor_ie_append()) at *pframe, as many as fit in what is left of
+ * pmgntframe's buffer: a frame has XMIT_EXTBUF_ALLOC_SZ of it from buf_addr,
+ * its TX descriptor included. The slots hold up to 5 x 127 bytes, set from
+ * user space, which do not fit behind every frame a builder can make (an
+ * association request carries the AP's elements and those user space set
+ * too), so every builder appends them last, with nothing behind them.
+ */
+u32 rtw_build_vendor_ie(_adapter *padapter, struct xmit_frame *pmgntframe, unsigned char **pframe, u8 mgmt_frame_tyte)
 {
-	return rtw_vendor_ie_append(&padapter->mlmepriv, pframe, mgmt_frame_tyte);
+	return rtw_vendor_ie_append(&padapter->mlmepriv, pframe,
+				    (u8 *)pmgntframe->buf_addr + XMIT_EXTBUF_ALLOC_SZ, mgmt_frame_tyte);
 }
 #endif
 
@@ -6091,7 +6100,7 @@ void issue_probersp_p2p(_adapter *padapter, unsigned char *da)
 
 /* Vendor Specific IE */
 #ifdef CONFIG_APPEND_VENDOR_IE_ENABLE
-	pattrib->pktlen += rtw_build_vendor_ie(padapter , &pframe , WIFI_P2P_PROBERESP_VENDOR_IE_BIT);
+	pattrib->pktlen += rtw_build_vendor_ie(padapter, pmgntframe, &pframe, WIFI_P2P_PROBERESP_VENDOR_IE_BIT);
 #endif
 
 	pattrib->last_txcmdsz = pattrib->pktlen;
@@ -6411,7 +6420,7 @@ int _issue_probereq_p2p(_adapter *padapter, u8 *da, int wait_ack)
 
 /* Vendor Specific IE */
 #ifdef CONFIG_APPEND_VENDOR_IE_ENABLE
-	pattrib->pktlen += rtw_build_vendor_ie(padapter , &pframe , WIFI_P2P_PROBEREQ_VENDOR_IE_BIT);
+	pattrib->pktlen += rtw_build_vendor_ie(padapter, pmgntframe, &pframe, WIFI_P2P_PROBEREQ_VENDOR_IE_BIT);
 #endif
 
 	pattrib->last_txcmdsz = pattrib->pktlen;
@@ -8410,13 +8419,12 @@ void issue_beacon(_adapter *padapter, int timeout_ms)
 #ifdef CONFIG_RTW_REPEATER_SON
 		rtw_rson_append_ie(padapter, pframe, &pattrib->pktlen);
 #endif
-#ifdef CONFIG_APPEND_VENDOR_IE_ENABLE
-		pattrib->pktlen += rtw_build_vendor_ie(padapter , &pframe , WIFI_BEACON_VENDOR_IE_BIT);
-#endif
-
 #ifdef CONFIG_RTL8812A 
 		pframe = rtw_hal_set_8812a_vendor_ie(padapter, pframe, &pattrib->pktlen );
 #endif/*CONFIG_RTL8812A*/
+#ifdef CONFIG_APPEND_VENDOR_IE_ENABLE
+		pattrib->pktlen += rtw_build_vendor_ie(padapter, pmgntframe, &pframe, WIFI_BEACON_VENDOR_IE_BIT);
+#endif
 
 		goto _issue_bcn;
 
@@ -8644,9 +8652,6 @@ void issue_probersp(_adapter *padapter, unsigned char *da, u8 is_valid_p2p_probe
 #ifdef CONFIG_RTW_REPEATER_SON
 		rtw_rson_append_ie(padapter, pframe, &pattrib->pktlen);
 #endif
-#ifdef CONFIG_APPEND_VENDOR_IE_ENABLE
-		pattrib->pktlen += rtw_build_vendor_ie(padapter , &pframe , WIFI_PROBERESP_VENDOR_IE_BIT);
-#endif
 	} else
 #endif
 	{
@@ -8775,6 +8780,11 @@ void issue_probersp(_adapter *padapter, unsigned char *da, u8 is_valid_p2p_probe
 	pframe = rtw_hal_set_8812a_vendor_ie(padapter, pframe, &pattrib->pktlen);
 #endif/*CONFIG_RTL8812A*/
 
+#if defined(CONFIG_APPEND_VENDOR_IE_ENABLE) && defined(CONFIG_AP_MODE) && defined(CONFIG_NATIVEAP_MLME)
+	if ((pmlmeinfo->state & 0x03) == WIFI_FW_AP_STATE)
+		pattrib->pktlen += rtw_build_vendor_ie(padapter, pmgntframe, &pframe, WIFI_PROBERESP_VENDOR_IE_BIT);
+#endif
+
 	pattrib->last_txcmdsz = pattrib->pktlen;
 
 
@@ -8901,13 +8911,12 @@ int _issue_probereq(_adapter *padapter, const NDIS_802_11_SSID *pssid, const u8 
 			/* pmlmepriv->wps_probe_req_ie_len = 0 ; */ /* reset to zero */
 		}
 	}
-#ifdef CONFIG_APPEND_VENDOR_IE_ENABLE
-	pattrib->pktlen += rtw_build_vendor_ie(padapter , &pframe , WIFI_PROBEREQ_VENDOR_IE_BIT);
-#endif
-
 #ifdef CONFIG_RTL8812A 
 	pframe = rtw_hal_set_8812a_vendor_ie(padapter, pframe, &pattrib->pktlen );
 #endif/*CONFIG_RTL8812A*/
+#ifdef CONFIG_APPEND_VENDOR_IE_ENABLE
+	pattrib->pktlen += rtw_build_vendor_ie(padapter, pmgntframe, &pframe, WIFI_PROBEREQ_VENDOR_IE_BIT);
+#endif
 
 
 	pattrib->last_txcmdsz = pattrib->pktlen;
@@ -9355,13 +9364,12 @@ void issue_asocrsp(_adapter *padapter, unsigned short status, struct sta_info *p
 #endif
 
 #endif /* CONFIG_P2P */
-#ifdef CONFIG_APPEND_VENDOR_IE_ENABLE
-	pattrib->pktlen += rtw_build_vendor_ie(padapter , &pframe , WIFI_ASSOCRESP_VENDOR_IE_BIT);
-#endif
-
 #ifdef CONFIG_RTL8812A 
 	pframe = rtw_hal_set_8812a_vendor_ie(padapter, pframe, &pattrib->pktlen );
 #endif/*CONFIG_RTL8812A*/
+#ifdef CONFIG_APPEND_VENDOR_IE_ENABLE
+	pattrib->pktlen += rtw_build_vendor_ie(padapter, pmgntframe, &pframe, WIFI_ASSOCRESP_VENDOR_IE_BIT);
+#endif
 
 
 	pattrib->last_txcmdsz = pattrib->pktlen;
@@ -9828,16 +9836,15 @@ void _issue_assocreq(_adapter *padapter, u8 is_reassoc)
 #ifdef CONFIG_RTW_REPEATER_SON
 	rtw_rson_append_ie(padapter, pframe, &pattrib->pktlen);
 #endif
-#ifdef CONFIG_APPEND_VENDOR_IE_ENABLE
-	pattrib->pktlen += rtw_build_vendor_ie(padapter , &pframe , WIFI_ASSOCREQ_VENDOR_IE_BIT);
-#endif
-
 #ifdef CONFIG_RTL8812A 
 	pframe = rtw_hal_set_8812a_vendor_ie(padapter, pframe, &pattrib->pktlen );
 #endif/*CONFIG_RTL8812A*/
 
 #ifdef CONFIG_RTW_80211R
 	rtw_ft_build_assoc_req_ies(padapter, is_reassoc, pattrib, &pframe);
+#endif
+#ifdef CONFIG_APPEND_VENDOR_IE_ENABLE
+	pattrib->pktlen += rtw_build_vendor_ie(padapter, pmgntframe, &pframe, WIFI_ASSOCREQ_VENDOR_IE_BIT);
 #endif
 
 	pattrib->last_txcmdsz = pattrib->pktlen;
