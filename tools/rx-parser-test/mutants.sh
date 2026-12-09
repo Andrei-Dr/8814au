@@ -1117,6 +1117,12 @@ site_mutant "sites: a station's none opens the port (cfg80211: the store loses i
 	's/\t+if \(sta_open\)\n(\t+)\t(psta->ieee8021x_blocked = _FALSE;\n)/$1$2/'
 site_mutant "sites: a station's none opens the port (WEXT: the store loses its condition)" $L \
 	's/\t+if \(sta_open\)\n(\t+)\t(psta->ieee8021x_blocked = _FALSE;\n)/$1$2/'
+site_mutant "sites: a station's none opens the port (cfg80211: no condition, the value spelled 0)" $C \
+	's/\t+if \(sta_open\)\n(\t+)\t(psta->ieee8021x_blocked = )_FALSE;\n/$1${2}0;\n/'
+site_mutant "sites: a station's none opens the port (WEXT: no condition, the value spelled false)" $L \
+	's/\t+if \(sta_open\)\n(\t+)\t(psta->ieee8021x_blocked = )_FALSE;\n/$1${2}false;\n/'
+site_mutant "sites: a station's port takes a value of its own, whatever the call brings" $C \
+	's/\t+if \(sta_open\)\n(\t+)\t(psta->ieee8021x_blocked = )_FALSE;\n/$1$2!sta_cipher;\n/'
 site_mutant "sites: a group key opens the station's port through rtw_sta_port_open()" $C \
 	's/(rtw_sta_port_open\(pstapriv, psta, sta_session, )_FALSE\n/$1sta_open\n/'
 site_mutant "sites: a WEXT group key opens the station's port through rtw_sta_port_open()" $L \

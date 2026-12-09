@@ -36,7 +36,9 @@
 # zeroes that stand where no key is in place yet. No other key opens it:
 # the station side calls rtw_sta_port_open() for a key that is not a
 # pairwise key, to store the cipher, and tells it to leave the port
-# (_FALSE).
+# (_FALSE). A station's store to the port stands under `if (sta_open)`,
+# whatever value it writes and however that is spelled; the only store that
+# stands alone is the AP side's, which rtw_tx_key_ap_blocked() decides.
 #
 # The station side stores the BSS's cipher, not the call's: its two
 # receive replay states are installed with the answer to whether the call
@@ -117,8 +119,8 @@ FNR == 1 {
 			bad("a peer's 802.1X port written before its pairwise key is copied in")
 		else if (port_set)
 			bad("a peer's 802.1X port written twice in one pairwise install")
-		else if ($0 ~ /= _FALSE;$/ && prev_line !~ /^\t+if \(sta_open\)$/)
-			bad("a station's 802.1X port opened whatever the call brings: \"none\" does not open the port")
+		else if (!index($0, "psta->ieee8021x_blocked = rtw_tx_key_ap_blocked(") && prev_line !~ /^\t+if \(sta_open\)$/)
+			bad("a station's 802.1X port written whatever the call brings: \"none\" does not open the port")
 		else
 			port_set = 1
 	}
