@@ -45,6 +45,23 @@ static inline int rtw_pmf_bip_verifiable(int bip_key)
 }
 
 /*
+ * Whether a group-addressed robust frame the driver sends is protected
+ * (rtw_mgmt_xmitframe_coalesce()): from the BIP key on, as a receiver
+ * verifies it; an Action frame of a group privacy category goes by the group
+ * key instead. Every other one goes as given.
+ *
+ * group_privacy: an Action frame of a group privacy category
+ * (CATEGORY_IS_GROUP_PRIVACY()). bip_key: a BIP key (IGTK) is installed.
+ *
+ * The sender asks before it allocates or takes the key lock: a frame that
+ * goes as given cannot be dropped on either.
+ */
+static inline int rtw_pmf_tx_group_protected(int group_privacy, int bip_key)
+{
+	return group_privacy || bip_key;
+}
+
+/*
  * The SA Query procedure with one station (802.11-2020 11.13): asked "are
  * you still associated with me" in a protected request, the peer answers
  * with the transaction identifier of the request. It runs when something

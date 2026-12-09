@@ -64,6 +64,27 @@ static void test_rx_checked(void)
 }
 
 /*
+ * rtw_pmf_tx_group_protected(): a group-addressed robust frame the driver
+ * sends is protected from the BIP key on, a group privacy Action frame
+ * whatever the BIP key; every other one goes as given.
+ */
+static void test_tx_group(void)
+{
+	int gp, bip;
+
+	/* the frames that cost an allocation and the key lock for nothing: a deauthentication of a link without an IGTK */
+	CHECK(!rtw_pmf_tx_group_protected(0, 0), "a robust frame without a BIP key");
+	CHECK(rtw_pmf_tx_group_protected(0, 1), "a robust frame with the BIP key");
+	/* the callers hand over bits of flag words */
+	CHECK(rtw_pmf_tx_group_protected(0, 0x10), "the BIP key given as a bit");
+
+	for (gp = 0; gp <= 1; gp++)
+		for (bip = 0; bip <= 1; bip++)
+			CHECK(!!rtw_pmf_tx_group_protected(gp, bip) == (gp || bip),
+			      "group: group privacy %d bip %d", gp, bip);
+}
+
+/*
  * rtw_sa_query_sent() and rtw_sa_query_answer(): a response is the answer
  * only if it carries the identifier of a request that is out, of the
  * association the station has now.
@@ -364,6 +385,7 @@ static void test_ft_rsp_check(void)
 int main(void)
 {
 	test_rx_checked();
+	test_tx_group();
 	test_sa_query_answer();
 	test_sa_query_retry();
 	test_sa_query_answer_meets_retry();

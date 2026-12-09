@@ -305,6 +305,18 @@ mutant "tx: a unicast robust frame protected for a peer that does not protect" r
 	's/\t\tif \(!\(psta->flags & WLAN_STA_MFP\)\) \{\n\t\t\t\/\* peer is not MFP capable, no need to encrypt \*\/\n\t\t\treturn RTW_MGMT_UNPROTECTED;\n\t\t\}\n//'
 mutant "tx: a group-addressed robust frame refused without the BIP key" rtw_xmit.c \
 	's/(\t+)if \(SEC_IS_BIP_KEY_INSTALLED\(&padapter->securitypriv\) != _TRUE\) \{\n\t+res = RTW_MGMT_UNPROTECTED;\n\t+goto xmitframe_coalesce_exit;\n\t+\}\n//'
+mutant "tx group: a robust frame protected without the BIP key" $H \
+	's/return group_privacy \|\| bip_key;/return 1;/'
+mutant "tx group: a group privacy frame goes by the BIP key" $H \
+	's/return group_privacy \|\| bip_key;/return bip_key;/'
+mutant "tx group: the BIP key protects nothing" $H \
+	's/return group_privacy \|\| bip_key;/return group_privacy;/'
+mutant "tx: a group-addressed frame without protection allocates and locks first" rtw_xmit.c \
+	's/\tif \(bmcst && !rtw_pmf_tx_group_protected\(\n[^\n]*\n[^\n]*\n\t\treturn RTW_MGMT_UNPROTECTED;\n//'
+mutant "tx: a group privacy frame taken for a BIP one before the allocation" rtw_xmit.c \
+	's/\t\t\tsubtype == WIFI_ACTION && CATEGORY_IS_GROUP_PRIVACY\(category\),\n/\t\t\t0,\n/'
+mutant "tx: the group-addressed verdict asked after the allocation" rtw_xmit.c \
+	's/(\tif \(bmcst && !rtw_pmf_tx_group_protected\(\n[^\n]*\n[^\n]*\n\t\treturn RTW_MGMT_UNPROTECTED;\n)(\n\tori_len = [^\n]*\n\ttmp_buf = BIP_AAD = rtw_zmalloc\(ori_len\);\n)/$2$1/'
 
 echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"

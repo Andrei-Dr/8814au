@@ -107,7 +107,10 @@ $1 A fast transition is left out: the
 # pairwise key for a unicast frame, the BIP key for a group-addressed one.
 # Sent only with the BIP key in, a protecting peer's link between its
 # pairwise key and the BIP key (and for good where no BIP key comes) sent its
-# robust frames in the clear while it refused the peer's.
+# robust frames in the clear while it refused the peer's. A group-addressed
+# frame that goes as given (rtw_pmf_tx_group_protected()) is told so before
+# the function allocates or takes the key lock: a frame without an IGTK that
+# went out before could otherwise be dropped on a failed allocation.
 wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c $(CORE)/rtw_sta_mgt.c $(CORE)/rtw_xmit.c $(OSDEP)/ioctl_cfg80211.c $(HAL)/hal_intf.c
 	@awk '/^void issue_action_SA_Query\(/ { p = 1 } \
 	     p && /^\t\treq_tid = pmlmeext->sa_query_seq\+\+;$$/ { c = 1; next } \
@@ -236,6 +239,15 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c $(CORE)/rtw
 	     p && /^}/ { exit } \
 	     END { exit !(m == 3 && k && b) }' $(CORE)/rtw_xmit.c || \
 		{ echo "wiring: management frames that go out are protected by another rule than the one received frames are checked by (the BIP key alone gates rtw_mgmt_xmitframe_coalesce())"; exit 1; }
+	@awk '/^enum rtw_mgmt_protect rtw_mgmt_xmitframe_coalesce\(/ { p = 1 } \
+	     p && /^\tif \(bmcst && !rtw_pmf_tx_group_protected\($$/ { if (!a) g = 1; next } \
+	     p && g == 1 { g = /^\t\t\tsubtype == WIFI_ACTION && CATEGORY_IS_GROUP_PRIVACY\(category\),$$/ ? 2 : 0; next } \
+	     p && g == 2 { g = /^\t\t\tSEC_IS_BIP_KEY_INSTALLED\(&padapter->securitypriv\) == _TRUE\)\)$$/ ? 3 : 0; next } \
+	     p && g == 3 { if (/^\t\treturn RTW_MGMT_UNPROTECTED;$$/) ok = 1; g = 0 } \
+	     p && /rtw_zmalloc\(|_enter_critical_bh\(&padapter->security_key_mutex/ { a = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !(ok && a) }' $(CORE)/rtw_xmit.c || \
+		{ echo "wiring: rtw_mgmt_xmitframe_coalesce() allocates or takes the key lock for a group-addressed frame before it knows the frame goes as given (rtw_pmf_tx_group_protected())"; exit 1; }
 	@awk '/^static sint validate_mgmt_protect\(/ { p = 1 } \
 	     p && /^\tif \(!rtw_pmf_rx_checked\(SEC_IS_BIP_KEY_INSTALLED\(sec\) != _FALSE,$$/ { c = 1; next } \
 	     p && c == 1 { c = /^\t\t\tpsta && \(psta->flags & WLAN_STA_MFP\),$$/ ? 2 : 0; next } \
