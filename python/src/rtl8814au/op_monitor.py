@@ -63,3 +63,9 @@ def monitor_profile(ctx, ifname):
             'tsft': 'present' if any(x['field'] == 'tsft' for x in m.radiotap['rx']['fields']) else 'absent',
             'capture_engine': _capture.engine_info()}
 
+
+
+@op('monitor.sample')
+def monitor_sample(ctx, ifname, max_frames=16, wait_ms=2000, payload=False):
+    ctx.live.iface(ifname)
+    return _capture.sample(ifname, max_frames, wait_ms, payload=payload).to_json()
