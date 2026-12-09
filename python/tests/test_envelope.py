@@ -114,12 +114,10 @@ READS = [('driver.identity', {}), ('driver.doctor', {}), ('ops.list', {}), ('man
          ('counters.read', {'ifname': 'wlan0'}), ('params.read', {}), ('monitor.profile', {'ifname': 'wlan0'})]
 
 
-def test_every_call_an_op_makes_is_one_its_x_transport_declares(monkeypatch):
+def test_every_call_an_op_makes_is_one_its_x_transport_declares():
     import fake as F
-    from rtl8814au import _capture
-    from test_ops_monitor_sample import SAMPLE, Engine
-    monkeypatch.setattr(_capture, 'sample', Engine(SAMPLE))  # the packet socket is the engine's, not the transport's
-    runs = [(op, args, F.world()) for op, args in READS] + [('monitor.sample', {'ifname': 'wlan0'}, F.world())] + [
+    runs = [(op, args, F.world()) for op, args in READS] + [
+        ('monitor.sample', {'ifname': 'wlan0', 'wait_ms': 100}, F.world())] + [
         ('link.set_state', {'ifname': 'wlan0', 'up': False}, F.world()),
         ('iface.set_type', {'ifname': 'wlan0', 'iftype': 'monitor'}, F.world(iftype='station')),
         ('iface.set_monitor_flags', {'ifname': 'wlan0', 'flags': []}, F.world()),

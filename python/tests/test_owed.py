@@ -18,10 +18,13 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 # new_interface_ebusy came back when iface.add_monitor stopped refusing a second vif of a module the manifest does not
 # describe (the vif limit is a fact of this source, not of any module): that module's kernel answers, and a recording
 # of that answer is owed (requested from the recorder's owner); remove the id when it lands.
+# packet_ring came with monitor.sample reaching its packet socket through the transport: the conformance cases run
+# the op over the fake, and no capture is recorded yet. Its model is the capture engine's own test kernel (the
+# uAPI's ring rules) hearing nothing, so no frame is invented; the recording is owed to the recorder's owner.
 PINNED = {'get_interface_by_ifindex', 'get_interface_enodev', 'get_interface_station', 'get_interface_channel',
           'get_interface_no_channel', 'get_interface_vif', 'wiphy_variant', 'foreign_wiphy', 'write_ack_set_interface',
           'write_ack_set_channel', 'write_ack_new_interface', 'new_interface_ebusy', 'write_ack_del_interface',
-          'write_eperm', 'files', 'link_state', 'ethtool_values', 'fcsfail_gauges'}
+          'write_eperm', 'files', 'link_state', 'ethtool_values', 'fcsfail_gauges', 'packet_ring'}
 
 
 def owed():

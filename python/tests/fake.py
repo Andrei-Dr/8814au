@@ -8,16 +8,23 @@ answers with the recorded replies, decoded by the SDK's codec (tests/recorded.py
 interface dump while wlan0 is in its recorded state (a monitor on 2437 MHz), the protocol features. Whatever no
 recording covers is modeled, and every modeled answer names its entry in tests/owed.json, which says what to
 record; an answer that is neither recorded nor listed there fails the test. Writes change the world, so
-idempotency and `previous` can be tested; every write is recorded in `sent`.
+idempotency and `previous` can be tested; every write is recorded in `sent`. The packet socket (monitor.sample)
+is the real capture engine over the engine tests' kernel ring, on which nothing is heard (packet_ring).
 """
 import copy
 import errno
 import json
 import os
+import sys
 
 import recorded
+from rtl8814au._capture import session as _session
 from rtl8814au.manifest import load
 from rtl8814au.transport import Transport, TransportError
+
+# the kernel's half of a TPACKET_V3 ring, as the capture engine's own tests play it (tests/capture/fakekernel.py)
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'capture'))
+from fakekernel import FakeKernel  # noqa: E402
 
 WIPHY, PHY, IFINDEX = 85, 'phy0', 152  # the recorded adapter
 _M = load()
@@ -343,6 +350,15 @@ class FakeTransport(Transport):
             values += [int(any(i['fcsfail'] for i in on if not i.get('vif'))),
                        int(any(i['fcsfail'] for i in on if i.get('vif')))]
         return names, values
+
+    # the packet socket: the real capture engine, over a kernel ring on which nothing is heard (packet_ring)
+    def sample(self, ifname, max_frames, timeout_ms, payload=False):
+        self.calls.append(('packet', ifname))
+        self.model('packet_ring')
+        _session._whole('max_frames', max_frames, 1)
+        _session._whole('timeout_ms', timeout_ms, 1)
+        fk = FakeKernel()
+        return _session._sample(fk, max_frames, timeout_ms, bool(payload), fk.clock)
 
 
 def with_live_gauges(w):

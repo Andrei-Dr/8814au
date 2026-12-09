@@ -64,5 +64,12 @@ class Transport(object):
         """(names, values) of ethtool -S, in order."""
         raise NotImplementedError
 
+    # packet socket
+    def sample(self, ifname, max_frames, timeout_ms, payload=False):
+        """Up to MAX_FRAMES frames heard on monitor IFNAME within TIMEOUT_MS, read from a packet socket's ring by
+        the capture engine: its SampleResult (.to_json() is the catalog's Sample). A CaptureError when the capture
+        cannot start or the kernel reports an error."""
+        raise NotImplementedError
+
     def close(self):
         """Release what the transport holds open (sockets)."""
