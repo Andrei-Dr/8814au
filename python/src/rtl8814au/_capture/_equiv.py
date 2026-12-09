@@ -3,7 +3,8 @@
 """The comparison behind equivalence(): the installed C helper against the pure-Python implementation.
 
 Both are given the same inputs and must give the same answers: the same harvest table for a ring block, or
-the same refusal, word for word; and the same frames. The inputs are made here, so the check runs on any box
+the same refusal, word for word; the same frames; and the same bytes in a capture file, with the same counts.
+The inputs are made here, so the check runs on any box
 with nothing but the package: ring blocks as the kernel lays them out, most of them then damaged the way a
 block can lie (a length, an offset or a count that is not true), with arguments at and beyond their edges.
 They come from a fixed seed, so "input 153" names the same block everywhere. equiv_inputs.txt beside this
@@ -21,7 +22,7 @@ from .frame import Frame, PyFrame, helper_frame
 
 SEED = 8814
 ROUNDS = 2000                   # inputs made per run; RTL8814AU_EQUIV_N in the environment says otherwise
-JOBS = ('harvest',)             # the jobs of engine_info() that compare() covers
+JOBS = ('harvest', 'writer')    # the jobs of engine_info() that compare() covers
 
 _BLOCK = struct.Struct('=IIIIIIQIIII')      # tpacket_block_desc with tpacket_hdr_v1, as the kernel writes it
 _FRAME = struct.Struct('=IIIIIIHH')         # the start of tpacket3_hdr
@@ -41,6 +42,7 @@ _HEADERS = tuple(bytes.fromhex(text) for text in (
 _SIZES = (0, 1, 3, 4, 7, 8, 9, 14, 18, 24, 36, 60, 100, 300)
 _MACS = (48, 48, 74, 82, 88, 96, 96, 96, 120)
 _VALUES = (0, 1, 7, 8, 16, 47, 48, 49, 96, 144, 1023, 1024, 4095, 4096, 0x7fff, 0xffff)
+_KINDS = (_py.PCAP, _py.PCAPNG, _py.PCAP, _py.PCAPNG, _py.PCAP, _py.PCAPNG, 2, -1)
 _WINDOWS = ((0, 1 << 62), (0, 1 << 62), (0, 1 << 62), (0, 1), (1, 2), (2, 1000), (0, 0), (5, 0), (-1, 5), (-3, 2),
             (1, -1), (0, -(1 << 62)), (1 << 62, 1 << 62), (-(1 << 62), 1 << 62), (3, 3))
 
@@ -89,7 +91,8 @@ def blocks_of(payloads, block_bytes=4096, tp_mac=96):
             if batch:
                 buf = bytearray(block_bytes)
                 lay_block(buf, 0, [(d, len(d) + 4, 1765238400, 7 * i) for i, d in enumerate(batch)], tp_mac)
-                yield bytes(buf), 0, block_bytes, 0, 1 << 62, len(batch)
+                for kind in (_py.PCAP, _py.PCAPNG):
+                    yield bytes(buf), 0, block_bytes, 0, 1 << 62, len(batch), kind, 1 << 62, 1 << 62
             batch, used = [], _FIRST
         if data is not None:
             batch.append(data)
@@ -97,7 +100,9 @@ def blocks_of(payloads, block_bytes=4096, tp_mac=96):
 
 
 def _made(rng):
-    """One input: (ring, base, block_bytes, start, limit, table rows)."""
+    """One input: (ring, base, block_bytes, start, limit, table rows, kind of record, frames to write at
+    most, bytes to write at most). The first three are for all, then two for frames(), one for harvest(),
+    three for write_records()."""
     size = rng.pick((1024, 1024, 4096))
     count = rng.below(9 if size == 1024 else 24)
     tp_mac = rng.pick(_MACS)
@@ -144,7 +149,10 @@ def _made(rng):
         block_bytes = rng.pick((size, size, 0, 47, 48, 49, size - 1, size + 16, 2 * size, 3 * size, -size, 4 * size))
     start, limit = rng.pick(_WINDOWS)
     rows = rng.pick((64, 64, 64, 64, len(frames), max(len(frames) - 1, 0), 0))
-    return ring, base, block_bytes, start, limit, rows
+    kind = rng.pick(_KINDS)
+    most = rng.pick((1 << 62, 1 << 62, 1 << 62, 1 << 62, len(frames), max(len(frames) - 1, 0), 1, 0, -1))
+    room = (1 << 62) if rng.below(3) else rng.pick((0, 15, 16, 31, 32, rng.below(used + 400), rng.below(200), -1))
+    return ring, base, block_bytes, start, limit, rows, kind, most, room
 
 
 def corpus(rounds, seed=SEED):
@@ -155,7 +163,7 @@ def corpus(rounds, seed=SEED):
 
 def kept(path=None):
     """(name, input) for every input in equiv_inputs.txt: one per line, `base block_bytes start limit rows
-    ring-as-hex`; a line that begins with # is a comment."""
+    kind most room ring-as-hex`; a line that begins with # is a comment."""
     if path is None:
         path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'equiv_inputs.txt')
     with open(path, encoding='ascii') as file:
@@ -168,13 +176,40 @@ def kept(path=None):
 
 def line_of(case):
     """An input as one line of equiv_inputs.txt."""
-    ring, base, block_bytes, start, limit, rows = case
-    return '%d %d %d %d %d %s' % (base, block_bytes, start, limit, rows, bytes(ring).hex())
+    ring, base, block_bytes, start, limit, rows, kind, most, room = case
+    return '%d %d %d %d %d %d %d %d %s' % (base, block_bytes, start, limit, rows, kind, most, room, bytes(ring).hex())
 
 
 def parse(line):
-    base, block_bytes, start, limit, rows, ring = line.split()
-    return bytes.fromhex(ring), int(base), int(block_bytes), int(start), int(limit), int(rows)
+    fields = line.split()
+    ring = bytes.fromhex(fields[8]) if len(fields) > 8 else b''
+    return (ring,) + tuple(int(field) for field in fields[:8])
+
+
+class Sink(object):
+    """Where the two record writers write: a pipe, read back whole after each. No file system is needed.
+    Neither end blocks, so an input whose records were more than a pipe holds ends in the same error on both
+    sides and never in a wait. (The inputs made here stay far below that.)"""
+
+    def __init__(self):
+        self.r, self.w = os.pipe()
+        os.set_blocking(self.r, False)
+        os.set_blocking(self.w, False)
+
+    def take(self):
+        chunks = []
+        while True:
+            try:
+                chunk = os.read(self.r, 65536)
+            except BlockingIOError:
+                chunk = b''
+            if not chunk:
+                return b''.join(chunks)
+            chunks.append(chunk)
+
+    def close(self):
+        os.close(self.r)
+        os.close(self.w)
 
 
 def _said(error):
@@ -182,7 +217,7 @@ def _said(error):
 
 
 def _harvested(harvest, case):
-    ring, base, block_bytes, _, _, rows = case
+    ring, base, block_bytes, _, _, rows = case[:6]
     table = array.array('I', b'\xee' * (4 * _py.WORDS * rows))
     try:
         answer = harvest(ring, base, block_bytes, table)
@@ -192,7 +227,7 @@ def _harvested(harvest, case):
 
 
 def _framed(frames, cls, case):
-    ring, base, block_bytes, start, limit, _ = case
+    ring, base, block_bytes, start, limit = case[:5]
     try:
         made = frames(ring, base, block_bytes, start, limit, cls)
         return [(isinstance(frame, Frame), type(frame.data), frame.ts_ns, frame.len, frame.cap_len, frame.data)
@@ -201,35 +236,61 @@ def _framed(frames, cls, case):
         return _said(error)
 
 
-def answers(mod, case):
-    """What the helper mod, or the Python implementation for mod None, answers to one input."""
-    if mod is None:
-        return _harvested(_py.harvest, case), _framed(_py.frames, PyFrame, case)
-    return _harvested(mod.harvest, case), _framed(mod.frames, helper_frame(mod.FrameBase), case)
-
-
-def differs(mod, case):
-    """Do the helper and the Python implementation answer this input differently? A helper that cannot even
-    be asked differs."""
-    want = answers(None, case)
+def _written(write, case, sink):
+    ring, base, block_bytes = case[:3]
+    kind, most, room = case[6:]
     try:
-        return answers(mod, case) != want
+        answer = write(sink.w, ring, base, block_bytes, kind, most, room)
+        answer = (type(answer), tuple(answer)) if isinstance(answer, tuple) else answer
+    except Exception as error:
+        answer = _said(error)
+    return answer, sink.take()                  # what reached the file counts, also before a refusal
+
+
+def answers(mod, case, sink, jobs=JOBS):
+    """What the helper mod, or the Python implementation for mod None, answers to one input, job by job."""
+    out = []
+    if 'harvest' in jobs:
+        if mod is None:
+            out += [_harvested(_py.harvest, case), _framed(_py.frames, PyFrame, case)]
+        else:
+            out += [_harvested(mod.harvest, case), _framed(mod.frames, helper_frame(mod.FrameBase), case)]
+    if 'writer' in jobs:
+        out.append(_written(_py.write_records if mod is None else mod.write_records, case, sink))
+    return out
+
+
+def differs(mod, case, sink, jobs=JOBS):
+    """Do the helper and the Python implementation answer this input differently, in the jobs given? A
+    helper that cannot even be asked differs."""
+    want = answers(None, case, sink, jobs)
+    try:
+        return answers(mod, case, sink, jobs) != want
     except Exception:
+        sink.take()
         return True
 
 
-def compare(mod, cases):
-    """Run every (name, input) of cases through both sides. Returns (inputs, differences, the first
-    difference as (name, line) or None)."""
+def _compared(mod, cases, sink, jobs):
     inputs = differences = 0
     first = None
     for name, case in cases:
         inputs += 1
-        if differs(mod, case):
+        if differs(mod, case, sink, jobs):
             differences += 1
             if first is None:
                 first = name, line_of(case)
     return inputs, differences, first
+
+
+def compare(mod, cases, jobs=JOBS):
+    """Run every (name, input) of cases through both sides, in the jobs given. Returns (inputs, differences,
+    the first difference as (name, line) or None)."""
+    sink = Sink()
+    try:
+        return _compared(mod, cases, sink, jobs)        # the loop itself is not inside this block
+    finally:
+        sink.close()
 
 
 def rounds_wanted():
@@ -249,8 +310,8 @@ def run(mod, jobs, rounds=None):
         return {'status': 'fail', 'inputs': 0, 'differences': 0, 'first': None,
                 'verdict': 'capture broken: the installed C helper %s' % what}
     try:
-        seen = compare(mod, kept())
-        made = compare(mod, corpus(rounds_wanted() if rounds is None else rounds))
+        seen = compare(mod, kept(), jobs)
+        made = compare(mod, corpus(rounds_wanted() if rounds is None else rounds), jobs)
     except Exception as error:                  # the inputs could not be made or read: nothing was shown
         return {'status': 'fail', 'inputs': 0, 'differences': 0, 'first': None,
                 'verdict': 'capture broken: the C helper could not be compared with the Python '

@@ -14,9 +14,13 @@
 #include <Python.h>
 #include <structmember.h>
 
+#include <errno.h>
 #include <limits.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <sys/types.h>
+#include <sys/uio.h>
+#include <unistd.h>
 
 #include "core.h"
 
@@ -265,9 +269,133 @@ done:
 	return out;
 }
 
+PyDoc_STRVAR(write_records_doc,
+"write_records(fd, ring, base, block_bytes, kind, limit, room) -> (frames, bytes, cut, malformed)\n\n"
+"Write the frames of the block at ring[base:] to the file descriptor fd as records of kind (0 pcap, 1\n"
+"pcapng), from the block's first frame on: at most limit frames, and at most room bytes, stopping before\n"
+"the record that would cross it. The frame bytes go from the ring to the file without a copy (writev),\n"
+"and the interpreter is not held while the file is written. Raises RingCorrupt as harvest() does, before\n"
+"a byte is written, and OSError when a write fails: how much of the block reached the file is then\n"
+"unknown.");
+
+#define BATCH_PIECES 1024
+#define BATCH_FRAMES (BATCH_PIECES / CAP_PIECES_PER_FRAME)
+
+static PyObject *fast_write_records(PyObject *self, PyObject *args)
+{
+	PyObject *ring_obj, *kind_obj, *number;
+	long long base, block_bytes, limit, room;
+	Py_buffer ring;
+	struct cap_error e;
+	struct cap_walk w;
+	struct cap_frame f;
+	struct cap_records r;
+	struct cap_piece pieces[BATCH_PIECES];
+	struct iovec iov[BATCH_PIECES];
+	uint8_t scratch[BATCH_FRAMES * CAP_SCRATCH_PER_FRAME];
+	uint64_t bytes;
+	uint32_t count;
+	long most;
+	int fd, kind, got, n, first, i, max_pieces = BATCH_PIECES, refused = 0, failed = 0;
+
+	(void)self;
+	if (!PyArg_ParseTuple(args, "iOLLOLL:write_records", &fd, &ring_obj, &base, &block_bytes, &kind_obj, &limit,
+			      &room))
+		return NULL;
+	/* kind is one of the two, compared as Python compares numbers */
+	for (kind = CAP_PCAP; kind <= CAP_PCAPNG; kind++) {
+		number = PyLong_FromLong(kind);
+		if (!number)
+			return NULL;
+		got = PyObject_RichCompareBool(kind_obj, number, Py_EQ);
+		Py_DECREF(number);
+		if (got < 0)
+			return NULL;
+		if (got)
+			break;
+	}
+	if (kind > CAP_PCAPNG) {
+		PyErr_Format(PyExc_ValueError, "kind must be PCAP or PCAPNG, not %R", kind_obj);
+		return NULL;
+	}
+	cap_records_begin(&r, kind, limit, room);
+	most = sysconf(_SC_IOV_MAX);
+	if (most >= CAP_PIECES_PER_FRAME && most < max_pieces)
+		max_pieces = (int)most;
+	if (take_ring(ring_obj, &ring) < 0)
+		return NULL;
+	/* the whole block is checked before a byte is written */
+	if (cap_peek(ring.buf, (uint64_t)ring.len, base, block_bytes, &count, &e) < 0 ||
+	    cap_open(&w, ring.buf, (uint64_t)ring.len, base, block_bytes, &e) < 0) {
+		refused = 1;
+		goto done;
+	}
+	while ((got = cap_next(&w, &f, &e)) > 0)
+		;
+	if (got < 0) {
+		refused = 1;
+		goto done;
+	}
+	if (limit < 0) {
+		PyErr_SetString(PyExc_ValueError, "negative count");
+		failed = 1;
+		goto done;
+	}
+	cap_open(&w, ring.buf, (uint64_t)ring.len, base, block_bytes, &e);
+	for (;;) {
+		n = cap_records_next(&w, &r, pieces, max_pieces, scratch, sizeof(scratch), &bytes, &e);
+		if (n < 0) {
+			refused = 1;            /* the block changed under the walk: the caller cuts the file back */
+			goto done;
+		}
+		if (n == 0)
+			break;
+		for (first = 0; first < n;) {
+			ssize_t sent;
+			int error;
+
+			for (i = first; i < n; i++) {
+				iov[i].iov_base = (void *)pieces[i].base;       /* writev only reads it */
+				iov[i].iov_len = pieces[i].len;
+			}
+			Py_BEGIN_ALLOW_THREADS
+			sent = writev(fd, iov + first, n - first);
+			error = errno;
+			Py_END_ALLOW_THREADS
+			if (sent < 0) {
+				/* a signal: let its handler run (it may raise), then go on writing */
+				if (error == EINTR && PyErr_CheckSignals() == 0)
+					continue;
+				if (error != EINTR) {
+					errno = error;
+					PyErr_SetFromErrno(PyExc_OSError);
+				}
+				failed = 1;
+				goto done;
+			}
+			first = cap_pieces_sent(pieces, first, n, (size_t)sent);
+			/* a write that took only a part was cut short by a signal or a slow reader: a handler
+			 * that is waiting runs now, as it would between two write calls of the Python twin */
+			if (first < n && PyErr_CheckSignals() < 0) {
+				failed = 1;
+				goto done;
+			}
+		}
+	}
+done:
+	PyBuffer_Release(&ring);
+	if (refused)
+		return raise_refusal(&e);
+	if (failed)
+		return NULL;
+	return Py_BuildValue("(KKKK)", (unsigned long long)r.frames, (unsigned long long)r.bytes,
+			     (unsigned long long)r.cut, (unsigned long long)r.malformed);
+}
+
 static PyMethodDef fast_methods[] = {
 	{"harvest", fast_harvest, METH_VARARGS, harvest_doc},
 	{"frames", fast_frames, METH_VARARGS, frames_doc},
+	{"write_records", fast_write_records, METH_VARARGS, write_records_doc},
 	{NULL, NULL, 0, NULL}
 };
 
@@ -322,7 +450,7 @@ static PyModuleDef_Slot fast_slots[] = {
 static struct PyModuleDef fast_module = {
 	PyModuleDef_HEAD_INIT,
 	"rtl8814au._capture._fast",
-	"The C helper of the rtl8814au capture engine: the twins of _py.harvest and _py.frames.",
+	"The C helper of the rtl8814au capture engine: the twins of _py.harvest, _py.frames and _py.write_records.",
 	sizeof(module_state),
 	fast_methods,
 	fast_slots,

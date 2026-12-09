@@ -89,6 +89,9 @@ def land(out, call, *args):
 def record_writer():
     """The function that writes a block's frames to a file as records, for a capture that opens now."""
     from . import _py
+    mod = helper()
+    if _does(mod, 'writer'):
+        return mod.write_records
     return _py.write_records
 
 

@@ -112,4 +112,52 @@ int cap_next(struct cap_walk *w, struct cap_frame *f, struct cap_error *e);
 int64_t cap_harvest(const uint8_t *ring, uint64_t ring_len, int64_t base, int64_t block_bytes, uint8_t *table,
 		    uint64_t items, uint64_t itemsize, struct cap_error *e);
 
+/*
+ * A block's frames as file records, the twin of _py.write_records(): pcap records (16 bytes of seconds,
+ * nanoseconds, bytes stored, bytes of the frame, then the stored bytes) or pcapng enhanced packet blocks of
+ * interface 0, in the machine's byte order. The frame bytes are never copied: a record is described by pieces
+ * (struct cap_piece, laid out like the struct iovec writev() takes) that point into the ring, and for what a
+ * record needs besides (a pcapng block's head, its padding and closing length) into a scratch area of the
+ * caller. A pcap record's 16 bytes are the ring's own: bytes 4 to 20 of the frame's tpacket3_hdr.
+ */
+#define CAP_PCAP 0              /* _py.PCAP */
+#define CAP_PCAPNG 1            /* _py.PCAPNG */
+#define CAP_PIECES_PER_FRAME 3
+#define CAP_SCRATCH_PER_FRAME 36        /* a pcapng head (28), up to 3 bytes of padding, the closing length (4) */
+
+struct cap_piece {
+	const void *base;
+	size_t len;
+};
+
+struct cap_records {
+	int kind;               /* CAP_PCAP or CAP_PCAPNG */
+	int64_t limit;          /* frames that may still be written */
+	int64_t room;           /* bytes that may still be written */
+	int over;               /* the limit, the room or the block's end was reached: nothing follows */
+	uint64_t frames;        /* laid out so far, and what they are in bytes, cut and malformed frames */
+	uint64_t bytes;
+	uint64_t cut;
+	uint64_t malformed;
+};
+
+/* Begin: at most limit frames and at most room bytes, stopping before the record that would cross it. */
+void cap_records_begin(struct cap_records *r, int kind, int64_t limit, int64_t room);
+
+/*
+ * Lay out the next records of the walk into pieces[0..max_pieces) and scratch[0..scratch_size): as many whole
+ * records as fit in both. Returns the number of pieces (0: nothing is left to write), with their total in
+ * *bytes, or -1 with *e set when the walk refuses a frame. The pieces stay valid while the ring and the
+ * scratch area do; write them before the next call, which uses the scratch area again.
+ */
+int cap_records_next(struct cap_walk *w, struct cap_records *r, struct cap_piece *pieces, int max_pieces,
+		     uint8_t *scratch, size_t scratch_size, uint64_t *bytes, struct cap_error *e);
+
+/*
+ * After a write that took only `sent` bytes of pieces[first..n): step over what was written. Returns the
+ * index of the first piece that still has bytes to write (n when all are written); that piece is shortened
+ * to its unwritten rest.
+ */
+int cap_pieces_sent(struct cap_piece *pieces, int first, int n, size_t sent);
+
 #endif

@@ -36,9 +36,9 @@ def unavailable(test, why):
     test.skipTest(why)
 
 
-def expected(case):
-    """The two lines cfast_host prints for an input, from the Python implementation."""
-    ring, base, block_bytes, _, _, rows = case
+def expected(case, sink):
+    """The three lines cfast_host prints for an input, from the Python implementation."""
+    ring, base, block_bytes, _, _, rows, kind, most, room = case
     table = array.array('I', b'\xee' * (4 * _py.WORDS * rows))
     try:
         count, reason, said = _py.harvest(ring, base, block_bytes, table), '-', ''
@@ -59,16 +59,23 @@ def expected(case):
             at, cap, wire, sec, nsec = table[i * _py.WORDS:i * _py.WORDS + 5]
             crc = zlib.crc32(struct.pack('<QIIII', at, cap, wire, sec, nsec) + frame.data, crc)
         lines.append('W %d - %08x | ' % (len(frames), crc))
+    try:
+        counts = _py.write_records(sink.w, ring, base, block_bytes, kind, most, room)
+        lines.append('R %d %d %d %d %08x' % (counts + (zlib.crc32(sink.take()),)))
+    except _py.RingCorrupt as error:
+        lines.append('R -1 %s | %s' % (error.reason, str(error).split('): ', 1)[1]))
+    except ValueError as error:
+        lines.append('R ! %s' % str(error).split()[0])
     return [line.rstrip() for line in lines]
 
 
 def alone(case):
     """The input's block cut out of its ring, when it has one that lies inside it: the block and nothing
     around it."""
-    ring, base, block_bytes, start, limit, rows = case
+    ring, base, block_bytes = case[:3]
     if base < 0 or block_bytes < 48 or base + block_bytes > len(ring):
         return None
-    return ring[base:base + block_bytes], 0, block_bytes, start, limit, rows
+    return (ring[base:base + block_bytes], 0, block_bytes) + case[3:]
 
 
 class UnderTheSanitizers(unittest.TestCase):
@@ -114,9 +121,11 @@ class UnderTheSanitizers(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr.decode('utf-8', 'replace')[-3000:])
         self.assertEqual(done.stderr, b'')
         got = [line.rstrip() for line in done.stdout.decode('ascii').splitlines()]
-        self.assertEqual(len(got), 2 * len(cases))
+        self.assertEqual(len(got), 3 * len(cases))
+        sink = _equiv.Sink()
+        self.addCleanup(sink.close)
         for i, case in enumerate(cases):
-            self.assertEqual(got[2 * i:2 * i + 2], expected(case), 'input %d: %s' % (i, _equiv.line_of(case)[:200]))
+            self.assertEqual(got[3 * i:3 * i + 3], expected(case, sink), 'input %d: %s' % (i, _equiv.line_of(case)[:200]))
 
     def test_the_packages_inputs_in_their_rings_and_alone(self):
         rounds = int(os.environ.get('RTL8814AU_FUZZ_N', '6000'))
@@ -141,6 +150,13 @@ class UnderTheSanitizers(unittest.TestCase):
                  (ring, -(1 << 62), 1 << 62, 0, 1, 4), (ring, 1 << 62, 1 << 62, 0, 1, 4),
                  (ring, 0, -(1 << 62), 0, 1, 4), (ring, 0, -1, 0, 1, 4), (ring, 0, -48, 0, 1, 4), (ring, 0, -49, 0, 1, 4),
                  (bytes(full), 0, 1024, 0, 1, len(frames)), (bytes(full), 0, 1024, 0, 1, len(frames) - 1)]
+        # each with both kinds of record, whole; then the writer's own edges on the two good blocks
+        cases = [case + (kind, 1 << 62, 1 << 62) for case in cases for kind in (_py.PCAP, _py.PCAPNG)]
+        for good in (ring, bytes(full)):
+            for kind in (_py.PCAP, _py.PCAPNG, 2, -1, 1 << 40):
+                for most in (0, 1, 2, 3, 1 << 62, -1):
+                    for room in (-(1 << 62), -1, 0, 15, 16, 23, 24, 31, 32, 39, 40, 41, 76, 1 << 62):
+                        cases.append((good, 0, 1024, 0, 1, 4, kind, most, room))
         self.run_inputs(cases)
 
 

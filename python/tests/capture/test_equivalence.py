@@ -8,6 +8,7 @@ package makes, the inputs it keeps, and every radiotap header the driver's own b
 """
 import array
 import os
+import struct
 import sys
 import tempfile
 import types
@@ -33,7 +34,7 @@ def twin(**replaced):
     """A stand-in helper that answers exactly as the Python implementation does, except where replaced."""
     mod = types.ModuleType(FAST)
     mod.ABI, mod.VERSION, mod.FrameBase = _impl.ABI, 'twin', PyBase
-    mod.harvest, mod.frames = _py.harvest, _py.frames
+    mod.harvest, mod.frames, mod.write_records = _py.harvest, _py.frames, _py.write_records
     for name, value in replaced.items():
         setattr(mod, name, value)
     return mod
@@ -105,12 +106,71 @@ def rows_not_written(ring, base, block_bytes, table):
     return count
 
 
-LIARS = {'shape off by one': dict(harvest=shape_off_by_one), 'one frame short': dict(frames=one_frame_short),
+def through(change):
+    """A record writer that writes what the Python one writes, changed by change(bytes)."""
+    def write(fd, ring, base, block_bytes, kind, limit, room):
+        sink = _equiv.Sink()
+        try:
+            counts = _py.write_records(sink.w, ring, base, block_bytes, kind, limit, room)
+            data = change(sink.take())
+        finally:
+            sink.close()
+        if data:
+            os.write(fd, data)
+        return counts
+    return write
+
+
+def counts_one_more_cut(fd, ring, base, block_bytes, kind, limit, room):
+    frames, written, cut, malformed = _py.write_records(fd, ring, base, block_bytes, kind, limit, room)
+    return frames, written, cut + (1 if frames else 0), malformed
+
+
+def counts_in_a_list(*args):
+    return list(_py.write_records(*args))
+
+
+def no_room(fd, ring, base, block_bytes, kind, limit, room):
+    return _py.write_records(fd, ring, base, block_bytes, kind, limit, 1 << 62)
+
+
+def no_limit(fd, ring, base, block_bytes, kind, limit, room):
+    return _py.write_records(fd, ring, base, block_bytes, kind, 1 << 62 if limit >= 0 else limit, room)
+
+
+def any_kind(fd, ring, base, block_bytes, kind, limit, room):
+    return _py.write_records(fd, ring, base, block_bytes, kind if kind in (0, 1) else 0, limit, room)
+
+
+def writes_a_lying_block(fd, ring, base, block_bytes, kind, limit, room):
+    try:
+        return _py.write_records(fd, ring, base, block_bytes, kind, limit, room)
+    except _py.RingCorrupt:
+        os.write(fd, b'half a record')
+        raise
+
+
+LIARS = {'a record without its last byte': dict(write_records=through(lambda data: data[:-1])),
+         'one bit of the file flipped': dict(write_records=through(lambda data: data[:9] + bytes([data[9] ^ 1]) + data[10:] if len(data) > 9 else data)),
+         'one more cut frame counted': dict(write_records=counts_one_more_cut),
+         'counts in a list': dict(write_records=counts_in_a_list), 'the room ignored': dict(write_records=no_room),
+         'the limit ignored': dict(write_records=no_limit), 'any kind taken': dict(write_records=any_kind),
+         'bytes written before a refusal': dict(write_records=writes_a_lying_block),
+         'the writer raises': dict(write_records=blows_up),
+         'shape off by one': dict(harvest=shape_off_by_one), 'one frame short': dict(frames=one_frame_short),
          'another reason': dict(harvest=another_reason), 'another sentence': dict(frames=another_sentence),
          'never refuses': dict(harvest=never_refuses), 'bytes that are a bytearray': dict(frames=a_view_for_the_bytes),
          'frames of the wrong class': dict(frames=the_wrong_class), 'a time off by one': dict(frames=a_second_late),
          'harvest raises': dict(harvest=blows_up), 'frames raises': dict(frames=blows_up),
          'rows before a refusal missing': dict(harvest=rows_not_written)}
+
+
+def differs(mod, case):
+    sink = _equiv.Sink()
+    try:
+        return _equiv.differs(mod, case, sink)
+    finally:
+        sink.close()
 
 
 class Installed(unittest.TestCase):
@@ -166,8 +226,8 @@ class Installed(unittest.TestCase):
             # "first" is a line for equiv_inputs.txt: it holds the input whole
             case = _equiv.parse(result['first'])
             self.assertEqual(_equiv.line_of(case), result['first'], name)
-            self.assertTrue(_equiv.differs(liar, case), name)
-            self.assertFalse(_equiv.differs(twin(), case), name)
+            self.assertTrue(differs(liar, case), name)
+            self.assertFalse(differs(twin(), case), name)
 
     def test_the_answer_is_about_what_is_installed_not_about_what_is_switched_off(self):
         self.install(twin(frames=one_frame_short))
@@ -178,8 +238,9 @@ class Installed(unittest.TestCase):
 
     def test_it_never_raises_whatever_the_helper_is(self):
         broken = twin()
-        del broken.frames, broken.FrameBase         # then it does not do the harvest job at all
-        for mod in (broken, twin(harvest=None), twin(frames=5), twin(FrameBase=int)):
+        del broken.frames, broken.FrameBase, broken.write_records     # then it does no job at all
+        for mod in (broken, twin(harvest=None), twin(frames=5), twin(FrameBase=int), twin(write_records=None),
+                    twin(write_records=lambda *a: None)):
             self.install(mod)
             result = _capture.equivalence()
             self.assertEqual(result['status'], 'fail', result)
@@ -200,7 +261,7 @@ class Installed(unittest.TestCase):
 
     def test_a_kept_input_is_run_and_named(self):
         liar = twin(frames=one_frame_short)
-        case = next(case for _, case in _equiv.corpus(200) if _equiv.differs(liar, case))
+        case = next(case for _, case in _equiv.corpus(200) if differs(liar, case))
         path = os.path.join(self.enterContext(tempfile.TemporaryDirectory()), 'kept.txt')
         with open(path, 'w', encoding='ascii') as f:
             f.write('# a comment\n\n%s\n' % _equiv.line_of(case))
@@ -219,9 +280,20 @@ class Inputs(unittest.TestCase):
         self.assertNotEqual([_equiv.line_of(case) for _, case in _equiv.corpus(40, seed=1)], first)
 
     def test_they_reach_every_answer(self):
-        harvests, frame_answers, windows = {}, {}, set()
+        harvests, frame_answers, windows, files = {}, {}, set(), {}
+        sink = _equiv.Sink()
+        self.addCleanup(sink.close)
         for _, case in _equiv.corpus(_equiv.ROUNDS):
-            (answer, _), framed = _equiv.answers(None, case)
+            (answer, _), framed, (wrote, data) = _equiv.answers(None, case, sink)
+            if isinstance(wrote[0], type):
+                count, size, cut, malformed = wrote[1]
+                self.assertEqual(size, len(data))
+                for kind in ((case[6], 'frames', min(count, 2)), 'cut' if cut else 'none cut',
+                             'malformed' if malformed else 'none malformed',
+                             'the room ended it' if count < min(case[7], struct.unpack_from('=I', case[0], case[1] + 12)[0]) else 'all of it'):
+                    files[kind] = files.get(kind, 0) + 1
+            else:
+                files[wrote[:2]] = files.get(wrote[:2], 0) + 1
             kind = answer[:2] if isinstance(answer, tuple) else 'read'
             harvests[kind] = harvests.get(kind, 0) + 1
             kind = framed[:2] if isinstance(framed, tuple) else 'made'
@@ -236,6 +308,10 @@ class Inputs(unittest.TestCase):
         self.assertGreaterEqual(harvests['read'], _equiv.ROUNDS // 5, harvests)
         self.assertGreaterEqual(frame_answers['made'], _equiv.ROUNDS // 5, frame_answers)
         self.assertEqual(windows, {0, 1, 2, 3})
+        for kind in [(k, 'frames', n) for k in (_py.PCAP, _py.PCAPNG) for n in (0, 1, 2)] + [
+                'cut', 'none cut', 'malformed', 'none malformed', 'the room ended it', 'all of it',
+                ('ValueError', None)] + [('RingCorrupt', reason) for reason in reasons]:
+            self.assertGreaterEqual(files.get(kind, 0), 10, (kind, files))
         self.assertEqual(set(harvests) | set(frame_answers),
                          set(('RingCorrupt', r) for r in reasons) | {('ValueError', None), 'read', 'made'})
 
@@ -250,8 +326,9 @@ class Inputs(unittest.TestCase):
         payloads = [bytes([i % 256]) * (i % 90) for i in range(300)]
         got = []
         for case in _equiv.blocks_of(payloads, block_bytes=1024):
-            ring, base, block_bytes, start, limit, rows = case
-            got += [frame.data for frame in _py.frames(ring, base, block_bytes, start, limit, PyFrame)]
+            ring, base, block_bytes, start, limit, rows, kind, most, room = case
+            if kind == _py.PCAP:                    # each block comes once per kind of record
+                got += [frame.data for frame in _py.frames(ring, base, block_bytes, start, limit, PyFrame)]
         self.assertEqual(got, payloads)
 
 

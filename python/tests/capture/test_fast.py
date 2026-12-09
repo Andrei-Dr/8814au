@@ -2,19 +2,27 @@
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 """The C helper, held to the tests of its pure-Python twin.
 
-Every test of harvest() and frames() runs here once more with the helper's function in the twin's place:
-what the twin must do, the helper must do, down to the class and the reason of a refusal. Then the few things
-that are the helper's own: its frame class, and what it does with arguments the twin never sees.
+Every test of harvest(), frames() and write_records() runs here once more with the helper's function in the
+twin's place: what the twin must do, the helper must do, down to the class and the reason of a refusal. Then
+the few things that are the helper's own: its frame class, what it does with arguments the twin never sees,
+and how it writes when the file takes only a part or a signal arrives.
 """
 import array
+import errno
 import gc
+import mmap
+import os
+import signal
 import struct
 import sys
+import threading
+import time
 import unittest
 
 import fakekernel
 import test_frame
 import test_harvest
+import test_write_records
 import withhelper
 from rtl8814au._capture import _py
 from rtl8814au._capture.frame import Frame, PyFrame, helper_frame
@@ -35,8 +43,10 @@ class Twin(object):
 
         self.addCleanup(setattr, _py, 'harvest', _py.harvest)
         self.addCleanup(setattr, _py, 'frames', _py.frames)
+        self.addCleanup(setattr, _py, 'write_records', _py.write_records)
         _py.harvest = fast.harvest
         _py.frames = frames
+        _py.write_records = fast.write_records
         super().setUp()
 
 
@@ -70,6 +80,118 @@ class Json(Twin, test_frame.Json):
 
 class Dropped(Twin, test_frame.Dropped):
     pass
+
+
+class Writer(Twin, test_write_records.Writer):
+    """The twin's tests of the record writer, and in the place of the three that reach into the twin's own
+    write call, the same three things shown on the helper from outside."""
+
+    def collect(self, kind, frames, size, **signals):
+        """Write one block into a pipe that a slow reader empties; returns (result, what the reader got)."""
+        buf = self.block(frames, size=size, tp_mac=48)
+        r, w = os.pipe()
+        got = []
+
+        def reader():
+            signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGALRM])     # signals go to the writer
+            while True:
+                chunk = os.read(r, 4096)
+                if not chunk:
+                    return
+                got.append(chunk)
+                time.sleep(0.0002)
+        thread = threading.Thread(target=reader)
+        thread.start()
+        try:
+            result = self.fast.write_records(w, buf, 0, size, kind, test_write_records.ALL, test_write_records.ALL)
+        finally:
+            os.close(w)
+            thread.join()
+            os.close(r)
+        return result, b''.join(got)
+
+    def test_a_block_of_many_frames_takes_several_write_calls(self):
+        frames = [(test_write_records.rtap(18) + struct.pack('<I', i), 22 + i % 7, 1765238400 + i // 1000, i)
+                  for i in range(3000)]                 # more pieces than one write call takes
+        for kind in (_py.PCAP, _py.PCAPNG):
+            want = test_write_records.expected(kind, frames)
+            result, got = self.collect(kind, frames, 65536 * 8)
+            self.assertEqual(result[:2], (3000, len(want)))
+            self.assertEqual(got, want)
+
+    def test_a_write_that_takes_only_part_is_finished(self):
+        # a pipe takes what it has room for, and a signal ends a write call that waits with a part written:
+        # 400 kB into a pipe, with a signal every millisecond
+        frames = [(test_write_records.rtap(18) + bytes([i % 251]) * 110, 128, 1765238400, i) for i in range(3000)]
+        seen = []
+        signal.signal(signal.SIGALRM, lambda *a: seen.append(1))
+        self.addCleanup(signal.signal, signal.SIGALRM, signal.SIG_DFL)
+        self.addCleanup(signal.setitimer, signal.ITIMER_REAL, 0)
+        for kind in (_py.PCAP, _py.PCAPNG):
+            want = test_write_records.expected(kind, frames)
+            signal.setitimer(signal.ITIMER_REAL, 0.001, 0.001)
+            result, got = self.collect(kind, frames, 65536 * 10)
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            self.assertEqual(result[:2], (3000, len(want)))
+            self.assertEqual(got, want)
+        self.assertTrue(seen)                           # the handler ran
+
+    def test_an_interrupt_in_the_middle_goes_up_and_leaves_no_view_of_the_ring(self):
+        size = 65536 * 10
+        mm = mmap.mmap(-1, size)
+        mm[:] = bytes(self.block([(test_write_records.rtap(18) + bytes(110), 128, 1, i) for i in range(3000)],
+                                 size=size, tp_mac=48))
+        r, w = os.pipe()                                # nobody reads it: the writer fills it and waits
+        self.addCleanup(os.close, r)
+        self.addCleanup(os.close, w)
+
+        def interrupt(*args):
+            raise KeyboardInterrupt()
+        signal.signal(signal.SIGALRM, interrupt)
+        self.addCleanup(signal.signal, signal.SIGALRM, signal.SIG_DFL)
+        self.addCleanup(signal.setitimer, signal.ITIMER_REAL, 0)
+        signal.setitimer(signal.ITIMER_REAL, 0.05)
+        kept = None
+        try:
+            self.fast.write_records(w, mm, 0, size, _py.PCAP, test_write_records.ALL, test_write_records.ALL)
+        except KeyboardInterrupt as error:
+            kept = error
+        self.assertIsNotNone(kept)
+        mm.close()                                      # the helper holds nothing of the mapping
+
+    def test_a_pipe_that_is_full_and_does_not_wait_is_an_error_as_in_the_twin(self):
+        frames = [(test_write_records.rtap(18) + bytes(110), 128, 1, i) for i in range(3000)]
+        buf = self.block(frames, size=65536 * 10, tp_mac=48)
+        said = []
+        for write in (self.pure_write, self.fast.write_records):
+            r, w = os.pipe()
+            os.set_blocking(w, False)
+            os.set_blocking(r, False)
+            with self.assertRaises(BlockingIOError) as caught:
+                write(w, buf, 0, 65536 * 10, _py.PCAPNG, test_write_records.ALL, test_write_records.ALL)
+            os.close(w)
+            said.append((caught.exception.errno == errno.EAGAIN, len(os.read(r, 1 << 20)) > 0))
+            os.close(r)
+        self.assertEqual(said, [(True, True), (True, True)])
+
+    def test_kind_is_compared_as_the_twin_compares_it(self):
+        for kind, good in ((0, True), (1, True), (True, True), (False, True), (1.0, True), (2, False), (-1, False),
+                           ('1', False), (None, False), (0.5, False)):
+            answers = []
+            for write in (self.pure_write, self.fast.write_records):
+                os.ftruncate(self.fd, 0)
+                os.lseek(self.fd, 0, os.SEEK_SET)
+                try:
+                    answers.append((write(self.fd, self.block(), 0, test_write_records.BLOCK, kind,
+                                          test_write_records.ALL, test_write_records.ALL), self.written()))
+                except ValueError as error:
+                    answers.append(str(error))
+            self.assertEqual(answers[0], answers[1], kind)
+            self.assertEqual(isinstance(answers[0], tuple), good, kind)
+
+    def setUp(self):
+        self.pure_write = _py.write_records
+        super().setUp()
 
 
 class ItsOwn(unittest.TestCase):

@@ -120,6 +120,14 @@ class EngineInfo(unittest.TestCase):
             self.install(fake_helper(jobs=jobs))
             self.assertEqual(_capture.engine_info()['writer'], 'python')
             self.assertIs(_impl.record_writer(), _py.write_records)
+        mod = fake_helper(jobs=('write_records',))
+        self.install(mod)
+        self.assertEqual((_capture.engine_info()['writer'], _capture.engine_info()['harvest']), ('c', 'python'))
+        self.assertIs(_impl.record_writer(), mod.write_records)
+        self.assertEqual(_impl.frame_maker(), (_py.frames, PyFrame))
+        os.environ['RTL8814AU_FORCE_PY'] = '1'
+        self.assertEqual(_capture.engine_info()['writer'], 'python')
+        self.assertIs(_impl.record_writer(), _py.write_records)
 
     def test_force_py_disables_a_present_helper(self):
         self.install(fake_helper())

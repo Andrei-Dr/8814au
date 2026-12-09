@@ -244,3 +244,110 @@ int64_t cap_harvest(const uint8_t *ring, uint64_t ring_len, int64_t base, int64_
 			return -1;
 	}
 }
+
+static void store32(uint8_t *p, uint32_t v)
+{
+	memcpy(p, &v, sizeof(v));
+}
+
+void cap_records_begin(struct cap_records *r, int kind, int64_t limit, int64_t room)
+{
+	memset(r, 0, sizeof(*r));
+	r->kind = kind;
+	r->limit = limit;
+	r->room = room;
+}
+
+int cap_records_next(struct cap_walk *w, struct cap_records *r, struct cap_piece *pieces, int max_pieces,
+		     uint8_t *scratch, size_t scratch_size, uint64_t *bytes, struct cap_error *e)
+{
+	struct cap_frame f;
+	const uint8_t *data;
+	uint64_t size, ts, total = 0;
+	size_t used = 0;
+	uint32_t pad, it_len;
+	int n = 0, got;
+
+	while (!r->over) {
+		if (r->limit <= 0) {
+			r->over = 1;
+			break;
+		}
+		if (n + CAP_PIECES_PER_FRAME > max_pieces ||
+		    (r->kind == CAP_PCAPNG && used + CAP_SCRATCH_PER_FRAME > scratch_size))
+			break;                  /* this call's share is full; the next one goes on */
+		got = cap_next(w, &f, e);
+		if (got < 0)
+			return -1;
+		if (got == 0) {
+			r->over = 1;
+			break;
+		}
+		data = w->ring + f.data;
+		pad = (0u - f.cap) & 3u;
+		size = r->kind == CAP_PCAP ? (uint64_t)16 + f.cap : (uint64_t)32 + f.cap + pad;
+		if ((int64_t)(r->bytes + size) > r->room) {
+			r->over = 1;            /* the record that would cross the room is not written */
+			break;
+		}
+		if (r->kind == CAP_PCAP) {
+			/* seconds, nanoseconds, bytes stored, bytes of the frame: as the kernel wrote them */
+			pieces[n].base = w->ring + f.hdr + 4;
+			pieces[n++].len = 16;
+			if (f.cap) {
+				pieces[n].base = data;
+				pieces[n++].len = f.cap;
+			}
+		} else {
+			uint8_t *head = scratch + used;
+
+			ts = (uint64_t)f.sec * 1000000000u + f.nsec;
+			store32(head, 6);                       /* enhanced packet block */
+			store32(head + 4, (uint32_t)size);
+			store32(head + 8, 0);                   /* interface 0 */
+			store32(head + 12, (uint32_t)(ts >> 32));
+			store32(head + 16, (uint32_t)ts);
+			store32(head + 20, f.cap);
+			store32(head + 24, f.wire);
+			memset(head + 28, 0, pad);
+			store32(head + 28 + pad, (uint32_t)size);
+			used += CAP_SCRATCH_PER_FRAME;
+			pieces[n].base = head;
+			pieces[n++].len = 28;
+			if (f.cap) {
+				pieces[n].base = data;
+				pieces[n++].len = f.cap;
+			}
+			pieces[n].base = head + 28;
+			pieces[n++].len = pad + 4;
+		}
+		total += size;
+		r->bytes += size;
+		r->frames++;
+		r->limit--;
+		if (f.cap < f.wire)
+			r->cut++;
+		/* stored bytes that do not begin a radiotap header at all; judged where 4 bytes or more are
+		 * stored. A frame the shape check passed is not asked again. */
+		if (!f.shape && f.cap >= 4) {
+			it_len = (uint32_t)data[2] | (uint32_t)data[3] << 8;
+			if (data[0] || it_len < 8 || it_len > f.wire)
+				r->malformed++;
+		}
+	}
+	*bytes = total;
+	return n;
+}
+
+int cap_pieces_sent(struct cap_piece *pieces, int first, int n, size_t sent)
+{
+	while (first < n && sent >= pieces[first].len) {
+		sent -= pieces[first].len;
+		first++;
+	}
+	if (first < n && sent) {
+		pieces[first].base = (const uint8_t *)pieces[first].base + sent;
+		pieces[first].len -= sent;
+	}
+	return first;
+}

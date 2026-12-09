@@ -4,14 +4,18 @@
  * The C core of the capture helper as a plain program, for a run under the address and undefined-behavior
  * sanitizers (test_cfast_host.py builds and runs it). It reads inputs from the file named on its command
  * line, one per line as rtl8814au._capture._equiv.line_of() writes them (`base block_bytes start limit rows
- * ring-as-hex`), runs each through the walk the way the helper's harvest() and frames() do, and prints what
- * came out, so the test can hold it against the Python implementation:
+ * kind most room ring-as-hex`), runs each through the walk the way the helper's harvest(), frames() and
+ * write_records() do, and prints what came out, so the test can hold it against the Python implementation:
  *
  *   H <frames or -1> <reason> <crc32 of the table> | <sentence>
  *   W <frames or -1> <reason> <crc32 over every frame's values and stored bytes> | <sentence>
+ *   R <frames> <bytes> <cut> <malformed> <crc32 of the records>     or  R -1 <reason> | <sentence>
+ *                                                                   or  R ! kind   or   R ! negative
  *
  * The ring and the table are allocated at exactly their sizes: a read or a write one byte outside either
- * stops the run.
+ * stops the run. The records are laid out in small shares (two frames' worth of pieces and scratch) and
+ * "written" to a sink that takes a few bytes at a time, as a write call may: the pieces must come out whole
+ * and in order whatever the sink takes.
  */
 #define _POSIX_C_SOURCE 200809L
 #include <inttypes.h>
@@ -98,12 +102,83 @@ static void one(int64_t base, int64_t block_bytes, int64_t rows, const uint8_t *
 		printf("W %" PRIu32 " - %08" PRIx32 " | \n", w.count, crc);
 }
 
+/* what write_records() does, with a sink in the place of writev() that takes 1 to 40 bytes per call */
+static void records(int64_t base, int64_t block_bytes, int64_t kind, int64_t most, int64_t room,
+		    const uint8_t *ring, size_t ring_len)
+{
+	struct cap_error e;
+	struct cap_walk w;
+	struct cap_frame f;
+	struct cap_records r;
+	struct cap_piece pieces[2 * CAP_PIECES_PER_FRAME + 1];
+	uint8_t scratch[2 * CAP_SCRATCH_PER_FRAME + 5];
+	char text[160];
+	uint64_t bytes, laid = 0;
+	uint32_t crc = 0, count, take = 12345;
+	int more, n, first;
+
+	if (kind != CAP_PCAP && kind != CAP_PCAPNG) {
+		printf("R ! kind\n");
+		return;
+	}
+	memset(&e, 0, sizeof(e));
+	if (cap_peek(ring, ring_len, base, block_bytes, &count, &e) < 0 ||
+	    cap_open(&w, ring, ring_len, base, block_bytes, &e) < 0)
+		more = -1;
+	else
+		while ((more = cap_next(&w, &f, &e)) > 0)
+			;
+	if (more < 0) {
+		printf("R -1 %s | %s\n", cap_reason_name(e.reason), cap_describe(&e, text, sizeof(text)));
+		return;
+	}
+	if (most < 0) {
+		printf("R ! negative\n");
+		return;
+	}
+	cap_open(&w, ring, ring_len, base, block_bytes, &e);
+	cap_records_begin(&r, (int)kind, most, room);
+	while ((n = cap_records_next(&w, &r, pieces, (int)(sizeof(pieces) / sizeof(pieces[0])), scratch,
+				     sizeof(scratch), &bytes, &e)) > 0) {
+		laid += bytes;
+		for (first = 0; first < n;) {
+			size_t left, sent = 0;
+			int i = first;
+
+			take = take * 1103515245u + 12345u;
+			left = 1 + (take >> 16) % 40;
+			while (i < n && left) {         /* the sink reads what it takes, piece by piece */
+				size_t part = pieces[i].len;
+
+				if (part > left)
+					part = left;
+				crc = crc32_more(crc, pieces[i].base, part);
+				sent += part;
+				left -= part;
+				if (part < pieces[i].len)
+					break;
+				i++;
+			}
+			first = cap_pieces_sent(pieces, first, n, sent);
+		}
+	}
+	if (n < 0) {
+		printf("R -1 %s | %s\n", cap_reason_name(e.reason), cap_describe(&e, text, sizeof(text)));
+		return;
+	}
+	if (laid != r.bytes)
+		printf("R the shares add up to %" PRIu64 ", the count says %" PRIu64 "\n", laid, r.bytes);
+	else
+		printf("R %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64 " %08" PRIx32 "\n", r.frames, r.bytes, r.cut,
+		       r.malformed, crc);
+}
+
 int main(int argc, char **argv)
 {
 	FILE *in;
 	char *line = NULL, *hex;
-	size_t room = 0, i, n;
-	long long base, block_bytes, start, limit, rows;
+	size_t space = 0, i, n;
+	long long base, block_bytes, start, limit, rows, kind, most, room;
 	int used;
 	uint8_t *ring;
 
@@ -111,11 +186,11 @@ int main(int argc, char **argv)
 		fprintf(stderr, "usage: cfast_host INPUTS\n");
 		return 2;
 	}
-	while (getline(&line, &room, in) > 0) {
+	while (getline(&line, &space, in) > 0) {
 		if (line[0] == '#' || line[0] == '\n')
 			continue;
-		if (sscanf(line, "%lld %lld %lld %lld %lld %n", &base, &block_bytes, &start, &limit, &rows, &used) != 5 ||
-		    rows < 0) {
+		if (sscanf(line, "%lld %lld %lld %lld %lld %lld %lld %lld %n", &base, &block_bytes, &start, &limit, &rows,
+			   &kind, &most, &room, &used) != 8 || rows < 0) {
 			fprintf(stderr, "not an input line: %.60s\n", line);
 			return 2;
 		}
@@ -134,6 +209,7 @@ int main(int argc, char **argv)
 			ring[i] = (uint8_t)(hi << 4 | lo);
 		}
 		one(base, block_bytes, rows, ring, n);
+		records(base, block_bytes, kind, most, room, ring, n);
 		free(ring);
 	}
 	free(line);

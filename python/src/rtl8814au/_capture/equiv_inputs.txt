@@ -5,7 +5,7 @@
 # differently, or made one of them fail. equivalence() runs these first, on every run, so a difference that
 # was found once cannot come back unseen. A line is one input, as _equiv.line_of() writes it:
 #
-#   base block_bytes start limit rows ring-as-hex
+#   base block_bytes start limit rows kind most room ring-as-hex
 #
 # Add a line when a run reports a difference (its result's "first" is the line), with a comment above it
 # that says what differed. Never remove one.

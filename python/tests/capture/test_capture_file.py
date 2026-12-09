@@ -369,24 +369,35 @@ class Refused(Base):
         self.assertIn('capture', _capture.__all__)
 
 
+def second_block_fails(test, fail):
+    """The record writer a capture is handed, whichever implementation serves it, with its second call (the
+    second block) ending in fail(fd) instead of writing."""
+    real = _impl.record_writer
+    calls = []
+
+    def hand_out():
+        write = real()
+
+        def breaking(fd, *args):
+            calls.append(1)
+            if len(calls) == 1:
+                return write(fd, *args)
+            return fail(fd)
+        return breaking
+    _impl.record_writer = hand_out
+    test.addCleanup(setattr, _impl, 'record_writer', real)
+
+
 class Failing(Base):
     def test_a_write_that_fails_ends_the_capture_with_the_file_whole(self):
         self.fk.script.extend([arrive(self.fk, 3), arrive(self.fk, 3, start=3)])
-        real = os.writev
-        calls = []
 
-        def full(fd, buffers):
-            calls.append(1)
-            if len(calls) == 1:
-                return real(fd, buffers)
-            os.write(fd, bytes(buffers[0])[:5])                 # a part of a record reaches the file, then:
+        def full(fd):
+            os.write(fd, records('pcapng', range(3, 4))[:5])    # a part of a record reaches the file, then:
             raise OSError(errno.ENOSPC, 'No space left on device')
-        _py.os.writev = full
-        try:
-            with self.assertRaises(CaptureError) as caught:
-                self.run_capture(max_frames=100)
-        finally:
-            _py.os.writev = real
+        second_block_fails(self, full)
+        with self.assertRaises(CaptureError) as caught:
+            self.run_capture(max_frames=100)
         error = caught.exception
         self.assertEqual((error.code, error.errno), ('kernel', errno.ENOSPC))
         self.assertIn('3 frames', error.message)
@@ -427,20 +438,12 @@ class Interrupted(Base):
 
     def test_an_interrupt_inside_a_write_cuts_the_file_back_to_its_last_whole_block(self):
         self.fk.script.extend([arrive(self.fk, 3), arrive(self.fk, 4, start=3)])
-        real = os.writev
-        calls = []
 
-        def interrupted(fd, buffers):
-            calls.append(1)
-            if len(calls) == 1:
-                return real(fd, buffers)
-            os.write(fd, bytes(buffers[0]) + bytes(buffers[1])[:7])
+        def interrupted(fd):
+            os.write(fd, records('pcapng', range(3, 4))[:35])   # a record's head and 7 of its bytes, then:
             raise KeyboardInterrupt()
-        _py.os.writev = interrupted
-        try:
-            result = self.returns(max_frames=100)
-        finally:
-            _py.os.writev = real
+        second_block_fails(self, interrupted)
+        result = self.returns(max_frames=100)
         self.assertEqual(self.data(), header('pcapng') + records('pcapng', range(3)))
         self.assertEqual((result.capture.ended, result.frames_written, result.capture.frames_unread,
                           result.capture.accounting), ('interrupted', 3, 4, 'exact'))
@@ -543,12 +546,13 @@ class EveryWayOut(Base):
     def test_an_interrupt_at_every_line_of_the_engine(self):
         self.sweep('line', 300)
 
+    # (the C helper's writer is one call where the Python writer is many: fewer places, about 150 against 200)
     def test_an_interrupt_wherever_one_can_arrive(self):
-        self.sweep('arrival', 150)
+        self.sweep('arrival', 120)
 
     def test_an_interrupt_wherever_one_can_arrive_with_a_clock_in_c(self):
         self.c_clock = True
-        self.sweep('arrival', 150)
+        self.sweep('arrival', 120)
 
 
 if __name__ == '__main__':
