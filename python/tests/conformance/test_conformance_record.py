@@ -293,7 +293,10 @@ class Refusals(unittest.TestCase):
         self.assertEqual(sorted(os.listdir(self.out)), ['refuse_set_channel_station.json',
                                                         'refuse_set_interface_flags_station.json'])
         ch, fl = self.load('refuse_set_channel_station'), self.load('refuse_set_interface_flags_station')
-        self.assertEqual((ch['error']['errno_name'], fl['error']['errno_name']), ('EOPNOTSUPP', 'EINVAL'))
+        # errno 95 on Linux has two names and the errno module gives ENOTSUP (as the recorded station fixture
+        # says); macOS numbers EOPNOTSUPP apart from ENOTSUP: the recorder names an errno as the host does
+        self.assertEqual((ch['error']['errno'], ch['error']['errno_name'], fl['error']['errno_name']),
+                         (errno.EOPNOTSUPP, errno.errorcode[errno.EOPNOTSUPP], 'EINVAL'))
         req = dict(linux.attrs_of(bytes.fromhex(fl['request']['attrs'])))
         self.assertNotIn(ATTR['NL80211_ATTR_IFTYPE'], req)  # flags alone: a request that cannot change the type
         self.assertEqual(req[ATTR['NL80211_ATTR_MNTR_FLAGS']], linux.nla(1, b''))
