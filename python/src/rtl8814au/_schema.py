@@ -10,7 +10,10 @@ catalog schema never means more than is checked.
 """
 import re
 
-ANNOTATIONS = frozenset(('description', 'default', 'title', 'examples', '$comment'))
+# x-live: the values come from the live adapter, checked by the op; x-policy: an SDK bound, not a hardware fact;
+# x-uapi-enum: the enum mirrors a uAPI enum of the vendored names (rule C3 compares them)
+ANNOTATIONS = frozenset(('description', 'default', 'title', 'examples', '$comment', 'x-live', 'x-policy',
+                         'x-uapi-enum'))
 KEYWORDS = frozenset(('type', 'enum', 'const', 'pattern', 'minimum', 'maximum', 'properties', 'required',
                       'additionalProperties', 'items', 'minItems', 'anyOf', '$ref'))
 

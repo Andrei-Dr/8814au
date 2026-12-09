@@ -94,8 +94,9 @@ def test_adapter_capabilities():
     assert 'NL80211_CMD_SET_CHANNEL' in r['commands']
     assert r['ciphers'] == ['WEP40', 'WEP104', 'TKIP', 'CCMP', 'AES_CMAC', 'SMS4', '00-0f-ac:9']
     assert r['features'] == ['SK_TX_STATUS', 'INACTIVITY_TIMER']
-    assert r['bands'] == {'2ghz': {'freqs': [2412, 2437], 'disabled': [2484]}, '5ghz': {'freqs': [5180, 5220],
-                                                                                         'disabled': []}}
+    # an edited wiphy without HT/VHT capabilities offers 20 MHz only
+    assert r['bands'] == {'2ghz': {'freqs': [2412, 2437], 'disabled': [2484], 'widths': [20], 'flags': {}},
+                          '5ghz': {'freqs': [5180, 5220], 'disabled': [], 'widths': [20], 'flags': {}}}
     assert valid(call('adapter.capabilities', {'adapter': 'wlan0'}, w=w))['phy'] == 'phy0'
     assert call('adapter.capabilities', {'adapter': 'phy1'})['error']['code'] == 'not_our_driver'
 

@@ -146,6 +146,40 @@ class Live(object):
                 return idx
         return self.iface(ref)['wiphy']
 
+    def channels(self, wiphy):
+        """The channels of WIPHY as the kernel sent them, one decoder for every op: {band (2ghz, 5ghz, ...): {'freqs':
+        {MHz: {'disabled', 'flags', 'max_tx_power_mbm'}}, 'widths': [MHz], 'ht_capa', 'vht_capa'}}. flags are the
+        frequency's flag attributes the map types (no_ir, radar, no_ht40_minus, ...), lowercase, in uAPI order;
+        widths come from the band's capabilities (IEEE 802.11-2020: HT Capability Information B1 = 40 MHz,
+        a VHT Capabilities element = 80 MHz, its Supported Channel Width Set B2-B3 = 160 MHz)."""
+        m = self.m
+        typed = m.map['sets']['nl80211_frequency_attr']
+        order = [n for n, _ in m.enums['nl80211_frequency_attr']]
+        flag_names = [n for n in order if typed.get(n) == 'flag' and n != 'NL80211_FREQUENCY_ATTR_DISABLED']
+        out = {}
+        for band, b in sorted((self.wiphys().get(wiphy, {}).get('NL80211_ATTR_WIPHY_BANDS') or {}).items()):
+            name = m.name('nl80211_band', band)
+            key = name[len('NL80211_BAND_'):].lower() if name else str(band)
+            freqs = {}
+            for f in b.get('NL80211_BAND_ATTR_FREQS', []):
+                if 'NL80211_FREQUENCY_ATTR_FREQ' not in f:
+                    continue
+                mw = f.get('NL80211_FREQUENCY_ATTR_MAX_TX_POWER')
+                freqs[f['NL80211_FREQUENCY_ATTR_FREQ']] = {
+                    'disabled': bool(f.get('NL80211_FREQUENCY_ATTR_DISABLED')),
+                    'flags': [n[len('NL80211_FREQUENCY_ATTR_'):].lower() for n in flag_names if f.get(n)],
+                    'max_tx_power_mbm': mw}
+            ht, vht = b.get('NL80211_BAND_ATTR_HT_CAPA'), b.get('NL80211_BAND_ATTR_VHT_CAPA')
+            widths = [20]
+            if ht is not None and ht & 0x2:
+                widths.append(40)
+            if vht is not None:
+                widths.append(80)
+                if (vht >> 2) & 0x3:
+                    widths.append(160)
+            out[key] = {'freqs': freqs, 'widths': widths, 'ht_capa': ht, 'vht_capa': vht}
+        return out
+
     def commands(self, wiphy):
         w = self.wiphys().get(wiphy, {})
         return set(self.m.name('nl80211_commands', c) for c in w.get('NL80211_ATTR_SUPPORTED_COMMANDS', []))
@@ -183,10 +217,20 @@ class Live(object):
             want = r['iftype']
             if want.startswith('$param:'):
                 want = args.get(want[len('$param:'):])
-            ok = want in self.iftypes(wiphy)
-            return ok, None if ok else 'interface type %s is not among this adapter\'s types' % want
+            have = self.iftypes(wiphy)
+            ok = want in have
+            return ok, None if ok else 'interface type %s is not among this adapter\'s types (it offers %s)' % (
+                want, ', '.join(sorted(have)))
         if 'monitor_flag' in r:
-            return self._monitor_flag(r['monitor_flag'], method)
+            flag = r['monitor_flag']
+            if flag.startswith('$param:'):
+                # each flag the call asks for, as the kernel names it (MONITOR_FLAG_<WORD>)
+                for f in args.get(flag[len('$param:'):]) or []:
+                    ok, why = self._monitor_flag(f.upper(), method)
+                    if not ok:
+                        return ok, why
+                return True, None
+            return self._monitor_flag(flag, method)
         if 'counter' in r:
             ok = ifname is not None and r['counter'] in self.stat_names(ifname)
             return ok, None if ok else 'the module has no counter %s' % r['counter']
@@ -210,9 +254,11 @@ class Live(object):
         if match == 'other_major':
             return False, 'the module was built from API %s, another MAJOR than this SDK\'s %s' % (
                 self.module()['rtw_api'], self.m.rtw_api)
-        if flag not in self.m.nl80211.get('monitor_flags_read', []):
+        read = self.m.nl80211.get('monitor_flags_read', [])
+        if flag not in read:
             return False, ('this driver build does not read the %s monitor flag: the kernel would accept the '
-                           'request and the driver would ignore it' % flag)
+                           'request and the driver would ignore it (it reads: %s)'
+                           % (flag.lower(), ', '.join(f.lower() for f in read) or 'none'))
         if match == 'same_major':
             since = tuple(int(x) for x in method.get('x-since', '1.0').split('.'))
             if self.module_minor() < since:

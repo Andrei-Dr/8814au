@@ -79,7 +79,7 @@
       "summary": "The manifest the SDK carries: its API id and versions, or one of its files (params, counters, nl80211, radiotap, catalog).",
       "params": [
         {"name": "part", "required": false,
-         "schema": {"enum": ["versions", "params", "counters", "nl80211", "radiotap", "catalog"], "default": "versions"}}
+         "schema": {"x-policy": "the manifest's own parts", "enum": ["versions", "params", "counters", "nl80211", "radiotap", "catalog"], "default": "versions"}}
       ],
       "result": {"name": "manifest", "schema": {"type": "object"}},
       "errors": [{"code": 5, "message": "invalid_argument"}, {"code": 8, "message": "timeout"}],
@@ -160,7 +160,7 @@
         {"name": "ifname", "required": true, "schema": {"$ref": "#/components/schemas/Ifname"}},
         {"name": "names", "required": false, "schema": {"type": "array", "items": {"type": "string"}},
          "description": "Only these counters (default all)."},
-        {"name": "domain", "required": false, "schema": {"enum": ["air", "usb", "host", "firmware", "policy"]},
+        {"name": "domain", "required": false, "schema": {"type": "string", "x-live": "a domain api/counters.json labels a counter with (the driver's stat table); counters.read refuses any other"},
          "description": "Only counters of this domain (needs the stat table: kind columns)."}
       ],
       "result": {"name": "counters", "schema": {"$ref": "#/components/schemas/Counters"}},
@@ -210,8 +210,8 @@
       "summary": "Read a bounded number of frames from a monitor interface and return each one's radiotap fields as parsed against the manifest, with the kernel's receive timestamp; the raw header and 802.11 bytes on request; a capture report says how the capture ended, what the kernel stored and dropped, and which engine ran.",
       "params": [
         {"name": "ifname", "required": true, "schema": {"$ref": "#/components/schemas/Ifname"}},
-        {"name": "max_frames", "required": false, "schema": {"type": "integer", "minimum": 1, "maximum": 1000, "default": 16}},
-        {"name": "wait_ms", "required": false, "schema": {"type": "integer", "minimum": 1, "maximum": 60000, "default": 2000},
+        {"name": "max_frames", "required": false, "schema": {"x-policy": "an SDK bound on one call's work", "type": "integer", "minimum": 1, "maximum": 1000, "default": 16}},
+        {"name": "wait_ms", "required": false, "schema": {"x-policy": "an SDK bound on one call's wait", "type": "integer", "minimum": 1, "maximum": 60000, "default": 2000},
          "description": "How long to wait for max_frames frames; the sample ends with capture.ended timeout after it."},
         {"name": "payload", "required": false, "schema": {"type": "boolean", "default": false},
          "description": "Also return rtap_raw, dot11 (hex) and fcs_len per frame."}
@@ -234,14 +234,14 @@
         {"name": "ifname", "required": true, "schema": {"$ref": "#/components/schemas/Ifname"}},
         {"name": "path", "required": true, "schema": {"type": "string", "pattern": "^/"},
          "description": "Absolute path of the file to create. An existing file is never overwritten (invalid_argument)."},
-        {"name": "format", "required": false, "schema": {"enum": ["pcapng", "pcap"], "default": "pcapng"}},
-        {"name": "snaplen", "required": false, "schema": {"type": "integer", "minimum": 1},
+        {"name": "format", "required": false, "schema": {"x-policy": "the file formats the engine writes", "enum": ["pcapng", "pcap"], "default": "pcapng"}},
+        {"name": "snaplen", "required": false, "schema": {"x-policy": "a byte count of at least one", "type": "integer", "minimum": 1},
          "description": "Bytes stored per frame, cut in the kernel; absent = whole frames."},
-        {"name": "duration_ms", "required": false, "schema": {"type": "integer", "minimum": 1, "maximum": 3600000},
+        {"name": "duration_ms", "required": false, "schema": {"x-policy": "an SDK bound on one capture's length", "type": "integer", "minimum": 1, "maximum": 3600000},
          "description": "Checked once per ring block, so the capture may run one block retire time past it; capture.duration_ms is the time it ran."},
-        {"name": "max_frames", "required": false, "schema": {"type": "integer", "minimum": 1},
+        {"name": "max_frames", "required": false, "schema": {"x-policy": "an SDK bound on one call's work", "type": "integer", "minimum": 1},
          "description": "Exact: the file holds at most this many frames."},
-        {"name": "max_bytes", "required": false, "schema": {"type": "integer", "minimum": 4096},
+        {"name": "max_bytes", "required": false, "schema": {"x-policy": "a file must hold its headers", "type": "integer", "minimum": 4096},
          "description": "Bounds the file size, headers included; the record that would cross it is not written."}
       ],
       "result": {"name": "file", "schema": {"$ref": "#/components/schemas/CaptureFile"}},
@@ -280,7 +280,7 @@
       "summary": "Change an interface's type (station, monitor, ap, adhoc), as iw dev IF set type. A type change to monitor starts with no monitor flags.",
       "params": [
         {"name": "ifname", "required": true, "schema": {"$ref": "#/components/schemas/Ifname"}},
-        {"name": "iftype", "required": true, "schema": {"enum": ["station", "monitor", "ap", "adhoc"]}}
+        {"name": "iftype", "required": true, "schema": {"$ref": "#/components/schemas/Iftype"}}
       ],
       "result": {"name": "interface", "schema": {"$ref": "#/components/schemas/IfaceType"}},
       "errors": [{"code": 1, "message": "not_found"}, {"code": 2, "message": "not_our_driver"}, {"code": 3, "message": "permission"}, {"code": 4, "message": "unsupported"}, {"code": 5, "message": "invalid_argument"}, {"code": 6, "message": "busy"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 9, "message": "drift"}, {"code": 10, "message": "kernel"}],
@@ -308,7 +308,7 @@
       "x-idempotent": true,
       "x-preconditions": [{"iface_type": "monitor", "fixed_by": "iface.set_type"}],
       "x-requires": [{"cmd": "NL80211_CMD_SET_INTERFACE"}, {"iftype": "monitor"},
-                     {"monitor_flag": "FCSFAIL", "when": {"param": "flags", "contains": "fcsfail"}},
+                     {"monitor_flag": "$param:flags"},
                      {"monitor_flag": "FCSFAIL", "when": {"iface_role": "vif"}}],
       "x-since": "1.0",
       "x-previous": {"type": "object", "required": ["flags"], "additionalProperties": false, "properties": {"flags": {"anyOf": [{"type": "array", "items": {"$ref": "#/components/schemas/MonitorFlag"}}, {"const": "unknown"}]}}},
@@ -316,13 +316,13 @@
     },
     {
       "name": "iface.set_channel",
-      "summary": "Tune a monitor interface: frequency in MHz, width in MHz (20, 40, 80: the chip has no 160 MHz) and, where the frequency alone does not say it, the center frequency. The result is the channel read back from the driver.",
+      "summary": "Tune a monitor interface: frequency in MHz, width in MHz and, where the frequency alone does not say it, the center frequency; the frequencies and widths this adapter offers now are in adapter.capabilities, and any other is refused before sending (a disabled channel with wrong_state). The result is the channel read back from the driver.",
       "params": [
         {"name": "ifname", "required": true, "schema": {"$ref": "#/components/schemas/Ifname"}},
         {"name": "freq", "required": true, "schema": {"$ref": "#/components/schemas/Freq"}},
-        {"name": "width", "required": false, "schema": {"enum": [20, 40, 80], "default": 20}},
+        {"name": "width", "required": false, "schema": {"type": "integer", "default": 20, "description": "MHz", "x-live": "the widths this adapter offers on the band: adapter.capabilities bands.<band>.widths"}},
         {"name": "center_freq1", "required": false, "schema": {"$ref": "#/components/schemas/Freq"},
-         "description": "Needed for 40 MHz on 2.4 GHz; on 5 GHz the SDK takes the standard 40 and 80 MHz blocks."}
+         "description": "Needed for 40 MHz on 2.4 GHz; on 5 GHz the SDK takes the standard 40, 80 and 160 MHz blocks (IEEE 802.11 channelization)."}
       ],
       "result": {"name": "channel", "schema": {"$ref": "#/components/schemas/Channel"}},
       "errors": [{"code": 1, "message": "not_found"}, {"code": 2, "message": "not_our_driver"}, {"code": 3, "message": "permission"}, {"code": 4, "message": "unsupported"}, {"code": 5, "message": "invalid_argument"}, {"code": 6, "message": "busy"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 9, "message": "drift"}, {"code": 10, "message": "kernel"}, {"code": 11, "message": "wrong_state"}],
@@ -352,7 +352,7 @@
       "x-safety": "reversible",
       "x-idempotent": true,
       "x-requires": [{"cmd": "NL80211_CMD_NEW_INTERFACE"}, {"iftype": "monitor"},
-                     {"monitor_flag": "FCSFAIL", "when": {"param": "flags", "contains": "fcsfail"}}],
+                     {"monitor_flag": "$param:flags"}],
       "x-since": "1.0",
       "x-previous": {"type": "object", "required": ["exists"], "additionalProperties": false, "properties": {"exists": {"type": "boolean"}}},
       "x-conformance": "iface_add_monitor"
@@ -381,11 +381,13 @@
       "Ifname": {"type": "string", "pattern": "^[A-Za-z0-9_.:-]{1,15}$"},
       "AdapterRef": {"type": "string", "pattern": "^[A-Za-z0-9_.:-]{1,15}$",
                      "description": "A wiphy name (phy0) or the name of any interface on the adapter."},
-      "Freq": {"type": "integer", "minimum": 2300, "maximum": 7200, "description": "MHz"},
-      "Safety": {"enum": ["read", "reversible", "disruptive", "transmit", "persistent"]},
+      "Freq": {"type": "integer", "description": "MHz", "x-live": "the frequencies this adapter lists now: adapter.capabilities bands.<band>.freqs (an op refuses any other before sending)"},
+      "Safety": {"x-policy": "the SDK's safety classes", "enum": ["read", "reversible", "disruptive", "transmit", "persistent"]},
       "Iftype": {"enum": ["unspecified", "adhoc", "station", "ap", "ap_vlan", "wds", "monitor", "mesh_point",
-                          "p2p_client", "p2p_go", "p2p_device", "ocb", "nan"]},
-      "MonitorFlag": {"enum": ["fcsfail"]},
+                          "p2p_client", "p2p_go", "p2p_device", "ocb", "nan"], "x-uapi-enum": "nl80211_iftype",
+                 "description": "nl80211's interface types; which ones an adapter takes is its own to say (adapter.capabilities iftypes, checked at call time)"},
+      "MonitorFlag": {"enum": ["fcsfail", "plcpfail", "control", "other_bss", "cook_frames", "active"], "x-uapi-enum": "nl80211_mntr_flags",
+                      "description": "nl80211's monitor flags; which ones the loaded driver reads is its build's to say (monitor.profile flags, checked at call time)"},
       "Identity": {
         "type": "object", "additionalProperties": false,
         "required": ["module", "kernel", "match", "adapters", "capture_engine"],
@@ -461,7 +463,7 @@
                                       "commands": {"type": "array", "items": {"type": "string"}},
                                       "ciphers": {"type": "array", "items": {"type": "string"}},
                                       "features": {"type": "array", "items": {"type": "string"}},
-                                      "bands": {"type": "object", "description": "per band (2ghz, 5ghz, ...): the frequencies (MHz) it lists, and those it lists as disabled", "additionalProperties": {"type": "object", "required": ["freqs", "disabled"], "additionalProperties": false, "properties": {"freqs": {"type": "array", "items": {"type": "integer"}}, "disabled": {"type": "array", "items": {"type": "integer"}}}}}}},
+                                      "bands": {"type": "object", "description": "per band (2ghz, 5ghz, ...), as this adapter reports it now: the frequencies (MHz) it lists, those it lists as disabled (under the regulatory domain in force), the channel widths (MHz) its HT and VHT capabilities offer, and each frequency's flags (no_ir, radar, no_ht40_minus, ...) where it has any. These, not the catalog, say which channels iface.set_channel takes.", "additionalProperties": {"type": "object", "required": ["freqs", "disabled", "widths", "flags"], "additionalProperties": false, "properties": {"freqs": {"type": "array", "items": {"type": "integer"}}, "disabled": {"type": "array", "items": {"type": "integer"}}, "widths": {"type": "array", "items": {"type": "integer"}}, "flags": {"type": "object", "additionalProperties": {"type": "array", "items": {"type": "string"}}}}}}}},
       "IfaceList": {"type": "object", "additionalProperties": false, "required": ["interfaces"],
                     "properties": {"interfaces": {"type": "array", "items": {"$ref": "#/components/schemas/IfaceType"}}}},
       "IfaceType": {"type": "object", "additionalProperties": false, "required": ["ifname", "ifindex", "wiphy", "iftype"],
@@ -493,15 +495,7 @@
                                                  "default": {"type": ["string", "null"]}, "text": {"type": "string"}}}}}},
       "MonitorProfile": {"type": "object", "additionalProperties": false,
                          "required": ["flags", "active", "radiotap_rx", "radiotap_tx", "tx_status", "tsft", "capture_engine"],
-                         "properties": {"flags": {"type": "object", "additionalProperties": false,
-                                                  "description": "per monitor flag cfg80211 accepts: honored (the driver reads it), accepted_ignored (cfg80211 takes it, this driver does not read it), refused (cfg80211 refuses it on this wiphy), unknown (the module names no manifest)",
-                                                  "required": ["fcsfail", "plcpfail", "control", "otherbss", "cook", "active"],
-                                                  "properties": {"fcsfail": {"$ref": "#/components/schemas/FlagVerdict"},
-                                                                 "plcpfail": {"$ref": "#/components/schemas/FlagVerdict"},
-                                                                 "control": {"$ref": "#/components/schemas/FlagVerdict"},
-                                                                 "otherbss": {"$ref": "#/components/schemas/FlagVerdict"},
-                                                                 "cook": {"$ref": "#/components/schemas/FlagVerdict"},
-                                                                 "active": {"$ref": "#/components/schemas/FlagVerdict"}}},
+                         "properties": {"flags": {"type": "object", "additionalProperties": {"$ref": "#/components/schemas/FlagVerdict"}, "description": "per monitor flag cfg80211 accepts: honored (the driver reads it), accepted_ignored (cfg80211 takes it, this driver does not read it), refused (cfg80211 refuses it on this wiphy), unknown (the module names no manifest) One key per nl80211 monitor flag (MonitorFlag)."},
                                         "active": {"$ref": "#/components/schemas/FcsfailActive"},
                                         "radiotap_rx": {"type": "object", "additionalProperties": false, "required": ["always", "conditional", "never"],
                                                         "description": "Rtap keys this build fills on every frame, on some (with the condition from api/radiotap.json), or never",

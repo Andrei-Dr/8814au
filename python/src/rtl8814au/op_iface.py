@@ -85,14 +85,12 @@ def adapter_capabilities(ctx, adapter):
     feats = w.get('NL80211_ATTR_FEATURE_FLAGS') or 0
     features = [n[len('NL80211_FEATURE_'):] for n, v in m.enums['nl80211_feature_flags'] if feats & v]
     bands = {}
-    for band, b in sorted((w.get('NL80211_ATTR_WIPHY_BANDS') or {}).items()):
-        name = m.name('nl80211_band', band)
-        key = name[len('NL80211_BAND_'):].lower() if name else str(band)
-        freqs = b.get('NL80211_BAND_ATTR_FREQS', [])
-        bands[key] = {'freqs': [f['NL80211_FREQUENCY_ATTR_FREQ'] for f in freqs
-                                if not f.get('NL80211_FREQUENCY_ATTR_DISABLED')],
-                      'disabled': [f['NL80211_FREQUENCY_ATTR_FREQ'] for f in freqs
-                                   if f.get('NL80211_FREQUENCY_ATTR_DISABLED')]}
+    for key, b in live.channels(idx).items():
+        fs = b['freqs']
+        bands[key] = {'freqs': [f for f in fs if not fs[f]['disabled']],
+                      'disabled': [f for f in fs if fs[f]['disabled']],
+                      'widths': b['widths'],
+                      'flags': dict((str(f), fs[f]['flags']) for f in fs if fs[f]['flags'])}
     return {'wiphy': idx, 'phy': w.get('NL80211_ATTR_WIPHY_NAME'), 'iftypes': types('NL80211_ATTR_SUPPORTED_IFTYPES'),
             'software_iftypes': types('NL80211_ATTR_SOFTWARE_IFTYPES'),
             'commands': sorted(live.commands(idx) - {None}),

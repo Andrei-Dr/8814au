@@ -6,8 +6,9 @@ from . import _capture
 from .op_write import _gauges
 from .ops import op
 
-# monitor flags cfg80211 accepts on any driver (nl80211_parse_mon_options): what the driver does with each
-FLAGS = ('fcsfail', 'plcpfail', 'control', 'otherbss', 'cook', 'active')
+def _flag_names(m):
+    """nl80211's monitor flags (the vendored nl80211_mntr_flags), as the catalog's MonitorFlag writes them."""
+    return m.schemas['MonitorFlag']['enum']
 
 
 def _flags(ctx, wiphy):
@@ -16,7 +17,7 @@ def _flags(ctx, wiphy):
     read = set(m.nl80211.get('monitor_flags_read', []))
     feats = ctx.live.wiphys().get(wiphy, {}).get('NL80211_ATTR_FEATURE_FLAGS') or 0
     out = {}
-    for f in FLAGS:
+    for f in _flag_names(m):
         if f == 'active':
             # cfg80211 refuses ACTIVE unless the wiphy has the feature bit
             has = feats & m.value('nl80211_feature_flags', 'NL80211_FEATURE_ACTIVE_MONITOR')

@@ -36,7 +36,8 @@ MAP = {
 def method(name, **kw):
     m = {'name': name, 'params': [{'name': 'ifname', 'required': True, 'schema': {'type': 'string'}},
                                   {'name': 'flags', 'required': False, 'schema': {'type': 'array'}},
-                                  {'name': 'iftype', 'required': False, 'schema': {'enum': ['station', 'monitor']}}],
+                                  {'name': 'iftype', 'required': False,
+                                   'schema': {'enum': ['station', 'monitor'], 'x-uapi-enum': 'nl80211_iftype'}}],
          'x-transport': [{'kind': 'nl80211', 'cmd': 'NL80211_CMD_SET_INTERFACE', 'attrs': ['NL80211_ATTR_IFINDEX']}],
          'errors': [{'code': i + 1, 'message': c} for i, c in enumerate(closure.CODES)],
          'x-privilege': 'CAP_NET_ADMIN', 'x-safety': 'reversible', 'x-idempotent': True,
@@ -102,10 +103,10 @@ class Closure(unittest.TestCase):
         pend = {'pending': [{'requires': {'monitor_flag': 'FCSFAIL'}, 'until': 'x'}]}
         self.assertEqual(closure.check(ok, MAP, FACTS, NAMES, pend, '1.0')[0], [])
         bad = copy.deepcopy(ok)
-        bad['methods'][0]['params'][2]['schema']['enum'].append('ap')
+        bad['methods'][0]['x-requires'][0]['iftype'] = '$param:kind'
         bad['methods'][0]['x-requires'][1]['when']['param'] = 'nope'
         e = closure.check(bad, MAP, FACTS, NAMES, pend, '1.0')[0]
-        self.assertTrue(any("iftype 'ap'" in x for x in e), e)
+        self.assertTrue(any('$param:kind: no such param' in x for x in e), e)
         self.assertTrue(any("'nope'" in x for x in e), e)
 
     def test_when_iface_role(self):
@@ -171,6 +172,27 @@ class Closure(unittest.TestCase):
         for code in ('invalid_argument', 'timeout', 'permission', 'drift', 'not_our_driver', 'unsupported',
                      'kernel', 'no_device'):
             self.assertTrue(any(code in x for x in miss), (code, miss))
+
+    def test_no_hand_bound_on_a_param(self):
+        # a param's minimum, maximum or enum is a copy of a hardware or regulatory fact unless it is SDK policy
+        # (x-policy) or a uAPI enum (x-uapi-enum, equal to the vendored names)
+        for sch in ({'type': 'integer', 'minimum': 2300}, {'type': 'integer', 'maximum': 7200}, {'enum': [20, 40]}):
+            m = method('a.b')
+            m['params'].append({'name': 'freq', 'required': False, 'schema': sch})
+            e = self.errs(cat={'openrpc': '1.3.2', 'methods': [m]})
+            self.assertTrue(any('param freq bounds its values by hand' in x for x in e), (sch, e))
+        m = method('a.b')
+        m['params'].append({'name': 'n', 'required': False,
+                            'schema': {'type': 'integer', 'minimum': 1, 'x-policy': 'an SDK limit'}})
+        self.assertEqual(self.errs(cat={'openrpc': '1.3.2', 'methods': [m]}), [])
+
+    def test_a_uapi_enum_equals_the_vendored_names(self):
+        cat = {'openrpc': '1.3.2', 'methods': [method('a.b')], 'components': {'schemas': {
+            'Iftype': {'enum': ['unspecified', 'station', 'monitor'], 'x-uapi-enum': 'nl80211_iftype'}}}}
+        self.assertEqual(self.errs(cat=cat), [])
+        cat['components']['schemas']['Iftype']['enum'] = ['station', 'monitor']
+        e = self.errs(cat=cat)
+        self.assertTrue(any('Iftype is not the vendored nl80211_iftype' in x for x in e), e)
 
     def test_duplicate_method(self):
         e = self.errs(cat={'openrpc': '1.3.2', 'methods': [method('a.b'), method('a.b')]})

@@ -8,9 +8,12 @@ from .op_counters import _stats
 from .op_iface import _iface_item, _width
 from .ops import Result, op
 
-# IEEE 802.11 5 GHz channelization: the center channel of every 40 and 80 MHz block (the chip has no 160 MHz)
+# IEEE 802.11-2020 Annex E, 5 GHz channelization: the center channel of every 40, 80 and 160 MHz block. A
+# protocol table: it only COMPUTES center_freq1; whether the adapter offers a width or a channel is the live
+# wiphy's to say (_live_channel).
 CENTERS = {40: (38, 46, 54, 62, 102, 110, 118, 126, 134, 142, 151, 159, 167, 175),
-           80: (42, 58, 106, 122, 138, 155, 171)}
+           80: (42, 58, 106, 122, 138, 155, 171),
+           160: (50, 114, 163)}
 
 
 def _iftype(m, name):
@@ -79,8 +82,8 @@ def iface_set_monitor_flags(ctx, ifname, flags):
                   changed=None if before == 'unknown' else True, previous={'flags': before})
 
 
-def _center(freq, width, center_freq1):
-    """The center frequency of the channel FREQ at WIDTH, or invalid_argument."""
+def _center(freq, width, center_freq1, band):
+    """The center frequency of the channel FREQ at WIDTH on BAND (the wiphy's band key), or invalid_argument."""
     def bad(msg):
         return Rtl8814auError('invalid_argument', msg, hint='iface.set_channel takes the primary channel\'s freq; '
                               'on 2.4 GHz a 40 MHz channel also needs center_freq1')
@@ -88,7 +91,7 @@ def _center(freq, width, center_freq1):
         if center_freq1 not in (None, freq):
             raise bad('a 20 MHz channel is centered on its own frequency, not %s' % center_freq1)
         return freq
-    if freq < 5000:
+    if band == '2ghz':
         if width != 40:
             raise bad('2.4 GHz has no %d MHz channels' % width)
         if center_freq1 is None:
@@ -96,6 +99,8 @@ def _center(freq, width, center_freq1):
         if abs(center_freq1 - freq) != 10:
             raise bad('center_freq1 %d is not 10 MHz from %d' % (center_freq1, freq))
         return center_freq1
+    if band != '5ghz':
+        raise bad('the SDK knows no %d MHz channel blocks on the %s band' % (width, band))
     ch = (freq - 5000) // 5
     for c in CENTERS.get(width, ()):
         if abs(ch - c) < width // 10 and (ch - c) % 4 == 2:
@@ -106,12 +111,56 @@ def _center(freq, width, center_freq1):
     raise bad('%d MHz is the primary channel of no %d MHz block' % (freq, width))
 
 
+def _offered(bands):
+    return '; '.join('%s: %s' % (k, ', '.join(str(f) for f in sorted(b['freqs']) if not b['freqs'][f]['disabled']))
+                     for k, b in sorted(bands.items()))
+
+
+def _live_channel(ctx, wiphy, freq, width, center_freq1):
+    """FREQ at WIDTH against the adapter's channels now (Live.channels): its center, or the refusal, nothing sent.
+    Not listed, or a width the band's capabilities do not offer: invalid_argument. Listed but disabled under the
+    regulatory domain in force, or a block over a disabled channel or one the kernel flags against this width:
+    wrong_state. A monitor may listen on a radar or no-IR channel (nl80211 refuses only a disabled one there), so
+    those only warn."""
+    bands = ctx.live.channels(wiphy)
+    band = [k for k, b in bands.items() if freq in b['freqs']]
+    if not band:
+        raise Rtl8814auError('invalid_argument', '%d MHz is not a channel of this adapter; nothing was sent' % freq,
+                             hint='its channels now (adapter.capabilities): %s' % _offered(bands))
+    band = band[0]
+    b = bands[band]
+    if width not in b['widths']:
+        raise Rtl8814auError('invalid_argument', 'this adapter offers no %d MHz channels on %s; nothing was sent'
+                             % (width, band), hint='it offers %s MHz there' % ', '.join(str(x) for x in b['widths']))
+    center = _center(freq, width, center_freq1, band)
+    span = range(center - width // 2 + 10, center + width // 2, 20)
+    gone = [f for f in span if f not in b['freqs'] or b['freqs'][f]['disabled']]
+    if gone:
+        raise Rtl8814auError('wrong_state', 'the %d MHz channel at %d MHz takes %s MHz, which this adapter %s now; '
+                             'nothing was sent' % (width, freq, ', '.join(str(f) for f in gone),
+                                                   'lists as disabled' if all(f in b['freqs'] for f in gone)
+                                                   else 'does not list'),
+                             hint='the regulatory domain in force disables it; pick another channel (its channels: '
+                             '%s)' % _offered({band: b}))
+    no = {40: 'no_ht40_plus' if center > freq else 'no_ht40_minus', 80: 'no_80mhz', 160: 'no_160mhz'}.get(width)
+    flagged = [f for f in span if no and no in b['freqs'][f]['flags']]
+    if flagged:
+        raise Rtl8814auError('wrong_state', 'the kernel flags %s MHz %s, so this %d MHz channel cannot be used now; '
+                             'nothing was sent' % (', '.join(str(f) for f in flagged), no, width),
+                             hint='a narrower width, or another channel')
+    radar = [f for f in span if set(b['freqs'][f]['flags']) & {'radar', 'no_ir'}]
+    if radar:
+        ctx.warnings.append('%s MHz is a radar or no-IR channel here: a monitor listens there; nothing transmits'
+                            % ', '.join(str(f) for f in radar))
+    return center
+
+
 @op('iface.set_channel')
 def iface_set_channel(ctx, ifname, freq, width=20, center_freq1=None):
     live = ctx.live
     m = ctx.manifest
-    live.iface(ifname)
-    center = _center(freq, width, center_freq1)
+    i = live.iface(ifname)
+    center = _live_channel(ctx, i['wiphy'], freq, width, center_freq1)
     now = live.refresh_iface(ifname)
     before = _channel(m, now)
     want = {'freq': freq, 'width': width, 'center_freq1': center}

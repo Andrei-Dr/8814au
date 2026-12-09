@@ -24,6 +24,9 @@
 - a method's errors declare every code the call path can answer for it
   (returnable(): from its privilege, safety, params, preconditions,
   requirements and x-transport), each with its number.
+- rule C12: a param bounds its values (minimum, maximum, enum) only as SDK
+  policy (x-policy) or as a uAPI enum (x-uapi-enum, equal to the vendored
+  names): hardware and regulatory values come from the live adapter.
 - no param takes the name of a call option (allow, dry_run, timeout_ms,
   strict): an exported tool carries both in one input object.
 - x-params-any-of (a call gives at least one param of each group): every group
@@ -210,6 +213,8 @@ def check(cat, mp, facts, names, pending, lock):
             errs.append('%s: x-previous on a read op' % where)
         if 'file' in m.get('x-effects', []) and 'path' not in params:
             errs.append('%s: x-effects file needs a path param (the file it creates)' % where)
+        for pname, p in params.items():
+            _bounds(where, pname, p.get('schema', {}), cat.get('components', {}).get('schemas', {}), errs)
         for group in m.get('x-params-any-of', []):
             _check_any_of(where, group, params, errs)
         for r in m.get('x-requires', []):
@@ -232,12 +237,11 @@ def check(cat, mp, facts, names, pending, lock):
                 continue
             values = [value]
             if isinstance(value, str) and value.startswith('$param:'):
-                p = params.get(value[len('$param:'):])
-                en = p and p.get('schema', {}).get('enum')
-                if not en:
-                    errs.append('%s: x-requires %s %s: no such param with an enum' % (where, kind, value))
-                    continue
-                values = en
+                # the value a call gives is judged against the live module at call time (x-requires is read by
+                # discovery), so C3 checks only that the param exists
+                if value[len('$param:'):] not in params:
+                    errs.append('%s: x-requires %s %s: no such param' % (where, kind, value))
+                continue
             if kind == 'cmd' and value not in advertised:
                 errs.append("%s: x-requires cmd %s is not advertised in a wiphy dump (nl80211.map.json "
                             "advertised_commands), so no module can be proven to have it" % (where, value))
@@ -255,6 +259,14 @@ def check(cat, mp, facts, names, pending, lock):
                     errs.append("%s: x-requires cmd %s reaches no cfg80211 op of the driver" % (where, v))
                 else:
                     errs.append("%s: x-requires %s %r: not in the facts and not in api/pending.json" % (where, kind, v))
+    for key, sch in sorted(cat.get('components', {}).get('schemas', {}).items()):
+        enum = sch.get('x-uapi-enum') if isinstance(sch, dict) else None
+        if enum is None:
+            continue
+        if enum not in names:
+            errs.append('openrpc.json: %s names x-uapi-enum %s, which the vendored names do not have' % (key, enum))
+        elif sch.get('enum') != uapi_words(names, enum):
+            errs.append('openrpc.json: %s is not the vendored %s (%s)' % (key, enum, ', '.join(uapi_words(names, enum))))
     for (k, v), used in sorted(pend.items()):
         if _present(k, v, facts, names, mp):
             errs.append('pending.json: %s %s is stale: the facts carry it now; remove the entry' % (k, v))
@@ -262,6 +274,45 @@ def check(cat, mp, facts, names, pending, lock):
             errs.append('pending.json: %s %s is pending but no method requires it' % (k, v))
     listed = ['%s %s' % kv for kv, used in sorted(pend.items()) if used]
     return errs, listed
+
+
+def uapi_words(names, enum):
+    """The values of uAPI ENUM as the catalog writes them: lowercase, the enum's common prefix stripped, its
+    sentinels (__*, NUM_*, *_MAX, *_AFTER_LAST) left out."""
+    vals = [n for n, _ in names.get(enum, []) if not n.startswith(('__', 'NUM_'))
+            and not n.endswith(('_MAX', '_AFTER_LAST'))]
+    if not vals:
+        return []
+    pre = vals[0]
+    for v in vals[1:]:
+        while not v.startswith(pre):
+            pre = pre[:-1]
+    pre = pre[:pre.rfind('_') + 1]
+    return [v[len(pre):].lower() for v in vals]
+
+
+def _bounds(where, pname, schema, comps, errs, seen=()):
+    """Rule C12: a param schema bounds its values (minimum, maximum, enum) only as SDK policy (x-policy) or as a
+    uAPI enum (x-uapi-enum); any other bound is a hand copy of what the live adapter or the facts report."""
+    if not isinstance(schema, dict):
+        return
+    ref = schema.get('$ref', '')
+    if ref.startswith('#/components/schemas/'):
+        key = ref.split('/')[-1]
+        if key in seen:
+            return
+        _bounds(where, pname, comps.get(key, {}), comps, errs, seen + (key,))
+    allowed = 'x-policy' in schema or ('x-uapi-enum' in schema and not ({'minimum', 'maximum'} & set(schema)))
+    if not allowed and {'minimum', 'maximum', 'enum'} & set(schema):
+        errs.append('%s: param %s bounds its values by hand (%s): take them from the live adapter or the facts, '
+                    'or mark an SDK limit x-policy' % (where, pname, ', '.join(sorted({'minimum', 'maximum', 'enum'}
+                                                                                    & set(schema)))))
+    if 'items' in schema:
+        _bounds(where, pname, schema['items'], comps, errs, seen)
+    for v in (schema.get('properties') or {}).values():
+        _bounds(where, pname, v, comps, errs, seen)
+    for v in schema.get('anyOf') or []:
+        _bounds(where, pname, v, comps, errs, seen)
 
 
 def _check_any_of(where, group, params, errs):
@@ -297,7 +348,11 @@ def _check_precondition(where, pre, cat, facts, names, mp, errs):
         errs.append('%s: x-preconditions fixed_by %s is not a method of the catalog' % (where, pre.get('fixed_by')))
         return
     p = [x for x in fix[0].get('params', []) if x['name'] == 'iftype']
-    if not p or want not in p[0].get('schema', {}).get('enum', []):
+    sch = p[0].get('schema', {}) if p else {}
+    ref = sch.get('$ref', '')
+    if ref.startswith('#/components/schemas/'):
+        sch = cat.get('components', {}).get('schemas', {}).get(ref.split('/')[-1], {})
+    if not p or want not in sch.get('enum', []):
         errs.append('%s: x-preconditions fixed_by %s cannot set iftype %s' % (where, fix[0]['name'], want))
 
 

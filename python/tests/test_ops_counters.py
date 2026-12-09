@@ -67,3 +67,13 @@ def test_a_module_without_rtw_api_gives_unlabeled_counters():
 def test_errors():
     assert call('counters.read', {'ifname': 'wlan7'})['error']['code'] == 'not_found'
     assert call('counters.read', {'ifname': 'wlan9'})['error']['code'] == 'not_our_driver'
+
+
+def test_a_domain_the_stat_table_does_not_label_is_refused(monkeypatch):
+    # the domains come from the driver's stat table (api/counters.json), never from the catalog
+    labeled = {'counters': [dict(c, kind='counter', scope='interface', unit='frames', domain='air')
+                            for c in M.counters['counters']]}
+    monkeypatch.setattr(M, 'counters', labeled)
+    env = call('counters.read', {'ifname': 'wlan0', 'domain': 'space'})
+    assert env['error']['code'] == 'invalid_argument' and 'air' in env['error']['hint']
+    assert call('counters.read', {'ifname': 'wlan0', 'domain': 'air'})['ok'] is True

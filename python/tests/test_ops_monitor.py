@@ -30,9 +30,10 @@ def test_profile_of_this_build():
     c, _ = caller(fake.with_live_gauges(monitor_world()))
     r = valid(c.call('monitor.profile', {'ifname': 'wlan0'}))
     # the manifest of this tree: monitor_flags_read is [] until fcsfail lands, so fcsfail is accepted and ignored
+    # one key per nl80211 monitor flag (the vendored names)
     assert r['flags'] == {'fcsfail': 'accepted_ignored', 'plcpfail': 'accepted_ignored',
-                          'control': 'accepted_ignored', 'otherbss': 'accepted_ignored', 'cook': 'accepted_ignored',
-                          'active': 'refused'}
+                          'control': 'accepted_ignored', 'other_bss': 'accepted_ignored',
+                          'cook_frames': 'accepted_ignored', 'active': 'refused'}
     assert r['active'] == {'fcsfail_if': False, 'fcsfail_vif': False}
     rx = r['radiotap_rx']
     assert set(rx['always']) >= {'it_len', 'flags', 'fcs_ok', 'freq', 'band', 'modulation', 'rx_flags'}

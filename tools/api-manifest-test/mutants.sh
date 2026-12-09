@@ -202,6 +202,13 @@ mutant "a method stops declaring an error the call path returns" api/openrpc.jso
 	's/(\{"code": 8, "message": "timeout"\}, )//' \
 	'errors does not declare timeout'
 
+mutant "a hand range on a frequency" api/openrpc.json \
+	's/"Freq": \{"type": "integer", "description": "MHz"/"Freq": {"type": "integer", "minimum": 2300, "description": "MHz"/' \
+	'param freq bounds its values by hand'
+mutant "a monitor flag list that is not the kernel's" api/openrpc.json \
+	's/("MonitorFlag": \{"enum": \["fcsfail")[^\]]*\]/$1]/' \
+	'MonitorFlag is not the vendored nl80211_mntr_flags'
+
 echo "$((total - fail)) of $total mutants killed$([ "$skipped" -gt 0 ] && echo ", $skipped skipped (Python < 3.11)")"
 rm -rf "$tmp"
 [ "$fail" -eq 0 ]

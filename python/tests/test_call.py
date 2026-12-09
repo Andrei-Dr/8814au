@@ -99,7 +99,7 @@ def test_fcsfail_refused_without_sending_when_the_module_does_not_read_it():
     env, t = call('iface.set_monitor_flags', {'ifname': 'wlan0', 'flags': ['fcsfail']}, w=monitor_world())
     assert env['ok'] is False
     assert env['error']['code'] == 'unsupported'
-    assert 'FCSFAIL' in env['error']['message']
+    assert 'fcsfail' in env['error']['message']
     assert t.sent == []
 
 
