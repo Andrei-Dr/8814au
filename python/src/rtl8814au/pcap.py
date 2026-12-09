@@ -50,6 +50,7 @@ PACKET_OVERHEAD = PACKET.size + 4
 _U32 = struct.Struct('=I')
 _OPTION = struct.Struct('=HH')          # code, length; the value follows, padded
 _OPT_END, _SHB_USERAPPL, _IF_NAME, _IF_DESCRIPTION, _IF_TSRESOL, _IF_FILTER = 0, 4, 2, 3, 9, 11
+_IF_TSOFFSET = 14                       # seconds added to every timestamp of the interface, signed 64-bit
 _NANOSECONDS = b'\x09'                  # if_tsresol: 10^-9 s
 
 
@@ -270,7 +271,7 @@ def _about(about, opts):
 
 def _read_pcapng(data, on_other_linktype, cls):
     order = None
-    interfaces = []                     # per interface of the current section: its if_tsresol
+    interfaces = []                     # per interface of the current section: (if_tsresol, if_tsoffset ns)
     linktype = snaplen = None
     about = {'userappl': None, 'if_name': None, 'if_description': None, 'info': None, 'filter': None}
     frames, at, end = [], 0, len(data)
@@ -310,7 +311,12 @@ def _read_pcapng(data, on_other_linktype, cls):
             if linktype is None:
                 linktype, snaplen = its_type, its_snaplen
                 _about(about, opts)
-            interfaces.append((opts.get(_IF_TSRESOL) or b'\x06')[0])            # 10^-6 unless it says
+            offset = opts.get(_IF_TSOFFSET, bytes(8))
+            if len(offset) != 8:
+                raise _refuse('the interface block at %d has an if_tsoffset of %d bytes' % (at, len(offset)))
+            # per interface: its if_tsresol (10^-6 unless it says) and its if_tsoffset in nanoseconds
+            interfaces.append(((opts.get(_IF_TSRESOL) or b'\x06')[0],
+                               struct.unpack(order + 'q', offset)[0] * 1000000000))
         elif kind == PACKET_BLOCK:
             if len(body) < 20:
                 raise _refuse('a packet block of %d bytes at %d' % (total, at))
@@ -320,7 +326,8 @@ def _read_pcapng(data, on_other_linktype, cls):
                               % (at, ifid, len(interfaces)))
             if 20 + cap > len(body):
                 raise _refuse('the packet block at %d stores %d bytes in a body of %d' % (at, cap, len(body)))
-            frames.append(_frame(cls, _ns(high << 32 | low, interfaces[ifid]), orig, bytes(body[20:20 + cap])))
+            tsresol, offset = interfaces[ifid]
+            frames.append(_frame(cls, _ns(high << 32 | low, tsresol) + offset, orig, bytes(body[20:20 + cap])))
         elif kind in (2, 3):
             # a packet that the SDK does not read (the obsolete packet block, the simple packet block without a
             # timestamp): stepping over it would lose a frame without a word

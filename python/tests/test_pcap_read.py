@@ -43,11 +43,15 @@ def option(order, code, value):
     return struct.pack(order + 'HH', code, len(value)) + value + bytes(-len(value) % 4)
 
 
-def pcapng_file(order, records, linktype=127, tsresol=None, extra=b''):
+def pcapng_file(order, records, linktype=127, tsresol=None, extra=b'', tsoffset=None):
     """A pcapng file in byte order order: a section, one interface, then extra blocks, then one enhanced
-    packet block per record; tsresol is the if_tsresol byte (None: no option, microseconds)."""
+    packet block per record; tsresol is the if_tsresol byte (None: no option, microseconds), tsoffset the
+    if_tsoffset value (seconds, or raw bytes to write as the option's value; None: no option)."""
     shb = block(order, 0x0a0d0d0a, struct.pack(order + 'IHHq', 0x1a2b3c4d, 1, 0, -1))
-    opts = b'' if tsresol is None else option(order, 9, bytes([tsresol])) + struct.pack(order + 'HH', 0, 0)
+    opts = b'' if tsresol is None else option(order, 9, bytes([tsresol]))
+    if tsoffset is not None:
+        opts += option(order, 14, tsoffset if isinstance(tsoffset, bytes) else struct.pack(order + 'q', tsoffset))
+    opts += struct.pack(order + 'HH', 0, 0) if opts else b''
     idb = block(order, 1, struct.pack(order + 'HHI', linktype, 0, 262144) + opts)
     out = [shb, idb, extra]
     for ticks, orig, data in records:
@@ -109,6 +113,18 @@ class Pcapng(unittest.TestCase):
             for order in '<>':
                 got = pcap.parse(pcapng_file(order, [(ticks, len(ACK), NOFCS + ACK)], tsresol=tsresol))
                 self.assertEqual([f.ts_ns for f in got.frames], [ns], (tsresol, order))
+
+    def test_the_interface_time_offset_is_added(self):
+        # if_tsoffset: seconds to add to every timestamp of the interface (signed)
+        for offset in (100, -5, 0):
+            for order in '<>':
+                got = pcap.parse(pcapng_file(order, [(TS, 30, NOFCS + ACK)], tsresol=9, tsoffset=offset))
+                self.assertEqual([f.ts_ns for f in got.frames], [TS + offset * 10**9], (offset, order))
+
+    def test_a_time_offset_that_is_not_eight_bytes_is_refused(self):
+        with self.assertRaises(CaptureError) as caught:
+            pcap.parse(pcapng_file('<', [(TS, 30, NOFCS + ACK)], tsresol=9, tsoffset=b'\x01\x02\x03\x04'))
+        self.assertEqual(caught.exception.code, 'invalid_argument')
 
     def test_blocks_the_sdk_does_not_write_are_stepped_over(self):
         # a name resolution block and an interface statistics block, as dumpcap writes them
