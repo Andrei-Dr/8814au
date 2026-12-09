@@ -113,7 +113,13 @@ class SpoolWriter(object):
         self.close()
 
     def write_block(self, block):
-        """Append one block of a capture (a Block that blocks() lent) as the ring holds it."""
+        """Append one block of a capture (a Block that blocks() lent) as the ring holds it. A block that was
+        given back already is refused: its bytes are the kernel's again."""
+        try:
+            block._lease[0:0]
+        except ValueError:
+            raise CaptureError('invalid_argument', 'block %d was given back; its bytes can no longer be read'
+                               % block.seq) from None
         self._record(block.seq, block._lease, block.base, block.used)
 
     def write_bytes(self, seq, data):

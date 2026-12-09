@@ -165,6 +165,19 @@ class Spool(Base):
             spool.convert(self.path, target, 'pcap')
         self.assertEqual(self.data(target), b'theirs')
 
+    def test_a_block_that_was_given_back_cannot_be_written(self):
+        self.fk.script.extend([arrive(self.fk, 2), arrive(self.fk, 2, start=2)])
+        cap = session._open(self.fk, 'full', 65536, 4, 100, self.fk.clock)
+        it = cap.blocks(timeout_ms=300)
+        first = next(it)
+        next(it)                                        # the first block went back to the kernel
+        with spool.create(self.path) as out:
+            with self.assertRaises(CaptureError) as caught:
+                out.write_block(first)
+        self.assertEqual(caught.exception.code, 'invalid_argument')
+        self.assertEqual(spool.read(self.path).blocks, [])
+        cap.close()
+
     def test_arguments(self):
         for kw in (dict(path='relative.spool'), dict(snaplen=0), dict(info={'a b': 'x'}), dict(ifname=3)):
             args = dict(path=self.dir + '/n.spool')
