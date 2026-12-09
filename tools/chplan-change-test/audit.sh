@@ -44,7 +44,11 @@
 #      function that writes it without the lock, where the plan of load time
 #      is recorded, runs before registration only: the MP test mode's second
 #      read of the chip info chooses a plan into the HAL data and records
-#      nothing.
+#      nothing;
+#   9. the choice of an AP's channel (rtw_choose_shortest_waiting_ch())
+#      works on the device's own copy of the set, one choice at a time: it
+#      allocates nothing, so it never answers "no channel" for want of
+#      memory.
 #
 # Environment: ROOT (the driver source tree, default ../..), so that the
 # negative tests can run the audit on scratch trees.
@@ -463,6 +467,25 @@ audit() {
 		echo "rtw_recv.c: a received frame must not take the lock of the channel set or walk it ($n uses): one atomic count per scan step ($n2 of 1), added by sitesurvey_cmd_hdl() ($n3 of 1)"
 		bad=1
 	}
+	# the choice of an AP's channel cannot fail for memory and answer "no channel" for a plan that has one: it copies
+	# the set into the device's own buffer (rf_ctl_t, choose_chset) and works on it, one choice at a time under
+	# choose_chset_mutex (which rtw_rfctl_init() and rtw_rfctl_deinit() make and free), and returns nothing inside it
+	n=$(body "$root/core/rtw_mlme_ext.c" '^bool rtw_choose_shortest_waiting_ch\(' | code | awk '
+		/rtw_(z|v)?malloc\(|rtw_mfree\(/ { alloc++ }
+		/^\t_enter_critical_mutex_lock\(&rfctl->choose_chset_mutex, NULL\);$/ { if (held || done) bad++; held = 1; en++; next }
+		/^\t_exit_critical_mutex\(&rfctl->choose_chset_mutex, NULL\);$/ { if (!held) bad++; held = 0; done = 1; ex++; next }
+		/choose_chset_mutex/ { bad++ }
+		/^\tchset = rfctl->choose_chset;$/ { if (!held) bad++; cp++; next }
+		/^\tchset_num = rtw_rfctl_chset_snapshot\(rfctl, chset\);$/ { if (!held || cp != 1) bad++; sn++; next }
+		/(^|[^A-Za-z0-9_])chset([^A-Za-z0-9_]|$)/ && !/^\tRT_CHANNEL_INFO \*chset;$/ && (!held || sn != 1) { bad++ }
+		/(^|[^A-Za-z0-9_])return([^A-Za-z0-9_]|$)/ && held { bad++ }
+		END { printf "%d %d %d %d %d %d\n", alloc, en, ex, cp, sn, bad }')
+	n2=$(body "$root/core/rtw_mlme_ext.c" '^void rtw_rfctl_init\(' | code | grep -c '^	_rtw_mutex_init(&rfctl->choose_chset_mutex);$')
+	n3=$(body "$root/core/rtw_mlme_ext.c" '^void rtw_rfctl_deinit\(' | code | grep -c '^	_rtw_mutex_free(&rfctl->choose_chset_mutex);$')
+	[ "$n" = "0 1 1 1 1 0" ] && [ "$n2" = 1 ] && [ "$n3" = 1 ] || {
+		echo "rtw_choose_shortest_waiting_ch() must work on the device's copy of the set under choose_chset_mutex, allocate nothing and return nothing inside it (allocations, locks, unlocks, copies, snapshots, outside uses or returns: $n; want 0 1 1 1 1 0), with the mutex made by rtw_rfctl_init() ($n2 of 1) and freed by rtw_rfctl_deinit() ($n3 of 1)"
+		bad=1
+	}
 	# every symbol of a not-built row, and CONFIG_DFS_MASTER (scan.awk passes over the non-occupancy helpers), is fenced
 	for s in CONFIG_DFS_MASTER $(awk '$1 == "not-built" { n = split($4, a, ","); for (i = 1; i <= n; i++) print a[i] }' "$table" | sort -u); do
 		grep -Eq "^fence $s( |\$)" "$table" || { echo "table: $s has no fence row"; bad=1; }
@@ -574,6 +597,13 @@ selftest() {
 	neg "a scan steps on a channel the set in force does not have" $m 's/\t\t\tif \(step != RTW_SCAN_STEP_SKIP\)\n\t\t\t\tbreak;\n\t\t\tss->channel_idx\+\+;\n/\t\t\tbreak;\n/'
 	neg "a P2P scan steps on a channel the set in force does not have" $m 's/\t\t\tif \(p2p_step != RTW_SCAN_STEP_SKIP\) \{/\t\t\tif (1) {/'
 	neg "a P2P scan probes a channel the set scans passively" $m 's/\t\t\t\tscan_type = p2p_step == RTW_SCAN_STEP_PASSIVE \? SCAN_PASSIVE : SCAN_ACTIVE;/\t\t\t\tscan_type = SCAN_ACTIVE;/'
+	neg "the choice of an AP's channel copies the set into memory it allocates" $m 's/\tchset = rfctl->choose_chset;\n/\tchset = rtw_malloc(sizeof(RT_CHANNEL_INFO) * MAX_CHANNEL_NUM);\n\tif (!chset)\n\t\treturn _FALSE;\n/'
+	neg "two choices of an AP's channel fill the device's copy at once" $m 's/\t_enter_critical_mutex_lock\(&rfctl->choose_chset_mutex, NULL\);\n//'
+	neg "the choice of an AP's channel reads the copy after another choice may refill it" $m 's/\t_exit_critical_mutex\(&rfctl->choose_chset_mutex, NULL\);\n//; s/(\tchset_num = rtw_rfctl_chset_snapshot\(rfctl, chset\);\n)/$1\t_exit_critical_mutex(&rfctl->choose_chset_mutex, NULL);\n/'
+	neg "the choice of an AP's channel gives up when its wait for the copy is interrupted" $m 's/\t_enter_critical_mutex_lock\(&rfctl->choose_chset_mutex, NULL\);\n/\tif (_enter_critical_mutex(&rfctl->choose_chset_mutex, NULL))\n\t\treturn _FALSE;\n/'
+	neg "the choice of an AP's channel returns holding the copy" $m 's/(\tchset_num = rtw_rfctl_chset_snapshot\(rfctl, chset\);\n)/$1\tif (!chset_num)\n\t\treturn _FALSE;\n/'
+	neg "the mutex of the AP channel copy is never made" $m 's/\t_rtw_mutex_init\(&rfctl->choose_chset_mutex\);\n//'
+	neg "the mutex of the AP channel copy is never freed" $m 's/\t_rtw_mutex_free\(&rfctl->choose_chset_mutex\);\n//'
 	neg "the operating channel of an invitation is scanned as it came" $m 's/(\t\tif \(pwdinfo->rx_invitereq_info\.scan_op_ch_only\) \{\n)/$1\t\t\tscan_ch = pwdinfo->rx_invitereq_info.operation_ch[ss->channel_idx];\n/'
 	neg "a step of the scan goes by the scan type of its start" $m 's/scan_type = step == RTW_SCAN_STEP_PASSIVE \? SCAN_PASSIVE : SCAN_ACTIVE;/scan_type = (ch->flags & RTW_IEEE80211_CHAN_PASSIVE_SCAN) ? SCAN_PASSIVE : SCAN_ACTIVE;/'
 	neg "a step of the scan does not ask the set in force for the scan type" $m 's/\t\t\t\tch_set_idx >= 0 && rfctl->channel_set\[ch_set_idx\]\.ScanType == SCAN_PASSIVE,\n/\t\t\t\tfalse,\n/'

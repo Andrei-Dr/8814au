@@ -286,6 +286,7 @@ void rtw_rfctl_init(_adapter *adapter)
 	init_channel_list(adapter, rfctl->channel_set, &rfctl->channel_list);
 
 	_rtw_mutex_init(&rfctl->offch_mutex);
+	_rtw_mutex_init(&rfctl->choose_chset_mutex);
 #ifdef CONFIG_IOCTL_CFG80211
 	rtw_regd_flags_init(rfctl);
 #endif
@@ -315,6 +316,7 @@ void rtw_rfctl_deinit(_adapter *adapter)
 	/* nothing schedules the work any more: the command thread has stopped */
 	rtw_regd_flags_stop(rfctl);
 #endif
+	_rtw_mutex_free(&rfctl->choose_chset_mutex);
 	_rtw_mutex_free(&rfctl->offch_mutex);
 	_rtw_spinlock_free(&rfctl->chset_lock);
 
@@ -670,10 +672,12 @@ bool rtw_choose_shortest_waiting_ch(struct rf_ctl_t *rfctl, u8 sel_ch, u8 max_bw
 		return _FALSE;
 	}
 
-	/* one generation of the channel set for the whole choice, read outside its lock (drv_types.h) */
-	chset = rtw_malloc(sizeof(RT_CHANNEL_INFO) * MAX_CHANNEL_NUM);
-	if (!chset)
-		return _FALSE;
+	/*
+	 * one generation of the channel set for the whole choice, read outside
+	 * its lock: the device's copy, one choice at a time (drv_types.h)
+	 */
+	_enter_critical_mutex_lock(&rfctl->choose_chset_mutex, NULL);
+	chset = rfctl->choose_chset;
 	chset_num = rtw_rfctl_chset_snapshot(rfctl, chset);
 
 	/* full search and narrow bw judegement first to avoid potetial judegement timing issue */
@@ -713,7 +717,7 @@ bool rtw_choose_shortest_waiting_ch(struct rf_ctl_t *rfctl, u8 sel_ch, u8 max_bw
 			if (!rtw_chset_is_chbw_valid(chset, ch, bw, offset))
 				continue;
 
-			if ((d_flags & RTW_CHF_NON_OCP) && rtw_chset_is_chbw_non_ocp(rfctl->channel_set, ch, bw, offset))
+			if ((d_flags & RTW_CHF_NON_OCP) && rtw_chset_is_chbw_non_ocp(chset, ch, bw, offset))
 				continue;
 
 			if ((d_flags & RTW_CHF_DFS) && rtw_is_dfs_chbw(ch, bw, offset))
@@ -753,7 +757,7 @@ bool rtw_choose_shortest_waiting_ch(struct rf_ctl_t *rfctl, u8 sel_ch, u8 max_bw
 		}
 	}
 
-	rtw_mfree((u8 *)chset, sizeof(RT_CHANNEL_INFO) * MAX_CHANNEL_NUM);
+	_exit_critical_mutex(&rfctl->choose_chset_mutex, NULL);
 
 	if (ch_c != 0) {
 		RTW_INFO("%s: d_flags:0x%02x cur_ch:%u sb_prefer:%u%s %u,%u,%u waiting_ms:%u\n"
