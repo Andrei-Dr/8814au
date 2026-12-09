@@ -285,6 +285,12 @@ class FakeTransport(Transport):
     def _wiphy_msgs(self, idx, p):
         if p.get('recorded'):
             msgs = _recorded(SPLIT)
+            if p.get('derived_from') is not None:
+                # with_second_adapter: the recorded dump under this wiphy's index and name
+                self.model('second_adapter')
+                msgs = [{'cmd': m['cmd'], 'attrs': dict(m['attrs'], **dict(
+                    (k, v) for k, v in (('NL80211_ATTR_WIPHY', idx), ('NL80211_ATTR_WIPHY_NAME', p['name']))
+                    if k in m['attrs']))} for m in msgs]
             e = p['edits']
             if any(e.values()):
                 self.model('wiphy_variant')
@@ -395,6 +401,8 @@ class FakeTransport(Transport):
         if n == 'wlan0' and all(i[k] == self._recorded_wlan0[k] for k in ('ifindex', 'wiphy', 'iftype', 'mac', 'freq',
                                                                          'width', 'center_freq1')):
             return rec
+        if self.w['wiphys'].get(i['wiphy'], {}).get('derived_from') is not None:
+            self.model('second_adapter')
         if self.w['wiphys'].get(i['wiphy'], {}).get('recorded') is None:
             self.model('foreign_wiphy')
             base = rec['attrs']
@@ -728,6 +736,36 @@ def with_plan_rows(w, chplan, plans, country='', follow='running', user_hint='1'
                  'lag': lag, 'pending': None, 'reads': 0, 'owed': None}
     w['files'][SYS_MODULE + '/parameters/rtw_regd_user_hint'] = user_hint + '\n'
     return w
+
+
+def with_second_adapter(w, drop_commands=()):
+    """W with a second adapter of this driver (owed: second_adapter): no two were ever present to record, so it is
+    the recorded adapter again, DERIVED from the split wiphy dump and the interface dump (provenance: the same
+    fixtures as the first), under a wiphy index, phy name, ifindex and ifname no other wiphy or interface of W has,
+    and a locally administered MAC. DROP_COMMANDS removes supported commands from it alone (wiphy_variant).
+    Returns (W, phy name, ifname) of the second adapter."""
+    idx = max(w['wiphys']) + 1
+    names = set(p['name'] for p in w['wiphys'].values())
+    while 'phy%d' % idx in names:
+        idx += 1
+    phy = 'phy%d' % idx
+    w['wiphys'][idx] = {'name': phy, 'recorded': True, 'derived_from': WIPHY,
+                        'edits': {'drop_commands': list(drop_commands)} if drop_commands else {},
+                        'txpower': copy.deepcopy(w['wiphys'][WIPHY]['txpower'])}
+    pdir = '/sys/class/ieee80211/' + phy
+    w['files'][pdir + '/device/driver/module'] = SYS_MODULE
+    w['files'][pdir + '/device/driver'] = w['files'][PHYDIR + '/device/driver']
+    first = w['ifaces']['wlan0']
+    ifindex = max(i['ifindex'] for i in w['ifaces'].values()) + 1
+    n = 1
+    while 'wlan%d' % n in w['ifaces']:
+        n += 1
+    octets = [int(x, 16) for x in first['mac'].split(':')]
+    octets[0] = (octets[0] | 0x02) & ~0x01      # locally administered, unicast
+    octets[-1] ^= 0x01                          # never the first adapter's address
+    w['ifaces']['wlan%d' % n] = dict(first, ifindex=ifindex, wiphy=idx,
+                                     mac=':'.join('%02x' % x for x in octets))
+    return w, phy, 'wlan%d' % n
 
 
 def with_live_gauges(w):
