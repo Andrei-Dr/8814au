@@ -1255,6 +1255,13 @@ mutant "slot: key IDs 4 and 5 are WEP slots" rtw_security.h \
 	's/return idx < WEP_KEYS && is_wep_enc/return is_wep_enc/'
 mutant "slot: a key ID above 5 holds a key" rtw_security.h \
 	's/\tif \(idx > BIP_MAX_KEYID\)\n\t\treturn false;\n(\tif \(sec->grp_key_in_place)/$1/'
+# a robust management frame and the pairwise key it is protected with (rtw_mgmt_xmitframe_coalesce())
+mutant "mgmt key: a frame is encrypted under a key that was taken away after the mark was read" rtw_xmit.c \
+	's/\t\tif \(pn_uc && pn_sta->bpairwise_key_installed != _TRUE\) \{\n\t\t\tspin_unlock_bh\(&pn_sta->sta_xmitpriv\.tx_key_lock\);\n\t\t\tgoto xmitframe_coalesce_fail;\n\t\t\}\n//'
+mutant "mgmt key: the second look at the mark is made after the key is copied" rtw_xmit.c \
+	's/(\t\tif \(pn_uc && pn_sta->bpairwise_key_installed != _TRUE\) \{\n(?:[^\n]*\n){3})(\t\tif \(pn_uc && pattrib->key_type != IEEE80211W_WRONG_KEY\)\n[^\n]*\n)/$2$1/'
+mutant "mgmt key: a frame whose key is gone is sent all the same" rtw_xmit.c \
+	's/(\t\tif \(pn_uc && pn_sta->bpairwise_key_installed != _TRUE\) \{\n[^\n]*\n)\t\t\tgoto xmitframe_coalesce_fail;\n/$1\t\t\t;\n/'
 site_mutant "sites: the MIC keys of a WEXT station group key read for any key over 16 bytes" $L \
 	's/if \(strcmp\(param->u\.crypt\.alg, "TKIP"\) == 0\) \{\n(\t+_rtw_memcpy\(padapter->securitypriv\.dot118021XGrptxmickey)/if (param->u.crypt.key_len > 16) {\n$1/'
 site_mutant "sites: the MIC keys of a cfg80211 station group key read for every cipher" $C \

@@ -119,6 +119,10 @@ mode-sites:
 # station that is there, both as a set-key of "none"), a key of a peer that is
 # not there is not in use, and a group, management group or WEP key in place
 # (rtw_shared_key_in_place()) is refused.
+# rtw_mgmt_xmitframe_coalesce() reads the mark that the peer's pairwise key is
+# installed before it takes tx_key_lock: it reads it again under the lock,
+# ahead of the copy of the key, and refuses the frame when the key is gone (a
+# join or a removal zeroes the key under that lock with the mark cleared).
 # rtw_rsne_set_pmkid() takes the place of the PMKID count from the element's
 # capabilities, and an element that ends before them has none: the function
 # leaves before it reads them. The tests have such elements, but without the
@@ -358,6 +362,15 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_debug.c $(CORE)/rtw_
 	     p && /^}/ { exit } \
 	     END { exit !ok }' $(OSDEP)/ioctl_cfg80211.c || \
 		{ echo "wiring: cfg80211_rtw_del_key() answers 0 for a key that stays in use: a pairwise key is taken away (the station's for its AP, the AP's for a station that is there, a set-key of none), and a group, management group or WEP key in place is refused"; exit 1; }
+	@awk '/^enum rtw_mgmt_protect rtw_mgmt_xmitframe_coalesce\(/ { p = 1 } \
+	     p && /^\t\t\tspin_lock_bh\(&pn_sta->sta_xmitpriv\.tx_key_lock\);$$/ { c = 1; next } \
+	     p && c == 1 && /^\t\tif \(pn_uc && pn_sta->bpairwise_key_installed != _TRUE\) \{$$/ { c = 2; next } \
+	     p && c == 2 { c = /^\t\t\tspin_unlock_bh\(&pn_sta->sta_xmitpriv\.tx_key_lock\);$$/ ? 3 : 0; next } \
+	     p && c == 3 { c = /^\t\t\tgoto xmitframe_coalesce_fail;$$/ ? 4 : 0; next } \
+	     p && /_rtw_memcpy\(pattrib->dot118021x_UncstKey\.skey, pn_sta->dot118021x_UncstKey\.skey, 16\);/ { if (c == 4) ok = 1; else bad = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !(ok && !bad) }' $(CORE)/rtw_xmit.c || \
+		{ echo "wiring: rtw_mgmt_xmitframe_coalesce() copies the peer's pairwise key under tx_key_lock without a second look, under that lock, at the mark that the key is installed, or does not refuse the frame when it is gone"; exit 1; }
 	@awk '/^uint rtw_rsne_set_pmkid\(/ { p = 1 } \
 	     p && /^\tif \(!info\.cap\)$$/ { c = 1; next } \
 	     p && c == 1 { if (/^\t\treturn ie_len;$$/) g = 1; c = 0 } \

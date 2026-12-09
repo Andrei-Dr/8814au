@@ -3372,6 +3372,17 @@ enum rtw_mgmt_protect rtw_mgmt_xmitframe_coalesce(_adapter *padapter, _pkt *pkt,
 		 */
 		if (pn_sta)
 			spin_lock_bh(&pn_sta->sta_xmitpriv.tx_key_lock);
+		/*
+		 * The mark was read before this lock was taken. A join, or
+		 * the key's removal, clears it and zeroes the key under this
+		 * lock (rtw_joinbss_update_stainfo(),
+		 * rtw_pairwise_key_remove()): a frame that saw the key
+		 * installed before that is not sent under zeroes.
+		 */
+		if (pn_uc && pn_sta->bpairwise_key_installed != _TRUE) {
+			spin_unlock_bh(&pn_sta->sta_xmitpriv.tx_key_lock);
+			goto xmitframe_coalesce_fail;
+		}
 		if (pn_uc && pattrib->key_type != IEEE80211W_WRONG_KEY)
 			_rtw_memcpy(pattrib->dot118021x_UncstKey.skey, pn_sta->dot118021x_UncstKey.skey, 16);
 		AES_IV(pattrib->iv, (*pn), kid);
