@@ -2510,15 +2510,19 @@ uninstall:
 # tools/timer-teardown-audit, which fails when a timer, work, tasklet or NAPI
 # context has no stop on the teardown path, and tools/zero-length-array-audit,
 # which fails when a structure tail is declared "name[0]" instead of "name[]".
-# The first failure ends the run.
+# Every tool runs, also after one fails, so one failure early in the list
+# hides none of the rest; the run fails when any did, and names them.
+# tools/make-check-test holds this.
 HOST_CHECKS := $(sort $(dir $(wildcard tools/*/Makefile)))
 
 check:
-	@set -e; for d in $(HOST_CHECKS); do \
+	@p=0; f=0; failed=; for d in $(HOST_CHECKS); do \
 		echo "== $$d"; \
-		$(MAKE) --no-print-directory -C $$d check; \
+		if $(MAKE) --no-print-directory -C $$d check; then p=$$((p + 1)); \
+		else f=$$((f + 1)); failed="$$failed $$d"; fi; \
 	done; \
-	echo "check: $(words $(HOST_CHECKS)) of $(words $(HOST_CHECKS)) passed"
+	echo "check: $$p of $(words $(HOST_CHECKS)) passed"; \
+	if [ $$f -ne 0 ]; then echo "check: $$f failed:$$failed"; exit 1; fi
 
 sign:
 	@openssl req -new -x509 -newkey rsa:2048 -keyout MOK.priv -outform DER -out MOK.der -nodes -days 36500 -subj "/CN=Custom MOK/"
