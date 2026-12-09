@@ -33,7 +33,7 @@ Give the narrowest capability for the narrowest scope.
 
   Leave out `CAP_NET_RAW` if the service never samples frames.
 - **Interactive use.** Run the one command with `sudo`, pointing at the venv's interpreter:
-  `sudo ~/.venvs/rtl8814au/bin/python -m rtl8814au iface.set_channel --args '{"ifname": "wlan1", "freq": 2437}'`.
+  `sudo ~/.venvs/rtl8814au/bin/python -m rtl8814au iface.set_channel --ifname wlan1 --freq "$FREQ"`.
 - **Not recommended:** `setcap` on a Python interpreter. File capabilities on the interpreter apply to every
   script it runs, and a venv's `python` is usually a link to the system interpreter, so the grant reaches far
   beyond this SDK.

@@ -63,10 +63,31 @@ AGENTS.md.
 python -m rtl8814au link.set_state --allow disruptive --args '{"ifname": "wlan1", "up": false}'
 python -m rtl8814au iface.set_type --allow disruptive --args '{"ifname": "wlan1", "iftype": "monitor"}'
 python -m rtl8814au link.set_state --allow disruptive --args '{"ifname": "wlan1", "up": true}'
-python -m rtl8814au iface.set_channel --dry-run --args '{"ifname": "wlan1", "freq": 5180, "width": 80}'
-python -m rtl8814au iface.set_channel --args '{"ifname": "wlan1", "freq": 5180, "width": 80}'
-python -m rtl8814au iface.set_monitor_flags --args '{"ifname": "wlan1", "flags": ["fcsfail"]}'
+python -m rtl8814au adapter.capabilities --args '{"adapter": "phy0"}'
+```
+
+Take the channel from that answer, never from a table: per band, `freqs` lists the frequencies this adapter
+offers now, `disabled` the ones the regulatory domain in force turns off, `flags` the ones with a restriction
+(`no_ir`, `radar`), and `widths` the widths it offers there. A frequency or a width it does not list is refused
+before anything is sent, and the hint lists what it does offer. With your choice in `FREQ` and `WIDTH`:
+
+```sh
+python -m rtl8814au iface.set_channel --dry-run --ifname wlan1 --freq "$FREQ" --width "$WIDTH"
+python -m rtl8814au iface.set_channel --ifname wlan1 --freq "$FREQ" --width "$WIDTH"
+python -m rtl8814au monitor.profile --args '{"ifname": "wlan1"}'
 python -m rtl8814au monitor.sample --args '{"ifname": "wlan1", "max_frames": 20, "wait_ms": 2000}'
+```
+
+`monitor.profile` says which monitor flags this build reads; ask for one with `iface.set_monitor_flags` only
+if it says `honored` (a flag it does not read is refused with `unsupported`, nothing sent). In Python, the same
+choice made from the answer:
+
+```python
+caps = rtl8814au.call("adapter.capabilities", {"adapter": "phy0"})["result"]
+free = [(f, max(b["widths"])) for b in caps["bands"].values() for f in b["freqs"]
+        if f not in b["disabled"] and str(f) not in b["flags"]]
+freq, width = free[0]
+r = rtl8814au.call("iface.set_channel", {"ifname": "wlan1", "freq": freq, "width": width})
 ```
 
 Every write returns `changed` and `previous`; running the same line twice returns `changed: false` the second

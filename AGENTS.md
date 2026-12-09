@@ -13,7 +13,10 @@ works by. The full reference of every op is [docs/API.md](docs/API.md), generate
 
 1. **Discover first, then act.** Run `driver.identity`, `driver.doctor` and `ops.list` before anything else.
    `ops.list` says, for the module that is loaded and for this process, whether each op is available and, if
-   not, why. Never decide from these docs alone what the adapter can do: the loaded module decides.
+   not, why. Never decide from these docs alone what the adapter can do: the loaded module decides. Take every
+   channel, width, interface type and monitor flag from the adapter itself (`adapter.capabilities`,
+   `monitor.profile`): the catalog gives their shape only, and an op refuses a value this adapter does not offer
+   before sending anything, with a hint that lists what it does offer.
 2. **Branch on `error.code`, never on text.** Every call returns one JSON envelope; `ok` says which half you
    have. Messages and hints are for people and may change; codes do not.
 3. **Writes are idempotent; try them dry first.** Every write op reports `changed` and `previous`. Repeating a
@@ -46,7 +49,7 @@ works by. The full reference of every op is [docs/API.md](docs/API.md), generate
 | 2 | `driver.doctor` | this process's capabilities, the module, and for each op whether this process may run it |
 | 3 | `ops.list` | every op with its safety class, privilege, and `available` or the reason it is not |
 | 4 | `adapter.list`, `iface.list` | the adapters bound to this driver and their interfaces; interfaces of other drivers are refused with `not_our_driver` |
-| 5 | `adapter.capabilities`, `iface.info` | what the loaded module offers cfg80211 for one adapter; the state of one interface |
+| 5 | `adapter.capabilities`, `iface.info` | what the loaded module offers cfg80211 for one adapter: interface types, ciphers, and per band the frequencies, the widths, the disabled frequencies and the flagged ones (`no_ir`, `radar`), which is where a channel comes from; the state of one interface |
 | 6 | `monitor.profile` | before any capture: which monitor flags the driver honors, which are active, and which radiotap fields this build always, sometimes and never delivers |
 | 7 | `manifest.get` | the manifest the SDK carries (parameters, counters, nl80211 facts, radiotap fields, the catalog) |
 
@@ -101,15 +104,15 @@ Whether repeating the same call can succeed depends on the cause, so each error 
 
 ## Monitor flags: honored, accepted and ignored, refused, unknown
 
-cfg80211 lets a program set six monitor flags on a monitor interface (`fcsfail`, `plcpfail`, `control`,
-`otherbss`, `cook`, `active`) and does not ask the driver whether it reads them. A flag the driver does not
-read is accepted and ignored: `iw` reports success and nothing changes. nl80211 also never reports the flags
-back, so a program cannot see this happen. `monitor.profile` says, per flag:
+cfg80211 lets a program set nl80211's monitor flags on a monitor interface (`MonitorFlag` in
+[docs/API.md](docs/API.md)) and does not ask the driver whether it reads them. A flag the driver does not read
+is accepted and ignored: `iw` reports success and nothing changes. nl80211 also never reports the flags back,
+so a program cannot see this happen. Which flags a build reads is a fact of that build (its manifest's
+`monitor_flags_read`, generated from the driver source), so `monitor.profile` says, per flag:
 
-- `honored`: the driver reads it (in v1, `fcsfail` on a build that has it);
-- `accepted_ignored`: cfg80211 takes it and this driver does not read it (`control`, `otherbss`, `plcpfail`,
-  `cook`);
-- `refused`: the kernel rejects it (`active`, which needs a feature bit this driver does not set);
+- `honored`: this build reads it;
+- `accepted_ignored`: cfg80211 takes it and this build does not read it;
+- `refused`: the kernel rejects it on this wiphy (`active` without the feature bit that allows it);
 - `unknown`: the module does not report `rtw_api`, so the SDK cannot tell which build it is.
 
 The case to know: **`fcsfail` on a module that does not read it.** The kernel passes the flag down, the module
@@ -231,8 +234,12 @@ of requests the call would have made.
 ## Worked examples
 
 Each is a command line and what the op returns: the `result` of the envelope, or the error of a refusal. They
-come from the catalog's own examples, which `make check` holds to the op's parameter and result schemas.
-Interface names, indexes and the MAC address (`02:00:00:00:00:01`, locally administered) are placeholders.
+are the catalog's own examples, and each one is a run of the op through this SDK over one adapter's recorded
+kernel answers (python/tests/catalog_examples.py), never a value typed by hand: the frequencies, widths, types
+and flags in them are that adapter's, and yours reports its own. Each example names the recordings it replayed
+and the answers still modeled until they are recorded; `make check` fails when an example differs from its run.
+Interface names, indexes and the MAC address (`02:00:00:00:00:01`, locally administered) are the recording's,
+scrubbed.
 
 <!-- examples:begin -->
 <!-- Generated from api/openrpc.json by tools/api-manifest/docs.py --write; rule C6 of make check compares it. -->

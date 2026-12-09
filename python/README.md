@@ -33,7 +33,8 @@ print(r["result"] if r["ok"] else r["error"]["code"])
 ```sh
 python -m rtl8814au driver.identity
 python -m rtl8814au ops --available
-python -m rtl8814au iface.set_channel --dry-run --args '{"ifname": "wlan1", "freq": 5180, "width": 80}'
+python -m rtl8814au adapter.capabilities --args '{"adapter": "phy0"}'   # its bands: freqs, widths, disabled
+python -m rtl8814au iface.set_channel --dry-run --ifname wlan1 --freq "$FREQ" --width "$WIDTH"
 ```
 
 Start with `driver.identity`, `driver.doctor` and `ops.list`; branch on `error.code`; writes are idempotent and
