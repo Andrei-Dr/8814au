@@ -62,12 +62,10 @@ mutant "set_priv: the request is not ended" $L \
 	's/\n\text\[len\] = \x27\\0\x27;\n/\n/'
 mutant "set_priv: the block is freed with the request's length" $L \
 	's/\trtw_vmfree\(ext, len \+ 1\);\n\t#ifdef CONFIG_DEBUG_RTW_WX_SET_PRIV/\trtw_vmfree(ext, len);\n\t#ifdef CONFIG_DEBUG_RTW_WX_SET_PRIV/'
-mutant "set_priv: the RSSI reply is not bounded" $L \
-	's/snprintf\(ext, len \+ 1, "%\.\*s rssi %d",/snprintf(ext, 4096, "%.*s rssi %d",/'
+mutant "set_priv: a reply copied back past the caller's length" $L \
+	's/min_t\(size_t, len, strlen\(reply\) \+ 1\)/strlen(reply) + 1/'
 mutant "set_priv: the RSSI reply prints the SSID up to a NUL" $L \
 	's/"%\.\*s rssi %d",\n\s+\(int\)rtw_min\(pcur_network->network\.Ssid\.SsidLength,\n\s+sizeof\(pcur_network->network\.Ssid\.Ssid\)\),\n\s+/"%s rssi %d", /'
-mutant "set_priv: the MACADDR reply is not bounded" $L \
-	's/snprintf\(ext, len \+ 1, "MACADDR = "/snprintf(ext, 64, "MACADDR = "/'
 
 echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"

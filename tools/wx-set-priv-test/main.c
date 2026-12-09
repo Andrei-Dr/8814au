@@ -35,6 +35,7 @@ typedef uint32_t u32;
 #define EINVAL 22
 #define ENOMEM 12
 #define min(a, b) ((a) < (b) ? (a) : (b))
+#define min_t(type, a, b) ((type)(a) < (type)(b) ? (type)(a) : (type)(b))
 #define strnicmp strncasecmp
 #define printk printf
 #define RTW_INFO(...) do { } while (0)
