@@ -8,7 +8,7 @@
     python -m rtl8814au.conformance.record --out DIR --frames N [--wait-ms MS] --ifname IF
     python -m rtl8814au.conformance.record --out DIR --regulatory COUNTRY --ifname IF
     python -m rtl8814au.conformance.record --out DIR --txpower --ifname IF
-    python -m rtl8814au.conformance.record --out DIR --txpower-up --ifname IF
+    python -m rtl8814au.conformance.record --out DIR --txpower-up --level MBM --ifname IF
 
 The first form sends only reads: GET_WIPHY as a split and as a plain dump,
 GET_INTERFACE as a dump and for the adapter's interface, GET_PROTOCOL_FEATURES,
@@ -55,10 +55,13 @@ two are compared only when both reads carry a level, and the output says so).
 
 The seventh form reads a power back, which the driver reports only while the
 chip is up (Recorder.txpower_up): with IF up, not associated and nothing
-queued, it sets one fixed level below the maximum of the channel IF is on
-(read live, never above it), reads it back, and puts automatic back, read back
-too. It exits 4 when automatic is not taken back or the power in force differs
-from before; IF is then to be taken down by whoever brought it up.
+queued, it sets the fixed level MBM, reads it back, and puts automatic back,
+read back too. The driver takes a level per transmit path while a channel's
+maximum is the adapter's total, so the caller gives MBM (the channel's maximum
+less the margin for the paths it counts); a level above the maximum of the
+channel IF is on (read live) is refused with nothing set, and the level is kept
+in provenance.json. It exits 4 when automatic is not taken back or the power in
+force differs from before; IF is then to be taken down by whoever brought it up.
 """
 import argparse
 import errno as _errno
@@ -717,14 +720,14 @@ class Recorder(object):
         self.restored = self.restored and stayed_down
         return fixtures
 
-    def txpower_up(self, ifname, iw):
+    def txpower_up(self, ifname, iw, level):
         """The read-back of iface.set_txpower on IFNAME, which is up, not associated and has nothing queued (the
-        lab's part; the seventh form): GET_INTERFACE before; SET_WIPHY fixed at the maximum of the channel IFNAME is
-        on less TXP_BELOW_MAX_MBM (its GET_INTERFACE frequency and the wiphy's GET_WIPHY, read live: never above
-        what that channel allows), its GET_INTERFACE; automatic and its GET_INTERFACE, with IW's txpower line after
-        each read. Refuses with nothing sent: not root, no rtw_api, IFNAME down or not this driver's, on no channel,
-        or on one without a maximum. self.restored: automatic taken and the power in force as before when both
-        reads carry one; main exits 4 otherwise (the lab then takes IFNAME down)."""
+        lab's part; the seventh form): GET_INTERFACE before; SET_WIPHY fixed at LEVEL mBm (the caller's: the driver
+        takes it per transmit path), its GET_INTERFACE; automatic and its GET_INTERFACE, with IW's txpower line after
+        each read. Refuses with nothing set: not root, no rtw_api, IFNAME down or not this driver's, on no channel,
+        on one without a maximum, or LEVEL above that maximum (its GET_INTERFACE frequency and the wiphy's
+        GET_WIPHY, read live). self.restored: automatic taken and the power in force as before when both reads carry
+        one; main exits 4 otherwise (the lab then takes IFNAME down). self.txp_level: LEVEL, once it is to be set."""
         wiphy, ch = self._txp_start(ifname, iw, up=True)
         before = self._txp_before('up_before')
         got = dict(attrs_of(bytes.fromhex(before['replies'][0]['attrs'])))
@@ -736,7 +739,10 @@ class Recorder(object):
         if freq not in on or freq not in ch['max']:
             raise SystemExit('wiphy %d reports no maximum TX power for %d MHz, the channel %s is on, as an enabled '
                              'channel; nothing sent' % (wiphy, freq, ifname))
-        level = ch['max'][freq] - TXP_BELOW_MAX_MBM
+        if level > ch['max'][freq]:
+            raise SystemExit('--level %d mBm is above %d mBm, the maximum wiphy %d reports for %d MHz, the channel %s '
+                             'is on; nothing set' % (level, ch['max'][freq], wiphy, freq, ifname))
+        self.txp_level = level
         fixtures = [before]
         _, restore = self._txp_run([('up_fixed', 'FIXED', level)], fixtures, 'up_restore')
         self._txp_report(fixtures, before, restore, 'set_wiphy_txpower_',
@@ -746,10 +752,14 @@ class Recorder(object):
         return fixtures
 
     def provenance(self):
-        """Which module build a recording came from: the module's srcversion and rtw_api, and the kernel."""
-        return {'fixture': 'provenance', 'source': 'recorded', 'kernel': self.kernel,
-                'srcversion': self.ctx.read(SYS_MOD + '/srcversion'),
-                'rtw_api': self.ctx.read(SYS_MOD + '/parameters/rtw_api')}
+        """Which module build a recording came from: the module's srcversion and rtw_api, and the kernel; with
+        --txpower-up, the level it set."""
+        p = {'fixture': 'provenance', 'source': 'recorded', 'kernel': self.kernel,
+             'srcversion': self.ctx.read(SYS_MOD + '/srcversion'),
+             'rtw_api': self.ctx.read(SYS_MOD + '/parameters/rtw_api')}
+        if getattr(self, 'txp_level', None) is not None:
+            p['txpower_up_level_mbm'] = self.txp_level
+        return p
 
     def _param(self, name):
         """A module parameter's value for the snapshot: None when it cannot be read (a write-only parameter); an
@@ -852,11 +862,17 @@ def main(argv=None, genl=None, fs=None, ethtool=None, stdout=None, euid=None, rt
                            'unless automatic is back, IFNAME stayed down and the power in force is as before')
     mode.add_argument('--txpower-up', action='store_true',
                       help='instead of the reads: SET THE ADAPTER\'S TX POWER on IFNAME, which must be up, not '
-                           'associated and with nothing queued: fixed below the maximum of the channel it is on, read '
-                           'back, and automatic again, read back (as txpower_up/*.json); exits 4 unless automatic is '
-                           'back and the power in force is as before (then take IFNAME down)')
+                           'associated and with nothing queued: fixed at --level, read back, and automatic again, read '
+                           'back (as txpower_up/*.json); exits 4 unless automatic is back and the power in force is as '
+                           'before (then take IFNAME down)')
+    ap.add_argument('--level', type=int, metavar='MBM',
+                    help='--txpower-up only, and required there: the fixed level in mBm, which the driver takes per '
+                         'transmit path (a channel\'s maximum is the total); refused when above the maximum of the '
+                         'channel IFNAME is on')
     ap.add_argument('--wait-ms', type=int, default=5000, help='how long --frames listens at most (default 5000)')
     a = ap.parse_args(argv)
+    if a.txpower_up != (a.level is not None):
+        ap.error('--txpower-up needs --level MBM, and --level goes only with --txpower-up')
     txk = 'txpower' if a.txpower else 'txpower_up' if a.txpower_up else None
     if (a.refusals or a.snapshot or a.frames or a.regulatory or txk) and (not a.ifname or a.golden):
         ap.error('--refusals, --snapshot, --frames, --regulatory, --txpower and --txpower-up need --ifname and take '
@@ -886,7 +902,8 @@ def main(argv=None, genl=None, fs=None, ethtool=None, stdout=None, euid=None, rt
             return 4
     elif txk:
         try:
-            fixtures = getattr(r, txk)(a.ifname, iw or iw_info)
+            fixtures = r.txpower(a.ifname, iw or iw_info) if a.txpower else \
+                r.txpower_up(a.ifname, iw or iw_info, a.level)
         except SystemExit as e:
             if getattr(r, 'restored', None) is not False:
                 raise

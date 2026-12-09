@@ -89,7 +89,7 @@
     {
       "id": "set_wiphy_txpower",
       "models": "SET_WIPHY with a TX power setting answers an empty ACK (EINVAL past -10000..10000 mBm or without a level, EOPNOTSUPP without a base power, cfg80211_rtw_set_txpower), and the interface messages then carry the power in force as phy_get_tx_power_mbm and cfg80211_rtw_get_txpower work it out",
-      "record": "on a module with rtw_api: record.py --txpower (interface down: automatic, limited and fixed below every channel's maximum, fixed at INT32 max and at 10001 mBm for the driver's EINVAL, automatic again, GET_INTERFACE after each) for the requests, and record.py --txpower-up (interface up, not associated, nothing queued: fixed below the maximum of its channel, automatic again, read back after each) for the power in force; the read-back half stays owed until a recording carries NL80211_ATTR_WIPHY_TX_POWER_LEVEL. No accepted level above the chip's index range is recorded: any level up to 10000 mBm is taken and set on the radio, and the EINVAL rows already record the boundary"
+      "record": "on a module with rtw_api: record.py --txpower (interface down: automatic, limited and fixed below every channel's maximum, fixed at INT32 max and at 10001 mBm for the driver's EINVAL, automatic again, GET_INTERFACE after each) for the requests, and record.py --txpower-up --level MBM (interface up, not associated, nothing queued: fixed at the level given per transmit path, never above its channel's maximum, automatic again, read back after each) for the power in force; the read-back half stays owed until a recording carries NL80211_ATTR_WIPHY_TX_POWER_LEVEL. No accepted level above the chip's index range is recorded: any level up to 10000 mBm is taken and set on the radio, and the EINVAL rows already record the boundary"
     },
     {
       "id": "sysfs_param_write",
@@ -104,7 +104,7 @@
     {
       "id": "base_tx_power",
       "models": "a driver that knows a base TX power (world(base_mbm=fake.MODELED_BASE_MBM), a model parameter): the recorded interface reply carries no NL80211_ATTR_WIPHY_TX_POWER_LEVEL, so the tests that need a power in force model one",
-      "record": "GET_INTERFACE of the adapter's interface carrying NL80211_ATTR_WIPHY_TX_POWER_LEVEL, from a module with the driver's TX power read-back fix (record.py --txpower-up, on an up interface: a down chip reports none); once it is in the set, world() refuses base_mbm and this entry goes"
+      "record": "GET_INTERFACE of the adapter's interface carrying NL80211_ATTR_WIPHY_TX_POWER_LEVEL, from a module with the driver's TX power read-back fix (record.py --txpower-up --level MBM, on an up interface: a down chip reports none); once it is in the set, world() refuses base_mbm and this entry goes"
     }
   ]
 }

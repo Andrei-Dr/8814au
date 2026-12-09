@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 """The recorder: raw generic netlink framing, and fixtures that leave the machine scrubbed."""
+import contextlib
 import errno
 import io
 import json
@@ -820,11 +821,11 @@ class TxBase(unittest.TestCase):
         with open(os.path.join(self.root, rel), 'w') as f:
             f.write(text)
 
-    def run_txp(self, genl, euid=0, iw=None):
+    def run_txp(self, genl, euid=0, iw=None, extra=()):
         out = io.StringIO()
         try:
-            rc = record.main(['--out', self.out, '--' + self.KIND.replace('_', '-'), '--ifname', IFX], genl=genl,
-                             fs=RealFS(self.root), stdout=out, euid=euid, iw=iw or (lambda ifname: None))
+            rc = record.main(['--out', self.out, '--' + self.KIND.replace('_', '-'), '--ifname', IFX] + list(extra),
+                             genl=genl, fs=RealFS(self.root), stdout=out, euid=euid, iw=iw or (lambda ifname: None))
         except SystemExit as e:
             return e.code, out.getvalue()
         return rc, out.getvalue()
@@ -960,42 +961,69 @@ class TxPower(TxBase):
 
 
 class TxPowerUp(TxBase):
-    """--txpower-up: one level at or below the maximum of the channel an up interface is on, read back, automatic
-    back and read back."""
+    """--txpower-up --level MBM: the level the kit gives (per path), never above the maximum of the channel an up
+    interface is on, read back, automatic back and read back."""
     FLAGS, KIND = IFF_UP, 'txpower_up'
-    run_up = TxBase.run_txp
 
-    def test_a_level_below_the_channels_maximum_is_read_back_and_automatic_comes_back(self):
-        g = TxGenl(self.root, freq=5180)  # 5180 MHz allows 2300 mBm, more than the lowest channel's 2000
-        rc, said = self.run_up(g)
+    def run_up(self, genl, euid=0, iw=None, level=1500):
+        return self.run_txp(genl, euid=euid, iw=iw, extra=() if level is None else ('--level', str(level)))
+
+    def test_the_level_given_is_read_back_and_automatic_comes_back(self):
+        g = TxGenl(self.root, freq=5180)  # 5180 MHz allows 2300 mBm
+        rc, said = self.run_up(g, level=1500)
         self.assertEqual(rc, 0, said)
-        self.assertEqual([s[:2] for s in g.sets()], [(2, 2000), (0, None)])
+        self.assertEqual([s[:2] for s in g.sets()], [(2, 1500), (0, None)])
         self.assertEqual(sorted(os.listdir(os.path.join(self.out, 'txpower_up'))), sorted(
             ['get_interface_txpower_up_%s.json' % t for t in ('before', 'fixed', 'restore')]
             + ['set_wiphy_txpower_up_%s.json' % t for t in ('fixed', 'restore')] + ['iw_txpower.json', 'provenance.json']))
         self.assertEqual([self.level_of('get_interface_txpower_up_' + t) for t in ('before', 'fixed', 'restore')],
-                         [1800, 2000, 1800])
-        self.assertIn('read back after fixed 2000 mBm (5180 MHz, maximum 2300 mBm): 2000 mBm', said)
+                         [1800, 1500, 1800])
+        self.assertIn('read back after fixed 1500 mBm (5180 MHz, maximum 2300 mBm): 1500 mBm', said)
         self.assertIn('before 1800 mBm, after the restore 1800 mBm: compared, the same', said)
         self.assertNotIn('stayed down', said)
+        self.assertEqual(self.load('provenance')['txpower_up_level_mbm'], 1500)
+
+    def test_the_channels_maximum_itself_is_taken(self):
+        g = TxGenl(self.root, freq=5180)
+        rc, said = self.run_up(g, level=2300)
+        self.assertEqual(rc, 0, said)
+        self.assertEqual([s[:2] for s in g.sets()], [(2, 2300), (0, None)])
 
     def test_refused_with_nothing_sent(self):
-        for g, flags, want in ((TxGenl(self.root, freq=5180), IFF_DOWN, 'is down'),
-                               (TxGenl(self.root), IFF_UP, 'no channel'),
-                               (TxGenl(self.root, freq=5500), IFF_UP, 'no maximum'),  # disabled
-                               (TxGenl(self.root, freq=5200), IFF_UP, 'no maximum')):  # not listed
+        for g, flags, level, want in ((TxGenl(self.root, freq=5180), IFF_DOWN, 1500, 'is down'),
+                                      (TxGenl(self.root), IFF_UP, 1500, 'no channel'),
+                                      (TxGenl(self.root, freq=5500), IFF_UP, 1500, 'no maximum'),  # disabled
+                                      (TxGenl(self.root, freq=5200), IFF_UP, 1500, 'no maximum'),  # not listed
+                                      (TxGenl(self.root, freq=5180), IFF_UP, 2301, 'above')):  # 5180 allows 2300
             self.put('sys/class/net/%s/flags' % IFX, flags)
-            rc, _ = self.run_up(g)
+            rc, _ = self.run_up(g, level=level)
             self.assertIn(want, str(rc))
             self.assertEqual(g.sets(), [])
+            self.assertFalse(os.path.exists(os.path.join(self.out, 'txpower_up')))
         rc, _ = self.run_up(TxGenl(self.root, freq=5180), euid=1000)
         self.assertIn('root', str(rc))
+
+    def test_the_level_is_required_and_only_with_txpower_up(self):
+        g = TxGenl(self.root, freq=5180)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            rc, _ = self.run_up(g, level=None)
+        self.assertEqual(rc, 2)
+        self.assertIn('--level', err.getvalue())
+        self.KIND = 'txpower'
+        self.put('sys/class/net/%s/flags' % IFX, IFF_DOWN)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            rc, _ = self.run_txp(g, extra=('--level', '1500'))
+        self.assertEqual(rc, 2)
+        self.assertIn('--level', err.getvalue())
+        self.assertEqual(g.sent, [])
 
     def test_no_level_read_back_is_said_and_not_compared(self):
         g = TxGenl(self.root, base=None, freq=5180)
         rc, said = self.run_up(g)
         self.assertEqual(rc, 0, said)
-        self.assertEqual([s[:2] for s in g.sets()], [(2, 2000), (0, None)])
+        self.assertEqual([s[:2] for s in g.sets()], [(2, 1500), (0, None)])
         self.assertIn('2300 mBm): none', said)
         self.assertIn('not compared', said)
 
