@@ -9,6 +9,7 @@ The manifest (api/params.json) says which ones it reads after load (`live`),
 and only a module built from that manifest (its rtw_api equal to this
 SDK's) can be held to it.
 """
+import difflib
 import re
 
 from .discovery import module_name, sys_module
@@ -52,6 +53,13 @@ def _load_time_hint(module, name, value):
             'of this driver goes away until it loads again' % (module, name, v, module, name, v, module, module))
 
 
+def _closest_hint(name, known):
+    """The hint of an unknown NAME: the manifest's closest parameter names, and where the whole list is."""
+    close = difflib.get_close_matches(name, known, n=3, cutoff=0)  # the three closest, however far
+    return ('the closest names in this SDK\'s manifest: %s; params.read lists every parameter the module has and '
+            'which are live' % ', '.join(close))
+
+
 @op('params.set')
 def params_set(ctx, name, value):
     t = ctx.transport
@@ -61,6 +69,10 @@ def params_set(ctx, name, value):
     if have is None:
         raise Rtl8814auError('not_found', 'module %s is not loaded (no %s)' % (module, params_dir),
                              hint='load the module; driver.identity shows what is loaded')
+    known = [x['name'] for x in ctx.manifest.params['params']]
+    if name not in have and name not in known:
+        raise Rtl8814auError('invalid_argument', 'neither the loaded module nor this SDK\'s manifest has a parameter '
+                             '%s; nothing was written' % name, hint=_closest_hint(name, known))
     if name not in have:
         raise Rtl8814auError('not_found', 'the loaded module has no parameter %s' % name,
                              hint='params.read lists every parameter it has and which are live')
@@ -79,14 +91,17 @@ def params_set(ctx, name, value):
                                   'ids), or ' + _load_time_hint(module, name, value))
     p = dict((x['name'], x) for x in ctx.manifest.params['params']).get(name)
     if p is None:
-        raise Rtl8814auError('unavailable', 'the module has a parameter %s that this SDK\'s manifest does not know, '
-                             'so whether it is read after load cannot be known; nothing was written' % name,
-                             hint='use the SDK of the module\'s tree (manifest.get and driver.identity show both)')
+        raise Rtl8814auError('invalid_argument', 'the module has a parameter %s that this SDK\'s manifest does not '
+                             'know, so whether it is read after load cannot be known; nothing was written' % name,
+                             hint=_closest_hint(name, known))
+    # the module is loaded, and a loaded module no longer reads these: the state (loaded) is what refuses them
     if not p['live']:
-        raise Rtl8814auError('unsupported', '%s is read at load only: a write would change nothing the driver does; '
-                             'nothing was written' % name, hint=_load_time_hint(module, name, value))
+        raise Rtl8814auError('wrong_state', '%s is read at load only and the module is loaded: a write would change '
+                             'nothing the driver does; nothing was written' % name,
+                             hint=_load_time_hint(module, name, value))
     if not int(p['perm'], 8) & 0o200:
-        raise Rtl8814auError('unsupported', '%s is read-only (%s); nothing was written' % (name, p['perm']),
+        raise Rtl8814auError('wrong_state', '%s is read-only (%s) while the module is loaded; nothing was written'
+                             % (name, p['perm']),
                              hint='a read-only parameter is set only when the module loads: ' +
                                   _load_time_hint(module, name, value))
     text = _text(module, p, value)

@@ -26,7 +26,7 @@
     "timeout": "the op did not finish within its timeout",
     "drift": "strict mode: the module's API MAJOR differs from the SDK's, writes refused",
     "kernel": "any other errno; errno and errno_name say which (an EOPNOTSUPP after sending: the catalog and the driver disagree)",
-    "wrong_state": "the interface's live state does not meet the op's x-preconditions; nothing was sent; the hint names the op that fixes it",
+    "wrong_state": "a live state refuses the op: the interface's (the op's x-preconditions) or the loaded module's (a parameter it reads only at load); nothing was sent; the hint names the op, or the module reload, that fixes it",
     "unavailable": "this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent"
   },
   "methods": [
@@ -460,8 +460,8 @@
     },
     {
       "name": "params.set",
-      "summary": "Write a module parameter the driver reads after load (params.read shows it as live: true) through /sys/module/MODULE/parameters, and read it back. A parameter read only at load is refused with nothing written (unsupported); its hint says how to set it at load. In force until the module is reloaded.",
-      "description": "Only a module built from this SDK's manifest (its rtw_api equal to the SDK's) is written: which parameters a module reads after load is a fact of the tree it was built from, so a module with no rtw_api is refused (unsupported) and one built from another rtw_api is drift, and the hint names the SDK of the module's tree. A parameter this SDK's manifest does not know, or of a type params.set does not write, is unavailable (this SDK build cannot, nothing about the driver). The value is checked against the parameter's type (int, uint) before anything is written; the kernel's own parse then decides (invalid_argument). Nothing is written when the parameter already has the value (changed false).",
+      "summary": "Write a module parameter the driver reads after load (params.read shows it as live: true) through /sys/module/MODULE/parameters, and read it back. A parameter read only at load, or read-only, is refused with nothing written (wrong_state: the module is loaded); its hint says how to set it at load. In force until the module is reloaded.",
+      "description": "Only a module built from this SDK's manifest (its rtw_api equal to the SDK's) is written: which parameters a module reads after load is a fact of the tree it was built from, so a module with no rtw_api is refused (unsupported) and one built from another rtw_api is drift, and the hint names the SDK of the module's tree. A name this SDK's manifest does not know is an invalid_argument whose hint names the manifest's closest parameters; a name the manifest knows and the loaded module lacks is not_found; a parameter of a type params.set does not write is unavailable (this SDK build cannot, nothing about the driver). The value is checked against the parameter's type (int, uint) before anything is written; the kernel's own parse then decides (invalid_argument). Nothing is written when the parameter already has the value (changed false).",
       "params": [
         {"name": "name", "required": true, "schema": {"$ref": "#/components/schemas/ParamName"}},
         {"name": "value", "required": true, "schema": {"type": ["integer", "string"]},
@@ -471,7 +471,7 @@
       "errors": [{"code": 1, "message": "not_found"}, {"code": 3, "message": "permission"},
                  {"code": 4, "message": "unsupported"}, {"code": 5, "message": "invalid_argument"},
                  {"code": 8, "message": "timeout"}, {"code": 9, "message": "drift"}, {"code": 10, "message": "kernel"},
-                 {"code": 12, "message": "unavailable"}],
+                 {"code": 11, "message": "wrong_state"}, {"code": 12, "message": "unavailable"}],
       "x-previous": {"type": "object", "required": ["value"], "additionalProperties": false,
                      "properties": {"value": {"type": "string"}}},
       "x-transport": [{"kind": "sysfs", "paths": ["/sys/module/MODULE/parameters/*"]}],

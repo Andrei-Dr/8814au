@@ -61,27 +61,60 @@ def test_a_load_time_parameter_is_refused_with_how_to_set_it():
     c, t = caller(w)
     env = c.call('params.set', {'name': 'rtw_country_code', 'value': 'US'})
     e = env['error']
-    assert e['code'] == 'unsupported' and t.sent == []
+    # the module is in a state (loaded) in which a write changes nothing: wrong_state, the hint says how to reload
+    assert e['code'] == 'wrong_state' and t.sent == []
     assert 'modprobe %s rtw_country_code=US' % MOD in e['hint'] and 'options %s' % MOD in e['hint']
+    assert 'modprobe -r %s' % MOD in e['hint']
     assert w['files'][P + 'rtw_country_code'] == '\n'
 
 
 def test_a_read_only_parameter_is_refused():
     c, t = caller(world())
     env = c.call('params.set', {'name': 'rtw_gro_flush_us', 'value': 5})
-    assert env['error']['code'] == 'unsupported' and t.sent == []
+    e = env['error']
+    assert e['code'] == 'wrong_state' and t.sent == []
+    assert 'modprobe %s rtw_gro_flush_us=5' % MOD in e['hint'] and 'modprobe -r %s' % MOD in e['hint']
 
 
-def test_a_parameter_the_module_does_not_have():
+def test_params_set_never_answers_unsupported_for_a_parameter_of_a_module_of_this_manifest():
+    c, t = caller(world())
+    for name, value in (('rtw_country_code', 'US'), ('rtw_gro_flush_us', 5), ('rtw_unknown_one', 1),
+                        ('rtw_no_such_one', 1)):
+        env = c.call('params.set', {'name': name, 'value': value})
+        assert env['ok'] is False and env['error']['code'] != 'unsupported', (name, env['error'])
+    assert t.sent == []
+
+
+def test_a_name_neither_the_manifest_nor_the_module_has_is_an_invalid_argument():
     c, t = caller(world())
     env = c.call('params.set', {'name': 'rtw_no_such_one', 'value': 1})
+    assert env['error']['code'] == 'invalid_argument' and t.sent == []
+    assert 'params.read' in env['error']['hint']
+
+
+def test_an_unknown_name_names_the_closest_parameters_of_the_manifest():
+    c, t = caller(world())
+    env = c.call('params.set', {'name': 'rtw_inject_hold', 'value': 1})
+    assert env['error']['code'] == 'invalid_argument' and t.sent == []
+    assert LIVE in env['error']['hint'], env['error']
+
+
+def test_a_parameter_of_the_manifest_the_module_does_not_have_is_not_found():
+    w = world()
+    del w['files'][P + 'rtw_country_code']
+    c, t = caller(w)
+    env = c.call('params.set', {'name': 'rtw_country_code', 'value': 'US'})
     assert env['error']['code'] == 'not_found' and 'params.read' in env['error']['hint'] and t.sent == []
 
 
 def test_a_parameter_the_manifest_does_not_know_is_refused():
     c, t = caller(world())
     env = c.call('params.set', {'name': 'rtw_unknown_one', 'value': 'x'})
-    assert env['error']['code'] == 'unavailable' and t.sent == []
+    assert env['error']['code'] == 'invalid_argument' and t.sent == []
+    hint = env['error']['hint']
+    assert 'params.read' in hint and 'closest names' in hint
+    named = hint.split(': ', 1)[1].split(';', 1)[0].split(', ')
+    assert len(named) == 3 and set(named) <= set(p['name'] for p in M.params['params']), hint
 
 
 def test_a_module_without_rtw_api_is_refused():
