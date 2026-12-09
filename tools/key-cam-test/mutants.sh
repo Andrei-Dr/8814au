@@ -131,6 +131,25 @@ mutant "AP keys: cfg80211's group key gets no entry" $O \
 mutant "AP keys: cfg80211's group key is written before the ciphers name it" $O \
 	's{(\t\t\tpsecuritypriv->dot11PrivacyAlgrthm = psecuritypriv->dot118021XGrpPrivacy;/\* !!! \*/\n)(\n\t\t\t/\*[^\n]*\*/\n)(\t\t\trtw_set_key\(padapter, psecuritypriv, param->u\.crypt\.idx, 1, _TRUE\);\n)}{$3$1$2}'
 
+# a group key writer around rtw_set_key() stands where no build reaches it, and none other is added
+D=include/drv_conf.h
+mutant "unbuilt: a build with CONFIG_WOWLAN no longer stops" $D \
+	's/(#ifdef CONFIG_WOWLAN\n)\t#error "CONFIG_WOWLAN is not supported[^\n]*\n/$1/'
+mutant "unbuilt: a build with CONFIG_RTW_MESH no longer stops" $D \
+	's/(#ifdef CONFIG_RTW_MESH\n)\t#error "CONFIG_RTW_MESH is not supported[^\n]*\n/$1/'
+mutant "unbuilt: the CONFIG_WOWLAN stop holds only under another option" $D \
+	's/#ifdef CONFIG_WOWLAN\n(\t#error "CONFIG_WOWLAN is not supported[^\n]*\n)#endif\n/#ifdef CONFIG_USB_HCI\n#ifdef CONFIG_WOWLAN\n$1#endif\n#endif\n/'
+mutant "unbuilt: a header sets CONFIG_WOWLAN" include/autoconf.h \
+	's/\z/\n#define CONFIG_WOWLAN\n/'
+mutant "unbuilt: the wake-up restore's group key write is built with CONFIG_AP_WOWLAN" hal/hal_com.c \
+	's{#ifdef CONFIG_WOWLAN\n(/\*\n \* rtw_hal_check_wow_ctrl)}{#if defined(CONFIG_WOWLAN) || defined(CONFIG_AP_WOWLAN)\n$1}'
+mutant "unbuilt: a mesh peer's group key is built without CONFIG_RTW_MESH" $O \
+	's/\t\t\t#ifdef CONFIG_RTW_MESH\n(\t\t\trtw_ap_set_sta_key\()/\t\t\t#if 1\n$1/'
+plant "a group key through the station key command" core/rtw_mlme.c 'rtw_setstakey_cmd(a, NULL, GROUP_KEY, 1);'
+plant "a peer group key request outside the mesh" core/rtw_ap.c 'rtw_ap_set_sta_key(a, k, 0, k, 0, 1);'
+plant "a direct CAM word write" core/rtw_wlan_util.c 'rtw_sec_write_cam(a, 0, 0);'
+plant "a raw CAM content register write" hal/hal_com.c 'rtw_write32(a, REG_CAMWRITE, 0);'
+
 # the request: what the key ID holds, each key for itself, not by the cipher of the interface
 mutant "delete: a WEP key is in place only under a WEP cipher" $H \
 	's/return idx < WEP_KEYS && sec->dot11DefKeylen\[idx\] != 0;/return idx < WEP_KEYS \&\& is_wep_enc(sec->dot11PrivacyAlgrthm) \&\& sec->dot11DefKeylen[idx] != 0;/'

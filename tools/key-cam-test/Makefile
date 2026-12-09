@@ -23,8 +23,10 @@
 #                       and group key reach the CAM through rtw_set_key(),
 #                       from what the key ID holds (wep_sites.awk)
 #                       Every function that writes the CAM or hands a key to a
-#                       writer is listed; a direct write elsewhere fails
-#                       (cam_writers.awk)
+#                       writer is listed; a direct write elsewhere fails, and
+#                       a group key writer around rtw_set_key() stands only
+#                       where include/drv_conf.h stops every build that
+#                       reaches it (cam_writers.awk)
 #   make mutants        undo one of those rules at a time in a scratch copy
 #                       of the source; every such run of make check must fail
 #
