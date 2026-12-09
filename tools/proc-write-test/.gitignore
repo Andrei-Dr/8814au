@@ -12,3 +12,5 @@ priv_gate_test
 priv_gate_extract.h
 ioctl_entry_test
 rtw_ioctl_extract.h
+efuse_raw_test
+efuse_raw_extract.h

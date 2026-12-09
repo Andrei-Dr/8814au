@@ -8768,6 +8768,43 @@ static int rtw_efuse_cmd_from_user(char *extra, const struct iw_point *wrqu)
 	return 0;
 }
 
+/*
+ * One page of an efuse dump that is longer than one reply: the caller
+ * repeats the command for the next page ("...more (left:n/len)"). The page
+ * is the rows of map from page *order on, RTW_EFUSE_DUMP_PAGE bytes at most
+ * (32 rows of 16, which the reply block holds), and *order moves to the
+ * next page, or back to 0 after the last one; a page past the map starts
+ * the dump over. map stays the start of the map: the page is an index into
+ * it, so a caller frees the pointer it allocated.
+ */
+#define RTW_EFUSE_DUMP_PAGE	0x200
+
+static void rtw_efuse_dump_page(char *extra, const u8 *map, u16 map_len, u8 *order)
+{
+	u32 shift = RTW_EFUSE_DUMP_PAGE * *order;
+	u32 cnt, i, j;
+	char *p = extra;
+
+	if (shift >= map_len)
+		shift = 0;
+	cnt = map_len - shift;
+	if (cnt > RTW_EFUSE_DUMP_PAGE) {
+		cnt = RTW_EFUSE_DUMP_PAGE;
+		*order = shift / RTW_EFUSE_DUMP_PAGE + 1;
+	} else
+		*order = 0;
+
+	p += sprintf(p, "\n");
+	for (i = 0; i < cnt; i += 16) {
+		p += sprintf(p, "0x%02x\t", shift + i);
+		for (j = 0; j < 16 && i + j < cnt; j++)
+			p += sprintf(p, j == 8 ? "\t%02X " : "%02X ", map[shift + i + j]);
+		p += sprintf(p, "\n");
+	}
+	if (shift + cnt < map_len)
+		sprintf(p, "\t...more (left:%u/%u)\n", map_len - (shift + cnt), (u32)map_len);
+}
+
 static int rtw_mp_efuse_get(struct net_device *dev,
 			    struct iw_request_info *info,
 			    union iwreq_data *wdata, char *extra)
@@ -8847,41 +8884,15 @@ static int rtw_mp_efuse_get(struct net_device *dev,
 	} else if (strcmp(tmp[0], "drvmap") == 0) {
 		static u8 drvmaporder = 0;
 		u8 *efuse;
-		u32 shift, cnt;
-		u32 blksz = 0x200; /* The size of one time show, default 512 */
 		EFUSE_GetEfuseDefinition(padapter, EFUSE_WIFI, TYPE_EFUSE_MAP_LEN, (void *)&mapLen, _FALSE);
 
 		efuse = pHalData->efuse_eeprom_data;
 
-		shift = blksz * drvmaporder;
-		efuse += shift;
-		cnt = mapLen - shift;
-
-		if (cnt > blksz) {
-			cnt = blksz;
-			drvmaporder++;
-		} else
-			drvmaporder = 0;
-
-		sprintf(extra, "\n");
-		for (i = 0; i < cnt; i += 16) {
-			pextra = extra + strlen(extra);
-			pextra += sprintf(pextra, "0x%02x\t", shift + i);
-			for (j = 0; j < 8; j++)
-				pextra += sprintf(pextra, "%02X ", efuse[i + j]);
-			pextra += sprintf(pextra, "\t");
-			for (; j < 16; j++)
-				pextra += sprintf(pextra, "%02X ", efuse[i + j]);
-			pextra += sprintf(pextra, "\n");
-		}
-		if ((shift + cnt) < mapLen)
-			pextra += sprintf(pextra, "\t...more (left:%d/%d)\n", mapLen-(shift + cnt), mapLen);
+		rtw_efuse_dump_page(extra, efuse, mapLen, &drvmaporder);
 
 	} else if (strcmp(tmp[0], "realmap") == 0) {
 		static u8 order = 0;
 		u8 *efuse;
-		u32 shift, cnt;
-		u32 blksz = 0x200; /* The size of one time show, default 512 */
 
 		EFUSE_GetEfuseDefinition(padapter, EFUSE_WIFI, TYPE_EFUSE_MAP_LEN , (void *)&mapLen, _FALSE);
 		efuse = pEfuseHal->fakeEfuseInitMap;
@@ -8905,28 +8916,7 @@ static int rtw_mp_efuse_get(struct net_device *dev,
 		RTW_INFO("\n");
 #endif
 
-		shift = blksz * order;
-		efuse += shift;
-		cnt = mapLen - shift;
-		if (cnt > blksz) {
-			cnt = blksz;
-			order++;
-		} else
-			order = 0;
-
-		sprintf(extra, "\n");
-		for (i = 0; i < cnt; i += 16) {
-			pextra = extra + strlen(extra);
-			pextra += sprintf(pextra, "0x%02x\t", shift + i);
-			for (j = 0; j < 8; j++)
-				pextra += sprintf(pextra, "%02X ", efuse[i + j]);
-			pextra += sprintf(pextra, "\t");
-			for (; j < 16; j++)
-				pextra += sprintf(pextra, "%02X ", efuse[i + j]);
-			pextra += sprintf(pextra, "\n");
-		}
-		if ((shift + cnt) < mapLen)
-			pextra += sprintf(pextra, "\t...more (left:%d/%d)\n", mapLen-(shift + cnt), mapLen);
+		rtw_efuse_dump_page(extra, efuse, mapLen, &order);
 	} else if (strcmp(tmp[0], "rmap") == 0) {
 		if ((tmp[1] == NULL) || (tmp[2] == NULL)) {
 			RTW_INFO("%s: rmap Fail!! Parameters error!\n", __FUNCTION__);
@@ -8974,8 +8964,6 @@ static int rtw_mp_efuse_get(struct net_device *dev,
 		/*		RTW_INFO("}\n"); */
 	} else if (strcmp(tmp[0], "realraw") == 0) {
 		static u8 raw_order = 0;
-		u32 shift, cnt;
-		u32 blksz = 0x200; /* The size of one time show, default 512 */
 
 		addr = 0;
 		EFUSE_GetEfuseDefinition(padapter, EFUSE_WIFI, TYPE_EFUSE_REAL_CONTENT_LEN , (void *)&mapLen, _FALSE);
@@ -8987,35 +8975,11 @@ static int rtw_mp_efuse_get(struct net_device *dev,
 			goto exit;
 		}
 
-		_rtw_memset(extra, '\0', strlen(extra));
 
-		shift = blksz * raw_order;
-		rawdata += shift;
-		cnt = mapLen - shift;
-		if (cnt > blksz) {
-			cnt = blksz;
-			raw_order++;
-		} else
-			raw_order = 0;
-
-		sprintf(extra, "\n");
-		for (i = 0; i < cnt; i += 16) {
-			pextra = extra + strlen(extra);
-			pextra += sprintf(pextra, "0x%02x\t", shift + i);
-			for (j = 0; j < 8; j++)
-				pextra += sprintf(pextra, "%02X ", rawdata[i + j]);
-			pextra += sprintf(pextra, "\t");
-			for (; j < 16; j++)
-				pextra += sprintf(pextra, "%02X ", rawdata[i + j]);
-			pextra += sprintf(pextra, "\n");
-		}
-		if ((shift + cnt) < mapLen)
-			pextra += sprintf(pextra, "\t...more (left:%d/%d)\n", mapLen-(shift + cnt), mapLen);
+		rtw_efuse_dump_page(extra, rawdata, mapLen, &raw_order);
 
 	} else if (strcmp(tmp[0], "btrealraw") == 0) {
 		static u8 bt_raw_order = 0;
-		u32 shift, cnt;
-		u32 blksz = 0x200; /* The size of one time show, default 512 */
 
 		addr = 0;
 		EFUSE_GetEfuseDefinition(padapter, EFUSE_BT, TYPE_EFUSE_REAL_CONTENT_LEN, (void *)&mapLen, _FALSE);
@@ -9035,30 +8999,8 @@ static int rtw_mp_efuse_get(struct net_device *dev,
 			goto exit;
 		}
 #endif
-		_rtw_memset(extra, '\0', strlen(extra));
 
-		shift = blksz * bt_raw_order;
-		rawdata += shift;
-		cnt = mapLen - shift;
-		if (cnt > blksz) {
-			cnt = blksz;
-			bt_raw_order++;
-		} else
-			bt_raw_order = 0;
-
-		sprintf(extra, "\n");
-		for (i = 0; i < cnt; i += 16) {
-			pextra = extra + strlen(extra);
-			pextra += sprintf(pextra, "0x%02x\t", shift + i);
-			for (j = 0; j < 8; j++)
-				pextra += sprintf(pextra, "%02X ", rawdata[i + j]);
-			pextra += sprintf(pextra, "\t");
-			for (; j < 16; j++)
-				pextra += sprintf(pextra, "%02X ", rawdata[i + j]);
-			pextra += sprintf(pextra, "\n");
-		}
-		if ((shift + cnt) < mapLen)
-			pextra += sprintf(pextra, "\t...more (left:%d/%d)\n", mapLen-(shift + cnt), mapLen);
+		rtw_efuse_dump_page(extra, rawdata, mapLen, &bt_raw_order);
 
 	} else if (strcmp(tmp[0], "mac") == 0) {
 		if (hal_efuse_macaddr_offset(padapter) == -1) {
@@ -9338,34 +9280,11 @@ static int rtw_mp_efuse_get(struct net_device *dev,
 	} else if (strcmp(tmp[0], "wlrfkmap") == 0) {
 		static u8 fk_order = 0;
 		u8 *efuse;
-		u32 shift, cnt;
-		u32 blksz = 0x200; /* The size of one time show, default 512 */
 
 		EFUSE_GetEfuseDefinition(padapter, EFUSE_WIFI, TYPE_EFUSE_MAP_LEN , (void *)&mapLen, _FALSE);
 		efuse = pEfuseHal->fakeEfuseModifiedMap;
 
-		shift = blksz * fk_order;
-		efuse += shift;
-		cnt = mapLen - shift;
-		if (cnt > blksz) {
-			cnt = blksz;
-			fk_order++;
-		} else
-			fk_order = 0;
-
-		sprintf(extra, "\n");
-		for (i = 0; i < cnt; i += 16) {
-			pextra = extra + strlen(extra);
-			pextra += sprintf(pextra, "0x%02x\t", shift + i);
-			for (j = 0; j < 8; j++)
-				pextra += sprintf(pextra, "%02X ", efuse[i + j]);
-			pextra += sprintf(pextra, "\t");
-			for (; j < 16; j++)
-				pextra += sprintf(pextra, "%02X ", efuse[i + j]);
-			pextra += sprintf(pextra, "\n");
-		}
-		if ((shift + cnt) < mapLen)
-			pextra += sprintf(pextra, "\t...more\n");
+		rtw_efuse_dump_page(extra, efuse, mapLen, &fk_order);
 
 	} else if (strcmp(tmp[0], "wlrfkrmap") == 0) {
 		if ((tmp[1] == NULL) || (tmp[2] == NULL)) {

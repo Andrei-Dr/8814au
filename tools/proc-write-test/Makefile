@@ -49,6 +49,15 @@
 #                       and rtw_ioctl(), the old-style ioctl entry, cut out
 #                       of its source file: no number reaches anything
 #                       without CAP_NET_ADMIN
+#                       and the "realraw" and "btrealraw" commands of the
+#                       efuse_get ioctl, cut out of their source file, three
+#                       calls each, each with the map block the handler
+#                       allocates and frees: every page is the map's bytes
+#                       and the block freed is the one allocated; the page
+#                       the five paged efuse dumps print, on every map length
+#                       around the page size; and in the source, the blocks
+#                       rtw_mp_efuse_get() frees are the pointers its
+#                       allocations returned
 #   make mutants       take one bound or rule at a time out of a scratch
 #                       copy of the handlers' source file; every such run
 #                       of make check must fail
@@ -69,15 +78,18 @@ CORE ?= ../../core
 OSDEP ?= ../../os_dep/linux
 
 PRIV := priv_gate_test
+RAW := efuse_raw_test
 ENTRY := ioctl_entry_test
 
 .PHONY: check reject sources privgate ioctlentry mutants clean
 
-check: $(OUT) $(WOW) $(EFUSE) $(P2P) reject sources privgate ioctlentry
+check: $(OUT) $(WOW) $(EFUSE) $(P2P) $(RAW) reject sources privgate ioctlentry
 	./$(OUT)
 	./$(WOW)
 	./$(EFUSE)
 	./$(P2P)
+	./$(RAW)
+	@awk -v check=1 -f efuse_raw.awk $(OSDEP)/ioctl_linux.c
 
 $(OUT): main.c shim.h $(INC)/rtw_proc_write.h
 	$(CC) $(CFLAGS) -o $@ main.c
@@ -126,6 +138,18 @@ efuse_cmd_extract.h: $(OSDEP)/ioctl_linux.c
 	     p && /^}/ { exit } \
 	     END { exit !(n == 2 && ok == 2) }' $< || \
 		{ echo "efuse_cmd_extract.h: a fake efuse map is written at the caller's address without the bound of that map right ahead of the loop (wlwfake, btwfake)"; rm -f $@; exit 1; }
+
+$(RAW): efuse_raw_test.c efuse_raw_extract.h
+	$(CC) $(CFLAGS) -o $@ efuse_raw_test.c
+
+# The two raw dump commands of rtw_mp_efuse_get(), cut out of their source
+# file whole, and the page they print (efuse_raw.awk).
+efuse_raw_extract.h: $(OSDEP)/ioctl_linux.c efuse_raw.awk
+	awk -f efuse_raw.awk $< > $@
+	@[ "$$(grep -c '^static int efuse_get_' $@)" = 2 ] || \
+		{ echo "efuse_raw_extract.h: the realraw and btrealraw commands not found in $<"; rm -f $@; exit 1; }
+	@grep -Eq '^#define[[:space:]]+EFUSE_BT_MAX_MAP_LEN[[:space:]]+1024$$' $(INC)/rtw_efuse.h || \
+		{ echo "efuse_raw_extract.h: EFUSE_BT_MAX_MAP_LEN in $(INC)/rtw_efuse.h is not the test's 1024"; rm -f $@; exit 1; }
 
 $(P2P): p2p_set_test.c p2p_set_extract.h p2p_set_names.h tdls_names.h
 	$(CC) $(CFLAGS) -o $@ p2p_set_test.c
@@ -305,4 +329,4 @@ mutants:
 clean:
 	rm -rf $(OUT) $(OUT).dSYM $(WOW) $(WOW).dSYM wow_extract.h $(EFUSE) $(EFUSE).dSYM efuse_cmd_extract.h \
 		$(P2P) $(P2P).dSYM p2p_set_extract.h p2p_set_names.h tdls_names.h \
-		$(PRIV) $(PRIV).dSYM priv_gate_extract.h $(ENTRY) $(ENTRY).dSYM rtw_ioctl_extract.h mutant.tmp
+		$(PRIV) $(PRIV).dSYM priv_gate_extract.h $(RAW) $(RAW).dSYM efuse_raw_extract.h $(ENTRY) $(ENTRY).dSYM rtw_ioctl_extract.h mutant.tmp

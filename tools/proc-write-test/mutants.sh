@@ -21,10 +21,10 @@ only=${MUTANT_ONLY:-}
 
 scratch() {
 	rm -rf "$tmp" && mkdir -p "$tmp/t" "$tmp/src/core" "$tmp/src/os_dep/linux" "$tmp/src/include" || exit 2
-	cp Makefile main.c reject.c shim.h wow_test.c efuse_cmd_test.c p2p_set_test.c priv_gate_test.c ioctl_entry_test.c "$tmp/t/" || exit 2
+	cp Makefile main.c reject.c shim.h wow_test.c efuse_cmd_test.c efuse_raw_test.c efuse_raw.awk p2p_set_test.c priv_gate_test.c ioctl_entry_test.c "$tmp/t/" || exit 2
 	cp "$drv"/core/rtw_debug.c "$drv"/core/rtw_wlan_util.c "$tmp/src/core/" || exit 2
 	cp "$drv"/os_dep/linux/rtw_proc.c "$drv"/os_dep/linux/ioctl_linux.c "$tmp/src/os_dep/linux/" || exit 2
-	cp "$drv"/include/rtw_proc_write.h "$drv"/include/rtw_pwrctrl.h "$drv"/include/ieee80211.h "$tmp/src/include/" || exit 2
+	cp "$drv"/include/rtw_proc_write.h "$drv"/include/rtw_pwrctrl.h "$drv"/include/ieee80211.h "$drv"/include/rtw_efuse.h "$tmp/src/include/" || exit 2
 }
 # a removed rule may leave a variable unused: warnings are not the point here
 passes() {
@@ -156,6 +156,24 @@ mutant "ioctl entry: the capability asked for ahead of the Android commands only
 	's/\tif \(!capable\(CAP_NET_ADMIN\)\)\n\t\treturn -EPERM;\n\n(\tswitch \(cmd\) \{\n\tcase RTL_IOCTL_WPA_SUPPLICANT:\n.*?\tcase \(SIOCDEVPRIVATE\+1\):\n)/$1\t\tif (!capable(CAP_NET_ADMIN))\n\t\t\treturn -EPERM;\n/s'
 mutant "ioctl entry: the commands by name parsed from a second place" $L \
 	's/(\tcase SIOCSIWMODE:\n\t\tret = rtw_wx_set_mode\(dev, NULL, &wrq->u, NULL\);\n)/\tcase SIOCSIWMODE:\n\t\tret = rtw_ioctl_wext_private(dev, rq);\n/'
+
+# the paged efuse dumps of rtw_mp_efuse_get(): the block freed is the one allocated
+mutant "efuse realraw: the map pointer moved to the page" $L \
+	's/(\t\trtw_efuse_dump_page\(extra, rawdata, mapLen, &raw_order\);\n)/\t\trawdata += RTW_EFUSE_DUMP_PAGE * raw_order;\n\t\trtw_efuse_dump_page(extra, rawdata - RTW_EFUSE_DUMP_PAGE * raw_order, mapLen, &raw_order);\n/'
+mutant "efuse btrealraw: the map pointer moved to the page" $L \
+	's/(\t\trtw_efuse_dump_page\(extra, rawdata, mapLen, &bt_raw_order\);\n)/\t\trawdata += RTW_EFUSE_DUMP_PAGE * bt_raw_order;\n$1/'
+mutant "efuse get: a freed block set a second time" $L \
+	's/(\trawdata = rtw_zmalloc\(EFUSE_BT_MAX_MAP_LEN\);\n)/$1\tdata = data + 0;\n/'
+mutant "efuse wlrfkmap: the page printed outside the helper" $L \
+	's/\t\trtw_efuse_dump_page\(extra, efuse, mapLen, &fk_order\);\n/\t\tsprintf(extra, "\\n");\n/'
+mutant "efuse dump: a page past the map is printed" $L \
+	's/\tif \(shift >= map_len\)\n\t\tshift = 0;\n//'
+mutant "efuse dump: a row read past the map" $L \
+	's/for \(j = 0; j < 16 && i \+ j < cnt; j\+\+\)/for (j = 0; j < 16; j++)/'
+mutant "efuse dump: the last page leaves the dump at a page" $L \
+	's/(\t\t\*order = shift \/ RTW_EFUSE_DUMP_PAGE \+ 1;\n\t\} else\n)\t\t\*order = 0;/$1\t\t*order = 1;/'
+mutant "efuse dump: a page larger than the reply holds" $L \
+	's/^#define RTW_EFUSE_DUMP_PAGE\t0x200$/#define RTW_EFUSE_DUMP_PAGE\t0x400/m'
 
 echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"
