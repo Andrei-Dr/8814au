@@ -301,9 +301,18 @@ mutant "the kernel's counters are assigned, not summed" _capture/ring.py \
 mutant "drops are counted as stored" _capture/ring.py \
 	's/\Qreturn sums[0] + packets - drops,\E/return sums[0] + packets,/' \
 	test_stored_does_not_count_the_drops $RING
-mutant "an unfinished statistics read still counts as exact" _capture/ring.py \
+mutant "an unfinished statistics read still counts as exact where a read cannot land in its call" _capture/ring.py \
 	's/\Q and not self._broken and self._reads_begun == self._reads_done\E/ and not self._broken/' \
+	test_where_a_read_cannot_land_inside_its_call_an_interrupted_read_is_owned_up_to $RING
+mutant "the kernel's answer is added to the sums and left in the log" _capture/ring.py \
+	's/\Qself._counted = (self._counts(), [])\E/self._counted = (self._counts(), log)/' \
+	test_the_sums_survive_the_kernel_clearing_its_own $RING
+mutant "the sums are stored before the log is emptied" _capture/ring.py \
+	's/\Q        self._counted = (self._counts(), [])\E/        self._counted = (self._counts(), log)\n        del log[:]/' \
 	test_an_interrupt_at_every_line_and_the_reader_goes_on $RING
+mutant "the statistics read is a plain call whose result is appended afterwards" _capture/backend.py \
+	's/\Q_impl.land(log, self._sock.getsockopt, _SOL_PACKET, _PACKET_STATISTICS, STATS.size)\E/log.append(self._sock.getsockopt(_SOL_PACKET, _PACKET_STATISTICS, STATS.size))/' \
+	test_the_read_lands_inside_its_call test_backend
 
 # ---- close: stop the kernel, count, unmap, close the socket ----
 mutant "a close does not stop the kernel first" _capture/ring.py \

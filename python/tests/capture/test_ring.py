@@ -486,11 +486,11 @@ class Close(unittest.TestCase):
         close_block(self.fk, 3)
         stats, calls = self.fk._stats, []
 
-        def late_frame_then_stats():
+        def late_frame_then_stats(log):
             if not calls:
                 self.fk._fill(frame(), 46, 0, 0)
             calls.append(1)
-            return stats()
+            return stats(log)
         self.fk._stats = late_frame_then_stats
         self.ring.close()
         self.assertEqual(len(calls), 2)
@@ -499,9 +499,9 @@ class Close(unittest.TestCase):
     def test_counts_that_never_settle_are_not_called_exact(self):
         stats = self.fk._stats
 
-        def always_one_more():
+        def always_one_more(log):
             self.fk._fill(frame(), 46, 0, 0)
-            return stats()
+            return stats(log)
         self.fk._stats = always_one_more
         self.ring.close()
         self.assertEqual(self.ring.accounting, 'inexact')

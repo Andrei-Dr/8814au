@@ -19,7 +19,7 @@ import unittest
 import interrupts
 from fakekernel import FakeKernel
 from rtl8814au import _capture, _schema, manifest, pcap
-from rtl8814au._capture import _py, bpf, frame as framemod, ring as ringmod, session
+from rtl8814au._capture import _impl, _py, bpf, frame as framemod, ring as ringmod, session
 from rtl8814au.errors import CaptureError
 
 OFDM = bytes.fromhex('00001200' '2e480000' '10' '6c' '6414' '4001' 'c9' '00' '0000')
@@ -27,7 +27,7 @@ BODY = bytes.fromhex('80000000' 'ffffffffffff' '020000000002' '020000000002' '00
 SEC = 1765238400
 INFO = {'rtw_api': '1.0+6145f1643d3b', 'srcversion': '0123456789ABCDEF0123456'}
 RECORD = {'pcap': pcap.pcap_record, 'pcapng': pcap.pcapng_record}
-ENGINE = (session.__file__, _py.__file__, ringmod.__file__, framemod.__file__)
+ENGINE = (session.__file__, _py.__file__, ringmod.__file__, framemod.__file__, _impl.__file__)
 
 
 def frame(i, size=60):
@@ -490,8 +490,9 @@ class EveryWayOut(Base):
         report = outcome.capture
         self.assertEqual(report.frames_returned, outcome.frames_written, where)
         self.assertIn(report.ended, ('interrupted', 'max_frames'), where)
-        if report.accounting == 'exact':
-            self.assertEqual(report.kernel_stored, report.frames_returned + report.frames_unread, where)
+        # wherever the interrupt came: no count was lost, so the report adds up and says so
+        self.assertEqual(report.accounting, 'exact', where)
+        self.assertEqual(report.kernel_stored, report.frames_returned + report.frames_unread, where)
 
     def attempt(self, fk, path):
         try:

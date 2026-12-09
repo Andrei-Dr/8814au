@@ -3,7 +3,7 @@
 """The capture socket: the one module of the engine that talks to the kernel.
 
 PacketBackend opens an AF_PACKET socket with a TPACKET_V3 receive ring on one interface and offers the few calls
-a Ring needs: open, poll, stats, attach, lost, rx_dropped, close. The open is a fixed sequence, and a step that
+a Ring needs: open, poll, stats_into, attach, lost, rx_dropped, close. The open is a fixed sequence, and a step that
 fails undoes the steps before it:
 
     1 the interface exists, has the wanted link type and is up
@@ -25,10 +25,10 @@ import socket
 import struct
 import sys
 
-from . import bpf
+from . import _impl, bpf
 from ..errors import CaptureError
 
-__all__ = ['PacketBackend', 'ARPHRD_IEEE80211_RADIOTAP']
+__all__ = ['PacketBackend', 'ARPHRD_IEEE80211_RADIOTAP', 'STATS']
 
 ARPHRD_IEEE80211_RADIOTAP = 803         # the link type of a monitor interface of this driver
 _IFF_UP = 0x1
@@ -41,7 +41,7 @@ _SO_ATTACH_FILTER = getattr(socket, 'SO_ATTACH_FILTER', 26)
 _ETH_P_ALL = 0x0003
 _REQ3 = struct.Struct('=7I')            # tpacket_req3: block_size, block_nr, frame_size, frame_nr, retire_blk_tov,
 #                                         sizeof_priv, feature_req_word
-_STATS3 = struct.Struct('=III')         # tpacket_stats_v3: tp_packets, tp_drops, tp_freeze_q_cnt
+STATS = struct.Struct('=III')           # tpacket_stats_v3: tp_packets, tp_drops, tp_freeze_q_cnt
 
 _NO_LIMIT = 1 << 62
 
@@ -191,9 +191,13 @@ class PacketBackend(object):
                 return -errno.ENETDOWN
         return 1
 
-    def stats(self):
-        """(tp_packets, tp_drops, tp_freeze_q_cnt). The kernel clears them with this read."""
-        return _STATS3.unpack(self._sock.getsockopt(_SOL_PACKET, _PACKET_STATISTICS, _STATS3.size))
+    def stats_into(self, log):
+        """Read the kernel's counters and append what it answered to the list log: one tpacket_stats_v3
+        (STATS unpacks it: tp_packets, tp_drops, tp_freeze_q_cnt). The kernel clears the counters with this
+        read, so the answer exists once. It is therefore appended inside the call that reads it (land):
+        with `x = getsockopt(...)` an interrupt could arrive after the kernel answered and before x was
+        set, and those counts would be gone."""
+        _impl.land(log, self._sock.getsockopt, _SOL_PACKET, _PACKET_STATISTICS, STATS.size)
 
     def attach(self, program):
         self._attach(self._sock, program)

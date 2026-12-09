@@ -209,5 +209,37 @@ class Open(Case):
         self.assertLess(log.index('mmap'), log.index('bind'))
 
 
+class StatisticsRead(unittest.TestCase):
+    """The kernel clears its counters when they are read. What that read returned must be in the engine's
+    log before an interrupt can be seen, or it is gone for good."""
+
+    def test_the_read_lands_inside_its_call(self):
+        import interrupts
+        import queue
+        from rtl8814au._capture import _impl
+        # A stand-in for the socket whose getsockopt is C code that leaves a mark when it is called: an item
+        # in a queue. At every place an interrupt can arrive, the call has not happened or its result is in
+        # the log; never "it happened and nothing is in the log".
+        self.assertEqual(type(queue.SimpleQueue().put).__name__, 'builtin_function_or_method')
+        files = (backendmod.__file__, _impl.__file__)
+
+        def run(n):
+            called, log = queue.SimpleQueue(), []
+            be = PacketBackend('wlan0')
+            be._sock = types.SimpleNamespace(getsockopt=called.put)
+            with interrupts.Trap(files, n, 'arrival') as trap:
+                try:
+                    be.stats_into(log)
+                except KeyboardInterrupt:
+                    pass
+            return called.qsize(), len(log), trap
+        calls, landed, trap = run(-1)
+        self.assertEqual((calls, landed), (1, 1))
+        self.assertGreaterEqual(trap.count, 3)
+        for n in range(trap.count):
+            calls, landed, trap = run(n)
+            self.assertEqual(calls, landed, trap.fired)
+
+
 if __name__ == '__main__':
     unittest.main()

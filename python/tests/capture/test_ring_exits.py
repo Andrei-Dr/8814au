@@ -206,18 +206,18 @@ class Lines(Clean):
             except KeyboardInterrupt:
                 pass
 
-    def test_an_interrupt_at_every_line_and_the_reader_goes_on(self):
+    def goes_on(self, where, least):
+        """The reader takes an interrupt at place n and goes on; the capture is then closed and judged."""
         def run(n):
             fk = FakeKernel()
             ring = open_ring(fk)
             traffic(fk)
             got = []
-            with Trap(n) as trap:
+            with interrupts.Trap(ENGINE, n, where) as trap:
                 self.read_on(ring, got)
             return fk, ring, got, trap
-        total = run(-1)[3].lines
-        self.assertGreater(total, 60)
-        inexact = set()
+        total = run(-1)[3].count
+        self.assertGreater(total, least)
         for n in range(total):
             fk, ring, got, trap = run(n)
             self.assertEqual(got, [(1, 2), (2, 3), (3, 4)], trap.fired)         # in order, none twice, none lost
@@ -225,15 +225,32 @@ class Lines(Clean):
             ring.close()
             self.nothing_left(fk, trap.fired)
             self.assertEqual((ring.frames_returned, ring.frames_unread, ring.blocks_seen), (9, 0, 3), trap.fired)
+            yield ring, trap
+
+    def test_an_interrupt_at_every_line_and_the_reader_goes_on(self):
+        # The kernel's counters are cleared by a read, so what a read returned must never be lost: wherever
+        # the interrupt came, the counts are all there and the capture is exact.
+        for ring, trap in self.goes_on('line', 60):
+            self.assertEqual((ring.kernel_stored, ring.kernel_dropped, ring.accounting), (9, 2, 'exact'), trap.fired)
+
+    def test_an_interrupt_wherever_one_can_arrive_and_the_reader_goes_on(self):
+        for ring, trap in self.goes_on('arrival', 30):
+            self.assertEqual((ring.kernel_stored, ring.kernel_dropped, ring.accounting), (9, 2, 'exact'), trap.fired)
+
+    def test_where_a_read_cannot_land_inside_its_call_an_interrupted_read_is_owned_up_to(self):
+        # another interpreter than CPython: nothing promises that no interrupt comes between the kernel's
+        # answer and its landing, so a read that began and did not finish makes the capture inexact
+        ringmod._LANDS = False
+        self.addCleanup(setattr, ringmod, '_LANDS', True)
+        inexact = set()
+        for ring, trap in self.goes_on('line', 60):
             if ring.accounting == 'exact':
                 self.assertEqual((ring.kernel_stored, ring.kernel_dropped), (9, 2), trap.fired)
-                continue
-            # The kernel's counters are cleared by a read. An interrupt around that read may have lost what
-            # it returned, and the engine cannot tell: such a capture is not called exact. Nowhere else.
-            self.assertEqual(ring.accounting, 'inexact', trap.fired)
-            self.assertIn(trap.fired.split(':')[0], ('_fold', '_summed'), trap.fired)
-            inexact.add(trap.fired)
-        self.assertEqual(len(inexact), 3, inexact)              # before the read, in the sum, behind the store
+            else:
+                self.assertEqual(ring.accounting, 'inexact', trap.fired)
+                self.assertEqual(trap.fired.split(':')[0], '_fold', trap.fired)
+                inexact.add(trap.fired)
+        self.assertGreaterEqual(len(inexact), 1, inexact)
 
     def test_an_interrupt_at_every_line_of_a_close(self):
         def run(n):

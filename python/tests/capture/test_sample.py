@@ -10,7 +10,7 @@ import unittest
 import interrupts
 from fakekernel import FakeKernel
 from rtl8814au import _capture, _schema, manifest
-from rtl8814au._capture import _py, bpf, frame as framemod, ring as ringmod, session
+from rtl8814au._capture import _impl, _py, bpf, frame as framemod, ring as ringmod, session
 from rtl8814au._capture.frame import Frame
 from rtl8814au.errors import CaptureError
 
@@ -158,7 +158,7 @@ class Sample(unittest.TestCase):
 class EveryWayOut(unittest.TestCase):
     """One sample, interrupted wherever CPython lets an interrupt in (interrupts.py says where that is). The
     interrupt goes up, and the capture is closed by then: not later, when the exception is forgotten."""
-    ENGINE = (session.__file__, _py.__file__, ringmod.__file__, framemod.__file__)
+    ENGINE = (session.__file__, _py.__file__, ringmod.__file__, framemod.__file__, _impl.__file__)
 
     def scenario(self, fk):
         fk.script.extend([arrive(fk, 5), lambda: 'idle', arrive(fk, 7, start=5), arrive(fk, 9, start=12)])
