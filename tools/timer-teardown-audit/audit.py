@@ -64,6 +64,7 @@ on the disconnect path, not for its order against the frees.
   audit.py [tree]            list every object and its stop; exit 1 on a gap
   audit.py --selftest [tree] the negative tests: each mutation must fail, for its reason
 """
+import bisect
 import os
 import re
 import shutil
@@ -137,31 +138,21 @@ def other_bus(atom):
     return bool(names) and 'CONFIG_USB_HCI' not in names
 
 
+_BRACES = re.compile(r'[;{}]')
+_FUNC = re.compile(r'^[A-Za-z_][^;{}#=]*?\(?\s*\b(\w+)\s*\)?\s*\(([^;{}]*)\)\s*\{', re.M)
+
+
+_BLANK = re.compile(r'[^\n]')
+_TOKEN = re.compile(r'/\*.*?(?:\*/|\Z)|//[^\n]*|(["\'])((?:\\.|(?!\1)[^\\])*)(?:\1|\Z)', re.S)
+
+
 def strip_comments(text):
     """Comments and string contents blanked, line structure kept."""
-    out, i, n = [], 0, len(text)
-    while i < n:
-        c = text[i]
-        if text.startswith('/*', i):
-            j = text.find('*/', i + 2)
-            j = n if j < 0 else j + 2
-            out.append(re.sub(r'[^\n]', ' ', text[i:j]))
-            i = j
-        elif text.startswith('//', i):
-            j = text.find('\n', i)
-            j = n if j < 0 else j
-            out.append(' ' * (j - i))
-            i = j
-        elif c == '"' or c == "'":
-            j = i + 1
-            while j < n and text[j] != c:
-                j += 2 if text[j] == '\\' else 1
-            out.append(c + re.sub(r'[^\n]', ' ', text[i + 1:j]) + c)
-            i = j + 1
-        else:
-            out.append(c)
-            i += 1
-    return ''.join(out)
+    def repl(m):
+        if m.group(1):
+            return m.group(1) + _BLANK.sub(' ', m.group(2)) + m.group(1)
+        return _BLANK.sub(' ', m.group(0))
+    return _TOKEN.sub(repl, text)
 
 
 def norm_cond(c):
@@ -340,18 +331,22 @@ class Tree:
                 mem[m.group(2)] = m.group(1)
 
     def parse_funcs(self, rel, t):
-        lines = t.split('\n')
-        offs = [0]
-        for ln in lines:
-            offs.append(offs[-1] + len(ln) + 1)
-        for m in re.finditer(r'^[A-Za-z_][^;{}#=]*?\(?\s*\b(\w+)\s*\)?\s*\(([^;{}]*)\)\s*\{', t, re.M):
-            name = m.group(1)
-            if name in KEYWORDS:
-                continue
-            body, end = self.block(t, m.end() - 1)
-            sl = t.count('\n', 0, m.start()) + 1
-            el = t.count('\n', 0, end) + 1
-            self.funcs.setdefault(name, []).append((rel, sl, el, t[m.start():end]))
+        # A definition has no ";", "{" or "}" between its start and its "{": every "{" is
+        # looked at with the text since the last of the three, so the pattern never scans a
+        # run of text that cannot hold one (an X-macro table took ten seconds that way).
+        nl = [m.start() for m in re.finditer(r'\n', t)]
+        seg = 0
+        for b in _BRACES.finditer(t):
+            p = b.start()
+            if t[p] == '{':
+                m = _FUNC.search(t, seg, p + 1)
+                name = m.group(1) if m else None
+                if m and name not in KEYWORDS:
+                    body, end = self.block(t, m.end() - 1)
+                    sl = bisect.bisect_left(nl, m.start()) + 1
+                    el = bisect.bisect_left(nl, end) + 1
+                    self.funcs.setdefault(name, []).append((rel, sl, el, t[m.start():end]))
+            seg = p + 1
 
     def parse_macros(self, rel, t):
         for m in re.finditer(r'^\s*#\s*define\s+(\w+)\(([^)]*)\)((?:[^\n]*\\\n)*[^\n]*)', t, re.M):
