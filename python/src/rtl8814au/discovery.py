@@ -177,8 +177,9 @@ class Live(object):
 
     def channels(self, wiphy):
         """The channels of WIPHY as the kernel sent them, one decoder for every op: {band (2ghz, 5ghz, ...): {'freqs':
-        {MHz: {'disabled', 'flags', 'max_tx_power_mbm'}}, 'widths': [MHz], 'ht_capa', 'vht_capa'}}. flags are the
-        frequency's flag attributes the map types (no_ir, radar, no_ht40_minus, ...), lowercase, in uAPI order;
+        {MHz: {'disabled', 'flags', 'max_tx_power_mbm', 'dfs_state', 'dfs_cac_ms'}}, 'widths': [MHz], 'ht_capa',
+        'vht_capa'}}. flags are the frequency's flag attributes the map types (no_ir, radar, no_ht40_minus, ...),
+        lowercase, in uAPI order; dfs_state is the nl80211_dfs_state word (usable, unavailable, available) or None;
         widths come from the band's capabilities as cfg80211_chandef_usable reads them (IEEE 802.11-2020: HT
         Capability Information B1 = 40 MHz unless B14, 40 MHz intolerant; a VHT Capabilities element = 80 MHz,
         its Supported Channel Width Set B2-B3 = 160 MHz)."""
@@ -195,10 +196,14 @@ class Live(object):
                 if 'NL80211_FREQUENCY_ATTR_FREQ' not in f:
                     continue
                 mw = f.get('NL80211_FREQUENCY_ATTR_MAX_TX_POWER')
+                state = f.get('NL80211_FREQUENCY_ATTR_DFS_STATE')
+                sname = m.name('nl80211_dfs_state', state) if state is not None else None
                 freqs[f['NL80211_FREQUENCY_ATTR_FREQ']] = {
                     'disabled': bool(f.get('NL80211_FREQUENCY_ATTR_DISABLED')),
                     'flags': [n[len('NL80211_FREQUENCY_ATTR_'):].lower() for n in flag_names if f.get(n)],
-                    'max_tx_power_mbm': mw}
+                    'max_tx_power_mbm': mw,
+                    'dfs_state': sname[len('NL80211_DFS_'):].lower() if sname else None,
+                    'dfs_cac_ms': f.get('NL80211_FREQUENCY_ATTR_DFS_CAC_TIME')}
             ht, vht = b.get('NL80211_BAND_ATTR_HT_CAPA'), b.get('NL80211_BAND_ATTR_VHT_CAPA')
             out[key] = {'freqs': freqs, 'widths': _widths(key, ht, vht, b.get('NL80211_BAND_ATTR_VHT_MCS_SET')),
                         'ht_capa': ht, 'vht_capa': vht}

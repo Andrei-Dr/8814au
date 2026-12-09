@@ -24,7 +24,16 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PINNED = {'get_interface_by_ifindex', 'get_interface_enodev', 'get_interface_station', 'get_interface_channel',
           'get_interface_no_channel', 'get_interface_vif', 'wiphy_variant', 'foreign_wiphy', 'write_ack_set_interface',
           'write_ack_set_channel', 'write_ack_new_interface', 'new_interface_ebusy', 'write_ack_del_interface',
-          'write_eperm', 'files', 'link_state', 'ethtool_values', 'fcsfail_gauges', 'packet_ring'}
+          'write_eperm', 'files', 'link_state', 'ethtool_values', 'fcsfail_gauges', 'packet_ring',
+          # the regulatory ops (reg.get, reg.set): no GET_REG recording yet; the recorder is asked for one
+          'get_reg', 'req_set_reg',
+          # iface.set_txpower: a write; recorded only by its conformance case, which needs a module with rtw_api
+          'set_wiphy_txpower',
+          # params.set: a sysfs write; recorded only by its conformance case, which needs a module with rtw_api
+          'sysfs_param_write',
+          # reg.get, reg.set: the channel plan rows of a module with the driver's user-hint change (not on the recorded
+          # module); recorded by the reg.set conformance case on such a module
+          'reg_plan_rows'}
 
 
 def owed():

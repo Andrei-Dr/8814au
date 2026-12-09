@@ -1,0 +1,112 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
+"""params.set: a module parameter the driver reads after load, written through sysfs and read back.
+
+Every parameter of this module is 0644 in sysfs except one, but a write only
+changes the module's variable: a parameter the driver copies into its
+registry at load (loadparam()) and never reads again keeps doing what it did.
+The manifest (api/params.json) says which ones it reads after load (`live`),
+and only a module built from that manifest (its rtw_api equal to this
+SDK's) can be held to it.
+"""
+import re
+
+from .discovery import module_name, sys_module
+from .errors import Rtl8814auError
+from .ops import Result, op
+from .transport import TransportError
+
+RANGE = {'int': (-2 ** 31, 2 ** 31 - 1), 'uint': (0, 2 ** 32 - 1)}
+
+
+def _text(module, p, value):
+    """VALUE as the text the parameter's store parses, or invalid_argument."""
+    kind = p['type']
+    if kind in RANGE:
+        lo, hi = RANGE[kind]
+        if isinstance(value, str) and re.fullmatch(r'-?[0-9]+', value):
+            value = int(value)  # decimal text, as the command line gives every value of an untyped param
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise Rtl8814auError('invalid_argument', '%s is an %s parameter: give an integer, not %r; nothing was '
+                                 'written' % (p['name'], kind, value), hint='for example {"name": "%s", "value": %s}'
+                                 % (p['name'], p['default'] if p['default'] is not None else 0))
+        if not lo <= value <= hi:
+            raise Rtl8814auError('invalid_argument', '%d is outside the %s range %d..%d; nothing was written'
+                                 % (value, kind, lo, hi),
+                                 hint='params.read shows the parameter\'s text, which says what values it takes')
+        return '%d' % value
+    if kind == 'charp':
+        if not isinstance(value, str) or '\n' in value or '\0' in value:
+            raise Rtl8814auError('invalid_argument', '%s takes one line of text; nothing was written' % p['name'],
+                                 hint='give it as a JSON string without a newline')
+        return value
+    raise Rtl8814auError('unavailable', '%s is a %s parameter, which params.set does not write; nothing was written'
+                         % (p['name'], kind), hint=_load_time_hint(module, p['name'], value))
+
+
+def _load_time_hint(module, name, value):
+    """How to set NAME at load, for MODULE (the name the build loads under, discovery.module_name)."""
+    v = value if not isinstance(value, bool) else int(value)
+    return ('set it when the module loads: modprobe %s %s=%s, or a line "options %s %s=%s" in '
+            '/etc/modprobe.d/%s.conf; the module must be unloaded first (modprobe -r %s), and every adapter '
+            'of this driver goes away until it loads again' % (module, name, v, module, name, v, module, module))
+
+
+@op('params.set')
+def params_set(ctx, name, value):
+    t = ctx.transport
+    module = module_name(ctx.manifest)
+    params_dir = sys_module(ctx.manifest) + '/parameters'
+    have = t.listdir(params_dir)
+    if have is None:
+        raise Rtl8814auError('not_found', 'module %s is not loaded (no %s)' % (module, params_dir),
+                             hint='load the module; driver.identity shows what is loaded')
+    if name not in have:
+        raise Rtl8814auError('not_found', 'the loaded module has no parameter %s' % name,
+                             hint='params.read lists every parameter it has and which are live')
+    match = ctx.live.match()
+    if match in ('absent', 'not_loaded'):
+        raise Rtl8814auError('unsupported', 'the module reports no rtw_api, so whether it reads %s after load cannot '
+                             'be known; nothing was written' % name,
+                             hint='load a build of this tree (driver.identity shows rtw_api), or ' +
+                                  _load_time_hint(module, name, value))
+    if match != 'exact':
+        raise Rtl8814auError('drift', 'the module was built from API %s and this SDK carries the manifest of %s: '
+                             'which parameters a module reads after load is a fact of the tree it was built from, so '
+                             'this SDK cannot vouch for %s; nothing was written'
+                             % (ctx.live.module()['rtw_api'], ctx.manifest.rtw_api, name),
+                             hint='use the SDK of the module\'s tree (manifest.get and driver.identity show both '
+                                  'ids), or ' + _load_time_hint(module, name, value))
+    p = dict((x['name'], x) for x in ctx.manifest.params['params']).get(name)
+    if p is None:
+        raise Rtl8814auError('unavailable', 'the module has a parameter %s that this SDK\'s manifest does not know, '
+                             'so whether it is read after load cannot be known; nothing was written' % name,
+                             hint='use the SDK of the module\'s tree (manifest.get and driver.identity show both)')
+    if not p['live']:
+        raise Rtl8814auError('unsupported', '%s is read at load only: a write would change nothing the driver does; '
+                             'nothing was written' % name, hint=_load_time_hint(module, name, value))
+    if not int(p['perm'], 8) & 0o200:
+        raise Rtl8814auError('unsupported', '%s is read-only (%s); nothing was written' % (name, p['perm']),
+                             hint='a read-only parameter is set only when the module loads: ' +
+                                  _load_time_hint(module, name, value))
+    text = _text(module, p, value)
+    path = '%s/%s' % (params_dir, name)  # name is one of the module's own parameter files (listed above)
+    before = (t.read(path) or '').rstrip('\n')
+    if before == text:
+        return Result({'name': name, 'value': before, 'requested': text}, changed=False, previous={'value': before})
+    ctx.write('sysfs', {'path': path, 'value': text}, lambda: t.write(path, text))
+    if ctx.dry_run:
+        return Result({'name': name, 'value': before, 'requested': text}, changed=True, previous={'value': before})
+    try:
+        after = (t.read(path) or '').rstrip('\n')
+    except (Rtl8814auError, TransportError) as e:
+        # the value is written: never lose `previous` to an error envelope
+        return Result({'name': name, 'value': None, 'requested': text}, changed=None, previous={'value': before},
+                      warnings=['%s could not be read back after the write (%s); params.read shows it'
+                                % (name, e.message)])
+    warnings = []
+    if after != text:
+        warnings.append('%s reads back %r after %r was written: the module stored its own form of the value'
+                        % (name, after, text))
+    return Result({'name': name, 'value': after, 'requested': text}, changed=after != before,
+                  previous={'value': before}, warnings=warnings)

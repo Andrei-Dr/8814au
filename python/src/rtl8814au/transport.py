@@ -39,6 +39,11 @@ class Transport(object):
         """The sorted names in directory PATH, or None."""
         raise NotImplementedError
 
+    def write(self, path, text):
+        """Write TEXT to the existing file PATH in one write(2) (a sysfs attribute takes one store); never creates
+        a file. The kernel's refusal is a TransportError with its errno."""
+        raise NotImplementedError
+
     def caps(self):
         """The effective capabilities of this process, as CAP_* names."""
         raise NotImplementedError

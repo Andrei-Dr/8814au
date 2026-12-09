@@ -37,7 +37,8 @@ def test_params_labeled_from_the_manifest():
     r = valid(env)
     assert r['labeled'] is True
     names = [p['name'] for p in r['params']]
-    assert names == sorted(names) == ['rtw_api', 'rtw_inject_hold_us', 'rtw_led_ctrl', 'rtw_unknown_one']
+    assert names == sorted(names) == ['rtw_api', 'rtw_drv_log_level', 'rtw_inject_hold_us', 'rtw_led_ctrl',
+                                    'rtw_unknown_one']
     hold = [p for p in r['params'] if p['name'] == 'rtw_inject_hold_us'][0]
     assert hold == {'name': 'rtw_inject_hold_us', 'value': '0', 'type': 'uint', 'perm': '0644', 'live': True,
                     'read_after_load': True, 'default': '0',

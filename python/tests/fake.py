@@ -60,6 +60,10 @@ def _recorded_iface():
             'fcsfail': False}
 
 
+# the TX power level of the recorded interface reply (mBm)
+RECORDED_POWER = _recorded(IFACE_DUMP)[0]['attrs'].get('NL80211_ATTR_WIPHY_TX_POWER_LEVEL')
+
+
 def world(rtw_api=_M.rtw_api, with_vif=False, caps=('CAP_NET_ADMIN', 'CAP_NET_RAW'), fcsfail_gauges=None,
           iftype='monitor'):
     """The recorded adapter; iftype='station' makes wlan0 a station (modeled: get_interface_station)."""
@@ -82,6 +86,7 @@ def world(rtw_api=_M.rtw_api, with_vif=False, caps=('CAP_NET_ADMIN', 'CAP_NET_RA
             '/sys/class/ieee80211/phy0/device/../devnum': '3\n',
             SYS_MODULE + '/parameters/rtw_inject_hold_us': '0\n',
             SYS_MODULE + '/parameters/rtw_led_ctrl': '1\n',
+            SYS_MODULE + '/parameters/rtw_drv_log_level': '1\n',
             SYS_MODULE + '/parameters/rtw_unknown_one': 'x\n',
         },
         # this driver's wiphy is the recording; `edits` (wiphy_variant) change what a test needs changed
@@ -98,6 +103,11 @@ def world(rtw_api=_M.rtw_api, with_vif=False, caps=('CAP_NET_ADMIN', 'CAP_NET_RA
                     'values': [1, 2, 3]},
     }
     w['ifaces']['wlan0']['iftype'] = IFTYPE[iftype]
+    w['reg'] = regulatory()
+    # the adapter's TX power (owed: set_wiphy_txpower): the driver's request (auto at load) and what the chip
+    # makes of it; auto gives the power of the recorded interface reply
+    w['wiphys'][WIPHY]['txpower'] = {'request': ('auto', 0), 'auto_mbm': RECORDED_POWER, 'limit_mbm': None,
+                                     'chip_up': True, 'base_known': True}
     if rtw_api is not None:
         w['files'][SYS_MODULE + '/parameters/rtw_api'] = rtw_api + '\n'
     if with_vif:
@@ -108,6 +118,53 @@ def world(rtw_api=_M.rtw_api, with_vif=False, caps=('CAP_NET_ADMIN', 'CAP_NET_RA
         w['ethtool']['names'] += ['mon_fcsfail_if', 'mon_fcsfail_vif']
         w['ethtool']['values'] += list(fcsfail_gauges)
     return w
+
+
+def reg_rule(start_mhz, end_mhz, bw_mhz, gain_dbi, eirp_dbm, flags=0, cac_ms=0):
+    """A rule as nl80211_put_regdom() sends it, from REG_RULE()'s arguments (include/net/cfg80211.h: kHz, mBi,
+    mBm)."""
+    return {'NL80211_ATTR_REG_RULE_FLAGS': flags, 'NL80211_ATTR_FREQ_RANGE_START': start_mhz * 1000,
+            'NL80211_ATTR_FREQ_RANGE_END': end_mhz * 1000, 'NL80211_ATTR_FREQ_RANGE_MAX_BW': bw_mhz * 1000,
+            'NL80211_ATTR_POWER_RULE_MAX_ANT_GAIN': gain_dbi * 100,
+            'NL80211_ATTR_POWER_RULE_MAX_EIRP': eirp_dbm * 100, 'NL80211_ATTR_DFS_CAC_TIME': cac_ms}
+
+
+# a channel's flag attributes (NL80211_FREQUENCY_ATTR_*) the map types
+CHANNEL_FLAGS = ('DISABLED', 'NO_IR', 'RADAR', 'NO_HT40_MINUS', 'NO_HT40_PLUS', 'NO_80MHZ', 'NO_160MHZ',
+                 'INDOOR_ONLY', 'NO_20MHZ', 'NO_10MHZ')
+# NL80211_RRF_*; NL80211_RRF_PASSIVE_SCAN and NL80211_RRF_NO_IBSS are #defines of NL80211_RRF_NO_IR
+RRF_NO_OFDM, RRF_DFS, RRF_NO_IR, RRF_AUTO_BW = 0x1, 0x10, 0x80, 0x800
+
+
+def regulatory():
+    """The kernel's regulatory state (owed: get_reg, req_set_reg). In force: the world domain, world_regdom of
+    net/wireless/reg.c (v6.1 and v6.12), all eight rules. The wiphy's own: the custom domain this driver registers,
+    rtw_regdom_rd of os_dep/linux/wifi_regd.c, which wiphy_apply_custom_regulatory() keeps as wiphy->regd.
+    `domains`: what the regulatory database answers for a country (illustrative rules), and for 00 the world
+    domain again (a 00 hint restores world_regdom). A user hint is applied by the kernel's work on the
+    `apply_after`-th GET_REG after it was queued, or dropped when `ignore`."""
+    world = {'NL80211_ATTR_REG_ALPHA2': '00', 'NL80211_ATTR_REG_RULES': [
+        reg_rule(2402, 2472, 40, 6, 20), reg_rule(2457, 2482, 20, 6, 20, RRF_NO_IR | RRF_AUTO_BW),
+        reg_rule(2474, 2494, 20, 6, 20, RRF_NO_IR | RRF_NO_OFDM),
+        reg_rule(5170, 5250, 80, 6, 20, RRF_NO_IR | RRF_AUTO_BW),
+        reg_rule(5250, 5330, 80, 6, 20, RRF_NO_IR | RRF_AUTO_BW | RRF_DFS),
+        reg_rule(5490, 5730, 160, 6, 20, RRF_NO_IR | RRF_DFS), reg_rule(5735, 5835, 80, 6, 20, RRF_NO_IR),
+        reg_rule(57240, 63720, 2160, 0, 0)]}
+    return {
+        'global': copy.deepcopy(world),
+        'wiphy': {WIPHY: {'NL80211_ATTR_REG_ALPHA2': '99', 'NL80211_ATTR_REG_RULES': [
+            reg_rule(2402, 2472, 40, 0, 20), reg_rule(2457, 2482, 40, 0, 20, RRF_NO_IR),
+            reg_rule(5140, 5860, 40, 0, 30, RRF_NO_IR)]}},
+        'domains': {
+            '00': world,
+            'DE': {'NL80211_ATTR_REG_ALPHA2': 'DE', 'NL80211_ATTR_DFS_REGION': 2, 'NL80211_ATTR_REG_RULES': [
+                reg_rule(2400, 2483, 40, 0, 20), reg_rule(5150, 5250, 80, 0, 23, RRF_AUTO_BW),
+                reg_rule(5250, 5350, 80, 0, 20, RRF_DFS | RRF_AUTO_BW), reg_rule(5470, 5725, 160, 0, 26, RRF_DFS)]},
+            'US': {'NL80211_ATTR_REG_ALPHA2': 'US', 'NL80211_ATTR_DFS_REGION': 1, 'NL80211_ATTR_REG_RULES': [
+                reg_rule(2400, 2472, 40, 0, 30), reg_rule(5170, 5250, 80, 0, 30, RRF_AUTO_BW),
+                reg_rule(5490, 5730, 160, 0, 24, RRF_DFS), reg_rule(5735, 5895, 160, 0, 30)]}},
+        'pending': None, 'polls': 0, 'apply_after': 2, 'ignore': False,
+    }
 
 
 def edit_wiphy(w, drop_commands=(), features=None, ciphers=None, bands=None):
@@ -184,6 +241,9 @@ class FakeTransport(Transport):
                                      **({'NL80211_FREQUENCY_ATTR_DISABLED': True} if isinstance(f, tuple) else {}))
                                 for f in freqs]})
                             for band, freqs in e['bands'].items())}})
+            if p.get('chan_edits'):
+                self.model('req_set_reg')
+                msgs = [self._chan_edit(m, p['chan_edits']) for m in msgs]
             return msgs
         self.model('foreign_wiphy')
         return [{'cmd': 'NL80211_CMD_NEW_WIPHY', 'attrs': {
@@ -192,6 +252,24 @@ class FakeTransport(Transport):
             'NL80211_ATTR_SOFTWARE_IFTYPES': [_M.name('nl80211_iftype', t) for t in p['software_iftypes']],
             'NL80211_ATTR_SUPPORTED_COMMANDS': [_M.value('nl80211_commands', c) for c in p['commands']],
             'NL80211_ATTR_CIPHER_SUITES': list(p['ciphers']), 'NL80211_ATTR_FEATURE_FLAGS': p['features']}}]
+
+    @staticmethod
+    def _chan_edit(msg, edits):
+        """MSG with the channels of EDITS ({freq: {attr: value, 'flags': [FLAG, ...]}}) changed."""
+        msg = copy.deepcopy(msg)
+        for band in (msg['attrs'].get('NL80211_ATTR_WIPHY_BANDS') or {}).values():
+            for ch in band.get('NL80211_BAND_ATTR_FREQS') or []:
+                e = edits.get(ch['NL80211_FREQUENCY_ATTR_FREQ'])
+                if not e:
+                    continue
+                for k, v in e.items():
+                    if k != 'flags':
+                        ch[k] = v
+                if 'flags' in e:
+                    for f in CHANNEL_FLAGS:
+                        ch.pop('NL80211_FREQUENCY_ATTR_' + f, None)
+                    ch.update(('NL80211_FREQUENCY_ATTR_' + f, True) for f in e['flags'])
+        return msg
 
     @staticmethod
     def _edit(msg, e):
@@ -216,6 +294,44 @@ class FakeTransport(Transport):
         REC.replay(REC.find('NL80211_CMD_GET_INTERFACE', {'NL80211_ATTR_IFINDEX': 0x7ffffff0}))
 
     def _iface_msg(self, n, i):
+        """The interface message, with the TX power level the driver would report now: the recorded one while the
+        adapter's power is as recorded, else modeled (set_wiphy_txpower) after cfg80211_rtw_get_txpower: none
+        before the chip is up or without a base power."""
+        msg = self._iface_msg_channel(n, i)
+        p = self.w['wiphys'].get(i['wiphy'], {}).get('txpower')
+        if p is None:
+            return msg
+        power = self._power_in_force(p)
+        if power == msg['attrs'].get('NL80211_ATTR_WIPHY_TX_POWER_LEVEL'):
+            return msg
+        self.model('set_wiphy_txpower')
+        a = dict(msg['attrs'])
+        a.pop('NL80211_ATTR_WIPHY_TX_POWER_LEVEL', None)
+        if power is not None:
+            a['NL80211_ATTR_WIPHY_TX_POWER_LEVEL'] = power  # nl80211_send_iface: DBM_TO_MBM(dbm)
+        return {'cmd': msg['cmd'], 'attrs': a}
+
+    @staticmethod
+    def _power_in_force(p):
+        """What this driver's get_tx_power reports (phy_get_tx_power_mbm, include/rtw_txpwr_user.h): the strongest
+        rate's power after the request and the regulatory limit, in steps of 0.5 dB rounded down, reported in whole
+        dB rounded down; nothing before the chip is up or without a base power."""
+        if not p['chip_up'] or not p['base_known']:
+            return None
+        mode, mbm = p['request']
+
+        def steps(v):
+            return (v * 2) // 100  # rtw_txpwr_mbm_to_steps, pdbm 2, rounded down
+
+        if mode == 'auto':
+            s = steps(p['auto_mbm'])
+        elif mode == 'limit':
+            s = min(steps(p['auto_mbm']), steps(mbm))
+        else:
+            s = steps(mbm) if p['limit_mbm'] is None else min(steps(mbm), steps(p['limit_mbm']))
+        return (s * 50) // 100 * 100
+
+    def _iface_msg_channel(self, n, i):
         rec, = _recorded(IFACE_DUMP)
         if n == 'wlan0' and all(i[k] == self._recorded_wlan0[k] for k in ('ifindex', 'wiphy', 'iftype', 'mac', 'freq',
                                                                          'width', 'center_freq1')):
@@ -261,6 +377,9 @@ class FakeTransport(Transport):
             return [self._iface_msg(n, i) for n, i in sorted(self.w['ifaces'].items(), key=lambda x: x[1]['ifindex'])]
         if cmd == 'NL80211_CMD_GET_PROTOCOL_FEATURES':
             return _recorded((cmd, attrs, dump))
+        if cmd == 'NL80211_CMD_GET_REG':
+            fx = REC.find(cmd, attrs, dump)
+            return REC.replay(fx) if fx is not None else self._get_reg(attrs, dump)
         self.sent.append({'cmd': cmd, 'attrs': copy.deepcopy(attrs)})
         if 'CAP_NET_ADMIN' not in self.w['caps']:
             self.model('write_eperm')
@@ -312,7 +431,144 @@ class FakeTransport(Transport):
             self.model('write_ack_del_interface')
             del self.w['ifaces'][n]
             return []
+        if cmd == 'NL80211_CMD_SET_WIPHY' and 'NL80211_ATTR_WIPHY_TX_POWER_SETTING' in attrs:
+            # nl80211_set_wiphy: the netdev's wiphy; a level is required unless automatic (EINVAL); then the
+            # driver's cfg80211_rtw_set_txpower: EINVAL outside -10000..10000 mBm, EOPNOTSUPP without a base power
+            self.model('set_wiphy_txpower')
+            n, i = self._iface(attrs['NL80211_ATTR_IFINDEX'])
+            p = self.w['wiphys'][i['wiphy']].get('txpower')
+            if p is None:
+                raise TransportError(errno.EOPNOTSUPP, 'Operation not supported')
+            kind = {0: 'auto', 1: 'limit', 2: 'fixed'}.get(attrs['NL80211_ATTR_WIPHY_TX_POWER_SETTING'])
+            if kind is None:
+                raise TransportError(errno.EOPNOTSUPP, 'Operation not supported')
+            if kind == 'auto':
+                p['request'] = ('auto', 0)
+                return []
+            if 'NL80211_ATTR_WIPHY_TX_POWER_LEVEL' not in attrs:
+                raise TransportError(errno.EINVAL, 'Invalid argument')
+            mbm = attrs['NL80211_ATTR_WIPHY_TX_POWER_LEVEL']
+            if not -10000 <= mbm <= 10000:
+                raise TransportError(errno.EINVAL, 'Invalid argument')
+            if not p['base_known']:
+                raise TransportError(errno.EOPNOTSUPP, 'Operation not supported')
+            p['request'] = (kind, mbm)
+            return []
+        if cmd == 'NL80211_CMD_REQ_SET_REG':
+            # nl80211_req_set_reg -> regulatory_hint_user(): EINVAL unless "00" or two letters (isalpha); else the
+            # hint is queued and the command answers 0 before anything is applied
+            self.model('req_set_reg')
+            a2 = attrs.get('NL80211_ATTR_REG_ALPHA2')
+            if a2 is None or (a2 != '00' and not (len(a2) == 2 and a2.isalpha())):
+                raise TransportError(errno.EINVAL, 'Invalid argument')
+            self.w['reg']['pending'] = a2
+            self.w['reg']['polls'] = 0
+            return []
         raise AssertionError('fake: no recording of %s and no model of it' % cmd)
+
+    def _get_reg(self, attrs, dump):
+        """nl80211_get_reg_do / nl80211_get_reg_dump (net/wireless/nl80211.c v6.1, v6.12). A queued hint is applied
+        as the kernel's regulatory work does it: __reg_process_hint_user answers ALREADY_SET for a hint whose
+        country is in force (the hint is dropped: no change, no reg notifier), except after an AP's country was
+        intersected (98 in force); otherwise set_regdom() updates every wiphy
+        (handle_channel_single_rule: each channel's max power from the new rule, DFS state usable) before this
+        driver's notifier rewrites the channels' flags from its own plan (rtw_regd_apply_flags)."""
+        self.model('get_reg')
+        r = self.w['reg']
+        if r['pending'] is not None:
+            r['polls'] += 1
+            if r['polls'] >= r['apply_after']:
+                a2, r['pending'] = r['pending'], None
+                in_force = r['global'].get('NL80211_ATTR_REG_ALPHA2')
+                if not r['ignore'] and a2 in r['domains'] and a2 != in_force:
+                    r['global'] = copy.deepcopy(r['domains'][a2])
+                    self._apply_domain(r['global'], self.w.get('reg_flags', {}).get(a2))
+                    self._plan_hint(a2)
+        glob = {'cmd': 'NL80211_CMD_GET_REG', 'attrs': copy.deepcopy(r['global'])}
+        if dump:
+            out = [glob]
+            for idx, regd in sorted(r['wiphy'].items()):
+                if idx in self.w['wiphys']:
+                    out.append({'cmd': 'NL80211_CMD_GET_REG', 'attrs': dict(copy.deepcopy(regd), NL80211_ATTR_WIPHY=idx)})
+            return out
+        if 'NL80211_ATTR_WIPHY' in attrs:
+            idx = attrs['NL80211_ATTR_WIPHY']
+            if idx not in self.w['wiphys']:
+                raise TransportError(errno.ENODEV, 'No such device')
+            if idx in r['wiphy']:
+                return [{'cmd': 'NL80211_CMD_GET_REG',
+                         'attrs': dict(copy.deepcopy(r['wiphy'][idx]), NL80211_ATTR_WIPHY=idx)}]
+        return [glob]
+
+    def _apply_domain(self, regd, flags_by_freq):
+        """The new domain on this driver's channels: each channel inside a rule gets max power min(orig_mpwr, the
+        rule's EIRP) and DFS state usable (handle_channel_single_rule); its flags stay (the driver's plan) unless
+        FLAGS_BY_FREQ (a driver that applies a user's country to its plan) names them. orig_mpwr is what
+        wiphy_register() copied from max_power after wiphy_apply_custom_regulatory() set it from the driver's custom
+        domain (handle_channel_custom): that domain's rule EIRP, and for a channel outside its rules the power the
+        recording shows."""
+        edits = self.w['wiphys'][WIPHY].setdefault('chan_edits', {})
+        custom = self.w['reg']['wiphy'][WIPHY]['NL80211_ATTR_REG_RULES']
+
+        def inside(rules, f):
+            return [x for x in rules if x['NL80211_ATTR_FREQ_RANGE_START'] <= (f - 10) * 1000
+                    and (f + 10) * 1000 <= x['NL80211_ATTR_FREQ_RANGE_END']]
+        for msg in _recorded(SPLIT):
+            for band in (msg['attrs'].get('NL80211_ATTR_WIPHY_BANDS') or {}).values():
+                for ch in band.get('NL80211_BAND_ATTR_FREQS') or []:
+                    f = ch['NL80211_FREQUENCY_ATTR_FREQ']
+                    rule = inside(regd['NL80211_ATTR_REG_RULES'], f)
+                    e = edits.setdefault(f, {})
+                    if rule:
+                        own = inside(custom, f)
+                        orig = (own[0]['NL80211_ATTR_POWER_RULE_MAX_EIRP'] if own
+                                else ch.get('NL80211_FREQUENCY_ATTR_MAX_TX_POWER'))
+                        eirp = rule[0]['NL80211_ATTR_POWER_RULE_MAX_EIRP']
+                        e['NL80211_FREQUENCY_ATTR_MAX_TX_POWER'] = eirp if orig is None else min(orig, eirp)
+                        if 'NL80211_FREQUENCY_ATTR_DFS_STATE' in ch:
+                            e['NL80211_FREQUENCY_ATTR_DFS_STATE'] = 0
+                    if flags_by_freq and f in flags_by_freq:
+                        e['flags'] = flags_by_freq[f]
+
+    def _plan_hint(self, a2):
+        """The driver's reg notifier with a user hint the kernel applied (owed: reg_plan_rows): two letters
+        with a plan -> that plan, 00 -> the load-time plan, the country in force -> nothing; nothing either when
+        rtw_regd_user_hint is 0, the plan is EEPROM-enforced (follow 'locked') or there is no plan for the country.
+        A suspended adapter owes the change (follow 'suspended'). The rows change `lag` ethtool reads later (the
+        command thread applies it, rows last)."""
+        p = self.w.get('plan')
+        if p is None:
+            return
+        self.model('reg_plan_rows')
+        if (self.w['files'].get(SYS_MODULE + '/parameters/rtw_regd_user_hint') == '0\n'
+                or p['follow'] == 'locked' or (a2 != '00' and a2 not in p['plans'])):
+            return
+        target = p['load'] if a2 == '00' else (p['plans'][a2], ord(a2[0]) * 256 + ord(a2[1]))
+        if p['follow'] == 'suspended':
+            p['owed'] = target
+            return
+        if target != (p['chplan'], p['country']):
+            p['pending'], p['reads'] = target, 0
+
+    def write(self, path, text):
+        """A module parameter's store (owed: sysfs_param_write): ENOENT for a file that is not there (never
+        created), then the parameter's own parse as param_set_int/_uint do it (kstrtoint/kstrtouint, base 0, one trailing newline allowed):
+        EINVAL for text that does not parse, ERANGE past the type."""
+        self.model('sysfs_param_write')
+        self.sent.append({'sysfs': path, 'value': text})
+        if path not in self.w['files']:
+            raise TransportError(errno.ENOENT, 'No such file or directory')
+        kind = dict((p['name'], p['type']) for p in _M.params['params']).get(path.rsplit('/', 1)[-1])
+        if kind in ('int', 'uint'):
+            try:
+                v = int(text[:-1] if text.endswith('\n') else text, 0)
+            except ValueError:
+                raise TransportError(errno.EINVAL, 'Invalid argument')
+            lo, hi = (-2 ** 31, 2 ** 31 - 1) if kind == 'int' else (0, 2 ** 32 - 1)
+            if not lo <= v <= hi:
+                raise TransportError(errno.ERANGE, 'Numerical result out of range')
+            text = '%d' % v
+        self.w['files'][path] = text.rstrip('\n') + '\n'
 
     # rtnetlink
     def link(self, ifname):
@@ -345,6 +601,15 @@ class FakeTransport(Transport):
     def ethtool_stats(self, ifname):
         self.ethtool_drvinfo(ifname)
         names, values = list(self.w['ethtool']['names']), list(self.w['ethtool']['values'])
+        p = self.w.get('plan')
+        if p is not None:
+            self.model('reg_plan_rows')
+            if p['pending'] is not None:
+                p['reads'] += 1
+                if p['reads'] >= p['lag']:
+                    (p['chplan'], p['country']), p['pending'] = p['pending'], None
+            names += ['reg_chplan', 'reg_country']
+            values += [p['chplan'], p['country']]
         if self.w.get('live_gauges'):
             self.model('fcsfail_gauges')
             wiphy = self.w['ifaces'][ifname]['wiphy']
@@ -377,6 +642,18 @@ class FakeTransport(Transport):
                     with open(os.path.join(d, ifname, name), 'w') as f:
                         f.write(v + '\n')
             _backend.PacketBackend(ifname, sysfs=d)._check_interface()
+
+
+def with_plan_rows(w, chplan, plans, country='', follow='running', user_hint='1', lag=2):
+    """W whose module has the plan rows (owed: reg_plan_rows): ethtool -S reg_chplan and reg_country of the
+    adapter's netdev (country = first letter * 256 + second, 0 for a plan chosen by ID) and the parameter
+    rtw_regd_user_hint. PLANS: {country: plan id} the driver has. FOLLOW:
+    running, suspended (the change is owed until resume) or locked (EEPROM-enforced plan)."""
+    code = ord(country[0]) * 256 + ord(country[1]) if country else 0
+    w['plan'] = {'chplan': chplan, 'country': code, 'load': (chplan, code), 'plans': dict(plans), 'follow': follow,
+                 'lag': lag, 'pending': None, 'reads': 0, 'owed': None}
+    w['files'][SYS_MODULE + '/parameters/rtw_regd_user_hint'] = user_hint + '\n'
+    return w
 
 
 def with_live_gauges(w):

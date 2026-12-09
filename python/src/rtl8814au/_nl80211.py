@@ -16,10 +16,10 @@ import struct
 from pyroute2.netlink import genlmsg, nla
 
 NLA_TYPE_MASK = 0x3fff
-_PR = {'u8': 'uint8', 'u16': 'uint16', 'u32': 'uint32', 'u64': 'uint64', 's32': 'int32', 'flag': 'flag',
+_PR = {'u8': 'uint8', 'u16': 'uint16', 'u32': 'uint32', 'u64': 'uint64', 's8': 'int8', 's32': 'int32', 'flag': 'flag',
        'string': 'asciiz', 'mac': 'l2addr', 'binary': 'cdata', 'u32-list': 'cdata', 'u32-items': 'cdata',
        'bitmask': 'uint32'}
-_FMT = {'u8': '=B', 'u16': '=H', 'u32': '=I', 'u64': '=Q', 's32': '=i'}
+_FMT = {'u8': '=B', 'u16': '=H', 'u32': '=I', 'u64': '=Q', 's8': '=b', 's32': '=i'}
 
 
 class CodecError(Exception):
