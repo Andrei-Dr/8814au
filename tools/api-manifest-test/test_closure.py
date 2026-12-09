@@ -200,7 +200,7 @@ class Closure(unittest.TestCase):
         cat['x-gauges']['fcsfail_vif'] = 'mon_fcsfail_vif'
         e = self.errs(cat=cat)
         self.assertTrue(any('x-gauges fcsfail_vif names counter mon_fcsfail_vif' in x for x in e), e)
-        pend = {'pending': [{'requires': {'counter': 'mon_fcsfail_vif'}, 'until': 'D3'}]}
+        pend = {'pending': [{'requires': {'counter': 'mon_fcsfail_vif'}, 'until': 'the driver reports the fcsfail gauges'}]}
         self.assertEqual(closure.check(cat, MAP, FACTS, NAMES, pend, '1.0')[0], [])
 
     def test_a_root_op_declares_permission(self):
