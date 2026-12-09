@@ -20,7 +20,7 @@ tmp=mutant.tmp
 fail=0 total=0
 
 # the cut-out headers are made in this directory: the real ones are made again by the next "make check"
-trap 'rm -rf "$tmp" steps_extract.h init_extract.h' EXIT
+trap 'rm -rf "$tmp" steps_extract.h init_extract.h pool_extract.h' EXIT
 
 src() {
 	case $1 in
@@ -36,11 +36,12 @@ scratch() {
 	cp "$hal"/hal_hci/hal_usb.c "$tmp"/hal_hci/
 }
 passes() {
-	rm -f steps_extract.h init_extract.h
-	make -s CORE="$tmp" OSDEP="$tmp" HAL="$tmp" STEPS="$tmp/t" OUT="$tmp/m" "$tmp/t" "$tmp/m" >"$tmp/build.log" 2>&1 ||
-		return 2
+	rm -f steps_extract.h init_extract.h pool_extract.h
+	make -s CORE="$tmp" OSDEP="$tmp" HAL="$tmp" STEPS="$tmp/t" OUT="$tmp/m" POOL="$tmp/p" "$tmp/t" "$tmp/m" "$tmp/p" \
+		>"$tmp/build.log" 2>&1 || return 2
 	"$tmp/t" >"$tmp/run.log" 2>&1 || return 1
 	"$tmp/m" >>"$tmp/run.log" 2>&1 || return 1
+	"$tmp/p" >>"$tmp/run.log" 2>&1 || return 1
 	return 0
 }
 
@@ -146,6 +147,9 @@ mutant "sta: the power-save bitmap kept" rtw_sta_mgt.c \
 	's/\t\t\trtw_mfree\(pstapriv->sta_dz_bitmap, [^\n]*\n//'
 mutant "sta: the pointer left on the power-save bitmap that went back" rtw_sta_mgt.c \
 	's/\t\t\tpstapriv->sta_dz_bitmap = NULL;\n//'
+
+mutant "pool: an empty table lets go of sta_hash_lock twice" rtw_sta_mgt.c \
+	's/(\t\t\/\* sta_hash_lock is let go once, at exit \*\/\n)/$1\t\t_exit_critical_bh(&(pstapriv->sta_hash_lock), &irqL2);\n/'
 
 mutant "bcmc: no station from the table goes unnoticed" rtw_sta_mgt.c \
 	's/(\tpsta = rtw_alloc_stainfo\(pstapriv, bcast_addr\);\n\n\tif \(psta == NULL\) \{\n)\t\tres = _FAIL;\n/$1/'

@@ -24,7 +24,9 @@
 #                       every allocation failing in turn, on an adapter of
 #                       their own and on a virtual interface's copy of a
 #                       primary: a step that fails keeps nothing it
-#                       allocated and frees nothing else (step_unwind.c)
+#                       allocated and frees nothing else (step_unwind.c);
+#                       and rtw_alloc_stainfo(), cut out, on a table that
+#                       runs empty, with its lock counted (sta_pool.c)
 #   make mutants        take one line of that taking back out of a scratch
 #                       copy of the sources in turn; every such run must fail
 #
@@ -38,14 +40,26 @@ WARN := -Wall -Wextra -Werror -Wshadow
 CFLAGS := -std=gnu11 -O1 -g -fno-omit-frame-pointer $(WARN) $(SAN) -iquote .
 OUT := drv_sw_init_test
 STEPS := step_unwind_test
+POOL := sta_pool_test
 # the cut-out steps are the vendor's code as it stands: its warnings are not this test's
 STEPS_WARN := -Wall -Wno-unused -Wno-sign-compare
 
 .PHONY: check mutants clean
 
-check: $(OUT) $(STEPS)
+check: $(OUT) $(STEPS) $(POOL)
 	./$(OUT)
 	./$(STEPS)
+	./$(POOL)
+
+$(POOL): sta_pool.c pool_extract.h
+	$(CC) $(CFLAGS) -o $@ sta_pool.c
+
+# The station table's allocation, cut out whole.
+pool_extract.h: $(CORE)/rtw_sta_mgt.c
+	awk '/^struct\tsta_info \*rtw_alloc_stainfo\(/ { p = 1 } \
+	     p { print } p && /^}/ { p = 0; print "" }' $^ > $@
+	@[ "$$(grep -c '^}' $@)" = 1 ] || \
+		{ echo "pool_extract.h: rtw_alloc_stainfo() not found in the source"; rm -f $@; exit 1; }
 
 $(STEPS): step_unwind.c steps_extract.h
 	$(CC) -std=gnu11 -O1 -g -fno-omit-frame-pointer $(STEPS_WARN) $(SAN) -iquote . -o $@ step_unwind.c
@@ -86,4 +100,4 @@ init_extract.h: $(OSDEP)/os_intfs.c $(CORE)/rtw_recv.c
 		{ echo "init_extract.h: _rtw_init_recv_priv() in $(CORE)/rtw_recv.c arms the signal timer when it fails too"; rm -f $@; exit 1; }
 
 clean:
-	rm -rf $(OUT) $(STEPS) init_extract.h steps_extract.h *.dSYM mutant.tmp
+	rm -rf $(OUT) $(STEPS) $(POOL) init_extract.h steps_extract.h pool_extract.h *.dSYM mutant.tmp
