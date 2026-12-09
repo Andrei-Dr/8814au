@@ -41,14 +41,14 @@ rule a WEP frame is neither sent nor answered from a default key slot that holds
 in core/rtw_xmit.c update_attrib_sec_info
 guard if \(psecuritypriv->dot11AuthAlgrthm != dot11AuthAlgrthm_8021X && !rtw_wep_keylen_ok\(psecuritypriv->dot11DefKeylen\[pattrib->key_idx\]\)\) => res = _FAIL; => goto exit; before ^WEP_IV\(pattrib->iv, psta->dot11txpn, pattrib->key_idx\);$
 in core/rtw_mlme_ext.c issue_auth
-guard if \(!rtw_wep_keylen_ok\(padapter->securitypriv\.dot11DefKeylen\[padapter->securitypriv\.dot11PrivacyKeyIndex\]\)\) => return; ahead ^rtw_wep_encrypt\(padapter, \(u8 \*\)pmgntframe\);$
+guard if \(!rtw_wep_keylen_ok\(padapter->securitypriv\.dot11DefKeylen\[pattrib->wep_keyid\]\)\) => return; ahead ^rtw_wep_encrypt\(padapter, \(u8 \*\)pmgntframe\);$
 in core/rtw_security.c rtw_wep_decrypt
 guard if \(!rtw_wep_keylen_ok\(keylength\)\) => return _FAIL; before ^_rtw_memcpy\(&wepkey\[3\], &psecuritypriv->dot11DefKey\[keyindex\]\.skey\[0\], keylength\);$
 count 1 _rtw_memcpy\(&wepkey\[3\]
 
 rule software WEP encryption copies no more of a stored key than its key buffer holds
 in core/rtw_security.c rtw_wep_encrypt
-guard if \(keylength > sizeof\(wepkey\) - 3\) => keylength = sizeof\(wepkey\) - 3; before ^_rtw_memcpy\(&wepkey\[3\], &psecuritypriv->dot11DefKey\[psecuritypriv->dot11PrivacyKeyIndex\]\.skey\[0\], keylength\);$
+guard if \(keylength > sizeof\(wepkey\) - 3\) => keylength = sizeof\(wepkey\) - 3; before ^_rtw_memcpy\(&wepkey\[3\], &psecuritypriv->dot11DefKey\[pattrib->wep_keyid\]\.skey\[0\], keylength\);$
 count 1 _rtw_memcpy\(&wepkey\[3\]
 
 rule the WEXT extended set-key request carries the key it names, before anything is allocated for it

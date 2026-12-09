@@ -537,6 +537,7 @@ struct pkt_attrib {
 	u8	hw_csum;
 #endif
 	u8	key_idx;
+	u8	wep_keyid;	/* WEP: the default key slot it is encrypted with, the transmit index when it was bound */
 	u8	qos_en;
 	u8	ht_en;
 	u8	raid;/* rate adpative id */

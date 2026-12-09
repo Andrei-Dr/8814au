@@ -9055,15 +9055,21 @@ void issue_auth(_adapter *padapter, struct sta_info *psta, unsigned short status
 
 		/* setting IV for auth seq #3 */
 		if ((pmlmeinfo->auth_seq == 3) && (pmlmeinfo->state & WIFI_FW_AUTH_STATE) && (use_shared_key == 1)) {
-			/* the answer is encrypted with the WEP default key: a slot without one would key RC4 with the IV alone */
-			if (!rtw_wep_keylen_ok(padapter->securitypriv.dot11DefKeylen[padapter->securitypriv.dot11PrivacyKeyIndex])) {
+			/*
+			 * The answer is encrypted with the WEP default key of the
+			 * transmit index, read once: the check, the key ID the IV
+			 * names and the encryption (rtw_wep_encrypt()) all take that
+			 * slot. A slot without a key would key RC4 with the IV alone.
+			 */
+			pattrib->wep_keyid = (u8)padapter->securitypriv.dot11PrivacyKeyIndex;
+			if (!rtw_wep_keylen_ok(padapter->securitypriv.dot11DefKeylen[pattrib->wep_keyid])) {
 				RTW_WARN(FUNC_ADPT_FMT" shared key authentication without a WEP key, not sent\n", FUNC_ADPT_ARG(padapter));
 				rtw_free_xmitbuf(pxmitpriv, pmgntframe->pxmitbuf);
 				rtw_free_xmitframe(pxmitpriv, pmgntframe);
 				return;
 			}
 			/* RTW_INFO("==> iv(%d),key_index(%d)\n",pmlmeinfo->iv,pmlmeinfo->key_index); */
-			val32 = ((pmlmeinfo->iv++) | (pmlmeinfo->key_index << 30));
+			val32 = ((pmlmeinfo->iv++) | ((u32)pattrib->wep_keyid << 30));
 			val32 = cpu_to_le32(val32);
 			pframe = rtw_set_fixed_ie(pframe, 4, (unsigned char *)&val32, &(pattrib->pktlen));
 

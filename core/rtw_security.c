@@ -284,7 +284,15 @@ void rtw_wep_encrypt(_adapter *padapter, u8 *pxmitframe)
 
 	/* start to encrypt each fragment */
 	if ((pattrib->encrypt == _WEP40_) || (pattrib->encrypt == _WEP104_)) {
-		keylength = psecuritypriv->dot11DefKeylen[psecuritypriv->dot11PrivacyKeyIndex];
+		/*
+		 * The default key of the slot the frame was bound to
+		 * (wep_keyid; its caller checked the slot), not of the transmit
+		 * index now: the index may have moved while the frame waited in
+		 * a queue, and with open, shared or automatic authentication the
+		 * frame's IV names that slot. Its length and bytes are read
+		 * once, for every fragment.
+		 */
+		keylength = psecuritypriv->dot11DefKeylen[pattrib->wep_keyid];
 		/*
 		 * The key goes behind the 3 IV bytes of wepkey[], never more
 		 * of it than fits there. The set-key paths store 5 or 13; a
@@ -293,11 +301,11 @@ void rtw_wep_encrypt(_adapter *padapter, u8 *pxmitframe)
 		 */
 		if (keylength > sizeof(wepkey) - 3)
 			keylength = sizeof(wepkey) - 3;
+		_rtw_memcpy(&wepkey[3], &psecuritypriv->dot11DefKey[pattrib->wep_keyid].skey[0], keylength);
 
 		for (curfragnum = 0; curfragnum < pattrib->nr_frags; curfragnum++) {
 			iv = pframe + pattrib->hdrlen;
 			_rtw_memcpy(&wepkey[0], iv, 3);
-			_rtw_memcpy(&wepkey[3], &psecuritypriv->dot11DefKey[psecuritypriv->dot11PrivacyKeyIndex].skey[0], keylength);
 			payload = pframe + pattrib->iv_len + pattrib->hdrlen;
 
 			if ((curfragnum + 1) == pattrib->nr_frags) {

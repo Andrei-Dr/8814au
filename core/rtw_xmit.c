@@ -1250,6 +1250,18 @@ static s32 update_attrib_sec_info(_adapter *padapter, struct pkt_attrib *pattrib
 			res = _FAIL;
 			goto exit;
 		}
+		/*
+		 * The default key slot software encrypts the frame with, read
+		 * once, here: the transmit index may change while the frame
+		 * waits in a queue (rtw_wep_encrypt(), xmitframe_swencrypt()).
+		 * With open, shared or automatic authentication it is the key ID
+		 * the IV names. 802.1X names key ID 0, or the group key ID, in the
+		 * IV, and encrypts with the transmit index as before.
+		 */
+		if (psecuritypriv->dot11AuthAlgrthm == dot11AuthAlgrthm_8021X)
+			pattrib->wep_keyid = (u8)psecuritypriv->dot11PrivacyKeyIndex;
+		else
+			pattrib->wep_keyid = pattrib->key_idx;
 		pattrib->iv_len = 4;
 		pattrib->icv_len = 4;
 		WEP_IV(pattrib->iv, psta->dot11txpn, pattrib->key_idx);
@@ -2002,6 +2014,12 @@ static s32 xmitframe_swencrypt(_adapter *padapter, struct xmit_frame *pxmitframe
 	struct	pkt_attrib	*pattrib = &pxmitframe->attrib;
 	struct	security_priv	*psecuritypriv = &padapter->securitypriv;
 	bool group = IS_MCAST(pattrib->ra) ? true : false;
+	/*
+	 * Where the frame's key is read: a WEP frame's default key slot, a
+	 * group-addressed TKIP or CCMP frame's key ID, each bound with the
+	 * frame (wep_keyid, key_idx), not read from the interface again.
+	 */
+	u32 keyid = is_wep_enc(pattrib->encrypt) ? pattrib->wep_keyid : pattrib->key_idx;
 
 
 	/* if((psecuritypriv->sw_encrypt)||(pattrib->bswenc))	 */
@@ -2013,14 +2031,14 @@ static s32 xmitframe_swencrypt(_adapter *padapter, struct xmit_frame *pxmitframe
 
 		/*
 		 * A WEP frame and a group-addressed TKIP or CCMP frame are
-		 * encrypted with a key of the interface as it is now, not as
-		 * it was when the frame was bound, and the frame may have
-		 * waited in a queue since (rtw_tx_shared_key_there()). With
-		 * the key gone, the encryption below would be under zeroes or
-		 * under the frame's own IV: the frame fails instead, and its
-		 * caller does not send it.
+		 * encrypted with a key of the interface, of the slot or key ID
+		 * the frame was bound to, and the frame may have waited in a
+		 * queue since (rtw_tx_shared_key_there()). With the key gone,
+		 * the encryption below would be under zeroes or under the
+		 * frame's own IV: the frame fails instead, and its caller does
+		 * not send it.
 		 */
-		if (!rtw_tx_shared_key_there(psecuritypriv, pattrib->encrypt, group, pattrib->key_idx))
+		if (!rtw_tx_shared_key_there(psecuritypriv, pattrib->encrypt, group, keyid))
 			return _FAIL;
 
 		/*
@@ -2063,7 +2081,7 @@ static s32 xmitframe_swencrypt(_adapter *padapter, struct xmit_frame *pxmitframe
 		 * a zeroed byte finds no key here.
 		 */
 		smp_rmb();
-		if (!rtw_tx_shared_key_there(psecuritypriv, pattrib->encrypt, group, pattrib->key_idx))
+		if (!rtw_tx_shared_key_there(psecuritypriv, pattrib->encrypt, group, keyid))
 			return _FAIL;
 	}
 

@@ -845,30 +845,43 @@ static void test_tx_shared_key(void)
 	CHECK(!rtw_tx_shared_key_there(&sec, _AES_, 1, 0) && !rtw_tx_shared_key_there(&sec, _TKIP_, 1, 1), "a group frame is encrypted under a zeroed state");
 	CHECK(rtw_tx_shared_key_there(&sec, _AES_, 0, 0), "a unicast frame is refused under a zeroed state");
 
-	/* WEP: the default key of the transmit index, group-addressed or not */
+	/*
+	 * WEP: the default key of the slot the frame was bound to (keyid, the
+	 * transmit index when it was bound), group-addressed or not
+	 */
 	shared_fill(&sec);
 	sec.dot11PrivacyAlgrthm = _WEP104_;
 	for (idx = 0; idx < 4; idx++) {
-		sec.dot11PrivacyKeyIndex = idx;
-		CHECK(!rtw_tx_shared_key_there(&sec, _WEP104_, 0, 0) && !rtw_tx_shared_key_there(&sec, _WEP40_, 1, 0), "a WEP frame is encrypted with empty slot %u", idx);
+		CHECK(!rtw_tx_shared_key_there(&sec, _WEP104_, 0, idx) && !rtw_tx_shared_key_there(&sec, _WEP40_, 1, idx), "a WEP frame is encrypted with empty slot %u", idx);
 		sec.dot11DefKeylen[idx] = 13;
-		CHECK(rtw_tx_shared_key_there(&sec, _WEP104_, 0, 0) && rtw_tx_shared_key_there(&sec, _WEP104_, 1, 0), "a WEP frame finds no key in slot %u", idx);
+		CHECK(rtw_tx_shared_key_there(&sec, _WEP104_, 0, idx) && rtw_tx_shared_key_there(&sec, _WEP104_, 1, idx), "a WEP frame finds no key in slot %u", idx);
 		sec.dot11DefKeylen[idx] = 5;
-		CHECK(rtw_tx_shared_key_there(&sec, _WEP40_, 0, 0), "a WEP40 frame finds no key in slot %u", idx);
+		CHECK(rtw_tx_shared_key_there(&sec, _WEP40_, 0, idx), "a WEP40 frame finds no key in slot %u", idx);
 		sec.dot11DefKeylen[idx] = 0;
 	}
-	/* a length no key has, and a transmit index no slot has */
+	/*
+	 * The transmit index moved from 1 to 2 while a frame bound to slot 1
+	 * waited: the frame takes slot 1, which its IV names, whatever slot 2
+	 * holds.
+	 */
+	sec.dot11DefKeylen[1] = 13;
+	sec.dot11PrivacyKeyIndex = 2;
+	CHECK(rtw_tx_shared_key_there(&sec, _WEP104_, 0, 1), "a WEP frame bound to slot 1 is refused because the transmit index moved to an empty slot");
+	sec.dot11DefKeylen[2] = 13;
+	sec.dot11DefKeylen[1] = 0;
+	CHECK(!rtw_tx_shared_key_there(&sec, _WEP104_, 0, 1), "a WEP frame bound to slot 1 is encrypted after its slot was emptied, because the transmit index holds a key");
+	sec.dot11DefKeylen[2] = 0;
+	/* a length no key has, and a slot outside the table */
 	sec.dot11PrivacyKeyIndex = 1;
 	sec.dot11DefKeylen[1] = 3;
-	CHECK(!rtw_tx_shared_key_there(&sec, _WEP40_, 0, 0), "a WEP frame is encrypted with a 3-byte key");
+	CHECK(!rtw_tx_shared_key_there(&sec, _WEP40_, 0, 1), "a WEP frame is encrypted with a 3-byte key");
 	sec.dot11DefKeylen[1] = 16;
-	CHECK(!rtw_tx_shared_key_there(&sec, _WEP104_, 0, 0), "a WEP frame is encrypted with a 16-byte key");
+	CHECK(!rtw_tx_shared_key_there(&sec, _WEP104_, 0, 1), "a WEP frame is encrypted with a 16-byte key");
 	sec.dot11DefKeylen[4] = 13;
 	sec.dot11DefKeylen[5] = 13;
 	sec.dot11PrivacyKeyIndex = 4;
-	CHECK(!rtw_tx_shared_key_there(&sec, _WEP104_, 0, 0), "a WEP frame is encrypted with transmit index 4");
-	sec.dot11PrivacyKeyIndex = 0x7fffffff;
-	CHECK(!rtw_tx_shared_key_there(&sec, _WEP104_, 0, 0), "a WEP frame is encrypted with a transmit index outside the table");
+	CHECK(!rtw_tx_shared_key_there(&sec, _WEP104_, 0, 4), "a WEP frame is encrypted with slot 4");
+	CHECK(!rtw_tx_shared_key_there(&sec, _WEP104_, 0, 0x7fffffff), "a WEP frame is encrypted with a slot outside the table");
 	/* a WEP slot does not stand in for the group key, nor the group key for a WEP slot */
 	shared_fill(&sec);
 	CHECK(!rtw_tx_shared_key_there(&sec, _WEP104_, 1, 0), "a WEP frame is encrypted because a group key is installed");

@@ -134,10 +134,13 @@ mode-sites:
 # rtw_aes_decrypt() and recvframe_chkmic() ask it for the frame's key ID; none
 # of them goes by "a group key is installed" alone.
 # A group-addressed TKIP or CCMP frame and every WEP frame are encrypted in
-# software with a key of the interface as it is when the frame is sent, and a
-# frame waits in a queue after it was bound. xmitframe_swencrypt() asks
-# rtw_tx_shared_key_there() before it encrypts and again behind an smp_rmb()
-# after, and fails; its four callers fail the frame with it. Where the whole
+# software with a key of the interface when the frame is sent, of the key ID or
+# default key slot it was bound to (key_idx, wep_keyid), and a frame waits in a
+# queue after it was bound. A WEP frame's slot is the transmit index, read once
+# where the frame is bound (update_attrib_sec_info(), issue_auth()).
+# xmitframe_swencrypt() asks rtw_tx_shared_key_there() before it encrypts and
+# again behind an smp_rmb() after, and fails; its four callers fail the frame
+# with it. Where the whole
 # security state is zeroed (stop_ap_mode(), rtw_sec_state_reset()), "no group
 # key" and the WEP lengths are stored first, then smp_wmb(), then the bytes.
 # rtw_mgmt_xmitframe_coalesce() reads the mark that the peer's pairwise key is
@@ -466,7 +469,7 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_debug.c $(CORE)/rtw_
 	 awk -v fn=rtw_rx_shared_key_remove -v lock='adapter->security_key_mutex' -v extra='rtw_shared_key_remove(sec, idx);' -f bip_lock.awk $(CORE)/rtw_recv.c || \
 		{ echo "wiring: a write of the management group key's state (key, key ID, packet number, installed, the same-key mark) is made without security_key_mutex, under which rtw_mgmt_xmitframe_coalesce() signs with it"; exit 1; }
 	@awk '/^static s32 xmitframe_swencrypt\(/ { p = 1 } \
-	     p && /^\t\tif \(!rtw_tx_shared_key_there\(psecuritypriv, pattrib->encrypt, group, pattrib->key_idx\)\)$$/ { a++ } \
+	     p && /^\t\tif \(!rtw_tx_shared_key_there\(psecuritypriv, pattrib->encrypt, group, keyid\)\)$$/ { a++ } \
 	     p && /^\t\tif \(group && \(pattrib->encrypt == _TKIP_ \|\| pattrib->encrypt == _AES_\)\)$$/ { if (a == 1) c = 1; next } \
 	     p && c == 1 { c = index($$0, "_rtw_memcpy(pattrib->dot118021x_UncstKey.skey, psecuritypriv->dot118021XGrpKey[pattrib->key_idx].skey, 16);") ? 2 : 0; next } \
 	     p && /^\t\tswitch \(pattrib->encrypt\) \{$$/ { if (c == 2) sw = 1 } \
@@ -505,8 +508,39 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_debug.c $(CORE)/rtw_
 	     p && /^}/ { exit } \
 	     END { exit !(w == 3 && g == 3 && !bad) }' $(CORE)/rtw_security.c || \
 		{ echo "wiring: a group-addressed TKIP or CCMP frame is encrypted, and its Michael MIC made, with the group key of the key ID it was bound to (key_idx, what its IV names; a management frame sets it), copied once into the frame between a look and a look behind smp_rmb(); rtw_tkip_encrypt() and rtw_aes_encrypt() read the frame's copy only; rtw_shared_key_remove() clears a key ID's mark and length, then smp_wmb(), then the bytes"; exit 1; }
+	@awk '/^static s32 update_attrib_sec_info\(/ { p = 1 } \
+	     p && index($$0, "wep_keyid =") { n++ } \
+	     p && /^\t\tif \(psecuritypriv->dot11AuthAlgrthm == dot11AuthAlgrthm_8021X\)$$/ { c = 1; next } \
+	     p && c == 1 { c = /^\t\t\tpattrib->wep_keyid = \(u8\)psecuritypriv->dot11PrivacyKeyIndex;$$/ ? 2 : 0; next } \
+	     p && c == 2 { c = /^\t\telse$$/ ? 3 : 0; next } \
+	     p && c == 3 { c = /^\t\t\tpattrib->wep_keyid = pattrib->key_idx;$$/ ? 4 : 0; next } \
+	     p && c == 4 && /^\t\tWEP_IV\(pattrib->iv, psta->dot11txpn, pattrib->key_idx\);$$/ { ok = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !(ok && n == 2) }' $(CORE)/rtw_xmit.c && \
+	 awk '/^static s32 xmitframe_swencrypt\(/ { p = 1 } \
+	     p && /^\tu32 keyid = is_wep_enc\(pattrib->encrypt\) \? pattrib->wep_keyid : pattrib->key_idx;$$/ { ok++ } \
+	     p && !/^[ \t]*(\/\*|\*)/ && index($$0, "dot11PrivacyKeyIndex") { bad = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !(ok == 1 && !bad) }' $(CORE)/rtw_xmit.c && \
+	 awk '/^void rtw_wep_encrypt\(/ { p = 1 } \
+	     p && !/^[ \t]*(\/\*|\*)/ && index($$0, "dot11PrivacyKeyIndex") { bad = 1 } \
+	     p && /^\t\tkeylength = psecuritypriv->dot11DefKeylen\[pattrib->wep_keyid\];$$/ { k = 1 } \
+	     p && /^\t\t_rtw_memcpy\(&wepkey\[3\], &psecuritypriv->dot11DefKey\[pattrib->wep_keyid\]\.skey\[0\], keylength\);$$/ { if (k && !l) m = 1; else bad = 1 } \
+	     p && /^\t\tfor \(curfragnum = 0; curfragnum < pattrib->nr_frags; curfragnum\+\+\) \{$$/ { l = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !(k && m && !bad) }' $(CORE)/rtw_security.c && \
+	 awk '/^void issue_auth\(/ { p = 1 } \
+	     p && index($$0, "wep_keyid =") { n++ } \
+	     p && index($$0, "key_index << 30") { bad = 1 } \
+	     p && /^\t\t\tpattrib->wep_keyid = \(u8\)padapter->securitypriv\.dot11PrivacyKeyIndex;$$/ { c = 1; next } \
+	     p && c == 1 { c = /^\t\t\tif \(!rtw_wep_keylen_ok\(padapter->securitypriv\.dot11DefKeylen\[pattrib->wep_keyid\]\)\) \{$$/ ? 2 : 0; next } \
+	     p && c == 2 && index($$0, "val32 = ((pmlmeinfo->iv++) | ((u32)pattrib->wep_keyid << 30));") { c = 3 } \
+	     p && c == 3 && /^\trtw_wep_encrypt\(padapter, \(u8 \*\)pmgntframe\);$$/ { c = 4 } \
+	     p && /^}/ { exit } \
+	     END { exit !(c == 4 && n == 1 && !bad) }' $(CORE)/rtw_mlme_ext.c || \
+		{ echo "wiring: a WEP frame is encrypted with the default key slot it was bound to (wep_keyid: the transmit index read once by update_attrib_sec_info(), the key ID its IV names unless 802.1X, and by issue_auth(), whose check and IV take it too); xmitframe_swencrypt() looks at that slot; rtw_wep_encrypt() reads its length and bytes once, before the fragment loop"; exit 1; }
 	@awk '/^static s32 xmitframe_swencrypt\(/ { p = 1 } \
-	     p && /^\t\tif \(!rtw_tx_shared_key_there\(psecuritypriv, pattrib->encrypt, group, pattrib->key_idx\)\)$$/ { a++; w = 1; next } \
+	     p && /^\t\tif \(!rtw_tx_shared_key_there\(psecuritypriv, pattrib->encrypt, group, keyid\)\)$$/ { a++; w = 1; next } \
 	     p && w { if (/^\t\t\treturn _FAIL;$$/) f++; w = 0 } \
 	     p && /^\t\tswitch \(pattrib->encrypt\) \{$$/ { if (a == 1 && f == 1) sw = 1 } \
 	     p && /^\t\tsmp_rmb\(\);$$/ { if (sw && a == 1) rb = 1 } \

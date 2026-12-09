@@ -1344,8 +1344,8 @@ mutant "remove: the WEP keys of an association that ended keep their lengths" ml
 # a frame that waited in a queue and the interface's key software encrypts it with (xmitframe_swencrypt())
 mutant "tx shared key: a WEP frame is encrypted with a slot that holds no key" rtw_security.h \
 	's/\t\treturn len == 5 \|\| len == 13;/\t\treturn true;/'
-mutant "tx shared key: a WEP frame is encrypted with a transmit index outside the table" rtw_security.h \
-	's/\t\tif \(sec->dot11PrivacyKeyIndex >= WEP_KEYS\)\n\t\t\treturn false;\n/\t\tif (sec->dot11PrivacyKeyIndex >= 6)\n\t\t\treturn false;\n/'
+mutant "tx shared key: a WEP frame is encrypted with a slot outside the table" rtw_security.h \
+	's/\t\tif \(keyid >= WEP_KEYS\)\n\t\t\treturn false;\n/\t\tif (keyid >= 6)\n\t\t\treturn false;\n/'
 mutant "tx shared key: a group frame is encrypted whatever the group key" rtw_security.h \
 	's/\t\treturn !group \|\| rtw_group_key_slot_ready\(sec, keyid\);/\t\treturn true;/'
 mutant "tx shared key: a unicast frame is refused without a group key" rtw_security.h \
@@ -1355,13 +1355,38 @@ mutant "tx shared key: a group frame goes by the installed flag alone" rtw_secur
 mutant "tx shared key: a frame without a cipher is refused" rtw_security.h \
 	's/(\t\treturn !group \|\| rtw_group_key_slot_ready\(sec, keyid\);\n\tdefault:\n)\t\treturn true;/$1\t\treturn false;/'
 mutant "tx shared key: a frame is encrypted without a look at its key" rtw_xmit.c \
-	's/\t\tif \(!rtw_tx_shared_key_there\(psecuritypriv, pattrib->encrypt, group, pattrib->key_idx\)\)\n\t\t\treturn _FAIL;\n(\n\t\t\/\*\n\t\t \* A group-addressed TKIP or CCMP frame is encrypted with the)/$1/'
+	's/\t\tif \(!rtw_tx_shared_key_there\(psecuritypriv, pattrib->encrypt, group, keyid\)\)\n\t\t\treturn _FAIL;\n(\n\t\t\/\*\n\t\t \* A group-addressed TKIP or CCMP frame is encrypted with the)/$1/'
 mutant "tx shared key: a key that went while the frame was encrypted is not noticed" rtw_xmit.c \
-	's/\t\tsmp_rmb\(\);\n\t\tif \(!rtw_tx_shared_key_there\(psecuritypriv, pattrib->encrypt, group, pattrib->key_idx\)\)\n\t\t\treturn _FAIL;\n//'
+	's/\t\tsmp_rmb\(\);\n\t\tif \(!rtw_tx_shared_key_there\(psecuritypriv, pattrib->encrypt, group, keyid\)\)\n\t\t\treturn _FAIL;\n//'
 mutant "tx shared key: the second look has no barrier" rtw_xmit.c \
 	's/\t\tsmp_rmb\(\);\n(\t\tif \(!rtw_tx_shared_key_there)/$1/'
 mutant "tx shared key: a frame without its key is answered as encrypted" rtw_xmit.c \
-	's/(\t\tif \(!rtw_tx_shared_key_there\(psecuritypriv, pattrib->encrypt, group, pattrib->key_idx\)\)\n)\t\t\treturn _FAIL;(\n\n\t\t\/\*\n\t\t \* A group-addressed TKIP)/$1\t\t\treturn _SUCCESS;$2/'
+	's/(\t\tif \(!rtw_tx_shared_key_there\(psecuritypriv, pattrib->encrypt, group, keyid\)\)\n)\t\t\treturn _FAIL;(\n\n\t\t\/\*\n\t\t \* A group-addressed TKIP)/$1\t\t\treturn _SUCCESS;$2/'
+# a WEP frame's default key slot, bound with the frame (pkt_attrib.wep_keyid)
+mutant "wep bind: a WEP frame is looked at in the transmit index's slot, not its own" rtw_security.h \
+	's/\t\tlen = sec->dot11DefKeylen\[keyid\];/\t\tlen = sec->dot11DefKeylen[sec->dot11PrivacyKeyIndex];/'
+mutant "wep bind: xmitframe_swencrypt() looks at the transmit index's slot" rtw_xmit.c \
+	's/\? pattrib->wep_keyid : pattrib->key_idx;/? psecuritypriv->dot11PrivacyKeyIndex : pattrib->key_idx;/'
+mutant "wep bind: xmitframe_swencrypt() looks at a WEP frame's key ID, not its slot" rtw_xmit.c \
+	's/u32 keyid = is_wep_enc\(pattrib->encrypt\) \? pattrib->wep_keyid : pattrib->key_idx;/u32 keyid = pattrib->key_idx;/'
+mutant "wep bind: an 802.1X WEP frame is bound to the key ID its IV names" rtw_xmit.c \
+	's/\t\t\tpattrib->wep_keyid = \(u8\)psecuritypriv->dot11PrivacyKeyIndex;/\t\t\tpattrib->wep_keyid = pattrib->key_idx;/'
+mutant "wep bind: a static WEP frame reads the transmit index a second time" rtw_xmit.c \
+	's/\t\t\tpattrib->wep_keyid = pattrib->key_idx;/\t\t\tpattrib->wep_keyid = (u8)psecuritypriv->dot11PrivacyKeyIndex;/'
+mutant "wep bind: a WEP data frame is not bound to a slot" rtw_xmit.c \
+	's/\t\tif \(psecuritypriv->dot11AuthAlgrthm == dot11AuthAlgrthm_8021X\)\n\t\t\tpattrib->wep_keyid = [^\n]*\n\t\telse\n\t\t\tpattrib->wep_keyid = [^\n]*\n//'
+mutant "wep bind: rtw_wep_encrypt() takes the transmit index's length" rtw_security.c \
+	's/keylength = psecuritypriv->dot11DefKeylen\[pattrib->wep_keyid\];/keylength = psecuritypriv->dot11DefKeylen[psecuritypriv->dot11PrivacyKeyIndex];/'
+mutant "wep bind: rtw_wep_encrypt() takes the transmit index's bytes" rtw_security.c \
+	's/&psecuritypriv->dot11DefKey\[pattrib->wep_keyid\]\.skey\[0\]/&psecuritypriv->dot11DefKey[psecuritypriv->dot11PrivacyKeyIndex].skey[0]/'
+mutant "wep bind: rtw_wep_encrypt() reads the key again for every fragment" rtw_security.c \
+	's/\t\t(_rtw_memcpy\(&wepkey\[3\], [^\n]*\n)(\n\t\tfor \(curfragnum = 0; [^\n]*\n\t\t\tiv = pframe \+ pattrib->hdrlen;\n\t\t\t_rtw_memcpy\(&wepkey\[0\], iv, 3\);\n)/$2\t\t\t$1/'
+mutant "wep bind: issue_auth() names the last set-key command's key ID in the IV" rtw_mlme_ext.c \
+	's/\(\(u32\)pattrib->wep_keyid << 30\)/(pmlmeinfo->key_index << 30)/'
+mutant "wep bind: issue_auth() checks the transmit index again, not the bound slot" rtw_mlme_ext.c \
+	's/dot11DefKeylen\[pattrib->wep_keyid\]\)\) \{/dot11DefKeylen[padapter->securitypriv.dot11PrivacyKeyIndex])) {/'
+mutant "wep bind: issue_auth() does not bind the slot" rtw_mlme_ext.c \
+	's/\t\t\tpattrib->wep_keyid = \(u8\)padapter->securitypriv\.dot11PrivacyKeyIndex;\n//'
 mutant "tx shared key: a data frame that was not encrypted is sent" rtw_xmit.c \
 	's/\tif \(xmitframe_swencrypt\(padapter, pxmitframe\) == _FAIL\) \{\n\t\tres = _FAIL;\n\t\tgoto exit;\n\t\}\n\n(\tif \(bmcst == _FALSE\))/\txmitframe_swencrypt(padapter, pxmitframe);\n\n$1/'
 mutant "tx shared key: a management frame that was not encrypted is sent" rtw_xmit.c \
