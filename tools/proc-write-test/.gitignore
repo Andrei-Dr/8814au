@@ -17,3 +17,6 @@ efuse_raw_extract.h
 wext_args_test
 wext_args_extract.h
 pm_set_names.h
+rrm_dbg_test
+rrm_dbg_test0
+rrm_dbg_extract.h

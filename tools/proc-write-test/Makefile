@@ -69,7 +69,16 @@
 #                       sizes; and in the source, the block is
 #                       allocated and freed at the size that bounds the
 #                       parse, and a refused parse ends the command
-#   make mutants       take one bound or rule at a time out of a scratch
+#                       and the debug commands of the "rrm" private ioctl
+#                       (CONFIG_RTW_80211K), cut out of core/rtw_rm.c whole,
+#                       built with and without them: every command at every
+#                       length the block holds, with the stations and
+#                       measurements it lists, in a heap block of the
+#                       ioctl's 1024 bytes; and in the source, the block is
+#                       that size, every reply goes through the bounded
+#                       rm_dbg_print(), and rtw_wx_priv_rrm() ends the
+#                       command before anything reads it
+#   make mutants      take one bound or rule at a time out of a scratch
 #                       copy of the handlers' source file; every such run
 #                       of make check must fail
 #
@@ -92,10 +101,11 @@ PRIV := priv_gate_test
 RAW := efuse_raw_test
 WEXT := wext_args_test
 ENTRY := ioctl_entry_test
+RRM := rrm_dbg_test
 
 .PHONY: check reject sources privgate ioctlentry mutants clean
 
-check: $(OUT) $(WOW) $(EFUSE) $(P2P) $(RAW) $(WEXT) reject sources privgate ioctlentry
+check: $(OUT) $(WOW) $(EFUSE) $(P2P) $(RAW) $(WEXT) reject sources privgate ioctlentry $(RRM)
 	./$(OUT)
 	./$(WOW)
 	./$(EFUSE)
@@ -104,6 +114,9 @@ check: $(OUT) $(WOW) $(EFUSE) $(P2P) $(RAW) $(WEXT) reject sources privgate ioct
 	@awk -v check=1 -f efuse_raw.awk $(OSDEP)/ioctl_linux.c
 	./$(WEXT)
 	@awk -v check=1 -f wext_args.awk $(OSDEP)/ioctl_linux.c
+	./$(RRM)
+	./$(RRM)0
+	@awk -v check=1 -f rrm_dbg.awk $(INC)/rtw_rm.h $(CORE)/rtw_rm.c $(OSDEP)/ioctl_linux.c
 
 $(OUT): main.c shim.h $(INC)/rtw_proc_write.h
 	$(CC) $(CFLAGS) -o $@ main.c
@@ -164,6 +177,19 @@ efuse_raw_extract.h: $(OSDEP)/ioctl_linux.c efuse_raw.awk
 		{ echo "efuse_raw_extract.h: the realraw and btrealraw commands not found in $<"; rm -f $@; exit 1; }
 	@grep -Eq '^#define[[:space:]]+EFUSE_BT_MAX_MAP_LEN[[:space:]]+1024$$' $(INC)/rtw_efuse.h || \
 		{ echo "efuse_raw_extract.h: EFUSE_BT_MAX_MAP_LEN in $(INC)/rtw_efuse.h is not the test's 1024"; rm -f $@; exit 1; }
+
+# With the debug commands and without them (RM_SUPPORT_IWPRIV_DBG 0, where
+# the stubs and the command's locals are unused). The commands leave a
+# parameter and a variable unused, as the kernel's warnings allow.
+RRM_WARN := -Wno-unused-parameter -Wno-unused-but-set-variable
+$(RRM): rrm_dbg_test.c rrm_dbg_extract.h
+	$(CC) $(CFLAGS) $(RRM_WARN) -o $@ rrm_dbg_test.c
+	$(CC) $(CFLAGS) $(RRM_WARN) -Wno-unused-function -Wno-unused-variable -DRM_SUPPORT_IWPRIV_DBG=0 -o $@0 rrm_dbg_test.c
+
+# The debug commands of the "rrm" private ioctl, cut out of core/rtw_rm.c
+# whole (rrm_dbg.awk).
+rrm_dbg_extract.h: $(INC)/rtw_rm.h $(CORE)/rtw_rm.c rrm_dbg.awk
+	awk -f rrm_dbg.awk $(INC)/rtw_rm.h $(CORE)/rtw_rm.c > $@ || { cat $@; rm -f $@; exit 1; }
 
 $(WEXT): wext_args_test.c wext_args_extract.h
 	$(CC) $(CFLAGS) -o $@ wext_args_test.c
@@ -366,4 +392,4 @@ mutants:
 clean:
 	rm -rf $(OUT) $(OUT).dSYM $(WOW) $(WOW).dSYM wow_extract.h $(EFUSE) $(EFUSE).dSYM efuse_cmd_extract.h \
 		$(P2P) $(P2P).dSYM p2p_set_extract.h p2p_set_names.h tdls_names.h pm_set_names.h \
-		$(PRIV) $(PRIV).dSYM priv_gate_extract.h $(RAW) $(RAW).dSYM efuse_raw_extract.h $(WEXT) $(WEXT).dSYM wext_args_extract.h $(ENTRY) $(ENTRY).dSYM rtw_ioctl_extract.h mutant.tmp
+		$(PRIV) $(PRIV).dSYM priv_gate_extract.h $(RAW) $(RAW).dSYM efuse_raw_extract.h $(WEXT) $(WEXT).dSYM wext_args_extract.h $(ENTRY) $(ENTRY).dSYM rtw_ioctl_extract.h $(RRM) $(RRM).dSYM $(RRM)0 $(RRM)0.dSYM rrm_dbg_extract.h mutant.tmp

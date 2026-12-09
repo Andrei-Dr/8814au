@@ -21,10 +21,10 @@ only=${MUTANT_ONLY:-}
 
 scratch() {
 	rm -rf "$tmp" && mkdir -p "$tmp/t" "$tmp/src/core" "$tmp/src/os_dep/linux" "$tmp/src/include" || exit 2
-	cp Makefile main.c reject.c shim.h wow_test.c efuse_cmd_test.c efuse_raw_test.c efuse_raw.awk wext_args_test.c wext_args.awk p2p_set_test.c priv_gate_test.c ioctl_entry_test.c "$tmp/t/" || exit 2
-	cp "$drv"/core/rtw_debug.c "$drv"/core/rtw_wlan_util.c "$tmp/src/core/" || exit 2
+	cp Makefile main.c reject.c shim.h wow_test.c efuse_cmd_test.c efuse_raw_test.c efuse_raw.awk wext_args_test.c wext_args.awk rrm_dbg_test.c rrm_dbg.awk p2p_set_test.c priv_gate_test.c ioctl_entry_test.c "$tmp/t/" || exit 2
+	cp "$drv"/core/rtw_debug.c "$drv"/core/rtw_wlan_util.c "$drv"/core/rtw_rm.c "$tmp/src/core/" || exit 2
 	cp "$drv"/os_dep/linux/rtw_proc.c "$drv"/os_dep/linux/ioctl_linux.c "$tmp/src/os_dep/linux/" || exit 2
-	cp "$drv"/include/rtw_proc_write.h "$drv"/include/rtw_pwrctrl.h "$drv"/include/ieee80211.h "$drv"/include/rtw_efuse.h "$tmp/src/include/" || exit 2
+	cp "$drv"/include/rtw_proc_write.h "$drv"/include/rtw_pwrctrl.h "$drv"/include/ieee80211.h "$drv"/include/rtw_efuse.h "$drv"/include/rtw_rm.h "$tmp/src/include/" || exit 2
 }
 # a removed rule may leave a variable unused: warnings are not the point here
 passes() {
@@ -212,6 +212,33 @@ mutant "pm_set: a refused string goes on to the commands" $L \
 	's/(\tret = rtw_priv_set_str\(extra, wrqu->data\.length, RTW_PM_SET_SIZE\);\n)\tif \(ret\)\n\t\treturn ret;\n/$1/'
 mutant "pm_set: the block printed before the string is ended" $L \
 	's/(\tret = rtw_priv_set_str\(extra, wrqu->data\.length, RTW_PM_SET_SIZE\);\n)/\tRTW_INFO("%s\\n", extra);\n$1/'
+# rrm: the command ends inside its stated length; every reply is appended
+# inside the block the ioctl declares
+R=core/rtw_rm.c
+H=include/rtw_rm.h
+mutant "rrm: the command not ended" $L \
+	's/\tret = rtw_priv_set_str\(b, wrqu->data\.length, RM_DBG_REPLY_SIZE\);\n\tif \(ret\)\n\t\treturn ret;\n\n//'
+mutant "rrm: a refused command goes on to the commands" $L \
+	's/(\tret = rtw_priv_set_str\(b, wrqu->data\.length, RM_DBG_REPLY_SIZE\);\n)\tif \(ret\)\n\t\treturn ret;\n/$1/'
+mutant "rrm: the command ended at another block's size" $L \
+	's/rtw_priv_set_str\(b, wrqu->data\.length, RM_DBG_REPLY_SIZE\)/rtw_priv_set_str(b, wrqu->data.length, RTW_PM_SET_SIZE)/'
+mutant "rrm: the block read before the command is ended" $L \
+	's/(\tret = rtw_priv_set_str\(b, wrqu->data\.length, RM_DBG_REPLY_SIZE\);\n)/\tRTW_INFO("%s\\n", b);\n$1/'
+mutant "rrm: the reply block twice the ioctl's" $H \
+	's/^#define RM_DBG_REPLY_SIZE\t1024$/#define RM_DBG_REPLY_SIZE\t2048/m'
+mutant "rrm: the reply bound one past the block" $R \
+	's/vsnprintf\(s \+ len, RM_DBG_REPLY_SIZE - len, fmt, args\)/vsnprintf(s + len, RM_DBG_REPLY_SIZE + 1 - len, fmt, args)/'
+mutant "rrm: an event line of help appended with no bound" $R \
+	's/\t\trm_dbg_print\(s, "\\t%2d %s\\n",i, rm_event_name\(i\) \);/\t\tsprintf(s + strlen(s), "\\t%2d %s\\n",i, rm_event_name(i) );/'
+mutant "rrm: a station line appended with no bound" $R \
+	's/\t\t\trm_dbg_print\(s, "mac=" MAC_FMT "\\n",/\t\t\tsprintf(s + strlen(s), "mac=" MAC_FMT "\\n",/'
+mutant "rrm: a measurement line appended with no bound" $R \
+	's/\trm_dbg_print\(s, "clock=%d, state=%s, rpt=%u\/%u\\n",/\tsprintf(s + strlen(s), "clock=%d, state=%s, rpt=%u\/%u\\n",/'
+mutant "rrm: the activation's reply bounded from behind the reply" $R \
+	's/\t\trm_dbg_activate_meas\(padapter, s\);/\t\trm_dbg_activate_meas(padapter, s + strlen(s));/'
+mutant "rrm: the reply of a disabled command appended with no bound" $R \
+	's/\trm_dbg_print\(s, "rrm debug command was disabled\\n"\);/\tsprintf(s + strlen(s), "rrm debug command was disabled\\n");/'
+
 
 echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"

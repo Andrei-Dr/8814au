@@ -20,8 +20,6 @@
 #include "rtw_rm_util.h"
 #endif
 
-#define pstr(s) s+strlen(s)
-
 u8 rm_post_event_hdl(_adapter *padapter, u8 *pbuf)
 {
 #ifdef CONFIG_RTW_80211K
@@ -222,7 +220,7 @@ u8 rm_add_nb_req(_adapter *padapter, struct sta_info *psta)
 	if (pmac) { /* find sta_info according to bssid */
 		pmac += 4; /* skip mac= */
 		if (hwaddr_parse(pmac, bssid) == NULL) {
-			sprintf(pstr(s), "Err: \nincorrect mac format\n");
+			rm_dbg_print(s, "Err: \nincorrect mac format\n");
 			return _FAIL;
 		}
 		psta = rm_get_sta(padapter, 0xff, bssid);
@@ -1978,6 +1976,22 @@ void RM_IE_handler(_adapter *padapter, PNDIS_802_11_VARIABLE_IEs pIE)
 
 /* Debug command */
 
+/*
+ * Append a reply of the debug commands to s, the block of
+ * RM_DBG_REPLY_SIZE bytes the "rrm" private ioctl hands rm_dbg_cmd(): its
+ * command, ended inside it, and what was appended so far. What does not fit
+ * is cut, and s stays ended inside the block.
+ */
+static __printf(2, 3) void rm_dbg_print(char *s, const char *fmt, ...)
+{
+	size_t len = strnlen(s, RM_DBG_REPLY_SIZE - 1);
+	va_list args;
+
+	va_start(args, fmt);
+	vsnprintf(s + len, RM_DBG_REPLY_SIZE - len, fmt, args);
+	va_end(args);
+}
+
 #if (RM_SUPPORT_IWPRIV_DBG)
 static int hex2num(char c)
 {
@@ -2029,7 +2043,7 @@ void rm_dbg_list_sta(_adapter *padapter, char *s)
 	_list *plist, *phead;
 
 
-	sprintf(pstr(s), "\n");
+	rm_dbg_print(s, "\n");
 	_enter_critical_bh(&pstapriv->sta_hash_lock, &irqL);
 	for (i = 0; i < NUM_STA; i++) {
 		phead = &(pstapriv->sta_hash[i]);
@@ -2041,18 +2055,18 @@ void rm_dbg_list_sta(_adapter *padapter, char *s)
 
 			plist = get_next(plist);
 
-			sprintf(pstr(s), "=========================================\n");
-			sprintf(pstr(s), "mac=" MAC_FMT "\n",
+			rm_dbg_print(s, "=========================================\n");
+			rm_dbg_print(s, "mac=" MAC_FMT "\n",
 				MAC_ARG(psta->cmn.mac_addr));
-			sprintf(pstr(s), "state=0x%x, aid=%d, macid=%d\n",
+			rm_dbg_print(s, "state=0x%x, aid=%d, macid=%d\n",
 				psta->state, psta->cmn.aid, psta->cmn.mac_id);
-			sprintf(pstr(s), "rm_cap="RM_CAP_FMT"\n",
+			rm_dbg_print(s, "rm_cap="RM_CAP_FMT"\n",
 				RM_CAP_ARG(psta->rm_en_cap));
 		}
 
 	}
 	_exit_critical_bh(&pstapriv->sta_hash_lock, &irqL);
-	sprintf(pstr(s), "=========================================\n");
+	rm_dbg_print(s, "=========================================\n");
 }
 
 void rm_dbg_help(_adapter *padapter, char *s)
@@ -2060,20 +2074,20 @@ void rm_dbg_help(_adapter *padapter, char *s)
 	int i;
 
 
-	sprintf(pstr(s), "\n");
-	sprintf(pstr(s), "rrm list_sta\n");
-	sprintf(pstr(s), "rrm list_meas\n");
+	rm_dbg_print(s, "\n");
+	rm_dbg_print(s, "rrm list_sta\n");
+	rm_dbg_print(s, "rrm list_meas\n");
 
-	sprintf(pstr(s), "rrm add_meas <aid=1|mac=>,m=<bcn|clm|nhm|nb|link>,rpt=\n");
-	sprintf(pstr(s), "rrm run_meas <aid=1|evid=>\n");
-	sprintf(pstr(s), "rrm del_meas\n");
+	rm_dbg_print(s, "rrm add_meas <aid=1|mac=>,m=<bcn|clm|nhm|nb|link>,rpt=\n");
+	rm_dbg_print(s, "rrm run_meas <aid=1|evid=>\n");
+	rm_dbg_print(s, "rrm del_meas\n");
 
-	sprintf(pstr(s), "rrm run_meas rmid=xxxx,ev=xx\n");
-	sprintf(pstr(s), "rrm activate\n");
+	rm_dbg_print(s, "rrm run_meas rmid=xxxx,ev=xx\n");
+	rm_dbg_print(s, "rrm activate\n");
 
 	for (i=0;i<RM_EV_max;i++)
-		sprintf(pstr(s), "\t%2d %s\n",i, rm_event_name(i) );
-	sprintf(pstr(s), "\n");
+		rm_dbg_print(s, "\t%2d %s\n",i, rm_event_name(i) );
+	rm_dbg_print(s, "\n");
 }
 
 struct sta_info *rm_get_sta(_adapter *padapter, u16 aid, u8* pbssid)
@@ -2157,7 +2171,7 @@ static int rm_dbg_modify_meas(_adapter *padapter, char *s)
 	} else if (pmac) { /* find sta_info according to bssid */
 		pmac += 4; /* skip mac= */
 		if (hwaddr_parse(pmac, bssid) == NULL) {
-			sprintf(pstr(s), "Err: \nincorrect mac format\n");
+			rm_dbg_print(s, "Err: \nincorrect mac format\n");
 			return _FAIL;
 		}
 		psta = rm_get_sta(padapter, 0xff, bssid);
@@ -2212,14 +2226,14 @@ static void rm_dbg_activate_meas(_adapter *padapter, char *s)
 
 
 	if (prmpriv->prm_sel == NULL) {
-		sprintf(pstr(s), "\nErr: No inActivate measurement\n");
+		rm_dbg_print(s, "\nErr: No inActivate measurement\n");
 		return;
 	}
 	prm = (struct rm_obj *)prmpriv->prm_sel;
 
 	/* verify attributes */
 	if (prm->psta == NULL) {
-		sprintf(pstr(s), "\nErr: inActivate meas has no psta\n");
+		rm_dbg_print(s, "\nErr: inActivate meas has no psta\n");
 		return;
 	}
 
@@ -2230,11 +2244,11 @@ static void rm_dbg_activate_meas(_adapter *padapter, char *s)
 	/* enquee rmobj */
 	rm_enqueue_rmobj(padapter, prm, _FALSE);
 
-	sprintf(pstr(s), "\nActivate rmid=%x, state=%s, meas_type=%s\n",
+	rm_dbg_print(s, "\nActivate rmid=%x, state=%s, meas_type=%s\n",
 		prm->rmid, rm_state_name(prm->state),
 		rm_type_req_name(prm->q.m_type));
 
-	sprintf(pstr(s), "aid=%d, mac=" MAC_FMT "\n",
+	rm_dbg_print(s, "aid=%d, mac=" MAC_FMT "\n",
 		prm->psta->cmn.aid, MAC_ARG(prm->psta->cmn.mac_addr));
 
 	/* clearn inActivate prm info */
@@ -2257,7 +2271,7 @@ static void rm_dbg_add_meas(_adapter *padapter, char *s)
 		prm = rm_alloc_rmobj(padapter);
 
 	if (prm == NULL) {
-		sprintf(pstr(s), "\nErr: alloc meas fail\n");
+		rm_dbg_print(s, "\nErr: alloc meas fail\n");
 		return;
 	}
 
@@ -2266,7 +2280,7 @@ static void rm_dbg_add_meas(_adapter *padapter, char *s)
 	pact = strstr(s, "act");
 	if (rm_dbg_modify_meas(padapter, s) == _FAIL) {
 
-		sprintf(pstr(s), "\nErr: add meas fail\n");
+		rm_dbg_print(s, "\nErr: add meas fail\n");
 		rm_free_rmobj(prm);
 		prmpriv->prm_sel = NULL;
 		return;
@@ -2274,15 +2288,15 @@ static void rm_dbg_add_meas(_adapter *padapter, char *s)
 	prm->q.category = RTW_WLAN_CATEGORY_RADIO_MEAS;
 	prm->q.e_id = _MEAS_REQ_IE_; /* 38 */
 
-	sprintf(pstr(s), "\nAdd rmid=%x, meas_type=%s ok\n",
+	rm_dbg_print(s, "\nAdd rmid=%x, meas_type=%s ok\n",
 		prm->rmid, rm_type_req_name(prm->q.m_type));
 
 	if (prm->psta)
-		sprintf(pstr(s), "mac="MAC_FMT"\n",
+		rm_dbg_print(s, "mac="MAC_FMT"\n",
 			MAC_ARG(prm->psta->cmn.mac_addr));
 
 	if (pact)
-		rm_dbg_activate_meas(padapter, pstr(s));
+		rm_dbg_activate_meas(padapter, s);
 }
 
 static void rm_dbg_del_meas(_adapter *padapter, char *s)
@@ -2292,13 +2306,13 @@ static void rm_dbg_del_meas(_adapter *padapter, char *s)
 
 
 	if (prm) {
-		sprintf(pstr(s), "\ndelete rmid=%x\n",prm->rmid);
+		rm_dbg_print(s, "\ndelete rmid=%x\n",prm->rmid);
 
 		/* free inActivate meas - enqueue yet  */
 		prmpriv->prm_sel = NULL;
 		rtw_mfree(prmpriv->prm_sel, sizeof(struct rm_obj));
 	} else
-		sprintf(pstr(s), "Err: no inActivate measurement\n");
+		rm_dbg_print(s, "Err: no inActivate measurement\n");
 }
 
 static void rm_dbg_run_meas(_adapter *padapter, char *s)
@@ -2318,24 +2332,24 @@ static void rm_dbg_run_meas(_adapter *padapter, char *s)
 		pevid += 5; /* evid= */
 		sscanf(pevid, "%u", &evid);
 	} else {
-		sprintf(pstr(s), "\nErr: incorrect attribute\n");
+		rm_dbg_print(s, "\nErr: incorrect attribute\n");
 		return;
 	}
 
 	prm = rm_get_rmobj(padapter, rmid);
 
 	if (!prm) {
-		sprintf(pstr(s), "\nErr: measurement not found\n");
+		rm_dbg_print(s, "\nErr: measurement not found\n");
 		return;
 	}
 
 	if (evid >= RM_EV_max) {
-		sprintf(pstr(s), "\nErr: wrong event id\n");
+		rm_dbg_print(s, "\nErr: wrong event id\n");
 		return;
 	}
 
 	rm_post_event(padapter, prm->rmid, evid);
-	sprintf(pstr(s), "\npost %s to rmid=%x\n",rm_event_name(evid), rmid);
+	rm_dbg_print(s, "\npost %s to rmid=%x\n",rm_event_name(evid), rmid);
 }
 
 static void rm_dbg_show_meas(struct rm_obj *prm, char *s)
@@ -2346,22 +2360,22 @@ static void rm_dbg_show_meas(struct rm_obj *prm, char *s)
 
 	if (prm->q.action_code == RM_ACT_RADIO_MEAS_REQ) {
 
-		sprintf(pstr(s), "\nrmid=%x, meas_type=%s\n",
+		rm_dbg_print(s, "\nrmid=%x, meas_type=%s\n",
 			prm->rmid, rm_type_req_name(prm->q.m_type));
 
 	} else  if (prm->q.action_code == RM_ACT_NB_REP_REQ) {
 
-		sprintf(pstr(s), "\nrmid=%x, action=neighbor_req\n",
+		rm_dbg_print(s, "\nrmid=%x, action=neighbor_req\n",
 			prm->rmid);
 	} else
-		sprintf(pstr(s), "\nrmid=%x, action=unknown\n",
+		rm_dbg_print(s, "\nrmid=%x, action=unknown\n",
 			prm->rmid);
 
 	if (psta)
-		sprintf(pstr(s), "aid=%d, mac="MAC_FMT"\n",
+		rm_dbg_print(s, "aid=%d, mac="MAC_FMT"\n",
 			psta->cmn.aid, MAC_ARG(psta->cmn.mac_addr));
 
-	sprintf(pstr(s), "clock=%d, state=%s, rpt=%u/%u\n",
+	rm_dbg_print(s, "clock=%d, state=%s, rpt=%u/%u\n",
 		(int)ATOMIC_READ(&prm->pclock->counter),
 		rm_state_name(prm->state), prm->p.rpt, prm->q.rpt);
 }
@@ -2377,7 +2391,7 @@ static void rm_dbg_list_meas(_adapter *padapter, char *s)
 	_list *plist, *phead;
 
 
-	sprintf(pstr(s), "\n");
+	rm_dbg_print(s, "\n");
 	_enter_critical(&queue->lock, &irqL);
 	phead = get_list_head(queue);
 	plist = get_next(phead);
@@ -2388,23 +2402,23 @@ static void rm_dbg_list_meas(_adapter *padapter, char *s)
 		meas_amount++;
 		plist = get_next(plist);
 		psta = prm->psta;
-		sprintf(pstr(s), "=========================================\n");
+		rm_dbg_print(s, "=========================================\n");
 
 		rm_dbg_show_meas(prm, s);
 	}
 	_exit_critical(&queue->lock, &irqL);
 
-	sprintf(pstr(s), "=========================================\n");
+	rm_dbg_print(s, "=========================================\n");
 
 	if (meas_amount==0) {
-		sprintf(pstr(s), "No Activate measurement\n");
-		sprintf(pstr(s), "=========================================\n");
+		rm_dbg_print(s, "No Activate measurement\n");
+		rm_dbg_print(s, "=========================================\n");
 	}
 
 	if (prmpriv->prm_sel == NULL)
-		sprintf(pstr(s), "\nNo inActivate measurement\n");
+		rm_dbg_print(s, "\nNo inActivate measurement\n");
 	else {
-		sprintf(pstr(s), "\ninActivate measurement\n");
+		rm_dbg_print(s, "\ninActivate measurement\n");
 		rm_dbg_show_meas((struct rm_obj *)prmpriv->prm_sel, s);
 	}
 }
@@ -2452,8 +2466,8 @@ void rm_dbg_cmd(_adapter *padapter, char *s)
 		}
 	}
 #else
-	sprintf(pstr(s), "\n");
-	sprintf(pstr(s), "rrm debug command was disabled\n");
+	rm_dbg_print(s, "\n");
+	rm_dbg_print(s, "rrm debug command was disabled\n");
 #endif
 }
 #endif /* CONFIG_RTW_80211K */

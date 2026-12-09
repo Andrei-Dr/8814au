@@ -51,6 +51,13 @@ struct rm_event {
 
 #ifdef CONFIG_RTW_80211K
 
+/*
+ * The block the "rrm" debug commands take their command in and append their
+ * reply to: the one the private ioctl (SIOCIWFIRSTPRIV + 0x17) declares both
+ * ways, IW_PRIV_TYPE_CHAR | 1024.
+ */
+#define RM_DBG_REPLY_SIZE	1024
+
 struct rm_clock {
 	struct rm_obj *prm;
 	ATOMIC_T counter;

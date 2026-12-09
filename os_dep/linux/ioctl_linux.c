@@ -3637,12 +3637,20 @@ static int rtw_wx_priv_null(struct net_device *dev, struct iw_request_info *a,
 
 #ifdef CONFIG_RTW_80211K
 extern void rm_dbg_cmd(_adapter *padapter, char *s);
+/*
+ * The "rrm" command is a string in b, the RM_DBG_REPLY_SIZE block the ioctl
+ * declares both ways, ended inside its stated length like a "pm_set" one;
+ * rm_dbg_cmd() appends its reply behind it, inside the block.
+ */
 static int rtw_wx_priv_rrm(struct net_device *dev, struct iw_request_info *a,
 			    union iwreq_data *wrqu, char *b)
 {
 	_adapter *padapter = (_adapter *)rtw_netdev_priv(dev);
-	u32 path, addr, data32;
+	int ret;
 
+	ret = rtw_priv_set_str(b, wrqu->data.length, RM_DBG_REPLY_SIZE);
+	if (ret)
+		return ret;
 
 	rm_dbg_cmd(padapter, b);
 	wrqu->data.length = strlen(b);
