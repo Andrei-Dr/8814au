@@ -11312,11 +11312,15 @@ static unsigned int _send_delba_sta_tid(_adapter *adapter, u8 initiator, struct 
 				issue_del_ba(adapter, sta->cmn.mac_addr, tid, 37, initiator);
 
 			/*
-			 * as at a DELBA received: what waits goes first; the size
-			 * it was agreed with stays on record when the DELBA could
-			 * not be sent
+			 * as at a DELBA received: what waits goes first, and the
+			 * size it was agreed with is forgotten. A DELBA that could
+			 * not be sent ends nothing: the peer may still aggregate
+			 * under the agreement, so its window and size stay (the
+			 * next rtw_rx_ampdu_apply() finds its setting unmet and
+			 * sends it again)
 			 */
-			rtw_rx_reorder_stop_ba(adapter, sta, tid, session, gen, ret != _FAIL);
+			if (ret != _FAIL)
+				rtw_rx_reorder_stop_ba(adapter, sta, tid, session, gen, 1);
 		}
 	} else if (initiator == 1) {
 		/* originator */
@@ -13307,8 +13311,14 @@ void rtw_delba_check(_adapter *padapter, struct sta_info *psta, u8 from_timer)
 							ret = issue_del_ba_ex(padapter, psta->cmn.mac_addr, i, 39, 0, 3, 1);
 						else
 							issue_del_ba(padapter,  psta->cmn.mac_addr, i, 39, 0);
-						/* as at a DELBA received: what waits goes first */
-						rtw_rx_reorder_stop_ba(padapter, psta, i, session, gen, ret != _FAIL);
+						/*
+						 * as at a DELBA received: what waits goes first; one
+						 * that could not be sent ends nothing (as in
+						 * _send_delba_sta_tid()); the idle count starts
+						 * over, and a TID that stays idle has it sent again
+						 */
+						if (ret != _FAIL)
+							rtw_rx_reorder_stop_ba(padapter, psta, i, session, gen, 1);
 						rtw_reset_continual_no_rx_packet(psta, i);
 					}				
 			} else {
