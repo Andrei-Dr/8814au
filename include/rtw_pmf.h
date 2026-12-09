@@ -180,21 +180,46 @@ static inline int rtw_sa_query_answer(struct rtw_sa_query *q, int live, u16 tid)
  * Fast BSS transition (CONFIG_RTW_80211R, built by no default
  * configuration; tools/pmf-test builds with it).
  *
- * rtw_ft_mfp - whether the association a fast transition makes protects its
- * management frames (WLAN_STA_MFP of the target AP's entry): both sides take
- * part, this station (securitypriv.mfp_opt at least optional) and the target
- * AP (the RSN element of its scanned entry parsed, its MFP capability at
- * least optional); the join's copy of the network carries this station's own
- * elements, not the AP's (rtw_joinbss_cmd()). The transition makes
- * the target's entry before the join (rtw_ft_update_stainfo()) and the join
- * leaves such an entry's flags as they are, so the flag is the
- * transition's to set: without it the link sent its robust management frames
- * in the clear, and took unprotected deauthentication, disassociation and
- * robust action frames, for as long as it lasted.
+ * rtw_ft_mfp_rsp - whether the association a fast transition makes protects
+ * its management frames (WLAN_STA_MFP of the target AP's entry), settled by
+ * the reassociation response (OnAssocRsp()). The transition makes the
+ * target's entry before the join (rtw_ft_update_stainfo()) and the join
+ * leaves such an entry's flags as they are, so the flag is the transition's
+ * to set; without it the link sends its robust management frames in the
+ * clear, and takes unprotected deauthentication, disassociation and robust
+ * action frames, for as long as it lasts. A scanned entry of the target is
+ * anyone's to send, so nothing of it counts: until the response the entry
+ * carries this station's own part. The response's RSN element is covered by
+ * the MIC of its FT element, which the supplicant checks before the link
+ * goes on. Inputs: this station takes part (securitypriv.mfp_opt at least
+ * optional), requires it (required), the response's RSN element parsed (one
+ * element, read whole), the AP takes part by it (at least optional).
+ * - this station does not take part: RTW_FT_MFP_OFF;
+ * - the element did not parse: RTW_FT_MFP_ON, closed (an AP that does not
+ *   protect the link then has no link, rather than an unprotected one);
+ * - the AP takes part: RTW_FT_MFP_ON;
+ * - it does not, and this station requires it: RTW_FT_MFP_REFUSE, the join
+ *   ends;
+ * - else RTW_FT_MFP_OFF.
  */
-static inline int rtw_ft_mfp(int sta_takes_part, int rsne_parsed, int rsne_takes_part)
+enum rtw_ft_mfp_verdict {
+	RTW_FT_MFP_OFF,
+	RTW_FT_MFP_ON,
+	RTW_FT_MFP_REFUSE,
+};
+
+static inline enum rtw_ft_mfp_verdict rtw_ft_mfp_rsp(int sta_takes_part, int sta_requires, int rsne_parsed,
+						     int ap_takes_part)
 {
-	return sta_takes_part && rsne_parsed && rsne_takes_part;
+	if (!sta_takes_part)
+		return RTW_FT_MFP_OFF;
+	if (!rsne_parsed)
+		return RTW_FT_MFP_ON;
+	if (ap_takes_part)
+		return RTW_FT_MFP_ON;
+	if (sta_requires)
+		return RTW_FT_MFP_REFUSE;
+	return RTW_FT_MFP_OFF;
 }
 
 /*

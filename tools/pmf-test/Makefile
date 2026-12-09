@@ -40,8 +40,9 @@ $(OUT): main.c $(INC)/rtw_pmf.h
 # rtw_ft_report_evt() and rtw_ft_reassoc_event_callback() free the address
 # block they allocated for the event, not a pointer nothing sets.
 # ft_sites.awk: OnAction_ft() acts on an FT Action response only when
-# rtw_ft_rsp_check() takes it, and rtw_ft_update_stainfo() sets the target
-# AP's MFP flag by rtw_ft_mfp(). The test binary is built with
+# rtw_ft_rsp_check() takes it; rtw_ft_update_stainfo() sets the target AP's
+# MFP flag from this station's part and OnAssocRsp() settles it by
+# rtw_ft_mfp_rsp() from the response. The test binary is built with
 # CONFIG_RTW_80211R, so that it runs those two rules of rtw_pmf.h.
 ft-sites: ft_sites.awk $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c
 	@awk '/^unsigned int OnAction_ft\(/ { p = 1 } \

@@ -254,22 +254,46 @@ static void test_sa_query_answer_meets_retry(void)
 }
 
 /*
- * rtw_ft_mfp(): a fast transition's link protects its management frames when
- * this station and the association's RSN element both take part, and only
- * then; an element that did not parse counts for nothing.
+ * rtw_ft_mfp_rsp(): the reassociation response settles a fast transition's
+ * management frame protection, and fails closed. Every input, against a
+ * table written out by hand: a station that does not take part is never
+ * protected; one that does is protected unless the response's RSN element
+ * parsed and says the AP does not take part, and then a station that
+ * requires protection refuses the link.
  */
 static void test_ft_mfp(void)
 {
-	int sta, parsed, rsne;
+	static const struct {
+		int sta, req, parsed, ap;
+		enum rtw_ft_mfp_verdict want;
+	} rows[] = {
+		/* this station takes part */
+		{ 1, 0, 0, 0, RTW_FT_MFP_ON },		/* no element: closed */
+		{ 1, 0, 0, 1, RTW_FT_MFP_ON },
+		{ 1, 0, 1, 0, RTW_FT_MFP_OFF },		/* the AP does not: optional stays off */
+		{ 1, 0, 1, 1, RTW_FT_MFP_ON },
+		{ 1, 1, 0, 0, RTW_FT_MFP_ON },		/* no element: closed, not refused */
+		{ 1, 1, 0, 1, RTW_FT_MFP_ON },
+		{ 1, 1, 1, 0, RTW_FT_MFP_REFUSE },	/* required, the AP does not: no link */
+		{ 1, 1, 1, 1, RTW_FT_MFP_ON },
+	};
+	unsigned int i;
+	int req, parsed, ap;
 
-	for (sta = 0; sta < 2; sta++)
+	for (i = 0; i < sizeof(rows) / sizeof(rows[0]); i++)
+		CHECK(rtw_ft_mfp_rsp(rows[i].sta, rows[i].req, rows[i].parsed, rows[i].ap) == rows[i].want,
+		      "station %d, required %d, element parsed %d, AP %d: verdict %d, want %d",
+		      rows[i].sta, rows[i].req, rows[i].parsed, rows[i].ap,
+		      rtw_ft_mfp_rsp(rows[i].sta, rows[i].req, rows[i].parsed, rows[i].ap), rows[i].want);
+	/* this station does not take part: off, whatever the AP says */
+	for (req = 0; req < 2; req++)
 		for (parsed = 0; parsed < 2; parsed++)
-			for (rsne = 0; rsne < 2; rsne++)
-				CHECK(!!rtw_ft_mfp(sta, parsed, rsne) == (sta && parsed && rsne),
-				      "station %d, element parsed %d, element %d: MFP %d", sta, parsed, rsne,
-				      rtw_ft_mfp(sta, parsed, rsne));
-	/* the roam of the review: both take part, the flag is set */
-	CHECK(rtw_ft_mfp(1, 1, 1), "a transition between two protecting APs leaves the link unprotected");
+			for (ap = 0; ap < 2; ap++)
+				CHECK(rtw_ft_mfp_rsp(0, req, parsed, ap) == RTW_FT_MFP_OFF,
+				      "station out, required %d, element parsed %d, AP %d: verdict %d",
+				      req, parsed, ap, rtw_ft_mfp_rsp(0, req, parsed, ap));
+	/* the forged beacon of the review: the real AP's response says it takes part */
+	CHECK(rtw_ft_mfp_rsp(1, 1, 1, 1) == RTW_FT_MFP_ON, "a transition to a protecting AP leaves the link unprotected");
 }
 
 /*

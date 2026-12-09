@@ -189,14 +189,20 @@ mutant "ft: the event of an FT reassociation frees a pointer nothing sets" rtw_m
 	's/rtw_mfree\(\(u8 \*\)ft_evt_parms\.target_ap, ETH_ALEN\);/rtw_mfree((u8 *)pft_roam->ft_event.target_ap, ETH_ALEN);/'
 
 # the FT rules of rtw_pmf.h (built with CONFIG_RTW_80211R) and their places (ft_sites.awk)
-mutant "ft mfp: the station's own part not asked" $H \
-	's/return sta_takes_part && rsne_parsed && rsne_takes_part;/return rsne_parsed \&\& rsne_takes_part;/'
-mutant "ft mfp: an element that did not parse counts" $H \
-	's/return sta_takes_part && rsne_parsed && rsne_takes_part;/return sta_takes_part \&\& rsne_takes_part;/'
-mutant "ft mfp: the element's part not asked" $H \
-	's/return sta_takes_part && rsne_parsed && rsne_takes_part;/return sta_takes_part \&\& rsne_parsed;/'
-mutant "ft mfp: never" $H \
-	's/return sta_takes_part && rsne_parsed && rsne_takes_part;/return 0;/'
+mutant "ft mfp: a station that does not take part protected" $H \
+	's/\tif \(!sta_takes_part\)\n\t\treturn RTW_FT_MFP_OFF;\n//'
+mutant "ft mfp: a response element that did not parse fails open" $H \
+	's/\tif \(!rsne_parsed\)\n\t\treturn RTW_FT_MFP_ON;/\tif (!rsne_parsed)\n\t\treturn RTW_FT_MFP_OFF;/'
+mutant "ft mfp: a response element that did not parse refuses" $H \
+	's/\tif \(!rsne_parsed\)\n\t\treturn RTW_FT_MFP_ON;/\tif (!rsne_parsed)\n\t\treturn RTW_FT_MFP_REFUSE;/'
+mutant "ft mfp: the AP's part not asked" $H \
+	's/\tif \(ap_takes_part\)\n\t\treturn RTW_FT_MFP_ON;\n//'
+mutant "ft mfp: a station that requires protection joins an AP without it" $H \
+	's/\tif \(sta_requires\)\n\t\treturn RTW_FT_MFP_REFUSE;\n//'
+mutant "ft mfp: a station that only offers protection refused" $H \
+	's/if \(sta_requires\)/if (1)/'
+mutant "ft mfp: an AP that does not take part protected" $H \
+	's/\t\treturn RTW_FT_MFP_REFUSE;\n\treturn RTW_FT_MFP_OFF;/\t\treturn RTW_FT_MFP_REFUSE;\n\treturn RTW_FT_MFP_ON;/'
 mutant "ft rsp: taken with no request out" $H \
 	's/\tif \(!requesting\)\n\t\treturn RTW_FT_RSP_NOT_ASKED;\n//'
 mutant "ft rsp: taken from a transmitter that is not the AP" $H \
@@ -223,18 +229,38 @@ mutant "ft rsp: the target not compared with the one asked" $M \
 	's/\t\t\t\tasked && _rtw_memcmp\(&pframe_body\[8\], asked->network\.MacAddress, ETH_ALEN\),/\t\t\t\t1,/'
 mutant "ft rsp: the state changed before the verdict" $M \
 	's/(\t\t\/\* only the answer to this station.s request)/\t\trtw_ft_set_status(padapter, RTW_FT_REQUESTED_STA);\n$1/'
-mutant "ft mfp: a transition's entry left without the flag" rtw_mlme.c \
-	's/\t\tif \(rtw_ft_mfp\(padapter->securitypriv\.mfp_opt >= MFP_OPTIONAL, rsne_parsed, rsne_mfp >= MFP_OPTIONAL\)\)\n\t\t\tpsta->flags \|= WLAN_STA_MFP;\n\t\telse\n\t\t\tpsta->flags &= ~WLAN_STA_MFP;\n//'
+mutant "ft mfp: a transition's entry left without the station's part" rtw_mlme.c \
+	's/\t\tif \(padapter->securitypriv\.mfp_opt >= MFP_OPTIONAL\)\n\t\t\tpsta->flags \|= WLAN_STA_MFP;\n\t\telse\n\t\t\tpsta->flags &= ~WLAN_STA_MFP;\n//'
 mutant "ft mfp: a flag an earlier association left kept" rtw_mlme.c \
-	's/\t\telse\n\t\t\tpsta->flags &= ~WLAN_STA_MFP;\n//'
-mutant "ft mfp: the element read without its parse" rtw_mlme.c \
-	's/\t\t\trsne_parsed = rsne && rsne_len > 0\n\t\t\t\t&& rtw_parse_wpa2_ie\(rsne, rsne_len \+ 2, NULL, NULL, NULL, &rsne_mfp\) == _SUCCESS;/\t\t\trsne_parsed = rsne != NULL;/'
-mutant "ft mfp: the join's copy (this station's own elements) read for the AP's part" rtw_mlme.c \
-	's/rsne = rtw_get_ie\(target->network\.IEs \+ _BEACON_IE_OFFSET_, WLAN_EID_RSN, &rsne_len,\n\t\t\t\ttarget->network\.IELength - _BEACON_IE_OFFSET_\);/rsne = rtw_get_ie(pnetwork->IEs + _BEACON_IE_OFFSET_, WLAN_EID_RSN, &rsne_len,\n\t\t\t\tpnetwork->IELength - _BEACON_IE_OFFSET_);/'
-mutant "ft mfp: the scanned queue searched without its lock" rtw_mlme.c \
-	's/\t\t_enter_critical_bh\(&pmlmepriv->scanned_queue\.lock, &irqL\);\n(\t\ttarget = _rtw_find_network)/$1/'
-mutant "ft mfp: a target with no scanned entry dereferenced" rtw_mlme.c \
-	's/if \(target && target->network\.IELength > _BEACON_IE_OFFSET_\) \{/if (target->network.IELength > _BEACON_IE_OFFSET_) {/'
+	's/(\t\tif \(padapter->securitypriv\.mfp_opt >= MFP_OPTIONAL\)\n\t\t\tpsta->flags \|= WLAN_STA_MFP;\n)\t\telse\n\t\t\tpsta->flags &= ~WLAN_STA_MFP;\n/$1/'
+mutant "ft mfp: the target's scanned entry read for the AP's part" rtw_mlme.c \
+	's/(\t\tif \(padapter->securitypriv\.mfp_opt >= MFP_OPTIONAL\)\n)/\t\tif (!_rtw_find_network(&padapter->mlmepriv.scanned_queue, pnetwork->MacAddress))\n\t\t\tpsta->flags &= ~WLAN_STA_MFP;\n\t\telse $1/'
+mutant "ft mfp: the response's RSN element not read" $M \
+	's/\t\tcase WLAN_EID_RSN:\n\t\t\t\/\* one element: with a second one the AP.s part is not known \*\/\n\t\t\trsne_parsed = \+\+rsnes == 1\n\t\t\t\t&& rtw_parse_wpa2_ie\(\(u8 \*\)pIE, pIE->Length \+ 2, NULL, NULL, NULL, &rsne_mfp\) == _SUCCESS;\n\t\t\tbreak;\n//'
+mutant "ft mfp: a second RSN element in the response not counted" $M \
+	's/rsne_parsed = \+\+rsnes == 1\n\t\t\t\t&& rtw_parse/rsne_parsed = 1\n\t\t\t\t&& rtw_parse/'
+mutant "ft mfp: the response's element taken without its parse" $M \
+	's/rsne_parsed = \+\+rsnes == 1\n\t\t\t\t&& rtw_parse_wpa2_ie\(\(u8 \*\)pIE, pIE->Length \+ 2, NULL, NULL, NULL, &rsne_mfp\) == _SUCCESS;/rsne_parsed = ++rsnes == 1;/'
+mutant "ft mfp: the response not asked for a fast transition" $M \
+	's/\tif \(rtw_ft_roam\(padapter\)\n\t\t&& padapter->securitypriv\.dot11AuthAlgrthm == dot11AuthAlgrthm_8021X\) \{\n\t\tstruct sta_info \*ap_sta/\tif (0\n\t\t&& padapter->securitypriv.dot11AuthAlgrthm == dot11AuthAlgrthm_8021X) {\n\t\tstruct sta_info *ap_sta/'
+mutant "ft mfp: a transition with no entry for its target goes on" $M \
+	's/enum rtw_ft_mfp_verdict mfp = RTW_FT_MFP_REFUSE;/enum rtw_ft_mfp_verdict mfp = RTW_FT_MFP_OFF;/'
+mutant "ft mfp: the station's requirement not handed in" $M \
+	's/\t\t\t\tpadapter->securitypriv\.mfp_opt >= MFP_REQUIRED, rsne_parsed, rsne_mfp >= MFP_OPTIONAL\);/\t\t\t\t0, rsne_parsed, rsne_mfp >= MFP_OPTIONAL);/'
+mutant "ft mfp: the response's parse not handed in" $M \
+	's/MFP_REQUIRED, rsne_parsed, rsne_mfp >= MFP_OPTIONAL\);/MFP_REQUIRED, 1, rsne_mfp >= MFP_OPTIONAL);/'
+mutant "ft mfp: the AP's part not handed in" $M \
+	's/MFP_REQUIRED, rsne_parsed, rsne_mfp >= MFP_OPTIONAL\);/MFP_REQUIRED, rsne_parsed, 1);/'
+mutant "ft mfp: a refused reassociation goes on with the join" $M \
+	's/(\t\t\tpmlmeinfo->state = WIFI_FW_NULL_STATE;\n\t\t\tres = -4;\n)\t\t\tgoto report_assoc_result;\n(\t\t\}\n\t\tif \(mfp == RTW_FT_MFP_ON\))/$1$2/'
+mutant "ft mfp: a refused reassociation reported as a link" $M \
+	's/(\t\t\tpmlmeinfo->state = WIFI_FW_NULL_STATE;\n)\t\t\tres = -4;\n(\t\t\tgoto report_assoc_result;\n\t\t\}\n\t\tif \(mfp == RTW_FT_MFP_ON\))/$1$2/'
+mutant "ft mfp: the flag not set by the response" $M \
+	's/\t\tif \(mfp == RTW_FT_MFP_ON\)\n\t\t\tap_sta->flags \|= WLAN_STA_MFP;\n\t\telse\n\t\t\tap_sta->flags &= ~WLAN_STA_MFP;\n//'
+mutant "ft mfp: the flag not cleared by the response" $M \
+	's/(\t\t\tap_sta->flags \|= WLAN_STA_MFP;\n)\t\telse\n\t\t\tap_sta->flags &= ~WLAN_STA_MFP;\n/$1/'
+mutant "ft mfp: settled after the association is marked done" $M \
+	's/(\n#ifdef CONFIG_RTW_80211R\n\t\/\*\n\t \* A fast transition.s link: the response settles.*?\n#endif\n)(.*?\tpmlmeinfo->state \|= WIFI_FW_ASSOC_SUCCESS;\n)/\n$2$1/s'
 
 echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"

@@ -3074,6 +3074,12 @@ unsigned int OnAssocRsp(_adapter *padapter, union recv_frame *precv_frame)
 #ifdef CONFIG_WAPI_SUPPORT
 	PNDIS_802_11_VARIABLE_IEs	pWapiIE = NULL;
 #endif
+#ifdef CONFIG_RTW_80211R
+	/* the response's RSN element, the AP's part in a fast transition's protection */
+	u8 rsne_mfp = MFP_NO;
+	int rsnes = 0;
+	bool rsne_parsed = false;
+#endif
 
 	RTW_INFO("%s\n", __FUNCTION__);
 
@@ -3142,6 +3148,14 @@ unsigned int OnAssocRsp(_adapter *padapter, union recv_frame *precv_frame)
 			break;
 #endif
 
+#ifdef CONFIG_RTW_80211R
+		case WLAN_EID_RSN:
+			/* one element: with a second one the AP's part is not known */
+			rsne_parsed = ++rsnes == 1
+				&& rtw_parse_wpa2_ie((u8 *)pIE, pIE->Length + 2, NULL, NULL, NULL, &rsne_mfp) == _SUCCESS;
+			break;
+#endif
+
 		case _HT_CAPABILITY_IE_:	/* HT caps */
 			HT_caps_handler(padapter, pIE);
 #ifdef ROKU_PRIVATE
@@ -3198,6 +3212,36 @@ unsigned int OnAssocRsp(_adapter *padapter, union recv_frame *precv_frame)
 			break;
 		}
 	}
+
+#ifdef CONFIG_RTW_80211R
+	/*
+	 * A fast transition's link: the response settles its management frame
+	 * protection (rtw_ft_mfp_rsp()), before the join reports the link. The
+	 * target's entry is the transition's (rtw_ft_update_stainfo()), with
+	 * the key it installed: with no entry there is nothing to go on with.
+	 */
+	if (rtw_ft_roam(padapter)
+		&& padapter->securitypriv.dot11AuthAlgrthm == dot11AuthAlgrthm_8021X) {
+		struct sta_info *ap_sta = rtw_get_stainfo(&padapter->stapriv, pmlmeinfo->network.MacAddress);
+		enum rtw_ft_mfp_verdict mfp = RTW_FT_MFP_REFUSE;
+
+		if (ap_sta)
+			mfp = rtw_ft_mfp_rsp(padapter->securitypriv.mfp_opt >= MFP_OPTIONAL,
+				padapter->securitypriv.mfp_opt >= MFP_REQUIRED, rsne_parsed, rsne_mfp >= MFP_OPTIONAL);
+		if (mfp == RTW_FT_MFP_REFUSE) {
+			RTW_INFO("FT: reassociation not taken: %s\n",
+				ap_sta ? "management frame protection required, the AP's part not offered"
+				: "no entry for the target");
+			pmlmeinfo->state = WIFI_FW_NULL_STATE;
+			res = -4;
+			goto report_assoc_result;
+		}
+		if (mfp == RTW_FT_MFP_ON)
+			ap_sta->flags |= WLAN_STA_MFP;
+		else
+			ap_sta->flags &= ~WLAN_STA_MFP;
+	}
+#endif
 
 #ifdef CONFIG_WAPI_SUPPORT
 	rtw_wapi_on_assoc_ok(padapter, pIE);
