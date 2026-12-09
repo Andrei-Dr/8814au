@@ -3,7 +3,8 @@
 
 # AGENTS.md: driving an RTL8814AU adapter from an LLM agent or a script
 
-This repository holds a Linux driver (module `8814au`, C, GPL-2.0) and a Python client for it (package
+This repository holds a Linux driver (C, GPL-2.0; its module is `8814au` unless the build names it otherwise,
+and the SDK reads the name from the build's manifest) and a Python client for it (package
 `rtl8814au` in `python/`, MIT). The client is the supported way for a program to manage the adapter: it talks
 nl80211, rtnetlink, ethtool, sysfs and AF_PACKET itself and returns JSON. This file is the contract an agent
 works by. The full reference of every op is [docs/API.md](docs/API.md), generated from the catalog
@@ -45,7 +46,7 @@ works by. The full reference of every op is [docs/API.md](docs/API.md), generate
 
 | Step | Op | What it tells you |
 |:---|:---|:---|
-| 1 | `driver.identity` | whether module `8814au` is loaded, its version, srcversion and `rtw_api` (the id of the manifest it was built from), and how that id matches the SDK's (`exact`, `same_major`, `other_major`, `absent`, `not_loaded`) |
+| 1 | `driver.identity` | whether this driver's module is loaded (under the name its build gives it, api/params.json `module`), its version, srcversion and `rtw_api` (the id of the manifest it was built from), and how that id matches the SDK's (`exact`, `same_major`, `other_major`, `absent`, `not_loaded`) |
 | 2 | `driver.doctor` | this process's capabilities, the module, and for each op whether this process may run it |
 | 3 | `ops.list` | every op with its safety class, privilege, and `available` or the reason it is not |
 | 4 | `adapter.list`, `iface.list` | the adapters bound to this driver and their interfaces; interfaces of other drivers are refused with `not_our_driver` |
@@ -90,7 +91,7 @@ Whether repeating the same call can succeed depends on the cause, so each error 
 | Code | Meaning | What to do | Usually retryable |
 |:---|:---|:---|:---|
 | `not_found` | the interface, adapter or name does not exist | Run iface.list or adapter.list and use a name they return; names change when an adapter is replugged. | no |
-| `not_our_driver` | the interface or wiphy is not bound to this driver (module 8814au) | Use an interface of this driver (iface.list lists only those); the SDK does not manage other drivers' adapters. | no |
+| `not_our_driver` | the interface or wiphy is not bound to this driver (the module api/params.json names) | Use an interface of this driver (iface.list lists only those); the SDK does not manage other drivers' adapters. | no |
 | `permission` | the process lacks the capability the error names | Run with the capability the error names (the op's x-privilege; driver.doctor shows what this process has). | no |
 | `unsupported` | the op cannot run here: a requirement (x-requires) does not hold for the loaded module, the host is not Linux, or this SDK build lacks the op (nothing was sent); or the kernel answered EOPNOTSUPP (errno set: the request was sent and refused) | Do not retry unchanged. The message names what is missing; ops.list and monitor.profile show what the loaded module and this build offer. Off Linux, run on the adapter's Linux host. | no |
 | `invalid_argument` | an argument fails its schema or the op's rules (also a command-line usage error), or the kernel answered EINVAL (extack attached) | Fix the argument the message or extack names (the op's parameter schemas are in docs/API.md). Do not retry unchanged. | no |

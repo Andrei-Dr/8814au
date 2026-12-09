@@ -3,7 +3,7 @@
 
 # rtl8814au: the Python client of the rtl8814au driver
 
-A low-level client for USB WiFi adapters driven by the `8814au` module of
+A low-level client for USB WiFi adapters driven by the driver module of
 [github.com/Andrei-Dr/8814au](https://github.com/Andrei-Dr/8814au). It talks nl80211, rtnetlink, ethtool, sysfs and
 AF_PACKET itself (no `iw`, `ethtool` or `ip` behind it), says what the loaded build supports before anything is
 sent, and returns one JSON envelope per call. Every operation is an entry of the catalog `api/openrpc.json`,

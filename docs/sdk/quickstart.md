@@ -3,7 +3,7 @@
 
 # Quickstart: the rtl8814au Python client
 
-The package `rtl8814au` manages an adapter driven by this repository's `8814au` module without `iw`, `ethtool`
+The package `rtl8814au` manages an adapter driven by this repository's driver module without `iw`, `ethtool`
 or any other program: every call is one op of the catalog, and every op returns one JSON envelope. The op
 reference is [docs/API.md](../API.md); the agent contract is [AGENTS.md](../../AGENTS.md).
 
