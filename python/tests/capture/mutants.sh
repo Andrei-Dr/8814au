@@ -600,6 +600,9 @@ mutant "a block whose write failed stays in the spool" _capture/spool.py \
 mutant "a block that runs past the end of the spool is read" _capture/spool.py \
 	's/\Qif nxt > end:\E/if False:/' \
 	test_a_spool_cut_short_ends_with_the_blocks_before test_spool
+mutant "a block read short from a spool cut during the conversion is converted" _capture/spool.py \
+	's/\Qif len(data) < n:\E/if False:/' \
+	test_a_spool_cut_short_while_it_converts_is_refused_and_the_interpreter_lives test_spool
 mutant "a conversion that failed leaves its file" _capture/spool.py \
 	's/\Q_quietly(os.unlink, out)\E/pass/' \
 	test_a_block_that_lies_is_refused_and_no_file_is_left test_spool

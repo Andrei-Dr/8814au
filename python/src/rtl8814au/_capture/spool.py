@@ -17,7 +17,6 @@ record header (the block's length, its sequence number, 8 reserved bytes), the b
 them, padding to 16. Everything in the byte order of the machine that wrote it (the ring's own): a spool is
 converted on a machine of the same byte order.
 """
-import mmap
 import os
 import struct
 
@@ -196,29 +195,34 @@ def _refuse(text):
 
 def _parse(buf):
     """(snaplen, ifname, info, [(sequence number, offset, length)], ended) of a spool's bytes."""
-    if len(buf) < _HEAD.size or bytes(buf[:len(_MAGIC)]) != _MAGIC:
-        raise _refuse('it starts with %s' % bytes(buf[:8]).hex())
-    _, order, version, size, snaplen, _, name, text = _HEAD.unpack_from(buf)
+    return _parse_from(lambda at, n: bytes(buf[at:at + n]), len(buf))
+
+
+def _parse_from(get, end):
+    """_parse() of a spool of end bytes that get(offset, n) reads n bytes of."""
+    head = get(0, min(_HEAD.size, end))
+    if len(head) < _HEAD.size or head[:len(_MAGIC)] != _MAGIC:
+        raise _refuse('it starts with %s' % head[:8].hex())
+    _, order, version, size, snaplen, _, name, text = _HEAD.unpack(head)
     if order != _BYTE_ORDER:
         raise _refuse('it was written on a machine of the other byte order')
     if version != _VERSION:
         raise _refuse('version %d (this SDK reads %d)' % (version, _VERSION))
-    if size > len(buf) or size < _HEAD.size + name + text or size % _ALIGN:
+    if size > end or size < _HEAD.size + name + text or size % _ALIGN:
         raise _refuse('a header of %d bytes' % size)
-    at = _HEAD.size
-    ifname = bytes(buf[at:at + name]).decode('utf-8', 'replace') if name else None
-    info = pcap.parse_description(bytes(buf[at + name:at + name + text]).decode('utf-8', 'replace')) if text else None
+    texts = get(_HEAD.size, name + text)
+    ifname = texts[:name].decode('utf-8', 'replace') if name else None
+    info = pcap.parse_description(texts[name:].decode('utf-8', 'replace')) if text else None
     blocks = []
-    ended = _walk(buf, size, blocks)
+    ended = _walk(get, size, end, blocks)
     return snaplen or None, ifname, info, blocks, ended
 
 
-def _walk(buf, at, blocks):
-    end = len(buf)
+def _walk(get, at, end, blocks):
     while at < end:
         if at + _RECORD.size > end:
             return 'file_truncated'
-        used, seq, _ = _RECORD.unpack_from(buf, at)
+        used, seq, _ = _RECORD.unpack(get(at, _RECORD.size))
         if used < _BLOCK_HDR:
             raise _refuse('a block of %d bytes at %d' % (used, at))
         nxt = at + _RECORD.size + used + _pad(used)
@@ -259,27 +263,54 @@ def convert(path, out, format='pcapng'):
     if format not in pcap.FORMATS:
         raise CaptureError('invalid_argument', 'format must be one of %s, not %r' % (', '.join(pcap.FORMATS), format))
     _absolute('path', path)
-    # The spool is mapped, not read: a spool of gigabytes converts in the memory of one block at a time.
-    src, maps = [], []
+    # The spool is read a block at a time, not held whole: a spool of gigabytes converts in the memory of one
+    # block. Read, not mapped: a mapped spool that another process cuts short meanwhile ends the interpreter
+    # with SIGBUS where a read comes back short and says so.
+    src = []
     try:
         try:
             _impl.land(src, open, path, 'rb')
-            if os.fstat(src[0].fileno()).st_size == 0:
-                raise _refuse('the file is empty')
-            _impl.land(maps, mmap.mmap, src[0].fileno(), 0, mmap.MAP_SHARED, mmap.PROT_READ)
+            size = os.fstat(src[0].fileno()).st_size
         except OSError as error:
-            raise CaptureError('permission' if isinstance(error, PermissionError) else 'invalid_argument',
-                               'cannot read %s: %s' % (path, error.strerror or error), errno=error.errno) from None
-        return _convert_mapped(maps[0], out, format)
+            raise _unreadable(path, error) from None
+        if size == 0:
+            raise _refuse('the file is empty')
+        return _convert_file(src[0].fileno(), size, path, out, format)
     finally:
-        if maps:
-            _quietly(maps[0].close)
         if src:
             src[0].close()
 
 
-def _convert_mapped(data, out, format):
-    snaplen, ifname, info, blocks, ended = _parse(data)
+def _unreadable(path, error):
+    return CaptureError('permission' if isinstance(error, PermissionError) else 'invalid_argument',
+                        'cannot read %s: %s' % (path, error.strerror or error), errno=error.errno)
+
+
+def _reader(fd, path):
+    """get(offset, n) of the spool open at fd: n bytes from offset, or CaptureError when the file holds fewer
+    there now than it held when the conversion began (it was cut short meanwhile)."""
+    def get(at, n):
+        parts, got = [], 0
+        try:
+            while got < n:                      # one read may return less than asked (Linux: 2 GiB at most)
+                part = os.pread(fd, n - got, at + got)
+                if not part:
+                    break
+                parts.append(part)
+                got += len(part)
+        except OSError as error:
+            raise _unreadable(path, error) from None
+        data = parts[0] if len(parts) == 1 else b''.join(parts)
+        if len(data) < n:
+            raise CaptureError('invalid_argument', '%s was cut short while it was converted: %d bytes at %d, '
+                               'where %d were' % (path, len(data), at, n))
+        return data
+    return get
+
+
+def _convert_file(src, end, path, out, format):
+    get = _reader(src, path)
+    snaplen, ifname, info, blocks, ended = _parse_from(get, end)
     stored = pcap.SNAP_ALL if snaplen is None else snaplen
     if format == 'pcap':
         kind, header = _py.PCAP, pcap.pcap_header(stored)
@@ -292,7 +323,7 @@ def _convert_mapped(data, out, format):
         _make(out, made)
         fd = made[0].fileno()
         _send(fd, header)
-        totals = _convert(fd, data, blocks, write, kind, [len(header), 0, 0, 0])
+        totals = _convert(fd, get, blocks, write, kind, [len(header), 0, 0, 0])
         made[0].close()
         done = True
     except BaseException as error:
@@ -308,9 +339,9 @@ def _convert_mapped(data, out, format):
             'malformed': malformed, 'ended': ended}
 
 
-def _convert(fd, data, blocks, write, kind, totals):
+def _convert(fd, get, blocks, write, kind, totals):
     # The loop of convert(), a function of its own: a loop is never put directly inside a block that cleans up.
     for _, at, used in blocks:
-        n, nbytes, cut, malformed = write(fd, data, at, used, kind, _NO_LIMIT, _NO_LIMIT)
+        n, nbytes, cut, malformed = write(fd, get(at, used), 0, used, kind, _NO_LIMIT, _NO_LIMIT)
         totals = [totals[0] + nbytes, totals[1] + n, totals[2] + cut, totals[3] + malformed]
     return totals

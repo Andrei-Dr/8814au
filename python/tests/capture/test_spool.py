@@ -11,6 +11,8 @@ import os
 import shutil
 import stat
 import struct
+import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -114,6 +116,42 @@ class Spool(Base):
         finally:
             _impl.record_writer = real
         self.assertEqual(calls, [1])
+
+    def test_a_spool_cut_short_while_it_converts_is_refused_and_the_interpreter_lives(self):
+        # Another process cuts the spool after the conversion has read its first block. A conversion that read
+        # through a mapping of the file would touch pages past the new end, and SIGBUS would kill the
+        # interpreter: so the conversion runs in a child, whose death the test can see.
+        script = '\n'.join([
+            'import os, sys',
+            'sys.path.insert(0, sys.argv[1])',
+            'import test_spool',
+            'from rtl8814au._capture import _impl, spool',
+            'from rtl8814au.errors import CaptureError',
+            'case = test_spool.Base("setUp")',
+            'case.setUp()',
+            'case.spooled(sizes=(3, 4, 2))',
+            'real = _impl.record_writer',
+            'def writer():',
+            '    write = real()',
+            '    def cut(fd, data, *rest):',
+            '        done = write(fd, data, *rest)',
+            '        os.truncate(case.path, 64)',
+            '        return done',
+            '    return cut',
+            '_impl.record_writer = writer',
+            'out = case.dir + "/cut.pcapng"',
+            'try:',
+            '    spool.convert(case.path, out)',
+            '    print("converted")',
+            'except CaptureError as error:',
+            '    print("refused", error.code, os.path.lexists(out))',
+            'case.doCleanups()',
+        ])
+        env = dict(os.environ, PYTHONPATH=os.pathsep.join(p for p in sys.path if p))
+        done = subprocess.run([sys.executable, '-c', script, os.path.dirname(os.path.abspath(__file__))], env=env,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
+        self.assertEqual(done.returncode, 0, done.stderr.decode('utf-8', 'replace')[-2000:])
+        self.assertEqual(done.stdout.split(), [b'refused', b'invalid_argument', b'False'])
 
     def test_a_spool_cut_short_ends_with_the_blocks_before(self):
         self.spooled()
