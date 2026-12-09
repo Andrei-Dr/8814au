@@ -1008,7 +1008,8 @@ class TxPower(TxBase):
         g = TxGenl(self.root, base=None)  # no base power: the driver reports no level, limited and fixed EOPNOTSUPP
         rc, said = self.run_txp(g)
         self.assertEqual(rc, 0, said)
-        self.assertEqual(self.load('set_wiphy_txpower_fixed')['error']['errno_name'], 'EOPNOTSUPP')
+        self.assertEqual(self.load('set_wiphy_txpower_fixed')['error']['errno_name'],
+                         errno.errorcode[errno.EOPNOTSUPP])  # the host's name: Linux calls 95 ENOTSUP
         self.assertIn('not compared: the driver reports no level before and after the restore', said)
 
     def test_a_power_that_does_not_come_back_exits_4(self):
