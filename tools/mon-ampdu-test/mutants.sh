@@ -16,7 +16,7 @@ tmp=mutant.tmp
 fail=0 total=0
 
 run() {
-	make -s -C "$tmp" INC=. HOST=. WARN=-w mon_ampdu_test >"$tmp/build.log" 2>&1 &&
+	make -s -C "$tmp" INC=. HOST=. WARN=-w alone mon_ampdu_test >"$tmp/build.log" 2>&1 &&
 		sh -c '"$0" >"$1" 2>&1' "$tmp/mon_ampdu_test" "$tmp/run.log" 2>/dev/null
 }
 
@@ -53,6 +53,8 @@ mutant "a follower of another transmitter matches" \
 	's/ && rtw_mon_ampdu_ta_eq\(st->ta, f->ta\);/;/'
 mutant "transmitters are compared by their first five bytes" \
 	's/for \(i = 0; i < RTW_MON_AMPDU_ALEN; i\+\+\) \{\n\t\tif \(a\[i\] != b\[i\]\)/for (i = 0; i < RTW_MON_AMPDU_ALEN - 1; i++) {\n\t\tif (a[i] != b[i])/'
+mutant "the header needs its user to include <stdbool.h> first" \
+	's/#include <stdbool.h>\n//'
 mutant "a follower delivered after a channel change is no match" \
 	's/return f->ta && st->rate == f->rate &&/return f->ta \&\& st->ch == f->ch \&\& st->rate == f->rate \&\&/'
 mutant "with reuse a match keeps the channel it was delivered on" \
