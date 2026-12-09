@@ -1211,6 +1211,22 @@ mutant "ibss: the TX key of the static WEP keys not made the default one" ioctl_
 	's/(\ti = params->wep_tx_key;\n)\tpsecuritypriv->ndisencryptstatus = Ndis802_11Encryption1Enabled;\n/$1/'
 mutant "ibss: the default WEP key is not the TX key" ioctl_cfg80211.c \
 	's/\tpsecuritypriv->dot11PrivacyKeyIndex = i;\n(\tpsecuritypriv->dot11PrivacyAlgrthm = psecuritypriv->dot11DefKeylen\[i\])/\tpsecuritypriv->dot11PrivacyKeyIndex = 0;\n$1/'
+mutant "ibss: the cipher of a static WEP key left to what it was" ioctl_cfg80211.c \
+	's/\t\tpsecuritypriv->dot11PrivacyAlgrthm = k->key_len == 13 \? _WEP104_ : _WEP40_;\n//'
+mutant "ibss: the group cipher of a static WEP key left to what it was" ioctl_cfg80211.c \
+	's/(\t\t\/\* rtw_set_key\(\) takes the key.s cipher from here \*\/\n[^\n]*\n)\t\tpsecuritypriv->dot118021XGrpPrivacy = [^\n]*\n/$1/'
+mutant "ibss: a WEP-104 static key put in place with the WEP-40 cipher" ioctl_cfg80211.c \
+	's/(\t\tpsecuritypriv->dot11PrivacyAlgrthm = k->key_len == 13 \? )_WEP104_ : _WEP40_;/$1_WEP40_ : _WEP40_;/'
+mutant "ibss: a WEP-40 static key put in place with the WEP-104 cipher" ioctl_cfg80211.c \
+	's/(\t\tpsecuritypriv->dot11PrivacyAlgrthm = k->key_len == 13 \? _WEP104_ : )_WEP40_;/$1_WEP104_;/'
+mutant "ibss: the cipher of the TX key not made the default one" ioctl_cfg80211.c \
+	's/\tpsecuritypriv->dot11PrivacyAlgrthm = psecuritypriv->dot11DefKeylen\[i\] == 13 \? [^\n]*\n//'
+mutant "ibss: the group cipher of the TX key not made the default one" ioctl_cfg80211.c \
+	's/(\tpsecuritypriv->dot11PrivacyAlgrthm = psecuritypriv->dot11DefKeylen\[i\] == 13 [^\n]*\n)\tpsecuritypriv->dot118021XGrpPrivacy = [^\n]*\n/$1/'
+mutant "ibss: a WEP-104 TX key made the default one with the WEP-40 cipher" ioctl_cfg80211.c \
+	's/(\tpsecuritypriv->dot11PrivacyAlgrthm = psecuritypriv->dot11DefKeylen\[i\] == 13 \? )_WEP104_ : _WEP40_;/$1_WEP40_ : _WEP40_;/'
+mutant "ibss: a WEP-40 TX key made the default one with the WEP-104 cipher" ioctl_cfg80211.c \
+	's/(\tpsecuritypriv->dot11PrivacyAlgrthm = psecuritypriv->dot11DefKeylen\[i\] == 13 \? _WEP104_ : )_WEP40_;/$1_WEP104_;/'
 # the group RX MIC key of a TKIP group key changes with the RX walk held (grpmic_sites.awk)
 mutant "grpmic: a station's set-key copies the group RX MIC key itself again" ioctl_cfg80211.c \
 	's/(\t+)grp_rxmic = &\(param->u\.crypt\.key\[24\]\);/$1_rtw_memcpy(padapter->securitypriv.dot118021XGrprxmickey[param->u.crypt.idx].skey, &(param->u.crypt.key[24]), 8);\n$1grp_rxmic = &(param->u.crypt.key[24]);/'

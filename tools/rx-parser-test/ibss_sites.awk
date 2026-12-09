@@ -53,12 +53,16 @@ BEGIN {
 		"@if (params->wep_tx_key < 0 || params->wep_tx_key >= WEP_KEYS)@return -EINVAL;" \
 		"@k = &params->wep_keys[params->wep_tx_key];@if (!k->key || !k->key_len)@return -EINVAL;" \
 		"@if (!k->key || !k->key_len)@continue;" \
+		"@psecuritypriv->dot11PrivacyAlgrthm = k->key_len == 13 ? _WEP104_ : _WEP40_;" \
+		"@psecuritypriv->dot118021XGrpPrivacy = psecuritypriv->dot11PrivacyAlgrthm;" \
 		"@_rtw_memcpy(psecuritypriv->dot11DefKey[i].skey, k->key, k->key_len);" \
 		"@psecuritypriv->dot11DefKeylen[i] = k->key_len;" \
 		"@rtw_set_key(padapter, psecuritypriv, i, 0, _TRUE);" \
 		"@i = params->wep_tx_key;" \
 		"@psecuritypriv->ndisencryptstatus = Ndis802_11Encryption1Enabled;" \
 		"@psecuritypriv->dot11PrivacyKeyIndex = i;" \
+		"@psecuritypriv->dot11PrivacyAlgrthm = psecuritypriv->dot11DefKeylen[i] == 13 ? _WEP104_ : _WEP40_;" \
+		"@psecuritypriv->dot118021XGrpPrivacy = psecuritypriv->dot11PrivacyAlgrthm;" \
 		"@#endif@return 0;", wep, "@")
 }
 
