@@ -16,3 +16,4 @@ efuse_raw_test
 efuse_raw_extract.h
 wext_args_test
 wext_args_extract.h
+pm_set_names.h

@@ -195,6 +195,18 @@ mutant "wext args: a space skipped behind a name that ends the command" $L \
 mutant "wext args: the block allocated smaller than the bound" $L \
 	's/\tbuffer = rtw_zmalloc\(RTW_WEXT_PRIV_BUF_SIZE\);\n/\tbuffer = rtw_zmalloc(2048);\n/'
 
+# pm_set parses its block as a string the stated length ends
+mutant "pm_set: the string not ended" $L \
+	's/\tret = rtw_priv_set_str\(extra, wrqu->data\.length, RTW_PM_SET_SIZE\);\n\tif \(ret\)\n\t\treturn ret;\n\n//'
+mutant "pm_set: the string ended at another block's size" $L \
+	's/rtw_priv_set_str\(extra, wrqu->data\.length, RTW_PM_SET_SIZE\)/rtw_priv_set_str(extra, wrqu->data.length, RTW_P2P_SET_SIZE)/'
+mutant "pm_set: the block size one past the ioctl's" $L \
+	's/^#define RTW_PM_SET_SIZE\t\t64$/#define RTW_PM_SET_SIZE\t\t65/m'
+mutant "pm_set: a refused string goes on to the commands" $L \
+	's/(\tret = rtw_priv_set_str\(extra, wrqu->data\.length, RTW_PM_SET_SIZE\);\n)\tif \(ret\)\n\t\treturn ret;\n/$1/'
+mutant "pm_set: the block printed before the string is ended" $L \
+	's/(\tret = rtw_priv_set_str\(extra, wrqu->data\.length, RTW_PM_SET_SIZE\);\n)/\tRTW_INFO("%s\\n", extra);\n$1/'
+
 echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"
 [ "$fail" -eq 0 ]

@@ -3521,11 +3521,12 @@ exit:
 }
 
 /*
- * A "write", "p2p_set" or "tdls" command is a string in extra: the block of
- * the size the private ioctl declares (RTW_WRITE_SET_SIZE for
+ * A "write", "p2p_set", "tdls" or "pm_set" command is a string in extra: the
+ * block of the size the private ioctl declares (RTW_WRITE_SET_SIZE for
  * SIOCIWFIRSTPRIV + 0x0, RTW_P2P_SET_SIZE for + 0x10, RTW_TDLS_SET_SIZE for
- * + 0x14), which the kernel fills from user space to its end whatever length
- * the caller states, so nothing in it ends the string. The stated length
+ * + 0x14, RTW_PM_SET_SIZE for + 0x16), which the kernel fills from user space
+ * to its end whatever length the caller states, so nothing in it ends the
+ * string. The stated length
  * does: it counts the terminator, and the string is ended at its last byte.
  * A length of 0, or of more than the block, is no command.
  *
@@ -3538,6 +3539,7 @@ exit:
 #define RTW_WRITE_SET_SIZE	0x7FF
 #define RTW_P2P_SET_SIZE	1024
 #define RTW_TDLS_SET_SIZE	64
+#define RTW_PM_SET_SIZE		64
 
 static int rtw_priv_set_str(char *extra, u16 length, u16 size)
 {
@@ -8490,6 +8492,10 @@ static int rtw_pm_set(struct net_device *dev,
 	int ret = 0;
 	unsigned	mode = 0;
 	_adapter *padapter = (_adapter *)rtw_netdev_priv(dev);
+
+	ret = rtw_priv_set_str(extra, wrqu->data.length, RTW_PM_SET_SIZE);
+	if (ret)
+		return ret;
 
 	RTW_INFO("[%s] extra = %s\n", __FUNCTION__, extra);
 

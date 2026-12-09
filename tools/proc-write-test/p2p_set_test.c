@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
  * Test of rtw_priv_set_str(), cut out of os_dep/linux/ioctl_linux.c: the rule
- * that makes a "p2p_set" or "tdls" command a string inside the length its
- * caller states, before the dispatcher compares it with its command names,
- * takes a name's length off the stated length and hands the rest to a
- * handler.
+ * that makes a "p2p_set", "tdls" or "pm_set" command a string inside the
+ * length its caller states, before the dispatcher compares it with its
+ * command names, takes a name's length off the stated length and hands the
+ * rest to a handler.
  *
  * The block is a heap block of the size the private ioctl declares, filled
  * with the caller's bytes to its end and with no terminator in it, as the
@@ -34,6 +34,10 @@ static const struct name p2p_names[] = {
 
 static const struct name tdls_names[] = {
 #include "tdls_names.h"
+};
+
+static const struct name pm_names[] = {
+#include "pm_set_names.h"
 };
 
 /* the dispatcher under test: its names and the block its ioctl declares */
@@ -115,6 +119,7 @@ int main(void)
 {
 	all(p2p_names, sizeof(p2p_names) / sizeof(p2p_names[0]), RTW_P2P_SET_SIZE);
 	all(tdls_names, sizeof(tdls_names) / sizeof(tdls_names[0]), RTW_TDLS_SET_SIZE);
+	all(pm_names, sizeof(pm_names) / sizeof(pm_names[0]), RTW_PM_SET_SIZE);
 	printf("p2p-set-test: %d checks, 0 failures\n", checks);
 	return 0;
 }

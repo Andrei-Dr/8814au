@@ -30,7 +30,7 @@
 #                       print a caller's count of bytes has that bound
 #                       and rtw_priv_set_str(), cut out of its source file,
 #                       on every stated length and every command name of the
-#                       p2p_set and tdls dispatchers (read out of the source
+#                       p2p_set, tdls and pm_set dispatchers (read out of the source
 #                       with what they take off the length), in a heap block
 #                       of the size the ioctl declares that holds no
 #                       terminator; and in the source of the private ioctl
@@ -171,20 +171,22 @@ $(WEXT): wext_args_test.c wext_args_extract.h
 wext_args_extract.h: $(OSDEP)/ioctl_linux.c wext_args.awk
 	awk -f wext_args.awk $< > $@ || { cat $@; rm -f $@; exit 1; }
 
-$(P2P): p2p_set_test.c p2p_set_extract.h p2p_set_names.h tdls_names.h
+$(P2P): p2p_set_test.c p2p_set_extract.h p2p_set_names.h tdls_names.h pm_set_names.h
 	$(CC) $(CFLAGS) -o $@ p2p_set_test.c
 
-# The rule that makes a "p2p_set" or "tdls" command a string inside its stated
-# length, cut out of its source file whole, and the two dispatchers' tables:
-# each command name they compare with and what they take off the length for
-# that name.
+# The rule that makes a "p2p_set", "tdls" or "pm_set" command a string inside
+# its stated length, cut out of its source file whole, and the three
+# dispatchers' tables: each command name they compare with and what they take
+# off the length for that name.
 p2p_set_extract.h: $(OSDEP)/ioctl_linux.c
-	awk '/^#define RTW_(P2P|TDLS)_SET_SIZE/ { print } /^static int rtw_priv_set_str\(/ { p = 1 } p { print } p && /^}/ { p = 0 }' $< > $@
+	awk '/^#define RTW_(P2P|TDLS|PM)_SET_SIZE/ { print } /^static int rtw_priv_set_str\(/ { p = 1 } p { print } p && /^}/ { p = 0 }' $< > $@
 	@grep -q '^#define RTW_P2P_SET_SIZE[[:space:]]*1024$$' $@ && grep -q '^#define RTW_TDLS_SET_SIZE[[:space:]]*64$$' $@ && \
+	grep -q '^#define RTW_PM_SET_SIZE[[:space:]]*64$$' $@ && \
 	grep -q '^static int rtw_priv_set_str(' $@ && grep -q '^}' $@ || \
 		{ echo "p2p_set_extract.h: the rule not found in $<"; rm -f $@; exit 1; }
-	@grep -q 'IW_PRIV_TYPE_CHAR | 1024, 0, "p2p_set"' $< && grep -q 'IW_PRIV_TYPE_CHAR  | 64, 0, "tdls"' $< || \
-		{ echo "p2p_set_extract.h: the blocks of p2p_set and tdls in $< are not 1024 and 64 bytes"; rm -f $@; exit 1; }
+	@grep -q 'IW_PRIV_TYPE_CHAR | 1024, 0, "p2p_set"' $< && grep -q 'IW_PRIV_TYPE_CHAR  | 64, 0, "tdls"' $< && \
+	grep -q 'IW_PRIV_TYPE_CHAR | 64, 0, "pm_set"' $< || \
+		{ echo "p2p_set_extract.h: the blocks of p2p_set, tdls and pm_set in $< are not 1024, 64 and 64 bytes"; rm -f $@; exit 1; }
 	@if awk '/^static int rtw_tdls_(dump_ch|off_ch_num|ch_offset)\(/,/^}/' $< | grep -n 'extra\[wrqu->data.length\]'; then \
 		echo "p2p_set_extract.h: a tdls handler writes a terminator one byte behind the stated length"; rm -f $@; exit 1; fi
 	@if awk '/^static int rtw_tdls_get(sta)?\(/,/^}/' $< | grep -n 'memcmp(wrqu->data.pointer\|(char \*) *wrqu->data.pointer'; then \
@@ -261,6 +263,19 @@ tdls_names.h: $(OSDEP)/ioctl_linux.c
 	awk -v fn=rtw_tdls -v size=RTW_TDLS_SET_SIZE '$(NAMES_AWK)' $< > $@
 	@[ "$$(grep -c '^	{ "' $@)" -ge 13 ] && ! grep -q '#error' $@ || \
 		{ echo "tdls_names.h: the dispatcher of tdls in $< is not as expected"; cat $@; rm -f $@; exit 1; }
+
+pm_set_names.h: $(OSDEP)/ioctl_linux.c
+	awk -v fn=rtw_pm_set -v size=RTW_PM_SET_SIZE '$(NAMES_AWK)' $< > $@
+	@[ "$$(grep -c '^	{ "' $@)" -ge 7 ] && ! grep -q '#error' $@ || \
+		{ echo "pm_set_names.h: the dispatcher of pm_set in $< is not as expected"; cat $@; rm -f $@; exit 1; }
+	@awk '/^static int rtw_pm_set\(/ { p = 1; next } \
+	     p && c == 0 && /^\tret = rtw_priv_set_str\(extra, wrqu->data\.length, RTW_PM_SET_SIZE\);$$/ { c = 1; next } \
+	     p && c == 0 && /extra/ && !/char \*extra\)$$/ { bad = 1 } \
+	     p && c == 1 { c = /^\tif \(ret\)$$/ ? 2 : -1; next } \
+	     p && c == 2 { c = /^\t\treturn ret;$$/ ? 3 : -1; next } \
+	     p && /^}/ { exit } \
+	     END { exit !(c == 3 && !bad) }' $< || \
+		{ echo "pm_set_names.h: pm_set reads its block before the stated length has ended the string, or goes on when it did not"; rm -f $@; exit 1; }
 
 # The dispatch of the private ioctls, cut out of its source file whole: the
 # handlers' table, the table the kernel calls through, rtw_private_call() and
@@ -348,5 +363,5 @@ mutants:
 
 clean:
 	rm -rf $(OUT) $(OUT).dSYM $(WOW) $(WOW).dSYM wow_extract.h $(EFUSE) $(EFUSE).dSYM efuse_cmd_extract.h \
-		$(P2P) $(P2P).dSYM p2p_set_extract.h p2p_set_names.h tdls_names.h \
+		$(P2P) $(P2P).dSYM p2p_set_extract.h p2p_set_names.h tdls_names.h pm_set_names.h \
 		$(PRIV) $(PRIV).dSYM priv_gate_extract.h $(RAW) $(RAW).dSYM efuse_raw_extract.h $(WEXT) $(WEXT).dSYM wext_args_extract.h $(ENTRY) $(ENTRY).dSYM rtw_ioctl_extract.h mutant.tmp
