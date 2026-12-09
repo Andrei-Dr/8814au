@@ -18,6 +18,8 @@
  *   - the command is not let go exactly once (freed once; what a command
  *     that never ran holds let go once, by rtw_cmd_not_run());
  *   - a caller on the command thread waits out the time (the thread stalls).
+ *   - a caller on the command thread loses its command: the thread would
+ *     have run it (or its filter refused it), so it must run there.
  * The wait of the parent (one timed wait; a late command left in the queue
  * with its context cleared) and the wait without each piece of this one are
  * run too, and must end wrong.
@@ -59,6 +61,7 @@ struct proto {
 	bool unqueue;		/* a late command still in the queue is taken back */
 	bool dispose;		/* one taken back is let go like one the thread never ran */
 	bool thread_guard;	/* on the command thread the wait is skipped */
+	bool run_here;		/* there the command is taken back and run, as the thread runs one */
 };
 
 struct env {
@@ -84,6 +87,7 @@ struct mstate {
 	bool touched_late;		/* the thread wrote the context after the caller returned */
 	unsigned char frees, not_runs;
 	bool stopped, stall;
+	bool thr;			/* the caller is the command thread */
 };
 
 #define MSTATES (1u << 16)
@@ -128,6 +132,9 @@ static bool end_wrong(const struct mstate *s)
 	if (s->q_ours || s->frees != 1)
 		return true;
 	if (s->not_runs != (s->ran ? 0 : 1))
+		return true;
+	/* on the thread nothing else would run it: it runs, or the filter refuses it */
+	if (s->thr && !s->ran && !s->refused)
 		return true;
 	return false;
 }
@@ -215,6 +222,23 @@ static void explore(const struct proto *p, const struct env *e, struct mstate s)
 	/* ---- the caller ---- */
 	switch (s.cpc) {
 	case C_WAIT:
+		if (e->on_thread && p->thread_guard && !p->old && p->run_here) {
+			/* taken back and run here: the filter refuses it, or the handler fails or succeeds; then let go once */
+			for (int v = 0; v < 3; v++) {
+				n = s; n.q_ours = false; n.linked = false;
+				if (v == 0) {
+					n.refused = true; n.not_runs++; n.ok = false;
+				} else {
+					n.ran = true; n.ok = v == 2;
+				}
+				n.frees++;
+				n.result = n.ran && n.ok ? R_MADE : R_NOT_MADE;
+				n.cpc = C_DONE;
+				step(p, e, n);
+			}
+			moved = true;
+			break;
+		}
 		if (e->on_thread && p->thread_guard && !p->old) {
 			n = s; n.cpc = C_CHECK;
 			step(p, e, n); moved = true;
@@ -297,6 +321,7 @@ static unsigned int run(const struct proto *p, unsigned int *all)
 		s.q_ours = true;
 		s.linked = true;
 		s.status = S_SUBMITTED;
+		s.thr = e.on_thread;
 		s.tpc = T_IDLE;
 		s.cpc = C_WAIT;
 		explore(p, &e, s);
@@ -309,7 +334,7 @@ static unsigned int run(const struct proto *p, unsigned int *all)
 
 static void test_model(void)
 {
-	struct proto full = { .old = false, .unqueue = true, .dispose = true, .thread_guard = true };
+	struct proto full = { .old = false, .unqueue = true, .dispose = true, .thread_guard = true, .run_here = true };
 	struct proto p;
 	unsigned int n, total;
 
@@ -333,6 +358,11 @@ static void test_model(void)
 	p = full; p.thread_guard = false;
 	n = run(&p, &total);
 	CHECK(n > 0, "a wait on the command thread ends right: the model does not reach the stall");
+
+	p = full; p.run_here = false;
+	n = run(&p, &total);
+	printf("cmd-wait-test: a waited command dropped on the command thread: %u of %u end states wrong\n", n, total);
+	CHECK(n > 0, "a command dropped on the command thread ends right: the model does not reach the lost command");
 }
 
 int main(void)

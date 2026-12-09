@@ -6,11 +6,13 @@
 #   ok <function>                      it waits by rtw_cmd_wait() as it must
 #   bad <function> <reason>            it does not
 # and "bad <function> context-cleared" for any function that clears the
-# context of a command ("X->sctx = NULL;"), which leaves a late command queued.
+# context of a command ("X->sctx = NULL;"), which leaves a late command queued;
+# rtw_cmd_run_here() is the one that may: the waiter is the command thread,
+# which runs the command there (audit.sh pins it).
 function flush() {
 	if (fn == "")
 		return
-	if (nnull)
+	if (nnull && fn != "rtw_cmd_run_here")
 		print "bad", fn, "context-cleared"
 	if (!nsctx)
 		return

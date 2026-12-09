@@ -501,6 +501,45 @@ static bool rtw_cmd_unqueue(_adapter *adapter, struct cmd_obj *obj)
 	return found;
 }
 
+int rtw_cmd_filter(struct cmd_priv *pcmdpriv, struct cmd_obj *cmd_obj);
+
+/*
+ * Run @pcmd here, on the command thread, as the thread runs a queued one: its
+ * filter, its handler, then its callback, or rtw_free_cmd_obj(). Its
+ * parameters go to the handler in place: the thread's command buffer holds
+ * those of the handler that runs now. Returns the handler's answer.
+ */
+static u8 rtw_cmd_run_here(struct cmd_obj *pcmd)
+{
+	struct cmd_priv *pcmdpriv = &GET_PRIMARY_ADAPTER(pcmd->padapter)->cmdpriv;
+	u8 (*cmd_hdl)(_adapter *padapter, u8 *pbuf) = NULL;
+	void (*pcmd_callback)(_adapter *dev, struct cmd_obj *pcmd) = NULL;
+	u8 res;
+
+	/* its waiter is here: nobody waits on its context */
+	pcmd->sctx = NULL;
+
+	if (pcmd->cmdsz <= MAX_CMDSZ && pcmd->cmdcode < (sizeof(wlancmds) / sizeof(struct cmd_hdl)))
+		cmd_hdl = wlancmds[pcmd->cmdcode].h2cfuns;
+	if (!cmd_hdl) {
+		res = H2C_PARAMETERS_ERROR;
+	} else if (_FAIL == rtw_cmd_filter(pcmdpriv, pcmd)) {
+		res = H2C_DROPPED;
+		rtw_cmd_not_run(pcmd);
+	} else
+		res = cmd_hdl(pcmd->padapter, pcmd->parmbuf);
+	pcmd->res = res;
+
+	if (pcmd->cmdcode < (sizeof(rtw_cmd_callback) / sizeof(struct _cmd_callback)))
+		pcmd_callback = rtw_cmd_callback[pcmd->cmdcode].callback;
+	if (pcmd_callback)
+		pcmd_callback(pcmd->padapter, pcmd);
+	else
+		rtw_free_cmd_obj(pcmd);
+
+	return res;
+}
+
 /*
  * Wait for @obj, which the caller queued with @sctx on @adapter's command
  * private (rtw_enqueue_cmd(&adapter->cmdpriv, ...), so the thread ends it
@@ -510,8 +549,10 @@ static bool rtw_cmd_unqueue(_adapter *adapter, struct cmd_obj *obj)
  * in hand is waited for, as the thread ends it: no handler takes RTNL or the
  * wiphy mutex, which a waiting cfg80211 op may hold, so that wait ends. This
  * returns only once the thread is done with @sctx, or never had it, and the
- * command does not run after it. On the command thread itself the command
- * cannot run before this returns: it is taken back at once.
+ * command does not run after it. On the command thread itself (a handler
+ * waits for a command it queued: CONFIG_AUTO_AP_MODE's setopmode_hdl() starts
+ * the BSS) the command could run only after this returns: it is taken back
+ * and run here (rtw_cmd_run_here()).
  * @taken_back (or NULL): set when the command was taken back.
  * Returns RTW_CMD_MADE, RTW_CMD_NOT_MADE or RTW_CMD_NOT_RUN.
  */
@@ -523,13 +564,22 @@ enum rtw_cmd_next rtw_cmd_wait(_adapter *adapter, struct cmd_obj *obj, struct su
 	enum rtw_cmd_next next;
 	bool unqueued;
 
-	if (on_thread)
-		RTW_WARN(FUNC_ADPT_FMT" "CMD_FMT" is waited for on the command thread: it does not run\n",
-			FUNC_ADPT_ARG(adapter), CMD_ARG(obj));
+	if (on_thread) {
+		_enter_critical_mutex_lock(&pcmdpriv->sctx_mutex, NULL);
+		unqueued = rtw_cmd_unqueue(adapter, obj);
+		_exit_critical_mutex(&pcmdpriv->sctx_mutex, NULL);
+		if (taken_back)
+			*taken_back = false;
+		/* only this thread takes from the queue: a queued command is there */
+		if (!unqueued) {
+			rtw_warn_on(1);
+			return RTW_CMD_NOT_MADE;
+		}
+		return rtw_cmd_run_here(obj) == H2C_SUCCESS ? RTW_CMD_MADE : RTW_CMD_NOT_MADE;
+	}
 
 	do {
-		if (!on_thread)
-			rtw_sctx_wait(sctx, __func__);
+		rtw_sctx_wait(sctx, __func__);
 		_enter_critical_mutex_lock(&pcmdpriv->sctx_mutex, NULL);
 		end = rtw_cmd_wait_end(sctx->status);
 		unqueued = end == RTW_CMD_WAIT_LATE && rtw_cmd_unqueue(adapter, obj);

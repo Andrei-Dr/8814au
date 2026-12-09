@@ -11,8 +11,10 @@
 #   2. rtw_cmd_wait() waits, reads the end under the caller adapter's
 #      sctx_mutex, takes a late command back out of the queue there, waits
 #      more only for one the thread has in hand, lets go of a taken back one
-#      the way the thread lets go of one it never ran, and does not wait on
-#      the command thread itself;
+#      the way the thread lets go of one it never ran; on the command thread
+#      itself it does not wait: it takes the command back and runs it there,
+#      as the thread runs one (rtw_cmd_run_here()), so it is neither lost nor
+#      waited for behind the handler that queued it;
 #   3. rtw_cmd_wait_end() reads the end from the context, and
 #      rtw_cmd_unqueue() looks in the queue the command was put in, under its
 #      lock;
@@ -78,8 +80,12 @@ audit() {
 		bad=1
 	}
 	sources "$root" | xargs grep -hE '[A-Za-z_][A-Za-z0-9_]*->sctx = ' | grep -vE '^[[:space:]]+[A-Za-z_][A-Za-z0-9_]*->sctx = &sctx;$' |
-		grep -vqxE '[[:space:]]+pxmitbuf->sctx = NULL;' && {
+		grep -vxE '[[:space:]]+pxmitbuf->sctx = NULL;' | grep -vqx '	pcmd->sctx = NULL;' && {
 		echo "only a waiter sets the submit context of a command, to its own (\"->sctx = &sctx;\"); a buffer's is not one"
+		bad=1
+	}
+	[ "$(sources "$root" | xargs cat | grep -cx '	pcmd->sctx = NULL;')" -eq 1 ] || {
+		echo "only rtw_cmd_run_here() clears the context of a command (its waiter is there)"
 		bad=1
 	}
 
@@ -88,8 +94,12 @@ audit() {
 		/^\tstruct cmd_priv \*pcmdpriv = &adapter->cmdpriv;$/ { p = NR }
 		/^\tbool on_thread = GET_PRIMARY_ADAPTER\(adapter\)->cmdThread == current;$/ { t = NR }
 		/^\tdo \{$/ { d = NR }
-		d && NR == d + 1 && /^\t\tif \(!on_thread\)$/ { o = NR }
-		o && NR == o + 1 && /^\t\t\trtw_sctx_wait\(sctx, __func__\);$/ { w = NR }
+		/^\tif \(on_thread\) \{$/ { ot = NR }
+		ot && NR == ot + 1 && /^\t\t_enter_critical_mutex_lock\(&pcmdpriv->sctx_mutex, NULL\);$/ { ol = NR }
+		ol && NR == ol + 1 && /^\t\tunqueued = rtw_cmd_unqueue\(adapter, obj\);$/ { oq = NR }
+		oq && NR == oq + 1 && /^\t\t_exit_critical_mutex\(&pcmdpriv->sctx_mutex, NULL\);$/ { ou = NR }
+		/^\t\treturn rtw_cmd_run_here\(obj\) == H2C_SUCCESS \? RTW_CMD_MADE : RTW_CMD_NOT_MADE;$/ { rh = NR }
+		d && NR == d + 1 && /^\t\trtw_sctx_wait\(sctx, __func__\);$/ { w = NR }
 		w && NR == w + 1 && /^\t\t_enter_critical_mutex_lock\(&pcmdpriv->sctx_mutex, NULL\);$/ { l = NR }
 		l && NR == l + 1 && /^\t\tend = rtw_cmd_wait_end\(sctx->status\);$/ { e = NR }
 		e && NR == e + 1 && /^\t\tunqueued = end == RTW_CMD_WAIT_LATE && rtw_cmd_unqueue\(adapter, obj\);$/ { q = NR }
@@ -104,8 +114,24 @@ audit() {
 		/sctx_mutex/ { ns++ }
 		/rtw_sctx_wait\(/ { nw++ }
 		/rtw_free_cmd_obj\(/ { nf++ }
-		END { exit !(p && t && d > t && w && m && iu > m && fr && tb > fr && r > tb && ns == 2 && nw == 1 && nf == 1) }' || {
-		echo "rtw_cmd.c: rtw_cmd_wait() must wait (not on the command thread), read the end and take a late command back under the caller adapter's sctx_mutex, wait more only for one the thread has in hand, and let go of a taken back one by rtw_cmd_not_run() before rtw_free_cmd_obj()"
+		END { exit !(p && t && ou > t && rh > ou && d > rh && w && m && iu > m && fr && tb > fr && r > tb && ns == 4 && nw == 1 && nf == 1) }' || {
+		echo "rtw_cmd.c: rtw_cmd_wait() must run a command waited for on the command thread there (rtw_cmd_run_here()), and otherwise wait, read the end and take a late command back under the caller adapter's sctx_mutex, wait more only for one the thread has in hand, and let go of a taken back one by rtw_cmd_not_run() before rtw_free_cmd_obj()"
+		bad=1
+	}
+
+	body "$cmd" '^static u8 rtw_cmd_run_here\(struct cmd_obj \*pcmd\)$' | code | awk '
+		/^\tstruct cmd_priv \*pcmdpriv = &GET_PRIMARY_ADAPTER\(pcmd->padapter\)->cmdpriv;$/ { p = NR }
+		/^\tpcmd->sctx = NULL;$/ { s = NR }
+		/^\t\tcmd_hdl = wlancmds\[pcmd->cmdcode\]\.h2cfuns;$/ { h = NR }
+		/^\t\} else if \(_FAIL == rtw_cmd_filter\(pcmdpriv, pcmd\)\) \{$/ { f = NR }
+		f && NR == f + 2 && /^\t\trtw_cmd_not_run\(pcmd\);$/ { nr = NR }
+		/^\t\tres = cmd_hdl\(pcmd->padapter, pcmd->parmbuf\);$/ { x = NR }
+		/^\t\tpcmd_callback = rtw_cmd_callback\[pcmd->cmdcode\]\.callback;$/ { c = NR }
+		/^\t\tpcmd_callback\(pcmd->padapter, pcmd\);$/ { cb = NR }
+		cb && NR == cb + 2 && /^\t\trtw_free_cmd_obj\(pcmd\);$/ { fr = NR }
+		/cmd_buf|pcmdbuf/ { buf++ }
+		END { exit !(p && s > p && h > s && nr > f && f > h && x > nr && c > x && fr && !buf) }' || {
+		echo "rtw_cmd.c: rtw_cmd_run_here() must run the command as the thread does (filter, handler with its own parameters, callback or free), with no waiter on its context"
 		bad=1
 	}
 
@@ -136,8 +162,9 @@ audit() {
 	n=$(sources "$root" | xargs cat | code | grep -c 'rtw_cmd_not_run(')
 	nt=$(body "$cmd" '^thread_return rtw_cmd_thread\(thread_context context\)$' | code | grep -cE '^	+rtw_cmd_not_run\(pcmd\);$')
 	nw=$(body "$cmd" '^enum rtw_cmd_next rtw_cmd_wait\(' | code | grep -c '^		rtw_cmd_not_run(obj);$')
-	[ "$n" -eq 4 ] && [ "$nt" -eq 2 ] && [ "$nw" -eq 1 ] || {
-		echo "rtw_cmd.c: rtw_cmd_not_run() must be called by the thread's filter and drain and by rtw_cmd_wait()'s take back, and nowhere else (calls: $n with the definition, thread $nt, wait $nw)"
+	nh=$(body "$cmd" '^static u8 rtw_cmd_run_here\(' | code | grep -c '^		rtw_cmd_not_run(pcmd);$')
+	[ "$n" -eq 5 ] && [ "$nt" -eq 2 ] && [ "$nw" -eq 1 ] && [ "$nh" -eq 1 ] || {
+		echo "rtw_cmd.c: rtw_cmd_not_run() must be called by the thread's filter and drain, by rtw_cmd_wait()'s take back and by rtw_cmd_run_here()'s filter, and nowhere else (calls: $n with the definition, thread $nt, wait $nw, run here $nh)"
 		bad=1
 	}
 	body "$cmd" '^static void rtw_cmd_not_run\(struct cmd_obj \*pcmd\)$' | code | awk '
@@ -274,8 +301,13 @@ selftest() {
 	neg "a new caller waits by hand" core/rtw_mlme.c 's/\z/\nstatic void rtw_waits_by_hand(_adapter *adapter)\n{\n\tstruct cmd_obj *cmdobj = NULL;\n\tstruct submit_ctx sctx;\n\n\tcmdobj->sctx = \&sctx;\n\trtw_sctx_wait(\&sctx, __func__);\n}\n/'
 	neg "a command's context is set to another's" core/rtw_mlme.c 's/\z/\nstatic void rtw_borrows(struct cmd_obj *a, struct cmd_obj *b)\n{\n\ta->sctx = b->sctx;\n}\n/'
 	# 2
-	neg "the wait does not wait" $c 's/\t\tif \(!on_thread\)\n\t\t\trtw_sctx_wait\(sctx, __func__\);\n//'
-	neg "the wait waits on the command thread" $c 's/\t\tif \(!on_thread\)\n(\t\t\trtw_sctx_wait\(sctx, __func__\);\n)/$1/'
+	neg "the wait does not wait" $c 's/\t\trtw_sctx_wait\(sctx, __func__\);\n//'
+	neg "the wait waits on the command thread" $c 's/\tif \(on_thread\) \{\n.*?\n\t\}\n\n//s'
+	neg "a command waited for on the command thread is dropped" $c 's/\t\treturn rtw_cmd_run_here\(obj\) == H2C_SUCCESS \? RTW_CMD_MADE : RTW_CMD_NOT_MADE;/\t\trtw_cmd_not_run(obj);\n\t\trtw_free_cmd_obj(obj);\n\t\treturn RTW_CMD_NOT_RUN;/'
+	neg "a command run here skips the filter" $c 's/\t\} else if \(_FAIL == rtw_cmd_filter\(pcmdpriv, pcmd\)\) \{/\t} else if (0) {/'
+	neg "a command run here overwrites the thread's command buffer" $c 's/res = cmd_hdl\(pcmd->padapter, pcmd->parmbuf\);/res = cmd_hdl(pcmd->padapter, pcmdpriv->cmd_buf);/'
+	neg "a command run here is never let go" $c 's/(\tif \(pcmd_callback\)\n\t\tpcmd_callback\(pcmd->padapter, pcmd\);\n)\telse\n\t\trtw_free_cmd_obj\(pcmd\);\n/$1/'
+	neg "a command run here keeps its waiter's context" $c 's/(\t\/\* its waiter is here: nobody waits on its context \*\/\n)\tpcmd->sctx = NULL;\n/$1/'
 	neg "the late command is looked for outside the submit lock" $c 's/(\t\tend = rtw_cmd_wait_end\(sctx->status\);\n)(\t\tunqueued = [^\n]*\n)(\t\t_exit_critical_mutex\(&pcmdpriv->sctx_mutex, NULL\);\n)/$1$3$2/'
 	neg "a late command is forgotten while it stays in the queue" $c 's/\t\tunqueued = end == RTW_CMD_WAIT_LATE && rtw_cmd_unqueue\(adapter, obj\);\n/\t\tif (end == RTW_CMD_WAIT_LATE)\n\t\t\tobj->sctx = NULL;\n\t\tunqueued = false;\n/'
 	neg "the wait gives up on a command the thread has in hand" $c 's/\t\} while \(next == RTW_CMD_WAIT_MORE\);\n/\t} while (0);\n/'
