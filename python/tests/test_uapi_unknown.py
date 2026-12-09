@@ -7,6 +7,8 @@ known name.
 No recording can hold such a value (the rig's kernel is the vendored one), so a newer kernel is the fake's recorded
 answer with that one attribute rewritten, here in the test, as the codec hands it over (a number the vendored names
 lack stays a number)."""
+import copy
+
 import fake
 from rtl8814au import _schema, ops
 from rtl8814au.manifest import load
@@ -113,3 +115,49 @@ def test_set_channel_names_an_unknown_previous_width():
     assert env['previous']['width'] == 'unknown:%d' % WIDTH
     assert _schema.validate(env['previous'], M.methods['iface.set_channel']['x-previous'], M.schemas) == []
     one_warning(env, WIDTH, 'width of wlan0')
+
+
+REGION = newer('nl80211_dfs_regions')
+
+
+def test_reg_get_names_an_unknown_dfs_region():
+    def rewrite(cmd, a):
+        if cmd == 'NL80211_CMD_GET_REG' and 'NL80211_ATTR_WIPHY' not in a:
+            a['NL80211_ATTR_DFS_REGION'] = REGION
+    env = call('reg.get', rewrite)
+    assert valid(env)['global']['dfs_region'] == 'unknown:%d' % REGION
+    one_warning(env, REGION, 'dfs_region')
+
+
+def test_an_absent_dfs_region_is_the_kernel_s_unset():
+    # nl80211_put_regdom puts NL80211_ATTR_DFS_REGION only when it is not 0 (NL80211_DFS_UNSET)
+    def rewrite(cmd, a):
+        if cmd == 'NL80211_CMD_GET_REG':
+            a.pop('NL80211_ATTR_DFS_REGION', None)
+    env = call('reg.get', rewrite)
+    assert valid(env)['global']['dfs_region'] == M.uapi_word('nl80211_dfs_regions', 0) == 'unset'
+    assert not [x for x in env['warnings'] if 'unknown:' in x]
+
+
+STATE = newer('nl80211_dfs_state')
+
+
+def test_reg_get_names_an_unknown_dfs_state():
+    hit = []
+
+    def rewrite(cmd, a):
+        if cmd != 'NL80211_CMD_GET_WIPHY' or 'NL80211_ATTR_WIPHY_BANDS' not in a or hit:
+            return
+        bands = copy.deepcopy(a['NL80211_ATTR_WIPHY_BANDS'])
+        for b in bands.values():
+            for f in b.get('NL80211_BAND_ATTR_FREQS') or []:
+                if not hit and 'NL80211_FREQUENCY_ATTR_FREQ' in f:
+                    f['NL80211_FREQUENCY_ATTR_DFS_STATE'] = STATE
+                    hit.append(f['NL80211_FREQUENCY_ATTR_FREQ'])
+        a['NL80211_ATTR_WIPHY_BANDS'] = bands
+    env = call('reg.get', rewrite)
+    r = valid(env)
+    assert hit
+    ch = [c for c in r['adapters'][0]['channels'] if c['freq'] == hit[0]]
+    assert [c['dfs_state'] for c in ch] == ['unknown:%d' % STATE]
+    one_warning(env, STATE, 'dfs_state of %d MHz' % hit[0])

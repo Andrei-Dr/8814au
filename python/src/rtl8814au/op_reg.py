@@ -64,12 +64,12 @@ def _rule(m, r):
             'flags': _bits(m, 'nl80211_reg_rule_flags', 'NL80211_RRF_', r.get('NL80211_ATTR_REG_RULE_FLAGS') or 0)}
 
 
-def domain(m, a):
-    """A GET_REG reply's attributes as a RegDomain."""
-    region = a.get('NL80211_ATTR_DFS_REGION')
-    name = m.name('nl80211_dfs_regions', region) if region is not None else None
+def domain(m, a, warnings, where):
+    """A GET_REG reply's attributes as a RegDomain; WHERE names the domain in the warning of an unknown DFS region.
+    nl80211_put_regdom puts NL80211_ATTR_DFS_REGION only when it is not 0, so an absent one is the kernel's 0."""
     return {'alpha2': a.get('NL80211_ATTR_REG_ALPHA2'),
-            'dfs_region': name[len('NL80211_DFS_'):].lower() if name else 'unset',
+            'dfs_region': m.uapi_word('nl80211_dfs_regions', a.get('NL80211_ATTR_DFS_REGION', 0), warnings,
+                                      'dfs_region of %s' % where),
             'rules': [_rule(m, r) for r in a.get('NL80211_ATTR_REG_RULES') or []]}
 
 
@@ -141,10 +141,11 @@ def read(ctx, wiphys, live=None):
         mine = own.get(idx)
         plan, netdevs[idx] = _plan_rows(ctx, live, idx)
         adapters.append({'wiphy': idx, 'phy': w.get('NL80211_ATTR_WIPHY_NAME'),
-                         'regdomain': domain(m, mine) if mine is not None else None,
+                         'regdomain': domain(m, mine, ctx.warnings, w.get('NL80211_ATTR_WIPHY_NAME'))
+                         if mine is not None else None,
                          'self_managed': bool(mine and mine.get('NL80211_ATTR_WIPHY_SELF_MANAGED_REG')),
                          'channels': channels(live.channels(idx)), 'plan': plan})
-    return {'global': domain(m, glob), 'adapters': adapters}, netdevs
+    return {'global': domain(m, glob, ctx.warnings, 'the global domain'), 'adapters': adapters}, netdevs
 
 
 def ours(live):
@@ -160,7 +161,7 @@ def reg_get(ctx, adapter=None):
 def _global(ctx):
     """The global domain in force now (one GET_REG), as a RegDomain."""
     msgs = ctx.transport.nl80211('NL80211_CMD_GET_REG', {})
-    return domain(ctx.manifest, msgs[0]['attrs']) if msgs else None
+    return domain(ctx.manifest, msgs[0]['attrs'], ctx.warnings, 'the global domain') if msgs else None
 
 
 def _flags(adapter):

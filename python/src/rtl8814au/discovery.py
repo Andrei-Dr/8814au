@@ -216,12 +216,13 @@ class Live(object):
                     continue
                 mw = f.get('NL80211_FREQUENCY_ATTR_MAX_TX_POWER')
                 state = f.get('NL80211_FREQUENCY_ATTR_DFS_STATE')
-                sname = m.name('nl80211_dfs_state', state) if state is not None else None
-                freqs[f['NL80211_FREQUENCY_ATTR_FREQ']] = {
+                fq = f['NL80211_FREQUENCY_ATTR_FREQ']
+                freqs[fq] = {
                     'disabled': bool(f.get('NL80211_FREQUENCY_ATTR_DISABLED')),
                     'flags': [n[len('NL80211_FREQUENCY_ATTR_'):].lower() for n in flag_names if f.get(n)],
                     'max_tx_power_mbm': mw,
-                    'dfs_state': sname[len('NL80211_DFS_'):].lower() if sname else None,
+                    'dfs_state': m.uapi_word('nl80211_dfs_state', state, self.warnings, 'dfs_state of %d MHz' % fq)
+                    if state is not None else None,
                     'dfs_cac_ms': f.get('NL80211_FREQUENCY_ATTR_DFS_CAC_TIME')}
             ht, vht = b.get('NL80211_BAND_ATTR_HT_CAPA'), b.get('NL80211_BAND_ATTR_VHT_CAPA')
             out[key] = {'freqs': freqs, 'widths': _widths(key, ht, vht, b.get('NL80211_BAND_ATTR_VHT_MCS_SET')),
