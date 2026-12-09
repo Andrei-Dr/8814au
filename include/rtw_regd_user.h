@@ -20,8 +20,12 @@
  *                   plan the adapter was loaded with). Written by cfg80211's
  *                   notifier only, under RTNL.
  *   regd_user_done  the country whose plan was put in force for the user
- *                   last, 0 for the loaded plan. Written where the plan is
- *                   changed: by the command thread.
+ *                   last, 0 for the loaded plan; or a country whose plan
+ *                   the driver cannot follow (none, or one that does not
+ *                   validate), which the command refuses with a warning and
+ *                   records here as settled, so that the change is not owed
+ *                   forever. Written where the plan is changed: by the
+ *                   command thread.
  *
  * While they differ, a change is owed. The command that makes it names no
  * plan: its handler takes regd_user as it is when the command runs, so

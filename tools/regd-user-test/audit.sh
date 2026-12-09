@@ -28,7 +28,11 @@
 #   5. the command (rtw_set_chplan_user_cmd()) names no plan, is never waited
 #      for, and is carried out in the caller only with RTW_CMDF_DIRECTLY;
 #   6. its handler (set_chplan_hdl()) takes the country the user asked for
-#      last when it runs, or the plan the adapter was loaded with; for every
+#      last when it runs, or the plan the adapter was loaded with; a country
+#      whose plan it cannot follow (none, or one that does not validate) it
+#      refuses with a warning and records as settled, with a release
+#      (set_chplan_user_refuse()), so that the change is not owed forever;
+#      for every
 #      change of the plan it writes the TX power indexes of the current
 #      channel again, behind the new regulatory domain of the limits, under
 #      the channel lock and only on a chip that is up; it records the country
@@ -170,6 +174,11 @@ audit() {
 	     p && /^\t\tuser = READ_ONCE\(rfctl->regd_user\);$/ { r = NR }
 	     p && /^\t\t\trtw_regd_code_alpha2\(user, alpha2\);$/ { a = NR }
 	     p && /^\t\t\tcountry_ent = rtw_get_chplan_from_country\(alpha2\);$/ { g = NR }
+	     p && g && NR == g + 1 && /^\t\t\tif \(!country_ent\)$/ { g1 = NR }
+	     p && g1 && NR == g1 + 1 && /^\t\t\t\treturn set_chplan_user_refuse\(rfctl, user\);$/ { g2 = NR }
+	     p && i2 && !v && /^\t\tif \(!rtw_is_channel_plan_valid\(chplan\)\)$/ { v = NR }
+	     p && v && NR == v + 1 && /^\t\t\treturn set_chplan_user_refuse\(rfctl, user\);$/ { v1 = NR }
+	     p && /set_chplan_user_refuse\(/ { nrf++ }
 	     p && /^\t\t\tcountry_ent = rfctl->init_country_ent;$/ { i1 = NR }
 	     p && /^\t\t\tchplan = rfctl->init_chplan;$/ { i2 = NR }
 	     p && /^\trfctl->country_ent = country_ent;$/ { s1 = NR }
@@ -191,10 +200,20 @@ audit() {
 	     p && /^\tsmp_store_release\(&rfctl->reg_applied, rtw_regd_applied\(chplan,$/ { rs = NR }
 	     p && /^\treturn\tH2C_SUCCESS;$/ { ok = NR }
 	     p && /^\}/ { exit }
-	     END { exit !(u && r > u && a > r && g == a + 1 && i1 > g && i2 == i1 + 1 && s1 > i2 && s2 == s1 + 1 && t > s2 &&
+	     END { exit !(u && r > u && a > r && g == a + 1 && g2 && i1 > g2 && i2 == i1 + 1 && v1 && nrf == 2 && s1 > v1 && s2 == s1 + 1 && t > s2 &&
 			  l > t && hw == l + 1 && pw == hw + 1 && ul == pw + 1 && npw == 1 &&
 			  d > ul && w == d + 1 && nd == 1 && ra > w && rb && ff > rb && el == ff + 1 && rs == el + 2 && nra == 1 && ok > rs) }' "$mlme" || {
-		echo "rtw_mlme_ext.c: set_chplan_hdl() must take the country of a hint as of its run (or the loaded plan), write the TX power indexes of the current channel again behind rtw_txpwr_init_regd() under the channel lock on a chip that is up, record the country for a hint behind that with a release, then name the plan of the channel set, and schedule the wiphy's channel flags last (without a wiphy: report the plan itself)"
+		echo "rtw_mlme_ext.c: set_chplan_hdl() must take the country of a hint as of its run (or the loaded plan), refuse one whose plan it cannot follow by set_chplan_user_refuse() (no plan; a plan that does not validate), write the TX power indexes of the current channel again behind rtw_txpwr_init_regd() under the channel lock on a chip that is up, record the country for a hint behind that with a release, then name the plan of the channel set, and schedule the wiphy's channel flags last (without a wiphy: report the plan itself)"
+		bad=1
+	}
+	awk '/^static u8 set_chplan_user_refuse\(struct rf_ctl_t \*rfctl, unsigned int user\)$/ { p = 1; next }
+	     p && /^\tRTW_WARN\(/ { w = NR }
+	     p && /^\tsmp_store_release\(&rfctl->regd_user_done, user\);$/ { s = NR }
+	     p && /regd_user_done/ { nd++ }
+	     p && /^\treturn H2C_PARAMETERS_ERROR;$/ { r = NR }
+	     p && /^\}/ { exit }
+	     END { exit !(w && s > w && nd == 1 && r > s) }' "$mlme" || {
+		echo "rtw_mlme_ext.c: set_chplan_user_refuse() must warn, record the country as settled with a release, and fail the command"
 		bad=1
 	}
 	n=$(grep -c '^RTW_STAT(reg_chplan, gauge, device, code, policy, rtw_regd_applied_chplan(reg))	' "$stats")
@@ -227,8 +246,8 @@ audit() {
 		bad=1
 	}
 	n=$(grep -rhE '(regd_user(_done)?[[:space:]]*=[^=]|WRITE_ONCE\([^,]*regd_user(_done)?,|smp_store_release\(&[^,]*regd_user(_done)?,)' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | grep -Evc '^[[:space:]]*(/\*|\*([[:space:]/]|$))|unsigned int user = rfctl->regd_user;|user = READ_ONCE\(rfctl->regd_user\);')
-	[ "$n" = 4 ] || {
-		echo "the state of the user hints is written in $n places, want 4 (both numbers in hal_com_config_channel_plan(), the country asked for in rtw_regd_follow_user(), the country in force in set_chplan_hdl())"
+	[ "$n" = 5 ] || {
+		echo "the state of the user hints is written in $n places, want 5 (both numbers in hal_com_config_channel_plan(), the country asked for in rtw_regd_follow_user(), the country in force in set_chplan_hdl(), a refused country in set_chplan_user_refuse())"
 		bad=1
 	}
 	n=$(grep -rhE 'reg_applied[[:space:]]*=[^=]|WRITE_ONCE\([^,]*reg_applied,|smp_store_release\(&[^,]*reg_applied,' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | grep -Evc '^[[:space:]]*(/\*|\*([[:space:]/]|$))|unsigned int reg = READ_ONCE')
@@ -392,9 +411,14 @@ selftest() {
 	neg "the flag writer does not report the plan" $r 's/\tsmp_store_release\(&rfctl->reg_applied, plan\);\n//'
 	neg "the flag writer reports the plan before it wrote the flags" $r 's/(\tnum = rtw_rfctl_chset_snapshot_plan\(rfctl, set, &plan\);\n)(.*?)(\tsmp_store_release\(&rfctl->reg_applied, plan\);\n)/$1$3$2/s'
 	neg "the flag writer reports the plan with a plain store" $r 's/\tsmp_store_release\(&rfctl->reg_applied, plan\);/\tWRITE_ONCE(rfctl->reg_applied, plan);/'
-	neg "the country is recorded as in force with a plain store" $m 's/smp_store_release\(&rfctl->regd_user_done, user\);/WRITE_ONCE(rfctl->regd_user_done, user);/'
+	neg "the country is recorded as in force with a plain store" $m 's/\t\tsmp_store_release\(&rfctl->regd_user_done, user\);/\t\tWRITE_ONCE(rfctl->regd_user_done, user);/'
 	neg "the wiphy's channel flags are scheduled before the power is written" $m 's/(\t_enter_critical_mutex_lock\(&dvobj->setch_mutex, NULL\);\n)(.*?)\trtw_regd_flags_follow\(rfctl\);\n/\trtw_regd_flags_follow(rfctl);\n$1$2/s'
 	neg "the country in force is the one asked for when it is recorded, not the one applied" $m 's/\t\tsmp_store_release\(&rfctl->regd_user_done, user\);/\t\tsmp_store_release(&rfctl->regd_user_done, READ_ONCE(rfctl->regd_user));/'
+	neg "a country the driver has no plan for stays owed" $m 's/\t\t\t\treturn set_chplan_user_refuse\(rfctl, user\);/\t\t\t\treturn H2C_PARAMETERS_ERROR;/'
+	neg "a plan of the user's country that does not validate stays owed" $m 's/(\t\tif \(!rtw_is_channel_plan_valid\(chplan\)\)\n)\t\t\treturn set_chplan_user_refuse\(rfctl, user\);/$1\t\t\treturn H2C_PARAMETERS_ERROR;/'
+	neg "a refused country is not recorded as settled" $m 's/\tsmp_store_release\(&rfctl->regd_user_done, user\);\n(\treturn H2C_PARAMETERS_ERROR;)/$1/'
+	neg "a refused country is recorded as settled with a plain store" $m 's/\n\tsmp_store_release\(&rfctl->regd_user_done, user\);\n(\treturn H2C_PARAMETERS_ERROR;)/\n\tWRITE_ONCE(rfctl->regd_user_done, user);\n$1/'
+	neg "a refused country leaves no line in the log" $m 's/(static u8 set_chplan_user_refuse\(struct rf_ctl_t \*rfctl, unsigned int user\)\n\{\n.*?)\tRTW_WARN\(.*?\);\n/$1/s'
 
 	neg "the parameter takes any number" $i 's/\tif \(!rtw_regd_user_hint_valid\(v\)\)\n\t\treturn -EINVAL;\n//'
 	neg "a value that is refused is stored first" $i 's/(\tif \(!rtw_regd_user_hint_valid\(v\)\)\n\t\treturn -EINVAL;\n)(\tWRITE_ONCE\(\*\(int \*\)kp->arg, \(int\)v\);\n)/$2$1/'

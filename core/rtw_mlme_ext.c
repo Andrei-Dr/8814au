@@ -17327,6 +17327,28 @@ u8 rtw_set_chbw_hdl(_adapter *padapter, u8 *pbuf)
 	return	H2C_SUCCESS;
 }
 
+/*
+ * The command of a hint found no plan it can follow for the user's country
+ * (@user, 0 for the plan the adapter was loaded with): the driver has none
+ * for it, or that plan does not validate. The tables are the module's, so
+ * every later run would fail the same way, and a change left owed would be
+ * queued again by every hint and every start of the command thread
+ * (rtw_regd_user_sync()), with nothing in the log. So the country is recorded
+ * as settled, and the plan in force stays; a hint of another country, or of
+ * "00", is followed as usual.
+ */
+static u8 set_chplan_user_refuse(struct rf_ctl_t *rfctl, unsigned int user)
+{
+	char alpha2[2] = { '0', '0' };
+
+	if (user)
+		rtw_regd_code_alpha2(user, alpha2);
+	RTW_WARN("set_chplan_hdl: no channel plan this driver can follow for the country %c%c; the plan in force stays\n",
+		 alpha2[0], alpha2[1]);
+	smp_store_release(&rfctl->regd_user_done, user);
+	return H2C_PARAMETERS_ERROR;
+}
+
 u8 set_chplan_hdl(_adapter *padapter, unsigned char *pbuf)
 {
 	struct SetChannelPlan_param *setChannelPlan_param;
@@ -17360,12 +17382,14 @@ u8 set_chplan_hdl(_adapter *padapter, unsigned char *pbuf)
 			rtw_regd_code_alpha2(user, alpha2);
 			country_ent = rtw_get_chplan_from_country(alpha2);
 			if (!country_ent)
-				return H2C_PARAMETERS_ERROR;
+				return set_chplan_user_refuse(rfctl, user);
 			chplan = country_ent->chplan;
 		} else {
 			country_ent = rfctl->init_country_ent;
 			chplan = rfctl->init_chplan;
 		}
+		if (!rtw_is_channel_plan_valid(chplan))
+			return set_chplan_user_refuse(rfctl, user);
 	}
 
 	if (!rtw_is_channel_plan_valid(chplan))
