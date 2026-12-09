@@ -50,6 +50,8 @@ class Script(object):
 
     def __call__(self, op, args, **kw):
         res = {'iface.info': {'ifname': 'wlan0', 'iftype': 'monitor', 'up': True, 'freq': 2437, 'width': 20},
+               'adapter.capabilities': {'bands': {'2ghz': {'freqs': [2412, 2437], 'disabled': [], 'widths': [20, 40],
+                                                          'flags': {}}}},
                'link.set_state': {}, 'iface.set_channel': {}, 'iface.set_type': {},
                'monitor.profile': {'radiotap_rx': self.rx},
                'monitor.sample': {'frames': self.frames}}[op]

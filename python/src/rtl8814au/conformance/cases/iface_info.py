@@ -2,6 +2,7 @@
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 """iface.info: index, wiphy, link state, address and monitor-ness agree with sysfs."""
 from ..kernel import ARPHRD_IEEE80211_RADIOTAP, net_iface, other_phys
+from ._setup import bands
 
 OP = 'iface.info'
 
@@ -15,10 +16,12 @@ def case_matches_sysfs(ctx):
     ctx.expect(got == want, '(ifindex, wiphy, up, mac, monitor) %s, sysfs %s' % (got, want))
 
 
-def case_channel_fields_are_null_or_plausible(ctx):
+def case_channel_fields_are_null_or_a_channel_of_the_adapter(ctx):
+    """freq is null, or one of the enabled channels adapter.capabilities lists for this adapter now."""
     r = ctx.result(OP, {'ifname': ctx.need_iface()})
     f = r.get('freq')
-    ctx.expect(f is None or 2300 <= f <= 7200, 'freq %r' % f)
+    on = sorted(x for b in bands(ctx).values() for x in b['freqs'])
+    ctx.expect(f is None or f in on, 'freq %r is not an enabled channel of this adapter (%s)' % (f, on))
     ctx.expect(f != 0, 'freq 0: an unset channel is null, never 0')
 
 

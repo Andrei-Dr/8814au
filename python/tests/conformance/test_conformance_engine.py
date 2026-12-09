@@ -42,6 +42,8 @@ def ident_call(engine, frames=100):
     def call(op, args, **kw):
         res = {'driver.identity': {'capture_engine': engine},
                'iface.info': {'ifname': 'wlan0', 'iftype': 'monitor', 'up': True, 'freq': 2437, 'width': 20},
+               'adapter.capabilities': {'bands': {'2ghz': {'freqs': [2412, 2437], 'disabled': [], 'widths': [20, 40],
+                                                          'flags': {}}}},
                'link.set_state': {}, 'iface.set_channel': {}, 'iface.set_type': {},
                'monitor.sample': {'frames': [{'ts_ns': 1}] * frames}}[op]
         return {'ok': True, 'op': op, 'result': res, 'changed': False, 'previous': {}, 'warnings': []}

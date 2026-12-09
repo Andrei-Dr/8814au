@@ -5,7 +5,7 @@ radiotap fields monitor.profile declares."""
 import time
 import zlib
 
-from ._setup import alone_in_monitor, monitor, rtaps, station
+from ._setup import alone_in_monitor, listen_freq, monitor, rtaps, station
 
 OP = 'monitor.sample'
 ARGS = {'max_frames': 64, 'wait_ms': 3000}
@@ -21,9 +21,9 @@ def _frames(ctx, ifname, **kw):
 
 
 def _sampling(ctx):
-    monitor(ctx)
+    orig = monitor(ctx)
     ctx.only_when(ctx.cap_net_raw, 'needs CAP_NET_RAW')
-    ctx.ok('iface.set_channel', {'ifname': ctx.ifname, 'freq': 2437, 'width': 20})
+    ctx.ok('iface.set_channel', {'ifname': ctx.ifname, 'freq': listen_freq(ctx, orig), 'width': 20})
     return ctx.ifname
 
 

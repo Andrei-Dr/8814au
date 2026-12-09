@@ -10,7 +10,7 @@ import shutil
 import struct
 import tempfile
 
-from ._setup import monitor, station
+from ._setup import listen_freq, monitor, station
 
 OP = 'monitor.capture'
 LINKTYPE_RADIOTAP = 127
@@ -66,9 +66,9 @@ def _scratch(ctx):
 
 
 def _capture(ctx, fmt):
-    monitor(ctx)
+    orig = monitor(ctx)
     ctx.only_when(ctx.cap_net_raw, 'needs CAP_NET_RAW')
-    ctx.ok('iface.set_channel', {'ifname': ctx.ifname, 'freq': 2437, 'width': 20})
+    ctx.ok('iface.set_channel', {'ifname': ctx.ifname, 'freq': listen_freq(ctx, orig), 'width': 20})
     path = os.path.join(_scratch(ctx), 'cap.' + fmt)
     r = ctx.result(OP, dict(BOUND, ifname=ctx.ifname, path=path, format=fmt))
     ctx.expect((r['path'], r['format']) == (path, fmt), 'path %r format %r' % (r['path'], r['format']))

@@ -5,6 +5,56 @@ from ...manifest import load
 from ..kernel import ARPHRD_IEEE80211_RADIOTAP, net_iface, our_ifaces
 
 VIF = 'rtwconf0'
+# IEEE Std 802.11-2020 Annex E, 5 GHz: the center channel numbers of the 80 MHz channels (a protocol table, kept
+# here as the cases' own oracle for the center the SDK computes; whether the adapter offers 80 MHz is the wiphy's)
+CENTERS_80 = (42, 58, 106, 122, 138, 155, 171)
+
+
+def bands(ctx, ifname=None):
+    """adapter.capabilities' bands for the adapter behind IFNAME, read live: {band: {freqs, disabled, widths,
+    flags}} (flags: {"MHz": [flag, ...]}). Every channel a case tunes comes from here, never typed in."""
+    return ctx.result('adapter.capabilities', {'adapter': ifname or ctx.need_iface()})['bands']  # an AdapterRef
+
+
+def quiet(b, f):
+    """FREQ of band B carries neither radar nor no_ir (tuned without a warning)."""
+    return not set(b.get('flags', {}).get(str(f), [])) & {'radar', 'no_ir'}
+
+
+def a_freq(ctx, band=None, avoid=()):
+    """(band, MHz): the first enabled frequency (of BAND, else of any band), not in AVOID, a quiet one first; n/a
+    when there is none."""
+    bs = bands(ctx)
+    found = [(k, f) for k, b in sorted(bs.items()) if band in (None, k) for f in b['freqs'] if f not in avoid]
+    ctx.only_when(found, 'the adapter lists no enabled channel%s' % (' on %s' % band if band else ''))
+    calm = [(k, f) for k, f in found if quiet(bs[k], f)]
+    return (calm or found)[0]
+
+
+def listen_freq(ctx, orig):
+    """Where a receive case listens (at 20 MHz): the monitor's own primary channel when the interface was a monitor
+    on one (the lab chose it, and its traffic; iface.info says '20_noht' for iw's default), else the first enabled
+    quiet one."""
+    on = set(f for b in bands(ctx).values() for f in b['freqs'])
+    if orig.get('iftype') == 'monitor' and orig.get('freq') in on:
+        return orig['freq']
+    return a_freq(ctx)[1]
+
+
+def block_80(ctx):
+    """(primary MHz, center MHz) of an 80 MHz channel the adapter can tune now: 5 GHz offers 80, and its four
+    channels are enabled and none is flagged no_80mhz; a quiet block first. n/a otherwise."""
+    b = bands(ctx).get('5ghz')
+    ctx.only_when(b and 80 in b['widths'], 'the adapter offers no 80 MHz channels on 5 GHz')
+    on = set(b['freqs'])
+    found = []
+    for c in CENTERS_80:
+        span = [5000 + 5 * (c + d) for d in (-6, -2, 2, 6)]
+        if all(f in on and 'no_80mhz' not in b.get('flags', {}).get(str(f), []) for f in span):
+            found.append((span[0], 5000 + 5 * c, all(quiet(b, f) for f in span)))
+    ctx.only_when(found, 'no 80 MHz block of enabled channels on 5 GHz under the domain in force')
+    best = [x for x in found if x[2]] or found
+    return best[0][0], best[0][1]
 
 
 def fcsfail_honored(ctx):
@@ -30,13 +80,19 @@ def mode(ctx, iftype):
             if cur['up']:
                 ctx.ok('link.set_state', {'ifname': ifname, 'up': False})
             ctx.ok('iface.set_type', {'ifname': ifname, 'iftype': orig['iftype']})
-        ctx.ok('link.set_state', {'ifname': ifname, 'up': orig['up']})
-        if orig['iftype'] == 'monitor' and orig.get('freq') and orig.get('width') in (20, 40, 80, 160) \
+        if orig['iftype'] == 'monitor' and orig.get('freq') and orig.get('width') \
                 and ctx.result('iface.info', {'ifname': ifname}).get('freq') != orig['freq']:
-            args = {'ifname': ifname, 'freq': orig['freq'], 'width': orig['width']}
+            ctx.ok('link.set_state', {'ifname': ifname, 'up': True})  # a monitor takes a channel only while up
+            # iface.info says '20_noht' for a channel without HT; iface.set_channel takes MHz only, so the
+            # frequency comes back at 20 MHz (the same 20 MHz of air for a monitor)
+            w = 20 if orig['width'] == '20_noht' else orig['width']
+            ctx.expect(isinstance(w, int), 'cannot put back the channel: width %r is not one iface.set_channel takes'
+                       % (orig['width'],))
+            args = {'ifname': ifname, 'freq': orig['freq'], 'width': w}
             if orig.get('center_freq1'):
                 args['center_freq1'] = orig['center_freq1']
             ctx.ok('iface.set_channel', args)
+        ctx.ok('link.set_state', {'ifname': ifname, 'up': orig['up']})
 
     ctx.defer(restore)
     if orig['iftype'] != iftype:

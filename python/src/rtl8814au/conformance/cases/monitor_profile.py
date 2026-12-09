@@ -1,28 +1,47 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 """monitor.profile: what is absent says so, flags follow the manifest, and `active` is never a guess."""
-from ._setup import fcsfail_honored
+from ...manifest import load
 
 OP = 'monitor.profile'
-IGNORED = ('plcpfail', 'control', 'otherbss', 'cook')
 
 
-def case_absent_things_say_absent(ctx):
+def case_tsft_follows_the_radiotap_facts(ctx):
+    """tsft is present only when the driver's radiotap builder fills TSFT (api/radiotap.json, generated from it);
+    tx_status keeps the catalog's shape (no generated fact names it yet)."""
     r = ctx.result(OP, {'ifname': ctx.need_iface()})
-    ctx.expect((r['tx_status'], r['tsft']) == ('absent', 'absent'), 'tx_status %r tsft %r' % (r['tx_status'], r['tsft']))
+    fills = any(x['field'] == 'tsft' for x in load().radiotap['rx']['fields'])
+    ctx.expect(r['tsft'] == ('present' if fills else 'absent'), 'tsft %r, the radiotap facts %s it'
+               % (r['tsft'], 'fill' if fills else 'never fill'))
+    ctx.expect(r['tx_status'] in ('absent', 'present'), 'tx_status %r' % r['tx_status'])
+
+
+def _proven(ctx, m):
+    """The loaded module proves the manifest it was built from: its rtw_api has the SDK manifest's MAJOR."""
+    mod = ctx.read('sys/module/8814au/parameters/rtw_api')
+    return mod is not None and mod.split('.')[0] == m.rtw_api.split('.')[0]
 
 
 def case_flags_follow_the_manifest(ctx):
+    """One verdict per nl80211 monitor flag (the catalog's MonitorFlag), except active (its own case): honored when
+    the build reads it (monitor_flags_read) and the module proves that build, accepted_ignored when it does not
+    read it, unknown when the module names no manifest."""
+    m = load()
     f = ctx.result(OP, {'ifname': ctx.need_iface()})['flags']
-    if ctx.read('sys/module/8814au/parameters/rtw_api') is None:
-        # a module that does not say which manifest it was built from: no flag verdict can be proven
-        odd = dict((k, f.get(k)) for k in ('fcsfail',) + IGNORED if f.get(k) != 'unknown')
-        ctx.expect(not odd, 'the module has no rtw_api, yet these flags are not unknown: %s' % odd)
+    names = [n for n in m.schemas['MonitorFlag']['enum'] if n != 'active']
+    ctx.expect(sorted(f) == sorted(m.schemas['MonitorFlag']['enum']), 'flags %s, MonitorFlag %s'
+               % (sorted(f), m.schemas['MonitorFlag']['enum']))
+    if not _proven(ctx, m):
+        # a module that does not name the manifest it was built from (no rtw_api, or another MAJOR's): no flag
+        # verdict can be proven
+        odd = dict((k, f.get(k)) for k in names if f.get(k) != 'unknown')
+        ctx.expect(not odd, 'the module proves no manifest of this MAJOR, yet these flags are not unknown: %s' % odd)
         return
-    want = 'honored' if fcsfail_honored(ctx) else 'accepted_ignored'
-    ctx.expect(f.get('fcsfail') == want, 'fcsfail %r, the manifest says %s' % (f.get('fcsfail'), want))
-    for flag in IGNORED:
-        ctx.expect(f.get(flag) == 'accepted_ignored', '%s %r: the driver reads no such flag' % (flag, f.get(flag)))
+    read = set(m.nl80211.get('monitor_flags_read', []))
+    for flag in names:
+        want = 'honored' if flag.upper() in read else 'accepted_ignored'
+        ctx.expect(f.get(flag) == want, '%s %r, the manifest says %s (it reads %s)'
+                   % (flag, f.get(flag), want, sorted(read) or 'none'))
 
 
 def case_active_is_never_a_guess(ctx):
