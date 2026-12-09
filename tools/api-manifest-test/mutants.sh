@@ -141,6 +141,9 @@ mutant "the map names a command the uAPI does not have" api/nl80211.map.json \
 mutant "the map types an attribute set it does not define" api/nl80211.map.json \
 	's/"list:nl80211_frequency_attr"/"list:nl80211_freq_attrs"/' \
 	'names set nl80211_freq_attrs'
+mutant "a param when without contains, which discovery never applies" api/openrpc.json \
+	's/"when": \{"iface_role": "vif"\}/"when": {"param": "flags"}/' \
+	'a param when is param and contains, nothing else'
 mutant "a method requires a counter the driver does not have" api/openrpc.json \
 	's/"x-requires": \[\{"iftype": "monitor"\}\]/"x-requires": [{"iftype": "monitor"}, {"counter": "rx_no_such"}]/' \
 	"x-requires counter 'rx_no_such': not in the facts"

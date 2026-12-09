@@ -120,6 +120,20 @@ class Closure(unittest.TestCase):
             e = closure.check(cat, MAP, FACTS, NAMES, pend, '1.0')[0]
             self.assertTrue(any('iface_role is adapter or vif' in x for x in e), (bad, e))
 
+    def test_when_param_needs_contains(self):
+        # Live.evaluate applies a param `when` only through its contains: without one the requirement is never
+        # judged, so C3 refuses it (as it refuses any other key beside param)
+        pend = {'pending': [{'requires': {'monitor_flag': 'FCSFAIL'}, 'until': 'x'}]}
+        ok = {'openrpc': '1.3.2', 'methods': [method('a.b', **{'x-requires': [
+            {'monitor_flag': 'FCSFAIL', 'when': {'param': 'flags', 'contains': 'fcsfail'}}]})]}
+        self.assertEqual(closure.check(ok, MAP, FACTS, NAMES, pend, '1.0')[0], [])
+        for bad in ({'param': 'flags'}, {'param': 'flags', 'equals': 'fcsfail'},
+                    {'param': 'flags', 'contains': 'fcsfail', 'iface_role': 'vif'}):
+            cat = {'openrpc': '1.3.2', 'methods': [method('a.b', **{'x-requires': [
+                {'monitor_flag': 'FCSFAIL', 'when': bad}]})]}
+            e = closure.check(cat, MAP, FACTS, NAMES, pend, '1.0')[0]
+            self.assertTrue(any('when' in x and 'contains' in x for x in e), (bad, e))
+
     def test_x_fields_transport_and_since(self):
         m = method('a.b', **{'x-since': '1.1'})
         del m['x-safety']

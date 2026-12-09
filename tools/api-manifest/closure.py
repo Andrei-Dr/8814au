@@ -236,6 +236,11 @@ def check(cat, mp, facts, names, pending, lock):
                                     "takes an ifname" % (where, w))
                 elif w.get('param') not in params:
                     errs.append("%s: x-requires when names param %r, which the method does not have" % (where, w.get('param')))
+                elif set(w) != {'param', 'contains'}:
+                    # discovery applies a param `when` through its contains alone (Live.evaluate); without one the
+                    # requirement would never be judged
+                    errs.append("%s: x-requires when %r: a param when is param and contains, nothing else"
+                                % (where, w))
             if kind == 'api':
                 if not re.fullmatch(r'>=\d+\.\d+', value):
                     errs.append('%s: x-requires api %r is not >=MAJOR.MINOR' % (where, value))
