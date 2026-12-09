@@ -277,6 +277,25 @@ rtw_mon_ampdu_step(struct rtw_mon_ampdu *st, const struct rtw_mon_ampdu_frame *f
 	return c;
 }
 
+/*
+ * rtw_mon_ampdu_undelivered - the frame just stepped did not reach the interfaces
+ * @st: the interface's state
+ * @c: the class rtw_mon_ampdu_step() gave it
+ *
+ * Call it for a frame the path dropped after the step (no memory for its
+ * radiotap header, the adapter stopping); such a frame is counted nowhere.
+ * What it proved of the air stands: a new PPDU began. But the capture does
+ * not hold it: the followers of a first MPDU that was dropped are orphans,
+ * and a run of orphans whose first was dropped opens with the next one.
+ */
+static inline void rtw_mon_ampdu_undelivered(struct rtw_mon_ampdu *st, enum rtw_mon_ampdu_class c)
+{
+	if (c == RTW_MON_AMPDU_HEAD)
+		st->valid = 0;
+	else if (c == RTW_MON_AMPDU_ORPHAN_NEW)
+		st->orphan = 0;
+}
+
 /* the counters a frame of class @c moves: bit n for enum rtw_mon_ampdu_cnt n */
 static inline unsigned int rtw_mon_ampdu_counted(enum rtw_mon_ampdu_class c)
 {

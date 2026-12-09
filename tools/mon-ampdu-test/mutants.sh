@@ -152,6 +152,16 @@ mutant "the session number is never kept" \
 mutant "a new session restarts the A-MPDU reference" \
 	's/(\t\tst->orphan = 0;\n)(\t\}\n\}\n\n\/\*\n \* rtw_mon_ampdu_step)/$1\t\tst->ref = 0;\n$2/'
 
+# frames dropped after the step
+mutant "a dropped first MPDU leaves its A-MPDU open" \
+	's/\tif \(c == RTW_MON_AMPDU_HEAD\)\n\t\tst->valid = 0;\n/\tif (c == RTW_MON_AMPDU_HEAD)\n\t\t;\n/'
+mutant "a dropped first orphan leaves its run open" \
+	's/(\telse if \(c == RTW_MON_AMPDU_ORPHAN_NEW\)\n)\t\tst->orphan = 0;\n/$1\t\t;\n/'
+mutant "a dropped match ends its A-MPDU" \
+	's/\tif \(c == RTW_MON_AMPDU_HEAD\)\n/\tif (c == RTW_MON_AMPDU_HEAD || c == RTW_MON_AMPDU_HIT)\n/'
+mutant "a dropped further orphan ends its run" \
+	's/\telse if \(c == RTW_MON_AMPDU_ORPHAN_NEW\)\n/\telse if (c == RTW_MON_AMPDU_ORPHAN_NEW || c == RTW_MON_AMPDU_ORPHAN)\n/'
+
 # what became of a frame, and the counters
 mutant "a match with an FCS error is a match like any other" \
 	's/c = f->crc_err \? RTW_MON_AMPDU_HIT_BAD : RTW_MON_AMPDU_HIT;/c = RTW_MON_AMPDU_HIT;/'

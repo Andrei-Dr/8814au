@@ -4883,6 +4883,7 @@ static sint fill_radiotap_hdr(_adapter *padapter, union recv_frame *precvframe, 
 	struct rtw_rx_rtap rtap;
 	struct rtw_mon_ampdu_frame mf;
 	struct rtw_mon_ampdu_out mo;
+	enum rtw_mon_ampdu_class mc;
 	u8 hdr_buf[RTW_RX_RTAP_MAX_LEN];
 	unsigned int rt_len;
 	u8 *ptr;
@@ -4924,8 +4925,8 @@ static sint fill_radiotap_hdr(_adapter *padapter, union recv_frame *precvframe, 
 	 */
 	smp_rmb();
 	rtw_mon_ampdu_begin(&precvpriv->mon_ampdu, (u32)atomic_read(&precvpriv->mon_ampdu_session));
-	/* and each frame is counted by what became of it (ethtool -S rx_mon_ampdu_*) */
-	rtw_mon_ampdu_count(precvpriv, rtw_mon_ampdu_step(&precvpriv->mon_ampdu, &mf, rtw_mon_ampdu_reuse != 0, &mo));
+	/* and the frame is counted by what became of it (ethtool -S rx_mon_ampdu_*) once it is delivered, below */
+	mc = rtw_mon_ampdu_step(&precvpriv->mon_ampdu, &mf, rtw_mon_ampdu_reuse != 0, &mo);
 	rtap.have_bw = mo.have_phy;
 	rtap.in_ampdu = mo.in_ampdu;
 	rtap.bw = mo.phy.bw;
@@ -4969,15 +4970,22 @@ static sint fill_radiotap_hdr(_adapter *padapter, union recv_frame *precvframe, 
 	if (skb_headroom(skb) < rt_len) {
 #endif
 		RTW_INFO("%s:%d %s headroom is too small.\n", __FILE__, __LINE__, __func__);
-		return _FAIL;
+		goto undelivered;
 	}
 
 	ptr = skb_push(skb, rt_len);
 	if (!ptr)
-		return _FAIL;
+		goto undelivered;
 	memcpy(ptr, hdr_buf, rt_len);
 
+	/* the frame goes on to the interfaces (recv_frame_monitor() tested the adapter before) */
+	rtw_mon_ampdu_count(precvpriv, mc);
 	return _SUCCESS;
+
+undelivered:
+	/* counted nowhere, and its A-MPDU has no first MPDU in the capture */
+	rtw_mon_ampdu_undelivered(&precvpriv->mon_ampdu, mc);
+	return _FAIL;
 }
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 24))
 int recv_frame_monitor(_adapter *padapter, union recv_frame *rframe)
@@ -4991,6 +4999,18 @@ int recv_frame_monitor(_adapter *padapter, union recv_frame *rframe)
 	pskb->len = rframe->u.hdr.len;
 	pskb->data = rframe->u.hdr.rx_data;
 	skb_set_tail_pointer(pskb, rframe->u.hdr.len);
+
+	/*
+	 * An adapter that is stopping delivers nothing. Tested before the
+	 * radiotap header is made: the rule there counts a frame only when
+	 * nothing but the stack stands between it and the interfaces.
+	 */
+	if (RTW_CANNOT_RUN(padapter)) {
+		ret = _FAIL;
+		rtw_rx_drop(&padapter->recvpriv, RTW_RX_DROP_MON_STOPPED);
+		rtw_free_recvframe(rframe, pfree_recv_queue); /* free this recv_frame */
+		goto exit;
+	}
 
 #ifndef CONFIG_CUSTOMER_ALIBABA_GENERAL
 	/* fill radiotap header */
@@ -5009,15 +5029,8 @@ int recv_frame_monitor(_adapter *padapter, union recv_frame *rframe)
 	rframe->u.hdr.rx_tail = skb_tail_pointer(pskb);
 	rframe->u.hdr.rx_end = skb_end_pointer(pskb);
 
-	if (!RTW_CANNOT_RUN(padapter)) {
-		/* consumes rframe and counts its own drops; freeing it again here was a double free */
-		ret = rtw_recv_monitor(padapter, rframe);
-	} else {
-		ret = _FAIL;
-		rtw_rx_drop(&padapter->recvpriv, RTW_RX_DROP_MON_STOPPED);
-		rtw_free_recvframe(rframe, pfree_recv_queue); /* free this recv_frame */
-		goto exit;
-	}
+	/* consumes rframe and counts its own drops; freeing it again here was a double free */
+	ret = rtw_recv_monitor(padapter, rframe);
 
 exit:
 	return ret;

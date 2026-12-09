@@ -452,6 +452,58 @@ static void test_session(void)
 	CHECK(rtw_mon_ampdu_step(&st, &f, true, &o) == RTW_MON_AMPDU_ORPHAN_NEW, "session 0 after session 3 is taken for the same");
 }
 
+/*
+ * A frame taken through the rule and then not delivered (no memory for its
+ * radiotap header, the adapter stopping): the capture does not hold it.
+ */
+static void test_undelivered(void)
+{
+	struct rtw_mon_ampdu st;
+	struct rtw_mon_ampdu_out o;
+	struct rtw_mon_ampdu_frame h = head(), f = follower(), g;
+	enum rtw_mon_ampdu_class c;
+
+	/* a first MPDU: its followers are orphans, of an A-MPDU whose first MPDU the capture does not hold */
+	memset(&st, 0, sizeof(st));
+	c = rtw_mon_ampdu_step(&st, &h, true, &o);
+	rtw_mon_ampdu_undelivered(&st, c);
+	CHECK(rtw_mon_ampdu_step(&st, &f, true, &o) == RTW_MON_AMPDU_ORPHAN_NEW && !o.have_phy && !o.in_ampdu,
+	      "a follower of a first MPDU that was not delivered matches it");
+	CHECK(rtw_mon_ampdu_step(&st, &f, true, &o) == RTW_MON_AMPDU_ORPHAN, "the followers of a first MPDU that was not delivered are not one run");
+	/* one whose FCS failed too */
+	memset(&st, 0, sizeof(st));
+	g = h;
+	g.crc_err = 1;
+	g.ta = TA_B;
+	c = rtw_mon_ampdu_step(&st, &g, true, &o);
+	rtw_mon_ampdu_undelivered(&st, c);
+	CHECK(rtw_mon_ampdu_step(&st, &f, true, &o) == RTW_MON_AMPDU_ORPHAN_NEW, "a follower of a bad first MPDU that was not delivered is not an orphan");
+	/* the first orphan of a run: the next one opens the run */
+	memset(&st, 0, sizeof(st));
+	c = rtw_mon_ampdu_step(&st, &f, true, &o);
+	rtw_mon_ampdu_undelivered(&st, c);
+	CHECK(rtw_mon_ampdu_step(&st, &f, true, &o) == RTW_MON_AMPDU_ORPHAN_NEW, "a run of orphans whose first was not delivered is not counted as one");
+	/* a match, and a further orphan of a run: nothing changes */
+	memset(&st, 0, sizeof(st));
+	rtw_mon_ampdu_step(&st, &h, true, &o);
+	c = rtw_mon_ampdu_step(&st, &f, true, &o);
+	rtw_mon_ampdu_undelivered(&st, c);
+	CHECK(rtw_mon_ampdu_step(&st, &f, true, &o) == RTW_MON_AMPDU_HIT && o.have_phy && o.in_ampdu, "a match that was not delivered ends its A-MPDU");
+	memset(&st, 0, sizeof(st));
+	rtw_mon_ampdu_step(&st, &f, true, &o);
+	c = rtw_mon_ampdu_step(&st, &f, true, &o);
+	rtw_mon_ampdu_undelivered(&st, c);
+	CHECK(rtw_mon_ampdu_step(&st, &f, true, &o) == RTW_MON_AMPDU_ORPHAN, "an orphan that was not delivered ends its run");
+	/* what a frame proved of the air stands: one that ended an A-MPDU ended it */
+	memset(&st, 0, sizeof(st));
+	rtw_mon_ampdu_step(&st, &h, true, &o);
+	g = head();
+	g.bw_known = 0;
+	c = rtw_mon_ampdu_step(&st, &g, true, &o);
+	rtw_mon_ampdu_undelivered(&st, c);
+	CHECK(rtw_mon_ampdu_step(&st, &f, true, &o) == RTW_MON_AMPDU_ORPHAN_NEW, "a frame that was not delivered did not end the A-MPDU before it");
+}
+
 /* which counters each class moves */
 static void test_counted(void)
 {
@@ -757,6 +809,15 @@ static void test_random(bool fcs_errors, unsigned long cnt[RND_CLASSES])
 				return;
 			}
 		}
+		/* with FCS errors also frames dropped after the step: the capture holds no first MPDU, and no first orphan, of theirs */
+		if (fcs_errors && (rnd() & 31) == 0) {
+			rtw_mon_ampdu_undelivered(&st, c);
+			rtw_mon_ampdu_undelivered(&st0, c);
+			if (want == RTW_MON_AMPDU_HEAD)
+				mo.ampdu.open = false;
+			if (want == RTW_MON_AMPDU_ORPHAN_NEW)
+				mo.run.open = false;
+		}
 		seen[c]++;
 		for (i = 0; i < RTW_MON_AMPDU_CNT_NUM; i++)
 			moved[i] += (rtw_mon_ampdu_counted(c) >> i) & 1;
@@ -795,6 +856,7 @@ int main(void)
 	test_bad_fcs();
 	test_unproven_head();
 	test_session();
+	test_undelivered();
 	test_counted();
 	test_against_the_old_code();
 	if (failures) {
