@@ -46,6 +46,15 @@ STATS = struct.Struct('=III')           # tpacket_stats_v3: tp_packets, tp_drops
 _NO_LIMIT = 1 << 62
 
 
+def _mem_available(meminfo):
+    # A function of its own because of its loop: CPython 3.12 to 3.14 leave the closing jump of a loop whose body
+    # ends in an `if` outside the handlers of the `with` around it, so a loop never sits directly in such a block.
+    for line in meminfo:
+        if line.startswith('MemAvailable:'):
+            return int(line.split()[1]) * 1024
+    return _NO_LIMIT
+
+
 def _refused(code, text, error, hint=None):
     return CaptureError(code, '%s: %s' % (text, os.strerror(error.errno) if error.errno else error),
                         errno=error.errno, hint=hint)
@@ -70,9 +79,7 @@ class PacketBackend(object):
         """Bytes the kernel says are available without swapping; no limit where it does not say."""
         try:
             with open('/proc/meminfo') as f:
-                for line in f:
-                    if line.startswith('MemAvailable:'):
-                        return int(line.split()[1]) * 1024
+                return _mem_available(f)
         except (OSError, ValueError, IndexError):
             pass
         return _NO_LIMIT

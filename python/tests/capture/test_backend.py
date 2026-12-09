@@ -10,7 +10,9 @@ import shutil
 import tempfile
 import types
 import unittest
+import weakref
 
+import interrupts
 from rtl8814au._capture import backend as backendmod
 from rtl8814au._capture import bpf
 from rtl8814au._capture.backend import PacketBackend
@@ -239,6 +241,46 @@ class StatisticsRead(unittest.TestCase):
         for n in range(trap.count):
             calls, landed, trap = run(n)
             self.assertEqual(calls, landed, trap.fired)
+
+
+class MemAvailable(unittest.TestCase):
+    def setUp(self):
+        fd, self.path = tempfile.mkstemp(prefix='rtl8814au-meminfo-')
+        self.addCleanup(os.unlink, self.path)
+        with os.fdopen(fd, 'w') as f:
+            f.write('MemTotal:        3884964 kB\nMemFree:          213044 kB\nMemAvailable:    1949532 kB\n'
+                    'Buffers:           94196 kB\n')
+        self.opened = []
+
+        def opener(path, *args):
+            self.assertEqual(path, '/proc/meminfo')
+            f = open(self.path, *args)
+            self.opened.append(weakref.ref(f))      # not a reference: a real caller keeps none either
+            return f
+        backendmod.open = opener                # a module's own name comes before the built-in one
+        self.addCleanup(delattr, backendmod, 'open')
+
+    def test_the_kernels_figure_in_bytes(self):
+        self.assertEqual(PacketBackend('wlan0').mem_available(), 1949532 * 1024)
+        self.assertTrue(self.opened[0]() is None or self.opened[0]().closed)
+
+    def test_an_interrupt_wherever_one_can_arrive_leaves_the_file_closed(self):
+        # CPython 3.12 to 3.14 leave the closing jump of a loop whose body ends in an `if` outside the handlers of
+        # the `with` around it: an interrupt there would leave the descriptor open as long as its traceback lives
+        files = (backendmod.__file__,)
+        total = interrupts.places(files, 'arrival', PacketBackend('wlan0').mem_available)
+        self.assertGreater(total, 3)
+        for n in range(total):
+            del self.opened[:]
+            kept = None
+            with interrupts.Trap(files, n, 'arrival') as trap:
+                try:
+                    PacketBackend('wlan0').mem_available()
+                except KeyboardInterrupt as error:
+                    kept = error
+            self.assertIsNotNone(kept, n)
+            self.assertTrue(all(r() is None or r().closed for r in self.opened), 'place %d (%s): the file is open' % (n, trap.fired))
+            del kept
 
 
 if __name__ == '__main__':
