@@ -282,6 +282,7 @@ void rtw_rfctl_init(_adapter *adapter)
 
 	/* before anything is registered: nobody reads the set yet */
 	_rtw_spinlock_init(&rfctl->chset_lock);
+	_rtw_mutex_init(&rfctl->chplan_mutex);
 	rfctl->max_chan_nums = init_channel_set(adapter, rfctl->ChannelPlan, rfctl->channel_set);
 	init_channel_list(adapter, rfctl->channel_set, &rfctl->channel_list);
 
@@ -319,6 +320,7 @@ void rtw_rfctl_deinit(_adapter *adapter)
 	_rtw_mutex_free(&rfctl->choose_chset_mutex);
 	_rtw_mutex_free(&rfctl->offch_mutex);
 	_rtw_spinlock_free(&rfctl->chset_lock);
+	_rtw_mutex_free(&rfctl->chplan_mutex);
 
 #if CONFIG_TXPWR_LIMIT
 	rtw_regd_exc_list_free(rfctl);
@@ -816,6 +818,9 @@ void dump_cur_chset(void *sel, struct rf_ctl_t *rfctl)
 	RT_CHANNEL_INFO *chset;
 	int i;
 
+	/* the words of the plan, its TX power regd and its set, of one change (drv_types.h, chplan_mutex) */
+	_enter_critical_mutex_lock(&rfctl->chplan_mutex, NULL);
+
 	if (rfctl->country_ent)
 		dump_country_chplan(sel, rfctl->country_ent);
 	else
@@ -850,6 +855,8 @@ void dump_cur_chset(void *sel, struct rf_ctl_t *rfctl)
 		dump_chset(sel, chset);
 		rtw_mfree((u8 *)chset, sizeof(RT_CHANNEL_INFO) * MAX_CHANNEL_NUM);
 	}
+
+	_exit_critical_mutex(&rfctl->chplan_mutex, NULL);
 }
 
 /*
@@ -1033,6 +1040,20 @@ void rtw_rfctl_chset_plan(struct rf_ctl_t *rfctl, u32 plan)
 	_exit_critical_bh(&rfctl->chset_lock, &irqL);
 }
 
+#ifdef CONFIG_DFS
+/* a scan counts the hidden BSSs of each channel anew; the RX path counts them under the lock (report_survey_event()) */
+static void rtw_rfctl_chset_hidden_reset(struct rf_ctl_t *rfctl)
+{
+	_irqL irqL;
+	int i;
+
+	_enter_critical_bh(&rfctl->chset_lock, &irqL);
+	for (i = 0; i < MAX_CHANNEL_NUM; i++)
+		rfctl->channel_set[i].hidden_bss_cnt = 0;
+	_exit_critical_bh(&rfctl->chset_lock, &irqL);
+}
+#endif
+
 /* the P2P channel list of the set in force: one generation for a whole frame */
 struct p2p_channels rtw_rfctl_chlist(struct rf_ctl_t *rfctl)
 {
@@ -1096,7 +1117,7 @@ struct rtw_chset_gen *rtw_rfctl_chset_build(_adapter *adapter, u8 chplan)
 	return gen;
 }
 
-/* the set, its count and the P2P list change as one; frees @gen */
+/* the set, its count and the P2P list change as one, the word of its plan unnamed; frees @gen */
 void rtw_rfctl_chset_publish(struct rf_ctl_t *rfctl, struct rtw_chset_gen *gen)
 {
 	_irqL irqL;
@@ -1105,6 +1126,7 @@ void rtw_rfctl_chset_publish(struct rf_ctl_t *rfctl, struct rtw_chset_gen *gen)
 	_rtw_memcpy(rfctl->channel_set, gen->set, sizeof(rfctl->channel_set));
 	rfctl->max_chan_nums = gen->num;
 	rfctl->channel_list = gen->list;
+	rfctl->reg_plan = RTW_REGD_PLAN_UNNAMED;	/* until set_chplan_hdl() names it (rtw_rfctl_chset_plan()) */
 	_exit_critical_bh(&rfctl->chset_lock, &irqL);
 
 	rtw_mfree((u8 *)gen, sizeof(*gen));
@@ -15381,7 +15403,6 @@ static int rtw_scan_ch_decision(_adapter *padapter, struct rtw_ieee80211_channel
 static void sitesurvey_res_reset(_adapter *adapter, struct sitesurvey_parm *parm)
 {
 	struct ss_res *ss = &adapter->mlmeextpriv.sitesurvey_res;
-	RT_CHANNEL_INFO *chset = adapter_to_chset(adapter);
 	int i;
 
 	ss->bss_cnt = 0;
@@ -15413,8 +15434,7 @@ static void sitesurvey_res_reset(_adapter *adapter, struct sitesurvey_parm *parm
 					 );
 
 #ifdef CONFIG_DFS
-	for (i = 0; i < MAX_CHANNEL_NUM; i++)
-		chset[i].hidden_bss_cnt = 0;
+	rtw_rfctl_chset_hidden_reset(adapter_to_rfctl(adapter));
 #endif
 
 	ss->bw = parm->bw;
@@ -17270,7 +17290,7 @@ void change_band_update_ie(_adapter *padapter, WLAN_BSSID_EX *pnetwork, u8 ch)
 		if ((pmlmepriv->htpriv.ht_option == _TRUE)
 			&& REGSTY_IS_11AC_ENABLE(&padapter->registrypriv)
 			&& is_supported_vht(padapter->registrypriv.wireless_mode)
-			&& (!rfctl->country_ent || COUNTRY_CHPLAN_EN_11AC(rfctl->country_ent))
+			&& rtw_rfctl_country_en_11ac(rfctl)
 		) {
 			if (REGSTY_IS_11AC_AUTO(&padapter->registrypriv)
 				|| pmlmepriv->ori_vht_en)
@@ -17713,7 +17733,25 @@ static u8 set_chplan_user_refuse(struct rf_ctl_t *rfctl, unsigned int user)
 	return H2C_PARAMETERS_ERROR;
 }
 
+/*
+ * The command thread's handler of a change of the channel plan: the change
+ * runs whole under chplan_mutex (drv_types.h), as it does where its caller
+ * makes it (_rtw_set_chplan_cmd(), rtw_set_chplan_user_cmd()).
+ */
 u8 set_chplan_hdl(_adapter *padapter, unsigned char *pbuf)
+{
+	struct rf_ctl_t *rfctl = adapter_to_rfctl(padapter);
+	u8 res;
+
+	_enter_critical_mutex_lock(&rfctl->chplan_mutex, NULL);
+	res = set_chplan_locked(padapter, pbuf);
+	_exit_critical_mutex(&rfctl->chplan_mutex, NULL);
+
+	return res;
+}
+
+/* a change of the channel plan; the caller holds chplan_mutex */
+u8 set_chplan_locked(_adapter *padapter, unsigned char *pbuf)
 {
 	struct SetChannelPlan_param *setChannelPlan_param;
 	struct rf_ctl_t *rfctl = adapter_to_rfctl(padapter);

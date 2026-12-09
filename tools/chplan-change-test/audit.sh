@@ -27,10 +27,13 @@
 #      (an IBSS, an AP) beacons only where the set lets it transmit first on
 #      every channel its width covers (rtw_rfctl_chset_can_beacon(), by the
 #      rule of the set, rtw_chset_ch_rule());
-#   5. set_chplan_hdl() builds the next channel set aside and publishes it:
+#   5. set_chplan_locked() builds the next channel set aside and publishes it:
 #      it fills nothing in place, and the count has no other writer;
-#   6. a channel plan command is carried out by its caller only when it was
-#      not queued;
+#   6. a change of the plan runs whole under chplan_mutex (set_chplan_hdl()
+#      over set_chplan_locked()); its caller makes it only when no command
+#      thread runs, asked under chplan_mutex, which the thread takes to say
+#      that it runs and that it stops; dump_cur_chset() reads the plan under
+#      it, and the other readers of its country read the word once;
 #   7. every step of a scan asks rtw_scan_step() with the channel set in
 #      force, the steps of an in-driver P2P scan (the operating channel of an
 #      invitation, the social channels) too;
@@ -246,7 +249,7 @@ audit() {
 		echo "the wiphy's flags must be written by the notifier, the wiphy's setup and the work only (wifi_regd.c: $n uses of rtw_regd_apply_flags(), want its definition and 3 calls; outside it: $n2, want 0)"
 		bad=1
 	}
-	body "$mlme" '^u8 set_chplan_hdl\(_adapter \*padapter, unsigned char \*pbuf\)$' | code | awk '
+	body "$mlme" '^u8 set_chplan_locked\(_adapter \*padapter, unsigned char \*pbuf\)$' | code | awk '
 		/^\trtw_regd_flags_follow\(rfctl\);$/ { f++ }
 		/rtw_regd_apply_flags|->flags/ { w++ }
 		/^\tgen = rtw_rfctl_chset_build\(padapter, / { b = NR }
@@ -256,7 +259,7 @@ audit() {
 		/^\trtw_rfctl_chset_publish\(rfctl, gen\);$/ { q = NR; nq++ }
 		/init_channel_set\(|init_channel_list\(|->channel_set|->max_chan_nums|->channel_list/ { raw++ }
 		END { exit !(f == 1 && !w && b && c && e > c && p > c && q > e && q > p && nq == 1 && !raw) }' || {
-		echo "rtw_mlme_ext.c: set_chplan_hdl() must build the next channel set aside, name the plan, publish the set in one step, and leave the wiphy's flags to the work it schedules"
+		echo "rtw_mlme_ext.c: set_chplan_locked() must build the next channel set aside, name the plan, publish the set in one step, and leave the wiphy's flags to the work it schedules"
 		bad=1
 	}
 
@@ -361,16 +364,67 @@ audit() {
 		bad=1
 	}
 
-	# 6. the command
+	# 6. one change of the plan at a time; outside the command thread only while no thread runs
+	body "$mlme" '^u8 set_chplan_hdl\(_adapter \*padapter, unsigned char \*pbuf\)$' | code | awk '
+		/^\t_enter_critical_mutex_lock\(&rfctl->chplan_mutex, NULL\);$/ { l = NR }
+		/^\tres = set_chplan_locked\(padapter, pbuf\);$/ { c = NR }
+		/^\t_exit_critical_mutex\(&rfctl->chplan_mutex, NULL\);$/ { u = NR }
+		END { exit !(l && c == l + 1 && u == c + 1) }' || {
+		echo "rtw_mlme_ext.c: set_chplan_hdl() must run the change (set_chplan_locked()) under chplan_mutex"
+		bad=1
+	}
+	n=$(grep -rh 'set_chplan_locked(' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | code | grep -Evc '^u8 set_chplan_locked\(')
+	[ "$n" = 2 ] || {
+		echo "set_chplan_locked() is called in $n places, want 2 (set_chplan_hdl() and _rtw_set_chplan_cmd(), each under chplan_mutex)"
+		bad=1
+	}
+	body "$cmd" '^thread_return rtw_cmd_thread\(thread_context context\)$' | code | awk '
+		{ line[NR] = $0 }
+		/cmdthd_running/ && /ATOMIC_SET/ { s[++ns] = NR }
+		END {
+			if (ns != 2)
+				exit 1
+			for (i = 1; i <= ns; i++)
+				if (line[s[i] - 1] != "\t_enter_critical_mutex_lock(&rfctl->chplan_mutex, NULL);" ||
+				    line[s[i] + 1] != "\t_exit_critical_mutex(&rfctl->chplan_mutex, NULL);")
+					exit 1
+		}' || {
+		echo "rtw_cmd.c: rtw_cmd_thread() must say that it runs, and that it stops, under chplan_mutex"
+		bad=1
+	}
+	n=$(grep -rh 'cmdthd_running' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | code | grep -c 'ATOMIC_SET')
+	[ "$n" = 2 ] || {
+		echo "the flag of the command thread is set in $n places, want 2 (the start and the stop of rtw_cmd_thread())"
+		bad=1
+	}
+	body "$cmd" '^static bool rtw_cmd_thread_runs\(_adapter \*adapter\)$' | code | grep -qx '	return ATOMIC_READ(&GET_PRIMARY_ADAPTER(adapter)->cmdpriv.cmdthd_running) == _TRUE;' || {
+		echo "rtw_cmd.c: rtw_cmd_thread_runs() must ask the primary adapter's command thread, the one every adapter queues to"
+		bad=1
+	}
 	body "$cmd" '^u8 _rtw_set_chplan_cmd\(' | code | awk '
-		/^\t\tres = rtw_enqueue_cmd\(pcmdpriv, cmdobj\);$/ { e = NR }
-		/^\t\tqueued = res == _SUCCESS;$/ { q = NR; nq++ }
-		/queued[ \t]*=[^=]/ { aq++ }
-		/^\t\tif \(!queued && \(flags & RTW_CMDF_WAIT_ACK\)\) \{$/ { f = NR }
-		/if \(res != _SUCCESS && \(flags & RTW_CMDF_WAIT_ACK\)\)/ { old++ }
-		/set_chplan_hdl\(/ { h[++nh] = NR }
-		END { exit !(e && q == e + 1 && nq == 1 && aq == 1 && f > q && !old && nh == 2 && h[1] < e && h[2] > f) }' || {
-		echo "rtw_cmd.c: _rtw_set_chplan_cmd() must change the plan in the caller only with RTW_CMDF_DIRECTLY or when the command was not queued"
+		/^\t\t_enter_critical_mutex_lock\(&rfctl->chplan_mutex, NULL\);$/ { l = NR; nl++ }
+		l && NR == l + 1 && /^\t\tif \(!rtw_cmd_thread_runs\(adapter\)\) \{$/ { a = NR }
+		/^\t\t\tif \(H2C_SUCCESS != set_chplan_locked\(adapter, \(u8 \*\)parm\)\)$/ { h = NR }
+		h && !uh && /^\t\t\t_exit_critical_mutex\(&rfctl->chplan_mutex, NULL\);$/ { uh = NR }
+		/^\t\tres = rtw_enqueue_cmd\(pcmdpriv, cmdobj\);$/ { e = NR; ne++ }
+		e && NR == e + 1 && /^\t\t_exit_critical_mutex\(&rfctl->chplan_mutex, NULL\);$/ { ue = NR }
+		/set_chplan_hdl\(/ { nh++; hh = NR }
+		/set_chplan_locked\(/ { nc++ }
+		END { exit !(nl == 1 && a && h > a && uh > h && e > uh && ne == 1 && ue && nh == 1 && hh < l && nc == 1) }' || {
+		echo "rtw_cmd.c: _rtw_set_chplan_cmd() must ask whether the command thread runs under chplan_mutex, make the change there when none does, and queue the command to the one that does before it lets go"
+		bad=1
+	}
+	body "$mlme" '^void dump_cur_chset\(void \*sel, struct rf_ctl_t \*rfctl\)$' | code | awk '
+		/^\t_enter_critical_mutex_lock\(&rfctl->chplan_mutex, NULL\);$/ { l = NR }
+		/RTW_PRINT_SEL|dump_country_chplan|dump_chset\(|rtw_rfctl_chset_snapshot|country_ent|ChannelPlan|regd_name/ { if (!f) f = NR; z = NR }
+		/^\t_exit_critical_mutex\(&rfctl->chplan_mutex, NULL\);$/ { u = NR }
+		END { exit !(l && f > l && u > z) }' || {
+		echo "rtw_mlme_ext.c: dump_cur_chset() must print the words of the plan and its set of one change, under chplan_mutex"
+		bad=1
+	}
+	n=$(grep -rhE 'COUNTRY_CHPLAN_EN_11AC\(rfctl->country_ent\)|dump_country_chplan\(m, rfctl->country_ent\)' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | code | grep -c .)
+	[ "$n" = 0 ] || {
+		echo "the country of the plan is tested and then used by $n reader(s) outside chplan_mutex: read it once (rtw_rfctl_country_en_11ac())"
 		bad=1
 	}
 
@@ -594,7 +648,7 @@ selftest() {
 	neg "the handler names the plan before the next set could be built" $m 's/(\tgen = rtw_rfctl_chset_build\(padapter, [^\n]*\n\tif \(!gen\)\n\t\treturn H2C_CMD_FAIL;\n\n)(\trfctl->country_ent = [^\n]*\n\trfctl->ChannelPlan = [^\n]*\n\n)/$2$1/'
 	neg "the work is not stopped where the RF state is torn down" $m 's/\trtw_regd_flags_stop\(rfctl\);\n//'
 	neg "the publish copies the set outside the lock" $m 's/(void rtw_rfctl_chset_publish\(struct rf_ctl_t \*rfctl, struct rtw_chset_gen \*gen\)\n\{\n\t_irqL irqL;\n\n)\t_enter_critical_bh\(&rfctl->chset_lock, &irqL\);\n(.*?)\t_exit_critical_bh\(&rfctl->chset_lock, &irqL\);\n/$1$2/s'
-	neg "the publish frees the next set under the lock" $m 's/(\trfctl->channel_list = gen->list;\n)(\t_exit_critical_bh\(&rfctl->chset_lock, &irqL\);\n)\n(\trtw_mfree\(\(u8 \*\)gen, sizeof\(\*gen\)\);\n)/$1$3$2/'
+	neg "the publish frees the next set under the lock" $m 's/(\trfctl->reg_plan = RTW_REGD_PLAN_UNNAMED;[^\n]*\n)(\t_exit_critical_bh\(&rfctl->chset_lock, &irqL\);\n)\n(\trtw_mfree\(\(u8 \*\)gen, sizeof\(\*gen\)\);\n)/$1$3$2/'
 	neg "the beacon of a scan flips a channel to active outside the lock" $m 's/(\t\t\/\* the search and the entry it finds are of one channel set only under its lock \(drv_types\.h\) \*\/\n)\t\t_enter_critical_bh\(&rfctl->chset_lock, &irqL\);\n(\t\tch_set_idx = rtw_chset_search_ch\(rfctl->channel_set, bss_ch\);\n)/$1$2\t\t_enter_critical_bh(&rfctl->chset_lock, &irqL);\n/'
 	neg "the beacon of a scan prints under the lock" $m 's/(\t\t\t\trfctl->channel_set\[ch_set_idx\]\.ScanType = SCAN_ACTIVE;\n)/$1\t\t\t\tRTW_INFO("active\\n");\n/'
 	neg "a reader outside the command thread reads the set without the lock" $m 's/(bool rtw_rfctl_chset_has_ch\(struct rf_ctl_t \*rfctl, u32 ch\)\n\{\n\t_irqL irqL;\n\tbool has;\n\n)\t_enter_critical_bh\(&rfctl->chset_lock, &irqL\);\n(\thas = [^\n]*\n)\t_exit_critical_bh\(&rfctl->chset_lock, &irqL\);\n/$1$2/'
@@ -646,8 +700,19 @@ selftest() {
 	neg "the rule of the set clears radar detection with the DFS region unknown" $m 's/(\tdfs = rtw_is_dfs_ch\(ch\);\n#endif\n#if defined\(CONFIG_DFS_MASTER\)\n)\tif \(!rtw_odm_dfs_domain_unknown\(dvobj\)\)\n/$1\tif (1)\n/'
 
 	d=core/rtw_cmd.c
-	neg "a command that is late is carried out by its caller as well" $d 's/\t\tif \(!queued && \(flags & RTW_CMDF_WAIT_ACK\)\) \{/\t\tif (res != _SUCCESS \&\& (flags \& RTW_CMDF_WAIT_ACK)) {/'
-	neg "whether the command was queued is taken after the wait" $d 's/(\t\tres = rtw_enqueue_cmd\(pcmdpriv, cmdobj\);\n)\t\tqueued = res == _SUCCESS;\n(.*?)(\t\t\tif \(sctx\.status != RTW_SCTX_DONE_SUCCESS\)\n\t\t\t\tres = _FAIL;\n\t\t\}\n)(.*?\t\tif \(!queued && )/$1$2$3\t\tqueued = res == _SUCCESS;\n$4/s'
+	neg "the handler runs the change outside chplan_mutex" $m 's/(\tu8 res;\n\n)\t_enter_critical_mutex_lock\(&rfctl->chplan_mutex, NULL\);\n/$1/'
+	neg "a third way into the change" $d 's/\z/\nvoid rtw_chplan_elsewhere(_adapter *adapter, u8 *parm)\n{\n\tset_chplan_locked(adapter, parm);\n}\n/'
+	neg "the thread says it runs outside chplan_mutex" $d 's/\t_enter_critical_mutex_lock\(&rfctl->chplan_mutex, NULL\);\n(\tATOMIC_SET\(&\(pcmdpriv->cmdthd_running\), _TRUE\);\n)/$1/'
+	neg "the thread says it stops outside chplan_mutex" $d 's/\t_enter_critical_mutex_lock\(&rfctl->chplan_mutex, NULL\);\n(\tATOMIC_SET\(&\(pcmdpriv->cmdthd_running\), _FALSE\);\n)/$1/'
+	neg "the flag of the thread is cleared elsewhere" $d 's/\z/\nvoid rtw_cmd_thread_gone(struct cmd_priv *pcmdpriv)\n{\n\tATOMIC_SET(&(pcmdpriv->cmdthd_running), _FALSE);\n}\n/'
+	neg "the caller asks whether the thread runs before it takes chplan_mutex" $d 's/(\t\t_enter_critical_mutex_lock\(&rfctl->chplan_mutex, NULL\);\n)(\t\tif \(!rtw_cmd_thread_runs\(adapter\)\) \{\n)/$2$1/'
+	neg "the caller queues the command after it let go of chplan_mutex" $d 's/(\t\tres = rtw_enqueue_cmd\(pcmdpriv, cmdobj\);\n)(\t\t_exit_critical_mutex\(&rfctl->chplan_mutex, NULL\);\n)/$2$1/'
+	neg "the caller makes the change by the handler, which takes the mutex it holds" $d 's/\t\t\tif \(H2C_SUCCESS != set_chplan_locked\(adapter, \(u8 \*\)parm\)\)/\t\t\tif (H2C_SUCCESS != set_chplan_hdl(adapter, (u8 *)parm))/'
+	neg "the caller asks its own adapter whether the thread runs" $d 's/GET_PRIMARY_ADAPTER\(adapter\)->cmdpriv\.cmdthd_running/adapter->cmdpriv.cmdthd_running/'
+	neg "the proc file prints the plan outside chplan_mutex" $m 's/(\t\/\* the words of the plan, its TX power regd and its set, of one change[^\n]*\n)\t_enter_critical_mutex_lock\(&rfctl->chplan_mutex, NULL\);\n/$1/'
+	neg "a reader tests the country of the plan and then uses it again" $m 's/rtw_rfctl_country_en_11ac\(rfctl\)/(!rfctl->country_ent || COUNTRY_CHPLAN_EN_11AC(rfctl->country_ent))/'
+	neg "a scan resets the hidden BSS counters outside the lock" $m 's/(static void rtw_rfctl_chset_hidden_reset\(struct rf_ctl_t \*rfctl\)\n\{\n\t_irqL irqL;\n\tint i;\n\n)\t_enter_critical_bh\(&rfctl->chset_lock, &irqL\);\n(.*?)\t_exit_critical_bh\(&rfctl->chset_lock, &irqL\);\n/$1$2/s'
+	neg "a scan resets the hidden BSS counters itself" $m 's/\trtw_rfctl_chset_hidden_reset\(adapter_to_rfctl\(adapter\)\);\n/\t{\n\t\tRT_CHANNEL_INFO *chset = adapter_to_chset(adapter);\n\n\t\tfor (i = 0; i < MAX_CHANNEL_NUM; i++)\n\t\t\tchset[i].hidden_bss_cnt = 0;\n\t}\n/'
 
 	neg "the chip info is read again while the adapter runs, and the plan of load time chosen again" $d 's/\z/\nvoid rtw_reread_chip_info(_adapter *padapter)\n{\n\trtw_hal_read_chip_info(padapter);\n}\n/'
 	neg "the re-read of the MP test mode is built into every module" $d 's/(#ifdef CONFIG_RF_POWER_TRIM\n)(\t\t\tif \(!IS_HARDWARE_TYPE_8814A\(padapter\)[^\n]*\n[^\n]*\n\t\t\t\trtw_hal_read_chip_info\(padapter\);\n\t\t\t\}\n)(#endif \/\*CONFIG_RF_POWER_TRIM\*\/\n)(.*)\z/$1$3$4\n#ifdef CONFIG_RF_POWER_TRIM\nvoid rtw_reread_chip_info(_adapter *padapter)\n{\n\t\t\t\trtw_hal_read_chip_info(padapter);\n}\n#endif\n/s'

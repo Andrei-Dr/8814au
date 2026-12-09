@@ -948,7 +948,10 @@ struct rf_ctl_t {
 	 * (rtw_regd_applied()). reg_plan is the word of the channel set in
 	 * force: written under chset_lock (below) at the end of every change
 	 * of the plan, when the channel set and the TX power follow it, and
-	 * where the plan is chosen at load time. reg_applied is what ethtool
+	 * where the plan is chosen at load time. Between the publish of a set
+	 * and that write it is RTW_REGD_PLAN_UNNAMED (rtw_chplan_rules.h),
+	 * stored with the set: a copy never pairs a set with the word of
+	 * another plan. reg_applied is what ethtool
 	 * -S reads: whoever writes the wiphy's channel flags copies reg_plan
 	 * there behind them (rtw_regd_apply_flags()), so it changes last.
 	 */
@@ -961,18 +964,35 @@ struct rf_ctl_t {
 	 * (rtw_rfctl_chset_publish()): nobody sees a set that is half the old
 	 * plan and half the new one.
 	 *
-	 * Whoever can run outside the command thread reads them, and writes
-	 * an entry's counters, under chset_lock for as long as it uses what it
-	 * found: a search and the entry it returned are of one generation only
-	 * inside the lock (the rtw_rfctl_chset_*() calls of rtw_mlme_ext.c do
-	 * that; none hands out an index). The steps of a scan, which only the
-	 * command thread runs, read without it: that thread is the one that
-	 * changes the plan. Nothing sleeps, allocates or prints while it holds
-	 * the lock, and no other lock is taken inside it.
+	 * Whoever can run outside the command thread reads them, and
+	 * everybody writes an entry's counters, under chset_lock for as long
+	 * as it uses what it found: a search and the entry it returned are of
+	 * one generation only inside the lock (the rtw_rfctl_chset_*() calls
+	 * of rtw_mlme_ext.c do that; none hands out an index). Nothing sleeps,
+	 * allocates or prints while it holds the lock, and no other lock is
+	 * taken inside it.
+	 *
+	 * A change of the plan (set_chplan_locked(): country_ent, ChannelPlan,
+	 * the set, the TX power regd_name, reg_plan) runs whole under
+	 * chplan_mutex, so two changes never interleave. It runs on the
+	 * command thread (set_chplan_hdl()), or, while no command thread
+	 * runs, in the caller: _rtw_set_chplan_cmd() asks whether one runs
+	 * under chplan_mutex and makes the change before it lets go, and
+	 * rtw_cmd_thread() says that it runs, and that it stops, under
+	 * chplan_mutex too; cfg80211's notifier makes it only while there
+	 * never was a thread, under RTNL as the first start of the thread
+	 * (rtw_regd_user_how()). So while a command thread runs, it is the
+	 * only writer of the set, and the steps of a scan, which only that
+	 * thread runs, read without chset_lock. A reader that may sleep and
+	 * wants the words of the plan and its set of one change takes
+	 * chplan_mutex (dump_cur_chset()); one that may not reads the word
+	 * it needs once (rtw_rfctl_country_en_11ac()), or the set and reg_plan
+	 * together (rtw_rfctl_chset_snapshot_plan()).
 	 *
 	 * tools/chplan-change-test holds every function that names these
 	 * fields to its class.
 	 */
+	_mutex chplan_mutex;
 	_lock chset_lock;
 	u8 max_chan_nums;
 	RT_CHANNEL_INFO channel_set[MAX_CHANNEL_NUM];
@@ -1873,6 +1893,18 @@ struct _ADAPTER {
 #endif
 
 #define adapter_to_chset(adapter) (adapter_to_rfctl((adapter))->channel_set)
+
+/*
+ * May the plan in force use 11ac? One read of its country, for readers
+ * outside chplan_mutex: a plan set by number has none, and a test and a use
+ * that read it twice could see a change store NULL between them.
+ */
+static inline bool rtw_rfctl_country_en_11ac(struct rf_ctl_t *rfctl)
+{
+	const struct country_chplan *ent = READ_ONCE(rfctl->country_ent);
+
+	return !ent || COUNTRY_CHPLAN_EN_11AC(ent);
+}
 
 #define mlme_to_adapter(mlme) container_of((mlme), struct _ADAPTER, mlmepriv)
 #define tdls_info_to_adapter(tdls) container_of((tdls), struct _ADAPTER, tdlsinfo)

@@ -105,6 +105,13 @@ mutant "a probe request on a channel the scan was started on as passive" \
 mutant "no channel is scanned actively" \
 	's/\treturn set_passive \|\| req_passive \? RTW_SCAN_STEP_PASSIVE : RTW_SCAN_STEP_ACTIVE;/\treturn RTW_SCAN_STEP_PASSIVE;/'
 
+mutant "a copy between a publish and the naming of its plan gives ethtool a word" \
+	's/\treturn plan != RTW_REGD_PLAN_UNNAMED;/\treturn true;/'
+mutant "no word of a plan is ever given to ethtool" \
+	's/\treturn plan != RTW_REGD_PLAN_UNNAMED;/\treturn false;/'
+mutant "the unnamed word is one a plan can have" \
+	's/#define RTW_REGD_PLAN_UNNAMED\t0xffffffffu/#define RTW_REGD_PLAN_UNNAMED\t0x00ffffffu/'
+
 rm -rf "$tmp"
 echo "$((total - fail)) of $total mutants killed"
 [ "$fail" -eq 0 ]

@@ -9,8 +9,9 @@
 #   locked               every use is inside chset_lock, and the locked
 #                        section does not print, allocate, sleep or take
 #                        another lock
-#   thread-only          run by the command thread only, which is the one that
-#                        changes the plan: reads without the lock
+#   thread-only          run by the command thread only, which is the only
+#                        writer of the plan while it runs (chplan_mutex,
+#                        include/drv_types.h): reads without the lock
 #   before-registration  runs before anything can reach the adapter
 #   not-built            no configuration of this tree compiles it, a switch
 #                        of the Makefile included; its symbols (all of them)
@@ -29,12 +30,12 @@ locked                core/rtw_mlme_ext.c             rtw_rfctl_chset_plan
 locked                core/rtw_mlme_ext.c             rtw_rfctl_chlist
 locked                core/rtw_mlme_ext.c             rtw_rfctl_sup_ch
 locked                core/rtw_mlme_ext.c             rtw_rfctl_chset_publish
+locked                core/rtw_mlme_ext.c             rtw_rfctl_chset_hidden_reset
 locked                core/rtw_mlme_ext.c             report_survey_event
 locked                core/rtw_mlme_ext.c             sitesurvey_rx_count_flush
 locked                core/rtw_p2p.c                  rtw_p2p_ch_inclusion
 locked                os_dep/linux/ioctl_linux.c      rtw_wx_get_range
 thread-only           core/rtw_mlme_ext.c             rtw_scan_ch_decision
-thread-only           core/rtw_mlme_ext.c             sitesurvey_res_reset
 thread-only           core/rtw_mlme_ext.c             sitesurvey_pick_ch_behavior
 before-registration   core/rtw_mlme.c                 _rtw_init_mlme_priv
 before-registration   core/rtw_mlme_ext.c             rtw_rfctl_init

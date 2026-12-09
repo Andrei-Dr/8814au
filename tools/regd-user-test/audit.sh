@@ -179,7 +179,7 @@ audit() {
 	}
 
 	# 6. the handler
-	awk '/^u8 set_chplan_hdl\(_adapter \*padapter, unsigned char \*pbuf\)$/ { p = 1; next }
+	awk '/^u8 set_chplan_locked\(_adapter \*padapter, unsigned char \*pbuf\)$/ { p = 1; next }
 	     p && /^\tif \(setChannelPlan_param->user_hint\) \{$/ { u = NR }
 	     p && /^\t\tclear_bit\(RTW_REGD_USER_QUEUED, &rfctl->regd_user_queued\);$/ { qc = NR }
 	     p && qc && NR == qc + 1 && /^\t\tsmp_mb__after_atomic\(\);$/ { qb = NR }
@@ -305,8 +305,8 @@ audit() {
 		bad=1
 	}
 	n=$(grep -rhE 'reg_plan[[:space:]]*=[^=]' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | grep -Evc '^[[:space:]]*(/\*|\*([[:space:]/]|$))')
-	[ "$n" = 2 ] || {
-		echo "the plan of the channel set is written in $n places, want 2 (hal_com_record_channel_plan() and rtw_rfctl_chset_plan())"
+	[ "$n" = 3 ] || {
+		echo "the plan of the channel set is written in $n places, want 3 (hal_com_record_channel_plan(), rtw_rfctl_chset_plan(), and rtw_rfctl_chset_publish(), which unnames it with the set)"
 		bad=1
 	}
 	awk '/^void rtw_rfctl_chset_plan\(struct rf_ctl_t \*rfctl, u32 plan\)$/ { p = 1; next }
@@ -315,6 +315,13 @@ audit() {
 	     p && /^\t_exit_critical_bh\(&rfctl->chset_lock, &irqL\);$/ { u = NR }
 	     p && /^\}/ { exit }
 	     END { exit !(l && w == l + 1 && u == w + 1) }' "$mlme" &&
+	awk '/^void rtw_rfctl_chset_publish\(struct rf_ctl_t \*rfctl, struct rtw_chset_gen \*gen\)$/ { p = 1; next }
+	     p && /^\t_enter_critical_bh\(&rfctl->chset_lock, &irqL\);$/ { l = NR }
+	     p && /^\t_rtw_memcpy\(rfctl->channel_set, gen->set, sizeof\(rfctl->channel_set\)\);$/ { c = NR }
+	     p && /^\trfctl->reg_plan = RTW_REGD_PLAN_UNNAMED;/ { w = NR }
+	     p && /^\t_exit_critical_bh\(&rfctl->chset_lock, &irqL\);$/ { u = NR }
+	     p && /^\}/ { exit }
+	     END { exit !(l && c > l && w > l && u > c && u > w) }' "$mlme" &&
 	awk '/^u8 rtw_rfctl_chset_snapshot_plan\(struct rf_ctl_t \*rfctl, RT_CHANNEL_INFO \*out, u32 \*plan\)$/ { p = 1; next }
 	     p && /^\t_enter_critical_bh\(&rfctl->chset_lock, &irqL\);$/ { l = NR }
 	     p && /^\t_rtw_memcpy\(out, rfctl->channel_set, sizeof\(rfctl->channel_set\)\);$/ { c = NR }
@@ -322,16 +329,17 @@ audit() {
 	     p && /^\t_exit_critical_bh\(&rfctl->chset_lock, &irqL\);$/ { u = NR }
 	     p && /^\}/ { exit }
 	     END { exit !(l && c > l && r > l && u > c && u > r) }' "$mlme" || {
-		echo "rtw_mlme_ext.c: the plan of the channel set must be written, and read together with the set, under the lock of the set"
+		echo "rtw_mlme_ext.c: the plan of the channel set must be written, unnamed with each new set, and read together with the set, under the lock of the set"
 		bad=1
 	}
 	awk '/^void rtw_regd_apply_flags\(struct wiphy \*wiphy\)$/ { p = 1; next }
 	     p && /^\tnum = rtw_rfctl_chset_snapshot_plan\(rfctl, set, &plan\);$/ { s = NR }
 	     p && /^\t\t\t\tch->flags = flags;$/ { f = NR }
-	     p && /^\tsmp_store_release\(&rfctl->reg_applied, plan\);$/ { r = NR }
+	     p && /^\tif \(rtw_regd_plan_named\(plan\)\)$/ { g = NR }
+	     p && /^\t\tsmp_store_release\(&rfctl->reg_applied, plan\);$/ { r = NR }
 	     p && /^\}/ { e = NR; exit }
-	     END { exit !(s && f > s && r > f && e == r + 1) }' "$regd" || {
-		echo "wifi_regd.c: rtw_regd_apply_flags() must take the channel set and its plan as one copy and store the plan for ethtool -S as its last step, behind the flags, with a release"
+	     END { exit !(s && f > s && g > f && r == g + 1 && e == r + 1) }' "$regd" || {
+		echo "wifi_regd.c: rtw_regd_apply_flags() must take the channel set and its plan as one copy and store the plan for ethtool -S as its last step, behind the flags, with a release, and only a named one"
 		bad=1
 	}
 	n=$(grep -rhE 'regd_cmdthd_seen' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | grep -Evc '^[[:space:]]*(/\*|\*([[:space:]/]|$))')
@@ -510,6 +518,10 @@ selftest() {
 	neg "reg_country is called a state" $s 's/^RTW_STAT\(reg_country, gauge, device, code, policy,/RTW_STAT(reg_country, gauge, device, state, policy,/m'
 
 	neg "the country the user asked for is written elsewhere, by a statement that starts with a dereference" hal/hal_com.c 's/\z/\nstatic void elsewhere(struct rf_ctl_t *rfctl)\n{\n\t*&rfctl->regd_user = 0;\n}\n/'
+
+	neg "a new channel set keeps the word of the plan before it" core/rtw_mlme_ext.c 's/\trfctl->reg_plan = RTW_REGD_PLAN_UNNAMED;[^\n]*\n//'
+	neg "a new channel set unnames its plan outside the lock of the set" core/rtw_mlme_ext.c 's/(\trfctl->reg_plan = RTW_REGD_PLAN_UNNAMED;[^\n]*\n)(\t_exit_critical_bh\(&rfctl->chset_lock, &irqL\);\n)/$2$1/'
+	neg "the flag writer reports a plan that is not named" os_dep/linux/wifi_regd.c 's/\tif \(rtw_regd_plan_named\(plan\)\)\n\t\tsmp_store_release/\tsmp_store_release/'
 	rm -rf "$tmp"
 	echo "regd-user-test audit: $((total - fail)) of $total negative tests caught"
 	[ "$fail" -eq 0 ]

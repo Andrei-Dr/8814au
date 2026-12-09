@@ -605,6 +605,7 @@ thread_return rtw_cmd_thread(thread_context context)
 	void (*pcmd_callback)(_adapter *dev, struct cmd_obj *pcmd);
 	PADAPTER padapter = (PADAPTER)context;
 	struct cmd_priv *pcmdpriv = &(padapter->cmdpriv);
+	struct rf_ctl_t *rfctl = adapter_to_rfctl(padapter);
 	struct drvextra_cmd_parm *extra_parm = NULL;
 	_irqL irqL;
 
@@ -612,7 +613,10 @@ thread_return rtw_cmd_thread(thread_context context)
 
 	pcmdbuf = pcmdpriv->cmd_buf;
 	prspbuf = pcmdpriv->rsp_buf;
+	/* no change of the channel plan is under way outside this thread from here on (drv_types.h, chplan_mutex) */
+	_enter_critical_mutex_lock(&rfctl->chplan_mutex, NULL);
 	ATOMIC_SET(&(pcmdpriv->cmdthd_running), _TRUE);
+	_exit_critical_mutex(&rfctl->chplan_mutex, NULL);
 	_rtw_up_sema(&pcmdpriv->start_cmdthread_sema);
 
 
@@ -774,8 +778,14 @@ post_process:
 	rtw_unregister_cmd_alive(padapter);
 #endif
 
-	/* to avoid enqueue cmd after free all cmd_obj */
+	/*
+	 * to avoid enqueue cmd after free all cmd_obj; under chplan_mutex, so
+	 * a change of the channel plan queued to this thread is in the queue
+	 * before the drain below, or made by its caller after this
+	 */
+	_enter_critical_mutex_lock(&rfctl->chplan_mutex, NULL);
 	ATOMIC_SET(&(pcmdpriv->cmdthd_running), _FALSE);
+	_exit_critical_mutex(&rfctl->chplan_mutex, NULL);
 
 	/* free all cmd_obj resources */
 	do {
@@ -1601,7 +1611,7 @@ u8 rtw_joinbss_cmd(_adapter  *padapter, struct wlan_network *pnetwork)
 	if (phtpriv->ht_option
 		&& REGSTY_IS_11AC_ENABLE(pregistrypriv)
 		&& is_supported_vht(pregistrypriv->wireless_mode)
-		&& (!rfctl->country_ent || COUNTRY_CHPLAN_EN_11AC(rfctl->country_ent))
+		&& rtw_rfctl_country_en_11ac(rfctl)
 	) {
 		rtw_restructure_vht_ie(padapter, &pnetwork->network.IEs[0], &psecnetwork->IEs[0],
 			pnetwork->network.IELength, &psecnetwork->IELength);
@@ -2486,15 +2496,20 @@ exit:
 	return res;
 }
 
+/* does the command thread run (the primary adapter's, which every adapter queues to)? */
+static bool rtw_cmd_thread_runs(_adapter *adapter)
+{
+	return ATOMIC_READ(&GET_PRIMARY_ADAPTER(adapter)->cmdpriv.cmdthd_running) == _TRUE;
+}
+
 u8 _rtw_set_chplan_cmd(_adapter *adapter, int flags, u8 chplan, const struct country_chplan *country_ent, u8 swconfig)
 {
 	struct cmd_obj *cmdobj;
 	struct	SetChannelPlan_param *parm;
 	struct cmd_priv *pcmdpriv = &adapter->cmdpriv;
+	struct rf_ctl_t *rfctl = adapter_to_rfctl(adapter);
 	struct submit_ctx sctx;
 	u8 res = _SUCCESS;
-	bool queued;
-
 
 	/* check if allow software config */
 	if (swconfig && rtw_hal_is_disable_sw_channel_plan(adapter) == _TRUE) {
@@ -2527,9 +2542,26 @@ u8 _rtw_set_chplan_cmd(_adapter *adapter, int flags, u8 chplan, const struct cou
 			res = _FAIL;
 		rtw_mfree((u8 *)parm, sizeof(*parm));
 	} else {
-		/* need enqueue, prepare cmd_obj and enqueue */
+		/*
+		 * Who makes the change is asked under chplan_mutex, which the
+		 * command thread takes to say that it runs and that it stops
+		 * (drv_types.h): with no thread, it is made here before the
+		 * mutex is let go, so no thread starts beside it; with one, the
+		 * command is queued before that thread can stop, so the thread
+		 * runs it or its drain drops it.
+		 */
+		_enter_critical_mutex_lock(&rfctl->chplan_mutex, NULL);
+		if (!rtw_cmd_thread_runs(adapter)) {
+			if (H2C_SUCCESS != set_chplan_locked(adapter, (u8 *)parm))
+				res = _FAIL;
+			_exit_critical_mutex(&rfctl->chplan_mutex, NULL);
+			rtw_mfree((u8 *)parm, sizeof(*parm));
+			goto exit;
+		}
+
 		cmdobj = (struct cmd_obj *)rtw_zmalloc(sizeof(*cmdobj));
 		if (cmdobj == NULL) {
+			_exit_critical_mutex(&rfctl->chplan_mutex, NULL);
 			res = _FAIL;
 			rtw_mfree((u8 *)parm, sizeof(*parm));
 			goto exit;
@@ -2543,7 +2575,7 @@ u8 _rtw_set_chplan_cmd(_adapter *adapter, int flags, u8 chplan, const struct cou
 		}
 
 		res = rtw_enqueue_cmd(pcmdpriv, cmdobj);
-		queued = res == _SUCCESS;
+		_exit_critical_mutex(&rfctl->chplan_mutex, NULL);
 
 		if (res == _SUCCESS && (flags & RTW_CMDF_WAIT_ACK)) {
 			rtw_sctx_wait(&sctx, __func__);
@@ -2553,30 +2585,6 @@ u8 _rtw_set_chplan_cmd(_adapter *adapter, int flags, u8 chplan, const struct cou
 			_exit_critical_mutex(&pcmdpriv->sctx_mutex, NULL);
 			if (sctx.status != RTW_SCTX_DONE_SUCCESS)
 				res = _FAIL;
-		}
-
-		/*
-		 * allow set channel plan when cmd_thread is not running: only
-		 * then is the command refused (rtw_cmd_filter()), and only then
-		 * is the plan changed here. A command that was queued and not
-		 * done within the wait is still queued: the command thread
-		 * will carry it out, and it is the one that changes the plan
-		 * while it runs (drv_types.h, chset_lock).
-		 */
-		if (!queued && (flags & RTW_CMDF_WAIT_ACK)) {
-			parm = (struct SetChannelPlan_param *)rtw_zmalloc(sizeof(*parm));
-			if (parm == NULL) {
-				res = _FAIL;
-				goto exit;
-			}
-			parm->country_ent = country_ent;
-			parm->channel_plan = chplan;
-
-			if (H2C_SUCCESS != set_chplan_hdl(adapter, (u8 *)parm))
-				res = _FAIL;
-			else
-				res = _SUCCESS;
-			rtw_mfree((u8 *)parm, sizeof(*parm));
 		}
 	}
 

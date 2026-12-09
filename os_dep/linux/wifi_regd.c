@@ -453,9 +453,13 @@ void rtw_regd_apply_flags(struct wiphy *wiphy)
 	 * Behind the flags: what ethtool -S reports of the plan (reg_chplan,
 	 * reg_country) is the plan of the set they were just made from. The
 	 * handler of a change names its plan only when the channel set and
-	 * the TX power follow it, so the two rows change last.
+	 * the TX power follow it, so the two rows change last. A copy taken
+	 * between the publish of a set and the naming of its plan has no word
+	 * (rtw_regd_plan_named()): the flags follow its set, and the rows are
+	 * left to the work the change schedules last.
 	 */
-	smp_store_release(&rfctl->reg_applied, plan);
+	if (rtw_regd_plan_named(plan))
+		smp_store_release(&rfctl->reg_applied, plan);
 }
 
 /*

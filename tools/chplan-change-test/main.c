@@ -14,7 +14,11 @@
  *     command thread, the work and the teardown: an unload, with a change of
  *     the plan in every gap of it, and a suspend;
  *   - what a step of a scan does with its channel when the plan changed
- *     since the scan started (rtw_scan_step()).
+ *     since the scan started (rtw_scan_step());
+ *   - that ethtool -S gets the word of a plan only from a copy whose set is
+ *     of that plan (rtw_regd_plan_named());
+ *   - who changes the plan, and when: a model of every interleaving of two
+ *     changes, the command thread and a step of a scan (chplan_mutex).
  *
  * audit.sh holds the places that must use the rules, and the lock of the
  * channel set.
@@ -22,6 +26,7 @@
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "rtw_chplan_rules.h"
 
@@ -332,12 +337,477 @@ static void test_scan_step(void)
 	      RTW_SCAN_STEP_SKIP != RTW_SCAN_STEP_ACTIVE, "the steps are not three");
 }
 
+/*
+ * ---- the set, the word of its plan, and the work that copies both to the wiphy ----
+ *
+ * A change to plan C over plan B: rtw_rfctl_chset_publish() (the set; the
+ * word unnamed in the same section), the TX power, rtw_rfctl_chset_plan()
+ * (the word), then the work it schedules. A flags writer (a work queued
+ * earlier, the notifier) may run at any point of it: it copies set and word
+ * in one section (rtw_rfctl_chset_snapshot_plan()), writes the flags from the
+ * set, and gives ethtool -S the word. The flags follow the set in force on
+ * every run; ethtool gets a word only from a copy whose set is of that plan;
+ * after the last run, both are of C.
+ */
+struct pworld {
+	unsigned int set, word, flags, applied;
+};
+
+/* rtw_regd_apply_flags(); returns 1 when ethtool got the word of a plan the copied set is not of */
+static int pwork(struct pworld *w)
+{
+	unsigned int set = w->set, word = w->word;	/* one section */
+
+	w->flags = set;
+	if (!rtw_regd_plan_named(word))
+		return 0;
+	w->applied = word;
+	return word != set;
+}
+
+/* @unnamed: the publish unnames the word (else the parent's: the old word stays) */
+static int pchange(bool unnamed)
+{
+	int at, wrong = 0;
+
+	for (at = 0; at < 4; at++) {
+		struct pworld w = { 'B', 'B', 'B', 'B' };
+
+		if (at == 0)
+			wrong += pwork(&w);
+		w.set = 'C';				/* the publish */
+		if (unnamed)
+			w.word = RTW_REGD_PLAN_UNNAMED;
+		if (at == 1)
+			wrong += pwork(&w);
+		/* the TX power of C */
+		if (at == 2)
+			wrong += pwork(&w);
+		w.word = 'C';				/* rtw_rfctl_chset_plan() */
+		if (at == 3)
+			wrong += pwork(&w);
+		wrong += pwork(&w);			/* the work the change scheduled */
+		wrong += w.flags != 'C' || w.applied != 'C';
+	}
+	return wrong;
+}
+
+static void test_plan_named(void)
+{
+	CHECK(!rtw_regd_plan_named(RTW_REGD_PLAN_UNNAMED), "the unnamed word is named");
+	CHECK(rtw_regd_plan_named(0) && rtw_regd_plan_named(0xffffff), "a word rtw_regd_applied() makes is unnamed");
+	CHECK(pchange(true) == 0, "the set and its word: %d wrong", pchange(true));
+	/* the parent (af7cc31d): the word of the old plan stays beside the new set until it is named */
+	CHECK(pchange(false) > 0, "the parent's order ends right: the model does not reach Dc-2");
+}
+
+/*
+ * ---- who changes the plan, and when: every interleaving ----
+ *
+ * A model of the three ways into set_chplan_hdl()'s body (the command thread;
+ * _rtw_set_chplan_cmd()'s caller when no thread runs; cfg80211's notifier
+ * while there never was a thread), of the command thread's start, scan step,
+ * stop with its drain and a thread that takes nothing more (stuck in another
+ * command), and of the caller's wait. Every interleaving of two writers and
+ * the thread is explored (states are remembered, so each is judged once).
+ * Each piece of the protocol (struct proto) is what include/drv_types.h
+ * (chplan_mutex) says and audit.sh holds the code to; with all of them, no
+ * end state is wrong, and without any one of them some are.
+ *
+ * A wrong end: the words of the plan (country, set, TX power regd, reg_plan)
+ * are of two plans; a step of a scan read the set across a change made outside
+ * the thread; a change reported made that was not made once, or made twice;
+ * a caller that never returns.
+ */
+struct proto {
+	bool lock_body;		/* the body runs under chplan_mutex */
+	bool ask_locked;	/* the caller asks whether the thread runs, and acts on it, under it */
+	bool flag_locked;	/* the thread says it runs, and that it stops, under it */
+};
+
+enum { W_NONE, W_CALLER, W_NOTIFIER };				/* writer kind */
+enum { W_ASK, W_ENQ, W_BODY, W_WAIT, W_DONE };			/* writer pc */
+enum { R_NONE, R_MADE, R_NOT_MADE, R_OWED };			/* what the writer reported */
+enum { S_NONE, S_SUBMITTED, S_DONE, S_DROPPED };		/* its command */
+enum { T_IDLE, T_BODY, T_SCAN2, T_DRAIN, T_WEDGED };		/* thread pc */
+enum { LOCK_FREE, LOCK_T = 3 };					/* lock holder: a writer id (1, 2) or the thread */
+
+/* chars only: no padding, so a state compares and hashes as bytes */
+struct mwriter {
+	unsigned char kind, pc, bstep, timeouts, result;
+	bool held, report_running;
+};
+
+struct mworld {
+	char country, set, txpwr, reg_plan;
+	unsigned char lock, rtnl;
+	bool running, seen, scan_bad;
+	unsigned char q[4], qn;
+	unsigned char status[3], runs[3];
+	struct mwriter w[3];
+	unsigned char tpc, tcmd, tbstep, starts, stops, scans, wedges;
+	bool theld;
+	char scan_seen;
+};
+
+#define MSTATES (1u << 18)
+static struct mworld *mseen;
+static bool *mused;
+static unsigned int mcount;
+
+static bool mvisit(const struct mworld *s)
+{
+	const unsigned char *b = (const unsigned char *)s;
+	unsigned int h = 2166136261u, i;
+
+	for (i = 0; i < sizeof(*s); i++)
+		h = (h ^ b[i]) * 16777619u;
+	for (i = h & (MSTATES - 1); mused[i]; i = (i + 1) & (MSTATES - 1))
+		if (!memcmp(&mseen[i], s, sizeof(*s)))
+			return false;
+	if (++mcount > MSTATES / 2) {
+		printf("chplan-change-test: the model has more states than it can hold\n");
+		exit(EXIT_FAILURE);
+	}
+	mused[i] = true;
+	memcpy(&mseen[i], s, sizeof(*s));
+	return true;
+}
+
+static char mplan(int id) { return id == 1 ? 'A' : 'B'; }
+
+/* one step of the body of set_chplan_hdl(), in its order (rtw_mlme_ext.c) */
+static void mbody(struct mworld *s, char plan, unsigned char step)
+{
+	switch (step) {
+	case 0: s->country = plan; break;		/* country_ent, ChannelPlan */
+	case 1: s->set = plan; break;			/* rtw_rfctl_chset_publish() */
+	case 2: s->txpwr = s->country; break;		/* rtw_txpwr_init_regd() reads the words again */
+	default: s->reg_plan = plan; break;		/* rtw_rfctl_chset_plan() */
+	}
+}
+
+static void menqueue(struct mworld *s, int id)
+{
+	s->q[s->qn++] = id;
+	s->status[id] = S_SUBMITTED;
+}
+
+static bool mwriter_step(const struct proto *p, struct mworld *s, int id, int choice)
+{
+	struct mwriter *w = &s->w[id];
+
+	if (w->kind == W_NONE || w->pc == W_DONE)
+		return false;
+	switch (w->pc) {
+	case W_ASK:
+		if (choice)
+			return false;
+		if (w->kind == W_NOTIFIER) {
+			/* rtw_regd_user_how(): in the notifier only while there never was a thread; RTNL held */
+			if (s->seen) {
+				w->result = R_OWED;
+				w->pc = W_DONE;
+				return true;
+			}
+			s->rtnl = id;
+			w->pc = W_BODY;
+			w->bstep = 0;
+			return true;
+		}
+		if (p->ask_locked && s->lock != LOCK_FREE)
+			return false;
+		if (!s->running) {
+			if (p->ask_locked) {
+				s->lock = id;
+				w->held = true;
+			}
+			w->pc = W_BODY;
+			w->bstep = 0;
+		} else {
+			if (p->ask_locked) {
+				menqueue(s, id);
+				w->pc = W_WAIT;
+			} else {
+				w->pc = W_ENQ;	/* rtw_cmd_filter() read the flag; the command is queued later */
+			}
+		}
+		return true;
+	case W_ENQ:
+		if (choice)
+			return false;
+		menqueue(s, id);
+		w->pc = W_WAIT;
+		return true;
+	case W_BODY:
+		if (choice)
+			return false;
+		if (p->lock_body && !w->held) {
+			if (s->lock != LOCK_FREE)
+				return false;
+			s->lock = id;
+			w->held = true;
+			return true;
+		}
+		mbody(s, mplan(id), w->bstep++);
+		if (w->bstep == 4) {
+			s->runs[id]++;
+			if (w->held) {
+				s->lock = LOCK_FREE;
+				w->held = false;
+			}
+			if (s->rtnl == id)
+				s->rtnl = 0;
+			w->result = R_MADE;
+			w->pc = W_DONE;
+		}
+		return true;
+	case W_WAIT:
+		if (choice == 0) {	/* the wait completes */
+			if (s->status[id] == S_SUBMITTED)
+				return false;
+			w->result = s->status[id] == S_DONE ? R_MADE : R_NOT_MADE;
+		} else if (choice == 1) {	/* the time runs out: a failure */
+			if (s->status[id] != S_SUBMITTED || !w->timeouts)
+				return false;
+			w->timeouts--;
+			w->result = R_NOT_MADE;
+		} else {
+			return false;
+		}
+		w->report_running = s->running;
+		w->pc = W_DONE;
+		return true;
+	}
+	return false;
+}
+
+static bool mthread_step(const struct proto *p, struct mworld *s, int choice)
+{
+	switch (s->tpc) {
+	case T_IDLE:
+		switch (choice) {
+		case 0:		/* rtw_cmd_thread() starts */
+			if (s->running || !s->starts || (!s->seen && s->rtnl))	/* the first start is under RTNL */
+				return false;
+			if (p->flag_locked && s->lock != LOCK_FREE)
+				return false;
+			s->running = true;
+			s->seen = true;
+			s->starts--;
+			return true;
+		case 1:		/* it takes the next command */
+			if (!s->running || !s->qn)
+				return false;
+			s->tcmd = s->q[0];
+			memmove(s->q, s->q + 1, --s->qn);
+			s->q[s->qn] = 0;
+			s->tbstep = 0;
+			s->tpc = T_BODY;
+			return true;
+		case 2:		/* a step of a scan: reads the set twice, without the lock */
+			if (!s->running || !s->scans)
+				return false;
+			s->scans--;
+			s->scan_seen = s->set;
+			s->tpc = T_SCAN2;
+			return true;
+		case 3:		/* it stops: the flag, then the drain */
+			if (!s->running || !s->stops)
+				return false;
+			if (p->flag_locked && s->lock != LOCK_FREE)
+				return false;
+			s->running = false;
+			s->stops--;
+			s->tpc = T_DRAIN;
+			return true;
+		case 4:		/* it is held up in another command for longer than any wait */
+			if (!s->running || !s->wedges)
+				return false;
+			s->wedges--;
+			s->tpc = T_WEDGED;
+			return true;
+		}
+		return false;
+	case T_BODY:
+		if (choice)
+			return false;
+		if (p->lock_body && !s->theld) {
+			if (s->lock != LOCK_FREE)
+				return false;
+			s->lock = LOCK_T;
+			s->theld = true;
+			return true;
+		}
+		mbody(s, mplan(s->tcmd), s->tbstep++);
+		if (s->tbstep == 4) {
+			s->runs[s->tcmd]++;
+			s->status[s->tcmd] = S_DONE;
+			if (s->theld) {
+				s->lock = LOCK_FREE;
+				s->theld = false;
+			}
+			s->tcmd = 0;
+			s->tbstep = 0;
+			s->tpc = T_IDLE;
+		}
+		return true;
+	case T_SCAN2:
+		if (choice)
+			return false;
+		if (s->set != s->scan_seen)
+			s->scan_bad = true;
+		s->scan_seen = 0;
+		s->tpc = T_IDLE;
+		return true;
+	case T_DRAIN:
+		if (choice)
+			return false;
+		while (s->qn) {
+			s->status[s->q[0]] = S_DROPPED;
+			memmove(s->q, s->q + 1, --s->qn);
+			s->q[s->qn] = 0;
+		}
+		s->tpc = T_IDLE;
+		return true;
+	}
+	return false;
+}
+
+static bool mwrong(const struct mworld *s)
+{
+	int id;
+
+	if (s->country != s->set || s->txpwr != s->set || s->reg_plan != s->set || s->scan_bad)
+		return true;
+	for (id = 1; id <= 2; id++) {
+		const struct mwriter *w = &s->w[id];
+
+		if (w->kind == W_NONE)
+			continue;
+		if (w->pc != W_DONE || s->runs[id] > 1)
+			return true;
+		switch (w->result) {
+		case R_MADE:
+			if (s->runs[id] != 1)
+				return true;
+			break;
+		case R_NOT_MADE:	/* made later, or never: what the caller is told is not judged here */
+			break;
+		default:
+			if (s->runs[id])
+				return true;
+			break;
+		}
+	}
+	return false;
+}
+
+static unsigned int mwrong_ends, mends;
+
+static void mexplore(const struct proto *p, const struct mworld *s)
+{
+	bool moved = false;
+	int actor, choice;
+
+	if (!mvisit(s))
+		return;
+	for (actor = 1; actor <= 3; actor++) {
+		for (choice = 0; choice < 5; choice++) {
+			struct mworld n;
+
+			memcpy(&n, s, sizeof(n));
+			if (actor < 3 ? mwriter_step(p, &n, actor, choice) : mthread_step(p, &n, choice)) {
+				moved = true;
+				mexplore(p, &n);
+			}
+		}
+	}
+	if (!moved) {
+		mends++;
+		if (mwrong(s))
+			mwrong_ends++;
+	}
+}
+
+/* wrong end states over every scenario: the thread up or not at first, the second writer a caller or the notifier */
+static unsigned int mrun(const struct proto *p, unsigned int *ends)
+{
+	unsigned int wrong = 0;
+	int thread_up, kind;
+
+	*ends = 0;
+	for (thread_up = 0; thread_up < 2; thread_up++) {
+		for (kind = W_CALLER; kind <= W_NOTIFIER; kind++) {
+			struct mworld s;
+			int id;
+
+			memset(&s, 0, sizeof(s));
+			s.country = s.set = s.txpwr = s.reg_plan = '0';
+			s.running = s.seen = thread_up;
+			s.starts = s.stops = s.scans = s.wedges = 1;
+			for (id = 1; id <= 2; id++) {
+				s.w[id].kind = id == 1 ? W_CALLER : kind;
+				s.w[id].timeouts = 2;
+			}
+			memset(mused, 0, MSTATES * sizeof(*mused));
+			mcount = 0;
+			mwrong_ends = mends = 0;
+			mexplore(p, &s);
+			wrong += mwrong_ends;
+			*ends += mends;
+		}
+	}
+	return wrong;
+}
+
+static void test_who_changes(void)
+{
+	static const struct proto all = { true, true, true };
+	static const char *const names[] = {
+		"the body is not under chplan_mutex",
+		"the caller asks whether the thread runs outside chplan_mutex",
+		"the thread says it runs and stops outside chplan_mutex",
+	};
+	struct proto p;
+	unsigned int wrong, ends, i;
+
+	mseen = calloc(MSTATES, sizeof(*mseen));
+	mused = calloc(MSTATES, sizeof(*mused));
+	if (!mseen || !mused) {
+		printf("chplan-change-test: no memory for the model\n");
+		exit(EXIT_FAILURE);
+	}
+
+	wrong = mrun(&all, &ends);
+	CHECK(ends > 0 && wrong == 0, "the protocol: %u of %u end states wrong", wrong, ends);
+
+	/* each piece is needed: without it, some interleaving ends wrong */
+	for (i = 0; i < 3; i++) {
+		p = all;
+		((bool *)&p)[i] = false;
+		wrong = mrun(&p, &ends);
+		CHECK(wrong > 0, "without \"%s\" no end state is wrong (%u ends): the model does not test it", names[i], ends);
+	}
+
+	/* the parent (af7cc31d): none of them */
+	memset(&p, 0, sizeof(p));
+	wrong = mrun(&p, &ends);
+	CHECK(wrong > 0, "the parent's protocol ends right everywhere: the model does not reach Da-1/Da-2");
+	printf("chplan-change-test: the parent's protocol: %u of %u end states wrong; this one: 0\n", wrong, ends);
+
+	free(mseen);
+	free(mused);
+}
+
 int main(void)
 {
 	test_ch_rule();
 	test_narrow();
 	test_work();
 	test_scan_step();
+	test_plan_named();
+	test_who_changes();
 
 	if (failures) {
 		printf("chplan-change-test: %d of %d checks FAILED\n", failures, checks);
