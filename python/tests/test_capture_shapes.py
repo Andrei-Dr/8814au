@@ -158,4 +158,4 @@ class FileShapes(unittest.TestCase):
         self.assertEqual(m['x-preconditions'], [{'iface_type': 'monitor', 'fixed_by': 'iface.set_type'}])
         self.assertEqual(sorted(e['message'] for e in m['errors']),
                          sorted(['not_found', 'not_our_driver', 'permission', 'unsupported', 'invalid_argument',
-                                 'no_device', 'kernel', 'wrong_state']))
+                                 'no_device', 'kernel', 'wrong_state', 'timeout']))

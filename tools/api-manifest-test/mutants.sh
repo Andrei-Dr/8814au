@@ -198,6 +198,10 @@ mutant "punctuated prose in a guard field: hyphenated words" api/params.json \
 	's/"guard": \["0"\]/"guard": ["see-the-manual"]/' \
 	'is prose in a field for code'
 
+mutant "a method stops declaring an error the call path returns" api/openrpc.json \
+	's/(\{"code": 8, "message": "timeout"\}, )//' \
+	'errors does not declare timeout'
+
 echo "$((total - fail)) of $total mutants killed$([ "$skipped" -gt 0 ] && echo ", $skipped skipped (Python < 3.11)")"
 rm -rf "$tmp"
 [ "$fail" -eq 0 ]

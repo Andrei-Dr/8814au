@@ -21,6 +21,9 @@
 - x-preconditions (live per-interface state, checked at call time): the
   method takes an ifname, the iface_type is one the driver sets, and fixed_by
   is a method of the catalog whose iftype parameter can set it.
+- a method's errors declare every code the call path can answer for it
+  (returnable(): from its privilege, safety, params, preconditions,
+  requirements and x-transport), each with its number.
 - no param takes the name of a call option (allow, dry_run, timeout_ms,
   strict): an exported tool carries both in one input object.
 - x-params-any-of (a call gives at least one param of each group): every group
@@ -41,6 +44,38 @@ import sys
 X_FIELDS = ('x-transport', 'x-privilege', 'x-safety', 'x-idempotent', 'x-requires', 'x-since', 'x-conformance')
 SCALARS = ('u8', 'u16', 'u32', 'u64', 's32', 'flag', 'string', 'binary', 'mac', 'u32-list', 'u32-items')
 REQ_KEYS = ('cmd', 'iftype', 'monitor_flag', 'counter', 'param', 'api')
+# the eleven error codes, in the order of their numbers (api/openrpc.json x-error-codes)
+CODES = ('not_found', 'not_our_driver', 'permission', 'unsupported', 'invalid_argument', 'busy', 'no_device', 'timeout',
+         'drift', 'kernel', 'wrong_state')
+CAPS = ('CAP_NET_ADMIN', 'CAP_NET_RAW')
+
+
+def returnable(m):
+    """The codes the call path itself can answer for method M, from its own fields: every call checks its
+    arguments and its deadline; a capability is checked; a write meets strict mode; an interface or adapter
+    argument is resolved; a precondition is checked; a module requirement, or a call outside the files (on a
+    host that is not Linux), can be unsupported; any kernel call can fail, and one over a socket can find the
+    device gone."""
+    kinds = set(t.get('kind') for t in m.get('x-transport', []))
+    params = set(p['name'] for p in m.get('params', []))
+    out = {'invalid_argument', 'timeout'}
+    if m.get('x-privilege') in CAPS:
+        out.add('permission')
+    if m.get('x-safety', 'read') != 'read':
+        out.add('drift')
+    if params & {'ifname', 'adapter'}:
+        out |= {'not_found', 'not_our_driver'}
+    if m.get('x-preconditions'):
+        out.add('wrong_state')
+    if m.get('x-requires') or kinds & {'nl80211', 'rtnetlink', 'ethtool', 'packet', 'procfs'}:
+        out.add('unsupported')
+    if kinds - {'local'}:
+        out.add('kernel')
+    if kinds & {'nl80211', 'rtnetlink', 'ethtool', 'packet'}:
+        out.add('no_device')
+    return out
+
+
 # the options of call(), the CLI and an exported tool's input, beside an op's own params
 CALL_OPTIONS = ('allow', 'dry_run', 'timeout_ms', 'strict')
 
@@ -162,6 +197,13 @@ def check(cat, mp, facts, names, pending, lock):
             errs.append('%s: x-preconditions need an ifname parameter (the interface whose state is checked)' % where)
         for pre in m.get('x-preconditions', []):
             _check_precondition(where, pre, cat, facts, names, mp, errs)
+        declared = set(e.get('message') for e in m.get('errors', []))
+        for code in sorted(returnable(m) - declared):
+            errs.append('%s: errors does not declare %s, which the call path can answer for it' % (where, code))
+        for e in m.get('errors', []):
+            if e.get('message') in CODES and e.get('code') != CODES.index(e['message']) + 1:
+                errs.append('%s: error %s is numbered %s, not %d' % (where, e['message'], e.get('code'),
+                                                                     CODES.index(e['message']) + 1))
         if m.get('x-safety', 'read') != 'read' and 'x-previous' not in m:
             errs.append('%s: a write op needs x-previous (the shape of the state it replaced)' % where)
         if m.get('x-safety') == 'read' and 'x-previous' in m:

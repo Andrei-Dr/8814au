@@ -38,6 +38,7 @@ def method(name, **kw):
                                   {'name': 'flags', 'required': False, 'schema': {'type': 'array'}},
                                   {'name': 'iftype', 'required': False, 'schema': {'enum': ['station', 'monitor']}}],
          'x-transport': [{'kind': 'nl80211', 'cmd': 'NL80211_CMD_SET_INTERFACE', 'attrs': ['NL80211_ATTR_IFINDEX']}],
+         'errors': [{'code': i + 1, 'message': c} for i, c in enumerate(closure.CODES)],
          'x-privilege': 'CAP_NET_ADMIN', 'x-safety': 'reversible', 'x-idempotent': True,
          'x-requires': [{'cmd': 'NL80211_CMD_SET_INTERFACE'}, {'iftype': 'monitor'}], 'x-since': '1.0',
          'x-conformance': name.replace('.', '_'), 'x-previous': {'type': 'object'}}
@@ -161,6 +162,15 @@ class Closure(unittest.TestCase):
         mp = dict(MAP, advertised_commands=['NL80211_CMD_NOPE'])
         e = closure.check(CAT, mp, FACTS, NAMES, PENDING, '1.0')[0]
         self.assertTrue(any('advertised_commands names NL80211_CMD_NOPE' in x for x in e), e)
+
+    def test_declared_errors_cover_what_the_call_path_returns(self):
+        m = method('a.b', errors=[{'code': 1, 'message': 'not_found'}])
+        e = self.errs(cat={'openrpc': '1.3.2', 'methods': [m]})
+        miss = [x for x in e if 'does not declare' in x]
+        self.assertTrue(miss, e)
+        for code in ('invalid_argument', 'timeout', 'permission', 'drift', 'not_our_driver', 'unsupported',
+                     'kernel', 'no_device'):
+            self.assertTrue(any(code in x for x in miss), (code, miss))
 
     def test_duplicate_method(self):
         e = self.errs(cat={'openrpc': '1.3.2', 'methods': [method('a.b'), method('a.b')]})
