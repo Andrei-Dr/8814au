@@ -36,7 +36,7 @@ import sys
 
 from ..manifest import load
 from .check import Ctx, RealFS
-from .kernel import adapter_ifname, bound_phys
+from .kernel import MODULE, SYS_MOD, adapter_ifname, bound_phys
 from .linux import attrs_of, nla
 from .scrub import Scrubber
 
@@ -203,7 +203,7 @@ class Recorder(object):
     def _ours(self):
         ours = set(i for i in bound_phys(self.ctx).values() if i is not None)
         if not ours:
-            raise SystemExit('no wiphy bound to module 8814au')
+            raise SystemExit('no wiphy bound to module %s' % MODULE)
         return ours
 
     def _ifindex(self, ifname):
@@ -333,12 +333,12 @@ class Recorder(object):
 
     def golden(self, fixtures, ifname):
         by = dict((fx['fixture'], fx) for fx in fixtures)
-        params = self.ctx.listdir('sys/module/8814au/parameters')
+        params = self.ctx.listdir(SYS_MOD + '/parameters')
         names, _ = self.ethtool(ifname)
         return {
             'golden': 'default build surface', 'source': 'recorded', 'kernel': self.kernel,
-            'recorded_from': {'srcversion': self.ctx.read('sys/module/8814au/srcversion'),
-                              'rtw_api': self.ctx.read('sys/module/8814au/parameters/rtw_api')},
+            'recorded_from': {'srcversion': self.ctx.read(SYS_MOD + '/srcversion'),
+                              'rtw_api': self.ctx.read(SYS_MOD + '/parameters/rtw_api')},
             'nl80211': {'get_wiphy_split': by['get_wiphy_split']['replies'],
                         'get_protocol_features': by['get_protocol_features']['replies']},
             'ethtool_stats': names,

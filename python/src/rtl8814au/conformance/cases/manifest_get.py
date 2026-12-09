@@ -1,12 +1,14 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 """manifest.get: the manifest describes the source superset, so everything the live module shows is in it."""
+from ..kernel import SYS_MOD
+
 OP = 'manifest.get'
 
 
 def case_live_parameters_are_in_the_manifest(ctx):
     names = set(p['name'] for p in ctx.result(OP, {'part': 'params'})['params'])
-    live = set(ctx.listdir('sys/module/8814au/parameters'))
+    live = set(ctx.listdir(SYS_MOD + '/parameters'))
     ctx.require(live, 'the module shows no parameters')
     ctx.expect(live <= names, 'live parameters the manifest does not know: %s' % sorted(live - names))
 

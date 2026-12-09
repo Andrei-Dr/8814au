@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 """counters.read: counters never go backwards inside an epoch, not even across a link down and up; the epoch
 is the kernel's; a vif is read on its parent; filters filter."""
-from ..kernel import net_iface, our_ifaces
+from ..kernel import SYS_MOD, net_iface, our_ifaces
 from ._setup import VIF
 
 OP = 'counters.read'
@@ -31,8 +31,8 @@ def case_epoch_is_the_kernels(ctx):
     e = ctx.result(OP, {'ifname': ifname})['epoch']
     want = {'boot_id': ctx.read('proc/sys/kernel/random/boot_id'),
             'ifindex': net_iface(ctx, ifname)['ifindex'],
-            'srcversion': ctx.read('sys/module/8814au/srcversion'),
-            'rtw_api': ctx.read('sys/module/8814au/parameters/rtw_api')}
+            'srcversion': ctx.read(SYS_MOD + '/srcversion'),
+            'rtw_api': ctx.read(SYS_MOD + '/parameters/rtw_api')}
     got = dict((k, e.get(k)) for k in want)
     ctx.expect(got == want, 'epoch %s, kernel %s' % (got, want))
 

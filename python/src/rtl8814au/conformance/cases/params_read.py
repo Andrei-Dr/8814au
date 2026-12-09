@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 """params.read: the module's parameter directory, name for name and value for value."""
+from ..kernel import SYS_MOD
+
 OP = 'params.read'
-DIR = 'sys/module/8814au/parameters'
+DIR = SYS_MOD + '/parameters'
 
 
 def case_names_are_the_parameter_directory(ctx):

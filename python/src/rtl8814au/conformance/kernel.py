@@ -7,14 +7,20 @@ can hold the SDK's answer against them.
 """
 import os
 
-MODULE = '8814au'
+from ..discovery import module_name
+from ..manifest import load
+
+# the driver's module name: a fact of its build (api/params.json module, from the Makefile), read the way the SDK
+# reads it; a case checks it against the module sysfs binds the adapter to
+MODULE = module_name(load())
+SYS_MOD = 'sys/module/' + MODULE
 ARPHRD_ETHER = 1
 ARPHRD_IEEE80211_RADIOTAP = 803
 IFF_UP = 0x1
 
 
 def bound_phys(ctx):
-    """{phy name: wiphy index} of every wiphy whose device is bound to module 8814au."""
+    """{phy name: wiphy index} of every wiphy whose device is bound to the driver's module (MODULE)."""
     out = {}
     for phy in ctx.listdir('sys/class/ieee80211'):
         mod = ctx.realpath('sys/class/ieee80211/%s/device/driver/module' % phy)
@@ -43,7 +49,7 @@ def net_iface(ctx, name):
 
 
 def our_ifaces(ctx):
-    """{name: net_iface} of every interface on a wiphy bound to module 8814au."""
+    """{name: net_iface} of every interface on a wiphy bound to the driver's module (MODULE)."""
     phys = bound_phys(ctx)
     out = {}
     for name in ctx.listdir('sys/class/net'):

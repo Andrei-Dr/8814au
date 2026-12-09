@@ -3,7 +3,7 @@
 """Run the conformance cases against the loaded module: one JSON line per case.
 
 Step zero: the loaded module must be the candidate under test. Its
-srcversion (/sys/module/8814au/srcversion) is compared with --srcversion, or
+srcversion (/sys/module/<the driver's module>/srcversion) is compared with --srcversion, or
 with the srcversion in the .modinfo of --candidate-ko; on a mismatch, or with
 no module loaded, nothing is run, nothing is printed on stdout, and the exit
 code is 3. A row from another module would be evidence about the wrong build.
@@ -26,12 +26,12 @@ import sys
 import time
 
 from .check import Ctx, Fail, NotApplicable, RealFS, Skip
-from .kernel import adapter_ifname
+from .kernel import MODULE as MODNAME, SYS_MOD, adapter_ifname
 
 COLUMNS = ('op', 'case', 'verdict', 'detail', 'module_sha', 'srcversion', 'rtw_api', 'kernel', 'interpreter', 'python',
            'duration_ms')
 ENGINES = ('present', 'present-but-disabled', 'absent')
-MODULE = 'sys/module/8814au'
+MODULE = SYS_MOD
 
 
 def parse_args(argv):
@@ -141,10 +141,11 @@ def main(argv=None, call=None, root='/', modules=None, stdout=None, stderr=None,
         return 2
     loaded = ident.read(MODULE + '/srcversion')
     if loaded is None:
-        print('step zero: module 8814au is not loaded (no /%s/srcversion); no rows' % MODULE, file=err)
+        print('step zero: module %s is not loaded (no /%s/srcversion); no rows' % (MODNAME, MODULE), file=err)
         return 3
     if loaded != want:
-        print('step zero: the loaded 8814au has srcversion %s, the candidate %s; no rows' % (loaded, want), file=err)
+        print('step zero: the loaded %s has srcversion %s, the candidate %s; no rows' % (MODNAME, loaded, want),
+              file=err)
         return 3
 
     if modules is None:

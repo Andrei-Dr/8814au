@@ -2,6 +2,7 @@
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 """monitor.profile: what is absent says so, flags follow the manifest, and `active` is never a guess."""
 from ...manifest import load
+from ..kernel import SYS_MOD
 
 OP = 'monitor.profile'
 
@@ -18,7 +19,7 @@ def case_tsft_follows_the_radiotap_facts(ctx):
 
 def _proven(ctx, m):
     """The loaded module proves the manifest it was built from: its rtw_api has the SDK manifest's MAJOR."""
-    mod = ctx.read('sys/module/8814au/parameters/rtw_api')
+    mod = ctx.read(SYS_MOD + '/parameters/rtw_api')
     return mod is not None and mod.split('.')[0] == m.rtw_api.split('.')[0]
 
 

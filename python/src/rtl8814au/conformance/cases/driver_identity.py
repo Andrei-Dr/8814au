@@ -1,11 +1,13 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
-"""driver.identity: the module's identity is the one in /sys/module/8814au, and the match rule follows rtw_api."""
+"""driver.identity: the module's identity is the one in /sys/module/<its module>, and the match rule follows rtw_api."""
+import os
+
 from ...manifest import load
-from ..kernel import bound_phys
+from ..kernel import MODULE, SYS_MOD, bound_phys, net_iface
 
 OP = 'driver.identity'
-MOD = 'sys/module/8814au'
+MOD = SYS_MOD
 
 
 def case_module_is_the_sysfs_module(ctx):
@@ -15,6 +17,16 @@ def case_module_is_the_sysfs_module(ctx):
             'rtw_api': ctx.read(MOD + '/parameters/rtw_api')}
     ctx.expect(got == want, 'module %s, sysfs %s' % (got, want))
     ctx.expect(r['kernel'] == ctx.read('proc/sys/kernel/osrelease'), 'kernel %r' % r['kernel'])
+
+
+def case_the_adapters_module_is_the_one_the_sdk_names(ctx):
+    """The driver's module name is a fact of its build (MODULE); the adapter's wiphy must be bound to a
+    module of that name in sysfs, so the name is checked live, never trusted."""
+    phy = net_iface(ctx, ctx.need_iface())['phy']
+    mod = ctx.realpath('sys/class/ieee80211/%s/device/driver/module' % phy)
+    ctx.require(mod, 'sysfs shows no module behind %s' % phy)
+    ctx.expect(os.path.basename(mod) == MODULE, '%s is bound to module %s, the SDK names %s'
+               % (phy, os.path.basename(mod), MODULE))
 
 
 def case_match_follows_rtw_api(ctx):

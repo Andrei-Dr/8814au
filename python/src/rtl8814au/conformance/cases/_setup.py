@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 """Preconditions the write cases share; each one registers the cleanup that puts the adapter back."""
 from ...manifest import load
-from ..kernel import ARPHRD_IEEE80211_RADIOTAP, net_iface, our_ifaces
+from ..kernel import ARPHRD_IEEE80211_RADIOTAP, SYS_MOD, net_iface, our_ifaces
 
 VIF = 'rtwconf0'
 # IEEE Std 802.11-2020 Annex E, 5 GHz: the center channel numbers of the 80 MHz channels (a protocol table, kept
@@ -62,7 +62,7 @@ def fcsfail_honored(ctx):
     from a manifest of the same MAJOR (rtw_api). A module without rtw_api (stock, or older than the id) cannot
     prove it, so the SDK refuses fcsfail there before sending anything."""
     m = load()
-    mod = ctx.read('sys/module/8814au/parameters/rtw_api')
+    mod = ctx.read(SYS_MOD + '/parameters/rtw_api')
     return 'FCSFAIL' in m.nl80211.get('monitor_flags_read', []) and mod is not None \
         and mod.split('.')[0] == m.rtw_api.split('.')[0]
 

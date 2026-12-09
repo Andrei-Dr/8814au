@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
-"""adapter.list: the wiphys sysfs binds to module 8814au, their interfaces, and a count of the others."""
-from ..kernel import bound_phys, other_phys, our_ifaces
+"""adapter.list: the wiphys sysfs binds to the driver's module, their interfaces, and a count of the others."""
+from ..kernel import MODULE, bound_phys, other_phys, our_ifaces
 
 OP = 'adapter.list'
 
@@ -9,7 +9,7 @@ OP = 'adapter.list'
 def case_adapters_are_the_bound_wiphys(ctx):
     got = dict((a['phy'], a['wiphy']) for a in ctx.result(OP)['adapters'])
     want = bound_phys(ctx)
-    ctx.expect(got == want, 'adapters %s, sysfs binds %s to 8814au' % (got, want))
+    ctx.expect(got == want, 'adapters %s, sysfs binds %s to %s' % (got, want, MODULE))
 
 
 def case_interfaces_are_the_sysfs_interfaces(ctx):
