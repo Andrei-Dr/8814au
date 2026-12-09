@@ -37,3 +37,13 @@ rule the TSSI trim table holds all nine trim groups
 in hal/phydm/halrf/halrf_kfree.h
 need ^#define TSSI_TRIM_GROUP_NUM 9$
 need ^s8 tssi_trim\[TSSI_TRIM_GROUP_NUM\]\[MAX_RF_PATH\];$
+
+rule a test transmit with no station entry for its receiver sends nothing and leaves the tx stopped, as does any start that fails
+in core/rtw_mp.c SetPacketTx under CONFIG_MP_INCLUDED
+guard if \(pattrib->psta == NULL\) \{ => pmp_priv->tx\.stop = 1; => return; before pattrib->psta->
+guard if \(pmp_priv->tx\.pallocated_buf == NULL\) \{ => pmp_priv->tx\.stop = 1; => return;
+guard if \(IS_ERR\(pmp_priv->tx\.PktTxThread\)\) \{ => pmp_priv->tx\.stop = 1;
+
+rule a loopback test frame with no station entry for its receiver gives its frame and buffer back
+in os_dep/linux/ioctl_linux.c createloopbackpkt under CONFIG_MAC_LOOPBACK_DRIVER
+guard if \(pattrib->psta == NULL\) \{ => freeloopbackpkt\(padapter, pframe\); => return NULL; before pattrib->psta->
