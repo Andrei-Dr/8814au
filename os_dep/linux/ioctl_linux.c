@@ -13055,7 +13055,15 @@ static int _rtw_ioctl_wext_private(struct net_device *dev, union iwreq_data *wrq
 			if (offset)
 				wdata.mode = subcmd;
 		} else {
-			/* Third case : args won't fit in wrq, or variable number of args */
+			/*
+			 * Third case : args won't fit in wrq, or variable number of args.
+			 * They go back to the caller's buffer, which is as long as the
+			 * caller states: numbers can take more bytes than their text.
+			 */
+			if (buffer_len > input_len) {
+				err = -E2BIG;
+				goto exit;
+			}
 			if (copy_to_user(wdata.data.pointer, buffer, buffer_len)) {
 				err = -EFAULT;
 				goto exit;

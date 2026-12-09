@@ -192,6 +192,12 @@ mutant "wext args: a refused parse goes on to the handler" $L \
 	's/(\t\t\t\t\t\t  &count, &buffer_len\);\n)\t\t\tif \(err\)\n\t\t\t\tgoto exit;\n/$1/'
 mutant "wext args: a space skipped behind a name that ends the command" $L \
 	's/\tif \(cmdlen > 0 && ptr\[cmdlen\] != .\\0.\)\n/\tif (cmdlen > 0)\n/'
+mutant "wext args: arguments copied back past the caller's length" $L \
+	's/\t\t\tif \(buffer_len > input_len\) \{\n\t\t\t\terr = -E2BIG;\n\t\t\t\tgoto exit;\n\t\t\t\}\n//'
+mutant "wext args: the caller's length bound two bytes too far" $L \
+	's/\t\t\tif \(buffer_len > input_len\) \{\n/\t\t\tif (buffer_len > input_len + 2) {\n/'
+mutant "wext args: arguments past the caller's length copied back after the refusal" $L \
+	's/(\t\t\tif \(buffer_len > input_len\) \{\n\t\t\t\terr = -E2BIG;\n)\t\t\t\tgoto exit;\n/$1/'
 mutant "wext args: the block allocated smaller than the bound" $L \
 	's/\tbuffer = rtw_zmalloc\(RTW_WEXT_PRIV_BUF_SIZE\);\n/\tbuffer = rtw_zmalloc(2048);\n/'
 

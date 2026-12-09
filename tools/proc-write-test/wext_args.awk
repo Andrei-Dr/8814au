@@ -4,14 +4,18 @@
 #     cut out of _rtw_ioctl_wext_private() (a private command by name, the
 #     SIOCDEVPRIVATE way in) the parse of the command: its name split off the
 #     caller's string, and its set arguments parsed into the block the
-#     handler gets, both whole, as one function wext_set_args(); and the
-#     helpers of the parse (rtw_priv_parse_nums(), RTW_WEXT_PRIV_BUF_SIZE)
+#     handler gets and handed on (in the request, or copied back to the
+#     caller's buffer), both whole, as one function wext_set_args(); and the
+#     helpers of the parse (rtw_priv_parse_nums(), RTW_WEXT_PRIV_BUF_SIZE,
+#     get_priv_size())
 # awk -v check=1 -f wext_args.awk ioctl_linux.c
 #     the block the arguments are parsed into is allocated and freed at the
 #     size the parse is bounded by, RTW_WEXT_PRIV_BUF_SIZE, and a parse
 #     that refuses the command ends it before the handler runs
 
 !check && /^#define RTW_WEXT_PRIV_BUF_SIZE[ \t]/ { print; next }
+!check && /^static const char iw_priv_type_size\[\] = \{$/ { g = 1 }
+!check && g { print; if ($0 ~ /^}$/) { g = 0; print "" } next }
 !check && /^static int rtw_priv_parse_nums\(/ { h = 1 }
 !check && h { print; if ($0 ~ /^}/) { h = 0; print "" } next }
 
@@ -19,7 +23,7 @@
 
 !check && f && /^\tinput\[input_len - 1\] = '\\0';$/ {
 	print "static int wext_set_args(u8 *input, u32 input_len, const struct iw_priv_args *priv_args,"
-	print "\t\t\t u8 *buffer, union iwreq_data *res, u32 *res_len)"
+	print "\t\t\t u8 *user, u8 *buffer, union iwreq_data *res, u32 *res_len)"
 	print "{"
 	print "\tint err = 0;"
 	print "\tconst char delim[] = \" \";"
@@ -33,22 +37,27 @@
 	print "\ts32 k = 0;"
 	print "\tunion iwreq_data wdata;"
 	print "\tu8 *str = NULL;"
+	print "\tint offset = 0;"
+	print "\tint subcmd = 0;"
 	print ""
 	print "\tmemset(&wdata, 0, sizeof(wdata));"
+	print "\twdata.data.pointer = user;"
+	print "\twdata.data.length = (__u16)input_len;"
 	print "\t(void)delim; (void)temp; (void)str; (void)count;"
 	head = 1
 }
 !check && f && head { print; if ($0 ~ /^\tRTW_DBG\("%s: parameters=%s\\n", __func__, ptr\);$/) { head = 0; heads++ } next }
 
-!check && f && /^\t\tswitch \(priv_args\[k\]\.set_args & IW_PRIV_TYPE_MASK\) \{$/ { sw = 1 }
-!check && f && sw { print; if ($0 ~ /^\t\t\}$/) {
+!check && f && /^\t\/\* If we have to set some data \*\/$/ { sw = 1 }
+!check && f && sw && /^\trtw_mfree\(input, input_len\);$/ {
 	sw = 0; sws++
 	print "\t*res = wdata;"
 	print "\t*res_len = buffer_len;"
 	print "exit:"
 	print "\treturn err;"
 	print "}"
-} next }
+}
+!check && f && sw { print; next }
 
 check && /^#define RTW_WEXT_PRIV_BUF_SIZE\t4096$/ { defd++ }
 check && f && /rtw_zmalloc\(4096\)|rtw_mfree\(buffer, 4096\)/ && !/output/ { raw = raw "\n" $0 }

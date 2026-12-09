@@ -63,8 +63,10 @@
 #                       _rtw_ioctl_wext_private() whole, on the declared
 #                       count of numbers and past it, past the argument
 #                       block, runs of spaces and tokens that are no number,
-#                       the caller's string and the block heap blocks of
-#                       their exact sizes; and in the source, the block is
+#                       and arguments copied back to the caller's buffer
+#                       past the length it states, the caller's string and
+#                       buffer and the block heap blocks of their exact
+#                       sizes; and in the source, the block is
 #                       allocated and freed at the size that bounds the
 #                       parse, and a refused parse ends the command
 #   make mutants       take one bound or rule at a time out of a scratch
