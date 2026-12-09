@@ -855,11 +855,20 @@ s32	rtw_hal_mgnt_xmit(_adapter *padapter, struct xmit_frame *pmgntframe)
 	 * as mac80211 sends them: the driver's management frame protection
 	 * would encrypt them with the live keys, consume the peer's packet
 	 * number and do header arithmetic on frames shorter than a header.
+	 *
+	 * Every other frame goes by the rule the receive side checks by
+	 * (validate_mgmt_protect(), rtw_pmf_rx_checked()), per frame, in
+	 * rtw_mgmt_xmitframe_coalesce(): a unicast robust frame to a peer
+	 * that protects is protected from its pairwise key on, a
+	 * group-addressed one from the BIP key on. Asking for the BIP key
+	 * here first, the station sent its robust frames to such a peer in
+	 * the clear between the two keys, and for good on a link where no
+	 * BIP key comes, while it refused the peer's unprotected ones.
 	 */
 	if (!pmgntframe->attrib.inject.injected &&
-	    ((!MLME_IS_MESH(padapter) && SEC_IS_BIP_KEY_INSTALLED(&padapter->securitypriv) == _TRUE)
+	    (!MLME_IS_MESH(padapter)
 		#ifdef CONFIG_RTW_MESH
-		|| (MLME_IS_MESH(padapter) && padapter->mesh_info.mesh_auth_id)
+		|| padapter->mesh_info.mesh_auth_id
 		#endif
 	)) {
 		/*

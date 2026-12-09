@@ -3133,7 +3133,8 @@ exit:
  *
  * Returns RTW_MGMT_PROTECTED when the frame was protected, RTW_MGMT_UNPROTECTED
  * when 802.11w sends it as given (not a robust frame, a peer without MFP or
- * without a station entry or pairwise key yet, no IGTK on a mesh vif, a test
+ * without a station entry or pairwise key yet, a group-addressed frame without
+ * an IGTK, a test
  * frame sent unprotected on purpose), and RTW_MGMT_REFUSED when it needed
  * protection and could not get it: the caller must drop it.
  */
@@ -3283,7 +3284,7 @@ enum rtw_mgmt_protect rtw_mgmt_xmitframe_coalesce(_adapter *padapter, _pkt *pkt,
 			int frame_body_len;
 			u8 mic[16];
 
-			/* IGTK key is not install ex: mesh MFP without IGTK */
+			/* no IGTK (yet, or a mesh MFP without one): the frame goes as given */
 			if (SEC_IS_BIP_KEY_INSTALLED(&padapter->securitypriv) != _TRUE) {
 				res = RTW_MGMT_UNPROTECTED;
 				goto xmitframe_coalesce_exit;

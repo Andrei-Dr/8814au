@@ -1059,6 +1059,7 @@ extern void hostapd_mode_unload(_adapter *padapter);
 
 extern void rtw_joinbss_event_prehandle(_adapter *adapter, u8 *pbuf, u16 status,
 	enum rtw_join_timeout timeout);
+void rtw_sta_mfp_negotiate(_adapter *padapter, struct sta_info *psta, WLAN_BSSID_EX *bss);
 extern void rtw_survey_event_callback(_adapter *adapter, u8 *pbuf);
 extern void rtw_surveydone_event_callback(_adapter *adapter, u8 *pbuf);
 extern void rtw_joinbss_event_callback(_adapter *adapter, u8 *pbuf);

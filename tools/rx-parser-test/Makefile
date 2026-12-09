@@ -30,7 +30,7 @@ CFLAGS := -std=gnu11 -O1 -g -fno-omit-frame-pointer $(WARN) $(SAN) -iquote . -iq
 # the model of the key hand-over; mutants.sh builds a mutated copy
 TXKEY_SRC ?= test_txkey.c
 SRCS := test_agg.c test_desc.c test_hdr.c test_c2h.c test_rtap.c test_ccmp.c test_pn.c test_msdu.c test_ie.c test_getters.c test_wep.c test_keys.c $(TXKEY_SRC) test_rxagg.c test_pppoe.c test_br.c
-HDRS := t.h rxparse_host.h $(PARSER_INC)/rtl8814a_rxparse.h $(PARSER_INC)/rtw_rx_frame.h $(PARSER_INC)/rtw_rx_radiotap.h $(PARSER_INC)/rtw_rx_pn.h $(PARSER_INC)/rtw_tx_key.h $(PARSER_INC)/rtw_rx_msdu.h $(PARSER_INC)/rtw_rx_ie.h $(PARSER_INC)/rtl8814a_recv.h $(PARSER_INC)/rtw_rx_agg.h $(PARSER_INC)/rtw_pppoe_tag.h $(PARSER_INC)/rtw_br_frame.h
+HDRS := t.h rxparse_host.h $(PARSER_INC)/rtl8814a_rxparse.h $(PARSER_INC)/rtw_rx_frame.h $(PARSER_INC)/rtw_rx_radiotap.h $(PARSER_INC)/rtw_rx_pn.h $(PARSER_INC)/rtw_tx_key.h $(PARSER_INC)/rtw_rx_msdu.h $(PARSER_INC)/rtw_rx_ie.h $(PARSER_INC)/rtl8814a_recv.h $(PARSER_INC)/rtw_rx_agg.h $(PARSER_INC)/rtw_pppoe_tag.h $(PARSER_INC)/rtw_br_frame.h $(PARSER_INC)/rtw_pmf.h
 OUT ?= rxparse_test
 
 .PHONY: check pn-sites key-sites mode-sites wiring mutants fuzz pcap corpus vectors clean
@@ -685,7 +685,7 @@ GETTERS := rtw_get_ie rtw_get_ie_ex_n rtw_get_wpa_ie rtw_get_wpa2_ie rtw_get_wap
 	rtw_get_p2p_attr_content_from_attrs_n rtw_get_wfd_ie_n rtw_get_wfd_attr_n rtw_get_wfd_attr_content_n \
 	rtw_ies_get_chbw rtw_action_frame_parse \
 	rtw_get_wpa_cipher_suite rtw_get_wpa2_cipher_suite rtw_get_akm_suite_bitmap \
-	rtw_parse_wpa_ie rtw_rsne_info_parse rtw_parse_wpa2_ie rtw_rsne_set_pmkid
+	rtw_parse_wpa_ie rtw_rsne_info_parse rtw_parse_wpa2_ie rtw_rsn_mfp_negotiated rtw_rsne_set_pmkid
 GETTER_MACROS := BIT_LEN_MASK_8 LE_P1BYTE_TO_HOST_1BYTE LE_BITS_TO_1BYTE GET_HT_CAP_ELE_CHL_WIDTH \
 	GET_HT_OP_ELE_PRI_CHL GET_HT_OP_ELE_2ND_CHL_OFFSET GET_HT_OP_ELE_STA_CHL_WIDTH \
 	GET_VHT_OPERATION_ELE_CHL_WIDTH HAL_PRIME_CHNL_OFFSET_DONT_CARE HAL_PRIME_CHNL_OFFSET_LOWER \
@@ -697,7 +697,7 @@ GETTER_MACROS := BIT_LEN_MASK_8 LE_P1BYTE_TO_HOST_1BYTE LE_BITS_TO_1BYTE GET_HT_
 	WLAN_AKM_TYPE_FT_OVER_SAE WLAN_AKM_TYPE_8021X_SUITE_B WLAN_AKM_TYPE_8021X_SUITE_B_192 \
 	WLAN_AKM_TYPE_FILS_SHA256 WLAN_AKM_TYPE_FILS_SHA384 WLAN_AKM_TYPE_FT_FILS_SHA256 \
 	WLAN_AKM_TYPE_FT_FILS_SHA384 BIT_LEN_MASK_16 LE_P2BYTE_TO_HOST_2BYTE LE_BITS_TO_2BYTE \
-	GET_RSN_CAP_MFP_OPTION MFP_NO
+	GET_RSN_CAP_MFP_OPTION MFP_NO MFP_INVALID MFP_OPTIONAL MFP_REQUIRED
 GETTER_MACRO_HDRS := $(addprefix $(PARSER_INC)/,basic_types.h rtw_ht.h rtw_vht.h rtw_rf.h wifi.h ieee80211.h)
 getters_extract.h: $(CORE)/rtw_ieee80211.c getters_shim.h $(GETTER_MACRO_HDRS) $(PARSER_INC)/cmn_info/rtw_sta_info.h
 	@grep -Eq '^#define[[:space:]]+_HT_EXTRA_INFO_IE_[[:space:]]+61([[:space:]]|$$)' $(PARSER_INC)/wifi.h && \

@@ -1959,6 +1959,7 @@ int rtw_get_wapi_ie_n(u8 *in_ie, uint in_len, u8 *wapi_ie, size_t wapi_ie_size, 
 	rtw_get_wapi_ie_n(in_ie, in_len, wapi_ie, RTW_IE_DST_SIZE(wapi_ie), wapi_len)
 int rtw_parse_wpa_ie(u8 *wpa_ie, int wpa_ie_len, int *group_cipher, int *pairwise_cipher, u32 *akm);
 int rtw_parse_wpa2_ie(u8 *wpa_ie, int wpa_ie_len, int *group_cipher, int *pairwise_cipher, u32 *akm, u8 *mfp_opt);
+int rtw_rsn_mfp_negotiated(u8 own_mfp_opt, const u8 *ies, uint ies_len);
 
 int rtw_get_sec_ie_n(u8 *in_ie, uint in_len, u8 *rsn_ie, size_t rsn_ie_size, u16 *rsn_len,
 		      u8 *wpa_ie, size_t wpa_ie_size, u16 *wpa_len);

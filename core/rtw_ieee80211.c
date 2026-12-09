@@ -825,10 +825,18 @@ int rtw_rsne_info_parse(const u8 *ie, uint ie_len, struct rsne_info *info)
 	info->akm_list = (u8 *)pos;
 	pos += 4 * cnt;
 
+	/*
+	 * From here on, a field the element holds only part of ends it: the
+	 * bytes behind the last whole field are ignored, as hostapd and
+	 * wpa_supplicant ignore them, and as a receiver ignores what it does
+	 * not know of an extensible element (802.11-2020 10.27.8). Refused,
+	 * an AP's element with such a tail was taken for one without
+	 * management frame protection (rtw_rsn_mfp_negotiated()). A count of
+	 * PMKIDs is whole, and so is the list it states (below).
+	 */
+
 	/* RSN cap */
 	if (ie + ie_len < pos + 2) {
-		if (ie + ie_len != pos)
-			goto err;
 		goto exit;
 	}
 	info->cap = (u8 *)pos;
@@ -836,8 +844,6 @@ int rtw_rsne_info_parse(const u8 *ie, uint ie_len, struct rsne_info *info)
 
 	/* PMKID */
 	if (ie + ie_len < pos + 2) {
-		if (ie + ie_len != pos)
-			goto err;
 		goto exit;
 	}
 	cnt = RTW_GET_LE16(pos);
@@ -857,8 +863,6 @@ int rtw_rsne_info_parse(const u8 *ie, uint ie_len, struct rsne_info *info)
 
 	/* Group Mgmt CS */
 	if (ie + ie_len < pos + 4) {
-		if (ie + ie_len != pos)
-			goto err;
 		goto exit;
 	}
 	info->gmcs = (u8 *)pos;
@@ -911,6 +915,30 @@ exit:
 }
 
 /*
+ * Whether an association protects its management frames: both ends
+ * advertise MFPC (802.11-2020 12.6.3). own_mfp_opt is this station's, from
+ * the RSN element it associates with (MFP_*); ies, ies_len are the AP's
+ * elements behind the fixed fields of its beacon or probe response. An AP
+ * without an RSN element, or with one that does not parse, does not take
+ * part. MFPR alone (MFP_INVALID) is no capability, on either end.
+ */
+int rtw_rsn_mfp_negotiated(u8 own_mfp_opt, const u8 *ies, uint ies_len)
+{
+	u8 *rsne;
+	sint rsne_len = 0;
+	u8 ap_mfp_opt = MFP_NO;
+
+	if (own_mfp_opt < MFP_OPTIONAL || !ies || ies_len > INT_MAX)
+		return _FALSE;
+
+	rsne = rtw_get_ie(ies, WLAN_EID_RSN, &rsne_len, (sint)ies_len);
+	if (!rsne || rtw_parse_wpa2_ie(rsne, rsne_len + 2, NULL, NULL, NULL, &ap_mfp_opt) != _SUCCESS)
+		return _FALSE;
+
+	return ap_mfp_opt >= MFP_OPTIONAL;
+}
+
+/*
  * The PMKID list of the RSN element at ie, in a buffer of ie_max bytes, is
  * made to hold pmkid alone, or nothing when pmkid is NULL. What follows the
  * list moves with its end, and an element that ends with its capabilities
@@ -944,10 +972,11 @@ uint rtw_rsne_set_pmkid(u8 *ie, uint ie_len, uint ie_max, const u8 *pmkid)
 	/*
 	 * The count is the field behind the capabilities, whether the element
 	 * has one or ends there. The parser hands out a list only with a
-	 * count that the element holds in full: without one, nothing follows.
+	 * count that the element holds in full: without one, at most a byte
+	 * the parser ignored follows, and it moves behind the new count.
 	 */
 	pos = info.cap + 2;
-	rest = info.pmkid_list ? info.pmkid_list + 16 * info.pmkid_cnt : ie + ie_len;
+	rest = info.pmkid_list ? info.pmkid_list + 16 * info.pmkid_cnt : pos;
 	rest_len = (uint)(ie + ie_len - rest);
 
 	len = (uint)(pos - ie) + 2 + 16 * cnt + rest_len;

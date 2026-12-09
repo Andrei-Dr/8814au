@@ -13,16 +13,17 @@ cd "$(dirname "$0")" || exit 2
 inc=${INC:-../../include}
 core=${CORE:-../../core}
 osdep=${OSDEP:-../../os_dep/linux}
+hal=${HAL:-../../hal}
 tmp=mutant.tmp
 fail=0 total=0
 
 scratch() {
-	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtw_pmf.h "$core"/rtw_recv.c "$core"/rtw_mlme_ext.c "$core"/rtw_mlme.c "$core"/rtw_sta_mgt.c "$osdep"/ioctl_cfg80211.c "$tmp"/ || exit 2
+	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtw_pmf.h "$core"/rtw_recv.c "$core"/rtw_mlme_ext.c "$core"/rtw_mlme.c "$core"/rtw_sta_mgt.c "$core"/rtw_xmit.c "$osdep"/ioctl_cfg80211.c "$hal"/hal_intf.c "$tmp"/ || exit 2
 }
 # a removed rule may leave a variable unused: warnings are not the point here
 passes() {
 	make -s OUT="$tmp/t" INC="$tmp" CORE="$tmp" WARN=-w "$tmp/t" >"$tmp/build.log" 2>&1 || return 2
-	make -s CORE="$tmp" OSDEP="$tmp" wiring ft-sites >"$tmp/run.log" 2>&1 || return 1
+	make -s CORE="$tmp" OSDEP="$tmp" HAL="$tmp" wiring ft-sites >"$tmp/run.log" 2>&1 || return 1
 	"$tmp/t" >>"$tmp/run.log" 2>&1 || return 1
 	return 0
 }
@@ -41,7 +42,7 @@ mutant() {
 	scratch
 	perl -0pi -e "$subst" "$tmp/$file"
 	orig=$inc/$file
-	case $file in *.c) orig=$core/$file ;; esac
+	case $file in hal_intf.c) orig=$hal/$file ;; ioctl_cfg80211.c) orig=$osdep/$file ;; *.c) orig=$core/$file ;; esac
 	if cmp -s "$orig" "$tmp/$file"; then
 		echo "STALE    $name: the pattern does not match $file"
 		fail=$((fail + 1))
@@ -281,6 +282,22 @@ mutant "ft mfp: the flag not cleared by the response" $M \
 	's/(\t\t\tap_sta->flags \|= WLAN_STA_MFP;\n)\t\telse\n\t\t\tap_sta->flags &= ~WLAN_STA_MFP;\n/$1/'
 mutant "ft mfp: settled after the association is marked done" $M \
 	's/(\n#ifdef CONFIG_RTW_80211R\n\t\/\*\n\t \* A fast transition.s link: the response settles.*?\n#endif\n)(.*?\tpmlmeinfo->state \|= WIFI_FW_ASSOC_SUCCESS;\n)/\n$2$1/s'
+
+mutant "join: the AP taken for a protecting peer by the station's own element" rtw_mlme.c \
+	's/rtw_sta_mfp_negotiate\(padapter, psta, &padapter->mlmepriv\.cur_network\.network\);/rtw_sta_mfp_negotiate(padapter, psta, \&pnetwork->network);/'
+mutant "join: the protection of the association not decided" rtw_mlme.c \
+	's/\t\trtw_sta_mfp_negotiate\(padapter, psta, &padapter->mlmepriv\.cur_network\.network\);\n//'
+mutant "join: the flag of an earlier association kept" rtw_mlme.c \
+	's/\telse\n\t\tpsta->flags &= ~WLAN_STA_MFP;\n//'
+mutant "join: a join that is not an RSN association negotiates protection" rtw_mlme.c \
+	's/if \(sec->dot11AuthAlgrthm == dot11AuthAlgrthm_8021X && bss->IELength/if (bss->IELength/'
+
+mutant "tx: management frames protected only with the BIP key in" hal_intf.c \
+	's/\t    \(!MLME_IS_MESH\(padapter\)\n/\t    ((!MLME_IS_MESH(padapter) && SEC_IS_BIP_KEY_INSTALLED(&padapter->securitypriv) == _TRUE)\n/'
+mutant "tx: a unicast robust frame protected for a peer that does not protect" rtw_xmit.c \
+	's/\t\tif \(!\(psta->flags & WLAN_STA_MFP\)\) \{\n\t\t\t\/\* peer is not MFP capable, no need to encrypt \*\/\n\t\t\treturn RTW_MGMT_UNPROTECTED;\n\t\t\}\n//'
+mutant "tx: a group-addressed robust frame refused without the BIP key" rtw_xmit.c \
+	's/(\t+)if \(SEC_IS_BIP_KEY_INSTALLED\(&padapter->securitypriv\) != _TRUE\) \{\n\t+res = RTW_MGMT_UNPROTECTED;\n\t+goto xmitframe_coalesce_exit;\n\t+\}\n//'
 
 echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"
