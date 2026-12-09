@@ -93,7 +93,7 @@ class Fake(unittest.TestCase):
                 fk.deliver(OFDM + BODY)
             fk.tick()
             leased = ring.next(10)
-            frames = _py.frames(leased.lease, leased.base, ring.block_bytes, 0, leased.frames, PyFrame)
+            frames = _py.frames(leased._lease, leased.base, ring.block_bytes, 0, leased.frames, PyFrame)
             seen[0] += len(frames)
             frames[0].rtap['signal_dbm']                           # the lazy path, on some of them
             frames[1].to_json(payload=True)
@@ -122,7 +122,7 @@ class Fake(unittest.TestCase):
                 fk.deliver(OFDM + BODY)
             fk.tick()
             leased = ring.next(10)
-            n, size, _, _ = _py.write_records(null, leased.lease, leased.base, ring.block_bytes, i % 2, 1 << 62, 1 << 62)
+            n, size, _, _ = _py.write_records(null, leased._lease, leased.base, ring.block_bytes, i % 2, 1 << 62, 1 << 62)
             seen[0] += n
             seen[1] += size
             if i % 50 == 0:
@@ -191,7 +191,7 @@ class Real(unittest.TestCase):
             leased = None
             while leased is None:
                 leased = ring.next(1000)
-            frames = _py.frames(leased.lease, leased.base, ring.block_bytes, 0, leased.frames, PyFrame)
+            frames = _py.frames(leased._lease, leased.base, ring.block_bytes, 0, leased.frames, PyFrame)
             seen[0] += len(frames)
             frames[0].rtap['signal_dbm']
         t0 = time.monotonic()

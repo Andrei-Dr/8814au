@@ -106,7 +106,7 @@ class Block(object):
                   count carries no time: the first block read after a drop reports all that is known)
     """
     __slots__ = ('seq', 'frames', 'used', 'timed_out', 'losing', 'ts_first_ns', 'ts_last_ns', 'lost_before',
-                 'base', 'lease', '_views')
+                 'base', '_lease', '_views')
 
     def __init__(self, seq, frames, used, timed_out, losing, ts_first_ns, ts_last_ns, lost_before, base, lease,
                  views):
@@ -119,7 +119,7 @@ class Block(object):
         self.ts_last_ns = ts_last_ns
         self.lost_before = lost_before
         self.base = base                # where the block starts in the ring
-        self.lease = lease              # the engine's own view of the whole ring; never handed to a consumer
+        self._lease = lease             # the engine's own view of the whole ring, writable: never a consumer's
         self._views = views             # every view handed out, so the release can end each one
 
     def view(self):
@@ -130,7 +130,7 @@ class Block(object):
                                'the bytes instead')
         try:
             # recorded before it is returned, so that no view exists that the release does not know
-            self._views.append(self.lease[self.base:self.base + self.used].toreadonly())
+            self._views.append(self._lease[self.base:self.base + self.used].toreadonly())
         except ValueError:
             raise CaptureError('invalid_argument', 'block %d was released; its bytes can no longer be read'
                                % self.seq) from None

@@ -60,7 +60,7 @@ def read(ring, want, wait_ms=2000):
     while len(out) < want and time.monotonic() < deadline:
         block = ring.next(50)
         if block is not None:
-            out += [f for f in _py.frames(block.lease, block.base, ring.block_bytes, 0, block.frames, PyFrame)
+            out += [f for f in _py.frames(block._lease, block.base, ring.block_bytes, 0, block.frames, PyFrame)
                     if number(f.data) is not None or len(f.data) < 60]
     return out
 

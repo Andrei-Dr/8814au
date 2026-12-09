@@ -209,7 +209,7 @@ def _read(ring, make, cls, frames, max_frames, deadline, clock):
             if ring.ended:
                 return ring.ended                               # iface_down
             continue                                            # nothing came: look at the deadline again
-        got = make(block.lease, block.base, ring.block_bytes, 0, max_frames - len(frames), cls)
+        got = make(block._lease, block.base, ring.block_bytes, 0, max_frames - len(frames), cls)
         frames += got
         if len(frames) >= max_frames:
             ring.release(taken=len(got))                        # the rest of this block was stored and is unread
@@ -241,7 +241,7 @@ def _fill(ring, fd, write, kind, max_frames, max_bytes, deadline, clock, path, h
         limit = block.frames if max_frames is None else min(block.frames, max_frames - frames)
         room = _NO_LIMIT if max_bytes is None else max_bytes - size
         try:
-            n, nbytes, more_cut, more_malformed = write(fd, block.lease, block.base, ring.block_bytes, kind,
+            n, nbytes, more_cut, more_malformed = write(fd, block._lease, block.base, ring.block_bytes, kind,
                                                         limit, room)
         except OSError as error:
             raise _write_failed(error, path, frames, size) from None
