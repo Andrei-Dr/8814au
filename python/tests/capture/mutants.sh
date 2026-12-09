@@ -569,6 +569,15 @@ mutant "a reader still alive goes on after the close" _capture/session.py \
 mutant "a pcapng simple packet block is stepped over" pcap.py \
 	's/\Qelif kind in (2, 3):\E/elif False:/' \
 	test_simple_packet_blocks_are_refused_not_skipped test_pcap_read
+mutant "a pcapng interface's time offset is dropped" pcap.py \
+	's/\Q_ns(high << 32 | low, tsresol) + offset\E/_ns(high << 32 | low, tsresol)/' \
+	test_the_interface_time_offset_is_added test_pcap_read
+mutant "two threads both get a reader" _capture/session.py \
+	's/\Qwith self._lock:                # the check and the hand-out, one thread at a time\E/if True:/' \
+	test_two_threads_cannot_both_get_a_reader test_stream
+mutant "the report of a close refused for a kept slice is lost" _capture/session.py \
+	's/\Qerror.report = self._report\E/pass/' \
+	test_a_close_refused_for_a_kept_slice_still_says_the_report test_stream
 
 # ---- the spool: whole blocks only, converted through the capture's record writer ----
 mutant "a block whose write failed stays in the spool" _capture/spool.py \
@@ -583,6 +592,12 @@ mutant "a conversion that failed leaves its file" _capture/spool.py \
 mutant "the record total is summed over the slices" _capture/spool.py \
 	's/\Q_py._send(fd, iov, total)\E/_py._send(fd, iov, sum(b.nbytes for b in iov))/' \
 	test_an_interrupt_wherever_one_can_arrive test_spool
+mutant "a spool block that does not rise is read" _capture/spool.py \
+	's/\Qif blocks and seq <= blocks[-1][0]:\E/if False:/' \
+	test_a_spool_whose_blocks_do_not_rise_is_refused test_spool
+mutant "the spool writer takes a block that does not rise" _capture/spool.py \
+	's/\Qif last is not None and seq <= last:\E/if False:/' \
+	test_the_writer_refuses_a_block_that_does_not_rise test_spool
 
 # ---- the hand vectors through tshark: what the builder never emits ----
 mutant "the two 20 MHz halves of a 40 MHz channel read as 40" radiotap.py \
