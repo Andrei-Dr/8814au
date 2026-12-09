@@ -31,6 +31,25 @@ ENV = dict(os.environ, ASAN_OPTIONS='detect_leaks=0:abort_on_error=0', UBSAN_OPT
 PROBE = 'int main(void) { return 0; }\n'
 
 
+RUN_SECONDS = 900               # no run of the program may wait for ever (a gate must end)
+
+
+def run(cmd, seconds):
+    """The finished process, or None when it did not end in time."""
+    try:
+        return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=seconds)
+    except subprocess.TimeoutExpired:
+        return None
+
+
+def started(cmd):
+    """Did this sanitized program start, run and end, promptly?"""
+    try:
+        return subprocess.run(cmd, env=ENV, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20).returncode == 0
+    except subprocess.TimeoutExpired:
+        return False
+
+
 def unavailable(test, why):
     if os.environ.get('RTL8814AU_REQUIRE_SANITIZERS') == '1':
         test.fail('%s, and RTL8814AU_REQUIRE_SANITIZERS=1 forbids skipping this run' % why)
@@ -89,26 +108,33 @@ class UnderTheSanitizers(unittest.TestCase):
         if shutil.which(cc[0]) is None:
             cls.why = 'no C compiler (%s)' % cc[0]
             return
-        # do sanitized programs start here at all? (an old runtime can fail under a kernel's address layout)
+        # Do sanitized programs start here at all? An old sanitizer runtime can fail, or spin for good, under
+        # a kernel's random address layout. So: where the layout can be fixed (setarch -R) that way is taken
+        # whenever it works; a start that fails or does not end in time counts as "they do not start"; and no
+        # run below can wait for ever (a run that times out is a failure of that run).
         probe = os.path.join(cls.tmp, 'probe')
         with open(probe + '.c', 'w') as f:
             f.write(PROBE)
-        built = subprocess.run(cc + FLAGS + ['-o', probe, probe + '.c'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        cls.launch = []
-        if built.returncode == 0 and subprocess.run([probe], env=ENV, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode != 0:
-            setarch = shutil.which('setarch')
-            cls.launch = [setarch, os.uname().machine, '-R'] if setarch else []
-            if not setarch or subprocess.run(cls.launch + [probe], env=ENV, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode != 0:
-                cls.why = 'sanitized programs do not start on this system'
-                return
-        if built.returncode != 0:
-            cls.why = 'the compiler cannot build with the sanitizers: %s' % built.stdout.decode('utf-8', 'replace')[-300:]
+        built = run(cc + FLAGS + ['-o', probe, probe + '.c'], 120)
+        if built is None or built.returncode != 0:
+            cls.why = 'the compiler cannot build with the sanitizers: %s' % (
+                'no answer in time' if built is None else built.stdout.decode('utf-8', 'replace')[-300:])
+            return
+        setarch = shutil.which('setarch')
+        fixed = [setarch, os.uname().machine, '-R'] if setarch else None
+        cls.launch = None
+        for launch in ([fixed] if fixed else []) + [[]]:
+            if all(started(launch + [probe]) for _ in range(3)):
+                cls.launch = launch
+                break
+        if cls.launch is None:
+            cls.why = 'sanitized programs do not start on this system'
             return
         program = os.path.join(cls.tmp, 'cfast_host')
-        built = subprocess.run(cc + FLAGS + ['-I' + CORE, '-o', program, os.path.join(HERE, 'cfast_host.c'),
-                                             os.path.join(CORE, 'core.c')], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        built = run(cc + FLAGS + ['-I' + CORE, '-o', program, os.path.join(HERE, 'cfast_host.c'),
+                                  os.path.join(CORE, 'core.c')], 300)
         # with the sanitizers there, the core must build: as C99, without a warning
-        assert built.returncode == 0, built.stdout.decode('utf-8', 'replace')[-2000:]
+        assert built is not None and built.returncode == 0, built and built.stdout.decode('utf-8', 'replace')[-2000:]
         cls.program = program
 
     def run_inputs(self, cases):
@@ -118,7 +144,8 @@ class UnderTheSanitizers(unittest.TestCase):
         with open(path, 'w', encoding='ascii') as f:
             f.write('# a comment line, and an empty one\n\n')
             f.write(''.join(_equiv.line_of(case) + '\n' for case in cases))
-        done = subprocess.run(self.launch + [self.program, path], env=ENV, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        done = subprocess.run(self.launch + [self.program, path], env=ENV, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              timeout=RUN_SECONDS)
         self.assertEqual(done.returncode, 0, done.stderr.decode('utf-8', 'replace')[-3000:])
         self.assertEqual(done.stderr, b'')
         got = [line.rstrip() for line in done.stdout.decode('ascii').splitlines()]
@@ -141,7 +168,8 @@ class UnderTheSanitizers(unittest.TestCase):
         path = os.path.join(self.tmp, 'headers.txt')
         with open(path, 'w', encoding='ascii') as f:
             f.write(''.join(line + '\n' for line in lines))
-        done = subprocess.run(self.launch + [self.program, path], env=ENV, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        done = subprocess.run(self.launch + [self.program, path], env=ENV, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              timeout=RUN_SECONDS)
         self.assertEqual(done.returncode, 0, done.stderr.decode('utf-8', 'replace')[-3000:])
         self.assertEqual(done.stderr, b'')
         got = done.stdout.decode('ascii').splitlines()
