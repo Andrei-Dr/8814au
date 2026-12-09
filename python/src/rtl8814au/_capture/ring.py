@@ -303,6 +303,10 @@ class Ring(object):
 
     # ---- lease ------------------------------------------------------------------------------------------
 
+    def fileno(self):
+        """The capture socket's descriptor."""
+        return self._hold.backend.fileno()
+
     def stop(self):
         """Ask a wait in next() to end. Safe from a signal handler or another thread: it sets a flag."""
         self.stopped = True
