@@ -1158,6 +1158,9 @@ static int rtw_set_wpa_ie(_adapter *padapter, char *pie, unsigned short ielen)
 {
 	u8 *buf = NULL;
 	int group_cipher = 0, pairwise_cipher = 0;
+	int wpa_group = 0, wpa_pairwise = 0, rsn_group = 0, rsn_pairwise = 0;
+	int wpa_ielen = 0, rsn_ielen = 0;
+	u8 *pwpa, *prsn;
 	u8 mfp_opt = MFP_NO;
 	bool wpa, rsn;
 	int ret = 0;
@@ -1166,7 +1169,10 @@ static int rtw_set_wpa_ie(_adapter *padapter, char *pie, unsigned short ielen)
 	struct wifidirect_info *pwdinfo = &padapter->wdinfo;
 #endif /* CONFIG_P2P */
 
-	/* this interface hands over one WPA or RSN element, nothing else for the association request */
+	/*
+	 * The WPA or RSN element and the WPS element are taken from the run
+	 * (below); no other element of it goes into the association request.
+	 */
 	padapter->securitypriv.assoc_req_user_ie_len = 0;
 
 	if ((ielen > MAX_WPA_IE_LEN) || (pie == NULL)) {
@@ -1199,8 +1205,18 @@ static int rtw_set_wpa_ie(_adapter *padapter, char *pie, unsigned short ielen)
 		RTW_INFO("wpa_ie(length:%d):\n", ielen);
 		RTW_INFO_DUMP(NULL, buf, ielen);
 
-		wpa = rtw_parse_wpa_ie(buf, ielen, &group_cipher, &pairwise_cipher, NULL) == _SUCCESS;
-		rsn = rtw_parse_wpa2_ie(buf, ielen, &group_cipher, &pairwise_cipher, NULL, &mfp_opt) == _SUCCESS;
+		/*
+		 * The run holds every element of the association request
+		 * (wpa_supplicant), not one: the WPA and the RSN element are
+		 * found in it wherever they sit, by the bounded getters, as the
+		 * cfg80211 path finds them, and each is parsed alone. With
+		 * both, the RSN element is the one in force, its ciphers and
+		 * all; a WPA element that does not parse lends it nothing.
+		 */
+		pwpa = rtw_get_wpa_ie(buf, &wpa_ielen, ielen);
+		wpa = pwpa && rtw_parse_wpa_ie(pwpa, wpa_ielen + 2, &wpa_group, &wpa_pairwise, NULL) == _SUCCESS;
+		prsn = rtw_get_wpa2_ie(buf, &rsn_ielen, ielen);
+		rsn = prsn && rtw_parse_wpa2_ie(prsn, rsn_ielen + 2, &rsn_group, &rsn_pairwise, NULL, &mfp_opt) == _SUCCESS;
 
 		if (mfp_opt == MFP_INVALID) {
 			RTW_INFO(FUNC_ADPT_FMT" invalid MFP setting\n", FUNC_ADPT_ARG(padapter));
@@ -1211,16 +1227,22 @@ static int rtw_set_wpa_ie(_adapter *padapter, char *pie, unsigned short ielen)
 		/* the element is taken: it is a setting of the next association */
 		rtw_sec_next_setting(padapter);
 
-		if (wpa) {
-			padapter->securitypriv.dot11AuthAlgrthm = dot11AuthAlgrthm_8021X;
-			padapter->securitypriv.ndisauthtype = Ndis802_11AuthModeWPAPSK;
-			_rtw_memcpy(padapter->securitypriv.supplicant_ie, &buf[0], ielen);
-		}
-
+		/* the element in force, alone: not the run behind it, not the tail of an element before it */
+		BUILD_BUG_ON(sizeof(padapter->securitypriv.supplicant_ie) < 2 + 255);
 		if (rsn) {
 			padapter->securitypriv.dot11AuthAlgrthm = dot11AuthAlgrthm_8021X;
 			padapter->securitypriv.ndisauthtype = Ndis802_11AuthModeWPA2PSK;
-			_rtw_memcpy(padapter->securitypriv.supplicant_ie, &buf[0], ielen);
+			_rtw_memset(padapter->securitypriv.supplicant_ie, 0, sizeof(padapter->securitypriv.supplicant_ie));
+			_rtw_memcpy(padapter->securitypriv.supplicant_ie, prsn, rsn_ielen + 2);
+			group_cipher = rsn_group;
+			pairwise_cipher = rsn_pairwise;
+		} else if (wpa) {
+			padapter->securitypriv.dot11AuthAlgrthm = dot11AuthAlgrthm_8021X;
+			padapter->securitypriv.ndisauthtype = Ndis802_11AuthModeWPAPSK;
+			_rtw_memset(padapter->securitypriv.supplicant_ie, 0, sizeof(padapter->securitypriv.supplicant_ie));
+			_rtw_memcpy(padapter->securitypriv.supplicant_ie, pwpa, wpa_ielen + 2);
+			group_cipher = wpa_group;
+			pairwise_cipher = wpa_pairwise;
 		}
 
 		if (group_cipher == 0)

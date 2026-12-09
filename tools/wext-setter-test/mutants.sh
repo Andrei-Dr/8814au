@@ -77,6 +77,26 @@ mutant "set_wpa_ie: the setting is begun before the MFP check" $L \
 	's/(\t\tif \(mfp_opt == MFP_INVALID\) \{\n)(.*?)\t\t\/\* the element is taken: it is a setting of the next association \*\/\n\t\trtw_sec_next_setting\(padapter\);\n/\t\trtw_sec_next_setting(padapter);\n$1$2/s'
 mutant "set_wpa_ie: the setting is written before the MFP check" $L \
 	's/(\t\tif \(mfp_opt == MFP_INVALID\) \{\n)/\t\tpadapter->securitypriv.mfp_opt = mfp_opt;\n$1/'
+mutant "set_wpa_ie: the RSN element is parsed as the whole run" $L \
+	's/rtw_parse_wpa2_ie\(prsn, rsn_ielen \+ 2, /rtw_parse_wpa2_ie(buf, ielen, /'
+mutant "set_wpa_ie: the WPA element is parsed as the whole run" $L \
+	's/rtw_parse_wpa_ie\(pwpa, wpa_ielen \+ 2, /rtw_parse_wpa_ie(buf, ielen, /'
+mutant "set_wpa_ie: the WPA element is in force over the RSN element" $L \
+	's/\t\tif \(rsn\) \{\n(\t\t\tpadapter->securitypriv\.dot11AuthAlgrthm = dot11AuthAlgrthm_8021X;\n\t\t\tpadapter->securitypriv\.ndisauthtype = Ndis802_11AuthModeWPA2PSK;)/\t\tif (rsn \&\& !wpa) {\n$1/'
+mutant "set_wpa_ie: the RSN element is kept with the run behind it" $L \
+	's/_rtw_memcpy\(padapter->securitypriv\.supplicant_ie, prsn, rsn_ielen \+ 2\);/_rtw_memcpy(padapter->securitypriv.supplicant_ie, prsn, ielen - (prsn - buf));/'
+mutant "set_wpa_ie: the WPA element is kept with the run behind it" $L \
+	's/_rtw_memcpy\(padapter->securitypriv\.supplicant_ie, pwpa, wpa_ielen \+ 2\);/_rtw_memcpy(padapter->securitypriv.supplicant_ie, pwpa, ielen - (pwpa - buf));/'
+mutant "set_wpa_ie: an RSN element is kept over the tail of a longer one before it" $L \
+	's/(\t\t\tpadapter->securitypriv\.ndisauthtype = Ndis802_11AuthModeWPA2PSK;\n)\t\t\t_rtw_memset\(padapter->securitypriv\.supplicant_ie, 0, sizeof\(padapter->securitypriv\.supplicant_ie\)\);\n/$1/'
+mutant "set_wpa_ie: a WPA element is kept over the tail of a longer one before it" $L \
+	's/(\t\t\tpadapter->securitypriv\.ndisauthtype = Ndis802_11AuthModeWPAPSK;\n)\t\t\t_rtw_memset\(padapter->securitypriv\.supplicant_ie, 0, sizeof\(padapter->securitypriv\.supplicant_ie\)\);\n/$1/'
+mutant "set_wpa_ie: the ciphers in force are the WPA element's when both are there" $L \
+	's/\t\t\tgroup_cipher = rsn_group;\n\t\t\tpairwise_cipher = rsn_pairwise;\n/\t\t\tgroup_cipher = wpa ? wpa_group : rsn_group;\n\t\t\tpairwise_cipher = wpa ? wpa_pairwise : rsn_pairwise;\n/'
+mutant "set_wpa_ie: the WPA element's ciphers are not taken" $L \
+	's/\t\t\tgroup_cipher = wpa_group;\n\t\t\tpairwise_cipher = wpa_pairwise;\n//'
+mutant "set_wpa_ie: the RSN element's MFP setting is not read" $L \
+	's/(rtw_parse_wpa2_ie\(prsn, rsn_ielen \+ 2, &rsn_group, &rsn_pairwise, NULL, )&mfp_opt\)/$1NULL)/'
 mutant "auth_algs: no algorithm it knows begins the setting" $L \
 	's/\tif \(!\(value & \(AUTH_ALG_SHARED_KEY \| AUTH_ALG_OPEN_SYSTEM \| AUTH_ALG_LEAP\)\)\) \{\n\t\tRTW_INFO\("wpa_set_auth_algs, error!\\n"\);\n\t\treturn -EINVAL;\n\t\}\n//'
 mutant "set_enc: a key index past the four keys begins the setting" $L \

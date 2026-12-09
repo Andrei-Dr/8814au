@@ -23,6 +23,7 @@
 #include "rtw_sec_epoch.h"
 
 #define FIELD_OFFSET(s, field)	offsetof(s, field)
+#define BUILD_BUG_ON(cond)	_Static_assert(!(cond), #cond)
 
 /*
  * The driver's log lines are formatted, so every byte they name is read:

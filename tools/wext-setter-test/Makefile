@@ -10,7 +10,9 @@
 #
 #   make check          the requests a caller can make, under ASan and UBSan:
 #                       an element run handed over is read only inside its
-#                       buffer, an element that runs past it is refused, a
+#                       buffer, an element that runs past it is refused, the
+#                       WPA and RSN elements are found and parsed anywhere
+#                       in the run (the RSN element in force when both), a
 #                       refused request begins no setting and writes none,
 #                       a scanned element is handed out only whole;
 #                       and in the source: rtw_set_encryption() refuses a

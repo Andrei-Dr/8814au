@@ -9,6 +9,7 @@
  *           behind another element
  *   short   requests shorter than an element header
  *   mfp     an RSN element with an invalid management frame protection
+ *   multi   WPA, RSN and WPS elements in one run, in either order
  *   auth    wpa_set_auth_algs() with no algorithm it knows
  *   enc     rtw_wx_set_enc() with a key index past the four keys
  *   scan    the WPS elements a scanned network's event hands out
@@ -252,6 +253,131 @@ static void test_mfp(void)
 	CHECK(set_ie(a, b, sizeof(b)) == 0 && a->securitypriv.mfp_opt == MFP_REQUIRED, "MFP required is not taken");
 }
 
+/* WPA-PSK, TKIP: the WPA OUI and type, version 1, group TKIP, one pairwise TKIP, one AKM PSK */
+static const u8 wpa_tkip_psk[24] = {
+	0xdd, 0x16, 0x00, 0x50, 0xf2, 0x01, 0x01, 0x00, 0x00, 0x50, 0xf2, 0x02,
+	0x01, 0x00, 0x00, 0x50, 0xf2, 0x02, 0x01, 0x00, 0x00, 0x50, 0xf2, 0x02
+};
+
+/* a run of up to three elements, end to end */
+static unsigned int run3(u8 *b, const u8 *e1, unsigned int n1, const u8 *e2, unsigned int n2,
+			 const u8 *e3, unsigned int n3)
+{
+	memcpy(b, e1, n1);
+	memcpy(b + n1, e2, n2);
+	if (n3)
+		memcpy(b + n1 + n2, e3, n3);
+	return n1 + n2 + n3;
+}
+
+/* the element alone in supplicant_ie, nothing of the run behind it */
+static int supplicant_is(const _adapter *a, const u8 *e, unsigned int n)
+{
+	static const u8 zero[sizeof(a->securitypriv.supplicant_ie)];
+
+	return !memcmp(a->securitypriv.supplicant_ie, e, n) &&
+	       !memcmp(a->securitypriv.supplicant_ie + n, zero, sizeof(zero) - n);
+}
+
+/*
+ * wpa_supplicant hands SIOCSIWGENIE every element of its association
+ * request in one run: the WPA or RSN element, a WPS element, others. Each
+ * element is found in the run wherever it sits, as the cfg80211 path finds
+ * it: RSN behind WPA and WPA behind RSN alike, the RSN element's settings
+ * winning when both are there.
+ */
+static void test_multi(void)
+{
+	u8 wps[22], b[3 * MAX_WPA_IE_LEN];
+	unsigned int nw = put_wps(wps, 20), n, order;
+
+	for (order = 0; order < 2; order++) {
+		_adapter *a = fresh();
+
+		/* RSN + WPS, and WPS + RSN */
+		n = order ? run3(b, wps, nw, rsn_ccmp_psk, sizeof(rsn_ccmp_psk), NULL, 0)
+			  : run3(b, rsn_ccmp_psk, sizeof(rsn_ccmp_psk), wps, nw, NULL, 0);
+		CHECK(set_ie(a, b, n) == 0, "RSN and WPS (order %u) are refused", order);
+		CHECK(a->securitypriv.dot11AuthAlgrthm == dot11AuthAlgrthm_8021X &&
+		      a->securitypriv.ndisauthtype == Ndis802_11AuthModeWPA2PSK &&
+		      a->securitypriv.dot11PrivacyAlgrthm == _AES_ && a->securitypriv.dot118021XGrpPrivacy == _AES_,
+		      "the RSN element next to a WPS element (order %u) is not parsed (auth %u, privacy %u)",
+		      order, a->securitypriv.dot11AuthAlgrthm, a->securitypriv.dot11PrivacyAlgrthm);
+		CHECK(supplicant_is(a, rsn_ccmp_psk, sizeof(rsn_ccmp_psk)),
+		      "the RSN element next to a WPS element (order %u) is not kept alone", order);
+		CHECK(a->securitypriv.wps_ie_len == (int)nw && !memcmp(a->securitypriv.wps_ie, wps, nw) &&
+		      (a->mlmepriv.fw_state & WIFI_UNDER_WPS) && a->sec_epoch.writes_open == 1 && a->rcr_am_off == 1,
+		      "RSN and WPS (order %u): the WPS element is not kept, or no setting is begun", order);
+
+		/* WPA + RSN, and RSN + WPA: both parsed, the RSN element's settings in force */
+		a = fresh();
+		n = order ? run3(b, rsn_ccmp_psk, sizeof(rsn_ccmp_psk), wpa_tkip_psk, sizeof(wpa_tkip_psk), NULL, 0)
+			  : run3(b, wpa_tkip_psk, sizeof(wpa_tkip_psk), rsn_ccmp_psk, sizeof(rsn_ccmp_psk), NULL, 0);
+		CHECK(set_ie(a, b, n) == 0, "WPA and RSN (order %u) are refused", order);
+		CHECK(a->securitypriv.dot11AuthAlgrthm == dot11AuthAlgrthm_8021X &&
+		      a->securitypriv.ndisauthtype == Ndis802_11AuthModeWPA2PSK &&
+		      a->securitypriv.dot11PrivacyAlgrthm == _AES_ && a->securitypriv.dot118021XGrpPrivacy == _AES_ &&
+		      supplicant_is(a, rsn_ccmp_psk, sizeof(rsn_ccmp_psk)),
+		      "WPA and RSN (order %u): the RSN element's settings are not the ones in force (auth type %u)",
+		      order, a->securitypriv.ndisauthtype);
+
+		/* WPA + WPS, and WPS + WPA */
+		a = fresh();
+		n = order ? run3(b, wps, nw, wpa_tkip_psk, sizeof(wpa_tkip_psk), NULL, 0)
+			  : run3(b, wpa_tkip_psk, sizeof(wpa_tkip_psk), wps, nw, NULL, 0);
+		CHECK(set_ie(a, b, n) == 0, "WPA and WPS (order %u) are refused", order);
+		CHECK(a->securitypriv.dot11AuthAlgrthm == dot11AuthAlgrthm_8021X &&
+		      a->securitypriv.ndisauthtype == Ndis802_11AuthModeWPAPSK &&
+		      a->securitypriv.dot11PrivacyAlgrthm == _TKIP_ && a->securitypriv.dot118021XGrpPrivacy == _TKIP_ &&
+		      supplicant_is(a, wpa_tkip_psk, sizeof(wpa_tkip_psk)) && a->securitypriv.wps_ie_len == (int)nw,
+		      "the WPA element next to a WPS element (order %u) is not parsed or not kept alone", order);
+	}
+
+	/* RSN alone: as before */
+	{
+		_adapter *a = fresh();
+
+		CHECK(set_ie(a, rsn_ccmp_psk, sizeof(rsn_ccmp_psk)) == 0 &&
+		      a->securitypriv.ndisauthtype == Ndis802_11AuthModeWPA2PSK &&
+		      supplicant_is(a, rsn_ccmp_psk, sizeof(rsn_ccmp_psk)) && a->securitypriv.wps_ie_len == 0,
+		      "an RSN element alone is not parsed as before");
+	}
+
+	/* a shorter element after a longer one: nothing of the longer one is left behind it */
+	{
+		/* RSN with two pairwise suites (CCMP, TKIP) and replay counters in its capabilities: 26 bytes */
+		static const u8 rsn_long[26] = {
+			0x30, 0x18, 0x01, 0x00, 0x00, 0x0f, 0xac, 0x04, 0x02, 0x00, 0x00, 0x0f, 0xac, 0x04,
+			0x00, 0x0f, 0xac, 0x02, 0x01, 0x00, 0x00, 0x0f, 0xac, 0x02, 0x0c, 0x00
+		};
+		_adapter *a = fresh();
+
+		CHECK(set_ie(a, wpa_tkip_psk, sizeof(wpa_tkip_psk)) == 0 &&
+		      set_ie(a, rsn_ccmp_psk, sizeof(rsn_ccmp_psk)) == 0 &&
+		      supplicant_is(a, rsn_ccmp_psk, sizeof(rsn_ccmp_psk)),
+		      "an RSN element after a WPA element leaves the WPA element's tail behind it");
+		a = fresh();
+		CHECK(set_ie(a, rsn_long, sizeof(rsn_long)) == 0 &&
+		      set_ie(a, wpa_tkip_psk, sizeof(wpa_tkip_psk)) == 0 &&
+		      supplicant_is(a, wpa_tkip_psk, sizeof(wpa_tkip_psk)),
+		      "a WPA element after a longer RSN element leaves the RSN element's tail behind it");
+	}
+
+	/* WPS, then an RSN element with an invalid MFP setting: refused, nothing written or begun */
+	{
+		u8 r[sizeof(rsn_ccmp_psk)];
+		_adapter *a = fresh();
+		struct snap s;
+
+		memcpy(r, rsn_ccmp_psk, sizeof(r));
+		r[20] = 0x40;	/* MFPR without MFPC */
+		n = run3(b, wps, nw, r, sizeof(r), NULL, 0);
+		snap(a, &s);
+		CHECK(set_ie(a, b, n) == -EINVAL, "an invalid MFP setting behind a WPS element is taken");
+		CHECK(unchanged(a, &s), "an invalid MFP setting behind a WPS element wrote or began a setting");
+	}
+}
+
 static void test_auth(void)
 {
 	static const u32 bad[] = { 0, 0x8, 0x10, 0x80000000u };
@@ -440,7 +566,7 @@ static const struct {
 	void (*run)(void);
 } groups[] = {
 	{ "poc", test_poc }, { "bounds", test_bounds }, { "short", test_short }, { "mfp", test_mfp },
-	{ "auth", test_auth }, { "enc", test_enc }, { "scan", test_scan },
+	{ "multi", test_multi }, { "auth", test_auth }, { "enc", test_enc }, { "scan", test_scan },
 };
 
 int main(int argc, char **argv)
