@@ -227,6 +227,46 @@ mutant "drop-all stores frames" _capture/bpf.py \
 	's/\QDROP_ALL = ((_RET_K, 0, 0, 0),)\E/DROP_ALL = ((_RET_K, 0, 0, SNAP_ALL),)/' \
 	test_drop_all_stores_nothing test_bpf
 
+# ---- the block walk: nothing a ring block says is trusted ----
+if ! run_tests test_harvest; then
+	echo "BASELINE the unmutated scratch tree fails test_harvest:"
+	tail -30 "$tmp/test.log"
+	exit 1
+fi
+mutant "blk_len is trusted" _capture/_py.py \
+	's/\Qif used > block_bytes:\E/if False:/' \
+	test_a_block_longer_than_a_block test_harvest
+mutant "the first frame's offset is trusted" _capture/_py.py \
+	's/\Qif first < _BLOCK_HDR or first > used:\E/if False:/' \
+	test_a_first_frame_inside_the_block_header test_harvest
+mutant "the frame count is trusted" _capture/_py.py \
+	's/\Qif count > (used - first) \/\/ _FRAME_HDR:\E/if False:/' \
+	test_a_count_no_block_could_hold test_harvest
+mutant "a frame header may lie past the used bytes" _capture/_py.py \
+	's/\Qif off + _FRAME_HDR > used:\E/if False:/' \
+	test_a_next_offset_past_the_used_bytes test_harvest
+mutant "frame bytes may lie past the used bytes" _capture/_py.py \
+	's/\Qif mac < _FRAME_HDR or off + mac + cap > used:\E/if mac < _FRAME_HDR:/' \
+	test_frame_bytes_past_the_used_bytes test_harvest
+mutant "frame bytes may start inside the frame header" _capture/_py.py \
+	's/\Qif mac < _FRAME_HDR or off + mac + cap > used:\E/if off + mac + cap > used:/' \
+	test_a_data_offset_inside_the_frame_header test_harvest
+mutant "tp_mac is taken as a constant" _capture/_py.py \
+	's/\Qdata = base + off + mac\E/data = base + off + 96/' \
+	test_each_frame_becomes_one_row test_harvest
+mutant "a next offset may point into its own frame" _capture/_py.py \
+	's/\Qif nxt < mac + cap:\E/if False:/' \
+	test_a_next_offset_inside_its_own_frame test_harvest
+mutant "more stored than on the wire is accepted" _capture/_py.py \
+	's/\Qif cap > wire:\E/if False:/' \
+	test_more_stored_than_was_on_the_wire test_harvest
+mutant "the shape word ignores the radiotap version" _capture/_py.py \
+	's/\Qif cap >= 8 and not ring[data]:\E/if cap >= 8:/' \
+	test_the_shape_word_is_it_len_or_0 test_harvest
+mutant "the shape word accepts an it_len past the stored bytes" _capture/_py.py \
+	's/\Qif 8 <= it_len <= cap:\E/if 8 <= it_len:/' \
+	test_the_shape_word_is_it_len_or_0 test_harvest
+
 echo "capture mutants: $((total - fail)) of $total killed"
 [ "$fail" -eq 0 ] || exit 1
 rm -rf "$tmp"
