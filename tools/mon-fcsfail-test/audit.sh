@@ -321,8 +321,11 @@ audit() {
 	}
 	m=$(grep -c 'rtw_cfg80211_mon_crc_err_sync(' "$cfg")
 	k=$(grep -c 'rtw_cfg80211_mon_crc_err_sync(' "$osi")
-	[ "$m" = 6 ] && [ "$k" = 2 ] || {
-		echo "the update of the receive filter is queued from a place the audit does not know (ioctl_cfg80211.c: $m uses of the function, want 6; os_intfs.c: $k, want 2)"
+	# the function is exported: every use in the driver, its declaration aside
+	a=$(grep -rh 'rtw_cfg80211_mon_crc_err_sync(' "$root/core" "$root/os_dep" "$root/hal" "$root/include" 2>/dev/null |
+		grep -Ev '^[[:space:]]*(/\*|\*)' | grep -Evc '^void rtw_cfg80211_mon_crc_err_sync\(_adapter \*padapter\);$')
+	[ "$m" = 6 ] && [ "$k" = 2 ] && [ "$a" = 8 ] || {
+		echo "the update of the receive filter is queued from a place the audit does not know (ioctl_cfg80211.c: $m uses of the function, want 6; os_intfs.c: $k, want 2; the whole driver: $a, want 8)"
 		bad=1
 	}
 	return $bad
@@ -396,6 +399,7 @@ selftest() {
 	neg "the vif going up does not reach the receive filter" $C 's/(\trtw_netif_start_queue\(ndev\);\n\n)\t\/\*[^\n]*\n\trtw_cfg80211_mon_crc_err_sync\(padapter\);\n\n/$1/'
 	neg "the vif going down leaves the MAC handing up FCS-error frames for it" $C 's/(\trtw_mon_pend_purge\(padapter, ndev\);\n\n)\t\/\*[^\n]*\n\trtw_cfg80211_mon_crc_err_sync\(padapter\);\n\n/$1/'
 	neg "the update of the receive filter is queued from one more place" $C 's/(\trtw_netif_start_queue\(ndev\);\n)/$1\trtw_cfg80211_mon_crc_err_sync(padapter);\n/'
+	neg "the update of the receive filter is queued from a file the audit does not read" hal/hal_intf.c 's/(\nuint rtw_hal_init\(_adapter \*padapter\)\n\{\n)/$1\trtw_cfg80211_mon_crc_err_sync(padapter);\n/'
 	neg "the bit is added before the monitor filter is set (and saved for the station)" $H 's/if \(!hal->monitor_iface \|\| !rtw_is_hw_init_completed\(adapter\)/if (!rtw_is_hw_init_completed(adapter)/'
 	neg "the bit is never cleared again" $H 's/\tif \(rtw_hal_mon_want_crc_err\(adapter\)\)\n\t\trtw_hal_rcr_add\(adapter, RCR_ACRC32\);\n\telse\n\t\trtw_hal_rcr_clear\(adapter, RCR_ACRC32\);\n/\tif (rtw_hal_mon_want_crc_err(adapter))\n\t\trtw_hal_rcr_add(adapter, RCR_ACRC32);\n/'
 	neg "the bit is added whatever the flags say" $H 's/\tif \(rtw_hal_mon_want_crc_err\(adapter\)\)\n(\t\trtw_hal_rcr_add\(adapter, RCR_ACRC32\);\n)\telse\n\t\trtw_hal_rcr_clear\(adapter, RCR_ACRC32\);\n/$1/'

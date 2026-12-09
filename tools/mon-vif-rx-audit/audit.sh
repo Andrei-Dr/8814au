@@ -286,7 +286,8 @@ audit() {
 		echo "ioctl_cfg80211.c: rtw_wdev_alloc() must open the interface to vifs again"
 		bad=1
 	}
-	n=$(grep -hE 'mon_vif_closed' "$cfg" "$recv" "$root/core/rtw_ioctl_set.c" | grep -Evc '^[[:space:]]*(/\*|\*)')
+	n=$(grep -rhE 'mon_vif_closed' "$root/core" "$root/os_dep" "$root/hal" "$root/include" 2>/dev/null |
+		grep -Ev '^[[:space:]]*(/\*|\*)' | grep -Evc '^[[:space:]]*bool mon_vif_closed;$')
 	[ "$n" = 3 ] || {
 		echo "mon_vif_closed must be set by rtw_wdev_unregister(), cleared by rtw_wdev_alloc() and tested by the add of a vif, and used nowhere else ($n uses, want 3)"
 		bad=1
@@ -430,6 +431,7 @@ selftest() {
 		rm -rf "$t/os_dep" "$t/core" && mkdir -p "$t/os_dep/linux" "$t/core" &&
 			cp "$src/os_dep/linux/recv_linux.c" "$src/os_dep/linux/ioctl_cfg80211.c" "$src/os_dep/linux/ioctl_cfg80211.h" \
 				"$t/os_dep/linux/" &&
+			cp "$src/os_dep/linux/os_intfs.c" "$t/os_dep/linux/" &&
 			cp "$src/core/rtw_ioctl_set.c" "$t/core/" || exit 2
 		perl -0pi -e "$3" "$t/$2"
 		if cmp -s "$src/$2" "$t/$2"; then
@@ -471,6 +473,7 @@ selftest() {
 	neg "an interface that is registered again stays closed to vifs" $C 's/\tpwdev_priv->mon_vif_closed = false;\n//'
 	neg "the interface is opened to vifs again by the delete of a vif" $C 's/(\t\t\tpwdev_priv->ifname_mon\[0\] = .\\0.;\n\t\t\t\/\* its monitor flags go with it \*\/\n)/$1\t\t\tpwdev_priv->mon_vif_closed = false;\n/'
 	neg "mon_vif_closed is not a flag of the interface" os_dep/linux/ioctl_cfg80211.h 's/\tbool mon_vif_closed;\n//'
+	neg "the interface is opened to vifs again from another file" os_dep/linux/os_intfs.c 's/(\nstatic int netdev_close\(struct net_device \*pnetdev\)\n\{\n)/$1\tadapter_wdev_data((_adapter *)rtw_netdev_priv(pnetdev))->mon_vif_closed = false;\n/'
 	neg "vif deleted: pmon_ndev never cleared" $C 's/\t\t\tRCU_INIT_POINTER\(pwdev_priv->pmon_ndev, NULL\);\n//'
 	neg "the vif published with a plain store" $C 's/rcu_assign_pointer\(pwdev_priv->pmon_ndev, mon_ndev\);/pwdev_priv->pmon_ndev = mon_ndev;/'
 	neg "the vif compared with a plain read" $C 's/if \(ndev == rcu_access_pointer\(pwdev_priv->pmon_ndev\)\) \{/if (ndev == pwdev_priv->pmon_ndev) {/'
