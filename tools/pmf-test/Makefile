@@ -216,7 +216,9 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c $(CORE)/rtw
 	     p && /rtw_joinbss_update_stainfo\(adapter, pnetwork\);/ { if (net) ok = 1 } \
 	     p && /^}/ { exit } \
 	     END { exit !ok }' $(CORE)/rtw_mlme.c && \
-	 [ "$$(grep -c 'flags.*WLAN_STA_MFP' $(CORE)/rtw_mlme.c)" = 2 ] || \
+	 awk '/^[a-z].*\(/ && !/;$$/ { fn = $$0 } \
+	     /flags.*WLAN_STA_MFP/ { if (fn ~ /^void rtw_sta_mfp_negotiate\(/) a++; else if (fn ~ /^bool rtw_ft_update_stainfo\(/) b++; else x++ } \
+	     END { exit !(a == 2 && b == 2 && !x) }' $(CORE)/rtw_mlme.c || \
 		{ echo "wiring: a station takes its AP for a protecting peer by anything but what both advertise (the AP's RSN element from the scan, cur_network), keeps the flag of an earlier association, or overrides the verdict of a fast transition's reassociation response"; exit 1; }
 	@awk '/^s32\trtw_hal_mgnt_xmit\(/ { p = 1 } \
 	     p && /SEC_IS_BIP_KEY_INSTALLED/ { bad = 1 } \
