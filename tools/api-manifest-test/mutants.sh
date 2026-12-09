@@ -210,6 +210,9 @@ mutant "a monitor-only op's refusal hint stops naming the op that fixes it" api/
 mutant "a precondition refusal is shown as unsupported instead of wrong_state" api/openrpc.json \
 	's/"x-error": \{"code": "wrong_state", "hint": "make it a monitor/"x-error": {"code": "unsupported", "hint": "make it a monitor/' \
 	'needs an example of its refusal (wrong_state, nothing sent)'
+mutant "an example gives none of an x-params-any-of group" api/openrpc.json \
+	's/\{"name": "path", "value": "\/var\/tmp\/wlan1\.pcapng"\}, \{"name": "max_frames", "value": 1000\}/{"name": "path", "value": "\/var\/tmp\/wlan1.pcapng"}/' \
+	'give at least one of duration_ms, max_frames, max_bytes'
 mutant "an example's result no longer fits the result schema" api/openrpc.json \
 	's/"value": \{"ifname": "wlan1", "freq": 5180, "width": 80, "center_freq1": 5210\}/"value": {"ifname": "wlan1", "freq": "5180", "width": 80, "center_freq1": 5210}/' \
 	"result: \$.freq: '5180' is not of type integer"

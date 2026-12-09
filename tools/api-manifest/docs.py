@@ -141,6 +141,12 @@ def validate(cat):
             if bad:
                 raise DocsError('%s: %s' % (where, '; '.join(bad)))
         names = set(x.get('name') for x in cat.get('methods', []))
+        optional = set(p['name'] for p in m['params'] if not p.get('required'))
+        for group in m.get('x-params-any-of', []):
+            stray = sorted(set(group) - optional)
+            if not group or stray:
+                raise DocsError('%s: x-params-any-of group %s names no optional parameter of the op: %s'
+                                % (m['name'], compact(group), ', '.join(stray) or 'empty group'))
         for pre in m.get('x-preconditions', []):
             fixer = pre.get('fixed_by')
             if fixer not in names:
@@ -215,6 +221,8 @@ def method_md(m):
             out.append('| `%s` | %s | %s |' % (p['name'], 'yes' if p.get('required') else 'no',
                                               schema_text(p.get('schema', {}))))
         out.append('')
+        for g in m.get('x-params-any-of', []):
+            out += ['Give at least one of %s.' % ', '.join('`%s`' % n for n in g), '']
     else:
         out += ['Parameters: none.', '']
     out += ['Result `%s`: %s' % (m['result'].get('name', 'result'), schema_text(m['result'].get('schema', {}))), '']
@@ -286,6 +294,8 @@ def param_problems(cat, op, args):
     out = ['%s: unknown parameter %s' % (op, k) for k in sorted(set(args) - set(params))]
     out += ['%s: required parameter %s missing' % (op, p['name'])
             for p in m['params'] if p.get('required') and p['name'] not in args]
+    out += ['%s: give at least one of %s' % (op, ', '.join(g))
+            for g in m.get('x-params-any-of', []) if not set(g) & set(args)]
     for k in sorted(set(args) & set(params)):
         out += ['%s: %s' % (op, e.replace('$', k, 1)) for e in schema_problems(cat, args[k], params[k].get('schema', {}))]
     return out

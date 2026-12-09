@@ -1025,6 +1025,8 @@ Parameters:
 | `max_frames` | no | `{"minimum": 1, "type": "integer", "x-policy": "an SDK bound on one call's work"}` |
 | `max_bytes` | no | `{"minimum": 4096, "type": "integer", "x-policy": "a file must hold its headers"}` |
 
+Give at least one of `duration_ms`, `max_frames`, `max_bytes`.
+
 Result `file`: [CaptureFile](#capturefile)
 
 Example: a thousand whole frames into a pcapng file

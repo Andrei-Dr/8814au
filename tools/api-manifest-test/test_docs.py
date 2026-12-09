@@ -57,6 +57,14 @@ CATALOG = {
                           'x-error': {'code': 'wrong_state', 'hint': 'make it a monitor with iface.set_type'}}],
                **{'x-preconditions': [{'iface_type': 'monitor', 'fixed_by': 'iface.set_type'}]}),
         method('iface.set_type', safety='disruptive', privilege='CAP_NET_ADMIN'),
+        method('monitor.capture', params=[
+            {'name': 'ifname', 'required': True, 'schema': {'$ref': '#/components/schemas/Ifname'}},
+            {'name': 'duration_ms', 'required': False, 'schema': {'type': 'integer'}},
+            {'name': 'max_frames', 'required': False, 'schema': {'type': 'integer'}}],
+            examples=[{'name': 'ten frames', 'params': [{'name': 'ifname', 'value': 'wlan1'},
+                                                        {'name': 'max_frames', 'value': 10}],
+                       'result': {'name': 'out', 'value': {}}}],
+            **{'x-params-any-of': [['duration_ms', 'max_frames']]}),
         method('iface.del', safety='disruptive', privilege='CAP_NET_ADMIN',
                examples=[{'name': 'gone', 'params': [{'name': 'ifname', 'value': 'mon0'}],
                           'result': {'name': 'out', 'value': {}}}]),
@@ -81,7 +89,7 @@ class Render(unittest.TestCase):
 
     def test_op_table_has_one_row_per_method_in_catalog_order(self):
         rows = [l for l in docs.op_table(CATALOG).splitlines() if l.startswith('| `')]
-        self.assertEqual([r.split('`')[1] for r in rows], ['iface.info', 'iface.set_channel', 'iface.set_type', 'iface.del'])
+        self.assertEqual([r.split('`')[1] for r in rows], ['iface.info', 'iface.set_channel', 'iface.set_type', 'monitor.capture', 'iface.del'])
         self.assertIn('reversible', rows[1])
         self.assertIn('CAP_NET_ADMIN', rows[1])
 
@@ -219,6 +227,30 @@ class FailClosed(unittest.TestCase):
 
     def test_dangling_ref(self):
         self.bad(lambda c: c['components']['schemas'].pop('Ifname'), 'Ifname')
+
+
+class AnyOf(unittest.TestCase):
+    def test_api_md_names_the_group(self):
+        self.assertIn('Give at least one of `duration_ms`, `max_frames`.', docs.api_md(CATALOG))
+
+    def test_a_call_without_any_of_the_group(self):
+        p = docs.call_problems(CATALOG, 'x.md', "python -m rtl8814au monitor.capture --args '{\"ifname\": \"wlan1\"}'\n")
+        self.assertEqual(len(p), 1)
+        self.assertIn('give at least one of duration_ms, max_frames', p[0])
+
+    def test_an_example_without_any_of_the_group(self):
+        c = copy.deepcopy(CATALOG)
+        c['methods'][3]['examples'][0]['params'].pop()
+        with self.assertRaises(docs.DocsError) as e:
+            docs.api_md(c)
+        self.assertIn('give at least one of', str(e.exception))
+
+    def test_a_group_member_that_is_no_param(self):
+        c = copy.deepcopy(CATALOG)
+        c['methods'][3]['x-params-any-of'] = [['duration_ms', 'max_bytes']]
+        with self.assertRaises(docs.DocsError) as e:
+            docs.api_md(c)
+        self.assertIn('max_bytes', str(e.exception))
 
 
 class Splice(unittest.TestCase):
