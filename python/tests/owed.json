@@ -90,6 +90,16 @@
       "id": "fcsfail_gauges",
       "models": "the mon_fcsfail_if / mon_fcsfail_vif gauges following the interfaces' flags (D3, not on the recorded module)",
       "record": "ethtool -S of a module with D3, before and after set_monitor_flags on each interface"
+    },
+    {
+      "id": "get_reg",
+      "models": "GET_REG doit and dumpit: the kernel's world domain (world_regdom, net/wireless/reg.c) in force and this driver's custom domain 99 (rtw_regdom_rd) as its wiphy's own, built as nl80211_put_regdom writes them",
+      "record": "GET_REG doit with no attrs, doit with NL80211_ATTR_WIPHY of the adapter, and dumpit (REG_ALPHA2 scrubbed at capture)"
+    },
+    {
+      "id": "req_set_reg",
+      "models": "REQ_SET_REG queues a user hint (EINVAL for a code that is no alpha2), the kernel's work applies it a few reads later or drops it, and the adapter's channels take the new rule's power and a usable DFS state while their flags stay the driver's plan",
+      "record": "reg.set to the domain in force and to 00, each with GET_REG and the split wiphy dump read back (conformance with persistent allowed, the domain restored after)"
     }
   ]
 }

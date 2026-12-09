@@ -88,6 +88,7 @@ def world(rtw_api=_M.rtw_api, with_vif=False, caps=('CAP_NET_ADMIN', 'CAP_NET_RA
                     'values': [1, 2, 3]},
     }
     w['ifaces']['wlan0']['iftype'] = IFTYPE[iftype]
+    w['reg'] = regulatory()
     if rtw_api is not None:
         w['files'][SYS_MODULE + '/parameters/rtw_api'] = rtw_api + '\n'
     if with_vif:
@@ -98,6 +99,50 @@ def world(rtw_api=_M.rtw_api, with_vif=False, caps=('CAP_NET_ADMIN', 'CAP_NET_RA
         w['ethtool']['names'] += ['mon_fcsfail_if', 'mon_fcsfail_vif']
         w['ethtool']['values'] += list(fcsfail_gauges)
     return w
+
+
+def reg_rule(start_mhz, end_mhz, bw_mhz, gain_dbi, eirp_dbm, flags=0, cac_ms=0):
+    """A rule as nl80211_put_regdom() sends it, from REG_RULE()'s arguments (include/net/cfg80211.h: kHz, mBi,
+    mBm)."""
+    return {'NL80211_ATTR_REG_RULE_FLAGS': flags, 'NL80211_ATTR_FREQ_RANGE_START': start_mhz * 1000,
+            'NL80211_ATTR_FREQ_RANGE_END': end_mhz * 1000, 'NL80211_ATTR_FREQ_RANGE_MAX_BW': bw_mhz * 1000,
+            'NL80211_ATTR_POWER_RULE_MAX_ANT_GAIN': gain_dbi * 100,
+            'NL80211_ATTR_POWER_RULE_MAX_EIRP': eirp_dbm * 100, 'NL80211_ATTR_DFS_CAC_TIME': cac_ms}
+
+
+# a channel's flag attributes (NL80211_FREQUENCY_ATTR_*) the map types
+CHANNEL_FLAGS = ('DISABLED', 'NO_IR', 'RADAR', 'NO_HT40_MINUS', 'NO_HT40_PLUS', 'NO_80MHZ', 'NO_160MHZ',
+                 'INDOOR_ONLY', 'NO_20MHZ', 'NO_10MHZ')
+# NL80211_RRF_*; NL80211_RRF_PASSIVE_SCAN and NL80211_RRF_NO_IBSS are #defines of NL80211_RRF_NO_IR
+RRF_NO_OFDM, RRF_DFS, RRF_NO_IR, RRF_AUTO_BW = 0x1, 0x10, 0x80, 0x800
+
+
+def regulatory():
+    """The kernel's regulatory state (owed: get_reg, req_set_reg). In force: the world domain, world_regdom of
+    net/wireless/reg.c (v6.1 and v6.12), all eight rules. The wiphy's own: the custom domain this driver registers,
+    rtw_regdom_rd of os_dep/linux/wifi_regd.c, which wiphy_apply_custom_regulatory() keeps as wiphy->regd.
+    `domains`: what the regulatory database answers for a country (illustrative rules). A user hint is applied by
+    the kernel's work on the `apply_after`-th GET_REG after it was queued, or dropped when `ignore`."""
+    return {
+        'global': {'NL80211_ATTR_REG_ALPHA2': '00', 'NL80211_ATTR_REG_RULES': [
+            reg_rule(2402, 2472, 40, 6, 20), reg_rule(2457, 2482, 20, 6, 20, RRF_NO_IR | RRF_AUTO_BW),
+            reg_rule(2474, 2494, 20, 6, 20, RRF_NO_IR | RRF_NO_OFDM),
+            reg_rule(5170, 5250, 80, 6, 20, RRF_NO_IR | RRF_AUTO_BW),
+            reg_rule(5250, 5330, 80, 6, 20, RRF_NO_IR | RRF_AUTO_BW | RRF_DFS),
+            reg_rule(5490, 5730, 160, 6, 20, RRF_NO_IR | RRF_DFS), reg_rule(5735, 5835, 80, 6, 20, RRF_NO_IR),
+            reg_rule(57240, 63720, 2160, 0, 0)]},
+        'wiphy': {WIPHY: {'NL80211_ATTR_REG_ALPHA2': '99', 'NL80211_ATTR_REG_RULES': [
+            reg_rule(2402, 2472, 40, 0, 20), reg_rule(2457, 2482, 40, 0, 20, RRF_NO_IR),
+            reg_rule(5140, 5860, 40, 0, 30, RRF_NO_IR)]}},
+        'domains': {
+            'DE': {'NL80211_ATTR_REG_ALPHA2': 'DE', 'NL80211_ATTR_DFS_REGION': 2, 'NL80211_ATTR_REG_RULES': [
+                reg_rule(2400, 2483, 40, 0, 20), reg_rule(5150, 5250, 80, 0, 23, RRF_AUTO_BW),
+                reg_rule(5250, 5350, 80, 0, 20, RRF_DFS | RRF_AUTO_BW), reg_rule(5470, 5725, 160, 0, 26, RRF_DFS)]},
+            'US': {'NL80211_ATTR_REG_ALPHA2': 'US', 'NL80211_ATTR_DFS_REGION': 1, 'NL80211_ATTR_REG_RULES': [
+                reg_rule(2400, 2472, 40, 0, 30), reg_rule(5170, 5250, 80, 0, 30, RRF_AUTO_BW),
+                reg_rule(5490, 5730, 160, 0, 24, RRF_DFS), reg_rule(5735, 5895, 160, 0, 30)]}},
+        'pending': None, 'polls': 0, 'apply_after': 2, 'ignore': False,
+    }
 
 
 def edit_wiphy(w, drop_commands=(), features=None, ciphers=None, bands=None):
@@ -174,6 +219,9 @@ class FakeTransport(Transport):
                                      **({'NL80211_FREQUENCY_ATTR_DISABLED': True} if isinstance(f, tuple) else {}))
                                 for f in freqs]})
                             for band, freqs in e['bands'].items())}})
+            if p.get('chan_edits'):
+                self.model('req_set_reg')
+                msgs = [self._chan_edit(m, p['chan_edits']) for m in msgs]
             return msgs
         self.model('foreign_wiphy')
         return [{'cmd': 'NL80211_CMD_NEW_WIPHY', 'attrs': {
@@ -182,6 +230,24 @@ class FakeTransport(Transport):
             'NL80211_ATTR_SOFTWARE_IFTYPES': [_M.name('nl80211_iftype', t) for t in p['software_iftypes']],
             'NL80211_ATTR_SUPPORTED_COMMANDS': [_M.value('nl80211_commands', c) for c in p['commands']],
             'NL80211_ATTR_CIPHER_SUITES': list(p['ciphers']), 'NL80211_ATTR_FEATURE_FLAGS': p['features']}}]
+
+    @staticmethod
+    def _chan_edit(msg, edits):
+        """MSG with the channels of EDITS ({freq: {attr: value, 'flags': [FLAG, ...]}}) changed."""
+        msg = copy.deepcopy(msg)
+        for band in (msg['attrs'].get('NL80211_ATTR_WIPHY_BANDS') or {}).values():
+            for ch in band.get('NL80211_BAND_ATTR_FREQS') or []:
+                e = edits.get(ch['NL80211_FREQUENCY_ATTR_FREQ'])
+                if not e:
+                    continue
+                for k, v in e.items():
+                    if k != 'flags':
+                        ch[k] = v
+                if 'flags' in e:
+                    for f in CHANNEL_FLAGS:
+                        ch.pop('NL80211_FREQUENCY_ATTR_' + f, None)
+                    ch.update(('NL80211_FREQUENCY_ATTR_' + f, True) for f in e['flags'])
+        return msg
 
     @staticmethod
     def _edit(msg, e):
@@ -251,6 +317,9 @@ class FakeTransport(Transport):
             return [self._iface_msg(n, i) for n, i in sorted(self.w['ifaces'].items(), key=lambda x: x[1]['ifindex'])]
         if cmd == 'NL80211_CMD_GET_PROTOCOL_FEATURES':
             return _recorded((cmd, attrs, dump))
+        if cmd == 'NL80211_CMD_GET_REG':
+            fx = REC.find(cmd, attrs, dump)
+            return REC.replay(fx) if fx is not None else self._get_reg(attrs, dump)
         self.sent.append({'cmd': cmd, 'attrs': copy.deepcopy(attrs)})
         if 'CAP_NET_ADMIN' not in self.w['caps']:
             self.model('write_eperm')
@@ -302,7 +371,71 @@ class FakeTransport(Transport):
             self.model('write_ack_del_interface')
             del self.w['ifaces'][n]
             return []
+        if cmd == 'NL80211_CMD_REQ_SET_REG':
+            # nl80211_req_set_reg -> regulatory_hint_user(): EINVAL unless "00" or two letters (isalpha); else the
+            # hint is queued and the command answers 0 before anything is applied
+            self.model('req_set_reg')
+            a2 = attrs.get('NL80211_ATTR_REG_ALPHA2')
+            if a2 is None or (a2 != '00' and not (len(a2) == 2 and a2.isalpha())):
+                raise TransportError(errno.EINVAL, 'Invalid argument')
+            self.w['reg']['pending'] = a2
+            self.w['reg']['polls'] = 0
+            return []
         raise AssertionError('fake: no recording of %s and no model of it' % cmd)
+
+    def _get_reg(self, attrs, dump):
+        """nl80211_get_reg_do / nl80211_get_reg_dump (net/wireless/nl80211.c v6.1, v6.12). A queued hint is applied
+        as the kernel's regulatory work does it: __reg_process_hint_user processes a hint whose country is in
+        force already too (the intersection case), and set_regdom() then updates every wiphy
+        (handle_channel_single_rule: each channel's max power from the new rule, DFS state usable) before this
+        driver's notifier rewrites the channels' flags from its own plan (rtw_regd_apply_flags)."""
+        self.model('get_reg')
+        r = self.w['reg']
+        if r['pending'] is not None:
+            r['polls'] += 1
+            if r['polls'] >= r['apply_after']:
+                a2, r['pending'] = r['pending'], None
+                if not r['ignore'] and a2 in r['domains']:
+                    r['global'] = copy.deepcopy(r['domains'][a2])
+                    self._apply_domain(r['global'], self.w.get('reg_flags', {}).get(a2))
+        glob = {'cmd': 'NL80211_CMD_GET_REG', 'attrs': copy.deepcopy(r['global'])}
+        if dump:
+            out = [glob]
+            for idx, regd in sorted(r['wiphy'].items()):
+                if idx in self.w['wiphys']:
+                    out.append({'cmd': 'NL80211_CMD_GET_REG', 'attrs': dict(copy.deepcopy(regd), NL80211_ATTR_WIPHY=idx)})
+            return out
+        if 'NL80211_ATTR_WIPHY' in attrs:
+            idx = attrs['NL80211_ATTR_WIPHY']
+            if idx not in self.w['wiphys']:
+                raise TransportError(errno.ENODEV, 'No such device')
+            if idx in r['wiphy']:
+                return [{'cmd': 'NL80211_CMD_GET_REG',
+                         'attrs': dict(copy.deepcopy(r['wiphy'][idx]), NL80211_ATTR_WIPHY=idx)}]
+        return [glob]
+
+    def _apply_domain(self, regd, flags_by_freq):
+        """The new domain on this driver's channels: each channel inside a rule gets max power min(the driver's
+        30 dBm, the rule's EIRP) and DFS state usable; its flags stay (the driver's plan) unless FLAGS_BY_FREQ (a driver that
+        applies a user's country to its plan) names them."""
+        edits = self.w['wiphys'][WIPHY].setdefault('chan_edits', {})
+        for msg in _recorded(SPLIT):
+            for band in (msg['attrs'].get('NL80211_ATTR_WIPHY_BANDS') or {}).values():
+                for ch in band.get('NL80211_BAND_ATTR_FREQS') or []:
+                    f = ch['NL80211_FREQUENCY_ATTR_FREQ']
+                    rule = [x for x in regd['NL80211_ATTR_REG_RULES']
+                            if x['NL80211_ATTR_FREQ_RANGE_START'] <= (f - 10) * 1000
+                            and (f + 10) * 1000 <= x['NL80211_ATTR_FREQ_RANGE_END']]
+                    e = edits.setdefault(f, {})
+                    if rule:
+                        # orig_mpwr: the max_power of 30 dBm the driver registers each channel with
+                        # (os_dep/linux/ioctl_cfg80211.c, CHAN2G/CHAN5G)
+                        eirp = rule[0]['NL80211_ATTR_POWER_RULE_MAX_EIRP']
+                        e['NL80211_FREQUENCY_ATTR_MAX_TX_POWER'] = min(3000, eirp)
+                        if 'NL80211_FREQUENCY_ATTR_DFS_STATE' in ch:
+                            e['NL80211_FREQUENCY_ATTR_DFS_STATE'] = 0
+                    if flags_by_freq and f in flags_by_freq:
+                        e['flags'] = flags_by_freq[f]
 
     # rtnetlink
     def link(self, ifname):
