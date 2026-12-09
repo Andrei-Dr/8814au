@@ -2302,6 +2302,10 @@ static int cfg80211_rtw_get_key(struct wiphy *wiphy, struct net_device *ndev
 	struct key_params params;
 	int ret = -ENOENT;
 
+	/* the monitor vif has no keys: the ones reached through its netdev are the interface's */
+	if (rtw_cfg80211_ndev_is_mon_vif(ndev))
+		return -ENOENT;
+
 	if (keyid >= WEP_KEYS
 		#ifdef CONFIG_IEEE80211W
 		&& keyid > BIP_MAX_KEYID
@@ -2913,6 +2917,10 @@ static int cfg80211_rtw_get_station(struct wiphy *wiphy,
 #ifdef CONFIG_RTW_MESH
 	struct mesh_plink_ent *plink = NULL;
 #endif
+
+	/* the monitor vif has no stations: the ones reached through its netdev are the interface's */
+	if (rtw_cfg80211_ndev_is_mon_vif(ndev))
+		return -ENOENT;
 
 	sinfo->filled = 0;
 
@@ -6915,6 +6923,10 @@ static int	cfg80211_rtw_dump_station(struct wiphy *wiphy, struct net_device *nde
 	struct mesh_plink_ent *plink = NULL;
 #endif
 	u8 asoc_list_num;
+
+	/* the monitor vif has no stations (cfg80211_rtw_get_station()): its list ends at once */
+	if (rtw_cfg80211_ndev_is_mon_vif(ndev))
+		return -ENOENT;
 
 	if (DBG_DUMP_STATION)
 		RTW_INFO(FUNC_NDEV_FMT"\n", FUNC_NDEV_ARG(ndev));

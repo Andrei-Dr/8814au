@@ -70,6 +70,10 @@
 #      with -EOPNOTSUPP, the answer a scan and a type change on the vif get.
 #      The test is rtw_cfg80211_ndev_is_mon_vif(), the netdev against
 #      pmon_ndev.
+#  11. get_key, get_station and dump_station read the keys and the stations
+#      of the interface and reported them as the vif's. The vif has neither:
+#      -ENOENT, which is what mac80211 answers for a monitor interface, and
+#      what ends a station dump as an empty list.
 #
 # Environment: ROOT (the driver source tree, default ../..), so that the
 # negative tests can run the audit on scratch trees.
@@ -79,8 +83,9 @@ export LC_ALL
 
 here=$(cd "$(dirname "$0")" && pwd) || exit 2
 
-# The ops of rule 10.
+# The ops of rule 10 and of rule 11.
 VIF_REFUSED="remain_on_channel cancel_remain_on_channel external_auth set_power_mgmt"
+VIF_NOENT="get_key get_station dump_station"
 
 # vif_answered <function> <errno> <file>: the function answers the monitor vif
 # with -<errno>, and before that test nothing is called but the accessors
@@ -247,6 +252,14 @@ audit() {
 		}
 	done
 
+	# 11. the ops that read what the vif does not have say so
+	for op in $VIF_NOENT; do
+		vif_answered "cfg80211_rtw_$op" ENOENT "$cfg" || {
+			echo "ioctl_cfg80211.c: cfg80211_rtw_$op() must answer the monitor vif with -ENOENT before it calls anything or writes through a pointer"
+			bad=1
+		}
+	done
+
 	# 4. the vif brought up beside an interface that is not in monitor mode
 	awk '/^static int rtw_cfg80211_monitor_if_open\(struct net_device \*ndev\)$/ { p = 1; next }
 	     p && /if \(!MLME_IS_MONITOR\(padapter\)\)$/ { c = NR }
@@ -385,6 +398,11 @@ selftest() {
 	neg "a cancel on the vif cancels the interface's remain-on-channel" $C 's/\tif \(wdev_to_ndev\(wdev\) && rtw_cfg80211_ndev_is_mon_vif\(wdev_to_ndev\(wdev\)\)\) \{\n\t\terr = -EOPNOTSUPP;\n\t\tgoto exit;\n\t\}\n\n(\tpwdev_priv = adapter_wdev_data\(padapter\);\n\tpwdinfo = &padapter->wdinfo;\n\tpcfg80211_wdinfo = &padapter->cfg80211_wdinfo;\n\n\tRTW_INFO\(FUNC_ADPT_FMT"%s cookie)/$1/'
 	neg "an authentication result on the vif reaches the interface" $C 's/\tif \(rtw_cfg80211_ndev_is_mon_vif\(dev\)\)\n\t\treturn -EOPNOTSUPP;\n\n(\tRTW_INFO\(FUNC_NDEV_FMT"\\n", FUNC_NDEV_ARG\(dev\)\);\n\n\t_rtw_memset\(&p, 0, sizeof\(p\)\);)/$1/'
 	neg "an authentication result on the vif is handed on before the vif is asked about" $C 's/(\tif \(rtw_cfg80211_ndev_is_mon_vif\(dev\)\)\n\t\treturn -EOPNOTSUPP;\n\n)(\tRTW_INFO\(FUNC_NDEV_FMT"\\n", FUNC_NDEV_ARG\(dev\)\);\n\n\t_rtw_memset\(&p, 0, sizeof\(p\)\);)/\trtw_cfg80211_external_auth_status(wiphy, dev, NULL);\n$1$2/'
+	neg "the interface's keys are reported as the vif's" $C 's/\tif \(rtw_cfg80211_ndev_is_mon_vif\(ndev\)\)\n\t\treturn -ENOENT;\n\n(\tif \(keyid >= WEP_KEYS\n)/$1/'
+	neg "the station the interface is linked to is reported as the vif's" $C 's/\tif \(rtw_cfg80211_ndev_is_mon_vif\(ndev\)\)\n\t\treturn -ENOENT;\n\n(\tsinfo->filled = 0;\n\n\tif \(!mac\) \{)/$1/'
+	neg "the interface's stations are listed as the vif's" $C 's/\tif \(rtw_cfg80211_ndev_is_mon_vif\(ndev\)\)\n\t\treturn -ENOENT;\n\n(\tif \(DBG_DUMP_STATION\)\n\t\tRTW_INFO\(FUNC_NDEV_FMT"\\n", FUNC_NDEV_ARG\(ndev\)\);\n\n\tif \(check_fwstate\(pmlmepriv, WIFI_STATION_STATE\)\) \{)/$1/'
+	neg "the list of the vif's stations fails where it should end" $C 's/(\tif \(rtw_cfg80211_ndev_is_mon_vif\(ndev\)\)\n\t\treturn )-ENOENT(;\n\n\tif \(DBG_DUMP_STATION\))/$1-EOPNOTSUPP$2/'
+	neg "the caller's station info is written before the vif is asked about" $C 's/(\tif \(rtw_cfg80211_ndev_is_mon_vif\(ndev\)\)\n\t\treturn -ENOENT;\n\n)(\tsinfo->filled = 0;\n\n)(\tif \(!mac\) \{)/$2$1$3/'
 	S=core/rtw_ioctl_set.c
 	neg "the interface leaving monitor mode is not told to the vif" $S 's/\t\tif \(was_monitor != is_monitor\)\n\t\t\trtw_cfg80211_mon_vif_primary_mode\(padapter, is_monitor\);\n//'
 	neg "the vif is told on every change of the mode" $S 's/\t\tif \(was_monitor != is_monitor\)\n(\t\t\trtw_cfg80211_mon_vif_primary_mode\(padapter, is_monitor\);\n)/$1/'
@@ -397,5 +415,5 @@ selftest() {
 
 case ${1:-} in
 --selftest) selftest ;;
-*) audit "${ROOT:-$here/../..}" && echo "mon-vif-rx-audit: the accessors, the reader, the hand-over, both teardown paths, the closed interface, the ops refused on the vif and the notices hold" ;;
+*) audit "${ROOT:-$here/../..}" && echo "mon-vif-rx-audit: the accessors, the reader, the hand-over, both teardown paths, the closed interface, the ops answered for the vif and the notices hold" ;;
 esac
