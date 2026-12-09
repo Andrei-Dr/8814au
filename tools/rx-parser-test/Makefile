@@ -9,6 +9,10 @@
 #   make fuzz           coverage-guided fuzzing (clang libFuzzer), FUZZ_SECS long
 #   make pcap           write every radiotap header the builder can emit to
 #                       radiotap.pcap and let tshark look for malformed ones
+#   make rtap-vectors   print every radiotap header the builder can emit as one
+#                       JSON line, with the values that went in: the oracle of
+#                       a radiotap reader outside this directory. SAN= builds
+#                       it without the sanitizers, RTAP_OUT=path elsewhere
 #   make corpus         write transfers and their expected outcome to corpus/,
 #                       for the rx_selftest proc node of a debug build
 #   make vectors        regenerate ccmp_vectors.h (the known answers of the CCMP
@@ -32,11 +36,16 @@ TXKEY_SRC ?= test_txkey.c
 SRCS := test_agg.c test_desc.c test_hdr.c test_c2h.c test_rtap.c test_ccmp.c test_pn.c test_msdu.c test_ie.c test_getters.c test_wep.c test_keys.c $(TXKEY_SRC) test_rxagg.c test_pppoe.c test_br.c
 HDRS := t.h rxparse_host.h $(PARSER_INC)/rtl8814a_rxparse.h $(PARSER_INC)/rtw_rx_frame.h $(PARSER_INC)/rtw_rx_radiotap.h $(PARSER_INC)/rtw_rx_pn.h $(PARSER_INC)/rtw_tx_key.h $(PARSER_INC)/rtw_rx_msdu.h $(PARSER_INC)/rtw_rx_ie.h $(PARSER_INC)/rtl8814a_recv.h $(PARSER_INC)/rtw_rx_agg.h $(PARSER_INC)/rtw_pppoe_tag.h $(PARSER_INC)/rtw_br_frame.h
 OUT ?= rxparse_test
+RTAP_OUT ?= rtap_vectors
+# rates 0..0x56 x 5 bandwidth states x A-MPDU x 16 chain masks x signal
+RTAP_LINES := 27840
 
-.PHONY: check pn-sites key-sites wiring mutants fuzz pcap corpus vectors clean
+.PHONY: check pn-sites key-sites wiring mutants fuzz pcap rtap-vectors corpus vectors clean
 
-check: pn-sites key-sites wiring $(OUT)
+check: pn-sites key-sites wiring $(OUT) $(RTAP_OUT)
 	./$(OUT) $(ITERS) $(SEED)
+	@n=$$($(abspath $(RTAP_OUT)) | wc -l); [ "$$n" -eq $(RTAP_LINES) ] || \
+		{ echo "FAIL rtap-vectors: $$n lines for the builder's input domain, want $(RTAP_LINES)"; exit 1; }
 
 # The four places that install a pairwise key from user space (cfg80211 and
 # WEXT, AP and station side) continue the station's transmit number through
@@ -228,6 +237,15 @@ pcap: $(OUT)
 	 m=$$(tshark -r radiotap.pcap -Y '_ws.malformed || _ws.expert.severity == "Error"' 2>/dev/null | wc -l); \
 	 echo "tshark: $$n frames, $$m malformed"; [ "$$n" -gt 0 ] && [ "$$m" -eq 0 ]
 
+# The builder over its whole input domain, under the same flags as the tests
+# (so make check also runs it under the sanitizers on the inputs test_rtap.c
+# leaves out).
+$(RTAP_OUT): rtap_vectors.c rxparse_host.h $(PARSER_INC)/rtw_rx_radiotap.h
+	$(CC) $(CFLAGS) -o $@ rtap_vectors.c
+
+rtap-vectors: $(RTAP_OUT)
+	@$(abspath $(RTAP_OUT))
+
 corpus: $(OUT)
 	rm -rf corpus && mkdir corpus
 	./$(OUT) corpus corpus $(SEED)
@@ -236,4 +254,4 @@ vectors:
 	python3 ccmp_vectors.py > ccmp_vectors.h.tmp && mv ccmp_vectors.h.tmp ccmp_vectors.h
 
 clean:
-	rm -rf rxparse_test rxparse_fuzz radiotap.pcap corpus ccmp_extract.h getters_extract.h wep_extract.h keys_extract.h *.dSYM mutant.tmp
+	rm -rf rxparse_test rxparse_fuzz rtap_vectors radiotap.pcap corpus ccmp_extract.h getters_extract.h wep_extract.h keys_extract.h *.dSYM mutant.tmp
