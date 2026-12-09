@@ -9,6 +9,8 @@ and says so; nothing stays open after the close.
 import errno
 import itertools
 import struct
+import threading
+import time
 import unittest
 
 import interrupts
@@ -267,6 +269,32 @@ class OpenAndClose(Base):
         self.assertEqual((report.frames_returned, report.frames_unread), (2, 0))       # lent whole, as a block
         self.assertIs(cap.close(), report)                                              # the same one again
         del kept
+
+    def test_two_threads_cannot_both_get_a_reader(self):
+        cap = self.open()
+        free, entered = cap._free, threading.Event()
+
+        def slow():
+            free()
+            entered.set()
+            time.sleep(0.2)                     # the other thread asks while this one is between check and hand-out
+        cap._free = slow
+        got, refused = [], []
+
+        def take():
+            try:
+                got.append(cap.frames(timeout_ms=50))
+            except CaptureError as error:
+                refused.append(error.code)
+        first = threading.Thread(target=take)
+        first.start()
+        self.assertTrue(entered.wait(5))
+        cap._free = free
+        take()
+        first.join()
+        self.assertEqual((len(got), refused), (1, ['busy']))
+        del got[:]
+        cap.close()
 
     def test_stats_while_it_runs(self):
         self.fk.script.extend([arrive(self.fk, 3), arrive(self.fk, 2, start=3)])

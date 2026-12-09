@@ -17,6 +17,7 @@ where it stopped at its next call.
 """
 import errno
 import os
+import threading
 import time
 import weakref
 from itertools import islice
@@ -244,7 +245,8 @@ class Capture(object):
     """A running capture. frames() and blocks() read it, stats() says what it did so far, stop() ends a read
     from a signal handler or another thread, close() ends the capture and returns its CaptureReport.
 
-    One reader at a time: frames() or blocks() while an earlier one is still alive is `busy`. A frames()
+    One reader at a time, across threads too: frames() or blocks() while an earlier one is still alive is
+    `busy`. A frames()
     reader that is dropped (a `break`) or that an interrupt ended leaves the capture to the next one: the next
     frames() starts with the frames the last one did not hand out; a blocks() reader instead gives that block
     back, its frames that were not handed out counted unread. close() ends a reader that is still alive.
@@ -267,6 +269,7 @@ class Capture(object):
         # is the count of frames handed out; nothing beside it is counted.
         self._cur = None
         self._reader = None             # a weak reference to the reader handed out last
+        self._lock = threading.Lock()   # around the one-reader check and the hand-out of a reader
         self._report = None
         self.ended = None               # why the last read ended: max_frames, timeout, iface_down, interrupted
 
@@ -302,10 +305,11 @@ class Capture(object):
             _whole('max_frames', max_frames, 1)
         if timeout_ms is not None:
             _whole('timeout_ms', timeout_ms, 1)
-        self._free()
-        self.ended = None
-        reader = self._frames(max_frames, timeout_ms)
-        self._reader = weakref.ref(reader)
+        with self._lock:                # the check and the hand-out, one thread at a time
+            self._free()
+            self.ended = None
+            reader = self._frames(max_frames, timeout_ms)
+            self._reader = weakref.ref(reader)
         return reader
 
     def blocks(self, timeout_ms=None):
@@ -313,10 +317,11 @@ class Capture(object):
         asked for (Block.view()), waiting at most timeout_ms for each (None: no limit)."""
         if timeout_ms is not None:
             _whole('timeout_ms', timeout_ms, 1)
-        self._free()
-        self.ended = None
-        reader = self._blocks(timeout_ms)
-        self._reader = weakref.ref(reader)
+        with self._lock:
+            self._free()
+            self.ended = None
+            reader = self._blocks(timeout_ms)
+            self._reader = weakref.ref(reader)
         return reader
 
     def _frames(self, max_frames, timeout_ms):
