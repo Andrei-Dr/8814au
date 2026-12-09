@@ -14,6 +14,7 @@ import re
 from .discovery import module_name, sys_module
 from .errors import Rtl8814auError
 from .ops import Result, op
+from .transport import TransportError
 
 RANGE = {'int': (-2 ** 31, 2 ** 31 - 1), 'uint': (0, 2 ** 32 - 1)}
 
@@ -96,7 +97,13 @@ def params_set(ctx, name, value):
     ctx.write('sysfs', {'path': path, 'value': text}, lambda: t.write(path, text))
     if ctx.dry_run:
         return Result({'name': name, 'value': before, 'requested': text}, changed=True, previous={'value': before})
-    after = (t.read(path) or '').rstrip('\n')
+    try:
+        after = (t.read(path) or '').rstrip('\n')
+    except (Rtl8814auError, TransportError) as e:
+        # the value is written: never lose `previous` to an error envelope
+        return Result({'name': name, 'value': None, 'requested': text}, changed=None, previous={'value': before},
+                      warnings=['%s could not be read back after the write (%s); params.read shows it'
+                                % (name, e.message)])
     warnings = []
     if after != text:
         warnings.append('%s reads back %r after %r was written: the module stored its own form of the value'

@@ -759,7 +759,7 @@
       "ParamName": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$"},
       "ParamSet": {"type": "object", "additionalProperties": false, "required": ["name", "value", "requested"],
                    "properties": {"name": {"type": "string"},
-                                  "value": {"type": "string", "description": "the value read back from the module after the write, as params.read shows it"},
+                                  "value": {"type": ["string", "null"], "description": "the value read back from the module after the write, as params.read shows it; null when the read-back failed (a warning says why)"},
                                   "requested": {"type": "string", "description": "the text written (or, with nothing to write, the value asked for)"}}}
     }
   }

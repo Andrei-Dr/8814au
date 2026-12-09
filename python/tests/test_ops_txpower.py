@@ -179,3 +179,22 @@ def test_a_missing_power_names_this_channels_maximum_not_an_example():
     env = caller()[0].call('iface.set_txpower', {'ifname': 'wlan0', 'mode': 'fixed'})
     hint = env['error']['hint']
     assert env['error']['code'] == 'invalid_argument' and str(top) in hint and str(f) in hint and '1500' not in hint
+
+
+def test_a_read_back_that_fails_after_the_request_keeps_previous(monkeypatch):
+    # the power is set: a failing read-back answers a result with previous, never an error that loses it
+    import errno as E
+    from rtl8814au.transport import TransportError
+    c, t = caller()
+    real = t.nl80211
+
+    def after_set(cmd, attrs=None, dump=False):
+        if cmd == 'NL80211_CMD_GET_INTERFACE' and attrs and any(s['cmd'] == 'NL80211_CMD_SET_WIPHY' for s in t.sent):
+            raise TransportError(E.ENODEV, 'No such device')
+        return real(cmd, attrs, dump)
+    monkeypatch.setattr(t, 'nl80211', after_set)
+    env = c.call('iface.set_txpower', {'ifname': 'wlan0', 'mode': 'fixed', 'mbm': 1500})
+    r = valid(env)
+    assert [s['cmd'] for s in t.sent] == ['NL80211_CMD_SET_WIPHY']
+    assert env['previous'] == {'tx_power_mbm': 1800} and env['changed'] is None and r['tx_power_mbm'] is None
+    assert any('could not be read back' in x for x in env['warnings'])

@@ -150,3 +150,22 @@ def test_without_the_module_it_is_not_found():
     w['files'] = dict((k, v) for k, v in w['files'].items() if not k.startswith(fake.SYS_MODULE))
     env = caller(w)[0].call('params.set', {'name': LIVE, 'value': 250})
     assert env['error']['code'] == 'not_found'
+
+
+def test_a_read_back_that_fails_after_the_write_keeps_previous(monkeypatch):
+    import errno as E
+    from rtl8814au.transport import TransportError
+    w = world()
+    c, t = caller(w)
+    real = t.read
+
+    def after_write(path):
+        if path == P + LIVE and t.sent:
+            raise TransportError(E.EIO, 'Input/output error')
+        return real(path)
+    monkeypatch.setattr(t, 'read', after_write)
+    env = c.call('params.set', {'name': LIVE, 'value': 250})
+    assert env['ok'] is True, env
+    assert env['previous'] == {'value': '0'} and env['changed'] is None
+    assert env['result']['value'] is None and env['result']['requested'] == '250'
+    assert any('could not be read back' in x for x in env['warnings'])

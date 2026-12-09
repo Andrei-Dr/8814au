@@ -12,6 +12,7 @@ from what was asked.
 """
 from .errors import Rtl8814auError
 from .ops import Result, op
+from .transport import TransportError
 
 # the mode is the uAPI's own word (TxPowerMode is x-uapi-enum nl80211_tx_power_setting)
 PREFIX = 'NL80211_TX_POWER_'
@@ -74,7 +75,13 @@ def iface_set_txpower(ctx, ifname, mode, mbm=None):
               'tx_power_mbm': None}
     if ctx.dry_run:
         return Result(result, changed=True, previous={'tx_power_mbm': before})
-    after = _power(live, ifname)
+    try:
+        after = _power(live, ifname)
+    except (Rtl8814auError, TransportError) as e:
+        # the request is in force: never lose `previous` to an error envelope
+        return Result(result, changed=None, previous={'tx_power_mbm': before},
+                      warnings=['the power in force could not be read back after the request (%s); iface.info '
+                                'shows it' % e.message])
     result['tx_power_mbm'] = after
     warnings = []
     if after is None:
