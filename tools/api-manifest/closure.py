@@ -342,14 +342,20 @@ def _check_any_of(where, group, params, errs):
 
 def _check_precondition(where, pre, cat, facts, names, mp, errs):
     """An x-preconditions entry: an interface type the driver sets, fixed by a method that takes that iftype; or
-    up_ifaces monitors_only, fixed by link.set_state (a link up or down is what changes it)."""
-    kinds = [k for k in ('iface_type', 'up_ifaces') if k in pre]
+    up_ifaces monitors_only, or link up (the interface itself is up), each fixed by link.set_state (a link up or
+    down is what changes it). Only the values the call path (ops.py) checks are accepted."""
+    kinds = [k for k in ('iface_type', 'up_ifaces', 'link') if k in pre]
     if len(kinds) != 1:
-        errs.append('%s: an x-preconditions entry names exactly one of iface_type, up_ifaces' % where)
+        errs.append('%s: an x-preconditions entry names exactly one of iface_type, up_ifaces, link' % where)
         return
-    if kinds == ['up_ifaces']:
+    for kind, value in (('up_ifaces', 'monitors_only'), ('link', 'up')):
+        if kinds != [kind]:
+            continue
+        if pre[kind] != value:
+            errs.append('%s: x-preconditions %s %s: the call path checks %s only' % (where, kind, pre[kind], value))
         if not any(x.get('name') == pre.get('fixed_by') == 'link.set_state' for x in cat.get('methods', [])):
-            errs.append('%s: x-preconditions up_ifaces is fixed_by link.set_state, a method of the catalog' % where)
+            errs.append('%s: x-preconditions %s is fixed_by link.set_state, a method of the catalog'
+                        % (where, kind if kind == 'up_ifaces' else 'link up'))
         return
     want = pre.get('iface_type')
     if not _present('iftype', want, facts, names, mp):

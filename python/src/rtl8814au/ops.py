@@ -241,6 +241,9 @@ class Caller(object):
             if 'up_ifaces' in pre:
                 self._monitors_only(op, pre, ifname, ctx)
                 continue
+            if 'link' in pre:
+                self._link_up(op, pre, ifname, ctx)
+                continue
             now = ctx.live.refresh_iface(ifname)
             if now is None:
                 raise Rtl8814auError('not_found', 'no interface %s' % ifname,
@@ -255,6 +258,20 @@ class Caller(object):
                 hint += ", which is %s: allow=['%s'] (--allow %s)" % (fix['x-safety'], fix['x-safety'], fix['x-safety'])
             raise Rtl8814auError('wrong_state', '%s is a %s interface and %s needs a %s interface; nothing was sent'
                                  % (ifname, now['iftype'], op, want), hint=hint)
+
+    def _guard(self, pre):
+        """The fixing op's name and, when its safety class is guarded, the allow it needs (for a hint)."""
+        fix = self.m.methods[pre['fixed_by']]
+        return fix['name'], (", which is %s: allow=['%s'] (--allow %s)" % ((fix['x-safety'],) * 3)
+                             if fix['x-safety'] in GUARDED else '')
+
+    def _link_up(self, op, pre, ifname, ctx):
+        """link up: IFNAME itself is up (rtnetlink); a capture on a down interface would start and hear nothing."""
+        if (ctx.transport.link(ifname) or {}).get('up'):
+            return
+        name, guard = self._guard(pre)
+        raise Rtl8814auError('wrong_state', '%s is down, and %s needs it up; nothing was sent' % (ifname, op),
+                             hint='bring it up first with %s {"ifname": "%s", "up": true}%s' % (name, ifname, guard))
 
     def _monitors_only(self, op, pre, ifname, ctx):
         """up_ifaces monitors_only: at least one interface of IFNAME's adapter is up and every up one is a monitor

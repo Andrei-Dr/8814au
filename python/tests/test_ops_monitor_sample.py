@@ -4,6 +4,8 @@
 checks."""
 import copy
 
+import pytest
+
 import fake
 
 from rtl8814au.errors import CaptureError
@@ -67,12 +69,23 @@ def test_the_sample_is_read_from_the_transports_packet_socket():
     assert ('packet', 'wlan0') in t.calls and 'packet_ring' in t.modeled
 
 
-def test_a_monitor_that_is_down_is_refused_by_the_engines_own_check():
-    # the engine reads the interface's sysfs state before it opens anything; the fake hands it the world's state
+def test_a_monitor_that_is_down_is_refused_by_the_call_path():
+    # "the interface is up" is one of the catalog's x-preconditions: the call path refuses before the engine opens
+    # anything, and the hint, generated from fixed_by, carries link.set_state's safety guard
     w = monitor_world()
     w['ifaces']['wlan0']['up'] = False
     c, t = caller(w)
     env = c.call('monitor.sample', {'ifname': 'wlan0', 'wait_ms': 100})
     assert env['ok'] is False and env['error']['code'] == 'wrong_state', env
-    assert 'link.set_state' in env['error']['hint'] and ('packet', 'wlan0') in t.calls and t.sent == []
+    assert ("allow=['disruptive']" in env['error']['hint'] and 'link.set_state' in env['error']['hint']), env
+    assert ('packet', 'wlan0') not in t.calls and t.sent == []
+
+
+def test_the_engine_still_refuses_a_down_monitor_on_its_own():
+    # the engine's check stays as a backstop (an interface that goes down between the check and the open)
+    w = monitor_world()
+    w['ifaces']['wlan0']['up'] = False
+    with pytest.raises(CaptureError) as e:
+        fake.FakeTransport(w).sample('wlan0', 4, 100)
+    assert e.value.code == 'wrong_state' and 'link.set_state' in e.value.hint
 

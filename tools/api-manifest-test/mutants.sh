@@ -209,6 +209,9 @@ mutant "an any-of group names a param the method does not have" api/openrpc.json
 mutant "an up_ifaces precondition fixed by an op that cannot change it" api/openrpc.json \
 	's/"up_ifaces": "monitors_only", "fixed_by": "link.set_state"/"up_ifaces": "monitors_only", "fixed_by": "iface.set_type"/' \
 	'x-preconditions up_ifaces is fixed_by link.set_state'
+mutant "a link up precondition fixed by an op that cannot change it" api/openrpc.json \
+	's/\{"link": "up", "fixed_by": "link.set_state"\}/{"link": "up", "fixed_by": "iface.set_type"}/' \
+	'x-preconditions link up is fixed_by link.set_state'
 
 mutant "a param named like a call option" api/openrpc.json \
 	's/\{"name": "wait_ms"/{"name": "timeout_ms"/' \
