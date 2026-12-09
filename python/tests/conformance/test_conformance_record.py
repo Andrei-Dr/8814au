@@ -77,6 +77,9 @@ class FakeGenl(object):
                 + a('NL80211_ATTR_HT_CAPABILITY_MASK', b'\xff' * 4)
             w1 = a('NL80211_ATTR_WIPHY', u32(1)) + a('NL80211_ATTR_WIPHY_NAME', b'phy1\0')
             return [(CMD['NL80211_CMD_NEW_WIPHY'], 1, w0), (CMD['NL80211_CMD_NEW_WIPHY'], 1, w1)], None
+        if cmd == CMD['NL80211_CMD_GET_INTERFACE'] and not dump and attrs == a('NL80211_ATTR_IFINDEX', u32(4)):
+            return [(CMD['NL80211_CMD_NEW_INTERFACE'], 1, a('NL80211_ATTR_IFINDEX', u32(4))
+                     + a('NL80211_ATTR_IFNAME', IFX.encode() + b'\0') + a('NL80211_ATTR_WIPHY', u32(0)))], None
         if cmd == CMD['NL80211_CMD_GET_INTERFACE'] and not dump:
             return [], linux.NetlinkError(19, None, None)
         if cmd == CMD['NL80211_CMD_GET_INTERFACE']:
@@ -130,10 +133,11 @@ class Record(unittest.TestCase):
         with open(os.path.join(self.out, name + '.json')) as f:
             return json.load(f)
 
-    def test_six_fixtures_and_only_reads_were_sent(self):
+    def test_seven_fixtures_and_only_reads_were_sent(self):
         self.assertEqual(sorted(os.listdir(self.out)), sorted(
             n + '.json' for n in ('get_wiphy_split', 'get_wiphy', 'get_interface', 'get_protocol_features',
-                                  'error_get_interface_enodev', 'error_get_wiphy_enodev')))
+                                  'error_get_interface_enodev', 'error_get_wiphy_enodev', 'get_interface_ifindex')))
+        self.assertEqual(len(self.load('get_interface_ifindex')['replies']), 1)
         gets = set(v for n, v in CMD.items() if n.startswith('NL80211_CMD_GET_'))
         self.assertTrue(all(c in gets for c, _, _ in self.genl.sent))
 
@@ -175,9 +179,18 @@ class RefusingGenl(FakeGenl):
     """Interface 4 (IFTYPE given) answers GET_INTERFACE; the writes are refused as the v6.1 kernel refuses them,
     unless ACCEPT names a command, which then changes the interface (a kernel that did not refuse)."""
 
-    def __init__(self, iftype, accept=None):
+    def __init__(self, iftype, accept=None, vif=False, user=False, root=None):
         FakeGenl.__init__(self)
-        self.iftype, self.freq, self.accept = iftype, 2412, accept
+        self.iftype, self.freq, self.accept, self.vif, self.user, self.root = iftype, 2412, accept, vif, user, root
+        self.second = False
+
+    def _dump(self):
+        out = FakeGenl.request(self, CMD['NL80211_CMD_GET_INTERFACE'], b'', True)[0]
+        for name, ix, on in (('mon0', 6, self.vif), ('rtwconf1', 7, self.second)):
+            if on:
+                out.append((CMD['NL80211_CMD_NEW_INTERFACE'], 1, a('NL80211_ATTR_IFINDEX', u32(ix))
+                            + a('NL80211_ATTR_IFNAME', name.encode() + b'\0') + a('NL80211_ATTR_WIPHY', u32(0))))
+        return out
 
     def request(self, cmd, attrs=b'', dump=False):
         got = dict(linux.attrs_of(attrs))
@@ -185,9 +198,27 @@ class RefusingGenl(FakeGenl):
             self.sent.append((cmd, attrs, dump))
             return [(CMD['NL80211_CMD_NEW_INTERFACE'], 1, a('NL80211_ATTR_IFINDEX', u32(4))
                      + a('NL80211_ATTR_IFNAME', IFX.encode() + b'\0') + a('NL80211_ATTR_IFTYPE', u32(self.iftype))
-                     + a('NL80211_ATTR_WIPHY_FREQ', u32(self.freq)))], None
+                     + a('NL80211_ATTR_WIPHY', u32(0)) + a('NL80211_ATTR_WIPHY_FREQ', u32(self.freq)))], None
+        if cmd == CMD['NL80211_CMD_GET_INTERFACE'] and dump:
+            self.sent.append((cmd, attrs, dump))
+            return self._dump(), None
+        if cmd == CMD['NL80211_CMD_NEW_INTERFACE']:
+            self.sent.append((cmd, attrs, dump))
+            if cmd != self.accept:
+                return [], linux.NetlinkError(errno.EBUSY)
+            self.second = True
+            os.makedirs(os.path.join(self.root, 'sys/class/net/rtwconf1'))
+            with open(os.path.join(self.root, 'sys/class/net/rtwconf1/ifindex'), 'w') as f:
+                f.write('7\n')
+            return [], None
+        if cmd == CMD['NL80211_CMD_DEL_INTERFACE']:
+            self.sent.append((cmd, attrs, dump))
+            self.second = False
+            return [], None
         if cmd in (CMD['NL80211_CMD_SET_CHANNEL'], CMD['NL80211_CMD_SET_INTERFACE']):
             self.sent.append((cmd, attrs, dump))
+            if self.user:
+                return [], linux.NetlinkError(errno.EPERM)
             if cmd == self.accept:
                 self.freq = 2437
                 return [], None
@@ -209,11 +240,11 @@ class Refusals(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def run_kind(self, kind, genl):
+    def run_kind(self, kind, genl, euid=0, mode='--refusals'):
         err = io.StringIO()
         try:
-            rc = record.main(['--out', self.out, '--refusals', kind, '--ifname', IFX], genl=genl,
-                             fs=RealFS(self.root), stdout=io.StringIO())
+            rc = record.main(['--out', self.out, mode, kind, '--ifname', IFX], genl=genl,
+                             fs=RealFS(self.root), stdout=io.StringIO(), euid=euid)
         except SystemExit as e:
             rc, err = e.code, e.code
         return rc, err
@@ -255,6 +286,47 @@ class Refusals(unittest.TestCase):
         self.assertIn('NL80211_ATTR_WIPHY_FREQ', str(err))
         self.assertIn('the kernel did not refuse refuse_set_channel_station', str(err))
         self.assertFalse(os.path.exists(self.out))
+
+    def test_a_second_vif_is_refused_with_ebusy(self):
+        self.assertEqual(self.run_kind('vif', RefusingGenl(6, vif=True))[0], 0)
+        fx = self.load('refuse_new_interface_second_vif')
+        self.assertEqual(fx['error']['errno_name'], 'EBUSY')
+        req = dict(linux.attrs_of(bytes.fromhex(fx['request']['attrs'])))
+        self.assertEqual((req[ATTR['NL80211_ATTR_WIPHY']], req[ATTR['NL80211_ATTR_IFTYPE']]), (u32(0), u32(6)))
+
+    def test_no_vif_sends_nothing(self):
+        g = RefusingGenl(6)
+        rc, err = self.run_kind('vif', g)
+        self.assertIn('no monitor vif', str(err))
+        self.assertNotIn(CMD['NL80211_CMD_NEW_INTERFACE'], [c for c, _, _ in g.sent])
+
+    def test_a_second_vif_that_was_created_is_deleted_and_fails_the_run(self):
+        g = RefusingGenl(6, vif=True, accept=CMD['NL80211_CMD_NEW_INTERFACE'], root=self.root)
+        rc, err = self.run_kind('vif', g)
+        self.assertIn('interfaces CHANGED', str(err))
+        self.assertIn('deleted rtwconf1 again: ok', str(err))
+        self.assertFalse(g.second)
+        self.assertFalse(os.path.exists(self.out))
+
+    def test_unprivileged_refusals_are_eperm_and_never_run_as_root(self):
+        self.assertEqual(self.run_kind('unprivileged', RefusingGenl(2, user=True), euid=1000)[0], 0)
+        self.assertEqual(sorted(os.listdir(self.out)), ['refuse_set_channel_unprivileged.json',
+                                                        'refuse_set_interface_unprivileged.json'])
+        self.assertEqual(self.load('refuse_set_channel_unprivileged')['error']['errno_name'], 'EPERM')
+        g = RefusingGenl(2)
+        rc, err = self.run_kind('unprivileged', g, euid=0)
+        self.assertIn('other than root', str(err))
+        self.assertFalse([c for c, _, _ in g.sent if c != CMD['NL80211_CMD_GET_INTERFACE']])
+
+    def test_snapshot_records_the_interfaces_as_they_are(self):
+        g = RefusingGenl(2, vif=True)
+        self.assertEqual(self.run_kind('station_down', g, mode='--snapshot')[0], 0)
+        self.assertEqual(sorted(os.listdir(self.out)), ['get_interface_ifindex_station_down.json',
+                                                        'get_interface_station_down.json'])
+        self.assertEqual(len(self.load('get_interface_station_down')['replies']), 2)  # ours: wlan and its vif
+        self.assertNotEqual(self.run_kind('Bad-Name', RefusingGenl(2), mode='--snapshot')[0], 0)
+        gets = set(v for n, v in CMD.items() if n.startswith('NL80211_CMD_GET_'))
+        self.assertTrue(g.sent and all(c in gets for c, _, _ in g.sent))
 
     def test_refusals_need_the_interface_and_take_no_golden(self):
         for argv in (['--out', self.out, '--refusals', 'station'],

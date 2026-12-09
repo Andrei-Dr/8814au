@@ -3,11 +3,14 @@
 """Record the netlink fixtures and the default-build golden from a real adapter, scrubbed at capture.
 
     python -m rtl8814au.conformance.record --out DIR [--golden FILE] [--ifname IF]
-    python -m rtl8814au.conformance.record --out DIR --refusals station|monitor --ifname IF
+    python -m rtl8814au.conformance.record --out DIR --snapshot NAME --ifname IF
+    python -m rtl8814au.conformance.record --out DIR --refusals station|monitor|vif|unprivileged --ifname IF
 
-The first form sends only reads: GET_WIPHY as a split and as a plain dump, GET_INTERFACE as
-a dump, GET_PROTOCOL_FEATURES, and two requests the kernel must refuse with
-ENODEV (an interface index and a wiphy index nobody has). Replies about
+The first form sends only reads: GET_WIPHY as a split and as a plain dump,
+GET_INTERFACE as a dump and for the adapter's interface, GET_PROTOCOL_FEATURES,
+and two requests the kernel must refuse with ENODEV (an interface index and a
+wiphy index nobody has). The second records the GET_INTERFACE answers as they
+are now (the lab puts the interface in a state first). Replies about
 wiphys of other drivers are dropped before anything else. Every attribute
 stream, request and reply, goes through the scrubber (scrub.py) before it is
 written; what the scrubber dropped is printed and kept in the golden.
@@ -17,16 +20,17 @@ ethtool statistics and of its parameters (names only, never values), and,
 for the record, the srcversion and rtw_api it was taken from. Nothing else
 is read: no USB serial, no address, no host name.
 
-The second form records what the kernel answers to write requests it must
-refuse on an interface already of that type (Recorder.refusals): the errors
-the SDK's fake transport answers with. It changes no type and no channel; it
-proves that by reading the interface before and after, and exits non-zero
-with nothing written on a difference or on a request that was not refused.
+The third form records what the kernel answers to write requests it must
+refuse (Recorder.refusals): the errors the SDK's fake transport answers with.
+It changes no type, channel or interface; it proves that by reading them
+before and after, and exits non-zero with nothing written on a difference or
+on a request that was not refused.
 """
 import argparse
 import errno as _errno
 import json
 import os
+import re
 import struct
 import sys
 
@@ -43,26 +47,49 @@ WATCHED = ('NL80211_ATTR_IFTYPE', 'NL80211_ATTR_IFNAME', 'NL80211_ATTR_MAC', 'NL
            'NL80211_ATTR_CENTER_FREQ2', 'NL80211_ATTR_4ADDR')
 
 
+SECOND_VIF = 'rtwconf1'
+
+
 def _u32(r, name, v):
     return r._attr(name, struct.pack('=I', v))
 
 
-# kind -> [(fixture, command, the attributes after IFINDEX)]
+def _ix(r, ifindex, wiphy):
+    return _u32(r, 'NL80211_ATTR_IFINDEX', ifindex)
+
+
+def _flags(r):
+    return r._attr('NL80211_ATTR_MNTR_FLAGS', nla(r.mntr_fcsfail, b''))
+
+
+# kind -> [(fixture, command, attributes(recorder, ifindex, wiphy))]
 REFUSALS = {
     'station': [
-        ('refuse_set_channel_station', 'NL80211_CMD_SET_CHANNEL', lambda r: _u32(r, 'NL80211_ATTR_WIPHY_FREQ', 2437)),
-        ('refuse_set_interface_flags_station', 'NL80211_CMD_SET_INTERFACE',
-         lambda r: r._attr('NL80211_ATTR_MNTR_FLAGS', nla(r.mntr_fcsfail, b''))),
+        ('refuse_set_channel_station', 'NL80211_CMD_SET_CHANNEL',
+         lambda r, i, w: _ix(r, i, w) + _u32(r, 'NL80211_ATTR_WIPHY_FREQ', 2437)),
+        ('refuse_set_interface_flags_station', 'NL80211_CMD_SET_INTERFACE', lambda r, i, w: _ix(r, i, w) + _flags(r)),
     ],
     'monitor': [
-        ('refuse_set_channel_no_channel', 'NL80211_CMD_SET_CHANNEL', lambda r: _u32(r, 'NL80211_ATTR_WIPHY_FREQ', 2300)),
+        ('refuse_set_channel_no_channel', 'NL80211_CMD_SET_CHANNEL',
+         lambda r, i, w: _ix(r, i, w) + _u32(r, 'NL80211_ATTR_WIPHY_FREQ', 2300)),
+    ],
+    'vif': [
+        ('refuse_new_interface_second_vif', 'NL80211_CMD_NEW_INTERFACE',
+         lambda r, i, w: _u32(r, 'NL80211_ATTR_WIPHY', w) + r._attr('NL80211_ATTR_IFNAME', SECOND_VIF.encode() + b'\0')
+         + _u32(r, 'NL80211_ATTR_IFTYPE', r.iftype['monitor'])),
+    ],
+    'unprivileged': [
+        ('refuse_set_channel_unprivileged', 'NL80211_CMD_SET_CHANNEL',
+         lambda r, i, w: _ix(r, i, w) + _u32(r, 'NL80211_ATTR_WIPHY_FREQ', 2437)),
+        ('refuse_set_interface_unprivileged', 'NL80211_CMD_SET_INTERFACE', lambda r, i, w: _ix(r, i, w) + _flags(r)),
     ],
 }
 
 
 class Recorder(object):
-    def __init__(self, genl, fs, manifest=None, ethtool=None):
+    def __init__(self, genl, fs, manifest=None, ethtool=None, euid=None):
         m = manifest or load()
+        self.euid = os.geteuid() if euid is None else euid
         self.genl = genl
         self.ctx = Ctx(None, fs, argparse.Namespace(ifname=None))
         self.names = m.names
@@ -104,10 +131,33 @@ class Recorder(object):
         }
         return fx
 
-    def record(self):
+    def _ours(self):
         ours = set(i for i in bound_phys(self.ctx).values() if i is not None)
         if not ours:
             raise SystemExit('no wiphy bound to module 8814au')
+        return ours
+
+    def _ifindex(self, ifname):
+        ifindex = self.ctx.read('sys/class/net/%s/ifindex' % ifname)
+        if ifindex is None:
+            raise SystemExit('no interface %s' % ifname)
+        return int(ifindex)
+
+    def snapshot(self, name, ifname):
+        """The GET_INTERFACE dump (this driver's interfaces) and IFNAME's own GET_INTERFACE, in their state now,
+        named get_interface_NAME and get_interface_ifindex_NAME. Reads only."""
+        if not re.match(r'^[a-z0-9_]{1,32}$', name):
+            raise SystemExit('a snapshot name is [a-z0-9_]: %r' % name)
+        fixtures = [self.fixture('get_interface_' + name, 'NL80211_CMD_GET_INTERFACE', dump=True, ours=self._ours()),
+                    self.fixture('get_interface_ifindex_' + name, 'NL80211_CMD_GET_INTERFACE',
+                                 _u32(self, 'NL80211_ATTR_IFINDEX', self._ifindex(ifname)))]
+        for fx in fixtures:
+            if fx['error'] is not None or not fx['replies']:
+                raise SystemExit('%s: no replies (%s)' % (fx['fixture'], fx['error']))
+        return fixtures
+
+    def record(self, ifname=None):
+        ours = self._ours()
         split = self._attr('NL80211_ATTR_SPLIT_WIPHY_DUMP', b'')
         fixtures = [
             self.fixture('get_wiphy_split', 'NL80211_CMD_GET_WIPHY', split, dump=True, ours=ours),
@@ -125,7 +175,22 @@ class Recorder(object):
         for fx in fixtures[4:]:
             if fx['error'] is None:
                 raise SystemExit('%s: the kernel did not refuse the request' % fx['fixture'])
+        if ifname:
+            fx = self.fixture('get_interface_ifindex', 'NL80211_CMD_GET_INTERFACE',
+                              _u32(self, 'NL80211_ATTR_IFINDEX', self._ifindex(ifname)))
+            if fx['error'] is not None or len(fx['replies']) != 1:
+                raise SystemExit('get_interface_ifindex: %s' % (fx['error'] or '%d replies' % len(fx['replies'])))
+            fixtures.append(fx)
         return fixtures
+
+    def _names(self, ours):
+        """The names of this driver's interfaces now (kept in memory, never written)."""
+        replies, error = self.genl.request(self.cmd_num['NL80211_CMD_GET_INTERFACE'], b'', True)
+        if error is not None:
+            raise SystemExit('GET_INTERFACE dump: %s' % error)
+        want = self.attr_num['NL80211_ATTR_IFNAME']
+        return sorted(v.rstrip(b'\0').decode('ascii', 'replace') for _, _, a in replies
+                      if self._wiphy_of(a) in ours for t, v in attrs_of(a) if t == want)
 
     def _state(self, ifindex):
         """The watched attributes of one interface, from GET_INTERFACE (kept in memory, never written)."""
@@ -137,27 +202,41 @@ class Recorder(object):
         return dict((want[t], v) for t, v in attrs_of(replies[0][2]) if t in want)
 
     def refusals(self, kind, ifname):
-        """Requests the kernel must refuse on an interface of type KIND, recorded with its errno and extack. Each
-        is chosen so that the kernel refuses it before it touches anything (v6.1 net/wireless/nl80211.c):
-        SET_CHANNEL on a station fails nl80211_can_set_dev_channel (EOPNOTSUPP); monitor flags without a type
-        on a station fail nl80211_parse_mon_options (EINVAL); a frequency with no channel fails
-        nl80211_parse_chandef (EINVAL). The interface's state is read before and after; any difference, or a
-        request that was not refused, ends the run with nothing written."""
-        ifindex = self.ctx.read('sys/class/net/%s/ifindex' % ifname)
-        if ifindex is None:
-            raise SystemExit('no interface %s' % ifname)
-        ifindex = int(ifindex)
-        before = self._state(ifindex)
-        have = struct.unpack('=I', before.get('NL80211_ATTR_IFTYPE', b'\0\0\0\0'))[0]
-        if have != self.iftype[kind]:
+        """Requests the kernel must refuse, recorded with its errno and extack. Each is chosen so that it is
+        refused before anything is touched (v6.1 net/wireless/nl80211.c, this driver's ioctl_cfg80211.c):
+          station       SET_CHANNEL fails nl80211_can_set_dev_channel (EOPNOTSUPP); monitor flags without a
+                        type fail nl80211_parse_mon_options (EINVAL)
+          monitor       a frequency with no channel fails nl80211_parse_chandef (EINVAL)
+          vif           with this driver's monitor vif present, a second NEW_INTERFACE monitor is refused by the
+                        driver (one vif per adapter: EBUSY)
+          unprivileged  SET_CHANNEL and SET_INTERFACE from a user without CAP_NET_ADMIN (genl's admin check)
+        IFNAME's type, channel and address and the names of this driver's interfaces are read before and
+        after; any difference, or a request that was not refused, ends the run with nothing written (and a
+        second vif that was created anyway is deleted)."""
+        ours = self._ours()
+        ifindex = self._ifindex(ifname)
+        before = self._state(ifindex), self._names(ours)
+        have = struct.unpack('=I', before[0].get('NL80211_ATTR_IFTYPE', b'\0\0\0\0'))[0]
+        wiphy = struct.unpack('=I', before[0].get('NL80211_ATTR_WIPHY', b'\0\0\0\0'))[0]
+        if kind in self.iftype and have != self.iftype[kind]:
             raise SystemExit('%s is not a %s (iftype %d); nothing sent' % (ifname, kind, have))
-        ix = self._attr('NL80211_ATTR_IFINDEX', struct.pack('=I', ifindex))
-        fixtures = [self.fixture(name, cmd, ix + extra(self)) for name, cmd, extra in REFUSALS[kind]]
-        after = self._state(ifindex)
-        changed = sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))
+        if kind == 'vif' and len(before[1]) < 2:
+            raise SystemExit('no monitor vif beside %s (interfaces %s); nothing sent' % (ifname, before[1]))
+        if kind == 'unprivileged' and self.euid == 0:
+            raise SystemExit('the unprivileged refusals run as a user other than root; nothing sent')
+        fixtures = [self.fixture(name, cmd, extra(self, ifindex, wiphy)) for name, cmd, extra in REFUSALS[kind]]
+        after = self._state(ifindex), self._names(ours)
         problems = ['the kernel did not refuse %s' % fx['fixture'] for fx in fixtures if fx['error'] is None]
+        changed = sorted(k for k in set(before[0]) | set(after[0]) if before[0].get(k) != after[0].get(k))
         if changed:
             problems.append('%s CHANGED: %s (put it back by hand)' % (ifname, ', '.join(changed)))
+        if after[1] != before[1]:
+            problems.append('interfaces CHANGED: %s -> %s' % (before[1], after[1]))
+            if kind == 'vif' and SECOND_VIF in after[1] and SECOND_VIF not in before[1]:
+                ix2 = self._ifindex(SECOND_VIF)
+                _, err = self.genl.request(self.cmd_num['NL80211_CMD_DEL_INTERFACE'],
+                                           _u32(self, 'NL80211_ATTR_IFINDEX', ix2))
+                problems.append('deleted %s again: %s' % (SECOND_VIF, 'ok' if err is None else err))
         if problems:
             raise SystemExit('; '.join(problems))
         return fixtures
@@ -185,25 +264,35 @@ def write_json(path, obj):
     os.replace(tmp, path)
 
 
-def main(argv=None, genl=None, fs=None, ethtool=None, stdout=None):
+def main(argv=None, genl=None, fs=None, ethtool=None, stdout=None, euid=None):
     ap = argparse.ArgumentParser(prog='python -m rtl8814au.conformance.record', description=__doc__.split('\n')[0])
     ap.add_argument('--out', required=True, help='directory for the fixtures (created)')
     ap.add_argument('--golden', help='file for the golden (e.g. default-armhf-6.1.json)')
     ap.add_argument('--ifname', help="the adapter's interface for the ethtool names (default: found in sysfs)")
-    ap.add_argument('--refusals', choices=sorted(REFUSALS),
-                    help='instead of the reads: record the requests the kernel must refuse on IFNAME, which must '
-                         'already be of this type (needs --ifname and root; changes nothing, or exits non-zero)')
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument('--refusals', choices=sorted(REFUSALS),
+                      help='instead of the reads: record the requests the kernel must refuse around IFNAME (station '
+                           'and monitor: IFNAME already of that type; vif: its monitor vif present; unprivileged: '
+                           'run as a user); changes nothing, or exits non-zero')
+    mode.add_argument('--snapshot', metavar='NAME',
+                      help='instead of the reads: record the GET_INTERFACE dump and IFNAME\'s own GET_INTERFACE as '
+                           'they are now, as get_interface_NAME and get_interface_ifindex_NAME')
     a = ap.parse_args(argv)
-    if a.refusals and (not a.ifname or a.golden):
-        ap.error('--refusals needs --ifname and takes no --golden')
+    if (a.refusals or a.snapshot) and (not a.ifname or a.golden):
+        ap.error('--refusals and --snapshot need --ifname and take no --golden')
     out = stdout or sys.stdout
     if genl is None:
         from .linux import Genl
         genl = Genl()
-    if ethtool is None and not a.refusals:
+    if ethtool is None and a.golden:
         from .linux import ethtool_stats as ethtool
-    r = Recorder(genl, fs or RealFS('/'), ethtool=ethtool)
-    fixtures = r.refusals(a.refusals, a.ifname) if a.refusals else r.record()
+    r = Recorder(genl, fs or RealFS('/'), ethtool=ethtool, euid=euid)
+    if a.refusals:
+        fixtures = r.refusals(a.refusals, a.ifname)
+    elif a.snapshot:
+        fixtures = r.snapshot(a.snapshot, a.ifname)
+    else:
+        fixtures = r.record(a.ifname or adapter_ifname(r.ctx))
     os.makedirs(a.out, exist_ok=True)
     for fx in fixtures:
         write_json(os.path.join(a.out, fx['fixture'] + '.json'), fx)
