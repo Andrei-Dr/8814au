@@ -1,0 +1,10 @@
+# The TX power index of a rate from the calibration in the EEPROM
+# (phy_get_pg_txpwr_idx()): the diff of n TX paths is added to the rates of
+# n streams or more only, at every width of both bands.
+
+rule the 80 MHz index of 5 GHz adds the 4TX diff to four-stream rates only, as every other width does, and the 1TX diff as it is
+in hal/hal_com_phycfg.c phy_get_pg_txpwr_idx
+order txPower = pHalData->Index5G_BW80_Base\[RFPath\]\[chnlIdx\]; => txPower \+= pHalData->BW80_5G_Diff\[RFPath\]\[RF_1TX\]; => if \(\(MGN_MCS24 <= Rate && Rate <= MGN_MCS31\) \|\| \(MGN_VHT4SS_MCS0 <= Rate && Rate <= MGN_VHT4SS_MCS9\)\) => txPower \+= pHalData->BW80_5G_Diff\[RFPath\]\[RF_4TX\];
+count 6 ^if \(\(MGN_MCS24 <= Rate && Rate <= MGN_MCS31\) \|\| \(MGN_VHT4SS_MCS0 <= Rate && Rate <= MGN_VHT4SS_MCS9\)\)$
+never MGN_MCS(1[6-9]|2[0-3]) <= Rate && Rate <= MGN_MCS31\) \|\| \(MGN_VHT4SS
+never \+= \+
