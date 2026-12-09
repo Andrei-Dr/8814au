@@ -58,12 +58,35 @@ wiring: $(OSDEP)/mlme_linux.c $(CORE)/rtw_ap.c $(INC)/rtw_security.h giveup-site
 # join that finds no BSS ends its connect (rtw_sec_join_dropped()). The
 # places that say so are kernel-only: the connect's error exit, taken only
 # when this call began the writes; the user's disconnect, after the join is
-# aborted; the IBSS join and the two AP starts; and the one place a join
-# asked for is given up for want of a BSS, before its disconnect is
-# reported, so that the reset queued there is due.
+# aborted; the IBSS join's two error exits (a static WEP key that is
+# refused, a join that cannot be started); the two AP starts; and the one
+# place a join asked for is given up for want of a BSS, before its
+# disconnect is reported, so that the reset queued there is due. Each site
+# is named by its function, so a site that moves keeps no count.
 giveup-sites: $(OSDEP)/ioctl_cfg80211.c $(CORE)/rtw_mlme.c
 	@n=$$(grep -c 'rtw_sec_assoc_abandoned(' $(OSDEP)/ioctl_cfg80211.c); \
-	[ "$$n" = 5 ] || { echo "giveup-sites: $$n of 5 requests in ioctl_cfg80211.c give their settings up when no join follows"; exit 1; }
+	[ "$$n" = 6 ] || { echo "giveup-sites: $$n of 6 places in ioctl_cfg80211.c give their settings up when no join follows"; exit 1; }
+	@awk 'BEGIN { want["cfg80211_rtw_join_ibss"] = 2; want["cfg80211_rtw_connect"] = 1; \
+		     want["cfg80211_rtw_disconnect"] = 1; want["cfg80211_rtw_add_beacon"] = 1; \
+		     want["cfg80211_rtw_start_ap"] = 1 } \
+	     /^[A-Za-z_].*\(/ && !/;[[:space:]]*$$/ { if (match($$0, /[A-Za-z0-9_]+\(/)) f = substr($$0, RSTART, RLENGTH - 1) } \
+	     /^}/ { f = "" } \
+	     /rtw_sec_assoc_abandoned\(/ { c[f == "" ? "-" : f]++ } \
+	     END { for (k in c) if (c[k] != want[k]) bad = 1; \
+		   for (k in want) if (c[k] != want[k]) bad = 1; \
+		   exit bad }' $(OSDEP)/ioctl_cfg80211.c || \
+		{ echo "giveup-sites: the requests in ioctl_cfg80211.c that give their settings up are not the IBSS join (2), the connect, the disconnect and the two AP starts (1 each)"; exit 1; }
+	@awk '/^static int cfg80211_rtw_join_ibss\(/ { p = 1 } \
+	     p && /^\trtw_sec_next_assoc\(padapter\);$$/ { b = 1 } \
+	     p && /^\tret = rtw_cfg80211_ibss_wep_keys\(padapter, params\);$$/ { k1 = b ? NR : -1; next } \
+	     p && k1 > 0 && NR == k1 + 1 { k2 = ($$0 ~ /^\tif \(ret\) \{$$/) ? NR : -1; next } \
+	     p && k2 > 0 && NR == k2 + 1 { kw = ($$0 ~ /^\t\trtw_sec_assoc_abandoned\(padapter\);$$/) } \
+	     p && /^\tif \(rtw_set_802_11_ssid\(padapter, &ndis_ssid\) == _FALSE\) \{$$/ { s = b ? 1 : -1; next } \
+	     p && s == 1 && /rtw_sec_assoc_abandoned\(padapter\);/ { sw = 1 } \
+	     p && s == 1 && /goto cancel_ps_deny;/ { s = 0 } \
+	     p && /^}/ { exit } \
+	     END { exit !(kw && sw) }' $(OSDEP)/ioctl_cfg80211.c || \
+		{ echo "giveup-sites: cfg80211_rtw_join_ibss() does not give up the settings it began to write when a static WEP key is refused and when its join cannot be started"; exit 1; }
 	@awk '/^static int cfg80211_rtw_connect\(/ { p = 1 } \
 	     p && /^\trtw_sec_next_assoc\(padapter\);$$/ { b = 1; next } \
 	     p && b == 1 { b = ($$0 ~ /^\tsec_begun = true;$$/) ? 2 : -1 } \

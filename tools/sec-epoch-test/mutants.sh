@@ -2,14 +2,16 @@
 # SPDX-License-Identifier: GPL-2.0
 #
 # Proof that the tests can fail: remove one rule at a time from a scratch
-# copy of the header, rebuild, and require the test run to fail. A mutant
-# that survives means that rule is not tested; a pattern that no longer
-# matches the source is an error too, so this list cannot silently rot.
+# copy of the header, rebuild, and require the test run to fail (the
+# give-up sites the same way, below). A mutant that survives means that
+# rule is not tested; a pattern that no longer matches the source is an
+# error too, so this list cannot silently rot.
 #
 # Each entry: name | perl substitution applied to the whole file.
 set -u
 cd "$(dirname "$0")" || exit 2
 inc=${INC:-../../include}
+osdep=${OSDEP:-../../os_dep/linux}
 file=rtw_sec_epoch.h
 tmp=mutant.tmp
 fail=0 total=0
@@ -107,6 +109,39 @@ mutant "a join without a BSS never ends its connect" \
 	's/return rtw_sec_connect_abandoned\(e\);/return 0;/'
 mutant "a join asked for is not remembered" \
 	's/\te->ask_gen = e->gen;\n//'
+
+# The places that give a request's settings up (make giveup-sites) are
+# checked in a scratch copy of ioctl_cfg80211.c the same way. The ones that
+# keep the count of 6 prove each site is checked where it is, not counted.
+site_mutant() {
+	name=$1 subst=$2
+	total=$((total + 1))
+	rm -rf "$tmp" && mkdir "$tmp" || exit 2
+	cp "$osdep/ioctl_cfg80211.c" "$tmp"/
+	perl -0pi -e "$subst" "$tmp/ioctl_cfg80211.c"
+	if cmp -s "$osdep/ioctl_cfg80211.c" "$tmp/ioctl_cfg80211.c"; then
+		echo "STALE    $name: the pattern does not match ioctl_cfg80211.c"
+		fail=$((fail + 1))
+		return
+	fi
+	if make -s OSDEP="$tmp" giveup-sites >"$tmp/run.log" 2>&1; then
+		echo "SURVIVED $name"
+		fail=$((fail + 1))
+	else
+		echo "killed   $name"
+	fi
+}
+
+site_mutant "an IBSS join keeps the settings it wrote when a static WEP key is refused" \
+	's/(\tret = rtw_cfg80211_ibss_wep_keys\(padapter, params\);\n\tif \(ret\) \{\n)\t\trtw_sec_assoc_abandoned\(padapter\);\n/$1/'
+site_mutant "an IBSS join gives its settings up before its static WEP keys go in (count kept)" \
+	's/(\tret = rtw_cfg80211_ibss_wep_keys\(padapter, params\);\n\tif \(ret\) \{\n)\t\trtw_sec_assoc_abandoned\(padapter\);\n/\trtw_sec_assoc_abandoned(padapter);\n$1/'
+site_mutant "the give-up of a refused static WEP key moves to the connect (count kept)" \
+	's/(\tret = rtw_cfg80211_ibss_wep_keys\(padapter, params\);\n\tif \(ret\) \{\n)\t\trtw_sec_assoc_abandoned\(padapter\);\n(.*\tif \(ret < 0 && sec_begun\)\n\t\trtw_sec_assoc_abandoned\(padapter\);\n)/$1$2\t\trtw_sec_assoc_abandoned(padapter);\n/s'
+site_mutant "an IBSS join keeps the settings it wrote when its join cannot be started" \
+	's/(_FALSE\) \{\n\t\t\/\* no join will follow the settings written above: rtw_sec_epoch.h \*\/\n)\t\trtw_sec_assoc_abandoned\(padapter\);\n/$1/'
+site_mutant "an IBSS join gives its settings up after the join it started too (count kept)" \
+	's/(_FALSE\) \{\n\t\t\/\* no join will follow the settings written above: rtw_sec_epoch.h \*\/\n)\t\trtw_sec_assoc_abandoned\(padapter\);\n(\t\tret = -1;\n\t\tgoto cancel_ps_deny;\n\t\}\n)/$1$2\trtw_sec_assoc_abandoned(padapter);\n/'
 
 echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"
