@@ -1,0 +1,91 @@
+/* SPDX-License-Identifier: GPL-2.0 */
+#ifndef __RTW_RX_TRUST_H__
+#define __RTW_RX_TRUST_H__
+
+/*
+ * Which received data frames may change what the RX path keeps about a peer.
+ *
+ * What is kept for the frames still to come decides what happens to them:
+ * the sequence number last received from the peer makes the next frame with
+ * that number a duplicate. So only a frame that is known to come from the
+ * peer may write it. The transmitter address proves nothing: anyone can
+ * write it into a frame, and the MAC acknowledges such a frame like any
+ * other. On a link with a key a frame comes from the peer when it was
+ * protected with the key and passed decryption, and it is new when its
+ * packet number is not behind: a recorded frame sent again decrypts as well
+ * as it did the first time, and its sequence number is not covered by the
+ * integrity check, so the sender of the copy picks it freely.
+ *
+ * A link without a key has nothing to tell its frames by: all are trusted.
+ *
+ * Like the other RX parser headers this one uses no driver or kernel API,
+ * so that a user-space test can compile and exercise it.
+ */
+enum rtw_rx_trust {
+	RTW_RX_TRUSTED = 0,
+	RTW_RX_UNVOUCHED,	/* not protected, on a link that has a key for it: anyone's */
+	RTW_RX_STALE,		/* protected, with a packet number that is behind: a copy */
+};
+
+/*
+ * is_protected: the frame was protected and passed decryption. key_set:
+ * there is a key for this kind of frame (pairwise for a unicast receiver
+ * address, group otherwise). stale: its packet number is behind on its key
+ * and TID (never so without a packet number). The delivery gate
+ * (rtw_rx_msdu_gate()) refuses an unvouched frame too, unless it is the key
+ * handshake, and the replay check a stale one: this says so when the frame
+ * arrives, before it can do harm on its way there.
+ */
+static inline enum rtw_rx_trust rtw_rx_trust(int is_protected, int key_set, int stale)
+{
+	if (!is_protected)
+		return key_set ? RTW_RX_UNVOUCHED : RTW_RX_TRUSTED;
+	return stale ? RTW_RX_STALE : RTW_RX_TRUSTED;
+}
+
+/*
+ * The sequence control field, number and fragment, of the last frame
+ * received in one class of frames (TID or none, unicast or group) from one
+ * transmitter. Kept twice: what the peer sent, and what anyone could have.
+ */
+struct rtw_rx_dup {
+	u16 peer;	/* of the frames the link's key vouches for: all of them, on a link without a key */
+	u16 anyone;	/* of the frames it does not vouch for */
+};
+
+/* nothing received yet: no sequence number is 0xfff with fragment 15 in practice */
+static inline void rtw_rx_dup_init(struct rtw_rx_dup *m)
+{
+	m->peer = 0xffff;
+	m->anyone = 0xffff;
+}
+
+/*
+ * Duplicate detection: whether a frame is a retransmission of the one that
+ * was received last in its class (its acknowledgment was lost), to be
+ * dropped.
+ *
+ * A duplicate carries the Retry bit and the sequence control of the frame
+ * before it. The Retry bit is part of the rule: the first transmission of a
+ * frame is never a duplicate, whatever is remembered.
+ *
+ * An unvouched frame is held against the unvouched frames before it and
+ * remembered among them only: the key handshake runs unprotected and its
+ * retransmissions are duplicates like any other, but nothing such a frame
+ * carries can make a frame of the peer a duplicate. A stale frame is
+ * compared, so that the retransmission of a frame already delivered is
+ * still a duplicate and not a replay, but it is not remembered: the number
+ * it carries is the choice of whoever sent it.
+ */
+static inline int rtw_rx_dup(struct rtw_rx_dup *m, enum rtw_rx_trust trust, int retry, u16 seq_ctrl)
+{
+	u16 *last = trust == RTW_RX_UNVOUCHED ? &m->anyone : &m->peer;
+
+	if (retry && *last == seq_ctrl)
+		return 1;
+	if (trust != RTW_RX_STALE)
+		*last = seq_ctrl;
+	return 0;
+}
+
+#endif /* __RTW_RX_TRUST_H__ */

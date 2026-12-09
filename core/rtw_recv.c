@@ -935,61 +935,6 @@ static sint rtw_rx_replay_check(_adapter *adapter, union recv_frame *prframe)
 	return _SUCCESS;
 }
 
-sint recv_decache(union recv_frame *precv_frame)
-{
-	struct sta_info *psta = precv_frame->u.hdr.psta;
-	struct rx_pkt_attrib *pattrib = &precv_frame->u.hdr.attrib;
-	_adapter *adapter = psta->padapter;
-	sint tid = pattrib->priority;
-	u16 seq_ctrl = ((precv_frame->u.hdr.attrib.seq_num & 0xffff) << 4) |
-		       (precv_frame->u.hdr.attrib.frag_num & 0xf);
-	u16 *prxseq;
-
-	if (tid > 15)
-		return _FAIL;
-
-	if (pattrib->qos) {
-		if (IS_MCAST(pattrib->ra))
-			prxseq = &psta->sta_recvpriv.bmc_tid_rxseq[tid];
-		else
-			prxseq = &psta->sta_recvpriv.rxcache.tid_rxseq[tid];
-	} else {
-		if (IS_MCAST(pattrib->ra)) {
-			prxseq = &psta->sta_recvpriv.nonqos_bmc_rxseq;
-			#ifdef DBG_RX_SEQ
-			RTW_INFO("DBG_RX_SEQ "FUNC_ADPT_FMT" nonqos bmc seq_num:%d\n"
-				, FUNC_ADPT_ARG(adapter), pattrib->seq_num);
-			#endif
-
-		} else {
-			prxseq = &psta->sta_recvpriv.nonqos_rxseq;
-			#ifdef DBG_RX_SEQ
-			RTW_INFO("DBG_RX_SEQ "FUNC_ADPT_FMT" nonqos seq_num:%d\n"
-				, FUNC_ADPT_ARG(adapter), pattrib->seq_num);
-			#endif
-		}
-	}
-
-	if (seq_ctrl == *prxseq) {
-		/* for non-AMPDU case	*/
-		psta->sta_stats.duplicate_cnt++;
-
-		if (psta->sta_stats.duplicate_cnt % 100 == 0)
-			RTW_INFO("%s: tid=%u seq=%d frag=%d\n", __func__
-				, tid, precv_frame->u.hdr.attrib.seq_num
-				, precv_frame->u.hdr.attrib.frag_num);
-
-		#ifdef DBG_RX_DROP_FRAME
-		RTW_INFO("DBG_RX_DROP_FRAME "FUNC_ADPT_FMT" recv_decache _FAIL for sta="MAC_FMT"\n"
-			, FUNC_ADPT_ARG(adapter), MAC_ARG(psta->cmn.mac_addr));
-		#endif
-		return _FAIL;
-	}
-	*prxseq = seq_ctrl;
-
-	return _SUCCESS;
-}
-
 void process_pwrbit_data(_adapter *padapter, union recv_frame *precv_frame, struct sta_info *psta)
 {
 #ifdef CONFIG_AP_MODE
@@ -2262,14 +2207,13 @@ exit:
 
 sint validate_recv_data_frame(_adapter *adapter, union recv_frame *precv_frame)
 {
-	u8 bretry, a4_shift;
+	u8 a4_shift;
 	struct sta_info *psta = NULL;
 	u8 *ptr = precv_frame->u.hdr.rx_data;
 	struct rx_pkt_attrib	*pattrib = &precv_frame->u.hdr.attrib;
 	struct security_priv	*psecuritypriv = &adapter->securitypriv;
 	sint ret = _SUCCESS;
 
-	bretry = GetRetry(ptr);
 	a4_shift = (pattrib->to_fr_ds == 3) ? ETH_ALEN : 0;
 
 	/*
@@ -2371,11 +2315,6 @@ pre_validate_status_chk:
 	} else {
 		pattrib->priority = 0;
 	}
-
-	/* decache, drop duplicate recv packets */
-	ret = recv_decache(precv_frame);
-	if (ret  == _FAIL)
-		goto exit;
 
 	if (!IS_MCAST(pattrib->ra) && pattrib->qos)
 		precv_frame->u.hdr.preorder_ctrl = &psta->recvreorder_ctrl[pattrib->priority];
@@ -3637,7 +3576,6 @@ exit:
 	return ret;
 }
 
-#if defined(CONFIG_80211N_HT) && defined(CONFIG_RECV_REORDERING_CTRL)
 /*
  * Whether the packet number of a frame is already behind on its TID: the
  * test rtw_rx_replay_check() makes when the frame is delivered, made when it
@@ -3652,6 +3590,7 @@ static int rtw_rx_frame_stale(const union recv_frame *prframe)
 	return key && !rtw_rx_pn_fresh(&key->pn, rtw_rx_pn_slot(pattrib->qos, pattrib->priority), pattrib->pn);
 }
 
+#if defined(CONFIG_80211N_HT) && defined(CONFIG_RECV_REORDERING_CTRL)
 /* the frame at its TID's window: the rule is rtw_rx_win_frame(), the window's start moves nowhere else on arrival */
 static enum rtw_rx_win_act check_indicate_seq(struct recv_reorder_ctrl *preorder_ctrl, int stale, u16 seq_num)
 {
@@ -5197,6 +5136,94 @@ exit:
 	return ret;
 }
 
+/*
+ * What the link's key says about a data frame (rtw_rx_trust()), asked once
+ * the frame has passed decryption: before that nothing tells a frame of the
+ * peer from one that only carries its address.
+ */
+static enum rtw_rx_trust rtw_rx_frame_trust(_adapter *adapter, union recv_frame *prframe)
+{
+	struct rx_pkt_attrib *pattrib = &prframe->u.hdr.attrib;
+	u8 cipher = _NO_PRIVACY_;
+	int stale;
+#if defined(CONFIG_80211N_HT) && defined(CONFIG_RECV_REORDERING_CTRL)
+	struct recv_reorder_ctrl *preorder_ctrl = prframe->u.hdr.preorder_ctrl;
+	_irqL irql;
+#endif
+
+	/* mesh has rules of its own, as at the gate */
+	if (MLME_IS_MESH(adapter))
+		return RTW_RX_TRUSTED;
+
+	/* not protected: is there a key that should have protected it? */
+	if (pattrib->encrypt == _NO_PRIVACY_) {
+		GET_ENCRY_ALGO((&adapter->securitypriv), prframe->u.hdr.psta, cipher, IS_MCAST(pattrib->ra));
+		return rtw_rx_trust(0, cipher != _NO_PRIVACY_, 0);
+	}
+
+#if defined(CONFIG_80211N_HT) && defined(CONFIG_RECV_REORDERING_CTRL)
+	/*
+	 * The frames a block ack session delivers move their key's packet
+	 * numbers under the TID's queue lock, from the reorder timer too.
+	 * Without a session the RX walk itself is the only one that does.
+	 */
+	if (prframe->u.hdr.rx_key && preorder_ctrl && smp_load_acquire(&preorder_ctrl->enable) != _FALSE) {
+		_enter_critical_bh_lazy(&preorder_ctrl->pending_recvframe_queue.lock, &irql);
+		stale = rtw_rx_frame_stale(prframe);
+		_exit_critical_bh_lazy(&preorder_ctrl->pending_recvframe_queue.lock, &irql);
+	} else
+#endif
+		stale = rtw_rx_frame_stale(prframe);
+
+	return rtw_rx_trust(1, 1, stale);
+}
+
+/*
+ * Duplicate detection (rtw_rx_dup()): _FAIL for the retransmission of the
+ * frame that was received last in its class from its transmitter. After
+ * decryption, because what a frame may be remembered for depends on its
+ * trust; before reassembly and reordering, which must not see a frame twice.
+ * A duplicate is not a lost frame: it has no drop reason.
+ */
+static sint recv_decache(union recv_frame *precv_frame)
+{
+	struct sta_info *psta = precv_frame->u.hdr.psta;
+	struct rx_pkt_attrib *pattrib = &precv_frame->u.hdr.attrib;
+	u16 seq_ctrl = (u16)((pattrib->seq_num << 4) | (pattrib->frag_num & 0xf));
+	struct rtw_rx_dup *prxseq;
+
+	if (pattrib->priority > 15)
+		return _FAIL;
+
+	if (pattrib->qos) {
+		if (IS_MCAST(pattrib->ra))
+			prxseq = &psta->sta_recvpriv.bmc_tid_rxseq[pattrib->priority];
+		else
+			prxseq = &psta->sta_recvpriv.rxcache.tid_rxseq[pattrib->priority];
+	} else {
+		if (IS_MCAST(pattrib->ra))
+			prxseq = &psta->sta_recvpriv.nonqos_bmc_rxseq;
+		else
+			prxseq = &psta->sta_recvpriv.nonqos_rxseq;
+	}
+
+	if (rtw_rx_dup(prxseq, precv_frame->u.hdr.trust, GetRetry(precv_frame->u.hdr.rx_data), seq_ctrl)) {
+		psta->sta_stats.duplicate_cnt++;
+
+		if (psta->sta_stats.duplicate_cnt % 100 == 0)
+			RTW_INFO("%s: tid=%u seq=%d frag=%d\n", __func__
+				, pattrib->priority, pattrib->seq_num, pattrib->frag_num);
+
+		#ifdef DBG_RX_DROP_FRAME
+		RTW_INFO("DBG_RX_DROP_FRAME "FUNC_ADPT_FMT" recv_decache _FAIL for sta="MAC_FMT"\n"
+			, FUNC_ADPT_ARG(psta->padapter), MAC_ARG(psta->cmn.mac_addr));
+		#endif
+		return _FAIL;
+	}
+
+	return _SUCCESS;
+}
+
 /*#define DBG_RX_BMC_FRAME*/
 static int recv_func_posthandle(_adapter *padapter, union recv_frame *prframe)
 {
@@ -5222,6 +5249,16 @@ static int recv_func_posthandle(_adapter *padapter, union recv_frame *prframe)
 		ret = _FAIL;
 		DBG_COUNTER(padapter->rx_logs.core_rx_post_decrypt_err);
 		goto _recv_data_drop;
+	}
+
+	/* from here on the frame is held to what its trust allows it */
+	prframe->u.hdr.trust = rtw_rx_frame_trust(padapter, prframe);
+
+	/* a duplicate: freed like the frames the address filters turn away, and not a drop */
+	if (recv_decache(prframe) == _FAIL) {
+		rtw_free_recvframe(prframe, pfree_recv_queue);
+		ret = _FAIL;
+		goto _exit_recv_func;
 	}
 
 #ifdef DBG_RX_BMC_FRAME

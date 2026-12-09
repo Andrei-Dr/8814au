@@ -52,6 +52,7 @@
 #include <rtw_rx_frame.h>
 #include <rtw_rx_bar.h>
 #include <rtw_rx_reorder.h>
+#include <rtw_rx_trust.h>
 #include <rtw_rx_radiotap.h>
 #include <rtw_rx_msdu.h>
 #include <rtw_mon_flags.h>
@@ -105,7 +106,7 @@ struct recv_reorder_ctrl {
 };
 
 struct	stainfo_rxcache	{
-	u16	tid_rxseq[16];
+	struct rtw_rx_dup tid_rxseq[16];
 #if 0
 	unsigned short	tid0_rxseq;
 	unsigned short	tid1_rxseq;
@@ -778,9 +779,9 @@ struct sta_recv_priv {
 	systime defrag_start;	/* when defrag_q's first fragment arrived */
 
 	struct	stainfo_rxcache rxcache;
-	u16	bmc_tid_rxseq[16];
-	u16	nonqos_rxseq;
-	u16	nonqos_bmc_rxseq;
+	struct rtw_rx_dup bmc_tid_rxseq[16];
+	struct rtw_rx_dup nonqos_rxseq;
+	struct rtw_rx_dup nonqos_bmc_rxseq;
 
 	/* uint	sta_rx_bytes; */
 	/* uint	sta_rx_pkts; */
@@ -875,6 +876,8 @@ struct recv_frame_hdr {
 
 	/* data frame protected with CCMP or TKIP: the replay state of its key, else NULL */
 	struct rtw_rx_key *rx_key;
+	/* data frame that has passed decryption: enum rtw_rx_trust, what it may change on its way to the stack */
+	u8 trust;
 
 #ifdef CONFIG_WAPI_SUPPORT
 	u8 UserPriority;

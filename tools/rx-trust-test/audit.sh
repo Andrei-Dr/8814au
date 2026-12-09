@@ -1,0 +1,225 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
+#
+# Fail when the RX path of core/rtw_recv.c stops standing on the rules of
+# include/rtw_rx_trust.h. The host test proves the rules; this audit holds
+# the driver to calling them the way the proof assumes:
+#   1. recv_decache() takes its verdict from rtw_rx_dup(), on the memory of
+#      the frame's class, with the frame's own Retry bit and the trust noted
+#      in the frame, and writes that memory nowhere itself; nothing else in
+#      the file writes it, and a new station starts with all four memories
+#      empty (rtw_rx_dup_init(), core/rtw_sta_mgt.c);
+#   2. recv_func_posthandle() notes the frame's trust and is the one caller
+#      of recv_decache(): after decryptor(), which is what makes a protected
+#      frame one of the peer, and before reassembly (recvframe_chk_defrag());
+#      a duplicate is freed and leaves. The frame header's validation, which
+#      runs before decryption, does not look for duplicates, and the trust is
+#      noted nowhere else;
+#   3. the trust noted is rtw_rx_frame_trust() of the frame:
+#      rtw_rx_trust() with, for a frame that was not protected, whether the
+#      link has a cipher for the frame's kind (pairwise or group, by its
+#      receiver address); for a protected one, rtw_rx_frame_stale(), read
+#      under the TID's queue lock while a block ack session runs.
+#
+# Environment: ROOT (the driver source tree, default ../..), so that the
+# negative tests can run the audit on scratch trees.
+set -u
+LC_ALL=C
+export LC_ALL
+
+here=$(cd "$(dirname "$0")" && pwd) || exit 2
+
+# the text of one function of a file: from its first line to the closing brace in column one
+body() {
+	awk -v f="$2" '$0 ~ ("^(static )?[a-z0-9_ ]+[ *]" f "\\(") && !/;$/ { p = 1 } p { print } p && /^}/ { exit }' "$1"
+}
+
+# the lines of a file that are code: no comment lines
+code() {
+	grep -v -E '^[[:space:]]*(/\*|\*)' "$1"
+}
+
+audit() {
+	root=$1
+	bad=0
+	recv=$root/core/rtw_recv.c
+	sta=$root/core/rtw_sta_mgt.c
+
+	# 1. the rule, on the class's memory, with the frame's Retry bit and the trust handed in
+	b=$(body "$recv" recv_decache)
+	echo "$b" | grep -Fq 'if (rtw_rx_dup(prxseq, precv_frame->u.hdr.trust, GetRetry(precv_frame->u.hdr.rx_data), seq_ctrl)) {' || {
+		echo "recv_decache() must take its verdict from rtw_rx_dup(), with the frame's Retry bit and the trust noted in the frame"
+		bad=1
+	}
+	for slot in 'bmc_tid_rxseq[pattrib->priority]' 'rxcache.tid_rxseq[pattrib->priority]' 'nonqos_bmc_rxseq' 'nonqos_rxseq'; do
+		echo "$b" | grep -Fq "prxseq = &psta->sta_recvpriv.$slot;" || {
+			echo "recv_decache() must choose the memory of the frame's class ($slot)"
+			bad=1
+		}
+	done
+	echo "$b" | grep -Fq 'struct rtw_rx_dup *prxseq;' || {
+		echo "recv_decache() must hold the memory as the rule's own structure"
+		bad=1
+	}
+	n=$(code "$recv" | grep -Ec '(tid_rxseq(\[[^]]*\])?|nonqos_rxseq|nonqos_bmc_rxseq|\*prxseq|prxseq)(\.|->)(peer|anyone)')
+	[ "$n" = 0 ] || {
+		echo "rtw_recv.c reaches into the duplicate memory outside rtw_rx_dup() in $n place(s)"
+		bad=1
+	}
+	for slot in 'rxcache.tid_rxseq[i]' 'bmc_tid_rxseq[i]' 'nonqos_rxseq' 'nonqos_bmc_rxseq'; do
+		code "$sta" | grep -Fq "rtw_rx_dup_init(&psta->sta_recvpriv.$slot);" || {
+			echo "rtw_sta_mgt.c must start a new station with an empty duplicate memory ($slot)"
+			bad=1
+		}
+	done
+	n=$(code "$recv" | grep -Fc 'rtw_rx_dup(')
+	[ "$n" = 1 ] || {
+		echo "rtw_rx_dup() must be called in one place of rtw_recv.c, found $n"
+		bad=1
+	}
+
+	# 2. one caller: after decryption, before reassembly; a duplicate is freed and leaves
+	n=$(code "$recv" | grep -Fc 'recv_decache(')
+	[ "$n" = 2 ] || {
+		echo "recv_decache() must have one caller in rtw_recv.c, found $((n - 1))"
+		bad=1
+	}
+	b=$(body "$recv" recv_func_posthandle)
+	echo "$b" | awk '
+		/prframe = decryptor\(padapter, prframe\);/ { d = NR }
+		/prframe->u.hdr.trust = rtw_rx_frame_trust\(padapter, prframe\);/ { t = NR }
+		/if \(recv_decache\(prframe\) == _FAIL\) \{/ { c = NR; in_c = 1 }
+		in_c && /rtw_free_recvframe\(prframe, pfree_recv_queue\);/ { f = 1 }
+		in_c && /ret = _FAIL;/ { r = 1 }
+		in_c && /goto _exit_recv_func;/ { g = 1 }
+		in_c && /^\t\}/ { in_c = 0 }
+		/prframe = recvframe_chk_defrag\(padapter, prframe\);/ { m = NR }
+		END { exit !(d && t && c && m && d < t && t < c && c < m && f && r && g) }' || {
+		echo "recv_func_posthandle() must note the frame's trust after decryptor(), then look for a duplicate before recvframe_chk_defrag(), free it and leave"
+		bad=1
+	}
+	n=$(code "$recv" | grep -Ec 'hdr\.trust[[:space:]]*(=[^=]|\+\+|--|[-+|&^]=)')
+	[ "$n" = 1 ] || {
+		echo "the frame's trust must be noted in one place of rtw_recv.c, found $n"
+		bad=1
+	}
+
+	# 3. the trust: the link's cipher for an unprotected frame, the packet number for a protected one
+	b=$(body "$recv" rtw_rx_frame_trust)
+	echo "$b" | awk '
+		/if \(pattrib->encrypt == _NO_PRIVACY_\) \{/ { u = NR; in_u = 1 }
+		in_u && /GET_ENCRY_ALGO\(\(&adapter->securitypriv\), prframe->u.hdr.psta, cipher, IS_MCAST\(pattrib->ra\)\);/ { a = 1 }
+		in_u && /return rtw_rx_trust\(0, cipher != _NO_PRIVACY_, 0\);/ { t = 1 }
+		in_u && /^\t\}/ { in_u = 0 }
+		END { exit !(u && a && t) }' || {
+		echo "rtw_rx_frame_trust(): a frame that was not protected must be judged by the link's cipher for its kind"
+		bad=1
+	}
+	echo "$b" | grep -Fq 'u8 cipher = _NO_PRIVACY_;' || {
+		echo "rtw_rx_frame_trust(): the cipher must start as none (the macro leaves it alone for a mode it does not know)"
+		bad=1
+	}
+	echo "$b" | awk '
+		/if \(prframe->u.hdr.rx_key && preorder_ctrl && smp_load_acquire\(&preorder_ctrl->enable\) != _FALSE\) \{/ { s = NR }
+		/_enter_critical_bh_lazy\(&preorder_ctrl->pending_recvframe_queue.lock, &irql\);/ { l = NR }
+		/stale = rtw_rx_frame_stale\(prframe\);/ { if (!r1) r1 = NR; else r2 = NR }
+		/_exit_critical_bh_lazy\(&preorder_ctrl->pending_recvframe_queue.lock, &irql\);/ { x = NR }
+		/return rtw_rx_trust\(1, 1, stale\);/ { t = NR }
+		END { exit !(s && l && r1 && x && r2 && t && s < l && l < r1 && r1 < x && x < r2 && r2 < t) }' || {
+		echo "rtw_rx_frame_trust(): a protected frame must be judged by rtw_rx_frame_stale(), read under the queue lock while a session runs"
+		bad=1
+	}
+	n=$(echo "$b" | grep -Ec 'return (RTW_RX_|rtw_rx_trust\()')
+	[ "$n" = 3 ] || {
+		echo "rtw_rx_frame_trust() must have its three ways out (mesh, not protected, protected), found $n"
+		bad=1
+	}
+
+	return $bad
+}
+
+if [ "${1:-}" != --selftest ]; then
+	audit "${ROOT:-$here/../..}" || exit 1
+	echo "rx-trust audit: ok"
+	exit 0
+fi
+
+# Negative tests: each breaks the caller one way; the audit must fail.
+src=${ROOT:-$here/../..}
+tmp=$(mktemp -d) || exit 2
+trap 'rm -rf "$tmp"' EXIT
+fail=0 total=0
+
+# negative <name> <perl substitution> [file, default core/rtw_recv.c]
+negative() {
+	name=$1 subst=$2 file=${3:-core/rtw_recv.c}
+	total=$((total + 1))
+	rm -rf "$tmp/t" && mkdir -p "$tmp/t/core" || exit 2
+	cp "$src/core/rtw_recv.c" "$src/core/rtw_sta_mgt.c" "$tmp/t/core/"
+	perl -0pi -e "$subst" "$tmp/t/$file"
+	if cmp -s "$src/$file" "$tmp/t/$file"; then
+		echo "STALE    $name: the pattern does not match $file"
+		fail=$((fail + 1))
+		return
+	fi
+	if audit "$tmp/t" >/dev/null 2>&1; then
+		echo "PASSED   $name"
+		fail=$((fail + 1))
+	fi
+}
+
+call='\t\/\* a duplicate: freed like the frames the address filters turn away, and not a drop \*\/\n\tif \(recv_decache\(prframe\) == _FAIL\) \{\n\t\trtw_free_recvframe\(prframe, pfree_recv_queue\);\n\t\tret = _FAIL;\n\t\tgoto _exit_recv_func;\n\t\}\n\n'
+
+negative "duplicates are not looked for" \
+	"s/$call//"
+negative "duplicates are looked for before decryption" \
+	"s/(\tprframe = decryptor\(padapter, prframe\);\n.*?)($call)/\$2\$1/s"
+negative "duplicates are looked for after reassembly" \
+	"s/($call)(.*?\tpattrib = &prframe->u.hdr.attrib;\n\n)/\$2\$1/s"
+negative "the header's validation looks for duplicates too" \
+	's/(\tprecv_frame->u.hdr.rx_key = NULL;\n)/$1\tif (recv_decache(precv_frame) == _FAIL)\n\t\treturn _FAIL;\n/'
+negative "every frame is trusted" \
+	's/prframe->u.hdr.trust = rtw_rx_frame_trust\(padapter, prframe\);/prframe->u.hdr.trust = RTW_RX_TRUSTED;/'
+negative "the trust is noted after the duplicates are looked for" \
+	"s/(\tprframe->u.hdr.trust = rtw_rx_frame_trust\(padapter, prframe\);\n\n)($call)/\$2\$1/s"
+negative "the trust is noted before decryption" \
+	's/(\tprframe = decryptor\(padapter, prframe\);\n.*?)(\tprframe->u.hdr.trust = rtw_rx_frame_trust\(padapter, prframe\);\n)/$2$1/s'
+negative "another place changes a frame'\''s trust" \
+	's/(\tprecv_frame->u.hdr.rx_key = NULL;\n)/$1\tprecv_frame->u.hdr.trust = RTW_RX_TRUSTED;\n/'
+negative "a duplicate goes on" \
+	's/(\t\trtw_free_recvframe\(prframe, pfree_recv_queue\);\n\t\tret = _FAIL;\n)\t\tgoto _exit_recv_func;\n(\t\}\n\n#ifdef DBG_RX_BMC_FRAME)/$1$2/'
+negative "a duplicate is not freed" \
+	's/(== _FAIL\) \{\n)\t\trtw_free_recvframe\(prframe, pfree_recv_queue\);\n(\t\tret = _FAIL;\n\t\tgoto _exit_recv_func;)/$1$2/'
+negative "the Retry bit is not read" \
+	's/rtw_rx_dup\(prxseq, precv_frame->u.hdr.trust, GetRetry\(precv_frame->u.hdr.rx_data\), seq_ctrl\)/rtw_rx_dup(prxseq, precv_frame->u.hdr.trust, 1, seq_ctrl)/'
+negative "the trust noted in the frame is not used" \
+	's/rtw_rx_dup\(prxseq, precv_frame->u.hdr.trust, GetRetry/rtw_rx_dup(prxseq, RTW_RX_TRUSTED, GetRetry/'
+negative "the memory is written by hand" \
+	's/(\tif \(rtw_rx_dup\(prxseq, precv_frame->u.hdr.trust,)/\tprxseq->peer = seq_ctrl;\n$1/'
+negative "another place writes the memory" \
+	's/(\tprecv_frame->u.hdr.rx_key = NULL;\n)/$1\tpsta->sta_recvpriv.nonqos_rxseq.peer = pattrib->seq_num;\n/'
+negative "the memory is compared by hand" \
+	's/(\tif \(rtw_rx_dup\(prxseq, precv_frame->u.hdr.trust,)/\tif (prxseq->anyone == seq_ctrl)\n\t\treturn _FAIL;\n$1/'
+negative "a new station'\''s non-QoS memory is left as allocated" \
+	's/\t\trtw_rx_dup_init\(&psta->sta_recvpriv.nonqos_rxseq\);\n//' core/rtw_sta_mgt.c
+negative "a new station'\''s per-TID memories are left as allocated" \
+	's/\t\t\trtw_rx_dup_init\(&psta->sta_recvpriv.rxcache.tid_rxseq\[i\]\);\n//' core/rtw_sta_mgt.c
+negative "group frames share the memory of unicast ones" \
+	's/prxseq = &psta->sta_recvpriv.bmc_tid_rxseq\[pattrib->priority\];/prxseq = \&psta->sta_recvpriv.rxcache.tid_rxseq[pattrib->priority];/'
+negative "an unprotected frame is trusted whatever the link" \
+	's/return rtw_rx_trust\(0, cipher != _NO_PRIVACY_, 0\);/return RTW_RX_TRUSTED;/'
+negative "the link's cipher is not asked" \
+	's/\t\tGET_ENCRY_ALGO\(\(&adapter->securitypriv\), prframe->u.hdr.psta, cipher, IS_MCAST\(pattrib->ra\)\);\n//'
+negative "the cipher asked is always the pairwise one" \
+	's/GET_ENCRY_ALGO\(\(&adapter->securitypriv\), prframe->u.hdr.psta, cipher, IS_MCAST\(pattrib->ra\)\);/GET_ENCRY_ALGO((\&adapter->securitypriv), prframe->u.hdr.psta, cipher, 0);/'
+negative "no protected frame is stale" \
+	's/return rtw_rx_trust\(1, 1, stale\);/return rtw_rx_trust(1, 1, 0);/'
+negative "the packet number is read without the session's lock" \
+	's/\t\t_enter_critical_bh_lazy\(&preorder_ctrl->pending_recvframe_queue.lock, &irql\);\n(\t\tstale = rtw_rx_frame_stale\(prframe\);\n)\t\t_exit_critical_bh_lazy\(&preorder_ctrl->pending_recvframe_queue.lock, &irql\);\n/$1/'
+negative "the lock is given back before the packet number is read" \
+	's/(\t\tstale = rtw_rx_frame_stale\(prframe\);\n)(\t\t_exit_critical_bh_lazy\(&preorder_ctrl->pending_recvframe_queue.lock, &irql\);\n)/$2$1/'
+negative "a session that runs is not asked for" \
+	's/if \(prframe->u.hdr.rx_key && preorder_ctrl && smp_load_acquire\(&preorder_ctrl->enable\) != _FALSE\) \{/if (0) {/'
+
+echo "rx-trust audit: $((total - fail)) of $total negative tests fail the audit"
+[ "$fail" = 0 ]
