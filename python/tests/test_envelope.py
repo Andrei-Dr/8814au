@@ -105,3 +105,34 @@ def test_the_registry_is_the_catalog_minus_what_is_pending():
     with open(os.path.join(manifest.api_dir(), 'pending.json'), encoding='utf-8') as f:
         pending = set(p['requires']['op'] for p in json.load(f)['pending'] if 'op' in p['requires'])
     assert set(ops.REGISTRY.ops) == set(M.methods) - pending
+
+
+CALL_PATH = ('/sys/module/8814au/version', '/sys/module/8814au/srcversion', '/sys/module/8814au/parameters/rtw_api',
+             '/proc/self/status')
+READS = [('driver.identity', {}), ('driver.doctor', {}), ('ops.list', {}), ('manifest.get', {}), ('adapter.list', {}),
+         ('adapter.capabilities', {'adapter': 'phy0'}), ('iface.list', {}), ('iface.info', {'ifname': 'wlan0'}),
+         ('counters.read', {'ifname': 'wlan0'}), ('params.read', {}), ('monitor.profile', {'ifname': 'wlan0'})]
+
+
+def test_every_call_an_op_makes_is_one_its_x_transport_declares():
+    import fake as F
+    runs = [(op, args, F.world()) for op, args in READS] + [
+        ('link.set_state', {'ifname': 'wlan0', 'up': False}, F.world()),
+        ('iface.set_type', {'ifname': 'wlan0', 'iftype': 'monitor'}, F.world(iftype='station')),
+        ('iface.set_monitor_flags', {'ifname': 'wlan0', 'flags': []}, F.world()),
+        ('iface.set_channel', {'ifname': 'wlan0', 'freq': 5180, 'width': 80}, F.world()),
+        ('iface.add_monitor', {'adapter': 'phy0', 'name': 'mon0'}, F.world()),
+        ('iface.del', {'ifname': 'mon0'}, F.world(with_vif=True))]
+    assert set(op for op, _, _ in runs) == set(ops.REGISTRY.ops)
+    for op, args, w in runs:
+        t = F.FakeTransport(w)
+        assert ops.Caller(M, ops.REGISTRY, t).call(op, args, allow=['disruptive'])['ok'] is True, op
+        decl = M.methods[op]['x-transport']
+        kinds = set(d['kind'] for d in decl)
+        cmds = set(d['cmd'] for d in decl if d.get('cmd'))
+        for kind, detail in t.calls:
+            if detail in CALL_PATH:
+                continue  # read by the call path for every op (x-envelope says so), not by the op
+            assert kind in kinds, (op, kind, detail, kinds)
+            if kind == 'nl80211':
+                assert detail in cmds, (op, detail, cmds)

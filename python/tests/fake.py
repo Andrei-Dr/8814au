@@ -112,6 +112,7 @@ class FakeTransport(Transport):
     def __init__(self, w=None):
         self.w = w if w is not None else world()
         self.sent = []
+        self.calls = []  # (kind, detail) of every call, in the catalog's x-transport kinds
         self.modeled = set()
         self._recorded_wlan0 = _recorded_iface()
 
@@ -121,24 +122,31 @@ class FakeTransport(Transport):
             raise AssertionError('fake: no recording covers this answer and tests/owed.json has no %r' % owed_id)
         self.modeled.add(owed_id)
 
+    def _file(self, path):
+        self.calls.append(('procfs' if path.startswith('/proc/') else 'sysfs', path))
+
     # sysfs and procfs
     def read(self, path):
+        self._file(path)
         self.model('files_links_stats')
         v = self.w['files'].get(path)
         return v if v is None or not v.startswith('/sys/') else None
 
     def realpath(self, path):
+        self._file(path)
         self.model('files_links_stats')
         v = self.w['files'].get(path)
         return v if v is not None and v.startswith('/sys/') else None
 
     def listdir(self, path):
+        self._file(path)
         self.model('files_links_stats')
         pre = path.rstrip('/') + '/'
         names = sorted(set(p[len(pre):].split('/')[0] for p in self.w['files'] if p.startswith(pre)))
         return names or None
 
     def caps(self):
+        self.calls.append(('procfs', '/proc/self/status'))
         return set(self.w['caps'])
 
     # nl80211: wiphys
@@ -220,6 +228,7 @@ class FakeTransport(Transport):
 
     def nl80211(self, cmd, attrs=None, dump=False):
         attrs = attrs or {}
+        self.calls.append(('nl80211', cmd))
         if cmd == 'NL80211_CMD_GET_WIPHY':
             if (attrs, dump) != (SPLIT[1], True):
                 raise AssertionError('fake: no recording of GET_WIPHY %r dump=%s' % (attrs, dump))
@@ -288,6 +297,7 @@ class FakeTransport(Transport):
 
     # rtnetlink
     def link(self, ifname):
+        self.calls.append(('rtnetlink', 'RTM_GETLINK'))
         self.model('files_links_stats')
         i = self.w['ifaces'].get(ifname)
         if i is None:
@@ -295,6 +305,7 @@ class FakeTransport(Transport):
         return {'ifindex': i['ifindex'], 'up': i['up']}
 
     def set_link(self, ifindex, up):
+        self.calls.append(('rtnetlink', 'RTM_NEWLINK'))
         self.sent.append({'rtnl': 'set_link', 'ifindex': ifindex, 'up': up})
         if 'CAP_NET_ADMIN' not in self.w['caps']:
             self.model('write_eperm')
@@ -304,6 +315,7 @@ class FakeTransport(Transport):
 
     # ethtool
     def ethtool_drvinfo(self, ifname):
+        self.calls.append(('ethtool', ifname))
         self.model('files_links_stats')
         if ifname not in self.w['ifaces']:
             raise TransportError(errno.ENODEV, 'No such device')

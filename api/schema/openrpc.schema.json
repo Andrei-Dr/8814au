@@ -61,7 +61,7 @@
           "type": "array", "minItems": 1,
           "items": {
             "type": "object", "required": ["kind"],
-            "properties": {"kind": {"enum": ["nl80211", "rtnetlink", "ethtool", "sysfs", "packet", "local"]},
+            "properties": {"kind": {"enum": ["nl80211", "rtnetlink", "ethtool", "sysfs", "procfs", "packet", "local"]},
                            "cmd": {"type": "string", "pattern": "^NL80211_CMD_[A-Z0-9_]+$"},
                            "attrs": {"type": "array", "items": {"type": "string"}},
                            "paths": {"type": "array", "items": {"type": "string"}},
