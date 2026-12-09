@@ -102,18 +102,25 @@ def frames(ring, base, block_bytes, start, limit, cls):
     table = array.array('I', bytes(4 * WORDS * count))
     harvest(ring, base, block_bytes, table)
     out = []
-    new, add = cls.__new__, out.append
-    # Both views end with this block of code, also when it raises: a view left alive would pin the ring.
+    # Both views end with this block of code, also when it raises: a view left alive would pin the ring. The loop
+    # is a function of its own because no loop sits directly in a block that cleans up (an interrupt at a loop's
+    # closing jump there can skip the release).
     with memoryview(ring) as view, memoryview(table) as rows:
         with rows.cast('B') as raw:
-            for at, cap, wire, sec, nsec, _, _, _ in _ROW.iter_unpack(raw[4 * WORDS * start:4 * WORDS * (start + limit)]):
-                frame = new(cls)
-                frame.ts_ns = sec * 1000000000 + nsec
-                frame.len = wire
-                frame.cap_len = cap
-                frame.data = view[at:at + cap].tobytes()
-                add(frame)
+            _make(out.append, cls, view, raw[4 * WORDS * start:4 * WORDS * (start + limit)])
     return out
+
+
+def _make(add, cls, view, rows):
+    """frames()' loop: hands add an instance of cls for each harvest row in rows, its bytes copied out of view."""
+    new = cls.__new__
+    for at, cap, wire, sec, nsec, _, _, _ in _ROW.iter_unpack(rows):
+        frame = new(cls)
+        frame.ts_ns = sec * 1000000000 + nsec
+        frame.len = wire
+        frame.cap_len = cap
+        frame.data = view[at:at + cap].tobytes()
+        add(frame)
 
 
 PCAP, PCAPNG = 0, 1                         # the kinds of record write_records() writes
