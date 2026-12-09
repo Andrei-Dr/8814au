@@ -6185,17 +6185,11 @@ int _issue_probereq_p2p(_adapter *padapter, u8 *da, int wait_ack)
 
 #ifdef CONFIG_IOCTL_CFG80211
 	if (adapter_wdev_data(padapter)->p2p_enabled && pwdinfo->driver_interface == DRIVER_CFG80211) {
-		if (pmlmepriv->wps_probe_req_ie != NULL && pmlmepriv->p2p_probe_req_ie != NULL) {
-			/* WPS IE */
-			_rtw_memcpy(pframe, pmlmepriv->wps_probe_req_ie, pmlmepriv->wps_probe_req_ie_len);
-			pattrib->pktlen += pmlmepriv->wps_probe_req_ie_len;
-			pframe += pmlmepriv->wps_probe_req_ie_len;
+		/* the WPS IE, then the P2P IE: both, or neither */
+		u32 ies_len = rtw_mlme_copy_probe_req_ies(pmlmepriv, RTW_PROBE_REQ_IE_WPS | RTW_PROBE_REQ_IE_P2P, pframe);
 
-			/* P2P IE */
-			_rtw_memcpy(pframe, pmlmepriv->p2p_probe_req_ie, pmlmepriv->p2p_probe_req_ie_len);
-			pattrib->pktlen += pmlmepriv->p2p_probe_req_ie_len;
-			pframe += pmlmepriv->p2p_probe_req_ie_len;
-		}
+		pattrib->pktlen += ies_len;
+		pframe += ies_len;
 	} else
 #endif /* CONFIG_IOCTL_CFG80211 */
 	{
@@ -6221,7 +6215,7 @@ int _issue_probereq_p2p(_adapter *padapter, u8 *da, int wait_ack)
 		/*	Value: */
 		wpsie[wpsielen++] = WPS_VERSION_1;	/*	Version 1.0 */
 
-		if (pmlmepriv->wps_probe_req_ie == NULL) {
+		if (!rtw_mlme_copy_probe_req_ies(pmlmepriv, RTW_PROBE_REQ_IE_WPS, NULL)) {
 			/*	UUID-E */
 			/*	Type: */
 			*(u16 *)(wpsie + wpsielen) = cpu_to_be16(WPS_ATTR_UUID_E);
@@ -8901,12 +8895,10 @@ int _issue_probereq(_adapter *padapter, const NDIS_802_11_SSID *pssid, const u8 
 
 	if (append_wps) {
 		/* add wps_ie for wps2.0 */
-		if (pmlmepriv->wps_probe_req_ie_len > 0 && pmlmepriv->wps_probe_req_ie) {
-			_rtw_memcpy(pframe, pmlmepriv->wps_probe_req_ie, pmlmepriv->wps_probe_req_ie_len);
-			pframe += pmlmepriv->wps_probe_req_ie_len;
-			pattrib->pktlen += pmlmepriv->wps_probe_req_ie_len;
-			/* pmlmepriv->wps_probe_req_ie_len = 0 ; */ /* reset to zero */
-		}
+		u32 wps_len = rtw_mlme_copy_probe_req_ies(pmlmepriv, RTW_PROBE_REQ_IE_WPS, pframe);
+
+		pframe += wps_len;
+		pattrib->pktlen += wps_len;
 	}
 #ifdef CONFIG_RTL8812A 
 	pframe = rtw_hal_set_8812a_vendor_ie(padapter, pframe, &pattrib->pktlen );

@@ -1,0 +1,27 @@
+# The IEs user space hands an interface for its probe requests (WPS, P2P,
+# WFD): process context replaces them while the command thread copies them
+# into probe requests and drops them, so each one is read and changed only
+# under probe_req_ie_lock, by the functions of core/rtw_mlme.c that take it
+# (tested in tools/probe-req-ie-test); every other site calls them.
+
+rule the probe request IEs are swapped and copied only under their lock
+in core/rtw_mlme.c
+held old = \*slot; => _enter_critical_bh\(&mlme->probe_req_ie_lock, &irqL\); => _exit_critical_bh\(&mlme->probe_req_ie_lock, &irqL\);
+held \*slot = copy; => _enter_critical_bh\(&mlme->probe_req_ie_lock, &irqL\); => _exit_critical_bh\(&mlme->probe_req_ie_lock, &irqL\);
+held \*slot_len = copy \? ie_len : 0; => _enter_critical_bh\(&mlme->probe_req_ie_lock, &irqL\); => _exit_critical_bh\(&mlme->probe_req_ie_lock, &irqL\);
+held len \+= \*slot_len; => _enter_critical_bh\(&mlme->probe_req_ie_lock, &irqL\); => _exit_critical_bh\(&mlme->probe_req_ie_lock, &irqL\);
+held _rtw_memcpy\(dst \+ off, \*slot, \*slot_len\); => _enter_critical_bh\(&mlme->probe_req_ie_lock, &irqL\); => _exit_critical_bh\(&mlme->probe_req_ie_lock, &irqL\);
+
+rule the probe request IEs are named only where their lock's functions find them
+in core/rtw_mlme.c
+count 6 (wps|p2p|wfd)_probe_req_ie
+in core/rtw_mlme.c rtw_probe_req_ie_slot
+count 6 (wps|p2p|wfd)_probe_req_ie
+in core/rtw_mlme_ext.c
+never (wps|p2p|wfd)_probe_req_ie
+in core/rtw_p2p.c
+never (wps|p2p|wfd)_probe_req_ie
+in os_dep/linux/ioctl_cfg80211.c
+never (wps|p2p|wfd)_probe_req_ie
+in os_dep/linux/ioctl_linux.c
+never (wps|p2p|wfd)_probe_req_ie

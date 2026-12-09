@@ -4923,10 +4923,8 @@ u32 rtw_append_probe_req_wfd_ie(_adapter *adapter, u8 *pbuf)
 	if (build_ie_by_self)
 		len = build_probe_req_wfd_ie(wdinfo, pbuf);
 #ifdef CONFIG_IOCTL_CFG80211
-	else if (mlme->wfd_probe_req_ie && mlme->wfd_probe_req_ie_len > 0) {
-		len = mlme->wfd_probe_req_ie_len;
-		_rtw_memcpy(pbuf, mlme->wfd_probe_req_ie, len);
-	}
+	else
+		len = rtw_mlme_copy_probe_req_ies(mlme, RTW_PROBE_REQ_IE_WFD, pbuf);
 #endif
 
 exit:

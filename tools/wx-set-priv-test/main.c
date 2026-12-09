@@ -54,8 +54,6 @@ struct wlan_network {
 struct mlme_priv {
 	u32 fw_state;
 	struct wlan_network cur_network;
-	u8 *wps_probe_req_ie;
-	u32 wps_probe_req_ie_len;
 };
 struct recv_priv {
 	int rssi;
@@ -152,6 +150,14 @@ static unsigned long copy_to_user(void *to, const void *from, unsigned long n)
 {
 	memcpy(to, from, n);
 	return 0;
+}
+
+/* rtw_mlme.c (tools/probe-req-ie-test): the 0x8766 request, not sent here, stores a WPS IE */
+#define _SUCCESS 1
+#define RTW_PROBE_REQ_IE_WPS 1
+static int rtw_mlme_set_probe_req_ie(struct mlme_priv *mlme, u32 which, const u8 *ie, u32 ie_len)
+{
+	return _SUCCESS;
 }
 
 #include "set_priv_extract.h"

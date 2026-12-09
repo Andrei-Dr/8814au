@@ -893,6 +893,8 @@ struct mlme_priv {
 	u8	acm_mask; /* for wmm acm mask */
 	RT_SCAN_TYPE	scan_mode; /* active: 1, passive: 0 */
 
+	/* the WPS, P2P and WFD probe request IEs: read and replaced only under it (rtw_mlme.c) */
+	_lock probe_req_ie_lock;
 	u8 *wps_probe_req_ie;
 	u32 wps_probe_req_ie_len;
 
@@ -1287,6 +1289,17 @@ void rtw_set_scan_deny(_adapter *adapter, u32 ms);
 #endif
 
 void rtw_free_mlme_priv_ie_data(struct mlme_priv *pmlmepriv);
+
+/* The IEs user space asks an interface to add to its probe requests. */
+enum rtw_probe_req_ie {
+	RTW_PROBE_REQ_IE_WPS = BIT(0),
+	RTW_PROBE_REQ_IE_P2P = BIT(1),
+	RTW_PROBE_REQ_IE_WFD = BIT(2),
+	RTW_PROBE_REQ_IE_ALL = BIT(0) | BIT(1) | BIT(2),
+};
+
+int rtw_mlme_set_probe_req_ie(struct mlme_priv *mlme, u32 which, const u8 *ie, u32 ie_len);
+u32 rtw_mlme_copy_probe_req_ies(struct mlme_priv *mlme, u32 which, u8 *dst);
 
 #define MLME_BEACON_IE			0
 #define MLME_PROBE_REQ_IE		1

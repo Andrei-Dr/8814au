@@ -67,6 +67,7 @@ sint	_rtw_init_mlme_priv(_adapter *padapter)
 	pmlmepriv->scan_mode = SCAN_ACTIVE; /* 1: active, 0: pasive. Maybe someday we should rename this varable to "active_mode" (Jeff) */
 
 	_rtw_spinlock_init(&(pmlmepriv->lock));
+	_rtw_spinlock_init(&pmlmepriv->probe_req_ie_lock);
 	_rtw_init_queue(&(pmlmepriv->free_bss_pool));
 	_rtw_init_queue(&(pmlmepriv->scanned_queue));
 
@@ -156,6 +157,7 @@ void rtw_mfree_mlme_priv_lock(struct mlme_priv *pmlmepriv);
 void rtw_mfree_mlme_priv_lock(struct mlme_priv *pmlmepriv)
 {
 	_rtw_spinlock_free(&pmlmepriv->lock);
+	_rtw_spinlock_free(&pmlmepriv->probe_req_ie_lock);
 	_rtw_spinlock_free(&(pmlmepriv->free_bss_pool.lock));
 	_rtw_spinlock_free(&(pmlmepriv->scanned_queue.lock));
 }
@@ -169,18 +171,128 @@ static void rtw_free_mlme_ie_data(u8 **ppie, u32 *plen)
 	}
 }
 
+/*
+ * The IEs user space asks an interface to add to its probe requests (WPS,
+ * P2P, WFD) are replaced from process context (a scan request, a private
+ * ioctl) and dropped by the command thread (survey done, a disconnect) while
+ * the command thread copies them into the probe requests it builds. Each one
+ * and its length are read and changed only under probe_req_ie_lock, by the
+ * two functions below: nothing else touches them.
+ */
+static u8 **rtw_probe_req_ie_slot(struct mlme_priv *mlme, u32 which, u32 **len)
+{
+	switch (which) {
+	case RTW_PROBE_REQ_IE_WPS:
+		*len = &mlme->wps_probe_req_ie_len;
+		return &mlme->wps_probe_req_ie;
+#if defined(CONFIG_AP_MODE) && defined(CONFIG_NATIVEAP_MLME)
+	case RTW_PROBE_REQ_IE_P2P:
+		*len = &mlme->p2p_probe_req_ie_len;
+		return &mlme->p2p_probe_req_ie;
+#endif
+#if defined(CONFIG_WFD) && defined(CONFIG_IOCTL_CFG80211)
+	case RTW_PROBE_REQ_IE_WFD:
+		*len = &mlme->wfd_probe_req_ie_len;
+		return &mlme->wfd_probe_req_ie;
+#endif
+	default:
+		return NULL;
+	}
+}
+
+/*
+ * Replace one IE with a copy of (ie, ie_len), or drop it (ie NULL or ie_len
+ * 0). The copy is made before the lock is taken and the old IE is freed after
+ * it is let go. An allocation failure drops the IE: _FAIL.
+ */
+int rtw_mlme_set_probe_req_ie(struct mlme_priv *mlme, u32 which, const u8 *ie, u32 ie_len)
+{
+	_irqL irqL;
+	u8 **slot;
+	u32 *slot_len;
+	u8 *copy = NULL;
+	u8 *old;
+	u32 old_len;
+	int ret = _SUCCESS;
+
+	slot = rtw_probe_req_ie_slot(mlme, which, &slot_len);
+	if (!slot)
+		return _FAIL;
+
+	if (ie && ie_len) {
+		copy = rtw_malloc(ie_len);
+		if (copy)
+			_rtw_memcpy(copy, ie, ie_len);
+		else
+			ret = _FAIL;
+	}
+
+	_enter_critical_bh(&mlme->probe_req_ie_lock, &irqL);
+	old = *slot;
+	old_len = *slot_len;
+	*slot = copy;
+	*slot_len = copy ? ie_len : 0;
+	_exit_critical_bh(&mlme->probe_req_ie_lock, &irqL);
+
+	if (old)
+		rtw_mfree(old, old_len);
+	return ret;
+}
+
+/*
+ * Copy the IEs named in which, in WPS, P2P, WFD order, to dst (NULL: count
+ * them only) when every one of them is set. Their total length; 0 when one
+ * of them is not set, or which names none or one there is not.
+ */
+u32 rtw_mlme_copy_probe_req_ies(struct mlme_priv *mlme, u32 which, u8 *dst)
+{
+	_irqL irqL;
+	u8 **slot;
+	u32 *slot_len;
+	u32 bit, len = 0;
+
+	if (!which || (which & ~RTW_PROBE_REQ_IE_ALL))
+		return 0;
+
+	_enter_critical_bh(&mlme->probe_req_ie_lock, &irqL);
+	for (bit = RTW_PROBE_REQ_IE_WPS; bit & RTW_PROBE_REQ_IE_ALL; bit <<= 1) {
+		if (!(which & bit))
+			continue;
+		slot = rtw_probe_req_ie_slot(mlme, bit, &slot_len);
+		if (!slot || !*slot || !*slot_len) {
+			len = 0;
+			goto unlock;
+		}
+		len += *slot_len;
+	}
+	if (dst) {
+		u32 off = 0;
+
+		for (bit = RTW_PROBE_REQ_IE_WPS; bit & RTW_PROBE_REQ_IE_ALL; bit <<= 1) {
+			if (!(which & bit))
+				continue;
+			slot = rtw_probe_req_ie_slot(mlme, bit, &slot_len);
+			_rtw_memcpy(dst + off, *slot, *slot_len);
+			off += *slot_len;
+		}
+	}
+unlock:
+	_exit_critical_bh(&mlme->probe_req_ie_lock, &irqL);
+	return len;
+}
+
 void rtw_free_mlme_priv_ie_data(struct mlme_priv *pmlmepriv)
 {
+	rtw_mlme_set_probe_req_ie(pmlmepriv, RTW_PROBE_REQ_IE_WPS, NULL, 0);
 #if defined(CONFIG_AP_MODE) && defined (CONFIG_NATIVEAP_MLME)
 	rtw_buf_free(&pmlmepriv->assoc_req, &pmlmepriv->assoc_req_len);
 	rtw_buf_free(&pmlmepriv->assoc_rsp, &pmlmepriv->assoc_rsp_len);
 	rtw_free_mlme_ie_data(&pmlmepriv->wps_beacon_ie, &pmlmepriv->wps_beacon_ie_len);
-	rtw_free_mlme_ie_data(&pmlmepriv->wps_probe_req_ie, &pmlmepriv->wps_probe_req_ie_len);
 	rtw_free_mlme_ie_data(&pmlmepriv->wps_probe_resp_ie, &pmlmepriv->wps_probe_resp_ie_len);
 	rtw_free_mlme_ie_data(&pmlmepriv->wps_assoc_resp_ie, &pmlmepriv->wps_assoc_resp_ie_len);
 
 	rtw_free_mlme_ie_data(&pmlmepriv->p2p_beacon_ie, &pmlmepriv->p2p_beacon_ie_len);
-	rtw_free_mlme_ie_data(&pmlmepriv->p2p_probe_req_ie, &pmlmepriv->p2p_probe_req_ie_len);
+	rtw_mlme_set_probe_req_ie(pmlmepriv, RTW_PROBE_REQ_IE_P2P, NULL, 0);
 	rtw_free_mlme_ie_data(&pmlmepriv->p2p_probe_resp_ie, &pmlmepriv->p2p_probe_resp_ie_len);
 	rtw_free_mlme_ie_data(&pmlmepriv->p2p_go_probe_resp_ie, &pmlmepriv->p2p_go_probe_resp_ie_len);
 	rtw_free_mlme_ie_data(&pmlmepriv->p2p_assoc_req_ie, &pmlmepriv->p2p_assoc_req_ie_len);
@@ -189,7 +301,7 @@ void rtw_free_mlme_priv_ie_data(struct mlme_priv *pmlmepriv)
 
 #if defined(CONFIG_WFD) && defined(CONFIG_IOCTL_CFG80211)
 	rtw_free_mlme_ie_data(&pmlmepriv->wfd_beacon_ie, &pmlmepriv->wfd_beacon_ie_len);
-	rtw_free_mlme_ie_data(&pmlmepriv->wfd_probe_req_ie, &pmlmepriv->wfd_probe_req_ie_len);
+	rtw_mlme_set_probe_req_ie(pmlmepriv, RTW_PROBE_REQ_IE_WFD, NULL, 0);
 	rtw_free_mlme_ie_data(&pmlmepriv->wfd_probe_resp_ie, &pmlmepriv->wfd_probe_resp_ie_len);
 	rtw_free_mlme_ie_data(&pmlmepriv->wfd_go_probe_resp_ie, &pmlmepriv->wfd_go_probe_resp_ie_len);
 	rtw_free_mlme_ie_data(&pmlmepriv->wfd_assoc_req_ie, &pmlmepriv->wfd_assoc_req_ie_len);
@@ -232,8 +344,6 @@ int rtw_mlme_update_wfd_ie_data(struct mlme_priv *mlme, u8 type, u8 *ie, u32 ie_
 		t_ie_len = &mlme->wfd_beacon_ie_len;
 		break;
 	case MLME_PROBE_REQ_IE:
-		t_ie = &mlme->wfd_probe_req_ie;
-		t_ie_len = &mlme->wfd_probe_req_ie_len;
 		break;
 	case MLME_PROBE_RESP_IE:
 		t_ie = &mlme->wfd_probe_resp_ie;
@@ -258,29 +368,38 @@ int rtw_mlme_update_wfd_ie_data(struct mlme_priv *mlme, u8 type, u8 *ie, u32 ie_
 		goto exit;
 	}
 
-	if (*t_ie) {
-		u32 free_len = *t_ie_len;
-		*t_ie_len = 0;
-		rtw_mfree(*t_ie, free_len);
-		*t_ie = NULL;
-	}
-
-	if (!clear) {
-		*t_ie = rtw_malloc(ie_len);
-		if (*t_ie == NULL) {
+	if (!t_ie) {
+		/* the probe request IE: the command thread copies it, so it is replaced under its lock */
+		if (rtw_mlme_set_probe_req_ie(mlme, RTW_PROBE_REQ_IE_WFD, ie, ie_len) != _SUCCESS) {
 			RTW_ERR(FUNC_ADPT_FMT" type:%u, rtw_malloc() fail\n"
 				, FUNC_ADPT_ARG(adapter), type);
 			goto exit;
 		}
-		_rtw_memcpy(*t_ie, ie, ie_len);
-		*t_ie_len = ie_len;
+	} else {
+		if (*t_ie) {
+			u32 free_len = *t_ie_len;
+			*t_ie_len = 0;
+			rtw_mfree(*t_ie, free_len);
+			*t_ie = NULL;
+		}
+
+		if (!clear) {
+			*t_ie = rtw_malloc(ie_len);
+			if (*t_ie == NULL) {
+				RTW_ERR(FUNC_ADPT_FMT" type:%u, rtw_malloc() fail\n"
+					, FUNC_ADPT_ARG(adapter), type);
+				goto exit;
+			}
+			_rtw_memcpy(*t_ie, ie, ie_len);
+			*t_ie_len = ie_len;
+		}
 	}
 
-	if (*t_ie && *t_ie_len) {
+	if (!clear) {
 		u8 *attr_content;
 		u32 attr_contentlen = 0;
 
-		attr_content = rtw_get_wfd_attr_content(*t_ie, *t_ie_len, WFD_ATTR_DEVICE_INFO, NULL, &attr_contentlen);
+		attr_content = rtw_get_wfd_attr_content(ie, ie_len, WFD_ATTR_DEVICE_INFO, NULL, &attr_contentlen);
 		/* device information (2), RTSP port (2), throughput (2) */
 		if (attr_content && attr_contentlen >= 4) {
 			if (RTW_GET_BE16(attr_content + 2) != wfd_info->rtsp_ctrlport) {
@@ -1385,12 +1504,7 @@ void rtw_surveydone_event_callback(_adapter	*adapter, u8 *pbuf)
 
 
 	_enter_critical_bh(&pmlmepriv->lock, &irqL);
-	if (pmlmepriv->wps_probe_req_ie) {
-		u32 free_len = pmlmepriv->wps_probe_req_ie_len;
-		pmlmepriv->wps_probe_req_ie_len = 0;
-		rtw_mfree(pmlmepriv->wps_probe_req_ie, free_len);
-		pmlmepriv->wps_probe_req_ie = NULL;
-	}
+	rtw_mlme_set_probe_req_ie(pmlmepriv, RTW_PROBE_REQ_IE_WPS, NULL, 0);
 
 
 	if (check_fwstate(pmlmepriv, _FW_UNDER_SURVEY) == _FALSE) {
