@@ -9,8 +9,8 @@ Each op of the catalog names the one Linux capability it needs (`x-privilege` in
 
 | Privilege | What it allows | Ops in v1 |
 |:---|:---|:---|
-| none | nl80211 gets and dumps, sysfs reads, ethtool driver info, string sets and statistics, link reads | every `read` op except `monitor.sample` and `monitor.capture` |
-| `CAP_NET_RAW` | opening an AF_PACKET socket on an interface | `monitor.sample`, `monitor.capture` |
+| none | nl80211 gets and dumps, sysfs reads, ethtool driver info, string sets and statistics, link reads | every `read` op except `monitor.sample` |
+| `CAP_NET_RAW` | opening an AF_PACKET socket on an interface | `monitor.sample` |
 | `CAP_NET_ADMIN` | nl80211 set, new and delete commands (`reg.set`'s hint included); link up and down | every write op except `params.set` |
 | root | sysfs parameter writes | `params.set` |
 
