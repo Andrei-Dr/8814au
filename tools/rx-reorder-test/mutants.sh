@@ -40,13 +40,13 @@ mutant() {
 }
 
 mutant "a stale frame is judged by the window like any other" \
-	's/\tif \(stale\)\n\t\treturn RTW_RX_WIN_STALE;\n\t\*started = 1;/\t*started = 1;/'
+	's/\tif \(pnv == RTW_RX_PN_BAD\)\n\t\treturn RTW_RX_WIN_STALE;\n\t\*started = 1;/\t*started = 1;/'
 mutant "a stale frame gives a window without a start its start" \
-	's/\t\tif \(stale\)\n\t\t\treturn RTW_RX_WIN_STALE;\n\t\t\*start = seq;/\t\t*start = seq;/'
+	's/\t\tif \(pnv == RTW_RX_PN_BAD\)\n\t\t\treturn RTW_RX_WIN_STALE;\n\t\t\*start = seq;/\t\t*start = seq;/'
 mutant "a stale frame behind the window is called stale, not old" \
-	's/(\tahead = \(u16\)\(seq - \*start\) & 0xfff;\n)(\tif \(ahead >= 0x800\)\n\t\treturn \*started \? RTW_RX_WIN_OLD : RTW_RX_WIN_BEFORE;\n)(\tif \(stale\)\n\t\treturn RTW_RX_WIN_STALE;\n)/$1$3$2/'
+	's/(\tahead = \(u16\)\(seq - \*start\) & 0xfff;\n)(\tif \(ahead >= 0x800\) \{\n.*?\n\t\}\n)(\tif \(pnv == RTW_RX_PN_BAD\)\n\t\treturn RTW_RX_WIN_STALE;\n)/$1$3$2/s'
 mutant "a frame behind the window is queued" \
-	's/\tif \(ahead >= 0x800\)\n\t\treturn \*started \? RTW_RX_WIN_OLD : RTW_RX_WIN_BEFORE;\n//'
+	's/\tif \(ahead >= 0x800\) \{\n.*?\n\t\}\n//s'
 mutant "behind reaches one number less far" \
 	's/if \(ahead >= 0x800\)/if (ahead > 0x800)/'
 mutant "the frame at the start does not move it" \
@@ -76,13 +76,13 @@ mutant "a later session counts the frames of the one before as its own" \
 mutant "a session begins with a frame through its window" \
 	's/(\*start = ssn & 0xfff;\n)\t\*started = 0;/$1\t*started = 1;/'
 mutant "a frame sent before the session is old" \
-	's/return \*started \? RTW_RX_WIN_OLD : RTW_RX_WIN_BEFORE;/return RTW_RX_WIN_OLD;/'
+	's/\t\tif \(!\*started\)\n\t\t\treturn RTW_RX_WIN_BEFORE;\n//'
 mutant "a frame behind the window always goes up" \
-	's/return \*started \? RTW_RX_WIN_OLD : RTW_RX_WIN_BEFORE;/return RTW_RX_WIN_BEFORE;/'
+	's/return pnv == RTW_RX_PN_FIRST \? RTW_RX_WIN_LATE : RTW_RX_WIN_OLD;/return RTW_RX_WIN_BEFORE;/'
 mutant "no frame is ever the session's first" \
 	's/(\t\treturn RTW_RX_WIN_STALE;\n)\t\*started = 1;\n/$1/'
 mutant "a stale frame is the session's first" \
-	's/(\tif \(stale\)\n\t\treturn RTW_RX_WIN_STALE;\n)(\t\*started = 1;\n)/$2$1/'
+	's/(\tif \(pnv == RTW_RX_PN_BAD\)\n\t\treturn RTW_RX_WIN_STALE;\n)(\t\*started = 1;\n)/$2$1/'
 mutant "a hole is given up whenever the timer asks" \
 	's/\tif \(waited > timeout\)\n\t\treturn 0;\n\treturn timeout \+ 1 - waited;/\treturn 0;/'
 mutant "a hole is given up one tick early" \
@@ -129,10 +129,10 @@ mutant "the frame after begins at its last number" \
 	's/nb->above_pn = qpn;/nb->above_pn = qend;/'
 mutant "the arrival's number is not masked" \
 	's/w->seq = seq & 0xfff;/w->seq = seq;/'
-mutant "a frame of another key is a twin" \
-	's/if \(!same_key \|\| qseq == w->seq \|\| /if (qseq == w->seq || /'
+mutant "a frame of another key is compared" \
+	's/\tif \(!same_key\)\n\t\treturn 0;\n\tif \(qseq == w->seq/\tif (qseq == w->seq/'
 mutant "the same frame again with its own number is a twin" \
-	's/if \(!same_key \|\| qseq == w->seq \|\| /if (!same_key || /'
+	's/if \(qseq == w->seq \|\| !rtw_rx_pn_overlap/if (!rtw_rx_pn_overlap/'
 mutant "a frame is a twin when it shares no number" \
 	's/\|\| !rtw_rx_pn_overlap\(w->pn, w->pn_end, qpn, qend\)\)/|| rtw_rx_pn_overlap(w->pn, w->pn_end, qpn, qend))/'
 mutant "two twins count as one" \
@@ -153,6 +153,29 @@ mutant "a twin is evicted when the frame does not fit either" \
 	's/if \(w->twins == 1 && rtw_rx_nb_fits\(&w->at, w->pn, w->pn_end\)\n/if (w->twins == 1\n/'
 mutant "a twin is evicted when there are two" \
 	's/if \(w->twins == 1 && rtw_rx_nb_fits/if (rtw_rx_nb_fits/'
+
+mutant "a late frame is old" \
+	's/return pnv == RTW_RX_PN_FIRST \? RTW_RX_WIN_LATE : RTW_RX_WIN_OLD;/return RTW_RX_WIN_OLD;/'
+mutant "every fresh frame behind the window is late" \
+	's/return pnv == RTW_RX_PN_FIRST \? RTW_RX_WIN_LATE/return pnv != RTW_RX_PN_BAD ? RTW_RX_WIN_LATE/'
+mutant "a frame without a key behind the window is late" \
+	's/return pnv == RTW_RX_PN_FIRST \? RTW_RX_WIN_LATE/return (pnv == RTW_RX_PN_FIRST || pnv == RTW_RX_PN_NONE) ? RTW_RX_WIN_LATE/'
+mutant "a copy is not bad" \
+	's/\tif \(copy == RTW_RX_COPY_REFUSE\)\n\t\treturn RTW_RX_PN_BAD;\n//'
+mutant "the lowest number that waits is not compared" \
+	's/if \(w->has_low && w->low <= w->pn_end\)/if (w->has_low)/'
+mutant "a frame is first when the lowest that waits begins at its last number" \
+	's/w->low <= w->pn_end\)/w->low < w->pn_end)/'
+mutant "the frame's span is left out against the lowest" \
+	's/w->low <= w->pn_end\)/w->low <= w->pn)/'
+mutant "no frame is first" \
+	's/(\t\treturn RTW_RX_PN_OK;\n)\treturn RTW_RX_PN_FIRST;/$1\treturn RTW_RX_PN_OK;/'
+mutant "the lowest number is not kept" \
+	's/\t\tif \(!w->has_low \|\| qpn < w->low\) \{\n\t\t\tw->has_low = 1;\n\t\t\tw->low = qpn;\n\t\t\}\n//'
+mutant "the highest number is kept" \
+	's/qpn < w->low\)/qpn > w->low)/'
+mutant "a twin counts for the lowest" \
+	's/(\t\treturn 0;\n\t\}\n)(\tif \(w->twins < 2\))/$1\tif (!w->has_low || qpn < w->low) {\n\t\tw->has_low = 1;\n\t\tw->low = qpn;\n\t}\n$2/'
 
 rm -rf "$tmp"
 echo "mutants: $((total - fail)) of $total killed"

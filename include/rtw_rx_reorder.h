@@ -20,7 +20,8 @@
  *    without one;
  *  - behind the start after that, by up to half the number space: old,
  *    dropped (a copy of a frame that was delivered, or a frame that comes
- *    after its hole was given up);
+ *    after its hole was given up), unless its packet number shows that
+ *    nothing that can still be delivered comes before it (RTW_RX_WIN_LATE);
  *  - the start itself: the start moves one on, the frame is the next owed;
  *  - inside the window: it waits for the numbers before it;
  *  - beyond the end: the window moves so that the frame is its last number.
@@ -36,7 +37,8 @@
  * a frame: whatever is still to be delivered on a TID carries a larger
  * packet number than everything delivered, and what was delivered is behind
  * the start. A copy of a frame that waits in the queue is not stale yet; it
- * is refused the same way (rtw_rx_copy_verdict()).
+ * is refused the same way (rtw_rx_copy_verdict()). Both come to the window
+ * as RTW_RX_PN_BAD (enum rtw_rx_pn_verdict).
  */
 #define RTW_RX_WIN_UNPLACED	0xffff
 
@@ -46,6 +48,33 @@ enum rtw_rx_win_act {
 	RTW_RX_WIN_STALE,	/* at or ahead of the start with a packet number that is behind: refused, the window is not touched */
 	RTW_RX_WIN_IN,		/* queued; delivered when the numbers before it are */
 	RTW_RX_WIN_SHIFT,	/* beyond the end: the window moved, the frame is queued */
+	RTW_RX_WIN_LATE,	/* behind the window, its packet number before every one that waits: delivered now */
+};
+
+/*
+ * What a frame's packet number says at the window (rtw_rx_pn_judge()):
+ *  - NONE: the frame has no key, so no packet number;
+ *  - BAD: behind on its key (stale), or a copy of a frame that waits;
+ *  - OK: neither, and a frame of its key with a number not above it waits;
+ *  - FIRST: neither, and its numbers come before those of every frame of its
+ *    key that waits.
+ *
+ * Behind a window that frames have gone through, a frame is old: its hole
+ * was given up, or the window was moved past it. The frames that move a
+ * window past real ones are the forged and copied ones the rules above let
+ * through when nothing told them apart, a block ack request among them; and
+ * what they cost is every real frame that comes behind the window until the
+ * peer's numbers catch up with it. A FIRST frame there loses nothing by
+ * being delivered at once, before the frames that wait: its numbers are not
+ * behind on the key, and every frame that waits comes after it. So it is
+ * (LATE), and the frames behind a moved window go up in the order of their
+ * packet numbers.
+ */
+enum rtw_rx_pn_verdict {
+	RTW_RX_PN_NONE,
+	RTW_RX_PN_BAD,
+	RTW_RX_PN_OK,
+	RTW_RX_PN_FIRST,
 };
 
 /* a session begins: nothing has gone through its window yet */
@@ -55,21 +84,24 @@ static inline void rtw_rx_win_begin(u16 *start, u8 *started, u16 ssn)
 	*started = 0;
 }
 
-static inline enum rtw_rx_win_act rtw_rx_win_frame(u16 *start, u8 *started, u16 size, int stale, u16 seq)
+static inline enum rtw_rx_win_act rtw_rx_win_frame(u16 *start, u8 *started, u16 size, enum rtw_rx_pn_verdict pnv, u16 seq)
 {
 	u16 ahead;
 
 	seq &= 0xfff;
 	if (*start > 0xfff) {
-		if (stale)
+		if (pnv == RTW_RX_PN_BAD)
 			return RTW_RX_WIN_STALE;
 		*start = seq;
 	}
 
 	ahead = (u16)(seq - *start) & 0xfff;
-	if (ahead >= 0x800)
-		return *started ? RTW_RX_WIN_OLD : RTW_RX_WIN_BEFORE;
-	if (stale)
+	if (ahead >= 0x800) {
+		if (!*started)
+			return RTW_RX_WIN_BEFORE;
+		return pnv == RTW_RX_PN_FIRST ? RTW_RX_WIN_LATE : RTW_RX_WIN_OLD;
+	}
+	if (pnv == RTW_RX_PN_BAD)
 		return RTW_RX_WIN_STALE;
 	*started = 1;
 	if (ahead == 0) {
@@ -175,17 +207,20 @@ enum rtw_rx_copy {
 };
 
 /*
- * The walk of the queue for one protected frame, in two passes over the
- * frames that wait (in any order; same_key: protected with the frame's key,
- * the only ones compared). The first, rtw_rx_copy_scan(), finds the twins;
- * the second, rtw_rx_copy_place(), only when there is one, finds the
- * neighbors of the frame without the twin and those of the twin without
- * itself. Under the queue lock, before the window is asked.
+ * The walk of the queue for one protected frame that is not stale, in two
+ * passes over the frames that wait (in any order; same_key: protected with
+ * the frame's key, the only ones compared). The first, rtw_rx_copy_scan(),
+ * finds the twins and the lowest packet number of the others; the second,
+ * rtw_rx_copy_place(), only when there is a twin, finds the neighbors of the
+ * frame without the twin and those of the twin without itself. Under the
+ * queue lock, before the window is asked.
  */
 struct rtw_rx_copy_walk {
 	u64 pn, pn_end;
 	u16 seq;
 	u8 twins;		/* 0, 1, or 2 for more than one */
+	u8 has_low;
+	u64 low;		/* the lowest first packet number of the frames that are not twins */
 	u16 twin_seq;
 	u64 twin_pn, twin_end;
 	struct rtw_rx_nb at, around;
@@ -197,6 +232,8 @@ static inline void rtw_rx_copy_begin(struct rtw_rx_copy_walk *w, u16 seq, u64 pn
 	w->pn_end = pn_end;
 	w->seq = seq & 0xfff;
 	w->twins = 0;
+	w->has_low = 0;
+	w->low = 0;
 	w->twin_seq = 0;
 	w->twin_pn = 0;
 	w->twin_end = 0;
@@ -209,8 +246,15 @@ static inline void rtw_rx_copy_begin(struct rtw_rx_copy_walk *w, u16 seq, u64 pn
 /* first pass: 1 when this frame that waits is a twin (the caller keeps it, for the eviction) */
 static inline int rtw_rx_copy_scan(struct rtw_rx_copy_walk *w, u16 qseq, int same_key, u64 qpn, u64 qend)
 {
-	if (!same_key || qseq == w->seq || !rtw_rx_pn_overlap(w->pn, w->pn_end, qpn, qend))
+	if (!same_key)
 		return 0;
+	if (qseq == w->seq || !rtw_rx_pn_overlap(w->pn, w->pn_end, qpn, qend)) {
+		if (!w->has_low || qpn < w->low) {
+			w->has_low = 1;
+			w->low = qpn;
+		}
+		return 0;
+	}
 	if (w->twins < 2)
 		w->twins++;
 	w->twin_seq = qseq;
@@ -240,6 +284,21 @@ static inline enum rtw_rx_copy rtw_rx_copy_verdict(const struct rtw_rx_copy_walk
 	    && !rtw_rx_nb_fits(&w->around, w->twin_pn, w->twin_end))
 		return RTW_RX_COPY_EVICT;
 	return RTW_RX_COPY_REFUSE;
+}
+
+/*
+ * What the packet number of a frame that is not stale says at the window,
+ * after the walk (copy: rtw_rx_copy_verdict(), or RTW_RX_COPY_NONE when
+ * the first pass found no twin). An evicted twin no longer waits, and the
+ * lowest number the walk kept is that of the frames that stay.
+ */
+static inline enum rtw_rx_pn_verdict rtw_rx_pn_judge(const struct rtw_rx_copy_walk *w, enum rtw_rx_copy copy)
+{
+	if (copy == RTW_RX_COPY_REFUSE)
+		return RTW_RX_PN_BAD;
+	if (w->has_low && w->low <= w->pn_end)
+		return RTW_RX_PN_OK;
+	return RTW_RX_PN_FIRST;
 }
 
 /*
