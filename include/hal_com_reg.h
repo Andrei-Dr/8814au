@@ -1123,6 +1123,12 @@ Current IOREG MAP
 #define RCR_TIM_PARSER_EN		BIT(18)	/* RX Beacon TIM Parser. */
 #define RCR_BC_MD_EN			BIT(17)	/* Broadcast data packet more data bit check interrupt enable.*/
 #define RCR_UC_MD_EN			BIT(16)	/* Unicast data packet more data bit check interrupt enable. */
+/*
+ * The bits the firmware sets and clears around its power save
+ * (HW_VAR_FWLPS_RF_ON reads them): no driver path sets them, so the driver's
+ * copy of the register (hal->ReceiveConfig) leaves them out.
+ */
+#define RCR_FW_LPS_BITS			(RCR_UC_MD_EN | RCR_BC_MD_EN | RCR_TIM_PARSER_EN)
 #define RCR_RXSK_PERPKT			BIT(15)	/* Executing key search per MPDU */
 #define RCR_HTC_LOC_CTRL		BIT(14)	/* MFC<--HTC = 1 MFC-->HTC = 0 */
 #define RCR_AMF					BIT(13)	/* Accept management type frame */

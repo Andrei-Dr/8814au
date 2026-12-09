@@ -4232,6 +4232,12 @@ void rtw_hal_periodic_tsf_update_end_timer_hdl(void *ctx)
 	rtw_periodic_tsf_update_end_cmd(dvobj_get_primary_adapter(dvobj));
 }
 
+/*
+ * hal->ReceiveConfig is the driver's copy of REG_RCR: the value it last
+ * wrote, without the firmware's power-save bits (RCR_FW_LPS_BITS). Every
+ * write of the register goes through here, and only a write that succeeded
+ * changes the copy.
+ */
 static inline u8 hw_var_rcr_config(_adapter *adapter, u32 rcr)
 {
 	int err;
@@ -4241,18 +4247,23 @@ static inline u8 hw_var_rcr_config(_adapter *adapter, u32 rcr)
 #endif
 	err = rtw_write32(adapter, REG_RCR, rcr);
 	if (err == _SUCCESS)
-		GET_HAL_DATA(adapter)->ReceiveConfig = rcr;
+		GET_HAL_DATA(adapter)->ReceiveConfig = rcr & ~RCR_FW_LPS_BITS;
 	return err;
 }
 
+/*
+ * The RCR: the driver's copy, with the firmware's power-save bits as the
+ * register has them now. Only those come from the read, so a read that
+ * fails (usb_read32() returns 0) costs them alone and never the driver's
+ * filter; the copy is left as it is.
+ */
 static inline u8 hw_var_rcr_get(_adapter *adapter, u32 *rcr)
 {
 	u32 v32;
 
-	v32 = rtw_read32(adapter, REG_RCR);
+	v32 = GET_HAL_DATA(adapter)->ReceiveConfig | (rtw_read32(adapter, REG_RCR) & RCR_FW_LPS_BITS);
 	if (rcr)
 		*rcr = v32;
-	GET_HAL_DATA(adapter)->ReceiveConfig = v32;
 	return _SUCCESS;
 }
 
@@ -4271,36 +4282,41 @@ inline u8 rtw_hal_rcr_check(_adapter *adapter, u32 check_bit)
 	return 0;
 }
 
+/*
+ * Add bits to the RCR, decided on the driver's copy: a change that is in
+ * place already costs no control transfer, and a read that fails cannot turn
+ * into a write of the whole register. Only a change reads, for the
+ * firmware's power-save bits that the write must carry (hw_var_rcr_get()).
+ */
 inline u8 rtw_hal_rcr_add(_adapter *adapter, u32 add)
 {
 	PHAL_DATA_TYPE hal;
 	u32 rcr;
-	u8 ret = _SUCCESS;
 
 	hal = GET_HAL_DATA(adapter);
 
+	if ((hal->ReceiveConfig | add) == hal->ReceiveConfig)
+		return _SUCCESS;
+
 	rtw_hal_get_hwreg(adapter, HW_VAR_RCR, (u8 *)&rcr);
 	rcr |= add;
-	if (rcr != hal->ReceiveConfig)
-		ret = rtw_hal_set_hwreg(adapter, HW_VAR_RCR, (u8 *)&rcr);
-
-	return ret;
+	return rtw_hal_set_hwreg(adapter, HW_VAR_RCR, (u8 *)&rcr);
 }
 
+/* clear bits of the RCR, as rtw_hal_rcr_add() adds them */
 inline u8 rtw_hal_rcr_clear(_adapter *adapter, u32 clear)
 {
 	PHAL_DATA_TYPE hal;
 	u32 rcr;
-	u8 ret = _SUCCESS;
 
 	hal = GET_HAL_DATA(adapter);
 
+	if ((hal->ReceiveConfig & ~clear) == hal->ReceiveConfig)
+		return _SUCCESS;
+
 	rtw_hal_get_hwreg(adapter, HW_VAR_RCR, (u8 *)&rcr);
 	rcr &= ~clear;
-	if (rcr != hal->ReceiveConfig)
-		ret = rtw_hal_set_hwreg(adapter, HW_VAR_RCR, (u8 *)&rcr);
-
-	return ret;
+	return rtw_hal_set_hwreg(adapter, HW_VAR_RCR, (u8 *)&rcr);
 }
 
 /*
