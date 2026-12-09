@@ -16,7 +16,12 @@
 # before update_sta_info() marks the entry as linked, the mark a frame's
 # binding asks for first: an entry that was just allocated has its port open.
 # The port of a WPS association, which carries no data, is shut ahead of
-# that mark as well (one store).
+# that mark as well (one store). A join that is neither WPS nor 802.1X has
+# no handshake to open the port: rtw_joinbss_update_stainfo() opens it under
+# tx_key_lock, ahead of the mark, in the branch right behind the WPS shut.
+# The entry can be one an 802.1X association shut (a reassociation to the
+# same BSSID keeps it), and a port left shut refuses every frame of the open
+# association but EAPOL. No other store to the port is made in a join.
 #
 # rtw_rx_key_install_sta() (core/rtw_recv.c): the cipher it read in the
 # entry counts for none when the caller brings no key, before the replay
@@ -45,7 +50,9 @@ FNR == 1 {
 	fn = "inst"; c = 0; next
 }
 /^static struct sta_info \*rtw_joinbss_update_stainfo\(/ || /^void rtw_ft_update_stainfo\(/ {
-	fn = "join"; lk = 0; pk = 0; shut = 0; prev = ""; next
+	fn = "join"; lk = 0; pk = 0; shut = 0; prev = ""; ob = 0; wpsfn = 0
+	jn = $0 ~ /rtw_joinbss_update_stainfo/ ? "joinbss" : "ft"
+	next
 }
 /^void rtw_sta_pairwise_key_forget\(_adapter \*padapter, struct sta_info \*psta\)$/ {
 	fn = "forget"; lk = 0; hp = 0; hk = 0; hm = 0; next
@@ -117,8 +124,26 @@ fn == "join" {
 			bad("a join shuts the port of a new 802.1X association outside tx_key_lock")
 		else if (ordered)
 			bad("a WPS join marks the entry as linked before its port is shut")
-		else
+		else {
 			wps++
+			wpsfn = 1
+		}
+	} else if (t == "} else if (padapter->securitypriv.dot11AuthAlgrthm != dot11AuthAlgrthm_8021X) {") {
+		# the branch of a join that is neither WPS nor 802.1X: right behind the WPS shut
+		if (wpsfn && prev == "padapter->securitypriv.wps_ie_len = 0;")
+			ob = 1
+		else
+			bad("the port of a join that is neither WPS nor 802.1X is opened outside the branch behind the WPS shut")
+	} else if (t ~ /(^|[^A-Za-z0-9_])psta->ieee8021x_blocked[ \t]*=[^=]/) {
+		# the only other store to the port in a join: an open join opens it, as a just allocated entry has it
+		if (t != "psta->ieee8021x_blocked = _FALSE;" || !ob || jn != "joinbss")
+			bad("a join opens the port of an 802.1X or fast-transition association, or outside the branch of a join that is neither WPS nor 802.1X")
+		else if (!lk)
+			bad("an open join opens the port outside tx_key_lock, the lock a frame's port is read under")
+		else if (ordered)
+			bad("an open join marks the entry as linked before its port is opened")
+		else
+			opens++
 	} else if (t == "psta->dot118021XPrivacy = padapter->securitypriv.dot11PrivacyAlgrthm;") {
 		if (lk)
 			pk++
@@ -134,6 +159,8 @@ fn == "join" {
 		else
 			ordered++
 	}
+	if (ob && $0 == "\t\t}")
+		ob = 0
 	prev = t
 	if ($0 == "}") {
 		if (shut && ciphered)
@@ -147,6 +174,10 @@ fn == "join" {
 END {
 	if (wps != 1) {
 		printf "FAIL nokey-sites: %d of 1 WPS shut of the port found ahead of the mark that the entry is linked\n", wps > "/dev/stderr"
+		failed = 1
+	}
+	if (opens != 1) {
+		printf "FAIL nokey-sites: %d of 1 open join opens the port under tx_key_lock ahead of the mark that the entry is linked\n", opens > "/dev/stderr"
 		failed = 1
 	}
 	if (locked != 2 || ordered != 1 || !hshut) {

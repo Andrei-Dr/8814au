@@ -2107,10 +2107,25 @@ static struct sta_info *rtw_joinbss_update_stainfo(_adapter *padapter, struct wl
 		 * WPS the wps_ie_len is not 0). Its port is shut before the entry is
 		 * marked as linked too; one store, which a frame's binding reads
 		 * under tx_key_lock either before or after.
+		 *
+		 * A join that is neither WPS nor 802.1X has no handshake to open
+		 * the port: it opens here, under tx_key_lock, before the entry is
+		 * marked as linked, as a just allocated entry has it. The entry
+		 * can be one an 802.1X association shut (a reassociation to the
+		 * same BSSID keeps it, and rtw_sta_pairwise_key_forget() shut it):
+		 * left shut, the port refuses every frame of this association
+		 * but EAPOL, both ways. A fast transition is an 802.1X join, so
+		 * its port is not touched here.
 		 */
 		if (padapter->securitypriv.wps_ie_len != 0) {
 			psta->ieee8021x_blocked = _TRUE;
 			padapter->securitypriv.wps_ie_len = 0;
+		} else if (padapter->securitypriv.dot11AuthAlgrthm != dot11AuthAlgrthm_8021X) {
+			unsigned long flags;
+
+			spin_lock_irqsave(&psta->sta_xmitpriv.tx_key_lock, flags);
+			psta->ieee8021x_blocked = _FALSE;
+			spin_unlock_irqrestore(&psta->sta_xmitpriv.tx_key_lock, flags);
 		}
 
 		update_sta_info(padapter, psta);

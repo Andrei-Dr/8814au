@@ -1439,7 +1439,18 @@ mutant "mgmt key: the second look at the mark is made after the key is copied" r
 mutant "mgmt key: a frame whose key is gone is sent all the same" rtw_xmit.c \
 	's/(\t\tif \(pn_uc && pn_sta->bpairwise_key_installed != _TRUE\) \{\n[^\n]*\n)\t\t\tgoto xmitframe_coalesce_fail;\n/$1\t\t\t;\n/'
 mutant "join: a WPS join marks the entry as linked before its port is shut" rtw_mlme.c \
-	's/(\t\tif \(padapter->securitypriv\.wps_ie_len != 0\) \{\n\t\t\tpsta->ieee8021x_blocked = _TRUE;\n\t\t\tpadapter->securitypriv\.wps_ie_len = 0;\n\t\t\}\n\n)(\t\tupdate_sta_info\(padapter, psta\);\n\n)/$2$1/'
+	's/(\t\tif \(padapter->securitypriv\.wps_ie_len != 0\) \{\n\t\t\tpsta->ieee8021x_blocked = _TRUE;\n\t\t\tpadapter->securitypriv\.wps_ie_len = 0;\n.*?\n\t\t\}\n\n)(\t\tupdate_sta_info\(padapter, psta\);\n\n)/$2$1/s'
+# a join that is neither WPS nor 802.1X opens the port a reassociation may have kept shut (nokey_sites.awk)
+mutant "join: an open join leaves the port an 802.1X association shut" rtw_mlme.c \
+	's/\t\t\tpsta->ieee8021x_blocked = _FALSE;\n//'
+mutant "join: an open join opens the port outside the key lock" rtw_mlme.c \
+	's/\t\t\tspin_lock_irqsave\([^\n]*\n(\t\t\tpsta->ieee8021x_blocked = _FALSE;\n)\t\t\tspin_unlock_irqrestore\([^\n]*\n/$1/'
+mutant "join: an 802.1X join opens its port ahead of its handshake" rtw_mlme.c \
+	's/\} else if \(padapter->securitypriv\.dot11AuthAlgrthm != dot11AuthAlgrthm_8021X\) \{/} else {/'
+mutant "join: an open join opens its port after the entry is marked as linked" rtw_mlme.c \
+	's/\t\t\tpsta->ieee8021x_blocked = _FALSE;\n(.*?\t\tupdate_sta_info\(padapter, psta\);\n)/$1\t\tpsta->ieee8021x_blocked = _FALSE;\n/s'
+mutant "join: a fast transition opens the port" rtw_mlme.c \
+	's/(void rtw_ft_update_stainfo\(.*?\n\t\tspin_lock_irqsave\(&psta->sta_xmitpriv\.tx_key_lock, flags\);\n)/$1\t\tpsta->ieee8021x_blocked = _FALSE;\n/s'
 # the answer of the station's set-key command
 site_mutant "none: the answer of a station's removal command is dropped (cfg80211)" $C \
 	's/sta_cmd = (rtw_setstakey_cmd_session\(padapter, psta, sta_session, sta_open\);)/$1/'

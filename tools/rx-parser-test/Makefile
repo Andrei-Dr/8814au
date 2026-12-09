@@ -92,7 +92,8 @@ mode-sites:
 # The joins shut the port of the new association and zero the key TX reads
 # in one hold of tx_key_lock, the lock a frame's port and key are read
 # under, through rtw_sta_pairwise_key_forget(), before the entry is marked
-# as linked (nokey_sites.awk).
+# as linked; a join that is neither WPS nor 802.1X opens the port there
+# instead, under the same lock (nokey_sites.awk).
 # rtw_cfg80211_sae_assoc_when_done() starts the association of an SAE join by
 # rtw_sae_assoc_due() and by nothing else: a join that also waited for a
 # PMKSA never associated with a supplicant that sets none.
