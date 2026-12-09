@@ -15,14 +15,14 @@ fail=0 total=0
 only=${MUTANT_ONLY:-}
 
 scratch() {
-	rm -rf "$tmp" && mkdir -p "$tmp/t" "$tmp/src/core" "$tmp/src/os_dep/linux" || exit 2
-	cp Makefile main.c cam_shim.h wep_sites.awk "$tmp/t/" || exit 2
-	cp "$drv"/core/*.c "$tmp/src/core/" || exit 2
-	cp "$drv"/os_dep/linux/ioctl_cfg80211.c "$tmp/src/os_dep/linux/" || exit 2
-	cp -R "$drv"/include "$tmp/src/" || exit 2
+	rm -rf "$tmp" && mkdir -p "$tmp/t" "$tmp/src" || exit 2
+	cp Makefile main.c cam_shim.h wep_sites.awk cam_writers.awk "$tmp/t/" || exit 2
+	for d in core hal os_dep platform include; do
+		cp -R "$drv/$d" "$tmp/src/" || exit 2
+	done
 }
 passes() {
-	make -s -C "$tmp/t" INC=../src/include CORE=../src/core OSDEP=../src/os_dep/linux check >"$tmp/run.log" 2>&1
+	make -s -C "$tmp/t" SRC=../src INC=../src/include CORE=../src/core OSDEP=../src/os_dep/linux check >"$tmp/run.log" 2>&1
 }
 
 # The scratch copy must pass before anything is taken out of it.
@@ -93,6 +93,29 @@ mutant "wiring: an AP that is up under WPA or RSN takes a WEP key" $O \
 	's/\t\tif \(padapter->mlmeextpriv\.bstart_bss && rtw_wep_key_add_refused\(psecuritypriv\)\) \{/\t\tif (0) {/'
 mutant "wiring: a station refuses a WEP key after its cipher is switched" $O \
 	's/(\t\tif \(check_fwstate\(pmlmepriv, _FW_LINKED \| _FW_UNDER_LINKING\) == _TRUE &&\n\t\t    rtw_wep_key_add_refused\(psecuritypriv\)\) \{\n\t\t\tret = -EOPNOTSUPP;\n\t\t\tgoto exit;\n\t\t\}\n)\n(\t\tif \(psecuritypriv->bWepDefaultKeyIdxSet == 0\) \{\n(?:.*\n)*?\t\t\}\n)/$2\n$1/'
+
+# every writer of the security CAM is listed (cam_writers.awk): a direct write anywhere in the source fails
+plant() {
+	# plant <name> <file> <C statement>: a new function with the statement, appended to the file
+	mutant "writers: $1" "$2" "s/\\z/\\nvoid cam_plant(_adapter *a, u8 *k)\\n{\\n\\t$3\\n}\\n/"
+}
+plant "a direct group key write in the AP code" core/rtw_ap.c 'write_cam(a, 1, 0, k, k);'
+plant "a direct group key write in the security code" core/rtw_security.c 'write_cam(a, 1, 0, k, k);'
+plant "a direct group key write in an ioctl handler" os_dep/linux/ioctl_linux.c 'write_cam(a, 1, 0, k, k);'
+plant "a direct group key write in the HAL" hal/hal_com.c 'write_cam(a, 1, 0, k, k);'
+plant "a direct group key write in a header" include/rtw_security.h 'write_cam(a, 1, 0, k, k);'
+plant "a direct MAC CAM entry write" core/rtw_mlme.c 'rtw_sec_write_cam_ent(a, 1, 0, k, k);'
+plant "a direct entry write from the cache outside the debug file" core/rtw_ioctl_set.c 'write_cam_from_cache(a, 1);'
+plant "a second group key handler caller" core/rtw_ap.c 'setkey_hdl(a, k);'
+plant "a second station key handler caller" core/rtw_mlme.c 'set_stakey_hdl(a, k);'
+plant "a second producer of the group key command" core/rtw_ioctl_set.c 'void *c = (void *)_SetKey_CMD_; (void)c;'
+plant "a second producer of the station key command" os_dep/linux/ioctl_cfg80211.c 'void *c = (void *)_SetStaKey_CMD_; (void)c;'
+mutant "writers: a second group key write in the set-key handler itself" $E \
+	's/\n\twrite_cam\(padapter, cam_id, ctrl, addr, pparm->key\);\n/\n\twrite_cam(padapter, cam_id, ctrl, addr, pparm->key);\n\twrite_cam(padapter, 0, ctrl, addr, pparm->key);\n/'
+mutant "writers: the set-key handler no longer writes (the list names what is gone)" $E \
+	's/\n\twrite_cam\(padapter, cam_id, ctrl, addr, pparm->key\);\n/\n/'
+mutant "writers: rtw_set_key no longer builds the group key command (the list names what is gone)" $M \
+	's/(\t\tpcmd->cmdcode = )_SetKey_CMD_;/$1_SetStaKey_CMD_;/'
 
 # the request: what the key ID holds, each key for itself, not by the cipher of the interface
 mutant "delete: a WEP key is in place only under a WEP cipher" $H \

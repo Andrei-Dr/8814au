@@ -20,6 +20,9 @@
 #                       stay, on a station (dynamic WEP too) and on an AP. The
 #                       WEP key requests of cfg80211 refuse a key for a WPA or
 #                       RSN association or BSS in place (wep_sites.awk)
+#                       Every function that writes the CAM or hands a key to a
+#                       writer is listed; a direct write elsewhere fails
+#                       (cam_writers.awk)
 #   make mutants        undo one of those rules at a time in a scratch copy
 #                       of the source; every such run of make check must fail
 #
@@ -28,6 +31,7 @@ export LC_ALL := C
 INC ?= ../../include
 CORE ?= ../../core
 OSDEP ?= ../../os_dep/linux
+SRC ?= ../..
 
 SAN := -fsanitize=address,undefined -fno-sanitize-recover=all
 WARN := -Wall -Wextra -Werror -Wshadow -Wno-unused-parameter -Wno-missing-field-initializers \
@@ -41,9 +45,11 @@ OUT := key_cam_test
 check: $(OUT) wiring
 	./$(OUT)
 
-# the WEP key requests of cfg80211, which are not compiled here (wep_sites.awk)
+# the WEP key requests of cfg80211, which are not compiled here (wep_sites.awk),
+# and every writer of the security CAM in the whole source (cam_writers.awk)
 wiring:
 	@awk -f wep_sites.awk $(OSDEP)/ioctl_cfg80211.c
+	@find $(SRC)/core $(SRC)/hal $(SRC)/os_dep $(SRC)/platform $(SRC)/include -name '*.[ch]' | sort | xargs awk -f cam_writers.awk
 
 $(OUT): main.c cam_shim.h cam_defs.h cam_extract.h
 	$(CC) $(CFLAGS) -o $@ main.c
