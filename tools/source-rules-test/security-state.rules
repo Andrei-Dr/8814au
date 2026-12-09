@@ -86,3 +86,27 @@ guard if \(check_fwstate\(&padapter->mlmepriv, _FW_LINKED\)\) => return; before 
 in os_dep/linux/ioctl_linux.c rtw_wx_set_auth
 call rtw_wx_drop_unencrypted\(padapter, param->value\);
 never ndisencryptstatus = Ndis802_11EncryptionDisabled;
+
+rule a station side's link is bound to the settings it is made with, and its frames' cipher and port are taken from them
+in core/rtw_mlme.c
+held psta->sec_bound = 1; => spin_lock_irqsave\(&psta->sta_xmitpriv\.tx_key_lock, flags\); => spin_unlock_irqrestore\(&psta->sta_xmitpriv\.tx_key_lock, flags\);
+in core/rtw_mlme.c rtw_joinbss_bind_sec
+call psta->sec_auth_algo = \(u8\)psec->dot11AuthAlgrthm;
+call psta->sec_grp_privacy = \(u8\)psec->dot118021XGrpPrivacy;
+guard if \(psec->dot11AuthAlgrthm != dot11AuthAlgrthm_8021X\) => psta->dot118021XPrivacy = psec->dot11PrivacyAlgrthm;
+in core/rtw_mlme.c rtw_joinbss_update_stainfo
+call rtw_joinbss_bind_sec\(padapter, psta\); before update_sta_info\(padapter, psta\);
+in core/rtw_sta_mgt.c
+held psta->sec_bound = 0; => spin_lock_irqsave\(&psta->sta_xmitpriv\.tx_key_lock, flags\); => spin_unlock_irqrestore\(&psta->sta_xmitpriv\.tx_key_lock, flags\);
+in core/rtw_xmit.c update_attrib_sec_info
+call switch \(RTW_STA_AUTH_ALGO\(psecuritypriv, psta\)\) \{
+never psecuritypriv->dot11AuthAlgrthm
+in core/rtw_recv.c rtw_rx_gate
+call port_open = !\(RTW_STA_AUTH_ALGO\(psecuritypriv, psta\) == dot11AuthAlgrthm_8021X && psta->ieee8021x_blocked\);
+never psecuritypriv->dot11AuthAlgrthm
+in core/rtw_cmd.c rtw_setstakey_cmd
+only check_fwstate\(pmlmepriv, WIFI_STATION_STATE\) => && !sta->sec_bound\)$
+in core/rtw_cmd.c rtw_setstakey_cmd_session
+only check_fwstate\(pmlmepriv, WIFI_STATION_STATE\) => && !sta->sec_bound\)$
+in core/rtw_sta_mgt.c rtw_sta_session_restart
+call psta->sec_bound = 0;

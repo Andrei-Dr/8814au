@@ -2243,6 +2243,30 @@ bool rtw_join_call_off(_adapter *adapter, bool end_roam)
 	return roamed;
 }
 
+/*
+ * A station side's association is made on the settings in place: they are
+ * bound to the AP's entry, and its frames take their cipher from there
+ * (GET_ENCRY_ALGO()). The interface's settings stop being this link's once
+ * WEXT begins to write the next association's while it is up; a frame
+ * bound with them would go out in the clear. An 802.1X link's pairwise
+ * cipher is set before this (or by the fast transition's key); an open or
+ * WEP link's is its privacy. Under tx_key_lock, the lock a frame's cipher
+ * and port are read under (update_attrib_sec_info()).
+ */
+static void rtw_joinbss_bind_sec(_adapter *padapter, struct sta_info *psta)
+{
+	struct security_priv *psec = &padapter->securitypriv;
+	unsigned long flags;
+
+	spin_lock_irqsave(&psta->sta_xmitpriv.tx_key_lock, flags);
+	psta->sec_auth_algo = (u8)psec->dot11AuthAlgrthm;
+	if (psec->dot11AuthAlgrthm != dot11AuthAlgrthm_8021X)
+		psta->dot118021XPrivacy = psec->dot11PrivacyAlgrthm;
+	psta->sec_grp_privacy = (u8)psec->dot118021XGrpPrivacy;
+	psta->sec_bound = 1;
+	spin_unlock_irqrestore(&psta->sta_xmitpriv.tx_key_lock, flags);
+}
+
 static struct sta_info *rtw_joinbss_update_stainfo(_adapter *padapter, struct wlan_network *pnetwork)
 {
 	int i;
@@ -2371,6 +2395,9 @@ static struct sta_info *rtw_joinbss_update_stainfo(_adapter *padapter, struct wl
 			psta->ieee8021x_blocked = _FALSE;
 			spin_unlock_irqrestore(&psta->sta_xmitpriv.tx_key_lock, flags);
 		}
+
+		/* before the entry is marked as linked, like the cipher above */
+		rtw_joinbss_bind_sec(padapter, psta);
 
 		update_sta_info(padapter, psta);
 

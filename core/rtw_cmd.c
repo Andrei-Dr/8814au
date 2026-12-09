@@ -1851,7 +1851,8 @@ u8 rtw_setstakey_cmd(_adapter *padapter, struct sta_info *sta, u8 key_type, bool
 
 	_rtw_memcpy(psetstakey_para->addr, sta->cmn.mac_addr, ETH_ALEN);
 
-	if (check_fwstate(pmlmepriv, WIFI_STATION_STATE))
+	/* a station side's link that is bound: the cipher it was made with (GET_ENCRY_ALGO()) */
+	if (check_fwstate(pmlmepriv, WIFI_STATION_STATE) && !sta->sec_bound)
 		psetstakey_para->algorithm = (unsigned char) psecuritypriv->dot11PrivacyAlgrthm;
 	else
 		GET_ENCRY_ALGO(psecuritypriv, sta, psetstakey_para->algorithm, _FALSE);
@@ -1955,7 +1956,7 @@ u8 rtw_setstakey_cmd_session(_adapter *padapter, struct sta_info *sta, u32 sessi
 			psetstakey_para->algorithm = _NO_PRIVACY_;
 			psetstakey_para->pairwise_only = 1;
 		} else {
-			if (check_fwstate(pmlmepriv, WIFI_STATION_STATE))
+			if (check_fwstate(pmlmepriv, WIFI_STATION_STATE) && !sta->sec_bound)
 				psetstakey_para->algorithm = (unsigned char) psecuritypriv->dot11PrivacyAlgrthm;
 			else
 				GET_ENCRY_ALGO(psecuritypriv, sta, psetstakey_para->algorithm, _FALSE);

@@ -39,7 +39,7 @@ count 1 _rtw_memcpy\(&\(psecuritypriv->dot11DefKey\[keyid\]\.skey\[0\]\)
 
 rule a WEP frame is neither sent nor answered from a default key slot that holds no key
 in core/rtw_xmit.c update_attrib_sec_info
-guard if \(psecuritypriv->dot11AuthAlgrthm != dot11AuthAlgrthm_8021X && !rtw_wep_keylen_ok\(psecuritypriv->dot11DefKeylen\[pattrib->key_idx\]\)\) => res = _FAIL; => goto exit; before ^WEP_IV\(pattrib->iv, psta->dot11txpn, pattrib->key_idx\);$
+guard if \(RTW_STA_AUTH_ALGO\(psecuritypriv, psta\) != dot11AuthAlgrthm_8021X && !rtw_wep_keylen_ok\(psecuritypriv->dot11DefKeylen\[pattrib->key_idx\]\)\) => res = _FAIL; => goto exit; before ^WEP_IV\(pattrib->iv, psta->dot11txpn, pattrib->key_idx\);$
 in core/rtw_mlme_ext.c issue_auth
 guard if \(!rtw_wep_keylen_ok\(padapter->securitypriv\.dot11DefKeylen\[pattrib->wep_keyid\]\)\) => return; ahead ^rtw_wep_encrypt\(padapter, \(u8 \*\)pmgntframe\);$
 in core/rtw_security.c rtw_wep_decrypt

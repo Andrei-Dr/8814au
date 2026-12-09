@@ -308,22 +308,39 @@ struct _sha256_state {
 	u8 buf[64];
 };
 
+/*
+ * The authentication algorithm of the frames to and from psta: that of its
+ * association where one is bound to the entry (struct sta_info, sec_bound),
+ * else the interface's.
+ */
+#define RTW_STA_AUTH_ALGO(psecuritypriv, psta)\
+	(((psta) && (psta)->sec_bound) ? (u32)(psta)->sec_auth_algo : (psecuritypriv)->dot11AuthAlgrthm)
+
+/*
+ * The cipher of a frame to or from psta, group-addressed or not (bmcst).
+ * A station whose association is bound to its entry keeps the ciphers it
+ * was made with, whatever is written into the interface's settings since;
+ * the others take the interface's.
+ */
 #define GET_ENCRY_ALGO(psecuritypriv, psta, encry_algo, bmcst)\
 	do {\
-		switch (psecuritypriv->dot11AuthAlgrthm) {\
+		switch (RTW_STA_AUTH_ALGO(psecuritypriv, psta)) {\
 		case dot11AuthAlgrthm_Open:\
 		case dot11AuthAlgrthm_Shared:\
 		case dot11AuthAlgrthm_Auto:\
-			encry_algo = (u8)psecuritypriv->dot11PrivacyAlgrthm;\
+		case dot11AuthAlgrthm_WAPI:\
+			if ((psta) && (psta)->sec_bound)\
+				encry_algo = (u8)(psta)->dot118021XPrivacy;\
+			else\
+				encry_algo = (u8)psecuritypriv->dot11PrivacyAlgrthm;\
 			break;\
 		case dot11AuthAlgrthm_8021X:\
-			if (bmcst)\
-				encry_algo = (u8)psecuritypriv->dot118021XGrpPrivacy;\
-			else\
+			if (!(bmcst))\
 				encry_algo = (u8) psta->dot118021XPrivacy;\
-			break;\
-		case dot11AuthAlgrthm_WAPI:\
-			encry_algo = (u8)psecuritypriv->dot11PrivacyAlgrthm;\
+			else if ((psta) && (psta)->sec_bound)\
+				encry_algo = (psta)->sec_grp_privacy;\
+			else\
+				encry_algo = (u8)psecuritypriv->dot118021XGrpPrivacy;\
 			break;\
 		} \
 	} while (0)

@@ -3143,7 +3143,7 @@ static int rtw_rx_gate(_adapter *adapter, union recv_frame *rframe, const u8 *eh
 	if (MLME_IS_MESH(adapter) || !psta)
 		return _SUCCESS;
 
-	port_open = !(psecuritypriv->dot11AuthAlgrthm == dot11AuthAlgrthm_8021X && psta->ieee8021x_blocked);
+	port_open = !(RTW_STA_AUTH_ALGO(psecuritypriv, psta) == dot11AuthAlgrthm_8021X && psta->ieee8021x_blocked);
 
 	/* not protected: is there a key that should have protected it? */
 	if (!pattrib->encrypt) {
