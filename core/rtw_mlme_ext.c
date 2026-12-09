@@ -14774,6 +14774,12 @@ u8 createbss_hdl(_adapter *padapter, u8 *pbuf)
 			goto ibss_post_hdl;
 		}
 
+		/* the channel set in force decides, as at the caller: a change may have come between (rtw_chplan_rules.h, rtw_ch_user) */
+		if (!rtw_rfctl_chset_has_ch(adapter_to_rfctl(padapter), pnetwork->Configuration.DSConfig)) {
+			ret = H2C_PARAMETERS_ERROR;
+			goto ibss_post_hdl;
+		}
+
 		_rtw_memcpy(pnetwork->IEs, pdev_network->IEs, pnetwork->IELength);
 		start_create_ibss(padapter);
 	} else {
@@ -14950,6 +14956,12 @@ u8 join_cmd_hdl(_adapter *padapter, u8 *pbuf)
 		return H2C_SUCCESS;
 	}
 	_rtw_memcpy(pnetwork->IEs, ((WLAN_BSSID_EX *)pbuf)->IEs, pnetwork->IELength);
+
+	/* the channel set in force decides, as at the caller: a change may have come between (rtw_chplan_rules.h, rtw_ch_user) */
+	if (!rtw_rfctl_chset_has_ch(adapter_to_rfctl(padapter), pnetwork->Configuration.DSConfig)) {
+		report_join_res(padapter, (-4), WLAN_STATUS_UNSPECIFIED_FAILURE);
+		return H2C_SUCCESS;
+	}
 
 	pmlmeinfo->bcn_interval = get_beacon_interval(pnetwork);
 
@@ -17732,6 +17744,10 @@ u8 rtw_set_chbw_hdl(_adapter *padapter, u8 *pbuf)
 
 	set_ch_parm = (struct set_ch_parm *)pbuf;
 
+	/* the channel set in force decides, as at the caller: a change may have come between (rtw_chplan_rules.h, rtw_ch_user) */
+	if (!rtw_rfctl_chset_has_ch(adapter_to_rfctl(padapter), set_ch_parm->ch))
+		return H2C_PARAMETERS_ERROR;
+
 	RTW_INFO(FUNC_NDEV_FMT" ch:%u, bw:%u, ch_offset:%u\n",
 		 FUNC_NDEV_ARG(padapter->pnetdev),
 		 set_ch_parm->ch, set_ch_parm->bw, set_ch_parm->ch_offset);
@@ -17765,6 +17781,96 @@ static u8 set_chplan_user_refuse(struct rf_ctl_t *rfctl, unsigned int user)
 		 alpha2[0], alpha2[1]);
 	smp_store_release(&rfctl->regd_user_done, user);
 	return H2C_PARAMETERS_ERROR;
+}
+
+/* what @iface uses a channel for, if it uses one now (its own, mlmeextpriv.cur_channel) */
+static bool rtw_chplan_iface_user(_adapter *iface, enum rtw_ch_user *user)
+{
+	struct mlme_priv *mlme = &iface->mlmepriv;
+
+	if (MLME_IS_AP(iface) || MLME_IS_MESH(iface)) {
+		*user = RTW_CH_USER_AP;
+		return check_fwstate(mlme, WIFI_ASOC_STATE);
+	}
+	if (MLME_IS_ADHOC(iface) || MLME_IS_ADHOC_MASTER(iface)) {
+		*user = RTW_CH_USER_IBSS;
+		return check_fwstate(mlme, WIFI_ASOC_STATE);
+	}
+	if (MLME_IS_STA(iface)) {
+		/* on a BSS, or joining one past its scan: tuned to the BSS (join_cmd_hdl()) */
+		*user = RTW_CH_USER_STA;
+		return check_fwstate(mlme, WIFI_ASOC_STATE)
+			|| (check_fwstate(mlme, WIFI_UNDER_LINKING)
+			    && (iface->mlmeextpriv.mlmext_info.state & (WIFI_FW_AUTH_STATE | WIFI_FW_AUTH_SUCCESS
+				| WIFI_FW_ASSOC_STATE | WIFI_FW_ASSOC_SUCCESS)));
+	}
+	return false;
+}
+
+/* a station, an IBSS or an AP on a channel the plan in force lacks stops */
+static void rtw_chplan_iface_leave(_adapter *iface, enum rtw_ch_user user)
+{
+#ifdef CONFIG_IOCTL_CFG80211
+	/* cfg80211's own leave, through the driver's ops, and userspace is told */
+	if (rtw_cfg80211_stop_iface(iface))
+		return;
+#endif
+	if (user == RTW_CH_USER_AP) {
+#ifdef CONFIG_AP_MODE
+		rtw_stop_ap_cmd(iface, RTW_CMDF_DIRECTLY);
+#endif
+		return;
+	}
+	/* as a channel switch that cannot be followed (rtw_dfs_ch_switch_hdl()) */
+	rtw_disassoc_cmd(iface, 0, RTW_CMDF_DIRECTLY);
+	rtw_indicate_disconnect(iface, 0, _FALSE);
+	rtw_free_assoc_resources(iface, _TRUE);
+}
+
+/*
+ * The plan in force changed (set_chplan_locked()): what stands on a channel
+ * the new set lacks is ended, by rtw_ch_user_after_plan() (rtw_chplan_rules.h).
+ * A station, an IBSS or an AP stops, a listen ends, a monitor keeps
+ * receiving and its injection is refused from here on. cfg80211 does none of
+ * it for a change of the driver's plan (rtw_chplan_rules.h), so the driver
+ * does it, at once.
+ */
+static void rtw_chplan_end_users(_adapter *padapter)
+{
+	struct dvobj_priv *dvobj = adapter_to_dvobj(padapter);
+	struct rf_ctl_t *rfctl = adapter_to_rfctl(padapter);
+	enum rtw_ch_user user = RTW_CH_USER_STA;
+	_adapter *iface;
+	u8 ch;
+	int i;
+
+	/* the chip's channel, under the lock that tunes it (drv_types.h, oper_ch_in_set) */
+	_enter_critical_mutex_lock(&dvobj->setch_mutex, NULL);
+	WRITE_ONCE(rfctl->oper_ch_in_set, rtw_ch_user_after_plan(RTW_CH_USER_MONITOR,
+		rtw_rfctl_chset_has_ch(rfctl, rtw_get_oper_ch(padapter))) == RTW_CH_USER_STAYS);
+	_exit_critical_mutex(&dvobj->setch_mutex, NULL);
+
+	for (i = 0; i < dvobj->iface_nums; i++) {
+		iface = dvobj->padapters[i];
+		if (!iface)
+			continue;
+#if defined(CONFIG_P2P) && defined(CONFIG_IOCTL_CFG80211)
+		if (MLME_IS_ROCH(iface)) {
+			ch = (u8)ieee80211_frequency_to_channel(iface->cfg80211_wdinfo.remain_on_ch_channel.center_freq);
+			if (rtw_ch_user_after_plan(RTW_CH_USER_ROC, rtw_rfctl_chset_has_ch(rfctl, ch)) == RTW_CH_USER_ROC_ENDS) {
+				RTW_WARN(FUNC_ADPT_FMT" ch%u left the channel plan in force: the listen ends\n", FUNC_ADPT_ARG(iface), ch);
+				p2p_cancel_roch_cmd(iface, 0, NULL, RTW_CMDF_DIRECTLY);
+			}
+		}
+#endif
+		if (!rtw_chplan_iface_user(iface, &user))
+			continue;
+		ch = iface->mlmeextpriv.cur_channel;
+		if (rtw_ch_user_after_plan(user, rtw_rfctl_chset_has_ch(rfctl, ch)) == RTW_CH_USER_LEAVES) {
+			RTW_WARN(FUNC_ADPT_FMT" ch%u left the channel plan in force: the interface stops\n", FUNC_ADPT_ARG(iface), ch);
+			rtw_chplan_iface_leave(iface, user);
+		}
+	}
 }
 
 /*
@@ -17880,6 +17986,9 @@ u8 set_chplan_locked(_adapter *padapter, unsigned char *pbuf)
 	/* the plan the channel set in force belongs to, for whoever writes the wiphy's flags (drv_types.h, reg_plan) */
 	rtw_rfctl_chset_plan(rfctl, rtw_regd_applied(chplan,
 		country_ent ? rtw_regd_alpha2_code(country_ent->alpha2[0], country_ent->alpha2[1]) : 0));
+
+	/* nothing transmits on a channel the new set lacks */
+	rtw_chplan_end_users(padapter);
 
 #ifdef CONFIG_IOCTL_CFG80211
 	/*

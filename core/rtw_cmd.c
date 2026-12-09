@@ -2484,6 +2484,9 @@ u8 rtw_set_chbw_cmd(_adapter *padapter, u8 ch, u8 bw, u8 ch_offset, u8 flags)
 			if (sctx.status == RTW_SCTX_SUBMITTED)
 				pcmdobj->sctx = NULL;
 			_exit_critical_mutex(&pcmdpriv->sctx_mutex, NULL);
+			/* the handler refused the channel (rtw_set_chbw_hdl()), or did not run in time */
+			if (sctx.status != RTW_SCTX_DONE_SUCCESS)
+				res = _FAIL;
 		}
 	}
 

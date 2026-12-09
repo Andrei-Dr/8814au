@@ -673,6 +673,10 @@ void set_channel_bwmode(_adapter *padapter, unsigned char channel, unsigned char
 	}
 #endif /* CONFIG_DFS_MASTER */
 
+	/* the chip is on @channel now: is it one a monitor may inject on (drv_types.h, oper_ch_in_set) */
+	WRITE_ONCE(adapter_to_rfctl(padapter)->oper_ch_in_set,
+		   rtw_rfctl_chset_has_ch(adapter_to_rfctl(padapter), channel));
+
 	_exit_critical_mutex(&(adapter_to_dvobj(padapter)->setch_mutex), NULL);
 }
 

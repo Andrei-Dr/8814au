@@ -356,6 +356,7 @@ void rtw_cfg80211_indicate_connect(_adapter *padapter);
 void rtw_cfg80211_indicate_disconnect(_adapter *padapter, u16 reason, u8 locally_generated);
 void rtw_cfg80211_indicate_scan_done(_adapter *adapter, bool aborted);
 u32 rtw_cfg80211_wait_scan_req_empty(_adapter *adapter, u32 timeout_ms);
+bool rtw_cfg80211_stop_iface(_adapter *adapter);
 #ifdef CONFIG_AP_MODE
 void rtw_cfg80211_mon_vif_primary_mode(_adapter *padapter, bool monitor);
 #else

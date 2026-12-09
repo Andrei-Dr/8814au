@@ -7436,7 +7436,9 @@ static int	cfg80211_rtw_set_channel(struct wiphy *wiphy
 	if (!rtw_rfctl_chset_has_ch(adapter_to_rfctl(padapter), chan_target))
 		return -EINVAL;
 
-	rtw_set_chbw_cmd(padapter, chan_target, chan_width, chan_offset, RTW_CMDF_WAIT_ACK);
+	/* refused by its handler (the set changed since the check above), or not done in time */
+	if (rtw_set_chbw_cmd(padapter, chan_target, chan_width, chan_offset, RTW_CMDF_WAIT_ACK) != _SUCCESS)
+		return -EINVAL;
 
 	return 0;
 }
@@ -7557,7 +7559,9 @@ static int cfg80211_rtw_set_monitor_channel(struct wiphy *wiphy
 	if (!rtw_rfctl_chset_has_ch(adapter_to_rfctl(padapter), target_channal))
 		return -EINVAL;
 
-	rtw_set_chbw_cmd(padapter, target_channal, target_width, target_offset, RTW_CMDF_WAIT_ACK);
+	/* refused by its handler (the set changed since the check above), or not done in time */
+	if (rtw_set_chbw_cmd(padapter, target_channal, target_width, target_offset, RTW_CMDF_WAIT_ACK) != _SUCCESS)
+		return -EINVAL;
 
 	return 0;
 }
@@ -8324,8 +8328,17 @@ static s32 cfg80211_rtw_remain_on_channel(struct wiphy *wiphy,
 	#endif
 	pcfg80211_wdinfo->restore_channel = rtw_get_oper_ch(padapter);
 
-	p2p_roch_cmd(padapter, *cookie, wdev, channel, pcfg80211_wdinfo->remain_on_ch_type,
-		duration, RTW_CMDF_WAIT_ACK);
+	/*
+	 * Refused by its handler (the set changed since the check above), or
+	 * not done in time: no listen is reported, and a handler that runs late
+	 * finds none to start (ro_ch_handler()).
+	 */
+	if (p2p_roch_cmd(padapter, *cookie, wdev, channel, pcfg80211_wdinfo->remain_on_ch_type,
+		duration, RTW_CMDF_WAIT_ACK) != _SUCCESS) {
+		rtw_cfg80211_set_is_roch(padapter, _FALSE);
+		err = -EFAULT;
+		goto exit;
+	}
 
 	rtw_cfg80211_ready_on_channel(wdev, *cookie, channel, channel_type, duration, GFP_KERNEL);
 exit:
@@ -8805,10 +8818,32 @@ exit:
 
 }
 
+/*
+ * The channel @adapter is on left the channel plan in force
+ * (rtw_chplan_end_users()): cfg80211 stops the interface as it does one on a
+ * channel a change of its regulatory domain removed (cfg80211_leave(): a
+ * station disconnects, an IBSS leaves, an AP stops), through the driver's own
+ * ops, and tells userspace. False where cfg80211 has no such call.
+ */
+bool rtw_cfg80211_stop_iface(_adapter *adapter)
+{
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 19, 0))
+	if (adapter->rtw_wdev) {
+		cfg80211_stop_iface(adapter_to_wiphy(adapter), adapter->rtw_wdev, GFP_KERNEL);
+		return true;
+	}
+#endif
+	return false;
+}
+
 u8 rtw_mgnt_tx_handler(_adapter *adapter, u8 *buf)
 {
 	u8 rst = H2C_CMD_FAIL;
 	struct mgnt_tx_parm *mgnt_parm = (struct mgnt_tx_parm *)buf;
+
+	/* the channel set in force decides, as at the caller: a change may have come between (rtw_chplan_rules.h, rtw_ch_user) */
+	if (!rtw_rfctl_chset_has_ch(adapter_to_rfctl(adapter), mgnt_parm->tx_ch))
+		return H2C_PARAMETERS_ERROR;
 
 	if (_cfg80211_rtw_mgmt_tx(adapter, mgnt_parm->tx_ch, mgnt_parm->no_cck,
 		mgnt_parm->buf, mgnt_parm->len, mgnt_parm->wait_ack) == _SUCCESS)

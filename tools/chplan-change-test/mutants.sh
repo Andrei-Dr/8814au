@@ -161,6 +161,21 @@ mutant "a refused plan is reported as made" \
 mutant "a made change is reported as not made" \
 	's/(\tcase RTW_CHPLAN_WAIT_DONE:\n)\t\treturn RTW_CHPLAN_MADE;/$1\t\treturn RTW_CHPLAN_NOT_MADE;/'
 
+mutant "a change of the plan ends the users of a channel it keeps" \
+	's/\tif \(in_set\)\n\t\treturn RTW_CH_USER_STAYS;\n//'
+mutant "a station on a removed channel is not stopped" \
+	's/(\tswitch \(user\) \{\n)\tcase RTW_CH_USER_STA:\n/$1/'
+mutant "an IBSS stays on a removed channel" \
+	's/\tcase RTW_CH_USER_IBSS:\n\tcase RTW_CH_USER_AP:\n\t\treturn RTW_CH_USER_LEAVES;/\tcase RTW_CH_USER_AP:\n\t\treturn RTW_CH_USER_LEAVES;\n\tcase RTW_CH_USER_IBSS:\n\t\treturn RTW_CH_USER_STAYS;/'
+mutant "an AP stays on a removed channel" \
+	's/\tcase RTW_CH_USER_AP:\n\t\treturn RTW_CH_USER_LEAVES;/\t\treturn RTW_CH_USER_LEAVES;\n\tcase RTW_CH_USER_AP:\n\t\treturn RTW_CH_USER_STAYS;/'
+mutant "a listen stays on a removed channel" \
+	's/\t\treturn RTW_CH_USER_ROC_ENDS;/\t\treturn RTW_CH_USER_STAYS;/'
+mutant "a monitor on a removed channel stops receiving" \
+	's/\tcase RTW_CH_USER_MONITOR:\n\tdefault:\n\t\treturn RTW_CH_USER_TX_OFF;/\tcase RTW_CH_USER_MONITOR:\n\tdefault:\n\t\treturn RTW_CH_USER_LEAVES;/'
+mutant "a monitor on a removed channel keeps injecting" \
+	's/\tcase RTW_CH_USER_MONITOR:\n\tdefault:\n\t\treturn RTW_CH_USER_TX_OFF;/\tcase RTW_CH_USER_MONITOR:\n\tdefault:\n\t\treturn RTW_CH_USER_STAYS;/'
+
 M=rtw_mlme_ext.c
 dmutant "site_survey() sends probe requests on a passive step" $M \
 	's/\t\tif \(ScanType == SCAN_ACTIVE\) \{\n/\t\tif (ScanType == SCAN_ACTIVE || ScanType == SCAN_PASSIVE) {\n/'

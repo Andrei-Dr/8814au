@@ -919,6 +919,116 @@ static void test_who_changes(void)
 	free(mused);
 }
 
+/* ---- nothing transmits on a channel the plan in force lacks (decision 61) ---- */
+
+static void test_ch_user_after_plan(void)
+{
+	static const enum rtw_ch_user users[] = {
+		RTW_CH_USER_STA, RTW_CH_USER_IBSS, RTW_CH_USER_AP, RTW_CH_USER_ROC, RTW_CH_USER_MONITOR,
+	};
+	unsigned int i;
+
+	for (i = 0; i < sizeof(users) / sizeof(users[0]); i++)
+		CHECK(rtw_ch_user_after_plan(users[i], true) == RTW_CH_USER_STAYS,
+		      "user %u on a channel the new set keeps is ended", i);
+	CHECK(rtw_ch_user_after_plan(RTW_CH_USER_STA, false) == RTW_CH_USER_LEAVES, "a station stays on a removed channel");
+	CHECK(rtw_ch_user_after_plan(RTW_CH_USER_IBSS, false) == RTW_CH_USER_LEAVES, "an IBSS stays on a removed channel");
+	CHECK(rtw_ch_user_after_plan(RTW_CH_USER_AP, false) == RTW_CH_USER_LEAVES, "an AP stays on a removed channel");
+	CHECK(rtw_ch_user_after_plan(RTW_CH_USER_ROC, false) == RTW_CH_USER_ROC_ENDS, "a listen stays on a removed channel");
+	CHECK(rtw_ch_user_after_plan(RTW_CH_USER_MONITOR, false) == RTW_CH_USER_TX_OFF,
+	      "a monitor on a removed channel is not kept receiving with its injection refused");
+}
+
+/*
+ * The model: one request of each user for one channel, which the change of
+ * the plan keeps or removes, with the change before the caller's check,
+ * between the check and the handler, or after the handler; then one try to
+ * transmit. The pieces: the handler checks the set again (recheck), the
+ * change ends what stands (end), a monitor's injection asks whether the chip's
+ * channel is in the set (gate). Wrong: a transmission on a channel the set in
+ * force lacks; a user kept from a channel the set keeps; a monitor that
+ * was tuned and stopped receiving.
+ */
+struct ch_proto {
+	bool recheck, end, gate;
+};
+
+static unsigned int ch_users_run(const struct ch_proto *p, unsigned int *ends)
+{
+	static const enum rtw_ch_user users[] = {
+		RTW_CH_USER_STA, RTW_CH_USER_IBSS, RTW_CH_USER_AP, RTW_CH_USER_ROC, RTW_CH_USER_MONITOR,
+	};
+	unsigned int u, kept, at, wrong = 0;
+
+	*ends = 0;
+	for (u = 0; u < sizeof(users) / sizeof(users[0]); u++)
+		for (kept = 0; kept < 2; kept++)
+			for (at = 0; at < 3; at++) {
+				enum rtw_ch_user user = users[u];
+				bool in_set = true;	/* the channel is in the set before the change */
+				bool active = false, ran = false, flag = false, tx;
+
+				if (at == 0)
+					in_set = kept;
+				if (in_set) {			/* the caller's check */
+					if (at == 1)
+						in_set = kept;
+					if (!p->recheck || in_set) {	/* the handler */
+						active = true;
+						ran = true;
+						flag = in_set;	/* set_channel_bwmode() */
+					}
+				}
+				if (at == 2) {
+					in_set = kept;
+					if (active && p->end)
+						switch (rtw_ch_user_after_plan(user, in_set)) {
+						case RTW_CH_USER_LEAVES:
+						case RTW_CH_USER_ROC_ENDS:
+							active = false;
+							break;
+						case RTW_CH_USER_TX_OFF:
+						case RTW_CH_USER_STAYS:
+							flag = in_set;
+							break;
+						}
+				}
+				tx = active && (user != RTW_CH_USER_MONITOR || !p->gate || flag);
+				(*ends)++;
+				if ((tx && !in_set) || (kept && !tx) || (user == RTW_CH_USER_MONITOR && ran && !active))
+					wrong++;
+			}
+	return wrong;
+}
+
+static void test_ch_users(void)
+{
+	static const struct ch_proto all = { true, true, true };
+	static const char *const names[] = {
+		"the handler does not check the set again",
+		"a change does not end what stands on a removed channel",
+		"a monitor's injection does not ask the chip's channel",
+	};
+	struct ch_proto p;
+	unsigned int wrong, ends, i;
+
+	wrong = ch_users_run(&all, &ends);
+	CHECK(ends > 0 && wrong == 0, "the users of a channel: %u of %u end states wrong", wrong, ends);
+
+	for (i = 0; i < 3; i++) {
+		p = all;
+		((bool *)&p)[i] = false;
+		wrong = ch_users_run(&p, &ends);
+		CHECK(wrong > 0, "without \"%s\" no end state is wrong (%u ends): the model does not test it", names[i], ends);
+	}
+
+	memset(&p, 0, sizeof(p));
+	wrong = ch_users_run(&p, &ends);
+	CHECK(wrong > 0, "the users of a channel end right without any piece: the model does not reach Da-3");
+	printf("chplan-change-test: the users of a channel, the parent's way: %u of %u end states wrong; this one: 0\n",
+	       wrong, ends);
+}
+
 int main(void)
 {
 	test_ch_rule();
@@ -928,6 +1038,8 @@ int main(void)
 	test_plan_named();
 	test_after_wait();
 	test_who_changes();
+	test_ch_user_after_plan();
+	test_ch_users();
 
 	if (failures) {
 		printf("chplan-change-test: %d of %d checks FAILED\n", failures, checks);

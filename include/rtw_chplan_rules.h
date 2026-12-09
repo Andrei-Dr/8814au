@@ -177,4 +177,50 @@ static inline enum rtw_chplan_next rtw_chplan_after_wait(enum rtw_chplan_wait_en
 	}
 }
 
+/*
+ * Nothing transmits on a channel the plan in force lacks. A request that
+ * names a channel is checked by its caller, and again by its handler when
+ * the command thread runs it (rtw_set_chbw_hdl(), ro_ch_handler(),
+ * rtw_mgnt_tx_handler(), join_cmd_hdl(), createbss_hdl(), the AP's start):
+ * while the thread runs it is the one writer of the plan
+ * (_rtw_set_chplan_cmd()), so a change queued between the caller's check and
+ * the handler is seen. What already stands on a channel when a change
+ * removes it is ended by the change (set_chplan_locked()), by this rule.
+ * cfg80211 ends a stale station, IBSS or AP only after a change of the
+ * regulatory domain it processed itself, and 60 s later (reg_check_channels(),
+ * REG_ENFORCE_GRACE_MS): never after a change of the driver's own plan.
+ */
+enum rtw_ch_user {
+	RTW_CH_USER_STA,	/* a station on a BSS, or joining one */
+	RTW_CH_USER_IBSS,
+	RTW_CH_USER_AP,		/* an AP, a P2P GO, a mesh point */
+	RTW_CH_USER_ROC,	/* a remain on channel: a P2P listen answers probe requests */
+	RTW_CH_USER_MONITOR,	/* injects on the channel the chip is on */
+};
+
+enum rtw_ch_user_end {
+	RTW_CH_USER_STAYS,	/* its channel is in the set in force */
+	RTW_CH_USER_LEAVES,	/* cfg80211 is told to stop the interface, its own leave */
+	RTW_CH_USER_ROC_ENDS,	/* the listen ends now, reported as expired */
+	RTW_CH_USER_TX_OFF,	/* receive stays up (listening is not regulated); what it would send is refused */
+};
+
+/* what a change of the plan does to a user of a channel; @in_set: the channel is in the new set */
+static inline enum rtw_ch_user_end rtw_ch_user_after_plan(enum rtw_ch_user user, bool in_set)
+{
+	if (in_set)
+		return RTW_CH_USER_STAYS;
+	switch (user) {
+	case RTW_CH_USER_STA:
+	case RTW_CH_USER_IBSS:
+	case RTW_CH_USER_AP:
+		return RTW_CH_USER_LEAVES;
+	case RTW_CH_USER_ROC:
+		return RTW_CH_USER_ROC_ENDS;
+	case RTW_CH_USER_MONITOR:
+	default:
+		return RTW_CH_USER_TX_OFF;
+	}
+}
+
 #endif /* __RTW_CHPLAN_RULES_H__ */
