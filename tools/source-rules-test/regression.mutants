@@ -333,3 +333,13 @@ perl s/(BUILD_BUG_ON\(RTW_STA_FLAG_MFP) != (NL80211_STA_FLAG_MFP\);)/$1 == $2/
 mutant regression 80 (keys.rules)
 file os_dep/linux/ioctl_cfg80211.c
 perl s/if \(sme->key_idx >= WEP_KEYS\)/if (sme->key_idx > WEP_KEYS)/
+
+# a frame builder reads a saved IE straight out of the table, past its lock and its count
+mutant regression 81 (mlme-ies.rules)
+file core/rtw_ap.c
+perl s/struct rtw_mlme_ie \*wps_bcn = rtw_mlme_get_ie\(mlme, RTW_MLME_IE_WPS_BEACON\);/struct rtw_mlme_ie *wps_bcn = mlme->ie[RTW_MLME_IE_WPS_BEACON];/
+
+# a setter keeps the old field beside the table
+mutant regression 82 (mlme-ies.rules)
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(\t+)(if \(rtw_mlme_set_ie\(pmlmepriv, RTW_MLME_IE_WPS_BEACON, wps_ie, wps_ielen\) != _SUCCESS\) \{\n)/$1pmlmepriv->wps_beacon_ie_len = wps_ielen;\n$1$2/

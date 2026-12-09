@@ -4895,10 +4895,8 @@ u32 rtw_append_beacon_wfd_ie(_adapter *adapter, u8 *pbuf)
 	if (build_ie_by_self)
 		len = build_beacon_wfd_ie(wdinfo, pbuf);
 #ifdef CONFIG_IOCTL_CFG80211
-	else if (mlme->wfd_beacon_ie && mlme->wfd_beacon_ie_len > 0) {
-		len = mlme->wfd_beacon_ie_len;
-		_rtw_memcpy(pbuf, mlme->wfd_beacon_ie, len);
-	}
+	else
+		len = rtw_mlme_copy_ies(mlme, BIT(RTW_MLME_IE_WFD_BEACON), pbuf);
 #endif
 
 exit:
@@ -4924,7 +4922,7 @@ u32 rtw_append_probe_req_wfd_ie(_adapter *adapter, u8 *pbuf)
 		len = build_probe_req_wfd_ie(wdinfo, pbuf);
 #ifdef CONFIG_IOCTL_CFG80211
 	else
-		len = rtw_mlme_copy_probe_req_ies(mlme, RTW_PROBE_REQ_IE_WFD, pbuf);
+		len = rtw_mlme_copy_ies(mlme, BIT(RTW_MLME_IE_WFD_PROBE_REQ), pbuf);
 #endif
 
 exit:
@@ -4949,10 +4947,8 @@ u32 rtw_append_probe_resp_wfd_ie(_adapter *adapter, u8 *pbuf)
 	if (build_ie_by_self)
 		len = build_probe_resp_wfd_ie(wdinfo, pbuf, 0);
 #ifdef CONFIG_IOCTL_CFG80211
-	else if (mlme->wfd_probe_resp_ie && mlme->wfd_probe_resp_ie_len > 0) {
-		len = mlme->wfd_probe_resp_ie_len;
-		_rtw_memcpy(pbuf, mlme->wfd_probe_resp_ie, len);
-	}
+	else
+		len = rtw_mlme_copy_ies(mlme, BIT(RTW_MLME_IE_WFD_PROBE_RESP), pbuf);
 #endif
 
 exit:
@@ -4977,10 +4973,8 @@ u32 rtw_append_assoc_req_wfd_ie(_adapter *adapter, u8 *pbuf)
 	if (build_ie_by_self)
 		len = build_assoc_req_wfd_ie(wdinfo, pbuf);
 #ifdef CONFIG_IOCTL_CFG80211
-	else if (mlme->wfd_assoc_req_ie && mlme->wfd_assoc_req_ie_len > 0) {
-		len = mlme->wfd_assoc_req_ie_len;
-		_rtw_memcpy(pbuf, mlme->wfd_assoc_req_ie, len);
-	}
+	else
+		len = rtw_mlme_copy_ies(mlme, BIT(RTW_MLME_IE_WFD_ASSOC_REQ), pbuf);
 #endif
 
 exit:
@@ -5005,10 +4999,8 @@ u32 rtw_append_assoc_resp_wfd_ie(_adapter *adapter, u8 *pbuf)
 	if (build_ie_by_self)
 		len = build_assoc_resp_wfd_ie(wdinfo, pbuf);
 #ifdef CONFIG_IOCTL_CFG80211
-	else if (mlme->wfd_assoc_resp_ie && mlme->wfd_assoc_resp_ie_len > 0) {
-		len = mlme->wfd_assoc_resp_ie_len;
-		_rtw_memcpy(pbuf, mlme->wfd_assoc_resp_ie, len);
-	}
+	else
+		len = rtw_mlme_copy_ies(mlme, BIT(RTW_MLME_IE_WFD_ASSOC_RESP), pbuf);
 #endif
 
 exit:

@@ -7760,20 +7760,13 @@ static int rtw_set_wps_beacon(struct net_device *dev, struct ieee_param *param, 
 	if (ie_len > MAX_WPS_IE_LEN)
 		return -EINVAL;
 
-	if (pmlmepriv->wps_beacon_ie) {
-		rtw_mfree(pmlmepriv->wps_beacon_ie, pmlmepriv->wps_beacon_ie_len);
-		pmlmepriv->wps_beacon_ie = NULL;
-	}
+	rtw_mlme_set_ie(pmlmepriv, RTW_MLME_IE_WPS_BEACON, NULL, 0);
 
 	if (ie_len > 0) {
-		pmlmepriv->wps_beacon_ie = rtw_malloc(ie_len);
-		pmlmepriv->wps_beacon_ie_len = ie_len;
-		if (pmlmepriv->wps_beacon_ie == NULL) {
+		if (rtw_mlme_set_ie(pmlmepriv, RTW_MLME_IE_WPS_BEACON, param->u.bcn_ie.buf, ie_len) != _SUCCESS) {
 			RTW_INFO("%s()-%d: rtw_malloc() ERROR!\n", __FUNCTION__, __LINE__);
 			return -EINVAL;
 		}
-
-		_rtw_memcpy(pmlmepriv->wps_beacon_ie, param->u.bcn_ie.buf, ie_len);
 
 		update_beacon(padapter, _VENDOR_SPECIFIC_IE_, wps_oui, _TRUE, 0);
 
@@ -7804,19 +7797,13 @@ static int rtw_set_wps_probe_resp(struct net_device *dev, struct ieee_param *par
 	if (ie_len > MAX_WPS_IE_LEN)
 		return -EINVAL;
 
-	if (pmlmepriv->wps_probe_resp_ie) {
-		rtw_mfree(pmlmepriv->wps_probe_resp_ie, pmlmepriv->wps_probe_resp_ie_len);
-		pmlmepriv->wps_probe_resp_ie = NULL;
-	}
+	rtw_mlme_set_ie(pmlmepriv, RTW_MLME_IE_WPS_PROBE_RESP, NULL, 0);
 
 	if (ie_len > 0) {
-		pmlmepriv->wps_probe_resp_ie = rtw_malloc(ie_len);
-		pmlmepriv->wps_probe_resp_ie_len = ie_len;
-		if (pmlmepriv->wps_probe_resp_ie == NULL) {
+		if (rtw_mlme_set_ie(pmlmepriv, RTW_MLME_IE_WPS_PROBE_RESP, param->u.bcn_ie.buf, ie_len) != _SUCCESS) {
 			RTW_INFO("%s()-%d: rtw_malloc() ERROR!\n", __FUNCTION__, __LINE__);
 			return -EINVAL;
 		}
-		_rtw_memcpy(pmlmepriv->wps_probe_resp_ie, param->u.bcn_ie.buf, ie_len);
 	}
 
 
@@ -7842,20 +7829,13 @@ static int rtw_set_wps_assoc_resp(struct net_device *dev, struct ieee_param *par
 	if (ie_len > MAX_WPS_IE_LEN)
 		return -EINVAL;
 
-	if (pmlmepriv->wps_assoc_resp_ie) {
-		rtw_mfree(pmlmepriv->wps_assoc_resp_ie, pmlmepriv->wps_assoc_resp_ie_len);
-		pmlmepriv->wps_assoc_resp_ie = NULL;
-	}
+	rtw_mlme_set_ie(pmlmepriv, RTW_MLME_IE_WPS_ASSOC_RESP, NULL, 0);
 
 	if (ie_len > 0) {
-		pmlmepriv->wps_assoc_resp_ie = rtw_malloc(ie_len);
-		pmlmepriv->wps_assoc_resp_ie_len = ie_len;
-		if (pmlmepriv->wps_assoc_resp_ie == NULL) {
+		if (rtw_mlme_set_ie(pmlmepriv, RTW_MLME_IE_WPS_ASSOC_RESP, param->u.bcn_ie.buf, ie_len) != _SUCCESS) {
 			RTW_INFO("%s()-%d: rtw_malloc() ERROR!\n", __FUNCTION__, __LINE__);
 			return -EINVAL;
 		}
-
-		_rtw_memcpy(pmlmepriv->wps_assoc_resp_ie, param->u.bcn_ie.buf, ie_len);
 	}
 
 
@@ -8231,7 +8211,7 @@ static int rtw_wx_set_priv(struct net_device *dev,
 		    (_rtw_memcmp(&probereq_wpsie[2], wps_oui, 4) == _TRUE)) {
 			cp_sz = probereq_wpsie_len > MAX_WPS_IE_LEN ? MAX_WPS_IE_LEN : probereq_wpsie_len;
 
-			if (rtw_mlme_set_probe_req_ie(pmlmepriv, RTW_PROBE_REQ_IE_WPS, probereq_wpsie, cp_sz) != _SUCCESS) {
+			if (rtw_mlme_set_ie(pmlmepriv, RTW_MLME_IE_WPS_PROBE_REQ, probereq_wpsie, cp_sz) != _SUCCESS) {
 				printk("%s()-%d: rtw_malloc() ERROR!\n", __FUNCTION__, __LINE__);
 				ret =  -EINVAL;
 				goto FREE_EXT;

@@ -1,27 +1,45 @@
-# The IEs user space hands an interface for its probe requests (WPS, P2P,
-# WFD): process context replaces them while the command thread copies them
-# into probe requests and drops them, so each one is read and changed only
-# under probe_req_ie_lock, by the functions of core/rtw_mlme.c that take it
-# (tested in tools/probe-req-ie-test); every other site calls them.
+# The IEs user space hands an interface (enum rtw_mlme_ie_id: the WPS, P2P
+# and WFD IEs of its beacons, probe requests and responses, and association
+# requests and responses): process context replaces them while the command
+# thread and the receive path build frames from them, and the command thread
+# drops them. Each one is a counted block in mlme->ie[], published, read and
+# retired only under ie_lock, by the functions of core/rtw_mlme.c that take
+# it (tested in tools/mlme-ie-test); every other site calls them.
 
-rule the probe request IEs are swapped and copied only under their lock
+rule the IEs user space hands an interface are swapped, held and copied only under their lock
 in core/rtw_mlme.c
-held old = \*slot; => _enter_critical_bh\(&mlme->probe_req_ie_lock, &irqL\); => _exit_critical_bh\(&mlme->probe_req_ie_lock, &irqL\);
-held \*slot = copy; => _enter_critical_bh\(&mlme->probe_req_ie_lock, &irqL\); => _exit_critical_bh\(&mlme->probe_req_ie_lock, &irqL\);
-held \*slot_len = copy \? ie_len : 0; => _enter_critical_bh\(&mlme->probe_req_ie_lock, &irqL\); => _exit_critical_bh\(&mlme->probe_req_ie_lock, &irqL\);
-held len \+= \*slot_len; => _enter_critical_bh\(&mlme->probe_req_ie_lock, &irqL\); => _exit_critical_bh\(&mlme->probe_req_ie_lock, &irqL\);
-held _rtw_memcpy\(dst \+ off, \*slot, \*slot_len\); => _enter_critical_bh\(&mlme->probe_req_ie_lock, &irqL\); => _exit_critical_bh\(&mlme->probe_req_ie_lock, &irqL\);
+held old = mlme->ie\[id\]; => _enter_critical_bh\(&mlme->ie_lock, &irqL\); => _exit_critical_bh\(&mlme->ie_lock, &irqL\);
+held mlme->ie\[id\] = blk; => _enter_critical_bh\(&mlme->ie_lock, &irqL\); => _exit_critical_bh\(&mlme->ie_lock, &irqL\);
+held blk = mlme->ie\[id\]; => _enter_critical_bh\(&mlme->ie_lock, &irqL\); => _exit_critical_bh\(&mlme->ie_lock, &irqL\);
+held ATOMIC_INC\(&blk->ref\); => _enter_critical_bh\(&mlme->ie_lock, &irqL\); => _exit_critical_bh\(&mlme->ie_lock, &irqL\);
+held len \+= mlme->ie\[id\]->len; => _enter_critical_bh\(&mlme->ie_lock, &irqL\); => (unlock: )?_exit_critical_bh\(&mlme->ie_lock, &irqL\);
+held _rtw_memcpy\(dst \+ off, mlme->ie\[id\]->data, mlme->ie\[id\]->len\); => _enter_critical_bh\(&mlme->ie_lock, &irqL\); => (unlock: )?_exit_critical_bh\(&mlme->ie_lock, &irqL\);
 
-rule the probe request IEs are named only where their lock's functions find them
+rule the IEs user space hands an interface are named only where their lock's functions find them
 in core/rtw_mlme.c
-count 6 (wps|p2p|wfd)_probe_req_ie
-in core/rtw_mlme.c rtw_probe_req_ie_slot
-count 6 (wps|p2p|wfd)_probe_req_ie
+count 7 mlme->ie\[
+never (->|\.)(wps|p2p|wfd)_(go_)?(probe_req|beacon|probe_resp|assoc_resp|assoc_req)_ie(_len)?([^A-Za-z0-9_]|$)
+in core/rtw_mlme.c rtw_mlme_set_ie
+count 2 mlme->ie\[
+in core/rtw_mlme.c rtw_mlme_get_ie
+count 1 mlme->ie\[
+in core/rtw_mlme.c rtw_mlme_copy_ies
+count 4 mlme->ie\[
 in core/rtw_mlme_ext.c
-never (wps|p2p|wfd)_probe_req_ie
+never (mlme|mlmepriv)\)?(->|\.)ie\[
+never (->|\.)(wps|p2p|wfd)_(go_)?(probe_req|beacon|probe_resp|assoc_resp|assoc_req)_ie(_len)?([^A-Za-z0-9_]|$)
 in core/rtw_p2p.c
-never (wps|p2p|wfd)_probe_req_ie
+never (mlme|mlmepriv)\)?(->|\.)ie\[
+never (->|\.)(wps|p2p|wfd)_(go_)?(probe_req|beacon|probe_resp|assoc_resp|assoc_req)_ie(_len)?([^A-Za-z0-9_]|$)
+in core/rtw_ap.c
+never (mlme|mlmepriv)\)?(->|\.)ie\[
+never (->|\.)(wps|p2p|wfd)_(go_)?(probe_req|beacon|probe_resp|assoc_resp|assoc_req)_ie(_len)?([^A-Za-z0-9_]|$)
+in hal/hal_com.c
+never (mlme|mlmepriv)\)?(->|\.)ie\[
+never (->|\.)(wps|p2p|wfd)_(go_)?(probe_req|beacon|probe_resp|assoc_resp|assoc_req)_ie(_len)?([^A-Za-z0-9_]|$)
 in os_dep/linux/ioctl_cfg80211.c
-never (wps|p2p|wfd)_probe_req_ie
+never (mlme|mlmepriv)\)?(->|\.)ie\[
+never (->|\.)(wps|p2p|wfd)_(go_)?(probe_req|beacon|probe_resp|assoc_resp|assoc_req)_ie(_len)?([^A-Za-z0-9_]|$)
 in os_dep/linux/ioctl_linux.c
-never (wps|p2p|wfd)_probe_req_ie
+never (mlme|mlmepriv)\)?(->|\.)ie\[
+never (->|\.)(wps|p2p|wfd)_(go_)?(probe_req|beacon|probe_resp|assoc_resp|assoc_req)_ie(_len)?([^A-Za-z0-9_]|$)
