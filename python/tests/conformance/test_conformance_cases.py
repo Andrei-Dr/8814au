@@ -123,10 +123,11 @@ class Cases(unittest.TestCase):
 
     def test_a_driver_that_knows_a_base_tx_power(self):
         """The recorded interface reply has no TX power level, so in the default world the set_txpower cases that
-        need a power in force skip; in a world whose driver knows a base power (owed: base_tx_power) they run."""
+        need a power in force skip; in a world whose driver knows a base power (owed: base_tx_power) they run. The
+        case on the channel's maximum needs one, which a recording does not keep (owed: channel_regulatory)."""
         self.each(base_mbm=fake.MODELED_BASE_MBM)
         mod, = [m for m in runner.discover() if m.OP == 'iface.set_txpower']
-        _, rows, _, _ = run_cases(mod, build_world(base_mbm=fake.MODELED_BASE_MBM))
+        _, rows, _, _ = run_cases(mod, fake.synthetic_channels(build_world(base_mbm=fake.MODELED_BASE_MBM)))
         self.assertEqual([r['case'] for r in rows if r['verdict'] not in ('pass', 'n/a')], [])
         self.assertGreaterEqual(sum(r['verdict'] == 'pass' for r in rows), 5)
 

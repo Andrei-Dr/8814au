@@ -177,6 +177,43 @@ def world(rtw_api=_M.rtw_api, with_vif=False, caps=('CAP_NET_ADMIN', 'CAP_NET_RA
     return w
 
 
+# SYNTHETIC channel state (owed: channel_regulatory). A recording keeps no channel's flags, maximum power or DFS
+# state: they follow the regulatory domain in force, so they name the region the recorder ran in, and
+# conformance/scrub.py drops them. These are made up for the tests and match no real domain on purpose: one or
+# two channels per case (no_ir; radar with its DFS state; disabled, also inside an 80 MHz block), 10 dBm everywhere
+# and 15 dBm on one channel.
+SYNTHETIC_MAX_MBM = 1000
+SYNTHETIC_CHANNELS = {
+    2422: {'flags': ['NO_IR']},
+    2484: {'flags': ['DISABLED']},
+    5180: {'NL80211_FREQUENCY_ATTR_MAX_TX_POWER': 1500},
+    5260: {'flags': ['NO_IR', 'RADAR'], 'NL80211_FREQUENCY_ATTR_DFS_STATE': 0},
+    5280: {'flags': ['NO_IR', 'RADAR'], 'NL80211_FREQUENCY_ATTR_DFS_STATE': 0},
+    5300: {'flags': ['NO_IR', 'RADAR'], 'NL80211_FREQUENCY_ATTR_DFS_STATE': 0},
+    5320: {'flags': ['NO_IR', 'RADAR'], 'NL80211_FREQUENCY_ATTR_DFS_STATE': 0},
+    5560: {'flags': ['DISABLED']},
+}
+
+
+def synthetic_channels(w=None):
+    """W (default world()) whose recorded adapter's channels carry the SYNTHETIC state above (owed:
+    channel_regulatory): every recorded channel gets SYNTHETIC_MAX_MBM unless the table says otherwise, a disabled
+    one no power, and the table's flags."""
+    w = world() if w is None else w
+    state = {}
+    for msg in _recorded(SPLIT):
+        for band in (msg['attrs'].get('NL80211_ATTR_WIPHY_BANDS') or {}).values():
+            for ch in band.get('NL80211_BAND_ATTR_FREQS') or []:
+                f = ch['NL80211_FREQUENCY_ATTR_FREQ']
+                s = dict(SYNTHETIC_CHANNELS.get(f, {}))
+                s.setdefault('flags', [])
+                if 'DISABLED' not in s['flags']:
+                    s.setdefault('NL80211_FREQUENCY_ATTR_MAX_TX_POWER', SYNTHETIC_MAX_MBM)
+                state[f] = s
+    w['wiphys'][WIPHY]['chan_state'] = state
+    return w
+
+
 def reg_rule(start_mhz, end_mhz, bw_mhz, gain_dbi, eirp_dbm, flags=0, cac_ms=0):
     """A rule as nl80211_put_regdom() sends it, from REG_RULE()'s arguments (include/net/cfg80211.h: kHz, mBi,
     mBm)."""
@@ -305,6 +342,9 @@ class FakeTransport(Transport):
                                      **({'NL80211_FREQUENCY_ATTR_DISABLED': True} if isinstance(f, tuple) else {}))
                                 for f in freqs]})
                             for band, freqs in e['bands'].items())}})
+            if p.get('chan_state'):
+                self.model('channel_regulatory')
+                msgs = [self._chan_edit(m, p['chan_state']) for m in msgs]
             if p.get('chan_edits'):
                 self.model('req_set_reg')
                 msgs = [self._chan_edit(m, p['chan_edits']) for m in msgs]
@@ -589,14 +629,16 @@ class FakeTransport(Transport):
         FLAGS_BY_FREQ (a driver that applies a user's country to its plan) names them. orig_mpwr is what
         wiphy_register() copied from max_power after wiphy_apply_custom_regulatory() set it from the driver's custom
         domain (handle_channel_custom): that domain's rule EIRP, and for a channel outside its rules the power the
-        recording shows."""
+        channel shows (a synthetic world's; a recording keeps none, so then the new rule's EIRP)."""
         edits = self.w['wiphys'][WIPHY].setdefault('chan_edits', {})
         custom = self.w['reg']['wiphy'][WIPHY]['NL80211_ATTR_REG_RULES']
 
         def inside(rules, f):
             return [x for x in rules if x['NL80211_ATTR_FREQ_RANGE_START'] <= (f - 10) * 1000
                     and (f + 10) * 1000 <= x['NL80211_ATTR_FREQ_RANGE_END']]
-        for msg in _recorded(SPLIT):
+        # the channels as served: the recording carries no channel state, a synthetic world's (chan_state) does
+        state = self.w['wiphys'][WIPHY].get('chan_state')
+        for msg in (self._chan_edit(m, state) if state else m for m in _recorded(SPLIT)):
             for band in (msg['attrs'].get('NL80211_ATTR_WIPHY_BANDS') or {}).values():
                 for ch in band.get('NL80211_BAND_ATTR_FREQS') or []:
                     f = ch['NL80211_FREQUENCY_ATTR_FREQ']

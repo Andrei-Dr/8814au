@@ -75,6 +75,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 import time
 
 from ..manifest import load
@@ -881,10 +882,19 @@ class Recorder(object):
 
 
 def write_json(path, obj):
-    tmp = path + '.tmp'
-    with open(tmp, 'w', encoding='utf-8') as f:
-        f.write(json.dumps(obj, indent=1, sort_keys=True) + '\n')
-    os.replace(tmp, path)
+    """PATH holds OBJ as JSON, whole or not at all, readable by its owner only (0600). The recorder runs as root in a
+    directory it may not own, so the temporary file is a new one (mkstemp: O_CREAT|O_EXCL, never a name planted
+    there, never through a link) and os.replace puts it at PATH without following a link at PATH either."""
+    text = json.dumps(obj, indent=1, sort_keys=True) + '\n'
+    d, base = os.path.split(path)
+    fd, tmp = tempfile.mkstemp(prefix='.%s.' % base, suffix='.tmp', dir=d or '.')
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as f:
+            f.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        os.unlink(tmp)
+        raise
 
 
 def iw_info(ifname):

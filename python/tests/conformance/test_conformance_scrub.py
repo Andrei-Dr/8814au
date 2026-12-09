@@ -11,10 +11,16 @@ NAMES = {'enums': {
                       ['NL80211_ATTR_IFINDEX', 3], ['NL80211_ATTR_IFNAME', 4], ['NL80211_ATTR_MAC', 6],
                       ['NL80211_ATTR_WIPHY_BANDS', 22], ['NL80211_ATTR_SUPPORTED_IFTYPES', 32],
                       ['NL80211_ATTR_IE', 42], ['NL80211_ATTR_SSID', 52], ['NL80211_ATTR_REG_ALPHA2', 33],
-                      ['NL80211_ATTR_EXT_FEATURES', 217], ['NL80211_ATTR_HT_CAPABILITY_MASK', 148]],
+                      ['NL80211_ATTR_EXT_FEATURES', 217], ['NL80211_ATTR_HT_CAPABILITY_MASK', 148],
+                      ['NL80211_ATTR_REG_RULES', 34], ['NL80211_ATTR_DFS_REGION', 146]],
     'nl80211_band_attr': [['__NL80211_BAND_ATTR_INVALID', 0], ['NL80211_BAND_ATTR_FREQS', 1],
                           ['NL80211_BAND_ATTR_HT_MCS_SET', 3]],
-    'nl80211_frequency_attr': [['__NL80211_FREQUENCY_ATTR_INVALID', 0], ['NL80211_FREQUENCY_ATTR_FREQ', 1]],
+    'nl80211_frequency_attr': [['__NL80211_FREQUENCY_ATTR_INVALID', 0], ['NL80211_FREQUENCY_ATTR_FREQ', 1],
+                               ['NL80211_FREQUENCY_ATTR_DISABLED', 2], ['NL80211_FREQUENCY_ATTR_NO_IR', 3],
+                               ['NL80211_FREQUENCY_ATTR_RADAR', 5], ['NL80211_FREQUENCY_ATTR_MAX_TX_POWER', 6],
+                               ['NL80211_FREQUENCY_ATTR_DFS_STATE', 7], ['NL80211_FREQUENCY_ATTR_OFFSET', 20]],
+    'nl80211_reg_rule_attr': [['__NL80211_REG_RULE_ATTR_INVALID', 0], ['NL80211_ATTR_FREQ_RANGE_START', 2],
+                              ['NL80211_ATTR_POWER_RULE_MAX_EIRP', 6]],
     'nl80211_iftype': [['NL80211_IFTYPE_UNSPECIFIED', 0], ['NL80211_IFTYPE_STATION', 2],
                        ['NL80211_IFTYPE_MONITOR', 6]],
 }}
@@ -24,9 +30,14 @@ MAP = {'sets': {
                       'NL80211_ATTR_SSID': 'binary', 'NL80211_ATTR_EXT_FEATURES': 'binary',
                       'NL80211_ATTR_REG_ALPHA2': 'string',
                       'NL80211_ATTR_SUPPORTED_IFTYPES': 'flags:nl80211_iftype',
-                      'NL80211_ATTR_WIPHY_BANDS': 'indexed:nl80211_band_attr'},
+                      'NL80211_ATTR_WIPHY_BANDS': 'indexed:nl80211_band_attr',
+                      'NL80211_ATTR_REG_RULES': 'list:nl80211_reg_rule_attr', 'NL80211_ATTR_DFS_REGION': 'u8'},
     'nl80211_band_attr': {'NL80211_BAND_ATTR_FREQS': 'list:nl80211_frequency_attr'},
-    'nl80211_frequency_attr': {'NL80211_FREQUENCY_ATTR_FREQ': 'u32'},
+    'nl80211_frequency_attr': {'NL80211_FREQUENCY_ATTR_FREQ': 'u32', 'NL80211_FREQUENCY_ATTR_DISABLED': 'flag',
+                               'NL80211_FREQUENCY_ATTR_NO_IR': 'flag', 'NL80211_FREQUENCY_ATTR_RADAR': 'flag',
+                               'NL80211_FREQUENCY_ATTR_MAX_TX_POWER': 'u32', 'NL80211_FREQUENCY_ATTR_DFS_STATE': 'u32',
+                               'NL80211_FREQUENCY_ATTR_OFFSET': 'u32'},
+    'nl80211_reg_rule_attr': {'NL80211_ATTR_FREQ_RANGE_START': 'u32', 'NL80211_ATTR_POWER_RULE_MAX_EIRP': 'u32'},
 }}
 
 
@@ -82,6 +93,35 @@ class Scrub(unittest.TestCase):
         self.s.alpha2 = frozenset((b'DE', b'00'))
         out = self.s.scrub(nla(33, b'DE\0') + nla(33, b'00\0') + nla(33, b'FR\0'))
         self.assertEqual([v for _, v in parse(out)], [b'DE\0', b'00\0', b'ZZ\0'])
+
+    def test_a_channel_keeps_its_frequency_and_nothing_the_regulatory_domain_decides(self):
+        """A channel's flags, its maximum power and its DFS state follow the domain in force, so together they name
+        the region the box is in: only the frequency (and its offset) stay, every other attribute is dropped and
+        counted, whichever attributes a later kernel adds."""
+        ch = (nla(1, u32(5260)) + nla(20, u32(0)) + nla(2) + nla(3) + nla(5) + nla(6, u32(2000)) + nla(7, u32(0))
+              + nla(12))
+        bands = nla(0, nla(1, nla(1, ch, nested=True), nested=True), nested=True)
+        out = self.s.scrub(nla(22, bands, nested=True))
+        want = nla(22, nla(0, nla(1, nla(1, nla(1, u32(5260)) + nla(20, u32(0)), nested=True), nested=True),
+                              nested=True), nested=True)
+        self.assertEqual(out, want)
+        self.assertEqual(self.s.dropped, dict(('nl80211_frequency_attr.' + n, 1) for n in (
+            'NL80211_FREQUENCY_ATTR_DISABLED', 'NL80211_FREQUENCY_ATTR_NO_IR', 'NL80211_FREQUENCY_ATTR_RADAR',
+            'NL80211_FREQUENCY_ATTR_MAX_TX_POWER', 'NL80211_FREQUENCY_ATTR_DFS_STATE', '#12')))
+
+    def test_rules_and_dfs_region_stay_only_with_a_domain_the_recording_set(self):
+        """REG_RULES and DFS_REGION describe the domain named by the same message's REG_ALPHA2: they stay only
+        when that domain is one the recording set itself (the REG_ALPHA2 rule), wherever the country comes in the
+        message; the box's own domain, or a message that names none, loses them."""
+        rules = nla(34, nla(1, nla(2, u32(5170000)) + nla(6, u32(2000)), nested=True), nested=True)
+        region = nla(146, b'\x02')
+        self.assertEqual(parse(self.s.scrub(nla(33, b'DE\0') + rules + region)), [])
+        self.s.alpha2 = frozenset((b'DE', b'00'))
+        self.assertEqual(self.s.scrub(rules + region + nla(33, b'DE\0')), rules + region + nla(33, b'DE\0'))
+        self.assertEqual(self.s.scrub(nla(33, b'FR\0') + rules + region), nla(33, b'ZZ\0'))
+        self.assertEqual(self.s.scrub(rules + region), b'')
+        self.assertEqual(self.s.dropped['nl80211_attrs.NL80211_ATTR_REG_RULES'], 3)
+        self.assertEqual(self.s.dropped['nl80211_attrs.NL80211_ATTR_DFS_REGION'], 3)
 
     def test_untyped_and_unkept_binary_attributes_are_dropped_and_reported(self):
         data = nla(1, u32(0)) + nla(148, b'\xff' * 8) + nla(42, b'\xdd\x05abcde') + nla(217, b'\x01')
