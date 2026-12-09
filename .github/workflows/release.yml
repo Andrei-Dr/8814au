@@ -175,8 +175,6 @@ jobs:
           pattern: dist-*
           merge-multiple: true
           path: dist
-      - name: the armv6 wheel stays on the GitHub Release (PyPI's acceptance of linux_armv6l is unverified)
-        run: rm -f dist/*linux_armv6l*.whl && ls -l dist
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
         with:
           packages-dir: dist/

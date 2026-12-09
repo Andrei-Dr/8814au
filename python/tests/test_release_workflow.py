@@ -133,9 +133,11 @@ def test_publish_uses_trusted_publishing_only():
         assert word not in t, word
 
 
-def test_publish_leaves_the_armv6_wheel_on_the_release_only():
+def test_publish_uploads_every_wheel_the_release_has_the_armv6_one_too():
+    # PyPI takes linux_armv6l: warehouse a7d49009 (main, 2026-12-08), warehouse/utils/wheel.py:136 lists it in
+    # _allowed_platforms, and forklift/legacy.py:1513 checks every tag of an upload against that list
     p = jobs(text())['publish']
-    assert 'linux_armv6l' in p
+    assert 'linux_armv6l' not in p and 'rm ' not in p
 
 
 def test_every_action_is_pinned_to_a_commit():
