@@ -91,7 +91,7 @@ mutant "a reset queued inside a connect's writes clears them" \
 mutant "every queued reset is void" \
 	's/return e->writes_open \? e->gen - 1 : e->gen;/return e->gen - 1;/'
 mutant "a connect does not move the number" \
-	's/(int owed = e->reset_owed;\n\n\te->reset_owed = 0;\n\te->writes_open = 1;\n)\te->gen\+\+;\n/$1/'
+	's/(int owed = e->reset_owed;\n\n\te->reset_owed = 0;\n\te->writes_open = 1;\n\te->writes_live = 0;\n)\te->gen\+\+;\n/$1/'
 mutant "a connect does not run the reset that is owed" \
 	's/return owed;/return 0;/'
 mutant "a connect clears with nothing owed" \
@@ -101,15 +101,35 @@ mutant "a reset the connect ran is still owed" \
 mutant "a connect's settings do not wait for their join" \
 	's/\te->writes_open = 1;\n//'
 mutant "a setting written one request at a time never begins a connect" \
-	's/if \(e->writes_open\)\n\t\treturn 0;\n\treturn rtw_sec_connect_begin\(e\) && !live;/return 0;/'
+	's/\tif \(e->writes_open\)\n\t\treturn 0;\n(\towed = rtw_sec_connect_begin\(e\);)/\treturn 0;\n$1/'
 mutant "every setting written begins a connect and runs what is owed" \
-	's/if \(e->writes_open\)\n\t\treturn 0;\n(\treturn rtw_sec_connect_begin\(e\) && !live;)/$1/'
+	's/\tif \(e->writes_open\)\n\t\treturn 0;\n(\towed = rtw_sec_connect_begin\(e\);)/$1/'
 mutant "a setting on a live link runs what is owed" \
-	's/return rtw_sec_connect_begin\(e\) && !live;/return rtw_sec_connect_begin(e);/'
+	's/return owed && !live;/return owed;/'
 mutant "a setting on a live link leaves what is owed to run later" \
-	's/return rtw_sec_connect_begin\(e\) && !live;/if (live)\n\t\treturn 0;\n\treturn rtw_sec_connect_begin(e);/'
+	's/(\towed = rtw_sec_connect_begin\(e\);)/\tif (live)\n\t\treturn 0;\n$1/'
+mutant "a setting on a live link is never that link's" \
+	's/\te->writes_live = !!live;\n//'
+mutant "every setting is the live link's" \
+	's/e->writes_live = !!live;/e->writes_live = 1;/'
+mutant "a live link's own settings outlive it" \
+	's/\tif \(e->writes_live\) \{\n.*?\n\t\}\n//s'
+mutant "a live link's own settings wait for a join after it ended" \
+	's/(\tif \(e->writes_live\) \{\n\t\t\/\*[^\n]*\n)\t\te->writes_open = 0;\n/$1/'
+mutant "a live link that ended still marks the settings its own" \
+	's/(\t\te->writes_open = 0;\n)\t\te->writes_live = 0;\n/$1/'
+mutant "a join request that ends the link leaves the settings that link's" \
+	's/(rtw_sec_link_left\(struct rtw_sec_epoch \*e\)\n\{\n)\te->writes_live = 0;\n/$1/'
+mutant "a connect's writes are a live link's" \
+	's/(\te->writes_open = 1;\n)\te->writes_live = 0;\n/$1/'
+mutant "a join asked for leaves the settings the live link's" \
+	's/(!e->writes_open;\n\n\te->reset_owed = 0;\n)\te->writes_live = 0;\n/$1/'
+mutant "a join issued leaves the settings the live link's" \
+	's/(\te->writes_open = 0;\n)\te->writes_live = 0;\n(\te->gen\+\+;)/$1$2/'
+mutant "a connect that gave up leaves the settings the live link's" \
+	's/(\t\treturn 0;\n\te->writes_open = 0;\n)\te->writes_live = 0;\n/$1/'
 mutant "a join asked for does not move the number" \
-	's/(!e->writes_open;\n\n\te->reset_owed = 0;\n)\te->gen\+\+;\n/$1/'
+	's/(!e->writes_open;\n\n\te->reset_owed = 0;\n\te->writes_live = 0;\n)\te->gen\+\+;\n/$1/'
 mutant "a join asked for leaves the reset owed" \
 	's/(!e->writes_open;\n\n)\te->reset_owed = 0;\n/$1/'
 mutant "a join the user asks for never clears" \
@@ -121,11 +141,11 @@ mutant "a join the user asks for clears with nothing owed" \
 mutant "a join the user asks for clears a connect's settings" \
 	's/ && !e->writes_open;/;/'
 mutant "a join issued does not move the number" \
-	's/(\te->writes_open = 0;\n)\te->gen\+\+;\n/$1/'
+	's/(\te->writes_open = 0;\n\te->writes_live = 0;\n)\te->gen\+\+;\n/$1/'
 mutant "a join issued leaves the reset owed" \
 	's/(rtw_sec_join_issued\(struct rtw_sec_epoch \*e\)\n\{\n)\te->reset_owed = 0;\n/$1/'
 mutant "a join issued leaves the connect's writes open" \
-	's/\te->writes_open = 0;\n//'
+	's/(rtw_sec_join_issued\(struct rtw_sec_epoch \*e\)\n\{\n\te->reset_owed = 0;\n)\te->writes_open = 0;\n/$1/'
 mutant "a join issued is not remembered" \
 	's/\te->join_gen = e->gen;\n//'
 mutant "a failed join clears whatever is in place" \
@@ -137,9 +157,9 @@ mutant "a failed join that cleared leaves the reset owed" \
 mutant "a connect that gave up leaves its settings waiting" \
 	's/(static inline int rtw_sec_connect_abandoned\(struct rtw_sec_epoch \*e\)\n\{\n\tif \(!e->writes_open\)\n\t\treturn 0;\n)\te->writes_open = 0;\n/$1/'
 mutant "a connect that gave up clears nothing" \
-	's/(\te->writes_open = 0;\n\te->reset_owed = 0;\n)\treturn 1;/$1\treturn 0;/'
+	's/(\te->writes_live = 0;\n\te->reset_owed = 0;\n)\treturn 1;/$1\treturn 0;/'
 mutant "a connect that gave up leaves a reset owed" \
-	's/\te->writes_open = 0;\n\te->reset_owed = 0;\n\treturn 1;/\te->writes_open = 0;\n\treturn 1;/'
+	's/(\te->writes_live = 0;\n)\te->reset_owed = 0;\n(\treturn 1;)/$1$2/'
 mutant "giving up clears with no connect writing" \
 	's/\tif \(!e->writes_open\)\n\t\treturn 0;\n\te->writes_open = 0;/\te->writes_open = 0;/'
 mutant "a join without a BSS ends a newer connect too" \

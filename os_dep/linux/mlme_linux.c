@@ -259,6 +259,22 @@ void rtw_sec_next_setting(_adapter *adapter)
 }
 
 /*
+ * The user asks for a join on another network while a link is up, and the
+ * request is about to end that link itself: the settings written on it are
+ * the join's, not the link's, and the reset its end queues is void. Without
+ * this, they are the link's and go with it (rtw_sec_setting_begin()). Any
+ * context.
+ */
+void rtw_sec_leave_link(_adapter *adapter)
+{
+	_irqL irqL;
+
+	_enter_critical_bh(&adapter->security_key_mutex, &irqL);
+	rtw_sec_link_left(&adapter->sec_epoch);
+	_exit_critical_bh(&adapter->security_key_mutex, &irqL);
+}
+
+/*
  * A join is asked for (issued: its command is being built) on the settings
  * in place. A reset queued before this is void: where the station was still
  * linked, the disconnect inside the join queued it after the settings were

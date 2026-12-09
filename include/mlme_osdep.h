@@ -25,6 +25,7 @@ void rtw_reset_securitypriv(_adapter *adapter, u32 stamp);
 u32 rtw_sec_reset_stamp(_adapter *adapter);
 void rtw_sec_next_assoc(_adapter *adapter);
 void rtw_sec_next_setting(_adapter *adapter);
+void rtw_sec_leave_link(_adapter *adapter);
 void rtw_sec_join_begin(_adapter *adapter, bool issued);
 void rtw_sec_join_by_user(_adapter *adapter);
 void rtw_sec_join_failed(_adapter *adapter);

@@ -46,6 +46,12 @@ call rtw_sec_join_by_user\(padapter\); before rtw_do_join\(|->to_join = _TRUE
 in core/rtw_ioctl_set.c rtw_set_802_11_connect
 call rtw_sec_join_by_user\(padapter\); before rtw_do_join\(|->to_join = _TRUE
 
+rule a join request that ends the link in place says first that the settings written on that link are the join's
+in core/rtw_ioctl_set.c rtw_set_802_11_bssid
+call rtw_sec_leave_link\(padapter\); before rtw_disassoc_cmd\(
+in core/rtw_ioctl_set.c rtw_set_802_11_ssid
+call rtw_sec_leave_link\(padapter\); before rtw_disassoc_cmd\(
+
 rule every reset of the security state runs inside security_key_mutex, where the epoch decides it
 in os_dep/linux/mlme_linux.c
 held rtw_sec_state_reset\([A-Za-z_][A-Za-z0-9_]*\); => _enter_critical_bh\(&[a-z_]*adapter->security_key_mutex, &irqL\); => _exit_critical_bh\(&[a-z_]*adapter->security_key_mutex, &irqL\);

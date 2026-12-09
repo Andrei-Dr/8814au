@@ -260,6 +260,66 @@ static void test_fixed(void)
 	rtw_sec_join_issued(&e);
 	s = rtw_sec_reset_queued(&e);
 	CHECK(rtw_sec_setting_begin(&e, 0));
+	/*
+	 * A setting the live link takes is that link's until a join asked for
+	 * on it says otherwise: the link ends with no join (lost, or the user
+	 * disconnects), and its reset is due. The settings it carried are not a
+	 * next connect's waiting for their join, and do not outlive the link.
+	 */
+	memset(&e, 0, sizeof(e));
+	rtw_sec_join_issued(&e);
+	CHECK(!rtw_sec_setting_begin(&e, 1));
+	s = rtw_sec_reset_queued(&e);
+	CHECK(!e.writes_open);
+	CHECK(rtw_sec_reset_due(&e, s));
+	CHECK(!e.reset_owed);
+	/* the next connect's first setting comes before that reset's turn: it runs there, and the queued one is void */
+	memset(&e, 0, sizeof(e));
+	rtw_sec_join_issued(&e);
+	CHECK(!rtw_sec_setting_begin(&e, 1));
+	CHECK(!rtw_sec_setting_begin(&e, 1));
+	s = rtw_sec_reset_queued(&e);
+	CHECK(rtw_sec_setting_begin(&e, 0));
+	CHECK(!e.reset_owed && e.writes_open);
+	CHECK(!rtw_sec_reset_due(&e, s));
+	/* a join the user asks for with nothing written since, before that reset's turn: it clears there */
+	memset(&e, 0, sizeof(e));
+	rtw_sec_join_issued(&e);
+	CHECK(!rtw_sec_setting_begin(&e, 1));
+	s = rtw_sec_reset_queued(&e);
+	CHECK(rtw_sec_join_asked(&e, 1));
+	CHECK(!rtw_sec_reset_due(&e, s));
+	/*
+	 * Settings the live link takes for a join the user then asks for on
+	 * another network (a key, then a set-SSID): the request ends the link
+	 * itself, and says so first. The reset that end queues is void, and the
+	 * join goes out on those settings.
+	 */
+	memset(&e, 0, sizeof(e));
+	rtw_sec_join_issued(&e);
+	CHECK(!rtw_sec_setting_begin(&e, 1));
+	CHECK(!rtw_sec_setting_begin(&e, 1));
+	rtw_sec_link_left(&e);
+	s = rtw_sec_reset_queued(&e);
+	CHECK(e.writes_open);
+	CHECK(!rtw_sec_join_asked(&e, 1));
+	CHECK(!rtw_sec_reset_due(&e, s));
+	CHECK(!e.reset_owed);
+	/* a join asked for on them makes them its own: a reset queued after that is void too */
+	memset(&e, 0, sizeof(e));
+	rtw_sec_join_issued(&e);
+	CHECK(!rtw_sec_setting_begin(&e, 1));
+	CHECK(!rtw_sec_join_asked(&e, 0));
+	s = rtw_sec_reset_queued(&e);
+	CHECK(!rtw_sec_reset_due(&e, s));
+	/* a cfg80211 connect's writes are never a live link's */
+	memset(&e, 0, sizeof(e));
+	rtw_sec_join_issued(&e);
+	CHECK(!rtw_sec_setting_begin(&e, 1));
+	CHECK(!rtw_sec_connect_begin(&e));
+	s = rtw_sec_reset_queued(&e);
+	CHECK(e.writes_open);
+	CHECK(!rtw_sec_reset_due(&e, s));
 
 	/* with nothing written since the link ended, the user's join clears: the settings are the old link's */
 	memset(&e, 0, sizeof(e));
@@ -387,7 +447,7 @@ static void test_random(unsigned long rounds)
 	u32 stamp[MAX_PENDING];
 	unsigned long hands_at[MAX_PENDING], hands = 0, join_hands = 0, ask_hands = 0;
 	int void_at[MAX_PENDING];	/* queued while a connect's settings waited for their join */
-	int pending = 0, owed = 0, writes = 0, by_user, live;
+	int pending = 0, owed = 0, writes = 0, wlive = 0, by_user, live;
 	unsigned long r;
 
 	memset(&e, 0, sizeof(e));
@@ -396,11 +456,16 @@ static void test_random(unsigned long rounds)
 	e.ask_gen = e.gen;
 
 	for (r = 0; r < rounds; r++) {
-		switch (rnd() % 10) {
+		switch (rnd() % 11) {
 		case 0: /* a disconnect queues a reset */
 			if (pending == MAX_PENDING)
 				break;
 			stamp[pending] = rtw_sec_reset_queued(&e);
+			if (wlive) {
+				/* the live link's own writes end with it */
+				writes = 0;
+				wlive = 0;
+			}
 			hands_at[pending] = hands;
 			void_at[pending] = writes;
 			pending++;
@@ -424,6 +489,7 @@ static void test_random(unsigned long rounds)
 			CHECK(rtw_sec_connect_begin(&e) == owed);
 			owed = 0;
 			writes = 1;
+			wlive = 0;
 			hands++;
 			break;
 		case 3: /* a join is asked for, by the user or by the driver */
@@ -431,6 +497,7 @@ static void test_random(unsigned long rounds)
 			by_user = rnd() & 1;
 			CHECK(rtw_sec_join_asked(&e, by_user) == (by_user && owed && !writes));
 			owed = 0;
+			wlive = 0;
 			hands++;
 			ask_hands = hands;
 			break;
@@ -439,6 +506,7 @@ static void test_random(unsigned long rounds)
 			if (writes) {
 				owed = 0;
 				writes = 0;
+				wlive = 0;
 			}
 			break;
 		case 9: /* the join that was asked for finds no BSS */
@@ -446,12 +514,14 @@ static void test_random(unsigned long rounds)
 			if (writes && ask_hands == hands) {
 				owed = 0;
 				writes = 0;
+				wlive = 0;
 			}
 			break;
 		case 4: /* a join is issued */
 			rtw_sec_join_issued(&e);
 			owed = 0;
 			writes = 0;
+			wlive = 0;
 			hands++;
 			join_hands = hands;
 			break;
@@ -461,8 +531,13 @@ static void test_random(unsigned long rounds)
 			if (!writes) {
 				owed = 0;
 				writes = 1;
+				wlive = live;
 				hands++;
 			}
+			break;
+		case 10: /* the user's join request ends the live link itself */
+			rtw_sec_link_left(&e);
+			wlive = 0;
 			break;
 		case 5: /* the issued join could not start */
 			if (join_hands == hands) {
@@ -475,6 +550,7 @@ static void test_random(unsigned long rounds)
 		}
 		CHECK(e.reset_owed == owed);
 		CHECK(e.writes_open == writes);
+		CHECK(e.writes_live == wlive);
 	}
 }
 
