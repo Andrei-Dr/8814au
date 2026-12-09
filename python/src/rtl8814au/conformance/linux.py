@@ -192,20 +192,28 @@ def capture(ifname, max_frames, wait_s):
     s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(ETH_P_ALL))
     try:
         s.bind((ifname, ETH_P_ALL))
-        buf, out, end = bytearray(1 << 16), [], time.monotonic() + wait_s
-        while len(out) < max_frames:
-            left = end - time.monotonic()
-            if left <= 0:
-                break
-            s.settimeout(left)
-            try:
-                n = s.recv_into(buf, len(buf), socket.MSG_TRUNC)
-            except socket.timeout:
-                break
-            out.append((bytes(buf[:min(n, len(buf))]), n, time.monotonic_ns()))
-        return out
+        return _recv(s, max_frames, time.monotonic() + wait_s)
     finally:
         s.close()
+
+
+def _recv(s, max_frames, end):
+    """capture's loop, a function of its own: on CPython 3.12 and 3.13 the closing jump of a loop inside a
+    try/finally lies outside the try's exception table entry, so an interrupt landing there would skip the close;
+    the call is covered."""
+    import time
+    buf, out = bytearray(1 << 16), []
+    while len(out) < max_frames:
+        left = end - time.monotonic()
+        if left <= 0:
+            break
+        s.settimeout(left)
+        try:
+            n = s.recv_into(buf, len(buf), socket.MSG_TRUNC)
+        except socket.timeout:
+            break
+        out.append((bytes(buf[:min(n, len(buf))]), n, time.monotonic_ns()))
+    return out
 
 
 # -- ethtool ------------------------------------------------------------------------------------------------
