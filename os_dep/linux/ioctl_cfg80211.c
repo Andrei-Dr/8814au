@@ -2250,6 +2250,21 @@ addkey_end:
 
 }
 
+/*
+ * Is @ndev the monitor vif (iw phy ... interface add ... type monitor)? Its
+ * private data is the adapter of the interface it was added to, so an op that
+ * takes its adapter from the netdev it is called with would act on that
+ * interface, not on the vif. An op that cannot work on the vif asks this
+ * before anything else and refuses, and one that reads what only an
+ * interface with a link has (keys, stations) answers that the vif has none.
+ */
+static bool rtw_cfg80211_ndev_is_mon_vif(struct net_device *ndev)
+{
+	_adapter *padapter = (_adapter *)rtw_netdev_priv(ndev);
+
+	return ndev == rcu_access_pointer(adapter_wdev_data(padapter)->pmon_ndev);
+}
+
 static int cfg80211_rtw_get_key(struct wiphy *wiphy, struct net_device *ndev
 #if RTW_KEY_OPS_HAVE_LINK_ID
 	, int link_id
@@ -5120,6 +5135,10 @@ static int cfg80211_rtw_set_power_mgmt(struct wiphy *wiphy,
 	_adapter *padapter = (_adapter *)rtw_netdev_priv(ndev);
 	struct rtw_wdev_priv *rtw_wdev_priv = adapter_wdev_data(padapter);
 
+	/* power save is a station's, toward its AP: the vif has none, and must not set the interface's */
+	if (rtw_cfg80211_ndev_is_mon_vif(ndev))
+		return -EOPNOTSUPP;
+
 	RTW_INFO(FUNC_NDEV_FMT" enabled:%u, timeout:%d\n", FUNC_NDEV_ARG(ndev),
 		enabled, timeout);
 
@@ -7878,6 +7897,17 @@ static s32 cfg80211_rtw_remain_on_channel(struct wiphy *wiphy,
 	wdev = ndev_to_wdev(ndev);
 #endif
 
+	/*
+	 * Not for the monitor vif: the request would abort the interface's
+	 * scan, turn on its P2P role and take the radio off its channel, and
+	 * the vif's wireless device would be kept for the report at the end,
+	 * past a delete of the vif.
+	 */
+	if (wdev_to_ndev(wdev) && rtw_cfg80211_ndev_is_mon_vif(wdev_to_ndev(wdev))) {
+		err = -EOPNOTSUPP;
+		goto exit;
+	}
+
 	pwdev_priv = adapter_wdev_data(padapter);
 	pwdinfo = &padapter->wdinfo;
 	pcfg80211_wdinfo = &padapter->cfg80211_wdinfo;
@@ -8021,6 +8051,12 @@ static s32 cfg80211_rtw_cancel_remain_on_channel(struct wiphy *wiphy,
 	padapter = (_adapter *)rtw_netdev_priv(ndev);
 	wdev = ndev_to_wdev(ndev);
 #endif
+
+	/* the vif has none to cancel (it is refused one), and must not cancel the interface's */
+	if (wdev_to_ndev(wdev) && rtw_cfg80211_ndev_is_mon_vif(wdev_to_ndev(wdev))) {
+		err = -EOPNOTSUPP;
+		goto exit;
+	}
 
 	pwdev_priv = adapter_wdev_data(padapter);
 	pwdinfo = &padapter->wdinfo;
@@ -11053,6 +11089,10 @@ int cfg80211_rtw_external_auth(struct wiphy *wiphy, struct net_device *dev,
 	struct cfg80211_external_auth_params *params)
 {
 	struct rtw_external_auth_params p;
+
+	/* the result of an authentication is for the interface that authenticates, never the vif */
+	if (rtw_cfg80211_ndev_is_mon_vif(dev))
+		return -EOPNOTSUPP;
 
 	RTW_INFO(FUNC_NDEV_FMT"\n", FUNC_NDEV_ARG(dev));
 

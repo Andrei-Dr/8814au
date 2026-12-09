@@ -58,6 +58,19 @@
 #      down, or after it and is refused. rtw_wdev_alloc() opens the interface
 #      again; nothing else writes the flag.
 #
+# The private data of the vif's netdev is the adapter of the interface it was
+# added to, so an op of cfg80211 that takes its adapter from the netdev or
+# the wireless device it is called with acts on that interface. cfg80211
+# itself (read in 6.1) stops most ops for a monitor interface; these it lets
+# through, and each must answer the vif before it calls anything or writes
+# through a pointer:
+#  10. remain_on_channel, cancel_remain_on_channel, external_auth and
+#      set_power_mgmt would change the interface (its scan, its P2P role, the
+#      radio's channel, its authentication state, its power save): refused
+#      with -EOPNOTSUPP, the answer a scan and a type change on the vif get.
+#      The test is rtw_cfg80211_ndev_is_mon_vif(), the netdev against
+#      pmon_ndev.
+#
 # Environment: ROOT (the driver source tree, default ../..), so that the
 # negative tests can run the audit on scratch trees.
 set -u
@@ -65,6 +78,34 @@ LC_ALL=C
 export LC_ALL
 
 here=$(cd "$(dirname "$0")" && pwd) || exit 2
+
+# The ops of rule 10.
+VIF_REFUSED="remain_on_channel cancel_remain_on_channel external_auth set_power_mgmt"
+
+# vif_answered <function> <errno> <file>: the function answers the monitor vif
+# with -<errno>, and before that test nothing is called but the accessors
+# that lead from the request to the adapter, and nothing is stored through a
+# pointer.
+vif_answered() {
+	awk -v fn="$1" -v er="$2" '
+	function pure(s,    name) {
+		while (match(s, /[A-Za-z_][A-Za-z0-9_]*\(/)) {
+			name = substr(s, RSTART, RLENGTH - 1)
+			s = substr(s, RSTART + RLENGTH)
+			if (name !~ /^(rtw_netdev_priv|wdev_to_ndev|ndev_to_wdev|wiphy_to_adapter|wiphy_to_pd_wdev|adapter_wdev_data|ieee80211_frequency_to_channel|defined|KERNEL_VERSION)$/)
+				return 0
+		}
+		return 1
+	}
+	!p && $0 ~ ("^(static )?(int|s32)[ \t]+" fn "\\(") { p = 1; next }
+	p == 1 && /^\{/ { p = 2; next }
+	p == 2 && /^}/ { exit }
+	p == 2 && !t && /rtw_cfg80211_ndev_is_mon_vif\(/ { t = NR; next }
+	p == 2 && !t && /^[ \t]*(\/\*|\*|#)/ { next }
+	p == 2 && !t && (!pure($0) || /->[][A-Za-z0-9_.]+[ \t]*(=[^=]|\+\+|--|[-+|&]=)/) { early = 1 }
+	p == 2 && t && NR <= t + 2 && /^[ \t]+(return|err =|ret =) -[A-Z]+;$/ { n++; if ($0 ~ ("-" er ";$")) e = NR }
+	END { exit !(t && !early && e && n == 1) }' "$3"
+}
 
 audit() {
 	root=$1
@@ -189,6 +230,22 @@ audit() {
 		echo "mon_vif_closed must be set by rtw_wdev_unregister(), cleared by rtw_wdev_alloc() and tested by the add of a vif, and used nowhere else ($n uses, want 3)"
 		bad=1
 	}
+
+	# 10. the ops that would change the interface through the vif refuse it first
+	awk '/^static bool rtw_cfg80211_ndev_is_mon_vif\(struct net_device \*ndev\)$/ { p = 1; next }
+	     p && /^\t_adapter \*padapter = \(_adapter \*\)rtw_netdev_priv\(ndev\);$/ { a = NR }
+	     p && /^\treturn ndev == rcu_access_pointer\(adapter_wdev_data\(padapter\)->pmon_ndev\);$/ { r = NR }
+	     p && /^}/ { exit }
+	     END { exit !(a && r > a) }' "$cfg" || {
+		echo "ioctl_cfg80211.c: rtw_cfg80211_ndev_is_mon_vif() must compare the netdev with pmon_ndev of the adapter it points at"
+		bad=1
+	}
+	for op in $VIF_REFUSED; do
+		vif_answered "cfg80211_rtw_$op" EOPNOTSUPP "$cfg" || {
+			echo "ioctl_cfg80211.c: cfg80211_rtw_$op() must refuse the monitor vif with -EOPNOTSUPP before it calls anything or writes through a pointer"
+			bad=1
+		}
+	done
 
 	# 4. the vif brought up beside an interface that is not in monitor mode
 	awk '/^static int rtw_cfg80211_monitor_if_open\(struct net_device \*ndev\)$/ { p = 1; next }
@@ -317,6 +374,17 @@ selftest() {
 	neg "a request on the vif opens and retypes the interface" $C 's/\tif \(ndev == rcu_access_pointer\(adapter_wdev_data\(padapter\)->pmon_ndev\)\) \{\n\t\tif \(type != NL80211_IFTYPE_MONITOR\) \{\n\t\t\tret = -EOPNOTSUPP;\n\t\t\} else \{\n[^\n]*\n[^\n]*\n\t\t\}\n\t\tgoto exit;\n\t\}\n//'
 	neg "the vif takes any type" $C 's/(\tif \(ndev == rcu_access_pointer\(adapter_wdev_data\(padapter\)->pmon_ndev\)\) \{\n)\t\tif \(type != NL80211_IFTYPE_MONITOR\) \{\n\t\t\tret = -EOPNOTSUPP;\n\t\t\} else \{\n/$1\t\t{\n/'
 	neg "a request on the vif is answered after the interface was opened" $C 's/(\tif \(ndev == rcu_access_pointer\(adapter_wdev_data\(padapter\)->pmon_ndev\)\) \{\n\t\tif \(type != NL80211_IFTYPE_MONITOR\) \{\n\t\t\tret = -EOPNOTSUPP;\n\t\t\} else \{\n[^\n]*\n[^\n]*\n\t\t\}\n\t\tgoto exit;\n\t\}\n)(.*?netdev_open\(ndev\) != 0\) \{\n.*?\n\t\}\n)/$2$1/s'
+	neg "the vif test asks about the interface's own netdev" $C 's/\treturn ndev == rcu_access_pointer\(adapter_wdev_data\(padapter\)->pmon_ndev\);/\treturn ndev == padapter->pnetdev \&\& rcu_access_pointer(adapter_wdev_data(padapter)->pmon_ndev);/'
+	neg "the vif test says yes to every netdev while a vif exists" $C 's/\treturn ndev == rcu_access_pointer\(adapter_wdev_data\(padapter\)->pmon_ndev\);/\treturn rcu_access_pointer(adapter_wdev_data(padapter)->pmon_ndev) != NULL;/'
+	neg "a power save request on the vif sets the interface's" $C 's/\tif \(rtw_cfg80211_ndev_is_mon_vif\(ndev\)\)\n\t\treturn -EOPNOTSUPP;\n\n(\tRTW_INFO\(FUNC_NDEV_FMT" enabled:%u)/$1/'
+	neg "a power save request on the vif is called a bad argument" $C 's/(\tif \(rtw_cfg80211_ndev_is_mon_vif\(ndev\)\)\n\t\treturn )-EOPNOTSUPP(;\n\n\tRTW_INFO\(FUNC_NDEV_FMT" enabled:%u)/$1-EINVAL$2/'
+	neg "the interface's power save is set before the vif is asked about" $C 's/(\tif \(rtw_cfg80211_ndev_is_mon_vif\(ndev\)\)\n\t\treturn -EOPNOTSUPP;\n\n)(\tRTW_INFO\(FUNC_NDEV_FMT" enabled:%u[^\n]*\n[^\n]*\n\n)(\trtw_wdev_priv->power_mgmt = enabled;\n)/$3$1$2/'
+	neg "a remain-on-channel request on the vif takes the interface off its channel" $C 's/\tif \(wdev_to_ndev\(wdev\) && rtw_cfg80211_ndev_is_mon_vif\(wdev_to_ndev\(wdev\)\)\) \{\n\t\terr = -EOPNOTSUPP;\n\t\tgoto exit;\n\t\}\n\n(\tpwdev_priv = adapter_wdev_data\(padapter\);\n\tpwdinfo = &padapter->wdinfo;\n\tpcfg80211_wdinfo = &padapter->cfg80211_wdinfo;\n#ifdef CONFIG_CONCURRENT_MODE)/$1/'
+	neg "a remain-on-channel request on the vif aborts the interface's scan before it is refused" $C 's/(\tif \(wdev_to_ndev\(wdev\) && rtw_cfg80211_ndev_is_mon_vif\(wdev_to_ndev\(wdev\)\)\) \{\n\t\terr = -EOPNOTSUPP;\n\t\tgoto exit;\n\t\}\n\n\tpwdev_priv = adapter_wdev_data\(padapter\);\n\tpwdinfo = &padapter->wdinfo;\n\tpcfg80211_wdinfo = &padapter->cfg80211_wdinfo;\n#ifdef CONFIG_CONCURRENT_MODE)/\trtw_scan_abort(padapter);\n$1/'
+	neg "a remain-on-channel request on the vif is not answered: the function goes on" $C 's/(\tif \(wdev_to_ndev\(wdev\) && rtw_cfg80211_ndev_is_mon_vif\(wdev_to_ndev\(wdev\)\)\) \{\n)\t\terr = -EOPNOTSUPP;\n\t\tgoto exit;\n(\t\}\n\n\tpwdev_priv = adapter_wdev_data\(padapter\);\n\tpwdinfo = &padapter->wdinfo;\n\tpcfg80211_wdinfo = &padapter->cfg80211_wdinfo;\n#ifdef CONFIG_CONCURRENT_MODE)/$1$2/'
+	neg "a cancel on the vif cancels the interface's remain-on-channel" $C 's/\tif \(wdev_to_ndev\(wdev\) && rtw_cfg80211_ndev_is_mon_vif\(wdev_to_ndev\(wdev\)\)\) \{\n\t\terr = -EOPNOTSUPP;\n\t\tgoto exit;\n\t\}\n\n(\tpwdev_priv = adapter_wdev_data\(padapter\);\n\tpwdinfo = &padapter->wdinfo;\n\tpcfg80211_wdinfo = &padapter->cfg80211_wdinfo;\n\n\tRTW_INFO\(FUNC_ADPT_FMT"%s cookie)/$1/'
+	neg "an authentication result on the vif reaches the interface" $C 's/\tif \(rtw_cfg80211_ndev_is_mon_vif\(dev\)\)\n\t\treturn -EOPNOTSUPP;\n\n(\tRTW_INFO\(FUNC_NDEV_FMT"\\n", FUNC_NDEV_ARG\(dev\)\);\n\n\t_rtw_memset\(&p, 0, sizeof\(p\)\);)/$1/'
+	neg "an authentication result on the vif is handed on before the vif is asked about" $C 's/(\tif \(rtw_cfg80211_ndev_is_mon_vif\(dev\)\)\n\t\treturn -EOPNOTSUPP;\n\n)(\tRTW_INFO\(FUNC_NDEV_FMT"\\n", FUNC_NDEV_ARG\(dev\)\);\n\n\t_rtw_memset\(&p, 0, sizeof\(p\)\);)/\trtw_cfg80211_external_auth_status(wiphy, dev, NULL);\n$1$2/'
 	S=core/rtw_ioctl_set.c
 	neg "the interface leaving monitor mode is not told to the vif" $S 's/\t\tif \(was_monitor != is_monitor\)\n\t\t\trtw_cfg80211_mon_vif_primary_mode\(padapter, is_monitor\);\n//'
 	neg "the vif is told on every change of the mode" $S 's/\t\tif \(was_monitor != is_monitor\)\n(\t\t\trtw_cfg80211_mon_vif_primary_mode\(padapter, is_monitor\);\n)/$1/'
@@ -329,5 +397,5 @@ selftest() {
 
 case ${1:-} in
 --selftest) selftest ;;
-*) audit "${ROOT:-$here/../..}" && echo "mon-vif-rx-audit: the accessors, the reader, the hand-over, both teardown paths, the closed interface and the notices hold" ;;
+*) audit "${ROOT:-$here/../..}" && echo "mon-vif-rx-audit: the accessors, the reader, the hand-over, both teardown paths, the closed interface, the ops refused on the vif and the notices hold" ;;
 esac
