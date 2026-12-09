@@ -72,6 +72,22 @@ def _runtime(text, start):
     return None
 
 
+def _cipher_selectors(root):
+    """{WLAN_CIPHER_SUITE_X: 'oo-oo-oo:t'} for each suite the driver source #defines itself (the kernel's
+    include/linux/ieee80211.h defines the others): the value is OUI << 8 | suite type (IEEE 802.11-2020, Table 9-180)."""
+    out = {}
+    for rel in ctext.source_files(root):
+        raw = ctext.read(root, rel)
+        if 'WLAN_CIPHER_SUITE_' not in raw:
+            continue
+        for m in re.finditer(r'^\s*#\s*define\s+(WLAN_CIPHER_SUITE_\w+)\s+0x([0-9a-fA-F]{8})\b', raw, re.M):
+            v = int(m.group(2), 16)
+            sel = '%02x-%02x-%02x:%d' % (v >> 24, (v >> 16) & 0xff, (v >> 8) & 0xff, v & 0xff)
+            if out.setdefault(m.group(1), sel) != sel:
+                raise FactsError('%s: %s is defined twice with different values' % (rel, m.group(1)))
+    return out
+
+
 MONITOR_VIF = 'rtw_cfg80211_add_monitor_if'
 
 
@@ -105,6 +121,7 @@ def generate(root, names):
     if not ops:
         raise FactsError('%s: rtw_cfg80211_ops has no members' % CFG)
 
+    selectors = _cipher_selectors(root)
     a, b = _initializer(text, r'const\s+u32', 'rtw_cipher_suites')
     ciphers = []
     off = a
@@ -113,7 +130,8 @@ def generate(root, names):
             for m in re.finditer(r'\b\w+\b', line):
                 if not m.group(0).startswith('WLAN_CIPHER_SUITE_'):
                     raise FactsError('%s: %s in rtw_cipher_suites is not a WLAN_CIPHER_SUITE_*' % (CFG, m.group(0)))
-                ciphers.append({'name': m.group(0), 'guard': g(off + m.start())})
+                ciphers.append({'name': m.group(0), 'guard': g(off + m.start()),
+                                'selector': selectors.get(m.group(0))})
         off += len(line) + 1
 
     out = {'interface_modes': [], 'software_iftypes': [], 'flags': [], 'features': []}

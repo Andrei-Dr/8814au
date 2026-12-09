@@ -228,6 +228,16 @@ class CipherNames(unittest.TestCase):
         e = closure.check(CAT, mp, self.facts(['WLAN_CIPHER_SUITE_CCMP', 'WLAN_CIPHER_SUITE_GCMP']), NAMES, {}, '1.0')[0]
         self.assertTrue(any('WLAN_CIPHER_SUITE_GCMP' in x and 'selector' in x for x in e), e)
 
+    def test_a_selector_the_driver_defines_is_the_maps(self):
+        # the driver's own #define of a suite (WLAN_CIPHER_SUITE_SMS4) is the source the map row must equal
+        f = copy.deepcopy(FACTS)
+        f['nl80211']['ciphers'] = [{'name': 'WLAN_CIPHER_SUITE_SMS4', 'selector': '00-14-72:1'}]
+        mp = dict(MAP, ciphers={'WLAN_CIPHER_SUITE_SMS4': '00-14-72:1'})
+        self.assertEqual(closure.check(CAT, mp, f, NAMES, {}, '1.0')[0], [])
+        mp = dict(MAP, ciphers={'WLAN_CIPHER_SUITE_SMS4': '00-14-72:2'})
+        e = closure.check(CAT, mp, f, NAMES, {}, '1.0')[0]
+        self.assertTrue(any('WLAN_CIPHER_SUITE_SMS4' in x and '00-14-72:1' in x for x in e), e)
+
 
 class Preconditions(unittest.TestCase):
     """x-preconditions name an interface type the driver sets and an op that takes that type."""

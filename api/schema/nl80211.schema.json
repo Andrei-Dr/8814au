@@ -26,7 +26,7 @@
     "wiphy_flags": {"type": "array", "items": {"$ref": "#/definitions/bit"}},
     "features": {"type": "array", "items": {"$ref": "#/definitions/bit"}},
     "ext_features": {"type": "array", "items": {"$ref": "#/definitions/named"}},
-    "ciphers": {"type": "array", "items": {"$ref": "#/definitions/named"}},
+    "ciphers": {"type": "array", "items": {"$ref": "#/definitions/cipher"}},
     "limits": {
       "type": "array",
       "items": {
@@ -72,6 +72,17 @@
   },
   "definitions": {
     "guard": {"type": "array", "items": {"type": "string"}},
+    "cipher": {
+      "type": "object",
+      "required": ["name", "guard", "selector"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {"type": "string", "pattern": "^WLAN_CIPHER_SUITE_[A-Z0-9_]+$"},
+        "guard": {"$ref": "#/definitions/guard"},
+        "selector": {"description": "OUI:type when the driver source #defines the suite itself, else null (the kernel defines it)",
+                     "type": ["string", "null"], "pattern": "^[0-9a-f]{2}-[0-9a-f]{2}-[0-9a-f]{2}:[0-9]+$"}
+      }
+    },
     "named": {
       "type": "object",
       "required": ["name", "guard"],

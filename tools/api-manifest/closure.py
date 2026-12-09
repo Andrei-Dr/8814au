@@ -159,6 +159,9 @@ def check(cat, mp, facts, names, pending, lock):
     for c in facts['nl80211'].get('ciphers', []):
         if c['name'] not in mp.get('ciphers', {}):
             errs.append('nl80211.map.json: the driver offers %s and ciphers has no suite selector for it' % c['name'])
+        elif c.get('selector') and mp['ciphers'][c['name']] != c['selector']:
+            errs.append('nl80211.map.json: ciphers says %s is %s; the driver source defines it as %s'
+                        % (c['name'], mp['ciphers'][c['name']], c['selector']))
     pend = {}
     for p in pending.get('pending', []):
         (k, v), = [(k, v) for k, v in p['requires'].items()]

@@ -115,6 +115,12 @@ class Nl80211(unittest.TestCase):
         with self.assertRaises(facts_nl80211.FactsError):
             self.gen(CFG.replace('BIT(NL80211_IFTYPE_MONITOR)', 'rtw_iftypes()'))
 
+    def test_a_cipher_the_driver_defines_carries_its_selector(self):
+        f = self.gen('#define WLAN_CIPHER_SUITE_SMS4\t\t0x00147201\n' + CFG)
+        self.assertEqual([(x['name'], x['selector']) for x in f['ciphers']],
+                         [('WLAN_CIPHER_SUITE_WEP40', None), ('WLAN_CIPHER_SUITE_CCMP', None),
+                          ('WLAN_CIPHER_SUITE_SMS4', '00-14-72:1')])
+
     def test_no_monitor_vif_function_means_no_vif_fact(self):
         self.assertIsNone(self.f['monitor_vif'])
 

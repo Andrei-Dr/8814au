@@ -623,27 +623,33 @@
   "ciphers": [
     {
       "name": "WLAN_CIPHER_SUITE_WEP40",
-      "guard": ["CONFIG_IOCTL_CFG80211"]
+      "guard": ["CONFIG_IOCTL_CFG80211"],
+      "selector": null
     },
     {
       "name": "WLAN_CIPHER_SUITE_WEP104",
-      "guard": ["CONFIG_IOCTL_CFG80211"]
+      "guard": ["CONFIG_IOCTL_CFG80211"],
+      "selector": null
     },
     {
       "name": "WLAN_CIPHER_SUITE_TKIP",
-      "guard": ["CONFIG_IOCTL_CFG80211"]
+      "guard": ["CONFIG_IOCTL_CFG80211"],
+      "selector": null
     },
     {
       "name": "WLAN_CIPHER_SUITE_CCMP",
-      "guard": ["CONFIG_IOCTL_CFG80211"]
+      "guard": ["CONFIG_IOCTL_CFG80211"],
+      "selector": null
     },
     {
       "name": "WLAN_CIPHER_SUITE_SMS4",
-      "guard": ["CONFIG_IOCTL_CFG80211", "CONFIG_WAPI_SUPPORT"]
+      "guard": ["CONFIG_IOCTL_CFG80211", "CONFIG_WAPI_SUPPORT"],
+      "selector": "00-14-72:1"
     },
     {
       "name": "WLAN_CIPHER_SUITE_AES_CMAC",
-      "guard": ["CONFIG_IOCTL_CFG80211", "CONFIG_IEEE80211W"]
+      "guard": ["CONFIG_IOCTL_CFG80211", "CONFIG_IEEE80211W"],
+      "selector": null
     }
   ],
   "limits": [
