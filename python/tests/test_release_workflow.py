@@ -165,3 +165,13 @@ def test_the_checks_run_the_tshark_oracle_and_the_mutants():
     assert re.search(r'apt-get install[^\n]*\btshark\b', check), check
     assert re.search(r'RTL8814AU_REQUIRE_TSHARK=1[^\n]*python -m pytest[^\n]*python/tests', check), check
     assert 'make -C tools/api-manifest-test mutants' in check, check
+
+
+def test_the_checks_install_what_the_radiotap_oracle_builds_with():
+    # the oracle builds the driver's own header builder (make rtap-vectors) and fails without a compiler: the check
+    # job names its toolchain instead of trusting whatever the runner image happens to carry
+    check = jobs(text())['check']
+    install = re.search(r'apt-get install[^\n]*', check)
+    assert install, check
+    for tool in ('make', 'gcc', 'libc6-dev', 'tshark'):
+        assert re.search(r'(?<![\w-])%s(?![\w-])' % re.escape(tool), install.group(0)), (tool, install.group(0))
