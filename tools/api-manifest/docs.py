@@ -466,6 +466,26 @@ INSTALL_FORMS = (
 PIP = re.compile(r'pip install [^`\n]*')
 
 
+OPTION_ROW = re.compile(r'^\| `(rtw_\w+)` \| ([^|]*) \|', re.M)
+PARAMS = 'api/params.json'
+
+
+def option_default_problems(params, rel, text):
+    """Each option-table row of a module parameter in TEXT starts its Default cell with the default PARAMS (the
+    generated api/params.json) gives that parameter."""
+    defaults = dict((p['name'], p['default']) for p in params['params'])
+    out = []
+    for m in OPTION_ROW.finditer(text):
+        n = text.count('\n', 0, m.start()) + 1
+        name, cell_text = m.group(1), m.group(2).strip()
+        if name not in defaults:
+            out.append('%s:%d: %s is not a module parameter of %s' % (rel, n, name, PARAMS))
+        elif cell_text.split(' ')[0] != defaults[name]:
+            out.append('%s:%d: %s: the default column says %r, %s says %s' % (rel, n, name, cell_text,
+                                                                             PARAMS, defaults[name]))
+    return out
+
+
 def install_problems(rel, text):
     """Every `pip install` of this package written in TEXT must be one of INSTALL_FORMS: from the repository
     (optionally pinned to a release tag), from a release's assets, or editable from a checkout. PyPI is not
@@ -569,6 +589,11 @@ def outputs(root):
         with open(os.path.join(root, OWED), encoding='utf-8') as f:
             owed = set(x['id'] for x in json.load(f)['owed'])
     problems = source_problems(cat, pending_ops(root), set(os.listdir(fx)) if os.path.isdir(fx) else set(), owed)
+    if os.path.isfile(os.path.join(root, PARAMS)) and os.path.isfile(os.path.join(root, 'README.md')):
+        with open(os.path.join(root, PARAMS), encoding='utf-8') as f:
+            params = json.load(f)
+        with open(os.path.join(root, 'README.md'), encoding='utf-8') as f:
+            problems += option_default_problems(params, 'README.md', f.read())
     for rel, text in guide_texts(root):
         problems += call_problems(cat, rel, text) + install_problems(rel, text)
     return [(API_MD, api_md(cat)), (AGENTS_MD, agents)], problems

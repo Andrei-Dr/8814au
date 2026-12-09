@@ -326,6 +326,28 @@ class ExampleSources(unittest.TestCase):
         self.assertTrue(self.problems(GEN, op='monitor.capture', pending=['monitor.capture']))
 
 
+class OptionDefaults(unittest.TestCase):
+    """README.md's option table: each row of a module parameter starts its Default cell with the default
+    api/params.json generates from the driver source (8814au.conf), so a changed default cannot leave it behind."""
+    PARAMS = {'params': [{'name': 'rtw_led_ctrl', 'default': '1'}, {'name': 'rtw_channel_plan', 'default': '0xFF'}]}
+
+    def problems(self, text):
+        return docs.option_default_problems(self.PARAMS, 'README.md', text)
+
+    def test_rows_that_match_pass(self):
+        self.assertEqual(self.problems('| `rtw_led_ctrl` | 1 | LED |\n| `rtw_channel_plan` | 0xFF (not set) | plan |\n'
+                                       '| `iw dev <if> set txpower auto` | auto | not a module option |\n'), [])
+
+    def test_a_default_the_source_does_not_have(self):
+        p = self.problems('| `rtw_led_ctrl` | 2 | LED |\n')
+        self.assertEqual(len(p), 1)
+        self.assertIn('README.md:1: rtw_led_ctrl', p[0])
+        self.assertIn("api/params.json says 1", p[0])
+
+    def test_a_row_of_a_parameter_the_source_does_not_have(self):
+        self.assertIn('rtw_gone', self.problems('| `rtw_gone` | 0 | removed |\n')[0])
+
+
 class Splice(unittest.TestCase):
     def test_replaces_only_between_markers(self):
         out = docs.splice(AGENTS, 'ops', 'NEW\n')

@@ -216,6 +216,9 @@ mutant "a guide gives a parameter both as --args and as a flag" docs/sdk/quickst
 mutant "a guide gives a flag a value of the wrong type" docs/sdk/quickstart.md \
 	's/^(## When something fails\n)/python -m rtl8814au iface.set_channel --dry-run --ifname wlan1 --freq abc\n\n$1/m' \
 	"is not of type integer"
+mutant "the README's option table keeps a default the source no longer has" README.md \
+	's/^(\| `rtw_led_ctrl` \| )1 /${1}2 /m' \
+	"rtw_led_ctrl: the default column says '2"
 mutant "AGENTS.md names an op the catalog does not have" AGENTS.md \
 	's/^(## Idempotency and dry runs\n)/$1\npython -m rtl8814au iface.set_txpower --args \x27{"ifname": "wlan1"}\x27\n/m' \
 	'iface.set_txpower is not an op of the catalog'

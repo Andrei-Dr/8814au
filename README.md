@@ -693,9 +693,9 @@ the source has, with its default and one line on what it does, is in [`8814au.co
 | `rtw_tx_pwr_lmt_enable` | 0 (off) | The regulatory power limit tables: 0 off, 1 on, 2 as the adapter's EEPROM says. Off, no regulatory limit is applied to the TX power. |
 | `iw dev <if> set txpower auto`, `limit <mBm>` or `fixed <mBm>` | auto | Not a module option: the TX power at run time, in dBm per transmit path (2000 is 20 dBm). `auto` is the calibrated power of each rate plus 1 dB, as this driver has always set it (with `rtw_tx_pwr_lmt_enable` on, that 1 dB is over the regulatory limit). `limit` keeps every rate at or under the value. `fixed` sets every rate to the value, also above its calibrated power, as far as the chip's power index goes. `iw dev` shows the power in force: that of the strongest rate on the current channel, as the calibration tables give it. |
 | **Channels and country** | | |
-| `rtw_country_code` | not set | Two-letter country code. It selects the driver's channel plan, unless the adapter's EEPROM enforces its own. |
+| `rtw_country_code` | unset (no code) | Two-letter country code. It selects the driver's channel plan, unless the adapter's EEPROM enforces its own. |
 | `rtw_channel_plan` | 0xFF (not set) | A Realtek channel plan ID, used when no country code is given. Not set, the plan is the one in the adapter's EEPROM, or the driver's default when it holds none. |
-| `rtw_excl_chs` | none | Channels the driver never uses, as a comma-separated list. |
+| `rtw_excl_chs` | 0 (none) | Channels the driver never uses, as a comma-separated list. |
 | **Radio** | | |
 | `rtw_switch_usb_mode` | 0 | 0 stay in the mode the adapter came up in, 1 switch from USB 2 to USB 3, 2 switch from USB 3 to USB 2. |
 | `rtw_vht_enable` | 1 | 802.11ac: 0 off, 1 on, 2 forced on (the setting `8814au.conf` gives for an 80 MHz AP on 5 GHz). |
