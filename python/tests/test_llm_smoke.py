@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
-"""The LLM smoke (PLAN 6.1 acceptance): an agent that knows only the exported tools of one format (anthropic,
-openai, mcp: names, descriptions, input schemas, as `python -m rtl8814au tools --format F` prints them) and reads
-only the JSON results a harness hands back from export.dispatch, against the recorded fake transport. Each
-format's tool call reaches the harness in its own wire shape (OpenAI's arguments as a JSON string, the others as
-objects).
+"""The LLM smoke (PLAN 6.1 acceptance): an agent that knows only AGENTS.md and the exported tools of one format
+(anthropic, openai, mcp: names, descriptions, input schemas, as `python -m rtl8814au tools --format F` prints
+them) and reads only the JSON results a harness hands back from export.dispatch, against the recorded fake
+transport. Each format's tool call reaches the harness in its own wire shape (OpenAI's arguments as a JSON
+string, the others as objects). From AGENTS.md the agent takes the tool naming rule, the call options a tool
+input carries, and per error code what to do (the generated error table); it acts on a refusal as that text
+says, so a change of AGENTS.md that leaves an agent without its way forward fails the smoke.
 
 The agent is a script, not a model: CI makes no network call, so the run is deterministic. It discovers
 (ops.list, iface.list), plans from a tool's description and schema, dry runs each write first, and acts on a
@@ -20,6 +22,8 @@ no_device and the rest have no route here), or how a real model reads the descri
 import copy
 import io
 import json
+import os
+import re
 
 import fake
 import pytest
@@ -28,6 +32,22 @@ from rtl8814au import _schema, cli, export, ops
 from rtl8814au.manifest import load
 
 M = load()
+AGENTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'AGENTS.md')
+ROW = re.compile(r'^\| `(\w+)` \| [^|]* \| ([^|]*) \| (?:yes|no) \|$', re.M)
+
+
+def contract():
+    """What the agent takes from AGENTS.md: the tool naming rule, the call options, and per code what to do."""
+    with open(AGENTS, encoding='utf-8') as f:
+        text = f.read()
+    assert 'named `rtl8814au_<op with dots as underscores>`' in text
+    harness = text[text.index('## Using it from an LLM harness'):]
+    harness = harness[:harness.index('\n## ')]
+    assert '`dry_run`' in harness and '`allow`' in harness and 'dispatch' in harness
+    block = text[text.index('<!-- errors:begin -->'):text.index('<!-- errors:end -->')]
+    todo = dict((m.group(1), m.group(2).strip()) for m in ROW.finditer(block))
+    assert set(todo) == set(M.catalog['x-error-codes'])
+    return todo
 
 
 def exported(fmt):
@@ -53,6 +73,7 @@ class Agent(object):
         self.tools = exported(fmt)
         self.harness = harness
         self.transcript = []
+        self.todo = contract()
 
     def tool(self, op_text):
         """The tool for an op named in a description or a hint (the export names tools rtl8814au_<group>_<verb>)."""
@@ -84,19 +105,22 @@ class Agent(object):
         return out
 
     def recover(self, name, inp, out):
+        """Act on a refusal as AGENTS.md's error table says for its code."""
         err = out['error']
         code = err['code']
-        if code == 'wrong_state':
+        todo = self.todo[code]
+        if 'hint names' in todo and 'repeat the call' in todo:
             fix = [t for t in self.tools if t != name and t[len('rtl8814au_'):].replace('_', '.', 1) in err['hint']]
             assert len(fix) == 1, err['hint']
             fix_inp = json.loads(err['hint'][err['hint'].index('{'):err['hint'].index('}') + 1])
             assert self.ensure(fix[0], fix_inp)['ok']
             return self.ensure(name, inp)
-        if code == 'invalid_argument' and 'allow' in err['message'] and 'allow' not in inp:
+        assert 'Do not retry unchanged' in todo, (code, todo)
+        if 'Fix the argument the message' in todo and 'allow' in err['message'] and 'allow' not in inp:
             allow = self.tools[name][1]['properties']['allow']['items']['enum']
             assert allow[0] in self.tools[name][0]
             return self.ensure(name, dict(inp, allow=allow))
-        assert code == 'unsupported' and not err['retryable'], err
+        assert not err['retryable'], err  # nothing left to do: stop, as the table says
         return out
 
 
