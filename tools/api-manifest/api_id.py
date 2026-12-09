@@ -81,6 +81,44 @@ def bump_errors(base, now):
     return []
 
 
+# text an agent reads but a caller's code does not depend on: left out of the catalog's structure
+CATALOG_TEXT = frozenset(('summary', 'description', 'title', 'examples', '$comment'))
+
+
+def _catalog_structure(v):
+    if isinstance(v, dict):
+        return dict((k, _catalog_structure(x)) for k, x in v.items() if k not in CATALOG_TEXT)
+    if isinstance(v, list):
+        return [_catalog_structure(x) for x in v]
+    return v
+
+
+def catalog_digest(cat):
+    """sha256 (12 hex) over the catalog's structure: methods, params, schemas and x- fields, not its text."""
+    body = dict((k, v) for k, v in cat.items() if k != 'info')
+    blob = json.dumps(_catalog_structure(body), sort_keys=True, separators=(',', ':'), ensure_ascii=True)
+    return hashlib.sha256(blob.encode('ascii')).hexdigest()[:12]
+
+
+def _ver_tuple(v):
+    return tuple(int(x) for x in str(v).split('.'))
+
+
+def catalog_bump_errors(base, now):
+    """Rule C8 for api/openrpc.json: a structure changed since BASE (None: the catalog's first landing) needs a
+    new info.version; the version never goes back."""
+    if base is None:
+        return []
+    old, new = base['info']['version'], now['info']['version']
+    if _ver_tuple(new) < _ver_tuple(old):
+        return ['C8: api/openrpc.json info.version goes back from %s to %s' % (old, new)]
+    if catalog_digest(base) != catalog_digest(now) and new == old:
+        return ['C8: the catalog\'s structure changed since the base (%s -> %s) and info.version is still %s: bump '
+                'it (MINOR for an addition, MAJOR for a removal, a rename or a changed meaning)'
+                % (catalog_digest(base), catalog_digest(now), old)]
+    return []
+
+
 def header(api):
     # The generated header is driver source (GPL-2.0): REUSE must not read the tag written out below as this
     # file's own license.

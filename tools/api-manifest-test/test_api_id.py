@@ -87,5 +87,46 @@ class Bump(unittest.TestCase):
         self.assertEqual(api_id.bump_errors(None, doc('1.0+bbbbbbbbbbbb')), [])
 
 
+
+CAT = {'openrpc': '1.3.2', 'info': {'title': 't', 'version': '1.0', 'description': 'd'},
+       'methods': [{'name': 'a.b', 'summary': 's', 'params': [{'name': 'ifname', 'required': True,
+                                                                  'schema': {'type': 'string'}}],
+                    'result': {'name': 'r', 'schema': {'type': 'object'}}, 'x-safety': 'read',
+                    'examples': [{'name': 'e', 'params': []}]}],
+       'components': {'schemas': {'X': {'type': 'integer', 'description': 'text'}}}}
+
+
+class CatalogBump(unittest.TestCase):
+    """Rule C8 for the catalog: a structure change since the base needs a new info.version."""
+
+    def test_text_does_not_move_the_catalog_digest(self):
+        c = copy.deepcopy(CAT)
+        c['methods'][0]['summary'] = 'other'
+        c['methods'][0]['examples'] = []
+        c['components']['schemas']['X']['description'] = 'other'
+        c['info']['description'] = 'other'
+        self.assertEqual(api_id.catalog_digest(c), api_id.catalog_digest(CAT))
+
+    def test_structure_moves_it(self):
+        for edit in (lambda c: c['methods'][0]['params'][0].update(name='name'),
+                     lambda c: c['methods'][0].update({'x-safety': 'disruptive'}),
+                     lambda c: c['components']['schemas']['X'].update(type='string')):
+            c = copy.deepcopy(CAT)
+            edit(c)
+            self.assertNotEqual(api_id.catalog_digest(c), api_id.catalog_digest(CAT))
+
+    def test_a_changed_catalog_needs_a_new_info_version(self):
+        c = copy.deepcopy(CAT)
+        c['methods'][0]['params'][0]['name'] = 'name'
+        e = api_id.catalog_bump_errors(CAT, c)
+        self.assertTrue(any('info.version is still 1.0' in x for x in e), e)
+        c['info']['version'] = '1.1'
+        self.assertEqual(api_id.catalog_bump_errors(CAT, c), [])
+        self.assertEqual(api_id.catalog_bump_errors(None, c), [])
+        back = copy.deepcopy(CAT)
+        back['info']['version'] = '0.9'
+        self.assertTrue(any('goes back' in x for x in api_id.catalog_bump_errors(CAT, back)))
+
+
 if __name__ == '__main__':
     unittest.main()

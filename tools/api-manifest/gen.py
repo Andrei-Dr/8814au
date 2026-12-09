@@ -9,9 +9,9 @@
                                 from what the source makes now (rule C1)
   gen.py --check-bump REF [--root DIR]
                                 at landing: exit 1 when the structure of the facts
-                                changed since git REF and api/api.lock did not
-                                (rule C8); a REF with no api/id.json is the
-                                manifest's first landing
+                                changed since git REF and api/api.lock did not, or
+                                the catalog's and its info.version did not (rule
+                                C8); a REF with no api/ is the first landing
 
 The source is read as text: no kernel tree, no build, no preprocessor. Each
 fact carries the #if text it sits under, so the files describe every build the
@@ -33,6 +33,7 @@ import facts_radiotap  # noqa: E402
 import jsonout  # noqa: E402
 
 NAMES = 'api/vendor/nl80211.names.json'
+CATALOG = 'api/openrpc.json'
 ERRORS = (facts_params.FactsError, facts_counters.FactsError, facts_nl80211.FactsError, facts_radiotap.FactsError,
           ctext.CError, api_id.IdError)
 
@@ -72,25 +73,31 @@ def outputs(root):
 
 def check_bump(root, ref):
     """Rule C8 against git REF: api/id.json there and here (C1 keeps this one current)."""
-    p = subprocess.run(['git', '-C', root, 'show', '%s:%s' % (ref, api_id.ID_FILE)],
-                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
-    if p.returncode != 0:
-        q = subprocess.run(['git', '-C', root, 'rev-parse', '--verify', '--quiet', ref + '^{commit}'],
-                           stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        if q.returncode != 0:
-            print('api-manifest: C8: %s is not a commit' % ref)
-            return 2
-        base = None
-    else:
-        base = json.loads(p.stdout)
-    with open(os.path.join(root, api_id.ID_FILE), encoding='utf-8') as f:
-        now = json.load(f)
+    q = subprocess.run(['git', '-C', root, 'rev-parse', '--verify', '--quiet', ref + '^{commit}'],
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if q.returncode != 0:
+        print('api-manifest: C8: %s is not a commit' % ref)
+        return 2
+
+    def at_ref(rel):
+        p = subprocess.run(['git', '-C', root, 'show', '%s:%s' % (ref, rel)],
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+        return json.loads(p.stdout) if p.returncode == 0 else None
+
+    def here(rel):
+        with open(os.path.join(root, rel), encoding='utf-8') as f:
+            return json.load(f)
+    base = at_ref(api_id.ID_FILE)
+    now = here(api_id.ID_FILE)
     errs = api_id.bump_errors(base, now)
+    errs += api_id.catalog_bump_errors(at_ref(CATALOG), here(CATALOG))
     for e in errs:
         print('api-manifest: %s' % e)
     if not errs:
         print('api-manifest: C8 ok against %s: %s' % (ref, 'the manifest lands for the first time' if base is None
-                                                      else '%s -> %s' % (base['rtw_api'], now['rtw_api'])))
+                                                      else 'facts %s -> %s, catalog %s' % (
+                                                          base['rtw_api'], now['rtw_api'],
+                                                          here(CATALOG)['info']['version'])))
     return 1 if errs else 0
 
 
