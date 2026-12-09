@@ -2390,9 +2390,9 @@ static void rm_dbg_del_meas(_adapter *padapter, char *s)
 	if (prm) {
 		rm_dbg_print(s, "\ndelete rmid=%x\n",prm->rmid);
 
-		/* free inActivate meas - enqueue yet  */
+		/* the selected measurement is not queued yet: free it, its clock and its lists */
 		prmpriv->prm_sel = NULL;
-		rtw_mfree(prmpriv->prm_sel, sizeof(struct rm_obj));
+		rm_free_rmobj(prm);
 	} else
 		rm_dbg_print(s, "Err: no inActivate measurement\n");
 }

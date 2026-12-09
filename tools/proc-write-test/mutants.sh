@@ -238,6 +238,10 @@ mutant "rrm: the activation's reply bounded from behind the reply" $R \
 	's/\t\trm_dbg_activate_meas\(padapter, s\);/\t\trm_dbg_activate_meas(padapter, s + strlen(s));/'
 mutant "rrm: the reply of a disabled command appended with no bound" $R \
 	's/\trm_dbg_print\(s, "rrm debug command was disabled\\n"\);/\tsprintf(s + strlen(s), "rrm debug command was disabled\\n");/'
+mutant "rrm: del_meas frees the pointer it has just cleared" $R \
+	's/\t\tprmpriv->prm_sel = NULL;\n\t\trm_free_rmobj\(prm\);/\t\tprmpriv->prm_sel = NULL;\n\t\trtw_mfree(prmpriv->prm_sel, sizeof(struct rm_obj));/'
+mutant "rrm: del_meas frees the selected measurement and leaves it selected" $R \
+	's/\t\tprmpriv->prm_sel = NULL;\n(\t\trm_free_rmobj\(prm\);)/$1/'
 
 
 echo "$((total - fail)) of $total mutants killed"

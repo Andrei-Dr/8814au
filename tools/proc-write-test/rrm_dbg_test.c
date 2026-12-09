@@ -83,7 +83,8 @@ static int _rtw_memcmp(const void *a, const void *b, u32 n)
 	return memcmp(a, b, n) ? _FALSE : _TRUE;
 }
 
-static void rtw_mfree(void *p, u32 n)
+/* unused by the commands now; kept so that a command freeing by hand still builds and is caught */
+static __attribute__((unused)) void rtw_mfree(void *p, u32 n)
 {
 	(void)n;
 	free(p);
@@ -175,6 +176,9 @@ static u8 rm_get_oper_class_via_ch(u8 ch)
 	return ch > 14 ? 115 : 81;
 }
 
+/* the measurements alive: each one allocated and not yet freed, its clock with it */
+static int live_rm;
+
 static struct rm_obj *rm_alloc_rmobj(_adapter *a)
 {
 	struct rm_obj *prm = calloc(1, sizeof(*prm));
@@ -183,6 +187,7 @@ static struct rm_obj *rm_alloc_rmobj(_adapter *a)
 	if (prm) {
 		prm->pclock = &prm->clock;
 		list_init(&prm->list);
+		live_rm++;
 	}
 	return prm;
 }
@@ -193,6 +198,7 @@ static void rm_free_rmobj(struct rm_obj *prm)
 		prm->list.prev->next = prm->list.next;
 		prm->list.next->prev = prm->list.prev;
 	}
+	live_rm--;
 	free(prm);
 }
 
@@ -297,6 +303,9 @@ static void teardown(void)
 	if (adapter.rmpriv.prm_sel)
 		rm_free_rmobj(adapter.rmpriv.prm_sel);
 	adapter.rmpriv.prm_sel = NULL;
+	/* a command that dropped a measurement without freeing it */
+	if (live_rm)
+		fail("a measurement was dropped and not freed", "", 0);
 }
 
 /*
@@ -432,6 +441,15 @@ int main(void)
 	sweep("run_meas rmid=10001 evid=3", 2, 1, 0);
 	sweep("run_meas rmid=10001 evid=99", 2, 1, 0);
 	sweep("run_meas rmid=77 evid=1", 2, 1, 0);
+
+	/* del_meas: the selected measurement freed, clock and all; none selected */
+	setup(2, 1, 1);
+	run("del_meas", 8);
+	if (adapter.rmpriv.prm_sel || live_rm != 1)
+		fail("del_meas does not free the selected measurement alone", "del_meas", 8);
+	teardown();
+	sweep("del_meas", 2, 1, 1);
+	sweep("del_meas", 2, 0, 0);
 
 	/* nb: a neighbor request to the station, and no reply */
 	setup(2, 0, 0);
