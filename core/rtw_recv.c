@@ -3638,59 +3638,36 @@ exit:
 }
 
 #if defined(CONFIG_80211N_HT) && defined(CONFIG_RECV_REORDERING_CTRL)
-static int check_indicate_seq(struct recv_reorder_ctrl *preorder_ctrl, u16 seq_num)
+/*
+ * Whether the packet number of a frame is already behind on its TID: the
+ * test rtw_rx_replay_check() makes when the frame is delivered, made when it
+ * arrives at the reorder window (rtw_rx_win_frame() says why). Under the
+ * TID's queue lock, as every delivery of a session's frames is.
+ */
+static int rtw_rx_frame_stale(const union recv_frame *prframe)
+{
+	const struct rx_pkt_attrib *pattrib = &prframe->u.hdr.attrib;
+	const struct rtw_rx_key *key = prframe->u.hdr.rx_key;
+
+	return key && !rtw_rx_pn_fresh(&key->pn, rtw_rx_pn_slot(pattrib->qos, pattrib->priority), pattrib->pn);
+}
+
+/* the frame at its TID's window: the rule is rtw_rx_win_frame(), the window's start moves nowhere else on arrival */
+static enum rtw_rx_win_act check_indicate_seq(struct recv_reorder_ctrl *preorder_ctrl, int stale, u16 seq_num)
 {
 	PADAPTER padapter = preorder_ctrl->padapter;
 	struct recv_priv  *precvpriv = &padapter->recvpriv;
-	u8	wsize = preorder_ctrl->wsize_b;
-	u16	wend;
+	enum rtw_rx_win_act act;
 
-	/* Rx Reorder initialize condition. */
-	if (preorder_ctrl->indicate_seq == 0xFFFF) {
-		preorder_ctrl->indicate_seq = seq_num;
-		#ifdef DBG_RX_SEQ
-		RTW_INFO("DBG_RX_SEQ "FUNC_ADPT_FMT" tid:%u SN_INIT indicate_seq:%d, seq_num:%d\n"
-			, FUNC_ADPT_ARG(padapter), preorder_ctrl->tid, preorder_ctrl->indicate_seq, seq_num);
-		#endif
-	}
-	wend = (preorder_ctrl->indicate_seq + wsize - 1) & 0xFFF; /* % 4096; */
-
-	/* Drop out the packet which SeqNum is smaller than WinStart */
-	if (SN_LESS(seq_num, preorder_ctrl->indicate_seq)) {
-		#ifdef DBG_RX_DROP_FRAME
-		RTW_INFO(FUNC_ADPT_FMT" tid:%u indicate_seq:%d > seq_num:%d\n"
-			, FUNC_ADPT_ARG(padapter), preorder_ctrl->tid, preorder_ctrl->indicate_seq, seq_num);
-		#endif
-		return _FALSE;
-	}
-
-	/*
-	* Sliding window manipulation. Conditions includes:
-	* 1. Incoming SeqNum is equal to WinStart =>Window shift 1
-	* 2. Incoming SeqNum is larger than the WinEnd => Window shift N
-	*/
-	if (SN_EQUAL(seq_num, preorder_ctrl->indicate_seq)) {
-		preorder_ctrl->indicate_seq = (preorder_ctrl->indicate_seq + 1) & 0xFFF;
-		#ifdef DBG_RX_SEQ
-		RTW_INFO("DBG_RX_SEQ "FUNC_ADPT_FMT" tid:%u SN_EQUAL indicate_seq:%d, seq_num:%d\n"
-			, FUNC_ADPT_ARG(padapter), preorder_ctrl->tid, preorder_ctrl->indicate_seq, seq_num);
-		#endif
-
-	} else if (SN_LESS(wend, seq_num)) {
-		/* boundary situation, when seq_num cross 0xFFF */
-		if (seq_num >= (wsize - 1))
-			preorder_ctrl->indicate_seq = seq_num + 1 - wsize;
-		else
-			preorder_ctrl->indicate_seq = 0xFFF - (wsize - (seq_num + 1)) + 1;
-
+	act = rtw_rx_win_frame(&preorder_ctrl->indicate_seq, preorder_ctrl->wsize_b, stale, seq_num);
+	if (act == RTW_RX_WIN_SHIFT)
 		precvpriv->dbg_rx_ampdu_window_shift_cnt++;
-		#ifdef DBG_RX_SEQ
-		RTW_INFO("DBG_RX_SEQ "FUNC_ADPT_FMT" tid:%u SN_LESS(wend, seq_num) indicate_seq:%d, seq_num:%d\n"
-			, FUNC_ADPT_ARG(padapter), preorder_ctrl->tid, preorder_ctrl->indicate_seq, seq_num);
-		#endif
-	}
+	#ifdef DBG_RX_SEQ
+	RTW_INFO("DBG_RX_SEQ "FUNC_ADPT_FMT" tid:%u act:%d indicate_seq:%d, seq_num:%d\n"
+		, FUNC_ADPT_ARG(padapter), preorder_ctrl->tid, act, preorder_ctrl->indicate_seq, seq_num);
+	#endif
 
-	return _TRUE;
+	return act;
 }
 
 static int enqueue_reorder_recvframe(struct recv_reorder_ctrl *preorder_ctrl, union recv_frame *prframe)
@@ -3906,6 +3883,7 @@ static int recv_indicatepkt_reorder(_adapter *padapter, union recv_frame *prfram
 	struct recv_reorder_ctrl *preorder_ctrl = prframe->u.hdr.preorder_ctrl;
 	_queue *ppending_recvframe_queue = preorder_ctrl ? &preorder_ctrl->pending_recvframe_queue : NULL;
 	struct recv_priv  *precvpriv = &padapter->recvpriv;
+	enum rtw_rx_win_act act;
 
 	/* acquire: a session that rtw_rx_reorder_stop() ended has delivered its queue */
 	if (!pattrib->qos || !preorder_ctrl || smp_load_acquire(&preorder_ctrl->enable) == _FALSE)
@@ -3934,7 +3912,17 @@ static int recv_indicatepkt_reorder(_adapter *padapter, union recv_frame *prfram
 	#endif
 
 	/* s2. check if winstart_b(indicate_seq) needs to been updated */
-	if (!check_indicate_seq(preorder_ctrl, pattrib->seq_num)) {
+	act = check_indicate_seq(preorder_ctrl, rtw_rx_frame_stale(prframe), pattrib->seq_num);
+	if (act == RTW_RX_WIN_STALE) {
+		/* a replay: it has not moved the window and takes no place in the queue */
+		rtw_rx_drop(precvpriv, RTW_RX_DROP_REPLAY);
+		#ifdef DBG_RX_DROP_FRAME
+		RTW_INFO("DBG_RX_DROP_FRAME "FUNC_ADPT_FMT" replay at the reorder window from "MAC_FMT"\n"
+			, FUNC_ADPT_ARG(padapter), MAC_ARG(pattrib->ta));
+		#endif
+		goto _err_exit;
+	}
+	if (act == RTW_RX_WIN_OLD) {
 		precvpriv->dbg_rx_ampdu_drop_count++;
 		/* pHTInfo->RxReorderDropCounter++; */
 		/* ReturnRFDList(Adapter, pRfd); */

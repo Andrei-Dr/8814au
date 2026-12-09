@@ -51,6 +51,7 @@
 
 #include <rtw_rx_frame.h>
 #include <rtw_rx_bar.h>
+#include <rtw_rx_reorder.h>
 #include <rtw_rx_radiotap.h>
 #include <rtw_rx_msdu.h>
 #include <rtw_mon_flags.h>

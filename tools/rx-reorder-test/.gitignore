@@ -1,0 +1,3 @@
+rx_reorder_test
+*.dSYM/
+mutant.tmp/
