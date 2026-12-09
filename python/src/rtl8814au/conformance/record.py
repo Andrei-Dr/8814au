@@ -5,6 +5,7 @@
     python -m rtl8814au.conformance.record --out DIR [--golden FILE] [--ifname IF]
     python -m rtl8814au.conformance.record --out DIR --snapshot NAME --ifname IF
     python -m rtl8814au.conformance.record --out DIR --refusals station|monitor|width|vif|unprivileged --ifname IF
+    python -m rtl8814au.conformance.record --out DIR --frames N [--wait-ms MS] --ifname IF
 
 The first form sends only reads: GET_WIPHY as a split and as a plain dump,
 GET_INTERFACE as a dump and for the adapter's interface, GET_PROTOCOL_FEATURES,
@@ -25,6 +26,10 @@ refuse (Recorder.refusals): the errors the SDK's fake transport answers with.
 It changes no type, channel or interface; it proves that by reading them
 before and after, and exits non-zero with nothing written on a difference or
 on a request that was not refused.
+
+The fourth form listens on a monitor (a packet socket, nothing sent) and
+keeps what the SDK's fake packet ring replays: each frame cut at capture to
+its radiotap and 802.11 MAC headers, every address replaced (frames.py).
 """
 import argparse
 import errno as _errno
@@ -36,11 +41,17 @@ import sys
 
 from ..manifest import load
 from .check import Ctx, RealFS
-from .kernel import MODULE, SYS_MOD, adapter_ifname, bound_phys
+from .frames import FrameScrubber
+from .kernel import ARPHRD_IEEE80211_RADIOTAP, MODULE, SYS_MOD, adapter_ifname, bound_phys
+from . import linux
 from .linux import attrs_of, nla
 from .scrub import Scrubber
 
 NOBODY = 0x7ffffff0
+# the USB device's attributes the SDK reads (driver.identity); the serial, the bus path and the rest are never read
+USB_ATTRS = ('idVendor', 'idProduct', 'bcdDevice', 'speed')
+MAC_TEXT = re.compile(r'^(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$')
+COUNTRY_TEXT = re.compile(r'^[A-Za-z]{2}$')
 # what must read the same before and after the refusal recordings
 WATCHED = ('NL80211_ATTR_IFTYPE', 'NL80211_ATTR_IFNAME', 'NL80211_ATTR_MAC', 'NL80211_ATTR_WIPHY',
            'NL80211_ATTR_WIPHY_FREQ', 'NL80211_ATTR_CHANNEL_WIDTH', 'NL80211_ATTR_CENTER_FREQ1',
@@ -95,7 +106,20 @@ REFUSALS = {
     'unprivileged': [
         ('refuse_set_channel_unprivileged', 'NL80211_CMD_SET_CHANNEL', _freq),
         ('refuse_set_interface_unprivileged', 'NL80211_CMD_SET_INTERFACE', lambda r, i, w: _ix(r, i, w) + _flags(r)),
+        # the privilege check comes before any lookup: both name nobody, so a kernel that let one through would
+        # answer ENODEV and create or delete nothing
+        ('refuse_new_interface_unprivileged', 'NL80211_CMD_NEW_INTERFACE',
+         lambda r, i, w: _u32(r, 'NL80211_ATTR_WIPHY', NOBODY)
+         + r._attr('NL80211_ATTR_IFNAME', SECOND_VIF.encode() + b'\0')
+         + _u32(r, 'NL80211_ATTR_IFTYPE', r.iftype['monitor'])),
+        ('refuse_del_interface_unprivileged', 'NL80211_CMD_DEL_INTERFACE', lambda r, i, w: _ix(r, NOBODY, w)),
     ],
+}
+# kind -> [(fixture, rtnetlink message type, ifinfomsg fields)]: link.set_state's RTM_NEWLINK (pyroute2's link('set',
+# state='up'): IFF_UP in flags and change), at nobody for the same reason
+RTNL_REFUSALS = {
+    'unprivileged': [('refuse_newlink_unprivileged', 'RTM_NEWLINK',
+                      {'family': 0, 'type': 0, 'index': NOBODY, 'flags': 1, 'change': 1})],
 }
 # the interface type a kind needs before anything is sent
 KIND_IFTYPE = {'station': 'station', 'monitor': 'monitor', 'width': 'monitor'}
@@ -153,10 +177,11 @@ def wide_160(ch, m):
 
 
 class Recorder(object):
-    def __init__(self, genl, fs, manifest=None, ethtool=None, euid=None):
+    def __init__(self, genl, fs, manifest=None, ethtool=None, euid=None, rtnl=None):
         m = manifest or load()
         self.euid = os.geteuid() if euid is None else euid
         self.genl = genl
+        self.rtnl = rtnl  # an rtnetlink socket (linux.Rtnl), opened by main only for a kind that sends on one
         self.ctx = Ctx(None, fs, argparse.Namespace(ifname=None))
         self.names = m.names
         self.cmd_num = dict((n, v) for n, v in m.enums['nl80211_commands'])
@@ -199,6 +224,19 @@ class Recorder(object):
                 'extack': {'msg': error.extack_msg, 'offset': error.extack_offset}},
         }
         return fx
+
+    def rtnl_fixture(self, name, typ, fields):
+        """One rtnetlink request (an ifinfomsg, no attributes) and the kernel's answer. Nothing in it is the
+        machine's: the index is nobody's, the flags are the request's."""
+        _, error = self.rtnl.request(getattr(linux, typ), linux.ifinfomsg(**fields))
+        return {
+            'fixture': name, 'source': 'recorded', 'kernel': self.kernel,
+            'request': {'type': typ, 'flags': ['request', 'ack'], 'ifinfomsg': dict(fields), 'attrs': ''},
+            'replies': [],
+            'error': None if error is None else {
+                'errno': error.errno, 'errno_name': _errno.errorcode.get(error.errno),
+                'extack': {'msg': error.extack_msg, 'offset': error.extack_offset}},
+        }
 
     def _ours(self):
         ours = set(i for i in bound_phys(self.ctx).values() if i is not None)
@@ -313,7 +351,11 @@ class Recorder(object):
                         offer no 160 MHz: cfg80211_chandef_usable fails inside nl80211_parse_chandef (EINVAL)
           vif          with this driver's monitor vif present, a second NEW_INTERFACE monitor is refused by the
                         driver (one vif per adapter: EBUSY)
-          unprivileged  SET_CHANNEL and SET_INTERFACE from a user without CAP_NET_ADMIN (genl's admin check)
+          unprivileged  SET_CHANNEL and SET_INTERFACE from a user without CAP_NET_ADMIN (genl's admin check), and
+                        NEW_INTERFACE, DEL_INTERFACE and rtnetlink's RTM_NEWLINK at nobody's index (the privilege
+                        check comes before any lookup: EPERM, and anything else fails the run). Only as a user
+                        without CAP_NET_ADMIN, and with the adapter's monitor vif present, so the refused second
+                        vif's name is wlan2 beside the adapter (wlan0) and its vif (wlan1) in every session.
         IFNAME's type, channel and address and the names of this driver's interfaces are read before and
         after; any difference, or a request that was not refused, ends the run with nothing written (and a
         second vif that was created anyway is deleted)."""
@@ -328,15 +370,25 @@ class Recorder(object):
             raise SystemExit('%s is not a %s (iftype %d); nothing sent' % (ifname, need, have))
         if kind == 'vif' and len(before[1]) < 2:
             raise SystemExit('no monitor vif beside %s (interfaces %s); nothing sent' % (ifname, before[1]))
-        if kind == 'unprivileged' and self.euid == 0:
-            raise SystemExit('the unprivileged refusals run as a user other than root; nothing sent')
+        if kind == 'unprivileged':
+            if self.euid == 0:
+                raise SystemExit('the unprivileged refusals run as a user other than root; nothing sent')
+            if self.ctx.cap_net_admin:
+                raise SystemExit('the unprivileged refusals run without CAP_NET_ADMIN (CapEff has it); nothing sent')
+            if len(before[1]) < 2:
+                raise SystemExit('the unprivileged refusals run with the adapter\'s monitor vif present (interfaces '
+                                 '%s); nothing sent' % before[1])
         if kind != 'vif':
             self.chan = self._channels(wiphy)
             if kind == 'width' and self.chan['wide_160'][2]:
                 raise SystemExit('%s; nothing sent' % self.chan['wide_160'][2])
         fixtures = [self.fixture(name, cmd, extra(self, ifindex, wiphy)) for name, cmd, extra in REFUSALS[kind]]
+        fixtures += [self.rtnl_fixture(name, typ, fields) for name, typ, fields in RTNL_REFUSALS.get(kind, ())]
         after = self._state(ifindex), self._names(ours)
         problems = ['the kernel did not refuse %s' % fx['fixture'] for fx in fixtures if fx['error'] is None]
+        if kind == 'unprivileged':
+            problems += ['%s: %s, not EPERM' % (fx['fixture'], fx['error']['errno_name']) for fx in fixtures
+                         if fx['error'] is not None and fx['error']['errno_name'] != 'EPERM']
         changed = sorted(k for k in set(before[0]) | set(after[0]) if before[0].get(k) != after[0].get(k))
         if changed:
             problems.append('%s CHANGED: %s (put it back by hand)' % (ifname, ', '.join(changed)))
@@ -351,10 +403,76 @@ class Recorder(object):
             raise SystemExit('; '.join(problems))
         return fixtures
 
+    def frames(self, ifname, max_frames, wait_ms, capture=None):
+        """The frames a monitor hears, for the packet ring of the SDK's fake: up to MAX_FRAMES within WAIT_MS on
+        IFNAME, which must be this driver's interface, a monitor (GET_INTERFACE) with radiotap headers (sysfs type
+        803), on the channel the lab gave it. Each frame is cut and scrubbed at capture (frames.FrameScrubber);
+        times are kept as gaps from the first frame. Only reads: nothing is sent to the adapter."""
+        ours = self._ours()
+        ifindex = self._ifindex(ifname)
+        st = self._state(ifindex)
+        if struct.unpack('=I', st.get('NL80211_ATTR_WIPHY', b'\xff\xff\xff\xff'))[0] not in ours:
+            raise SystemExit('%s is not on a wiphy of %s; nothing captured' % (ifname, MODULE))
+        have = struct.unpack('=I', st.get('NL80211_ATTR_IFTYPE', b'\0\0\0\0'))[0]
+        if have != self.iftype['monitor']:
+            raise SystemExit('%s is not a monitor (iftype %d); nothing captured' % (ifname, have))
+        linktype = int(self.ctx.read('sys/class/net/%s/type' % ifname) or 0)
+        if linktype != ARPHRD_IEEE80211_RADIOTAP:
+            raise SystemExit('%s has link type %d, not radiotap (803); nothing captured' % (ifname, linktype))
+        got = (capture or linux.capture)(ifname, max_frames, wait_ms / 1000.0)
+        fs = FrameScrubber()
+        kept = []
+        for data, wire, t in got:
+            cut = fs.scrub(data)
+            if cut is not None:
+                kept.append((cut, wire, t))
+        t0 = kept[0][2] if kept else 0
+        self.frames_dropped = dict(fs.dropped)
+        return [{'fixture': 'monitor_sample', 'source': 'recorded', 'kernel': self.kernel, 'linktype': linktype,
+                 'frames': [{'data': d.hex(), 'wire': w, 'sec': (t - t0) // 10 ** 9, 'nsec': (t - t0) % 10 ** 9}
+                            for d, w, t in kept]}]
+
+    def _param(self, name):
+        """A module parameter's value for the snapshot: None when it cannot be read (a write-only parameter); an
+        address becomes its scrubber pseudonym (rtw_initmac is the adapter's: the netlink fixtures' 02:..:01); a
+        country code becomes ZZ (a code ISO 3166 leaves to users, no country)."""
+        try:
+            v = self.ctx.fs.read('/' + SYS_MOD + '/parameters/' + name)
+        except OSError:
+            return None
+        if v is None:
+            return None
+        v = v.strip()
+        if MAC_TEXT.match(v):
+            return ':'.join('%02x' % b for b in self.scrubber._mac(bytes.fromhex(re.sub('[:-]', '', v))))
+        if COUNTRY_TEXT.match(v) or (name == 'rtw_country_code' and v):
+            return 'ZZ'
+        return v
+
+    def files(self, ifname):
+        """What the SDK reads from the kernel's files about the module and the adapter, for the fake's world: the
+        module's name, version and srcversion, its parameters' values (scrubbed), the adapter's USB ids and speed
+        (USB_ATTRS of the USB device above the wiphy's interface, nothing else of it: never its serial or bus
+        path), and the kernel release. No host name, boot id or uid is read."""
+        phy = os.path.basename(self.ctx.realpath('sys/class/net/%s/phy80211' % ifname) or '')
+        if not phy:
+            raise SystemExit('%s has no wiphy (no phy80211 in sysfs)' % ifname)
+        return {
+            'fixture': 'sysfs_files', 'source': 'recorded', 'kernel': self.kernel,
+            'module': {'name': MODULE, 'version': self.ctx.read(SYS_MOD + '/version'),
+                       'srcversion': self.ctx.read(SYS_MOD + '/srcversion')},
+            'parameters': dict((n, self._param(n)) for n in self.ctx.listdir(SYS_MOD + '/parameters')),
+            'usb': dict((a, self.ctx.read('sys/class/ieee80211/%s/device/../%s' % (phy, a))) for a in USB_ATTRS),
+            'osrelease': self.ctx.read('proc/sys/kernel/osrelease'),
+        }
+
     def golden(self, fixtures, ifname):
         by = dict((fx['fixture'], fx) for fx in fixtures)
         params = self.ctx.listdir(SYS_MOD + '/parameters')
-        names, _ = self.ethtool(ifname)
+        names, values = self.ethtool(ifname)
+        # the values of the same read as the names (one session), for the fake's ethtool
+        self.ethtool_values = {'fixture': 'ethtool_stats', 'source': 'recorded', 'kernel': self.kernel,
+                               'names': names, 'values': values}
         return {
             'golden': 'default build surface', 'source': 'recorded', 'kernel': self.kernel,
             'recorded_from': {'srcversion': self.ctx.read(SYS_MOD + '/srcversion'),
@@ -374,7 +492,7 @@ def write_json(path, obj):
     os.replace(tmp, path)
 
 
-def main(argv=None, genl=None, fs=None, ethtool=None, stdout=None, euid=None):
+def main(argv=None, genl=None, fs=None, ethtool=None, stdout=None, euid=None, rtnl=None, capture=None):
     ap = argparse.ArgumentParser(prog='python -m rtl8814au.conformance.record', description=__doc__.split('\n')[0])
     ap.add_argument('--out', required=True, help='directory for the fixtures (created)')
     ap.add_argument('--golden', help='file for the golden (e.g. default-armhf-6.1.json)')
@@ -387,30 +505,49 @@ def main(argv=None, genl=None, fs=None, ethtool=None, stdout=None, euid=None):
     mode.add_argument('--snapshot', metavar='NAME',
                       help='instead of the reads: record the GET_INTERFACE dump and IFNAME\'s own GET_INTERFACE as '
                            'they are now, as get_interface_NAME and get_interface_ifindex_NAME')
+    mode.add_argument('--frames', type=int, metavar='N',
+                      help='instead of the reads: up to N frames heard on IFNAME (a monitor), cut to radiotap and the '
+                           '802.11 header with every address replaced, as frames/monitor_sample.json')
+    ap.add_argument('--wait-ms', type=int, default=5000, help='how long --frames listens at most (default 5000)')
     a = ap.parse_args(argv)
-    if (a.refusals or a.snapshot) and (not a.ifname or a.golden):
-        ap.error('--refusals and --snapshot need --ifname and take no --golden')
+    if (a.refusals or a.snapshot or a.frames) and (not a.ifname or a.golden):
+        ap.error('--refusals, --snapshot and --frames need --ifname and take no --golden')
+    if a.frames is not None and not 1 <= a.frames <= 1000:
+        ap.error('--frames takes 1 to 1000')
     out = stdout or sys.stdout
     if genl is None:
         from .linux import Genl
         genl = Genl()
     if ethtool is None and a.golden:
         from .linux import ethtool_stats as ethtool
-    r = Recorder(genl, fs or RealFS('/'), ethtool=ethtool, euid=euid)
+    if rtnl is None and a.refusals in RTNL_REFUSALS:
+        rtnl = linux.Rtnl()
+    r = Recorder(genl, fs or RealFS('/'), ethtool=ethtool, euid=euid, rtnl=rtnl)
     if a.refusals:
         fixtures = r.refusals(a.refusals, a.ifname)
     elif a.snapshot:
         fixtures = r.snapshot(a.snapshot, a.ifname)
+    elif a.frames:
+        fixtures = r.frames(a.ifname, a.frames, a.wait_ms, capture=capture)
+        out.write('frames: %d kept; dropped at capture: %s\n' % (len(fixtures[0]['frames']), ', '.join(
+            '%s x%d' % kv for kv in sorted(r.frames_dropped.items())) or 'nothing'))
     else:
         fixtures = r.record(a.ifname or adapter_ifname(r.ctx))
-    os.makedirs(a.out, exist_ok=True)
     for fx in fixtures:
-        write_json(os.path.join(a.out, fx['fixture'] + '.json'), fx)
+        # an rtnetlink fixture (its request has a message type, not a command) goes to rtnetlink/ under OUT, the
+        # frames to frames/
+        d = a.out if 'request' in fx and 'cmd' in fx['request'] else \
+            os.path.join(a.out, 'frames' if 'frames' in fx else 'rtnetlink')
+        os.makedirs(d, exist_ok=True)
+        write_json(os.path.join(d, fx['fixture'] + '.json'), fx)
     if a.golden:
         ifname = a.ifname or adapter_ifname(r.ctx)
         if not ifname:
             raise SystemExit('no interface of an 8814au adapter for the ethtool names (--ifname)')
         write_json(a.golden, r.golden(fixtures, ifname))
+        for sub, fx in (('ethtool', r.ethtool_values), ('files', r.files(ifname))):
+            os.makedirs(os.path.join(a.out, sub), exist_ok=True)
+            write_json(os.path.join(a.out, sub, fx['fixture'] + '.json'), fx)
     out.write('recorded %d fixtures%s; dropped at capture: %s\n' % (
         len(fixtures), ' and the golden' if a.golden else '',
         ', '.join('%s x%d' % kv for kv in sorted(r.scrubber.dropped.items())) or 'nothing'))

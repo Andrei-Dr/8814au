@@ -56,6 +56,12 @@ class Framing(unittest.TestCase):
         self.assertTrue(done)
         self.assertEqual((err.errno, err.extack_msg, err.extack_offset), (19, 'No such device', 20))
 
+    def test_rtnetlink_request_is_one_ifinfomsg_with_ack(self):
+        raw = linux.pack_rtnl(linux.RTM_NEWLINK, linux.ifinfomsg(index=7, flags=1, change=1), 3)
+        n, typ, flags, seq, pid = linux.NLHDR.unpack_from(raw)
+        self.assertEqual((n, typ, flags, seq, pid), (len(raw), 16, linux.NLM_F_REQUEST | linux.NLM_F_ACK, 3, 0))
+        self.assertEqual(linux.IFINFOMSG.unpack(raw[16:]), (0, 0, 7, 1, 1))
+
     def test_ack_is_done_without_error(self):
         body = struct.pack('=i', 0) + linux.NLHDR.pack(20, 30, 5, 9, 0)
         replies, done, err = linux.parse(kmsg(linux.NLMSG_ERROR, linux.NLM_F_CAPPED, 9, body), 9)
@@ -102,7 +108,15 @@ def sysfs(root):
     put('proc/sys/kernel/osrelease', '6.1.21+\n')
     put('sys/module/8814au/srcversion', '0123456789ABCDEF01234567\n')
     put('sys/module/8814au/parameters/rtw_led_ctrl', '1\n')
+    put('sys/module/8814au/parameters/rtw_country_code', 'DE\n')
+    put('sys/module/8814au/parameters/rtw_hold', '0\n')
+    os.chmod(os.path.join(root, 'sys/module/8814au/parameters/rtw_hold'), 0o200)  # write-only: not readable
     put('sys/module/8814au/parameters/rtw_initmac', ':'.join(['00', '11', '22', '33', '44', '55']) + '\n')
+    put('sys/module/8814au/version', 'v5.8.5.1_test\n')
+    put('proc/sys/kernel/hostname', 'riggy\n')
+    for k, v in (('idVendor', '0bda'), ('idProduct', '8813'), ('bcdDevice', '0000'), ('speed', '5000'),
+                 ('serial', 'SERIAL123'), ('devpath', '1-1.2')):
+        put('sys/class/ieee80211/phy3/%s' % k, v + '\n')  # phy3/device/.. in this tree is phy3
     os.makedirs(os.path.join(root, 'sys/module/other'))
     for phy, idx, mod in (('phy3', 0, '8814au'), ('phy1', 1, 'other')):
         put('sys/class/ieee80211/%s/index' % phy, '%d\n' % idx)
@@ -135,8 +149,9 @@ class Record(unittest.TestCase):
 
     def test_seven_fixtures_and_only_reads_were_sent(self):
         self.assertEqual(sorted(os.listdir(self.out)), sorted(
-            n + '.json' for n in ('get_wiphy_split', 'get_wiphy', 'get_interface', 'get_protocol_features',
-                                  'error_get_interface_enodev', 'error_get_wiphy_enodev', 'get_interface_ifindex')))
+            [n + '.json' for n in ('get_wiphy_split', 'get_wiphy', 'get_interface', 'get_protocol_features',
+                                   'error_get_interface_enodev', 'error_get_wiphy_enodev', 'get_interface_ifindex')]
+            + ['ethtool', 'files']))
         self.assertEqual(len(self.load('get_interface_ifindex')['replies']), 1)
         gets = set(v for n, v in CMD.items() if n.startswith('NL80211_CMD_GET_'))
         self.assertTrue(all(c in gets for c, _, _ in self.genl.sent))
@@ -148,9 +163,10 @@ class Record(unittest.TestCase):
 
     def test_nothing_identifying_reaches_a_file(self):
         blob = ''
-        for n in os.listdir(self.out):
-            with open(os.path.join(self.out, n)) as f:
-                blob += f.read()
+        for d, _, names in os.walk(self.out):
+            for n in names:
+                with open(os.path.join(d, n)) as f:
+                    blob += f.read()
         with open(self.golden) as f:
             blob += f.read()
         for bad in ('001122334455', '00:11:22', 'HomeNet'.encode().hex(), 'wlx', 'phy3'.encode().hex()):
@@ -165,10 +181,31 @@ class Record(unittest.TestCase):
         self.assertEqual((e['replies'], e['error']['errno'], e['error']['errno_name']), ([], 19, 'ENODEV'))
         self.assertEqual(e['error']['extack']['msg'], 'no such wiphy')
 
+    def test_ethtool_values_come_from_the_same_read_as_the_names(self):
+        with open(os.path.join(self.out, 'ethtool', 'ethtool_stats.json')) as f:
+            fx = json.load(f)
+        self.assertEqual((fx['fixture'], fx['source'], fx['kernel'], fx['names'], fx['values']),
+                         ('ethtool_stats', 'recorded', '6.1', ['rx_drop_runt', 'tx_acked'], [1, 2]))
+
+    def test_the_sysfs_snapshot_keeps_what_the_fake_reads_and_nothing_that_identifies_the_rig(self):
+        with open(os.path.join(self.out, 'files', 'sysfs_files.json')) as f:
+            fx = json.load(f)
+        self.assertEqual(sorted(fx), ['fixture', 'kernel', 'module', 'osrelease', 'parameters', 'source', 'usb'])
+        self.assertEqual(fx['module'], {'name': '8814au', 'version': 'v5.8.5.1_test',
+                                        'srcversion': '0123456789ABCDEF01234567'})
+        # rtw_initmac is the adapter's address: the same pseudonym as in the netlink fixtures; a country is ZZ
+        self.assertEqual(fx['parameters'], {'rtw_initmac': '02:00:00:00:00:01', 'rtw_led_ctrl': '1',
+                                            'rtw_country_code': 'ZZ', 'rtw_hold': None})
+        self.assertEqual(fx['usb'], {'idVendor': '0bda', 'idProduct': '8813', 'bcdDevice': '0000', 'speed': '5000'})
+        self.assertEqual(fx['osrelease'], '6.1.21+')
+        blob = json.dumps(fx)
+        for bad in ('SERIAL123', '1-1.2', 'riggy', '"DE"'):
+            self.assertNotIn(bad, blob)
+
     def test_golden_has_names_never_values(self):
         with open(self.golden) as f:
             g = json.load(f)
-        self.assertEqual(g['params'], ['rtw_initmac', 'rtw_led_ctrl'])
+        self.assertEqual(g['params'], ['rtw_country_code', 'rtw_hold', 'rtw_initmac', 'rtw_led_ctrl'])
         self.assertEqual(g['ethtool_stats'], ['rx_drop_runt', 'tx_acked'])
         self.assertEqual(g['kernel'], '6.1')
         self.assertEqual(g['recorded_from']['srcversion'], '0123456789ABCDEF01234567')
@@ -234,6 +271,9 @@ class RefusingGenl(FakeGenl):
         if cmd == CMD['NL80211_CMD_GET_INTERFACE'] and dump:
             self.sent.append((cmd, attrs, dump))
             return self._dump(), None
+        if cmd in (CMD['NL80211_CMD_NEW_INTERFACE'], CMD['NL80211_CMD_DEL_INTERFACE']) and self.user:
+            self.sent.append((cmd, attrs, dump))
+            return [], linux.NetlinkError(errno.EPERM)  # genl's admin check, before any lookup
         if cmd == CMD['NL80211_CMD_NEW_INTERFACE']:
             self.sent.append((cmd, attrs, dump))
             if cmd != self.accept:
@@ -264,12 +304,24 @@ class RefusingGenl(FakeGenl):
         return FakeGenl.request(self, cmd, attrs, dump)
 
 
+class FakeRtnl(object):
+    """rtnetlink as a user without CAP_NET_ADMIN sees it: every write is EPERM (rtnetlink_rcv_msg)."""
+
+    def __init__(self):
+        self.sent = []
+
+    def request(self, typ, body):
+        self.sent.append((typ, body))
+        return [], linux.NetlinkError(errno.EPERM)
+
+
 class Refusals(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = os.path.join(self.tmp.name, 'root')
         sysfs(self.root)
         self.out = os.path.join(self.tmp.name, 'out')
+        self.rtnl = FakeRtnl()
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -278,7 +330,7 @@ class Refusals(unittest.TestCase):
         err = io.StringIO()
         try:
             rc = record.main(['--out', self.out, mode, kind, '--ifname', IFX], genl=genl,
-                             fs=RealFS(self.root), stdout=io.StringIO(), euid=euid)
+                             fs=RealFS(self.root), stdout=io.StringIO(), euid=euid, rtnl=self.rtnl)
         except SystemExit as e:
             rc, err = e.code, e.code
         return rc, err
@@ -320,7 +372,8 @@ class Refusals(unittest.TestCase):
         five = [f for f, _ in BANDS_5_ONLY[1]['freqs']]
         self.assertEqual(self.run_kind('station', RefusingGenl(2, bands=BANDS_5_ONLY))[0], 0)
         self.assertIn(self.freq_of('refuse_set_channel_station'), five)
-        self.assertEqual(self.run_kind('unprivileged', RefusingGenl(2, user=True, bands=BANDS_5_ONLY), euid=1000)[0], 0)
+        self.assertEqual(self.run_kind('unprivileged', RefusingGenl(2, user=True, vif=True, bands=BANDS_5_ONLY),
+                                       euid=1000)[0], 0)
         self.assertIn(self.freq_of('refuse_set_channel_unprivileged'), five)
         self.assertEqual(self.run_kind('monitor', RefusingGenl(6, bands=BANDS_5_ONLY))[0], 0)
         self.assertNotIn(self.freq_of('refuse_set_channel_no_channel'), five)
@@ -409,14 +462,55 @@ class Refusals(unittest.TestCase):
         self.assertFalse(os.path.exists(self.out))
 
     def test_unprivileged_refusals_are_eperm_and_never_run_as_root(self):
-        self.assertEqual(self.run_kind('unprivileged', RefusingGenl(2, user=True), euid=1000)[0], 0)
-        self.assertEqual(sorted(os.listdir(self.out)), ['refuse_set_channel_unprivileged.json',
-                                                        'refuse_set_interface_unprivileged.json'])
-        self.assertEqual(self.load('refuse_set_channel_unprivileged')['error']['errno_name'], 'EPERM')
-        g = RefusingGenl(2)
+        self.assertEqual(self.run_kind('unprivileged', RefusingGenl(2, user=True, vif=True), euid=1000)[0], 0)
+        self.assertEqual(sorted(os.listdir(self.out)), ['refuse_del_interface_unprivileged.json',
+                                                        'refuse_new_interface_unprivileged.json',
+                                                        'refuse_set_channel_unprivileged.json',
+                                                        'refuse_set_interface_unprivileged.json', 'rtnetlink'])
+        for n in ('set_channel', 'set_interface', 'new_interface', 'del_interface'):
+            self.assertEqual(self.load('refuse_%s_unprivileged' % n)['error']['errno_name'], 'EPERM', n)
+        g, self.rtnl = RefusingGenl(2, vif=True), FakeRtnl()
         rc, err = self.run_kind('unprivileged', g, euid=0)
         self.assertIn('other than root', str(err))
         self.assertFalse([c for c, _, _ in g.sent if c != CMD['NL80211_CMD_GET_INTERFACE']])
+        self.assertFalse(self.rtnl.sent)
+
+    def test_unprivileged_writes_aim_at_nobody(self):
+        """NEW_INTERFACE, DEL_INTERFACE and RTM_NEWLINK name the nobody index: the privilege check comes before
+        any lookup, so a kernel that let one through would answer ENODEV and change nothing. The refused name is the
+        second vif's, wlan2 beside the adapter (wlan0) and its vif (wlan1)."""
+        self.assertEqual(self.run_kind('unprivileged', RefusingGenl(2, user=True, vif=True), euid=1000)[0], 0)
+        new = dict(linux.attrs_of(bytes.fromhex(self.load('refuse_new_interface_unprivileged')['request']['attrs'])))
+        self.assertEqual((new[ATTR['NL80211_ATTR_WIPHY']], new[ATTR['NL80211_ATTR_IFNAME']],
+                          new[ATTR['NL80211_ATTR_IFTYPE']]),
+                         (u32(record.NOBODY), b'wlan2\0', u32(enum('nl80211_iftype', 'NL80211_IFTYPE_MONITOR'))))
+        dl = dict(linux.attrs_of(bytes.fromhex(self.load('refuse_del_interface_unprivileged')['request']['attrs'])))
+        self.assertEqual(dl, {ATTR['NL80211_ATTR_IFINDEX']: u32(record.NOBODY)})
+        with open(os.path.join(self.out, 'rtnetlink', 'refuse_newlink_unprivileged.json')) as f:
+            fx = json.load(f)
+        self.assertEqual((fx['fixture'], fx['source'], fx['request']['type'], fx['request']['flags'],
+                          fx['request']['attrs'], fx['replies'], fx['error']['errno_name']),
+                         ('refuse_newlink_unprivileged', 'recorded', 'RTM_NEWLINK', ['request', 'ack'], '', [],
+                          'EPERM'))
+        self.assertEqual(sorted(fx), ['error', 'fixture', 'kernel', 'replies', 'request', 'source'])
+        self.assertEqual(fx['request']['ifinfomsg'], {'family': 0, 'type': 0, 'index': record.NOBODY,
+                                                      'flags': 1, 'change': 1})
+        self.assertEqual([t for t, _ in self.rtnl.sent], [linux.RTM_NEWLINK])
+
+    def test_unprivileged_needs_the_vif_and_no_net_admin(self):
+        g = RefusingGenl(2, user=True)
+        rc, err = self.run_kind('unprivileged', g, euid=1000)
+        self.assertIn('vif', str(err))
+        os.makedirs(os.path.join(self.root, 'proc/self'))
+        with open(os.path.join(self.root, 'proc/self/status'), 'w') as f:
+            f.write('Name:\tpython3\nCapEff:\t%016x\n' % (1 << 12))
+        g2 = RefusingGenl(2, user=True, vif=True)
+        rc, err = self.run_kind('unprivileged', g2, euid=1000)
+        self.assertIn('CAP_NET_ADMIN', str(err))
+        for x in (g, g2):
+            self.assertFalse([c for c, _, _ in x.sent if c != CMD['NL80211_CMD_GET_INTERFACE']])
+        self.assertFalse(self.rtnl.sent)
+        self.assertFalse(os.path.exists(self.out))
 
     def test_snapshot_records_the_interfaces_as_they_are(self):
         g = RefusingGenl(2, vif=True)
@@ -439,6 +533,47 @@ class Refusals(unittest.TestCase):
                             (dict(linux.attrs_of(bytes.fromhex(r['attrs']))) for r in fx['replies'])]
         self.assertEqual(names(self.load('get_interface_with_vif')), [(6, b'wlan1\0'), (4, b'wlan0\0')])
         self.assertEqual(names(self.load('get_interface_ifindex_with_vif')), [(4, b'wlan0\0')])
+
+    def run_frames(self, genl, frames):
+        calls = []
+
+        def capture(ifname, n, wait_s):
+            calls.append((ifname, n, wait_s))
+            return frames
+        try:
+            rc = record.main(['--out', self.out, '--frames', '3', '--wait-ms', '2000', '--ifname', IFX], genl=genl,
+                             fs=RealFS(self.root), stdout=io.StringIO(), capture=capture)
+        except SystemExit as e:
+            rc = e.code
+        return rc, calls
+
+    def test_frames_are_cut_scrubbed_and_timed_from_the_first(self):
+        with open(os.path.join(self.root, 'sys/class/net', IFX, 'type'), 'w') as f:
+            f.write('803\n')
+        rtap = struct.pack('<BBHI', 0, 0, 8, 0)
+        hdr = struct.pack('<H', 0x80) + b'\0\0' + b'\xff' * 6 + bytes.fromhex('001122334455') * 2 + b'\0\0'
+        body = b'\x00\x07HomeNet'
+        rc, calls = self.run_frames(RefusingGenl(6), [(rtap + hdr + body, 200, 5 * 10 ** 9 + 7),
+                                                      (rtap + b'\x0c\x00', 14, 6 * 10 ** 9),
+                                                      (rtap + hdr, 32, 7 * 10 ** 9 + 9)])
+        self.assertEqual((rc, calls), (0, [(IFX, 3, 2.0)]))
+        with open(os.path.join(self.out, 'frames', 'monitor_sample.json')) as f:
+            fx = json.load(f)
+        self.assertEqual((fx['fixture'], fx['source'], fx['linktype']), ('monitor_sample', 'recorded', 803))
+        cut = (rtap + struct.pack('<H', 0x80) + b'\0\0' + b'\xff' * 6 + bytes.fromhex('020000000001') * 2 + b'\0\0')
+        self.assertEqual(fx['frames'], [{'data': cut.hex(), 'wire': 200, 'sec': 0, 'nsec': 0},
+                                        {'data': cut.hex(), 'wire': 32, 'sec': 2, 'nsec': 2}])
+        self.assertNotIn('001122334455', json.dumps(fx))
+
+    def test_frames_need_a_radiotap_monitor_of_this_driver(self):
+        rc, calls = self.run_frames(RefusingGenl(6), [])
+        self.assertIn('not radiotap', str(rc))
+        with open(os.path.join(self.root, 'sys/class/net', IFX, 'type'), 'w') as f:
+            f.write('803\n')
+        rc2, calls2 = self.run_frames(RefusingGenl(2), [])
+        self.assertIn('not a monitor', str(rc2))
+        self.assertEqual(calls + calls2, [])
+        self.assertFalse(os.path.exists(self.out))
 
     def test_refusals_need_the_interface_and_take_no_golden(self):
         for argv in (['--out', self.out, '--refusals', 'station'],
