@@ -405,5 +405,7 @@ def test_a_kernel_eopnotsupp_after_sending_is_kernel_and_names_the_mismatch():
     env = ops.Caller(M, ops.REGISTRY, Refuses(fake.world(iftype='station'))).call(
         'iface.set_type', {'ifname': 'wlan0', 'iftype': 'monitor'}, allow=['disruptive'])
     e = env['error']
-    assert e['code'] == 'kernel' and e['errno_name'] == 'EOPNOTSUPP', e
+    # errno 95's name is the host's (Linux Python calls it ENOTSUP, macOS EOPNOTSUPP)
+    assert e['code'] == 'kernel' and e['errno'] == errno.EOPNOTSUPP, e
+    assert e['errno_name'] == errno.errorcode[e['errno']], e
     assert 'iface.set_type' in e['hint'] and 'catalog' in e['hint'], e['hint']
