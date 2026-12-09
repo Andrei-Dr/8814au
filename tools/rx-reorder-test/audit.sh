@@ -38,7 +38,11 @@
 #      rtw_rx_win_begin() on the TID's start, then the store of enable;
 #   9. a frame from before the session leaves recv_indicatepkt_reorder() the
 #      way a frame of a TID without a session does: unlocked, not queued,
-#      not counted as dropped.
+#      not counted as dropped;
+#  10. a session the station ends itself is ended on the air first: both
+#      places that send a DELBA for the receive side (_send_delba_sta_tid()
+#      and rtw_delba_check(), core/rtw_mlme_ext.c) send it before they stop
+#      the TID's reordering.
 #
 # Environment: ROOT (the driver source tree, default ../..), so that the
 # negative tests can run the audit on scratch trees.
@@ -229,6 +233,25 @@ audit() {
 		bad=1
 	}
 
+	# 10. the DELBA before the stop
+	b=$(body "$mlme" _send_delba_sta_tid)
+	echo "$b" | awk '
+		/if \(initiator == 0\) \{/ { r = NR }
+		/else if \(initiator == 1\) \{/ { o = NR }
+		r && !o && /issue_del_ba(_ex)?\(adapter, sta->cmn.mac_addr, tid, 37, initiator/ { d = NR; nd++ }
+		r && !o && /rtw_rx_reorder_stop\(adapter, &sta->recvreorder_ctrl\[tid\]\);/ { s = NR; ns++ }
+		END { exit !(r && o && nd == 2 && ns == 1 && d < s) }' || {
+		echo "_send_delba_sta_tid() must send the DELBA of the receive side before it stops the TID's reordering"
+		bad=1
+	}
+	body "$mlme" rtw_delba_check | awk '
+		/issue_del_ba(_ex)?\(padapter, +psta->cmn.mac_addr, i, 39, 0/ { d = NR; nd++ }
+		/rtw_rx_reorder_stop\(padapter, &psta->recvreorder_ctrl\[i\]\);/ { s = NR; ns++ }
+		END { exit !(nd == 2 && ns == 1 && d < s) }' || {
+		echo "rtw_delba_check() must send its DELBA before it stops the TID's reordering"
+		bad=1
+	}
+
 	return $bad
 }
 
@@ -332,6 +355,10 @@ negative "the note of a TID without a session writes the window's start" \
 	's/reorder_ctrl->plain_seq = seq_num;/reorder_ctrl->indicate_seq = seq_num;/'
 negative "a frame of the session is declared its first by hand" \
 	's/(\tif \(!enqueue_reorder_recvframe\(preorder_ctrl, prframe\)\) \{\n)/\tpreorder_ctrl->started = 1;\n$1/'
+negative "the station stops reordering before it sends its DELBA" \
+	's/(\t\t\tif \(rtw_del_rx_ampdu_test_trigger_no_tx_fail\(\)\)\n.*?issue_del_ba\(adapter, sta->cmn.mac_addr, tid, 37, initiator\);\n\n)(\t\t\t\/\* as at a DELBA received: what waits goes first \*\/\n\t\t\trtw_rx_reorder_stop\(adapter, &sta->recvreorder_ctrl\[tid\]\);\n)/$2$1/s' core/rtw_mlme_ext.c
+negative "the idle check stops reordering before it sends its DELBA" \
+	's/(\t\t\t\t\t\tif \(!from_timer\)\n.*?issue_del_ba\(padapter,  psta->cmn.mac_addr, i, 39, 0\);\n)(\t\t\t\t\t\t\/\* as at a DELBA received: what waits goes first \*\/\n\t\t\t\t\t\trtw_rx_reorder_stop\(padapter, &psta->recvreorder_ctrl\[i\]\);\n)/$2$1/s' core/rtw_mlme_ext.c
 
 echo "rx-reorder audit: $((total - fail)) of $total negative tests fail the audit"
 [ "$fail" = 0 ]

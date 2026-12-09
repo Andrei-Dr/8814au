@@ -11292,12 +11292,13 @@ static unsigned int _send_delba_sta_tid(_adapter *adapter, u8 initiator, struct 
 	if (initiator == 0) {
 		/* recipient */
 		if (force || sta->recvreorder_ctrl[tid].enable == _TRUE) {
-			u8 ampdu_size_bak = sta->recvreorder_ctrl[tid].ampdu_size;
-
-			/* as at a DELBA received: what waits goes first */
-			rtw_rx_reorder_stop(adapter, &sta->recvreorder_ctrl[tid]);
-			sta->recvreorder_ctrl[tid].ampdu_size = RX_AMPDU_SIZE_INVALID;
-
+			/*
+			 * The peer is told first and reordering stops after
+			 * that: it aggregates until it has the DELBA, and
+			 * what it sends meanwhile still needs the window (a
+			 * retransmission that comes after its successors is
+			 * a replay without it).
+			 */
 			if (rtw_del_rx_ampdu_test_trigger_no_tx_fail())
 				ret = _FAIL;
 			else if (wait_ack)
@@ -11305,8 +11306,11 @@ static unsigned int _send_delba_sta_tid(_adapter *adapter, u8 initiator, struct 
 			else
 				issue_del_ba(adapter, sta->cmn.mac_addr, tid, 37, initiator);
 
-			if (ret == _FAIL && sta->recvreorder_ctrl[tid].enable == _FALSE)
-				sta->recvreorder_ctrl[tid].ampdu_size = ampdu_size_bak;
+			/* as at a DELBA received: what waits goes first */
+			rtw_rx_reorder_stop(adapter, &sta->recvreorder_ctrl[tid]);
+			/* the size it was agreed with stays on record when the DELBA could not be sent */
+			if (ret != _FAIL)
+				sta->recvreorder_ctrl[tid].ampdu_size = RX_AMPDU_SIZE_INVALID;
 		}
 	} else if (initiator == 1) {
 		/* originator */
