@@ -1189,6 +1189,23 @@ mutant "ibss: the WPA element is not WPA selected" rtw_rx_ie.h \
 	's/(\treturn rtw_ie_find\(buf, len, RTW_EID_RSN, NULL, 0, &ie\))\n\t       \|\| rtw_ie_find\(buf, len, RTW_EID_VENDOR, wpa_oui_type, sizeof\(wpa_oui_type\), &ie\);/$1;/'
 mutant "ibss: every element of the WPA element's vendor taken for it" rtw_rx_ie.h \
 	's/(RTW_EID_VENDOR, wpa_oui_type, )sizeof\(wpa_oui_type\)/${1}3/'
+# the group RX MIC key of a TKIP group key changes with the RX walk held (grpmic_sites.awk)
+mutant "grpmic: a station's set-key copies the group RX MIC key itself again" ioctl_cfg80211.c \
+	's/(\t+)grp_rxmic = &\(param->u\.crypt\.key\[24\]\);/$1_rtw_memcpy(padapter->securitypriv.dot118021XGrprxmickey[param->u.crypt.idx].skey, &(param->u.crypt.key[24]), 8);\n$1grp_rxmic = &(param->u.crypt.key[24]);/'
+mutant "grpmic: a WEXT AP's set-key copies the group RX MIC key itself" ioctl_linux.c \
+	's/rtw_rx_group_key_install\(padapter, param->u\.crypt\.idx, _TKIP_, 0, &\(param->u\.crypt\.key\[24\]\), _FALSE\);/_rtw_memcpy(psecuritypriv->dot118021XGrprxmickey[param->u.crypt.idx].skey, &(param->u.crypt.key[24]), 8);/'
+mutant "grpmic: the group RX MIC key copied after the RX walk is let go" rtw_recv.c \
+	's/(void rtw_rx_group_key_install\([^\n]*\n(?:[^\n]*\n)*?)(\tif \(mic\)\n\t\t_rtw_memcpy\(sec->dot118021XGrprxmickey\[idx\]\.skey, mic, 8\);\n)((?:[^\n]*\n)*?)(\trtw_rx_walker_release\(adapter\);\n)/$1$3$4$2/'
+mutant "grpmic: a group key's RX state set before the RX walk is held" rtw_recv.c \
+	's/(\tmutex_lock\(&rtw_rx_key_mutex\);\n)(\trtw_rx_walker_hold\(adapter\);\n\tif \(mic\)\n[^\n]*\n)(\tif \(rx_state\)\n[^\n]*\n)/$1$3$2/'
+mutant "grpmic: a station's set-key hands over no RX MIC key" ioctl_cfg80211.c \
+	's/, grp_rxmic, _TRUE\);/, NULL, _TRUE);/'
+mutant "grpmic: a WEXT station's set-key leaves the key ID's RX state out" ioctl_linux.c \
+	's/, grp_rxmic, _TRUE\);/, grp_rxmic, _FALSE);/'
+mutant "grpmic: an AP's set-key puts no RX MIC key in place" ioctl_cfg80211.c \
+	's/\t+\/\* RX.s, with the RX walk held; the AP keeps no RX state for its group key \*\/\n\t+rtw_rx_group_key_install\(padapter, param->u\.crypt\.idx, _TKIP_, 0, &\(param->u\.crypt\.key\[24\]\), _FALSE\);\n//'
+mutant "grpmic: an AP takes the TX half of the MIC keys for RX" ioctl_cfg80211.c \
+	's/(rtw_rx_group_key_install\(padapter, param->u\.crypt\.idx, _TKIP_, 0, &\(param->u\.crypt\.key\[)24/${1}16/'
 # the install of a station's pairwise key for a call that brings none (nokey_sites.awk)
 site_mutant "no key: a station's none hands RX the BSS cipher over the bytes in place" $C \
 	's/(rtw_rx_key_install_sta\(padapter, psta, sta_session, )sta_open, /$1_TRUE, /'

@@ -1072,6 +1072,8 @@ static int wpa_set_encryption(struct net_device *dev, struct ieee_param *param, 
 
 				} else { /* group key */
 					if (strcmp(param->u.crypt.alg, "TKIP") == 0 || strcmp(param->u.crypt.alg, "CCMP") == 0) {
+						const u8 *grp_rxmic = NULL;
+
 						RTW_INFO(FUNC_ADPT_FMT" set %s GTK idx:%u, len:%u\n"
 							, FUNC_ADPT_ARG(padapter), param->u.crypt.alg, param->u.crypt.idx, param->u.crypt.key_len);
 						/* the group key this key ID already has, handed over again: nothing starts over */
@@ -1081,16 +1083,16 @@ static int wpa_set_encryption(struct net_device *dev, struct ieee_param *param, 
 							goto exit;
 						_rtw_memcpy(padapter->securitypriv.dot118021XGrpKey[param->u.crypt.idx].skey,  param->u.crypt.key,
 							(param->u.crypt.key_len > 16 ? 16 : param->u.crypt.key_len));
-						/* the MIC keys of a TKIP key: its length is checked to cover them, on entry */
+						/* the MIC keys of a TKIP key: its length is checked to cover them, on entry; RX's goes in with the walk held */
 						if (strcmp(param->u.crypt.alg, "TKIP") == 0) {
 							_rtw_memcpy(padapter->securitypriv.dot118021XGrptxmickey[param->u.crypt.idx].skey, &(param->u.crypt.key[16]), 8);
-							_rtw_memcpy(padapter->securitypriv.dot118021XGrprxmickey[param->u.crypt.idx].skey, &(param->u.crypt.key[24]), 8);
+							grp_rxmic = &(param->u.crypt.key[24]);
 						}
 						padapter->securitypriv.binstallGrpkey = _TRUE;
 						if (param->u.crypt.idx < 4)
-							rtw_rx_key_install(padapter, &padapter->securitypriv.grp_rx_key[param->u.crypt.idx]
+							rtw_rx_group_key_install(padapter, param->u.crypt.idx
 								, strcmp(param->u.crypt.alg, "TKIP") == 0 ? _TKIP_ : _AES_
-								, RTW_GET_LE64(param->u.crypt.seq), _FALSE);
+								, RTW_GET_LE64(param->u.crypt.seq), grp_rxmic, _TRUE);
 						padapter->securitypriv.dot118021XGrpKeyid = param->u.crypt.idx;
 						rtw_set_key(padapter, &padapter->securitypriv, param->u.crypt.idx, 1, _TRUE);
 
@@ -7209,7 +7211,8 @@ static int rtw_set_encryption(struct net_device *dev, struct ieee_param *param, 
 				_rtw_memcpy(psecuritypriv->dot118021XGrpKey[param->u.crypt.idx].skey,  param->u.crypt.key, (param->u.crypt.key_len > 16 ? 16 : param->u.crypt.key_len));
 				/* set mic key */
 				_rtw_memcpy(psecuritypriv->dot118021XGrptxmickey[param->u.crypt.idx].skey, &(param->u.crypt.key[16]), 8);
-				_rtw_memcpy(psecuritypriv->dot118021XGrprxmickey[param->u.crypt.idx].skey, &(param->u.crypt.key[24]), 8);
+				/* RX's, with the RX walk held; the AP keeps no RX state for its group key */
+				rtw_rx_group_key_install(padapter, param->u.crypt.idx, _TKIP_, 0, &(param->u.crypt.key[24]), _FALSE);
 				psecuritypriv->busetkipkey = _TRUE;
 
 			} else if (strcmp(param->u.crypt.alg, "CCMP") == 0) {
