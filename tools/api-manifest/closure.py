@@ -14,6 +14,10 @@
   driver sets, a monitor flag the driver reads, a counter, a parameter), or is
   listed in api/pending.json. A pending entry the facts now carry is stale and
   fails, so that file empties as the driver work lands.
+- an x-requires cmd is one the kernel can advertise in a wiphy dump's
+  SUPPORTED_COMMANDS (nl80211.map.json advertised_commands, the kernel's
+  frozen list): the run-time check reads that list, so any other command
+  would refuse on every adapter.
 - x-preconditions (live per-interface state, checked at call time): the
   method takes an ifname, the iface_type is one the driver sets, and fixed_by
   is a method of the catalog whose iftype parameter can set it.
@@ -125,6 +129,9 @@ def check(cat, mp, facts, names, pending, lock):
         pend[(k, v)] = False
     attrs = set(mp.get('sets', {}).get('nl80211_attrs', {}))
     cmds = _names(names, 'nl80211_commands')
+    advertised = set(mp.get('advertised_commands', []))
+    for c in sorted(advertised - cmds):
+        errs.append('nl80211.map.json: advertised_commands names %s, which is not a uAPI command' % c)
     seen = set()
     if not str(cat.get('openrpc', '')).startswith('1.3.'):
         errs.append('openrpc.json: openrpc must be 1.3.x')
@@ -189,6 +196,10 @@ def check(cat, mp, facts, names, pending, lock):
                     errs.append('%s: x-requires %s %s: no such param with an enum' % (where, kind, value))
                     continue
                 values = en
+            if kind == 'cmd' and value not in advertised:
+                errs.append("%s: x-requires cmd %s is not advertised in a wiphy dump (nl80211.map.json "
+                            "advertised_commands), so no module can be proven to have it" % (where, value))
+                continue
             for v in values:
                 have = _present(kind, v, facts, names, mp)
                 if have:

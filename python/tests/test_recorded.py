@@ -67,3 +67,13 @@ def test_the_interface_is_a_monitor_on_channel_6(rec):
     assert (a['NL80211_ATTR_WIPHY_FREQ'], a['NL80211_ATTR_CHANNEL_WIDTH'], a['NL80211_ATTR_CENTER_FREQ1']) == \
         (2437, 0, 2437)
     assert a['NL80211_ATTR_MAC'] == '02:00:00:00:00:01'
+
+
+def test_the_adapter_advertises_only_commands_of_the_kernels_list(rec):
+    # api/nl80211.map.json advertised_commands is the kernel's frozen SUPPORTED_COMMANDS list (rule C3 checks
+    # every x-requires cmd against it); the real dump must fit it
+    msgs = rec.replay(rec.find('NL80211_CMD_GET_WIPHY', {'NL80211_ATTR_SPLIT_WIPHY_DUMP': True}, dump=True))
+    have = set()
+    for m in msgs:
+        have |= set(M.name('nl80211_commands', c) for c in m['attrs'].get('NL80211_ATTR_SUPPORTED_COMMANDS', []))
+    assert have and have <= set(M.map['advertised_commands']), have - set(M.map['advertised_commands'])

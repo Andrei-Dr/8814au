@@ -25,6 +25,7 @@ FACTS = {
     'params': {'params': [{'name': 'rtw_a'}]},
 }
 MAP = {
+    'advertised_commands': ['NL80211_CMD_NEW_INTERFACE', 'NL80211_CMD_SET_INTERFACE'],
     'ops': {'change_virtual_intf': ['NL80211_CMD_SET_INTERFACE'], 'add_virtual_intf': ['NL80211_CMD_NEW_INTERFACE'],
             'suspend': []},
     'sets': {'nl80211_attrs': {'NL80211_ATTR_IFINDEX': 'u32', 'NL80211_ATTR_IFTYPE': 'u32',
@@ -148,6 +149,18 @@ class Closure(unittest.TestCase):
         r = method('a.c', **{'x-safety': 'read'})
         e = self.errs(cat={'openrpc': '1.3.2', 'methods': [r]})
         self.assertTrue(any('x-previous on a read op' in x for x in e), e)
+
+    def test_a_cmd_requirement_must_be_advertised(self):
+        # SUPPORTED_COMMANDS is the kernel's frozen list; a command outside it can never be proven at run time
+        mp = dict(MAP, advertised_commands=['NL80211_CMD_NEW_INTERFACE', 'NL80211_CMD_SET_INTERFACE'])
+        ok = closure.check(CAT, mp, FACTS, NAMES, PENDING, '1.0')[0]
+        self.assertEqual(ok, [])
+        mp = dict(MAP, advertised_commands=['NL80211_CMD_NEW_INTERFACE'])
+        e = closure.check(CAT, mp, FACTS, NAMES, PENDING, '1.0')[0]
+        self.assertTrue(any('NL80211_CMD_SET_INTERFACE is not advertised' in x for x in e), e)
+        mp = dict(MAP, advertised_commands=['NL80211_CMD_NOPE'])
+        e = closure.check(CAT, mp, FACTS, NAMES, PENDING, '1.0')[0]
+        self.assertTrue(any('advertised_commands names NL80211_CMD_NOPE' in x for x in e), e)
 
     def test_duplicate_method(self):
         e = self.errs(cat={'openrpc': '1.3.2', 'methods': [method('a.b'), method('a.b')]})

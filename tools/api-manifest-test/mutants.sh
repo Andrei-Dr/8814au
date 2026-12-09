@@ -184,6 +184,10 @@ mutant "a write op loses the shape of its previous" api/openrpc.json \
 	's/ *"x-previous": \{"type": "object", "required": \["up"\][^\n]*\n//' \
 	'link.set_state: a write op needs x-previous'
 
+mutant "a cmd requirement the kernel never advertises" api/nl80211.map.json \
+	's/("advertised_commands": \[[^\]]*)"NL80211_CMD_SET_CHANNEL", /$1/' \
+	'x-requires cmd NL80211_CMD_SET_CHANNEL is not advertised'
+
 echo "$((total - fail)) of $total mutants killed$([ "$skipped" -gt 0 ] && echo ", $skipped skipped (Python < 3.11)")"
 rm -rf "$tmp"
 [ "$fail" -eq 0 ]
