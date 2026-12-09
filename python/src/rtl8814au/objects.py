@@ -124,8 +124,11 @@ class ClientBase(object):
 
 
 def _classes(allow):
-    """allow as call() takes it: one class name, or several."""
-    return (allow,) if isinstance(allow, str) else tuple(allow)
+    """allow as call() takes it: one class name, or a list or tuple of them. Anything else goes on as it is, so the
+    Caller answers it with invalid_argument (an envelope, or InvalidArgument from a method) instead of a TypeError."""
+    if isinstance(allow, str):
+        return (allow,)
+    return tuple(allow) if isinstance(allow, (list, tuple)) else allow
 
 
 def _client(c):
