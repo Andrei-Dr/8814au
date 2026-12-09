@@ -1157,7 +1157,7 @@ exit:
 
 static int rtw_set_wpa_ie(_adapter *padapter, char *pie, unsigned short ielen)
 {
-	u8 *buf = NULL, *pos = NULL;
+	u8 *buf = NULL;
 	int group_cipher = 0, pairwise_cipher = 0;
 	u8 mfp_opt = MFP_NO;
 	int ret = 0;
@@ -1177,6 +1177,15 @@ static int rtw_set_wpa_ie(_adapter *padapter, char *pie, unsigned short ielen)
 			return -EINVAL;
 	}
 
+	/*
+	 * What is handed over is read as elements and copied on by their
+	 * length bytes (the WPS element goes into the association request):
+	 * a run that is not whole elements end to end is refused, before a
+	 * setting is begun or written.
+	 */
+	if (ielen && !rtw_ies_whole((u8 *)pie, ielen))
+		return -EINVAL;
+
 	/* an element is a setting of the next association; none (ielen 0) takes the last one's away and writes nothing */
 	if (ielen)
 		rtw_sec_next_setting(padapter);
@@ -1190,15 +1199,9 @@ static int rtw_set_wpa_ie(_adapter *padapter, char *pie, unsigned short ielen)
 
 		_rtw_memcpy(buf, pie , ielen);
 
-		/* dump */
-		{
-			int i;
-			RTW_INFO("\n wpa_ie(length:%d):\n", ielen);
-			for (i = 0; i < ielen; i = i + 8)
-				RTW_INFO("0x%.2x 0x%.2x 0x%.2x 0x%.2x 0x%.2x 0x%.2x 0x%.2x 0x%.2x\n", buf[i], buf[i + 1], buf[i + 2], buf[i + 3], buf[i + 4], buf[i + 5], buf[i + 6], buf[i + 7]);
-		}
+		RTW_INFO("wpa_ie(length:%d):\n", ielen);
+		RTW_INFO_DUMP(NULL, buf, ielen);
 
-		pos = buf;
 		if (ielen < RSN_HEADER_LEN) {
 			ret  = -1;
 			goto exit;
@@ -1275,32 +1278,23 @@ static int rtw_set_wpa_ie(_adapter *padapter, char *pie, unsigned short ielen)
 		padapter->securitypriv.mfp_opt = mfp_opt;
 
 		_clr_fwstate_(&padapter->mlmepriv, WIFI_UNDER_WPS);
-		{/* set wps_ie	 */
-			u16 cnt = 0;
-			u8 eid, wps_oui[4] = {0x0, 0x50, 0xf2, 0x04};
+		{/* the WPS element, kept for the association request */
+			uint wps_ielen;
+			u8 *wps_ie = rtw_get_wps_ie(buf, ielen, NULL, &wps_ielen);
 
-			while (cnt < ielen) {
-				eid = buf[cnt];
+			if (wps_ie) {
+				RTW_INFO("SET WPS_IE\n");
 
-				if ((eid == _VENDOR_SPECIFIC_IE_) && (_rtw_memcmp(&buf[cnt + 2], wps_oui, 4) == _TRUE)) {
-					RTW_INFO("SET WPS_IE\n");
+				padapter->securitypriv.wps_ie_len = wps_ielen < MAX_WPS_IE_LEN ? wps_ielen : MAX_WPS_IE_LEN;
 
-					padapter->securitypriv.wps_ie_len = ((buf[cnt + 1] + 2) < MAX_WPS_IE_LEN) ? (buf[cnt + 1] + 2) : MAX_WPS_IE_LEN;
+				_rtw_memcpy(padapter->securitypriv.wps_ie, wps_ie, padapter->securitypriv.wps_ie_len);
 
-					_rtw_memcpy(padapter->securitypriv.wps_ie, &buf[cnt], padapter->securitypriv.wps_ie_len);
-
-					set_fwstate(&padapter->mlmepriv, WIFI_UNDER_WPS);
+				set_fwstate(&padapter->mlmepriv, WIFI_UNDER_WPS);
 
 #ifdef CONFIG_P2P
-					if (rtw_p2p_chk_state(pwdinfo, P2P_STATE_GONEGO_OK))
-						rtw_p2p_set_state(pwdinfo, P2P_STATE_PROVISIONING_ING);
+				if (rtw_p2p_chk_state(pwdinfo, P2P_STATE_GONEGO_OK))
+					rtw_p2p_set_state(pwdinfo, P2P_STATE_PROVISIONING_ING);
 #endif /* CONFIG_P2P */
-					cnt += buf[cnt + 1] + 2;
-
-					break;
-				} else {
-					cnt += buf[cnt + 1] + 2; /* goto next	 */
-				}
 			}
 		}
 	}

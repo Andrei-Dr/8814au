@@ -113,6 +113,23 @@ static inline int rtw_ie_whole(const u8 *buf, u32 len)
 }
 
 /*
+ * 1 when a run of len bytes is whole elements end to end: none of them
+ * states more bytes than are left, and nothing is left behind the last.
+ */
+static inline int rtw_ies_whole(const u8 *buf, u32 len)
+{
+	struct rtw_ie_iter it;
+	struct rtw_ie ie;
+
+	if (!buf)
+		return len == 0;
+	rtw_ie_iter_init(&it, buf, len);
+	while (rtw_ie_next(&it, &ie))
+		;
+	return it.remain == 0;
+}
+
+/*
  * 1 when a body of len bytes starts with the n bytes at prefix: an OUI, or
  * an OUI with the type and subtype behind it. A vendor element need not be
  * as long as what it is compared with.

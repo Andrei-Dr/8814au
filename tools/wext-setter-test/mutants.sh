@@ -1,0 +1,76 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
+#
+# Proof that the checks can fail: take one rule at a time out of a scratch
+# copy of the driver's source, and require "make check" on that copy to fail.
+# A mutant that survives means the rule is not held by anything; a pattern
+# that no longer matches the source is an error too.
+#
+# Each entry: name | file | perl substitution applied to the whole file.
+set -u
+cd "$(dirname "$0")" || exit 2
+drv=${DRV:-../..}
+tmp=mutant.tmp
+fail=0 total=0
+only=${MUTANT_ONLY:-}
+
+scratch() {
+	rm -rf "$tmp" && mkdir -p "$tmp/t" "$tmp/rxp" "$tmp/src/core" "$tmp/src/os_dep/linux" || exit 2
+	cp Makefile main.c wext_shim.h "$tmp/t/" || exit 2
+	cp ../rx-parser-test/Makefile ../rx-parser-test/getters_shim.h ../rx-parser-test/rxparse_host.h "$tmp/rxp/" || exit 2
+	cp "$drv"/core/*.c "$tmp/src/core/" || exit 2
+	cp "$drv"/os_dep/linux/*.c "$tmp/src/os_dep/linux/" || exit 2
+	cp -R "$drv"/include "$tmp/src/" || exit 2
+}
+passes() {
+	make -s -C "$tmp/t" INC=../src/include CORE=../src/core OSDEP=../src/os_dep/linux RXP=../rxp check \
+		>"$tmp/run.log" 2>&1
+}
+
+# The scratch copy must pass before anything is taken out of it.
+scratch
+if ! passes; then
+	echo "the scratch copy fails with nothing taken out (see $tmp/run.log)"
+	exit 2
+fi
+
+mutant() {
+	name=$1 file=$2 subst=$3
+	case $name in *"$only"*) ;; *) return ;; esac
+	total=$((total + 1))
+	scratch
+	perl -0pi -e "$subst" "$tmp/src/$file"
+	if cmp -s "$drv/$file" "$tmp/src/$file"; then
+		echo "STALE    $name: the pattern does not match $file"
+		fail=$((fail + 1))
+		return
+	fi
+	if passes; then
+		echo "SURVIVED $name"
+		fail=$((fail + 1))
+	else
+		echo "killed   $name"
+	fi
+}
+
+L=os_dep/linux/ioctl_linux.c
+I=include/rtw_rx_ie.h
+
+mutant "set_wpa_ie: a run that is not whole elements is taken" $L \
+	's/\tif \(ielen && !rtw_ies_whole\(\(u8 \*\)pie, ielen\)\)\n\t\treturn -EINVAL;\n//'
+mutant "set_wpa_ie: the refusal comes after the setting is begun" $L \
+	's/(\tif \(ielen && !rtw_ies_whole\(\(u8 \*\)pie, ielen\)\)\n\t\treturn -EINVAL;\n)(.*?\tif \(ielen\)\n\t\trtw_sec_next_setting\(padapter\);\n)/$2$1/s'
+mutant "set_wpa_ie: the log line reads eight bytes a row" $L \
+	's/\t\tRTW_INFO_DUMP\(NULL, buf, ielen\);\n/\t\t{\n\t\t\tint i;\n\t\t\tfor (i = 0; i < ielen; i = i + 8)\n\t\t\t\tRTW_INFO("%x %x %x %x %x %x %x %x\\n", buf[i], buf[i + 1], buf[i + 2], buf[i + 3], buf[i + 4], buf[i + 5], buf[i + 6], buf[i + 7]);\n\t\t}\n/'
+mutant "set_wpa_ie: the WPS element is copied by its length byte from a match of the OUI" $L \
+	's/(u8 \*wps_ie = rtw_get_wps_ie\(buf, ielen, NULL, &wps_ielen\);\n)/$1\t\t\tif (buf[0] == 0xdd \&\& !memcmp(buf + 2, "\\x00\\x50\\xf2\\x04", 4)) { wps_ie = buf; wps_ielen = buf[1] + 2; }\n/'
+mutant "set_wpa_ie: a WPS element is kept short" $L \
+	's/(padapter->securitypriv\.wps_ie_len = wps_ielen < MAX_WPS_IE_LEN \? wps_ielen)( : MAX_WPS_IE_LEN;)/$1 - 1$2/'
+mutant "ies_whole: bytes left behind the last element pass" $I \
+	's/(\twhile \(rtw_ie_next\(&it, &ie\)\)\n\t\t;\n)\treturn it\.remain == 0;/$1\treturn it.remain < 2;/'
+mutant "ies_whole: an element past the end passes" $I \
+	's/(\twhile \(rtw_ie_next\(&it, &ie\)\)\n\t\t;\n)\treturn it\.remain == 0;/${1}\treturn 1;/'
+
+echo "$((total - fail)) of $total mutants killed"
+rm -rf "$tmp"
+[ "$fail" -eq 0 ]
