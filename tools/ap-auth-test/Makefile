@@ -53,11 +53,12 @@ extract.h: $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_sta_mgt.c $(CORE)/rtw_ap.c shim.h
 	awk '/^unsigned int OnAuth\(/ || /^unsigned int OnAction_sa_query\(/ || /^unsigned int OnAssocReq\(/ || \
 	     /^int rtw_sae_preprocess\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_mlme_ext.c > $@
 	awk '/^static void expire_auth_list\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_ap.c >> $@
-	awk '/^struct\tsta_info \*rtw_alloc_stainfo\(/ || /^void _rtw_init_stainfo\(struct sta_info \*psta\)$$/ || \
+	awk '/^static struct sta_info \*rtw_sta_entry_get\(/ || /^static void rtw_sta_entry_put\(/ || \
+	     /^static struct sta_info \*rtw_alloc_stainfo_entry\(/ || /^struct\tsta_info \*rtw_alloc_stainfo\(/ || /^void _rtw_init_stainfo\(struct sta_info \*psta\)$$/ || \
 	     /^u32\trtw_free_stainfo\(/ || /^struct sta_info \*rtw_get_stainfo_locked\(/ || \
 	     /^struct sta_info \*rtw_get_stainfo\(/ { p = 1 } \
 	     p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_sta_mgt.c >> $@
-	@for f in 'unsigned int OnAuth\(' 'unsigned int OnAction_sa_query\(' 'unsigned int OnAssocReq\(' 'struct	sta_info \*rtw_alloc_stainfo\(' 'void _rtw_init_stainfo\(' 'u32	rtw_free_stainfo\(' \
+	@for f in 'static struct sta_info \*rtw_sta_entry_get\(' 'static void rtw_sta_entry_put\(' 'static struct sta_info \*rtw_alloc_stainfo_entry\(' 'unsigned int OnAuth\(' 'unsigned int OnAction_sa_query\(' 'unsigned int OnAssocReq\(' 'struct	sta_info \*rtw_alloc_stainfo\(' 'void _rtw_init_stainfo\(' 'u32	rtw_free_stainfo\(' \
 		'int rtw_sae_preprocess\(' 'static void expire_auth_list\(' \
 		'struct sta_info \*rtw_get_stainfo_locked\(' 'struct sta_info \*rtw_get_stainfo\('; do \
 		[ "$$(grep -Ec "^$$f" $@)" = 1 ] || { echo "extract.h: '$$f' not found once in the sources"; rm -f $@; exit 1; }; done

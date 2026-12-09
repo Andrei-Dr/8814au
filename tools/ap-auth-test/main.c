@@ -12,6 +12,15 @@
 #include "rtw_rx_ie.h"
 
 int shim_lock_errors;
+struct shim_verdict shim_verdicts[16];
+int shim_verdict_n;
+void rtw_cfg80211_mgmt_tx_verdict(struct wireless_dev *wdev, u64 cookie, const u8 *buf, size_t len, bool ack, gfp_t gfp)
+{
+	(void)wdev; (void)buf;
+	if (shim_verdict_n < 16)
+		shim_verdicts[shim_verdict_n] = (struct shim_verdict){ cookie, (u32)len, ack, gfp };
+	shim_verdict_n++;
+}
 
 #include "extract.h"
 
@@ -349,7 +358,7 @@ static int hold_sae_confirm(const u8 *ra)
 	memcpy(f + 16, AP, ETH_ALEN);
 	f[24] = WLAN_AUTH_SAE;
 	f[26] = 2;
-	return rtw_sae_preprocess(&ad, f, sizeof(f), _TRUE);
+	return rtw_sae_preprocess(&ad, f, sizeof(f), _TRUE, 0x5eed);
 }
 
 struct snap {

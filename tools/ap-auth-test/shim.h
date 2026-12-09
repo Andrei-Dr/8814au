@@ -9,6 +9,7 @@
 #ifndef __AP_AUTH_SHIM_H__
 #define __AP_AUTH_SHIM_H__
 
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -34,6 +35,9 @@ typedef int _timer;
 #define CONFIG_TX_MCAST2UNI
 #define CONFIG_RTW_MACADDR_ACL 1
 
+#define GFP_KERNEL 0
+#define GFP_ATOMIC 1
+typedef int gfp_t;
 #define _TRUE 1
 #define _FALSE 0
 #define _SUCCESS 1
@@ -134,6 +138,7 @@ extern int shim_lock_errors;
 #define RTW_RX_SKIP_DECRYPT 0
 
 #include "rtw_pmf.h"
+#include "rtw_rx_trust.h"
 
 struct sta_xmit_q {
 	_queue sta_pending;
@@ -145,8 +150,12 @@ struct recv_reorder_ctrl {
 	u8 tid;
 	u8 enable;
 	u16 indicate_seq;
+	u8 started;
+	u16 plain_seq;
+	u16 trusted_seq;
+	u16 bar_reach;
 	u16 wend_b;
-	u16 wsize_b;
+	u8 wsize_b;
 	u8 ampdu_size;
 	_queue pending_recvframe_queue;
 	unsigned long rec_abba_rsp_ack;
@@ -174,8 +183,10 @@ struct sta_info {
 	} cmn;
 	struct { u64 val; } dot11txpn;
 	struct {
-		struct { u16 tid_rxseq[16]; } rxcache;
-		u16 bmc_tid_rxseq[16];
+		struct { struct rtw_rx_dup tid_rxseq[16]; } rxcache;
+		struct rtw_rx_dup bmc_tid_rxseq[16];
+		struct rtw_rx_dup nonqos_rxseq;
+		struct rtw_rx_dup nonqos_bmc_rxseq;
 		_queue defrag_q;
 	} sta_recvpriv;
 	struct sta_xmit_priv {
@@ -198,6 +209,7 @@ struct sta_info {
 	u32 wpa_pairwise_cipher, wpa2_pairwise_cipher;
 	u8 *pauth_frame;
 	u32 auth_len;
+	u64 auth_cookie;
 	u8 *passoc_req;
 	u32 assoc_req_len;
 };
@@ -211,7 +223,7 @@ struct sta_priv {
 	int asoc_sta_count;
 	u64 tx_pn_floor;
 	u32 session_last;
-	_list asoc_list;
+	struct sta_info *bcmc_entry;	_list asoc_list;
 	_lock asoc_list_lock;
 	int asoc_list_cnt;
 	_list auth_list;
@@ -229,6 +241,7 @@ struct mlme_ext_priv { struct mlme_ext_info mlmext_info; };
 struct mlme_priv { u32 fw_state; };
 struct xmit_priv { struct hw_xmit hwxmits[4]; _lock lock; };
 struct recv_priv { _queue free_recv_queue; };
+struct wireless_dev { int unused; };
 typedef struct _ADAPTER {
 	struct sta_priv stapriv;
 	struct security_priv securitypriv;
@@ -237,6 +250,7 @@ typedef struct _ADAPTER {
 	struct xmit_priv xmitpriv;
 	struct recv_priv recvpriv;
 	struct { u32 report_mgmt; } wdev_data;
+	struct wireless_dev *rtw_wdev;
 } _adapter, *PADAPTER;
 struct rx_pkt_attrib {
 	u8 hdrlen, encrypt, key_index, iv_len, icv_len;
@@ -364,6 +378,12 @@ struct rtw_ieee80211_hdr_3addr {
 	u16 seq_ctl;
 } __attribute__((packed));
 #define GetAddr1Ptr(f) ((u8 *)(f) + 4)
-int rtw_sae_preprocess(_adapter *adapter, const u8 *buf, u32 len, u8 tx);
+int rtw_sae_preprocess(_adapter *adapter, const u8 *buf, u32 len, u8 tx, u64 cookie);
+
+/* rtw_cfg80211_mgmt_tx_verdict(): the TX status of a held frame, recorded */
+struct shim_verdict { u64 cookie; u32 len; bool ack; gfp_t gfp; };
+extern struct shim_verdict shim_verdicts[16];
+extern int shim_verdict_n;
+void rtw_cfg80211_mgmt_tx_verdict(struct wireless_dev *wdev, u64 cookie, const u8 *buf, size_t len, bool ack, gfp_t gfp);
 
 #endif /* __AP_AUTH_SHIM_H__ */
