@@ -4,9 +4,15 @@
 # Fail when the places that carry out a change of the channel plan stop
 # holding to the rules of include/rtw_chplan_rules.h (main.c tests the rules
 # themselves) and of struct rf_ctl_t's chset_lock (include/drv_types.h):
-#   1. rtw_regd_apply_flags() computes every channel's flags from a copy of
-#      the channel set, by rtw_regd_ch_rule(), and stores a word once and
-#      only where it changes; nothing disables the channels first;
+#   1. rtw_regd_apply_flags() computes every channel's flags as what the
+#      kernel allows of it narrowed by a copy of the channel set
+#      (rtw_regd_ch_narrow(), rtw_regd_ch_rule()), and stores a word once and
+#      only where it changes; nothing disables the channels first. What the
+#      kernel allows is read by the notifier only (rtw_regd_kernel_read()):
+#      nothing for the core's and a driver's request, and for the user's and a
+#      country IE's the flags cfg80211 computed but the driver's three, which
+#      come from the rule of the kernel's domain (freq_reg_info()) as
+#      rtw_regd_kernel_take() and rtw_regd_kernel_ch_rule() say;
 #   2. the wiphy's flags are written under RTNL only: by the notifier, by the
 #      wiphy's setup, and by the work, which is the one place that takes RTNL
 #      and asks rtw_regd_flags_may_follow() first. set_chplan_hdl() schedules
@@ -126,13 +132,60 @@ audit() {
 	# 1. the flags of a channel
 	body "$regd" '^void rtw_regd_apply_flags\(struct wiphy \*wiphy\)$' | code | awk '
 		/^\tnum = rtw_rfctl_chset_snapshot(_plan)?\(rfctl, set(, &plan)?\);$/ { s++ }
-		/^\t\t\tflags = rtw_regd_ch_flags\(rtw_regd_ch_rule\(in_set, passive, dfs\)\);$/ { r = NR }
+		/^\tunsigned int i, j, k, idx = 0;$/ { i0++ }
+		/^\t\tfor \(j = 0; j < sband->n_channels; j\+\+, idx\+\+\) \{$/ { lp++ }
+		/^\t\t\tkernel = rtw_regd_kernel_at\(rfctl, idx\);$/ { kc = NR }
+		/^\t\t\tflags = kernel->flags \| rtw_regd_ch_flags\(rtw_regd_ch_narrow\(kernel->rule, rtw_regd_ch_rule\(in_set, passive, dfs\)\)\);$/ { r = NR }
 		/^\t\t\tif \(ch->flags != flags\)$/ { g = NR }
 		/^\t\t\t\tch->flags = flags;$/ { w = NR }
 		/->flags[ \t]*[|&]?=[^=]/ { nw++ }
+		/idx/ { ni++ }
 		/IEEE80211_CHAN_|->channel_set|->max_chan_nums/ { raw++ }
-		END { exit !(s == 1 && r && g == r + 1 && w == g + 1 && nw == 1 && !raw) }' || {
-		echo "wifi_regd.c: rtw_regd_apply_flags() must compute each channel's flags from a copy of the channel set by rtw_regd_ch_rule() and store the word once, only where it changes"
+		END { exit !(s == 1 && i0 == 1 && lp == 1 && kc && r == kc + 1 && g == r + 1 && w == g + 1 && nw == 1 && ni == 3 && !raw) }' || {
+		echo "wifi_regd.c: rtw_regd_apply_flags() must compute each channel's flags as what the kernel allows of it (rfctl->regd_kernel, by its place in the bands) narrowed by a copy of the channel set (rtw_regd_ch_narrow(), rtw_regd_ch_rule()), and store the word once, only where it changes"
+		bad=1
+	}
+
+	# 1b. what the kernel allows: read by the notifier, from the kernel's domain, for the user's and a country IE's request
+	code < "$regd" | awk '
+		/^static void rtw_reg_notifier\(struct wiphy \*wiphy, struct regulatory_request \*request\)$/ { n = 1 }
+		n && /^\trtw_regd_kernel_read\(wiphy, request->initiator\);$/ { rd = NR }
+		n && /^\trtw_regd_apply_flags\(wiphy\);$/ { ap = NR }
+		n && /^\}/ { n = 0 }
+		/rtw_regd_kernel_read\(/ { calls++ }
+		END { exit !(rd && ap == rd + 1 && calls == 2) }' || {
+		echo "wifi_regd.c: the notifier, and nothing else, must read what the kernel allows (rtw_regd_kernel_read()) right before it writes the flags"
+		bad=1
+	}
+	body "$regd" '^static void rtw_regd_kernel_read\(struct wiphy \*wiphy, enum nl80211_reg_initiator initiator\)$' | code | awk '
+		/^\tbool kernel = initiator == NL80211_REGDOM_SET_BY_USER \|\| initiator == NL80211_REGDOM_SET_BY_COUNTRY_IE;$/ { kd++ }
+		/^\t\t\t\terr = rtw_regd_kernel_rule_of\(wiphy, ch, &rule\);$/ { ro++ }
+		/^\t\t\tswitch \(rtw_regd_kernel_take\(kernel, initiator == NL80211_REGDOM_SET_BY_COUNTRY_IE,$/ { sw = NR }
+		sw && NR == sw + 1 && /^\t\t\t\tkernel && !err, err == -ERANGE\)\) \{$/ { sw2 = NR }
+		/^\t\t\t\tk->flags = 0;$/ { z1 = NR }
+		z1 && NR == z1 + 1 && /^\t\t\t\tk->rule = 0;$/ { z2++ }
+		/^\t\t\t\tk->flags = ch->flags & ~rtw_regd_ch_flags_own\(\);$/ { kf = NR }
+		kf && NR == kf + 1 && /^\t\t\t\tk->rule = err \? rtw_regd_kernel_ch_rule\(false, false, false\) : rule;$/ { kr++ }
+		/k->(flags|rule)[ \t]*=[^=]/ { kw++ }
+		END { exit !(kd == 1 && ro == 1 && sw2 && z2 == 1 && kr == 1 && kw == 4) }' || {
+		echo "wifi_regd.c: rtw_regd_kernel_read() must take nothing of the kernel for a request of the core or a driver, and for one of the user or a country IE the flags cfg80211 computed but the three of the driver, with the own rule of the domain for those (disabled without one), as rtw_regd_kernel_take() says"
+		bad=1
+	}
+	body "$regd" '^static int rtw_regd_kernel_rule_of\(struct wiphy \*wiphy, struct ieee80211_channel \*ch, unsigned int \*rule\)$' | code | awk '
+		/^\treg_rule = freq_reg_info\(wiphy, MHZ_TO_KHZ\(ch->center_freq\)\);$/ { f++ }
+		/^\tno_ir = NL80211_RRF_NO_IR_ALL;$/ { ir++ }
+		/^\t\*rule = rtw_regd_kernel_ch_rule\(true, \(reg_rule->flags & no_ir\) != 0, \(reg_rule->flags & NL80211_RRF_DFS\) != 0\);$/ { r++ }
+		END { exit !(f == 1 && ir == 1 && r == 1) }' || {
+		echo "wifi_regd.c: rtw_regd_kernel_rule_of() must read the rule of the domain of the kernel (freq_reg_info()) and its NO_IR and DFS"
+		bad=1
+	}
+	body "$regd" '^static u32 rtw_regd_ch_flags_own\(void\)$' | code | grep -qx '	return rtw_regd_ch_flags(RTW_REGD_CH_DISABLED | RTW_REGD_CH_NO_IR | RTW_REGD_CH_RADAR);' || {
+		echo "wifi_regd.c: rtw_regd_ch_flags_own() must be the flags of all three bits of the rule"
+		bad=1
+	}
+	n=$(grep -rlw regd_kernel "$root/core" "$root/hal" "$root/os_dep" "$root/include" 2>/dev/null | sed "s|^$root/||" | sort | tr '\n' ' ')
+	[ "$n" = "include/drv_types.h os_dep/linux/wifi_regd.c " ] || {
+		echo "what the kernel allows (regd_kernel) must be named in drv_types.h and wifi_regd.c only: $n"
 		bad=1
 	}
 
@@ -361,7 +414,7 @@ selftest() {
 	r=os_dep/linux/wifi_regd.c
 	neg "every channel is disabled before the flags are written" $r 's/(\t\t\tch = &sband->channels\[j\];\n)(\n\t\t\tin_set = passive = dfs = false;)/$1\t\t\tch->flags = IEEE80211_CHAN_DISABLED;\n$2/'
 	neg "the flags are stored whether they change or not" $r 's/\t\t\tif \(ch->flags != flags\)\n\t\t\t\tch->flags = flags;/\t\t\tch->flags = flags;/'
-	neg "the flags are not computed by the rule" $r 's/flags = rtw_regd_ch_flags\(rtw_regd_ch_rule\(in_set, passive, dfs\)\);/flags = in_set ? 0 : IEEE80211_CHAN_DISABLED;/'
+	neg "the flags are not computed by the rule" $r 's/flags = kernel->flags \| rtw_regd_ch_flags\(rtw_regd_ch_narrow\(kernel->rule, rtw_regd_ch_rule\(in_set, passive, dfs\)\)\);/flags = in_set ? 0 : IEEE80211_CHAN_DISABLED;/'
 	neg "the flags are computed from the channel set in place" $r 's/\tnum = rtw_rfctl_chset_snapshot(_plan)?\(rfctl, set(, &plan)?\);/\tnum = rfctl->max_chan_nums;\n\tset = rfctl->channel_set;/'
 	neg "the work writes the flags without RTNL" $r 's/\trtnl_lock\(\);\n(\tif \(rtw_regd_flags_may_follow)/$1/'
 	neg "the work does not ask whether the wiphy is there" $r 's/\tif \(rtw_regd_flags_may_follow\(READ_ONCE\(rfctl->regd_flags_off\) != 0, wiphy->registered\)\)\n//'
@@ -431,6 +484,25 @@ selftest() {
 	t=include/drv_types.h
 	neg "a macro of a header reads the count of the set" $t 's/(#define adapter_to_chset\(adapter\) \(adapter_to_rfctl\(\(adapter\)\)->channel_set\)\n)/$1#define adapter_to_chset_num(adapter) (adapter_to_rfctl((adapter))->max_chan_nums)\n/'
 	neg "adapter_to_chset() is another expression" $t 's/#define adapter_to_chset\(adapter\) \(adapter_to_rfctl\(\(adapter\)\)->channel_set\)\n/#define adapter_to_chset(adapter) (\&adapter_to_rfctl((adapter))->channel_set[0])\n/'
+
+	# what the kernel allows, narrowed by the set
+	r=os_dep/linux/wifi_regd.c
+	neg "the flags are the set's alone: the kernel's domain is dropped" $r 's/flags = kernel->flags \| rtw_regd_ch_flags\(rtw_regd_ch_narrow\(kernel->rule, (rtw_regd_ch_rule\(in_set, passive, dfs\))\)\);/flags = rtw_regd_ch_flags($1);/'
+	neg "the bandwidth limits cfg80211 computed are dropped" $r 's/flags = kernel->flags \| rtw_regd_ch_flags/flags = rtw_regd_ch_flags/'
+	neg "the set widens the kernel" $r 's/rtw_regd_ch_narrow\(kernel->rule, (rtw_regd_ch_rule\(in_set, passive, dfs\))\)/$1/'
+	neg "every channel is read as the first one of the kernel's" $r 's/\t\t\tkernel = rtw_regd_kernel_at\(rfctl, idx\);/\t\t\tkernel = rtw_regd_kernel_at(rfctl, 0);/'
+	neg "the notifier does not read what the kernel allows" $r 's/\trtw_regd_kernel_read\(wiphy, request->initiator\);\n//'
+	neg "the work reads the kernel's domain itself" $r 's/(\n\trtnl_lock\(\);\n)/$1\trtw_regd_kernel_read(wiphy, NL80211_REGDOM_SET_BY_USER);\n/'
+	neg "the core's request is taken as the kernel's domain" $r 's/\tbool kernel = initiator == NL80211_REGDOM_SET_BY_USER \|\| initiator == NL80211_REGDOM_SET_BY_COUNTRY_IE;/\tbool kernel = true;/'
+	neg "the three flags are taken from cfg80211's word, with the plan of load time in them" $r 's/k->flags = ch->flags & ~rtw_regd_ch_flags_own\(\);/k->flags = ch->flags;/'
+	neg "the driver's three miss RADAR" $r 's/return rtw_regd_ch_flags\(RTW_REGD_CH_DISABLED \| RTW_REGD_CH_NO_IR \| RTW_REGD_CH_RADAR\);/return rtw_regd_ch_flags(RTW_REGD_CH_DISABLED | RTW_REGD_CH_NO_IR);/'
+	neg "a channel the domain has no rule for stays enabled" $r 's/k->rule = err \? rtw_regd_kernel_ch_rule\(false, false, false\) : rule;/k->rule = err ? 0 : rule;/'
+	neg "a country IE without the band is read as none" $r 's/kernel && !err, err == -ERANGE\)\) \{/kernel \&\& !err, false)) {/'
+	neg "the kernel's word is left from the request before" $r 's/\t\t\t\tk->flags = 0;\n\t\t\t\tk->rule = 0;\n//'
+	neg "the domain's NO_IR is not read" $r 's/\tno_ir = NL80211_RRF_NO_IR_ALL;/\tno_ir = 0;/'
+	neg "the domain's DFS is not read" $r 's/\(reg_rule->flags & NL80211_RRF_DFS\) != 0\);/false);/'
+	neg "the domain is not the kernel's" $r 's/\treg_rule = freq_reg_info\(wiphy, MHZ_TO_KHZ\(ch->center_freq\)\);/\treg_rule = freq_reg_info(wiphy, ch->center_freq);/'
+	neg "another file writes what the kernel allows" core/rtw_mlme_ext.c 's/(\n\trtw_regd_flags_init\(rfctl\);\n)/$1\tmemset(rfctl->regd_kernel, 0, sizeof(rfctl->regd_kernel));\n/'
 
 	rm -rf "$tmp"
 	echo "chplan-change-test audit: $((total - fail)) of $total negative tests caught"

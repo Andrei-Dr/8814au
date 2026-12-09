@@ -978,10 +978,18 @@ struct rf_ctl_t {
 	 * RTNL (os_dep/linux/wifi_regd.c). regd_flags_off: the wiphy is going
 	 * away, the work leaves it alone. regd_set: the copy of the set the
 	 * flags are computed from; the flag writers run one at a time.
+	 * regd_kernel: what the kernel's regulatory domain allows of each
+	 * channel of the wiphy (its bands in order), as cfg80211 handed it to
+	 * the notifier for the last request; the driver's set only narrows it.
+	 * Written by the notifier, read by the flag writers, all under RTNL.
 	 */
 	struct work_struct regd_flags_work;
 	u8 regd_flags_off;
 	RT_CHANNEL_INFO regd_set[MAX_CHANNEL_NUM];
+	struct rtw_regd_kernel_ch {
+		u32 flags;	/* cfg80211's flags but the three the rule says */
+		u8 rule;	/* the domain's rule: RTW_REGD_CH_* (rtw_chplan_rules.h) */
+	} regd_kernel[MAX_CHANNEL_NUM];
 #endif
 
 	_mutex offch_mutex;

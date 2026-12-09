@@ -34,9 +34,15 @@
  * a suspend) loses nothing, because the change is still owed when the
  * thread starts again.
  *
- * What a debug build's /proc or a private ioctl sets is not a hint and moves
- * neither number: it holds until the user asks for another country than the
- * last one, and "00" undoes a country of the user, not that.
+ * What is set past cfg80211 is not a hint and moves neither number: a plan
+ * by its number (rtw_set_channel_plan(): a debug build's /proc, a private
+ * ioctl), or a country by rtw_set_country() (/proc, a private ioctl, an
+ * Android private command and the vendor command of rtw_cfgvendor.c), which
+ * changes the plan only in a build with CONFIG_RTW_IOCTL_SET_COUNTRY. It
+ * holds until the user asks for another
+ * country than the last one, and "00" undoes a country of the user, not
+ * that. Whatever the plan, the wiphy's flags allow no more than the kernel's
+ * domain does (os_dep/linux/wifi_regd.c).
  *
  * The rules are in a header of their own so that the host test in
  * tools/regd-user-test compiles what the module is built from.

@@ -5,6 +5,10 @@
  *
  *   - what the driver's channel set says of one channel of the wiphy
  *     (rtw_regd_ch_rule());
+ *   - what the kernel's domain says of it, for which request
+ *     (rtw_regd_kernel_take(), rtw_regd_kernel_ch_rule()), and the two
+ *     together: the set narrows the kernel, never widens it
+ *     (rtw_regd_ch_narrow());
  *   - when the work that makes the wiphy's flags follow the set may write
  *     them (rtw_regd_flags_may_follow()), over sessions with a model of the
  *     command thread, the work and the teardown: an unload, with a change of
@@ -61,6 +65,84 @@ static void test_ch_rule(void)
 	/* the three bits are three bits */
 	CHECK((RTW_REGD_CH_DISABLED & RTW_REGD_CH_NO_IR) == 0 && (RTW_REGD_CH_DISABLED & RTW_REGD_CH_RADAR) == 0 &&
 	      (RTW_REGD_CH_NO_IR & RTW_REGD_CH_RADAR) == 0, "the rule's bits overlap");
+}
+
+/* ---- what the kernel allows, narrowed by the set ---- */
+#define RULE_ALL (RTW_REGD_CH_DISABLED | RTW_REGD_CH_NO_IR | RTW_REGD_CH_RADAR)
+
+static void test_narrow(void)
+{
+	unsigned int k, s, f;
+	int found, no_ir, dfs, kernel, cie, no_band, load_in, user_in, rule_found;
+
+	/* the set only narrows the kernel, the kernel only narrows the set, and nothing is added */
+	for (k = 0; k <= RULE_ALL; k++) {
+		for (s = 0; s <= RULE_ALL; s++) {
+			f = rtw_regd_ch_narrow(k, s);
+			CHECK((f & k) == k, "the set widened the kernel: kernel 0x%x set 0x%x -> 0x%x", k, s, f);
+			CHECK((f & s) == s, "the kernel widened the set: kernel 0x%x set 0x%x -> 0x%x", k, s, f);
+			CHECK(!(f & ~(k | s)), "a bit neither says: kernel 0x%x set 0x%x -> 0x%x", k, s, f);
+		}
+	}
+
+	/* the kernel's rule of a channel: none disables it; one says what it says, and never disables */
+	for (found = 0; found < 2; found++) {
+		for (no_ir = 0; no_ir < 2; no_ir++) {
+			for (dfs = 0; dfs < 2; dfs++) {
+				unsigned int r = rtw_regd_kernel_ch_rule(found, no_ir, dfs);
+
+				if (!found) {
+					CHECK(r == RTW_REGD_CH_DISABLED, "no rule: 0x%x, want DISABLED", r);
+					continue;
+				}
+				CHECK(!(r & RTW_REGD_CH_DISABLED), "a rule disables: no_ir=%d dfs=%d -> 0x%x", no_ir, dfs, r);
+				CHECK(!!(r & RTW_REGD_CH_NO_IR) == no_ir, "no-IR: no_ir=%d dfs=%d -> 0x%x", no_ir, dfs, r);
+				CHECK(!!(r & RTW_REGD_CH_RADAR) == dfs, "radar: no_ir=%d dfs=%d -> 0x%x", no_ir, dfs, r);
+			}
+		}
+	}
+
+	/*
+	 * Which word of the kernel's: none for the core's or a driver's request
+	 * (cfg80211 applies this driver's custom table); for the user's, the
+	 * rule (cfg80211 disables a channel without one); for a country IE's,
+	 * the rule, unless the IE says nothing of the channel's band (cfg80211
+	 * leaves it).
+	 */
+	for (kernel = 0; kernel < 2; kernel++) {
+		for (cie = 0; cie < 2; cie++) {
+			for (found = 0; found < 2; found++) {
+				for (no_band = 0; no_band < 2; no_band++) {
+					enum rtw_regd_kernel_take t = rtw_regd_kernel_take(kernel, cie, found, no_band);
+					enum rtw_regd_kernel_take want = !kernel ? RTW_REGD_KERNEL_NONE :
+						cie && !found && no_band ? RTW_REGD_KERNEL_KEEP : RTW_REGD_KERNEL_RULE;
+
+					CHECK(t == want, "take: kernel=%d country_ie=%d found=%d no_band=%d -> %d, want %d",
+					      kernel, cie, found, no_band, t, want);
+				}
+			}
+		}
+	}
+	CHECK(RTW_REGD_KERNEL_NONE != RTW_REGD_KERNEL_RULE && RTW_REGD_KERNEL_RULE != RTW_REGD_KERNEL_KEEP &&
+	      RTW_REGD_KERNEL_NONE != RTW_REGD_KERNEL_KEEP, "the answers are not three");
+
+	/*
+	 * The user names a country. cfg80211 shows the flags of registration
+	 * (the plan of load time) plus the domain's rule; the driver takes the
+	 * domain's rule itself, so the plan of load time decides nothing: a
+	 * channel is disabled exactly when the domain or the user's set lacks it.
+	 */
+	for (load_in = 0; load_in < 2; load_in++) {
+		for (user_in = 0; user_in < 2; user_in++) {
+			for (rule_found = 0; rule_found < 2; rule_found++) {
+				unsigned int kernel_rule = rtw_regd_kernel_ch_rule(rule_found, false, false);
+
+				f = rtw_regd_ch_narrow(kernel_rule, rtw_regd_ch_rule(user_in, false, false));
+				CHECK(!!(f & RTW_REGD_CH_DISABLED) == (!rule_found || !user_in),
+				      "override: load_in=%d user_in=%d rule=%d -> 0x%x", load_in, user_in, rule_found, f);
+			}
+		}
+	}
 }
 
 /* ---- the work that writes the flags, against the teardown ---- */
@@ -206,6 +288,7 @@ static void test_scan_step(void)
 int main(void)
 {
 	test_ch_rule();
+	test_narrow();
 	test_work();
 	test_scan_step();
 
