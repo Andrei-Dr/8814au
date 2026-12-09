@@ -1812,6 +1812,20 @@ u8 rtw_setopmode_cmd(_adapter  *adapter, NDIS_802_11_NETWORK_INFRASTRUCTURE netw
 	struct submit_ctx sctx;
 	u8 res = _SUCCESS;
 
+	if (flags & RTW_CMDF_DIRECTLY) {
+		/*
+		 * Run in place, with the parameter on the stack: the direct set
+		 * (rtw_hal_init_opmode() after every init, stop_ap_hdl()) cannot
+		 * be lost to an allocation, which would leave an interface in
+		 * monitor mode with the station filter of the init.
+		 */
+		struct setopmode_parm direct = { .mode = (u8)networktype };
+
+		if (H2C_SUCCESS != setopmode_hdl(adapter, (u8 *)&direct))
+			res = _FAIL;
+		goto exit;
+	}
+
 	/* prepare cmd parameter */
 	parm = (struct setopmode_parm *)rtw_zmalloc(sizeof(*parm));
 	if (parm == NULL) {
@@ -1820,36 +1834,29 @@ u8 rtw_setopmode_cmd(_adapter  *adapter, NDIS_802_11_NETWORK_INFRASTRUCTURE netw
 	}
 	parm->mode = (u8)networktype;
 
-	if (flags & RTW_CMDF_DIRECTLY) {
-		/* no need to enqueue, do the cmd hdl directly and free cmd parameter */
-		if (H2C_SUCCESS != setopmode_hdl(adapter, (u8 *)parm))
-			res = _FAIL;
+	/* need enqueue, prepare cmd_obj and enqueue */
+	cmdobj = (struct cmd_obj *)rtw_zmalloc(sizeof(*cmdobj));
+	if (cmdobj == NULL) {
+		res = _FAIL;
 		rtw_mfree((u8 *)parm, sizeof(*parm));
-	} else {
-		/* need enqueue, prepare cmd_obj and enqueue */
-		cmdobj = (struct cmd_obj *)rtw_zmalloc(sizeof(*cmdobj));
-		if (cmdobj == NULL) {
-			res = _FAIL;
-			rtw_mfree((u8 *)parm, sizeof(*parm));
-			goto exit;
-		}
+		goto exit;
+	}
 
-		init_h2fwcmd_w_parm_no_rsp(cmdobj, parm, _SetOpMode_CMD_);
+	init_h2fwcmd_w_parm_no_rsp(cmdobj, parm, _SetOpMode_CMD_);
 
-		if (flags & RTW_CMDF_WAIT_ACK) {
-			cmdobj->sctx = &sctx;
-			rtw_sctx_init(&sctx, 2000);
-		}
+	if (flags & RTW_CMDF_WAIT_ACK) {
+		cmdobj->sctx = &sctx;
+		rtw_sctx_init(&sctx, 2000);
+	}
 
-		res = rtw_enqueue_cmd(pcmdpriv, cmdobj);
+	res = rtw_enqueue_cmd(pcmdpriv, cmdobj);
 
-		if (res == _SUCCESS && (flags & RTW_CMDF_WAIT_ACK)) {
-			rtw_sctx_wait(&sctx, __func__);
-			_enter_critical_mutex_lock(&pcmdpriv->sctx_mutex, NULL);
-			if (sctx.status == RTW_SCTX_SUBMITTED)
-				cmdobj->sctx = NULL;
-			_exit_critical_mutex(&pcmdpriv->sctx_mutex, NULL);
-		}
+	if (res == _SUCCESS && (flags & RTW_CMDF_WAIT_ACK)) {
+		rtw_sctx_wait(&sctx, __func__);
+		_enter_critical_mutex_lock(&pcmdpriv->sctx_mutex, NULL);
+		if (sctx.status == RTW_SCTX_SUBMITTED)
+			cmdobj->sctx = NULL;
+		_exit_critical_mutex(&pcmdpriv->sctx_mutex, NULL);
 	}
 
 exit:

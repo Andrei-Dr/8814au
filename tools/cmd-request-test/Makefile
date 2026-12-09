@@ -40,7 +40,8 @@ $(OUT)_mi: main.c shim.h extract.h
 # function this test knows from one version of the source only is told by a
 # HAVE_ line, so the test builds on the tree before a change too.
 extract.h: $(CMD) $(CFG)
-	@awk '/^u32 rtw_enqueue_cmd\(/ || /^u8 rtw_run_in_thread_cmd\(/ || /^void rtw_cmd_request\(/ { printf "static "; p = 1 } \
+	@awk '/^u32 rtw_enqueue_cmd\(/ || /^u8 rtw_run_in_thread_cmd\(/ || /^void rtw_cmd_request\(/ || \
+	     /^u8 rtw_setopmode_cmd\(/ { printf "static "; p = 1 } \
 	     /^static void rtw_cmd_run_requests\(/ { p = 1 } \
 	     /^void rtw_cmd_request\(/ { have["CMD_REQUEST"] = 1 } \
 	     p { print } p && /^}/ { p = 0; n++; print "" } \

@@ -68,6 +68,14 @@ mutant "the thread runs a request without taking it" $C \
 	's/if \(rtw_test_and_clear_bit\(RTW_CMD_REQ_MON_CRC_ERR, &pcmdpriv->requests\)\)/if (pcmdpriv->requests \& (1UL << RTW_CMD_REQ_MON_CRC_ERR))/'
 mutant "the thread takes a request and does not run it" $C \
 	's/(\tif \(rtw_test_and_clear_bit\(RTW_CMD_REQ_MON_CRC_ERR, &pcmdpriv->requests\)\)\n)\t\trtw_hal_mon_crc_err_update\(padapter\);\n/$1\t\t;\n/'
+mutant "the direct mode set allocates its parameter again (the restore path's defect)" $C \
+	's/\t\tstruct setopmode_parm direct = \{ \.mode = \(u8\)networktype \};\n\n/\t\tstruct setopmode_parm direct = { .mode = (u8)networktype };\n\n\t\tif (!rtw_zmalloc(1))\n\t\t\treturn _FAIL;\n/'
+mutant "the direct mode set is queued instead" $C \
+	's/\tif \(flags & RTW_CMDF_DIRECTLY\) \{\n(\t\t\/\*\n\t\t \* Run in place, with the parameter on the stack)/\tif (0) {\n$1/'
+mutant "the direct mode set gives the handler another mode" $C \
+	's/struct setopmode_parm direct = \{ \.mode = \(u8\)networktype \};/struct setopmode_parm direct = { .mode = 0 };/'
+mutant "the direct mode set reports success when the handler fails" $C \
+	's/(\t\tif \(H2C_SUCCESS != setopmode_hdl\(adapter, \(u8 \*\)&direct\)\)\n)\t\t\tres = _FAIL;/$1\t\t\t;/'
 
 rm -rf "$tmp"
 echo "$((total - fail)) of $total mutants killed"

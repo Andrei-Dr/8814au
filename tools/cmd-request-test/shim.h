@@ -37,6 +37,7 @@ struct cmd_obj {
 	u32 cmdsz;
 	u8 *rsp;
 	u32 rspsz;
+	struct submit_ctx *sctx;
 	_list list;
 	struct cmd_obj *next;	/* the model's queue */
 };
@@ -50,6 +51,7 @@ struct cmd_priv {
 	_queue cmd_queue;
 	struct _ADAPTER *padapter;
 	unsigned long requests;
+	int sctx_mutex;
 };
 
 #define PRIMARY_ADAPTER 1
@@ -75,8 +77,37 @@ typedef struct _ADAPTER {
 #define GET_PRIMARY_ADAPTER(padapter) (((_adapter *)padapter)->dvobj->padapters[IFACE_ID0])
 
 /* the command codes these functions name */
-enum { _Set_Drv_Extra = 1, _RunInThreadCMD = 2 };
+enum { _Set_Drv_Extra = 1, _RunInThreadCMD = 2, _SetOpMode_CMD_ = 3 };
 #define GEN_CMD_CODE(cmd) cmd
+
+/* rtw_setopmode_cmd(): its flags, parameter and wait */
+#define BIT0 1u
+#define BIT1 2u
+enum { RTW_CMDF_DIRECTLY = BIT0, RTW_CMDF_WAIT_ACK = BIT1 };
+#define H2C_SUCCESS 0
+typedef enum {
+	Ndis802_11IBSS,
+	Ndis802_11Infrastructure,
+	Ndis802_11AutoUnknown,
+	Ndis802_11InfrastructureMax,
+	Ndis802_11APMode,
+	Ndis802_11Monitor,
+} NDIS_802_11_NETWORK_INFRASTRUCTURE;
+
+struct setopmode_parm {
+	u8 mode;
+	u8 rsvd[3];
+};
+
+struct submit_ctx {
+	int status;
+};
+#define RTW_SCTX_SUBMITTED 0
+void rtw_sctx_init(struct submit_ctx *sctx, int timeout_ms);
+int rtw_sctx_wait(struct submit_ctx *sctx, const char *msg);
+#define _enter_critical_mutex_lock(m, i) do { (void)(m); } while (0)
+#define _exit_critical_mutex(m, i) do { (void)(m); } while (0)
+u8 setopmode_hdl(_adapter *padapter, u8 *pbuf);
 
 struct drvextra_cmd_parm {
 	int ec_id;

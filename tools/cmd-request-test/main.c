@@ -110,6 +110,30 @@ void rtw_hal_mon_crc_err_update(_adapter *adapter)
 	record("update", adapter);
 }
 
+/* the mode the handler was given last */
+static int opmode = -1;
+static bool hdl_fails;
+
+u8 setopmode_hdl(_adapter *padapter, u8 *pbuf)
+{
+	opmode = ((struct setopmode_parm *)pbuf)->mode;
+	record("opmode", padapter);
+	return hdl_fails ? 1 : H2C_SUCCESS;
+}
+
+void rtw_sctx_init(struct submit_ctx *sctx, int timeout_ms)
+{
+	(void)timeout_ms;
+	sctx->status = RTW_SCTX_SUBMITTED;
+}
+
+int rtw_sctx_wait(struct submit_ctx *sctx, const char *msg)
+{
+	(void)sctx;
+	(void)msg;
+	return _SUCCESS;
+}
+
 #include "extract.h"
 
 static struct cmd_obj *dequeue(struct cmd_priv *pcmdpriv)
@@ -145,6 +169,8 @@ static void thread_runs(void)
 				struct RunInThread_param *p = (struct RunInThread_param *)c->parmbuf;
 
 				p->func(p->context);
+			} else if (c->cmdcode == _SetOpMode_CMD_) {
+				setopmode_hdl(c->padapter, c->parmbuf);
 			}
 			rtw_free_cmd_obj(c);
 		}
@@ -254,6 +280,41 @@ static void case_second_adapter(void)
 }
 #endif
 
+/*
+ * R-1's restore path: the mode set that rtw_hal_init_opmode() runs in place
+ * after every init must not depend on an allocation, or an interface in
+ * monitor mode keeps the init's station filter
+ */
+static void case_direct_opmode(void)
+{
+	reset();
+	opmode = -1;
+	mem.fail = true;
+	CHECK(rtw_setopmode_cmd(&primary, Ndis802_11Monitor, RTW_CMDF_DIRECTLY) == _SUCCESS,
+	      "the direct mode set failed with the allocator failing");
+	mem.fail = false;
+	CHECK(opmode == Ndis802_11Monitor && nran == 1, "the direct mode set ran the handler %d times with mode %d", nran,
+	      opmode);
+	CHECK(primary.cmdpriv.cmd_queue_sema == 0, "the direct mode set queued a command");
+	hdl_fails = true;
+	CHECK(rtw_setopmode_cmd(&primary, Ndis802_11Monitor, RTW_CMDF_DIRECTLY) == _FAIL,
+	      "the direct mode set reported success for a handler that failed");
+	hdl_fails = false;
+
+	/* the queued one is as it was: it runs in the thread, and fails honestly when it cannot allocate */
+	reset();
+	opmode = -1;
+	CHECK(rtw_setopmode_cmd(&primary, Ndis802_11Infrastructure, 0) == _SUCCESS, "the queued mode set failed");
+	CHECK(nran == 0, "the queued mode set ran in the caller");
+	thread_runs();
+	CHECK(opmode == Ndis802_11Infrastructure && nran == 1, "the queued mode set ran %d times with mode %d", nran, opmode);
+	reset();
+	mem.fail = true;
+	CHECK(rtw_setopmode_cmd(&primary, Ndis802_11Infrastructure, RTW_CMDF_WAIT_ACK) == _FAIL,
+	      "a queued mode set that could not allocate reported success");
+	mem.fail = false;
+}
+
 int main(void)
 {
 	dvobj.padapters[0] = &primary;
@@ -263,6 +324,7 @@ int main(void)
 	case_burst();
 	case_thread_stopped();
 	case_order();
+	case_direct_opmode();
 #ifdef CONFIG_CONCURRENT_MODE
 	case_second_adapter();
 #endif
